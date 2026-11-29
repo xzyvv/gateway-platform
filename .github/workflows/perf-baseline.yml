@@ -128,7 +128,9 @@ jobs:
       # 基线只应在确认硬件规格与数据合理后更新，否则一次异常的夜间运行
       # 就能把回退阈值永久放宽（基线低了，后续退化也判不出来）。
       - name: Assemble candidate baseline
-        if: github.event_name == 'workflow_dispatch' && inputs.update_baseline
+        # always()：对比失败恰恰是最需要候选基线的时刻（人工核对后再决定是否采纳），
+        # 否则门禁一红这两步就被跳过，update_baseline=true 形同虚设。
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.update_baseline
         run: |
           set -euo pipefail
           args=()
@@ -144,7 +146,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload baseline candidate
-        if: github.event_name == 'workflow_dispatch' && inputs.update_baseline
+        if: always() && github.event_name == 'workflow_dispatch' && inputs.update_baseline
         uses: actions/upload-artifact@v7
         with:
           name: perf-baseline-candidate
