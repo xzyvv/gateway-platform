@@ -245,8 +245,9 @@ pub fn mc_decode_words(data: &[u8], data_type_index: u8) -> Option<f64> {
 }
 
 #[cfg(feature = "mc")]
-pub fn mc_encode_words(value: f64, data_type_index: u8) -> Vec<u8> {
+pub fn mc_encode_words(value: f64, data_type_index: u8) -> Result<Vec<u8>, String> {
     crate::south::protocol::mc::frames::encode_words(value, point_data_type(data_type_index))
+        .map_err(|e| e.to_string())
 }
 
 #[cfg(feature = "mc")]
