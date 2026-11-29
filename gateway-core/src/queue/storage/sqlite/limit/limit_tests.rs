@@ -1,3 +1,8 @@
+use std::sync::atomic::AtomicI64;
+
+use crate::engine::model::DataPoint;
+
+use super::batch_io::{insert_sql_for_rows, INSERT_CHUNK_SIZE, INSERT_COLS_PER_ROW};
 use super::*;
 
 /// 预拼接的 INSERT 语句必须严格含 `rows * INSERT_COLS_PER_ROW` 个匿名占位符：
