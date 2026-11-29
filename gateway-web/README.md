@@ -50,7 +50,7 @@ npm run dev                     # http://localhost:5173
 
 | 变量 | 默认 | 说明 |
 |---|---|---|
-| `VITE_USE_MOCK` | `false` | 仅用于无真实后端端点的演示功能（数据压缩、协议调试等）；有真实 API 的功能一律走真实请求 |
+| `VITE_USE_MOCK` | `false` | 仅开发用的角色模拟开关：`true` 时加载 mock 角色表，可切换 operator/viewer 演示按钮显隐；**不拦截 API 请求**，也不是「全部走 mock」总开关。默认按 whoami 的 credential/scopes 推导角色 |
 | `VITE_API_BASE_URL` | `http://127.0.0.1:8080` | 仅 dev server 代理目标；生产由 nginx 反代，无需配置 |
 
 ## 更多文档
@@ -66,9 +66,9 @@ npm run dev                     # http://localhost:5173
 **已完成（截至 2026-11-28）**：
 
 - **菜单与页面**：8 次 Hub 合并，收敛为 10 个 Hub / 72 个页签（合并记录见 `src/router/routes/index.ts` 注释）；
-- **架构**：传输层收敛到 `api/http/` 12 个模块；路由拆为 `router/index.ts` + `router/routes/index.ts`；composables 按 10 个业务域分组；
+- **架构**：传输层收敛到 `api/http/` 11 个模块；路由拆为 `router/index.ts` + `router/routes/index.ts`；composables 按 10 个业务域分组；
 - **目录**：`src/` 收敛为 12 个一级目录、10 个业务域目录，并以 800 行门禁 + 冻结账本防止巨型文件回潮。
 
-**剩余（结构性收敛，不新增功能面）**：C 档 6 项（DD-73 diagnostics 双 barrel、DD-75「会话」四义、DD-76 `use*` 命名、DD-85 `api/` 分组、DD-86 `utils/` 反向依赖、DD-87 `components` 依赖 stores）与 D 档 DD-83（`utils/` 顶层 71 文件分层，随其他改动捎带），逐项与 ROI 见 [`18-前端第五轮债务ROI推荐清单.md`](../docs/audit-2026-11/18-前端第五轮债务ROI推荐清单.md)。目录同义词（DD-81）与 `deviceComms` 规则盲区（DD-84）已分别于 2026-11-28 收口。
+**第五轮收口（2026-11-28）**：`18` 号清单的 32 项已全部清零——静态循环 5→0、健康语义重复收敛为 1 份共享源、死导出与 0 字节垃圾文件清零；结构侧完成 `parts/`→`components/` 统一、`diagnostics` 双 barrel 拆除、`utils/` 71 文件按主题分 10 个子目录、`api/` 顶层按域归组、`components/` 不再直接依赖 `stores/`。逐项记录见 [`18-前端第五轮债务ROI推荐清单.md`](../docs/audit-2026-11/18-前端第五轮债务ROI推荐清单.md)，发现与证据见 [`17-前端第五轮技术债务摸底.md`](../docs/audit-2026-11/17-前端第五轮技术债务摸底.md)。
 
 整体原则：**易用、易理解、易上手**；可参考成熟工业物联网平台与主流管理后台的交互设计作为对标。

@@ -1,10 +1,10 @@
 /**
- * 开发环境用：模拟多用户/角色切换（仅 VITE_USE_MOCK=true 时被加载）
+ * 开发环境用：模拟多用户/角色切换（仅 DEV 且 VITE_USE_MOCK=true 时被加载）
  *
  * 角色/权限定义见 [../../types/roles.ts]，本文件只提供开发演示所需的用户列表和切换能力。
  * 后端 api_auth 当前是单用户架构，**此模块不会被生产包打包**：
  *   - vite.config.ts 的 manualChunks 将 /src/mock/* 集中到 'mock-data' chunk
- *   - usePermission.ts 在生产模式通过 isProductionMode 守卫，不会触发本模块的动态 import
+ *   - usePermission.ts 通过 useMockPermissions（DEV + 显式开关）守卫，生产构建不会触发本模块的动态 import
  */
 import { ROLES, type Role } from '../../types/roles'
 

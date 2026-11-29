@@ -2,11 +2,11 @@
  * 权限 composable
  *
  * 设计要点：
- * - 生产模式（VITE_USE_MOCK 未设或 != 'true'）：从 localStorage.gw_username 读取当前登录用户；
+ * - 生产模式（`import.meta.env.DEV` 为 false，或 VITE_USE_MOCK != 'true'）：从 localStorage.gw_username 读取当前登录用户；
  *   后端没有「用户 → 角色」映射，故角色由 auth store 按 whoami 返回的
  *   `credential`/`scopes` 推导（主 token → admin，API 密钥按写 scope → operator/viewer）。
  *   该角色只用于界面显隐，真正的授权由后端 API Key scope 强制执行。
- * - 开发模式（VITE_USE_MOCK=true）：动态 import mock/system/userPermissions，支持切换 operator/viewer
+ * - 开发模式（DEV 且 VITE_USE_MOCK=true）：动态 import mock/system/userPermissions，支持切换 operator/viewer
  *   演示不同权限下按钮显隐。注意：mock 路径被 vite manualChunks 集中到 'mock-data' chunk，
  *   生产构建时整条动态 import 链被 tree-shake 掉，**不会进入生产包**
  *
@@ -20,11 +20,14 @@ import { scopedGet } from '@/utils/storage/gatewayStorage'
 
 // 必须在本模块内直接读取编译期 env 字面量：跨模块 import 的 const（即便初值是字面量）
 // 不会被 Rollup 传播到条件动态 import() 的死分支，曾导致 userPermissions 泄漏进 mock-data chunk。
-// 同模块 const 经 Vite define 替换后可被可靠折叠，生产构建时第 19 行的 import() 整链消除。
-const isProductionMode = import.meta.env.VITE_USE_MOCK !== 'true'
+// 同模块 const 经 Vite define 替换后可被可靠折叠，生产构建时下面的 import() 整链消除。
+//
+// 双重守卫：除显式开关外还要求 import.meta.env.DEV。只判 VITE_USE_MOCK 时，
+// 本地 .env.local 误留 true 仍会把 mock 打进生产包；加 DEV 后生产构建的条件恒为 false。
+const useMockPermissions = import.meta.env.DEV && import.meta.env.VITE_USE_MOCK === 'true'
 
 // 仅在开发模式动态加载；生产构建时该 import() 不会触发 chunk 加载
-const mockModulePromise = isProductionMode ? null : import('@/mock/system/userPermissions')
+const mockModulePromise = useMockPermissions ? import('@/mock/system/userPermissions') : null
 
 /**
  * 读当前网关命名空间下的 gw_username，登录页 ([auth/Login.vue](../views/auth/Login.vue)) 已写入。
@@ -38,7 +41,7 @@ export function usePermission() {
   const authStore = useAuthStore()
 
   const user = computed(() => {
-    if (isProductionMode) {
+    if (!useMockPermissions) {
       const username = readLoggedUsername()
       return username ? { username, roleId: authStore.roleId } : null
     }
@@ -53,7 +56,7 @@ export function usePermission() {
 
   /** 开发模式：切换当前角色（用于演示按钮显隐），生产模式无效 */
   function setRole(id: Role['id']) {
-    if (isProductionMode) return
+    if (!useMockPermissions) return
     authStore.roleId = id
   }
 
@@ -66,7 +69,7 @@ export function usePermission() {
 }
 
 // 开发模式初始化：动态加载 mock，读取 mock 中保存的"当前 mock 用户"角色
-if (!isProductionMode) {
+if (useMockPermissions) {
   void mockModulePromise!.then(({ getCurrentUser }) => {
     const u = getCurrentUser()
     const authStore = useAuthStore()
