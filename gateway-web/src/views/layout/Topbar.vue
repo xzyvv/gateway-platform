@@ -197,7 +197,7 @@
  * 通过 props 接受外部状态/方法（clock / gatewaySwitcher），
  * 业务行为通过 emits 上交父组件处理（折叠、退出、tier 切换 等副作用逻辑留在 Layout）。
  */
-import { computed, onUnmounted } from 'vue'
+import { computed, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
@@ -212,7 +212,7 @@ import NotificationCenter from '@/views/layout/NotificationCenter.vue'
 import WsStatusBadge from '@/views/layout/WsStatusBadge.vue'
 import type { useLayoutClock } from '@/composables/layout/useLayoutClock'
 import type { useGatewaySwitcher } from '@/composables/layout/useGatewaySwitcher'
-import { getInflightCount, abortAllInflight } from '@/api'
+import { getInflightCount, abortAllInflight, onInflightCountChange } from '@/api'
 import { formatDate } from '@/utils/time/datetime'
 import { findGroupFirstPath } from './menu'
 
@@ -307,8 +307,18 @@ const healthBadgeTitle = computed(() => {
 
 // 网关断连态判断（用于建议操作下拉）
 const gatewayUnreachable = computed(() => props.clock.gatewayUnreachable.value)
-const hasInflight = computed(() => getInflightCount() > 0)
-const inflightCount = computed(() => getInflightCount())
+
+/**
+ * 在飞请求数：来自 inflight 注册中心的订阅。
+ *
+ * 不能写成 `computed(() => getInflightCount())`——那是个读模块级普通变量的函数，
+ * 没有任何响应式依赖，computed 只会在首次求值后永久缓存，于是「放弃在飞请求」
+ * 这个下拉项永远不会出现。订阅回调在注册时会立即回放一次当前值，首屏即有数据。
+ */
+const inflightCount = ref(0)
+const hasInflight = computed(() => inflightCount.value > 0)
+const offInflight = onInflightCountChange((n) => { inflightCount.value = n })
+onUnmounted(offInflight)
 
 const isDev = import.meta.env.DEV
 const tierOptions: Tier[] = ['core', 'standard', 'pro', 'ultra']

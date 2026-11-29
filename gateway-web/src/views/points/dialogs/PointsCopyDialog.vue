@@ -4,7 +4,7 @@
       <el-form-item label="源设备">
         <el-select v-model="copySource" placeholder="选择源设备" style="width: 100%">
           <el-option
-            v-for="d in devices.filter(d => d.id !== selectedDevice)"
+            v-for="d in sourceOptions"
             :key="d.id"
             :label="d.name"
             :value="d.id"
@@ -31,7 +31,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { ElMessage } from 'element-plus'
 import { listPoints, createPoint } from '@/api/acquisition/points'
 import type { DeviceConfig, PointConfig } from '@/api/types'
@@ -60,6 +60,9 @@ const visible = useDialogVisible(props, emit)
 const copySource = ref('')
 const copyMode = ref<'skip' | 'overwrite'>('skip')
 const copying = ref(false)
+
+/** 源设备候选：排除当前目标设备（模板里直接 filter 会在每次渲染时新造一个数组） */
+const sourceOptions = computed(() => props.devices.filter((d) => d.id !== props.selectedDevice))
 
 // 弹窗未保存修改守卫：X/ESC/取消关闭前对比基线（源设备/复制策略），有改动先确认
 const copyGuard = useDialogDirtyGuard(visible, () => ({ copySource: copySource.value, copyMode: copyMode.value }))

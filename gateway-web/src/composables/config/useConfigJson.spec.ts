@@ -146,9 +146,11 @@ describe('useConfigJson · 双向同步', () => {
 })
 
 describe('useConfigJson · 高亮', () => {
-  it('转义 HTML 实体后再着色，不把配置内容当标签执行', () => {
+  it('转义 HTML 实体后再着色，不把配置内容当标签执行', async () => {
     const { rawText, rawJsonHtml } = setup()
     rawText.value = '{"k": "<img src=x onerror=alert(1)>", "n": 1, "b": true, "z": null}'
+    // 高亮按 150ms 防抖刷新（大配置逐键全量重排太贵），等它落地再断言
+    await new Promise((r) => setTimeout(r, 250))
     const html = rawJsonHtml.value
 
     expect(html).not.toContain('<img')

@@ -230,6 +230,8 @@ export function useRealtime() {
     flashClearTimer = setTimeout(() => {
       flashClearTimer = null
       if (isUnmounted()) return
+      // 先探测再拷贝：这一批值都没变化时不必复制整张上千点的表（1200 点 × 每 800ms）
+      if (!pointList.value.some((p) => p._flash)) return
       const next = pointList.value.slice()
       let mutated = false
       for (let i = 0; i < next.length; i++) {

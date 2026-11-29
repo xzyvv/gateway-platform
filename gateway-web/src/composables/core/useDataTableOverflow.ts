@@ -1,8 +1,16 @@
-import { nextTick, onMounted, onUnmounted, onUpdated, ref, type Ref } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
 
 export interface DataTableOverflowOptions {
   /** 表格根容器（横向溢出提示靠实测它的内部滚动容器得出） */
   wrapRef: Ref<HTMLElement | undefined>
+  /**
+   * 影响列宽/行数结构的同步指纹（与 useDataTableA11y 同一口径）。
+   *
+   * 不能改回 onUpdated 无条件测量：syncHScrollCue 会 querySelector + 读
+   * scrollWidth/clientWidth，属于强制同步布局；勾选一行也会触发 update，
+   * 等于每次交互都逼浏览器回排一次。宽度变化另有 ResizeObserver 兜底。
+   */
+  getSyncKey: () => string
 }
 
 /**
@@ -56,7 +64,8 @@ export function useDataTableOverflow(options: DataTableOverflowOptions) {
     }
   })))
 
-  onUpdated(() => { syncHScrollCue() })
+  // 仅在列显隐 / 行数 / 密度等结构性变化后重测；窗口缩放走 ResizeObserver
+  watch(() => options.getSyncKey(), () => { syncHScrollCue() }, { flush: 'post' })
 
   onUnmounted(() => {
     hWrap?.removeEventListener('scroll', onHScroll)

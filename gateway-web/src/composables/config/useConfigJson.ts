@@ -1,4 +1,4 @@
-import { ref, computed, watch, type Ref } from 'vue'
+import { ref, computed, watch, getCurrentInstance, onUnmounted, type Ref } from 'vue'
 import {
   defaultWeb,
   defaultMqtt,
@@ -82,8 +82,30 @@ export function useConfigJson({ config, activeTab, onUnknownTopKeys }: UseConfig
   }
 
   // ===== JSON 高亮 =====
+  /**
+   * 高亮预览的防抖输入。
+   *
+   * 高亮是 5 遍全文本正则替换 + 整段 v-html 重排；上千点位的配置 JSON 有几百 KB，
+   * 按每次按键都重算会在输入时有明显卡顿。预览晚 150ms 更新完全不影响可用性。
+   */
+  const HIGHLIGHT_DEBOUNCE_MS = 150
+  const highlightText = ref(rawText.value)
+  let highlightTimer: ReturnType<typeof setTimeout> | null = null
+  watch(rawText, (v) => {
+    if (highlightTimer) clearTimeout(highlightTimer)
+    highlightTimer = setTimeout(() => {
+      highlightTimer = null
+      highlightText.value = v
+    }, HIGHLIGHT_DEBOUNCE_MS)
+  })
+  if (getCurrentInstance()) {
+    onUnmounted(() => {
+      if (highlightTimer) { clearTimeout(highlightTimer); highlightTimer = null }
+    })
+  }
+
   const rawJsonHtml = computed(() => {
-    let json = rawText.value
+    let json = highlightText.value
     json = json.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     json = json.replace(/"([^"\\]*(\\.[^"\\]*)*)"(\s*:)?/g, (_m, str, _esc, colon) => {
       const cls = colon ? 'json-key' : 'json-string'
@@ -116,10 +138,18 @@ export function useConfigJson({ config, activeTab, onUnknownTopKeys }: UseConfig
   // 旧实现漏掉 devices / convert_rules / quality_rules / self_heal / queue /
   // sim_consumer / point_trash 等小节：停留在原始 JSON 标签页编辑这些表单时，
   // 文本框不会回写，切走再切回会把编辑内容覆盖掉。
-  watch(
-    () => config,
-    () => {
-      if (activeTab.value === 'raw' && !parseError.value) {
+  //
+  // 性能：deep watch 的代价在**触发端**——配置树里任意字段变动都会让 Vue 重新遍历
+  // 整棵树收集依赖（上千点位时是一次全量遍历），与回调里怎么判断 activeTab 无关。
+  // 因此只在 raw 标签激活时才安装监听；不在 raw 标签时表单编辑影响不到文本框，
+  // 装着这套遍历纯属白跑。
+  let stopDeepSync: (() => void) | null = null
+  function startDeepSync() {
+    if (stopDeepSync) return
+    stopDeepSync = watch(
+      () => config,
+      () => {
+        if (parseError.value) return
         try {
           const currentRaw = rawText.value.trim()
           const generated = JSON.stringify(config, null, 2)
@@ -129,10 +159,19 @@ export function useConfigJson({ config, activeTab, onUnknownTopKeys }: UseConfig
         } catch {
           /* 忽略不可序列化字段 */
         }
-      }
-    },
-    { deep: true },
-  )
+      },
+      { deep: true },
+    )
+  }
+  function stopDeepSyncWatcher() {
+    stopDeepSync?.()
+    stopDeepSync = null
+  }
+  watch(activeTab, (tab) => {
+    if (tab === 'raw') startDeepSync()
+    else stopDeepSyncWatcher()
+  }, { immediate: true })
+  if (getCurrentInstance()) onUnmounted(stopDeepSyncWatcher)
 
   return {
     rawText,

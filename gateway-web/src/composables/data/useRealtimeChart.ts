@@ -42,6 +42,7 @@ export function useRealtimeChart(options: ChartOptions) {
 
   let chart: echarts.ECharts | null = null
   let resizeHandler: (() => void) | null = null
+  let resizeRaf: number | null = null
   let flushTimer: ReturnType<typeof setTimeout> | null = null
   let disposed = false
 
@@ -126,9 +127,16 @@ export function useRealtimeChart(options: ChartOptions) {
       series: [],
     })
     resizeHandler = () => {
-      // N8: 窗口尺寸变化时先更新视口高度（驱动表格/图表重算），再让图表按新尺寸重绘
+      // N8: 窗口尺寸变化时先更新视口高度（驱动表格/图表重算），再让图表按新尺寸重绘。
+      // refreshViewport 只是几个 ref 计算，可以逐事件跑；chart.resize() 要重排 canvas，
+      // 拖拽窗口时 resize 事件密集，按帧合并成一次。
       options.refreshViewport()
-      chart?.resize()
+      if (resizeRaf !== null) return
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = null
+        if (disposed) return
+        chart?.resize()
+      })
     }
     window.addEventListener('resize', resizeHandler)
   }
@@ -209,6 +217,10 @@ export function useRealtimeChart(options: ChartOptions) {
     if (resizeHandler) {
       window.removeEventListener('resize', resizeHandler)
       resizeHandler = null
+    }
+    if (resizeRaf !== null) {
+      cancelAnimationFrame(resizeRaf)
+      resizeRaf = null
     }
     if (flushTimer) {
       clearTimeout(flushTimer)

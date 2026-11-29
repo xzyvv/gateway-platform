@@ -140,9 +140,16 @@ export function useDataTableVirtual<T>(options: DataTableVirtualOptions<T>) {
     const raw = col.cell ? col.cell(row) : String(valueOf(row, col.key) ?? '')
     const body: VNode = isVNode(raw) ? raw : h('span', String(raw ?? ''))
     if (col.ellipsis === false) return body
+    // 自定义 cell 的列（按钮 / 开关 / 标签 / 行内编辑）由页面自己控制呈现，
+    // 而 tooltip 文案取的是 row[col.key]——操作列这类 key 根本不存在，包一层只会
+    // 造出个空 tooltip。虚拟表可见 20 行 × 10 列就是 200 个 ElTooltip 实例，
+    // 每次推送都重建一遍，纯浪费。只有「默认直出文本」的列才需要溢出提示。
+    if (col.cell) return body
+    const text = String(valueOf(row, col.key) ?? '')
+    if (!text) return body
     return h(
       ElTooltip,
-      { content: String(valueOf(row, col.key) ?? ''), placement: 'top', showAfter: 300 },
+      { content: text, placement: 'top', showAfter: 300 },
       { default: () => body },
     )
   }

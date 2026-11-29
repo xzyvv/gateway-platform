@@ -1,4 +1,4 @@
-import { nextTick, onMounted, onUnmounted, onUpdated, watch, type Ref } from 'vue'
+import { nextTick, onMounted, onUnmounted, watch, type Ref } from 'vue'
 
 export interface DataTableA11yOptions {
   /** 表格根容器（表格本体在其内部，DOM 补丁以它为查询范围） */
@@ -9,6 +9,15 @@ export interface DataTableA11yOptions {
   getRowCount: () => number
   /** 是否处于虚拟滚动分支（决定要不要给虚拟表格 DOM 补 role） */
   useVirtual: Ref<boolean>
+  /**
+   * 影响表格 DOM 结构的同步指纹（行数 / 排序列与方向 / 列显隐 / caption / 密度 / 分支）。
+   *
+   * 注意：不能改回 onUpdated 无条件同步。DataTable 的 update 频率不低（勾选一行、
+   * 切换密度都会触发），而每次同步都要全表 querySelectorAll 并逐格写属性；
+   * 实时页 1Hz 推送时等于每秒扫一遍所有可见单元格。指纹不变就说明 DOM 语义没变，
+   * 直接跳过。
+   */
+  getSyncKey: () => string
 }
 
 /**
@@ -163,7 +172,11 @@ export function useDataTableA11y(options: DataTableA11yOptions): void {
   onMounted(() => nextTick(() => nextTick(() => {
     syncAriaSort(); syncV2Aria(); syncTableCaption(); syncV2Caption(); scanElTableAriaSortNextFrame()
   })))
-  onUpdated(() => { syncAriaSort(); syncV2Aria(); syncTableCaption(); syncV2Caption(); scanElTableAriaSortNextFrame() })
+  // 只在结构性变化（见 getSyncKey）后同步：勾选态/悬浮等纯交互更新不再触发全表扫描。
+  // flush:'post' 保证 DOM 已按新数据渲染完，rAF 那一帧继续兜住 EP 自己的表头二次重建。
+  watch(() => options.getSyncKey(), () => {
+    syncAriaSort(); syncV2Aria(); syncTableCaption(); syncV2Caption(); scanElTableAriaSortNextFrame()
+  }, { flush: 'post' })
 
   // caption 文案随列显隐/列定义变化（如用户切换列显示设置），需要同步到 DOM
   watch(() => options.getCaption(), () => { syncTableCaption(); syncV2Caption() })

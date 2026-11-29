@@ -208,8 +208,14 @@ export function useHistoryQuery() {
     return { min: fmt(min), max: fmt(max), avg: fmt(avg) }
   })
 
+  /** resize 按帧合并：拖拽窗口时 resize 事件密集，逐次 chart.resize() 会反复重排 canvas */
+  let resizeRaf: number | null = null
   function handleResize() {
-    chart?.resize()
+    if (resizeRaf !== null) return
+    resizeRaf = requestAnimationFrame(() => {
+      resizeRaf = null
+      chart?.resize()
+    })
   }
 
   watch(activePointId, (id) => {
@@ -420,6 +426,10 @@ export function useHistoryQuery() {
 
   onUnmounted(() => {
     window.removeEventListener('resize', handleResize)
+    if (resizeRaf !== null) {
+      cancelAnimationFrame(resizeRaf)
+      resizeRaf = null
+    }
     // disposeChart 同步从 liveCharts 注册表摘除，防止已销毁实例被主题刷新持有（长驻内存）
     disposeChart(chart)
     chart = null

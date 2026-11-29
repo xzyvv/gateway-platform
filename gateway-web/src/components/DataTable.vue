@@ -344,16 +344,38 @@ const { useVirtual, effectiveHeight, v2RowKey, v2Data, v2Columns } = useDataTabl
 /** 表格根容器：横向溢出提示与无障碍补丁都以此为查询范围 */
 const wrapRef = ref<HTMLElement>()
 
+/**
+ * DOM 同步指纹：无障碍补丁与横向溢出提示只在「表格结构可能变化」时重算。
+ *
+ * 两个补丁都需要全表 querySelector + 逐格写属性 / 读 scrollWidth（强制同步布局）。
+ * 若挂在 onUpdated 上，勾选一行、切一次密度都会触发一次；实时页 1Hz 推送时更是
+ * 每秒扫一遍所有可见单元格。指纹不变即 DOM 语义没变，直接跳过。
+ */
+const domSyncKey = computed(() =>
+  [
+    props.data.length,
+    props.sortKey ?? '',
+    props.sortOrder,
+    props.hiddenColumns.join(','),
+    tableCaption.value,
+    props.selectable ? '1' : '0',
+    props.stripe ? '1' : '0',
+    effectiveSize.value,
+    useVirtual.value ? 'v' : 'p',
+  ].join('|'),
+)
+
 /** 无障碍补丁：aria-sort 校准、表格名称、虚拟滚动表格的表格语义兜底 */
 useDataTableA11y({
   wrapRef,
   getCaption: () => tableCaption.value,
   getRowCount: () => props.data.length,
   useVirtual,
+  getSyncKey: () => domSyncKey.value,
 })
 
 /** 横向溢出提示（右缘渐隐阴影） */
-const { hOverflow, hAtEnd } = useDataTableOverflow({ wrapRef })
+const { hOverflow, hAtEnd } = useDataTableOverflow({ wrapRef, getSyncKey: () => domSyncKey.value })
 
 /**
  * 仅「首次加载且一行都没有」时用骨架屏：

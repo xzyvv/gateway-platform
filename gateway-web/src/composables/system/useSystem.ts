@@ -147,36 +147,54 @@ export function useSystem() {
     return `${n.toFixed(1)}%`
   }
 
-  // 轮询期间旧响应不得覆盖新响应：用统一的请求序号守卫
-  const { next: nextRequest, isCurrent } = useRequestGuard()
-  // 仅首次加载显示整页遮罩：refresh 由 usePolling 5s 轮询驱动（见下方生命周期），
+  // 轮询期间旧响应不得覆盖新响应：高频流与低频流各用一个守卫。
+  // 共用一个计数器会让两条流互相作废（后发的 seq 更大，先发的永远 isCurrent=false）。
+  const statusGuard = useRequestGuard()
+  const slowGuard = useRequestGuard()
+  // 仅首次加载显示整页遮罩：refreshStatus 由 usePolling 5s 轮询驱动（见下方生命周期），
   // 而 loading 绑在根节点 v-loading 上。原实现每轮都置 loading=true，导致系统总览页
   // 每 5 秒被蒙层覆盖一次、期间无法操作（与首页 Dashboard 同类问题）。
   let hasLoadedOnce = false
-  async function refresh() {
-    const seq = nextRequest()
+
+  /** 高频刷新（5s）：运行状态 / 指标 / 健康快照——只有这三项需要跟随实时变化 */
+  async function refreshStatus() {
+    const seq = statusGuard.next()
     if (!hasLoadedOnce) loading.value = true
-    const [sRes, vRes, mRes, nRes] = await Promise.allSettled([
+    const [sRes, mRes] = await Promise.allSettled([
       getStatus(),
-      getVersion(),
       getMetrics(),
-      getNtpStatus(),
       // 健康聚合报告：与 status 同批刷新，TTL 内直接复用共享快照
       health.refresh(),
     ])
-    if (!isCurrent(seq)) return
+    if (!statusGuard.isCurrent(seq)) return
     if (sRes.status === 'fulfilled') Object.assign(status, sRes.value)
-    if (vRes.status === 'fulfilled') Object.assign(version, vRes.value)
     if (mRes.status === 'fulfilled') {
       // 后端 /api/metrics 返回 Prometheus 文本（见 status.ts 契约注释），需解析为 Record 供 JSON 查看器展示
       metrics.value = typeof mRes.value === 'string'
         ? parsePrometheusText(mRes.value)
         : (mRes.value || {})
     }
-    if (nRes.status === 'fulfilled') Object.assign(ntp, nRes.value)
     loading.value = false
-    // 无论各请求成败都标记"已加载过"：设备离线导致持续失败时，后续轮询也不再三秒遮挡整页。
+    // 无论成败都标记"已加载过"：设备离线导致持续失败时，后续轮询也不再多三秒遮挡整页。
     hasLoadedOnce = true
+  }
+
+  /**
+   * 低频刷新（60s）：版本号与 NTP 状态基本恒定。
+   * 原先这两项跟着 5s 轮询一起打，相当于每分钟白打 24 次几乎不会变的请求；
+   * 网关是低功耗设备，这类固定开销值得省。
+   */
+  async function refreshSlow() {
+    const seq = slowGuard.next()
+    const [vRes, nRes] = await Promise.allSettled([getVersion(), getNtpStatus()])
+    if (!slowGuard.isCurrent(seq)) return
+    if (vRes.status === 'fulfilled') Object.assign(version, vRes.value)
+    if (nRes.status === 'fulfilled') Object.assign(ntp, nRes.value)
+  }
+
+  /** 手动刷新：一次拉全量（两条流并发，各自守卫互不影响） */
+  async function refresh() {
+    await Promise.allSettled([refreshStatus(), refreshSlow()])
   }
 
   let ntpTimer: ReturnType<typeof setTimeout> | null = null
@@ -247,8 +265,9 @@ export function useSystem() {
 
   // ===== 生命周期 =====
   // 统一走 usePolling（P2 收敛）：标签页隐藏时暂停、卸载自动清理、首次立即执行一次。
-  // refresh 内部用 allSettled 吞错，退避不会触发——这与旧裸 setInterval 行为一致。
-  usePolling(refresh, 5000)
+  // 拆成两条流：status/metrics/health 每 5s，version/ntp 每 60s（挂载时都会先跑一次）。
+  usePolling(refreshStatus, 5000)
+  usePolling(refreshSlow, 60000)
   onMounted(() => {
     refreshAudit()
   })

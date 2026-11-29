@@ -74,6 +74,16 @@ export function useDashboardData() {
 
   // ===== 趋势数据 =====
   const trendMax = 60
+  /**
+   * 趋势采样最小间隔：状态流是 3s 一次，但趋势只需要分钟级粒度。
+   *
+   * pushMetrics 每次都会 JSON.stringify 整条环形缓冲并同步写 localStorage，
+   * 按 3s 落一次等于每 3 秒阻塞主线程一次；环形缓冲 120 条也只够覆盖 6 分钟，
+   * 与「2 小时趋势」的容量假设不符。这里按 55s（留出轮询抖动余量）节流，
+   * 前端自采趋势回到注释承诺的「每分钟一个点、120 点≈2 小时」。
+   */
+  const METRICS_SAMPLE_MIN_GAP_MS = 55_000
+  let lastMetricsPushAt = 0
   interface TrendPoint {
     time: string
     cpu: number
@@ -292,7 +302,12 @@ export function useDashboardData() {
         const mem = typeof status.mem_usage === 'number' ? status.mem_usage : 0
         const queue = status.queue_length || 0
         const online = status.online_devices || 0
-        pushMetrics({ cpu, mem, queue, online })
+        // 节流落盘：见 METRICS_SAMPLE_MIN_GAP_MS 注释（首次采样立即写入）
+        const now = Date.now()
+        if (now - lastMetricsPushAt >= METRICS_SAMPLE_MIN_GAP_MS) {
+          lastMetricsPushAt = now
+          pushMetrics({ cpu, mem, queue, online })
+        }
         const hist = getMetricsHistory().slice(-trendMax)
         trendData.value = hist.map((h) => ({
           time: formatTimeOfDay(h.ts),
