@@ -1,9 +1,12 @@
 name: nightly-load
 
-# 夜间负载/soak 回归：执行平时从不运行的 3 个 `#[ignore]` 负载用例
-# （T2a 串口农场满载 soak / 波特率保真 / 瞬时静默恢复）。
+# 夜间负载/soak/chaos 回归：执行平时从不运行的 `#[ignore]` 负载用例
+# （T2a 串口农场满载 soak / 波特率保真 / 瞬时静默恢复）与 chaos 故障注入用例。
 # 这些用例依赖时间与真实定时语义，不适合塞进 PR 门禁；放入夜间定时任务
-# 使长期 soak 退化、节流失真、卡死类回归能在 MQTT/协议/队列改动后及时暴露。
+# 使长期 soak 退化、节流失真、卡死、异常恢复类回归能在 MQTT/协议/队列改动后及时暴露。
+#
+# 与 release-gate 的分工：本工作流每天跑「快」的 chaos + 负载冒烟，
+# 每周一次的 release-gate 仍会跑完整 heavy（含全部 chaos/soak/all-features）。
 #
 # 定时：UTC 18:00 = 北京时间次日 02:00，避开 main 合并高峰。
 # 设计为**独立工作流**而非给 ci.yml 加 schedule——否则 check/chaos/e2e/coverage
@@ -53,3 +56,35 @@ jobs:
       # （显式串行 `--test-threads=1`，避免定时器语义互相干扰）。
       - name: Run overnight load / soak scenarios
         run: cargo test -p gateway-core --test load --quiet -- --ignored --test-threads=1
+
+  chaos:
+    name: chaos scenarios
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Override cargo config for CI
+        run: |
+          mkdir -p .cargo
+          cat > .cargo/config.toml << 'EOF'
+          [net]
+          git-fetch-with-cli = true
+          EOF
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@1.98.1
+
+      - name: Cache cargo registry
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: ${{ runner.os }}-cargo-chaos-${{ hashFiles('**/Cargo.lock') }}
+
+      # 故障注入：断网重连 / 半包 / 磁盘写失败 / 时钟跳变等异常路径。
+      # 这些用例不做长时 soak，单次几分钟，适合每天跑；完整重矩阵仍在 release-gate。
+      - name: Run chaos fault-injection scenarios
+        run: cargo test -p gateway-core --test chaos --quiet

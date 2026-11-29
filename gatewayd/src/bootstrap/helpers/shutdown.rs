@@ -477,6 +477,11 @@ pub(crate) async fn graceful_shutdown(inputs: ShutdownInputs) {
 #[cfg(test)]
 mod tests {
     use super::await_join_with_log;
+    use super::{ChannelStopSignal, NorthChannel};
+    use std::future::Future;
+    use std::pin::Pin;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
     use std::time::Duration;
 
     /// r68-SD1 契约：正常完成路径——`handle` 立即 resolve 时不应阻塞到 timeout。
@@ -554,5 +559,69 @@ mod tests {
             flush < drain,
             "fallback 冲刷必须在 drain 之前，否则写入 SQLite 的点赶不上下次 replay 兜底"
         );
+    }
+
+    /// 假北向通道：只记录「收到停机信号」这一事实（run 是否退出由测试侧句柄观察）。
+    struct FakeChannelStop {
+        signalled: Arc<AtomicBool>,
+    }
+
+    impl ChannelStopSignal for FakeChannelStop {
+        fn signal_stop(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
+            self.signalled.store(true, Ordering::SeqCst);
+            Box::pin(async {})
+        }
+    }
+
+    /// 停机序契约（P3）：必须先发 stop 信号，再 await run 循环真正退出。
+    ///
+    /// 顺序反了会出现「run 还在跑、资源已被拆」的半停机；这里用「run 只有看到
+    /// 信号才退出」的假通道证明调用顺序，并确保不等满 5s 超时。
+    #[tokio::test]
+    async fn north_channel_signals_before_awaiting_run_exit() {
+        let signalled = Arc::new(AtomicBool::new(false));
+        let run_exited = Arc::new(AtomicBool::new(false));
+        let check_signalled = signalled.clone();
+        let sig_flag = signalled.clone();
+        let exit_flag = run_exited.clone();
+
+        let run = tokio::spawn(async move {
+            while !sig_flag.load(Ordering::SeqCst) {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            exit_flag.store(true, Ordering::SeqCst);
+        });
+
+        let channel = NorthChannel::new(
+            "fake",
+            Some(Arc::new(FakeChannelStop { signalled })),
+            Some(run),
+        )
+        .expect("启用的通道必须构造成功");
+
+        let start = std::time::Instant::now();
+        channel.shutdown().await;
+
+        assert!(
+            check_signalled.load(Ordering::SeqCst),
+            "停机必须先发 stop 信号"
+        );
+        assert!(
+            run_exited.load(Ordering::SeqCst),
+            "停机必须等 run 循环真正退出，而不是发完信号就走"
+        );
+        assert!(
+            start.elapsed() < Duration::from_secs(2),
+            "正常退出不应等到 RUN_EXIT_TIMEOUT(5s)，elapsed={:?}",
+            start.elapsed()
+        );
+    }
+
+    /// 未启用的通道不应进入停机序（`NorthChannel::new` 返回 None），
+    /// 否则停机日志会出现一个永远在跑的假通道。
+    #[test]
+    fn disabled_north_channel_is_not_in_shutdown_order() {
+        let disabled = NorthChannel::new("disabled", None::<Arc<FakeChannelStop>>, None);
+        assert!(disabled.is_none(), "未启用的通道不应构造出 NorthChannel");
     }
 }

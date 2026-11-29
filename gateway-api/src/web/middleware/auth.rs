@@ -162,7 +162,7 @@ pub(crate) async fn require_auth(
             next.run(req).await
         }
         // 主 token 未命中 → 尝试 API 密钥（写接口按路径域校验写权限 scope）
-        Some(token) => match authenticate_api_key(&state, &token, Some((&method, &path))) {
+        Some(token) => match authenticate_api_key(&state, &token, Some((&method, &path))).await {
             Ok(key) => {
                 // 透传已认证密钥，避免 handler（如 whoami）二次查库鉴权。
                 req.extensions_mut().insert(AuthedApiKey(key));
@@ -192,8 +192,8 @@ pub(crate) async fn require_admin_or_exec_scope(
     let headers = req.headers();
     match extract_token_from_headers(headers) {
         Some(token) if token_matches(&token, &api_token(&state)) => next.run(req).await,
-        Some(token) => match state.platform.api_keys.authenticate(&token) {
-            Ok(Some(key)) => {
+        Some(token) => match authenticate_api_key(&state, &token, None).await {
+            Ok(key) => {
                 let allowed = key
                     .scopes
                     .iter()
@@ -209,11 +209,7 @@ pub(crate) async fn require_admin_or_exec_scope(
                     .into_response()
                 }
             }
-            Ok(None) => ApiError::unauthorized("invalid api token").into_response(),
-            Err(e) => {
-                tracing::warn!("api key authenticate error: {}", e);
-                ApiError::internal("api key store error").into_response()
-            }
+            Err(e) => e.into_response(),
         },
         None => ApiError::unauthorized(
             "missing api token (use Authorization: Bearer <token> or X-API-Token)",
@@ -232,12 +228,27 @@ pub(crate) async fn require_admin_or_exec_scope(
 ///
 /// 错误类型用 `ApiError` 而非 `Response`：`Response` 体积 ≥128 字节，
 /// 作为 `Result` 的 Err 变体会在每次返回时做大块栈拷贝（clippy::result_large_err）。
-fn authenticate_api_key(
+///
+/// DD-A01：`ApiKeyStore` 是 `rusqlite` 同步实现，`SharedConn` 内部是
+/// `parking_lot::Mutex` + `busy_timeout=5s`。鉴权是每个带 Key 请求的必经路径，
+/// 直接在 tokio worker 上查库会在数据库被锁/慢盘时阻塞整个 worker 最长 5s。
+/// 因此把查询放到 `spawn_blocking`（阻塞线程池），worker 只等待 future。
+/// 只克隆 `Arc` 与 token 字符串，`authenticate` 本身只读 + 内存计数，可安全跨线程。
+async fn authenticate_api_key(
     state: &Arc<AppState>,
     token: &str,
     write_ctx: Option<(&str, &str)>,
 ) -> Result<gateway_core::config::ApiKeyRecord, ApiError> {
-    match state.platform.api_keys.authenticate(token) {
+    let store = state.platform.api_keys.clone();
+    let presented = token.to_string();
+    let lookup = tokio::task::spawn_blocking(move || store.authenticate(&presented))
+        .await
+        .map_err(|e| {
+            tracing::warn!("api key authenticate join error: {}", e);
+            ApiError::internal("api key store error")
+        })?;
+
+    match lookup {
         Ok(Some(key)) => {
             if let Some((method, path)) = write_ctx {
                 if is_write_method(method) && !key_can_write(&key.scopes, path) {
@@ -467,7 +478,7 @@ pub(crate) async fn require_auth_if_anon_disabled(
             return next.run(req).await;
         }
         // 主 token 未命中 → 尝试 API 密钥（只读接口不校验 scope）
-        match authenticate_api_key(&state, &token, None) {
+        match authenticate_api_key(&state, &token, None).await {
             Ok(key) => {
                 req.extensions_mut().insert(AuthedApiKey(key));
                 return next.run(req).await;

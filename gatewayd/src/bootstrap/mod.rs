@@ -352,4 +352,23 @@ mod tests {
             "日志冲刷只能由守卫唯一负责，避免两处语义漂移"
         );
     }
+
+    /// 配置文件存在但 JSON 非法时必须 fail-fast（且错误里带路径），
+    /// 不能像「文件不存在」那样回落默认配置——后者是首次装机生成默认配置的
+    /// 正常路径，前者则说明文件被写坏，静默回落会让现场以为配置已生效。
+    #[tokio::test]
+    async fn startup_fails_on_malformed_config_json() {
+        let dir = tempfile::tempdir().expect("创建临时目录");
+        let path = dir.path().join("broken-config.json");
+        std::fs::write(&path, "{ \"web\": ").expect("写入坏配置");
+        let err = run_with_config_path(path.to_str().expect("临时路径为 UTF-8"))
+            .await
+            .expect_err("非法 JSON 必须返回 Err");
+        let msg = format!("{err:#}");
+        assert!(msg.contains("加载配置失败"), "错误链应带阶段上下文: {msg}");
+        assert!(
+            msg.contains("broken-config.json"),
+            "错误链应带配置路径，便于现场定位: {msg}"
+        );
+    }
 }
