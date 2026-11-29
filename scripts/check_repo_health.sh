@@ -46,14 +46,19 @@ if [[ -z "$toolchain_ver" ]]; then
     echo -e "${RED}FAIL${NC}: rust-toolchain.toml 未找到 channel 配置"
     fail=1
 fi
-ci_vers=$(grep -oP 'dtolnay/rust-toolchain@\K[0-9.]+' .github/workflows/ci.yml | sort -u)
-ci_count=$(echo "$ci_vers" | wc -l)
+# 工具链引用已从 ci.yml 收敛到复合 action（.github/actions/rust-setup/action.yml），
+# 这里同时扫 workflows 与 actions，避免只看 ci.yml 时得到空版本号。
+ci_vers=$(grep -rhoP 'dtolnay/rust-toolchain@\K[0-9.]+' .github/workflows/*.yml .github/actions/*/action.yml | sort -u)
+ci_count=$(echo "$ci_vers" | grep -c .)
 if [[ $ci_count -gt 1 ]]; then
-    echo -e "${RED}FAIL${NC}: ci.yml 里存在多个不同的 toolchain 版本:"
+    echo -e "${RED}FAIL${NC}: CI 里存在多个不同的 toolchain 版本:"
     echo "$ci_vers" | sed 's/^/  /'
     fail=1
+elif [[ $ci_count -eq 0 ]]; then
+    echo -e "${RED}FAIL${NC}: .github/ 下找不到 dtolnay/rust-toolchain@<version> 引用"
+    fail=1
 elif [[ -n "$toolchain_ver" && "$toolchain_ver" != "$ci_vers" ]]; then
-    echo -e "${RED}FAIL${NC}: rust-toolchain.toml channel=$toolchain_ver != ci.yml @$ci_vers"
+    echo -e "${RED}FAIL${NC}: rust-toolchain.toml channel=$toolchain_ver != CI @$ci_vers"
     fail=1
 else
     echo -e "${GREEN}OK${NC}: 都是 $toolchain_ver"
