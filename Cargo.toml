@@ -38,6 +38,8 @@ tracing = "0.1"
 # opt-3: stream 统一声明。原 desktop 单独加 stream 会因 Cargo feature
 # unification 泄漏给 gateway-core（core 不用 bytes_stream 也会编译进 stream）。
 # 统一声明消除 sibling 风险，开销小（core 本就依赖 futures）。
+# 现消费方：gateway-api 的 webhook 探活（Response::chunk()）与 desktop 代理
+# （bytes_stream()）都依赖该 feature，不能删。
 reqwest = { version = "0.12", features = ["json", "rustls-tls", "stream"], default-features = false }
 
 # ===== gateway-core 专用 =====

@@ -462,6 +462,9 @@ fn atomic_write(target: &Path, data: &[u8]) -> GatewayResult<()> {
 /// `ERROR_ACCESS_DENIED (5)` / `ERROR_SHARING_VIOLATION (32)`；并发 `save()` 时
 /// 读者刚打开旧文件就可能撞上。这类失败重试几十毫秒即可恢复，不应直接上报给
 /// 现场造成「保存失败」。其它错误（路径不存在、跨卷等）不重试。
+///
+/// 下面的重试 + `thread::sleep` **只在 Windows 开发机编译生效**；生产网关是
+/// Linux，走的是原子 `rename`，不进入重试分支，因此不会占用 tokio worker。
 fn rename_replace(from: &Path, to: &Path) -> std::io::Result<()> {
     #[cfg(windows)]
     {

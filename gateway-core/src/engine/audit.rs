@@ -9,6 +9,7 @@ use std::io::{Seek, SeekFrom, Write};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, Sender};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -26,15 +27,17 @@ use serde::{Deserialize, Serialize};
 ///   上限过大时一次查询的 IO/CPU 抖动会拖慢整个运行时；1 MiB 把最坏耗时压到毫秒级。
 const MAX_READ_BYTES: u64 = 1024 * 1024;
 
-/// E-2：审计落盘失败计数（进程级累计）。
+/// E-2：审计落盘失败计数（**每个 AuditLog 实例一份**，不再用进程级 static）。
 ///
 /// 磁盘满 / 权限失效时 `writeln!`/`flush` 可能失败。旧实现 `let _ =` 直接丢弃，
 /// 审计记录静默丢失（合规场景不可接受）。现在每次失败都落 `error!` 日志并带累计
 /// 次数，运维可通过日志关键字或该计数做告警。
-static WRITE_FAILURES: AtomicU64 = AtomicU64::new(0);
-
-fn record_write_failure(context: &str, reason: impl std::fmt::Display) {
-    let n = WRITE_FAILURES.fetch_add(1, Ordering::Relaxed) + 1;
+///
+/// 计数只服务单个记录器，没必要做成进程级可变全局（那会让测试互相串味、
+/// 也无法在同一进程里区分不同审计文件的失败次数）；用 `Arc` 在写线程与
+/// 同步兜底路径之间共享。
+fn record_write_failure(counter: &AtomicU64, context: &str, reason: impl std::fmt::Display) {
+    let n = counter.fetch_add(1, Ordering::Relaxed) + 1;
     tracing::error!(
         context,
         total_failures = n,
@@ -126,6 +129,8 @@ pub struct AuditLog {
     path: PathBuf,
     /// 后台写线程的发送端；None 表示线程创建失败，退化为同步写
     tx: Option<Sender<AuditMsg>>,
+    /// 本记录器的落盘失败累计次数（写线程与同步兜底路径共享）
+    write_failures: Arc<AtomicU64>,
 }
 
 impl AuditLog {
@@ -133,6 +138,8 @@ impl AuditLog {
     pub fn new(path: PathBuf) -> Self {
         let (tx, rx) = mpsc::channel::<AuditMsg>();
         let writer_path = path.clone();
+        let write_failures = Arc::new(AtomicU64::new(0));
+        let writer_failures = write_failures.clone();
         let spawned = std::thread::Builder::new()
             .name("audit-writer".into())
             .spawn(move || {
@@ -150,14 +157,15 @@ impl AuditLog {
                             match file.as_mut() {
                                 Some(f) => {
                                     if let Err(e) = writeln!(f, "{}", line) {
-                                        record_write_failure("writer", e);
+                                        record_write_failure(&writer_failures, "writer", e);
                                         failed = true;
                                     } else if let Err(e) = f.flush() {
-                                        record_write_failure("writer-flush", e);
+                                        record_write_failure(&writer_failures, "writer-flush", e);
                                         failed = true;
                                     }
                                 }
                                 None => record_write_failure(
+                                    &writer_failures,
                                     "writer-open",
                                     "cannot open audit log file",
                                 ),
@@ -174,13 +182,21 @@ impl AuditLog {
                 }
             });
         match spawned {
-            Ok(_) => Self { path, tx: Some(tx) },
+            Ok(_) => Self {
+                path,
+                tx: Some(tx),
+                write_failures,
+            },
             Err(e) => {
                 tracing::warn!(
                     "audit writer thread spawn failed, fallback to sync write: {}",
                     e
                 );
-                Self { path, tx: None }
+                Self {
+                    path,
+                    tx: None,
+                    write_failures,
+                }
             }
         }
     }
@@ -198,16 +214,16 @@ impl AuditLog {
         let mut f = match Self::open_file(&self.path) {
             Ok(f) => f,
             Err(e) => {
-                record_write_failure("sync-open", e);
+                record_write_failure(&self.write_failures, "sync-open", e);
                 return;
             }
         };
         if let Err(e) = writeln!(f, "{}", line) {
-            record_write_failure("sync-write", e);
+            record_write_failure(&self.write_failures, "sync-write", e);
             return;
         }
         if let Err(e) = f.flush() {
-            record_write_failure("sync-flush", e);
+            record_write_failure(&self.write_failures, "sync-flush", e);
         }
     }
 
