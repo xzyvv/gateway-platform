@@ -45,21 +45,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.98.1
-
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: ""
       - name: Install cargo-audit
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-audit
-
-      - name: Override cargo config for CI
-        run: |
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
 
       - name: cargo audit
         run: cargo audit --deny warnings
@@ -76,21 +68,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.98.1
-
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: ""
       - name: Install cargo-deny
         uses: taiki-e/install-action@v2
         with:
           tool: cargo-deny
-
-      - name: Override cargo config for CI
-        run: |
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
 
       - name: cargo deny check (advisories + licenses + bans + sources)
         run: cargo deny check

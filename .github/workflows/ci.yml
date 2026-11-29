@@ -70,27 +70,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Override cargo config for CI
-        run: |
-          # 移除 rsproxy 镜像配置，CI 直接使用 crates.io
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.98.1
-
-      - name: Cache cargo registry
-        uses: actions/cache@v6
+      - uses: ./.github/actions/rust-setup
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-
+          cache-key: "default"
       # N-12：五阶段门禁（fmt → check → clippy → test --lib → build）只在
       # `gateway-core/scripts/ci.sh` 维护一份，CI 直接调用，避免 workflow 内联
       # 副本与本地脚本逐步漂移。RUSTFLAGS 置空：脚本内的 clippy 自带 -D warnings；
@@ -415,15 +397,9 @@ jobs:
         os: [windows-latest]
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.98.1
-      - uses: actions/cache@v6
+      - uses: ./.github/actions/rust-setup
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-
+          cache-key: "default"
       - name: cargo check (dead_code strict)
         run: cargo check --all-targets --quiet
         env:
@@ -450,24 +426,9 @@ jobs:
       - name: Setup apt mirrors
         uses: ./.github/actions/setup-apt
 
-      - name: Override cargo config for CI
-        run: |
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
-
-      - uses: dtolnay/rust-toolchain@1.98.1
-
-      - uses: actions/cache@v6
+      - uses: ./.github/actions/rust-setup
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-enc-${{ hashFiles('**/Cargo.lock') }}
-
+          cache-key: "enc"
       - name: Install OpenSSL build deps
         run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config perl
 
@@ -513,15 +474,9 @@ jobs:
     needs: check
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.98.1
-      - uses: actions/cache@v6
+      - uses: ./.github/actions/rust-setup
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-${{ hashFiles('**/Cargo.lock') }}
-
+          cache-key: "default"
       # 仅编译，不跑需要硬件的测试
       - name: build linux variant
         run: cargo build --quiet --target x86_64-unknown-linux-gnu
@@ -598,26 +553,10 @@ jobs:
       - name: Setup apt mirrors
         uses: ./.github/actions/setup-apt
 
-      - name: Override cargo config for CI
-        run: |
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.98.1
-
       # 独立 key（-cargo-e2e-）：与其他 job 的 target 缓存互不干扰
-      - name: Cache cargo registry
-        uses: actions/cache@v6
+      - uses: ./.github/actions/rust-setup
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-e2e-${{ hashFiles('**/Cargo.lock') }}
+          cache-key: "e2e"
 
       # 只编译 E2E 需要的 gatewayd（web 静态目录运行时解析，无构建期 ui-dist 依赖）
       - name: Build gatewayd
@@ -772,25 +711,9 @@ jobs:
       - name: Setup apt mirrors
         uses: ./.github/actions/setup-apt
 
-      - name: Override cargo config for CI
-        run: |
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
-
-      - uses: dtolnay/rust-toolchain@1.98.1
-
-      - name: Cache cargo registry
-        uses: actions/cache@v6
+      - uses: ./.github/actions/rust-setup
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-deploy-${{ hashFiles('**/Cargo.lock') }}
-
+          cache-key: "deploy"
       # ── P1-5：真交付脚本进 CI ──
       # 之前这里是「手工复刻包布局 + 自造 BUILD-INFO.txt（build_time=ci-smoke）」，
       # 与交付给现场的那份 deploy/build-release.sh 是**两套平行实现**——

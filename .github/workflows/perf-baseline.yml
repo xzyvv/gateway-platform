@@ -45,26 +45,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Override cargo config for CI
-        run: |
-          # 移除仓库里的 rsproxy 镜像配置，CI 直接使用 crates.io
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
-
-      - uses: dtolnay/rust-toolchain@1.98.1
-
-      - uses: actions/cache@v6
+      - uses: ./.github/actions/rust-setup
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          # 独立 key（-cargo-perf-）：release 产物与其它作业的 debug 产物互不干扰
-          key: ${{ runner.os }}-cargo-perf-${{ hashFiles('**/Cargo.lock') }}
-
+          cache-key: "perf"
       # 只构建一次：perf_baseline.py 默认每条场景各构建一次，四档跑下来
       # 就是四遍增量编译，白白吃掉十几分钟。
       - name: Build release gatewayd

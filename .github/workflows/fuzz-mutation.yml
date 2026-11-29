@@ -93,29 +93,11 @@ jobs:
       # 因此这里不需要 libssl-dev / SQLCipher 那套编译依赖，也就不必动 apt 源。
       # 加密分支由下面的 mutation-encryption 窄 job 负责。
 
-      - name: Override cargo config for CI
-        run: |
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.98.1
-
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: "mutants"
       - name: Install cargo-mutants
         uses: taiki-e/install-action@cargo-mutants
-
-      - name: Cache cargo registry
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-mutants-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-mutants-
 
       - name: cargo mutants
         # 变异范围由仓库根的 .cargo/mutants.toml 收敛到 queue / formula / 解码模块。
@@ -176,29 +158,11 @@ jobs:
       - name: Install OpenSSL build deps
         run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config perl
 
-      - name: Override cargo config for CI
-        run: |
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.98.1
-
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: "mutants-encryption"
       - name: Install cargo-mutants
         uses: taiki-e/install-action@cargo-mutants
-
-      - name: Cache cargo registry
-        uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-mutants-encryption-${{ hashFiles('**/Cargo.lock') }}
-          restore-keys: ${{ runner.os }}-cargo-mutants-
 
       - name: cargo mutants (encryption)
         # --config 指向窄配置：--config 会替换默认的 .cargo/mutants.toml，

@@ -1,0 +1,58 @@
+name: Rust setup
+description: 统一 CI 的 cargo 源、Rust 工具链与依赖缓存初始化（替代各 job 内重复的 3 段 step）
+
+# 收敛目的：ci/heavy/nightly/perf/security/fuzz 里同一套
+# 「Override cargo config + Install Rust toolchain + Cache cargo registry」
+# 曾复制 50+ 次，改一次缓存路径或工具链版本要改几十处。
+#
+# 使用：
+#   - uses: ./.github/actions/rust-setup
+#     with:
+#       cache-key: check            # 同 OS 下区分 job 的缓存后缀
+#       targets: aarch64-unknown-linux-musl   # 可选
+#       cache-key: ""               # 空字符串 = 不恢复缓存
+
+inputs:
+  cache-key:
+    description: 缓存 key 后缀（同 OS 下区分 job）；空字符串表示该 job 不缓存
+    required: false
+    default: default
+  targets:
+    description: 额外 rustup target（逗号分隔，可空）
+    required: false
+    default: ""
+  components:
+    description: 额外 rustup 组件（逗号分隔，可空）
+    required: false
+    default: ""
+
+runs:
+  using: composite
+  steps:
+    - name: Override cargo config for CI
+      shell: bash
+      run: |
+        # 移除仓库里给国内开发机用的 rsproxy 镜像源，CI 直接走 crates.io
+        mkdir -p .cargo
+        cat > .cargo/config.toml << 'EOF'
+        [net]
+        git-fetch-with-cli = true
+        EOF
+
+    - name: Install Rust toolchain
+      uses: dtolnay/rust-toolchain@1.98.1
+      with:
+        targets: ${{ inputs.targets }}
+        components: ${{ inputs.components }}
+
+    - name: Cache cargo registry
+      if: inputs.cache-key != ''
+      uses: actions/cache@v6
+      with:
+        path: |
+          ~/.cargo/registry
+          ~/.cargo/git
+          target
+        key: ${{ runner.os }}-cargo-${{ inputs.cache-key }}-${{ hashFiles('**/Cargo.lock') }}
+        restore-keys: |
+          ${{ runner.os }}-cargo-${{ inputs.cache-key }}-

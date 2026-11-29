@@ -29,28 +29,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Override cargo config for CI
-        run: |
-          # 移除 rsproxy 镜像配置，CI 直接使用 crates.io
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.98.1
-
-      - name: Cache cargo registry
-        uses: actions/cache@v6
+      - uses: ./.github/actions/rust-setup
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          # 独立 key（-cargo-load-）：instrumented/generic 构建产物与其他 job 缓存互不干扰
-          key: ${{ runner.os }}-cargo-load-${{ hashFiles('**/Cargo.lock') }}
-
+          cache-key: "load"
       # 负载规模可用环境变量覆盖；此处用默认值（300 点 / 4800 baud / soak 30s）。
       # 默认 `LOAD_SOAK_SECS=30s` 会拉长单测时长，故由夜间任务独占执行
       # （显式串行 `--test-threads=1`，避免定时器语义互相干扰）。
@@ -64,26 +45,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Override cargo config for CI
-        run: |
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.98.1
-
-      - name: Cache cargo registry
-        uses: actions/cache@v6
+      - uses: ./.github/actions/rust-setup
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-chaos-${{ hashFiles('**/Cargo.lock') }}
-
+          cache-key: "chaos"
       # 故障注入：断网重连 / 半包 / 磁盘写失败 / 时钟跳变等异常路径。
       # 这些用例不做长时 soak，单次几分钟，适合每天跑；完整重矩阵仍在 release-gate。
       - name: Run chaos fault-injection scenarios

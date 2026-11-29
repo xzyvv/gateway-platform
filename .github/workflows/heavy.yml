@@ -33,26 +33,9 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Override cargo config for CI
-        run: |
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
-
-      - name: Install Rust toolchain
-        uses: dtolnay/rust-toolchain@1.98.1
-
-      - name: Cache cargo registry
-        uses: actions/cache@v6
+      - uses: ./.github/actions/rust-setup
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-chaos-${{ hashFiles('**/Cargo.lock') }}
-
+          cache-key: "chaos"
       - name: cargo test (chaos)
         run: cargo test -p gateway-core --test chaos --quiet
         env:
@@ -76,24 +59,9 @@ jobs:
       - name: Setup apt mirrors
         uses: ./.github/actions/setup-apt
 
-      - name: Override cargo config for CI
-        run: |
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
-
-      - uses: dtolnay/rust-toolchain@1.98.1
-
-      - uses: actions/cache@v6
+      - uses: ./.github/actions/rust-setup
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-allfeat-${{ hashFiles('**/Cargo.lock') }}
-
+          cache-key: "allfeat"
       - name: Install OpenSSL build deps
         run: sudo apt-get update && sudo apt-get install -y libssl-dev pkg-config perl
 
@@ -117,27 +85,12 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Override cargo config for CI
-        run: |
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
-
-      - uses: dtolnay/rust-toolchain@1.98.1
-
+      # 独立 key（-cargo-cov-）：instrumented 构建产物与 check job 的缓存互不干扰
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: "cov"
       - name: Add llvm-tools-preview
         run: rustup component add llvm-tools-preview
-
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          # 独立 key（-cargo-cov-）：instrumented 构建产物与 check job 的缓存互不干扰
-          key: ${{ runner.os }}-cargo-cov-${{ hashFiles('**/Cargo.lock') }}
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
@@ -219,27 +172,10 @@ jobs:
       - name: Setup apt mirrors
         uses: ./.github/actions/setup-apt
 
-      - name: Override cargo config for CI
-        run: |
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
-
-      - uses: dtolnay/rust-toolchain@1.98.1
+      - uses: ./.github/actions/rust-setup
         with:
+          cache-key: "${{ matrix.target }}"
           targets: ${{ matrix.target }}
-
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          # 独立 key（-cargo-${{ matrix.target }}-）：交叉产物与宿主构建缓存互不干扰
-          key: ${{ runner.os }}-cargo-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
-
       - name: Install cross gcc
         run: |
           sudo apt-get update
@@ -512,26 +448,10 @@ jobs:
       - name: Setup apt mirrors
         uses: ./.github/actions/setup-apt
 
-      - name: Override cargo config for CI
-        run: |
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
-
-      - uses: dtolnay/rust-toolchain@1.98.1
+      - uses: ./.github/actions/rust-setup
         with:
+          cache-key: "musl-${{ matrix.target }}"
           targets: ${{ matrix.target }}
-
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-musl-${{ matrix.target }}-${{ hashFiles('**/Cargo.lock') }}
-
       # 安装 cross（自带 musl 交叉工具链镜像）；ARM 还需要 qemu user-mode 来运行产物
       - uses: taiki-e/install-action@cross
       - name: Install QEMU user-mode emulator
@@ -665,23 +585,9 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.98.1
-      - uses: actions/cache@v6
+      - uses: ./.github/actions/rust-setup
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-bench-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Override cargo config for CI
-        run: |
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
-
+          cache-key: "bench"
       - name: cargo bench
         run: cargo bench --workspace --exclude gateway-desktop
         env:
@@ -719,24 +625,9 @@ jobs:
       SOAK_OUT_DIR: gateway-core/soak-out
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.98.1
-      - uses: actions/cache@v6
+      - uses: ./.github/actions/rust-setup
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          # 独立 key（-cargo-soak-）：soak 编译产物与其它作业互不干扰
-          key: ${{ runner.os }}-cargo-soak-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Override cargo config for CI
-        run: |
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
-
+          cache-key: "soak"
       - name: Run soak and judge
         run: bash scripts/soak.sh
 
@@ -792,23 +683,9 @@ jobs:
       RUSTFLAGS: ""
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.98.1
-      - uses: actions/cache@v6
+      - uses: ./.github/actions/rust-setup
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-skusize-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Override cargo config for CI
-        run: |
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
-
+          cache-key: "skusize"
       - name: Build SKUs (release) and measure size
         run: |
           set -euo pipefail
@@ -895,23 +772,9 @@ jobs:
       RUSTFLAGS: ""
     steps:
       - uses: actions/checkout@v7
-      - uses: dtolnay/rust-toolchain@1.98.1
-      - uses: actions/cache@v6
+      - uses: ./.github/actions/rust-setup
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-cargo-releasepkg-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Override cargo config for CI
-        run: |
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
-
+          cache-key: "releasepkg"
       # cross 自带 aarch64 musl 工具链（宿主 apt 只有 x86_64 musl-gcc）
       - uses: taiki-e/install-action@cross
 
@@ -1052,25 +915,11 @@ jobs:
 
       # 原生构建 musl 静态产物：目标架构 == 宿主架构时 build-release.sh 走裸 cargo，
       # 由宿主 musl-gcc 编译 bundled sqlite3.c（不经过 cross 容器）。
-      - uses: dtolnay/rust-toolchain@1.98.1
+      # 独立 key（arm64native）：与 x86 job 的 target 缓存互不干扰
+      - uses: ./.github/actions/rust-setup
         with:
+          cache-key: "arm64native"
           targets: aarch64-unknown-linux-musl
-
-      - uses: actions/cache@v6
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-arm64native-${{ hashFiles('**/Cargo.lock') }}
-
-      - name: Override cargo config for CI
-        run: |
-          mkdir -p .cargo
-          cat > .cargo/config.toml << 'EOF'
-          [net]
-          git-fetch-with-cli = true
-          EOF
 
       # build-release.sh 在「目标架构 == 宿主架构」时要求 aarch64-linux-musl-gcc；
       # Debian/Ubuntu 的 musl-tools 只提供宿主同名的 musl-gcc，做个别名即可。
