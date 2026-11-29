@@ -762,10 +762,10 @@ async fn mqtt_publish_batch_is_idempotent_noop() {
 fn r53_replay_still_uses_replay_in_progress_as_single_flight() {
     use std::path::Path;
     let src = std::fs::read_to_string(
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/north/mqtt/mod.rs"),
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("src/north/mqtt/replay.rs"),
     )
-    .expect("read mod.rs");
-    // 静态契约：mod.rs 中应保留 compare_exchange（单飞）和 ReplayGuard（Drop 重置）
+    .expect("read replay.rs");
+    // 静态契约：replay.rs 中应保留 compare_exchange（单飞）和 ReplayGuard（Drop 重置）
     assert!(
         src.contains("compare_exchange"),
         "replay_pending_outbox 必须保留 compare_exchange 单飞（replay-vs-replay 互斥）"
