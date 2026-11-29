@@ -909,11 +909,13 @@ async fn de_setup_and_inter_frame_gap_happen_before_read() {
 ///
 /// 用来把「一个事务正在等应答」的窗口拉长，验证此时新到的控制事务
 /// 不会抢先写帧（不会与在途事务交错）。
+#[cfg(feature = "modbus")]
 #[derive(Clone)]
 struct GatedPort {
     st: Arc<Mutex<GatedState>>,
 }
 
+#[cfg(feature = "modbus")]
 #[derive(Default)]
 struct GatedState {
     write_acc: Vec<u8>,
@@ -924,6 +926,7 @@ struct GatedState {
     waker: Option<std::task::Waker>,
 }
 
+#[cfg(feature = "modbus")]
 impl GatedPort {
     fn new(response: Vec<u8>) -> Self {
         Self {
@@ -951,6 +954,7 @@ impl GatedPort {
     }
 }
 
+#[cfg(feature = "modbus")]
 impl AsyncWrite for GatedPort {
     fn poll_write(
         self: std::pin::Pin<&mut Self>,
@@ -983,6 +987,7 @@ impl AsyncWrite for GatedPort {
     }
 }
 
+#[cfg(feature = "modbus")]
 impl AsyncRead for GatedPort {
     fn poll_read(
         self: std::pin::Pin<&mut Self>,
