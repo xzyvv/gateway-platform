@@ -95,8 +95,9 @@ describe('TargetComp.vue', () => {
 
 `vitest.config.ts` 按一级目录设**防回落地板**（补测试只许上调、不许下调）：
 
-- 顶层兜底：lines 63% / functions 56% / branches 53% / statements 60%
-- 业务重点目录更高，如 views（lines 58% / functions 53%）、utils（lines 76%）、composables（lines 61%）
+- 顶层兜底：lines 68% / functions 60% / branches 59% / statements 65%
+- 业务重点目录更高，如 views（lines 64% / functions 57% / branches 57%）、utils（lines 84%）、composables（lines 65%）
+- 2026-11-29 已按当日实测（71.35 / 63.94 / 62.06 / 68.38）整体上调，口径为「实测下取整 − 3pp」
 - 具体数值以 `vitest.config.ts` 的 `coverage.thresholds` 为准
 
 新增模块若涉及业务逻辑必须配套 spec，否则低于所在目录阈值会被 CI 拦截。

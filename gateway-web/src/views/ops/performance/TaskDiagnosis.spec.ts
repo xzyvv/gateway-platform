@@ -1,0 +1,297 @@
+/**
+ * 采集诊断页（TaskDiagnosis.vue）行为测试。
+ *
+ * 这页的价值在于「先选设备再选点位」的两级定位，以及诊断结论如实展示：
+ * - 只有一台设备时自动选中并加载点位（少一次点击）；
+ * - 快速切换设备时旧设备的点位响应不得覆盖新选择（否则诊断会打错点位）；
+ * - 无设备 / 无点位时给出可直达的处置入口，而不是空下拉；
+ * - 诊断结果完全来自后端，前端只做状态词映射与步骤进度动画。
+ */
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { mount, flushPromises } from '@vue/test-utils'
+
+const msg = vi.hoisted(() => ({ warning: vi.fn(), success: vi.fn(), error: vi.fn(), info: vi.fn() }))
+const diagnosePointView = vi.hoisted(() => vi.fn())
+const listDevices = vi.hoisted(() => vi.fn())
+const listPoints = vi.hoisted(() => vi.fn())
+
+vi.mock('element-plus', async () => {
+  const actual = await vi.importActual<typeof import('element-plus')>('element-plus')
+  return { ...actual, ElMessage: msg }
+})
+vi.mock('@/api/diagnostics/view', () => ({ diagnosePointView }))
+vi.mock('@/api/acquisition/devices', () => ({ listDevices }))
+vi.mock('@/api/acquisition/points', () => ({ listPoints }))
+
+import TaskDiagnosis from './TaskDiagnosis.vue'
+
+const devices = [
+  { id: 'dev1', name: '电表 A' },
+  { id: 'dev2', name: '电表 B' },
+]
+const points = [
+  { id: 'p1', name: '电压' },
+  { id: 'p2', name: '电流' },
+]
+
+function diagResult(patch: Record<string, unknown> = {}) {
+  return {
+    lastCheckAt: 1_700_000_000_000,
+    status: 'healthy',
+    suggestion: '链路与数据解析均正常',
+    steps: [
+      { name: '通信链路', message: '串口已打开', status: 'pass' },
+      { name: '从站响应', message: '从站正常回应', status: 'pass' },
+    ],
+    ...patch,
+  }
+}
+
+const wrappers: Array<{ unmount: () => void }> = []
+
+async function mountPage(): Promise<{ wrapper: ReturnType<typeof mount> }> {
+  const wrapper = mount(TaskDiagnosis, {
+    global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } },
+  })
+  wrappers.push(wrapper)
+  await flushPromises()
+  return { wrapper }
+}
+
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+function state(wrapper: ReturnType<typeof mount>): any {
+  // @ts-expect-error 访问 script setup 内部状态
+  return wrapper.vm.$.setupState
+}
+
+describe('TaskDiagnosis — 设备 / 点位联动', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    listDevices.mockResolvedValue(devices)
+    listPoints.mockResolvedValue(points)
+    diagnosePointView.mockResolvedValue(diagResult())
+  })
+
+  afterEach(() => {
+    for (const w of wrappers.splice(0)) w.unmount()
+    vi.useRealTimers()
+  })
+
+  it('多设备时不自动选中；选择设备后加载该设备点位', async () => {
+    const { wrapper } = await mountPage()
+    const s = state(wrapper)
+
+    expect(listDevices).toHaveBeenCalledTimes(1)
+    expect(s.devices).toHaveLength(2)
+    expect(s.selectedDevice).toBe('')
+    expect(listPoints).not.toHaveBeenCalled()
+
+    s.selectedDevice = 'dev1'
+    await s.onDeviceChange('dev1')
+    await flushPromises()
+    expect(listPoints).toHaveBeenCalledWith('dev1')
+    expect(s.points).toEqual(points)
+    expect(s.loadingPoints).toBe(false)
+  })
+
+  it('只有一台设备时自动选中并预加载点位', async () => {
+    listDevices.mockResolvedValue([devices[0]])
+    const { wrapper } = await mountPage()
+    const s = state(wrapper)
+
+    expect(s.selectedDevice).toBe('dev1')
+    expect(listPoints).toHaveBeenCalledWith('dev1')
+    expect(s.points).toEqual(points)
+  })
+
+  it('切换设备清空已选点位与旧诊断结果', async () => {
+    const { wrapper } = await mountPage()
+    const s = state(wrapper)
+    s.selectedPoint = 'p1'
+    s.result = diagResult()
+
+    await s.onDeviceChange('dev2')
+
+    expect(s.selectedPoint).toBe('')
+    expect(s.result).toBeNull()
+    expect(listPoints).toHaveBeenCalledWith('dev2')
+  })
+
+  it('快速切换设备时旧响应被丢弃（避免 A 设备点位显示在 B 设备下）', async () => {
+    const { wrapper } = await mountPage()
+    const s = state(wrapper)
+
+    let resolveOld: (v: unknown) => void = () => {}
+    listPoints.mockImplementation((id: string) => {
+      if (id === 'dev1') return new Promise((r) => { resolveOld = r })
+      return Promise.resolve([{ id: 'b1', name: 'B 点位' }])
+    })
+
+    const old = s.loadPointsForDevice('dev1')
+    const fresh = s.loadPointsForDevice('dev2')
+    await fresh
+    resolveOld([{ id: 'a1', name: 'A 点位' }])
+    await old
+    await flushPromises()
+
+    expect(s.points).toEqual([{ id: 'b1', name: 'B 点位' }])
+    expect(s.loadingPoints).toBe(false)
+  })
+
+  it('无设备时展示直达设备列表的引导，而不是空下拉', async () => {
+    listDevices.mockResolvedValue([])
+    const { wrapper } = await mountPage()
+
+    const hint = wrapper.find('.diag-hint')
+    expect(hint.exists()).toBe(true)
+    expect(hint.text()).toContain('当前网关还没有设备')
+    expect(hint.text()).toContain('设备列表')
+  })
+
+  it('设备下没有点位时引导去点位管理', async () => {
+    listDevices.mockResolvedValue([devices[0]])
+    listPoints.mockResolvedValue([])
+    const { wrapper } = await mountPage()
+
+    const hint = wrapper.find('.diag-hint')
+    expect(hint.text()).toContain('下还没有点位')
+    expect(hint.text()).toContain('点位管理')
+  })
+
+  it('加载设备列表失败时给出动作语境提示并复位 loading', async () => {
+    listDevices.mockRejectedValue(new Error('timeout'))
+    const { wrapper } = await mountPage()
+    const s = state(wrapper)
+
+    expect(msg.error).toHaveBeenCalled()
+    expect(String(msg.error.mock.calls[0]![0])).toContain('加载设备列表失败')
+    expect(s.loadingDevices).toBe(false)
+    expect(s.devices).toEqual([])
+  })
+
+  it('加载点位失败时提示并停止 loading', async () => {
+    const { wrapper } = await mountPage()
+    const s = state(wrapper)
+    listPoints.mockRejectedValue(new Error('device offline'))
+
+    await s.onDeviceChange('dev1')
+    await flushPromises()
+
+    expect(String(msg.error.mock.calls[0]![0])).toContain('加载设备点位失败')
+    expect(s.loadingPoints).toBe(false)
+    expect(s.points).toEqual([])
+  })
+})
+
+describe('TaskDiagnosis — 诊断执行与结果展示', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    listDevices.mockResolvedValue([devices[0]])
+    listPoints.mockResolvedValue(points)
+    diagnosePointView.mockResolvedValue(diagResult())
+  })
+
+  afterEach(() => {
+    for (const w of wrappers.splice(0)) w.unmount()
+    vi.useRealTimers()
+  })
+
+  it('调用后端诊断并逐步推进步骤：结束后 loading 关闭、步骤停在末项', async () => {
+    const { wrapper } = await mountPage()
+    const s = state(wrapper)
+    s.selectedPoint = 'p1'
+
+    vi.useFakeTimers()
+    await s.runDiagnosis()
+    expect(diagnosePointView).toHaveBeenCalledWith('p1')
+    expect(s.result).toMatchObject({ status: 'healthy', suggestion: '链路与数据解析均正常' })
+    expect(s.result.steps).toHaveLength(2)
+    expect(s.diagnosing).toBe(true)
+    expect(s.activeStep).toBe(0)
+
+    await vi.advanceTimersByTimeAsync(400)
+    expect(s.activeStep).toBe(1)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(s.activeStep).toBe(2)
+    await vi.advanceTimersByTimeAsync(400)
+    expect(s.activeStep).toBe(2)
+    expect(s.diagnosing).toBe(false)
+  })
+
+  it('状态词映射：healthy/degraded/offline → 徽章色与中文', async () => {
+    const { wrapper } = await mountPage()
+    const s = state(wrapper)
+
+    s.result = diagResult({ status: 'healthy' })
+    expect(s.statusType).toBe('success')
+    expect(s.statusLabel).toBe('健康')
+
+    s.result = diagResult({ status: 'degraded' })
+    expect(s.statusType).toBe('warning')
+    expect(s.statusLabel).toBe('降级')
+
+    s.result = diagResult({ status: 'offline' })
+    expect(s.statusType).toBe('danger')
+    expect(s.statusLabel).toBe('离线')
+
+    s.result = null
+    expect(s.statusType).toBe('info')
+    expect(s.statusLabel).toBe('')
+  })
+
+  it('步骤状态词映射到 Element Plus 的进度状态', async () => {
+    const { wrapper } = await mountPage()
+    const s = state(wrapper)
+
+    expect(s.stepStatus('pass')).toBe('success')
+    expect(s.stepStatus('fail')).toBe('error')
+    expect(s.stepStatus('warning')).toBe('warning')
+    expect(s.stepStatus('pending')).toBe('process')
+  })
+
+  it('结果标题优先显示点位名称，找不到名称时回退 ID', async () => {
+    const { wrapper } = await mountPage()
+    const s = state(wrapper)
+
+    s.selectedPoint = 'p1'
+    expect(s.selectedPointName).toBe('电压')
+
+    s.selectedPoint = 'p9'
+    expect(s.selectedPointName).toBe('p9')
+  })
+
+  it('重新选择点位会清空上一次诊断结果', async () => {
+    const { wrapper } = await mountPage()
+    const s = state(wrapper)
+    s.result = diagResult()
+
+    s.selectedPoint = 'p2'
+    await flushPromises()
+    expect(s.result).toBeNull()
+  })
+
+  it('未选点位时开始诊断是空操作', async () => {
+    const { wrapper } = await mountPage()
+    const s = state(wrapper)
+
+    await s.runDiagnosis()
+    expect(diagnosePointView).not.toHaveBeenCalled()
+  })
+
+  it('诊断结果渲染到页面：标题、建议与步骤名称', async () => {
+    const { wrapper } = await mountPage()
+    const s = state(wrapper)
+    s.selectedPoint = 'p1'
+
+    vi.useFakeTimers()
+    await s.runDiagnosis()
+    await vi.advanceTimersByTimeAsync(2000)
+    vi.useRealTimers()
+    await flushPromises()
+
+    expect(wrapper.text()).toContain('诊断结果 - 电压')
+    expect(wrapper.text()).toContain('链路与数据解析均正常')
+    expect(wrapper.text()).toContain('通信链路')
+    expect(wrapper.text()).toContain('从站响应')
+  })
+})

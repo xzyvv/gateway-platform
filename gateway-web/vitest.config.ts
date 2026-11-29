@@ -84,42 +84,41 @@ export default defineConfig({
         '*.config.ts',
         '*.config.js',
       ],
-      // 分目录阈值：2026-11-03 按**全量口径**实测（covered/total 聚合）下取整、
-      // 留约 3pp 波动余量设定，定位是各目录的「防回落地板」，补测试时只许上调、
-      // 不许下调。分组按一级目录互斥；未匹配任何 glob 的文件（如 src 根下与
-      // src/app 下文件）适用顶层兜底阈值。
+      // 分目录阈值：按**全量口径**实测（covered/total 聚合）下取整、留约 3pp 波动余量设定，
+      // 定位是各目录的「防回落地板」，补测试时只许上调、不许下调。分组按一级目录互斥；
+      // 未匹配任何 glob 的文件（如 src 根下与 src/app 下文件）适用顶层兜底阈值。
       // 未列出的指标（如 router/types 的 functions/branches 当前无意义）表示该组不检查。
       //
-      // 全量实测基线（2026-11-03，D1 第五批后，1978 tests / 215 files）：
-      //   total        lines 66.22 / funcs 59.87 / branches 56.64 / stmts 63.45
-      //   api          lines 74.80 / funcs 67.55 / branches 75.00 / stmts 74.12
-      //   components   lines 75.25 / funcs 70.29 / branches 67.04 / stmts 73.38
-      //   composables  lines 64.86 / funcs 62.49 / branches 48.65 / stmts 61.58
+      // 全量实测基线（2026-11-29，2517 tests / 264 files；阈值 = 实测下取整 − 3pp）：
+      //   total        lines 71.35 / funcs 63.94 / branches 62.06 / stmts 68.38
+      //   api          lines 77.69 / funcs 68.03 / branches 77.00 / stmts 76.83
+      //   components   lines 80.79 / funcs 77.85 / branches 73.49 / stmts 78.97
+      //   composables  lines 68.96 / funcs 66.90 / branches 53.67 / stmts 65.56
       //   mock         lines 21.74 / funcs 35.00 / branches  9.09 / stmts 24.32
       //   router       lines 40.32 / branches 42.11 / stmts 40.58
-      //   stores       lines 72.73 / funcs 79.38 / branches 70.32 / stmts 72.77
+      //   stores       lines 81.65 / funcs 84.03 / branches 69.80 / stmts 80.75
       //   types        lines/statements 100
-      //   utils        lines 79.72 / funcs 73.73 / branches 67.38 / stmts 77.52
-      //   views        lines 61.75 / funcs 56.64 / branches 54.68 / stmts 58.98
-      //   （views 33.78 → 37.44 → 47.33 → 52.95 → 58.33 → 61.75：D1 第一批补采集调优/点位读写/健康报告，
+      //   utils        lines 87.39 / funcs 82.87 / branches 78.00 / stmts 85.54
+      //   views        lines 67.38 / funcs 60.56 / branches 60.13 / stmts 64.22
+      //   （views 33.78 → 37.44 → 47.33 → 52.95 → 58.33 → 61.75 → 67.38：D1 第一批补采集调优/点位读写/健康报告，
       //     第二批补交付验收/现场调试向导/通道转发/设备分组/实时监视五个 A 档页面，
       //     第三批补总线配置/配置导入导出/片段导入/读取性能测试/设备批量导入/批量写入，
       //     第四批补步骤序列/虚拟点位公式/总线负载/点位批量导入/蜂窝网络/设备健康评分，
       //     第五批补配置版本历史/配置体检/地址偏移/地址换算/设备模板/数据质量概览）
       thresholds: {
-        lines: 63,
-        functions: 56,
-        branches: 53,
-        statements: 60,
-        '**/src/api/**': { lines: 71, functions: 64, branches: 71, statements: 70 },
-        '**/src/components/**': { lines: 72, functions: 67, branches: 64, statements: 70 },
-        '**/src/composables/**': { lines: 61, functions: 59, branches: 45, statements: 58 },
+        lines: 68,
+        functions: 60,
+        branches: 59,
+        statements: 65,
+        '**/src/api/**': { lines: 74, functions: 65, branches: 74, statements: 73 },
+        '**/src/components/**': { lines: 77, functions: 74, branches: 70, statements: 75 },
+        '**/src/composables/**': { lines: 65, functions: 63, branches: 50, statements: 62 },
         '**/src/mock/**': { lines: 18, functions: 32, branches: 6, statements: 21 },
         '**/src/router/**': { lines: 37, statements: 37 },
-        '**/src/stores/**': { lines: 69, functions: 76, branches: 67, statements: 69 },
+        '**/src/stores/**': { lines: 78, functions: 81, branches: 66, statements: 77 },
         '**/src/types/**': { lines: 97, statements: 97 },
-        '**/src/utils/**': { lines: 76, functions: 71, branches: 64, statements: 74 },
-        '**/src/views/**': { lines: 58, functions: 53, branches: 51, statements: 55 },
+        '**/src/utils/**': { lines: 84, functions: 79, branches: 75, statements: 82 },
+        '**/src/views/**': { lines: 64, functions: 57, branches: 57, statements: 61 },
       },
     },
   },
