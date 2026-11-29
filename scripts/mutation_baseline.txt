@@ -10,62 +10,91 @@
 gateway-core/src/engine/formula.rs:32:22: replace && with || in is_formula_safe
 gateway-core/src/engine/formula.rs:33:18: replace + with * in is_formula_safe
 gateway-core/src/engine/formula.rs:33:22: replace < with > in is_formula_safe
-gateway-core/src/pipeline/vformula.rs:293:24: replace match guard t == want with true in Parser<'a>::expect
-gateway-core/src/pipeline/vformula.rs:376:13: delete match arm Some(Token::Op('+')) in Parser<'a>::parse_factor
-gateway-core/src/pipeline/vformula.rs:491:32: replace || with && in eval_call
+gateway-core/src/pipeline/vformula.rs:280:9: replace Parser<'a>::ensure_progress -> Result<(), FormulaError> with Ok(())
+gateway-core/src/pipeline/vformula.rs:291:24: replace match guard t == want with true in Parser<'a>::expect
+gateway-core/src/pipeline/vformula.rs:319:30: replace += with *= in Parser<'a>::parse_expr
+gateway-core/src/pipeline/vformula.rs:374:13: delete match arm Some(Token::Op('+')) in Parser<'a>::parse_factor
+gateway-core/src/pipeline/vformula.rs:489:32: replace || with && in eval_call
 gateway-core/src/queue/core/key.rs:143:5: replace set_file_permissions with ()
 gateway-core/src/queue/core/limit.rs:108:9: replace QueueHealth::label -> &'static str with ""
 gateway-core/src/queue/core/limit.rs:108:9: replace QueueHealth::label -> &'static str with "xyzzy"
 gateway-core/src/queue/core/limit.rs:20:5: replace update_queue_depth_metric with ()
 gateway-core/src/queue/core/limit.rs:26:5: replace update_in_flight_metric with ()
 gateway-core/src/queue/core/limit.rs:89:14: replace / with * in capacity_pressure_rows
-gateway-core/src/queue/core/task.rs:125:42: replace - with + in dequeue_with_backpressure
-gateway-core/src/queue/core/task.rs:125:42: replace - with / in dequeue_with_backpressure
-gateway-core/src/queue/core/task.rs:125:46: replace * with + in dequeue_with_backpressure
-gateway-core/src/queue/core/task.rs:125:46: replace * with / in dequeue_with_backpressure
-gateway-core/src/queue/core/task.rs:125:51: replace * with + in dequeue_with_backpressure
-gateway-core/src/queue/core/task.rs:125:51: replace * with / in dequeue_with_backpressure
-gateway-core/src/queue/core/task.rs:149:21: replace > with < in dequeue_with_backpressure
-gateway-core/src/queue/core/task.rs:149:21: replace > with == in dequeue_with_backpressure
-gateway-core/src/queue/core/task.rs:149:21: replace > with >= in dequeue_with_backpressure
-gateway-core/src/queue/core/task.rs:156:42: replace >= with < in dequeue_with_backpressure
-gateway-core/src/queue/core/task.rs:209:5: replace collapse_quietly with ()
-gateway-core/src/queue/core/task.rs:211:22: replace match guard r.superseded == 0 with false in collapse_quietly
-gateway-core/src/queue/core/task.rs:211:22: replace match guard r.superseded == 0 with true in collapse_quietly
-gateway-core/src/queue/core/task.rs:211:35: replace == with != in collapse_quietly
-gateway-core/src/queue/core/task.rs:99:9: replace || with && in is_disk_full_error
-gateway-core/src/queue/mod.rs:147:9: replace DataQueue::evicted_stats -> (i64, i64) with (-1, -1)
-gateway-core/src/queue/mod.rs:147:9: replace DataQueue::evicted_stats -> (i64, i64) with (-1, 0)
-gateway-core/src/queue/mod.rs:147:9: replace DataQueue::evicted_stats -> (i64, i64) with (-1, 1)
-gateway-core/src/queue/mod.rs:147:9: replace DataQueue::evicted_stats -> (i64, i64) with (0, -1)
-gateway-core/src/queue/mod.rs:147:9: replace DataQueue::evicted_stats -> (i64, i64) with (0, 0)
-gateway-core/src/queue/mod.rs:147:9: replace DataQueue::evicted_stats -> (i64, i64) with (0, 1)
-gateway-core/src/queue/mod.rs:147:9: replace DataQueue::evicted_stats -> (i64, i64) with (1, -1)
-gateway-core/src/queue/mod.rs:147:9: replace DataQueue::evicted_stats -> (i64, i64) with (1, 0)
-gateway-core/src/queue/mod.rs:147:9: replace DataQueue::evicted_stats -> (i64, i64) with (1, 1)
-gateway-core/src/queue/mod.rs:267:9: replace DataQueue::set_storage_retention_days with ()
-gateway-core/src/queue/mod.rs:287:29: delete ! in DataQueue::enqueue
-gateway-core/src/queue/mod.rs:307:31: replace > with >= in DataQueue::enqueue
-gateway-core/src/queue/mod.rs:322:23: delete ! in DataQueue::enqueue
-gateway-core/src/queue/mod.rs:387:24: replace > with < in DataQueue::flush_fallback
-gateway-core/src/queue/mod.rs:387:24: replace > with == in DataQueue::flush_fallback
-gateway-core/src/queue/mod.rs:431:29: replace < with <= in DataQueue::flush_fallback_sync
-gateway-core/src/queue/mod.rs:431:29: replace < with == in DataQueue::flush_fallback_sync
-gateway-core/src/queue/mod.rs:431:29: replace < with > in DataQueue::flush_fallback_sync
-gateway-core/src/queue/mod.rs:446:28: replace > with < in DataQueue::flush_fallback_sync
-gateway-core/src/queue/mod.rs:446:28: replace > with == in DataQueue::flush_fallback_sync
-gateway-core/src/queue/mod.rs:573:9: replace DataQueue::spawn_backlog_alarm_monitor with ()
-gateway-core/src/queue/mod.rs:596:38: replace > with < in DataQueue::spawn_backlog_alarm_monitor
-gateway-core/src/queue/mod.rs:596:38: replace > with == in DataQueue::spawn_backlog_alarm_monitor
-gateway-core/src/queue/mod.rs:596:38: replace > with >= in DataQueue::spawn_backlog_alarm_monitor
-gateway-core/src/queue/mod.rs:597:51: replace - with + in DataQueue::spawn_backlog_alarm_monitor
-gateway-core/src/queue/mod.rs:597:51: replace - with / in DataQueue::spawn_backlog_alarm_monitor
-gateway-core/src/queue/mod.rs:617:28: replace == with != in DataQueue::spawn_backlog_alarm_monitor
-gateway-core/src/queue/mod.rs:628:49: replace match guard has_consumer with false in DataQueue::spawn_backlog_alarm_monitor
-gateway-core/src/queue/mod.rs:628:49: replace match guard has_consumer with true in DataQueue::spawn_backlog_alarm_monitor
-gateway-core/src/queue/mod.rs:632:25: delete match arm QueueHealth::Backlog in DataQueue::spawn_backlog_alarm_monitor
-gateway-core/src/queue/mod.rs:636:25: delete match arm QueueHealth::Backpressure in DataQueue::spawn_backlog_alarm_monitor
-gateway-core/src/queue/mod.rs:725:9: replace <impl crate::engine::ports::DiskHealthSink for DataQueue>::set_disk_ok with ()
+gateway-core/src/queue/core/task/dequeue.rs:136:5: replace collapse_quietly with ()
+gateway-core/src/queue/core/task/dequeue.rs:138:22: replace match guard r.superseded == 0 with false in collapse_quietly
+gateway-core/src/queue/core/task/dequeue.rs:138:22: replace match guard r.superseded == 0 with true in collapse_quietly
+gateway-core/src/queue/core/task/dequeue.rs:138:35: replace == with != in collapse_quietly
+gateway-core/src/queue/core/task/dequeue.rs:35:42: replace - with + in dequeue_with_backpressure
+gateway-core/src/queue/core/task/dequeue.rs:35:42: replace - with / in dequeue_with_backpressure
+gateway-core/src/queue/core/task/dequeue.rs:35:46: replace * with + in dequeue_with_backpressure
+gateway-core/src/queue/core/task/dequeue.rs:35:46: replace * with / in dequeue_with_backpressure
+gateway-core/src/queue/core/task/dequeue.rs:35:51: replace * with + in dequeue_with_backpressure
+gateway-core/src/queue/core/task/dequeue.rs:35:51: replace * with / in dequeue_with_backpressure
+gateway-core/src/queue/core/task/dequeue.rs:59:21: replace > with < in dequeue_with_backpressure
+gateway-core/src/queue/core/task/dequeue.rs:59:21: replace > with == in dequeue_with_backpressure
+gateway-core/src/queue/core/task/dequeue.rs:59:21: replace > with >= in dequeue_with_backpressure
+gateway-core/src/queue/core/task/dequeue.rs:66:42: replace >= with < in dequeue_with_backpressure
+gateway-core/src/queue/core/task/diag_handlers.rs:33:5: replace stored_counts with ()
+gateway-core/src/queue/core/task/disk_full.rs:100:21: replace < with <= in disk_full_backoff_active
+gateway-core/src/queue/core/task/disk_full.rs:105:5: replace unix_now_secs -> u64 with 0
+gateway-core/src/queue/core/task/disk_full.rs:105:5: replace unix_now_secs -> u64 with 1
+gateway-core/src/queue/core/task/disk_full.rs:126:36: replace || with && in sync_degraded
+gateway-core/src/queue/core/task/disk_full.rs:126:45: replace > with < in sync_degraded
+gateway-core/src/queue/core/task/disk_full.rs:126:45: replace > with == in sync_degraded
+gateway-core/src/queue/core/task/disk_full.rs:126:45: replace > with >= in sync_degraded
+gateway-core/src/queue/core/task/disk_full.rs:40:9: replace || with && in is_disk_full_error
+gateway-core/src/queue/core/task/disk_full.rs:75:16: replace > with >= in reclaim_fallback_points
+gateway-core/src/queue/core/task/disk_full.rs:81:17: replace == with != in reclaim_fallback_points
+gateway-core/src/queue/core/task/enqueue.rs:126:24: replace > with >= in handle_enqueue
+gateway-core/src/queue/core/task/enqueue.rs:183:24: replace > with < in handle_enqueue
+gateway-core/src/queue/core/task/enqueue.rs:183:24: replace > with == in handle_enqueue
+gateway-core/src/queue/core/task/enqueue.rs:183:24: replace > with >= in handle_enqueue
+gateway-core/src/queue/core/task/enqueue.rs:97:48: replace + with * in handle_enqueue
+gateway-core/src/queue/core/task/fallback_flush.rs:115:24: replace > with < in flush_fallback_if_needed
+gateway-core/src/queue/core/task/fallback_flush.rs:115:24: replace > with == in flush_fallback_if_needed
+gateway-core/src/queue/core/task/fallback_flush.rs:115:24: replace > with >= in flush_fallback_if_needed
+gateway-core/src/queue/core/task/fallback_flush.rs:121:25: replace == with != in flush_fallback_if_needed
+gateway-core/src/queue/core/task/fallback_flush.rs:35:5: replace flush_fallback_if_needed with ()
+gateway-core/src/queue/core/task/fallback_flush.rs:94:44: replace + with * in flush_fallback_if_needed
+gateway-core/src/queue/core/task/fallback_flush.rs:94:44: replace + with - in flush_fallback_if_needed
+gateway-core/src/queue/mod.rs:149:66: replace > with < in DataQueue::set_disk_ok
+gateway-core/src/queue/mod.rs:149:66: replace > with == in DataQueue::set_disk_ok
+gateway-core/src/queue/mod.rs:149:66: replace > with >= in DataQueue::set_disk_ok
+gateway-core/src/queue/mod.rs:171:9: replace DataQueue::evicted_stats -> (i64, i64) with (-1, -1)
+gateway-core/src/queue/mod.rs:171:9: replace DataQueue::evicted_stats -> (i64, i64) with (-1, 0)
+gateway-core/src/queue/mod.rs:171:9: replace DataQueue::evicted_stats -> (i64, i64) with (-1, 1)
+gateway-core/src/queue/mod.rs:171:9: replace DataQueue::evicted_stats -> (i64, i64) with (0, -1)
+gateway-core/src/queue/mod.rs:171:9: replace DataQueue::evicted_stats -> (i64, i64) with (0, 0)
+gateway-core/src/queue/mod.rs:171:9: replace DataQueue::evicted_stats -> (i64, i64) with (0, 1)
+gateway-core/src/queue/mod.rs:171:9: replace DataQueue::evicted_stats -> (i64, i64) with (1, -1)
+gateway-core/src/queue/mod.rs:171:9: replace DataQueue::evicted_stats -> (i64, i64) with (1, 0)
+gateway-core/src/queue/mod.rs:171:9: replace DataQueue::evicted_stats -> (i64, i64) with (1, 1)
+gateway-core/src/queue/mod.rs:291:9: replace DataQueue::set_storage_retention_days with ()
+gateway-core/src/queue/mod.rs:311:29: delete ! in DataQueue::enqueue
+gateway-core/src/queue/mod.rs:333:31: replace > with >= in DataQueue::enqueue
+gateway-core/src/queue/mod.rs:348:23: delete ! in DataQueue::enqueue
+gateway-core/src/queue/mod.rs:417:24: replace > with < in DataQueue::flush_fallback
+gateway-core/src/queue/mod.rs:417:24: replace > with == in DataQueue::flush_fallback
+gateway-core/src/queue/mod.rs:417:24: replace > with >= in DataQueue::flush_fallback
+gateway-core/src/queue/mod.rs:467:29: replace < with <= in DataQueue::flush_fallback_sync
+gateway-core/src/queue/mod.rs:467:29: replace < with == in DataQueue::flush_fallback_sync
+gateway-core/src/queue/mod.rs:467:29: replace < with > in DataQueue::flush_fallback_sync
+gateway-core/src/queue/mod.rs:484:28: replace > with < in DataQueue::flush_fallback_sync
+gateway-core/src/queue/mod.rs:484:28: replace > with == in DataQueue::flush_fallback_sync
+gateway-core/src/queue/mod.rs:484:28: replace > with >= in DataQueue::flush_fallback_sync
+gateway-core/src/queue/mod.rs:619:9: replace DataQueue::spawn_backlog_alarm_monitor with ()
+gateway-core/src/queue/mod.rs:642:38: replace > with < in DataQueue::spawn_backlog_alarm_monitor
+gateway-core/src/queue/mod.rs:642:38: replace > with == in DataQueue::spawn_backlog_alarm_monitor
+gateway-core/src/queue/mod.rs:642:38: replace > with >= in DataQueue::spawn_backlog_alarm_monitor
+gateway-core/src/queue/mod.rs:643:51: replace - with + in DataQueue::spawn_backlog_alarm_monitor
+gateway-core/src/queue/mod.rs:643:51: replace - with / in DataQueue::spawn_backlog_alarm_monitor
+gateway-core/src/queue/mod.rs:663:28: replace == with != in DataQueue::spawn_backlog_alarm_monitor
+gateway-core/src/queue/mod.rs:674:49: replace match guard has_consumer with false in DataQueue::spawn_backlog_alarm_monitor
+gateway-core/src/queue/mod.rs:674:49: replace match guard has_consumer with true in DataQueue::spawn_backlog_alarm_monitor
+gateway-core/src/queue/mod.rs:678:25: delete match arm QueueHealth::Backlog in DataQueue::spawn_backlog_alarm_monitor
+gateway-core/src/queue/mod.rs:682:25: delete match arm QueueHealth::Backpressure in DataQueue::spawn_backlog_alarm_monitor
+gateway-core/src/queue/mod.rs:771:9: replace <impl crate::engine::ports::DiskHealthSink for DataQueue>::set_disk_ok with ()
 gateway-core/src/queue/storage/memory.rs:113:9: replace <impl QueueStorage for MemoryStorage>::in_flight_count -> i64 with -1
 gateway-core/src/queue/storage/memory.rs:113:9: replace <impl QueueStorage for MemoryStorage>::in_flight_count -> i64 with 0
 gateway-core/src/queue/storage/memory.rs:113:9: replace <impl QueueStorage for MemoryStorage>::in_flight_count -> i64 with 1
@@ -97,39 +126,42 @@ gateway-core/src/queue/storage/sqlite/history.rs:147:35: replace && with || in q
 gateway-core/src/queue/storage/sqlite/history.rs:147:47: replace < with <= in query_history_ex
 gateway-core/src/queue/storage/sqlite/history.rs:170:33: replace > with >= in query_raw_ex
 gateway-core/src/queue/storage/sqlite/history.rs:97:24: replace > with >= in query_history_ex
-gateway-core/src/queue/storage/sqlite/limit.rs:251:34: replace > with >= in SqliteStorage::enforce_queue_limit_with
-gateway-core/src/queue/storage/sqlite/limit.rs:260:74: replace > with < in SqliteStorage::enforce_queue_limit_with
-gateway-core/src/queue/storage/sqlite/limit.rs:260:74: replace > with == in SqliteStorage::enforce_queue_limit_with
-gateway-core/src/queue/storage/sqlite/limit.rs:313:24: replace < with <= in SqliteStorage::enforce_queue_limit_with
-gateway-core/src/queue/storage/sqlite/limit.rs:313:24: replace < with == in SqliteStorage::enforce_queue_limit_with
-gateway-core/src/queue/storage/sqlite/limit.rs:313:24: replace < with > in SqliteStorage::enforce_queue_limit_with
-gateway-core/src/queue/storage/sqlite/limit.rs:344:30: replace > with >= in SqliteStorage::enforce_queue_limit_with
-gateway-core/src/queue/storage/sqlite/limit.rs:345:27: replace / with * in SqliteStorage::enforce_queue_limit_with
-gateway-core/src/queue/storage/sqlite/limit.rs:35:5: replace is_fatal_storage_error -> bool with true
-gateway-core/src/queue/storage/sqlite/limit.rs:440:43: replace * with + in SqliteStorage::enqueue_batch
-gateway-core/src/queue/storage/sqlite/limit.rs:440:43: replace * with / in SqliteStorage::enqueue_batch
-gateway-core/src/queue/storage/sqlite/limit.rs:442:77: replace + with * in SqliteStorage::enqueue_batch
-gateway-core/src/queue/storage/sqlite/limit.rs:442:77: replace + with - in SqliteStorage::enqueue_batch
-gateway-core/src/queue/storage/sqlite/limit.rs:445:47: replace += with *= in SqliteStorage::enqueue_batch
-gateway-core/src/queue/storage/sqlite/limit.rs:445:47: replace += with -= in SqliteStorage::enqueue_batch
-gateway-core/src/queue/storage/sqlite/limit.rs:446:50: replace += with *= in SqliteStorage::enqueue_batch
-gateway-core/src/queue/storage/sqlite/limit.rs:446:50: replace += with -= in SqliteStorage::enqueue_batch
-gateway-core/src/queue/storage/sqlite/limit.rs:451:40: replace += with *= in SqliteStorage::enqueue_batch
-gateway-core/src/queue/storage/sqlite/limit.rs:451:40: replace += with -= in SqliteStorage::enqueue_batch
-gateway-core/src/queue/storage/sqlite/limit.rs:465:19: replace > with < in SqliteStorage::enqueue_batch
-gateway-core/src/queue/storage/sqlite/limit.rs:465:19: replace > with == in SqliteStorage::enqueue_batch
-gateway-core/src/queue/storage/sqlite/limit.rs:465:19: replace > with >= in SqliteStorage::enqueue_batch
-gateway-core/src/queue/storage/sqlite/limit.rs:474:24: replace > with < in SqliteStorage::enqueue_batch
-gateway-core/src/queue/storage/sqlite/limit.rs:474:24: replace > with == in SqliteStorage::enqueue_batch
-gateway-core/src/queue/storage/sqlite/limit.rs:474:24: replace > with >= in SqliteStorage::enqueue_batch
-gateway-core/src/queue/storage/sqlite/limit.rs:77:18: replace > with < in insert_sql_for_rows
-gateway-core/src/queue/storage/sqlite/limit.rs:77:18: replace > with == in insert_sql_for_rows
-gateway-core/src/queue/storage/sqlite/limit.rs:77:18: replace > with >= in insert_sql_for_rows
-gateway-core/src/queue/storage/sqlite/limit.rs:799:20: replace > with >= in SqliteStorage::cleanup_old_records
-gateway-core/src/queue/storage/sqlite/limit.rs:811:24: replace > with < in SqliteStorage::cleanup_old_records
-gateway-core/src/queue/storage/sqlite/limit.rs:811:24: replace > with == in SqliteStorage::cleanup_old_records
-gateway-core/src/queue/storage/sqlite/limit.rs:811:24: replace > with >= in SqliteStorage::cleanup_old_records
-gateway-core/src/queue/storage/sqlite/limit.rs:825:9: replace SqliteStorage::wal_checkpoint_truncate with ()
+gateway-core/src/queue/storage/sqlite/limit.rs:182:34: replace > with >= in SqliteStorage::enforce_queue_limit_with
+gateway-core/src/queue/storage/sqlite/limit.rs:191:74: replace > with < in SqliteStorage::enforce_queue_limit_with
+gateway-core/src/queue/storage/sqlite/limit.rs:191:74: replace > with == in SqliteStorage::enforce_queue_limit_with
+gateway-core/src/queue/storage/sqlite/limit.rs:191:74: replace > with >= in SqliteStorage::enforce_queue_limit_with
+gateway-core/src/queue/storage/sqlite/limit.rs:244:24: replace < with <= in SqliteStorage::enforce_queue_limit_with
+gateway-core/src/queue/storage/sqlite/limit.rs:244:24: replace < with == in SqliteStorage::enforce_queue_limit_with
+gateway-core/src/queue/storage/sqlite/limit.rs:244:24: replace < with > in SqliteStorage::enforce_queue_limit_with
+gateway-core/src/queue/storage/sqlite/limit.rs:275:30: replace > with >= in SqliteStorage::enforce_queue_limit_with
+gateway-core/src/queue/storage/sqlite/limit.rs:276:27: replace / with * in SqliteStorage::enforce_queue_limit_with
+gateway-core/src/queue/storage/sqlite/limit.rs:284:70: replace > with >= in SqliteStorage::enforce_queue_limit_with
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:169:43: replace * with + in SqliteStorage::enqueue_batch
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:169:43: replace * with / in SqliteStorage::enqueue_batch
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:171:77: replace + with * in SqliteStorage::enqueue_batch
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:171:77: replace + with - in SqliteStorage::enqueue_batch
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:174:47: replace += with *= in SqliteStorage::enqueue_batch
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:174:47: replace += with -= in SqliteStorage::enqueue_batch
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:175:50: replace += with *= in SqliteStorage::enqueue_batch
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:175:50: replace += with -= in SqliteStorage::enqueue_batch
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:180:40: replace += with *= in SqliteStorage::enqueue_batch
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:180:40: replace += with -= in SqliteStorage::enqueue_batch
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:194:19: replace > with < in SqliteStorage::enqueue_batch
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:194:19: replace > with == in SqliteStorage::enqueue_batch
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:194:19: replace > with >= in SqliteStorage::enqueue_batch
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:203:24: replace > with < in SqliteStorage::enqueue_batch
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:203:24: replace > with == in SqliteStorage::enqueue_batch
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:203:24: replace > with >= in SqliteStorage::enqueue_batch
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:31:5: replace is_fatal_storage_error -> bool with true
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:73:18: replace > with < in insert_sql_for_rows
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:73:18: replace > with == in insert_sql_for_rows
+gateway-core/src/queue/storage/sqlite/limit/batch_io.rs:73:18: replace > with >= in insert_sql_for_rows
+gateway-core/src/queue/storage/sqlite/limit/retention.rs:105:24: replace > with >= in SqliteStorage::cleanup_old_records
+gateway-core/src/queue/storage/sqlite/limit/retention.rs:108:20: replace > with >= in SqliteStorage::cleanup_old_records
+gateway-core/src/queue/storage/sqlite/limit/retention.rs:120:24: replace > with < in SqliteStorage::cleanup_old_records
+gateway-core/src/queue/storage/sqlite/limit/retention.rs:120:24: replace > with == in SqliteStorage::cleanup_old_records
+gateway-core/src/queue/storage/sqlite/limit/retention.rs:120:24: replace > with >= in SqliteStorage::cleanup_old_records
+gateway-core/src/queue/storage/sqlite/limit/retention.rs:134:9: replace SqliteStorage::wal_checkpoint_truncate with ()
 gateway-core/src/queue/storage/sqlite/retention.rs:64:22: replace match guard n > 0 with false in run_retention_cleanup
 gateway-core/src/queue/storage/sqlite/retention.rs:64:22: replace match guard n > 0 with true in run_retention_cleanup
 gateway-core/src/queue/storage/sqlite/retention.rs:64:24: replace > with < in run_retention_cleanup
@@ -138,78 +170,353 @@ gateway-core/src/queue/storage/sqlite/retention.rs:64:24: replace > with >= in r
 gateway-core/src/queue/storage/sqlite/retention.rs:84:22: replace > with < in run_retention_cleanup
 gateway-core/src/queue/storage/sqlite/retention.rs:84:22: replace > with == in run_retention_cleanup
 gateway-core/src/queue/storage/sqlite/retention.rs:84:22: replace > with >= in run_retention_cleanup
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:179:14: replace <= with > in SqliteStorage::saturating_add
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:179:9: replace SqliteStorage::saturating_add with ()
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:195:16: replace - with + in SqliteStorage::unsent_estimate
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:203:30: replace > with >= in SqliteStorage::refresh_unsent_overflow
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:210:21: replace && with || in SqliteStorage::refresh_unsent_overflow
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:210:24: delete ! in SqliteStorage::refresh_unsent_overflow
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:218:19: delete ! in SqliteStorage::refresh_unsent_overflow
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:218:29: replace && with || in SqliteStorage::refresh_unsent_overflow
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:264:39: replace - with / in <impl QueueStorage for SqliteStorage>::enqueue_batch
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:29:36: replace * with +
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:29:41: replace * with +
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:313:31: replace > with >= in <impl QueueStorage for SqliteStorage>::enqueue_batch
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:427:21: replace > with < in <impl QueueStorage for SqliteStorage>::cleanup_stale_in_flight
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:427:21: replace > with == in <impl QueueStorage for SqliteStorage>::cleanup_stale_in_flight
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:442:9: replace <impl QueueStorage for SqliteStorage>::evicted_stats -> (i64, i64) with (-1, -1)
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:442:9: replace <impl QueueStorage for SqliteStorage>::evicted_stats -> (i64, i64) with (-1, 0)
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:442:9: replace <impl QueueStorage for SqliteStorage>::evicted_stats -> (i64, i64) with (-1, 1)
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:442:9: replace <impl QueueStorage for SqliteStorage>::evicted_stats -> (i64, i64) with (0, -1)
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:442:9: replace <impl QueueStorage for SqliteStorage>::evicted_stats -> (i64, i64) with (0, 0)
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:442:9: replace <impl QueueStorage for SqliteStorage>::evicted_stats -> (i64, i64) with (0, 1)
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:442:9: replace <impl QueueStorage for SqliteStorage>::evicted_stats -> (i64, i64) with (1, -1)
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:442:9: replace <impl QueueStorage for SqliteStorage>::evicted_stats -> (i64, i64) with (1, 0)
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:442:9: replace <impl QueueStorage for SqliteStorage>::evicted_stats -> (i64, i64) with (1, 1)
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:504:9: replace <impl QueueStorage for SqliteStorage>::needs_maintenance -> bool with false
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:542:9: replace <impl QueueStorage for SqliteStorage>::name -> &str with ""
-gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:542:9: replace <impl QueueStorage for SqliteStorage>::name -> &str with "xyzzy"
-gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:102:81: replace * with + in SqliteStorage::maintenance_impl
-gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:132:43: replace > with < in SqliteStorage::maintenance_impl
-gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:132:43: replace > with == in SqliteStorage::maintenance_impl
-gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:136:31: replace > with < in SqliteStorage::maintenance_impl
-gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:136:31: replace > with == in SqliteStorage::maintenance_impl
-gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:146:39: replace && with || in SqliteStorage::maintenance_impl
-gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:146:42: delete ! in SqliteStorage::maintenance_impl
-gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:151:23: delete ! in SqliteStorage::maintenance_impl
-gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:151:47: replace && with || in SqliteStorage::maintenance_impl
-gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:22:39: replace - with + in SqliteStorage::maintenance_impl
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:150:29: replace > with >= in SqliteStorage::cleanup_stale_in_flight_locked
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:183:14: replace <= with > in SqliteStorage::saturating_add
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:183:9: replace SqliteStorage::saturating_add with ()
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:199:16: replace - with + in SqliteStorage::unsent_estimate
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:207:30: replace > with >= in SqliteStorage::refresh_unsent_overflow
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:212:30: replace > with >= in SqliteStorage::refresh_unsent_overflow
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:214:21: replace && with || in SqliteStorage::refresh_unsent_overflow
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:214:24: delete ! in SqliteStorage::refresh_unsent_overflow
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:222:19: delete ! in SqliteStorage::refresh_unsent_overflow
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:222:29: replace && with || in SqliteStorage::refresh_unsent_overflow
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:268:39: replace - with / in <impl QueueStorage for SqliteStorage>::enqueue_batch
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:274:21: replace > with >= in <impl QueueStorage for SqliteStorage>::enqueue_batch
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:30:36: replace * with +
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:30:41: replace * with +
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:314:43: replace > with >= in <impl QueueStorage for SqliteStorage>::enqueue_batch
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:317:31: replace > with >= in <impl QueueStorage for SqliteStorage>::enqueue_batch
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:367:23: replace > with >= in <impl QueueStorage for SqliteStorage>::collapse_snapshot
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:431:21: replace > with < in <impl QueueStorage for SqliteStorage>::cleanup_stale_in_flight
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:431:21: replace > with == in <impl QueueStorage for SqliteStorage>::cleanup_stale_in_flight
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:431:21: replace > with >= in <impl QueueStorage for SqliteStorage>::cleanup_stale_in_flight
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:446:9: replace <impl QueueStorage for SqliteStorage>::evicted_stats -> (i64, i64) with (-1, -1)
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:446:9: replace <impl QueueStorage for SqliteStorage>::evicted_stats -> (i64, i64) with (-1, 0)
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:446:9: replace <impl QueueStorage for SqliteStorage>::evicted_stats -> (i64, i64) with (-1, 1)
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:446:9: replace <impl QueueStorage for SqliteStorage>::evicted_stats -> (i64, i64) with (0, -1)
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:446:9: replace <impl QueueStorage for SqliteStorage>::evicted_stats -> (i64, i64) with (0, 0)
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:446:9: replace <impl QueueStorage for SqliteStorage>::evicted_stats -> (i64, i64) with (0, 1)
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:446:9: replace <impl QueueStorage for SqliteStorage>::evicted_stats -> (i64, i64) with (1, -1)
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:446:9: replace <impl QueueStorage for SqliteStorage>::evicted_stats -> (i64, i64) with (1, 0)
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:446:9: replace <impl QueueStorage for SqliteStorage>::evicted_stats -> (i64, i64) with (1, 1)
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:508:9: replace <impl QueueStorage for SqliteStorage>::needs_maintenance -> bool with false
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:579:9: replace <impl QueueStorage for SqliteStorage>::name -> &str with ""
+gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:579:9: replace <impl QueueStorage for SqliteStorage>::name -> &str with "xyzzy"
+gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:120:43: replace > with < in SqliteStorage::maintenance_impl
+gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:120:43: replace > with == in SqliteStorage::maintenance_impl
+gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:120:43: replace > with >= in SqliteStorage::maintenance_impl
+gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:124:31: replace > with < in SqliteStorage::maintenance_impl
+gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:124:31: replace > with == in SqliteStorage::maintenance_impl
+gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:124:31: replace > with >= in SqliteStorage::maintenance_impl
+gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:134:39: replace && with || in SqliteStorage::maintenance_impl
+gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:134:42: delete ! in SqliteStorage::maintenance_impl
+gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:139:23: delete ! in SqliteStorage::maintenance_impl
+gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:139:47: replace && with || in SqliteStorage::maintenance_impl
 gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:22:39: replace - with / in SqliteStorage::maintenance_impl
-gateway-core/src/queue/storage/sqlite/wal.rs:58:38: replace * with +
-gateway-core/src/queue/storage/sqlite/wal.rs:58:45: replace * with +
-gateway-core/src/queue/storage/sqlite/wal.rs:58:45: replace * with /
-gateway-core/src/queue/storage/sqlite/wal.rs:68:43: replace * with +
-gateway-core/src/queue/storage/sqlite/wal.rs:68:50: replace * with +
-gateway-core/src/queue/storage/sqlite/wal.rs:68:50: replace * with /
-gateway-core/src/queue/storage/sqlite/wal.rs:98:5: replace check_wal_size with ()
-gateway-core/src/south/protocol/bacnet_mstp/frames.rs:120:34: replace + with - in parse_mstp_frame
-gateway-core/src/south/protocol/bacnet_mstp/frames.rs:121:20: replace < with > in parse_mstp_frame
+gateway-core/src/queue/storage/sqlite/sqlite_storage/maintenance.rs:90:81: replace * with + in SqliteStorage::maintenance_impl
+gateway-core/src/queue/storage/sqlite/wal.rs:102:38: replace * with +
+gateway-core/src/queue/storage/sqlite/wal.rs:102:45: replace * with +
+gateway-core/src/queue/storage/sqlite/wal.rs:102:45: replace * with /
+gateway-core/src/queue/storage/sqlite/wal.rs:112:43: replace * with +
+gateway-core/src/queue/storage/sqlite/wal.rs:112:50: replace * with +
+gateway-core/src/queue/storage/sqlite/wal.rs:112:50: replace * with /
+gateway-core/src/queue/storage/sqlite/wal.rs:81:12: delete ! in backup_db_online
 gateway-core/src/south/protocol/bacnet_mstp/frames.rs:160:34: replace || with && in extract_mstp_frame
 gateway-core/src/south/protocol/bacnet_mstp/frames.rs:173:21: replace > with == in extract_mstp_frame
 gateway-core/src/south/protocol/bacnet_mstp/frames.rs:173:21: replace > with >= in extract_mstp_frame
 gateway-core/src/south/protocol/bacnet_mstp/frames.rs:195:21: replace > with < in extract_mstp_frame
 gateway-core/src/south/protocol/bacnet_mstp/frames.rs:87:32: replace || with && in parse_mstp_frame
-gateway-core/src/south/protocol/bacnet_mstp/frames.rs:99:17: replace > with == in parse_mstp_frame
 gateway-core/src/south/protocol/bacnet_mstp/frames.rs:99:17: replace > with >= in parse_mstp_frame
 gateway-core/src/south/protocol/common/decode.rs:161:24: replace < with == in encode_value_by_type
 gateway-core/src/south/protocol/common/decode.rs:161:24: replace < with > in encode_value_by_type
-gateway-core/src/south/protocol/common/decode.rs:197:21: replace * with + in convert_value
-gateway-core/src/south/protocol/common/decode.rs:197:21: replace * with / in convert_value
-gateway-core/src/south/protocol/common/decode.rs:197:35: replace + with * in convert_value
-gateway-core/src/south/protocol/common/decode.rs:197:35: replace + with - in convert_value
 gateway-core/src/south/protocol/common/decode.rs:319:39: replace - with + in parse_bcd_address
 gateway-core/src/south/protocol/common/decode.rs:52:35: replace == with != in reorder_bytes
 gateway-core/src/south/protocol/dlt645/frames.rs:136:42: replace * with / in parse_data_id
 gateway-core/src/south/protocol/dlt645/frames.rs:145:24: replace << with >> in parse_data_id
+gateway-core/src/south/protocol/fins/frames.rs:104:5: replace parse_address -> CollectorResult<FinsArea> with CollectorResult::from(Default::default())
+gateway-core/src/south/protocol/fins/frames.rs:104:5: replace parse_address -> CollectorResult<FinsArea> with CollectorResult::from_iter([Default::default()])
+gateway-core/src/south/protocol/fins/frames.rs:104:5: replace parse_address -> CollectorResult<FinsArea> with CollectorResult::new()
+gateway-core/src/south/protocol/fins/frames.rs:104:5: replace parse_address -> CollectorResult<FinsArea> with CollectorResult::new(Default::default())
+gateway-core/src/south/protocol/fins/frames.rs:134:5: replace build_node_addr_request -> Vec<u8> with vec![0]
+gateway-core/src/south/protocol/fins/frames.rs:134:5: replace build_node_addr_request -> Vec<u8> with vec![1]
+gateway-core/src/south/protocol/fins/frames.rs:134:5: replace build_node_addr_request -> Vec<u8> with vec![]
+gateway-core/src/south/protocol/fins/frames.rs:145:5: replace build_fins_frame_request -> Vec<u8> with vec![0]
+gateway-core/src/south/protocol/fins/frames.rs:145:5: replace build_fins_frame_request -> Vec<u8> with vec![1]
+gateway-core/src/south/protocol/fins/frames.rs:145:5: replace build_fins_frame_request -> Vec<u8> with vec![]
+gateway-core/src/south/protocol/fins/frames.rs:147:30: replace + with * in build_fins_frame_request
+gateway-core/src/south/protocol/fins/frames.rs:147:30: replace + with - in build_fins_frame_request
+gateway-core/src/south/protocol/fins/frames.rs:156:5: replace fins_header -> Vec<u8> with vec![0]
+gateway-core/src/south/protocol/fins/frames.rs:156:5: replace fins_header -> Vec<u8> with vec![1]
+gateway-core/src/south/protocol/fins/frames.rs:156:5: replace fins_header -> Vec<u8> with vec![]
+gateway-core/src/south/protocol/fins/frames.rs:178:5: replace build_read_frame -> Vec<u8> with vec![0]
+gateway-core/src/south/protocol/fins/frames.rs:178:5: replace build_read_frame -> Vec<u8> with vec![1]
+gateway-core/src/south/protocol/fins/frames.rs:178:5: replace build_read_frame -> Vec<u8> with vec![]
+gateway-core/src/south/protocol/fins/frames.rs:196:5: replace build_write_frame -> Vec<u8> with vec![0]
+gateway-core/src/south/protocol/fins/frames.rs:196:5: replace build_write_frame -> Vec<u8> with vec![1]
+gateway-core/src/south/protocol/fins/frames.rs:196:5: replace build_write_frame -> Vec<u8> with vec![]
+gateway-core/src/south/protocol/fins/frames.rs:227:9: replace CpuControl::command_code -> (u8, u8) with (0, 0)
+gateway-core/src/south/protocol/fins/frames.rs:227:9: replace CpuControl::command_code -> (u8, u8) with (0, 1)
+gateway-core/src/south/protocol/fins/frames.rs:227:9: replace CpuControl::command_code -> (u8, u8) with (1, 0)
+gateway-core/src/south/protocol/fins/frames.rs:227:9: replace CpuControl::command_code -> (u8, u8) with (1, 1)
+gateway-core/src/south/protocol/fins/frames.rs:240:5: replace parse_cpu_control -> Option<CpuControl> with None
+gateway-core/src/south/protocol/fins/frames.rs:240:5: replace parse_cpu_control -> Option<CpuControl> with Some(Default::default())
+gateway-core/src/south/protocol/fins/frames.rs:243:9: delete match arm "RUN" in parse_cpu_control
+gateway-core/src/south/protocol/fins/frames.rs:244:9: delete match arm "STOP" in parse_cpu_control
+gateway-core/src/south/protocol/fins/frames.rs:257:5: replace build_cpu_control_frame -> Vec<u8> with vec![0]
+gateway-core/src/south/protocol/fins/frames.rs:257:5: replace build_cpu_control_frame -> Vec<u8> with vec![1]
+gateway-core/src/south/protocol/fins/frames.rs:257:5: replace build_cpu_control_frame -> Vec<u8> with vec![]
+gateway-core/src/south/protocol/fins/frames.rs:261:12: replace == with != in build_cpu_control_frame
+gateway-core/src/south/protocol/fins/frames.rs:276:5: replace read_tcp_response -> CollectorResult<FinsTcpResponse> with CollectorResult::from(Default::default())
+gateway-core/src/south/protocol/fins/frames.rs:276:5: replace read_tcp_response -> CollectorResult<FinsTcpResponse> with CollectorResult::from_iter([Default::default()])
+gateway-core/src/south/protocol/fins/frames.rs:276:5: replace read_tcp_response -> CollectorResult<FinsTcpResponse> with CollectorResult::new()
+gateway-core/src/south/protocol/fins/frames.rs:276:5: replace read_tcp_response -> CollectorResult<FinsTcpResponse> with CollectorResult::new(Default::default())
+gateway-core/src/south/protocol/fins/frames.rs:281:20: replace != with == in read_tcp_response
+gateway-core/src/south/protocol/fins/frames.rs:288:8: delete ! in read_tcp_response
+gateway-core/src/south/protocol/fins/frames.rs:309:22: replace < with <= in parse_node_addr_response
+gateway-core/src/south/protocol/fins/frames.rs:309:22: replace < with == in parse_node_addr_response
+gateway-core/src/south/protocol/fins/frames.rs:309:22: replace < with > in parse_node_addr_response
+gateway-core/src/south/protocol/fins/frames.rs:309:5: replace parse_node_addr_response -> CollectorResult<u8> with CollectorResult::from(0)
+gateway-core/src/south/protocol/fins/frames.rs:309:5: replace parse_node_addr_response -> CollectorResult<u8> with CollectorResult::from(1)
+gateway-core/src/south/protocol/fins/frames.rs:309:5: replace parse_node_addr_response -> CollectorResult<u8> with CollectorResult::from_iter([0])
+gateway-core/src/south/protocol/fins/frames.rs:309:5: replace parse_node_addr_response -> CollectorResult<u8> with CollectorResult::from_iter([1])
+gateway-core/src/south/protocol/fins/frames.rs:309:5: replace parse_node_addr_response -> CollectorResult<u8> with CollectorResult::new()
+gateway-core/src/south/protocol/fins/frames.rs:309:5: replace parse_node_addr_response -> CollectorResult<u8> with CollectorResult::new(0)
+gateway-core/src/south/protocol/fins/frames.rs:309:5: replace parse_node_addr_response -> CollectorResult<u8> with CollectorResult::new(1)
+gateway-core/src/south/protocol/fins/frames.rs:325:25: replace < with <= in parse_read_response
+gateway-core/src/south/protocol/fins/frames.rs:325:25: replace < with == in parse_read_response
+gateway-core/src/south/protocol/fins/frames.rs:325:25: replace < with > in parse_read_response
+gateway-core/src/south/protocol/fins/frames.rs:325:5: replace parse_read_response -> CollectorResult<Vec<u8>> with CollectorResult::from(vec![0])
+gateway-core/src/south/protocol/fins/frames.rs:325:5: replace parse_read_response -> CollectorResult<Vec<u8>> with CollectorResult::from(vec![1])
+gateway-core/src/south/protocol/fins/frames.rs:325:5: replace parse_read_response -> CollectorResult<Vec<u8>> with CollectorResult::from(vec![])
+gateway-core/src/south/protocol/fins/frames.rs:325:5: replace parse_read_response -> CollectorResult<Vec<u8>> with CollectorResult::from_iter([vec![0]])
+gateway-core/src/south/protocol/fins/frames.rs:325:5: replace parse_read_response -> CollectorResult<Vec<u8>> with CollectorResult::from_iter([vec![1]])
+gateway-core/src/south/protocol/fins/frames.rs:325:5: replace parse_read_response -> CollectorResult<Vec<u8>> with CollectorResult::from_iter([vec![]])
+gateway-core/src/south/protocol/fins/frames.rs:325:5: replace parse_read_response -> CollectorResult<Vec<u8>> with CollectorResult::new()
+gateway-core/src/south/protocol/fins/frames.rs:325:5: replace parse_read_response -> CollectorResult<Vec<u8>> with CollectorResult::new(vec![0])
+gateway-core/src/south/protocol/fins/frames.rs:325:5: replace parse_read_response -> CollectorResult<Vec<u8>> with CollectorResult::new(vec![1])
+gateway-core/src/south/protocol/fins/frames.rs:325:5: replace parse_read_response -> CollectorResult<Vec<u8>> with CollectorResult::new(vec![])
+gateway-core/src/south/protocol/fins/frames.rs:334:12: replace != with == in parse_read_response
+gateway-core/src/south/protocol/fins/frames.rs:334:26: replace || with && in parse_read_response
+gateway-core/src/south/protocol/fins/frames.rs:334:33: replace != with == in parse_read_response
+gateway-core/src/south/protocol/fins/frames.rs:339:13: replace != with == in parse_read_response
+gateway-core/src/south/protocol/fins/frames.rs:339:18: replace || with && in parse_read_response
+gateway-core/src/south/protocol/fins/frames.rs:339:26: replace != with == in parse_read_response
+gateway-core/src/south/protocol/fins/frames.rs:353:25: replace < with <= in parse_read_end_code
+gateway-core/src/south/protocol/fins/frames.rs:353:25: replace < with == in parse_read_end_code
+gateway-core/src/south/protocol/fins/frames.rs:353:25: replace < with > in parse_read_end_code
+gateway-core/src/south/protocol/fins/frames.rs:353:5: replace parse_read_end_code -> CollectorResult<u16> with CollectorResult::from(0)
+gateway-core/src/south/protocol/fins/frames.rs:353:5: replace parse_read_end_code -> CollectorResult<u16> with CollectorResult::from(1)
+gateway-core/src/south/protocol/fins/frames.rs:353:5: replace parse_read_end_code -> CollectorResult<u16> with CollectorResult::from_iter([0])
+gateway-core/src/south/protocol/fins/frames.rs:353:5: replace parse_read_end_code -> CollectorResult<u16> with CollectorResult::from_iter([1])
+gateway-core/src/south/protocol/fins/frames.rs:353:5: replace parse_read_end_code -> CollectorResult<u16> with CollectorResult::new()
+gateway-core/src/south/protocol/fins/frames.rs:353:5: replace parse_read_end_code -> CollectorResult<u16> with CollectorResult::new(0)
+gateway-core/src/south/protocol/fins/frames.rs:353:5: replace parse_read_end_code -> CollectorResult<u16> with CollectorResult::new(1)
+gateway-core/src/south/protocol/fins/frames.rs:360:12: replace != with == in parse_read_end_code
+gateway-core/src/south/protocol/fins/frames.rs:360:31: replace || with && in parse_read_end_code
+gateway-core/src/south/protocol/fins/frames.rs:360:38: replace != with == in parse_read_end_code
+gateway-core/src/south/protocol/fins/frames.rs:365:33: replace << with >> in parse_read_end_code
+gateway-core/src/south/protocol/fins/frames.rs:365:39: replace | with & in parse_read_end_code
+gateway-core/src/south/protocol/fins/frames.rs:365:39: replace | with ^ in parse_read_end_code
+gateway-core/src/south/protocol/fins/frames.rs:374:25: replace < with <= in parse_write_response
+gateway-core/src/south/protocol/fins/frames.rs:374:25: replace < with == in parse_write_response
+gateway-core/src/south/protocol/fins/frames.rs:374:25: replace < with > in parse_write_response
+gateway-core/src/south/protocol/fins/frames.rs:374:5: replace parse_write_response -> CollectorResult<()> with CollectorResult::from(())
+gateway-core/src/south/protocol/fins/frames.rs:374:5: replace parse_write_response -> CollectorResult<()> with CollectorResult::from_iter([()])
+gateway-core/src/south/protocol/fins/frames.rs:374:5: replace parse_write_response -> CollectorResult<()> with CollectorResult::new(())
+gateway-core/src/south/protocol/fins/frames.rs:374:5: replace parse_write_response -> CollectorResult<()> with CollectorResult::new()
+gateway-core/src/south/protocol/fins/frames.rs:383:12: replace != with == in parse_write_response
+gateway-core/src/south/protocol/fins/frames.rs:383:26: replace || with && in parse_write_response
+gateway-core/src/south/protocol/fins/frames.rs:383:33: replace != with == in parse_write_response
+gateway-core/src/south/protocol/fins/frames.rs:388:13: replace != with == in parse_write_response
+gateway-core/src/south/protocol/fins/frames.rs:388:18: replace || with && in parse_write_response
+gateway-core/src/south/protocol/fins/frames.rs:388:26: replace != with == in parse_write_response
+gateway-core/src/south/protocol/fins/frames.rs:400:5: replace decode_words -> Option<f64> with None
+gateway-core/src/south/protocol/fins/frames.rs:400:5: replace decode_words -> Option<f64> with Some(-1.0)
+gateway-core/src/south/protocol/fins/frames.rs:400:5: replace decode_words -> Option<f64> with Some(0.0)
+gateway-core/src/south/protocol/fins/frames.rs:400:5: replace decode_words -> Option<f64> with Some(1.0)
+gateway-core/src/south/protocol/fins/frames.rs:412:5: replace encode_words -> CollectorResult<Vec<u8>> with CollectorResult::from(vec![0])
+gateway-core/src/south/protocol/fins/frames.rs:412:5: replace encode_words -> CollectorResult<Vec<u8>> with CollectorResult::from(vec![1])
+gateway-core/src/south/protocol/fins/frames.rs:412:5: replace encode_words -> CollectorResult<Vec<u8>> with CollectorResult::from(vec![])
+gateway-core/src/south/protocol/fins/frames.rs:412:5: replace encode_words -> CollectorResult<Vec<u8>> with CollectorResult::from_iter([vec![0]])
+gateway-core/src/south/protocol/fins/frames.rs:412:5: replace encode_words -> CollectorResult<Vec<u8>> with CollectorResult::from_iter([vec![1]])
+gateway-core/src/south/protocol/fins/frames.rs:412:5: replace encode_words -> CollectorResult<Vec<u8>> with CollectorResult::from_iter([vec![]])
+gateway-core/src/south/protocol/fins/frames.rs:412:5: replace encode_words -> CollectorResult<Vec<u8>> with CollectorResult::new()
+gateway-core/src/south/protocol/fins/frames.rs:412:5: replace encode_words -> CollectorResult<Vec<u8>> with CollectorResult::new(vec![0])
+gateway-core/src/south/protocol/fins/frames.rs:412:5: replace encode_words -> CollectorResult<Vec<u8>> with CollectorResult::new(vec![1])
+gateway-core/src/south/protocol/fins/frames.rs:412:5: replace encode_words -> CollectorResult<Vec<u8>> with CollectorResult::new(vec![])
+gateway-core/src/south/protocol/fins/frames.rs:437:17: replace && with || in udp_reply_matches
+gateway-core/src/south/protocol/fins/frames.rs:437:42: replace == with != in udp_reply_matches
+gateway-core/src/south/protocol/fins/frames.rs:437:5: replace udp_reply_matches -> bool with false
+gateway-core/src/south/protocol/fins/frames.rs:437:5: replace udp_reply_matches -> bool with true
+gateway-core/src/south/protocol/fins/frames.rs:437:9: replace == with != in udp_reply_matches
+gateway-core/src/south/protocol/fins/frames.rs:57:5: replace area_from_prefix -> Option<(u8, u8)> with None
+gateway-core/src/south/protocol/fins/frames.rs:57:5: replace area_from_prefix -> Option<(u8, u8)> with Some((0, 0))
+gateway-core/src/south/protocol/fins/frames.rs:57:5: replace area_from_prefix -> Option<(u8, u8)> with Some((0, 1))
+gateway-core/src/south/protocol/fins/frames.rs:57:5: replace area_from_prefix -> Option<(u8, u8)> with Some((1, 0))
+gateway-core/src/south/protocol/fins/frames.rs:57:5: replace area_from_prefix -> Option<(u8, u8)> with Some((1, 1))
+gateway-core/src/south/protocol/fins/frames.rs:59:9: delete match arm "DM" | "D" in area_from_prefix
+gateway-core/src/south/protocol/fins/frames.rs:60:9: delete match arm "CIO" | "C" in area_from_prefix
+gateway-core/src/south/protocol/fins/frames.rs:61:9: delete match arm "WR" | "W" in area_from_prefix
+gateway-core/src/south/protocol/fins/frames.rs:62:9: delete match arm "HR" | "H" in area_from_prefix
+gateway-core/src/south/protocol/fins/frames.rs:63:9: delete match arm "AR" | "A" in area_from_prefix
+gateway-core/src/south/protocol/fins/frames.rs:64:9: delete match arm "EM" | "E" in area_from_prefix
+gateway-core/src/south/protocol/fins/frames.rs:76:5: replace parse_udp_target -> (String, Option<u8>) with ("xyzzy".into(), None)
+gateway-core/src/south/protocol/fins/frames.rs:76:5: replace parse_udp_target -> (String, Option<u8>) with ("xyzzy".into(), Some(0))
+gateway-core/src/south/protocol/fins/frames.rs:76:5: replace parse_udp_target -> (String, Option<u8>) with ("xyzzy".into(), Some(1))
+gateway-core/src/south/protocol/fins/frames.rs:76:5: replace parse_udp_target -> (String, Option<u8>) with (String::new(), None)
+gateway-core/src/south/protocol/fins/frames.rs:76:5: replace parse_udp_target -> (String, Option<u8>) with (String::new(), Some(0))
+gateway-core/src/south/protocol/fins/frames.rs:76:5: replace parse_udp_target -> (String, Option<u8>) with (String::new(), Some(1))
+gateway-core/src/south/protocol/mc/frames.rs:112:9: delete match arm "SD" in device_from_prefix
+gateway-core/src/south/protocol/mc/frames.rs:114:9: delete match arm "TN" in device_from_prefix
+gateway-core/src/south/protocol/mc/frames.rs:115:9: delete match arm "CN" in device_from_prefix
+gateway-core/src/south/protocol/mc/frames.rs:119:9: delete match arm "L" in device_from_prefix
+gateway-core/src/south/protocol/mc/frames.rs:120:9: delete match arm "F" in device_from_prefix
+gateway-core/src/south/protocol/mc/frames.rs:121:9: delete match arm "V" in device_from_prefix
+gateway-core/src/south/protocol/mc/frames.rs:122:9: delete match arm "B" in device_from_prefix
+gateway-core/src/south/protocol/mc/frames.rs:124:9: delete match arm "W" in device_from_prefix
+gateway-core/src/south/protocol/mc/frames.rs:125:9: delete match arm "R" in device_from_prefix
+gateway-core/src/south/protocol/mc/frames.rs:126:9: delete match arm "Z" in device_from_prefix
+gateway-core/src/south/protocol/mc/frames.rs:127:9: delete match arm "T" in device_from_prefix
+gateway-core/src/south/protocol/mc/frames.rs:128:9: delete match arm "C" in device_from_prefix
+gateway-core/src/south/protocol/mc/frames.rs:143:9: delete match arm 0x9D in code_1e_from_code_3e
+gateway-core/src/south/protocol/mc/frames.rs:145:9: delete match arm 0xA0 in code_1e_from_code_3e
+gateway-core/src/south/protocol/mc/frames.rs:205:24: replace + with - in append_qna_body
+gateway-core/src/south/protocol/mc/frames.rs:309:34: replace / with % in build_write_words_request
+gateway-core/src/south/protocol/mc/frames.rs:309:34: replace / with * in build_write_words_request
+gateway-core/src/south/protocol/mc/frames.rs:311:9: delete match arm McFrameFormat::E4 in build_write_words_request
+gateway-core/src/south/protocol/mc/frames.rs:342:5: replace build_write_bit_request -> Vec<u8> with vec![0]
+gateway-core/src/south/protocol/mc/frames.rs:342:5: replace build_write_bit_request -> Vec<u8> with vec![1]
+gateway-core/src/south/protocol/mc/frames.rs:342:5: replace build_write_bit_request -> Vec<u8> with vec![]
+gateway-core/src/south/protocol/mc/frames.rs:344:9: delete match arm McFrameFormat::E4 in build_write_bit_request
+gateway-core/src/south/protocol/mc/frames.rs:441:19: replace < with > in parse_response_header_3e
+gateway-core/src/south/protocol/mc/frames.rs:463:19: replace < with > in parse_response_header_4e
+gateway-core/src/south/protocol/mc/frames.rs:496:18: replace < with > in parse_response_header_1e
+gateway-core/src/south/protocol/mc/frames.rs:502:26: replace | with ^ in parse_response_header_1e
 gateway-core/src/south/protocol/modbus/frames.rs:149:23: replace < with <= in parse_coils_response
 gateway-core/src/south/protocol/modbus/frames.rs:158:27: replace | with & in parse_coils_response
-gateway-core/src/south/protocol/modbus/frames.rs:218:22: replace < with <= in extract_modbus_frame
-gateway-core/src/south/protocol/modbus/frames.rs:226:26: replace < with <= in extract_modbus_frame
-gateway-core/src/south/protocol/modbus/frames.rs:226:26: replace < with == in extract_modbus_frame
-gateway-core/src/south/protocol/modbus/frames.rs:230:42: replace | with & in extract_modbus_frame
-gateway-core/src/south/protocol/modbus/frames.rs:230:61: replace << with >> in extract_modbus_frame
 gateway-core/src/south/protocol/modbus/frames.rs:245:36: replace || with && in extract_modbus_frame
 gateway-core/src/south/protocol/modbus/frames.rs:245:50: replace > with == in extract_modbus_frame
-gateway-core/src/south/protocol/modbus/frames.rs:245:50: replace > with >= in extract_modbus_frame
-gateway-core/src/south/protocol/modbus/frames.rs:272:13: delete match arm 0x05 | 0x06 | 0x0F | 0x10 | 0x16 in extract_modbus_frame
+gateway-core/src/south/protocol/modbus/frames.rs:279:30: replace < with <= in extract_modbus_frame
+gateway-core/src/south/protocol/modbus/frames.rs:279:30: replace < with == in extract_modbus_frame
+gateway-core/src/south/protocol/modbus/frames.rs:283:36: replace || with && in extract_modbus_frame
+gateway-core/src/south/protocol/modbus/frames.rs:283:50: replace > with == in extract_modbus_frame
+gateway-core/src/south/protocol/modbus/frames.rs:283:50: replace > with >= in extract_modbus_frame
+gateway-core/src/south/protocol/modbus/frames.rs:301:45: replace | with ^ in extract_modbus_frame
 gateway-core/src/south/protocol/modbus/frames.rs:42:31: replace * with / in build_write_multi_coils
+gateway-core/src/south/protocol/s7comm/frames/decode.rs:34:10: replace < with <= in int_in_range
+gateway-core/src/south/protocol/s7comm/frames/decode.rs:34:21: replace > with >= in int_in_range
+gateway-core/src/south/protocol/s7comm/frames/link.rs:29:32: replace | with ^ in build_cotp_connect
+gateway-core/src/south/protocol/s7comm/frames/link.rs:29:64: replace | with ^ in build_cotp_connect
+gateway-core/src/south/protocol/s7comm/frames/link.rs:83:18: replace < with <= in read_tpkt_frame
+gateway-core/src/south/protocol/s7comm/frames/read.rs:117:18: replace < with > in parse_read_response
+gateway-core/src/south/protocol/s7comm/frames/read.rs:156:27: replace < with > in parse_read_response
+gateway-core/src/south/protocol/s7comm/frames/read.rs:156:31: replace + with - in parse_read_response
+gateway-core/src/south/protocol/s7comm/frames/read.rs:163:23: replace < with > in parse_read_response
+gateway-core/src/south/protocol/s7comm/frames/read.rs:200:27: replace >> with << in build_read_var_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:218:20: replace < with <= in parse_read_response_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:218:20: replace < with == in parse_read_response_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:218:29: replace + with - in parse_read_response_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:22:23: replace >> with << in build_read_var
+gateway-core/src/south/protocol/s7comm/frames/read.rs:230:22: replace & with ^ in parse_read_response_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:230:22: replace & with | in parse_read_response_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:230:30: replace != with == in parse_read_response_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:231:41: replace > with < in parse_read_response_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:231:41: replace > with == in parse_read_response_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:231:41: replace > with >= in parse_read_response_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:232:40: replace > with < in parse_read_response_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:232:40: replace > with == in parse_read_response_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:232:40: replace > with >= in parse_read_response_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:23:23: replace >> with << in build_read_var
+gateway-core/src/south/protocol/s7comm/frames/read.rs:248:17: replace < with > in parse_read_response_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:253:18: replace < with > in parse_read_response_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:277:19: replace + with - in parse_read_response_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:283:29: replace + with * in parse_read_response_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:283:29: replace + with - in parse_read_response_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:287:24: replace + with - in parse_read_response_multi
+gateway-core/src/south/protocol/s7comm/frames/read.rs:49:27: replace >> with << in build_read_var
+gateway-core/src/south/protocol/s7comm/frames/read.rs:78:29: replace + with - in parse_read_response
+gateway-core/src/south/protocol/s7comm/frames/read.rs:82:17: replace < with <= in parse_read_response
+gateway-core/src/south/protocol/s7comm/frames/read.rs:82:17: replace < with == in parse_read_response
+gateway-core/src/south/protocol/s7comm/frames/read.rs:93:22: replace & with ^ in parse_read_response
+gateway-core/src/south/protocol/s7comm/frames/read.rs:93:22: replace & with | in parse_read_response
+gateway-core/src/south/protocol/s7comm/frames/read.rs:94:41: replace > with < in parse_read_response
+gateway-core/src/south/protocol/s7comm/frames/read.rs:94:41: replace > with == in parse_read_response
+gateway-core/src/south/protocol/s7comm/frames/read.rs:94:41: replace > with >= in parse_read_response
+gateway-core/src/south/protocol/s7comm/frames/read.rs:95:40: replace > with < in parse_read_response
+gateway-core/src/south/protocol/s7comm/frames/read.rs:95:40: replace > with == in parse_read_response
+gateway-core/src/south/protocol/s7comm/frames/read.rs:95:40: replace > with >= in parse_read_response
+gateway-core/src/south/protocol/s7comm/frames/spec.rs:29:35: replace * with / in ItemSpec::bit_address
+gateway-core/src/south/protocol/s7comm/frames/spec.rs:29:39: replace + with * in ItemSpec::bit_address
+gateway-core/src/south/protocol/s7comm/frames/spec.rs:29:39: replace + with - in ItemSpec::bit_address
+gateway-core/src/south/protocol/s7comm/frames/spec.rs:29:9: replace ItemSpec::bit_address -> [u8; 3] with [0; 3]
+gateway-core/src/south/protocol/s7comm/frames/spec.rs:31:18: replace >> with << in ItemSpec::bit_address
+gateway-core/src/south/protocol/s7comm/frames/spec.rs:32:18: replace >> with << in ItemSpec::bit_address
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:100:19: replace < with <= in parse_szl_response
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:100:19: replace < with == in parse_szl_response
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:133:19: replace || with && in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:137:43: replace > with < in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:137:43: replace > with == in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:137:43: replace > with >= in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:138:28: replace - with + in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:138:33: replace / with % in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:138:33: replace / with * in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:142:14: replace == with != in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:142:19: replace || with && in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:142:27: replace * with + in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:142:27: replace * with / in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:142:31: replace > with < in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:142:31: replace > with == in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:142:31: replace > with >= in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:142:45: replace && with || in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:143:27: replace / with % in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:143:27: replace / with * in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:150:15: replace < with <= in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:150:28: replace && with || in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:150:41: replace < with <= in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:153:13: replace += with *= in split_szl_records
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:52:27: replace >> with << in build_szl_request
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:63:20: replace < with <= in parse_szl_response
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:63:20: replace < with == in parse_szl_response
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:63:24: replace + with * in parse_szl_response
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:63:29: replace + with - in parse_szl_response
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:77:22: replace & with ^ in parse_szl_response
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:77:22: replace & with | in parse_szl_response
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:77:30: replace != with == in parse_szl_response
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:78:41: replace > with < in parse_szl_response
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:78:41: replace > with == in parse_szl_response
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:78:41: replace > with >= in parse_szl_response
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:79:40: replace > with < in parse_szl_response
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:79:40: replace > with == in parse_szl_response
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:79:40: replace > with >= in parse_szl_response
+gateway-core/src/south/protocol/s7comm/frames/szl.rs:94:17: replace < with > in parse_szl_response
+gateway-core/src/south/protocol/s7comm/frames/write.rs:116:17: replace < with > in parse_write_response
+gateway-core/src/south/protocol/s7comm/frames/write.rs:116:30: replace + with * in parse_write_response
+gateway-core/src/south/protocol/s7comm/frames/write.rs:116:30: replace + with - in parse_write_response
+gateway-core/src/south/protocol/s7comm/frames/write.rs:174:27: replace >> with << in build_write_var_multi
+gateway-core/src/south/protocol/s7comm/frames/write.rs:189:29: replace + with - in parse_write_response_multi
+gateway-core/src/south/protocol/s7comm/frames/write.rs:203:22: replace & with ^ in parse_write_response_multi
+gateway-core/src/south/protocol/s7comm/frames/write.rs:203:22: replace & with | in parse_write_response_multi
+gateway-core/src/south/protocol/s7comm/frames/write.rs:203:30: replace != with == in parse_write_response_multi
+gateway-core/src/south/protocol/s7comm/frames/write.rs:204:41: replace > with < in parse_write_response_multi
+gateway-core/src/south/protocol/s7comm/frames/write.rs:204:41: replace > with == in parse_write_response_multi
+gateway-core/src/south/protocol/s7comm/frames/write.rs:204:41: replace > with >= in parse_write_response_multi
+gateway-core/src/south/protocol/s7comm/frames/write.rs:205:40: replace > with < in parse_write_response_multi
+gateway-core/src/south/protocol/s7comm/frames/write.rs:205:40: replace > with == in parse_write_response_multi
+gateway-core/src/south/protocol/s7comm/frames/write.rs:205:40: replace > with >= in parse_write_response_multi
+gateway-core/src/south/protocol/s7comm/frames/write.rs:220:17: replace < with > in parse_write_response_multi
+gateway-core/src/south/protocol/s7comm/frames/write.rs:220:30: replace + with - in parse_write_response_multi
+gateway-core/src/south/protocol/s7comm/frames/write.rs:225:18: replace < with > in parse_write_response_multi
+gateway-core/src/south/protocol/s7comm/frames/write.rs:23:23: replace >> with << in build_write_var
+gateway-core/src/south/protocol/s7comm/frames/write.rs:248:17: replace < with > in parse_write_response_multi
+gateway-core/src/south/protocol/s7comm/frames/write.rs:24:23: replace >> with << in build_write_var
+gateway-core/src/south/protocol/s7comm/frames/write.rs:58:27: replace >> with << in build_write_var
+gateway-core/src/south/protocol/s7comm/frames/write.rs:68:29: replace + with - in parse_write_response
+gateway-core/src/south/protocol/s7comm/frames/write.rs:82:22: replace & with ^ in parse_write_response
+gateway-core/src/south/protocol/s7comm/frames/write.rs:82:22: replace & with | in parse_write_response
+gateway-core/src/south/protocol/s7comm/frames/write.rs:83:41: replace > with < in parse_write_response
+gateway-core/src/south/protocol/s7comm/frames/write.rs:83:41: replace > with == in parse_write_response
+gateway-core/src/south/protocol/s7comm/frames/write.rs:83:41: replace > with >= in parse_write_response
+gateway-core/src/south/protocol/s7comm/frames/write.rs:84:40: replace > with < in parse_write_response
+gateway-core/src/south/protocol/s7comm/frames/write.rs:84:40: replace > with == in parse_write_response
+gateway-core/src/south/protocol/s7comm/frames/write.rs:84:40: replace > with >= in parse_write_response
+gateway-core/src/south/protocol/s7comm/frames/write.rs:99:18: replace < with > in parse_write_response
