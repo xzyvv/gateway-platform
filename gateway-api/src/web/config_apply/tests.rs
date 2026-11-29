@@ -440,7 +440,7 @@ fn expanded_point_ids_must_be_unique_across_sources() {
 /// 失效方式是「调用点被改回普通入口」，一次断言即可守住注释里的豁免承诺。
 #[test]
 fn self_heal_reload_uses_quota_exempt_entry() {
-    let heal = include_str!("../heal.rs");
+    let heal = include_str!("../heal/actions.rs");
     assert!(
         heal.contains("config_apply::persist_then_apply_skip_quota(state, &old, &new)"),
         "自愈重载必须调用 persist_then_apply_skip_quota，否则 license 降级后无法恢复采集"
