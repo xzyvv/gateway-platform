@@ -127,6 +127,66 @@ describe('与后端码表对齐', () => {
 
     expect(mismatches, `前端常量名与后端不一致：\n${mismatches.join('\n')}`).toEqual([])
   })
+
+  /**
+   * 文档码表守卫：`docs/api-error-codes.md` 自称「唯一对外文档」，但此前码表是
+   * 纯手工副本，新增码时不会红。这里直接解析 §3 码表，与 `ALL_CODES` 双向核对，
+   * 让文档从「应该同步」变成「测试强制同步」。
+   */
+  describe('docs/api-error-codes.md 码表同步', () => {
+    const docCandidates = [
+      path.resolve(process.cwd(), '../docs/api-error-codes.md'),
+      path.resolve(process.cwd(), 'docs/api-error-codes.md'),
+    ]
+    const docPath = docCandidates.find((p) => existsSync(p))
+    if (!docPath) {
+      throw new Error(`找不到 docs/api-error-codes.md，已尝试：\n${docCandidates.join('\n')}`)
+    }
+    const docSrc = readFileSync(docPath, 'utf8')
+    const sectionStart = docSrc.indexOf('## 3. 码表')
+    const sectionEnd = docSrc.indexOf('## 4.', sectionStart)
+    const table =
+      sectionEnd > sectionStart ? docSrc.slice(sectionStart, sectionEnd) : docSrc.slice(sectionStart)
+
+    /** 文档 §3 码表：code → 常量名 */
+    const docCodes = new Map<number, string>()
+    for (const m of table.matchAll(/^\|\s*(\d+)\s*\|\s*([A-Z][A-Z0-9_]*)\s*\|/gm)) {
+      docCodes.set(Number(m[1]!), m[2]!)
+    }
+    const backendNameByCode = new Map<number, string>()
+    for (const [name, code] of declared) backendNameByCode.set(code, name)
+
+    it('解析结果自检：确实读到了 §3 码表', () => {
+      expect(sectionStart).toBeGreaterThan(-1)
+      expect(docCodes.size).toBeGreaterThan(30)
+    })
+
+    it('后端每个业务码，文档码表都有条目', () => {
+      const missing = backendCodes
+        .filter((code) => !docCodes.has(code))
+        .map((code) => `${code}(${backendNameByCode.get(code) ?? '<未登记>'})`)
+      expect(missing, `文档缺这些码: ${missing.join(', ')}`).toEqual([])
+    })
+
+    it('文档不登记后端码表里没有的码', () => {
+      // 0 / OK 是成功码，不在 ALL_CODES 中，需排除
+      const extra = [...docCodes.keys()].filter(
+        (code) => code !== 0 && !backendCodes.includes(code),
+      )
+      expect(extra, `文档多出这些后端未登记的码: ${extra.join(', ')}`).toEqual([])
+    })
+
+    it('同名码在两边的常量名一致', () => {
+      const mismatches = [...docCodes.entries()]
+        .filter(([code]) => code !== 0)
+        .filter(([code, docName]) => backendNameByCode.get(code) !== docName)
+        .map(
+          ([code, docName]) =>
+            `${code}: 文档=${docName} 后端=${backendNameByCode.get(code) ?? '<未登记>'}`,
+        )
+      expect(mismatches, `文档常量名与后端不一致：\n${mismatches.join('\n')}`).toEqual([])
+    })
+  })
 })
 
 /**

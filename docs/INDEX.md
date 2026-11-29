@@ -57,6 +57,7 @@ Gateway Platform 仓库所有文档的统一入口。按主题分类，便于快
 | [`docs/config-reload-matrix.md`](config-reload-matrix.md) | **配置生效矩阵**：每个配置分节保存后是热更、需重启还是纯元数据；含持久化/落盘失败语义与「新增分节必须做的 4 步」 |
 | [`docs/license-签发流程.md`](license-签发流程.md) | **许可证签发的顺序依赖**：公钥落地 → 装机取码 → 签发 → 校时 → 导入 → 配点，共 8 条「必须先于否则」依赖，逐条给出代码依据与现场可见现象 |
 | [`docs/故障处置卡.md`](故障处置卡.md) | 现场 6 类常见故障（证书过期 / License 到期 / NTP 失步 / 看门狗触发 / 网络切换 / 南向长时无响应）的判定入口、处置步骤与数据完整性核对口径 |
+| [`deploy/monitoring/prometheus-alerts.yaml`](../deploy/monitoring/prometheus-alerts.yaml) | **数据丢弃 / 静默降级告警规则**（Prometheus，6 条）：outbox 降级内存 / 队列淘汰 / 死信增长 / 持久化丢弃 / 进程失联；**抓取鉴权与部署步骤见 [deployment.md §8.9](architecture/deployment.md#89-监控抓取与告警)**（默认 `allow_anon_read=false`，必须配 Bearer token） |
 | [`docs/linux-branch-review.md`](linux-branch-review.md) | **Linux 专属分支审查报告**（部署前风险排除）：14 处 `cfg(target_os="linux")` 代码块清单、已修 **19 项** P0/P1 缺陷（两轮：看门狗 / OTA 变砖 / GPIO EBUSY / failover 静默断网 / 密钥权限竞态 / 优雅停机误复位 / A/B 回滚失效 / 并发写分区交错 / 北向静默无数据 / 心跳僵死检测失效 / 许可证指纹漂移）、跨平台纯函数化验证手段、长周期 soak 回归验证（3h 基线 + 2h post-fix，判定两次均通过）、真机验收清单 |
 
 ## 性能基线报告
@@ -80,7 +81,22 @@ Gateway Platform 仓库所有文档的统一入口。按主题分类，便于快
 | [`docs/functional-review-and-next-phase.md`](functional-review-and-next-phase.md) | 上一阶段功能评审结论：实测体量基线、三因子价值评估、去留决策与各轮落地记录 |
 | [`docs/functional-inventory-and-next-roadmap.md`](functional-inventory-and-next-roadmap.md) | 全量功能清单（后端 16 路由组 / 前端 10 Hub）+ SKU 与授权分层现状 + 下一阶段路线图（§4 行动项、§5 验收口径） |
 | [`docs/core-function-design-review-2026-11.md`](core-function-design-review-2026-11.md) | **核心功能设计级复核清单**（2026-11-20）：10 个核心功能域 + 15 项设计级缺口（读/写/配置/诊断，按 ROI 排序）+ 「为什么此前一直漏掉读写设计」根因复盘 |
-| [`docs/remaining-roi-backlog-2026-11.md`](remaining-roi-backlog-2026-11.md) | **剩余待办 ROI 推荐清单**（2026-11-21）：18 项剩余待办按 ROI 排序，每项用大白话标注「现在的毛病 / 现场会看到什么 / 工作量 / 价值 / 阻塞点」，附建议执行顺序 |
+| [`docs/remaining-roi-backlog-2026-11.md`](remaining-roi-backlog-2026-11.md) | ⚠️ **已被取代（历史存档）**：2026-11-21 的 18 项剩余待办清单。**现行待办以 [`docs/audit-2026-11/05-剩余项ROI推荐清单.md`](audit-2026-11/05-剩余项ROI推荐清单.md) 为准**（2026-11-28 刷新后仅剩 3 项）；本文件仅用于追溯当时的决策依据 |
+
+## 审计与债务（`docs/audit-2026-11/`）
+
+2026-11 全量功能摸底与多轮债务治理的**现行台账**。排期、验收与遗留项一律以本目录为准：
+
+| 文档 | 说明 |
+|---|---|
+| [`audit-2026-11/05-剩余项ROI推荐清单.md`](audit-2026-11/05-剩余项ROI推荐清单.md) | **现行待办总表**（2026-11-28 刷新）：全量待办合并后的 3 项剩余（ROI-14 / NB-06 / ROI-13），含工作量、价值、ROI 档与阻塞点 |
+| [`audit-2026-11/02-技术债务清单.md`](audit-2026-11/02-技术债务清单.md) | 债务登记册：63 条（P0 4 / P1 38 / P2 19 / P3 2），每条含现象、现场表现、file:line 证据、定级与建议动作 |
+| [`audit-2026-11/03-门禁基线与补强建议.md`](audit-2026-11/03-门禁基线与补强建议.md) | 门禁实测基线与补强方向（clippy / vue-tsc / chaos / 跨语言绑定 / 行数预算等） |
+| [`audit-2026-11/04-ROI推荐清单.md`](audit-2026-11/04-ROI推荐清单.md) | 后端第 1~7 批 ROI 清单与落地记录（已完成批次保留备查） |
+| [`audit-2026-11/18-前端第五轮债务ROI推荐清单.md`](audit-2026-11/18-前端第五轮债务ROI推荐清单.md) | 前端第五轮债务清单（当前剩余 0 项，A/B/C/D 档全部清零） |
+| [`audit-2026-11/01-功能摸底台账.md`](audit-2026-11/01-功能摸底台账.md) | 功能摸底台账：后端路由组 / 前端 Hub / 能力矩阵的实测基线 |
+| [`audit-2026-11/07-guard-check/`](audit-2026-11/07-guard-check/) | 数据链路 / 协议族 / 读写 / 重载四份守护缺口核对表 |
+| [`audit-2026-11/08-守护缺口总表.md`](audit-2026-11/08-守护缺口总表.md) | 93 条「没有测试盯着」的地方，归并为 9 批的补测计划与状态 |
 
 ## 设计文档（`docs/design/`）
 

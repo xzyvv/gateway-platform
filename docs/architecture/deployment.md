@@ -215,3 +215,28 @@ location / {
 排查现场性能问题请在 Linux 网关上看完整指标。
 
 ---
+
+### 8.9 监控抓取与告警
+
+网关在 `GET /api/metrics` 暴露 Prometheus 文本指标（`text/plain`，不走 JSON 信封）。
+**默认 `web.allow_anon_read=false`**，因此 Prometheus 抓取必须显式带鉴权，否则恒为 401：
+
+```yaml
+scrape_configs:
+  - job_name: gateway
+    metrics_path: /api/metrics
+    static_configs:
+      - targets: ["10.0.0.10:8080"]
+    authorization:
+      type: Bearer
+      credentials_file: /etc/prometheus/gateway.token   # 内容为 web.api_token 或只读 API 密钥
+```
+
+- 抓取账号优先用**只读 API 密钥**（不授予任何 `*:write`），不要直接用主 token。
+- 确需调试便利时才开 `web.allow_anon_read=true`——它会让同网段任意主机无需 token
+  读取全部 GET 只读接口，生产环境不推荐。
+- 告警规则见 [`deploy/monitoring/prometheus-alerts.yaml`](../../deploy/monitoring/prometheus-alerts.yaml)：
+  6 条，覆盖 outbox 降级内存 / 队列淘汰 / 死信增长 / 持久化丢弃 / 进程失联。
+- 规则全部按「5 分钟内增量」判定，避免累计值导致告警永不恢复；指标定义见
+  `gateway-core/src/engine/metrics/{queue_persist,alarm}.rs`。
+

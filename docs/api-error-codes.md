@@ -2,7 +2,9 @@
 
 本文是网关 HTTP API 业务码的唯一对外文档。代码侧唯一来源是
 `gateway-api/src/web/error_codes.rs`（常量 + `ALL_CODES`），前端文案表是
-`gateway-web/src/utils/errorCodes.ts`。三者由测试强制同步，不要在任何一侧手工「补一个码」。
+`gateway-web/src/utils/error/errorCodes.ts`。三者由
+`gateway-web/src/utils/error/errorCodes.spec.ts` 的跨语言守卫强制同步
+（含本文件 §3 码表），不要在任何一侧手工「补一个码」。
 
 ## 1. 响应信封
 

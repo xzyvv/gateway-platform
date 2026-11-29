@@ -37,7 +37,7 @@
 | `tier` | license 档位与配额用量 | ✅ |
 | `websocket` | WebSocket 连接状态 | ✅ |
 
-> ⚠️ **设备列表与网关配置当前不在 store**：设备列表由 `useDevices` 持有（仅 `DeviceList.vue` 消费），网关配置由 `stores/gateway.ts` 持有地址与版本而非完整配置体。完整配置的读写走 `api/config.ts` + `composables/config/useConfigActions.ts`。归属判定见 [`composables/README.md`](../gateway-web/src/composables/README.md) 的「Store vs Composable 边界」一节（该节自称此表的**唯一真源**）。
+> ⚠️ **设备列表与网关配置当前不在 store**：设备列表由 `useDevices` 持有（仅 `DeviceList.vue` 消费），网关配置由 `stores/gateway.ts` 持有地址与版本而非完整配置体。完整配置的读写走 `api/config.ts` + `composables/config/useConfigActions.ts`。归属判定见本文「核心原则」与「判断规则」两节（本文是 Store vs Composable 边界的**唯一真源**）。
 
 ## 典型 Composable 分类
 
@@ -72,7 +72,7 @@ ESLint 规则会 warn 新增的模块级 ref，防止无意中引入新的全局
 
 > **全局请求日志不在此表**：它已迁为 Pinia store `src/stores/requestLog.ts`（内部用 `shallowRef` + `triggerRef` 管理），没有对应的 `useRequestLog` composable。
 >
-> **登录会话也不在此表**：原为 `@singleton` 的 `composables/system/useSessions.ts` 已于 **DD-66** 上移为 Pinia store `src/stores/sessions.ts`（`useSessionsStore`）。理由：登录会话是**应用级状态**（跨路由 + 登录页 + 系统总览页），按 [`composables/README.md`](../gateway-web/src/composables/README.md)「Store vs Composable 边界」（唯一真源）应归 store；且原先它与 `stores/auth.ts` 互为静态 import，构成最后一组静态循环依赖。
+> **登录会话也不在此表**：原为 `@singleton` 的 `composables/system/useSessions.ts` 已于 **DD-66** 上移为 Pinia store `src/stores/sessions.ts`（`useSessionsStore`）。理由：登录会话是**应用级状态**（跨路由 + 登录页 + 系统总览页），按本文「核心原则 / 判断规则」（唯一真源）应归 store；且原先它与 `stores/auth.ts` 互为静态 import，构成最后一组静态循环依赖。
 
 > 后续如需 DevTools 追踪或 SSR 兼容，可逐步迁移到 Pinia store。
 
