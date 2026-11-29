@@ -56,20 +56,25 @@ if (-not (Test-Path $toolchainPath)) {
         $fail = $true
     }
 }
-$ciPath = ".github/workflows/ci.yml"
-if (Test-Path $ciPath) {
-    $ciContent = Get-Content $ciPath -Raw
-    $ciVers = @([regex]::Matches($ciContent, 'dtolnay/rust-toolchain@([0-9.]+)') | ForEach-Object { $_.Groups[1].Value } | Sort-Object -Unique)
-    if ($ciVers.Count -gt 1) {
-        Write-Host "FAIL: ci.yml 里存在多个不同的 toolchain 版本" -ForegroundColor Red
-        $ciVers | ForEach-Object { Write-Host "  $_" }
-        $fail = $true
-    } elseif ($toolchainVer -and $toolchainVer -ne $ciVers[0]) {
-        Write-Host "FAIL: rust-toolchain.toml channel=$toolchainVer != ci.yml @$($ciVers[0])" -ForegroundColor Red
-        $fail = $true
-    } else {
-        Write-Host "OK: 都是 $toolchainVer" -ForegroundColor Green
-    }
+# 工具链引用已从 ci.yml 收敛到复合 action（.github/actions/rust-setup/action.yml），
+# 这里同时扫 workflows 与 actions；只看 ci.yml 会取到空版本号并误报。
+$refFiles = @(Get-ChildItem -Path ".github/workflows/*.yml", ".github/actions/*/action.yml" -ErrorAction SilentlyContinue)
+$ciVers = @($refFiles | ForEach-Object {
+    [regex]::Matches((Get-Content $_.FullName -Raw), 'dtolnay/rust-toolchain@([0-9.]+)') |
+        ForEach-Object { $_.Groups[1].Value }
+} | Sort-Object -Unique)
+if ($ciVers.Count -gt 1) {
+    Write-Host "FAIL: CI 里存在多个不同的 toolchain 版本" -ForegroundColor Red
+    $ciVers | ForEach-Object { Write-Host "  $_" }
+    $fail = $true
+} elseif ($ciVers.Count -eq 0) {
+    Write-Host "FAIL: .github/ 下找不到 dtolnay/rust-toolchain@<version> 引用" -ForegroundColor Red
+    $fail = $true
+} elseif ($toolchainVer -and $toolchainVer -ne $ciVers[0]) {
+    Write-Host "FAIL: rust-toolchain.toml channel=$toolchainVer != CI @$($ciVers[0])" -ForegroundColor Red
+    $fail = $true
+} else {
+    Write-Host "OK: 都是 $toolchainVer" -ForegroundColor Green
 }
 
 Write-Host ""
