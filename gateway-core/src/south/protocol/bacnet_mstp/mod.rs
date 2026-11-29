@@ -238,7 +238,7 @@ impl Collector for BacnetMstpCollector {
             // 与本站在同一时刻到达时会被总线事务当作本次应答返回；不比较源站就会
             // 把别人的数据记到目标点位上。不一致即丢弃该帧、按本次尝试无应答处理
             // （总线事务一次只返回一帧，由调度器下一轮重新轮询）。
-            if resp_src != dest_addr as u8 {
+            if resp_src != dest_addr {
                 tracing::warn!(
                     "bacnet_mstp: drop reply from station {} while waiting for station {}",
                     resp_src,
