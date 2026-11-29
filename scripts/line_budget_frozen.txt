@@ -20,25 +20,11 @@
 #
 # 格式：<仓库相对路径><TAB><行数上限>，一行一个，# 开头为注释。
 #
-# `gateway-core/src/runtime/gateway.rs` 与 `gateway-core/src/south/bus/serial_task.rs`
 # 是本轮（ROI-49）补登记的**存量超限文件**：在基线建立之后它们各自涨过了 800 行，
 # 却没有同步登记，导致 C24 一直判「新增巨型文件」FAIL。这里按规则补登记并给硬上限
 # （登记时行数 + 100），存量从此不得再悄悄长；真正拆分另立任务（见
 # docs/audit-2026-11/04-ROI推荐清单.md 的剩余批次）。
-gateway-api/src/web/api/system/handlers/status.rs	1013
-gateway-api/src/web/heal.rs	962
-gateway-api/src/web/middleware/rate_limit.rs	963
-gateway-core/src/north/mqtt/mod.rs	962
-gateway-core/src/north/mqtt/outbox.rs	1126
-gateway-core/src/north/webhook/client.rs	1025
 # `pipeline/mod.rs` 是 2026-11-26~28 守卫补测批次（G-T1c/G-T2b 等）中涨过 800 行
 # 却未同步登记的存量超限文件，导致 C24 一直判「新增巨型文件」FAIL。
 # 这里按规则补登记并给硬上限（登记时 1015 行 + 100 余量）；
 # 真正拆分（采集/换算/虚拟点/质量各自的职责边界）另立任务，不在本次处理。
-gateway-core/src/pipeline/mod.rs	1115
-gateway-core/src/queue/core/task.rs	944
-gateway-core/src/queue/storage/sqlite/limit.rs	963
-gateway-core/src/runtime/gateway.rs	1112
-gateway-core/src/south/bus/serial_task.rs	905
-gateway-core/src/south/protocol/opcua/mod.rs	936
-gatewayd/src/bootstrap/helpers/assemble.rs	1010
