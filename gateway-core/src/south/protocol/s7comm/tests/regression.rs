@@ -53,3 +53,32 @@ async fn read_batch_chunks_by_negotiated_pdu_and_maps_by_index() {
         );
     }
 }
+
+// =====================================================================
+// 回归：TPKT 必须按声明长度精确读取（mutation 门禁 shard14 的 timeout 变异体）
+// =====================================================================
+
+/// `read_tpkt_frame` 里 `body_len = total_len - 4` 若被变异成 `+ 4`，本端会多等
+/// 4 字节：对端按声明长度发完就关写侧时，变异体只会在 EOF 上报错，原实现则正常返回。
+/// 没有这个用例时该变异体只能等 socket 超时，被门禁判成 timeout（一律拦下）。
+#[tokio::test]
+async fn tpkt_reads_exactly_the_declared_body_length() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut sock, _) = listener.accept().await.unwrap();
+        // total_len = 8 → 4 字节头 + 4 字节 body
+        sock.write_all(&[0x03, 0x00, 0x00, 0x08, 0xAA, 0xBB, 0xCC, 0xDD])
+            .await
+            .unwrap();
+        // 关闭写侧：body 之后立即 EOF，杜绝"对端还会再发"的歧义，也保证变异体不会挂死
+        sock.shutdown().await.unwrap();
+    });
+
+    let mut client = tokio::net::TcpStream::connect(addr).await.unwrap();
+    let body = crate::south::protocol::s7comm::frames::read_tpkt_frame(&mut client)
+        .await
+        .expect("按声明长度读完 4 字节 body 即应成功");
+    assert_eq!(body, vec![0xAA, 0xBB, 0xCC, 0xDD]);
+    server.await.unwrap();
+}
