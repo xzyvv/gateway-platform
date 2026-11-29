@@ -55,7 +55,7 @@ CI 会用 --check 模式校验。
 
 - [ ] 已更新 `docs/api-surface.md`（如有端点变更）
 - [ ] 已更新 `docs/INDEX.md`（如有页签变更）
-- [ ] 已更新路线图文档的状态标注（`docs/functional-inventory-and-next-roadmap.md` / `docs/functional-review-and-next-phase.md`）
+- [ ] 已更新待办/路线图状态标注（`docs/audit-2026-11/05-剩余项ROI推荐清单.md`；历史评审已归档到 `docs/archive/2026-11/`，不再维护）
 
 ## 备注
 

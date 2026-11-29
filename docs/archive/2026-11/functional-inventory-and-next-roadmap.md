@@ -1,5 +1,9 @@
 # 功能全景复核与下一阶段路线（主线 C）
 
+> ⚠️ **已归档（2026-11-03/04 第二版复评），仅作历史追溯。**
+> 现行路线图与待办只有一份：[audit-2026-11/05-剩余项ROI推荐清单.md](../../audit-2026-11/05-剩余项ROI推荐清单.md)。
+> 本文件的状态标注不再维护，请勿据此排期。
+
 > 复评日期：2026-11-03（第二次复评：主线 B 的 B0 / B3 / B4 已落地后重新核查）
 > 复核方式：代码级核查（能力位 + 调用点 + 端点清单 + 测试资产实测），非文档转述
 > 前序：[functional-inventory-and-next-roadmap.md 第一版](functional-review-and-next-phase.md) / [functional-review-and-next-phase.md](functional-review-and-next-phase.md)
@@ -10,7 +14,7 @@
 > 不做当前不需要的能力，如双机热备 / 云平台 / 数据分析平台）。
 > **它不构成对「优化补全现有功能」的约束**——现有功能的行为正确性、横切语义、失效可见性
 > 属于独立的评审维度，不受冻结约束。参见
-> [core-function-design-review-2026-11.md](core-function-design-review-2026-11.md)。
+> [core-function-design-review-2026-11.md](../../core-function-design-review-2026-11.md)。
 
 ---
 
@@ -38,7 +42,7 @@
 | 项 | 数量 | 依据 |
 |---|---|---|
 | Rust 源文件（core+api+gatewayd，含 tests/） | 468（其中非测试文件 367） | `Get-ChildItem -Recurse *.rs`（排除 target） |
-| HTTP 端点 | 16 路由组 / 144 唯一路径 / **173**「方法+路径」 | [docs/api-surface.md](api-surface.md)（脚本生成，CI 校验） |
+| HTTP 端点 | 16 路由组 / 144 唯一路径 / **173**「方法+路径」 | [docs/api-surface.md](../../api-surface.md)（脚本生成，CI 校验） |
 | 前端页面组件（.vue） | 199 | `Get-ChildItem -Recurse *.vue` |
 | 前端 Hub / 页签 | 10 个 Hub / 72 个页签 | `views/**/*Hub.vue` 的 `tabs` 数组逐个数 |
 | 南向协议族 | 12（+ common/registry/skeleton 三个基础设施模块） | `gateway-core/src/south/protocol/` |
@@ -52,7 +56,7 @@
 ### 1.2 后端功能域（16 组 / 173 端点，口径与 `api-surface.md` 一致）
 
 > 下表的分组 = 路由注册点（`*_routes` 函数），不是业务概念分组；端点数为
-> 「方法 + 路径」条数，与 [api-surface.md](api-surface.md) 的统计逐行一致。
+> 「方法 + 路径」条数，与 [api-surface.md](../../api-surface.md) 的统计逐行一致。
 
 | 路由组 | 端点 | 主要能力 | 定位归属 | B3 后变化 |
 |---|---|---|---|---|
@@ -137,7 +141,7 @@
 
 分工原则（与主流厂商一致）：**编译期只裁体积，License 只管规模上限**——不用 License 去约束「二进制里已经没有的东西」
 （用户付了钱发现内存没降会直接投诉），也不用 License 做功能开关（v2.0 已删除 6 个 feature gate，调试功能全免费）。
-详见 [docs/design/license-v2-quota.md](design/license-v2-quota.md)。
+详见 [docs/design/license-v2-quota.md](../../design/license-v2-quota.md)。
 
 **实测体积基线**（CI 作业 `sku size matrix`，Linux x86_64 release 构建，commit `4e02b47`，OPC UA 双向拆分后）：
 
@@ -193,7 +197,7 @@
 > 这一节记录的功能**不新增任何特性**，但它决定了前面 §1.1~§1.6 里那些「已闭环」的功能
 > 在真机上是否真的可用：`ProtectSystem=strict` 与 `DeviceAllow=` 白名单在 `open()` / `create()`
 > **之前**生效，代码全对也会被静默拒绝。详细取证与 systemd 源码依据见
-> [docs/linux-branch-review.md §10](linux-branch-review.md)。
+> [docs/linux-branch-review.md §10](../../linux-branch-review.md)。
 
 | 缺陷 | 现场表现 | 根因 | 修复 |
 |---|---|---|---|
@@ -219,20 +223,20 @@
 
 新增门禁 **C26** 把这条链路钉死：unit 有 `LogRateLimit*`、unit 里没有误写 `SystemMaxUse=`、
 `install.sh` 写 drop-in 且含两个限额项、`verify-deploy.sh` 查 drop-in 且核对 unit 限流。
-细节见 [docs/linux-branch-review.md §10.8](linux-branch-review.md)。
+细节见 [docs/linux-branch-review.md §10.8](../../linux-branch-review.md)。
 
 ### 1.9 容量规划：点位规模 → 磁盘占用的换算参考（文档侧补全）
 
 | 缺口 | 现场表现 | 根因 | 补全 |
 |---|---|---|---|
-| **P5-1 缺容量换算表** | 装机现场按点位规模拍脑袋配 eMMC：卡配小了**断网几小时就开始 FIFO 丢历史**（不报错，只是历史变短）；卡配大了白花钱 | 仓库里**完全没有**「点位规模 → 磁盘占用」的换算依据：`queue.max_rows` 默认 100 万行、聚合表按磁盘 2% 预算自适应、备份是完整文件副本——三个变量互相影响，但没有一个文档把它们连起来 | 新增 [docs/容量规划.md](容量规划.md)：三步换算（点位 × 周期 → 每天行数 → `max_rows` → 卡容量）、表 A~D、五项占用总账（原始库 / 备份副本 / 聚合表 / WAL / journald）、磁盘水位四档与现场自查命令 |
+| **P5-1 缺容量换算表** | 装机现场按点位规模拍脑袋配 eMMC：卡配小了**断网几小时就开始 FIFO 丢历史**（不报错，只是历史变短）；卡配大了白花钱 | 仓库里**完全没有**「点位规模 → 磁盘占用」的换算依据：`queue.max_rows` 默认 100 万行、聚合表按磁盘 2% 预算自适应、备份是完整文件副本——三个变量互相影响，但没有一个文档把它们连起来 | 新增 [docs/容量规划.md](../../容量规划.md)：三步换算（点位 × 周期 → 每天行数 → `max_rows` → 卡容量）、表 A~D、五项占用总账（原始库 / 备份副本 / 聚合表 / WAL / journald）、磁盘水位四档与现场自查命令 |
 | 连带：`max_rows` 默认值对多数现场不够 | 500 点位 / 5 秒周期下，默认 100 万行只够缓冲 **2.8 小时** | 默认值沿用「配置化前的硬编码 100 万」，从未按实际点位规模重算过 | 表 B 给出按缓冲时长（4/8/24/72 h）反查 `max_rows` 的表，并在「装机前准备清单」§9 速查表新增「断网几小时后历史少了最旧一段」条目 |
 | 连带：聚合表覆盖天数是反直觉的 | 现场以为「卡越大历史越长」，实际 5000 点位给 32 GB 卡，分钟桶历史也只有 **0.7 天** | 聚合表行数上限 = 磁盘 2% 预算，而每天桶数随点数线性增长——点数涨 50 倍，历史就短 50 倍 | 表 §4.1 单列「聚合覆盖天数」矩阵，并在「常见误配」里写明「长历史只能靠原始表 + 定期导出」 |
 
 > 这一节**不新增任何运行时功能**，与 §1.7 / §1.8 同属「把已交付能力的现场使用条件写下来」。
 > 全部数字可追到代码常量或生产 schema 实测（原始行 200 B 代码口径 / 145 B 实测，
 > 聚合行 96 B 代码口径 / 150 B 实测），代码依据索引见
-> [docs/容量规划.md §8](容量规划.md)。
+> [docs/容量规划.md §8](../../容量规划.md)。
 
 ---
 
@@ -297,7 +301,7 @@
 > **2026-11-21 修正**：上句「优化是负收益」的口径过宽。功能面冻结只排除**新增功能面**
 > （冗余重复开发、当前不需要的能力如双机热备），**不排除「优化补全现有功能」**——
 > 现有功能的行为正确性、横切语义、失效可见性属于独立维度，仍需持续复核。
-> 依据：[core-function-design-review-2026-11.md](core-function-design-review-2026-11.md)。
+> 依据：[core-function-design-review-2026-11.md](../../core-function-design-review-2026-11.md)。
 
 ### C1. 验证补强（3–4 天，价值最高 / 成本中）★ 本阶段主体
 
@@ -364,7 +368,7 @@
 > ② **体积优化**（§1.4 结尾的「行业 SKU 尚未切 opcua client-only」），需先确认现场是否依赖北向 UA Server。
 > 此前列为开放项的 IEC104「未建点位按 IOA 直读」调试端点已关闭——
 > `POST /api/protocol-tools/iec104/ioa-read` 已落地（见
-> [api-protocol-tools.md](api-protocol-tools.md) §4）。
+> [api-protocol-tools.md](../../api-protocol-tools.md) §4）。
 
 ### 明确不做（防止跑偏）
 

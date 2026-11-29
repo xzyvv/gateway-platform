@@ -76,12 +76,15 @@ Gateway Platform 仓库所有文档的统一入口。按主题分类，便于快
 
 ## 功能盘点与路线图
 
+现行路线图与待办状态**只有一份**：[`audit-2026-11/05-剩余项ROI推荐清单.md`](audit-2026-11/05-剩余项ROI推荐清单.md)（见下节「审计与债务」）。
+以下历史评审文件已归档到 `docs/archive/2026-11/`，只读追溯、不再维护状态：
+
 | 文档 | 说明 |
 |---|---|
-| [`docs/functional-review-and-next-phase.md`](functional-review-and-next-phase.md) | 上一阶段功能评审结论：实测体量基线、三因子价值评估、去留决策与各轮落地记录 |
-| [`docs/functional-inventory-and-next-roadmap.md`](functional-inventory-and-next-roadmap.md) | 全量功能清单（后端 16 路由组 / 前端 10 Hub）+ SKU 与授权分层现状 + 下一阶段路线图（§4 行动项、§5 验收口径） |
-| [`docs/core-function-design-review-2026-11.md`](core-function-design-review-2026-11.md) | **核心功能设计级复核清单**（2026-11-20）：10 个核心功能域 + 15 项设计级缺口（读/写/配置/诊断，按 ROI 排序）+ 「为什么此前一直漏掉读写设计」根因复盘 |
-| [`docs/remaining-roi-backlog-2026-11.md`](remaining-roi-backlog-2026-11.md) | ⚠️ **已被取代（历史存档）**：2026-11-21 的 18 项剩余待办清单。**现行待办以 [`docs/audit-2026-11/05-剩余项ROI推荐清单.md`](audit-2026-11/05-剩余项ROI推荐清单.md) 为准**（2026-11-28 刷新后仅剩 3 项）；本文件仅用于追溯当时的决策依据 |
+| [`docs/archive/2026-11/functional-review-and-next-phase.md`](archive/2026-11/functional-review-and-next-phase.md) | 2026-11-03 第一版功能盘点（历史） |
+| [`docs/archive/2026-11/functional-inventory-and-next-roadmap.md`](archive/2026-11/functional-inventory-and-next-roadmap.md) | 2026-11-03/04 第二版全量复核与主线 C 路线（历史） |
+| [`docs/archive/2026-11/remaining-roi-backlog-2026-11.md`](archive/2026-11/remaining-roi-backlog-2026-11.md) | 2026-11-21 的 18 项 ROI 清单（历史，已被 05 取代） |
+| [`docs/core-function-design-review-2026-11.md`](core-function-design-review-2026-11.md) | **核心功能设计级复核清单**（2026-11-20）：10 个核心功能域 + 15 项设计级缺口（读/写/配置/诊断，按 ROI 排序）+ 根因复盘（非路线图，仍保留） |
 
 ## 审计与债务（`docs/audit-2026-11/`）
 

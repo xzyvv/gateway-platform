@@ -7,8 +7,8 @@
 > 核心链路的设计从未被系统审视过；写路径的优化由用户主动提出才启动。
 >
 > 前序文档（**仍在仓库，但口径已过时，仅作历史记录**）：
-> - [functional-review-and-next-phase.md](functional-review-and-next-phase.md)（2026-11-03 第一版功能盘点）
-> - [functional-inventory-and-next-roadmap.md](functional-inventory-and-next-roadmap.md)（2026-11-03/04 第二版复评）
+> - [functional-review-and-next-phase.md](archive/2026-11/functional-review-and-next-phase.md)（2026-11-03 第一版功能盘点，已归档）
+> - [functional-inventory-and-next-roadmap.md](archive/2026-11/functional-inventory-and-next-roadmap.md)（2026-11-03/04 第二版复评，已归档）
 > - [architecture/read-write-invariants.md](architecture/read-write-invariants.md)（读写语义不变量清单，含 G-01~G-08 缺口）
 >
 > 本清单**不重复**上述文档的存量盘点，只补「设计层缺口」。

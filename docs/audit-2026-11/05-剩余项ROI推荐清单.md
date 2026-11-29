@@ -280,4 +280,4 @@
 - [02-技术债务清单.md](02-技术债务清单.md) — DD-01 ~ DD-63，含 file:line 证据
 - [08-守护缺口总表.md](08-守护缺口总表.md) — 93 条测试缺口逐条明细（本篇只做排期和评分）
 - [06-bug修复验证清单.md](06-bug修复验证清单.md) — 每批修完怎么验收
-- [remaining-roi-backlog-2026-11.md](../remaining-roi-backlog-2026-11.md) — 旧清单 ROI-01~27（剩余 ROI-09 / 13 / 14 / 15）
+- [remaining-roi-backlog-2026-11.md](../archive/2026-11/remaining-roi-backlog-2026-11.md) — 旧清单 ROI-01~27（剩余 ROI-09 / 13 / 14 / 15）

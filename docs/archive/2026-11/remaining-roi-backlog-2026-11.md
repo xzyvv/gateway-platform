@@ -1,12 +1,12 @@
 # 剩余待办 ROI 推荐清单（2026-11-21）
 
 > ⚠️ **本清单已被取代，仅作历史存档。现行待办请看
-> [docs/audit-2026-11/05-剩余项ROI推荐清单.md](audit-2026-11/05-剩余项ROI推荐清单.md)**
+> [audit-2026-11/05-剩余项ROI推荐清单.md](../../audit-2026-11/05-剩余项ROI推荐清单.md)**
 > （2026-11-28 刷新后仅剩 3 项：ROI-14 / NB-06 / ROI-13）。
 > 下文保留的是 2026-11-21 时点的 18 项清单与决策依据，其中多数条目已完成，
 > 不要再按本文件的编号排期。
 
-> 来源：[core-function-design-review-2026-11.md](core-function-design-review-2026-11.md) 的 15 项设计级缺口
+> 来源：[core-function-design-review-2026-11.md](../../core-function-design-review-2026-11.md) 的 15 项设计级缺口
 > + 5 项能力缺口中未完成的 4 项 + 已修但未回填的文档项
 > + ROI-16~18 三份审计文档查出的具体缺陷（E 档 ROI-19 ~ ROI-27）。
 >
@@ -209,7 +209,7 @@
 - **工作量**：**小-中**。每个协议族梳理一份表格 + 对照代码核对。约 1~2 天/族。
 - **价值**：**中**。本身不修 bug，但**把「以后再漏」的概率降下来**，并给这些协议族定下后续优化方向。
 - **依赖**：无。可与其它项并行。
-- **现状**：✅ 已完成。新增 [protocol-family-invariants.md](architecture/protocol-family-invariants.md)：6 个协议族各一张「不变量 / 代码依据 / 是否有测试守护 / 违反后的现场表现」表，共 44 条已有测试守护、39 条缺口；最该先补的是 OPC UA（单点 Bad 被计为链路失败）与 IEC101（不校验链路地址 / 公共地址）。
+- **现状**：✅ 已完成。新增 [protocol-family-invariants.md](../../architecture/protocol-family-invariants.md)：6 个协议族各一张「不变量 / 代码依据 / 是否有测试守护 / 违反后的现场表现」表，共 44 条已有测试守护、39 条缺口；最该先补的是 OPC UA（单点 Bad 被计为链路失败）与 IEC101（不校验链路地址 / 公共地址）。
 
 #### ✅ ROI-17 数据处理链路出一份不变量清单（管道 → 转换 → 质量 → 虚拟点 → 分发）
 - **现在的毛病**：中间处理环节（换算、质量规则、虚拟点位）没有「必须成立」的清单，只有零散单测。
@@ -217,7 +217,7 @@
 - **工作量**：**小-中**。梳理链路 + 写清单 + 补关键不变量测试。约 1~2 天。
 - **价值**：**中高**。中间链路是目前**最容易被忽略**的一段，也是「数据对不上」类故障的高发区。
 - **依赖**：无。
-- **现状**：✅ 已完成。新增 [data-pipeline-invariants.md](architecture/data-pipeline-invariants.md)：58 条可判定不变量（采集 / 换算与质量 / 虚拟点 / 队列 / 北向 / 跨阶段），其中 15 条完全无测试守护、3 条部分守护；最值得先补的三条已更新为 I-08（Bad 路径字段语义分叉）、I-52（阶段顺序）、I-56（时间语义）—— 原列的 I-28、I-49 已由 ROI-24 / ROI-23 补齐。
+- **现状**：✅ 已完成。新增 [data-pipeline-invariants.md](../../architecture/data-pipeline-invariants.md)：58 条可判定不变量（采集 / 换算与质量 / 虚拟点 / 队列 / 北向 / 跨阶段），其中 15 条完全无测试守护、3 条部分守护；最值得先补的三条已更新为 I-08（Bad 路径字段语义分叉）、I-52（阶段顺序）、I-56（时间语义）—— 原列的 I-28、I-49 已由 ROI-24 / ROI-23 补齐。
 
 #### ✅ ROI-18 热重载与在途事务的并发语义审计
 - **现在的毛病**：改配置重载时，**正在执行中的写事务会不会被作废、会不会写一半**？这一点只有代码里的一句注释，没有成体系的结论。
@@ -225,7 +225,7 @@
 - **工作量**：**小-中**。纯代码审查 + 写结论文档（现有代码已有 `abort_all()` 作废机制和计数，主要是要审清边界）。约 1~2 天。
 - **价值**：**中高**。**这是 ROI-12 的前置**，审完才知道热重载原子化该怎么改、改到什么程度。
 - **依赖**：**建议先于 ROI-12** 做。
-- **现状**：✅ 已完成。新增 [reload-inflight-semantics.md](architecture/reload-inflight-semantics.md)：reload 锁与写事务不互斥；`abort_all()` 只在 Modbus TCP 事务池且 reload 从不调用它；串口在途写被中断时可能「帧已写出却按可安全重试上报」，属重复写窗口；TCP 在途事务被 detach、旧连接可能继续完成写入。已列出 5 项未验证边界与对 ROI-12 的最小原子化边界建议。
+- **现状**：✅ 已完成。新增 [reload-inflight-semantics.md](../../architecture/reload-inflight-semantics.md)：reload 锁与写事务不互斥；`abort_all()` 只在 Modbus TCP 事务池且 reload 从不调用它；串口在途写被中断时可能「帧已写出却按可安全重试上报」，属重复写窗口；TCP 在途事务被 detach、旧连接可能继续完成写入。已列出 5 项未验证边界与对 ROI-12 的最小原子化边界建议。
 
 ---
 
@@ -250,7 +250,7 @@
 - **依赖**：**建议随 ROI-12 一起做**（最小原子化边界已由 ROI-18 给出）。
 
 #### ROI-21 OPC UA 单点 Bad 不该拆掉整条会话（UA-E2）
-- **现状**：✅ 已完成。单点读在 server 响应后先 `record_read_ok`，`extract_value` 失败只降级该点、不再 `record_read_failure`；Bad/Uncertain 统一填 `opcua_status_<StatusCode>:OTHER`（前缀避开北向细分关键字，后缀可被 `from_code` 还原）。回归测试 `opcua/tests.rs:312/335/347/371`（含真实服务端：连续读坏点不拆会话）。详见 [protocol-family-invariants.md](architecture/protocol-family-invariants.md) UA-E2 行。
+- **现状**：✅ 已完成。单点读在 server 响应后先 `record_read_ok`，`extract_value` 失败只降级该点、不再 `record_read_failure`；Bad/Uncertain 统一填 `opcua_status_<StatusCode>:OTHER`（前缀避开北向细分关键字，后缀可被 `from_code` 还原）。回归测试 `opcua/tests.rs:312/335/347/371`（含真实服务端：连续读坏点不拆会话）。详见 [protocol-family-invariants.md](../../architecture/protocol-family-invariants.md) UA-E2 行。
 - **现在的毛病**：单节点取不到值时走的也是 `record_read_failure`，与「整条链路读失败」共用同一个计数器；达到阈值就拆会话重建。
 - **现场会看到什么**：某个点位权限不足 / 已被设备删除 → 连续刷新把**整台设备**的会话拆掉，连带其它点位周期性闪断；页面只看到质量 Bad、没有原因，运维只能反复重连。
 - **工作量**：**小-中**。区分「单点失败」与「链路失败」两类计数，单点失败只降级该点质量、不计入拆会话阈值。约 1~2 天。
@@ -266,7 +266,7 @@
 - **依赖**：无（与 ROI-26 同属「应答归属校验」口径，可一起做；IEC101 已给出范式）。
 
 #### ROI-23 MQTT 的 `qos` 配置项要么生效，要么下线（I-49）
-- **现状**：✅ 已完成（选择「下线其它取值」）。`validate_qos` 只接受 1，0/2 在配置校验阶段返回 `invalid_qos`；发布与 outbox 仍恒为 QoS1。前端 QoS 选项同步收敛为「1 - 至少一次（固定）」。测试 `config/mqtt.rs:320`。详见 [data-pipeline-invariants.md](architecture/data-pipeline-invariants.md) I-49 行。
+- **现状**：✅ 已完成（选择「下线其它取值」）。`validate_qos` 只接受 1，0/2 在配置校验阶段返回 `invalid_qos`；发布与 outbox 仍恒为 QoS1。前端 QoS 选项同步收敛为「1 - 至少一次（固定）」。测试 `config/mqtt.rs:320`。详见 [data-pipeline-invariants.md](../../architecture/data-pipeline-invariants.md) I-49 行。
 - **现在的毛病**：配置里的 `qos` 只做合法性校验，实际发布**恒为 QoS 1**，outbox 记录的 `qos` 也固定写 1。
 - **现场会看到什么**：配置里写 `qos: 2`，broker 实测却是 QoS 1；按 QoS2 的「恰好一次」语义设计幂等链路的人会判断错误，**而且日志里看不出来**。
 - **工作量**：**小**。二选一：让 `qos` 真正参与 publish（需评估 QoS2 与现有保序假设的兼容性），或删掉该配置项并在文档说明「恒为 QoS1」。约半天~1 天。
@@ -274,7 +274,7 @@
 - **依赖**：无。
 
 #### ROI-24 虚拟点缓存的值要统一用「上报口径」（I-28）
-- **现状**：✅ 已完成。`update_cache` 只写 `final_points` 中仍为 Good 的上报口径值；被边缘过滤或质量降级的点保留上一条上报口径值，绝不回退到 convert 前的 `items.value`。测试 `pipeline/virtual_point.rs:552/566/584`。详见 [data-pipeline-invariants.md](architecture/data-pipeline-invariants.md) I-28 行。
+- **现状**：✅ 已完成。`update_cache` 只写 `final_points` 中仍为 Good 的上报口径值；被边缘过滤或质量降级的点保留上一条上报口径值，绝不回退到 convert 前的 `items.value`。测试 `pipeline/virtual_point.rs:552/566/584`。详见 [data-pipeline-invariants.md](../../architecture/data-pipeline-invariants.md) I-28 行。
 - **现在的毛病**：虚拟点缓存里，**只有本批通过过滤且仍为 Good 的点**用换算后的值；被死区 / 变化阈值 / 聚合过滤掉、或被质量规则降级的点，缓存回退成**换算前**的原始值。
 - **现场会看到什么**：同一个采集点在不同批次给虚拟点提供的量纲不一致 → 派生值忽大忽小，或与平台收到的上报值对不上，**看起来像公式写错了**，其实公式没错、是喂进去的数换了口径。
 - **工作量**：**小-中**。统一缓存写入口径（虚拟点只存最终上报口径值）+ 补口径一致性测试。约 1~2 天。
