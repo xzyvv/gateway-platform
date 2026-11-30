@@ -41,6 +41,13 @@ pub(crate) fn collect_results(
 ///
 /// `last` 为空表示从未尝试过（新点 / 重载后首轮），一律视为到期。
 /// 用 `saturating_duration_since` 防止系统时钟回拨导致 panic。
+///
+/// 抖动容差（ROI-07 回归修复）：固定速率 tick 恰好每 `interval` 触发一次，而
+/// `last` 记录的是上一轮的开始时刻（实际唤醒 ≥ tick 目标，带调度延迟 δ）。若用
+/// 严格 `elapsed >= interval`，只要本轮 δ 比上一轮小几微秒，`elapsed` 就略小于
+/// `interval`，整组健康点被判「未到期」而**整轮跳过** → 形成「读一轮 / 跳一轮」
+/// 的漏采（实测四档吞吐掉到 ~62%，而单请求延迟、CPU 均正常，即本缺陷的指纹）。
+/// 这里留 10% 容差吸收唤醒抖动；退避点（5×/15×）有大量余量，容差对语义无影响。
 #[inline]
 fn point_due(
     last: Option<std::time::Instant>,
@@ -48,7 +55,10 @@ fn point_due(
     interval: std::time::Duration,
 ) -> bool {
     match last {
-        Some(t) => now.saturating_duration_since(t) >= interval,
+        Some(t) => {
+            let tol = interval / 10;
+            now.saturating_duration_since(t) >= interval.saturating_sub(tol)
+        }
         None => true,
     }
 }
@@ -393,6 +403,24 @@ mod due_tests {
     fn never_attempted_is_always_due() {
         let now = Instant::now();
         assert!(point_due(None, now, Duration::from_secs(3600)));
+    }
+
+    /// ROI-07 回归：固定速率 tick 的唤醒抖动哪怕变小，健康点也不得漏采。
+    ///
+    /// 旧实现用严格 `elapsed >= interval`，而 `last` 记的是上一轮开始时刻（带抖动）。
+    /// 一轮晚 2ms 唤醒、下一轮只晚 1ms 时，`elapsed = interval - 1ms < interval`，
+    /// 整组健康点被判「未到期」跳过，形成读一轮/跳一轮（实测吞吐 ~62%）。
+    #[test]
+    fn healthy_point_not_skipped_when_tick_jitter_shrinks() {
+        let interval = Duration::from_secs(1);
+        let t0 = Instant::now();
+        // 上一轮晚 2ms 唤醒、本轮只晚 1ms：本轮实际墙钟间隔略小于 interval。
+        let round1_start = t0 + Duration::from_millis(2);
+        let round2_start = t0 + interval + Duration::from_millis(1);
+        // 严格墙钟间隔确实小于 interval —— 旧实现据此漏采
+        assert!(round2_start.saturating_duration_since(round1_start) < interval);
+        // 修复后：抖动容差内必须视为到期，不得跳过
+        assert!(point_due(Some(round1_start), round2_start, interval));
     }
 
     /// R-3 回归：退避中的点在本轮之外不得被读。
