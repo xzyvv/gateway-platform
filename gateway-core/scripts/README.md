@@ -37,7 +37,8 @@
 - `cross build (aarch64-unknown-linux-gnu)` / `cross build (armv7-unknown-linux-gnueabihf)`：ARM 交叉编译 **+ QEMU 运行时验证**（ARM 产物装载冒烟 + 在 ARM 上真跑架构敏感单测与采集→北向端到端接线测试）
 - `encryption feature build` / `chaos scenarios` / `backend coverage (baseline)` / `performance benchmarks`
 - `e2e smoke`：Playwright 端到端；`deploy smoke (install + verify)`：出厂包安装 + 部署校验；`deploy script lint`：交付脚本静态检查
-- `soak smoke (memory leak gate)`：短时浸泡 + 判定，兜住内存 / 句柄泄漏回退（Linux 走 `scripts/soak.sh`）
+- `soak smoke (sqlite leak gate)`：短时浸泡 + 判定，兜住内存 / 句柄泄漏回退（Linux 走 `scripts/soak.sh`；后端固定 SQLite，与现场部署同构）
+- `webhook head-of-line gate (sqlite)`：60s Webhook 定向压测，验证 outbox 写盘不拖慢 fanout、零背压、零写盘错误且数据真实送达
 - `sku size matrix`：release 构建 5 个 SKU 出体积表（纯观测，仅 `push` / 手动触发时跑，不阻塞 PR）
 - 跨平台矩阵：`check on windows-latest`（Windows 侧有平台专属代码——license 指纹走注册表 MachineGuid）
 

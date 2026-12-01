@@ -1156,7 +1156,7 @@ function Get-JobBlock([string]$yaml, [string]$jobName) {
     return $null
 }
 
-$heavyJobs = @("chaos", "coverage", "cross-arm", "static-musl", "bench", "soak-smoke", "sku-size-matrix", "release-package")
+$heavyJobs = @("chaos", "coverage", "cross-arm", "static-musl", "bench", "soak-smoke", "webhook-head-of-line", "sku-size-matrix", "release-package")
 $ciText = ReadText ".github/workflows/ci.yml"
 $heavyText = ReadText ".github/workflows/heavy.yml"
 $gateText = ReadText ".github/workflows/release-gate.yml"

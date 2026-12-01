@@ -1,8 +1,8 @@
 name: heavy
 
 # ── 重作业套件（可复用）──
-# 这 9 个作业（all-features / chaos / coverage / cross-arm / static-musl /
-# bench / soak-smoke / sku-size-matrix / release-package）原本长在 ci.yml 里，只能靠
+# 这 10 个作业（all-features / chaos / coverage / cross-arm / static-musl /
+# bench / soak-smoke / webhook-head-of-line / sku-size-matrix / release-package）原本长在 ci.yml 里，只能靠
 # `if: github.event_name == 'workflow_dispatch' || vars.RUN_HEAVY == 'true'`
 # 手动触发才跑 —— 于是「发布前必跑」根本不存在：没人记得点那个按钮，
 # 发布时才发现某些重作业从没跑过。
@@ -610,12 +610,17 @@ jobs:
   # 时长下限 600s：判定会剔除「故障窗口 + 60s 恢复期」的采样，
   # 时长过短会让稳态样本对为空，成功率 / 队列 / 北向判定退化成 note 而非失败，
   # 门禁形同虚设。600s / 4 总线 × 10 从站 × 25 点 = 1000 点，是本地实测全绿的一组参数。
+  #
+  # 后端固定为 sqlite：生产部署用的就是 SQLite 队列，此前门禁只跑 memory，
+  # 「SQLite 写放大 / busy 重试 / 游标」相关回归在 CI 上无人把关。memory 后端
+  # 仍由 chaos / load 等集成测试覆盖，这里要的是与现场同构的那一条路径。
   soak-smoke:
-    name: soak smoke (memory leak gate)
+    name: soak smoke (sqlite leak gate)
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     env:
       RUSTFLAGS: ""
+      SOAK_STORAGE: "sqlite"
       SOAK_DURATION_SECS: "600"
       SOAK_BUSES: "4"
       SOAK_SLAVES_PER_BUS: "10"
@@ -667,6 +672,60 @@ jobs:
         with:
           name: soak-smoke-report
           path: gateway-core/soak-out/
+          retention-days: 14
+          if-no-files-found: warn
+
+  # L5: Webhook 跨批队头阻塞门禁（生产同款 SQLite 队列 + 真实 outbox SQLite）。
+  #
+  # 该用例此前只是 `#[ignore]` 的手动压测：CI 完全覆盖不到「Webhook outbox
+  # 写盘把 fanout 拖慢 → NorthFeed 积压 → 反压采集」这条回退路径。用例内部
+  # 已断言写盘/fanout 耗时上界、零写盘错误、零背压、结束时 active=0，且要求
+  # HTTP 桩实收请求 > 0（证明数据真的送达，不只在 outbox 里自转）。
+  # 60s 足够产生数十批 fanout 与多次容量清理；端点延迟 200ms 用来证明
+  # 「HTTP 慢」被隔离在独立 flush 任务里，不会计入 fanout 耗时。
+  webhook-head-of-line:
+    name: webhook head-of-line gate (sqlite)
+    runs-on: ubuntu-26.04
+    timeout-minutes: 20
+    env:
+      RUSTFLAGS: ""
+      LOAD_STORAGE: "sqlite"
+      LOAD_BUSES: "2"
+      LOAD_POINTS_PER_BUS: "50"
+      LOAD_BAUD: "115200"
+      LOAD_INTERVAL_SECS: "1"
+      WEBHOOK_SOAK_SECS: "60"
+      WEBHOOK_STUB_DELAY_MS: "200"
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: "webhook-hol"
+
+      - name: Run head-of-line soak
+        run: |
+          set -euo pipefail
+          # 保留 cargo test 的退出码（pipefail），失败必须让作业失败。
+          cargo test -p gateway-core --test load load_webhook_head_of_line_soak \
+            -- --ignored --nocapture --test-threads=1 2>&1 | tee webhook-hol.log
+
+      - name: Publish measured values to job summary
+        if: always()
+        run: |
+          {
+            echo "### webhook 跨批队头阻塞实测值"
+            echo '```'
+            grep -E "^(规模|采集|webhook fanout|outbox persist|NorthFeed|HTTP 桩)" \
+              webhook-hol.log || tail -n 60 webhook-hol.log
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload gate log
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: webhook-hol-log
+          path: webhook-hol.log
           retention-days: 14
           if-no-files-found: warn
 

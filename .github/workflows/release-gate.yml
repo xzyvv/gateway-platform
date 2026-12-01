@@ -84,7 +84,8 @@ jobs:
             echo "| coverage | 后端覆盖率地板门禁 |"
             echo "| chaos | 故障恢复场景 |"
             echo "| bench | criterion 性能基准 |"
-            echo "| soak-smoke | 10 分钟 soak 内存泄漏门禁 |"
+            echo "| soak-smoke | 10 分钟 soak 泄漏门禁（SQLite 后端，与现场同构） |"
+            echo "| webhook-head-of-line | 60s Webhook 跨批队头阻塞门禁（SQLite 队列 + 真实 outbox） |"
             echo "| sku-size-matrix | 5 个 SKU 的体积矩阵 |"
           } >> "$GITHUB_STEP_SUMMARY"
 
