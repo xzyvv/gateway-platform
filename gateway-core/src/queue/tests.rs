@@ -581,61 +581,70 @@ fn test_unsent_overflow_triggers_when_ratio_exceeded() {
     // 起始无未送达
     assert!(!storage.unsent_overflow());
 
-    // 入队 10 条未送达行（broker 长期不可用 → 所有都是 in_flight=0/delivered=0）。
-    // total=10、unsent=10、ratio=100% > 80% → 触发
+    // 入队 1000 条未送达行（broker 长期不可用 → 所有都是 in_flight=0/delivered=0）。
+    // total=1000 达到最小行数门槛、unsent=1000、ratio=100% > 80% → 触发
     let now = DataPoint::now();
-    let batch: Vec<DataPoint> = (0..10)
+    let batch: Vec<DataPoint> = (0..1000)
         .map(|i| make_point_at(&format!("u-{}", i), 1.0, now - 50))
         .collect();
     storage.enqueue_batch(&batch).unwrap();
 
     assert!(
         storage.unsent_overflow(),
-        "10 条全部未送达（ratio=100%）必须触发 unsent_overflow"
+        "1000 条全部未送达（ratio=100%）必须触发 unsent_overflow"
     );
 }
 
-/// #20-2026：未送达行比例阈值边界验证。
-/// ratio = 79% < 80% 不触发；ratio >= 80% 触发。
+/// #20-2026：未送达行比例阈值边界验证（同时要求达到最小行数门槛）。
+/// 250 已送达 + 750 未送达 = 75% 不触发；200 已送达 + 800 未送达 = 80% 触发。
 #[test]
 fn test_unsent_overflow_threshold_boundary() {
     use crate::queue::storage::QueueStorage;
-    use tempfile::tempdir;
-
-    let dir = tempdir().unwrap();
-    let db_path = dir.path().join("queue.db");
-    let storage = SqliteStorage::new(db_path.to_str().unwrap(), Arc::new(Metrics::new())).unwrap();
 
     let now = DataPoint::now();
 
-    // 场景 A：1 delivered + 3 unsent = ratio 75% → 不触发
-    storage
-        .enqueue_batch(&[make_point_at("d-1", 1.0, now - 200)])
-        .unwrap();
-    let d_items = storage.dequeue_batch(10).unwrap();
-    storage
+    // 场景 A：total=1000、unsent=750 → ratio 75% < 80% → 不触发
+    let (_dir_a, storage_a) = temp_sqlite();
+    let delivered: Vec<DataPoint> = (0..250)
+        .map(|i| make_point_at(&format!("d-{}", i), 1.0, now - 200))
+        .collect();
+    storage_a.enqueue_batch(&delivered).unwrap();
+    let d_items = storage_a.dequeue_batch(1000).unwrap();
+    assert_eq!(d_items.len(), 250);
+    storage_a
         .ack_batch(&d_items.iter().map(|i| i.id).collect::<Vec<_>>())
         .unwrap();
-    storage
-        .enqueue_batch(&[
-            make_point_at("u-1", 1.0, now - 100),
-            make_point_at("u-2", 1.0, now - 100),
-            make_point_at("u-3", 1.0, now - 100),
-        ])
-        .unwrap();
-    assert!(!storage.unsent_overflow(), "ratio 3/4 = 75% < 80% 不应触发");
-
-    // 场景 B：再追加 1 条未送达 → ratio 4/5 = 80% → 触发
-    storage
-        .enqueue_batch(&[make_point_at("u-4", 1.0, now)])
-        .unwrap();
+    let unsent: Vec<DataPoint> = (0..750)
+        .map(|i| make_point_at(&format!("u-{}", i), 1.0, now - 100))
+        .collect();
+    storage_a.enqueue_batch(&unsent).unwrap();
     assert!(
-        storage.unsent_overflow(),
-        "ratio 4/5 = 80% >= 80% 阈值应触发"
+        !storage_a.unsent_overflow(),
+        "ratio 750/1000 = 75% < 80% 不应触发"
+    );
+
+    // 场景 B：total=1000、unsent=800 → ratio 80% → 触发
+    let (_dir_b, storage_b) = temp_sqlite();
+    let delivered: Vec<DataPoint> = (0..200)
+        .map(|i| make_point_at(&format!("d-{}", i), 1.0, now - 200))
+        .collect();
+    storage_b.enqueue_batch(&delivered).unwrap();
+    let d_items = storage_b.dequeue_batch(1000).unwrap();
+    assert_eq!(d_items.len(), 200);
+    storage_b
+        .ack_batch(&d_items.iter().map(|i| i.id).collect::<Vec<_>>())
+        .unwrap();
+    let unsent: Vec<DataPoint> = (0..800)
+        .map(|i| make_point_at(&format!("u-{}", i), 1.0, now - 100))
+        .collect();
+    storage_b.enqueue_batch(&unsent).unwrap();
+    assert!(
+        storage_b.unsent_overflow(),
+        "ratio 800/1000 = 80% >= 80% 阈值应触发"
     );
 }
 
-/// 首批全部未送达会暂时置位，但出队与 ACK 后必须立即按当前计数恢复。
+/// 浅队列不得误降级；达到门槛后，出队与 ACK 必须立即按当前计数恢复。
 /// 旧实现只在下次写库时刷新，导致后续数据全部进入 fallback，永远没有下次写库。
 #[test]
 fn test_unsent_overflow_recovers_after_dequeue_and_ack() {
@@ -645,10 +654,21 @@ fn test_unsent_overflow_recovers_after_dequeue_and_ack() {
     storage
         .enqueue_batch(&[make_point_at("live-0", 1.0, DataPoint::now())])
         .unwrap();
-    assert!(storage.unsent_overflow());
+    assert!(
+        !storage.unsent_overflow(),
+        "单批刚入队、broker 尚未出队时比例恒为 100%，但未达最小行数门槛，不得降级"
+    );
 
-    let items = storage.dequeue_batch(10).unwrap();
-    assert_eq!(items.len(), 1);
+    // 灌到门槛（1000 行）后应正常触发。
+    let now = DataPoint::now();
+    let bulk: Vec<DataPoint> = (1..1000)
+        .map(|i| make_point_at(&format!("bulk-{}", i), 1.0, now))
+        .collect();
+    storage.enqueue_batch(&bulk).unwrap();
+    assert!(storage.unsent_overflow(), "达到最小行数门槛后必须触发");
+
+    let items = storage.dequeue_batch(2000).unwrap();
+    assert_eq!(items.len(), 1000);
     assert!(
         !storage.unsent_overflow(),
         "全部未送达行已在途时，不得继续按旧的非在途比例降级"
@@ -1705,17 +1725,17 @@ async fn disk_full_path_does_not_consume_retry_budget() {
         "缓冲中的 rounds 个点与恢复后的新点都必须落盘"
     );
 
-    // ② unsent overflow：真实 SQLite 后端灌入 10 条未送达行（比例 100% ≥ 80%），
-    //    DataQueue::enqueue 因而走 fallback 分支（与磁盘满共用哨兵计数）。
+    // ② unsent overflow：真实 SQLite 后端灌入 1000 条未送达行（达到最小行数门槛、
+    //    比例 100% ≥ 80%），DataQueue::enqueue 因而走 fallback 分支（与磁盘满共用哨兵计数）。
     let (_dir, storage) = temp_sqlite();
     let now = DataPoint::now();
-    let unsent: Vec<DataPoint> = (0..10)
+    let unsent: Vec<DataPoint> = (0..1000)
         .map(|i| make_point_at(&format!("u{i}"), 1.0, now - i as i64))
         .collect();
     storage.enqueue_batch(&unsent).unwrap();
     assert!(
         storage.unsent_overflow(),
-        "测试前提：未送达比例 100% 必须触发 unsent_overflow"
+        "测试前提：1000 条未送达（达门槛且比例 100%）必须触发 unsent_overflow"
     );
 
     let queue = DataQueue::with_storage(Arc::new(storage)).unwrap();

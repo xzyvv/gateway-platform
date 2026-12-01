@@ -58,10 +58,13 @@ pub struct SqliteStorage {
     storage_retention_days: Arc<parking_lot::Mutex<Option<u32>>>,
     /// 1.2: 注入的指标实例（替代全局 metrics::get()）
     metrics: Arc<Metrics>,
-    /// #20-2026：未送达行超限标志。被 `enforce_queue_limit` 在每次入队/维护后
-    /// 根据 `OverflowReport::unsent_overflow` 更新；被 `QueueStorage::unsent_overflow`
-    /// trait 方法暴露给 `DataQueue::enqueue` 入口判断走 fallback 路径。
-    /// 恢复由 `maintenance` 周期再次检查后自动清除（unsent 比例降下来时）。
+    /// #20-2026：未送达行超限标志。每次入队与每次读取（`QueueStorage::unsent_overflow`）
+    /// 都按当前 O(1) 计数器重新求值，供 `DataQueue::enqueue` 判断是否走 fallback。
+    ///
+    /// 判定同时要求「总行数达到 [`super::limit::UNSENT_OVERFLOW_MIN_ROWS`]」与
+    /// 「未送达占比 >= 80%」：浅队列里「刚入队、尚未 dequeue」天然是 100% 未送达，
+    /// 只看比例会把健康数据误导向内存 fallback。读取时重新求值还保证 ACK/dequeue
+    /// 后立即解除降级，不会等下一次写库。
     unsent_overflow: Arc<AtomicBool>,
     /// 累计因容量上限被物理删除的行数（进程内累计，重启归零）。
     /// 与 `unsent_overflow` 的"当前是否超限"布尔不同，这是"历史上一共丢了多少"的
@@ -209,7 +212,9 @@ impl SqliteStorage {
         } else {
             0.0
         };
-        let overflow = total > 0 && ratio >= super::limit::UNSENT_OVERFLOW_RATIO;
+        // 与 `enforce_queue_limit` 共用同一判定：行数未达门槛时比例无意义，
+        // 不能把「刚入队、尚未 dequeue 的一批」误判成收方长期不可用。
+        let overflow = super::limit::unsent_overflow_exceeded(total, unsent);
         let prev = self.unsent_overflow.swap(overflow, Ordering::Relaxed);
         if overflow && !prev {
             tracing::error!(

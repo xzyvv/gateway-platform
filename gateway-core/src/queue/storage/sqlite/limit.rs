@@ -26,6 +26,27 @@ mod retention;
 /// 立即反压到 fallback。
 pub(super) const UNSENT_OVERFLOW_RATIO: f64 = 0.8;
 
+/// 未送达比例判定所需的最小队列行数。
+///
+/// 浅队列下比例没有统计意义：刚入队 1 批、broker 尚未 dequeue 时
+/// `total == unsent == 本批点数`，比例恒为 100%，会被误判为「broker 长期不可用」
+/// 而把健康数据整体导向内存 fallback（历史入库延迟、断电丢数、error 日志抖动）。
+/// 1000 行约为基线（1000 点/5 分钟）一个完整采集周期的量级，低于它时
+/// fallback 也起不到缓解内存/磁盘压力的作用。
+pub(super) const UNSENT_OVERFLOW_MIN_ROWS: i64 = 1000;
+
+/// 统一判定入口：同时满足「行数达到门槛」与「未送达占比超阈值」才算超限。
+///
+/// `enforce_queue_limit` 的 `OverflowReport` 与 `SqliteStorage::refresh_unsent_overflow`
+/// 必须共用本函数，避免两处策略漂移。
+pub(super) fn unsent_overflow_exceeded(total: i64, unsent: i64) -> bool {
+    if total < UNSENT_OVERFLOW_MIN_ROWS {
+        return false;
+    }
+    let unsent = unsent.clamp(0, total);
+    (unsent as f64 / total as f64) >= UNSENT_OVERFLOW_RATIO
+}
+
 /// #20-2026：overflow 检查结果。由 `enforce_queue_limit` 返回，
 /// `SqliteStorage` 据此更新 `unsent_overflow` AtomicBool 及 depth 计数。
 #[derive(Debug, Clone, Copy, Default)]
@@ -36,7 +57,7 @@ pub(super) struct OverflowReport {
     pub unsent: i64,
     /// 未送达占比 0.0~1.0
     pub ratio: f64,
-    /// 是否触发未送达超限（ratio >= UNSENT_OVERFLOW_RATIO AND total > 0）
+    /// 是否触发未送达超限（见 [`unsent_overflow_exceeded`]：行数达门槛且占比超阈值）
     pub unsent_overflow: bool,
     /// 此次 overflow 删除的总行数（0 表示未触发行数上限 overflow）
     pub deleted: i64,
@@ -188,7 +209,7 @@ impl SqliteStorage {
                 total,
                 unsent,
                 ratio,
-                unsent_overflow: ratio >= UNSENT_OVERFLOW_RATIO && total > 0,
+                unsent_overflow: unsent_overflow_exceeded(total, unsent),
                 deleted: 0,
                 undelivered_deleted: 0,
             };
@@ -281,7 +302,7 @@ impl SqliteStorage {
             total,
             unsent,
             ratio,
-            unsent_overflow: ratio >= UNSENT_OVERFLOW_RATIO && total > 0,
+            unsent_overflow: unsent_overflow_exceeded(total, unsent),
             deleted,
             undelivered_deleted,
         }

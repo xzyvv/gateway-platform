@@ -135,8 +135,8 @@ fn undelivered_rows_pruned_when_over_capacity() {
     assert_eq!(report.total, 4);
     assert_eq!(report.unsent, 4);
     assert!(
-        report.unsent_overflow,
-        "ratio=100% 必须触发 unsent_overflow（enqueue 走 fallback）"
+        !report.unsent_overflow,
+        "仅 4 行未达最小行数门槛：浅队列 100% 未送达属于正常在途窗口，不得判为 overflow"
     );
 }
 
@@ -156,7 +156,10 @@ fn mixed_rows_pruned_oldest_first() {
     assert_eq!(row_count(&conn), 2);
     assert_eq!(report.total, 2);
     assert_eq!(report.unsent, 2, "剩余 2 行都是未送达");
-    assert!(report.unsent_overflow);
+    assert!(
+        !report.unsent_overflow,
+        "2 行低于最小行数门槛，比例不参与 overflow 判定"
+    );
 }
 
 /// 在途行（in_flight=1）永不删除：删了会造成重复上报/丢包。
@@ -184,6 +187,28 @@ fn below_limit_deletes_nothing() {
     assert_eq!(report.unsent, 3);
     assert!((report.ratio - 0.75).abs() < 1e-9);
     assert!(!report.unsent_overflow, "3/4=75% < 80% 不应触发");
+}
+
+/// 统一判定：必须同时满足「达到最小行数门槛」与「未送达占比 >= 80%」。
+///
+/// 浅队列（一个批次尚未出队）天然是 100% 未送达，不能据此降级到内存 fallback。
+#[test]
+fn unsent_overflow_requires_min_rows_and_ratio() {
+    assert!(!unsent_overflow_exceeded(0, 0), "空队列不得触发");
+    assert!(
+        !unsent_overflow_exceeded(UNSENT_OVERFLOW_MIN_ROWS - 1, 999),
+        "低于最小行数时比例恒为 100%，也不得触发"
+    );
+    assert!(!unsent_overflow_exceeded(1000, 799), "79.9% 未达 80%");
+    assert!(
+        unsent_overflow_exceeded(1000, 800),
+        "恰好 80% 且达到门槛必须触发"
+    );
+    assert!(unsent_overflow_exceeded(5000, 4500));
+    assert!(
+        !unsent_overflow_exceeded(5000, 100),
+        "绝大多数已送达时不应触发"
+    );
 }
 
 /// r30-QL1 (回归)：enforce_queue_limit 现在把 COUNT + DELETE 包入单个事务。
