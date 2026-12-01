@@ -44,7 +44,7 @@
 
 > **2026-11-26 已清掉（W4 批次）**：G-T2a（协议族边界 15 条：MC-R1/R4/R6/R10/R11、FINS-R2/R5、S7-R2、IEC-R4/R5、MSTP-R1/R4、UA-R2/R5/R6）、G-DOC（四份架构清单 31 处标注纠偏，实际改写 27 行；W-09/TCP-09/G-04/G-05 复核后本就与现状一致，未改）。补测顺带修复 IEC101 变长帧 `L<2` 的越界切片 panic；S7 TPKT 总长上限需产品定口径（NB-07），UA keepalive 判定窗口与会话超时相等需定余量（NB-08）。
 
-> **2026-11-26 已清掉（W-1 / SEC-01）**：`cookie` 0.18.2→0.18.3、`url` 2.5.8→2.5.9（根锁 + fuzz 锁）闭合 RUSTSEC-2026-0594 / 0592。`heapless` 0.7.17 被 `async-opcua-server 0.19 → postcard 1.1.3` 钉在 `^0.7`（上游最新版仍未升级），9 条公告（RUSTSEC-2026-0574~0582）按既有「上游无修复版本」口径在 `.cargo/audit.toml` 与 `deny.toml` 同步豁免，并登记为邻居债 NB-06。
+> **2026-11-26 已清掉（W-1 / SEC-01）**：`cookie` 0.18.2→0.18.3、`url` 2.5.8→2.5.9（根锁 + fuzz 锁）闭合 RUSTSEC-2026-0594 / 0592。`heapless` 0.7.17 被 `async-opcua-server 0.19 → postcard` 的默认特性 `heapless-cas` 钉在 `^0.7`；postcard 1.2.0（2026-11-21）已发布但 default features 仍拉 heapless ^0.7，async-opcua 未关闭该特性，升级 postcard 无法解套。9 条公告（RUSTSEC-2026-0574~0582）按「上游未切换 heapless 版本」口径在 `.cargo/audit.toml` 与 `deny.toml` 同步豁免，并登记为邻居债 NB-06。
 
 > **2026-11-26 已清掉（W2 批次）**：G-T1c（数据处理 8 条守护：I-12/I-15/I-21/I-23/I-30/I-32/I-34/I-52）。补测时暴露并最小修复两处实现偏差——变化上传节点把 NaN/Inf 写进基线（I-21）、禁用虚拟点仍参与级联求值（I-34）。08 的 3.3 已标注状态。
 
@@ -174,7 +174,7 @@
 - **价值**：**中高**。三条在本项目基本不可利用（网关不 fork、`blob:` URL 不由网关解析），但**红着的门禁等于没有门禁**。
 - **依赖**：无。
 - **建议**：作为 W0 之前的热身，半天级，先让 `ci` + `security` 两条 workflow 都绿。
-- **状态**：✅ 2026-11-26 已处理。`url` → 2.5.9、`cookie` → 0.18.3（根锁与 fuzz 锁同步；`form_urlencoded` 随 url 升到 1.2.3）。`heapless` 无法升级：`async-opcua` 0.19.0（最新）→ `postcard` 1.1.3（最新）仍要求 `^0.7`，9 条公告按既有「上游无修复版本」口径豁免并登记 NB-06，等上游升级后删除。
+- **状态**：✅ 2026-11-26 已处理。`url` → 2.5.9、`cookie` → 0.18.3（根锁与 fuzz 锁同步；`form_urlencoded` 随 url 升到 1.2.3）。`heapless` 无法升级：`postcard` 1.2.0（2026-11-21）的 `default = ["heapless-cas"]` 仍拉 `heapless ^0.7`，`async-opcua` 0.19.0 未关闭该特性。9 条公告按「上游未切换 heapless 版本」口径豁免并登记 NB-06，等 async-opcua 切换 `heapless-v0_9` 或关闭 postcard 默认特性后删除。
 
 ## 10. 执行序列（2026-11-28 刷新）
 
@@ -203,7 +203,7 @@
 | NB-03 | 第 7 批 | `gateway-api/src/web/api/points/handlers/mod.rs` | 统一写入口只记成功写，写失败不留审计、不计数 | 需改实现 | 中 | 高 | 已排入 ROI-35（DD-33） |
 | NB-04 | 守护核对 | 四份不变量清单「现有测试」列共 **31 条已过时** | 行号漂移 / 标注和代码对不上，读清单会得到假的安全感 | 补断言（顺手改清单） | 小 | 中 | 已关闭（2026-11-26 复核：四份清单原文已修正，07 分册保留 11-22 基线快照） |
 | NB-05 | 守护核对 | 全仓 **0 条**不变量没有完整测试（216/216 有守护） | 见 [08-守护缺口总表.md](08-守护缺口总表.md) | — | — | — | ✅ 已关闭（2026-11-26；FINS-E2 按 A 保留「统一 InvalidFrame」，待码表升级） |
-| NB-06 | W-1（SEC-01） | `Cargo.lock` `heapless 0.7.17`；`async-opcua-server 0.19 → postcard 1.1.3` 依赖 `^0.7` | heapless 9 条公告无法靠依赖升级闭合，暂以 audit/deny 豁免兜住（公告点名的队列/链表类型不在本仓调用链） | 需改实现（等上游） | 小 | 中 | 待 postcard / async-opcua 升级后移除豁免 |
+| NB-06 | W-1（SEC-01） | `Cargo.lock` `heapless 0.7.17`；`postcard` 1.2.0 `default = ["heapless-cas"]` 仍拉 `^0.7`，`async-opcua` 0.19.0 未关闭该特性 | heapless 9 条公告无法靠依赖升级闭合，暂以 audit/deny 豁免兜住（公告点名的队列/链表类型不在本仓调用链） | 需改实现（等上游） | 小 | 中 | 待 async-opcua 切换 `heapless-v0_9` 或关闭 postcard 默认特性后移除豁免 |
 | NB-07 | W4（G-T2a） | `gateway-core/src/south/protocol/s7comm/frames/link.rs` `read_tpkt_frame` | TPKT 总长只有 `≥4` 下限，没有业务上限；对端声明的长度会被直接用于读取预算 | 需产品口径 | 小 | 中 | ✅ 已关闭（W8，2026-11-28）：上限 = TPKT 头 4 + COTP 声明 TPDU 1024 = 1028；超限判 `InvalidFrame`，用例见 `s7comm/tests/codec.rs` |
 | NB-08 | W4（G-T2a） | `gateway-core/src/south/protocol/opcua/mod.rs`：`KEEPALIVE_MAX_CONSECUTIVE_FAILURES=2` × `KEEPALIVE_INTERVAL=5s`，`SESSION_TIMEOUT_MS` | keepalive 最坏判定窗口 `2×5s=10s` 恰好等于会话超时；边界上服务端可能先关会话、本端计数还差一次，出现「实际已掉线但页面仍显示连接中」 | 需产品定余量（判定窗口必须严格小于会话超时） | 小 | 中 | ✅ 已关闭（W8，2026-11-28）：窗口按 `2×(5s+3s)=16s` 计，会话超时提到 20s；`c14` 用例锁定「窗口 < 超时」 |
 
