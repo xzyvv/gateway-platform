@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use gateway_core::config::{BusConfig, PointConfig};
 use gateway_core::engine::metrics::Metrics;
-use gateway_core::north::NorthReceiver;
+use gateway_core::north::{NorthReceiver, NorthSender};
 use gateway_core::pipeline::{
     ConvertEngine, EdgeProcessor, PipelineSpawnInputs, ProcessingPipeline, RealtimeBus,
 };
@@ -71,6 +71,8 @@ pub struct Farm {
     pub realtime_bus: Arc<RealtimeBus>,
     /// 第 5 层：北向专用队列接收端，由调用方交给 NorthDispatcher。
     pub north_rx: Option<NorthReceiver>,
+    /// 第 5 层：北向专用队列发送端的克隆，仅用于读取 `stats()`（背压/pending 证据）。
+    pub north_tx: Option<NorthSender>,
     /// 每总线串口桩（可断言事务数）
     pub ports: Vec<ThrottledModbusPort>,
     /// sqlite 后端时保留 DB 所在 tempdir，必须活到农场析构
@@ -85,6 +87,8 @@ impl Farm {
         let realtime_bus = RealtimeBus::new(4096);
         // 第 5 层：北向走专用无损队列
         let (north_tx, north_rx) = gateway_core::north::NorthFeed::channel(4096);
+        // 保留一份发送端克隆：pipeline 持有主副本，这里只读取统计快照。
+        let north_tx_probe = north_tx.clone();
         let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
             edge: Arc::new(EdgeProcessor::new()),
             convert: ConvertEngine::empty(),
@@ -167,6 +171,7 @@ impl Farm {
             queue,
             realtime_bus,
             north_rx: Some(north_rx),
+            north_tx: Some(north_tx_probe),
             ports,
             _sqlite_dir: sqlite_dir,
         }

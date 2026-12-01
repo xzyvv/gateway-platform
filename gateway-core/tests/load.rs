@@ -25,3 +25,5 @@ mod report;
 mod scenarios;
 #[path = "load/throttle.rs"]
 mod throttle;
+#[path = "load/webhook.rs"]
+mod webhook;
