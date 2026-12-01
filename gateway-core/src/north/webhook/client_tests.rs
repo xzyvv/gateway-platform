@@ -436,3 +436,74 @@ async fn blocked_redirect_never_connects_to_target() {
         "被黑名单拦截的内网地址绝不能被连接"
     );
 }
+
+/// outbox 写失败（SQLITE_READONLY）不得直接计丢失：
+/// 分片先暂存内存，故障恢复后必须重写进 outbox，最终可被 flush 投递。
+#[tokio::test]
+async fn persist_failure_buffers_chunk_then_retries_into_outbox() {
+    let (client, metrics, _dir) = new_client("http://127.0.0.1:9/ingest", 10_000);
+    // 本用例不启动 run 循环，只验证入队 → 暂存 → 重写这条路径。
+    client
+        .outbox
+        .lock()
+        .simulate_write_failure()
+        .expect("simulate outbox write failure");
+
+    let points = vec![
+        DataPoint::good("p1", "d1", 1.0, 1.0, "u16"),
+        DataPoint::good("p2", "d1", 2.0, 2.0, "u16"),
+    ];
+    assert!(
+        client.persist_batch(points).await.is_err(),
+        "写库失败必须向上暴露，便于 dispatcher / 日志发现降级"
+    );
+    assert_eq!(
+        client.persist_retry_len(),
+        1,
+        "失败分片必须暂存内存，而不是直接计入丢失"
+    );
+    assert_eq!(
+        metrics.webhook.data_lost.load(Ordering::Relaxed),
+        0,
+        "暂存待重写不等于数据丢失"
+    );
+
+    client
+        .outbox
+        .lock()
+        .clear_write_failure()
+        .expect("clear outbox write failure");
+    client.flush_persist_retries().await;
+    assert_eq!(client.persist_retry_len(), 0, "恢复后内存队列必须清空");
+    assert_eq!(
+        client
+            .outbox
+            .lock()
+            .pending_count(Some("http"))
+            .expect("count pending"),
+        1,
+        "暂存分片必须最终落入 outbox"
+    );
+}
+
+/// 内存重写队列有界：超过 5000 点时按最旧优先丢弃，并计入 data_lost。
+#[test]
+fn persist_retry_buffer_drops_oldest_beyond_capacity() {
+    let (client, metrics, _dir) = new_client("http://127.0.0.1:9/ingest", 10_000);
+    // 6 × 1000 = 6000 > 5000 → 丢弃最旧 1 片（1000 点）。
+    for i in 0..6 {
+        let chunk: Vec<DataPoint> = (0..1000)
+            .map(|j| DataPoint::good(&format!("p{i}-{j}"), "d1", 1.0, 1.0, "u16"))
+            .collect();
+        client.buffer_persist_retry(chunk);
+    }
+    assert_eq!(
+        client.persist_retry_len(),
+        5,
+        "缓冲必须按点数上限截断到 5 片"
+    );
+    assert!(
+        metrics.webhook.data_lost.load(Ordering::Relaxed) >= 1,
+        "按上限淘汰最旧分片必须计入数据丢失"
+    );
+}

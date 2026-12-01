@@ -313,4 +313,24 @@ fn decode_i64_list(blob: &[u8]) -> Vec<i64> {
 }
 
 #[cfg(test)]
+impl OutboxStore {
+    /// 测试专用：让本连接上的所有写入返回 SQLITE_READONLY。
+    ///
+    /// 用于制造「outbox 写失败」这一确定性故障：不需要磁盘满，也不影响
+    /// 其他连接；恢复只需 [`Self::clear_write_failure`]。
+    pub(crate) fn simulate_write_failure(&self) -> GatewayResult<()> {
+        self.conn
+            .pragma_update(None, "query_only", true)
+            .map_err(|e| GatewayError::Queue(format!("simulate_write_failure: {e}")))
+    }
+
+    /// 测试专用：解除 [`Self::simulate_write_failure`]。
+    pub(crate) fn clear_write_failure(&self) -> GatewayResult<()> {
+        self.conn
+            .pragma_update(None, "query_only", false)
+            .map_err(|e| GatewayError::Queue(format!("clear_write_failure: {e}")))
+    }
+}
+
+#[cfg(test)]
 mod tests;

@@ -1,4 +1,5 @@
 use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -55,6 +56,12 @@ pub struct WebhookClient {
     /// outbox 单片写入与容量清理的耗时、错误和活跃阻塞状态
     outbox_persist_timing: crate::north::NorthOperationTiming,
     outbox_cleanup_timing: crate::north::NorthOperationTiming,
+    /// outbox 写入失败、暂存内存等待重写的分片（有界，按点数封顶）。
+    ///
+    /// 之前 persist 失败直接计入 `webhook_data_lost_total`：SQLite 一次 busy /
+    /// IO 抖动就丢一圈采集数据。现在保留在内存，由后续 `publish_batch` 与 run
+    /// tick 重写 outbox；只有缓冲顶到 [`WEBHOOK_PERSIST_RETRY_MAX_POINTS`] 才丢最旧。
+    persist_retry: Arc<Mutex<VecDeque<Vec<DataPoint>>>>,
     /// N-7：最近一次发送失败的原因（成功后清空）。
     ///
     /// 旧 `health()` 的 `last_error` 恒为 None、`connected` 仅看配置，
@@ -115,6 +122,7 @@ impl WebhookClient {
             metrics: Some(metrics),
             outbox_persist_timing: crate::north::NorthOperationTiming::default(),
             outbox_cleanup_timing: crate::north::NorthOperationTiming::default(),
+            persist_retry: Arc::new(Mutex::new(VecDeque::new())),
             // N-7：最近错误初始为空（尚未发送过，也就没有可报告的失败）。
             last_error: Arc::new(parking_lot::RwLock::new(None)),
         }
@@ -247,6 +255,9 @@ impl WebhookClient {
                     let handle = crate::engine::supervision::spawn_catch_unwind(
                         "webhook_flush",
                         async move {
+                            // 先把因 SQLite 抖动暂存在内存的分片写回 outbox，
+                            // 本轮 flush 即可一并投递，不必等新数据触发。
+                            c.flush_persist_retries().await;
                             c.flush_pending().await;
                         },
                     );
@@ -289,6 +300,19 @@ impl WebhookClient {
                     FINAL_FLUSH_WAIT
                 ),
             }
+        }
+        // 退出前再尝试一次内存重写队列；仍失败说明后端不可用，剩余分片随进程
+        // 消失，必须计入丢失并显式告警，不能静默丢。
+        client.flush_persist_retries().await;
+        let leftover = client.persist_retry.lock().len();
+        if leftover > 0 {
+            if let Some(m) = &client.metrics {
+                m.inc_webhook_data_lost();
+            }
+            tracing::error!(
+                "webhook stopped with {} unpersisted chunks in memory (data lost)",
+                leftover
+            );
         }
         tracing::info!("webhook run loop exited");
     }

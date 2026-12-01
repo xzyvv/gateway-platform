@@ -31,6 +31,13 @@ pub(super) const MAX_WEBHOOK_ATTEMPTS: u32 = 8;
 /// 磁盘被耗尽、`replay_pending_batch` 的分页查询越来越慢（现场表现为「越跑越卡」）。
 pub(super) const MAX_WEBHOOK_PENDING: i64 = 100_000;
 
+/// outbox 写入失败时，暂存在内存里等待重写的数据点上限。
+///
+/// 与 DataQueue fallback 容量（5000 点）同口径：SQLite 短暂 busy / IO 抖动时，
+/// 分片先留在内存，由后续 publish_batch 与 run tick 重写；只有持续失败才会顶到
+/// 上限，此时按最旧优先丢弃并计入 `webhook_data_lost_total`（与 give-up 同口径）。
+pub(super) const WEBHOOK_PERSIST_RETRY_MAX_POINTS: usize = 5_000;
+
 /// 死信维护（刷新 gauge + 按行数上限裁剪）的周期。
 ///
 /// 不放在每个 tick：一次全表 COUNT 在 2 万行量级约几毫秒，但没必要按秒做；

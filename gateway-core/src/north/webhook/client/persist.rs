@@ -2,19 +2,46 @@
 //!
 //! 从 `client.rs` 拆出（C24 行数预算），行为不变。
 
-use super::super::retry::{webhook_data_id, MAX_WEBHOOK_PENDING};
+use super::super::retry::{webhook_data_id, MAX_WEBHOOK_PENDING, WEBHOOK_PERSIST_RETRY_MAX_POINTS};
 use super::*;
 use crate::north::mqtt::outbox::OutgoingMsg;
+
+#[cfg(test)]
+impl WebhookClient {
+    /// 测试探针：内存中等待重写的分片数。
+    pub(super) fn persist_retry_len(&self) -> usize {
+        self.persist_retry.lock().len()
+    }
+}
+
+/// 单片持久化失败的两种性质。
+///
+/// 区分它们是为了避免两种错误处理互相污染：
+/// - 序列化失败重试也不会成功，只能计丢失；
+/// - outbox 写入失败（SQLITE_BUSY / IO / join）是暂时性的，分片保留在内存重写。
+enum ChunkPersistError {
+    /// 数据本身无法序列化：重试无意义。
+    Fatal(GatewayError),
+    /// outbox 写入失败：分片可暂存内存稍后重试。
+    Transient(GatewayError),
+}
 
 impl WebhookClient {
     /// 将一批数据持久化到 outbox（protocol='http'）。
     ///
     /// DD-24：单片失败不再静默吞掉——记录首个错误、继续尝试其余片，
     /// 最后统一返回，由 `publish_batch` 按现有惯例向上暴露（避免一片失败丢整批）。
+    ///
+    /// 写失败不再直接丢数据：分片进入有界内存队列，等待后续重写（见
+    /// [`WebhookClient::buffer_persist_retry`] / [`WebhookClient::flush_persist_retries`]）。
     pub(super) async fn persist_batch(&self, points: Vec<DataPoint>) -> GatewayResult<()> {
         if points.is_empty() {
             return Ok(());
         }
+        // 先把上轮暂存的分片写回 outbox。后端仍不可用时这里会在第一片失败后
+        // 立即返回，不拖慢本轮入队。
+        self.flush_persist_retries().await;
+
         // Bug P1-B6 (fix): 旧实现对整批 points 一次性 serialize + persist，
         // 5000 条 payload 约 5MB，HTTP 慢端点会触发 reqwest timeout_secs 失败
         // 8 次后整批丢弃。改为按 self.config.batch_size（默认 100）切片，
@@ -26,9 +53,23 @@ impl WebhookClient {
         let batch_size = self.config.batch_size.clamp(1, 1000);
         let mut first_err: Option<GatewayError> = None;
         for chunk in points.chunks(batch_size) {
-            if let Err(e) = self.persist_one_chunk(chunk).await {
-                if first_err.is_none() {
-                    first_err = Some(e);
+            match self.persist_one_chunk(chunk).await {
+                Ok(()) => {}
+                Err(ChunkPersistError::Fatal(e)) => {
+                    // 序列化失败 = 该片确实无法上报，计入丢失并继续处理其余片。
+                    if let Some(m) = &self.metrics {
+                        m.inc_webhook_data_lost();
+                    }
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
+                }
+                Err(ChunkPersistError::Transient(e)) => {
+                    // 写失败只暂存，不计数丢失；顶到上限时由 buffer 内部计丢失。
+                    self.buffer_persist_retry(chunk.to_vec());
+                    if first_err.is_none() {
+                        first_err = Some(e);
+                    }
                 }
             }
         }
@@ -39,6 +80,70 @@ impl WebhookClient {
         match first_err {
             Some(e) => Err(e),
             None => Ok(()),
+        }
+    }
+
+    /// 把写 outbox 失败的分片暂存到内存队列（有界）。
+    ///
+    /// 超过 [`WEBHOOK_PERSIST_RETRY_MAX_POINTS`] 时按最旧优先淘汰，并计入
+    /// `webhook_data_lost_total`——这与缓冲队列满时的语义一致，不能静默丢。
+    pub(super) fn buffer_persist_retry(&self, chunk: Vec<DataPoint>) {
+        if chunk.is_empty() {
+            return;
+        }
+        let mut queue = self.persist_retry.lock();
+        queue.push_back(chunk);
+        let mut total: usize = queue.iter().map(Vec::len).sum();
+        let mut dropped_points = 0usize;
+        while total > WEBHOOK_PERSIST_RETRY_MAX_POINTS {
+            let Some(old) = queue.pop_front() else {
+                break;
+            };
+            total -= old.len();
+            dropped_points += old.len();
+        }
+        drop(queue);
+        if dropped_points > 0 {
+            if let Some(m) = &self.metrics {
+                m.inc_webhook_data_lost();
+            }
+            tracing::error!(
+                "webhook persist retry buffer over {} points: dropped {} oldest points (data lost)",
+                WEBHOOK_PERSIST_RETRY_MAX_POINTS,
+                dropped_points
+            );
+        }
+    }
+
+    /// 尝试把内存中暂存的分片写回 outbox。
+    ///
+    /// 逐片推进；遇到一次 `Transient` 失败立刻把该片放回队首并停止，避免
+    /// SQLite 持续不可用时在本函数里空转。
+    pub(super) async fn flush_persist_retries(&self) {
+        loop {
+            // 先取出再 await，绝不跨 await 持有 parking_lot 锁。
+            let chunk = self.persist_retry.lock().pop_front();
+            let Some(chunk) = chunk else {
+                break;
+            };
+            match self.persist_one_chunk(&chunk).await {
+                Ok(()) => {}
+                Err(ChunkPersistError::Transient(_)) => {
+                    self.persist_retry.lock().push_front(chunk);
+                    break;
+                }
+                Err(ChunkPersistError::Fatal(e)) => {
+                    // 逻辑上不会发生（同一批数据已成功序列化过）；仍按丢失处理并继续。
+                    if let Some(m) = &self.metrics {
+                        m.inc_webhook_data_lost();
+                    }
+                    tracing::error!(
+                        "webhook buffered chunk failed terminally, {} points dropped: {}",
+                        chunk.len(),
+                        e
+                    );
+                }
+            }
         }
     }
 
@@ -79,9 +184,10 @@ impl WebhookClient {
 
     /// 单片持久化（Bug P1-B6 提取：persist_batch 切片后单片复用）
     ///
-    /// DD-24：失败必须计数并返回——落库失败 = 本片数据丢失，此前只有日志
-    /// （且内层 `Ok(Err)` 曾整段静默），指标上与「超限回收」口径不一致。
-    async fn persist_one_chunk(&self, chunk: &[DataPoint]) -> GatewayResult<()> {
+    /// 错误分两类返回，由调用方决定「计丢失」还是「暂存重试」：
+    /// - 序列化失败 → `Fatal`；
+    /// - outbox 写入 / join 失败 → `Transient`。
+    async fn persist_one_chunk(&self, chunk: &[DataPoint]) -> Result<(), ChunkPersistError> {
         if chunk.is_empty() {
             return Ok(());
         }
@@ -89,18 +195,16 @@ impl WebhookClient {
         let payload = match serde_json::to_vec(chunk) {
             Ok(v) => v,
             Err(e) => {
+                timer.finish(true);
                 tracing::error!(
                     "webhook serialize failed, {} points dropped: {}",
                     chunk.len(),
                     e
                 );
-                if let Some(m) = &self.metrics {
-                    m.inc_webhook_data_lost();
-                }
-                return Err(GatewayError::Message(format!(
+                return Err(ChunkPersistError::Fatal(GatewayError::Message(format!(
                     "webhook serialize failed: {}",
                     e
-                )));
+                ))));
             }
         };
         // Bug C17: 不能用裸 timestamp_millis()（同毫秒两批会撞唯一索引被丢弃）。
@@ -132,29 +236,21 @@ impl WebhookClient {
         let outcome = match result {
             Ok(Ok(_rowid)) => Ok(()),
             Ok(Err(e)) => {
-                // DD-24：outbox 落库失败 = 本片数据未持久化，计数后向上返回。
                 tracing::error!(
-                    "webhook persist failed, {} points dropped: {}",
+                    "webhook persist failed, {} points kept for retry: {}",
                     chunk.len(),
                     e
                 );
-                if let Some(m) = &self.metrics {
-                    m.inc_webhook_data_lost();
-                }
-                Err(e)
+                Err(ChunkPersistError::Transient(e))
             }
             Err(e) => {
                 tracing::error!(
-                    "webhook persist join error, {} points dropped: {}",
+                    "webhook persist join error, {} points kept for retry: {}",
                     chunk.len(),
                     e
                 );
-                if let Some(m) = &self.metrics {
-                    m.inc_webhook_data_lost();
-                }
-                Err(GatewayError::Message(format!(
-                    "webhook persist join error: {}",
-                    e
+                Err(ChunkPersistError::Transient(GatewayError::Message(
+                    format!("webhook persist join error: {}", e),
                 )))
             }
         };
