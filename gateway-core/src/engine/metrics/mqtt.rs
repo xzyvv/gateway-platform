@@ -42,6 +42,18 @@ pub struct MqttMetrics {
     /// 告警示例：`rate(gateway_mqtt_outbox_confirm_failed_total[5m]) > 0`。
     pub confirm_failed: AtomicU64,
 
+    /// outbox 容量清理（COUNT + DELETE）失败次数。
+    ///
+    /// 失败意味着超限的 pending 行不会被裁剪：断网 / 端点不可达期间 outbox
+    /// 可能无限增长直到磁盘耗尽，而旧实现把错误 `let _ =` 吞掉，现场无感知。
+    pub outbox_cleanup_failed: AtomicU64,
+
+    /// outbox 因 pending 超过上限被按最旧删除的行数（数据丢失）。
+    ///
+    /// 与 webhook 的 `outbox_dropped` 同口径：这一路是容量背压导致的物理删除，
+    /// 与「重试用尽」不同，但同样不可恢复，必须可告警。
+    pub outbox_dropped: AtomicU64,
+
     /// DD-23: 自定义上报模板渲染时出现「查不到值」变量的记录条数。
     ///
     /// 变量名拼错 / 缺少聚合配置时，渲染结果会缺段或为空——该记录仍可能
@@ -88,6 +100,20 @@ impl MqttMetrics {
             "# HELP gateway_mqtt_outbox_confirm_failed_total MQTT outbox mark_acked/remove failed (pending row may remain)\n\
              # TYPE gateway_mqtt_outbox_confirm_failed_total counter\n\
              gateway_mqtt_outbox_confirm_failed_total {confirm_failed}"
+        );
+        let dropped = self.outbox_dropped.load(Ordering::Relaxed);
+        let _ = writeln!(
+            buf,
+            "# HELP gateway_mqtt_outbox_dropped_total MQTT outbox pending rows dropped by capacity backpressure (data lost)\n\
+             # TYPE gateway_mqtt_outbox_dropped_total counter\n\
+             gateway_mqtt_outbox_dropped_total {dropped}"
+        );
+        let cleanup_failed = self.outbox_cleanup_failed.load(Ordering::Relaxed);
+        let _ = writeln!(
+            buf,
+            "# HELP gateway_mqtt_outbox_cleanup_failed_total MQTT outbox enforce_pending_limit failed (pending rows not pruned)\n\
+             # TYPE gateway_mqtt_outbox_cleanup_failed_total counter\n\
+             gateway_mqtt_outbox_cleanup_failed_total {cleanup_failed}"
         );
         let missing = self.template_missing_vars.load(Ordering::Relaxed);
         let empty = self.payload_empty_lines_dropped.load(Ordering::Relaxed);

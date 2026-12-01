@@ -447,6 +447,27 @@ fn test_mqtt_outbox_confirm_failed_counter() {
     );
 }
 
+/// MQTT outbox 容量清理：失败与按上限删除的行数都必须可观测。
+#[test]
+fn test_mqtt_outbox_cleanup_counters() {
+    let m = Metrics::new();
+    m.inc_mqtt_outbox_dropped(5);
+    m.inc_mqtt_outbox_cleanup_failed();
+    assert_eq!(m.mqtt.outbox_dropped.load(Ordering::Relaxed), 5);
+    assert_eq!(m.mqtt.outbox_cleanup_failed.load(Ordering::Relaxed), 1);
+    let out = m.prometheus_export();
+    assert!(
+        out.contains("gateway_mqtt_outbox_dropped_total 5"),
+        "容量背压删除行数必须导出；实际输出:\n{}",
+        out
+    );
+    assert!(
+        out.contains("gateway_mqtt_outbox_cleanup_failed_total 1"),
+        "清理失败次数必须导出；实际输出:\n{}",
+        out
+    );
+}
+
 /// 决策表 #25：单事务往返延迟埋点应正确累计、分桶并导出
 #[test]
 fn test_record_transaction_latency_and_export() {

@@ -17,6 +17,42 @@ use crate::config::ReconnectBackoffConfig;
 /// 足以覆盖正常积压场景。
 const MAX_BATCHES_PER_CYCLE: usize = 100;
 
+/// outbox 中 `protocol='mqtt'` 的 pending 行上限（与 webhook 同口径）。
+/// 断网 / broker 长期不可达时按最旧物理删除，删除动作即数据丢失，必须计数。
+const MAX_MQTT_OUTBOX_PENDING: i64 = 100_000;
+
+/// 处理一次 outbox 容量清理结果。
+///
+/// 旧实现在 `spawn_blocking` 闭包里 `let _ = store.enforce_pending_limit(...)`：
+/// COUNT/DELETE 失败被完全吞掉，断网期间 pending 行不再裁剪，磁盘可能被耗尽
+/// 却没有任何日志或指标；而清理成功时的批量删除同样是数据丢失，也从未计数。
+fn report_pending_limit_outcome(
+    result: Option<crate::engine::error::GatewayResult<usize>>,
+    metrics: &crate::engine::metrics::Metrics,
+) {
+    match result {
+        Some(Ok(0)) => {}
+        Some(Ok(n)) => {
+            metrics.inc_mqtt_outbox_dropped(n as u64);
+            tracing::error!(
+                "mqtt outbox over limit ({}): dropped {} oldest pending rows (data lost)",
+                MAX_MQTT_OUTBOX_PENDING,
+                n
+            );
+        }
+        Some(Err(e)) => {
+            metrics.inc_mqtt_outbox_cleanup_failed();
+            tracing::error!(
+                "mqtt enforce_pending_limit failed (pending rows not pruned): {}",
+                e
+            );
+        }
+        None => {
+            tracing::debug!("mqtt enforce_pending_limit skipped: outbox locked by another task");
+        }
+    }
+}
+
 pub(super) use super::event_loop_inputs::EventLoopInputs;
 
 /// 运行 MQTT 事件循环（ConnAck / PubAck / Disconnect / Publish / 错误重连）
@@ -320,13 +356,28 @@ impl MqttClient {
                         if let Some(outbox) = &self.outbox {
                             let outbox_clone = outbox.clone();
                             let joined = tokio::task::spawn_blocking(move || {
-                                if let Ok(mut store) = outbox_clone.try_lock() {
-                                    let _ = store.enforce_pending_limit("mqtt", 100_000, Some(60_000));
-                                }
+                                // try_lock 拿不到锁说明另有任务在写，跳过本周期即可；
+                                // 拿到锁后必须把 COUNT/DELETE 的错误带出来，不能吞掉。
+                                outbox_clone.try_lock().ok().map(|mut store| {
+                                    store.enforce_pending_limit(
+                                        "mqtt",
+                                        MAX_MQTT_OUTBOX_PENDING,
+                                        Some(60_000),
+                                    )
+                                })
                             })
                             .await;
-                            if let Err(e) = joined {
-                                tracing::warn!("mqtt: enforce_pending_limit task failed: {}", e);
+                            match joined {
+                                Ok(result) => {
+                                    report_pending_limit_outcome(result, &self.metrics)
+                                }
+                                Err(e) => {
+                                    self.metrics.inc_mqtt_outbox_cleanup_failed();
+                                    tracing::warn!(
+                                        "mqtt: enforce_pending_limit task failed: {}",
+                                        e
+                                    );
+                                }
                             }
                         }
                     }
@@ -479,3 +530,31 @@ fn reconnect_delay_secs(cfg: &ReconnectBackoffConfig, attempt: u32, rand01: f64)
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod pending_limit_tests {
+    use super::*;
+    use crate::engine::error::GatewayError;
+    use crate::engine::metrics::Metrics;
+    use std::sync::atomic::Ordering;
+
+    /// 清理失败与容量删除都必须计数：旧实现 `let _ =` 把两者一起吞掉。
+    #[test]
+    fn cleanup_outcome_is_counted_not_swallowed() {
+        let m = Metrics::new();
+        report_pending_limit_outcome(Some(Ok(7)), &m);
+        report_pending_limit_outcome(Some(Ok(0)), &m);
+        report_pending_limit_outcome(Some(Err(GatewayError::Queue("db busy".into()))), &m);
+        report_pending_limit_outcome(None, &m);
+        assert_eq!(
+            m.mqtt.outbox_dropped.load(Ordering::Relaxed),
+            7,
+            "按上限删除的 pending 行数必须计入 outbox_dropped"
+        );
+        assert_eq!(
+            m.mqtt.outbox_cleanup_failed.load(Ordering::Relaxed),
+            1,
+            "COUNT/DELETE 失败必须计入 cleanup_failed"
+        );
+    }
+}

@@ -57,6 +57,18 @@ impl Metrics {
         self.mqtt.confirm_failed.fetch_add(1, Ordering::Relaxed);
     }
 
+    /// 记录一次 outbox 容量清理失败（COUNT/DELETE 出错，pending 不会被裁剪）。
+    pub fn inc_mqtt_outbox_cleanup_failed(&self) {
+        self.mqtt
+            .outbox_cleanup_failed
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// 记录因 pending 超上限被按最旧删除的行数（数据丢失）。
+    pub fn inc_mqtt_outbox_dropped(&self, n: u64) {
+        self.mqtt.outbox_dropped.fetch_add(n, Ordering::Relaxed);
+    }
+
     /// DD-23：一条上行记录渲染时命中了「查不到值」的模板变量（内容是错的）。
     pub fn inc_mqtt_template_missing_vars(&self) {
         self.mqtt
