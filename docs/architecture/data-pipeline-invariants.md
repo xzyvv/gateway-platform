@@ -9,7 +9,7 @@
 - 【无（缺口）】表示仅靠代码约定或注释维持，没有直接断言；这是后续补测试的清单来源。
 - 行号均相对于仓库根目录，随代码演进可能漂移，语义以函数名为准。
 
-主链路顺序（详见 §6 的 I-53）：
+主链路顺序（详见 §6 的 I-52）：
 
 ```
 采集（协议解码 + 公式/scale/offset/CT-PT）
@@ -65,7 +65,7 @@
 | 编号 | 不变量 | 代码依据 | 现有测试 / 守护用例 | 违反后的现场表现 |
 |---|---|---|---|---|
 | I-11 | 读路径换算顺序固定为「先工程量换算、后变比」：公式存在时用公式，否则 `scale*raw+offset`；随后按 `ratio_scope` 乘 CT/PT。 | `gateway-core/src/south/protocol/common/decode.rs:184-215` | 【有守护】`gateway-core/src/south/protocol/common/decode/tests.rs:161-237` | 变比与 offset 互相放大，读回值整体偏移。 |
-| I-12 | 公式执行失败时必须回退到 `scale*raw+offset`，只记 warn，不改变质量码、不产出错误点。 | `gateway-core/src/south/protocol/common/decode.rs:186-202` | 【无（缺口）】 | 公式语法错误被掩盖，上报值「看起来正常」但口径错误。 |
+| I-12 | 公式执行失败时必须回退到 `scale*raw+offset`，只记 warn，不改变质量码、不产出错误点。 | `gateway-core/src/south/protocol/common/decode.rs:186-202` | 【有守护】`gateway-core/src/south/protocol/common/decode/tests.rs:245` 的 `convert_value_formula_failure_falls_back_to_linear`（`"1 +"` 能过字符白名单但求值失败，断言回退为 `100*0.1+5=15`） | 公式语法错误被掩盖，上报值「看起来正常」但口径错误。 |
 | I-13 | 换算结果非有限时必须回退为 `raw`（不是 0、不是 `Uncertain`）。 | `gateway-core/src/south/protocol/common/decode.rs:216-237` | 【有守护】`gateway-core/src/south/protocol/common/decode/tests.rs:264-291` | 极端变比或公式错误时该点上报原始寄存器值，量纲与同设备其它点不一致。 |
 | I-14 | CT/PT 生效范围必须由 `unit` 决定：电压只 PT、电流只 CT、功率/电量/空/未知单位 Both、功率因数 None；读写两侧共用同一判定。 | `gateway-core/src/config/point.rs:394-415`、`gateway-core/src/south/protocol/common/decode.rs:203-215`、`gateway-core/src/south/protocol/common/decode.rs:271-291` | 【有守护】`gateway-core/src/south/protocol/common/decode/tests.rs:182-231`、`:295-356` | 电压点误填 CT 后被放大 30 倍；或写入侧不还原。 |
 | I-15 | 反向换算必须与读路径对偶：先除变比，再 `(v-offset)/scale`；`scale=0` 时不反解；公式不反推。 | `gateway-core/src/south/protocol/common/decode.rs:241-292` | 【有守护】`gateway-core/src/south/protocol/common/decode/tests.rs:295-356` | 下发值与回读值长期对不上，形成「写成功、读不符」。 |
@@ -94,7 +94,7 @@
 | I-31 | 派生点只在数值变化、首次求值或错误状态变化时产出一次。 | `gateway-core/src/pipeline/virtual_point.rs:231-264` | 【有守护】`gateway-core/src/pipeline/virtual_point.rs:400-412`、`gateway-core/tests/virtual_point_pipeline.rs:193` | 虚拟点每个周期重复上报，淹没真实变化并放大北向流量。 |
 | I-32 | 派生 Good 点必须 `raw_type="virtual"`、`timestamp=source_ts=求值时刻`、`stale_count=0`；派生点在边缘处理之后追加，不经过死区/变化节点。 | `gateway-core/src/pipeline/virtual_point.rs:326-340`、`gateway-core/src/pipeline/mod.rs:320-325` | 【有守护】`gateway-core/tests/virtual_point_pipeline.rs:118-192` | 虚拟点被死区误过滤，或每个周期都重复上行。 |
 | I-33 | 虚拟点热重载必须原子替换规则；按 id 保留 `value`/`error` 状态；被删除规则的状态清理；点位缓存不随规则重载重置。 | `gateway-core/src/pipeline/virtual_point.rs:112-122` | 【有守护】`gateway-core/src/pipeline/virtual_point.rs:562` 的 `hot_reload_preserves_value_and_error_state`、`:598` 的 `hot_reload_prunes_state_of_removed_rule`、`:621` 的 `hot_reload_keeps_point_cache`；另有 `hot_reload_replaces_rules_and_keeps_state` 断言规则集原子替换 | 重载后所有虚拟点重新上报一次；或已删除点位的状态长期残留。 |
-| I-34 | 禁用虚拟点不得参与求值、不得产出数据点；其状态 `error` 固定为 `disabled`。 | `gateway-core/src/pipeline/virtual_point.rs:235-246` | 【无（缺口）】 | 已禁用点位仍上行；或静默消失且 Web 端无状态可查。 |
+| I-34 | 禁用虚拟点不得参与求值、不得产出数据点；其状态 `error` 固定为 `disabled`。 | `gateway-core/src/pipeline/virtual_point.rs:235-246` | 【有守护】`gateway-core/src/pipeline/virtual_point.rs:757` 的 `disabled_virtual_point_is_not_evaluated`（禁用点不产出、状态为 `disabled`；引用它的虚拟点按「引用不可用」报错） | 已禁用点位仍上行；或静默消失且 Web 端无状态可查。 |
 
 ---
 
@@ -110,8 +110,8 @@
 | I-40 | `persist_failed` 是「持久化失败总数」：队列入队失败（actor 退出 / 通道发送失败）与 SQLite 读写失败都计入同一计数；**成功入队不递增**（决议 A，2026-11-26）。 | `gateway-core/src/pipeline/mod.rs:183-192`、`:371-387`、`gateway-core/src/queue/mod.rs:351-355` | 【有守护】`pipeline::tests::successful_enqueue_does_not_increment_persist_failed` 断言成功入队不递增；`enqueue_failure_increments_persist_failed_counter`、`every_enqueue_path_is_checked` 守护入队通道失败计数；`queue/core/task/tests.rs` 的 `dequeue_db_error_is_reported_not_masked_as_empty_batch`、`release_db_error_increments_failure_metric` 守护 SQLite 读写失败同样计入 | 指标语义已统一；若现场看板需要区分「通道失败 / 落盘失败」两类，再拆独立指标（当前无依赖）。 |
 | I-41 | fallback 容量为 5000；超容必须按优先级淘汰：Good(3) > Uncertain(2) > Stale(1) > Bad(0)，同质量下 `stale_count` 越大优先级越低。 | `gateway-core/src/queue/mod.rs:44`、`gateway-core/src/queue/helpers.rs:19-30`、`:47-88` | 【有守护】`gateway-core/src/queue/tests.rs:90-131`、`:1111-1147` | 真正的最新 Good 数据被旧的 Bad 数据挤掉，或反过来丢坏值掩盖故障。 |
 | I-42 | 非磁盘满错误反复回写失败的批次最多重试 5 轮，超限整批丢弃并计入 `persist_dropped`；磁盘满/unsent overflow 路径使用哨兵计数，不消耗重试预算。 | `gateway-core/src/queue/mod.rs:46-52`、`:297-304`、`gateway-core/src/queue/core/task.rs:390-452`、`gateway-core/src/queue/helpers.rs:53-58` | 【有守护】`gateway-core/src/queue/tests.rs:1629` 的 `disk_full_path_does_not_consume_retry_budget`（磁盘满/overflow 不消耗重试预算）；重试上限丢弃由 `:133-198` 守护 | 病态错误导致写失败→回退→再写的无限反弹，占满 CPU/IO；或磁盘满恢复后数据被误丢。 |
-| I-44 | `unsent_overflow` 判定必须同时满足「队列总行数（含 delivered=1 历史行）≥ 1000」与「未送达行占比 ≥ 80%」，且读取时必须按当前 O(1) 计数重新求值，不得沿用入队时写入的旧标志。 | `gateway-core/src/queue/storage/sqlite/limit.rs:29-48`、`gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:205-235`、`:587-594` | 【有守护】`limit/limit_tests.rs` 的 `unsent_overflow_requires_min_rows_and_ratio`；`queue/tests.rs` 的 `test_unsent_overflow_recovers_after_dequeue_and_ack`、`test_unsent_overflow_threshold_boundary` | 浅队列（单批刚入队、broker 尚未出队）被误判为长期不可用，健康数据进内存 fallback、历史入库延迟并刷 error 日志；或首批送达后标志不复位，后续采集永久困在 fallback。 |
 | I-43 | 入队前必须按 10ms / 500 点做 micro-batch 合并；退出信号与定时 tick 都必须 flush 残留数据。 | `gateway-core/src/pipeline/mod.rs:206-235`、`:244-260` | 【有守护】`gateway-core/src/pipeline/mod.rs:857` 的 `micro_batch_flushes_at_500_points`（500 点满批立即入队）、`:886` 的 `shutdown_flushes_pending_micro_batch`（退出信号 flush 残留）；10ms tick 残留 flush 由 `stage_order_is_edge_then_convert_then_virtual` 间接佐证 | 末尾不足 500 点的数据长期滞留内存，进程退出前不落库。 |
+| I-59 | `unsent_overflow` 判定必须同时满足「队列总行数（含 delivered=1 历史行）≥ 1000」与「未送达行占比 ≥ 80%」，且读取时必须按当前 O(1) 计数重新求值，不得沿用入队时写入的旧标志。 | `gateway-core/src/queue/storage/sqlite/limit.rs:29-48`、`gateway-core/src/queue/storage/sqlite/sqlite_storage.rs:205-235`、`:587-594` | 【有守护】`limit/limit_tests.rs` 的 `unsent_overflow_requires_min_rows_and_ratio`；`queue/tests.rs` 的 `test_unsent_overflow_recovers_after_dequeue_and_ack`、`test_unsent_overflow_threshold_boundary` | 浅队列（单批刚入队、broker 尚未出队）被误判为长期不可用，健康数据进内存 fallback、历史入库延迟并刷 error 日志；或首批送达后标志不复位，后续采集永久困在 fallback。 |
 
 ---
 
@@ -123,7 +123,7 @@
 | I-45 | NorthFeed 容量默认 1024 批；队列满时 `send().await` 必须挂起，不得主动丢批；Pipeline 等待前必须先 flush 当前批及此前本地微批，避免慢北向推迟 DataQueue 接收；仅在 dispatcher 已退出（通道关闭）时发送失败，pipeline 只记 warn 并丢弃该批。停机必须先等 Pipeline `wait_done()`，再通知 dispatcher drain，避免 pending send 与提前退出竞争。观测同时导出 `pending_batches` 与 `pending_points`。 | `gateway-core/src/north/feed.rs`、`gateway-core/src/pipeline/mod.rs`、`gatewayd/src/bootstrap/helpers/shutdown.rs` | 【有守护】`default_north_feed_capacity_is_1024`、`pipeline_drops_batch_with_warn_when_feed_closed`、`feed_full_flushes_local_enqueue_before_blocking_and_recovers`、`feed_full_shutdown_drains_pending_batch_before_exit`、`pending_points_tracks_multi_point_batches_on_recv_and_try_recv`；HTTP 导出由 `gateway-api/tests/metrics_api.rs` 守护 | 慢北向拖住本地可靠队列；只看批数漏判内存压力；或 dispatcher 先退出导致最后一批发送失败。 |
 | I-46 | MQTT 不得从 NorthFeed 取数，必须直接从 DataQueue 出队发布；`MqttClient` 只实现 `NorthStatusSource`，不得注册成 `NorthConnector`，从类型上消除空 `publish_batch` 与二次入队可能。 | `gateway-core/src/north/mod.rs`、`gateway-core/src/north/mqtt/mod.rs`、`gateway-core/src/north/mqtt/publish.rs` | 【有守护】`gateway-core/tests/north_single_delivery.rs` 同时断言 MQTT 不计入 feed connector、健康状态仍聚合，以及全链路单次投递 | 同一批点在 `data_queue` 出现两行、broker 收到两条 PUBLISH，形成系统性重复上报；或 MQTT 状态从健康面板消失。 |
 | I-47 | 所有点位必须发布到同一 `config.topic`，且 `retain=false`；默认 payload 按 `device_id` 分组，组内点序等于出队顺序，组间顺序不保证；自定义模板模式为每点一行 JSON Lines。 | `gateway-core/src/north/mqtt/publish.rs:199-206`、`:240-243`、`gateway-core/src/north/mqtt/payload.rs:41-57`、`:184-215` | 【有守护】`gateway-core/src/north/mqtt/payload/tests.rs:66-121` | 消费方按设备订阅时收不到数据；或按报文中设备顺序做差分会误判抖动。 |
-| I-48 | 报文顶层 `ts` 是构建时刻（`DataPoint::now()`），采样时刻只在每点的 `source_ts`；顶层 `ts` 不得被当作采样时刻。 | `gateway-core/src/north/mqtt/payload.rs:193-213` | 【无（缺口）】 | 平台按顶层 `ts` 对齐时，把积压补发的历史数据当成「当前值」，曲线出现平台期。 |
+| I-48 | 报文顶层 `ts` 是构建时刻（`DataPoint::now()`），采样时刻只在每点的 `source_ts`；顶层 `ts` 不得被当作采样时刻。 | `gateway-core/src/north/mqtt/payload.rs:193-213` | 【有守护】`gateway-core/src/north/mqtt/payload/tests.rs:417` 的 `payload_top_level_ts_is_build_time_not_sample_time`（顶层 `ts` ≥ 构建前时刻、点 `source_ts` 原样保留、两者差值体现真实采样间隔） | 平台按顶层 `ts` 对齐时，把积压补发的历史数据当成「当前值」，曲线出现平台期。 |
 | I-49 | MQTT 上行固定 QoS1（AtLeastOnce）：`qos` 配置项只允许 1，0/2 在配置校验阶段直接拒绝（`invalid_qos`），发布与 outbox 记录的 `qos` 恒为 1。 | `gateway-core/src/north/mqtt/publish.rs:199-206`、`:240-243`、`gateway-core/src/config/validate/field.rs:64-76`、`gateway-core/src/config/mqtt.rs:69-74` | 【有守护】`gateway-core/src/config/mqtt.rs:320`（`roi23_qos_only_accepts_1`） | 配置 `qos=0/2` 不再被静默按 1 发布，而是在写入时明确报错，避免按 QoS2 设计幂等链路的语义偏差。 |
 | I-50 | snapshot 模式下每个上报周期每个 `(device_id, point_id)` 只出队最新一行（按 `MAX(id)`，不按 `source_ts`）；`cutoff` 必须排除本周期排空期间新到的样本；stream 模式逐行按 id 顺序出队。 | `gateway-core/src/north/mqtt/publish.rs:159-166`、`gateway-core/src/queue/storage/sqlite/limit.rs:549-579`、`gateway-core/src/config/mqtt.rs:129-142` | 【有守护】`gateway-core/src/queue/tests.rs:1493-1560` | 同一周期同一点上行两次；或迟到的旧样本覆盖新值。 |
 | I-51 | NorthDispatcher 必须对启用 connector 并发 fan-out；单个 connector 失败只记 warn，不得阻塞或影响其它 connector；停机时必须先 drain 已积压批次再退出；**drain 阶段每批限时 `DRAIN_BATCH_TIMEOUT`（2s），超时则放弃剩余批次、记 error（含超时 connector 数与丢弃批数）并退出**；正常运行路径不得设超时（取消在途批次等于丢数据，慢 connector 靠 NorthFeed 背压回传）。 | `gateway-core/src/north/dispatch.rs` 的 `run()`/`fanout_batch()`、`DRAIN_BATCH_TIMEOUT` | 【有守护】`gateway-core/src/north/dispatch/tests.rs` 的 `failing_connector_does_not_block_others`（单 connector 失败不影响其它）、`dispatcher_drains_pending_batches_before_exit`（停机先 drain 积压批次）、`shutdown_drain_times_out_stuck_connector`（drain 中永久卡死必须 2s 级有界退出，指标 active=0、errors=1） | 慢 connector 拖死快 connector；停机丢最后积压批次；或 connector 永久卡死导致 dispatcher 永不退出、进程只能被强杀，SQLite 写在退出时被撕裂。 |
@@ -134,7 +134,7 @@
 
 | 编号 | 不变量 | 代码依据 | 现有测试 / 守护用例 | 违反后的现场表现 |
 |---|---|---|---|---|
-| I-52 | 阶段顺序必须固定为：采集解码/换算 → 边缘（聚合/死区/变化）→ convert 模板 → 质量规则 → 虚拟点 → 广播/NorthFeed → 入队 → dispatcher → connector；MQTT 另从 DataQueue 出队。 | `gateway-core/src/pipeline/mod.rs:288-353` | 【有守护】`gateway-core/src/pipeline/mod.rs` 的 `stage_order_is_edge_then_convert_then_virtual`（用死区×换算的敏感场景锁定「边缘→换算→虚拟点」；质量规则段仍未单独断言） | 任一阶段换序都会改变「哪些数据被过滤、虚拟点看到什么值」，且现象分散、难定位。 |
+| I-52 | 阶段顺序必须固定为：采集解码/换算 → 边缘（聚合/死区/变化）→ convert 模板 → 质量规则 → 虚拟点 → 广播/NorthFeed → 入队 → dispatcher → connector；MQTT 另从 DataQueue 出队。 | `gateway-core/src/pipeline/mod.rs:288-353` | 【有守护】`gateway-core/src/pipeline/tests.rs:219` 的 `stage_order_is_edge_then_convert_then_virtual`（用死区×换算的敏感场景锁定「边缘→换算→虚拟点」，见 I-22）与 `:326` 的 `stage_order_convert_then_quality_rules_then_virtual`（原始 1.0 经 ×10 换算为 10.0 后触发上限 5 的质量规则，锁定「convert→质量规则→虚拟点」） | 任一阶段换序都会改变「哪些数据被过滤、虚拟点看到什么值」，且现象分散、难定位。 |
 | I-53 | 非 Good 点不得进入边缘节点、convert、质量规则、虚拟点缓存；必须原样透传到广播/队列/北向。 | `gateway-core/src/pipeline/mod.rs:294-299`、`gateway-core/src/pipeline/edge.rs:128-130`、`gateway-core/src/pipeline/convert.rs:193-196`、`gateway-core/src/pipeline/quality_rules.rs:69-71`、`gateway-core/src/pipeline/virtual_point.rs:142-145` | 【有守护】`gateway-core/src/pipeline/edge/tests.rs:61-71`、`gateway-core/src/pipeline/convert.rs:458-473`、`gateway-core/src/pipeline/quality_rules.rs:277-295` | 故障样本被换算或质量规则「洗白」，平台丢失真实故障原因。 |
 | I-54 | 上游已判定的非 Good 质量与原因不得被后续阶段覆盖；convert 与质量规则只允许修改 Good 点。 | `gateway-core/src/pipeline/convert.rs:193-196`、`gateway-core/src/pipeline/quality_rules.rs:68-71` | 【有守护】`gateway-core/src/pipeline/convert.rs:458-473`、`gateway-core/src/pipeline/quality_rules.rs:277-295` | 第一个失败原因被第二个规则覆盖，现场按 reason 排查时指向错误模块。 |
 | I-55 | `value_text` 必须由 pipeline 的 convert 在入队前固化；北向优先读持久化值，缺失时才按当前规则回查，保证报文标签与历史查询同源。 | `gateway-core/src/pipeline/mod.rs:312`、`gateway-core/src/north/mqtt/payload.rs:105-127`、`:196-207` | 【有守护】`gateway-core/src/north/mqtt/payload/tests.rs:247-330` | 历史查询显示「运行」，MQTT 报文显示「故障」（或反之），同一时刻两种标签。 |
@@ -154,21 +154,21 @@
 | §1 采集与数据点 | I-04 | 已补（G-T2b）：`good_point_has_zero_stale_count`（`gateway-core/src/engine/model.rs`） |
 | §1 采集与数据点 | I-05 | 已补（G-T2b）：`batch_built_point_timestamp_and_source_ts_are_independent`（`modbus/tests.rs`） |
 | §1 采集与数据点 | I-10 | 已补 `<场景>:<码>` 契约测试与编码表（ROI-27 第二批） |
-| §2 换算与质量 | I-12 | 无公式失败回退 `scale*raw+offset` 的测试 |
+| §2 换算与质量 | I-12 | 已补：`convert_value_formula_failure_falls_back_to_linear`（`south/protocol/common/decode/tests.rs`） |
 | §2 换算与质量 | I-19 | 已补（G-T2b）：`rate_history_table_expires_old_entries`、`rate_history_table_clears_when_over_capacity`（`pipeline/quality_rules.rs`） |
 | §2 换算与质量 | I-20 | 已补（G-T2b）：`quality_rules_never_produce_stale`（`pipeline/quality_rules.rs`）；同批修复 `quality_from_str` 将 `old/stale` 降级为 `Uncertain` |
 | §2 换算与质量 | I-22 | 已补「死区作用于 convert 之前」断言（ROI-27 第一批，与 I-52 同一用例） |
 | §3 虚拟点 | I-30 | 无「虚拟点失败具体原因」断言 |
 | §3 虚拟点 | I-33 | 已补（G-T2b）：`hot_reload_preserves_value_and_error_state`、`hot_reload_prunes_state_of_removed_rule`、`hot_reload_keeps_point_cache`（`pipeline/virtual_point.rs`） |
-| §3 虚拟点 | I-34 | 无禁用虚拟点不产出、状态为 disabled 的测试 |
+| §3 虚拟点 | I-34 | 已补：`disabled_virtual_point_is_not_evaluated`（`pipeline/virtual_point.rs`） |
 | §4 队列入队 | I-35 | 已补端到端「失败点也落库」测试（ROI-27 第一批） |
 | §4 队列入队 | I-40 | 已补（决议 A，2026-11-26）：`persist_failed` 统一为「持久化失败总数」，新增「成功入队不递增」断言 |
 | §4 队列入队 | I-43 | 已补（G-T2b）：`micro_batch_flushes_at_500_points`、`shutdown_flushes_pending_micro_batch`（`pipeline/mod.rs`） |
-| §5 北向分发 | I-48 | 无「顶层 ts=构建时刻」契约测试 |
-| §6 跨阶段 | I-52 | 已补「边缘→换算→虚拟点」顺序断言（ROI-27 第一批）；质量规则段仍待补 |
+| §5 北向分发 | I-48 | 已补：`payload_top_level_ts_is_build_time_not_sample_time`（`north/mqtt/payload/tests.rs`） |
+| §6 跨阶段 | I-52 | 已补：`stage_order_is_edge_then_convert_then_virtual`（边缘→换算→虚拟点）、`stage_order_convert_then_quality_rules_then_virtual`（convert→质量规则→虚拟点） |
 
-最值得优先补测的三条：
+当前仍为缺口的条目：
 
-1. I-10 → 已补（ROI-27 第二批）：原因统一为 `<场景>:<码>` 并加源码字面量契约测试；新增原因必须遵守编码表。
-2. I-52 → 已补（ROI-27 第一批）；质量规则段仍可单独加断言。
-3. I-35 → 已补（ROI-27 第一批）；I-40 → 已补（决议 A，2026-11-26）；I-43 → 已补（G-T2b：`micro_batch_flushes_at_500_points`、`shutdown_flushes_pending_micro_batch`）。
+1. I-30 → 仅剩「内部 state 的固定文案」无断言：对外字段（`value=0`、`quality_reason="virtual_point:ERROR"`、`raw_type="virtual"`）与 `Uncertain` 判定均已有守护。优先级低——文案只出现在内部诊断状态，不进入上报数据；若要补，需先决定该 state 是否对外暴露，否则断言会锁死实现细节。
+
+其余阶段（§1–§6）在本清单范围内已无【无（缺口）】条目。I-10 / I-52 / I-35 / I-40 / I-43 的历史补测记录保留在上表，便于追溯。
