@@ -451,7 +451,11 @@ async fn r47_ack_through_channel_prevents_stale_pending() {
 
     let (tx, rx) = mpsc::channel::<OutboxCmd>(256);
     let writer_outbox = outbox.clone();
-    let handle = tokio::spawn(outbox_writer_loop(writer_outbox, rx));
+    let handle = tokio::spawn(outbox_writer_loop(
+        writer_outbox,
+        rx,
+        Arc::new(crate::engine::metrics::Metrics::new()),
+    ));
 
     // Persist 入队（writer 缓冲到 batch，尚未 flush 落盘）
     tx.send(OutboxCmd::Persist(OutgoingMsg {

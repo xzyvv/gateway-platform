@@ -1025,7 +1025,11 @@ async fn outbox_ack_targets_existing_row_when_duplicate() {
         OutboxStore::open(&path).expect("should succeed"),
     ));
     let (tx, rx) = tokio::sync::mpsc::channel(8);
-    let handle = tokio::spawn(outbox_writer_loop(outbox.clone(), rx));
+    let handle = tokio::spawn(outbox_writer_loop(
+        outbox.clone(),
+        rx,
+        Arc::new(crate::engine::metrics::Metrics::new()),
+    ));
 
     // 写入器内再次 persist 同一 data_id → INSERT OR IGNORE 命中（oid=0）；随后 Ack
     tx.send(OutboxCmd::Persist(test_msg(77)))
@@ -1063,7 +1067,11 @@ async fn outbox_flushes_during_continuous_traffic() {
         OutboxStore::open(&path).expect("should succeed"),
     ));
     let (tx, rx) = tokio::sync::mpsc::channel(64);
-    let handle = tokio::spawn(outbox_writer_loop(outbox.clone(), rx));
+    let handle = tokio::spawn(outbox_writer_loop(
+        outbox.clone(),
+        rx,
+        Arc::new(crate::engine::metrics::Metrics::new()),
+    ));
 
     // 每 10ms 投递一条，共约 300ms——期间不存在 >=100ms 的静默间隔
     for i in 0..30 {
@@ -1089,6 +1097,85 @@ async fn outbox_flushes_during_continuous_traffic() {
         .pending_count(Some("mqtt"))
         .expect("should succeed");
     assert_eq!(n, 30, "收尾 flush 后 30 条应全部落盘");
+}
+
+/// outbox 确认失败不再被吞：mark_acked 遇到 SQLITE_BUSY 时必须
+///   1) 计数 `gateway_mqtt_outbox_confirm_failed_total`；
+///   2) 保留 pending 行（不能当作成功）；
+///   3) 锁释放后由定时 tick 重试并最终确认。
+///
+/// 用另一个连接持写锁制造确定性的 SQLITE_BUSY；把 writer 的 busy_timeout
+/// 调成 0，让首次 ack 立即失败，避免等待 5s 默认超时。
+#[tokio::test]
+async fn outbox_confirm_failure_is_counted_and_retried() {
+    use crate::engine::metrics::Metrics;
+    use crate::north::mqtt::{outbox_writer_loop, OutboxCmd};
+    use std::sync::atomic::Ordering;
+    use std::sync::Arc;
+    use std::time::Duration;
+    use tokio::sync::Mutex as AsyncMutex;
+
+    let (_dir, dir) = tempdir();
+    let path = dir.join("confirm_retry.db");
+    let mut store = OutboxStore::open(&path).expect("should succeed");
+    store
+        .conn
+        .busy_timeout(Duration::ZERO)
+        .expect("set busy_timeout");
+    let outbox = Arc::new(AsyncMutex::new(store));
+    let metrics = Arc::new(Metrics::new());
+    let (tx, rx) = tokio::sync::mpsc::channel(8);
+    let handle = tokio::spawn(outbox_writer_loop(outbox.clone(), rx, metrics.clone()));
+
+    tx.send(OutboxCmd::Persist(test_msg(9001)))
+        .await
+        .expect("send persist");
+    let mut persisted = false;
+    for _ in 0..100 {
+        if outbox.lock().await.pending_count(None).expect("count") == 1 {
+            persisted = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(persisted, "持久化批次应已落盘");
+
+    // 另一连接持写锁：writer 的 mark_acked 会因 SQLITE_BUSY 立即失败。
+    let blocker = rusqlite::Connection::open(&path).expect("open blocker");
+    blocker
+        .execute_batch("BEGIN IMMEDIATE")
+        .expect("acquire write lock");
+
+    tx.send(OutboxCmd::Ack(9001)).await.expect("send ack");
+    let mut failed = false;
+    for _ in 0..100 {
+        if metrics.mqtt.confirm_failed.load(Ordering::Relaxed) > 0 {
+            failed = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert!(failed, "ack 失败必须计入 outbox_confirm_failed");
+    assert_eq!(
+        outbox.lock().await.pending_count(None).expect("count"),
+        1,
+        "ack 失败时不得把行当作已确认"
+    );
+
+    // 释放写锁：定时 tick 的重试必须最终把该行标记为已确认。
+    blocker.execute_batch("ROLLBACK").expect("release lock");
+    let mut pending = 1;
+    for _ in 0..200 {
+        pending = outbox.lock().await.pending_count(None).expect("count");
+        if pending == 0 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(pending, 0, "锁释放后重试必须最终确认该行");
+
+    drop(tx);
+    let _ = handle.await;
 }
 
 // ============================================================

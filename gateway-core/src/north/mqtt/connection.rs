@@ -298,9 +298,10 @@ impl MqttClient {
             let (tx, rx) = mpsc::channel::<OutboxCmd>(256);
             self.outbox_cmd_tx.store(Some(Arc::new(tx)));
             let outbox = outbox.clone();
+            let metrics = self.metrics.clone();
             let handle =
                 crate::engine::supervision::spawn_catch_unwind("outbox_writer", async move {
-                    outbox_writer_loop(outbox, rx).await;
+                    outbox_writer_loop(outbox, rx, metrics).await;
                 });
             *self.outbox_writer_handle.lock() = Some(handle);
         }

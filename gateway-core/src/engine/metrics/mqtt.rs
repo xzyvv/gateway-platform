@@ -34,6 +34,14 @@ pub struct MqttMetrics {
     /// 表示 outbox task 已成吞吐瓶颈，需调大 outbox capacity 或后端落盘速度。
     pub outbox_sync_fallback: AtomicU64,
 
+    /// outbox 确认（mark_acked）/删除（remove）失败次数。
+    ///
+    /// 失败意味着该行状态未能推进：mark_acked 失败会让 pending 行残留，
+    /// 重启 replay 时重复上报；remove 失败会让已失败批次的行长期占用 outbox。
+    /// 旧实现以 `let _ = ...` 完全吞掉错误，现场只能靠「数据重复」反推。
+    /// 告警示例：`rate(gateway_mqtt_outbox_confirm_failed_total[5m]) > 0`。
+    pub confirm_failed: AtomicU64,
+
     /// DD-23: 自定义上报模板渲染时出现「查不到值」变量的记录条数。
     ///
     /// 变量名拼错 / 缺少聚合配置时，渲染结果会缺段或为空——该记录仍可能
@@ -73,6 +81,13 @@ impl MqttMetrics {
             "# HELP gateway_mqtt_outbox_sync_fallback_total MQTT outbox task fell back to synchronous sqlite persist (cmd channel full)\n\
              # TYPE gateway_mqtt_outbox_sync_fallback_total counter\n\
              gateway_mqtt_outbox_sync_fallback_total {fallback}"
+        );
+        let confirm_failed = self.confirm_failed.load(Ordering::Relaxed);
+        let _ = writeln!(
+            buf,
+            "# HELP gateway_mqtt_outbox_confirm_failed_total MQTT outbox mark_acked/remove failed (pending row may remain)\n\
+             # TYPE gateway_mqtt_outbox_confirm_failed_total counter\n\
+             gateway_mqtt_outbox_confirm_failed_total {confirm_failed}"
         );
         let missing = self.template_missing_vars.load(Ordering::Relaxed);
         let empty = self.payload_empty_lines_dropped.load(Ordering::Relaxed);

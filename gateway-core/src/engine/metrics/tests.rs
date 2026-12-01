@@ -430,6 +430,23 @@ fn test_mqtt_outbox_sync_fallback_counter() {
     );
 }
 
+/// outbox 确认/删除失败必须可观测：旧实现 `let _ =` 吞掉错误，
+/// 现场只能靠「数据重复」反推。facade 与 Prometheus 导出必须同时生效。
+#[test]
+fn test_mqtt_outbox_confirm_failed_counter() {
+    let m = Metrics::new();
+    m.inc_mqtt_outbox_confirm_failed();
+    m.inc_mqtt_outbox_confirm_failed();
+    m.inc_mqtt_outbox_confirm_failed();
+    assert_eq!(m.mqtt.confirm_failed.load(Ordering::Relaxed), 3);
+    let out = m.prometheus_export();
+    assert!(
+        out.contains("gateway_mqtt_outbox_confirm_failed_total 3"),
+        "确认失败计数必须导出；实际输出:\n{}",
+        out
+    );
+}
+
 /// 决策表 #25：单事务往返延迟埋点应正确累计、分桶并导出
 #[test]
 fn test_record_transaction_latency_and_export() {

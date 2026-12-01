@@ -49,6 +49,14 @@ impl Metrics {
             .fetch_add(1, Ordering::Relaxed);
     }
 
+    /// 记录一次 outbox 确认/删除失败（mark_acked / remove）。
+    ///
+    /// writer 会保留该条目并有限重试；持续增长说明 SQLite 写入异常，
+    /// 可能表现为重启后重复上报（ack 未生效）或 outbox 膨胀（remove 未生效）。
+    pub fn inc_mqtt_outbox_confirm_failed(&self) {
+        self.mqtt.confirm_failed.fetch_add(1, Ordering::Relaxed);
+    }
+
     /// DD-23：一条上行记录渲染时命中了「查不到值」的模板变量（内容是错的）。
     pub fn inc_mqtt_template_missing_vars(&self) {
         self.mqtt
