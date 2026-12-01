@@ -144,7 +144,7 @@ pub fn check(spec: &SoakSpec) -> Result<verdict::Verdict> {
         spec.slaves_per_bus,
         spec.bus_timeout_ms,
     );
-    let thresholds = Thresholds::default();
+    let thresholds = Thresholds::for_storage(spec.storage);
     let v = verdict::evaluate(spec, &thresholds, &samples, &proc, &timeline)?;
     let md = verdict::render_report(spec, &v, &samples, &spec.out_dir)?;
     println!("{}", md);

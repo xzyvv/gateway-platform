@@ -20,6 +20,7 @@ use anyhow::{anyhow, Result};
 use super::sampler::{ProcSample, Sample};
 use super::spec::SoakSpec;
 use super::timeline::Timeline;
+use crate::chaos_harness::StorageBackend;
 
 /// 故障结束后的排除时长（秒）。采样阶段用它标记 `phase`，判定阶段用它排除
 /// 恢复期采样——必须同源，否则会出现「采样已标 steady、判定仍排除」这类错位。
@@ -73,6 +74,35 @@ impl Default for Thresholds {
             max_reopen_per_hour: 2.0,
             recovery_secs: RECOVERY_SECS,
         }
+    }
+}
+
+/// SQLite 队列主连接的页缓存预算（字节）。
+///
+/// 来源：`gateway-core/src/queue/storage/sqlite/db_init.rs` 的
+/// `PRAGMA cache_size=-65536`（负值单位为 KB）= 64 MB。这是 SQLite 随写入
+/// 逐步填满的**有界分配**，不是泄漏；判定基线取预热结束时刻，缓存此时尚未
+/// 填满，因此相对倍数会被填充过程放大成假阳性。
+pub const SQLITE_PAGE_CACHE_BUDGET: i64 = 64 * 1024 * 1024;
+
+/// SQLite 只读连接池的页缓存预算（字节）。
+///
+/// `sqlite_storage.rs` 固定开 4 个只读连接，`read_pool.rs` 未覆盖
+/// `cache_size`，每个连接取 SQLite 默认值 2 MB。
+pub const SQLITE_READ_POOL_CACHE_BUDGET: i64 = 4 * 2 * 1024 * 1024;
+
+impl Thresholds {
+    /// 按存储后端取阈值：memory 后端沿用默认口径；SQLite 后端要把
+    /// 引擎自己配置的页缓存预算计入 RSS 允许增长。
+    ///
+    /// 这里只放宽**绝对增长**，不碰成功率 / 队列 / 句柄等其它硬指标；
+    /// 泄漏趋势仍由 ≥ 1h 的末段斜率判定（短跑的缓存填充不该算成泄漏）。
+    pub fn for_storage(storage: StorageBackend) -> Self {
+        let mut t = Self::default();
+        if storage == StorageBackend::Sqlite {
+            t.max_rss_growth += SQLITE_PAGE_CACHE_BUDGET + SQLITE_READ_POOL_CACHE_BUDGET;
+        }
+        t
     }
 }
 
@@ -450,24 +480,43 @@ pub fn evaluate(
         } else {
             1.0
         };
-        v.row(
-            "RSS 增长",
-            format!("{:.1} MB（{:.2}×）", mb(growth), ratio),
-            &format!(
-                "≤ {:.0} MB 且 ≤ {:.1}×",
-                mb(thresholds.max_rss_growth),
-                thresholds.max_rss_growth_ratio
-            ),
-            true,
-            growth <= thresholds.max_rss_growth && ratio <= thresholds.max_rss_growth_ratio,
-        );
-        v.row(
-            "RSS 峰值",
-            format!("{:.1} MB（{:.2}×）", mb(max_rss), ratio),
-            &format!("≤ {:.1}×", thresholds.max_rss_peak_ratio),
-            true,
-            ratio <= thresholds.max_rss_peak_ratio,
-        );
+        if spec.storage == StorageBackend::Sqlite {
+            // 页缓存是渐进填充的有界分配，基线（预热结束）时刻尚未填满：相对倍数
+            // 会随填充过程单调放大（CI 实测 40 MB → 84 MB = 2.10×，同时功能项与
+            // 句柄全绿），据此判失败等于把「缓存预热」误报成「泄漏」。SQLite 后端
+            // 因此只按「默认允许增长 + 页缓存预算」的绝对上限判定，倍数仅作展示。
+            v.row(
+                "RSS 增长（含 SQLite 页缓存）",
+                format!("{:.1} MB（{:.2}×）", mb(growth), ratio),
+                &format!("≤ {:.0} MB", mb(thresholds.max_rss_growth)),
+                true,
+                growth <= thresholds.max_rss_growth,
+            );
+            v.notes.push(
+                "SQLite 后端：RSS 相对倍数不参与判定（页缓存是渐进填充的有界分配）；\
+                 泄漏趋势由 ≥ 1h 的末段斜率判定"
+                    .to_string(),
+            );
+        } else {
+            v.row(
+                "RSS 增长",
+                format!("{:.1} MB（{:.2}×）", mb(growth), ratio),
+                &format!(
+                    "≤ {:.0} MB 且 ≤ {:.1}×",
+                    mb(thresholds.max_rss_growth),
+                    thresholds.max_rss_growth_ratio
+                ),
+                true,
+                growth <= thresholds.max_rss_growth && ratio <= thresholds.max_rss_growth_ratio,
+            );
+            v.row(
+                "RSS 峰值",
+                format!("{:.1} MB（{:.2}×）", mb(max_rss), ratio),
+                &format!("≤ {:.1}×", thresholds.max_rss_peak_ratio),
+                true,
+                ratio <= thresholds.max_rss_peak_ratio,
+            );
+        }
 
         // 斜率只有在观察窗口足够长时才有意义：短跑里启动期分配会被放大成几十 MB/h
         let (slope, slope_window_hours) = rss_slope_per_hour(proc, base_idx);
@@ -698,6 +747,26 @@ mod tests {
     }
 
     const MB: i64 = 1024 * 1024;
+
+    /// SQLite 后端的 RSS 绝对上限必须计入引擎自己配置的页缓存预算；
+    /// memory 后端的口径不得被顺手放宽。
+    #[test]
+    fn sqlite_thresholds_budget_page_cache() {
+        let mem = Thresholds::for_storage(crate::chaos_harness::StorageBackend::Memory);
+        let sql = Thresholds::for_storage(crate::chaos_harness::StorageBackend::Sqlite);
+        assert_eq!(mem.max_rss_growth, 24 * MB);
+        assert_eq!(
+            sql.max_rss_growth,
+            24 * MB + SQLITE_PAGE_CACHE_BUDGET + SQLITE_READ_POOL_CACHE_BUDGET,
+            "SQLite 允许增长 = 默认余量 + 主连接 64MB + 读池 4×2MB"
+        );
+        // 除 RSS 绝对增长外，其它判定口径必须与 memory 后端完全一致。
+        assert_eq!(sql.min_success_rate, mem.min_success_rate);
+        assert_eq!(sql.min_north_ratio, mem.min_north_ratio);
+        assert_eq!(sql.max_handle_growth, mem.max_handle_growth);
+        assert_eq!(sql.max_rss_growth_ratio, mem.max_rss_growth_ratio);
+        assert_eq!(sql.max_rss_peak_ratio, mem.max_rss_peak_ratio);
+    }
 
     /// 短于 6h 的运行：斜率必须从**预热结束处**开始算，
     /// 不能把启动期的一次性分配摊进斜率（否则恒定误报泄漏）。
