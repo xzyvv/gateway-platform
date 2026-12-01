@@ -1,6 +1,6 @@
 //! 真 MQTT broker 北向（决策 1A）。
 //!
-//! 装配与生产同构，零新增基建（broker 桩复用 `chaos/harness.rs`）：
+//! 装配与生产同构，零新增基建（broker 桩复用 `gateway_core::test_support`）：
 //! - 真 `MqttBroker`（MQTT 3.1.1 桩）承接 PUBLISH 并回 PubAck；
 //! - 真 `MqttClient` 与 `ProcessingPipeline` **共用同一个 `Arc<DataQueue>`**，
 //!   由 `publish_loop` 出队 → 构建 payload → 发布，收到 PubAck 才 `queue.ack`；

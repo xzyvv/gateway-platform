@@ -26,8 +26,8 @@
 // 协议裁剪构建里没有 modbus 采集器，整个测试二进制无从运行，整体剥离。
 #![cfg(feature = "modbus")]
 
-#[path = "chaos/harness.rs"]
-mod chaos_harness;
+// 共享 harness 编在 gateway_core lib 内（test-harness feature），chaos/load/soak 共用一份。
+pub use gateway_core::test_support as chaos_harness;
 #[path = "soak/mod.rs"]
 mod soak;
 

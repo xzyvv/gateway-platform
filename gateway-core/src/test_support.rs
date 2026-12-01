@@ -5,17 +5,34 @@
 //!
 //! 每个场景用 `#[tokio::test]` 标记，独立运行；用 `--test-threads=1`
 //! 串行化避免共享资源互踩。
+//!
+//! # 为什么放在 lib 内而不是独立 crate
+//!
+//! `chaos` / `load` / `soak` 三个测试二进制此前各自用 `#[path]` 引入本文件，
+//! 同一份 2000+ 行代码被重复编译三遍。抽成独立 crate 行不通：本文件里的
+//! `#[cfg(feature = "modbus")]` / `#[cfg(feature = "opcua-server")]` 门控
+//! 必须跟随 **gateway-core 自身的协议 feature**——独立 crate 只能有自己的
+//! feature，转发到 gateway-core 会在 `--no-default-features` 裁剪构建里把
+//! 协议意外重新拉回来，破坏协议裁剪语义。
+//!
+//! 因此改为编译进 lib，由 `test-harness` feature 门控（仅自引用 dev-dependency
+//! 启用），三个测试入口改为 `use gateway_core::test_support as ...;`。
+//!
+//! 模块级 allow 说明：本模块随 lib 在 `not(test)` 配置下编译（集成测试链接的
+//! 就是非 test 的 lib），会命中 crate 级 `deny(clippy::unwrap_used/expect_used)`；
+//! 测试代码中的 unwrap 是断言语义，故在此显式放开。
 
 #![allow(dead_code)]
+#![allow(clippy::unwrap_used, clippy::expect_used)]
 
 use std::sync::Arc;
 #[cfg(feature = "opcua-server")]
 use std::time::Duration;
 
-use gateway_core::engine::metrics::Metrics;
-use gateway_core::engine::model::DataPoint;
-use gateway_core::north::mqtt::outbox::{OutboxStore, OutgoingMsg};
-use gateway_core::queue::DataQueue;
+use crate::engine::metrics::Metrics;
+use crate::engine::model::DataPoint;
+use crate::north::mqtt::outbox::{OutboxStore, OutgoingMsg};
+use crate::queue::DataQueue;
 
 /// 队列存储后端选择（供 soak / load 场景切换真实后端）。
 ///

@@ -17,6 +17,11 @@
 // 用 `test-support` feature 移出生产构建（仅测试目标编译）。
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
+// test_support 模块内的测试桩统一用 `gateway_core::...` 绝对路径书写（与它此前
+// 作为集成测试模块时的写法保持一致，改路径只是因为搬进 lib 而徒增 diff 噪音）。
+// 该别名让这些路径在 crate 内部同样可解析。
+extern crate self as gateway_core;
+
 pub mod config;
 pub mod crypto;
 pub mod domain;
@@ -32,3 +37,9 @@ pub mod queue;
 pub mod runtime;
 pub mod shared;
 pub mod south;
+/// 集成测试共享 harness（chaos / load / soak 三入口共用一份，避免重复编译）。
+///
+/// 由 `test-harness` feature 门控，仅自引用 dev-dependency 启用；生产构建不编译。
+#[cfg(feature = "test-harness")]
+#[doc(hidden)]
+pub mod test_support;

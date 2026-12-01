@@ -1921,6 +1921,7 @@ dependencies = [
  "evalexpr",
  "flate2",
  "futures",
+ "gateway-core",
  "gpiod",
  "jsonschema",
  "libc",

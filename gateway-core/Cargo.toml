@@ -66,6 +66,8 @@ opentelemetry = { workspace = true, optional = true }
 opentelemetry-otlp = { workspace = true, optional = true }
 tracing-opentelemetry = { workspace = true, optional = true }
 opentelemetry_sdk = { workspace = true, optional = true }
+# 测试 harness（test-harness feature）为 SQLite 后端测试提供独立临时目录
+tempfile = { workspace = true, optional = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gpiod = { workspace = true }
@@ -102,6 +104,10 @@ remote-shell = []
 ## 改为 feature gate 后，生产构建（gatewayd / gateway-desktop）不再包含它，
 ## panic 面彻底移出运行二进制。gateway-api 的 dev-dependencies 会自动启用。
 test-support = []
+## 集成测试共享 harness（`src/test_support.rs`）：chaos / load / soak 三个测试二进制
+## 此前用 `#[path]` 各自重复编译同一份 harness，现编进 lib 由本 feature 门控。
+## 仅由下面的自引用 dev-dependency 启用，生产 / 发行构建不编译。
+test-harness = ["dep:tempfile"]
 ## fuzz harness 转发层：仅 `fuzz/` crate（cargo-fuzz）启用，生产构建不编译。
 ## 把 pub(crate) 的解码器暴露给仓库外的 fuzz crate，不复制协议逻辑。
 fuzz = []
@@ -165,6 +171,10 @@ rand = { workspace = true }
 tempfile = { workspace = true }
 # cargo bench 基准测试依赖（harness=false 使用自定义 main）
 criterion = { workspace = true }
+# 自引用 dev-dependency：为测试/bench 目标启用 test-harness，把共享 harness 编进 lib。
+# default-features = false 是硬要求：否则 `--no-default-features` 的协议裁剪矩阵
+# 会被这里重新拉起 all-protocols，"协议裁剪构建"门禁直接失效。
+gateway-core = { path = ".", default-features = false, features = ["test-harness"] }
 
 # 基准测试目标：cargo bench --workspace
 # - protocol_decode: 协议帧解码吞吐量（modbus/dlt645/cjt188 CRC + 帧解析）
