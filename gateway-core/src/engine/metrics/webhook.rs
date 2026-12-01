@@ -13,8 +13,18 @@ pub struct WebhookMetrics {
     pub publish_success: AtomicU64,
     /// 投递失败（可重试）次数。
     pub publish_failure: AtomicU64,
-    /// r79-OBX1：永久失败（4xx）导致数据物理丢弃次数，运维须立即介入。
+    /// r79-OBX1：进入不可自动恢复路径的**批次数**（4xx 死信、重试用尽、
+    /// 序列化失败、内存缓冲淘汰、停机残留），运维须立即介入。
+    ///
+    /// 注意单位是批次/事件，不是点位；点位数量见 [`Self::lost_points`]。
+    /// 4xx 进入死信表后仍可人工重投，因此也不等同于"物理丢弃"。
     pub data_lost: AtomicU64,
+    /// r80-WH5：已知点数的丢失累计值（序列化失败、缓冲淘汰、停机残留）。
+    /// 与 `data_lost` 分开统计，避免面板把"批次"和"点"混成一个数。
+    pub lost_points: AtomicU64,
+    /// r80-WH5：HTTP 已 2xx 确认、但 outbox 行删除失败次数。
+    /// 不丢数据，但残留行会让后续 flush 重复上报，必须告警。
+    pub outbox_remove_failed: AtomicU64,
     /// r79-OBX1：重试用尽（MAX_WEBHOOK_ATTEMPTS）后放弃、outbox 行被删除次数。
     pub giveup: AtomicU64,
     /// r15-WH4：outbox pending 超上限时按最旧物理删除的行数（数据丢失）。
@@ -37,10 +47,28 @@ impl WebhookMetrics {
         );
         let _ = writeln!(
             buf,
-            "# HELP gateway_webhook_data_lost_total Webhook messages permanently lost (4xx terminal)\n\
+            "# HELP gateway_webhook_data_lost_total Webhook batches entering non-recoverable paths \
+             (4xx dead letter, retry exhausted, serialize failure, buffer eviction, shutdown leftovers); \
+             unit is batches, not points\n\
              # TYPE gateway_webhook_data_lost_total counter\n\
              gateway_webhook_data_lost_total {}",
             self.data_lost.load(Ordering::Relaxed),
+        );
+        let _ = writeln!(
+            buf,
+            "# HELP gateway_webhook_lost_points_total Webhook points lost where the point count is known \
+             (serialize failure, buffer eviction, shutdown leftovers)\n\
+             # TYPE gateway_webhook_lost_points_total counter\n\
+             gateway_webhook_lost_points_total {}",
+            self.lost_points.load(Ordering::Relaxed),
+        );
+        let _ = writeln!(
+            buf,
+            "# HELP gateway_webhook_outbox_remove_failed_total Acked Webhook messages whose outbox row \
+             could not be deleted; residual rows cause duplicate re-POST\n\
+             # TYPE gateway_webhook_outbox_remove_failed_total counter\n\
+             gateway_webhook_outbox_remove_failed_total {}",
+            self.outbox_remove_failed.load(Ordering::Relaxed),
         );
         let _ = writeln!(
             buf,

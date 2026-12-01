@@ -35,7 +35,8 @@ pub(super) const MAX_WEBHOOK_PENDING: i64 = 100_000;
 ///
 /// 与 DataQueue fallback 容量（5000 点）同口径：SQLite 短暂 busy / IO 抖动时，
 /// 分片先留在内存，由后续 publish_batch 与 run tick 重写；只有持续失败才会顶到
-/// 上限，此时按最旧优先丢弃并计入 `webhook_data_lost_total`（与 give-up 同口径）。
+/// 上限，此时按最旧优先丢弃，并同时计入 `webhook_data_lost_total`（按批）
+/// 与 `webhook_lost_points_total`（按点）。
 pub(super) const WEBHOOK_PERSIST_RETRY_MAX_POINTS: usize = 5_000;
 
 /// 死信维护（刷新 gauge + 按行数上限裁剪）的周期。

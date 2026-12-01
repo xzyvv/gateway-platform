@@ -57,8 +57,10 @@ impl WebhookClient {
                 Ok(()) => {}
                 Err(ChunkPersistError::Fatal(e)) => {
                     // 序列化失败 = 该片确实无法上报，计入丢失并继续处理其余片。
+                    // r80-WH5：按批 + 按点分别计数，避免面板把两者混用。
                     if let Some(m) = &self.metrics {
                         m.inc_webhook_data_lost();
+                        m.inc_webhook_lost_points(chunk.len() as u64);
                     }
                     if first_err.is_none() {
                         first_err = Some(e);
@@ -86,7 +88,8 @@ impl WebhookClient {
     /// 把写 outbox 失败的分片暂存到内存队列（有界）。
     ///
     /// 超过 [`WEBHOOK_PERSIST_RETRY_MAX_POINTS`] 时按最旧优先淘汰，并计入
-    /// `webhook_data_lost_total`——这与缓冲队列满时的语义一致，不能静默丢。
+    /// `webhook_data_lost_total`（按批）与 `webhook_lost_points_total`（按点）
+    /// ——这与缓冲队列满时的语义一致，不能静默丢。
     pub(super) fn buffer_persist_retry(&self, chunk: Vec<DataPoint>) {
         if chunk.is_empty() {
             return;
@@ -106,6 +109,7 @@ impl WebhookClient {
         if dropped_points > 0 {
             if let Some(m) = &self.metrics {
                 m.inc_webhook_data_lost();
+                m.inc_webhook_lost_points(dropped_points as u64);
             }
             tracing::error!(
                 "webhook persist retry buffer over {} points: dropped {} oldest points (data lost)",
@@ -136,6 +140,7 @@ impl WebhookClient {
                     // 逻辑上不会发生（同一批数据已成功序列化过）；仍按丢失处理并继续。
                     if let Some(m) = &self.metrics {
                         m.inc_webhook_data_lost();
+                        m.inc_webhook_lost_points(chunk.len() as u64);
                     }
                     tracing::error!(
                         "webhook buffered chunk failed terminally, {} points dropped: {}",

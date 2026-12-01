@@ -1117,7 +1117,7 @@ async fn outbox_confirm_failure_is_counted_and_retried() {
 
     let (_dir, dir) = tempdir();
     let path = dir.join("confirm_retry.db");
-    let mut store = OutboxStore::open(&path).expect("should succeed");
+    let store = OutboxStore::open(&path).expect("should succeed");
     store
         .conn
         .busy_timeout(Duration::ZERO)

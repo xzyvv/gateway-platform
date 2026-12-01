@@ -74,9 +74,12 @@ impl WebhookClient {
     /// 创建 Webhook 客户端。
     ///
     /// r79-OBX1：增加 `metrics: Arc<Metrics>` 必传参数——webhook give-up / permanent
-    /// 失败路径**物理删除 outbox 行**（即数据真的丢了），必须递增 `webhook_data_lost_total`
+    /// 失败路径会把 outbox 行移入死信表（可人工重投），必须递增 `webhook_data_lost_total`
     /// / `webhook_giveup_total` 指标，运维通过 Grafana 告警可立即发现。
     /// 旧实现仅 `tracing::error!`，无指标 —— 数据丢失静默，只能事后翻日志定位。
+    ///
+    /// r80-WH5：`webhook_data_lost_total` 的单位是批次/事件（含死信、序列化失败、
+    /// 内存淘汰、停机残留）；已知点数的场景另记 `webhook_lost_points_total`。
     pub fn new(
         config: WebhookConfig,
         outbox: OutboxStore,
@@ -304,14 +307,19 @@ impl WebhookClient {
         // 退出前再尝试一次内存重写队列；仍失败说明后端不可用，剩余分片随进程
         // 消失，必须计入丢失并显式告警，不能静默丢。
         client.flush_persist_retries().await;
-        let leftover = client.persist_retry.lock().len();
+        let (leftover, leftover_points) = {
+            let queue = client.persist_retry.lock();
+            (queue.len(), queue.iter().map(Vec::len).sum::<usize>())
+        };
         if leftover > 0 {
             if let Some(m) = &client.metrics {
                 m.inc_webhook_data_lost();
+                m.inc_webhook_lost_points(leftover_points as u64);
             }
             tracing::error!(
-                "webhook stopped with {} unpersisted chunks in memory (data lost)",
-                leftover
+                "webhook stopped with {} unpersisted chunks ({} points) in memory (data lost)",
+                leftover,
+                leftover_points
             );
         }
         tracing::info!("webhook run loop exited");

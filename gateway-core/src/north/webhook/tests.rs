@@ -478,6 +478,40 @@ fn r79_webhook_data_lost_metrics_exposed_in_prometheus() {
     );
 }
 
+/// r80-WH5：按点丢失与 ACK 后删除失败必须各自可达运维，
+/// 且 HELP 不能再把批次口径写成“永久丢失”。
+#[test]
+fn r80_webhook_metric_units_and_remove_failure_are_exposed() {
+    use crate::engine::metrics::Metrics;
+    use std::sync::Arc;
+
+    let m = Arc::new(Metrics::new());
+    m.inc_webhook_data_lost();
+    m.inc_webhook_lost_points(1000);
+    m.inc_webhook_outbox_remove_failed();
+
+    let dump = m.prometheus_export();
+    assert!(
+        dump.contains("gateway_webhook_lost_points_total 1000"),
+        "r80: 按点统计的丢失必须导出，实际\n{}",
+        dump
+    );
+    assert!(
+        dump.contains("gateway_webhook_outbox_remove_failed_total 1"),
+        "r80: ACK 后删除失败必须导出，实际\n{}",
+        dump
+    );
+    assert!(
+        dump.contains("unit is batches, not points"),
+        "r80: data_lost 的 HELP 必须明确单位是批次，实际\n{}",
+        dump
+    );
+    assert!(
+        !dump.contains("permanently lost (4xx terminal)"),
+        "r80: 旧 HELP 与“死信可人工重投”的现状矛盾，必须更新"
+    );
+}
+
 // ===== P7：webhook 发布指标接线回归 =====
 
 /// 起一个只应答一次的极简 HTTP 端点，返回给定状态行。

@@ -103,18 +103,30 @@ impl WebhookClient {
 
             match self.send_once(msg).await {
                 SendOutcome::Ack => {
-                    self.retries.lock().remove(&outbox_id);
-                    let outbox = self.outbox.clone();
-                    let _ = tokio::task::spawn_blocking(move || {
-                        // Bug P0-B2 (fix): 成功路径改用 remove 物理删除。
-                        // 与失败路径一致——避免 mark_acked 保留行至 cleanup_acked
-                        // 触发（默认 1 小时），长期运行 outbox 表持续膨胀。
-                        // 唯一索引 idx_outbox_pending_data_id 只在 status=0 时生效，
-                        // 部分索引，物理删除不影响其他 pending 行的去重约束。
-                        outbox.lock().remove(outbox_id)
-                    })
-                    .await;
-                    tracing::debug!("webhook acked & removed outbox_id={}", outbox_id);
+                    // Bug P0-B2 (fix)：成功路径用 remove 物理删除，避免 mark_acked
+                    // 保留行到 cleanup_acked 触发（默认 1 小时）。
+                    // r80-WH5：删除失败不再静默——残留行会被下一轮 flush 再次 POST，
+                    // 形成"持续重复上报"（不止重启后一次）。先有界重试删除，
+                    // 仍失败则把该行标记为"已达尝试上限"，让退避闸门在本进程内
+                    // 永久跳过，避免每轮重复发送。
+                    if let Err(e) = self.remove_acked_row(outbox_id).await {
+                        self.retries.lock().insert(
+                            outbox_id,
+                            RetryState {
+                                attempts: self.config.max_retries,
+                                next_at: now,
+                            },
+                        );
+                        tracing::error!(
+                            "webhook acked but outbox row {} could not be removed: {} \
+                             (row kept and suppressed this process; duplicate re-POST possible after restart)",
+                            outbox_id,
+                            e
+                        );
+                    } else {
+                        self.retries.lock().remove(&outbox_id);
+                        tracing::debug!("webhook acked & removed outbox_id={}", outbox_id);
+                    }
                 }
                 SendOutcome::Retriable(reason) => {
                     // 更新该消息的重试状态（计算全部在锁内完成，不跨 await 持锁）。
@@ -285,6 +297,36 @@ impl WebhookClient {
             self.last_flush_cursor
                 .store(processed_max_id, Ordering::Release);
         }
+    }
+
+    /// r80-WH5：HTTP 2xx 确认后的 outbox 行清理，带小步有界重试。
+    ///
+    /// SQLite 一次瞬时 SQLITE_BUSY 不应把已投递成功的消息留在 pending 里，
+    /// 否则下一轮 flush 会把它再 POST 一次——现场看到的现象是"同一条数据重复上报"。
+    /// 3 次 × 100ms 的重试远小于 flush 节拍，不会拖慢整体。
+    pub(super) async fn remove_acked_row(&self, outbox_id: i64) -> GatewayResult<()> {
+        const REMOVE_ATTEMPTS: u32 = 3;
+        const REMOVE_RETRY_DELAY: Duration = Duration::from_millis(100);
+
+        let mut last_err: Option<GatewayError> = None;
+        for attempt in 1..=REMOVE_ATTEMPTS {
+            let outbox = self.outbox.clone();
+            let result = tokio::task::spawn_blocking(move || outbox.lock().remove(outbox_id)).await;
+            match result {
+                Ok(Ok(())) => return Ok(()),
+                Ok(Err(e)) => last_err = Some(e),
+                Err(e) => {
+                    last_err = Some(GatewayError::Message(format!("outbox remove join: {}", e)));
+                }
+            }
+            if attempt < REMOVE_ATTEMPTS {
+                tokio::time::sleep(REMOVE_RETRY_DELAY).await;
+            }
+        }
+        if let Some(m) = &self.metrics {
+            m.inc_webhook_outbox_remove_failed();
+        }
+        Err(last_err.unwrap_or_else(|| GatewayError::Message("outbox remove failed".to_string())))
     }
 
     /// 发送单个 outbox 消息，并按 HTTP 状态码/错误分类结果（Bug 171）。

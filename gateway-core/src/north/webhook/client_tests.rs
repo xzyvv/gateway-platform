@@ -506,4 +506,74 @@ fn persist_retry_buffer_drops_oldest_beyond_capacity() {
         metrics.webhook.data_lost.load(Ordering::Relaxed) >= 1,
         "按上限淘汰最旧分片必须计入数据丢失"
     );
+    assert_eq!(
+        metrics.webhook.lost_points.load(Ordering::Relaxed),
+        1000,
+        "r80: 淘汰的 1000 个点必须计入按点统计的 lost_points"
+    );
+}
+
+/// r80-WH5：HTTP 2xx 已确认、但 outbox 行删除失败时，
+/// 必须计入 outbox_remove_failed 并保留行；恢复后重试删除成功。
+#[tokio::test]
+async fn acked_remove_failure_is_counted_and_retried() {
+    let (client, metrics, _dir) = new_client("http://127.0.0.1:9/ingest", 2);
+    client
+        .persist_batch(vec![DataPoint::good("p1", "d1", 1.0, 1.0, "u16")])
+        .await
+        .expect("persist batch");
+    let pending = client
+        .outbox
+        .lock()
+        .replay_pending_batch("http", 0, 10)
+        .expect("replay pending");
+    let outbox_id = pending[0].0;
+
+    client
+        .outbox
+        .lock()
+        .simulate_write_failure()
+        .expect("simulate outbox write failure");
+    assert!(
+        client.remove_acked_row(outbox_id).await.is_err(),
+        "删除失败必须向上暴露，让调用方抑制重复发送"
+    );
+    assert_eq!(
+        metrics.webhook.outbox_remove_failed.load(Ordering::Relaxed),
+        1,
+        "r80: 删除失败必须计数，否则重复上报不可见"
+    );
+    assert_eq!(
+        client
+            .outbox
+            .lock()
+            .pending_count(Some("http"))
+            .expect("count pending"),
+        1,
+        "删除失败的行必须保留，不能被当作已清理"
+    );
+
+    client
+        .outbox
+        .lock()
+        .clear_write_failure()
+        .expect("clear outbox write failure");
+    client
+        .remove_acked_row(outbox_id)
+        .await
+        .expect("恢复后删除必须成功");
+    assert_eq!(
+        client
+            .outbox
+            .lock()
+            .pending_count(Some("http"))
+            .expect("count pending"),
+        0,
+        "恢复后行必须被真正删除"
+    );
+    assert_eq!(
+        metrics.webhook.outbox_remove_failed.load(Ordering::Relaxed),
+        1,
+        "成功删除不应再增加失败计数"
+    );
 }

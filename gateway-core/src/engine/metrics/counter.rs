@@ -101,10 +101,27 @@ impl Metrics {
         }
     }
 
-    /// r79-OBX1：webhook 永久失败（4xx 端点拒绝）导致数据**已物理丢弃**。
-    /// 每次增加 = 一条数据从此不可恢复，运维必须立即介入（检查端点 / 路由 / payload 格式）。
+    /// r79-OBX1：webhook 数据进入不可自动恢复路径（批次数，单位不是点）。
+    ///
+    /// 包括 4xx 死信、重试用尽、序列化失败、内存缓冲淘汰、停机残留。
+    /// 4xx 进死信表仍可人工重投，因此不能直接解读为"物理丢弃"。
     pub fn inc_webhook_data_lost(&self) {
         self.webhook.data_lost.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// r80-WH5：已知点数的丢失累计（与按批计数的 `inc_webhook_data_lost` 分开）。
+    pub fn inc_webhook_lost_points(&self, n: u64) {
+        if n > 0 {
+            self.webhook.lost_points.fetch_add(n, Ordering::Relaxed);
+        }
+    }
+
+    /// r80-WH5：HTTP 2xx 已确认、但 outbox 行删除失败。
+    /// 数据没丢，但残留行会导致后续 flush 重复上报。
+    pub fn inc_webhook_outbox_remove_failed(&self) {
+        self.webhook
+            .outbox_remove_failed
+            .fetch_add(1, Ordering::Relaxed);
     }
 
     /// r79-OBX1：webhook 重试用尽（达到 MAX_WEBHOOK_ATTEMPTS），outbox 行被物理删除。
