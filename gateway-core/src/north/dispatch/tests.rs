@@ -334,3 +334,103 @@ async fn dispatcher_drains_pending_batches_before_exit() {
         "停机前已积压的批次必须全部 drain，不得被停机窗口截断"
     );
 }
+
+/// 停机 drain 阶段单批限时：connector 在 drain 批次上永久卡死时，
+/// run 必须在 `DRAIN_BATCH_TIMEOUT` 后有界退出，且指标记录 interrupted
+/// 而不是残留 active。
+#[tokio::test]
+async fn shutdown_drain_times_out_stuck_connector() {
+    use crate::north::NorthFeed;
+
+    /// 第 1 批卡在 gate 上，用于把 dispatcher 钉在普通 fan-out 分支；
+    /// 放行后第 2 批必然由 drain 处理，并永久卡死。
+    struct GatedConnector {
+        calls: AtomicUsize,
+        release_first: tokio::sync::Notify,
+    }
+
+    #[async_trait::async_trait]
+    impl crate::north::NorthConnector for GatedConnector {
+        fn name(&self) -> &str {
+            "gated"
+        }
+        async fn publish_batch(
+            &self,
+            _batch: &[DataPoint],
+        ) -> crate::engine::error::GatewayResult<()> {
+            let n = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+            if n == 1 {
+                self.release_first.notified().await;
+                return Ok(());
+            }
+            std::future::pending::<()>().await;
+            Ok(())
+        }
+        fn health(&self) -> crate::north::ConnectorHealth {
+            crate::north::ConnectorHealth::default()
+        }
+        fn is_enabled(&self) -> bool {
+            true
+        }
+    }
+
+    let (tx, rx) = NorthFeed::channel(4);
+    let mgr = NorthDispatcher::new(rx);
+    let connector = Arc::new(GatedConnector {
+        calls: AtomicUsize::new(0),
+        release_first: tokio::sync::Notify::new(),
+    });
+    mgr.register_connector(connector.clone() as Arc<dyn NorthConnector>);
+
+    let runner = mgr.clone();
+    let handle = tokio::spawn(async move { runner.run().await });
+
+    // 第 1 批进入 fan-out 后卡在 gate 上，保证 dispatcher 停在普通分支。
+    tx.send(Arc::new(vec![DataPoint::good("p1", "d1", 1.0, 1.0, "u16")]))
+        .await
+        .expect("北向入队失败");
+    for _ in 0..100 {
+        if connector.calls.load(Ordering::SeqCst) == 1 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    assert_eq!(connector.calls.load(Ordering::SeqCst), 1);
+
+    // 第 2 批先入队再触发停机，最后放行第 1 批：dispatcher 回到 select 时
+    // shutdown 分支优先（biased），第 2 批只能进入 drain，从而命中批级超时。
+    tx.send(Arc::new(vec![DataPoint::good("p2", "d1", 2.0, 2.0, "u16")]))
+        .await
+        .expect("北向入队失败");
+    mgr.shutdown_token().shutdown();
+    connector.release_first.notify_one();
+
+    let started = std::time::Instant::now();
+    let res = tokio::time::timeout(DRAIN_BATCH_TIMEOUT + Duration::from_secs(2), handle).await;
+    let elapsed = started.elapsed();
+    assert!(
+        res.is_ok(),
+        "drain 中卡死的 connector 必须被批级超时截断且有界退出，elapsed={elapsed:?}"
+    );
+    assert!(res.unwrap().is_ok(), "run 应正常返回");
+    assert!(
+        elapsed >= DRAIN_BATCH_TIMEOUT,
+        "应等到批级超时才放弃，elapsed={elapsed:?}"
+    );
+
+    let metrics = mgr.prometheus_lines();
+    // 被超时取消的那次也会由 RAII Drop 落账（calls +1），因此是 2 而不是 1；
+    // 关键是不能残留 active，且必须记 1 次错误。
+    assert!(
+        metrics.contains("gateway_north_connector_publish_calls_total{connector=\"gated\"} 2"),
+        "正常批与超时批都应落账；实际指标:\n{metrics}"
+    );
+    assert!(
+        metrics.contains("gateway_north_connector_publish_errors_total{connector=\"gated\"} 1"),
+        "被超时取消的批次必须按 interrupted 记为错误；实际指标:\n{metrics}"
+    );
+    assert!(
+        metrics.contains("gateway_north_connector_publish_active{connector=\"gated\"} 0"),
+        "超时后不得残留 active 状态；实际指标:\n{metrics}"
+    );
+}
