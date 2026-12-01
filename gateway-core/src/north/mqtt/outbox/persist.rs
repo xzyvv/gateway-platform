@@ -18,7 +18,7 @@ impl OutboxStore {
                 params![msg.data_id, data_ids_blob, msg.topic, msg.payload, msg.qos, now, msg.protocol],
             )
             .map_err(|e| GatewayError::Queue(format!("outbox persist: {}", e)))?;
-        // affected == 0 表示 data_id 已存在（幂等跳过），返回 0 表示未插入新行
+        // affected == 0 表示同协议下 data_id 已存在（幂等跳过），返回 0 表示未插入新行
         if affected == 0 {
             return Ok(0);
         }
@@ -38,7 +38,7 @@ impl OutboxStore {
 
         let mut ids: Vec<Option<i64>> = Vec::with_capacity(msgs.len());
 
-        // Bug 55 修复：INSERT OR IGNORE 遇到已存在 data_id 会跳过，rowid 不连续。
+        // Bug 55 修复：INSERT OR IGNORE 遇到已存在的 (protocol, data_id) 会跳过，rowid 不连续。
         // 原实现 last_id - len + 1 推断 ID 会与实际 INSERT 出的 ID 错位。
         // 改为单条 INSERT OR IGNORE 逐条执行，仅 last_insert_rowid() == 0 时表示 IGNORE 跳过。
         let mut stmt = tx.prepare_cached(
@@ -57,7 +57,7 @@ impl OutboxStore {
             ]) {
                 Ok(affected) => {
                     if affected == 0 {
-                        // IGNORE 跳过：data_id 已有 pending 记录，幂等返回 None
+                        // IGNORE 跳过：同协议下该 data_id 已有 pending 记录，幂等返回 None
                         ids.push(None);
                     } else {
                         ids.push(Some(tx.last_insert_rowid()));

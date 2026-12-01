@@ -5,11 +5,11 @@
 //! 重复在**持久化层**放大的唯一防线是 outbox 的部分唯一索引：
 //!
 //! ```sql
-//! CREATE UNIQUE INDEX idx_outbox_pending_data_id
-//!     ON mqtt_outbox(data_id) WHERE status = 0;
+//! CREATE UNIQUE INDEX idx_outbox_pending_protocol_data_id
+//!     ON mqtt_outbox(protocol, data_id) WHERE status = 0;
 //! ```
 //!
-//! 语义：同一 `data_id` 在**未确认期间**只允许存在 1 条 pending 记录；一旦 ack
+//! 语义：同一协议下同一 `data_id` 在**未确认期间**只允许存在 1 条 pending 记录；一旦 ack
 //! （status=1）后同一 id 可以再次入队。缺少该约束时，重复 persist 会留下两条
 //! pending，重连后的 replay 就会把同一批数据再发一遍——上报量翻倍。
 //!

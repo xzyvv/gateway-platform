@@ -13,9 +13,10 @@ fn next_flush_after_id(msgs: &[(i64, OutgoingMsg)]) -> i64 {
     msgs.last().map(|(id, _)| *id).unwrap_or(0)
 }
 
-/// Bug C17: 连续生成的 data_id 必须唯一，否则 outbox 唯一索引
-/// `idx_outbox_pending_data_id(data_id) WHERE status = 0` 会让后写入的批次
-/// 被 `INSERT OR IGNORE` 静默丢弃（原实现直接用 timestamp_millis() 会撞）。
+/// Bug C17: 连续生成的 data_id 必须唯一，否则 outbox 同协议唯一索引
+/// `idx_outbox_pending_protocol_data_id(protocol, data_id) WHERE status = 0`
+/// 会让后写入的批次被 `INSERT OR IGNORE` 静默丢弃
+/// （原实现直接用 timestamp_millis() 会撞）。
 #[test]
 fn webhook_data_id_unique() {
     let n = 10_000;

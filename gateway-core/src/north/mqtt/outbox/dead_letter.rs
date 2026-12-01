@@ -109,8 +109,8 @@ impl OutboxStore {
 
     /// 把一条死信**重新投递**：移回 mqtt_outbox（status=0，attempt_count 归零）。
     ///
-    /// 返回新 outbox 行 id；`Ok(0)` 表示同一 data_id 已有 pending 行
-    /// （唯一索引 `idx_outbox_pending_data_id` 命中），此时原死信行保留不变，
+    /// 返回新 outbox 行 id；`Ok(0)` 表示同协议下同一 data_id 已有 pending 行
+    /// （唯一索引 `idx_outbox_pending_protocol_data_id` 命中），此时原死信行保留不变，
     /// 避免重投把正在发送的行挤掉或产生重复上报。
     pub fn replay_dead_letter(&mut self, id: i64) -> GatewayResult<i64> {
         let tx = self

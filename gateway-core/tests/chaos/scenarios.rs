@@ -313,7 +313,7 @@ async fn scenario_outbox_lifecycle_persist_ack_cleanup() {
 
 /// 场景 20: data_id 幂等约束——同一 data_id 多次 persist 不重复入库
 ///
-/// 触达代码：OutboxStore 的 `idx_outbox_pending_data_id` UNIQUE INDEX
+/// 触达代码：OutboxStore 的 `idx_outbox_pending_protocol_data_id` UNIQUE INDEX
 /// （partial index WHERE status=0）。工业现场需求：同一数据点上报
 /// 失败重试时，MQTT outbox 不能因重试而多出一条记录，否则 broker
 /// 收到重复消息。

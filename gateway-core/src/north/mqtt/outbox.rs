@@ -212,9 +212,20 @@ impl OutboxStore {
                  protocol TEXT NOT NULL DEFAULT 'mqtt'
              );
              CREATE INDEX IF NOT EXISTS idx_outbox_status ON mqtt_outbox(status, id);
-             -- 幂等约束：同一 data_id 的待发消息不允许重复写入（防止重复上报）
-             CREATE UNIQUE INDEX IF NOT EXISTS idx_outbox_pending_data_id
-                 ON mqtt_outbox(data_id) WHERE status = 0;
+             -- 幂等约束：同一协议下同一 data_id 的待发消息不允许重复写入（防止重复上报）。
+             --
+             -- 旧实现只有 `(data_id) WHERE status=0`：MQTT 与 Webhook 共享本表时，
+             -- 「字段隔离」完全依赖两段 id 生成器恰好不相交（MQTT 用队列自增 id，
+             -- Webhook 用 时间戳<<20|序号）。一旦将来共享 id 空间或重构 id 生成，
+             -- 后写入的一方会被 INSERT OR IGNORE 静默丢弃——那一批既不进 outbox，
+             -- 也不会重试，等同丢数。唯一键由数据库保证隔离，不能再靠巧合。
+             --
+             -- 迁移：先建新索引再删旧索引。旧索引保证了 data_id 全局唯一，
+             -- 因此 (protocol, data_id) 必然也唯一，建新索引不会因存量数据失败；
+             -- 先建后删不会出现「两个协议都不受约束」的窗口。
+             CREATE UNIQUE INDEX IF NOT EXISTS idx_outbox_pending_protocol_data_id
+                 ON mqtt_outbox(protocol, data_id) WHERE status = 0;
+             DROP INDEX IF EXISTS idx_outbox_pending_data_id;
              -- r67-OBX1：replay 游标持久化。
              --
              -- replay_pending_outbox 的 after_id 此前是函数内的局部 i64，

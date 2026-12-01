@@ -282,12 +282,138 @@ fn enforce_pending_limit_isolates_protocol() {
 //
 // 设计动机：outbox 表是 MQTT/HTTP/Webhook/Kafka 共享的（用 `protocol` 列隔离）。
 // `data_id` 来自 `ids.first()`（队列 id），MQTT 与 HTTP 各自维护独立 queue，
-// 实际**不会**跨协议同 data_id（DB 层有 `idx_outbox_pending_data_id` UNIQUE
-// 索引兜底：`CREATE UNIQUE INDEX ON mqtt_outbox(data_id) WHERE status=0`）。
+// 实际**不会**跨协议同 data_id。但隔离性不能只靠这个巧合：
+// 唯一索引已改为 `(protocol, data_id) WHERE status=0`，跨协议同 id 可共存，
+// 同协议同 id 仍被幂等忽略。
 //
-// 修法动机：API 签名层面**强制表达 protocol 意图**——避免未来重构（如取消
-// UNIQUE 索引、跨协议共享 queue id 空间）时 SQL 漏过滤导致 silent data loss。
+// 修法动机：API 签名层面**强制表达 protocol 意图**——避免未来重构（如跨协议
+// 共享 queue id 空间）时 SQL 漏过滤导致 silent data loss。
 // 单元测试断言「按 protocol 过滤生效」作为契约。
+
+/// 回归：pending 唯一键必须包含 protocol。
+///
+/// 旧索引 `(data_id) WHERE status=0` 下，MQTT 与 Webhook 撞同一 data_id 时
+/// 后写入的一方会被 INSERT OR IGNORE 静默丢弃：那一批既不进 outbox，也不会
+/// 被 replay，等同于该通道丢数。两段 id 空间目前不相交，但隔离性应由数据库
+/// 约束保证，而不是由两个 id 生成器永远保持不相交来保证。
+#[test]
+fn pending_unique_key_includes_protocol() {
+    let (_dir, dir) = tempdir();
+    let path = dir.join("pending_unique_protocol.db");
+    let mut store = OutboxStore::open(&path).expect("should succeed");
+
+    let mqtt_id = store
+        .persist(&OutgoingMsg {
+            data_id: 9001,
+            data_ids: vec![9001],
+            topic: "t/mqtt".into(),
+            payload: vec![1],
+            qos: 1,
+            protocol: "mqtt".into(),
+        })
+        .expect("persist mqtt");
+    let http_id = store
+        .persist(&OutgoingMsg {
+            data_id: 9001,
+            data_ids: vec![9001],
+            topic: "http://127.0.0.1:1/hook".into(),
+            payload: vec![2],
+            qos: 1,
+            protocol: "http".into(),
+        })
+        .expect("persist http");
+
+    assert!(mqtt_id > 0, "mqtt 行必须写入");
+    assert!(
+        http_id > 0,
+        "跨协议同 data_id 必须各自写入，不能被唯一键吞掉"
+    );
+    assert_eq!(store.pending_count(Some("mqtt")).expect("count"), 1);
+    assert_eq!(store.pending_count(Some("http")).expect("count"), 1);
+
+    // 同协议重复写入仍然幂等
+    let dup = store
+        .persist(&OutgoingMsg {
+            data_id: 9001,
+            data_ids: vec![9001],
+            topic: "http://127.0.0.1:1/hook".into(),
+            payload: vec![3],
+            qos: 1,
+            protocol: "http".into(),
+        })
+        .expect("persist dup");
+    assert_eq!(dup, 0, "同协议同 data_id 必须幂等跳过");
+    assert_eq!(store.pending_count(Some("http")).expect("count"), 1);
+}
+
+/// 存量库迁移：旧版只有 `(data_id)` 唯一索引，open 后必须升级为
+/// `(protocol, data_id)`，且不能因存量数据失败。
+#[test]
+fn legacy_single_column_pending_index_is_migrated() {
+    let (_dir, dir) = tempdir();
+    let path = dir.join("legacy_index_migrate.db");
+
+    {
+        let mut store = OutboxStore::open(&path).expect("init");
+        // 模拟旧版本 schema：删掉新索引，恢复单列索引
+        store
+            .conn
+            .execute_batch(
+                "DROP INDEX IF EXISTS idx_outbox_pending_protocol_data_id;
+                 CREATE UNIQUE INDEX idx_outbox_pending_data_id
+                     ON mqtt_outbox(data_id) WHERE status = 0;",
+            )
+            .expect("downgrade schema");
+        store
+            .persist(&OutgoingMsg {
+                data_id: 7001,
+                data_ids: vec![7001],
+                topic: "t/mqtt".into(),
+                payload: vec![1],
+                qos: 1,
+                protocol: "mqtt".into(),
+            })
+            .expect("seed legacy row");
+    }
+
+    // 重新打开触发迁移
+    let mut store = OutboxStore::open(&path).expect("reopen");
+    let new_idx: i64 = store
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master
+              WHERE type = 'index' AND name = 'idx_outbox_pending_protocol_data_id'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("query new index");
+    let old_idx: i64 = store
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master
+              WHERE type = 'index' AND name = 'idx_outbox_pending_data_id'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("query old index");
+    assert_eq!(new_idx, 1, "迁移后必须存在 (protocol, data_id) 唯一索引");
+    assert_eq!(old_idx, 0, "旧单列唯一索引必须被删除");
+
+    // 存量行仍在，且现在允许跨协议同 id
+    let http_id = store
+        .persist(&OutgoingMsg {
+            data_id: 7001,
+            data_ids: vec![7001],
+            topic: "http://127.0.0.1:1/hook".into(),
+            payload: vec![2],
+            qos: 1,
+            protocol: "http".into(),
+        })
+        .expect("persist http");
+    assert!(http_id > 0, "迁移后跨协议同 data_id 必须可写入");
+    assert_eq!(store.pending_count(Some("mqtt")).expect("count"), 1);
+    assert_eq!(store.pending_count(Some("http")).expect("count"), 1);
+}
 
 /// r78-OBX1：mark_acked_by_data_id 命中行（mqtt protocol）必须 status=1。
 #[test]

@@ -90,7 +90,8 @@ pub(super) struct RetryState {
 
 /// Bug C17: webhook data_id 的进程内自增序号。
 ///
-/// outbox 上有唯一索引 `idx_outbox_pending_data_id(data_id) WHERE status = 0`。
+/// outbox 上有同协议唯一索引
+/// `idx_outbox_pending_protocol_data_id(protocol, data_id) WHERE status = 0`。
 /// 原实现直接用 `timestamp_millis()` 作 data_id，同一毫秒内产生的两批数据会得到
 /// 相同 data_id，第二批被 `INSERT OR IGNORE` 静默丢弃 —— 丢数据。
 static WEBHOOK_DATA_ID_SEQ: AtomicI64 = AtomicI64::new(0);
