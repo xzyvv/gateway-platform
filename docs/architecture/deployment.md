@@ -81,6 +81,7 @@ ssh gateway@<target> 'cd /tmp/gw-out && sudo bash deliver.sh'
 ```
 
 - `install.sh`：落盘二进制/前端/模板/systemd 服务，注入 `GATEWAY_WEB_DIR=/opt/gatewayd/ui-dist`，启动后轮询 `/health/live`；升级场景先停服再替换二进制（避免运行中覆盖 `ETXTBSY`）
+- 升级时的数据库迁移：`mqtt_outbox` 的待发送唯一索引由 `(data_id)` 改为 `(protocol, data_id)`（MQTT 与 Webhook 共享该表，隔离不能再依赖两段 id 空间不相交）。首次启动自动「先建新索引、再删旧索引」：旧索引更严格，新索引在存量数据上必然可建，因此**无需停机、无需手工 SQL**；先建后删也不存在两个协议都不受约束的空窗
 - 监听地址：未显式 `--port`/`--host` 时，`install.sh`、`deliver.sh`、`verify-deploy.sh` 都从 `/etc/gateway/config.json` 的 `web.listen_addr` 探测（gatewayd 不读 `GATEWAY_PORT` 环境变量），自定义端口不会被 8080 默认值误判
 - `verify-deploy.sh`：7 组检查（服务/端口/健康/API 契约/前端/硬件/资源），每项 PASS/FAIL/WARN，失败项附诊断命令
 - 端口检查区分绑定范围：`0.0.0.0`/`*`/`[::]` 记 PASS；仅 `127.0.0.1`/`[::1]` 记 **WARN**（本机验证可用，但车间 LAN 打不开），检查单与处置建议同步提示改为 `web.listen_addr=0.0.0.0:<port>`
