@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 
 /**
@@ -36,7 +36,7 @@ vi.mock('@/utils/chart/echarts', () => ({
   applyEchartsTheme: (...args: unknown[]) => applyEchartsThemeMock(...args),
 }))
 
-import { useThemeStore } from './theme'
+import { useThemeStore, __flushEchartsThemeForTests } from './theme'
 
 describe('theme store — #1 修复：暗色切换驱动 echarts 主题', () => {
   beforeEach(() => {
@@ -46,6 +46,11 @@ describe('theme store — #1 修复：暗色切换驱动 echarts 主题', () => 
     applyEchartsThemeMock.mockClear()
     // 默认 mock implementation：什么都不做，方便看是否被调用
     applyEchartsThemeMock.mockImplementation(() => {})
+  })
+
+  afterEach(async () => {
+    // 最后一个用例也可能发动态导入；收尾后再允许 Vitest 关闭 module runner。
+    await __flushEchartsThemeForTests()
   })
 
   it('setDark(false → true)：html.dark 被加上，并且 applyEchartsTheme 被调用一次', async () => {

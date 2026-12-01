@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use gateway_core::config::{BusConfig, PointConfig};
 use gateway_core::engine::metrics::Metrics;
+use gateway_core::north::NorthReceiver;
 use gateway_core::pipeline::{
     ConvertEngine, EdgeProcessor, PipelineSpawnInputs, ProcessingPipeline, RealtimeBus,
 };
@@ -69,8 +70,7 @@ pub struct Farm {
     pub queue: Arc<DataQueue>,
     pub realtime_bus: Arc<RealtimeBus>,
     /// 第 5 层：北向专用队列接收端，由调用方交给 NorthDispatcher。
-    pub north_rx:
-        Option<tokio::sync::mpsc::Receiver<Arc<Vec<gateway_core::engine::model::DataPoint>>>>,
+    pub north_rx: Option<NorthReceiver>,
     /// 每总线串口桩（可断言事务数）
     pub ports: Vec<ThrottledModbusPort>,
     /// sqlite 后端时保留 DB 所在 tempdir，必须活到农场析构

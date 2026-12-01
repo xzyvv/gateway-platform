@@ -15,18 +15,15 @@ const mocks = vi.hoisted(() => ({
 // Pinia 必须先安装（useGatewayStore / useThemeStore 是 defineStore）
 import { createPinia, setActivePinia } from 'pinia'
 import { useGatewayStore } from '@/stores/gateway'
-import { useThemeStore } from '@/stores/theme'
+import { useThemeStore, __flushEchartsThemeForTests } from '@/stores/theme'
 
-// 把 stores 用真实实例（不直接 mock，避免破坏 reactive 契约）
-// 仅在 harness 里替换 loadHealth（让它走我们的 mock）
-vi.mock('@/stores/gateway', async () => {
-  const actual = await vi.importActual<typeof import('@/stores/gateway')>('@/stores/gateway')
-  return actual
-})
-vi.mock('@/stores/theme', async () => {
-  const actual = await vi.importActual<typeof import('@/stores/theme')>('@/stores/theme')
-  return actual
-})
+// Stores 直接使用真实实例，仅在 harness 里替换 loadHealth。
+// 本文件只验证布局与主题 Store 的接线，不验证 ECharts 重绘。
+// 用测试替身隔离动态 import，避免测试环境销毁后仍加载真实图表模块。
+// 动态 import 与 applyEchartsTheme 的行为由 stores/theme.spec.ts 专门覆盖。
+vi.mock('@/utils/chart/echarts', () => ({
+  applyEchartsTheme: vi.fn(),
+}))
 
 import { useLayoutClock } from './useLayoutClock'
 
@@ -43,7 +40,13 @@ function harness() {
   // 但其 loadHealth 调用走到 mock 才能在测试里精确控制返回值）
   const gateway = useGatewayStore()
   gateway.loadHealth = mocks.loadHealth
-  return { wrapper, get api() { return api! }, gateway }
+  return {
+    wrapper,
+    get api() {
+      return api!
+    },
+    gateway,
+  }
 }
 
 describe('useLayoutClock', () => {
@@ -53,8 +56,10 @@ describe('useLayoutClock', () => {
     mocks.loadHealth.mockReset().mockResolvedValue({ status: 'ok', components: {} })
   })
 
-  afterEach(() => {
+  afterEach(async () => {
     vi.useRealTimers()
+    // 主题切换使用 fire-and-forget 动态导入；必须等它收尾后再销毁测试环境。
+    await __flushEchartsThemeForTests()
   })
 
   it('挂载后 now 被赋值；健康态由后续 checkHealth 显式驱动', async () => {
@@ -225,7 +230,11 @@ describe('useLayoutClock 连通性（W8）', () => {
 
     // queue 组件已降级：明细里已经有它，不再重复 +1
     const b = harness()
-    mocks.loadHealth.mockResolvedValue({ status: 'degraded', components: { queue: 'degraded' }, queue_len: 12 })
+    mocks.loadHealth.mockResolvedValue({
+      status: 'degraded',
+      components: { queue: 'degraded' },
+      queue_len: 12,
+    })
     await b.api.checkHealth()
     expect(b.api.anomalyCount.value).toBe(1)
   })

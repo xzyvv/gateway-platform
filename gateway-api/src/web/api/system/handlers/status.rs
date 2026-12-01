@@ -170,16 +170,18 @@ pub(crate) async fn get_status(State(state): State<Arc<AppState>>) -> impl IntoR
 }
 
 pub(crate) async fn get_metrics(
-    state: axum::extract::State<std::sync::Arc<crate::web::types::AppState>>,
+    axum::extract::State(state): axum::extract::State<MetricsApiState>,
 ) -> impl IntoResponse {
-    let mut body = state.platform.metrics.prometheus_export();
-    // 北向第 5 层：积压/背压/已投递批数。抓取时读发送端原子量，无采样任务。
-    if let Some(tx) = state.north.north_feed.as_ref() {
+    let mut body = state.metrics.prometheus_export();
+    // 北向第 5 层：积压批数/点数、背压与累计投递。抓取时读原子量，无采样任务。
+    if let Some(tx) = state.north_feed.as_ref() {
         body.push_str(&tx.stats().prometheus_lines());
     }
+    // 各 connector 的 publish_batch 耗时/错误/活跃阻塞，以及 Webhook outbox 细粒度指标。
+    body.push_str(&state.north_dispatcher.prometheus_lines());
     // 广播 Lagged 丢批：按消费端打标签。此前该计数只存在于内部与节流日志里，
     // 指标端点看不到「哪个下游在掉队」（north-status 只是 JSON 且仅覆盖北向）。
-    body.push_str(&state.south.realtime_bus.lagged_counts().prometheus_lines());
+    body.push_str(&state.realtime_bus.lagged_counts().prometheus_lines());
     (
         [(
             axum::http::header::CONTENT_TYPE,

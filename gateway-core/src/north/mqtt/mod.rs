@@ -49,7 +49,6 @@ use tokio::task::JoinHandle;
 use crate::config::MqttConfig;
 use crate::crypto::cert::CertPair;
 use crate::engine::error::GatewayResult;
-use crate::engine::model::DataPoint;
 use crate::north::template::{TemplateEngine, TemplateError};
 use crate::queue::DataQueue;
 
@@ -176,37 +175,11 @@ pub struct MqttClient {
 
 use broker::{parse_broker, BrokerScheme};
 
-// ============================================================================
-// 1.2: NorthConnector 统一北向 SPI 实现（Phase A: additive only）
-// ============================================================================
-// 旧 NorthSink / NorthboundSink / PassthroughNode 保持不变，Phase B 再迁移。
-// 本 impl 包装现有 MqttClient API，不重写内部逻辑。
-
-#[async_trait::async_trait]
-impl crate::north::NorthConnector for MqttClient {
+// MQTT 由 publish_loop 独立从 DataQueue 出队，不属于 NorthFeed 数据面。
+// 仅实现健康状态源，从类型上防止误注册后出现空 publish_batch 或二次入队。
+impl crate::north::NorthStatusSource for MqttClient {
     fn name(&self) -> &str {
         "mqtt"
-    }
-
-    async fn stop(&self) {
-        // 委托给现有 inherent stop() 方法（inherent 优先于 trait 方法）
-        self.stop().await;
-    }
-
-    /// N-1 修复（双写双发）：本方法**不再入队**。
-    ///
-    /// 数据入队由 `ProcessingPipeline` 统一负责（`pipeline/mod.rs` 的 4 处
-    /// `queue.enqueue`，与 MqttClient 共用同一个 `Arc<DataQueue>`）；
-    /// `publish_loop`（`north/mqtt/publish.rs`）统一出队并发布到 broker。
-    ///
-    /// 旧实现在此二次入队，会导致同一批点在 `data_queue` 中出现 **2 行**，
-    /// broker 收到 **2 条** PUBLISH（系统性重复上报）。且 `data_queue` 无唯一
-    /// 约束（`queue/storage/sqlite/db_init.rs`），无法在存储层去重。
-    ///
-    /// 透传模式（`publish_bypass_queue`）走的是跳过队列的直发通道，不经过本方法。
-    async fn publish_batch(&self, _batch: &[DataPoint]) -> GatewayResult<()> {
-        // 幂等空实现：数据已在 pipeline 层入队，此处再入队即重复投递。
-        Ok(())
     }
 
     fn health(&self) -> crate::north::ConnectorHealth {

@@ -71,3 +71,5 @@ remote-shell = ["gateway-core/remote-shell", "gateway-api/remote-shell"]
 [dev-dependencies]
 # 单元测试：临时数据库目录（bootstrap::helpers::assemble 基线版本回归）
 tempfile = { workspace = true }
+# 停机故障注入：实现永久阻塞的 NorthConnector
+async-trait = { workspace = true }

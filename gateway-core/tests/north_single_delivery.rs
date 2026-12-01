@@ -140,8 +140,12 @@ async fn n1_one_collected_batch_is_delivered_exactly_once() {
     let counter = CountingConnector::new();
 
     let cm = NorthDispatcher::new(north_rx);
-    cm.register_connector(mqtt.clone() as Arc<dyn NorthConnector>);
+    cm.register_status_source(mqtt.clone());
     cm.register_connector(counter.clone() as Arc<dyn NorthConnector>);
+    assert_eq!(cm.connector_count(), 1, "MQTT 不得进入 NorthFeed 数据面");
+    let statuses = cm.connector_status();
+    assert!(statuses.iter().any(|status| status.name == "mqtt"));
+    assert!(statuses.iter().any(|status| status.name == "counting"));
     let cm_handle = tokio::spawn(async move { cm.run().await });
 
     // 采集侧：pipeline 与 MQTT 共用同一队列（与 bootstrap 装配一致）

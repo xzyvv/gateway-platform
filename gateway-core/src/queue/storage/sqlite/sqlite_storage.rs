@@ -580,6 +580,11 @@ impl QueueStorage for SqliteStorage {
     }
 
     fn unsent_overflow(&self) -> bool {
+        // 标志在入队时会置位，但 ACK / dequeue / 快照折叠也会改变未送达比例。
+        // 读取时按 O(1) 计数器重新求值，避免首批数据已送达后仍沿用旧的 true，
+        // 把后续所有采集永久困在 fallback（新数据不再写库，也就再无机会清除旧标志）。
+        let total = self.rows_total.load(Ordering::Relaxed);
+        self.refresh_unsent_overflow(total, self.unsent_estimate());
         self.unsent_overflow.load(Ordering::Relaxed)
     }
 }

@@ -1886,6 +1886,7 @@ name = "gateway-api"
 version = "0.1.0"
 dependencies = [
  "arc-swap",
+ "async-trait",
  "axum",
  "chrono",
  "futures",
@@ -1982,6 +1983,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "arc-swap",
+ "async-trait",
  "gateway-api",
  "gateway-core",
  "parking_lot",

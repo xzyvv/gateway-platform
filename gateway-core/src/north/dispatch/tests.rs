@@ -85,6 +85,10 @@ async fn test_north_dispatcher_fanout() {
     // 每个 connector 收到 5 批
     assert_eq!(s1.count.load(Ordering::Relaxed), 5);
     assert_eq!(s2.count.load(Ordering::Relaxed), 5);
+    let metrics = mgr.prometheus_lines();
+    assert!(metrics.contains("gateway_north_connector_publish_calls_total{connector=\"s1\"} 5"));
+    assert!(metrics.contains("gateway_north_connector_publish_calls_total{connector=\"s2\"} 5"));
+    assert!(metrics.contains("gateway_north_connector_publish_active{connector=\"s1\"} 0"));
 
     // 触发 shutdown，run 应该退出
     mgr.shutdown_token().shutdown();
@@ -276,6 +280,9 @@ async fn failing_connector_does_not_block_others() {
         total,
         "失败 connector 每批仍会被调用（错误只在 fanout 内记 warn）"
     );
+    let metrics = mgr.prometheus_lines();
+    assert!(metrics.contains("gateway_north_connector_publish_errors_total{connector=\"bad\"} 5"));
+    assert!(metrics.contains("gateway_north_connector_publish_errors_total{connector=\"good\"} 0"));
 
     mgr.shutdown_token().shutdown();
     let _ = tokio::time::timeout(std::time::Duration::from_millis(500), run_handle).await;

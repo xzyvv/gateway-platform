@@ -557,9 +557,10 @@ impl DataQueue {
             .map_err(|e| GatewayError::Queue(format!("dequeue snapshot recv failed: {}", e)))?
     }
 
-    /// 确认已发送，删除记录
+    /// 确认已发送，标记 `delivered=1` 并释放 `in_flight`。
     ///
-    /// 存储层 ack 失败会返回 Err（数据其实没被删除）：调用方据此决定
+    /// 历史行仍保留，物理删除统一由 retention / 容量回收执行。
+    /// 存储层 ack 失败会返回 Err（数据未被标记送达）：调用方据此决定
     /// 是否 release 重投并上报告警，不再出现「ack 失败被静默吞掉」。
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self), fields(n = ids.len())))]
     pub async fn ack(&self, ids: Vec<i64>) -> GatewayResult<()> {
@@ -703,7 +704,7 @@ impl DataQueue {
 
     /// 等待队列完全排空（用于优雅退出）
     ///
-    /// 阻塞直到所有数据被 ack 删除。调用方应先停止采集入队。
+    /// 阻塞直到所有未送达数据都被 ack 标记为 delivered。调用方应先停止采集入队。
     pub async fn drain_and_wait(&self) {
         loop {
             let (reply, rx) = oneshot::channel();

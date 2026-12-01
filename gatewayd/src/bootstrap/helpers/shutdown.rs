@@ -282,8 +282,15 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
     tracing::info!("graceful_shutdown: scheduler stopped");
 
     pipeline.shutdown();
-    tokio::time::sleep(Duration::from_millis(500)).await;
-    tracing::info!("graceful_shutdown: pipeline flushed");
+    // 等待 run 真正退出，而不是固定 sleep 猜测。若仍有 NorthFeed pending send，
+    // dispatcher 此时尚未收到 shutdown，会继续消费并释放背压；随后再进入 drain。
+    match tokio::time::timeout(RUN_EXIT_TIMEOUT, pipeline.wait_done()).await {
+        Ok(_) => tracing::info!("graceful_shutdown: pipeline run exited"),
+        Err(_) => tracing::warn!(
+            "graceful_shutdown: pipeline did not exit within {:?}; continuing bounded shutdown",
+            RUN_EXIT_TIMEOUT
+        ),
+    }
 
     // 第 5 层：先关闭北向专用队列发送端——NorthDispatcher 先把积压批次
     // 消费完，再因 `recv()` 返回 None 自然退出（停机信号分支也会 drain 残余）。
@@ -542,6 +549,81 @@ mod tests {
             res.is_ok(),
             "r68: panic 路径必须在 timeout 内返回（helper 不能因 JoinError 而 panic 自身）"
         );
+    }
+
+    /// 永久卡死的 connector：publish_batch 开始后永不返回。
+    struct StuckConnector {
+        started: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl gateway_core::north::NorthConnector for StuckConnector {
+        fn name(&self) -> &str {
+            "stuck"
+        }
+
+        async fn publish_batch(
+            &self,
+            _batch: &[gateway_core::engine::model::DataPoint],
+        ) -> gateway_core::engine::error::GatewayResult<()> {
+            self.started.store(true, Ordering::Relaxed);
+            std::future::pending::<()>().await;
+            Ok(())
+        }
+
+        fn health(&self) -> gateway_core::north::ConnectorHealth {
+            gateway_core::north::ConnectorHealth::default()
+        }
+
+        fn is_enabled(&self) -> bool {
+            true
+        }
+    }
+
+    /// connector 永久卡死时，dispatcher 本身无法结束，但 bootstrap 的 await_join
+    /// 必须有界返回且不得 abort；指标同时保留 active 与当前阻塞时长供现场定位。
+    #[tokio::test]
+    async fn stuck_connector_shutdown_is_bounded_and_observable() {
+        use gateway_core::engine::model::DataPoint;
+        use gateway_core::north::{NorthDispatcher, NorthFeed};
+
+        let (tx, rx) = NorthFeed::channel(1);
+        let dispatcher = NorthDispatcher::new(rx);
+        let connector = Arc::new(StuckConnector {
+            started: AtomicBool::new(false),
+        });
+        dispatcher.register_connector(connector.clone());
+        let runner = dispatcher.clone();
+        let handle = tokio::spawn(async move { runner.run().await });
+        tx.send(Arc::new(vec![DataPoint::good("p1", "d1", 1.0, 1.0, "u16")]))
+            .await
+            .expect("北向入队失败");
+        for _ in 0..100 {
+            if connector.started.load(Ordering::Relaxed) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(connector.started.load(Ordering::Relaxed));
+
+        dispatcher.shutdown_token().shutdown();
+        let started = std::time::Instant::now();
+        await_join_with_log("stuck north dispatcher", handle, Duration::from_millis(100)).await;
+        let elapsed = started.elapsed();
+        assert!(
+            elapsed >= Duration::from_millis(100) && elapsed < Duration::from_millis(500),
+            "停机等待必须有界，elapsed={elapsed:?}"
+        );
+
+        // helper 没有 abort 卡死任务：active 保持 1，调用完成数保持 0。
+        let metrics = dispatcher.prometheus_lines();
+        assert!(metrics.contains("gateway_north_connector_publish_active{connector=\"stuck\"} 1"));
+        assert!(
+            metrics.contains("gateway_north_connector_publish_calls_total{connector=\"stuck\"} 0")
+        );
+        assert!(!metrics.contains(
+            "gateway_north_connector_publish_current_duration_seconds{connector=\"stuck\"} 0.000000"
+        ));
     }
 
     /// r15-SD2 契约：同步冲刷 fallback 必须在 queue drain **之前**——

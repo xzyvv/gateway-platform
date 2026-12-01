@@ -239,4 +239,8 @@ scrape_configs:
   6 条，覆盖 outbox 降级内存 / 队列淘汰 / 死信增长 / 持久化丢弃 / 进程失联。
 - 规则全部按「5 分钟内增量」判定，避免累计值导致告警永不恢复；指标定义见
   `gateway-core/src/engine/metrics/{queue_persist,alarm}.rs`。
+- 北向调用观测：`gateway_north_connector_publish_*` 按 `connector` 标签暴露调用量、
+  错误量、累计/最近/最大耗时；`_active=1` 与 `_current_duration_seconds` 表示调用仍在阻塞，
+  可用于定位永久卡死的 connector。Webhook 另有 `gateway_north_webhook_outbox_persist_*`
+  与 `gateway_north_webhook_outbox_cleanup_*`，区分单片落盘和容量清理耗时。
 

@@ -52,6 +52,9 @@ pub struct WebhookClient {
     /// `webhook_data_lost_total` / `webhook_giveup_total`，运维可告警发现
     /// 「webhook 数据丢失」事件。None = 测试模式不统计。
     metrics: Option<Arc<crate::engine::metrics::Metrics>>,
+    /// outbox 单片写入与容量清理的耗时、错误和活跃阻塞状态
+    outbox_persist_timing: crate::north::NorthOperationTiming,
+    outbox_cleanup_timing: crate::north::NorthOperationTiming,
     /// N-7：最近一次发送失败的原因（成功后清空）。
     ///
     /// 旧 `health()` 的 `last_error` 恒为 None、`connected` 仅看配置，
@@ -110,6 +113,8 @@ impl WebhookClient {
             // Arc::new(Metrics::new()) 即可。give-up / permanent 失败递增
             // webhook_data_lost_total / webhook_giveup_total。
             metrics: Some(metrics),
+            outbox_persist_timing: crate::north::NorthOperationTiming::default(),
+            outbox_cleanup_timing: crate::north::NorthOperationTiming::default(),
             // N-7：最近错误初始为空（尚未发送过，也就没有可报告的失败）。
             last_error: Arc::new(parking_lot::RwLock::new(None)),
         }
@@ -386,6 +391,18 @@ impl crate::north::NorthConnector for WebhookClient {
         // DD-24：失败必须向上返回（dispatch 会按 connector 记录告警），不再静默。
         self.persist_batch(batch.to_vec()).await?;
         Ok(())
+    }
+
+    fn metrics_prometheus(&self) -> String {
+        let mut output = self.outbox_persist_timing.prometheus_lines(
+            "gateway_north_webhook_outbox_persist",
+            "{connector=\"webhook\"}",
+        );
+        output.push_str(&self.outbox_cleanup_timing.prometheus_lines(
+            "gateway_north_webhook_outbox_cleanup",
+            "{connector=\"webhook\"}",
+        ));
+        output
     }
 
     fn health(&self) -> crate::north::ConnectorHealth {

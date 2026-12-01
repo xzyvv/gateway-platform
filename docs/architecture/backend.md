@@ -98,4 +98,9 @@ gateway-api/src/web/   # Web API 面（axum + tower，原 gateway-core/src/web�
 gatewayd/src/          # bin：main.rs 入口（#[tokio::main]）+ bootstrap/ 13 步启动流程
 ```
 
+协议目录表示**代码能力**，不代表所有固件默认启用。默认 `all-protocols` 含 9 个协议；
+FINS 与 BACnet MS/TP 需显式启用 feature，GPIO 始终编译。权威清单见
+[协议 Feature Gate 使用说明](../../PROTOCOL_FEATURE_GATES.md) 与
+[协议族构建门控](protocol-family-invariants.md#0-协议族与构建门控)。
+
 ---

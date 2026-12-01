@@ -635,6 +635,39 @@ fn test_unsent_overflow_threshold_boundary() {
     );
 }
 
+/// 首批全部未送达会暂时置位，但出队与 ACK 后必须立即按当前计数恢复。
+/// 旧实现只在下次写库时刷新，导致后续数据全部进入 fallback，永远没有下次写库。
+#[test]
+fn test_unsent_overflow_recovers_after_dequeue_and_ack() {
+    use crate::queue::storage::QueueStorage;
+
+    let (_dir, storage) = temp_sqlite();
+    storage
+        .enqueue_batch(&[make_point_at("live-0", 1.0, DataPoint::now())])
+        .unwrap();
+    assert!(storage.unsent_overflow());
+
+    let items = storage.dequeue_batch(10).unwrap();
+    assert_eq!(items.len(), 1);
+    assert!(
+        !storage.unsent_overflow(),
+        "全部未送达行已在途时，不得继续按旧的非在途比例降级"
+    );
+
+    storage
+        .ack_batch(&items.iter().map(|item| item.id).collect::<Vec<_>>())
+        .unwrap();
+    assert!(
+        !storage.unsent_overflow(),
+        "ACK 后必须立即解除降级，不能等下一次 SQLite 写入"
+    );
+
+    storage
+        .enqueue_batch(&[make_point_at("live-1", 2.0, DataPoint::now())])
+        .unwrap();
+    assert_eq!(storage.len(), 1, "恢复后的新样本必须继续写入 SQLite");
+}
+
 /// P0-3 配套回归：ack 之后的行**不得**再被 dequeue 选回。
 ///
 /// ack 现行实现是 `UPDATE delivered = 1, in_flight = 0`（旧版为 DELETE），

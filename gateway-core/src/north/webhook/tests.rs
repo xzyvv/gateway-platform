@@ -275,6 +275,44 @@ async fn empty_url_run_exit_reports_disconnected() {
     assert_eq!(h.last_error.as_deref(), Some("webhook url is empty"));
 }
 
+/// outbox 写入与容量清理必须导出真实调用次数，且不残留 active 阻塞状态。
+#[tokio::test]
+async fn webhook_outbox_metrics_record_persist_and_cleanup() {
+    use super::super::webhook::WebhookClient;
+    use crate::config::WebhookConfig;
+    use crate::engine::metrics::Metrics;
+    use crate::engine::model::DataPoint;
+    use crate::north::mqtt::outbox::OutboxStore;
+    use crate::north::NorthConnector;
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let outbox = OutboxStore::open(&dir.path().join("outbox.db")).unwrap();
+    let cfg = WebhookConfig {
+        enabled: true,
+        url: "http://127.0.0.1:9/hook".into(),
+        batch_size: 2,
+        ..WebhookConfig::default()
+    };
+    let client = WebhookClient::new(cfg, outbox, Arc::new(Metrics::new()));
+    let batch = vec![
+        DataPoint::good("p1", "d1", 1.0, 1.0, "u16"),
+        DataPoint::good("p2", "d1", 2.0, 2.0, "u16"),
+        DataPoint::good("p3", "d1", 3.0, 3.0, "u16"),
+    ];
+    client.publish_batch(&batch).await.unwrap();
+
+    let text = client.metrics_prometheus();
+    assert!(
+        text.contains("gateway_north_webhook_outbox_persist_calls_total{connector=\"webhook\"} 2")
+    );
+    assert!(
+        text.contains("gateway_north_webhook_outbox_cleanup_calls_total{connector=\"webhook\"} 1")
+    );
+    assert!(text.contains("gateway_north_webhook_outbox_persist_active{connector=\"webhook\"} 0"));
+    assert!(text.contains("gateway_north_webhook_outbox_cleanup_active{connector=\"webhook\"} 0"));
+}
+
 // ===== r64-SD1 回归：停机序 await run 退出句柄 =====
 
 /// r64-SD1：`stop()` 后 webhook run 循环必须真的退出，且 JoinHandle 在超时内

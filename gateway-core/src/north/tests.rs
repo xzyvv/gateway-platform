@@ -86,3 +86,36 @@ async fn test_connector_async_fanout_concept() {
     }
     assert_eq!(connector.count.load(Ordering::Relaxed), 10);
 }
+
+#[test]
+fn operation_timing_reports_active_completion_and_errors() {
+    let timing = NorthOperationTiming::default();
+    {
+        let timer = timing.start();
+        let active = timing.prometheus_lines("gateway_test_operation", "{connector=\"test\"}");
+        assert!(active.contains("gateway_test_operation_active{connector=\"test\"} 1"));
+        assert!(active.contains("gateway_test_operation_calls_total{connector=\"test\"} 0"));
+        timer.finish(false);
+    }
+
+    let completed = timing.prometheus_lines("gateway_test_operation", "{connector=\"test\"}");
+    assert!(completed.contains("gateway_test_operation_calls_total{connector=\"test\"} 1"));
+    assert!(completed.contains("gateway_test_operation_errors_total{connector=\"test\"} 0"));
+    assert!(completed.contains("gateway_test_operation_active{connector=\"test\"} 0"));
+
+    timing.start().finish(true);
+    let failed = timing.prometheus_lines("gateway_test_operation", "{connector=\"test\"}");
+    assert!(failed.contains("gateway_test_operation_calls_total{connector=\"test\"} 2"));
+    assert!(failed.contains("gateway_test_operation_errors_total{connector=\"test\"} 1"));
+    assert!(failed.contains("gateway_test_operation_max_duration_seconds"));
+}
+
+#[test]
+fn operation_timer_drop_records_interrupted_operation() {
+    let timing = NorthOperationTiming::default();
+    drop(timing.start());
+    let text = timing.prometheus_lines("gateway_test_operation", "");
+    assert!(text.contains("gateway_test_operation_calls_total 1"));
+    assert!(text.contains("gateway_test_operation_errors_total 1"));
+    assert!(text.contains("gateway_test_operation_active 0"));
+}

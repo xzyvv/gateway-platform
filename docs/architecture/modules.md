@@ -130,7 +130,7 @@ Rust 侧（`vformula/tests.rs`）与前端侧（`formulaEngine.spec.ts`）读同
 |---|---|
 | `mqtt/` | `MqttClient` 连接 broker，`outbox` 离线队列，`publish` 批量/透传 |
 | `webhook/` | HTTP POST 回调上报（已拆为目录：`mod.rs` 入口、`client.rs` 发送/replay/flush 主循环、`retry.rs` 重试分类与退避、同目录测试文件）；数据先持久化到 outbox 再异步 POST，进程重启 replay 未确认消息 |
-| `dispatch.rs` | `NorthDispatcher`：消费北向专用无损队列 `NorthFeed`，按注册顺序分发到各 `NorthConnector`（MQTT / Webhook / server adapters，单测在 `dispatch/tests.rs`） |
+| `dispatch.rs` | `NorthDispatcher`：消费北向专用无损队列 `NorthFeed`，按注册顺序分发到各 `NorthConnector`（Webhook / server adapters，单测在 `dispatch/tests.rs`）；MQTT 仅注册健康状态，数据面由 DataQueue 独立驱动 |
 | `outbox_monitor.rs` | MQTT outbox 积压/失败率监控（暴露为指标与状态接口） |
 | `server/registry.rs` | Server 注册表：按配置装配被动服务端（`NorthServerContext` / `NorthServerRegistry`） |
 | `server/modbus_server.rs` | Modbus TCP Server，被动北向暴露点位 |

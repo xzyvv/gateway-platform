@@ -35,15 +35,28 @@ function applyDarkClass(dark: boolean): void {
  *   - 失败时 console.warn：缺 echarts 不会让主题切换崩溃（其他依赖项
  *     如 element-plus dark vars 仍正常工作）。
  */
+const pendingEchartsThemeTasks = new Set<Promise<void>>()
+
 function applyEchartsThemeSafe(dark: boolean): void {
   if (typeof window === 'undefined') return
-  void import('@/utils/chart/echarts')
+  const task = import('@/utils/chart/echarts')
     .then((m) => {
       if (typeof m.applyEchartsTheme === 'function') m.applyEchartsTheme(dark)
     })
     .catch((e) => {
       logWarn('theme', 'failed to apply echarts theme (non-fatal):', e)
     })
+  pendingEchartsThemeTasks.add(task)
+  void task.finally(() => {
+    pendingEchartsThemeTasks.delete(task)
+  })
+}
+
+/** 测试收尾时等待确切的主题导入任务，避免固定轮询等待在并发环境下不稳定。 */
+export async function __flushEchartsThemeForTests(): Promise<void> {
+  while (pendingEchartsThemeTasks.size > 0) {
+    await Promise.all(Array.from(pendingEchartsThemeTasks))
+  }
 }
 
 export const useThemeStore = defineStore('theme', () => {
@@ -54,7 +67,11 @@ export const useThemeStore = defineStore('theme', () => {
     const prev = isDark.value
     isDark.value = dark
     applyDarkClass(dark)
-    try { globalSet(STORAGE_KEY, dark ? 'dark' : 'light') } catch { /* ignore */ }
+    try {
+      globalSet(STORAGE_KEY, dark ? 'dark' : 'light')
+    } catch {
+      /* ignore */
+    }
     // 仅在状态真的变更时才通知图表——避免一帧重复 dispatch（initTheme 首调已是目标态）
     if (prev !== dark) {
       applyEchartsThemeSafe(dark)

@@ -64,10 +64,10 @@ pub(crate) enum QueueCommand {
     CollapseSnapshot {
         reply: oneshot::Sender<SnapshotCollapse>,
     },
-    /// 确认已发送并删除记录。
+    /// 确认已发送并标记 delivered；历史行由 retention / 容量回收删除。
     ///
     /// 带 reply：存储层 ack 失败必须回传给调用方，否则调用方无法得知
-    /// 「数据没被删掉」，也就无法据此 release 重投或告警（此前该错误只
+    /// 「数据没被标记送达」，也就无法据此 release 重投或告警（此前该错误只
     /// 在 actor 内 warn 一声就吞掉，MQTT 与模拟消费者两条路径都拿不到）。
     Ack {
         ids: Vec<i64>,
@@ -76,7 +76,7 @@ pub(crate) enum QueueCommand {
     /// 释放 in_flight 标志（不删除数据），让下次 dequeue 能重新取到
     Release(Vec<i64>),
     Len(oneshot::Sender<usize>),
-    /// 等待队列排空（所有数据已 ack 删除）
+    /// 等待未送达队列排空（所有数据已 ack 标记 delivered）
     Drain(oneshot::Sender<()>),
     /// P2-1：带降采样与分页元信息的历史查询（N-10 起为唯一历史查询命令）。
     HistoryEx {

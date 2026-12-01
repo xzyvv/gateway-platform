@@ -202,11 +202,9 @@ pub(crate) async fn init_north_and_processing(
         gateway_core::north::NorthFeed::channel(gateway_core::north::DEFAULT_NORTH_FEED_CAPACITY);
     let north_dispatcher = gateway_core::north::NorthDispatcher::new(north_rx);
 
-    // 注册 MQTT connector（若启用）
+    // MQTT 由 DataQueue publish_loop 独立驱动，只注册健康状态，不参与 NorthFeed fan-out。
     if let Some(mqtt_client) = &mqtt {
-        north_dispatcher.register_connector(
-            mqtt_client.clone() as std::sync::Arc<dyn gateway_core::north::NorthConnector>
-        );
+        north_dispatcher.register_status_source(mqtt_client.clone());
     }
 
     // Webhook 北向上报（若启用）

@@ -48,6 +48,7 @@ impl WebhookClient {
     /// `Some(60_000)` 宽限窗口：不删 `last_attempt_at` 较新的行，避免把「已 POST 出去、
     /// 响应在途」的行当垃圾回收（reqwest timeout 默认 30s，60s 是 2 倍余量）。
     pub(super) async fn enforce_pending_limit(&self) {
+        let timer = self.outbox_cleanup_timing.start();
         let outbox = self.outbox.clone();
         let joined = tokio::task::spawn_blocking(move || {
             // parking_lot::Mutex 永不自毒；spawn_blocking 内是同步调用，不阻塞运行时。
@@ -55,6 +56,8 @@ impl WebhookClient {
             store.enforce_pending_limit("http", MAX_WEBHOOK_PENDING, Some(60_000))
         })
         .await;
+        let failed = !matches!(&joined, Ok(Ok(_)));
+        timer.finish(failed);
         match joined {
             Ok(Ok(0)) => {}
             Ok(Ok(n)) => {
@@ -82,6 +85,7 @@ impl WebhookClient {
         if chunk.is_empty() {
             return Ok(());
         }
+        let timer = self.outbox_persist_timing.start();
         let payload = match serde_json::to_vec(chunk) {
             Ok(v) => v,
             Err(e) => {
@@ -125,7 +129,7 @@ impl WebhookClient {
         //
         // 注：persist() 返回 `Result<i64, GatewayError>`（i64 = last_insert_rowid），
         // 此处用模式 `Ok(_)` 吞掉 rowid 仅做错误处理——webhook 路径不需要这个 id。
-        match result {
+        let outcome = match result {
             Ok(Ok(_rowid)) => Ok(()),
             Ok(Err(e)) => {
                 // DD-24：outbox 落库失败 = 本片数据未持久化，计数后向上返回。
@@ -153,6 +157,8 @@ impl WebhookClient {
                     e
                 )))
             }
-        }
+        };
+        timer.finish(outcome.is_err());
+        outcome
     }
 }

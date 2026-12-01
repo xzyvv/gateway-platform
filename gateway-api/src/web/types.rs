@@ -207,6 +207,27 @@ pub struct AppState {
     pub rate_limiter: Arc<crate::web::middleware::RateLimiter>,
 }
 
+/// `/api/metrics` 的最小依赖面：指标、北向队列/分发器与实时总线。
+/// 避免只读导出接口持有 config、OTA、证书等无关能力。
+#[derive(Clone)]
+pub(crate) struct MetricsApiState {
+    pub metrics: Arc<gateway_core::engine::metrics::Metrics>,
+    pub north_feed: Option<gateway_core::north::NorthSender>,
+    pub north_dispatcher: Arc<gateway_core::north::NorthDispatcher>,
+    pub realtime_bus: Arc<gateway_core::pipeline::RealtimeBus>,
+}
+
+impl axum::extract::FromRef<Arc<AppState>> for MetricsApiState {
+    fn from_ref(state: &Arc<AppState>) -> Self {
+        Self {
+            metrics: state.platform.metrics.clone(),
+            north_feed: state.north.north_feed.clone(),
+            north_dispatcher: state.north.north_dispatcher.clone(),
+            realtime_bus: state.south.realtime_bus.clone(),
+        }
+    }
+}
+
 /// 版本信息
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]

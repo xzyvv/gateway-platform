@@ -71,6 +71,39 @@ impl CollectedBatch {
     }
 }
 
+/// NorthFeed 满时延迟发送的批次。持有发送端克隆，避免停机 close_north_feed
+/// 清掉 Pipeline 内句柄后丢失当前批。
+struct PendingNorthSend {
+    tx: NorthSender,
+    batch: Arc<Vec<DataPoint>>,
+}
+
+impl PendingNorthSend {
+    async fn send(self) {
+        if let Err(e) = self.tx.send(self.batch).await {
+            tracing::warn!(
+                target: "pipeline",
+                "[hot-path] north feed closed, batch dropped: {}",
+                e
+            );
+        }
+    }
+}
+
+struct ProcessedBatch {
+    to_upload: Vec<DataPoint>,
+    north_pending: Option<PendingNorthSend>,
+}
+
+/// 无论正常返回还是 panic unwind，都向停机序发布 Pipeline 已完成信号。
+struct PipelineDoneGuard(watch::Sender<bool>);
+
+impl Drop for PipelineDoneGuard {
+    fn drop(&mut self) {
+        let _ = self.0.send(true);
+    }
+}
+
 /// 处理管道
 ///
 /// 消费 `CollectedBatch`，依次执行：
@@ -105,6 +138,8 @@ pub struct ProcessingPipeline {
     tx: mpsc::Sender<CollectedBatch>,
     /// M2: 优雅退出信号
     shutdown_tx: watch::Sender<bool>,
+    /// run 任务真实结束信号（正常退出或 panic unwind 都会置位）
+    done_tx: watch::Sender<bool>,
     /// 1.1: 指标实例（替代全局 metrics::get()）
     metrics: Arc<crate::engine::metrics::Metrics>,
 }
@@ -146,6 +181,7 @@ impl ProcessingPipeline {
         } = inputs;
         let (tx, rx) = mpsc::channel(buffer);
         let (shutdown_tx, shutdown_rx) = watch::channel(false);
+        let (done_tx, _) = watch::channel(false);
         let pipeline = Arc::new(Self {
             edge,
             convert,
@@ -156,12 +192,14 @@ impl ProcessingPipeline {
             north_tx: parking_lot::Mutex::new(north_tx),
             tx,
             shutdown_tx,
+            done_tx,
             metrics,
         });
 
         // 启动后台处理任务
         let p = pipeline.clone();
         crate::engine::supervision::spawn_catch_unwind("pipeline_run", async move {
+            let _done_guard = PipelineDoneGuard(p.done_tx.clone());
             p.run(rx, shutdown_rx).await;
         });
 
@@ -257,16 +295,27 @@ impl ProcessingPipeline {
                     // tracing: 将采集周期的 span 作为 process_batch 的 parent，跨 mpsc channel 携带。
                     // feature off 时 Span 为 no-op，instrument() 零成本。
                     let parent_span = batch.parent_span.clone();
-                    let to_upload = async { self.process_batch(batch).await }
+                    let ProcessedBatch {
+                        to_upload,
+                        north_pending,
+                    } = async { self.process_batch(batch).await }
                         .instrument(parent_span)
                         .await;
                     if !to_upload.is_empty() {
                         accum.extend(to_upload);
                         let now = std::time::Instant::now();
-                        if accum.len() >= batch_threshold || now.duration_since(last_flush) >= window_ms {
+                        // 北向即将阻塞前，先把当前批及此前微批一并交给 DataQueue。
+                        // 正常路径仍保持 500 点 / 10ms 微批，不为每批额外写库。
+                        if north_pending.is_some()
+                            || accum.len() >= batch_threshold
+                            || now.duration_since(last_flush) >= window_ms
+                        {
                             self.enqueue_checked(std::mem::take(&mut accum)).await;
                             last_flush = now;
                         }
+                    }
+                    if let Some(pending) = north_pending {
+                        pending.send().await;
                     }
                 }
                 // channel 关闭（所有 sender 被 drop）
@@ -286,6 +335,20 @@ impl ProcessingPipeline {
         let _ = self.shutdown_tx.send(true);
     }
 
+    /// 等待 run 任务实际退出。停机序必须在通知 NorthDispatcher drain 前等待，
+    /// 否则 dispatcher 可能先抽空队列退出，而 pending sender 随后才恢复发送。
+    pub async fn wait_done(&self) {
+        let mut rx = self.done_tx.subscribe();
+        loop {
+            if *rx.borrow() {
+                return;
+            }
+            if rx.changed().await.is_err() {
+                return;
+            }
+        }
+    }
+
     /// 关闭北向专用队列的发送端（停机用）。
     ///
     /// drop 后 NorthDispatcher 消费完已积压的批次即收到 `None` 自然退出，
@@ -302,9 +365,9 @@ impl ProcessingPipeline {
         self.north_tx.lock().clone()
     }
 
-    /// 处理一批数据，返回需要入队的数据点
+    /// 处理一批数据，返回需要微批入队的数据点及被北向背压延迟的发送批次。
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, batch), fields(n_in = batch.items.len())))]
-    async fn process_batch(&self, batch: CollectedBatch) -> Vec<DataPoint> {
+    async fn process_batch(&self, batch: CollectedBatch) -> ProcessedBatch {
         let mut to_upload: Vec<DataPoint> = Vec::with_capacity(batch.items.len());
 
         // 1. 边缘处理（死区/变化上传/聚合过滤）
@@ -346,30 +409,38 @@ impl ProcessingPipeline {
         // 3. 实时广播到 WebSocket（单槽覆盖，无背压内存问题）
         //    RealtimeBus 的订阅者（WS / 报警 / 最新值快照）只服务可容忍丢帧的下游。
         //    北向走第 5 层的专用无损队列，与广播并列投递同一份 Arc（零拷贝共享）。
+        let mut north_pending = None;
         if !to_upload.is_empty() {
             let arc = Arc::new(to_upload.clone());
             if let Some(bus) = &self.realtime_bus {
                 bus.publish(arc.clone());
             }
-            // 先克隆发送端句柄再 await，避免 MutexGuard 跨 await 持有。
+            // 先克隆发送端句柄，避免 MutexGuard 跨 await 持有。
             let north_tx = self.north_tx.lock().clone();
             if let Some(tx) = north_tx {
-                // 队列满时在此挂起 → 背压传导到采集调度（宁可降速，不丢上报）。
-                // 失败仅发生在 NorthDispatcher 已退出（停机窗口），
-                // 历史数据仍由 DataQueue 保证，不做落盘兜底。
-                if let Err(e) = tx.send(arc).await {
-                    tracing::warn!(
-                        target: "pipeline",
-                        "[hot-path] north feed closed, batch dropped: {}",
-                        e
-                    );
+                match tx.try_send(arc) {
+                    Ok(()) => {}
+                    Err(mpsc::error::TrySendError::Full(batch)) => {
+                        // 延迟到 run()：先 flush DataQueue 微批，再 send().await。
+                        north_pending = Some(PendingNorthSend { tx, batch });
+                    }
+                    Err(mpsc::error::TrySendError::Closed(_)) => {
+                        // 失败仅发生在 NorthDispatcher 已退出（停机窗口），
+                        // 历史数据仍由 DataQueue 保证，不做落盘兜底。
+                        tracing::warn!(
+                            target: "pipeline",
+                            "[hot-path] north feed closed, batch dropped"
+                        );
+                    }
                 }
             }
         }
 
-        // M1: 入队由 run() 的 micro-batching 合并处理，这里返回数据点
-        // 北向上报已由 NorthDispatcher 从北向专用队列消费，Pipeline 不再直接持有 sink。
-        to_upload
+        // M1: 入队由 run() 的 micro-batching 合并处理，这里返回数据点。
+        ProcessedBatch {
+            to_upload,
+            north_pending,
+        }
     }
 
     /// 强制刷新聚合缓冲区（退出前调用）

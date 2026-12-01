@@ -112,7 +112,7 @@ fn spawn_pipeline(
 ) -> (
     Arc<ProcessingPipeline>,
     Arc<DataQueue>,
-    mpsc::Receiver<Arc<Vec<DataPoint>>>,
+    crate::north::NorthReceiver,
 ) {
     spawn_pipeline_with_edge(
         EdgeProcessor::new(),
@@ -132,7 +132,7 @@ fn spawn_pipeline_with_edge(
 ) -> (
     Arc<ProcessingPipeline>,
     Arc<DataQueue>,
-    mpsc::Receiver<Arc<Vec<DataPoint>>>,
+    crate::north::NorthReceiver,
 ) {
     let queue = Arc::new(DataQueue::new_memory().expect("memory queue"));
     let (north_tx, north_rx) = NorthFeed::channel(16);
@@ -156,7 +156,7 @@ type PipelineWithBus = (
     Arc<ProcessingPipeline>,
     Arc<DataQueue>,
     tokio::sync::broadcast::Receiver<Arc<Vec<DataPoint>>>,
-    mpsc::Receiver<Arc<Vec<DataPoint>>>,
+    crate::north::NorthReceiver,
 );
 
 /// 装配一条**带真实 RealtimeBus** 的管道：
@@ -508,6 +508,9 @@ async fn shutdown_flushes_pending_micro_batch() {
     tokio::task::yield_now().await;
 
     pipeline.shutdown();
+    tokio::time::timeout(Duration::from_secs(2), pipeline.wait_done())
+        .await
+        .expect("shutdown 后 pipeline 必须完成 flush 并退出");
     let len = wait_queue_at_least(&queue, 3).await;
     assert_eq!(len, 3, "退出信号必须 flush 残留的 micro-batch，不得丢数");
 }

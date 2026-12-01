@@ -24,9 +24,11 @@ ProcessingPipeline
     │
     ├─→ DataQueue (SQLite WAL) ──MQTT QoS1 ACK──> broker
     ├─→ RealtimeBus (broadcast) ──WS──> 前端实时页
-    └─→ NorthDispatcher ──┬──> MQTT
-                            ├──> Webhook (HTTP)
+    └─→ NorthDispatcher ──┬──> Webhook (HTTP)
                             └─→ OPC UA Server / Modbus Server（经 server adapter 喂数）
+
+MQTT 仅作为 `NorthStatusSource` 注册健康状态，不参与 NorthFeed fan-out；
+其数据面始终由 DataQueue 的 publish_loop 独立驱动。
 ```
 
 > **工程量换算在采集侧，不在管道**：`convert_value()`（`south/protocol/common/decode.rs`）在协议解码时完成

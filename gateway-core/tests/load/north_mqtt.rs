@@ -4,12 +4,11 @@
 //! - 真 `MqttBroker`（MQTT 3.1.1 桩）承接 PUBLISH 并回 PubAck；
 //! - 真 `MqttClient` 与 `ProcessingPipeline` **共用同一个 `Arc<DataQueue>`**，
 //!   由 `publish_loop` 出队 → 构建 payload → 发布，收到 PubAck 才 `queue.ack`；
-//! - 仍然跑 `NorthDispatcher` 并注册该客户端，消费 `NorthFeed` 专用队列，
-//!   避免队列积满 4096 批后反压 pipeline（与生产 bootstrap 一致）。
+//! - 仍然跑 `NorthDispatcher` 消费 `NorthFeed` 专用队列，避免积满后反压
+//!   pipeline；MQTT 仅注册健康状态源（与生产 bootstrap 一致）。
 //!
-//! 注：`MqttClient` 的 `NorthConnector::publish_batch` 是幂等空实现（数据已在
-//! pipeline 层入队），因此 `NorthDispatcher` 只起「消费北向队列」的作用，
-//! 不会二次入队造成双发。
+//! 注：MQTT 数据始终由 DataQueue 的 publish_loop 独立发布，类型上不属于
+//! NorthFeed 数据面，不会因 fan-out 二次入队造成双发。
 //!
 //! 证据口径：以 broker **实收** PUBLISH 条数 / 实收点数（解析 payload）为准，
 //! 而不是桩内部计数器——这才证明数据真的走到了真 broker。
@@ -18,9 +17,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use gateway_core::engine::metrics::Metrics;
-use gateway_core::engine::model::DataPoint;
 use gateway_core::north::mqtt::MqttClient;
-use gateway_core::north::{NorthConnector, NorthDispatcher};
+use gateway_core::north::{NorthDispatcher, NorthReceiver};
 use gateway_core::queue::DataQueue;
 
 use super::chaos_harness::{make_mqtt_config, MqttBroker};
@@ -40,7 +38,7 @@ impl MqttNorth {
     pub async fn start(
         queue: Arc<DataQueue>,
         metrics: Arc<Metrics>,
-        north_rx: tokio::sync::mpsc::Receiver<Arc<Vec<DataPoint>>>,
+        north_rx: NorthReceiver,
     ) -> Self {
         let broker = MqttBroker::start().await.expect("mqtt broker 桩启动失败");
         let config = make_mqtt_config(&broker.addr, LOAD_TOPIC);
@@ -49,10 +47,10 @@ impl MqttNorth {
         );
         client.start();
 
-        // 与生产一致：NorthDispatcher 负责把北向专用队列排空
-        // （publish_batch 为空实现，不会重复入队）。
+        // 与生产一致：NorthDispatcher 负责把北向专用队列排空；
+        // MQTT 只注册健康状态，数据仍由 DataQueue publish_loop 独立发布。
         let cm = NorthDispatcher::new(north_rx);
-        cm.register_connector(client.clone() as Arc<dyn NorthConnector>);
+        cm.register_status_source(client.clone());
         let cm_handle = tokio::spawn(async move { cm.run().await });
 
         Self {

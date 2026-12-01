@@ -45,6 +45,8 @@ gateway-core = { path = "../gateway-core", version = "0.1.0", default-features =
 tempfile = { workspace = true }
 # 集成测试：端到端 SQLite 读写往返（integration::sqlite_e2e）
 rusqlite = { workspace = true }
+# 测试 connector 实现 NorthConnector 的异步 trait 方法
+async-trait = { workspace = true }
 
 [features]
 default = ["all-protocols"]

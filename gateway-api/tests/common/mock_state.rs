@@ -556,7 +556,7 @@ pub fn mock_app_state_with_north_feed(
 ) -> (
     Arc<AppState>,
     gateway_core::north::NorthSender,
-    tokio::sync::mpsc::Receiver<Arc<Vec<DataPoint>>>,
+    gateway_core::north::NorthReceiver,
 ) {
     let (tx, rx) = gateway_core::north::NorthFeed::channel(capacity);
     let gateway = Arc::new(MockGateway::new());

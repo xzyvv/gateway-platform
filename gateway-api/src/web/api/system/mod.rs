@@ -9,7 +9,8 @@ use axum::{
 };
 
 use crate::web::types::{
-    ApiError, ApiResponse, AppState, DeviceStatus, LaggedCounts, RunStatus, VersionInfo,
+    ApiError, ApiResponse, AppState, DeviceStatus, LaggedCounts, MetricsApiState, RunStatus,
+    VersionInfo,
 };
 use gateway_core::config::GatewayConfig;
 use gateway_core::engine::metrics::SinkId;

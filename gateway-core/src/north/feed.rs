@@ -9,7 +9,7 @@
 //! - 队列满时 `send().await` 挂起，把背压传回处理管道（宁可降速，不丢上报）；
 //! - 广播总线只保留给可容忍丢帧的下游（WS / 报警 / 最新值快照）。
 
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU64, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -33,8 +33,12 @@ pub struct NorthSender {
 
 /// 投递统计（跨克隆共享）。
 struct NorthFeedStats {
-    /// 成功入队的批次数
+    /// 成功入队的批次数与点位数
     sent_batches: AtomicU64,
+    sent_points: AtomicU64,
+    /// 当前队列内点位数。使用有符号计数吸收「接收端先扣减、发送端后记账」
+    /// 的短暂竞态，快照对负数钳制为 0，最终仍收敛到真实值。
+    pending_points: AtomicIsize,
     /// 队列满导致 send 被挂起（背压生效）的次数
     backpressure_events: AtomicU64,
     /// 上一次背压告警时间（用于 10s 节流）
@@ -45,11 +49,14 @@ struct NorthFeedStats {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct NorthFeedStatsSnapshot {
     pub sent_batches: u64,
+    pub sent_points: u64,
     pub backpressure_events: u64,
     /// 队列容量（可容纳的批数）。
     pub capacity: usize,
     /// 当前积压批数（`capacity - 剩余槽位`）：判断「上游投递快于下游消费」的直接依据。
     pub pending_batches: usize,
+    /// 当前积压点位数：不同批次大小下衡量实际数据量和内存压力。
+    pub pending_points: usize,
 }
 
 impl NorthFeedStatsSnapshot {
@@ -62,13 +69,23 @@ impl NorthFeedStatsSnapshot {
             "# HELP gateway_north_feed_pending_batches North feed queue depth (batches)\n\
              # TYPE gateway_north_feed_pending_batches gauge\n\
              gateway_north_feed_pending_batches {}\n\
+             # HELP gateway_north_feed_pending_points North feed queue depth (data points)\n\
+             # TYPE gateway_north_feed_pending_points gauge\n\
+             gateway_north_feed_pending_points {}\n\
              # TYPE gateway_north_feed_capacity_batches gauge\n\
              gateway_north_feed_capacity_batches {}\n\
              # TYPE gateway_north_feed_sent_batches_total counter\n\
              gateway_north_feed_sent_batches_total {}\n\
+             # TYPE gateway_north_feed_sent_points_total counter\n\
+             gateway_north_feed_sent_points_total {}\n\
              # TYPE gateway_north_feed_backpressure_events_total counter\n\
              gateway_north_feed_backpressure_events_total {}\n",
-            self.pending_batches, self.capacity, self.sent_batches, self.backpressure_events
+            self.pending_batches,
+            self.pending_points,
+            self.capacity,
+            self.sent_batches,
+            self.sent_points,
+            self.backpressure_events
         )
     }
 }
@@ -89,9 +106,34 @@ impl NorthSender {
                 .fetch_add(1, Ordering::Relaxed);
             self.warn_throttled();
         }
+        let point_count = batch.len();
         self.tx.send(batch).await?;
-        self.stats.sent_batches.fetch_add(1, Ordering::Relaxed);
+        self.note_enqueued(point_count);
         Ok(())
+    }
+
+    /// 非阻塞快速投递，供 Pipeline 区分正常入队与需要先 flush 本地微批的背压。
+    ///
+    /// 返回 Full 时不记背压事件：调用方随后仍走 `send().await`，由 `send` 统一
+    /// 计数和节流告警，避免同一批重复记录。
+    pub(crate) fn try_send(
+        &self,
+        batch: Arc<Vec<DataPoint>>,
+    ) -> Result<(), mpsc::error::TrySendError<Arc<Vec<DataPoint>>>> {
+        let point_count = batch.len();
+        self.tx.try_send(batch).map(|_| {
+            self.note_enqueued(point_count);
+        })
+    }
+
+    fn note_enqueued(&self, point_count: usize) {
+        self.stats.sent_batches.fetch_add(1, Ordering::Relaxed);
+        self.stats
+            .sent_points
+            .fetch_add(point_count as u64, Ordering::Relaxed);
+        self.stats
+            .pending_points
+            .fetch_add(point_count as isize, Ordering::Relaxed);
     }
 
     /// 队列是否已关闭（接收端 drop）。
@@ -105,9 +147,11 @@ impl NorthSender {
         let remaining = self.tx.capacity();
         NorthFeedStatsSnapshot {
             sent_batches: self.stats.sent_batches.load(Ordering::Relaxed),
+            sent_points: self.stats.sent_points.load(Ordering::Relaxed),
             backpressure_events: self.stats.backpressure_events.load(Ordering::Relaxed),
             capacity,
             pending_batches: capacity.saturating_sub(remaining),
+            pending_points: self.stats.pending_points.load(Ordering::Relaxed).max(0) as usize,
         }
     }
 
@@ -128,6 +172,34 @@ impl NorthSender {
     }
 }
 
+/// 北向专用队列接收端。出队时同步扣减积压点位数。
+pub struct NorthReceiver {
+    rx: mpsc::Receiver<Arc<Vec<DataPoint>>>,
+    stats: Arc<NorthFeedStats>,
+}
+
+impl NorthReceiver {
+    pub async fn recv(&mut self) -> Option<Arc<Vec<DataPoint>>> {
+        let batch = self.rx.recv().await;
+        if let Some(points) = &batch {
+            self.note_dequeued(points.len());
+        }
+        batch
+    }
+
+    pub fn try_recv(&mut self) -> Result<Arc<Vec<DataPoint>>, mpsc::error::TryRecvError> {
+        let batch = self.rx.try_recv()?;
+        self.note_dequeued(batch.len());
+        Ok(batch)
+    }
+
+    fn note_dequeued(&self, point_count: usize) {
+        self.stats
+            .pending_points
+            .fetch_sub(point_count as isize, Ordering::Relaxed);
+    }
+}
+
 /// 北向专用队列：创建后返回（发送端, 接收端）。
 ///
 /// 发送端交给 `ProcessingPipeline`，接收端交给 `NorthDispatcher`。
@@ -135,18 +207,21 @@ pub struct NorthFeed;
 
 impl NorthFeed {
     /// 创建队列，`capacity` 为可积压的批次数（至少 1）。
-    pub fn channel(capacity: usize) -> (NorthSender, mpsc::Receiver<Arc<Vec<DataPoint>>>) {
+    pub fn channel(capacity: usize) -> (NorthSender, NorthReceiver) {
         let (tx, rx) = mpsc::channel(capacity.max(1));
+        let stats = Arc::new(NorthFeedStats {
+            sent_batches: AtomicU64::new(0),
+            sent_points: AtomicU64::new(0),
+            pending_points: AtomicIsize::new(0),
+            backpressure_events: AtomicU64::new(0),
+            last_warn: Mutex::new(None),
+        });
         (
             NorthSender {
                 tx,
-                stats: Arc::new(NorthFeedStats {
-                    sent_batches: AtomicU64::new(0),
-                    backpressure_events: AtomicU64::new(0),
-                    last_warn: Mutex::new(None),
-                }),
+                stats: stats.clone(),
             },
-            rx,
+            NorthReceiver { rx, stats },
         )
     }
 }
@@ -193,23 +268,31 @@ mod tests {
             "容量 1 + 慢消费应至少触发一次背压"
         );
         assert_eq!(stats.sent_batches, total);
+        assert_eq!(stats.sent_points, total);
         // 消费端取空后积压应归零，容量等于构造时传入的值。
         assert_eq!(stats.capacity, 1);
         assert_eq!(stats.pending_batches, 0, "全部消费后不得残留积压");
+        assert_eq!(stats.pending_points, 0, "全部消费后不得残留点位");
     }
 
-    /// Prometheus 输出必须带齐 4 个指标名与当前值（Grafana 依赖固定名字）。
+    /// Prometheus 输出必须带齐 6 个指标名与当前值（Grafana 依赖固定名字）。
     #[test]
     fn prometheus_lines_expose_all_counters() {
         let snapshot = NorthFeedStatsSnapshot {
             sent_batches: 3,
+            sent_points: 13,
             backpressure_events: 2,
             capacity: 10,
             pending_batches: 4,
+            pending_points: 7,
         };
         let text = snapshot.prometheus_lines();
         assert!(
             text.contains("gateway_north_feed_pending_batches 4"),
+            "{text}"
+        );
+        assert!(
+            text.contains("gateway_north_feed_pending_points 7"),
             "{text}"
         );
         assert!(
@@ -221,9 +304,51 @@ mod tests {
             "{text}"
         );
         assert!(
+            text.contains("gateway_north_feed_sent_points_total 13"),
+            "{text}"
+        );
+        assert!(
             text.contains("gateway_north_feed_backpressure_events_total 2"),
             "{text}"
         );
+    }
+
+    /// 不同批大小下，recv / try_recv 必须按实际点位数扣减积压。
+    #[tokio::test]
+    async fn pending_points_tracks_multi_point_batches_on_recv_and_try_recv() {
+        let (tx, mut rx) = NorthFeed::channel(4);
+        let point = |index: usize| {
+            DataPoint::good(
+                &format!("p{index}"),
+                "d1",
+                index as f64,
+                index as f64,
+                "u16",
+            )
+        };
+        tx.send(Arc::new(vec![point(0), point(1), point(2)]))
+            .await
+            .expect("第一批入队失败");
+        tx.send(Arc::new(vec![point(3), point(4)]))
+            .await
+            .expect("第二批入队失败");
+
+        let filled = tx.stats();
+        assert_eq!(filled.pending_batches, 2);
+        assert_eq!(filled.pending_points, 5);
+        assert_eq!(filled.sent_batches, 2);
+        assert_eq!(filled.sent_points, 5);
+
+        let first = rx.recv().await.expect("应收到第一批");
+        assert_eq!(first.len(), 3);
+        assert_eq!(tx.stats().pending_batches, 1);
+        assert_eq!(tx.stats().pending_points, 2);
+
+        let second = rx.try_recv().expect("应同步收到第二批");
+        assert_eq!(second.len(), 2);
+        assert_eq!(tx.stats().pending_batches, 0);
+        assert_eq!(tx.stats().pending_points, 0);
+        assert_eq!(tx.stats().sent_points, 5, "出队不得减少累计投递点数");
     }
 
     /// 接收端 drop 后 send 返回错误（供 pipeline 在停机窗口记录告警）。
