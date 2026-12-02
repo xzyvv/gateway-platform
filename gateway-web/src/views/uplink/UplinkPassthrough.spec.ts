@@ -140,4 +140,25 @@ describe('UplinkPassthrough 上行透传会话', () => {
     expect(wrapper.text()).toContain('pt-session-1')
     expect(wrapper.text()).toContain('共 1 个活跃会话')
   })
+
+  it('首载失败显示「加载失败」而非「透传模式未启用」，并可原地重试', async () => {
+    // 现场风险：把读取失败误显示成功能未启用，会把运维引去修改本该正常的运行参数。
+    vi.mocked(getPassthroughSessions)
+      .mockRejectedValueOnce(new Error('gateway timeout'))
+      .mockResolvedValueOnce(response())
+    const wrapper = await mountPage()
+
+    expect(wrapper.text()).toContain('透传会话加载失败')
+    expect(wrapper.text()).toContain('gateway timeout')
+    expect(wrapper.text()).not.toContain('透传模式未启用')
+    expect(wrapper.text()).not.toContain('去运行参数配置')
+
+    const retry = wrapper.findAll('button').find((item) => item.text().trim() === '重试')
+    expect(retry, '空态必须提供重试按钮').toBeTruthy()
+    await retry!.trigger('click')
+    await settle()
+
+    expect(wrapper.text()).toContain('透传模式已启用')
+    expect(wrapper.text()).not.toContain('透传会话加载失败')
+  })
 })

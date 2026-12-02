@@ -27,8 +27,19 @@
     </template>
 
     <template v-else>
+      <!-- 首载失败与「未启用」必须分开：此前失败时 data 仍为 null，
+           页面会误显示「透传模式未启用」，把故障误导成功能未配置 -->
       <empty-state
-        v-if="(!data || !data.enabled)"
+        v-if="loadError && !data"
+        description="透传会话加载失败"
+        action-text="重试"
+        @action="load"
+      >
+        <p class="pt-hint">{{ loadError }}</p>
+      </empty-state>
+
+      <empty-state
+        v-else-if="(!data || !data.enabled)"
         description="透传模式未启用"
         action-text="去运行参数配置"
         @action="goRuntimeConfig"
@@ -66,6 +77,7 @@ import { getPassthroughSessions, type PassthroughSession } from '@/api/uplink/up
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn } from '@/composables/core/commonColumns'
 import { logError } from '@/utils/logger'
+import { extractErrorReason } from '@/utils/error/errorHandler'
 import TableSkeleton from '@/components/TableSkeleton.vue'
 import { formatTimestamp } from '@/utils/time/datetime'
 
@@ -85,6 +97,7 @@ const sessionColumns: ColumnDef<PassthroughSession>[] = [
 
 const data = ref<PtData | null>(null)
 const loading = ref(false)
+const loadError = ref('')
 const autoRefresh = ref(false)
 const router = useRouter()
 
@@ -102,7 +115,10 @@ async function load() {
   loading.value = true
   try {
     data.value = await getPassthroughSessions()
+    loadError.value = ''
   } catch (e) {
+    // 保留 toast 与日志，同时记录页内错误：首载失败不能再落入「未启用」空态
+    loadError.value = extractErrorReason(e, '加载透传会话失败')
     showToast(e, '加载透传会话失败')
     logError('uplink-pass', e)
   } finally {

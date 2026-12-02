@@ -198,18 +198,27 @@ describe('GatewayDiag 网关自诊断', () => {
     expect(wrapper.findComponent(HealthStatus).props('loading')).toBe(true)
   })
 
-  it('诊断接口失败交给全局错误处理且保留未知占位，不伪造正常指标', async () => {
-    // 现场风险：采集接口异常最忌显示全 0 的假正常值。当前实现没有页内错误条/重试入口，本用例钉住错误不被吞掉。
-    const failure = new Error('diagnostics offline')
-    const errorHandler = vi.fn()
-    vi.mocked(getGatewayDiagView).mockRejectedValue(failure)
+  it('诊断接口失败显示页内原因与重试，重试成功后恢复真实指标', async () => {
+    // 现场风险：失败若只剩 toast，整页「—」会让运维误以为平台不支持采集，也不知道该重试。
+    vi.mocked(getGatewayDiagView)
+      .mockRejectedValueOnce(new Error('diagnostics offline'))
+      .mockResolvedValueOnce(makeDiag({ cpuTemp: 55 }))
 
-    const wrapper = mountPage({ errorHandler })
+    const wrapper = mountPage()
     await settle()
 
-    expect(errorHandler).toHaveBeenCalled()
-    expect(errorHandler.mock.calls[0]![0]).toBe(failure)
+    expect(wrapper.text()).toContain('自诊断数据读取失败')
+    expect(wrapper.text()).toContain('diagnostics offline')
     expect(wrapper.findAll('.mcard .v').map((item) => item.text())).toEqual(['—', '—', '—', '—'])
     expect(wrapper.text()).not.toContain('0℃')
+
+    const retry = wrapper.findAll('button').find((b) => b.text().includes('重试'))
+    expect(retry, '必须提供页内重试入口').toBeTruthy()
+    await retry!.trigger('click')
+    await settle()
+
+    expect(getGatewayDiagView).toHaveBeenCalledTimes(2)
+    expect(wrapper.text()).not.toContain('自诊断数据读取失败')
+    expect(wrapper.findAll('.mcard .v').map((item) => item.text())).toEqual(['55℃', '42.5%', '61%', '73%'])
   })
 })

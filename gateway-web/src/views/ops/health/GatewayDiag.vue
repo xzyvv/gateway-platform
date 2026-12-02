@@ -12,6 +12,18 @@
     />
     <HealthStatus :health-rows="healthRows" :loading="loading" />
     <HealthProblemList :problems="report?.problems ?? []" />
+    <!-- 自诊断接口失败不能只剩 toast：页面全是「—」时运维无法区分「平台不支持」与「读取失败」，
+         必须给出页内原因与重试入口 -->
+    <el-alert
+      v-if="diagError"
+      type="warning"
+      show-icon
+      :closable="false"
+      class="diag-error"
+      :title="`自诊断数据读取失败：${diagError}`"
+    >
+      <el-button size="small" :loading="diagLoading" @click="loadDiag">重试</el-button>
+    </el-alert>
     <el-row :gutter="16">
       <el-col :span="6"><el-card shadow="never" class="mcard"><div class="l">CPU 温度</div><div class="v" :class="cpuTempWarn ? 'warn' : ''">{{ fmtTemp(diag.cpuTemp) }}</div></el-card></el-col>
       <el-col :span="6"><el-card shadow="never" class="mcard"><div class="l">CPU 使用率</div><div class="v">{{ fmtPct(diag.cpuUsage) }}</div></el-card></el-col>
@@ -52,6 +64,7 @@ import { getGatewayDiagView as getDiag, type GatewayDiagView as GatewayDiag, typ
 import { useHealthReport } from '@/composables/system/useHealthReport'
 import { healthRowsFromComponents } from '@/utils/health/healthStatus'
 import { formatBytes } from '@/utils/time/format'
+import { extractErrorReason } from '@/utils/error/errorHandler'
 import HealthStatus from '@/views/overview/HealthStatus.vue'
 import HealthConclusionBar from '@/views/ops/health/HealthConclusionBar.vue'
 import HealthProblemList from './HealthProblemList.vue'
@@ -110,8 +123,24 @@ onMounted(async () => {
   refresh()
   // 数据源：/api/diagnostics/gateway 的真实采集（Linux 读 /proc、/sys，Windows 走系统 API）；
   // 取不到的字段由后端返回 null，页面显示「—」，不做本地估算或 mock 兜底。
-  diag.value = await getDiag()
+  await loadDiag()
 })
+
+const diagLoading = ref(false)
+const diagError = ref('')
+
+async function loadDiag() {
+  diagLoading.value = true
+  diagError.value = ''
+  try {
+    diag.value = await getDiag()
+  } catch (e) {
+    // 失败时保留上一次成功数据（若有），并给出页内原因与重试，不再把异常抛给全局
+    diagError.value = extractErrorReason(e, '未知错误')
+  } finally {
+    diagLoading.value = false
+  }
+}
 </script>
 <style scoped>
 .gd{padding:16px}.v.warn{color: var(--text-warning)}.section-card{margin-bottom:16px}.info{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--el-border-color-lighter)}
@@ -121,4 +150,5 @@ onMounted(async () => {
 .gd :deep(.mcard .el-card__body) { padding: 10px 12px; }
 .gd :deep(.mcard .v) { font-size: 1.25rem; margin-top: 2px; }
 .gd .info { padding: 4px 0; }
+.diag-error { margin-bottom: 12px; }
 </style>
