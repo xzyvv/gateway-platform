@@ -132,6 +132,27 @@ describe('useDeviceStep — 创建设备', () => {
     expect(await createDev(bus)).toBe(false)
     expect(msg.error).toHaveBeenCalledWith('id 冲突')
   })
+
+  it('创建成功后回退再前进不重复 POST：同 id 直接复用，避免后端 DUPLICATE_ID 卡死向导', async () => {
+    const { deviceForm, createDev, createdDevice } = useDeviceStep()
+    deviceForm.value = { name: '电表 A', slaveId: 3, template: '三相电表' }
+
+    expect(await createDev(bus)).toBe(true)
+    expect(await createDev(bus)).toBe(true)
+
+    expect(createDeviceMock).toHaveBeenCalledTimes(1)
+    expect(createdDevice.value?.id).toBe('COM_1_3')
+  })
+
+  it('刷新后本地状态丢失、后端报「已存在」时复用该设备继续，而不是卡在第 2 步', async () => {
+    createDeviceMock.mockRejectedValue(new Error("device id 'COM_1_3' 已存在，请换一个设备名重试"))
+    const { deviceForm, createDev, createdDevice } = useDeviceStep()
+    deviceForm.value = { name: '电表 A', slaveId: 3, template: '三相电表' }
+
+    expect(await createDev(bus)).toBe(true)
+    expect(createdDevice.value).toMatchObject({ id: 'COM_1_3', name: '电表 A', template: '三相电表' })
+    expect(msg.error).not.toHaveBeenCalled()
+  })
 })
 
 describe('useDeviceStep — 就地新建模板', () => {

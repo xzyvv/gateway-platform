@@ -102,9 +102,21 @@ async function doReplace() {
     return
   }
   const field = fieldMap[scope.value === 'all' ? 'name' : scope.value] || 'name'
-  const fieldLabel = field === 'name' ? '点位名称' : field === 'address' ? '点位地址' : '单位'
+  // 「全部」模式下每一行命中的字段可能不同（名称/地址/单位），必须按行分组替换；
+  // 此前固定按名称字段下发，地址或单位命中的行会被写错字段。
+  const groups = new Map<string, SearchResultView[]>()
+  for (const t of targets.value) {
+    if (!t.selected) continue
+    const f = scope.value === 'all' ? (fieldMap[t.field] || 'name') : field
+    const list = groups.get(f)
+    if (list) list.push(t)
+    else groups.set(f, [t])
+  }
+  const targetText = groups.size === 1
+    ? `「${fieldLabel([...groups.keys()][0]!)}」`
+    : `各自命中的字段（${[...groups.entries()].map(([f, list]) => `${fieldLabel(f)} ${list.length} 项`).join('、')}）`
   const ok = await confirmAction({
-    message: `将把已选 ${n} 个点位的「${fieldLabel}」中「${keyword.value}」替换为「${replaceVal.value}」。此操作不可撤销，确定继续吗？`,
+    message: `将把已选 ${n} 个点位的${targetText}中「${keyword.value}」替换为「${replaceVal.value}」。此操作不可撤销，确定继续吗？`,
     title: '批量替换确认',
     confirmText: '确认替换',
   })
@@ -116,12 +128,20 @@ async function doReplace() {
     }
   })
   try {
-    const r = await findReplaceApplyView(targets.value, field, keyword.value, replaceVal.value)
-    ElMessage.success(`已替换 ${r.count} 项`)
+    let total = 0
+    for (const [f, list] of groups) {
+      const r = await findReplaceApplyView(list, f, keyword.value, replaceVal.value)
+      total += r.count
+    }
+    ElMessage.success(`已替换 ${total} 项`)
     await doSearch()
   } catch {
     ElMessage.error('替换失败，请稍后重试')
   }
+}
+
+function fieldLabel(field: string): string {
+  return field === 'name' ? '点位名称' : field === 'address' ? '点位地址' : '单位'
 }
 
 const resultColumns: ColumnDef<SearchResultView>[] = [

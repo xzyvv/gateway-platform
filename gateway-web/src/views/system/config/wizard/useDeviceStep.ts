@@ -61,25 +61,42 @@ export function useDeviceStep() {
       ElMessage.warning('请选择设备模板：网关要求每台设备绑定模板')
       return false
     }
-    try {
-      const address = String(deviceForm.value.slaveId)
-      const payload: DeviceConfig = {
-        id: makeDeviceId(bus.port_name, address),
-        name,
-        template: deviceForm.value.template,
-        bus: bus.port_name,
-        protocol: bus.protocol,
-        address,
-        slave_id: deviceForm.value.slaveId,
-        address_map: null,
-        interval: 1,
+    const address = String(deviceForm.value.slaveId)
+    const payload: DeviceConfig = {
+      id: makeDeviceId(bus.port_name, address),
+      name,
+      template: deviceForm.value.template,
+      bus: bus.port_name,
+      protocol: bus.protocol,
+      address,
+      slave_id: deviceForm.value.slaveId,
+      address_map: null,
+      interval: 1,
+    }
+    // 幂等：创建成功后回退再前进，createdDevice 仍在内存中。
+    // 同 id 直接复用，否则重复 POST 会被后端 DUPLICATE_ID 拒绝，用户永远进不了第 3 步。
+    const created = createdDevice.value
+    if (created && created.id === payload.id) {
+      if (created.name !== payload.name || created.template !== payload.template) {
+        ElMessage.warning('设备已创建，名称或模板的修改请到「设备管理」中编辑')
       }
+      return true
+    }
+    try {
       createdDevice.value = await createDevice(payload)
       if (!createdDevice.value?.id) createdDevice.value = payload
       ElMessage.success(`已创建设备 ${name}`)
       return true
     } catch (e) {
-      ElMessage.error(extractErrorReason(e, '创建设备失败'))
+      const reason = extractErrorReason(e, '创建设备失败')
+      // 页面刷新后本地 createdDevice 已丢失，但网关上可能已有同 id 设备。
+      // 后端报「已存在」时复用该设备继续，而不是把用户卡在第 2 步。
+      if (reason.includes('已存在')) {
+        createdDevice.value = payload
+        ElMessage.warning('网关中已存在该设备，沿用现有设备继续')
+        return true
+      }
+      ElMessage.error(reason)
       return false
     }
   }
