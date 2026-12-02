@@ -34,6 +34,11 @@ export interface ImportRow {
   template: string
   /** 设备地址：Modbus 留空时取从站地址，其它协议必填 */
   address: string
+  /**
+   * 采集周期覆盖（秒）。空串 = 沿用模板的 default_interval；
+   * 与 slaveId 一样保留原始文本，便于校验失败时把用户填的内容原样回显。
+   */
+  interval: number | string
   valid: boolean
   error?: string
 }
@@ -45,11 +50,21 @@ export interface ImportResult {
   rows: ImportRow[]
 }
 
-/** CSV 列顺序：设备名称,设备 ID,所属总线,协议,从站地址,模板,地址 */
-const CSV_HEADER = '设备名称,设备 ID,所属总线,协议,从站地址,模板,地址'
+/** CSV 列顺序：设备名称,设备 ID,所属总线,协议,从站地址,模板,地址,采集周期(秒) */
+const CSV_HEADER = '设备名称,设备 ID,所属总线,协议,从站地址,模板,地址,采集周期(秒)'
 
-/** 期望的列数（与 CSV_HEADER 对应） */
-const EXPECTED_COLUMNS = 7
+/**
+ * 允许的列数。
+ *
+ * 8 列是当前模板（多了「采集周期」）；7 列是历史模板，现场早已存下的 Excel
+ * 必须继续能导进来——按列位解析、不认表头文字，因此这里同时接受两种宽度。
+ * 末列缺失即视为「沿用模板默认周期」。
+ */
+const EXPECTED_COLUMNS = 8
+const LEGACY_COLUMNS = 7
+
+/** 采集周期上限（秒）：一天。超长周期基本是填错，早拦比跑到现场才发现好 */
+const MAX_INTERVAL_SEC = 86_400
 
 /** Modbus 协议名（唯一需要「从站地址」寻址的一类） */
 const MODBUS_PROTOCOLS = ['modbus-tcp', 'modbus-rtu']
@@ -57,8 +72,8 @@ const MODBUS_PROTOCOLS = ['modbus-tcp', 'modbus-rtu']
 export function downloadTemplate(): void {
   const lines = [
     CSV_HEADER,
-    '电力仪表-01,dev_meter_01,TCP-1,modbus-tcp,1,<模板名称>,',
-    '温控器-02,dev_hvac_02,RTU-1,modbus-rtu,2,<模板名称>,',
+    '电力仪表-01,dev_meter_01,TCP-1,modbus-tcp,1,<模板名称>,,1',
+    '温控器-02,dev_hvac_02,RTU-1,modbus-rtu,2,<模板名称>,,5',
   ]
   // BOM 由 downloadCsvText 统一附加，保证 Excel 打开中文不乱码
   downloadCsvText(lines.join('\n'), '设备批量导入模板.csv')
@@ -86,12 +101,14 @@ export function parseCSV(rawText: string): ImportRow[] {
       slaveId: fields[4] ?? '',
       template: fields[5] ?? '',
       address: fields[6] ?? '',
+      // 第 8 列缺失（历史 7 列模板）时留空 = 沿用模板默认周期
+      interval: (fields[7] ?? '').trim(),
       valid: true,
     }
-    if (fields.length !== EXPECTED_COLUMNS) {
+    if (fields.length !== EXPECTED_COLUMNS && fields.length !== LEGACY_COLUMNS) {
       // 列数不符：多半是字段里含逗号没加引号（如「电表,1号」）
       row.valid = false
-      row.error = `列数应为 ${EXPECTED_COLUMNS}（实际 ${fields.length}）；字段含逗号时需用双引号包裹`
+      row.error = `列数应为 ${EXPECTED_COLUMNS} 或 ${LEGACY_COLUMNS}（实际 ${fields.length}）；字段含逗号时需用双引号包裹`
     }
     rows.push(row)
   }
@@ -151,6 +168,16 @@ export function validateImport(rows: ImportRow[], templates: TemplateInfo[] = []
       }
       if (!r.address) {
         problems.push(`协议 ${r.protocol} 需要填写表地址（第 7 列），不能留空`)
+      }
+    }
+
+    // 采集周期：留空沿用模板默认值；填了就必须是合理的正整数秒
+    if (String(r.interval).trim() !== '') {
+      const iv = Number(r.interval)
+      if (!Number.isInteger(iv) || iv < 1 || iv > MAX_INTERVAL_SEC) {
+        problems.push(`采集周期须为 1-${MAX_INTERVAL_SEC} 的整数秒（当前：${r.interval}）`)
+      } else {
+        r.interval = iv
       }
     }
 

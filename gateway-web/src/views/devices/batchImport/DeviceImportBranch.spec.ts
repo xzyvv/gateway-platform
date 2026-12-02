@@ -235,10 +235,29 @@ describe('DeviceImportBranch 设备批量导入', () => {
     await settle()
 
     const payloads = vi.mocked(createDevice).mock.calls.map((c) => c[0]) as Array<Record<string, unknown>>
-    // Modbus：从站地址是数字，「地址」留空时自动补成从站地址；interval 置空交给模板默认周期
+    // Modbus：从站地址是数字，「地址」留空时自动补成从站地址；7 列老模板无周期列，interval 置空交给模板默认周期
     expect(payloads[0]).toMatchObject({ id: 'dev_hvac', slave_id: 2, address: '2', interval: null })
     // 非 Modbus：用表地址寻址，从站地址为空
     expect(payloads[1]).toMatchObject({ id: 'dev_meter', slave_id: null, address: '1234567890' })
+  })
+
+  it('采集周期列原样下发为数字；留空仍传 null 交给模板默认值', async () => {
+    // 现场风险：周期填了却被丢掉，会让「重要设备 1s」静默退化成模板默认周期，且无人察觉
+    const wrapper = mountPage()
+    await toConfirmStep(
+      wrapper,
+      [
+        `${HEADER},采集周期(秒)`,
+        '快表,dev_fast,TCP-1,modbus-tcp,3,温控模板,,2',
+        '慢表,dev_slow,TCP-1,modbus-tcp,4,温控模板,,',
+      ].join('\n'),
+    )
+    await button(wrapper, '确认导入').trigger('click')
+    await settle()
+
+    const payloads = vi.mocked(createDevice).mock.calls.map((c) => c[0]) as Array<Record<string, unknown>>
+    expect(payloads[0]).toMatchObject({ id: 'dev_fast', interval: 2 })
+    expect(payloads[1]).toMatchObject({ id: 'dev_slow', interval: null })
   })
 
   it('上一步回到上传步时文件内容仍在，可改文件重试', async () => {

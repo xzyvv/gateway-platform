@@ -146,6 +146,13 @@ const resultColumns: ColumnDef<ImportRow>[] = [
   { key: 'slaveId', title: '从站', width: 70 },
   { key: 'template', title: '模板', width: 130, ellipsis: true },
   addressColumn<ImportRow>({ title: '设备地址', width: 100 }),
+  {
+    key: 'interval',
+    title: '采集周期',
+    width: 90,
+    // 留空表示沿用模板默认周期，直接说明比显示空白更不容易让人误判
+    cell: (row) => h('span', null, String(row.interval).trim() === '' ? '模板默认' : `${row.interval}s`),
+  },
   tagColumn<ImportRow>('valid', {
     title: '状态',
     width: 80,
@@ -255,8 +262,8 @@ function buildPayload(r: ImportRow): DeviceConfig {
     address: r.address,
     slave_id: isModbus ? Number(r.slaveId) : null,
     address_map: null,
-    // interval 为 null 时由模板 default_interval 决定，避免被覆盖成 0
-    interval: null,
+    // 留空时传 null，由模板 default_interval 决定，避免被覆盖成 0
+    interval: String(r.interval).trim() === '' ? null : Number(r.interval),
   } as unknown as DeviceConfig
 }
 
