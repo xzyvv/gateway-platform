@@ -64,7 +64,7 @@ export interface FilterField {
 </script>
 
 <script setup lang="ts">
-import { computed, useAttrs } from 'vue'
+import { computed, getCurrentInstance } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 
 const props = defineProps<{
@@ -79,9 +79,15 @@ const emit = defineEmits<{
   (e: 'reset'): void
 }>()
 
-// 未监听 @search 时不渲染查询/重置按钮（纯本地过滤页面）
-const attrs = useAttrs()
-const hasSearch = computed(() => !!attrs.onSearch)
+// 未监听 @search 时不渲染查询/重置按钮（纯本地过滤页面）。
+// search/reset 已声明为 emits，Vue 会把对应监听器从 $attrs 中排除，
+// 因此 useAttrs().onSearch 恒为 undefined（按钮曾因此永远不渲染）；
+// 必须读 vnode.props——它保留父组件传入的原始监听器。
+const instance = getCurrentInstance()
+const hasSearch = computed(() => {
+  const vnodeProps = instance?.vnode.props as Record<string, unknown> | null | undefined
+  return !!(vnodeProps && (vnodeProps.onSearch || vnodeProps.onReset))
+})
 
 function setField(key: string, v: unknown, trigger: boolean) {
   emit('update:modelValue', { ...props.modelValue, [key]: v })

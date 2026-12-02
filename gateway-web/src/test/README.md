@@ -1,7 +1,7 @@
 # 测试约定
 
 > 路径：`src/test/setup.ts`（全局初始化）
-> 规模（DOC-F1：不再写死静态数字，避免随补测再次过时）：单测 `.spec.ts` **约 250+ 个**、与源码 co-locate；`e2e/` 下另有若干 Playwright 用例（见文末）。
+> 规模（DOC-F1：不写死精确数字，避免随补测再次过时）：单测 `.spec.ts` **300+ 个**、与源码 co-locate；`e2e/` 下另有若干 Playwright 用例（见文末）。
 > 需要精确数字时现场实测：
 > ```bash
 > find src -name '*.spec.ts' | wc -l          # 单测文件数
@@ -104,7 +104,7 @@ describe('TargetComp.vue', () => {
 
 ## E2E（Playwright）
 
-浏览器级用例独立放在 `e2e/`，不参与 vitest 与覆盖率统计：`npm run e2e` 一条命令自动编排空配置 gatewayd 与 vite dev server。当前分 4 个 spec 文件（`smoke` / `routes-deep` / `write-flows` / `debug-paths`，共 20+ 条用例），已不止早期的 6 条只读冒烟。用例约定与 CI 门禁状态见 [`docs/architecture/frontend.md`](../../../docs/architecture/frontend.md) 3.5 节。
+浏览器级用例独立放在 `e2e/`，不参与 vitest 与覆盖率统计：`npm run e2e` 一条命令自动编排空配置 gatewayd 与 vite dev server。当前 5 个 spec 文件：`smoke` / `routes-deep` / `write-flows` / `debug-paths` / `hub-tabs`，其中 `hub-tabs` 对 10 个 Hub 的 72 个页签做全量深链巡游（GPIO、蜂窝按平台能力验证隐藏与回退）。用例约定与 CI 门禁状态见 [`docs/architecture/frontend.md`](../../../docs/architecture/frontend.md) 3.5 节。
 
 ## 已知排除
 

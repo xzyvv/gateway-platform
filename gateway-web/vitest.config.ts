@@ -89,22 +89,16 @@ export default defineConfig({
       // 未匹配任何 glob 的文件（如 src 根下与 src/app 下文件）适用顶层兜底阈值。
       // 未列出的指标（如 router/types 的 functions/branches 当前无意义）表示该组不检查。
       //
-      // 全量实测基线（2026-11-29，2517 tests / 264 files；阈值 = 实测下取整 − 3pp）：
-      //   total        lines 71.35 / funcs 63.94 / branches 62.06 / stmts 68.38
-      //   api          lines 77.69 / funcs 68.03 / branches 77.00 / stmts 76.83
-      //   components   lines 80.79 / funcs 77.85 / branches 73.49 / stmts 78.97
-      //   composables  lines 68.96 / funcs 66.90 / branches 53.67 / stmts 65.56
-      //   mock         lines 21.74 / funcs 35.00 / branches  9.09 / stmts 24.32
-      //   router       lines 40.32 / branches 42.11 / stmts 40.58
-      //   stores       lines 81.65 / funcs 84.03 / branches 69.80 / stmts 80.75
-      //   types        lines/statements 100
-      //   utils        lines 87.39 / funcs 82.87 / branches 78.00 / stmts 85.54
-      //   views        lines 67.38 / funcs 60.56 / branches 60.13 / stmts 64.22
-      //   （views 33.78 → 37.44 → 47.33 → 52.95 → 58.33 → 61.75 → 67.38：D1 第一批补采集调优/点位读写/健康报告，
-      //     第二批补交付验收/现场调试向导/通道转发/设备分组/实时监视五个 A 档页面，
-      //     第三批补总线配置/配置导入导出/片段导入/读取性能测试/设备批量导入/批量写入，
-      //     第四批补步骤序列/虚拟点位公式/总线负载/点位批量导入/蜂窝网络/设备健康评分，
-      //     第五批补配置版本历史/配置体检/地址偏移/地址换算/设备模板/数据质量概览）
+      // 阈值由来：2026-11-29 按全量实测下取整 − 3pp 设定（当时 2517 tests / 264 files，
+      // total lines 71.35 / views lines 67.38），只许上调、不许下调。
+      //
+      // 最新实测（2026-12-02，301 spec files）：
+      //   total        lines 81.49 / funcs 74.62 / branches 71.49 / stmts 78.26
+      //   views        lines 80.83（67.38 → 80.83：第六批补部署向导/批量导入/查找替换/设备发现，
+      //                第七批补日志/平台维护/网关诊断/上行模板与透传）
+      //   其余目录（lines）：api 77.82 / components 82.08 / composables 80.24 / mock 21.74 /
+      //   router 40.32 / stores 87.25 / types 100 / utils 89.95
+      //   调整阈值前先跑 `npm run test:coverage`，精确分目录值以 coverage/coverage-summary.json 为准。
       thresholds: {
         lines: 68,
         functions: 60,
