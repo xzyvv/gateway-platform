@@ -239,3 +239,35 @@ fn bus_timeout_warns_about_opcua_write_lock() {
         .unwrap_or_default();
     assert!(!msg.contains("OPC UA"), "report: {msg:?}");
 }
+
+/// 「总线直挂点位」是历史兼容形态：运行时可正常采集，但 Web 点位管理按设备分组、
+/// 不会展示这些点位。这里要求给 warning（不阻断保存），并在文案里点明管理页不可见，
+/// 避免运维看到总览有点位、管理页却是 0 时误判为丢点。
+#[test]
+fn point_without_device_is_warning() {
+    let mut cfg = base();
+    cfg.points[0].device_id = None;
+    let report = cfg.validate_report();
+    let issue = report
+        .iter()
+        .find(|i| i.code == "point_no_device")
+        .unwrap_or_else(|| panic!("report: {report:?}"));
+    assert_eq!(issue.level, "warning", "不应阻断保存: {report:?}");
+    assert_eq!(issue.field, "points", "report: {report:?}");
+    assert!(issue.message.contains("未绑定设备"), "{:?}", issue.message);
+    assert!(issue.message.contains("点位管理"), "{:?}", issue.message);
+    assert!(
+        report.iter().all(|i| i.level != "error"),
+        "report: {report:?}"
+    );
+}
+
+/// 全部点位都绑定设备时不得出现该 warning（正常配置不加噪音）。
+#[test]
+fn bound_points_have_no_device_warning() {
+    let report = base().validate_report();
+    assert!(
+        report.iter().all(|i| i.code != "point_no_device"),
+        "report: {report:?}"
+    );
+}

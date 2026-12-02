@@ -370,6 +370,36 @@ impl GatewayConfig {
             }
         }
 
+        // 点位未绑定设备：历史「总线直挂点位」配置仍被运行时接受（采集与北向都正常），
+        // 但 Web 端点位管理按设备分组展示，这些点位不会出现在管理页。给 warning 而不是
+        // error，既保留兼容，又避免运维在总览看到有点位、管理页却是 0 时误判为丢点。
+        let unbound_points: Vec<&str> = self
+            .points
+            .iter()
+            .filter(|p| p.device_id.as_deref().is_none_or(|s| s.trim().is_empty()))
+            .map(|p| p.id.as_str())
+            .collect();
+        if !unbound_points.is_empty() {
+            let sample: Vec<&str> = unbound_points.iter().take(5).copied().collect();
+            let ellipsis = if unbound_points.len() > sample.len() {
+                "…"
+            } else {
+                ""
+            };
+            push_level(
+                &mut issues,
+                "warning",
+                "point_no_device",
+                "points".to_string(),
+                format!(
+                    "{} 个点位未绑定设备（{}{}）：运行时可正常采集，但 Web 端点位管理按设备分组，这些点位不会出现在管理页；建议改用设备模板建站",
+                    unbound_points.len(),
+                    sample.join("、"),
+                    ellipsis
+                ),
+            );
+        }
+
         // 总线超时超过 1000ms：慢总线会把整轮轮询拖长，最终表现为数据滞后。
         // 若同时启用 OPC UA 写回，超时还会放大写回调的持锁等待（3×timeout_ms+500ms，
         // 5s 封顶），等待期间该 OPC UA Server 的读与订阅通知全部阻塞。
