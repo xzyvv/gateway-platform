@@ -7,7 +7,6 @@
       <el-button size="small" @click="clear">清空</el-button>
       <el-button size="small" :disabled="!filtered.length" @click="copyFiltered">复制报文</el-button>
       <el-button size="small" :disabled="!filtered.length" @click="exportFiltered">导出 CSV</el-button>
-      <el-button size="small" :disabled="!hasRequest" @click="saveAsSession">存为回放会话</el-button>
       <span class="count" aria-live="polite">共 {{ packets.length }} 包{{ filtered.length !== packets.length ? `（筛选后 ${filtered.length} 包）` : '' }}</span>
     </FilterToolbar>
 
@@ -51,7 +50,7 @@ import { useRouter } from 'vue-router'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { useQueryState } from '@/composables/core/useQueryState'
 const { showToast } = useErrorDisplay()
-import { ElButton, ElTag, ElMessage, ElMessageBox } from 'element-plus'
+import { ElButton, ElTag } from 'element-plus'
 import {VideoPlay, VideoPause} from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn } from '@/composables/core/commonColumns'
@@ -63,8 +62,6 @@ import { csvFilename, downloadTableCsv } from '@/utils/csv/exportCsv'
 import { formatDateTime, formatTimeOfDay } from '@/utils/time/datetime'
 import { extractErrorMessage } from '@/utils/error/errorHandler'
 import HexAsciiView from '@/components/industrial/HexAsciiView.vue'
-import { saveSession } from '@/api/protocolTools'
-import { buildReplaySession, defaultSessionName } from '@/utils/replaySession'
 
 const packets = ref<Packet[]>([])
 const capturing = ref(false)
@@ -97,9 +94,6 @@ const emptyText = computed(() => {
   if (capturing.value) return '已开始抓包，当前总线上还没有报文往来'
   return '尚未开始抓包 —— 点「开始抓包」后这里会实时显示收发报文'
 })
-
-// 没有请求帧的会话无法回放（回放只下发请求帧），此时禁用保存入口
-const hasRequest = computed(() => filtered.value.some((p) => p.direction === 'request'))
 
 // 方向底色：请求蓝 / 响应绿，取代原 .packet.request / .packet.response
 function rowClass(row: Packet) {
@@ -142,32 +136,6 @@ function exportFiltered() {
     ]),
     csvFilename('packet-capture'),
   )
-}
-
-/**
- * 抓包 → 报文回放闭环：把当前筛选出的真帧（含响应帧，供回放比对）存为回放会话，
- * 保存后到「报文回放」tab 选中即可对设备复现这一段交互。
- */
-async function saveAsSession() {
-  const frames = filtered.value.map((p) => ({ time: p.time, direction: p.direction, hex: p.hex, parsed: p.parsed }))
-  let name: string
-  try {
-    ({ value: name } = await ElMessageBox.prompt('回放会话名称：', '存为回放会话', {
-      inputValue: defaultSessionName(),
-    }))
-  } catch {
-    return // 用户取消
-  }
-  if (!name) return
-  // 设备名仅作展示标识；混抓多设备时如实标注
-  const devNames = new Set(filtered.value.map((p) => p.deviceName))
-  const deviceName = devNames.size === 1 ? [...devNames][0]! : '多设备混抓'
-  try {
-    await saveSession(buildReplaySession(name, deviceName, frames))
-    ElMessage.success(`已保存回放会话「${name}」（${frames.length} 帧），请到报文回放页执行`)
-  } catch (e) {
-    showToast(e, '保存回放会话失败')
-  }
 }
 
 /** 抓包 → 报文编辑闭环：携带 hex 跳转到编辑器 tab，免去手抄报文 */

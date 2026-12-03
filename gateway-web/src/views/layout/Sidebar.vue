@@ -105,7 +105,7 @@ function prefetch(path: string) {
 }
 const filteredMenuGroups = useFilteredMenuGroups()
 // 搜索索引摊平了「菜单项」与「Hub 页签级深链」，
-// 因此侧栏搜索也能命中「报文回放」「从站扫描」等只存在于 ?tab= 深链里的页签。
+// 因此侧栏搜索也能命中「从站扫描」「参数探测」等只存在于 ?tab= 深链里的页签。
 const navIndex = useNavIndex()
 
 const menuKeyword = ref('')

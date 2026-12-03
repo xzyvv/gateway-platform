@@ -77,7 +77,7 @@
       </el-form-item>
       <el-form-item label="允许写入" prop="writable">
         <el-switch v-model="pointForm.writable" />
-        <span style="margin-left: 8px; color: var(--text-secondary); font-size: 0.75rem">开启后该点位可在「点位读写」页面写入，也可通过「远程控制」下发；关闭（默认）则拒绝一切写入</span>
+        <span style="margin-left: 8px; color: var(--text-secondary); font-size: 0.75rem">开启后该点位可在「点位读写」页面写入；关闭（默认）则拒绝一切写入</span>
       </el-form-item>
       <el-form-item v-if="pointForm.writable" label="写入范围">
         <div class="write-range-row">

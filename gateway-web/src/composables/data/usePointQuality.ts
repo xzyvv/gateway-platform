@@ -1,8 +1,8 @@
 /**
  * 点位质量快照的单一取数入口
  *
- * 背景：GET /api/devices/point-quality 此前被 8 处直接调用（数据质量概览、
- * 波形观测、基线对比、通信画像、点位下拉合并、设备清单、链路追踪、历史数据），
+ * 背景：GET /api/devices/point-quality 此前被多处直接调用（数据质量概览、
+ * 波形观测、通信画像、点位下拉合并、设备清单、历史数据），
  * 各自重复写「拉列表 → 建 point_id→value map」这类派生逻辑。
  * 现在取数与派生统一在本模块，调用方只消费 map。
  *
@@ -15,7 +15,7 @@ import { listPointQuality, type PointQuality } from '@/api/acquisition/dataQuali
 /**
  * 拉一份全量点位质量快照（全站唯一调用 listPointQuality 的地方）。
  *
- * 需要「失败不阻塞主流程」的地方（设备清单、链路追踪兜底）用这个，
+ * 需要「失败不阻塞主流程」的地方（设备清单兜底）用这个，
  * 需要派生 map 的地方用 usePointQuality。
  */
 export function fetchPointQualities(): Promise<PointQuality[]> {

@@ -217,7 +217,7 @@ describe('路由一致性元测试', () => {
         if (!exact && !viaFirstTab) missing.push(`${routePath}?tab=${name}（${comp}）`)
       }
     }
-    expect(tabTotal, '解析到的 Hub 页签过少，name/label 提取正则可能腐坏').toBeGreaterThanOrEqual(55)
+    expect(tabTotal, '解析到的 Hub 页签过少，name/label 提取正则可能腐坏').toBeGreaterThanOrEqual(49)
     expect(
       missing,
       `以下 Hub 页签在菜单/搜索索引无入口，用户只能靠翻页签发现：\n${missing.join('\n')}`,

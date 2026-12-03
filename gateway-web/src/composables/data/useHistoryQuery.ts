@@ -54,10 +54,9 @@ export interface HistoryResponse {
  * `/api/history` 的唯一取数入口（W1）。
  *
  * 全站只允许这里出现 `/api/history` 的 url 字面量：历史数据页（useHistoryQuery）与
- * 区间对比页（DataCompare）都走这个函数，避免同一端点出现多套查询写法
- * （此前 DataCompare 在视图内手拼 query 串，与 composable 版的 params 写法并存）。
+ * 历史数据页都走这个函数，避免同一端点出现多套查询写法。
  *
- * `downsample` 不传则不带该参数（区间对比页从不降采样，传 0 会改变后端分支语义）。
+ * `downsample` 不传则不带该参数（传 0 会改变后端分支语义）。
  */
 export function fetchHistorySamples(opts: {
   pointId: string

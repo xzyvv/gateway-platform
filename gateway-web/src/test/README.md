@@ -18,7 +18,7 @@
 | utils | deviceCopy / exportCsv / importPoints / prometheus / secureStorage | 工具函数 |
 | router | routes / routerError | 重定向目标存在性与路由级错误兜底 |
 | components | PageErrorBoundary | 通用组件 |
-| views | Overview / DeviceList / PointList / RuntimeConfig / DataFlowTrace / SlaveSimulator / Sidebar / Topbar / LoadFailedRoute / connection 表单组等 | 页面级与子组件 |
+| views | Overview / DeviceList / PointList / RuntimeConfig / SlaveSimulator / Sidebar / Topbar / LoadFailedRoute / connection 表单组等 | 页面级与子组件 |
 | mock | mocks | mock 数据形状冒烟 |
 
 ## 测试约定

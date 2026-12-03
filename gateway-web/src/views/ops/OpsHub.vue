@@ -12,7 +12,7 @@
 /**
  * 运维监控 Hub：日常诊断（采集诊断 / 队列排障）、连通诊断（连接测试）、
  * 健康与诊断（自诊断 / 健康报告 / 配置体检）、运行观测（总线负载 / 采集统计 / 运行指标）、
- * 时序分析（采集甘特图）、资源（磁盘健康）。
+ * 资源（磁盘健康）。
  *
  * 原「性能监控 / 链路诊断 / 健康巡检」三个 Hub 已合并：三者的排查动线是
  * 「看负载 → 测连通 → 查自诊断 → 出健康报告」，分散在三个入口只会让现场反复跳页。
@@ -38,7 +38,6 @@ const HealthDiagnosis = defineAsyncComponent({ loader: () => import('./health/He
 const RunObserve = defineAsyncComponent({ loader: () => import('./performance/RunObserve.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const TaskDiagnosis = defineAsyncComponent({ loader: () => import('./performance/TaskDiagnosis.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const QueueTriage = defineAsyncComponent({ loader: () => import('./queue/QueueTriage.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const GanttChart = defineAsyncComponent({ loader: () => import('./performance/GanttChart.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const ConnectionTest = defineAsyncComponent({ loader: () => import('./connection/ConnectionTest.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const DiskHealthChart = defineAsyncComponent({ loader: () => import('./health/DiskHealthChart.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
@@ -59,7 +58,6 @@ const tabs: HubTab[] = [
   { name: 'gateway-diag', label: '健康诊断', group: 'reliability', component: HealthDiagnosis, aliases: ['health-report', 'config-health'], subtitle: '自诊断、健康报告与配置体检：硬件与网络状态 → 综合结论 → 配置风险' },
   // 总线负载 / 采集统计 / 运行指标三页合并：同一批观测数据的不同粒度
   { name: 'bus-load', label: '运行观测', group: 'advanced', component: RunObserve, aliases: ['stats-report', 'metrics-dashboard'], subtitle: '总线负载、采集统计与运行指标的分层视图' },
-  { name: 'gantt-chart', label: '采集甘特图', group: 'advanced', component: GanttChart, subtitle: '10秒窗口内各设备采集任务时序，标出时间冲突与总线负载建议' },
   { name: 'disk-health', label: '磁盘健康', group: 'advanced', component: DiskHealthChart, subtitle: '剩余空间、采样点数与危险阈值趋势' },
 ]
 </script>

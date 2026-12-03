@@ -1,5 +1,5 @@
 <template>
-  <!-- keep-alive：抓包缓冲、单步队列、回放进度都是会话现场，切页签不应丢失 -->
+  <!-- keep-alive：抓包缓冲、单步队列都是会话现场，切页签不应丢失 -->
   <!-- 常用优先：首屏保留向导、扫描、抓包、单步四类主路径；低级动作与模拟能力默认折叠 -->
   <HubShell
     :tabs="tabs"
@@ -41,7 +41,6 @@ const AutoDetect = defineAsyncComponent({ loader: () => import('./scan/AutoDetec
 
 const PacketCapture = defineAsyncComponent({ loader: () => import('./packet/PacketCapture.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const PacketEditor = defineAsyncComponent({ loader: () => import('./packet/PacketEditor.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const PacketReplay = defineAsyncComponent({ loader: () => import('./packet/PacketReplay.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const StepDebug = defineAsyncComponent({ loader: () => import('./packet/StepDebug.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 const SlaveSimulator = defineAsyncComponent({ loader: () => import('./simulate/SlaveSimulator.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
@@ -64,7 +63,7 @@ const tabs: HubTab[] = [
   { name: 'register-scan', label: '寄存器扫描', group: 'scan', component: RegisterScan, subtitle: '按总线、从站与地址区间扫描寄存器，看响应分布并生成点位建议', pin: true },
 
   // 先「看」总线上的报文，再「造/发」报文做验证
-  { name: 'packet-capture', label: '报文捕获', group: 'packet', component: PacketCapture, subtitle: '观察现场原始帧；抓到的报文可送入编辑与回放' },
+  { name: 'packet-capture', label: '报文捕获', group: 'packet', component: PacketCapture, subtitle: '观察现场原始帧；抓到的报文可送入报文编辑' },
   { name: 'step-debug', label: '单步调试', group: 'packet', component: StepDebug, subtitle: '编辑并逐步下发自定义报文序列，确认真实响应，序列仅存本机浏览器' },
 
   // 专用映射、未知地址探测与手工构造报文属低频动作，收进默认折叠的「高级工具」
@@ -73,7 +72,6 @@ const tabs: HubTab[] = [
   { name: 'slave-scan', label: '从站扫描', group: 'advanced', component: SlaveScan, subtitle: '按总线与地址范围扫描 1–247 从站，用于发现未知从站地址；已知地址要确认通信参数请用「参数探测」' },
   { name: 'auto-detect', label: '参数探测', group: 'advanced', component: AutoDetect, subtitle: '对已知地址的设备逐项确认通信参数（波特率/校验位等），成功项可复制或跳转应用；不知道从站地址先用「从站扫描」' },
   { name: 'packet-editor', label: '报文编辑', group: 'advanced', component: PacketEditor, subtitle: '选择总线与超时，填写 HEX 后发送并查看响应；下方附离线帧解析，可粘贴原始帧逐字段核对' },
-  { name: 'packet-replay', label: '报文回放', group: 'advanced', component: PacketReplay, subtitle: '从回放会话列表选文件，在目标总线逐帧下发给出一致、不一致与失败统计' },
 
   // 模拟端解决「没有真实设备怎么调」，扩展能力解决「协议不匹配 / 需自定义处理」
   { name: 'slave-simulator', label: '从站模拟', group: 'simulate', component: SlaveSimulator, subtitle: '在网关本机监听 TCP 端口，作为 Modbus TCP 从站供外部主站读写验证' },

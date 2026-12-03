@@ -363,10 +363,10 @@ export const debugWizardFlows: WizardFlow[] = [
       },
       {
         id: 'write-then-readback',
-        title: '下发后用远程控制回读',
+        title: '下发后用点位读写回读',
         detail:
-          '在远程控制页对同一点位写入并立即回读；若写入成功但回读不同，回到地址/字节序检查。若写入被拒，查看下行执行历史中的错误码。',
-        action: { label: '远程控制', to: '/devices?tab=remote-control' },
+          '在点位读写页对同一点位写入并立即回读；若写入成功但回读不同，回到地址/字节序检查。若写入被拒，查看下行历史中的错误码。',
+        action: { label: '点位读写', to: '/acquisition/tester' },
       },
     ],
   },

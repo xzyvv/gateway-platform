@@ -24,13 +24,12 @@
 | useDataTableOverflow | DataTable 的横向溢出提示（右缘渐隐阴影） | DataTable.vue |
 | usePerfSampling | FPS / JS Heap 采样（不在挂载时启动，按面板显隐启停，卸载自动停） | RequestMonitor.vue |
 
-### acquisition/ —— 采集与协议调试（扫描 / 仿真 / 回放 / 调试台）
+### acquisition/ —— 采集与协议调试（扫描 / 仿真 / 调试台）
 
 | 名称 | 职责 | 应用页面 |
 |------|------|---------|
 | useAutoDetect | 设备协议自动探测状态机 | scan/AutoDetect.vue |
 | useDebugTargets | 调试目标（总线 / 从站）选择与筛选 | 协议调试台 / 报文编辑 / 从站扫描 / 点位读写等 |
-| usePacketReplay | 报文回放会话与帧状态 | packet/PacketReplay.vue |
 | useProtocolCaps | 协议能力矩阵（各协议支持哪些动作） | useRegisterScan / useProtocolGates 等 |
 | useProtocolGates | 按协议能力做门控（不支持的动作禁用并说明） | simulate/Tester.vue / simulate/BatchReadTest.vue |
 | useRegisterScan | 寄存器扫描状态机 | scan/RegisterScan.vue |
@@ -70,7 +69,6 @@
 
 | 名称 | 职责 | 应用页面 |
 |------|------|---------|
-| useDataFlowTrace | 数据流转追踪可视化 | DataFlowTrace.vue |
 | useHistoryQuery | 历史数据查询参数 + 结果 | History.vue |
 | useRealtime | 实时数据页面数据订阅（连接 + 表格状态 + 空态分区 + 停滞判定） | RealtimeMonitor.vue |
 | useRealtimeChart | 实时趋势图：ECharts 实例 / 100ms 节流重绘 / 历史缓冲 / 跨度标签 | RealtimeMonitor.vue / useRealtime |

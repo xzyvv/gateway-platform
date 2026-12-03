@@ -8,7 +8,7 @@
  *  可在「点位读写」内用协议诊断替代。
  *
  * ## 与「协议调试台」的分工
- * 调试台的目标条是 ConsoleTargetBar（**总线**维度），因为那边的动作（扫描/抓包/回放）
+ * 调试台的目标条是 ConsoleTargetBar（**总线**维度），因为那边的动作（扫描/抓包）
  * 都以总线为单位。本页以「设备 → 点位」为单位，在卡片里带 DevicePointSelector，
  * 并共用 `useSharedDebugTarget().selectedDeviceId`——在这里再挂一条按总线选的工具条
  * 会是一个对本页毫无作用、却看起来能改选目标的死控件，因此有意不传 #toolbar。

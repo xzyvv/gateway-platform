@@ -1,7 +1,7 @@
 /**
  * 流式任务收尾口径（DD-49）
  *
- * 背景：参数探测、寄存器扫描、报文回放三条流式链路各写一套「轮询 + 收尾」，
+ * 背景：参数探测、寄存器扫描两条流式链路各写一套「轮询 + 收尾」，
  * 终态判定分散——`done` / `completed` / `aborted` / `stopped` 各认各的，
  * 曾出现过「失败被当成完成」（DD-03）与「永远转圈」（DD-02）。
  *
@@ -11,7 +11,7 @@
  * 2. 一个轮询收尾器 `usePolledTask`：统一处理「轮询到非 running 即收尾、连续失败
  *    上限、收尾只回调一次、主动 end 后迟到响应不得再收尾」。
  *
- * 报文回放走 SSE 而不是轮询，只消费这里的 `toTaskTerminal`，保证三页终态同源。
+ * SSE 流式任务与轮询任务共用同一终态映射，保证终态口径一致。
  */
 import { ref, type Ref } from 'vue'
 import { usePolling } from './usePolling'
@@ -20,7 +20,7 @@ import { usePolling } from './usePolling'
 export type TaskTerminal = 'completed' | 'aborted' | 'failed' | 'stopped'
 
 const TERMINAL_MAP: Record<string, TaskTerminal> = {
-  // 扫描 / 探测的 done 与回放的 completed 是同一件事
+  // 扫描 / 探测的 done 与 SSE 任务的 completed 是同一件事
   done: 'completed',
   completed: 'completed',
   success: 'completed',

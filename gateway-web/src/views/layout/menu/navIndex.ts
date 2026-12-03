@@ -1,6 +1,6 @@
 import {
-  Odometer, DataLine, Cpu, Connection, Setting, Histogram, Document, InfoFilled, HomeFilled,
-  Upload, Operation, Monitor, Share, VideoCamera, Timer, Collection, Switch,
+  DataLine, Cpu, Connection, Setting, Histogram, Document, InfoFilled, HomeFilled,
+  Upload, Operation, Monitor, Share, Timer, Collection, Switch,
   TrendCharts, Aim, Stopwatch, Management,
   Key, Lock, Grid, Promotion, Search, Files,
   CollectionTag, FirstAidKit, RefreshLeft, CopyDocument, MagicStick, Edit, CircleCheck, Coin, VideoPlay, Tools, Compass,
@@ -65,7 +65,6 @@ const navIndex: NavIndexItem[] = [
   // R3：原「设备状态快照」页签并入健康评分页（作为「期望 vs 实测」子表），旧叫法登记为别名
   { id: 'nav-health-score', title: '设备健康评分', alias: '设备运维 设备影子 设备状态快照 期望 vs 实测', icon: FirstAidKit, target: '/devices?tab=health-score' },
   { id: 'nav-bus-load', title: '运行观测', alias: '总线负载', icon: DataLine, target: '/ops?tab=bus-load' },
-  { id: 'nav-data-compare', title: '区间对比', icon: Histogram, target: '/data?tab=data-compare' },
   { id: 'nav-formula-points', title: '虚拟点位', icon: Operation, target: '/points?tab=formula-points' },
   { id: 'nav-task-diagnosis', title: '采集诊断', icon: FirstAidKit, target: '/ops?tab=task-diagnosis' },
   { id: 'nav-uplink-tester', title: '上行测试', icon: Promotion, target: '/uplink?tab=uplink-tester' },
@@ -74,15 +73,12 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-protocol-convert', title: '协议转换', icon: Switch, target: '/acquisition/console?tab=protocol-convert' },
   { id: 'nav-schedule-optimize', title: '调度优化', icon: Cpu, target: '/acquisition/comm-tuning?tab=schedule-optimize' },
   { id: 'nav-data-quality', title: '数据质量', alias: '质量概览 质量统计', icon: CircleCheck, target: '/data?tab=data-quality' },
-  { id: 'nav-backoff-monitor', title: '采集退避', icon: Odometer, target: '/data?tab=backoff-monitor' },
-  { id: 'nav-remote-control', title: '远程控制', icon: Operation, target: '/devices?tab=remote-control' },
   { id: 'nav-comm-params', title: '通信参数', icon: Setting, target: '/acquisition/comm-tuning?tab=comm-params' },
   { id: 'nav-watchdog', title: '看门狗', icon: FirstAidKit, target: '/system?tab=watchdog' },
   { id: 'nav-data-compression', title: '数据压缩', icon: DataLine, target: '/data?tab=data-compression' },
   { id: 'nav-audit-log', title: '配置审计', icon: Document, target: '/system?tab=audit-log' },
   { id: 'nav-point-clone', title: '点位克隆', icon: Collection, target: '/points?tab=point-tools&sub=point-clone' },
   { id: 'nav-packet-capture', title: '报文捕获', icon: Monitor, target: '/acquisition/console?tab=packet-capture' },
-  { id: 'nav-gantt-chart', title: '甘特图', icon: Collection, target: '/ops?tab=gantt-chart' },
   { id: 'nav-step-debug', title: '单步调试', icon: VideoPlay, target: '/acquisition/console?tab=step-debug' },
   { id: 'nav-config-io', title: '导入导出', icon: Document, target: '/system/config?tab=config-io' },
   { id: 'nav-address-offset', title: '地址偏移', alias: '偏移换算', icon: Operation, target: '/points?tab=point-tools&sub=address-offset' },
@@ -90,7 +86,6 @@ const navIndex: NavIndexItem[] = [
   // B5：「参数同步」页签已并入「运行参数」（页内底部可折叠区块），入口改指宿主页；
   // 主名保留「参数同步」，别名补旧叫法，搜索仍能直接命中
   { id: 'nav-param-sync', title: '参数同步', alias: '总线参数同步 超时重试同步', icon: CopyDocument, target: '/system/config?tab=runtime-config' },
-  { id: 'nav-packet-replay', title: '报文回放', icon: VideoCamera, target: '/acquisition/console?tab=packet-replay' },
   { id: 'nav-find-replace', title: '查找替换', icon: Search, target: '/points?tab=point-tools&sub=find-replace' },
   { id: 'nav-addr-calculator', title: '地址换算', alias: '地址计算器', icon: Operation, target: '/points?tab=point-tools&sub=addr-calculator' },
   { id: 'nav-slave-scan', title: '从站扫描', icon: Search, target: '/acquisition/console?tab=slave-scan' },
@@ -114,7 +109,6 @@ const navIndex: NavIndexItem[] = [
   // 无需单独登记；守护测试见 navTargets.spec.ts）
   { id: 'nav-point-trash', title: '已删除点位', icon: RefreshLeft, target: '/points?tab=points&sub=point-trash' },
   { id: 'nav-point-tools', title: '点位工具', alias: '地址工具 批量改点位', icon: Tools, target: '/points?tab=point-tools' },
-  { id: 'nav-data-flow-trace', title: '链路追踪', icon: Share, target: '/data?tab=data-flow-trace' },
   { id: 'nav-metrics-dashboard', title: '运行指标', icon: Monitor, target: '/ops?tab=bus-load&sub=metrics-dashboard' },
   // 从站模拟入口见上方 nav-slave-simulator（与协议调试台的从站模拟页签同一实现）。
   // 批量命令 / 设备批量导入已接入真实 API，回归「设备管理」Hub

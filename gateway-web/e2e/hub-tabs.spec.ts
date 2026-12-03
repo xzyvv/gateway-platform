@@ -2,7 +2,7 @@ import { test, expect, type Page, type Response as PlaywrightResponse } from '@p
 import { loginViaForm, stubLanDiscovery } from './helpers'
 
 /**
- * 全量 Hub 页签巡游（10 Hub / 57 页签）。
+ * 全量 Hub 页签巡游（10 Hub / 51 页签）。
  *
  * tabs 的 name/label 与各 Hub 组件中的 tabs/allTabs 定义一一对应；这里保留一份
  * E2E 清单而非从 DOM 动态发现，才能拦住「页签意外消失」。每组只做只读 GET，
@@ -39,7 +39,6 @@ const HUBS: HubDefinition[] = [
       { name: 'device-groups', label: '设备分组', emptyStateMarker: '新建分组' },
       { name: 'batch-command', label: '批量命令' },
       { name: 'health-score', label: '设备健康评分' },
-      { name: 'remote-control', label: '远程控制' },
       { name: 'device-templates', label: '设备模板' },
       { name: 'batch-import', label: '批量导入' },
       { name: 'discover-wizard', label: '设备发现' },
@@ -72,8 +71,6 @@ const HUBS: HubDefinition[] = [
       { name: 'auto-detect', label: '参数探测' },
       { name: 'packet-capture', label: '报文捕获' },
       { name: 'packet-editor', label: '报文编辑' },
-      // 空配置无回放会话；左侧「回放文件列表」面板仍应正常渲染
-      { name: 'packet-replay', label: '报文回放', emptyStateMarker: '回放文件列表' },
       { name: 'step-debug', label: '单步调试' },
       { name: 'slave-simulator', label: '从站模拟' },
       { name: 'protocol-convert', label: '协议转换' },
@@ -92,12 +89,9 @@ const HUBS: HubDefinition[] = [
     title: '数据流水',
     tabs: [
       { name: 'history', label: '历史数据' },
-      { name: 'data-compare', label: '区间对比' },
       { name: 'data-compression', label: '数据压缩' },
       { name: 'data-buffering', label: '断连续传' },
-      { name: 'data-flow-trace', label: '链路追踪' },
       { name: 'data-quality', label: '质量概览' },
-      { name: 'backoff-monitor', label: '采集退避' },
     ],
   },
   {
@@ -152,7 +146,6 @@ const HUBS: HubDefinition[] = [
       { name: 'bus-load', label: '运行观测', emptyStateMarker: '刷新' },
       { name: 'task-diagnosis', label: '采集诊断' },
       { name: 'queue-triage', label: '队列排障' },
-      { name: 'gantt-chart', label: '采集甘特图' },
       { name: 'connection-test', label: '连接测试' },
       { name: 'disk-health', label: '磁盘健康' },
       { name: 'gateway-diag', label: '健康诊断' },

@@ -195,12 +195,12 @@ export interface WriteOptions {
  *
  * `POST /api/point-tools/write`，请求体 `{ writes: [{ id, value }] }`。
  * 前端只传数组，单/批分发由后端决定：
- * - 1 条走单写业务（查点 / writable 白名单 / 审计与远程控制完全一致；
+ * - 1 条走单写业务（查点 / writable 白名单 / 审计与点位写入完全一致；
  *   写失败返回业务码 5101（明确失败，可安全重试）或 5102（结果未知，
  *   设备可能已执行，禁止自动重试），由 axios 拦截器 reject，调用方走错误分支）；
  * - ≥2 条走批写业务（按总线分组 `write_multi`，单条失败在 `results` 对应位置返回）。
  *
- * 三个写入口页（点位读写测试、远程控制、批量命令）统一调用本函数。
+ * 两个写入口页（点位读写测试、批量命令）统一调用本函数。
  */
 export function writePoints(
   writes: PointWriteEntry[],

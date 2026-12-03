@@ -122,7 +122,7 @@ export function initChart(
 /**
  * 保证图表实例与当前宿主元素匹配，必要时重建。
  *
- * 历史问题（DataCompare / DiskHealthChart）：图表宿主被 `v-if` 包着，
+ * 历史问题（DiskHealthChart）：图表宿主被 `v-if` 包着，
  * 条件不满足时整块 DOM 被卸载。此时页面侧的 `chart` 变量仍持有绑定在
  * **已移除 DOM** 上的旧实例，且旧实例还挂在 `liveCharts` 注册表里没释放。
  * 条件再次满足时 `v-if` 会创建**全新**的宿主元素，但调用方按

@@ -9,7 +9,7 @@
  *
  * 包含组件：
  *   - GraphChart   力导向图（设备拓扑 DeviceTopology）
- *   - CustomChart  自定义系列绘制（甘特图 GanttChart）
+ *   - CustomChart  自定义系列绘制
  *   - DataZoomComponent  区域缩放（历史曲线 historyChart）
  *   - TitleComponent     图表标题
  *   - MarkLineComponent  标线（阈值/平均线，DiskHealthChart）
