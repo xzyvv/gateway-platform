@@ -483,7 +483,8 @@ html.dark .el-card:hover {
 .el-table th.el-table__cell {
   border-bottom: 1px solid var(--border-extralight);
 }
-.el-table .el-table__cell {
+/* 双类选择器提高优先级，确保覆盖 EP 默认 8px 行距，而不是依赖样式加载顺序 */
+.el-table.el-table .el-table__cell {
   padding: var(--spacing-table-cell);
 }
 /* 紧凑密度：由 DataTable 根节点的 data-size 驱动（全站密度偏好或页面显式 size），

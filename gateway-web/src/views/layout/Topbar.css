@@ -386,8 +386,8 @@ html.dark .header-right .el-dropdown-menu {
   }
 }
 
-/* 中等屏幕（平板）：隐藏健康状态文字只保留圆点，避免顶栏拥挤 */
-@media (max-width: 1200px) and (min-width: 769px) {
+/* 中等屏幕及窄屏：隐藏健康状态文字只保留圆点，避免顶栏拥挤 */
+@media (max-width: 1200px) {
   .health-badge {
     padding: 4px;
   }
@@ -399,12 +399,18 @@ html.dark .header-right .el-dropdown-menu {
   }
 }
 
-/* 更窄：切换器只留图标 */
+/* 更窄：切换器只留图标，安全徽章保留警示图标与完整 aria-label */
 @media (max-width: 768px) {
   .gateway-switcher .gateway-name {
     display: none;
   }
   .tier-btn .tier-label {
+    display: none;
+  }
+  .security-badge {
+    padding: 4px;
+  }
+  .security-badge > span {
     display: none;
   }
 }
