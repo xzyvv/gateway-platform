@@ -112,7 +112,7 @@ function collectNavTargets(): string[] {
     join(srcRoot, 'views/layout/menu/navIndex.ts'),
     ...readdirSafe(join(srcRoot, 'views/layout/menu/groups')),
   ]
-  // 支持多段路径（/<域>/<能力>，如 /devices/topology）
+  // 支持多段路径（/<域>/<能力>，如 /system/config）
   const re = /'(\/[\w/-]+(?:\?tab=[\w-]+)?)'/g
   const out: string[] = []
   for (const f of files) {

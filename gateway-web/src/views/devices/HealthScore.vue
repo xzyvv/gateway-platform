@@ -7,7 +7,7 @@
         <el-radio-button value="latency">平均延迟</el-radio-button>
         <el-radio-button value="failures">连续失败</el-radio-button>
       </el-radio-group>
-      <el-button size="small" @click="goCommProfile">查看通信画像</el-button>
+      <el-button size="small" @click="goStatsReport">查看采集统计</el-button>
       <el-button @click="refresh"><el-icon><Refresh /></el-icon> 刷新评分</el-button>
       <TablePrefsMenu table-id="health-score" :columns="healthColumns.map(c => ({ key: c.key, title: c.title }))" />
       </SectionHeader>
@@ -21,7 +21,7 @@
     >
       <div class="caliber">
         <div>• 分档：≥90 优秀 / ≥70 良好 / ≥50 告警 / &lt;50 异常 / 无数据未采集。列表可按维度重排，分值本身不变。</div>
-        <div>• 与「通信画像」的区别：画像页的<strong>通信评级</strong>只按采集成功率分四档（≥98/≥93/≥80/&lt;80），不含延迟与离线权重，两者不是等价指标。</div>
+        <div>• 与「采集统计」的区别：统计页的<strong>通信评级</strong>只按采集成功率分四档（≥98/≥93/≥80/&lt;80），不含延迟与离线权重，两者不是等价指标。</div>
         <div>• 两页的「采集成功率」「平均延迟」取数口径一致；点位级质量码明细见「数据质量」。</div>
       </div>
     </el-alert>
@@ -385,10 +385,10 @@ const shadowPointColumns: ColumnDef<DeviceShadowPointView>[] = [
 const { hidden: hiddenColumns } = useColumnPrefs('health-score')
 const { hidden: hiddenShadowColumns } = useColumnPrefs('device-expected-actual')
 
-/** 与「通信画像」双向跳转：本页看综合分，画像页看逐设备通信明细与参数 */
+/** 与「采集统计」双向跳转：本页看综合分，统计页看逐设备通信明细与参数 */
 const router = useRouter()
-function goCommProfile() {
-  router.push('/acquisition/comm-tuning?tab=comm-profile')
+function goStatsReport() {
+  router.push('/ops?tab=stats-report')
 }
 
 function levelLabel(l: DeviceHealthView['level']) {

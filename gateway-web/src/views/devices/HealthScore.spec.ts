@@ -251,11 +251,11 @@ describe('HealthScore 设备健康评分', () => {
     expect(drawerText).toContain('坏值')
   })
 
-  it('跳转通信画像带上 tab 参数', async () => {
+  it('跳转采集统计带上 tab 参数', async () => {
     const wrapper = mountPage()
     await settle()
-    await button(wrapper, '查看通信画像').trigger('click')
+    await button(wrapper, '查看采集统计').trigger('click')
 
-    expect(routerPush).toHaveBeenCalledWith('/acquisition/comm-tuning?tab=comm-profile')
+    expect(routerPush).toHaveBeenCalledWith('/ops?tab=stats-report')
   })
 })

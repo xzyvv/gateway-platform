@@ -279,11 +279,11 @@ describe('DataQuality 质量概览', () => {
     expect(ElMessage.success).not.toHaveBeenCalled()
   })
 
-  it('通信画像入口跳转带 tab 参数', async () => {
+  it('采集统计入口跳转带 tab 参数', async () => {
     const wrapper = mountPage()
     await settle()
-    await button(wrapper, '设备级通信成功率（通信画像）').trigger('click')
+    await button(wrapper, '设备级通信成功率（采集统计）').trigger('click')
 
-    expect(routerPush).toHaveBeenCalledWith('/acquisition/comm-tuning?tab=comm-profile')
+    expect(routerPush).toHaveBeenCalledWith('/ops?tab=stats-report')
   })
 })

@@ -43,7 +43,6 @@ const ConnectionTest = defineAsyncComponent({ loader: () => import('./connection
 const DiskHealthChart = defineAsyncComponent({ loader: () => import('./health/DiskHealthChart.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const GatewayDiag = defineAsyncComponent({ loader: () => import('./health/GatewayDiag.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const HealthReport = defineAsyncComponent({ loader: () => import('./health/HealthReport.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const DeliveryCheck = defineAsyncComponent({ loader: () => import('./delivery/DeliveryCheck.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 // 分组按「先诊断 → 测连通 → 出报告」的主路径排列；运行观测与交付检查收进默认折叠区
 const groupLabels = {
@@ -67,7 +66,5 @@ const tabs: HubTab[] = [
   { name: 'metrics-dashboard', label: '运行指标', group: 'advanced', component: MetricsDashboard, subtitle: '上行总数、队列长度、在线设备与错误总数，及按指标分组的采样明细' },
   { name: 'gantt-chart', label: '采集甘特图', group: 'advanced', component: GanttChart, subtitle: '10秒窗口内各设备采集任务时序，标出时间冲突与总线负载建议' },
   { name: 'disk-health', label: '磁盘健康', group: 'advanced', component: DiskHealthChart, subtitle: '剩余空间、采样点数与危险阈值趋势' },
-  // P2 交付验收包：默认配置模板 + 一键自检 + 交付检查单
-  { name: 'delivery-check', label: '交付验收', group: 'advanced', component: DeliveryCheck, subtitle: '套用默认配置模板、一键自检六项并导出交付检查单，现场不看文档即可完成验收' },
 ]
 </script>

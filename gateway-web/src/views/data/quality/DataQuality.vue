@@ -3,7 +3,7 @@
     <!-- 页面级 h1 已由 HubShell 渲染「质量概览」，这里只标注下方四张卡片的含义 -->
     <SectionHeader title="质量等级分布" icon="DataLine">
       <template #extra>
-        <el-button size="small" @click="goCommProfile">设备级通信成功率（通信画像）</el-button>
+        <el-button size="small" @click="goStatsReport">设备级通信成功率（采集统计）</el-button>
         <el-tag v-if="rulesSource === 'remote'" type="success" size="small" effect="plain">
           远端已落库 · 规则已下发网关执行
         </el-tag>
@@ -130,10 +130,10 @@ const router = useRouter()
 
 /**
  * 设备级通信成功率不在本页呈现（它是「采集成功率」口径，不是点位质量判定口径），
- * 统一跳到「采集 › 采集调优 › 通信画像」查看——原「质量分布」页签已下线。
+ * 统一跳到「运维监控 › 采集统计」查看——原「通信画像」页签已随低价值功能下线。
  */
-function goCommProfile() {
-  router.push('/acquisition/comm-tuning?tab=comm-profile')
+function goStatsReport() {
+  router.push('/ops?tab=stats-report')
 }
 // 「超时未更新」不是可配置规则：数据超时由调度器的连续失败/退避机制判定，
 // 处理管道只执行 range / rate / nan（见 gateway-core/src/pipeline/quality_rules.rs）。

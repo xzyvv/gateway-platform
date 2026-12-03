@@ -2,7 +2,7 @@ import { test, expect, type Page, type Response as PlaywrightResponse } from '@p
 import { loginViaForm, stubLanDiscovery } from './helpers'
 
 /**
- * 全量 Hub 页签巡游（10 Hub / 72 页签）。
+ * 全量 Hub 页签巡游（10 Hub / 66 页签）。
  *
  * tabs 的 name/label 与各 Hub 组件中的 tabs/allTabs 定义一一对应；这里保留一份
  * E2E 清单而非从 DOM 动态发现，才能拦住「页签意外消失」。每组只做只读 GET，
@@ -63,7 +63,6 @@ const HUBS: HubDefinition[] = [
     title: '点位读写',
     tabs: [
       { name: 'tester', label: '点位读写' },
-      { name: 'batch-read-test', label: '读取性能' },
     ],
   },
   {
@@ -89,7 +88,6 @@ const HUBS: HubDefinition[] = [
     title: '采集调优',
     tabs: [
       { name: 'comm-params', label: '通信参数' },
-      { name: 'comm-profile', label: '通信画像' },
       { name: 'schedule-optimize', label: '调度优化' },
     ],
   },
@@ -125,7 +123,6 @@ const HUBS: HubDefinition[] = [
       { name: 'overview', label: '网关信息' },
       { name: 'scheduled-tasks', label: '计划任务' },
       { name: 'watchdog', label: '看门狗' },
-      { name: 'webhook-tester', label: 'Webhook 测试' },
       { name: 'ota', label: '固件升级' },
       {
         name: 'cellular-status',
@@ -138,11 +135,9 @@ const HUBS: HubDefinition[] = [
         capability: { endpoint: '/api/io/status', field: 'platform_supported' },
       },
       { name: 'logs', label: '实时日志' },
-      { name: 'log-archive', label: '日志归档' },
       { name: 'api-keys', label: 'API 密钥' },
       { name: 'certificates', label: '证书签发' },
       { name: 'audit-log', label: '配置审计' },
-      { name: 'api-rate-limit', label: '限流规则' },
     ],
   },
   {
@@ -170,7 +165,6 @@ const HUBS: HubDefinition[] = [
       { name: 'disk-health', label: '磁盘健康' },
       { name: 'gateway-diag', label: '自诊断' },
       { name: 'health-report', label: '健康报告' },
-      { name: 'delivery-check', label: '交付验收' },
     ],
   },
 ]

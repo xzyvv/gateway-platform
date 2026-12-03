@@ -3,7 +3,7 @@
  *
  * 命名约定：
  * - 一级路径 = 业务域：overview / devices / points / acquisition / data / uplink / ops / system。
- * - 二级路径 = 视图能力：`/<域>/<能力>`，如 `/devices/topology`、`/system/config`。
+ * - 二级路径 = 视图能力：`/<域>/<能力>`，如 `/system/config`、`/acquisition/console`。
  * - Hub 页的 tab 用 `?tab=<name>` 表达；已下线/已合并页面的旧 path 保留 redirect
  *   别名（兼容旧书签与外部链接），不为仍在线的 tab 另建别名。
  * - `name` 与页面组件名保持一致，便于从路由反查文件。
@@ -56,13 +56,6 @@ export const routes: RouteRecordRaw[] = [
     name: 'QuickSetupRedirect',
     redirect: '/system/config?tab=wizard',
   },
-  {
-    path: '/devices/topology',
-    name: 'DeviceTopology',
-    component: () => import('@/views/devices/DeviceTopology.vue'),
-    meta: { title: '设备拓扑' },
-  },
-  // 批量命令 / 批量导入已接入真实 API，回归「设备管理」Hub；旧地址保留重定向
   {
     path: '/devices/batch-import',
     redirect: '/devices?tab=batch-import',

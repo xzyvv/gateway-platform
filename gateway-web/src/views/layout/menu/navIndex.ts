@@ -2,8 +2,8 @@ import {
   Odometer, DataLine, Cpu, Connection, Setting, Histogram, Document, InfoFilled, HomeFilled,
   Upload, Operation, Monitor, Share, VideoCamera, Timer, Collection, Switch,
   TrendCharts, Aim, Stopwatch, Management,
-  Key, Lock, Grid, Promotion, Search, Files, DataAnalysis,
-  CollectionTag, FirstAidKit, Link, RefreshLeft, CopyDocument, MagicStick, Edit, Folder, CircleCheck, Coin, VideoPlay, Tools, Compass,
+  Key, Lock, Grid, Promotion, Search, Files,
+  CollectionTag, FirstAidKit, RefreshLeft, CopyDocument, MagicStick, Edit, CircleCheck, Coin, VideoPlay, Tools, Compass,
 } from '@element-plus/icons-vue'
 import type { NavIndexItem } from './types'
 
@@ -33,7 +33,6 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-system', title: '系统设置', alias: '网关信息', icon: InfoFilled, target: '/system' },
   { id: 'nav-ota', title: '固件升级', alias: '固件与证书', icon: Upload, target: '/system?tab=ota' },
   { id: 'nav-tester', title: '点位读写', alias: '读写测试', icon: Operation, target: '/acquisition/tester' },
-  { id: 'nav-batch-read-test', title: '读取性能', alias: '批量读取 读取性能测试', icon: Timer, target: '/acquisition/tester?tab=batch-read-test' },
   // 第三阶段 C1：原「协议扫描 / 协议仿真 / 报文调试」三个 Hub 合并为统一「协议调试台」，
   // 汇总入口只保留这一条；旧叫法登记为别名，按老名字搜索仍能命中
   { id: 'nav-protocol-console', title: '协议调试台', alias: '协议工具 协议扫描 协议仿真 报文调试', subtitle: '扫描 / 报文 / 模拟一站式调试，先选总线目标再选动作', icon: Tools, target: '/acquisition/console' },
@@ -46,7 +45,6 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-perf-monitor', title: '运维监控', alias: '性能监控', icon: TrendCharts, target: '/ops' },
   { id: 'nav-comm-diag', title: '链路诊断', alias: '通信诊断', icon: Aim, target: '/ops?tab=connection-test' },
   { id: 'nav-health-monitor', title: '健康检查', alias: '健康巡检', icon: FirstAidKit, target: '/ops?tab=gateway-diag' },
-  { id: 'nav-topology', title: '设备拓扑', icon: Share, target: '/devices/topology' },
   // A6：原「异常码速查」页签已并入连接测试页的展开参考区，旧叫法登记为别名
   { id: 'nav-connection-test', title: '连接测试', alias: '异常码速查', icon: FirstAidKit, target: '/ops?tab=connection-test' },
   { id: 'nav-scheduled-tasks', title: '计划任务', icon: Timer, target: '/system?tab=scheduled-tasks' },
@@ -70,7 +68,6 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-data-compare', title: '区间对比', icon: Histogram, target: '/data?tab=data-compare' },
   { id: 'nav-formula-points', title: '虚拟点位', icon: Operation, target: '/points?tab=formula-points' },
   { id: 'nav-task-diagnosis', title: '采集诊断', icon: FirstAidKit, target: '/ops?tab=task-diagnosis' },
-  { id: 'nav-webhook-tester', title: 'Webhook 测试', icon: Link, target: '/system?tab=webhook-tester' },
   { id: 'nav-uplink-tester', title: '上行测试', icon: Promotion, target: '/uplink?tab=uplink-tester' },
   { id: 'nav-stats-report', title: '采集统计', icon: DataLine, target: '/ops?tab=stats-report' },
   { id: 'nav-data-buffering', title: '断连续传', icon: Connection, target: '/data?tab=data-buffering' },
@@ -84,7 +81,6 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-data-compression', title: '数据压缩', icon: DataLine, target: '/data?tab=data-compression' },
   { id: 'nav-audit-log', title: '配置审计', icon: Document, target: '/system?tab=audit-log' },
   { id: 'nav-point-clone', title: '点位克隆', icon: Collection, target: '/points?tab=point-clone' },
-  { id: 'nav-comm-profile', title: '通信画像', alias: '通信矩阵 通信成功率', icon: DataAnalysis, target: '/acquisition/comm-tuning?tab=comm-profile' },
   { id: 'nav-packet-capture', title: '报文捕获', icon: Monitor, target: '/acquisition/console?tab=packet-capture' },
   { id: 'nav-gantt-chart', title: '甘特图', icon: Collection, target: '/ops?tab=gantt-chart' },
   { id: 'nav-step-debug', title: '单步调试', icon: VideoPlay, target: '/acquisition/console?tab=step-debug' },
@@ -105,11 +101,7 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-packet-editor', title: '报文编辑', alias: '帧解析', icon: Edit, target: '/acquisition/console?tab=packet-editor' },
   { id: 'nav-gateway-diag', title: '自诊断', icon: Cpu, target: '/ops?tab=gateway-diag' },
   { id: 'nav-health-report', title: '健康报告', alias: '综合健康 处置问题', icon: FirstAidKit, target: '/ops?tab=health-report' },
-  // P2 交付验收包：默认配置模板 + 一键自检 + 交付检查单
-  { id: 'nav-delivery-check', title: '交付验收', alias: '交付自检 交付检查单 配置模板 一键自检', icon: CircleCheck, target: '/ops?tab=delivery-check' },
   { id: 'nav-fragment-import', title: '片段导入', alias: '配置片段', icon: CircleCheck, target: '/system/config?tab=fragment-import' },
-  // R4：限流规则从「API 密钥」页内卡片收进「系统设置 › 高级」分组，入口直接指向该页签
-  { id: 'nav-api-rate-limit', title: '限流规则', alias: 'API 限流 限流', icon: Key, target: '/system?tab=api-rate-limit' },
   { id: 'nav-discover-wizard', title: '设备发现', icon: Search, target: '/devices?tab=discover-wizard' },
   { id: 'nav-cellular-status', title: '蜂窝网络状态', icon: Promotion, target: '/system?tab=cellular-status' },
   { id: 'nav-gpio-control', title: 'GPIO 控制', icon: Switch, target: '/system?tab=gpio-control' },
@@ -128,9 +120,8 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-devices-batch-command', title: '批量命令', icon: Operation, target: '/devices?tab=batch-command' },
   // 设备/点位批量导入已合并为同一页（页签「批量导入」），旧叫法保留为别名避免老习惯搜不到
   { id: 'nav-devices-batch-import', title: '批量导入', alias: '设备批量导入 点位批量导入 CSV 批量导入 导入设备 导入点位', icon: Upload, target: '/devices?tab=batch-import' },
-  // 部署向导与日志归档已接入真实 API，回到各自 Hub（不再是演示页）
+  // 部署向导已接入真实 API，回到配置管理 Hub（不再是演示页）
   { id: 'nav-config-wizard', title: '部署向导', icon: MagicStick, target: '/system/config?tab=wizard' },
-  { id: 'nav-log-archive', title: '日志归档', icon: Folder, target: '/system?tab=log-archive' },
 ]
 
 /** 侧栏搜索索引消费入口。 */

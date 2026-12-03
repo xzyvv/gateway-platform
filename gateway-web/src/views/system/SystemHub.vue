@@ -42,14 +42,11 @@ const SystemOverview = defineAsyncComponent({ loader: () => import('./overview/S
 const ApiKeys = defineAsyncComponent({ loader: () => import('./access/ApiKeys.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const ScheduledTasks = defineAsyncComponent({ loader: () => import('./maintenance/ScheduledTasks.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const Watchdog = defineAsyncComponent({ loader: () => import('./maintenance/Watchdog.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const WebhookTester = defineAsyncComponent({ loader: () => import('./maintenance/WebhookTester.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const CellularStatus = defineAsyncComponent({ loader: () => import('./maintenance/CellularStatus.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const GpioControl = defineAsyncComponent({ loader: () => import('./maintenance/GpioControl.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const ApiRateLimit = defineAsyncComponent({ loader: () => import('./access/ApiRateLimit.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const Ota = defineAsyncComponent({ loader: () => import('./certs/Ota.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const Certificates = defineAsyncComponent({ loader: () => import('./certs/Certificates.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const Logs = defineAsyncComponent({ loader: () => import('./logs/Logs.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const LogArchive = defineAsyncComponent({ loader: () => import('./logs/LogArchive.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const ConfigAuditLog = defineAsyncComponent({ loader: () => import('./logs/ConfigAuditLog.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 const groupLabels = { ops: '运维', logs: '日志', security: '安全', advanced: '高级与低频' }
@@ -73,13 +70,9 @@ const allTabs: HubTab[] = [
   { name: 'audit-log', label: '配置审计', group: 'security', requireAdmin: true, component: ConfigAuditLog, subtitle: '记录配置变更的时间、来源、操作对象与详情' },
   // 以下为低频或平台相关项，全部能力保留，仅收进默认折叠分组
   { name: 'watchdog', label: '看门狗', group: 'advanced', requireAdmin: true, component: Watchdog, subtitle: '服务状态与手动重启、自愈执行器参数、自愈事件时间线' },
-  { name: 'webhook-tester', label: 'Webhook 测试', group: 'advanced', requireAdmin: true, component: WebhookTester, subtitle: '手工构造请求验证回调地址，保留响应与请求历史' },
   { name: 'cellular-status', label: '蜂窝网络', group: 'advanced', requireAdmin: true, component: CellularStatus, subtitle: '4G/5G 模块信号、流量与拨号状态' },
   { name: 'gpio-control', label: 'GPIO 控制', group: 'advanced', requireAdmin: true, component: GpioControl, subtitle: '4 路数字输入 / 4 路数字输出（仅 Linux）' },
-  { name: 'log-archive', label: '日志归档', group: 'advanced', component: LogArchive, subtitle: '按日期列出网关日志文件，查看日志尾部并导出下载' },
   { name: 'certificates', label: '证书签发', group: 'advanced', requireAdmin: true, component: Certificates, subtitle: '当前生效证书状态、上传证书或重新生成自签名，查看类型、有效期与绑定服务' },
-  // R4：限流规则保留在折叠分组，能力保留但不再占安全组一级入口
-  { name: 'api-rate-limit', label: '限流规则', group: 'advanced', requireAdmin: true, component: ApiRateLimit, subtitle: '按路径与方法限制每分钟/每小时请求及突发余量，附命中日志；仅公网或大流量访问时按需启用' },
 ]
 
 const tabs = computed<HubTab[]>(() =>

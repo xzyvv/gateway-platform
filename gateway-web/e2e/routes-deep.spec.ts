@@ -47,7 +47,6 @@ const GROUP_CORE: TourRoute[] = [
   { path: '/devices', finalUrl: /\/devices(\?.*)?$/, docTitle: '设备管理' },
   // 旧「设备运维」Hub → 设备管理 › 设备健康评分
   { path: '/devices/ops', finalUrl: /\/devices\?tab=health-score$/, docTitle: '设备管理' },
-  { path: '/devices/topology', finalUrl: /\/devices\/topology$/, docTitle: '设备拓扑' },
 ]
 
 const GROUP_DATA: TourRoute[] = [
@@ -123,8 +122,8 @@ async function tourGroup(page: Page, routes: TourRoute[]): Promise<void> {
   expect(pageErrors, `未捕获异常: ${JSON.stringify(pageErrors)}`).toEqual([])
 }
 
-test.describe('gateway-web E2E 路由巡游（21 页）', () => {
-  test('概览与设备域（5 页）', async ({ page }) => {
+test.describe('gateway-web E2E 路由巡游（20 页）', () => {
+  test('概览与设备域（4 页）', async ({ page }) => {
     await tourGroup(page, GROUP_CORE)
   })
 
