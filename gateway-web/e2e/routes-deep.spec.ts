@@ -81,6 +81,8 @@ const GROUP_CONFIG_SYSTEM: TourRoute[] = [
   // 旧「数据质量」Hub → 数据流水 › 质量概览
   { path: '/data/quality', finalUrl: /\/data\?tab=data-quality$/, docTitle: '数据流水' },
   { path: '/uplink', finalUrl: /\/uplink(\?.*)?$/, docTitle: '上行转发' },
+  // 旧「上行测试」页签 → 上行配置 + 测试抽屉
+  { path: '/uplink?tab=uplink-tester', finalUrl: /\/uplink\?tab=forward-config&tool=uplink-tester$/, docTitle: '上行转发' },
 ]
 
 const GROUP_OPS: TourRoute[] = [
@@ -135,16 +137,16 @@ async function tourGroup(page: Page, routes: TourRoute[]): Promise<void> {
   expect(pageErrors, `未捕获异常: ${JSON.stringify(pageErrors)}`).toEqual([])
 }
 
-test.describe('gateway-web E2E 路由巡游（27 页）', () => {
+test.describe('gateway-web E2E 路由巡游（28 页）', () => {
   test('概览与设备域（4 页）', async ({ page }) => {
     await tourGroup(page, GROUP_CORE)
   })
 
-  test('点位、采集与数据域（7 页）', async ({ page }) => {
+  test('点位、采集与数据域（8 页）', async ({ page }) => {
     await tourGroup(page, GROUP_DATA)
   })
 
-  test('配置、系统与上行域（10 页）', async ({ page }) => {
+  test('配置、系统与上行域（12 页）', async ({ page }) => {
     await tourGroup(page, GROUP_CONFIG_SYSTEM)
   })
 

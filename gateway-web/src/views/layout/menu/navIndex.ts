@@ -67,7 +67,8 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-bus-load', title: '运行观测', alias: '总线负载', icon: DataLine, target: '/ops?tab=bus-load' },
   { id: 'nav-formula-points', title: '虚拟点位', icon: Operation, target: '/points?tab=formula-points' },
   { id: 'nav-task-diagnosis', title: '采集诊断', icon: FirstAidKit, target: '/ops?tab=task-diagnosis' },
-  { id: 'nav-uplink-tester', title: '上行测试', icon: Promotion, target: '/uplink?tab=uplink-tester' },
+  // Step 8：上行测试改为「上行配置」页签的工具栏抽屉，索引直接带到抽屉（?tool=）
+  { id: 'nav-uplink-tester', title: '上行测试', icon: Promotion, target: '/uplink?tab=forward-config&tool=uplink-tester' },
   { id: 'nav-stats-report', title: '采集统计', icon: DataLine, target: '/ops?tab=bus-load&sub=stats-report' },
   { id: 'nav-data-buffering', title: '断连续传', icon: Connection, target: '/ops?tab=bus-load&sub=data-buffering' },
   { id: 'nav-protocol-convert', title: '协议转换', alias: '值变换', icon: Switch, target: '/uplink?tab=forward-config' },

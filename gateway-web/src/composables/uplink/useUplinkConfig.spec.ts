@@ -192,7 +192,7 @@ describe('useUplinkConfig', () => {
   it('goTester 跳转调试页', () => {
     const { api } = harness()
     api.goTester()
-    expect(m.push).toHaveBeenCalledWith('/uplink?tab=uplink-tester')
+    expect(m.push).toHaveBeenCalledWith('/uplink?tab=forward-config&tool=uplink-tester')
   })
 
   it('doExportTemplate 导出并下载', async () => {

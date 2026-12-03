@@ -2,7 +2,7 @@ import { test, expect, type Page, type Response as PlaywrightResponse } from '@p
 import { loginViaForm, stubLanDiscovery } from './helpers'
 
 /**
- * 全量 Hub 页签巡游（9 Hub / 34 页签）。
+ * 全量 Hub 页签巡游（9 Hub / 33 页签）。
  *
  * tabs 的 name/label 与各 Hub 组件中的 tabs/allTabs 定义一一对应；这里保留一份
  * E2E 清单而非从 DOM 动态发现，才能拦住「页签意外消失」。每组只做只读 GET，
@@ -113,7 +113,6 @@ const HUBS: HubDefinition[] = [
     tabs: [
       { name: 'forward-config', label: '上行配置' },
       { name: 'north-status', label: '上行状态' },
-      { name: 'uplink-tester', label: '上行测试' },
     ],
   },
   {

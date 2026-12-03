@@ -180,7 +180,7 @@ export function useUplinkConfig() {
   }
 
   function goTester() {
-    router.push('/uplink?tab=uplink-tester')
+    router.push('/uplink?tab=forward-config&tool=uplink-tester')
   }
 
   onMounted(async () => {

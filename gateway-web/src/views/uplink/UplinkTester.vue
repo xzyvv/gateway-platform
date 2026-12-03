@@ -4,7 +4,7 @@
       <template #header>
         <SectionHeader title="上行测试" icon="Promotion">
           <el-button size="small" @click="loadFromConfig"><el-icon><Document /></el-icon> 从已保存配置加载</el-button>
-          <el-button size="small" type="primary" @click="goConfig"><el-icon><Setting /></el-icon> 配置页</el-button>
+          <el-button v-if="!embedded" size="small" type="primary" @click="goConfig"><el-icon><Setting /></el-icon> 配置页</el-button>
         </SectionHeader>
       </template>
 
@@ -165,6 +165,9 @@ import { actionColumn } from '@/composables/core/commonColumns'
 import type { UplinkTestHistoryItem } from '@/api/uplink/uplink'
 import { useUplinkTester } from '@/composables/uplink/useUplinkTester'
 import { formatDateTime } from '@/utils/time/datetime'
+
+/** 嵌入配置页抽屉时隐藏「配置页」跳转（抽屉本身就开在配置页上） */
+defineProps<{ embedded?: boolean }>()
 
 const {
   testing, sending, lastResult, history, historyLoading,

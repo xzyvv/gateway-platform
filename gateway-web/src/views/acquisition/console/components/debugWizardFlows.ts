@@ -315,7 +315,7 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '用上行测试验证渲染与发送',
         detail:
           '在上行测试页用样例数据先「仅渲染」检查报文内容，再执行真实上行并查看 Broker 是否收到；这一步可区分「模板错」与「网络错」。',
-        action: { label: '上行测试', to: '/uplink?tab=uplink-tester' },
+        action: { label: '上行测试', to: '/uplink?tab=forward-config&tool=uplink-tester' },
       },
       {
         id: 'check-queue-backlog',
