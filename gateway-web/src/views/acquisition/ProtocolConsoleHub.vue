@@ -42,15 +42,12 @@ const PacketCapture = defineAsyncComponent({ loader: () => import('./packet/Pack
 const PacketEditor = defineAsyncComponent({ loader: () => import('./packet/PacketEditor.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const StepDebug = defineAsyncComponent({ loader: () => import('./packet/StepDebug.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
-const SlaveSimulator = defineAsyncComponent({ loader: () => import('./simulate/SlaveSimulator.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-
 const DebugWizard = defineAsyncComponent({ loader: () => import('./console/DebugWizard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 const groupLabels = {
   guide: '调试向导',
   scan: '扫描与探测',
   packet: '报文查看与下发',
-  simulate: '模拟与扩展',
   advanced: '高级工具',
 }
 
@@ -66,11 +63,9 @@ const tabs: HubTab[] = [
 
   // 未知地址探测与手工构造报文属低频动作，收进默认折叠的「高级工具」
   // R2：从站扫描负责「找未知地址」，参数探测负责「确认已知地址的参数」，两者入口文案须互相指路
-  { name: 'slave-scan', label: '从站扫描', group: 'advanced', component: SlaveScan, subtitle: '按总线与地址范围扫描 1–247 从站，用于发现未知从站地址；已知地址要确认通信参数请用「参数探测」' },
+  { name: 'slave-scan', label: '从站扫描', group: 'advanced', component: SlaveScan, subtitle: '按总线与地址范围扫描 1–247 从站，用于发现未知从站地址；页内可打开「从站模拟」按需工具' },
   { name: 'auto-detect', label: '参数探测', group: 'advanced', component: AutoDetect, subtitle: '对已知地址的设备逐项确认通信参数（波特率/校验位等），成功项可复制或跳转应用；不知道从站地址先用「从站扫描」' },
   { name: 'packet-editor', label: '报文编辑', group: 'advanced', component: PacketEditor, subtitle: '选择总线与超时，填写 HEX 后发送并查看响应；下方附离线帧解析，可粘贴原始帧逐字段核对' },
-
-  // 模拟端解决「没有真实设备怎么调」；协议转换规则已并入「上行配置」的上送模板分段
-  { name: 'slave-simulator', label: '从站模拟', group: 'simulate', component: SlaveSimulator, subtitle: '在网关本机监听 TCP 端口，作为 Modbus TCP 从站供外部主站读写验证' },
+  // 从站模拟已降级为「从站扫描」页内的按需工具弹层；协议转换规则并入「上行配置」
 ]
 </script>

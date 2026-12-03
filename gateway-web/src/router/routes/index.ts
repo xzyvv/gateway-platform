@@ -61,8 +61,9 @@ export const routes: RouteRecordRaw[] = [
     redirect: '/devices?tab=batch-import',
   },
   {
+    // 批量命令已并入点位读写的页内分段
     path: '/devices/batch-command',
-    redirect: '/devices?tab=batch-command',
+    redirect: '/acquisition/tester?tab=tester&sub=batch-command',
   },
 
   // ── 点位 ────────────────────────────────────────

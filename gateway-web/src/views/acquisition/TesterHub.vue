@@ -3,9 +3,10 @@
 </template>
 
 <script setup lang="ts">
-/** 读写测试 Hub：点位读写（单点读写 + 批量写入）。
+/** 读写测试 Hub：点位读写（单点读写 + 批量写入），页内可切换到「批量命令」。
  *  原「读取性能」页签已下线：与采集统计/调试台的链路压测能力重叠，单点连续读取压测
  *  可在「点位读写」内用协议诊断替代。
+ *  「批量命令」页已从设备管理迁入本页内分段：同属按点位下发，先单点验证再批量执行。
  *
  * ## 与「协议调试台」的分工
  * 调试台的目标条是 ConsoleTargetBar（**总线**维度），因为那边的动作（扫描/抓包）
@@ -18,14 +19,15 @@ import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
 import HubShell from '@/views/layout/HubShell.vue'
 import type { HubTab } from '@/views/layout/HubShell.vue'
 
-const Tester = defineAsyncComponent({ loader: () => import('./simulate/Tester.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
+const Tester = defineAsyncComponent({ loader: () => import('./TesterBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 const tabs: HubTab[] = [
   {
     name: 'tester',
     label: '点位读写',
     component: Tester,
-    subtitle: '选设备与点位读当前值、下发写入或发起协议诊断；每次收发都记录原始报文，可导出为 CSV',
+    aliases: ['batch-command'],
+    subtitle: '选设备与点位读当前值、下发写入或发起协议诊断；页内可切换到批量命令',
   },
 ]
 </script>

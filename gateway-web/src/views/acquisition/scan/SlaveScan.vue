@@ -20,6 +20,9 @@
             {{ scanning ? '停止' : '扫描' }}
           </el-button>
         </el-form-item>
+        <el-form-item>
+          <el-button :icon="Connection" @click="simOpen = true">从站模拟</el-button>
+        </el-form-item>
       </el-form>
     </el-card>
     <el-alert
@@ -61,18 +64,36 @@
         </div>
       </div>
     </el-card>
+
+    <!-- 从站模拟不单独占页签：它是扫描的对偶工具（找从站 vs 扮演从站），
+         低频且只在无真实设备联调时使用，按需弹层打开即可。 -->
+    <el-dialog
+      v-model="simOpen"
+      title="从站模拟（按需工具）"
+      width="min(960px, 92vw)"
+      top="5vh"
+      append-to-body
+      destroy-on-close
+      class="sim-dialog"
+    >
+      <SlaveSimulator />
+    </el-dialog>
   </div>
 </template>
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, defineAsyncComponent } from 'vue'
 import { ElMessage } from 'element-plus'
-import { Search, CircleCheck, Close } from '@element-plus/icons-vue'
+import { Search, CircleCheck, Close, Connection } from '@element-plus/icons-vue'
 import { scanBus, scanBusStream, canStreamScan, type SlaveScanResult } from '@/api/protocolTools'
 import { listProtocolCapabilities } from '@/api/acquisition/protocols'
 import type { ProtocolCapabilities } from '@/api/generated/ProtocolCapabilities'
 import { useDebugTargets } from '@/composables/acquisition/useDebugTargets'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import BusSelect from '@/components/industrial/BusSelect.vue'
+
+/** 从站模拟按需弹层：异步加载，打开才挂载，避免扫描页默认触发模拟器状态轮询 */
+const SlaveSimulator = defineAsyncComponent(() => import('../simulate/SlaveSimulator.vue'))
+const simOpen = ref(false)
 
 // 共享调试目标（审查#5）：总线选择跨调试页保持一致，选项加载后失效值自动回退第一项
 const { buses, busOptions, loading: targetsLoading, selectedBus: bus } = useDebugTargets()
@@ -186,4 +207,5 @@ async function scan() {
 </script>
 <style scoped>
 .ss{padding:16px}.section-card{margin-bottom:16px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(60px,1fr));gap:8px}.cell{height:60px;border-radius: var(--radius-table);display:flex;flex-direction:column;align-items:center;justify-content:center;border:2px solid var(--el-border-color);background:var(--el-fill-color-light);position:relative}.cell.on{border-color:var(--el-color-success);background:var(--el-color-success-light-9)}.cell.pending{opacity:.45}.id{font-weight:600}.ic{color:var(--el-color-success);position:absolute;top:2px;right:4px;font-size: 0.875rem}.ic.off{color:var(--el-text-color-secondary)}
+.sim-dialog :deep(.el-dialog__body){max-height:72vh;overflow:auto}
 </style>

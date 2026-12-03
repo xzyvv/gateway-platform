@@ -91,7 +91,7 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-slave-scan', title: '从站扫描', icon: Search, target: '/acquisition/console?tab=slave-scan' },
   { id: 'nav-auto-detect', title: '参数探测', icon: MagicStick, target: '/acquisition/console?tab=auto-detect' },
   // 从站模拟已转为真实可用能力，搜索索引无条件登记（与调试台页签一致）
-  { id: 'nav-slave-simulator', title: '从站模拟', icon: Connection, target: '/acquisition/console?tab=slave-simulator' },
+  { id: 'nav-slave-simulator', title: '从站模拟', alias: '模拟从站', icon: Connection, target: '/acquisition/console?tab=slave-scan' },
   // A5：原「帧解析」页签已并入报文编辑页的离线解析区，旧叫法登记为别名
   { id: 'nav-packet-editor', title: '报文编辑', alias: '帧解析', icon: Edit, target: '/acquisition/console?tab=packet-editor' },
   { id: 'nav-gateway-diag', title: '自诊断', icon: Cpu, target: '/ops?tab=gateway-diag&sub=gateway-diag' },
@@ -110,9 +110,9 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-point-trash', title: '已删除点位', icon: RefreshLeft, target: '/points?tab=points&sub=point-trash' },
   { id: 'nav-point-tools', title: '点位工具', alias: '地址工具 批量改点位', icon: Tools, target: '/points?tab=point-tools' },
   { id: 'nav-metrics-dashboard', title: '运行指标', icon: Monitor, target: '/ops?tab=bus-load&sub=metrics-dashboard' },
-  // 从站模拟入口见上方 nav-slave-simulator（与协议调试台的从站模拟页签同一实现）。
+  // 从站模拟入口见上方 nav-slave-simulator（「从站扫描」页内的按需工具弹层）。
   // 批量命令 / 设备批量导入已接入真实 API，回归「设备管理」Hub
-  { id: 'nav-devices-batch-command', title: '批量命令', icon: Operation, target: '/devices?tab=batch-command' },
+  { id: 'nav-devices-batch-command', title: '批量命令', icon: Operation, target: '/acquisition/tester?tab=tester&sub=batch-command' },
   // 设备/点位批量导入已合并为同一页（页签「批量导入」），旧叫法保留为别名避免老习惯搜不到
   { id: 'nav-devices-batch-import', title: '批量导入', alias: '设备批量导入 点位批量导入 CSV 批量导入 导入设备 导入点位', icon: Upload, target: '/devices?tab=batch-import' },
   // 部署向导已接入真实 API，回到配置管理 Hub（不再是演示页）

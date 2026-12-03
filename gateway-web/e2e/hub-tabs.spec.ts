@@ -2,7 +2,7 @@ import { test, expect, type Page, type Response as PlaywrightResponse } from '@p
 import { loginViaForm, stubLanDiscovery } from './helpers'
 
 /**
- * 全量 Hub 页签巡游（10 Hub / 45 页签）。
+ * 全量 Hub 页签巡游（10 Hub / 43 页签）。
  *
  * tabs 的 name/label 与各 Hub 组件中的 tabs/allTabs 定义一一对应；这里保留一份
  * E2E 清单而非从 DOM 动态发现，才能拦住「页签意外消失」。每组只做只读 GET，
@@ -37,7 +37,6 @@ const HUBS: HubDefinition[] = [
       { name: 'devices', label: '设备清单' },
       // 空配置无分组卡片；标题与「新建分组」操作区已证明组件正常挂载
       { name: 'device-groups', label: '设备分组', emptyStateMarker: '新建分组' },
-      { name: 'batch-command', label: '批量命令' },
       { name: 'device-templates', label: '设备模板' },
       { name: 'batch-import', label: '批量导入' },
       { name: 'discover-wizard', label: '设备发现' },
@@ -70,7 +69,6 @@ const HUBS: HubDefinition[] = [
       { name: 'packet-capture', label: '报文捕获' },
       { name: 'packet-editor', label: '报文编辑' },
       { name: 'step-debug', label: '单步调试' },
-      { name: 'slave-simulator', label: '从站模拟' },
     ],
   },
   {
