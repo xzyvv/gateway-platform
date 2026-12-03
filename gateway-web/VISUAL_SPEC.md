@@ -201,6 +201,13 @@ transform: translateY(-2px);
 | `--spacing-card-header-x` | `20px` | 卡片头部左右内边距 |
 | `--spacing-form-item` | `20px` | 表单项之间间距 |
 | `--spacing-table-cell` | `10px 0` | 表格单元格垂直内边距 |
+| `--spacing-table-cell-compact` | `6px 0` | 紧凑密度（DataTable size=small）单元格垂直内边距 |
+| `--spacing-table-edge` | `16px` | 表格首末列水平留白（普通表与虚拟表共用） |
+| `--spacing-page` | `20px` | 主内容区留白（桌面） |
+| `--spacing-page-narrow` | `16px` | 主内容区留白（≤1440px） |
+| `--spacing-page-mobile` | `12px` | 主内容区留白（≤768px） |
+
+> 以上 token 在 `src/assets/styles/global.css` 的 `:root` 唯一定义；卡片、表单、表格与主内容区一律引用变量，禁止在业务样式里重写同义字面量。
 
 ### 表格首末列
 
@@ -392,6 +399,18 @@ background: linear-gradient(90deg, var(--color-primary) 0%, var(--color-accent) 
 | 桌面端 | ≥ 1200px | 全量布局 |
 | 平板端 | 768px ~ 1199px | 侧边栏可折叠，指标卡 2 列 |
 | 移动端 | < 768px | 侧边栏隐藏，顶栏面包屑隐藏，单列布局 |
+
+### 10.1 实现断点归并（2026-12）
+
+规范档位不变，实现层只保留以下断点，避免同一视口命中多条互相覆盖的规则：
+
+| 断点 | 用途 |
+|------|------|
+| `1440px` | 主内容留白收紧（`--spacing-page-narrow`）、Config 图标布局 |
+| `1280px` | Sidebar / HubShell 导航紧凑化；原 Hub 1024px、Overview/BatchReadTest 1200px 归并到此；Hub 副标题同档隐藏 |
+| `768px` | 单列布局、抽屉导航、筛选区换行与控件全宽 |
+| `1200px`（仅 Topbar / WsStatusBadge） | 顶栏控件按优先级隐藏的局部例外，不作为页面布局断点 |
+| `max-height: 800px` | Overview 等低高度视口压缩规则，统一高度断点，不与宽度断点混用 |
 
 ---
 

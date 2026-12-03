@@ -353,7 +353,7 @@ watch(visibleTabs, (list) => {
 <style scoped>
 .hub-shell {
   display: flex;
-  gap: 16px;
+  gap: var(--spacing-card-gap);
   align-items: flex-start;
 }
 .hub-nav {
@@ -433,7 +433,7 @@ watch(visibleTabs, (list) => {
 }
 
 .hub-body { flex: 1; min-width: 0; }
-.hub-body-header { margin-bottom: 16px; }
+.hub-body-header { margin-bottom: var(--spacing-card-gap); }
 /* 页头小标题（当前页签所属分组）：层级靠字号与色阶拉开，不额外加分隔线 */
 .hub-body-eyebrow {
   margin: 0 0 4px;
@@ -455,16 +455,13 @@ watch(visibleTabs, (list) => {
 
 /* 中等窄屏（1280px）：左侧分组导航紧凑化，为内容区腾出空间。
  * 1366×768 + 125% 缩放下有效视口 ~1093px，HubShell nav 从 168px → 124px，
- * 内容区多 44px 对表格横向滚动缓解明显。 */
+ * 内容区多 44px 对表格横向滚动缓解明显。
+ * 副标题同档让位（原 1024px 断点归并到这里）：优先保证标题与首行业务内容可见。 */
 @media (max-width: 1280px) {
   .hub-shell { gap: 10px; }
   .hub-nav { flex-basis: 124px; min-width: 124px; }
   .hub-nav-group-label { padding: 6px 8px; font-size: 0.75rem; }
   .hub-nav-item { padding: 7px 8px; font-size: 0.8125rem; border-radius: var(--radius-small); }
-}
-
-/* 中等偏窄屏：副标题先让位，优先保证标题与首行业务内容可见 */
-@media (max-width: 1024px) {
   .hub-body-subtitle { display: none; }
 }
 

@@ -160,6 +160,24 @@ html, body, #app {
   --transition-medium: 0.25s ease;
   --transition-slow: 0.3s ease;
   --transition-card-enter: 0.4s ease-out;
+
+  /* 间距（VISUAL_SPEC §6）：卡片/表单/表格统一从这里取值，页面不再各写字面量。
+   * 想整体调密度时只改这一组变量，不必逐页搜索 padding。 */
+  --spacing-card-gap: 16px;
+  --spacing-card-body: 20px;
+  --spacing-card-header-y: 16px;
+  --spacing-card-header-x: 20px;
+  --spacing-form-item: 20px;
+  --spacing-table-cell: 10px 0;
+  /* 紧凑密度（DataTable size=small）行内边距 */
+  --spacing-table-cell-compact: 6px 0;
+  /* 表格首末列水平留白：普通表与虚拟表共用，避免切换引擎时边缘跳动 */
+  --spacing-table-edge: 16px;
+
+  /* 主内容区留白（Layout.css）：桌面 / ≤1440px / ≤768px 三档 */
+  --spacing-page: 20px;
+  --spacing-page-narrow: 16px;
+  --spacing-page-mobile: 12px;
 }
 
 /* 同步 Element Plus 文字色变量到项目令牌，确保 EP 组件（表格/表单/标签等）
@@ -463,7 +481,7 @@ html.dark .el-card:hover {
   border-bottom: 1px solid var(--border-extralight);
 }
 .el-table .el-table__cell {
-  padding: 10px 0;
+  padding: var(--spacing-table-cell);
 }
 .el-table .el-table__cell .cell {
   vertical-align: middle;
@@ -471,10 +489,10 @@ html.dark .el-card:hover {
 }
 /* 表格首列/末列水平内边距统一 */
 .el-table .el-table__cell:first-child .cell {
-  padding-left: 16px;
+  padding-left: var(--spacing-table-edge);
 }
 .el-table .el-table__cell:last-child .cell {
-  padding-right: 16px;
+  padding-right: var(--spacing-table-edge);
 }
 /* 斑马纹：恢复 Element Plus 原生 stripe prop 语义，由各 DataTable 的 stripe 属性控制。
  * 旧实现用 nth-child(even) 硬编码导致 stripe: false 也会出现斑马纹——与用户意图矛盾。
@@ -1370,7 +1388,7 @@ html.dark .el-popper.is-dark {
 }
 
 .el-form-item {
-  margin-bottom: 20px;
+  margin-bottom: var(--spacing-form-item);
 }
 /* 单选组/复选组间距 */
 .el-radio-group,
@@ -1703,7 +1721,8 @@ html.dark .data-table-wrap.is-h-overflow:not(.is-h-end) .el-table__body-wrapper 
   border-radius: var(--radius-bar);
 }
 .section-header > span,
-.section-title > span {
+.section-title > span,
+.section-header .section-title-text {
   font-size: 1rem;
   font-weight: 600;
   color: var(--text-primary);
@@ -1712,7 +1731,7 @@ html.dark .data-table-wrap.is-h-overflow:not(.is-h-end) .el-table__body-wrapper 
 /* ========== 卡片头部底部分隔线 ========== */
 .el-card__header {
   border-bottom: 1px solid var(--border-extralight) !important;
-  padding: 16px 20px !important;
+  padding: var(--spacing-card-header-y) var(--spacing-card-header-x) !important;
   transition: background var(--transition-fast);
 }
 /* 头部内容为空时整块隐藏：Hub 页内同名 SectionHeader 被省掉后，
@@ -1725,7 +1744,7 @@ html.dark .data-table-wrap.is-h-overflow:not(.is-h-end) .el-table__body-wrapper 
 }
 /* EP .el-card__body { padding: var(--el-card-padding) }，通过双选器注入变量，不需要 !important */
 .el-card__body {
-  padding: 20px;
+  padding: var(--spacing-card-body);
 }
 
 /* ========== Tag 标签视觉（唯一定义处） ========== */
@@ -2119,18 +2138,25 @@ html.dark ::-webkit-scrollbar-thumb:hover {
 /* ========== 响应式：表格页筛选区 768px 换行（修复 #16） ==========
  * 表格页头部（设备下拉 / 搜索框 / 操作按钮）在窄屏下固定宽度会溢出或挤压。
  * 这里统一让筛选区占满整行、下拉与搜索框 100% 宽，按钮自动换行。
- * 作用于所有用 SectionHeader + .header-actions 的表格页（点位/设备/日志/配置等）。
+ * 覆盖三种工具栏写法：SectionHeader 的 .section-header-wrap、设备/点位等列表页的
+ * .list-toolbar，以及 FilterToolbar 组件——只兜底其中一种会让其余页面在窄屏失控。
  */
 @media (max-width: 768px) {
-  .section-header-wrap {
+  .section-header-wrap,
+  .list-toolbar {
     flex-direction: column;
     align-items: stretch;
   }
-  .section-header-wrap .header-actions {
+  .section-header-wrap .header-actions,
+  .list-toolbar .list-actions {
     width: 100%;
   }
   .section-header-wrap .header-actions .el-select,
-  .section-header-wrap .header-actions .search-input {
+  .section-header-wrap .header-actions .search-input,
+  .list-toolbar .el-select,
+  .list-toolbar .search-input,
+  .filter-toolbar .el-select,
+  .filter-toolbar .el-input {
     width: 100% !important;
     max-width: 100%;
   }

@@ -67,6 +67,8 @@ const showWrap = computed(() => !isDuplicate.value || !!(slots.extra || slots.de
 </script>
 
 <style scoped>
+/* 标题本体（.section-header / ::before / 图标徽章）的样式只在 global.css 定义一份，
+ * 本组件与手写 .section-header 的页面共用同一套视觉，避免两处各自漂移。 */
 .section-header-wrap {
   display: flex;
   justify-content: space-between;
@@ -75,49 +77,12 @@ const showWrap = computed(() => !isDuplicate.value || !!(slots.extra || slots.de
   gap: 12px;
 }
 
-.section-header {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 1rem;
-  font-weight: 600;
-  color: var(--text-primary);
-  position: relative;
-  padding-left: 12px;
-}
-
-/* VISUAL_SPEC §3.1：渐变方向统一 90deg */
-.section-header::before {
-  content: '';
-  position: absolute;
-  left: 0;
-  top: 50%;
-  transform: translateY(-50%);
-  width: 4px;
-  height: 16px;
-  border-radius: var(--radius-bar);
-  background: linear-gradient(90deg, var(--color-primary) 0%, var(--color-accent) 100%);
-}
-
 /* 语义标题默认带外边距，显式清零，保持与原 span 版视觉一致 */
 .section-title-text {
   margin: 0;
   font: inherit;
   line-height: inherit;
   color: inherit;
-}
-
-.section-header .el-icon {
-  color: var(--color-primary);
-  font-size: 1rem;
-  width: 28px;
-  height: 28px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  background: rgba(var(--color-primary-rgb), 0.1);
-  border-radius: var(--radius-section-icon);
-  flex-shrink: 0;
 }
 
 /* 标题被省掉时保留的附加信息（数量徽标等） */
