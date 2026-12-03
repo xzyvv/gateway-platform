@@ -1,13 +1,13 @@
 .system {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: var(--spacing-card-gap);
 }
 
 .system-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 20px;
+  gap: var(--spacing-card-gap);
 }
 @media (max-width: 768px) {
   .system-grid {
@@ -128,7 +128,7 @@
 .sk-system {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: var(--spacing-card-gap);
 }
 .sk-block-md { height: 140px; border-radius: var(--radius-button); }
 .sk-block-lg { height: 220px; border-radius: var(--radius-button); }

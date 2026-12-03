@@ -187,7 +187,7 @@ onMounted(load)
 .trash {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: var(--spacing-card-gap);
 }
 .section-card {
   border-radius: var(--radius-card);

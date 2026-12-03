@@ -1,15 +1,13 @@
 .config {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: var(--spacing-card-gap);
 }
 
 .section-card {
   border-radius: var(--radius-card);
 }
-/* 窄屏下让按钮自动垂直堆叠，主要操作占满整行便于点击 */
-@media (max-width: 768px) {
-}
+/* 窄屏工具栏换行与控件全宽由 global.css 的 768px 规则统一兜底 */
 
 .config-tabs {
   margin-top: 8px;

@@ -143,12 +143,15 @@ async function loadDiag() {
 }
 </script>
 <style scoped>
-.gd{padding:16px}.v.warn{color: var(--text-warning)}.section-card{margin-bottom:16px}.info{display:flex;justify-content:space-between;padding:8px 0;border-bottom:1px solid var(--el-border-color-lighter)}
+.gd { padding: var(--spacing-page-narrow); }
+.v.warn { color: var(--text-warning); }
+.section-card { margin-bottom: var(--spacing-card-gap); }
+.info { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--el-border-color-lighter); }
 .net-hint{margin:0 0 8px;font-size:0.75rem;color:var(--text-secondary);line-height:1.5}
 /* S9: 1366×768 笔记本上本页纵向滚动达 647px。这里只压缩不重排：
  * 指标卡内边距/字号收紧，系统信息行间距减半，让首屏能看到「指标 + 系统信息 + 网络接口」。 */
 .gd :deep(.mcard .el-card__body) { padding: 10px 12px; }
 .gd :deep(.mcard .v) { font-size: 1.25rem; margin-top: 2px; }
 .gd .info { padding: 4px 0; }
-.diag-error { margin-bottom: 12px; }
+.diag-error { margin-bottom: var(--spacing-stack); }
 </style>

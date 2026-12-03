@@ -1,7 +1,7 @@
 .ota {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: var(--spacing-card-gap);
 }
 
 .section-card {
@@ -12,7 +12,7 @@
 .ota-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 20px;
+  gap: var(--spacing-card-gap);
 }
 @media (max-width: 768px) {
   .ota-grid {
