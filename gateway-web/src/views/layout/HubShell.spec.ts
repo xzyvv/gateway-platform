@@ -331,6 +331,18 @@ describe('HubShell 分组 + 受控卸载', () => {
     wrapper.unmount()
   })
 
+  it('旧页签名通过 aliases 打开宿主页签，并写入 ?sub= 定位分段', async () => {
+    const tabs = makeTabs().map((t) => (t.name === 'b' ? { ...t, aliases: ['legacy-b'] } : t))
+    m.route.query.tab = 'legacy-b'
+    const wrapper = mountShell(tabs)
+    await flushPromises()
+
+    // 旧页签已合并进 b：界面直接打开 b，地址栏改写成 b + sub=legacy-b
+    expect(wrapper.find('.probe-b').exists()).toBe(true)
+    expect(m.replace).toHaveBeenCalledWith({ query: { tab: 'b', sub: 'legacy-b' } })
+    wrapper.unmount()
+  })
+
   it('URL 带无效 tab（拼错）时把地址栏改写为实际显示的 tab', async () => {
     m.route.query.tab = 'nope'
     const wrapper = mountShell()

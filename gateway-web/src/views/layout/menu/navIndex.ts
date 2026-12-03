@@ -44,7 +44,7 @@ const navIndex: NavIndexItem[] = [
   // 菜单主名取 Hub 名，三个旧 Hub 名全部降为别名，旧习惯仍能搜到。
   { id: 'nav-perf-monitor', title: '运维监控', alias: '性能监控', icon: TrendCharts, target: '/ops' },
   { id: 'nav-comm-diag', title: '链路诊断', alias: '通信诊断', icon: Aim, target: '/ops?tab=connection-test' },
-  { id: 'nav-health-monitor', title: '健康检查', alias: '健康巡检', icon: FirstAidKit, target: '/ops?tab=gateway-diag' },
+  { id: 'nav-health-monitor', title: '健康诊断', alias: '健康检查 健康巡检', icon: FirstAidKit, target: '/ops?tab=gateway-diag' },
   // A6：原「异常码速查」页签已并入连接测试页的展开参考区，旧叫法登记为别名
   { id: 'nav-connection-test', title: '连接测试', alias: '异常码速查', icon: FirstAidKit, target: '/ops?tab=connection-test' },
   { id: 'nav-scheduled-tasks', title: '计划任务', icon: Timer, target: '/system?tab=scheduled-tasks' },
@@ -64,12 +64,12 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-device-groups', title: '设备分组', icon: CollectionTag, target: '/devices?tab=device-groups' },
   // R3：原「设备状态快照」页签并入健康评分页（作为「期望 vs 实测」子表），旧叫法登记为别名
   { id: 'nav-health-score', title: '设备健康评分', alias: '设备运维 设备影子 设备状态快照 期望 vs 实测', icon: FirstAidKit, target: '/devices?tab=health-score' },
-  { id: 'nav-bus-load', title: '总线负载', icon: DataLine, target: '/ops?tab=bus-load' },
+  { id: 'nav-bus-load', title: '运行观测', alias: '总线负载', icon: DataLine, target: '/ops?tab=bus-load' },
   { id: 'nav-data-compare', title: '区间对比', icon: Histogram, target: '/data?tab=data-compare' },
   { id: 'nav-formula-points', title: '虚拟点位', icon: Operation, target: '/points?tab=formula-points' },
   { id: 'nav-task-diagnosis', title: '采集诊断', icon: FirstAidKit, target: '/ops?tab=task-diagnosis' },
   { id: 'nav-uplink-tester', title: '上行测试', icon: Promotion, target: '/uplink?tab=uplink-tester' },
-  { id: 'nav-stats-report', title: '采集统计', icon: DataLine, target: '/ops?tab=stats-report' },
+  { id: 'nav-stats-report', title: '采集统计', icon: DataLine, target: '/ops?tab=bus-load&sub=stats-report' },
   { id: 'nav-data-buffering', title: '断连续传', icon: Connection, target: '/data?tab=data-buffering' },
   { id: 'nav-protocol-convert', title: '协议转换', icon: Switch, target: '/acquisition/console?tab=protocol-convert' },
   { id: 'nav-schedule-optimize', title: '调度优化', icon: Cpu, target: '/acquisition/comm-tuning?tab=schedule-optimize' },
@@ -80,28 +80,28 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-watchdog', title: '看门狗', icon: FirstAidKit, target: '/system?tab=watchdog' },
   { id: 'nav-data-compression', title: '数据压缩', icon: DataLine, target: '/data?tab=data-compression' },
   { id: 'nav-audit-log', title: '配置审计', icon: Document, target: '/system?tab=audit-log' },
-  { id: 'nav-point-clone', title: '点位克隆', icon: Collection, target: '/points?tab=point-clone' },
+  { id: 'nav-point-clone', title: '点位克隆', icon: Collection, target: '/points?tab=point-tools&sub=point-clone' },
   { id: 'nav-packet-capture', title: '报文捕获', icon: Monitor, target: '/acquisition/console?tab=packet-capture' },
   { id: 'nav-gantt-chart', title: '甘特图', icon: Collection, target: '/ops?tab=gantt-chart' },
   { id: 'nav-step-debug', title: '单步调试', icon: VideoPlay, target: '/acquisition/console?tab=step-debug' },
   { id: 'nav-config-io', title: '导入导出', icon: Document, target: '/system/config?tab=config-io' },
-  { id: 'nav-address-offset', title: '地址偏移', alias: '偏移换算', icon: Operation, target: '/points?tab=address-offset' },
-  { id: 'nav-config-health', title: '配置体检', icon: FirstAidKit, target: '/system/config?tab=config-health' },
+  { id: 'nav-address-offset', title: '地址偏移', alias: '偏移换算', icon: Operation, target: '/points?tab=point-tools&sub=address-offset' },
+  { id: 'nav-config-health', title: '配置体检', icon: FirstAidKit, target: '/ops?tab=gateway-diag&sub=config-health' },
   // B5：「参数同步」页签已并入「运行参数」（页内底部可折叠区块），入口改指宿主页；
   // 主名保留「参数同步」，别名补旧叫法，搜索仍能直接命中
   { id: 'nav-param-sync', title: '参数同步', alias: '总线参数同步 超时重试同步', icon: CopyDocument, target: '/system/config?tab=runtime-config' },
   { id: 'nav-packet-replay', title: '报文回放', icon: VideoCamera, target: '/acquisition/console?tab=packet-replay' },
-  { id: 'nav-find-replace', title: '查找替换', icon: Search, target: '/points?tab=find-replace' },
-  { id: 'nav-addr-calculator', title: '地址换算', alias: '地址计算器', icon: Operation, target: '/points?tab=addr-calculator' },
+  { id: 'nav-find-replace', title: '查找替换', icon: Search, target: '/points?tab=point-tools&sub=find-replace' },
+  { id: 'nav-addr-calculator', title: '地址换算', alias: '地址计算器', icon: Operation, target: '/points?tab=point-tools&sub=addr-calculator' },
   { id: 'nav-slave-scan', title: '从站扫描', icon: Search, target: '/acquisition/console?tab=slave-scan' },
   { id: 'nav-auto-detect', title: '参数探测', icon: MagicStick, target: '/acquisition/console?tab=auto-detect' },
   // 从站模拟已转为真实可用能力，搜索索引无条件登记（与调试台页签一致）
   { id: 'nav-slave-simulator', title: '从站模拟', icon: Connection, target: '/acquisition/console?tab=slave-simulator' },
   // A5：原「帧解析」页签已并入报文编辑页的离线解析区，旧叫法登记为别名
   { id: 'nav-packet-editor', title: '报文编辑', alias: '帧解析', icon: Edit, target: '/acquisition/console?tab=packet-editor' },
-  { id: 'nav-gateway-diag', title: '自诊断', icon: Cpu, target: '/ops?tab=gateway-diag' },
-  { id: 'nav-health-report', title: '健康报告', alias: '综合健康 处置问题', icon: FirstAidKit, target: '/ops?tab=health-report' },
-  { id: 'nav-fragment-import', title: '片段导入', alias: '配置片段', icon: CircleCheck, target: '/system/config?tab=fragment-import' },
+  { id: 'nav-gateway-diag', title: '自诊断', icon: Cpu, target: '/ops?tab=gateway-diag&sub=gateway-diag' },
+  { id: 'nav-health-report', title: '健康报告', alias: '综合健康 处置问题', icon: FirstAidKit, target: '/ops?tab=gateway-diag&sub=health-report' },
+  { id: 'nav-fragment-import', title: '片段导入', alias: '配置片段', icon: CircleCheck, target: '/system/config?tab=config-io&sub=fragment-import' },
   { id: 'nav-discover-wizard', title: '设备发现', icon: Search, target: '/devices?tab=discover-wizard' },
   { id: 'nav-cellular-status', title: '蜂窝网络状态', icon: Promotion, target: '/system?tab=cellular-status' },
   { id: 'nav-gpio-control', title: 'GPIO 控制', icon: Switch, target: '/system?tab=gpio-control' },
@@ -112,9 +112,10 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-disk-health', title: '磁盘健康', icon: Coin, target: '/ops?tab=disk-health' },
   // 以下补齐「Hub 有页签但搜索不到」的缺口（各 Hub 的首个页签已由裸路径条目覆盖，
   // 无需单独登记；守护测试见 navTargets.spec.ts）
-  { id: 'nav-point-trash', title: '已删除点位', icon: RefreshLeft, target: '/points?tab=point-trash' },
+  { id: 'nav-point-trash', title: '已删除点位', icon: RefreshLeft, target: '/points?tab=points&sub=point-trash' },
+  { id: 'nav-point-tools', title: '点位工具', alias: '地址工具 批量改点位', icon: Tools, target: '/points?tab=point-tools' },
   { id: 'nav-data-flow-trace', title: '链路追踪', icon: Share, target: '/data?tab=data-flow-trace' },
-  { id: 'nav-metrics-dashboard', title: '运行指标', icon: Monitor, target: '/ops?tab=metrics-dashboard' },
+  { id: 'nav-metrics-dashboard', title: '运行指标', icon: Monitor, target: '/ops?tab=bus-load&sub=metrics-dashboard' },
   // 从站模拟入口见上方 nav-slave-simulator（与协议调试台的从站模拟页签同一实现）。
   // 批量命令 / 设备批量导入已接入真实 API，回归「设备管理」Hub
   { id: 'nav-devices-batch-command', title: '批量命令', icon: Operation, target: '/devices?tab=batch-command' },

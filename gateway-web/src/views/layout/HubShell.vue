@@ -127,6 +127,11 @@ export interface HubTab {
    * 不设则按声明顺序。
    */
   pin?: boolean
+  /**
+   * 合并前的旧页签名：旧深链 ?tab=old 打开本页签，并写入 ?sub=old 交给内部
+   * SubTabPanel 定位分段。用于多页合并为一个页签后仍兼容旧书签与外部链接。
+   */
+  aliases?: string[]
 }
 
 /** 未显式指定分组时的分组名，保证单分组场景也能走分组渲染分支判断 */
@@ -259,9 +264,19 @@ function groupBodyId(name: string): string {
   return `hub-group-${name}`
 }
 
+/** 旧页签名 → 拥有它的合并页签 */
+function aliasOwner(name: string): HubTab | undefined {
+  return visibleTabs.value.find((t) => t.aliases?.includes(name))
+}
+
 function pickInitialTab(): string {
   const q = route.query.tab as string | undefined
   if (q && visibleTabs.value.some((t) => t.name === q)) return q
+  // 旧深链：?tab=health-report 等已合并的页签名，落到宿主页签（地址栏在 onMounted 改写）
+  if (q) {
+    const owner = aliasOwner(q)
+    if (owner) return owner.name
+  }
   return visibleTabs.value[0]?.name ?? props.fallbackTab
 }
 
@@ -288,7 +303,11 @@ async function selectTab(name: string): Promise<void> {
 }
 
 watch(activeTab, (tab) => {
-  if (tab !== route.query.tab) router.replace({ query: { ...route.query, tab } })
+  if (tab === route.query.tab) return
+  // 切换主页签时清掉上一个合并页留下的 ?sub=，避免地址栏残留无关分段
+  const rest = { ...route.query }
+  delete rest.sub
+  router.replace({ query: { ...rest, tab } })
 })
 
 // 顶栏面包屑补一层当前 tab；Hub 卸载时清空，避免离开后残留
@@ -312,6 +331,18 @@ function syncUrlTab(): void {
  */
 watch(() => route.query.tab, async (tab) => {
   if (typeof tab !== 'string' || tab === activeTab.value) return
+  // 旧页签名（合并前）：先改地址栏为「宿主页签 + sub」，再切 activeTab，
+  // 这样下面的 activeTab watcher 不会再把 sub 清掉
+  const owner = aliasOwner(tab)
+  if (owner) {
+    if (await confirmDiscardDirty(route.path)) {
+      await router.replace({ query: { ...route.query, tab: owner.name, sub: tab } })
+      activeTab.value = owner.name
+    } else {
+      syncUrlTab()
+    }
+    return
+  }
   // 无效 tab（拼错、旧链接、角色切换后已不可见的页签）：界面会静默回退到首个可见
   // tab，此时地址栏必须跟着改，否则刷新/分享会一次次落回同一个无效值
   if (!visibleTabs.value.some((t) => t.name === tab)) {
@@ -325,9 +356,16 @@ watch(() => route.query.tab, async (tab) => {
   }
 })
 
-// 首次进入就带着无效 tab：watch 不会为初始值触发，这里补一次同步
+// 首次进入就带着无效 tab 或旧页签名：watch 不会为初始值触发，这里补一次同步
 onMounted(() => {
-  if (typeof route.query.tab === 'string') syncUrlTab()
+  if (typeof route.query.tab !== 'string') return
+  const q = route.query.tab
+  const owner = aliasOwner(q)
+  if (owner) {
+    router.replace({ query: { ...route.query, tab: owner.name, sub: q } })
+    return
+  }
+  syncUrlTab()
 })
 
 /**

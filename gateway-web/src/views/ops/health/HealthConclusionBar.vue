@@ -65,7 +65,7 @@ const generatedAt = computed(() => {
 const router = useRouter()
 
 function goReport() {
-  router.push({ path: '/ops', query: { tab: 'health-report' } })
+  router.push({ path: '/ops', query: { tab: 'gateway-diag', sub: 'health-report' } })
 }
 </script>
 

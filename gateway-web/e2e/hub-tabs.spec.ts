@@ -2,7 +2,7 @@ import { test, expect, type Page, type Response as PlaywrightResponse } from '@p
 import { loginViaForm, stubLanDiscovery } from './helpers'
 
 /**
- * 全量 Hub 页签巡游（10 Hub / 66 页签）。
+ * 全量 Hub 页签巡游（10 Hub / 57 页签）。
  *
  * tabs 的 name/label 与各 Hub 组件中的 tabs/allTabs 定义一一对应；这里保留一份
  * E2E 清单而非从 DOM 动态发现，才能拦住「页签意外消失」。每组只做只读 GET，
@@ -50,12 +50,8 @@ const HUBS: HubDefinition[] = [
     title: '点位管理',
     tabs: [
       { name: 'points', label: '点位清单' },
-      { name: 'point-trash', label: '已删除点位' },
       { name: 'formula-points', label: '虚拟点位' },
-      { name: 'point-clone', label: '点位克隆' },
-      { name: 'find-replace', label: '查找替换' },
-      { name: 'addr-calculator', label: '地址换算' },
-      { name: 'address-offset', label: '地址偏移' },
+      { name: 'point-tools', label: '点位工具' },
     ],
   },
   {
@@ -111,9 +107,7 @@ const HUBS: HubDefinition[] = [
       { name: 'wizard', label: '部署向导' },
       { name: 'runtime-config', label: '运行参数' },
       { name: 'config-versions', label: '版本历史' },
-      { name: 'config-health', label: '配置体检' },
       { name: 'config-io', label: '导入导出' },
-      { name: 'fragment-import', label: '片段导入' },
     ],
   },
   {
@@ -155,16 +149,13 @@ const HUBS: HubDefinition[] = [
     title: '运维监控',
     tabs: [
       // 空配置没有总线卡片；负载页的「刷新」工具栏是其正常短空态锚点
-      { name: 'bus-load', label: '总线负载', emptyStateMarker: '刷新' },
+      { name: 'bus-load', label: '运行观测', emptyStateMarker: '刷新' },
       { name: 'task-diagnosis', label: '采集诊断' },
-      { name: 'stats-report', label: '采集统计' },
-      { name: 'metrics-dashboard', label: '运行指标' },
       { name: 'queue-triage', label: '队列排障' },
       { name: 'gantt-chart', label: '采集甘特图' },
       { name: 'connection-test', label: '连接测试' },
       { name: 'disk-health', label: '磁盘健康' },
-      { name: 'gateway-diag', label: '自诊断' },
-      { name: 'health-report', label: '健康报告' },
+      { name: 'gateway-diag', label: '健康诊断' },
     ],
   },
 ]

@@ -63,6 +63,6 @@ describe('HealthConclusionBar', () => {
   it('点「查看健康报告」深链到运维 › 健康报告页签', async () => {
     const wrapper = mount(HealthConclusionBar, { props: { problems: [], status: statusOk } })
     await wrapper.get('.hcb-link').trigger('click')
-    expect(m.push).toHaveBeenCalledWith({ path: '/ops', query: { tab: 'health-report' } })
+    expect(m.push).toHaveBeenCalledWith({ path: '/ops', query: { tab: 'gateway-diag', sub: 'health-report' } })
   })
 })

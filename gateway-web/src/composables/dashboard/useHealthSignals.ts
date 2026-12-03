@@ -69,7 +69,7 @@ const PROBLEM_ACTION: Record<string, { action: string; to: HealthSignal['to'] }>
   },
   QUEUE_LOCAL_HISTORY: {
     action: '查看健康报告',
-    to: { path: '/ops', query: { tab: 'health-report' } },
+    to: { path: '/ops', query: { tab: 'gateway-diag', sub: 'health-report' } },
   },
   BUS_ALL_OFFLINE: { action: '查看设备管理', to: { path: '/devices' } },
   BUS_PARTIAL_OFFLINE: { action: '查看设备管理', to: { path: '/devices' } },
@@ -91,7 +91,7 @@ const PROBLEM_ACTION: Record<string, { action: string; to: HealthSignal['to'] }>
 
 const DEFAULT_PROBLEM_ACTION = {
   action: '查看健康报告',
-  to: { path: '/ops', query: { tab: 'health-report' } },
+  to: { path: '/ops', query: { tab: 'gateway-diag', sub: 'health-report' } },
 }
 
 /**
@@ -148,7 +148,7 @@ export function buildHealthSignals({
       title: `网关健康状态：${label}`,
       detail: `后端健康聚合判定为「${label}」，组件明细与处置建议见健康报告。`,
       action: '查看健康报告',
-      to: { path: '/ops', query: { tab: 'health-report' } },
+      to: { path: '/ops', query: { tab: 'gateway-diag', sub: 'health-report' } },
     })
   }
 
@@ -163,7 +163,7 @@ export function buildHealthSignals({
       title: `配置问题：${issue.category}`,
       detail: `${issue.target} —— ${issue.description}。${issue.suggestion}`,
       action: '去配置体检',
-      to: { path: '/system/config', query: { tab: 'config-health' } },
+      to: { path: '/ops', query: { tab: 'gateway-diag', sub: 'config-health' } },
     })
   }
   if (cfgProblems.length > 3) {
@@ -173,7 +173,7 @@ export function buildHealthSignals({
       title: `另有 ${cfgProblems.length - 3} 项配置问题`,
       detail: '总览只展示最前面的 3 条，完整清单与一键修复在配置体检页。',
       action: '查看全部配置问题',
-      to: { path: '/system/config', query: { tab: 'config-health' } },
+      to: { path: '/ops', query: { tab: 'gateway-diag', sub: 'config-health' } },
     })
   }
 

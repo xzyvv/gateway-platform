@@ -51,8 +51,8 @@ const GROUP_CORE: TourRoute[] = [
 
 const GROUP_DATA: TourRoute[] = [
   { path: '/points', finalUrl: /\/points(\?.*)?$/, docTitle: '点位管理' },
-  // 旧「地址换算」Hub → 点位管理 › 地址换算
-  { path: '/points/address-tools', finalUrl: /\/points\?tab=addr-calculator$/, docTitle: '点位管理' },
+  // 旧「地址换算」Hub → 点位管理 › 点位工具 › 地址换算
+  { path: '/points/address-tools', finalUrl: /\/points\?tab=point-tools&sub=addr-calculator$/, docTitle: '点位管理' },
   { path: '/acquisition/tester', finalUrl: /\/acquisition\/tester(\?.*)?$/, docTitle: '点位读写' },
   { path: '/acquisition/console', finalUrl: /\/acquisition\/console(\?.*)?$/, docTitle: '协议调试台' },
   { path: '/acquisition/comm-tuning', finalUrl: /\/acquisition\/comm-tuning(\?.*)?$/, docTitle: '采集调优' },

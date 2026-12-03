@@ -84,7 +84,7 @@ describe('buildHealthSignals（基于健康聚合报告）', () => {
     const list = build({
       report: report({ status: 'degraded', problems: [problem('warning', 'NEW_CODE')] }),
     })
-    expect(list[0]!.to).toEqual({ path: '/ops', query: { tab: 'health-report' } })
+    expect(list[0]!.to).toEqual({ path: '/ops', query: { tab: 'gateway-diag', sub: 'health-report' } })
   })
 
   it('info 级问题（如 OTA 升级中）按提醒展示，不静默丢弃', () => {
@@ -142,7 +142,7 @@ describe('buildHealthSignals（基于健康聚合报告）', () => {
     expect(s.detail).toContain('改成已有模板')
     // info 属于改进建议，不该出现在「需要关注」里
     expect(list.some((x) => x.id.startsWith('cfg-') && x.id !== 'cfg-tpl_missing_a')).toBe(false)
-    expect(s.to).toEqual({ path: '/system/config', query: { tab: 'config-health' } })
+    expect(s.to).toEqual({ path: '/ops', query: { tab: 'gateway-diag', sub: 'config-health' } })
   })
 
   it('配置问题超过 3 条时只列前 3 条并给汇总入口', () => {

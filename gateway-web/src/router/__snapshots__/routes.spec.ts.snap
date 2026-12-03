@@ -131,7 +131,7 @@ exports[`路由元数据 > meta 快照：路径 → 标题 / 管理员标记 / �
   {
     "lazy": false,
     "path": "/points/address-tools",
-    "redirect": "/points?tab=addr-calculator",
+    "redirect": "/points?tab=point-tools&sub=addr-calculator",
     "requireAdmin": false,
     "title": null,
   },
