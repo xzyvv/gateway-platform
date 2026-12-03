@@ -409,10 +409,23 @@ background: linear-gradient(90deg, var(--color-primary) 0%, var(--color-accent) 
 | 断点 | 用途 |
 |------|------|
 | `1440px` | 主内容留白收紧（`--spacing-page-narrow`）、Config 图标布局 |
-| `1280px` | Sidebar / HubShell 导航紧凑化；原 Hub 1024px、Overview/BatchReadTest 1200px 归并到此；Hub 副标题同档隐藏 |
+| `1280px` | Sidebar / HubShell 导航紧凑化；原 Hub 1024px、Overview/BatchReadTest 1200px 归并到此；Hub 副标题同档隐藏；右侧检查器的最低启用宽度 |
+| `1600px` | HubShell 右侧检查器由常驻列（380px）切换为右侧抽屉（400px） |
 | `768px` | 单列布局、抽屉导航、筛选区换行与控件全宽 |
 | `1200px`（仅 Topbar / WsStatusBadge） | 顶栏控件按优先级隐藏的局部例外，不作为页面布局断点 |
 | `max-height: 800px` | Overview 等低高度视口压缩规则，统一高度断点，不与宽度断点混用 |
+
+### 10.2 右侧检查器（2026-12）
+
+设备的编辑、点位的新增/编辑在宽屏不再弹模态框，而是投递到 HubShell 的第三栏（`#hub-inspector-target`）：
+
+| 视口 | 行为 |
+|------|------|
+| ≥ 1600px | 常驻第三栏，宽 380px，内容区与列表同屏对照 |
+| 1280–1600px | 右侧抽屉，宽 400px（最大 92vw），避免压缩内容区 |
+| < 1280px | 不出现检查器，页面回退到原有 `el-dialog` |
+
+检查器内容随页面卸载而移除；无内容时第三栏宽度为 0，不影响现有两栏布局。
 
 ---
 

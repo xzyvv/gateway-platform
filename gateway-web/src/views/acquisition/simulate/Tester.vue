@@ -85,7 +85,7 @@ import { confirmPointWrite, usePointWrite } from '@/composables/data/usePointWri
 import { getProtocolDiag } from '@/api/acquisition/protocols'
 import type { DeviceConfig, PointConfig } from '@/api/types'
 import { recordRead as recordDeviceRead } from '@/utils/device/deviceComms'
-import { useSharedDebugTarget } from '@/composables/acquisition/useDebugTargets'
+import { useObjectSession } from '@/composables/acquisition/useObjectSession'
 import { useProtocolGates } from '@/composables/acquisition/useProtocolGates'
 import { extractErrorMessage } from '@/utils/error/errorHandler'
 import { withDiagHint } from '@/utils/error/diagHints'
@@ -108,9 +108,8 @@ const { writeOnce } = usePointWrite()
 
 const devices = ref<DeviceConfig[]>([])
 const points = ref<PointConfig[]>([])
-// 共享调试目标（审查#5）：与参数探测 / 从站扫描等页共用同一台设备选择
-const { selectedDeviceId: selectedDevice } = useSharedDebugTarget()
-const selectedPoint = ref('')
+// 统一对象会话：设备与点位都来自跨页共享目标，并同步到地址栏（?device=&point=）
+const { device: selectedDevice, point: selectedPoint } = useObjectSession()
 const devicesLoading = ref(false)
 const pointsLoading = ref(false)
 // 协议能力门控（口径见 useProtocolGates）：能力未知一律按不支持处理
@@ -192,6 +191,8 @@ async function onDeviceChange(id: string) {
     const data = await listPoints(id)
     if (!isCurrent(seq)) return
     points.value = data
+    // 深链带来的点位若不属于当前设备：清空，避免按旧 ID 发起读写
+    if (selectedPoint.value && !data.some((p) => p.id === selectedPoint.value)) selectedPoint.value = ''
   } catch {
     if (isCurrent(seq)) points.value = []
   } finally {

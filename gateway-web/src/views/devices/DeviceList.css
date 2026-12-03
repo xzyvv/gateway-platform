@@ -36,32 +36,6 @@
   width: 200px;
 }
 
-/* ===== 模板选择器（S3）=====
- * 下拉项右侧展示「协议 · N 点位」，让用户在选择阶段就知道这个模板会采哪些点；
- * 输入框下的一行提示解释模板作用，模板库为空时改为红色告警文案。
- */
-.tpl-opt-meta {
-  float: right;
-  margin-left: 16px;
-  font-size: 0.75rem;
-  color: var(--text-placeholder);
-}
-.tpl-hint {
-  margin-top: 4px;
-  font-size: 0.75rem;
-  line-height: 1.5;
-  color: var(--text-secondary);
-}
-.tpl-hint--err {
-  color: var(--text-danger);
-}
-/* 无总线时的直达入口：让用户从设备弹窗一键跳到运行参数新增总线 */
-.tpl-hint__link {
-  margin-left: 6px;
-  color: var(--color-primary);
-  text-decoration: underline;
-}
-
 /* 来自 Dashboard 跳转定位的高亮行（蓝边 + 浅蓝背景） */
 .device-table .el-table__row.is-highlighted td {
   background: var(--color-primary-lightest) !important;

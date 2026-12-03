@@ -1,0 +1,127 @@
+<template>
+  <el-form ref="formRef" :model="form" :rules="rules" label-width="90px" class="device-form">
+    <el-form-item label="设备名称" prop="name">
+      <el-input v-model="form.name" placeholder="请输入设备名称">
+        <template #prefix><el-icon><Cpu /></el-icon></template>
+      </el-input>
+    </el-form-item>
+    <el-form-item label="模板" prop="template">
+      <!-- S3: 改为下拉选择。原自由文本框 placeholder 给的是文件名，后端却按模板 name 查找，
+           照填必失败；改为直接从后端模板库选，顺带展示协议与点位数。 -->
+      <el-select
+        v-model="form.template"
+        filterable
+        allow-create
+        default-first-option
+        :loading="templatesLoading"
+        placeholder="选择设备模板（决定采集哪些点位）"
+        style="width: 100%"
+        @change="applyTemplateProtocol"
+      >
+        <el-option v-for="t in templates" :key="t.name" :label="t.name" :value="t.name">
+          <span>{{ t.name }}</span>
+          <span class="tpl-opt-meta">{{ t.protocol || '—' }} · {{ (t.points || []).length }} 点位</span>
+        </el-option>
+      </el-select>
+      <div v-if="templateLoadError" class="tpl-hint tpl-hint--err">{{ templateLoadError }}</div>
+      <div v-else class="tpl-hint">模板决定该设备采集的点位清单；可选模板来自网关的模板库。</div>
+    </el-form-item>
+    <el-form-item label="总线" prop="bus">
+      <!-- N1: 改为下拉选择。原自由文本框填错总线名仍能保存成功，
+           后端按 bus 建不出采集器，设备永远采不到数据。 -->
+      <BusSelect
+        v-model="form.bus"
+        :options="busSelectOptions"
+        filterable
+        :loading="busesLoading"
+        :width="'100%'"
+        placeholder="选择设备挂载的总线（来自运行参数）"
+      />
+      <div v-if="busLoadError" class="tpl-hint tpl-hint--err">
+        {{ busLoadError }}
+        <router-link class="tpl-hint__link" to="/system/config?tab=runtime-config">去新增总线</router-link>
+      </div>
+      <div v-else class="tpl-hint">总线决定设备的物理连接；可选总线来自「系统设置 → 运行参数」。</div>
+    </el-form-item>
+    <el-form-item label="协议" prop="protocol">
+      <!-- N2: 协议由模板决定。原可单独选择，与模板不一致时会按错误协议读寄存器，
+           整台设备全点位失败；现置只读，随模板自动带出。 -->
+      <el-input
+        :model-value="form.protocol ? (protocolLabel[form.protocol] || form.protocol) : ''"
+        disabled
+        placeholder="选择模板后自动带出"
+      />
+      <div class="tpl-hint">协议由模板决定，不可单独修改。</div>
+    </el-form-item>
+    <el-form-item label="设备地址" prop="address">
+      <el-input v-model="form.address" :placeholder="protocolAddressPlaceholder(form.protocol)">
+        <template #prefix><el-icon><Location /></el-icon></template>
+      </el-input>
+    </el-form-item>
+    <el-form-item v-if="form.protocol === 'modbus'" label="从站地址" prop="slave_id">
+      <el-input-number v-model="form.slave_id" :min="1" :max="247" controls-position="right" placeholder="1-247（可选）" style="width: 100%" />
+    </el-form-item>
+    <el-form-item label="采集周期" prop="interval">
+      <el-input-number v-model="form.interval" :min="1" controls-position="right" placeholder="留空使用模板默认" style="width: 100%" />
+      <span style="margin-left: 8px; color: var(--text-secondary); font-size: 0.75rem">单位：秒；留空则使用模板默认周期</span>
+    </el-form-item>
+    <el-form-item label="分组">
+      <el-input v-model="form.group" placeholder="如: 1号楼/机房A（可选）" clearable>
+        <template #prefix><el-icon><CollectionTag /></el-icon></template>
+      </el-input>
+    </el-form-item>
+    <el-form-item label="标签">
+      <el-select v-model="form.tags" multiple filterable allow-create default-first-option placeholder="输入标签后回车新增（可选）" style="width: 100%" />
+    </el-form-item>
+  </el-form>
+</template>
+
+<script setup lang="ts">
+/**
+ * 设备表单体（不含标题与底部按钮）。
+ *
+ * 弹窗（DeviceList 窄屏）与右侧检查器（宽屏）共用同一份字段与校验，
+ * 上下文由 DeviceList 通过 deviceFormContextKey 注入。
+ */
+import { inject } from 'vue'
+import BusSelect from '@/components/industrial/BusSelect.vue'
+import { deviceFormContextKey } from '../deviceFormContext'
+
+const ctx = inject(deviceFormContextKey, null)
+if (!ctx) throw new Error('DeviceForm 必须在 DeviceList 内使用（缺少设备表单上下文）')
+
+const {
+  form, formRef, rules, templates, templatesLoading, templateLoadError,
+  busSelectOptions, busesLoading, busLoadError,
+  protocolLabel, protocolAddressPlaceholder, applyTemplateProtocol,
+} = ctx
+
+// 模板用字符串 ref="formRef" 反向绑定该 Ref，脚本侧不直接读取；
+// noUnusedLocals 不把字符串 ref 计入「已使用」，故显式取值。
+void formRef
+</script>
+
+<style scoped>
+/* 模板选择器：下拉项右侧展示「协议 · N 点位」，输入框下一行解释模板作用 */
+.tpl-opt-meta {
+  float: right;
+  margin-left: 16px;
+  font-size: 0.75rem;
+  color: var(--text-placeholder);
+}
+.tpl-hint {
+  margin-top: 4px;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-secondary);
+}
+.tpl-hint--err {
+  color: var(--text-danger);
+}
+/* 无总线时的直达入口：让用户从设备表单一键跳到运行参数新增总线 */
+.tpl-hint__link {
+  margin-left: 6px;
+  color: var(--color-primary);
+  text-decoration: underline;
+}
+</style>

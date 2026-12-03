@@ -74,6 +74,15 @@
         <component v-else :is="currentTab.component" :key="currentTab.name" />
       </div>
     </div>
+
+    <!-- 右侧检查器：页面通过 Teleport 投递内容（设备/点位编辑等）。
+         无内容时宽度收为 0，不改变现有两栏布局；有内容时在宽屏作为第三栏，
+         1280–1600px 退化为右侧抽屉，更窄由页面自行回退到弹窗。 -->
+    <aside class="hub-inspector" :class="{ open: inspectorHostOpen }" aria-label="详情检查器">
+      <div id="hub-inspector-target" class="hub-inspector-target">
+        <slot name="inspector" />
+      </div>
+    </aside>
   </div>
 </template>
 
@@ -112,6 +121,7 @@ import { useAuthStore } from '@/stores/auth'
 import { confirmDiscardDirty } from '@/utils/storage/dirtyGuard'
 import { setHubTabLabel } from '@/composables/core/useHubContext'
 import { globalGet, globalSet } from '@/utils/storage/gatewayStorage'
+import { inspectorHostOpen } from '@/composables/core/useInspector'
 
 export interface HubTab {
   name: string
@@ -490,6 +500,46 @@ watch(visibleTabs, (list) => {
   text-overflow: ellipsis;
 }
 .hub-content { min-width: 0; }
+
+/* 第三栏：检查器。无内容时 0 宽（布局与改造前一致），有内容时 380px 常驻列 */
+.hub-inspector {
+  flex: 0 0 0;
+  width: 0;
+  overflow: hidden;
+  transition: flex-basis 0.18s ease, width 0.18s ease;
+}
+.hub-inspector.open {
+  flex: 0 0 380px;
+  width: 380px;
+  align-self: stretch;
+  border-left: 1px solid var(--border-light);
+}
+.hub-inspector-target {
+  height: 100%;
+  min-height: 0;
+}
+/* 中等宽度：第三栏改为右侧抽屉，避免把内容区压到无法阅读 */
+@media (max-width: 1600px) {
+  .hub-inspector.open {
+    position: fixed;
+    top: 60px;
+    right: 0;
+    bottom: 0;
+    z-index: 1900;
+    width: 400px;
+    max-width: 92vw;
+    flex: none;
+    padding: 0;
+    border-left: 1px solid var(--border-light);
+    background: var(--el-bg-color);
+    box-shadow: var(--el-box-shadow-dark, 0 8px 24px rgba(0, 0, 0, 0.18));
+    overflow-y: auto;
+  }
+}
+/* 窄屏不出现检查器（页面回退到弹窗），避免遮挡内容 */
+@media (max-width: 1279px) {
+  .hub-inspector { display: none; }
+}
 
 /* 中等窄屏（1280px）：左侧分组导航紧凑化，为内容区腾出空间。
  * 1366×768 + 125% 缩放下有效视口 ~1093px，HubShell nav 从 168px → 124px，

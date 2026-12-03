@@ -48,11 +48,11 @@ vi.mock('@/composables/data/usePointWrite', () => ({
   usePointWrite: () => ({ writeOnce }),
   confirmPointWrite,
 }))
-vi.mock('@/composables/acquisition/useDebugTargets', async () => {
-  // 共享调试目标：真实实现会在设备列表就绪后回退到第一台设备，这里直接给
+vi.mock('@/composables/acquisition/useObjectSession', async () => {
+  // 统一对象会话：真实实现会在设备列表就绪后回退到第一台设备，这里直接给
   // 「已选中 dev-1」这一稳定前提，让测试聚焦在读写行为本身
   const { ref } = await vi.importActual<typeof import('vue')>('vue')
-  return { useSharedDebugTarget: () => ({ selectedDeviceId: ref('dev-1') }) }
+  return { useObjectSession: () => ({ device: ref('dev-1'), point: ref('') }) }
 })
 
 import Tester from './Tester.vue'

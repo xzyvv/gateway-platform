@@ -131,8 +131,23 @@
 
     <PointsCopyDialog v-model="showCopy" :devices="devices" :selected-device="selectedDevice" :selected-device-name="currentDeviceName" :points="points" @copied="loadPoints" />
 
-    <!-- 单点新增/编辑弹窗：表单模型与回调由本页 provide，弹窗侧 inject -->
-    <PointsFormDialog />
+    <!-- 单点新增/编辑：窄屏用弹窗，宽屏用右侧检查器；表单模型与回调由本页 provide -->
+    <PointsFormDialog v-if="!inspectorMode" />
+
+    <SideInspector
+      v-if="inspectorMode && showForm"
+      :title="formMode === 'create' ? '新增点位' : '编辑点位'"
+      :subtitle="`继承设备「${currentDeviceName}」的总线与协议`"
+      @close="formGuard.close()"
+    >
+      <PointsFormBody />
+      <template #footer>
+        <el-button @click="formGuard.close()">取消</el-button>
+        <el-button type="primary" :loading="submitting" @click="submitPoint">
+          {{ formMode === 'create' ? '创建' : '保存' }}
+        </el-button>
+      </template>
+    </SideInspector>
 
     <PointsBatchEditDialog v-model="showBatchEdit" :selection="selection" :selected-device="selectedDevice" @edited="loadPoints" />
     <PointsGenerateDialog v-model="showGen" :device-id="selectedDevice" :device-name="currentDeviceName" :devices="devices" @generated="loadPoints" />
@@ -148,12 +163,15 @@ import { useTablePager } from '@/composables/core/useTablePager'
 import { useQueryState } from '@/composables/core/useQueryState'
 import { useColumnPrefs } from '@/composables/core/useTablePrefs'
 import { usePermission } from '@/composables/auth/usePermission'
+import { useInspectorMode } from '@/composables/core/useInspector'
+import SideInspector from '@/views/layout/SideInspector.vue'
 import TablePrefsMenu from '@/components/TablePrefsMenu.vue'
 // 必须显式 import：这些文件在 src/views/points/dialogs/ 下，而 unplugin-vue-components
 // 默认只扫 src/components/，扫不到就只在控制台留一条 Failed to resolve component，
 // 按钮点得动但弹窗永远不出现（静默失效）。
 import PointsCopyDialog from './dialogs/PointsCopyDialog.vue'
 import PointsFormDialog from './dialogs/PointsFormDialog.vue'
+import PointsFormBody from './dialogs/PointsFormBody.vue'
 import PointsBatchEditDialog from './dialogs/PointsBatchEditDialog.vue'
 import PointsGenerateDialog from './dialogs/PointsGenerateDialog.vue'
 import { pointFormContextKey } from './pointFormContext'
@@ -185,6 +203,9 @@ const canWritePoint = computed(() => can('point.write'))
 // 未保存更改守卫：新增/编辑点位弹窗。弹窗级拦 X/ESC/取消；scope 桥接路由级注册表，
 // 弹窗开着跳路由 / 切 Hub tab 仍被 router.beforeEach / HubShell 拦截。
 const formGuard = useDialogDirtyGuard(showForm, () => pointForm, { scope: route.path })
+
+/** 宽屏启用右侧检查器；窄屏保留原弹窗 */
+const inspectorMode = useInspectorMode()
 
 // 单点表单弹窗（PointsFormDialog.vue）的上下文：表单模型是 reactive 对象，
 // 弹窗模板里的 v-model 会直接改它的字段——走 props 下发会被 vue/no-mutating-props

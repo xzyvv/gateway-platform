@@ -65,86 +65,43 @@
 
     <DeviceDiscoverDialog v-model="showDiscover" :protocol-options="protocolOptions" :devices="devices" @add="onDiscoverAdd" />
 
-    <el-dialog v-model="showCreate" :title="editing ? '编辑设备' : '新增设备'" width="520px" :before-close="formGuard.beforeClose" @open="onDialogOpen">
-      <el-form ref="formRef" :model="form" :rules="rules" label-width="90px" class="device-form">
-        <el-form-item label="设备名称" prop="name">
-          <el-input v-model="form.name" placeholder="请输入设备名称">
-            <template #prefix><el-icon><Cpu /></el-icon></template>
-          </el-input>
-        </el-form-item>
-        <el-form-item label="模板" prop="template">
-          <!-- S3: 改为下拉选择。原自由文本框 placeholder 给的是文件名，后端却按模板 name 查找，
-               照填必失败；改为直接从后端模板库选，顺带展示协议与点位数。 -->
-          <el-select
-            v-model="form.template"
-            filterable
-            allow-create
-            default-first-option
-            :loading="templatesLoading"
-            placeholder="选择设备模板（决定采集哪些点位）"
-            style="width: 100%"
-            @change="applyTemplateProtocol"
-          >
-            <el-option v-for="t in templates" :key="t.name" :label="t.name" :value="t.name">
-              <span>{{ t.name }}</span>
-              <span class="tpl-opt-meta">{{ t.protocol || '—' }} · {{ (t.points || []).length }} 点位</span>
-            </el-option>
-          </el-select>
-          <div v-if="templateLoadError" class="tpl-hint tpl-hint--err">{{ templateLoadError }}</div>
-          <div v-else class="tpl-hint">模板决定该设备采集的点位清单；可选模板来自网关的模板库。</div>
-        </el-form-item>
-        <el-form-item label="总线" prop="bus">
-          <!-- N1: 改为下拉选择。原自由文本框填错总线名仍能保存成功，
-               后端按 bus 建不出采集器，设备永远采不到数据。 -->
-          <BusSelect
-            v-model="form.bus"
-            :options="busSelectOptions"
-            filterable
-            :loading="busesLoading"
-            :width="'100%'"
-            placeholder="选择设备挂载的总线（来自运行参数）"
-          />
-          <div v-if="busLoadError" class="tpl-hint tpl-hint--err">
-            {{ busLoadError }}
-            <router-link class="tpl-hint__link" to="/system/config?tab=runtime-config">去新增总线</router-link>
-          </div>
-          <div v-else class="tpl-hint">总线决定设备的物理连接；可选总线来自「系统设置 → 运行参数」。</div>
-        </el-form-item>
-        <el-form-item label="协议" prop="protocol">
-          <!-- N2: 协议由模板决定。原可单独选择，与模板不一致时会按错误协议读寄存器，
-               整台设备全点位失败；现置只读，随模板自动带出。 -->
-          <el-input
-            :model-value="form.protocol ? (protocolLabel[form.protocol] || form.protocol) : ''"
-            disabled
-            placeholder="选择模板后自动带出"
-          />
-          <div class="tpl-hint">协议由模板决定，不可单独修改。</div>
-        </el-form-item>
-        <el-form-item label="设备地址" prop="address">
-          <el-input v-model="form.address" :placeholder="protocolAddressPlaceholder(form.protocol)">
-            <template #prefix><el-icon><Location /></el-icon></template>
-          </el-input>
-        </el-form-item>
-        <el-form-item v-if="form.protocol === 'modbus'" label="从站地址" prop="slave_id">
-          <el-input-number v-model="form.slave_id" :min="1" :max="247" controls-position="right" placeholder="1-247（可选）" style="width: 100%" />
-        </el-form-item>
-        <el-form-item label="采集周期" prop="interval">
-          <el-input-number v-model="form.interval" :min="1" controls-position="right" placeholder="留空使用模板默认" style="width: 100%" />
-          <span style="margin-left: 8px; color: var(--text-secondary); font-size: 0.75rem">单位：秒；留空则使用模板默认周期</span>
-        </el-form-item>
-        <el-form-item label="分组">
-          <el-input v-model="form.group" placeholder="如: 1号楼/机房A（可选）" clearable>
-            <template #prefix><el-icon><CollectionTag /></el-icon></template>
-          </el-input>
-        </el-form-item>
-        <el-form-item label="标签">
-          <el-select v-model="form.tags" multiple filterable allow-create default-first-option placeholder="输入标签后回车新增（可选）" style="width: 100%" />
-        </el-form-item>
-      </el-form>
+    <!-- 宽屏：设备表单放进右侧检查器，与列表同屏对照；点击 X/取消走同一脏检查 -->
+    <SideInspector
+      v-if="inspectorMode && showCreate"
+      :title="editing ? '编辑设备' : '新增设备'"
+      :subtitle="editing ? '修改后保存即下发；测试连接不落盘' : '设备 ID 将按名称自动派生'"
+      @close="formGuard.close()"
+    >
+      <DeviceForm />
       <template #footer>
-        <el-button @click="formGuard.close()"><el-icon><Close /></el-icon> 取消</el-button>
-        <el-button :loading="testingConn" @click="testDeviceConn"><el-icon><Connection /></el-icon> 测试连接</el-button>
-        <el-button type="primary" :loading="saving" @click="saveDevice"><el-icon><Check /></el-icon> 保存</el-button>
+        <DeviceFormActions
+          :saving="saving"
+          :testing-conn="testingConn"
+          @cancel="formGuard.close()"
+          @test="testDeviceConn"
+          @save="saveDevice"
+        />
+      </template>
+    </SideInspector>
+
+    <!-- 窄屏（<1280px）：保留原有弹窗交互 -->
+    <el-dialog
+      v-if="!inspectorMode"
+      v-model="showCreate"
+      :title="editing ? '编辑设备' : '新增设备'"
+      width="520px"
+      :before-close="formGuard.beforeClose"
+      @open="onDialogOpen"
+    >
+      <DeviceForm />
+      <template #footer>
+        <DeviceFormActions
+          :saving="saving"
+          :testing-conn="testingConn"
+          @cancel="formGuard.close()"
+          @test="testDeviceConn"
+          @save="saveDevice"
+        />
       </template>
     </el-dialog>
 
@@ -159,7 +116,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref, watch, onMounted } from 'vue'
+import { computed, provide, ref, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDevices } from '@/composables/devices/useDevices'
 import { useTablePager } from '@/composables/core/useTablePager'
@@ -167,9 +124,14 @@ import { useQueryState } from '@/composables/core/useQueryState'
 import { useColumnPrefs } from '@/composables/core/useTablePrefs'
 import { usePermission } from '@/composables/auth/usePermission'
 import TablePrefsMenu from '@/components/TablePrefsMenu.vue'
-import BusSelect, { type BusOption } from '@/components/industrial/BusSelect.vue'
+import type { BusOption } from '@/components/industrial/BusSelect.vue'
+import { useInspectorMode } from '@/composables/core/useInspector'
+import SideInspector from '@/views/layout/SideInspector.vue'
 import DeviceAssetDialog from './dialogs/DeviceAssetDialog.vue'
 import DeviceDiscoverDialog from './dialogs/DeviceDiscoverDialog.vue'
+import DeviceForm from './dialogs/DeviceForm.vue'
+import DeviceFormActions from './dialogs/DeviceFormActions.vue'
+import { deviceFormContextKey } from './deviceFormContext'
 import {
   usePointBackoff,
   lastGoodByDevice,
@@ -215,6 +177,21 @@ const busSelectOptions = computed<BusOption[]>(() =>
     meta: protocolLabel[b.protocol] || b.protocol,
   })),
 )
+
+/** 设备表单在弹窗（窄屏）与检查器（宽屏）间共用同一份模型与选项 */
+provide(deviceFormContextKey, {
+  form, formRef, rules, templates, templatesLoading, templateLoadError,
+  busSelectOptions, busesLoading, busLoadError,
+  protocolLabel, protocolAddressPlaceholder, applyTemplateProtocol,
+})
+
+/** 宽屏启用右侧检查器；窄屏保留原弹窗 */
+const inspectorMode = useInspectorMode()
+
+// 检查器没有 el-dialog 的 @open 事件：打开时手动执行原有的选项刷新与模板回填
+watch(showCreate, (open) => {
+  if (open && inspectorMode.value) onDialogOpen()
+})
 
 // 按钮级权限：写操作（新增/编辑/删除）仅 device.write 可见
 const { can } = usePermission()

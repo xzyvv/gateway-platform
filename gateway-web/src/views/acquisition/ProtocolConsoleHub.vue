@@ -8,9 +8,9 @@
     fallback-tab="register-scan"
     keep-alive
   >
-    <!-- 统一调试台的目标条：先选总线目标，再用左侧分组页签选动作 -->
+    <!-- 统一调试台的目标条：先选总线/设备目标，再用左侧分组页签选动作 -->
     <template #toolbar>
-      <ConsoleTargetBar />
+      <SessionBar />
     </template>
   </HubShell>
 </template>
@@ -32,7 +32,7 @@ import { defineAsyncComponent } from 'vue'
 import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
 import HubShell from '@/views/layout/HubShell.vue'
 import type { HubTab } from '@/views/layout/HubShell.vue'
-import ConsoleTargetBar from './components/ConsoleTargetBar.vue'
+import SessionBar from './components/SessionBar.vue'
 
 const ScanBoard = defineAsyncComponent({ loader: () => import('./scan/ScanBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const SlaveProbeBoard = defineAsyncComponent({ loader: () => import('./scan/SlaveProbeBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
