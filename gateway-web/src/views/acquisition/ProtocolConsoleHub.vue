@@ -1,6 +1,13 @@
 <template>
   <!-- keep-alive：抓包缓冲、单步队列、回放进度都是会话现场，切页签不应丢失 -->
-  <HubShell :tabs="tabs" :group-labels="groupLabels" fallback-tab="register-scan" keep-alive>
+  <!-- 常用优先：首屏保留向导、扫描、抓包、单步四类主路径；低级动作与模拟能力默认折叠 -->
+  <HubShell
+    :tabs="tabs"
+    :group-labels="groupLabels"
+    :default-collapsed-groups="['advanced', 'simulate']"
+    fallback-tab="register-scan"
+    keep-alive
+  >
     <!-- 统一调试台的目标条：先选总线目标，再用左侧分组页签选动作 -->
     <template #toolbar>
       <ConsoleTargetBar />
@@ -47,23 +54,26 @@ const groupLabels = {
   scan: '扫描与探测',
   packet: '报文查看与下发',
   simulate: '模拟与扩展',
+  advanced: '高级工具',
 }
 
 const tabs: HubTab[] = [
   // 向导放在最前：新人第一次进调试台，先沿着「症状 → 检查项」走，再进具体动作页
   { name: 'debug-wizard', label: '现场调试向导', group: 'guide', component: DebugWizard, subtitle: '按协议与症状按顺序执行检查项，可自动检查总线/健康/设备' },
-  { name: 'modbus-map', label: 'Modbus 地址映射', group: 'scan', component: ModbusAddressMap, subtitle: '按总线、从站与寄存器类型看地址占用，点格子开占用详情' },
   // 菜单落地优先给扫描能力，而不是 Modbus 专用的地址映射视图
   { name: 'register-scan', label: '寄存器扫描', group: 'scan', component: RegisterScan, subtitle: '按总线、从站与地址区间扫描寄存器，看响应分布并生成点位建议', pin: true },
-  // R2：从站扫描负责「找未知地址」，参数探测负责「确认已知地址的参数」，两者入口文案须互相指路
-  { name: 'slave-scan', label: '从站扫描', group: 'scan', component: SlaveScan, subtitle: '按总线与地址范围扫描 1–247 从站，用于发现未知从站地址；已知地址要确认通信参数请用「参数探测」' },
-  { name: 'auto-detect', label: '参数探测', group: 'scan', component: AutoDetect, subtitle: '对已知地址的设备逐项确认通信参数（波特率/校验位等），成功项可复制或跳转应用；不知道从站地址先用「从站扫描」' },
 
   // 先「看」总线上的报文，再「造/发」报文做验证
   { name: 'packet-capture', label: '报文捕获', group: 'packet', component: PacketCapture, subtitle: '观察现场原始帧；抓到的报文可送入编辑与回放' },
-  { name: 'packet-editor', label: '报文编辑', group: 'packet', component: PacketEditor, subtitle: '选择总线与超时，填写 HEX 后发送并查看响应；下方附离线帧解析，可粘贴原始帧逐字段核对' },
-  { name: 'packet-replay', label: '报文回放', group: 'packet', component: PacketReplay, subtitle: '从回放会话列表选文件，在目标总线逐帧下发给出一致、不一致与失败统计' },
   { name: 'step-debug', label: '单步调试', group: 'packet', component: StepDebug, subtitle: '编辑并逐步下发自定义报文序列，确认真实响应，序列仅存本机浏览器' },
+
+  // 专用映射、未知地址探测与手工构造报文属低频动作，收进默认折叠的「高级工具」
+  { name: 'modbus-map', label: 'Modbus 地址映射', group: 'advanced', component: ModbusAddressMap, subtitle: '按总线、从站与寄存器类型看地址占用，点格子开占用详情' },
+  // R2：从站扫描负责「找未知地址」，参数探测负责「确认已知地址的参数」，两者入口文案须互相指路
+  { name: 'slave-scan', label: '从站扫描', group: 'advanced', component: SlaveScan, subtitle: '按总线与地址范围扫描 1–247 从站，用于发现未知从站地址；已知地址要确认通信参数请用「参数探测」' },
+  { name: 'auto-detect', label: '参数探测', group: 'advanced', component: AutoDetect, subtitle: '对已知地址的设备逐项确认通信参数（波特率/校验位等），成功项可复制或跳转应用；不知道从站地址先用「从站扫描」' },
+  { name: 'packet-editor', label: '报文编辑', group: 'advanced', component: PacketEditor, subtitle: '选择总线与超时，填写 HEX 后发送并查看响应；下方附离线帧解析，可粘贴原始帧逐字段核对' },
+  { name: 'packet-replay', label: '报文回放', group: 'advanced', component: PacketReplay, subtitle: '从回放会话列表选文件，在目标总线逐帧下发给出一致、不一致与失败统计' },
 
   // 模拟端解决「没有真实设备怎么调」，扩展能力解决「协议不匹配 / 需自定义处理」
   { name: 'slave-simulator', label: '从站模拟', group: 'simulate', component: SlaveSimulator, subtitle: '在网关本机监听 TCP 端口，作为 Modbus TCP 从站供外部主站读写验证' },

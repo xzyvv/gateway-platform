@@ -8,6 +8,6 @@ export const opsGroup: MenuGroup = {
   name: '运维',
   icon: TrendCharts,
   items: [
-    { title: '运维监控', path: '/ops', icon: TrendCharts, description: '总线负载 / 采集诊断与统计 / 采集甘特图 / 连接测试 / 磁盘健康 / 自诊断与健康报告' },
+    { title: '运维监控', path: '/ops', icon: TrendCharts, description: '采集诊断 / 队列排障 / 连接测试 / 自诊断与健康报告；总线负载、统计、甘特图与交付验收在「运行观测与交付」折叠区' },
   ],
 }

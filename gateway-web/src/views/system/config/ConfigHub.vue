@@ -1,7 +1,9 @@
 <template>
+  <!-- 常用优先：首屏直出配置编辑、版本历史与导入导出；体检与片段导入默认折叠。 -->
   <HubShell
     :tabs="tabs"
     :group-labels="groupLabels"
+    :default-collapsed-groups="['advanced']"
     fallback-tab="config-versions"
   />
 </template>
@@ -30,14 +32,15 @@ const ConfigHealth = defineAsyncComponent({ loader: () => import('./ConfigHealth
 const ConfigIo = defineAsyncComponent({ loader: () => import('./ConfigIo.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const ConfigFragmentImport = defineAsyncComponent({ loader: () => import('./ConfigFragmentImport.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
-const groupLabels = { config: '配置', ops: '运维' }
+const groupLabels = { config: '配置', ops: '运维', advanced: '高级' }
 
 const tabs: HubTab[] = [
   { name: 'wizard', label: '部署向导', group: 'config', component: Wizard, subtitle: '按真实链路配置总线 → 设备 → 点位 → 上行 → 采集验证', pin: true },
   { name: 'runtime-config', label: '运行参数', group: 'config', component: RuntimeConfig, subtitle: '按总线、Web、MQTT 等分节编辑并热重载；页内底部可展开「参数同步」在总线间同步超时与重试参数', pin: true },
   { name: 'config-versions', label: '版本历史', group: 'ops', component: ConfigVersions, subtitle: '查看配置变更历史、回滚到任意版本', pin: true },
-  { name: 'config-health', label: '配置体检', group: 'ops', component: ConfigHealth, subtitle: '扫描配置中的矛盾项与高风险写法' },
   { name: 'config-io', label: '导入导出', group: 'config', component: ConfigIo, subtitle: '导入导出完整配置，以及总线、上行通道、变量映射工程文件' },
-  { name: 'fragment-import', label: '片段导入', group: 'config', component: ConfigFragmentImport, subtitle: '粘贴或上传配置片段，按主键合并进当前配置，其余节原样保留' },
+  // 体检与片段导入属一次性检查/迁移工具，收进默认折叠的「高级」
+  { name: 'config-health', label: '配置体检', group: 'advanced', component: ConfigHealth, subtitle: '扫描配置中的矛盾项与高风险写法' },
+  { name: 'fragment-import', label: '片段导入', group: 'advanced', component: ConfigFragmentImport, subtitle: '粘贴或上传配置片段，按主键合并进当前配置，其余节原样保留' },
 ]
 </script>

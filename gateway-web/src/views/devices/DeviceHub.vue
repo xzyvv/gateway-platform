@@ -1,5 +1,11 @@
 <template>
-  <HubShell :tabs="tabs" :group-labels="groupLabels" fallback-tab="devices" />
+  <!-- 常用优先：首屏直出「日常维护」与「建站与建档」，低频运维操作收进「高级与运维操作」并默认折叠 -->
+  <HubShell
+    :tabs="tabs"
+    :group-labels="groupLabels"
+    :default-collapsed-groups="['advanced']"
+    fallback-tab="devices"
+  />
 </template>
 
 <script setup lang="ts">
@@ -24,17 +30,18 @@ const DeviceTemplates = defineAsyncComponent({ loader: () => import('./DeviceTem
 const BatchImport = defineAsyncComponent({ loader: () => import('./DeviceBatchImport.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const DiscoverWizard = defineAsyncComponent({ loader: () => import('./DeviceDiscovery.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
-// 分组：日常维护（已有设备）→ 运行评估（只读，含期望 vs 实测）→ 运行干预（写设备）→ 建站与建档（新设备进场）
-const groupLabels = { manage: '日常维护', assess: '运行评估', intervene: '运行干预', provision: '建站与建档' }
+// 分组：日常维护（设备清单/分组）→ 建站与建档（模板/导入）→ 高级与运维操作（写设备与评估，默认折叠）
+const groupLabels = { manage: '日常维护', provision: '建站与建档', advanced: '高级与运维操作' }
 
 const tabs: HubTab[] = [
   { name: 'devices', label: '设备清单', group: 'manage', component: Devices, subtitle: '设备的新增、编辑、删除与连通性检测', pin: true },
   { name: 'device-groups', label: '设备分组', group: 'manage', component: DeviceGroups, subtitle: '新建分组、设置颜色并为分组选择设备' },
-  { name: 'batch-command', label: '批量命令', group: 'manage', component: BatchCommand, subtitle: '按点位批量读取或写入，确认后向所有选中点位真实下发并查看各目标结果与历史' },
-  { name: 'health-score', label: '设备健康评分', group: 'assess', component: HealthScore, subtitle: '设备平均健康分与等级分布，查看单台成功率、延迟与趋势详情；页内附「期望 vs 实测」状态快照' },
-  { name: 'remote-control', label: '远程控制', group: 'intervene', component: RemoteControl, subtitle: '对点位下发写值，并查看下行执行历史' },
   { name: 'device-templates', label: '设备模板', group: 'provision', component: DeviceTemplates, subtitle: '保存总线、协议与点位配置，可应用到新设备' },
   { name: 'batch-import', label: '批量导入', group: 'provision', component: BatchImport, subtitle: '可批量导入设备或点位：下载 CSV 模板上传校验（点位另支持粘贴 JSON），确认后批量写入网关配置' },
-  { name: 'discover-wizard', label: '设备发现', group: 'provision', component: DiscoverWizard, subtitle: '按总线与扫描范围查找设备，批量导入设备清单' },
+  // 以下四项属低频运维动作，收进默认折叠分组，避免把「建站」主路径挤出首屏
+  { name: 'discover-wizard', label: '设备发现', group: 'advanced', component: DiscoverWizard, subtitle: '按总线与扫描范围查找设备，批量导入设备清单' },
+  { name: 'health-score', label: '设备健康评分', group: 'advanced', component: HealthScore, subtitle: '设备平均健康分与等级分布，查看单台成功率、延迟与趋势详情；页内附「期望 vs 实测」状态快照' },
+  { name: 'batch-command', label: '批量命令', group: 'advanced', component: BatchCommand, subtitle: '按点位批量读取或写入，确认后向所有选中点位真实下发并查看各目标结果与历史' },
+  { name: 'remote-control', label: '远程控制', group: 'advanced', component: RemoteControl, subtitle: '对点位下发写值，并查看下行执行历史' },
 ]
 </script>

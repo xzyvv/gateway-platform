@@ -122,6 +122,25 @@ describe('HubShell 分组 + 受控卸载', () => {
     wrapper.unmount()
   })
 
+  it('默认折叠分组：首屏不渲染该组页签，但当前 tab 内容照常挂载', async () => {
+    const wrapper = mount(HubShell, {
+      props: {
+        tabs: makeTabs(),
+        fallbackTab: 'a',
+        groupLabels: { g1: '第一组', g2: '第二组' },
+        defaultCollapsedGroups: ['g2'],
+      },
+    })
+    await flushPromises()
+
+    // g2 默认收起，首屏只留 g1 的「甲」
+    expect(wrapper.findAll('.hub-nav-item').map((n) => n.text())).toEqual(['甲'])
+    expect(wrapper.findAll('.hub-nav-group-label')[1]!.attributes('aria-expanded')).toBe('false')
+    // 折叠只影响导航视觉收纳，当前页签内容不受影响
+    expect(wrapper.find('.probe-a').exists()).toBe(true)
+    wrapper.unmount()
+  })
+
   it('页签 ≥ 6 渲染左侧导航，切换后旧 tab 组件被卸载', async () => {
     const wrapper = mountShell()
     await flushPromises()

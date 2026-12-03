@@ -1,12 +1,11 @@
 <template>
-  <!-- B5 归组口径：按「运维 / 日志 / 安全 / 高级」四类语义重排。首屏直出「运维」7 项，
-       「安全」（API 密钥 / 证书签发 / 配置审计）与「高级」（限流规则）默认收起，
-       避免低频入口把高频项推出首屏；用户手动展开后的状态仍按路由持久化。
+  <!-- 常用优先：首屏直出网关信息、计划任务、固件升级、实时日志与安全凭据；
+       看门狗、Webhook、平台相关页与低频运维项统一收进「高级与低频」并默认折叠。
        其中蜂窝网络 / GPIO 会在探测到平台无对应能力时整页隐藏（W1-3）。 -->
   <HubShell
     :tabs="tabs"
     :group-labels="groupLabels"
-    :default-collapsed-groups="['security', 'advanced']"
+    :default-collapsed-groups="['advanced']"
     fallback-tab="overview"
   />
 </template>
@@ -53,7 +52,7 @@ const Logs = defineAsyncComponent({ loader: () => import('./logs/Logs.vue'), loa
 const LogArchive = defineAsyncComponent({ loader: () => import('./logs/LogArchive.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const ConfigAuditLog = defineAsyncComponent({ loader: () => import('./logs/ConfigAuditLog.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
-const groupLabels = { ops: '运维', logs: '日志', security: '安全', advanced: '高级' }
+const groupLabels = { ops: '运维', logs: '日志', security: '安全', advanced: '高级与低频' }
 
 /**
  * 平台能力探测（W1）：GPIO 与蜂窝网络是硬件相关页，当前平台不具备时整页隐藏，
@@ -67,18 +66,19 @@ const cellularEnabled = ref(true)
 const allTabs: HubTab[] = [
   { name: 'overview', label: '网关信息', group: 'ops', requireAdmin: true, component: SystemOverview, subtitle: '版本与资源占用、组件健康、NTP 同步、Webhook、登录会话与诊断报告' },
   { name: 'scheduled-tasks', label: '计划任务', group: 'ops', requireAdmin: true, component: ScheduledTasks, subtitle: '按 cron 定时读取点位、备份配置或同步 NTP，并记录执行结果' },
-  { name: 'watchdog', label: '看门狗', group: 'ops', requireAdmin: true, component: Watchdog, subtitle: '服务状态与手动重启、自愈执行器参数、自愈事件时间线' },
-  { name: 'webhook-tester', label: 'Webhook 测试', group: 'ops', requireAdmin: true, component: WebhookTester, subtitle: '手工构造请求验证回调地址，保留响应与请求历史' },
   { name: 'ota', label: '固件升级', group: 'ops', requireAdmin: true, component: Ota, subtitle: '上传固件包并执行在线升级或回滚' },
-  { name: 'cellular-status', label: '蜂窝网络', group: 'ops', requireAdmin: true, component: CellularStatus, subtitle: '4G/5G 模块信号、流量与拨号状态' },
-  { name: 'gpio-control', label: 'GPIO 控制', group: 'ops', requireAdmin: true, component: GpioControl, subtitle: '4 路数字输入 / 4 路数字输出（仅 Linux）' },
   // 日志对所有角色开放（logs.read 全角色都有），不设 requireAdmin
   { name: 'logs', label: '实时日志', group: 'logs', component: Logs, subtitle: '实时日志流、级别与关键词过滤、诊断命令执行' },
-  { name: 'log-archive', label: '日志归档', group: 'logs', component: LogArchive, subtitle: '按日期列出网关日志文件，查看日志尾部并导出下载' },
   { name: 'api-keys', label: 'API 密钥', group: 'security', requireAdmin: true, component: ApiKeys, subtitle: '签发与删除 API 密钥，查看权限范围、调用次数与过期时间' },
-  { name: 'certificates', label: '证书签发', group: 'security', requireAdmin: true, component: Certificates, subtitle: '当前生效证书状态、上传证书或重新生成自签名，查看类型、有效期与绑定服务' },
   { name: 'audit-log', label: '配置审计', group: 'security', requireAdmin: true, component: ConfigAuditLog, subtitle: '记录配置变更的时间、来源、操作对象与详情' },
-  // R4：限流规则收进「高级」分组（默认收起），能力保留但不再占安全组一级入口
+  // 以下为低频或平台相关项，全部能力保留，仅收进默认折叠分组
+  { name: 'watchdog', label: '看门狗', group: 'advanced', requireAdmin: true, component: Watchdog, subtitle: '服务状态与手动重启、自愈执行器参数、自愈事件时间线' },
+  { name: 'webhook-tester', label: 'Webhook 测试', group: 'advanced', requireAdmin: true, component: WebhookTester, subtitle: '手工构造请求验证回调地址，保留响应与请求历史' },
+  { name: 'cellular-status', label: '蜂窝网络', group: 'advanced', requireAdmin: true, component: CellularStatus, subtitle: '4G/5G 模块信号、流量与拨号状态' },
+  { name: 'gpio-control', label: 'GPIO 控制', group: 'advanced', requireAdmin: true, component: GpioControl, subtitle: '4 路数字输入 / 4 路数字输出（仅 Linux）' },
+  { name: 'log-archive', label: '日志归档', group: 'advanced', component: LogArchive, subtitle: '按日期列出网关日志文件，查看日志尾部并导出下载' },
+  { name: 'certificates', label: '证书签发', group: 'advanced', requireAdmin: true, component: Certificates, subtitle: '当前生效证书状态、上传证书或重新生成自签名，查看类型、有效期与绑定服务' },
+  // R4：限流规则保留在折叠分组，能力保留但不再占安全组一级入口
   { name: 'api-rate-limit', label: '限流规则', group: 'advanced', requireAdmin: true, component: ApiRateLimit, subtitle: '按路径与方法限制每分钟/每小时请求及突发余量，附命中日志；仅公网或大流量访问时按需启用' },
 ]
 

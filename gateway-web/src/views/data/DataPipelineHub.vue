@@ -1,8 +1,9 @@
 <template>
-  <!-- 「常用优先」：首屏直出「数据查询」「传输与压缩」「质量与治理」7 项。 -->
+  <!-- 「常用优先」：首屏直出「数据查询」「传输与压缩」，质量治理与高级分析默认折叠。 -->
   <HubShell
     :tabs="tabs"
     :group-labels="groupLabels"
+    :default-collapsed-groups="['quality', 'advanced']"
     fallback-tab="history"
   />
 </template>
@@ -36,14 +37,15 @@ const DataQuality = defineAsyncComponent({ loader: () => import('./quality/DataQ
 const BackoffMonitor = defineAsyncComponent({ loader: () => import('./quality/BackoffMonitor.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 // 分组沿用声明顺序，左侧导航即为 查询 → 传输 → 质量 的数据生命周期顺序
-const groupLabels = { query: '数据查询', transfer: '传输与压缩', quality: '质量与治理' }
+const groupLabels = { query: '数据查询', transfer: '传输与压缩', quality: '质量与治理', advanced: '高级分析' }
 
 const tabs: HubTab[] = [
   { name: 'history', label: '历史数据', group: 'query', component: History, subtitle: '按点位与时间范围查询，支持降采样与聚合' },
-  { name: 'data-compare', label: '区间对比', group: 'query', component: DataCompare, subtitle: '同一时间段内最多 4 个点位的数据对比' },
   { name: 'data-compression', label: '数据压缩', group: 'transfer', component: DataCompression, subtitle: '按设备对比压缩前后的采集点数与压缩率，配置死区阈值和变化上传' },
   { name: 'data-buffering', label: '断连续传', group: 'transfer', component: DataBuffering, subtitle: '断网期间的队列积压、内存占用与在线设备（缓存行为由网关内核决定，本页只做观测）' },
-  { name: 'data-flow-trace', label: '链路追踪', group: 'transfer', component: DataFlowTrace, subtitle: '追踪单条数据从采集到上传的完整路径' },
+  // 对比与链路追踪属按需分析页，收进默认折叠的「高级分析」
+  { name: 'data-compare', label: '区间对比', group: 'advanced', component: DataCompare, subtitle: '同一时间段内最多 4 个点位的数据对比' },
+  { name: 'data-flow-trace', label: '链路追踪', group: 'advanced', component: DataFlowTrace, subtitle: '追踪单条数据从采集到上传的完整路径' },
   // 原「数据质量」Hub 的两个页签（原「质量分布」已并入通信画像，「数据清洗」已迁入协议转换）
   { name: 'data-quality', label: '质量概览', group: 'quality', component: DataQuality, subtitle: '质量等级分布、规则配置与点位实时状态' },
   { name: 'backoff-monitor', label: '采集退避', group: 'quality', component: BackoffMonitor, subtitle: '因通信失败自动退避的点位与重试节奏' },
