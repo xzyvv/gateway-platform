@@ -2,7 +2,7 @@ import { test, expect, type Page, type Response as PlaywrightResponse } from '@p
 import { loginViaForm, stubLanDiscovery } from './helpers'
 
 /**
- * 全量 Hub 页签巡游（9 Hub / 36 页签）。
+ * 全量 Hub 页签巡游（9 Hub / 34 页签）。
  *
  * tabs 的 name/label 与各 Hub 组件中的 tabs/allTabs 定义一一对应；这里保留一份
  * E2E 清单而非从 DOM 动态发现，才能拦住「页签意外消失」。每组只做只读 GET，
@@ -48,7 +48,6 @@ const HUBS: HubDefinition[] = [
     tabs: [
       { name: 'points', label: '点位清单' },
       { name: 'formula-points', label: '虚拟点位' },
-      { name: 'point-tools', label: '点位工具' },
     ],
   },
   {
@@ -96,9 +95,8 @@ const HUBS: HubDefinition[] = [
       { name: 'overview', label: '网关信息' },
       { name: 'scheduled-tasks', label: '自动化' },
       { name: 'ota', label: '固件升级' },
-      { name: 'logs', label: '实时日志' },
+      { name: 'logs', label: '日志与审计' },
       { name: 'api-keys', label: '安全凭据' },
-      { name: 'audit-log', label: '配置审计' },
       {
         name: 'peripherals',
         label: '平台外设',

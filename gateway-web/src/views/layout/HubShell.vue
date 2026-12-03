@@ -116,6 +116,7 @@
 import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import type { LocationQuery } from 'vue-router'
 import { ArrowRight } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { confirmDiscardDirty } from '@/utils/storage/dirtyGuard'
@@ -142,6 +143,12 @@ export interface HubTab {
    * SubTabPanel 定位分段。用于多页合并为一个页签后仍兼容旧书签与外部链接。
    */
   aliases?: string[]
+  /**
+   * 合并前的「页内工具」旧名：旧深链 ?tab=old 打开本页签，并写入 ?tool=old，
+   * 由页面内的工具抽屉定位。与 aliases（写 ?sub= 交给 SubTabPanel）区分，
+   * 避免工具名与页内分段名共用同一个 query key。
+   */
+  toolAliases?: string[]
 }
 
 /** 未显式指定分组时的分组名，保证单分组场景也能走分组渲染分支判断 */
@@ -274,9 +281,29 @@ function groupBodyId(name: string): string {
   return `hub-group-${name}`
 }
 
-/** 旧页签名 → 拥有它的合并页签 */
-function aliasOwner(name: string): HubTab | undefined {
-  return visibleTabs.value.find((t) => t.aliases?.includes(name))
+/**
+ * 旧页签名 → 宿主页签 + 迁移后的 query。
+ * - aliases：写 ?sub=，交给页内 SubTabPanel 定位分段；
+ * - toolAliases：写 ?tool=，交给页内工具抽屉定位。
+ * 旧「点位工具」容器（point-tools）历史上把具体工具放在 ?sub=，
+ * 迁移时保留该值，避免只落到默认工具。
+ */
+function aliasRedirect(name: string): { owner: HubTab; query: LocationQuery } | null {
+  const owner = visibleTabs.value.find(
+    (t) => t.aliases?.includes(name) || t.toolAliases?.includes(name),
+  )
+  if (!owner) return null
+
+  const query: LocationQuery = { ...route.query, tab: owner.name }
+  if (owner.toolAliases?.includes(name)) {
+    const legacySub = typeof route.query.sub === 'string' ? route.query.sub : ''
+    const tool = name === 'point-tools' && legacySub ? legacySub : name
+    delete query.sub
+    query.tool = tool
+  } else {
+    query.sub = name
+  }
+  return { owner, query }
 }
 
 function pickInitialTab(): string {
@@ -284,8 +311,8 @@ function pickInitialTab(): string {
   if (q && visibleTabs.value.some((t) => t.name === q)) return q
   // 旧深链：?tab=health-report 等已合并的页签名，落到宿主页签（地址栏在 onMounted 改写）
   if (q) {
-    const owner = aliasOwner(q)
-    if (owner) return owner.name
+    const redirect = aliasRedirect(q)
+    if (redirect) return redirect.owner.name
   }
   return visibleTabs.value[0]?.name ?? props.fallbackTab
 }
@@ -314,9 +341,10 @@ async function selectTab(name: string): Promise<void> {
 
 watch(activeTab, (tab) => {
   if (tab === route.query.tab) return
-  // 切换主页签时清掉上一个合并页留下的 ?sub=，避免地址栏残留无关分段
+  // 切换主页签时清掉上一个合并页留下的 ?sub= / ?tool=，避免地址栏残留无关分段或工具
   const rest = { ...route.query }
   delete rest.sub
+  delete rest.tool
   router.replace({ query: { ...rest, tab } })
 })
 
@@ -343,11 +371,11 @@ watch(() => route.query.tab, async (tab) => {
   if (typeof tab !== 'string' || tab === activeTab.value) return
   // 旧页签名（合并前）：先改地址栏为「宿主页签 + sub」，再切 activeTab，
   // 这样下面的 activeTab watcher 不会再把 sub 清掉
-  const owner = aliasOwner(tab)
-  if (owner) {
+  const redirect = aliasRedirect(tab)
+  if (redirect) {
     if (await confirmDiscardDirty(route.path)) {
-      await router.replace({ query: { ...route.query, tab: owner.name, sub: tab } })
-      activeTab.value = owner.name
+      await router.replace({ query: redirect.query })
+      activeTab.value = redirect.owner.name
     } else {
       syncUrlTab()
     }
@@ -370,9 +398,9 @@ watch(() => route.query.tab, async (tab) => {
 onMounted(() => {
   if (typeof route.query.tab !== 'string') return
   const q = route.query.tab
-  const owner = aliasOwner(q)
-  if (owner) {
-    router.replace({ query: { ...route.query, tab: owner.name, sub: q } })
+  const redirect = aliasRedirect(q)
+  if (redirect) {
+    router.replace({ query: redirect.query })
     return
   }
   syncUrlTab()

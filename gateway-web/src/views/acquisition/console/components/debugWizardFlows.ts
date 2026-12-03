@@ -352,7 +352,7 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '核对寄存器地址与功能码',
         detail:
           '确认功能码（05/06/15/16）与寄存器类型匹配，并注意 0-based 与 1-based 偏移；PLC 手册地址通常需要 ±1 换算。',
-        action: { label: '地址换算', to: '/points?tab=addr-calculator' },
+        action: { label: '地址换算', to: '/points?tab=points&tool=addr-calculator' },
       },
       {
         id: 'check-data-type-scale',

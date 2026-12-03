@@ -51,8 +51,10 @@ const GROUP_CORE: TourRoute[] = [
 
 const GROUP_DATA: TourRoute[] = [
   { path: '/points', finalUrl: /\/points(\?.*)?$/, docTitle: '点位管理' },
-  // 旧「地址换算」Hub → 点位管理 › 点位工具 › 地址换算
-  { path: '/points/address-tools', finalUrl: /\/points\?tab=point-tools&sub=addr-calculator$/, docTitle: '点位管理' },
+  // 旧「地址换算」Hub → 点位管理 › 点位清单的工具抽屉 › 地址换算
+  { path: '/points/address-tools', finalUrl: /\/points\?tab=points&tool=addr-calculator(&.*)?$/, docTitle: '点位管理' },
+  // 旧「点位工具」页签深链 → 点位清单 + 工具抽屉
+  { path: '/points?tab=point-tools&sub=addr-calculator', finalUrl: /\/points\?tab=points&tool=addr-calculator(&.*)?$/, docTitle: '点位管理' },
   { path: '/acquisition/tester', finalUrl: /\/acquisition\/tester(\?.*)?$/, docTitle: '点位读写' },
   { path: '/acquisition/console', finalUrl: /\/acquisition\/console(\?.*)?$/, docTitle: '协议调试台' },
   // 旧「采集调优」Hub → 配置管理 › 运行参数 › 通信参数
@@ -70,6 +72,8 @@ const GROUP_CONFIG_SYSTEM: TourRoute[] = [
   { path: '/system/logs', finalUrl: /\/system\?tab=logs$/, docTitle: '系统设置' },
   // 合并前进来的旧页签名：看门狗 / 证书签发 / 磁盘健康 / 设备发现
   { path: '/system?tab=watchdog', finalUrl: /\/system\?tab=scheduled-tasks&sub=watchdog$/, docTitle: '系统设置' },
+  // 旧「配置审计」页签 → 日志与审计 › 配置审计分段
+  { path: '/system?tab=audit-log', finalUrl: /\/system\?tab=logs&sub=audit-log$/, docTitle: '系统设置' },
   { path: '/system?tab=certificates', finalUrl: /\/system\?tab=api-keys&sub=certificates$/, docTitle: '系统设置' },
   // 蜂窝 / GPIO 旧链接在平台不支持时会回退到网关信息，最终 URL 取决于运行平台，故不在此断言
   { path: '/devices?tab=discover-wizard', finalUrl: /\/devices\?tab=batch-import&sub=discover-wizard$/, docTitle: '设备管理' },
@@ -131,7 +135,7 @@ async function tourGroup(page: Page, routes: TourRoute[]): Promise<void> {
   expect(pageErrors, `未捕获异常: ${JSON.stringify(pageErrors)}`).toEqual([])
 }
 
-test.describe('gateway-web E2E 路由巡游（25 页）', () => {
+test.describe('gateway-web E2E 路由巡游（27 页）', () => {
   test('概览与设备域（4 页）', async ({ page }) => {
     await tourGroup(page, GROUP_CORE)
   })

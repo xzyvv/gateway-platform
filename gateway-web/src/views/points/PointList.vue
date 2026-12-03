@@ -59,6 +59,10 @@
                 </el-dropdown>
               </span>
             </el-tooltip>
+            <!-- 点位工具原为独立页签，现收进右侧抽屉；与设备选择无关，随时可用 -->
+            <el-tooltip content="点位克隆 / 查找替换 / 地址换算 / 地址偏移" placement="bottom">
+              <el-button size="small" @click="openTools"><el-icon><Tools /></el-icon> 点位工具</el-button>
+            </el-tooltip>
             <!-- 低频操作收进"更多"，避免主操作被同权重按钮淹没 -->
             <el-dropdown v-if="canWritePoint" trigger="click" :disabled="!selectedDevice" @command="onMoreCommand">
               <el-button size="small" :disabled="!selectedDevice">
@@ -129,6 +133,11 @@
       </DataTable>
     </el-card>
 
+    <!-- 点位工具抽屉：与列表同屏，克隆/偏移时能直接对照当前设备；?tool= 可直达 -->
+    <el-drawer v-model="showTools" title="点位工具" size="72%" destroy-on-close>
+      <PointTools />
+    </el-drawer>
+
     <PointsCopyDialog v-model="showCopy" :devices="devices" :selected-device="selectedDevice" :selected-device-name="currentDeviceName" :points="points" @copied="loadPoints" />
 
     <!-- 单点新增/编辑：窄屏用弹窗，宽屏用右侧检查器；表单模型与回调由本页 provide -->
@@ -157,7 +166,7 @@
 import { computed, nextTick, provide, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
-import { ArrowDown, CopyDocument, Download, MagicStick, Refresh, Search, Upload, Plus } from '@element-plus/icons-vue'
+import { ArrowDown, CopyDocument, Download, MagicStick, Refresh, Search, Upload, Plus, Tools } from '@element-plus/icons-vue'
 import { usePoints } from '@/composables/devices/usePoints'
 import { useTablePager } from '@/composables/core/useTablePager'
 import { useQueryState } from '@/composables/core/useQueryState'
@@ -172,6 +181,7 @@ import TablePrefsMenu from '@/components/TablePrefsMenu.vue'
 import PointsCopyDialog from './dialogs/PointsCopyDialog.vue'
 import PointsFormDialog from './dialogs/PointsFormDialog.vue'
 import PointsFormBody from './dialogs/PointsFormBody.vue'
+import PointTools from './PointTools.vue'
 import PointsBatchEditDialog from './dialogs/PointsBatchEditDialog.vue'
 import PointsGenerateDialog from './dialogs/PointsGenerateDialog.vue'
 import { pointFormContextKey } from './pointFormContext'
@@ -206,6 +216,36 @@ const formGuard = useDialogDirtyGuard(showForm, () => pointForm, { scope: route.
 
 /** 宽屏启用右侧检查器；窄屏保留原弹窗 */
 const inspectorMode = useInspectorMode()
+
+/**
+ * 点位工具抽屉：状态写在 ?tool=，便于分享/刷新后仍停在同一个工具。
+ * 兼容两种旧深链：
+ * - ?tab=point-tools&sub=addr-calculator（HubShell toolAliases 直接迁移为 ?tool=）
+ * - ?tab=points&sub=addr-calculator（外部书签；PointsBoard 会忽略未知分段）
+ */
+const POINT_TOOL_NAMES = new Set(['point-clone', 'find-replace', 'addr-calculator', 'address-offset'])
+const toolParam = useQueryState('tool')
+const subParam = useQueryState('sub')
+const showTools = ref(false)
+
+if (POINT_TOOL_NAMES.has(subParam.value)) {
+  toolParam.value = subParam.value
+  subParam.value = ''
+}
+
+watch(toolParam, (v) => {
+  showTools.value = !!v
+}, { immediate: true })
+watch(showTools, (open) => {
+  if (open) {
+    if (!toolParam.value) toolParam.value = 'point-clone'
+  } else if (toolParam.value) {
+    toolParam.value = ''
+  }
+})
+function openTools(): void {
+  showTools.value = true
+}
 
 // 单点表单弹窗（PointsFormDialog.vue）的上下文：表单模型是 reactive 对象，
 // 弹窗模板里的 v-model 会直接改它的字段——走 props 下发会被 vue/no-mutating-props

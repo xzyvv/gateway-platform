@@ -1,6 +1,6 @@
 # gateway-web
 
-网关管理平台的 Web 前端：Vue 3 + TypeScript + Vite，Element Plus 组件体系。以 9 个 Hub、36 个页签组织设备接入、协议调试、数据管道、系统监控等功能。
+网关管理平台的 Web 前端：Vue 3 + TypeScript + Vite，Element Plus 组件体系。以 9 个 Hub、34 个页签组织设备接入、协议调试、数据管道、系统监控等功能。
 
 ## 快速开始
 
@@ -65,7 +65,7 @@ npm run dev                     # http://localhost:5173
 
 **已完成（截至 2026-11-28）**：
 
-- **菜单与页面**：多轮 Hub 合并与 P0 入口整合，收敛为 9 个 Hub / 36 个页签（合并记录见 `src/router/routes/index.ts` 注释）；
+- **菜单与页面**：多轮 Hub 合并与 P0 入口整合，收敛为 9 个 Hub / 34 个页签（合并记录见 `src/router/routes/index.ts` 注释）；
 - **架构**：传输层收敛到 `api/http/` 11 个模块；路由拆为 `router/index.ts` + `router/routes/index.ts`；composables 按 10 个业务域分组；
 - **目录**：`src/` 收敛为 12 个一级目录、10 个业务域目录，并以 800 行门禁 + 冻结账本防止巨型文件回潮。
 

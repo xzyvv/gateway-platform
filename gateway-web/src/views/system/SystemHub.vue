@@ -13,8 +13,8 @@
 <script setup lang="ts">
 /** 系统 Hub：按「运维 / 日志 / 安全 / 高级」四类语义归组。
  *  - 运维（ops）：网关信息、自动化（计划任务 + 看门狗）、固件升级；
- *  - 日志（logs）：实时日志、日志归档；
- *  - 安全（security）：安全凭据（API 密钥 + 证书签发）、配置审计；
+ *  - 日志（logs）：日志与审计（实时日志 + 配置审计，审计分段仅管理员可见）；
+ *  - 安全（security）：安全凭据（API 密钥 + 证书签发）；
  *  - 高级（advanced）：平台外设（蜂窝网络 + GPIO，默认收起，两者都不支持时整页隐藏）。
  *  R4：限流规则从「API 密钥」页内卡片收进「高级」分组——现场网关多为局域网直连，
  *  限流属低频配置，不该占一级安全入口；保留全部能力，仅调整入口层级。
@@ -29,7 +29,8 @@
  *
  * 权限口径：路由不再整体限管理员（否则非管理员会连日志页都进不来），
  * 改由页签级 requireAdmin 承接——运维项与安全项仅管理员可见，
- * 日志项对所有角色开放（所有角色均有 logs.read）。
+ * 日志项对所有角色开放（所有角色均有 logs.read）；原「配置审计」页签已并入
+ * 「日志与审计」，其管理员限制下沉到 LogsBoard 的内部审计分段。
  */
 import { defineAsyncComponent, computed, onMounted, ref } from 'vue'
 import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
@@ -43,8 +44,7 @@ const AutomationBoard = defineAsyncComponent({ loader: () => import('./maintenan
 const PlatformPeripheralsBoard = defineAsyncComponent({ loader: () => import('./maintenance/PlatformPeripheralsBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const Ota = defineAsyncComponent({ loader: () => import('./certs/Ota.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const SecurityCredentialsBoard = defineAsyncComponent({ loader: () => import('./access/SecurityCredentialsBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const Logs = defineAsyncComponent({ loader: () => import('./logs/Logs.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const ConfigAuditLog = defineAsyncComponent({ loader: () => import('./logs/ConfigAuditLog.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
+const LogsBoard = defineAsyncComponent({ loader: () => import('./logs/LogsBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 const groupLabels = { ops: '运维', logs: '日志', security: '安全', advanced: '高级与低频' }
 
@@ -62,11 +62,11 @@ const allTabs: HubTab[] = [
   // 计划任务（cron 自动动作）与看门狗（服务守护/自愈）同属「无人值守自动化」入口
   { name: 'scheduled-tasks', label: '自动化', group: 'ops', requireAdmin: true, component: AutomationBoard, aliases: ['watchdog'], subtitle: '计划任务按 cron 定时读取/备份/同步；看门狗展示服务状态、自愈执行器参数与事件' },
   { name: 'ota', label: '固件升级', group: 'ops', requireAdmin: true, component: Ota, subtitle: '上传固件包并执行在线升级或回滚' },
-  // 日志对所有角色开放（logs.read 全角色都有），不设 requireAdmin
-  { name: 'logs', label: '实时日志', group: 'logs', component: Logs, subtitle: '实时日志流、级别与关键词过滤、诊断命令执行' },
+  // 实时日志与配置审计合并为一个页签：日志对所有角色开放（logs.read 全角色都有），
+  // 审计分段由 LogsBoard 按管理员角色过滤，故本页签不再整体 requireAdmin
+  { name: 'logs', label: '日志与审计', group: 'logs', component: LogsBoard, aliases: ['audit-log'], subtitle: '实时日志流与配置审计（审计仅管理员可见），按时间与关键词排查' },
   // API 密钥与证书同属「网关对外身份与凭据」，合并为一个安全入口
   { name: 'api-keys', label: '安全凭据', group: 'security', requireAdmin: true, component: SecurityCredentialsBoard, aliases: ['certificates'], subtitle: 'API 密钥与 TLS 证书：签发、查看权限/有效期、删除与重新生成' },
-  { name: 'audit-log', label: '配置审计', group: 'security', requireAdmin: true, component: ConfigAuditLog, subtitle: '记录配置变更的时间、来源、操作对象与详情' },
   // 蜂窝网络与 GPIO 都是硬件 SKU 能力，合并为一页；两者都不支持时整页隐藏
   { name: 'peripherals', label: '平台外设', group: 'advanced', requireAdmin: true, component: PlatformPeripheralsBoard, aliases: ['cellular-status', 'gpio-control'], subtitle: '4G/5G 模块信号、流量与拨号状态，以及 4 路数字输入 / 4 路数字输出（按硬件能力显示）' },
 ]

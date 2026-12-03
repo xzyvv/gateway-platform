@@ -74,9 +74,9 @@ export const routes: RouteRecordRaw[] = [
     meta: { title: '点位管理', hub: true },
   },
   {
-    // 原「地址换算」Hub 已并入点位 Hub 的「点位工具」页，旧地址保留重定向。
+    // 原「地址换算」Hub 已并入点位清单的工具抽屉，旧地址保留重定向。
     path: '/points/address-tools',
-    redirect: '/points?tab=point-tools&sub=addr-calculator',
+    redirect: '/points?tab=points&tool=addr-calculator',
   },
 
   // ── 采集（点位读写 / 协议调试台 / 采集调优）──────────

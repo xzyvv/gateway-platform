@@ -29,7 +29,7 @@ const navIndex: NavIndexItem[] = [
   // 命名统一：菜单分组叫「数据流水」，页签叫「历史数据」，此处以「历史数据」为主名、
   // 「数据流水」为别名，两者都能搜到（此前只有 alias 方向，搜「数据流水」才命中）。
   { id: 'nav-history', title: '历史数据', alias: '数据流水', icon: Histogram, target: '/data?tab=history' },
-  { id: 'nav-logs', title: '运行日志', alias: '实时日志', icon: Document, target: '/system?tab=logs' },
+  { id: 'nav-logs', title: '运行日志', alias: '实时日志 日志与审计', icon: Document, target: '/system?tab=logs' },
   { id: 'nav-system', title: '系统设置', alias: '网关信息', icon: InfoFilled, target: '/system' },
   { id: 'nav-ota', title: '固件升级', alias: '固件与证书', icon: Upload, target: '/system?tab=ota' },
   { id: 'nav-tester', title: '点位读写', alias: '读写测试', icon: Operation, target: '/acquisition/tester' },
@@ -76,18 +76,18 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-comm-params', title: '通信参数', icon: Setting, target: '/system/config?tab=runtime-config&section=comm-params' },
   { id: 'nav-watchdog', title: '看门狗', icon: FirstAidKit, target: '/system?tab=scheduled-tasks&sub=watchdog' },
   { id: 'nav-data-compression', title: '数据压缩', icon: DataLine, target: '/data?tab=data-compression' },
-  { id: 'nav-audit-log', title: '配置审计', icon: Document, target: '/system?tab=audit-log' },
-  { id: 'nav-point-clone', title: '点位克隆', icon: Collection, target: '/points?tab=point-tools&sub=point-clone' },
+  { id: 'nav-audit-log', title: '配置审计', icon: Document, target: '/system?tab=logs&sub=audit-log' },
+  { id: 'nav-point-clone', title: '点位克隆', icon: Collection, target: '/points?tab=points&tool=point-clone' },
   { id: 'nav-packet-capture', title: '报文捕获', icon: Monitor, target: '/acquisition/console?tab=packet-capture' },
   { id: 'nav-step-debug', title: '单步调试', icon: VideoPlay, target: '/acquisition/console?tab=step-debug' },
   { id: 'nav-config-io', title: '导入导出', icon: Document, target: '/system/config?tab=config-io' },
-  { id: 'nav-address-offset', title: '地址偏移', alias: '偏移换算', icon: Operation, target: '/points?tab=point-tools&sub=address-offset' },
+  { id: 'nav-address-offset', title: '地址偏移', alias: '偏移换算', icon: Operation, target: '/points?tab=points&tool=address-offset' },
   { id: 'nav-config-health', title: '配置体检', icon: FirstAidKit, target: '/ops?tab=gateway-diag&sub=config-health' },
   // B5：「参数同步」页签已并入「运行参数」（页内底部可折叠区块），入口改指宿主页；
   // 主名保留「参数同步」，别名补旧叫法，搜索仍能直接命中
   { id: 'nav-param-sync', title: '参数同步', alias: '总线参数同步 超时重试同步', icon: CopyDocument, target: '/system/config?tab=runtime-config' },
-  { id: 'nav-find-replace', title: '查找替换', icon: Search, target: '/points?tab=point-tools&sub=find-replace' },
-  { id: 'nav-addr-calculator', title: '地址换算', alias: '地址计算器', icon: Operation, target: '/points?tab=point-tools&sub=addr-calculator' },
+  { id: 'nav-find-replace', title: '查找替换', icon: Search, target: '/points?tab=points&tool=find-replace' },
+  { id: 'nav-addr-calculator', title: '地址换算', alias: '地址计算器', icon: Operation, target: '/points?tab=points&tool=addr-calculator' },
   { id: 'nav-slave-scan', title: '从站扫描', alias: '从站探测', icon: Search, target: '/acquisition/console?tab=slave-scan' },
   { id: 'nav-auto-detect', title: '参数探测', icon: MagicStick, target: '/acquisition/console?tab=slave-scan&sub=auto-detect' },
   // 从站模拟已转为真实可用能力，搜索索引无条件登记（与调试台页签一致）
@@ -109,7 +109,7 @@ const navIndex: NavIndexItem[] = [
   // 以下补齐「Hub 有页签但搜索不到」的缺口（各 Hub 的首个页签已由裸路径条目覆盖，
   // 无需单独登记；守护测试见 navTargets.spec.ts）
   { id: 'nav-point-trash', title: '已删除点位', icon: RefreshLeft, target: '/points?tab=points&sub=point-trash' },
-  { id: 'nav-point-tools', title: '点位工具', alias: '地址工具 批量改点位', icon: Tools, target: '/points?tab=point-tools' },
+  { id: 'nav-point-tools', title: '点位工具', alias: '地址工具 批量改点位', icon: Tools, target: '/points?tab=points&tool=point-clone' },
   { id: 'nav-metrics-dashboard', title: '运行指标', icon: Monitor, target: '/ops?tab=bus-load&sub=metrics-dashboard' },
   // 从站模拟入口见上方 nav-slave-simulator（「从站扫描」页内的按需工具弹层）。
   // 批量命令 / 设备批量导入已接入真实 API，回归「设备管理」Hub
