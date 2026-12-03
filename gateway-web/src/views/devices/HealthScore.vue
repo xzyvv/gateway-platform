@@ -294,8 +294,12 @@ const healthColumns: ColumnDef<DeviceHealthView>[] = [
   },
   { key: 'lastSeenAt', title: '最后在线', width: 110, cell: (row) => timeAgo(row.lastSeenAt) },
   actionColumn<DeviceHealthView>({
-    width: 80,
-    cell: (row) => h(ElButton, { size: 'small', type: 'primary', link: true, onClick: () => showDetail(row) }, () => '查看详情'),
+    width: 120,
+    cell: (row) => h('span', { class: 'row-actions' }, [
+      h(ElButton, { size: 'small', type: 'primary', link: true, onClick: () => showDetail(row) }, () => '查看详情'),
+      // 健康分低 → 下一步是逐点诊断；带设备与总线，诊断页无需重选
+      h(ElButton, { size: 'small', type: 'primary', link: true, onClick: () => goDiagnoseRow(row) }, () => '诊断'),
+    ]),
   }),
 ]
 
@@ -407,6 +411,18 @@ function goStatsReport() {
 function goDiagnose() {
   if (!current.value) return
   void router.push(`/ops?tab=task-diagnosis&device=${encodeURIComponent(current.value.deviceId)}`)
+}
+
+/** 行内诊断：设备健康视图自带 bus，连同对象会话一起带到诊断页 */
+function goDiagnoseRow(row: DeviceHealthView) {
+  void router.push({
+    path: '/ops',
+    query: {
+      tab: 'task-diagnosis',
+      device: row.deviceId,
+      ...(row.bus ? { bus: row.bus } : {}),
+    },
+  })
 }
 
 function levelLabel(l: DeviceHealthView['level']) {

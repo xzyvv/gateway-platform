@@ -26,6 +26,7 @@ import { protocolDefaultTimeoutMs } from '@/composables/devices/protocolMeta'
 import { useRoute } from 'vue-router'
 import { triggerDownload } from '@/utils/csv/exportCsv'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
+import { useQueryState } from '@/composables/core/useQueryState'
 
 /**
  * 运行参数页面状态与操作封装
@@ -44,12 +45,29 @@ export function useConfigActions() {
   // ===== 当前 tab =====
   // 支持 ?section=mqtt 这类深链：其他页面的「去配置 MQTT」直接落到对应分节，
   // 而不是打开运行参数总页让用户再自己找（默认仍是 buses）。
-  const CONFIG_TABS = ['buses', 'comm-params', 'web', 'mqtt', 'ntp', 'telemetry', 'webhook', 'raw'] as const
-  const sectionParam = route.query.section
+  // 双向同步：页内切分节写回 URL，站内搜索/旧书签改 query 也能实时切过去。
+  const CONFIG_TABS = [
+    'buses', 'comm-params', 'web', 'mqtt', 'ntp', 'telemetry', 'queue',
+    'webhook', 'opcua', 'modbus-server', 'modbus-passthrough', 'raw',
+  ] as const
+  const sectionParam = useQueryState('section')
   const activeTab = ref<string>('buses')
-  if (typeof sectionParam === 'string' && (CONFIG_TABS as readonly string[]).includes(sectionParam)) {
-    activeTab.value = sectionParam
+  if (sectionParam.value && (CONFIG_TABS as readonly string[]).includes(sectionParam.value)) {
+    activeTab.value = sectionParam.value
   }
+  watch(sectionParam, (v) => {
+    if (v && (CONFIG_TABS as readonly string[]).includes(v) && activeTab.value !== v) {
+      activeTab.value = v
+    }
+  })
+  watch(activeTab, (v) => {
+    // 默认分节不占 URL，保持链接干净
+    if (v === 'buses') {
+      if (sectionParam.value) sectionParam.value = ''
+    } else if (sectionParam.value !== v) {
+      sectionParam.value = v
+    }
+  })
 
   // ===== dialog 显示状态 =====
   const showValidate = ref(false)

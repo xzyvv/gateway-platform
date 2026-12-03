@@ -34,7 +34,7 @@
         </el-descriptions>
         <h4>原始报文
           <el-button size="small" link @click="copyCurrent">复制</el-button>
-          <el-button size="small" link type="primary" @click="sendToEditor">发送到报文编辑</el-button>
+          <el-button size="small" link type="primary" @click="sendToEditor()">发送到报文编辑</el-button>
         </h4>
         <!-- 审查#7：HEX + ASCII 双栏对照，取代单栏 hex 文本 -->
         <HexAsciiView :hex="current.hex" />
@@ -141,17 +141,17 @@ function exportFiltered() {
 
 /** 抓包 → 报文编辑闭环：携带 hex 跳转到编辑器 tab，免去手抄报文 */
 const router = useRouter()
-function sendToEditor() {
-  if (!current.value) return
+function sendToEditor(packet: Packet | null = current.value) {
+  if (!packet) return
   detailVisible.value = false
   router.push({
     path: '/acquisition/console',
     query: {
       tab: 'packet-editor',
-      hex: current.value.hex,
+      hex: packet.hex,
       // 连同总线/设备一起带过去：报文编辑可直接沿用同一目标，深链也可复现
-      ...(current.value.bus ? { bus: current.value.bus } : {}),
-      ...(current.value.deviceId ? { device: current.value.deviceId } : {}),
+      ...(packet.bus ? { bus: packet.bus } : {}),
+      ...(packet.deviceId ? { device: packet.deviceId } : {}),
     },
   })
 }
@@ -170,7 +170,15 @@ const columns: ColumnDef<Packet>[] = [
   { key: 'delayMs', title: '延迟', width: 80, cell: (row) => (row.delayMs ? `${row.delayMs}ms` : '-') },
   { key: 'hex', title: '报文', minWidth: 260, ellipsis: true, cell: (row) => h('code', { class: 'hex' }, row.hex) },
   { key: 'parsed', title: '解析', minWidth: 200, ellipsis: true, cell: (row) => row.parsed },
-  actionColumn<Packet>({ width: 70, fixed: 'right', cell: (row) => h(ElButton, { size: 'small', type: 'primary', link: true, onClick: () => showDetail(row) }, () => '详情') }),
+  actionColumn<Packet>({
+    width: 110,
+    fixed: 'right',
+    // 详情看完整字段；「编辑」直接从行内重放进报文编辑器，不用先开抽屉再点一次
+    cell: (row) => h('span', null, [
+      h(ElButton, { size: 'small', type: 'primary', link: true, onClick: () => showDetail(row) }, () => '详情'),
+      h(ElButton, { size: 'small', type: 'primary', link: true, onClick: () => sendToEditor(row) }, () => '编辑'),
+    ]),
+  }),
 ]
 
 /**

@@ -16,7 +16,12 @@ const m = vi.hoisted(() => ({
 }))
 
 vi.mock('vue-router', () => ({
-  useRouter: () => ({ push: m.push }),
+  // useQueryState（?section= 双向同步）需要 replace + currentRoute 的最小形状
+  useRouter: () => ({
+    push: m.push,
+    replace: vi.fn(),
+    currentRoute: { value: { query: {}, path: '/test-config' } },
+  }),
   // Bug-W6 (fix)：useConfigActions 用 route.path 作为 dirty guard scope，
   // 测试环境 mock 一个稳定的 path。真实组件挂载时由 Vue Router 注入实际 path。
   useRoute: () => ({ path: '/test-config', query: {} }),

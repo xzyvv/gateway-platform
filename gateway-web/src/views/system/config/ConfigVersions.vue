@@ -69,7 +69,7 @@
       </el-timeline-item>
     </el-timeline>
 
-    <el-dialog v-model="showSnapshot" :title="`版本 v${snapshotVersion?.id ?? ''} 配置快照`" width="800px" top="6vh">
+    <el-drawer v-model="showSnapshot" :title="`版本 v${snapshotVersion?.id ?? ''} 配置快照`" :size="DRAWER_SIZE_LG">
       <div class="snapshot-body">
         <!-- 快照加载中用代码行骨架占位，避免用「加载中...」空态伪装 loading -->
         <el-skeleton v-if="snapshotLoading && !snapshotJson" animated class="snapshot-skeleton">
@@ -86,9 +86,9 @@
         <pre v-else-if="snapshotJson">{{ snapshotJson }}</pre>
         <empty-state v-else description="暂无快照内容" />
       </div>
-    </el-dialog>
+    </el-drawer>
 
-    <el-dialog v-model="showCompare" title="版本对比" width="900px" top="6vh">
+    <el-drawer v-model="showCompare" title="版本对比" :size="DRAWER_SIZE_LG">
       <div class="compare-bar">
         <span>从</span>
         <el-select v-model="compareFrom" placeholder="选择版本" aria-label="对比源版本" size="small" filterable style="width: 200px">
@@ -140,13 +140,14 @@
         </div>
       </div>
       <empty-state v-else description="选择两个版本后点击对比" />
-    </el-dialog>
+    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ElMessage } from 'element-plus'
 import { useConfigVersions } from '@/composables/config/useConfigVersions'
+import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
 
 const {
   versions, loading, backingUp,

@@ -391,7 +391,11 @@ const deviceColumns = createDeviceColumns({
   openAsset,
   editDevice: (row) => editDevice(row),
   removeDevice: (row) => removeDevice(row),
-  gotoPoints: (row) => router.push({ path: '/points', query: { tab: 'points', device: row.id } }),
+  // 带上总线：与点位读写/诊断共用同一套对象会话（?bus=&device=）
+  gotoPoints: (row) => router.push({
+    path: '/points',
+    query: { tab: 'points', device: row.id, ...(row.bus ? { bus: row.bus } : {}) },
+  }),
   get canWriteDevice() { return canWriteDevice.value },
 })
 </script>

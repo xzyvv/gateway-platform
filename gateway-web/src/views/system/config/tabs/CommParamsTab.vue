@@ -40,7 +40,7 @@
 
     <!-- 调度优化建议不单独占页签：建议直接作用于本页的超时/重试参数，
          默认折叠且展开后才挂载，避免只看参数时触发优化分析请求。 -->
-    <el-collapse v-model="extraOpen" class="cp-extra">
+    <el-collapse ref="extraRef" v-model="extraOpen" class="cp-extra">
       <el-collapse-item title="调度优化建议（合并相邻地址读取）" name="schedule-optimize">
         <ScheduleOptimize v-if="extraOpen.includes('schedule-optimize')" />
       </el-collapse-item>
@@ -55,6 +55,7 @@ import ScheduleOptimize from '@/views/acquisition/ScheduleOptimize.vue'
 import DataTable from '@/components/DataTable.vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { BYTE_ORDERS } from '@/composables/devices/decodeParams'
+import { useSectionOpen } from '@/composables/core/useSectionOpen'
 import type { BusConfig, DeviceConfig, PointConfig } from '@/api/types'
 
 const props = defineProps<{
@@ -78,7 +79,9 @@ interface DevRow {
   device: DeviceConfig
 }
 
-const extraOpen = ref<string[]>([])
+// 搜索索引带 ?section=comm-params&sub=schedule-optimize 时直接展开并滚到该区块
+const extraRef = ref<{ $el: HTMLElement } | null>(null)
+const extraOpen = useSectionOpen('schedule-optimize', () => extraRef.value?.$el ?? null)
 
 const busRows = computed<BusRow[]>(() => {
   const countByBus = new Map<string, number>()

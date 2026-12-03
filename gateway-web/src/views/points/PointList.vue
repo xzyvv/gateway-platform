@@ -207,6 +207,20 @@ const {
   openCreate, openEdit, resetForm, submitPoint, toggleWritable, savePointField,
 } = usePoints()
 
+/** 点位 → 采集诊断：带上设备/总线/点位，诊断页由 useObjectSession 直接还原目标 */
+function goDiagnosis(row: PointRow) {
+  const device = row.device_id || selectedDevice.value
+  router.push({
+    path: '/ops',
+    query: {
+      tab: 'task-diagnosis',
+      ...(device ? { device } : {}),
+      ...(row.bus ? { bus: row.bus } : {}),
+      ...(row.id ? { point: row.id } : {}),
+    },
+  })
+}
+
 // 按钮级权限：写操作（增删改 / 批量导入 / 批量生成）仅 point.write 可见
 const { can } = usePermission()
 const canWritePoint = computed(() => can('point.write'))
@@ -433,6 +447,7 @@ const pointColumns = createPointColumns({
   readPoint,
   openEdit,
   removePoint,
+  diagnosePoint: goDiagnosis,
   toggleWritable,
   savePointField,
 })

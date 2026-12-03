@@ -56,7 +56,12 @@
         </button>
       </el-col>
       <el-col :xs="12" :sm="8" :md="6" :lg="4">
-        <button type="button" class="sum-card sum-c4" title="查看日志" @click="$router.push('/system?tab=logs')">
+        <button
+          type="button"
+          class="sum-card sum-c4"
+          title="查看告警日志（已按 ERROR / WARN / 告警过滤）"
+          @click="$router.push({ path: '/system', query: { tab: 'logs', filter: 'ERROR|WARN|告警' } })"
+        >
           <div class="sum-ic"><el-icon><Warning /></el-icon></div>
           <div class="sum-body">
             <div class="sum-val" aria-live="polite" aria-atomic="true">{{ summary.alerts }}</div>

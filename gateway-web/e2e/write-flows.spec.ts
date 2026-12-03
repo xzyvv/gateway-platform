@@ -91,6 +91,9 @@ test('点位新增与删除：POST / DELETE 各走通一次并给出成功提示
   })
 
   await loginViaForm(page)
+  // 本用例验证的是「弹窗表单」这条链路：≥1280px 会启用右侧检查器（不是 dialog），
+  // 因此显式收窄到 1024，保证新增点位落在 el-dialog 里。
+  await page.setViewportSize({ width: 1024, height: 768 })
   // 用深链预置 tab + 设备：PointList 的 watch(devices, immediate) 会从 ?device= 还原选中设备，
   // 无需再点一次下拉，让本用例专注「新增 → 删除」这条写链路。
   await page.goto('/points?tab=points&device=dev1')

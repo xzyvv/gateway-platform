@@ -8,7 +8,7 @@
     <UplinkTemplate />
     <!-- 协议转换规则不单独占页签：它只影响上送值的形态，与「上送模板」同属一段。
          默认折叠且展开后才挂载，避免仅看转发配置时触发规则列表请求。 -->
-    <el-collapse v-model="extraOpen" class="uplink-extra">
+    <el-collapse ref="extraRef" v-model="extraOpen" class="uplink-extra">
       <el-collapse-item title="协议转换规则（按源点位变换后随上行通道上送）" name="protocol-convert">
         <ProtocolConvert v-if="extraOpen.includes('protocol-convert')" />
       </el-collapse-item>
@@ -21,8 +21,11 @@ import { ref } from 'vue'
 import UplinkForwardConfig from './UplinkForwardConfig.vue'
 import UplinkTemplate from './UplinkTemplate.vue'
 import ProtocolConvert from '@/views/acquisition/simulate/ProtocolConvert.vue'
+import { useSectionOpen } from '@/composables/core/useSectionOpen'
 
-const extraOpen = ref<string[]>([])
+// 搜索索引 / 外部深链带 ?sub=protocol-convert 时直接展开并滚到该区块
+const extraRef = ref<{ $el: HTMLElement } | null>(null)
+const extraOpen = useSectionOpen('protocol-convert', () => extraRef.value?.$el ?? null)
 </script>
 
 <style scoped>

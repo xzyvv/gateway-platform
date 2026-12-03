@@ -267,16 +267,21 @@ describe('UplinkForwardConfig 通道转发', () => {
     expect(text).toContain('网络不可达')
   })
 
-  it('配置里没有任何上报段时给出可点击的下一步', async () => {
+  it('配置里没有任何上报段时给出可点击的下一步（本页抽屉直接配置）', async () => {
     vi.mocked(getConfig).mockResolvedValue(structuredClone({ buses: [] }) as never)
     const wrapper = await mountPage()
 
     expect(wrapper.text()).toContain('当前配置里没有 MQTT / HTTP 上报段')
-    await clickButton(wrapper, '去配置 MQTT')
-    expect(push).toHaveBeenCalledWith({ path: '/system/config', query: { tab: 'runtime-config', section: 'mqtt' } })
+    await clickButton(wrapper, '配置 MQTT')
+    // 不再跳运行参数页：抽屉里直接复用 MQTT 表单
+    expect(push).not.toHaveBeenCalled()
+    expect(dialogText()).toContain('MQTT 连接参数')
+    expect(dialogText()).toContain('Broker 地址')
 
     await clickButton(wrapper, '配置 Webhook')
-    expect(push).toHaveBeenCalledWith({ path: '/system/config', query: { tab: 'runtime-config', section: 'webhook' } })
+    expect(dialogText()).toContain('HTTP Webhook 连接参数')
+    expect(dialogText()).toContain('目标 URL')
+    expect(push).not.toHaveBeenCalled()
   })
 
   it('通道全部停用时显式提示「网关不会向外上报数据」', async () => {
@@ -290,18 +295,20 @@ describe('UplinkForwardConfig 通道转发', () => {
     const wrapper = await mountPage()
 
     expect(wrapper.text()).toContain('所有转发通道当前都处于停用状态')
-    await clickButton(wrapper, '前往运行参数')
-    // 默认落点优先 MQTT
-    expect(push).toHaveBeenCalledWith({ path: '/system/config', query: { tab: 'runtime-config', section: 'mqtt' } })
+    // 停用态不再把人送去运行参数页，改为就地刷新状态
+    await clickButton(wrapper, '刷新状态')
+    expect(getConfig).toHaveBeenCalledTimes(2)
   })
 
-  it('「参数」按钮按通道类型跳到对应分节（HTTP → webhook）', async () => {
+  it('「参数」按钮按通道类型打开对应表单抽屉（HTTP → webhook）', async () => {
     const wrapper = await mountPage()
     const params = wrapper.findAll('button').filter((b) => b.text() === '参数')
     expect(params).toHaveLength(2)
     await params[1]!.trigger('click')
     await settle()
 
-    expect(push).toHaveBeenCalledWith({ path: '/system/config', query: { tab: 'runtime-config', section: 'webhook' } })
+    expect(push).not.toHaveBeenCalled()
+    expect(dialogText()).toContain('HTTP Webhook 连接参数')
+    expect(dialogText()).toContain('目标 URL')
   })
 })

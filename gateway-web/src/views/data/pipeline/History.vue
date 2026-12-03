@@ -38,6 +38,9 @@
             <el-button @click="doExport" :disabled="!history.length">
               <el-icon><Download /></el-icon> 导出
             </el-button>
+            <el-button :disabled="!history.length" @click="compareOpen = true">
+              <el-icon><DataAnalysis /></el-icon> 区间对比
+            </el-button>
           </el-form-item>
         </div>
 
@@ -147,6 +150,16 @@
         </template>
       </DataTable>
     </el-card>
+
+    <HistoryCompareDrawer
+      v-model="compareOpen"
+      :point-id="comparePointId"
+      :current-start="Number(query.start)"
+      :current-end="Number(query.end)"
+      :downsample="query.downsample"
+      :current-stats="stats"
+      :current-data="history"
+    />
   </div>
 </template>
 
@@ -156,6 +169,7 @@ import { ElTag } from 'element-plus'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import StatCard from '@/components/StatCard.vue'
 import { useHistoryQuery } from '@/composables/data/useHistoryQuery'
+import HistoryCompareDrawer from './HistoryCompareDrawer.vue'
 import { useQueryState } from '@/composables/core/useQueryState'
 import { fetchPointBackoffOnce } from '@/composables/data/usePointBackoff'
 import { fetchPointQualities } from '@/composables/data/usePointQuality'
@@ -194,6 +208,10 @@ const {
 } = useHistoryQuery()
 
 /** 导出格式选择（原「导出格式」页的下拉框并入本页工具条；xlsx 已移除，见 F-17） */
+/** 区间对比抽屉：复用当前查询的点位/降采样，对照区间在前端另发一次查询 */
+const compareOpen = ref(false)
+const comparePointId = computed(() => activePointId.value || query.point_id.split(',')[0]?.trim() || '')
+
 const exportFormat = ref<'csv' | 'json'>('csv')
 function doExport() {
   if (exportFormat.value === 'json') void exportJson()

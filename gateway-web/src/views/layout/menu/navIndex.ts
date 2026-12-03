@@ -71,8 +71,9 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-uplink-tester', title: '上行测试', icon: Promotion, target: '/uplink?tab=forward-config&tool=uplink-tester' },
   { id: 'nav-stats-report', title: '采集统计', icon: DataLine, target: '/ops?tab=bus-load&sub=stats-report' },
   { id: 'nav-data-buffering', title: '断连续传', icon: Connection, target: '/ops?tab=bus-load&sub=data-buffering' },
-  { id: 'nav-protocol-convert', title: '协议转换', alias: '值变换', icon: Switch, target: '/uplink?tab=forward-config' },
-  { id: 'nav-schedule-optimize', title: '调度优化', icon: Cpu, target: '/system/config?tab=runtime-config&section=comm-params' },
+  // 两条索引都指向页内折叠区：section 选配置分节、sub 展开折叠块（useSectionOpen）
+  { id: 'nav-protocol-convert', title: '协议转换', alias: '值变换', icon: Switch, target: '/uplink?tab=forward-config&sub=protocol-convert' },
+  { id: 'nav-schedule-optimize', title: '调度优化', icon: Cpu, target: '/system/config?tab=runtime-config&section=comm-params&sub=schedule-optimize' },
   { id: 'nav-data-quality', title: '数据质量', alias: '质量概览 质量统计', icon: CircleCheck, target: '/data?tab=data-quality' },
   { id: 'nav-comm-params', title: '通信参数', icon: Setting, target: '/system/config?tab=runtime-config&section=comm-params' },
   { id: 'nav-watchdog', title: '看门狗', icon: FirstAidKit, target: '/system?tab=scheduled-tasks&sub=watchdog' },

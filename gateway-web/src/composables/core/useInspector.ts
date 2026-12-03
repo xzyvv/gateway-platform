@@ -25,7 +25,23 @@ export function useInspectorPresence(): void {
   })
 }
 
-/** 检查器断点：1280px 起才有足够横向空间；更窄保持原有弹窗交互 */
+/**
+ * Hub 实际可用宽度（不含全局侧栏）：由 HubShell 用 ResizeObserver 上报。
+ * 容器宽度比视口更准确——侧栏折叠、125% 缩放都会改变内容区宽度，
+ * 用视口断点会在 1280 附近出现「视口够宽但三栏已经把表格压扁」的跳变。
+ */
+// eslint-disable-next-line no-restricted-syntax
+const hubContentWidth = ref<number | null>(null)
+
+/** HubShell 挂载/尺寸变化时上报容器宽度；卸载时传 null 回退到视口判断 */
+export function reportHubContentWidth(width: number | null): void {
+  hubContentWidth.value = width
+}
+
+/** 检查器可用的最小 Hub 内容宽度：低于此值页面回退弹窗（与 CSS 容器查询阈值一致） */
+export const INSPECTOR_MIN_HUB_WIDTH = 960
+
+/** 检查器断点：视口 ≥1280 的兜底判断（无 ResizeObserver 时使用） */
 export const INSPECTOR_MEDIA_QUERY = '(min-width: 1280px)'
 
 /**
@@ -37,13 +53,18 @@ export const INSPECTOR_MEDIA_QUERY = '(min-width: 1280px)'
 export function useInspectorMode(): Ref<boolean> {
   const supported = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
   const matches = ref(supported ? window.matchMedia(INSPECTOR_MEDIA_QUERY).matches : false)
-  if (!supported) return matches
 
-  const mql = window.matchMedia(INSPECTOR_MEDIA_QUERY)
-  const onChange = (e: MediaQueryListEvent) => {
-    matches.value = e.matches
+  if (supported) {
+    const mql = window.matchMedia(INSPECTOR_MEDIA_QUERY)
+    const onChange = (e: MediaQueryListEvent) => {
+      matches.value = e.matches
+    }
+    mql.addEventListener?.('change', onChange)
+    onUnmounted(() => mql.removeEventListener?.('change', onChange))
   }
-  mql.addEventListener?.('change', onChange)
-  onUnmounted(() => mql.removeEventListener?.('change', onChange))
-  return matches
+
+  // 有容器宽度时以 Hub 内容区为准；没有（非 Hub 页面 / 测试环境）才回退视口
+  return computed(() =>
+    hubContentWidth.value !== null ? hubContentWidth.value >= INSPECTOR_MIN_HUB_WIDTH : matches.value,
+  )
 }

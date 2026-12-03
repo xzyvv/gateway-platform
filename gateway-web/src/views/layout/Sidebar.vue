@@ -29,22 +29,41 @@
       active-text-color="var(--dark-accent)"
     >
       <template v-if="menuKeyword">
-        <el-menu-item
-          v-for="item in searchResults"
-          :key="item.id"
-          :index="item.target"
-          @mouseenter="prefetch(item.target)"
-          @focus="prefetch(item.target)"
-        >
-          <el-icon><component :is="item.icon" /></el-icon>
-          <template #title>
-            <span>{{ item.title }}</span>
-            <!-- 补「业务域 › 功能名」路径：搜索命中里既有菜单项也有页签级条目，单看标题分不清 -->
-            <span class="menu-item-path">{{ item.pathLabel }}</span>
-          </template>
-        </el-menu-item>
+        <!-- 搜索结果按业务域分组：40+ 条索引平铺时，同名/近名功能难以区分 -->
+        <el-menu-item-group v-for="group in searchGroups" :key="group.name" :title="group.name">
+          <el-menu-item
+            v-for="item in group.items"
+            :key="item.id"
+            :index="item.target"
+            @mouseenter="prefetch(item.target)"
+            @focus="prefetch(item.target)"
+          >
+            <el-icon><component :is="item.icon" /></el-icon>
+            <template #title>
+              <span>{{ item.title }}</span>
+              <!-- 补「业务域 › 功能名」路径：搜索命中里既有菜单项也有页签级条目，单看标题分不清 -->
+              <span class="menu-item-path">{{ item.pathLabel }}</span>
+            </template>
+          </el-menu-item>
+        </el-menu-item-group>
       </template>
       <template v-else>
+        <!-- 最近访问：只记录从侧栏/搜索结果进去的功能，最多 5 条，存本机 -->
+        <el-menu-item-group v-if="recentResults.length" title="最近访问">
+          <el-menu-item
+            v-for="item in recentResults"
+            :key="`recent-${item.id}`"
+            :index="item.target"
+            @mouseenter="prefetch(item.target)"
+            @focus="prefetch(item.target)"
+          >
+            <el-icon><component :is="item.icon" /></el-icon>
+            <template #title>
+              <span>{{ item.title }}</span>
+              <span class="menu-item-path">{{ item.pathLabel }}</span>
+            </template>
+          </el-menu-item>
+        </el-menu-item-group>
         <el-sub-menu v-for="group in filteredMenuGroups" :key="group.name" :index="group.name">
           <template #title>
             <el-icon><component :is="group.icon" /></el-icon>
@@ -85,6 +104,8 @@ import { Search } from '@element-plus/icons-vue'
 import BrandMark from '@/components/BrandMark.vue'
 import { prefetchRoute } from '@/router/prefetch'
 import { useFilteredMenuGroups, useNavIndex, findGroupNameByPath } from './menu'
+import { globalGet, globalSet } from '@/utils/storage/gatewayStorage'
+import type { NavIndexItem } from './menu/types'
 
 defineProps<{
   /** 是否折叠（受控） */
@@ -113,6 +134,12 @@ const menuKeyword = ref('')
 // 路由变化后需主动调 open() 展开当前分组，否则从搜索跳转的项会藏在折叠分组里。
 const menuRef = ref<{ open: (index: string) => void } | null>(null)
 
+type SearchResult = Pick<NavIndexItem, 'id' | 'title' | 'icon' | 'target'> & { pathLabel: string }
+
+function toSearchResult(c: NavIndexItem): SearchResult {
+  return { id: c.id, title: c.title, icon: c.icon, target: c.target, pathLabel: pathLabelOf(c.target, c.title) }
+}
+
 const searchResults = computed(() => {
   const kw = menuKeyword.value.trim().toLowerCase()
   if (!kw) return []
@@ -122,9 +149,63 @@ const searchResults = computed(() => {
       || (c.alias ?? '').toLowerCase().includes(kw)
       || c.target.toLowerCase().includes(kw)
     if (!hit) return []
-    return [{ id: c.id, title: c.title, icon: c.icon, target: c.target, pathLabel: pathLabelOf(c.target, c.title) }]
+    return [toSearchResult(c)]
   })
 })
+
+/** 搜索结果按业务域分组：40+ 条索引平铺时，同名/近名功能难以区分 */
+const searchGroups = computed(() => {
+  const map = new Map<string, SearchResult[]>()
+  for (const item of searchResults.value) {
+    const group = item.pathLabel.split(' › ')[0] || '功能'
+    const list = map.get(group)
+    if (list) list.push(item)
+    else map.set(group, [item])
+  }
+  return [...map.entries()].map(([name, items]) => ({ name, items }))
+})
+
+// ===== 最近访问：只记功能入口，最多 5 条，按浏览器本机保存 =====
+const RECENT_KEY = 'gw-search-recent'
+const RECENT_MAX = 5
+const recentTargets = ref<string[]>(loadRecentTargets())
+
+function loadRecentTargets(): string[] {
+  try {
+    const raw = globalGet(RECENT_KEY)
+    const parsed = raw ? JSON.parse(raw) : null
+    return Array.isArray(parsed)
+      ? parsed.filter((v): v is string => typeof v === 'string').slice(0, RECENT_MAX)
+      : []
+  } catch {
+    return []
+  }
+}
+
+/** 菜单项 index 可能是不带 query 的路径，按 path 兜底匹配到索引条目 */
+function findNavItem(target: string): NavIndexItem | undefined {
+  return navIndex.value.find((c) => c.target === target)
+    ?? navIndex.value.find((c) => c.target.split('?')[0] === target.split('?')[0])
+}
+
+const recentResults = computed(() =>
+  recentTargets.value.flatMap((target) => {
+    const c = findNavItem(target)
+    return c ? [toSearchResult(c)] : []
+  }),
+)
+
+function rememberRecent(target: string): void {
+  if (!target.startsWith('/')) return
+  const canonical = findNavItem(target)?.target ?? target
+  if (recentTargets.value[0] === canonical) return
+  recentTargets.value = [canonical, ...recentTargets.value.filter((t) => t !== canonical)].slice(0, RECENT_MAX)
+  try {
+    globalSet(RECENT_KEY, JSON.stringify(recentTargets.value))
+  } catch {
+    // 隐私模式 / 配额满：最近访问仍可用，只是不记住
+  }
+}
 
 /**
  * 搜索结果里的层级路径「业务域 › 功能名」。
@@ -148,8 +229,9 @@ const activeMenu = computed(() => {
   return route.path
 })
 
-/** 选中搜索结果即退出搜索态，恢复分组菜单 */
-function onMenuSelect() {
+/** 选中任意功能项：记入最近访问，并退出搜索态恢复分组菜单 */
+function onMenuSelect(index: string) {
+  rememberRecent(index)
   menuKeyword.value = ''
 }
 

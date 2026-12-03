@@ -90,6 +90,18 @@ describe('侧栏搜索索引', () => {
     expect(unreachable, `以下页签在侧栏搜索里搜不到：\n${unreachable.join('\n')}`).toEqual([])
   })
 
+  it('指向页内折叠区的索引带 section/sub，落地即可展开目标区块', () => {
+    const target = (id: string) => navIndexItems.find((c) => c.id === id)?.target ?? ''
+    // 上行配置页：sub 控制折叠区展开（UplinkConfig / useSectionOpen）
+    expect(target('nav-protocol-convert')).toContain('sub=protocol-convert')
+    // 运行参数页：section 选「通信参数」分节，sub 展开「调度优化建议」折叠块
+    expect(target('nav-schedule-optimize')).toContain('section=comm-params')
+    expect(target('nav-schedule-optimize')).toContain('sub=schedule-optimize')
+    // 通信参数/采集调优至少要把分节选中，不能落在默认「总线」分节
+    expect(target('nav-comm-params')).toContain('section=comm-params')
+    expect(target('nav-comm-profile-hub')).toContain('section=comm-params')
+  })
+
   it('索引项 id 唯一', () => {
     const ids = navIndexItems.map((c) => c.id)
     expect(new Set(ids).size).toBe(ids.length)

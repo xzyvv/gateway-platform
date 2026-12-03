@@ -1,5 +1,15 @@
 <template>
-  <el-dialog v-model="visible" title="批量修改点位" width="560px" @close="resetBatchEditForm" :before-close="batchFormGuard.beforeClose">
+  <!-- v-if：抽屉内容挂载即渲染，未打开时不应把标题/表单塞进页面文本与无障碍树 -->
+  <el-drawer
+    v-if="visible"
+    v-model="visible"
+    title="批量修改点位"
+    :size="DRAWER_SIZE_MD"
+    :close-on-click-modal="false"
+    destroy-on-close
+    @close="resetBatchEditForm"
+    :before-close="batchFormGuard.beforeClose"
+  >
     <div class="batch-tip">
       <el-icon><InfoFilled /></el-icon>
       <span>
@@ -129,7 +139,7 @@
         <el-icon><Check /></el-icon> 应用到 {{ selection.length }} 个点位
       </el-button>
     </template>
-  </el-dialog>
+  </el-drawer>
 </template>
 
 <script setup lang="ts">
@@ -150,6 +160,7 @@ import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
 import { BYTE_ORDERS, DATA_TYPES } from '@/composables/devices/decodeParams'
 import { runConcurrent } from '@/utils/config/concurrency'
 import { extractErrorReason } from '@/utils/error/errorHandler'
+import { DRAWER_SIZE_MD } from '@/composables/core/drawerSizes'
 
 interface BatchEditFlags {
   name: boolean

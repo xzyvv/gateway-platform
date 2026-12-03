@@ -31,7 +31,13 @@
     />
 
     <!-- 上传证书对话框 -->
-    <el-dialog :close-on-click-modal="false" v-model="showUpload" title="上传证书" width="560px" :before-close="uploadGuard.beforeClose">
+    <el-drawer
+      v-model="showUpload"
+      title="上传证书"
+      :size="DRAWER_SIZE_MD"
+      :close-on-click-modal="false"
+      :before-close="uploadGuard.beforeClose"
+    >
       <el-form label-width="100px">
         <el-form-item label="证书名称"><el-input v-model="form.name" placeholder="请输入证书名称" /></el-form-item>
         <el-form-item label="证书 PEM">
@@ -45,10 +51,10 @@
         <el-button @click="uploadGuard.close">取消</el-button>
         <el-button type="primary" @click="upload" :loading="uploading" :disabled="uploading">上传</el-button>
       </template>
-    </el-dialog>
+    </el-drawer>
 
     <!-- 证书详情 -->
-    <el-dialog v-model="showDetailDialog" title="证书详情" width="560px">
+    <el-drawer v-model="showDetailDialog" title="证书详情" :size="DRAWER_SIZE_MD">
       <el-descriptions v-if="detail" :column="1" border>
         <el-descriptions-item label="名称">{{ detail.name }}</el-descriptions-item>
         <el-descriptions-item label="类型">{{ typeLabel[detail.cert_type] }}</el-descriptions-item>
@@ -60,7 +66,7 @@
         <el-descriptions-item label="指纹(SHA256)">{{ detail.fingerprint }}</el-descriptions-item>
         <el-descriptions-item label="绑定服务">{{ detail.bound_to || '无' }}</el-descriptions-item>
       </el-descriptions>
-    </el-dialog>
+    </el-drawer>
   </div>
 </template>
 
@@ -73,6 +79,7 @@ import { Upload, Refresh } from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn } from '@/composables/core/commonColumns'
 import { useColumnPrefs } from '@/composables/core/useTablePrefs'
+import { DRAWER_SIZE_MD } from '@/composables/core/drawerSizes'
 import TablePrefsMenu from '@/components/TablePrefsMenu.vue'
 import {
   listCertificates,

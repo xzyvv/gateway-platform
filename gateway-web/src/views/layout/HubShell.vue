@@ -1,5 +1,5 @@
 <template>
-  <div class="hub-shell">
+  <div ref="hubRoot" class="hub-shell">
     <!-- 左侧分组导航：全站 Hub 统一使用这一种页内导航范式。
          之前按页签数量在「左侧分组」和「顶部横向标签条」之间切换，同一个产品
          出现两套二级导航（页签少时还要在两者之间迁移），用户学习成本与视觉
@@ -25,17 +25,28 @@
           <!-- 用 v-if 而非 v-show：折叠后页签要真正移出 DOM，
                否则键盘 Tab 仍会聚焦到看不见的按钮 -->
           <template v-if="!g.label || !isGroupCollapsed(g.name)">
-            <button
-              v-for="tab in g.tabs"
-              :key="tab.name"
-              type="button"
-              class="hub-nav-item"
-              :class="{ active: tab.name === activeTab }"
-              :aria-current="tab.name === activeTab ? 'page' : undefined"
-              @click="selectTab(tab.name)"
-            >
-              <span>{{ tab.label }}</span>
-            </button>
+            <div v-for="tab in g.tabs" :key="tab.name" class="hub-nav-row">
+              <button
+                type="button"
+                class="hub-nav-item"
+                :class="{ active: tab.name === activeTab }"
+                :aria-current="tab.name === activeTab ? 'page' : undefined"
+                @click="selectTab(tab.name)"
+              >
+                <span>{{ tab.label }}</span>
+              </button>
+              <!-- 页签置顶：高频页签固定在分组最前，按 Hub 记住；悬停/聚焦时才出现，避免导航变花 -->
+              <button
+                type="button"
+                class="hub-nav-pin"
+                :class="{ on: isTabPinned(tab) }"
+                :aria-pressed="isTabPinned(tab)"
+                :title="isTabPinned(tab) ? `取消置顶：${tab.label}` : `置顶：${tab.label}`"
+                @click.stop="toggleTabPin(tab.name)"
+              >
+                <el-icon><StarFilled v-if="isTabPinned(tab)" /><Star v-else /></el-icon>
+              </button>
+            </div>
           </template>
         </div>
       </div>
@@ -78,7 +89,22 @@
     <!-- 右侧检查器：页面通过 Teleport 投递内容（设备/点位编辑等）。
          无内容时宽度收为 0，不改变现有两栏布局；有内容时在宽屏作为第三栏，
          1280–1600px 退化为右侧抽屉，更窄由页面自行回退到弹窗。 -->
-    <aside class="hub-inspector" :class="{ open: inspectorHostOpen }" aria-label="详情检查器">
+    <aside
+      class="hub-inspector"
+      :class="{ open: inspectorHostOpen }"
+      :style="{ '--inspector-width': `${inspectorWidth}px` }"
+      aria-label="详情检查器"
+    >
+      <!-- 宽度拖拽：双击恢复默认；容器变窄（抽屉模式）时由 CSS 隐藏 -->
+      <button
+        v-if="inspectorHostOpen"
+        type="button"
+        class="hub-resize"
+        aria-label="拖动调整检查器宽度"
+        title="拖动调整宽度，双击恢复默认"
+        @pointerdown="startResize"
+        @dblclick="resetWidth"
+      />
       <div id="hub-inspector-target" class="hub-inspector-target">
         <slot name="inspector" />
       </div>
@@ -117,12 +143,12 @@ import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { LocationQuery } from 'vue-router'
-import { ArrowRight } from '@element-plus/icons-vue'
+import { ArrowRight, Star, StarFilled } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { confirmDiscardDirty } from '@/utils/storage/dirtyGuard'
 import { setHubTabLabel } from '@/composables/core/useHubContext'
 import { globalGet, globalSet } from '@/utils/storage/gatewayStorage'
-import { inspectorHostOpen } from '@/composables/core/useInspector'
+import { inspectorHostOpen, reportHubContentWidth } from '@/composables/core/useInspector'
 
 export interface HubTab {
   name: string
@@ -179,13 +205,113 @@ const props = withDefaults(defineProps<{
 })
 
 const auth = useAuthStore()
+const route = useRoute()
+const router = useRouter()
+
+/**
+ * 用户手动置顶的页签：按 Hub 路由持久化。
+ * 与声明式 `pin` 叠加：用户 pin 优先，其余保持声明顺序，且只在同分组内前置。
+ */
+const pinnedTabs = ref<string[]>(loadPinnedTabs())
+
+function pinStorageKey(): string {
+  return `gw-hub-pins:${route.path}`
+}
+
+function loadPinnedTabs(): string[] {
+  try {
+    const raw = globalGet(pinStorageKey())
+    const parsed = raw ? JSON.parse(raw) : null
+    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
+  } catch {
+    return []
+  }
+}
+
+function isTabPinned(t: HubTab): boolean {
+  return t.pin === true || pinnedTabs.value.includes(t.name)
+}
+
+function toggleTabPin(name: string): void {
+  pinnedTabs.value = pinnedTabs.value.includes(name)
+    ? pinnedTabs.value.filter((n) => n !== name)
+    : [...pinnedTabs.value, name]
+  try {
+    globalSet(pinStorageKey(), JSON.stringify(pinnedTabs.value))
+  } catch {
+    // 隐私模式 / 配额满：置顶仍生效，只是不记住
+  }
+}
+
+// ===== 第三栏宽度：拖拽 + localStorage 记忆 =====
+const INSPECTOR_DEFAULT_WIDTH = 380
+const INSPECTOR_MIN_WIDTH = 320
+const INSPECTOR_MAX_WIDTH = 560
+const inspectorWidth = ref(loadInspectorWidth())
+
+function clampWidth(n: number): number {
+  return Math.min(INSPECTOR_MAX_WIDTH, Math.max(INSPECTOR_MIN_WIDTH, Math.round(n)))
+}
+
+function loadInspectorWidth(): number {
+  try {
+    const n = Number(globalGet('gw-hub-inspector-width'))
+    return Number.isFinite(n) && n > 0 ? clampWidth(n) : INSPECTOR_DEFAULT_WIDTH
+  } catch {
+    return INSPECTOR_DEFAULT_WIDTH
+  }
+}
+
+function saveInspectorWidth(): void {
+  try {
+    globalSet('gw-hub-inspector-width', String(inspectorWidth.value))
+  } catch {
+    // 宽度仍可拖，只是不记住
+  }
+}
+
+let resizing = false
+let resizeStartX = 0
+let resizeStartWidth = 0
+
+function startResize(e: PointerEvent): void {
+  if (e.button !== 0) return
+  resizing = true
+  resizeStartX = e.clientX
+  resizeStartWidth = inspectorWidth.value
+  window.addEventListener('pointermove', onResizeMove)
+  window.addEventListener('pointerup', endResize)
+  e.preventDefault()
+}
+
+function onResizeMove(e: PointerEvent): void {
+  if (!resizing) return
+  inspectorWidth.value = clampWidth(resizeStartWidth - (e.clientX - resizeStartX))
+}
+
+function endResize(): void {
+  if (!resizing) return
+  resizing = false
+  window.removeEventListener('pointermove', onResizeMove)
+  window.removeEventListener('pointerup', endResize)
+  saveInspectorWidth()
+}
+
+function resetWidth(): void {
+  inspectorWidth.value = INSPECTOR_DEFAULT_WIDTH
+  saveInspectorWidth()
+}
+
+// 容器宽度上报：页面据此决定 inspector / 弹窗（对齐 CSS 容器查询）
+const hubRoot = ref<HTMLElement | null>(null)
+let hubResizeObserver: ResizeObserver | null = null
 
 // v2.0：不再按 tier 过滤（调试/分析功能全免费），仅保留管理员角色过滤
-// 排序：pinned 置顶 → 其余保持声明顺序（Array.sort 稳定）
+// 排序：用户/声明 pin 置顶 → 其余保持声明顺序（Array.sort 稳定）
 const visibleTabs = computed(() =>
   props.tabs
     .filter((t) => !t.requireAdmin || auth.roleId === 'admin')
-    .sort((a, b) => Number(!!b.pin) - Number(!!a.pin)),
+    .sort((a, b) => Number(isTabPinned(b)) - Number(isTabPinned(a))),
 )
 
 /** 按 group 归并，保持 tabs 声明顺序 */
@@ -204,9 +330,6 @@ const groups = computed(() => {
     tabs,
   }))
 })
-
-const route = useRoute()
-const router = useRouter()
 
 /**
  * 父级（Hub / 菜单）名：取路由 meta.title，与侧栏菜单项同名。
@@ -352,6 +475,22 @@ watch(activeTab, (tab) => {
 watch(currentTab, (t) => setHubTabLabel(t?.label ?? ''), { immediate: true })
 onUnmounted(() => setHubTabLabel(''))
 
+onMounted(() => {
+  if (!hubRoot.value || typeof ResizeObserver === 'undefined') return
+  hubResizeObserver = new ResizeObserver(([entry]) => {
+    const width = entry?.contentRect.width
+    if (typeof width === 'number') reportHubContentWidth(width)
+  })
+  hubResizeObserver.observe(hubRoot.value)
+})
+
+onUnmounted(() => {
+  endResize()
+  hubResizeObserver?.disconnect()
+  hubResizeObserver = null
+  reportHubContentWidth(null)
+})
+
 // 地址栏不变量：留在本 Hub 时 URL 上的 tab 必须就是界面上显示的 tab
 const hubPath = route.path
 
@@ -431,6 +570,10 @@ watch(visibleTabs, (list) => {
   display: flex;
   gap: var(--spacing-card-gap);
   align-items: flex-start;
+  /* 容器查询：第三栏的 inline / 抽屉 / 隐藏按 Hub 实际可用宽度切换，
+     不再用视口断点，避免 1280 附近侧栏折叠或缩放导致的跳变 */
+  container-type: inline-size;
+  container-name: hub;
 }
 .hub-nav {
   flex: 0 0 152px;
@@ -483,6 +626,7 @@ watch(visibleTabs, (list) => {
 }
 .hub-nav-group-label.collapsed .hub-nav-caret { transform: rotate(0deg); }
 .hub-nav-group-body { display: flex; flex-direction: column; gap: 2px; }
+.hub-nav-row { position: relative; display: flex; }
 .hub-nav-item {
   appearance: none;
   border: 0;
@@ -492,14 +636,41 @@ watch(visibleTabs, (list) => {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: 1;
+  min-width: 0;
   text-align: left;
-  padding: 8px 10px 8px 9px;
+  padding: 8px 26px 8px 9px;
   border-radius: 0 var(--radius-small) var(--radius-small) 0;
   font-size: 0.875rem;
   color: var(--text-secondary);
   cursor: pointer;
   line-height: 1.4;
 }
+.hub-nav-pin {
+  position: absolute;
+  right: 2px;
+  top: 50%;
+  transform: translateY(-50%);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: var(--text-secondary);
+  opacity: 0;
+  cursor: pointer;
+  transition: opacity 0.15s ease, color 0.15s ease;
+}
+.hub-nav-pin :deep(svg) { width: 12px; height: 12px; }
+.hub-nav-row:hover .hub-nav-pin,
+.hub-nav-row:focus-within .hub-nav-pin,
+.hub-nav-pin.on { opacity: 1; }
+.hub-nav-pin:hover { background: var(--el-fill-color); color: var(--el-color-primary); }
+.hub-nav-pin.on { color: var(--el-color-primary); }
 .hub-nav-item:hover { background: var(--el-fill-color-light); color: var(--text-regular); }
 .hub-nav-item.active {
   background: var(--el-color-primary-light-9);
@@ -529,16 +700,18 @@ watch(visibleTabs, (list) => {
 }
 .hub-content { min-width: 0; }
 
-/* 第三栏：检查器。无内容时 0 宽（布局与改造前一致），有内容时 380px 常驻列 */
+/* 第三栏：检查器。无内容时 0 宽，有内容时按用户拖拽宽度常驻（320–560px） */
 .hub-inspector {
+  --inspector-width: 380px;
   flex: 0 0 0;
   width: 0;
   overflow: hidden;
   transition: flex-basis 0.18s ease, width 0.18s ease;
 }
 .hub-inspector.open {
-  flex: 0 0 380px;
-  width: 380px;
+  position: relative;
+  flex: 0 0 var(--inspector-width, 380px);
+  width: var(--inspector-width, 380px);
   align-self: stretch;
   border-left: 1px solid var(--border-light);
 }
@@ -546,8 +719,25 @@ watch(visibleTabs, (list) => {
   height: 100%;
   min-height: 0;
 }
-/* 中等宽度：第三栏改为右侧抽屉，避免把内容区压到无法阅读 */
-@media (max-width: 1600px) {
+.hub-resize {
+  position: absolute;
+  left: -4px;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: col-resize;
+  z-index: 2;
+}
+.hub-resize:hover,
+.hub-resize:focus-visible {
+  background: var(--el-color-primary-light-7);
+  outline: none;
+}
+/* 中等容器宽度：第三栏改为右侧抽屉，避免把内容区压到无法阅读 */
+@container hub (max-width: 1240px) {
   .hub-inspector.open {
     position: fixed;
     top: 60px;
@@ -563,9 +753,10 @@ watch(visibleTabs, (list) => {
     box-shadow: var(--el-box-shadow-dark, 0 8px 24px rgba(0, 0, 0, 0.18));
     overflow-y: auto;
   }
+  .hub-resize { display: none; }
 }
-/* 窄屏不出现检查器（页面回退到弹窗），避免遮挡内容 */
-@media (max-width: 1279px) {
+/* 窄容器不出现检查器（页面同步回退到弹窗），避免遮挡内容 */
+@container hub (max-width: 959px) {
   .hub-inspector { display: none; }
 }
 
@@ -601,6 +792,9 @@ watch(visibleTabs, (list) => {
   /* 横向滚动条上分组标题与页签同排；折叠仍生效，条目收起后只留标题 */
   .hub-nav-group-label { width: auto; padding: 4px 6px; white-space: nowrap; }
   .hub-nav-group-body { flex-direction: row; gap: 6px; }
-  .hub-nav-item { white-space: nowrap; }
+  .hub-nav-row { flex: none; }
+  .hub-nav-item { white-space: nowrap; padding-right: 10px; }
+  /* 横向导航空间有限，置顶按钮仅在桌面侧栏提供 */
+  .hub-nav-pin { display: none; }
 }
 </style>

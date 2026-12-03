@@ -3,11 +3,8 @@
     <SectionHeader title="通道转发" icon="Promotion" />
 
     <div class="top-bar">
-      <el-button type="primary" @click="goRuntimeConfig(primarySection)">
-        <el-icon><Setting /></el-icon> 去运行参数配置
-      </el-button>
       <el-button @click="load"><el-icon><Refresh /></el-icon> 刷新</el-button>
-      <span class="top-hint">本页只做启用开关与连通性测试；Broker / Topic / 账号等字段统一在「系统 › 运行参数」编辑</span>
+      <span class="top-hint">点行内「参数」直接编辑 Broker / Topic / 账号等连接字段，保存即生效，无需离开本页</span>
     </div>
 
     <!-- 空表不能只留一句「暂无转发通道」：配置里没有 mqtt/webhook 段时，
@@ -21,12 +18,11 @@
       title="当前配置里没有 MQTT / HTTP 上报段，因此没有可管理的转发通道"
     >
       <p class="empty-guide-hint">
-        点下方「去运行参数配置」填写 Broker 等连接参数并保存后，通道会自动出现在这里。
+        点下方按钮直接在本页填写连接参数，保存后通道会自动出现在这里。
       </p>
-      <!-- 直接落到具体的配置小节，而不是运行参数总页让用户再自己找 -->
       <div class="guide-actions">
-        <el-button size="small" type="primary" @click="goRuntimeConfig('mqtt')">去配置 MQTT</el-button>
-        <el-button size="small" plain @click="goRuntimeConfig('webhook')">配置 Webhook</el-button>
+        <el-button size="small" type="primary" @click="openParams('mqtt')">配置 MQTT</el-button>
+        <el-button size="small" plain @click="openParams('http')">配置 Webhook</el-button>
       </div>
     </el-alert>
 
@@ -40,10 +36,10 @@
       title="所有转发通道当前都处于停用状态，网关不会向外上报数据"
     >
       <p class="empty-guide-hint">
-        打开表格里的「启用」开关即可上报，无需离开本页；MQTT 开关即时生效，HTTP 转发需重启网关后生效；要改 Broker / Topic 请点「参数」到运行参数。
+        打开表格里的「启用」开关即可上报，无需离开本页；MQTT 开关即时生效，HTTP 转发需重启网关后生效；要改 Broker / Topic 点行内「参数」即可。
       </p>
       <div class="guide-actions">
-        <el-button size="small" type="primary" @click="goRuntimeConfig(primarySection)">前往运行参数</el-button>
+        <el-button size="small" type="primary" @click="load">刷新状态</el-button>
       </div>
     </el-alert>
 
@@ -64,22 +60,57 @@
         </template>
       </el-result>
     </el-dialog>
+
+    <!-- 连接参数内联编辑：复用运行参数页的 MQTT / Webhook 表单，避免整页跳走 -->
+    <el-drawer
+      v-model="paramsOpen"
+      :title="paramsTitle"
+      :size="DRAWER_SIZE_MD"
+      :close-on-click-modal="false"
+      destroy-on-close
+    >
+      <el-alert
+        type="info"
+        :closable="false"
+        show-icon
+        class="params-tip"
+        :title="paramsType === 'http'
+          ? 'HTTP 转发参数保存后需重启网关生效'
+          : 'MQTT 参数保存后会立即重建连接'"
+      >
+        完整字段（心跳、TLS、Payload 模板等）与「系统 › 运行参数」同源，高级项在表单内折叠。
+      </el-alert>
+
+      <MqttConfigTab v-if="paramsType === 'mqtt' && draftMqtt" v-model="mqttModel" />
+      <WebhookConfigTab v-else-if="paramsType === 'http'" v-model="webhookModel" />
+
+      <template #footer>
+        <el-button @click="paramsOpen = false">取消</el-button>
+        <el-button type="primary" :loading="savingParams" :disabled="savingParams" @click="saveParams">
+          保存并应用
+        </el-button>
+      </template>
+    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, computed, onMounted, h } from 'vue'
-import { useRouter } from 'vue-router'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 const { showToast } = useErrorDisplay()
 import { ElButton, ElMessage, ElSwitch, ElTag } from 'element-plus'
-import { Refresh, Setting } from '@element-plus/icons-vue'
+import { Refresh } from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn } from '@/composables/core/commonColumns'
 import { getConfig, postConfig } from '@/api/uplink/config'
 import { getUplinkConfig, getNorthStatus, testUplink } from '@/api/uplink/uplink'
 import { testWebhook } from '@/api/uplink/webhook'
 import { extractErrorReason } from '@/utils/error/errorHandler'
+import { DRAWER_SIZE_MD } from '@/composables/core/drawerSizes'
+import MqttConfigTab from '@/views/system/config/tabs/MqttConfigTab.vue'
+import WebhookConfigTab from '@/views/system/config/tabs/WebhookConfigTab.vue'
+import { DEFAULT_MQTT } from '@/api/generated/configDefaults.generated'
+import type { GatewayConfig, MqttConfig, WebhookConfig } from '@/api/types'
 
 type ForwardType = 'mqtt' | 'http'
 
@@ -106,10 +137,67 @@ interface Channel {
   connected: boolean | null
 }
 
-const router = useRouter()
 const channels = ref<Channel[]>([])
 const loading = ref(false)
 const showTest = ref(false)
+
+// ===== 连接参数内联编辑（复用运行参数页组件） =====
+const paramsOpen = ref(false)
+const paramsType = ref<ForwardType>('mqtt')
+const savingParams = ref(false)
+const draft = ref<GatewayConfig | null>(null)
+const paramsTitle = computed(() => (paramsType.value === 'http' ? 'HTTP Webhook 连接参数' : 'MQTT 连接参数'))
+const draftMqtt = computed(() => draft.value?.mqtt ?? null)
+const mqttModel = computed<MqttConfig>({
+  get: () => draft.value!.mqtt,
+  set: (v) => { if (draft.value) draft.value.mqtt = v },
+})
+const webhookModel = computed<WebhookConfig | null>({
+  get: () => draft.value?.webhook ?? null,
+  set: (v) => { if (draft.value) draft.value.webhook = v },
+})
+
+/** 打开参数抽屉：按通道类型加载完整配置；分节不存在时给出可用的默认值 */
+async function openParams(type: ForwardType) {
+  try {
+    draft.value = await getConfig()
+  } catch (e) {
+    showToast(e, '读取配置失败')
+    return
+  }
+  paramsType.value = type
+  if (type === 'mqtt' && !draft.value.mqtt) {
+    draft.value.mqtt = { ...DEFAULT_MQTT, enabled: true }
+  }
+  if (type === 'http' && !draft.value.webhook) {
+    draft.value.webhook = {
+      enabled: true,
+      url: '',
+      headers: {},
+      timeout_secs: 10,
+      batch_size: 100,
+      interval_ms: 1000,
+      max_retries: 3,
+    }
+  }
+  paramsOpen.value = true
+}
+
+/** 保存连接参数：复用 /api/config 的整配置提交，与运行参数页行为一致 */
+async function saveParams() {
+  if (!draft.value || savingParams.value) return
+  savingParams.value = true
+  try {
+    await postConfig(draft.value)
+    ElMessage.success(paramsType.value === 'http' ? 'Webhook 参数已保存（重启后生效）' : 'MQTT 参数已保存')
+    paramsOpen.value = false
+    await load()
+  } catch (e) {
+    showToast(e, '保存参数失败')
+  } finally {
+    savingParams.value = false
+  }
+}
 /** 测试中：连接测试往返期间禁用该行的测试按钮，避免并发重复探测 */
 const testing = ref(false)
 /** 测试结果：latency 为 null 表示后端未提供延迟数据（不应显示 0 ms） */
@@ -176,27 +264,11 @@ const channelColumns: ColumnDef<Channel>[] = [
     fixed: 'right',
     cell: (row) => [
       h(ElButton, { size: 'small', type: 'success', link: true, disabled: testing.value, onClick: () => testConn(row) }, () => '测试'),
-      // A2：字段编辑统一回「运行参数」，本页不再提供第二份编辑表单
-      h(ElButton, { size: 'small', type: 'primary', link: true, onClick: () => goRuntimeConfig(sectionOf(row.type)) }, () => '参数'),
+      // 复用运行参数的表单组件在本页抽屉内编辑，避免用户为了改 Broker 整页跳走
+      h(ElButton, { size: 'small', type: 'primary', link: true, onClick: () => void openParams(row.type) }, () => '参数'),
     ],
   }),
 ]
-
-/** 通道类型 → 运行参数页的分节名（HTTP 段在配置里叫 webhook） */
-function sectionOf(t: ForwardType): 'mqtt' | 'webhook' {
-  return t === 'http' ? 'webhook' : 'mqtt'
-}
-
-/** 默认落点：优先 MQTT（最常用），否则取第一条通道，再退化为 mqtt */
-const primarySection = computed<'mqtt' | 'webhook'>(() => {
-  const first = channels.value.find((c) => c.type === 'mqtt') ?? channels.value[0]
-  return first ? sectionOf(first.type) : 'mqtt'
-})
-
-/** 跳到运行参数页的 MQTT/Webhook 分节 */
-function goRuntimeConfig(section: 'mqtt' | 'webhook') {
-  void router.push({ path: '/system/config', query: { tab: 'runtime-config', section } })
-}
 
 async function load() {
   loading.value = true
@@ -337,4 +409,5 @@ onMounted(load)
 .empty-guide { margin-bottom: 12px; }
 .empty-guide-hint { margin: 0 0 8px; font-size: 0.8125rem; color: var(--text-secondary); }
 .guide-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.params-tip { margin-bottom: 12px; }
 </style>

@@ -102,7 +102,11 @@ describe('Dashboard.vue', () => {
     await cards[1]!.trigger('click')
     expect(push).toHaveBeenCalledWith('/points')
     await cards[3]!.trigger('click')
-    expect(push).toHaveBeenCalledWith('/system?tab=logs')
+    // 告警卡不是裸跳日志：带过滤条件直达告警相关日志
+    expect(push).toHaveBeenCalledWith({
+      path: '/system',
+      query: { tab: 'logs', filter: 'ERROR|WARN|告警' },
+    })
   })
 
   it('renders version info section with version/build/git', async () => {

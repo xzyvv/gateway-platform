@@ -10,6 +10,15 @@
 // - 端口重复时 busPortErrors 实时反馈
 import { describe, it, expect, vi } from 'vitest'
 import { ref, reactive, computed } from 'vue'
+
+// CommParamsTab 的折叠区深链（?sub=）走 useQueryState，需要最小的 route/router 形状
+vi.mock('vue-router', () => ({
+  useRoute: () => ({ query: {}, path: '/system/config' }),
+  useRouter: () => ({
+    replace: vi.fn(),
+    currentRoute: { value: { query: {}, path: '/system/config' } },
+  }),
+}))
 import { mount, flushPromises } from '@vue/test-utils'
 import Config from './RuntimeConfig.vue'
 import { createSeedConfig } from '@/utils/config/configDefaults'

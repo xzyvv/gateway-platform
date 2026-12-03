@@ -10,7 +10,7 @@
  */
 import { h } from 'vue'
 import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElIcon, ElSwitch, ElTag } from 'element-plus'
-import { ArrowDown, Edit, Reading } from '@element-plus/icons-vue'
+import { ArrowDown, Edit, FirstAidKit, Reading } from '@element-plus/icons-vue'
 import InlineEditCell from '@/components/InlineEditCell.vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn, protocolColumn } from '@/composables/core/commonColumns'
@@ -25,6 +25,8 @@ export interface PointColumnActions {
   openEdit: (row: PointRow) => void
   /** 删除点位 */
   removePoint: (row: PointRow) => void | Promise<void>
+  /** 带设备/点位上下文跳到采集诊断 */
+  diagnosePoint: (row: PointRow) => void
   /** 切换写入白名单（el-switch 的 before-change 钩子） */
   toggleWritable: (row: PointRow) => Promise<boolean>
   /** 行内编辑保存（名称 / 地址 / 从站地址） */
@@ -44,7 +46,7 @@ function readonlyCell(v: string | number | null | undefined) {
 
 /** 点位清单列定义工厂 */
 export function createPointColumns(actions: PointColumnActions): ColumnDef<PointRow>[] {
-  const { canWrite, readPoint, openEdit, removePoint, toggleWritable, savePointField } = actions
+  const { canWrite, readPoint, openEdit, removePoint, diagnosePoint, toggleWritable, savePointField } = actions
   return [
     { key: 'id', title: '点位 ID', minWidth: 160, ellipsis: true, mono: true, sortable: true },
     {
@@ -166,6 +168,9 @@ export function createPointColumns(actions: PointColumnActions): ColumnDef<Point
         const dropdownItems = [
           h(ElDropdownItem, { command: 'read' },
             () => [h(ElIcon, null, () => h(Reading)), ' 读取当前值']),
+          // 读不到数/值异常时下一步通常是看诊断；带上设备与点位，诊断页无需重选
+          h(ElDropdownItem, { command: 'diagnose' },
+            () => [h(ElIcon, null, () => h(FirstAidKit)), ' 采集诊断']),
         ]
         if (canWrite()) {
           dropdownItems.push(h(ElDropdownItem, { command: 'delete', divided: true }, () => '删除点位'))
@@ -174,7 +179,11 @@ export function createPointColumns(actions: PointColumnActions): ColumnDef<Point
           h(ElDropdown, {
             size: 'small',
             trigger: 'click',
-            onCommand: (cmd: string) => (cmd === 'read' ? readPoint(row) : removePoint(row)),
+            onCommand: (cmd: string) => {
+              if (cmd === 'read') readPoint(row)
+              else if (cmd === 'diagnose') diagnosePoint(row)
+              else removePoint(row)
+            },
           }, {
             default: () => h(ElButton, { size: 'small', type: 'primary', link: true },
               () => ['更多', h(ElIcon, { class: 'el-icon--right' }, () => h(ArrowDown))]),
