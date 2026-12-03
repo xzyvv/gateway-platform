@@ -177,12 +177,14 @@ const { showScanDialog, isScanning, scanResults, isSwitchingGateway } = sw
 const { gatewayUnreachable, gatewayDegraded, degradedComponents, staleSeconds, failStreak, queueLen } = clock
 
 /**
- * 告警降扰：断连续传页（/data?tab=data-buffering）本身就是看队列积压的页面，
+ * 告警降扰：断连续传页（/ops?tab=bus-load&sub=data-buffering）本身就是看队列积压的页面，
  * 顶部横幅再报一次「队列积压」属于同页重复强调——过滤掉该项；
  * 若过滤后没有其他异常组件，整条横幅不再显示。
  * 老后端无 components 明细时（空数组）保持原逻辑，不误隐藏。
  */
-const isBufferingTab = computed(() => route.path === '/data' && route.query.tab === 'data-buffering')
+const isBufferingTab = computed(
+  () => route.path === '/ops' && route.query.tab === 'bus-load' && route.query.sub === 'data-buffering',
+)
 const bannerComponents = computed(() =>
   isBufferingTab.value
     ? degradedComponents.value.filter((c) => !c.includes('队列积压'))

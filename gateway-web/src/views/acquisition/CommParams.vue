@@ -36,6 +36,14 @@
     </el-card>
 
     <el-alert title="说明：通信失败超过重试次数后，设备将进入降级状态。字节序修改会应用到该设备的所有点位。" type="info" :closable="false" show-icon />
+
+    <!-- 调度优化建议不单独占页签：建议直接作用于本页的超时/重试参数，
+         默认折叠且展开后才挂载，避免只看参数时触发优化分析请求。 -->
+    <el-collapse v-model="extraOpen" class="cp-extra">
+      <el-collapse-item title="调度优化建议（合并相邻地址读取）" name="schedule-optimize">
+        <ScheduleOptimize v-if="extraOpen.includes('schedule-optimize')" />
+      </el-collapse-item>
+    </el-collapse>
   </div>
 </template>
 
@@ -44,6 +52,7 @@ import { h, ref, onMounted } from 'vue'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 const { showToast } = useErrorDisplay()
 import { ElInputNumber, ElMessage, ElNotification, ElOption, ElSelect } from 'element-plus'
+import ScheduleOptimize from './ScheduleOptimize.vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { getConfig, postConfig } from '@/api/uplink/config'
 import { batchEditPoints } from '@/api/acquisition/points'
@@ -70,6 +79,8 @@ interface DevRow {
 const buses = ref<BusRow[]>([])
 const devices = ref<DevRow[]>([])
 const loading = ref(false)
+/** 展开中的附加区块；展开才挂载子组件，避免默认加载优化分析 */
+const extraOpen = ref<string[]>([])
 
 // 总线级列：每行一条总线，一行对应 cfg.buses 的一条记录
 const busColumns: ColumnDef<BusRow>[] = [

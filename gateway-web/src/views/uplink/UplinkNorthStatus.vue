@@ -177,7 +177,7 @@
       </template>
 
       <!-- C2: 透传会话也属于北向健康口径（上位机可通过北向报文直通南向总线），
-           这里给出启用状态与活动会话概况，完整会话表在「透传会话」页签。 -->
+           这里给出启用状态与活动会话概况；原独立「透传会话」页签已并入本页。 -->
       <SectionHeader title="透传会话" icon="Connection" class="server-section-header">
         <template #extra>
           <el-tag size="small" :type="passthrough.enabled ? 'success' : 'info'" effect="plain" round>

@@ -8,7 +8,7 @@
         <router-link
           v-if="hasQueueBacklog"
           class="conn-link"
-          to="/data?tab=data-buffering"
+          to="/ops?tab=bus-load&sub=data-buffering"
         >查看断连续传 ›</router-link>
       </div>
     </div>

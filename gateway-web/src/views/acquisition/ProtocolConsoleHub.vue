@@ -34,8 +34,7 @@ import HubShell from '@/views/layout/HubShell.vue'
 import type { HubTab } from '@/views/layout/HubShell.vue'
 import ConsoleTargetBar from './components/ConsoleTargetBar.vue'
 
-const ModbusAddressMap = defineAsyncComponent({ loader: () => import('./scan/ModbusAddressMap.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const RegisterScan = defineAsyncComponent({ loader: () => import('./scan/RegisterScan.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
+const ScanBoard = defineAsyncComponent({ loader: () => import('./scan/ScanBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const SlaveScan = defineAsyncComponent({ loader: () => import('./scan/SlaveScan.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const AutoDetect = defineAsyncComponent({ loader: () => import('./scan/AutoDetect.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
@@ -44,7 +43,6 @@ const PacketEditor = defineAsyncComponent({ loader: () => import('./packet/Packe
 const StepDebug = defineAsyncComponent({ loader: () => import('./packet/StepDebug.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 const SlaveSimulator = defineAsyncComponent({ loader: () => import('./simulate/SlaveSimulator.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const ProtocolConvert = defineAsyncComponent({ loader: () => import('./simulate/ProtocolConvert.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 const DebugWizard = defineAsyncComponent({ loader: () => import('./console/DebugWizard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
@@ -59,22 +57,20 @@ const groupLabels = {
 const tabs: HubTab[] = [
   // 向导放在最前：新人第一次进调试台，先沿着「症状 → 检查项」走，再进具体动作页
   { name: 'debug-wizard', label: '现场调试向导', group: 'guide', component: DebugWizard, subtitle: '按协议与症状按顺序执行检查项，可自动检查总线/健康/设备' },
-  // 菜单落地优先给扫描能力，而不是 Modbus 专用的地址映射视图
-  { name: 'register-scan', label: '寄存器扫描', group: 'scan', component: RegisterScan, subtitle: '按总线、从站与地址区间扫描寄存器，看响应分布并生成点位建议', pin: true },
+  // 菜单落地优先给扫描能力；地址占用映射作为同一地址空间的第二种视图，收进页内切换
+  { name: 'register-scan', label: '寄存器扫描', group: 'scan', component: ScanBoard, aliases: ['modbus-map'], subtitle: '按总线、从站与地址区间扫描寄存器；页内可切换到「地址占用」查看已用地址', pin: true },
 
   // 先「看」总线上的报文，再「造/发」报文做验证
   { name: 'packet-capture', label: '报文捕获', group: 'packet', component: PacketCapture, subtitle: '观察现场原始帧；抓到的报文可送入报文编辑' },
   { name: 'step-debug', label: '单步调试', group: 'packet', component: StepDebug, subtitle: '编辑并逐步下发自定义报文序列，确认真实响应，序列仅存本机浏览器' },
 
-  // 专用映射、未知地址探测与手工构造报文属低频动作，收进默认折叠的「高级工具」
-  { name: 'modbus-map', label: 'Modbus 地址映射', group: 'advanced', component: ModbusAddressMap, subtitle: '按总线、从站与寄存器类型看地址占用，点格子开占用详情' },
+  // 未知地址探测与手工构造报文属低频动作，收进默认折叠的「高级工具」
   // R2：从站扫描负责「找未知地址」，参数探测负责「确认已知地址的参数」，两者入口文案须互相指路
   { name: 'slave-scan', label: '从站扫描', group: 'advanced', component: SlaveScan, subtitle: '按总线与地址范围扫描 1–247 从站，用于发现未知从站地址；已知地址要确认通信参数请用「参数探测」' },
   { name: 'auto-detect', label: '参数探测', group: 'advanced', component: AutoDetect, subtitle: '对已知地址的设备逐项确认通信参数（波特率/校验位等），成功项可复制或跳转应用；不知道从站地址先用「从站扫描」' },
   { name: 'packet-editor', label: '报文编辑', group: 'advanced', component: PacketEditor, subtitle: '选择总线与超时，填写 HEX 后发送并查看响应；下方附离线帧解析，可粘贴原始帧逐字段核对' },
 
-  // 模拟端解决「没有真实设备怎么调」，扩展能力解决「协议不匹配 / 需自定义处理」
+  // 模拟端解决「没有真实设备怎么调」；协议转换规则已并入「上行配置」的上送模板分段
   { name: 'slave-simulator', label: '从站模拟', group: 'simulate', component: SlaveSimulator, subtitle: '在网关本机监听 TCP 端口，作为 Modbus TCP 从站供外部主站读写验证' },
-  { name: 'protocol-convert', label: '协议转换', group: 'simulate', component: ProtocolConvert, subtitle: '常用值变换模板：原值、线性变换与枚举，免脚本编码' },
 ]
 </script>

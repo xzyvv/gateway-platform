@@ -44,10 +44,10 @@ export const routes: RouteRecordRaw[] = [
     meta: { title: '设备管理', hub: true },
   },
   {
-    // 原「设备运维」Hub 已并入设备 Hub 的「运行评估 / 干预与镜像」分组，
+    // 原「设备运维」Hub 已并入设备 Hub，健康评分进一步并入设备清单页内切换，
     // 旧地址保留重定向，兼容旧书签与外部链接。
     path: '/devices/ops',
-    redirect: '/devices?tab=health-score',
+    redirect: '/devices?tab=devices&sub=health-score',
   },
   {
     // 原「快速接入」三步骤向导（总线 → 设备 → 点位 + 连读）与「配置管理 › 部署向导」

@@ -2,7 +2,7 @@ import { test, expect, type Page, type Response as PlaywrightResponse } from '@p
 import { loginViaForm, stubLanDiscovery } from './helpers'
 
 /**
- * 全量 Hub 页签巡游（10 Hub / 51 页签）。
+ * 全量 Hub 页签巡游（10 Hub / 45 页签）。
  *
  * tabs 的 name/label 与各 Hub 组件中的 tabs/allTabs 定义一一对应；这里保留一份
  * E2E 清单而非从 DOM 动态发现，才能拦住「页签意外消失」。每组只做只读 GET，
@@ -38,7 +38,6 @@ const HUBS: HubDefinition[] = [
       // 空配置无分组卡片；标题与「新建分组」操作区已证明组件正常挂载
       { name: 'device-groups', label: '设备分组', emptyStateMarker: '新建分组' },
       { name: 'batch-command', label: '批量命令' },
-      { name: 'health-score', label: '设备健康评分' },
       { name: 'device-templates', label: '设备模板' },
       { name: 'batch-import', label: '批量导入' },
       { name: 'discover-wizard', label: '设备发现' },
@@ -65,7 +64,6 @@ const HUBS: HubDefinition[] = [
     title: '协议调试台',
     tabs: [
       { name: 'debug-wizard', label: '现场调试向导' },
-      { name: 'modbus-map', label: 'Modbus 地址映射' },
       { name: 'register-scan', label: '寄存器扫描' },
       { name: 'slave-scan', label: '从站扫描' },
       { name: 'auto-detect', label: '参数探测' },
@@ -73,7 +71,6 @@ const HUBS: HubDefinition[] = [
       { name: 'packet-editor', label: '报文编辑' },
       { name: 'step-debug', label: '单步调试' },
       { name: 'slave-simulator', label: '从站模拟' },
-      { name: 'protocol-convert', label: '协议转换' },
     ],
   },
   {
@@ -81,7 +78,6 @@ const HUBS: HubDefinition[] = [
     title: '采集调优',
     tabs: [
       { name: 'comm-params', label: '通信参数' },
-      { name: 'schedule-optimize', label: '调度优化' },
     ],
   },
   {
@@ -90,7 +86,6 @@ const HUBS: HubDefinition[] = [
     tabs: [
       { name: 'history', label: '历史数据' },
       { name: 'data-compression', label: '数据压缩' },
-      { name: 'data-buffering', label: '断连续传' },
       { name: 'data-quality', label: '质量概览' },
     ],
   },
@@ -134,7 +129,6 @@ const HUBS: HubDefinition[] = [
     tabs: [
       { name: 'forward-config', label: '上行配置' },
       { name: 'north-status', label: '上行状态' },
-      { name: 'passthrough-sessions', label: '透传会话' },
       { name: 'uplink-tester', label: '上行测试' },
     ],
   },

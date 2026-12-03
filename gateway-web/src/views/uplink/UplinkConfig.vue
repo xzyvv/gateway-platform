@@ -6,12 +6,23 @@
          原「上行通道」/「上行通道参数」两名极易混淆，统一改名后各归其位。 -->
     <UplinkForwardConfig />
     <UplinkTemplate />
+    <!-- 协议转换规则不单独占页签：它只影响上送值的形态，与「上送模板」同属一段。
+         默认折叠且展开后才挂载，避免仅看转发配置时触发规则列表请求。 -->
+    <el-collapse v-model="extraOpen" class="uplink-extra">
+      <el-collapse-item title="协议转换规则（按源点位变换后随上行通道上送）" name="protocol-convert">
+        <ProtocolConvert v-if="extraOpen.includes('protocol-convert')" />
+      </el-collapse-item>
+    </el-collapse>
   </div>
 </template>
 
 <script setup lang="ts">
+import { ref } from 'vue'
 import UplinkForwardConfig from './UplinkForwardConfig.vue'
 import UplinkTemplate from './UplinkTemplate.vue'
+import ProtocolConvert from '@/views/acquisition/simulate/ProtocolConvert.vue'
+
+const extraOpen = ref<string[]>([])
 </script>
 
 <style scoped>
@@ -20,5 +31,9 @@ import UplinkTemplate from './UplinkTemplate.vue'
   display: flex;
   flex-direction: column;
   gap: 16px;
+}
+.uplink-extra {
+  border-top: 1px solid var(--border-light);
+  padding-top: 4px;
 }
 </style>

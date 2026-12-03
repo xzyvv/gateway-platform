@@ -46,7 +46,7 @@ const GROUP_CORE: TourRoute[] = [
   { path: '/overview/realtime', finalUrl: /\/overview\/realtime$/, docTitle: '实时数据' },
   { path: '/devices', finalUrl: /\/devices(\?.*)?$/, docTitle: '设备管理' },
   // 旧「设备运维」Hub → 设备管理 › 设备健康评分
-  { path: '/devices/ops', finalUrl: /\/devices\?tab=health-score$/, docTitle: '设备管理' },
+  { path: '/devices/ops', finalUrl: /\/devices\?tab=devices&sub=health-score$/, docTitle: '设备管理' },
 ]
 
 const GROUP_DATA: TourRoute[] = [

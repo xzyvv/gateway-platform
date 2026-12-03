@@ -322,7 +322,7 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '查看队列积压与断连续传',
         detail:
           '若连接正常但数据延迟，检查队列存量是否持续增长；断网期间的积压会在恢复后按策略补发，积压过大需先处理网络或降低上报频率。',
-        action: { label: '断连续传', to: '/data?tab=data-buffering' },
+        action: { label: '断连续传', to: '/ops?tab=bus-load&sub=data-buffering' },
       },
     ],
   },

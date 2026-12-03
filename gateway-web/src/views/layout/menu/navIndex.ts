@@ -53,7 +53,7 @@ const navIndex: NavIndexItem[] = [
   // 证书「签发」「详情」已在 SystemHub 合并为单页签，搜索索引也只保留这一条入口，
   // 别名覆盖合并前的两种叫法，旧习惯仍能搜到。
   { id: 'nav-certificates', title: '证书签发', alias: '证书管理 证书详情 证书状态', icon: Lock, target: '/system?tab=certificates' },
-  { id: 'nav-modbus-map', title: 'Modbus 地址映射', icon: Grid, target: '/acquisition/console?tab=modbus-map' },
+  { id: 'nav-modbus-map', title: 'Modbus 地址映射', alias: '地址占用', icon: Grid, target: '/acquisition/console?tab=register-scan&sub=modbus-map' },
   // W2-#13 已把「上行通道」「上行通道参数」「上行服务状态」三页合并为「上行配置」「上行状态」两页；
   // C3 又把两个易混淆的入口改名为「通道转发」（发往哪里）与「上送模板」（长什么样）。
   // 命令主名与页签同步，合并/改名前的叫法全部保留为别名，旧习惯仍能搜到
@@ -63,15 +63,15 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-config-versions', title: '版本历史', icon: Files, target: '/system/config?tab=config-versions' },
   { id: 'nav-device-groups', title: '设备分组', icon: CollectionTag, target: '/devices?tab=device-groups' },
   // R3：原「设备状态快照」页签并入健康评分页（作为「期望 vs 实测」子表），旧叫法登记为别名
-  { id: 'nav-health-score', title: '设备健康评分', alias: '设备运维 设备影子 设备状态快照 期望 vs 实测', icon: FirstAidKit, target: '/devices?tab=health-score' },
+  { id: 'nav-health-score', title: '设备健康评分', alias: '设备运维 设备影子 设备状态快照 期望 vs 实测', icon: FirstAidKit, target: '/devices?tab=devices&sub=health-score' },
   { id: 'nav-bus-load', title: '运行观测', alias: '总线负载', icon: DataLine, target: '/ops?tab=bus-load' },
   { id: 'nav-formula-points', title: '虚拟点位', icon: Operation, target: '/points?tab=formula-points' },
   { id: 'nav-task-diagnosis', title: '采集诊断', icon: FirstAidKit, target: '/ops?tab=task-diagnosis' },
   { id: 'nav-uplink-tester', title: '上行测试', icon: Promotion, target: '/uplink?tab=uplink-tester' },
   { id: 'nav-stats-report', title: '采集统计', icon: DataLine, target: '/ops?tab=bus-load&sub=stats-report' },
-  { id: 'nav-data-buffering', title: '断连续传', icon: Connection, target: '/data?tab=data-buffering' },
-  { id: 'nav-protocol-convert', title: '协议转换', icon: Switch, target: '/acquisition/console?tab=protocol-convert' },
-  { id: 'nav-schedule-optimize', title: '调度优化', icon: Cpu, target: '/acquisition/comm-tuning?tab=schedule-optimize' },
+  { id: 'nav-data-buffering', title: '断连续传', icon: Connection, target: '/ops?tab=bus-load&sub=data-buffering' },
+  { id: 'nav-protocol-convert', title: '协议转换', alias: '值变换', icon: Switch, target: '/uplink?tab=forward-config' },
+  { id: 'nav-schedule-optimize', title: '调度优化', icon: Cpu, target: '/acquisition/comm-tuning?tab=comm-params' },
   { id: 'nav-data-quality', title: '数据质量', alias: '质量概览 质量统计', icon: CircleCheck, target: '/data?tab=data-quality' },
   { id: 'nav-comm-params', title: '通信参数', icon: Setting, target: '/acquisition/comm-tuning?tab=comm-params' },
   { id: 'nav-watchdog', title: '看门狗', icon: FirstAidKit, target: '/system?tab=watchdog' },
@@ -102,7 +102,7 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-gpio-control', title: 'GPIO 控制', icon: Switch, target: '/system?tab=gpio-control' },
   // R5：模拟消费者已迁入「运维监控 › 队列排障」，不再单列入口；旧叫法保留为别名
   { id: 'nav-queue-triage', title: '队列排障', alias: '模拟消费者 模拟消费 队列兜底消费者', icon: Cpu, target: '/ops?tab=queue-triage' },
-  { id: 'nav-passthrough-sessions', title: '上行透传会话', icon: Share, target: '/uplink?tab=passthrough-sessions' },
+  { id: 'nav-passthrough-sessions', title: '上行透传会话', icon: Share, target: '/uplink?tab=north-status' },
   { id: 'nav-north-status', title: '上行状态', alias: '上行服务状态 北向状态 北向服务状态', icon: Connection, target: '/uplink?tab=north-status' },
   { id: 'nav-disk-health', title: '磁盘健康', icon: Coin, target: '/ops?tab=disk-health' },
   // 以下补齐「Hub 有页签但搜索不到」的缺口（各 Hub 的首个页签已由裸路径条目覆盖，

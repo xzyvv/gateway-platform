@@ -10,7 +10,7 @@
 
 <script setup lang="ts">
 /**
- * 数据流水 Hub：历史数据 / 数据压缩 / 断连续传 / 质量概览。
+ * 数据流水 Hub：历史数据 / 数据压缩 / 质量概览。
  * 原「数据质量」Hub 已并入本 Hub 的「质量与治理」分组：查询、传输、质量同属一条数据流水线，
  * 分两个 Hub 会让「查历史 → 看质量 → 处理退避」跨页跳转。
  *
@@ -24,6 +24,7 @@
  *   也不执行，换一台电脑或网关重装即丢失，无法承担「与昨日基线对比」这个真实场景。
  *  「区间对比」「链路追踪」「采集退避」页已下线：分别属 BI 型分析、低频取证与队列排障重复，
  *   能力由历史数据、实时日志 + 报文捕获、队列排障承接。
+ *  「断连续传」页已并入运维监控的「运行观测」分段：与队列/负载同属一条积压排查动线。
  */
 import { defineAsyncComponent } from 'vue'
 import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
@@ -32,7 +33,6 @@ import type { HubTab } from '@/views/layout/HubShell.vue'
 
 const History = defineAsyncComponent({ loader: () => import('./pipeline/History.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const DataCompression = defineAsyncComponent({ loader: () => import('./pipeline/DataCompression.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const DataBuffering = defineAsyncComponent({ loader: () => import('./pipeline/DataBuffering.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const DataQuality = defineAsyncComponent({ loader: () => import('./quality/DataQuality.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 // 分组沿用声明顺序，左侧导航即为 查询 → 传输 → 质量 的数据生命周期顺序
@@ -41,7 +41,7 @@ const groupLabels = { query: '数据查询', transfer: '传输与压缩', qualit
 const tabs: HubTab[] = [
   { name: 'history', label: '历史数据', group: 'query', component: History, subtitle: '按点位与时间范围查询，支持降采样与聚合' },
   { name: 'data-compression', label: '数据压缩', group: 'transfer', component: DataCompression, subtitle: '按设备对比压缩前后的采集点数与压缩率，配置死区阈值和变化上传' },
-  { name: 'data-buffering', label: '断连续传', group: 'transfer', component: DataBuffering, subtitle: '断网期间的队列积压、内存占用与在线设备（缓存行为由网关内核决定，本页只做观测）' },
+  // 断连续传已并入运维监控 › 运行观测 › 断连续传分段
   // 原「数据质量」Hub 的两个页签（原「质量分布」已并入通信画像，「数据清洗」已迁入协议转换）
   { name: 'data-quality', label: '质量概览', group: 'quality', component: DataQuality, subtitle: '质量等级分布、规则配置与点位实时状态' },
 ]
