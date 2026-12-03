@@ -134,7 +134,7 @@
     </el-card>
 
     <!-- 点位工具抽屉：与列表同屏，克隆/偏移时能直接对照当前设备；?tool= 可直达 -->
-    <el-drawer v-model="showTools" title="点位工具" size="72%" destroy-on-close>
+    <el-drawer v-model="showTools" title="点位工具" :size="DRAWER_SIZE_LG" destroy-on-close>
       <PointTools />
     </el-drawer>
 
@@ -170,6 +170,7 @@ import { ArrowDown, CopyDocument, Download, MagicStick, Refresh, Search, Upload,
 import { usePoints } from '@/composables/devices/usePoints'
 import { useTablePager } from '@/composables/core/useTablePager'
 import { useQueryState } from '@/composables/core/useQueryState'
+import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
 import { useColumnPrefs } from '@/composables/core/useTablePrefs'
 import { usePermission } from '@/composables/auth/usePermission'
 import { useInspectorMode } from '@/composables/core/useInspector'

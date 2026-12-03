@@ -149,6 +149,7 @@ import EmptyState from '@/components/EmptyState.vue'
 import { useDebugTargets } from '@/composables/acquisition/useDebugTargets'
 import { useHealthReport } from '@/composables/system/useHealthReport'
 import { extractErrorMessage } from '@/utils/error/errorHandler'
+import { buildSessionLink } from '@/utils/ui/sessionLink'
 import {
   PROTOCOL_LABELS,
   WIZARD_PROTOCOLS,
@@ -252,7 +253,8 @@ watch(selectedFlowId, () => {
 
 function go(to: string | undefined) {
   if (!to) return
-  void router.push(to)
+  // 带着当前总线/设备去目标页：抓包筛选、点位清单无需重选，整理出的链接也可直接分享
+  void router.push(buildSessionLink(to, { bus: selectedBus.value, device: selectedDeviceId.value }))
 }
 
 function setProbe(stepId: string, result: ProbeResult) {

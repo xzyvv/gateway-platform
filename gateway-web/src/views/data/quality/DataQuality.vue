@@ -52,13 +52,31 @@
             <el-button type="primary" size="small" @click="openCreate"><el-icon><Plus /></el-icon> 新建</el-button>
             <el-button size="small" @click="loadRules">刷新</el-button>
           </div>
-          <DataTable :data="rules" :columns="ruleColumns" row-key="id" stripe :max-height="tableMaxHeight" empty-text="暂无规则" />
+          <DataTable
+            :data="rules"
+            :columns="ruleColumns"
+            row-key="id"
+            stripe
+            :max-height="tableMaxHeight"
+            empty-text="暂无规则"
+            empty-action-text="新建规则"
+            @empty-action="openCreate"
+          />
         </el-card>
       </el-col>
       <el-col :span="14">
         <el-card shadow="never" class="section-card">
           <template #header><strong>点位质量实时状态</strong> <el-button link @click="loadPoints">刷新</el-button></template>
-          <DataTable :data="points" :columns="pointColumns" row-key="point_id" stripe :max-height="tableMaxHeight" />
+          <DataTable
+            :data="points"
+            :columns="pointColumns"
+            row-key="point_id"
+            stripe
+            :max-height="tableMaxHeight"
+            empty-text="暂无点位质量数据"
+            empty-action-text="去点位管理"
+            @empty-action="goPoints"
+          />
         </el-card>
       </el-col>
     </el-row>
@@ -134,6 +152,10 @@ const router = useRouter()
  */
 function goStatsReport() {
   router.push('/ops?tab=stats-report')
+}
+/** 点位质量列表为空时，唯一下一步是去点位管理确认是否已配置点位 */
+function goPoints() {
+  void router.push('/points?tab=points')
 }
 // 「超时未更新」不是可配置规则：数据超时由调度器的连续失败/退避机制判定，
 // 处理管道只执行 range / rate / nan（见 gateway-core/src/pipeline/quality_rules.rs）。

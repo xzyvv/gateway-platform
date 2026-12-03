@@ -14,6 +14,8 @@
       :columns="columns"
       row-key="name"
       empty-text="暂无上行通道"
+      empty-action-text="去上行配置"
+      @empty-action="goUplinkConfig"
     />
   </el-card>
 </template>
@@ -28,6 +30,7 @@
  *   - test-all: "测试全部通道"按钮点击
  */
 import { h } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElButton, ElTag } from 'element-plus'
 import { Promotion } from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
@@ -43,6 +46,11 @@ const emit = defineEmits<{
   'test-one': [ch: ChannelRow]
   'test-all': []
 }>()
+
+const router = useRouter()
+function goUplinkConfig() {
+  void router.push('/uplink?tab=forward-config')
+}
 
 /** 当前连接状态标签：与迁移前的 v-if 分支一一对应 */
 function connectedTag(connected: ChannelRow['connected']) {

@@ -13,7 +13,7 @@
 
   <!-- 上行测试抽屉：?tool=uplink-tester 可直达；
        旧深链 ?tab=uplink-tester 由 HubShell toolAliases 迁移为 ?tab=forward-config&tool=uplink-tester。 -->
-  <el-drawer v-model="showTester" title="上行测试" size="min(1100px, 92vw)" class="uplink-tester-drawer">
+  <el-drawer v-model="showTester" title="上行测试" :size="DRAWER_SIZE_LG" class="uplink-tester-drawer">
     <UplinkTester embedded />
   </el-drawer>
 </template>
@@ -44,6 +44,7 @@ import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
 import HubShell from '@/views/layout/HubShell.vue'
 import type { HubTab } from '@/views/layout/HubShell.vue'
 import { useQueryState } from '@/composables/core/useQueryState'
+import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
 
 const UplinkConfig = defineAsyncComponent({ loader: () => import('./UplinkConfig.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const UplinkNorthStatus = defineAsyncComponent({ loader: () => import('./UplinkNorthStatus.vue'), loadingComponent: AsyncTabLoading, delay: 200 })

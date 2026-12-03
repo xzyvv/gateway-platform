@@ -22,6 +22,9 @@ vi.mock('@/api/uplink/uplink', () => ({
   testUplink: (payload: unknown) => mockTestUplink(payload),
 }))
 
+// 子组件空态的「去配置」「去排查」会走路由
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
+
 // ElMessage 会 teleport 到 body 并触发动画，测试环境用空实现替代，其余 element-plus 保持真实
 vi.mock('element-plus', async () => {
   const actual = await vi.importActual<typeof import('element-plus')>('element-plus')

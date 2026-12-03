@@ -20,7 +20,7 @@
     <!-- append-to-body 必须开启：顶栏 .header 带 backdrop-filter（glass 效果），
          会为 position: fixed 的子元素创建包含块。抽屉若不 teleport 到 body，
          会被限制在 60px 高的顶栏内，标题「通知中心」被挤压遮挡。 -->
-    <el-drawer v-model="visible" title="通知中心" size="420px" append-to-body @open="onOpen">
+    <el-drawer v-model="visible" title="通知中心" :size="DRAWER_SIZE_SM" append-to-body @open="onOpen">
       <div class="notice-toolbar">
         <span class="notice-hint">写操作失败不再弹窗，只在这里留痕</span>
         <el-button size="small" text :disabled="!store.items.length" @click="store.clear()">
@@ -110,6 +110,7 @@ import { formatTimeOfDay, pad2 } from '@/utils/time/datetime'
 import { describeErrorDetail, isHttpStatusCode } from '@/utils/error/errorCodes'
 import { buildDiagnosticText } from '@/utils/health/diagnosticReport'
 import { copyText } from '@/utils/ui/clipboard'
+import { DRAWER_SIZE_SM } from '@/composables/core/drawerSizes'
 
 const store = useNotificationsStore()
 const router = useRouter()

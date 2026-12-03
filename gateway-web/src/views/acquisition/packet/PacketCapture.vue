@@ -22,7 +22,7 @@
       @retry="safeLoad"
     />
 
-    <el-drawer v-model="detailVisible" title="报文详情" size="42%">
+    <el-drawer v-model="detailVisible" title="报文详情" :size="DRAWER_SIZE_MD">
       <div v-if="current" class="detail">
         <el-descriptions :column="1" border>
           <el-descriptions-item label="方向">{{ current.direction === 'request' ? '请求' : '响应' }}</el-descriptions-item>
@@ -49,6 +49,7 @@ import { usePolling } from '@/composables/core/usePolling'
 import { useRouter } from 'vue-router'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { useQueryState } from '@/composables/core/useQueryState'
+import { DRAWER_SIZE_MD } from '@/composables/core/drawerSizes'
 const { showToast } = useErrorDisplay()
 import { ElButton, ElTag } from 'element-plus'
 import {VideoPlay, VideoPause} from '@element-plus/icons-vue'
@@ -143,7 +144,16 @@ const router = useRouter()
 function sendToEditor() {
   if (!current.value) return
   detailVisible.value = false
-  router.push({ path: '/acquisition/console', query: { tab: 'packet-editor', hex: current.value.hex } })
+  router.push({
+    path: '/acquisition/console',
+    query: {
+      tab: 'packet-editor',
+      hex: current.value.hex,
+      // 连同总线/设备一起带过去：报文编辑可直接沿用同一目标，深链也可复现
+      ...(current.value.bus ? { bus: current.value.bus } : {}),
+      ...(current.value.deviceId ? { device: current.value.deviceId } : {}),
+    },
+  })
 }
 
 // 表格统一走 DataTable；超过阈值自动切虚拟滚动，取代原「仅渲染最近 500 包」的硬截断

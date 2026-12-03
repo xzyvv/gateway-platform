@@ -52,7 +52,7 @@
       </div>
 
       <!-- 占用详情 -->
-      <el-drawer v-model="showDetail" title="地址占用详情" size="40%">
+      <el-drawer v-model="showDetail" title="地址占用详情" :size="DRAWER_SIZE_MD">
         <el-descriptions v-if="hoverCell" :column="1" border>
           <el-descriptions-item label="寄存器地址">{{ hoverCell.addr }}</el-descriptions-item>
           <el-descriptions-item label="点位 ID">{{ hoverCell.pointId || '无' }}</el-descriptions-item>
@@ -68,6 +68,7 @@
 import { ref, computed, onMounted } from 'vue'
 import {Refresh} from '@element-plus/icons-vue'
 import EmptyState from '@/components/EmptyState.vue'
+import { DRAWER_SIZE_MD } from '@/composables/core/drawerSizes'
 import BusSelect, { type BusOption } from '@/components/industrial/BusSelect.vue'
 import { getConfig } from '@/api/uplink/config'
 import { extractErrorMessage } from '@/utils/error/errorHandler'

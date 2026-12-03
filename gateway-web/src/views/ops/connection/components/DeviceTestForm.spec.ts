@@ -1,6 +1,8 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
+// 空态行动与失败行「去排查」会走路由；这里只需要一个可调用的 push
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))
 import DeviceTestForm from './DeviceTestForm.vue'
 import type { DeviceRow } from './types'
 

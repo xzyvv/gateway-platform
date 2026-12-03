@@ -110,7 +110,7 @@
 
     <!-- 安全风险详情：顶栏徽章点开，列出全部风险条目并给出处理入口。
          不直接跳设置页，是因为不同风险要改的地方不同（密码 / 配置 / 绑定网卡）。 -->
-    <el-drawer v-model="showSecurityDrawer" title="安全风险" size="420px">
+    <el-drawer v-model="showSecurityDrawer" title="安全风险" :size="DRAWER_SIZE_SM">
       <p class="security-drawer-hint">当前网关存在以下配置风险，接入生产网络前建议逐项收敛：</p>
       <ul class="security-drawer-list">
         <li v-for="(w, i) in auth.securityWarnings" :key="i">{{ w }}</li>
@@ -154,6 +154,7 @@ import { useHubContext } from '@/composables/core/useHubContext'
 import { useDiagnosticExport } from '@/composables/system/useDiagnosticExport'
 import { loadProtocolMeta } from '@/composables/devices/protocolMeta'
 import { scopedGet, scopedRemove, scopedSet } from '@/utils/storage/gatewayStorage'
+import { DRAWER_SIZE_SM } from '@/composables/core/drawerSizes'
 import Sidebar from './layout/Sidebar.vue'
 import Topbar from './layout/Topbar.vue'
 import GatewayScanDialog from './layout/GatewayScanDialog.vue'

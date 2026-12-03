@@ -20,7 +20,7 @@
  *
  * 交互主线是「选目标 → 选动作 → 看结果」：
  *  - 顶部工具栏 ConsoleTargetBar 选总线目标（跨页共享，任一页改选其余页跟随）；
- *  - 左侧按分组列出全部动作页签（扫描与探测 / 报文查看与下发 / 模拟与扩展）；
+ *  - 左侧按分组列出全部动作页签（调试向导 / 扫描与探测 / 报文查看与下发 / 高级工具）；
  *  - 内容区渲染当前动作。
  *
  * 页签 name 保持与旧 Hub 完全一致，旧带 ?tab= 的链接经路由重定向后仍能落到同一页，
@@ -58,13 +58,13 @@ const tabs: HubTab[] = [
 
   // 先「看」总线上的报文，再「造/发」报文做验证
   { name: 'packet-capture', label: '报文捕获', group: 'packet', component: PacketCapture, subtitle: '观察现场原始帧；抓到的报文可送入报文编辑' },
+  { name: 'packet-editor', label: '报文编辑', group: 'packet', component: PacketEditor, subtitle: '选择总线与超时，填写 HEX 后发送并查看响应；下方附离线帧解析，可粘贴原始帧逐字段核对' },
   { name: 'step-debug', label: '单步调试', group: 'packet', component: StepDebug, subtitle: '编辑并逐步下发自定义报文序列，确认真实响应，序列仅存本机浏览器' },
 
-  // 未知地址探测与手工构造报文属低频动作，收进默认折叠的「高级工具」
+  // 未知地址探测属低频动作，收进默认折叠的「高级工具」
   // R2：从站扫描负责「找未知地址」，参数探测负责「确认已知地址的参数」，两者已合并为
   // 「从站探测」页内分段（同一动线的互补动作，旧 ?tab=auto-detect 由 aliases 转入）
   { name: 'slave-scan', label: '从站探测', group: 'advanced', component: SlaveProbeBoard, aliases: ['auto-detect'], subtitle: '按总线与地址范围扫描 1–247 从站（从站扫描），或对已知地址的设备逐项确认通信参数（参数探测）；页内可打开「从站模拟」按需工具' },
-  { name: 'packet-editor', label: '报文编辑', group: 'advanced', component: PacketEditor, subtitle: '选择总线与超时，填写 HEX 后发送并查看响应；下方附离线帧解析，可粘贴原始帧逐字段核对' },
   // 从站模拟已降级为「从站扫描」页内的按需工具弹层；协议转换规则并入「上行配置」
 ]
 </script>

@@ -106,7 +106,7 @@
     </div>
 
     <!-- 健康详情抽屉 -->
-    <el-drawer v-model="showDetailDrawer" title="设备健康详情" size="36%">
+    <el-drawer v-model="showDetailDrawer" title="设备健康详情" :size="DRAWER_SIZE_MD">
       <div v-if="current" class="detail">
         <div class="detail-score" :class="levelClass(current.score)">
           <div class="detail-score-num">{{ current.score ?? '—' }}</div>
@@ -128,6 +128,9 @@
             （共 {{ current.qualityBreakdown.total }}）
           </el-descriptions-item>
         </el-descriptions>
+        <el-button class="diag-btn" type="primary" plain @click="goDiagnose">
+          去采集诊断
+        </el-button>
         <h4 style="margin-top: 20px">趋势详情</h4>
         <div v-for="d in current.details" :key="d.label" class="detail-item">
           <div class="detail-item-head">
@@ -140,7 +143,7 @@
     </el-drawer>
 
     <!-- 快照点位抽屉：原「设备状态快照」页的逐点最新值能力，收进本页的按需查看 -->
-    <el-drawer v-model="showShadowDrawer" title="设备状态快照 · 点位明细" size="46%">
+    <el-drawer v-model="showShadowDrawer" title="设备状态快照 · 点位明细" :size="DRAWER_SIZE_MD">
       <div v-if="currentShadow">
         <el-descriptions :column="2" border size="small">
           <el-descriptions-item label="设备">{{ currentShadow.deviceName }}</el-descriptions-item>
@@ -178,6 +181,8 @@ import {
 } from '@/utils/health/healthVerdict'
 import { useColumnPrefs } from '@/composables/core/useTablePrefs'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
+import { useQueryState } from '@/composables/core/useQueryState'
+import { DRAWER_SIZE_MD } from '@/composables/core/drawerSizes'
 import { formatElapsed, formatRelative } from '@/utils/time/format'
 const { showToast } = useErrorDisplay()
 import TablePrefsMenu from '@/components/TablePrefsMenu.vue'
@@ -206,8 +211,15 @@ const currentShadow = ref<DeviceShadowView | null>(null)
 /**
  * 排序维度：原「质量排行」页只是同一份数据的可排序视图，已合并到本页。
  * 无数据的设备（score/successRate/latency 为 null）始终排在最后，不用 0 分冒充。
+ * 排序写进 ?sort=：刷新、切页签返回或分享链接时保持同一视图；默认「综合评分」不占 URL。
  */
-const sortBy = ref<'score' | 'successRate' | 'latency' | 'failures'>('score')
+type SortKey = 'score' | 'successRate' | 'latency' | 'failures'
+const SORT_KEYS: SortKey[] = ['score', 'successRate', 'latency', 'failures']
+const sortParam = useQueryState('sort')
+const sortBy = computed<SortKey>({
+  get: () => (SORT_KEYS.includes(sortParam.value as SortKey) ? (sortParam.value as SortKey) : 'score'),
+  set: (v) => { sortParam.value = v === 'score' ? '' : v },
+})
 const healthList = computed<DeviceHealthView[]>(() => {
   const list = [...healthRows.value]
   if (sortBy.value === 'successRate') {
@@ -389,6 +401,12 @@ const { hidden: hiddenShadowColumns } = useColumnPrefs('device-expected-actual')
 const router = useRouter()
 function goStatsReport() {
   router.push('/ops?tab=stats-report')
+}
+
+/** 带着当前设备去采集诊断，单点定位无需在诊断页重选设备 */
+function goDiagnose() {
+  if (!current.value) return
+  void router.push(`/ops?tab=task-diagnosis&device=${encodeURIComponent(current.value.deviceId)}`)
 }
 
 function levelLabel(l: DeviceHealthView['level']) {

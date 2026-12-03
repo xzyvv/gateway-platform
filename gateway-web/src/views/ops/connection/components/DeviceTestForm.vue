@@ -14,6 +14,8 @@
       :columns="columns"
       row-key="id"
       empty-text="暂无设备"
+      empty-action-text="去设备列表新增"
+      @empty-action="goDevices"
     />
   </el-card>
 </template>
@@ -28,10 +30,12 @@
  *   - test-all: "测试全部设备"按钮点击
  */
 import { h } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElButton, ElTag } from 'element-plus'
 import { Cpu } from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn } from '@/composables/core/commonColumns'
+import { buildSessionLink } from '@/utils/ui/sessionLink'
 import type { DeviceRow } from './types'
 
 defineProps<{
@@ -44,6 +48,17 @@ const emit = defineEmits<{
   'test-all': []
 }>()
 
+const router = useRouter()
+function goDevices() {
+  void router.push('/devices?tab=devices')
+}
+/** 测试失败的设备直接带着总线与设备去调试向导，免去在目标条重选一遍 */
+function goDebug(row: DeviceRow) {
+  void router.push(
+    buildSessionLink('/acquisition/console?tab=debug-wizard', { bus: row.bus, device: row.id }),
+  )
+}
+
 /** 测试状态标签：与迁移前的 v-if 分支一一对应 */
 function statusTag(status: DeviceRow['_status']) {
   if (status === 'ok') return h(ElTag, { type: 'success', size: 'small' }, () => '在线')
@@ -52,9 +67,18 @@ function statusTag(status: DeviceRow['_status']) {
   return h(ElTag, { type: 'info', size: 'small' }, () => '未测试')
 }
 
-/** 详情列：错误信息 > 读取成功 > 占位符 */
+/** 详情列：错误信息 + 去排查 > 读取成功 > 占位符 */
 function detailCell(row: DeviceRow) {
-  if (row._error) return h('span', { class: 'ct-error' }, row._error)
+  if (row._error) {
+    return h('span', { class: 'ct-error' }, [
+      row._error,
+      h(
+        ElButton,
+        { size: 'small', type: 'primary', link: true, class: 'ct-debug', onClick: () => goDebug(row) },
+        () => '去排查',
+      ),
+    ])
+  }
   if (row._status === 'ok') return h('span', { class: 'ct-ok' }, '读取成功')
   return h('span', { class: 'ct-muted' }, '-')
 }
@@ -87,5 +111,6 @@ const columns: ColumnDef<DeviceRow>[] = [
 }
 .ct-ok { color: var(--text-success); }
 .ct-error { color: var(--text-danger); font-size: 0.75rem; }
+.ct-debug { margin-left: 6px; font-size: 0.75rem; }
 .ct-muted { color: var(--text-placeholder); }
 </style>

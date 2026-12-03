@@ -17,7 +17,6 @@
             placeholder="全部设备"
             style="width: 220px"
             :loading="loadingDevices"
-            @change="onDeviceChange"
           >
             <el-option v-for="d in devices" :key="d.id" :label="`${d.name} (${d.id})`" :value="d.id" />
           </el-select>
@@ -40,14 +39,23 @@
           </el-button>
         </el-form-item>
       </el-form>
-      <div v-if="!devices.length && !loadingDevices" class="diag-hint">
-        当前网关还没有设备。诊断需要先有设备与点位，请先到
-        <router-link class="diag-link" to="/devices">设备列表</router-link> 新增设备。
-      </div>
-      <div v-else-if="selectedDevice && !loadingPoints && !points.length" class="diag-hint">
-        设备「{{ selectedDevice }}」下还没有点位，诊断无从取样。请先到
-        <router-link class="diag-link" to="/points">点位管理</router-link> 为该设备新增点位。
-      </div>
+      <!-- 空态不只说明「没有数据」，直接给出唯一下一步：去建设备 / 去建点位 -->
+      <EmptyState
+        v-if="!devices.length && !loadingDevices"
+        class="diag-empty"
+        description="当前网关还没有设备。诊断需要先有设备与点位，请先到设备列表新增设备。"
+        action-text="去设备列表新增"
+        :image-size="64"
+        @action="goDevices"
+      />
+      <EmptyState
+        v-else-if="selectedDevice && !loadingPoints && !points.length"
+        class="diag-empty"
+        :description="`设备「${selectedDevice}」下还没有点位，诊断无从取样。请先到点位管理为该设备新增点位。`"
+        action-text="去点位管理新增"
+        :image-size="64"
+        @action="goPoints"
+      />
     </el-card>
 
     <!-- 诊断结果 -->
@@ -107,26 +115,30 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, computed, onUnmounted, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { VideoPlay, CircleCheck, CircleClose, Warning, Clock } from '@element-plus/icons-vue'
+import EmptyState from '@/components/EmptyState.vue'
 import { diagnosePointView as diagnose, type DiagResultView as DiagResult, type DiagStepStatus } from '@/api/diagnostics/view'
-import { listDevices } from '@/api/acquisition/devices'
 import { listPoints } from '@/api/acquisition/points'
 import { formatDateTime } from '@/utils/time/datetime'
+import { useObjectSession } from '@/composables/acquisition/useObjectSession'
 import { useRequestGuard } from '@/composables/core/useRequestGuard'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
-import type { DeviceConfig, PointConfig } from '@/api/types'
+import type { PointConfig } from '@/api/types'
 
 // GET 读操作（listDevices / listPoints）的 catch 统一走 showToast：拦截器已对
 // GET 弹过全局通知并打标记，showToast 据此跳过重复提示。
 const { showToast } = useErrorDisplay()
 
-const selectedDevice = ref('')
-const selectedPoint = ref('')
-const devices = ref<DeviceConfig[]>([])
+/**
+ * 诊断目标是单个点位（设备 → 点位两级），直接复用统一对象会话：
+ * device / point 写进地址栏，刷新或从健康评分等处深链跳回时仍停在同一目标。
+ */
+const { devices, device: selectedDevice, point: selectedPoint, loading: loadingDevices } = useObjectSession()
+const router = useRouter()
 const points = ref<PointConfig[]>([])
-const loadingDevices = ref(false)
 const loadingPoints = ref(false)
 const diagnosing = ref(false)
 const result = ref<DiagResult | null>(null)
@@ -169,27 +181,32 @@ async function loadPointsForDevice(deviceId: string) {
   }
 }
 
-function onDeviceChange(id: string) {
-  selectedPoint.value = ''
-  result.value = null
+/**
+ * 设备变化（用户改选或 URL 深链还原）→ 清空旧点位并加载该设备点位。
+ * 首次挂载（prev 为 undefined）不清空 URL 里已带的点位，保证深链可直达。
+ */
+watch(selectedDevice, (id, prev) => {
+  if (prev !== undefined && id !== prev) {
+    selectedPoint.value = ''
+    result.value = null
+  }
   void loadPointsForDevice(id)
-}
+}, { immediate: true })
 
-onMounted(async () => {
-  loadingDevices.value = true
-  try {
-    devices.value = await listDevices()
-    // 只有一台设备时直接选中，省掉一次点击
-    if (devices.value.length === 1) {
-      selectedDevice.value = devices.value[0]!.id
-      await loadPointsForDevice(selectedDevice.value)
-    }
-  } catch (e) {
-    showToast(e, '加载设备列表失败')
-  } finally {
-    if (!isUnmounted()) loadingDevices.value = false
+// 点位不属于当前设备时清掉，避免深链把别的设备的点位带进来
+watch(points, (list) => {
+  if (selectedPoint.value && !list.some((p) => p.id === selectedPoint.value)) {
+    selectedPoint.value = ''
   }
 })
+
+function goDevices() {
+  void router.push('/devices?tab=devices')
+}
+function goPoints() {
+  const device = selectedDevice.value
+  void router.push(device ? `/points?tab=points&device=${encodeURIComponent(device)}` : '/points?tab=points')
+}
 
 // 诊断结果里展示的点位名取自当前选中的点位，避免只显示 ID
 const selectedPointName = computed(() => {
@@ -244,16 +261,9 @@ onUnmounted(() => { clearStepTimer() })
 .diag { padding: 0px; }
 .section-card { border-radius: var(--radius-card); }
 .check-time { font-size: 0.75rem; color: var(--text-secondary); font-weight: 400; }
-/* N6: 无设备时的空态提示与直达入口 */
-.diag-hint {
-  margin-top: 4px;
-  font-size: 0.75rem;
-  color: var(--text-secondary);
-}
-.diag-link {
-  margin: 0 2px;
-  color: var(--color-primary);
-  text-decoration: underline;
+/* N6: 无设备 / 无点位时的空态与唯一下一步入口 */
+.diag-empty {
+  padding: 8px 0;
 }
 .step-icon { font-size: 1.25rem; }
 .step-icon.pass { color: var(--color-success); }

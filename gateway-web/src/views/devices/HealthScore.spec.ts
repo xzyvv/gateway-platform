@@ -14,7 +14,14 @@ import { nextTick } from 'vue'
  * - 两个列表各自失败时可见报错，另一半不受影响。
  */
 
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: routerPush }) }))
+vi.mock('vue-router', () => ({
+  useRouter: () => ({
+    push: routerPush,
+    replace: vi.fn(),
+    currentRoute: { value: { query: {} } },
+  }),
+  useRoute: () => ({ query: {} }),
+}))
 vi.mock('@/composables/core/useErrorDisplay', () => ({ useErrorDisplay: () => ({ showToast }) }))
 vi.mock('@/api/acquisition/deviceOps', async () => {
   const actual = await vi.importActual<typeof import('@/api/acquisition/deviceOps')>('@/api/acquisition/deviceOps')

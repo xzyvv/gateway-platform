@@ -12,16 +12,39 @@ import { mount, flushPromises } from '@vue/test-utils'
 
 const msg = vi.hoisted(() => ({ warning: vi.fn(), success: vi.fn(), error: vi.fn(), info: vi.fn() }))
 const diagnosePointView = vi.hoisted(() => vi.fn())
-const listDevices = vi.hoisted(() => vi.fn())
 const listPoints = vi.hoisted(() => vi.fn())
+const pushMock = vi.hoisted(() => vi.fn())
+/**
+ * 统一对象会话（设备/点位）在测试里用可控 ref 替代：组件只关心「会话给什么」，
+ * 会话自身的 URL 同步由 useObjectSession 的测试覆盖。
+ */
+const sess = vi.hoisted(() => ({
+  device: null as unknown as { value: string },
+  point: null as unknown as { value: string },
+  devices: null as unknown as { value: Array<{ id: string; name: string }> },
+}))
 
 vi.mock('element-plus', async () => {
   const actual = await vi.importActual<typeof import('element-plus')>('element-plus')
   return { ...actual, ElMessage: msg }
 })
 vi.mock('@/api/diagnostics/view', () => ({ diagnosePointView }))
-vi.mock('@/api/acquisition/devices', () => ({ listDevices }))
 vi.mock('@/api/acquisition/points', () => ({ listPoints }))
+vi.mock('vue-router', () => ({ useRouter: () => ({ push: pushMock }) }))
+vi.mock('@/composables/acquisition/useObjectSession', async () => {
+  const { ref } = await vi.importActual<typeof import('vue')>('vue')
+  sess.device = ref('')
+  sess.point = ref('')
+  sess.devices = ref([])
+  return {
+    useObjectSession: () => ({
+      devices: sess.devices,
+      device: sess.device,
+      point: sess.point,
+      loading: ref(false),
+    }),
+  }
+})
 
 import TaskDiagnosis from './TaskDiagnosis.vue'
 
@@ -67,7 +90,9 @@ function state(wrapper: ReturnType<typeof mount>): any {
 describe('TaskDiagnosis — 设备 / 点位联动', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    listDevices.mockResolvedValue(devices)
+    sess.device.value = ''
+    sess.point.value = ''
+    sess.devices.value = devices
     listPoints.mockResolvedValue(points)
     diagnosePointView.mockResolvedValue(diagResult())
   })
@@ -77,25 +102,24 @@ describe('TaskDiagnosis — 设备 / 点位联动', () => {
     vi.useRealTimers()
   })
 
-  it('多设备时不自动选中；选择设备后加载该设备点位', async () => {
+  it('会话未给出设备时不加载点位；选定设备后加载该设备点位', async () => {
     const { wrapper } = await mountPage()
     const s = state(wrapper)
 
-    expect(listDevices).toHaveBeenCalledTimes(1)
     expect(s.devices).toHaveLength(2)
     expect(s.selectedDevice).toBe('')
     expect(listPoints).not.toHaveBeenCalled()
 
-    s.selectedDevice = 'dev1'
-    await s.onDeviceChange('dev1')
+    sess.device.value = 'dev1'
     await flushPromises()
     expect(listPoints).toHaveBeenCalledWith('dev1')
     expect(s.points).toEqual(points)
     expect(s.loadingPoints).toBe(false)
   })
 
-  it('只有一台设备时自动选中并预加载点位', async () => {
-    listDevices.mockResolvedValue([devices[0]])
+  it('会话已给出设备（深链/单设备回退）时自动加载该设备点位', async () => {
+    sess.devices.value = [devices[0]!]
+    sess.device.value = 'dev1'
     const { wrapper } = await mountPage()
     const s = state(wrapper)
 
@@ -105,12 +129,14 @@ describe('TaskDiagnosis — 设备 / 点位联动', () => {
   })
 
   it('切换设备清空已选点位与旧诊断结果', async () => {
+    sess.device.value = 'dev1'
     const { wrapper } = await mountPage()
     const s = state(wrapper)
     s.selectedPoint = 'p1'
     s.result = diagResult()
 
-    await s.onDeviceChange('dev2')
+    sess.device.value = 'dev2'
+    await flushPromises()
 
     expect(s.selectedPoint).toBe('')
     expect(s.result).toBeNull()
@@ -138,43 +164,39 @@ describe('TaskDiagnosis — 设备 / 点位联动', () => {
     expect(s.loadingPoints).toBe(false)
   })
 
-  it('无设备时展示直达设备列表的引导，而不是空下拉', async () => {
-    listDevices.mockResolvedValue([])
+  it('无设备时展示空态与唯一下一步（去设备列表新增）', async () => {
+    sess.devices.value = []
     const { wrapper } = await mountPage()
 
-    const hint = wrapper.find('.diag-hint')
-    expect(hint.exists()).toBe(true)
-    expect(hint.text()).toContain('当前网关还没有设备')
-    expect(hint.text()).toContain('设备列表')
+    const empty = wrapper.find('.diag-empty')
+    expect(empty.exists()).toBe(true)
+    expect(empty.text()).toContain('当前网关还没有设备')
+    const btn = empty.findAll('button').find((b) => b.text().includes('去设备列表新增'))
+    expect(btn).toBeTruthy()
+    await btn!.trigger('click')
+    expect(pushMock).toHaveBeenCalledWith('/devices?tab=devices')
   })
 
-  it('设备下没有点位时引导去点位管理', async () => {
-    listDevices.mockResolvedValue([devices[0]])
+  it('设备下没有点位时展示空态与唯一下一步（去点位管理新增）', async () => {
+    sess.devices.value = [devices[0]!]
+    sess.device.value = 'dev1'
     listPoints.mockResolvedValue([])
     const { wrapper } = await mountPage()
 
-    const hint = wrapper.find('.diag-hint')
-    expect(hint.text()).toContain('下还没有点位')
-    expect(hint.text()).toContain('点位管理')
-  })
-
-  it('加载设备列表失败时给出动作语境提示并复位 loading', async () => {
-    listDevices.mockRejectedValue(new Error('timeout'))
-    const { wrapper } = await mountPage()
-    const s = state(wrapper)
-
-    expect(msg.error).toHaveBeenCalled()
-    expect(String(msg.error.mock.calls[0]![0])).toContain('加载设备列表失败')
-    expect(s.loadingDevices).toBe(false)
-    expect(s.devices).toEqual([])
+    const empty = wrapper.find('.diag-empty')
+    expect(empty.text()).toContain('下还没有点位')
+    const btn = empty.findAll('button').find((b) => b.text().includes('去点位管理新增'))
+    expect(btn).toBeTruthy()
+    await btn!.trigger('click')
+    expect(pushMock).toHaveBeenCalledWith('/points?tab=points&device=dev1')
   })
 
   it('加载点位失败时提示并停止 loading', async () => {
+    sess.device.value = 'dev1'
+    listPoints.mockRejectedValue(new Error('device offline'))
     const { wrapper } = await mountPage()
     const s = state(wrapper)
-    listPoints.mockRejectedValue(new Error('device offline'))
 
-    await s.onDeviceChange('dev1')
     await flushPromises()
 
     expect(String(msg.error.mock.calls[0]![0])).toContain('加载设备点位失败')
@@ -186,7 +208,9 @@ describe('TaskDiagnosis — 设备 / 点位联动', () => {
 describe('TaskDiagnosis — 诊断执行与结果展示', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    listDevices.mockResolvedValue([devices[0]])
+    sess.device.value = 'dev1'
+    sess.point.value = ''
+    sess.devices.value = [devices[0]!]
     listPoints.mockResolvedValue(points)
     diagnosePointView.mockResolvedValue(diagResult())
   })

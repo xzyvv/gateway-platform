@@ -16,6 +16,16 @@ vi.mock('@/api/acquisition/deviceOps', async (importOriginal) => {
   return { ...actual, listHealthView: mockHealth, listShadowsView: mockShadows }
 })
 
+// 排序状态走 useQueryState（URL），需要最小的 route/router 形状
+vi.mock('vue-router', () => ({
+  useRouter: () => ({
+    push: vi.fn(),
+    replace: vi.fn(),
+    currentRoute: { value: { query: {} } },
+  }),
+  useRoute: () => ({ query: {} }),
+}))
+
 import HealthScore from './HealthScore.vue'
 
 function shadow(overrides: Record<string, unknown> = {}) {
