@@ -1,7 +1,7 @@
 ﻿.points {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: var(--spacing-card-gap);
 }
 
 .section-card {
@@ -30,9 +30,7 @@
 .load-error {
   margin-bottom: 12px;
 }
-/* 窄屏下拉框占满整行，按钮自动堆叠 */
-@media (max-width: 768px) {
-}
+/* 窄屏工具栏换行与控件全宽由 global.css 的 768px 规则统一兜底（.list-toolbar） */
 
 /* 搜索框：比设备下拉略窄，避免挤掉右侧动作按钮 */
 .search-input {

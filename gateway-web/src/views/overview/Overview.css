@@ -1,16 +1,11 @@
 .dashboard {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: var(--spacing-card-gap);
 }
-/* S9: 1366×768 笔记本上本页纵向滚动约 452px。只收起卡片自身的冗余留白
- * （卡片内边距与下边距），保持卡片数量与信息不变，避免为了「首屏」删信息。 */
-@media (min-width: 1200px) and (max-height: 800px) {
-  .dashboard { gap: 14px; }
-  .sum-card { padding: 12px; margin-bottom: 8px; }
-  .sum-val { font-size: 1.5rem; }
-  .summary-row { margin-bottom: 0; }
-}
+/* S9: 1366×768 笔记本的低高度压缩规则统一放在文件末尾（max-height: 800px 一档）。
+ * 这里原先还有一套 max-height: 800px 的弱压缩，与末尾 820px 那套同时命中时互相覆盖，
+ * 间距取决于书写顺序而非设计意图，已合并为末尾单档。 */
 
 /* N7: 设备概览与组件健康状态并排（≥1200px）。两卡等高，避免右侧卡片下方留出空白 */
 .lower-row { align-items: stretch; }
@@ -131,7 +126,7 @@ html.dark .sum-c6 .sum-ic { background: rgba(var(--color-accent-rgb), .18); }
   grid-template-columns: repeat(4, 1fr);
   gap: 16px;
 }
-@media (max-width: 1200px) {
+@media (max-width: 1280px) {
   .metric-grid { grid-template-columns: repeat(2, 1fr); }
 }
 @media (max-width: 768px) {
@@ -487,7 +482,7 @@ html.dark .sum-c6 .sum-ic { background: rgba(var(--color-accent-rgb), .18); }
 .gauge-stats-grid {
   display: grid;
   grid-template-columns: 1.2fr 1fr;
-  gap: 20px;
+  gap: var(--spacing-card-gap);
   align-items: stretch;
 }
 @media (max-width: 768px) {
@@ -648,7 +643,7 @@ html.dark .sum-c6 .sum-ic { background: rgba(var(--color-accent-rgb), .18); }
  * 正好落在首屏内；内容变多时照常滚动，不做裁剪。
  * 注意：必须放在文件末尾——媒体查询本身不带特异性加成，若写在基础规则之前，
  * 会被后面的同优先级声明覆盖（实测 .sum-card 内边距回退到 16px、下边距 12px）。 */
-@media (min-width: 1200px) and (max-height: 820px) {
+@media (min-width: 1200px) and (max-height: 800px) {
   .dashboard { gap: 10px; }
   .summary-row { margin-bottom: 0; }
   .sum-card { padding: 10px 12px; margin-bottom: 0; }

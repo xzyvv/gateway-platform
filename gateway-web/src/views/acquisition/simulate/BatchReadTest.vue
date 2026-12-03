@@ -290,7 +290,7 @@ onMounted(loadDevices)
 .info-text h3 { margin: 0 0 4px; font-size: 0.9375rem; }
 .info-text p { margin: 0; color: var(--text-secondary); font-size: 0.8125rem; line-height: 1.6; }
 .brt-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
-@media (max-width: 1200px) { .brt-grid { grid-template-columns: 1fr; } }
+@media (max-width: 1280px) { .brt-grid { grid-template-columns: 1fr; } }
 .control-card { min-height: 420px; }
 .action-row { display: flex; gap: 8px; margin-top: 12px; }
 .result-block { margin-top: 16px; }

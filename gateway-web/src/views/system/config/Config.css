@@ -76,8 +76,8 @@
 .config-tabs .el-tabs__item.is-active {
   font-weight: 600;
 }
-/* 更窄的视口优先保文字：隐藏页签图标，把宽度让给标签本身 */
-@media (max-width: 1400px) {
+/* 更窄的视口优先保文字：隐藏页签图标，把宽度让给标签本身（断点与 Layout 的 1440 对齐） */
+@media (max-width: 1440px) {
   .config-tabs .tab-label .el-icon {
     display: none;
   }

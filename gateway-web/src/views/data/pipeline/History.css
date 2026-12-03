@@ -1,7 +1,7 @@
 .history {
   display: flex;
   flex-direction: column;
-  gap: 20px;
+  gap: var(--spacing-card-gap);
 }
 
 .section-card {
@@ -62,12 +62,12 @@
   margin-bottom: 12px;
 }
 
-/* 图表 */
+/* 图表：高度随视口伸缩，1093×614 工业平板上不被挤出首屏，宽屏也不过分拉高 */
 .chart-wrap {
   position: relative;
   width: 100%;
-  height: 300px;
-  margin-bottom: 12px;
+  height: clamp(220px, 32vh, 360px);
+  margin-bottom: var(--spacing-stack);
   background: linear-gradient(180deg, var(--bg-card-header) 0%, var(--bg-fill) 100%);
   border: 1px solid var(--border-base);
   border-radius: var(--radius-table);
@@ -75,7 +75,7 @@
 }
 .chart {
   width: 100%;
-  height: 300px;
+  height: clamp(220px, 32vh, 360px);
 }
 .chart-empty {
   position: absolute;

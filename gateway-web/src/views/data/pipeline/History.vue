@@ -369,6 +369,8 @@ const historyColumns = computed<ColumnDef<HistoryRow>[]>(() => [
     key: 'value',
     title: '值',
     width: 150,
+    // 数值列右对齐，与实时监控页保持一致
+    align: 'right',
     cell: (row) => h('span', { class: 'value-cell' }, String(row.value)),
   },
   {

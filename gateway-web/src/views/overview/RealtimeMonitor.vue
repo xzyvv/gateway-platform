@@ -246,6 +246,8 @@ const realtimeColumns = computed<ColumnDef<RealtimePoint>[]>(() => [
     key: 'value',
     title: '当前值',
     width: 120,
+    // 数值列右对齐：与等宽数字配合，多行扫读时个位/小数点对齐
+    align: 'right',
     cell: (row) =>
       h('span', { class: 'value-wrap' }, [
         h(
@@ -289,6 +291,7 @@ const realtimeColumns = computed<ColumnDef<RealtimePoint>[]>(() => [
     key: 'raw_value',
     title: '原始值',
     width: 120,
+    align: 'right',
     cell: (row) => h('span', { class: 'raw-value' }, formatValue(row.raw_value)),
   },
   {
