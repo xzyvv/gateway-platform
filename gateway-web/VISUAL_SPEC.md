@@ -206,6 +206,7 @@ transform: translateY(-2px);
 | `--spacing-page` | `20px` | 主内容区留白（桌面） |
 | `--spacing-page-narrow` | `16px` | 主内容区留白（≤1440px） |
 | `--spacing-page-mobile` | `12px` | 主内容区留白（≤768px） |
+| `--spacing-stack` | `12px` | 卡片内相邻块的纵向间距（分页器、批量操作条、提示条） |
 
 > 以上 token 在 `src/assets/styles/global.css` 的 `:root` 唯一定义；卡片、表单、表格与主内容区一律引用变量，禁止在业务样式里重写同义字面量。
 

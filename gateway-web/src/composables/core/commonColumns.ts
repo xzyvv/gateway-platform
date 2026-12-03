@@ -165,9 +165,12 @@ export interface ActionColumnOptions<T> {
  *
  * 刻意不在这里包一层容器：各页的操作单元格既有单按钮、也有 `h('span', [...])`
  * 多按钮，还带各自的 `.row-actions` 类做间距。强行套一层会打乱现有 scoped 样式。
+ *
+ * 对齐默认居中：操作列是按钮组而非文本，居中能让按钮基线与行高对齐；
+ * 页面需要左/右对齐时仍可显式传 `align` 覆盖。
  */
 export function actionColumn<T extends object = AnyRow>(options: ActionColumnOptions<T>): ColumnDef<T> {
-  const { key = 'actions', title = '操作', width = 120, minWidth, align, fixed, cell } = options
+  const { key = 'actions', title = '操作', width = 120, minWidth, align = 'center', fixed, cell } = options
   return { key, title, width, minWidth, align, fixed, cell }
 }
 

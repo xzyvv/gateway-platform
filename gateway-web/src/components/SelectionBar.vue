@@ -45,7 +45,7 @@ const emit = defineEmits<{ clear: [] }>()
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 12px;
+  margin-bottom: var(--spacing-stack);
   padding: 8px 12px;
   border: 1px solid var(--color-primary);
   border-radius: var(--radius-table);

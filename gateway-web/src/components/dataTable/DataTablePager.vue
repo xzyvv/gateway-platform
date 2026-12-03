@@ -66,6 +66,6 @@ const emit = defineEmits<{
 .table-pager {
   display: flex;
   justify-content: flex-end;
-  padding-top: 12px;
+  padding-top: var(--spacing-stack);
 }
 </style>

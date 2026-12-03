@@ -3,6 +3,7 @@
     class="data-table-wrap"
     ref="wrapRef"
     :class="{ 'is-h-overflow': hOverflow, 'is-h-end': hAtEnd }"
+    :data-size="effectiveSize"
   >
     <!--
       批量操作条下沉到表格：勾选态由表格自己维护，页面不再各拼一遍 SelectionBar。

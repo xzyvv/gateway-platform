@@ -178,6 +178,9 @@ html, body, #app {
   --spacing-page: 20px;
   --spacing-page-narrow: 16px;
   --spacing-page-mobile: 12px;
+
+  /* 卡片内相邻块的纵向间距（分页器、批量操作条、提示条等） */
+  --spacing-stack: 12px;
 }
 
 /* 同步 Element Plus 文字色变量到项目令牌，确保 EP 组件（表格/表单/标签等）
@@ -483,6 +486,11 @@ html.dark .el-card:hover {
 .el-table .el-table__cell {
   padding: var(--spacing-table-cell);
 }
+/* 紧凑密度：由 DataTable 根节点的 data-size 驱动（全站密度偏好或页面显式 size），
+ * 不再让普通表与用户的密度切换脱节 */
+.data-table-wrap[data-size='small'] .el-table .el-table__cell {
+  padding: var(--spacing-table-cell-compact);
+}
 .el-table .el-table__cell .cell {
   vertical-align: middle;
   line-height: 1.5;
@@ -589,6 +597,16 @@ html.dark .el-card:hover {
 }
 .el-table-v2 .el-table-v2__header-row {
   border-bottom: 1px solid var(--border-base);
+}
+/* 首末列留白与普通表对齐（--spacing-table-edge）：v2 默认 8px，
+ * 不补的话行数越过虚拟化阈值时，首列文字会突然贴边、末列操作按钮位置跳动 */
+.el-table-v2 .el-table-v2__header-cell:first-child,
+.el-table-v2 .el-table-v2__row-cell:first-child {
+  padding-left: var(--spacing-table-edge);
+}
+.el-table-v2 .el-table-v2__header-cell:last-child,
+.el-table-v2 .el-table-v2__row-cell:last-child {
+  padding-right: var(--spacing-table-edge);
 }
 /* 行分隔线淡化；hover 走 EP 变量（行底色）+ 左侧主色条，与 .el-table 的行 hover 对齐 */
 .el-table-v2 .el-table-v2__row {
