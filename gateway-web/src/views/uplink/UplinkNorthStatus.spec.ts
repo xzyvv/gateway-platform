@@ -111,12 +111,13 @@ describe('UplinkNorthStatus.vue — C1 北向服务统一状态', () => {
     expect(text).toContain('平均延迟')
   })
 
-  it('MQTT 已连接时显示"已启用·已连接"标签', async () => {
+  it('MQTT 已连接时状态列显示「已连接」标签', async () => {
     mockGetNorthStatus.mockResolvedValue(fullStatus)
     const wrapper = mount(UplinkNorthStatus)
     await flushPromises()
 
-    expect(wrapper.text()).toContain('已启用·已连接')
+    // 主表用状态列表达连接态（已停用 / 已连接 / 未连接 / 无连接态）
+    expect(wrapper.findAll('.el-tag').some((tag) => tag.text() === '已连接')).toBe(true)
   })
 
   it('API 失败时组件仍可渲染', async () => {

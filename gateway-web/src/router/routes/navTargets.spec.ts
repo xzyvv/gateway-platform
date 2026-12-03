@@ -77,6 +77,15 @@ function isHubComponent(componentRef: string): boolean {
   return readFileSync(resolve(srcRoot, componentRef.replace(/^@\//, '')), 'utf-8').includes('HubShell')
 }
 
+/**
+ * 非 Hub 的一级页面如果仍接受旧 `?tab=` 深链（由页面入口自行归一化），在此登记可接受的 tab 名。
+ * 「点位读写」已去掉 HubShell：旧 `?tab=tester` / `?tab=batch-command` 仍映射到同一页面，
+ * 因此不能再用「Hub 组件里的 tabs 声明」校验它。
+ */
+const legacyTabPages: Record<string, Set<string>> = {
+  '/acquisition/tester': new Set(['tester', 'batch-command']),
+}
+
 // Hub 组件的页签声明（有序）。tab 对象字面量均为 `{ name: 'xxx', label: ... }` 相邻结构
 // （已核对 19 个 Hub 文件中全部 96 处 `name:` 均符合此形态，比裸 name: 正则更抗误配）。
 // first 用于「裸路径命令 = 打开首个页签」的默认 tab 规则判定。
@@ -146,8 +155,9 @@ function validateTarget(t: string, kind: string): string[] {
       return errs
     }
     const names = hubTabNames(comp)
-    if (!names.has(tab)) {
-      errs.push(`${kind} 的 tab '${tab}' 不存在于 ${comp}（可用: ${[...names].join(', ')}）`)
+    const legacyNames = legacyTabPages[base]
+    if (!names.has(tab) && !legacyNames?.has(tab)) {
+      errs.push(`${kind} 的 tab '${tab}' 不存在于 ${comp}（可用: ${[...names, ...(legacyNames ?? [])].join(', ')}）`)
     }
   }
   return errs
@@ -217,7 +227,7 @@ describe('路由一致性元测试', () => {
         if (!exact && !viaFirstTab) missing.push(`${routePath}?tab=${name}（${comp}）`)
       }
     }
-    expect(tabTotal, '解析到的 Hub 页签过少，name/label 提取正则可能腐坏').toBeGreaterThanOrEqual(33)
+    expect(tabTotal, '解析到的 Hub 页签过少，name/label 提取正则可能腐坏').toBeGreaterThanOrEqual(32)
     expect(
       missing,
       `以下 Hub 页签在菜单/搜索索引无入口，用户只能靠翻页签发现：\n${missing.join('\n')}`,

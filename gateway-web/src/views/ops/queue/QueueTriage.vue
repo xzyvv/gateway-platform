@@ -4,41 +4,50 @@
       <el-button size="small" @click="load"><el-icon><Refresh /></el-icon> 刷新</el-button>
     </SectionHeader>
 
-    <!-- R5：模拟消费者不再是系统域的独立入口，收进运维监控的「队列排障」，
-         并把「先看队列、再决定是否启动兜底消费者」的排查顺序写在页面上 -->
+    <!-- 1. 一句话结论：先说明「模拟消费者能不能用、当前在干什么」 -->
     <el-alert
-      class="triage-hint"
+      :type="conclusion.type"
+      :closable="false"
+      show-icon
+      class="conclusion"
+      :title="conclusion.title"
+      :description="conclusion.summary"
+    />
+
+    <!-- 改变结论前提的约束：MQTT 互斥 / 只读角色，紧跟结论，避免用户点按钮才被拦 -->
+    <el-alert
+      v-if="blockedByMqtt"
+      title="MQTT 已启用，模拟消费者不可用（两者会分流同一批数据）"
+      type="warning"
+      show-icon
+      :closable="false"
+      class="constraint-alert"
+    />
+    <el-alert
+      v-if="!canWrite"
+      title="当前角色无配置写权限（config:write），仅可查看运行状态"
       type="info"
       show-icon
       :closable="false"
-      title="用于区分「没有消费者」与「上行链路故障」"
-      description="先在「运行指标」看队列长度是否持续增长；没有可用 MQTT 通道时，可启动模拟消费者把队列数据出队、处理并 ack（不外发任何数据），以确认积压是否由消费者缺失导致。MQTT 已启用时与模拟消费者互斥。"
+      class="constraint-alert"
     />
 
-    <!-- 状态区：运行态（running）与配置意图（enabled）分开呈现，
-         两者含义不同：enabled 只说明「配置开了」，不代表「真的在跑」。 -->
+    <!-- 2. KPI：消费吞吐与积压一眼可见 -->
+    <el-row :gutter="16" class="kpi-row">
+      <el-col :xs="12" :sm="12" :md="6"><StatCard label="已消费条数" :value="consumedText" /></el-col>
+      <el-col :xs="12" :sm="12" :md="6"><StatCard label="消费批次数" :value="batchesText" /></el-col>
+      <el-col :xs="12" :sm="12" :md="6"><StatCard label="当前队列长度" :value="queueLenText" /></el-col>
+      <el-col :xs="12" :sm="12" :md="6"><StatCard label="运行时长" :value="uptimeText" /></el-col>
+    </el-row>
+
+    <!-- 3. 主区：运行态与配置意图分开呈现（enabled 只说明「配置开了」，不代表「真的在跑」） -->
     <el-card shadow="never" class="section-card">
       <template #header>
-        <strong>模拟消费者运行状态</strong>
+        <div class="card-head">
+          <strong>模拟消费者运行状态</strong>
+          <span class="card-sub">运行态看「现在是否在出队」，配置意图看「启动时是否自动拉起」</span>
+        </div>
       </template>
-
-      <el-alert
-        v-if="blockedByMqtt"
-        title="MQTT 已启用，模拟消费者不可用（两者会分流同一批数据）"
-        type="warning"
-        show-icon
-        :closable="false"
-        class="mqtt-alert"
-      />
-
-      <el-alert
-        v-if="!canWrite"
-        title="当前角色无配置写权限（config:write），仅可查看运行状态"
-        type="info"
-        show-icon
-        :closable="false"
-        class="readonly-alert"
-      />
 
       <el-descriptions :column="2" border size="small">
         <el-descriptions-item label="运行状态">
@@ -53,21 +62,7 @@
             </el-tag>
           </el-tooltip>
         </el-descriptions-item>
-        <el-descriptions-item label="本次启动时刻">{{ startedAtText }}</el-descriptions-item>
-        <el-descriptions-item label="阻塞原因">{{ blockedReasonText }}</el-descriptions-item>
       </el-descriptions>
-    </el-card>
-
-    <!-- 指标区 -->
-    <el-card shadow="never" class="section-card">
-      <template #header><strong>消费指标</strong></template>
-      <el-row :gutter="16">
-        <el-col :span="6"><StatCard label="已消费条数" :value="consumedText" /></el-col>
-        <el-col :span="6"><StatCard label="消费批次数" :value="batchesText" /></el-col>
-        <el-col :span="6"><StatCard label="当前队列长度" :value="queueLenText" /></el-col>
-        <el-col :span="6"><StatCard label="运行时长" :value="uptimeText" /></el-col>
-      </el-row>
-      <div class="last-consumed">最近消费时刻：{{ lastConsumedText }}</div>
     </el-card>
 
     <!-- 参数表单：只在「启动」时随请求体提交；运行中不允许改参数 -->
@@ -125,6 +120,26 @@
         </el-form-item>
       </el-form>
     </el-card>
+
+    <!-- 4. 折叠明细：排查口径与低频运行字段，默认收起 -->
+    <el-collapse class="detail-collapse">
+      <el-collapse-item name="hint">
+        <template #title>排查说明（如何区分「没有消费者」与「上行链路故障」）</template>
+        <!-- R5：模拟消费者不再是系统域的独立入口，收进运维监控的「队列排障」，
+             并把「先看队列、再决定是否启动兜底消费者」的排查顺序写在页面上 -->
+        <p class="detail-text">
+          先在「运行指标」看队列长度是否持续增长；没有可用 MQTT 通道时，可启动模拟消费者把队列数据出队、处理并 ack（不外发任何数据），以确认积压是否由消费者缺失导致。MQTT 已启用时与模拟消费者互斥。
+        </p>
+      </el-collapse-item>
+      <el-collapse-item name="runtime">
+        <template #title>运行详情（启动时刻 / 阻塞原因 / 最近消费）</template>
+        <el-descriptions :column="2" border size="small">
+          <el-descriptions-item label="本次启动时刻">{{ startedAtText }}</el-descriptions-item>
+          <el-descriptions-item label="阻塞原因">{{ blockedReasonText }}</el-descriptions-item>
+          <el-descriptions-item label="最近消费时刻">{{ lastConsumedText }}</el-descriptions-item>
+        </el-descriptions>
+      </el-collapse-item>
+    </el-collapse>
   </div>
 </template>
 
@@ -139,6 +154,9 @@
  * 与 MQTT 互斥：两者会分流同一批队列数据，被模拟消费者分走的那部分被消费掉
  * 却不会上报，现场表现为静默丢数。因此 MQTT 已启用时后端拒绝启动（HTTP 409），
  * 页面需把这一约束显式告知用户。
+ *
+ * 信息分层（第三批）：一句话结论 → KPI → 运行状态与参数（主操作区）→ 折叠明细，
+ * 排查说明与低频运行字段默认收起，首屏只保留「能不能用、现在是何状态」。
  */
 import { computed, reactive, ref } from 'vue'
 import { ElMessage } from 'element-plus'
@@ -190,6 +208,51 @@ const blockedReasonText = computed(() => {
   const reason = status.value?.blocked_reason
   if (!reason) return '-'
   return reason === 'mqtt_enabled' ? 'MQTT 已启用' : reason
+})
+
+type ConclusionType = 'success' | 'warning' | 'error' | 'info'
+
+interface Conclusion {
+  type: ConclusionType
+  title: string
+  summary: string
+}
+
+/** 一句话结论：优先说阻塞，其次说运行态；运行中带上吞吐与积压 */
+const conclusion = computed<Conclusion>(() => {
+  if (!status.value) {
+    return {
+      type: 'info',
+      title: '正在读取模拟消费者状态…',
+      summary: '状态每 2 秒自动刷新，首次进入需要一次接口往返。',
+    }
+  }
+  if (blockedByMqtt.value) {
+    return {
+      type: 'warning',
+      title: '模拟消费者不可用｜MQTT 已启用',
+      summary: '两者会分流同一批队列数据，后端拒绝同时运行；请先停用 MQTT，或直接用 MQTT 通道排障。',
+    }
+  }
+  if (running.value) {
+    return {
+      type: 'success',
+      title: `模拟消费者运行中｜已消费 ${consumedText.value} 条`,
+      summary: `当前队列 ${queueLenText.value}；本次运行 ${uptimeText.value}，最近消费 ${lastConsumedText.value}。`,
+    }
+  }
+  if (!canWrite.value) {
+    return {
+      type: 'info',
+      title: '模拟消费者未运行｜当前角色只读',
+      summary: `无 config:write 权限，只能查看状态；当前队列 ${queueLenText.value}。`,
+    }
+  }
+  return {
+    type: 'info',
+    title: '模拟消费者未运行｜可按需启动',
+    summary: `当前队列 ${queueLenText.value}；若没有可用 MQTT 通道，启动它可区分「无消费者」与「上行故障」。`,
+  }
 })
 
 /** bigint | number | null → number（ts-rs 把 u64 标成 bigint，运行时实际是 number） */
@@ -274,10 +337,13 @@ usePolling(load, 2000)
 
 <style scoped>
 .queue-triage { padding: 0; }
-.triage-hint { margin-bottom: 16px; }
+.conclusion { margin-bottom: 12px; }
+.constraint-alert { margin-bottom: 12px; }
+.kpi-row { margin-bottom: 16px; }
 .section-card { margin-bottom: 16px; }
-.mqtt-alert { margin-bottom: 12px; }
-.readonly-alert { margin-bottom: 12px; }
-.last-consumed { margin-top: 12px; font-size: 0.8125rem; color: var(--el-text-color-secondary); }
+.card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.card-sub { font-size: 0.75rem; font-weight: 400; color: var(--text-secondary); }
+.detail-collapse { margin-top: 4px; }
+.detail-text { margin: 0; font-size: 0.8125rem; line-height: 1.7; color: var(--text-secondary); }
 .hint { margin-left: 8px; color: var(--el-text-color-secondary); font-size: 0.75rem; }
 </style>

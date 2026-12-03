@@ -2,12 +2,14 @@ import { test, expect, type Page, type Response as PlaywrightResponse } from '@p
 import { loginViaForm, stubLanDiscovery } from './helpers'
 
 /**
- * 全量 Hub 页签巡游（9 Hub / 33 页签）。
+ * 全量 Hub 页签巡游（8 Hub / 32 页签）。
  *
  * tabs 的 name/label 与各 Hub 组件中的 tabs/allTabs 定义一一对应；这里保留一份
  * E2E 清单而非从 DOM 动态发现，才能拦住「页签意外消失」。每组只做只读 GET，
  * 深链进入后检查 URL、面包屑中的当前页签名、实际 tab 内容与未捕获异常。
  * 空配置下的空表格/空态说明属于正常内容，不用接口是否返回业务数据判断渲染成败。
+ *
+ * 「点位读写」已不套 HubShell（一级页面 + 页内分段），单独用下方用例守护。
  */
 
 interface PlatformCapability {
@@ -48,13 +50,6 @@ const HUBS: HubDefinition[] = [
     tabs: [
       { name: 'points', label: '点位清单' },
       { name: 'formula-points', label: '虚拟点位' },
-    ],
-  },
-  {
-    route: '/acquisition/tester',
-    title: '点位读写',
-    tabs: [
-      { name: 'tester', label: '点位读写' },
     ],
   },
   {
@@ -241,3 +236,39 @@ for (const hub of HUBS) {
     })
   })
 }
+
+/**
+ * 点位读写是单能力页面：不再套 HubShell，页内分段由 SubTabPanel 承担。
+ * 这里守住两件事：一级页面没有多一层左侧导航；旧 `?tab=` 深链仍落到同一内容。
+ */
+test.describe('点位读写（一级页面 + 页内分段）', () => {
+  test('/acquisition/tester 不再渲染 Hub 导航，旧 tab 深链仍可直达', async ({ page }) => {
+    await loginViaForm(page)
+    const pageErrors = trackPageErrors(page)
+
+    // 一级页面：没有 HubShell 左侧导航，默认补 ?tab=tester 并落在「点位读写」分段
+    await page.goto('/acquisition/tester')
+    await expect(page).toHaveURL(/\/acquisition\/tester\?tab=tester$/)
+    await expect(page.locator('.hub-nav')).toHaveCount(0)
+    await expect(page.locator('.subtab-bar')).toBeVisible()
+    await expect(page.locator('.subtab-bar').getByText('点位读写', { exact: true })).toBeVisible()
+    await expect
+      .poll(async () => (await page.locator('.main-content').innerText()).trim().length)
+      .toBeGreaterThan(20)
+
+    // 页内分段：切到「批量命令」，分段名写入 ?sub=
+    await page.locator('.subtab-bar').getByText('批量命令', { exact: true }).click()
+    await expect(page).toHaveURL(/\/acquisition\/tester\?tab=tester&sub=batch-command$/)
+
+    // 旧页签名 ?tab=batch-command 归一化为「宿主页签 + 分段」
+    await page.goto('/acquisition/tester?tab=batch-command')
+    await expect(page).toHaveURL(/\/acquisition\/tester\?tab=tester&sub=batch-command$/)
+    await expect(page.locator('.subtab-bar').getByText('批量命令', { exact: true })).toBeVisible()
+
+    // 旧地址 /devices/batch-command 的重定向仍然可用
+    await page.goto('/devices/batch-command')
+    await expect(page).toHaveURL(/\/acquisition\/tester\?tab=tester&sub=batch-command$/)
+
+    expect(pageErrors).toEqual([])
+  })
+})

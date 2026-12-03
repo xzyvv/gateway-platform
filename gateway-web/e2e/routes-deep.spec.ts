@@ -56,6 +56,11 @@ const GROUP_DATA: TourRoute[] = [
   // 旧「点位工具」页签深链 → 点位清单 + 工具抽屉
   { path: '/points?tab=point-tools&sub=addr-calculator', finalUrl: /\/points\?tab=points&tool=addr-calculator(&.*)?$/, docTitle: '点位管理' },
   { path: '/acquisition/tester', finalUrl: /\/acquisition\/tester(\?.*)?$/, docTitle: '点位读写' },
+  // 点位读写不再套 HubShell：旧页签名 ?tab=batch-command 归一化为「宿主页签 + 分段」
+  { path: '/acquisition/tester?tab=batch-command', finalUrl: /\/acquisition\/tester\?tab=tester&sub=batch-command$/, docTitle: '点位读写' },
+  { path: '/acquisition/tester?tab=tester&sub=batch-command', finalUrl: /\/acquisition\/tester\?tab=tester&sub=batch-command$/, docTitle: '点位读写' },
+  // 原「批量命令」旧地址仍可直接进入同一分段
+  { path: '/devices/batch-command', finalUrl: /\/acquisition\/tester\?tab=tester&sub=batch-command$/, docTitle: '点位读写' },
   { path: '/acquisition/console', finalUrl: /\/acquisition\/console(\?.*)?$/, docTitle: '协议调试台' },
   // 旧「采集调优」Hub → 配置管理 › 运行参数 › 通信参数
   { path: '/acquisition/comm-tuning', finalUrl: /\/system\/config\?tab=runtime-config&section=comm-params$/, docTitle: '配置管理' },
@@ -137,12 +142,12 @@ async function tourGroup(page: Page, routes: TourRoute[]): Promise<void> {
   expect(pageErrors, `未捕获异常: ${JSON.stringify(pageErrors)}`).toEqual([])
 }
 
-test.describe('gateway-web E2E 路由巡游（28 页）', () => {
+test.describe('gateway-web E2E 路由巡游（31 页）', () => {
   test('概览与设备域（4 页）', async ({ page }) => {
     await tourGroup(page, GROUP_CORE)
   })
 
-  test('点位、采集与数据域（8 页）', async ({ page }) => {
+  test('点位、采集与数据域（11 页）', async ({ page }) => {
     await tourGroup(page, GROUP_DATA)
   })
 

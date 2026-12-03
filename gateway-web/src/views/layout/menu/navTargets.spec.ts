@@ -24,14 +24,13 @@ interface HubTab {
   label: string
 }
 
-/** Hub 源文件 → 路由前缀（16 → 10：system / devices / points / data / ops 各合并同域 Hub） */
+/** Hub 源文件 → 路由前缀（16 → 9：点位读写已是一级页面，不再算 Hub） */
 const HUB_ROUTES: Record<string, string> = {
   'system/SystemHub.vue': '/system',
   'system/config/ConfigHub.vue': '/system/config',
   'devices/DeviceHub.vue': '/devices',
   'points/PointHub.vue': '/points',
   'acquisition/ProtocolConsoleHub.vue': '/acquisition/console',
-  'acquisition/TesterHub.vue': '/acquisition/tester',
   'ops/OpsHub.vue': '/ops',
   'data/DataPipelineHub.vue': '/data',
   'uplink/UplinkHub.vue': '/uplink',
@@ -68,7 +67,8 @@ describe('侧栏搜索索引', () => {
     // P0 整合：采集调优 Hub 下线、从站探测/批量接入/运行观测/自动化/安全凭据/平台外设 6 组合并，43 → 36
     // 第二批：点位工具收进清单页抽屉（-1）、实时日志与配置审计合并为「日志与审计」（-1），36 → 34
     // Step 8：上行测试收进上行配置页的工具栏抽屉（-1），34 → 33
-    expect(hubTabs.length).toBe(33)
+    // 第三批：点位读写去掉 HubShell（单能力一级页面，页内分段），页签 33 → 32
+    expect(hubTabs.length).toBe(32)
   })
 
   it('每个 Hub 页签都能按页签文字搜到', () => {

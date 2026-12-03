@@ -23,7 +23,7 @@
         </template>
       </el-skeleton>
       <el-row :gutter="16" v-if="status.aggregated" class="sk-agg">
-        <el-col :span="4" v-for="i in 4" :key="`agg-${i}`">
+        <el-col :span="6" v-for="i in 4" :key="`agg-${i}`">
           <el-skeleton animated class="sk-stat-card">
             <template #template>
               <el-skeleton-item variant="rect" class="sk-stat-box" />
@@ -48,8 +48,8 @@
     </template>
 
     <template v-else>
-      <!-- C2: 统一结论。现场第一个问题是「上行到底通没通」，这里把通道 / Server /
-           透传三方状态折算成一句结论 + 问题清单，原始明细在下方卡片中。 -->
+      <!-- 1. 一句话结论：现场第一个问题是「上行到底通没通」，这里把通道 / Server /
+           透传三方状态折算成一句结论 + 问题清单，其余数字与明细按层级向下展开。 -->
       <el-alert
         :type="verdictAlertType(health.verdict)"
         :closable="false"
@@ -64,8 +64,9 @@
         </ul>
       </el-alert>
 
+      <!-- 2. KPI：只保留全网口径的 4 个数，逐通道细节放到下方主表 -->
       <el-row :gutter="16" v-if="status.aggregated">
-        <el-col :span="4" v-for="d in aggStats" :key="d.label">
+        <el-col :xs="12" :sm="12" :md="6" v-for="d in aggStats" :key="d.label">
           <StatCard :label="d.label" :value="d.value" :color="d.color" class="mb-16" />
         </el-col>
       </el-row>
@@ -80,166 +81,110 @@
         :title="`上行扇出累计丢帧 ${laggedDropped} 批次（通道处理不及，请检查北向连通性与处理能力）`"
       />
 
-      <el-row :gutter="16">
-        <el-col :xs="24" :sm="12" :md="8" v-for="ch in status.channels" :key="ch.name">
-          <el-card shadow="never" class="channel-card">
-            <div class="channel-head">
-              <div class="head-left">
-                <el-icon :style="{ color: typeColor(ch.type), fontSize: '1.125rem' }">
-                  <component :is="typeIcon(ch.type)" />
-                </el-icon>
-                <span class="channel-name">{{ ch.name }}</span>
-              </div>
-              <!-- 配置态（是否启用）与运行态（是否连上）分开表达，避免「已启用」被读成「数据在发」 -->
-              <el-tag v-if="!ch.enabled" size="small" type="info" effect="dark" round>已停用</el-tag>
-              <el-tag v-else-if="ch.connected === true" size="small" type="success" effect="dark" round>已启用·已连接</el-tag>
-              <el-tag v-else-if="ch.connected === false" size="small" type="danger" effect="dark" round>已启用·未连接</el-tag>
-              <el-tag v-else size="small" type="warning" effect="dark" round>已启用·无连接态</el-tag>
-            </div>
-
-            <div class="channel-body">
-              <div class="channel-meta">
-                <span class="meta-label">类型</span>
-                <span class="meta-value">{{ ch.type }}</span>
-              </div>
-              <div class="channel-meta">
-                <span class="meta-label">队列长度</span>
-                <span class="meta-value" :class="{ 'queue-warn': queueWarn(ch) }">
-                  {{ ch.queue_length ?? 0 }}
-                </span>
-              </div>
-
-              <!-- 最近错误：连接器真实记录（成功后自动清空），排障时比「未连接」更有信息量 -->
-              <div v-if="ch.extra.last_error" class="channel-meta">
-                <span class="meta-label">最近错误</span>
-                <span class="meta-value last-error" :title="ch.extra.last_error">{{ ch.extra.last_error }}</span>
-              </div>
-
-              <!-- MQTT 专属 -->
-              <template v-if="ch.type === 'mqtt'">
-                <div class="channel-meta">
-                  <span class="meta-label">Broker</span>
-                  <span class="meta-value broker">{{ ch.extra.broker || '-' }}</span>
-                </div>
-                <div class="channel-meta">
-                  <span class="meta-label">断路器</span>
-                  <el-tag :type="ch.extra.circuit_open ? 'danger' : 'success'" size="small" effect="plain">
-                    {{ ch.extra.circuit_open ? '已熔断' : '正常' }}
-                  </el-tag>
-                </div>
-              </template>
-
-              <!-- Webhook 专属 -->
-              <template v-else-if="ch.type === 'http'">
-                <div class="channel-meta">
-                  <span class="meta-label">成功/失败</span>
-                  <span class="meta-value">
-                    <span class="ok">{{ ch.extra.success_count || 0 }}</span>
-                    /
-                    <span class="fail">{{ ch.extra.failed_count || 0 }}</span>
-                  </span>
-                </div>
-                <div class="channel-meta">
-                  <span class="meta-label">平均延迟</span>
-                  <span class="meta-value">{{ ch.extra.avg_latency_ms != null ? ch.extra.avg_latency_ms + ' ms' : '-' }}</span>
-                </div>
-              </template>
-            </div>
-          </el-card>
-        </el-col>
-      </el-row>
-
-      <!-- 对外服务 Server 存活状态（OPC UA / Modbus / 透传），与上行通道不是同一概念 -->
-      <template v-if="servers.length > 0">
-        <SectionHeader title="对外服务 Server" icon="Cpu" class="server-section-header">
-          <template #extra>
-            <el-tag size="small" :type="servers.every(s => s.running) ? 'success' : 'warning'" effect="plain" round>
-              {{ servers.filter(s => s.running).length }}/{{ servers.length }} 运行中
-            </el-tag>
-          </template>
-        </SectionHeader>
-        <el-row :gutter="16">
-          <el-col :xs="24" :sm="12" :md="8" v-for="srv in servers" :key="srv.name">
-            <el-card shadow="never" class="channel-card">
-              <div class="channel-head">
-                <div class="head-left">
-                  <el-icon :style="{ color: srv.running ? 'var(--text-success)' : 'var(--text-danger)', fontSize: '1.125rem' }">
-                    <Cpu />
-                  </el-icon>
-                  <span class="channel-name">{{ srv.name }}</span>
-                </div>
-                <el-tag v-if="srv.running" size="small" type="success" effect="dark" round>运行中</el-tag>
-                <el-tag v-else size="small" type="danger" effect="dark" round>已停止</el-tag>
-              </div>
-            </el-card>
-          </el-col>
-        </el-row>
-      </template>
-
-      <!-- C2: 透传会话也属于北向健康口径（上位机可通过北向报文直通南向总线），
-           这里给出启用状态与活动会话概况；原独立「透传会话」页签已并入本页。 -->
-      <SectionHeader title="透传会话" icon="Connection" class="server-section-header">
-        <template #extra>
-          <el-tag size="small" :type="passthrough.enabled ? 'success' : 'info'" effect="plain" round>
-            {{ passthrough.enabled ? '已启用' : '未启用' }} · {{ passthrough.sessions.length }} 个活动会话
-          </el-tag>
+      <!-- 3. 主表：通道是上行链路的主体，逐通道一行看完启用/连接/队列/最近错误 -->
+      <el-card shadow="never" class="section-card">
+        <template #header>
+          <div class="card-head">
+            <strong>上行通道</strong>
+            <span class="card-sub">启用与连接态分开表达；已停用的通道不计入连接数</span>
+          </div>
         </template>
-      </SectionHeader>
-      <el-alert
-        v-if="!passthrough.enabled"
-        type="info"
-        :closable="false"
-        show-icon
-        class="mb-16"
-        title="透传模式未启用：上位机无法通过北向报文直通南向总线。如需启用请到「系统 › 运行参数」配置 modbus_passthrough。"
-      />
-      <el-alert
-        v-else-if="passthrough.sessions.length === 0"
-        type="info"
-        :closable="false"
-        show-icon
-        class="mb-16"
-        title="透传模式已启用，当前无活动会话。"
-      />
-      <el-row v-else :gutter="16">
-        <el-col :xs="24" :sm="12" :md="8" v-for="s in passthrough.sessions" :key="s.id">
-          <el-card shadow="never" class="channel-card">
-            <div class="channel-head">
-              <div class="head-left">
-                <el-icon :style="{ color: 'var(--color-primary)', fontSize: '1.125rem' }">
-                  <Connection />
-                </el-icon>
-                <span class="channel-name">{{ s.id }}</span>
-              </div>
-              <el-tag size="small" type="primary" effect="dark" round>会话中</el-tag>
-            </div>
-            <div class="channel-body">
-              <div class="channel-meta">
-                <span class="meta-label">总线</span>
-                <span class="meta-value">{{ s.bus }}</span>
-              </div>
-              <div class="channel-meta">
-                <span class="meta-label">开始时间</span>
-                <span class="meta-value">{{ formatSessionTime(s.started_at) }}</span>
-              </div>
-              <div class="channel-meta">
-                <span class="meta-label">超时</span>
-                <span class="meta-value">{{ s.timeout_ms }} ms</span>
-              </div>
-            </div>
-          </el-card>
-        </el-col>
-      </el-row>
+        <DataTable
+          :data="status.channels"
+          :columns="channelColumns"
+          row-key="name"
+          max-height="360px"
+          empty-text="暂无上行通道"
+        />
+      </el-card>
+
+      <!-- 4. 折叠明细：对外服务与透传会话是辅助判断，默认收起，需要时再展开 -->
+      <el-collapse class="detail-collapse">
+        <el-collapse-item v-if="servers.length > 0" name="servers">
+          <template #title>
+            对外服务 Server（{{ servers.filter(s => s.running).length }}/{{ servers.length }} 运行中）
+          </template>
+          <el-row :gutter="16">
+            <el-col :xs="24" :sm="12" :md="8" v-for="srv in servers" :key="srv.name">
+              <el-card shadow="never" class="channel-card">
+                <div class="channel-head">
+                  <div class="head-left">
+                    <el-icon :style="{ color: srv.running ? 'var(--text-success)' : 'var(--text-danger)', fontSize: '1.125rem' }">
+                      <Cpu />
+                    </el-icon>
+                    <span class="channel-name">{{ srv.name }}</span>
+                  </div>
+                  <el-tag v-if="srv.running" size="small" type="success" effect="dark" round>运行中</el-tag>
+                  <el-tag v-else size="small" type="danger" effect="dark" round>已停止</el-tag>
+                </div>
+              </el-card>
+            </el-col>
+          </el-row>
+        </el-collapse-item>
+
+        <el-collapse-item name="passthrough">
+          <template #title>
+            透传会话（{{ passthrough.enabled ? '已启用' : '未启用' }} · {{ passthrough.sessions.length }} 个活动会话）
+          </template>
+          <el-alert
+            v-if="!passthrough.enabled"
+            type="info"
+            :closable="false"
+            show-icon
+            class="mb-16"
+            title="透传模式未启用：上位机无法通过北向报文直通南向总线。如需启用请到「系统 › 运行参数」配置 modbus_passthrough。"
+          />
+          <el-alert
+            v-else-if="passthrough.sessions.length === 0"
+            type="info"
+            :closable="false"
+            show-icon
+            class="mb-16"
+            title="透传模式已启用，当前无活动会话。"
+          />
+          <el-row v-else :gutter="16">
+            <el-col :xs="24" :sm="12" :md="8" v-for="s in passthrough.sessions" :key="s.id">
+              <el-card shadow="never" class="channel-card">
+                <div class="channel-head">
+                  <div class="head-left">
+                    <el-icon :style="{ color: 'var(--color-primary)', fontSize: '1.125rem' }">
+                      <Connection />
+                    </el-icon>
+                    <span class="channel-name">{{ s.id }}</span>
+                  </div>
+                  <el-tag size="small" type="primary" effect="dark" round>会话中</el-tag>
+                </div>
+                <div class="channel-body">
+                  <div class="channel-meta">
+                    <span class="meta-label">总线</span>
+                    <span class="meta-value">{{ s.bus }}</span>
+                  </div>
+                  <div class="channel-meta">
+                    <span class="meta-label">开始时间</span>
+                    <span class="meta-value">{{ formatSessionTime(s.started_at) }}</span>
+                  </div>
+                  <div class="channel-meta">
+                    <span class="meta-label">超时</span>
+                    <span class="meta-value">{{ s.timeout_ms }} ms</span>
+                  </div>
+                </div>
+              </el-card>
+            </el-col>
+          </el-row>
+        </el-collapse-item>
+      </el-collapse>
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, h, onMounted, onUnmounted } from 'vue'
+import { ElTag } from 'element-plus'
 import { usePolling } from '@/composables/core/usePolling'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 const { showToast } = useErrorDisplay()
-import { Share, Refresh, Connection, Files } from '@element-plus/icons-vue'
+import { Refresh, Connection, Cpu } from '@element-plus/icons-vue'
+import type { ColumnDef } from '@/components/DataTable.vue'
 import {
   getNorthStatus,
   getPassthroughSessions,
@@ -303,21 +248,86 @@ const aggStats = computed(() => {
   ]
 })
 
-function typeColor(t?: string) {
-  switch (t) {
-    case 'mqtt': return 'var(--color-primary)'
-    case 'http': return 'var(--color-success)'
-    default: return 'var(--text-secondary)'
-  }
+/**
+ * 主表列：状态列与卡片时期保持同一口径——「已停用 / 已连接 / 未连接 / 无连接态」
+ * 四种，配置态（enabled）与运行态（connected）不混在一个词里。
+ */
+function channelState(ch: NorthChannel): { label: string; type: 'success' | 'danger' | 'info' | 'warning' } {
+  if (!ch.enabled) return { label: '已停用', type: 'info' }
+  if (ch.connected === true) return { label: '已连接', type: 'success' }
+  if (ch.connected === false) return { label: '未连接', type: 'danger' }
+  return { label: '无连接态', type: 'warning' }
 }
 
-function typeIcon(t?: string) {
-  switch (t) {
-    case 'mqtt': return Connection
-    case 'http': return Files
-    default: return Share
-  }
-}
+const channelColumns: ColumnDef<NorthChannel>[] = [
+  { key: 'name', title: '通道', minWidth: 150 },
+  { key: 'type', title: '类型', width: 84 },
+  {
+    key: 'state',
+    title: '状态',
+    width: 100,
+    cell: (row) => {
+      const s = channelState(row)
+      return h(ElTag, { size: 'small', type: s.type, effect: 'dark' }, () => s.label)
+    },
+  },
+  {
+    key: 'queue_length',
+    title: '队列长度',
+    width: 100,
+    align: 'right',
+    cell: (row) =>
+      h(
+        'span',
+        { class: queueWarn(row) ? 'queue-warn' : '', title: queueWarn(row) ? '已达后端预警阈值' : '' },
+        String(row.queue_length ?? 0),
+      ),
+  },
+  {
+    key: 'last_error',
+    title: '最近错误',
+    minWidth: 180,
+    cell: (row) => {
+      const err = row.extra.last_error
+      if (!err) return '—'
+      return h('span', { class: 'last-error', title: err }, err)
+    },
+  },
+  {
+    key: 'broker',
+    title: 'Broker',
+    minWidth: 140,
+    cell: (row) => (row.type === 'mqtt' ? row.extra.broker || '—' : '—'),
+  },
+  {
+    key: 'circuit',
+    title: '断路器',
+    width: 90,
+    cell: (row) => {
+      if (row.type !== 'mqtt') return '—'
+      return h(
+        ElTag,
+        { size: 'small', type: row.extra.circuit_open ? 'danger' : 'success', effect: 'plain' },
+        () => (row.extra.circuit_open ? '已熔断' : '正常'),
+      )
+    },
+  },
+  {
+    key: 'counts',
+    title: '成功/失败',
+    width: 100,
+    cell: (row) =>
+      row.type === 'http' ? `${row.extra.success_count || 0} / ${row.extra.failed_count || 0}` : '—',
+  },
+  {
+    key: 'latency',
+    title: '平均延迟',
+    width: 100,
+    align: 'right',
+    cell: (row) =>
+      row.type === 'http' && row.extra.avg_latency_ms != null ? `${row.extra.avg_latency_ms} ms` : '—',
+  },
+]
 
 async function load() {
   loading.value = true
@@ -370,8 +380,6 @@ onUnmounted(() => {
 
 <style scoped>
 .north-status { padding: 0px; }
-.top-bar { display: flex; gap: 16px; align-items: center; margin-bottom: 16px; flex-wrap: wrap; }
-.last-update { font-size: 0.75rem; color: var(--text-secondary); }
 .mb-16 { margin-bottom: 16px; }
 
 /* C2 统一结论：标题一行说结论，问题清单可逐条对照现场 */
@@ -383,6 +391,25 @@ onUnmounted(() => {
 }
 .health-issues .issue-error { color: var(--text-danger); }
 .health-issues .issue-warning { color: var(--text-warning); }
+
+/* 主表卡片：标题 + 一句口径说明，避免用户把「已启用」读成「已连接」 */
+.section-card { margin-bottom: 16px; }
+.card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.card-sub { font-size: 0.75rem; font-weight: 400; color: var(--text-secondary); }
+.last-error {
+  display: inline-block;
+  max-width: 100%;
+  color: var(--text-danger);
+  font-size: 0.75rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.queue-warn { color: var(--text-warning); font-weight: 700; }
+
+/* 折叠明细：默认收起，展开后仍是原来的卡片样式 */
+.detail-collapse { margin-top: 4px; }
 
 .sk-health { margin-bottom: 16px; }
 .sk-health-box { height: 56px; border-radius: var(--radius-table); }
@@ -401,13 +428,8 @@ onUnmounted(() => {
 .meta-label { color: var(--text-secondary); }
 .meta-value { color: var(--text-regular); font-weight: 500; }
 .meta-value.broker { font-family: monospace; font-size: 0.75rem; }
-.queue-warn { color: var(--text-warning); font-weight: 700; }
 .ok { color: var(--text-success); }
 .fail { color: var(--text-danger); }
-.last-error {
-  color: var(--text-danger); font-size: 0.75rem;
-  max-width: 60%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
 
 /* 骨架占位样式：与真实 channel-card / StatCard 等宽等高 */
 .sk-agg { margin-bottom: 16px; }

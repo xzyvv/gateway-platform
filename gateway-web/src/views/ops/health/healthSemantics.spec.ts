@@ -41,14 +41,26 @@ const { state } = vi.hoisted(() => ({
 }))
 
 vi.mock('@/composables/system/useHealthReport', async () => {
-  const { ref } = await vi.importActual<typeof import('vue')>('vue')
+  const { ref, computed } = await vi.importActual<typeof import('vue')>('vue')
   return {
-    useHealthReport: () => ({
-      report: ref(state.report),
-      loading: ref(state.loading),
-      overallStatus: ref(state.overall),
-      refresh: state.refresh,
-    }),
+    useHealthReport: () => {
+      const report = ref(state.report)
+      const problemCounts = computed(() => {
+        const counts = { critical: 0, warning: 0, info: 0 }
+        const problems = (report.value?.problems ?? []) as Array<{ level?: string }>
+        for (const p of problems) {
+          if (p.level === 'critical' || p.level === 'warning' || p.level === 'info') counts[p.level] += 1
+        }
+        return counts
+      })
+      return {
+        report,
+        loading: ref(state.loading),
+        overallStatus: ref(state.overall),
+        problemCounts,
+        refresh: state.refresh,
+      }
+    },
   }
 })
 

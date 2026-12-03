@@ -81,10 +81,12 @@ export const routes: RouteRecordRaw[] = [
 
   // ── 采集（点位读写 / 协议调试台 / 采集调优）──────────
   {
+    // 单能力页面：不再套 HubShell（左侧只有一项的导航是冗余层级），
+    // 页内由子组件用 SubTabPanel 分段；旧 ?tab= / ?sub= 深链由页面入口归一化。
     path: '/acquisition/tester',
     name: 'TesterHub',
     component: () => import('@/views/acquisition/TesterHub.vue'),
-    meta: { title: '点位读写', hub: true },
+    meta: { title: '点位读写' },
   },
   // 第三阶段 C1：原「协议扫描 / 协议仿真 / 报文调试」三个 Hub 合并为统一「协议调试台」，
   // 交互主线为「选目标（顶部总线条）→ 选动作（左侧分组页签）→ 看结果」。
