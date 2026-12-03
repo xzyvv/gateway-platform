@@ -3,11 +3,11 @@
 exports[`路由元数据 > meta 快照：路径 → 标题 / 管理员标记 / 重定向 1`] = `
 [
   {
-    "lazy": true,
+    "lazy": false,
     "path": "/acquisition/comm-tuning",
-    "redirect": null,
+    "redirect": "/system/config?tab=runtime-config&section=comm-params",
     "requireAdmin": false,
-    "title": "采集调优",
+    "title": null,
   },
   {
     "lazy": true,

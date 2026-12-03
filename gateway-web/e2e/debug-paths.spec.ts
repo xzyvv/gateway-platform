@@ -79,7 +79,7 @@ test('协议调试台：能力位不支持时禁用从站扫描，切到 Modbus 
   await expect(scanButton).toBeEnabled()
 })
 
-test('采集调优：改总线超时后自动保存，请求体带新值与其它总线原值', async ({ page }) => {
+test('运行参数 › 通信参数：改总线超时后随「保存并应用」提交完整配置', async ({ page }) => {
   const config = {
     buses: [
       { port_name: 'bus-1', protocol: 'modbus', timeout_ms: 1000, retry_count: 2, retry_delay_ms: 500 },
@@ -92,6 +92,9 @@ test('采集调优：改总线超时后自动保存，请求体带新值与其�
   }
   const captured: { body?: { buses?: Array<Record<string, unknown>> } } = {}
 
+  await page.route('**/api/config/validate', async (route) => {
+    await fulfillJson(route, { valid: true, errors: 0, warnings: 0, infos: 0, issues: [] })
+  })
   await page.route('**/api/config', async (route) => {
     if (route.request().method() === 'GET') return fulfillJson(route, config)
     captured.body = route.request().postDataJSON() as typeof captured.body
@@ -99,9 +102,9 @@ test('采集调优：改总线超时后自动保存，请求体带新值与其�
   })
 
   await loginViaForm(page)
-  await page.goto('/acquisition/comm-tuning?tab=comm-params')
+  await page.goto('/system/config?tab=runtime-config&section=comm-params')
 
-  // 总线行：第一条是 bus-1（超时输入框即该行第一个 spinbutton）
+  // 总线行：第一条是 bus-1（超时输入框即该行第一个可见 spinbutton）
   await expect(page.getByRole('cell', { name: 'bus-1', exact: true }).first()).toBeVisible()
   const timeoutInput = page.getByRole('spinbutton').first()
   await expect(timeoutInput).toHaveValue('1000')
@@ -109,7 +112,11 @@ test('采集调优：改总线超时后自动保存，请求体带新值与其�
   await timeoutInput.fill('1500')
   await timeoutInput.press('Tab')
 
-  await expect(page.getByText('已保存总线 bus-1 的参数（影响 1 台设备）')).toBeVisible()
+  // 合并后随宿主「保存并应用」统一落盘（不再逐行自动保存）
+  await page.getByRole('button', { name: '保存并应用' }).click()
+  await page.getByRole('button', { name: '确认保存' }).click()
+  await expect(page.getByText('配置已保存并热重载')).toBeVisible()
+
   expect(captured.body?.buses?.[0]).toMatchObject({ port_name: 'bus-1', timeout_ms: 1500 })
   // 保存必须提交完整配置：未被编辑的 bus-2 保持原值
   expect(captured.body?.buses?.[1]).toMatchObject({ port_name: 'bus-2', timeout_ms: 2000 })

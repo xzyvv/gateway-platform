@@ -44,7 +44,7 @@ export function useConfigActions() {
   // ===== 当前 tab =====
   // 支持 ?section=mqtt 这类深链：其他页面的「去配置 MQTT」直接落到对应分节，
   // 而不是打开运行参数总页让用户再自己找（默认仍是 buses）。
-  const CONFIG_TABS = ['buses', 'web', 'mqtt', 'ntp', 'telemetry', 'webhook', 'raw'] as const
+  const CONFIG_TABS = ['buses', 'comm-params', 'web', 'mqtt', 'ntp', 'telemetry', 'webhook', 'raw'] as const
   const sectionParam = route.query.section
   const activeTab = ref<string>('buses')
   if (typeof sectionParam === 'string' && (CONFIG_TABS as readonly string[]).includes(sectionParam)) {

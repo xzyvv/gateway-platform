@@ -39,7 +39,6 @@ const RunObserve = defineAsyncComponent({ loader: () => import('./performance/Ru
 const TaskDiagnosis = defineAsyncComponent({ loader: () => import('./performance/TaskDiagnosis.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const QueueTriage = defineAsyncComponent({ loader: () => import('./queue/QueueTriage.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const ConnectionTest = defineAsyncComponent({ loader: () => import('./connection/ConnectionTest.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const DiskHealthChart = defineAsyncComponent({ loader: () => import('./health/DiskHealthChart.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 // 分组按「先诊断 → 测连通 → 出报告」的主路径排列；运行观测收进默认折叠区
 const groupLabels = {
@@ -56,8 +55,7 @@ const tabs: HubTab[] = [
   { name: 'connection-test', label: '连接测试', group: 'connection', component: ConnectionTest, subtitle: '逐个测试设备采集链路与上行通道，汇总通过数、失败数与平均耗时；原始帧请用「采集 › 报文调试 › 报文捕获」，失败原因可在页内「异常码速查」对照' },
   // 自诊断 / 健康报告 / 配置体检三页合并：同一排查动线的连续三步
   { name: 'gateway-diag', label: '健康诊断', group: 'reliability', component: HealthDiagnosis, aliases: ['health-report', 'config-health'], subtitle: '自诊断、健康报告与配置体检：硬件与网络状态 → 综合结论 → 配置风险' },
-  // 总线负载 / 采集统计 / 运行指标三页合并：同一批观测数据的不同粒度
-  { name: 'bus-load', label: '运行观测', group: 'advanced', component: RunObserve, aliases: ['stats-report', 'metrics-dashboard'], subtitle: '总线负载、采集统计与运行指标的分层视图' },
-  { name: 'disk-health', label: '磁盘健康', group: 'advanced', component: DiskHealthChart, subtitle: '剩余空间、采样点数与危险阈值趋势' },
+  // 总线负载 / 采集统计 / 运行指标 / 断连续传 / 磁盘健康合并：同一批观测数据与同一台网关资源
+  { name: 'bus-load', label: '运行观测', group: 'advanced', component: RunObserve, aliases: ['stats-report', 'metrics-dashboard', 'disk-health'], subtitle: '总线负载、采集统计、运行指标、断连续传与磁盘健康的分层视图' },
 ]
 </script>

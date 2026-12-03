@@ -55,7 +55,10 @@ const GROUP_DATA: TourRoute[] = [
   { path: '/points/address-tools', finalUrl: /\/points\?tab=point-tools&sub=addr-calculator$/, docTitle: '点位管理' },
   { path: '/acquisition/tester', finalUrl: /\/acquisition\/tester(\?.*)?$/, docTitle: '点位读写' },
   { path: '/acquisition/console', finalUrl: /\/acquisition\/console(\?.*)?$/, docTitle: '协议调试台' },
-  { path: '/acquisition/comm-tuning', finalUrl: /\/acquisition\/comm-tuning(\?.*)?$/, docTitle: '采集调优' },
+  // 旧「采集调优」Hub → 配置管理 › 运行参数 › 通信参数
+  { path: '/acquisition/comm-tuning', finalUrl: /\/system\/config\?tab=runtime-config&section=comm-params$/, docTitle: '配置管理' },
+  // 合并前进来的旧页签名：从站扫描 / 参数探测
+  { path: '/acquisition/console?tab=auto-detect', finalUrl: /\/acquisition\/console\?tab=slave-scan&sub=auto-detect$/, docTitle: '协议调试台' },
   { path: '/data', finalUrl: /\/data(\?.*)?$/, docTitle: '数据流水' },
 ]
 
@@ -65,6 +68,12 @@ const GROUP_CONFIG_SYSTEM: TourRoute[] = [
   { path: '/system', finalUrl: /\/system(\?.*)?$/, docTitle: '系统设置' },
   // 旧「运行日志」Hub → 系统设置 › 实时日志
   { path: '/system/logs', finalUrl: /\/system\?tab=logs$/, docTitle: '系统设置' },
+  // 合并前进来的旧页签名：看门狗 / 证书签发 / 磁盘健康 / 设备发现
+  { path: '/system?tab=watchdog', finalUrl: /\/system\?tab=scheduled-tasks&sub=watchdog$/, docTitle: '系统设置' },
+  { path: '/system?tab=certificates', finalUrl: /\/system\?tab=api-keys&sub=certificates$/, docTitle: '系统设置' },
+  // 蜂窝 / GPIO 旧链接在平台不支持时会回退到网关信息，最终 URL 取决于运行平台，故不在此断言
+  { path: '/devices?tab=discover-wizard', finalUrl: /\/devices\?tab=batch-import&sub=discover-wizard$/, docTitle: '设备管理' },
+  { path: '/ops?tab=disk-health', finalUrl: /\/ops\?tab=bus-load&sub=disk-health$/, docTitle: '运维监控' },
   // 旧「数据质量」Hub → 数据流水 › 质量概览
   { path: '/data/quality', finalUrl: /\/data\?tab=data-quality$/, docTitle: '数据流水' },
   { path: '/uplink', finalUrl: /\/uplink(\?.*)?$/, docTitle: '上行转发' },
@@ -122,16 +131,16 @@ async function tourGroup(page: Page, routes: TourRoute[]): Promise<void> {
   expect(pageErrors, `未捕获异常: ${JSON.stringify(pageErrors)}`).toEqual([])
 }
 
-test.describe('gateway-web E2E 路由巡游（20 页）', () => {
+test.describe('gateway-web E2E 路由巡游（25 页）', () => {
   test('概览与设备域（4 页）', async ({ page }) => {
     await tourGroup(page, GROUP_CORE)
   })
 
-  test('点位、采集与数据域（6 页）', async ({ page }) => {
+  test('点位、采集与数据域（7 页）', async ({ page }) => {
     await tourGroup(page, GROUP_DATA)
   })
 
-  test('配置、系统与上行域（6 页）', async ({ page }) => {
+  test('配置、系统与上行域（10 页）', async ({ page }) => {
     await tourGroup(page, GROUP_CONFIG_SYSTEM)
   })
 

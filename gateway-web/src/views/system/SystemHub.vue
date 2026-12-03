@@ -12,10 +12,10 @@
 
 <script setup lang="ts">
 /** 系统 Hub：按「运维 / 日志 / 安全 / 高级」四类语义归组。
- *  - 运维（ops）：网关信息、计划任务、看门狗、Webhook 测试、固件升级、蜂窝网络、GPIO 控制；
+ *  - 运维（ops）：网关信息、自动化（计划任务 + 看门狗）、固件升级；
  *  - 日志（logs）：实时日志、日志归档；
- *  - 安全（security）：API 密钥、证书签发、配置审计；
- *  - 高级（advanced）：限流规则（默认收起，仅公网/大流量场景按需展开）。
+ *  - 安全（security）：安全凭据（API 密钥 + 证书签发）、配置审计；
+ *  - 高级（advanced）：平台外设（蜂窝网络 + GPIO，默认收起，两者都不支持时整页隐藏）。
  *  R4：限流规则从「API 密钥」页内卡片收进「高级」分组——现场网关多为局域网直连，
  *  限流属低频配置，不该占一级安全入口；保留全部能力，仅调整入口层级。
  *  R5：原「模拟消费者」页签已迁至「运维监控 › 队列排障」，系统域不再保留该入口。
@@ -39,13 +39,10 @@ import { getIoStatus } from '@/api/acquisition/devices'
 import { getCellularStatus } from '@/api/system/network'
 
 const SystemOverview = defineAsyncComponent({ loader: () => import('./overview/SystemOverview.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const ApiKeys = defineAsyncComponent({ loader: () => import('./access/ApiKeys.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const ScheduledTasks = defineAsyncComponent({ loader: () => import('./maintenance/ScheduledTasks.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const Watchdog = defineAsyncComponent({ loader: () => import('./maintenance/Watchdog.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const CellularStatus = defineAsyncComponent({ loader: () => import('./maintenance/CellularStatus.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const GpioControl = defineAsyncComponent({ loader: () => import('./maintenance/GpioControl.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
+const AutomationBoard = defineAsyncComponent({ loader: () => import('./maintenance/AutomationBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
+const PlatformPeripheralsBoard = defineAsyncComponent({ loader: () => import('./maintenance/PlatformPeripheralsBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const Ota = defineAsyncComponent({ loader: () => import('./certs/Ota.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const Certificates = defineAsyncComponent({ loader: () => import('./certs/Certificates.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
+const SecurityCredentialsBoard = defineAsyncComponent({ loader: () => import('./access/SecurityCredentialsBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const Logs = defineAsyncComponent({ loader: () => import('./logs/Logs.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const ConfigAuditLog = defineAsyncComponent({ loader: () => import('./logs/ConfigAuditLog.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
@@ -62,23 +59,21 @@ const cellularEnabled = ref(true)
 
 const allTabs: HubTab[] = [
   { name: 'overview', label: '网关信息', group: 'ops', requireAdmin: true, component: SystemOverview, subtitle: '版本与资源占用、组件健康、NTP 同步、Webhook、登录会话与诊断报告' },
-  { name: 'scheduled-tasks', label: '计划任务', group: 'ops', requireAdmin: true, component: ScheduledTasks, subtitle: '按 cron 定时读取点位、备份配置或同步 NTP，并记录执行结果' },
+  // 计划任务（cron 自动动作）与看门狗（服务守护/自愈）同属「无人值守自动化」入口
+  { name: 'scheduled-tasks', label: '自动化', group: 'ops', requireAdmin: true, component: AutomationBoard, aliases: ['watchdog'], subtitle: '计划任务按 cron 定时读取/备份/同步；看门狗展示服务状态、自愈执行器参数与事件' },
   { name: 'ota', label: '固件升级', group: 'ops', requireAdmin: true, component: Ota, subtitle: '上传固件包并执行在线升级或回滚' },
   // 日志对所有角色开放（logs.read 全角色都有），不设 requireAdmin
   { name: 'logs', label: '实时日志', group: 'logs', component: Logs, subtitle: '实时日志流、级别与关键词过滤、诊断命令执行' },
-  { name: 'api-keys', label: 'API 密钥', group: 'security', requireAdmin: true, component: ApiKeys, subtitle: '签发与删除 API 密钥，查看权限范围、调用次数与过期时间' },
+  // API 密钥与证书同属「网关对外身份与凭据」，合并为一个安全入口
+  { name: 'api-keys', label: '安全凭据', group: 'security', requireAdmin: true, component: SecurityCredentialsBoard, aliases: ['certificates'], subtitle: 'API 密钥与 TLS 证书：签发、查看权限/有效期、删除与重新生成' },
   { name: 'audit-log', label: '配置审计', group: 'security', requireAdmin: true, component: ConfigAuditLog, subtitle: '记录配置变更的时间、来源、操作对象与详情' },
-  // 以下为低频或平台相关项，全部能力保留，仅收进默认折叠分组
-  { name: 'watchdog', label: '看门狗', group: 'advanced', requireAdmin: true, component: Watchdog, subtitle: '服务状态与手动重启、自愈执行器参数、自愈事件时间线' },
-  { name: 'cellular-status', label: '蜂窝网络', group: 'advanced', requireAdmin: true, component: CellularStatus, subtitle: '4G/5G 模块信号、流量与拨号状态' },
-  { name: 'gpio-control', label: 'GPIO 控制', group: 'advanced', requireAdmin: true, component: GpioControl, subtitle: '4 路数字输入 / 4 路数字输出（仅 Linux）' },
-  { name: 'certificates', label: '证书签发', group: 'advanced', requireAdmin: true, component: Certificates, subtitle: '当前生效证书状态、上传证书或重新生成自签名，查看类型、有效期与绑定服务' },
+  // 蜂窝网络与 GPIO 都是硬件 SKU 能力，合并为一页；两者都不支持时整页隐藏
+  { name: 'peripherals', label: '平台外设', group: 'advanced', requireAdmin: true, component: PlatformPeripheralsBoard, aliases: ['cellular-status', 'gpio-control'], subtitle: '4G/5G 模块信号、流量与拨号状态，以及 4 路数字输入 / 4 路数字输出（按硬件能力显示）' },
 ]
 
 const tabs = computed<HubTab[]>(() =>
   allTabs.filter((t) => {
-    if (t.name === 'gpio-control') return gpioSupported.value
-    if (t.name === 'cellular-status') return cellularEnabled.value
+    if (t.name === 'peripherals') return gpioSupported.value || cellularEnabled.value
     return true
   }),
 )

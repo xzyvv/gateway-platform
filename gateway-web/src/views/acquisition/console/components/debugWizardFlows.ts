@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 现场调试向导数据：按「协议 + 症状」沉淀专家排查路径。
  *
  * 现场新人通常知道「读不到数」，但不知道先查接线还是先查从站地址。
@@ -79,7 +79,7 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '核对串口参数与设备铭牌',
         detail:
           '波特率、数据位、校验位、停止位必须与设备铭牌/手册一致（常见 9600 8N1）；现场拨码开关也要一致。三处不一致时表现为完全无应答。',
-        action: { label: '通信参数', to: '/acquisition/comm-tuning?tab=comm-params' },
+        action: { label: '通信参数', to: '/system/config?tab=runtime-config&section=comm-params' },
       },
       {
         id: 'check-slave-id',
@@ -109,7 +109,7 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '确认 RTU 参数与设备完全一致',
         detail:
           '波特率、校验位、停止位任一不一致都会让 CRC 大面积失败。先确认总线配置与设备铭牌一致，再动接线。',
-        action: { label: '通信参数', to: '/acquisition/comm-tuning?tab=comm-params' },
+        action: { label: '通信参数', to: '/system/config?tab=runtime-config&section=comm-params' },
         probe: 'bus',
       },
       {
@@ -130,7 +130,7 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '降低波特率并调整重试',
         detail:
           '把 9600 降到 4800/2400 试验，同时把超时设为 1000–1500ms、重试 2–3 次观察 CRC 是否下降。若明显好转，说明是线路质量或干扰问题。',
-        action: { label: '通信参数', to: '/acquisition/comm-tuning?tab=comm-params' },
+        action: { label: '通信参数', to: '/system/config?tab=runtime-config&section=comm-params' },
       },
       {
         id: 'compare-captured-frame',
@@ -212,7 +212,7 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '核对串口参数',
         detail:
           '常见 2400/9600 波特率、偶校验 even、8 数据位、1 停止位，最终以电表铭牌为准。校验位或停止位不一致时整帧都收不到。',
-        action: { label: '通信参数', to: '/acquisition/comm-tuning?tab=comm-params' },
+        action: { label: '通信参数', to: '/system/config?tab=runtime-config&section=comm-params' },
       },
       {
         id: 'check-meter-power',
@@ -264,7 +264,7 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '核对串口参数',
         detail:
           '常见 9600 8E1，部分热量表为 2400/1200；波特率、校验位、停止位以铭牌为准，不能套用 Modbus 的默认值。',
-        action: { label: '通信参数', to: '/acquisition/comm-tuning?tab=comm-params' },
+        action: { label: '通信参数', to: '/system/config?tab=runtime-config&section=comm-params' },
       },
       {
         id: 'check-cjt-wiring',
@@ -359,7 +359,7 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '核对数据类型、字节序与倍率',
         detail:
           '确认 16/32 位、大小端与缩放系数；写入原始值 = 工程值 × 倍率。字节序错时回读值会出现明显倍数偏差或高低字颠倒。',
-        action: { label: '通信参数', to: '/acquisition/comm-tuning?tab=comm-params' },
+        action: { label: '通信参数', to: '/system/config?tab=runtime-config&section=comm-params' },
       },
       {
         id: 'write-then-readback',

@@ -35,8 +35,7 @@ import type { HubTab } from '@/views/layout/HubShell.vue'
 import ConsoleTargetBar from './components/ConsoleTargetBar.vue'
 
 const ScanBoard = defineAsyncComponent({ loader: () => import('./scan/ScanBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const SlaveScan = defineAsyncComponent({ loader: () => import('./scan/SlaveScan.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const AutoDetect = defineAsyncComponent({ loader: () => import('./scan/AutoDetect.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
+const SlaveProbeBoard = defineAsyncComponent({ loader: () => import('./scan/SlaveProbeBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 const PacketCapture = defineAsyncComponent({ loader: () => import('./packet/PacketCapture.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const PacketEditor = defineAsyncComponent({ loader: () => import('./packet/PacketEditor.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
@@ -62,9 +61,9 @@ const tabs: HubTab[] = [
   { name: 'step-debug', label: '单步调试', group: 'packet', component: StepDebug, subtitle: '编辑并逐步下发自定义报文序列，确认真实响应，序列仅存本机浏览器' },
 
   // 未知地址探测与手工构造报文属低频动作，收进默认折叠的「高级工具」
-  // R2：从站扫描负责「找未知地址」，参数探测负责「确认已知地址的参数」，两者入口文案须互相指路
-  { name: 'slave-scan', label: '从站扫描', group: 'advanced', component: SlaveScan, subtitle: '按总线与地址范围扫描 1–247 从站，用于发现未知从站地址；页内可打开「从站模拟」按需工具' },
-  { name: 'auto-detect', label: '参数探测', group: 'advanced', component: AutoDetect, subtitle: '对已知地址的设备逐项确认通信参数（波特率/校验位等），成功项可复制或跳转应用；不知道从站地址先用「从站扫描」' },
+  // R2：从站扫描负责「找未知地址」，参数探测负责「确认已知地址的参数」，两者已合并为
+  // 「从站探测」页内分段（同一动线的互补动作，旧 ?tab=auto-detect 由 aliases 转入）
+  { name: 'slave-scan', label: '从站探测', group: 'advanced', component: SlaveProbeBoard, aliases: ['auto-detect'], subtitle: '按总线与地址范围扫描 1–247 从站（从站扫描），或对已知地址的设备逐项确认通信参数（参数探测）；页内可打开「从站模拟」按需工具' },
   { name: 'packet-editor', label: '报文编辑', group: 'advanced', component: PacketEditor, subtitle: '选择总线与超时，填写 HEX 后发送并查看响应；下方附离线帧解析，可粘贴原始帧逐字段核对' },
   // 从站模拟已降级为「从站扫描」页内的按需工具弹层；协议转换规则并入「上行配置」
 ]

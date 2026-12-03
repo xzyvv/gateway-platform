@@ -102,6 +102,13 @@
           />
         </el-tab-pane>
 
+        <el-tab-pane name="comm-params">
+          <template #label>
+            <span class="tab-label"><el-icon><Setting /></el-icon> 通信参数</span>
+          </template>
+          <CommParamsTab :buses="config.buses" :devices="config.devices ?? []" :points="config.points ?? []" />
+        </el-tab-pane>
+
         <el-tab-pane name="web">
           <template #label>
             <span class="tab-label"><el-icon><Monitor /></el-icon> Web</span>
@@ -218,6 +225,7 @@ import { pad2 } from '@/utils/time/datetime'
 import ConfigChangePreview from './dialogs/ConfigChangePreview.vue'
 import ConfigValidateDialog from './dialogs/ConfigValidateDialog.vue'
 import BusConfigTab from './tabs/BusConfigTab.vue'
+import CommParamsTab from './tabs/CommParamsTab.vue'
 import WebConfigTab from './tabs/WebConfigTab.vue'
 import MqttConfigTab from './tabs/MqttConfigTab.vue'
 import NtpConfigTab from './tabs/NtpConfigTab.vue'

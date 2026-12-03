@@ -1,9 +1,8 @@
 <template>
-  <!-- 常用优先：首屏直出「日常维护」与「建站与建档」，低频运维操作收进「高级与运维操作」并默认折叠 -->
+  <!-- 常用优先：首屏直出「日常维护」与「建站与建档」 -->
   <HubShell
     :tabs="tabs"
     :group-labels="groupLabels"
-    :default-collapsed-groups="['advanced']"
     fallback-tab="devices"
   />
 </template>
@@ -23,18 +22,16 @@ import type { HubTab } from '@/views/layout/HubShell.vue'
 const Devices = defineAsyncComponent({ loader: () => import('./DeviceBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const DeviceGroups = defineAsyncComponent({ loader: () => import('./DeviceGroups.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const DeviceTemplates = defineAsyncComponent({ loader: () => import('./DeviceTemplates.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const BatchImport = defineAsyncComponent({ loader: () => import('./DeviceBatchImport.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const DiscoverWizard = defineAsyncComponent({ loader: () => import('./DeviceDiscovery.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
+const Onboarding = defineAsyncComponent({ loader: () => import('./DeviceOnboardingBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
-// 分组：日常维护（设备清单/分组）→ 建站与建档（模板/导入）→ 高级与运维操作（写设备与评估，默认折叠）
-const groupLabels = { manage: '日常维护', provision: '建站与建档', advanced: '高级与运维操作' }
+// 分组：日常维护（设备清单/分组）→ 建站与建档（模板/批量接入）
+const groupLabels = { manage: '日常维护', provision: '建站与建档' }
 
 const tabs: HubTab[] = [
   { name: 'devices', label: '设备清单', group: 'manage', component: Devices, aliases: ['health-score'], subtitle: '设备的新增、编辑、删除与连通性检测；页内可切换到健康评分', pin: true },
   { name: 'device-groups', label: '设备分组', group: 'manage', component: DeviceGroups, subtitle: '新建分组、设置颜色并为分组选择设备' },
   { name: 'device-templates', label: '设备模板', group: 'provision', component: DeviceTemplates, subtitle: '保存总线、协议与点位配置，可应用到新设备' },
-  { name: 'batch-import', label: '批量导入', group: 'provision', component: BatchImport, subtitle: '可批量导入设备或点位：下载 CSV 模板上传校验（点位另支持粘贴 JSON），确认后批量写入网关配置' },
-  // 设备发现属低频运维动作，收进默认折叠分组，避免把「建站」主路径挤出首屏
-  { name: 'discover-wizard', label: '设备发现', group: 'advanced', component: DiscoverWizard, subtitle: '按总线与扫描范围查找设备，批量导入设备清单' },
+  // 批量导入（已有清单）与设备发现（现场扫描）同属「一次接入多台设备」，合并为一个入口
+  { name: 'batch-import', label: '批量接入', group: 'provision', component: Onboarding, aliases: ['discover-wizard'], subtitle: '已有清单走批量导入（CSV/JSON），现场未知设备走扫描发现；两者都批量写入设备清单' },
 ]
 </script>

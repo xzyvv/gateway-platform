@@ -89,7 +89,7 @@ const {
 
 /** 应用入口：通信参数页按设备编辑超时/字节序等，跳到对应 tab 由用户确认后写入配置 */
 function gotoCommParams() {
-  router.push({ path: '/acquisition/comm-tuning', query: { tab: 'comm-params' } })
+  router.push({ path: '/system/config', query: { tab: 'runtime-config', section: 'comm-params' } })
 }
 </script>
 

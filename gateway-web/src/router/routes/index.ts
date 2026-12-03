@@ -95,10 +95,10 @@ export const routes: RouteRecordRaw[] = [
     meta: { title: '协议调试台', hub: true },
   },
   {
+    // 原「采集调优」Hub 的唯一页签（通信参数）已并入「配置管理 › 运行参数」：
+    // 超时/重试是总线参数，字节序按设备写入，均属配置面；旧地址保留重定向。
     path: '/acquisition/comm-tuning',
-    name: 'CommTuningHub',
-    component: () => import('@/views/acquisition/CommTuningHub.vue'),
-    meta: { title: '采集调优', hub: true },
+    redirect: '/system/config?tab=runtime-config&section=comm-params',
   },
 
   // ── 数据 ────────────────────────────────────────

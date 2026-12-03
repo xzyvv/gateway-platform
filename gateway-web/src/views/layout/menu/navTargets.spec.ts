@@ -31,7 +31,6 @@ const HUB_ROUTES: Record<string, string> = {
   'devices/DeviceHub.vue': '/devices',
   'points/PointHub.vue': '/points',
   'acquisition/ProtocolConsoleHub.vue': '/acquisition/console',
-  'acquisition/CommTuningHub.vue': '/acquisition/comm-tuning',
   'acquisition/TesterHub.vue': '/acquisition/tester',
   'ops/OpsHub.vue': '/ops',
   'data/DataPipelineHub.vue': '/data',
@@ -66,7 +65,8 @@ describe('侧栏搜索索引', () => {
     // 第三阶段 C1 三个协议 Hub 合并为「协议调试台」：页签 4+3+4=11 全部保留，数量不变
     // 第 1 期冗余收口：16 个 Hub 壳页合并为 10 个（页签全部保留，仅 system 的日志与运维分组归并），数量不变
     // 第 3 批（可选）：批量命令并入点位读写、从站模拟降级为从站扫描页内工具，页签 45 → 43
-    expect(hubTabs.length).toBe(43)
+    // P0 整合：采集调优 Hub 下线、从站探测/批量接入/运行观测/自动化/安全凭据/平台外设 6 组合并，43 → 36
+    expect(hubTabs.length).toBe(36)
   })
 
   it('每个 Hub 页签都能按页签文字搜到', () => {
