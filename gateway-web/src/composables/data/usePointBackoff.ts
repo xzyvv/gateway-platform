@@ -14,6 +14,10 @@
 import { computed, ref } from 'vue'
 import { listPointBackoff, type PointBackoff } from '@/api/acquisition/dataQuality'
 import { extractErrorMessage } from '@/utils/error/errorHandler'
+import { mapIdFields, type WithCamelIds } from '@/utils/case/keys'
+
+/** 视图层退避行：仅标识字段转 camelCase，其余契约字段保持 snake_case */
+export type PointBackoffView = WithCamelIds<PointBackoff>
 
 export interface BackoffStats {
   total: number
@@ -26,7 +30,7 @@ export interface BackoffStats {
 }
 
 /** 退避页面三类计数的唯一口径 */
-export function summarizeBackoff(points: PointBackoff[]): BackoffStats {
+export function summarizeBackoff(points: PointBackoffView[]): BackoffStats {
   let backingOff = 0
   let failing = 0
   let normal = 0
@@ -45,19 +49,19 @@ export function summarizeBackoff(points: PointBackoff[]): BackoffStats {
  * 此时用 `${设备 ID}_` 前缀从 point_id 反解；反解不出来就返回空串，不猜。
  */
 export function resolveBackoffDeviceId(
-  b: PointBackoff,
+  b: PointBackoffView,
   knownDeviceIds: Iterable<string>,
 ): string {
-  if (b.device_id) return b.device_id
+  if (b.deviceId) return b.deviceId
   for (const id of knownDeviceIds) {
-    if (b.point_id.startsWith(`${id}_`)) return id
+    if (b.pointId.startsWith(`${id}_`)) return id
   }
   return ''
 }
 
 /** 按设备聚合最后成功时间（毫秒，0 = 从未成功） */
 export function lastGoodByDevice(
-  points: PointBackoff[],
+  points: PointBackoffView[],
   knownDeviceIds: Iterable<string>,
 ): Record<string, number> {
   const map: Record<string, number> = {}
@@ -82,7 +86,7 @@ export function fetchPointBackoffOnce(): Promise<PointBackoff[]> {
 }
 
 export function usePointBackoff() {
-  const points = ref<PointBackoff[]>([])
+  const points = ref<PointBackoffView[]>([])
   const loading = ref(false)
   const error = ref('')
 
@@ -90,7 +94,8 @@ export function usePointBackoff() {
     loading.value = true
     error.value = ''
     try {
-      points.value = await fetchPointBackoffOnce()
+      // 数据出口边界：原始 snake 契约 → camel 视图行（仅标识字段）
+      points.value = mapIdFields(await fetchPointBackoffOnce())
     } catch (e) {
       // 退避接口失败不应阻塞页面主流程（趋势页仍可手输、设备列表仍可管理）
       error.value = extractErrorMessage(e, '退避状态读取失败')

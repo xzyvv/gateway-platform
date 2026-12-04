@@ -13,7 +13,8 @@ vi.mock('@/api/acquisition/dataQuality', () => ({
   listPointBackoff: () => m.listPointBackoff(),
 }))
 
-import { summarizeBackoff, lastGoodByDevice, fetchPointBackoffOnce, usePointBackoff } from './usePointBackoff'
+import { summarizeBackoff, lastGoodByDevice, fetchPointBackoffOnce, usePointBackoff, type PointBackoffView } from './usePointBackoff'
+import { mapIdFields } from '@/utils/case/keys'
 
 function row(patch: Partial<PointBackoff>): PointBackoff {
   return {
@@ -35,12 +36,17 @@ function row(patch: Partial<PointBackoff>): PointBackoff {
   }
 }
 
+/** 视图层断言用：原始契约 fixture → camel 视图行（与 composable 出口一致） */
+function camelRow(patch: Partial<PointBackoff> = {}): PointBackoffView {
+  return mapIdFields(row(patch))
+}
+
 describe('summarizeBackoff', () => {
   it('按退避中 / 失败未退避 / 正常三分类计数且互斥', () => {
     const stats = summarizeBackoff([
-      row({ point_id: 'a' }),
-      row({ point_id: 'b', consecutive_failures: 2 }),
-      row({ point_id: 'c', consecutive_failures: 5, backing_off: true }),
+      camelRow({ point_id: 'a' }),
+      camelRow({ point_id: 'b', consecutive_failures: 2 }),
+      camelRow({ point_id: 'c', consecutive_failures: 5, backing_off: true }),
     ])
     expect(stats).toEqual({ total: 3, backingOff: 1, failing: 1, normal: 1 })
   })
@@ -50,9 +56,9 @@ describe('lastGoodByDevice', () => {
   it('取设备下各点位最大时间', () => {
     const map = lastGoodByDevice(
       [
-        row({ point_id: 'a', device_id: 'd1', last_good_ts: 100 }),
-        row({ point_id: 'b', device_id: 'd1', last_good_ts: 200 }),
-        row({ point_id: 'c', device_id: 'd2', last_good_ts: 0 }),
+        camelRow({ point_id: 'a', device_id: 'd1', last_good_ts: 100 }),
+        camelRow({ point_id: 'b', device_id: 'd1', last_good_ts: 200 }),
+        camelRow({ point_id: 'c', device_id: 'd2', last_good_ts: 0 }),
       ],
       ['d1', 'd2'],
     )
@@ -62,8 +68,8 @@ describe('lastGoodByDevice', () => {
   it('device_id 为空时按“设备ID_”前缀反解，不猜则跳过', () => {
     const map = lastGoodByDevice(
       [
-        row({ point_id: 'dev1_temp', device_id: '', last_good_ts: 300 }),
-        row({ point_id: 'orphan', device_id: '', last_good_ts: 900 }),
+        camelRow({ point_id: 'dev1_temp', device_id: '', last_good_ts: 300 }),
+        camelRow({ point_id: 'orphan', device_id: '', last_good_ts: 900 }),
       ],
       ['dev1'],
     )

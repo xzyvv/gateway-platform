@@ -14,23 +14,23 @@ import { ArrowDown, Edit, FirstAidKit, Reading } from '@element-plus/icons-vue'
 import InlineEditCell from '@/components/InlineEditCell.vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn, protocolColumn } from '@/composables/core/commonColumns'
-import type { InlinePatch, PointRow } from '@/composables/devices/usePoints'
+import type { InlinePatch, PointRowView } from '@/composables/devices/usePoints'
 
 export interface PointColumnActions {
   /** 写权限（point.write）：决定编辑 / 删除入口是否露出 */
   canWrite: () => boolean
   /** 读取当前值 */
-  readPoint: (row: PointRow) => void | Promise<void>
+  readPoint: (row: PointRowView) => void | Promise<void>
   /** 打开编辑弹窗 */
-  openEdit: (row: PointRow) => void
+  openEdit: (row: PointRowView) => void
   /** 删除点位 */
-  removePoint: (row: PointRow) => void | Promise<void>
+  removePoint: (row: PointRowView) => void | Promise<void>
   /** 带设备/点位上下文跳到采集诊断 */
-  diagnosePoint: (row: PointRow) => void
+  diagnosePoint: (row: PointRowView) => void
   /** 切换写入白名单（el-switch 的 before-change 钩子） */
-  toggleWritable: (row: PointRow) => Promise<boolean>
+  toggleWritable: (row: PointRowView) => Promise<boolean>
   /** 行内编辑保存（名称 / 地址 / 从站地址） */
-  savePointField: (row: PointRow, patch: InlinePatch) => Promise<boolean>
+  savePointField: (row: PointRowView, patch: InlinePatch) => Promise<boolean>
 }
 
 /**
@@ -45,7 +45,7 @@ function readonlyCell(v: string | number | null | undefined) {
 }
 
 /** 点位清单列定义工厂 */
-export function createPointColumns(actions: PointColumnActions): ColumnDef<PointRow>[] {
+export function createPointColumns(actions: PointColumnActions): ColumnDef<PointRowView>[] {
   const { canWrite, readPoint, openEdit, removePoint, diagnosePoint, toggleWritable, savePointField } = actions
   return [
     { key: 'id', title: '点位 ID', minWidth: 160, ellipsis: true, mono: true, sortable: true },
@@ -76,7 +76,7 @@ export function createPointColumns(actions: PointColumnActions): ColumnDef<Point
             }),
     },
     { key: 'bus', title: '总线', width: 90, sortable: true },
-    protocolColumn<PointRow>({ width: 96, sortable: true }),
+    protocolColumn<PointRowView>({ width: 96, sortable: true }),
     {
       key: 'address',
       title: '点位地址',
@@ -141,7 +141,7 @@ export function createPointColumns(actions: PointColumnActions): ColumnDef<Point
           beforeChange: () => toggleWritable(row),
         }),
     },
-    actionColumn<PointRow>({
+    actionColumn<PointRowView>({
       // 固定在右缘（fixed: 'right'）：横向滚动时操作入口始终在手边，不会被滚出可视区。
       // 宽度收窄到 126px：编辑 + 「更多」两个入口足够，避免列宽挤压地址/从站地址。
       width: 126,

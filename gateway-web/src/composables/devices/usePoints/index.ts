@@ -8,7 +8,7 @@ import { createPointForm } from './form'
 import { createPointBatchImport } from './batchImport'
 import { createPointExport } from './export'
 
-export type { PointRow, PointForm, InlinePatch, BatchDeleteResult, BatchImportResult } from './types'
+export type { PointRow, PointRowView, PointForm, InlinePatch, BatchDeleteResult, BatchImportResult } from './types'
 
 /**
  * Points 页面数据层封装

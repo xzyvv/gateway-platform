@@ -3,11 +3,10 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { createPoint, updatePoint } from '@/api/acquisition/points'
 import type { PointPayload } from '@/api/acquisition/points'
 import { failureMessage } from '@/utils/error/errorHandler'
-import type { PointConfig } from '@/api/types'
 import { ratioScopeOf } from '@/composables/devices/useRatio'
 import { modbusAddressOf } from './modbusAddress'
 import { clampInterval, createPointRules } from './validation'
-import type { PointForm, PointsState } from './types'
+import type { PointForm, PointRowView, PointsState } from './types'
 
 /**
  * 单点新增 / 编辑表单
@@ -156,7 +155,7 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
     showForm.value = true
   }
 
-  function openEdit(row: PointConfig) {
+  function openEdit(row: PointRowView) {
     formMode.value = 'edit'
     pointForm.id = row.id
     pointForm.name = row.name || ''

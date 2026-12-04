@@ -17,7 +17,7 @@
  * 全部数据源都是后端已有接口，无新增后端依赖。
  */
 
-import type { PointBackoff } from '@/api/acquisition/dataQuality'
+import type { PointBackoffView } from '@/composables/data/usePointBackoff'
 import type { Packet } from '@/api/protocolTools/types'
 
 export interface DeviceEvidence {
@@ -44,10 +44,10 @@ export interface DeviceEvidence {
  *   - 最后成功时间取各点位最大值（任一点位成功即认为设备在线）
  *   - 连续失败数取各点位最大值（任一点位持续失败即视为异常信号）
  */
-export function aggregateBackoffByDevice(backoffs: PointBackoff[]): Record<string, DeviceEvidence> {
+export function aggregateBackoffByDevice(backoffs: PointBackoffView[]): Record<string, DeviceEvidence> {
   const map: Record<string, DeviceEvidence> = {}
   for (const b of backoffs) {
-    const devId = b.device_id
+    const devId = b.deviceId
     if (!devId) continue
     let e = map[devId]
     if (!e) {

@@ -5,6 +5,7 @@ import { formatTimeOfDay } from '@/utils/time/datetime'
 import { logError } from '@/utils/logger'
 import { compactAxis } from '@/utils/time/realtimeFormat'
 import type { DataPoint } from '@/api/types'
+import type { WithCamelIds } from '@/utils/case/keys'
 import { extractErrorMessage } from '@/utils/error/errorHandler'
 
 /** 每个点位保留的历史点位数（图表窗口 60 点） */
@@ -23,7 +24,7 @@ const AREA_COLORS = [
 
 interface ChartOptions {
   /** 当前参与绘制的点位（前 5 个），由调用方按收藏偏好过滤后给出 */
-  getTopPoints: () => { point_id: string }[]
+  getTopPoints: () => { pointId: string }[]
   /** 校准视口高度（顶部安全横幅高度取决于挂载后的 DOM，挂载时与 resize 时都要重算） */
   refreshViewport: () => void
 }
@@ -59,11 +60,11 @@ export function useRealtimeChart(options: ChartOptions) {
    * 「写入」与「标记变更」刻意分开：冻结（暂停刷新）期间历史仍要续写，
    * 但图表与跨度标签必须停住——由调用方决定是否调 `markHistoryDirty()`。
    */
-  function appendHistory(dp: DataPoint) {
-    const hist = historyMap.get(dp.point_id) || []
+  function appendHistory(dp: WithCamelIds<DataPoint>) {
+    const hist = historyMap.get(dp.pointId) || []
     hist.push({ time: dp.timestamp.toString(), value: dp.value })
     if (hist.length > HISTORY_CAP) hist.shift()
-    historyMap.set(dp.point_id, hist)
+    historyMap.set(dp.pointId, hist)
   }
 
   /** 通知 chartTimeSpan 重算（historyMap 非响应式，需显式信号） */
@@ -85,7 +86,7 @@ export function useRealtimeChart(options: ChartOptions) {
     let min = Infinity
     let max = -Infinity
     for (const p of points) {
-      const hist = historyMap.get(p.point_id)
+      const hist = historyMap.get(p.pointId)
       if (!hist) continue
       for (const h of hist) {
         const t = Number(h.time)
@@ -152,7 +153,7 @@ export function useRealtimeChart(options: ChartOptions) {
     const points = options.getTopPoints()
     const timeSet = new Set<string>()
     for (const p of points) {
-      const hist = historyMap.get(p.point_id) || []
+      const hist = historyMap.get(p.pointId) || []
       for (const h of hist) timeSet.add(h.time)
     }
     const times = Array.from(timeSet).sort()
@@ -165,12 +166,12 @@ export function useRealtimeChart(options: ChartOptions) {
       return isNaN(d.getTime()) ? t : formatTimeOfDay(d)
     })
     const series = points.slice(0, TOP_N).map((p, idx) => {
-      const hist = historyMap.get(p.point_id) || []
+      const hist = historyMap.get(p.pointId) || []
       const valueMap = new Map(hist.map((h) => [h.time, h.value]))
       const color = COLORS[idx % COLORS.length]!
       const area = AREA_COLORS[idx % AREA_COLORS.length]!
       return {
-        name: p.point_id,
+        name: p.pointId,
         type: 'line' as const,
         showSymbol: false,
         smooth: true,
@@ -190,7 +191,7 @@ export function useRealtimeChart(options: ChartOptions) {
     })
     try {
       chart.setOption({
-        legend: { data: points.slice(0, TOP_N).map((p) => p.point_id) },
+        legend: { data: points.slice(0, TOP_N).map((p) => p.pointId) },
         xAxis: { data: xLabels },
         series,
       }, { replaceMerge: ['series'] })

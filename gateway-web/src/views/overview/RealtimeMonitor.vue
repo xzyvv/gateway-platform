@@ -113,10 +113,11 @@ import FreshnessBadge from '@/components/FreshnessBadge.vue'
 import { useWebsocketStore } from '@/stores/websocket'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import type { DataPoint } from '@/api/types'
+import type { WithCamelIds } from '@/utils/case/keys'
 import { useRealtime } from '@/composables/data/useRealtime'
 import { useQueryState } from '@/composables/core/useQueryState'
 
-type RealtimePoint = DataPoint & {
+type RealtimePoint = WithCamelIds<DataPoint> & {
   _flash?: boolean
   _surge?: 'up' | 'down'
   _surgePct?: number
@@ -124,7 +125,7 @@ type RealtimePoint = DataPoint & {
 }
 
 /** DataTable 行键：点位 ID 全局唯一 */
-const realtimeRowKey = (row: RealtimePoint) => row.point_id
+const realtimeRowKey = (row: RealtimePoint) => row.pointId
 
 const {
   pointList, connected, reconnectAttempts, onlyFavorites, paused,
@@ -185,7 +186,7 @@ const tableRows = computed<RealtimePoint[]>(() => {
   const id = qsHighlight.value
   const rows = displayPoints.value as RealtimePoint[]
   if (!id || !rows.length) return rows
-  const idx = rows.findIndex((p) => p.point_id === id)
+  const idx = rows.findIndex((p) => p.pointId === id)
   if (idx < 0) return rows
   const hit: RealtimePoint = { ...rows[idx]!, _highlight: true }
   return [hit, ...rows.filter((_, i) => i !== idx)]
@@ -217,16 +218,16 @@ const realtimeColumns = computed<ColumnDef<RealtimePoint>[]>(() => [
         ElButton,
         {
           link: true,
-          class: ['fav-btn', isFavorite(row.point_id) ? 'active' : ''],
+          class: ['fav-btn', isFavorite(row.pointId) ? 'active' : ''],
           onClick: (e: Event) => {
             e.stopPropagation()
-            toggleFavorite(row.point_id)
+            toggleFavorite(row.pointId)
           },
-          title: isFavorite(row.point_id) ? '取消收藏' : '收藏',
+          title: isFavorite(row.pointId) ? '取消收藏' : '收藏',
         },
         () =>
           h(ElIcon, { size: 16 }, () =>
-            isFavorite(row.point_id) ? h(StarFilled) : h(Star)
+            isFavorite(row.pointId) ? h(StarFilled) : h(Star)
           ),
       ),
   },
@@ -234,13 +235,13 @@ const realtimeColumns = computed<ColumnDef<RealtimePoint>[]>(() => [
     key: 'point_id',
     title: '点位 ID',
     width: 170,
-    cell: (row) => h('span', { class: 'point-id' }, row.point_id),
+    cell: (row) => h('span', { class: 'point-id' }, row.pointId),
   },
   {
     key: 'device_id',
     title: '设备',
     width: 140,
-    cell: (row) => h('span', row.device_id),
+    cell: (row) => h('span', row.deviceId),
   },
   {
     key: 'value',
@@ -262,7 +263,7 @@ const realtimeColumns = computed<ColumnDef<RealtimePoint>[]>(() => [
             h(
               'span',
               {
-                key: `${row.point_id}-${row.value}`,
+                key: `${row.pointId}-${row.value}`,
                 class: ['value-cell', qualityClass(row.quality || ''), row._flash ? 'is-flash' : ''],
               },
               formatValue(row.value),

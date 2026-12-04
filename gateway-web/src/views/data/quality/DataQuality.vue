@@ -70,7 +70,7 @@
           <DataTable
             :data="points"
             :columns="pointColumns"
-            row-key="point_id"
+            row-key="pointId"
             stripe
             :max-height="tableMaxHeight"
             empty-text="暂无点位质量数据"
@@ -121,9 +121,9 @@ import {
   listQualityRules, createQualityRule, deleteQualityRule, updateQualityRule,
   getQualityStats, qualityRulesSource,
   QUALITY_LABEL, QUALITY_COLOR,
-  type QualityRule, type PointQuality, type Quality, type QualityStats, type QualityRulesSource,
+  type QualityRule, type Quality, type QualityStats, type QualityRulesSource,
 } from '@/api/acquisition/dataQuality'
-import { usePointQuality } from '@/composables/data/usePointQuality'
+import { usePointQuality, type PointQualityView } from '@/composables/data/usePointQuality'
 import { formatTimeOfDay } from '@/utils/time/datetime'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
@@ -198,8 +198,8 @@ const ruleColumns: ColumnDef<QualityRule>[] = [
   }),
 ]
 
-const pointColumns: ColumnDef<PointQuality>[] = [
-  { key: 'point_name', title: '点位', width: 120 },
+const pointColumns: ColumnDef<PointQualityView>[] = [
+  { key: 'point_name', title: '点位', width: 120, cell: (row) => row.pointName },
   { key: 'device_name', title: '设备', width: 120 },
   { key: 'value', title: '值', width: 90 },
   {

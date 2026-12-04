@@ -1,6 +1,6 @@
 import { ElMessage } from 'element-plus'
 import { useReadPointNow } from '@/composables/data/useReadPointNow'
-import type { PointConfig } from '@/api/types'
+import type { PointRowView } from './types'
 
 /**
  * 点位当前值读取
@@ -11,7 +11,7 @@ import type { PointConfig } from '@/api/types'
 export function createPointValues() {
   const { readOnce } = useReadPointNow()
 
-  async function readPoint(row: PointConfig) {
+  async function readPoint(row: PointRowView) {
     const outcome = await readOnce(row.id)
     if (!outcome.ok) {
       ElMessage.warning(`点位 ${row.id} 暂无有效值（${outcome.error}）`)

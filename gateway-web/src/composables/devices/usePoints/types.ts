@@ -1,6 +1,7 @@
 import type { ComputedRef, Ref } from 'vue'
 import type { AggFn, DeviceConfig, PointConfig } from '@/api/types'
 import type { PointQuality } from '@/api/acquisition/dataQuality'
+import type { WithCamelIds } from '@/utils/case/keys'
 
 /**
  * 点位清单行：配置点位（可编辑）+ 模板展开的运行时点位（只读，_source='template'）。
@@ -10,6 +11,13 @@ import type { PointQuality } from '@/api/acquisition/dataQuality'
  * 模板点位只读展示（可读取当前值），不可编辑/删除/勾选：管理动作请改模板。
  */
 export type PointRow = PointConfig & { _source?: 'template' }
+
+/**
+ * 视图层点位行：跨页流转的标识字段（device_id / device_ids / point_id / point_name）
+ * 统一为 camelCase，其余配置字段（slave_id / address_num / function_code 等）保持 snake_case，
+ * 避免把 30+ 配置字段卷入全站重构。写回后端前用 snakeizeKeys 转回。
+ */
+export type PointRowView = WithCamelIds<PointRow>
 
 /**
  * 单点新增 / 编辑表单模型
@@ -109,7 +117,7 @@ export interface PointsState {
   /** 当前选中的设备 id */
   selectedDevice: Ref<string>
   /** 表格多选 */
-  selection: Ref<PointConfig[]>
+  selection: Ref<PointRowView[]>
   /**
    * 北向上报周期（秒）：点位采集周期必须小于它。
    *
@@ -120,7 +128,7 @@ export interface PointsState {
   /** 当前设备名（未选中时为 —） */
   currentDeviceName: ComputedRef<string>
   /** 展示用点位 = 配置点位 + 模板展开的运行时点位 */
-  mergedPoints: ComputedRef<PointRow[]>
+  mergedPoints: ComputedRef<PointRowView[]>
   /** 复制到其他设备对话框可见性 */
   showCopy: Ref<boolean>
   /** 批量修改对话框可见性 */

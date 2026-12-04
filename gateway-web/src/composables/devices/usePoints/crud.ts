@@ -6,7 +6,8 @@ import { extractErrorMessage, extractErrorReason, failureMessage } from '@/utils
 import { runConcurrent } from '@/utils/config/concurrency'
 import type { PointConfig } from '@/api/types'
 import { clampInterval } from './validation'
-import type { BatchDeleteResult, InlinePatch, PointFailure, PointsState } from './types'
+import { snakeizeKeys } from '@/utils/case/keys'
+import type { BatchDeleteResult, InlinePatch, PointFailure, PointRowView, PointsState } from './types'
 
 /**
  * 点位增删改
@@ -18,7 +19,7 @@ import type { BatchDeleteResult, InlinePatch, PointFailure, PointsState } from '
 export function createPointCrud(state: PointsState, loadPoints: () => Promise<void>) {
   const { selection } = state
 
-  async function removePoint(row: PointConfig) {
+  async function removePoint(row: PointRowView) {
     if (!(await confirmDelete(row.id))) return
     if (state.isUnmounted()) return
     try {
@@ -176,12 +177,13 @@ export function createPointCrud(state: PointsState, loadPoints: () => Promise<vo
    * 复用整行配置、仅变更 writable，避免其它字段被覆盖；
    * 成功返回 true 供 el-switch 的 before-change 翻转，失败保持原状。
    */
-  async function toggleWritable(row: PointConfig): Promise<boolean> {
+  async function toggleWritable(row: PointRowView): Promise<boolean> {
     if (state.isUnmounted()) return false
     const next = !row.writable
     try {
-      // Bug W4: PUT 会无条件覆盖 interval，需回传合法采集周期
-      await updatePoint(row.id, { ...row, interval: clampInterval(row.interval), writable: next })
+      // Bug W4: PUT 会无条件覆盖 interval，需回传合法采集周期；
+      // 写操作边界：视图行是 camelCase（deviceId），回传后端前转回 snake_case
+      await updatePoint(row.id, snakeizeKeys({ ...row, interval: clampInterval(row.interval), writable: next }) as unknown as PointConfig)
       if (state.isUnmounted()) return false
       row.writable = next
       ElMessage.success(`点位 ${row.id} 已${next ? '开启' : '关闭'}「允许写入」`)
@@ -202,21 +204,21 @@ export function createPointCrud(state: PointsState, loadPoints: () => Promise<vo
    * 寻址字段（address / slave_id）改了会直接改变 Modbus 轮询目标，误触后会读错设备，
    * 因此这两个字段在保存前弹二次确认，名称等展示字段则直接保存。
    */
-  async function savePointField(row: PointConfig, patch: InlinePatch): Promise<boolean> {
+  async function savePointField(row: PointRowView, patch: InlinePatch): Promise<boolean> {
     if (state.isUnmounted()) return false
     const field = Object.keys(patch)[0] ?? ''
     const fieldName = field === 'name' ? '名称' : field === 'address' ? '地址' : '从站地址'
     const isAddressing = field === 'address' || field === 'slave_id'
     if (isAddressing) {
       const ok = await confirmAction({
-        message: `修改点位「${row.id}」的${fieldName}会改变采集目标地址，可能导致数据错位。确定将${fieldName}从 ${row[field as keyof PointConfig]} 改为 ${String(patch[field as keyof InlinePatch])} 吗？`,
+        message: `修改点位「${row.id}」的${fieldName}会改变采集目标地址，可能导致数据错位。确定将${fieldName}从 ${row[field as keyof PointRowView]} 改为 ${String(patch[field as keyof InlinePatch])} 吗？`,
         title: '寻址字段修改确认',
         confirmText: '确认修改',
       })
       if (!ok) return false
     }
     try {
-      await updatePoint(row.id, { ...row, interval: clampInterval(row.interval), ...patch })
+      await updatePoint(row.id, snakeizeKeys({ ...row, interval: clampInterval(row.interval), ...patch }) as unknown as PointConfig)
       if (state.isUnmounted()) return false
       Object.assign(row, patch)
       ElMessage.success(`点位 ${row.id} 的${fieldName}已保存`)

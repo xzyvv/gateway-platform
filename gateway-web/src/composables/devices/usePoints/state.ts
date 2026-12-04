@@ -2,8 +2,9 @@ import { computed, ref } from 'vue'
 import type { DeviceConfig, PointConfig } from '@/api/types'
 import { defaultPointConfig } from '@/utils/config/pointDefaults'
 import type { PointQuality } from '@/api/acquisition/dataQuality'
-import type { PointRow, PointsState } from './types'
+import type { PointRow, PointRowView, PointsState } from './types'
 import { FALLBACK_NORTH_INTERVAL } from './validation'
+import { mapIdFields } from '@/utils/case/keys'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
 
 /**
@@ -23,7 +24,7 @@ export function createPointsState(): PointsState {
   const loadError = ref('')
   const selectedDevice = ref('')
   // 多选
-  const selection = ref<PointConfig[]>([])
+  const selection = ref<PointRowView[]>([])
   /** 北向上报周期（秒）：进页后由 query.loadDevices 从配置中心刷新 */
   const northInterval = ref(FALLBACK_NORTH_INTERVAL)
 
@@ -44,7 +45,7 @@ export function createPointsState(): PointsState {
    * 模板行补最小 PointConfig 字段（总线/协议继承设备），_source 标记来源；
    * 表格对 _source='template' 的行禁用编辑/删除/勾选。
    */
-  const mergedPoints = computed<PointRow[]>(() => {
+  const mergedPoints = computed<PointRowView[]>(() => {
     const rows: PointRow[] = [...points.value]
     const configured = new Set(points.value.map((p) => p.id))
     const dev = devices.value.find((d) => d.id === selectedDevice.value)
@@ -62,7 +63,8 @@ export function createPointsState(): PointsState {
         _source: 'template',
       })
     }
-    return rows
+    // 数据出口边界：标识字段转 camelCase 后再交给视图层；runtimePoints 的原始读取保持 snake
+    return mapIdFields(rows)
   })
 
   return {

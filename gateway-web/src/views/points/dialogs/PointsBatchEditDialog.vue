@@ -151,6 +151,8 @@ import { InfoFilled, Check } from '@element-plus/icons-vue'
 import { updatePoint } from '@/api/acquisition/points'
 import { getConfig } from '@/api/uplink/config'
 import type { BusConfig, PointConfig } from '@/api/types'
+import type { PointRowView } from '@/composables/devices/usePoints'
+import { snakeizeKeys } from '@/utils/case/keys'
 import SlaveIdInput from '@/components/industrial/SlaveIdInput.vue'
 import BusSelect, { type BusOption } from '@/components/industrial/BusSelect.vue'
 import { protocolLabel, protocolOptions } from '@/composables/devices/protocolMeta'
@@ -176,7 +178,7 @@ interface BatchEditFlags {
 
 const props = defineProps<{
   modelValue: boolean
-  selection: PointConfig[]
+  selection: PointRowView[]
   selectedDevice: string
 }>()
 const emit = defineEmits<{
@@ -433,7 +435,8 @@ async function submitBatchEdit() {
   batchEditSaving.value = true
   try {
     const updates: PointConfig[] = props.selection.map((p) => {
-      const merged: PointConfig = { ...p }
+      // 写操作边界：selection 行是 camelCase（deviceId），回传后端前转回 snake_case
+      const merged = snakeizeKeys({ ...p }) as unknown as PointConfig
       if (batchEditFlags.name) merged.name = batchEditForm.name || null
       if (batchEditFlags.bus) merged.bus = batchEditForm.bus
       if (batchEditFlags.protocol) merged.protocol = batchEditForm.protocol

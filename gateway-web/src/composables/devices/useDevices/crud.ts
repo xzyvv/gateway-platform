@@ -89,7 +89,7 @@ export function createDeviceCrud(state: DeviceState, deps: DeviceCrudDeps) {
     const addr = String(row.address ?? '')
     form.bus = bus
     form.protocol = (protocol || 'modbus') as DeviceConfig['protocol']
-    form.name = String(row.device_id || `${bus}_${addr}`)
+    form.name = String(row.deviceId || `${bus}_${addr}`)
     showCreate.value = true
   }
 

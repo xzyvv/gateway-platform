@@ -5,7 +5,9 @@ import {
   mergeDeviceEvidence,
 } from './deviceEvidence'
 import type { PointBackoff } from '@/api/acquisition/dataQuality'
+import type { PointBackoffView } from '@/composables/data/usePointBackoff'
 import type { Packet } from '@/api/protocolTools/types'
+import { mapIdFields } from '@/utils/case/keys'
 
 /**
  * 回归测试：设备维度证据聚合（P2 #5）。
@@ -16,8 +18,9 @@ import type { Packet } from '@/api/protocolTools/types'
  *   3. 最近原始帧 hex + 失败原因（来自抓包缓冲）
  */
 
-function mkBackoff(over: Partial<PointBackoff> = {}): PointBackoff {
-  return {
+function mkBackoff(over: Partial<PointBackoff> = {}): PointBackoffView {
+  // 与真实数据流一致：aggregateBackoffByDevice 消费的是 composable 出口的 camel 视图行
+  return mapIdFields({
     point_id: 'p1',
     point_name: 'P1',
     device_id: 'dev-a',
@@ -33,7 +36,7 @@ function mkBackoff(over: Partial<PointBackoff> = {}): PointBackoff {
     quality: 'good',
     backing_off: false,
     ...over,
-  }
+  })
 }
 
 function mkPacket(over: Partial<Packet> = {}): Packet {

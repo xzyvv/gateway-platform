@@ -33,6 +33,8 @@ import PointsBatchEditDialog from './PointsBatchEditDialog.vue'
 import { ElMessage, ElSelect, ElInputNumber } from 'element-plus'
 import { getConfig } from '@/api/uplink/config'
 import type { PointConfig } from '@/api/types'
+import { mapIdFields } from '@/utils/case/keys'
+import type { PointRowView } from '@/composables/devices/usePoints'
 
 /**
  * PointsBatchEditDialog 测试：弹窗只改所选点位，逐条 PUT（worker pool），
@@ -73,6 +75,11 @@ function makePoint(overrides: Partial<PointConfig> = {}): PointConfig {
   }
 }
 
+/** makePoint 的视图层版本：标识字段转 camelCase，与真实 selection 口径一致 */
+function makePointRow(overrides: Partial<PointConfig> = {}): PointRowView {
+  return mapIdFields(makePoint(overrides))
+}
+
 /** 把 ElNotification 的 VNode message 摊平成文本，便于断言失败明细 */
 function vnodeText(node: unknown): string {
   if (node == null || typeof node === 'boolean') return ''
@@ -82,7 +89,7 @@ function vnodeText(node: unknown): string {
 }
 
 /** 挂载弹窗、勾选「名称」字段并点击「应用到」 */
-async function submitWithNameFlag(selection: PointConfig[]) {
+async function submitWithNameFlag(selection: PointRowView[]) {
   const wrapper = mount(PointsBatchEditDialog, {
     props: { modelValue: true, selection, selectedDevice: 'dev1' },
     attachTo: document.body,
@@ -122,7 +129,7 @@ describe('PointsBatchEditDialog', () => {
     } as never)
     updatePointMock.mockResolvedValue(makePoint({ id: 'ok' }))
     const wrapper = mount(PointsBatchEditDialog, {
-      props: { modelValue: true, selection: [makePoint({ id: 'p1', bus: 'old-bus' })], selectedDevice: 'dev1' },
+      props: { modelValue: true, selection: [makePointRow({ id: 'p1', bus: 'old-bus' })], selectedDevice: 'dev1' },
       attachTo: document.body,
     })
     wrappers.push(wrapper)
@@ -148,7 +155,7 @@ describe('PointsBatchEditDialog', () => {
     const wrapper = mount(PointsBatchEditDialog, {
       props: {
         modelValue: true,
-        selection: [makePoint({ id: 'p1', ct_ratio: null, pt_ratio: 100 })],
+        selection: [makePointRow({ id: 'p1', ct_ratio: null, pt_ratio: 100 })],
         selectedDevice: 'dev1',
       },
       attachTo: document.body,
@@ -183,7 +190,7 @@ describe('PointsBatchEditDialog', () => {
     const wrapper = mount(PointsBatchEditDialog, {
       props: {
         modelValue: true,
-        selection: [makePoint({ id: 'p1', data_type: 'u16', byte_order: 'ABCD', register_count: 1 })],
+        selection: [makePointRow({ id: 'p1', data_type: 'u16', byte_order: 'ABCD', register_count: 1 })],
         selectedDevice: 'dev1',
       },
       attachTo: document.body,
@@ -223,7 +230,7 @@ describe('PointsBatchEditDialog', () => {
 
   it('全部失败时 ElMessage.error 带首条原因，且不 emit edited', async () => {
     updatePointMock.mockRejectedValue(new Error('设备忙'))
-    const wrapper = await submitWithNameFlag([makePoint({ id: 'p1', bus: 'bus1', address: '40001' })])
+    const wrapper = await submitWithNameFlag([makePointRow({ id: 'p1', bus: 'bus1', address: '40001' })])
 
     expect(updatePointMock).toHaveBeenCalledTimes(1)
     expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('批量修改失败'))
@@ -238,9 +245,9 @@ describe('PointsBatchEditDialog', () => {
       id === 'p2' ? Promise.reject(new Error('寄存器越界')) : Promise.resolve(makePoint({ id })),
     )
     const wrapper = await submitWithNameFlag([
-      makePoint({ id: 'p1', name: '温度' }),
-      makePoint({ id: 'p2', name: '压力' }),
-      makePoint({ id: 'p3', name: '流量' }),
+      makePointRow({ id: 'p1', name: '温度' }),
+      makePointRow({ id: 'p2', name: '压力' }),
+      makePointRow({ id: 'p3', name: '流量' }),
     ])
 
     expect(updatePointMock).toHaveBeenCalledTimes(3)
@@ -271,8 +278,8 @@ describe('PointsBatchEditDialog', () => {
   it('全部成功时只给出成功提示，不出现「未改动任何点位」这类假信息', async () => {
     updatePointMock.mockResolvedValue(makePoint({ id: 'ok' }))
     const wrapper = await submitWithNameFlag([
-      makePoint({ id: 'p1', name: '温度' }),
-      makePoint({ id: 'p2', name: '压力' }),
+      makePointRow({ id: 'p1', name: '温度' }),
+      makePointRow({ id: 'p2', name: '压力' }),
     ])
 
     expect(updatePointMock).toHaveBeenCalledTimes(2)

@@ -8,6 +8,8 @@ import { usePolling } from '@/composables/core/usePolling'
 import { downloadCsv } from '@/utils/csv/exportCsv'
 import type { DataPoint } from '@/api/types'
 import { getStatus } from '@/api/system/status'
+import { mapIdFields, snakeizeKeys } from '@/utils/case/keys'
+import type { WithCamelIds } from '@/utils/case/keys'
 // 展示格式化纯函数（W3b-13 从本文件拆出，便于单独覆盖）
 import { formatValue, formatTime, qualityClass, qualityTagType, qualityLabel, typeLabel } from '@/utils/time/realtimeFormat'
 // 图表与视口分配（W3b-13 拆出：本文件只留「连接 + 表格状态 + 空态」编排）
@@ -15,7 +17,7 @@ import { useRealtimeChart } from './useRealtimeChart'
 import { useRealtimeViewport } from './useRealtimeViewport'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
 
-type RealtimePoint = DataPoint & {
+type RealtimePoint = WithCamelIds<DataPoint> & {
   _flash?: boolean
   /** 突变方向：单帧相对变化超过阈值时标记，值再次变化时重算 */
   _surge?: 'up' | 'down'
@@ -92,7 +94,7 @@ export function useRealtime() {
     const fav: RealtimePoint[] = []
     const rest: RealtimePoint[] = []
     for (const p of pointList.value) {
-      const isFav = isFavorite(p.point_id)
+      const isFav = isFavorite(p.pointId)
       if (onlyFavorites.value && !isFav) continue
       if (isFav) fav.push(p)
       else rest.push(p)
@@ -166,7 +168,8 @@ export function useRealtime() {
   function exportCsv() {
     const rows = displayPoints.value
     if (!rows.length) return
-    downloadCsv(rows)
+    // CSV 列头契约是 snake_case（point_id/device_id），导出前把视图层 camel 标识字段转回
+    downloadCsv(snakeizeKeys(rows) as unknown as DataPoint[])
     ElMessage.success(`已导出 ${rows.length} 条数据`)
   }
 
@@ -196,31 +199,32 @@ export function useRealtime() {
       for (const dp of data) {
         if (!dp || !dp.point_id) continue
         pendingLatest.set(dp.point_id, dp)
-        chart.appendHistory(dp)
+        chart.appendHistory(mapIdFields(dp))
       }
       return
     }
     for (const dp of data) {
       if (!dp || !dp.point_id) continue
-      const idx = pointIndex.get(dp.point_id)
+      const point = mapIdFields(dp)
+      const idx = pointIndex.get(point.pointId)
       if (idx !== undefined && idx < pointList.value.length) {
         const old = pointList.value[idx]!
-        const flash = old.value !== dp.value || old.quality !== dp.quality
+        const flash = old.value !== point.value || old.quality !== point.quality
         // 值未变化时保留旧突变标记（突变后数值停住，标记不应闪一下就消失）；
         // 值变化时重算，回归正常波动则清除
         const surge =
-          old.value === dp.value
+          old.value === point.value
             ? old._surge
               ? { dir: old._surge, pct: old._surgePct ?? 0 }
               : undefined
-            : detectSurge(old.value, dp.value)
-        pointList.value[idx] = { ...dp, _flash: flash, _surge: surge?.dir, _surgePct: surge?.pct }
+            : detectSurge(old.value, point.value)
+        pointList.value[idx] = { ...point, _flash: flash, _surge: surge?.dir, _surgePct: surge?.pct }
       } else {
         const newIdx = pointList.value.length
-        pointList.value.push({ ...dp, _flash: true })
-        pointIndex.set(dp.point_id, newIdx)
+        pointList.value.push({ ...point, _flash: true })
+        pointIndex.set(point.pointId, newIdx)
       }
-      chart.appendHistory(dp)
+      chart.appendHistory(point)
     }
     // shallowRef 的数组下标赋值/push 不触发依赖，需显式通知一次（与 flushLogs 同理）
     triggerRef(pointList)

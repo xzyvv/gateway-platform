@@ -11,6 +11,10 @@
  */
 import { ref, computed } from 'vue'
 import { listPointQuality, type PointQuality } from '@/api/acquisition/dataQuality'
+import { mapIdFields, type WithCamelIds } from '@/utils/case/keys'
+
+/** 视图层点位质量行：仅标识字段转 camelCase，其余契约字段保持 snake_case */
+export type PointQualityView = WithCamelIds<PointQuality>
 
 /**
  * 拉一份全量点位质量快照（全站唯一调用 listPointQuality 的地方）。
@@ -22,33 +26,34 @@ export function fetchPointQualities(): Promise<PointQuality[]> {
   return listPointQuality()
 }
 
-/** point_id → 最近一次采集值 */
-export function pointValueMap(list: PointQuality[]): Map<string, number | null> {
-  return new Map((list ?? []).map((q) => [q.point_id, q.value]))
+/** pointId → 最近一次采集值 */
+export function pointValueMap(list: PointQualityView[]): Map<string, number | null> {
+  return new Map((list ?? []).map((q) => [q.pointId, q.value]))
 }
 
-/** device_id → 该设备下连续失败点位数之和 */
-export function deviceFailureMap(list: PointQuality[]): Map<string, number> {
+/** deviceId → 该设备下连续失败点位数之和 */
+export function deviceFailureMap(list: PointQualityView[]): Map<string, number> {
   const m = new Map<string, number>()
   for (const q of list ?? []) {
-    m.set(q.device_id, (m.get(q.device_id) ?? 0) + q.consecutive_failures)
+    m.set(q.deviceId, (m.get(q.deviceId) ?? 0) + q.consecutive_failures)
   }
   return m
 }
 
 export function usePointQuality() {
-  const qualities = ref<PointQuality[]>([])
+  const qualities = ref<PointQualityView[]>([])
   const loading = ref(false)
   const error = ref<unknown>(null)
 
   /** 拉取一次全量快照；失败时抛出，由调用方决定提示或降级 */
-  async function load(): Promise<PointQuality[]> {
+  async function load(): Promise<PointQualityView[]> {
     loading.value = true
     error.value = null
     try {
       const list = await fetchPointQualities()
-      qualities.value = list
-      return list
+      // 数据出口边界：原始 snake 契约 → camel 视图行（仅标识字段）
+      qualities.value = mapIdFields(list)
+      return qualities.value
     } catch (e) {
       error.value = e
       throw e

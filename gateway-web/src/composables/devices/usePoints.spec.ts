@@ -40,6 +40,8 @@ import { ElMessage, ElButton, type FormInstance } from 'element-plus'
 import { nextTick } from 'vue'
 import type { VNode } from 'vue'
 import type { PointConfig, DeviceConfig } from '@/api/types'
+import { mapIdFields } from '@/utils/case/keys'
+import type { PointRowView } from './usePoints'
 
 /** 从常驻通知的 message vnode 树中取出第一个按钮（撤销 / 全部撤销） */
 function findButton(vnode: VNode): VNode | undefined {
@@ -111,6 +113,14 @@ function makePoint(overrides: Partial<PointConfig> = {}): PointConfig {
     writable: false,
     ...overrides,
   }
+}
+
+/**
+ * 视图层点位行：makePoint 结果经 mapIdFields 转换标识字段（device_id→deviceId 等），
+ * 与 mergedPoints 的真实输出口径一致，避免 mock 数据是 snake、真实输出是 camel 的假绿。
+ */
+function makePointRow(overrides: Partial<PointConfig> = {}): PointRowView {
+  return mapIdFields(makePoint(overrides))
 }
 
 /** 最小设备配置：满足 DeviceConfig 全部字段（测试用 overrides 覆盖关注项） */
@@ -260,7 +270,7 @@ describe('usePoints', () => {
   it('openEdit 设 formMode=edit + 填充表单', () => {
     const { openEdit, formMode, showForm, pointForm } = usePoints()
     openEdit(
-      makePoint({
+      makePointRow({
         id: 'p1',
         name: '温度',
         bus: 'bus1',
@@ -287,7 +297,7 @@ describe('usePoints', () => {
   it('openEdit 回填 CT/PT 变比与 Modbus 解码参数', () => {
     const { openEdit, pointForm } = usePoints()
     openEdit(
-      makePoint({
+      makePointRow({
         id: 'p3',
         bus: 'bus1',
         protocol: 'modbus',
@@ -369,7 +379,7 @@ describe('usePoints', () => {
   it('openEdit 缺少 slave_id/address_num 时用默认值', () => {
     const { openEdit, pointForm } = usePoints()
     openEdit(
-      makePoint({
+      makePointRow({
         id: 'p2',
         name: '',
         bus: 'bus2',
@@ -383,7 +393,7 @@ describe('usePoints', () => {
 
   it('onSelectionChange 更新 selection', () => {
     const { onSelectionChange, selection } = usePoints()
-    const rows: PointConfig[] = [makePoint({ id: 'p1' }), makePoint({ id: 'p2' })]
+    const rows: PointRowView[] = [makePointRow({ id: 'p1' }), makePointRow({ id: 'p2' })]
     onSelectionChange(rows)
     expect(selection.value).toEqual(rows)
   })
@@ -403,8 +413,8 @@ describe('usePoints', () => {
     it('成功后回写本地行并返回 true，且不重载列表（保留页码与勾选）', async () => {
       vi.mocked(updatePoint).mockResolvedValue(makePoint({ id: 'p1', name: '新名' }))
       const { points, savePointField } = usePoints()
-      const row = makePoint({ id: 'p1', name: '旧名', interval: 30 })
-      points.value = [row]
+      points.value = [makePoint({ id: 'p1', name: '旧名', interval: 30 })]
+      const row = makePointRow({ id: 'p1', name: '旧名', interval: 30 })
 
       const ok = await savePointField(row, { name: '新名' })
 
@@ -425,8 +435,8 @@ describe('usePoints', () => {
     it('编辑大周期点位不会被静默改写（不再按 59s 截断）', async () => {
       vi.mocked(updatePoint).mockResolvedValue(makePoint({ id: 'p1', name: '新名', interval: 300 }))
       const { points, savePointField } = usePoints()
-      const row = makePoint({ id: 'p1', name: '旧名', interval: 300 })
-      points.value = [row]
+      points.value = [makePoint({ id: 'p1', name: '旧名', interval: 300 })]
+      const row = makePointRow({ id: 'p1', name: '旧名', interval: 300 })
 
       await savePointField(row, { name: '新名' })
 
@@ -437,7 +447,7 @@ describe('usePoints', () => {
     it('失败返回 false、保留原值，并给出可见提示', async () => {
       vi.mocked(updatePoint).mockRejectedValue(new Error('boom'))
       const { savePointField } = usePoints()
-      const row = makePoint({ id: 'p1', name: '旧名' })
+      const row = makePointRow({ id: 'p1', name: '旧名' })
 
       const ok = await savePointField(row, { name: '新名' })
 
@@ -461,7 +471,7 @@ describe('usePoints', () => {
       vi.mocked(ElMessage.success).mockClear()
 
       const { selection, batchDelete } = usePoints()
-      selection.value = [makePoint({ id: 'p1' }), makePoint({ id: 'p2' })]
+      selection.value = [makePointRow({ id: 'p1' }), makePointRow({ id: 'p2' })]
       const res = await batchDelete()
 
       expect(res).toEqual({ deleted: 2, failed: [] })
@@ -483,9 +493,9 @@ describe('usePoints', () => {
 
       const { selection, batchDelete } = usePoints()
       selection.value = [
-        makePoint({ id: 'p1' }),
-        makePoint({ id: 'p2' }),
-        makePoint({ id: 'p3' }),
+        makePointRow({ id: 'p1' }),
+        makePointRow({ id: 'p2' }),
+        makePointRow({ id: 'p3' }),
       ]
       const res = await batchDelete()
 
@@ -506,7 +516,7 @@ describe('usePoints', () => {
     it('用户取消确认：不发起任何删除、返回 undefined', async () => {
       m.confirmDelete.mockResolvedValue(false)
       const { selection, batchDelete } = usePoints()
-      selection.value = [makePoint({ id: 'p1' })]
+      selection.value = [makePointRow({ id: 'p1' })]
       const res = await batchDelete()
 
       expect(res).toBeUndefined()
@@ -532,7 +542,7 @@ describe('usePoints', () => {
 
       const { selectedDevice, removePoint } = usePoints()
       selectedDevice.value = 'd1'
-      await removePoint(makePoint({ id: 'p1' }))
+      await removePoint(makePointRow({ id: 'p1' }))
 
       expect(deletePoint).toHaveBeenCalledWith('p1')
       expect(m.notify).toHaveBeenCalledWith(
@@ -560,7 +570,7 @@ describe('usePoints', () => {
 
       const { selectedDevice, removePoint } = usePoints()
       selectedDevice.value = 'd1'
-      await removePoint(makePoint({ id: 'p1' }))
+      await removePoint(makePointRow({ id: 'p1' }))
 
       const btn = findButton(noticeMessage(0))
       await clickButton(btn as VNode)
@@ -578,9 +588,9 @@ describe('usePoints', () => {
       const { selection, selectedDevice, batchDelete } = usePoints()
       selectedDevice.value = 'd1'
       selection.value = [
-        makePoint({ id: 'p1' }),
-        makePoint({ id: 'p2' }),
-        makePoint({ id: 'p3' }),
+        makePointRow({ id: 'p1' }),
+        makePointRow({ id: 'p2' }),
+        makePointRow({ id: 'p3' }),
       ]
       await batchDelete()
 
@@ -609,7 +619,7 @@ describe('usePoints', () => {
     it('成功：翻转 writable、回传整行配置、返回 true', async () => {
       vi.mocked(updatePoint).mockResolvedValueOnce(makePoint({ id: 'p1', writable: true }))
       const { toggleWritable } = usePoints()
-      const row = makePoint({ id: 'p1', bus: 'bus1', address: '40001', writable: false })
+      const row = makePointRow({ id: 'p1', bus: 'bus1', address: '40001', writable: false })
       const ok = await toggleWritable(row)
       expect(ok).toBe(true)
       expect(row.writable).toBe(true)
@@ -623,7 +633,7 @@ describe('usePoints', () => {
       vi.mocked(updatePoint).mockRejectedValueOnce(new Error('400'))
       vi.mocked(ElMessage.error).mockClear()
       const { toggleWritable } = usePoints()
-      const row = makePoint({ id: 'p2', writable: false })
+      const row = makePointRow({ id: 'p2', writable: false })
       const ok = await toggleWritable(row)
       expect(ok).toBe(false)
       expect(row.writable).toBe(false)

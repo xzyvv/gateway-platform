@@ -157,7 +157,7 @@ describe('DataQuality 质量概览', () => {
 
     const points = tableData<PointQuality>(wrapper, 1)
     expect(points).toHaveLength(2)
-    expect(points[0]).toMatchObject({ point_name: '温度', value: 25.5, quality: 'good' })
+    expect(points[0]).toMatchObject({ pointName: '温度', value: 25.5, quality: 'good' })
     // 有更新时间时展示时分秒；null 时不能显示成 1970
     expect(wrapper.text()).toMatch(/\d{1,2}:\d{2}:\d{2}/)
     // 未上报的点位不能渲染成 1970 年的时间

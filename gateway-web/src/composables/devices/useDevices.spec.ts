@@ -102,14 +102,14 @@ describe('useDevices', () => {
 
   it('onDiscoverAdd 从扫描结果填充表单', () => {
     const { onDiscoverAdd, form, showCreate } = useDevices()
-    onDiscoverAdd({ address: '5', device_id: 'meter_5' } as Record<string, unknown>, 'rs485_a', 'modbus')
+    onDiscoverAdd({ address: '5', deviceId: 'meter_5' } as Record<string, unknown>, 'rs485_a', 'modbus')
     expect(form.bus).toBe('rs485_a')
     expect(form.protocol).toBe('modbus')
     expect(form.name).toBe('meter_5')
     expect(showCreate.value).toBe(true)
   })
 
-  it('onDiscoverAdd 无 device_id 时用 bus_address 兜底', () => {
+  it('onDiscoverAdd 无 deviceId 时用 bus_address 兜底', () => {
     const { onDiscoverAdd, form } = useDevices()
     onDiscoverAdd({ address: '7' } as Record<string, unknown>, 'rs485_b', 'dlt645')
     expect(form.name).toBe('rs485_b_7')

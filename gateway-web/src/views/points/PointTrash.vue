@@ -47,13 +47,17 @@ import { Delete, Refresh } from '@element-plus/icons-vue'
 import { confirmAction } from '@/utils/ui/confirm'
 import { listPointTrash, purgeAllTrash, purgeTrashPoint, restorePoint } from '@/api/acquisition/points'
 import type { PointTrashEntry } from '@/api/acquisition/points'
+import { mapIdFields, type WithCamelIds } from '@/utils/case/keys'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn } from '@/composables/core/commonColumns'
 import { formatDateTime } from '@/utils/time/datetime'
 import { extractErrorReason } from '@/utils/error/errorHandler'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
 
-const items = ref<PointTrashEntry[]>([])
+/** 视图层回收站条目：标识字段（point.device_id 等）转 camelCase，其余字段保持 snake */
+type TrashItem = WithCamelIds<PointTrashEntry>
+
+const items = ref<TrashItem[]>([])
 const loading = ref(false)
 const clearing = ref(false)
 const { isUnmounted } = useUnmountedGuard()
@@ -71,7 +75,7 @@ async function load() {
   try {
     const data = await listPointTrash()
     if (isUnmounted()) return
-    items.value = data
+    items.value = mapIdFields(data)
   } catch {
     /* 读取失败由全局拦截器留痕，这里不再重复弹窗 */
   } finally {
@@ -79,7 +83,7 @@ async function load() {
   }
 }
 
-async function restore(row: PointTrashEntry) {
+async function restore(row: TrashItem) {
   try {
     await restorePoint(row.point.id)
     if (isUnmounted()) return
@@ -91,7 +95,7 @@ async function restore(row: PointTrashEntry) {
   }
 }
 
-async function purge(row: PointTrashEntry) {
+async function purge(row: TrashItem) {
   const ok = await confirmAction({
     message: `确定彻底删除点位「${row.point.id}」？此操作不可恢复`,
     title: '彻底删除',
@@ -132,7 +136,7 @@ async function clearAll() {
   }
 }
 
-const columns: ColumnDef<PointTrashEntry>[] = [
+const columns: ColumnDef<TrashItem>[] = [
   {
     key: 'id',
     title: '点位 ID',
@@ -152,7 +156,7 @@ const columns: ColumnDef<PointTrashEntry>[] = [
     title: '所属设备',
     width: 160,
     ellipsis: true,
-    cell: (row) => row.point.device_id || '—',
+    cell: (row) => row.point.deviceId || '—',
   },
   {
     key: 'protocol_address',
@@ -167,7 +171,7 @@ const columns: ColumnDef<PointTrashEntry>[] = [
     width: 180,
     cell: (row) => formatDateTime(row.deleted_at_ms),
   },
-  actionColumn<PointTrashEntry>({
+  actionColumn<TrashItem>({
     width: 170,
     fixed: 'right',
     cell: (row) =>
@@ -178,7 +182,7 @@ const columns: ColumnDef<PointTrashEntry>[] = [
   }),
 ]
 
-const rowKey = (row: PointTrashEntry) => row.point.id
+const rowKey = (row: TrashItem) => row.point.id
 
 onMounted(load)
 </script>

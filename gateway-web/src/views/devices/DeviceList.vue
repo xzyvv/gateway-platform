@@ -136,8 +136,8 @@ import {
   usePointBackoff,
   lastGoodByDevice,
   resolveBackoffDeviceId,
+  type PointBackoffView,
 } from '@/composables/data/usePointBackoff'
-import type { PointBackoff } from '@/api/acquisition/dataQuality'
 import { getPackets } from '@/api/protocolTools/packetCapture'
 import type { Packet } from '@/api/protocolTools/types'
 import {
@@ -274,12 +274,12 @@ const evidenceByDevice = computed<Record<string, DeviceEvidence>>(() =>
  * 刷新即空 → 设备列表会永远显示「暂无数据」。改用 /api/devices/backoff 的
  * 点位质量按设备聚合：全 good → 优；含 bad（连续失败≥3）→ 差；否则 → 波动。
  */
-function backoffDeviceId(b: PointBackoff): string {
+function backoffDeviceId(b: PointBackoffView): string {
   // 归属反解统一走 usePointBackoff，避免与本页 lastGoodByDevice 两套规则
   return resolveBackoffDeviceId(b, devices.value.map((d) => d.id))
 }
 const backoffQuality = computed<Record<string, BackoffQuality>>(() => {
-  const byDev: Record<string, PointBackoff[]> = {}
+  const byDev: Record<string, PointBackoffView[]> = {}
   for (const b of backoffList.value) {
     const devId = backoffDeviceId(b)
     if (!devId) continue

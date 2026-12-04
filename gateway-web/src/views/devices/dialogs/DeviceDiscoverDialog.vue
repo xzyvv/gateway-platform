@@ -101,7 +101,7 @@ const discoverColumns: ColumnDef<Record<string, unknown>>[] = [
     title: '设备 ID',
     minWidth: 160,
     ellipsis: true,
-    cell: (row) => h('span', String(row.device_id || '—')),
+    cell: (row) => h('span', String(row.deviceId || '—')),
   },
   {
     key: 'protocol',
@@ -174,7 +174,7 @@ async function doDiscover() {
     const found = respondedSlaves(results)
     discoverResults.value = found.map((r) => ({
       address: String(r.slaveId),
-      device_id: r.deviceName || `slave_${r.slaveId}`,
+      deviceId: r.deviceName || `slave_${r.slaveId}`,
       protocol: discover.protocol,
       extra: { func_code: r.funcCode ?? null, latency_ms: r.latencyMs ?? null },
     }))

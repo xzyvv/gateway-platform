@@ -5,8 +5,7 @@ import { fetchPointQualities } from '@/composables/data/usePointQuality'
 import { useRequestGuard } from '@/composables/core/useRequestGuard'
 import { extractErrorMessage } from '@/utils/error/errorHandler'
 import type { PointQuality } from '@/api/acquisition/dataQuality'
-import type { PointConfig } from '@/api/types'
-import type { PointsState } from './types'
+import type { PointRowView, PointsState } from './types'
 import { FALLBACK_NORTH_INTERVAL } from './validation'
 
 /** 设备列表加载失败时的兜底文案 */
@@ -41,7 +40,7 @@ export function createPointQuery(state: PointsState) {
   }
 
   // 多选
-  function onSelectionChange(rows: PointConfig[]) {
+  function onSelectionChange(rows: PointRowView[]) {
     selection.value = rows
   }
 

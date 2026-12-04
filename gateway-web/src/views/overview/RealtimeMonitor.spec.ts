@@ -50,7 +50,7 @@ vi.mock('@/composables/data/useRealtime', async () => {
         else state.favorites.splice(i, 1)
       }
       const displayPoints = computed(() =>
-        onlyFavorites.value ? state.points.filter((p) => isFavorite(p.point_id as string)) : state.points,
+        onlyFavorites.value ? state.points.filter((p) => isFavorite(p.pointId as string)) : state.points,
       )
       // 暂停态必须由同一份 ref 承载：togglePause 与模板绑定共用它
       hooks.pausedRef ??= ref(state.paused)
@@ -96,8 +96,8 @@ import { useWebsocketStore } from '@/stores/websocket'
 
 function point(id: string, over: Record<string, unknown> = {}) {
   return {
-    point_id: id,
-    device_id: 'dev-1',
+    pointId: id,
+    deviceId: 'dev-1',
     value: 25.5,
     raw_value: '00255',
     raw_type: 'int16',

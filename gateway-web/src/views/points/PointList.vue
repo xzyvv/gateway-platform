@@ -187,7 +187,7 @@ import PointsBatchEditDialog from './dialogs/PointsBatchEditDialog.vue'
 import PointsGenerateDialog from './dialogs/PointsGenerateDialog.vue'
 import { pointFormContextKey } from './pointFormContext'
 import { createPointColumns } from './components/pointColumns'
-import type { PointRow } from '@/composables/devices/usePoints'
+import type { PointRowView } from '@/composables/devices/usePoints'
 import { flashHighlightRow } from '@/utils/ui/tableHighlight'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
 
@@ -208,8 +208,8 @@ const {
 } = usePoints()
 
 /** 点位 → 采集诊断：带上设备/总线/点位，诊断页由 useObjectSession 直接还原目标 */
-function goDiagnosis(row: PointRow) {
-  const device = row.device_id || selectedDevice.value
+function goDiagnosis(row: PointRowView) {
+  const device = row.deviceId || selectedDevice.value
   router.push({
     path: '/ops',
     query: {
@@ -298,7 +298,7 @@ const {
 )
 
 /** 模板展开点位只读展示：不参与勾选（批量删除/批量修改只对配置点位生效） */
-function isRowSelectable(row: PointRow): boolean {
+function isRowSelectable(row: PointRowView): boolean {
   return row._source !== 'template'
 }
 
@@ -365,7 +365,7 @@ function onDeviceChange() {
  * 行高亮：深链跳转过来时，目标点位行加 is-highlighted 类
  * （蓝左边 + 浅蓝背景，与设备列表一致）。
  */
-function pointRowClass({ row }: { row: PointRow }): string {
+function pointRowClass({ row }: { row: PointRowView }): string {
   return highlight.value && row.id === highlight.value ? 'is-highlighted' : ''
 }
 
