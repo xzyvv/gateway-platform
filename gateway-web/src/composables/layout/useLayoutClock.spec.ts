@@ -56,11 +56,12 @@ describe('useLayoutClock', () => {
     mocks.loadHealth.mockReset().mockResolvedValue({ status: 'ok', components: {} })
   })
 
+  // 全量并行时 worker 争抢会让 echarts 动态 import 跨过默认 10s hook 超时，
+  // 放宽收尾等待；fake timers 仍在每次用例后复原，避免跨文件泄漏。
   afterEach(async () => {
     vi.useRealTimers()
-    // 主题切换使用 fire-and-forget 动态导入；必须等它收尾后再销毁测试环境。
     await __flushEchartsThemeForTests()
-  })
+  }, 30_000)
 
   it('挂载后 now 被赋值；健康态由后续 checkHealth 显式驱动', async () => {
     const { api } = harness()

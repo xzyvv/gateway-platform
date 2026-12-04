@@ -167,7 +167,7 @@ import type { SimConsumerStatus } from '@/api/types'
 import { usePolling } from '@/composables/core/usePolling'
 import { usePermission } from '@/composables/auth/usePermission'
 import { extractErrorMessage, failureMessage } from '@/utils/error/errorHandler'
-import { formatDateTime } from '@/utils/time/datetime'
+import { formatTimestamp } from '@/utils/time/datetime'
 import { formatDuration } from '@/utils/time/format'
 
 const status = ref<SimConsumerStatus | null>(null)
@@ -202,8 +202,8 @@ const queueLenText = computed(() =>
   status.value ? `${Number(status.value.queue_len)} 条` : '-',
 )
 const uptimeText = computed(() => formatDuration(toNumber(status.value?.uptime_ms)))
-const lastConsumedText = computed(() => formatTimestamp(toNumber(status.value?.last_consumed_at_ms)))
-const startedAtText = computed(() => formatTimestamp(toNumber(status.value?.started_at_ms)))
+const lastConsumedText = computed(() => formatTimestamp(toNumber(status.value?.last_consumed_at_ms) ?? undefined, { unit: 'ms', fallback: '-' }))
+const startedAtText = computed(() => formatTimestamp(toNumber(status.value?.started_at_ms) ?? undefined, { unit: 'ms', fallback: '-' }))
 const blockedReasonText = computed(() => {
   const reason = status.value?.blocked_reason
   if (!reason) return '-'
@@ -260,12 +260,6 @@ function toNumber(v: bigint | number | null | undefined): number | null {
   if (v == null) return null
   const n = Number(v)
   return Number.isFinite(n) ? n : null
-}
-
-/** epoch 毫秒 → 本地时间文本 */
-function formatTimestamp(ms: number | null): string {
-  if (ms == null || !Number.isFinite(ms)) return '-'
-  return formatDateTime(ms) || '-'
 }
 
 /** 应用一次状态快照；force 为真时强制用后端值覆盖表单 */

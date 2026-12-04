@@ -15,8 +15,8 @@ const diagnosePointView = vi.hoisted(() => vi.fn())
 const listPoints = vi.hoisted(() => vi.fn())
 const pushMock = vi.hoisted(() => vi.fn())
 /**
- * 统一对象会话（设备/点位）在测试里用可控 ref 替代：组件只关心「会话给什么」，
- * 会话自身的 URL 同步由 useObjectSession 的测试覆盖。
+ * 统一对象会话（设备/点位）在测试里用可控 ref 替代：本 spec 只验证组件如何消费会话，
+ * 会话自身的 URL 双向同步由 useObjectSession.spec.ts 覆盖（该文件现已存在）。
  */
 const sess = vi.hoisted(() => ({
   device: null as unknown as { value: string },

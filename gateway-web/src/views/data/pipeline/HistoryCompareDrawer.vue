@@ -60,6 +60,13 @@ import { ElMessage } from 'element-plus'
 import StatCard from '@/components/StatCard.vue'
 import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
 import { fetchHistorySamples, type HistorySample } from '@/composables/data/useHistoryQuery'
+import {
+  computeBaselineStats,
+  alignBaselineSeries,
+  resolvePresetRange,
+  formatNum,
+  type ComparePreset,
+} from './historyCompareMath'
 import { initChart } from '@/utils/chart/echarts-extra'
 import { formatTimestamp } from '@/utils/time/datetime'
 import { extractErrorReason } from '@/utils/error/errorHandler'
@@ -88,30 +95,25 @@ const chartEl = ref<HTMLElement>()
 let chart: ECharts | null = null
 let rows: HistorySample[] = []
 
-const presets = [
+const presets: { key: ComparePreset; label: string }[] = [
   { key: 'prev', label: '前一周期' },
   { key: 'yesterday', label: '昨日同期' },
   { key: 'lastweek', label: '上周同期' },
-] as const
-type PresetKey = (typeof presets)[number]['key']
+]
 
 const currentSpan = computed(() => props.currentEnd - props.currentStart)
 
 /** 默认对照区间：紧邻当前区间的上一段（长度相同） */
 function resetToPrevious() {
-  const span = currentSpan.value > 0 ? currentSpan.value : 3_600_000
-  baseStart.value = props.currentStart - span
-  baseEnd.value = props.currentStart
+  const { start, end } = resolvePresetRange('prev', props.currentStart, props.currentEnd)
+  baseStart.value = start
+  baseEnd.value = end
 }
 
-function applyPreset(key: PresetKey) {
-  const shift = key === 'yesterday' ? 86_400_000 : key === 'lastweek' ? 604_800_000 : 0
-  if (key === 'prev') {
-    resetToPrevious()
-    return
-  }
-  baseStart.value = props.currentStart - shift
-  baseEnd.value = props.currentEnd - shift
+function applyPreset(key: ComparePreset) {
+  const { start, end } = resolvePresetRange(key, props.currentStart, props.currentEnd)
+  baseStart.value = start
+  baseEnd.value = end
 }
 
 /** 打开抽屉时若还没有对照区间，默认填「前一周期」 */
@@ -137,11 +139,6 @@ const baselineAvg = computed(() => toNum(baseline.value.avg))
 const currentAvgText = computed(() => props.currentStats.avg)
 const baselineAvgText = computed(() => formatNum(baselineAvg.value))
 
-function formatNum(v: number | null): string {
-  if (v === null) return '-'
-  return Number.isInteger(v) ? String(v) : v.toFixed(2)
-}
-
 const deltaText = computed(() => {
   if (currentAvg.value === null || baselineAvg.value === null || baselineAvg.value === 0) return '-'
   const delta = ((currentAvg.value - baselineAvg.value) / Math.abs(baselineAvg.value)) * 100
@@ -157,26 +154,6 @@ const baseRangeText = computed(() => {
   const e = Number(baseEnd.value)
   return s > 0 && e > 0 ? fmtRange(s, e) : '-'
 })
-
-/** 加权统计：降采样桶按 sample_count 加权，桶内极值优先用后端 min/max_value */
-function computeBaselineStats(samples: HistorySample[]) {
-  let weight = 0
-  let weightedSum = 0
-  let min = Infinity
-  let max = -Infinity
-  for (const s of samples) {
-    if (!Number.isFinite(s.value)) continue
-    const w = s.sample_count && s.sample_count > 0 ? s.sample_count : 1
-    weight += w
-    weightedSum += s.value * w
-    if (typeof s.min_value === 'number' && s.min_value < min) min = s.min_value
-    if (typeof s.max_value === 'number' && s.max_value > max) max = s.max_value
-    if (s.value < min) min = s.value
-    if (s.value > max) max = s.value
-  }
-  if (weight === 0) return { min: '-', max: '-', avg: '-', count: 0 }
-  return { min: formatNum(min), max: formatNum(max), avg: formatNum(weightedSum / weight), count: weight }
-}
 
 async function runCompare() {
   if (!props.pointId) {
@@ -215,11 +192,9 @@ function render() {
   const curStart = props.currentStart
   const span = currentSpan.value
   const baseSpan = Number(baseEnd.value) - Number(baseStart.value)
-  // 对照区间长度与当前不一致时等比映射，保证两条曲线从同一起点可比
-  const ratio = baseSpan > 0 ? span / baseSpan : 1
   const baseOrigin = Number(baseStart.value)
   const currentSeries = props.currentData.map((d) => [d.timestamp, d.value])
-  const baselineSeries = rows.map((d) => [curStart + (d.timestamp - baseOrigin) * ratio, d.value])
+  const baselineSeries = alignBaselineSeries(rows, baseOrigin, curStart, span, baseSpan)
 
   chart.setOption({
     tooltip: { trigger: 'axis' },

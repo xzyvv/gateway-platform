@@ -48,10 +48,11 @@ describe('theme store — #1 修复：暗色切换驱动 echarts 主题', () => 
     applyEchartsThemeMock.mockImplementation(() => {})
   })
 
+  // 全量并行时 worker 争抢会让 echarts 动态 import 跨过默认 10s hook 超时
+  // （单跑稳定），这里只放宽收尾等待，不断言行为不变。
   afterEach(async () => {
-    // 最后一个用例也可能发动态导入；收尾后再允许 Vitest 关闭 module runner。
     await __flushEchartsThemeForTests()
-  })
+  }, 30_000)
 
   it('setDark(false → true)：html.dark 被加上，并且 applyEchartsTheme 被调用一次', async () => {
     const store = useThemeStore()

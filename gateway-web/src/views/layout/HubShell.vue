@@ -149,6 +149,8 @@ import { confirmDiscardDirty } from '@/utils/storage/dirtyGuard'
 import { setHubTabLabel } from '@/composables/core/useHubContext'
 import { globalGet, globalSet } from '@/utils/storage/gatewayStorage'
 import { inspectorHostOpen, reportHubContentWidth } from '@/composables/core/useInspector'
+import { useHubTabPins } from '@/composables/layout/useHubTabPins'
+import { useInspectorResize } from '@/composables/layout/useInspectorResize'
 
 export interface HubTab {
   name: string
@@ -208,99 +210,14 @@ const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
 
-/**
- * 用户手动置顶的页签：按 Hub 路由持久化。
- * 与声明式 `pin` 叠加：用户 pin 优先，其余保持声明顺序，且只在同分组内前置。
- */
-const pinnedTabs = ref<string[]>(loadPinnedTabs())
-
-function pinStorageKey(): string {
-  return `gw-hub-pins:${route.path}`
-}
-
-function loadPinnedTabs(): string[] {
-  try {
-    const raw = globalGet(pinStorageKey())
-    const parsed = raw ? JSON.parse(raw) : null
-    return Array.isArray(parsed) ? parsed.filter((v): v is string => typeof v === 'string') : []
-  } catch {
-    return []
-  }
-}
-
+/** 用户置顶与声明式 `pin` 叠加：用户 pin 优先，其余保持声明顺序，且只在同分组内前置 */
+const { isPinned, togglePin: toggleTabPin } = useHubTabPins(() => route.path)
 function isTabPinned(t: HubTab): boolean {
-  return t.pin === true || pinnedTabs.value.includes(t.name)
+  return t.pin === true || isPinned(t.name)
 }
 
-function toggleTabPin(name: string): void {
-  pinnedTabs.value = pinnedTabs.value.includes(name)
-    ? pinnedTabs.value.filter((n) => n !== name)
-    : [...pinnedTabs.value, name]
-  try {
-    globalSet(pinStorageKey(), JSON.stringify(pinnedTabs.value))
-  } catch {
-    // 隐私模式 / 配额满：置顶仍生效，只是不记住
-  }
-}
-
-// ===== 第三栏宽度：拖拽 + localStorage 记忆 =====
-const INSPECTOR_DEFAULT_WIDTH = 380
-const INSPECTOR_MIN_WIDTH = 320
-const INSPECTOR_MAX_WIDTH = 560
-const inspectorWidth = ref(loadInspectorWidth())
-
-function clampWidth(n: number): number {
-  return Math.min(INSPECTOR_MAX_WIDTH, Math.max(INSPECTOR_MIN_WIDTH, Math.round(n)))
-}
-
-function loadInspectorWidth(): number {
-  try {
-    const n = Number(globalGet('gw-hub-inspector-width'))
-    return Number.isFinite(n) && n > 0 ? clampWidth(n) : INSPECTOR_DEFAULT_WIDTH
-  } catch {
-    return INSPECTOR_DEFAULT_WIDTH
-  }
-}
-
-function saveInspectorWidth(): void {
-  try {
-    globalSet('gw-hub-inspector-width', String(inspectorWidth.value))
-  } catch {
-    // 宽度仍可拖，只是不记住
-  }
-}
-
-let resizing = false
-let resizeStartX = 0
-let resizeStartWidth = 0
-
-function startResize(e: PointerEvent): void {
-  if (e.button !== 0) return
-  resizing = true
-  resizeStartX = e.clientX
-  resizeStartWidth = inspectorWidth.value
-  window.addEventListener('pointermove', onResizeMove)
-  window.addEventListener('pointerup', endResize)
-  e.preventDefault()
-}
-
-function onResizeMove(e: PointerEvent): void {
-  if (!resizing) return
-  inspectorWidth.value = clampWidth(resizeStartWidth - (e.clientX - resizeStartX))
-}
-
-function endResize(): void {
-  if (!resizing) return
-  resizing = false
-  window.removeEventListener('pointermove', onResizeMove)
-  window.removeEventListener('pointerup', endResize)
-  saveInspectorWidth()
-}
-
-function resetWidth(): void {
-  inspectorWidth.value = INSPECTOR_DEFAULT_WIDTH
-  saveInspectorWidth()
-}
+// 第三栏宽度：拖拽 + localStorage 记忆（逻辑在 composable，便于单测）
+const { inspectorWidth, startResize, resetWidth } = useInspectorResize()
 
 // 容器宽度上报：页面据此决定 inspector / 弹窗（对齐 CSS 容器查询）
 const hubRoot = ref<HTMLElement | null>(null)
@@ -485,7 +402,6 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
-  endResize()
   hubResizeObserver?.disconnect()
   hubResizeObserver = null
   reportHubContentWidth(null)
