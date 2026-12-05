@@ -2,9 +2,7 @@
   <div class="pe"><SectionHeader title="报文编辑" icon="Edit" />
     <el-card shadow="never" class="section-card">
       <el-form inline>
-        <el-form-item label="总线">
-          <BusSelect v-model="bus" :options="busOptions" :loading="targetsLoading" />
-        </el-form-item>
+        <!-- 总线由全局会话条统一选择 -->
         <el-form-item label="超时(ms)">
           <el-input-number v-model="timeoutMs" :min="100" :max="10000" :step="100" style="width:130px" aria-label="单帧超时毫秒" />
         </el-form-item>
@@ -58,7 +56,6 @@ import {Promotion} from '@element-plus/icons-vue'
 import { listPresets, sendFrame, type PacketPreset, type SendResult } from '@/api/protocolTools'
 import HexInput from '@/components/industrial/HexInput.vue'
 import BusPauseBanner from '@/components/BusPauseBanner.vue'
-import BusSelect from '@/components/industrial/BusSelect.vue'
 import { withDiagHint } from '@/utils/error/diagHints'
 import { protocolFailureLabel } from '@/utils/health/protocolFailures'
 import { isValidHex, isWriteFrame } from '@/utils/hex/hexFrame'
@@ -69,7 +66,7 @@ import FrameParser from './FrameParser.vue'
 import FrameParseResult from './components/FrameParseResult.vue'
 
 // 共享调试目标（审查#5）：总线选择跨调试页保持一致
-const { busOptions, buses, loading: targetsLoading, selectedBus: bus } = useDebugTargets()
+const { buses, selectedBus: bus } = useDebugTargets()
 
 const hex = ref('01 03 00 00 00 02')
 const timeoutMs = ref(1500)

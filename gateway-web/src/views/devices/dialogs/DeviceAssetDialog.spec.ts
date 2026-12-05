@@ -82,6 +82,29 @@ describe('DeviceAssetDialog', () => {
     expect(inputValue(wrapper, '请输入厂家')).toBe('')
   })
 
+  it('快速切换设备时，旧设备的慢响应不能覆盖当前设备表单', async () => {
+    let resolveFirst!: (value: ReturnType<typeof makeAsset>) => void
+    const first = new Promise<ReturnType<typeof makeAsset>>((resolve) => { resolveFirst = resolve })
+    // d1 先挂起；d2 立即返回独立资产号，便于确认最终展示的是当前设备。
+    mockGetAssetView.mockImplementation((deviceId: string) => {
+      if (deviceId === 'd1') return first
+      return Promise.resolve(makeAsset({ deviceId: 'd2', assetNo: 'SN-D2-CURRENT' }))
+    })
+    const wrapper = mount(DeviceAssetDialog, {
+      props: { modelValue: true, deviceId: 'd1', canWrite: true },
+    })
+    await nextTick()
+
+    await wrapper.setProps({ deviceId: 'd2' })
+    await settle()
+    expect(inputValue(wrapper, '请输入资产编号')).toBe('SN-D2-CURRENT')
+
+    resolveFirst(makeAsset({ deviceId: 'd1', assetNo: 'SN-D1-OLD' }))
+    await settle()
+    expect(inputValue(wrapper, '请输入资产编号')).toBe('SN-D2-CURRENT')
+    wrapper.unmount()
+  })
+
   it('保存时把表单值转成后端字段并提示成功', async () => {
     const wrapper = mount(DeviceAssetDialog, {
       props: { modelValue: true, deviceId: 'd1', canWrite: true },

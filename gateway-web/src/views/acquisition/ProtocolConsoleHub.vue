@@ -5,23 +5,19 @@
     :tabs="tabs"
     :group-labels="groupLabels"
     :default-collapsed-groups="['advanced', 'simulate']"
-    fallback-tab="register-scan"
+    fallback-tab="tester"
     keep-alive
-  >
-    <!-- 统一调试台的目标条：先选总线/设备目标，再用左侧分组页签选动作 -->
-    <template #toolbar>
-      <SessionBar />
-    </template>
-  </HubShell>
+  />
 </template>
 
 <script setup lang="ts">
 /** 协议调试台：把原「协议扫描 / 协议仿真 / 报文调试」三个 Hub 合并为一个页。
  *
  * 交互主线是「选目标 → 选动作 → 看结果」：
- *  - 顶部工具栏 ConsoleTargetBar 选总线目标（跨页共享，任一页改选其余页跟随）；
+ *  - 目标由 Layout 顶部的全局会话条承载（跨页共享、写入地址栏）；
  *  - 左侧按分组列出全部动作页签（调试向导 / 扫描与探测 / 报文查看与下发 / 高级工具）；
- *  - 内容区渲染当前动作。
+ *  - 内容区渲染当前动作。报文捕获的总线/设备是结果过滤器，保留页内筛选，
+ *    因此该页隐藏全局会话条；调试向导自带目标选择，同样隐藏。
  *
  * 页签 name 保持与旧 Hub 完全一致，旧带 ?tab= 的链接经路由重定向后仍能落到同一页，
  * 搜索索引的深链接也无需改写 name。
@@ -32,8 +28,8 @@ import { defineAsyncComponent } from 'vue'
 import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
 import HubShell from '@/views/layout/HubShell.vue'
 import type { HubTab } from '@/views/layout/HubShell.vue'
-import SessionBar from './components/SessionBar.vue'
 
+const TesterBoard = defineAsyncComponent({ loader: () => import('./TesterBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const ScanBoard = defineAsyncComponent({ loader: () => import('./scan/ScanBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const SlaveProbeBoard = defineAsyncComponent({ loader: () => import('./scan/SlaveProbeBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
@@ -44,6 +40,7 @@ const StepDebug = defineAsyncComponent({ loader: () => import('./packet/StepDebu
 const DebugWizard = defineAsyncComponent({ loader: () => import('./console/DebugWizard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 const groupLabels = {
+  daily: '读写验证',
   guide: '调试向导',
   scan: '扫描与探测',
   packet: '报文查看与下发',
@@ -51,7 +48,10 @@ const groupLabels = {
 }
 
 const tabs: HubTab[] = [
-  // 向导放在最前：新人第一次进调试台，先沿着「症状 → 检查项」走，再进具体动作页
+  // 最高频的现场闭环：选设备与点位 → 读取/写入 → 看原始报文；批量命令是页内分段。
+  // aliases 兼容原 /acquisition/console?tab=batch-command，由 HubShell 转成 sub=batch-command。
+  { name: 'tester', label: '点位读写', group: 'daily', component: TesterBoard, aliases: ['batch-command'], subtitle: '单点读取、写入与协议诊断，或批量读写；每次操作保留原始报文与结果' },
+  // 向导放在第二组：新人第一次进调试台，先沿着「症状 → 检查项」走，再进具体动作页
   { name: 'debug-wizard', label: '现场调试向导', group: 'guide', component: DebugWizard, subtitle: '按协议与症状按顺序执行检查项，可自动检查总线/健康/设备' },
   // 菜单落地优先给扫描能力；地址占用映射作为同一地址空间的第二种视图，收进页内切换
   { name: 'register-scan', label: '寄存器扫描', group: 'scan', component: ScanBoard, aliases: ['modbus-map'], subtitle: '按总线、从站与地址区间扫描寄存器；页内可切换到「地址占用」查看已用地址', pin: true },

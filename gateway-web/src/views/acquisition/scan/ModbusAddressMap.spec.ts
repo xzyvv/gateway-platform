@@ -7,6 +7,15 @@ vi.mock('@/api/uplink/config', () => ({
   getConfig: vi.fn(),
 }))
 
+// 总线下拉已上移到全局会话条；测试直接驱动共享总线 ref。
+// ref 在 mock 工厂内创建（工厂会被提升，不能直接引用外层 import）。
+const sharedBus = vi.hoisted(() => ({ current: null as null | { value: string } }))
+vi.mock('@/composables/acquisition/useDebugTargets', async () => {
+  const { ref } = await import('vue')
+  sharedBus.current = ref('bus-1')
+  return { useDebugTargets: () => ({ selectedBus: sharedBus.current }) }
+})
+
 import ModbusAddressMap from './ModbusAddressMap.vue'
 import { getConfig } from '@/api/uplink/config'
 import type { PointConfig } from '@/api/types'
@@ -62,6 +71,7 @@ describe('ModbusAddressMap 地址占用图', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
+    sharedBus.current!.value = 'bus-1'
   })
 
   afterEach(() => {
@@ -134,25 +144,26 @@ describe('ModbusAddressMap 地址占用图', () => {
     expect(wrapper.text()).not.toContain('暂无点位数据')
   })
 
-  it('切换总线会重新拉取配置，并按新总线过滤占用格', async () => {
+  it('全局会话切换总线后按新总线过滤占用格，不重复拉配置', async () => {
     const wrapper = await mountPage()
     expect(vi.mocked(getConfig)).toHaveBeenCalledTimes(1)
 
-    await changeSelect(wrapper, '选择总线', 'bus-2')
+    sharedBus.current!.value = 'bus-2'
+    await settle()
 
     // 防御：换了总线却沿用旧点位，会让人在错误的总线上建点
-    expect(vi.mocked(getConfig)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(getConfig)).toHaveBeenCalledTimes(1)
     expect(wrapper.findAll('.address-cell.used')).toHaveLength(1)
     expect(wrapper.findAll('.address-cell.used .addr-label')[0]!.text()).toBe('流量C')
     expect(wrapper.text()).not.toContain('温度A')
   })
 
-  it('切换从站会重新拉取配置，只显示该从站的地址占用', async () => {
+  it('切换从站只显示该从站的地址占用，不重复拉配置', async () => {
     const wrapper = await mountPage()
 
     await changeSelect(wrapper, '选择从站', 2)
 
-    expect(vi.mocked(getConfig)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(getConfig)).toHaveBeenCalledTimes(1)
     expect(wrapper.findAll('.address-cell.used')).toHaveLength(1)
     expect(wrapper.findAll('.address-cell.used .addr-label')[0]!.text()).toBe('压力B')
     expect(wrapper.text()).not.toContain('温度A')

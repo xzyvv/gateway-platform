@@ -11,6 +11,10 @@
 /* 与其他页面保持一致的 section-header：左侧色条 + 图标 + 标题 */
 /* W67: 与 VISUAL_SPEC §3.1 / Dashboard / Realtime / Logs / Devices / Points / History 统一——渐变方向 90deg */
 
+.pick-point-hint {
+  margin-bottom: 12px;
+}
+
 .tester-grid {
   display: grid;
   grid-template-columns: 1fr 1fr;

@@ -119,9 +119,23 @@
       </template>
     </el-dialog>
 
-    <!-- A7：资产台账并入设备详情。原「资产台账」是独立页签，用户要先在台账表里找设备、
-         再回设备清单核对，两个方向都要跳；改为从设备行直接打开该设备的资产表单 -->
+    <!-- A7：资产台账从设备行打开。宽屏进第三栏，可与设备清单同屏对照；
+         窄屏仍由 DeviceAssetDialog 承载。 -->
+    <SideInspector
+      v-if="inspectorMode && assetShow"
+      :title="`资产信息 · ${assetDeviceId}`"
+      subtitle="资产编号、厂家、位置与校准记录；保存后即时生效"
+      @close="assetShow = false"
+    >
+      <DeviceAssetPanel
+        :device-id="assetDeviceId"
+        :can-write="canWriteDevice"
+        @close="assetShow = false"
+        @saved="assetShow = false"
+      />
+    </SideInspector>
     <DeviceAssetDialog
+      v-if="!inspectorMode"
       v-model="assetShow"
       :device-id="assetDeviceId"
       :can-write="canWriteDevice"
@@ -149,6 +163,7 @@ import type { BusOption } from '@/components/industrial/BusSelect.vue'
 import { useInspectorMode } from '@/composables/core/useInspector'
 import SideInspector from '@/views/layout/SideInspector.vue'
 import DeviceAssetDialog from './dialogs/DeviceAssetDialog.vue'
+import DeviceAssetPanel from './dialogs/DeviceAssetPanel.vue'
 import DeviceDiscoverDialog from './dialogs/DeviceDiscoverDialog.vue'
 import DeviceForm from './dialogs/DeviceForm.vue'
 import DeviceFormActions from './dialogs/DeviceFormActions.vue'

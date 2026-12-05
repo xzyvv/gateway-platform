@@ -10,9 +10,7 @@
     />
     <el-card shadow="never" class="section-card">
       <el-form inline>
-        <el-form-item label="总线">
-          <BusSelect v-model="bus" :options="busOptions" :loading="targetsLoading" />
-        </el-form-item>
+        <!-- 总线由全局会话条统一选择 -->
         <el-form-item label="起始从站地址"><el-input-number v-model="start" :min="1" :max="247" /></el-form-item>
         <el-form-item label="结束从站地址"><el-input-number v-model="end" :min="1" :max="247" /></el-form-item>
         <el-form-item>
@@ -89,14 +87,13 @@ import { listProtocolCapabilities } from '@/api/acquisition/protocols'
 import type { ProtocolCapabilities } from '@/api/generated/ProtocolCapabilities'
 import { useDebugTargets } from '@/composables/acquisition/useDebugTargets'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
-import BusSelect from '@/components/industrial/BusSelect.vue'
 
 /** 从站模拟按需弹层：异步加载，打开才挂载，避免扫描页默认触发模拟器状态轮询 */
 const SlaveSimulator = defineAsyncComponent(() => import('../simulate/SlaveSimulator.vue'))
 const simOpen = ref(false)
 
 // 共享调试目标（审查#5）：总线选择跨调试页保持一致，选项加载后失效值自动回退第一项
-const { buses, busOptions, loading: targetsLoading, selectedBus: bus } = useDebugTargets()
+const { buses, selectedBus: bus } = useDebugTargets()
 
 // 能力门控（审查#3b）：DLT645/CJT188 等协议未实现从站扫描，按钮应禁用并提示，
 // 而非等后端返回错误。能力元数据缺失（未加载/加载失败）时同样禁用：

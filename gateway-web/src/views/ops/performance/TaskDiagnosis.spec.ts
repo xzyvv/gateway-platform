@@ -23,6 +23,9 @@ const sess = vi.hoisted(() => ({
   device: null as unknown as { value: string },
   point: null as unknown as { value: string },
   devices: null as unknown as { value: Array<{ id: string; name: string }> },
+  points: null as unknown as { value: Array<{ id: string; name: string }> },
+  pointsLoading: null as unknown as { value: boolean },
+  pointsError: null as unknown as { value: string },
 }))
 
 vi.mock('element-plus', async () => {
@@ -37,11 +40,17 @@ vi.mock('@/composables/acquisition/useObjectSession', async () => {
   sess.device = ref('')
   sess.point = ref('')
   sess.devices = ref([])
+  sess.points = ref([])
+  sess.pointsLoading = ref(false)
+  sess.pointsError = ref('')
   return {
     useObjectSession: () => ({
       devices: sess.devices,
       device: sess.device,
       point: sess.point,
+      points: sess.points,
+      pointsLoading: sess.pointsLoading,
+      pointsError: sess.pointsError,
       loading: ref(false),
     }),
   }
@@ -94,6 +103,9 @@ describe('TaskDiagnosis — 设备 / 点位联动', () => {
     sess.device.value = ''
     sess.point.value = ''
     sess.devices.value = devices
+    sess.points.value = []
+    sess.pointsLoading.value = false
+    sess.pointsError.value = ''
     listPoints.mockResolvedValue(points)
     diagnosePointView.mockResolvedValue(diagResult())
   })
@@ -103,33 +115,20 @@ describe('TaskDiagnosis — 设备 / 点位联动', () => {
     vi.useRealTimers()
   })
 
-  it('会话未给出设备时不加载点位；选定设备后加载该设备点位', async () => {
+  it('直接消费共享会话的设备与点位，不再自行加载', async () => {
+    sess.device.value = 'dev1'
+    sess.points.value = points
     const { wrapper } = await mountPage()
     const s = state(wrapper)
 
     expect(s.devices).toHaveLength(2)
-    expect(s.selectedDevice).toBe('')
-    expect(listPoints).not.toHaveBeenCalled()
-
-    sess.device.value = 'dev1'
-    await flushPromises()
-    expect(listPoints).toHaveBeenCalledWith('dev1')
-    expect(s.points).toEqual(points)
-    expect(s.loadingPoints).toBe(false)
-  })
-
-  it('会话已给出设备（深链/单设备回退）时自动加载该设备点位', async () => {
-    sess.devices.value = [devices[0]!]
-    sess.device.value = 'dev1'
-    const { wrapper } = await mountPage()
-    const s = state(wrapper)
-
     expect(s.selectedDevice).toBe('dev1')
-    expect(listPoints).toHaveBeenCalledWith('dev1')
     expect(s.points).toEqual(points)
+    // 点位请求已上移到 useObjectSession（全局会话条与本页共用一次加载）
+    expect(listPoints).not.toHaveBeenCalled()
   })
 
-  it('切换设备清空已选点位与旧诊断结果', async () => {
+  it('切换设备清空旧诊断结果；点位失效清理由会话层负责', async () => {
     sess.device.value = 'dev1'
     const { wrapper } = await mountPage()
     const s = state(wrapper)
@@ -139,30 +138,10 @@ describe('TaskDiagnosis — 设备 / 点位联动', () => {
     sess.device.value = 'dev2'
     await flushPromises()
 
-    expect(s.selectedPoint).toBe('')
     expect(s.result).toBeNull()
-    expect(listPoints).toHaveBeenCalledWith('dev2')
-  })
-
-  it('快速切换设备时旧响应被丢弃（避免 A 设备点位显示在 B 设备下）', async () => {
-    const { wrapper } = await mountPage()
-    const s = state(wrapper)
-
-    let resolveOld: (v: unknown) => void = () => {}
-    listPoints.mockImplementation((id: string) => {
-      if (id === 'dev1') return new Promise((r) => { resolveOld = r })
-      return Promise.resolve([{ id: 'b1', name: 'B 点位' }])
-    })
-
-    const old = s.loadPointsForDevice('dev1')
-    const fresh = s.loadPointsForDevice('dev2')
-    await fresh
-    resolveOld([{ id: 'a1', name: 'A 点位' }])
-    await old
-    await flushPromises()
-
-    expect(s.points).toEqual([{ id: 'b1', name: 'B 点位' }])
-    expect(s.loadingPoints).toBe(false)
+    // selectedPoint 是共享 ref，组件不能也不应在这里另建一份清空逻辑；
+    // 新设备点位到达后的失效清理由 useObjectSession 统一完成。
+    expect(s.selectedPoint).toBe('p1')
   })
 
   it('无设备时展示空态与唯一下一步（去设备列表新增）', async () => {
@@ -184,7 +163,7 @@ describe('TaskDiagnosis — 设备 / 点位联动', () => {
   it('设备下没有点位时展示空态与唯一下一步（去点位管理新增）', async () => {
     sess.devices.value = [devices[0]!]
     sess.device.value = 'dev1'
-    listPoints.mockResolvedValue([])
+    sess.points.value = []
     const { wrapper } = await mountPage()
 
     const empty = wrapper.find('.diag-empty')
@@ -198,17 +177,18 @@ describe('TaskDiagnosis — 设备 / 点位联动', () => {
     })
   })
 
-  it('加载点位失败时提示并停止 loading', async () => {
+  it('点位加载失败时显示错误提示，且不误导成「该设备没有点位」', async () => {
     sess.device.value = 'dev1'
-    listPoints.mockRejectedValue(new Error('device offline'))
+    sess.points.value = []
+    sess.pointsLoading.value = false
+    sess.pointsError.value = '加载设备点位失败'
     const { wrapper } = await mountPage()
-    const s = state(wrapper)
 
     await flushPromises()
 
-    expect(String(msg.error.mock.calls[0]![0])).toContain('加载设备点位失败')
-    expect(s.loadingPoints).toBe(false)
-    expect(s.points).toEqual([])
+    expect(wrapper.find('.points-load-error').exists()).toBe(true)
+    expect(wrapper.text()).toContain('点位加载失败')
+    expect(wrapper.find('.diag-empty').exists()).toBe(false)
   })
 })
 
@@ -218,6 +198,9 @@ describe('TaskDiagnosis — 诊断执行与结果展示', () => {
     sess.device.value = 'dev1'
     sess.point.value = ''
     sess.devices.value = [devices[0]!]
+    sess.points.value = points
+    sess.pointsLoading.value = false
+    sess.pointsError.value = ''
     listPoints.mockResolvedValue(points)
     diagnosePointView.mockResolvedValue(diagResult())
   })
@@ -354,7 +337,7 @@ describe('TaskDiagnosis — 诊断执行与结果展示', () => {
     })
     expect(pushMock).toHaveBeenNthCalledWith(3, {
       name: 'SystemHub',
-      query: { tab: 'logs', filter: 'p1', level: 'error' },
+      query: { tab: 'logs', sub: 'realtime', filter: 'p1', level: 'error' },
     })
   })
 

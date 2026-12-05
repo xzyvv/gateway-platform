@@ -1,13 +1,7 @@
 <template>
   <div class="toolbar">
-    <BusSelect
-      :model-value="bus"
-      :options="busOptions"
-      :loading="busLoading"
-      :width="200"
-      :disabled="running"
-      @change="emit('bus-change', $event)"
-    />
+    <!-- 总线由全局会话条统一选择；这里不再重复渲染。
+         保留 bus prop 用于占用横幅与执行逻辑。 -->
     <el-select
       :model-value="activeId"
       class="seq-select"
@@ -70,14 +64,9 @@
  */
 import { computed } from 'vue'
 import BusPauseBanner from '@/components/BusPauseBanner.vue'
-import BusSelect from '@/components/industrial/BusSelect.vue'
 import type { StepOutcome } from './stepDebugTypes'
 
 const props = defineProps<{
-  /** 总线选项 */
-  busOptions: Array<{ label: string; value: string }>
-  /** 总线选项加载中 */
-  busLoading: boolean
   /** 是否正在执行 */
   running: boolean
   /** 每步执行结果（主组件维护） */
@@ -86,7 +75,7 @@ const props = defineProps<{
   sequences: Array<{ id: string; name: string }>
   /** 当前选中的序列 id */
   activeId: string
-  /** 当前选中的总线 */
+  /** 当前选中的总线（来自全局会话，用于占用横幅） */
   bus: string
   /** 是否存在当前序列 */
   hasSequence: boolean
@@ -99,8 +88,6 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  /** 用户切换总线 */
-  (e: 'bus-change', bus: string): void
   /** 用户切换序列 */
   (e: 'select-sequence', id: string): void
   /** 用户重命名序列 */

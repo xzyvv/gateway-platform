@@ -8,9 +8,7 @@
         <SectionHeader title="扫描参数" icon="Setting" />
       </template>
       <el-form :inline="true" label-width="80px" ref="formRef">
-        <el-form-item label="总线">
-          <BusSelect v-model="bus" :options="busOptions" :loading="targetsLoading" />
-        </el-form-item>
+        <!-- 总线由全局会话条统一选择；扫描参数只保留本动作特有的从站/地址区间 -->
         <el-form-item label="从站地址">
           <el-input-number v-model="slaveId" :min="1" :max="247" controls-position="right" />
         </el-form-item>
@@ -129,15 +127,11 @@ import type { FormInstance } from 'element-plus'
 import { VideoPlay } from '@element-plus/icons-vue'
 import { useRegisterScan } from '@/composables/acquisition/useRegisterScan'
 import RegisterScanGrid from './components/RegisterScanGrid.vue'
-import BusSelect from '@/components/industrial/BusSelect.vue'
 
 /** el-form 实例引用，供跨字段校验高亮（校验逻辑在 composable） */
 const formRef = ref<FormInstance>()
 
 const {
-  busOptions,
-  targetsLoading,
-  bus,
   capsLoaded,
   capsFailed,
   selectedBusProtocol,

@@ -6,22 +6,24 @@
     <div class="tester-grid">
       <!-- 左侧：选择 + 操作 -->
       <el-card class="control-card" shadow="never">
-        <SectionHeader title="选择点位" icon="Cpu" />
+        <SectionHeader title="当前点位" icon="Cpu" />
+
+        <el-alert
+          v-if="!selectedPoint"
+          class="pick-point-hint"
+          type="info"
+          :closable="false"
+          show-icon
+          title="请先在页面顶部的「当前目标」中选择设备与点位"
+        />
 
         <DevicePointSelector
-          v-model:selected-device="selectedDevice"
-          v-model:selected-point="selectedPoint"
-          :devices="devices"
-          :points="points"
-          :devices-loading="devicesLoading"
-          :points-loading="pointsLoading"
           :selected-protocol="selectedProtocol"
           :caps-known="capsKnown"
           :supports-write="supportsWrite"
           :supports-batch-read="supportsBatchRead"
           :supports-scan-slaves="supportsScanSlaves"
           :supports-diag="supportsDiag"
-          @point-change="onPointChange"
         />
 
         <CurrentValuePanel
@@ -76,14 +78,11 @@
  * - components/OperationLogPanel.vue  右侧操作记录（含原始报文 HEX）
  * - components/BatchWritePanel.vue    批量写入（多点位）
  */
-import { ref, computed, watch, onMounted } from 'vue'
+import { ref, computed, watch } from 'vue'
 import { ElMessage } from 'element-plus'
-import { listDevices } from '@/api/acquisition/devices'
-import { listPoints } from '@/api/acquisition/points'
 import { useReadPointNow } from '@/composables/data/useReadPointNow'
 import { confirmPointWrite, usePointWrite } from '@/composables/data/usePointWrite'
 import { getProtocolDiag } from '@/api/acquisition/protocols'
-import type { DeviceConfig, PointConfig } from '@/api/types'
 import { recordRead as recordDeviceRead } from '@/utils/device/deviceComms'
 import { useObjectSession } from '@/composables/acquisition/useObjectSession'
 import { useProtocolGates } from '@/composables/acquisition/useProtocolGates'
@@ -100,18 +99,19 @@ import WriteSection from './components/WriteSection.vue'
 import OperationLogPanel from './components/OperationLogPanel.vue'
 import BatchWritePanel from './components/BatchWritePanel.vue'
 import type { LogEntry } from './components/OperationLogPanel.vue'
-import { useRequestGuard } from '@/composables/core/useRequestGuard'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
 
 const { readOnce } = useReadPointNow()
 const { writeOnce } = usePointWrite()
 
-const devices = ref<DeviceConfig[]>([])
-const points = ref<PointConfig[]>([])
-// 统一对象会话：设备与点位都来自跨页共享目标，并同步到地址栏（?device=&point=）
-const { device: selectedDevice, point: selectedPoint } = useObjectSession()
-const devicesLoading = ref(false)
-const pointsLoading = ref(false)
+// 统一对象会话：设备/点位选择与点位选项都由全局会话条共享，本页不再维护第二份。
+// devices 用于协议能力推导（useProtocolGates 需要设备协议字段）。
+const {
+  device: selectedDevice,
+  point: selectedPoint,
+  devices,
+  points,
+} = useObjectSession()
 // 协议能力门控（口径见 useProtocolGates）：能力未知一律按不支持处理
 const { selectedProtocol, capsKnown, supportsWrite, supportsBatchRead, supportsScanSlaves, supportsDiag } =
   useProtocolGates(devices, selectedDevice)
@@ -126,9 +126,6 @@ const diagLoading = ref(false)
 const logs = ref<LogEntry[]>([])
 
 const { isUnmounted } = useUnmountedGuard()
-// Bug 181: 点位请求序号——快速切换设备时丢弃过期响应，避免旧设备的点位覆盖新选择。
-// 请求序号守卫：只接受最新一次请求的结果（旧响应不得覆盖新选择）
-const { next: nextRequest, isCurrent } = useRequestGuard()
 
 const selectedPointObj = computed(() =>
   points.value.find((p) => p.id === selectedPoint.value),
@@ -164,49 +161,15 @@ async function attachFrames(entry: LogEntry, startedAtMs: number, bus: string) {
   }
 }
 
-async function loadDevices() {
-  devicesLoading.value = true
-  try {
-    const data = await listDevices()
-    if (isUnmounted()) return
-    devices.value = data
-    // 共享选择可能已失效（设备被删/配置变更）：本页不替用户改选，仅清空避免展示陈旧 id
-    if (selectedDevice.value && !data.some((d) => d.id === selectedDevice.value)) selectedDevice.value = ''
-  } catch {
-    // HTTP 错误由拦截器处理
-  } finally {
-    if (!isUnmounted()) devicesLoading.value = false
-  }
-}
-
-async function onDeviceChange(id: string) {
-  selectedPoint.value = ''
+/**
+ * 设备/点位变化（用户改选、共享目标回退、深链还原）都重置上一轮的读值，
+ * 避免把 A 点位的当前值显示在 B 点位下面。点位列表加载与失效清理已由
+ * useObjectSession 的模块级 watch 统一负责（含过期响应丢弃）。
+ */
+watch([selectedDevice, selectedPoint], () => {
   currentValue.value = '—'
   valueError.value = false
-  // Bug 181: 递增序列号；仅最新一次请求的响应可写入状态，过期响应直接丢弃。
-  const seq = nextRequest()
-  if (!id) { points.value = []; return }
-  pointsLoading.value = true
-  try {
-    const data = await listPoints(id)
-    if (!isCurrent(seq)) return
-    points.value = data
-    // 深链带来的点位若不属于当前设备：清空，避免按旧 ID 发起读写
-    if (selectedPoint.value && !data.some((p) => p.id === selectedPoint.value)) selectedPoint.value = ''
-  } catch {
-    if (isCurrent(seq)) points.value = []
-  } finally {
-    if (isCurrent(seq)) pointsLoading.value = false
-  }
-}
-
-/**
- * BUG-A: 设备选中值可能在「非用户操作」时被写入——共享调试目标
- * （useDebugTargets）在设备列表就绪后会把未选中的状态回退为第一台设备。
- * 此时模板上的 @change 不会触发，点位下拉框就会一直空着（用户看到「无点位可选」）。
- * 统一用 watch 驱动：用户切换、共享目标回退、失效清空都走同一条加载逻辑。
- */
-watch(selectedDevice, (id) => { void onDeviceChange(id || '') }, { immediate: true })
+})
 
 function onPointChange() {
   currentValue.value = '—'
@@ -214,6 +177,8 @@ function onPointChange() {
   // 切换点位时清空写入值，避免上一轮输入被误用到新点位
   writeValue.value = null
 }
+// 全局条改选点位不会触发原组件的 @change，这里用 watch 覆盖所有改选路径。
+watch(selectedPoint, () => onPointChange())
 
 async function doRead() {
   if (!selectedPoint.value) return
@@ -378,7 +343,6 @@ function exportLogs() {
   ElMessage.success(`已导出 ${logs.value.length} 条操作记录`)
 }
 
-onMounted(loadDevices)
 </script>
 
 <style scoped src="./Tester.css"></style>

@@ -7,32 +7,17 @@
         <SectionHeader title="选择诊断点位" icon="Search" />
       </template>
       <el-form :inline="true">
-        <!-- N6: 先按设备筛选，再选点位。原实现只有一个全局点位下拉，点位多时
-             根本无法定位到目标设备下的点位。 -->
-        <el-form-item label="设备">
-          <el-select
-            v-model="selectedDevice"
-            filterable
-            clearable
-            placeholder="全部设备"
-            style="width: 220px"
-            :loading="loadingDevices"
-          >
-            <el-option v-for="d in devices" :key="d.id" :label="`${d.name} (${d.id})`" :value="d.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="点位">
-          <el-select
-            v-model="selectedPoint"
-            filterable
-            placeholder="选择要诊断的点位 ID"
-            style="width: 300px"
-            :loading="loadingPoints"
-            no-data-text="该设备下还没有点位"
-          >
-            <el-option v-for="p in points" :key="p.id" :label="`${p.name || p.id} (${p.id})`" :value="p.id" />
-          </el-select>
-        </el-form-item>
+        <!-- 设备/点位选择已上移到全局会话条；这里只保留诊断动作与跳转，
+             避免同一页出现两组目标下拉。 -->
+        <el-alert
+          v-if="pointsError"
+          type="error"
+          :closable="false"
+          show-icon
+          class="points-load-error"
+          title="点位加载失败"
+          description="未能读取当前设备的点位，请检查设备连接或稍后重试；不会把加载失败误判为「该设备没有点位」。"
+        />
         <el-form-item>
           <el-button type="primary" :loading="diagnosing" :disabled="!selectedPoint" @click="runDiagnosis">
             <el-icon><VideoPlay /></el-icon> 开始诊断
@@ -54,12 +39,18 @@
         @action="goDevices"
       />
       <EmptyState
-        v-else-if="selectedDevice && !loadingPoints && !points.length"
+        v-else-if="selectedDevice && !loadingPoints && !points.length && !pointsError"
         class="diag-empty"
         :description="`设备「${selectedDevice}」下还没有点位，诊断无从取样。请先到点位管理为该设备新增点位。`"
         action-text="去点位管理新增"
         :image-size="64"
         @action="goPoints"
+      />
+      <EmptyState
+        v-else-if="!selectedDevice"
+        class="diag-empty"
+        description="请先在页面顶部的「当前目标」中选择要诊断的设备与点位。"
+        :image-size="64"
       />
     </el-card>
 
@@ -131,35 +122,31 @@ import { useRouter } from 'vue-router'
 import { VideoPlay, CircleCheck, CircleClose, Warning, Clock } from '@element-plus/icons-vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { diagnosePointView as diagnose, type DiagResultView as DiagResult, type DiagStepStatus } from '@/api/diagnostics/view'
-import { listPoints } from '@/api/acquisition/points'
 import { formatDateTime } from '@/utils/time/datetime'
 import { useObjectSession } from '@/composables/acquisition/useObjectSession'
 import { historyLink, logsLink, packetCaptureLink, pointsSessionLink } from '@/utils/ui/sessionLink'
 import { devicesLink } from '@/router/links'
-import { useRequestGuard } from '@/composables/core/useRequestGuard'
-import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
-import type { PointConfig } from '@/api/types'
-
-// GET 读操作（listDevices / listPoints）的 catch 统一走 showToast：拦截器已对
-// GET 弹过全局通知并打标记，showToast 据此跳过重复提示。
-const { showToast } = useErrorDisplay()
 
 /**
  * 诊断目标是单个点位（设备 → 点位两级），直接复用统一对象会话：
  * device / point 写进地址栏，刷新或从健康评分等处深链跳回时仍停在同一目标。
  */
-const { devices, device: selectedDevice, point: selectedPoint, loading: loadingDevices } = useObjectSession()
+const {
+  devices,
+  device: selectedDevice,
+  point: selectedPoint,
+  points,
+  pointsLoading: loadingPoints,
+  pointsError,
+  loading: loadingDevices,
+} = useObjectSession()
 const router = useRouter()
-const points = ref<PointConfig[]>([])
-const loadingPoints = ref(false)
 const diagnosing = ref(false)
 const result = ref<DiagResult | null>(null)
 const activeStep = ref(0)
 const { isUnmounted } = useUnmountedGuard()
 let stepTimer: ReturnType<typeof setTimeout> | null = null
-// 点位请求序号守卫：切换设备时丢弃过期响应
-const pointsGuard = useRequestGuard()
 
 function clearStepTimer() {
   if (stepTimer) {
@@ -169,48 +156,11 @@ function clearStepTimer() {
 }
 
 /**
- * N6: 设备筛选 → 点位联动。
- *
- * 诊断只针对单个点位，而点位是「设备 → 点位」两级结构。原实现直接铺开一个全局
- * 点位下拉（且用的是写死的示例点位），现场设备一多就无法定位。这里改为先选设备，
- * 再加载该设备下的真实点位。
- *
- * 竞态守卫：快速切换设备时，旧设备的 listPoints 响应可能后到 → 点位下拉会显示
- * A 设备的点位，而上方选中的是 B 设备；随后做的诊断会作用在错误的点位上。
+ * 设备切换后作废旧诊断结果：结果属于上一个点位，不能继续显示在新目标下面。
+ * 点位列表加载、过期响应丢弃与失效点位清理已由 useObjectSession 统一负责。
  */
-async function loadPointsForDevice(deviceId: string) {
-  const seq = pointsGuard.next()
-  points.value = []
-  if (!deviceId) return
-  loadingPoints.value = true
-  try {
-    const data = await listPoints(deviceId)
-    if (!pointsGuard.isCurrent(seq)) return
-    points.value = data
-  } catch (e) {
-    if (pointsGuard.isCurrent(seq)) showToast(e, '加载设备点位失败')
-  } finally {
-    if (pointsGuard.isCurrent(seq)) loadingPoints.value = false
-  }
-}
-
-/**
- * 设备变化（用户改选或 URL 深链还原）→ 清空旧点位并加载该设备点位。
- * 首次挂载（prev 为 undefined）不清空 URL 里已带的点位，保证深链可直达。
- */
-watch(selectedDevice, (id, prev) => {
-  if (prev !== undefined && id !== prev) {
-    selectedPoint.value = ''
-    result.value = null
-  }
-  void loadPointsForDevice(id)
-}, { immediate: true })
-
-// 点位不属于当前设备时清掉，避免深链把别的设备的点位带进来
-watch(points, (list) => {
-  if (selectedPoint.value && !list.some((p) => p.id === selectedPoint.value)) {
-    selectedPoint.value = ''
-  }
+watch(selectedDevice, () => {
+  result.value = null
 })
 
 function goDevices() {

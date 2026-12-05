@@ -21,45 +21,31 @@
       </template>
     </DataTable>
 
-    <!-- 新建模板对话框 -->
-    <el-dialog :close-on-click-modal="false" v-model="showCreate" :title="editing ? '编辑设备模板' : '新建设备模板'" width="1080px" :before-close="createGuard.beforeClose" @close="form.name = ''; form.description = ''; form.points = []">
-      <el-form label-width="100px">
-        <el-form-item label="模板名称"><el-input v-model="form.name" placeholder="请输入模板名称" /></el-form-item>
-        <!-- 模板是随文件分发的 JSON，说明写在这里能跟着文件走（适配固件/接线要求/变比须知） -->
-        <el-form-item label="描述">
-          <el-input v-model="form.description" placeholder="适配型号、固件版本、接线与变比注意事项（可留空）" />
-        </el-form-item>
-        <el-form-item label="协议"><ProtocolSelector v-model="form.protocol" /></el-form-item>
-        <el-form-item label="默认采集周期">
-          <!-- 与其他页面的周期字段统一用「数字 + 单位」，避免用户在分钟/秒之间自己换算 -->
-          <DurationSelect v-model="form.defaultInterval" :min="1" :max="3600" :units="['s', 'min']" unit-width="82px" />
-          <span class="tpl-hint">设备未单独配置采集周期时使用该值</span>
-        </el-form-item>
-        <el-form-item label="点位列表">
-          <div class="point-list">
-            <div v-for="(p, i) in form.points" :key="p._uid" class="point-row">
-              <el-input v-model="p.name" placeholder="名称" style="width: 120px" />
-              <el-input v-model="p.address" placeholder="0 基偏移" style="width: 96px" />
-              <!-- 功能码决定读哪个区（保持/输入/线圈/离散），也决定列表展示地址的区段 -->
-              <el-select v-model="p.function_code" style="width: 128px">
-                <el-option v-for="fc in FUNCTION_CODES" :key="fc.value" :label="fc.label" :value="fc.value" />
-              </el-select>
-              <el-select v-model="p.data_type" style="width: 92px">
-                <el-option v-for="t in DATA_TYPES" :key="t" :label="t" :value="t" />
-              </el-select>
-              <!-- 单位纯下拉：与点位表单共用清单，禁止自定义同义写法 -->
-              <el-select v-model="p.unit" filterable clearable placeholder="单位" style="width: 96px">
-                <el-option v-for="u in unitChoices(p.unit)" :key="u" :label="u" :value="u" />
-              </el-select>
-              <!-- 变比留空=不启用；电流/功率/电量吃 CT，电压/功率/电量吃 PT -->
-              <el-input-number v-model="p.ct_ratio" :min="0" :controls="false" placeholder="CT" style="width: 84px" />
-              <el-input-number v-model="p.pt_ratio" :min="0" :controls="false" placeholder="PT" style="width: 84px" />
-              <el-button size="small" type="danger" link @click="form.points.splice(i, 1)">删除</el-button>
-            </div>
-            <el-button size="small" @click="addPoint"><el-icon><Plus /></el-icon> 新增点位</el-button>
-          </div>
-        </el-form-item>
-      </el-form>
+    <!-- 宽屏：模板点位多，第三栏内按行折行编辑，可与模板清单对照 -->
+    <SideInspector
+      v-if="inspectorMode && showCreate"
+      :title="editing ? '编辑设备模板' : '新建设备模板'"
+      subtitle="点位较多时可在检查器内滚动；模板保存后可用于批量创建设备"
+      @close="closeEditor"
+    >
+      <DeviceTemplateForm :form="form" @add-point="addPoint" @remove-point="removePoint" />
+      <template #footer>
+        <el-button @click="closeEditor">取消</el-button>
+        <el-button type="primary" :loading="creating" :disabled="creating" @click="save">{{ editing ? '保存' : '创建' }}</el-button>
+      </template>
+    </SideInspector>
+
+    <!-- 窄屏保留宽弹窗；关闭时清空草稿，行为与旧实现一致 -->
+    <el-dialog
+      v-if="!inspectorMode"
+      :close-on-click-modal="false"
+      v-model="showCreate"
+      :title="editing ? '编辑设备模板' : '新建设备模板'"
+      width="1080px"
+      :before-close="createGuard.beforeClose"
+      @close="form.name = ''; form.description = ''; form.points = []"
+    >
+      <DeviceTemplateForm :form="form" @add-point="addPoint" @remove-point="removePoint" />
       <template #footer>
         <el-button @click="createGuard.close">取消</el-button>
         <el-button type="primary" :loading="creating" :disabled="creating" @click="save">{{ editing ? '保存' : '创建' }}</el-button>
@@ -80,12 +66,11 @@ import {
   listTemplates, saveTemplate, deleteTemplate,
   type DeviceTemplate, type TemplatePoint,
 } from '@/api/acquisition/templates'
-import ProtocolSelector from '@/components/industrial/ProtocolSelector.vue'
-import DurationSelect from '@/components/industrial/DurationSelect.vue'
-import { DATA_TYPES } from '@/composables/devices/decodeParams'
-import { unitChoices } from '@/composables/devices/useUnits'
 import { formatDateTime } from '@/utils/time/datetime'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
+import { useInspectorMode } from '@/composables/core/useInspector'
+import SideInspector from '@/views/layout/SideInspector.vue'
+import DeviceTemplateForm from './DeviceTemplateForm.vue'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 
 /** 表单点位类型：在 API TemplatePoint 基础上补充表单所需字段 */
@@ -109,14 +94,6 @@ interface FormPoint extends TemplatePoint {
 
 /** 表单内 uid 计数器（只增不减，删除行不影响已有 uid） */
 let formPointUid = 0
-
-/** Modbus 功能码：区段决定读请求类型，也决定列表展示地址的首位 */
-const FUNCTION_CODES = [
-  { value: 3, label: '03 保持寄存器' },
-  { value: 4, label: '04 输入寄存器' },
-  { value: 1, label: '01 线圈' },
-  { value: 2, label: '02 离散输入' },
-]
 
 const templates = ref<DeviceTemplate[]>([])
 const loading = ref(false)
@@ -152,8 +129,19 @@ function emptyForm() {
 
 const form = reactive(emptyForm())
 
-// 新建设备模板弹窗未保存修改守卫：X/ESC/取消时若有改动先确认（source 含 points 数组，JSON 序列化对比）
+// 模板编辑未保存修改守卫：弹窗 X/ESC 与检查器取消/关闭共用同一基线。
 const createGuard = useDialogDirtyGuard(showCreate, () => form)
+const inspectorMode = useInspectorMode()
+
+/** 检查器没有 el-dialog 的 @close 钩子，用户确认放弃后需显式清空草稿。 */
+async function closeEditor(): Promise<void> {
+  await createGuard.close()
+  if (!showCreate.value) Object.assign(form, emptyForm())
+}
+
+function removePoint(index: number): void {
+  form.points.splice(index, 1)
+}
 
 // 模板表统一走 DataTable：列顺序/宽度与迁移前保持一致
 const tplColumns: ColumnDef<DeviceTemplate>[] = [
@@ -310,7 +298,4 @@ onMounted(load)
 <style scoped>
 .dev-tpl { padding: 0px; }
 .top-bar { display: flex; gap: 8px; margin-bottom: 12px; }
-.point-list { display: flex; flex-direction: column; gap: 6px; width: 100%; }
-.point-row { display: flex; gap: 6px; align-items: center; }
-.tpl-hint { margin-left: 10px; color: var(--text-secondary); font-size: 0.75rem; }
 </style>

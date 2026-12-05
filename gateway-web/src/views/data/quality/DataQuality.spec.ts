@@ -316,7 +316,7 @@ describe('DataQuality 质量概览', () => {
     })
     expect(routerPush).toHaveBeenNthCalledWith(3, {
       name: 'SystemHub',
-      query: { tab: 'logs', filter: 'p2', level: 'error' },
+      query: { tab: 'logs', sub: 'realtime', filter: 'p2', level: 'error' },
     })
   })
 })

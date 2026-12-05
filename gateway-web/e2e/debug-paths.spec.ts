@@ -179,7 +179,7 @@ test('点位读写：读取回显 → 写入二次确认 → 写入结果回显'
   })
 
   await loginViaForm(page)
-  await page.goto('/acquisition/tester')
+  await page.goto('/acquisition/console?tab=tester')
 
   // 选设备 → 选点位（能力徽标随协议声明出现）
   await page.locator('.el-select__wrapper').nth(0).click()

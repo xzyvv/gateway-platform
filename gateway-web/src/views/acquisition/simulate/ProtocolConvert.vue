@@ -17,70 +17,49 @@
       @empty-action="openCreate"
     />
 
-    <el-dialog v-model="showForm" :title="isEdit ? '编辑转换规则' : '新建转换规则'" width="560px" :before-close="formGuard.beforeClose">
-      <el-form ref="formRef" :model="form" :rules="formRules" label-width="100px">
-        <el-form-item label="规则名称" prop="name"><el-input v-model="form.name" placeholder="请输入规则名称" /></el-form-item>
-        <el-form-item label="源协议">
-          <!-- 源协议属于采集侧，与点位/设备共用同一份协议注册表（protocolMeta） -->
-          <ProtocolSelector v-model="form.sourceProto" aria-label="源协议" />
-        </el-form-item>
-        <el-form-item label="源点位 ID" prop="sourcePointId">
-          <!-- 运行时按 ID 精确匹配：手填错一个字符，规则会静默不生效，故改为从配置点位里选 -->
-          <el-select
-            v-model="form.sourcePointId"
-            filterable
-            allow-create
-            default-first-option
-            :loading="pointsLoading"
-            placeholder="选择采集点位（运行时按 ID 匹配）"
-            style="width:100%"
-            @change="onSourcePointChange"
-          >
-            <el-option v-for="o in sourcePointOptions" :key="o.value" :label="o.label" :value="o.value" />
-          </el-select>
-          <div v-if="!pointsLoading && points.length === 0" class="preview-tip">
-            未读取到点位清单，请先在「设备 → 点位」中创建采集点位；也可直接输入已有 ID。
-          </div>
-        </el-form-item>
-        <el-form-item label="源点位名称"><el-input v-model="form.sourcePointName" placeholder="展示名称（可选）" /></el-form-item>
-        <el-form-item label="目标协议">
-          <!-- 目标协议是上行通道（MQTT / Modbus TCP 等），与南向协议注册表不是同一命名空间，保留独立清单 -->
-          <el-select v-model="form.targetProto" style="width:100%"><el-option v-for="(l,k) in PROTO_LABEL" :key="k" :label="l" :value="k" /></el-select>
-        </el-form-item>
-        <el-form-item label="目标标签"><el-input v-model="form.targetTag" placeholder="如 factory/line1/temp" /></el-form-item>
-        <el-form-item label="转换方式">
-          <el-radio-group v-model="form.transform">
-            <el-radio value="raw">原值</el-radio>
-            <el-radio value="linear">线性变换</el-radio>
-            <el-radio value="enum">枚举</el-radio>
-          </el-radio-group>
-        </el-form-item>
-        <template v-if="form.transform === 'linear'">
-          <el-form-item label="缩放系数"><el-input-number v-model="form.scale" :step="0.001" controls-position="right" /></el-form-item>
-          <el-form-item label="偏移量"><el-input-number v-model="form.offset" :step="0.001" controls-position="right" /></el-form-item>
-        </template>
-        <template v-if="form.transform === 'enum'">
-          <el-form-item label="枚举映射" prop="enumMap">
-            <div v-for="(m, i) in form.enumMap" :key="i" style="display:flex;gap:8px;margin-bottom:6px">
-              <el-input v-model="m.key" placeholder="值" style="width:100px" />
-              <el-input v-model="m.label" placeholder="标签" style="width:160px" />
-              <el-button type="danger" link @click="form.enumMap!.splice(i,1)">删除</el-button>
-            </div>
-            <el-button size="small" link @click="form.enumMap!.push({key:'',label:''})">新增</el-button>
-          </el-form-item>
-        </template>
-        <el-form-item label="状态"><el-switch v-model="form.enabled" /></el-form-item>
-        <el-form-item label="本地试跑">
-          <div class="preview">
-            <el-input v-model="previewRaw" placeholder="输入采集原始值" style="width: 160px" />
-            <span class="preview-arrow">→</span>
-            <strong class="preview-out">{{ previewResult }}</strong>
-          </div>
-          <div class="preview-tip">
-            仅在本页按当前表单参数即时换算，用于确认规则填得对不对；网关运行时以后端同一口径执行，本页不发请求、也不改动上行数据。
-          </div>
-        </el-form-item>
-      </el-form>
+    <!-- 宽屏：枚举映射与本地试跑需要对照规则列表，放第三栏常驻编辑 -->
+    <SideInspector
+      v-if="inspectorMode && showForm"
+      :title="isEdit ? '编辑转换规则' : '新建转换规则'"
+      subtitle="保存前可在表单末尾用原始值本地试跑"
+      @close="formGuard.close()"
+    >
+      <ProtocolConvertForm
+        ref="formRef"
+        :form="form"
+        :rules="formRules"
+        :points="points"
+        :points-loading="pointsLoading"
+        :source-point-options="sourcePointOptions"
+        :preview-result="previewResult"
+        v-model:preview-raw="previewRaw"
+        @source-point-change="onSourcePointChange"
+      />
+      <template #footer>
+        <el-button @click="formGuard.close">取消</el-button>
+        <el-button type="primary" :loading="submitting" :disabled="submitting" @click="save">保存</el-button>
+      </template>
+    </SideInspector>
+
+    <!-- 窄屏保留弹窗；表单与校验规则共用 -->
+    <el-dialog
+      v-if="!inspectorMode"
+      v-model="showForm"
+      :title="isEdit ? '编辑转换规则' : '新建转换规则'"
+      width="560px"
+      :before-close="formGuard.beforeClose"
+    >
+      <ProtocolConvertForm
+        ref="formRef"
+        :form="form"
+        :rules="formRules"
+        :points="points"
+        :points-loading="pointsLoading"
+        :source-point-options="sourcePointOptions"
+        :preview-result="previewResult"
+        v-model:preview-raw="previewRaw"
+        @source-point-change="onSourcePointChange"
+      />
       <template #footer>
         <el-button @click="formGuard.close">取消</el-button>
         <el-button type="primary" :loading="submitting" :disabled="submitting" @click="save">保存</el-button>
@@ -92,15 +71,17 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, nextTick, h, Fragment } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElButton, ElSwitch, ElTag, ElTooltip, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage, ElButton, ElSwitch, ElTag, ElTooltip, type FormRules } from 'element-plus'
 import { confirmDelete } from '@/utils/ui/confirm'
 import {Plus, Refresh} from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn } from '@/composables/core/commonColumns'
 import { listConvertRules, createConvertRule, updateConvertRule, deleteConvertRule, toggleConvertRule, PROTO_LABEL, type ConvertRule } from '@/api/protocolTools'
-import ProtocolSelector from '@/components/industrial/ProtocolSelector.vue'
 import { getConfig } from '@/api/uplink/config'
 import type { PointConfig } from '@/api/types'
+import { useInspectorMode } from '@/composables/core/useInspector'
+import SideInspector from '@/views/layout/SideInspector.vue'
+import ProtocolConvertForm from './ProtocolConvertForm.vue'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 
@@ -194,7 +175,7 @@ const previewResult = computed(() => {
  * transform=enum 时 enum_map 非空且每项 key 为有限数值、label 非空。
  * （target_tag 后端未强校验，故前端也不拦，避免拦掉后端允许的用法）
  */
-const formRef = ref<FormInstance>()
+const formRef = ref<InstanceType<typeof ProtocolConvertForm>>()
 /** 枚举项 key 必须是有限数值（后端按数值匹配），空串/非数字均拦截 */
 function validateEnumKey(_rule: unknown, value: { key: string; label: string }[], cb: (e?: Error) => void) {
   // 仅「枚举」转换方式才要求 enum_map 合法；其余方式不提交 enum_map，不参与校验
@@ -214,8 +195,9 @@ const formRules: FormRules = {
   enumMap: [{ validator: validateEnumKey, trigger: 'change' }],
 }
 
-// 弹窗未保存修改守卫：X/ESC/取消关闭前对比基线，有改动先确认
+// 未保存修改守卫：弹窗 X/ESC 与检查器取消/关闭共用同一基线
 const formGuard = useDialogDirtyGuard(showForm, () => form)
+const inspectorMode = useInspectorMode()
 
 function tfLabel(t: string) { return { raw: '原值', linear: '线性变换', enum: '枚举' }[t] || t }
 function protoLabel(p: string): string {
@@ -347,8 +329,4 @@ onMounted(async () => {
 .pc { padding: 16px; }
 .hint { margin: 4px 0 12px; font-size: 12px; color: var(--el-text-color-secondary); }
 .top-bar { margin-bottom: 12px; display: flex; gap: 8px; }
-.preview { display: flex; align-items: center; gap: 10px; }
-.preview-arrow { color: var(--el-text-color-secondary); }
-.preview-out { color: var(--el-color-primary); }
-.preview-tip { margin-top: 4px; font-size: 12px; line-height: 1.5; color: var(--el-text-color-secondary); }
 </style>

@@ -1,8 +1,8 @@
 <template>
   <div class="addr-map">
     <div class="control-bar">
-      <BusSelect v-model="selectedBus" :options="busOptions" :width="200" aria-label="选择总线" @change="loadMap" />
-      <el-select v-model="selectedSlave" placeholder="选择从站" aria-label="选择从站" style="width: 140px" @change="loadMap">
+      <!-- 总线由全局会话条统一选择；切换总线时重算该总线下的从站列表 -->
+      <el-select v-model="selectedSlave" placeholder="选择从站" aria-label="选择从站" style="width: 140px">
         <el-option v-for="s in slaves" :key="s" :label="`从站 ${s}`" :value="s" />
       </el-select>
       <el-select v-model="regType" aria-label="寄存器类型" style="width: 160px">
@@ -65,19 +65,16 @@
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted } from 'vue'
+import { ref, computed, onMounted, watch } from 'vue'
 import {Refresh} from '@element-plus/icons-vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { DRAWER_SIZE_MD } from '@/composables/core/drawerSizes'
-import BusSelect, { type BusOption } from '@/components/industrial/BusSelect.vue'
 import { getConfig } from '@/api/uplink/config'
 import { extractErrorMessage } from '@/utils/error/errorHandler'
+import { useDebugTargets } from '@/composables/acquisition/useDebugTargets'
 import type { PointConfig } from '@/api/types'
 
-const buses = ref<string[]>([])
-/** 总线名直接当选项（本图只画占用情况，不需要协议附加信息） */
-const busOptions = computed<BusOption[]>(() => buses.value.map((b) => ({ label: b, value: b })))
-const selectedBus = ref('')
+const { selectedBus } = useDebugTargets()
 const slaves = ref<number[]>([])
 const selectedSlave = ref<number | null>(null)
 const regType = ref<'holding' | 'input' | 'coils' | 'discrete'>('holding')
@@ -137,17 +134,31 @@ async function loadMap() {
   try {
     const cfg = await getConfig()
     points.value = cfg.points || []
-    const busSet = new Set(points.value.map((p) => p.bus))
-    buses.value = [...busSet]
-    if (!selectedBus.value && buses.value.length) selectedBus.value = buses.value[0]!
-    const slaveSet = new Set(points.value.filter((p) => p.bus === selectedBus.value).map((p) => p.slave_id).filter((s): s is number => s != null))
-    slaves.value = [...slaveSet].sort((a, b) => a - b)
+    updateSlaves()
   } catch (e) {
     // 清空绘制底图并显式告知失败：既不能用过期占用误导，也不能放任「全空闲」让人照空位建点
     points.value = []
     loadError.value = `配置读取失败：${extractErrorMessage(e)}`
   }
 }
+
+/** 从站选项随当前总线变化；若原选中从站不在新总线上则清空，避免画出空图 */
+function updateSlaves(): void {
+  const slaveSet = new Set(
+    points.value
+      .filter((p) => p.bus === selectedBus.value)
+      .map((p) => p.slave_id)
+      .filter((s): s is number => s != null),
+  )
+  slaves.value = [...slaveSet].sort((a, b) => a - b)
+  if (selectedSlave.value != null && !slaves.value.includes(selectedSlave.value)) {
+    selectedSlave.value = null
+  }
+}
+
+// 全局会话改选总线：更新该总线下的从站选项。
+// 占用格是 computed，会随 selectedBus / selectedSlave 自动重算，无需重新请求配置。
+watch(selectedBus, updateSlaves)
 
 onMounted(loadMap)
 </script>

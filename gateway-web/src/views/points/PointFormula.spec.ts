@@ -28,6 +28,14 @@ vi.mock('@/composables/core/useErrorDisplay', () => ({ useErrorDisplay: () => ({
 vi.mock('@/composables/core/useDialogDirtyGuard', () => ({
   useDialogDirtyGuard: () => ({ beforeClose: () => {}, close: closeDialog }),
 }))
+const inspectorEnabled = vi.hoisted(() => ({ value: false }))
+vi.mock('@/composables/core/useInspector', async () => {
+  const { ref } = await import('vue')
+  return {
+    useInspectorMode: () => ref(inspectorEnabled.value),
+    useInspectorPresence: () => {},
+  }
+})
 vi.mock('@/api/acquisition/pointsOps', () => ({
   listVirtualPointsView: (...a: unknown[]) => listVirtualPointsView(...a),
   createVirtualPointView: (...a: unknown[]) => createVirtualPointView(...a),
@@ -129,6 +137,7 @@ async function fillForm(
 describe('PointFormula 虚拟点位', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    inspectorEnabled.value = false
     listVirtualPointsView.mockResolvedValue(POINTS)
     createVirtualPointView.mockResolvedValue(undefined)
     updateVirtualPointView.mockResolvedValue(undefined)
@@ -163,6 +172,18 @@ describe('PointFormula 虚拟点位', () => {
     const table = wrapper.findAllComponents(DataTable)[0]!
     expect((table.props() as unknown as { loading: boolean }).loading).toBe(false)
     expect(showToast).toHaveBeenCalledWith(new Error('list 500'), '加载虚拟点位失败')
+  })
+
+  it('宽屏新建使用第三栏，公式校验与保存动作仍可用', async () => {
+    inspectorEnabled.value = true
+    const wrapper = mountPage()
+    await settle()
+    await openCreate(wrapper)
+
+    expect(wrapper.find('.side-inspector').exists()).toBe(true)
+    expect(wrapper.find('.dialog-stub').exists()).toBe(false)
+    await fillForm(wrapper, { name: '宽屏公式', formula: '{a} + 1', device: 'dev-1' })
+    expect(button(wrapper, '保存').attributes('disabled')).toBeUndefined()
   })
 
   it('新建弹窗：公式为空时保存禁用，语法错误时给出原因', async () => {

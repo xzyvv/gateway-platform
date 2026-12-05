@@ -34,6 +34,15 @@ vi.mock('@/composables/core/useErrorDisplay', () => ({ useErrorDisplay: () => ({
 vi.mock('@/composables/core/useDialogDirtyGuard', () => ({
   useDialogDirtyGuard: () => ({ beforeClose: () => {}, close: closeGuard }),
 }))
+// 默认窄屏/无 matchMedia：沿用弹窗。宽屏检查器用例通过 hoisted ref 单独打开。
+const inspectorEnabled = vi.hoisted(() => ({ value: false }))
+vi.mock('@/composables/core/useInspector', async () => {
+  const { ref } = await import('vue')
+  return {
+    useInspectorMode: () => ref(inspectorEnabled.value),
+    useInspectorPresence: () => {},
+  }
+})
 
 const routerPush = vi.hoisted(() => vi.fn())
 const listMock = vi.hoisted(() => vi.fn())
@@ -129,10 +138,29 @@ async function setPointRatio(
 describe('DeviceTemplates 设备模板', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    inspectorEnabled.value = false
     listMock.mockResolvedValue(TPL.map((t) => ({ ...t, points: [...(t.points ?? [])] })))
     saveMock.mockResolvedValue({ status: 'ok' })
     deleteMock.mockResolvedValue({ status: 'ok' })
     confirmDeleteMock.mockResolvedValue(true)
+  })
+
+  it('宽屏在第三栏编辑模板，不渲染弹窗；保存仍走同一提交逻辑', async () => {
+    inspectorEnabled.value = true
+    const wrapper = mountPage()
+    await settle()
+    await openCreate(wrapper)
+
+    expect(wrapper.find('.side-inspector').exists()).toBe(true)
+    expect(wrapper.find('.dialog-stub').exists()).toBe(false)
+    expect(wrapper.find('.side-inspector-title').text()).toBe('新建设备模板')
+
+    await setField(wrapper, 0, 'tpl-wide')
+    await setPointField(wrapper, 0, 0, '温度')
+    await button(wrapper, '创建').trigger('click')
+    await settle()
+    expect(saveMock).toHaveBeenCalledTimes(1)
+    expect(saveMock.mock.calls[0]?.[0]).toMatchObject({ name: 'tpl-wide', protocol: 'modbus' })
   })
 
   it('空列表显示空态，并提供「新建模板」入口', async () => {

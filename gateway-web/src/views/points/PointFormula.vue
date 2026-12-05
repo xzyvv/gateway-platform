@@ -25,52 +25,29 @@
       empty-text="暂无虚拟点位"
     />
 
-    <!-- 新建/编辑 -->
-    <el-dialog v-model="showForm" :title="isEdit ? '编辑虚拟点位' : '新建虚拟点位'" width="560px" :before-close="formGuard.beforeClose">
-      <el-form label-width="90px">
-        <el-form-item label="名称"><el-input v-model="form.name" placeholder="请输入虚拟点位名称" /></el-form-item>
-        <el-form-item label="设备">
-          <el-select v-model="form.deviceId" filterable style="width: 100%">
-            <el-option v-for="d in devices" :key="d.id" :label="d.name || d.id" :value="d.id" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="公式">
-          <el-input v-model="form.formula" type="textarea" :rows="3" placeholder="{voltage} * {current} * 0.85" />
-          <div class="formula-help">
-            <el-tag size="small" effect="plain">支持函数：ABS / ROUND / MAX / MIN / SQRT / POW / AVG / CEIL / FLOOR / LOG / EXP / IF</el-tag>
-            <el-tag size="small" effect="plain">点位引用：{point_id}</el-tag>
-            <el-tag size="small" effect="plain">常量：PI / E</el-tag>
-            <el-tag size="small" type="info" effect="plain">LOG 为自然对数；^ 右结合</el-tag>
-          </div>
-        </el-form-item>
-        <el-form-item label="单位">
-          <!-- 与采集点位同源：纯下拉、禁止自定义，避免同义写法导致上行分组混乱 -->
-          <el-select
-            v-model="form.unit"
-            filterable
-            clearable
-            placeholder="选择单位（可留空）"
-            style="width: 100%"
-          >
-            <el-option v-for="u in unitChoices(form.unit)" :key="u" :label="u" :value="u" />
-          </el-select>
-        </el-form-item>
-        <el-form-item label="小数位"><el-input-number v-model="form.decimals" :min="0" :max="6" controls-position="right" /></el-form-item>
-        <el-form-item label="状态">
-          <el-switch v-model="form.enabled" active-text="启用" inactive-text="停用" />
-        </el-form-item>
-        <el-form-item v-if="form.formula" label="引用点位">
-          <div class="refs">
-            <el-tag v-for="r in refs" :key="r" size="small" effect="plain">{{ r }}</el-tag>
-            <el-tag v-if="refs.length === 0" type="info" size="small">无</el-tag>
-          </div>
-        </el-form-item>
-        <el-form-item v-if="form.formula" label="公式校验">
-          <el-tag :type="checkResult.valid ? 'success' : 'danger'" size="small">
-            {{ checkResult.valid ? '语法通过' : checkResult.error }}
-          </el-tag>
-        </el-form-item>
-      </el-form>
+    <!-- 宽屏：公式、引用点与校验结果需要同屏对照，放右侧常驻检查器 -->
+    <SideInspector
+      v-if="inspectorMode && showForm"
+      :title="isEdit ? '编辑虚拟点位' : '新建虚拟点位'"
+      subtitle="公式由网关实时求值；保存前可先看引用点与语法校验"
+      @close="formGuard.close()"
+    >
+      <PointFormulaForm :form="form" :devices="devices" :refs="refs" :check-result="checkResult" />
+      <template #footer>
+        <el-button @click="formGuard.close()">取消</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!checkResult.valid || saving" @click="save">保存</el-button>
+      </template>
+    </SideInspector>
+
+    <!-- 窄屏保留弹窗；表单体与底部动作共用，避免两套校验口径 -->
+    <el-dialog
+      v-if="!inspectorMode"
+      v-model="showForm"
+      :title="isEdit ? '编辑虚拟点位' : '新建虚拟点位'"
+      width="560px"
+      :before-close="formGuard.beforeClose"
+    >
+      <PointFormulaForm :form="form" :devices="devices" :refs="refs" :check-result="checkResult" />
       <template #footer>
         <el-button @click="formGuard.close()">取消</el-button>
         <el-button type="primary" :loading="saving" :disabled="!checkResult.valid || saving" @click="save">保存</el-button>
@@ -85,6 +62,9 @@ import { useRoute } from 'vue-router'
 import { ElButton, ElMessage, ElTag } from 'element-plus'
 import { confirmDelete } from '@/utils/ui/confirm'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
+import { useInspectorMode } from '@/composables/core/useInspector'
+import SideInspector from '@/views/layout/SideInspector.vue'
+import PointFormulaForm from './PointFormulaForm.vue'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import {Plus, Refresh} from '@element-plus/icons-vue'
 import {
@@ -96,7 +76,6 @@ import {
   type VirtualPointViewV,
 } from '@/api/acquisition/pointsOps'
 import { validateFormula, extractPointRefs } from '@/utils/device/formulaEngine'
-import { unitChoices } from '@/composables/devices/useUnits'
 import { virtualPointEvalUi } from '@/utils/health/virtualPointStatus'
 import { listDevices } from '@/api/acquisition/devices'
 import type { ColumnDef } from '@/components/DataTable.vue'
@@ -121,6 +100,8 @@ const checkResult = computed(() => form.formula ? validateFormula(form.formula) 
 // 未保存更改守卫：虚拟点位弹窗。弹窗级拦 X/ESC/取消；scope 桥接路由级注册表，
 // 弹窗开着跳路由 / 切 Hub tab 仍被 router.beforeEach / HubShell 拦截。
 const formGuard = useDialogDirtyGuard(showForm, () => form, { scope: route.path })
+/** 宽屏在第三栏编辑；测试/窄屏由 useInspectorMode 回退原弹窗 */
+const inspectorMode = useInspectorMode()
 
 async function load() {
   loading.value = true
@@ -266,6 +247,4 @@ onMounted(load)
 .formula { font-family: monospace; background: var(--bg-fill); padding: 2px 6px; border-radius: var(--radius-small); font-size: 0.75rem; }
 .value { font-weight: 600; color: var(--color-primary); }
 .error { color: var(--text-danger); font-size: 0.75rem; }
-.formula-help { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 6px; }
-.refs { display: flex; gap: 4px; flex-wrap: wrap; }
 </style>

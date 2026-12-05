@@ -7,7 +7,6 @@
         <StepSequencePanel
           v-model:stop-on-fail="stopOnFail"
           :bus-options="busOptions"
-          :bus-loading="loading"
           :outcomes="outcomes"
           :running="running"
           :running-step-id="runningStepId"
@@ -74,7 +73,7 @@ import StepSequencePanel from './components/StepSequencePanel.vue'
 import StepRunLogPanel from './components/StepRunLogPanel.vue'
 import { errorLabel, type RunLog, type StepOutcome } from './components/stepDebugTypes'
 
-const { selectedBus, busOptions, loading } = useDebugTargets()
+const { selectedBus, busOptions } = useDebugTargets()
 const { showToast, message } = useErrorDisplay()
 const { activeSequence, canUndo, canRedo, undo, redo } = useStepSequences()
 

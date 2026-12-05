@@ -22,8 +22,6 @@
 
     <StepSequenceToolbar
       v-model:stop-on-fail="stopOnFail"
-      :bus-options="busOptions"
-      :bus-loading="busLoading"
       :running="running"
       :outcomes="outcomes"
       :sequences="seqOptions"
@@ -33,7 +31,6 @@
       :seq-name="activeSequence?.name ?? ''"
       :done-count="doneCount"
       :total-count="activeSequence?.steps.length ?? 0"
-      @bus-change="onBusChange"
       @select-sequence="onSelectSequence"
       @rename-sequence="onRenameSequence"
     />
@@ -103,7 +100,7 @@
  *
  * 典型应用场景：报文分步调试页（StepDebug.vue）左栏的「自定义序列」卡片。
  */
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { ArrowDown, Delete, Download, Plus, RefreshLeft, RefreshRight, Upload, VideoPlay } from '@element-plus/icons-vue'
 import { useSharedDebugTarget } from '@/composables/acquisition/useDebugTargets'
@@ -119,10 +116,8 @@ import StepListEditor from './StepListEditor.vue'
 import type { StepOutcome } from './stepDebugTypes'
 
 const props = defineProps<{
-  /** 总线选项 */
+  /** 用于校验序列保存的总线是否仍存在；选择本身由全局会话条负责 */
   busOptions: Array<{ label: string; value: string }>
-  /** 总线选项加载中 */
-  busLoading: boolean
   /** 每步执行结果（主组件维护） */
   outcomes: Record<string, StepOutcome>
   /** 是否正在执行 */
@@ -193,12 +188,13 @@ function applySequenceBus(): void {
   }
 }
 
-function onBusChange(bus: string): void {
-  selectedBus.value = bus
-  if (activeSequence.value) setSequenceBus(activeSequence.value.id, bus)
-  // 换总线后旧结果不再对应当前目标：清进度，日志保留便于对比
+// 总线由全局会话条切换。这里仍把当前总线记进当前序列（序列导出后可复用），
+// 并清掉旧总线对应的执行结果；日志保留便于对比。
+watch(selectedBus, (bus, prev) => {
+  if (bus === prev) return
+  if (activeSequence.value && bus) setSequenceBus(activeSequence.value.id, bus)
   emit('structure-changed')
-}
+})
 
 function onCreateSequence(): void {
   createSequence('新序列', selectedBus.value)

@@ -14,12 +14,18 @@ import { ElMessage } from 'element-plus'
  *   3. 写入必须先过二次确认，且成功后自动复读（现场靠复读确认"真写进去了"）。
  */
 
-const { readOnce, writeOnce, confirmPointWrite, selectedDeviceId, listDevices, listPoints, listProtocolCapabilities, getProtocolDiag, getPackets } =
+const { readOnce, writeOnce, confirmPointWrite, session, listDevices, listPoints, listProtocolCapabilities, getProtocolDiag, getPackets } =
   vi.hoisted(() => ({
     readOnce: vi.fn(),
     writeOnce: vi.fn(),
     confirmPointWrite: vi.fn(),
-    selectedDeviceId: { value: '' },
+    // 共享会话现在还向 Tester 提供 devices/points（设备下拉与点位加载已上移）
+    session: {
+      device: null as unknown as { value: string },
+      point: null as unknown as { value: string },
+      devices: null as unknown as { value: unknown[] },
+      points: null as unknown as { value: unknown[] },
+    },
     listDevices: vi.fn(),
     listPoints: vi.fn(),
     listProtocolCapabilities: vi.fn(),
@@ -50,9 +56,18 @@ vi.mock('@/composables/data/usePointWrite', () => ({
 }))
 vi.mock('@/composables/acquisition/useObjectSession', async () => {
   // 统一对象会话：真实实现会在设备列表就绪后回退到第一台设备，这里直接给
-  // 「已选中 dev-1」这一稳定前提，让测试聚焦在读写行为本身
+  // 「已选中 dev-1」这一稳定前提，让测试聚焦在读写行为本身。
+  // 选择动作改由测试直接写 session.point（等价于用户操作全局会话条）。
   const { ref } = await vi.importActual<typeof import('vue')>('vue')
-  return { useObjectSession: () => ({ device: ref('dev-1'), point: ref('') }) }
+  session.device = ref('dev-1')
+  session.point = ref('')
+  // 工厂在模块常量初始化前执行，这里直接写字面量，不能引用下方的 DEVICE/POINT
+  session.devices = ref([{ id: 'dev-1', name: '现场从站', bus: 'bus-1', protocol: 'modbus' }])
+  session.points = ref([{ id: 'p-1', name: '温度', device_id: 'dev-1', bus: 'bus-1', protocol: 'modbus', data_type: 'int16' }])
+  return {
+    useObjectSession: () => session,
+    useSharedPointTarget: () => session.point,
+  }
 })
 
 import Tester from './Tester.vue'
@@ -87,10 +102,9 @@ async function mountPage() {
   return wrapper
 }
 
-/** 选中点位（设备已由共享调试目标选中） */
-async function selectDeviceAndPoint(wrapper: ReturnType<typeof mount>) {
-  wrapper.findComponent(DevicePointSelector).vm.$emit('update:selectedPoint', 'p-1')
-  wrapper.findComponent(DevicePointSelector).vm.$emit('point-change')
+/** 选中点位：设备/点位下拉已上移到全局会话条，这里直接改共享会话 */
+async function selectDeviceAndPoint(_wrapper: ReturnType<typeof mount>) {
+  session.point.value = 'p-1'
   await settle()
 }
 
@@ -103,7 +117,10 @@ describe('Tester 点位读写', () => {
     // 协议能力是模块级单例：清掉上一条用例灌进去的快照，否则本用例的 mock 返回值不会被重新请求
     resetProtocolCapsCache()
     vi.clearAllMocks()
-    selectedDeviceId.value = ''
+    session.device.value = 'dev-1'
+    session.point.value = ''
+    session.devices.value = [DEVICE]
+    session.points.value = [POINT]
     listDevices.mockResolvedValue([DEVICE])
     listPoints.mockResolvedValue([POINT])
     listProtocolCapabilities.mockResolvedValue([{ name: 'modbus', capabilities: CAPS }])
@@ -114,9 +131,9 @@ describe('Tester 点位读写', () => {
     confirmPointWrite.mockResolvedValue(true)
   })
 
-  it('加载设备与协议能力：能力声明决定是否放行写入入口', async () => {
+  it('协议能力由共享设备推导：能力声明决定是否放行写入入口', async () => {
     const wrapper = await mountPage()
-    expect(listDevices).toHaveBeenCalled()
+    // 设备列表改由 useDebugTargets 统一加载，Tester 不再自行 listDevices
     expect(listProtocolCapabilities).toHaveBeenCalled()
     expect(wrapper.findComponent(WriteSection).props('supportsWrite')).toBe(true)
     expect(wrapper.findComponent(DevicePointSelector).props('supportsDiag')).toBe(true)
