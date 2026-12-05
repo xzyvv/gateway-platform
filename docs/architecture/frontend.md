@@ -113,7 +113,7 @@ gateway-web/src/
 ### 3.5 E2E 冒烟（Playwright）
 
 - 运行：`npm run e2e` 一条命令，webServer 自动编排**空配置 gatewayd**（`scripts/e2e/start-gateway.mjs`：临时目录写配置 + /health/live 轮询 + 退出清理）与 **vite dev server :5199**，测试结束自动回收；
-- 范围（DOC-F1 修订，2026-11-23）：仅 chromium、串行（workers=1）、retries=0；用例已扩展为 4 个 spec（`smoke` / `routes-deep` / `write-flows` / `debug-paths`），覆盖只读冒烟（栈健康 / 登录 / 路由巡游 / 登出）+ 写链路（配置保存 / 点位增删 / 点位读写 / 协议调试台能力门控）。暗色持久化与 404/降级路由已由 vitest 完全覆盖，e2e 只保留「真实浏览器 + 真实后端」才能验证的链路。写操作均针对 E2E 隔离网关，不碰真实串口 / MQTT / OTA。精确用例数见 `e2e/*.spec.ts` 现场统计；
+- 范围（DOC-F1 修订，2026-11-23；2026-12-05 更新）：仅 chromium、串行（workers=1）、retries=0；核心 spec 为 `smoke` / `routes-deep` / `write-flows` / `debug-paths` / `hub-tabs`，覆盖只读冒烟（栈健康 / 登录 / 路由巡游 / 登出）+ 写链路（配置保存 / 点位增删 / 点位读写 / 采集调试能力门控）。另有 `inspector-session-acceptance.spec.ts`，用前端接口夹具验证全局会话条、宽窄屏第三栏切换、草稿保留和脏表单关闭，不保存业务数据。暗色持久化与 404/降级路由已由 vitest 覆盖；真实后端 e2e 只保留「真实浏览器 + 真实后端」才能验证的链路。写操作均针对 E2E 隔离网关，不碰真实串口 / MQTT / OTA。精确用例数见 `e2e/*.spec.ts` 现场统计；
 - 用例约定：禁止固定 sleep，只用 web-first 断言；定位优先 role / placeholder / 可见文本；浏览器形态下登录页不再触发局域网扫描（`isTauri()` 为 false 时直接跳过 discovery），`e2e/helpers.ts::stubLanDiscovery` 仍拦截 `/health/live` 作为兜底；
 - CI：`.github/workflows/ci.yml` 的 `e2e` job（ubuntu）为**强制门禁**——用例失败即阻塞合并；失败报告 / trace 见 Actions artifact `e2e-playwright-report`（`if: always()` 上传，失败时也能取到现场）。
 
