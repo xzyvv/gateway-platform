@@ -30,6 +30,25 @@
         </el-button>
       </div>
 
+      <el-alert
+        v-if="baselineTruncated"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="对照区间数据已截断，均值、极值和曲线只代表最近返回的一部分"
+      >
+        窗口内共 {{ baselineTotal }} 条，实际返回 {{ baselineReturned }} 条。请缩小对照时间范围，或提高「降采样(秒)」后重新对比。
+      </el-alert>
+      <el-alert
+        v-if="currentTruncated"
+        type="warning"
+        :closable="false"
+        show-icon
+        :title="`当前区间数据也已截断（仅最近 ${currentTruncated.returned} / ${currentTruncated.total} 条），两侧对比口径均不完整`"
+      >
+        当前区间的完整度以主查询提示为准；建议先缩小当前时间范围或提高降采样，再进行对比。
+      </el-alert>
+
       <template v-if="result">
         <div class="cmp-stats">
           <StatCard label="当前均值" :value="currentAvgText" />
@@ -80,6 +99,8 @@ const props = defineProps<{
   downsample: number
   currentStats: { min: string; max: string; avg: string }
   currentData: { timestamp: number; value: number }[]
+  /** 主查询的截断信息；不传表示当前区间未截断（兼容旧调用/单测） */
+  currentTruncation?: { pointId: string; total: number; returned: number } | null
 }>()
 const emit = defineEmits<{ 'update:modelValue': [value: boolean] }>()
 
@@ -127,7 +148,14 @@ watch(
 )
 
 const baseline = ref({ min: '-', max: '-', avg: '-', count: 0 })
+const baselineTruncated = ref(false)
+const baselineTotal = ref(0)
+const baselineReturned = ref(0)
 const result = ref(false)
+// 多点位主查询会取“截断最严重”的点位；只有对比的正是该点位时才能直接套用。
+const currentTruncated = computed(() =>
+  props.currentTruncation?.pointId === props.pointId ? props.currentTruncation : null,
+)
 
 function toNum(v: string): number | null {
   const n = Number(v)
@@ -176,6 +204,10 @@ async function runCompare() {
     })
     rows = res.items ?? []
     baseline.value = computeBaselineStats(rows)
+    // 旧后端可能不带截断字段：只有显式为 true 时才警告，避免误报。
+    baselineTruncated.value = res.truncated === true || res.has_more === true
+    baselineTotal.value = Number(res.total ?? rows.length)
+    baselineReturned.value = Number(res.returned ?? rows.length)
     result.value = true
     await nextTick()
     render()

@@ -166,6 +166,7 @@
       :downsample="query.downsample"
       :current-stats="stats"
       :current-data="history"
+      :current-truncation="truncation"
     />
   </div>
 </template>
