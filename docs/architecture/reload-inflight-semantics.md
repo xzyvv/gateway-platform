@@ -179,6 +179,8 @@ collector，而 collector 持有 `Arc<BusManager>`（工厂签名见
 | U-7 | reload 期间被取消的写事务数量 | **有守护（P2-1）**：新增 `gateway_reload_cancelled_writes_total`（`TxnResponder::Drop` 计取消写）与 `gateway_reload_drain_timeout_total`（`BusManager::close_task` 排空超时）；取消写计数由 U-2 用例断言 |
 
 > **2026-11-26 复核**：P2-1 后 U-2/U-3/U-5/U-6/U-7 已有直接用例，U-4 按决议 A 落地（允许跨代写 + 审计记代次）；**U-4 的端到端断言已补**（API 写审计与 reload 代次推进，见上表）。本表 7 条全部【有守护】，无【部分/无守护】项。
+>
+> **2026-12-05 分诊**：U-3/U-4/U-7 为已确认行为；U-5/U-6 的代码顺序与失败自愈已有测试，但真实串口释放、驱动异常和端口占用恢复仍待真机故障注入。逐条结论见 [08-守护缺口总表 §8.5](../audit-2026-11/08-守护缺口总表.md#85-reload-u3u7)。
 
 ---
 
@@ -192,13 +194,13 @@ collector，而 collector 持有 `Arc<BusManager>`（工厂签名见
 
 ## 7. 待确认项
 
-1. `config-reload-matrix.md:50` 的「落盘失败但内存已新」与 `config_apply.rs:565-570` 的现行顺序不一致，以哪边为准？需要主流程统一修正。
+1. ~~`config-reload-matrix.md` 的「落盘失败但内存已新」与现行顺序不一致~~ **已修正并复核（2026-12-05）**：`persist_then_apply` 采用 prepare → persist → commit，落盘失败时磁盘、内存和运行态都保持旧配置；`docs/config-reload-matrix.md` 的故障表已与实现一致。
 2. ~~串口在途写被 reload 取消时，API 应报 5102（结果未知）还是允许 5101（明确失败）？~~ **已确定（ROI-20）**：
    已下发的在途写报 5102（结果未知），仅未下发的排队事务报 5101。
-3. 变更总线打开失败时，整次保存是否应该失败并回滚？当前是「保留旧实例 + 仍返回成功」（`gateway.rs:440-459`）。
-4. 同一串口在 reload 窗口内被新旧句柄同时打开，在目标部署平台（Linux / Windows）是否可接受？未做真机验证。
-5. 旧 TCP 连接在 reload 后被 detach 的事务是否需要在切换前 drain？当前没有任何等待。
-6. 是否存在「reload 与写并发」的现场故障样本？现有测试只覆盖 reload 失败回滚（`gateway-api/tests/config_reload_atomicity.rs`），没有覆盖 reload 与在途写并发。
+3. ~~变更总线打开失败时，整次保存是否应该失败并回滚？~~ **已按 ROI-12 / U-6 收敛（2026-12-05 复核）**：打开失败会恢复已关闭的旧串口与旧采集组，并返回「配置未生效」错误；不再是「保留旧实例 + 仍返回成功」。真实设备上的恢复可靠性仍按第 4 条做故障注入验收。
+4. **待真机**：同一串口在 reload 窗口内的新旧句柄交接，以及目标部署平台（Linux / Windows）驱动是否及时释放；`close_task` 先于 `open_bus` 已有测试，但不能替代真机验证。
+5. **已确认行为（2026-12-05 复核）**：旧 TCP 在途事务由独立 task 持有、旧 pool 由 Arc 续命，当前不做切换前 drain；`reload_does_not_duplicate_inflight_tcp_write` 已覆盖单次下发。是否需要增加 drain 等待属于新的产品/现场策略，不再是「没有任何测试」的开放缺口。
+6. **待现场样本**：是否存在 reload 与慢写并发的真实故障？当前已有 TCP 在途写与 API 配置代次测试；若现场仍有重复写或连接交叉，应带设备、日志和时序单独复现。
 
 ---
 
