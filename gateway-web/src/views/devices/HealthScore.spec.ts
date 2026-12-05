@@ -263,6 +263,6 @@ describe('HealthScore 设备健康评分', () => {
     await settle()
     await button(wrapper, '查看采集统计').trigger('click')
 
-    expect(routerPush).toHaveBeenCalledWith('/ops?tab=stats-report')
+    expect(routerPush).toHaveBeenCalledWith('/ops?tab=bus-load&sub=stats-report')
   })
 })

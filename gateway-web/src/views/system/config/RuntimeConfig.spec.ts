@@ -3,26 +3,34 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { nextTick } from 'vue'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
+import { confirmDiscardDirty, isScopeDirty } from '@/utils/storage/dirtyGuard'
+
+const routeState = vi.hoisted(() => ({
+  path: '/system/config',
+  query: {} as Record<string, string>,
+}))
 
 const m = vi.hoisted(() => ({
   getConfig: vi.fn(),
   postConfig: vi.fn(async () => ({ status: 'ok' })),
   validateConfig: vi.fn(async () => ({ valid: true, errors: 0, warnings: 0, issues: [] })),
   reloadConfig: vi.fn(async () => ({ status: 'ok', notes: [] })),
-  confirmAction: vi.fn(async () => true),
 }))
 
 // useQueryState 与 CommParamsTab 的折叠区深链需要最小的 route/router 形状。
 vi.mock('vue-router', () => ({
-  useRoute: () => ({ query: {}, path: '/system/config' }),
+  useRoute: () => routeState,
   useRouter: () => ({
-    replace: vi.fn(),
-    currentRoute: { value: { query: {}, path: '/system/config' } },
+    replace: vi.fn(({ query }: { query: Record<string, string> }) => {
+      routeState.query = { ...query }
+    }),
+    currentRoute: { value: routeState },
   }),
 }))
-vi.mock('@/utils/ui/confirm', () => ({ confirmAction: m.confirmAction }))
 vi.mock('@/utils/storage/dirtyGuard', () => ({
   registerDirtyGuard: () => ({ reset: vi.fn(), mark: vi.fn(), unregister: vi.fn() }),
+  confirmDiscardDirty: vi.fn(async () => true),
+  isScopeDirty: vi.fn(() => false),
 }))
 vi.mock('@/api/uplink/config', () => ({
   // 初始加载走 exportConfig（GET /api/config 的导出语义封装），与 getConfig 共用数据源。
@@ -44,6 +52,9 @@ vi.mock('@/api/system/license', () => ({
     status: 'missing',
     quota: { max_points: null },
   })),
+}))
+vi.mock('./Wizard.vue', () => ({
+  default: { name: 'Wizard', template: '<div class="wizard-content">部署向导内容</div>' },
 }))
 vi.mock('@/composables/uplink/useWebhook', () => ({
   useWebhook: () => ({ notify: vi.fn(async () => {}) }),
@@ -94,10 +105,11 @@ function makeGatewayConfig(
 
 const mounted: VueWrapper[] = []
 
-async function mountConfig() {
+async function mountConfig(options: Parameters<typeof mount>[1] = {}) {
   const wrapper = mount(Config, {
     global: {
       stubs: ['ConfigChangePreview', 'ConfigValidateDialog'],
+      ...options.global,
     },
   })
   mounted.push(wrapper)
@@ -112,7 +124,9 @@ beforeEach(() => {
   m.postConfig.mockResolvedValue({ status: 'ok' })
   m.validateConfig.mockResolvedValue({ valid: true, errors: 0, warnings: 0, issues: [] })
   m.reloadConfig.mockResolvedValue({ status: 'ok', notes: [] })
-  m.confirmAction.mockResolvedValue(true)
+  routeState.query = {}
+  vi.mocked(isScopeDirty).mockReturnValue(false)
+  vi.mocked(confirmDiscardDirty).mockResolvedValue(true)
 })
 
 afterEach(() => {
@@ -145,6 +159,39 @@ describe('RuntimeConfig.vue 骨架与初始加载', () => {
     expect(
       wrapper.findAllComponents({ name: 'PortSelect' }).map((port) => port.props('modelValue')),
     ).toEqual(['/dev/ttyUSB0', '/dev/ttyUSB1'])
+  })
+
+  it('重新运行部署向导入口与 tool=wizard 恢复共用抽屉状态', async () => {
+    const wrapper = await mountConfig({ global: { stubs: { ElDrawer: true } } })
+    expect(wrapper.findComponent({ name: 'ElDrawer' }).props('modelValue')).toBe(false)
+
+    const button = wrapper.findAll('button').find((b) => b.text().includes('重新运行部署向导'))
+    expect(button).toBeDefined()
+    await button!.trigger('click')
+    await flushPromises()
+
+    expect(routeState.query.tool).toBe('wizard')
+    expect(wrapper.findComponent({ name: 'ElDrawer' }).props('modelValue')).toBe(true)
+    wrapper.unmount()
+
+    routeState.query = { tab: 'runtime-config', tool: 'wizard' }
+    const restored = await mountConfig({ global: { stubs: { ElDrawer: true } } })
+    expect(restored.findComponent({ name: 'ElDrawer' }).props('modelValue')).toBe(true)
+  })
+
+  it('有未保存配置时取消放弃确认，不打开向导并清除 tool', async () => {
+    vi.mocked(isScopeDirty).mockReturnValue(true)
+    vi.mocked(confirmDiscardDirty).mockResolvedValue(false)
+    const wrapper = await mountConfig({ global: { stubs: { ElDrawer: true } } })
+
+    const button = wrapper.findAll('button').find((b) => b.text().includes('重新运行部署向导'))
+    await button!.trigger('click')
+    await flushPromises()
+
+    expect(confirmDiscardDirty).toHaveBeenCalledWith('/system/config')
+    expect(wrapper.findComponent({ name: 'ElDrawer' }).props('modelValue')).toBe(false)
+    expect(routeState.query.tool).toBeUndefined()
+    expect(m.getConfig).toHaveBeenCalledTimes(1)
   })
 })
 

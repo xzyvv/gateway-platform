@@ -6,7 +6,12 @@
       </el-radio-group>
       <p v-if="current?.subtitle" class="point-tools-subtitle">{{ current.subtitle }}</p>
     </div>
-    <component :is="current.component" v-if="current" />
+    <component
+      :is="current.component"
+      v-if="current"
+      :initial-address="active === 'addr-calculator' ? initialAddress : undefined"
+      :initial-slave-id="active === 'addr-calculator' ? initialSlaveId : undefined"
+    />
   </div>
 </template>
 
@@ -22,6 +27,14 @@
 import { computed, defineAsyncComponent, watch } from 'vue'
 import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
 import { useQueryState } from '@/composables/core/useQueryState'
+
+withDefaults(defineProps<{
+  initialAddress?: string
+  initialSlaveId?: number
+}>(), {
+  initialAddress: '',
+  initialSlaveId: undefined,
+})
 
 const PointClone = defineAsyncComponent({ loader: () => import('./PointClone.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const PointFindReplace = defineAsyncComponent({ loader: () => import('./PointFindReplace.vue'), loadingComponent: AsyncTabLoading, delay: 200 })

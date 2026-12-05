@@ -53,7 +53,7 @@ export const useNotificationsStore = defineStore('notifications', () => {
     // 避免 store → router → views → store 的循环依赖。
     const from =
       typeof window !== 'undefined'
-        ? window.location.pathname + window.location.search
+        ? window.location.pathname + window.location.search + window.location.hash
         : undefined
     const recent = items.value.find(
       (n) => n.type === type && n.message === message && now - n.timestamp < DEDUP_WINDOW_MS,

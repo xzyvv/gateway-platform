@@ -11,7 +11,7 @@ import type { PointRowView } from './types'
 export function createPointValues() {
   const { readOnce } = useReadPointNow()
 
-  async function readPoint(row: PointRowView) {
+  async function readPoint(row: Pick<PointRowView, 'id'>) {
     const outcome = await readOnce(row.id)
     if (!outcome.ok) {
       ElMessage.warning(`点位 ${row.id} 暂无有效值（${outcome.error}）`)

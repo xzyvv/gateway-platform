@@ -169,6 +169,7 @@
 <script setup lang="ts">
 import { h, ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
+import { diagnosisLink } from '@/utils/ui/sessionLink'
 import { ElButton, ElIcon, ElProgress, ElTag } from 'element-plus'
 import {Refresh, Cpu} from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
@@ -404,25 +405,18 @@ const { hidden: hiddenShadowColumns } = useColumnPrefs('device-expected-actual')
 /** 与「采集统计」双向跳转：本页看综合分，统计页看逐设备通信明细与参数 */
 const router = useRouter()
 function goStatsReport() {
-  router.push('/ops?tab=stats-report')
+  router.push('/ops?tab=bus-load&sub=stats-report')
 }
 
 /** 带着当前设备去采集诊断，单点定位无需在诊断页重选设备 */
 function goDiagnose() {
   if (!current.value) return
-  void router.push(`/ops?tab=task-diagnosis&device=${encodeURIComponent(current.value.deviceId)}`)
+  void router.push(diagnosisLink({ device: current.value.deviceId }))
 }
 
 /** 行内诊断：设备健康视图自带 bus，连同对象会话一起带到诊断页 */
 function goDiagnoseRow(row: DeviceHealthView) {
-  void router.push({
-    path: '/ops',
-    query: {
-      tab: 'task-diagnosis',
-      device: row.deviceId,
-      ...(row.bus ? { bus: row.bus } : {}),
-    },
-  })
+  void router.push(diagnosisLink({ device: row.deviceId, bus: row.bus }))
 }
 
 function levelLabel(l: DeviceHealthView['level']) {

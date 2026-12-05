@@ -148,7 +148,7 @@
 
 <script setup lang="ts">
 import { reactive, ref, onMounted, onUnmounted, computed } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   User, Lock, InfoFilled, Connection,
@@ -163,8 +163,10 @@ import { useGatewayDiscovery } from '@/composables/system/useGatewayDiscovery'
 import { scopedSet } from '@/utils/storage/gatewayStorage'
 import { statusTagType, type TagType } from '@/utils/ui/statusType'
 import { extractErrorReason } from '@/utils/error/errorHandler'
+import { LOGIN_REDIRECT_PARAM, resolvePostLoginTarget } from '@/router/redirects'
 
 const router = useRouter()
+const route = useRoute()
 const auth = useAuthStore()
 const loading = ref(false)
 const form = reactive({ username: '', password: '' })
@@ -294,7 +296,7 @@ async function handleLogin() {
     // getStatus 仅用于预热连接，失败不应阻断登录流程
     try { await getStatus() } catch { /* ignore */ }
     ElMessage.success('已登录')
-    router.push('/overview')
+    router.push(resolvePostLoginTarget(route.query[LOGIN_REDIRECT_PARAM]))
   } catch (e) {
     // W6: 在开发/调试场景展示真实错误（含网络错误、401、403、500 等），
     // 生产场景运维可借此快速定位（凭据错 vs 网络不通 vs 服务异常）。

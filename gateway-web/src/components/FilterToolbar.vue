@@ -1,6 +1,6 @@
 <template>
   <div class="filter-toolbar">
-    <template v-for="f in fields" :key="f.key">
+    <template v-for="f in primaryFields" :key="f.key">
       <el-select
         v-if="f.type === 'select'"
         :model-value="modelValue[f.key]"
@@ -28,8 +28,51 @@
       />
     </template>
 
-    <!-- 自定义控件（时间范围、操作按钮等） -->
+    <!-- 自定义控件（高频时间范围、操作按钮等） -->
     <slot />
+
+    <el-button
+      v-if="advancedFields.length || $slots.advanced"
+      size="small"
+      class="more-filters-button"
+      :aria-expanded="showAdvanced"
+      @click="showAdvanced = !showAdvanced"
+    >
+      <el-icon><ArrowUp v-if="showAdvanced" /><ArrowDown v-else /></el-icon>
+      {{ showAdvanced ? '收起筛选' : '更多筛选' }}
+      <span v-if="advancedActiveCount" class="advanced-active-count">{{ advancedActiveCount }}</span>
+    </el-button>
+
+    <div v-show="showAdvanced" class="advanced-fields">
+      <template v-for="f in advancedFields" :key="f.key">
+        <el-select
+          v-if="f.type === 'select'"
+          :model-value="modelValue[f.key]"
+          size="small"
+          filterable
+          :clearable="f.clearable ?? true"
+          :placeholder="f.placeholder"
+          :aria-label="fieldLabel(f)"
+          :style="{ width: (f.width ?? 150) + 'px' }"
+          @update:model-value="(v: unknown) => setField(f.key, v, true)"
+        >
+          <el-option v-for="o in normOptions(f)" :key="o.value" :label="o.label" :value="o.value" />
+        </el-select>
+        <el-input
+          v-else
+          :model-value="(modelValue[f.key] as string | undefined) ?? ''"
+          size="small"
+          clearable
+          :placeholder="f.placeholder"
+          :aria-label="fieldLabel(f)"
+          :style="{ width: (f.width ?? 160) + 'px' }"
+          @update:model-value="(v: string) => setField(f.key, v, false)"
+          @keyup.enter="triggerSearch"
+          @clear="triggerSearch"
+        />
+      </template>
+      <slot name="advanced" />
+    </div>
 
     <template v-if="hasSearch">
       <el-button size="small" type="primary" @click="emit('search')">
@@ -37,6 +80,16 @@
       </el-button>
       <el-button size="small" @click="emit('reset')">重置</el-button>
     </template>
+    <el-button
+      v-if="activeCount"
+      size="small"
+      link
+      type="primary"
+      class="clear-filters-button"
+      @click="clearFilters"
+    >
+      清除筛选<span class="clear-count">({{ activeCount }})</span>
+    </el-button>
     <slot name="append" />
   </div>
 </template>
@@ -60,24 +113,62 @@ export interface FilterField {
   options?: Array<FilterFieldOption | string | number>
   /** select 是否可清空（默认可） */
   clearable?: boolean
+  /** 低频条件收进「更多筛选」；默认 false，保持既有页面外露习惯 */
+  advanced?: boolean
+  /** 默认值：不计入已生效条件，一键清除时恢复该值（如审计日志默认 200 条） */
+  defaultValue?: string | number
 }
 </script>
 
 <script setup lang="ts">
-import { computed, getCurrentInstance } from 'vue'
-import { Search } from '@element-plus/icons-vue'
+import { computed, getCurrentInstance, ref } from 'vue'
+import { ArrowDown, ArrowUp, Search } from '@element-plus/icons-vue'
 
 const props = defineProps<{
   /** 筛选值对象，key 与 fields 对应 */
   modelValue: Record<string, unknown>
   fields: FilterField[]
+  /** 父页面自定义控件（如时间范围）的生效数量；仅用于“清除筛选(n)”提示 */
+  extraActiveCount?: number
 }>()
 
 const emit = defineEmits<{
   (e: 'update:modelValue', v: Record<string, unknown>): void
   (e: 'search'): void
   (e: 'reset'): void
+  (e: 'clear'): void
 }>()
+
+const showAdvanced = ref(false)
+const primaryFields = computed(() => props.fields.filter((f) => !f.advanced))
+const advancedFields = computed(() => props.fields.filter((f) => f.advanced))
+
+function isActive(v: unknown, f?: FilterField): boolean {
+  if (f?.defaultValue !== undefined && String(v ?? '') === String(f.defaultValue)) return false
+  if (Array.isArray(v)) return v.length > 0
+  if (typeof v === 'number') return Number.isFinite(v)
+  return v !== undefined && v !== null && String(v).trim() !== ''
+}
+
+/** 父页面自定义控件（如时间范围）的生效数量；仅用于“清除筛选(n)”提示。 */
+const activeCount = computed(() =>
+  props.fields.reduce((n, f) => n + (isActive(props.modelValue[f.key], f) ? 1 : 0), 0)
+  + (props.extraActiveCount ?? 0),
+)
+const advancedActiveCount = computed(() =>
+  advancedFields.value.reduce((n, f) => n + (isActive(props.modelValue[f.key], f) ? 1 : 0), 0),
+)
+
+/** 一键清除仅处理 fields 声明的条件；时间范围等自定义控件由父页面在 clear 中复位。 */
+function clearFilters(): void {
+  const next = { ...props.modelValue }
+  for (const f of props.fields) {
+    next[f.key] = f.defaultValue ?? (Array.isArray(next[f.key]) ? [] : '')
+  }
+  emit('update:modelValue', next)
+  emit('clear')
+  triggerSearch()
+}
 
 // 未监听 @search 时不渲染查询/重置按钮（纯本地过滤页面）。
 // search/reset 已声明为 emits，Vue 会把对应监听器从 $attrs 中排除，
@@ -119,5 +210,31 @@ function fieldLabel(f: FilterField): string {
   align-items: center;
   gap: 8px;
   flex-wrap: wrap;
+}
+.advanced-fields {
+  display: contents;
+}
+.advanced-active-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-table);
+  font-size: 0.6875rem;
+  color: var(--color-primary);
+  background: var(--color-primary-lightest);
+}
+.clear-count { margin-left: 2px; }
+@media (max-width: 768px) {
+  .more-filters-button { order: 20; }
+  .advanced-fields {
+    flex-basis: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    order: 21;
+  }
 }
 </style>

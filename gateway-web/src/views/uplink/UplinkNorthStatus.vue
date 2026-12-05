@@ -71,6 +71,19 @@
         </el-col>
       </el-row>
 
+      <el-alert
+        v-if="queueAbnormal"
+        type="warning"
+        :closable="false"
+        show-icon
+        class="mb-16 queue-abnormal-alert"
+        title="消息队列出现积压或发送失败，建议先查看积压分布，再决定重试、排空或调整上行。"
+      >
+        <el-button type="warning" size="small" class="queue-next-action" @click="showQueue = true">
+          前往积压处置
+        </el-button>
+      </el-alert>
+
       <!-- 扇出订阅 Lagged 丢帧：通道消费不及导致批次被丢弃，属真实数据缺口，必须显式提示 -->
       <el-alert
         v-if="laggedDropped > 0"
@@ -87,6 +100,9 @@
           <div class="card-head">
             <strong>上行通道</strong>
             <span class="card-sub">启用与连接态分开表达；已停用的通道不计入连接数</span>
+            <el-button class="queue-triage-button" size="small" @click="showQueue = true">
+              <el-icon><Cpu /></el-icon> 队列排障 / 排空
+            </el-button>
           </div>
         </template>
         <DataTable
@@ -174,14 +190,28 @@
         </el-collapse-item>
       </el-collapse>
     </template>
+
+    <!-- 队列排障：贴着积压指标打开，无需再跳去运维 Hub；组件内部保留原有权限与写保护。 -->
+    <el-drawer
+      v-model="showQueue"
+      title="队列排障"
+      :size="DRAWER_SIZE_LG"
+      class="queue-triage-drawer"
+      destroy-on-close
+    >
+      <QueueTriage v-if="showQueue" embedded />
+    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, h, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, h, defineAsyncComponent, onMounted, onUnmounted, watch } from 'vue'
 import { ElTag } from 'element-plus'
 import { usePolling } from '@/composables/core/usePolling'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
+import { useQueryState } from '@/composables/core/useQueryState'
+import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
+import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
 const { showToast } = useErrorDisplay()
 import { Refresh, Connection, Cpu } from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
@@ -211,6 +241,20 @@ const lastUpdate = ref('')
 
 const laggedDropped = computed(() => status.aggregated?.lagged_dropped_batches || 0)
 
+// 队列排障抽屉：?tool=queue-triage 可刷新/分享；旧 /ops?tab=queue-triage 由路由守卫迁到这里。
+const QueueTriage = defineAsyncComponent({ loader: () => import('@/views/ops/queue/QueueTriage.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
+const QUEUE_TOOL = 'queue-triage'
+const toolParam = useQueryState('tool')
+const showQueue = ref(toolParam.value === QUEUE_TOOL)
+watch(toolParam, (tool) => { showQueue.value = tool === QUEUE_TOOL })
+watch(showQueue, (open) => {
+  if (open) {
+    if (toolParam.value !== QUEUE_TOOL) toolParam.value = QUEUE_TOOL
+  } else if (toolParam.value === QUEUE_TOOL) {
+    toolParam.value = ''
+  }
+})
+
 /** C2: 通道 / 对外服务 / 透传会话统一折算成一个结论 */
 const health = computed(() =>
   computeNorthHealth({
@@ -228,6 +272,15 @@ function queueWarn(ch: NorthChannel): boolean {
   const warn = status.aggregated?.queue_thresholds?.warning
   return warn != null && (ch.queue_length ?? 0) >= warn
 }
+
+/** 仅使用后端阈值、已有积压量或失败计数判断异常，不另造队列告警阈值。 */
+const queueAbnormal = computed(() => {
+  if (!status.aggregated) return false
+  // 少量 pending 是正常发送过程，不等于积压；只在达到后端阈值、存在失败计数
+  // 或健康检查已明确报告队列/发送异常时显示处置入口。
+  if (status.channels.some((ch) => queueWarn(ch) || (ch.extra?.failed_count ?? 0) > 0)) return true
+  return health.value.issues.some((it) => /积压|队列|发送失败/.test(it.text))
+})
 
 /** 会话开始时间：后端可能给秒或毫秒，统一按毫秒展示 */
 function formatSessionTime(t: number) {
@@ -395,6 +448,7 @@ onUnmounted(() => {
 /* 主表卡片：标题 + 一句口径说明，避免用户把「已启用」读成「已连接」 */
 .section-card { margin-bottom: 16px; }
 .card-head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
+.queue-triage-button { margin-left: auto; }
 .card-sub { font-size: 0.75rem; font-weight: 400; color: var(--text-secondary); }
 .last-error {
   display: inline-block;

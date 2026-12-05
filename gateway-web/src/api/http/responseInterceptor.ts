@@ -23,6 +23,7 @@ import { releaseLoggingOut, tryAcquireLoggingOut } from './loggingOut'
 // 登出补丁走桥接而非直接引 stores/auth：直接引会与 '@/api' barrel 形成静态循环依赖，
 // 详见 ./authBridge.ts 头部注释（DD-65）。
 import { applyAuthLogoutPatch } from './authBridge'
+import { buildLoginLocation, currentBrowserFullPath } from '../../router/redirects'
 
 /**
  * 写操作方法判定（GET 之外都算写）。
@@ -190,7 +191,7 @@ instance.interceptors.response.use(
               // 流程进行期间并发 401 走静默分支；无论成功/失败都释放，严格配对。
               void import('../../router')
                 .then(({ default: router }) => {
-                  router.replace({ name: 'Login' }).catch(() => {
+                  router.replace(buildLoginLocation(currentBrowserFullPath())).catch(() => {
                     window.location.href = '/login'
                   })
                 })

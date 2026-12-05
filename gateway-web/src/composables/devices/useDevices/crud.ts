@@ -121,14 +121,14 @@ export function createDeviceCrud(state: DeviceState, deps: DeviceCrudDeps) {
     return `${base}_${Date.now()}`
   }
 
-  async function saveDevice() {
-    if (!formRef.value) return
+  async function saveDevice(): Promise<{ id: string; bus: string; created: boolean } | null> {
+    if (!formRef.value) return null
     try {
       await formRef.value.validate()
     } catch {
-      return
+      return null
     }
-    if (state.isUnmounted()) return
+    if (state.isUnmounted()) return null
     state.saving.value = true
     // 归一化下发字段：
     // - interval：0/null 一律下发 null（后端 Option<u64> 的 None = 使用模板默认周期），
@@ -140,24 +140,27 @@ export function createDeviceCrud(state: DeviceState, deps: DeviceCrudDeps) {
       slave_id: deps.isModbus() ? (form.slave_id ?? null) : null,
     } as unknown as DeviceConfig
     try {
+      let saved: { id: string; bus: string; created: boolean }
       if (editing.value) {
         await updateDevice(form.id, payload)
-        if (state.isUnmounted()) return
-        ElMessage.success('已更新')
+        if (state.isUnmounted()) return null
+        saved = { id: form.id, bus: form.bus, created: false }
       } else {
         form.id = deriveDeviceId(form.name)
         payload.id = form.id
         await createDevice(payload)
-        if (state.isUnmounted()) return
-        ElMessage.success('已创建')
+        if (state.isUnmounted()) return null
+        saved = { id: form.id, bus: form.bus, created: true }
       }
       showCreate.value = false
       resetForm()
       deps.loadDevices()
+      return saved
     } catch (e) {
       // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示。
       // 必须带上后端原因：只写「请稍后重试」会让配额超限/无写权限这类可纠正错误无从下手
       ElMessage.error(failureMessage(editing.value ? '更新设备' : '创建设备', e))
+      return null
     } finally {
       if (!state.isUnmounted()) state.saving.value = false
     }

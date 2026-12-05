@@ -48,14 +48,38 @@ describe('FilterToolbar 查询/重置按钮', () => {
   it('下拉字段变更立即下发新筛选值并触发查询', async () => {
     const wrapper = mountToolbar({ onSearch: () => {} })
     const select = wrapper.findComponent({ name: 'ElSelect' })
-    expect(select.exists(), '级别下拉必须渲染').toBe(true)
-
     select.vm.$emit('update:modelValue', 'error')
     await wrapper.vm.$nextTick()
-
-    const changes = wrapper.emitted('update:modelValue')
-    expect(changes).toBeTruthy()
-    expect(changes![0]![0]).toEqual({ kw: '', level: 'error' })
+    expect(wrapper.emitted('update:modelValue')?.[0]?.[0]).toEqual({ kw: '', level: 'error' })
     expect(wrapper.emitted('search')).toHaveLength(1)
+  })
+
+  it('高级条件默认收起，生效数量与清除计数包含自定义控件', async () => {
+    const advancedFields: FilterField[] = [
+      ...fields,
+      { key: 'slave', type: 'select', placeholder: '从站地址', advanced: true, options: ['1'] },
+      { key: 'limit', type: 'select', placeholder: '条数', advanced: true, defaultValue: 200, options: [200] },
+    ]
+    const wrapper = mountToolbar({
+      fields: advancedFields,
+      modelValue: { kw: '', level: 'error', slave: '1', limit: 200 },
+      extraActiveCount: 1,
+      onClear: () => {},
+    })
+
+    expect(wrapper.text()).toContain('更多筛选')
+    expect(wrapper.text()).toContain('清除筛选(3)')
+    expect(wrapper.find('.advanced-fields').isVisible()).toBe(false)
+
+    await wrapper.findAll('button').find((b) => b.text().includes('更多筛选'))!.trigger('click')
+    expect(wrapper.text()).toContain('收起筛选')
+    expect(wrapper.findAll('.advanced-fields .el-select')).toHaveLength(2)
+    expect(wrapper.find('.advanced-fields').isVisible()).toBe(true)
+
+    await wrapper.get('button.clear-filters-button').trigger('click')
+    expect(wrapper.emitted('update:modelValue')?.at(-1)?.[0]).toEqual({
+      kw: '', level: '', slave: '', limit: 200,
+    })
+    expect(wrapper.emitted('clear')).toHaveLength(1)
   })
 })

@@ -105,4 +105,13 @@ describe('notifications store — 3 秒去重', () => {
     expect(store.items).toHaveLength(1)
     expect(store.items[0]!.message).toBe('保存失败')
   })
+
+  it('记录完整来源地址（pathname + search + hash），供通知中心恢复现场', () => {
+    window.history.pushState({}, '', '/points?tab=points&device=d1&highlight=p1#detail')
+    const store = useNotificationsStore()
+
+    store.error('读取失败', { silent: true })
+
+    expect(store.items[0]!.from).toBe('/points?tab=points&device=d1&highlight=p1#detail')
+  })
 })

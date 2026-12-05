@@ -29,7 +29,7 @@ function sig(patch: Partial<HealthSignal> = {}): HealthSignal {
     title: 'CPU 占用 65.0%',
     detail: '已超过 60% 预警线。',
     action: '查看运行指标',
-    to: { path: '/ops', query: { tab: 'metrics-dashboard' } },
+    to: { path: '/ops', query: { tab: 'bus-load', sub: 'metrics-dashboard' } },
     ...patch,
   }
 }
@@ -64,7 +64,10 @@ describe('AttentionPanel', () => {
 
     await wrapper.get('.item-action').trigger('click')
 
-    expect(m.push).toHaveBeenCalledWith({ path: '/ops', query: { tab: 'metrics-dashboard' } })
+    expect(m.push).toHaveBeenCalledWith({
+      path: '/ops',
+      query: { tab: 'bus-load', sub: 'metrics-dashboard' },
+    })
   })
 
   it('error 与 warning 分别统计，徽标只报异常数', () => {

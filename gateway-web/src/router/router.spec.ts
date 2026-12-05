@@ -29,6 +29,8 @@ vi.mock('./routes', () => ({
   routes: [
     { path: '/dashboard', name: 'Dashboard', component: { template: '<div>dash</div>' }, meta: { title: '仪表盘' } },
     { path: '/plain', name: 'Plain', component: { template: '<div>plain</div>' }, meta: { title: '普通页' } },
+    { path: '/ops', name: 'Ops', component: { template: '<div>ops</div>' }, meta: { title: '运维监控' } },
+    { path: '/uplink', name: 'Uplink', component: { template: '<div>uplink</div>' }, meta: { title: '上行转发' } },
     {
       path: '/admin-only',
       name: 'AdminOnly',
@@ -69,6 +71,20 @@ describe('router 守卫', () => {
     auth.loggedIn = false
     await router.push('/plain')
     expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.query.redirect).toBe('/plain')
+  })
+
+  it('未登录访问带完整 query/hash 的深链时，登录地址保留原目标', async () => {
+    const auth = useAuthStore()
+    auth.loggedIn = false
+    const target = '/ops?tab=queue-triage&device=dev-1&point=p%261#backlog'
+
+    await router.push(target)
+
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.query.redirect).toBe(target)
+    expect(router.currentRoute.value.query.device).toBeUndefined()
+    expect(router.currentRoute.value.fullPath).toContain('%23backlog')
   })
 
   it('已登录但本地无身份（validate 失败）时登出并跳登录页', async () => {
@@ -103,6 +119,46 @@ describe('router 守卫', () => {
     // 不再静默跳仪表盘：落到可停留的说明页，query.from 供排查时定位原路径
     expect(router.currentRoute.value.path).toBe('/forbidden')
     expect(router.currentRoute.value.query.from).toBe('/admin-only')
+  })
+
+  it('404 保留合法原始路径；超长无效地址不再写入 from', async () => {
+    const auth = useAuthStore()
+    auth.loggedIn = true
+    auth.username = 'admin'
+
+    await router.push('/missing/page?device=dev-1#row')
+    expect(router.currentRoute.value.name).toBe('NotFound')
+    expect(router.currentRoute.value.query.from).toBe('/missing/page?device=dev-1#row')
+
+    const longPath = `/missing/${'x'.repeat(2100)}`
+    await router.push(longPath)
+    expect(router.currentRoute.value.name).toBe('NotFound')
+    expect(router.currentRoute.value.query.from).toBeUndefined()
+  })
+
+  it('非管理员可访问上行状态，配置页签仍由 HubShell 拦截', async () => {
+    const auth = useAuthStore()
+    auth.loggedIn = true
+    auth.username = 'op'
+    auth.roleId = 'operator'
+
+    await router.push('/uplink?tab=north-status')
+
+    expect(router.currentRoute.value.path).toBe('/uplink')
+    expect(router.currentRoute.value.query.tab).toBe('north-status')
+  })
+
+  it('旧队列排障深链迁移到上行状态抽屉，并保留其他查询参数与 hash', async () => {
+    const auth = useAuthStore()
+    auth.loggedIn = true
+    auth.username = 'op'
+    auth.roleId = 'operator'
+
+    await router.push('/ops?tab=queue-triage&device=dev1#backlog')
+
+    expect(router.currentRoute.value.fullPath).toBe(
+      '/uplink?tab=north-status&device=dev1&tool=queue-triage#backlog',
+    )
   })
 
   it('存在未保存更改且用户取消时阻断跳转', async () => {

@@ -9,7 +9,8 @@
  * 也让这些渲染逻辑可以脱离页面单独单测。
  */
 import { h, type VNodeChild } from 'vue'
-import { ElButton, ElTag } from 'element-plus'
+import { ElButton, ElDropdown, ElDropdownItem, ElDropdownMenu, ElIcon, ElTag } from 'element-plus'
+import { ArrowDown } from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn, protocolColumn, addressColumn } from '@/composables/core/commonColumns'
 import InlineEditCell from '@/components/InlineEditCell.vue'
@@ -69,6 +70,9 @@ export interface DeviceColumnContext {
   removeDevice: (row: DeviceRow) => void
   /** 跳转该设备的点位清单 */
   gotoPoints: (row: DeviceRow) => void
+  /** 设备诊断与现场报文 */
+  diagnoseDevice: (row: DeviceRow) => void
+  packetDevice: (row: DeviceRow) => void
   /** 是否具备写权限（device.write） */
   readonly canWriteDevice: boolean
 }
@@ -219,36 +223,46 @@ export function createDeviceColumns(ctx: DeviceColumnContext): ColumnDef<DeviceR
       },
     },
     actionColumn<DeviceRow>({
-      // 固定在右缘：横向滚动时编辑/删除不会被滚出可视区
-      // 150 → 200：并入「资产」入口后写权限用户有 4 个链接按钮，原宽度会挤压换行
-      width: 200,
+      // 固定在右缘：高频“点位 / 编辑”外露，资产、诊断、报文、删除收进更多。
+      width: 148,
       fixed: 'right',
       // 按钮级权限：编辑/删除仅 device.write 可见
       cell: (row) => {
         const children = [
-          // E9：设备名不可点，用户想看点位还得自己先找到点位页再选设备。
-          // 这里直接带参数跳到该设备的点位清单（PointList 支持 ?device= 预选）。
           h(ElButton, {
             size: 'small',
             type: 'primary',
             link: true,
             onClick: () => ctx.gotoPoints(row),
           }, () => '点位'),
-          // A7：资产信息按设备维度打开，不再单独占一个页签
-          h(ElButton, {
-            size: 'small',
-            type: 'primary',
-            link: true,
-            onClick: () => ctx.openAsset(row),
-          }, () => '资产'),
         ]
         if (ctx.canWriteDevice) {
           children.push(
             h(ElButton, { size: 'small', type: 'primary', link: true, onClick: () => ctx.editDevice(row) }, () => '编辑'),
-            h(ElButton, { size: 'small', type: 'danger', link: true, onClick: () => ctx.removeDevice(row) }, () => '删除'),
           )
         }
-        return h('span', null, children)
+        const items = [
+          h(ElDropdownItem, { command: 'asset' }, () => '资产信息'),
+          h(ElDropdownItem, { command: 'diagnose' }, () => '采集诊断'),
+          h(ElDropdownItem, { command: 'packet' }, () => '查看报文'),
+        ]
+        if (ctx.canWriteDevice) {
+          items.push(h(ElDropdownItem, { command: 'delete', divided: true }, () => '删除设备'))
+        }
+        children.push(h(ElDropdown, {
+          trigger: 'click',
+          onCommand: (cmd: string) => {
+            if (cmd === 'asset') ctx.openAsset(row)
+            else if (cmd === 'diagnose') ctx.diagnoseDevice(row)
+            else if (cmd === 'packet') ctx.packetDevice(row)
+            else if (cmd === 'delete') ctx.removeDevice(row)
+          },
+        }, {
+          default: () => h(ElButton, { size: 'small', type: 'primary', link: true },
+            () => ['更多', h(ElIcon, { class: 'el-icon--right' }, () => h(ArrowDown))]),
+          dropdown: () => h(ElDropdownMenu, null, () => items),
+        }))
+        return h('span', { class: 'device-row-actions' }, children)
       },
     }),
   ]

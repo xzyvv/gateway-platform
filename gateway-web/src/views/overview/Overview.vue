@@ -16,7 +16,7 @@
         <el-button size="small" @click="showLayout = true">
           <el-icon><Setting /></el-icon> 布局设置
         </el-button>
-        <el-button size="small" @click="$router.push('/ops?tab=metrics-dashboard')">
+        <el-button size="small" @click="$router.push('/ops?tab=bus-load&sub=metrics-dashboard')">
           <el-icon><Odometer /></el-icon> 查看运行指标
         </el-button>
       </div>
@@ -70,7 +70,7 @@
         </button>
       </el-col>
       <el-col :xs="12" :sm="8" :md="6" :lg="4">
-        <button type="button" class="sum-card sum-c5" title="查看运行指标" @click="$router.push('/ops?tab=metrics-dashboard')">
+        <button type="button" class="sum-card sum-c5" title="查看运行指标" @click="$router.push('/ops?tab=bus-load&sub=metrics-dashboard')">
           <div class="sum-ic"><el-icon><DataLine /></el-icon></div>
           <div class="sum-body">
             <div class="sum-val" aria-live="polite" aria-atomic="true">{{ formatNum(summary.collectToday) }}</div>

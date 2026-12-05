@@ -1,12 +1,32 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { nextTick } from 'vue'
 import UplinkNorthStatus from './UplinkNorthStatus.vue'
+
+const routeState = vi.hoisted(() => ({ query: {} as Record<string, string> }))
+vi.mock('vue-router', () => ({
+  useRoute: () => routeState,
+  useRouter: () => ({
+    replace: vi.fn(({ query }: { query: Record<string, string> }) => {
+      routeState.query = { ...query }
+    }),
+    currentRoute: { value: routeState },
+  }),
+}))
 
 const mockGetNorthStatus = vi.fn()
 const mockGetPassthroughSessions = vi.fn()
 vi.mock('@/api/uplink/uplink', () => ({
   getNorthStatus: () => mockGetNorthStatus(),
   getPassthroughSessions: () => mockGetPassthroughSessions(),
+}))
+
+vi.mock('@/views/ops/queue/QueueTriage.vue', () => ({
+  default: {
+    name: 'QueueTriage',
+    props: { embedded: Boolean },
+    template: '<div class="queue-triage-content">队列内容</div>',
+  },
 }))
 
 const noPassthrough = { enabled: false, sessions: [] }
@@ -46,6 +66,7 @@ const fullStatus = {
 describe('UplinkNorthStatus.vue — C1 北向服务统一状态', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    routeState.query = {}
     mockGetPassthroughSessions.mockResolvedValue(noPassthrough)
   })
 
@@ -85,6 +106,22 @@ describe('UplinkNorthStatus.vue — C1 北向服务统一状态', () => {
 
     // 只有达到 10,000 预警线的 mqtt 通道被标红
     expect(wrapper.findAll('.queue-warn')).toHaveLength(1)
+  })
+
+  it('队列异常时显示前往积压处置，并直接打开已有排障抽屉', async () => {
+    mockGetNorthStatus.mockResolvedValue(fullStatus)
+    const wrapper = mount(UplinkNorthStatus, {
+      global: { stubs: { QueueTriage: { template: '<div />' } } },
+    })
+    await flushPromises()
+
+    const action = wrapper.findAll('button').find((b) => b.text().includes('前往积压处置'))
+    expect(action).toBeTruthy()
+    const drawer = wrapper.findComponent({ name: 'ElDrawer' })
+    expect(drawer.props('modelValue')).toBe(false)
+    await action!.trigger('click')
+    await nextTick()
+    expect(drawer.props('modelValue')).toBe(true)
   })
 
   it('MQTT 通道展示 broker 与断路器状态', async () => {
@@ -194,5 +231,26 @@ describe('UplinkNorthStatus.vue — C1 北向服务统一状态', () => {
     await flushPromises()
 
     expect(wrapper.text()).toContain('透传模式未启用')
+  })
+
+  it('积压区入口打开队列排障抽屉并写入 tool，旧深链可直接恢复', async () => {
+    mockGetNorthStatus.mockResolvedValue(fullStatus)
+    const wrapper = mount(UplinkNorthStatus, { global: { stubs: { ElDrawer: true } } })
+    await flushPromises()
+    expect(wrapper.findComponent({ name: 'ElDrawer' }).props('modelValue')).toBe(false)
+
+    const button = wrapper.findAll('button').find((b) => b.text().includes('队列排障 / 排空'))
+    await button!.trigger('click')
+    await nextTick()
+    await flushPromises()
+
+    expect(routeState.query.tool).toBe('queue-triage')
+    expect(wrapper.findComponent({ name: 'ElDrawer' }).props('modelValue')).toBe(true)
+    wrapper.unmount()
+
+    routeState.query = { tab: 'north-status', tool: 'queue-triage' }
+    const restored = mount(UplinkNorthStatus, { global: { stubs: { ElDrawer: true } } })
+    await flushPromises()
+    expect(restored.findComponent({ name: 'ElDrawer' }).props('modelValue')).toBe(true)
   })
 })

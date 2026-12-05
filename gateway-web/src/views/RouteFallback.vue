@@ -25,7 +25,11 @@
       </details>
 
       <div class="fallback-actions">
-        <el-button type="primary" @click="goHome">
+        <el-button v-if="canGoBack" type="primary" @click="goBack">
+          <el-icon><ArrowLeft /></el-icon>
+          <span>返回上一页</span>
+        </el-button>
+        <el-button :type="canGoBack ? 'default' : 'primary'" @click="goHome">
           <el-icon><HomeFilled /></el-icon>
           <span>返回首页</span>
         </el-button>
@@ -47,10 +51,11 @@ import { computed, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { copyText } from '@/utils/ui/clipboard'
 import {
-  Lock, QuestionFilled, HomeFilled, CopyDocument, SwitchButton,
+  Lock, QuestionFilled, HomeFilled, CopyDocument, SwitchButton, ArrowLeft,
 } from '@element-plus/icons-vue'
 import { useAuthStore } from '../stores/auth'
 import { formatDateTime } from '@/utils/time/datetime'
+import { buildLoginLocation, normalizeFallbackFrom } from '@/router/redirects'
 
 const route = useRoute()
 const router = useRouter()
@@ -60,8 +65,17 @@ const auth = useAuthStore()
 const kind = computed<'forbidden' | 'not-found'>(() =>
   route.meta.fallbackKind === 'forbidden' ? 'forbidden' : 'not-found')
 
-/** 触发本次跳转的原始路径（由守卫 / catch-all 写入 query.from） */
-const fromPath = computed(() => (route.query.from ? String(route.query.from) : ''))
+/** 触发本次跳转的原始路径（由守卫 / catch-all 写入 query.from）；非法值仅忽略，不渲染为链接。 */
+const fromPath = computed(() => normalizeFallbackFrom(route.query.from))
+
+/**
+ * 只有同一标签页内确实存在可回退历史时才显示「返回上一页」。
+ * history.state.back 由 Vue Router 维护；直接打开异常页或从站外进入时为空。
+ */
+const canGoBack = computed(() => {
+  const back = window.history.state?.back
+  return typeof back === 'string' && normalizeFallbackFrom(back) !== ''
+})
 
 const title = computed(() => (kind.value === 'forbidden' ? '无权访问该页面' : '页面不存在'))
 
@@ -80,13 +94,19 @@ const detail = computed(() => {
   return lines.join('\n')
 })
 
+function goBack() {
+  if (canGoBack.value) router.back()
+  else goHome()
+}
+
 function goHome() {
   router.replace('/overview')
 }
 
 function switchAccount() {
   auth.logout()
-  router.replace('/login')
+  // 切换账号后仍可回到刚才申请访问的页面；无合法来源时保持普通登录地址。
+  router.replace(buildLoginLocation(fromPath.value || '/overview'))
 }
 
 /** 远程排查场景需要把路径/账号信息发给研发，直接给文本而非让人手抄 */

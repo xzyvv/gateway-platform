@@ -150,7 +150,7 @@ describe('Points.vue', () => {
     // 批量导入统一收口到「CSV / 粘贴 JSON」双模式页面，入口按钮只负责跳转
     expect(text).toContain('批量导入')
     expect(text).not.toContain('JSON 批量导入')
-    expect(text).toContain('更多操作')
+    expect(text).toContain('更多')
     // 低频操作收进"更多"，不再和主操作争夺注意力
     expect(text).not.toContain('批量生成')
     expect(text).not.toContain('复制到其他设备')
@@ -159,7 +159,7 @@ describe('Points.vue', () => {
   it('展开更多操作后可见复制到其他设备与批量生成', async () => {
     const wrapper = mount(Points, { attachTo: document.body })
     await settle()
-    const more = wrapper.findAll('button').find((b) => b.text().includes('更多操作'))
+    const more = wrapper.findAll('button').find((b) => b.text().trim() === '更多')
     await more!.trigger('click')
     await settle()
     const bodyText = document.body.textContent || ''
@@ -177,7 +177,7 @@ describe('Points.vue', () => {
     const wrapper = mount(Points)
     await settle()
     // 页面上有多个下拉（批量导出 / 更多操作），按触发文案定位，避免下标耦合
-    const more = wrapper.findAllComponents(ElDropdown).find((d) => d.text().includes('更多操作'))
+    const more = wrapper.findAllComponents(ElDropdown).find((d) => d.text().trim() === '更多')
     more!.vm.$emit('command', 'copy')
     await settle()
     const dialog = wrapper.findComponent(PointsCopyDialog)
@@ -189,7 +189,7 @@ describe('Points.vue', () => {
   it('更多操作 → 批量生成，弹窗真正打开', async () => {
     const wrapper = mount(Points)
     await settle()
-    const more = wrapper.findAllComponents(ElDropdown).find((d) => d.text().includes('更多操作'))
+    const more = wrapper.findAllComponents(ElDropdown).find((d) => d.text().trim() === '更多')
     more!.vm.$emit('command', 'generate')
     await settle()
     const dialog = wrapper.findComponent(PointsGenerateDialog)
@@ -201,7 +201,7 @@ describe('Points.vue', () => {
   it('批量导出下拉把 csv / json 命令透传给导出逻辑', async () => {
     const wrapper = mount(Points)
     await settle()
-    const exporter = wrapper.findAllComponents(ElDropdown).find((d) => d.text().includes('批量导出'))
+    const exporter = wrapper.findAllComponents(ElDropdown).find((d) => d.text().includes('导出'))
     expect(exporter, '工具栏应有批量导出下拉').toBeTruthy()
     exporter!.vm.$emit('command', 'csv')
     await settle()
@@ -285,16 +285,16 @@ describe('Points.vue', () => {
     const wrapper = mount(Points)
     await settle()
 
-    await wrapper.get('.search-input input').setValue('dianya')
+    await wrapper.get('input[aria-label="搜索点位"]').setValue('dianya')
     await settle()
     expect(wrapper.text()).toContain('p1')
 
-    await wrapper.get('.search-input input').setValue('不存在的点位')
+    await wrapper.get('input[aria-label="搜索点位"]').setValue('不存在的点位')
     await settle()
     // 空态必须说明「是搜索没命中」，而不是笼统的「该设备暂无点位」
-    expect(wrapper.text()).toContain('没有匹配「不存在的点位」的点位')
+    expect(wrapper.text()).toContain('没有符合当前筛选条件的点位')
 
-    await wrapper.get('.search-input input').setValue('')
+    await wrapper.get('input[aria-label="搜索点位"]').setValue('')
     await settle()
     expect(wrapper.text()).toContain('dianya')
   })
@@ -313,7 +313,7 @@ describe('Points.vue', () => {
     const wrapper = mount(Points)
     await settle()
 
-    expect((wrapper.get('.search-input input').element as HTMLInputElement).value).toBe('p1')
+    expect((wrapper.get('input[aria-label="搜索点位"]').element as HTMLInputElement).value).toBe('p1')
     // 设备下拉停在 URL 指定设备，而不是被 composable 的默认选中覆盖
     expect(wrapper.text()).toContain('shuibiao2')
     expect(mockLoadPoints).toHaveBeenCalled()
@@ -349,7 +349,7 @@ describe('Points.vue', () => {
   it('搜索框在已选设备时可用', async () => {
     const wrapper = mount(Points)
     await settle()
-    expect(wrapper.get('.search-input input').attributes('disabled')).toBeUndefined()
+    expect(wrapper.get('input[aria-label="搜索点位"]').attributes('disabled')).toBeUndefined()
   })
 
   it('未选中时不渲染批量条，工具栏也不出现灰色禁用的批量按钮', async () => {

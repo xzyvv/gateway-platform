@@ -284,6 +284,36 @@ describe('DataQuality 质量概览', () => {
     await settle()
     await button(wrapper, '设备级通信成功率（采集统计）').trigger('click')
 
-    expect(routerPush).toHaveBeenCalledWith('/ops?tab=stats-report')
+    expect(routerPush).toHaveBeenCalledWith('/ops?tab=bus-load&sub=stats-report')
+  })
+
+  it('点位行可带设备/点位跳转历史、诊断与错误日志', async () => {
+    const wrapper = mountPage()
+    await settle()
+    const s = (wrapper.vm.$ as unknown as {
+      setupState: {
+        goHistory: (row: Record<string, string>) => void
+        goDiagnosis: (row: Record<string, string>) => void
+        goLogs: (row: Record<string, string>) => void
+      }
+    }).setupState
+    const row = { deviceId: 'd1', pointId: 'p2' }
+
+    s.goHistory(row)
+    s.goDiagnosis(row)
+    s.goLogs(row)
+
+    expect(routerPush).toHaveBeenNthCalledWith(
+      1,
+      '/data?tab=history&device=d1&point=p2&point_id=p2',
+    )
+    expect(routerPush).toHaveBeenNthCalledWith(
+      2,
+      '/ops?tab=task-diagnosis&device=d1&point=p2',
+    )
+    expect(routerPush).toHaveBeenNthCalledWith(
+      3,
+      '/system?tab=logs&filter=p2&level=error',
+    )
   })
 })

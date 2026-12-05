@@ -7,10 +7,11 @@ const mockLogin = vi.fn()
 const mockPush = vi.fn()
 const mockGetStatus = vi.fn()
 const mockScopedSet = vi.fn()
+const mockRoute: { query: Record<string, unknown> } = { query: {} }
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: mockPush, replace: vi.fn(), back: vi.fn() }),
-  useRoute: () => ({ path: '/login', query: {} }),
+  useRoute: () => mockRoute,
 }))
 
 // 浏览器直连模式：登录页由网关自身托管，不显示「网关地址」与局域网发现
@@ -62,6 +63,7 @@ function passwordInput(wrapper: ReturnType<typeof mount>) {
 describe('Login.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mockRoute.query = {}
     mockGetStatus.mockResolvedValue({})
   })
 
@@ -108,6 +110,31 @@ describe('Login.vue', () => {
 
     expect(mockLogin).toHaveBeenCalledWith('admin', 'secret')
     expect(mockScopedSet).toHaveBeenCalledWith('gw_username', 'admin')
+    expect(mockPush).toHaveBeenCalledWith('/overview')
+  })
+
+  it('登录成功后返回 redirect 指向的完整站内深链', async () => {
+    const target = '/devices?device=dev-1&point=p%261&point_id=p1,p2#row-7'
+    mockRoute.query = { redirect: target }
+    mockLogin.mockResolvedValue(undefined)
+    const wrapper = await mountLogin()
+    await usernameInput(wrapper).setValue('admin')
+    await passwordInput(wrapper).setValue('secret')
+    await wrapper.find('.login-btn').trigger('click')
+    await flushPromises()
+
+    expect(mockPush).toHaveBeenCalledWith(target)
+  })
+
+  it('redirect 为站外地址时登录后仍回总览', async () => {
+    mockRoute.query = { redirect: '//evil.example.com/phishing' }
+    mockLogin.mockResolvedValue(undefined)
+    const wrapper = await mountLogin()
+    await usernameInput(wrapper).setValue('admin')
+    await passwordInput(wrapper).setValue('secret')
+    await wrapper.find('.login-btn').trigger('click')
+    await flushPromises()
+
     expect(mockPush).toHaveBeenCalledWith('/overview')
   })
 

@@ -132,8 +132,10 @@ test('点位新增与删除：POST / DELETE 各走通一次并给出成功提示
   // 回归点：pointFormRef 曾被漏在 PointList 的解构列表之外，
   // 导致 validate() 拿到 undefined 而静默 return —— 点「创建」永远无反应。
   await dialog.getByRole('button', { name: '创建' }).click()
-  // 提示文案已统一为「已X」口径（85bd2fe），与 usePoints/form.ts 的成功提示保持一致
-  await expect(page.getByText('已创建点位')).toBeVisible()
+  // P2：保存成功后的唯一主反馈是带下一步动作的通知，不再重复弹普通 toast。
+  await expect(page.getByText('点位已保存', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '读取验证' })).toBeVisible()
+  await expect(page.getByRole('button', { name: '查看历史' })).toBeVisible()
   expect(created.body).toMatchObject({ id: 'p2', address: '40002', interval: expect.any(Number) })
 
   // 删除走行内「更多」下拉 + 确认框
@@ -235,4 +237,60 @@ test('选设备后 URL 自动补回 ?tab=：页签定位不丢，内容区不卸
   await expect(page).toHaveURL(/tab=points/)
   await expect(page).toHaveURL(/device=dev2/)
   await expect(page.locator('.el-table__row').first()).toBeVisible()
+})
+
+test('对象会话连续：点位 → 采集诊断 → 历史，device/point 不丢失', async ({ page }) => {
+  const device = {
+    id: 'dev1', name: '设备1', template: 'modbus-holding', bus: 'bus1',
+    protocol: 'modbus', address: '1', slave_id: 1, address_map: null, interval: 5,
+  }
+  const point = {
+    id: 'p1', name: '温度', bus: 'bus1', device_id: 'dev1', protocol: 'modbus',
+    address: '40001', slave_id: 1, interval: 60, data_type: 'u16', writable: false,
+  }
+  await page.route('**/api/devices', (route) => fulfillJson(route, [device]))
+  await page.route('**/api/devices/dev1/points', (route) => fulfillJson(route, [point]))
+  await page.route('**/api/devices/dev1/points/quality', (route) => fulfillJson(route, []))
+  await page.route('**/api/quality/**', (route) => fulfillJson(route, []))
+  await page.route('**/api/point-backoff**', (route) => fulfillJson(route, []))
+  await page.route('**/api/history**', (route) => fulfillJson(route, {
+    items: [], total: 0, returned: 0, truncated: false, has_more: false, granularity: 'raw',
+  }))
+
+  await loginViaForm(page)
+  await page.goto('/devices?tab=devices')
+  const deviceRow = page.locator('.el-table__body-wrapper tr').filter({ hasText: '设备1' }).first()
+  await expect(deviceRow).toBeVisible()
+  await deviceRow.getByRole('button', { name: '点位' }).click()
+  await expect(page).toHaveURL(/\/points\?.*tab=points/)
+  await expect(page).toHaveURL(/device=dev1/)
+  await expect(page.locator('.el-table__row').first()).toBeVisible()
+
+  // 行内「更多」菜单中的诊断入口；工具栏也有「更多」，必须限定在数据行内。
+  const row = page.locator('.el-table__body-wrapper tr').filter({ hasText: 'p1' }).first()
+  await row.getByRole('button', { name: '更多' }).click()
+  await page.getByRole('menuitem', { name: /采集诊断/ }).click()
+  await expect(page).toHaveURL(/\/ops\?.*tab=task-diagnosis/)
+  await expect(page).toHaveURL(/device=dev1/)
+  await expect(page).toHaveURL(/point=p1/)
+  await page.reload()
+  await expect(page.getByRole('combobox', { name: '点位' })).toBeVisible()
+  await expect(page).toHaveURL(/point=p1/)
+
+  // 目标选择区的历史入口应继续携带同一对象；历史页把 point 桥接为 point_id 请求条件。
+  await page.getByRole('button', { name: '看历史' }).click()
+  await expect(page).toHaveURL(/\/data\?.*tab=history/)
+  await expect(page).toHaveURL(/device=dev1/)
+  await expect(page).toHaveURL(/point=p1/)
+  await expect(page).toHaveURL(/point_id=p1/)
+  await page.reload()
+  await expect(page).toHaveURL(/point_id=p1/)
+
+  // 后退恢复诊断目标，再后退恢复点位清单的设备筛选。
+  await page.goBack()
+  await expect(page).toHaveURL(/tab=task-diagnosis/)
+  await expect(page).toHaveURL(/point=p1/)
+  await page.goBack()
+  await expect(page).toHaveURL(/tab=points/)
+  await expect(page).toHaveURL(/device=dev1/)
 })

@@ -43,8 +43,8 @@ export interface PointFormContext {
   protocolLabel: Record<string, string>
   /** 未保存修改守卫（X / ESC / 取消 + 路由级脏标记桥接） */
   formGuard: DialogDirtyGuard
-  /** 提交表单 */
-  submitPoint: () => Promise<void>
+  /** 提交表单；成功时返回刚保存的点位与会话标识，供“读取验证 / 查看历史”使用 */
+  submitPoint: () => Promise<{ id: string; device: string; bus: string } | null>
   /** 重置表单（弹窗关闭时调用） */
   resetForm: () => void
 }

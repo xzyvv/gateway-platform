@@ -234,10 +234,11 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
     pointFormRef.value?.clearValidate?.()
   }
 
-  async function submitPoint() {
+  async function submitPoint(): Promise<{ id: string; device: string; bus: string } | null> {
     const ok = await pointFormRef.value?.validate().catch(() => false)
-    if (!ok) return
-    if (!selectedDevice.value) return
+    if (!ok) return null
+    if (!selectedDevice.value) return null
+    const savedTarget = { id: pointForm.id, device: selectedDevice.value, bus: pointForm.bus }
     submitting.value = true
     try {
       // 变比按单位决定是否生效：不生效的一侧提交 null，避免后端长期存着
@@ -284,19 +285,19 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
       }
       if (formMode.value === 'create') {
         await createPoint(selectedDevice.value, payload)
-        if (state.isUnmounted()) return
-        ElMessage.success('已创建点位')
+        if (state.isUnmounted()) return null
       } else {
         await updatePoint(pointForm.id, payload)
-        if (state.isUnmounted()) return
-        ElMessage.success('已更新点位')
+        if (state.isUnmounted()) return null
       }
       showForm.value = false
       loadPoints()
+      return savedTarget
     } catch (e) {
       // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示。
       // 必须带上后端原因（id 重复、配额超限、设备不存在等都是可纠正错误）
       ElMessage.error(formMode.value === 'create' ? failureMessage('创建点位', e) : failureMessage('更新点位', e))
+      return null
     } finally {
       if (!state.isUnmounted()) submitting.value = false
     }

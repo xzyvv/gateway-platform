@@ -57,13 +57,24 @@
       <!-- 页头显示 Hub 名（= 菜单名 = meta.title）+ 分组小标题 + 副标题。
            当前页签名由左侧导航的选中态承担，页内区块标题统一用 h2，不再承载页面名。 -->
       <header class="hub-body-header">
-        <!-- 页内分组小标题：左侧导航滚动或折叠后分组名会看不见，
-             这里把当前页签所属分组固定显示在标题上方，保住「分组 / 页签」的层级 -->
-        <p v-if="groupText" class="hub-body-eyebrow">{{ groupText }}</p>
-        <!-- 页面 H1 统一取路由 meta.title（= 菜单名 = Hub 名）：左侧导航已标出当前页签，
-             这里再写一遍页签名会让「同一页两个名字」，也与顶栏面包屑对不上 -->
-        <h1 class="hub-body-title">{{ hubTitle || currentTab?.label }}</h1>
-        <p v-if="currentTab?.subtitle" class="hub-body-subtitle">{{ currentTab.subtitle }}</p>
+        <div class="hub-heading-main">
+          <p v-if="groupText" class="hub-body-eyebrow">{{ groupText }}</p>
+          <div class="hub-title-line">
+            <h1 class="hub-body-title">{{ hubTitle || currentTab?.label }}</h1>
+            <span v-if="currentTab?.subtitle" class="hub-body-summary">{{ currentTab.subtitle }}</span>
+            <el-tooltip v-if="currentTab?.subtitle" placement="bottom-start" :show-after="200">
+              <template #content>
+                <span class="hub-help-content">{{ currentTab.subtitle }}</span>
+              </template>
+              <button type="button" class="hub-help-button" aria-label="查看本页完整说明">
+                <el-icon><QuestionFilled /></el-icon>
+              </button>
+            </el-tooltip>
+          </div>
+        </div>
+        <!-- 业务页通过 PageHeaderActions 把新增/保存等主操作送到这里；
+             无动作时不占位，长说明只保留一行，完整内容进入帮助浮层。 -->
+        <div id="hub-page-header-actions" class="hub-page-header-actions" aria-label="页头主操作" />
       </header>
 
       <!-- 可选工具栏（如协议调试台的「调试目标」条）：放在页头与内容之间，
@@ -139,11 +150,11 @@
  *     { name: 'overview', label: '网关信息', group: 'daily', component: SystemOverview },
  *   ]" :group-labels="{ daily: '日常' }" fallback-tab="overview" />
  */
-import { ref, computed, watch, onMounted, onUnmounted } from 'vue'
+import { ref, computed, watch, onMounted, onUnmounted, nextTick, provide } from 'vue'
 import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import type { LocationQuery } from 'vue-router'
-import { ArrowRight, Star, StarFilled } from '@element-plus/icons-vue'
+import { ArrowRight, Star, StarFilled, QuestionFilled } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { confirmDiscardDirty } from '@/utils/storage/dirtyGuard'
 import { setHubTabLabel } from '@/composables/core/useHubContext'
@@ -151,6 +162,7 @@ import { globalGet, globalSet } from '@/utils/storage/gatewayStorage'
 import { inspectorHostOpen, reportHubContentWidth } from '@/composables/core/useInspector'
 import { useHubTabPins } from '@/composables/layout/useHubTabPins'
 import { useInspectorResize } from '@/composables/layout/useInspectorResize'
+import { pageHeaderActionsKey } from '@/components/PageHeaderActions'
 
 export interface HubTab {
   name: string
@@ -209,6 +221,14 @@ const props = withDefaults(defineProps<{
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
+
+// 标题行动作目标：onMounted 后允许 Teleport，避免挂载初期目标节点不存在。
+const headerActionsReady = ref(false)
+provide(pageHeaderActionsKey, { id: 'hub-page-header-actions', ready: headerActionsReady })
+onMounted(async () => {
+  await nextTick()
+  headerActionsReady.value = true
+})
 
 /** 用户置顶与声明式 `pin` 叠加：用户 pin 优先，其余保持声明顺序，且只在同分组内前置 */
 const { isPinned, togglePin: toggleTabPin } = useHubTabPins(() => route.path)
@@ -596,24 +616,61 @@ watch(visibleTabs, (list) => {
 }
 
 .hub-body { flex: 1; min-width: 0; }
-.hub-body-header { margin-bottom: var(--spacing-card-gap); }
+.hub-body-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 38px;
+  margin-bottom: var(--spacing-card-gap);
+}
+.hub-heading-main { min-width: 0; flex: 1 1 auto; }
 /* 页头小标题（当前页签所属分组）：层级靠字号与色阶拉开，不额外加分隔线 */
 .hub-body-eyebrow {
-  margin: 0 0 4px;
-  font-size: 0.75rem;
+  margin: 0 0 2px;
+  font-size: 0.6875rem;
   color: var(--text-secondary);
   letter-spacing: 0.04em;
 }
-.hub-body-title { margin: 0; font-size: 1.125rem; font-weight: 600; }
-/* 副标题固定单行：过长时省略，避免把首屏高度继续往上推 */
-.hub-body-subtitle {
-  margin: 6px 0 0;
-  font-size: 0.8125rem;
-  color: var(--text-secondary);
-  white-space: nowrap;
+.hub-title-line { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.hub-body-title { margin: 0; font-size: 1.125rem; font-weight: 600; flex-shrink: 0; }
+/* 一句话结论与标题同行；长说明省略，完整内容进入帮助浮层 */
+.hub-body-summary {
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.8125rem;
+  color: var(--text-secondary);
 }
+.hub-help-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  color: var(--text-secondary);
+  background: transparent;
+  cursor: help;
+}
+.hub-help-button:hover, .hub-help-button:focus-visible {
+  color: var(--color-primary);
+  background: var(--color-primary-lightest);
+}
+.hub-help-content { max-width: 420px; line-height: 1.6; }
+.hub-page-header-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  flex: 0 0 auto;
+  flex-wrap: wrap;
+}
+.hub-page-header-actions:empty { display: none; }
 .hub-content { min-width: 0; }
 
 /* 第三栏：检查器。无内容时 0 宽，有内容时按用户拖拽宽度常驻（320–560px） */
@@ -685,7 +742,7 @@ watch(visibleTabs, (list) => {
   .hub-nav { flex-basis: 124px; min-width: 124px; }
   .hub-nav-group-label { padding: 6px 8px; font-size: 0.75rem; }
   .hub-nav-item { padding: 7px 8px; font-size: 0.8125rem; border-radius: var(--radius-small); }
-  .hub-body-subtitle { display: none; }
+  .hub-body-summary { max-width: 36vw; }
 }
 
 /* 窄屏：左侧分组导航退化为顶部横向滚动条，避免挤压内容区 */
@@ -712,5 +769,9 @@ watch(visibleTabs, (list) => {
   .hub-nav-item { white-space: nowrap; padding-right: 10px; }
   /* 横向导航空间有限，置顶按钮仅在桌面侧栏提供 */
   .hub-nav-pin { display: none; }
+  .hub-body-header { align-items: flex-start; gap: 8px; }
+  .hub-title-line { flex-wrap: wrap; row-gap: 2px; }
+  .hub-body-summary { flex-basis: 100%; max-width: 100%; order: 3; }
+  .hub-page-header-actions { gap: 4px; }
 }
 </style>

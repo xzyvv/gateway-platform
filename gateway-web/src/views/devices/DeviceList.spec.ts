@@ -3,20 +3,24 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick, ref, reactive } from 'vue'
 import Devices from './DeviceList.vue'
 
+const routeState = vi.hoisted(() => ({ query: {} as Record<string, string> }))
+
 const mockLoadDevices = vi.fn()
 const mockAddDevice = vi.fn()
 const mockBatchCheck = vi.fn()
 const mockEditDevice = vi.fn()
 const mockRemoveDevice = vi.fn()
 
-// 设备搜索走 useQueryState（URL 记忆），需要完整的 route/currentRoute 形状
+// 设备搜索/分组抽屉走 useQueryState（URL 记忆），需要完整的 route/currentRoute 形状
 vi.mock('vue-router', () => ({
   useRouter: () => ({
     push: vi.fn(),
-    replace: vi.fn(),
-    currentRoute: { value: { query: {}, path: '/devices' } },
+    replace: vi.fn(({ query }: { query: Record<string, string> }) => {
+      routeState.query = { ...query }
+    }),
+    currentRoute: { value: routeState },
   }),
-  useRoute: () => ({ query: {}, path: '/devices' }),
+  useRoute: () => routeState,
 }))
 
 vi.mock('@/composables/devices/useDevices', () => ({
@@ -62,6 +66,10 @@ vi.mock('@/composables/devices/useDevices', () => ({
   }),
 }))
 
+vi.mock('./DeviceGroups.vue', () => ({
+  default: { name: 'DeviceGroups', template: '<div class="device-groups-content">分组内容</div>' },
+}))
+
 vi.mock('element-plus', async () => {
   const actual = await vi.importActual<typeof import('element-plus')>('element-plus')
   return { ...actual, ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() } }
@@ -75,6 +83,7 @@ async function settle() {
 describe('Devices.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    routeState.query = {}
   })
 
   it('renders count badge in toolbar without duplicating the page title', async () => {
@@ -93,7 +102,7 @@ describe('Devices.vue', () => {
     const text = wrapper.text()
     expect(text).toContain('刷新')
     expect(text).toContain('扫描发现')
-    expect(text).toContain('一键连通性检测')
+    expect(text).toContain('连通检测')
     expect(text).toContain('新增设备')
   })
 
@@ -125,5 +134,24 @@ describe('Devices.vue', () => {
     expect(btn).toBeTruthy()
     await btn!.trigger('click')
     expect(mockAddDevice).toHaveBeenCalled()
+  })
+
+  it('分组管理打开抽屉并写入 tool，旧深链可直接恢复', async () => {
+    const wrapper = mount(Devices, { global: { stubs: { ElDrawer: true } } })
+    await settle()
+    expect(wrapper.findComponent({ name: 'ElDrawer' }).props('modelValue')).toBe(false)
+
+    const groupsButton = wrapper.findAll('button').find((b) => b.text().includes('分组管理'))
+    await groupsButton!.trigger('click')
+    await settle()
+
+    expect(routeState.query.tool).toBe('device-groups')
+    expect(wrapper.findComponent({ name: 'ElDrawer' }).props('modelValue')).toBe(true)
+    wrapper.unmount()
+
+    routeState.query = { tab: 'devices', tool: 'device-groups' }
+    const restored = mount(Devices, { global: { stubs: { ElDrawer: true } } })
+    await settle()
+    expect(restored.findComponent({ name: 'ElDrawer' }).props('modelValue')).toBe(true)
   })
 })

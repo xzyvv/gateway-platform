@@ -39,7 +39,7 @@ describe('debugWizardProbes — 总线探针', () => {
     const r = runBusProbe({ buses: [], selectedBus: '', protocol: 'modbus-rtu' })
     expect(r.tone).toBe('warning')
     expect(r.message).toContain('未配置总线')
-    expect(r.goto?.to).toBe('/system/config?tab=wizard')
+    expect(r.goto?.to).toBe('/system/config?tab=runtime-config&tool=wizard')
   })
 
   it('有总线但未选中时提示先选总线', () => {

@@ -29,6 +29,7 @@ let clock = 1_700_000_000_000
 
 beforeEach(() => {
   localStorage.clear()
+  window.history.replaceState(null, '', '/')
   vi.clearAllMocks()
   clock = 1_700_000_000_000
   vi.spyOn(Date, 'now').mockImplementation(() => clock)
@@ -114,6 +115,20 @@ describe('revoke', () => {
     expect(localStorage.getItem('gw_current_session')).toBeNull()
     await vi.waitFor(() => expect(mocks.replace).toHaveBeenCalled())
     expect(mocks.replace).toHaveBeenCalledWith({ name: 'Login' })
+  })
+
+  it('当前会话被下线时保留浏览器地址栏中的深链，供重新登录后返回', async () => {
+    window.history.replaceState(null, '', '/system?tab=logs&device=dev-1#log-row')
+    const { markLogin, revoke } = useSessionsStore()
+    const current = markLogin('10.0.0.2')
+
+    revoke(current.id)
+
+    await vi.waitFor(() => expect(mocks.replace).toHaveBeenCalled())
+    expect(mocks.replace).toHaveBeenCalledWith({
+      name: 'Login',
+      query: { redirect: '/system?tab=logs&device=dev-1#log-row' },
+    })
   })
 })
 

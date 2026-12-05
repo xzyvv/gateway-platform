@@ -155,7 +155,7 @@ describe('DebugWizard 现场调试向导', () => {
     const goto = step.findAll('button').find((b) => b.text() === '去配置管理')
     expect(goto).toBeTruthy()
     await goto!.trigger('click')
-    expect(push).toHaveBeenCalledWith('/system/config?tab=wizard')
+    expect(push).toHaveBeenCalledWith('/system/config?tab=runtime-config&tool=wizard')
   })
 
   it('总线检查：已配置但未选中时提示先选总线', async () => {

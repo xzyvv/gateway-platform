@@ -39,7 +39,7 @@ let northInterval: Ref<number>
 let pointRules: FormRules
 let formGuard: DialogDirtyGuard
 let guardClose: Mock<() => Promise<void>>
-let submitPoint: Mock<() => Promise<void>>
+let submitPoint: Mock<() => Promise<{ id: string; device: string; bus: string } | null>>
 let resetForm: Mock<() => void>
 
 beforeEach(() => {
@@ -60,7 +60,9 @@ beforeEach(() => {
     isDirty: () => false,
     markClean: vi.fn(),
   }
-  submitPoint = vi.fn<() => Promise<void>>(async () => {})
+  submitPoint = vi.fn<() => Promise<{ id: string; device: string; bus: string } | null>>(
+    async () => ({ id: pointForm.id, device: 'dev1', bus: 'bus1' }),
+  )
   resetForm = vi.fn<() => void>(() => {})
 })
 

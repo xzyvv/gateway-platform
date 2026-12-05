@@ -91,6 +91,7 @@
 
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, nextTick, h, Fragment } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElButton, ElSwitch, ElTag, ElTooltip, type FormInstance, type FormRules } from 'element-plus'
 import { confirmDelete } from '@/utils/ui/confirm'
 import {Plus, Refresh} from '@element-plus/icons-vue'
@@ -102,6 +103,9 @@ import { getConfig } from '@/api/uplink/config'
 import type { PointConfig } from '@/api/types'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
+
+const route = useRoute()
+const router = useRouter()
 
 const rules = ref<ConvertRule[]>([])
 /** 可选点位：规则运行时按 source_point_id 精确匹配，列出真实 ID 避免手填错字后静默不生效 */
@@ -322,7 +326,21 @@ async function toggle(id: string) {
   }
 }
 
-onMounted(load)
+onMounted(async () => {
+  await load()
+  // 点位行的“上送值转换”：展开本区域后自动打开新建表单并预填源点位。
+  if (route.query.action === 'new-rule' && route.query.point) {
+    const pointId = String(route.query.point)
+    await loadPoints()
+    openCreate()
+    form.sourcePointId = pointId
+    onSourcePointChange(pointId)
+    const query = { ...route.query }
+    delete query.action
+    delete query.point
+    void router.replace({ path: route.path, query })
+  }
+})
 </script>
 
 <style scoped>

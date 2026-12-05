@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest'
-import type { RouteRecordRaw } from 'vue-router'
+import type { RouteLocation, RouteRecordRaw } from 'vue-router'
 import { routes } from '@/router/routes'
+import { getRedirectTarget } from '@/router/redirects'
 
 /**
  * 路由元数据契约测试
@@ -13,8 +14,8 @@ import { routes } from '@/router/routes'
 /** 有组件定义的页面路由（排除 redirect-only 记录） */
 const pageRoutes = routes.filter((r) => typeof r.component === 'function' || Array.isArray(r.component))
 
-/** redirect-only 记录（路径别名跳转，如快捷入口） */
-const redirectRoutes = routes.filter((r) => typeof r.redirect === 'string')
+/** redirect-only 记录（路径别名跳转，如快捷入口）；兼容函数式旧链重定向。 */
+const redirectRoutes = routes.filter((r) => getRedirectTarget(r.redirect) !== null)
 
 describe('路由元数据', () => {
   it('每个页面路由都有 name 和 meta.title', () => {
@@ -42,10 +43,44 @@ describe('路由元数据', () => {
   it('redirect 目标必须是已登记的路由路径', () => {
     const known = new Set(routes.map((r) => r.path))
     const broken = redirectRoutes
-      .map((r) => ({ from: r.path, to: String(r.redirect).split('?')[0]! }))
+      .map((r) => ({ from: r.path, to: getRedirectTarget(r.redirect)!.split('?')[0]! }))
       .filter(({ to }) => !known.has(to))
 
     expect(broken).toEqual([])
+  })
+
+  it('每条旧链重定向都保留来源业务参数和 hash，并用固定参数覆盖旧 tab', () => {
+    expect(redirectRoutes.length).toBeGreaterThan(0)
+    const legacyRecords = redirectRoutes.filter(
+      (r) => typeof r.redirect === 'function' && 'target' in r.redirect,
+    )
+    expect(legacyRecords).toHaveLength(redirectRoutes.length)
+
+    for (const record of legacyRecords) {
+      const result = (record.redirect as unknown as (to: RouteLocation) => {
+        query?: Record<string, unknown>
+        hash?: string
+      })({
+        query: {
+          device: 'dev-1',
+          point_id: 'p1,p2',
+          tag: ['a', 'b'],
+          tab: 'stale-tab',
+        },
+        hash: '#source-row',
+      } as unknown as RouteLocation)
+
+      expect(result.query?.device, record.path).toBe('dev-1')
+      expect(result.query?.point_id, record.path).toBe('p1,p2')
+      expect(result.query?.tag, record.path).toEqual(['a', 'b'])
+      expect(result.hash, record.path).toBe('#source-row')
+
+      const target = getRedirectTarget(record.redirect)!
+      const fixed = new URLSearchParams(target.split('?')[1] ?? '')
+      fixed.forEach((value, key) => {
+        expect(result.query?.[key], `${record.path} 的固定参数 ${key}`).toBe(value)
+      })
+    }
   })
 
   it('requireAdmin 若存在必须为 true（避免写成字符串导致守卫误判）', () => {
@@ -63,7 +98,7 @@ describe('路由元数据', () => {
         path: r.path,
         title: r.meta?.title ?? null,
         requireAdmin: (r.meta as { requireAdmin?: boolean } | undefined)?.requireAdmin ?? false,
-        redirect: typeof r.redirect === 'string' ? r.redirect : null,
+        redirect: getRedirectTarget(r.redirect),
         lazy: typeof r.component === 'function',
       }))
       .sort((a, b) => a.path.localeCompare(b.path))

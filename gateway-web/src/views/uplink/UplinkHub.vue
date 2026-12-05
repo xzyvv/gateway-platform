@@ -3,7 +3,7 @@
        改为工具栏按钮打开的抽屉，不再单独占用页签。 -->
   <HubShell :tabs="tabs" :group-labels="groupLabels" fallback-tab="forward-config">
     <template #toolbar>
-      <div class="uplink-toolbar">
+      <div v-if="canConfigure" class="uplink-toolbar">
         <el-button size="small" @click="openTester">
           <el-icon><Promotion /></el-icon> 上行测试
         </el-button>
@@ -13,7 +13,7 @@
 
   <!-- 上行测试抽屉：?tool=uplink-tester 可直达；
        旧深链 ?tab=uplink-tester 由 HubShell toolAliases 迁移为 ?tab=forward-config&tool=uplink-tester。 -->
-  <el-drawer v-model="showTester" title="上行测试" :size="DRAWER_SIZE_LG" class="uplink-tester-drawer">
+  <el-drawer v-if="canConfigure" v-model="showTester" title="上行测试" :size="DRAWER_SIZE_LG" class="uplink-tester-drawer">
     <UplinkTester embedded />
   </el-drawer>
 </template>
@@ -37,13 +37,14 @@
  *  页签工具栏按钮打开的抽屉：能力、调试历史与深链全部保留，页签 3→2。
  *  抽屉状态写在 ?tool=，与「点位工具」抽屉同一套机制。
  */
-import { ref, watch } from 'vue'
+import { ref, watch, computed } from 'vue'
 import { defineAsyncComponent } from 'vue'
 import { Promotion } from '@element-plus/icons-vue'
 import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
 import HubShell from '@/views/layout/HubShell.vue'
 import type { HubTab } from '@/views/layout/HubShell.vue'
 import { useQueryState } from '@/composables/core/useQueryState'
+import { useAuthStore } from '@/stores/auth'
 import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
 
 const UplinkConfig = defineAsyncComponent({ loader: () => import('./UplinkConfig.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
@@ -52,6 +53,9 @@ const UplinkNorthStatus = defineAsyncComponent({ loader: () => import('./UplinkN
 const UplinkTester = defineAsyncComponent({ loader: () => import('./UplinkTester.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 const groupLabels = { config: '通道配置', observe: '运行观测' }
+const auth = useAuthStore()
+/** 与页签 requireAdmin 同口径：仅管理员可进入上行配置与测试；队列操作仍按 config.write 控制。 */
+const canConfigure = computed(() => auth.roleId === 'admin')
 
 const tabs: HubTab[] = [
   {
@@ -59,6 +63,7 @@ const tabs: HubTab[] = [
     label: '上行配置',
     group: 'config',
     component: UplinkConfig,
+    requireAdmin: true,
     // 旧「上行测试」页签深链 → 上行配置 + 测试抽屉
     toolAliases: ['uplink-tester'],
     subtitle: '「通道转发」配置数据发往哪里（目标/周期/启停/连接测试），「上送模板」配置数据长什么样（内容/编码/字节上限）；联调时可点右上角「上行测试」在抽屉里试渲染与发送',

@@ -5,78 +5,78 @@
         <!-- 页面标题由 HubShell 按页签渲染（点位清单），这里只保留数量徽标与操作区 -->
         <div class="list-toolbar">
           <el-tag type="info" effect="plain" round size="small" class="count-badge">
-            {{ keyword.trim() ? `${total} / ${mergedPoints.length} 个` : `${mergedPoints.length} 个` }}
+            {{ hasFilters ? `${total} / ${mergedPoints.length} 个` : `${mergedPoints.length} 个` }}
           </el-tag>
           <div class="list-actions">
-            <el-select
-              v-model="selectedDevice"
-              :placeholder="devices.length === 0 ? '暂无可选设备' : '选择设备'"
-              aria-label="选择设备"
-              style="width: 200px"
-              @change="onDeviceChange"
-              clearable
-              filterable
-              :disabled="devices.length === 0"
+            <FilterToolbar
+              v-model="filterValues"
+              :fields="pointFilterFields"
+              class="point-filters"
+              @clear="clearPointFilters"
             >
-              <el-option v-for="d in devices" :key="d.id" :label="d.name" :value="d.id" />
-            </el-select>
-            <el-input
-              v-model="keyword"
-              class="search-input"
-              placeholder="搜索 ID / 名称 / 地址"
-              aria-label="搜索点位"
-              clearable
-              :disabled="!selectedDevice"
-            >
-              <template #prefix><el-icon><Search /></el-icon></template>
-            </el-input>
-            <el-tooltip content="刷新点位列表" placement="bottom">
-              <el-button size="small" :aria-label="'刷新'" @click="loadPoints"><el-icon><Refresh /></el-icon></el-button>
-            </el-tooltip>
-            <el-tooltip :disabled="!!selectedDevice" content="请先选择设备" placement="bottom">
-              <span>
-                <el-button v-if="canWritePoint" type="primary" size="small" :disabled="!selectedDevice" @click="openCreate"><el-icon><Plus /></el-icon> 新增点位</el-button>
-              </span>
-            </el-tooltip>
-            <!-- 批量导入统一收口到「CSV / 粘贴 JSON」双模式页面，这里只做入口 -->
-            <el-tooltip content="CSV 文件或粘贴 JSON 批量导入" placement="bottom">
-              <span>
-                <el-button v-if="canWritePoint" size="small" @click="router.push('/devices?tab=batch-import')"><el-icon><Upload /></el-icon> 批量导入</el-button>
-              </span>
-            </el-tooltip>
-            <!-- 导出是只读操作，不受 point.write 限制；CSV 可直接改完走批量导入 -->
-            <el-tooltip content="导出全部配置点位（模板设备展开出的点位不在导出范围）" placement="bottom">
-              <span>
-                <el-dropdown trigger="click" :disabled="exportingPoints" @command="doExportPoints">
-                  <el-button size="small" :loading="exportingPoints"><el-icon><Download /></el-icon> 批量导出</el-button>
+              <el-select
+                v-model="selectedDevice"
+                :placeholder="devices.length === 0 ? '暂无可选设备' : '选择设备'"
+                aria-label="选择设备"
+                style="width: 190px"
+                @change="onDeviceChange"
+                clearable
+                filterable
+                :disabled="devices.length === 0"
+              >
+                <el-option v-for="d in devices" :key="d.id" :label="d.name" :value="d.id" />
+              </el-select>
+              <template #append>
+                <el-tooltip content="刷新点位列表" placement="bottom">
+                  <el-button size="small" :aria-label="'刷新'" @click="loadPoints"><el-icon><Refresh /></el-icon></el-button>
+                </el-tooltip>
+                <!-- 批量导入统一收口到「CSV / 粘贴 JSON」双模式页面，这里只做入口 -->
+                <el-tooltip content="CSV 文件或粘贴 JSON 批量导入" placement="bottom">
+                  <span>
+                    <el-button v-if="canWritePoint" size="small" @click="router.push('/devices?tab=batch-import')"><el-icon><Upload /></el-icon> 批量导入</el-button>
+                  </span>
+                </el-tooltip>
+                <!-- 导出是只读操作，不受 point.write 限制；CSV 可直接改完走批量导入 -->
+                <el-tooltip content="导出全部配置点位（模板设备展开出的点位不在导出范围）" placement="bottom">
+                  <span>
+                    <el-dropdown trigger="click" :disabled="exportingPoints" @command="doExportPoints">
+                      <el-button size="small" :loading="exportingPoints"><el-icon><Download /></el-icon> 导出</el-button>
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item command="csv-basic">导出 CSV（精简 10 列）</el-dropdown-item>
+                          <el-dropdown-item command="csv-full">导出 CSV（完整字段）</el-dropdown-item>
+                          <el-dropdown-item command="json">导出 JSON（完整快照，可粘贴导入）</el-dropdown-item>
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
+                  </span>
+                </el-tooltip>
+                <!-- 低频高级能力按上下文收进“更多”，不再与新增/导入/导出同排陈列 -->
+                <el-dropdown trigger="click" @command="onMoreCommand">
+                  <el-button size="small">
+                    更多<el-icon class="el-icon--right"><ArrowDown /></el-icon>
+                  </el-button>
                   <template #dropdown>
                     <el-dropdown-menu>
-                      <el-dropdown-item command="csv-basic">导出 CSV（精简 10 列）</el-dropdown-item>
-                      <el-dropdown-item command="csv-full">导出 CSV（完整字段）</el-dropdown-item>
-                      <el-dropdown-item command="json">导出 JSON（完整快照，可粘贴导入）</el-dropdown-item>
+                      <el-dropdown-item command="tools"><el-icon><Tools /></el-icon> 地址与批量工具</el-dropdown-item>
+                      <el-dropdown-item command="virtual">虚拟点位 / 公式派生</el-dropdown-item>
+                      <template v-if="canWritePoint && selectedDevice">
+                        <el-dropdown-item divided command="copy"><el-icon><CopyDocument /></el-icon> 复制到其他设备</el-dropdown-item>
+                        <el-dropdown-item command="generate"><el-icon><MagicStick /></el-icon> 批量生成</el-dropdown-item>
+                      </template>
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
-              </span>
-            </el-tooltip>
-            <!-- 点位工具原为独立页签，现收进右侧抽屉；与设备选择无关，随时可用 -->
-            <el-tooltip content="点位克隆 / 查找替换 / 地址换算 / 地址偏移" placement="bottom">
-              <el-button size="small" @click="openTools"><el-icon><Tools /></el-icon> 点位工具</el-button>
-            </el-tooltip>
-            <!-- 低频操作收进"更多"，避免主操作被同权重按钮淹没 -->
-            <el-dropdown v-if="canWritePoint" trigger="click" :disabled="!selectedDevice" @command="onMoreCommand">
-              <el-button size="small" :disabled="!selectedDevice">
-                更多操作<el-icon class="el-icon--right"><ArrowDown /></el-icon>
-              </el-button>
-              <template #dropdown>
-                <el-dropdown-menu>
-                  <el-dropdown-item command="copy"><el-icon><CopyDocument /></el-icon> 复制到其他设备</el-dropdown-item>
-                  <el-dropdown-item command="generate"><el-icon><MagicStick /></el-icon> 批量生成</el-dropdown-item>
-                </el-dropdown-menu>
+                <TablePrefsMenu table-id="points" :columns="toggleableColumns" />
               </template>
-            </el-dropdown>
-            <!-- 表格显示设置：行密度全站共享，列显隐按点位表记忆 -->
-            <TablePrefsMenu table-id="points" :columns="toggleableColumns" />
+            </FilterToolbar>
+            <PageHeaderActions>
+              <el-tooltip :disabled="!!selectedDevice" content="请先选择设备" placement="bottom">
+                <span>
+                  <el-button v-if="canWritePoint" type="primary" size="small" :disabled="!selectedDevice" @click="openCreate"><el-icon><Plus /></el-icon> 新增点位</el-button>
+                </span>
+              </el-tooltip>
+            </PageHeaderActions>
           </div>
         </div>
       </template>
@@ -135,7 +135,7 @@
 
     <!-- 点位工具抽屉：与列表同屏，克隆/偏移时能直接对照当前设备；?tool= 可直达 -->
     <el-drawer v-model="showTools" title="点位工具" :size="DRAWER_SIZE_LG" destroy-on-close>
-      <PointTools />
+      <PointTools :initial-address="toolAddress" :initial-slave-id="toolSlaveId" />
     </el-drawer>
 
     <PointsCopyDialog v-model="showCopy" :devices="devices" :selected-device="selectedDevice" :selected-device-name="currentDeviceName" :points="points" @copied="loadPoints" />
@@ -152,7 +152,7 @@
       <PointsFormBody />
       <template #footer>
         <el-button @click="formGuard.close()">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="submitPoint">
+        <el-button type="primary" :loading="submitting" @click="onPointSaved">
           {{ formMode === 'create' ? '创建' : '保存' }}
         </el-button>
       </template>
@@ -166,16 +166,19 @@
 import { computed, nextTick, provide, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
-import { ArrowDown, CopyDocument, Download, MagicStick, Refresh, Search, Upload, Plus, Tools } from '@element-plus/icons-vue'
+import { ArrowDown, CopyDocument, Download, MagicStick, Refresh, Upload, Plus, Tools } from '@element-plus/icons-vue'
 import { usePoints } from '@/composables/devices/usePoints'
 import { useTablePager } from '@/composables/core/useTablePager'
 import { useQueryState } from '@/composables/core/useQueryState'
 import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
 import { useColumnPrefs } from '@/composables/core/useTablePrefs'
 import { usePermission } from '@/composables/auth/usePermission'
+import { useAuthStore } from '@/stores/auth'
 import { useInspectorMode } from '@/composables/core/useInspector'
 import SideInspector from '@/views/layout/SideInspector.vue'
 import TablePrefsMenu from '@/components/TablePrefsMenu.vue'
+import FilterToolbar, { type FilterField } from '@/components/FilterToolbar.vue'
+import PageHeaderActions from '@/components/PageHeaderActions'
 // 必须显式 import：这些文件在 src/views/points/dialogs/ 下，而 unplugin-vue-components
 // 默认只扫 src/components/，扫不到就只在控制台留一条 Failed to resolve component，
 // 按钮点得动但弹窗永远不出现（静默失效）。
@@ -189,6 +192,8 @@ import { pointFormContextKey } from './pointFormContext'
 import { createPointColumns } from './components/pointColumns'
 import type { PointRowView } from '@/composables/devices/usePoints'
 import { flashHighlightRow } from '@/utils/ui/tableHighlight'
+import { diagnosisLink, historyLink, packetCaptureLink, buildSessionLink } from '@/utils/ui/sessionLink'
+import { showNextStepNotification } from '@/utils/ui/nextStepNotification'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
 
 const router = useRouter()
@@ -207,23 +212,45 @@ const {
   openCreate, openEdit, resetForm, submitPoint, toggleWritable, savePointField,
 } = usePoints()
 
-/** 点位 → 采集诊断：带上设备/总线/点位，诊断页由 useObjectSession 直接还原目标 */
+/** 点位 → 采集诊断：统一会话链接携带设备/总线/点位，诊断页由 useObjectSession 还原目标 */
 function goDiagnosis(row: PointRowView) {
   const device = row.deviceId || selectedDevice.value
-  router.push({
-    path: '/ops',
-    query: {
-      tab: 'task-diagnosis',
-      ...(device ? { device } : {}),
-      ...(row.bus ? { bus: row.bus } : {}),
-      ...(row.id ? { point: row.id } : {}),
-    },
+  void router.push(diagnosisLink({
+    device,
+    bus: row.bus,
+    point: row.id,
+  }))
+}
+
+/** 保存成功后给出两个明确验证入口；读取仍复用现有单点读取，不引入新的采集契约。 */
+async function onPointSaved(): Promise<{ id: string; device: string; bus: string } | null> {
+  const draftName = pointForm.name
+  const saved = await submitPoint()
+  if (!saved) return null
+  const session = { device: saved.device, bus: saved.bus, point: saved.id }
+  showNextStepNotification({
+    title: '点位已保存',
+    message: `「${draftName || saved.id}」已保存，可立即读取一次验证通信，或查看历史数据。`,
+    actions: [
+      {
+        label: '读取验证',
+        onClick: () => void readPoint({ id: saved.id }),
+      },
+      {
+        label: '查看历史',
+        primary: false,
+        onClick: () => void router.push(historyLink(session)),
+      },
+    ],
   })
+  return saved
 }
 
 // 按钮级权限：写操作（增删改 / 批量导入 / 批量生成）仅 point.write 可见
 const { can } = usePermission()
+const auth = useAuthStore()
 const canWritePoint = computed(() => can('point.write'))
+const canConfigureUplink = computed(() => auth.roleId === 'admin')
 
 // 未保存更改守卫：新增/编辑点位弹窗。弹窗级拦 X/ESC/取消；scope 桥接路由级注册表，
 // 弹窗开着跳路由 / 切 Hub tab 仍被 router.beforeEach / HubShell 拦截。
@@ -242,6 +269,8 @@ const POINT_TOOL_NAMES = new Set(['point-clone', 'find-replace', 'addr-calculato
 const toolParam = useQueryState('tool')
 const subParam = useQueryState('sub')
 const showTools = ref(false)
+const toolAddress = ref('')
+const toolSlaveId = ref<number | undefined>()
 
 if (POINT_TOOL_NAMES.has(subParam.value)) {
   toolParam.value = subParam.value
@@ -259,7 +288,31 @@ watch(showTools, (open) => {
   }
 })
 function openTools(): void {
+  toolAddress.value = ''
+  toolSlaveId.value = undefined
   showTools.value = true
+}
+
+/** 从当前行进入地址工具：带上该行真实地址与从站，无需手工重输。 */
+function openAddressTools(row: PointRowView): void {
+  toolAddress.value = row.address || ''
+  toolSlaveId.value = row.slave_id ?? undefined
+  toolParam.value = 'addr-calculator'
+  showTools.value = true
+}
+
+function goPointPacket(row: PointRowView): void {
+  void router.push(packetCaptureLink({ device: row.deviceId || selectedDevice.value, bus: row.bus, point: row.id }))
+}
+function goPointHistory(row: PointRowView): void {
+  void router.push(historyLink({ device: row.deviceId || selectedDevice.value, bus: row.bus, point: row.id }))
+}
+function goPointConvert(row: PointRowView): void {
+  void router.push(buildSessionLink('/uplink?tab=forward-config&sub=protocol-convert', {
+    device: row.deviceId || selectedDevice.value,
+    bus: row.bus,
+    point: row.id,
+  }, { action: 'new-rule' }))
 }
 
 // 单点表单弹窗（PointsFormDialog.vue）的上下文：表单模型是 reactive 对象，
@@ -268,7 +321,8 @@ function openTools(): void {
 provide(pointFormContextKey, {
   pointForm, pointRules, pointFormRef, formMode, submitting, showForm,
   currentDeviceName, northInterval, protocolLabel, formGuard,
-  submitPoint, resetForm,
+  submitPoint: onPointSaved,
+  resetForm,
 })
 
 /**
@@ -277,8 +331,54 @@ provide(pointFormContextKey, {
  * preserve-selection，可以「本页全选 → 翻页继续选 → 一次性批量删除」。
  */
 const keyword = useQueryState('kw')
+const sourceFilter = useQueryState('source')
+const writableFilter = useQueryState('writable')
+const slaveFilter = useQueryState('slave')
 // 设备选择写进 URL：切到别的页面再回来、或刷新后仍停在原来的设备上
 const deviceParam = useQueryState('device')
+
+const pointFilterFields = computed<FilterField[]>(() => [
+  { key: 'kw', type: 'input', placeholder: 'ID / 名称 / 地址', ariaLabel: '搜索点位', width: 200 },
+  {
+    key: 'source', type: 'select', placeholder: '点位来源', width: 140, advanced: true,
+    options: [
+      { label: '配置点位', value: 'config' },
+      { label: '模板展开', value: 'template' },
+    ],
+  },
+  {
+    key: 'writable', type: 'select', placeholder: '读写属性', width: 130, advanced: true,
+    options: [
+      { label: '可写', value: 'true' },
+      { label: '只读', value: 'false' },
+    ],
+  },
+  {
+    key: 'slave', type: 'select', placeholder: '从站地址', width: 120, advanced: true,
+    options: [...new Set(mergedPoints.value.map((p) => p.slave_id).filter((v) => v !== null && v !== undefined))]
+      .sort((a, b) => Number(a) - Number(b))
+      .map((v) => ({ label: `从站 ${v}`, value: String(v) })),
+  },
+])
+
+const filterValues = computed({
+  get: () => ({
+    kw: keyword.value,
+    source: sourceFilter.value,
+    writable: writableFilter.value,
+    slave: slaveFilter.value,
+  }),
+  set: (value) => {
+    keyword.value = String(value.kw ?? '')
+    sourceFilter.value = String(value.source ?? '')
+    writableFilter.value = String(value.writable ?? '')
+    slaveFilter.value = String(value.slave ?? '')
+  },
+})
+const hasFilters = computed(() => Object.values(filterValues.value).some(Boolean))
+function clearPointFilters(): void {
+  filterValues.value = { kw: '', source: '', writable: '', slave: '' }
+}
 // 深链带过来的目标点位 ID（?highlight=）：高亮 + 翻页定位 + 滚动到视口中央
 const highlight = useQueryState('highlight')
 const tableRef = ref<{ clearSelection: () => void } | null>(null)
@@ -289,10 +389,15 @@ const {
   sortKey, sortOrder, toggleSort,
 } = useTablePager(
   mergedPoints,
-  (p) =>
-    !kw.value ||
-    [p.id, p.name, p.address, p.bus, String(p.slave_id ?? '')]
-      .some((v) => String(v ?? '').toLowerCase().includes(kw.value)),
+  (p) => {
+    if (sourceFilter.value === 'template' && p._source !== 'template') return false
+    if (sourceFilter.value === 'config' && p._source === 'template') return false
+    if (writableFilter.value && String(!!p.writable) !== writableFilter.value) return false
+    if (slaveFilter.value && String(p.slave_id ?? '') !== slaveFilter.value) return false
+    return !kw.value ||
+      [p.id, p.name, p.address, p.bus, String(p.slave_id ?? '')]
+        .some((v) => String(v ?? '').toLowerCase().includes(kw.value))
+  },
   // 页码/每页行数/排序进 URL：现场出问题时可直接把这一屏的链接发过来
   { syncUrl: true },
 )
@@ -320,7 +425,7 @@ function onSortChange({ key, order }: { key: string; order: 'asc' | 'desc' }) {
 const emptyDescription = computed(() => {
   // 失败时不能落到「暂无点位」：那会被当成设备里没有点位
   if (loadError.value) return '点位数据加载失败，请点击上方「重试」'
-  if (kw.value && !loading.value) return `没有匹配「${keyword.value.trim()}」的点位`
+  if (hasFilters.value && !loading.value) return '没有符合当前筛选条件的点位'
   if (devices.value.length === 0) return '请先到设备管理中新增设备'
   // 清单合并展示配置点位与模板展开的运行时点位；两者皆空才是真正的「没有点位」
   return selectedDevice.value
@@ -338,13 +443,13 @@ async function retryLoad() {
 const emptyAction = computed<{ text: string; run: () => void } | null>(() => {
   // 加载失败时「前往设备管理」是错的下一步，失败态由上方 alert 的重试按钮承担
   if (loadError.value) return null
-  if (kw.value && !loading.value) return { text: '清空搜索', run: () => (keyword.value = '') }
+  if (hasFilters.value && !loading.value) return { text: '清除筛选', run: clearPointFilters }
   if (devices.value.length === 0) return { text: '前往设备管理', run: goDevices }
   return null
 })
 
-// 关键词变化回到第一页，避免搜索后停在空白页
-watch(keyword, reset)
+// 关键词或高级筛选变化回到第一页，避免搜索后停在空白页
+watch([keyword, sourceFilter, writableFilter, slaveFilter], reset)
 
 // 刷新/切换设备/增删改后数据源整体替换：页码复位并把勾选清空，
 // 否则旧勾选会继续参与批量删除，删到已不存在的点位。
@@ -353,6 +458,17 @@ watch(points, () => {
   tableRef.value?.clearSelection()
   // 深链带 highlight：数据就绪后翻页 + 滚动定位到目标行
   if (highlight.value) navigateToHighlightedPoint()
+  // 诊断失败等深链带 action=edit：列表就绪后直接打开目标点位编辑检查器。
+  if (route.query.action === 'edit') {
+    const targetId = String(route.query.point || highlight.value || '')
+    const target = mergedPoints.value.find((p) => p.id === targetId && p._source !== 'template')
+    if (target) {
+      openEdit(target)
+      const query = { ...route.query }
+      delete query.action
+      void router.replace({ path: route.path, query })
+    }
+  }
 })
 
 function onDeviceChange() {
@@ -402,10 +518,10 @@ function navigateToHighlightedPoint() {
 /**
  * URL 里指定的设备优先于 composable 自动选中的第一台：
  * 从链接/刷新回来时要停在用户上次看的设备，而不是被重置。
- * devices 异步加载完成后才能校验 id 是否存在。
+ * devices 异步加载完成后校验 id；同时监听 device 参数本身，
+ * 覆盖同页前进/后退或通知中心再次跳入另一个设备的场景。
  */
-watch(devices, (list) => {
-  const wanted = deviceParam.value
+watch([devices, deviceParam], ([list, wanted]) => {
   if (!wanted || selectedDevice.value === wanted) return
   if (!list.some((d) => d.id === wanted)) return
   selectedDevice.value = wanted
@@ -416,6 +532,8 @@ watch(devices, (list) => {
 function onMoreCommand(cmd: string | number | object) {
   if (cmd === 'copy') showCopy.value = true
   else if (cmd === 'generate') showGen.value = true
+  else if (cmd === 'tools') openTools()
+  else if (cmd === 'virtual') void router.push('/points?tab=formula-points')
 }
 
 /**
@@ -448,6 +566,11 @@ const pointColumns = createPointColumns({
   openEdit,
   removePoint,
   diagnosePoint: goDiagnosis,
+  packetPoint: goPointPacket,
+  historyPoint: goPointHistory,
+  convertPoint: goPointConvert,
+  canConfigureUplink: canConfigureUplink.value,
+  openAddressTools,
   toggleWritable,
   savePointField,
 })

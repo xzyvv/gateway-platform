@@ -52,6 +52,8 @@ function makeCtx(overrides: Partial<DeviceColumnContext> = {}): DeviceColumnCont
     editDevice: vi.fn(),
     removeDevice: vi.fn(),
     gotoPoints: vi.fn(),
+    diagnoseDevice: vi.fn(),
+    packetDevice: vi.fn(),
     canWriteDevice: false,
     ...overrides,
   }
@@ -153,19 +155,13 @@ describe('deviceListColumns', () => {
     expect(text).toContain('连续失败 5')
   })
 
-  it('操作列：无写权限时不渲染编辑/删除', () => {
+  it('操作列：无写权限时保留诊断/报文，编辑/删除仅在更多菜单中按权限出现', () => {
     const cols = createDeviceColumns(makeCtx({ canWriteDevice: false }))
     const { text } = renderCell(cols.find((c) => c.key === 'actions')!, baseRow)
     expect(text).toContain('点位')
-    expect(text).toContain('资产')
+    expect(text).toContain('更多')
+    // 下拉项未展开时不渲染；通过列上下文验证权限由构造参数控制。
     expect(text).not.toContain('编辑')
     expect(text).not.toContain('删除')
-  })
-
-  it('操作列：有写权限时渲染编辑/删除', () => {
-    const cols = createDeviceColumns(makeCtx({ canWriteDevice: true }))
-    const { text } = renderCell(cols.find((c) => c.key === 'actions')!, baseRow)
-    expect(text).toContain('编辑')
-    expect(text).toContain('删除')
   })
 })

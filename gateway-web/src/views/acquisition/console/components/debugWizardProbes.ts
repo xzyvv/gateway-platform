@@ -73,7 +73,7 @@ export function runBusProbe(ctx: BusProbeContext): ProbeResult {
     return {
       tone: 'warning',
       message: '未配置总线，请先到配置管理创建一条总线',
-      goto: { label: '去配置管理', to: '/system/config?tab=wizard' },
+      goto: { label: '去配置管理', to: '/system/config?tab=runtime-config&tool=wizard' },
     }
   }
   const bus = ctx.buses.find((b) => b.port_name === ctx.selectedBus)

@@ -19,6 +19,7 @@
  */
 
 import type { RouteRecordRaw } from 'vue-router'
+import { legacyRedirect } from '../redirects'
 
 export const routes: RouteRecordRaw[] = [
   // ── 概览 ────────────────────────────────────────
@@ -47,23 +48,23 @@ export const routes: RouteRecordRaw[] = [
     // 原「设备运维」Hub 已并入设备 Hub，健康评分进一步并入设备清单页内切换，
     // 旧地址保留重定向，兼容旧书签与外部链接。
     path: '/devices/ops',
-    redirect: '/devices?tab=devices&sub=health-score',
+    redirect: legacyRedirect('/devices?tab=devices&sub=health-score'),
   },
   {
     // 原「快速接入」三步骤向导（总线 → 设备 → 点位 + 连读）与「配置管理 › 部署向导」
     // 是同一件事的两套壳，后者接真后端且可回退，故向导页删除，旧地址直达向导页签。
     path: '/devices/quick-setup',
     name: 'QuickSetupRedirect',
-    redirect: '/system/config?tab=wizard',
+    redirect: legacyRedirect('/system/config?tab=wizard'),
   },
   {
     path: '/devices/batch-import',
-    redirect: '/devices?tab=batch-import',
+    redirect: legacyRedirect('/devices?tab=batch-import'),
   },
   {
     // 批量命令已并入点位读写的页内分段
     path: '/devices/batch-command',
-    redirect: '/acquisition/tester?tab=tester&sub=batch-command',
+    redirect: legacyRedirect('/acquisition/tester?tab=tester&sub=batch-command'),
   },
 
   // ── 点位 ────────────────────────────────────────
@@ -76,7 +77,7 @@ export const routes: RouteRecordRaw[] = [
   {
     // 原「地址换算」Hub 已并入点位清单的工具抽屉，旧地址保留重定向。
     path: '/points/address-tools',
-    redirect: '/points?tab=points&tool=addr-calculator',
+    redirect: legacyRedirect('/points?tab=points&tool=addr-calculator'),
   },
 
   // ── 采集（点位读写 / 协议调试台 / 采集调优）──────────
@@ -100,7 +101,7 @@ export const routes: RouteRecordRaw[] = [
     // 原「采集调优」Hub 的唯一页签（通信参数）已并入「配置管理 › 运行参数」：
     // 超时/重试是总线参数，字节序按设备写入，均属配置面；旧地址保留重定向。
     path: '/acquisition/comm-tuning',
-    redirect: '/system/config?tab=runtime-config&section=comm-params',
+    redirect: legacyRedirect('/system/config?tab=runtime-config&section=comm-params'),
   },
 
   // ── 数据 ────────────────────────────────────────
@@ -113,7 +114,7 @@ export const routes: RouteRecordRaw[] = [
   {
     // 原「数据质量」Hub 已并入数据流水 Hub 的「质量与治理」分组，旧地址保留重定向。
     path: '/data/quality',
-    redirect: '/data?tab=data-quality',
+    redirect: legacyRedirect('/data?tab=data-quality'),
   },
 
   // ── 上行 ────────────────────────────────────────
@@ -121,8 +122,8 @@ export const routes: RouteRecordRaw[] = [
     path: '/uplink',
     name: 'UplinkHub',
     component: () => import('@/views/uplink/UplinkHub.vue'),
-    // 上行转发：涉及北向地址/凭证/转发规则写入，仅管理员
-    meta: { title: '上行转发', requireAdmin: true, hub: true },
+    // 上行状态与队列排障对只读角色开放；「上行配置」由 UplinkHub 页签级 requireAdmin 保护。
+    meta: { title: '上行转发', hub: true },
   },
 
   // ── 运维 ────────────────────────────────────────
@@ -136,22 +137,22 @@ export const routes: RouteRecordRaw[] = [
   // 旧地址按原落地页签重定向，兼容旧书签与外部链接。
   {
     path: '/ops/perf',
-    redirect: '/ops?tab=bus-load',
+    redirect: legacyRedirect('/ops?tab=bus-load'),
   },
   {
     path: '/ops/comm',
-    redirect: '/ops?tab=connection-test',
+    redirect: legacyRedirect('/ops?tab=connection-test'),
   },
   {
     path: '/ops/health',
-    redirect: '/ops?tab=gateway-diag',
+    redirect: legacyRedirect('/ops?tab=gateway-diag'),
   },
   {
     // 「收藏监控」独立页已下线（W1）：与「运行总览 › 实时数据」的收藏筛选（?fav=1）完全同源
     // （同一份 WebSocket 实时流 + 同一份本地收藏表），保留跳转只为兼容旧书签与外部链接。
     path: '/ops/batch-monitor',
     name: 'BatchMonitorRedirect',
-    redirect: '/overview/realtime?fav=1',
+    redirect: legacyRedirect('/overview/realtime?fav=1'),
   },
 
   // ── 系统 ────────────────────────────────────────
@@ -166,7 +167,7 @@ export const routes: RouteRecordRaw[] = [
   {
     // 原「运行日志」Hub 已并入系统 Hub 的「日志」分组，旧地址保留重定向。
     path: '/system/logs',
-    redirect: '/system?tab=logs',
+    redirect: legacyRedirect('/system?tab=logs'),
   },
   {
     path: '/system/config',

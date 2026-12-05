@@ -8,7 +8,8 @@
 </template>
 
 <script setup lang="ts">
-/** 设备 Hub：日常维护（设备清单 / 分组）、建站建档（设备模板 / 批量导入 / 设备发现）。
+/** 设备 Hub：日常维护（设备清单）、建站建档（设备模板 / 批量导入 / 设备发现）。
+ *  设备分组已收进设备清单工具栏抽屉，旧 ?tab=device-groups 由 toolAliases 自动打开。
  *  原「设备运维」Hub（3 页签）已并入本 Hub：同属设备域，只有建站与运维两种使用场景。
  *  「资产台账」页已并入设备清单（A7）：资产信息按设备维度在设备行打开，不再单独占页签。
  *  「设备健康评分」已并入设备清单页内切换：清单看配置与连通，评分看 24h 表现与期望/实测快照。
@@ -20,16 +21,14 @@ import HubShell from '@/views/layout/HubShell.vue'
 import type { HubTab } from '@/views/layout/HubShell.vue'
 
 const Devices = defineAsyncComponent({ loader: () => import('./DeviceBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const DeviceGroups = defineAsyncComponent({ loader: () => import('./DeviceGroups.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const DeviceTemplates = defineAsyncComponent({ loader: () => import('./DeviceTemplates.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const Onboarding = defineAsyncComponent({ loader: () => import('./DeviceOnboardingBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
-// 分组：日常维护（设备清单/分组）→ 建站与建档（模板/批量接入）
+// 分组：日常维护（设备清单）→ 建站与建档（模板/批量接入）
 const groupLabels = { manage: '日常维护', provision: '建站与建档' }
 
 const tabs: HubTab[] = [
-  { name: 'devices', label: '设备清单', group: 'manage', component: Devices, aliases: ['health-score'], subtitle: '设备的新增、编辑、删除与连通性检测；页内可切换到健康评分', pin: true },
-  { name: 'device-groups', label: '设备分组', group: 'manage', component: DeviceGroups, subtitle: '新建分组、设置颜色并为分组选择设备' },
+  { name: 'devices', label: '设备清单', group: 'manage', component: Devices, aliases: ['health-score'], toolAliases: ['device-groups'], subtitle: '设备的新增、编辑、删除、分组与连通性检测；页内可切换到健康评分', pin: true },
   { name: 'device-templates', label: '设备模板', group: 'provision', component: DeviceTemplates, subtitle: '保存总线、协议与点位配置，可应用到新设备' },
   // 批量导入（已有清单）与设备发现（现场扫描）同属「一次接入多台设备」，合并为一个入口
   { name: 'batch-import', label: '批量接入', group: 'provision', component: Onboarding, aliases: ['discover-wizard'], subtitle: '已有清单走批量导入（CSV/JSON），现场未知设备走扫描发现；两者都批量写入设备清单' },

@@ -1,5 +1,10 @@
 import { test, expect, type Page } from '@playwright/test'
-import { loginViaForm, stubLanDiscovery } from './helpers'
+import {
+  LOGIN_PASSWORD_PLACEHOLDER,
+  LOGIN_USERNAME_PLACEHOLDER,
+  loginViaForm,
+  stubLanDiscovery,
+} from './helpers'
 
 /**
  * E2E 阶段 2：全量路由巡游
@@ -157,5 +162,31 @@ test.describe('gateway-web E2E 路由巡游（31 页）', () => {
 
   test('运维域与旧地址重定向（4 页）', async ({ page }) => {
     await tourGroup(page, GROUP_OPS)
+  })
+
+  test('未登录打开旧深链：登录后保留业务参数与 hash', async ({ page }) => {
+    await page.goto('/data/quality?device=dev-e2e&point_id=p1,p2#quality-row')
+
+    await expect(page).toHaveURL(/\/login\?redirect=/)
+    await page.getByPlaceholder(LOGIN_USERNAME_PLACEHOLDER).fill('admin')
+    await page.getByPlaceholder(LOGIN_PASSWORD_PLACEHOLDER).fill('admin')
+    await page.getByRole('button', { name: '登录' }).click()
+
+    await expect.poll(() => page.evaluate(() => {
+      const url = new URL(window.location.href)
+      return {
+        pathname: url.pathname,
+        tab: url.searchParams.get('tab'),
+        device: url.searchParams.get('device'),
+        pointId: url.searchParams.get('point_id'),
+        hash: url.hash,
+      }
+    }), { timeout: 30_000 }).toEqual({
+      pathname: '/data',
+      tab: 'data-quality',
+      device: 'dev-e2e',
+      pointId: 'p1,p2',
+      hash: '#quality-row',
+    })
   })
 })

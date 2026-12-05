@@ -11,22 +11,26 @@
             <FilterToolbar
               :model-value="filter"
               :fields="filterFields"
+              :extra-active-count="timeRange ? 1 : 0"
               @update:model-value="assignFilter"
               @search="load"
               @reset="reset"
+              @clear="clearTimeRange"
             >
-              <el-date-picker
-                v-model="timeRange"
-                type="datetimerange"
-                size="small"
-                range-separator="至"
-                start-placeholder="开始时间"
-                end-placeholder="结束时间"
-                format="YYYY-MM-DD HH:mm:ss"
-                value-format="x"
-                style="width: 360px"
-                @change="onTimeChange"
-              />
+              <template #advanced>
+                <el-date-picker
+                  v-model="timeRange"
+                  type="datetimerange"
+                  size="small"
+                  range-separator="至"
+                  start-placeholder="开始时间"
+                  end-placeholder="结束时间"
+                  format="YYYY-MM-DD HH:mm:ss"
+                  value-format="x"
+                  style="width: 360px"
+                  @change="onTimeChange"
+                />
+              </template>
             </FilterToolbar>
           </div>
         </div>
@@ -134,10 +138,10 @@ const ACTIONS = [
 
 // 筛选工具栏字段声明（action/limit 下拉 + target/source 输入；时间范围为自定义控件）
 const filterFields: FilterField[] = [
-  { key: 'action', type: 'select', placeholder: '操作类型', width: 160, options: ACTIONS },
+  { key: 'action', type: 'select', placeholder: '操作类型', width: 160, options: ACTIONS, advanced: true },
   { key: 'target', type: 'input', placeholder: '对象关键词', width: 160 },
-  { key: 'source', type: 'input', placeholder: '操作者来源', width: 140 },
-  { key: 'limit', type: 'select', placeholder: '条数', width: 100, options: [100, 200, 500, 1000], clearable: false },
+  { key: 'source', type: 'input', placeholder: '操作者来源', width: 140, advanced: true },
+  { key: 'limit', type: 'select', placeholder: '条数', width: 100, options: [100, 200, 500, 1000], clearable: false, advanced: true, defaultValue: 200 },
 ]
 
 // filter 是 reactive 对象，FilterToolbar 的 v-model 输出整体替换值，用 Object.assign 合并回去
@@ -162,6 +166,14 @@ function onTimeChange(val: [string, string] | null) {
     filter.ts_to = undefined
   }
   load()
+}
+
+/** 一键清除：声明字段已由 FilterToolbar 复位，这里只清理自定义时间范围，避免重复查询。 */
+function clearTimeRange() {
+  filter.ts_from = undefined
+  filter.ts_to = undefined
+  timeRange.value = null
+  resetPage()
 }
 
 function reset() {

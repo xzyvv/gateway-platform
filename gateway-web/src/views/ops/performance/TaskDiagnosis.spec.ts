@@ -9,6 +9,7 @@
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
+import { nextTick } from 'vue'
 
 const msg = vi.hoisted(() => ({ warning: vi.fn(), success: vi.fn(), error: vi.fn(), info: vi.fn() }))
 const diagnosePointView = vi.hoisted(() => vi.fn())
@@ -263,6 +264,30 @@ describe('TaskDiagnosis — 诊断执行与结果展示', () => {
     expect(s.statusLabel).toBe('')
   })
 
+  it('诊断失败后显示查看报文 / 编辑点位，编辑深链直接带 action=edit', async () => {
+    const { wrapper } = await mountPage()
+    const s = state(wrapper)
+    s.selectedDevice = 'dev1'
+    s.selectedPoint = 'p1'
+    await flushPromises()
+    s.result = diagResult({ status: 'offline', steps: [{ name: '从站响应', status: 'fail' }] })
+    await nextTick()
+    await flushPromises()
+
+    const buttons = wrapper.findAll('button')
+    const packet = buttons.find((b) => b.text().includes('查看报文'))
+    const edit = buttons.find((b) => b.text().includes('编辑点位'))
+    expect(packet).toBeTruthy()
+    expect(edit).toBeTruthy()
+    await edit!.trigger('click')
+    expect(pushMock).toHaveBeenCalledWith(expect.stringContaining('action=edit'))
+    expect(pushMock).toHaveBeenCalledWith(expect.stringContaining('point=p1'))
+
+    s.result = diagResult({ status: 'healthy' })
+    await flushPromises()
+    expect(wrapper.findAll('button').some((b) => b.text().trim() === '编辑点位')).toBe(false)
+  })
+
   it('步骤状态词映射到 Element Plus 的进度状态', async () => {
     const { wrapper } = await mountPage()
     const s = state(wrapper)
@@ -300,6 +325,29 @@ describe('TaskDiagnosis — 诊断执行与结果展示', () => {
 
     await s.runDiagnosis()
     expect(diagnosePointView).not.toHaveBeenCalled()
+  })
+
+  it('诊断结果可带当前设备/点位跳转报文、历史与错误日志', async () => {
+    const { wrapper } = await mountPage()
+    const s = state(wrapper)
+    s.selectedPoint = 'p1'
+
+    s.goPacketCapture()
+    s.goHistory()
+    s.goLogs()
+
+    expect(pushMock).toHaveBeenNthCalledWith(
+      1,
+      '/acquisition/console?tab=packet-capture&device=dev1&point=p1',
+    )
+    expect(pushMock).toHaveBeenNthCalledWith(
+      2,
+      '/data?tab=history&device=dev1&point=p1&point_id=p1',
+    )
+    expect(pushMock).toHaveBeenNthCalledWith(
+      3,
+      '/system?tab=logs&filter=p1&level=error',
+    )
   })
 
   it('诊断结果渲染到页面：标题、建议与步骤名称', async () => {

@@ -3,6 +3,7 @@ import { useAuthStore } from '../stores/auth'
 import { routes as pageRoutes } from './routes'
 import { isScopeDirty, confirmDiscardDirty } from '../utils/storage/dirtyGuard'
 import { logError } from '../utils/logger'
+import { buildLoginLocation, currentBrowserFullPath, normalizeFallbackFrom } from './redirects'
 
 /**
  * 完整路由拼装（v2.0：全部注册，不再按 tier 过滤）。
@@ -56,7 +57,10 @@ const routes: RouteRecordRaw[] = [
     path: '/:pathMatch(.*)*',
     // 打错 / 已下线的地址不再静默跳仪表盘：落到 404 页并带上原路径，
     // 现场反馈"点了链接回到首页"时能直接看出是路径问题
-    redirect: (to) => ({ name: 'NotFound', query: { from: to.fullPath } }),
+    redirect: (to) => {
+      const from = normalizeFallbackFrom(to.fullPath)
+      return { name: 'NotFound', query: from ? { from } : {} }
+    },
   },
 ]
 
@@ -88,10 +92,11 @@ router.onError((err, to) => {
   // 避免在 LoadFailed 自身加载失败时再次触发死循环
   if (to?.name === 'LoadFailed') return
   // 携带错误信息跳转到兜底页
+  const from = normalizeFallbackFrom(to?.fullPath ?? currentBrowserFullPath())
   router
     .replace({
       name: 'LoadFailed',
-      query: { from: to?.fullPath ?? location.pathname + location.search },
+      query: from ? { from } : {},
     })
     .catch(() => {
       // replace 本身也可能失败（如 query 太长），降级为 location.assign
@@ -127,8 +132,8 @@ router.beforeEach(async (to, from) => {
     if (!ok) return false
   }
 
-  // 未登录：跳登录
-  if (!auth.loggedIn) return '/login'
+  // 未登录：跳登录并保留原始深链，登录成功后返回原页面（含 query/hash）
+  if (!auth.loggedIn) return buildLoginLocation(to.fullPath)
 
   // 已登录但本地未 whoami：路由切换时 ping 一次 whoami（仅 username 为空时）。
   // 说明：auth store 的 username 每次页面加载都从空串开始（不从 localStorage 恢复），
@@ -138,7 +143,7 @@ router.beforeEach(async (to, from) => {
     const ok = await auth.validate()
     if (!ok) {
       auth.logout()
-      return '/login'
+      return buildLoginLocation(to.fullPath)
     }
   }
 
@@ -150,7 +155,19 @@ router.beforeEach(async (to, from) => {
   if (needAdmin && auth.roleId !== 'admin') {
     // 不再只弹一句一闪而过的 toast 后跳回仪表盘：给出可停留的说明页，
     // 并带上原路径，让"没权限"与"地址打错"（走 NotFound）两种失败可区分
-    return { name: 'Forbidden', query: { from: to.fullPath } }
+    const from = normalizeFallbackFrom(to.fullPath)
+    return { name: 'Forbidden', query: from ? { from } : {} }
+  }
+
+  // 队列排障已从运维 Hub 并入「上行状态」的积压区域。旧 ?tab=queue-triage 是跨 Hub
+  // 深链，不能只在 OpsHub 内换组件；在这里一次性归一化，保留其他筛选参数与 hash。
+  if (to.path === '/ops' && to.query.tab === 'queue-triage') {
+    return {
+      path: '/uplink',
+      query: { ...to.query, tab: 'north-status', tool: 'queue-triage' },
+      hash: to.hash,
+      replace: true,
+    }
   }
 
   return true

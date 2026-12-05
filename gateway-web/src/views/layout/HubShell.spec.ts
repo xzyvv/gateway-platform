@@ -44,6 +44,7 @@ vi.mock('@/utils/storage/dirtyGuard', () => ({
 }))
 
 import HubShell from './HubShell.vue'
+import PageHeaderActions from '@/components/PageHeaderActions'
 import type { HubTab } from './HubShell.vue'
 import { useAuthStore } from '@/stores/auth'
 
@@ -75,6 +76,7 @@ function makeTabs(): HubTab[] {
 
 function mountShell(tabs: HubTab[] = makeTabs()) {
   return mount(HubShell, {
+    attachTo: document.body,
     props: {
       tabs,
       fallbackTab: tabs[0]?.name ?? 'a',
@@ -92,12 +94,30 @@ function navItem(wrapper: ReturnType<typeof mountShell>, label: string) {
 describe('HubShell 分组 + 受控卸载', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    document.body.innerHTML = ''
     m.route.query = {}
     m.confirm.mockImplementation(async () => true)
     localStorage.clear()
     for (const k of Object.keys(mounts)) delete mounts[k]
     for (const k of Object.keys(unmounts)) delete unmounts[k]
     useAuthStore().roleId = 'admin'
+  })
+
+  it('页头保持标题与摘要单行，业务主操作传送到右侧动作区', async () => {
+    const ActionProbe = defineComponent({
+      setup() {
+        return () => h(PageHeaderActions, null, () => h('button', { class: 'probe-primary' }, '新增'))
+      },
+    })
+    const tabs = [{ ...makeTabs()[0]!, label: '甲', subtitle: '一句话结论', component: markRaw(ActionProbe) }]
+    const wrapper = mountShell(tabs)
+    await flushPromises()
+
+    expect(wrapper.find('.hub-title-line').exists()).toBe(true)
+    expect(wrapper.find('.hub-body-summary').exists()).toBe(true)
+    expect(wrapper.find('.hub-body-subtitle').exists()).toBe(false)
+    expect(wrapper.get('#hub-page-header-actions .probe-primary').text()).toBe('新增')
+    wrapper.unmount()
   })
 
   it('分组可折叠：收起后隐藏该组页签，aria-expanded 同步', async () => {

@@ -29,7 +29,14 @@ const { showToast } = useErrorDisplay()
 import { calculate, listFuncCodes, type CalcResult } from '@/utils/device/addrCalculator'
 import ModbusAddressInput from '@/components/industrial/ModbusAddressInput.vue'
 const fcs = listFuncCodes()
-const manualAddr = ref('40001'); const funcCode = ref('03'); const slaveId = ref(1); const count = ref(2)
+const props = withDefaults(defineProps<{
+  initialAddress?: string
+  initialSlaveId?: number
+}>(), {
+  initialAddress: '40001',
+  initialSlaveId: 1,
+})
+const manualAddr = ref(props.initialAddress || '40001'); const funcCode = ref('03'); const slaveId = ref(props.initialSlaveId || 1); const count = ref(2)
 const result = ref<CalcResult | null>(null)
 const calcLoading = ref(false)
 async function calc() { calcLoading.value = true; try { result.value = await calculate(manualAddr.value, funcCode.value, count.value, slaveId.value) } catch (e) { showToast(e, '计算失败，请检查参数') } finally { calcLoading.value = false } }

@@ -124,6 +124,7 @@ import {
   type QualityRule, type Quality, type QualityStats, type QualityRulesSource,
 } from '@/api/acquisition/dataQuality'
 import { usePointQuality, type PointQualityView } from '@/composables/data/usePointQuality'
+import { historyLink, diagnosisLink, logsLink } from '@/utils/ui/sessionLink'
 import { formatTimeOfDay } from '@/utils/time/datetime'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
@@ -151,11 +152,22 @@ const router = useRouter()
  * 统一跳到「运维监控 › 采集统计」查看——原「通信画像」页签已随低价值功能下线。
  */
 function goStatsReport() {
-  router.push('/ops?tab=stats-report')
+  router.push('/ops?tab=bus-load&sub=stats-report')
 }
 /** 点位质量列表为空时，唯一下一步是去点位管理确认是否已配置点位 */
 function goPoints() {
   void router.push('/points?tab=points')
+}
+
+/** 质量异常的下一步是定位该点位：历史看趋势，诊断看链路，日志看失败原因 */
+function goHistory(row: PointQualityView) {
+  void router.push(historyLink({ device: row.deviceId, point: row.pointId }))
+}
+function goDiagnosis(row: PointQualityView) {
+  void router.push(diagnosisLink({ device: row.deviceId, point: row.pointId }))
+}
+function goLogs(row: PointQualityView) {
+  void router.push(logsLink({ device: row.deviceId, point: row.pointId, level: 'error' }))
 }
 // 「超时未更新」不是可配置规则：数据超时由调度器的连续失败/退避机制判定，
 // 处理管道只执行 range / rate / nan（见 gateway-core/src/pipeline/quality_rules.rs）。
@@ -210,6 +222,14 @@ const pointColumns: ColumnDef<PointQualityView>[] = [
   },
   { key: 'consecutive_failures', title: '连续失败', width: 90 },
   { key: 'last_update_at', title: '更新时间', width: 160, cell: (row) => (row.last_update_at > 0 ? formatTimeOfDay(row.last_update_at) : '无上报') },
+  actionColumn<PointQualityView>({
+    width: 150,
+    cell: (row) => h('div', { class: 'row-actions' }, [
+      h(ElButton, { size: 'small', type: 'primary', link: true, onClick: () => goHistory(row) }, () => '历史'),
+      h(ElButton, { size: 'small', type: 'primary', link: true, onClick: () => goDiagnosis(row) }, () => '诊断'),
+      h(ElButton, { size: 'small', type: 'danger', link: true, onClick: () => goLogs(row) }, () => '日志'),
+    ]),
+  }),
 ]
 
 async function loadRules() {

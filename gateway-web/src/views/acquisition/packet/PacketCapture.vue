@@ -77,6 +77,12 @@ watch(filters, (f) => {
   qsBus.value = f.bus
   qsDevice.value = f.device
 }, { deep: true })
+// keep-alive 下从诊断/通知再次跳入时组件不会重建：URL 是新的事实源，
+// 外部（含顶部统一会话条）改写 bus/device 后同步到筛选；自身写回时值相等，不会循环。
+watch([qsBus, qsDevice], ([bus, device]) => {
+  if (bus !== filters.value.bus) filters.value.bus = bus
+  if (device !== filters.value.device) filters.value.device = device
+})
 // 总线筛选选项来自真实配置（port_name），与报文体 bus 字段一致；不再用静态 BUSES 常量
 const { busOptions } = useDebugTargets()
 const filterFields = computed<FilterField[]>(() => [

@@ -20,13 +20,43 @@
 
 .query-row {
   display: grid;
-  grid-template-columns: 2fr 1fr auto;
+  grid-template-columns: minmax(280px, 2fr) auto;
   gap: 0 16px;
   margin-bottom: 12px;
 }
 .query-row:last-of-type {
   grid-template-columns: 1fr 1fr auto;
   align-items: end;
+}
+.history-advanced-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 12px 16px;
+  padding-top: 4px;
+}
+.history-advanced-row .query-item {
+  flex: 0 1 170px;
+}
+.history-advanced-row .time-item {
+  flex-basis: 220px;
+}
+.history-advanced-row .quick-time {
+  margin-left: auto;
+  padding-bottom: 2px;
+}
+.history-filter-count,
+.log-filter-count {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: var(--radius-table);
+  color: var(--color-primary);
+  background: var(--color-primary-lightest);
+  font-size: 0.6875rem;
 }
 
 .query-item {

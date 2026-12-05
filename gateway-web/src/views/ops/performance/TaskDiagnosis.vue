@@ -38,6 +38,11 @@
             <el-icon><VideoPlay /></el-icon> 开始诊断
           </el-button>
         </el-form-item>
+        <el-form-item v-if="selectedPoint" class="diag-links">
+          <el-button link type="primary" size="small" @click="goPacketCapture">看报文</el-button>
+          <el-button link type="primary" size="small" @click="goHistory">看历史</el-button>
+          <el-button link type="danger" size="small" @click="goLogs">查日志</el-button>
+        </el-form-item>
       </el-form>
       <!-- 空态不只说明「没有数据」，直接给出唯一下一步：去建设备 / 去建点位 -->
       <EmptyState
@@ -95,6 +100,12 @@
         show-icon
         style="margin-top: 16px"
       />
+      <div v-if="diagnosisFailed" class="result-next-actions">
+        <span class="result-next-label">下一步</span>
+        <el-button type="primary" size="small" @click="goPacketCapture">查看报文</el-button>
+        <el-button size="small" @click="goEditPoint">编辑点位</el-button>
+        <el-button link type="danger" size="small" @click="goLogs">查看错误日志</el-button>
+      </div>
     </el-card>
 
     <!-- 诊断说明 -->
@@ -123,6 +134,7 @@ import { diagnosePointView as diagnose, type DiagResultView as DiagResult, type 
 import { listPoints } from '@/api/acquisition/points'
 import { formatDateTime } from '@/utils/time/datetime'
 import { useObjectSession } from '@/composables/acquisition/useObjectSession'
+import { historyLink, logsLink, packetCaptureLink, buildSessionLink } from '@/utils/ui/sessionLink'
 import { useRequestGuard } from '@/composables/core/useRequestGuard'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
@@ -204,8 +216,37 @@ function goDevices() {
   void router.push('/devices?tab=devices')
 }
 function goPoints() {
-  const device = selectedDevice.value
-  void router.push(device ? `/points?tab=points&device=${encodeURIComponent(device)}` : '/points?tab=points')
+  void router.push(buildSessionLink('/points?tab=points', { device: selectedDevice.value }))
+}
+
+/** 失败后编辑应直接打开目标点位表单，而不是只跳到列表让用户重新查找。 */
+function goEditPoint() {
+  if (!selectedPoint.value) return
+  void router.push(buildSessionLink('/points?tab=points', {
+    device: selectedDevice.value,
+    point: selectedPoint.value,
+  }, {
+    highlight: selectedPoint.value,
+    action: 'edit',
+  }))
+}
+
+/** 离线 / 降级或存在失败检查项时，都提供报文与点位配置两个排查入口。 */
+const diagnosisFailed = computed(() => {
+  const r = result.value
+  return !!r && (r.status !== 'healthy' || r.steps.some((s) => s.status === 'fail'))
+})
+
+/** 诊断结果的下一步：报文看现场请求，历史看趋势，日志看后端失败原因 */
+function goPacketCapture() {
+  void router.push(packetCaptureLink({ device: selectedDevice.value, point: selectedPoint.value }))
+}
+function goHistory() {
+  if (!selectedPoint.value) return
+  void router.push(historyLink({ device: selectedDevice.value, point: selectedPoint.value }))
+}
+function goLogs() {
+  void router.push(logsLink({ device: selectedDevice.value, point: selectedPoint.value, level: 'error' }))
 }
 
 // 诊断结果里展示的点位名取自当前选中的点位，避免只显示 ID

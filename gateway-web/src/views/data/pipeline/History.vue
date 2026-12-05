@@ -17,17 +17,14 @@
               style="width: 100%"
             />
           </el-form-item>
-          <el-form-item label="降采样(秒)" class="query-item downsample-item">
-            <el-input-number v-model="query.downsample" :min="0" :max="1000" controls-position="right" />
-          </el-form-item>
-          <el-form-item label="聚合粒度" class="query-item granularity-item">
-            <el-select v-model="granularity" style="width: 120px">
-              <el-option label="原始" value="raw" />
-              <el-option label="按小时" value="hour" />
-              <el-option label="按天" value="day" />
-            </el-select>
-          </el-form-item>
           <el-form-item class="query-item btn-item">
+            <el-button size="small" class="more-history-filters" :aria-expanded="showAdvancedFilters" @click="showAdvancedFilters = !showAdvancedFilters">
+              {{ showAdvancedFilters ? '收起筛选' : '更多筛选' }}
+              <span v-if="historyAdvancedCount" class="history-filter-count">{{ historyAdvancedCount }}</span>
+            </el-button>
+            <el-button v-if="historyAdvancedCount" link type="primary" @click="clearHistoryAdvanced">
+              清除筛选({{ historyAdvancedCount }})
+            </el-button>
             <el-button type="primary" @click="runQuery">
               <el-icon><Search /></el-icon> 查询
             </el-button>
@@ -44,7 +41,17 @@
           </el-form-item>
         </div>
 
-        <div class="query-row">
+        <div v-show="showAdvancedFilters" class="query-row history-advanced-row">
+          <el-form-item label="降采样(秒)" class="query-item downsample-item">
+            <el-input-number v-model="query.downsample" :min="0" :max="1000" controls-position="right" />
+          </el-form-item>
+          <el-form-item label="聚合粒度" class="query-item granularity-item">
+            <el-select v-model="granularity" style="width: 120px">
+              <el-option label="原始" value="raw" />
+              <el-option label="按小时" value="hour" />
+              <el-option label="按天" value="day" />
+            </el-select>
+          </el-form-item>
           <el-form-item label="开始时间" class="query-item time-item">
             <el-date-picker v-model="query.start" type="datetime" value-format="x" style="width: 100%" />
           </el-form-item>
@@ -213,6 +220,22 @@ const compareOpen = ref(false)
 const comparePointId = computed(() => activePointId.value || query.point_id.split(',')[0]?.trim() || '')
 
 const exportFormat = ref<'csv' | 'json'>('csv')
+
+/** 时间默认近 1 小时不算“已生效高级条件”；自定义时间、降采样与聚合才计数。 */
+const showAdvancedFilters = ref(false)
+const historyAdvancedCount = computed(() => {
+  let count = 0
+  if (Number(query.downsample) > 0) count += 1
+  if (granularity.value !== 'raw') count += 1
+  if (activeQuickKey.value !== 3_600_000) count += 1
+  return count
+})
+function clearHistoryAdvanced(): void {
+  query.downsample = 0
+  granularity.value = 'raw'
+  setQuickRange(3_600_000)
+  void runQuery()
+}
 function doExport() {
   if (exportFormat.value === 'json') void exportJson()
   else void exportCsv()
@@ -232,11 +255,15 @@ function setChartEl(el: unknown) {
 // 查询条件与 URL 双向同步：切 Hub tab 返回后还原，且可刷新/分享带条件的链接
 // （start/end 为秒级时间戳字符串，还原时转数字；granularity=raw 为默认不写入 URL）
 const qsPointId = useQueryState('point_id')
+// 统一对象会话使用 ?point=；历史查询自身的 URL/payload 契约仍是 point_id。
+// 两者在入口处桥接：旧书签 ?point_id= 继续有效，新的跨页链接无需关心历史内部字段。
+const qsSessionPoint = useQueryState('point')
 const qsStart = useQueryState('start')
 const qsEnd = useQueryState('end')
 const qsDownsample = useQueryState('downsample')
 const qsGranularity = useQueryState('granularity')
 if (qsPointId.value) query.point_id = qsPointId.value
+else if (qsSessionPoint.value) query.point_id = qsSessionPoint.value
 if (Number(qsStart.value) > 0) query.start = Number(qsStart.value)
 if (Number(qsEnd.value) > 0) query.end = Number(qsEnd.value)
 if (Number(qsDownsample.value) > 0) query.downsample = Number(qsDownsample.value)
@@ -245,12 +272,35 @@ watch(
   () => [query.point_id, query.start, query.end, query.downsample, granularity.value] as const,
   ([pid, s, e, d, g]) => {
     qsPointId.value = pid
+    // 会话只携带单个主点位；多点查询的完整列表仍由 point_id 保存。
+    const primaryPoint = pid.split(',').map((v) => v.trim()).find(Boolean) ?? ''
+    qsSessionPoint.value = primaryPoint
     qsStart.value = String(s ?? '')
     qsEnd.value = String(e ?? '')
     qsDownsample.value = d > 0 ? String(d) : ''
     qsGranularity.value = g === 'raw' ? '' : g
   },
 )
+
+/**
+ * 浏览器前进/后退或通知中心在同页再次跳转时，URL 是新的事实源。
+ * 仅在 URL 点位与当前表单不同才重查：本页自己把查询条件写入 URL 时两者相同，
+ * 不会因此重复发请求。
+ */
+watch(qsPointId, (v) => {
+  if (!v || v === query.point_id) return
+  query.point_id = v
+  if (queried.value) void runQuery()
+})
+watch(qsSessionPoint, (v) => {
+  if (!v) return
+  // 本页把主点位写回 point 时 v 就是当前多点查询的第一个 ID，不应重查；
+  // 只有外部把 point 改成另一个目标（前进/后退、通知恢复）才切换为单点查询。
+  const primary = query.point_id.split(',').map((s) => s.trim()).find(Boolean) ?? ''
+  if (v === primary) return
+  query.point_id = v
+  if (queried.value) void runQuery()
+})
 
 // ===== 进页即出图：条件记忆 + 最近活跃点位兜底 =====
 // 此前进页「点位 ID」为空、时间固定近 1 小时且不自动查询，核心链路首屏空转。
@@ -354,8 +404,10 @@ onMounted(async () => {
     pointCandidates.value = pointOptions.value.map((p) => ({ value: p.id }))
   }
 
-  // 分享链接 / 刷新带了条件时以 URL 为准，不覆盖用户明确指定的查询
-  if (!qsPointId.value) {
+  // 分享链接 / 刷新带了条件时以 URL 为准，不覆盖用户明确指定的查询。
+  // 注意 ?point= 已在初始化时写入 query.point_id，因此这里必须判断实际查询值，
+  // 不能只看旧参数 point_id，否则统一会话深链会被“上次查询”覆盖。
+  if (!query.point_id) {
     const last = readLastQuery()
     if (last) {
       query.point_id = last.pointId

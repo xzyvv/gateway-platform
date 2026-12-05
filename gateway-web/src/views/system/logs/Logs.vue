@@ -37,7 +37,14 @@
             {{ lv.label }}
           </el-button>
         </div>
-        <div class="alert-rule">
+        <el-button size="small" class="more-log-filters" :aria-expanded="showAlertSettings" @click="showAlertSettings = !showAlertSettings">
+          {{ showAlertSettings ? '收起筛选' : '更多筛选' }}
+          <span v-if="alertKeywords.trim()" class="log-filter-count">1</span>
+        </el-button>
+        <el-button v-if="filter.trim() || activeLevel !== 'all' || alertKeywords.trim()" link type="primary" size="small" @click="clearLogFilters">
+          清除筛选({{ Number(!!filter.trim()) + Number(activeLevel !== 'all') + Number(!!alertKeywords.trim()) }})
+        </el-button>
+        <div v-show="showAlertSettings" class="alert-rule">
           <el-input v-model="alertKeywords" placeholder="告警关键词（逗号分隔，含任一即通知）" aria-label="告警关键词" clearable size="small" class="alert-input" @keyup.enter="updateAlertRules" @blur="updateAlertRules">
             <template #prefix><el-icon><Warning /></el-icon></template>
           </el-input>
@@ -125,6 +132,15 @@ const {
   onScroll, scrollToBottom, execCommand, runQuick, copyOutput,
 } = useLogs()
 
+// 告警关键词属于低频提醒设置，默认收起；外部深链仍可通过已保存的关键词看到角标。
+const showAlertSettings = ref(false)
+function clearLogFilters(): void {
+  filter.value = ''
+  activeLevel.value = 'all'
+  alertKeywords.value = ''
+  updateAlertRules()
+}
+
 // 模板里的 ref="logBox" 是按名字绑定 setup 变量的，vue-tsc 的 noUnusedLocals 看不到这层引用
 void logBox
 
@@ -136,6 +152,12 @@ if (qsLevel.value && levels.some((l) => l.key === qsLevel.value)) activeLevel.va
 watch([filter, activeLevel], ([f, lv]) => {
   qsFilter.value = f
   qsLevel.value = lv === 'all' ? '' : lv
+})
+// keep-alive / 同页再次跳转：外部链接改写 URL 后同步到日志过滤，自身写回值相等不会循环。
+// 空 filter 表示清除关键词；非法 level 忽略，避免把未知值写进按钮状态。
+watch([qsFilter, qsLevel], ([f, lv]) => {
+  if (f !== filter.value) filter.value = f
+  if (lv && levels.some((l) => l.key === lv) && lv !== activeLevel.value) activeLevel.value = lv
 })
 
 // ===== ERROR 计数播报（无障碍 P2-8）=====

@@ -1,6 +1,6 @@
 <template>
   <div class="queue-triage">
-    <SectionHeader title="队列排障" icon="Cpu">
+    <SectionHeader :title="embedded ? '队列运行状态' : '队列排障'" :icon="embedded ? undefined : 'Cpu'">
       <el-button size="small" @click="load"><el-icon><Refresh /></el-icon> 刷新</el-button>
     </SectionHeader>
 
@@ -169,6 +169,9 @@ import { usePermission } from '@/composables/auth/usePermission'
 import { extractErrorMessage, failureMessage } from '@/utils/error/errorHandler'
 import { formatTimestamp } from '@/utils/time/datetime'
 import { formatDuration } from '@/utils/time/format'
+
+/** 嵌入上行状态抽屉时隐藏重复的页内标题；启停与权限逻辑保持原样。 */
+defineProps<{ embedded?: boolean }>()
 
 const status = ref<SimConsumerStatus | null>(null)
 const starting = ref(false)

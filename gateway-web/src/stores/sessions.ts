@@ -22,6 +22,7 @@ import { ref } from 'vue'
 import { getToken, clearToken } from '@/api/index'
 import { useAuthStore } from './auth'
 import { scopedGet, scopedRemove, scopedSet } from '@/utils/storage/gatewayStorage'
+import { buildLoginLocation, currentBrowserFullPath } from '@/router/redirects'
 
 export interface LoginSession {
   id: string
@@ -141,7 +142,7 @@ export const useSessionsStore = defineStore('sessions', () => {
       }
       if (window.location.pathname !== '/login') {
         void import('@/router').then(({ default: router }) => {
-          router.replace({ name: 'Login' }).catch(() => {
+          router.replace(buildLoginLocation(currentBrowserFullPath())).catch(() => {
             window.location.href = '/login'
           })
         })

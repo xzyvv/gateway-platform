@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
+import { createRouter, createMemoryHistory } from 'vue-router'
 import { ElInput, ElInputNumber, ElRadioGroup, ElSelect } from 'element-plus'
 
 vi.mock('@/api/protocolTools', () => ({
@@ -35,7 +36,13 @@ async function settle() {
 
 async function mountPage() {
   vi.mocked(listConvertRules).mockResolvedValue([])
-  const wrapper = mount(ProtocolConvert, { attachTo: document.body })
+  const router = createRouter({
+    history: createMemoryHistory(),
+    routes: [{ path: '/', component: { template: '<div />' } }],
+  })
+  router.push('/')
+  await router.isReady()
+  const wrapper = mount(ProtocolConvert, { attachTo: document.body, global: { plugins: [router] } })
   wrappers.push(wrapper)
   await settle()
   return wrapper

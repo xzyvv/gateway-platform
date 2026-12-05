@@ -76,8 +76,9 @@
               <el-icon><Check /></el-icon> 确认导入
             </el-button>
             <template v-else>
-              <el-button type="primary" @click="resetPoint">开始新的导入</el-button>
-              <el-button @click="router.push('/points')">前往点位列表</el-button>
+              <el-button type="primary" @click="goImportedHistory">查看历史</el-button>
+              <el-button @click="goImportedPoints">读取验证 / 点位列表</el-button>
+              <el-button @click="resetPoint">开始新的导入</el-button>
             </template>
           </template>
         </ImportResultPanel>
@@ -113,6 +114,7 @@ import { ElMessage, type UploadFile } from 'element-plus'
 import { Check } from '@element-plus/icons-vue'
 import { downloadCsvText } from '@/utils/csv/exportCsv'
 import { parseImportPoints } from '@/utils/csv/importPoints'
+import { buildSessionLink } from '@/utils/ui/sessionLink'
 import { batchImportPoints, exportPoints } from '@/api/acquisition/points'
 import type { PointConfig } from '@/api/types'
 import type { ColumnDef } from '@/components/DataTable.vue'
@@ -300,6 +302,33 @@ async function doImportPoints() {
   } finally {
     pointImporting.value = false
   }
+}
+
+/** 导入完成后回到目标设备的点位清单，可逐点读取验证；不猜用户要验证哪一个点。 */
+function goImportedPoints() {
+  const first = pointPayload.value.find((p) => p.device_id)
+  void router.push(buildSessionLink('/points?tab=points', {
+    device: first?.device_id ?? undefined,
+    bus: first?.bus,
+  }))
+}
+
+/** 历史页支持多点 point_id；批量导入只带本次前 20 个点位，避免 URL 过长。 */
+function goImportedHistory() {
+  const points = pointPayload.value.filter((p) => p.device_id && p.id).slice(0, 20)
+  const first = points[0]
+  if (!first?.device_id) {
+    void router.push('/data?tab=history')
+    return
+  }
+  const params = new URLSearchParams({
+    tab: 'history',
+    device: first.device_id,
+    bus: first.bus,
+    point: first.id,
+    point_id: points.map((p) => p.id).join(','),
+  })
+  void router.push(`/data?${params.toString()}`)
 }
 
 function resetPoint() {

@@ -6,24 +6,26 @@
              避免同一屏出现「设备管理 / 设备清单 / 设备管理」三层名字 -->
         <div class="list-toolbar">
           <el-tag type="info" effect="plain" round size="small" class="count-badge">
-            {{ keyword.trim() ? `${total} / ${deviceRows.length} 台` : `${deviceRows.length} 台` }}
+            {{ hasFilters ? `${total} / ${deviceRows.length} 台` : `${deviceRows.length} 台` }}
           </el-tag>
           <div class="list-actions">
-            <el-input
-              v-model="keyword"
-              class="search-input"
-              placeholder="搜索 ID / 名称 / 模板 / 分组"
-              aria-label="搜索设备"
-              clearable
+            <FilterToolbar
+              v-model="filterValues"
+              :fields="deviceFilterFields"
+              class="device-filters"
+              @clear="clearDeviceFilters"
             >
-              <template #prefix><el-icon><Search /></el-icon></template>
-            </el-input>
-            <el-button size="small" @click="loadDevices"><el-icon><Refresh /></el-icon> 刷新</el-button>
-            <el-button type="warning" size="small" @click="showDiscover = true"><el-icon><Search /></el-icon> 扫描发现</el-button>
-            <el-button type="success" size="small" :loading="checking" @click="batchCheck"><el-icon><Connection /></el-icon> 一键连通性检测</el-button>
-            <el-button v-if="canWriteDevice" type="primary" size="small" @click="addDevice"><el-icon><Plus /></el-icon> 新增设备</el-button>
-            <!-- 表格显示设置：行密度全站共享，列显隐按设备表记忆 -->
-            <TablePrefsMenu table-id="devices" :columns="toggleableColumns" />
+              <template #append>
+                <el-button size="small" @click="loadDevices"><el-icon><Refresh /></el-icon> 刷新</el-button>
+                <el-button size="small" @click="showGroups = true"><el-icon><CollectionTag /></el-icon> 分组管理</el-button>
+                <el-button type="warning" size="small" @click="showDiscover = true"><el-icon><Search /></el-icon> 扫描发现</el-button>
+                <el-button size="small" :loading="checking" @click="batchCheck"><el-icon><Connection /></el-icon> 连通检测</el-button>
+                <TablePrefsMenu table-id="devices" :columns="toggleableColumns" />
+              </template>
+            </FilterToolbar>
+            <PageHeaderActions>
+              <el-button v-if="canWriteDevice" type="primary" size="small" @click="addDevice"><el-icon><Plus /></el-icon> 新增设备</el-button>
+            </PageHeaderActions>
           </div>
         </div>
       </template>
@@ -52,18 +54,30 @@
           :sort-key="sortKey"
           :sort-order="sortOrder"
           :empty-text="emptyDescription"
-          :empty-action-text="keyword.trim() ? '清空搜索' : '立即新增'"
+          :empty-action-text="hasFilters ? '清除筛选' : '立即新增'"
           v-model:page="page"
           v-model:page-size="pageSize"
           :total="total"
           :page-sizes="pageSizes"
           @sort-change="onSortChange"
-          @empty-action="keyword.trim() ? (keyword = '') : addDevice()"
+          @empty-action="hasFilters ? clearDeviceFilters() : addDevice()"
         />
       </div>
     </el-card>
 
     <DeviceDiscoverDialog v-model="showDiscover" :protocol-options="protocolOptions" :devices="devices" @add="onDiscoverAdd" />
+
+    <!-- 分组管理：原独立页签并入清单工具栏，能力仍由 DeviceGroups 完整承载。
+         ?tool=device-groups 由 HubShell 从旧 ?tab=device-groups 迁移而来。 -->
+    <el-drawer
+      v-model="showGroups"
+      title="设备分组"
+      :size="DRAWER_SIZE_LG"
+      class="device-groups-drawer"
+      destroy-on-close
+    >
+      <DeviceGroups v-if="showGroups" />
+    </el-drawer>
 
     <!-- 宽屏：设备表单放进右侧检查器，与列表同屏对照；点击 X/取消走同一脏检查 -->
     <SideInspector
@@ -79,7 +93,7 @@
           :testing-conn="testingConn"
           @cancel="formGuard.close()"
           @test="testDeviceConn"
-          @save="saveDevice"
+          @save="onDeviceSaved"
         />
       </template>
     </SideInspector>
@@ -100,7 +114,7 @@
           :testing-conn="testingConn"
           @cancel="formGuard.close()"
           @test="testDeviceConn"
-          @save="saveDevice"
+          @save="onDeviceSaved"
         />
       </template>
     </el-dialog>
@@ -116,11 +130,18 @@
 </template>
 
 <script setup lang="ts">
-import { computed, provide, ref, watch, onMounted } from 'vue'
+import { computed, defineAsyncComponent, provide, ref, watch, onMounted } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { CollectionTag } from '@element-plus/icons-vue'
 import { useDevices } from '@/composables/devices/useDevices'
 import { useTablePager } from '@/composables/core/useTablePager'
 import { useQueryState } from '@/composables/core/useQueryState'
+import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
+import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
+import FilterToolbar, { type FilterField } from '@/components/FilterToolbar.vue'
+import PageHeaderActions from '@/components/PageHeaderActions'
+import { buildSessionLink, diagnosisLink, packetCaptureLink } from '@/utils/ui/sessionLink'
+import { showNextStepNotification } from '@/utils/ui/nextStepNotification'
 import { useColumnPrefs } from '@/composables/core/useTablePrefs'
 import { usePermission } from '@/composables/auth/usePermission'
 import TablePrefsMenu from '@/components/TablePrefsMenu.vue'
@@ -196,6 +217,22 @@ watch(showCreate, (open) => {
 // 按钮级权限：写操作（新增/编辑/删除）仅 device.write 可见
 const { can } = usePermission()
 const canWriteDevice = computed(() => can('device.write'))
+
+/** 保存成功后的唯一主行动：继续为这台设备配置点位，避免回到清单后不知道下一步。 */
+async function onDeviceSaved(): Promise<void> {
+  const saved = await saveDevice()
+  if (!saved) return
+  showNextStepNotification({
+    title: saved.created ? '设备已创建' : '设备已保存',
+    message: '设备配置已生效，下一步可继续配置采集点位。',
+    actions: [{
+      label: '继续配置点位',
+      onClick: () => {
+        void router.push(buildSessionLink('/points?tab=points', { device: saved.id, bus: saved.bus }))
+      },
+    }],
+  })
+}
 
 // ===== 资产信息（A7：由「资产台账」页签并入设备行）=====
 // 表单本体在 DeviceAssetDialog.vue；本页只保留「哪个设备的资产」这一个状态。
@@ -326,12 +363,75 @@ const onlineStateByDevice = computed<Record<string, DeviceOnlineState>>(() => {
  * 现场常按分组（如「机房A」）或模板名找设备，逐行扫表效率太低。
  */
 const keyword = useQueryState('kw')
+const statusFilter = useQueryState('status')
+const busFilter = useQueryState('bus')
+const templateFilter = useQueryState('template')
+
+const deviceFilterFields = computed<FilterField[]>(() => [
+  { key: 'kw', type: 'input', placeholder: '搜索 ID / 名称 / 模板 / 分组', ariaLabel: '搜索设备', width: 240 },
+  {
+    key: 'status', type: 'select', placeholder: '采集状态', width: 130,
+    options: [
+      { label: '在线', value: 'online' },
+      { label: '离线', value: 'offline' },
+      { label: '未知', value: 'unknown' },
+    ],
+  },
+  {
+    key: 'bus', type: 'select', placeholder: '所属总线', width: 150,
+    options: [...new Set(devices.value.map((d) => d.bus).filter(Boolean))].sort().map((bus) => ({ label: bus, value: bus })),
+  },
+  {
+    key: 'template', type: 'select', placeholder: '设备模板', width: 160, advanced: true,
+    options: [...new Set(devices.value.map((d) => d.template).filter(Boolean))].sort().map((tpl) => ({ label: tpl, value: tpl })),
+  },
+])
+
+const filterValues = computed({
+  get: () => ({
+    kw: keyword.value,
+    status: statusFilter.value,
+    bus: busFilter.value,
+    template: templateFilter.value,
+  }),
+  set: (value) => {
+    keyword.value = String(value.kw ?? '')
+    statusFilter.value = String(value.status ?? '')
+    busFilter.value = String(value.bus ?? '')
+    templateFilter.value = String(value.template ?? '')
+  },
+})
+const hasFilters = computed(() => Object.values(filterValues.value).some(Boolean))
+function clearDeviceFilters(): void {
+  filterValues.value = { kw: '', status: '', bus: '', template: '' }
+}
+
+// 分组抽屉与 ?tool=device-groups 双向同步；旧 ?tab=device-groups 由 HubShell 迁入该状态。
+const DeviceGroups = defineAsyncComponent({ loader: () => import('./DeviceGroups.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
+const GROUPS_TOOL = 'device-groups'
+const toolParam = useQueryState('tool')
+const showGroups = ref(toolParam.value === GROUPS_TOOL)
+watch(toolParam, (tool) => { showGroups.value = tool === GROUPS_TOOL })
+watch(showGroups, (open) => {
+  if (open) {
+    if (toolParam.value !== GROUPS_TOOL) toolParam.value = GROUPS_TOOL
+  } else if (toolParam.value === GROUPS_TOOL) {
+    toolParam.value = ''
+  }
+})
+
 const kw = computed(() => keyword.value.trim().toLowerCase())
 const { page, pageSize, pageSizes, total, paged: pagedRows, reset, sortKey, sortOrder, toggleSort } = useTablePager(deviceRows, (row) => {
+  if (statusFilter.value && onlineStateByDevice.value[row.id] !== statusFilter.value) return false
+  if (busFilter.value && row.bus !== busFilter.value) return false
+  if (templateFilter.value && row.template !== templateFilter.value) return false
   if (!kw.value) return true
   return [row.id, row.name, row.template, row.bus, row.address, row.group, (row.tags ?? []).join(' ')]
     .some((v) => String(v ?? '').toLowerCase().includes(kw.value))
 }, { syncUrl: true })
+
+// 任一筛选变化回到第一页；分页器自身的页码/排序仍由 useTablePager 管理。
+watch([keyword, statusFilter, busFilter, templateFilter], reset)
 
 /** 表头排序：排序在分页入口完成，DataTable 只抛事件（它只拿到当页数据） */
 function onSortChange({ key, order }: { key: string; order: 'asc' | 'desc' }) {
@@ -348,10 +448,9 @@ function onSortChange({ key, order }: { key: string; order: 'asc' | 'desc' }) {
 const emptyDescription = computed(() =>
   loadError.value
     ? '设备列表加载失败，请点击上方「重试」'
-    : kw.value ? `没有匹配「${keyword.value.trim()}」的设备` : '暂无设备',
+    : hasFilters.value ? '没有符合当前筛选条件的设备' : '暂无设备',
 )
 
-watch(keyword, reset)
 // 刷新后回到第一页：避免刷新完停在空页，让人误以为设备全丢了
 watch(devices, reset)
 
@@ -392,10 +491,12 @@ const deviceColumns = createDeviceColumns({
   editDevice: (row) => editDevice(row),
   removeDevice: (row) => removeDevice(row),
   // 带上总线：与点位读写/诊断共用同一套对象会话（?bus=&device=）
-  gotoPoints: (row) => router.push({
-    path: '/points',
-    query: { tab: 'points', device: row.id, ...(row.bus ? { bus: row.bus } : {}) },
-  }),
+  gotoPoints: (row) => router.push(buildSessionLink('/points?tab=points', {
+    device: row.id,
+    bus: row.bus,
+  })),
+  diagnoseDevice: (row) => router.push(diagnosisLink({ device: row.id, bus: row.bus })),
+  packetDevice: (row) => router.push(packetCaptureLink({ device: row.id, bus: row.bus })),
   get canWriteDevice() { return canWriteDevice.value },
 })
 </script>

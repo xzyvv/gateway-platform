@@ -61,7 +61,7 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-uplink', title: '上行转发', icon: Upload, target: '/uplink' },
   { id: 'nav-register-scan', title: '寄存器扫描', icon: Search, target: '/acquisition/console?tab=register-scan' },
   { id: 'nav-config-versions', title: '版本历史', icon: Files, target: '/system/config?tab=config-versions' },
-  { id: 'nav-device-groups', title: '设备分组', icon: CollectionTag, target: '/devices?tab=device-groups' },
+  { id: 'nav-device-groups', title: '设备分组', alias: '分组管理', icon: CollectionTag, target: '/devices?tab=devices&tool=device-groups' },
   // R3：原「设备状态快照」页签并入健康评分页（作为「期望 vs 实测」子表），旧叫法登记为别名
   { id: 'nav-health-score', title: '设备健康评分', alias: '设备运维 设备影子 设备状态快照 期望 vs 实测', icon: FirstAidKit, target: '/devices?tab=devices&sub=health-score' },
   { id: 'nav-bus-load', title: '运行观测', alias: '总线负载', icon: DataLine, target: '/ops?tab=bus-load' },
@@ -103,8 +103,8 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-peripherals', title: '平台外设', alias: '蜂窝网络状态 GPIO 控制', icon: Switch, target: '/system?tab=peripherals' },
   { id: 'nav-cellular-status', title: '蜂窝网络状态', icon: Promotion, target: '/system?tab=peripherals&sub=cellular-status' },
   { id: 'nav-gpio-control', title: 'GPIO 控制', icon: Switch, target: '/system?tab=peripherals&sub=gpio-control' },
-  // R5：模拟消费者已迁入「运维监控 › 队列排障」，不再单列入口；旧叫法保留为别名
-  { id: 'nav-queue-triage', title: '队列排障', alias: '模拟消费者 模拟消费 队列兜底消费者', icon: Cpu, target: '/ops?tab=queue-triage' },
+  // 队列排障已贴到上行状态的积压区域；旧 /ops?tab=queue-triage 由路由守卫兼容迁移
+  { id: 'nav-queue-triage', title: '队列排障', alias: '模拟消费者 模拟消费 队列兜底消费者 排空队列', icon: Cpu, target: '/uplink?tab=north-status&tool=queue-triage' },
   { id: 'nav-passthrough-sessions', title: '上行透传会话', icon: Share, target: '/uplink?tab=north-status' },
   { id: 'nav-north-status', title: '上行状态', alias: '上行服务状态 北向状态 北向服务状态', icon: Connection, target: '/uplink?tab=north-status' },
   { id: 'nav-disk-health', title: '磁盘健康', icon: Coin, target: '/ops?tab=bus-load&sub=disk-health' },
@@ -118,8 +118,8 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-devices-batch-command', title: '批量命令', icon: Operation, target: '/acquisition/tester?tab=tester&sub=batch-command' },
   // 设备/点位批量导入已合并为同一页（页签「批量导入」），旧叫法保留为别名避免老习惯搜不到
   { id: 'nav-devices-batch-import', title: '批量导入', alias: '批量接入 设备批量导入 点位批量导入 CSV 批量导入 导入设备 导入点位', icon: Upload, target: '/devices?tab=batch-import' },
-  // 部署向导已接入真实 API，回到配置管理 Hub（不再是演示页）
-  { id: 'nav-config-wizard', title: '部署向导', icon: MagicStick, target: '/system/config?tab=wizard' },
+  // 部署向导不再长期占页签：首次未完成接入时页头有主入口，完成后从运行参数重放
+  { id: 'nav-config-wizard', title: '部署向导', alias: '首次接入 快速接入 重新运行向导', icon: MagicStick, target: '/system/config?tab=runtime-config&tool=wizard' },
 ]
 
 /** 侧栏搜索索引消费入口。 */

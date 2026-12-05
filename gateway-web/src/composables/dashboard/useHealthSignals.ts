@@ -77,11 +77,11 @@ const PROBLEM_ACTION: Record<string, { action: string; to: HealthSignal['to'] }>
   // 磁盘水位分级：处置入口统一指向「磁盘健康」页签（剩余空间趋势 + 阈值线）
   DISK_SPACE_LOW: {
     action: '查看磁盘健康',
-    to: { path: '/ops', query: { tab: 'disk-health' } },
+    to: { path: '/ops', query: { tab: 'bus-load', sub: 'disk-health' } },
   },
   DISK_SPACE_CRITICAL: {
     action: '查看磁盘健康',
-    to: { path: '/ops', query: { tab: 'disk-health' } },
+    to: { path: '/ops', query: { tab: 'bus-load', sub: 'disk-health' } },
   },
   OTA_IN_PROGRESS: {
     action: '查看固件升级',

@@ -293,7 +293,7 @@ describe('PointImportBranch 点位批量导入', () => {
     expect(wrapper.findAll('button').some((b) => b.text().trim() === '确认导入')).toBe(true)
   })
 
-  it('成功后：可重新开始（状态清空）或跳转点位列表', async () => {
+  it('成功后：可重新开始（状态清空），或带目标设备进入点位列表 / 历史', async () => {
     const wrapper = mountPage()
     await csvToPreview(wrapper, CSV_OK)
     await button(wrapper, '下一步：确认导入').trigger('click')
@@ -301,8 +301,13 @@ describe('PointImportBranch 点位批量导入', () => {
     await button(wrapper, '确认导入').trigger('click')
     await vi.waitFor(() => expect(wrapper.text()).toContain('成功导入 2 个点位'))
 
-    await button(wrapper, '前往点位列表').trigger('click')
-    expect(routerPush).toHaveBeenCalledWith('/points')
+    await button(wrapper, '读取验证 / 点位列表').trigger('click')
+    expect(routerPush).toHaveBeenCalledWith(expect.stringContaining('/points?tab=points&'))
+    expect(routerPush).toHaveBeenCalledWith(expect.stringContaining('device=dev1'))
+
+    await button(wrapper, '查看历史').trigger('click')
+    expect(routerPush).toHaveBeenLastCalledWith(expect.stringContaining('/data?'))
+    expect(routerPush).toHaveBeenLastCalledWith(expect.stringContaining('point_id=p1%2Cp2'))
 
     await button(wrapper, '开始新的导入').trigger('click')
     expect(button(wrapper, '下载 CSV 模板').exists()).toBe(true)

@@ -233,12 +233,12 @@ describe('RealtimeMonitor 点位实时监视', () => {
     state.emptyKind = 'empty'
     state.emptyText = '还没有任何点位'
     state.emptyActionText = '去添加点位'
-    state.emptyActionRoute = '/devices?tab=points'
+    state.emptyActionRoute = '/points?tab=points'
     const wrapper = await mountPage()
 
     wrapper.findComponent(EmptyState).vm.$emit('action')
     await settle()
-    expect(push).toHaveBeenCalledWith('/devices?tab=points')
+    expect(push).toHaveBeenCalledWith('/points?tab=points')
   })
 
   it('行质量标记：bad 走红底、stale/uncertain 走黄底、good 不加类', async () => {

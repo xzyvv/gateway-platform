@@ -27,6 +27,14 @@ export interface PointColumnActions {
   removePoint: (row: PointRowView) => void | Promise<void>
   /** 带设备/点位上下文跳到采集诊断 */
   diagnosePoint: (row: PointRowView) => void
+  /** 查看该点位的报文 / 历史 */
+  packetPoint: (row: PointRowView) => void
+  historyPoint: (row: PointRowView) => void
+  /** 配置该点位的上送值转换；仅管理员可见，与上行配置页签权限一致 */
+  convertPoint: (row: PointRowView) => void
+  canConfigureUplink?: boolean
+  /** 以当前点位预填地址工具 */
+  openAddressTools: (row: PointRowView) => void
   /** 切换写入白名单（el-switch 的 before-change 钩子） */
   toggleWritable: (row: PointRowView) => Promise<boolean>
   /** 行内编辑保存（名称 / 地址 / 从站地址） */
@@ -46,7 +54,10 @@ function readonlyCell(v: string | number | null | undefined) {
 
 /** 点位清单列定义工厂 */
 export function createPointColumns(actions: PointColumnActions): ColumnDef<PointRowView>[] {
-  const { canWrite, readPoint, openEdit, removePoint, diagnosePoint, toggleWritable, savePointField } = actions
+  const {
+    canWrite, readPoint, openEdit, removePoint, diagnosePoint,
+    packetPoint, historyPoint, convertPoint, canConfigureUplink, openAddressTools, toggleWritable, savePointField,
+  } = actions
   return [
     { key: 'id', title: '点位 ID', minWidth: 160, ellipsis: true, mono: true, sortable: true },
     {
@@ -171,6 +182,10 @@ export function createPointColumns(actions: PointColumnActions): ColumnDef<Point
           // 读不到数/值异常时下一步通常是看诊断；带上设备与点位，诊断页无需重选
           h(ElDropdownItem, { command: 'diagnose' },
             () => [h(ElIcon, null, () => h(FirstAidKit)), ' 采集诊断']),
+          h(ElDropdownItem, { command: 'packet' }, () => '查看报文'),
+          h(ElDropdownItem, { command: 'history' }, () => '查看历史'),
+          ...(canWrite() && canConfigureUplink ? [h(ElDropdownItem, { command: 'convert' }, () => '上送值转换')] : []),
+          h(ElDropdownItem, { command: 'address-tools' }, () => '地址换算 / 偏移'),
         ]
         if (canWrite()) {
           dropdownItems.push(h(ElDropdownItem, { command: 'delete', divided: true }, () => '删除点位'))
@@ -182,6 +197,10 @@ export function createPointColumns(actions: PointColumnActions): ColumnDef<Point
             onCommand: (cmd: string) => {
               if (cmd === 'read') readPoint(row)
               else if (cmd === 'diagnose') diagnosePoint(row)
+              else if (cmd === 'packet') packetPoint(row)
+              else if (cmd === 'history') historyPoint(row)
+              else if (cmd === 'convert') convertPoint(row)
+              else if (cmd === 'address-tools') openAddressTools(row)
               else removePoint(row)
             },
           }, {
