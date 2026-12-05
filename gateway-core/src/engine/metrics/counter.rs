@@ -265,8 +265,7 @@ impl Metrics {
 
     /// 记录一次点位写入结果（下行写入口调用）。
     ///
-    /// 调用点：`POST /api/point-tools/write`（第 1 期冗余收口后统一为单入口）、
-    /// `POST /api/devices/control/send`、`POST /api/io/:index`。
+    /// 调用点：`POST /api/point-tools/write`（点位写统一入口）、`POST /api/io/:index`。
     /// 写失败此前在运行指标上完全不可见（Dashboard 的 write_error 恒 0），
     /// 现场无法区分「没人下发」与「下发了但全失败」。
     pub fn record_point_write(&self, success: bool) {

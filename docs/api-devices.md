@@ -45,7 +45,7 @@
 > **状态映射的生效条件**：handler 必须**直接返回 `ApiResponse<T>`**（`ApiResponse` 自己实现
 > `IntoResponse` 做区间映射）。若像 `Ok(Json(ApiResponse::err(..)))` 那样包一层 `Json`，
 > 走的是 axum 默认 200，业务错误会以 **HTTP 200 + 非 0 code** 返回。
-> 设备分组、配置域（设备/点位/配置导入）、用户域、`control/send` 均已改为直接返回。
+> 设备分组、配置域（设备/点位/配置导入）、用户域均直接返回 `ApiResponse`；统一写入口的单写错误同样通过 `ApiResponse::IntoResponse` 映射为非 2xx。
 
 > 例外：`POST /api/io/{index}`、`GET /api/io/status` 直接返回裸 JSON，
 > **不套** `ApiResponse`（见 §10）；OTA / NTP 端点虽在同批 handler 中，但路由归属系统域
@@ -83,11 +83,13 @@
 | GET | `/api/devices/shadows` | `list_shadows` | 读 |
 | GET | `/api/devices/topology` | `device_topology` | 读 |
 | GET | `/api/devices/assets` | `list_assets` | 读 |
+| GET | `/api/devices/points?ids=...&ids=...` | `list_points_batch` | 读 |
+| GET | `/api/devices/{id}/points` | `list_points` | 读 |
+| POST | `/api/devices/{id}/points` | `create_point` | 写 |
 | GET | `/api/devices/{id}/asset` | `get_asset` | 读 |
 | PUT | `/api/devices/{id}/asset` | `update_asset` | 写 |
 | GET | `/api/devices/control/writable` | `list_writable_points` | 读 |
 | GET | `/api/devices/control/commands` | `list_commands` | 读 |
-| POST | `/api/devices/control/send` | `send_command` | 写 |
 | GET | `/api/device-groups` | `list_groups` | 读 |
 | POST | `/api/device-groups` | `create_group` | 写 |
 | PUT | `/api/device-groups/{id}` | `update_group` | 写 |
@@ -258,30 +260,22 @@ score = 100
 | `created_at` / `executed_at` | 审计时间戳，两者相同 |
 | `result` | 审计 `detail` 原文 |
 
-> 该端点反映审计库中已记录的写入（含失败）；命令下发的同步结果仍以 §5.3 响应为准。
+> 该端点反映审计库中已记录的写入（含失败）；命令下发的同步结果以统一写入口 `POST /api/point-tools/write` 的响应为准。
 
-### 5.3 POST `/api/devices/control/send`
+### 5.3 旧 `POST /api/devices/control/send`（已下线）
 
-请求体：
+该端点已于 2026-12-05 下线（DD-55），不再注册路由。外部脚本应迁移到统一写入口：
 
-```json
-{ "point_id": "sim-meter.voltage", "value": 220.0 }
+```http
+POST /api/point-tools/write
+Content-Type: application/json
+
+{ "writes": [{ "id": "sim-meter.voltage", "value": 220.0 }] }
 ```
 
-`SendCommandRequest`：`point_id: String`（必填）、`value: f64`（必填）。
+单条写入的白名单、404、5101/5102 三态错误语义和审计仍由 `write_points_core` 统一处理；批量写返回逐点 `results`。完整契约见 [api-points.md](api-points.md)。
 
-处理流程与错误：
-
-| 场景 | 返回 |
-|---|---|
-| 点位不存在 | 404，`code=4004`，`point {id} not found` |
-| 点位 `writable != true` | 400，`code=4000`，提示需在点位配置将 `writable` 置为 true |
-| 找不到该点位 `bus` 对应的 collector | 404，`code=4004`，`collector for bus {bus} not found` |
-| 下位机写入失败 | **500**，`code=5101`，`写入失败：{原因}` |
-| 成功 | 200，`data: ControlCommand`（`status="success"`、`operator="api"`、`result="写入成功：{value}"`） |
-
-> `5101` 按服务端执行失败映射为 HTTP 500，响应体仍是 `{code,message,data:null}`。
-> 前端 axios 拦截器会同时按 HTTP 状态与 `code != 0` 走错误提示，不会把失败误报为「下发成功」。
+旧端点此前的 `Deprecation` / `Warning` 响应头随之移除；未注册的 POST 可能返回 404 或站点方法回退产生的 405，调用方不应依赖具体状态码判断是否迁移完成。
 
 ---
 

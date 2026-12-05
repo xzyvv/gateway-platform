@@ -1217,15 +1217,10 @@ mod point_write_integration {
         assert_eq!(v["results"][1]["status"], "error");
     }
 
-    /// S11: 远程控制接口对白名单外点位返回 400
+    /// DD-55：旧远程控制第二写入口已下线，避免绕过统一写入口的演进再次分叉。
     #[tokio::test]
-    async fn send_command_rejects_non_whitelisted_point() {
-        let mut collectors: HashMap<String, Arc<dyn Collector>> = HashMap::new();
-        collectors.insert("bus0".to_string(), Arc::new(MockCollector::new("bus0")));
-        let state = mock_app_state_with_collectors(collectors);
-        let mut p = test_point();
-        p.writable = false;
-        store_point(&state, p);
+    async fn deprecated_send_command_route_is_removed() {
+        let state = mock_app_state();
         let app = build_router(state);
         let req = Request::builder()
             .method("POST")
@@ -1235,7 +1230,12 @@ mod point_write_integration {
             .body(Body::from("{\"point_id\":\"p1\",\"value\":1.0}"))
             .unwrap();
         let res = app.oneshot(req).await.unwrap();
-        assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+        // 整站 SPA/方法回退可能把未注册 POST 表示为 405；关键是旧写处理已不存在。
+        assert!(
+            res.status() == StatusCode::NOT_FOUND || res.status() == StatusCode::METHOD_NOT_ALLOWED,
+            "旧端点应不可用，实际状态: {}",
+            res.status()
+        );
     }
 
     /// 写成功必须落审计 point.write，并可经 /api/audit/logs 读回

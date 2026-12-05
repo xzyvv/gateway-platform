@@ -180,9 +180,9 @@ pub async fn point_read_now(
 /// （`id` 亦可写作 `point_id`，两者等价）。`writes` 为空 → 400。
 ///
 /// 语义（单/批分发由后端决定，前端只传数组）：
-/// - **1 条** → 单写业务：与 `POST /api/devices/control/send` 共用同一核心
+/// - **1 条** → 单写业务：走唯一的 `write_points_core`
 ///   （同一 writable 白名单、同一查点/collector 校验、同一 `point.write` 审计）；
-///   点位不存在 → 404、白名单外 → 400、写失败 → 业务码 5101（与旧单写端点一致）。
+///   点位不存在 → 404、白名单外 → 400、明确写失败 → 业务码 5101、结果未知 → 5102。
 /// - **≥2 条** → 批写业务：按 `bus` 分组调用 `Collector::write_multi`，
 ///   逐条落审计；单条失败只体现在 `results` 对应位置，不影响其它条。
 ///
@@ -213,13 +213,12 @@ pub async fn points_write_unified(
 
     let items = write_points_core(&state, &req.writes, mode, req.operator.clone()).await?;
 
-    // 单写：写失败沿用 send_command 的业务码，让前端统一走错误提示路径。
+    // 单写：失败通过非 2xx + 业务码返回，让前端统一走错误提示路径。
     // G-02：按写结果三态区分——5101 明确失败（可安全重试），
     // 5102 结果未知（设备可能已执行，禁止自动重试）。
     if mode == WriteMode::Single {
         if let Some(err) = &items[0].error {
-            // R1：不要用 `Json(..)` 包裹——`Json` 会强制 HTTP 200，
-            // 使 5101/5102 与 send_command 的 500 语义分叉。
+            // R1：不要用 `Json(..)` 包裹——`Json` 会强制 HTTP 200。
             // 直接用 `ApiResponse` 的 IntoResponse，由 error_codes::http_status 统一映射。
             return Ok(ApiResponse::<serde_json::Value>::err(
                 write_failure_code(err.outcome),
@@ -243,7 +242,7 @@ pub async fn points_write_unified(
 ///
 /// 本函数只做 Web 层适配：
 /// - `WriteMode::Single`：被拒（点位不存在 / 不可写 / 越界 / 无 collector）
-///   映射成与 `send_command` 一致的 `ApiError`（404 / 400 / 4011）；
+///   映射为对应的 `ApiError`（404 / 400 / 4011）；
 /// - `WriteMode::Batch`：逐条独立，结果与入参**等长且逐位对应**。
 pub(crate) async fn write_points_core(
     state: &Arc<AppState>,

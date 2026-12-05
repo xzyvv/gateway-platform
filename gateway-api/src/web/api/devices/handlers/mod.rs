@@ -12,7 +12,7 @@
 //! - GET  /api/devices/io                    -> io_status
 //! - GET  /api/devices/control/writable      -> list_writable_points
 //! - GET  /api/devices/control/commands      -> list_commands
-//! - POST /api/devices/control/send          -> send_command（DD-55：前端已无调用方，标注废弃）
+//! - POST /api/devices/control/send          -> 已下线（DD-55，改用 /api/point-tools/write）
 //! - GET  /api/devices/topology              -> device_topology（含聚合统计）
 //! - GET  /api/devices/point-quality          -> list_point_quality
 //! - GET  /api/devices/point-quality/stats   -> point_quality_stats

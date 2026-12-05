@@ -85,11 +85,12 @@
 
 ## `devices` — 设备域（CRUD / 运维 / IO / 模板）
 
-入口函数：`devices_routes`；端点数：29
+入口函数：`devices_routes`；端点数：29（新增批量点位查询、下线 `control/send`，净数量不变）
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
 | GET | `/api/devices` | token（`allow_anon_read=true` 时可匿名） | `list_devices` |
+| GET | `/api/devices/points` | token（`allow_anon_read=true` 时可匿名） | `list_points_batch`（重复 `ids` 参数，最多 200 台） |
 | GET | `/api/devices/:id/points` | token（`allow_anon_read=true` 时可匿名） | `list_points` |
 | POST | `/api/devices` | token | `create_device` |
 | PUT | `/api/devices/:id` | token | `update_device` |
@@ -112,7 +113,6 @@
 | POST | `/api/device-groups/:id/devices` | token | `add_device_to_group` |
 | DELETE | `/api/device-groups/:id/devices/:did` | token | `remove_device_from_group` |
 | PUT | `/api/devices/:id/asset` | token | `update_asset` |
-| POST | `/api/devices/control/send` | token | `send_command` |
 | GET | `/api/io/status` | token（`allow_anon_read=true` 时可匿名） | `io_status` |
 | GET | `/api/templates` | token（`allow_anon_read=true` 时可匿名） | `list_templates` |
 | POST | `/api/io/:index` | token | `control_io` |

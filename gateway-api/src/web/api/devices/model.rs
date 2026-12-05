@@ -33,12 +33,6 @@ pub struct ControlCommand {
     pub result: Option<String>,
 }
 
-#[derive(serde::Deserialize)]
-pub struct SendCommandRequest {
-    pub point_id: String,
-    pub value: f64,
-}
-
 // ============================================================
 // 设备拓扑图
 // ============================================================

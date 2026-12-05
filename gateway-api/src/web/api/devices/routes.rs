@@ -10,6 +10,7 @@
 //! - POST   /api/devices                          -> create_device（config）
 //! - PUT    /api/devices/{id}                     -> update_device（config）
 //! - DELETE /api/devices/{id}                     -> delete_device（config）
+//! - GET    /api/devices/points                   -> list_points_batch（config，ids 逗号分隔）
 //! - GET    /api/devices/{id}/points              -> list_points（config）
 //! - POST   /api/devices/{id}/points              -> create_point（config）
 //! - GET    /api/devices/assets                   -> list_assets
@@ -19,7 +20,7 @@
 //! - GET    /api/devices/shadows                  -> list_shadows
 //! - GET    /api/devices/control/writable         -> list_writable_points
 //! - GET    /api/devices/control/commands         -> list_commands
-//! - POST   /api/devices/control/send             -> send_command【已废弃 DD-55：改用 /api/point-tools/write】
+//! - POST   /api/devices/control/send             -> 已下线（DD-55），统一写入口为 /api/point-tools/write
 //! - GET    /api/devices/topology                 -> device_topology
 //! - GET    /api/devices/point-quality            -> list_point_quality
 //! - GET    /api/devices/point-quality/stats      -> point_quality_stats
@@ -62,14 +63,13 @@ use axum::{
 use super::{
     control_io, delete_template, device_topology, io_status, list_commands, list_point_backoff,
     list_point_quality, list_templates, list_writable_points, point_quality_stats, save_template,
-    send_command,
 };
 // 设备 CRUD 与运维 handler 分属 `config` / `device_ops` 子域，
 // 由 `web::api` 的扁平重导出统一暴露（见 `web/api/mod.rs`）。
 use crate::web::api::{
     add_device_to_group, create_device, create_group, create_point, delete_device, delete_group,
-    get_asset, list_assets, list_devices, list_groups, list_health, list_points, list_shadows,
-    remove_device_from_group, update_asset, update_device, update_group,
+    get_asset, list_assets, list_devices, list_groups, list_health, list_points, list_points_batch,
+    list_shadows, remove_device_from_group, update_asset, update_device, update_group,
 };
 use crate::web::types::{require_auth, require_auth_if_anon_disabled, AppState};
 
@@ -78,6 +78,7 @@ pub fn devices_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     // === 设备 CRUD（原 config 路由组，保留 ConfigEntry 分类标记）===
     let crud_read = Router::new()
         .route("/api/devices", get(list_devices))
+        .route("/api/devices/points", get(list_points_batch))
         .route("/api/devices/:id/points", get(list_points))
         .route_layer(from_fn_with_state(
             state.clone(),
@@ -120,7 +121,6 @@ pub fn devices_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             delete(remove_device_from_group),
         )
         .route("/api/devices/:id/asset", put(update_asset))
-        .route("/api/devices/control/send", post(send_command))
         .route_layer(from_fn_with_state(state.clone(), require_auth));
 
     // === IO 控制 / 设备模板（本模块自有）===
