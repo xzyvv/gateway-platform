@@ -36,7 +36,33 @@
 
         <!-- Step 2: 选择目标 -->
         <div v-else-if="step === 1" class="step-body">
-          <div class="target-select">
+          <!-- 批量写最怕“以为全选了，实际少了几台设备”。清单不完整时不仅提示，
+               还禁止进入下一步；重试成功前不能对一个残缺目标集合执行命令。 -->
+          <el-alert
+            v-if="loadError || loadFailures.length"
+            type="error"
+            :closable="false"
+            show-icon
+            class="load-alert"
+            :title="loadError ? '设备清单加载失败，已阻止继续执行' : `目标清单不完整：${loadFailures.length} 台设备的点位加载失败，已阻止继续执行`"
+          >
+            <div v-if="loadError" class="load-error-detail">{{ loadError }}</div>
+            <ul v-else class="load-error-list">
+              <li v-for="f in loadFailures" :key="f.deviceId">
+                <strong>{{ f.deviceName }}</strong>（{{ f.deviceId }}）：{{ f.error }}
+              </li>
+            </ul>
+            <el-button size="small" class="load-retry" :loading="loading" @click="load">重新加载目标</el-button>
+          </el-alert>
+
+          <div v-if="loading" class="target-loading">正在加载设备与点位…</div>
+          <EmptyState
+            v-else-if="!availablePoints.length && !loadError && !loadFailures.length"
+            description="没有可参与批量命令的点位，请先在设备管理中创建点位"
+            :image-size="72"
+          />
+
+          <div v-if="!loading && availablePoints.length" class="target-select">
             <div class="select-col">
               <div class="col-title">待选点位 ({{ availablePoints.length }})</div>
               <div class="select-list">
@@ -56,7 +82,7 @@
               </div>
             </div>
             <div class="select-actions">
-              <el-button size="small" @click="addAll"><el-icon><DArrowRight /></el-icon> 全部加入</el-button>
+              <el-button size="small" :disabled="!availablePoints.length" @click="addAll"><el-icon><DArrowRight /></el-icon> 全部加入</el-button>
               <el-button size="small" @click="clearAll"><el-icon><Delete /></el-icon> 清空</el-button>
             </div>
             <div class="select-col">
@@ -134,7 +160,12 @@
       <div class="step-actions">
         <el-button v-if="step > 0 && step < 3" @click="step--">上一步</el-button>
         <el-button v-if="step === 0" type="primary" @click="step++" :disabled="!canNextOp">下一步</el-button>
-        <el-button v-if="step === 1" type="primary" @click="step++" :disabled="targets.length === 0">下一步</el-button>
+        <el-button
+          v-if="step === 1"
+          type="primary"
+          @click="goToConfirm"
+          :disabled="!canProceedTargets"
+        >下一步</el-button>
         <el-button v-if="step === 2" type="primary" :loading="executing" @click="execute">
           <el-icon><VideoPlay /></el-icon> 执行
         </el-button>
@@ -159,10 +190,11 @@
 </template>
 
 <script setup lang="ts">
-import { h, ref, computed, onMounted } from 'vue'
+import { h, ref, computed, onMounted, onUnmounted } from 'vue'
 import { ElMessage, ElTag } from 'element-plus'
 import { VideoPlay, Right, Close, Delete, DArrowRight, Loading, QuestionFilled } from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
+import EmptyState from '@/components/EmptyState.vue'
 import { listDevices } from '@/api/acquisition/devices'
 import { listPoints } from '@/api/acquisition/points'
 import { useReadPointNow } from '@/composables/data/useReadPointNow'
@@ -252,6 +284,9 @@ const cmdType = ref<BatchCmdType>('read')
 const writeValue = ref('')
 const targets = ref<BatchTarget[]>([])
 const availablePoints = ref<BatchTarget[]>([])
+const loading = ref(false)
+const loadError = ref('')
+const loadFailures = ref<Array<{ deviceId: string; deviceName: string; error: string }>>([])
 const executing = ref(false)
 const lastResult = ref<BatchResult | null>(null)
 /** 本次会话的执行历史（结果来自真实接口，不做持久化） */
@@ -261,34 +296,77 @@ const { writeBatch } = usePointWrite()
 
 // 步骤0可否下一步：读取总是可，写入需填值
 const canNextOp = computed(() => cmdType.value === 'read' || writeValue.value.trim() !== '')
+// 目标步骤必须同时满足：不在加载、没有任何设备失败、至少选中一个点位。
+const canProceedTargets = computed(() =>
+  !loading.value
+  && !loadError.value
+  && loadFailures.value.length === 0
+  && targets.value.length > 0,
+)
 
 function errMessage(e: unknown): string {
   return extractErrorMessage(e)
 }
 
+let loadSeq = 0
+
 async function load() {
+  const seq = ++loadSeq
+  loading.value = true
+  loadError.value = ''
+  loadFailures.value = []
   try {
     const devs = await listDevices()
+    if (seq !== loadSeq) return
     // 并行拉取每台设备的**全部**点位。批量命令的价值就是一次覆盖几十上百个点位，
     // 旧实现用 slice(0, 5) 只取前 5 个且界面无提示，会让执行结果与实际目标不符。
-    const groups = await Promise.all(
-      devs.map(async (d): Promise<BatchTarget[]> => {
-        try {
-          const pts = await listPoints(d.id)
-          return pts.map((p) => ({
-            deviceId: d.id,
-            deviceName: d.name || d.id,
-            pointId: p.id,
-            pointName: p.name || p.id,
-          }))
-        } catch {
-          // 单台设备点位读取失败不影响其余设备
-          return []
-        }
-      }),
-    )
-    availablePoints.value = groups.flat()
-  } catch { /* ignore */ }
+    const outcomes = await Promise.allSettled(devs.map(async (d) => {
+      const pts = await listPoints(d.id)
+      return {
+        deviceId: d.id,
+        deviceName: d.name || d.id,
+        points: pts.map((p): BatchTarget => ({
+          deviceId: d.id,
+          deviceName: d.name || d.id,
+          pointId: p.id,
+          pointName: p.name || p.id,
+        })),
+      }
+    }))
+    if (seq !== loadSeq) return
+
+    const points: BatchTarget[] = []
+    const failures: Array<{ deviceId: string; deviceName: string; error: string }> = []
+    outcomes.forEach((outcome, i) => {
+      const d = devs[i]!
+      const deviceName = d.name || d.id
+      if (outcome.status === 'fulfilled') {
+        points.push(...outcome.value.points)
+      } else {
+        failures.push({
+          deviceId: d.id,
+          deviceName,
+          error: extractErrorMessage(outcome.reason),
+        })
+      }
+    })
+    availablePoints.value = points
+    loadFailures.value = failures
+    // 重试后点位可能已被删除；只清理确实不在最新清单里的已选目标。
+    const availableIds = new Set(points.map((p) => `${p.deviceId}::${p.pointId}`))
+    targets.value = targets.value.filter((t) => availableIds.has(`${t.deviceId}::${t.pointId}`))
+  } catch (e) {
+    if (seq !== loadSeq) return
+    availablePoints.value = []
+    loadError.value = extractErrorMessage(e)
+  } finally {
+    if (seq === loadSeq) loading.value = false
+  }
+}
+
+function goToConfirm(): void {
+  if (!canProceedTargets.value) return
+  step.value = 2
 }
 
 function addTarget(p: BatchTarget) {
@@ -361,6 +439,12 @@ async function runWrite(): Promise<BatchItemResult[]> {
 }
 
 async function execute() {
+  // 双重守门：即使通过异常路径回到确认页，也不能在清单不完整时下发。
+  if (!canProceedTargets.value) {
+    step.value = 1
+    ElMessage.warning('目标清单尚未完整加载，请先重试成功后再继续')
+    return
+  }
   if (targets.value.length === 0) { ElMessage.warning('请选择目标点位'); return }
   if (cmdType.value === 'write' && !writeValue.value.trim()) { ElMessage.warning('请输入写入值'); return }
   executing.value = true
@@ -401,12 +485,18 @@ function reset() {
 }
 
 onMounted(load)
+onUnmounted(() => { loadSeq++ })
 </script>
 
 <style scoped>
 .batch { padding: 0px; }
 .section-card { border-radius: var(--radius-card); }
 .step-body { padding: 24px 0; min-height: 200px; }
+.load-alert { margin-bottom: 14px; }
+.load-error-list { margin: 6px 0; padding-left: 18px; line-height: 1.7; }
+.load-error-detail { margin-top: 4px; }
+.load-retry { margin-top: 8px; }
+.target-loading { padding: 28px 0; text-align: center; color: var(--text-secondary); }
 .target-select { display: flex; gap: 12px; align-items: stretch; }
 .select-col { flex: 1; border: 1px solid var(--border-light); border-radius: var(--radius-table); overflow: hidden; }
 .col-title { padding: 8px 12px; background: var(--bg-fill); font-size: 0.8125rem; font-weight: 600; border-bottom: 1px solid var(--border-light); }

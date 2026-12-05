@@ -54,7 +54,7 @@ describe('BatchCommand.vue 冒烟', () => {
     expect(wrapper.text()).toContain('选择操作')
     expect(wrapper.text()).toContain('批量读取')
 
-    // step 0 → step 1：待选列表（每设备前 5 个点位）
+    // step 0 → step 1：待选列表（每台设备的全部点位）
     const nextBtn = wrapper.findAll('button').find((b) => b.text().includes('下一步'))
     expect(nextBtn, '未找到「下一步」按钮').toBeTruthy()
     await nextBtn!.trigger('click')
@@ -72,6 +72,52 @@ describe('BatchCommand.vue 冒烟', () => {
 
     expect(listPoints).toHaveBeenCalledWith('dev_1')
     expect(listPoints).toHaveBeenCalledWith('dev_2')
+  })
+
+  it('单台设备点位加载失败：列出失败设备、阻止下一步，重试完整后可继续', async () => {
+    const { listPoints } = await import('@/api/acquisition/points')
+    vi.mocked(listPoints).mockRejectedValueOnce(new Error('设备离线'))
+    const wrapper = mount(BatchCommand)
+    await settle()
+
+    await wrapper.findAll('button').find((b) => b.text().includes('下一步'))!.trigger('click')
+    await settle()
+
+    expect(wrapper.text()).toContain('目标清单不完整：1 台设备的点位加载失败')
+    expect(wrapper.text()).toContain('温控器2')
+    expect(wrapper.text()).toContain('设备离线')
+
+    // 即使把成功设备的点位全部加入，也不能在失败设备未恢复时进入确认页。
+    await wrapper.findAll('button').find((b) => b.text().includes('全部加入'))!.trigger('click')
+    const next = wrapper.findAll('button').find((b) => b.text().includes('下一步'))!
+    expect(next.attributes('disabled')).toBeDefined()
+
+    await wrapper.findAll('button').find((b) => b.text().includes('重新加载目标'))!.trigger('click')
+    await settle()
+    expect(wrapper.text()).not.toContain('目标清单不完整')
+    // 重试不会替用户自动全选；原已选目标保留，新恢复的设备仍需显式加入。
+    expect(wrapper.text()).toContain('已选目标 (1)')
+    const retryNext = wrapper.findAll('button').find((b) => b.text().includes('下一步'))!
+    expect(retryNext.attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('设备清单整体失败：不静默成空列表，重试成功前禁止继续', async () => {
+    const { listDevices } = await import('@/api/acquisition/devices')
+    vi.mocked(listDevices).mockRejectedValueOnce(new Error('网关配置不可用'))
+    const wrapper = mount(BatchCommand)
+    await settle()
+
+    await wrapper.findAll('button').find((b) => b.text().includes('下一步'))!.trigger('click')
+    await settle()
+    expect(wrapper.text()).toContain('设备清单加载失败，已阻止继续执行')
+    expect(wrapper.text()).toContain('网关配置不可用')
+    expect(wrapper.findAll('button').find((b) => b.text().includes('下一步'))!.attributes('disabled')).toBeDefined()
+
+    await wrapper.findAll('button').find((b) => b.text().includes('重新加载目标'))!.trigger('click')
+    await settle()
+    expect(wrapper.text()).not.toContain('设备清单加载失败')
+    wrapper.unmount()
   })
 
   it('批量读取走真实即时读取接口', async () => {
