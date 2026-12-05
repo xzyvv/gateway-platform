@@ -101,15 +101,6 @@ function isHubComponent(componentRef: string): boolean {
   return readFileSync(resolve(srcRoot, componentRef.replace(/^@\//, '')), 'utf-8').includes('HubShell')
 }
 
-/**
- * 非 Hub 的一级页面如果仍接受旧 `?tab=` 深链（由页面入口自行归一化），在此登记可接受的 tab 名。
- * 「点位读写」已去掉 HubShell：旧 `?tab=tester` / `?tab=batch-command` 仍映射到同一页面，
- * 因此不能再用「Hub 组件里的 tabs 声明」校验它。
- */
-const legacyTabPages: Record<string, Set<string>> = {
-  '/acquisition/tester': new Set(['tester', 'batch-command']),
-}
-
 // Hub 组件的页签声明（有序）。tab 对象字面量均为 `{ name: 'xxx', label: ... }` 相邻结构
 // （已核对 19 个 Hub 文件中全部 96 处 `name:` 均符合此形态，比裸 name: 正则更抗误配）。
 // first 用于「裸路径命令 = 打开首个页签」的默认 tab 规则判定。
@@ -178,19 +169,11 @@ function resolveImport(fromFile: string, importPath: string): string {
     : resolve(dirname(fromFile), importPath)
 }
 
-/** 找到 Hub 当前 tab 对应的分段组件；薄入口（TesterHub）再向下跟踪一层。 */
+/** 找到 Hub 当前 tab 对应的 SubTabPanel 分段组件。 */
 function subTabNamesFor(comp: string, tab?: string): Set<string> {
   const file = resolve(srcRoot, comp.replace(/^@\//, ''))
   const text = readFileSync(file, 'utf-8')
   const names = new Set<string>()
-
-  if (comp.includes('TesterHub')) {
-    const entryImport = text.match(/import\s+\w+\s+from\s+['"]([^'"]+\.vue)['"]/)?.[1]
-    if (entryImport) {
-      const boardText = readFileSync(resolveImport(file, entryImport), 'utf-8')
-      return new Set([...boardText.matchAll(/name: '([\w-]+)',\s*label:/g)].map((m) => m[1]!))
-    }
-  }
 
   for (const m of text.matchAll(/\{\s*name: '([\w-]+)',\s*label:[^\n]*/g)) {
     if (tab && m[1] !== tab) continue
@@ -201,10 +184,6 @@ function subTabNamesFor(comp: string, tab?: string): Set<string> {
     if (!childPath && staticComponent) {
       const importPattern = new RegExp(`const\\s+${staticComponent}\\s*=\\s*defineAsyncComponent\\([\\s\\S]*?import\\(['"]([^'"]+\\.vue)['"]\\)`)
       const importPath = text.match(importPattern)?.[1]
-      if (importPath) childPath = resolveImport(file, importPath)
-    }
-    if (!childPath && !tab && comp.includes('TesterHub')) {
-      const importPath = text.match(/import\s+\w+\s+from\s+['"]([^'"]+\.vue)['"]/)?.[1]
       if (importPath) childPath = resolveImport(file, importPath)
     }
     if (!childPath) continue
@@ -276,11 +255,10 @@ function validateTarget(t: string, kind: string, allowLegacyTab = true): string[
     }
     const canonicalNames = new Set(hubTabs(comp).names)
     const allNames = hubTabNames(comp)
-    const legacyNames = legacyTabPages[base]
-    const known = allNames.has(tab) || legacyNames?.has(tab)
+    const known = allNames.has(tab)
     if (!known) {
-      errs.push(`${kind} 的 tab '${tab}' 不存在于 ${comp}（可用: ${[...allNames, ...(legacyNames ?? [])].join(', ')}）`)
-    } else if (!allowLegacyTab && !canonicalNames.has(tab) && !legacyNames?.has(tab)) {
+      errs.push(`${kind} 的 tab '${tab}' 不存在于 ${comp}（可用: ${[...allNames].join(', ')}）`)
+    } else if (!allowLegacyTab && !canonicalNames.has(tab)) {
       const legacy = legacyTabOwner(comp, tab)
       const replacement = legacy
         ? `${base}?tab=${legacy.owner}&${legacy.key}=${tab}`

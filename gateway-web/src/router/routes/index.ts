@@ -64,7 +64,7 @@ export const routes: RouteRecordRaw[] = [
   {
     // 批量命令已并入点位读写的页内分段
     path: '/devices/batch-command',
-    redirect: legacyRedirect('/acquisition/tester?tab=tester&sub=batch-command'),
+    redirect: legacyRedirect('/acquisition/console?tab=tester&sub=batch-command'),
   },
 
   // ── 点位 ────────────────────────────────────────
@@ -80,22 +80,23 @@ export const routes: RouteRecordRaw[] = [
     redirect: legacyRedirect('/points?tab=points&tool=addr-calculator'),
   },
 
-  // ── 采集（点位读写 / 协议调试台 / 采集调优）──────────
+  // ── 采集调试（点位读写 / 扫描 / 报文 / 单步）──────────
   {
-    // 单能力页面：不再套 HubShell（左侧只有一项的导航是冗余层级），
-    // 页内由子组件用 SubTabPanel 分段；旧 ?tab= / ?sub= 深链由页面入口归一化。
+    // 原点位读写一级入口已并入协议调试台：同属一条「选目标 → 执行 → 看证据」动线。
+    // 保留旧 path 与 query（device/point/sub 等），书签、外部链接和诊断现场不失效。
     path: '/acquisition/tester',
-    name: 'TesterHub',
-    component: () => import('@/views/acquisition/TesterHub.vue'),
-    meta: { title: '点位读写' },
+    redirect: legacyRedirect('/acquisition/console?tab=tester', {
+      // 旧 ?tab=batch-command 表达的是页内分段，不能被固定 tab=tester 覆盖后丢失。
+      tabAliasToSub: { 'batch-command': 'batch-command' },
+    }),
   },
-  // 第三阶段 C1：原「协议扫描 / 协议仿真 / 报文调试」三个 Hub 合并为统一「协议调试台」，
-  // 交互主线为「选目标（顶部总线条）→ 选动作（左侧分组页签）→ 看结果」。
+  // 原「协议扫描 / 协议仿真 / 报文调试 / 点位读写」统一为一个采集调试入口，
+  // 交互主线为「选目标（顶部会话条）→ 选动作（左侧分组页签）→ 看结果」。
   {
     path: '/acquisition/console',
     name: 'ProtocolConsoleHub',
     component: () => import('@/views/acquisition/ProtocolConsoleHub.vue'),
-    meta: { title: '协议调试台', hub: true },
+    meta: { title: '采集调试', hub: true },
   },
   {
     // 原「采集调优」Hub 的唯一页签（通信参数）已并入「配置管理 › 运行参数」：

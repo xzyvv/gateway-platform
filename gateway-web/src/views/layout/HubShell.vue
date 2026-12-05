@@ -533,24 +533,27 @@ watch(currentTargetDenied, (denied) => {
   container-name: hub;
 }
 .hub-nav {
-  flex: 0 0 152px;
+  /* 132px：配合侧栏折叠，把宽度让给内容；6 字页签仍可单行显示。 */
+  flex: 0 0 132px;
   display: flex;
   flex-direction: column;
   gap: 14px;
   position: sticky;
   top: 0;
-  /* 与侧栏区分：细竖线 + 更弱的文字色，表明这是页内二级导航而非第二个侧栏 */
+  /* 细竖线区分全局侧栏，表明这是页内二级导航 */
   border-right: 1px solid var(--border-light);
   padding-right: 12px;
-  /* 导航自身可滚动：9 个页签的 Hub（SystemHub / ConfigHub / DataPipelineHub）
-   * 全展开时导航高约 500px，1366×768 视口下底部项会被裁掉且滚不到。
-   * max-height 取视口高度减去上下留白，overflow-y 让长导航能滚。
-   * 参考 src/views/layout/Sidebar.css 的 .sidebar .el-menu 同一做法。 */
+  /* 长导航（9 页签）自身可滚动：max-height 为视口高度减去上下留白，
+     否则 1366×768 下底部页签会被裁掉且滚不到。 */
   max-height: calc(100vh - 96px);
   overflow-y: auto;
   overflow-x: hidden;
-  /* 细滚动条：窄栏里默认滚动条太宽会挤掉文字 */
+  /* 细滚动条，避免挤占窄栏文字 */
   scrollbar-width: thin;
+}
+/* 会话条出现时顶部多约 48px（route-page 属 Layout，需 :global）。 */
+:global(.route-page:has(.global-session)) .hub-nav {
+  max-height: calc(100vh - 144px);
 }
 .hub-nav::-webkit-scrollbar { width: 6px; }
 .hub-nav::-webkit-scrollbar-thumb {
@@ -765,7 +768,6 @@ watch(currentTargetDenied, (denied) => {
   .hub-nav-item { padding: 7px 8px; font-size: 0.8125rem; border-radius: var(--radius-small); }
   .hub-body-summary { max-width: 36vw; }
 }
-
 /* 窄屏：左侧分组导航退化为顶部横向滚动条，避免挤压内容区 */
 @media (max-width: 768px) {
   .hub-shell { flex-direction: column; }
@@ -788,7 +790,7 @@ watch(currentTargetDenied, (denied) => {
   .hub-nav-group-body { flex-direction: row; gap: 6px; }
   .hub-nav-row { flex: none; }
   .hub-nav-item { white-space: nowrap; padding-right: 10px; }
-  /* 横向导航空间有限，置顶按钮仅在桌面侧栏提供 */
+  /* 横向导航空间有限，置顶按钮仅桌面侧栏提供 */
   .hub-nav-pin { display: none; }
   .hub-body-header { align-items: flex-start; gap: 8px; }
   .hub-title-line { flex-wrap: wrap; row-gap: 2px; }

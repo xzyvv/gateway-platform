@@ -40,6 +40,12 @@ import type { Packet } from '@/api/protocolTools/types'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { useRequestLogStore } from '@/stores/requestLog'
 import { useWebsocketStore } from '@/stores/websocket'
+import { useNotificationsStore } from '@/stores/notifications'
+import { useSharedDebugTarget } from '@/composables/acquisition/useDebugTargets'
+import { useSharedPointTarget } from '@/composables/acquisition/useObjectSession'
+
+/** 现场上下文附带的最近通知条数：足够覆盖导出前的报错，又不会让报告失控 */
+const SCENE_NOTIFICATION_LIMIT = 20
 
 /** 设备探测并发上限：串行探测几十台设备会让报告生成久到像卡死 */
 const PROBE_CONCURRENCY = 6
@@ -108,7 +114,7 @@ export function useDiagnosticExport() {
     onScopeDispose(() => { cancelled = true })
   }
 
-  /** 采集一次诊断输入；两种产物共用，避免口径分叉 */
+  /** 采集一次诊断输入；两种产物共用，避免口径分叉。spec 通过 __testing 调用。 */
   async function collect(): Promise<
     DiagnosticInput & { healthReport?: HealthReport; north?: NorthStatus }
   > {
@@ -188,6 +194,31 @@ export function useDiagnosticExport() {
       }))
 
     const wsStore = useWebsocketStore()
+    const notifications = useNotificationsStore()
+    const { selectedBus, selectedDeviceId } = useSharedDebugTarget()
+    const selectedPointId = useSharedPointTarget()
+    // 完整地址含当前 tab/sub/筛选条件：研发可据此复原「用户看到的是哪一屏」。
+    // 只取 pathname+search+hash，不读取 localStorage / 任何凭据。
+    const sceneUrl =
+      typeof window !== 'undefined'
+        ? window.location.pathname + window.location.search + window.location.hash
+        : ''
+    const scene = {
+      url: sceneUrl,
+      session: {
+        bus: selectedBus.value || undefined,
+        device: selectedDeviceId.value || undefined,
+        point: selectedPointId.value || undefined,
+      },
+      notifications: notifications.items.slice(0, SCENE_NOTIFICATION_LIMIT).map((n) => ({
+        time: n.timestamp,
+        type: n.type,
+        title: n.title,
+        message: n.message,
+        traceId: n.traceId,
+        from: n.from,
+      })),
+    }
     return {
       version: ver,
       status: st
@@ -214,6 +245,7 @@ export function useDiagnosticExport() {
         lastError: wsStore.lastError,
       },
       failedRequests,
+      scene,
     }
   }
 
@@ -293,6 +325,8 @@ export function useDiagnosticExport() {
           gitHash: input.version?.git_hash ?? null,
         },
         websocket: input.ws,
+        // 现场上下文：当前地址 + 对象会话 + 最近通知（与 report.html 第 2 节同源）
+        scene: input.scene,
         requestLog: {
           sampled: logs.length,
           failed: input.failedRequests?.length ?? 0,
@@ -381,5 +415,12 @@ export function useDiagnosticExport() {
     }
   }
 
-  return { diagLoading, bundleLoading, exportDiagnostic, exportBundle }
+  return {
+    diagLoading,
+    bundleLoading,
+    exportDiagnostic,
+    exportBundle,
+    /** 仅供同模块 spec 验证采集口径，不属于页面 API。 */
+    __collectForTests: collect,
+  }
 }

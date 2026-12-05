@@ -1,7 +1,49 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
+import { useNotificationsStore } from '@/stores/notifications'
+// 纯函数测试无需 mock；现场采集测试只替换远端 API，避免真实请求。
+import { buildConfigSnapshot, buildPacketsCsv, useDiagnosticExport } from './useDiagnosticExport'
 
-// 只测纯函数：api/store 依赖在 import 期不执行请求，无需 mock
-import { buildConfigSnapshot, buildPacketsCsv } from './useDiagnosticExport'
+const { sceneMocks } = await vi.hoisted(async () => {
+  const { ref } = await import('vue')
+  return {
+    sceneMocks: {
+      bus: ref('COM1'),
+      device: ref('dev-1'),
+      point: ref('p-1'),
+    },
+  }
+})
+
+vi.mock('@/api/system/status', () => ({
+  getVersion: vi.fn(async () => undefined),
+  getStatus: vi.fn(async () => undefined),
+  healthReady: vi.fn(async () => undefined),
+  getHealthReport: vi.fn(async () => undefined),
+}))
+vi.mock('@/api/system/network', () => ({ getNtpStatus: vi.fn(async () => undefined) }))
+vi.mock('@/api/uplink/config', () => ({ getConfig: vi.fn(async () => undefined) }))
+vi.mock('@/api/uplink/uplink', () => ({ getNorthStatus: vi.fn(async () => undefined) }))
+vi.mock('@/api/acquisition/devices', () => ({ listDevices: vi.fn(async () => []) }))
+vi.mock('@/api/acquisition/points', () => ({ listPoints: vi.fn(async () => []) }))
+vi.mock('@/api/diagnostics/raw', () => ({
+  downloadLogs: vi.fn(async () => ''),
+  getStatsReport: vi.fn(async () => undefined),
+}))
+vi.mock('@/api/system/apiRateLimit', () => ({ getRecentLogs: vi.fn(async () => []) }))
+vi.mock('@/api/protocolTools/packetCapture', () => ({ getPackets: vi.fn(async () => []) }))
+vi.mock('@/composables/data/useReadPointNow', () => ({
+  useReadPointNow: () => ({ readOnce: vi.fn() }),
+}))
+vi.mock('@/composables/core/useErrorDisplay', () => ({
+  useErrorDisplay: () => ({ showCopyable: vi.fn() }),
+}))
+vi.mock('@/composables/acquisition/useDebugTargets', () => ({
+  useSharedDebugTarget: () => ({ selectedBus: sceneMocks.bus, selectedDeviceId: sceneMocks.device }),
+}))
+vi.mock('@/composables/acquisition/useObjectSession', () => ({
+  useSharedPointTarget: () => sceneMocks.point,
+}))
 import type { GatewayConfig } from '@/api/types'
 import type { Packet } from '@/api/protocolTools/types'
 
@@ -50,6 +92,40 @@ describe('buildPacketsCsv（诊断包 packets.csv）', () => {
     // 含逗号的字段被整体双引号包裹；公式前缀被加单引号标记为文本
     expect(lines[1]).toContain('"电表,一号"')
     expect(lines[1]).toContain("'=cmd|/c calc")
+  })
+})
+
+describe('collect 当前现场上下文', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    window.history.replaceState({}, '', '/system?tab=overview&sub=attention')
+    sceneMocks.bus.value = 'COM9'
+    sceneMocks.device.value = 'dev-9'
+    sceneMocks.point.value = 'p-9'
+  })
+
+  it('采集完整 URL、共享会话目标与最近通知（含 traceId/来源页）', async () => {
+    const notifications = useNotificationsStore()
+    notifications.push('error', '采集超时', {
+      title: '设备通信失败',
+      traceId: 'trace-123',
+      silent: true,
+    })
+
+    const { __collectForTests } = useDiagnosticExport()
+    const input = await __collectForTests()
+
+    expect(input.scene).toMatchObject({
+      url: '/system?tab=overview&sub=attention',
+      session: { bus: 'COM9', device: 'dev-9', point: 'p-9' },
+    })
+    expect(input.scene?.notifications?.[0]).toMatchObject({
+      type: 'error',
+      title: '设备通信失败',
+      message: '采集超时',
+      traceId: 'trace-123',
+      from: '/system?tab=overview&sub=attention',
+    })
   })
 })
 

@@ -54,6 +54,28 @@ export interface DiagnosticInput {
     traceId?: string
     error?: string
   }[]
+  /**
+   * 导出时的前端现场（第二批 ROI #6）。
+   *
+   * 不改后端、不新增回放能力：把「用户当时正在看哪一屏、选中了哪个对象、
+   * 刚遇到什么提示」固化进报告，研发离线即可按同一 URL 复原上下文。
+   * URL 中的 query 可能含筛选关键词，但不含密码/令牌；仍统一走 esc。
+   */
+  scene?: {
+    /** 完整地址（path + query + hash） */
+    url: string
+    /** 当前对象会话；无选中时省略对应字段 */
+    session?: { bus?: string; device?: string; point?: string; protocol?: string }
+    /** 最近的前端通知（含操作失败与 traceId），最多 20 条 */
+    notifications?: {
+      time: number
+      type: string
+      title: string
+      message: string
+      traceId?: string
+      from?: string
+    }[]
+  }
 }
 
 /** HTML 实体转义：用于任何要插到 innerHTML 字符串里的"值" */
@@ -168,6 +190,45 @@ export function buildDiagnosticReport(input: DiagnosticInput): string {
   const ntpStatus = String(input.ntp?.status ?? '')
   const ntpCls = ntpStatus === 'synced' ? 'ok' : 'warn'
 
+  // 现场上下文：URL / 会话 / 最近通知。通知 message 可能包含后端返回的任意文本，
+  // 全部经 esc；URL 单独用 <code> 保留原始 query，方便整段复制。
+  const scene = input.scene
+  const sessionRows = scene?.session
+    ? [
+        scene.session.bus ? kvRow('当前总线', scene.session.bus) : '',
+        scene.session.device ? kvRow('当前设备', scene.session.device) : '',
+        scene.session.point ? kvRow('当前点位', scene.session.point) : '',
+        scene.session.protocol ? kvRow('设备协议', scene.session.protocol) : '',
+      ].filter(Boolean).join('')
+    : ''
+  const notificationRows = (scene?.notifications ?? [])
+    .map(
+      (n) =>
+        '<tr>' +
+        `<td>${esc(formatDateTime(n.time))}</td>` +
+        `<td>${esc(n.type)}</td>` +
+        `<td>${esc(n.title)}</td>` +
+        `<td>${esc(n.message)}</td>` +
+        `<td class="meta">${esc(n.traceId ?? '—')}</td>` +
+        `<td class="meta">${esc(n.from ?? '—')}</td>` +
+        '</tr>',
+    )
+    .join('')
+  const sceneSection = scene
+    ? `<h2>2. 当前现场</h2>
+<p class="meta">来源：浏览器当前地址、对象会话与本页通知中心（仅存于当前标签页，刷新后清空）</p>
+<table>
+  ${kvRow('当前页面', scene.url)}
+  ${sessionRows || kvRow('对象会话', '当前页面未选择总线/设备/点位')}
+</table>
+${notificationRows ? `
+<table>
+  <tr><th>时间</th><th>类型</th><th>标题</th><th>内容</th><th>traceId</th><th>发生页面</th></tr>
+  ${notificationRows}
+</table>` : '<p>本次会话暂无通知记录</p>'}
+`
+    : ''
+
   const titleNow = esc(now)
   const versionStr = esc(input.version?.version ?? '—')
   const buildTimeStr = esc(input.version?.build_time ?? '—')
@@ -207,7 +268,9 @@ export function buildDiagnosticReport(input: DiagnosticInput): string {
   ${kvRow('Git Hash', gitHashStr)}
 </table>
 
-<h2>2. 系统状态</h2>
+${sceneSection}
+
+<h2>${scene ? '3' : '2'}. 系统状态</h2>
 <table>
   ${kvRow('CPU 使用率', `${input.status?.cpu_usage ?? '—'}%`)}
   ${kvRow('内存使用率', `${input.status?.mem_usage ?? '—'}%`)}
@@ -219,7 +282,7 @@ export function buildDiagnosticReport(input: DiagnosticInput): string {
   ${input.ws?.lastError ? kvRow('WS 最近错误', input.ws.lastError) : ''}
 </table>
 
-<h2>3. 健康检查</h2>
+<h2>${scene ? '4' : '3'}. 健康检查</h2>
 <p>整体状态：<span class="${escClass(healthClass, STATUS_CLASSES)}">${esc(healthOverallLabel)}</span></p>
 ${input.health ? `
 <table>
@@ -227,10 +290,10 @@ ${input.health ? `
   ${componentRows}
 </table>` : '<p>暂无数据</p>'}
 
-<h2>4. NTP 同步</h2>
+<h2>${scene ? '5' : '4'}. NTP 同步</h2>
 <p>状态：<span class="${escClass(ntpCls, NTP_CLASSES)}">${esc(ntpStatus || '—')}</span>，偏移：${esc(input.ntp?.offset_ms ?? '—')} ms</p>
 
-<h2>5. 设备连通性检测</h2>
+<h2>${scene ? '6' : '5'}. 设备连通性检测</h2>
 <p>共 ${esc(devTotal)} 台设备，在线 ${esc(devOnline)} 台</p>
 ${input.deviceChecks?.length ? `
 <table>
@@ -238,18 +301,18 @@ ${input.deviceChecks?.length ? `
   ${deviceRows}
 </table>` : '<p>未执行检测</p>'}
 
-<h2>6. 网关采集错误（${esc(gwErrCount)} 条）</h2>
+<h2>${scene ? '7' : '6'}. 网关采集错误（${esc(gwErrCount)} 条）</h2>
 <p class="meta">来源：网关采集统计（/api/diagnostics/stats），反映网关自身采集失败</p>
 ${gatewayErrorsBlock}
 
-<h2>7. 网关侧失败的 API 请求（${esc(apiErrCount)} 条）</h2>
+<h2>${scene ? '8' : '7'}. 网关侧失败的 API 请求（${esc(apiErrCount)} 条）</h2>
 <p class="meta">来源：网关访问日志（/api/access/rate-logs）</p>
 ${apiAccessErrorsBlock}
 
-<h2>8. 最近失败请求（含 traceId）</h2>
+<h2>${scene ? '9' : '8'}. 最近失败请求（含 traceId）</h2>
 ${failedBlock}
 
-<h2>9. 配置概览</h2>
+<h2>${scene ? '10' : '9'}. 配置概览</h2>
 <table>
   ${kvRow('总线数', String((input.config?.buses || []).length))}
   ${kvRow('设备数', String(input.config?.devices?.length || 0))}

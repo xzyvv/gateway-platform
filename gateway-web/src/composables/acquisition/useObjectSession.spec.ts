@@ -3,6 +3,7 @@ import { defineComponent, h, ref } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { createRouter, createMemoryHistory, type Router } from 'vue-router'
 import { useObjectSession } from './useObjectSession'
+import { listPoints } from '@/api/acquisition/points'
 
 /**
  * 被测对象：URL ↔ 共享调试目标的双向同步。
@@ -14,6 +15,10 @@ const t = vi.hoisted(() => ({
   buses: [] as { port_name: string; protocol: string }[],
 }))
 
+vi.mock('@/api/acquisition/points', () => ({ listPoints: vi.fn().mockResolvedValue([]) }))
+vi.mock('@/composables/core/useErrorDisplay', () => ({
+  useErrorDisplay: () => ({ showToast: vi.fn() }),
+}))
 vi.mock('@/composables/acquisition/useDebugTargets', () => ({
   useDebugTargets: () => ({
     devices: ref([]),
@@ -24,6 +29,8 @@ vi.mock('@/composables/acquisition/useDebugTargets', () => ({
     selectedBus: t.bus,
     selectedDeviceId: t.device,
   }),
+  // 模块级点位 watch 用的是共享目标入口，必须与上面返回同一个 ref
+  useSharedDebugTarget: () => ({ selectedBus: t.bus, selectedDeviceId: t.device }),
 }))
 
 async function setup(query = '', options?: { point?: boolean }) {
@@ -56,6 +63,8 @@ beforeEach(() => {
 
 describe('useObjectSession', () => {
   it('URL → 会话：非空 bus/device/point 覆盖当前选择', async () => {
+    // 深链点位必须属于该设备，否则会被列表校验清掉（与真实接口一致）
+    vi.mocked(listPoints).mockResolvedValueOnce([{ id: 'p-3', name: '温度' } as never])
     const { session } = await setup('?bus=COM1&device=dev-9&point=p-3')
     expect(session.bus.value).toBe('COM1')
     expect(session.device.value).toBe('dev-9')

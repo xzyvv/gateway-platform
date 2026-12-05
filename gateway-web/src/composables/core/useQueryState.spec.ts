@@ -136,6 +136,27 @@ describe('useQueryState', () => {
     }
   })
 
+  it('followRoute：常驻壳层的写入跟随当前路由，而不是 setup 时的 path', async () => {
+    const { router, states } = await harness(['bus'])
+    // 模拟 Layout：在 / 上创建常驻实例，随后导航到 /other 再写入
+    const Comp = defineComponent({
+      setup() {
+        states.bus = useQueryState('bus', '', { followRoute: true })
+        return () => h('div')
+      },
+    })
+    const wrapper = mount(Comp, { global: { plugins: [router] } })
+    await router.push('/other?tab=scan')
+    await flushPromises()
+
+    states.bus!.value = 'rs485_a'
+    await flushPromises()
+
+    expect(router.currentRoute.value.path).toBe('/other')
+    expect(router.currentRoute.value.query).toMatchObject({ tab: 'scan', bus: 'rs485_a' })
+    wrapper.unmount()
+  })
+
   it('前一次 replace 未完成时，后续写入不得基于旧 query 覆盖前一批参数', async () => {
     const { router, states } = await harness(['kw', 'level'])
     const realReplace = router.replace.bind(router)

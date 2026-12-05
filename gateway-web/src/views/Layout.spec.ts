@@ -121,7 +121,7 @@ vi.mock('../components/PageErrorBoundary.vue', () => ({
 
 import Layout from './Layout.vue'
 import { useAuthStore } from '@/stores/auth'
-import { scopedGet, scopedSet } from '@/utils/storage/gatewayStorage'
+import { globalGet, scopedGet, scopedSet } from '@/utils/storage/gatewayStorage'
 
 const wrappers: Array<{ unmount: () => void }> = []
 
@@ -140,7 +140,11 @@ async function mountLayout(
   prepare?.(auth)
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/:path(.*)*', component: { template: '<div class="page-stub" />' } }],
+    routes: [
+      // 命名路由：业务代码用 links.ts 的命名构造器跳转，测试路由表需具备同名路由
+      { path: '/system', name: 'SystemHub', component: { template: '<div class="page-stub" />' } },
+      { path: '/:path(.*)*', component: { template: '<div class="page-stub" />' } },
+    ],
   })
   router.push(path)
   await router.isReady()
@@ -199,19 +203,32 @@ describe('Layout — 响应式导航', () => {
     expect(s.mobileNavOpen).toBe(false)
   })
 
-  it('桌面折叠状态在窗口缩放后保留；切回窄屏再恢复展开', async () => {
+  it('桌面默认折叠侧栏（为内容区释放 156px）', async () => {
+    const { wrapper } = await mountLayout()
+    expect(state(wrapper).isCollapsed).toBe(true)
+  })
+
+  it('用户显式展开后持久化：桌面 resize 与重新挂载都尊重该选择', async () => {
     const { wrapper } = await mountLayout()
     const s = state(wrapper)
 
     s.toggleCollapse()
-    expect(s.isCollapsed).toBe(true)
-    // 桌面 resize 不覆盖用户手动折叠
+    expect(s.isCollapsed).toBe(false)
+    expect(globalGet('gw_sidebar_collapsed')).toBe('0')
+    // 桌面 resize 不覆盖用户的选择
     setInnerWidth(1000)
-    expect(s.isCollapsed).toBe(true)
+    expect(s.isCollapsed).toBe(false)
     // 进入窄屏：抽屉要能看到分组名，折叠态必须复位
     setInnerWidth(600)
     expect(s.isMobileNav).toBe(true)
     expect(s.isCollapsed).toBe(false)
+    // 回到桌面：恢复用户持久化的展开态，而不是回到默认折叠
+    setInnerWidth(1200)
+    expect(s.isCollapsed).toBe(false)
+
+    for (const w of wrappers.splice(0)) w.unmount()
+    const remounted = await mountLayout()
+    expect(state(remounted.wrapper).isCollapsed).toBe(false)
   })
 })
 
@@ -318,21 +335,14 @@ describe('Layout — 安全提示与登出', () => {
     expect(router.currentRoute.value.path).toBe('/login')
   })
 
-  it('切换授权档位后跳回总览，已总览时不再重复跳转', async () => {
+  it('顶栏健康徽章跳到「日志与审计 › 当前异常」（异常清单已从总览收敛）', async () => {
     const { wrapper, router } = await mountLayout('/devices')
     const s = state(wrapper)
 
-    s.onTierChange('pro')
+    s.gotoHealthDetail()
     await flushPromises()
-    expect(tierSet).toHaveBeenCalledWith('pro')
-    expect(router.currentRoute.value.path).toBe('/overview')
-
-    tierSet.mockClear()
-    await router.push('/overview')
-    s.onTierChange('core')
-    await flushPromises()
-    expect(tierSet).toHaveBeenCalledWith('core')
-    expect(router.currentRoute.value.path).toBe('/overview')
+    expect(router.currentRoute.value.name).toBe('SystemHub')
+    expect(router.currentRoute.value.query).toMatchObject({ tab: 'logs', sub: 'attention' })
   })
 })
 

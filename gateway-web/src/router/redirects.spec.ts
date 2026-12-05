@@ -98,6 +98,20 @@ describe('旧路径重定向', () => {
     })
   })
 
+  it('可把旧 tab 转成新页面的 sub，且目标固定 tab 仍优先生效', () => {
+    const redirect = legacyRedirect('/acquisition/console?tab=tester', {
+      tabAliasToSub: { 'batch-command': 'batch-command' },
+    })
+
+    expect(redirect(sourceRoute({ tab: 'batch-command', device: 'dev-1' }))).toMatchObject({
+      path: '/acquisition/console',
+      query: { tab: 'tester', sub: 'batch-command', device: 'dev-1' },
+    })
+    expect(redirect(sourceRoute({ tab: 'tester', sub: 'read' }))).toMatchObject({
+      query: { tab: 'tester', sub: 'read' },
+    })
+  })
+
   it('目标自带固定 fav=1 时覆盖来源 fav=0，其他参数仍保留', () => {
     const redirect = legacyRedirect('/overview/realtime?fav=1')
     const result = redirect(sourceRoute({ fav: '0', device: 'dev-1' }))

@@ -89,6 +89,43 @@ describe('buildDiagnosticReport 错误分节来源（P1-11）', () => {
   })
 })
 
+describe('buildDiagnosticReport 当前现场（第二批 ROI #6）', () => {
+  it('附带完整 URL、对象会话与最近通知，便于按同一链接复原现场', () => {
+    const html = buildDiagnosticReport({
+      scene: {
+        url: '/devices?tab=points&device=dev1&point=p1',
+        session: { bus: 'rs485_a', device: 'dev1', point: 'p1', protocol: 'modbus' },
+        notifications: [
+          {
+            time: new Date(2026, 11, 5, 10, 30, 0).getTime(),
+            type: 'error',
+            title: '读取失败',
+            message: '超时 <script>alert(1)</script>',
+            traceId: 'trace-1',
+            from: '/acquisition/tester',
+          },
+        ],
+      },
+    })
+    expect(html).toContain('当前现场')
+    expect(html).toContain('/devices?tab=points&amp;device=dev1&amp;point=p1')
+    expect(html).toContain('rs485_a')
+    expect(html).toContain('dev1')
+    expect(html).toContain('p1')
+    expect(html).toContain('trace-1')
+    expect(html).toContain('读取失败')
+    // 通知 message 是后端可控文本，必须转义
+    expect(html).not.toContain('<script>alert(1)</script>')
+    expect(html).toContain('&lt;script&gt;')
+  })
+
+  it('未提供现场时不出现该节，章节编号保持连续', () => {
+    const html = buildDiagnosticReport({})
+    expect(html).not.toContain('当前现场')
+    expect(html).toContain('<h2>2. 系统状态</h2>')
+  })
+})
+
 /**
  * 诊断报告「健康检查」分节与界面同源。
  *

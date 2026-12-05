@@ -28,8 +28,7 @@
         @logout="handleLogout"
         @change-password="() => router.push('/change-password')"
         @open-license="showLicenseDialog = true"
-        @open-request-monitor="showRequestMonitor = true"
-        @tier-change="onTierChange"
+        @open-health-detail="gotoHealthDetail"
         @diagnostic-report="exportDiagnostic"
       />
 
@@ -70,6 +69,11 @@
               </el-button>
             </template>
           </el-alert>
+          <!-- 全局对象会话：仅在「以某个总线/设备/点位为操作对象」的页面出现，
+               显隐与字段裁剪见 layout/sessionVisibility.ts。
+               只在可见路由挂载，避免全局 watcher 把 bus/device/point 写进总览等
+               无关页面的地址栏；key 用 path，跨一级路由时重建 URL 同步 watcher。 -->
+          <GlobalSessionBar v-if="sessionVisible" :key="route.fullPath.split('?')[0]" />
           <router-view v-slot="{ Component, route }">
             <transition name="fade" mode="out-in">
               <!-- 页面级错误边界：单个页面崩了只降级至此页，侧栏顶栏不受影响。
@@ -146,14 +150,15 @@ import { useRoute, useRouter } from 'vue-router'
 import { abortAllInflight } from '@/api'
 import { confirmAction } from '../utils/ui/confirm'
 import { useAuthStore } from '../stores/auth'
-import { useTierStore, type Tier } from '../stores/tier'
+import { useTierStore } from '../stores/tier'
 import { findGroupNameByPath } from './layout/menu'
+import { attentionLink } from '@/router/links'
 import { useLayoutClock } from '@/composables/layout/useLayoutClock'
 import { useGatewaySwitcher } from '@/composables/layout/useGatewaySwitcher'
 import { useHubContext } from '@/composables/core/useHubContext'
 import { useDiagnosticExport } from '@/composables/system/useDiagnosticExport'
 import { loadProtocolMeta } from '@/composables/devices/protocolMeta'
-import { scopedGet, scopedRemove, scopedSet } from '@/utils/storage/gatewayStorage'
+import { globalGet, globalSet, scopedGet, scopedRemove, scopedSet } from '@/utils/storage/gatewayStorage'
 import { DRAWER_SIZE_SM } from '@/composables/core/drawerSizes'
 import Sidebar from './layout/Sidebar.vue'
 import Topbar from './layout/Topbar.vue'
@@ -163,6 +168,8 @@ import ShortcutHelpDialog from './layout/ShortcutHelpDialog.vue'
 import RequestMonitor from './layout/RequestMonitor.vue'
 import PageErrorBoundary from '../components/PageErrorBoundary.vue'
 import ConnectivityBanner from '../components/ConnectivityBanner.vue'
+import GlobalSessionBar from './layout/GlobalSessionBar.vue'
+import { sessionBarVisibility } from './layout/sessionVisibility'
 
 const route = useRoute()
 const router = useRouter()
@@ -210,7 +217,21 @@ async function retryConnectivity() {
 }
 
 // ===== 折叠状态（受控） =====
-const isCollapsed = ref(false)
+/**
+ * 桌面默认折叠侧栏，并把用户的选择持久化。
+ *
+ * 双层导航（全局侧栏 220px + Hub 内分组导航）在 1366×768、125% 缩放下有效视口
+ * 约 1093px，内容区被压到约 700px，设备/点位表格必须横向滚动。默认折叠是唯一
+ * 不需要用户学习就能拿到的 156px 宽度收益，比在表格里默认隐藏列更有效。
+ *
+ * 偏好属于「这台浏览器上的人」而不是「这台网关的配置」，故走 globalSet 不随网关隔离。
+ * 未表态过（无存储值）一律按折叠处理；用户显式展开过才记住展开。
+ */
+const SIDEBAR_COLLAPSED_KEY = 'gw_sidebar_collapsed'
+function loadCollapsedPref(): boolean {
+  return globalGet(SIDEBAR_COLLAPSED_KEY) !== '0'
+}
+const isCollapsed = ref(loadCollapsedPref())
 /**
  * 窄屏（≤768px）改用抽屉式导航：此前窄屏直接把侧栏折成 64px 图标列，
  * 分组名与二级菜单名全不可见，且探不出分组层级。抽屉保留完整 220px 菜单，
@@ -219,14 +240,17 @@ const isCollapsed = ref(false)
 const MOBILE_BREAKPOINT = 768
 const isMobileNav = ref(false)
 const mobileNavOpen = ref(false)
-let manualCollapse = false
 function toggleCollapse() {
   if (isMobileNav.value) {
     mobileNavOpen.value = !mobileNavOpen.value
     return
   }
   isCollapsed.value = !isCollapsed.value
-  manualCollapse = true
+  try {
+    globalSet(SIDEBAR_COLLAPSED_KEY, isCollapsed.value ? '1' : '0')
+  } catch {
+    // 隐私模式 / 配额满：折叠仍可用，只是不记住，无需打扰用户
+  }
 }
 function applyBreakpoint() {
   isMobileNav.value = window.innerWidth <= MOBILE_BREAKPOINT
@@ -236,8 +260,8 @@ function applyBreakpoint() {
     mobileNavOpen.value = false
     return
   }
-  if (manualCollapse) return
-  isCollapsed.value = false
+  // 回到桌面：恢复用户持久化的偏好，不再每次 resize 都强制展开
+  isCollapsed.value = loadCollapsedPref()
 }
 function onResize() {
   applyBreakpoint()
@@ -274,6 +298,8 @@ const showLicenseDialog = ref(false)
 
 // ===== 面包屑数据 =====
 const currentTitle = computed(() => (route.meta.title as string) || '')
+/** 全局会话条只在对象操作页出现；显隐规则集中在 sessionVisibility.ts */
+const sessionVisible = computed(() => sessionBarVisibility(route).show)
 // 抽屉模式下选中菜单即收起：否则 220px 抽屉会一直盖住刚打开的页面
 watch(
   () => route.fullPath,
@@ -296,10 +322,9 @@ async function handleLogout() {
   router.push('/login')
 }
 
-// ===== DEV tier 切换：跳回 dashboard 避免停留在无权限页 =====
-function onTierChange(next: Tier) {
-  tierStore.setTier(next)
-  if (route.path !== '/overview') router.push('/overview')
+// ===== 顶栏健康徽章：异常清单已收敛到「系统 › 日志与审计 › 当前异常」 =====
+function gotoHealthDetail(): void {
+  void router.push(attentionLink())
 }
 
 // ===== 安全提示（默认凭据 / 匿名只读 / 开放 CORS / 全网卡监听）=====

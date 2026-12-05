@@ -85,7 +85,25 @@ function scheduleFlush(router: Router, path: string, pending: PendingQueryPatch)
   queueMicrotask(() => flushPatch(router, path, pending))
 }
 
-export function useQueryState(key: string, defaultValue = ''): Ref<string> {
+export interface QueryStateOptions {
+  /**
+   * 是否跟随当前路由，而不是把写入绑定在 setup 时的 path。
+   *
+   * 默认 false：页面内的筛选条件属于该页面，旧页面 watcher 即使晚于导航执行，
+   * 也只能进入旧 path 批次，不能把筛选 patch 写到新页面。
+   *
+   * 全局壳层（如 Layout 的对象会话条）传 true：组件本身跨路由常驻，目标变化
+   * 应写入「此刻所在页面」的 query。提交前仍会重新读取 currentRoute，
+   * 因此不会把旧页面的值误写到新 path。
+   */
+  followRoute?: boolean
+}
+
+export function useQueryState(
+  key: string,
+  defaultValue = '',
+  options: QueryStateOptions = {},
+): Ref<string> {
   const route = useRoute()
   const router = useRouter()
   // 所属 path 在 setup 时固定：旧页面 watcher 即使晚于导航执行，也只能进入旧 path 批次。
@@ -93,7 +111,7 @@ export function useQueryState(key: string, defaultValue = ''): Ref<string> {
   const state = ref(typeof route.query[key] === 'string' ? (route.query[key] as string) : defaultValue)
 
   watch(state, (v) => {
-    const path = ownerPath
+    const path = options.followRoute ? router.currentRoute.value.path : ownerPath
     const pending = batchFor(router, path)
     pending.patch[key] = v && v !== defaultValue ? v : null
     scheduleFlush(router, path, pending)

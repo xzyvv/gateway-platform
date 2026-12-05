@@ -96,7 +96,15 @@ export type LegacyRedirect = ((to: RouteLocation) => RouteLocationRaw) & {
  * 例如 `/data/quality?device=dev1#row` 跳到 `/data?tab=data-quality&device=dev1#row`，
  * 而不是只留下 `/data?tab=data-quality`。
  */
-export function legacyRedirect(target: string): LegacyRedirect {
+export interface LegacyRedirectOptions {
+  /**
+   * 旧页签名 → 新页面的 ?sub= 分段名。
+   * 仅靠 target 中的固定 tab 会覆盖来源 tab；需要保留“旧 tab 表达的分段”时在此映射。
+   */
+  tabAliasToSub?: Record<string, string>
+}
+
+export function legacyRedirect(target: string, options: LegacyRedirectOptions = {}): LegacyRedirect {
   if (!safeInternalPath(target)) {
     throw new Error(`旧链重定向目标必须是站内绝对路径: ${target}`)
   }
@@ -109,11 +117,14 @@ export function legacyRedirect(target: string): LegacyRedirect {
   })
   const fixedHash = parsed.hash
 
-  const redirect = (to: RouteLocation): RouteLocationRaw => ({
-    path,
-    query: { ...to.query, ...fixedQuery },
-    hash: fixedHash || to.hash,
-  })
+  const redirect = (to: RouteLocation): RouteLocationRaw => {
+    const query: LocationQueryRaw = { ...to.query }
+    const sourceTab = typeof to.query.tab === 'string' ? to.query.tab : ''
+    const mappedSub = options.tabAliasToSub?.[sourceTab]
+    if (mappedSub) query.sub = mappedSub
+    Object.assign(query, fixedQuery)
+    return { path, query, hash: fixedHash || to.hash }
+  }
 
   return Object.assign(redirect, { target })
 }
