@@ -3,6 +3,8 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import Sidebar from './Sidebar.vue'
+import { useNavIndex } from './menu'
+import { useAuthStore } from '@/stores/auth'
 
 /** Sidebar 测试：菜单搜索过滤、defaultOpeneds 路由联动、折叠状态切换 */
 
@@ -79,6 +81,25 @@ describe('Sidebar', () => {
     await router.push('/devices')
     await router.isReady()
     expect(exposed!.activeMenu.value).toBe('/devices')
+  })
+
+  it('搜索索引按集中权限表隐藏管理页签，但保留日志与上行状态', () => {
+    const auth = useAuthStore()
+    auth.roleId = 'operator'
+    const targets = useNavIndex().value.map((item) => item.target)
+
+    expect(targets).toContain('/system?tab=logs')
+    expect(targets).toContain('/uplink?tab=north-status')
+    expect(targets).not.toContain('/system?tab=ota')
+    expect(targets).not.toContain('/system?tab=logs&sub=audit-log')
+    expect(targets).not.toContain('/uplink?tab=forward-config')
+    expect(targets).not.toContain('/system/config')
+
+    auth.roleId = 'admin'
+    const adminTargets = useNavIndex().value.map((item) => item.target)
+    expect(adminTargets).toContain('/system?tab=ota')
+    expect(adminTargets).toContain('/system?tab=logs&sub=audit-log')
+    expect(adminTargets).toContain('/uplink?tab=forward-config')
   })
 
   it('带 ?tab= 深链时分组菜单仍按纯路径高亮', async () => {

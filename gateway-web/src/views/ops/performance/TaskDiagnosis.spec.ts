@@ -175,7 +175,10 @@ describe('TaskDiagnosis — 设备 / 点位联动', () => {
     const btn = empty.findAll('button').find((b) => b.text().includes('去设备列表新增'))
     expect(btn).toBeTruthy()
     await btn!.trigger('click')
-    expect(pushMock).toHaveBeenCalledWith('/devices?tab=devices')
+    expect(pushMock).toHaveBeenCalledWith({
+      name: 'DeviceHub',
+      query: { tab: 'devices' },
+    })
   })
 
   it('设备下没有点位时展示空态与唯一下一步（去点位管理新增）', async () => {
@@ -189,7 +192,10 @@ describe('TaskDiagnosis — 设备 / 点位联动', () => {
     const btn = empty.findAll('button').find((b) => b.text().includes('去点位管理新增'))
     expect(btn).toBeTruthy()
     await btn!.trigger('click')
-    expect(pushMock).toHaveBeenCalledWith('/points?tab=points&device=dev1')
+    expect(pushMock).toHaveBeenCalledWith({
+      name: 'PointHub',
+      query: { tab: 'points', device: 'dev1' },
+    })
   })
 
   it('加载点位失败时提示并停止 loading', async () => {
@@ -280,8 +286,10 @@ describe('TaskDiagnosis — 诊断执行与结果展示', () => {
     expect(packet).toBeTruthy()
     expect(edit).toBeTruthy()
     await edit!.trigger('click')
-    expect(pushMock).toHaveBeenCalledWith(expect.stringContaining('action=edit'))
-    expect(pushMock).toHaveBeenCalledWith(expect.stringContaining('point=p1'))
+    expect(pushMock).toHaveBeenCalledWith(expect.objectContaining({
+      name: 'PointHub',
+      query: expect.objectContaining({ action: 'edit', point: 'p1' }),
+    }))
 
     s.result = diagResult({ status: 'healthy' })
     await flushPromises()
@@ -336,18 +344,18 @@ describe('TaskDiagnosis — 诊断执行与结果展示', () => {
     s.goHistory()
     s.goLogs()
 
-    expect(pushMock).toHaveBeenNthCalledWith(
-      1,
-      '/acquisition/console?tab=packet-capture&device=dev1&point=p1',
-    )
-    expect(pushMock).toHaveBeenNthCalledWith(
-      2,
-      '/data?tab=history&device=dev1&point=p1&point_id=p1',
-    )
-    expect(pushMock).toHaveBeenNthCalledWith(
-      3,
-      '/system?tab=logs&filter=p1&level=error',
-    )
+    expect(pushMock).toHaveBeenNthCalledWith(1, {
+      name: 'ProtocolConsoleHub',
+      query: { tab: 'packet-capture', device: 'dev1', point: 'p1' },
+    })
+    expect(pushMock).toHaveBeenNthCalledWith(2, {
+      name: 'DataPipelineHub',
+      query: { tab: 'history', device: 'dev1', point: 'p1', point_id: 'p1' },
+    })
+    expect(pushMock).toHaveBeenNthCalledWith(3, {
+      name: 'SystemHub',
+      query: { tab: 'logs', filter: 'p1', level: 'error' },
+    })
   })
 
   it('诊断结果渲染到页面：标题、建议与步骤名称', async () => {

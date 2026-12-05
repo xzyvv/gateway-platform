@@ -35,7 +35,7 @@ import { ElButton, ElTag } from 'element-plus'
 import { Cpu } from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn } from '@/composables/core/commonColumns'
-import { buildSessionLink } from '@/utils/ui/sessionLink'
+import { wizardSessionLink } from '@/utils/ui/sessionLink'
 import type { DeviceRow } from './types'
 
 defineProps<{
@@ -55,7 +55,7 @@ function goDevices() {
 /** 测试失败的设备直接带着总线与设备去调试向导，免去在目标条重选一遍 */
 function goDebug(row: DeviceRow) {
   void router.push(
-    buildSessionLink('/acquisition/console?tab=debug-wizard', { bus: row.bus, device: row.id }),
+    wizardSessionLink({ bus: row.bus, device: row.id }),
   )
 }
 

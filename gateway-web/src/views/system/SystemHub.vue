@@ -27,10 +27,9 @@
  *  任何鉴权判定，页面上建的账号登录时不会被校验。A8 起后端 `/api/users` 路由组也已删除，
  *  避免「登记了账号却不生效」的误导。
  *
- * 权限口径：路由不再整体限管理员（否则非管理员会连日志页都进不来），
- * 改由页签级 requireAdmin 承接——运维项与安全项仅管理员可见，
- * 日志项对所有角色开放（所有角色均有 logs.read）；原「配置审计」页签已并入
- * 「日志与审计」，其管理员限制下沉到 LogsBoard 的内部审计分段。
+ * 权限口径：路由不整体限管理员（否则非管理员连日志页也进不来）。
+ * 运维项、安全项和配置审计的角色规则集中在 router/access/tabPermissions，
+ * 由全局守卫与 HubShell / SubTabPanel 统一执行；日志页签对所有角色开放。
  */
 import { defineAsyncComponent, computed, onMounted, ref } from 'vue'
 import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
@@ -58,17 +57,17 @@ const gpioSupported = ref(true)
 const cellularEnabled = ref(true)
 
 const allTabs: HubTab[] = [
-  { name: 'overview', label: '网关信息', group: 'ops', requireAdmin: true, component: SystemOverview, subtitle: '版本与资源占用、组件健康、NTP 同步、Webhook、登录会话与诊断报告' },
+  { name: 'overview', label: '网关信息', group: 'ops', component: SystemOverview, subtitle: '版本与资源占用、组件健康、NTP 同步、Webhook、登录会话与诊断报告' },
   // 计划任务（cron 自动动作）与看门狗（服务守护/自愈）同属「无人值守自动化」入口
-  { name: 'scheduled-tasks', label: '自动化', group: 'ops', requireAdmin: true, component: AutomationBoard, aliases: ['watchdog'], subtitle: '计划任务按 cron 定时读取/备份/同步；看门狗展示服务状态、自愈执行器参数与事件' },
-  { name: 'ota', label: '固件升级', group: 'ops', requireAdmin: true, component: Ota, subtitle: '上传固件包并执行在线升级或回滚' },
+  { name: 'scheduled-tasks', label: '自动化', group: 'ops', component: AutomationBoard, aliases: ['watchdog'], subtitle: '计划任务按 cron 定时读取/备份/同步；看门狗展示服务状态、自愈执行器参数与事件' },
+  { name: 'ota', label: '固件升级', group: 'ops', component: Ota, subtitle: '上传固件包并执行在线升级或回滚' },
   // 实时日志与配置审计合并为一个页签：日志对所有角色开放（logs.read 全角色都有），
-  // 审计分段由 LogsBoard 按管理员角色过滤，故本页签不再整体 requireAdmin
+  // 审计分段由 SubTabPanel 按集中权限表过滤，故本页签对所有角色可见
   { name: 'logs', label: '日志与审计', group: 'logs', component: LogsBoard, aliases: ['audit-log'], subtitle: '实时日志流与配置审计（审计仅管理员可见），按时间与关键词排查' },
   // API 密钥与证书同属「网关对外身份与凭据」，合并为一个安全入口
-  { name: 'api-keys', label: '安全凭据', group: 'security', requireAdmin: true, component: SecurityCredentialsBoard, aliases: ['certificates'], subtitle: 'API 密钥与 TLS 证书：签发、查看权限/有效期、删除与重新生成' },
+  { name: 'api-keys', label: '安全凭据', group: 'security', component: SecurityCredentialsBoard, aliases: ['certificates'], subtitle: 'API 密钥与 TLS 证书：签发、查看权限/有效期、删除与重新生成' },
   // 蜂窝网络与 GPIO 都是硬件 SKU 能力，合并为一页；两者都不支持时整页隐藏
-  { name: 'peripherals', label: '平台外设', group: 'advanced', requireAdmin: true, component: PlatformPeripheralsBoard, aliases: ['cellular-status', 'gpio-control'], subtitle: '4G/5G 模块信号、流量与拨号状态，以及 4 路数字输入 / 4 路数字输出（按硬件能力显示）' },
+  { name: 'peripherals', label: '平台外设', group: 'advanced', component: PlatformPeripheralsBoard, aliases: ['cellular-status', 'gpio-control'], subtitle: '4G/5G 模块信号、流量与拨号状态，以及 4 路数字输入 / 4 路数字输出（按硬件能力显示）' },
 ]
 
 const tabs = computed<HubTab[]>(() =>

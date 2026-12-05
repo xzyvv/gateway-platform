@@ -134,7 +134,8 @@ import { diagnosePointView as diagnose, type DiagResultView as DiagResult, type 
 import { listPoints } from '@/api/acquisition/points'
 import { formatDateTime } from '@/utils/time/datetime'
 import { useObjectSession } from '@/composables/acquisition/useObjectSession'
-import { historyLink, logsLink, packetCaptureLink, buildSessionLink } from '@/utils/ui/sessionLink'
+import { historyLink, logsLink, packetCaptureLink, pointsSessionLink } from '@/utils/ui/sessionLink'
+import { devicesLink } from '@/router/links'
 import { useRequestGuard } from '@/composables/core/useRequestGuard'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
@@ -213,16 +214,16 @@ watch(points, (list) => {
 })
 
 function goDevices() {
-  void router.push('/devices?tab=devices')
+  void router.push(devicesLink())
 }
 function goPoints() {
-  void router.push(buildSessionLink('/points?tab=points', { device: selectedDevice.value }))
+  void router.push(pointsSessionLink({ device: selectedDevice.value }))
 }
 
 /** 失败后编辑应直接打开目标点位表单，而不是只跳到列表让用户重新查找。 */
 function goEditPoint() {
   if (!selectedPoint.value) return
-  void router.push(buildSessionLink('/points?tab=points', {
+  void router.push(pointsSessionLink({
     device: selectedDevice.value,
     point: selectedPoint.value,
   }, {

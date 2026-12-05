@@ -140,7 +140,7 @@ import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
 import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
 import FilterToolbar, { type FilterField } from '@/components/FilterToolbar.vue'
 import PageHeaderActions from '@/components/PageHeaderActions'
-import { buildSessionLink, diagnosisLink, packetCaptureLink } from '@/utils/ui/sessionLink'
+import { pointsSessionLink, diagnosisLink, packetCaptureLink } from '@/utils/ui/sessionLink'
 import { showNextStepNotification } from '@/utils/ui/nextStepNotification'
 import { useColumnPrefs } from '@/composables/core/useTablePrefs'
 import { usePermission } from '@/composables/auth/usePermission'
@@ -228,7 +228,7 @@ async function onDeviceSaved(): Promise<void> {
     actions: [{
       label: '继续配置点位',
       onClick: () => {
-        void router.push(buildSessionLink('/points?tab=points', { device: saved.id, bus: saved.bus }))
+        void router.push(pointsSessionLink({ device: saved.id, bus: saved.bus }))
       },
     }],
   })
@@ -491,7 +491,7 @@ const deviceColumns = createDeviceColumns({
   editDevice: (row) => editDevice(row),
   removeDevice: (row) => removeDevice(row),
   // 带上总线：与点位读写/诊断共用同一套对象会话（?bus=&device=）
-  gotoPoints: (row) => router.push(buildSessionLink('/points?tab=points', {
+  gotoPoints: (row) => router.push(pointsSessionLink({
     device: row.id,
     bus: row.bus,
   })),

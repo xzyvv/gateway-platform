@@ -302,12 +302,22 @@ describe('PointImportBranch 点位批量导入', () => {
     await vi.waitFor(() => expect(wrapper.text()).toContain('成功导入 2 个点位'))
 
     await button(wrapper, '读取验证 / 点位列表').trigger('click')
-    expect(routerPush).toHaveBeenCalledWith(expect.stringContaining('/points?tab=points&'))
-    expect(routerPush).toHaveBeenCalledWith(expect.stringContaining('device=dev1'))
+    expect(routerPush).toHaveBeenCalledWith({
+      name: 'PointHub',
+      query: { tab: 'points', device: 'dev1', bus: 'bus1' },
+    })
 
     await button(wrapper, '查看历史').trigger('click')
-    expect(routerPush).toHaveBeenLastCalledWith(expect.stringContaining('/data?'))
-    expect(routerPush).toHaveBeenLastCalledWith(expect.stringContaining('point_id=p1%2Cp2'))
+    expect(routerPush).toHaveBeenLastCalledWith({
+      name: 'DataPipelineHub',
+      query: {
+        tab: 'history',
+        device: 'dev1',
+        bus: 'bus1',
+        point: 'p1',
+        point_id: 'p1,p2',
+      },
+    })
 
     await button(wrapper, '开始新的导入').trigger('click')
     expect(button(wrapper, '下载 CSV 模板').exists()).toBe(true)

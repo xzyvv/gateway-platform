@@ -126,24 +126,16 @@
 <script setup lang="ts">
 /**
  * HubShell：所有聚合页（SystemHub/OpsHub/UplinkHub/ConfigHub 等）的统一外壳。
- *  - 接收 tabs 元数据数组（name/label/requireAdmin/component/subtitle/group）
- *  - v2.0：调试/分析功能全档位免费，可见性只按 requireAdmin（用户角色）过滤
- *  - 同步 URL ?tab= 参数：URL 指定 tab 不可见时回退首个可见 tab。
+ *  - 接收 tabs 元数据数组（name/label/component/subtitle/group）
+ *  - 业务角色权限查 router/access/tabPermissions；requireAdmin 仅作通用组件能力
+ *  - 平台能力裁剪由各 Hub 传入 tabs
+ *  - 同步 URL ?tab= 参数：未知或能力不可见时回退首个可用 tab；
+ *    命中角色限制的深链由全局守卫 / 当前组件跳 403，不静默回退。
  *
- * ## 为什么改成分组 + 受控卸载
- *
- * 旧实现是 `el-tabs` + 每个 pane 标 `lazy`。但 element-plus 的 `lazy` 语义是
- * 「首次激活才渲染，**之后永久常驻**」（`loaded` 置 true 后不复位，只用 v-show 隐藏）。
- * 于是用户点过的每个 tab 都长期挂载：轮询定时器、echarts 实例、WebSocket 监听
- * 全部继续运行。SystemHub / ConfigHub 各有 9 个 tab，点一遍就是 9 套后台任务常驻。
- *
- * 现在改为：统一使用左侧分组导航，只渲染 `activeTab` 一个组件，切走即卸载
- * （onUnmounted 正常执行，定时器/图表/连接都能释放）。
- * 全站只有这一套页内导航范式：不再按页签数量在「左侧分组」与「顶部标签条」
- * 之间切换（两套范式会让同一产品的二级导航随页签数量变形）。
- *
- * 未保存数据的处理：`handleBeforeLeave` 保持原有的脏检查，且在卸载前拦截——
- * 弹框返回 false 时不会发生卸载，数据不会静默丢失。
+ * ## 分组 + 受控卸载
+ * el-tabs 的 lazy 会让访问过的页签永久常驻，轮询、图表和 WebSocket 无法释放。
+ * 这里只渲染 activeTab，切走即卸载；全站统一左侧分组导航。
+ * 切换前由 handleBeforeLeave 做脏检查，用户拒绝时不卸载、不丢未保存数据。
  *
  * 使用方只需声明 tabs 数组：
  *   <HubShell :tabs="[
@@ -156,6 +148,8 @@ import { useRoute, useRouter } from 'vue-router'
 import type { LocationQuery } from 'vue-router'
 import { ArrowRight, Star, StarFilled, QuestionFilled } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
+import { canAccessAdminOnly, canAccessQueryTarget } from '@/router/access/tabPermissions'
+import { useCurrentRouteAccess } from '@/router/access/useRouteAccess'
 import { confirmDiscardDirty } from '@/utils/storage/dirtyGuard'
 import { setHubTabLabel } from '@/composables/core/useHubContext'
 import { globalGet, globalSet } from '@/utils/storage/gatewayStorage'
@@ -167,6 +161,7 @@ import { pageHeaderActionsKey } from '@/components/PageHeaderActions'
 export interface HubTab {
   name: string
   label: string
+  /** 通用管理员限制；业务 Hub 优先在 tabPermissions 集中登记，避免两处维护。 */
   requireAdmin?: boolean
   component: Component
   /** 副标题：分组模式下显示在内容区页头，帮助用户理解这一页做什么 */
@@ -221,6 +216,7 @@ const props = withDefaults(defineProps<{
 const auth = useAuthStore()
 const route = useRoute()
 const router = useRouter()
+const { denied: currentTargetDenied, forbidCurrentTarget } = useCurrentRouteAccess()
 
 // 标题行动作目标：onMounted 后允许 Teleport，避免挂载初期目标节点不存在。
 const headerActionsReady = ref(false)
@@ -243,11 +239,16 @@ const { inspectorWidth, startResize, resetWidth } = useInspectorResize()
 const hubRoot = ref<HTMLElement | null>(null)
 let hubResizeObserver: ResizeObserver | null = null
 
-// v2.0：不再按 tier 过滤（调试/分析功能全免费），仅保留管理员角色过滤
+// v2.0：不再按 tier 过滤（调试/分析功能全免费）。角色权限统一查
+// router/access/tabPermissions；平台能力过滤由各 Hub 传入裁剪后的 tabs。
 // 排序：用户/声明 pin 置顶 → 其余保持声明顺序（Array.sort 稳定）
 const visibleTabs = computed(() =>
   props.tabs
-    .filter((t) => !t.requireAdmin || auth.roleId === 'admin')
+    .filter((t) => (!t.requireAdmin || canAccessAdminOnly(auth.roleId))
+      && canAccessQueryTarget(
+        { path: route.path, query: { tab: t.name } },
+        auth.roleId,
+      ))
     .sort((a, b) => Number(isTabPinned(b)) - Number(isTabPinned(a))),
 )
 
@@ -379,9 +380,10 @@ function pickInitialTab(): string {
 
 const activeTab = ref(pickInitialTab())
 
-const currentTab = computed(() =>
-  visibleTabs.value.find((t) => t.name === activeTab.value),
-)
+const currentTab = computed(() => {
+  if (currentTargetDenied.value) return undefined
+  return visibleTabs.value.find((t) => t.name === activeTab.value)
+})
 
 // 未保存更改守卫：tab 切换前检查脏注册表（同路由 query 变化不触发 router.beforeEach）
 // Bug-W6 (fix)：仅清理当前路由 path 的脏标记，保留其他 tab/scope 的未保存数据。
@@ -400,6 +402,7 @@ async function selectTab(name: string): Promise<void> {
 }
 
 watch(activeTab, (tab) => {
+  if (currentTargetDenied.value) return
   if (tab === route.query.tab) return
   // 切换主页签时清掉上一个合并页留下的 ?sub= / ?tool=，避免地址栏残留无关分段或工具
   const rest = { ...route.query }
@@ -432,6 +435,7 @@ const hubPath = route.path
 
 /** 把 URL 上的 tab 改写为当前实际显示的 tab（幂等，已一致时不触发 replace） */
 function syncUrlTab(): void {
+  if (currentTargetDenied.value) return
   if (route.path !== hubPath) return
   if (route.query.tab === activeTab.value) return
   router.replace({ query: { ...route.query, tab: activeTab.value } })
@@ -443,6 +447,10 @@ function syncUrlTab(): void {
  * 用户拒绝丢弃时把地址栏拉回当前 tab，保证 URL 与界面一致。
  */
 watch(() => route.query.tab, async (tab) => {
+  if (currentTargetDenied.value) {
+    forbidCurrentTarget()
+    return
+  }
   if (typeof tab !== 'string' || tab === activeTab.value) return
   // 旧页签名（合并前）：先改地址栏为「宿主页签 + sub」，再切 activeTab，
   // 这样下面的 activeTab watcher 不会再把 sub 清掉
@@ -471,7 +479,13 @@ watch(() => route.query.tab, async (tab) => {
 
 // 首次进入就带着无效 tab 或旧页签名：watch 不会为初始值触发，这里补一次同步
 onMounted(() => {
-  if (typeof route.query.tab !== 'string') return
+  // 首次无权限目标由下方 immediate watch 统一跳转，避免重复 replace。
+  if (currentTargetDenied.value) return
+  if (typeof route.query.tab !== 'string') {
+    // 裸路径同样补全首个可见页签；非管理员的首个可见项可能是 logs/north-status。
+    syncUrlTab()
+    return
+  }
   const q = route.query.tab
   const redirect = aliasRedirect(q)
   if (redirect) {
@@ -488,6 +502,7 @@ onMounted(() => {
  * 这里统一兜底补回；route.path 已变则说明正在离开本页，绝不能把 tab 写到新路由上。
  */
 watch(() => route.fullPath, () => {
+  if (currentTargetDenied.value) return
   if (route.path !== hubPath) return
   if (typeof route.query.tab === 'string') return
   if (visibleTabs.value.length === 0) return
@@ -495,10 +510,16 @@ watch(() => route.fullPath, () => {
 })
 // 可见 tab 集合变化后（如角色切换），若当前 tab 不可见则回退到第一个可见 tab
 watch(visibleTabs, (list) => {
+  // 权限拒绝由 currentTargetDenied watch 统一处理，这里只处理能力裁剪。
+  if (currentTargetDenied.value) return
   if (!list.some((t) => t.name === activeTab.value)) {
     activeTab.value = list[0]?.name ?? props.fallbackTab
   }
 })
+// 会话内角色被降级时，即使 URL 未变化也不能继续挂载受限组件。
+watch(currentTargetDenied, (denied) => {
+  if (denied) forbidCurrentTarget()
+}, { immediate: true })
 </script>
 
 <style scoped>

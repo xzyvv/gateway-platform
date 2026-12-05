@@ -4,6 +4,7 @@ import { routes as pageRoutes } from './routes'
 import { isScopeDirty, confirmDiscardDirty } from '../utils/storage/dirtyGuard'
 import { logError } from '../utils/logger'
 import { buildLoginLocation, currentBrowserFullPath, normalizeFallbackFrom } from './redirects'
+import { canAccessRouteQuery } from './access/tabPermissions'
 
 /**
  * 完整路由拼装（v2.0：全部注册，不再按 tier 过滤）。
@@ -152,9 +153,15 @@ router.beforeEach(async (to, from) => {
 
   // admin 守卫（meta 由 Vue Router 从 matched 记录合并，直接读 to.meta 即可）
   const needAdmin = to.meta.requireAdmin
-  if (needAdmin && auth.roleId !== 'admin') {
+  const deniedByPageRole = needAdmin && auth.roleId !== 'admin'
+  const deniedByTabRole = !canAccessRouteQuery(
+    { path: to.path, query: to.query },
+    auth.roleId,
+  )
+  if (deniedByPageRole || deniedByTabRole) {
     // 不再只弹一句一闪而过的 toast 后跳回仪表盘：给出可停留的说明页，
-    // 并带上原路径，让"没权限"与"地址打错"（走 NotFound）两种失败可区分
+    // 并带上原路径，让"没权限"与"地址打错"（走 NotFound）两种失败可区分。
+    // Hub 内无权限的 ?tab=/?sub=/?tool= 与整页 requireAdmin 走同一出口。
     const from = normalizeFallbackFrom(to.fullPath)
     return { name: 'Forbidden', query: from ? { from } : {} }
   }

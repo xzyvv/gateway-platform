@@ -412,7 +412,10 @@ describe('Points.vue', () => {
     const btn = wrapper.findAll('button').find((b) => b.text().includes('批量导入'))
     expect(btn).toBeTruthy()
     await btn!.trigger('click')
-    expect(routerState.push).toHaveBeenCalledWith('/devices?tab=batch-import')
+    expect(routerState.push).toHaveBeenCalledWith({
+      name: 'DeviceHub',
+      query: { tab: 'batch-import' },
+    })
     wrapper.unmount()
   })
 

@@ -26,8 +26,21 @@ import { join, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseForESLint as parseVue } from 'vue-eslint-parser'
 import tsEslint from 'typescript-eslint'
+import { createMemoryHistory, createRouter } from 'vue-router'
 import { routes as routeRecords } from './index'
 import { getRedirectTarget } from '../redirects'
+import {
+  configWizardLink,
+  deviceBatchImportLink,
+  devicesLink,
+  diagnosisLink,
+  historyLink,
+  logsLink,
+  packetCaptureLink,
+  pointsLink,
+  protocolConvertLink,
+  statsReportLink,
+} from '../links'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const srcRoot = resolve(here, '../..')
@@ -121,6 +134,7 @@ function splitTarget(t: string): {
 }
 
 const routes = loadRoutes()
+const router = createRouter({ history: createMemoryHistory(), routes: routeRecords })
 // 登录、改密与异常页定义在 router/index.ts 的顶层路由表中，不在 pages 子路由表内。
 const shellPaths = ['/login', '/change-password', '/forbidden', '/not-found', '/load-failed']
 const allPaths = new Set([...routes.map((r) => r.path), ...shellPaths])
@@ -532,6 +546,27 @@ describe('路由一致性元测试', () => {
 
     const errs = links.flatMap(({ target, file, line }) =>
       validateTarget(target, `${file}:${line}`, false))
+    expect(errs, errs.join('\n')).toEqual([])
+  })
+
+  it('核心链接构造器生成的 path/tab/sub/tool 均符合路由契约', () => {
+    const examples = [
+      devicesLink(),
+      deviceBatchImportLink(),
+      pointsLink({ device: 'd1', bus: 'b1', point: 'p1' }),
+      historyLink({ device: 'd1', point: 'p1' }),
+      diagnosisLink({ device: 'd1', point: 'p1' }),
+      packetCaptureLink({ device: 'd1', point: 'p1' }),
+      logsLink({ device: 'd1', point: 'p1', level: 'error' }),
+      protocolConvertLink({ device: 'd1', point: 'p1' }),
+      statsReportLink(),
+      configWizardLink(),
+    ]
+    const targets = examples.map((location) => {
+      const resolved = router.resolve(location)
+      return resolved.fullPath
+    })
+    const errs = targets.flatMap((target) => validateTarget(target, `core link ${target}`, false))
     expect(errs, errs.join('\n')).toEqual([])
   })
 

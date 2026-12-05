@@ -31,6 +31,7 @@ vi.mock('./routes', () => ({
     { path: '/plain', name: 'Plain', component: { template: '<div>plain</div>' }, meta: { title: '普通页' } },
     { path: '/ops', name: 'Ops', component: { template: '<div>ops</div>' }, meta: { title: '运维监控' } },
     { path: '/uplink', name: 'Uplink', component: { template: '<div>uplink</div>' }, meta: { title: '上行转发' } },
+    { path: '/system', name: 'System', component: { template: '<div>system</div>' }, meta: { title: '系统设置' } },
     {
       path: '/admin-only',
       name: 'AdminOnly',
@@ -146,6 +147,37 @@ describe('router 守卫', () => {
 
     expect(router.currentRoute.value.path).toBe('/uplink')
     expect(router.currentRoute.value.query.tab).toBe('north-status')
+  })
+
+  it.each([
+    ['/system?tab=ota'],
+    ['/system?tab=logs&sub=audit-log'],
+    ['/system?tab=audit-log'],
+    ['/uplink?tab=forward-config'],
+    ['/uplink?tab=forward-config&tool=uplink-tester'],
+    ['/uplink?tab=uplink-tester'],
+  ])('非管理员直达受限页签 %s 时落到 403，并保留原地址', async (target) => {
+    const auth = useAuthStore()
+    auth.loggedIn = true
+    auth.username = 'op'
+    auth.roleId = 'operator'
+
+    await router.push(target)
+
+    expect(router.currentRoute.value.path).toBe('/forbidden')
+    expect(router.currentRoute.value.query.from).toBe(target)
+  })
+
+  it('非管理员可访问实时日志与上行状态，不被其他页签规则误伤', async () => {
+    const auth = useAuthStore()
+    auth.loggedIn = true
+    auth.username = 'op'
+    auth.roleId = 'operator'
+
+    await router.push('/system?tab=logs')
+    expect(router.currentRoute.value.path).toBe('/system')
+    await router.push('/uplink?tab=north-status&tool=queue-triage')
+    expect(router.currentRoute.value.path).toBe('/uplink')
   })
 
   it('旧队列排障深链迁移到上行状态抽屉，并保留其他查询参数与 hash', async () => {

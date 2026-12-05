@@ -21,6 +21,8 @@ import { uplinkGroup } from './groups/uplink'
 import { opsGroup } from './groups/ops'
 import { systemGroup } from './groups/system'
 import { navIndexItems as _navIndex } from './navIndex'
+import { useAuthStore } from '@/stores/auth'
+import { canAccessPath } from '@/router/access/tabPermissions'
 
 export type { MenuItem, MenuGroup, NavIndexItem }
 
@@ -59,22 +61,25 @@ export function findGroupFirstPath(groupName: string): string {
 }
 
 /**
- * 菜单组（v2.0 全档位可见，不做过滤）。
- *
- * Vue usage:
- *   const filtered = useFilteredMenuGroups()
- *   <el-sub-menu v-for="g in filtered" :key="g.name">...
- *
- * 保留 computed 包装与函数名以兼容既有调用方，未来可直接内联。
+ * 菜单组按整页权限过滤；Hub 内的管理页签由搜索索引和 HubShell 继续收敛。
+ * 保留 computed 包装与函数名以兼容既有调用方。
  */
 export function useFilteredMenuGroups() {
-  return computed(() => menuGroups)
+  const auth = useAuthStore()
+  return computed(() => menuGroups
+    .map((group) => ({
+      ...group,
+      items: group.items.filter((item) => canAccessPath(item.path, auth.roleId)),
+    }))
+    .filter((group) => group.items.length > 0))
 }
 
-/** 侧栏搜索索引（页面 + Hub 页签深链），v2.0 全量返回。 */
+/** 侧栏搜索索引（页面 + Hub 页签深链），按当前角色过滤无权目标。 */
 export function useNavIndex() {
-  return computed(() => _navIndex as NavIndexItem[])
+  const auth = useAuthStore()
+  return computed(() => (_navIndex as NavIndexItem[])
+    .filter((item) => canAccessPath(item.target, auth.roleId)))
 }
 
-/** 搜索索引（全部）。侧栏搜索消费此表。 */
+/** 原始搜索索引（全部）。契约测试与脚本使用；界面请使用 useNavIndex() 按角色过滤。 */
 export const navIndexItems = _navIndex

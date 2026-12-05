@@ -122,7 +122,7 @@ export const routes: RouteRecordRaw[] = [
     path: '/uplink',
     name: 'UplinkHub',
     component: () => import('@/views/uplink/UplinkHub.vue'),
-    // 上行状态与队列排障对只读角色开放；「上行配置」由 UplinkHub 页签级 requireAdmin 保护。
+    // 上行状态与队列排障对只读角色开放；「上行配置 / 测试工具」由 tabPermissions 保护。
     meta: { title: '上行转发', hub: true },
   },
 
@@ -161,7 +161,7 @@ export const routes: RouteRecordRaw[] = [
     name: 'SystemHub',
     component: () => import('@/views/system/SystemHub.vue'),
     // 原「系统设置」与「运行日志」两个 Hub 已合并：日志对所有角色开放（logs.read），
-    // 路由不能整体限管理员，管理员专属项由页签级 requireAdmin 承接。
+    // 路由不能整体限管理员，管理员专属页签 / 分段由 tabPermissions 承接。
     meta: { title: '系统设置', hub: true },
   },
   {

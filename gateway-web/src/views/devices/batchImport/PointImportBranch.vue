@@ -114,7 +114,8 @@ import { ElMessage, type UploadFile } from 'element-plus'
 import { Check } from '@element-plus/icons-vue'
 import { downloadCsvText } from '@/utils/csv/exportCsv'
 import { parseImportPoints } from '@/utils/csv/importPoints'
-import { buildSessionLink } from '@/utils/ui/sessionLink'
+import { pointsSessionLink } from '@/utils/ui/sessionLink'
+import { coreLocation, QUERY_KEYS, ROUTE_NAMES, TABS } from '@/router/links'
 import { batchImportPoints, exportPoints } from '@/api/acquisition/points'
 import type { PointConfig } from '@/api/types'
 import type { ColumnDef } from '@/components/DataTable.vue'
@@ -307,7 +308,7 @@ async function doImportPoints() {
 /** 导入完成后回到目标设备的点位清单，可逐点读取验证；不猜用户要验证哪一个点。 */
 function goImportedPoints() {
   const first = pointPayload.value.find((p) => p.device_id)
-  void router.push(buildSessionLink('/points?tab=points', {
+  void router.push(pointsSessionLink({
     device: first?.device_id ?? undefined,
     bus: first?.bus,
   }))
@@ -318,17 +319,15 @@ function goImportedHistory() {
   const points = pointPayload.value.filter((p) => p.device_id && p.id).slice(0, 20)
   const first = points[0]
   if (!first?.device_id) {
-    void router.push('/data?tab=history')
+    void router.push(coreLocation(ROUTE_NAMES.data, TABS.history))
     return
   }
-  const params = new URLSearchParams({
-    tab: 'history',
-    device: first.device_id,
-    bus: first.bus,
-    point: first.id,
-    point_id: points.map((p) => p.id).join(','),
-  })
-  void router.push(`/data?${params.toString()}`)
+  void router.push(coreLocation(ROUTE_NAMES.data, TABS.history, {
+    [QUERY_KEYS.device]: first.device_id,
+    [QUERY_KEYS.bus]: first.bus,
+    [QUERY_KEYS.point]: first.id,
+    [QUERY_KEYS.pointId]: points.map((p) => p.id).join(','),
+  }))
 }
 
 function resetPoint() {

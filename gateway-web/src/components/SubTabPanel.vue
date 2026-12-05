@@ -5,11 +5,11 @@
          分段名同步到 ?sub=，旧页签深链（HubShell aliases）也落到这里。 -->
     <div class="subtab-bar">
       <el-radio-group :model-value="active" size="small" aria-label="分段视图" @update:model-value="select">
-        <el-radio-button v-for="t in tabs" :key="t.name" :value="t.name">{{ t.label }}</el-radio-button>
+        <el-radio-button v-for="t in visibleTabs" :key="t.name" :value="t.name">{{ t.label }}</el-radio-button>
       </el-radio-group>
       <p v-if="current?.subtitle" class="subtab-subtitle">{{ current.subtitle }}</p>
     </div>
-    <component :is="current.component" />
+    <component :is="current?.component" />
   </div>
 </template>
 
@@ -22,9 +22,11 @@
  *  - 分段名写入 `?sub=`，让合并前的旧深链（HubShell aliases 转换而来）能直达对应分段
  *  - 不缓存分段状态：切回时重新拉取，符合「观测类页面看到最新数据」的预期
  */
-import { computed, ref, watch } from 'vue'
+import { computed, watch } from 'vue'
 import type { Component } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { canAccessQueryTarget } from '@/router/access/tabPermissions'
+import { useCurrentRouteAccess } from '@/router/access/useRouteAccess'
 
 export interface SubTab {
   name: string
@@ -41,25 +43,40 @@ const props = defineProps<{
 
 const route = useRoute()
 const router = useRouter()
+const { role, denied: currentTargetDenied, forbidCurrentTarget } = useCurrentRouteAccess()
+
+const visibleTabs = computed(() => props.tabs.filter((tab) =>
+  canAccessQueryTarget(
+    { path: route.path, query: { ...route.query, sub: tab.name } },
+    role.value,
+  )))
 
 function normalize(name: unknown): string | null {
-  return typeof name === 'string' && props.tabs.some((t) => t.name === name) ? name : null
+  return typeof name === 'string' && visibleTabs.value.some((t) => t.name === name) ? name : null
 }
 
-const active = ref(normalize(route.query.sub) ?? props.fallback)
+const active = computed(() => currentTargetDenied.value
+  ? ''
+  : normalize(route.query.sub) ?? props.fallback)
 
-const current = computed(() => props.tabs.find((t) => t.name === active.value) ?? props.tabs[0]!)
-
-// 旧深链经 HubShell 别名转换后写入 ?sub=，这里跟随
-watch(() => route.query.sub, (q) => {
-  const name = normalize(q)
-  if (name && name !== active.value) active.value = name
+const current = computed(() => {
+  // 必须先拒绝当前 URL，再选择 fallback；否则无权 sub 会回退并挂载另一个分段。
+  if (currentTargetDenied.value) {
+    return undefined
+  }
+  return visibleTabs.value.find((t) => t.name === active.value)
+    ?? visibleTabs.value.find((t) => t.name === props.fallback)
+    ?? visibleTabs.value[0]
 })
+
+// 直接深链通常已被全局守卫拦下；这里另守会话内角色降级，避免静默回退到实时日志。
+watch(currentTargetDenied, (denied) => {
+  if (denied) forbidCurrentTarget()
+}, { immediate: true })
 
 function select(name: string | number | boolean | undefined): void {
   if (typeof name !== 'string' || name === active.value) return
-  active.value = name
-  router.replace({ query: { ...route.query, sub: name } })
+  void router.replace({ query: { ...route.query, sub: name } })
 }
 </script>
 

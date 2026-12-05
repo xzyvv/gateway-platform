@@ -17,12 +17,12 @@
  * 删掉 route watcher 里的 confirmDiscardDirty → 用例 4 失败；
  * 把 KeepAlive 的 :max 改回 5 → 用例 5 失败。
  */
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { defineComponent, h, markRaw, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
 
 const m = vi.hoisted(() => ({
-  route: { path: '/system', query: {} as Record<string, string>, meta: { title: '系统设置' } },
+  route: { path: '/system', fullPath: '/system', query: {} as Record<string, string>, meta: { title: '系统设置' } },
   replace: vi.fn(),
   confirm: vi.fn(async (_scope: string) => true),
 }))
@@ -31,6 +31,7 @@ vi.mock('vue-router', async () => {
   const { reactive } = await import('vue')
   m.route = reactive({
     path: '/system',
+    fullPath: '/system',
     query: {} as Record<string, string>,
     meta: { title: '系统设置' },
   })
@@ -91,11 +92,14 @@ function navItem(wrapper: ReturnType<typeof mountShell>, label: string) {
   return item
 }
 
+enableAutoUnmount(afterEach)
+
 describe('HubShell 分组 + 受控卸载', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     document.body.innerHTML = ''
     m.route.query = {}
+    m.route.fullPath = '/system'
     m.confirm.mockImplementation(async () => true)
     localStorage.clear()
     for (const k of Object.keys(mounts)) delete mounts[k]
@@ -333,6 +337,19 @@ describe('HubShell 分组 + 受控卸载', () => {
     wrapper.unmount()
   })
 
+  it('裸路径按过滤后的首个可见页签渲染，并补全 URL；不先挂载无权默认页', async () => {
+    const auth = useAuthStore()
+    auth.roleId = 'operator'
+    const tabs = makeTabs().map((t) => (['a', 'b'].includes(t.name) ? { ...t, requireAdmin: true } : t))
+    const wrapper = mountShell(tabs)
+    await flushPromises()
+
+    expect(wrapper.find('.probe-a').exists()).toBe(false)
+    expect(wrapper.find('.probe-b').exists()).toBe(false)
+    expect(wrapper.find('.probe-c').exists()).toBe(true)
+    expect(m.replace).toHaveBeenCalledWith({ query: { tab: 'c' } })
+  })
+
   it('URL 指向不可见 tab（非管理员）时回退首个可见 tab', async () => {
     useAuthStore().roleId = 'operator'
     const tabs = makeTabs().map((t) => (t.name === 'c' ? { ...t, requireAdmin: true } : t))
@@ -343,11 +360,29 @@ describe('HubShell 分组 + 受控卸载', () => {
     // c 被过滤，回退到首个可见 tab a（不能渲染一个不存在的 tab）
     expect(wrapper.find('.probe-a').exists()).toBe(true)
     expect(wrapper.find('.probe-c').exists()).toBe(false)
+    // 通用 requireAdmin 只是能力过滤；只有集中登记的业务目标才走 403。
+    expect(m.replace).not.toHaveBeenCalledWith(expect.objectContaining({ name: 'Forbidden' }))
     // 可见页签只剩 5 个，仍使用左侧导航（不再随数量切换范式）
     expect(wrapper.find('.hub-nav').exists()).toBe(true)
     expect(wrapper.findAll('.hub-nav-item')).toHaveLength(5)
     // 地址栏必须跟着回退，否则刷新/分享会再次落到不可见的 tab 上
     expect(m.replace).toHaveBeenCalledWith({ query: { tab: 'a' } })
+    wrapper.unmount()
+  })
+
+  it('集中登记的管理深链在 Hub 内只触发一次 403，且不挂载任何页签', async () => {
+    useAuthStore().roleId = 'operator'
+    m.route.query.tab = 'ota'
+    m.route.fullPath = '/system?tab=ota'
+    const wrapper = mountShell()
+    await flushPromises()
+
+    expect(wrapper.find('[class^="probe-"]').exists()).toBe(false)
+    expect(m.replace).toHaveBeenCalledTimes(1)
+    expect(m.replace).toHaveBeenCalledWith({
+      name: 'Forbidden',
+      query: { from: '/system?tab=ota' },
+    })
     wrapper.unmount()
   })
 

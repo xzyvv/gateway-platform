@@ -45,6 +45,7 @@ import HubShell from '@/views/layout/HubShell.vue'
 import type { HubTab } from '@/views/layout/HubShell.vue'
 import { useQueryState } from '@/composables/core/useQueryState'
 import { useAuthStore } from '@/stores/auth'
+import { canAccessAdminOnly } from '@/router/access/tabPermissions'
 import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
 
 const UplinkConfig = defineAsyncComponent({ loader: () => import('./UplinkConfig.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
@@ -54,8 +55,8 @@ const UplinkTester = defineAsyncComponent({ loader: () => import('./UplinkTester
 
 const groupLabels = { config: '通道配置', observe: '运行观测' }
 const auth = useAuthStore()
-/** 与页签 requireAdmin 同口径：仅管理员可进入上行配置与测试；队列操作仍按 config.write 控制。 */
-const canConfigure = computed(() => auth.roleId === 'admin')
+/** 与 tabPermissions 同口径：仅管理员可进入上行配置与测试；队列操作仍按 config.write 控制。 */
+const canConfigure = computed(() => canAccessAdminOnly(auth.roleId))
 
 const tabs: HubTab[] = [
   {
@@ -63,7 +64,6 @@ const tabs: HubTab[] = [
     label: '上行配置',
     group: 'config',
     component: UplinkConfig,
-    requireAdmin: true,
     // 旧「上行测试」页签深链 → 上行配置 + 测试抽屉
     toolAliases: ['uplink-tester'],
     subtitle: '「通道转发」配置数据发往哪里（目标/周期/启停/连接测试），「上送模板」配置数据长什么样（内容/编码/字节上限）；联调时可点右上角「上行测试」在抽屉里试渲染与发送',

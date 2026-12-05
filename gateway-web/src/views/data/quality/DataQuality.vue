@@ -125,6 +125,7 @@ import {
 } from '@/api/acquisition/dataQuality'
 import { usePointQuality, type PointQualityView } from '@/composables/data/usePointQuality'
 import { historyLink, diagnosisLink, logsLink } from '@/utils/ui/sessionLink'
+import { pointsLink, statsReportLink } from '@/router/links'
 import { formatTimeOfDay } from '@/utils/time/datetime'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
@@ -152,11 +153,11 @@ const router = useRouter()
  * 统一跳到「运维监控 › 采集统计」查看——原「通信画像」页签已随低价值功能下线。
  */
 function goStatsReport() {
-  router.push('/ops?tab=bus-load&sub=stats-report')
+  void router.push(statsReportLink())
 }
 /** 点位质量列表为空时，唯一下一步是去点位管理确认是否已配置点位 */
 function goPoints() {
-  void router.push('/points?tab=points')
+  void router.push(pointsLink())
 }
 
 /** 质量异常的下一步是定位该点位：历史看趋势，诊断看链路，日志看失败原因 */

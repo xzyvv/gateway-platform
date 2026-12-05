@@ -33,7 +33,7 @@
                 <!-- 批量导入统一收口到「CSV / 粘贴 JSON」双模式页面，这里只做入口 -->
                 <el-tooltip content="CSV 文件或粘贴 JSON 批量导入" placement="bottom">
                   <span>
-                    <el-button v-if="canWritePoint" size="small" @click="router.push('/devices?tab=batch-import')"><el-icon><Upload /></el-icon> 批量导入</el-button>
+                    <el-button v-if="canWritePoint" size="small" @click="router.push(deviceBatchImportLink())"><el-icon><Upload /></el-icon> 批量导入</el-button>
                   </span>
                 </el-tooltip>
                 <!-- 导出是只读操作，不受 point.write 限制；CSV 可直接改完走批量导入 -->
@@ -174,6 +174,7 @@ import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
 import { useColumnPrefs } from '@/composables/core/useTablePrefs'
 import { usePermission } from '@/composables/auth/usePermission'
 import { useAuthStore } from '@/stores/auth'
+import { canAccessAdminOnly } from '@/router/access/tabPermissions'
 import { useInspectorMode } from '@/composables/core/useInspector'
 import SideInspector from '@/views/layout/SideInspector.vue'
 import TablePrefsMenu from '@/components/TablePrefsMenu.vue'
@@ -192,7 +193,7 @@ import { pointFormContextKey } from './pointFormContext'
 import { createPointColumns } from './components/pointColumns'
 import type { PointRowView } from '@/composables/devices/usePoints'
 import { flashHighlightRow } from '@/utils/ui/tableHighlight'
-import { diagnosisLink, historyLink, packetCaptureLink, buildSessionLink } from '@/utils/ui/sessionLink'
+import { diagnosisLink, historyLink, packetCaptureLink, protocolConvertLink, deviceBatchImportLink } from '@/router/links'
 import { showNextStepNotification } from '@/utils/ui/nextStepNotification'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
 
@@ -250,7 +251,7 @@ async function onPointSaved(): Promise<{ id: string; device: string; bus: string
 const { can } = usePermission()
 const auth = useAuthStore()
 const canWritePoint = computed(() => can('point.write'))
-const canConfigureUplink = computed(() => auth.roleId === 'admin')
+const canConfigureUplink = computed(() => canAccessAdminOnly(auth.roleId))
 
 // 未保存更改守卫：新增/编辑点位弹窗。弹窗级拦 X/ESC/取消；scope 桥接路由级注册表，
 // 弹窗开着跳路由 / 切 Hub tab 仍被 router.beforeEach / HubShell 拦截。
@@ -308,11 +309,11 @@ function goPointHistory(row: PointRowView): void {
   void router.push(historyLink({ device: row.deviceId || selectedDevice.value, bus: row.bus, point: row.id }))
 }
 function goPointConvert(row: PointRowView): void {
-  void router.push(buildSessionLink('/uplink?tab=forward-config&sub=protocol-convert', {
+  void router.push(protocolConvertLink({
     device: row.deviceId || selectedDevice.value,
     bus: row.bus,
     point: row.id,
-  }, { action: 'new-rule' }))
+  }))
 }
 
 // 单点表单弹窗（PointsFormDialog.vue）的上下文：表单模型是 reactive 对象，
