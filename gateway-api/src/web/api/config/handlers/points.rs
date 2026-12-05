@@ -10,7 +10,10 @@
 //! - DELETE /api/point-trash/:id   -> purge_point
 //! - POST   /api/points/:id/restore -> restore_point
 
+use std::collections::HashSet;
 use std::time::{SystemTime, UNIX_EPOCH};
+
+use axum::extract::Query;
 
 use super::*;
 use crate::web::error_codes as codes;
@@ -97,6 +100,87 @@ pub async fn list_points(
         .filter(|p| p.device_id.as_deref() == Some(&device_id))
         .collect();
     Ok(Json(ApiResponse::ok(points)))
+}
+
+/// 批量点位查询单次允许的最大设备数。
+///
+/// 批量命令页一次载入全部设备；上限用于避免误传超长 query。需要更多设备时
+/// 由调用方分批请求，而不是退化成无界 URL。
+pub const BATCH_POINTS_MAX_DEVICES: usize = 200;
+
+#[derive(Debug, serde::Serialize)]
+pub struct BatchPointsResponse {
+    /// 按请求设备顺序排列的点位；设备内部顺序与单设备接口的展开顺序一致。
+    pub items: Vec<PointConfig>,
+    /// 请求中不存在的设备 id（去重并保持首次出现顺序）。
+    pub missing_device_ids: Vec<String>,
+}
+
+/// GET /api/devices/points?ids=dev1&ids=dev2 — 一次读取多台设备的展开点位。
+///
+/// 模板设备与显式点位都通过 `expand_points` 展开，避免 N 次请求各自重复展开
+/// 全量模板。不存在的设备不伪装成“空点位”：单独返回 `missing_device_ids`，
+/// 由批量命令等调用方阻止在不完整目标集合上继续执行。
+pub async fn list_points_batch(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<Vec<(String, String)>>,
+) -> Result<Json<ApiResponse<BatchPointsResponse>>, ApiError> {
+    let mut device_ids = Vec::new();
+    let mut seen = HashSet::new();
+    for (key, value) in params {
+        if key != "ids" {
+            continue;
+        }
+        if value.trim().is_empty() {
+            return Err(ApiError::bad_request("ids 不能包含空设备 id"));
+        }
+        if seen.insert(value.clone()) {
+            device_ids.push(value);
+        }
+    }
+    if device_ids.is_empty() {
+        return Err(ApiError::bad_request("ids 不能为空"));
+    }
+    if device_ids.len() > BATCH_POINTS_MAX_DEVICES {
+        return Err(ApiError::bad_request(format!(
+            "一次最多查询 {BATCH_POINTS_MAX_DEVICES} 台设备"
+        )));
+    }
+
+    let cfg = state.config.load_full();
+    let existing: HashSet<&str> = cfg
+        .devices
+        .as_ref()
+        .map(|devices| devices.iter().map(|d| d.id.as_str()).collect())
+        .unwrap_or_default();
+    let missing_device_ids = device_ids
+        .iter()
+        .filter(|id| !existing.contains(id.as_str()))
+        .cloned()
+        .collect();
+
+    // 一次展开并按 device_id 分组，避免为每台设备重新扫描全部点位。
+    let expanded = crate::web::config_apply::expand_points(&state, &cfg);
+    let mut by_device: std::collections::HashMap<String, Vec<PointConfig>> =
+        std::collections::HashMap::new();
+    for point in expanded {
+        if let Some(device_id) = point.device_id.clone() {
+            if existing.contains(device_id.as_str()) {
+                by_device.entry(device_id).or_default().push(point);
+            }
+        }
+    }
+    let mut items = Vec::new();
+    for device_id in &device_ids {
+        if let Some(mut points) = by_device.remove(device_id) {
+            items.append(&mut points);
+        }
+    }
+
+    Ok(Json(ApiResponse::ok(BatchPointsResponse {
+        items,
+        missing_device_ids,
+    })))
 }
 
 /// POST /api/devices/:id/points — 新增测点

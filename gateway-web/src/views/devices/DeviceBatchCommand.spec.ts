@@ -1,9 +1,12 @@
 ﻿// BatchCommand.vue 冒烟测试：批量读写命令是核心写操作页（向 4 步向导下发指令）。
 // mock 三个数据源（设备/点位/即时读写），验证挂载加载与向导骨架。
 import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { listDevices } from '@/api/acquisition/devices'
+import { listPointsBatch } from '@/api/acquisition/points'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import BatchCommand from './DeviceBatchCommand.vue'
+import type { PointConfig } from '@/api/types'
 
 // vi.hoisted：vi.mock 工厂被提升到文件顶部执行，工厂内直接引用顶层 const 会 TDZ 报错，
 // 必须用 vi.hoisted 让 mock 函数与 vi.mock 一起提升。
@@ -25,11 +28,19 @@ vi.mock('@/api/acquisition/devices', () => ({
   ]),
 }))
 
-vi.mock('@/api/acquisition/points', () => ({
-  listPoints: vi.fn(async (deviceId: string) => [{ id: `${deviceId}_p1`, name: '温度' }]),
-  readPointNow,
-  writePoints,
-}))
+vi.mock('@/api/acquisition/points', async () => {
+  const actual = await vi.importActual<typeof import('@/api/acquisition/points')>('@/api/acquisition/points')
+  return {
+    ...actual,
+    BATCH_POINTS_MAX_DEVICES: 200,
+    listPointsBatch: vi.fn(async (deviceIds: string[]) => ({
+      items: deviceIds.map((deviceId) => ({ id: `${deviceId}_p1`, name: '温度', device_id: deviceId })),
+      missingDeviceIds: [],
+    })),
+    readPointNow,
+    writePoints,
+  }
+})
 
 vi.mock('element-plus', async () => {
   const actual = await vi.importActual<typeof import('element-plus')>('element-plus')
@@ -65,18 +76,38 @@ describe('BatchCommand.vue 冒烟', () => {
     wrapper.unmount()
   })
 
-  it('listPoints 按设备逐个调用', async () => {
-    const { listPoints } = await import('@/api/acquisition/points')
+  it('listPointsBatch 一次加载全部设备，不再逐设备 N+1 请求', async () => {
+    const { listPointsBatch } = await import('@/api/acquisition/points')
     mount(BatchCommand)
     await settle()
 
-    expect(listPoints).toHaveBeenCalledWith('dev_1')
-    expect(listPoints).toHaveBeenCalledWith('dev_2')
+    expect(listPointsBatch).toHaveBeenCalledTimes(1)
+    expect(listPointsBatch).toHaveBeenCalledWith(['dev_1', 'dev_2'])
   })
 
-  it('单台设备点位加载失败：列出失败设备、阻止下一步，重试完整后可继续', async () => {
-    const { listPoints } = await import('@/api/acquisition/points')
-    vi.mocked(listPoints).mockRejectedValueOnce(new Error('设备离线'))
+  it('设备超过 200 台时按上限分批，而不是退回逐设备请求', async () => {
+    vi.mocked(listDevices).mockResolvedValueOnce(
+      Array.from({ length: 201 }, (_, i) => ({ id: `dev_${i}`, name: `设备${i}` })) as Awaited<ReturnType<typeof listDevices>>,
+    )
+    mount(BatchCommand)
+    await settle()
+
+    expect(listPointsBatch).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(listPointsBatch).mock.calls[0]![0]).toHaveLength(200)
+    expect(vi.mocked(listPointsBatch).mock.calls[1]![0]).toEqual(['dev_200'])
+  })
+
+  it('响应标记缺失设备：列出失败设备、阻止下一步，重试完整后可继续', async () => {
+    const { listPointsBatch } = await import('@/api/acquisition/points')
+    const item: Pick<PointConfig, 'id' | 'name' | 'device_id'> = {
+      id: 'dev_1_p1',
+      name: '温度',
+      device_id: 'dev_1',
+    }
+    vi.mocked(listPointsBatch).mockResolvedValueOnce({
+      items: [item as PointConfig],
+      missingDeviceIds: ['dev_2'],
+    })
     const wrapper = mount(BatchCommand)
     await settle()
 
@@ -85,7 +116,7 @@ describe('BatchCommand.vue 冒烟', () => {
 
     expect(wrapper.text()).toContain('目标清单不完整：1 台设备的点位加载失败')
     expect(wrapper.text()).toContain('温控器2')
-    expect(wrapper.text()).toContain('设备离线')
+    expect(wrapper.text()).toContain('设备不存在或已被删除')
 
     // 即使把成功设备的点位全部加入，也不能在失败设备未恢复时进入确认页。
     await wrapper.findAll('button').find((b) => b.text().includes('全部加入'))!.trigger('click')
@@ -99,6 +130,20 @@ describe('BatchCommand.vue 冒烟', () => {
     expect(wrapper.text()).toContain('已选目标 (1)')
     const retryNext = wrapper.findAll('button').find((b) => b.text().includes('下一步'))!
     expect(retryNext.attributes('disabled')).toBeUndefined()
+    wrapper.unmount()
+  })
+
+  it('批量点位请求失败：整批设备列为失败，避免把请求错误当成空点位', async () => {
+    const { listPointsBatch } = await import('@/api/acquisition/points')
+    vi.mocked(listPointsBatch).mockRejectedValueOnce(new Error('查询超时'))
+    const wrapper = mount(BatchCommand)
+    await settle()
+
+    await wrapper.findAll('button').find((b) => b.text().includes('下一步'))!.trigger('click')
+    await settle()
+    expect(wrapper.text()).toContain('目标清单不完整：2 台设备的点位加载失败')
+    expect(wrapper.text()).toContain('查询超时')
+    expect(wrapper.findAll('button').find((b) => b.text().includes('下一步'))!.attributes('disabled')).toBeDefined()
     wrapper.unmount()
   })
 

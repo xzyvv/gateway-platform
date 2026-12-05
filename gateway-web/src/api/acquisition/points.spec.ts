@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const { requestMock } = vi.hoisted(() => ({ requestMock: vi.fn() }))
 vi.mock('../index', () => ({ request: requestMock }))
 
-import { readPointNow, writePoints } from './points'
+import { listPointsBatch, readPointNow, writePoints } from './points'
 
 interface RequestConfig {
   url: string
@@ -18,6 +18,27 @@ function firstCallConfig(): RequestConfig {
 
 describe('points 写接口契约', () => {
   beforeEach(() => requestMock.mockReset())
+
+  it('批量点位查询把重复 ids 直接编码进 URL，并转换缺失设备字段', async () => {
+    requestMock.mockResolvedValue({
+      items: [{ id: 'p1', device_id: 'dev,1' }],
+      missing_device_ids: ['dev2'],
+    })
+    await expect(listPointsBatch(['dev,1', 'dev,1', 'dev2'])).resolves.toEqual({
+      items: [{ id: 'p1', device_id: 'dev,1' }],
+      missingDeviceIds: ['dev2'],
+    })
+
+    const cfg = firstCallConfig()
+    expect(cfg.method).toBe('GET')
+    expect(cfg.url).toBe('/api/devices/points?ids=dev%2C1&ids=dev2')
+    expect(cfg).not.toHaveProperty('params')
+  })
+
+  it('空设备列表不发请求', async () => {
+    await expect(listPointsBatch([])).resolves.toEqual({ items: [], missingDeviceIds: [] })
+    expect(requestMock).not.toHaveBeenCalled()
+  })
 
   // B2 统一写入口契约：所有写入（含单点）都走 POST /api/point-tools/write，
   // 请求体固定 { writes: [{ id, value }] }，单/批分发由后端按条数决定。

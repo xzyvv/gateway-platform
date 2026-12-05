@@ -253,6 +253,74 @@ async fn device_points_by_device() {
 }
 
 #[tokio::test]
+async fn device_points_batch_expands_templates_and_reports_missing_devices() {
+    let (state, app) = state_with_device().await;
+
+    // 重复 id 只展开一次；同时验证模板点位 dev1_p1 与显式点位 p1 都在结果中。
+    let body = call(
+        &app,
+        "GET",
+        "/api/devices/points?ids=dev1&ids=dev1&ids=nope",
+        None,
+    )
+    .await;
+    assert_eq!(body["code"], 0, "{body}");
+    let items = body["data"]["items"].as_array().expect("items 应为数组");
+    assert!(items.iter().any(|p| p["id"] == "p1"), "{body}");
+    assert!(items.iter().any(|p| p["id"] == "dev1_p1"), "{body}");
+    assert!(items.iter().all(|p| p["device_id"] == "dev1"), "{body}");
+    assert_eq!(body["data"]["missing_device_ids"], json!(["nope"]));
+
+    // 未知设备不能伪装成“0 个点位”；空 ids / 空项 / 超量请求均为参数错误。
+    for uri in [
+        "/api/devices/points?ids=",
+        "/api/devices/points?ids=dev1&ids=",
+        "/api/devices/points?ids=%20%20",
+    ] {
+        let (status, body) = call_status(&app, "GET", uri, None).await;
+        assert_eq!(status, 400, "{uri}: {body}");
+        assert_eq!(body["code"], 4000, "{uri}: {body}");
+    }
+
+    let too_many = (0..201)
+        .map(|i| format!("dev{i}"))
+        .map(|id| format!("ids={id}"))
+        .collect::<Vec<_>>()
+        .join("&");
+    let uri = format!("/api/devices/points?{too_many}");
+    let (status, body) = call_status(&app, "GET", &uri, None).await;
+    assert_eq!(status, 400, "{body}");
+    assert!(body["message"].as_str().unwrap_or_default().contains("200"));
+
+    // 含逗号的设备 id 也能作为独立参数传递，不依赖逗号分隔协议。
+    // 直接写入已加载配置，避免为这个边界再走一次完整 reload。
+    state.config.store(Arc::new({
+        let mut cfg = current_config(&state);
+        cfg.devices.as_mut().unwrap().push(
+            serde_json::from_value(json!({
+                "id": "dev,2", "name": "逗号设备", "template": "t1", "bus": "bus0",
+                "protocol": "modbus", "address": "2", "slave_id": 2, "interval": 10
+            }))
+            .expect("设备配置"),
+        );
+        cfg
+    }));
+    let (status, body) = call_status(
+        &app,
+        "GET",
+        "/api/devices/points?ids=dev%2C2&ids=dev%2C2",
+        None,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(body["data"]["missing_device_ids"], json!([]));
+
+    // 与单设备读接口保持相同的匿名读策略：默认允许，不引入新的写权限。
+    let (status, _) = call_anon(&app, "GET", "/api/devices/points?ids=dev1").await;
+    assert_eq!(status, 200);
+}
+
+#[tokio::test]
 async fn buses_paused_list() {
     let (_state, app) = state_with_device().await;
 

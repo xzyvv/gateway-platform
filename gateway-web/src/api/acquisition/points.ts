@@ -19,7 +19,37 @@ export type PointPayload = Partial<PointConfig> & {
 
 /** 获取指定设备的点位列表 */
 export function listPoints(deviceId: string): Promise<PointConfig[]> {
-  return request<PointConfig[]>({ url: `/api/devices/${deviceId}/points`, method: 'GET' })
+  return request<PointConfig[]>({ url: `/api/devices/${encodeURIComponent(deviceId)}/points`, method: 'GET' })
+}
+
+/** 批量点位查询单次最大设备数，与后端 BATCH_POINTS_MAX_DEVICES 对齐。 */
+export const BATCH_POINTS_MAX_DEVICES = 200
+
+export interface BatchPointsResult {
+  /** 按请求设备顺序返回的展开点位（包含模板设备点位）。 */
+  items: PointConfig[]
+  /** 不存在的设备 id；调用方必须将其视为加载失败，不能当成空点位设备。 */
+  missingDeviceIds: string[]
+}
+
+/**
+ * 一次查询多台设备的点位，消除批量命令页的 N+1 请求。
+ *
+ * `ids` 在内部去重，每个值单独编码为重复 query 参数。查询串直接放进 URL，
+ * 因为 Tauri 转发适配器只透传 `config.url`，不会展开 axios `params`。
+ * 超过上限时由调用方分批。
+ */
+export function listPointsBatch(deviceIds: string[]): Promise<BatchPointsResult> {
+  const ids = [...new Set(deviceIds)]
+  if (!ids.length) return Promise.resolve({ items: [], missingDeviceIds: [] })
+  const query = ids.map((id) => `ids=${encodeURIComponent(id)}`).join('&')
+  return request<{ items: PointConfig[]; missing_device_ids: string[] }>({
+    url: `/api/devices/points?${query}`,
+    method: 'GET',
+  }).then((res) => ({
+    items: res.items,
+    missingDeviceIds: res.missing_device_ids,
+  }))
 }
 
 /**

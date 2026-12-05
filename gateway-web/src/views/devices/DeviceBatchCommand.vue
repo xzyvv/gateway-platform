@@ -196,7 +196,7 @@ import { VideoPlay, Right, Close, Delete, DArrowRight, Loading, QuestionFilled }
 import type { ColumnDef } from '@/components/DataTable.vue'
 import EmptyState from '@/components/EmptyState.vue'
 import { listDevices } from '@/api/acquisition/devices'
-import { listPoints } from '@/api/acquisition/points'
+import { BATCH_POINTS_MAX_DEVICES, listPointsBatch } from '@/api/acquisition/points'
 import { useReadPointNow } from '@/composables/data/useReadPointNow'
 import { usePointWrite } from '@/composables/data/usePointWrite'
 import { timeColumn } from '@/composables/core/commonColumns'
@@ -318,40 +318,61 @@ async function load() {
   try {
     const devs = await listDevices()
     if (seq !== loadSeq) return
-    // 并行拉取每台设备的**全部**点位。批量命令的价值就是一次覆盖几十上百个点位，
-    // 旧实现用 slice(0, 5) 只取前 5 个且界面无提示，会让执行结果与实际目标不符。
-    const outcomes = await Promise.allSettled(devs.map(async (d) => {
-      const pts = await listPoints(d.id)
-      return {
-        deviceId: d.id,
-        deviceName: d.name || d.id,
-        points: pts.map((p): BatchTarget => ({
-          deviceId: d.id,
-          deviceName: d.name || d.id,
-          pointId: p.id,
-          pointName: p.name || p.id,
-        })),
-      }
+    const deviceById = new Map(devs.map((d) => [d.id, d]))
+    const points: BatchTarget[] = []
+    const failures: Array<{ deviceId: string; deviceName: string; error: string }> = []
+    const failedDeviceIds = new Set<string>()
+
+    // 每批最多 200 台设备，把 N 次点位请求降为 ceil(N/200) 次；批次之间并行。
+    // 任一批次请求失败时，不猜测具体坏在哪台设备，整批都列为失败并阻止继续。
+    const batches: Array<typeof devs> = []
+    for (let i = 0; i < devs.length; i += BATCH_POINTS_MAX_DEVICES) {
+      batches.push(devs.slice(i, i + BATCH_POINTS_MAX_DEVICES))
+    }
+    const outcomes = await Promise.allSettled(batches.map(async (batch) => {
+      const res = await listPointsBatch(batch.map((d) => d.id))
+      return { batch, res }
     }))
     if (seq !== loadSeq) return
 
-    const points: BatchTarget[] = []
-    const failures: Array<{ deviceId: string; deviceName: string; error: string }> = []
     outcomes.forEach((outcome, i) => {
-      const d = devs[i]!
-      const deviceName = d.name || d.id
-      if (outcome.status === 'fulfilled') {
-        points.push(...outcome.value.points)
-      } else {
+      const batch = batches[i]!
+      if (outcome.status === 'rejected') {
+        const error = extractErrorMessage(outcome.reason)
+        for (const d of batch) {
+          failedDeviceIds.add(d.id)
+          failures.push({ deviceId: d.id, deviceName: d.name || d.id, error })
+        }
+        return
+      }
+
+      const { res } = outcome.value
+      const batchIds = new Set(batch.map((d) => d.id))
+      for (const id of res.missingDeviceIds.filter((id) => batchIds.has(id))) {
+        const d = deviceById.get(id)
+        failedDeviceIds.add(id)
         failures.push({
-          deviceId: d.id,
-          deviceName,
-          error: extractErrorMessage(outcome.reason),
+          deviceId: id,
+          deviceName: d?.name || id,
+          error: '设备不存在或已被删除，请刷新设备清单后重试',
+        })
+      }
+      for (const p of res.items) {
+        const pointDeviceId = p.device_id
+        if (!pointDeviceId || !batchIds.has(pointDeviceId) || failedDeviceIds.has(pointDeviceId)) continue
+        const d = deviceById.get(pointDeviceId)
+        points.push({
+          deviceId: pointDeviceId,
+          deviceName: d?.name || pointDeviceId,
+          pointId: p.id,
+          pointName: p.name || p.id,
         })
       }
     })
+    // 同一设备若在异常响应中重复出现，只显示一条失败明细。
+    const uniqueFailures = [...new Map(failures.map((f) => [f.deviceId, f])).values()]
     availablePoints.value = points
-    loadFailures.value = failures
+    loadFailures.value = uniqueFailures
     // 重试后点位可能已被删除；只清理确实不在最新清单里的已选目标。
     const availableIds = new Set(points.map((p) => `${p.deviceId}::${p.pointId}`))
     targets.value = targets.value.filter((t) => availableIds.has(`${t.deviceId}::${t.pointId}`))
