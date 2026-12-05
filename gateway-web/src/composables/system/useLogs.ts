@@ -2,12 +2,9 @@ import { ref, shallowRef, triggerRef, computed, watch, onMounted, onUnmounted, n
 import { ElMessage } from 'element-plus'
 import { GatewayWebSocket } from '@/utils/websocket'
 import { useWebsocketStore } from '@/stores/websocket'
-import { diagnosticsExec } from '@/api/diagnostics/raw'
 import { useWebhook } from '@/composables/uplink/useWebhook'
-import { precheckCommand, QUICK_DIAGNOSTIC_COMMANDS } from '@/utils/diagnosticsCommands'
 import { useVirtualLogs } from './useVirtualLogs'
 import { triggerDownload } from '@/utils/csv/exportCsv'
-import { copyText } from '@/utils/ui/clipboard'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
 
 interface LogItem { id: number; text: string }
@@ -29,12 +26,6 @@ const LEVEL_REGEX = {
   debug: /\b(DEBUG|TRACE)\b/i,
 }
 
-/** 常用诊断命令快捷按钮
- *  B2 修复：替换为后端白名单子集（见 utils/diagnosticsCommands），下拉与
- *  自由输入共用同一预校验逻辑，避免出现"点了快捷按钮但被后端拒"的 UX 撕裂。
- */
-const QUICK_COMMANDS: ReadonlyArray<string> = QUICK_DIAGNOSTIC_COMMANDS
-
 const MAX_LOGS = 1000
 const FLUSH_INTERVAL = 200
 const BATCH_SIZE = 50
@@ -47,8 +38,11 @@ const VIRTUAL_THRESHOLD = 200
  * Logs 页面数据层封装
  *
  * 把 Logs.vue 中的日志接收（WebSocket + 缓冲队列 + 级别筛选 + 关键词高亮）、
- * 告警规则、诊断命令（自定义/快捷）、暂停/清空/导出、回到底部、生命周期等
- * 全部集中到一个 composable，主组件只剩 template。
+ * 告警规则、暂停/清空/导出、回到底部、生命周期等全部集中到一个 composable，
+ * 主组件只剩 template。
+ *
+ * 诊断命令已移出：见 views/system/maintenance/DiagnosticConsole.vue
+ * （日志页对所有角色开放，命令执行是高危能力，不该摆在普通查看路径上）。
  */
 export function useLogs() {
   const wsStore = useWebsocketStore()
@@ -108,21 +102,9 @@ export function useLogs() {
     }
   }
 
-  const command = ref('')
-  const cmdOutput = ref('')
-  const cmdLoading = ref(false)
   const atBottom = ref(true)
   const activeLevel = ref('all')
   const { isUnmounted } = useUnmountedGuard()
-
-  // B2 修复：响应式预校验结果——command 一变即重算，UI 可在用户输入时即时提示。
-  const cmdPrecheck = computed(() =>
-    command.value.trim() ? precheckCommand(command.value) : null,
-  )
-
-  watch(command, () => {
-    cmdOutput.value = ''
-  })
 
   const filteredLogs = computed(() => {
     let result = logs.value
@@ -265,40 +247,6 @@ export function useLogs() {
     })
   }
 
-  async function execCommand() {
-    if (!command.value.trim()) return
-    // B2 修复：前端先做白名单预校验，给用户即时反馈。后端仍会兜底拒非白名单命令。
-    const precheck = precheckCommand(command.value)
-    if (!precheck.ok) {
-      cmdOutput.value = ''
-      ElMessage.error(precheck.error ?? '命令校验失败')
-      return
-    }
-    cmdLoading.value = true
-    try {
-      const resp = await diagnosticsExec(command.value.trim())
-      if (isUnmounted()) return
-      cmdOutput.value = resp.output
-    } catch {
-      // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示
-      ElMessage.error('命令执行失败，请稍后重试')
-    } finally {
-      if (!isUnmounted()) cmdLoading.value = false
-    }
-  }
-
-  function runQuick(c: string) {
-    command.value = c
-    execCommand()
-  }
-
-  async function copyOutput() {
-    if (!cmdOutput.value) return
-    // 统一走 utils/clipboard（含非安全上下文的 execCommand 回退）：
-    // 诊断命令输出常要贴给研发，假成功会让人贴出空内容
-    await copyText(cmdOutput.value, '已复制到剪贴板')
-  }
-
   let ws: GatewayWebSocket | null = null
 
   watch(filter, () => {
@@ -335,17 +283,17 @@ export function useLogs() {
   return {
     // state
     connected, reconnectAttempts, paused, logs, filter, logBox,
-    alertKeywords, alertCount, command, cmdOutput, cmdLoading, atBottom, activeLevel,
+    alertKeywords, alertCount, atBottom, activeLevel,
     // computed
-    filteredLogs, cmdPrecheck,
+    filteredLogs,
     // 虚拟滚动（行数 ≤ 阈值时 renderItems === filteredLogs、pads 为 0）
     renderItems, topPad, bottomPad, virtualEnabled,
     // constants
-    levels: LEVEL_BUTTONS, quickCommands: QUICK_COMMANDS,
+    levels: LEVEL_BUTTONS,
     // helpers
     logLevelClass, highlightLine, escapeHtml,
     // actions
     updateAlertRules, clearLogs, exportLogs, togglePause,
-    onScroll, scrollToBottom, execCommand, runQuick, copyOutput,
+    onScroll, scrollToBottom,
   }
 }

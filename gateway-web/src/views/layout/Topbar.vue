@@ -111,35 +111,11 @@
       </el-tooltip>
       <!-- WS 连接状态徽章：仅重连中/断开时显示（已连接时完全隐藏，避免顶栏冗余） -->
       <WsStatusBadge />
-      <el-dropdown
-        v-if="isDev"
-        trigger="click"
-        @command="onTierCmd"
-        class="tier-switcher"
-      >
-        <el-button text :title="`当前档位：${tierDisplayLabel}（${TIER_DESCRIPTION[tier.current]}）`" class="tier-btn">
-          <el-icon><Trophy /></el-icon>
-          <span class="tier-label">{{ tierDisplayLabel }}</span>
-          <el-icon class="el-icon--right"><ArrowDown /></el-icon>
-        </el-button>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item
-              v-for="t in tierOptions"
-              :key="t"
-              :command="'tier:' + t"
-              :disabled="t === tier.current"
-            >
-              <el-icon><component :is="t === 'ultra' ? StarFilled : (t === 'pro' ? Medal : GoldMedal)" /></el-icon>
-              {{ TIER_LABEL[t] }} <span class="tier-hint">{{ TIER_DESCRIPTION[t] }}</span>
-            </el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown>
-      <!-- License 状态徽章（生产模式，§11.2：ok 绿 / expiring 黄 / 降级红）；点击打开授权管理。
-           用「钥匙」图标而非绿点：左侧健康徽章已用圆点表示在线状态，两个绿点并排会让人以为重复。 -->
+      <!-- License 状态徽章（§11.2：ok 绿 / expiring 黄 / 降级红）；点击打开授权管理。
+           用「钥匙」图标而非绿点：左侧健康徽章已用圆点表示在线状态，两个绿点并排会让人以为重复。
+           原 DEV 档位切换器已移除：v2.0 起档位只约束点位配额、不再门控任何功能，
+           留着它只会让徽章显示一个网关并不具备的档位。 -->
       <div
-        v-else
         class="health-badge license-badge"
         :class="licenseBadgeClass"
         :title="licenseBadgeTitle"
@@ -169,9 +145,6 @@
             <el-dropdown-item command="open-license">
               <el-icon><Key /></el-icon> 授权管理
             </el-dropdown-item>
-            <el-dropdown-item command="request-monitor">
-              <el-icon><Monitor /></el-icon> 请求监视器
-            </el-dropdown-item>
             <!-- 现场支持闭环：把版本/健康/设备探测/近期错误打包发给厂商 -->
             <el-dropdown-item command="diagnostic">
               <el-icon><Document /></el-icon> 导出诊断报告
@@ -191,22 +164,26 @@
  * Layout 顶栏
  *
  * 负责：折叠按钮 + 面包屑 + 网关切换 dropdown + 时钟 + 主题切换 + 表格密度
- *       + 健康徽章 + DEV tier dropdown + License 徽章（点击打开授权管理）
- *       + 用户菜单（修改密码/授权管理/请求监视器/诊断报告/退出）
+ *       + 健康徽章 + License 徽章（点击打开授权管理）
+ *       + 用户菜单（修改密码/授权管理/诊断报告/退出）
  *
  * 通过 props 接受外部状态/方法（clock / gatewaySwitcher），
- * 业务行为通过 emits 上交父组件处理（折叠、退出、tier 切换 等副作用逻辑留在 Layout）。
+ * 业务行为通过 emits 上交父组件处理（折叠、退出等副作用逻辑留在 Layout）。
+ *
+ * 已移除的入口：
+ *  - DEV 档位切换器：v2.0 起档位只约束点位配额，不再门控功能，留着只会显示假档位；
+ *  - 用户菜单「请求监视器」：开发期能力，保留 Ctrl+Shift+M 快捷键即可，不必占菜单项。
  */
 import { computed, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import {
   Search, Fold, Expand, Connection, ArrowDown, Clock, Sunny, Moon,
-  User, Lock, SwitchButton, Plus, Trophy, GoldMedal, Medal, StarFilled, Key, Grid, Monitor, Document,
+  User, Lock, SwitchButton, Plus, Key, Grid, Monitor, Document,
   WarningFilled,
   Menu as MenuIcon,
 } from '@element-plus/icons-vue'
-import { useTierStore, TIER_LABEL, TIER_DESCRIPTION, type Tier } from '../../stores/tier'
+import { useTierStore, TIER_LABEL } from '../../stores/tier'
 import { useTableDensity } from '@/composables/core/useTablePrefs'
 import NotificationCenter from '@/views/layout/NotificationCenter.vue'
 import WsStatusBadge from '@/views/layout/WsStatusBadge.vue'
@@ -241,11 +218,9 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'toggle-collapse'): void
   (e: 'open-license'): void
-  (e: 'open-request-monitor'): void
   (e: 'open-security'): void
   (e: 'logout'): void
   (e: 'change-password'): void
-  (e: 'tier-change', tier: Tier): void
   (e: 'open-health-detail'): void
   (e: 'diagnostic-report'): void
 }>()
@@ -320,13 +295,10 @@ const hasInflight = computed(() => inflightCount.value > 0)
 const offInflight = onInflightCountChange((n) => { inflightCount.value = n })
 onUnmounted(offInflight)
 
-const isDev = import.meta.env.DEV
-const tierOptions: Tier[] = ['core', 'standard', 'pro', 'ultra']
-
 /** 可选数组 prop 在模板里直接 .length 会在未传时抛错，统一兜底为空数组 */
 const securityItems = computed(() => props.securityWarnings ?? [])
 
-// ===== License 状态徽章（生产模式渲染，§11.2）=====
+// ===== License 状态徽章（§11.2）=====
 // 状态色语义：ok=绿（正常档位）、expiring=黄（临期提醒）、其余失效态=红（降级警示）
 const LICENSE_DEGRADED_TEXT: Partial<Record<string, string>> = {
   expired: '授权已过期',
@@ -406,16 +378,7 @@ function onUserCmd(cmd: string) {
   if (cmd === 'logout') emit('logout')
   else if (cmd === 'change-password') emit('change-password')
   else if (cmd === 'open-license') emit('open-license')
-  else if (cmd === 'request-monitor') emit('open-request-monitor')
   else if (cmd === 'diagnostic') emit('diagnostic-report')
-}
-
-function onTierCmd(cmd: string) {
-  if (!isDev) return
-  if (cmd.startsWith('tier:')) {
-    const next = cmd.slice(5) as Tier
-    emit('tier-change', next)
-  }
 }
 
 /** 网关断连态建议操作下拉（retry / switch / abort / details） */

@@ -47,6 +47,17 @@
   .dash-sub { white-space: normal; }
 }
 
+/* 异常入口条：清单本体已收敛到「系统 › 日志与审计 › 当前异常」，
+   总览只给一行结论 + 跳转，不再重复渲染条目列表。 */
+.attention-entry :deep(.el-alert__title) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.attention-entry-text { font-size: 0.8125rem; }
+.attention-entry-more { font-size: 0.8125rem; padding: 0; height: auto; }
+
 /* 全局汇总概览 */
 .summary-row { margin-bottom: 4px; }
 
@@ -650,8 +661,7 @@ html.dark .sum-c6 .sum-ic { background: rgba(var(--color-accent-rgb), .18); }
   .sum-ic { width: 34px; height: 34px; font-size: 1.0625rem; }
   .sum-val { font-size: 1.375rem; }
 
-  .attention-card :deep(.el-card__header) { padding: 8px 14px; }
-  .attention-card :deep(.el-card__body) { padding: 10px 14px; }
+  .attention-entry { padding: 6px 12px; }
 
   .dash-footer { margin-top: 0; padding: 4px 2px 0; }
 
@@ -665,8 +675,7 @@ html.dark .sum-c6 .sum-ic { background: rgba(var(--color-accent-rgb), .18); }
   .security-notice ~ .route-page .dashboard { gap: 6px; }
   .security-notice ~ .route-page .sum-card { padding: 8px 12px; }
   .security-notice ~ .route-page .dash-footer { padding: 0 2px; }
-  .security-notice ~ .route-page .attention-card :deep(.el-card__header),
+  .security-notice ~ .route-page .attention-entry { padding: 4px 12px; }
   .security-notice ~ .route-page .lower-row :deep(.el-card__header) { padding: 6px 14px; }
-  .security-notice ~ .route-page .attention-card :deep(.el-card__body),
   .security-notice ~ .route-page .lower-row :deep(.el-card__body) { padding: 6px 14px; }
 }

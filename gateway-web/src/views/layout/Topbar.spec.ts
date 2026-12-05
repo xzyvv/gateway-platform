@@ -143,16 +143,14 @@ describe('Topbar', () => {
     expect(wrapper.find('.gateway-switcher').exists()).toBe(false)
   })
 
-  it('默认（vitest 视为 dev）渲染 tier 切换器', () => {
+  it('不再渲染 DEV 档位切换器（v2.0 起档位不门控任何功能）', () => {
     const { wrapper } = setup()
-    // vitest 环境下 import.meta.env.DEV=true，tier 切换器可见
-    expect(wrapper.find('.tier-switcher').exists()).toBe(true)
+    expect(wrapper.find('.tier-switcher').exists()).toBe(false)
   })
 
-  it('DEV 模式下不渲染 license 徽章（生产专用，v-else 分支）', () => {
+  it('license 徽章在所有构建下都渲染（档位切换器移除后不再有 v-else 分支）', () => {
     const { wrapper } = setup()
-    // DEV 走 tier 切换器分支；license 徽章仅生产构建渲染（E2E 生产构建验证）
-    expect(wrapper.find('.license-badge').exists()).toBe(false)
+    expect(wrapper.find('.license-badge').exists()).toBe(true)
   })
 
   it('用户菜单触发 logout / change-password 上交事件', async () => {

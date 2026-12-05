@@ -1,7 +1,7 @@
 <template>
   <el-card shadow="never" class="section-card attention-card">
     <template #header>
-      <SectionHeader title="需要关注" icon="Warning">
+      <SectionHeader title="当前异常" icon="Warning">
         <template #extra>
           <el-tag v-if="errorCount" type="danger" effect="dark" round size="small" class="sev-badge">
             {{ errorCount }} 项异常
@@ -41,11 +41,14 @@
 
 <script setup lang="ts">
 /**
- * 仪表盘异常聚合入口。
+ * 异常聚合清单。
  *
  * 承接 useHealthSignals 的派生结果：把「哪几处异常」压成一屏，每条直接给出
  * 处理页路由。相比原来的 6 张只读汇总卡片，工程师不需要再自己判断该进哪个
  * 诊断页。无异常时显式给出「一切正常」，避免把空白误读成数据没加载出来。
+ *
+ * 收敛后只挂在「系统 › 日志与审计 › 当前异常」（views/system/logs/AttentionBoard.vue），
+ * 运行总览只保留一行结论 + 入口，不再重复渲染清单。
  */
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'

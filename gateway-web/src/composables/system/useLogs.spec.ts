@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { defineComponent, h, nextTick } from 'vue'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount } from '@vue/test-utils'
 import { ElMessage } from 'element-plus'
 
 interface FakeWs {
@@ -87,7 +87,7 @@ describe('useLogs', () => {
     clickSpy.mockRestore()
   })
 
-  it('初始状态与常量：日志/筛选/告警为空，级别与快捷命令就绪', () => {
+  it('初始状态与常量：日志/筛选/告警为空，级别按钮就绪', () => {
     const { api } = harness()
     expect(api.logs.value).toEqual([])
     expect(api.paused.value).toBe(false)
@@ -96,7 +96,6 @@ describe('useLogs', () => {
     expect(api.alertCount.value).toBe(0)
     expect(api.connected.value).toBe(false)
     expect(api.levels).toHaveLength(5)
-    expect(api.quickCommands).toContain('df -h')
   })
 
   it('单条日志进入缓冲队列，200ms 后 flush', () => {
@@ -255,32 +254,7 @@ describe('useLogs', () => {
     expect(api.logs.value).toHaveLength(0)
   })
 
-  it('execCommand / runQuick 调用诊断命令接口', async () => {
-    const { api } = harness()
-    m.diagnosticsExec.mockResolvedValue({ output: 'out' })
-    await api.execCommand()
-    expect(m.diagnosticsExec).not.toHaveBeenCalled()
-
-    // B2 修复：ls 不在白名单（前端 precheck 拦截，不再打到后端）
-    api.command.value = 'ls -l'
-    await api.execCommand()
-    expect(m.diagnosticsExec).not.toHaveBeenCalled()
-    expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('白名单'))
-
-    // 改用白名单内的命令
-    api.command.value = 'df -h'
-    await api.execCommand()
-    expect(m.diagnosticsExec).toHaveBeenCalledWith('df -h')
-    expect(api.cmdOutput.value).toBe('out')
-    expect(api.cmdLoading.value).toBe(false)
-
-    api.runQuick('uptime')
-    expect(api.command.value).toBe('uptime')
-    await flushPromises()
-    expect(m.diagnosticsExec).toHaveBeenCalledWith('uptime')
-  })
-
-  it('exportLogs / copyOutput 空态与正常路径', async () => {
+  it('exportLogs 空态与正常路径', async () => {
     vi.useFakeTimers()
     const { api } = harness()
     api.exportLogs()
@@ -290,14 +264,6 @@ describe('useLogs', () => {
     vi.advanceTimersByTime(200)
     api.exportLogs()
     expect(ElMessage.success).toHaveBeenCalledWith('已导出 1 条日志')
-
-    api.cmdOutput.value = 'result'
-    Object.defineProperty(navigator, 'clipboard', {
-      value: { writeText: vi.fn().mockResolvedValue(undefined) },
-      configurable: true,
-    })
-    await api.copyOutput()
-    expect(ElMessage.success).toHaveBeenCalledWith('已复制到剪贴板')
   })
 
   it('挂载订阅 / 卸载取消订阅并关闭连接', () => {

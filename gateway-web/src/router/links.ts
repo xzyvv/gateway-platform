@@ -11,7 +11,6 @@ export const ROUTE_NAMES = {
   realtime: 'RealtimeMonitor',
   devices: 'DeviceHub',
   points: 'PointHub',
-  tester: 'TesterHub',
   console: 'ProtocolConsoleHub',
   data: 'DataPipelineHub',
   uplink: 'UplinkHub',
@@ -60,6 +59,9 @@ export const SUB_TABS = {
   configHealth: 'config-health',
   protocolConvert: 'protocol-convert',
   auditLog: 'audit-log',
+  /** 日志与审计页的三个分段；异常清单已收敛到该页 */
+  attention: 'attention',
+  realtimeLogs: 'realtime',
 } as const
 
 export const TOOLS = {
@@ -160,11 +162,26 @@ export function debugWizardLink(session: ObjectSessionQuery = {}): RouteLocation
   )
 }
 
+/**
+ * 日志与审计：用设备/点位 ID 作为关键词过滤，级别默认 error。
+ * 日志正文未必包含结构化字段，因此关键词是现有能力下最稳妥的定位方式。
+ *
+ * 显式落到「实时日志」分段：该页默认分段已改为「当前异常」，
+ * 带关键词的深链若不指定 sub 会停在异常清单上，过滤条件就白带了。
+ */
 export function logsLink(options: { device?: string; point?: string; level?: string } = {}): RouteLocationRaw {
   const keyword = (options.point || options.device || '').trim()
   return coreLocation(ROUTE_NAMES.system, TABS.logs, {
+    [QUERY_KEYS.sub]: SUB_TABS.realtimeLogs,
     [QUERY_KEYS.filter]: keyword,
     [QUERY_KEYS.level]: options.level,
+  })
+}
+
+/** 当前异常：告警收敛后异常清单的唯一入口（总览与顶栏徽章都跳这里）。 */
+export function attentionLink(): RouteLocationRaw {
+  return coreLocation(ROUTE_NAMES.system, TABS.logs, {
+    [QUERY_KEYS.sub]: SUB_TABS.attention,
   })
 }
 

@@ -89,8 +89,22 @@
       </el-col>
     </el-row>
 
-    <!-- 异常聚合：把「哪几处不对」压成一屏，每条直达处理页 -->
-    <AttentionPanel v-if="isVisible('attention')" :signals="healthSignals" />
+    <!-- 异常聚合已收敛到「系统 › 日志与审计 › 当前异常」：总览只留一行结论 + 入口，
+         不再重复渲染清单（同一份信号在两页各画一遍，等于让用户比对两个可能不一致的列表）。 -->
+    <el-alert
+      v-if="isVisible('attention')"
+      class="attention-entry"
+      :type="healthSignals.length ? (errorSignalCount ? 'error' : 'warning') : 'success'"
+      :closable="false"
+      show-icon
+    >
+      <template #title>
+        <span class="attention-entry-text">{{ attentionSummary }}</span>
+        <el-button link type="primary" class="attention-entry-more" @click="$router.push(attentionLink())">
+          {{ healthSignals.length ? '查看并处理' : '查看异常清单' }}
+        </el-button>
+      </template>
+    </el-alert>
 
     <!-- 版本信息降级为页脚：它不是日常判断依据，不该占一张卡片的视觉重量 -->
     <footer class="dash-footer">
@@ -146,7 +160,7 @@ import { ElSwitch } from 'element-plus'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import type { DashboardSection } from '@/composables/dashboard/useDashboardLayout'
 import { useDashboardData } from '@/composables/dashboard/useDashboardData'
-import AttentionPanel from '@/components/overview/AttentionPanel.vue'
+import { attentionLink } from '@/router/links'
 import DashboardSkeleton from '@/components/overview/DashboardSkeleton.vue'
 import DeviceSummary from '@/components/overview/DeviceSummary.vue'
 import HealthStatus from './HealthStatus.vue'
@@ -189,6 +203,20 @@ const layoutColumns: ColumnDef<DashboardSection>[] = [
       }),
   },
 ]
+
+// ===== 异常入口条（清单本体已收敛到「系统 › 日志与审计 › 当前异常」）=====
+const errorSignalCount = computed(
+  () => healthSignals.value.filter((s) => s.severity === 'error').length,
+)
+/** 一行结论：先说有没有问题、几条，再给入口；具体条目不在总览重复展开 */
+const attentionSummary = computed(() => {
+  const total = healthSignals.value.length
+  if (!total) return '当前无异常：组件在线、资源占用与采集队列均在阈值内'
+  if (errorSignalCount.value) {
+    return `有 ${errorSignalCount.value} 项异常、${total - errorSignalCount.value} 项提醒待处理`
+  }
+  return `有 ${total} 项提醒待处理`
+})
 </script>
 
 <style scoped src="./Overview.css"></style>

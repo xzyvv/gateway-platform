@@ -73,7 +73,7 @@
             当前过滤条件下没有日志，清空关键词或切回「全部」级别试试
           </span>
           <span v-else>
-            暂无日志：网关只在新事件发生时推送，此处空白通常表示服务运行平稳；可用下方诊断命令确认进程状态
+            暂无日志：网关只在新事件发生时推送，此处空白通常表示服务运行平稳
           </span>
         </div>
       </div>
@@ -85,34 +85,6 @@
       <!-- 读屏专用播报区（视觉隐藏）：ERROR 新增时 polite 播报，不打断当前朗读 -->
       <div class="sr-only" role="status" aria-live="polite">{{ errorAnnouncement }}</div>
     </el-card>
-
-    <el-card shadow="never" class="section-card">
-      <template #header>
-        <SectionHeader title="诊断命令" icon="Tools" />
-      </template>
-      <div class="quick-cmds">
-        <span class="quick-cmds-label">常用命令：</span>
-        <el-button v-for="c in quickCommands" :key="c" size="small" plain type="primary" :loading="cmdLoading && command === c" @click="runQuick(c)">{{ c }}</el-button>
-      </div>
-      <el-input v-model="command" placeholder="输入命令（如: df -h, free -m, uptime）" aria-label="执行命令" clearable @keyup.enter="execCommand" class="cmd-input">
-        <template #append>
-          <el-button type="primary" :loading="cmdLoading" :disabled="!command.trim()" @click="execCommand">
-            <el-icon><Right /></el-icon> 执行
-          </el-button>
-        </template>
-      </el-input>
-      <!-- B2 修复：实时显示预校验结果，让用户在按下"执行"前就能看到是否被白名单拒 -->
-      <div v-if="command.trim() && cmdPrecheck && !cmdPrecheck.ok" class="cmd-precheck-error">
-        <el-icon><Warning /></el-icon>
-        <span>{{ cmdPrecheck.error }}</span>
-      </div>
-      <div v-if="cmdOutput" class="cmd-output-wrap">
-        <el-button size="small" plain class="cmd-copy-btn" @click="copyOutput">
-          <el-icon><CopyDocument /></el-icon> 复制
-        </el-button>
-        <pre class="cmd-output">{{ cmdOutput }}</pre>
-      </div>
-    </el-card>
   </div>
 </template>
 
@@ -123,13 +95,13 @@ import { useQueryState } from '@/composables/core/useQueryState'
 
 const {
   connected, reconnectAttempts, paused, logs, filter,
-  alertKeywords, alertCount, command, cmdOutput, cmdLoading, atBottom, activeLevel,
-  filteredLogs, cmdPrecheck,
+  alertKeywords, alertCount, atBottom, activeLevel,
+  filteredLogs,
   logBox, renderItems, topPad, bottomPad,
-  levels, quickCommands,
+  levels,
   logLevelClass, highlightLine,
   updateAlertRules, clearLogs, exportLogs, togglePause,
-  onScroll, scrollToBottom, execCommand, runQuick, copyOutput,
+  onScroll, scrollToBottom,
 } = useLogs()
 
 // 告警关键词属于低频提醒设置，默认收起；外部深链仍可通过已保存的关键词看到角标。

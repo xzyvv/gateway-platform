@@ -29,13 +29,18 @@ const navIndex: NavIndexItem[] = [
   // 命名统一：菜单分组叫「数据流水」，页签叫「历史数据」，此处以「历史数据」为主名、
   // 「数据流水」为别名，两者都能搜到（此前只有 alias 方向，搜「数据流水」才命中）。
   { id: 'nav-history', title: '历史数据', alias: '数据流水', icon: Histogram, target: '/data?tab=history' },
-  { id: 'nav-logs', title: '运行日志', alias: '实时日志 日志与审计', icon: Document, target: '/system?tab=logs' },
+  // 日志页默认分段已改为「当前异常」，运行日志需显式落分段
+  { id: 'nav-logs', title: '运行日志', alias: '实时日志', icon: Document, target: '/system?tab=logs&sub=realtime' },
+  // 异常清单从运行总览收敛到此，是该页签的默认分段，故用裸 ?tab=logs；
+  // 「需要关注」是收敛前的面板名，「日志与审计」是页签名，都保留为别名
+  { id: 'nav-attention', title: '当前异常', alias: '需要关注 异常清单 告警 日志与审计', icon: FirstAidKit, target: '/system?tab=logs' },
+  // 诊断命令从实时日志页移到自动化（该页签限管理员）
+  { id: 'nav-diagnostic-console', title: '诊断命令', icon: Tools, target: '/system?tab=scheduled-tasks&sub=diagnostic-console' },
   { id: 'nav-system', title: '系统设置', alias: '网关信息', icon: InfoFilled, target: '/system' },
   { id: 'nav-ota', title: '固件升级', alias: '固件与证书', icon: Upload, target: '/system?tab=ota' },
-  { id: 'nav-tester', title: '点位读写', alias: '读写测试', icon: Operation, target: '/acquisition/tester' },
-  // 第三阶段 C1：原「协议扫描 / 协议仿真 / 报文调试」三个 Hub 合并为统一「协议调试台」，
-  // 汇总入口只保留这一条；旧叫法登记为别名，按老名字搜索仍能命中
-  { id: 'nav-protocol-console', title: '协议调试台', alias: '协议工具 协议扫描 协议仿真 报文调试', subtitle: '扫描 / 报文 / 模拟一站式调试，先选总线目标再选动作', icon: Tools, target: '/acquisition/console' },
+  { id: 'nav-tester', title: '点位读写', alias: '读写测试 单点读写', icon: Operation, target: '/acquisition/console?tab=tester' },
+  // 采集域只保留一个一级入口；协议调试台等旧名保留为搜索别名。
+  { id: 'nav-protocol-console', title: '采集调试', alias: '协议调试台 协议工具 协议扫描 协议仿真 报文调试', subtitle: '点位读写、扫描、报文与模拟一站式调试，先选顶部目标再选动作', icon: Tools, target: '/acquisition/console' },
   // C3：按协议与症状编排的引导式排查，面向新人与现场应急
   { id: 'nav-debug-wizard', title: '现场调试向导', alias: '排查向导 调试向导 读不到数', subtitle: '按协议与症状按顺序执行检查项，可自动检查总线 / 健康 / 设备', icon: Compass, target: '/acquisition/console?tab=debug-wizard' },
   // S7: 原「批量任务」是误导性别名；W1 后独立页下线，入口并入实时数据的「仅看收藏」筛选。
@@ -115,7 +120,7 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-metrics-dashboard', title: '运行指标', icon: Monitor, target: '/ops?tab=bus-load&sub=metrics-dashboard' },
   // 从站模拟入口见上方 nav-slave-simulator（「从站扫描」页内的按需工具弹层）。
   // 批量命令 / 设备批量导入已接入真实 API，回归「设备管理」Hub
-  { id: 'nav-devices-batch-command', title: '批量命令', icon: Operation, target: '/acquisition/tester?tab=tester&sub=batch-command' },
+  { id: 'nav-devices-batch-command', title: '批量命令', icon: Operation, target: '/acquisition/console?tab=tester&sub=batch-command' },
   // 设备/点位批量导入已合并为同一页（页签「批量导入」），旧叫法保留为别名避免老习惯搜不到
   { id: 'nav-devices-batch-import', title: '批量导入', alias: '批量接入 设备批量导入 点位批量导入 CSV 批量导入 导入设备 导入点位', icon: Upload, target: '/devices?tab=batch-import' },
   // 部署向导不再长期占页签：首次未完成接入时页头有主入口，完成后从运行参数重放

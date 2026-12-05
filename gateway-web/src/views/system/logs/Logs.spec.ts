@@ -104,7 +104,7 @@ afterEach(() => {
   wrappers.splice(0).forEach((wrapper) => wrapper.unmount())
 })
 
-describe('Logs.vue — 实时日志与诊断', () => {
+describe('Logs.vue — 实时日志', () => {
   it('连接后接收日志，关键词和级别筛选同步 URL，无命中时给出明确空态', async () => {
     // 现场风险：日志页空白或筛选计数不准，会让运维误判网关静默、漏掉真正的 ERROR。
     const wrapper = await mountPage()
@@ -163,38 +163,5 @@ describe('Logs.vue — 实时日志与诊断', () => {
     expect(wrapper.findAll('.log-line')).toHaveLength(0)
     expect(wrapper.text()).toContain('0 / 0 条')
     expect(wrapper.text()).toContain('暂无日志')
-  })
-
-  it('诊断命令先拦截白名单外输入，失败可见且加载态复位，重试使用原命令并展示输出', async () => {
-    // 现场风险：命令被静默拒绝、失败后按钮一直转圈或重试错命令，会直接卡住远程排障。
-    const wrapper = await mountPage()
-    const input = wrapper.get('input[aria-label="执行命令"]')
-    await input.setValue('ls -l')
-    await settle()
-    expect(wrapper.find('.cmd-precheck-error').text()).toContain('白名单')
-    await button(wrapper, '执行').trigger('click')
-    expect(mocks.diagnosticsExec).not.toHaveBeenCalled()
-    expect(mocks.error).toHaveBeenCalledWith(expect.stringContaining('白名单'))
-
-    let rejectFirst!: (reason: Error) => void
-    mocks.diagnosticsExec.mockImplementationOnce(() => new Promise<{ output: string }>((_resolve, reject) => {
-      rejectFirst = reject
-    }))
-    await input.setValue('df -h')
-    await button(wrapper, '执行').trigger('click')
-    await nextTick()
-    expect(button(wrapper, '执行').classes()).toContain('is-loading')
-    rejectFirst(new Error('gateway timeout'))
-    await settle()
-    expect(mocks.diagnosticsExec).toHaveBeenCalledWith('df -h')
-    expect(mocks.error).toHaveBeenCalledWith('命令执行失败，请稍后重试')
-    expect(button(wrapper, '执行').classes()).not.toContain('is-loading')
-
-    mocks.diagnosticsExec.mockResolvedValueOnce({ output: '/dev/sda1  80%' })
-    await button(wrapper, '执行').trigger('click')
-    await settle()
-    expect(mocks.diagnosticsExec).toHaveBeenCalledTimes(2)
-    expect(mocks.diagnosticsExec).toHaveBeenNthCalledWith(2, 'df -h')
-    expect(wrapper.get('.cmd-output').text()).toBe('/dev/sda1  80%')
   })
 })

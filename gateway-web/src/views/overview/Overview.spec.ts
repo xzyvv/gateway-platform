@@ -138,15 +138,21 @@ describe('Dashboard.vue', () => {
     expect(btn).toBeTruthy()
   })
 
-  it('renders the attention panel with abnormal signals from the data layer', async () => {
-    const wrapper = mount(Dashboard)
+  it('异常只给一行结论 + 入口，清单本体已收敛到日志页', async () => {
+    const push = vi.fn()
+    const wrapper = mount(Dashboard, { global: { mocks: { $router: { push } } } })
     await settle()
-    // 异常聚合面板必须真实出现在汇总卡片之后，且拿到的是数据层派生的信号
-    const panel = wrapper.findComponent({ name: 'AttentionPanel' })
-    expect(panel.exists()).toBe(true)
-    expect(panel.props('signals')).toHaveLength(1)
-    expect(wrapper.text()).toContain('需要关注')
-    expect(wrapper.text()).toContain('3 台设备离线')
+    // 清单不再在总览重复渲染：两页各画一遍等于让用户比对两个可能不一致的列表
+    expect(wrapper.findComponent({ name: 'AttentionPanel' }).exists()).toBe(false)
+    const entry = wrapper.find('.attention-entry')
+    expect(entry.exists()).toBe(true)
+    expect(entry.text()).toContain('1 项提醒待处理')
+    // 入口直达「系统 › 日志与审计 › 当前异常」
+    await entry.find('button').trigger('click')
+    expect(push).toHaveBeenCalledWith({
+      name: 'SystemHub',
+      query: { tab: 'logs', sub: 'attention' },
+    })
   })
 
   it('SW 缓存回退时页脚标记「离线旧数据」，不与「刚刚更新」混淆', async () => {

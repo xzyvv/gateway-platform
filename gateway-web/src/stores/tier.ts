@@ -24,27 +24,6 @@ export const TIER_LABEL: Record<Tier, string> = {
   ultra: '旗舰版',
 }
 
-/**
- * 档位说明（v2.1 口径：**采集点位数上限**，不是功能清单）。
- *
- * v1.2 时档位用于功能解锁（抓包 / 波形 / 单步等按档位门控），文案写的是能力范围；
- * v2.0 已删除全部 feature gate（协议扫描 / 抓包 / 单步 / 性能监控等调试能力一律免费，
- * 任何档位都能用），档位**只**约束产能配额。
- *
- * v2.1 起配额**只管点位**：四档唯一差异是采集点位数上限（500 / 1500 / 2500 / 5000）；
- * 并发协议数与北向通道数不限，历史保留天数统一 30 天。故此处只标注点位上限，
- * 避免用户误以为升级档位才能用某些工具或某些协议。
- *
- * 数值与后端 `gateway-core/src/config/license.rs` 的 `DEFAULT_TIER_QUOTAS` 一致；
- * 实际生效配额以 `GET /api/license` 返回的 `quota` 为准（license 自带 quota 优先）。
- */
-export const TIER_DESCRIPTION: Record<Tier, string> = {
-  core: '500 点',
-  standard: '1500 点',
-  pro: '2500 点',
-  ultra: '5000 点',
-}
-
 const STORAGE_KEY = 'gateway_tier'
 
 function loadInitialTier(): Tier {
@@ -90,7 +69,7 @@ export const useTierStore = defineStore('tier', () => {
    * 拉取并应用 license 快照（§11.1：初始化来源改为 GET /api/license）。
    * - current 一律以 license 为准（含开发模式）：档位已不再控制页面可见性，
    *   开发模式下保留「手动切档」只会让徽章显示一个网关并不具备的档位；
-   * - setTier 仍保留给开发期在已加载后临时切换观察 UI。
+   * - setTier 已无 UI 入口（顶栏档位切换器已移除），仅供开发期在控制台临时切换观察。
    *
    * 拉取失败静默返回（网关未就绪 / 匿名禁读 / 旧版本无此端点），不阻断登录与首屏。
    */
@@ -111,7 +90,7 @@ export const useTierStore = defineStore('tier', () => {
     current.value = s.tier
   }
 
-  /** 手动切档：仅开发模式可用（生产档位以 license 为准，调用为 no-op） */
+  /** 手动切档：仅开发模式可用（生产档位以 license 为准，调用为 no-op）；已无 UI 入口 */
   function setTier(t: Tier) {
     if (!import.meta.env.DEV) return
     current.value = t
