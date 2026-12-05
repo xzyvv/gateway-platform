@@ -1,5 +1,5 @@
 import { ref, watch, type Ref } from 'vue'
-import { useRoute, useRouter, type Router } from 'vue-router'
+import { useRoute, useRouter, type LocationQueryRaw, type Router } from 'vue-router'
 
 /**
  * 筛选条件的 URL 持久化。
@@ -22,47 +22,81 @@ import { useRoute, useRouter, type Router } from 'vue-router'
  * **尚未更新**的 route.query，于是后写覆盖先写——只有最后一个 key 进了 URL，
  * 刷新/分享链接即丢条件。现改为把同批写入累积成 patch，flush 结束后一次性提交。
  */
-let pendingPatch: Record<string, string | null> | null = null
-let pendingRouter: Router | null = null
-let flushScheduled = false
-
-function flushPatch() {
-  flushScheduled = false
-  const patch = pendingPatch
-  const router = pendingRouter
-  pendingPatch = null
-  if (!patch || !router) return
-  const q: Record<string, string> = {}
-  for (const [k, v] of Object.entries(router.currentRoute.value.query)) {
-    if (typeof v === 'string') q[k] = v
-  }
-  for (const [k, v] of Object.entries(patch)) {
-    // null 表示「回到默认值」：从 URL 中移除该 key
-    if (v === null) delete q[k]
-    else q[k] = v
-  }
-  void router.replace({ query: q })
+interface PendingQueryPatch {
+  patch: Record<string, string | null>
+  flushScheduled: boolean
+  /** 前一次 replace 的提交链；后续写入必须等它落定后再读取最新 query。 */
+  commit: Promise<void>
 }
 
-/** 安排一次提交；同一批内的后续写入只累积，不重复安排 */
-function scheduleFlush() {
-  if (flushScheduled) return
-  flushScheduled = true
+/**
+ * 每个 router、每个 path 独立合批。测试或微前端场景可能同时存在多个 router；
+ * 跨 Hub 导航后，旧 path 的延迟写入也不能并入新页面的 patch。
+ */
+const pendingByRouter = new WeakMap<Router, Map<string, PendingQueryPatch>>()
+
+function batchFor(router: Router, path: string): PendingQueryPatch {
+  let batches = pendingByRouter.get(router)
+  if (!batches) {
+    batches = new Map()
+    pendingByRouter.set(router, batches)
+  }
+  let pending = batches.get(path)
+  if (!pending) {
+    pending = { patch: {}, flushScheduled: false, commit: Promise.resolve() }
+    batches.set(path, pending)
+  }
+  return pending
+}
+
+function flushPatch(router: Router, path: string, pending: PendingQueryPatch) {
+  pending.flushScheduled = false
+  const patch = pending.patch
+  pending.patch = {}
+  if (Object.keys(patch).length === 0) return
+
+  // 串行提交：即使上一次 replace 因守卫/异步组件尚未完成，也不能基于旧 query 发起覆盖。
+  pending.commit = pending.commit.then(async () => {
+    const current = router.currentRoute.value
+    // 跨页面导航后，旧页面的筛选 patch 直接作废，不能写到新 path。
+    if (current.path !== path) return
+
+    // 保留原始 query 值（包括 string[] 与 null），不能只复制字符串而丢掉多值参数。
+    const q: LocationQueryRaw = { ...current.query }
+    for (const [k, v] of Object.entries(patch)) {
+      // null 表示「回到默认值」：从 URL 中移除该 key
+      if (v === null) delete q[k]
+      else q[k] = v
+    }
+    // 无 hash 时保持 { query } 的原有调用形态；有锚点时显式原样保留。
+    await router.replace(current.hash ? { query: q, hash: current.hash } : { query: q })
+  }).catch(() => {
+    // 导航被取消/守卫拒绝不应产生 unhandled rejection；状态仍保留在控件中，
+    // 下一次写入会排在当前提交链之后并重新读取 URL。
+  })
+}
+
+/** 安排一次提交；同一 path、同一批内的后续写入只累积，不重复安排 */
+function scheduleFlush(router: Router, path: string, pending: PendingQueryPatch) {
+  if (pending.flushScheduled) return
+  pending.flushScheduled = true
   // 用微任务：Vue 的 watch flush 在同一微任务内跑完所有 watcher，
-  // 因此本批所有写入都会先累积进 pendingPatch，再统一提交一次
-  queueMicrotask(flushPatch)
+  // 因此本批所有写入都会先累积进 pending.patch，再统一提交一次。
+  queueMicrotask(() => flushPatch(router, path, pending))
 }
 
 export function useQueryState(key: string, defaultValue = ''): Ref<string> {
   const route = useRoute()
   const router = useRouter()
-  pendingRouter = router
+  // 所属 path 在 setup 时固定：旧页面 watcher 即使晚于导航执行，也只能进入旧 path 批次。
+  const ownerPath = route.path
   const state = ref(typeof route.query[key] === 'string' ? (route.query[key] as string) : defaultValue)
 
   watch(state, (v) => {
-    pendingPatch ??= {}
-    pendingPatch[key] = v && v !== defaultValue ? v : null
-    scheduleFlush()
+    const path = ownerPath
+    const pending = batchFor(router, path)
+    pending.patch[key] = v && v !== defaultValue ? v : null
+    scheduleFlush(router, path, pending)
   })
 
   // 修复（单向）：原实现只在 setup 读一次 route.query，URL 变化从不同步回 state
