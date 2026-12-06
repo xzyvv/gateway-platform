@@ -14,10 +14,12 @@
       :hidden-columns="hiddenColumns"
       row-key="id"
       :loading="loading"
+      :error="loadError"
       stripe
       empty-text="暂无计划任务，可新建定时读取/备份/NTP 同步"
       empty-action-text="新建任务"
       @empty-action="showCreate = true"
+      @retry="load"
     />
 
     <!-- 新建任务对话框 -->
@@ -75,6 +77,7 @@ import { actionColumn } from '@/composables/core/commonColumns'
 import { useColumnPrefs } from '@/composables/core/useTablePrefs'
 import TablePrefsMenu from '@/components/TablePrefsMenu.vue'
 import { formatDateTime } from '@/utils/time/datetime'
+import { extractErrorReason } from '@/utils/error/errorHandler'
 import {
   listTasks, createTask, updateTask, deleteTask, runTaskNow, getCronPresets,
   type ScheduleTask, type TaskType,
@@ -83,6 +86,8 @@ import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
 
 const tasks = ref<ScheduleTask[]>([])
 const loading = ref(false)
+const loadError = ref('')
+const hasLoaded = ref(false)
 const showCreate = ref(false)
 /** 任务创建中：网关写接口往返期间禁用按钮，避免重复提交生成多个任务 */
 const creating = ref(false)
@@ -284,7 +289,18 @@ const { hidden: hiddenColumns } = useColumnPrefs('scheduled-tasks')
 
 async function load() {
   loading.value = true
-  try { tasks.value = await listTasks() } finally { loading.value = false }
+  try {
+    tasks.value = await listTasks()
+    hasLoaded.value = true
+    loadError.value = ''
+  } catch (e) {
+    const reason = extractErrorReason(e, '未知错误')
+    loadError.value = hasLoaded.value
+      ? `刷新计划任务失败，以下旧列表可能不是最新：${reason}`
+      : `加载计划任务失败：${reason}`
+  } finally {
+    loading.value = false
+  }
 }
 
 async function create() {

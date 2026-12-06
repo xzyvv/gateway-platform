@@ -24,7 +24,9 @@ import type { GatewayConfig } from '@/api/types'
 import type { HealthReport } from '@/api/system/status'
 import type { NorthStatus } from '@/api/uplink/uplink'
 import { listDevices } from '@/api/acquisition/devices'
-import { listPoints } from '@/api/acquisition/points'
+import { BATCH_POINTS_MAX_DEVICES, listPointsBatch } from '@/api/acquisition/points'
+import { extractErrorMessage } from '@/utils/error/errorHandler'
+import type { DeviceCheck } from '@/utils/health/diagnosticReport'
 import { useReadPointNow } from '@/composables/data/useReadPointNow'
 import { downloadLogs, getStatsReport } from '@/api/diagnostics/raw'
 import { getRecentLogs } from '@/api/system/apiRateLimit'
@@ -118,7 +120,7 @@ export function useDiagnosticExport() {
   async function collect(): Promise<
     DiagnosticInput & { healthReport?: HealthReport; north?: NorthStatus }
   > {
-    const [ver, st, hl, healthReport, ntpStat, cfg, devs, north] = await Promise.all([
+    const [ver, st, hl, healthReport, ntpStat, cfg, devicesResult, north] = await Promise.all([
       getVersion().catch(() => undefined),
       getStatus().catch(() => undefined),
       healthReady().catch(() => undefined),
@@ -126,40 +128,113 @@ export function useDiagnosticExport() {
       getHealthReport().catch(() => undefined),
       getNtpStatus().catch(() => undefined),
       getConfig().catch(() => undefined),
-      listDevices().catch(() => []),
+      listDevices().then(
+        (devices) => ({ devices, error: undefined }),
+        (error: unknown) => ({ devices: undefined, error: extractErrorMessage(error, '设备清单加载失败') }),
+      ),
       getNorthStatus().catch(() => undefined),
     ])
+    const devs = devicesResult.devices ?? []
+    const deviceChecks: DeviceCheck[] = []
+    const pointErrors = new Map<string, string>()
+    const firstPointByDevice = new Map<string, string>()
+    let pointsQueryError: string | undefined
 
-    const deviceChecks: { id: string; name: string; reachable: boolean; latency?: number }[] = []
+    if (devicesResult.devices) {
+      // 与批量命令页相同的 200 台分批；任一批失败只影响该批，不把 API 故障记成设备离线。
+      const batches: Array<Awaited<ReturnType<typeof listDevices>>> = []
+      for (let i = 0; i < devs.length; i += BATCH_POINTS_MAX_DEVICES) {
+        batches.push(devs.slice(i, i + BATCH_POINTS_MAX_DEVICES))
+      }
+      const batchResults = await Promise.allSettled(batches.map(async (batch) => {
+        const result = await listPointsBatch(batch.map((d) => d.id))
+        return { batch, result }
+      }))
+      batchResults.forEach((outcome, index) => {
+        const batch = batches[index]!
+        if (outcome.status === 'rejected') {
+          const reason = extractErrorMessage(outcome.reason, '点位清单加载失败')
+          for (const d of batch) pointErrors.set(d.id, reason)
+          return
+        }
+        const { result } = outcome.value
+        const batchIds = new Set(batch.map((d) => d.id))
+        for (const id of result.missingDeviceIds) {
+          if (batchIds.has(id)) pointErrors.set(id, '设备不存在或已被删除，无法获取点位')
+        }
+        for (const point of result.items) {
+          const deviceId = point.device_id
+          if (deviceId && batchIds.has(deviceId) && !firstPointByDevice.has(deviceId)) {
+            firstPointByDevice.set(deviceId, point.id)
+          }
+        }
+      })
+      if (pointErrors.size > 0) {
+        pointsQueryError = `${pointErrors.size} 台设备的点位清单未能完整获取`
+      }
+    }
+
     await runConcurrent(
       devs,
       async (d) => {
-        try {
-          const pts = await listPoints(d.id).catch(() => [])
-          if (pts.length === 0) {
-            deviceChecks.push({ id: d.id, name: d.name, reachable: false })
-            return
-          }
-          const outcome = await readOnce(pts[0]!.id)
-          if (outcome.ok) {
-            deviceChecks.push({
-              id: d.id,
-              name: d.name,
-              reachable: true,
-              latency: Math.round(outcome.latencyMs),
-            })
-            recordDeviceRead(d.id, true, outcome.latencyMs)
-          } else {
-            deviceChecks.push({ id: d.id, name: d.name, reachable: false })
-            recordDeviceRead(d.id, false, outcome.latencyMs)
-          }
-        } catch {
-          deviceChecks.push({ id: d.id, name: d.name, reachable: false })
-          recordDeviceRead(d.id, false, 0)
+        const base = { id: d.id, name: d.name || d.id }
+        const pointError = pointErrors.get(d.id)
+        const pointId = firstPointByDevice.get(d.id)
+        if (pointError) {
+          deviceChecks.push({ ...base, status: 'probe_unavailable', error: pointError })
+          return
+        }
+        if (!pointId) {
+          deviceChecks.push({
+            ...base,
+            status: 'no_readable_point',
+            error: '未获取到可用于主动读取的点位；这不代表设备离线',
+          })
+          return
+        }
+        const outcome = await readOnce(pointId).catch((error: unknown) => ({
+          ok: false as const,
+          raw: null,
+          latencyMs: 0,
+          error: extractErrorMessage(error, '读点请求异常'),
+        }))
+        if (outcome.ok) {
+          deviceChecks.push({
+            ...base,
+            status: 'online',
+            latency: Math.round(outcome.latencyMs),
+          })
+          recordDeviceRead(d.id, true, outcome.latencyMs)
+        } else if (outcome.raw === null) {
+          // 请求/传输失败时没有拿到设备应答，不能把网关 API 故障算成设备通信失败。
+          deviceChecks.push({
+            ...base,
+            status: 'probe_unavailable',
+            latency: Math.round(outcome.latencyMs),
+            error: outcome.error || '读点请求未获得网关响应',
+          })
+        } else {
+          // 网关已返回采集/协议错误，可确定本次读点失败，但仍不直接等同于物理离线。
+          deviceChecks.push({
+            ...base,
+            status: 'read_failed',
+            latency: Math.round(outcome.latencyMs),
+            error: outcome.error || '本次读点失败',
+          })
+          recordDeviceRead(d.id, false, outcome.latencyMs)
         }
       },
       { concurrency: PROBE_CONCURRENCY, shouldStop: () => cancelled },
     )
+
+    if (cancelled) {
+      const checkedIds = new Set(deviceChecks.map((d) => d.id))
+      for (const d of devs) {
+        if (!checkedIds.has(d.id)) {
+          deviceChecks.push({ id: d.id, name: d.name || d.id, status: 'not_probed', error: '采集已取消' })
+        }
+      }
+    }
 
     // 网关侧真实错误来源（两者都是网关自己的数据）：
     //   1. 采集错误分布：串口 IO / 协议解码 / 其它采集失败
@@ -235,6 +310,10 @@ export function useDiagnosticExport() {
       ntp: ntpStat,
       config: cfg,
       deviceChecks,
+      deviceProbe: {
+        devicesListAvailable: devicesResult.devices !== undefined,
+        error: [devicesResult.error, pointsQueryError].filter(Boolean).join('；') || undefined,
+      },
       // 网关侧真实错误（修复 P1-11：不再用浏览器本地审计日志冒充网关运行日志）
       gatewayErrors,
       apiAccessErrors,

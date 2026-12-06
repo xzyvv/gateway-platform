@@ -126,6 +126,63 @@ describe('buildDiagnosticReport 当前现场（第二批 ROI #6）', () => {
   })
 })
 
+describe('buildDiagnosticReport 设备主动探测分类（FE-R1）', () => {
+  it('无点位、无法探测、未探测不显示为“离线”，并展示原因', () => {
+    const html = buildDiagnosticReport({
+      deviceChecks: [
+        { id: 'd1', name: '在线表', status: 'online', latency: 12 },
+        { id: 'd2', name: '空配置表', status: 'no_readable_point', error: '没有点位' },
+        { id: 'd3', name: 'API失败表', status: 'probe_unavailable', error: '点位服务 500' },
+        { id: 'd4', name: '未执行表', status: 'not_probed', error: '采集已取消' },
+        { id: 'd5', name: '协议失败表', status: 'read_failed', error: 'Timeout' },
+      ],
+      deviceProbe: { devicesListAvailable: true },
+    })
+
+    expect(html).toContain('读点成功 1 台')
+    expect(html).toContain('读取失败 1 台')
+    expect(html).toContain('无法探测 1 台')
+    expect(html).toContain('无测点 1 台')
+    expect(html).toContain('未探测 1 台')
+    expect(html).toContain('无可读测点')
+    expect(html).toContain('无法探测')
+    expect(html).toContain('未探测')
+    expect(html).toContain('点位服务 500')
+    expect(html).not.toContain('>离线<')
+    expect(html).not.toContain('共 5 台设备，在线 1 台')
+  })
+
+  it('设备清单不可用时明确不代表离线或在线', () => {
+    const html = buildDiagnosticReport({
+      deviceChecks: [],
+      deviceProbe: { devicesListAvailable: false, error: '设备清单 403' },
+    })
+
+    expect(html).toContain('设备清单加载失败，本次未能枚举和探测设备')
+    expect(html).toContain('不代表设备离线或在线')
+    expect(html).toContain('设备清单 403')
+    expect(html).not.toContain('共 0 台设备')
+  })
+
+  it('旧 reachable 输入保持兼容，但新报告不再把失败文案简化成离线', () => {
+    const html = buildDiagnosticReport({
+      deviceChecks: [{ id: 'd1', name: '旧数据', reachable: false }],
+    })
+    expect(html).toContain('读取失败（不能据此判定离线）')
+    expect(html).not.toContain('>离线<')
+    expect(buildDiagnosticReport({})).toContain('未提供设备探测结果')
+    expect(buildDiagnosticReport({ deviceProbe: { devicesListAvailable: true } })).toContain('设备清单为空（0 台）')
+  })
+
+  it('设备错误原因经过 HTML 转义', () => {
+    const html = buildDiagnosticReport({
+      deviceChecks: [{ id: 'd1', name: '设备', status: 'probe_unavailable', error: '<script>x</script>' }],
+    })
+    expect(html).not.toContain('<script>x</script>')
+    expect(html).toContain('&lt;script&gt;x&lt;/script&gt;')
+  })
+})
+
 /**
  * 诊断报告「健康检查」分节与界面同源。
  *

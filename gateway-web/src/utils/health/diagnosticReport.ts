@@ -19,13 +19,48 @@ import { formatDateTime } from '@/utils/time/datetime'
 import { healthComponentLabel, healthStatusInfo, healthWorstSeverity } from '@/utils/health/healthStatus'
 import { triggerDownload } from '@/utils/csv/exportCsv'
 
+/**
+ * 单次设备主动探测的真实结果。
+ *
+ * `online` 只表示成功读到一个点；`read_failed` 是网关已返回采集/协议错误；
+ * `probe_unavailable` 是设备清单、点位配置或请求传输层导致探测未能执行；
+ * `no_readable_point` 表示配置为空；`not_probed` 用于未执行/已取消。
+ * 后三者都不能被渲染成“设备离线”。
+ */
+export type DeviceProbeStatus =
+  | 'online'
+  | 'read_failed'
+  | 'probe_unavailable'
+  | 'no_readable_point'
+  | 'not_probed'
+
+export interface DeviceCheck {
+  id: string
+  name: string
+  status?: DeviceProbeStatus
+  latency?: number
+  /** 失败或未探测原因；成功时省略。报告中按纯文本转义。 */
+  error?: string
+  /** @deprecated 仅兼容旧输入；新采集必须提供 status。 */
+  reachable?: boolean
+}
+
+export interface DeviceProbeSummary {
+  /** 设备清单是否成功取得；false 时不能声称“共 0 台设备”。 */
+  devicesListAvailable: boolean
+  /** 设备清单/点位批量查询的全局错误。 */
+  error?: string
+}
+
 export interface DiagnosticInput {
   version?: VersionInfo
   status?: { cpu_usage?: number; mem_usage?: number; queue_length?: number; online_devices?: number }
   health?: HealthReady
   ntp?: NtpStatus
   config?: GatewayConfig
-  deviceChecks?: { id: string; name: string; reachable: boolean; latency?: number }[]
+  deviceChecks?: DeviceCheck[]
+  /** 缺失时按旧报告调用方兼容处理；新采集始终提供。 */
+  deviceProbe?: DeviceProbeSummary
   /**
    * 网关运行错误（来自网关自身，非浏览器本地）。
    *
@@ -96,6 +131,22 @@ function escClass(value: string, allowed: ReadonlySet<string>): string {
 const STATUS_CLASSES = new Set(['ok', 'bad', 'warn'])
 const NTP_CLASSES = new Set(['ok', 'warn', 'bad'])
 
+const DEVICE_STATUS_VIEW: Record<DeviceProbeStatus, { label: string; cls: string }> = {
+  online: { label: '在线（读点成功）', cls: 'ok' },
+  read_failed: { label: '读取失败（不能据此判定离线）', cls: 'bad' },
+  probe_unavailable: { label: '无法探测', cls: 'warn' },
+  no_readable_point: { label: '无可读测点', cls: 'warn' },
+  not_probed: { label: '未探测', cls: 'warn' },
+}
+
+function deviceStatus(d: DeviceCheck): DeviceProbeStatus {
+  if (d.status) return d.status
+  // 兼容仅提供 reachable 的历史调用；两个字段都没有时不能猜测为读取失败。
+  if (d.reachable === true) return 'online'
+  if (d.reachable === false) return 'read_failed'
+  return 'not_probed'
+}
+
 /** 构造一行 key/value 表格行（值走 esc） */
 function kvRow(th: string, td: string, tdClass = ''): string {
   const cls = escClass(tdClass, STATUS_CLASSES)
@@ -107,8 +158,17 @@ export function buildDiagnosticReport(input: DiagnosticInput): string {
   const now = formatDateTime(Date.now())
   const gwErrCount = input.gatewayErrors?.length || 0
   const apiErrCount = input.apiAccessErrors?.length || 0
-  const devTotal = input.deviceChecks?.length || 0
-  const devOnline = input.deviceChecks?.filter((d) => d.reachable).length || 0
+  const checks = input.deviceChecks ?? []
+  const devTotal = checks.length
+  const statusCounts = checks.reduce<Record<DeviceProbeStatus, number>>(
+    (acc, d) => {
+      acc[deviceStatus(d)] += 1
+      return acc
+    },
+    { online: 0, read_failed: 0, probe_unavailable: 0, no_readable_point: 0, not_probed: 0 },
+  )
+  const probeSummary = input.deviceProbe
+  const devicesListAvailable = probeSummary?.devicesListAvailable
   const healthStatus = String(input.health?.status ?? '')
   // 整体判定按组件严重度，不按后端聚合的 status：它对任何非 ok 组件都判 degraded，
   // 直接沿用会与组件明细口径不一致。
@@ -121,19 +181,32 @@ export function buildDiagnosticReport(input: DiagnosticInput): string {
     ? `${healthOverallText}（后端原始状态：${healthStatus || '—'}）`
     : '—'
 
-  // 设备表：每行的 name/id/latency 全部走 esc；class 走白名单
-  const deviceRows = (input.deviceChecks ?? [])
+  // 设备表：name/id/error 全部走 esc；class 与状态文案只来自固定白名单。
+  const deviceRows = checks
     .map((d) => {
-      const rowClass = d.reachable ? 'ok' : 'bad'
+      const view = DEVICE_STATUS_VIEW[deviceStatus(d)]
+      const rowClass = escClass(view.cls, STATUS_CLASSES)
       return (
         '<tr>' +
         `<td>${esc(d.name)} (${esc(d.id)})</td>` +
-        `<td class="${escClass(rowClass, STATUS_CLASSES)}">${d.reachable ? '在线' : '离线'}</td>` +
+        `<td class="${rowClass}">${esc(view.label)}</td>` +
         `<td>${esc(d.latency ?? '—')}</td>` +
+        `<td>${esc(d.error ?? '—')}</td>` +
         '</tr>'
       )
     })
     .join('')
+
+  const probeSummaryText = devicesListAvailable === false
+    ? '设备清单加载失败，本次未能枚举和探测设备；以下结果不代表设备离线或在线。'
+    : !probeSummary && devTotal === 0
+      ? '未提供设备探测结果，未执行设备级探测。'
+      : devTotal === 0
+        ? '设备清单为空（0 台），未执行设备级探测。'
+        : `共 ${devTotal} 台已列入检测结果：读点成功 ${statusCounts.online} 台，` +
+        `读取失败 ${statusCounts.read_failed} 台，无法探测 ${statusCounts.probe_unavailable} 台，` +
+        `无测点 ${statusCounts.no_readable_point} 台，未探测 ${statusCounts.not_probed} 台。` +
+        '“读取失败”仅表示本次选点读取未成功；配置/API 不可用和未执行探测不计为设备离线。'
 
   // 健康检查组件表
   // 组件名与状态名走 utils/healthStatus（与界面同源）：现场看报告不该再猜英文词，
@@ -293,13 +366,14 @@ ${input.health ? `
 <h2>${scene ? '5' : '4'}. NTP 同步</h2>
 <p>状态：<span class="${escClass(ntpCls, NTP_CLASSES)}">${esc(ntpStatus || '—')}</span>，偏移：${esc(input.ntp?.offset_ms ?? '—')} ms</p>
 
-<h2>${scene ? '6' : '5'}. 设备连通性检测</h2>
-<p>共 ${esc(devTotal)} 台设备，在线 ${esc(devOnline)} 台</p>
-${input.deviceChecks?.length ? `
+<h2>${scene ? '6' : '5'}. 设备主动读点探测</h2>
+<p>${esc(probeSummaryText)}</p>
+${probeSummary?.error ? `<p class="warn">设备清单/点位查询错误：${esc(probeSummary.error)}</p>` : ''}
+${checks.length ? `
 <table>
-  <tr><th>设备</th><th>状态</th><th>延迟(ms)</th></tr>
+  <tr><th>设备</th><th>探测结果</th><th>延迟(ms)</th><th>原因</th></tr>
   ${deviceRows}
-</table>` : '<p>未执行检测</p>'}
+</table>` : '<p>未执行设备级探测</p>'}
 
 <h2>${scene ? '7' : '6'}. 网关采集错误（${esc(gwErrCount)} 条）</h2>
 <p class="meta">来源：网关采集统计（/api/diagnostics/stats），反映网关自身采集失败</p>

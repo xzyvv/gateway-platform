@@ -194,6 +194,21 @@ describe('DeviceGroups 设备分组', () => {
     expect(ElMessage.success).toHaveBeenCalledWith('已更新设备列表')
   })
 
+  it('清单未返回的已有成员不会因复选框缺项被差异删除', async () => {
+    const wrapper = await mountPage()
+    vi.mocked(listDevices).mockResolvedValueOnce([{ id: 'dev-2', name: '压力表' }] as never)
+    await clickButton(wrapper.findAll('.group-card')[0]!, '管理设备')
+
+    expect(wrapper.find('.unknown-members').text()).toContain('dev-1')
+    expect(wrapper.text()).toContain('设备清单不完整：部分现有成员未在清单中返回')
+    wrapper.findAllComponents(ElCheckboxGroup)[0]!.vm.$emit('update:modelValue', ['dev-2'])
+    await settle()
+    await clickButton(wrapper, '保存')
+
+    expect(addDeviceToGroup).toHaveBeenCalledWith('g-1', 'dev-2')
+    expect(removeDeviceFromGroup).not.toHaveBeenCalled()
+  })
+
   it('设备选择未改动时不发起任何写请求', async () => {
     const wrapper = await mountPage()
     await clickButton(wrapper.findAll('.group-card')[0]!, '管理设备')
@@ -230,12 +245,64 @@ describe('DeviceGroups 设备分组', () => {
     expect(showToast.mock.calls[0]![1]).toBe('删除分组失败')
   })
 
-  it('设备清单接口不可用时分组的展示与操作仍可用（降级为空清单）', async () => {
+  it('分组首载失败显示持续错误与重试，恢复后渲染卡片', async () => {
+    vi.mocked(listGroupsView)
+      .mockRejectedValueOnce(new Error('groups 403'))
+      .mockResolvedValueOnce(structuredClone(groups()) as never)
+    const wrapper = await mountPage()
+
+    expect(wrapper.findAll('.group-card')).toHaveLength(0)
+    expect(wrapper.find('.load-error').text()).toContain('分组加载失败')
+    expect(wrapper.find('.load-error').text()).toContain('groups 403')
+
+    await clickButton(wrapper, '重试')
+    expect(listGroupsView).toHaveBeenCalledTimes(2)
+    expect(wrapper.findAll('.group-card')).toHaveLength(2)
+    expect(wrapper.find('.load-error').exists()).toBe(false)
+  })
+
+  it('已有分组时刷新失败保留卡片，并提示信息可能过时', async () => {
+    const wrapper = await mountPage()
+    vi.mocked(listGroupsView).mockRejectedValueOnce(new Error('timeout'))
+
+    await clickButton(wrapper, '刷新')
+
+    expect(wrapper.findAll('.group-card')).toHaveLength(2)
+    expect(wrapper.find('.load-error').text()).toContain('刷新分组失败，以下分组信息可能不是最新')
+    expect(wrapper.find('.load-error').text()).toContain('timeout')
+  })
+
+  it('设备清单失败时保留分组卡片和已有成员 ID，禁止保存，重试成功后恢复', async () => {
     vi.mocked(listDevices).mockRejectedValue(new Error('devices 500'))
     const wrapper = await mountPage()
 
     expect(wrapper.findAll('.group-card')).toHaveLength(2)
     await clickButton(wrapper.findAll('.group-card')[0]!, '管理设备')
-    expect(wrapper.findAllComponents(ElCheckbox)).toHaveLength(0)
+
+    expect(wrapper.text()).toContain('设备清单不完整，已禁止修改成员')
+    expect(wrapper.text()).toContain('devices 500')
+    // 未在清单中返回的已有成员仍单独可见，不会被静默当成已移除。
+    expect(wrapper.find('.unknown-members').text()).toContain('dev-1')
+    expect(wrapper.findAllComponents(ElCheckboxGroup)[0]!.props('disabled')).toBe(true)
+    const save = wrapper.findAll('button').find((b) => b.text() === '保存')!
+    expect(save.attributes('disabled')).toBeDefined()
+
+    await save.trigger('click')
+    await settle()
+    expect(addDeviceToGroup).not.toHaveBeenCalled()
+    expect(removeDeviceFromGroup).not.toHaveBeenCalled()
+
+    vi.mocked(listDevices).mockResolvedValueOnce([
+      { id: 'dev-1', name: '电表一号' },
+      { id: 'dev-2', name: '压力表' },
+    ] as never)
+    await clickButton(wrapper, '重试设备清单')
+
+    expect(wrapper.text()).not.toContain('设备清单不完整，已禁止修改成员')
+    expect(wrapper.findAllComponents(ElCheckboxGroup)[0]!.props('disabled')).toBe(false)
+    expect(wrapper.findAllComponents(ElCheckbox)).toHaveLength(2)
+    expect(wrapper.find('.unknown-members').exists()).toBe(false)
+    const recoveredSave = wrapper.findAll('button').find((b) => b.text() === '保存')!
+    expect(recoveredSave.attributes('disabled')).toBeUndefined()
   })
 })

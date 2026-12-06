@@ -10,7 +10,7 @@
     <!-- 空表不能只留一句「暂无转发通道」：配置里没有 mqtt/webhook 段时，
          用户不知道去哪开。这里直接给出下一步动作。 -->
     <el-alert
-      v-if="!loading && channels.length === 0"
+      v-if="!loading && !loadError && channels.length === 0"
       type="info"
       :closable="false"
       show-icon
@@ -28,7 +28,7 @@
 
     <!-- 通道存在但全部停用：表格里有内容，用户却看不到「为什么没数据」，需要显式提示 -->
     <el-alert
-      v-else-if="!loading && channels.length > 0 && !channels.some((c) => c.enabled)"
+      v-else-if="!loading && !loadError && channels.length > 0 && !channels.some((c) => c.enabled)"
       type="warning"
       :closable="false"
       show-icon
@@ -48,8 +48,10 @@
       :columns="channelColumns"
       row-key="id"
       :loading="loading"
+      :error="loadError"
       stripe
       empty-text="暂无转发通道"
+      @retry="load"
     />
 
     <el-dialog v-model="showTest" title="连接测试" width="480px">
@@ -139,6 +141,8 @@ interface Channel {
 
 const channels = ref<Channel[]>([])
 const loading = ref(false)
+const loadError = ref('')
+const hasLoaded = ref(false)
 const showTest = ref(false)
 
 // ===== 连接参数内联编辑（复用运行参数页组件） =====
@@ -298,6 +302,14 @@ async function load() {
       })
     }
     channels.value = list
+    hasLoaded.value = true
+    loadError.value = ''
+  } catch (e) {
+    const reason = extractErrorReason(e, '未知错误')
+    // 配置读取失败时保留上次通道；否则空表和“去配置 MQTT”会误导用户。
+    loadError.value = hasLoaded.value
+      ? `刷新转发配置失败，以下旧列表可能不是最新：${reason}`
+      : `加载转发配置失败：${reason}`
   } finally { loading.value = false }
 }
 

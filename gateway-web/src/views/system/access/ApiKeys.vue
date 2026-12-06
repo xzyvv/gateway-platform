@@ -15,10 +15,12 @@
       :columns="keyColumns"
       row-key="id"
       :loading="loading"
+      :error="loadError"
       stripe
       empty-text="暂无 API Key，新建后可对外签发调用凭证"
       empty-action-text="新建 API Key"
       @empty-action="showCreate = true"
+      @retry="load"
     />
 
     <!-- 新建 API Key -->
@@ -99,10 +101,13 @@ import {
   type ApiKey,
 } from '@/api/system/apiKeys'
 import { formatDate, formatDateTime } from '@/utils/time/datetime'
+import { extractErrorReason } from '@/utils/error/errorHandler'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
 
 const keys = ref<ApiKey[]>([])
 const loading = ref(false)
+const loadError = ref('')
+const hasLoaded = ref(false)
 const showCreate = ref(false)
 const creating = ref(false)
 const showCreated = ref(false)
@@ -239,6 +244,14 @@ async function load() {
   loading.value = true
   try {
     keys.value = await listApiKeys()
+    hasLoaded.value = true
+    loadError.value = ''
+  } catch (e) {
+    const reason = extractErrorReason(e, '未知错误')
+    // 刷新失败不能清空旧列表，否则用户会把接口故障误判成“没有 Key”。
+    loadError.value = hasLoaded.value
+      ? `刷新 API Key 失败，以下旧列表可能不是最新：${reason}`
+      : `加载 API Key 失败：${reason}`
   } finally {
     loading.value = false
   }

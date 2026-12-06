@@ -11,7 +11,19 @@
       >
     </div>
 
-    <!-- 分组卡片 -->
+    <el-alert
+      v-if="groupsError"
+      class="load-error"
+      :type="hasLoadedGroups ? 'warning' : 'error'"
+      :closable="false"
+      show-icon
+      :title="hasLoadedGroups ? '刷新分组失败，以下分组信息可能不是最新' : '分组加载失败'"
+    >
+      <div class="load-error-detail">{{ groupsError }}</div>
+      <el-button size="small" :loading="loadingGroups" @click="load">重试</el-button>
+    </el-alert>
+
+    <!-- 分组卡片：设备清单失败不影响这里继续展示和编辑分组 -->
     <div class="group-grid">
       <div v-for="g in groups" :key="g.id" class="group-card" :style="{ borderColor: g.color }">
         <div class="group-card-head" :style="{ background: g.color + '15' }">
@@ -98,7 +110,32 @@
     <!-- 为分组选择设备 -->
     <el-dialog v-model="showManage" title="为分组选择设备" width="560px" :before-close="manageGuard.beforeClose">
       <p class="tip">请选择要加入到"{{ currentGroup?.name }}"的设备</p>
-      <el-checkbox-group v-model="selectedDevices">
+      <el-alert
+        v-if="devicesError"
+        class="devices-load-error"
+        type="error"
+        :closable="false"
+        show-icon
+        title="设备清单不完整，已禁止修改成员"
+      >
+        <div class="load-error-detail">
+          {{ hasLoadedDevices ? `刷新设备清单失败：${devicesError}` : `设备清单加载失败：${devicesError}` }}
+        </div>
+        <div class="load-error-hint">当前勾选可能缺少可选设备；重试成功后才能保存。分组成员不会因此被清空。</div>
+        <el-button size="small" :loading="devicesLoading" @click="loadDevices">重试设备清单</el-button>
+      </el-alert>
+      <el-alert
+        v-else-if="devicesReady && unknownMemberIds.length > 0"
+        class="devices-load-error"
+        type="warning"
+        :closable="false"
+        show-icon
+        title="设备清单不完整：部分现有成员未在清单中返回"
+      >
+        <div class="load-error-hint">未返回的成员已单独保留，不会因复选框缺项被移除；仍可调整其他设备。</div>
+      </el-alert>
+      <p v-else-if="devicesLoading" class="devices-loading">正在加载完整设备清单…</p>
+      <el-checkbox-group v-model="selectedDevices" :disabled="!devicesReady">
         <el-checkbox
           v-for="d in allDevices"
           :key="d.id"
@@ -108,16 +145,30 @@
           {{ d.name }} ({{ d.id }})
         </el-checkbox>
       </el-checkbox-group>
+      <p v-if="devicesReady && allDevices.length === 0" class="devices-loading">
+        设备清单为空；分组现有成员仍会保留，不会因本次保存被清空。
+      </p>
+      <div v-if="unknownMemberIds.length > 0" class="unknown-members">
+        <span class="unknown-members-label">清单中未返回的现有成员（仍保留）：</span>
+        <el-tag v-for="id in unknownMemberIds" :key="id" size="small" type="info" effect="plain">
+          {{ id }}
+        </el-tag>
+      </div>
       <template #footer>
         <el-button @click="manageGuard.close()">取消</el-button>
-        <el-button type="primary" :loading="savingDevices" :disabled="savingDevices" @click="saveDevices">保存</el-button>
+        <el-button
+          type="primary"
+          :loading="savingDevices"
+          :disabled="savingDevices || !devicesReady"
+          @click="saveDevices"
+        >保存</el-button>
       </template>
     </el-dialog>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { confirmDelete } from '@/utils/ui/confirm'
@@ -135,13 +186,20 @@ import {
   type DeviceGroupView,
 } from '@/api/acquisition/deviceOps'
 import { listDevices } from '@/api/acquisition/devices'
+import { extractErrorReason } from '@/utils/error/errorHandler'
 import { CHART_PRIMARY } from '@/utils/chart/chartTheme'
 import type { DeviceConfig } from '@/api/types'
 
 const route = useRoute()
 const groups = ref<DeviceGroupView[]>([])
+const loadingGroups = ref(false)
+const groupsError = ref('')
+const hasLoadedGroups = ref(false)
 const { showToast } = useErrorDisplay()
 const allDevices = ref<DeviceConfig[]>([])
+const devicesLoading = ref(false)
+const devicesError = ref('')
+const hasLoadedDevices = ref(false)
 const showCreate = ref(false)
 const isEdit = ref(false)
 const editId = ref('')
@@ -161,9 +219,46 @@ const form = reactive({ name: '', description: '', color: CHART_PRIMARY })
 const createGuard = useDialogDirtyGuard(showCreate, () => form, { scope: route.path })
 const manageGuard = useDialogDirtyGuard(showManage, () => selectedDevices.value, { scope: route.path })
 
+const devicesReady = computed(
+  () => hasLoadedDevices.value && !devicesLoading.value && !devicesError.value,
+)
+
+/** 清单接口未返回的现有成员：单独以 ID 保留可见，不能因复选框没有选项而被悄悄差异删除。 */
+const unknownMemberIds = computed(() => {
+  const known = new Set(allDevices.value.map((d) => d.id))
+  return (currentGroup.value?.deviceIds ?? []).filter((id) => !known.has(id))
+})
+
+async function loadGroups() {
+  loadingGroups.value = true
+  try {
+    groups.value = await listGroupsView()
+    hasLoadedGroups.value = true
+    groupsError.value = ''
+  } catch (e) {
+    groupsError.value = extractErrorReason(e, '未知错误')
+  } finally {
+    loadingGroups.value = false
+  }
+}
+
+async function loadDevices() {
+  devicesLoading.value = true
+  try {
+    allDevices.value = await listDevices()
+    hasLoadedDevices.value = true
+    devicesError.value = ''
+  } catch (e) {
+    // 保留上次设备供展示，但 devicesReady 会阻止在清单不可用时修改成员。
+    devicesError.value = extractErrorReason(e, '未知错误')
+  } finally {
+    devicesLoading.value = false
+  }
+}
+
 async function load() {
-  groups.value = await listGroupsView()
-  allDevices.value = await listDevices().catch(() => [])
+  // 两个清单独立失败：分组可用不能掩盖设备清单失败，反之亦然；各自捕获避免 unhandled rejection。
+  await Promise.all([loadGroups(), loadDevices()])
 }
 
 function edit(g: DeviceGroupView) {
@@ -227,15 +322,20 @@ function manageDevices(g: DeviceGroupView) {
   currentGroup.value = g
   selectedDevices.value = [...g.deviceIds]
   showManage.value = true
+  // 打开弹窗时重新拉取，避免使用页面挂载时的旧清单判断完整性。
+  void loadDevices()
 }
 
 async function saveDevices() {
-  if (!currentGroup.value) return
+  if (!currentGroup.value || !devicesReady.value) return
   const group = currentGroup.value
   // 只提交差异：整体覆盖式 PUT 会把并发期间别人加进分组的设备一起抹掉，
   // 改用后端已有的增量端点（POST/DELETE /api/device-groups/:id/devices）
   const before = new Set(group.deviceIds)
-  const after = new Set(selectedDevices.value)
+  const knownDeviceIds = new Set(allDevices.value.map((d) => d.id))
+  // 未在清单中返回的成员没有对应复选框，不能因为选中态缺项就被当成用户主动移除。
+  const unseenMembers = group.deviceIds.filter((id) => !knownDeviceIds.has(id))
+  const after = new Set([...selectedDevices.value, ...unseenMembers])
   const added = [...after].filter((id) => !before.has(id))
   const removed = [...before].filter((id) => !after.has(id))
   savingDevices.value = true
@@ -265,6 +365,34 @@ onMounted(load)
   display: flex;
   gap: 8px;
   margin-bottom: 16px;
+}
+.load-error {
+  margin-bottom: 12px;
+}
+.load-error-detail {
+  margin: 4px 0;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+.load-error-hint,
+.devices-loading {
+  margin: 4px 0 8px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+.devices-load-error {
+  margin-bottom: 12px;
+}
+.unknown-members {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 10px;
+}
+.unknown-members-label {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
 }
 .group-grid {
   display: grid;

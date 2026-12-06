@@ -191,6 +191,27 @@ describe('ScheduledTasks.vue', () => {
     expect(listTasksMock).toHaveBeenCalledTimes(2)
   })
 
+  it('首载失败显示持续错误和重试；已有任务时刷新失败保留旧数据并标记过时', async () => {
+    listTasksMock.mockRejectedValueOnce(new Error('503 unavailable')).mockResolvedValueOnce([TASK])
+    const wrapper = await mountPage()
+
+    expect(wrapper.find('.table-error').exists()).toBe(true)
+    expect(wrapper.text()).toContain('加载计划任务失败：503 unavailable')
+    expect(wrapper.text()).not.toContain('暂无计划任务')
+
+    await (await findButton(wrapper, '重试')).trigger('click')
+    await settle()
+    expect(wrapper.text()).toContain('每日备份')
+    expect(wrapper.find('.table-error').exists()).toBe(false)
+
+    listTasksMock.mockRejectedValueOnce(new Error('network down'))
+    await (await findButton(wrapper, '刷新')).trigger('click')
+    await settle()
+
+    expect(wrapper.text()).toContain('每日备份')
+    expect(wrapper.text()).toContain('刷新计划任务失败，以下旧列表可能不是最新：network down')
+  })
+
   it('创建接口报错时提示错误且对话框保留不崩', async () => {
     createTaskMock.mockRejectedValue(new Error('boom'))
     const wrapper = await mountPage()

@@ -201,6 +201,40 @@ describe('ApiKeys.vue', () => {
     expect(listApiKeysMock).toHaveBeenCalledTimes(2)
   })
 
+  it('首载失败持续显示错误与重试，恢复后清除错误并渲染列表', async () => {
+    listApiKeysMock.mockRejectedValueOnce(new Error('403 forbidden')).mockResolvedValueOnce([KEY])
+    const wrapper = await mountPage()
+
+    expect(wrapper.find('.table-error').exists()).toBe(true)
+    expect(wrapper.text()).toContain('加载 API Key 失败：403 forbidden')
+    expect(wrapper.text()).not.toContain('暂无 API Key')
+
+    await (await findButton(wrapper, '重试')).trigger('click')
+    await settle()
+
+    expect(listApiKeysMock).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.table-error').exists()).toBe(false)
+    expect(wrapper.text()).toContain('CI 机器人')
+  })
+
+  it('已有数据时刷新失败保留旧 Key，并明确提示列表可能不是最新', async () => {
+    const wrapper = await mountPage()
+    listApiKeysMock.mockRejectedValueOnce(new Error('timeout'))
+
+    await (await findButton(wrapper, '刷新')).trigger('click')
+    await settle()
+
+    expect(wrapper.text()).toContain('CI 机器人')
+    expect(wrapper.text()).toContain('刷新 API Key 失败，以下旧列表可能不是最新：timeout')
+
+    listApiKeysMock.mockResolvedValueOnce([{ ...KEY, name: '刷新后的 Key' }])
+    await (await findButton(wrapper, '刷新')).trigger('click')
+    await settle()
+
+    expect(wrapper.text()).toContain('刷新后的 Key')
+    expect(wrapper.find('.table-error').exists()).toBe(false)
+  })
+
   it('删除接口报错时给出带动作语境的错误提示且不崩溃', async () => {
     deleteApiKeyMock.mockRejectedValue(new Error('500'))
     const wrapper = await mountPage()

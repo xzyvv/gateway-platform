@@ -225,7 +225,7 @@ import {
 } from '@/api/uplink/uplink'
 import { computeNorthHealth, verdictAlertType } from '@/utils/health/northHealth'
 import { logError } from '@/utils/logger'
-import { formatClock, formatDateTime } from '@/utils/time/datetime'
+import { formatDateTime } from '@/utils/time/datetime'
 
 const status = reactive<{ channels: NorthChannel[]; aggregated?: NorthAggregated }>({
   channels: [],
@@ -237,7 +237,6 @@ const passthrough = reactive<{ enabled: boolean; sessions: PassthroughSession[] 
 })
 const loading = ref(false)
 const autoRefresh = ref(false)
-const lastUpdate = ref('')
 
 const laggedDropped = computed(() => status.aggregated?.lagged_dropped_batches || 0)
 
@@ -400,7 +399,6 @@ async function load() {
       passthrough.enabled = !!pt.enabled
       passthrough.sessions = pt.sessions || []
     }
-    lastUpdate.value = formatClock()
   } catch (e) {
     showToast(e, '加载上行服务状态失败')
     logError('uplink-north', e)

@@ -4,14 +4,18 @@ import { useNotificationsStore } from '@/stores/notifications'
 // 纯函数测试无需 mock；现场采集测试只替换远端 API，避免真实请求。
 import { buildConfigSnapshot, buildPacketsCsv, useDiagnosticExport } from './useDiagnosticExport'
 
-const { sceneMocks } = await vi.hoisted(async () => {
+const { sceneMocks, readOnceMock, listDevicesMock, listPointsBatchMock } = await vi.hoisted(async () => {
   const { ref } = await import('vue')
+  const { vi } = await import('vitest')
   return {
     sceneMocks: {
       bus: ref('COM1'),
       device: ref('dev-1'),
       point: ref('p-1'),
     },
+    readOnceMock: vi.fn(),
+    listDevicesMock: vi.fn(),
+    listPointsBatchMock: vi.fn(),
   }
 })
 
@@ -24,8 +28,11 @@ vi.mock('@/api/system/status', () => ({
 vi.mock('@/api/system/network', () => ({ getNtpStatus: vi.fn(async () => undefined) }))
 vi.mock('@/api/uplink/config', () => ({ getConfig: vi.fn(async () => undefined) }))
 vi.mock('@/api/uplink/uplink', () => ({ getNorthStatus: vi.fn(async () => undefined) }))
-vi.mock('@/api/acquisition/devices', () => ({ listDevices: vi.fn(async () => []) }))
-vi.mock('@/api/acquisition/points', () => ({ listPoints: vi.fn(async () => []) }))
+vi.mock('@/api/acquisition/devices', () => ({ listDevices: () => listDevicesMock() }))
+vi.mock('@/api/acquisition/points', () => ({
+  BATCH_POINTS_MAX_DEVICES: 200,
+  listPointsBatch: (ids: string[]) => listPointsBatchMock(ids),
+}))
 vi.mock('@/api/diagnostics/raw', () => ({
   downloadLogs: vi.fn(async () => ''),
   getStatsReport: vi.fn(async () => undefined),
@@ -33,7 +40,7 @@ vi.mock('@/api/diagnostics/raw', () => ({
 vi.mock('@/api/system/apiRateLimit', () => ({ getRecentLogs: vi.fn(async () => []) }))
 vi.mock('@/api/protocolTools/packetCapture', () => ({ getPackets: vi.fn(async () => []) }))
 vi.mock('@/composables/data/useReadPointNow', () => ({
-  useReadPointNow: () => ({ readOnce: vi.fn() }),
+  useReadPointNow: () => ({ readOnce: (id: string) => readOnceMock(id) }),
 }))
 vi.mock('@/composables/core/useErrorDisplay', () => ({
   useErrorDisplay: () => ({ showCopyable: vi.fn() }),
@@ -102,6 +109,14 @@ describe('collect 当前现场上下文', () => {
     sceneMocks.bus.value = 'COM9'
     sceneMocks.device.value = 'dev-9'
     sceneMocks.point.value = 'p-9'
+    listDevicesMock.mockReset().mockResolvedValue([])
+    listPointsBatchMock.mockReset().mockResolvedValue({ items: [], missingDeviceIds: [] })
+    readOnceMock.mockReset().mockResolvedValue({
+      ok: false,
+      raw: null,
+      latencyMs: 0,
+      error: 'unexpected read',
+    })
   })
 
   it('采集完整 URL、共享会话目标与最近通知（含 traceId/来源页）', async () => {
@@ -126,6 +141,122 @@ describe('collect 当前现场上下文', () => {
       traceId: 'trace-123',
       from: '/system?tab=overview&sub=attention',
     })
+  })
+
+  it('FE-R4：一次批量查询为每台设备选取首点，不再逐设备请求点位', async () => {
+    listDevicesMock.mockResolvedValue([
+      { id: 'dev-1', name: '电表1' },
+      { id: 'dev-2', name: '电表2' },
+    ])
+    listPointsBatchMock.mockResolvedValue({
+      items: [
+        { id: 'p1', device_id: 'dev-1' },
+        { id: 'p2', device_id: 'dev-1' },
+        { id: 'p3', device_id: 'dev-2' },
+      ],
+      missingDeviceIds: [],
+    })
+    readOnceMock.mockImplementation(async (id: string) => ({
+      ok: true,
+      raw: 1,
+      latencyMs: id === 'p1' ? 12 : 20,
+      pointId: id,
+    }))
+
+    const input = await useDiagnosticExport().__collectForTests()
+
+    expect(listPointsBatchMock).toHaveBeenCalledTimes(1)
+    expect(listPointsBatchMock).toHaveBeenCalledWith(['dev-1', 'dev-2'])
+    expect(readOnceMock.mock.calls.map(([id]) => id).sort()).toEqual(['p1', 'p3'])
+    expect(input.deviceChecks).toMatchObject([
+      { id: 'dev-1', status: 'online', latency: 12 },
+      { id: 'dev-2', status: 'online', latency: 20 },
+    ])
+    expect(input.deviceProbe).toEqual({ devicesListAvailable: true, error: undefined })
+  })
+
+  it('FE-R1：空点位、点位 API 失败、传输失败和协议失败分别归类，不伪装成离线', async () => {
+    listDevicesMock.mockResolvedValue([
+      { id: 'empty', name: '无点位设备' },
+      { id: 'points-api', name: '点位接口失败' },
+      { id: 'transport', name: '传输失败' },
+      { id: 'protocol', name: '协议失败' },
+    ])
+    listPointsBatchMock.mockResolvedValue({
+      items: [
+        { id: 'tp', device_id: 'transport' },
+        { id: 'pp', device_id: 'protocol' },
+      ],
+      missingDeviceIds: ['points-api'],
+    })
+    readOnceMock.mockImplementation(async (id: string) => {
+      if (id === 'tp') return { ok: false, raw: null, latencyMs: 3, error: '网络请求失败' }
+      return { ok: false, raw: { quality: 'bad' }, latencyMs: 25, error: 'Timeout' }
+    })
+
+    const input = await useDiagnosticExport().__collectForTests()
+    const byId = Object.fromEntries((input.deviceChecks ?? []).map((d) => [d.id, d]))
+
+    expect(byId.empty).toMatchObject({ status: 'no_readable_point' })
+    expect(byId['points-api']).toMatchObject({ status: 'probe_unavailable', error: '设备不存在或已被删除，无法获取点位' })
+    expect(byId.transport).toMatchObject({ status: 'probe_unavailable', error: '网络请求失败' })
+    expect(byId.protocol).toMatchObject({ status: 'read_failed', error: 'Timeout' })
+    expect(input.deviceProbe).toMatchObject({
+      devicesListAvailable: true,
+      error: '1 台设备的点位清单未能完整获取',
+    })
+  })
+
+  it('点位批次请求失败时只影响该批设备，并保留具体错误', async () => {
+    listDevicesMock.mockResolvedValue([{ id: 'dev-1', name: '电表1' }])
+    listPointsBatchMock.mockRejectedValue(new Error('点位服务 500'))
+
+    const input = await useDiagnosticExport().__collectForTests()
+
+    expect(input.deviceChecks?.[0]).toMatchObject({
+      id: 'dev-1',
+      status: 'probe_unavailable',
+      error: '点位服务 500',
+    })
+    expect(readOnceMock).not.toHaveBeenCalled()
+    expect(input.deviceProbe?.error).toContain('1 台设备的点位清单未能完整获取')
+  })
+
+  it('单台读点抛异常只影响该设备，不中止整份诊断', async () => {
+    listDevicesMock.mockResolvedValue([
+      { id: 'bad', name: '异常设备' },
+      { id: 'good', name: '正常设备' },
+    ])
+    listPointsBatchMock.mockResolvedValue({
+      items: [
+        { id: 'bp', device_id: 'bad' },
+        { id: 'gp', device_id: 'good' },
+      ],
+      missingDeviceIds: [],
+    })
+    readOnceMock.mockImplementation(async (id: string) => {
+      if (id === 'bp') throw new Error('unexpected rejection')
+      return { ok: true, raw: 1, latencyMs: 5 }
+    })
+
+    const input = await useDiagnosticExport().__collectForTests()
+    const byId = Object.fromEntries((input.deviceChecks ?? []).map((d) => [d.id, d]))
+    expect(byId.bad).toMatchObject({ status: 'probe_unavailable', error: 'unexpected rejection' })
+    expect(byId.good).toMatchObject({ status: 'online' })
+  })
+
+  it('设备清单加载失败时明确未探测，不生成“0 台设备/全部离线”的结论', async () => {
+    listDevicesMock.mockRejectedValue(new Error('设备清单 403'))
+
+    const input = await useDiagnosticExport().__collectForTests()
+
+    expect(input.deviceChecks).toEqual([])
+    expect(input.deviceProbe).toMatchObject({
+      devicesListAvailable: false,
+      error: '设备清单 403',
+    })
+    expect(listPointsBatchMock).not.toHaveBeenCalled()
+    expect(readOnceMock).not.toHaveBeenCalled()
   })
 })
 

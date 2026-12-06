@@ -300,6 +300,37 @@ describe('UplinkForwardConfig 通道转发', () => {
     expect(getConfig).toHaveBeenCalledTimes(2)
   })
 
+  it('配置首载失败显示错误与重试，不误报“没有转发通道”', async () => {
+    vi.mocked(getConfig)
+      .mockRejectedValueOnce(new Error('config 500'))
+      .mockResolvedValueOnce(structuredClone(cfgBoth()) as never)
+    const wrapper = await mountPage()
+
+    expect(wrapper.find('.table-error').exists()).toBe(true)
+    expect(wrapper.text()).toContain('加载转发配置失败：config 500')
+    expect(wrapper.text()).not.toContain('当前配置里没有 MQTT / HTTP 上报段')
+
+    await clickButton(wrapper, '重试')
+    expect(getConfig).toHaveBeenCalledTimes(2)
+    expect(wrapper.find('.table-error').exists()).toBe(false)
+    expect(wrapper.text()).toContain('tcp://broker:1883 / gw/data')
+  })
+
+  it('已有通道时刷新配置失败保留旧行并提示可能过时，恢复后清除错误', async () => {
+    const wrapper = await mountPage()
+    vi.mocked(getConfig).mockRejectedValueOnce(new Error('timeout'))
+
+    await clickButton(wrapper, '刷新')
+
+    expect(wrapper.text()).toContain('tcp://broker:1883 / gw/data')
+    expect(wrapper.text()).toContain('刷新转发配置失败，以下旧列表可能不是最新：timeout')
+    expect(wrapper.text()).not.toContain('所有转发通道当前都处于停用状态')
+
+    vi.mocked(getConfig).mockResolvedValueOnce(structuredClone(cfgBoth()) as never)
+    await clickButton(wrapper, '刷新')
+    expect(wrapper.find('.table-error').exists()).toBe(false)
+  })
+
   it('「参数」按钮按通道类型打开对应表单抽屉（HTTP → webhook）', async () => {
     const wrapper = await mountPage()
     const params = wrapper.findAll('button').filter((b) => b.text() === '参数')

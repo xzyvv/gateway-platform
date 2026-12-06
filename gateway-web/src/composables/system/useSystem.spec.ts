@@ -26,7 +26,7 @@ const m = vi.hoisted(() => ({
   parseBackupFile: vi.fn(),
   recordRead: vi.fn(),
   listDevices: vi.fn(),
-  listPoints: vi.fn(),
+  listPointsBatch: vi.fn(),
   readPointNow: vi.fn(),
   listAuditLogs: vi.fn(),
 }))
@@ -56,7 +56,8 @@ vi.mock('@/api/acquisition/devices', () => ({ listDevices: () => m.listDevices()
 // B3：审计只有后端一条链路，useSystem 通过 listAuditLogs 读取
 vi.mock('@/api/system/auditLog', () => ({ listAuditLogs: (f: unknown) => m.listAuditLogs(f) }))
 vi.mock('@/api/acquisition/points', () => ({
-  listPoints: (id: string) => m.listPoints(id),
+  BATCH_POINTS_MAX_DEVICES: 200,
+  listPointsBatch: (ids: string[]) => m.listPointsBatch(ids),
   readPointNow: (id: string) => m.readPointNow(id),
 }))
 vi.mock('@/utils/health/diagnosticReport', () => ({
@@ -133,7 +134,7 @@ describe('useSystem', () => {
     m.confirmAction.mockResolvedValue(true)
     m.ntpSync.mockResolvedValue({ status: 'ok' })
     m.listDevices.mockResolvedValue([])
-    m.listPoints.mockResolvedValue([])
+    m.listPointsBatch.mockResolvedValue({ items: [], missingDeviceIds: [] })
     m.listAuditLogs.mockResolvedValue([])
     m.readPointNow.mockResolvedValue({ status: 'ok', value: 1 })
     m.buildDiagnosticReport.mockReturnValue('<html/>')
@@ -249,7 +250,7 @@ describe('useSystem', () => {
     const { api } = harness()
     await flushPromises()
     m.listDevices.mockResolvedValue([{ id: 'd1', name: 'dev1' }])
-    m.listPoints.mockResolvedValue([{ id: 'p1' }])
+    m.listPointsBatch.mockResolvedValue({ items: [{ id: 'p1', device_id: 'd1' }], missingDeviceIds: [] })
     m.readPointNow.mockResolvedValue({ status: 'ok', value: 1 })
 
     await api.genDiagnostic()
@@ -259,7 +260,7 @@ describe('useSystem', () => {
       health?: { status: string }
     }
     expect(arg.deviceChecks).toEqual([
-      { id: 'd1', name: 'dev1', reachable: true, latency: expect.any(Number) },
+      { id: 'd1', name: 'dev1', status: 'online', latency: expect.any(Number) },
     ])
     expect(arg.health).toEqual({ status: 'ok', components: { database: 'ok' } })
     expect(m.recordRead).toHaveBeenCalledWith('d1', true, expect.any(Number))
