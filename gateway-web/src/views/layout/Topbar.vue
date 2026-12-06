@@ -65,32 +65,41 @@
       <el-button text class="icon-btn" @click="clock.toggleTheme" :aria-label="isDark ? '切换亮色主题' : '切换暗色主题'" :title="isDark ? '切换亮色' : '切换暗色'">
         <el-icon><Sunny v-if="isDark" /><Moon v-else /></el-icon>
       </el-button>
-      <!-- 通知中心：写操作失败只留痕不弹窗，这里是唯一的事后可查入口 -->
-      <NotificationCenter />
-      <!-- 健康状态徽章：正常时显示「服务在线」，有异常时优先显示「N 项异常」（黄色），
-           断连时显示「失联」并可点开建议操作下拉（重试 / 切备用 / 放弃在飞 / 详情） -->
-      <el-dropdown
-        trigger="click"
-        :disabled="!(gatewayUnreachable || anomalyCount > 0)"
-        class="gw-triage"
-        @command="onTriageCmd"
-      >
-        <span class="badge-with-actions" :title="healthBadgeTitle">
-          <div class="health-badge" :class="healthOkClass">
+      <!-- 通知与运行异常共用一个抽屉；铃铛默认落在通知页签 -->
+      <NotificationCenter ref="notificationCenter" :clock="clock" />
+      <!-- 健康状态主体点击打开同一抽屉的运行异常页签；旁边箭头只负责故障处置。 -->
+      <div class="gw-triage">
+        <button
+          type="button"
+          class="health-open"
+          :title="healthBadgeTitle"
+          :aria-label="`运行异常：${healthOkText}，查看详情`"
+          @click="openHealthCenter"
+        >
+          <span class="health-badge" :class="healthOkClass">
             <span class="health-dot"></span>
             <span>{{ healthOkText }}</span>
-          </div>
-          <el-icon v-if="gatewayUnreachable || anomalyCount > 0" class="triage-caret"><ArrowDown /></el-icon>
-        </span>
-        <template #dropdown>
-          <el-dropdown-menu>
-            <el-dropdown-item v-if="gatewayUnreachable" command="retry">立即重连（1 秒后再次检测）</el-dropdown-item>
-            <el-dropdown-item v-if="gatewayUnreachable && isTauriEnv && gateways.length > 1" command="switch">切备用网关</el-dropdown-item>
-            <el-dropdown-item v-if="hasInflight" command="abort">放弃在飞请求（{{ inflightCount }} 个）</el-dropdown-item>
-            <el-dropdown-item command="details" divided>查看异常详情...</el-dropdown-item>
-          </el-dropdown-menu>
-        </template>
-      </el-dropdown>
+          </span>
+        </button>
+        <el-dropdown
+          v-if="gatewayUnreachable || anomalyCount > 0"
+          trigger="click"
+          class="gw-triage-actions"
+          @command="onTriageCmd"
+        >
+          <el-button text class="triage-toggle" aria-label="网关故障处置操作" title="故障处置操作">
+            <el-icon class="triage-caret"><ArrowDown /></el-icon>
+          </el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item v-if="gatewayUnreachable" command="retry">立即重连（1 秒后再次检测）</el-dropdown-item>
+              <el-dropdown-item v-if="gatewayUnreachable && isTauriEnv && gateways.length > 1" command="switch">切备用网关</el-dropdown-item>
+              <el-dropdown-item v-if="hasInflight" command="abort">放弃在飞请求（{{ inflightCount }} 个）</el-dropdown-item>
+              <el-dropdown-item command="details" divided>查看运行异常...</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </div>
       <!-- 安全风险徽章：默认凭据 / 匿名只读 / 开放 CORS 等风险常驻提醒。
            以前是每页顶部的黄色横幅，首屏占高且每次会话都要关一次；
            现在只在顶栏留一枚徽章，点开详情抽屉看具体条目与处理入口。 -->
@@ -221,12 +230,16 @@ const emit = defineEmits<{
   (e: 'open-security'): void
   (e: 'logout'): void
   (e: 'change-password'): void
-  (e: 'open-health-detail'): void
   (e: 'diagnostic-report'): void
 }>()
 
 const tier = useTierStore()
 const route = useRoute()
+const notificationCenter = ref<InstanceType<typeof NotificationCenter> | null>(null)
+
+function openHealthCenter(): void {
+  notificationCenter.value?.open('health')
+}
 
 /**
  * 面包屑三层的跳转目标：
@@ -398,7 +411,7 @@ function onTriageCmd(cmd: string) {
     abortAllInflight('user request from topbar')
     ElMessage.info(`已放弃 ${n} 个在飞请求`)
   } else if (cmd === 'details') {
-    emit('open-health-detail')
+    openHealthCenter()
   } else if (cmd === 'diagnostic') {
     emit('diagnostic-report')
   }

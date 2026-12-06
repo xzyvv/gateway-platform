@@ -28,7 +28,6 @@
         @logout="handleLogout"
         @change-password="() => router.push('/change-password')"
         @open-license="showLicenseDialog = true"
-        @open-health-detail="gotoHealthDetail"
         @diagnostic-report="exportDiagnostic"
       />
 
@@ -152,7 +151,6 @@ import { confirmAction } from '../utils/ui/confirm'
 import { useAuthStore } from '../stores/auth'
 import { useTierStore } from '../stores/tier'
 import { findGroupNameByRoute } from './layout/menu'
-import { attentionLink } from '@/router/links'
 import { useLayoutClock } from '@/composables/layout/useLayoutClock'
 import { useGatewaySwitcher } from '@/composables/layout/useGatewaySwitcher'
 import { useHubContext } from '@/composables/core/useHubContext'
@@ -320,11 +318,6 @@ async function handleLogout() {
   auth.logout()
   try { scopedRemove('gw_username') } catch { /* ignore */ }
   router.push('/login')
-}
-
-// ===== 顶栏健康徽章：异常清单已收敛到「系统 › 日志与审计 › 当前异常」 =====
-function gotoHealthDetail(): void {
-  void router.push(attentionLink())
 }
 
 // ===== 安全提示（默认凭据 / 匿名只读 / 开放 CORS / 全网卡监听）=====

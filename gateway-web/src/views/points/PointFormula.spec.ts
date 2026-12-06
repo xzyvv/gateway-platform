@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mount, flushPromises, enableAutoUnmount, DOMWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { ElMessage, ElSelect } from 'element-plus'
 
@@ -28,11 +28,11 @@ vi.mock('@/composables/core/useErrorDisplay', () => ({ useErrorDisplay: () => ({
 vi.mock('@/composables/core/useDialogDirtyGuard', () => ({
   useDialogDirtyGuard: () => ({ beforeClose: () => {}, close: closeDialog }),
 }))
-const inspectorEnabled = vi.hoisted(() => ({ value: false }))
+const inspectorMode = vi.hoisted(() => ({ value: 'dialog' }))
 vi.mock('@/composables/core/useInspector', async () => {
   const { ref } = await import('vue')
   return {
-    useInspectorMode: () => ref(inspectorEnabled.value),
+    useInspectorMode: () => ref(inspectorMode.value),
     useInspectorPresence: () => {},
   }
 })
@@ -57,6 +57,9 @@ const recalcVirtualPointView = vi.hoisted(() => vi.fn())
 import PointFormula from './PointFormula.vue'
 import DataTable from '@/components/DataTable.vue'
 import { listDevices } from '@/api/acquisition/devices'
+
+enableAutoUnmount(afterEach)
+afterEach(() => { document.body.innerHTML = '' })
 
 const DialogStub = {
   name: 'ElDialog',
@@ -113,8 +116,12 @@ function mountPage() {
   })
 }
 
+function renderedRoot(wrapper: ReturnType<typeof mountPage>) {
+  return document.body.querySelector('.side-inspector') ? new DOMWrapper(document.body) : wrapper
+}
+
 function button(wrapper: ReturnType<typeof mountPage>, text: string, index = 0) {
-  const list = wrapper.findAll('button').filter((b) => b.text().trim() === text)
+  const list = renderedRoot(wrapper).findAll('button').filter((b) => b.text().trim() === text)
   expect(list[index], `找不到第 ${index + 1} 个按钮「${text}」`).toBeTruthy()
   return list[index]!
 }
@@ -128,8 +135,9 @@ async function fillForm(
   wrapper: ReturnType<typeof mountPage>,
   form: { name?: string; formula?: string; device?: string },
 ) {
-  if (form.name !== undefined) await wrapper.find('input[placeholder="请输入虚拟点位名称"]').setValue(form.name)
-  if (form.formula !== undefined) await wrapper.find('textarea').setValue(form.formula)
+  const root = renderedRoot(wrapper)
+  if (form.name !== undefined) await root.find('input[placeholder="请输入虚拟点位名称"]').setValue(form.name)
+  if (form.formula !== undefined) await root.find('textarea').setValue(form.formula)
   if (form.device !== undefined) wrapper.findComponent(ElSelect).vm.$emit('update:modelValue', form.device)
   await settle()
 }
@@ -137,7 +145,7 @@ async function fillForm(
 describe('PointFormula 虚拟点位', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    inspectorEnabled.value = false
+    inspectorMode.value = 'dialog'
     listVirtualPointsView.mockResolvedValue(POINTS)
     createVirtualPointView.mockResolvedValue(undefined)
     updateVirtualPointView.mockResolvedValue(undefined)
@@ -175,12 +183,15 @@ describe('PointFormula 虚拟点位', () => {
   })
 
   it('宽屏新建使用第三栏，公式校验与保存动作仍可用', async () => {
-    inspectorEnabled.value = true
+    inspectorMode.value = 'drawer'
+    const host = document.createElement('div')
+    host.id = 'hub-inspector-target'
+    document.body.appendChild(host)
     const wrapper = mountPage()
     await settle()
     await openCreate(wrapper)
 
-    expect(wrapper.find('.side-inspector').exists()).toBe(true)
+    expect(host.querySelector('.side-inspector')).not.toBeNull()
     expect(wrapper.find('.dialog-stub').exists()).toBe(false)
     await fillForm(wrapper, { name: '宽屏公式', formula: '{a} + 1', device: 'dev-1' })
     expect(button(wrapper, '保存').attributes('disabled')).toBeUndefined()

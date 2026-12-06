@@ -133,9 +133,15 @@ describe('Topbar', () => {
     expect(density.value).toBe('default')
   })
 
-  it('健康徽章渲染 clock.healthOkText', () => {
+  it('健康徽章渲染 clock.healthOkText，点击打开统一抽屉的运行异常页签', async () => {
     const { wrapper } = setup()
     expect(wrapper.find('.health-badge').text()).toContain('服务在线')
+    await wrapper.get('.health-open').trigger('click')
+    // 抽屉 append-to-body，直接验证页签与完整报告入口已打开。
+    expect(document.body.querySelector('.health-view')?.textContent).toContain('当前没有运行异常')
+    expect(document.body.querySelector('.health-actions')?.textContent).toContain('查看完整异常报告')
+    wrapper.unmount()
+    document.body.innerHTML = ''
   })
 
   it('Web 模式下不渲染网关切换器', () => {

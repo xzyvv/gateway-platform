@@ -5,7 +5,7 @@ import { ElMessage } from 'element-plus'
 import PointBatchEditDrawer from './PointBatchEditDrawer.vue'
 import { defaultPointConfig } from '@/utils/config/pointDefaults'
 import { mapIdFields } from '@/utils/case/keys'
-import type { PointConfig } from '@/api/types'
+import type { DeviceConfig, PointConfig } from '@/api/types'
 
 const mocks = vi.hoisted(() => ({
   batchEditPoints: vi.fn(),
@@ -39,18 +39,22 @@ async function settle(): Promise<void> {
   await nextTick()
 }
 
-async function mountDrawer(point = makePoint()) {
+async function mountDrawer(
+  point = makePoint(),
+  options: { mode?: 'edit' | 'generate' | 'wizard'; device?: DeviceConfig } = {},
+) {
+  const device = options.device ?? {
+    id: 'dev1', name: '电表', bus: 'bus1', protocol: 'modbus', address: '1', slave_id: 1,
+    template: '', address_map: null, interval: 1,
+  }
   const wrapper = mount(PointBatchEditDrawer, {
     props: {
       modelValue: true,
-      selection: [mapIdFields(point)],
-      points: [point],
-      selectedDevice: 'dev1',
-      devices: [{
-        id: 'dev1', name: '电表', bus: 'bus1', protocol: 'modbus', address: '1', slave_id: 1,
-        template: '', address_map: null, interval: 1,
-      }],
-      mode: 'edit',
+      selection: options.mode ? [] : [mapIdFields(point)],
+      points: options.mode ? [] : [point],
+      selectedDevice: device.id,
+      devices: [device],
+      mode: options.mode ?? 'edit',
     },
     attachTo: document.body,
   })
@@ -105,6 +109,21 @@ describe('PointBatchEditDrawer', () => {
     const submit = wrapper.findAll('button').find((b) => b.text().includes('一次提交'))
     expect((submit!.element as HTMLButtonElement).disabled).toBe(true)
     expect(mocks.batchEditPoints).not.toHaveBeenCalled()
+  })
+
+  it('向导新增表计行预填设备通信地址，data_id 保持独立且不改变旧 Modbus 默认值', async () => {
+    const device: DeviceConfig = {
+      id: 'meter1', name: '电表', bus: 'COM2', protocol: 'dlt645', address: '000000000001',
+      slave_id: null, template: '', address_map: null, interval: 1,
+    }
+    const wrapper = await mountDrawer(makePoint(), { mode: 'wizard', device })
+    const address = wrapper.get<HTMLInputElement>('input[aria-label="第 1 行 address"]')
+    const dataId = wrapper.get<HTMLInputElement>('input[aria-label="第 1 行 data_id"]')
+    expect(address.element.value).toBe('000000000001')
+    expect(dataId.element.value).toBe('')
+
+    const modbus = await mountDrawer()
+    expect(modbus.get<HTMLInputElement>('input[aria-label="第 1 行 address"]').element.value).toBe('40001')
   })
 
   it('提交失败保留抽屉、输入和错误提示，不发出成功事件', async () => {

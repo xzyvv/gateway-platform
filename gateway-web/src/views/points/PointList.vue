@@ -174,10 +174,10 @@
     <PointsCopyDialog v-model="showCopy" :devices="devices" :selected-device="selectedDevice" :selected-device-name="currentDeviceName" :points="points" @copied="loadPoints" />
 
     <!-- 单点新增/编辑：窄屏用弹窗，宽屏用右侧检查器；表单模型与回调由本页 provide -->
-    <PointsFormDialog v-if="!inspectorMode" />
+    <PointsFormDialog v-if="inspectorMode === 'dialog'" />
 
     <SideInspector
-      v-if="inspectorMode && showForm"
+      v-if="inspectorMode !== 'dialog' && showForm"
       :title="formMode === 'create' ? '新增点位' : '编辑点位'"
       :subtitle="`继承设备「${currentDeviceName}」的总线与协议`"
       @close="formGuard.close()"
@@ -314,7 +314,7 @@ const canConfigureUplink = computed(() => canAccessAdminOnly(auth.roleId))
 // 弹窗开着跳路由 / 切 Hub tab 仍被 router.beforeEach / HubShell 拦截。
 const formGuard = useDialogDirtyGuard(showForm, () => pointForm, { scope: route.path })
 
-/** 宽屏启用右侧检查器；窄屏保留原弹窗 */
+/** inline / drawer 使用右侧检查器；非 Hub 与 <960 一律使用普通弹窗 */
 const inspectorMode = useInspectorMode()
 
 /**

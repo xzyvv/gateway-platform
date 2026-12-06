@@ -7,6 +7,7 @@ import { ratioScopeOf } from '@/composables/devices/useRatio'
 import { modbusAddressOf } from './modbusAddress'
 import { clampInterval, createPointRules } from './validation'
 import type { PointForm, PointRowView, PointsState } from './types'
+import { meterDataIdError, meterProtocolOf } from '@/utils/device/protocolPointAddress'
 
 /**
  * 单点新增 / 编辑表单
@@ -27,6 +28,7 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
     bus: '',
     protocol: 'modbus',
     address: '',
+    data_id: null,
     slave_id: 1,
     address_num: 0,
     interval: 1,
@@ -105,6 +107,21 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
         },
       },
     ],
+    data_id: [
+      {
+        trigger: ['blur', 'change'],
+        validator: (_rule, value: string | null, callback) => {
+          if (!meterProtocolOf(pointForm.protocol)) {
+            callback()
+            return
+          }
+          // 普通单点页没有 BusConfig.variant；CJT188 同时接受 4/14 位，避免误拦。
+          const error = meterDataIdError(pointForm.protocol, value ?? '')
+          if (error) callback(new Error(error))
+          else callback()
+        },
+      },
+    ],
   }
 
   /**
@@ -127,6 +144,11 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
     if (dev) {
       pointForm.bus = dev.bus
       pointForm.protocol = dev.protocol
+      // 表计点位的 address 是设备通信地址，不是 DI。始终以所属设备为准：
+      // 同时纠正上一批可能误存成 DI 的 address；真正的 DI 在 data_id 中单独补填。
+      if (meterProtocolOf(dev.protocol)) {
+        pointForm.address = dev.address
+      }
       // Bug W4: 创建点位必须携带合法 interval（后端必填）。
       // 默认继承设备周期，但要收敛到「小于北向上报周期」，否则后端必然拒绝。
       pointForm.interval = clampInterval(dev.interval, state.northInterval.value)
@@ -162,6 +184,7 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
     pointForm.bus = row.bus
     pointForm.protocol = row.protocol
     pointForm.address = row.address
+    pointForm.data_id = row.data_id ?? null
     pointForm.slave_id = row.slave_id ?? 1
     pointForm.address_num = row.address_num ?? 0
     // Bug W4: 编辑时保留该点位原有采集周期（后端 PUT 会无条件覆盖 interval）。
@@ -207,6 +230,7 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
     pointForm.bus = ''
     pointForm.protocol = 'modbus'
     pointForm.address = ''
+    pointForm.data_id = null
     pointForm.slave_id = 1
     pointForm.address_num = 0
     pointForm.interval = 1
@@ -254,6 +278,7 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
         bus: pointForm.bus,
         protocol: pointForm.protocol,
         address: pointForm.address,
+        data_id: pointForm.data_id?.trim() || null,
         slave_id: pointForm.slave_id,
         address_num: pointForm.address_num,
         interval: clampInterval(pointForm.interval, state.northInterval.value),

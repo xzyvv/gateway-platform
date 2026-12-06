@@ -5,9 +5,14 @@
  * （设备表单、点位表单等），通过 Teleport 投递到 HubShell 预留的容器里；
  * 本模块只负责两件壳层事务：
  * - 是否存在检查器内容（决定第三栏列宽与抽屉开合）；
- * - 当前视口是否启用检查器（≥1280 启用；更窄回退到原有弹窗）。
+ * - 根据 Hub 内容区宽度选择 dialog / drawer / inline 三种容器形态。
+ *
+ * 这是检查器断点的唯一事实源。HubShell 将模式写到根节点
+ * `data-inspector-mode`，样式只按属性选择器切换，不再维护第二套像素断点。
+ * 非 Hub 页面没有 #hub-inspector-target，也不会上报宽度，必须使用普通弹窗，
+ * 不能拿浏览器视口宽度猜测它可以挂第三栏。
  */
-import { computed, onMounted, onUnmounted, ref, type Ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch, type ComputedRef, type Ref } from 'vue'
 
 /** 已挂载的检查器实例数：>0 时 HubShell 展开第三栏 */
 // eslint-disable-next-line no-restricted-syntax
@@ -15,13 +20,25 @@ const hostCount = ref(0)
 
 export const inspectorHostOpen = computed(() => hostCount.value > 0)
 
-/** 检查器容器在挂载/卸载时调用，维持第三栏的展开状态 */
-export function useInspectorPresence(): void {
-  onMounted(() => {
-    hostCount.value += 1
-  })
+/**
+ * 检查器容器在挂载/卸载时调用，维持第三栏的展开状态。
+ * 只有真实存在 Hub 挂载节点的实例才计数，避免非 Hub 的空 Teleport 撑开壳层。
+ */
+export function useInspectorPresence(active: Ref<boolean>): void {
+  let counted = false
+  const sync = () => {
+    if (active.value && !counted) {
+      hostCount.value += 1
+      counted = true
+    } else if (!active.value && counted) {
+      hostCount.value -= 1
+      counted = false
+    }
+  }
+  onMounted(sync)
+  watch(active, sync)
   onUnmounted(() => {
-    if (hostCount.value > 0) hostCount.value -= 1
+    if (counted) hostCount.value -= 1
   })
 }
 
@@ -33,38 +50,32 @@ export function useInspectorPresence(): void {
 // eslint-disable-next-line no-restricted-syntax
 const hubContentWidth = ref<number | null>(null)
 
-/** HubShell 挂载/尺寸变化时上报容器宽度；卸载时传 null 回退到视口判断 */
+/** HubShell 挂载/尺寸变化时上报容器宽度；卸载时传 null，离开 Hub 后强制弹窗 */
 export function reportHubContentWidth(width: number | null): void {
   hubContentWidth.value = width
 }
 
-/** 检查器可用的最小 Hub 内容宽度：低于此值页面回退弹窗（与 CSS 容器查询阈值一致） */
-export const INSPECTOR_MIN_HUB_WIDTH = 960
+/** 960–1240：右侧抽屉；960 以下：普通弹窗。 */
+export const INSPECTOR_DRAWER_MIN_WIDTH = 960
+/** >1240：内容区第三栏内联；1240 整仍属于抽屉，避免边界两侧口径不一致。 */
+export const INSPECTOR_INLINE_MIN_WIDTH = 1241
 
-/** 检查器断点：视口 ≥1280 的兜底判断（无 ResizeObserver 时使用） */
-export const INSPECTOR_MEDIA_QUERY = '(min-width: 1280px)'
+export type InspectorMode = 'dialog' | 'drawer' | 'inline'
+
+/** 纯函数断点解析：无效/未知宽度一律按非 Hub 处理为 dialog。 */
+export function resolveInspectorMode(width: number | null): InspectorMode {
+  if (width === null || !Number.isFinite(width) || width < INSPECTOR_DRAWER_MIN_WIDTH) {
+    return 'dialog'
+  }
+  return width >= INSPECTOR_INLINE_MIN_WIDTH ? 'inline' : 'drawer'
+}
 
 /**
- * 当前视口是否使用检查器。
+ * 当前 Hub 应使用的检查器形态。
  *
- * 非浏览器环境（单元测试 / SSR）一律返回 false：此时页面走原有 el-dialog，
- * 既有测试与行为不受布局改造影响。
+ * 只有 HubShell 会上报宽度；非 Hub 页面、SSR、测试环境及 ResizeObserver
+ * 尚未首次回调时均为 dialog。这里不再监听视口媒体查询。
  */
-export function useInspectorMode(): Ref<boolean> {
-  const supported = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-  const matches = ref(supported ? window.matchMedia(INSPECTOR_MEDIA_QUERY).matches : false)
-
-  if (supported) {
-    const mql = window.matchMedia(INSPECTOR_MEDIA_QUERY)
-    const onChange = (e: MediaQueryListEvent) => {
-      matches.value = e.matches
-    }
-    mql.addEventListener?.('change', onChange)
-    onUnmounted(() => mql.removeEventListener?.('change', onChange))
-  }
-
-  // 有容器宽度时以 Hub 内容区为准；没有（非 Hub 页面 / 测试环境）才回退视口
-  return computed(() =>
-    hubContentWidth.value !== null ? hubContentWidth.value >= INSPECTOR_MIN_HUB_WIDTH : matches.value,
-  )
+export function useInspectorMode(): ComputedRef<InspectorMode> {
+  return computed(() => resolveInspectorMode(hubContentWidth.value))
 }

@@ -110,14 +110,24 @@ gateway-web/src/
 - v2.0 起路由不再携带 `tier`：调试/分析/批量功能对所有档位（含失效态）免费，`tier` 不参与访问控制（历史 tier 守卫与 `promoteMeta` 提升逻辑已移除）；
 - 消费方（面包屑 `Layout.vue`、`document.title` 的 `main.ts` afterEach、admin 守卫）一律从 `meta` 读取。
 
-### 3.5 E2E 冒烟（Playwright）
+### 3.5 Hub 检查器、会话目标与表计寻址边界
+
+**检查器只服务 HubShell。** 断点唯一事实源是 `composables/core/useInspector.ts`：Hub 根节点上报自身内容区宽度，`<960` 为 `dialog`，`960–1240` 为 `drawer`，`>1240` 为 `inline`。`HubShell` 将三态写到 `data-inspector-mode`，CSS 不再另写像素断点。非 Hub 页、未知宽度和脱离壳层的测试环境一律为 `dialog`，使用原有 `el-dialog`；`SideInspector` 找不到 `#hub-inspector-target` 时不渲染。**非 Hub 页明确不接第三栏检查器，也不要通过视口媒体查询绕过该边界。**
+
+**会话条只承载单对象操作目标。** 显隐与字段由 `views/layout/sessionVisibility.ts` 按路由/tab/sub 判断：点位读写、采集诊断等“设备/点位是动作必要输入”的页面可接入 `useObjectSession`；总线扫描只显示总线。设备/点位/日志/历史/质量/抓包等页面的同名字段是**列表筛选条件**，空值表示“全部”，不得共用“默认第一台设备/第一个点位”的会话初始化逻辑，也不得把空筛选改写成默认第一项。批量命令是多目标选择，同样不显示单目标会话条。
+
+**DLT645/CJT188 分开保存通信地址与数据标识。** 设备 `address` 是表计通信地址；点位 `data_id` 是 DI。向导和批量新增会把设备通信地址带入点位 `address`，DI 单独编辑，不得把 DI 填进设备或点位的 `address`。DLT645 DI 固定 8 位 HEX；CJT188-2004/2018 为 4 位 HEX，Vendor7 为 14 位 HEX。已知总线 `variant` 时按方言校验；普通点位表单没有总线上下文时接受 CJT188 的 4/14 位两种合法长度。其它非 Modbus 协议继续使用各自的原始点位地址，不套用表计规则。
+
+**通知与运行异常共用顶栏抽屉。** 铃铛打开“通知”页签，健康主体打开“运行异常”页签；后者复用 `useLayoutClock` 的同一份轮询数据，完整异常清单仍跳转 `/system?tab=logs&sub=attention`。断连重连、备用网关与中止在飞请求仍由健康徽章旁的处置菜单提供；安全风险、License 提醒和开发期请求日志不并入该抽屉。
+
+### 3.6 E2E 冒烟（Playwright）
 
 - 运行：`npm run e2e` 一条命令，webServer 自动编排**空配置 gatewayd**（`scripts/e2e/start-gateway.mjs`：临时目录写配置 + /health/live 轮询 + 退出清理）与 **vite dev server :5199**，测试结束自动回收；
 - 范围（DOC-F1 修订，2026-11-23；2026-12-05 更新）：仅 chromium、串行（workers=1）、retries=0；核心 spec 为 `smoke` / `routes-deep` / `write-flows` / `debug-paths` / `hub-tabs`，覆盖只读冒烟（栈健康 / 登录 / 路由巡游 / 登出）+ 写链路（配置保存 / 点位增删 / 点位读写 / 采集调试能力门控）。另有 `inspector-session-acceptance.spec.ts`，用前端接口夹具验证全局会话条、宽窄屏第三栏切换、草稿保留和脏表单关闭，不保存业务数据。暗色持久化与 404/降级路由已由 vitest 覆盖；真实后端 e2e 只保留「真实浏览器 + 真实后端」才能验证的链路。写操作均针对 E2E 隔离网关，不碰真实串口 / MQTT / OTA。精确用例数见 `e2e/*.spec.ts` 现场统计；
 - 用例约定：禁止固定 sleep，只用 web-first 断言；定位优先 role / placeholder / 可见文本；浏览器形态下登录页不再触发局域网扫描（`isTauri()` 为 false 时直接跳过 discovery），`e2e/helpers.ts::stubLanDiscovery` 仍拦截 `/health/live` 作为兜底；
 - CI：`.github/workflows/ci.yml` 的 `e2e` job（ubuntu）为**强制门禁**——用例失败即阻塞合并；失败报告 / trace 见 Actions artifact `e2e-playwright-report`（`if: always()` 上传，失败时也能取到现场）。
 
-### 3.6 运行形态：桌面端 vs 浏览器直连
+### 3.7 运行形态：桌面端 vs 浏览器直连
 
 `api/runtime/env.ts::isTauri()` 区分两种运行形态，决定登录页字段与网络地址来源：
 

@@ -19,7 +19,7 @@
         disabled placeholder="继承自所属设备" />
       <div class="point-inherit-hint">协议继承自设备，不可单独修改。</div>
     </el-form-item>
-    <el-form-item label="点位地址" prop="address">
+    <el-form-item :label="isMeter ? '设备通信地址' : '点位地址'" prop="address">
       <!-- 地址格式随协议不同（Modbus 40001 / S7 DB1.DBD0 / BACnet analog-input:1），
            提示文本统一取后端协议描述符，避免前端只提示 Modbus 写法。 -->
       <!-- Modbus 实际按「功能码 + address_num」寻址，地址串只是 5 位展示；
@@ -35,6 +35,18 @@
       <div v-else-if="isModbus" class="point-inherit-hint">
         地址偏移超过 9998，5 位地址装不下，请直接填写下方「地址偏移」与展示地址。
       </div>
+      <div v-else-if="isMeter" class="point-inherit-hint">
+        这是表计通信地址（来自所属设备），不是数据标识；DI 请填在下一栏。
+      </div>
+    </el-form-item>
+    <el-form-item v-if="isMeter" label="数据标识 DI" prop="data_id">
+      <el-input
+        v-model="pointForm.data_id"
+        :placeholder="meterPlaceholder"
+        maxlength="32"
+        aria-label="数据标识 DI"
+      />
+      <div class="point-inherit-hint">{{ meterHint }}</div>
     </el-form-item>
     <el-form-item label="从站地址" prop="slave_id">
       <el-input-number v-model="pointForm.slave_id" :min="1" :max="247" controls-position="right" style="width: 100%" />
@@ -207,6 +219,11 @@ import { FALLBACK_NORTH_INTERVAL } from '@/composables/devices/usePoints/validat
 import { BYTE_ORDERS, DATA_TYPES, usesNumericDecode } from '@/composables/devices/decodeParams'
 import DurationSelect from '@/components/industrial/DurationSelect.vue'
 import ModbusAddressInput from '@/components/industrial/ModbusAddressInput.vue'
+import {
+  meterDataIdHint,
+  meterDataIdPlaceholder,
+  meterProtocolOf,
+} from '@/utils/device/protocolPointAddress'
 
 const ctx = inject(pointFormContextKey, null)
 if (!ctx) throw new Error('PointsFormBody 必须在 PointList 内使用（缺少点位表单上下文）')
@@ -254,6 +271,9 @@ const intervalMax = computed(() => Math.max(1, northInterval.value - 1))
 
 /** 协议继承自设备，Modbus 才需要区段寻址与寄存器数 */
 const isModbus = computed(() => pointForm.protocol === 'modbus')
+const isMeter = computed(() => meterProtocolOf(pointForm.protocol) !== null)
+const meterHint = computed(() => meterDataIdHint(pointForm.protocol))
+const meterPlaceholder = computed(() => meterDataIdPlaceholder(pointForm.protocol))
 
 /**
  * 是否露出「数据类型 / 字节序」。

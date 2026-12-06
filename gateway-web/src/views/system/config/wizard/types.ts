@@ -41,6 +41,8 @@ export interface ManualPointForm {
    * 两者必须由 `parseModbusAddress` 从这串地址推导，否则填的地址与实际读取不符。
    */
   address: string
+  /** DLT645/CJT188 的数据标识；其它协议为空，不写入该字段。 */
+  dataId: string
   dataType: string
 }
 

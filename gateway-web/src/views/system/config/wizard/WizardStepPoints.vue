@@ -17,13 +17,22 @@
         empty-text="暂无点位"
       />
       <el-alert
-        v-if="!isModbusBus"
+        v-if="isMeter"
+        type="info"
+        :closable="false"
+        show-icon
+        class="point-tip"
+        title="表计地址与数据标识是两个字段"
+        description="上方「设备地址」是表计通信地址；下方 DI 写入点位 data_id。批量粘贴时 address 沿用设备通信地址，DI 放在 data_id 列。"
+      />
+      <el-alert
+        v-else-if="!isModbusBus"
         type="info"
         :closable="false"
         show-icon
         class="point-tip"
         title="当前设备不是 Modbus"
-        description="DLT645 / CJT188 等协议直接填写数据标识或软元件地址；批量粘贴时请提供该协议所需的 address、protocol 与总线。"
+        description="按设备协议填写点位地址；批量粘贴时请提供该协议所需的 address、protocol 与总线。"
       />
       <el-alert
         v-if="!canAddPoint"
@@ -39,11 +48,21 @@
           <el-form-item label="点位名称">
             <el-input v-model="manual.name" placeholder="如：电压" maxlength="32" />
           </el-form-item>
-          <el-form-item :label="isModbusBus ? '寄存器地址' : '数据标识地址'">
+          <el-form-item v-if="isMeter" label="数据标识 DI" required>
+            <el-input
+              v-model="manual.dataId"
+              :placeholder="meterPlaceholder"
+              maxlength="32"
+              :aria-label="isDlt645Bus ? 'DLT645 数据标识' : 'CJT188 数据标识'"
+            />
+            <div class="point-hint">{{ meterHint }}</div>
+          </el-form-item>
+          <el-form-item v-else :label="isModbusBus ? '寄存器地址' : '点位地址'" required>
             <el-input
               v-model="manual.address"
               :placeholder="isModbusBus ? '40001' : '按设备协议填写数据标识 / 软元件地址'"
               maxlength="128"
+              aria-label="点位地址"
             />
             <div v-if="isModbusBus" class="point-hint">
               5 位地址 = 区段首位 + 1 基序号：0xxxx 线圈 / 1xxxx 离散输入 / 3xxxx 保持寄存器 / 4xxxx 输入寄存器。
@@ -77,7 +96,8 @@
 <script setup lang="ts">
 /**
  * 部署向导 · 第 3 步：已有点位 + 单点补录 + 复用统一批量表格。
- * 非 Modbus 不再被挡在向导外：单点使用协议原始地址，批量表格保留通用字段。
+ * 非 Modbus 不再被挡在向导外：DLT645/CJT188 分开填写设备通信地址与 data_id，
+ * 其它协议保留原始点位地址；批量表格复用完整字段。
  */
 import { computed, ref } from 'vue'
 import DataTable, { type ColumnDef } from '@/components/DataTable.vue'
@@ -87,6 +107,11 @@ import PointBatchEditDrawer from '@/views/points/batchEdit/PointBatchEditDrawer.
 import type { BusConfig, DeviceConfig, PointConfig } from '@/api/types'
 import type { ManualPointForm } from './types'
 import type { BatchEditPointsResult } from '@/api/acquisition/points'
+import {
+  meterDataIdHint,
+  meterDataIdPlaceholder,
+  meterProtocolOf,
+} from '@/utils/device/protocolPointAddress'
 
 const props = defineProps<{
   deviceName: string
@@ -105,6 +130,16 @@ const batchVisible = ref(false)
 
 const isModbusBus = computed(() =>
   (props.selectedBus?.protocol ?? '').toLowerCase().startsWith('modbus'),
+)
+const meter = computed(() => meterProtocolOf(props.selectedBus?.protocol))
+const isMeter = computed(() => meter.value !== null)
+const isDlt645Bus = computed(() => meter.value === 'dlt645')
+const busVariant = computed(() => props.selectedBus?.variant ?? props.selectedBus?.dlt645_version)
+const meterHint = computed(() =>
+  meterDataIdHint(props.selectedBus?.protocol, busVariant.value),
+)
+const meterPlaceholder = computed(() =>
+  meterDataIdPlaceholder(props.selectedBus?.protocol, busVariant.value),
 )
 
 const wizardDevices = computed<DeviceConfig[]>(() => {

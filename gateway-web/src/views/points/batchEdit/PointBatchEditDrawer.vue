@@ -49,7 +49,7 @@
         type="textarea"
         aria-label="粘贴 Excel 或 CSV 点位数据"
         :rows="5"
-        placeholder="直接粘贴 Excel 区域（Tab 分隔）或 CSV 文本。支持 id、name、device_id、bus、protocol、address、slave_id 等表头；无表头时按常用列顺序识别。"
+        placeholder="直接粘贴 Excel 区域（Tab 分隔）或 CSV 文本。支持 id、name、device_id、bus、protocol、address、data_id、slave_id 等表头；无表头时按常用列顺序识别。"
       />
       <div class="paste-actions">
         <span class="paste-hint">已存在的 id 自动转为更新行；新 id 作为新增行。空值是否清空由 pointFields 字段口径决定。</span>
@@ -128,6 +128,7 @@
 import { computed, getCurrentInstance, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage } from 'element-plus'
+import { meterProtocolOf } from '@/utils/device/protocolPointAddress'
 import PointBatchGrid from './PointBatchGrid.vue'
 import {
   POINT_BATCH_GRID_COLUMNS,
@@ -211,6 +212,9 @@ const deviceDefaults = computed<Partial<PointConfig>>(() => ({
   device_id: props.selectedDevice || null,
   bus: currentDevice.value?.bus || '',
   protocol: deviceProtocol.value,
+  // DLT645/CJT188 的点位 address 沿用表计通信地址；DI 单列 data_id。
+  // 其它协议的 address 是点位/寄存器地址，不能从设备通信地址预填。
+  address: meterProtocolOf(deviceProtocol.value) ? currentDevice.value?.address ?? '' : '',
   slave_id: currentDevice.value?.slave_id ?? null,
 }))
 

@@ -124,7 +124,7 @@
  * useUplinkStep / useVerifyStep）；本组件只保留步骤状态机与流程编排，
  * 子组件通过 v-model / props / emits 与本组件通信。
  */
-import { computed, ref, onMounted } from 'vue'
+import { computed, ref, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
@@ -197,10 +197,15 @@ const activeDeviceName = computed(() => createdDevice.value?.name || deviceForm.
 const activeBus = computed(() => {
   const device = createdDevice.value
   if (device?.bus && selectedBus.value?.port_name !== device.bus) {
+    // 优先使用设备实际所在总线，CJT188 variant 等寻址参数不能沿用第 1 步的筛选总线。
+    const deviceBus = buses.value.find((bus) => bus.port_name === device.bus)
+    if (deviceBus) return deviceBus
     return {
       ...(selectedBus.value ?? {}),
       port_name: device.bus,
       protocol: device.protocol,
+      variant: null,
+      dlt645_version: '',
     } as typeof selectedBus.value
   }
   return selectedBus.value
@@ -278,6 +283,12 @@ function handleAddPoint() {
     ?? (Number(createdDevice.value?.address) || deviceForm.value.slaveId)
   return addPoint(createdDevice.value, activeBus.value, slaveId)
 }
+
+// 切换设备/总线后，旧协议的 DI 不能留到新设备上；名称和数据类型保留。
+watch(activeBus, () => {
+  manual.value.address = ''
+  manual.value.dataId = ''
+})
 
 async function onWizardBatchSubmitted(): Promise<void> {
   await loadPoints(createdDevice.value?.id)

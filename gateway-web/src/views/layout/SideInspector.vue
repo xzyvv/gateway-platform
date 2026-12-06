@@ -1,5 +1,5 @@
 <template>
-  <Teleport :to="target ?? 'body'" :disabled="!target">
+  <Teleport v-if="target" :to="target">
     <section class="side-inspector" aria-label="详情检查器">
       <header class="side-inspector-head">
         <div class="side-inspector-heading">
@@ -29,12 +29,13 @@
  * 右侧检查器容器。
  *
  * 由页面在「选中某行 / 打开编辑」时渲染，内部通过 Teleport 投递到 HubShell 预留的
- * 第三栏（#hub-inspector-target），HubShell 据此展开 380px 列；1280–1600px 时该列
- * 变为右侧抽屉，更窄时页面自行回退到原有弹窗（见 useInspectorMode）。
+ * 第三栏（#hub-inspector-target），HubShell 据此展开检查器；960–1240 为右侧抽屉，
+ * >1240 为内联第三栏，<960 由页面自行回退到普通弹窗（见 useInspectorMode）。
  *
- * 没有 HubShell（如单元测试直接挂载页面）时退化为在页面内渲染，不报错。
+ * 检查器只服务 HubShell。找不到挂载节点（非 Hub 页面或脱离壳层的组件测试）时
+ * 不渲染，也不退化为页面内联块，避免绕过统一容器规则。
  */
-import { ref } from 'vue'
+import { computed, ref } from 'vue'
 import { Close } from '@element-plus/icons-vue'
 import { useInspectorPresence } from '@/composables/core/useInspector'
 
@@ -50,7 +51,7 @@ const target = ref<HTMLElement | null>(
   typeof document !== 'undefined' ? document.getElementById('hub-inspector-target') : null,
 )
 
-useInspectorPresence()
+useInspectorPresence(computed(() => target.value !== null))
 </script>
 
 <style scoped>

@@ -19,7 +19,7 @@
 
     <!-- 宽屏：枚举映射与本地试跑需要对照规则列表，放第三栏常驻编辑 -->
     <SideInspector
-      v-if="inspectorMode && showForm"
+      v-if="inspectorMode !== 'dialog' && showForm"
       :title="isEdit ? '编辑转换规则' : '新建转换规则'"
       subtitle="保存前可在表单末尾用原始值本地试跑"
       @close="formGuard.close()"
@@ -43,7 +43,7 @@
 
     <!-- 窄屏保留弹窗；表单与校验规则共用 -->
     <el-dialog
-      v-if="!inspectorMode"
+      v-if="inspectorMode === 'dialog'"
       v-model="showForm"
       :title="isEdit ? '编辑转换规则' : '新建转换规则'"
       width="560px"

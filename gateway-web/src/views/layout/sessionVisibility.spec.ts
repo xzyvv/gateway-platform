@@ -24,11 +24,22 @@ describe('sessionBarVisibility', () => {
     expect(sessionBarVisibility(route('ProtocolConsoleHub', { tab: 'debug-wizard' })).show).toBe(false)
   })
 
-  it('列表筛选页与无对象页面不显示，避免把「全部」误当成会话目标', () => {
-    for (const name of ['Overview', 'DeviceHub', 'PointHub', 'DataPipelineHub', 'UplinkHub', 'SystemHub']) {
+  it('列表筛选、多对象查询与批量任务不显示，避免把「全部」误当成会话目标', () => {
+    for (const name of ['Overview', 'DeviceHub', 'PointHub', 'DataPipelineHub', 'UplinkHub', 'SystemHub', 'ConfigHub']) {
       expect(sessionBarVisibility(route(name)).show, name).toBe(false)
     }
+    // 历史/质量/日志即使带 device/point query，也仍是筛选条件，不是单目标操作。
+    expect(sessionBarVisibility(route('DataPipelineHub', {
+      tab: 'history', device: 'dev1', point: 'p1', point_id: 'p1',
+    })).show).toBe(false)
+    expect(sessionBarVisibility(route('DataPipelineHub', { tab: 'data-quality', device: 'dev1' })).show).toBe(false)
+    expect(sessionBarVisibility(route('SystemHub', { tab: 'logs', device: 'dev1' })).show).toBe(false)
+    // 批量命令允许选择多个点位；全局单目标条不能替代页内目标清单。
+    expect(sessionBarVisibility(route('ProtocolConsoleHub', {
+      tab: 'tester', sub: 'batch-command', device: 'dev1',
+    })).show).toBe(false)
     // 采集诊断之外的运维页也不显示
     expect(sessionBarVisibility(route('OpsHub', { tab: 'performance' })).show).toBe(false)
+    expect(sessionBarVisibility(route('OpsHub', { tab: 'connection-test' })).show).toBe(false)
   })
 })

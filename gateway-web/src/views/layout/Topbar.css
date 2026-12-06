@@ -112,15 +112,31 @@
   transition: background-color, color, border-color 0.3s ease;
 }
 
-/* 断连态下拉包裹：健康徽章 + caret 合并，整段可点击 */
-.badge-with-actions {
+/* 健康主体打开运行异常；独立 caret 只负责重连等处置，避免两种点击语义混在一起 */
+.gw-triage {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+}
+.health-open {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  border-radius: var(--radius-small);
   cursor: pointer;
 }
-.gw-triage .el-dropdown-selfdefine.is-disabled .badge-with-actions {
-  cursor: default;
+.health-open:focus-visible,
+.triage-toggle:focus-visible {
+  outline: 2px solid var(--el-color-primary);
+  outline-offset: 2px;
+}
+.gw-triage-actions {
+  display: inline-flex;
+}
+.triage-toggle {
+  width: 20px;
+  height: 24px;
+  padding: 0;
 }
 .triage-caret {
   font-size: 0.625rem;

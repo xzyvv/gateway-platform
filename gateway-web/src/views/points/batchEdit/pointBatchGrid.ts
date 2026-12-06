@@ -19,6 +19,7 @@ import {
 import { parseCsvRows } from '@/utils/csv/csvParse'
 import { defaultPointConfig } from '@/utils/config/pointDefaults'
 import { snakeizeKeys } from '@/utils/case/keys'
+import { meterDataIdError, meterProtocolOf } from '@/utils/device/protocolPointAddress'
 
 export type BatchRowMode = 'add' | 'update'
 
@@ -205,6 +206,8 @@ export const POINT_BATCH_GRID_COLUMNS: PointFieldSpec[] = [
   POINT_FIELD_BY_COLUMN.get('register_count')!,
   POINT_FIELD_BY_COLUMN.get('ct_ratio')!,
   POINT_FIELD_BY_COLUMN.get('pt_ratio')!,
+  // 追加在末尾：无表头 TSV 的既有列序不能因新增字段而整体错位。
+  POINT_FIELD_BY_COLUMN.get('data_id')!,
 ]
 
 function requiredError(spec: PointFieldSpec, value: string): string | null {
@@ -260,6 +263,10 @@ export function validatePointCell(
   const protocol = (allCells.protocol ?? '').trim().toLowerCase()
   if (spec.key === 'slave_id' && !text && protocol.startsWith('modbus')) {
     return 'modbus 协议需要 slave_id'
+  }
+  if (spec.key === 'data_id' && meterProtocolOf(protocol) && text) {
+    // 批量行可能来自不同总线，这里没有 variant；CJT188 接受两种方言长度。
+    return meterDataIdError(protocol, text)
   }
   return null
 }

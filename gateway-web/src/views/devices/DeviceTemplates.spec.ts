@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
+import { mount, flushPromises, enableAutoUnmount, DOMWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { ElMessage, ElInput, ElSelect } from 'element-plus'
 
@@ -34,12 +34,12 @@ vi.mock('@/composables/core/useErrorDisplay', () => ({ useErrorDisplay: () => ({
 vi.mock('@/composables/core/useDialogDirtyGuard', () => ({
   useDialogDirtyGuard: () => ({ beforeClose: () => {}, close: closeGuard }),
 }))
-// 默认窄屏/无 matchMedia：沿用弹窗。宽屏检查器用例通过 hoisted ref 单独打开。
-const inspectorEnabled = vi.hoisted(() => ({ value: false }))
+// 默认非 Hub / 窄屏：沿用弹窗。检查器用例通过 hoisted ref 指定 drawer/inline。
+const inspectorMode = vi.hoisted(() => ({ value: 'dialog' }))
 vi.mock('@/composables/core/useInspector', async () => {
   const { ref } = await import('vue')
   return {
-    useInspectorMode: () => ref(inspectorEnabled.value),
+    useInspectorMode: () => ref(inspectorMode.value),
     useInspectorPresence: () => {},
   }
 })
@@ -57,6 +57,9 @@ import DataTable from '@/components/DataTable.vue'
 import ProtocolSelector from '@/components/industrial/ProtocolSelector.vue'
 import type { DeviceTemplate } from '@/api/acquisition/templates'
 import { ElInputNumber } from 'element-plus'
+
+enableAutoUnmount(afterEach)
+afterEach(() => { document.body.innerHTML = '' })
 
 const DialogStub = {
   name: 'ElDialog',
@@ -86,8 +89,13 @@ function mountPage() {
   return mount(DeviceTemplates, { global: { stubs: { ElDialog: DialogStub } } })
 }
 
+/** Teleport 到 Hub 的表单不在 wrapper 子树里；弹窗仍在 wrapper 内。 */
+function renderedRoot(wrapper: ReturnType<typeof mountPage>) {
+  return document.body.querySelector('.side-inspector') ? new DOMWrapper(document.body) : wrapper
+}
+
 function button(wrapper: ReturnType<typeof mountPage>, text: string) {
-  const btn = wrapper.findAll('button').find((b) => b.text().trim() === text)
+  const btn = renderedRoot(wrapper).findAll('button').find((b) => b.text().trim() === text)
   expect(btn, `找不到按钮「${text}」`).toBeTruthy()
   return btn!
 }
@@ -114,7 +122,7 @@ async function setIntervalField(wrapper: ReturnType<typeof mountPage>, value: nu
 
 /** 点位行内：名称 / 地址 是 ElInput，CT / PT 是 ElInputNumber */
 async function setPointField(wrapper: ReturnType<typeof mountPage>, row: number, which: 0 | 1, value: string) {
-  wrapper.findAll('.point-row')[row]!.findAllComponents(ElInput)[which]!.vm.$emit('update:modelValue', value)
+  renderedRoot(wrapper).findAll('.point-row')[row]!.findAllComponents(ElInput)[which]!.vm.$emit('update:modelValue', value)
   await settle()
 }
 
@@ -138,7 +146,7 @@ async function setPointRatio(
 describe('DeviceTemplates 设备模板', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    inspectorEnabled.value = false
+    inspectorMode.value = 'dialog'
     listMock.mockResolvedValue(TPL.map((t) => ({ ...t, points: [...(t.points ?? [])] })))
     saveMock.mockResolvedValue({ status: 'ok' })
     deleteMock.mockResolvedValue({ status: 'ok' })
@@ -146,14 +154,17 @@ describe('DeviceTemplates 设备模板', () => {
   })
 
   it('宽屏在第三栏编辑模板，不渲染弹窗；保存仍走同一提交逻辑', async () => {
-    inspectorEnabled.value = true
+    inspectorMode.value = 'inline'
+    const host = document.createElement('div')
+    host.id = 'hub-inspector-target'
+    document.body.appendChild(host)
     const wrapper = mountPage()
     await settle()
     await openCreate(wrapper)
 
-    expect(wrapper.find('.side-inspector').exists()).toBe(true)
+    expect(host.querySelector('.side-inspector')).not.toBeNull()
     expect(wrapper.find('.dialog-stub').exists()).toBe(false)
-    expect(wrapper.find('.side-inspector-title').text()).toBe('新建设备模板')
+    expect(host.querySelector('.side-inspector-title')?.textContent).toBe('新建设备模板')
 
     await setField(wrapper, 0, 'tpl-wide')
     await setPointField(wrapper, 0, 0, '温度')

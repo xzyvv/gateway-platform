@@ -27,7 +27,7 @@
 
     <!-- 宽屏：公式、引用点与校验结果需要同屏对照，放右侧常驻检查器 -->
     <SideInspector
-      v-if="inspectorMode && showForm"
+      v-if="inspectorMode !== 'dialog' && showForm"
       :title="isEdit ? '编辑虚拟点位' : '新建虚拟点位'"
       subtitle="公式由网关实时求值；保存前可先看引用点与语法校验"
       @close="formGuard.close()"
@@ -41,7 +41,7 @@
 
     <!-- 窄屏保留弹窗；表单体与底部动作共用，避免两套校验口径 -->
     <el-dialog
-      v-if="!inspectorMode"
+      v-if="inspectorMode === 'dialog'"
       v-model="showForm"
       :title="isEdit ? '编辑虚拟点位' : '新建虚拟点位'"
       width="560px"

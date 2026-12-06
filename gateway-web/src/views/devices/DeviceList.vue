@@ -81,7 +81,7 @@
 
     <!-- 宽屏：设备表单放进右侧检查器，与列表同屏对照；点击 X/取消走同一脏检查 -->
     <SideInspector
-      v-if="inspectorMode && showCreate"
+      v-if="inspectorMode !== 'dialog' && showCreate"
       :title="editing ? '编辑设备' : '新增设备'"
       :subtitle="editing ? '修改后保存即下发；测试连接不落盘' : '设备 ID 将按名称自动派生'"
       @close="formGuard.close()"
@@ -100,7 +100,7 @@
 
     <!-- 窄屏（<1280px）：保留原有弹窗交互 -->
     <el-dialog
-      v-if="!inspectorMode"
+      v-if="inspectorMode === 'dialog'"
       v-model="showCreate"
       :title="editing ? '编辑设备' : '新增设备'"
       width="520px"
@@ -122,7 +122,7 @@
     <!-- A7：资产台账从设备行打开。宽屏进第三栏，可与设备清单同屏对照；
          窄屏仍由 DeviceAssetDialog 承载。 -->
     <SideInspector
-      v-if="inspectorMode && assetShow"
+      v-if="inspectorMode !== 'dialog' && assetShow"
       :title="`资产信息 · ${assetDeviceId}`"
       subtitle="资产编号、厂家、位置与校准记录；保存后即时生效"
       @close="assetShow = false"
@@ -135,7 +135,7 @@
       />
     </SideInspector>
     <DeviceAssetDialog
-      v-if="!inspectorMode"
+      v-if="inspectorMode === 'dialog'"
       v-model="assetShow"
       :device-id="assetDeviceId"
       :can-write="canWriteDevice"
@@ -221,12 +221,12 @@ provide(deviceFormContextKey, {
   protocolLabel, protocolAddressPlaceholder, applyTemplateProtocol,
 })
 
-/** 宽屏启用右侧检查器；窄屏保留原弹窗 */
+/** inline / drawer 使用右侧检查器；非 Hub 与 <960 一律使用普通弹窗 */
 const inspectorMode = useInspectorMode()
 
 // 检查器没有 el-dialog 的 @open 事件：打开时手动执行原有的选项刷新与模板回填
 watch(showCreate, (open) => {
-  if (open && inspectorMode.value) onDialogOpen()
+  if (open && inspectorMode.value !== 'dialog') onDialogOpen()
 })
 
 // 按钮级权限：写操作（新增/编辑/删除）仅 device.write 可见

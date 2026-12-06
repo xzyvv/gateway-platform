@@ -40,7 +40,7 @@ function mountStep(overrides: Partial<PointProps> = {}) {
       addingPoint: false,
       canAddPoint: true,
       deviceId: 'dev1',
-      manual: { name: '', address: '', dataType: 'i16' },
+      manual: { name: '', address: '', dataId: '', dataType: 'i16' },
       ...overrides,
     },
   })
@@ -92,13 +92,13 @@ describe('WizardStepPoints.vue', () => {
 
   it('补录名称、寄存器和类型写回模型，点击后上抛添加事件并防重复提交', async () => {
     // 现场风险：地址或数据类型断链会让后端保存错误寻址，现场表现为“有点无数”。
-    const manual: ManualPointForm = { name: '', address: '', dataType: 'i16' }
+    const manual: ManualPointForm = { name: '', address: '', dataId: '', dataType: 'i16' }
     const wrapper = mountStep({ points: [], manual })
     await wrapper.get('input[placeholder="如：电压"]').setValue('电流')
     await wrapper.get('input[placeholder="40001"]').setValue('30002')
     wrapper.findComponent(ElSelect).vm.$emit('update:modelValue', 'u16')
     await nextTick()
-    expect(manual).toEqual({ name: '电流', address: '30002', dataType: 'u16' })
+    expect(manual).toEqual({ name: '电流', address: '30002', dataId: '', dataType: 'u16' })
 
     await addButton(wrapper).trigger('click')
     expect(wrapper.emitted('add-point')).toHaveLength(1)
@@ -121,18 +121,27 @@ describe('WizardStepPoints.vue', () => {
     expect(drawer.props('points')).toEqual([savedPoint])
   })
 
-  it('非 Modbus 显示数据标识地址输入并允许添加，不再强制跳出向导', async () => {
-    // DLT645/CJT188 的地址不是寄存器偏移，因此只保留通用地址串，不显示 5 位区段提示。
+  it('DLT645 分开显示设备通信地址与 DI，DI 写入独立模型而不是 address', async () => {
     const dlt645 = { ...modbus, protocol: 'dlt645' }
-    const manual: ManualPointForm = { name: '', address: '', dataType: 'u32' }
-    const wrapper = mountStep({ selectedBus: dlt645, points: [], manual })
-    expect(wrapper.text()).toContain('当前设备不是 Modbus')
-    expect(wrapper.text()).toContain('DLT645 / CJT188')
+    const manual: ManualPointForm = { name: '', address: '', dataId: '', dataType: 'u32' }
+    const wrapper = mountStep({ selectedBus: dlt645, points: [], manual, deviceAddress: '000000000001' })
+    expect(wrapper.text()).toContain('表计地址与数据标识是两个字段')
+    expect(wrapper.text()).toContain('000000000001')
     expect(wrapper.find('.point-form').exists()).toBe(true)
     expect(wrapper.text()).not.toContain('5 位地址 = 区段首位 + 1 基序号')
-    await wrapper.get('input[placeholder="按设备协议填写数据标识 / 软元件地址"]').setValue('00010000')
+    expect(wrapper.find('input[placeholder="按设备协议填写数据标识 / 软元件地址"]').exists()).toBe(false)
+    await wrapper.get('input[placeholder="00010000"]').setValue('00010000')
     await addButton(wrapper).trigger('click')
-    expect(manual.address).toBe('00010000')
+    expect(manual.dataId).toBe('00010000')
+    expect(manual.address).toBe('')
     expect(wrapper.emitted('add-point')).toHaveLength(1)
+  })
+
+  it('CJT188-2004 显示 4 位 DI 示例，不套用 Vendor7 的 14 位规则', () => {
+    const cjt188 = { ...modbus, protocol: 'cjt188', variant: '2004' } as BusConfig
+    const manual: ManualPointForm = { name: '', address: '', dataId: '', dataType: 'f32' }
+    const wrapper = mountStep({ selectedBus: cjt188, points: [], manual })
+    expect(wrapper.find('input[placeholder="901F"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('4 位十六进制')
   })
 })

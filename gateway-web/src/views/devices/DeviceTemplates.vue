@@ -23,7 +23,7 @@
 
     <!-- 宽屏：模板点位多，第三栏内按行折行编辑，可与模板清单对照 -->
     <SideInspector
-      v-if="inspectorMode && showCreate"
+      v-if="inspectorMode !== 'dialog' && showCreate"
       :title="editing ? '编辑设备模板' : '新建设备模板'"
       subtitle="点位较多时可在检查器内滚动；模板保存后可用于批量创建设备"
       @close="closeEditor"
@@ -37,7 +37,7 @@
 
     <!-- 窄屏保留宽弹窗；关闭时清空草稿，行为与旧实现一致 -->
     <el-dialog
-      v-if="!inspectorMode"
+      v-if="inspectorMode === 'dialog'"
       :close-on-click-modal="false"
       v-model="showCreate"
       :title="editing ? '编辑设备模板' : '新建设备模板'"

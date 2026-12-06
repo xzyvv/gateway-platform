@@ -30,6 +30,8 @@ export interface PointForm {
   bus: string
   protocol: string
   address: string
+  /** DLT645/CJT188 数据标识；编辑时必须原样回填，PUT 不能漏字段。 */
+  data_id: string | null
   slave_id: number
   address_num: number
   /** Bug W4: 后端 PointPayload 必填，需随表单一起提交。 */

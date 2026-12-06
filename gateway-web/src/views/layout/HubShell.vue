@@ -1,5 +1,5 @@
 <template>
-  <div ref="hubRoot" class="hub-shell">
+  <div ref="hubRoot" class="hub-shell" :data-inspector-mode="inspectorMode">
     <!-- 左侧分组导航：全站 Hub 统一使用这一种页内导航范式。
          之前按页签数量在「左侧分组」和「顶部横向标签条」之间切换，同一个产品
          出现两套二级导航（页签少时还要在两者之间迁移），用户学习成本与视觉
@@ -98,8 +98,8 @@
     </div>
 
     <!-- 右侧检查器：页面通过 Teleport 投递内容（设备/点位编辑等）。
-         无内容时宽度收为 0，不改变现有两栏布局；有内容时在宽屏作为第三栏，
-         1280–1600px 退化为右侧抽屉，更窄由页面自行回退到弹窗。 -->
+         无内容时宽度收为 0；inline 作为第三栏，drawer 固定在右侧，
+         dialog 不渲染检查器并由页面使用普通弹窗。三态共用 useInspector 断点。 -->
     <aside
       class="hub-inspector"
       :class="{ open: inspectorHostOpen }"
@@ -153,7 +153,7 @@ import { useCurrentRouteAccess } from '@/router/access/useRouteAccess'
 import { confirmDiscardDirty } from '@/utils/storage/dirtyGuard'
 import { setHubTabLabel } from '@/composables/core/useHubContext'
 import { globalGet, globalSet } from '@/utils/storage/gatewayStorage'
-import { inspectorHostOpen, reportHubContentWidth } from '@/composables/core/useInspector'
+import { inspectorHostOpen, reportHubContentWidth, useInspectorMode } from '@/composables/core/useInspector'
 import { useHubTabPins } from '@/composables/layout/useHubTabPins'
 import { useInspectorResize } from '@/composables/layout/useInspectorResize'
 import { pageHeaderActionsKey } from '@/components/PageHeaderActions'
@@ -235,8 +235,9 @@ function isTabPinned(t: HubTab): boolean {
 // 第三栏宽度：拖拽 + localStorage 记忆（逻辑在 composable，便于单测）
 const { inspectorWidth, startResize, resetWidth } = useInspectorResize()
 
-// 容器宽度上报：页面据此决定 inspector / 弹窗（对齐 CSS 容器查询）
+// 容器宽度上报：页面与 data-inspector-mode 共用同一套三态断点。
 const hubRoot = ref<HTMLElement | null>(null)
+const inspectorMode = useInspectorMode()
 let hubResizeObserver: ResizeObserver | null = null
 
 // v2.0：不再按 tier 过滤（调试/分析功能全免费）。角色权限统一查
@@ -733,8 +734,9 @@ watch(currentTargetDenied, (denied) => {
   background: var(--el-color-primary-light-7);
   outline: none;
 }
-/* 中等容器宽度：第三栏改为右侧抽屉，避免把内容区压到无法阅读 */
-@container hub (max-width: 1240px) {
+/* 960–1240：第三栏改为右侧抽屉，避免把内容区压到无法阅读。
+   像素阈值只存在于 useInspector.ts，这里由 HubShell 写入的模式驱动。 */
+.hub-shell[data-inspector-mode='drawer'] {
   .hub-inspector.open {
     position: fixed;
     top: 60px;
@@ -752,10 +754,8 @@ watch(currentTargetDenied, (denied) => {
   }
   .hub-resize { display: none; }
 }
-/* 窄容器不出现检查器（页面同步回退到弹窗），避免遮挡内容 */
-@container hub (max-width: 959px) {
-  .hub-inspector { display: none; }
-}
+/* <960：检查器不出现（页面同步回退到普通弹窗），避免遮挡内容 */
+.hub-shell[data-inspector-mode='dialog'] .hub-inspector { display: none; }
 
 /* 中等窄屏（1280px）：左侧分组导航紧凑化，为内容区腾出空间。
  * 1366×768 + 125% 缩放下有效视口 ~1093px，HubShell nav 从 168px → 124px，

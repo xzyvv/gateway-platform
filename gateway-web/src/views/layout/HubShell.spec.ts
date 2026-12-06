@@ -18,7 +18,7 @@
  * 把 KeepAlive 的 :max 改回 5 → 用例 5 失败。
  */
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
-import { defineComponent, h, markRaw, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
+import { defineComponent, h, markRaw, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
 import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils'
 
 const m = vi.hoisted(() => ({
@@ -48,6 +48,29 @@ import HubShell from './HubShell.vue'
 import PageHeaderActions from '@/components/PageHeaderActions'
 import type { HubTab } from './HubShell.vue'
 import { useAuthStore } from '@/stores/auth'
+import { reportHubContentWidth } from '@/composables/core/useInspector'
+
+const resize = vi.hoisted(() => ({
+  observer: null as ResizeObserverMock | null,
+}))
+
+class ResizeObserverMock {
+  callback: ResizeObserverCallback
+  observed: Element[] = []
+  constructor(callback: ResizeObserverCallback) {
+    this.callback = callback
+    resize.observer = this
+  }
+  observe(element: Element) { this.observed.push(element) }
+  unobserve() {}
+  disconnect() { resize.observer = null }
+  emit(width: number) {
+    const target = this.observed[0]
+    if (!target) throw new Error('ResizeObserver 尚未观察 Hub 根节点')
+    this.callback([{ contentRect: { width } } as ResizeObserverEntry], this as unknown as ResizeObserver)
+  }
+}
+vi.stubGlobal('ResizeObserver', ResizeObserverMock)
 
 const mounts: Record<string, number> = {}
 const unmounts: Record<string, number> = {}
@@ -105,6 +128,30 @@ describe('HubShell 分组 + 受控卸载', () => {
     for (const k of Object.keys(mounts)) delete mounts[k]
     for (const k of Object.keys(unmounts)) delete unmounts[k]
     useAuthStore().roleId = 'admin'
+    reportHubContentWidth(null)
+  })
+
+  afterEach(() => {
+    reportHubContentWidth(null)
+  })
+
+  it('根节点宽度驱动统一的 dialog/drawer/inline 三态属性', async () => {
+    const wrapper = mountShell()
+    await flushPromises()
+    expect(resize.observer).not.toBeNull()
+
+    resize.observer!.emit(959)
+    await nextTick()
+    expect(wrapper.get('.hub-shell').attributes('data-inspector-mode')).toBe('dialog')
+    resize.observer!.emit(960)
+    await nextTick()
+    expect(wrapper.get('.hub-shell').attributes('data-inspector-mode')).toBe('drawer')
+    resize.observer!.emit(1240)
+    await nextTick()
+    expect(wrapper.get('.hub-shell').attributes('data-inspector-mode')).toBe('drawer')
+    resize.observer!.emit(1241)
+    await nextTick()
+    expect(wrapper.get('.hub-shell').attributes('data-inspector-mode')).toBe('inline')
   })
 
   it('页头保持标题与摘要单行，业务主操作传送到右侧动作区', async () => {

@@ -334,16 +334,6 @@ describe('Layout — 安全提示与登出', () => {
     expect(auth.token).toBe('')
     expect(router.currentRoute.value.path).toBe('/login')
   })
-
-  it('顶栏健康徽章跳到「日志与审计 › 当前异常」（异常清单已从总览收敛）', async () => {
-    const { wrapper, router } = await mountLayout('/devices')
-    const s = state(wrapper)
-
-    s.gotoHealthDetail()
-    await flushPromises()
-    expect(router.currentRoute.value.name).toBe('SystemHub')
-    expect(router.currentRoute.value.query).toMatchObject({ tab: 'logs', sub: 'attention' })
-  })
 })
 
 describe('Layout — 连通性横幅', () => {

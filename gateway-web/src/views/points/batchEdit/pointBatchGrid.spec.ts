@@ -113,6 +113,25 @@ describe('pointBatchGrid — 逐格校验', () => {
     expect(result.errorsByRow.get(deadbandRow.key)?.get('deadband')).toContain('不能小于 0')
   })
 
+  it('表计 data_id 独立校验；历史更新行留空不会被误判为非法 DI', () => {
+    const invalid = createAddRow({}, {
+      ...validAddCells('meter1_DI'), protocol: 'dlt645', data_id: '0001000',
+    })
+    const valid = createAddRow({}, {
+      ...validAddCells('meter1_DI2'), protocol: 'dlt645', data_id: '00010000',
+    })
+    const cjt = createAddRow({}, {
+      ...validAddCells('cjt1'), protocol: 'cjt188', data_id: '901F',
+    })
+    const legacyUpdate = createUpdateRow(point({ protocol: 'dlt645', data_id: null }))
+    legacyUpdate.cells.name = '仅改名称'
+    const result = validateBatchRows([invalid, valid, cjt, legacyUpdate], new Set(['p1']))
+    expect(result.errorsByRow.get(invalid.key)?.get('data_id')).toContain('8 位')
+    expect(result.errorsByRow.get(valid.key)?.has('data_id')).toBeUndefined()
+    expect(result.errorsByRow.get(cjt.key)?.has('data_id')).toBeUndefined()
+    expect(result.errorsByRow.get(legacyUpdate.key)?.has('data_id')).toBeUndefined()
+  })
+
   it('更新行不能改 id；删除行不再要求其他必填列', () => {
     const original = point()
     const update = createUpdateRow(original)
