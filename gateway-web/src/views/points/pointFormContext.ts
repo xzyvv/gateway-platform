@@ -35,9 +35,11 @@ export interface PointFormContext {
   submitting: Ref<boolean>
   /** 弹窗可见性 */
   showForm: Ref<boolean>
-  /** 当前设备名：总线 / 协议继承提示用 */
+  /** 当前选中设备名（全部设备视图为“全部设备”） */
   currentDeviceName: Ref<string>
-  /** 当前总线的 CJT188 variant；undefined=配置未加载，null=总线未匹配（均按未知方言兼容） */
+  /** 表单实际所属设备名：编辑跨设备行时取该行设备 */
+  formDeviceName?: Ref<string>
+  /** 当前总线的 CJT188 variant；undefined=配置未加载或总线未匹配，均按未知方言兼容 */
   currentBusVariant?: Ref<string | null | undefined>
   /** 北向上报周期（秒）：采集周期上界。读不到配置时弹窗退回兜底值 */
   northInterval?: Ref<number>

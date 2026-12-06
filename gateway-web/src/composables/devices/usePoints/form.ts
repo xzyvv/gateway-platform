@@ -17,6 +17,8 @@ import { meterDataIdError, meterProtocolOf } from '@/utils/device/protocolPointA
  */
 export function createPointForm(state: PointsState, loadPoints: () => Promise<void>) {
   const { devices, selectedDevice } = state
+  /** 编辑行实际所属设备；全部设备视图下不能用下拉当前值（此时为空）代替。 */
+  const editingDeviceId = ref('')
 
   const showForm = ref(false)
   const formMode = ref<'create' | 'edit'>('create')
@@ -59,16 +61,22 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
    *
    * - 总线配置尚未加载（null）：undefined，校验保留 4/14 位兼容；
    * - 已加载且命中总线：传实际 variant（空串表示后端默认 Vendor7）；
-   * - 已加载但找不到总线：null，表示没有可靠上下文，仍按未知方言兼容，
+   * - 已加载但找不到总线：undefined，表示没有可靠上下文，仍按未知方言兼容，
    *   不能因为历史脏 bus 名把用户的合法 DI 全部拦掉。
    */
+  /** 表单所属设备名：编辑跨设备列表中的行时显示该行设备，而不是“全部设备”。 */
+  const formDeviceName = computed(() => {
+    const id = formMode.value === 'edit' ? editingDeviceId.value : selectedDevice.value
+    return devices.value.find((d) => d.id === id)?.name || (id || '未知设备')
+  })
+
   const currentBusVariant = computed<string | null | undefined>(() => {
     const buses = state.buses?.value
     if (buses === null || buses === undefined) return undefined
     const busName = (pointForm.bus || '').trim()
     if (!busName) return undefined
     const bus = buses.find((item) => item.port_name === busName)
-    return bus ? (bus.variant ?? '') : null
+    return bus ? (bus.variant ?? '') : undefined
   })
   const pointRules: FormRules = {
     ...createPointRules(),
@@ -157,8 +165,8 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
     },
   )
 
-  function prefillFromDevice() {
-    const dev = devices.value.find((d) => d.id === selectedDevice.value)
+  function prefillFromDevice(deviceId = selectedDevice.value) {
+    const dev = devices.value.find((d) => d.id === deviceId)
     if (dev) {
       pointForm.bus = dev.bus
       pointForm.protocol = dev.protocol
@@ -188,6 +196,7 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
 
   function openCreate() {
     if (!selectedDevice.value) return
+    editingDeviceId.value = selectedDevice.value
     formMode.value = 'create'
     resetForm()
     prefillFromDevice()
@@ -197,6 +206,9 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
 
   function openEdit(row: PointRowView) {
     formMode.value = 'edit'
+    // 历史配置可能缺 device_id；单设备视图可回退当前设备，全部设备视图没有可靠
+    // 归属时不得猜测第一台，否则总线/协议纠正和 PUT 的 device_id 都可能写错。
+    editingDeviceId.value = row.deviceId || (state.allDevices.value ? '' : selectedDevice.value)
     pointForm.id = row.id
     pointForm.name = row.name || ''
     pointForm.bus = row.bus
@@ -236,7 +248,7 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
     pointForm.aggregation_window = row.aggregation?.window ?? 60
     // N3: 总线/协议继承自所属设备。历史配置里可能存着与设备不一致的值，
     // 这类点位后端建不出对应采集器、永远采不到数据，打开编辑时按设备纠正。
-    prefillFromDevice()
+    if (editingDeviceId.value) prefillFromDevice(editingDeviceId.value)
     // Modbus 展示地址与 function_code/address_num 对齐（见 syncModbusAddress）
     syncModbusAddress()
     showForm.value = true
@@ -279,8 +291,12 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
   async function submitPoint(): Promise<{ id: string; device: string; bus: string } | null> {
     const ok = await pointFormRef.value?.validate().catch(() => false)
     if (!ok) return null
-    if (!selectedDevice.value) return null
-    const savedTarget = { id: pointForm.id, device: selectedDevice.value, bus: pointForm.bus }
+    const ownerDeviceId = formMode.value === 'edit' ? editingDeviceId.value : selectedDevice.value
+    if (!ownerDeviceId) {
+      ElMessage.error('该历史点位缺少可靠的设备归属，不能在全部设备视图中直接保存；请按总线或设备核对配置后再编辑')
+      return null
+    }
+    const savedTarget = { id: pointForm.id, device: ownerDeviceId, bus: pointForm.bus }
     submitting.value = true
     try {
       // 变比按单位决定是否生效：不生效的一侧提交 null，避免后端长期存着
@@ -300,7 +316,7 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
         slave_id: pointForm.slave_id,
         address_num: pointForm.address_num,
         interval: clampInterval(pointForm.interval, state.northInterval.value),
-        device_id: selectedDevice.value,
+        device_id: ownerDeviceId,
         // S11: 随表单提交写入白名单标记
         writable: pointForm.writable,
         // ROI-06: 写入范围，留空即清空限制
@@ -327,7 +343,7 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
           : undefined,
       }
       if (formMode.value === 'create') {
-        await createPoint(selectedDevice.value, payload)
+        await createPoint(ownerDeviceId, payload)
         if (state.isUnmounted()) return null
       } else {
         await updatePoint(pointForm.id, payload)
@@ -348,7 +364,7 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
 
   return {
     pointForm, pointFormRef, pointRules, formMode, submitting, showForm,
-    currentBusVariant,
+    currentBusVariant, formDeviceName,
     openCreate, openEdit, resetForm, submitPoint,
   }
 }

@@ -11,7 +11,7 @@
       <!-- N3: 总线必须继承所属设备。原自由文本可填任意总线名，后端按 bus 找不到采集器，
            该点位永远采不到数据且界面无任何提示。 -->
       <el-input :model-value="pointForm.bus" disabled placeholder="继承自所属设备" />
-      <div class="point-inherit-hint">继承自设备「{{ currentDeviceName }}」，如需更换请到设备列表修改总线。</div>
+      <div class="point-inherit-hint">继承自设备「{{ formDeviceName || currentDeviceName }}」，如需更换请到设备列表修改总线。</div>
     </el-form-item>
     <el-form-item label="协议" prop="protocol">
       <!-- N3: 协议同样继承自设备（设备协议又由模板决定），避免点位按错误协议解析报文。 -->
@@ -231,7 +231,7 @@ if (!ctx) throw new Error('PointsFormBody 必须在 PointList 内使用（缺少
 const {
   pointForm, pointRules, pointFormRef, formMode,
   currentBusVariant,
-  currentDeviceName, protocolLabel,
+  currentDeviceName, formDeviceName, protocolLabel,
   northInterval: northIntervalRef,
 } = ctx
 

@@ -106,6 +106,15 @@ export function useDataTableSelection<T>(options: DataTableSelectionOptions<T>) 
     emitSelection()
   }
 
+  /**
+   * 外部指定完整选中行（例如“重试失败项”）。行对象可来自其它页，
+   * 与跨页勾选一样按 rowKey 保存，不受当前页数据裁剪。
+   */
+  function setSelectedRows(rows: T[]) {
+    selectedMap.value = new Map(rows.map((row) => [keyOf(row), row]))
+    emitSelection()
+  }
+
   return {
     selectedRows,
     selectedIndex,
@@ -117,5 +126,6 @@ export function useDataTableSelection<T>(options: DataTableSelectionOptions<T>) 
     onHeaderToggle,
     onRowToggle,
     clearSelection,
+    setSelectedRows,
   }
 }

@@ -34,6 +34,7 @@ export function usePoints() {
   return {
     // state
     devices: state.devices, points: state.points, runtimePoints: state.runtimePoints,
+    allDevices: state.allDevices, allDevicesIncomplete: state.allDevicesIncomplete,
     mergedPoints: state.mergedPoints, loading: state.loading, loadError: state.loadError,
     selectedDevice: state.selectedDevice, currentDeviceName: state.currentDeviceName,
     northInterval: state.northInterval,
@@ -41,7 +42,7 @@ export function usePoints() {
     // single point
     pointForm: form.pointForm, pointFormRef: form.pointFormRef, pointRules: form.pointRules,
     formMode: form.formMode, submitting: form.submitting, showForm: form.showForm,
-    currentBusVariant: form.currentBusVariant,
+    currentBusVariant: form.currentBusVariant, formDeviceName: form.formDeviceName,
     // batch
     showImport: batchImport.showImport, importText: batchImport.importText,
     importing: batchImport.importing, importProgress: batchImport.importProgress,

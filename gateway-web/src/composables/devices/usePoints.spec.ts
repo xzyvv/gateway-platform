@@ -7,6 +7,7 @@ vi.mock('@/utils/ui/confirm', () => ({ confirmDelete: (...a: unknown[]) => m.con
 
 vi.mock('@/api/acquisition/points', () => ({
   listPoints: vi.fn().mockResolvedValue([]),
+  exportPoints: vi.fn().mockResolvedValue({ total: 0, points: [] }),
   deletePoint: vi.fn(),
   restorePoint: vi.fn(),
   readPointNow: vi.fn(),
@@ -34,7 +35,7 @@ vi.mock('element-plus', async () => {
 })
 
 import { usePoints } from './usePoints'
-import { updatePoint, listPoints, deletePoint, restorePoint, createPoint } from '@/api/acquisition/points'
+import { updatePoint, listPoints, exportPoints, deletePoint, restorePoint, createPoint } from '@/api/acquisition/points'
 import { getConfig } from '@/api/uplink/config'
 import { ElMessage, ElButton, type FormInstance } from 'element-plus'
 import { nextTick } from 'vue'
@@ -170,6 +171,77 @@ describe('usePoints', () => {
     expect(tpl?.writable).toBe(false)
     // 配置点位无 _source 标记
     expect(mergedPoints.value[0]?._source).toBeUndefined()
+  })
+
+  it('全部设备：一次导出读取全库显式点位，合并各设备模板行并附带设备名', async () => {
+    vi.mocked(exportPoints).mockResolvedValueOnce({
+      total: 2,
+      points: [
+        makePoint({ id: 'p1', device_id: 'd1' }),
+        makePoint({ id: 'p2', device_id: 'd2' }),
+      ],
+    })
+    const { devices, points, runtimePoints, allDevices, selectedDevice, loadPoints, mergedPoints } = usePoints()
+    devices.value = [makeDevice({ id: 'd1', name: '一号表' }), makeDevice({ id: 'd2', name: '二号表', bus: 'bus2' })]
+    selectedDevice.value = ''
+    allDevices.value = true
+    runtimePoints.value = [
+      { point_id: 'rt2', point_name: '模板点', device_id: 'd2', device_name: '二号表', value: 1, quality: 'good', consecutive_failures: 0, last_update_at: 0 },
+    ]
+
+    await loadPoints()
+
+    expect(exportPoints).toHaveBeenCalledTimes(1)
+    expect(listPoints).not.toHaveBeenCalled()
+    expect(points.value.map((p) => p.id)).toEqual(['p1', 'p2'])
+    expect(mergedPoints.value.map((p) => p.id)).toEqual(['p1', 'p2', 'rt2'])
+    expect(mergedPoints.value.map((p) => p._deviceName)).toEqual(['一号表', '二号表', '二号表'])
+  })
+
+  it('从单设备切到全部设备失败时清空旧设备行，不把旧快照误当全库结果', async () => {
+    vi.mocked(listPoints).mockResolvedValueOnce([makePoint({ id: 'old-device-point' })])
+    vi.mocked(exportPoints).mockRejectedValueOnce(new Error('forbidden'))
+    const { points, selectedDevice, allDevices, loadPoints } = usePoints()
+    selectedDevice.value = 'd1'
+    await loadPoints()
+    expect(points.value.map((p) => p.id)).toEqual(['old-device-point'])
+
+    selectedDevice.value = ''
+    allDevices.value = true
+    await loadPoints()
+    expect(points.value).toEqual([])
+  })
+
+  it('全部设备响应 total 与数组长度不一致时标记不完整，不能当作完整检索结果', async () => {
+    vi.mocked(exportPoints).mockResolvedValueOnce({ total: 99, points: [makePoint({ id: 'p1' })] })
+    const { allDevices, allDevicesIncomplete, selectedDevice, loadPoints } = usePoints()
+    allDevices.value = true
+    selectedDevice.value = ''
+    await loadPoints()
+    expect(allDevicesIncomplete.value).toBe(true)
+  })
+
+  it('跨设备编辑使用行内 deviceId，保存负载不携带视图字段', async () => {
+    vi.mocked(updatePoint).mockResolvedValueOnce(makePoint({ id: 'p2', device_id: 'd2' }))
+    const ctx = usePoints()
+    const { devices, allDevices, selectedDevice, openEdit, pointForm, submitPoint, pointFormRef, formDeviceName } = ctx
+    devices.value = [makeDevice({ id: 'd1', name: '一号表' }), makeDevice({ id: 'd2', name: '二号表', bus: 'bus2' })]
+    allDevices.value = true
+    selectedDevice.value = ''
+    openEdit({ ...makePointRow({ id: 'p2', device_id: 'd2', bus: 'bus2' }), _deviceName: '二号表' })
+    pointForm.address = '40002'
+    pointFormRef.value = { validate: vi.fn().mockResolvedValue(true) } as unknown as FormInstance
+
+    const saved = await submitPoint()
+
+    expect(saved?.device).toBe('d2')
+    expect(formDeviceName.value).toBe('二号表')
+    expect(updatePoint).toHaveBeenCalledTimes(1)
+    const [id, payload] = vi.mocked(updatePoint).mock.calls[0]!
+    expect(id).toBe('p2')
+    expect(payload.device_id).toBe('d2')
+    expect(payload).not.toHaveProperty('_source')
+    expect(payload).not.toHaveProperty('_deviceName')
   })
 
   /**

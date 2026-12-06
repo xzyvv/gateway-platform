@@ -19,6 +19,14 @@ import type { BatchDeleteResult, InlinePatch, PointFailure, PointRowView, Points
 export function createPointCrud(state: PointsState, loadPoints: () => Promise<void>) {
   const { selection } = state
 
+  /** 剔除仅供表格展示的字段，避免把 _source/_deviceName 当作配置提交。 */
+  function pointPayload(row: PointRowView): PointConfig {
+    const payload = { ...row }
+    delete payload._source
+    delete payload._deviceName
+    return snakeizeKeys(payload) as unknown as PointConfig
+  }
+
   async function removePoint(row: PointRowView) {
     if (!(await confirmDelete(row.id))) return
     if (state.isUnmounted()) return
@@ -183,7 +191,7 @@ export function createPointCrud(state: PointsState, loadPoints: () => Promise<vo
     try {
       // Bug W4: PUT 会无条件覆盖 interval，需回传合法采集周期；
       // 写操作边界：视图行是 camelCase（deviceId），回传后端前转回 snake_case
-      await updatePoint(row.id, snakeizeKeys({ ...row, interval: clampInterval(row.interval), writable: next }) as unknown as PointConfig)
+      await updatePoint(row.id, { ...pointPayload(row), interval: clampInterval(row.interval), writable: next })
       if (state.isUnmounted()) return false
       row.writable = next
       ElMessage.success(`点位 ${row.id} 已${next ? '开启' : '关闭'}「允许写入」`)
@@ -218,7 +226,7 @@ export function createPointCrud(state: PointsState, loadPoints: () => Promise<vo
       if (!ok) return false
     }
     try {
-      await updatePoint(row.id, snakeizeKeys({ ...row, interval: clampInterval(row.interval), ...patch }) as unknown as PointConfig)
+      await updatePoint(row.id, { ...pointPayload(row), interval: clampInterval(row.interval), ...patch })
       if (state.isUnmounted()) return false
       Object.assign(row, patch)
       ElMessage.success(`点位 ${row.id} 的${fieldName}已保存`)

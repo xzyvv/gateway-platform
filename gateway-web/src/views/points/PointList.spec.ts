@@ -21,6 +21,11 @@ const mockDoExportPoints = vi.fn()
 
 // 列表加载失败原因：默认空串（无错误）；失败态用例按需置为错误文案
 const loadErrorState = ref('')
+const allDevicesState = ref(false)
+const allDevicesIncompleteState = ref<boolean | null>(null)
+const defaultRow = () => ({ id: 'p1', name: 'dianya', bus: 'bus1', protocol: 'modbus', address: '40001', slave_id: 1 })
+const mergedRowsState = ref<Array<Record<string, unknown>>>([defaultRow()])
+const pointsState = ref<Array<Record<string, unknown>>>([defaultRow()])
 
 // 选中行由 mock 的 onSelectionChange 回写，才能驱动批量条出现/消失
 const selState = vi.hoisted(() => ({ rows: [] as Array<{ id: string }> }))
@@ -50,13 +55,11 @@ vi.mock('@/composables/devices/usePoints', () => ({
       { id: 'd1', name: 'dianbiao1', bus: 'bus1', protocol: 'modbus' },
       { id: 'd2', name: 'shuibiao2', bus: 'bus2', protocol: 'dlt645' },
     ]),
-    points: ref([
-      { id: 'p1', name: 'dianya', bus: 'bus1', protocol: 'modbus', address: '40001', slave_id: 1 },
-    ]),
-    // 清单表格实际数据源 = 配置点位 + 模板展开点位；本测试只用配置点位
-    mergedPoints: ref([
-      { id: 'p1', name: 'dianya', bus: 'bus1', protocol: 'modbus', address: '40001', slave_id: 1 },
-    ]),
+    points: pointsState,
+    // 清单表格实际数据源 = 配置点位 + 模板展开点位；跨设备用例可替换此快照
+    mergedPoints: mergedRowsState,
+    allDevices: allDevicesState,
+    allDevicesIncomplete: allDevicesIncompleteState,
     loading: ref(false),
     // 失败态：默认无错误；需要断言失败分支的用例再改这个 ref
     loadError: loadErrorState,
@@ -121,6 +124,10 @@ describe('Points.vue', () => {
     vi.clearAllMocks()
     selState.rows = []
     loadErrorState.value = ''
+    allDevicesState.value = false
+    allDevicesIncompleteState.value = null
+    mergedRowsState.value = [defaultRow()]
+    pointsState.value = [defaultRow()]
     Object.assign(importState, { show: false, importing: false, completed: 0, total: 0, running: false })
     localStorage.clear()
     // 表格偏好是模块级单例，不重置会让上一条用例的隐藏列/密度泄漏到下一条
@@ -216,6 +223,66 @@ describe('Points.vue', () => {
       ids: ['p1'],
     })
     document.body.innerHTML = ''
+  })
+
+  it('全部设备视图按设备名/设备 ID 跨设备检索，导出使用全部命中的显式点位', async () => {
+    allDevicesState.value = true
+    allDevicesIncompleteState.value = false
+    const rows = [
+      { ...defaultRow(), id: 'p1', deviceId: 'd1', _deviceName: '一号表' },
+      { ...defaultRow(), id: 'p2', deviceId: 'd2', _deviceName: '二号表', name: 'shuiya' },
+    ]
+    mergedRowsState.value = rows
+    pointsState.value = rows
+    const wrapper = mount(Points)
+    await settle()
+
+    const input = wrapper.get('input[aria-label="搜索点位"]')
+    await input.setValue('二号表')
+    await settle()
+    expect(wrapper.text()).toContain('p2')
+    expect(wrapper.text()).not.toContain('dianya')
+
+    await input.setValue('d1')
+    await settle()
+    expect(wrapper.text()).toContain('p1')
+    expect(wrapper.text()).not.toContain('shuiya')
+
+    await input.setValue('')
+    await settle()
+    const exportButton = wrapper.findAll('button').find((b) => b.text().includes('导出'))!
+    await exportButton.trigger('click')
+    await settle()
+    // 范围选项使用真实 radio：直接点击“当前筛选结果”对应文案所在 label。
+    const filteredLabel = Array.from(document.querySelectorAll('label')).find((el) => el.textContent?.includes('当前筛选结果'))
+    expect(filteredLabel, '应有当前筛选导出选项').toBeTruthy()
+    filteredLabel!.click()
+    await settle()
+    document.querySelector<HTMLButtonElement>('.export-confirm')!.click()
+    await settle()
+
+    expect(mockDoExportPoints).toHaveBeenCalledWith('csv-basic', { scope: 'filtered', ids: ['p1', 'p2'] })
+    document.body.innerHTML = ''
+    wrapper.unmount()
+  })
+
+  it('全部设备快照不完整时禁用当前筛选导出，避免部分结果冒充全量', async () => {
+    allDevicesState.value = true
+    allDevicesIncompleteState.value = true
+    const wrapper = mount(Points)
+    await settle()
+    expect(wrapper.text()).toContain('全部设备数据不完整')
+
+    const exportButton = wrapper.findAll('button').find((b) => b.text().includes('导出'))!
+    await exportButton.trigger('click')
+    await settle()
+    const filteredLabel = Array.from(document.querySelectorAll('label')).find((el) => el.textContent?.includes('当前筛选结果'))
+    filteredLabel!.click()
+    await settle()
+    const confirm = document.querySelector<HTMLButtonElement>('.export-confirm')!
+    expect(confirm.disabled).toBe(true)
+    document.body.innerHTML = ''
+    wrapper.unmount()
   })
 
   it('双击名称单元格就地修改并提交，无需打开弹窗', async () => {

@@ -15,7 +15,7 @@
               @clear="clearPointFilters"
             >
               <el-select
-                v-model="selectedDevice"
+                v-model="deviceView"
                 :placeholder="devices.length === 0 ? '暂无可选设备' : '选择设备'"
                 aria-label="选择设备"
                 style="width: 190px"
@@ -24,6 +24,7 @@
                 filterable
                 :disabled="devices.length === 0"
               >
+                <el-option label="全部设备（跨设备检索）" value="__all__" />
                 <el-option v-for="d in devices" :key="d.id" :label="d.name" :value="d.id" />
               </el-select>
               <template #append>
@@ -60,6 +61,9 @@
                       </el-radio>
                       <el-radio value="all">全部配置点位</el-radio>
                     </el-radio-group>
+                    <p v-if="exportScopeBlocked" class="export-panel__hint export-panel__warning">
+                      全部设备快照不完整，不能导出“当前筛选结果”；请先重新加载，或明确选择“全部配置点位”。
+                    </p>
                     <p class="export-panel__title">文件格式</p>
                     <el-radio-group v-model="exportFormat" class="export-format">
                       <el-radio value="csv-basic">CSV 精简 10 列</el-radio>
@@ -67,7 +71,7 @@
                       <el-radio value="json">JSON 完整快照</el-radio>
                     </el-radio-group>
                     <p class="export-panel__hint">
-                      仅导出显式配置点位；模板展开的运行时点位不在导出范围。CSV 可直接改完后通过「批量导入 → 合并」导回。
+                      “当前筛选结果”导出全部命中的显式配置点位，不受分页影响；模板展开的运行时点位不在导出范围。CSV 可直接改完后通过「批量导入 → 合并」导回。
                     </p>
                     <div class="export-panel__actions">
                       <el-button size="small" @click="exportPanelVisible = false">取消</el-button>
@@ -76,7 +80,7 @@
                         type="primary"
                         size="small"
                         :loading="exportingPoints"
-                        :disabled="exportScope !== 'all' && exportScopeIds.length === 0"
+                        :disabled="exportScopeBlocked || (exportScope !== 'all' && exportScopeIds.length === 0)"
                         @click="confirmExport"
                       >
                         导出
@@ -105,7 +109,7 @@
               </template>
             </FilterToolbar>
             <PageHeaderActions>
-              <el-tooltip :disabled="!!selectedDevice" content="请先选择设备" placement="bottom">
+              <el-tooltip :disabled="!!selectedDevice" content="请选择具体设备后新增；全部设备视图用于检索与导出" placement="bottom">
                 <span>
                   <el-button v-if="canWritePoint" type="primary" size="small" :disabled="!selectedDevice" @click="openCreate"><el-icon><Plus /></el-icon> 新增点位</el-button>
                 </span>
@@ -114,6 +118,15 @@
           </div>
         </div>
       </template>
+
+      <el-alert
+        v-if="allDevices && allDevicesIncomplete"
+        type="warning"
+        :closable="false"
+        show-icon
+        class="load-error"
+        title="全部设备数据不完整：当前结果可能只是部分配置点位，不能据此判断全库无匹配或导出完整清单"
+      />
 
       <!-- 加载失败必须显式说明：否则空表会被当成「该设备没有点位」 -->
       <el-alert
@@ -139,7 +152,7 @@
         :sort-key="sortKey"
         :sort-order="sortOrder"
         row-key="id"
-        selectable
+        :selectable="!allDevices"
         :row-selectable="isRowSelectable"
         preserve-selection
         stripe
@@ -180,7 +193,7 @@
     <SideInspector
       v-if="inspectorMode !== 'dialog' && showForm"
       :title="formMode === 'create' ? '新增点位' : '编辑点位'"
-      :subtitle="`继承设备「${currentDeviceName}」的总线与协议`"
+      :subtitle="`继承设备「${formDeviceName}」的总线与协议`"
       @close="formGuard.close()"
     >
       <PointsFormBody />
@@ -203,7 +216,7 @@
       v-model="batchGridVisible"
       :selection="selection"
       :points="points"
-      :selected-device="selectedDevice"
+      :selected-device="allDevices ? '' : selectedDevice"
       :devices="devices"
       :mode="batchGridMode"
       @submitted="onBatchSubmitted"
@@ -270,9 +283,10 @@ function goDevices() { router.push("/devices") }
 
 const {
   devices, points, mergedPoints, loading, loadError, selectedDevice, currentDeviceName,
+  allDevices, allDevicesIncomplete,
   northInterval, selection,
   pointForm, pointFormRef, pointRules, formMode, submitting, showForm,
-  currentBusVariant,
+  currentBusVariant, formDeviceName,
   showCopy,
   exportingPoints, doExportPoints,
   protocolLabel,
@@ -393,7 +407,7 @@ function goPointConvert(row: PointRowView): void {
 // 拦下，注入同一个对象则与拆分前行为完全一致（详见 pointFormContext.ts）。
 provide(pointFormContextKey, {
   pointForm, pointRules, pointFormRef, formMode, submitting, showForm,
-  currentDeviceName, currentBusVariant, northInterval, protocolLabel, formGuard,
+  currentDeviceName, currentBusVariant, formDeviceName, northInterval, protocolLabel, formGuard,
   submitPoint: onPointSaved,
   resetForm,
 })
@@ -409,9 +423,22 @@ const writableFilter = useQueryState('writable')
 const slaveFilter = useQueryState('slave')
 // 设备选择写进 URL：切到别的页面再回来、或刷新后仍停在原来的设备上
 const deviceParam = useQueryState('device')
+const ALL_DEVICES = '__all__'
+/**
+ * 下拉值与 selectedDevice 分开：空字符串在 el-select 中会被当成 placeholder，
+ * 因此“全部设备”使用显式哨兵；URL 则用简短的 device=all。
+ */
+const deviceView = computed<string>({
+  get: () => allDevices.value ? ALL_DEVICES : selectedDevice.value,
+  set: (value) => {
+    const wantsAll = value === ALL_DEVICES || value === ''
+    allDevices.value = wantsAll
+    selectedDevice.value = wantsAll ? '' : value
+  },
+})
 
 const pointFilterFields = computed<FilterField[]>(() => [
-  { key: 'kw', type: 'input', placeholder: 'ID / 名称 / 地址', ariaLabel: '搜索点位', width: 200 },
+  { key: 'kw', type: 'input', placeholder: 'ID / 名称 / 地址 / 设备', ariaLabel: '搜索点位', width: 220 },
   {
     key: 'source', type: 'select', placeholder: '点位来源', width: 140, advanced: true,
     options: [
@@ -464,7 +491,7 @@ const exportScope = ref<'device' | 'filtered' | 'all'>('device')
 const exportFormat = ref<'csv-basic' | 'csv-full' | 'json'>('csv-basic')
 
 /** 当前设备的显式配置点位（未选设备时为空，避免把「全部」误标成「当前设备」） */
-const deviceConfigRows = computed(() => selectedDevice.value
+const deviceConfigRows = computed(() => selectedDevice.value && !allDevices.value
   ? mergedPoints.value.filter((p) => p._source !== 'template')
   : [])
 const deviceConfigCount = computed(() => deviceConfigRows.value.length)
@@ -480,7 +507,7 @@ const {
     if (writableFilter.value && String(!!p.writable) !== writableFilter.value) return false
     if (slaveFilter.value && String(p.slave_id ?? '') !== slaveFilter.value) return false
     return !kw.value ||
-      [p.id, p.name, p.address, p.bus, String(p.slave_id ?? '')]
+      [p.id, p.name, p.address, p.bus, p._deviceName, p.deviceId, String(p.slave_id ?? '')]
         .some((v) => String(v ?? '').toLowerCase().includes(kw.value))
   },
   // 页码/每页行数/排序进 URL：现场出问题时可直接把这一屏的链接发过来
@@ -497,11 +524,14 @@ const exportScopeIds = computed(() =>
       ? filteredConfigRows.value.map((p) => p.id)
       : [],
 )
+/** 全量快照不完整时，filtered 只是部分结果，禁止导出冒充完整筛选清单。 */
+const exportScopeBlocked = computed(() =>
+  allDevices.value && allDevicesIncomplete.value === true && exportScope.value === 'filtered')
 
 function prepareExportScope(): void {
   // 未选设备时「当前设备」不可用，默认落到当前筛选结果；
   // 一个设备都没选且没有筛选时，用户仍可显式选择「全部配置点位」。
-  if (!selectedDevice.value && exportScope.value === 'device') {
+  if ((!selectedDevice.value || allDevices.value) && exportScope.value === 'device') {
     exportScope.value = filteredConfigRows.value.length > 0 ? 'filtered' : 'all'
   }
   exportPanelVisible.value = true
@@ -542,15 +572,16 @@ const emptyDescription = computed(() => {
   if (hasFilters.value && !loading.value) return '没有符合当前筛选条件的点位'
   if (devices.value.length === 0) return '请先到设备管理中新增设备'
   // 清单合并展示配置点位与模板展开的运行时点位；两者皆空才是真正的「没有点位」
+  if (allDevices.value) return '全部设备中没有可展示的点位；可改为按设备查看或先新增设备'
   return selectedDevice.value
     ? '该设备没有运行中的点位（含模板展开点位），可点「新增点位」单独添加'
-    : '请先选择设备'
+    : '请选择设备，或选择「全部设备」进行跨设备检索'
 })
 
 /** 失败重试：设备列表都没拿到时先补设备，设备已就绪就只重拉点位 */
 async function retryLoad() {
   if (devices.value.length === 0) await loadDevices()
-  if (selectedDevice.value) loadPoints()
+  if (selectedDevice.value || allDevices.value) loadPoints()
 }
 
 // 空态的下一步动作：搜索没命中→清空搜索；没有设备→去设备管理；其余情况无动作
@@ -585,10 +616,15 @@ watch(points, () => {
   }
 })
 
-function onDeviceChange() {
+function onDeviceChange(value: string) {
   keyword.value = ''
-  deviceParam.value = selectedDevice.value
-  loadPoints()
+  const wantsAll = value === ALL_DEVICES || value === ''
+  deviceParam.value = wantsAll ? 'all' : value
+  if (wantsAll) {
+    // 切到全部设备时立即显示加载态，避免旧设备行在新请求期间被当成跨设备结果。
+    tableRef.value?.clearSelection()
+  }
+  void loadPoints()
 }
 
 /**
@@ -636,10 +672,19 @@ function navigateToHighlightedPoint() {
  * 覆盖同页前进/后退或通知中心再次跳入另一个设备的场景。
  */
 watch([devices, deviceParam], ([list, wanted]) => {
-  if (!wanted || selectedDevice.value === wanted) return
+  if (!wanted) return
+  if (wanted === 'all') {
+    if (allDevices.value) return
+    allDevices.value = true
+    selectedDevice.value = ''
+    void loadPoints()
+    return
+  }
+  if (selectedDevice.value === wanted && !allDevices.value) return
   if (!list.some((d) => d.id === wanted)) return
+  allDevices.value = false
   selectedDevice.value = wanted
-  loadPoints()
+  void loadPoints()
 }, { immediate: true })
 
 /** 统一批量表格：选中行优先；没有勾选时可对当前设备全部配置行做批量编辑。 */
@@ -686,6 +731,7 @@ function onMoreCommand(cmd: string | number | object) {
  * 偏好写本地存储，下次进入沿用而不是每次都重设。
  */
 const toggleableColumns = [
+  { key: '_deviceName', title: '所属设备' },
   { key: '_source', title: '来源' },
   { key: 'name', title: '点位名称' },
   { key: 'bus', title: '总线' },
@@ -695,11 +741,15 @@ const toggleableColumns = [
   { key: 'ratio', title: '变比' },
   { key: 'writable', title: '允许写入' },
 ]
-const { hidden: hiddenColumns } = useColumnPrefs('points', {
+const { hidden: preferredHiddenColumns } = useColumnPrefs('points', {
   // 1366 笔记本上 10 列点位表必然横向滚动：默认收起两列「每行都一样/只是溯源」的信息，
   // 「从站地址」「操作」等排查与操作必需的列始终可见（用户可在显示设置里勾回来）。
   narrowHidden: ['_source', 'bus'],
 })
+// 所属设备列只在跨设备视图有意义；单设备下即使用户曾在显示设置里勾选也强制隐藏。
+const hiddenColumns = computed(() => allDevices.value
+  ? preferredHiddenColumns.value
+  : [...new Set([...preferredHiddenColumns.value, '_deviceName'])])
 
 /**
  * 点位列定义：定义本身在 components/pointColumns.ts（145 行），这里只注入页面动作。

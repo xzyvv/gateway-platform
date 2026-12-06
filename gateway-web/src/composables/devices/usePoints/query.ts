@@ -1,5 +1,5 @@
 import { listDevices } from '@/api/acquisition/devices'
-import { listPoints } from '@/api/acquisition/points'
+import { exportPoints, listPoints } from '@/api/acquisition/points'
 import { getConfig } from '@/api/uplink/config'
 import { fetchPointQualities } from '@/composables/data/usePointQuality'
 import { useRequestGuard } from '@/composables/core/useRequestGuard'
@@ -18,7 +18,10 @@ const DEVICE_LOAD_ERROR = '无法获取设备列表'
  * 点位请求带序号守卫，避免快速切换设备时旧响应覆盖新设备的清单。
  */
 export function createPointQuery(state: PointsState) {
-  const { devices, points, runtimePoints, loading, loadError, selectedDevice, selection, northInterval } = state
+  const {
+    devices, points, runtimePoints, loading, loadError, selectedDevice, selection,
+    northInterval, allDevices, allDevicesIncomplete,
+  } = state
 
   /**
    * 读取北向上报周期：点位采集周期必须小于它（后端 validate_cycle_conflict）。
@@ -62,10 +65,10 @@ export function createPointQuery(state: PointsState) {
       if (loadError.value === DEVICE_LOAD_ERROR) loadError.value = ''
       // 进页默认选中第一台设备：否则要先手动点下拉才有清单，新增/导入按钮一直禁用
       const first = devices.value[0]
-      if (!selectedDevice.value && first) {
+      if (!selectedDevice.value && first && !allDevices.value) {
         selectedDevice.value = first.id
       }
-      if (selectedDevice.value) void loadPoints()
+      if (selectedDevice.value || allDevices.value) void loadPoints()
     } catch (e) {
       // 设备下拉加载失败会让整页看起来「没有设备」，必须显式说明
       if (!state.isUnmounted()) loadError.value = extractErrorMessage(e, DEVICE_LOAD_ERROR)
@@ -82,23 +85,60 @@ export function createPointQuery(state: PointsState) {
    * 用统一的 useRequestGuard：只接受最新一次请求的结果。
    */
   const { next: nextRequest, isCurrent } = useRequestGuard()
+  /** 上一次收到响应的数据范围；用于区分“同范围刷新失败可保留快照”和“切换范围必须清空”。 */
+  let lastResponseScope = ''
 
   async function loadPoints() {
     const seq = nextRequest()
     selection.value = []
-    if (!selectedDevice.value) {
+    const wantsAll = allDevices.value && !selectedDevice.value
+    const scope = wantsAll ? 'all' : `device:${selectedDevice.value}`
+    const scopeChanged = scope !== lastResponseScope
+    allDevicesIncomplete.value = wantsAll ? false : null
+    if (!wantsAll && !selectedDevice.value) {
       points.value = []
+      lastResponseScope = ''
       return
     }
+    // 切设备/切到全部设备时不能保留上一范围的行：请求失败后它们会被误读为
+    // 新设备或全库结果。同一范围的手动刷新失败才允许保留旧快照并显式告警。
+    if (scopeChanged) points.value = []
     loading.value = true
     loadError.value = ''
     try {
-      const data = await listPoints(selectedDevice.value)
-      if (!isCurrent(seq)) return
-      points.value = data
+      if (wantsAll) {
+        // 全库显式配置一次取回；不按设备逐台 N+1 请求。total 与数组长度不一致时
+        // 不能把截断响应当成完整检索结果，更不能让导出面板按全量口径计数。
+        const exported = await exportPoints()
+        if (!isCurrent(seq)) return
+        if (!Array.isArray(exported.points) || exported.total !== exported.points.length) {
+          allDevicesIncomplete.value = true
+          // total 不一致时展示实际返回的数组；非数组响应不能保留上一范围/旧快照冒充本次结果。
+          points.value = Array.isArray(exported.points) ? exported.points : []
+          loadError.value = '全量点位响应不完整，当前只显示已返回的配置点位；请重试或改为按设备查看'
+        } else {
+          points.value = exported.points
+        }
+        lastResponseScope = scope
+      } else {
+        const data = await listPoints(selectedDevice.value)
+        if (!isCurrent(seq)) return
+        points.value = data
+        lastResponseScope = scope
+      }
     } catch (e) {
-      // 失败时不能只留空表：会被误读为「该设备没有点位」
-      if (isCurrent(seq)) loadError.value = extractErrorMessage(e, '无法获取点位列表')
+      // 失败时不能只留空表：会被误读为「该设备没有点位」。
+      // 全部设备模式保留上一次成功快照，但必须明确它不是最新全库结果。
+      if (isCurrent(seq)) {
+        if (wantsAll && !scopeChanged && points.value.length > 0) {
+          allDevicesIncomplete.value = true
+          loadError.value = `全量刷新失败，以下为上一次成功加载的点位：${extractErrorMessage(e, '无法获取全部点位')}`
+        } else {
+          loadError.value = wantsAll
+            ? `无法获取全部配置点位：${extractErrorMessage(e, '未知错误')}。可重试或改为按设备查看`
+            : extractErrorMessage(e, '无法获取点位列表')
+        }
+      }
     } finally {
       // 旧请求不得清掉新请求的 loading
       if (isCurrent(seq)) loading.value = false

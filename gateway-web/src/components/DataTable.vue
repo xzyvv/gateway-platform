@@ -267,6 +267,7 @@ const {
   onHeaderToggle,
   onRowToggle,
   clearSelection,
+  setSelectedRows,
 } = useDataTableSelection<T>({
   getData: () => props.data,
   getRowKey: () => props.rowKey,
@@ -387,7 +388,7 @@ const showSkeleton = computed(() => props.loading && props.data.length === 0)
 /** total 未传（不分页）或为 0 时不渲染页脚：空表下方再挂一条"共 0 条"只是噪音 */
 const pagerVisible = computed(() => props.total !== undefined && props.total > 0)
 
-defineExpose({ clearSelection, selectedRows, selectedIndex })
+defineExpose({ clearSelection, setSelectedRows, selectedRows, selectedIndex })
 </script>
 
 <style scoped>

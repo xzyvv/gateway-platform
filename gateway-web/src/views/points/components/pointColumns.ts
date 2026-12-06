@@ -86,6 +86,15 @@ export function createPointColumns(actions: PointColumnActions): ColumnDef<Point
               save: (v: string | number) => savePointField(row, { name: String(v) }),
             }),
     },
+    {
+      key: '_deviceName',
+      title: '所属设备',
+      width: 130,
+      sortable: true,
+      ellipsis: true,
+      // 单设备视图由页面隐藏此列；跨设备检索时用于区分同名总线/点位。
+      cell: (row) => readonlyCell(row._deviceName || row.deviceId || '—'),
+    },
     { key: 'bus', title: '总线', width: 90, sortable: true },
     protocolColumn<PointRowView>({ width: 96, sortable: true }),
     {

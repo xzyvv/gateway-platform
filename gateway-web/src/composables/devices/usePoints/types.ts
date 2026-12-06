@@ -10,7 +10,11 @@ import type { WithCamelIds } from '@/utils/case/keys'
  * 配置 API 查不到——清单只看配置会出现「总览 4 个点位、清单 0 个」的割裂。
  * 模板点位只读展示（可读取当前值），不可编辑/删除/勾选：管理动作请改模板。
  */
-export type PointRow = PointConfig & { _source?: 'template' }
+export type PointRow = PointConfig & {
+  _source?: 'template'
+  /** 列表展示用所属设备名；不参与写回后端。 */
+  _deviceName?: string
+}
 
 /**
  * 视图层点位行：跨页流转的标识字段（device_id / device_ids / point_id / point_name）
@@ -113,8 +117,16 @@ export interface PointsState {
    * null = 尚未成功加载，表单按“方言未知”兼容；[] = 已加载但无总线。
    */
   buses?: Ref<BusConfig[] | null>
-  /** 当前设备的配置点位 */
+  /**
+   * 当前视图的数据点位：
+   * - selectedDevice 非空：该设备的展开点位（含模板）；
+   * - selectedDevice 为空且 allDevices=true：全部设备的显式配置点位。
+   */
   points: Ref<PointConfig[]>
+  /** 设备下拉的“全部设备”模式；与 selectedDevice='' 配合使用。 */
+  allDevices: Ref<boolean>
+  /** 全部设备视图是否因导出失败而降级；null=非全部视图，false=完整，true=不完整。 */
+  allDevicesIncomplete: Ref<boolean | null>
   /** 运行时点位快照（含模板展开）：进页随设备列表一起拉，失败不阻塞配置点位展示 */
   runtimePoints: Ref<PointQuality[]>
   /** 列表加载中 */

@@ -233,6 +233,21 @@ describe('DataTable 跨页勾选', () => {
     expect(emitted.at(-1)![0]).toEqual([])
     expect(wrapper.findAll('.el-checkbox__input')[0]!.classes()).not.toContain('is-indeterminate')
   })
+
+  it('setSelectedRows 可从外部恢复完整选中集合，包括当前数据之外的行', async () => {
+    const rows: Row[] = makeRows(3)
+    const wrapper = mountTable(rows.slice(0, 1), {
+      selectable: true, preserveSelection: true,
+    })
+    await settle()
+
+    ;(wrapper.vm as unknown as { setSelectedRows: (rows: Row[]) => void })
+      .setSelectedRows([rows[1]!, rows[2]!])
+    await settle()
+
+    const emitted = wrapper.emitted('selection-change')!
+    expect(emitted.at(-1)![0]).toEqual([rows[1], rows[2]])
+  })
 })
 
 describe('DataTable 骨架屏', () => {

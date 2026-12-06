@@ -22,6 +22,8 @@ export function createPointsState(): PointsState {
    */
   const buses = ref<BusConfig[] | null>(null)
   const points = ref<PointConfig[]>([])
+  const allDevices = ref(false)
+  const allDevicesIncomplete = ref<boolean | null>(null)
   /** 运行时点位快照（含模板展开）：进页随设备列表一起拉，失败不阻塞配置点位展示 */
   const runtimePoints = ref<PointQuality[]>([])
   const loading = ref(false)
@@ -40,31 +42,40 @@ export function createPointsState(): PointsState {
   const { isUnmounted } = useUnmountedGuard()
 
   const currentDeviceName = computed(() => {
+    if (allDevices.value) return '全部设备'
     return devices.value.find((d) => d.id === selectedDevice.value)?.name || '—'
   })
 
   /**
-   * 展示用点位 = 配置点位 + 该设备下模板展开的运行时点位（去重）。
+   * 展示用点位 = 数据请求返回的点位 + 尚未包含在响应中的运行时模板行（去重）。
+   * 单设备模式只并入该设备的运行时行；全部设备模式合并所有设备，支持跨设备检索。
    * 模板行补最小 PointConfig 字段（总线/协议继承设备），_source 标记来源；
    * 表格对 _source='template' 的行禁用编辑/删除/勾选。
    */
   const mergedPoints = computed<PointRowView[]>(() => {
     const rows: PointRow[] = [...points.value]
     const configured = new Set(points.value.map((p) => p.id))
+    const showAll = allDevices.value && !selectedDevice.value
     const dev = devices.value.find((d) => d.id === selectedDevice.value)
     for (const rp of runtimePoints.value) {
-      if (!selectedDevice.value || rp.device_id !== selectedDevice.value) continue
+      if (!showAll && (!selectedDevice.value || rp.device_id !== selectedDevice.value)) continue
       if (configured.has(rp.point_id)) continue
+      const owner = showAll ? devices.value.find((d) => d.id === rp.device_id) : dev
       rows.push({
         ...defaultPointConfig({
           id: rp.point_id,
           name: rp.point_name,
           device_id: rp.device_id,
-          bus: dev?.bus ?? '',
-          protocol: dev?.protocol ?? '',
+          bus: owner?.bus ?? '',
+          protocol: owner?.protocol ?? '',
         }),
         _source: 'template',
       })
+    }
+    // 设备名只用于跨设备列表展示；显式行也按 device_id 补齐，兼容历史空名称。
+    for (const row of rows) {
+      const owner = devices.value.find((d) => d.id === row.device_id)
+      row._deviceName = owner?.name || row.device_id || '未关联设备'
     }
     // 数据出口边界：标识字段转 camelCase 后再交给视图层；runtimePoints 的原始读取保持 snake
     return mapIdFields(rows)
@@ -74,6 +85,8 @@ export function createPointsState(): PointsState {
     devices,
     buses,
     points,
+    allDevices,
+    allDevicesIncomplete,
     runtimePoints,
     loading,
     loadError,

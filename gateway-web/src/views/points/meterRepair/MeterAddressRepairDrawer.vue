@@ -133,54 +133,14 @@
         :image-size="56"
       />
 
-      <div v-else class="repair-table-wrap">
-        <table class="repair-table">
-          <thead>
-            <tr>
-              <th class="select-col">
-                <el-checkbox
-                  :model-value="allSelectableSelected"
-                  :indeterminate="someSelectableSelected && !allSelectableSelected"
-                  :disabled="!selectableItems.length"
-                  aria-label="全选可迁移点位"
-                  @change="(checked: unknown) => toggleSelectAll(!!checked)"
-                />
-              </th>
-              <th>点位 / 设备</th>
-              <th>当前 address</th>
-              <th>设备通信地址（纠正值）</th>
-              <th>推断 data_id</th>
-              <th>结论与原因</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-for="item in filteredItems" :key="item.key" :class="`repair-${item.status}`">
-              <td class="select-col">
-                <el-checkbox
-                  :model-value="selectedKeys.has(item.key)"
-                  :disabled="!isSelectable(item)"
-                  :aria-label="`选择点位 ${item.pointId}`"
-                  @change="(checked: unknown) => toggleSelect(item.key, !!checked)"
-                />
-              </td>
-              <td>
-                <div class="point-name">{{ item.pointName }}</div>
-                <div class="point-mono">{{ item.pointId }}</div>
-                <div class="point-muted">{{ item.deviceName }} · {{ item.protocol }}</div>
-              </td>
-              <td class="point-mono">{{ item.currentAddress || '—' }}</td>
-              <td class="point-mono">{{ item.deviceAddress || '未知，不能自动纠正' }}</td>
-              <td class="point-mono">{{ item.inferredDataId || '无法推断' }}</td>
-              <td>
-                <el-tag :type="item.status === 'ready' ? 'success' : 'danger'" size="small" effect="plain">
-                  {{ item.status === 'ready' ? '可勾选修复' : '需人工核对' }}
-                </el-tag>
-                <div class="repair-reason">{{ item.reason }}</div>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
+      <MeterRepairPreviewTable
+        v-else
+        ref="previewTableRef"
+        :items="filteredItems"
+        :selected-count="selectedCount"
+        :is-selectable="isSelectable"
+        @selection-change="onPreviewSelectionChange"
+      />
 
       <p v-if="result.items.length" class="repair-footnote">
         “可勾选修复”仅表示格式、设备地址及运行期点位索引中的同设备 DI 占用检查通过，不证明旧 address 当初一定是 DI。
@@ -276,6 +236,7 @@ import {
 } from './meterAddressRepair'
 import { resolveScanSource, usableAddressIndex } from './meterRepairScanSource'
 import { fetchMeterRepairFreshSnapshot, mergeDevices } from './meterRepairFreshSnapshot'
+import MeterRepairPreviewTable from './MeterRepairPreviewTable.vue'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean
@@ -329,7 +290,11 @@ const buses = ref<BusConfig[]>([])
 const scannedPoints = ref<PointConfig[]>([])
 /** 本轮轻量寻址索引条目（含模板展开点位），export 不可用时作为原值兜底。 */
 const scannedAddressEntries = ref<PointAddressEntry[]>([])
-const selectedKeys = ref<Set<string>>(new Set())
+const selectedItems = ref<MeterRepairItem[]>([])
+const previewTableRef = ref<{
+  clearSelection: () => void
+  setSelectedRows: (rows: MeterRepairItem[]) => void
+} | null>(null)
 const repairDialogOpen = ref(false)
 const repairing = ref(false)
 const repairReceipts = ref<Map<string, RepairWriteReceipt>>(new Map())
@@ -362,18 +327,16 @@ function isSelectable(item: MeterRepairItem): boolean {
   return item.status === 'ready' && !item.scopeBlocked && !item.templateBlocked && !!item.inferredDataId
 }
 
-const selectableItems = computed(() => (result.value?.items ?? []).filter(isSelectable))
-const selectedItems = computed(() => (result.value?.items ?? []).filter((item) => selectedKeys.value.has(item.key) && isSelectable(item)))
 const selectedCount = computed(() => selectedItems.value.length)
-const allSelectableSelected = computed(() => selectableItems.value.length > 0 && selectableItems.value.every((item) => selectedKeys.value.has(item.key)))
-const someSelectableSelected = computed(() => selectedItems.value.length > 0)
 const failedCount = computed(() => repairReceiptList.value.filter((receipt) =>
   receipt.status === 'skipped' || receipt.status === 'error' || receipt.status === 'mismatch').length)
 const verifiedCount = computed(() => repairReceiptList.value.filter((receipt) => receipt.status === 'verified').length)
 const mismatchCount = computed(() => repairReceiptList.value.filter((receipt) => receipt.status === 'mismatch').length)
 const repairReceiptList = computed(() => [...repairReceipts.value.values()])
 
-const repairDiff = computed<RepairDiffRow[]>(() => selectedItems.value.map((item) => {
+const repairDiff = computed<RepairDiffRow[]>(() => selectedItems.value
+  .filter((item) => isSelectable(item))
+  .map((item) => {
   const point = pointsById.value.get(item.pointId)
   const entry = addressEntriesById.value.get(item.pointId)
   const source = point ?? entry
@@ -404,15 +367,9 @@ function receiptTagType(status: RepairReceiptStatus): 'success' | 'info' | 'warn
   return 'danger'
 }
 
-function toggleSelect(key: string, checked: boolean): void {
-  const next = new Set(selectedKeys.value)
-  if (checked) next.add(key)
-  else next.delete(key)
-  selectedKeys.value = next
-}
-
-function toggleSelectAll(checked: boolean): void {
-  selectedKeys.value = checked ? new Set(selectableItems.value.map((item) => item.key)) : new Set()
+function onPreviewSelectionChange(rows: MeterRepairItem[]): void {
+  // DataTable 保存跨页完整行；写回前仍会按最新扫描条件重新过滤。
+  selectedItems.value = rows
 }
 
 async function runScan(options: { keepRepairState?: boolean } = {}): Promise<void> {
@@ -426,7 +383,8 @@ async function runScan(options: { keepRepairState?: boolean } = {}): Promise<voi
   onlyReview.value = false
   deviceFilter.value = ''
   if (!options.keepRepairState) {
-    selectedKeys.value = new Set()
+    previewTableRef.value?.clearSelection()
+    selectedItems.value = []
     repairReceipts.value = new Map()
     repairOutcome.value = null
   }
@@ -484,7 +442,11 @@ async function runScan(options: { keepRepairState?: boolean } = {}): Promise<voi
     if (options.keepRepairState) {
       // 写回后重扫：丢弃已不可选中的旧勾选，但保留写回回执供用户核对。
       const valid = new Set(result.value.items.filter(isSelectable).map((item) => item.key))
-      selectedKeys.value = new Set([...selectedKeys.value].filter((key) => valid.has(key)))
+      const retained = selectedItems.value.filter((item) => valid.has(item.key))
+      previewTableRef.value?.setSelectedRows(retained)
+      selectedItems.value = retained
+    } else {
+      selectedItems.value = []
     }
   } catch (e) {
     if (token === scanToken) error.value = extractErrorReason(e, '读取点位或设备配置失败')
@@ -606,7 +568,8 @@ async function confirmRepair(): Promise<void> {
       saved: response.saved ?? false,
     }
     repairDialogOpen.value = false
-    selectedKeys.value = new Set()
+    previewTableRef.value?.clearSelection()
+    selectedItems.value = []
 
     // 4) 重新读取核对实际写入结果，再刷新扫描列表。
     await verifyRepair(updates)
@@ -651,16 +614,17 @@ async function verifyRepair(updates: PointConfig[]): Promise<void> {
 }
 
 function retryFailedRepair(): void {
-  const ready = new Set(selectableItems.value.map((item) => item.key))
-  const keys = repairReceiptList.value
+  const ready = new Map((result.value?.items ?? []).filter(isSelectable).map((item) => [item.key, item]))
+  const retryItems = repairReceiptList.value
     .filter((receipt) => receipt.status === 'skipped' || receipt.status === 'error' || receipt.status === 'mismatch')
-    .map((receipt) => receipt.pointId)
-    .filter((id) => ready.has(id))
-  if (!keys.length) {
+    .map((receipt) => result.value?.items.find((item) => item.pointId === receipt.pointId))
+    .filter((item): item is MeterRepairItem => !!item && ready.has(item.key))
+  if (!retryItems.length) {
     ElMessage.info('失败项当前仍不满足修复条件，请先处理阻断原因后重新扫描')
     return
   }
-  selectedKeys.value = new Set(keys)
+  previewTableRef.value?.setSelectedRows(retryItems)
+  selectedItems.value = retryItems
   repairDialogOpen.value = true
 }
 
@@ -698,38 +662,10 @@ function exportPreviewCsv(): void {
   gap: 8px;
   margin-bottom: 12px;
 }
-.select-col { width: 44px; }
-.repair-table-wrap { overflow-x: auto; }
-.repair-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 0.8125rem;
-}
-.repair-table th,
-.repair-table td {
-  padding: 9px 10px;
-  border-bottom: 1px solid var(--border-base);
-  text-align: left;
-  vertical-align: top;
-}
-.repair-table th {
-  color: var(--text-secondary);
-  font-weight: 600;
-  white-space: nowrap;
-}
 .point-mono {
   font-family: var(--font-mono, ui-monospace, SFMono-Regular, Consolas, monospace);
   overflow-wrap: anywhere;
 }
-.point-name { color: var(--text-primary); font-weight: 600; }
-.point-muted { color: var(--text-secondary); margin-top: 3px; }
-.repair-reason {
-  max-width: 390px;
-  margin-top: 6px;
-  color: var(--text-secondary);
-  line-height: 1.5;
-}
-.repair-review .repair-reason { color: var(--text-danger); }
 .repair-footnote {
   margin: 14px 0 0;
   color: var(--text-secondary);
@@ -762,7 +698,7 @@ function exportPreviewCsv(): void {
   line-height: 1.5;
 }
 .repair-write-message { color: var(--text-secondary); }
-.repair-diff { margin-top: 12px; max-height: 50vh; overflow: auto; }
+.repair-diff { margin-top: 12px; max-height: 50vh; max-width: 100%; overflow: auto; }
 .diff-arrow { margin: 0 6px; color: var(--text-secondary); }
 .diff-next { color: var(--text-success); font-weight: 600; }
 .repair-dialog-footer {

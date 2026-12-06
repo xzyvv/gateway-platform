@@ -59,7 +59,7 @@ function findButton(label: string): HTMLButtonElement | undefined {
 }
 
 function selectFirstRepairRow(): void {
-  const box = document.body.querySelector('.repair-table tbody input[type="checkbox"]') as HTMLInputElement | null
+  const box = document.body.querySelector('.repair-table-section .el-table__body tbody input[type="checkbox"]') as HTMLInputElement | null
   box!.click()
 }
 
@@ -193,6 +193,57 @@ describe('MeterAddressRepairDrawer', () => {
     expect(text).toContain('未能展开全部模板设备')
     expect(text).toContain('索引不完整 1')
     expect(text).toContain('可核对迁移 0')
+    wrapper.unmount()
+  })
+
+  it('数千条结果按页渲染；翻页保留勾选，筛选后回到第一页，CSV 始终导出完整扫描结果', async () => {
+    const many = Array.from({ length: 65 }, (_, index) => point({
+      id: `p${String(index + 1).padStart(3, '0')}`,
+      name: `电量${index + 1}`,
+      address: (0x00010000 + index).toString(16).padStart(8, '0'),
+      data_id: null,
+    }))
+    mocks.exportPoints.mockResolvedValue({ total: many.length, points: many })
+    const wrapper = await mountDrawer(many)
+
+    expect(document.body.querySelectorAll('.repair-table-section .el-table__body tbody tr')).toHaveLength(50)
+    expect(document.body.textContent).toContain('筛选命中 65 项')
+    expect(document.body.textContent).toContain('当前第 1 / 2 页')
+
+    // 第一页全选 50 条，翻到第二页再选 15 条：跨页计数必须为 65。
+    const selectPage = document.body.querySelector('.repair-table-section .el-table__header input[type="checkbox"]') as HTMLInputElement
+    selectPage.click()
+    await nextTick()
+    expect(document.body.textContent).toContain('已跨页勾选 50 项')
+
+    const next = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.repair-table-section .table-pager button'))
+      .find((button) => button.getAttribute('aria-label')?.includes('下一页') || button.classList.contains('btn-next'))
+    expect(next, '应有下一页按钮').toBeTruthy()
+    next!.click()
+    await flushPromises()
+    await nextTick()
+    expect(document.body.querySelectorAll('.repair-table-section .el-table__body tbody tr')).toHaveLength(15)
+    const secondPageFirst = document.body.querySelector('.repair-table-section .el-table__body tbody input[type="checkbox"]') as HTMLInputElement
+    secondPageFirst.click()
+    await nextTick()
+    expect(document.body.textContent).toContain('已跨页勾选 51 项')
+
+    // 设备筛选变化应回到第一页；当前只有一台设备，改为只看人工核对以验证页码复位。
+    const reviewBox = Array.from(document.body.querySelectorAll<HTMLInputElement>('input[type="checkbox"]'))
+      .find((box) => box.closest('label')?.textContent?.includes('只看需人工核对'))
+    expect(reviewBox).toBeTruthy()
+    reviewBox!.click()
+    await nextTick()
+    expect(document.body.textContent).toContain('当前设备/筛选条件下没有记录')
+
+    findButton('导出预览 CSV')!.click()
+    expect(mocks.downloadTableCsv).toHaveBeenCalledTimes(1)
+    const [, filteredRows] = mocks.downloadTableCsv.mock.calls[0]!
+    // 当前筛选为 0 行，但审计 CSV 仍保留完整 65 项，不能只导出当前页或筛选视图。
+    expect(filteredRows).toHaveLength(65)
+    reviewBox!.click()
+    await nextTick()
+    expect(document.body.textContent).toContain('当前第 1 / 2 页')
     wrapper.unmount()
   })
 
