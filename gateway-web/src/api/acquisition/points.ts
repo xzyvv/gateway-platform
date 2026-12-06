@@ -68,6 +68,56 @@ export function exportPoints(): Promise<PointsExportResult> {
   return request<PointsExportResult>({ url: '/api/point-tools/export', method: 'GET' })
 }
 
+/**
+ * 轻量寻址索引条目（`GET /api/point-tools/address-index`）。
+ *
+ * 只含身份/寻址必要字段，不含采集周期、换算、告警、写入限制等完整配置，
+ * 因此可以在不做配置导出的前提下完成点位 ID / 表计 DI 冲突预检。
+ */
+export interface PointAddressEntry {
+  id: string
+  device_id: string | null
+  protocol: string
+  data_id: string | null
+  address: string
+  bus: string
+  name: string
+  /**
+   * `config`：显式配置点位，可走批量编辑写回；
+   * `template`：设备模板展开的运行期点位，只参与占用/冲突核对，不能直接更新。
+   */
+  source: 'config' | 'template'
+}
+
+export interface PointsAddressIndexResult {
+  /** 索引实际条数（显式 + 模板展开） */
+  total: number
+  /** 显式配置点位条数（与 export 的 total 同口径） */
+  explicit_total: number
+  /** 模板展开点位条数 */
+  template_total: number
+  /**
+   * 是否已成功展开全部模板设备。
+   * `false` 时索引未覆盖运行期全集，不能把“未见冲突”当成无冲突。
+   */
+  template_expanded: boolean
+  /** 模板展开失败原因（`template_expanded=false` 时给出） */
+  template_error: string | null
+  /** 运行期寻址索引（显式点位在前，模板展开点位在后） */
+  points: PointAddressEntry[]
+}
+
+/**
+ * 读取运行期点位寻址索引（只读）。
+ *
+ * 与 `exportPoints` 相比：字段更少、权限更宽，且**包含模板展开点位**，
+ * 用于跨设备点位 ID 预检与表计 DI 占用核对。写回仍需完整 `PointConfig`，
+ * 不能直接拿本索引作为更新载荷。
+ */
+export function getPointAddressIndex(): Promise<PointsAddressIndexResult> {
+  return request<PointsAddressIndexResult>({ url: '/api/point-tools/address-index', method: 'GET' })
+}
+
 /** 创建点位 */
 export function createPoint(deviceId: string, point: PointPayload): Promise<PointConfig> {
   return request<PointConfig>({
@@ -140,12 +190,35 @@ export function batchImportPoints(points: PointConfig[]): Promise<{ status: stri
  * R3：后端已把 `/api/point-tools/batch/edit` 合并进 `/api/point-tools/batch`，
  * 通过 `action: 'edit'` 判别分支，故此处不再单独请求旧端点。
  */
+/** 批量编辑逐项结果：accepted / skipped / error。 */
+export interface BatchEditItemResult {
+  action: 'add' | 'update' | 'delete'
+  id: string
+  status: 'accepted' | 'skipped' | 'error'
+  /** 稳定的原因码，便于前端分类（not_found / already_exists / duplicate_in_batch…）。 */
+  reason_code: string
+  reason: string
+}
+
 export interface BatchEditPointsResult {
+  /** ok / partial / skipped / error；skipped 表示没有任何条目被接受。 */
   status: string
+  total?: number
+  accepted?: number
+  skipped?: number
+  errors?: number
+  /**
+   * accepted 条目是否整批一次保存。恒为 true：保存或校验失败时整批不生效，
+   * 不会出现「部分已落盘」。
+   */
+  atomic?: boolean
+  /** 是否实际执行了保存；没有任何 accepted 条目时为 false。 */
+  saved?: boolean
+  /** 逐项结果，按 delete → update → add 的处理顺序返回。 */
+  results?: BatchEditItemResult[]
   added?: number
   updated?: number
   deleted?: number
-  /** 后端对重复 id、缺失更新目标等情况的说明；不是逐条成功/失败结果。 */
   notes?: string[]
   applied?: Record<string, unknown>
   restart_required?: boolean
@@ -153,7 +226,8 @@ export interface BatchEditPointsResult {
 
 /**
  * 一次提交新增/修改/删除，后端在同一个配置锁内完成并只保存、热重载一次。
- * 响应只有整批计数与 notes；调用方不得把它解释成逐条事务结果。
+ * 响应含逐项 accepted/skipped/error 与冲突原因；accepted 条目整批原子生效，
+ * skipped/error 条目从未写入。调用方应逐条展示，不得只汇总计数。
  */
 export function batchEditPoints(data: {
   add: PointConfig[]

@@ -2,6 +2,7 @@
 
 use gateway_core::config::PointTrashEntry;
 use gateway_core::engine::write::{PointWriteResult, RejectReason, WriteContext, WriteRequest};
+use std::collections::HashSet;
 
 use super::*;
 use crate::web::api::config::{now_ms, push_trash};
@@ -52,6 +53,78 @@ pub async fn export_points(
     }))
 }
 
+/// 轻量寻址索引（`GET /api/point-tools/address-index`）
+///
+/// 供前端的“点位 ID 冲突预检”“表计 DI 占用核对”等只读核对场景使用：
+/// - 只返回身份/寻址字段，不暴露完整点位配置（采集周期、换算、告警、写入限制等）；
+/// - 显式配置点位（`source=config`）之外，**包含设备模板展开后的运行期点位**
+///   （`source=template`），因此模板设备的 DI 占用也能参与冲突判断；
+/// - `template_expanded=false` 表示模板展开失败，索引未覆盖运行期全集，
+///   调用方必须保守处理，不能据此判定“无冲突”。
+///
+/// 鉴权与 `/api/point-tools/export` 同层（只读中间件，任意有效 API 密钥均可读），
+/// 不会因为缺少配置导出能力而退化成只看当前设备。
+pub async fn points_address_index(
+    State(state): State<Arc<AppState>>,
+) -> Json<ApiResponse<PointsAddressIndexResp>> {
+    let cfg = state.config.load_full();
+    let mut points: Vec<PointAddressEntry> = cfg
+        .points
+        .iter()
+        .map(|p| address_entry(p, "config"))
+        .collect();
+    let explicit_total = points.len();
+
+    let mut template_total = 0usize;
+    let mut template_expanded = true;
+    let mut template_error = None;
+    if let Some(devices) = cfg.devices.as_ref().filter(|d| !d.is_empty()) {
+        match state.config.templates.expand_devices(devices) {
+            Ok(expanded) => {
+                template_total = expanded.len();
+                points.extend(expanded.iter().map(|p| address_entry(p, "template")));
+            }
+            Err(e) => {
+                // 与 config_apply::expand_points 的兜底口径一致：展开失败时仍返回
+                // 显式点位，但必须显式标记索引不完整，不能让前端误判为全量。
+                template_expanded = false;
+                template_error = Some(e.to_string());
+                tracing::warn!(
+                    devices = devices.len(),
+                    "expand device templates failed for address index: {}",
+                    e
+                );
+            }
+        }
+    }
+
+    Json(ApiResponse::ok(PointsAddressIndexResp {
+        total: points.len(),
+        explicit_total,
+        template_total,
+        template_expanded,
+        template_error,
+        points,
+    }))
+}
+
+/// 完整点位配置 → 轻量寻址条目（只取核对必要字段）
+fn address_entry(
+    point: &gateway_core::config::PointConfig,
+    source: &'static str,
+) -> PointAddressEntry {
+    PointAddressEntry {
+        id: point.id.clone(),
+        device_id: point.device_id.clone(),
+        protocol: point.protocol.clone(),
+        data_id: point.data_id.clone(),
+        address: point.address.clone(),
+        bus: point.bus.clone(),
+        name: point.name.clone().unwrap_or_default(),
+        source,
+    }
+}
+
 /// 批量导入点位（同 id 覆盖）
 async fn upsert_points(
     state: &Arc<AppState>,
@@ -79,7 +152,35 @@ async fn upsert_points(
     })))
 }
 
+/// 批量编辑的逐项结果条目。
+fn edit_item_json(
+    action: &str,
+    id: &str,
+    status: &str,
+    reason_code: &str,
+    reason: &str,
+) -> serde_json::Value {
+    serde_json::json!({
+        "action": action,
+        "id": id,
+        "status": status,
+        "reason_code": reason_code,
+        "reason": reason,
+    })
+}
+
 /// F3: 数据点位批量编辑（增/改/删）并热重载
+///
+/// 逐项结果契约（FE-N7）：
+/// - `results` 按 `delete → update → add` 处理顺序逐条返回，`status` 为
+///   `accepted` / `skipped` / `error`，并带稳定的 `reason_code`；
+/// - `skipped`：条目本身合法，但目标状态不允许执行（更新/删除目标不存在、
+///   新增 id 已存在）；
+/// - `error`：请求内部有冲突（空 id、同批重复、同一 id 同时出现在不同动作），
+///   该条从未写入；
+/// - `atomic = true`：所有 `accepted` 条目在同一个配置锁内一次保存；保存或
+///   校验失败时整批不生效，不会出现「部分已落盘」。`skipped` / `error` 条目
+///   不参与保存，也不会被静默忽略。
 async fn edit_points(
     state: &Arc<AppState>,
     add: Vec<gateway_core::config::PointConfig>,
@@ -90,9 +191,31 @@ async fn edit_points(
     let _guard = state.config.config_reload_lock.lock().await;
     let old = state.config.load_full();
     let mut config = old.as_ref().clone();
+
+    let delete_ids: HashSet<&str> = delete.iter().map(String::as_str).collect();
+    let update_ids: HashSet<&str> = update.iter().map(|p| p.id.as_str()).collect();
+    let add_ids: HashSet<&str> = add.iter().map(|p| p.id.as_str()).collect();
+
+    let mut results: Vec<serde_json::Value> = Vec::new();
     let (mut added, mut updated, mut deleted) = (0usize, 0usize, 0usize);
-    for id in &delete {
-        if let Some(pos) = config.points.iter().position(|p| p.id == *id) {
+    let (mut skipped, mut errors) = (0usize, 0usize);
+    let mut seen_delete = HashSet::new();
+    let mut seen_update = HashSet::new();
+    let mut seen_add = HashSet::new();
+
+    for raw in &delete {
+        let id = raw.as_str();
+        if id.trim().is_empty() {
+            errors += 1;
+            results.push(edit_item_json("delete", id, "error", "empty_id", "删除条目 id 为空，未执行"));
+            continue;
+        }
+        if !seen_delete.insert(id) {
+            errors += 1;
+            results.push(edit_item_json("delete", id, "error", "duplicate_in_batch", "同一批中重复删除该 id，仅处理首次出现"));
+            continue;
+        }
+        if let Some(pos) = config.points.iter().position(|p| p.id == id) {
             let point = config.points.remove(pos);
             // 与 delete_point 同源：批量删除同样进入回收站（含 TTL/容量清理）
             push_trash(
@@ -103,32 +226,119 @@ async fn edit_points(
                 },
             );
             deleted += 1;
+            results.push(edit_item_json("delete", id, "accepted", "deleted", "已移入回收站"));
+        } else {
+            skipped += 1;
+            results.push(edit_item_json("delete", id, "skipped", "not_found", "配置中不存在该 id，未执行删除"));
         }
     }
+
     for p in &update {
-        if let Some(existing) = config.points.iter_mut().find(|x| x.id == p.id) {
+        let id = p.id.as_str();
+        if id.trim().is_empty() {
+            errors += 1;
+            results.push(edit_item_json("update", id, "error", "empty_id", "更新条目 id 为空，未执行"));
+            continue;
+        }
+        if delete_ids.contains(id) {
+            errors += 1;
+            results.push(edit_item_json("update", id, "error", "conflict_with_delete", "同一 id 同时出现在删除和更新中，已按删除处理"));
+            continue;
+        }
+        if add_ids.contains(id) {
+            errors += 1;
+            results.push(edit_item_json("update", id, "error", "conflict_with_add", "同一 id 同时出现在新增和更新中，无法确定目标状态"));
+            continue;
+        }
+        if !seen_update.insert(id) {
+            errors += 1;
+            results.push(edit_item_json("update", id, "error", "duplicate_in_batch", "同一批中重复更新该 id，仅处理首次出现"));
+            continue;
+        }
+        if let Some(existing) = config.points.iter_mut().find(|x| x.id == id) {
             *existing = p.clone();
             updated += 1;
+            results.push(edit_item_json("update", id, "accepted", "updated", "已写入配置"));
+        } else {
+            skipped += 1;
+            results.push(edit_item_json("update", id, "skipped", "not_found", "待更新 id 不存在，可能已被其它操作删除"));
         }
     }
+
     for p in &add {
-        if config.points.iter().any(|x| x.id == p.id) {
+        let id = p.id.as_str();
+        if id.trim().is_empty() {
+            errors += 1;
+            results.push(edit_item_json("add", id, "error", "empty_id", "新增条目 id 为空，未执行"));
+            continue;
+        }
+        if delete_ids.contains(id) {
+            errors += 1;
+            results.push(edit_item_json("add", id, "error", "conflict_with_delete", "同一 id 同时出现在删除和新增中，请分开提交"));
+            continue;
+        }
+        if update_ids.contains(id) {
+            errors += 1;
+            results.push(edit_item_json("add", id, "error", "conflict_with_update", "该 id 已作为更新条目提交，请勿重复新增"));
+            continue;
+        }
+        if !seen_add.insert(id) {
+            errors += 1;
+            results.push(edit_item_json("add", id, "error", "duplicate_in_batch", "同一批中重复新增该 id，仅处理首次出现"));
+            continue;
+        }
+        if config.points.iter().any(|x| x.id == id) {
+            skipped += 1;
+            results.push(edit_item_json("add", id, "skipped", "already_exists", "该 id 已存在，未新增；如需修改请使用更新"));
             continue;
         }
         config.points.push(p.clone());
         added += 1;
+        results.push(edit_item_json("add", id, "accepted", "created", "已写入配置"));
     }
-    let (outcome, _effective) =
-        crate::web::config_apply::persist_then_apply(state, &old, &config).await?;
-    Ok(Json(serde_json::json!({
-        "status": "ok",
+
+    let accepted = added + updated + deleted;
+    let problems = skipped + errors;
+    // 状态语义：
+    // - ok：全部条目 accepted；
+    // - partial：有 accepted 也有 skipped/error；
+    // - skipped：没有任何 accepted，且只有因目标状态不满足而跳过（没有冲突）；
+    // - error：没有任何 accepted，且存在请求冲突或非法条目。
+    let status = if accepted == 0 && errors > 0 {
+        "error"
+    } else if accepted == 0 && skipped > 0 {
+        "skipped"
+    } else if problems > 0 {
+        "partial"
+    } else {
+        "ok"
+    };
+
+    let mut resp = serde_json::json!({
+        "status": status,
+        "total": delete.len() + update.len() + add.len(),
+        "accepted": accepted,
+        "skipped": skipped,
+        "errors": errors,
+        // accepted 条目整批一次保存；保存失败则整批不生效。
+        "atomic": true,
+        "saved": accepted > 0,
         "added": added,
         "updated": updated,
         "deleted": deleted,
-        "notes": outcome.notes,
-        "applied": outcome.scope.applied,
-        "restart_required": outcome.scope.restart_required,
-    })))
+        "results": results,
+    });
+
+    if accepted > 0 {
+        let (outcome, _effective) =
+            crate::web::config_apply::persist_then_apply(state, &old, &config).await?;
+        outcome.apply_to(&mut resp);
+    } else {
+        // 没有任何可执行条目时不触发保存/热重载，避免无意义的重载与指标噪声。
+        resp["applied"] = serde_json::json!([]);
+        resp["restart_required"] = serde_json::json!(false);
+    }
+    Ok(Json(resp))
 }
 
 /// F5: 手动触发单个点位即时采集

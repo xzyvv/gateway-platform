@@ -92,7 +92,7 @@
                   <template #dropdown>
                     <el-dropdown-menu>
                       <el-dropdown-item command="tools"><el-icon><Tools /></el-icon> 地址与批量工具</el-dropdown-item>
-                      <el-dropdown-item command="meter-repair">表计地址误存扫描（只读）</el-dropdown-item>
+                      <el-dropdown-item command="meter-repair">表计地址误存扫描与修复</el-dropdown-item>
                       <el-dropdown-item command="virtual">虚拟点位 / 公式派生</el-dropdown-item>
                       <template v-if="canWritePoint && selectedDevice">
                         <el-dropdown-item divided command="copy"><el-icon><CopyDocument /></el-icon> 复制到其他设备</el-dropdown-item>
@@ -196,6 +196,7 @@
       v-model="meterRepairVisible"
       :devices="devices"
       :points="points as unknown as PointConfig[]"
+      @repaired="loadPoints"
     />
 
     <PointBatchEditDrawer

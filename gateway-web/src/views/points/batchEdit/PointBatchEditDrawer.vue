@@ -15,7 +15,7 @@
       show-icon
       class="batch-info"
       title="逐格校验通过后，一次提交新增、修改和删除；网关只保存并热重载一次。"
-      description="更新行未展示的高级配置会原样保留。后端返回整批计数，不提供逐条成功结果；提交后会重新加载清单供核对。"
+      description="后端返回逐项 accepted / skipped / error：被跳过或拒绝的条目不会写入，接受的条目整批一次保存、保存失败则整批不生效。提交后会重新加载清单逐行核对。"
     />
     <el-alert
       v-if="preflightWarning"
@@ -95,9 +95,26 @@
     <div v-if="submitResult" class="submit-result" data-testid="batch-result">
       <el-result :icon="verificationMismatch ? 'warning' : 'success'" :title="verificationTitle">
         <template #sub-title>
-          <div class="result-counts">
-            <span>后端计数：新增 {{ submitResult.added ?? 0 }}，修改 {{ submitResult.updated ?? 0 }}，删除 {{ submitResult.deleted ?? 0 }}</span>
+          <div class="result-counts" data-testid="batch-result-counts">
+            <span>逐项结果：接受 {{ submitResult.accepted ?? 0 }}，跳过 {{ submitResult.skipped ?? 0 }}，错误 {{ submitResult.errors ?? 0 }}</span>
+            <span v-if="submitResult.atomic !== false">；接受的条目整批一次保存{{ submitResult.saved === false ? '（本次没有可保存条目）' : '' }}</span>
             <span v-if="submitResult.restart_required">；需要重启后完全生效</span>
+          </div>
+          <div class="result-notes">
+            后端计数：新增 {{ submitResult.added ?? 0 }}，修改 {{ submitResult.updated ?? 0 }}，删除 {{ submitResult.deleted ?? 0 }}
+          </div>
+          <div v-if="backendProblems.length" class="result-problems" data-testid="batch-result-problems">
+            <div
+              v-for="item in backendProblems"
+              :key="`${item.action}-${item.id}-${item.reason_code}`"
+              class="problem-line"
+            >
+              <el-tag size="small" :type="item.status === 'error' ? 'danger' : 'warning'" effect="plain">
+                {{ item.action === 'add' ? '新增' : item.action === 'update' ? '修改' : '删除' }} · {{ item.status === 'error' ? '错误' : '跳过' }}
+              </el-tag>
+              <span class="problem-id">{{ item.id || '（空 id）' }}</span>
+              <span class="problem-reason">{{ item.reason }}（{{ item.reason_code }}）</span>
+            </div>
           </div>
           <div class="result-notes">{{ verificationSummary }}</div>
           <div v-if="submitResult.notes?.length" class="result-notes">
@@ -144,7 +161,7 @@ import {
   type RowApplyReceipt,
 } from './pointBatchGrid'
 import { POINT_FIELDS_FULL } from '@/utils/device/pointFields'
-import { batchEditPoints, exportPoints, type BatchEditPointsResult } from '@/api/acquisition/points'
+import { batchEditPoints, exportPoints, getPointAddressIndex, type BatchEditItemResult, type BatchEditPointsResult } from '@/api/acquisition/points'
 import type { DeviceConfig, PointConfig } from '@/api/types'
 import type { PointRowView } from '@/composables/devices/usePoints'
 import { buildModbusAddressSeries } from '@/composables/devices/usePoints/modbusAddress'
@@ -180,7 +197,13 @@ const emit = defineEmits<{
 const visible = useDialogVisible(props, emit)
 const rows = ref<PointBatchRow[]>([])
 const existingPoints = ref<PointConfig[]>([])
-const existingIds = computed(() => new Set(existingPoints.value.map((p) => p.id)))
+/**
+ * 预检使用的点位 ID 集合。
+ *
+ * 优先来自轻量寻址索引（`/api/point-tools/address-index`）：它包含模板展开点位，
+ * 且不要求配置导出权限；索引不可用时退回 export / 当前清单。
+ */
+const existingIds = ref<Set<string>>(new Set())
 const submitting = ref(false)
 const submitResult = ref<BatchEditPointsResult | null>(null)
 const rowReceipts = ref<Map<string, RowApplyReceipt>>(new Map())
@@ -226,10 +249,39 @@ const validation = computed(() => {
 
 const verificationTitle = computed(() => {
   if (verificationState.value === 'loading') return '提交成功，正在逐行核对…'
-  if (verificationState.value === 'unavailable') return '整批提交成功，尚未完成逐行核对'
-  if (verificationMismatch.value) return '整批提交成功，部分行需要复核'
+  if (verificationState.value === 'unavailable') return '整批提交已完成，尚未完成逐行核对'
+  if (verificationMismatch.value) return '整批提交已完成，部分行需要复核'
   return '批量编辑已提交并逐行核对'
 })
+
+/** 后端明确未接受的条目：不能被整批计数掩盖。 */
+const backendProblems = computed<BatchEditItemResult[]>(() =>
+  (submitResult.value?.results ?? []).filter((item) => item.status !== 'accepted'),
+)
+
+/** 把后端逐项结果映射到表格行；未接受的条目先标为需复核，随后由重新读取核对覆盖。 */
+function receiptsFromBackend(
+  rows: PointBatchRow[],
+  results: BatchEditItemResult[] | undefined,
+): Map<string, RowApplyReceipt> {
+  const receipts = new Map<string, RowApplyReceipt>()
+  for (const item of results ?? []) {
+    const row = rows.find((candidate) => (
+      candidate.mode === 'update'
+        ? candidate.original?.id === item.id
+        : (candidate.cells.id ?? '').trim() === item.id
+    ))
+    if (!row) continue
+    receipts.set(row.key, {
+      key: row.key,
+      id: item.id,
+      mode: item.action === 'delete' ? 'delete' : item.action,
+      status: item.status === 'accepted' ? 'pending' : 'mismatch',
+      message: item.status === 'accepted' ? item.reason : `${item.reason}（${item.reason_code}）`,
+    })
+  }
+  return receipts
+}
 
 const verificationSummary = computed(() => {
   if (verificationState.value === 'loading') return '正在重新读取最新配置，核对本次提交的每一行。'
@@ -300,14 +352,43 @@ async function initializeRows(): Promise<void> {
     if (!rows.value.length) rows.value = [createAddRow(deviceDefaults.value)]
   }
 
+  const fallbackPoints = [...props.points, ...props.selection.map((p) => normalizeConfigPoint(p as unknown as PointConfig))]
   try {
-    const result = await exportPoints()
+    const [indexed, exported] = await Promise.allSettled([getPointAddressIndex(), exportPoints()])
     if (disposed || token !== initializeToken) return
-    existingPoints.value = result.points
+
+    let ids: Set<string> | null = null
+    if (indexed.status === 'fulfilled') {
+      const value = indexed.value
+      const indexPoints = Array.isArray(value?.points) ? value.points : null
+      if (indexPoints && value.total === indexPoints.length) {
+        ids = new Set(indexPoints.map((point) => point.id))
+      }
+    }
+
+    if (exported.status === 'fulfilled') {
+      existingPoints.value = Array.isArray(exported.value?.points) ? exported.value.points : []
+      if (!ids) ids = new Set(existingPoints.value.map((point) => point.id))
+    } else {
+      existingPoints.value = fallbackPoints
+    }
+
+    if (!ids) {
+      // 索引和导出都不可用：仍允许基于当前清单编辑，不能把“未知”误报成 ID 冲突。
+      existingIds.value = new Set(fallbackPoints.map((point) => point.id))
+      preflightWarning.value = props.checkExisting
+        ? '未能读取全量点位，已降级为当前清单范围的 ID 预检；跨设备冲突最终以服务端校验为准。'
+        : '未能读取全量点位，当前只核对本批与已加载点位；最终以服务端校验为准。'
+    } else {
+      existingIds.value = ids
+      if (exported.status !== 'fulfilled') {
+        preflightWarning.value = '轻量寻址索引已读取，但完整点位导出失败；提交后的逐行核对可能不可用。'
+      }
+    }
   } catch {
     if (disposed || token !== initializeToken) return
-    // 拉不到全量配置时仍允许基于当前清单编辑；不能把“未知”误报成 ID 冲突。
-    existingPoints.value = [...props.points, ...props.selection.map((p) => normalizeConfigPoint(p as unknown as PointConfig))]
+    existingPoints.value = fallbackPoints
+    existingIds.value = new Set(fallbackPoints.map((point) => point.id))
     preflightWarning.value = props.checkExisting
       ? '未能读取全量点位，已降级为当前清单范围的 ID 预检；跨设备冲突最终以服务端校验为准。'
       : '未能读取全量点位，当前只核对本批与已加载点位；最终以服务端校验为准。'
@@ -439,9 +520,22 @@ async function submit(): Promise<void> {
     const result = await batchEditPoints(payload)
     if (disposed) return
     submitResult.value = result
+    rowReceipts.value = receiptsFromBackend(rows.value, result.results)
     dirtyGuard.markClean()
     emit('submitted', result)
-    ElMessage.success(`批量编辑已提交：新增 ${result.added ?? payload.add.length}，修改 ${result.updated ?? payload.update.length}，删除 ${result.deleted ?? payload.delete.length}`)
+    const accepted = result.accepted ?? ((result.added ?? 0) + (result.updated ?? 0) + (result.deleted ?? 0))
+    const skipped = result.skipped ?? 0
+    const errors = result.errors ?? 0
+    const message = result.status === 'partial'
+      ? `批量编辑部分完成：接受 ${accepted}，跳过 ${skipped}，错误 ${errors}；请核对未接受的条目`
+      : result.status === 'skipped'
+        ? `批量编辑未执行：跳过 ${skipped}，错误 ${errors}；请核对未接受的条目`
+        : result.status === 'error'
+          ? `批量编辑未写入：跳过 ${skipped}，错误 ${errors}；请核对冲突条目`
+          : `批量编辑已提交：接受 ${accepted} 项`
+    if (result.status === 'error') ElMessage.error(message)
+    else if (result.status === 'partial' || result.status === 'skipped') ElMessage.warning(message)
+    else ElMessage.success(message)
 
     verificationState.value = 'loading'
     try {
@@ -488,6 +582,16 @@ function onClosed(): void {
 .result-counts,
 .result-notes { line-height: 1.7; }
 .result-notes { margin-top: 6px; color: var(--text-secondary); font-size: 0.8125rem; }
+.result-problems {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: left;
+}
+.problem-line { display: flex; align-items: flex-start; gap: 8px; font-size: 0.8125rem; line-height: 1.6; }
+.problem-id { font-family: var(--font-mono, monospace); color: var(--text-primary); }
+.problem-reason { color: var(--text-secondary); }
 .drawer-footer { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .footer-note { margin-right: auto; color: var(--text-secondary); font-size: 0.75rem; }
 </style>

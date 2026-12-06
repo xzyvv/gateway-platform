@@ -55,6 +55,62 @@ pub struct PointsExportResp {
     pub points: Vec<gateway_core::config::PointConfig>,
 }
 
+/// 轻量寻址索引条目（`GET /api/point-tools/address-index`）。
+///
+/// 只返回核对点位身份与寻址所需的字段，**不包含**采集周期、换算、告警、
+/// 写入白名单等完整点位配置，避免为了做 ID / DI 冲突预检而开放整份配置读取。
+#[derive(Debug, Serialize)]
+pub struct PointAddressEntry {
+    /// 点位唯一标识
+    pub id: String,
+
+    /// 所属设备 id（模板展开点位同样带设备 id）
+    pub device_id: Option<String>,
+
+    /// 协议
+    pub protocol: String,
+
+    /// DLT645/CJT188 数据标识；其它协议通常为空
+    pub data_id: Option<String>,
+
+    /// 点位的 address 原值（表计场景下可能是被误存的旧 DI）
+    pub address: String,
+
+    /// 总线名
+    pub bus: String,
+
+    /// 点位显示名
+    pub name: String,
+
+    /// `config` = 显式配置点位（可走批量编辑写回）；
+    /// `template` = 设备模板展开出来的运行期点位（只参与占用/冲突核对，不能直接更新）。
+    pub source: &'static str,
+}
+
+/// 轻量寻址索引响应（`GET /api/point-tools/address-index`）。
+#[derive(Debug, Serialize)]
+pub struct PointsAddressIndexResp {
+    /// `points` 的实际条数（显式 + 模板展开）
+    pub total: usize,
+
+    /// 显式配置点位条数（与 `/api/point-tools/export` 的 `total` 同口径）
+    pub explicit_total: usize,
+
+    /// 模板展开点位条数；无模板设备时为 0
+    pub template_total: usize,
+
+    /// 是否已把全部模板设备成功展开进 `points`。
+    ///
+    /// `false` 时调用方不能把“未见冲突”当成运行期无冲突，须保守转人工核对。
+    pub template_expanded: bool,
+
+    /// 模板展开失败原因（`template_expanded=false` 时给出）
+    pub template_error: Option<String>,
+
+    /// 运行期寻址索引（显式点位在前，模板展开点位在后）
+    pub points: Vec<PointAddressEntry>,
+}
+
 /// 点位写入请求体（唯一写入口 `POST /api/point-tools/write`）
 ///
 /// 契约：`{ "writes": [ { "id": "<point_id>", "value": <f64> } ] }`。

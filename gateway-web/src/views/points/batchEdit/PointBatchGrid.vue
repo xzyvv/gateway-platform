@@ -30,7 +30,7 @@
               :class="`receipt-${receipts.get(row.key)?.status}`"
               :title="receipts.get(row.key)?.message"
             >
-              {{ receipts.get(row.key)?.status === 'verified' ? '已核对' : '需复核' }}
+              {{ receiptLabel(receipts.get(row.key)?.status) }}
             </div>
           </td>
           <td v-for="spec in columns" :key="spec.column">
@@ -112,6 +112,12 @@ function onPaste(event: ClipboardEvent): void {
 function cellError(rowKey: string, column: string): string {
   return props.errorsByRow.get(rowKey)?.get(column) ?? ''
 }
+
+function receiptLabel(status: RowApplyReceipt['status'] | undefined): string {
+  if (status === 'verified') return '已核对'
+  if (status === 'mismatch') return '需复核'
+  return '待核对'
+}
 </script>
 
 <script lang="ts">
@@ -166,6 +172,7 @@ export default { name: 'PointBatchGrid' }
 .row-index { display: inline-block; min-width: 24px; color: var(--text-secondary); }
 .row-receipt { margin-top: 3px; font-size: 0.6875rem; white-space: nowrap; }
 .receipt-verified { color: var(--text-success); }
+.receipt-pending { color: var(--text-secondary); }
 .receipt-mismatch { color: var(--text-danger); font-weight: 600; }
 .row-actions-col { position: sticky; right: 0; background: var(--bg-card); min-width: 54px; }
 .batch-grid th.row-actions-col { z-index: 3; background: var(--bg-fill); }

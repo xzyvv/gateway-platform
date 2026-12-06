@@ -704,6 +704,101 @@ mod points_export_integration {
 }
 
 // ============================================================
+// FE-N8: 轻量寻址索引 —— 只读、字段最小、覆盖模板展开点位
+// ============================================================
+
+mod points_address_index_integration {
+    use super::common::mock_state::mock_app_state;
+    use axum::body::Body;
+    use axum::http::{Request, StatusCode};
+    use gateway_api::web::build_router;
+    use tower::ServiceExt;
+
+    fn authed(method: &str, uri: &str, body: Option<String>) -> Request<Body> {
+        let mut builder = Request::builder()
+            .method(method)
+            .uri(uri)
+            .header("authorization", "Bearer test-token-0123456789abcdef");
+        if body.is_some() {
+            builder = builder.header("content-type", "application/json");
+        }
+        builder
+            .body(body.map_or_else(Body::empty, Body::from))
+            .expect("构建请求")
+    }
+
+    #[tokio::test]
+    async fn address_index_returns_minimal_fields_and_marks_config_source() {
+        let app = build_router(mock_app_state());
+
+        let body = serde_json::json!([
+            {
+                "id": "p1", "name": "电压", "device_id": "d1", "bus": "bus1",
+                "protocol": "modbus", "address": "40001", "address_num": 0,
+                "slave_id": 1, "interval": 10
+            },
+            {
+                "id": "p2", "name": "电量", "device_id": "d1", "bus": "bus1",
+                "protocol": "modbus", "address": "40002", "address_num": 1,
+                "slave_id": 1, "interval": 10
+            }
+        ])
+        .to_string();
+        let res = app
+            .clone()
+            .oneshot(authed("POST", "/api/point-tools/batch", Some(body)))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "批量导入应成功");
+
+        let res = app
+            .oneshot(authed("GET", "/api/point-tools/address-index", None))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(res.into_body(), 65536).await.unwrap();
+        let v: serde_json::Value = serde_json::from_slice(&bytes).expect("索引响应应为 JSON");
+        let data = &v["data"];
+
+        assert_eq!(data["total"], 2);
+        assert_eq!(data["explicit_total"], 2);
+        assert_eq!(data["template_total"], 0);
+        assert_eq!(data["template_expanded"], true);
+
+        let first = &data["points"][0];
+        assert_eq!(first["id"], "p1");
+        assert_eq!(first["device_id"], "d1");
+        assert_eq!(first["protocol"], "modbus");
+        assert_eq!(first["address"], "40001");
+        assert_eq!(first["bus"], "bus1");
+        assert_eq!(first["name"], "电压");
+        assert_eq!(first["source"], "config");
+        // 属于完整配置、但不属于“寻址核对必要字段”的项不能出现在响应里。
+        assert!(
+            first.get("interval").is_none(),
+            "轻量索引不应暴露完整点位配置"
+        );
+        assert!(
+            first.get("data_type").is_none(),
+            "轻量索引不应暴露完整点位配置"
+        );
+    }
+
+    /// 索引是只读端点：mock 夹具开了 allow_anon_read，匿名请求也应放行。
+    #[tokio::test]
+    async fn address_index_is_read_only_and_anon_readable() {
+        let app = build_router(mock_app_state());
+        let req = Request::builder()
+            .method("GET")
+            .uri("/api/point-tools/address-index")
+            .body(Body::empty())
+            .expect("构建请求");
+        let res = app.oneshot(req).await.unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "只读索引不该被写权限拦下");
+    }
+}
+
+// ============================================================
 // D3: 审计日志覆盖 —— 敏感操作必须写入真实 AuditLog 且可查询
 // ============================================================
 // 回归：原先 web 层仅调用 tracing 桩 `audit_log_imported()`，真实 AuditLog
@@ -1939,6 +2034,114 @@ mod point_trash_integration {
         let trash = cfg.point_trash.as_ref().expect("批量删除也须进回收站");
         assert_eq!(trash.len(), 1);
         assert_eq!(trash[0].point.id, "p1");
+    }
+
+    /// 批量编辑对缺失目标返回逐项 skipped，而不是静默忽略
+    #[tokio::test]
+    async fn batch_edit_reports_per_item_skipped() {
+        let state = mock_app_state();
+        store_points(&state, vec![test_point("p1")]);
+        let app = build_router(state.clone());
+
+        let mut missing = test_point("missing");
+        missing.name = Some("不存在".to_string());
+        let body = serde_json::json!({
+            "action": "edit",
+            "update": [missing],
+            "add": [test_point("p1")],
+            "delete": []
+        })
+        .to_string();
+
+        let res = app
+            .oneshot(req("POST", "/api/point-tools/batch", Some(TOKEN), Some(&body)))
+            .await
+            .unwrap();
+        let v = body_json(res).await;
+        let data = &v["data"];
+        assert_eq!(data["status"], "skipped", "got {v}");
+        assert_eq!(data["accepted"], 0);
+        assert_eq!(data["skipped"], 2);
+        assert_eq!(data["errors"], 0);
+        assert_eq!(data["atomic"], true);
+        assert_eq!(data["saved"], false);
+
+        let results = data["results"].as_array().expect("逐项结果必须是数组");
+        assert_eq!(results.len(), 2);
+        assert_eq!(results[0]["action"], "update");
+        assert_eq!(results[0]["id"], "missing");
+        assert_eq!(results[0]["status"], "skipped");
+        assert_eq!(results[0]["reason_code"], "not_found");
+        assert_eq!(results[1]["action"], "add");
+        assert_eq!(results[1]["id"], "p1");
+        assert_eq!(results[1]["status"], "skipped");
+        assert_eq!(results[1]["reason_code"], "already_exists");
+
+        // 没有任何 accepted 条目时不得改动配置。
+        let cfg = state.config.load_full();
+        assert_eq!(cfg.points.len(), 1);
+        assert_eq!(cfg.points[0].name.as_deref(), Some("p1"));
+    }
+
+    /// 同一批内的重复更新必须逐项报错，而不是后写覆盖先写
+    #[tokio::test]
+    async fn batch_edit_reports_in_batch_conflicts() {
+        let state = mock_app_state();
+        store_points(&state, vec![test_point("p1")]);
+        let app = build_router(state.clone());
+
+        let mut update = test_point("p1");
+        update.name = Some("改名".to_string());
+        let body = serde_json::json!({
+            "action": "edit",
+            "update": [update.clone(), update],
+            "add": [],
+            "delete": []
+        })
+        .to_string();
+
+        let res = app
+            .clone()
+            .oneshot(req("POST", "/api/point-tools/batch", Some(TOKEN), Some(&body)))
+            .await
+            .unwrap();
+        let v = body_json(res).await;
+        let data = &v["data"];
+        assert_eq!(data["status"], "partial", "got {v}");
+        assert_eq!(data["accepted"], 1);
+        assert_eq!(data["errors"], 1);
+        assert_eq!(data["updated"], 1);
+
+        let results = data["results"].as_array().expect("逐项结果必须是数组");
+        assert_eq!(results[0]["status"], "accepted");
+        assert_eq!(results[1]["status"], "error");
+        assert_eq!(results[1]["reason_code"], "duplicate_in_batch");
+
+        let cfg = state.config.load_full();
+        assert_eq!(cfg.points.len(), 1);
+        assert_eq!(cfg.points[0].name.as_deref(), Some("改名"));
+
+        // 同一 id 同时新增和更新无法确定目标状态：两条都拒绝，且不写入。
+        let conflict_body = serde_json::json!({
+            "action": "edit",
+            "update": [test_point("p2")],
+            "add": [test_point("p2")],
+            "delete": []
+        })
+        .to_string();
+        let res = app
+            .oneshot(req("POST", "/api/point-tools/batch", Some(TOKEN), Some(&conflict_body)))
+            .await
+            .unwrap();
+        let v = body_json(res).await;
+        let data = &v["data"];
+        assert_eq!(data["status"], "error", "got {v}");
+        assert_eq!(data["accepted"], 0);
+        assert_eq!(data["errors"], 2);
+        let results = data["results"].as_array().expect("逐项结果必须是数组");
+        assert_eq!(results[0]["reason_code"], "conflict_with_add");
+        assert_eq!(results[1]["reason_code"], "conflict_with_update");
+        assert!(!state.config.load_full().points.iter().any(|p| p.id == "p2"));
     }
 
     /// 回收站列表按删除时间倒序

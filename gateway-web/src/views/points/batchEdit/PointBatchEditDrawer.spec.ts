@@ -10,11 +10,13 @@ import type { DeviceConfig, PointConfig } from '@/api/types'
 const mocks = vi.hoisted(() => ({
   batchEditPoints: vi.fn(),
   exportPoints: vi.fn(),
+  getPointAddressIndex: vi.fn(),
 }))
 
 vi.mock('@/api/acquisition/points', () => ({
   batchEditPoints: mocks.batchEditPoints,
   exportPoints: mocks.exportPoints,
+  getPointAddressIndex: mocks.getPointAddressIndex,
 }))
 
 vi.mock('element-plus', async () => {
@@ -66,6 +68,8 @@ async function mountDrawer(
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.exportPoints.mockResolvedValue({ total: 1, points: [makePoint()] })
+  // 默认模拟旧网关：没有轻量寻址索引，预检退回 export。
+  mocks.getPointAddressIndex.mockRejectedValue(new Error('404 not found'))
   mocks.batchEditPoints.mockResolvedValue({ status: 'ok', added: 0, updated: 1, deleted: 0 })
 })
 
@@ -96,7 +100,42 @@ describe('PointBatchEditDrawer', () => {
     expect(payload.delete).toEqual([])
     expect(wrapper.text()).toContain('新增 0，修改 1，删除 0')
     expect(wrapper.emitted('submitted')).toHaveLength(1)
-    expect(ElMessage.success).toHaveBeenCalledWith(expect.stringContaining('新增 0，修改 1，删除 0'))
+    expect(ElMessage.success).toHaveBeenCalledWith(expect.stringContaining('接受 1 项'))
+  })
+
+  it('展示逐项 skipped / error 与原因，而不是只报整批成功', async () => {
+    mocks.batchEditPoints.mockResolvedValue({
+      status: 'partial',
+      accepted: 0,
+      skipped: 1,
+      errors: 0,
+      saved: false,
+      added: 0,
+      updated: 0,
+      deleted: 0,
+      results: [{
+        action: 'update',
+        id: 'p1',
+        status: 'skipped',
+        reason_code: 'not_found',
+        reason: '待更新 id 不存在，可能已被其它操作删除',
+      }],
+    })
+    const wrapper = await mountDrawer()
+    await wrapper.get('input[aria-label="第 1 行 name"]').setValue('新电压')
+    await settle()
+
+    const submit = wrapper.findAll('button').find((b) => b.text().includes('一次提交'))
+    await submit!.trigger('click')
+    await settle()
+
+    expect(wrapper.text()).toContain('接受 0，跳过 1，错误 0')
+    const problems = wrapper.find('[data-testid="batch-result-problems"]')
+    expect(problems.exists()).toBe(true)
+    expect(problems.text()).toContain('not_found')
+    expect(problems.text()).toContain('待更新 id 不存在')
+    expect(wrapper.text()).toContain('需复核')
+    expect(ElMessage.warning).toHaveBeenCalled()
   })
 
   it('存在标红错误时禁止提交，不发请求', async () => {
@@ -109,6 +148,27 @@ describe('PointBatchEditDrawer', () => {
     const submit = wrapper.findAll('button').find((b) => b.text().includes('一次提交'))
     expect((submit!.element as HTMLButtonElement).disabled).toBe(true)
     expect(mocks.batchEditPoints).not.toHaveBeenCalled()
+  })
+
+  it('export 不可用时用轻量寻址索引做 ID 预检（含模板展开点位）', async () => {
+    mocks.exportPoints.mockRejectedValue(new Error('forbidden: export scope required'))
+    mocks.getPointAddressIndex.mockResolvedValue({
+      total: 1,
+      explicit_total: 0,
+      template_total: 1,
+      template_expanded: true,
+      template_error: null,
+      points: [
+        { id: 'meter1_模板电量', device_id: 'meter1', protocol: 'dlt645', data_id: '00010000', address: '00010000', bus: 'COM2', name: '模板电量', source: 'template' },
+      ],
+    })
+    const wrapper = await mountDrawer()
+    await settle()
+
+    expect(mocks.getPointAddressIndex).toHaveBeenCalledTimes(1)
+    // 索引里没有 p1，说明预检确实使用索引而非当前清单/export。
+    expect(wrapper.text()).toContain('待更新 id「p1」已不存在')
+    expect(wrapper.text()).toContain('轻量寻址索引已读取，但完整点位导出失败')
   })
 
   it('向导新增表计行预填设备通信地址，data_id 保持独立且不改变旧 Modbus 默认值', async () => {

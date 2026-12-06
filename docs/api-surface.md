@@ -160,7 +160,7 @@
 
 ## `points` — 点位域（CRUD / 回收站 / 即时读写 / 虚拟点位 / 批量）
 
-入口函数：`points_routes`；端点数：21
+入口函数：`points_routes`；端点数：22（新增轻量寻址索引）
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
@@ -179,6 +179,7 @@
 | PUT | `/api/point-tools/virtual/:id` | token | `update_virtual_point` |
 | DELETE | `/api/point-tools/virtual/:id` | token | `delete_virtual_point` |
 | GET | `/api/point-tools/export` | token（`allow_anon_read=true` 时可匿名） | `export_points` |
+| GET | `/api/point-tools/address-index` | token（`allow_anon_read=true` 时可匿名） | `points_address_index`（轻量寻址索引，含模板展开点位） |
 | GET | `/api/point-tools/offset` | token（`allow_anon_read=true` 时可匿名） | `offset_list` |
 | GET | `/api/point-tools/clone/devices` | token（`allow_anon_read=true` 时可匿名） | `clone_devices` |
 | POST | `/api/point-tools/find-replace/search` | token | `find_replace_search` |
