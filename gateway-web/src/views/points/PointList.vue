@@ -92,6 +92,7 @@
                   <template #dropdown>
                     <el-dropdown-menu>
                       <el-dropdown-item command="tools"><el-icon><Tools /></el-icon> 地址与批量工具</el-dropdown-item>
+                      <el-dropdown-item command="meter-repair">表计地址误存扫描（只读）</el-dropdown-item>
                       <el-dropdown-item command="virtual">虚拟点位 / 公式派生</el-dropdown-item>
                       <template v-if="canWritePoint && selectedDevice">
                         <el-dropdown-item divided command="copy"><el-icon><CopyDocument /></el-icon> 复制到其他设备</el-dropdown-item>
@@ -191,6 +192,12 @@
       </template>
     </SideInspector>
 
+    <MeterAddressRepairDrawer
+      v-model="meterRepairVisible"
+      :devices="devices"
+      :points="points as unknown as PointConfig[]"
+    />
+
     <PointBatchEditDrawer
       v-model="batchGridVisible"
       :selection="selection"
@@ -245,6 +252,8 @@ import PointsFormDialog from './dialogs/PointsFormDialog.vue'
 import PointsFormBody from './dialogs/PointsFormBody.vue'
 import PointTools from './PointTools.vue'
 import PointBatchEditDrawer from './batchEdit/PointBatchEditDrawer.vue'
+import MeterAddressRepairDrawer from './meterRepair/MeterAddressRepairDrawer.vue'
+import type { PointConfig } from '@/api/types'
 import PointImportBranch from '@/views/devices/batchImport/PointImportBranch.vue'
 import { pointFormContextKey } from './pointFormContext'
 import { createPointColumns } from './components/pointColumns'
@@ -630,6 +639,7 @@ watch([devices, deviceParam], ([list, wanted]) => {
 /** 统一批量表格：选中行优先；没有勾选时可对当前设备全部配置行做批量编辑。 */
 const batchGridVisible = ref(false)
 const batchGridMode = ref<'edit' | 'generate'>('edit')
+const meterRepairVisible = ref(false)
 const pointImportVisible = ref(false)
 
 function openBatchEdit(): void {
@@ -660,6 +670,7 @@ function onMoreCommand(cmd: string | number | object) {
   if (cmd === 'copy') showCopy.value = true
   else if (cmd === 'generate') openBatchGenerate()
   else if (cmd === 'tools') openTools()
+  else if (cmd === 'meter-repair') meterRepairVisible.value = true
   else if (cmd === 'virtual') void router.push('/points?tab=formula-points')
 }
 
