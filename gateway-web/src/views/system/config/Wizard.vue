@@ -79,6 +79,10 @@
           :verify-summary="verifySummary"
           :verify-failed="verifyFailed"
           :read-results="readResults"
+          :progress="progress"
+          :progress-percent="progressPercent"
+          :sample-limit="sampleLimit"
+          :batch-size="batchSize"
           @verify="handleVerify"
         />
       </div>
@@ -173,7 +177,7 @@ const STEPS: WizardStepMeta[] = [
   { title: '新增设备', desc: '名称、从站地址与设备模板' },
   { title: '配置点位', desc: '为设备添加至少一个点位' },
   { title: '配置上行转发', desc: 'MQTT 主通道地址与主题' },
-  { title: '验证采集', desc: '逐点读取，确认数据可用' },
+  { title: '验证采集', desc: '抽样分批读取，确认数据可用' },
 ]
 
 const step = ref(0)
@@ -190,7 +194,10 @@ const { points, loadingPoints, manual, addingPoint, loadPoints, addPoint } = use
 // 第 4 步：上行转发
 const { uplinkForm, loadUplink, saveUplink } = useUplinkStep()
 // 第 5 步：验证采集
-const { verifying, verified, verifySummary, verifyFailed, readResults, verify } = useVerifyStep()
+const {
+  verifying, verified, verifySummary, verifyFailed, readResults,
+  progress, progressPercent, sampleLimit, batchSize, verify,
+} = useVerifyStep()
 
 const activeDeviceName = computed(() => createdDevice.value?.name || deviceForm.value.name || '—')
 /** 已有设备可能属于另一条总线；点位协议与总线必须跟随设备，而不是第 1 步筛选值。 */

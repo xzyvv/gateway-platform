@@ -15,9 +15,15 @@ export const devicesGroup: MenuGroup = {
   name: '设备',
   icon: Cpu,
   items: [
-    // 保留纯路径作为 el-menu index：点击后由路由重定向到 ?tab=quick-setup，
-    // 侧栏 activeMenu 对该页签做专门映射，避免与「系统 › 配置管理」抢高亮。
-    { title: '快速接入', path: '/devices/quick-setup', accessPath: '/system/config?tab=quick-setup', icon: MagicStick, description: '总线、设备、点位连续接入（无总线配置权限时可选用已有总线）' },
+    // path 保留旧快速接入地址作为菜单 index；activeTarget 显式声明重定向后的
+    // 真实页签，侧栏高亮、分组归属和权限预检共用这一元数据。
+    {
+      title: '快速接入',
+      path: '/devices/quick-setup',
+      activeTarget: '/system/config?tab=quick-setup',
+      icon: MagicStick,
+      description: '总线、设备、点位连续接入（无总线配置权限时可选用已有总线）',
+    },
     { title: '设备管理', path: '/devices', icon: Cpu },
   ],
 }

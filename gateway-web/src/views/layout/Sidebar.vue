@@ -103,7 +103,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Search } from '@element-plus/icons-vue'
 import BrandMark from '@/components/BrandMark.vue'
 import { prefetchRoute } from '@/router/prefetch'
-import { useFilteredMenuGroups, useNavIndex, findGroupNameByRoute } from './menu'
+import { useFilteredMenuGroups, useNavIndex, findGroupNameByRoute, resolveMenuActiveIndex } from './menu'
 import { globalGet, globalSet } from '@/utils/storage/gatewayStorage'
 import type { NavIndexItem } from './menu/types'
 
@@ -214,8 +214,7 @@ function rememberRecent(target: string): void {
  */
 function pathLabelOf(target: string, title: string): string {
   const [path, query = ''] = target.split('?')
-  const tab = new URLSearchParams(query).get('tab') ?? undefined
-  const group = findGroupNameByRoute(path ?? '', tab)
+  const group = findGroupNameByRoute(path ?? '', new URLSearchParams(query))
   return group ? `${group} › ${title}` : title
 }
 
@@ -228,10 +227,7 @@ const activeMenu = computed(() => {
     const hit = navIndex.value.find((c) => c.target === route.fullPath)
     if (hit) return hit.target
   }
-  if (route.path === '/system/config' && route.query.tab === 'quick-setup') {
-    return '/devices/quick-setup'
-  }
-  return route.path
+  return resolveMenuActiveIndex(route.path, route.query)
 })
 
 /** 选中任意功能项：记入最近访问，并退出搜索态恢复分组菜单 */
@@ -243,7 +239,7 @@ function onMenuSelect(index: string) {
 const defaultOpeneds = computed(() => {
   // 复用 menu 层的单一来源（与面包屑同一套匹配规则），
   // 避免侧栏与面包屑对同一路径给出不同分组（如 /system/encryption）。
-  const name = findGroupNameByRoute(route.path, route.query.tab)
+  const name = findGroupNameByRoute(route.path, route.query)
   // 组名必须在当前可见分组里存在：过滤后组可能被裁掉，
   // 用已不存在的组名展开会落空（侧栏看不到任何展开项）。
   const groups = filteredMenuGroups.value
@@ -252,11 +248,11 @@ const defaultOpeneds = computed(() => {
 })
 
 // breadcrumb 当前分组（暴露给 Layout 顶部面包屑用）
-const currentGroup = computed(() => findGroupNameByRoute(route.path, route.query.tab))
+const currentGroup = computed(() => findGroupNameByRoute(route.path, route.query))
 
 // 路由切换后主动展开当前项所在分组（default-openeds 不响应式）
 watch(
-  () => route.path,
+  () => [route.path, route.query.tab],
   () => {
     const g = currentGroup.value
     if (!g) return

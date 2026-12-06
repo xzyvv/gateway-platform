@@ -121,6 +121,55 @@ describe('useVerifyStep', () => {
     expect(result.readResults.value[0]!.id).toBe('p2')
   })
 
+  it('超过 20 个点位时等距抽样并分 4 批读取，进度与结论明确未全量验证', async () => {
+    const batches: string[][] = []
+    readSequential.mockImplementation(async (ids: string[], opts: { onResult: (o: unknown) => void }) => {
+      batches.push([...ids])
+      ids.forEach((id, i) => opts.onResult(ok(id, i)))
+    })
+    const points = Array.from({ length: 80 }, (_, i) => point(`p${i}`))
+    const { result } = withSetup()
+    await result.verify(points)
+
+    expect(batches).toHaveLength(4)
+    expect(batches.every((batch) => batch.length === 5)).toBe(true)
+    const readIds = batches.flat()
+    expect(readIds).toHaveLength(20)
+    expect(new Set(readIds).size).toBe(20)
+    expect(readIds[0]).toBe('p0')
+    expect(readIds.at(-1)).toBe('p79')
+    expect(result.progress.value).toMatchObject({
+      total: 20,
+      completed: 20,
+      batchIndex: 4,
+      batchCount: 4,
+      pointCount: 80,
+      omittedCount: 60,
+      sampled: true,
+    })
+    expect(result.progressPercent.value).toBe(100)
+    expect(result.verifySummary.value).toContain('抽样读取 20/80 个点位')
+    expect(result.verifySummary.value).toContain('未抽检的 60 个点位不代表已验证')
+    expect(result.verified.value).toBe(true)
+    expect(messageMock.success).toHaveBeenCalledWith('已完成 20 个抽检点位')
+  })
+
+  it('验证进行中重复调用不会启动第二组批次', async () => {
+    let release!: () => void
+    const gate = new Promise<void>((resolve) => { release = resolve })
+    readSequential.mockImplementation(async (ids: string[], opts: { onResult: (o: unknown) => void }) => {
+      ids.forEach((id) => opts.onResult(ok(id, 1)))
+      await gate
+    })
+    const { result } = withSetup()
+    const first = result.verify([point('p1')])
+    const second = await result.verify([point('p2')])
+    expect(second).toBeUndefined()
+    expect(readSequential).toHaveBeenCalledTimes(1)
+    release()
+    await first
+  })
+
   it('页面卸载后不再回写结论（避免对着已销毁的页面弹提示）', async () => {
     let release!: () => void
     const gate = new Promise<void>((r) => { release = r })

@@ -69,3 +69,21 @@ export interface ReadResult {
   ok: boolean
   value: string
 }
+
+/** 本轮采集验证的抽样/分批进度（第 5 步） */
+export interface VerifyProgress {
+  /** 计划读取的点位数（抽样后 <= 原始点位数） */
+  total: number
+  /** 已完成的读取数（含成功与失败） */
+  completed: number
+  /** 当前批次，从 1 开始；未开始时为 0 */
+  batchIndex: number
+  /** 总批次数 */
+  batchCount: number
+  /** 原始点位总数 */
+  pointCount: number
+  /** 因超过上限而未读取的点位数 */
+  omittedCount: number
+  /** 本轮是否进行了抽样 */
+  sampled: boolean
+}

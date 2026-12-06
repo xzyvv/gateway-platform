@@ -52,13 +52,71 @@ export function findGroupNameByPath(path: string): string {
 }
 
 /**
+ * 带页签上下文的路由查询参数。
+ * 兼容旧调用方只传 `tab` 字符串；新调用方应直接传 `route.query`。
+ */
+type RouteQueryContext = Record<string, unknown> | URLSearchParams | string | string[] | null | undefined
+
+function normalizeQuery(query: RouteQueryContext | undefined): Record<string, unknown> {
+  if (query instanceof URLSearchParams) return Object.fromEntries(query.entries())
+  if (query && typeof query === 'object' && !Array.isArray(query)) {
+    return query as Record<string, unknown>
+  }
+  return query === undefined || query === null ? {} : { tab: query }
+}
+
+function queryMatches(actual: unknown, expected: string): boolean {
+  if (Array.isArray(actual)) return actual.some((value) => String(value) === expected)
+  return actual !== undefined && actual !== null && String(actual) === expected
+}
+
+/** 判断当前路由是否命中菜单项显式声明的 activeTarget（path + 声明的 query 参数）。 */
+export function menuItemMatchesRoute(item: MenuItem, path: string, query?: RouteQueryContext): boolean {
+  if (!item.activeTarget) return false
+  const [targetPath, queryString = ''] = item.activeTarget.split('?')
+  if (targetPath !== path) return false
+  const actualQuery = normalizeQuery(query)
+  for (const [key, value] of new URLSearchParams(queryString).entries()) {
+    if (!queryMatches(actualQuery[key], value)) return false
+  }
+  return true
+}
+
+/**
+ * 按当前路由找到显式声明 activeTarget 的菜单项。
+ * 这是跨域页签归属与侧栏高亮的唯一映射来源；未声明时返回 undefined。
+ */
+export function findActiveMenuItem(path: string, query?: RouteQueryContext): MenuItem | undefined {
+  for (const group of menuGroups) {
+    const hit = group.items.find((item) => menuItemMatchesRoute(item, path, query))
+    if (hit) return hit
+  }
+  return undefined
+}
+
+/**
+ * 侧栏 el-menu 的 active index。
+ *
+ * 命中 activeTarget 时返回菜单自己的 path（可能是旧路径），否则仍用当前 path。
+ * 不在组件里针对具体页面写 `if (path === ... && tab === ...)`。
+ */
+export function resolveMenuActiveIndex(path: string, query?: RouteQueryContext): string {
+  return findActiveMenuItem(path, query)?.path ?? path
+}
+
+/**
  * 带页签上下文的分组解析。
  *
- * 「快速接入」的菜单入口属于设备域，但落地路由是 /system/config?tab=quick-setup；
- * 只按 path 会把它误判为系统组。面包屑与侧栏展开都必须使用本函数。
+ * 优先使用菜单项的 activeTarget 元数据；没有显式映射时沿用 path 前缀归属。
+ * 例如「快速接入」菜单属于设备组，但实际落地 `/system/config?tab=quick-setup`，
+ * 该关系声明在 devicesGroup 的菜单项上，而不是在这里增加路径特判。
  */
-export function findGroupNameByRoute(path: string, tab?: unknown): string {
-  if (path === '/system/config' && tab === 'quick-setup') return '设备'
+export function findGroupNameByRoute(path: string, query?: RouteQueryContext): string {
+  const activeItem = findActiveMenuItem(path, query)
+  if (activeItem) {
+    const group = menuGroups.find((grp) => grp.items.includes(activeItem))
+    if (group) return group.name
+  }
   return findGroupNameByPath(path)
 }
 
@@ -82,7 +140,7 @@ export function useFilteredMenuGroups() {
       ...group,
       items: group.items.filter((item) =>
         (!item.requireAdmin || auth.roleId === 'admin')
-        && canAccessPath(item.accessPath ?? item.path, auth.roleId)),
+        && canAccessPath(item.activeTarget ?? item.path, auth.roleId)),
     }))
     .filter((group) => group.items.length > 0))
 }

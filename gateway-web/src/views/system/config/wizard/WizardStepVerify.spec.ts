@@ -4,7 +4,7 @@ import { nextTick } from 'vue'
 import { ElAlert, ElButton } from 'element-plus'
 import WizardStepVerify from './WizardStepVerify.vue'
 import DataTable from '@/components/DataTable.vue'
-import type { ReadResult } from './types'
+import type { ReadResult, VerifyProgress } from './types'
 
 interface VerifyProps {
   deviceName: string
@@ -15,6 +15,10 @@ interface VerifyProps {
   verifySummary: string
   verifyFailed: boolean
   readResults: ReadResult[]
+  progress: VerifyProgress | null
+  progressPercent: number
+  sampleLimit: number
+  batchSize: number
 }
 
 function mountStep(overrides: Partial<VerifyProps> = {}) {
@@ -28,6 +32,10 @@ function mountStep(overrides: Partial<VerifyProps> = {}) {
       verifySummary: '',
       verifyFailed: false,
       readResults: [],
+      progress: null,
+      progressPercent: 0,
+      sampleLimit: 20,
+      batchSize: 5,
       ...overrides,
     },
   })
@@ -52,6 +60,7 @@ describe('WizardStepVerify.vue', () => {
     expect(wrapper.text()).toContain('2 个')
     expect(wrapper.text()).toContain('未启用')
     expect(wrapper.text()).toContain('逐个读取已配置的点位')
+    expect(wrapper.text()).toContain('单次最多读取 20 个点位')
     expect(wrapper.findComponent(ElAlert).exists()).toBe(false)
     expect(wrapper.findComponent(DataTable).exists()).toBe(false)
   })
@@ -90,6 +99,29 @@ describe('WizardStepVerify.vue', () => {
     expect(wrapper.text()).toContain('从站无响应')
     const tableProps = wrapper.findComponent(DataTable).props() as unknown as { data: ReadResult[] }
     expect(tableProps.data).toEqual(results)
+  })
+
+  it('抽样验证展示完成数、当前批次和未抽检数量，不把它表述为全量通过', () => {
+    const progress: VerifyProgress = {
+      total: 20,
+      completed: 10,
+      batchIndex: 2,
+      batchCount: 4,
+      pointCount: 80,
+      omittedCount: 60,
+      sampled: true,
+    }
+    const wrapper = mountStep({
+      pointCount: 80,
+      verifying: true,
+      progress,
+      progressPercent: 50,
+    })
+
+    expect(wrapper.text()).toContain('已完成 10/20 个抽检点位')
+    expect(wrapper.text()).toContain('第 2/4 批')
+    expect(wrapper.text()).toContain('原始 80 个，未抽检 60 个')
+    expect(wrapper.text()).toContain('抽样结果只代表本次实际读取的点位')
   })
 
   it('全部成功使用成功结论并保留逐点读取记录', async () => {

@@ -303,7 +303,7 @@ watch(
   () => route.fullPath,
   () => { mobileNavOpen.value = false },
 )
-const currentGroup = computed(() => findGroupNameByRoute(route.path, route.query.tab))
+const currentGroup = computed(() => findGroupNameByRoute(route.path, route.query))
 // Hub 页当前 tab（HubShell 写入）：用于面包屑第三层「分组 / 页面 / 页签」
 const { hubTabLabel } = useHubContext()
 
