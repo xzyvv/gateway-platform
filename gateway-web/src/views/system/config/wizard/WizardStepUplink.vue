@@ -1,6 +1,15 @@
 <template>
   <div>
-    <el-form label-width="104px" style="max-width: 560px">
+    <el-alert
+      v-if="!canSave"
+      type="info"
+      :closable="false"
+      show-icon
+      class="permission-tip"
+      title="当前凭证没有上行配置权限，本步只读取并展示现有配置"
+      description="点击「跳过上行配置」继续验证采集；如需修改 MQTT，请联系管理员授予 config:write。"
+    />
+    <el-form label-width="104px" style="max-width: 560px" :disabled="!canSave">
       <el-form-item label="启用 MQTT">
         <el-switch v-model="uplinkForm.enabled" />
       </el-form-item>
@@ -45,11 +54,17 @@
  */
 import type { UplinkFormModel } from './types'
 
+defineProps<{
+  /** config:write；无权限时禁用表单，主流程直接跳过保存 */
+  canSave: boolean
+}>()
+
 /** 上行转发表单值 */
 const uplinkForm = defineModel<UplinkFormModel>('uplinkForm', { required: true })
 </script>
 
 <style scoped>
+.permission-tip { margin-bottom: 16px; }
 .field-hint { font-size: 0.75rem; color: var(--text-secondary); line-height: 1.5; margin-top: 2px; }
 .unit { margin-left: 8px; font-size: 0.75rem; color: var(--text-secondary); }
 </style>

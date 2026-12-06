@@ -18,6 +18,7 @@ const existingBus = {
 interface BusProps {
   buses: BusConfig[]
   addingBus: boolean
+  canCreateBus: boolean
   busPick: string
   showNewBus: boolean
   newBus: NewBusForm
@@ -28,6 +29,7 @@ function mountStep(overrides: Partial<BusProps> = {}) {
     props: {
       buses: [existingBus],
       addingBus: false,
+      canCreateBus: true,
       busPick: 'COM1',
       showNewBus: false,
       newBus: { port_name: '', baud_rate: 9600, protocol: 'modbus_rtu' },

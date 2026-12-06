@@ -28,6 +28,32 @@ import { extractErrorReason } from '@/utils/error/errorHandler'
 /** 导出格式：精简 CSV / 完整 CSV / JSON 快照 */
 export type PointsExportFormat = 'csv-basic' | 'csv-full' | 'json'
 
+/**
+ * 导出范围：
+ * - all：全部配置点位（历史行为）
+ * - device：当前选中设备的配置点位
+ * - filtered：当前关键词/高级筛选命中的配置点位（不含模板展开行）
+ */
+export type PointsExportScope = 'all' | 'device' | 'filtered'
+
+export interface PointsExportOptions {
+  scope?: PointsExportScope
+  /** device/filtered 范围对应的点位 id 集合；由调用方按当前清单状态提供 */
+  ids?: string[]
+}
+
+/** 从下拉命令 `scope:format` 解析范围与格式；裸格式名按 all 处理（兼容旧调用/测试） */
+export function parseExportCommand(command: string): { scope: PointsExportScope; format: string } {
+  const sep = command.indexOf(':')
+  if (sep < 0) return { scope: 'all', format: command }
+  const scope = command.slice(0, sep)
+  const format = command.slice(sep + 1)
+  return {
+    scope: scope === 'device' || scope === 'filtered' ? scope : 'all',
+    format,
+  }
+}
+
 /** 各档位的字段清单与列语义说明 */
 const CSV_PRESETS: Record<'csv-basic' | 'csv-full', { fields: PointFieldSpec[]; hint: string }> = {
   'csv-basic': {
@@ -40,6 +66,26 @@ const CSV_PRESETS: Record<'csv-basic' | 'csv-full', { fields: PointFieldSpec[]; 
     hint: '完整字段导出（含 scale、offset、unit、公式、告警阈值、可写标记等）。'
       + '导回时同样是按列覆盖，出现的列留空表示清空该字段；聚合配置是嵌套结构，不在 CSV 内。',
   },
+}
+
+/**
+ * 按当前清单范围裁剪配置点位。
+ *
+ * 用 id 集合而不是 device_id 过滤：模板展开行与配置行可能同名，且旧配置的
+ * device_id 可能为空但总线/前缀仍属于某设备；id 是当前清单已经确认过的范围，
+ * 与用户在表格里看到的行严格一致。未提供 ids 时返回空集，避免把「范围导出」
+ * 静默退化成「全部导出」。
+ */
+export function filterPointsByScope<T extends { id: string }>(
+  points: T[] | undefined,
+  scope: PointsExportScope,
+  ids?: string[],
+): T[] {
+  const list = points ?? []
+  if (scope === 'all') return list
+  if (!ids?.length) return []
+  const allowed = new Set(ids)
+  return list.filter((p) => allowed.has(p.id))
 }
 
 /** 导出中的状态 + 触发入口 */
@@ -60,33 +106,46 @@ export function createPointExport() {
     })
   }
 
-  /** @param format 下拉菜单回传的是字符串，非法值直接忽略 */
-  async function doExport(format: string): Promise<void> {
-    if (format !== 'csv-basic' && format !== 'csv-full' && format !== 'json') return
-    if (exporting.value) return
-    if (format !== 'json' && !(await confirmCsvSemantics(format))) return
+  /**
+   * @param format 下拉命令：`[scope:]format`，如 `device:csv-basic`；非法格式直接忽略
+   * @param options 非 all 范围时必须提供当前清单的 id 集合
+   */
+  async function doExport(format: string, options: PointsExportOptions = {}): Promise<boolean> {
+    const parsed = parseExportCommand(format)
+    const exportFormat = parsed.format
+    const scope = options.scope ?? parsed.scope
+    if (exportFormat !== 'csv-basic' && exportFormat !== 'csv-full' && exportFormat !== 'json') return false
+    if (exporting.value) return false
+    // 用户取消说明弹窗不是失败，但也不应由调用方当成“已导出”关闭范围面板
+    if (exportFormat !== 'json' && !(await confirmCsvSemantics(exportFormat))) return false
     exporting.value = true
     try {
       const { points } = await exportPoints()
-      if (!points || points.length === 0) {
-        ElMessage.warning('没有可导出的配置点位（模板设备展开出的点位不在导出范围）')
-        return
+      const scopedPoints = filterPointsByScope(points, scope, options.ids)
+      if (!scopedPoints || scopedPoints.length === 0) {
+        const hint = scope === 'all'
+          ? '没有可导出的配置点位（模板设备展开出的点位不在导出范围）'
+          : '当前范围内没有可导出的配置点位（筛选命中的模板展开点位不参与导出）'
+        ElMessage.warning(hint)
+        return false
       }
       const stamp = fileTimestamp()
-      if (format === 'json') {
+      if (exportFormat === 'json') {
         triggerDownload(
-          new Blob([JSON.stringify(points, null, 2)], { type: 'application/json' }),
+          new Blob([JSON.stringify(scopedPoints, null, 2)], { type: 'application/json' }),
           `points-${stamp}.json`,
         )
       } else {
-        const { fields } = CSV_PRESETS[format]
-        const rows = points.map((p) => fields.map((f) => formatPointCell(f, p[f.key])))
+        const { fields } = CSV_PRESETS[exportFormat]
+        const rows = scopedPoints.map((p) => fields.map((f) => formatPointCell(f, p[f.key])))
         // 走统一出口：公式注入防护 + RFC 4180 转义 + UTF-8 BOM
         downloadTableCsv(fields.map((f) => f.column), rows, `points-${stamp}.csv`)
       }
-      ElMessage.success(`已导出 ${points.length} 个点位`)
+      ElMessage.success(`已导出 ${scopedPoints.length} 个点位`)
+      return true
     } catch (e) {
       ElMessage.error(`导出失败：${extractErrorReason(e, '未知错误')}`)
+      return false
     } finally {
       exporting.value = false
     }

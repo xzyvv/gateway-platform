@@ -52,7 +52,33 @@ export function usePermission() {
     return ROLES[authStore.roleId]?.permissions ?? []
   })
 
-  const can = (perm: Permission) => roleHasPermission(ROLES[authStore.roleId], perm)
+  /**
+   * 是否拥有某项界面权限。
+   *
+   * 管理员（主 token / `*` / `admin`）按角色矩阵全放行；API 密钥则按 whoami
+   * 返回的**真实 scope** 再校准一次。否则仅有 points:write 的密钥会被推导成
+   * operator，从而看到 device.write 按钮，直到请求被后端 403 才发现。
+   * 后端授权始终是最终依据，这里只负责少展示无效入口。
+   */
+  const can = (perm: Permission) => {
+    if (authStore.roleId === 'admin') return true
+    // 主 token（含尚未完成 whoami 的首帧）按角色矩阵判定。
+    if (authStore.credential !== 'api_key') {
+      return roleHasPermission(ROLES[authStore.roleId], perm)
+    }
+    // API 密钥在 scopes 尚未返回时，写权限保守隐藏，等 whoami 完成后再出现。
+    // 读接口只要求密钥有效、不校验 read scope；写权限则直接以真实 scope 为准。
+    // 不能先过 operator 角色矩阵：只有 config:write 的密钥同样会被推导为 operator，
+    // 若先判矩阵，config:write 会被错误拦掉，与后端授权不一致。
+    const writeScopeByPermission: Partial<Record<Permission, string>> = {
+      'config.write': 'config:write',
+      'device.write': 'devices:write',
+      'point.write': 'points:write',
+    }
+    const scope = writeScopeByPermission[perm]
+    if (scope) return authStore.scopes.includes(scope)
+    return roleHasPermission(ROLES[authStore.roleId], perm)
+  }
 
   /** 开发模式：切换当前角色（用于演示按钮显隐），生产模式无效 */
   function setRole(id: Role['id']) {

@@ -1,8 +1,9 @@
 <template>
-  <el-card shadow="never" class="section-card">
+  <el-card shadow="never" class="section-card" :class="{ 'import-branch--embedded': embedded }">
     <template #header>
       <div class="card-header">
-        <SectionHeader title="点位导入" icon="Document" />
+        <SectionHeader v-if="!embedded" title="点位导入" icon="Document" />
+        <span v-else class="embedded-title">选择文件或粘贴数据，校验后导入</span>
         <el-radio-group v-model="pointMode" size="small" aria-label="导入方式">
           <el-radio-button value="csv">CSV 文件</el-radio-button>
           <el-radio-button value="json">粘贴 JSON</el-radio-button>
@@ -76,9 +77,9 @@
               <el-icon><Check /></el-icon> 确认导入
             </el-button>
             <template v-else>
-              <el-button type="primary" @click="goImportedHistory">查看历史</el-button>
-              <el-button @click="goImportedPoints">读取验证 / 点位列表</el-button>
-              <el-button @click="resetPoint">开始新的导入</el-button>
+              <el-button v-if="!embedded" type="primary" @click="goImportedHistory">查看历史</el-button>
+              <el-button v-if="!embedded" @click="goImportedPoints">读取验证 / 点位列表</el-button>
+              <el-button @click="resetPoint">{{ embedded ? '继续导入' : '开始新的导入' }}</el-button>
             </template>
           </template>
         </ImportResultPanel>
@@ -129,6 +130,16 @@ import PointCsvTemplateStep from './PointCsvTemplateStep.vue'
 import PointJsonInputStep from './PointJsonInputStep.vue'
 import { buildMergedPayload, parsePointCsvRows, type PointWriteMode } from './pointCsv'
 import type { PointParseResult, PointRow } from './types'
+
+withDefaults(defineProps<{
+  /** 嵌入点位清单抽屉时去掉页面大卡片标题和跳转按钮，导入成功由宿主页刷新。 */
+  embedded?: boolean
+}>(), {
+  embedded: false,
+})
+const emit = defineEmits<{
+  imported: [count: number]
+}>()
 
 const router = useRouter()
 
@@ -297,6 +308,7 @@ async function doImportPoints() {
     await batchImportPoints(payload)
     pointImportedCount.value = payload.length
     pointImportDone.value = true
+    emit('imported', payload.length)
     ElMessage.success(`成功导入 ${payload.length} 个点位`)
   } catch {
     ElMessage.error('导入失败，请检查数据后重试')
@@ -346,6 +358,10 @@ function resetPoint() {
 
 <style scoped>
 .section-card { border-radius: var(--radius-card); }
+.import-branch--embedded { border: 0; box-shadow: none; }
+.import-branch--embedded :deep(.el-card__header) { padding: 0 0 12px; }
+.import-branch--embedded :deep(.el-card__body) { padding: 0; }
+.embedded-title { color: var(--text-secondary); font-size: 0.8125rem; }
 .card-header { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
 .step-body { padding: 24px 0; text-align: center; min-height: 200px; display: flex; flex-direction: column; align-items: center; justify-content: center; }
 .json-body { align-items: stretch; }

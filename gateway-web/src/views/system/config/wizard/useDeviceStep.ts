@@ -8,7 +8,7 @@
  */
 import { ref } from 'vue'
 import { ElMessage } from 'element-plus'
-import { createDevice } from '@/api/acquisition/devices'
+import { createDevice, listDevices } from '@/api/acquisition/devices'
 import { listTemplates, saveTemplate, type DeviceTemplate } from '@/api/acquisition/templates'
 import type { DeviceConfig } from '@/api/types'
 import type { DeviceFormModel, NewTemplateForm } from './types'
@@ -17,8 +17,12 @@ import { extractErrorReason } from '@/utils/error/errorHandler'
 export function useDeviceStep() {
   /** 网关模板库 */
   const templates = ref<DeviceTemplate[]>([])
-  /** 设备表单值（name / slaveId / template） */
-  const deviceForm = ref<DeviceFormModel>({ name: '', slaveId: 1, template: '' })
+  /** 已有设备：选择后直接加载其点位，不重复建设备 */
+  const devices = ref<DeviceConfig[]>([])
+  /** 设备表单值（来源 / 已有设备 / name / slaveId / template） */
+  const deviceForm = ref<DeviceFormModel>({
+    source: 'create', existingId: '', name: '', slaveId: 1, address: '', template: '',
+  })
   /** 已创建设备（点位步依赖它的 id 与地址） */
   const createdDevice = ref<DeviceConfig | null>(null)
 
@@ -39,6 +43,28 @@ export function useDeviceStep() {
     }
   }
 
+  async function loadDevices() {
+    try {
+      devices.value = await listDevices()
+    } catch {
+      devices.value = []
+    }
+  }
+
+  /** 选择已有设备：同步名称/地址供顶部核对，不修改网关配置。 */
+  function chooseExistingDevice(id: string): DeviceConfig | null {
+    const device = devices.value.find((item) => item.id === id) ?? null
+    createdDevice.value = device
+    if (device) {
+      deviceForm.value.existingId = device.id
+      deviceForm.value.name = device.name
+      deviceForm.value.slaveId = device.slave_id ?? (Number(device.address) || 1)
+      deviceForm.value.address = device.address ?? ''
+      deviceForm.value.template = device.template ?? ''
+    }
+    return device
+  }
+
   /** 生成设备 id：总线名 + 从站地址归一化后的组合 */
   function makeDeviceId(portName: string, address: string): string {
     const portSlug = portName.replace(/[^a-zA-Z0-9]+/g, '_').replace(/^_+|_+$/g, '')
@@ -48,6 +74,14 @@ export function useDeviceStep() {
 
   /** 建设备；成功返回 true */
   async function createDev(bus: { port_name: string; protocol: string } | undefined): Promise<boolean> {
+    if (deviceForm.value.source === 'existing') {
+      const existing = chooseExistingDevice(deviceForm.value.existingId ?? '')
+      if (!existing) {
+        ElMessage.warning('请选择一台已有设备')
+        return false
+      }
+      return true
+    }
     if (!bus) {
       ElMessage.warning('请先选择总线')
       return false
@@ -61,7 +95,12 @@ export function useDeviceStep() {
       ElMessage.warning('请选择设备模板：网关要求每台设备绑定模板')
       return false
     }
-    const address = String(deviceForm.value.slaveId)
+    const isModbus = bus.protocol.toLowerCase().startsWith('modbus')
+    const address = (isModbus ? String(deviceForm.value.slaveId) : deviceForm.value.address?.trim()) || ''
+    if (!address) {
+      ElMessage.warning('请填写设备地址（表号 / 通信地址）')
+      return false
+    }
     const payload: DeviceConfig = {
       id: makeDeviceId(bus.port_name, address),
       name,
@@ -69,7 +108,7 @@ export function useDeviceStep() {
       bus: bus.port_name,
       protocol: bus.protocol,
       address,
-      slave_id: deviceForm.value.slaveId,
+      slave_id: isModbus ? deviceForm.value.slaveId : null,
       address_map: null,
       interval: 1,
     }
@@ -142,12 +181,15 @@ export function useDeviceStep() {
 
   return {
     templates,
+    devices,
     deviceForm,
     createdDevice,
     showNewTemplate,
     savingTemplate,
     newTemplate,
     loadTemplates,
+    loadDevices,
+    chooseExistingDevice,
     createDev,
     openNewTemplate,
     saveNewTemplate,

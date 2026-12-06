@@ -22,6 +22,8 @@ export interface DeviceFormContext {
   busSelectOptions: Ref<BusOption[]>
   busesLoading: Ref<boolean>
   busLoadError: Ref<string>
+  /** 就地新增总线成功后重新拉取选项 */
+  reloadBuses: () => Promise<void>
   protocolLabel: Record<string, string>
   protocolAddressPlaceholder: (protocol: string) => string
   applyTemplateProtocol: (templateName: string) => void

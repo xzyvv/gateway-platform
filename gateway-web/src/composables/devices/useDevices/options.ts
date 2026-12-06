@@ -6,10 +6,57 @@
  * 写错名字后端也能建出记录，但永远采不到数据，所以这里强制走下拉。
  */
 import { listTemplates } from '@/api/acquisition/templates'
-import { getConfig } from '@/api/uplink/config'
+import { getConfig, postConfig } from '@/api/uplink/config'
 import { extractErrorMessage } from '@/utils/error/errorHandler'
-import type { DeviceConfig } from '@/api/types'
+import { protocolDefaultTimeoutMs } from '@/composables/devices/protocolMeta'
+import type { BusConfig, DeviceConfig } from '@/api/types'
 import type { DeviceState } from './types'
+
+/** 就地新建总线的最小输入；其余串口参数按工业默认值补齐 */
+export interface QuickBusInput {
+  port_name: string
+  baud_rate: number
+  protocol: string
+}
+
+/** 与部署向导、设备发现共用同一份默认总线参数，避免三个入口各写一套 */
+export function buildQuickBus(input: QuickBusInput): BusConfig {
+  return {
+    port_name: input.port_name.trim(),
+    baud_rate: input.baud_rate,
+    parity: 'none',
+    data_bits: 8,
+    stop_bits: 1,
+    timeout_ms: protocolDefaultTimeoutMs(input.protocol),
+    protocol: input.protocol,
+    retry_count: 2,
+    retry_delay_ms: 200,
+    de_pin: null,
+    modbus_mode: 'rtu',
+    dlt645_version: '2007',
+    variant: null,
+    asdu_addr_len: null,
+    opcua: null,
+    tcp_addr: null,
+    tcp_concurrent: null,
+    channel_capacity: 128,
+    reconnect_backoff: { seconds: [1, 2, 5, 10, 30], jitter_ratio: 0.2 },
+  } as BusConfig
+}
+
+/**
+ * 追加一条总线并保存/热重载。
+ *
+ * 调用方负责端口 trim、重复校验与错误提示；这里只保证「基于最新 GET 的 buses
+ * 追加后整体 POST」，不把旧列表直接覆盖回去。
+ */
+export async function appendQuickBus(input: QuickBusInput): Promise<BusConfig[]> {
+  const cfg = await getConfig()
+  const list: BusConfig[] = Array.isArray(cfg.buses) ? [...cfg.buses] : []
+  list.push(buildQuickBus(input))
+  await postConfig({ ...cfg, buses: list })
+  return list
+}
 
 /**
  * 设备表单的模板 / 总线选项
@@ -48,11 +95,9 @@ export function createDeviceOptions(state: DeviceState) {
     state.busLoadError.value = ''
     try {
       const cfg = await getConfig()
+      // 空总线列表不是加载错误：表单内提供就地新建入口，
+      // 只有真正的请求失败才显示红色原因。
       state.buses.value = cfg.buses || []
-      if (!state.buses.value.length) {
-        state.busLoadError.value =
-          '当前网关还没有配置任何总线，请先到「系统设置 → 运行参数」新增一条总线，设备才能挂上去采集'
-      }
     } catch (e) {
       state.busLoadError.value = extractErrorMessage(e)
     } finally {

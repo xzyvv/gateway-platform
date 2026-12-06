@@ -1,0 +1,123 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { nextTick } from 'vue'
+import { ElMessage } from 'element-plus'
+import PointBatchEditDrawer from './PointBatchEditDrawer.vue'
+import { defaultPointConfig } from '@/utils/config/pointDefaults'
+import { mapIdFields } from '@/utils/case/keys'
+import type { PointConfig } from '@/api/types'
+
+const mocks = vi.hoisted(() => ({
+  batchEditPoints: vi.fn(),
+  exportPoints: vi.fn(),
+}))
+
+vi.mock('@/api/acquisition/points', () => ({
+  batchEditPoints: mocks.batchEditPoints,
+  exportPoints: mocks.exportPoints,
+}))
+
+vi.mock('element-plus', async () => {
+  const actual = await vi.importActual<typeof import('element-plus')>('element-plus')
+  return {
+    ...actual,
+    ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
+  }
+})
+
+function makePoint(overrides: Partial<PointConfig> = {}): PointConfig {
+  return defaultPointConfig({
+    id: 'p1', name: '电压', device_id: 'dev1', bus: 'bus1', protocol: 'modbus',
+    address: '40001', slave_id: 1, interval: 5, ...overrides,
+  })
+}
+
+const wrappers: VueWrapper[] = []
+
+async function settle(): Promise<void> {
+  await flushPromises()
+  await nextTick()
+}
+
+async function mountDrawer(point = makePoint()) {
+  const wrapper = mount(PointBatchEditDrawer, {
+    props: {
+      modelValue: true,
+      selection: [mapIdFields(point)],
+      points: [point],
+      selectedDevice: 'dev1',
+      devices: [{
+        id: 'dev1', name: '电表', bus: 'bus1', protocol: 'modbus', address: '1', slave_id: 1,
+        template: '', address_map: null, interval: 1,
+      }],
+      mode: 'edit',
+    },
+    attachTo: document.body,
+  })
+  wrappers.push(wrapper)
+  await settle()
+  return wrapper
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  mocks.exportPoints.mockResolvedValue({ total: 1, points: [makePoint()] })
+  mocks.batchEditPoints.mockResolvedValue({ status: 'ok', added: 0, updated: 1, deleted: 0 })
+})
+
+afterEach(() => {
+  wrappers.splice(0).forEach((w) => w.unmount())
+  document.body.innerHTML = ''
+})
+
+describe('PointBatchEditDrawer', () => {
+  it('逐格修改后只调用一次 batchEditPoints，并展示后端整批计数与提交回执', async () => {
+    const wrapper = await mountDrawer()
+    const nameInput = wrapper.get('input[aria-label="第 1 行 name"]')
+    await nameInput.setValue('新电压')
+    await settle()
+
+    const submit = wrapper.findAll('button').find((b) => b.text().includes('一次提交'))
+    expect(submit).toBeTruthy()
+    await submit!.trigger('click')
+    await settle()
+
+    expect(mocks.batchEditPoints).toHaveBeenCalledTimes(1)
+    const payload = mocks.batchEditPoints.mock.calls[0]![0] as {
+      add: PointConfig[]; update: PointConfig[]; delete: string[]
+    }
+    expect(payload.add).toEqual([])
+    expect(payload.update).toHaveLength(1)
+    expect(payload.update[0]).toMatchObject({ id: 'p1', name: '新电压', device_id: 'dev1' })
+    expect(payload.delete).toEqual([])
+    expect(wrapper.text()).toContain('新增 0，修改 1，删除 0')
+    expect(wrapper.emitted('submitted')).toHaveLength(1)
+    expect(ElMessage.success).toHaveBeenCalledWith(expect.stringContaining('新增 0，修改 1，删除 0'))
+  })
+
+  it('存在标红错误时禁止提交，不发请求', async () => {
+    const wrapper = await mountDrawer()
+    const busInput = wrapper.get('input[aria-label="第 1 行 bus"]')
+    await busInput.setValue('')
+    await settle()
+
+    expect(wrapper.text()).toContain('bus 不能为空')
+    const submit = wrapper.findAll('button').find((b) => b.text().includes('一次提交'))
+    expect((submit!.element as HTMLButtonElement).disabled).toBe(true)
+    expect(mocks.batchEditPoints).not.toHaveBeenCalled()
+  })
+
+  it('提交失败保留抽屉、输入和错误提示，不发出成功事件', async () => {
+    mocks.batchEditPoints.mockRejectedValue(new Error('配置热重载失败'))
+    const wrapper = await mountDrawer()
+    await wrapper.get('input[aria-label="第 1 行 name"]').setValue('保留我')
+    await settle()
+    const submit = wrapper.findAll('button').find((b) => b.text().includes('一次提交'))
+    await submit!.trigger('click')
+    await settle()
+
+    expect(wrapper.get<HTMLInputElement>('input[aria-label="第 1 行 name"]').element.value).toBe('保留我')
+    expect(wrapper.emitted('submitted')).toBeUndefined()
+    expect(ElMessage.error).toHaveBeenCalledWith(expect.stringContaining('配置热重载失败'))
+  })
+})

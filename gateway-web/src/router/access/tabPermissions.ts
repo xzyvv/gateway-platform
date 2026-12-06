@@ -25,6 +25,9 @@ interface RestrictedTarget {
 
 const ADMIN_ONLY = ['admin'] as const
 
+/** 配置 Hub 中除「快速接入」外的页签均可改写/回滚整份配置 */
+const CONFIG_ADMIN_TABS = new Set(['runtime-config', 'config-versions', 'config-io'])
+
 /** 整页管理权限直接复用路由 meta，避免新增 requireAdmin 页面时漏登记第二份名单。 */
 const adminOnlyPaths = new Set(
   routes
@@ -33,7 +36,7 @@ const adminOnlyPaths = new Set(
 )
 
 /** 旧路径会重定向到管理员页；仅用于静态搜索/菜单预检，实际导航由重定向后的守卫再判一次。 */
-const legacyAdminOnlyPaths = new Set(['/devices/quick-setup', '/acquisition/comm-tuning'])
+const legacyAdminOnlyPaths = new Set(['/acquisition/comm-tuning'])
 
 const restrictedTargets: readonly RestrictedTarget[] = [
   {
@@ -102,6 +105,14 @@ export function canAccessQueryTarget(
 }
 
 function canAccessRestrictedQuery(target: QueryTarget, role: TabAccessRole): boolean {
+  if (target.path === '/devices/quick-setup' && role === 'viewer') return false
+  if (target.path === '/system/config' && role !== 'admin') {
+    // viewer 只读：快速接入会真实写入，因此整个配置 Hub 都不开放。
+    if (role === 'viewer') return false
+    const tab = queryValues(target.query.tab)
+    // operator：无 tab（Hub 默认落到快速接入）与 quick-setup 放行；其余页签一律管理员。
+    if (tab.some((value) => CONFIG_ADMIN_TABS.has(value) || value === 'wizard')) return false
+  }
   for (const restriction of restrictedTargets) {
     if (restriction.path !== target.path) continue
     // key=tab 的规则同时覆盖该页签的所有 sub/tool，新增内部段落无需重复登记。

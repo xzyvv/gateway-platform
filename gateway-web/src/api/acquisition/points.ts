@@ -140,11 +140,26 @@ export function batchImportPoints(points: PointConfig[]): Promise<{ status: stri
  * R3：后端已把 `/api/point-tools/batch/edit` 合并进 `/api/point-tools/batch`，
  * 通过 `action: 'edit'` 判别分支，故此处不再单独请求旧端点。
  */
+export interface BatchEditPointsResult {
+  status: string
+  added?: number
+  updated?: number
+  deleted?: number
+  /** 后端对重复 id、缺失更新目标等情况的说明；不是逐条成功/失败结果。 */
+  notes?: string[]
+  applied?: Record<string, unknown>
+  restart_required?: boolean
+}
+
+/**
+ * 一次提交新增/修改/删除，后端在同一个配置锁内完成并只保存、热重载一次。
+ * 响应只有整批计数与 notes；调用方不得把它解释成逐条事务结果。
+ */
 export function batchEditPoints(data: {
   add: PointConfig[]
   update: PointConfig[]
   delete: string[]
-}): Promise<{ status: string }> {
+}): Promise<BatchEditPointsResult> {
   return request({
     url: '/api/point-tools/batch',
     method: 'POST',

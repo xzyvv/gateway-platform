@@ -44,7 +44,7 @@ export function usePoints() {
     // batch
     showImport: batchImport.showImport, importText: batchImport.importText,
     importing: batchImport.importing, importProgress: batchImport.importProgress,
-    showCopy: state.showCopy, showBatchEdit: state.showBatchEdit, showGen: state.showGen,
+    showCopy: state.showCopy,
     // export
     exportingPoints: pointExport.exporting, doExportPoints: pointExport.doExport,
     // protocol labels

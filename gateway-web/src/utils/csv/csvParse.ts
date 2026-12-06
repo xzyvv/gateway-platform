@@ -26,12 +26,17 @@ export interface ParsedCsvRow {
 /**
  * 解析 CSV 文本为行数组。
  *
- * @param text        CSV 文本内容
+ * @param text        CSV / TSV 文本内容
  * @param opts.skipEmpty 是否丢弃全空行（默认 true）
+ * @param opts.delimiter 字段分隔符，默认逗号；Excel 剪贴板传 '\t'
  * @returns 行数组；每行带 1-based 物理行号
  */
-export function parseCsvRows(text: string, opts: { skipEmpty?: boolean } = {}): ParsedCsvRow[] {
+export function parseCsvRows(
+  text: string,
+  opts: { skipEmpty?: boolean; delimiter?: string } = {},
+): ParsedCsvRow[] {
   const skipEmpty = opts.skipEmpty ?? true
+  const delimiter = opts.delimiter ?? ','
   const rows: ParsedCsvRow[] = []
   if (!text) return rows
 
@@ -86,7 +91,7 @@ export function parseCsvRows(text: string, opts: { skipEmpty?: boolean } = {}): 
       sawAnyChar = true
       continue
     }
-    if (ch === ',') {
+    if (ch === delimiter) {
       endField()
       sawAnyChar = true
       continue

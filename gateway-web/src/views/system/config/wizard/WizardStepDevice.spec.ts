@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { ElInputNumber, ElOption, ElSelect } from 'element-plus'
 import WizardStepDevice from './WizardStepDevice.vue'
-import type { BusConfig } from '@/api/types'
+import type { BusConfig, DeviceConfig } from '@/api/types'
 import type { DeviceTemplate } from '@/api/acquisition/templates'
 import type { DeviceFormModel } from './types'
 
@@ -20,7 +20,13 @@ const templates: DeviceTemplate[] = [
 
 function mountStep(deviceForm: DeviceFormModel, templateList = templates) {
   return mount(WizardStepDevice, {
-    props: { selectedBus, templates: templateList, deviceForm },
+    props: {
+      selectedBus,
+      templates: templateList,
+      deviceForm,
+      canCreateDevice: true,
+      canCreateTemplate: true,
+    },
   })
 }
 
@@ -72,5 +78,34 @@ describe('WizardStepDevice.vue', () => {
     await target.trigger('click')
     expect(wrapper.emitted('open-new-template')).toHaveLength(1)
     expect(form).toEqual({ name: '电表 A', slaveId: 3, template: '' })
+  })
+
+  it('无设备写权限时可切换已有设备，选择后只上抛复用事件', async () => {
+    const form: DeviceFormModel = { source: 'create', name: '', slaveId: 1, template: '' }
+    const existing: DeviceConfig = {
+      id: 'dev-existing', name: '老电表', bus: 'COM1', protocol: 'modbus_rtu', address: '2', slave_id: 2,
+      template: '', address_map: null, interval: 1,
+    }
+    const wrapper = mount(WizardStepDevice, {
+      props: {
+        selectedBus,
+        templates,
+        devices: [existing],
+        deviceForm: form,
+        canCreateDevice: false,
+        canCreateTemplate: false,
+      },
+    })
+    const source = wrapper.findAll('input[type="radio"]').find((input) => input.attributes('value') === 'existing')
+    expect(source).toBeTruthy()
+    await source!.setValue(true)
+    await nextTick()
+
+    expect(form.source).toBe('existing')
+    const select = wrapper.findComponent(ElSelect)
+    select.vm.$emit('update:modelValue', 'dev-existing')
+    await nextTick()
+    expect(form.existingId).toBe('dev-existing')
+    expect(wrapper.emitted('choose-existing')?.[0]).toEqual([existing])
   })
 })

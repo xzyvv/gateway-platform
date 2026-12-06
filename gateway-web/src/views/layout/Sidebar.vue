@@ -103,7 +103,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { Search } from '@element-plus/icons-vue'
 import BrandMark from '@/components/BrandMark.vue'
 import { prefetchRoute } from '@/router/prefetch'
-import { useFilteredMenuGroups, useNavIndex, findGroupNameByPath } from './menu'
+import { useFilteredMenuGroups, useNavIndex, findGroupNameByRoute } from './menu'
 import { globalGet, globalSet } from '@/utils/storage/gatewayStorage'
 import type { NavIndexItem } from './menu/types'
 
@@ -213,7 +213,9 @@ function rememberRecent(target: string): void {
  * 「数据质量」「设备管理」这类同名功能无法分辨属于哪个业务域。
  */
 function pathLabelOf(target: string, title: string): string {
-  const group = findGroupNameByPath(target.split('?')[0] ?? '')
+  const [path, query = ''] = target.split('?')
+  const tab = new URLSearchParams(query).get('tab') ?? undefined
+  const group = findGroupNameByRoute(path ?? '', tab)
   return group ? `${group} › ${title}` : title
 }
 
@@ -225,6 +227,9 @@ const activeMenu = computed(() => {
   if (menuKeyword.value) {
     const hit = navIndex.value.find((c) => c.target === route.fullPath)
     if (hit) return hit.target
+  }
+  if (route.path === '/system/config' && route.query.tab === 'quick-setup') {
+    return '/devices/quick-setup'
   }
   return route.path
 })
@@ -238,7 +243,7 @@ function onMenuSelect(index: string) {
 const defaultOpeneds = computed(() => {
   // 复用 menu 层的单一来源（与面包屑同一套匹配规则），
   // 避免侧栏与面包屑对同一路径给出不同分组（如 /system/encryption）。
-  const name = findGroupNameByPath(route.path)
+  const name = findGroupNameByRoute(route.path, route.query.tab)
   // 组名必须在当前可见分组里存在：过滤后组可能被裁掉，
   // 用已不存在的组名展开会落空（侧栏看不到任何展开项）。
   const groups = filteredMenuGroups.value
@@ -247,7 +252,7 @@ const defaultOpeneds = computed(() => {
 })
 
 // breadcrumb 当前分组（暴露给 Layout 顶部面包屑用）
-const currentGroup = computed(() => findGroupNameByPath(route.path))
+const currentGroup = computed(() => findGroupNameByRoute(route.path, route.query.tab))
 
 // 路由切换后主动展开当前项所在分组（default-openeds 不响应式）
 watch(

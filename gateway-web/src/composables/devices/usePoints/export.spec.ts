@@ -146,6 +146,33 @@ describe('createPointExport（点位批量导出）', () => {
     expect(messageState.error).toHaveBeenCalledWith('导出失败：boom')
   })
 
+  it('范围导出：device/filtered 只保留当前清单中的配置点位，顺序沿用接口结果', async () => {
+    const { doExport } = createPointExport()
+    await doExport('device:csv-basic', { scope: 'device', ids: ['p2'] })
+
+    const [, rows] = downloadState.csv.mock.calls[0] as [string[], unknown[][]]
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.[0]).toBe('p2')
+    expect(messageState.success).toHaveBeenCalledWith('已导出 1 个点位')
+  })
+
+  it('范围导出：ids 为空时不得退化成全部导出', async () => {
+    const { doExport } = createPointExport()
+    await doExport('json', { scope: 'filtered', ids: [] })
+
+    expect(downloadState.blob).not.toHaveBeenCalled()
+    expect(messageState.warning).toHaveBeenCalledWith(
+      expect.stringContaining('当前范围内没有可导出的配置点位'),
+    )
+  })
+
+  it('parseExportCommand：兼容裸格式名与非法范围', async () => {
+    const { parseExportCommand } = await import('./export')
+    expect(parseExportCommand('csv-basic')).toEqual({ scope: 'all', format: 'csv-basic' })
+    expect(parseExportCommand('filtered:json')).toEqual({ scope: 'filtered', format: 'json' })
+    expect(parseExportCommand('bogus:json')).toEqual({ scope: 'all', format: 'json' })
+  })
+
   it('非法格式直接忽略', async () => {
     const { doExport } = createPointExport()
     await doExport('xlsx')

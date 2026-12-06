@@ -30,8 +30,6 @@ export function createPointsState(): PointsState {
 
   // dialog visibility helpers
   const showCopy = ref(false)
-  const showBatchEdit = ref(false)
-  const showGen = ref(false)
 
   /** 组件卸载标记：卸载后不再写状态、不再弹提示 */
   const { isUnmounted } = useUnmountedGuard()
@@ -79,8 +77,6 @@ export function createPointsState(): PointsState {
     currentDeviceName,
     mergedPoints,
     showCopy,
-    showBatchEdit,
-    showGen,
     isUnmounted,
   }
 }

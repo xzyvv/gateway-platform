@@ -151,7 +151,7 @@ import { abortAllInflight } from '@/api'
 import { confirmAction } from '../utils/ui/confirm'
 import { useAuthStore } from '../stores/auth'
 import { useTierStore } from '../stores/tier'
-import { findGroupNameByPath } from './layout/menu'
+import { findGroupNameByRoute } from './layout/menu'
 import { attentionLink } from '@/router/links'
 import { useLayoutClock } from '@/composables/layout/useLayoutClock'
 import { useGatewaySwitcher } from '@/composables/layout/useGatewaySwitcher'
@@ -305,7 +305,7 @@ watch(
   () => route.fullPath,
   () => { mobileNavOpen.value = false },
 )
-const currentGroup = computed(() => findGroupNameByPath(route.path))
+const currentGroup = computed(() => findGroupNameByRoute(route.path, route.query.tab))
 // Hub 页当前 tab（HubShell 写入）：用于面包屑第三层「分组 / 页面 / 页签」
 const { hubTabLabel } = useHubContext()
 

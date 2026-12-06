@@ -69,7 +69,9 @@ describe('侧栏搜索索引', () => {
     // Step 8：上行测试收进上行配置页的工具栏抽屉（-1），34 → 33
     // 第三批：点位读写去掉 HubShell（单能力一级页面，页内分段），页签 33 → 32
     // P1 三处结构性合并后为 29；采集域合一将点位读写并入协议调试台（+1 个 Hub 页签）。
-    expect(hubTabs.length).toBe(30)
+    // 快速接入是运行时按权限注入的页签（不在静态 adminTabs 中），解析器会额外数到 1 个。
+    expect(hubTabs.length).toBe(31)
+    expect(hubTabs.filter((tab) => tab.name === 'quick-setup')).toHaveLength(1)
   })
 
   it('每个 Hub 页签都能按页签文字搜到', () => {
@@ -101,6 +103,14 @@ describe('侧栏搜索索引', () => {
     // 通信参数/采集调优至少要把分节选中，不能落在默认「总线」分节
     expect(target('nav-comm-params')).toContain('section=comm-params')
     expect(target('nav-comm-profile-hub')).toContain('section=comm-params')
+  })
+
+  it('点位导入归位清单后，旧批量导入深链与搜索别名仍保留', () => {
+    const entry = navIndexItems.find((item) => item.id === 'nav-devices-batch-import')
+    expect(entry?.target).toBe('/devices?tab=batch-import')
+    expect(entry?.alias).toContain('点位批量导入')
+    expect(entry?.alias).toContain('CSV 批量导入')
+    // 旧书签 /devices/batch-import 仍由路由重定向到上述 query（routes.spec 快照同步守护）。
   })
 
   it('索引项 id 唯一', () => {

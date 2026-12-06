@@ -3,6 +3,7 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { ElButton, ElSelect } from 'element-plus'
 import WizardStepPoints from './WizardStepPoints.vue'
+import PointBatchEditDrawer from '@/views/points/batchEdit/PointBatchEditDrawer.vue'
 import DataTable from '@/components/DataTable.vue'
 import type { BusConfig, PointConfig } from '@/api/types'
 import type { ManualPointForm } from './types'
@@ -23,6 +24,8 @@ interface PointProps {
   points: PointConfig[]
   loadingPoints: boolean
   addingPoint: boolean
+  canAddPoint: boolean
+  deviceId?: string
   manual: ManualPointForm
 }
 
@@ -35,6 +38,8 @@ function mountStep(overrides: Partial<PointProps> = {}) {
       points: [savedPoint],
       loadingPoints: false,
       addingPoint: false,
+      canAddPoint: true,
+      deviceId: 'dev1',
       manual: { name: '', address: '', dataType: 'i16' },
       ...overrides,
     },
@@ -103,17 +108,31 @@ describe('WizardStepPoints.vue', () => {
     expect(addButton(wrapper).attributes('disabled')).toBeDefined()
   })
 
-  it('非 Modbus 隐藏寄存器表单并禁用添加，展示协议专用指引', async () => {
-    // 现场风险：DLT645 按数据标识寻址，套用 Modbus 寄存器会生成无法采集的点。
-    const dlt645 = { ...modbus, protocol: 'dlt645' }
-    const wrapper = mountStep({ selectedBus: dlt645, points: [] })
-    expect(wrapper.text()).toContain('当前总线不是 Modbus')
-    expect(wrapper.text()).toContain('DLT645 / CJT188')
-    expect(wrapper.find('.point-form').exists()).toBe(false)
-    const target = addButton(wrapper)
-    expect(target.attributes('disabled')).toBeDefined()
-    ;(target.element as HTMLButtonElement).click()
+  it('批量录入打开统一表格，并携带当前设备与已有点位', async () => {
+    const wrapper = mountStep()
+    const button = wrapper.findAll('button').find((item) => item.text().includes('批量粘贴 / 表格录入'))
+    expect(button).toBeTruthy()
+    await button!.trigger('click')
     await nextTick()
-    expect(wrapper.emitted('add-point')).toBeUndefined()
+    const drawer = wrapper.findComponent(PointBatchEditDrawer)
+    expect(drawer.props('modelValue')).toBe(true)
+    expect(drawer.props('mode')).toBe('wizard')
+    expect(drawer.props('selectedDevice')).toBe('dev1')
+    expect(drawer.props('points')).toEqual([savedPoint])
+  })
+
+  it('非 Modbus 显示数据标识地址输入并允许添加，不再强制跳出向导', async () => {
+    // DLT645/CJT188 的地址不是寄存器偏移，因此只保留通用地址串，不显示 5 位区段提示。
+    const dlt645 = { ...modbus, protocol: 'dlt645' }
+    const manual: ManualPointForm = { name: '', address: '', dataType: 'u32' }
+    const wrapper = mountStep({ selectedBus: dlt645, points: [], manual })
+    expect(wrapper.text()).toContain('当前设备不是 Modbus')
+    expect(wrapper.text()).toContain('DLT645 / CJT188')
+    expect(wrapper.find('.point-form').exists()).toBe(true)
+    expect(wrapper.text()).not.toContain('5 位地址 = 区段首位 + 1 基序号')
+    await wrapper.get('input[placeholder="按设备协议填写数据标识 / 软元件地址"]').setValue('00010000')
+    await addButton(wrapper).trigger('click')
+    expect(manual.address).toBe('00010000')
+    expect(wrapper.emitted('add-point')).toHaveLength(1)
   })
 })

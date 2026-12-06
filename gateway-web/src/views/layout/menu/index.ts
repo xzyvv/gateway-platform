@@ -52,6 +52,17 @@ export function findGroupNameByPath(path: string): string {
 }
 
 /**
+ * 带页签上下文的分组解析。
+ *
+ * 「快速接入」的菜单入口属于设备域，但落地路由是 /system/config?tab=quick-setup；
+ * 只按 path 会把它误判为系统组。面包屑与侧栏展开都必须使用本函数。
+ */
+export function findGroupNameByRoute(path: string, tab?: unknown): string {
+  if (path === '/system/config' && tab === 'quick-setup') return '设备'
+  return findGroupNameByPath(path)
+}
+
+/**
  * 返回指定分组的首个菜单项路径（面包屑「分组」层可点击目标）。
  * 找不到分组时返回空串。
  */
@@ -69,7 +80,9 @@ export function useFilteredMenuGroups() {
   return computed(() => menuGroups
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) => canAccessPath(item.path, auth.roleId)),
+      items: group.items.filter((item) =>
+        (!item.requireAdmin || auth.roleId === 'admin')
+        && canAccessPath(item.accessPath ?? item.path, auth.roleId)),
     }))
     .filter((group) => group.items.length > 0))
 }

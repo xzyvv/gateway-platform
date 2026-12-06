@@ -131,10 +131,6 @@ export interface PointsState {
   mergedPoints: ComputedRef<PointRowView[]>
   /** 复制到其他设备对话框可见性 */
   showCopy: Ref<boolean>
-  /** 批量修改对话框可见性 */
-  showBatchEdit: Ref<boolean>
-  /** 批量生成对话框可见性 */
-  showGen: Ref<boolean>
   /** 组件是否已卸载（卸载后丢弃异步结果） */
   isUnmounted: () => boolean
 }

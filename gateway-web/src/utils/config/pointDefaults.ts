@@ -10,7 +10,7 @@ import type { PointConfig } from '@/api/types'
 
  * `views/devices/batchImport/pointCsv.ts`   `defaultPointConfig()`
  * `composables/devices/usePoints/state.ts`  模板展开的最小 PointConfig
- * `views/points/dialogs/PointsGenerateDialog.vue`  批量生成
+ * `views/points/batchEdit/PointBatchEditDrawer.vue`  批量生成 / 粘贴新增
  * `views/system/config/wizard/usePointStep.ts`      向导手工添加
 
 它们本该是同一份语义，却各自漂移：模板展开那处多一个 `writable: false`（导入的点位

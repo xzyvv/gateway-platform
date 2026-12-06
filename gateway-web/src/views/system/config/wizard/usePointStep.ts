@@ -52,19 +52,22 @@ export function usePointStep() {
       ElMessage.warning('请填写点位名称')
       return
     }
-    // 非 Modbus 协议按数据标识 / 软元件寻址，向导这套「寄存器地址」表单并不适用，
-    // 硬写 address_num / function_code 只会建出采不到数的点位。
-    if (!bus.protocol.toLowerCase().startsWith('modbus')) {
-      ElMessage.warning('当前总线不是 Modbus，请完成向导后在「点位管理」中添加该协议的点位')
+    const isModbus = bus.protocol.toLowerCase().startsWith('modbus')
+    let address = manual.value.address.trim()
+    let parsed: ReturnType<typeof parseModbusAddress> = null
+    if (!address) {
+      ElMessage.warning(isModbus ? '请填写 5 位 Modbus 地址' : '请填写数据标识 / 软元件地址')
       return
     }
-    const parsed = parseModbusAddress(manual.value.address)
-    if (!parsed) {
-      ElMessage.warning('请填写 5 位 Modbus 地址，如 40001（区段首位 + 1 基序号）')
-      return
+    if (isModbus) {
+      parsed = parseModbusAddress(address)
+      if (!parsed) {
+        ElMessage.warning('请填写 5 位 Modbus 地址，如 40001（区段首位 + 1 基序号）')
+        return
+      }
+      // 规范化回 5 位串：用户输入 0 号地址时会被 clamp 成 1，回显要与实际寻址一致
+      address = modbusAddressOf(parsed.functionCode, parsed.addressNum)
     }
-    // 规范化回 5 位串：用户输入 0 号地址时会被 clamp 成 1，回显要与实际寻址一致
-    const address = modbusAddressOf(parsed.functionCode, parsed.addressNum)
     addingPoint.value = true
     try {
       await createPoint(device.id, {
@@ -75,9 +78,9 @@ export function usePointStep() {
           bus: bus.port_name,
           protocol: bus.protocol,
           address,
-          slave_id: slaveId,
-          address_num: parsed.addressNum,
-          function_code: parsed.functionCode,
+          slave_id: isModbus ? slaveId : null,
+          address_num: parsed?.addressNum ?? null,
+          function_code: parsed?.functionCode ?? null,
           data_type: manual.value.dataType,
         }),
       })

@@ -53,9 +53,11 @@ export const routes: RouteRecordRaw[] = [
   {
     // 原「快速接入」三步骤向导（总线 → 设备 → 点位 + 连读）与「配置管理 › 部署向导」
     // 是同一件事的两套壳，后者接真后端且可回退，故向导页删除，旧地址直达向导页签。
+    // 权限：配置 Hub 不再整体限管理员；quick-setup 对 operator 开放，
+    // 总线/上行等配置写动作仍由前端 scope 判定与后端 config:write 双重约束。
     path: '/devices/quick-setup',
     name: 'QuickSetupRedirect',
-    redirect: legacyRedirect('/system/config?tab=wizard'),
+    redirect: legacyRedirect('/system/config?tab=quick-setup'),
   },
   {
     path: '/devices/batch-import',
@@ -174,7 +176,8 @@ export const routes: RouteRecordRaw[] = [
     path: '/system/config',
     name: 'ConfigHub',
     component: () => import('@/views/system/config/ConfigHub.vue'),
-    // 配置管理：导入/导出/重载网关配置，仅管理员（operator 仅 config.read）
-    meta: { title: '配置管理', requireAdmin: true, hub: true },
+    // 页面不再整体限管理员：operator 可进入「快速接入」完成设备/点位建档；
+    // 运行参数、版本历史、整份导入导出仍在 tabPermissions 中限管理员。
+    meta: { title: '配置管理', hub: true },
   },
 ]

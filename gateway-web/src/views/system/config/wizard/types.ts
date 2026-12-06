@@ -23,7 +23,12 @@ export interface NewBusForm {
 export interface DeviceFormModel {
   name: string
   slaveId: number
+  /** 非 Modbus 的设备地址（DLT645 表号 / CJT188 地址等）；为空时回退 slaveId 字符串 */
+  address?: string
   template: string
+  /** create=新建设备；existing=复用网关中已有设备（无需设备写权限） */
+  source?: 'create' | 'existing'
+  existingId?: string
 }
 
 /** 手动补录点位的表单模型（第 3 步） */

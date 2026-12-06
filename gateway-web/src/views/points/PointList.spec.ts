@@ -4,8 +4,8 @@ import { nextTick, ref, reactive } from 'vue'
 import { ElDropdown } from 'element-plus'
 import Points from './PointList.vue'
 import PointsCopyDialog from './dialogs/PointsCopyDialog.vue'
-import PointsBatchEditDialog from './dialogs/PointsBatchEditDialog.vue'
-import PointsGenerateDialog from './dialogs/PointsGenerateDialog.vue'
+import PointBatchEditDrawer from './batchEdit/PointBatchEditDrawer.vue'
+import PointImportBranch from '@/views/devices/batchImport/PointImportBranch.vue'
 import { __resetTablePrefsForTests } from '@/composables/core/useTablePrefs'
 
 const mockLoadPoints = vi.fn()
@@ -78,8 +78,6 @@ vi.mock('@/composables/devices/usePoints', () => ({
       running: importState.running,
     }),
     showCopy: ref(false),
-    showBatchEdit: ref(false),
-    showGen: ref(false),
     exportingPoints: ref(false),
     doExportPoints: mockDoExportPoints,
     protocolLabel: { modbus: 'Modbus', dlt645: 'DLT645', cjt188: 'CJT188' },
@@ -186,26 +184,38 @@ describe('Points.vue', () => {
     expect(wrapper.text()).toContain('复制点位到其他设备')
   })
 
-  it('更多操作 → 批量生成，弹窗真正打开', async () => {
+  it('更多操作 → 批量生成，统一表格以生成模式真正打开', async () => {
     const wrapper = mount(Points)
     await settle()
     const more = wrapper.findAllComponents(ElDropdown).find((d) => d.text().trim() === '更多')
     more!.vm.$emit('command', 'generate')
     await settle()
-    const dialog = wrapper.findComponent(PointsGenerateDialog)
-    expect(dialog.exists()).toBe(true)
-    expect(dialog.props('modelValue')).toBe(true)
-    expect(wrapper.text()).toContain('批量生成点位')
+    const drawer = wrapper.findComponent(PointBatchEditDrawer)
+    expect(drawer.exists()).toBe(true)
+    expect(drawer.props('modelValue')).toBe(true)
+    expect(drawer.props('mode')).toBe('generate')
+    wrapper.unmount()
   })
 
-  it('批量导出下拉把 csv / json 命令透传给导出逻辑', async () => {
+  it('导出面板默认范围为当前设备，确认后把范围与 id 集合传给导出逻辑', async () => {
     const wrapper = mount(Points)
     await settle()
-    const exporter = wrapper.findAllComponents(ElDropdown).find((d) => d.text().includes('导出'))
-    expect(exporter, '工具栏应有批量导出下拉').toBeTruthy()
-    exporter!.vm.$emit('command', 'csv')
+    const exportButton = wrapper.findAll('button').find((b) => b.text().includes('导出'))
+    expect(exportButton, '工具栏应有导出按钮').toBeTruthy()
+    await exportButton!.trigger('click')
     await settle()
-    expect(mockDoExportPoints).toHaveBeenCalledWith('csv')
+
+    // 面板 teleport 到 body，wrapper 内找不到确认按钮；按专属 class 在 document 中定位
+    const confirmButton = document.querySelector<HTMLButtonElement>('.export-confirm')
+    expect(confirmButton, '弹出面板应有确认导出按钮').toBeTruthy()
+    confirmButton!.click()
+    await settle()
+
+    expect(mockDoExportPoints).toHaveBeenCalledWith('csv-basic', {
+      scope: 'device',
+      ids: ['p1'],
+    })
+    document.body.innerHTML = ''
   })
 
   it('双击名称单元格就地修改并提交，无需打开弹窗', async () => {
@@ -405,21 +415,22 @@ describe('Points.vue', () => {
     expect(mockOnSelectionChange).toHaveBeenLastCalledWith([])
   })
 
-  it('「批量导入」跳转到统一的 CSV / JSON 导入页', async () => {
+  it('「批量导入」在点位清单抽屉内打开复用的导入组件，不再跳离当前清单', async () => {
     const wrapper = mount(Points, { attachTo: document.body })
     await settle()
 
     const btn = wrapper.findAll('button').find((b) => b.text().includes('批量导入'))
     expect(btn).toBeTruthy()
     await btn!.trigger('click')
-    expect(routerState.push).toHaveBeenCalledWith({
-      name: 'DeviceHub',
-      query: { tab: 'batch-import' },
-    })
+    await settle()
+    const branch = wrapper.findComponent(PointImportBranch)
+    expect(branch.exists()).toBe(true)
+    expect(branch.props('embedded')).toBe(true)
+    expect(routerState.push).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 
-  it('批量修改打开对话框', async () => {
+  it('批量修改打开统一表格，并把勾选行传入更新模式', async () => {
     const wrapper = mount(Points)
     await settle()
     await wrapper.findAll('.el-checkbox__original')[1]!.setValue(true)
@@ -429,9 +440,10 @@ describe('Points.vue', () => {
     await btn!.trigger('click')
     await settle()
 
-    // 真实组件挂载（不再 stub）：打开状态直接体现在 modelValue 上
-    const dialog = wrapper.findComponent(PointsBatchEditDialog)
-    expect(dialog.exists()).toBe(true)
-    expect(dialog.props('modelValue')).toBe(true)
+    const drawer = wrapper.findComponent(PointBatchEditDrawer)
+    expect(drawer.exists()).toBe(true)
+    expect(drawer.props('modelValue')).toBe(true)
+    expect(drawer.props('mode')).toBe('edit')
+    expect(drawer.props('selection')).toHaveLength(1)
   })
 })

@@ -6,7 +6,7 @@ import WizardStepUplink from './WizardStepUplink.vue'
 import type { UplinkFormModel } from './types'
 
 function mountStep(form: UplinkFormModel) {
-  return mount(WizardStepUplink, { props: { uplinkForm: form } })
+  return mount(WizardStepUplink, { props: { uplinkForm: form, canSave: true } })
 }
 
 describe('WizardStepUplink.vue', () => {

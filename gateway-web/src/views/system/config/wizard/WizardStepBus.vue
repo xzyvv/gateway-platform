@@ -15,7 +15,10 @@
             :value="b.port_name"
           />
         </el-select>
-        <div class="field-hint">还没有可用总线，用下面三项新建一条（其余参数按工业默认值补齐）。</div>
+        <div v-if="!canCreateBus" class="field-hint">
+          当前凭证没有总线配置权限，只能选用管理员已建好的总线；若无可用总线，请联系管理员新增。
+        </div>
+        <div v-else class="field-hint">还没有可用总线，用下面三项新建一条（其余参数按工业默认值补齐）。</div>
       </el-form-item>
     </el-form>
 
@@ -40,7 +43,7 @@
         <el-button type="primary" :loading="addingBus" @click="emit('add-bus')">新增并选中</el-button>
       </div>
     </div>
-    <div v-else class="step-actions">
+    <div v-else-if="canCreateBus" class="step-actions">
       <el-button plain @click="openNewBus">新增一条总线</el-button>
     </div>
   </div>
@@ -73,6 +76,8 @@ import type { NewBusForm } from './types'
 defineProps<{
   buses: BusConfig[]
   addingBus: boolean
+  /** config:write；无权限时隐藏新建入口，但仍可读取/选择已有总线 */
+  canCreateBus: boolean
 }>()
 
 /** 当前选中的总线端口名 */

@@ -16,6 +16,7 @@ export const systemGroup: MenuGroup = {
   icon: InfoFilled,
   items: [
     { title: '系统设置', path: '/system', icon: InfoFilled },
-    { title: '配置管理', path: '/system/config', icon: Setting },
+    // 无配置管理权限的角色由菜单过滤隐藏；operator 通过「设备 › 快速接入」进入
+    { title: '配置管理', path: '/system/config', icon: Setting, requireAdmin: true },
   ],
 }

@@ -30,27 +30,60 @@
                 <el-tooltip content="刷新点位列表" placement="bottom">
                   <el-button size="small" :aria-label="'刷新'" @click="loadPoints"><el-icon><Refresh /></el-icon></el-button>
                 </el-tooltip>
-                <!-- 批量导入统一收口到「CSV / 粘贴 JSON」双模式页面，这里只做入口 -->
+                <!-- 点位导入就近放在清单页；旧 /devices?tab=batch-import 与搜索索引继续保留 -->
                 <el-tooltip content="CSV 文件或粘贴 JSON 批量导入" placement="bottom">
                   <span>
-                    <el-button v-if="canWritePoint" size="small" @click="router.push(deviceBatchImportLink())"><el-icon><Upload /></el-icon> 批量导入</el-button>
+                    <el-button v-if="canWritePoint" size="small" @click="pointImportVisible = true"><el-icon><Upload /></el-icon> 批量导入</el-button>
                   </span>
                 </el-tooltip>
-                <!-- 导出是只读操作，不受 point.write 限制；CSV 可直接改完走批量导入 -->
-                <el-tooltip content="导出全部配置点位（模板设备展开出的点位不在导出范围）" placement="bottom">
-                  <span>
-                    <el-dropdown trigger="click" :disabled="exportingPoints" @command="doExportPoints">
-                      <el-button size="small" :loading="exportingPoints"><el-icon><Download /></el-icon> 导出</el-button>
-                      <template #dropdown>
-                        <el-dropdown-menu>
-                          <el-dropdown-item command="csv-basic">导出 CSV（精简 10 列）</el-dropdown-item>
-                          <el-dropdown-item command="csv-full">导出 CSV（完整字段）</el-dropdown-item>
-                          <el-dropdown-item command="json">导出 JSON（完整快照，可粘贴导入）</el-dropdown-item>
-                        </el-dropdown-menu>
-                      </template>
-                    </el-dropdown>
-                  </span>
-                </el-tooltip>
+                <!-- 导出是只读操作，不受 point.write 限制；先选范围再选格式，
+                     避免「只想导当前设备却导出全部」后还要手工删行 -->
+                <el-popover
+                  v-model:visible="exportPanelVisible"
+                  placement="bottom-end"
+                  :width="336"
+                  trigger="click"
+                  popper-class="point-export-popover"
+                  @show="prepareExportScope"
+                >
+                  <template #reference>
+                    <el-button size="small" :loading="exportingPoints"><el-icon><Download /></el-icon> 导出</el-button>
+                  </template>
+                  <div class="export-panel">
+                    <p class="export-panel__title">导出范围</p>
+                    <el-radio-group v-model="exportScope" class="export-scope">
+                      <el-radio value="device" :disabled="!selectedDevice">
+                        当前设备<span class="export-count">{{ deviceConfigCount }}</span>
+                      </el-radio>
+                      <el-radio value="filtered" :disabled="filteredConfigCount === 0">
+                        当前筛选结果<span class="export-count">{{ filteredConfigCount }}</span>
+                      </el-radio>
+                      <el-radio value="all">全部配置点位</el-radio>
+                    </el-radio-group>
+                    <p class="export-panel__title">文件格式</p>
+                    <el-radio-group v-model="exportFormat" class="export-format">
+                      <el-radio value="csv-basic">CSV 精简 10 列</el-radio>
+                      <el-radio value="csv-full">CSV 完整字段</el-radio>
+                      <el-radio value="json">JSON 完整快照</el-radio>
+                    </el-radio-group>
+                    <p class="export-panel__hint">
+                      仅导出显式配置点位；模板展开的运行时点位不在导出范围。CSV 可直接改完后通过「批量导入 → 合并」导回。
+                    </p>
+                    <div class="export-panel__actions">
+                      <el-button size="small" @click="exportPanelVisible = false">取消</el-button>
+                      <el-button
+                        class="export-confirm"
+                        type="primary"
+                        size="small"
+                        :loading="exportingPoints"
+                        :disabled="exportScope !== 'all' && exportScopeIds.length === 0"
+                        @click="confirmExport"
+                      >
+                        导出
+                      </el-button>
+                    </div>
+                  </div>
+                </el-popover>
                 <!-- 低频高级能力按上下文收进“更多”，不再与新增/导入/导出同排陈列 -->
                 <el-dropdown trigger="click" @command="onMoreCommand">
                   <el-button size="small">
@@ -123,7 +156,7 @@
         @empty-action="emptyAction?.run()"
       >
         <template #batch-actions>
-          <el-button v-if="canWritePoint" type="warning" size="small" @click="showBatchEdit = true">
+          <el-button v-if="canWritePoint" type="warning" size="small" @click="openBatchEdit">
             <el-icon><Operation /></el-icon> 批量修改
           </el-button>
           <el-button v-if="canWritePoint" type="danger" size="small" @click="batchDelete">
@@ -158,8 +191,32 @@
       </template>
     </SideInspector>
 
-    <PointsBatchEditDialog v-model="showBatchEdit" :selection="selection" :selected-device="selectedDevice" @edited="loadPoints" />
-    <PointsGenerateDialog v-model="showGen" :device-id="selectedDevice" :device-name="currentDeviceName" :devices="devices" @generated="loadPoints" />
+    <PointBatchEditDrawer
+      v-model="batchGridVisible"
+      :selection="selection"
+      :points="points"
+      :selected-device="selectedDevice"
+      :devices="devices"
+      :mode="batchGridMode"
+      @submitted="onBatchSubmitted"
+    />
+
+    <!-- #7：导入就在点位清单完成；旧设备批量导入页仍保留，用于设备导入和旧深链 -->
+    <el-drawer
+      v-model="pointImportVisible"
+      title="导入点位"
+      :size="DRAWER_SIZE_LG"
+      :close-on-click-modal="false"
+      destroy-on-close
+    >
+      <PointImportBranch embedded @imported="onPointsImported" />
+      <template #footer>
+        <div class="import-drawer-footer">
+          <el-button @click="pointImportVisible = false">关闭</el-button>
+          <el-button @click="goLegacyBatchImport">打开完整批量导入页</el-button>
+        </div>
+      </template>
+    </el-drawer>
   </div>
 </template>
 <script setup lang="ts">
@@ -187,8 +244,8 @@ import PointsCopyDialog from './dialogs/PointsCopyDialog.vue'
 import PointsFormDialog from './dialogs/PointsFormDialog.vue'
 import PointsFormBody from './dialogs/PointsFormBody.vue'
 import PointTools from './PointTools.vue'
-import PointsBatchEditDialog from './dialogs/PointsBatchEditDialog.vue'
-import PointsGenerateDialog from './dialogs/PointsGenerateDialog.vue'
+import PointBatchEditDrawer from './batchEdit/PointBatchEditDrawer.vue'
+import PointImportBranch from '@/views/devices/batchImport/PointImportBranch.vue'
 import { pointFormContextKey } from './pointFormContext'
 import { createPointColumns } from './components/pointColumns'
 import type { PointRowView } from '@/composables/devices/usePoints'
@@ -205,7 +262,7 @@ const {
   devices, points, mergedPoints, loading, loadError, selectedDevice, currentDeviceName,
   northInterval, selection,
   pointForm, pointFormRef, pointRules, formMode, submitting, showForm,
-  showCopy, showBatchEdit, showGen,
+  showCopy,
   exportingPoints, doExportPoints,
   protocolLabel,
   onSelectionChange, loadPoints, loadDevices,
@@ -385,6 +442,18 @@ const highlight = useQueryState('highlight')
 const tableRef = ref<{ clearSelection: () => void } | null>(null)
 
 const kw = computed(() => keyword.value.trim().toLowerCase())
+
+/** 导出范围面板：默认跟随当前设备，避免误导出全网关配置 */
+const exportPanelVisible = ref(false)
+const exportScope = ref<'device' | 'filtered' | 'all'>('device')
+const exportFormat = ref<'csv-basic' | 'csv-full' | 'json'>('csv-basic')
+
+/** 当前设备的显式配置点位（未选设备时为空，避免把「全部」误标成「当前设备」） */
+const deviceConfigRows = computed(() => selectedDevice.value
+  ? mergedPoints.value.filter((p) => p._source !== 'template')
+  : [])
+const deviceConfigCount = computed(() => deviceConfigRows.value.length)
+
 const {
   page, pageSize, pageSizes, total, pageCount, matched, paged: pagedPoints, reset,
   sortKey, sortOrder, toggleSort,
@@ -402,6 +471,35 @@ const {
   // 页码/每页行数/排序进 URL：现场出问题时可直接把这一屏的链接发过来
   { syncUrl: true },
 )
+
+/** 当前筛选命中的显式配置点位（matched 含模板展开行，导出时必须剔除） */
+const filteredConfigRows = computed(() => matched.value.filter((p) => p._source !== 'template'))
+const filteredConfigCount = computed(() => filteredConfigRows.value.length)
+const exportScopeIds = computed(() =>
+  exportScope.value === 'device'
+    ? deviceConfigRows.value.map((p) => p.id)
+    : exportScope.value === 'filtered'
+      ? filteredConfigRows.value.map((p) => p.id)
+      : [],
+)
+
+function prepareExportScope(): void {
+  // 未选设备时「当前设备」不可用，默认落到当前筛选结果；
+  // 一个设备都没选且没有筛选时，用户仍可显式选择「全部配置点位」。
+  if (!selectedDevice.value && exportScope.value === 'device') {
+    exportScope.value = filteredConfigRows.value.length > 0 ? 'filtered' : 'all'
+  }
+  exportPanelVisible.value = true
+}
+
+async function confirmExport(): Promise<void> {
+  const exported = await doExportPoints(exportFormat.value, {
+    scope: exportScope.value,
+    ids: exportScopeIds.value,
+  })
+  // 只有真正下载成功才关闭面板；失败/取消时保留范围与格式，便于直接重试
+  if (exported) exportPanelVisible.value = false
+}
 
 /** 模板展开点位只读展示：不参与勾选（批量删除/批量修改只对配置点位生效） */
 function isRowSelectable(row: PointRowView): boolean {
@@ -529,10 +627,38 @@ watch([devices, deviceParam], ([list, wanted]) => {
   loadPoints()
 }, { immediate: true })
 
+/** 统一批量表格：选中行优先；没有勾选时可对当前设备全部配置行做批量编辑。 */
+const batchGridVisible = ref(false)
+const batchGridMode = ref<'edit' | 'generate'>('edit')
+const pointImportVisible = ref(false)
+
+function openBatchEdit(): void {
+  batchGridMode.value = 'edit'
+  batchGridVisible.value = true
+}
+
+function openBatchGenerate(): void {
+  batchGridMode.value = 'generate'
+  batchGridVisible.value = true
+}
+
+async function onBatchSubmitted(): Promise<void> {
+  await loadPoints()
+}
+
+async function onPointsImported(): Promise<void> {
+  await loadPoints()
+}
+
+function goLegacyBatchImport(): void {
+  pointImportVisible.value = false
+  void router.push(deviceBatchImportLink())
+}
+
 /** 更多操作菜单：低频动作收进来，保持工具栏主次分明 */
 function onMoreCommand(cmd: string | number | object) {
   if (cmd === 'copy') showCopy.value = true
-  else if (cmd === 'generate') showGen.value = true
+  else if (cmd === 'generate') openBatchGenerate()
   else if (cmd === 'tools') openTools()
   else if (cmd === 'virtual') void router.push('/points?tab=formula-points')
 }

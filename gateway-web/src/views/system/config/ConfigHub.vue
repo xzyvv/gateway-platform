@@ -2,9 +2,9 @@
   <HubShell
     :tabs="tabs"
     :group-labels="groupLabels"
-    fallback-tab="config-versions"
+    :fallback-tab="isAdmin ? 'runtime-config' : 'quick-setup'"
   >
-    <template v-if="showOnboarding" #toolbar>
+    <template v-if="showSetupEntry" #toolbar>
       <el-alert
         class="setup-entry"
         type="primary"
@@ -38,13 +38,19 @@
  *  「网络配置」页已下线：与「健康检查 › 自诊断」同源（同一 /api/diagnostics/gateway 的子集），
  *  收/发统计已并入自诊断页的网络接口表。
  */
-import { defineAsyncComponent, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { MagicStick } from '@element-plus/icons-vue'
 import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
 import HubShell from '@/views/layout/HubShell.vue'
 import type { HubTab } from '@/views/layout/HubShell.vue'
 import { getStatus } from '@/api/system/status'
+import { usePermission } from '@/composables/auth/usePermission'
+
+/** 现场人员只进入快速接入；整份配置/版本/工程导入导出仍仅管理员 */
+const { can } = usePermission()
+const isAdmin = computed(() => can('user.manage'))
+const QuickSetup = defineAsyncComponent({ loader: () => import('./Wizard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 const RuntimeConfig = defineAsyncComponent({ loader: () => import('./RuntimeConfig.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const ConfigVersions = defineAsyncComponent({ loader: () => import('./ConfigVersions.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
@@ -52,12 +58,28 @@ const ConfigTransfer = defineAsyncComponent({ loader: () => import('./ConfigTran
 
 const groupLabels = { config: '配置', ops: '运维' }
 
-const tabs: HubTab[] = [
+const adminTabs: HubTab[] = [
   { name: 'runtime-config', label: '运行参数', group: 'config', component: RuntimeConfig, toolAliases: ['wizard'], subtitle: '按总线、Web、MQTT 等分节编辑并热重载；需要时可重新运行部署向导，页内底部可展开「参数同步」', pin: true },
   { name: 'config-versions', label: '版本历史', group: 'ops', component: ConfigVersions, subtitle: '查看配置变更历史、回滚到任意版本', pin: true },
   // 整份导入导出与片段导入合并为同一入口，页内分段切换
   { name: 'config-io', label: '导入导出', group: 'config', component: ConfigTransfer, aliases: ['fragment-import'], subtitle: '导入导出完整配置与工程文件，或只按主键合并配置片段' },
 ]
+
+/**
+ * operator 不增加静态页签：仅在运行时注入唯一需要的「快速接入」。
+ * 这样侧栏搜索的静态页签总数、管理员导航与历史深链都保持不变。
+ */
+const quickSetupTab: HubTab = {
+  name: 'quick-setup',
+  label: '快速接入',
+  group: 'config',
+  component: QuickSetup,
+  subtitle: '按总线 → 设备 → 点位连续完成接入；无总线配置权限时可选用已有总线',
+  pin: true,
+}
+const tabs = computed<HubTab[]>(() => isAdmin.value ? adminTabs : [quickSetupTab])
+/** operator 本身就在快速接入页，不再重复展示顶部引导卡 */
+const showSetupEntry = computed(() => isAdmin.value && showOnboarding.value)
 
 const route = useRoute()
 const router = useRouter()
@@ -83,9 +105,12 @@ watch(() => route.query.tool, (tool, previous) => {
 })
 
 async function openWizard(): Promise<void> {
-  // 草稿确认与重读由 RuntimeConfig 的 tool=wizard 监听统一处理，两个入口共用同一行为。
+  // 管理员从运行参数的抽屉进入（保留原有草稿确认/重读逻辑）；
+  // operator 没有运行参数权限，直接落在独立的快速接入页签。
   await router.replace({
-    query: { ...route.query, tab: 'runtime-config', tool: 'wizard' },
+    query: isAdmin.value
+      ? { ...route.query, tab: 'runtime-config', tool: 'wizard' }
+      : { ...route.query, tab: 'quick-setup' },
   })
 }
 </script>

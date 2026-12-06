@@ -37,11 +37,48 @@
         :width="'100%'"
         placeholder="选择设备挂载的总线（来自运行参数）"
       />
-      <div v-if="busLoadError" class="tpl-hint tpl-hint--err">
-        {{ busLoadError }}
-        <router-link class="tpl-hint__link" to="/system/config?tab=runtime-config">去新增总线</router-link>
+      <div v-if="busLoadError" class="tpl-hint tpl-hint--err">{{ busLoadError }}</div>
+      <div class="bus-inline-actions">
+        <el-button
+          v-if="canWriteConfig && !showQuickBus"
+          link
+          type="primary"
+          size="small"
+          @click="openQuickBus(form.protocol)"
+        >
+          没有可选总线？就地新建
+        </el-button>
+        <span v-else-if="!canWriteConfig && busSelectOptions.length === 0" class="tpl-hint">
+          当前凭证没有总线配置权限，请联系管理员在「配置管理 → 运行参数」新增总线后刷新。
+        </span>
+        <span v-else class="tpl-hint">总线决定设备的物理连接；可选总线来自网关运行参数。</span>
       </div>
-      <div v-else class="tpl-hint">总线决定设备的物理连接；可选总线来自「系统设置 → 运行参数」。</div>
+
+      <!-- 就地展开的最小三字段建总线：不跳页、不叠加二级弹窗，成功后自动选中 -->
+      <div v-if="showQuickBus" class="quick-bus">
+        <div class="quick-bus__title">新建总线（其余参数使用默认值）</div>
+        <div class="quick-bus__row">
+          <span class="quick-bus__label">串口端口</span>
+          <PortSelect v-model="quickBus.port_name" />
+        </div>
+        <div class="quick-bus__row">
+          <span class="quick-bus__label">波特率</span>
+          <BaudrateSelect v-model="quickBus.baud_rate" />
+        </div>
+        <div class="quick-bus__row">
+          <span class="quick-bus__label">协议</span>
+          <ProtocolSelector
+            :model-value="quickBus.protocol"
+            @update:model-value="(v: string) => (quickBus.protocol = v)"
+          />
+        </div>
+        <div class="quick-bus__actions">
+          <el-button size="small" @click="cancelQuickBus">取消</el-button>
+          <el-button type="primary" size="small" :loading="addingBus" @click="submitAndSelectBus">
+            新增并选中
+          </el-button>
+        </div>
+      </div>
     </el-form-item>
     <el-form-item label="协议" prop="protocol">
       <!-- N2: 协议由模板决定。原可单独选择，与模板不一致时会按错误协议读寄存器，
@@ -83,8 +120,13 @@
  * 弹窗（DeviceList 窄屏）与右侧检查器（宽屏）共用同一份字段与校验，
  * 上下文由 DeviceList 通过 deviceFormContextKey 注入。
  */
-import { inject } from 'vue'
+import { computed, inject } from 'vue'
 import BusSelect from '@/components/industrial/BusSelect.vue'
+import PortSelect from '@/components/industrial/PortSelect.vue'
+import BaudrateSelect from '@/components/industrial/BaudrateSelect.vue'
+import ProtocolSelector from '@/components/industrial/ProtocolSelector.vue'
+import { usePermission } from '@/composables/auth/usePermission'
+import { useQuickBusCreate } from '@/composables/devices/useDevices/quickBus'
 import { deviceFormContextKey } from '../deviceFormContext'
 
 const ctx = inject(deviceFormContextKey, null)
@@ -92,9 +134,24 @@ if (!ctx) throw new Error('DeviceForm 必须在 DeviceList 内使用（缺少设
 
 const {
   form, formRef, rules, templates, templatesLoading, templateLoadError,
-  busSelectOptions, busesLoading, busLoadError,
+  busSelectOptions, busesLoading, busLoadError, reloadBuses,
   protocolLabel, protocolAddressPlaceholder, applyTemplateProtocol,
 } = ctx
+
+const { can } = usePermission()
+const canWriteConfig = computed(() => can('config.write'))
+const {
+  showQuickBus, addingBus, quickBus,
+  openQuickBus, cancelQuickBus, submitQuickBus,
+} = useQuickBusCreate(() => busSelectOptions.value.map((b) => b.value))
+
+/** 新建成功后刷新下拉并自动选中，用户无需再回列表找一遍 */
+async function submitAndSelectBus(): Promise<void> {
+  const port = await submitQuickBus()
+  if (!port) return
+  await reloadBuses()
+  form.bus = port
+}
 
 // 模板用字符串 ref="formRef" 反向绑定该 Ref，脚本侧不直接读取；
 // noUnusedLocals 不把字符串 ref 计入「已使用」，故显式取值。
@@ -118,10 +175,37 @@ void formRef
 .tpl-hint--err {
   color: var(--text-danger);
 }
-/* 无总线时的直达入口：让用户从设备表单一键跳到运行参数新增总线 */
-.tpl-hint__link {
-  margin-left: 6px;
-  color: var(--color-primary);
-  text-decoration: underline;
+/* 就地新建总线：嵌在总线字段下方的浅色区块，不做二级弹窗 */
+.bus-inline-actions {
+  margin-top: 2px;
+}
+.quick-bus {
+  width: 100%;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border: 1px dashed var(--border-light);
+  border-radius: var(--radius-card);
+  background: var(--bg-fill);
+}
+.quick-bus__title {
+  margin-bottom: 8px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+}
+.quick-bus__row {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.quick-bus__label {
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+.quick-bus__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
 }
 </style>

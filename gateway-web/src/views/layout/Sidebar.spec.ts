@@ -3,7 +3,7 @@ import { mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import Sidebar from './Sidebar.vue'
-import { useNavIndex } from './menu'
+import { useNavIndex, useFilteredMenuGroups } from './menu'
 import { useAuthStore } from '@/stores/auth'
 
 /** Sidebar 测试：菜单搜索过滤、defaultOpeneds 路由联动、折叠状态切换 */
@@ -93,13 +93,30 @@ describe('Sidebar', () => {
     expect(targets).not.toContain('/system?tab=ota')
     expect(targets).not.toContain('/system?tab=logs&sub=audit-log')
     expect(targets).not.toContain('/uplink?tab=forward-config')
-    expect(targets).not.toContain('/system/config')
+    // operator 可搜索并进入快速接入，但运行参数等管理员页签仍隐藏
+    expect(targets).toContain('/system/config?tab=quick-setup')
+    expect(targets).not.toContain('/system/config?tab=runtime-config')
 
     auth.roleId = 'admin'
     const adminTargets = useNavIndex().value.map((item) => item.target)
     expect(adminTargets).toContain('/system?tab=ota')
     expect(adminTargets).toContain('/system?tab=logs&sub=audit-log')
     expect(adminTargets).toContain('/uplink?tab=forward-config')
+  })
+
+  it('快速接入菜单：operator 可见，viewer 不可见；高亮仍使用旧路径 index', () => {
+    const auth = useAuthStore()
+    auth.roleId = 'operator'
+    const operatorItems = useFilteredMenuGroups().value
+      .find((g) => g.name === '设备')?.items.map((i) => i.path) ?? []
+    expect(operatorItems).toContain('/devices/quick-setup')
+
+    auth.roleId = 'viewer'
+    const viewerItems = useFilteredMenuGroups().value
+      .find((g) => g.name === '设备')?.items.map((i) => i.path) ?? []
+    expect(viewerItems).not.toContain('/devices/quick-setup')
+    // 设备清单本身只读可见，不能因快速接入被隐藏而整组消失
+    expect(viewerItems).toContain('/devices')
   })
 
   it('带 ?tab= 深链时分组菜单仍按纯路径高亮', async () => {

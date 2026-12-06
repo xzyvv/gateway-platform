@@ -11,8 +11,8 @@
 import { ref, computed } from 'vue'
 import { ElMessage } from 'element-plus'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
-import { getConfig, postConfig } from '@/api/uplink/config'
-import { protocolDefaultTimeoutMs } from '@/composables/devices/protocolMeta'
+import { getConfig } from '@/api/uplink/config'
+import { appendQuickBus } from '@/composables/devices/useDevices/options'
 import type { BusConfig } from '@/api/types'
 import type { NewBusForm } from './types'
 import { extractErrorReason } from '@/utils/error/errorHandler'
@@ -57,30 +57,11 @@ export function useBusStep() {
     }
     addingBus.value = true
     try {
-      const cfg = await getConfig()
-      const list: BusConfig[] = Array.isArray(cfg.buses) ? [...cfg.buses] : []
-      list.push({
+      await appendQuickBus({
         port_name: port,
         baud_rate: newBus.value.baud_rate,
-        parity: 'none',
-        data_bits: 8,
-        stop_bits: 1,
-        timeout_ms: protocolDefaultTimeoutMs(newBus.value.protocol),
         protocol: newBus.value.protocol,
-        retry_count: 2,
-        retry_delay_ms: 200,
-        de_pin: null,
-        modbus_mode: 'rtu',
-        dlt645_version: '2007',
-        variant: null,
-        asdu_addr_len: null,
-        opcua: null,
-        tcp_addr: null,
-        tcp_concurrent: null,
-        channel_capacity: 128,
-        reconnect_backoff: { seconds: [1, 2, 5, 10, 30], jitter_ratio: 0.2 },
-      } as BusConfig)
-      await postConfig({ ...cfg, buses: list })
+      })
       busPick.value = port
       showNewBus.value = false
       await loadBuses()

@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { ElMessage } from 'element-plus'
-import { createPoint, listPoints } from '@/api/acquisition/points'
+import { createPoint } from '@/api/acquisition/points'
 import { usePointStep } from './usePointStep'
 
 vi.mock('@/api/acquisition/points', () => ({
@@ -63,13 +63,15 @@ describe('usePointStep.addPoint', () => {
     expect(ElMessage.warning).toHaveBeenCalled()
   })
 
-  it('非 Modbus 总线不写接口（表单按数据标识寻址，不能套寄存器模型）', async () => {
+  it('非 Modbus 保留协议原始数据标识地址，不硬套 address_num/function_code', async () => {
     const { manual, addPoint } = usePointStep()
-    manual.value = { name: '电量', address: '40001', dataType: 'u32' }
+    manual.value = { name: '电量', address: '00010000', dataType: 'u32' }
     await addPoint(device, { port_name: 'COM2', protocol: 'dlt645' }, 1)
 
-    expect(createPoint).not.toHaveBeenCalled()
-    expect(listPoints).not.toHaveBeenCalled()
-    expect(ElMessage.warning).toHaveBeenCalled()
+    const p = payloadOf()
+    expect(p.address).toBe('00010000')
+    expect(p.slave_id).toBeNull()
+    expect(p.address_num).toBeNull()
+    expect(p.function_code).toBeNull()
   })
 })

@@ -11,6 +11,7 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 
 const msg = vi.hoisted(() => ({ warning: vi.fn(), success: vi.fn(), error: vi.fn() }))
 const createDeviceMock = vi.hoisted(() => vi.fn())
+const listDevicesMock = vi.hoisted(() => vi.fn())
 const listTemplatesMock = vi.hoisted(() => vi.fn())
 const saveTemplateMock = vi.hoisted(() => vi.fn())
 
@@ -21,6 +22,7 @@ vi.mock('element-plus', async () => {
 
 vi.mock('@/api/acquisition/devices', () => ({
   createDevice: (...a: unknown[]) => createDeviceMock(...a),
+  listDevices: (...a: unknown[]) => listDevicesMock(...a),
 }))
 
 vi.mock('@/api/acquisition/templates', () => ({
@@ -112,6 +114,29 @@ describe('useDeviceStep — 创建设备', () => {
     })
     expect(createdDevice.value).toEqual(okDevice())
     expect(msg.success).toHaveBeenCalledWith('已创建设备 电表 A')
+  })
+
+  it('非 Modbus 使用文本设备地址，不再强转成从站数字', async () => {
+    const { deviceForm, createDev } = useDeviceStep()
+    deviceForm.value = {
+      name: 'DLT 电表', slaveId: 1, address: ' 000012345678 ', template: 'DLT645-2007',
+    }
+    expect(await createDev({ port_name: 'COM2', protocol: 'dlt645' })).toBe(true)
+    expect(createDeviceMock.mock.calls[0]![0]).toMatchObject({
+      address: '000012345678', slave_id: null, protocol: 'dlt645',
+    })
+  })
+
+  it('选择已有设备只同步状态，不调用 createDevice', async () => {
+    listDevicesMock.mockResolvedValue([{
+      id: 'old-dev', name: '旧表', bus: 'COM9', protocol: 'cjt188', address: 'A1', slave_id: null,
+    }])
+    const { deviceForm, loadDevices, chooseExistingDevice } = useDeviceStep()
+    await loadDevices()
+    const selected = chooseExistingDevice('old-dev')
+    expect(selected).toMatchObject({ id: 'old-dev' })
+    expect(deviceForm.value).toMatchObject({ existingId: 'old-dev', address: 'A1' })
+    expect(createDeviceMock).not.toHaveBeenCalled()
   })
 
   it('后端未回传 id 时用本地 payload 兜底，保证后续步骤有 id', async () => {

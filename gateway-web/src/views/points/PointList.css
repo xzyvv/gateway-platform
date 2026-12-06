@@ -1,4 +1,10 @@
-﻿.points {
+﻿.import-drawer-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+.points {
   display: flex;
   flex-direction: column;
   gap: var(--spacing-card-gap);
@@ -29,6 +35,46 @@
 /* 加载失败提示：与设备列表一致，紧贴表格上方 */
 .load-error {
   margin-bottom: 12px;
+}
+
+/* 导出范围/格式面板：单选项竖排，数量用弱化色跟随在标签后 */
+.export-panel__title {
+  margin: 0 0 6px;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+.export-panel__title:not(:first-child) {
+  margin-top: 14px;
+}
+.export-scope,
+.export-format {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+}
+.export-scope :deep(.el-radio),
+.export-format :deep(.el-radio) {
+  margin-right: 0;
+  height: 26px;
+}
+.export-count {
+  margin-left: 4px;
+  color: var(--text-placeholder);
+  font-size: 0.75rem;
+}
+.export-panel__hint {
+  margin: 12px 0 0;
+  font-size: 0.75rem;
+  line-height: 1.6;
+  color: var(--text-secondary);
+}
+.export-panel__actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 14px;
 }
 /* 窄屏工具栏换行与控件全宽由 global.css 的 768px 规则统一兜底（.list-toolbar） */
 

@@ -72,6 +72,42 @@ export interface ParsedModbusAddress {
   addressNum: number
 }
 
+/** 批量生成时的单个地址项：展示串 + 真实寻址参数 */
+export interface ModbusAddressStep {
+  address: string
+  addressNum: number
+  functionCode: number
+}
+
+/**
+ * 从 5 位起始地址生成等步长地址序列。
+ *
+ * 批量生成不能各自把「起始偏移 + i*step」直接写进 address_num：
+ * 区段/功能码必须与起始地址一致，且任一项超出 5 位地址范围时整批无效，
+ * 否则会生成 address 与实际寻址不一致的点位。
+ *
+ * @returns 起始地址非法或序列尾部溢出时返回 null
+ */
+export function buildModbusAddressSeries(
+  startAddress: string,
+  count: number,
+  step: number,
+): ModbusAddressStep[] | null {
+  const parsed = parseModbusAddress(startAddress)
+  if (!parsed) return null
+  const length = Math.trunc(count)
+  const stride = Math.trunc(step)
+  if (length < 1 || stride < 1) return null
+  const series: ModbusAddressStep[] = []
+  for (let i = 0; i < length; i += 1) {
+    const addressNum = parsed.addressNum + i * stride
+    const address = modbusAddressOf(parsed.functionCode, addressNum)
+    if (!address) return null
+    series.push({ address, addressNum, functionCode: parsed.functionCode })
+  }
+  return series
+}
+
 /** 解析 5 位展示地址；非法串返回 null */
 export function parseModbusAddress(addr?: string | null): ParsedModbusAddress | null {
   const s = (addr ?? '').trim()

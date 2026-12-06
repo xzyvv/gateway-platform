@@ -13,7 +13,7 @@
         :closable="false"
         show-icon
         title="本向导的每一步都会真实写入网关配置"
-        description="总线写入配置并热重载；设备、点位、上行转发各步成功后立即生效。中途退出时已完成的部分会保留，可到「设备清单」「点位管理」「运行参数」继续修改或删除。"
+        :description="writeCapabilityHint"
       />
     </el-card>
 
@@ -35,6 +35,7 @@
           v-model:new-bus="newBus"
           :buses="buses"
           :adding-bus="addingBus"
+          :can-create-bus="canWriteConfig"
           @add-bus="addBus"
         />
         <WizardStepDevice
@@ -42,26 +43,35 @@
           v-model:device-form="deviceForm"
           :selected-bus="selectedBus"
           :templates="templates"
+          :devices="devices"
+          :can-create-device="canWriteDevice"
+          :can-create-template="canWriteConfig"
           @open-new-template="openNewTemplate"
+          @choose-existing="onChooseExistingDevice"
         />
         <WizardStepPoints
           v-else-if="step === 2"
           v-model:manual="manual"
-          :device-name="deviceForm.name"
-          :selected-bus="selectedBus"
+          :device-name="activeDeviceName"
+          :selected-bus="activeBus"
           :device-address="createdDevice?.address"
+          :device-id="createdDevice?.id"
+          :devices="devices"
           :points="points"
           :loading-points="loadingPoints"
           :adding-point="addingPoint"
+          :can-add-point="canWritePoint"
           @add-point="handleAddPoint"
+          @batch-submitted="onWizardBatchSubmitted"
         />
         <WizardStepUplink
           v-else-if="step === 3"
           v-model:uplink-form="uplinkForm"
+          :can-save="canWriteConfig"
         />
         <WizardStepVerify
           v-else
-          :device-name="deviceForm.name"
+          :device-name="activeDeviceName"
           :point-count="points.length"
           :uplink-enabled="uplinkForm.enabled"
           :uplink-topic="uplinkForm.topic"
@@ -75,7 +85,9 @@
 
       <div class="step-actions">
         <el-button @click="prev" :disabled="step === 0 || busy">上一步</el-button>
-        <el-button v-if="step < STEPS.length - 1" type="primary" :loading="busy" @click="next">下一步</el-button>
+        <el-button v-if="step < STEPS.length - 1" type="primary" :loading="busy" @click="next">
+          {{ nextLabel }}
+        </el-button>
         <el-button v-else type="success" @click="finish" :disabled="!verified">完成</el-button>
       </div>
     </el-card>
@@ -112,7 +124,7 @@
  * useUplinkStep / useVerifyStep）；本组件只保留步骤状态机与流程编排，
  * 子组件通过 v-model / props / emits 与本组件通信。
  */
-import { ref, onMounted } from 'vue'
+import { computed, ref, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
@@ -129,8 +141,32 @@ import { usePointStep } from './wizard/usePointStep'
 import { useUplinkStep } from './wizard/useUplinkStep'
 import { useVerifyStep } from './wizard/useVerifyStep'
 import type { WizardStepMeta } from './wizard/types'
+import { usePermission } from '@/composables/auth/usePermission'
 
 const router = useRouter()
+const { can } = usePermission()
+const canWriteConfig = computed(() => can('config.write'))
+const canWriteDevice = computed(() => can('device.write'))
+const canWritePoint = computed(() => can('point.write'))
+
+/** 按真实凭证能力说明哪些步骤会只读/跳过，避免现场点到最后一步才吃 403 */
+const writeCapabilityHint = computed(() => {
+  const missing: string[] = []
+  if (!canWriteConfig.value) missing.push('新建总线/模板、保存上行')
+  if (!canWriteDevice.value) missing.push('创建设备')
+  if (!canWritePoint.value) missing.push('新增点位')
+  if (!missing.length) {
+    return '总线写入配置并热重载；设备、点位、上行转发各步成功后立即生效。中途退出时已完成的部分会保留，可到「设备清单」「点位管理」继续修改或删除。'
+  }
+  return `当前凭证缺少以下写权限：${missing.join('、')}。相关操作会隐藏或跳过；已有总线、设备与点位仍可读取，最终授权以后端为准。`
+})
+
+/** 无上行配置权限时，第 4 步只展示现状并直接进入验证，不发 config POST */
+const uplinkReadOnly = computed(() => !canWriteConfig.value)
+const nextLabel = computed(() => {
+  if (step.value === 3 && uplinkReadOnly.value) return '跳过上行配置'
+  return '下一步'
+})
 
 const STEPS: WizardStepMeta[] = [
   { title: '配置通信总线', desc: '选择或新建一条总线' },
@@ -147,7 +183,7 @@ const reloading = ref(false)
 // 第 1 步：总线
 const { buses, busPick, showNewBus, addingBus, newBus, selectedBus, loadBuses, addBus } = useBusStep()
 // 第 2 步：设备与模板
-const { templates, deviceForm, createdDevice, showNewTemplate, savingTemplate, newTemplate, loadTemplates, createDev, openNewTemplate, saveNewTemplate } =
+const { templates, devices, deviceForm, createdDevice, showNewTemplate, savingTemplate, newTemplate, loadTemplates, loadDevices, chooseExistingDevice, createDev, openNewTemplate, saveNewTemplate } =
   useDeviceStep()
 // 第 3 步：点位
 const { points, loadingPoints, manual, addingPoint, loadPoints, addPoint } = usePointStep()
@@ -156,10 +192,24 @@ const { uplinkForm, loadUplink, saveUplink } = useUplinkStep()
 // 第 5 步：验证采集
 const { verifying, verified, verifySummary, verifyFailed, readResults, verify } = useVerifyStep()
 
+const activeDeviceName = computed(() => createdDevice.value?.name || deviceForm.value.name || '—')
+/** 已有设备可能属于另一条总线；点位协议与总线必须跟随设备，而不是第 1 步筛选值。 */
+const activeBus = computed(() => {
+  const device = createdDevice.value
+  if (device?.bus && selectedBus.value?.port_name !== device.bus) {
+    return {
+      ...(selectedBus.value ?? {}),
+      port_name: device.bus,
+      protocol: device.protocol,
+    } as typeof selectedBus.value
+  }
+  return selectedBus.value
+})
+
 async function reloadAll() {
   reloading.value = true
   try {
-    await Promise.all([loadBuses(), loadTemplates(), loadUplink()])
+    await Promise.all([loadBuses(), loadTemplates(), loadDevices(), loadUplink()])
     ElMessage.success('已重新读取网关状态')
   } finally {
     reloading.value = false
@@ -181,6 +231,10 @@ async function next() {
       step.value = 0
       return
     }
+    if (deviceForm.value.source !== 'existing' && !canWriteDevice.value) {
+      ElMessage.warning('当前凭证没有设备写权限，请选择已有设备或联系管理员')
+      return
+    }
     busy.value = true
     const ok = await createDev(selectedBus.value)
     if (ok) await loadPoints(createdDevice.value?.id)
@@ -196,6 +250,10 @@ async function next() {
     step.value = 3
     return
   }
+  if (step.value === 3 && uplinkReadOnly.value) {
+    step.value = 4
+    return
+  }
   if (step.value === 3) {
     busy.value = true
     const ok = await saveUplink()
@@ -208,9 +266,21 @@ function prev() {
   if (step.value > 0) step.value--
 }
 
+/** 选择已有设备后立即加载点位；下一步仍会再次加载，避免使用过期列表。 */
+async function onChooseExistingDevice(device: import('@/api/types').DeviceConfig): Promise<void> {
+  chooseExistingDevice(device.id)
+  await loadPoints(device.id)
+}
+
 /** 第 3 步：补录点位（设备、总线与从站地址取自主组件状态） */
 function handleAddPoint() {
-  return addPoint(createdDevice.value, selectedBus.value, deviceForm.value.slaveId)
+  const slaveId = createdDevice.value?.slave_id
+    ?? (Number(createdDevice.value?.address) || deviceForm.value.slaveId)
+  return addPoint(createdDevice.value, activeBus.value, slaveId)
+}
+
+async function onWizardBatchSubmitted(): Promise<void> {
+  await loadPoints(createdDevice.value?.id)
 }
 
 /** 第 5 步：执行采集测试 */
@@ -219,13 +289,14 @@ function handleVerify() {
 }
 
 function finish() {
-  ElMessage.success('部署向导完成：总线、设备、点位与上行通道均已写入网关')
+  ElMessage.success('接入流程完成：设备与点位已就绪，可到设备清单继续观察采集状态')
   router.push('/devices?tab=devices')
 }
 
 onMounted(() => {
   loadBuses()
   loadTemplates()
+  loadDevices()
   loadUplink()
 })
 </script>

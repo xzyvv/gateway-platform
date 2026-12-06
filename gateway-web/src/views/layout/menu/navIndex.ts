@@ -21,7 +21,7 @@ const navIndex: NavIndexItem[] = [
   // 否则用户按页签上看到的文字搜索会搜不到（搜索只匹配 title/subtitle/alias）。
   // A7：原「资产台账」页签已并入设备行（行内「资产」按钮），旧叫法登记为别名
   { id: 'nav-devices', title: '设备管理', alias: '设备清单 资产台账', icon: Cpu, target: '/devices?tab=devices' },
-  { id: 'nav-quick-setup', title: '快速接入', subtitle: '总线、设备、点位三步接入并连续读取验证', icon: MagicStick, target: '/devices/quick-setup' },
+  { id: 'nav-quick-setup', title: '快速接入', subtitle: '总线、设备、点位三步接入并连续读取验证', icon: MagicStick, target: '/system/config?tab=quick-setup' },
   { id: 'nav-points', title: '点位管理', alias: '点位清单', icon: Connection, target: '/points?tab=points' },
   { id: 'nav-config', title: '运行参数', icon: Management, target: '/system/config?tab=runtime-config' },
   { id: 'nav-config-center', title: '配置管理', icon: Setting, target: '/system/config' },
@@ -124,7 +124,7 @@ const navIndex: NavIndexItem[] = [
   // 设备/点位批量导入已合并为同一页（页签「批量导入」），旧叫法保留为别名避免老习惯搜不到
   { id: 'nav-devices-batch-import', title: '批量导入', alias: '批量接入 设备批量导入 点位批量导入 CSV 批量导入 导入设备 导入点位', icon: Upload, target: '/devices?tab=batch-import' },
   // 部署向导不再长期占页签：首次未完成接入时页头有主入口，完成后从运行参数重放
-  { id: 'nav-config-wizard', title: '部署向导', alias: '首次接入 快速接入 重新运行向导', icon: MagicStick, target: '/system/config?tab=runtime-config&tool=wizard' },
+  { id: 'nav-config-wizard', title: '部署向导', alias: '首次接入 重新运行向导', icon: MagicStick, target: '/system/config?tab=runtime-config&tool=wizard' },
 ]
 
 /** 侧栏搜索索引消费入口。 */

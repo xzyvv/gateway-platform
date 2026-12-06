@@ -68,7 +68,7 @@ exports[`路由元数据 > meta 快照：路径 → 标题 / 管理员标记 / �
   {
     "lazy": false,
     "path": "/devices/quick-setup",
-    "redirect": "/system/config?tab=wizard",
+    "redirect": "/system/config?tab=quick-setup",
     "requireAdmin": false,
     "title": null,
   },
@@ -146,7 +146,7 @@ exports[`路由元数据 > meta 快照：路径 → 标题 / 管理员标记 / �
     "lazy": true,
     "path": "/system/config",
     "redirect": null,
-    "requireAdmin": true,
+    "requireAdmin": false,
     "title": "配置管理",
   },
   {

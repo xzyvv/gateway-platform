@@ -18,10 +18,12 @@ const mocks = vi.hoisted(() => ({
   getConfig: vi.fn(),
   postConfig: vi.fn(),
   createDevice: vi.fn(),
+  listDevices: vi.fn(),
   listTemplates: vi.fn(),
   saveTemplate: vi.fn(),
   listPoints: vi.fn(),
   createPoint: vi.fn(),
+  batchEditPoints: vi.fn(),
   readPointNow: vi.fn(),
   push: vi.fn(),
   showToast: vi.fn(),
@@ -38,6 +40,7 @@ vi.mock('@/api/uplink/config', () => ({
 }))
 vi.mock('@/api/acquisition/devices', () => ({
   createDevice: (...args: unknown[]) => mocks.createDevice(...args),
+  listDevices: (...args: unknown[]) => mocks.listDevices(...args),
 }))
 vi.mock('@/api/acquisition/templates', () => ({
   listTemplates: (...args: unknown[]) => mocks.listTemplates(...args),
@@ -46,6 +49,7 @@ vi.mock('@/api/acquisition/templates', () => ({
 vi.mock('@/api/acquisition/points', () => ({
   listPoints: (...args: unknown[]) => mocks.listPoints(...args),
   createPoint: (...args: unknown[]) => mocks.createPoint(...args),
+  batchEditPoints: (...args: unknown[]) => mocks.batchEditPoints(...args),
   readPointNow: (...args: unknown[]) => mocks.readPointNow(...args),
 }))
 vi.mock('@/composables/core/useErrorDisplay', () => ({
@@ -184,6 +188,8 @@ beforeEach(() => {
   mocks.listTemplates.mockResolvedValue([
     { name: '三相电表', protocol: 'modbus_rtu', default_interval: 5, points: [{ name: '电压' }] },
   ])
+  mocks.listDevices.mockResolvedValue([])
+  mocks.batchEditPoints.mockResolvedValue({ status: 'ok', added: 0, updated: 0, deleted: 0 })
   mocks.saveTemplate.mockResolvedValue({ status: 'ok' })
   mocks.createDevice.mockImplementation(async (payload: Record<string, unknown>) => ({ ...payload }))
   mocks.listPoints.mockImplementation(async () => structuredClone(pointsState))
@@ -357,6 +363,29 @@ describe('Wizard.vue — 设备、模板与点位步骤', () => {
     expect(wrapper.findComponent(WizardStepDevice).props('deviceForm')).toMatchObject({ template: '新电表模板' })
   })
 
+  it('可选择已有设备直接加载其点位，不调用创建设备接口', async () => {
+    const existing = {
+      id: 'dev-old', name: '旧电表', bus: 'COM1', protocol: 'modbus_rtu', address: '2', slave_id: 2,
+    }
+    pointsState = [structuredClone(savedPoint)]
+    mocks.listDevices.mockResolvedValue([existing])
+    const wrapper = await reachDeviceStep()
+
+    const deviceStep = wrapper.findComponent(WizardStepDevice)
+    const source = deviceStep.findAll('input[type="radio"]').find((input) => input.attributes('value') === 'existing')
+    await source!.setValue(true)
+    await settle()
+    deviceStep.findComponent(ElSelect).vm.$emit('update:modelValue', 'dev-old')
+    await settle()
+    await click(wrapper, '下一步')
+
+    expect(mocks.createDevice).not.toHaveBeenCalled()
+    expect(mocks.listPoints).toHaveBeenCalledWith('dev-old')
+    expect(wrapper.text()).toContain('步骤 3: 配置点位')
+    expect(wrapper.findComponent(WizardStepPoints).props('deviceId')).toBe('dev-old')
+    expect(wrapper.findComponent(WizardStepPoints).props('points')).toHaveLength(1)
+  })
+
   it('没有点位禁止进入上行；新增点位失败显示原因并继续停留', async () => {
     // 现场风险：零点位进入验证只能假成功；新增失败也不能把本地未保存项当成已有点位。
     mocks.createPoint.mockRejectedValue(new Error('寄存器地址重复'))
@@ -484,7 +513,7 @@ describe('Wizard.vue — 上行、验证与完整成功链路', () => {
     expect(wrapper.text()).toContain('1 个点位全部读取成功')
     expect(button(wrapper, '完成').attributes('disabled')).toBeUndefined()
     await click(wrapper, '完成')
-    expect(mocks.success).toHaveBeenCalledWith('部署向导完成：总线、设备、点位与上行通道均已写入网关')
+    expect(mocks.success).toHaveBeenCalledWith('接入流程完成：设备与点位已就绪，可到设备清单继续观察采集状态')
     expect(mocks.push).toHaveBeenCalledWith('/devices?tab=devices')
   })
 })

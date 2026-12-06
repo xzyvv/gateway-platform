@@ -197,7 +197,7 @@ const {
   commsStats, commsQualityType, commsQualityText,
   protocolLabel, protocolOptions, protocolAddressPlaceholder,
   rowClass,
-  loadDevices, batchCheck, addDevice, addDeviceWithTemplate, editDevice, onDialogOpen,
+  loadDevices, loadBuses, batchCheck, addDevice, addDeviceWithTemplate, editDevice, onDialogOpen,
   testDeviceConn, saveDevice, removeDevice, onDiscoverAdd,
   saveDeviceField,
 } = useDevices()
@@ -217,7 +217,7 @@ const busSelectOptions = computed<BusOption[]>(() =>
 /** 设备表单在弹窗（窄屏）与检查器（宽屏）间共用同一份模型与选项 */
 provide(deviceFormContextKey, {
   form, formRef, rules, templates, templatesLoading, templateLoadError,
-  busSelectOptions, busesLoading, busLoadError,
+  busSelectOptions, busesLoading, busLoadError, reloadBuses: loadBuses,
   protocolLabel, protocolAddressPlaceholder, applyTemplateProtocol,
 })
 

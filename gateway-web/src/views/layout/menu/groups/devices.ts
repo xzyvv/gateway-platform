@@ -15,7 +15,9 @@ export const devicesGroup: MenuGroup = {
   name: '设备',
   icon: Cpu,
   items: [
-    { title: '快速接入', path: '/devices/quick-setup', icon: MagicStick, description: '跳转到配置管理的部署向导（总线、设备、点位三步接入）' },
+    // 保留纯路径作为 el-menu index：点击后由路由重定向到 ?tab=quick-setup，
+    // 侧栏 activeMenu 对该页签做专门映射，避免与「系统 › 配置管理」抢高亮。
+    { title: '快速接入', path: '/devices/quick-setup', accessPath: '/system/config?tab=quick-setup', icon: MagicStick, description: '总线、设备、点位连续接入（无总线配置权限时可选用已有总线）' },
     { title: '设备管理', path: '/devices', icon: Cpu },
   ],
 }
