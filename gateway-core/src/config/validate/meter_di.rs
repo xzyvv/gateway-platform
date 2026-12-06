@@ -193,7 +193,7 @@ pub fn find_increased_data_id_conflicts(
         }
         let contributed = before_by_id
             .get(point.id.as_str())
-            .map_or(true, |old| meter_addressing_changed(old, point));
+            .is_none_or(|old| meter_addressing_changed(old, point));
         if !contributed {
             continue;
         }
