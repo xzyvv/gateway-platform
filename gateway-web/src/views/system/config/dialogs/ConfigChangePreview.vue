@@ -103,9 +103,9 @@ async function previewDiff() {
       // 取「后端标记」与「字段列表非空」的并集，避免任一字段不可信时退回"无变更"
       hasChanges.value = raw.has_changes === true || raw.changed_fields.length > 0
     }
-  } catch {
-    // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示
-    ElMessage.error('配置变更预览失败，请稍后重试')
+  } catch (e) {
+    // 预览接口失败同样需要保留动作语境；GET 已全局提示时由 errorAction 去重。
+    ElMessage.errorAction(e, '配置变更预览失败')
   } finally {
     diffLoading.value = false
     hasLoaded.value = true

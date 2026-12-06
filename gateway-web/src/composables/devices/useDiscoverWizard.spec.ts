@@ -34,7 +34,10 @@ vi.mock('@/api/protocolTools/slaveScan', () => ({
   scanBus,
   respondedSlaves: (list: Array<{ responded: boolean }>) => list.filter((r) => r.responded),
 }))
-vi.mock('@/utils/error/errorHandler', () => ({ extractErrorReason }))
+vi.mock('@/utils/error/errorHandler', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('@/utils/error/errorHandler')>()),
+  extractErrorReason,
+}))
 
 import { useDiscoverWizard } from './useDiscoverWizard'
 

@@ -85,6 +85,87 @@ fn duplicate_point_address_is_error() {
     );
 }
 
+fn meter_config(protocol: &str, data_ids: &[&str]) -> GatewayConfig {
+    let mut cfg = base();
+    cfg.buses[0].protocol = protocol.to_string();
+    cfg.devices.as_mut().expect("devices")[0].protocol = protocol.to_string();
+    cfg.points = data_ids
+        .iter()
+        .enumerate()
+        .map(|(i, data_id)| {
+            let mut p = point(&format!("m{i}"), "/dev/ttyS1", "123456789012");
+            p.device_id = Some("d1".to_string());
+            p.protocol = protocol.to_string();
+            p.data_id = if data_id.is_empty() {
+                None
+            } else {
+                Some((*data_id).to_string())
+            };
+            p
+        })
+        .collect();
+    cfg
+}
+
+fn address_duplicate_codes(cfg: &GatewayConfig) -> Vec<&str> {
+    cfg.validate_report()
+        .into_iter()
+        .filter(|issue| issue.code == "point_addr_dup" || issue.code == "point_data_id_dup")
+        .map(|issue| issue.code)
+        .collect()
+}
+
+#[test]
+fn meter_points_with_same_device_address_but_different_di_are_not_duplicates() {
+    let cfg = meter_config("dlt645", &["00010000", "00020000"]);
+    assert!(address_duplicate_codes(&cfg).is_empty());
+
+    let cfg = meter_config("cjt188", &["901F", "9020"]);
+    assert!(address_duplicate_codes(&cfg).is_empty());
+}
+
+#[test]
+fn meter_duplicate_di_is_reported_on_data_id_with_normalized_comparison() {
+    let cfg = meter_config("dlt645", &["0x00 01 ab cd", "0001ABCD"]);
+    let report = cfg.validate_report();
+    let issue = report
+        .iter()
+        .find(|issue| issue.code == "point_data_id_dup")
+        .expect("应报告 DI 重复");
+    assert_eq!(issue.field, "points[m1].data_id");
+    assert!(issue.message.contains("m0"), "message: {}", issue.message);
+    assert!(
+        !report.iter().any(|issue| issue.code == "point_addr_dup"),
+        "表计通信地址相同不应再报 address 重复"
+    );
+}
+
+#[test]
+fn meter_same_di_on_different_device_or_protocol_is_not_duplicate() {
+    let mut cfg = meter_config("dlt645", &["00010000", "00010000"]);
+    cfg.points[1].device_id = Some("d2".to_string());
+    assert!(address_duplicate_codes(&cfg).is_empty());
+
+    let mut cfg = meter_config("dlt645", &["00010000", "00010000"]);
+    cfg.points[1].protocol = "cjt188".to_string();
+    assert!(address_duplicate_codes(&cfg).is_empty());
+
+    // 未绑定 device_id 的历史点位按通信地址识别物理表计。
+    let mut cfg = meter_config("dlt645", &["00010000", "00010000"]);
+    cfg.points.iter_mut().for_each(|p| p.device_id = None);
+    cfg.points[1].address = "987654321098".to_string();
+    assert!(address_duplicate_codes(&cfg).is_empty());
+
+    cfg.points[1].address = cfg.points[0].address.clone();
+    assert_eq!(address_duplicate_codes(&cfg), vec!["point_data_id_dup"]);
+}
+
+#[test]
+fn meter_missing_data_id_does_not_fallback_to_device_address_duplicate() {
+    let cfg = meter_config("dlt645", &["", " "]);
+    assert!(address_duplicate_codes(&cfg).is_empty());
+}
+
 #[test]
 fn dangling_bus_reference_is_error() {
     let mut cfg = base();

@@ -15,7 +15,6 @@ import { getConfig } from '@/api/uplink/config'
 import { appendQuickBus } from '@/composables/devices/useDevices/options'
 import type { BusConfig } from '@/api/types'
 import type { NewBusForm } from './types'
-import { extractErrorReason } from '@/utils/error/errorHandler'
 
 export function useBusStep() {
   const { showToast } = useErrorDisplay()
@@ -67,7 +66,7 @@ export function useBusStep() {
       await loadBuses()
       ElMessage.success(`已新增总线 ${port}`)
     } catch (e) {
-      ElMessage.error(extractErrorReason(e, '新增总线失败'))
+      ElMessage.errorAction(e, '新增总线失败')
     } finally {
       addingBus.value = false
     }

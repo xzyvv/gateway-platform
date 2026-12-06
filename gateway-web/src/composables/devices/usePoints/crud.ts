@@ -4,7 +4,7 @@ import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useNotificationsStore } from '@/stores/notifications'
 import { confirmDelete, confirmAction } from '@/utils/ui/confirm'
 import { deletePoint, restorePoint, updatePoint } from '@/api/acquisition/points'
-import { extractErrorMessage, extractErrorReason, failureMessage } from '@/utils/error/errorHandler'
+import { extractErrorReason } from '@/utils/error/errorHandler'
 import { runConcurrent } from '@/utils/config/concurrency'
 import type { PointConfig } from '@/api/types'
 import { clampInterval } from './validation'
@@ -66,7 +66,7 @@ export function createPointCrud(state: PointsState, loadPoints: () => Promise<vo
       loadPoints()
     } catch (e) {
       // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示
-      ElMessage.error(failureMessage('删除点位', e))
+      ElMessage.errorAction(e, '删除点位失败')
     }
   }
 
@@ -208,7 +208,7 @@ export function createPointCrud(state: PointsState, loadPoints: () => Promise<vo
       return true
     } catch (e) {
       // PUT 属于写操作：全局拦截器只留痕不弹窗，必须由这里给出可见提示
-      ElMessage.error(`点位 ${row.id} 的写入白名单切换失败（${extractErrorMessage(e, '未知原因')}），开关保持原状`)
+      ElMessage.errorAction(e, `点位 ${row.id} 的写入白名单切换失败`, '开关保持原状')
       return false
     }
   }
@@ -243,7 +243,7 @@ export function createPointCrud(state: PointsState, loadPoints: () => Promise<vo
       return true
     } catch (e) {
       // 写操作失败全局静默（仅留痕），必须在这里给出可见提示，否则用户以为改成功了
-      ElMessage.error(`点位 ${row.id} 的${fieldName}保存失败（${extractErrorMessage(e, '未知原因')}），已保留原值`)
+      ElMessage.errorAction(e, `点位 ${row.id} 的${fieldName}保存失败`, '已保留原值')
       return false
     }
   }

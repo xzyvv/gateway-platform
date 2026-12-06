@@ -79,6 +79,7 @@ pub(crate) async fn diagnostics_logs_ws(
                 status: axum::http::StatusCode::SERVICE_UNAVAILABLE,
                 code: codes::REALTIME_LIMIT,
                 message: "too many diagnostics log websocket connections".to_string(),
+                details: None,
             }
             .into_response();
         }
@@ -337,6 +338,7 @@ pub(crate) async fn realtime_ws(
                 status: axum::http::StatusCode::SERVICE_UNAVAILABLE,
                 code: codes::REALTIME_LIMIT,
                 message: "too many realtime websocket connections".to_string(),
+                details: None,
             }
             .into_response();
         }

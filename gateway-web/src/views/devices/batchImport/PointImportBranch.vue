@@ -311,8 +311,8 @@ async function doImportPoints() {
     pointImportDone.value = true
     emit('imported', payload.length)
     ElMessage.success(`成功导入 ${payload.length} 个点位`)
-  } catch {
-    ElMessage.error('导入失败，请检查数据后重试')
+  } catch (e) {
+    ElMessage.errorAction(e, '导入失败', '请检查数据后重试')
   } finally {
     pointImporting.value = false
   }

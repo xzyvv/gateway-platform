@@ -10,7 +10,6 @@ import { ElNotification, ElButton } from 'element-plus'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { confirmDelete } from '@/utils/ui/confirm'
 import { createDevice, updateDevice, deleteDevice } from '@/api/acquisition/devices'
-import { failureMessage } from '@/utils/error/errorHandler'
 import type { DeviceConfig } from '@/api/types'
 import type { DeviceCrudDeps, DeviceInlinePatch, DeviceSnapshot, DeviceState } from './types'
 
@@ -160,7 +159,7 @@ export function createDeviceCrud(state: DeviceState, deps: DeviceCrudDeps) {
     } catch (e) {
       // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示。
       // 必须带上后端原因：只写「请稍后重试」会让配额超限/无写权限这类可纠正错误无从下手
-      ElMessage.error(failureMessage(editing.value ? '更新设备' : '创建设备', e))
+      ElMessage.errorAction(e, editing.value ? '更新设备失败' : '创建设备失败')
       return null
     } finally {
       if (!state.isUnmounted()) state.saving.value = false
@@ -209,9 +208,9 @@ export function createDeviceCrud(state: DeviceState, deps: DeviceCrudDeps) {
       await createDevice(s as unknown as DeviceConfig)
       ElMessage.success(`设备 ${s.id} 已恢复`)
       deps.loadDevices()
-    } catch {
-      // 最常见原因是同 ID 设已被重建，createDevice 唯一性校验失败
-      ElMessage.error(`恢复设备 ${s.id} 失败（同 ID 设备可能已重建），请手动处理`)
+    } catch (e) {
+      // 最常见原因是同 ID 设备已被重建，createDevice 唯一性校验失败
+      ElMessage.errorAction(e, `恢复设备 ${s.id} 失败`, '同 ID 设备可能已重建，请手动处理')
     }
   }
 
@@ -249,7 +248,7 @@ export function createDeviceCrud(state: DeviceState, deps: DeviceCrudDeps) {
       deps.loadDevices()
     } catch (e) {
       // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示
-      ElMessage.error(failureMessage('删除设备', e))
+      ElMessage.errorAction(e, '删除设备失败')
     }
   }
 

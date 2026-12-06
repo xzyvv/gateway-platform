@@ -2,7 +2,7 @@ import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { confirmAction } from '@/utils/ui/confirm'
-import { failureMessage } from '@/utils/error/errorHandler'
+import { extractErrorMessage } from '@/utils/error/errorHandler'
 import { registerDirtyGuard } from '@/utils/storage/dirtyGuard'
 import {
   postConfig,
@@ -301,7 +301,7 @@ export function useConfigActions() {
       try {
         issues = await validateConfig(config)
       } catch (e) {
-        ElMessage.error(`${failureMessage('配置校验', e)}；已取消保存`)
+        ElMessage.errorAction(e, '配置校验失败', '已取消保存')
         return
       }
       if (isUnmounted()) return
@@ -350,14 +350,14 @@ export function useConfigActions() {
       } catch (e) {
         // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示。
         // 保存失败的常见原因（配额超限 / 配置校验未过 / 磁盘只读）必须透出来
-        const msg = failureMessage('保存配置', e)
+        const reason = extractErrorMessage(e, '')
         // 后端写回顺序是「先落盘、后热重载」：落盘失败时内存/运行态/磁盘都还是旧配置，
         // 提示「配置未被修改」是准确的。唯一例外是「落盘成功但热重载被拒且回滚也失败」，
         // 此时磁盘上已是新配置、重启后会生效，必须说清楚，否则现场会反复重试。
-        if (msg.includes('disk holds the new config')) {
-          ElMessage.error(`${msg}；磁盘已写入新配置但当场未生效，重启网关后将按新配置运行`)
+        if (reason.includes('disk holds the new config')) {
+          ElMessage.errorAction(e, '保存配置失败', '磁盘已写入新配置但当场未生效，重启网关后将按新配置运行')
         } else {
-          ElMessage.error(`${msg}；配置未被修改`)
+          ElMessage.errorAction(e, '保存配置失败', '配置未被修改')
         }
       }
     } finally {
@@ -382,7 +382,7 @@ export function useConfigActions() {
       loadConfig()
     } catch (e) {
       // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示
-      ElMessage.error(failureMessage('热重载配置', e))
+      ElMessage.errorAction(e, '热重载配置失败')
     } finally {
       if (!isUnmounted()) reloading.value = false
     }

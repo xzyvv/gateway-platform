@@ -152,7 +152,7 @@ describe('useBusStep — 新增总线', () => {
 
     await addBus()
 
-    expect(msg.error).toHaveBeenCalledWith('无写入权限')
+    expect(msg.error).toHaveBeenCalledWith('新增总线失败：无写入权限')
     expect(addingBus.value).toBe(false)
   })
 

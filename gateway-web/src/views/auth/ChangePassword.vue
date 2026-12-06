@@ -175,7 +175,7 @@ async function handleSubmit() {
       ElMessage.warning('当前密码错误')
     } else {
       // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示
-      ElMessage.error('密码修改失败，请稍后重试')
+      ElMessage.errorAction(e, '密码修改失败')
     }
   } finally {
     loading.value = false

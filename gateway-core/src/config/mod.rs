@@ -69,8 +69,12 @@ pub use store::{
 pub use telemetry::TelemetryConfig;
 pub use template::{DeviceTemplate, TemplateManager};
 pub use unit::{is_recommended as is_recommended_unit, validate_unit, RECOMMENDED_UNITS};
+pub use validate::{
+    find_data_id_conflict, find_increased_data_id_conflicts, increased_data_id_keys,
+    meter_addressing_changed, normalize_meter_data_id, MeterDataIdConflict, DATA_TYPE_NAMES,
+    POINT_DATA_ID_DUP, VALID_BYTE_ORDERS,
+};
 pub(crate) use validate::{uses_numeric_decode, validate_protocol};
-pub use validate::{DATA_TYPE_NAMES, VALID_BYTE_ORDERS};
 pub use virtual_point::VirtualPoint;
 pub use web::{
     default_realtime_max_subscribers, UserRole, WebConfig, WebUser, REALTIME_MAX_SUBSCRIBERS_MAX,

@@ -114,9 +114,9 @@ export function useUplinkConfig() {
         message: '上行模板配置已生效，下次发包起使用新格式',
         duration: 2500,
       })
-    } catch {
+    } catch (e) {
       // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示
-      ElMessage.error('保存上行模板配置失败，请稍后重试')
+      ElMessage.errorAction(e, '保存上行模板配置失败')
     } finally {
       saving.value = false
     }
@@ -173,7 +173,7 @@ export function useUplinkConfig() {
         ElMessage.warning('JSON 解析失败：' + err.message)
       } else {
         // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示
-        ElMessage.error('导入模板失败，请稍后重试')
+        ElMessage.errorAction(err, '导入模板失败')
       }
     } finally {
       target.value = ''

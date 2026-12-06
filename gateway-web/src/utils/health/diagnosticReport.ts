@@ -413,6 +413,8 @@ export interface DiagnosticTicket {
   code?: number
   duration?: number
   traceId?: string
+  /** 无后端 traceId 时的前端请求关联键 */
+  requestKey?: string
   error?: string
   /** 出错时所在页面路径 */
   page?: string
@@ -427,6 +429,7 @@ export function buildDiagnosticText(t: DiagnosticTicket): string {
   if (t.code !== undefined) lines.push(`错误码: ${t.code}`)
   if (t.duration !== undefined) lines.push(`耗时: ${t.duration}ms`)
   if (t.traceId) lines.push(`traceId: ${t.traceId}`)
+  if (t.requestKey) lines.push(`请求关联: ${t.requestKey}`)
   if (t.error) lines.push(`错误: ${t.error}`)
   if (t.page) lines.push(`页面: ${t.page}`)
   lines.push(t.traceId ? '（报障时请附上 traceId，研发可据此定位网关日志）' : '（请附上本段信息以便研发定位）')

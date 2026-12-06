@@ -169,7 +169,6 @@ import { buildGeneratedPointPayloads } from '@/composables/devices/usePoints/gen
 import { useDialogVisible } from '@/composables/core/useDialogVisible'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
 import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
-import { extractErrorReason } from '@/utils/error/errorHandler'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean
@@ -277,7 +276,9 @@ function receiptsFromBackend(
       id: item.id,
       mode: item.action === 'delete' ? 'delete' : item.action,
       status: item.status === 'accepted' ? 'pending' : 'mismatch',
-      message: item.status === 'accepted' ? item.reason : `${item.reason}（${item.reason_code}）`,
+      message: item.status === 'accepted'
+        ? item.reason
+        : `${item.reason}（${item.reason_code}${item.conflict_with ? `，冲突点位：${item.conflict_with}` : ''}）`,
     })
   }
   return receipts
@@ -543,6 +544,16 @@ async function submit(): Promise<void> {
       if (disposed) return
       existingPoints.value = latest.points
       const receipts = verifyAppliedRows(rows.value, payload, latest.points)
+      // 重新读取只能核对“接受项是否落盘”，不能覆盖后端拒绝原因。
+      // DI 冲突等逐项回执必须继续显示 reason_code 和 conflict_with。
+      const backendReceipts = receiptsFromBackend(rows.value, result.results)
+      for (const receipt of receipts) {
+        const backend = backendReceipts.get(receipt.key)
+        if (backend?.status === 'mismatch') {
+          receipt.status = 'mismatch'
+          receipt.message = backend.message
+        }
+      }
       rowReceipts.value = new Map(receipts.map((receipt) => [receipt.key, receipt]))
       verificationMismatch.value = receipts.some((receipt) => receipt.status === 'mismatch')
       verificationState.value = 'done'
@@ -550,7 +561,7 @@ async function submit(): Promise<void> {
       if (!disposed) verificationState.value = 'unavailable'
     }
   } catch (error) {
-    if (!disposed) ElMessage.error(extractErrorReason(error, '批量提交失败，编辑内容已保留'))
+    if (!disposed) ElMessage.errorAction(error, '批量提交失败', '编辑内容已保留')
   } finally {
     if (!disposed) submitting.value = false
   }

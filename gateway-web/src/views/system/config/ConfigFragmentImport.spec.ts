@@ -189,7 +189,7 @@ describe('ConfigFragmentImport 片段导入', () => {
     await button(wrapper, '开始校验').trigger('click')
     await settle()
 
-    expect(ElMessage.error).toHaveBeenCalledWith('校验失败：validate 500')
+    expect(ElMessage.error).toHaveBeenCalledWith('配置片段校验失败：validate 500')
     expect(wrapper.findAllComponents(DataTable)).toHaveLength(0)
   })
 

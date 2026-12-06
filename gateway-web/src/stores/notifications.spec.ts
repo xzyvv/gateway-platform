@@ -2,6 +2,10 @@ import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { setActivePinia, createPinia } from 'pinia'
 import { ElMessage, ElNotification } from 'element-plus'
 import { useNotificationsStore } from './notifications'
+import {
+  getErrorNotificationContext,
+  setErrorNotificationContext,
+} from '@/utils/error/errorHandler'
 
 vi.mock('element-plus', () => ({
   ElMessage: vi.fn(),
@@ -104,6 +108,102 @@ describe('notifications store — 3 秒去重', () => {
     // 通知中心仍可见，便于事后排查
     expect(store.items).toHaveLength(1)
     expect(store.items[0]!.message).toBe('保存失败')
+  })
+
+  it('成功/信息回执不计入异常未读，错误和警告仍计入', () => {
+    const store = useNotificationsStore()
+    store.success('保存成功', { silent: true })
+    store.info('已复制', { silent: true })
+    expect(store.unreadCount).toBe(0)
+
+    store.warning('部分失败', { silent: true })
+    store.error('请求失败', { silent: true })
+    expect(store.unreadCount).toBe(2)
+
+    store.markAllRead()
+    expect(store.unreadCount).toBe(0)
+  })
+
+  it('容量满时优先淘汰最旧成功回执，不淘汰错误/警告', () => {
+    const store = useNotificationsStore()
+    store.error('需要保留的错误', { silent: true })
+    for (let i = 0; i < 49; i++) store.success(`success-${i}`, { silent: true })
+    expect(store.items).toHaveLength(50)
+
+    store.success('new-success', { silent: true })
+    expect(store.items).toHaveLength(50)
+    expect(store.items.some((n) => n.message === '需要保留的错误')).toBe(true)
+    // 错误虽更早，但容量策略先淘汰最旧回执 success-0，保留错误与其余回执。
+    expect(store.items.some((n) => n.message === 'success-0')).toBe(false)
+    expect(store.items.some((n) => n.message === 'success-48')).toBe(true)
+    expect(store.items[0]!.message).toBe('new-success')
+  })
+
+  it('50 条全是异常时不为新的普通回执淘汰异常', () => {
+    const store = useNotificationsStore()
+    for (let i = 0; i < 50; i++) store.error(`error-${i}`, { silent: true })
+
+    const rejected = store.success('不应挤掉异常', { silent: true })
+
+    expect(store.items).toHaveLength(50)
+    expect(store.items.some((n) => n.message === '不应挤掉异常')).toBe(false)
+    expect(store.items.some((n) => n.message === 'error-49')).toBe(true)
+    expect(rejected.message).toBe('不应挤掉异常')
+  })
+
+  it('同一 Error 的动作补记合并到原通知，保留 code/traceId/requestKey', () => {
+    const store = useNotificationsStore()
+    const error = new Error('设备忙')
+    setErrorNotificationContext(error, {
+      requestKey: 'POST:/api/points:1',
+      code: 500,
+      traceId: 'trace-1',
+      message: '设备忙',
+    })
+
+    const http = store.error('设备忙', { silent: true, error })
+    expect(getErrorNotificationContext(error)?.notificationId).toBe(http.id)
+
+    store.error('设备忙', {
+      silent: true,
+      title: '删除点位失败：设备忙',
+      error,
+    })
+
+    expect(store.items).toHaveLength(1)
+    expect(store.items[0]).toMatchObject({
+      id: http.id,
+      title: '删除点位失败：设备忙',
+      code: 500,
+      traceId: 'trace-1',
+      requestKey: 'POST:/api/points:1',
+    })
+  })
+
+  it('同文案去重的普通补记不会用另一请求的元数据覆盖已有 code/traceId', () => {
+    const store = useNotificationsStore()
+    const first = store.error('设备忙', {
+      silent: true,
+      code: 5101,
+      traceId: 'trace-first',
+      requestKey: 'POST:/api/points:first',
+    })
+    const otherError = new Error('设备忙')
+    setErrorNotificationContext(otherError, {
+      code: 500,
+      traceId: 'trace-other',
+      requestKey: 'POST:/api/points:other',
+    })
+
+    store.error('设备忙', { silent: true, error: otherError })
+
+    expect(store.items).toHaveLength(1)
+    expect(store.items[0]).toMatchObject({
+      id: first.id,
+      code: 5101,
+      traceId: 'trace-first',
+      requestKey: 'POST:/api/points:first',
+    })
   })
 
   it('记录完整来源地址（pathname + search + hash），供通知中心恢复现场', () => {

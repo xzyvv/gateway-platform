@@ -103,9 +103,9 @@ async function doCopy() {
     visible.value = false
     copySource.value = ''
     emit('copied')
-  } catch {
+  } catch (e) {
     // 源设备点位加载或复制流程失败：GET 由全局提示，写操作需在此给出动作语境
-    ElMessage.error('复制点位失败，请检查源设备与目标设备状态')
+    ElMessage.errorAction(e, '复制点位失败', '请检查源设备与目标设备状态')
   } finally {
     if (!isUnmounted()) copying.value = false
   }

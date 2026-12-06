@@ -259,6 +259,12 @@ pub async fn create_point(
         write_min: payload.write_min,
         write_max: payload.write_max,
     };
+    let expanded = crate::web::config_apply::expand_points(&state, &cfg);
+    if let Some(conflict) = gateway_core::config::find_data_id_conflict(&expanded, &point, None) {
+        return Err(crate::web::config_apply::data_id_conflict_error(&[
+            conflict,
+        ]));
+    }
     cfg.points.push(point.clone());
     apply_reload(&state, &old, cfg).await?;
     state.platform.audit.log(
@@ -377,6 +383,22 @@ pub async fn update_point(
     });
     if found.is_none() {
         return Ok(ApiResponse::err(codes::NOT_FOUND, "point not found"));
+    }
+    let expanded = crate::web::config_apply::expand_points(&state, &cfg);
+    if let Some(updated) = cfg.points.iter().find(|p| p.id == id) {
+        let original = old.points.iter().find(|p| p.id == id);
+        let addressing_changed = original.map_or(true, |before| {
+            gateway_core::config::meter_addressing_changed(before, updated)
+        });
+        if addressing_changed {
+            if let Some(conflict) =
+                gateway_core::config::find_data_id_conflict(&expanded, updated, Some(&id))
+            {
+                return Err(crate::web::config_apply::data_id_conflict_error(&[
+                    conflict,
+                ]));
+            }
+        }
     }
     apply_reload(&state, &old, cfg).await?;
     state

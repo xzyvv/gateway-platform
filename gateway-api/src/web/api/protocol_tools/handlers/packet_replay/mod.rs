@@ -137,6 +137,7 @@ fn forbidden_owner() -> crate::web::types::ApiError {
         status: axum::http::StatusCode::FORBIDDEN,
         code: crate::web::error_codes::API_KEY_SCOPE,
         message: "只能管理自己保存的回放会话".to_string(),
+        details: None,
     }
 }
 

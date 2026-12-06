@@ -303,9 +303,9 @@ async function remove(k: ApiKey) {
     await deleteApiKey(k.id)
     ElMessage.success('已删除')
     load()
-  } catch {
+  } catch (e) {
     // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示
-    ElMessage.error('删除 API Key 失败，请稍后重试')
+    ElMessage.errorAction(e, '删除 API Key 失败')
   }
 }
 

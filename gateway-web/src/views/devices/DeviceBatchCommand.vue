@@ -305,10 +305,6 @@ const canProceedTargets = computed(() =>
   && targets.value.length > 0,
 )
 
-function errMessage(e: unknown): string {
-  return extractErrorMessage(e)
-}
-
 let loadSeq = 0
 
 async function load() {
@@ -491,7 +487,7 @@ async function execute() {
     history.value.unshift(rec)
     history.value = history.value.slice(0, 20)
   } catch (e) {
-    ElMessage.error(`执行失败：${errMessage(e)}`)
+    ElMessage.errorAction(e, '批量命令执行失败')
     // 执行失败回退到确认页，方便核对参数后重试
     step.value = 2
   } finally {

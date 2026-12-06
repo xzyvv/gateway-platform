@@ -8,7 +8,6 @@
 import { reactive, ref } from 'vue'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { appendQuickBus, type QuickBusInput } from './options'
-import { extractErrorReason } from '@/utils/error/errorHandler'
 
 export function useQuickBusCreate(existingPorts: () => string[]) {
   const showQuickBus = ref(false)
@@ -50,7 +49,7 @@ export function useQuickBusCreate(existingPorts: () => string[]) {
       ElMessage.success(`已新增总线 ${port}，其余串口参数使用工业默认值`)
       return port
     } catch (e) {
-      ElMessage.error(extractErrorReason(e, '新增总线失败'))
+      ElMessage.errorAction(e, '新增总线失败')
       return ''
     } finally {
       addingBus.value = false

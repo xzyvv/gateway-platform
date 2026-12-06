@@ -1,104 +1,141 @@
-import { describe, it, expect, vi } from 'vitest'
-import { createRouter, createMemoryHistory } from 'vue-router'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-/** router.onError 兜底测试
- *
- * 直接构造一个 createRouter 实例，传入同样的 onError 逻辑（与 src/router/index.ts 一致），
- * 验证错误识别与跳转行为。完整路由 index.ts 集成测试在浏览器/E2E 层做。
- */
-
-const mockReportPageError = vi.fn()
-vi.mock('../composables/core/useErrorReporter', () => ({
-  reportPageError: (...args: unknown[]) => mockReportPageError(...args),
+const { recordNotification, logError } = vi.hoisted(() => ({
+  recordNotification: vi.fn(),
+  logError: vi.fn(),
 }))
 
-/** 测试用精简 handler 签名：只声明 onError 逻辑实际用到的字段 */
-type ErrorHandler = (err: Error, to?: { name?: unknown; fullPath?: string }) => void
+vi.mock('@/utils/ui/feedbackMessage', () => ({
+  recordSystemNotification: (...args: unknown[]) => recordNotification(...args),
+}))
 
-// 从 index.ts 复制 onError 逻辑（避免模块副作用影响其他测试）；返回注册的 handler 供测试直接触发
-function installOnError(router: ReturnType<typeof createRouter>): ErrorHandler {
-  const handler: ErrorHandler = (err, to) => {
-    const msg = err && (err as Error).message ? (err as Error).message : String(err)
-    const isChunkOrImportError =
-      /Loading chunk \d+ failed|ChunkLoadError|Failed to fetch dynamically imported module|Importing a module script failed/i.test(
-        msg,
-      )
-    if (!isChunkOrImportError) {
-      console.error('[router.onError]', err)
-      return
-    }
-    if (to?.name === 'LoadFailed') return
-    router.replace({
+vi.mock('../utils/logger', () => ({
+  logError: (...args: unknown[]) => logError(...args),
+}))
+
+import {
+  createRouteErrorHandler,
+  isChunkOrImportError,
+  resetRouteErrorRecoveryForTest,
+  showStaticLoadFailedRecovery,
+} from './routeErrorHandler'
+
+function setup() {
+  const replace = vi.fn().mockResolvedValue(undefined)
+  const hardReload = vi.fn()
+  const showRecovery = vi.fn()
+  const report = vi.fn()
+  const handler = createRouteErrorHandler({
+    router: { replace },
+    currentPath: () => '/devices?device=d1',
+    hardReload,
+    showRecovery,
+    report,
+  })
+  return { handler, replace, hardReload, showRecovery, report }
+}
+
+describe('router.onError 真实处理器', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    resetRouteErrorRecoveryForTest()
+    document.getElementById('gateway-static-load-failed')?.remove()
+  })
+
+  it('普通 chunk 错误跳转 /load-failed，保留 from 并留痕/上报', () => {
+    const { handler, replace, showRecovery, report } = setup()
+    const err = new Error('Loading chunk 5 failed. (error: /assets/Page-xyz.js)')
+
+    handler(err, { name: 'Devices', fullPath: '/devices?device=d1' })
+
+    expect(replace).toHaveBeenCalledWith({
       name: 'LoadFailed',
-      query: { from: to?.fullPath ?? '' },
-    }).catch(() => {})
-    mockReportPageError({
-      boundary: 'route-load',
-      name: to?.fullPath ?? 'unknown',
-      error: err,
-      route: to?.fullPath,
-      info: { kind: 'dynamic-import' },
+      query: { from: '/devices?device=d1' },
     })
-  }
-  router.onError(handler)
-  return handler
-}
-
-// 记录 makeRouter 时经公开 API router.onError 注册的 handler，供测试直接触发
-let installedHandler: ErrorHandler | null = null
-
-function makeRouter() {
-  const router = createRouter({
-    history: createMemoryHistory(),
-    routes: [
-      { path: '/dashboard', name: 'Dashboard', component: { template: '<div />' } },
-      {
-        path: '/load-failed',
-        name: 'LoadFailed',
-        component: { template: '<div />' },
-      },
-      { path: '/devices', name: 'Devices', component: { template: '<div />' } },
-    ],
-  })
-  installedHandler = installOnError(router)
-  return router
-}
-
-/** 直接触发经 router.onError 注册的 handler（jsdom 不真正执行 dynamic import） */
-async function triggerError(msg: string) {
-  if (!installedHandler) return false
-  installedHandler(new Error(msg), { name: 'Devices', fullPath: '/devices' })
-  return true
-}
-
-describe('router.onError', () => {
-  it('chunk 错误触发跳转到 /load-failed 并携带 from query', async () => {
-    const router = makeRouter()
-    await router.push('/dashboard')
-    await router.isReady()
-
-    mockReportPageError.mockClear()
-    // 直接触发 router.onError 注册的 handler（jsdom 不真正执行 dynamic import）
-    await triggerError('Loading chunk 5 failed. (error: /assets/Page-xyz.js)')
-    await new Promise((r) => setTimeout(r, 50))
-    expect(router.currentRoute.value.name).toBe('LoadFailed')
-    expect(router.currentRoute.value.query.from).toBe('/devices')
-    expect(mockReportPageError).toHaveBeenCalled()
+    expect(showRecovery).not.toHaveBeenCalled()
+    expect(report).toHaveBeenCalledWith(err, { name: 'Devices', fullPath: '/devices?device=d1' })
+    expect(recordNotification).toHaveBeenCalledWith(
+      'error',
+      expect.stringContaining('页面资源加载失败'),
+      expect.stringContaining('/devices?device=d1'),
+    )
   })
 
-  it('非 chunk 错误（守卫 reject 等）不被误判为动态加载错误', () => {
-    const re =
-      /Loading chunk \d+ failed|ChunkLoadError|Failed to fetch dynamically imported module|Importing a module script failed/i
-    expect(re.test('Navigation aborted')).toBe(false)
-    expect(re.test('Some other error')).toBe(false)
+  it('LoadFailed 自身 chunk 失败不再重复跳转，但必须留痕/上报并显示最终恢复入口', () => {
+    const { handler, replace, showRecovery, report } = setup()
+    const err = new Error('Failed to fetch dynamically imported module: /assets/LoadFailed.js')
+
+    handler(err, { name: 'LoadFailed', fullPath: '/load-failed?from=/devices' })
+
+    expect(replace).not.toHaveBeenCalled()
+    expect(showRecovery).toHaveBeenCalledTimes(1)
+    expect(showRecovery).toHaveBeenCalledWith(err.message)
+    expect(report).toHaveBeenCalledOnce()
+    expect(recordNotification).toHaveBeenCalledOnce()
   })
 
-  it('正则匹配所有已知变体', () => {
-    const re =
-      /Loading chunk \d+ failed|ChunkLoadError|Failed to fetch dynamically imported module|Importing a module script failed/i
-    expect(re.test('Loading chunk 0 failed')).toBe(true)
-    expect(re.test('ChunkLoadError: Loading chunk 1 failed')).toBe(true)
-    expect(re.test('Failed to fetch dynamically imported module: /assets/x.js')).toBe(true)
-    expect(re.test('Importing a module script failed')).toBe(true)
+  it('同一 LoadFailed 连续失败只显示一次静态卡片，仍保留每次通知', () => {
+    const { handler, showRecovery } = setup()
+    const target = { name: 'LoadFailed', fullPath: '/load-failed' }
+
+    handler(new Error('ChunkLoadError'), target)
+    handler(new Error('ChunkLoadError'), target)
+
+    expect(showRecovery).toHaveBeenCalledOnce()
+    expect(recordNotification).toHaveBeenCalledTimes(2)
+  })
+
+  it('replace 失败时退到 /load-failed 硬跳转', async () => {
+    const replace = vi.fn().mockRejectedValue(new Error('navigation cancelled'))
+    const hardReload = vi.fn()
+    const handler = createRouteErrorHandler({
+      router: { replace },
+      currentPath: () => '/devices',
+      hardReload,
+      showRecovery: vi.fn(),
+    })
+
+    handler(new Error('Importing a module script failed'), { name: 'Devices', fullPath: '/devices' })
+    await Promise.resolve()
+    await Promise.resolve()
+
+    expect(hardReload).toHaveBeenCalledWith('/load-failed')
+  })
+
+  it('非 chunk 错误只记录路由异常，不误跳降级页', () => {
+    const { handler, replace, showRecovery, report } = setup()
+    const err = new Error('Navigation aborted')
+
+    handler(err, { name: 'Devices', fullPath: '/devices' })
+
+    expect(replace).not.toHaveBeenCalled()
+    expect(showRecovery).not.toHaveBeenCalled()
+    expect(report).not.toHaveBeenCalled()
+    expect(logError).toHaveBeenCalledWith('router', err, '[router.onError]')
+    expect(recordNotification).toHaveBeenCalledWith('error', '路由异常：Navigation aborted', '路由导航失败')
+  })
+
+  it('chunk 错误识别覆盖已知变体', () => {
+    expect(isChunkOrImportError(new Error('Loading chunk 0 failed'))).toBe(true)
+    expect(isChunkOrImportError(new Error('ChunkLoadError: x'))).toBe(true)
+    expect(isChunkOrImportError(new Error('Failed to fetch dynamically imported module: /a.js'))).toBe(true)
+    expect(isChunkOrImportError(new Error('Importing a module script failed'))).toBe(true)
+    expect(isChunkOrImportError(new Error('Navigation aborted'))).toBe(false)
+  })
+})
+
+describe('showStaticLoadFailedRecovery', () => {
+  it('直接写入可访问的静态恢复卡片，错误详情不按 HTML 解析', () => {
+    showStaticLoadFailedRecovery('<img src=x onerror=alert(1)> chunk failed')
+
+    const root = document.getElementById('gateway-static-load-failed')
+    expect(root).not.toBeNull()
+    expect(root?.getAttribute('role')).toBe('alert')
+    expect(root?.querySelector('pre')?.textContent).toContain('<img src=x onerror=alert(1)>')
+    expect(root?.querySelector('img')).toBeNull()
+    expect(root?.querySelectorAll('button')).toHaveLength(3)
+    expect(root?.textContent).toContain('刷新整页')
+    expect(root?.textContent).toContain('返回上一页')
+    expect(root?.textContent).toContain('打开总览')
   })
 })

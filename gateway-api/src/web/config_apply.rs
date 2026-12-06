@@ -307,6 +307,85 @@ pub(crate) fn validate_template_expansion(
         .map_err(|e| ApiError::bad_request(format!("设备模板展开失败: {}", e)))
 }
 
+/// DI 冲突的结构化 HTTP 拒绝。`reason_code` 与配置体检、批量逐项回执一致。
+pub(crate) fn data_id_conflict_error(
+    conflicts: &[gateway_core::config::MeterDataIdConflict],
+) -> ApiError {
+    let first = conflicts.first().expect("至少一个 DI 冲突");
+    let details = serde_json::json!({
+        "reason_code": gateway_core::config::POINT_DATA_ID_DUP,
+        "field": "data_id",
+        "conflicts": conflicts.iter().map(|c| serde_json::json!({
+            "point_id": c.point_id,
+            "data_id": c.data_id,
+            "conflict_with": c.with_point_id,
+            "reason": c.reason(),
+        })).collect::<Vec<_>>(),
+    });
+    ApiError {
+        status: axum::http::StatusCode::BAD_REQUEST,
+        code: codes::INVALID_PARAM,
+        message: if conflicts.len() == 1 {
+            first.reason()
+        } else {
+            format!(
+                "{}；另有 {} 个 DI 冲突，请查看 details.conflicts",
+                first.reason(),
+                conflicts.len() - 1
+            )
+        },
+        details: Some(details),
+    }
+}
+
+/// 配置保存的 DI 门禁；历史重复本身不阻断无关修改。
+///
+/// 两道检查互补：
+/// 1. 对本次新增 ID 或寻址身份变化的**显式点位**逐点检查，防止“删除旧重复点后
+///    换一个新 ID 再加入”利用总数不增绕过；
+/// 2. 对展开前后全集比较重复计数，覆盖设备迁移、模板变化等批量来源。
+fn ensure_no_increased_data_id_conflicts(
+    old: &GatewayConfig,
+    new: &GatewayConfig,
+    old_expanded: &[gateway_core::config::PointConfig],
+    expanded: &[gateway_core::config::PointConfig],
+) -> Result<(), ApiError> {
+    let mut conflicts = Vec::new();
+    for point in &new.points {
+        let unchanged = old
+            .points
+            .iter()
+            .find(|old| old.id == point.id)
+            .is_some_and(|old| !gateway_core::config::meter_addressing_changed(old, point));
+        if unchanged {
+            continue;
+        }
+        if let Some(conflict) =
+            gateway_core::config::find_data_id_conflict(expanded, point, Some(&point.id))
+        {
+            conflicts.push(conflict);
+        }
+    }
+
+    for conflict in gateway_core::config::find_increased_data_id_conflicts(old_expanded, expanded) {
+        if !conflicts
+            .iter()
+            .any(|existing: &gateway_core::config::MeterDataIdConflict| {
+                existing.point_id == conflict.point_id
+                    && existing.with_point_id == conflict.with_point_id
+            })
+        {
+            conflicts.push(conflict);
+        }
+    }
+
+    if conflicts.is_empty() {
+        Ok(())
+    } else {
+        Err(data_id_conflict_error(&conflicts))
+    }
+}
+
 /// 配置结构完整性校验（fail-fast）。
 ///
 /// 统一入口 [`gateway_core::config::validate_collection_config`]（= `validate_all`：validator +
@@ -489,6 +568,7 @@ pub(crate) fn ensure_system_secrets_allowed(
             status: axum::http::StatusCode::FORBIDDEN,
             code: codes::SENSITIVE_FIELD_DENIED,
             message: "changing system credentials requires the primary api token".to_string(),
+            details: None,
         });
     }
     state.platform.audit.log(
@@ -520,7 +600,20 @@ pub(crate) async fn persist_then_apply(
     old: &GatewayConfig,
     new: &GatewayConfig,
 ) -> Result<(ReloadOutcome, GatewayConfig), ApiError> {
-    persist_then_apply_inner(state, old, new, false).await
+    persist_then_apply_inner(state, old, new, false, true).await
+}
+
+/// 从磁盘重新加载配置：跳过“新增 DI 重复”门禁。
+///
+/// 磁盘文件可能包含升级前的历史重复项，现场手工修复后也需要能重载；
+/// 不能因为旧运行快照缺少这些点位，就把它们误判成这次 API 新写入。
+/// 配置体检仍会报告现存重复，新的 API 写入也仍会逐项拒绝。
+pub(crate) async fn persist_then_apply_disk_reload(
+    state: &Arc<AppState>,
+    old: &GatewayConfig,
+    new: &GatewayConfig,
+) -> Result<(ReloadOutcome, GatewayConfig), ApiError> {
+    persist_then_apply_inner(state, old, new, false, false).await
 }
 
 /// 自愈 / 看门狗重启专用入口：重新应用**磁盘上已经保存的**配置，跳过 license 配额校验。
@@ -536,7 +629,7 @@ pub(crate) async fn persist_then_apply_skip_quota(
     old: &GatewayConfig,
     new: &GatewayConfig,
 ) -> Result<(ReloadOutcome, GatewayConfig), ApiError> {
-    persist_then_apply_inner(state, old, new, true).await
+    persist_then_apply_inner(state, old, new, true, false).await
 }
 
 async fn persist_then_apply_inner(
@@ -544,6 +637,7 @@ async fn persist_then_apply_inner(
     old: &GatewayConfig,
     new: &GatewayConfig,
     skip_quota: bool,
+    check_data_id_conflicts: bool,
 ) -> Result<(ReloadOutcome, GatewayConfig), ApiError> {
     // P0-2：先还原脱敏占位值，校验/热重载/落盘看到的都是真实值。
     let mut new = new.clone();
@@ -558,6 +652,10 @@ async fn persist_then_apply_inner(
     let expanded = expand_points(state, &new);
     // 跨源（手工点位 + 模板展开）撞名同样会丢数，validate_all 看不到模板库，须在此补拦。
     ensure_unique_expanded_point_ids(&expanded)?;
+    if check_data_id_conflicts {
+        let old_expanded = expand_points(state, old);
+        ensure_no_increased_data_id_conflicts(old, &new, &old_expanded, &expanded)?;
+    }
     // 活跃点位集在 reload 前按配置口径算好（expanded 随后会被 move 进 reload_config）。
     let active_points = build_active_points(&expanded, &new);
 
@@ -670,6 +768,7 @@ fn rollback_saved_config(
                     "{} (disk holds the new config; rollback of the previous config failed: {})",
                     err.message, re
                 ),
+                details: err.details,
             }
         }
     }

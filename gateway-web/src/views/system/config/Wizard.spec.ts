@@ -345,7 +345,7 @@ describe('Wizard.vue — 设备、模板与点位步骤', () => {
     mocks.saveTemplate.mockRejectedValueOnce(new Error('模板目录只读'))
     bodyButton('创建并选用').click()
     await settle()
-    expect(mocks.error).toHaveBeenCalledWith('模板目录只读')
+    expect(mocks.error).toHaveBeenCalledWith('创建模板失败：模板目录只读')
     expect(dialog.props('modelValue')).toBe(true)
 
     bodyButton('创建并选用').click()
@@ -398,7 +398,7 @@ describe('Wizard.vue — 设备、模板与点位步骤', () => {
     await pointStep.get('input[placeholder="如：电压"]').setValue('电压')
     await pointStep.get('input[placeholder="40001"]').setValue('40001')
     await click(wrapper, '添加点位')
-    expect(mocks.error).toHaveBeenCalledWith('寄存器地址重复')
+    expect(mocks.error).toHaveBeenCalledWith('添加点位失败：寄存器地址重复')
     expect(wrapper.text()).toContain('步骤 3: 配置点位')
     expect(mocks.postConfig).not.toHaveBeenCalled()
   })
@@ -423,7 +423,7 @@ describe('Wizard.vue — 上行、验证与完整成功链路', () => {
     await step.get('input[placeholder="如：gateway/data"]').setValue('factory/gw1')
     mocks.postConfig.mockRejectedValue(new Error('配置热重载失败'))
     await click(wrapper, '下一步')
-    expect(mocks.error).toHaveBeenCalledWith('配置热重载失败')
+    expect(mocks.error).toHaveBeenCalledWith('保存上行配置失败：配置热重载失败')
     expect(wrapper.text()).toContain('步骤 4: 配置上行转发')
   })
 

@@ -205,6 +205,7 @@ pub(crate) async fn require_admin_or_exec_scope(
                         status: StatusCode::FORBIDDEN,
                         code: codes::API_KEY_SCOPE,
                         message: "api key lacks diagnostics exec scope".to_string(),
+                        details: None,
                     }
                     .into_response()
                 }
@@ -264,6 +265,7 @@ async fn authenticate_api_key(
                         status: StatusCode::FORBIDDEN,
                         code: codes::API_KEY_NO_WRITE,
                         message: "api key lacks write scope".to_string(),
+                        details: None,
                     });
                 }
             }

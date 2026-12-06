@@ -67,7 +67,7 @@ import type { ColumnDef } from '@/components/DataTable.vue'
 import { formatDateTime } from '@/utils/time/datetime'
 import { actionColumn, timeColumn } from '@/composables/core/commonColumns'
 import { confirmAction } from '@/utils/ui/confirm'
-import { extractErrorMessage, failureMessage } from '@/utils/error/errorHandler'
+import { extractErrorMessage } from '@/utils/error/errorHandler'
 import {
   listDeadLetters,
   purgeDeadLetters,
@@ -143,7 +143,7 @@ async function replay(row: DeadLetterItem) {
     await load()
   } catch (e) {
     // 409（code=4010）等业务错误：把后端 message 原样展示，便于现场判断
-    ElMessage.error(failureMessage('重投', e))
+    ElMessage.errorAction(e, '重投失败')
   }
 }
 
@@ -161,7 +161,7 @@ async function purge() {
     page.value = 1
     await load()
   } catch (e) {
-    ElMessage.error(failureMessage('清理', e))
+    ElMessage.errorAction(e, '清理死信失败')
   }
 }
 

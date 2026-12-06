@@ -135,12 +135,33 @@ async fn upsert_points(
     let old = state.config.load_full();
     let mut config = old.as_ref().clone();
     let before = config.points.len();
+    let submitted = points.clone();
     for p in points {
         if let Some(existing) = config.points.iter_mut().find(|x| x.id == p.id) {
             *existing = p;
         } else {
             config.points.push(p);
         }
+    }
+
+    // upsert 允许同批交换 DI，因此先应用全部条目，再按最终运行期集合检查。
+    // 与批量 edit 不同，导入是整批原子语义：任一新增/寻址变更冲突，整批不保存。
+    let expanded = crate::web::config_apply::expand_points(state, &config);
+    let mut conflicts = Vec::new();
+    for p in &submitted {
+        if let Some(original) = old.points.iter().find(|old| old.id == p.id) {
+            if !gateway_core::config::meter_addressing_changed(original, p) {
+                continue;
+            }
+        }
+        if let Some(conflict) =
+            gateway_core::config::find_data_id_conflict(&expanded, p, Some(p.id.as_str()))
+        {
+            conflicts.push(conflict);
+        }
+    }
+    if !conflicts.is_empty() {
+        return Err(crate::web::config_apply::data_id_conflict_error(&conflicts));
     }
     let _ = crate::web::config_apply::persist_then_apply(state, &old, &config).await?;
     let after = config.points.len();
@@ -207,12 +228,24 @@ async fn edit_points(
         let id = raw.as_str();
         if id.trim().is_empty() {
             errors += 1;
-            results.push(edit_item_json("delete", id, "error", "empty_id", "删除条目 id 为空，未执行"));
+            results.push(edit_item_json(
+                "delete",
+                id,
+                "error",
+                "empty_id",
+                "删除条目 id 为空，未执行",
+            ));
             continue;
         }
         if !seen_delete.insert(id) {
             errors += 1;
-            results.push(edit_item_json("delete", id, "error", "duplicate_in_batch", "同一批中重复删除该 id，仅处理首次出现"));
+            results.push(edit_item_json(
+                "delete",
+                id,
+                "error",
+                "duplicate_in_batch",
+                "同一批中重复删除该 id，仅处理首次出现",
+            ));
             continue;
         }
         if let Some(pos) = config.points.iter().position(|p| p.id == id) {
@@ -226,10 +259,22 @@ async fn edit_points(
                 },
             );
             deleted += 1;
-            results.push(edit_item_json("delete", id, "accepted", "deleted", "已移入回收站"));
+            results.push(edit_item_json(
+                "delete",
+                id,
+                "accepted",
+                "deleted",
+                "已移入回收站",
+            ));
         } else {
             skipped += 1;
-            results.push(edit_item_json("delete", id, "skipped", "not_found", "配置中不存在该 id，未执行删除"));
+            results.push(edit_item_json(
+                "delete",
+                id,
+                "skipped",
+                "not_found",
+                "配置中不存在该 id，未执行删除",
+            ));
         }
     }
 
@@ -237,31 +282,67 @@ async fn edit_points(
         let id = p.id.as_str();
         if id.trim().is_empty() {
             errors += 1;
-            results.push(edit_item_json("update", id, "error", "empty_id", "更新条目 id 为空，未执行"));
+            results.push(edit_item_json(
+                "update",
+                id,
+                "error",
+                "empty_id",
+                "更新条目 id 为空，未执行",
+            ));
             continue;
         }
         if delete_ids.contains(id) {
             errors += 1;
-            results.push(edit_item_json("update", id, "error", "conflict_with_delete", "同一 id 同时出现在删除和更新中，已按删除处理"));
+            results.push(edit_item_json(
+                "update",
+                id,
+                "error",
+                "conflict_with_delete",
+                "同一 id 同时出现在删除和更新中，已按删除处理",
+            ));
             continue;
         }
         if add_ids.contains(id) {
             errors += 1;
-            results.push(edit_item_json("update", id, "error", "conflict_with_add", "同一 id 同时出现在新增和更新中，无法确定目标状态"));
+            results.push(edit_item_json(
+                "update",
+                id,
+                "error",
+                "conflict_with_add",
+                "同一 id 同时出现在新增和更新中，无法确定目标状态",
+            ));
             continue;
         }
         if !seen_update.insert(id) {
             errors += 1;
-            results.push(edit_item_json("update", id, "error", "duplicate_in_batch", "同一批中重复更新该 id，仅处理首次出现"));
+            results.push(edit_item_json(
+                "update",
+                id,
+                "error",
+                "duplicate_in_batch",
+                "同一批中重复更新该 id，仅处理首次出现",
+            ));
             continue;
         }
         if let Some(existing) = config.points.iter_mut().find(|x| x.id == id) {
             *existing = p.clone();
             updated += 1;
-            results.push(edit_item_json("update", id, "accepted", "updated", "已写入配置"));
+            results.push(edit_item_json(
+                "update",
+                id,
+                "accepted",
+                "updated",
+                "已写入配置",
+            ));
         } else {
             skipped += 1;
-            results.push(edit_item_json("update", id, "skipped", "not_found", "待更新 id 不存在，可能已被其它操作删除"));
+            results.push(edit_item_json(
+                "update",
+                id,
+                "skipped",
+                "not_found",
+                "待更新 id 不存在，可能已被其它操作删除",
+            ));
         }
     }
 
@@ -269,32 +350,140 @@ async fn edit_points(
         let id = p.id.as_str();
         if id.trim().is_empty() {
             errors += 1;
-            results.push(edit_item_json("add", id, "error", "empty_id", "新增条目 id 为空，未执行"));
+            results.push(edit_item_json(
+                "add",
+                id,
+                "error",
+                "empty_id",
+                "新增条目 id 为空，未执行",
+            ));
             continue;
         }
         if delete_ids.contains(id) {
             errors += 1;
-            results.push(edit_item_json("add", id, "error", "conflict_with_delete", "同一 id 同时出现在删除和新增中，请分开提交"));
+            results.push(edit_item_json(
+                "add",
+                id,
+                "error",
+                "conflict_with_delete",
+                "同一 id 同时出现在删除和新增中，请分开提交",
+            ));
             continue;
         }
         if update_ids.contains(id) {
             errors += 1;
-            results.push(edit_item_json("add", id, "error", "conflict_with_update", "该 id 已作为更新条目提交，请勿重复新增"));
+            results.push(edit_item_json(
+                "add",
+                id,
+                "error",
+                "conflict_with_update",
+                "该 id 已作为更新条目提交，请勿重复新增",
+            ));
             continue;
         }
         if !seen_add.insert(id) {
             errors += 1;
-            results.push(edit_item_json("add", id, "error", "duplicate_in_batch", "同一批中重复新增该 id，仅处理首次出现"));
+            results.push(edit_item_json(
+                "add",
+                id,
+                "error",
+                "duplicate_in_batch",
+                "同一批中重复新增该 id，仅处理首次出现",
+            ));
             continue;
         }
         if config.points.iter().any(|x| x.id == id) {
             skipped += 1;
-            results.push(edit_item_json("add", id, "skipped", "already_exists", "该 id 已存在，未新增；如需修改请使用更新"));
+            results.push(edit_item_json(
+                "add",
+                id,
+                "skipped",
+                "already_exists",
+                "该 id 已存在，未新增；如需修改请使用更新",
+            ));
             continue;
         }
         config.points.push(p.clone());
         added += 1;
-        results.push(edit_item_json("add", id, "accepted", "created", "已写入配置"));
+        results.push(edit_item_json(
+            "add",
+            id,
+            "accepted",
+            "created",
+            "已写入配置",
+        ));
+    }
+
+    // DI 冲突按最终状态判定，并只撤销本次 add/update 的责任条目。
+    // 不能把同组里未修改的历史点位一起回滚，也不能让一条冲突拖垮整批合法删除。
+    let new_expanded = crate::web::config_apply::expand_points(state, &config);
+    let mut di_conflicts = Vec::new();
+    for p in add.iter().chain(update.iter()) {
+        let action = if add_ids.contains(p.id.as_str()) {
+            "add"
+        } else {
+            "update"
+        };
+        let already_accepted = results.iter().any(|item| {
+            item["action"] == action && item["id"] == p.id && item["status"] == "accepted"
+        });
+        if !already_accepted {
+            continue;
+        }
+        if action == "update" {
+            if let Some(original) = old.points.iter().find(|old| old.id == p.id) {
+                if !gateway_core::config::meter_addressing_changed(original, p) {
+                    continue;
+                }
+            }
+        }
+        if let Some(conflict) =
+            gateway_core::config::find_data_id_conflict(&new_expanded, p, Some(p.id.as_str()))
+        {
+            di_conflicts.push(conflict);
+        }
+    }
+    for conflict in di_conflicts {
+        let id = conflict.point_id.as_str();
+        let is_add = add_ids.contains(id);
+        let is_update = update_ids.contains(id);
+        if !is_add && !is_update {
+            continue;
+        }
+        let action = if is_add { "add" } else { "update" };
+        let Some(item) = results.iter_mut().find(|item| {
+            item["action"] == action && item["id"] == id && item["status"] == "accepted"
+        }) else {
+            continue;
+        };
+
+        if is_add {
+            config.points.retain(|p| p.id != id);
+            added -= 1;
+        } else if let Some(original) = old.points.iter().find(|p| p.id == id) {
+            if let Some(current) = config.points.iter_mut().find(|p| p.id == id) {
+                *current = original.clone();
+            }
+            updated -= 1;
+        }
+        errors += 1;
+        *item = edit_item_json(
+            action,
+            id,
+            "error",
+            gateway_core::config::POINT_DATA_ID_DUP,
+            &conflict.reason(),
+        );
+        if let Some(object) = item.as_object_mut() {
+            object.insert(
+                "data_id".into(),
+                serde_json::Value::String(conflict.data_id),
+            );
+            object.insert(
+                "conflict_with".into(),
+                serde_json::Value::String(conflict.with_point_id),
+            );
+        }
     }
 
     let accepted = added + updated + deleted;

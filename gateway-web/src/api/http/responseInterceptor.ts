@@ -11,7 +11,11 @@ import axios from 'axios'
 import { emitHttpNotify, emitRequestLog } from './uiEvents'
 import { clearToken } from '../runtime/token'
 import { ERR, describeErrorCode } from '../../utils/error/errorCodes'
-import { markUserNotified } from '../../utils/error/errorHandler'
+import {
+  markUserNotified,
+  nextRequestKey,
+  setErrorNotificationContext,
+} from '../../utils/error/errorHandler'
 import { withDiagHint } from '../../utils/error/diagHints'
 import { logWarn } from '../../utils/logger'
 import { instance, unregisterInflight, type TimedConfig } from './instance'
@@ -81,18 +85,28 @@ instance.interceptors.response.use(
           wrapped.code === ERR.QUOTA_EXCEEDED ||
           wrapped.code === ERR.LICENSE_REQUIRED ||
           wrapped.code === ERR.LICENSE_INVALID
+        const bizError = new Error(message)
+        const requestKey = nextRequestKey(cfg.method, cfg.url)
+        setErrorNotificationContext(bizError, {
+          requestKey,
+          code: wrapped.code,
+          bizCode: wrapped.code,
+          traceId,
+          message,
+          details: wrapped.details,
+          globalPopup: !isMutation || isGlobalAlert,
+        })
         emitHttpNotify({
           level: 'error',
           message,
-          opts: { code: wrapped.code, traceId, silent: isMutation && !isGlobalAlert },
+          opts: {
+            code: wrapped.code,
+            traceId,
+            silent: isMutation && !isGlobalAlert,
+            error: bizError,
+            requestKey,
+          },
         })
-        // traceId 挂到 Error 上：页面/组合式函数在上下文提示里也能带上它
-        // bizCode 挂业务码（不用 code：axios 的 error.code 已被占用）：
-        // 写结果未知（5102）与明确失败（5101）要能被调用方区分开——
-        // 前者禁止自动重试，后者可安全重试。
-        const bizError = new Error(message) as Error & { traceId?: string; bizCode?: number }
-        bizError.traceId = traceId
-        bizError.bizCode = wrapped.code
         // 全局已弹过才标记，页面 catch 里就不会再叠一条
         if (!isMutation || isGlobalAlert) markUserNotified(bizError)
         return Promise.reject(bizError)
@@ -127,6 +141,7 @@ instance.interceptors.response.use(
     // GET 多为轮询/加载，用户没有主动发起，也没有人负责提示，仍由全局弹。
     // 例外（401 鉴权 / 4021 配额 / 429 限流）保持全局提示：它们是跨页面的全局状态，需要立刻可见。
     const isMutation = isMutationRequest(cfg)
+    const requestKey = nextRequestKey(cfg.method, cfg.url)
 
     // 主动取消：切网关 abortAllInflight / 组件卸载 AbortController.abort()
     // 不弹通知、不写错误日志
@@ -139,16 +154,16 @@ instance.interceptors.response.use(
       const body = error.response.data
       const traceId = readTraceId(error.response.headers)
       const msg = withDiagHint(body?.error || body?.message || error.message)
-      // 业务码挂到 error 上（不用 code：axios 已占用）：
-      // 写结果未知（5102）与明确失败（5101）必须能被调用方区分——
-      // 前者设备可能已执行，禁止自动重试；后者可安全重试。
-      if (typeof body?.code === 'number') {
-        try {
-          ;(error as Error & { bizCode?: number }).bizCode = body.code
-        } catch {
-          /* 少数被冻结的 Error 对象忽略即可 */
-        }
-      }
+      const bizCode = typeof body?.code === 'number' ? body.code : undefined
+      setErrorNotificationContext(error, {
+        requestKey,
+        code: status,
+        bizCode,
+        traceId,
+        message: msg,
+        details: body?.details,
+        globalPopup: !isMutation,
+      })
       // 后端用 ApiResponse{code,message} 返回 4xx/5xx（如配置/用户/点位校验失败）时，
       // 页面级 catch 常直接展示 `e.message`；axios 原始 message 是英文
       // 「Request failed with status code 400」，会把后端的中文原因吃掉。
@@ -180,7 +195,7 @@ instance.interceptors.response.use(
               emitHttpNotify({
                 level: 'error',
                 message: '鉴权失败，请重新登录',
-                opts: { code: ERR.UNAUTHORIZED, traceId },
+                opts: { code: ERR.UNAUTHORIZED, traceId, error, requestKey },
               })
               // 已由全局层告知用户（并即将跳登录页），页面 catch 不必再弹一条
               markUserNotified(error)
@@ -227,11 +242,15 @@ instance.interceptors.response.use(
             emitHttpNotify({
               level: 'error',
               message: licId ? `${detail}（授权编号: ${licId}）` : detail,
-              opts: { code: body.code, traceId },
+              opts: { code: body.code, traceId, error, requestKey },
             })
           })
           .catch(() => {
-            emitHttpNotify({ level: 'error', message: detail, opts: { code: body.code, traceId } })
+            emitHttpNotify({
+              level: 'error',
+              message: detail,
+              opts: { code: body.code, traceId, error, requestKey },
+            })
           })
       } else if (status === 429) {
         const retryAfter = Number(error.response.headers?.['retry-after'])
@@ -240,7 +259,7 @@ instance.interceptors.response.use(
         emitHttpNotify({
           level: 'warning',
           message: `请求过于频繁${retryHint}`,
-          opts: { code: status, traceId },
+          opts: { code: status, traceId, error, requestKey },
         })
         markUserNotified(error)
       } else {
@@ -249,7 +268,7 @@ instance.interceptors.response.use(
         emitHttpNotify({
           level: 'error',
           message: `请求失败(${status}): ${msg}`,
-          opts: { code: status, silent: isMutation, traceId },
+          opts: { code: status, silent: isMutation, traceId, error, requestKey },
         })
         // 仅当真的弹了（GET；写操作是静音的，提示归页面 catch 负责）才标记
         if (!isMutation) markUserNotified(error)
@@ -268,13 +287,18 @@ instance.interceptors.response.use(
     } else {
       const rawErr = typeof error === 'string' ? error : error.message || String(error)
       const errMsg = withDiagHint(rawErr)
+      setErrorNotificationContext(error, {
+        requestKey,
+        message: errMsg,
+        globalPopup: !isMutation,
+      })
       // 网络层失败拿不到后端响应，自然没有 traceId——给出现场可执行的自检项，
       // 避免用户只看到一句"网络错误"无从下手
       const selfCheck = '自检：确认网关服务已启动、访问地址与端口正确、本机与网关网络连通'
       emitHttpNotify({
         level: 'error',
         message: `网络错误: ${errMsg}；${selfCheck}`,
-        opts: { silent: isMutation },
+        opts: { silent: isMutation, error, requestKey },
       })
       // 同上：只有 GET 会真弹，写操作的提示归页面 catch
       if (!isMutation) markUserNotified(error)

@@ -11,9 +11,14 @@
 
 mod field;
 mod gate;
+mod meter_di;
 mod report;
 
 pub use gate::validate_collection_config;
+pub use meter_di::{
+    find_data_id_conflict, find_increased_data_id_conflicts, increased_data_id_keys,
+    meter_addressing_changed, normalize_meter_data_id, MeterDataIdConflict, POINT_DATA_ID_DUP,
+};
 // 字段合法值清单对外公开：Web `GET /api/point-fields` 直接下发，前端不再自维护一份
 pub use field::{DATA_TYPE_NAMES, VALID_BYTE_ORDERS};
 

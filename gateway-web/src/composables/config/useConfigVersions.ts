@@ -6,7 +6,6 @@ import {
   listConfigVersions, getConfigVersion, rollbackConfigVersion, backupConfig,
   compareConfigVersions, type ConfigVersionMeta, type ConfigVersionSummary,
 } from '@/api/uplink/config'
-import { failureMessage } from '@/utils/error/errorHandler'
 import { formatTimestamp } from '@/utils/time/datetime'
 import { formatBytes } from '@/utils/time/format'
 import { useRequestGuard } from '@/composables/core/useRequestGuard'
@@ -165,7 +164,7 @@ export function useConfigVersions() {
       ElMessage.success(`已创建备份 v${r.version_id}（${r.points} 点位 / ${r.devices} 设备）`)
       await load()
     } catch (e) {
-      ElMessage.error(failureMessage('手动备份', e))
+      ElMessage.errorAction(e, '手动备份失败')
       logError('cfg-ver-backup', e)
     } finally {
       backingUp.value = false
@@ -183,7 +182,7 @@ export function useConfigVersions() {
       ElMessage.success(`已回滚到 v${v.id}`)
       await load()
     } catch (e) {
-      ElMessage.error(failureMessage('回滚', e))
+      ElMessage.errorAction(e, '回滚失败')
       logError('cfg-ver', e)
     }
   }

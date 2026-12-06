@@ -108,7 +108,8 @@ pub async fn reload_config(
         .config_loader
         .reload()
         .map_err(|e| ApiError::internal(format!("reload failed: {}", e)))?;
-    let outcome = apply_reload(&state, &old, new).await?;
+    let (outcome, _effective) =
+        crate::web::config_apply::persist_then_apply_disk_reload(&state, &old, &new).await?;
     let mut resp = serde_json::json!({ "status": "ok" });
     outcome.apply_to(&mut resp);
     Ok(Json(ApiResponse::ok(resp)))

@@ -11,6 +11,10 @@ export interface HttpNotifyOpts {
   code?: number
   silent?: boolean
   traceId?: string
+  /** 关联到具体 Error；Store 回写通知 ID，供页面动作提示合并同一条记录。 */
+  error?: unknown
+  /** 拦截器生成的请求键，网络错误和无 traceId 响应也能稳定关联。 */
+  requestKey?: string
 }
 
 export interface HttpNotifyEvent {

@@ -163,25 +163,48 @@ impl GatewayConfig {
             }
         }
 
-        // 点位地址重复：key 与旧前端规则一致（设备/总线/协议/从站地址/地址）。
+        // 点位寻址重复：普通协议比较寄存器/点位地址；DLT645/CJT188 的 `address`
+        // 是设备通信地址，同一表计的多个数据项会天然相同，必须改比较 `data_id`。
+        // 空 data_id 的历史行无法证明 DI，既不猜旧 address，也不按通信地址误报。
         let mut pt_seen: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
         for p in &self.points {
-            let key = format!(
-                "{}|{}|{}|{}|{}",
-                p.device_id.as_deref().unwrap_or(""),
-                p.bus,
-                p.protocol,
-                p.slave_id.map(|v| v.to_string()).unwrap_or_default(),
-                p.address
-            );
-            if let Some(prev) = pt_seen.get(&key) {
-                push_error(
-                    &mut issues,
-                    &mut seen,
+            let is_meter = super::meter_di::is_meter_protocol(&p.protocol);
+            let (code, field, duplicate_value) = if is_meter {
+                let Some(data_id) = crate::config::normalize_meter_data_id(p.data_id.as_deref())
+                else {
+                    continue;
+                };
+                (
+                    "point_data_id_dup",
+                    format!("points[{}].data_id", p.id),
+                    data_id,
+                )
+            } else {
+                (
                     "point_addr_dup",
                     format!("points[{}].address", p.id),
-                    format!("点位地址与已有点位 {prev} 重复"),
-                );
+                    p.address.clone(),
+                )
+            };
+            let key = if is_meter {
+                super::meter_di::meter_data_id_key(p, &duplicate_value)
+            } else {
+                format!(
+                    "{}|{}|{}|{}|{}",
+                    p.device_id.as_deref().unwrap_or(""),
+                    p.bus,
+                    p.protocol,
+                    p.slave_id.map(|v| v.to_string()).unwrap_or_default(),
+                    p.address
+                )
+            };
+            if let Some(prev) = pt_seen.get(&key) {
+                let message = if is_meter {
+                    format!("点位数据标识 DI 与已有点位 {prev} 重复（同一设备/协议）")
+                } else {
+                    format!("点位地址与已有点位 {prev} 重复")
+                };
+                push_error(&mut issues, &mut seen, code, field, message);
             } else {
                 pt_seen.insert(key, p.id.as_str());
             }

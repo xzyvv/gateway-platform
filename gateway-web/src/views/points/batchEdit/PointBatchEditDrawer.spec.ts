@@ -138,6 +138,45 @@ describe('PointBatchEditDrawer', () => {
     expect(ElMessage.warning).toHaveBeenCalled()
   })
 
+  it('DI 冲突逐项显示原因码、规范化 DI 和冲突点位，不被整批计数掩盖', async () => {
+    mocks.batchEditPoints.mockResolvedValue({
+      status: 'partial',
+      accepted: 0,
+      skipped: 0,
+      errors: 1,
+      saved: false,
+      results: [{
+        action: 'update',
+        id: 'p1',
+        status: 'error',
+        reason_code: 'point_data_id_dup',
+        reason: "点位 'p1' 的 DI 与 'p2' 重复",
+        data_id: '00010000',
+        conflict_with: 'p2',
+      }],
+    })
+    const meterDevice: DeviceConfig = {
+      id: 'dev1', name: '电表', bus: 'bus1', protocol: 'dlt645', address: '123456789012',
+      slave_id: null, template: '', address_map: null, interval: 1,
+    }
+    const wrapper = await mountDrawer(
+      makePoint({ protocol: 'dlt645', data_id: '00020000' }),
+      { device: meterDevice },
+    )
+    await wrapper.get('input[aria-label="第 1 行 data_id"]').setValue('00010000')
+    await settle()
+
+    const submit = wrapper.findAll('button').find((b) => b.text().includes('一次提交'))
+    await submit!.trigger('click')
+    await settle()
+
+    const problems = wrapper.find('[data-testid="batch-result-problems"]')
+    expect(problems.text()).toContain('point_data_id_dup')
+    expect(problems.text()).toContain("DI 与 'p2' 重复")
+    // 重新读取核对后，表格行仍应保留后端原因码，而不是退化成通用“需复核”。
+    expect(wrapper.text()).toContain('（point_data_id_dup）')
+  })
+
   it('存在标红错误时禁止提交，不发请求', async () => {
     const wrapper = await mountDrawer()
     const busInput = wrapper.get('input[aria-label="第 1 行 bus"]')

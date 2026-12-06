@@ -19,7 +19,6 @@
 import { ref, watch } from 'vue'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { getAssetView, upsertAssetView, type DeviceAssetView } from '@/api/acquisition/deviceOps'
-import { extractErrorMessage } from '@/utils/error/errorHandler'
 import DeviceAssetForm from './DeviceAssetForm.vue'
 
 const props = defineProps<{
@@ -94,7 +93,7 @@ async function save(): Promise<void> {
     ElMessage.success('资产信息已保存')
     emit('saved')
   } catch (e) {
-    ElMessage.error(extractErrorMessage(e))
+    ElMessage.errorAction(e, '保存资产信息失败')
   } finally {
     saving.value = false
   }

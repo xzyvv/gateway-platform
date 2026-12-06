@@ -16,7 +16,6 @@ import { useDiagnosticExport } from './useDiagnosticExport'
 import { useHealthReport } from './useHealthReport'
 import { healthRowsFromComponents } from '@/utils/health/healthStatus'
 import { buildBackup, downloadBackup, parseBackupFile, type SystemBackup } from '@/utils/systemBackup'
-import { extractErrorMessage } from '@/utils/error/errorHandler'
 import { formatDateTime } from '@/utils/time/datetime'
 import { statusTagType, type TagType } from '@/utils/ui/statusType'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
@@ -204,9 +203,9 @@ export function useSystem() {
       ElMessage.success('NTP 同步已触发')
       if (ntpTimer) clearTimeout(ntpTimer)
       ntpTimer = setTimeout(refresh, 1000)
-    } catch {
+    } catch (e) {
       // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示
-      ElMessage.error('NTP 同步失败，请检查网关时间服务')
+      ElMessage.errorAction(e, 'NTP 同步失败', '请检查网关时间服务')
     }
   }
 
@@ -246,7 +245,7 @@ export function useSystem() {
     try {
       backup = await parseBackupFile(file)
     } catch (e) {
-      ElMessage.error(extractErrorMessage(e, '还原失败'))
+      ElMessage.errorAction(e, '解析备份文件失败')
       return
     }
     if (!(await confirmAction({
@@ -259,7 +258,7 @@ export function useSystem() {
       ElMessage.success('还原成功，配置已更新')
       lastBackup.value = backup
     } catch (e) {
-      ElMessage.error(extractErrorMessage(e, '还原失败'))
+      ElMessage.errorAction(e, '还原配置失败')
     }
   }
 

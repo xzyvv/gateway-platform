@@ -25,7 +25,7 @@
 import { ElButton,  ElMessageBox } from 'element-plus'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { h } from 'vue'
-import { composeFailure, extractErrorMessage, isUserNotified } from '@/utils/error/errorHandler'
+import { composeFailure, extractErrorMessage } from '@/utils/error/errorHandler'
 import { withDiagHint } from '@/utils/error/diagHints'
 import { logError } from '@/utils/logger'
 import { copyText } from '@/utils/ui/clipboard'
@@ -84,10 +84,8 @@ export function useErrorDisplay(): UseErrorDisplay {
   }
 
   function showToast(err: unknown, action?: string): void {
-    // 全局层（HTTP 拦截器）已经弹过同一条错误的通知时不再重复弹——
-    // 典型场景：页面 onMounted 里 load() 失败，全局一条 + 本地一条。
-    if (isUserNotified(err)) return
-    ElMessage.error(message(err, action))
+    // 保持旧契约：显式 action 才拼前缀；未传时只显示原因，原因缺失才用默认动作。
+    ElMessage.errorAction(err, action ?? (extractErrorMessage(err, '').trim() ? '' : DEFAULT_ACTION))
   }
 
   function showInline(
@@ -97,8 +95,9 @@ export function useErrorDisplay(): UseErrorDisplay {
   ): void {
     const msg = message(err, action)
     inlineRef.value = msg
-    if (isUserNotified(err)) return
-    ElMessage.error(msg)
+    // 无论是否已全局提示，都把动作语境合并进原通知；是否再弹 Toast
+    // 由 errorAction 根据 HTTP 标记决定。
+    ElMessage.errorAction(err, action ?? (extractErrorMessage(err, '').trim() ? '' : DEFAULT_ACTION))
   }
 
   function showModal(err: unknown, title = '错误'): Promise<unknown> {

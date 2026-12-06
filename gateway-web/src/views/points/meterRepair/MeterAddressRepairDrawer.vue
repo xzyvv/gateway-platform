@@ -582,7 +582,7 @@ async function confirmRepair(): Promise<void> {
     }
     emit('repaired')
   } catch (e) {
-    ElMessage.error(extractErrorReason(e, '批量写回失败，配置未被修改'))
+    ElMessage.errorAction(e, '批量写回失败', '配置未被修改')
   } finally {
     repairing.value = false
   }

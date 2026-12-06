@@ -88,7 +88,6 @@ import {
 } from './historyCompareMath'
 import { initChart } from '@/utils/chart/echarts-extra'
 import { formatTimestamp } from '@/utils/time/datetime'
-import { extractErrorReason } from '@/utils/error/errorHandler'
 import type { ECharts } from 'echarts/core'
 
 const props = defineProps<{
@@ -212,7 +211,7 @@ async function runCompare() {
     await nextTick()
     render()
   } catch (e) {
-    ElMessage.error(extractErrorReason(e, '对照区间查询失败'))
+    ElMessage.errorAction(e, '对照区间查询失败')
   } finally {
     loading.value = false
   }

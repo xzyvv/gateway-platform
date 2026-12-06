@@ -18,12 +18,16 @@ vi.mock('element-plus', () => ({
 
 import { ElMessage, installFeedbackNotificationRecorder } from './feedbackMessage'
 import { useNotificationsStore } from '@/stores/notifications'
+import {
+  markUserNotified,
+  setErrorNotificationContext,
+} from '@/utils/error/errorHandler'
 
 describe('feedbackMessage 统一反馈门面', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    installFeedbackNotificationRecorder((type, message) => {
-      useNotificationsStore().push(type, message, { silent: true })
+    installFeedbackNotificationRecorder((type, message, title, error) => {
+      useNotificationsStore().push(type, message, { silent: true, title, error })
     })
     vi.clearAllMocks()
   })
@@ -63,5 +67,58 @@ describe('feedbackMessage 统一反馈门面', () => {
     store.error('请求失败(500): 内部错误', { code: 500 })
     ElMessage.error('请求失败(500): 内部错误')
     expect(store.items).toHaveLength(1)
+  })
+
+  it('GET 已全局提示时 errorAction 不重复 Toast，但合并动作标题与请求元数据', () => {
+    const store = useNotificationsStore()
+    const error = new Error('请求失败(500): 内部错误')
+    setErrorNotificationContext(error, { code: 500, traceId: 'trace-get', requestKey: 'GET:/history:1' })
+    const http = store.error('请求失败(500): 内部错误', { silent: false, error })
+    markUserNotified(error)
+
+    ElMessage.errorAction(error, '对照区间查询失败')
+
+    expect(elementMessage.error).not.toHaveBeenCalled()
+    expect(store.items).toHaveLength(1)
+    expect(store.items[0]).toMatchObject({
+      id: http.id,
+      title: '对照区间查询失败：请求失败(500): 内部错误',
+      code: 500,
+      traceId: 'trace-get',
+      requestKey: 'GET:/history:1',
+    })
+  })
+
+  it('写操作未全局提示时 errorAction 保留唯一动作 Toast，并更新原通知', () => {
+    const store = useNotificationsStore()
+    const error = new Error('设备忙')
+    setErrorNotificationContext(error, { code: 409, traceId: 'trace-write', requestKey: 'POST:/points:1' })
+    store.error('设备忙', { silent: true, error })
+
+    ElMessage.errorAction(error, '删除点位失败', '编辑内容已保留')
+
+    expect(elementMessage.error).toHaveBeenCalledWith(
+      '删除点位失败：设备忙；编辑内容已保留',
+    )
+    expect(store.items).toHaveLength(1)
+    expect(store.items[0]!.title).toContain('删除点位失败')
+    expect(store.items[0]!.message).toBe('设备忙')
+    expect(store.items[0]!.code).toBe(409)
+  })
+
+  it('本地非 HTTP 错误仍显示动作 Toast，不受全局抑制影响', () => {
+    ElMessage.errorAction(new Error('JSON 格式错误'), '导入失败')
+    expect(elementMessage.error).toHaveBeenCalledWith('导入失败：JSON 格式错误')
+    expect(useNotificationsStore().items).toHaveLength(1)
+  })
+
+  it('VNode/函数等无法提取文本的消息不伪造“页面消息”，原 Toast 不变', () => {
+    const vnode = { type: 'div', children: '复杂内容' }
+    ElMessage.error({ message: vnode as never })
+    ElMessage.success({ message: (() => 'render') as never })
+
+    expect(elementMessage.error).toHaveBeenCalledOnce()
+    expect(elementMessage.success).toHaveBeenCalledOnce()
+    expect(useNotificationsStore().items).toHaveLength(0)
   })
 })

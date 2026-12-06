@@ -91,9 +91,9 @@ async function execCommand(): Promise<void> {
     const resp = await diagnosticsExec(command.value.trim())
     if (isUnmounted()) return
     cmdOutput.value = resp.output
-  } catch {
+  } catch (e) {
     // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示
-    ElMessage.error('命令执行失败，请稍后重试')
+    ElMessage.errorAction(e, '命令执行失败')
   } finally {
     if (!isUnmounted()) cmdLoading.value = false
   }

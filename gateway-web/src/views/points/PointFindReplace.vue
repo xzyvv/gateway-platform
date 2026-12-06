@@ -136,8 +136,8 @@ async function doReplace() {
     }
     ElMessage.success(`已替换 ${total} 项`)
     await doSearch()
-  } catch {
-    ElMessage.error('替换失败，请稍后重试')
+  } catch (e) {
+    ElMessage.errorAction(e, '替换失败')
   }
 }
 

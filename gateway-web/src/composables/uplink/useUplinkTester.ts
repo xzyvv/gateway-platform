@@ -142,9 +142,9 @@ export function useUplinkTester() {
       await clearTestHistory()
       history.value = []
       ElMessage.success('测试历史已清空')
-    } catch {
+    } catch (e) {
       // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示
-      ElMessage.error('清空测试历史失败，请稍后重试')
+      ElMessage.errorAction(e, '清空测试历史失败')
     }
   }
 
@@ -186,9 +186,9 @@ export function useUplinkTester() {
       if (send) {
         await loadHistory()
       }
-    } catch {
+    } catch (e) {
       // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示
-      ElMessage.error('上行测试请求失败，请稍后重试')
+      ElMessage.errorAction(e, '上行测试请求失败')
     } finally {
       action.value = false
     }

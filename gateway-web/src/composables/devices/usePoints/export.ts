@@ -23,7 +23,6 @@ import {
   formatPointCell,
   type PointFieldSpec,
 } from '@/utils/device/pointFields'
-import { extractErrorReason } from '@/utils/error/errorHandler'
 
 /** 导出格式：精简 CSV / 完整 CSV / JSON 快照 */
 export type PointsExportFormat = 'csv-basic' | 'csv-full' | 'json'
@@ -144,7 +143,7 @@ export function createPointExport() {
       ElMessage.success(`已导出 ${scopedPoints.length} 个点位`)
       return true
     } catch (e) {
-      ElMessage.error(`导出失败：${extractErrorReason(e, '未知错误')}`)
+      ElMessage.errorAction(e, '导出失败')
       return false
     } finally {
       exporting.value = false

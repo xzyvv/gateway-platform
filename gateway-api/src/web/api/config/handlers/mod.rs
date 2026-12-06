@@ -76,6 +76,7 @@ pub(crate) fn ensure_primary_token(
             status: axum::http::StatusCode::FORBIDDEN,
             code: codes::SENSITIVE_FIELD_DENIED,
             message: "plaintext export requires the primary api token".to_string(),
+            details: None,
         })
     }
 }

@@ -158,8 +158,8 @@ async function doClone() {
     // 重新加载目标和源（点位数会变）
     await loadTargets()
     await loadSources()
-  } catch {
-    ElMessage.error('克隆失败，请稍后重试')
+  } catch (e) {
+    ElMessage.errorAction(e, '克隆点位失败')
   }
 }
 

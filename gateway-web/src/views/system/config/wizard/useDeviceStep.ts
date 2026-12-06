@@ -173,7 +173,7 @@ export function useDeviceStep() {
       showNewTemplate.value = false
       ElMessage.success(`已创建模板「${name}」并自动选用，点位可到「点位管理」补充`)
     } catch (e) {
-      ElMessage.error(extractErrorReason(e, '创建模板失败'))
+      ElMessage.errorAction(e, '创建模板失败')
     } finally {
       savingTemplate.value = false
     }

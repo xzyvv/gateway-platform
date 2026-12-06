@@ -1,12 +1,11 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
-import { recordSystemNotification } from '@/utils/ui/feedbackMessage'
 import { routes as pageRoutes } from './routes'
 import { isScopeDirty, confirmDiscardDirty } from '../utils/storage/dirtyGuard'
-import { logError } from '../utils/logger'
-import { buildLoginLocation, currentBrowserFullPath, normalizeFallbackFrom } from './redirects'
+import { buildLoginLocation, normalizeFallbackFrom } from './redirects'
 import { canAccessRouteQuery } from './access/tabPermissions'
 import { identityCan } from './access/capabilities'
+import { createRouteErrorHandler, showStaticLoadFailedRecovery } from './routeErrorHandler'
 
 /**
  * 完整路由拼装（v2.0：全部注册，不再按 tier 过滤）。
@@ -81,52 +80,24 @@ const router = createRouter({
  *
  * 注意：只处理 chunk/import 错误。其他错误（如路由守卫 reject）由守卫自己负责。
  */
-router.onError((err, to) => {
-  const msg = err && (err as Error).message ? (err as Error).message : String(err)
-  const isChunkOrImportError =
-    /Loading chunk \d+ failed|ChunkLoadError|Failed to fetch dynamically imported module|Importing a module script failed/i.test(
-      msg,
-    )
-  if (!isChunkOrImportError) {
-    // 非动态导入错误：保留原行为（让 Vue Router 走自己的错误兜底），同时留痕。
-    logError('router', err, '[router.onError]')
-    recordSystemNotification('error', `路由异常：${msg}`, '路由导航失败')
-    return
-  }
-  // 避免在 LoadFailed 自身加载失败时再次触发死循环
-  if (to?.name === 'LoadFailed') return
-  // 携带错误信息跳转到兜底页
-  const from = normalizeFallbackFrom(to?.fullPath ?? currentBrowserFullPath())
-  router
-    .replace({
-      name: 'LoadFailed',
-      query: from ? { from } : {},
-    })
-    .catch(() => {
-      // replace 本身也可能失败（如 query 太长），降级为 location.assign
-      window.location.assign('/load-failed')
-    })
-  // 降级页已经提供刷新/返回操作，这里只补通知中心留痕，不重复弹全局 Toast。
-  recordSystemNotification(
-    'error',
-    `页面资源加载失败：${msg}`,
-    `路由动态导入失败 · ${to?.fullPath ?? 'unknown'}`,
-  )
-  // 同步上报 error reporter（页面级错误的 dashboard 指示器可见）
-  // 注意：reportPageError 在 useErrorReporter 中提供
-  // 这里用动态 import 避免循环依赖
-  import('../composables/core/useErrorReporter')
-    .then(({ reportPageError }) => {
-      reportPageError({
-        boundary: 'route-load',
-        name: to?.fullPath ?? 'unknown',
-        error: err,
-        route: to?.fullPath,
-        info: { kind: 'dynamic-import' },
+router.onError(createRouteErrorHandler({
+  router,
+  showRecovery: showStaticLoadFailedRecovery,
+  report: (err, to) => {
+    // 动态 import 避免路由首屏静态依赖错误报告器。
+    import('../composables/core/useErrorReporter')
+      .then(({ reportPageError }) => {
+        reportPageError({
+          boundary: 'route-load',
+          name: to?.fullPath ?? 'unknown',
+          error: err,
+          route: to?.fullPath,
+          info: { kind: 'dynamic-import' },
+        })
       })
-    })
-    .catch(() => { /* ignore */ })
-})
+      .catch(() => { /* 上报失败不能影响恢复入口 */ })
+  },
+}))
 
 router.beforeEach(async (to, from) => {
   const auth = useAuthStore()

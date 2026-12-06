@@ -265,7 +265,7 @@ describe('PointClone — 克隆执行', () => {
 
     await s.doClone()
 
-    expect(msg.error).toHaveBeenCalledWith('克隆失败，请稍后重试')
+    expect(msg.error).toHaveBeenCalledWith('克隆点位失败：conflict')
     expect(s.result).toBeNull()
   })
 })

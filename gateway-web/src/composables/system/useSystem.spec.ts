@@ -288,7 +288,7 @@ describe('useSystem', () => {
     await flushPromises()
     m.parseBackupFile.mockRejectedValue(new Error('bad json'))
     await api.onRestoreFile({ text: async () => '{}' } as unknown as File)
-    expect(ElMessage.error).toHaveBeenCalledWith('bad json')
+    expect(ElMessage.error).toHaveBeenCalledWith('解析备份文件失败：bad json')
     expect(m.confirmAction).not.toHaveBeenCalled()
   })
 

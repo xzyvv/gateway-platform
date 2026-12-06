@@ -59,16 +59,19 @@ describe('configHealth — code 与 field 映射', () => {
       { level: 'error', code: 'device_dup_name', field: 'devices[0].name', message: '设备重名' },
       { level: 'error', code: 'device_dup_id', field: 'devices[1].id', message: 'ID 重复' },
       { level: 'error', code: 'point_addr_dup', field: 'points[p1].address', message: '地址重复' },
+      { level: 'error', code: 'point_data_id_dup', field: 'points[p1].data_id', message: 'DI 重复' },
       { level: 'error', code: 'point_bus_missing', field: 'points[p2].bus', message: '总线不存在' },
       { level: 'warning', code: 'point_device_missing', field: 'points[gone].device', message: '设备不存在' },
     ]))
 
     const issues = await loadConfigHealthIssues(makeConfig(), new Set())
 
-    expect(issues.map((i) => i.target)).toEqual(['电表 A', 'd2', '电压', 'p2', 'gone'])
+    expect(issues.map((i) => i.target)).toEqual(['电表 A', 'd2', '电压', '电压', 'p2', 'gone'])
     expect(issues.map((i) => i.category)).toEqual([
-      '设备重名', '设备 ID 重复', '重复地址', '引用缺失', '引用缺失',
+      '设备重名', '设备 ID 重复', '重复地址', '重复数据标识', '引用缺失', '引用缺失',
     ])
+    expect(issues[3]!.suggestion).toContain('数据标识 DI')
+    expect(issues[3]!.suggestion).toContain('不要修改设备通信地址')
   })
 
   it('完整性类问题优先用固定对象名（空配置也能读懂）', async () => {

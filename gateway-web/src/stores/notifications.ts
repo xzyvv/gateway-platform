@@ -1,6 +1,10 @@
 import { defineStore } from 'pinia'
 import { h, ref, computed } from 'vue'
 import { ElMessage, ElNotification } from 'element-plus'
+import {
+  getErrorNotificationContext,
+  setErrorNotificationContext,
+} from '@/utils/error/errorHandler'
 
 export type NotificationType = 'success' | 'error' | 'warning' | 'info'
 
@@ -12,6 +16,8 @@ export interface AppNotification {
   code?: number
   /** 后端 trace ID（响应头 x-request-id）：通知中心可复制，研发凭此查网关日志 */
   traceId?: string
+  /** 前端请求关联键：无 traceId 的网络错误也能与页面动作记录对齐 */
+  requestKey?: string
   timestamp: number
   read: boolean
   /** 发生该通知时的页面路径（含 query），供通知中心一键跳回现场 */
@@ -40,12 +46,44 @@ export const useNotificationsStore = defineStore('notifications', () => {
     success: 0, error: 0, warning: 0, info: 0,
   }
 
-  const unreadCount = computed(() => items.value.filter((n) => !n.read).length)
+  const unreadCount = computed(
+    () => items.value.filter((n) => !n.read && (n.type === 'error' || n.type === 'warning')).length,
+  )
+
+  function isAlert(item: AppNotification): boolean {
+    return item.type === 'error' || item.type === 'warning'
+  }
+
+  function evictForIncoming(type: NotificationType): boolean {
+    if (items.value.length < MAX_ITEMS) return true
+    // 成功/信息是即时操作回执，容量紧张时先淘汰最旧回执；错误/警告用于事后
+    // 排障，不能被连续成功提示挤出。若 50 条全是异常，新回执不再入队。
+    const incomingIsAlert = type === 'error' || type === 'warning'
+    const candidates = incomingIsAlert
+      ? items.value
+      : items.value.filter((item) => !isAlert(item))
+    const victim = candidates[candidates.length - 1]
+    if (!victim) return false
+    items.value = items.value.filter((item) => item.id !== victim.id)
+    return true
+  }
+
+  function linkError(item: AppNotification, error: unknown): void {
+    if (!error || (typeof error !== 'object' && typeof error !== 'function')) return
+    setErrorNotificationContext(error, { notificationId: item.id })
+  }
 
   function push(
     type: NotificationType,
     message: string,
-    opts: { title?: string; code?: number; silent?: boolean; traceId?: string } = {},
+    opts: {
+      title?: string
+      code?: number
+      silent?: boolean
+      traceId?: string
+      error?: unknown
+      requestKey?: string
+    } = {},
   ): AppNotification {
     const now = Date.now()
     // 记录当前页面路径：通知中心可一键跳回"出错现场"（写操作失败排障最常用）。
@@ -55,9 +93,12 @@ export const useNotificationsStore = defineStore('notifications', () => {
       typeof window !== 'undefined'
         ? window.location.pathname + window.location.search + window.location.hash
         : undefined
-    const recent = items.value.find(
-      (n) => n.type === type && n.message === message && now - n.timestamp < DEDUP_WINDOW_MS,
-    )
+    const context = getErrorNotificationContext(opts.error)
+    const linkedId = context?.notificationId
+    const recent = (linkedId ? items.value.find((n) => n.id === linkedId) : undefined)
+      ?? items.value.find(
+        (n) => n.type === type && n.message === message && now - n.timestamp < DEDUP_WINDOW_MS,
+      )
     if (recent) {
       // 滑动窗口去重：持续重复的同一条错误（典型场景是网关失联时每 3s 一次的
       // 轮询失败）只刷新这条记录的时间戳并置顶，不新建条目、也不再弹窗。
@@ -70,8 +111,17 @@ export const useNotificationsStore = defineStore('notifications', () => {
       // 同文案的二次上报可能携带更具体的上下文（例如全局异常补充的组件信息、
       // HTTP 层补充的 traceId）。只在明确提供时合并，不用默认标题覆盖原标题。
       if (opts.title) recent.title = opts.title
+      // 显式 opts 仍可更新旧调用方；从 Error 补元数据时只填空缺，避免同文案
+      // 的另一次请求覆盖首条记录的业务码、traceId 或 requestKey。
       if (opts.code !== undefined) recent.code = opts.code
+      else if (recent.code === undefined && context?.code !== undefined) recent.code = context.code
       if (opts.traceId) recent.traceId = opts.traceId
+      else if (!recent.traceId && context?.traceId) recent.traceId = context.traceId
+      if (!recent.requestKey) {
+        const requestKey = opts.requestKey ?? context?.requestKey
+        if (requestKey) recent.requestKey = requestKey
+      }
+      linkError(recent, opts.error)
       const idx = items.value.indexOf(recent)
       if (idx > 0) {
         items.value.splice(idx, 1)
@@ -85,14 +135,20 @@ export const useNotificationsStore = defineStore('notifications', () => {
       type,
       title: opts.title ?? defaultTitle(type),
       message,
-      code: opts.code,
-      traceId: opts.traceId,
+      code: opts.code ?? context?.code,
+      traceId: opts.traceId ?? context?.traceId,
+      requestKey: opts.requestKey ?? context?.requestKey,
       timestamp: now,
       read: false,
       from,
     }
+    if (!evictForIncoming(type)) {
+      // 异常已占满 50 条：保留排障证据，不丢弃旧异常来容纳普通回执。
+      return item
+    }
     items.value.unshift(item)
     if (items.value.length > MAX_ITEMS) items.value.pop()
+    linkError(item, opts.error)
 
     if (!opts.silent) popup(item, now)
     return item
@@ -151,7 +207,14 @@ export const useNotificationsStore = defineStore('notifications', () => {
     }
   }
 
-  type PushOpts = { code?: number; silent?: boolean; traceId?: string; title?: string }
+  type PushOpts = {
+    code?: number
+    silent?: boolean
+    traceId?: string
+    title?: string
+    error?: unknown
+    requestKey?: string
+  }
 
   function success(message: string, opts?: PushOpts) {
     return push('success', message, opts)

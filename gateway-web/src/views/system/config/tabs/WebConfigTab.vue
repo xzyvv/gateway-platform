@@ -159,7 +159,6 @@ import { ElMessage } from '@/utils/ui/feedbackMessage'
 import PresetNumberSelect from '@/components/industrial/PresetNumberSelect.vue'
 import type { WebConfig } from '@/api/types'
 import { changePassword } from '@/api/system/auth'
-import { extractErrorReason } from '@/utils/error/errorHandler'
 
 const web = defineModel<WebConfig | null>({ required: true })
 const props = defineProps<{ originalToken: string; tokenStatusText: string }>()
@@ -258,7 +257,7 @@ async function submitPassword() {
     confirmPassword.value = ''
     ElMessage.success('访问密码已更新')
   } catch (e) {
-    ElMessage.error(extractErrorReason(e, '修改密码失败'))
+    ElMessage.errorAction(e, '修改密码失败')
   } finally {
     savingPwd.value = false
   }

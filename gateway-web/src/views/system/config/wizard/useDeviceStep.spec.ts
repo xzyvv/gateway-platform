@@ -249,7 +249,7 @@ describe('useDeviceStep — 就地新建模板', () => {
 
     await saveNewTemplate()
 
-    expect(msg.error).toHaveBeenCalledWith('磁盘只读')
+    expect(msg.error).toHaveBeenCalledWith('创建模板失败：磁盘只读')
     expect(savingTemplate.value).toBe(false)
   })
 })

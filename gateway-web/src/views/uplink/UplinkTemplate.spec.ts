@@ -219,7 +219,7 @@ describe('UplinkTemplate 上行点表模板', () => {
     await wrapper.get('textarea').setValue(template)
 
     await clickButton(wrapper, '保存配置')
-    expect(ElMessage.error).toHaveBeenCalledWith('保存上行模板配置失败，请稍后重试')
+    expect(ElMessage.error).toHaveBeenCalledWith('保存上行模板配置失败：disk readonly')
     expect(wrapper.get('textarea').element.value).toBe(template)
     expect(button(wrapper, '保存配置').attributes('disabled')).toBeUndefined()
     expect(ElNotification.success).not.toHaveBeenCalled()

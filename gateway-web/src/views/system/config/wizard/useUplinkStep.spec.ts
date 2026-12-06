@@ -149,6 +149,6 @@ describe('useUplinkStep — 保存上行配置', () => {
     uplinkForm.value = { enabled: true, broker: 'mqtt://b', topic: 'gw/up', publishInterval: 5, qos: 1 }
 
     expect(await saveUplink()).toBe(false)
-    expect(msg.error).toHaveBeenCalledWith('broker 不可达')
+    expect(msg.error).toHaveBeenCalledWith('保存上行配置失败：broker 不可达')
   })
 })

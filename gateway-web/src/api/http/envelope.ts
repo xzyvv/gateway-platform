@@ -8,7 +8,7 @@
  */
 
 /** ApiResponse 信封（后端 `gateway-api/src/web/types.rs::ApiResponse` 的线格式） */
-export type ApiEnvelope = { code: number; message?: string; data: unknown }
+export type ApiEnvelope = { code: number; message?: string; data: unknown; details?: unknown }
 
 /**
  * 豁免统一信封的响应路径 —— 必须与后端

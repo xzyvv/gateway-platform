@@ -179,9 +179,9 @@ async function doDiscover() {
       protocol: discover.protocol,
       extra: { func_code: r.funcCode ?? null, latency_ms: r.latencyMs ?? null },
     }))
-  } catch {
+  } catch (e) {
     // POST 扫描：全局拦截器只留痕不弹窗，需在此给出动作语境提示
-    ElMessage.error('设备扫描失败，请检查总线名与地址范围是否可用')
+    ElMessage.errorAction(e, '设备扫描失败', '请检查总线名与地址范围是否可用')
   } finally {
     if (!isUnmounted()) discovering.value = false
   }

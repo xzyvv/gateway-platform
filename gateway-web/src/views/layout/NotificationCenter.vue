@@ -9,8 +9,8 @@
       <el-button
         text
         class="icon-btn"
-        :title="unread ? `通知与运行异常（${unread} 条未读通知）` : '通知与运行异常'"
-        :aria-label="unread ? `通知与运行异常，${unread} 条未读通知` : '通知与运行异常'"
+        :title="unread ? `通知与运行异常（${unread} 条未读错误/警告）` : '通知与运行异常'"
+        :aria-label="unread ? `通知与运行异常，${unread} 条未读错误或警告` : '通知与运行异常'"
         @click="open('notifications')"
       >
         <el-icon><Bell /></el-icon>
@@ -49,7 +49,7 @@
           v-for="n in store.items"
           :key="n.id"
           class="notice-item"
-          :class="[`is-${n.type}`, { 'is-unread': !n.read }]"
+          :class="[`is-${n.type}`, { 'is-unread': !n.read && (n.type === 'error' || n.type === 'warning') }]"
         >
           <div class="notice-head">
             <el-tag :type="tagType(n.type)" size="small" effect="plain">{{ n.title }}</el-tag>
@@ -90,6 +90,13 @@
           <p v-if="n.code !== undefined" class="notice-code">{{ codeLine(n.code) }}</p>
           <p v-if="n.traceId" class="notice-code notice-trace" :title="`后端 trace ID：${n.traceId}`">
             traceId · {{ n.traceId }}
+          </p>
+          <p
+            v-else-if="n.requestKey && (n.type === 'error' || n.type === 'warning')"
+            class="notice-code notice-trace"
+            :title="`前端请求关联键：${n.requestKey}`"
+          >
+            请求 · {{ n.requestKey }}
           </p>
         </li>
         </ul>
@@ -295,6 +302,7 @@ async function copyOne(n: AppNotification) {
       time: n.timestamp,
       code: n.code,
       traceId: n.traceId,
+      requestKey: n.requestKey,
       error: `${n.title}: ${n.message}`,
       page: n.from,
     }),

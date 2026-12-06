@@ -102,18 +102,85 @@ export function failureMessage(action: string, e: unknown): string {
  */
 const USER_NOTIFIED: unique symbol = Symbol('gateway.userNotified')
 
+/** HTTP 错误与通知中心记录的关联信息；WeakMap 允许错误对象被冻结。 */
+export interface ErrorNotificationContext {
+  /** 同一次 HTTP 请求的稳定关联键，供拦截器与页面 catch 对齐。 */
+  requestKey?: string
+  /** 通知中心展示用的 HTTP 状态码或业务码。 */
+  code?: number
+  /** ApiResponse 业务码；与 HTTP 状态码分开保存。 */
+  bizCode?: number
+  traceId?: string
+  /** 拦截器归一化后的原始失败原因，供动作合并时保留。 */
+  message?: string
+  /** 后端可选结构化错误上下文（如 DI 冲突原因码与冲突点位）。 */
+  details?: unknown
+  /** 已写入通知中心的记录 ID；动作提示可更新同一条，而不是再建一条。 */
+  notificationId?: number
+  /** 写操作的 HTTP 事件默认只留痕，页面动作 Toast 仍是主要即时反馈。 */
+  globalPopup?: boolean
+}
+
+const notificationContexts = new WeakMap<object, ErrorNotificationContext>()
+
+function asObject(err: unknown): object | null {
+  return typeof err === 'object' && err !== null ? err : null
+}
+
 /** 标记「这条错误的提示已经由全局层发出」 */
 export function markUserNotified(err: unknown): void {
-  if (typeof err !== 'object' || err === null) return
+  const target = asObject(err)
+  if (!target) return
   try {
-    Object.defineProperty(err, USER_NOTIFIED, { value: true, enumerable: false, configurable: true })
+    Object.defineProperty(target, USER_NOTIFIED, { value: true, enumerable: false, configurable: true })
   } catch {
-    /* 被冻结的 Error 对象忽略即可：退化为旧行为（页面再弹一条） */
+    // 冻结对象无法写 Symbol；WeakMap 仍可保存关联上下文，重复提示由调用方
+    // 结合 context.globalPopup 判断，不做二次异常。
+    const context = notificationContexts.get(target)
+    if (context) context.globalPopup = true
   }
 }
 
 /** 该错误是否已经由全局层提示过用户 */
 export function isUserNotified(err: unknown): boolean {
-  if (typeof err !== 'object' || err === null) return false
-  return (err as Record<symbol, unknown>)[USER_NOTIFIED] === true
+  const target = asObject(err)
+  if (!target) return false
+  if ((target as Record<symbol, unknown>)[USER_NOTIFIED] === true) return true
+  return notificationContexts.get(target)?.globalPopup === true
+}
+
+/** 合并 HTTP/通知上下文，保留已经写入的字段。 */
+export function setErrorNotificationContext(
+  err: unknown,
+  patch: ErrorNotificationContext,
+): ErrorNotificationContext | undefined {
+  const target = asObject(err)
+  if (!target) return undefined
+  const next = { ...notificationContexts.get(target), ...patch }
+  notificationContexts.set(target, next)
+  // traceId/bizCode 仍以非枚举属性暴露给既有调用方和诊断复制逻辑。
+  if (patch.traceId) {
+    try {
+      Object.defineProperty(target, 'traceId', { value: patch.traceId, enumerable: false, configurable: true })
+    } catch { /* 冻结对象只保留 WeakMap */ }
+  }
+  const bizCode = patch.bizCode ?? (patch.code !== undefined && patch.code > 599 ? patch.code : undefined)
+  if (bizCode !== undefined) {
+    try {
+      Object.defineProperty(target, 'bizCode', { value: bizCode, enumerable: false, configurable: true })
+    } catch { /* 冻结对象只保留 WeakMap */ }
+  }
+  return next
+}
+
+export function getErrorNotificationContext(err: unknown): ErrorNotificationContext | undefined {
+  const target = asObject(err)
+  return target ? notificationContexts.get(target) : undefined
+}
+
+/** 生成不依赖后端 traceId 的请求关联键（网络错误也可关联）。 */
+let requestSequence = 0
+export function nextRequestKey(method?: string, url?: string): string {
+  requestSequence += 1
+  return `${(method ?? 'GET').toUpperCase()}:${url ?? 'unknown'}:${Date.now()}:${requestSequence}`
 }

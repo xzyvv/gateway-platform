@@ -44,7 +44,6 @@
 import { ref, watch } from 'vue'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { listPausedBuses, pauseBusCollect, resumeBusCollect } from '@/api/acquisition/buses'
-import { extractErrorMessage } from '@/utils/error/errorHandler'
 
 const props = defineProps<{
   /** 目标总线名（即 port_name） */
@@ -78,7 +77,7 @@ async function pause() {
     ElMessage.success(`已暂停「${props.bus}」的采集，现在可以独占调试`)
     emit('paused')
   } catch (e) {
-    ElMessage.error(`暂停失败：${extractErrorMessage(e, '未知错误')}`)
+    ElMessage.errorAction(e, '暂停采集失败')
   } finally {
     busy.value = false
   }
@@ -92,7 +91,7 @@ async function resume() {
     ElMessage.success(`已恢复「${props.bus}」的采集`)
     emit('resumed')
   } catch (e) {
-    ElMessage.error(`恢复失败：${extractErrorMessage(e, '未知错误')}`)
+    ElMessage.errorAction(e, '恢复采集失败')
   } finally {
     busy.value = false
   }

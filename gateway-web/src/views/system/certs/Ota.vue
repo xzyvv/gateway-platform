@@ -196,9 +196,9 @@ async function doRollback() {
     await otaRollback()
     if (isUnmounted()) return
     ElMessage.success('回滚已触发')
-  } catch {
+  } catch (e) {
     // POST 回滚：全局拦截器只留痕不弹窗，需在此给出动作语境提示
-    ElMessage.error('固件回滚失败，请确认设备状态后重试')
+    ElMessage.errorAction(e, '固件回滚失败', '请确认设备状态后重试')
   }
 }
 

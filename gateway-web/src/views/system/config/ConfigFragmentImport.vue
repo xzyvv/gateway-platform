@@ -241,7 +241,7 @@ async function validate() {
     errorCount.value = report.errors
     warningCount.value = report.warnings
   } catch (e) {
-    ElMessage.error(`校验失败：${extractErrorMessage(e)}`)
+    ElMessage.errorAction(e, '配置片段校验失败')
     resetResult()
   } finally {
     validating.value = false

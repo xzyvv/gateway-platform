@@ -72,7 +72,7 @@ describe('DiagnosticConsole.vue — 白名单诊断命令', () => {
     rejectFirst(new Error('gateway timeout'))
     await settle()
     expect(mocks.diagnosticsExec).toHaveBeenCalledWith('df -h')
-    expect(mocks.error).toHaveBeenCalledWith('命令执行失败，请稍后重试')
+    expect(mocks.error).toHaveBeenCalledWith('命令执行失败：gateway timeout')
     expect(button(wrapper, '执行').classes()).not.toContain('is-loading')
 
     mocks.diagnosticsExec.mockResolvedValueOnce({ output: '/dev/sda1  80%' })

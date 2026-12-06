@@ -288,7 +288,7 @@ describe('PointImportBranch 点位批量导入', () => {
     await button(wrapper, '确认导入').trigger('click')
     await settle()
 
-    expect(ElMessage.error).toHaveBeenCalledWith('导入失败，请检查数据后重试')
+    expect(ElMessage.error).toHaveBeenCalledWith('导入失败：500；请检查数据后重试')
     expect(wrapper.text()).not.toContain('成功导入')
     expect(wrapper.findAll('button').some((b) => b.text().trim() === '确认导入')).toBe(true)
   })

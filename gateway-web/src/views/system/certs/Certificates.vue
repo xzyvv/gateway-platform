@@ -200,9 +200,9 @@ async function doRenew() {
     await renewCertificate()
     ElMessage.success('证书已重新生成，重启网关后生效')
     load()
-  } catch {
+  } catch (e) {
     // POST 重新生成：全局拦截器只留痕不弹窗，需在此给出动作语境提示
-    ElMessage.error('重新生成证书失败，现有证书未被替换')
+    ElMessage.errorAction(e, '重新生成证书失败', '现有证书未被替换')
   }
 }
 

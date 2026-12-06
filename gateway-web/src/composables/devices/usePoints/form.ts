@@ -3,7 +3,6 @@ import { type FormInstance, type FormRules } from 'element-plus'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { createPoint, updatePoint } from '@/api/acquisition/points'
 import type { PointPayload } from '@/api/acquisition/points'
-import { failureMessage } from '@/utils/error/errorHandler'
 import { ratioScopeOf } from '@/composables/devices/useRatio'
 import { modbusAddressOf } from './modbusAddress'
 import { clampInterval, createPointRules } from './validation'
@@ -356,7 +355,7 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
     } catch (e) {
       // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示。
       // 必须带上后端原因（id 重复、配额超限、设备不存在等都是可纠正错误）
-      ElMessage.error(formMode.value === 'create' ? failureMessage('创建点位', e) : failureMessage('更新点位', e))
+      ElMessage.errorAction(e, formMode.value === 'create' ? '创建点位失败' : '更新点位失败')
       return null
     } finally {
       if (!state.isUnmounted()) submitting.value = false

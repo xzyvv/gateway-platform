@@ -243,7 +243,7 @@ describe('ApiKeys.vue', () => {
     await settle()
 
     expect(deleteApiKeyMock).toHaveBeenCalledWith('k1')
-    expect(ElMessage.error).toHaveBeenCalledWith('删除 API Key 失败，请稍后重试')
+    expect(ElMessage.error).toHaveBeenCalledWith('删除 API Key 失败：500')
     expect(ElMessage.success).not.toHaveBeenCalled()
     expect(wrapper.exists()).toBe(true)
   })

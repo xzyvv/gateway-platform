@@ -11,7 +11,6 @@ import { scanBus, respondedSlaves } from '@/api/protocolTools/slaveScan'
 import { listPoints } from '@/api/acquisition/points'
 import { useReadPointNow } from '@/composables/data/useReadPointNow'
 import { getDeviceStats, commsQuality, recordRead as recordDeviceRead, type DeviceCommsStat } from '@/utils/device/deviceComms'
-import { extractErrorMessage } from '@/utils/error/errorHandler'
 import { statusTagType, type TagType } from '@/utils/ui/statusType'
 import { runConcurrent } from '@/utils/config/concurrency'
 import type { DeviceConfig } from '@/api/types'
@@ -128,7 +127,7 @@ export function createDeviceConnectivity(state: DeviceState, deps: DeviceConnect
         ElMessage.error(`设备无响应。总线 ${state.form.bus} 上未探测到地址 ${slave} 的设备，请检查接线、波特率或从站地址`)
       }
     } catch (e) {
-      ElMessage.error(`探测失败：${extractErrorMessage(e)}`)
+      ElMessage.errorAction(e, '设备探测失败')
     } finally {
       state.testingConn.value = false
     }

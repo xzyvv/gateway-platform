@@ -234,7 +234,7 @@ export function useRegisterScan(formRef: Ref<FormInstance | undefined>) {
       await loadHistory()
       ElMessage.success('已删除扫描记录')
     } catch (e) {
-      ElMessage.error(message(e, '删除扫描记录失败'))
+      ElMessage.errorAction(e, '删除扫描记录失败')
     }
   }
 

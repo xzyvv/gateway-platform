@@ -195,9 +195,13 @@ export interface BatchEditItemResult {
   action: 'add' | 'update' | 'delete'
   id: string
   status: 'accepted' | 'skipped' | 'error'
-  /** 稳定的原因码，便于前端分类（not_found / already_exists / duplicate_in_batch…）。 */
+  /** 稳定的原因码，便于前端分类（not_found / already_exists / point_data_id_dup…）。 */
   reason_code: string
   reason: string
+  /** DI 冲突的规范化数据标识（仅 reason_code=point_data_id_dup）。 */
+  data_id?: string
+  /** 占用同一设备/协议/DI 的另一个点位 ID。 */
+  conflict_with?: string
 }
 
 export interface BatchEditPointsResult {

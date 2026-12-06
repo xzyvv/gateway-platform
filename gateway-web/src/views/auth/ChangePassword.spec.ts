@@ -104,7 +104,7 @@ describe('ChangePassword.vue', () => {
   })
 
   it('非 401 失败给出带动作语境的提示', async () => {
-    mockChangePassword.mockRejectedValue({ response: { status: 500 } })
+    mockChangePassword.mockRejectedValue(new Error('服务暂时不可用'))
     const wrapper = mount(ChangePassword)
     await flushPromises()
     await fill(wrapper, 'oldpass1', 'newpass12', 'newpass12')
@@ -112,6 +112,6 @@ describe('ChangePassword.vue', () => {
     await flushPromises()
 
     const { ElMessage } = await import('element-plus')
-    expect(ElMessage.error).toHaveBeenCalledWith('密码修改失败，请稍后重试')
+    expect(ElMessage.error).toHaveBeenCalledWith('密码修改失败：服务暂时不可用')
   })
 })

@@ -18,6 +18,8 @@ pub struct ApiError {
     /// 类型不同会逼出满屏 `as u32` 转换，也让「同一码两种有/无符号」成为隐患。
     pub(crate) code: i32,
     pub(crate) message: String,
+    /// 可选的结构化错误上下文；旧客户端忽略此字段仍可显示 message。
+    pub(crate) details: Option<serde_json::Value>,
 }
 
 impl ApiError {
@@ -26,6 +28,7 @@ impl ApiError {
             status: StatusCode::BAD_REQUEST,
             code: codes::BAD_REQUEST,
             message: msg.into(),
+            details: None,
         }
     }
     pub fn not_found(msg: impl Into<String>) -> Self {
@@ -33,6 +36,7 @@ impl ApiError {
             status: StatusCode::NOT_FOUND,
             code: codes::NOT_FOUND,
             message: msg.into(),
+            details: None,
         }
     }
     /// 业务码明确、HTTP 状态由码表决定的错误（如 4011 写入越界 → 400）。
@@ -44,6 +48,7 @@ impl ApiError {
             status: codes::http_status(code),
             code,
             message: msg.into(),
+            details: None,
         }
     }
     /// 状态冲突：当前系统状态不允许该操作（如「已在运行」却又要求启动）。
@@ -57,6 +62,7 @@ impl ApiError {
             status: StatusCode::CONFLICT,
             code: codes::STATE_CONFLICT,
             message: msg.into(),
+            details: None,
         }
     }
     pub fn unauthorized(msg: impl Into<String>) -> Self {
@@ -64,6 +70,7 @@ impl ApiError {
             status: StatusCode::UNAUTHORIZED,
             code: codes::UNAUTHORIZED,
             message: msg.into(),
+            details: None,
         }
     }
     pub fn internal(msg: impl Into<String>) -> Self {
@@ -71,6 +78,7 @@ impl ApiError {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             code: codes::INTERNAL,
             message: msg.into(),
+            details: None,
         }
     }
     /// 依赖能力当前不可用（如 outbox 库未打开 → 死信队列无法查询）。
@@ -83,6 +91,7 @@ impl ApiError {
             status: StatusCode::SERVICE_UNAVAILABLE,
             code: codes::SERVICE_UNAVAILABLE,
             message: msg.into(),
+            details: None,
         }
     }
     /// License 未导入（无授权文件时的配额/能力拒绝）
@@ -96,6 +105,7 @@ impl ApiError {
             status: StatusCode::FORBIDDEN,
             code: codes::LICENSE_REQUIRED,
             message: "license required".into(),
+            details: None,
         }
     }
     /// License 失效（Expired / Mismatch / Tampered / Invalid 统一对外码）
@@ -104,6 +114,7 @@ impl ApiError {
             status: StatusCode::FORBIDDEN,
             code: codes::LICENSE_INVALID,
             message: "license expired or invalid".into(),
+            details: None,
         }
     }
     /// v2.0 配额超限：当前档位支持最多 N 个，本操作后将达 M > N
@@ -113,6 +124,7 @@ impl ApiError {
             status: StatusCode::BAD_REQUEST,
             code: codes::QUOTA_EXCEEDED,
             message: msg.into(),
+            details: None,
         }
     }
 
@@ -159,6 +171,10 @@ impl IntoResponse for ApiError {
             "retryable": codes::retryable(self.code),
             "category": codes::category(self.code),
         });
+        let mut body = body;
+        if let Some(details) = self.details {
+            body["details"] = details;
+        }
         (self.status, Json(body)).into_response()
     }
 }
@@ -205,6 +221,7 @@ impl From<gateway_core::engine::error::GatewayError> for ApiError {
             status,
             code,
             message: client_message,
+            details: None,
         }
     }
 }
@@ -216,6 +233,7 @@ impl From<serde_json::Error> for ApiError {
             status: StatusCode::BAD_REQUEST,
             code: codes::CONFIG_OR_JSON,
             message: e.to_string(),
+            details: None,
         }
     }
 }
@@ -226,6 +244,7 @@ impl From<std::io::Error> for ApiError {
             status: StatusCode::INTERNAL_SERVER_ERROR,
             code: codes::IO,
             message: e.to_string(),
+            details: None,
         }
     }
 }

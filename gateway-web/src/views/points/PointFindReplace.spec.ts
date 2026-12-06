@@ -235,7 +235,7 @@ describe('PointFindReplace 点位查找替换', () => {
     await button(wrapper, '替换选中').trigger('click')
     await settle()
 
-    expect(ElMessage.error).toHaveBeenCalledWith('替换失败，请稍后重试')
+    expect(ElMessage.error).toHaveBeenCalledWith('替换失败：配置被占用')
     expect(ElMessage.success).not.toHaveBeenCalled()
     expect(mocks.search).toHaveBeenCalledTimes(1)
     expect(wrapper.find('.new').text()).toBe('50001')

@@ -16,7 +16,6 @@ import {
 import type { PointConfig } from '@/api/types'
 import { defaultPointConfig } from '@/utils/config/pointDefaults'
 import type { ManualPointForm } from './types'
-import { extractErrorReason } from '@/utils/error/errorHandler'
 import {
   meterDataIdError,
   meterProtocolOf,
@@ -113,7 +112,7 @@ export function usePointStep() {
       manual.value = { name: '', address: '', dataId: '', dataType: 'i16' }
       await loadPoints(device.id)
     } catch (e) {
-      ElMessage.error(extractErrorReason(e, '添加点位失败'))
+      ElMessage.errorAction(e, '添加点位失败')
     } finally {
       addingPoint.value = false
     }

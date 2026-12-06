@@ -31,8 +31,8 @@ const pinia = createPinia()
 app.use(pinia)
 // 登录页等首屏调用 Toast 时也必须留痕；记录器只注入轻量闭包，避免门面
 // 静态依赖完整通知中心而扩大首屏包。
-installFeedbackNotificationRecorder((type, message, title) => {
-  useNotificationsStore(pinia).push(type, message, { silent: true, title })
+installFeedbackNotificationRecorder((type, message, title, error) => {
+  useNotificationsStore(pinia).push(type, message, { silent: true, title, error })
 })
 
 // 注册 Element Plus 图标（首屏仅注册登录页所需 5 个）

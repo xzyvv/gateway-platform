@@ -20,7 +20,10 @@ vi.mock('element-plus', () => {
 
 import { instance, request } from '@/api/http'
 import { useNotificationsStore } from './notifications'
-import { isUserNotified } from '@/utils/error/errorHandler'
+import {
+  getErrorNotificationContext,
+  isUserNotified,
+} from '@/utils/error/errorHandler'
 
 const realAdapter = instance.defaults.adapter
 
@@ -126,6 +129,73 @@ describe('写操作失败全局静默（isMutation）', () => {
     // 429 走 Store 的全局 Notification（不是绕过留痕的直接 Toast），并标记已提示。
     expect(ElNotification).toHaveBeenCalledTimes(1)
     expect(ElMessage.warning).not.toHaveBeenCalled()
+    expect(isUserNotified(err)).toBe(true)
+  })
+
+  it('HTTP 错误把状态码、业务码、traceId、请求键和通知 ID 关联到同一 Error', async () => {
+    instance.defaults.adapter = async (config) => {
+      const response = {
+        status: 409,
+        statusText: 'Conflict',
+        headers: { 'x-request-id': 'trace-http-1' },
+        config,
+        data: { code: 5101, message: '点位冲突' },
+      } as AxiosResponse
+      throw new AxiosError('Request failed', 'ERR_BAD_REQUEST', config as InternalAxiosRequestConfig, undefined, response)
+    }
+
+    const err = await rejection(request({ url: '/api/points', method: 'POST' }))
+    const context = getErrorNotificationContext(err)
+    const store = useNotificationsStore()
+
+    expect(context).toMatchObject({
+      code: 409,
+      bizCode: 5101,
+      traceId: 'trace-http-1',
+      message: '点位冲突',
+      globalPopup: false,
+    })
+    expect(context?.requestKey).toContain('POST:/api/points:')
+    expect(context?.notificationId).toBe(store.items[0]!.id)
+    expect(store.items[0]).toMatchObject({
+      code: 409,
+      traceId: 'trace-http-1',
+      requestKey: context?.requestKey,
+    })
+  })
+
+  it('保留 DI 冲突的结构化 details，但不复制整个响应或请求体', async () => {
+    const details = {
+      reason_code: 'point_data_id_dup',
+      conflicts: [{ point_id: 'p3', data_id: '00010000', conflict_with: 'p1' }],
+    }
+    failWith(400, { code: 4002, message: 'DI 重复', details })
+
+    const err = await rejection(request({
+      url: '/api/devices/dev1/points',
+      method: 'POST',
+      data: { id: 'p3', data_id: '00010000', secret: '不应进入上下文' },
+    }))
+
+    expect(getErrorNotificationContext(err)?.details).toEqual(details)
+    expect(JSON.stringify(getErrorNotificationContext(err))).not.toContain('不应进入上下文')
+  })
+
+  it('冻结的网络 Error 仍可通过 WeakMap 关联请求与通知，不抛二次异常', async () => {
+    const frozen = new AxiosError('Network Error', 'ERR_NETWORK')
+    instance.defaults.adapter = async (config) => {
+      frozen.config = config as InternalAxiosRequestConfig
+      Object.freeze(frozen)
+      throw frozen
+    }
+
+    const err = await rejection(request({ url: '/api/devices', method: 'GET' }))
+    const context = getErrorNotificationContext(err)
+
+    expect(err).toBe(frozen)
+    expect(context?.requestKey).toContain('GET:/api/devices:')
+    expect(context?.globalPopup).toBe(true)
+    expect(context?.notificationId).toBe(useNotificationsStore().items[0]!.id)
     expect(isUserNotified(err)).toBe(true)
   })
 

@@ -385,6 +385,9 @@ pub struct ApiResponse<T: Serialize> {
     /// 失败分类（client / device / auth / server），告诉调用方「该改什么」。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub category: Option<&'static str>,
+    /// 可选的结构化错误上下文（如 DI 冲突的 reason_code / 点位 ID）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub details: Option<serde_json::Value>,
 }
 
 impl<T: Serialize> ApiResponse<T> {
@@ -395,6 +398,7 @@ impl<T: Serialize> ApiResponse<T> {
             data: Some(data),
             retryable: None,
             category: None,
+            details: None,
         }
     }
     pub fn err(code: i32, msg: impl Into<String>) -> Self {
@@ -404,6 +408,7 @@ impl<T: Serialize> ApiResponse<T> {
             data: None,
             retryable: Some(crate::web::error_codes::retryable(code)),
             category: Some(crate::web::error_codes::category(code)),
+            details: None,
         }
     }
 }

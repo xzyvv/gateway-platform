@@ -52,7 +52,6 @@ import { mapIdFields, type WithCamelIds } from '@/utils/case/keys'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn } from '@/composables/core/commonColumns'
 import { formatDateTime } from '@/utils/time/datetime'
-import { extractErrorReason } from '@/utils/error/errorHandler'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
 
 /** 视图层回收站条目：标识字段（point.device_id 等）转 camelCase，其余字段保持 snake */
@@ -62,14 +61,6 @@ const items = ref<TrashItem[]>([])
 const loading = ref(false)
 const clearing = ref(false)
 const { isUnmounted } = useUnmountedGuard()
-
-/** 后端错误优先取响应体 message/error；包装层业务码错误已由拦截器转成 Error(message) */
-function backendMessage(e: unknown, fallback: string): string {
-  const data = (e as { response?: { data?: { error?: unknown; message?: unknown } } })?.response?.data
-  const msg = data?.error ?? data?.message
-  if (typeof msg === 'string' && msg.trim()) return msg
-  return extractErrorReason(e, fallback)
-}
 
 async function load() {
   loading.value = true
@@ -92,7 +83,7 @@ async function restore(row: TrashItem) {
     load()
   } catch (e) {
     // id 已被占用时后端会拒绝恢复，把后端 message 原样透出
-    if (!isUnmounted()) ElMessage.error(backendMessage(e, `恢复点位 ${row.point.id} 失败，请稍后重试`))
+    if (!isUnmounted()) ElMessage.errorAction(e, `恢复点位 ${row.point.id} 失败`)
   }
 }
 
@@ -110,7 +101,7 @@ async function purge(row: TrashItem) {
     ElMessage.success('已彻底删除')
     load()
   } catch (e) {
-    if (!isUnmounted()) ElMessage.error(backendMessage(e, `彻底删除点位 ${row.point.id} 失败，请稍后重试`))
+    if (!isUnmounted()) ElMessage.errorAction(e, `彻底删除点位 ${row.point.id} 失败`)
   }
 }
 
@@ -131,7 +122,7 @@ async function clearAll() {
     ElMessage.success('已删除点位已清空')
     await load()
   } catch (e) {
-    if (!isUnmounted()) ElMessage.error(backendMessage(e, '清空已删除点位失败，请稍后重试'))
+    if (!isUnmounted()) ElMessage.errorAction(e, '清空已删除点位失败')
   } finally {
     if (!isUnmounted()) clearing.value = false
   }
