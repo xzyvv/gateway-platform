@@ -2054,7 +2054,12 @@ mod point_trash_integration {
         .to_string();
 
         let res = app
-            .oneshot(req("POST", "/api/point-tools/batch", Some(TOKEN), Some(&body)))
+            .oneshot(req(
+                "POST",
+                "/api/point-tools/batch",
+                Some(TOKEN),
+                Some(&body),
+            ))
             .await
             .unwrap();
         let v = body_json(res).await;
@@ -2102,7 +2107,12 @@ mod point_trash_integration {
 
         let res = app
             .clone()
-            .oneshot(req("POST", "/api/point-tools/batch", Some(TOKEN), Some(&body)))
+            .oneshot(req(
+                "POST",
+                "/api/point-tools/batch",
+                Some(TOKEN),
+                Some(&body),
+            ))
             .await
             .unwrap();
         let v = body_json(res).await;
@@ -2130,7 +2140,12 @@ mod point_trash_integration {
         })
         .to_string();
         let res = app
-            .oneshot(req("POST", "/api/point-tools/batch", Some(TOKEN), Some(&conflict_body)))
+            .oneshot(req(
+                "POST",
+                "/api/point-tools/batch",
+                Some(TOKEN),
+                Some(&conflict_body),
+            ))
             .await
             .unwrap();
         let v = body_json(res).await;
