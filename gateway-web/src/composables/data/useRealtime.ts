@@ -1,5 +1,5 @@
 import { ref, shallowRef, triggerRef, computed, watch, onMounted, onUnmounted, nextTick } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { GatewayWebSocket, acquireSharedWebSocket, type SharedWebSocketHandle } from '@/utils/websocket'
 import { storeToRefs } from 'pinia'
 import { useWebsocketStore } from '@/stores/websocket'

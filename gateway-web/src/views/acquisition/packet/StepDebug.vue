@@ -52,7 +52,7 @@
  * - components/stepDebugTypes.ts     共享类型与错误码文案
  */
 import { computed, onActivated, onDeactivated, onMounted, onUnmounted, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { listPresets, sendFrame, type PacketPreset } from '@/api/protocolTools'
 import { abortAllInflight } from '@/api/http'
 import { useDebugTargets } from '@/composables/acquisition/useDebugTargets'

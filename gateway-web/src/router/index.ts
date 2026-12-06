@@ -1,5 +1,6 @@
 import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
 import { useAuthStore } from '../stores/auth'
+import { recordSystemNotification } from '@/utils/ui/feedbackMessage'
 import { routes as pageRoutes } from './routes'
 import { isScopeDirty, confirmDiscardDirty } from '../utils/storage/dirtyGuard'
 import { logError } from '../utils/logger'
@@ -87,8 +88,9 @@ router.onError((err, to) => {
       msg,
     )
   if (!isChunkOrImportError) {
-    // 非动态导入错误：保留原行为（让 Vue Router 走自己的错误兜底）
+    // 非动态导入错误：保留原行为（让 Vue Router 走自己的错误兜底），同时留痕。
     logError('router', err, '[router.onError]')
+    recordSystemNotification('error', `路由异常：${msg}`, '路由导航失败')
     return
   }
   // 避免在 LoadFailed 自身加载失败时再次触发死循环
@@ -104,6 +106,12 @@ router.onError((err, to) => {
       // replace 本身也可能失败（如 query 太长），降级为 location.assign
       window.location.assign('/load-failed')
     })
+  // 降级页已经提供刷新/返回操作，这里只补通知中心留痕，不重复弹全局 Toast。
+  recordSystemNotification(
+    'error',
+    `页面资源加载失败：${msg}`,
+    `路由动态导入失败 · ${to?.fullPath ?? 'unknown'}`,
+  )
   // 同步上报 error reporter（页面级错误的 dashboard 指示器可见）
   // 注意：reportPageError 在 useErrorReporter 中提供
   // 这里用动态 import 避免循环依赖

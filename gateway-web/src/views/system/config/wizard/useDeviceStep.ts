@@ -7,7 +7,7 @@
  * 典型应用场景：部署向导的第 2 步（新增设备）与「就地新建模板」对话框。
  */
 import { ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { createDevice, listDevices } from '@/api/acquisition/devices'
 import { listTemplates, saveTemplate, type DeviceTemplate } from '@/api/acquisition/templates'
 import type { DeviceConfig } from '@/api/types'

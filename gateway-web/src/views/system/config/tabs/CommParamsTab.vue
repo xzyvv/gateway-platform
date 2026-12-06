@@ -50,7 +50,8 @@
 
 <script setup lang="ts">
 import { computed, h, ref } from 'vue'
-import { ElInputNumber, ElMessage, ElOption, ElSelect } from 'element-plus'
+import { ElInputNumber,  ElOption, ElSelect } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import ScheduleOptimize from '@/views/acquisition/ScheduleOptimize.vue'
 import DataTable from '@/components/DataTable.vue'
 import type { ColumnDef } from '@/components/DataTable.vue'

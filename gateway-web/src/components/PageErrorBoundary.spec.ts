@@ -1,15 +1,17 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
 import { defineComponent, h, ref, nextTick } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
 import PageErrorBoundary from './PageErrorBoundary.vue'
 import { setErrorReporter, resetErrorReporter } from '../composables/core/useErrorReporter'
+import { useNotificationsStore } from '@/stores/notifications'
 
 /** 测试子组件：可控是否抛出渲染错误 */
 function makeChild(opts: { shouldThrow?: () => boolean; throwMsg?: string }) {
   return defineComponent({
     setup() {
       return () => {
-        if (opts.shouldThrow?.()) {
+        if (opts.shouldThrow ? opts.shouldThrow() : opts.throwMsg) {
           throw new Error(opts.throwMsg || 'boom')
         }
         return h('div', { class: 'child-ok' }, 'child rendered')
@@ -21,6 +23,9 @@ function makeChild(opts: { shouldThrow?: () => boolean; throwMsg?: string }) {
 describe('PageErrorBoundary', () => {
   beforeEach(() => {
     resetErrorReporter()
+    // 组件内 useNotificationsStore() 使用当前激活 Pinia；每个用例独立，
+    // 避免全量并行/测试文件切换时沿用其它套件的 Store 实例。
+    setActivePinia(createPinia())
   })
 
   it('正常态透传默认插槽', () => {
@@ -84,6 +89,23 @@ describe('PageErrorBoundary', () => {
     expect(payload.error).toBeInstanceOf(Error)
     expect((payload.error as Error).message).toBe('report me')
     expect(typeof payload.timestamp).toBe('number')
+  })
+
+  it('页面异常静默写入通知中心，降级卡片仍作为主反馈', async () => {
+    const Child = makeChild({ throwMsg: 'notify me' })
+    mount(PageErrorBoundary, {
+      props: { name: '/notify-page', boundary: 'route' },
+      slots: { default: () => h(Child) },
+    })
+    await flushPromises()
+
+    const item = useNotificationsStore().items[0]
+    expect(item).toMatchObject({
+      type: 'error',
+      message: '页面异常（/notify-page）：notify me',
+    })
+    expect(item?.title).toContain('route')
+    expect(item?.from).toBe('/')
   })
 
   it('silent 模式下不调用 reporter', async () => {

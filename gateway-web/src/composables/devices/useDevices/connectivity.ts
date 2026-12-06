@@ -6,7 +6,7 @@
  * 以及设备通信质量徽章（颜色/文案委托全站唯一映射 utils/statusType）。
  */
 import { computed } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { scanBus, respondedSlaves } from '@/api/protocolTools/slaveScan'
 import { listPoints } from '@/api/acquisition/points'
 import { useReadPointNow } from '@/composables/data/useReadPointNow'

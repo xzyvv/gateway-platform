@@ -1,4 +1,4 @@
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 
 /**
  * 复制纯文本到剪贴板，并给出统一的成功/失败反馈。

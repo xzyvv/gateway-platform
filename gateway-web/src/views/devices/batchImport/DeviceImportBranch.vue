@@ -96,7 +96,8 @@
  * 典型应用场景：批量导入页选择「设备」导入对象时展示。
  */
 import { ref, computed, h } from 'vue'
-import { ElMessage, type UploadFile } from 'element-plus'
+import { type UploadFile } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { Download, Check } from '@element-plus/icons-vue'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { parseCSV, validateImport, downloadTemplate, type ImportResult, type ImportRow, type TemplateInfo } from '@/utils/csv/batchImportCsv'

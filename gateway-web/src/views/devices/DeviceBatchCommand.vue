@@ -191,7 +191,8 @@
 
 <script setup lang="ts">
 import { h, ref, computed, onMounted, onUnmounted } from 'vue'
-import { ElMessage, ElTag } from 'element-plus'
+import { ElTag } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { VideoPlay, Right, Close, Delete, DArrowRight, Loading, QuestionFilled } from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import EmptyState from '@/components/EmptyState.vue'

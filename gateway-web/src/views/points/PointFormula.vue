@@ -59,7 +59,8 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, h } from 'vue'
 import { useRoute } from 'vue-router'
-import { ElButton, ElMessage, ElTag } from 'element-plus'
+import { ElButton,  ElTag } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { confirmDelete } from '@/utils/ui/confirm'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
 import { useInspectorMode } from '@/composables/core/useInspector'

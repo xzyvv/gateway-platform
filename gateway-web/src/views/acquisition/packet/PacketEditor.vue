@@ -51,7 +51,7 @@
 <script setup lang="ts">
 import { onMounted, ref, computed, watch, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import {Promotion} from '@element-plus/icons-vue'
 import { listPresets, sendFrame, type PacketPreset, type SendResult } from '@/api/protocolTools'
 import HexInput from '@/components/industrial/HexInput.vue'

@@ -106,7 +106,8 @@
 
 <script setup lang="ts">
 import { ref, reactive, watch } from 'vue'
-import { ElMessage, type FormInstance, type FormRules, type UploadFile } from 'element-plus'
+import { type FormInstance, type FormRules, type UploadFile } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { Download, Files, Upload, Promotion } from '@element-plus/icons-vue'
 import { exportConfig, importConfig } from '@/api/uplink/config'
 import { exportProject, importProject } from '@/api/system/project'

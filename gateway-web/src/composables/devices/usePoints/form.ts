@@ -1,5 +1,6 @@
 import { computed, reactive, ref, watch } from 'vue'
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { createPoint, updatePoint } from '@/api/acquisition/points'
 import type { PointPayload } from '@/api/acquisition/points'
 import { failureMessage } from '@/utils/error/errorHandler'

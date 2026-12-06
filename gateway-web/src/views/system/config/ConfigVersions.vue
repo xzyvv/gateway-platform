@@ -145,7 +145,7 @@
 </template>
 
 <script setup lang="ts">
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useConfigVersions } from '@/composables/config/useConfigVersions'
 import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
 

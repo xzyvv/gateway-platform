@@ -1,4 +1,4 @@
-﻿<template>
+<template>
   <div class="sim"><SectionHeader title="从站模拟" icon="Connection" />
     <el-alert
       type="info"
@@ -30,7 +30,8 @@
 import { ref, onMounted, h } from 'vue'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { usePolling } from '@/composables/core/usePolling'
-import { ElButton, ElMessage, ElMessageBox } from 'element-plus'
+import { ElButton,  ElMessageBox } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import {VideoPlay} from '@element-plus/icons-vue'
 import { getRegisters, updateRegister, startSimulate, stopSimulate, getSimulatorStatus, type SimRegister, type SimulatorStatus } from '@/api/protocolTools'
 import { confirmAction } from '@/utils/ui/confirm'

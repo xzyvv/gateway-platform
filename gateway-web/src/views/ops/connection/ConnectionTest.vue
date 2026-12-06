@@ -65,7 +65,7 @@
  */
 import { ref, computed, onMounted } from 'vue'
 import { Connection, Refresh, VideoPlay } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { listDevices } from '@/api/acquisition/devices'
 import { listPoints, readPointNow } from '@/api/acquisition/points'
 import { getNorthStatus, type NorthStatus } from '@/api/uplink/uplink'

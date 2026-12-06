@@ -109,7 +109,7 @@ import { ArrowDown, Warning, CircleCloseFilled, Refresh, CircleCheckFilled, Link
 import { storeToRefs } from 'pinia'
 import { useWebsocketStore } from '@/stores/websocket'
 import { forceReconnectAll } from '@/utils/websocket'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { formatRelative } from '@/utils/time/format'
 
 const wsStore = useWebsocketStore()

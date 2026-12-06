@@ -111,7 +111,8 @@
  */
 import { ref, computed, h, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, type UploadFile } from 'element-plus'
+import { type UploadFile } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { Check } from '@element-plus/icons-vue'
 import { downloadCsvText } from '@/utils/csv/exportCsv'
 import { parseImportPoints } from '@/utils/csv/importPoints'

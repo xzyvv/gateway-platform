@@ -68,7 +68,8 @@
 import { ref, reactive, computed, watch, onMounted, h } from 'vue'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 const { showToast } = useErrorDisplay()
-import { ElButton, ElMessage, ElSwitch, ElTag, type FormInstance, type FormRules } from 'element-plus'
+import { ElButton,  ElSwitch, ElTag, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { confirmDelete } from '@/utils/ui/confirm'
 import {Plus, Refresh} from '@element-plus/icons-vue'
 import InlineEditCell from '@/components/InlineEditCell.vue'

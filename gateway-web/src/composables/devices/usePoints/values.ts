@@ -1,4 +1,4 @@
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useReadPointNow } from '@/composables/data/useReadPointNow'
 import type { PointRowView } from './types'
 

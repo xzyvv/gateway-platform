@@ -53,7 +53,7 @@
 import { ref, computed, onMounted } from 'vue'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 const { showToast } = useErrorDisplay()
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { Promotion } from '@element-plus/icons-vue'
 import { getConfig, postConfig } from '@/api/uplink/config'
 import type { BusConfig } from '@/api/types'

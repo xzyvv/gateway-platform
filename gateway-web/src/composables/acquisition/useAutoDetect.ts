@@ -8,7 +8,7 @@
  * 连续 3 次失败停表、定时器单例与卸载清理沿用底层 usePolling。
  */
 import { computed, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { startAutoDetect, getAutoDetectResult, stopAutoDetect, type DetectStep, type AutoDetectResult } from '@/api/protocolTools'
 import { usePolledTask } from '@/composables/core/useTaskProgress'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'

@@ -1,5 +1,6 @@
 import { ref, onUnmounted } from 'vue'
-import { ElLoading, ElMessage, ElMessageBox } from 'element-plus'
+import { ElLoading,  ElMessageBox } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import {
   isTauri, loadGatewayConfig, setActiveGateway, saveGatewayConfig,
   scanGatewayLan, checkUrlHealth, refreshAfterGatewaySwitch,

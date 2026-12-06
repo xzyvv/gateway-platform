@@ -79,7 +79,7 @@
  * - components/BatchWritePanel.vue    批量写入（多点位）
  */
 import { ref, computed, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useReadPointNow } from '@/composables/data/useReadPointNow'
 import { confirmPointWrite, usePointWrite } from '@/composables/data/usePointWrite'
 import { getProtocolDiag } from '@/api/acquisition/protocols'

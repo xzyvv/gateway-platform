@@ -49,7 +49,7 @@
 <script setup lang="ts">
 import { ref, watch } from 'vue'
 import { Check } from '@element-plus/icons-vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { configDiff } from '@/api/uplink/config'
 import type { GatewayConfig } from '@/api/types'
 import { fieldLabel } from '@/composables/config/useConfigVersions'

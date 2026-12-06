@@ -1,5 +1,5 @@
 import { ref, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { confirmAction } from '@/utils/ui/confirm'
 import { logError } from '@/utils/logger'
 import {

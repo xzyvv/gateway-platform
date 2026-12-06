@@ -56,7 +56,7 @@
  * 后端仍会兜底拒非白名单命令。
  */
 import { computed, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { diagnosticsExec } from '@/api/diagnostics/raw'
 import { precheckCommand, QUICK_DIAGNOSTIC_COMMANDS } from '@/utils/diagnosticsCommands'
 import { copyText } from '@/utils/ui/clipboard'

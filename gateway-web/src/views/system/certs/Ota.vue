@@ -89,7 +89,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed } from 'vue'
 import { usePolling } from '@/composables/core/usePolling'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { confirmAction } from '@/utils/ui/confirm'
 import { getOtaStatus, otaUpload, otaRollback } from '@/api/system/ota'
 import { useWebhook } from '@/composables/uplink/useWebhook'

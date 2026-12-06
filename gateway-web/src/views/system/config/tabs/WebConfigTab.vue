@@ -155,7 +155,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import PresetNumberSelect from '@/components/industrial/PresetNumberSelect.vue'
 import type { WebConfig } from '@/api/types'
 import { changePassword } from '@/api/system/auth'

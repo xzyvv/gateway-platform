@@ -76,7 +76,8 @@
 
 <script setup lang="ts">
 import { h, onMounted } from 'vue'
-import { ElMessage, ElProgress, ElTag } from 'element-plus'
+import { ElProgress, ElTag } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import {Download, Refresh} from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { useColumnPrefs } from '@/composables/core/useTablePrefs'

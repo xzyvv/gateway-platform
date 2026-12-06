@@ -159,7 +159,7 @@
  * 排查说明与低频运行字段默认收起，首屏只保留「能不能用、现在是何状态」。
  */
 import { computed, reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { Refresh } from '@element-plus/icons-vue'
 import StatCard from '@/components/StatCard.vue'
 import { getSimConsumerStatus, startSimConsumer, stopSimConsumer } from '@/api/acquisition/simConsumer'

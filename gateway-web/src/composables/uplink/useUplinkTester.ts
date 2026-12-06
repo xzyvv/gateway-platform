@@ -1,6 +1,6 @@
 import { ref, computed, reactive, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { confirmDelete } from '@/utils/ui/confirm'
 import { copyText } from '@/utils/ui/clipboard'
 import { formatTimestamp } from '@/utils/time/datetime'

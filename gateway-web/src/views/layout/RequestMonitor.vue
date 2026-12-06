@@ -96,7 +96,7 @@
 
 <script setup lang="ts">
 import { computed, onUnmounted, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { Close, Download, Monitor } from '@element-plus/icons-vue'
 import { storeToRefs } from 'pinia'
 import { useRequestLogStore, type RequestLogEntry as RequestRecord } from '@/stores/requestLog'

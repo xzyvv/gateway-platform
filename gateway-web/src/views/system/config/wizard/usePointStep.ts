@@ -7,7 +7,7 @@
  * 典型应用场景：部署向导的第 3 步（配置点位）。
  */
 import { ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { createPoint, listPoints } from '@/api/acquisition/points'
 import {
   modbusAddressOf,

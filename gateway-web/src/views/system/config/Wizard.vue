@@ -130,7 +130,7 @@
  */
 import { computed, ref, watch, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { Refresh } from '@element-plus/icons-vue'
 import SectionHeader from '@/components/SectionHeader.vue'
 import WizardStepBus from './wizard/WizardStepBus.vue'

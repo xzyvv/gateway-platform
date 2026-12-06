@@ -14,7 +14,7 @@
  * 诊断包会被邮件/IM 转发，不能因为"方便排障"就把凭据带出去。
  */
 import { getCurrentScope, onScopeDispose, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { getHealthReport, getStatus, getVersion, healthReady } from '@/api/system/status'
 import { getNtpStatus } from '@/api/system/network'
 import { getConfig } from '@/api/uplink/config'

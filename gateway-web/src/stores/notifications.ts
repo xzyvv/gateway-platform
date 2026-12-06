@@ -67,6 +67,11 @@ export const useNotificationsStore = defineStore('notifications', () => {
       // ConnectivityBanner + 顶栏健康徽章常驻展示，不需要靠重复弹窗提醒；
       // 去重改为滑动窗口后，错误停止 3 秒以上再出现才会重新提醒。
       recent.timestamp = now
+      // 同文案的二次上报可能携带更具体的上下文（例如全局异常补充的组件信息、
+      // HTTP 层补充的 traceId）。只在明确提供时合并，不用默认标题覆盖原标题。
+      if (opts.title) recent.title = opts.title
+      if (opts.code !== undefined) recent.code = opts.code
+      if (opts.traceId) recent.traceId = opts.traceId
       const idx = items.value.indexOf(recent)
       if (idx > 0) {
         items.value.splice(idx, 1)
@@ -146,7 +151,7 @@ export const useNotificationsStore = defineStore('notifications', () => {
     }
   }
 
-  type PushOpts = { code?: number; silent?: boolean; traceId?: string }
+  type PushOpts = { code?: number; silent?: boolean; traceId?: string; title?: string }
 
   function success(message: string, opts?: PushOpts) {
     return push('success', message, opts)

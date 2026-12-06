@@ -95,7 +95,8 @@
 <script setup lang="ts">
 import { reactive, ref, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { Lock, Key, CircleCheck, InfoFilled, Check, Back } from '@element-plus/icons-vue'
 import { useAuthStore } from '@/stores/auth'
 import { changePassword } from '@/api/system/auth'

@@ -50,7 +50,9 @@
 import { ref, onMounted, onUnmounted, nextTick } from 'vue'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 const { showToast } = useErrorDisplay()
-import { ElMessage, ElNotification } from 'element-plus'
+import { ElNotification } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
+import { useNotificationsStore } from '@/stores/notifications'
 import echarts, { initChart, disposeChart } from '@/utils/chart/echarts-extra'
 import { tooltipStyle, defaultGrid, valueAxisStyle, categoryAxisStyle, legendStyle } from '@/utils/chart/chartStyle'
 import { CHART_MUTED_TEXT, CHART_SUCCESS } from '@/utils/chart/chartTheme'
@@ -143,12 +145,10 @@ async function save() {
     showToast(e, '应用失败')
     // 全量点位走单次批量接口（不可拆成千条并发），响应无逐条结果：
     // 失败不等于全部未生效，需提示用户重新应用或逐条核对
-    ElNotification({
-      type: 'warning',
-      title: '压缩参数应用结果未知',
-      duration: 0,
-      message: '批量接口未返回逐条结果，若部分点位未生效请重新应用或逐条核对。',
-    })
+    const title = '压缩参数应用结果未知'
+    const message = '批量接口未返回逐条结果，若部分点位未生效请重新应用或逐条核对。'
+    useNotificationsStore().warning(message, { silent: true, title })
+    ElNotification({ type: 'warning', title, duration: 0, message })
   }
 }
 

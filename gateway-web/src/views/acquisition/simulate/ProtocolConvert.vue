@@ -71,7 +71,8 @@
 <script setup lang="ts">
 import { ref, reactive, computed, onMounted, nextTick, h, Fragment } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElButton, ElSwitch, ElTag, ElTooltip, type FormRules } from 'element-plus'
+import { ElButton, ElSwitch, ElTag, ElTooltip, type FormRules } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { confirmDelete } from '@/utils/ui/confirm'
 import {Plus, Refresh} from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'

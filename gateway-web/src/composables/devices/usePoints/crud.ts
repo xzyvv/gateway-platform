@@ -1,5 +1,7 @@
 import { h } from 'vue'
-import { ElMessage, ElNotification, ElButton } from 'element-plus'
+import { ElNotification, ElButton } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
+import { useNotificationsStore } from '@/stores/notifications'
 import { confirmDelete, confirmAction } from '@/utils/ui/confirm'
 import { deletePoint, restorePoint, updatePoint } from '@/api/acquisition/points'
 import { extractErrorMessage, extractErrorReason, failureMessage } from '@/utils/error/errorHandler'
@@ -93,9 +95,14 @@ export function createPointCrud(state: PointsState, loadPoints: () => Promise<vo
     if (failed.length === 0) {
       ElMessage.success(`已恢复 ${restored} 个点位`)
     } else {
+      const title = `撤销删除：${failed.length} 个点位恢复失败`
+      useNotificationsStore().warning(title, {
+        silent: true,
+        title: `成功恢复 ${restored} 个；失败 ${failed.length} 个`,
+      })
       ElNotification({
         type: 'warning',
-        title: `撤销删除：${failed.length} 个点位恢复失败`,
+        title,
         duration: 0,
         message: h('div', [
           h('p', { style: 'margin:0 0 6px;font-size: 0.75rem;color:var(--text-secondary)' },
@@ -158,9 +165,12 @@ export function createPointCrud(state: PointsState, loadPoints: () => Promise<vo
       })
     } else {
       // 部分失败用常驻通知：列出失败点位与原因，而不是 3 秒后消失的一句话
+      const title = `批量删除：${failed.length} 个点位未删除`
+      const summary = `成功 ${deleted} 个，失败 ${failed.length} 个；${failed.slice(0, 5).map((f) => `${f.id} — ${f.reason}`).join('；')}`
+      useNotificationsStore().warning(summary, { silent: true, title })
       ElNotification({
         type: 'warning',
-        title: `批量删除：${failed.length} 个点位未删除`,
+        title,
         duration: 0,
         message: h('div', [
           h('p', { style: 'margin:0 0 6px;font-size: 0.75rem;color:var(--text-secondary)' },

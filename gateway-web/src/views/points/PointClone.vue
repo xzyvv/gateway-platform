@@ -60,7 +60,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { useRequestGuard } from '@/composables/core/useRequestGuard'
 import { confirmAction } from '@/utils/ui/confirm'

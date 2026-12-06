@@ -85,7 +85,8 @@
 import { ref, reactive, onMounted, h, getCurrentInstance } from 'vue'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 const { showToast } = useErrorDisplay()
-import { ElButton, ElIcon, ElMessage, ElSwitch, ElTag, ElTooltip, type FormInstance, type FormRules } from 'element-plus'
+import { ElButton, ElIcon,  ElSwitch, ElTag, ElTooltip, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useRoute } from 'vue-router'
 import { confirmDelete } from '@/utils/ui/confirm'
 import { copyText } from '@/utils/ui/clipboard'

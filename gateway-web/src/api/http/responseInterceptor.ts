@@ -8,7 +8,6 @@
  * 引入，保证任何经由 '@/api/http' 拿到的实例都已挂好响应拦截器。
  */
 import axios from 'axios'
-import { ElMessage } from 'element-plus'
 import { emitHttpNotify, emitRequestLog } from './uiEvents'
 import { clearToken } from '../runtime/token'
 import { ERR, describeErrorCode } from '../../utils/error/errorCodes'
@@ -235,7 +234,14 @@ instance.interceptors.response.use(
             emitHttpNotify({ level: 'error', message: detail, opts: { code: body.code, traceId } })
           })
       } else if (status === 429) {
-        ElMessage.warning('请求过于频繁，请稍后重试')
+        const retryAfter = Number(error.response.headers?.['retry-after'])
+        const retryHint = Number.isFinite(retryAfter) && retryAfter > 0 ? `，请 ${Math.ceil(retryAfter)} 秒后重试` : '，请稍后重试'
+        // 429 也必须进入通知中心；保留全局即时提示，并记录 HTTP 状态码/traceId。
+        emitHttpNotify({
+          level: 'warning',
+          message: `请求过于频繁${retryHint}`,
+          opts: { code: status, traceId },
+        })
         markUserNotified(error)
       } else {
         // code 传 HTTP 状态码：通知中心按 100–599 区间识别并给出人话解释 + 排查建议

@@ -185,7 +185,7 @@
  */
 import { computed, onUnmounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import {
   Search, Fold, Expand, Connection, ArrowDown, Clock, Sunny, Moon,
   User, Lock, SwitchButton, Plus, Key, Grid, Monitor, Document,

@@ -42,7 +42,7 @@
 
 <script setup lang="ts">
 import { ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { listPausedBuses, pauseBusCollect, resumeBusCollect } from '@/api/acquisition/buses'
 import { extractErrorMessage } from '@/utils/error/errorHandler'
 

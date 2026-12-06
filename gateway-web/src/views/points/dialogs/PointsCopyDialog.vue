@@ -32,7 +32,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { listPoints, createPoint } from '@/api/acquisition/points'
 import type { DeviceConfig, PointConfig } from '@/api/types'
 import { filterPointsForCopy, mapPointToTarget } from '@/utils/device/deviceCopy'

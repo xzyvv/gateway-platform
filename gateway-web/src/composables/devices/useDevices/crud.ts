@@ -6,7 +6,8 @@
  * 写操作失败全局不再弹窗（拦截器只留痕），因此本模块必须给出带动作语境的可见提示。
  */
 import { h, ref } from 'vue'
-import { ElMessage, ElNotification, ElButton } from 'element-plus'
+import { ElNotification, ElButton } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { confirmDelete } from '@/utils/ui/confirm'
 import { createDevice, updateDevice, deleteDevice } from '@/api/acquisition/devices'
 import { failureMessage } from '@/utils/error/errorHandler'

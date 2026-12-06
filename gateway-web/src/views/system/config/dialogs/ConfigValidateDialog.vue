@@ -25,7 +25,8 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, h } from 'vue'
-import { ElButton, ElMessage, ElTag } from 'element-plus'
+import { ElButton,  ElTag } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { validateConfig, type ConfigValidationIssue } from '@/composables/config/configValidation'
 import type { GatewayConfig } from '@/api/types'
 import { useDialogVisible } from '@/composables/core/useDialogVisible'

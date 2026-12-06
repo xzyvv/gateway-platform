@@ -6,7 +6,8 @@
  * 页面组件只保留参数表单与卡片布局，地址分布图交给 scan/components/RegisterScanGrid.vue。
  */
 import { computed, h, onMounted, ref, type Ref } from 'vue'
-import { ElButton, ElMessage, ElTag, type FormInstance } from 'element-plus'
+import { ElButton,  ElTag, type FormInstance } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { setFormFieldErrors, clearFormFieldErrors } from '@/utils/error/formFieldError'
 import {
   startScan, getScanResult, listScanResults, deleteScanResult, generatePointSuggestions,

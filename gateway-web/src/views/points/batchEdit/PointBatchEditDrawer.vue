@@ -144,7 +144,7 @@
 <script setup lang="ts">
 import { computed, getCurrentInstance, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { meterProtocolOf } from '@/utils/device/protocolPointAddress'
 import PointBatchGrid from './PointBatchGrid.vue'
 import {

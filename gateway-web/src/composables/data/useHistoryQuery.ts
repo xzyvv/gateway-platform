@@ -1,5 +1,5 @@
 import { ref, reactive, computed, watch, nextTick, onUnmounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { request } from '@/api'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { useRequestGuard } from '@/composables/core/useRequestGuard'

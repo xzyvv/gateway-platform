@@ -103,7 +103,8 @@
  */
 import { computed, h, ref, toRaw } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, ElTag, type UploadFile } from 'element-plus'
+import { ElTag, type UploadFile } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { Check, CircleCheck, Upload } from '@element-plus/icons-vue'
 import DataTable from '@/components/DataTable.vue'
 import EmptyState from '@/components/EmptyState.vue'

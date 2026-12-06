@@ -45,7 +45,8 @@
 
 <script setup lang="ts">
 import { ref, reactive, h, getCurrentInstance } from 'vue'
-import { ElMessage, ElButton, type FormInstance, type FormRules } from 'element-plus'
+import { ElButton, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useRoute } from 'vue-router'
 import { Search, InfoFilled } from '@element-plus/icons-vue'
 import { scanBus, respondedSlaves } from '@/api/protocolTools/slaveScan'

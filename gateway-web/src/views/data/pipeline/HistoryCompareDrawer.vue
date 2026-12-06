@@ -75,7 +75,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import StatCard from '@/components/StatCard.vue'
 import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
 import { fetchHistorySamples, type HistorySample } from '@/composables/data/useHistoryQuery'

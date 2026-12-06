@@ -1,4 +1,4 @@
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 
 import { request } from '../index'
 import type { GatewayConfig } from '../types'

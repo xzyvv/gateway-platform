@@ -101,7 +101,7 @@
  * 典型应用场景：报文分步调试页（StepDebug.vue）左栏的「自定义序列」卡片。
  */
 import { computed, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { ArrowDown, Delete, Download, Plus, RefreshLeft, RefreshRight, Upload, VideoPlay } from '@element-plus/icons-vue'
 import { useSharedDebugTarget } from '@/composables/acquisition/useDebugTargets'
 import {

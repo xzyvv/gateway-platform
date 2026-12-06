@@ -9,7 +9,7 @@
  * 这里持有验证相关的全部响应式状态，页面只把状态透传给子组件渲染。
  */
 import { computed, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useReadPointNow } from '@/composables/data/useReadPointNow'
 import type { PointConfig } from '@/api/types'
 import type { ReadResult, VerifyProgress } from './types'

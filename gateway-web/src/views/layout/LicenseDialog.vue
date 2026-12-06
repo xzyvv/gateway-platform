@@ -115,7 +115,7 @@
  * 仅做展示与单次请求，无轮询副作用；快照打开时拉取一次。
  */
 import { ref, computed, watch, onUnmounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { fetchLicense, importLicense, type LicenseSnapshot } from '@/api/system/license'
 import { useTierStore, TIER_LABEL } from '../../stores/tier'
 import { formatDate } from '@/utils/time/datetime'

@@ -1,5 +1,7 @@
 import { h, reactive, ref } from 'vue'
-import { ElMessage, ElNotification } from 'element-plus'
+import { ElNotification } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
+import { useNotificationsStore } from '@/stores/notifications'
 import { createPoint } from '@/api/acquisition/points'
 import { parseImportPoints } from '@/utils/csv/importPoints'
 import { mapPointToTarget } from '@/utils/device/deviceCopy'
@@ -83,10 +85,13 @@ export function createPointBatchImport(state: PointsState, loadPoints: () => Pro
         ElMessage.error(`导入失败：${failed[0]?.reason ?? '未知错误'}`)
       } else {
         ElMessage.success(`成功导入 ${created}/${total} 个点位`)
-        // 部分失败：常驻通知列出失败明细（同 batchDelete 风格）
+        // 部分失败：常驻通知列出失败明细（同 batchDelete 风格），并写入通知中心。
+        const title = `批量导入：${failed.length} 个点位未创建`
+        const summary = `成功 ${created} 个，失败 ${failed.length} 个；${failed.slice(0, 5).map((f) => `${f.id} — ${f.reason}`).join('；')}`
+        useNotificationsStore().warning(summary, { silent: true, title })
         ElNotification({
           type: 'warning',
-          title: `批量导入：${failed.length} 个点位未创建`,
+          title,
           duration: 0,
           message: h('div', [
             h('p', { style: 'margin:0 0 6px;font-size: 0.75rem;color:var(--text-secondary)' },

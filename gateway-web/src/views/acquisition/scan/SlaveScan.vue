@@ -80,7 +80,7 @@
 </template>
 <script setup lang="ts">
 import { ref, computed, onMounted, defineAsyncComponent } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { Search, CircleCheck, Close, Connection } from '@element-plus/icons-vue'
 import { scanBus, scanBusStream, canStreamScan, type SlaveScanResult } from '@/api/protocolTools'
 import { listProtocolCapabilities } from '@/api/acquisition/protocols'

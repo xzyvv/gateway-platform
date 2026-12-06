@@ -1,6 +1,6 @@
 import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { getConfig, postConfig } from '@/api/uplink/config'
 import { protocolType, protocolDefaultTimeoutMs } from './protocolMeta'

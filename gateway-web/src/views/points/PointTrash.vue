@@ -42,7 +42,8 @@
 
 <script setup lang="ts">
 import { h, onMounted, ref } from 'vue'
-import { ElButton, ElMessage } from 'element-plus'
+import { ElButton, } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { Delete, Refresh } from '@element-plus/icons-vue'
 import { confirmAction } from '@/utils/ui/confirm'
 import { listPointTrash, purgeAllTrash, purgeTrashPoint, restorePoint } from '@/api/acquisition/points'

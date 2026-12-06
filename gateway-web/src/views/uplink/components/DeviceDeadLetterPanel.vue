@@ -61,7 +61,8 @@
  * 不能退化成「0 条」（否则运维会误判为从未丢过数据）。
  */
 import { computed, h, onMounted, ref } from 'vue'
-import { ElButton, ElMessage } from 'element-plus'
+import { ElButton, } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { formatDateTime } from '@/utils/time/datetime'
 import { actionColumn, timeColumn } from '@/composables/core/commonColumns'

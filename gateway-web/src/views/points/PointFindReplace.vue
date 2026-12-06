@@ -45,7 +45,8 @@
 
 <script setup lang="ts">
 import { ref, computed, watch, h } from 'vue'
-import { ElCheckbox, ElMessage } from 'element-plus'
+import { ElCheckbox, } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { confirmAction } from '@/utils/ui/confirm'
 import { Search } from '@element-plus/icons-vue'

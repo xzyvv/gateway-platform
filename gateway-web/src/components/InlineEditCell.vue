@@ -35,7 +35,8 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import { ElInput, ElMessage } from 'element-plus'
+import { ElInput, } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 
 const props = withDefaults(
   defineProps<{

@@ -13,7 +13,7 @@
  * 运行期与模板展开结果重复。
  */
 import { ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { exportPoints } from '@/api/acquisition/points'
 import { confirmAction } from '@/utils/ui/confirm'
 import { downloadTableCsv, fileTimestamp, triggerDownload } from '@/utils/csv/exportCsv'

@@ -100,7 +100,8 @@
 import { ref, computed, onMounted, h } from 'vue'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 const { showToast } = useErrorDisplay()
-import { ElButton, ElMessage, ElSwitch, ElTag } from 'element-plus'
+import { ElButton,  ElSwitch, ElTag } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { Refresh } from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn } from '@/composables/core/commonColumns'

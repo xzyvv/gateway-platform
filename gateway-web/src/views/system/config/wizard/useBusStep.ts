@@ -9,7 +9,7 @@
  * 典型应用场景：部署向导的第 1 步（配置通信总线）。
  */
 import { ref, computed } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { getConfig } from '@/api/uplink/config'
 import { appendQuickBus } from '@/composables/devices/useDevices/options'

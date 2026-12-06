@@ -219,7 +219,7 @@
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { batchEditPoints, exportPoints, getPointAddressIndex, type BatchEditItemResult, type PointAddressEntry } from '@/api/acquisition/points'
 import { listDevices } from '@/api/acquisition/devices'
 import { getConfig } from '@/api/uplink/config'

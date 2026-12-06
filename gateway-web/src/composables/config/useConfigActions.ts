@@ -1,5 +1,6 @@
 import { ref, reactive, computed, watch, onMounted, onUnmounted } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessageBox } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { confirmAction } from '@/utils/ui/confirm'
 import { failureMessage } from '@/utils/error/errorHandler'
 import { registerDirtyGuard } from '@/utils/storage/dirtyGuard'

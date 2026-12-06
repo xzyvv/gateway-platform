@@ -1,6 +1,6 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import { ElMessage } from 'element-plus'
+import { ElMessage, installFeedbackNotificationRecorder } from '@/utils/ui/feedbackMessage'
 // EP 官方暗色变量（挂在 html.dark 下，与 theme store 切换的 class 配套）
 import 'element-plus/theme-chalk/dark/css-vars.css'
 import '../assets/styles/global.css'
@@ -19,12 +19,21 @@ import SectionHeader from '../components/SectionHeader.vue'
 import EmptyState from '../components/EmptyState.vue'
 import { useThemeStore } from '../stores/theme'
 import { useAuthStore } from '../stores/auth'
+import { useNotificationsStore } from '../stores/notifications'
 // ③ api → stores 事件化：把 HTTP 层发出的通知/日志事件接到 store
 import '../stores/httpEvents'
 import { logWarn, logError } from '../utils/logger'
 import { extractErrorReason } from '@/utils/error/errorHandler'
 
 const app = createApp(App)
+// 在任何全局错误/启动任务之前安装 Pinia，保证统一 Toast 门面和 HTTP 事件能留痕。
+const pinia = createPinia()
+app.use(pinia)
+// 登录页等首屏调用 Toast 时也必须留痕；记录器只注入轻量闭包，避免门面
+// 静态依赖完整通知中心而扩大首屏包。
+installFeedbackNotificationRecorder((type, message, title) => {
+  useNotificationsStore(pinia).push(type, message, { silent: true, title })
+})
 
 // 注册 Element Plus 图标（首屏仅注册登录页所需 5 个）
 for (const [key, component] of Object.entries(coreIcons)) {
@@ -38,12 +47,13 @@ app.component('EmptyState', EmptyState)
 // 全局错误处理：弹窗提示用户，避免页面静默失败
 app.config.errorHandler = (err, _instance, info) => {
   logError('main', err, '[全局错误]', info)
-  ElMessage({
-    message: '页面发生错误，请刷新或联系管理员',
-    type: 'error',
-    duration: 5000,
-    showClose: true,
-    grouping: true,
+  const detail = err instanceof Error ? err.message : String(err)
+  const message = '页面发生错误，请刷新或联系管理员'
+  ElMessage({ message, type: 'error', duration: 5000, showClose: true, grouping: true })
+  // Toast 门面已按 message 留痕；同文案去重合并，并补上原始异常与组件信息。
+  useNotificationsStore(pinia).push('error', message, {
+    silent: true,
+    title: `全局页面异常 · ${info || 'unknown'}${detail ? ` · ${detail}` : ''}`,
   })
 }
 
@@ -70,12 +80,10 @@ window.addEventListener('unhandledrejection', (event) => {
   if (msg === _lastUnhandledMsg && now - _lastUnhandledAt < 3000) return
   _lastUnhandledAt = now
   _lastUnhandledMsg = msg
-  ElMessage({
-    message: '异步操作失败: ' + msg,
-    type: 'error',
-    duration: 4000,
-    showClose: true,
-  })
+  const message = '异步操作失败: ' + msg
+  ElMessage({ message, type: 'error', duration: 4000, showClose: true })
+  // 与 Toast 门面的同文案记录去重，保留未处理 Promise 的原始 reason 上下文。
+  useNotificationsStore(pinia).push('error', message, { silent: true, title: '未处理的 Promise 拒绝' })
 })
 
 // 动态页面标题
@@ -84,8 +92,6 @@ router.afterEach((to) => {
   document.title = `${title} - 工业网关调试控制台`
 })
 
-const pinia = createPinia()
-app.use(pinia)
 app.use(router)
 
 // 401 登出时需要同步清掉 auth store 的登录态。传输层不直接引 store（会与 '@/api'

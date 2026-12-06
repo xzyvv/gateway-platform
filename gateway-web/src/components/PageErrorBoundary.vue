@@ -71,6 +71,7 @@ import { CopyDocument, Refresh, RefreshRight } from '@element-plus/icons-vue'
 import { copyText } from '@/utils/ui/clipboard'
 import SectionHeader from './SectionHeader.vue'
 import { reportPageError, bumpErrorCount, clearErrorCount } from '../composables/core/useErrorReporter'
+import { useNotificationsStore } from '@/stores/notifications'
 
 const props = withDefaults(defineProps<{
   /** 边界标识（默认 route.path，方便聚合统计） */
@@ -136,6 +137,13 @@ onErrorCaptured((err, _instance, info) => {
       error: err,
       route: route.value,
       info: { componentInfo: info, count: count.value },
+    })
+    // 降级卡片是当前页面的主反馈，这里只补通知中心留痕，不再弹 Toast。
+    // 路由切换后的同类错误由 Store 去重，不会因组件重建刷爆通知列表。
+    const detail = err instanceof Error ? err.message : String(err)
+    useNotificationsStore().push('error', `页面异常（${props.name}）：${detail || '未知错误'}`, {
+      silent: true,
+      title: `${props.boundary} · ${info}${route.value ? ` · ${route.value}` : ''}`,
     })
   }
 

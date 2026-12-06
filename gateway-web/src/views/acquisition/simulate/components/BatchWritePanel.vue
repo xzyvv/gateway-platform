@@ -51,7 +51,8 @@
  * 典型应用场景：点位读写测试页（Tester.vue）底部的批量写入区块（仅协议支持写入时出现）。
  */
 import { ref, watch, h, Fragment } from 'vue'
-import { ElMessage, ElButton, ElIcon, ElInputNumber, ElOption, ElSelect, ElTag } from 'element-plus'
+import { ElButton, ElIcon, ElInputNumber, ElOption, ElSelect, ElTag } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { Check, Delete, Plus } from '@element-plus/icons-vue'
 import DataTable from '@/components/DataTable.vue'
 import type { ColumnDef } from '@/components/DataTable.vue'

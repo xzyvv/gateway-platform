@@ -22,7 +22,8 @@
  *   showInline(errorRef, e, '保存点位失败')
  */
 
-import { ElButton, ElMessage, ElMessageBox } from 'element-plus'
+import { ElButton,  ElMessageBox } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { h } from 'vue'
 import { composeFailure, extractErrorMessage, isUserNotified } from '@/utils/error/errorHandler'
 import { withDiagHint } from '@/utils/error/diagHints'

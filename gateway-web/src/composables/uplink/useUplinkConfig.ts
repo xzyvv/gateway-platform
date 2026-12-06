@@ -1,6 +1,7 @@
 import { ref, computed, onMounted, onUnmounted, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { ElMessage, ElNotification } from 'element-plus'
+import { ElNotification } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import {
   getUplinkConfig,
   saveUplinkConfig,

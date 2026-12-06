@@ -149,7 +149,7 @@
 <script setup lang="ts">
 import { reactive, ref, onMounted, onUnmounted, computed } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import {
   User, Lock, InfoFilled, Connection,
   Cellphone, Loading, CircleCheckFilled, Search,

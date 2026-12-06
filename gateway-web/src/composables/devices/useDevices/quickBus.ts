@@ -6,7 +6,7 @@
  * 成功后由调用方重新加载总线下拉并选中返回的端口名。
  */
 import { reactive, ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { appendQuickBus, type QuickBusInput } from './options'
 import { extractErrorReason } from '@/utils/error/errorHandler'
 

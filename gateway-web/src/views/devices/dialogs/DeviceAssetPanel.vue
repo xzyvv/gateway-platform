@@ -17,7 +17,7 @@
  * 数据加载与保存和窄屏弹窗保持同一口径；成功后通过 saved 通知宿主页关闭检查器。
  */
 import { ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { getAssetView, upsertAssetView, type DeviceAssetView } from '@/api/acquisition/deviceOps'
 import { extractErrorMessage } from '@/utils/error/errorHandler'
 import DeviceAssetForm from './DeviceAssetForm.vue'

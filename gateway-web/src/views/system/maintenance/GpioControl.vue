@@ -92,7 +92,7 @@
 
 <script setup lang="ts">
 import { ref, computed, onMounted } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { Refresh } from '@element-plus/icons-vue'
 import { getIoStatus, controlIo, type IoStatus } from '@/api/acquisition/devices'
 import { extractErrorMessage } from '@/utils/error/errorHandler'

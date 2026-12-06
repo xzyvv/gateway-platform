@@ -83,7 +83,8 @@
 
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, h } from 'vue'
-import { ElButton, ElMessage } from 'element-plus'
+import { ElButton, } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import DurationSelect from '@/components/industrial/DurationSelect.vue'

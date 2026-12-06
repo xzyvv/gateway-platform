@@ -114,12 +114,19 @@ describe('写操作失败全局静默（isMutation）', () => {
     expect(ElNotification).toHaveBeenCalledTimes(1)
   })
 
-  it('429 限流对写操作仍全局提示（全局状态例外）', async () => {
+  it('429 限流对写操作仍全局提示并写入通知中心', async () => {
     failWith(429, { error: 'slow down' }, 'ERR_BAD_REQUEST')
 
-    await expect(request({ url: '/api/save', method: 'POST' })).rejects.toThrow()
+    const err = await rejection(request({ url: '/api/save', method: 'POST' }))
 
-    expect(ElMessage.warning).toHaveBeenCalledWith('请求过于频繁，请稍后重试')
+    const store = useNotificationsStore()
+    expect(store.items[0]).toMatchObject({
+      type: 'warning', message: '请求过于频繁，请稍后重试', code: 429,
+    })
+    // 429 走 Store 的全局 Notification（不是绕过留痕的直接 Toast），并标记已提示。
+    expect(ElNotification).toHaveBeenCalledTimes(1)
+    expect(ElMessage.warning).not.toHaveBeenCalled()
+    expect(isUserNotified(err)).toBe(true)
   })
 
   // 业务码（HTTP 200 + code!==0）此前无视 isMutation 无条件弹窗，

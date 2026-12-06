@@ -7,7 +7,7 @@
  * 典型应用场景：部署向导的第 4 步（配置上行转发）。
  */
 import { ref } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { getConfig, postConfig } from '@/api/uplink/config'
 import type { UplinkFormModel } from './types'
 import { extractErrorReason } from '@/utils/error/errorHandler'
