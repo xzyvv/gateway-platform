@@ -39,14 +39,11 @@ fn validate_template_data_id_conflicts(
         let points: Vec<PointConfig> = candidate
             .points
             .iter()
-            .map(|pt| {
-                let mut p = PointConfig::default();
-                p.id = pt.name.clone();
-                p.protocol = candidate.protocol.clone();
-                p.bus = String::new();
-                p.address = String::new();
-                p.data_id = pt.data_id.clone();
-                p
+            .map(|pt| PointConfig {
+                id: pt.name.clone(),
+                protocol: candidate.protocol.clone(),
+                data_id: pt.data_id.clone(),
+                ..PointConfig::default()
             })
             .collect();
         let conflicts = gateway_core::config::find_increased_data_id_conflicts(&[], &points);
@@ -67,15 +64,16 @@ fn validate_template_data_id_conflicts(
     let mut candidate_points = Vec::new();
     for device in &devices {
         for pt in &candidate.points {
-            let mut p = PointConfig::default();
-            p.id = format!("{}_{}", device.name, pt.name);
-            p.device_id = Some(device.id.clone());
-            p.bus = device.bus.clone();
-            p.protocol = device.protocol.clone();
-            // 与 TemplateManager::expand_device 一致：表计 address 是设备通信地址。
-            p.address = device.address.clone();
-            p.data_id = pt.data_id.clone();
-            candidate_points.push(p);
+            candidate_points.push(PointConfig {
+                id: format!("{}_{}", device.name, pt.name),
+                device_id: Some(device.id.clone()),
+                bus: device.bus.clone(),
+                protocol: device.protocol.clone(),
+                // 与 TemplateManager::expand_device 一致：表计 address 是设备通信地址。
+                address: device.address.clone(),
+                data_id: pt.data_id.clone(),
+                ..PointConfig::default()
+            });
         }
     }
 

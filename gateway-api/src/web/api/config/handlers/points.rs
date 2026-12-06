@@ -387,9 +387,8 @@ pub async fn update_point(
     let expanded = crate::web::config_apply::expand_points(&state, &cfg);
     if let Some(updated) = cfg.points.iter().find(|p| p.id == id) {
         let original = old.points.iter().find(|p| p.id == id);
-        let addressing_changed = original.map_or(true, |before| {
-            gateway_core::config::meter_addressing_changed(before, updated)
-        });
+        let addressing_changed = original
+            .is_none_or(|before| gateway_core::config::meter_addressing_changed(before, updated));
         if addressing_changed {
             if let Some(conflict) =
                 gateway_core::config::find_data_id_conflict(&expanded, updated, Some(&id))

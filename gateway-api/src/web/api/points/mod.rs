@@ -143,8 +143,6 @@ pub(crate) use gateway_core::engine::write::WriteMode;
 #[derive(Debug)]
 pub(crate) struct WriteItemResult {
     pub point_id: String,
-    pub point_name: Option<String>,
-    pub device_id: Option<String>,
     pub value: f64,
     pub error: Option<WriteItemError>,
 }

@@ -311,7 +311,9 @@ pub(crate) fn validate_template_expansion(
 pub(crate) fn data_id_conflict_error(
     conflicts: &[gateway_core::config::MeterDataIdConflict],
 ) -> ApiError {
-    let first = conflicts.first().expect("至少一个 DI 冲突");
+    let Some(first) = conflicts.first() else {
+        return ApiError::bad_request("DI 冲突列表为空");
+    };
     let details = serde_json::json!({
         "reason_code": gateway_core::config::POINT_DATA_ID_DUP,
         "field": "data_id",

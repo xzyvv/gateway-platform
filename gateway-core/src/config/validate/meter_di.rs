@@ -219,14 +219,15 @@ mod tests {
     use super::*;
 
     fn point(id: &str, device: &str, di: Option<&str>) -> PointConfig {
-        let mut p = PointConfig::default();
-        p.id = id.to_string();
-        p.device_id = Some(device.to_string());
-        p.bus = "bus0".to_string();
-        p.protocol = "dlt645".to_string();
-        p.address = "123456789012".to_string();
-        p.data_id = di.map(str::to_string);
-        p
+        PointConfig {
+            id: id.to_string(),
+            device_id: Some(device.to_string()),
+            bus: "bus0".to_string(),
+            protocol: "dlt645".to_string(),
+            address: "123456789012".to_string(),
+            data_id: di.map(str::to_string),
+            ..PointConfig::default()
+        }
     }
 
     #[test]
@@ -272,7 +273,10 @@ mod tests {
         // 新建重复组必须拦截。
         let unique = point("u", "d1", Some("0002"));
         let duplicate = point("n", "d1", Some("0002"));
-        let conflicts = find_increased_data_id_conflicts(&[unique.clone()], &[unique, duplicate]);
+        let conflicts = find_increased_data_id_conflicts(
+            std::slice::from_ref(&unique),
+            &[unique.clone(), duplicate],
+        );
         assert_eq!(conflicts[0].with_point_id, "u");
     }
 
@@ -280,10 +284,10 @@ mod tests {
     fn different_device_protocol_or_bus_is_not_same_physical_scope() {
         let a = point("a", "d1", Some("0001"));
         let mut b = point("b", "d2", Some("0001"));
-        assert!(find_data_id_conflict(&[a.clone()], &b, None).is_none());
+        assert!(find_data_id_conflict(std::slice::from_ref(&a), &b, None).is_none());
         b.device_id = Some("d1".into());
         b.protocol = "cjt188".into();
-        assert!(find_data_id_conflict(&[a.clone()], &b, None).is_none());
+        assert!(find_data_id_conflict(std::slice::from_ref(&a), &b, None).is_none());
         b.protocol = "dlt645".into();
         b.bus = "bus1".into();
         assert!(find_data_id_conflict(&[a], &b, None).is_none());

@@ -89,24 +89,26 @@ async fn setup() -> (Arc<gateway_api::web::AppState>, axum::Router) {
             .unwrap(),
         )
         .unwrap();
-    let mut config = GatewayConfig::default();
-    config.buses = serde_json::from_value(json!([{
-        "port_name": "bus0",
-        "protocol": "dlt645"
-    }]))
-    .unwrap();
-    config.devices = Some(
-        serde_json::from_value(json!([{
-            "id": "dev1",
-            "name": "表计1",
-            "template": "empty-meter",
-            "bus": "bus0",
-            "protocol": "dlt645",
-            "address": "123456789012",
-            "interval": 10
+    let config = GatewayConfig {
+        buses: serde_json::from_value(json!([{
+            "port_name": "bus0",
+            "protocol": "dlt645"
         }]))
         .unwrap(),
-    );
+        devices: Some(
+            serde_json::from_value(json!([{
+                "id": "dev1",
+                "name": "表计1",
+                "template": "empty-meter",
+                "bus": "bus0",
+                "protocol": "dlt645",
+                "address": "123456789012",
+                "interval": 10
+            }]))
+            .unwrap(),
+        ),
+        ..GatewayConfig::default()
+    };
     state.config.config_loader.save(&config).unwrap();
     let app = gateway_api::web::build_router(state.clone());
     let (status, body) = call(

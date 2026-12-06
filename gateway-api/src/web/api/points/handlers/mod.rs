@@ -715,8 +715,6 @@ fn to_write_item(result: PointWriteResult) -> WriteItemResult {
     });
     WriteItemResult {
         point_id: result.point_id,
-        point_name: result.point_name,
-        device_id: result.device_id,
         value: result.value,
         error,
     }
