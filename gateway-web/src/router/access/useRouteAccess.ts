@@ -21,7 +21,11 @@ export function useCurrentRouteAccess() {
   const role = computed<TabAccessRole>(() => auth.roleId)
   const denied = computed(() => !canAccessQueryTarget(
     { path: route.path, query: route.query },
-    role.value,
+    {
+      roleId: auth.roleId,
+      credential: auth.credential,
+      scopes: auth.scopes,
+    },
   ))
 
   function forbidCurrentTarget(): void {

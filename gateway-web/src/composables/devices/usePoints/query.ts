@@ -30,12 +30,15 @@ export function createPointQuery(state: PointsState) {
     try {
       const cfg = await getConfig()
       if (state.isUnmounted()) return
+      // 同一份配置响应顺带保存总线 variant，供电表单点表单精确校验 DI。
+      if (state.buses) state.buses.value = Array.isArray(cfg.buses) ? cfg.buses : []
       northInterval.value =
         cfg.mqtt?.enabled && cfg.mqtt.publish_interval > 0
           ? cfg.mqtt.publish_interval
           : FALLBACK_NORTH_INTERVAL
     } catch {
-      // 无配置读取权限或网关暂时不可达：沿用兜底值
+      // 无配置读取权限或网关暂时不可达：沿用兜底值；
+      // buses 保持 null，CJT188 按“方言未知”兼容 4/14 位。
     }
   }
 

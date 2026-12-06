@@ -230,6 +230,7 @@ if (!ctx) throw new Error('PointsFormBody 必须在 PointList 内使用（缺少
 
 const {
   pointForm, pointRules, pointFormRef, formMode,
+  currentBusVariant,
   currentDeviceName, protocolLabel,
   northInterval: northIntervalRef,
 } = ctx
@@ -272,8 +273,8 @@ const intervalMax = computed(() => Math.max(1, northInterval.value - 1))
 /** 协议继承自设备，Modbus 才需要区段寻址与寄存器数 */
 const isModbus = computed(() => pointForm.protocol === 'modbus')
 const isMeter = computed(() => meterProtocolOf(pointForm.protocol) !== null)
-const meterHint = computed(() => meterDataIdHint(pointForm.protocol))
-const meterPlaceholder = computed(() => meterDataIdPlaceholder(pointForm.protocol))
+const meterHint = computed(() => meterDataIdHint(pointForm.protocol, currentBusVariant?.value))
+const meterPlaceholder = computed(() => meterDataIdPlaceholder(pointForm.protocol, currentBusVariant?.value))
 
 /**
  * 是否露出「数据类型 / 字节序」。

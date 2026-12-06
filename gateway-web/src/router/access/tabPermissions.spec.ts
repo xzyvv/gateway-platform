@@ -53,8 +53,8 @@ describe('页签级权限策略', () => {
     expect(canAccessQueryTarget({ path: '/system', query: { tab: 'unknown' } }, 'viewer')).toBe(true)
   })
 
-  it('配置 Hub：operator 只能进快速接入，其余页签与 viewer 整页仍受限', () => {
-    expect(canAccessRouteQuery({ path: '/system/config', query: {} }, 'operator')).toBe(true)
+  it('配置 Hub：operator 只能进明确的 quick-setup，无 tab 历史链接按运行参数鉴权', () => {
+    expect(canAccessRouteQuery({ path: '/system/config', query: {} }, 'operator')).toBe(false)
     expect(canAccessRouteQuery({ path: '/system/config', query: { tab: 'quick-setup' } }, 'operator')).toBe(true)
     expect(canAccessRouteQuery({ path: '/system/config', query: { tab: 'quick-setup' } }, 'admin')).toBe(true)
     for (const tab of ['runtime-config', 'config-versions', 'config-io', 'wizard']) {

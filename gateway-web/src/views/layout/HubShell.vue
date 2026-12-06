@@ -245,12 +245,12 @@ let hubResizeObserver: ResizeObserver | null = null
 // 排序：用户/声明 pin 置顶 → 其余保持声明顺序（Array.sort 稳定）
 const visibleTabs = computed(() =>
   props.tabs
-    .filter((t) => (!t.requireAdmin || canAccessAdminOnly(auth.roleId))
+    .filter((t) => (!t.requireAdmin || canAccessAdminOnly(auth))
       && canAccessQueryTarget(
         { path: route.path, query: { tab: t.name } },
-        auth.roleId,
+        auth,
       ))
-    .sort((a, b) => Number(isTabPinned(b)) - Number(isTabPinned(a))),
+    .sort((a, b) => Number(isTabPinned(b)) - Number(isTabPinned(a)))
 )
 
 /** 按 group 归并，保持 tabs 声明顺序 */

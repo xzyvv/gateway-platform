@@ -1,5 +1,5 @@
 import type { ComputedRef, Ref } from 'vue'
-import type { AggFn, DeviceConfig, PointConfig } from '@/api/types'
+import type { AggFn, BusConfig, DeviceConfig, PointConfig } from '@/api/types'
 import type { PointQuality } from '@/api/acquisition/dataQuality'
 import type { WithCamelIds } from '@/utils/case/keys'
 
@@ -108,6 +108,11 @@ export interface BatchImportResult {
 export interface PointsState {
   /** 设备列表 */
   devices: Ref<DeviceConfig[]>
+  /**
+   * 总线配置（含 CJT188 variant）。
+   * null = 尚未成功加载，表单按“方言未知”兼容；[] = 已加载但无总线。
+   */
+  buses?: Ref<BusConfig[] | null>
   /** 当前设备的配置点位 */
   points: Ref<PointConfig[]>
   /** 运行时点位快照（含模板展开）：进页随设备列表一起拉，失败不阻塞配置点位展示 */

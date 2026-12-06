@@ -272,6 +272,7 @@ const {
   devices, points, mergedPoints, loading, loadError, selectedDevice, currentDeviceName,
   northInterval, selection,
   pointForm, pointFormRef, pointRules, formMode, submitting, showForm,
+  currentBusVariant,
   showCopy,
   exportingPoints, doExportPoints,
   protocolLabel,
@@ -318,7 +319,11 @@ async function onPointSaved(): Promise<{ id: string; device: string; bus: string
 const { can } = usePermission()
 const auth = useAuthStore()
 const canWritePoint = computed(() => can('point.write'))
-const canConfigureUplink = computed(() => canAccessAdminOnly(auth.roleId))
+const canConfigureUplink = computed(() => canAccessAdminOnly({
+  roleId: auth.roleId,
+  credential: auth.credential,
+  scopes: auth.scopes,
+}))
 
 // 未保存更改守卫：新增/编辑点位弹窗。弹窗级拦 X/ESC/取消；scope 桥接路由级注册表，
 // 弹窗开着跳路由 / 切 Hub tab 仍被 router.beforeEach / HubShell 拦截。
@@ -388,7 +393,7 @@ function goPointConvert(row: PointRowView): void {
 // 拦下，注入同一个对象则与拆分前行为完全一致（详见 pointFormContext.ts）。
 provide(pointFormContextKey, {
   pointForm, pointRules, pointFormRef, formMode, submitting, showForm,
-  currentDeviceName, northInterval, protocolLabel, formGuard,
+  currentDeviceName, currentBusVariant, northInterval, protocolLabel, formGuard,
   submitPoint: onPointSaved,
   resetForm,
 })

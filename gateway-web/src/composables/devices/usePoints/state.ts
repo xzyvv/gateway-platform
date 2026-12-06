@@ -1,5 +1,5 @@
 import { computed, ref } from 'vue'
-import type { DeviceConfig, PointConfig } from '@/api/types'
+import type { BusConfig, DeviceConfig, PointConfig } from '@/api/types'
 import { defaultPointConfig } from '@/utils/config/pointDefaults'
 import type { PointQuality } from '@/api/acquisition/dataQuality'
 import type { PointRow, PointRowView, PointsState } from './types'
@@ -16,6 +16,11 @@ import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
  */
 export function createPointsState(): PointsState {
   const devices = ref<DeviceConfig[]>([])
+  /**
+   * 总线配置：用于取得 CJT188 variant。
+   * null 表示尚未成功加载（未知，校验需兼容）；[] 表示已加载但没有总线。
+   */
+  const buses = ref<BusConfig[] | null>(null)
   const points = ref<PointConfig[]>([])
   /** 运行时点位快照（含模板展开）：进页随设备列表一起拉，失败不阻塞配置点位展示 */
   const runtimePoints = ref<PointQuality[]>([])
@@ -67,6 +72,7 @@ export function createPointsState(): PointsState {
 
   return {
     devices,
+    buses,
     points,
     runtimePoints,
     loading,

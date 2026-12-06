@@ -16,7 +16,8 @@ export const systemGroup: MenuGroup = {
   icon: InfoFilled,
   items: [
     { title: '系统设置', path: '/system', icon: InfoFilled },
-    // 无配置管理权限的角色由菜单过滤隐藏；operator 通过「设备 › 快速接入」进入
-    { title: '配置管理', path: '/system/config', icon: Setting, requireAdmin: true },
+    // 是否可见由 canAccessPath 按真实 capability 判定：config:write 密钥也可进入；
+    // requireAdmin 仅表示整页 meta 的历史约束，不能继续把 config:write 密钥挡在门外。
+    { title: '配置管理', path: '/system/config', icon: Setting },
   ],
 }

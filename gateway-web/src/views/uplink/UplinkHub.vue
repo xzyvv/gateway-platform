@@ -56,7 +56,11 @@ const UplinkTester = defineAsyncComponent({ loader: () => import('./UplinkTester
 const groupLabels = { config: '通道配置', observe: '运行观测' }
 const auth = useAuthStore()
 /** 与 tabPermissions 同口径：仅管理员可进入上行配置与测试；队列操作仍按 config.write 控制。 */
-const canConfigure = computed(() => canAccessAdminOnly(auth.roleId))
+const canConfigure = computed(() => canAccessAdminOnly({
+  roleId: auth.roleId,
+  credential: auth.credential,
+  scopes: auth.scopes,
+}))
 
 const tabs: HubTab[] = [
   {

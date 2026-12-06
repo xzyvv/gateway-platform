@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { computed, ref } from 'vue'
 import { createPointForm } from './form'
 import type { PointRowView, PointsState } from './types'
-import type { DeviceConfig, PointConfig } from '@/api/types'
+import type { DeviceConfig, PointConfig, BusConfig } from '@/api/types'
 
 const updatePoint = vi.hoisted(() => vi.fn())
 const createPoint = vi.hoisted(() => vi.fn())
@@ -18,10 +18,11 @@ function device(overrides: Partial<DeviceConfig> = {}): DeviceConfig {
   }
 }
 
-function stateFor(dev: DeviceConfig): PointsState {
+function stateFor(dev: DeviceConfig, buses: BusConfig[] | null = null): PointsState {
   const selectedDevice = ref(dev.id)
   return {
     devices: ref([dev]),
+    buses: ref(buses),
     selectedDevice,
     northInterval: ref(60),
     currentDeviceName: computed(() => dev.name),
@@ -73,13 +74,37 @@ describe('point form meter addressing', () => {
     expect(irrelevant).toHaveBeenCalledWith()
   })
 
-  it('CJT188 单点表单接受 4 位与 14 位两种已知方言', () => {
-    const form = createPointForm(stateFor(device({ protocol: 'cjt188' })), vi.fn())
-    const rule = dataIdRule(form)
+  it('CJT188 总线方言未知时兼容 4 位与 14 位；明确 variant 后严格校验', () => {
+    const unknown = createPointForm(stateFor(device({ protocol: 'cjt188' })), vi.fn())
+    const unknownRule = dataIdRule(unknown)
     for (const dataId of ['901F', '901F00000100FF']) {
       const cb = vi.fn()
-      rule.validator({}, dataId, cb)
+      unknownRule.validator({}, dataId, cb)
       expect(cb).toHaveBeenCalledWith()
     }
+
+    const bus2004 = { port_name: 'COM2', protocol: 'cjt188', variant: '2004' } as BusConfig
+    const form2004 = createPointForm(stateFor(device({ protocol: 'cjt188' }), [bus2004]), vi.fn())
+    form2004.openCreate()
+    const rule2004 = dataIdRule(form2004)
+    const shortOk = vi.fn()
+    rule2004.validator({}, '901F', shortOk)
+    expect(shortOk).toHaveBeenCalledWith()
+    const longRejected = vi.fn()
+    rule2004.validator({}, '901F00000100FF', longRejected)
+    expect(longRejected).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('4 位'),
+    }))
+    expect(form2004.currentBusVariant.value).toBe('2004')
+
+    const busDefault = { port_name: 'COM2', protocol: 'cjt188', variant: null } as BusConfig
+    const formDefault = createPointForm(stateFor(device({ protocol: 'cjt188' }), [busDefault]), vi.fn())
+    formDefault.openCreate()
+    const defaultRule = dataIdRule(formDefault)
+    const shortRejected = vi.fn()
+    defaultRule.validator({}, '901F', shortRejected)
+    expect(shortRejected).toHaveBeenCalledWith(expect.objectContaining({
+      message: expect.stringContaining('14'),
+    }))
   })
 })

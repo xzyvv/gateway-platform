@@ -2,7 +2,7 @@
   <HubShell
     :tabs="tabs"
     :group-labels="groupLabels"
-    :fallback-tab="isAdmin ? 'runtime-config' : 'quick-setup'"
+    :fallback-tab="canManageConfig ? 'runtime-config' : 'quick-setup'"
   >
     <template v-if="showSetupEntry" #toolbar>
       <el-alert
@@ -47,9 +47,14 @@ import type { HubTab } from '@/views/layout/HubShell.vue'
 import { getStatus } from '@/api/system/status'
 import { usePermission } from '@/composables/auth/usePermission'
 
-/** 现场人员只进入快速接入；整份配置/版本/工程导入导出仍仅管理员 */
+/**
+ * 完整配置页由 config.write 决定，而不是 user.manage：
+ * config:write API Key 与主 token 都可保存/导入/回滚；只有设备/点位写权限的
+ * operator 只拿到快速接入。系统/用户管理仍由 user.manage 单独控制。
+ * 有完整配置权限时也保留 quick-setup，供设备组菜单的 activeTarget 直达。
+ */
 const { can } = usePermission()
-const isAdmin = computed(() => can('user.manage'))
+const canManageConfig = computed(() => can('config.write'))
 const QuickSetup = defineAsyncComponent({ loader: () => import('./Wizard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 const RuntimeConfig = defineAsyncComponent({ loader: () => import('./RuntimeConfig.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
@@ -77,9 +82,11 @@ const quickSetupTab: HubTab = {
   subtitle: '按总线 → 设备 → 点位连续完成接入；无总线配置权限时可选用已有总线',
   pin: true,
 }
-const tabs = computed<HubTab[]>(() => isAdmin.value ? adminTabs : [quickSetupTab])
-/** operator 本身就在快速接入页，不再重复展示顶部引导卡 */
-const showSetupEntry = computed(() => isAdmin.value && showOnboarding.value)
+const tabs = computed<HubTab[]>(() => canManageConfig.value
+  ? [...adminTabs, quickSetupTab]
+  : [quickSetupTab])
+/** 完整配置权限用户在运行参数页展示新手引导；快速接入用户不重复展示。 */
+const showSetupEntry = computed(() => canManageConfig.value && showOnboarding.value)
 
 const route = useRoute()
 const router = useRouter()
@@ -105,10 +112,9 @@ watch(() => route.query.tool, (tool, previous) => {
 })
 
 async function openWizard(): Promise<void> {
-  // 管理员从运行参数的抽屉进入（保留原有草稿确认/重读逻辑）；
-  // operator 没有运行参数权限，直接落在独立的快速接入页签。
+  // 有 config.write 时从运行参数抽屉进入；设备/点位权限用户落在独立快速接入页。
   await router.replace({
-    query: isAdmin.value
+    query: canManageConfig.value
       ? { ...route.query, tab: 'runtime-config', tool: 'wizard' }
       : { ...route.query, tab: 'quick-setup' },
   })

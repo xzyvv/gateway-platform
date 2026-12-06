@@ -41,6 +41,7 @@ export function usePoints() {
     // single point
     pointForm: form.pointForm, pointFormRef: form.pointFormRef, pointRules: form.pointRules,
     formMode: form.formMode, submitting: form.submitting, showForm: form.showForm,
+    currentBusVariant: form.currentBusVariant,
     // batch
     showImport: batchImport.showImport, importText: batchImport.importText,
     importing: batchImport.importing, importProgress: batchImport.importProgress,

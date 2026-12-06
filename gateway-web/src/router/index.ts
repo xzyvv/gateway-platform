@@ -5,6 +5,7 @@ import { isScopeDirty, confirmDiscardDirty } from '../utils/storage/dirtyGuard'
 import { logError } from '../utils/logger'
 import { buildLoginLocation, currentBrowserFullPath, normalizeFallbackFrom } from './redirects'
 import { canAccessRouteQuery } from './access/tabPermissions'
+import { identityCan } from './access/capabilities'
 
 /**
  * 完整路由拼装（v2.0：全部注册，不再按 tier 过滤）。
@@ -151,12 +152,17 @@ router.beforeEach(async (to, from) => {
   // v2.0：tier 守卫已移除——调试/分析/批量功能对所有 tier（含失效态）免费，
   // license 只约束产能配额（保存配置时后端返回 4021，由 http 拦截器统一提示）。
 
-  // admin 守卫（meta 由 Vue Router 从 matched 记录合并，直接读 to.meta 即可）
+  // requireAdmin 与页签策略共用 user.manage capability，避免角色字符串和 scope 双轨。
   const needAdmin = to.meta.requireAdmin
-  const deniedByPageRole = needAdmin && auth.roleId !== 'admin'
+  const accessIdentity = {
+    roleId: auth.roleId,
+    credential: auth.credential,
+    scopes: auth.scopes,
+  }
+  const deniedByPageRole = needAdmin && !identityCan(accessIdentity, 'user.manage')
   const deniedByTabRole = !canAccessRouteQuery(
     { path: to.path, query: to.query },
-    auth.roleId,
+    accessIdentity,
   )
   if (deniedByPageRole || deniedByTabRole) {
     // 不再只弹一句一闪而过的 toast 后跳回仪表盘：给出可停留的说明页，

@@ -37,6 +37,8 @@ export interface PointFormContext {
   showForm: Ref<boolean>
   /** 当前设备名：总线 / 协议继承提示用 */
   currentDeviceName: Ref<string>
+  /** 当前总线的 CJT188 variant；undefined=配置未加载，null=总线未匹配（均按未知方言兼容） */
+  currentBusVariant?: Ref<string | null | undefined>
   /** 北向上报周期（秒）：采集周期上界。读不到配置时弹窗退回兜底值 */
   northInterval?: Ref<number>
   /** 协议中文标签表 */

@@ -135,21 +135,31 @@ export function findGroupFirstPath(groupName: string): string {
  */
 export function useFilteredMenuGroups() {
   const auth = useAuthStore()
+  const identity = () => ({
+    roleId: auth.roleId,
+    credential: auth.credential,
+    scopes: auth.scopes,
+  })
   return computed(() => menuGroups
     .map((group) => ({
       ...group,
-      items: group.items.filter((item) =>
-        (!item.requireAdmin || auth.roleId === 'admin')
-        && canAccessPath(item.activeTarget ?? item.path, auth.roleId)),
+      items: group.items.filter((item) => canAccessPath(item.activeTarget ?? item.path, identity())),
     }))
     .filter((group) => group.items.length > 0))
 }
 
-/** 侧栏搜索索引（页面 + Hub 页签深链），按当前角色过滤无权目标。 */
+/** 侧栏搜索索引（页面 + Hub 页签深链），按当前真实 capability 过滤无权目标。 */
 export function useNavIndex() {
   const auth = useAuthStore()
-  return computed(() => (_navIndex as NavIndexItem[])
-    .filter((item) => canAccessPath(item.target, auth.roleId)))
+  return computed(() => {
+    const identity = {
+      roleId: auth.roleId as 'admin' | 'operator' | 'viewer',
+      credential: auth.credential,
+      scopes: auth.scopes,
+    }
+    return (_navIndex as NavIndexItem[])
+      .filter((item) => canAccessPath(item.target, identity))
+  })
 }
 
 /** 原始搜索索引（全部）。契约测试与脚本使用；界面请使用 useNavIndex() 按角色过滤。 */

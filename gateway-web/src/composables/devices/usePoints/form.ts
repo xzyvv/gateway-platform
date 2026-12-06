@@ -1,4 +1,4 @@
-import { reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { createPoint, updatePoint } from '@/api/acquisition/points'
 import type { PointPayload } from '@/api/acquisition/points'
@@ -52,6 +52,23 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
     alarm_low: undefined,
     aggregation_fn: '',
     aggregation_window: 60,
+  })
+
+  /**
+   * 当前点位所属总线的 CJT188 variant。
+   *
+   * - 总线配置尚未加载（null）：undefined，校验保留 4/14 位兼容；
+   * - 已加载且命中总线：传实际 variant（空串表示后端默认 Vendor7）；
+   * - 已加载但找不到总线：null，表示没有可靠上下文，仍按未知方言兼容，
+   *   不能因为历史脏 bus 名把用户的合法 DI 全部拦掉。
+   */
+  const currentBusVariant = computed<string | null | undefined>(() => {
+    const buses = state.buses?.value
+    if (buses === null || buses === undefined) return undefined
+    const busName = (pointForm.bus || '').trim()
+    if (!busName) return undefined
+    const bus = buses.find((item) => item.port_name === busName)
+    return bus ? (bus.variant ?? '') : null
   })
   const pointRules: FormRules = {
     ...createPointRules(),
@@ -115,8 +132,9 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
             callback()
             return
           }
-          // 普通单点页没有 BusConfig.variant；CJT188 同时接受 4/14 位，避免误拦。
-          const error = meterDataIdError(pointForm.protocol, value ?? '')
+          // 有明确总线上下文时按该总线的 CJT188 方言严格校验；
+          // 配置尚未加载/总线名无法匹配时才兼容 4/14 位。
+          const error = meterDataIdError(pointForm.protocol, value ?? '', currentBusVariant.value)
           if (error) callback(new Error(error))
           else callback()
         },
@@ -330,6 +348,7 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
 
   return {
     pointForm, pointFormRef, pointRules, formMode, submitting, showForm,
+    currentBusVariant,
     openCreate, openEdit, resetForm, submitPoint,
   }
 }
