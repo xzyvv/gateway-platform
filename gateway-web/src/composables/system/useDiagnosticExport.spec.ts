@@ -19,6 +19,12 @@ const { sceneMocks, readOnceMock, listDevicesMock, listPointsBatchMock } = await
   }
 })
 
+const { buildZipMock } = vi.hoisted(() => ({
+  buildZipMock: vi.fn((_entries: Array<{ name: string; data: string | Uint8Array }>, _now: Date) =>
+    new Blob(['zip'])),
+}))
+
+vi.mock('@/utils/csv/zip', () => ({ buildZip: buildZipMock }))
 vi.mock('@/api/system/status', () => ({
   getVersion: vi.fn(async () => undefined),
   getStatus: vi.fn(async () => undefined),
@@ -109,6 +115,7 @@ describe('collect 当前现场上下文', () => {
     sceneMocks.bus.value = 'COM9'
     sceneMocks.device.value = 'dev-9'
     sceneMocks.point.value = 'p-9'
+    buildZipMock.mockClear()
     listDevicesMock.mockReset().mockResolvedValue([])
     listPointsBatchMock.mockReset().mockResolvedValue({ items: [], missingDeviceIds: [] })
     readOnceMock.mockReset().mockResolvedValue({
@@ -139,8 +146,43 @@ describe('collect 当前现场上下文', () => {
       title: '设备通信失败',
       message: '采集超时',
       traceId: 'trace-123',
-      from: '/system?tab=overview&sub=attention',
+      from: '/system?tab=***&sub=***',
     })
+  })
+
+  it('诊断包始终包含 notifications.json，且与 HTML 同源脱敏', async () => {
+    window.history.replaceState({}, '', '/system?tab=overview&token=secret')
+    const notifications = useNotificationsStore()
+    notifications.error('token=do-not-export', {
+      silent: true,
+      traceId: 'trace-bundle',
+    })
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:mock')
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+
+    const { exportBundle } = useDiagnosticExport()
+    await exportBundle()
+
+    expect(buildZipMock).toHaveBeenCalledTimes(1)
+    const entries = buildZipMock.mock.calls[0]![0]
+    const noticeFile = entries.find((entry) => entry.name === 'notifications.json')
+    expect(noticeFile).toBeTruthy()
+    expect(typeof noticeFile!.data).toBe('string')
+    const payload = JSON.parse(noticeFile!.data as string)
+    expect(payload.schema).toBe('gateway-notifications/v1')
+    expect(payload.items[0]).toMatchObject({
+      traceId: 'trace-bundle',
+      from: '/system?tab=***&token=***',
+    })
+    expect(noticeFile!.data).not.toContain('do-not-export')
+    expect(noticeFile!.data).not.toContain('secret')
+    expect(entries.find((entry) => entry.name === 'meta.json')!.data)
+      .toContain('"notifications"')
+
+    createObjectURL.mockRestore()
+    revokeObjectURL.mockRestore()
+    click.mockRestore()
   })
 
   it('FE-R4：一次批量查询为每台设备选取首点，不再逐设备请求点位', async () => {

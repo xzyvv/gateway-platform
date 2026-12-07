@@ -18,6 +18,9 @@ Gateway Platform 仓库所有文档的统一入口。按主题分类，便于快
 | 前端技术栈 | [`architecture/frontend.md`](architecture/frontend.md) | Vue 3 + Vite + Element Plus + Pinia 技术栈与目录结构 |
 | 前端状态管理 | [`architecture/frontend-state.md`](architecture/frontend-state.md) | Pinia store 设计、composable 职责边界与测试策略 |
 | 前端命名规范 | [`architecture/frontend-naming.md`](architecture/frontend-naming.md) | 组件 / 文件 / Hub 页签 / 侧栏搜索索引命名与路由约定 |
+| 前端配置数据流 | [`architecture/frontend-config-dataflow.md`](architecture/frontend-config-dataflow.md) | 总线→设备→点位三条写入口、唯一事实源表（ID 派生 / 默认值 / 校验 / 错误码 / 脏守卫）、仍存在的分叉与改动检查清单 |
+| 前端协议名与能力 | [`architecture/frontend-protocol-names.md`](architecture/frontend-protocol-names.md) | 设备域 vs 协议工具域两套词汇与映射表、协议元数据与能力门控的唯一来源 |
+| 前端 URL 参数契约 | [`architecture/frontend-url-params.md`](architecture/frontend-url-params.md) | 全量查询键归属表（导航 / 会话 / 筛选 / 表格 / 动作）、同名冲突清单与命名规则 |
 | 后端技术栈 | [`architecture/backend.md`](architecture/backend.md) | Rust + Tokio + Axum + rusqlite + 北向上报技术栈与目录结构 |
 | 通信协议 | [`architecture/protocols.md`](architecture/protocols.md) | REST/WS 前后端通信 + 南向采集协议 + 北向上报通道 |
 | 核心模块说明 | [`architecture/modules.md`](architecture/modules.md) | 启动流程 / config / south / pipeline / queue / north / Web API / platform / engine / 目录约定 |

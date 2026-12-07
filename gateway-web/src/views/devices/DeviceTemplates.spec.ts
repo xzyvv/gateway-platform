@@ -23,7 +23,10 @@ vi.mock('element-plus', async () => {
     ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() },
   }
 })
-vi.mock('vue-router', () => ({ useRouter: () => ({ push: routerPush }) }))
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: routerPush }),
+  useRoute: () => ({ path: '/devices', query: {} }),
+}))
 vi.mock('@/api/acquisition/templates', () => ({
   listTemplates: (...a: unknown[]) => listMock(...a),
   saveTemplate: (...a: unknown[]) => saveMock(...a),
@@ -41,6 +44,8 @@ vi.mock('@/composables/core/useInspector', async () => {
   return {
     useInspectorMode: () => ref(inspectorMode.value),
     useInspectorPresence: () => {},
+    // 停靠开关：本 spec 只验形态切换，不验停靠记忆
+    useInspectorDock: () => ({ docked: ref(false), toggleDock: () => {} }),
   }
 })
 

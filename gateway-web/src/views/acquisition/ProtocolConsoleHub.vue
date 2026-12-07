@@ -20,7 +20,8 @@
  *    因此该页隐藏全局会话条；调试向导自带目标选择，同样隐藏。
  *
  * 页签 name 保持与旧 Hub 完全一致，旧带 ?tab= 的链接经路由重定向后仍能落到同一页，
- * 搜索索引的深链接也无需改写 name。
+ * 搜索索引的深链接也无需改写 name。报文三段（捕获 / 编辑 / 单步）合并为 `packet` 页签，
+ * 旧页签名作为 aliases 转入页内分段。
  *
  * 从站模拟不再做 DEV 门控：后端正转为真实可用，生产构建同样登记该页签。
  */
@@ -33,9 +34,7 @@ const TesterBoard = defineAsyncComponent({ loader: () => import('./TesterBoard.v
 const ScanBoard = defineAsyncComponent({ loader: () => import('./scan/ScanBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const SlaveProbeBoard = defineAsyncComponent({ loader: () => import('./scan/SlaveProbeBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
-const PacketCapture = defineAsyncComponent({ loader: () => import('./packet/PacketCapture.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const PacketEditor = defineAsyncComponent({ loader: () => import('./packet/PacketEditor.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const StepDebug = defineAsyncComponent({ loader: () => import('./packet/StepDebug.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
+const PacketBoard = defineAsyncComponent({ loader: () => import('./packet/PacketBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 const DebugWizard = defineAsyncComponent({ loader: () => import('./console/DebugWizard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
@@ -56,10 +55,9 @@ const tabs: HubTab[] = [
   // 菜单落地优先给扫描能力；地址占用映射作为同一地址空间的第二种视图，收进页内切换
   { name: 'register-scan', label: '寄存器扫描', group: 'scan', component: ScanBoard, aliases: ['modbus-map'], subtitle: '按总线、从站与地址区间扫描寄存器；页内可切换到「地址占用」查看已用地址', pin: true },
 
-  // 先「看」总线上的报文，再「造/发」报文做验证
-  { name: 'packet-capture', label: '报文捕获', group: 'packet', component: PacketCapture, subtitle: '观察现场原始帧；抓到的报文可送入报文编辑' },
-  { name: 'packet-editor', label: '报文编辑', group: 'packet', component: PacketEditor, subtitle: '选择总线与超时，填写 HEX 后发送并查看响应；下方附离线帧解析，可粘贴原始帧逐字段核对' },
-  { name: 'step-debug', label: '单步调试', group: 'packet', component: StepDebug, subtitle: '编辑并逐步下发自定义报文序列，确认真实响应，序列仅存本机浏览器' },
+  // 先「看」总线上的报文，再「造/发」报文做验证：三段收进同一页签（PacketBoard），
+  // aliases 让旧 ?tab=packet-capture / packet-editor / step-debug 落到对应分段。
+  { name: 'packet', label: '报文调试', group: 'packet', component: PacketBoard, aliases: ['packet-capture', 'packet-editor', 'step-debug'], subtitle: '捕获原始帧、编辑并发送报文、逐步下发序列，三段同属一条动线' },
 
   // 未知地址探测属低频动作，收进默认折叠的「高级工具」
   // R2：从站扫描负责「找未知地址」，参数探测负责「确认已知地址的参数」，两者已合并为

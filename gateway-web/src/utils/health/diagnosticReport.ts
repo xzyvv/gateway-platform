@@ -289,7 +289,7 @@ export function buildDiagnosticReport(input: DiagnosticInput): string {
     .join('')
   const sceneSection = scene
     ? `<h2>2. 当前现场</h2>
-<p class="meta">来源：浏览器当前地址、对象会话与本页通知中心（仅存于当前标签页，刷新后清空）</p>
+<p class="meta">来源：浏览器当前地址、对象会话与通知中心（本网关最近 50 条 / 7 天，已脱敏；完整记录见 notifications.json）</p>
 <table>
   ${kvRow('当前页面', scene.url)}
   ${sessionRows || kvRow('对象会话', '当前页面未选择总线/设备/点位')}

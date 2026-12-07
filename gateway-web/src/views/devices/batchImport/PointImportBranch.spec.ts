@@ -304,7 +304,7 @@ describe('PointImportBranch 点位批量导入', () => {
     await button(wrapper, '读取验证 / 点位列表').trigger('click')
     expect(routerPush).toHaveBeenCalledWith({
       name: 'PointHub',
-      query: { tab: 'points', device: 'dev1', bus: 'bus1' },
+      query: { tab: 'points', device: 'dev1', bus: 'bus1', fdevice: 'dev1' },
     })
 
     await button(wrapper, '查看历史').trigger('click')

@@ -24,7 +24,8 @@
               </template>
             </FilterToolbar>
             <PageHeaderActions>
-              <el-button v-if="canWriteDevice" type="primary" size="small" @click="addDevice"><el-icon><Plus /></el-icon> 新增设备</el-button>
+              <el-button v-if="canWriteDevice" size="small" @click="goQuickSetup"><el-icon><MagicStick /></el-icon> 连贯接入</el-button>
+              <el-button v-if="canWriteDevice" type="primary" size="small" @click="openAddDevice"><el-icon><Plus /></el-icon> 新增设备</el-button>
             </PageHeaderActions>
           </div>
         </div>
@@ -60,12 +61,12 @@
           :total="total"
           :page-sizes="pageSizes"
           @sort-change="onSortChange"
-          @empty-action="hasFilters ? clearDeviceFilters() : addDevice()"
+          @empty-action="hasFilters ? clearDeviceFilters() : openAddDevice()"
         />
       </div>
     </el-card>
 
-    <DeviceDiscoverDialog v-model="showDiscover" :protocol-options="protocolOptions" :devices="devices" @add="onDiscoverAdd" />
+    <DeviceDiscoverDialog v-model="showDiscover" :protocol-options="protocolOptions" :devices="devices" @add="openDiscoverAdd" />
 
     <!-- 分组管理：原独立页签并入清单工具栏，能力仍由 DeviceGroups 完整承载。
          ?tool=device-groups 由 HubShell 从旧 ?tab=device-groups 迁移而来。 -->
@@ -79,33 +80,14 @@
       <DeviceGroups v-if="showGroups" />
     </el-drawer>
 
-    <!-- 宽屏：设备表单放进右侧检查器，与列表同屏对照；点击 X/取消走同一脏检查 -->
-    <SideInspector
-      v-if="inspectorMode !== 'dialog' && showCreate"
-      :title="editing ? '编辑设备' : '新增设备'"
-      :subtitle="editing ? '修改后保存即下发；测试连接不落盘' : '设备 ID 将按名称自动派生'"
-      @close="formGuard.close()"
-    >
-      <DeviceForm />
-      <template #footer>
-        <DeviceFormActions
-          :saving="saving"
-          :testing-conn="testingConn"
-          @cancel="formGuard.close()"
-          @test="testDeviceConn"
-          @save="onDeviceSaved"
-        />
-      </template>
-    </SideInspector>
-
-    <!-- 窄屏（<1280px）：保留原有弹窗交互 -->
-    <el-dialog
-      v-if="inspectorMode === 'dialog'"
+    <!-- 设备表单：宽屏进右侧检查器与列表同屏对照，窄屏/非 Hub 用弹窗；
+         标题、footer 与未保存守卫只写一份（见 EditSurface） -->
+    <EditSurface
       v-model="showCreate"
       :title="editing ? '编辑设备' : '新增设备'"
-      width="520px"
-      :before-close="formGuard.beforeClose"
-      @open="onDialogOpen"
+      :subtitle="editing ? '修改后保存即下发；测试连接不落盘' : '设备 ID 将按名称自动派生'"
+      :guard="formGuard"
+      :on-open="onDialogOpen"
     >
       <DeviceForm />
       <template #footer>
@@ -117,29 +99,35 @@
           @save="onDeviceSaved"
         />
       </template>
-    </el-dialog>
+    </EditSurface>
 
-    <!-- A7：资产台账从设备行打开。宽屏进第三栏，可与设备清单同屏对照；
-         窄屏仍由 DeviceAssetDialog 承载。 -->
-    <SideInspector
-      v-if="inspectorMode !== 'dialog' && assetShow"
+    <!-- 宽屏：设备保存后不关检查器，直接续接该设备的点位配置，
+         让「总线 → 设备 → 点位」在同一个第三栏里一次配完。 -->
+    <DevicePointsFollowup
+      v-if="inspectorMode !== 'dialog' && followupDevice"
+      ref="followupRef"
+      :device-id="followupDevice.id"
+      :device-name="followupDevice.name"
+      @close="followupDevice = null"
+    />
+
+    <!-- A7：资产台账从设备行打开。宽屏进第三栏与设备清单同屏对照，窄屏/非 Hub 用弹窗；
+         标题与关闭只写一份（见 EditSurface），不再各维护一套壳。 -->
+    <EditSurface
+      v-model="assetShow"
       :title="`资产信息 · ${assetDeviceId}`"
       subtitle="资产编号、厂家、位置与校准记录；保存后即时生效"
-      @close="assetShow = false"
+      width="560px"
+      :close-on-click-modal="false"
     >
       <DeviceAssetPanel
+        v-if="assetShow"
         :device-id="assetDeviceId"
         :can-write="canWriteDevice"
         @close="assetShow = false"
         @saved="assetShow = false"
       />
-    </SideInspector>
-    <DeviceAssetDialog
-      v-if="inspectorMode === 'dialog'"
-      v-model="assetShow"
-      :device-id="assetDeviceId"
-      :can-write="canWriteDevice"
-    />
+    </EditSurface>
   </div>
 </template>
 
@@ -155,18 +143,19 @@ import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
 import FilterToolbar, { type FilterField } from '@/components/FilterToolbar.vue'
 import PageHeaderActions from '@/components/PageHeaderActions'
 import { pointsSessionLink, diagnosisLink, packetCaptureLink } from '@/utils/ui/sessionLink'
+import { onboardingLink, readActionQuery, ACTIONS } from '@/router/links'
 import { showNextStepNotification } from '@/utils/ui/nextStepNotification'
 import { useColumnPrefs } from '@/composables/core/useTablePrefs'
 import { usePermission } from '@/composables/auth/usePermission'
 import TablePrefsMenu from '@/components/TablePrefsMenu.vue'
 import type { BusOption } from '@/components/industrial/BusSelect.vue'
 import { useInspectorMode } from '@/composables/core/useInspector'
-import SideInspector from '@/views/layout/SideInspector.vue'
-import DeviceAssetDialog from './dialogs/DeviceAssetDialog.vue'
+import EditSurface from '@/components/EditSurface.vue'
 import DeviceAssetPanel from './dialogs/DeviceAssetPanel.vue'
 import DeviceDiscoverDialog from './dialogs/DeviceDiscoverDialog.vue'
 import DeviceForm from './dialogs/DeviceForm.vue'
 import DeviceFormActions from './dialogs/DeviceFormActions.vue'
+import DevicePointsFollowup from './dialogs/DevicePointsFollowup.vue'
 import { deviceFormContextKey } from './deviceFormContext'
 import {
   usePointBackoff,
@@ -197,7 +186,7 @@ const {
   commsStats, commsQualityType, commsQualityText,
   protocolLabel, protocolOptions, protocolAddressPlaceholder,
   rowClass,
-  loadDevices, loadBuses, batchCheck, addDevice, addDeviceWithTemplate, editDevice, onDialogOpen,
+  loadDevices, loadBuses, loadTemplates, batchCheck, addDevice, addDeviceWithTemplate, editDevice, onDialogOpen,
   testDeviceConn, saveDevice, removeDevice, onDiscoverAdd,
   saveDeviceField,
 } = useDevices()
@@ -217,6 +206,7 @@ const busSelectOptions = computed<BusOption[]>(() =>
 /** 设备表单在弹窗（窄屏）与检查器（宽屏）间共用同一份模型与选项 */
 provide(deviceFormContextKey, {
   form, formRef, rules, templates, templatesLoading, templateLoadError,
+  reloadTemplates: loadTemplates,
   busSelectOptions, busesLoading, busLoadError, reloadBuses: loadBuses,
   protocolLabel, protocolAddressPlaceholder, applyTemplateProtocol,
 })
@@ -224,19 +214,28 @@ provide(deviceFormContextKey, {
 /** inline / drawer 使用右侧检查器；非 Hub 与 <960 一律使用普通弹窗 */
 const inspectorMode = useInspectorMode()
 
-// 检查器没有 el-dialog 的 @open 事件：打开时手动执行原有的选项刷新与模板回填
-watch(showCreate, (open) => {
-  if (open && inspectorMode.value !== 'dialog') onDialogOpen()
-})
-
 // 按钮级权限：写操作（新增/编辑/删除）仅 device.write 可见
 const { can } = usePermission()
 const canWriteDevice = computed(() => can('device.write'))
 
-/** 保存成功后的唯一主行动：继续为这台设备配置点位，避免回到清单后不知道下一步。 */
+/**
+ * 保存成功后的唯一主行动：继续为这台设备配置点位，避免回到清单后不知道下一步。
+ *
+ * 宽屏：检查器不关闭，直接切到该设备的点位表单（见 DevicePointsFollowup）。
+ * 窄屏（检查器不可用）：保持原有的「通知 + 跳转」。
+ */
+const followupDevice = ref<{ id: string; name: string } | null>(null)
+const followupRef = ref<{ confirmClose: () => Promise<boolean> } | null>(null)
+
 async function onDeviceSaved(): Promise<void> {
+  // saveDevice 成功后 resetForm 会清空表单：设备名必须先取，用于续接检查器标题
+  const draftName = form.name
   const saved = await saveDevice()
   if (!saved) return
+  if (inspectorMode.value !== 'dialog') {
+    followupDevice.value = { id: saved.id, name: draftName || saved.id }
+    return
+  }
   showNextStepNotification({
     title: saved.created ? '设备已创建' : '设备已保存',
     message: '设备配置已生效，下一步可继续配置采集点位。',
@@ -249,15 +248,49 @@ async function onDeviceSaved(): Promise<void> {
   })
 }
 
+/**
+ * 点位续接表单开着时再开设备表单，两个检查器会抢同一个第三栏；
+ * 有未保存的点位修改时先确认，避免被静默顶掉。
+ */
+async function afterFollowup(run: () => void): Promise<void> {
+  if (followupDevice.value && followupRef.value) {
+    if (!(await followupRef.value.confirmClose())) return
+    followupDevice.value = null
+  }
+  run()
+}
+function openAddDevice(): void {
+  void afterFollowup(addDevice)
+}
+/**
+ * 连贯接入入口：总线 → 设备 → 点位 一屏配完。
+ *
+ * 接入工作台在「配置管理 › 快速接入」，但入口藏在另一个 Hub 里，
+ * 新人从设备清单出发找不到「一次配完」的路。这里只把入口前置，不新增能力：
+ * 目标页对 device.write 开放（见 canAccessConfigTab）。
+ */
+function goQuickSetup(): void {
+  void router.push(onboardingLink())
+}
+function openEditDevice(row: DeviceRow): void {
+  void afterFollowup(() => editDevice(row))
+}
+function openDiscoverAdd(row: Record<string, unknown>, bus: string, protocol: string): void {
+  void afterFollowup(() => onDiscoverAdd(row, bus, protocol))
+}
+
 // ===== 资产信息（A7：由「资产台账」页签并入设备行）=====
-// 表单本体在 DeviceAssetDialog.vue；本页只保留「哪个设备的资产」这一个状态。
+// 表单本体在 DeviceAssetPanel.vue（壳由 EditSurface 统一提供）；本页只保留「哪个设备的资产」这一个状态。
 const assetShow = ref(false)
 const assetDeviceId = ref('')
 
-/** 打开某设备的资产表单：已登记则回填，未登记（接口返回空/失败）按新增处理 */
+/** 打开某设备的资产表单：已登记则回填，未登记（接口返回空/失败）按新增处理。
+ *  资产面板同样占用第三栏，与点位续接表单互斥：先按同一口径确认未保存修改。 */
 function openAsset(row: DeviceRow) {
-  assetDeviceId.value = row.id
-  assetShow.value = true
+  void afterFollowup(() => {
+    assetDeviceId.value = row.id
+    assetShow.value = true
+  })
 }
 
 // 表格统一走 DataTable（A4）：行数据带扩展字段，故按 DeviceRow 视图使用
@@ -302,13 +335,42 @@ onMounted(loadPackets)
 const route = useRoute()
 const router = useRouter()
 onMounted(() => {
-  if (route.query.action !== 'create') return
-  // 模板预填交给 addDeviceWithTemplate：弹窗 open 事件会 resetForm，
-  // 在这里直接赋 form.template 会被随后的 reset 清掉（实测弹窗里仍是空）。
-  const tpl = typeof route.query.template === 'string' ? route.query.template : ''
-  if (tpl) addDeviceWithTemplate(tpl)
-  else addDevice()
+  const action = readActionQuery(route.query)
+  if (action === ACTIONS.create) {
+    // 模板预填交给 addDeviceWithTemplate：弹窗 open 事件会 resetForm，
+    // 在这里直接赋 form.template 会被随后的 reset 清掉（实测弹窗里仍是空）。
+    const tpl = typeof route.query.template === 'string' ? route.query.template : ''
+    if (tpl) addDeviceWithTemplate(tpl)
+    else addDevice()
+    return
+  }
+  if (action === ACTIONS.edit) openDeviceFromDeepLink()
 })
+
+/**
+ * 承接「点位表单 → 去修改总线」深链（/devices?action=edit&device=<id>）。
+ *
+ * 点位侧的总线是只读继承字段，唯一改法是改设备；这里直接打开该设备的编辑表单，
+ * 把「记住设备名 → 切到设备页 → 搜索 → 打开编辑」压成一次跳转。
+ * 行数据要等列表加载完才有，所以 watch 到命中为止（列表已就绪时 immediate 立即命中）。
+ */
+function openDeviceFromDeepLink(): void {
+  if (!canWriteDevice.value) return
+  const targetId = typeof route.query.device === 'string' ? route.query.device.trim() : ''
+  if (!targetId) return
+  // immediate 命中时回调在 watch() 返回前同步执行，此时 stop 还没赋值：
+  // 用 opened 标志保证只开一次，stop 置空后可选调用。
+  let opened = false
+  let stop: (() => void) | null = null
+  stop = watch(deviceRows, (rows) => {
+    if (opened) return
+    const row = rows.find((d) => d.id === targetId)
+    if (!row) return
+    opened = true
+    openEditDevice(row)
+    stop?.()
+  }, { immediate: true })
+}
 
 // 设备列表刷新时同步刷新抓包缓冲：新增/删除设备后归属关系会变
 watch(devices, loadPackets)
@@ -379,7 +441,8 @@ const onlineStateByDevice = computed<Record<string, DeviceOnlineState>>(() => {
  */
 const keyword = useQueryState('kw')
 const statusFilter = useQueryState('status')
-const busFilter = useQueryState('bus')
+// 筛选键带 f 前缀：裸 bus 是对象会话的调试目标，页面筛选不能占用（见 frontend-url-params.md）
+const busFilter = useQueryState('fbus')
 const templateFilter = useQueryState('template')
 
 const deviceFilterFields = computed<FilterField[]>(() => [
@@ -503,7 +566,7 @@ const deviceColumns = createDeviceColumns({
   get onlineStateByDevice() { return onlineStateByDevice.value },
   saveDeviceField: (row, patch) => saveDeviceField(row, patch),
   openAsset,
-  editDevice: (row) => editDevice(row),
+  editDevice: (row) => openEditDevice(row),
   removeDevice: (row) => removeDevice(row),
   // 带上总线：与点位读写/诊断共用同一套对象会话（?bus=&device=）
   gotoPoints: (row) => router.push(pointsSessionLink({

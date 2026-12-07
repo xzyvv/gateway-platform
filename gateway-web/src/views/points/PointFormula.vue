@@ -25,34 +25,21 @@
       empty-text="暂无虚拟点位"
     />
 
-    <!-- 宽屏：公式、引用点与校验结果需要同屏对照，放右侧常驻检查器 -->
-    <SideInspector
-      v-if="inspectorMode !== 'dialog' && showForm"
-      :title="isEdit ? '编辑虚拟点位' : '新建虚拟点位'"
-      subtitle="公式由网关实时求值；保存前可先看引用点与语法校验"
-      @close="formGuard.close()"
-    >
-      <PointFormulaForm :form="form" :devices="devices" :refs="refs" :check-result="checkResult" />
-      <template #footer>
-        <el-button @click="formGuard.close()">取消</el-button>
-        <el-button type="primary" :loading="saving" :disabled="!checkResult.valid || saving" @click="save">保存</el-button>
-      </template>
-    </SideInspector>
-
-    <!-- 窄屏保留弹窗；表单体与底部动作共用，避免两套校验口径 -->
-    <el-dialog
-      v-if="inspectorMode === 'dialog'"
+    <!-- 虚拟点位编辑：宽屏放右侧检查器（公式、引用点与校验结果可同屏对照），窄屏用弹窗；
+         表单体、footer 与未保存守卫只写一份（见 EditSurface） -->
+    <EditSurface
       v-model="showForm"
       :title="isEdit ? '编辑虚拟点位' : '新建虚拟点位'"
+      subtitle="公式由网关实时求值；保存前可先看引用点与语法校验"
       width="560px"
-      :before-close="formGuard.beforeClose"
+      :guard="formGuard"
     >
       <PointFormulaForm :form="form" :devices="devices" :refs="refs" :check-result="checkResult" />
       <template #footer>
         <el-button @click="formGuard.close()">取消</el-button>
         <el-button type="primary" :loading="saving" :disabled="!checkResult.valid || saving" @click="save">保存</el-button>
       </template>
-    </el-dialog>
+    </EditSurface>
   </div>
 </template>
 
@@ -63,8 +50,7 @@ import { ElButton,  ElTag } from 'element-plus'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { confirmDelete } from '@/utils/ui/confirm'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
-import { useInspectorMode } from '@/composables/core/useInspector'
-import SideInspector from '@/views/layout/SideInspector.vue'
+import EditSurface from '@/components/EditSurface.vue'
 import PointFormulaForm from './PointFormulaForm.vue'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import {Plus, Refresh} from '@element-plus/icons-vue'
@@ -101,8 +87,6 @@ const checkResult = computed(() => form.formula ? validateFormula(form.formula) 
 // 未保存更改守卫：虚拟点位弹窗。弹窗级拦 X/ESC/取消；scope 桥接路由级注册表，
 // 弹窗开着跳路由 / 切 Hub tab 仍被 router.beforeEach / HubShell 拦截。
 const formGuard = useDialogDirtyGuard(showForm, () => form, { scope: route.path })
-/** 宽屏在第三栏编辑；测试/窄屏由 useInspectorMode 回退原弹窗 */
-const inspectorMode = useInspectorMode()
 
 async function load() {
   loading.value = true

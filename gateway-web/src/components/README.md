@@ -12,7 +12,6 @@ components/
 │   ├── BaudrateSelect.vue
 │   ├── DurationSelect.vue
 │   ├── PresetNumberSelect.vue
-│   ├── SlaveIdInput.vue
 │   ├── ProtocolSelector.vue
 │   └── README.md
 │
@@ -40,7 +39,7 @@ components/
 
 ### 1. 工业表单输入控件集（`industrial/`）
 
-参见 [`industrial/README.md`](./industrial/README.md)。10 个组件，统一封装工业常用值集合，避免每个表单重复维护 el-option v-for。仅支持按文件引入（无 `index.ts` 桶）。
+参见 [`industrial/README.md`](./industrial/README.md)。9 个组件，统一封装工业常用值集合，避免每个表单重复维护 el-option v-for。仅支持按文件引入（无 `index.ts` 桶）。
 
 ### 2. 展示控件
 

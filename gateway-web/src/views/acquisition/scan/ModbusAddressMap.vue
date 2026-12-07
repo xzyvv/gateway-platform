@@ -37,9 +37,10 @@
           @mouseleave="hoverAddr = null"
           role="button"
           tabindex="0"
-          @click="cell.used && showCell(cell)"
-          @keydown.enter.prevent="cell.used && showCell(cell)"
-          @keydown.space.prevent="cell.used && showCell(cell)"
+          :title="cellTitle(cell)"
+          @click="onCellClick(cell)"
+          @keydown.enter.prevent="onCellClick(cell)"
+          @keydown.space.prevent="onCellClick(cell)"
         >
           <div class="addr-num">{{ cell.addr }}</div>
           <div class="addr-label" v-if="cell.used">{{ cell.pointName }}</div>
@@ -49,6 +50,11 @@
       <div class="legend">
         <span><i class="dot used-dot"></i>已占用</span>
         <span><i class="dot free-dot"></i>空闲</span>
+      </div>
+      <div v-if="canWritePoint" class="hint">
+        {{ selectedSlave == null
+          ? '先选择从站，再点击空闲格即可在该地址建点'
+          : '点击空闲格即可在该地址建点（按当前从站与寄存器类型预填）' }}
       </div>
 
       <!-- 占用详情 -->
@@ -61,6 +67,14 @@
         </el-descriptions>
       </el-drawer>
     </template>
+
+    <!-- 空闲格 → 在此建点（#21③）：表单体与提交复用点位页那一份，本页只提供寻址参数 -->
+    <PointCreateInspector
+      v-if="createOpen"
+      v-model="createOpen"
+      :prefill="createPrefill"
+      @created="onPointCreated"
+    />
   </div>
 </template>
 
@@ -72,9 +86,14 @@ import { DRAWER_SIZE_MD } from '@/composables/core/drawerSizes'
 import { getConfig } from '@/api/uplink/config'
 import { extractErrorMessage } from '@/utils/error/errorHandler'
 import { useDebugTargets } from '@/composables/acquisition/useDebugTargets'
+import { usePermission } from '@/composables/auth/usePermission'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
+import PointCreateInspector, { type PointCreatePrefill } from '@/views/points/dialogs/PointCreateInspector.vue'
 import type { PointConfig } from '@/api/types'
 
 const { selectedBus } = useDebugTargets()
+const { can } = usePermission()
+const canWritePoint = computed(() => can('point.write'))
 const slaves = ref<number[]>([])
 const selectedSlave = ref<number | null>(null)
 const regType = ref<'holding' | 'input' | 'coils' | 'discrete'>('holding')
@@ -127,6 +146,36 @@ const hoverCell = computed(() => {
 function showCell(cell: AddrCell) {
   hoverAddr.value = cell.addr
   showDetail.value = true
+}
+
+// ===== 空闲格 → 在此建点（#21③）=====
+const createOpen = ref(false)
+const createPrefill = ref<PointCreatePrefill>({})
+
+function cellTitle(cell: AddrCell): string {
+  if (cell.used) return `地址 ${cell.addr}：${cell.pointName ?? ''}（点击查看占用详情）`
+  return canWritePoint.value ? `地址 ${cell.addr}：空闲（点击在此建点）` : `地址 ${cell.addr}：空闲`
+}
+
+function onCellClick(cell: AddrCell): void {
+  if (cell.used) { showCell(cell); return }
+  if (!canWritePoint.value) return
+  // 未选从站时地址图把该总线上所有从站的点位混在一起，无法确定新点位归属
+  if (selectedSlave.value == null) { ElMessage.warning('请先选择从站，否则无法确定新点位归属'); return }
+  if (!selectedBus.value) { ElMessage.warning('请先选择总线'); return }
+  createPrefill.value = {
+    bus: selectedBus.value,
+    slaveId: selectedSlave.value,
+    addressNum: cell.addr,
+    functionCode: FC_BY_REG_TYPE[regType.value],
+  }
+  createOpen.value = true
+}
+
+/** 建点成功后重读配置：否则图上还停在「空闲」，现场会以为没建上 */
+function onPointCreated(saved: { id: string; device: string; bus: string }): void {
+  ElMessage.success(`点位 ${saved.id} 已创建`)
+  void loadMap()
 }
 
 async function loadMap() {
@@ -191,6 +240,7 @@ onMounted(loadMap)
 .addr-label { font-size: 0.5625rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 90%; }
 
 .legend { display: flex; gap: 20px; margin-top: 12px; font-size: 0.75rem; color: var(--text-secondary); align-items: center; }
+.hint { margin-top: 6px; font-size: 0.75rem; color: var(--text-secondary); }
 .dot { display: inline-block; width: 12px; height: 12px; border-radius: var(--radius-bar); margin-right: 4px; vertical-align: middle; }
 .used-dot { background: var(--color-primary-bg); border: 1px solid var(--color-primary); }
 .free-dot { background: var(--bg-fill); border: 1px solid var(--border-light); }

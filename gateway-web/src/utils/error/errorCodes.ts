@@ -279,6 +279,18 @@ export function isKnownErrorCode(code: number): boolean {
 }
 
 /**
+ * 从错误对象上取后端业务码。
+ *
+ * axios 自己占用 `error.code`（如 `ERR_NETWORK`），业务码由拦截器挂在 `error.bizCode`
+ * （见 `setErrorNotificationContext`）。判定「是不是某个具体错误」必须走业务码：
+ * 后端文案随时可能改，按 `message.includes('已存在')` 之类的文本匹配会静默失效。
+ */
+export function readBizCode(e: unknown): number | undefined {
+  const code = (e as { bizCode?: unknown } | null)?.bizCode
+  return typeof code === 'number' ? code : undefined
+}
+
+/**
  * 生成用户可读的错误文案。
  *
  * 优先级：后端 message（去空白后非空）> 字典 message(+hint) > `错误码 N`。

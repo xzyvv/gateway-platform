@@ -15,21 +15,15 @@
  * ```ts
  * const { selectedProtocol, capsKnown, supportsWrite } = useProtocolGates(devices, selectedDevice)
  * ```
- * 协议元数据经 `useProtocolCaps()` 获取，挂载时自动加载一次。
+ * 「设备 → 协议 → 能力」的推导走共享目标选择器 useProtocolTarget，
+ * 协议元数据由其内部的 useProtocolCaps 单例提供，挂载时自动加载一次。
  */
 import { computed, type Ref } from 'vue'
-import { useProtocolCaps } from './useProtocolCaps'
+import { useDeviceProtocolTarget } from './useProtocolTarget'
 import type { DeviceConfig } from '@/api/types'
 
 export function useProtocolGates(devices: Ref<DeviceConfig[]>, selectedDeviceId: Ref<string>) {
-  const { capsOf } = useProtocolCaps()
-
-  /** 所选设备对应的协议名；未选设备 / 设备已删除时为空串 */
-  const selectedProtocol = computed(
-    () => devices.value.find((d) => d.id === selectedDeviceId.value)?.protocol || '',
-  )
-  /** 所选协议的能力声明；元数据缺失（未加载 / 未知协议 / 加载失败）时为 null */
-  const selectedCaps = computed(() => capsOf(selectedProtocol.value))
+  const { protocol: selectedProtocol, caps: selectedCaps } = useDeviceProtocolTarget(devices, selectedDeviceId)
 
   return {
     selectedProtocol,

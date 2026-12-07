@@ -64,6 +64,7 @@
 import { useRouter } from 'vue-router'
 import { MagicStick } from '@element-plus/icons-vue'
 import { useAutoDetect } from '@/composables/acquisition/useAutoDetect'
+import { coreLocation, ROUTE_NAMES, TABS, QUERY_KEYS, withObjectSession } from '@/router/links'
 import AutoDetectSteps from './components/AutoDetectSteps.vue'
 import AutoDetectSummary from './components/AutoDetectSummary.vue'
 
@@ -72,6 +73,7 @@ const {
   deviceOptions,
   targetsLoading,
   deviceId,
+  selectedBus,
   capsLoaded,
   capsFailed,
   selectedProtocol,
@@ -87,9 +89,21 @@ const {
   copyParams,
 } = useAutoDetect()
 
-/** 应用入口：通信参数页按设备编辑超时/字节序等，跳到对应 tab 由用户确认后写入配置 */
+/**
+ * 应用入口：通信参数页按设备编辑超时/字节序等，跳到对应分节由用户确认后写入配置。
+ *
+ * 路由与查询键走 router/links 的单一来源（不再手写 path 字符串），并带上调试会话：
+ * 目标页与调试台停在同一条总线/同一台设备上，回来继续探测不必重选。
+ */
 function gotoCommParams() {
-  router.push({ path: '/system/config', query: { tab: 'runtime-config', section: 'comm-params' } })
+  router.push(
+    withObjectSession(
+      coreLocation(ROUTE_NAMES.config, TABS.runtimeConfig, {
+        [QUERY_KEYS.section]: 'comm-params',
+      }),
+      { bus: selectedBus.value, device: deviceId.value },
+    ),
+  )
 }
 </script>
 

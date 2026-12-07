@@ -2,21 +2,21 @@ import { describe, it, expect, beforeEach, vi, type Mock } from 'vitest'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
 import { defineComponent, h, provide, reactive, ref, nextTick, type Ref } from 'vue'
 import type { FormInstance, FormRules } from 'element-plus'
-import PointsFormDialog from './PointsFormDialog.vue'
+import PointsFormBody from './PointsFormBody.vue'
 import ModbusAddressInput from '@/components/industrial/ModbusAddressInput.vue'
 import { pointFormContextKey } from '../pointFormContext'
 import type { PointForm } from '@/composables/devices/usePoints'
 import type { DialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
 
 /**
- * 单点表单弹窗（PointsFormDialog.vue）的回归护栏。
+ * 单点表单体（PointsFormBody.vue）的回归护栏。
  *
- * 这套用例守的是 PointList.vue 拆分时最容易悄悄断掉的三条链路：
+ * 表单体由 PointList / DevicePointsFollowup 注入上下文后渲染（壳层由 EditSurface 提供），
+ * 这套用例守的是最容易悄悄断掉的两条链路：
  * 1. 表单字段的 v-model 写回**注入进来的同一个 reactive 对象**
  *    （表单模型若改成 props 下发，`vue/no-mutating-props` 会直接拦下改字段的写法）；
  * 2. `<el-form ref="pointFormRef">` 的实例能回写进注入的 Ref——
- *    composable 的 submitPoint() 依赖 `pointFormRef.value?.validate()`，断了就提交不了；
- * 3. 提交 / 取消 / 脏守卫仍接到页面提供的那套回调上。
+ *    composable 的 submitPoint() 依赖 `pointFormRef.value?.validate()`，断了就提交不了。
  */
 function createPointForm(): PointForm {
   return {
@@ -67,7 +67,7 @@ beforeEach(() => {
 })
 
 /** 用一个宿主组件提供上下文：与真实页面（PointList.vue）走同一条 provide/inject 链路 */
-function mountDialog(): VueWrapper {
+function mountBody(): VueWrapper {
   const Host = defineComponent({
     setup() {
       provide(pointFormContextKey, {
@@ -76,7 +76,7 @@ function mountDialog(): VueWrapper {
         protocolLabel: { modbus: 'Modbus', dlt645: 'DLT645' },
         formGuard, submitPoint, resetForm,
       })
-      return () => h(PointsFormDialog)
+      return () => h(PointsFormBody)
     },
   })
   return mount(Host)
@@ -90,12 +90,11 @@ function itemByLabel(wrapper: VueWrapper, label: string) {
   })
 }
 
-describe('PointsFormDialog.vue', () => {
-  it('弹窗打开后表单渲染，字段回写到注入的同一个表单对象', async () => {
-    const wrapper = mountDialog()
+describe('PointsFormBody.vue', () => {
+  it('表单渲染，字段回写到注入的同一个表单对象', async () => {
+    const wrapper = mountBody()
     await flushPromises()
 
-    expect(wrapper.text()).toContain('新增点位')
     const idInput = itemByLabel(wrapper, '点位 ID')!.find('input')
     await idInput.setValue('temp_01')
 
@@ -104,7 +103,7 @@ describe('PointsFormDialog.vue', () => {
   })
 
   it('el-form 实例回写进注入的 pointFormRef，submitPoint 的校验链路不断', async () => {
-    mountDialog()
+    mountBody()
     await flushPromises()
 
     // 断了这一条，composable 的 submitPoint() 拿不到表单实例，提交会静默失败
@@ -113,26 +112,9 @@ describe('PointsFormDialog.vue', () => {
     expect(typeof pointFormRef.value!.clearValidate).toBe('function')
   })
 
-  it('提交与取消分别接到 submitPoint 与未保存守卫', async () => {
-    const wrapper = mountDialog()
-    await flushPromises()
-
-    const buttons = wrapper.findAll('button')
-    const cancel = buttons.find((b) => b.text().trim() === '取消')
-    const submit = buttons.find((b) => b.text().trim() === '创建')
-    expect(cancel, '应能找到取消按钮').toBeTruthy()
-    expect(submit, '应能找到提交按钮').toBeTruthy()
-
-    await cancel!.trigger('click')
-    expect(guardClose).toHaveBeenCalled()
-
-    await submit!.trigger('click')
-    expect(submitPoint).toHaveBeenCalled()
-  })
-
   it('总线与协议标注继承自设备，协议名取注入的标签表', async () => {
     pointForm.protocol = 'modbus'
-    const wrapper = mountDialog()
+    const wrapper = mountBody()
     await flushPromises()
 
     expect(wrapper.text()).toContain('继承自设备「dianbiao1」')
@@ -143,7 +125,7 @@ describe('PointsFormDialog.vue', () => {
   })
 
   it('Modbus 走区段寻址输入，其它协议走普通地址输入', async () => {
-    const wrapper = mountDialog()
+    const wrapper = mountBody()
     await flushPromises()
     expect(wrapper.findComponent(ModbusAddressInput).exists(), 'Modbus 应走区段输入').toBe(true)
 
@@ -153,7 +135,7 @@ describe('PointsFormDialog.vue', () => {
   })
 
   it('变比按单位决定 CT/PT 是否可填', async () => {
-    const wrapper = mountDialog()
+    const wrapper = mountBody()
     await flushPromises()
 
     // 电压单位：只有 PT 生效，CT 置灰
@@ -171,11 +153,92 @@ describe('PointsFormDialog.vue', () => {
 
   it('采集周期上界跟随北向上报周期', async () => {
     northInterval.value = 30
-    const wrapper = mountDialog()
+    const wrapper = mountBody()
     await flushPromises()
 
     // 上界 = northInterval - 1；提示语里回显当前上报周期
     expect(wrapper.text()).toContain('当前 30 秒')
     expect(wrapper.text()).toContain('必须小于北向上报周期')
+  })
+})
+
+/**
+ * 协议分支护栏：字段露出与否由协议决定，改错门控会让某类协议「填不了」或「填了被后端清空」。
+ */
+describe('PointsFormBody.vue — 协议分支', () => {
+  it('表计协议（DLT645 / CJT188）露出数据标识 DI，地址栏语义改为设备通信地址', async () => {
+    const wrapper = mountBody()
+    await flushPromises()
+
+    // Modbus：没有 DI，地址栏就是点位地址
+    expect(itemByLabel(wrapper, '数据标识 DI')).toBeUndefined()
+    expect(itemByLabel(wrapper, '点位地址')).toBeTruthy()
+
+    pointForm.protocol = 'dlt645'
+    await nextTick()
+    expect(itemByLabel(wrapper, '数据标识 DI')).toBeTruthy()
+    expect(itemByLabel(wrapper, '设备通信地址')).toBeTruthy()
+    expect(wrapper.text()).toContain('不是数据标识')
+
+    pointForm.protocol = 'cjt188'
+    await nextTick()
+    expect(itemByLabel(wrapper, '数据标识 DI')).toBeTruthy()
+  })
+
+  it('数值解码门控：modbus / dlt645 露出数据类型与字节序，s7comm / iec104 不露出', async () => {
+    const wrapper = mountBody()
+    await flushPromises()
+    expect(itemByLabel(wrapper, '数据类型')).toBeTruthy()
+    expect(itemByLabel(wrapper, '字节序')).toBeTruthy()
+
+    pointForm.protocol = 'dlt645'
+    await nextTick()
+    expect(itemByLabel(wrapper, '数据类型')).toBeTruthy()
+
+    for (const p of ['s7comm', 'iec104']) {
+      pointForm.protocol = p
+      await nextTick()
+      expect(itemByLabel(wrapper, '数据类型'), `${p} 不应露出数据类型`).toBeUndefined()
+      expect(itemByLabel(wrapper, '字节序'), `${p} 不应露出字节序`).toBeUndefined()
+    }
+  })
+
+  it('寄存器数只有 Modbus 可填（其余协议由类型 / 数据标识决定长度）', async () => {
+    const wrapper = mountBody()
+    await flushPromises()
+    expect(wrapper.find('input[placeholder*="寄存器数"]').exists()).toBe(true)
+
+    pointForm.protocol = 'dlt645'
+    await nextTick()
+    expect(wrapper.find('input[placeholder*="寄存器数"]').exists()).toBe(false)
+  })
+
+  it('Modbus 偏移超过 9998 时区段输入装不下，退回手填地址并露出地址偏移', async () => {
+    const wrapper = mountBody()
+    await flushPromises()
+    expect(wrapper.findComponent(ModbusAddressInput).exists()).toBe(true)
+    expect(itemByLabel(wrapper, '地址偏移')).toBeUndefined()
+
+    pointForm.address_num = 10000
+    await nextTick()
+    expect(wrapper.findComponent(ModbusAddressInput).exists()).toBe(false)
+    expect(itemByLabel(wrapper, '地址偏移')).toBeTruthy()
+  })
+
+  it('写入范围仅在允许写入时露出，且 null 与 undefined 互转不显示成 0', async () => {
+    const wrapper = mountBody()
+    await flushPromises()
+    expect(itemByLabel(wrapper, '写入范围')).toBeUndefined()
+
+    pointForm.writable = true
+    pointForm.write_min = 5
+    pointForm.write_max = null
+    await nextTick()
+
+    expect(itemByLabel(wrapper, '写入范围')).toBeTruthy()
+    const min = wrapper.find('input[placeholder="下限（含）"]').element as HTMLInputElement
+    const max = wrapper.find('input[placeholder="上限（含）"]').element as HTMLInputElement
+    expect(min.value).toBe('5')
+    expect(max.value).toBe('')
   })
 })

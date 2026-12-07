@@ -24,27 +24,19 @@
                  建档后立即回到本向导选总线；仍保留跳转入口给需要精调参数的场景。 -->
             <div v-if="!busNames.length" class="quick-bus">
               <empty-state
-                description="还没有可用的总线。先用下面三项目快速建一条，其余串口参数按默认值填充"
+                description="还没有可用的总线。先用下面几项快速建一条，其余参数按默认值填充"
                 :image-size="80"
               />
-              <el-form :model="quickBus" label-width="96px" class="quick-form" size="default">
-                <el-form-item label="端口">
-                  <PortSelect v-model="quickBus.port_name" />
-                </el-form-item>
-                <el-form-item label="波特率">
-                  <BaudrateSelect v-model="quickBus.baud_rate" />
-                </el-form-item>
-                <el-form-item label="协议">
-                  <ProtocolSelector
-                    :model-value="quickBus.protocol"
-                    @update:model-value="(v: string) => (quickBus.protocol = v)"
-                  />
-                </el-form-item>
-              </el-form>
+              <!-- 表单与校验统一走 QuickBusForm + useQuickBusCreate（FE-06） -->
+              <QuickBusForm
+                class="quick-form"
+                :bus="quickBus"
+                :adding="quickAdding"
+                submit-text="新增总线并继续"
+                @update:bus="patchQuickBus"
+                @submit="quickAddBus"
+              />
               <div class="quick-actions">
-                <el-button type="primary" :loading="quickAdding" @click="quickAddBus">
-                  <el-icon><Plus /></el-icon> 新增总线并继续
-                </el-button>
                 <el-button plain @click="goAddBus">到运行参数精调</el-button>
               </div>
             </div>
@@ -146,9 +138,7 @@ import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn, protocolColumn } from '@/composables/core/commonColumns'
 import type { BusConfig } from '@/api/types'
 import { useDiscoverWizard } from '@/composables/devices/useDiscoverWizard'
-import PortSelect from '@/components/industrial/PortSelect.vue'
-import BaudrateSelect from '@/components/industrial/BaudrateSelect.vue'
-import ProtocolSelector from '@/components/industrial/ProtocolSelector.vue'
+import QuickBusForm from '@/components/industrial/QuickBusForm.vue'
 
 const router = useRouter()
 /** N5: 无总线空态直达「运行参数 → 总线」页签（Hub 页签必须显式带 tab，否则不会挂载） */
@@ -160,7 +150,7 @@ const {
   step, scanning, importing, importDone, importedCount,
   busTable, selectedBus, scanForm, scanResult,
   foundDevices, selectedDevices, busNames,
-  quickAdding, quickBus,
+  quickAdding, quickBus, patchQuickBus,
   scanCount,
   onSelectionChange, selectBus, doScan, doImport, reset, goDevices, quickAddBus,
 } = useDiscoverWizard()

@@ -3,7 +3,7 @@ import {
   Upload, Operation, Monitor, Share, Timer, Collection, Switch,
   TrendCharts, Aim, Stopwatch, Management,
   Key, Lock, Grid, Promotion, Search, Files,
-  CollectionTag, FirstAidKit, RefreshLeft, CopyDocument, MagicStick, Edit, CircleCheck, Coin, VideoPlay, Tools, Compass,
+  CollectionTag, FirstAidKit, RefreshLeft, CopyDocument, MagicStick, CircleCheck, Coin, Tools, Compass,
 } from '@element-plus/icons-vue'
 import type { NavIndexItem } from './types'
 
@@ -40,7 +40,7 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-ota', title: '固件升级', alias: '固件与证书', icon: Upload, target: '/system?tab=ota' },
   { id: 'nav-tester', title: '点位读写', alias: '读写测试 单点读写', icon: Operation, target: '/acquisition/console?tab=tester' },
   // 采集域只保留一个一级入口；协议调试台等旧名保留为搜索别名。
-  { id: 'nav-protocol-console', title: '采集调试', alias: '协议调试台 协议工具 协议扫描 协议仿真 报文调试', subtitle: '点位读写、扫描、报文与模拟一站式调试，先选顶部目标再选动作', icon: Tools, target: '/acquisition/console' },
+  { id: 'nav-protocol-console', title: '采集调试', alias: '协议调试台 协议工具 协议扫描 协议仿真', subtitle: '点位读写、扫描、报文与模拟一站式调试，先选顶部目标再选动作', icon: Tools, target: '/acquisition/console' },
   // C3：按协议与症状编排的引导式排查，面向新人与现场应急
   { id: 'nav-debug-wizard', title: '现场调试向导', alias: '排查向导 调试向导 读不到数', subtitle: '按协议与症状按顺序执行检查项，可自动检查总线 / 健康 / 设备', icon: Compass, target: '/acquisition/console?tab=debug-wizard' },
   // S7: 原「批量任务」是误导性别名；W1 后独立页下线，入口并入实时数据的「仅看收藏」筛选。
@@ -54,7 +54,9 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-connection-test', title: '连接测试', alias: '异常码速查', icon: FirstAidKit, target: '/ops?tab=connection-test' },
   { id: 'nav-scheduled-tasks', title: '计划任务', alias: '自动化 定时任务', icon: Timer, target: '/system?tab=scheduled-tasks' },
   { id: 'nav-device-templates', title: '设备模板', alias: '点位模板', icon: Collection, target: '/devices?tab=device-templates' },
-  { id: 'nav-api-keys', title: 'API 密钥', alias: '安全凭据 证书签发', icon: Key, target: '/system?tab=api-keys' },
+  // 别名只保留「安全凭据」这一页签叫法；「证书签发」是下方 nav-certificates 的主名，
+  // 再登记一次会让同一个词命中两个不同入口（守护见 navTargets.spec.ts）。
+  { id: 'nav-api-keys', title: 'API 密钥', alias: '安全凭据', icon: Key, target: '/system?tab=api-keys' },
   // 证书「签发」「详情」已在 SystemHub 合并为单页签，搜索索引也只保留这一条入口，
   // 别名覆盖合并前的两种叫法，旧习惯仍能搜到。
   { id: 'nav-certificates', title: '证书签发', alias: '证书管理 证书详情 证书状态', icon: Lock, target: '/system?tab=api-keys&sub=certificates' },
@@ -85,8 +87,7 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-data-compression', title: '数据压缩', icon: DataLine, target: '/data?tab=data-compression' },
   { id: 'nav-audit-log', title: '配置审计', icon: Document, target: '/system?tab=logs&sub=audit-log' },
   { id: 'nav-point-clone', title: '点位克隆', icon: Collection, target: '/points?tab=points&tool=point-clone' },
-  { id: 'nav-packet-capture', title: '报文捕获', icon: Monitor, target: '/acquisition/console?tab=packet-capture' },
-  { id: 'nav-step-debug', title: '单步调试', icon: VideoPlay, target: '/acquisition/console?tab=step-debug' },
+  { id: 'nav-packet', title: '报文调试', alias: '报文捕获 报文编辑 单步调试 帧解析', icon: Monitor, target: '/acquisition/console?tab=packet' },
   { id: 'nav-config-io', title: '导入导出', icon: Document, target: '/system/config?tab=config-io' },
   { id: 'nav-address-offset', title: '地址偏移', alias: '偏移换算', icon: Operation, target: '/points?tab=points&tool=address-offset' },
   { id: 'nav-config-health', title: '配置体检', icon: FirstAidKit, target: '/ops?tab=gateway-diag&sub=config-health' },
@@ -99,13 +100,14 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-auto-detect', title: '参数探测', icon: MagicStick, target: '/acquisition/console?tab=slave-scan&sub=auto-detect' },
   // 从站模拟已转为真实可用能力，搜索索引无条件登记（与调试台页签一致）
   { id: 'nav-slave-simulator', title: '从站模拟', alias: '模拟从站', icon: Connection, target: '/acquisition/console?tab=slave-scan' },
-  // A5：原「帧解析」页签已并入报文编辑页的离线解析区，旧叫法登记为别名
-  { id: 'nav-packet-editor', title: '报文编辑', alias: '帧解析', icon: Edit, target: '/acquisition/console?tab=packet-editor' },
+  // A5：原「帧解析」页签已并入报文编辑页的离线解析区，旧叫法登记为别名（见 nav-packet）
   { id: 'nav-gateway-diag', title: '自诊断', icon: Cpu, target: '/ops?tab=gateway-diag&sub=gateway-diag' },
   { id: 'nav-health-report', title: '健康报告', alias: '综合健康 处置问题', icon: FirstAidKit, target: '/ops?tab=gateway-diag&sub=health-report' },
   { id: 'nav-fragment-import', title: '片段导入', alias: '配置片段', icon: CircleCheck, target: '/system/config?tab=config-io&sub=fragment-import' },
   { id: 'nav-discover-wizard', title: '设备发现', icon: Search, target: '/devices?tab=batch-import&sub=discover-wizard' },
-  { id: 'nav-peripherals', title: '平台外设', alias: '蜂窝网络状态 GPIO 控制', icon: Switch, target: '/system?tab=peripherals' },
+  // 两个子能力各自有独立索引（下方 nav-cellular-status / nav-gpio-control），
+  // 这里不再把它们的名称登记为别名，避免同一词命中宿主与子能力两个入口。
+  { id: 'nav-peripherals', title: '平台外设', icon: Switch, target: '/system?tab=peripherals' },
   { id: 'nav-cellular-status', title: '蜂窝网络状态', icon: Promotion, target: '/system?tab=peripherals&sub=cellular-status' },
   { id: 'nav-gpio-control', title: 'GPIO 控制', icon: Switch, target: '/system?tab=peripherals&sub=gpio-control' },
   // 队列排障已贴到上行状态的积压区域；旧 /ops?tab=queue-triage 由路由守卫兼容迁移

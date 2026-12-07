@@ -22,8 +22,9 @@
       @retry="load"
     />
 
-    <!-- 新建任务对话框 -->
-    <el-dialog v-model="showCreate" title="新建计划任务" width="480px" :before-close="createGuard.beforeClose">
+    <!-- 新建任务编辑面：宽屏进右侧检查器与列表同屏对照，窄屏/非 Hub 用弹窗；
+         标题、footer 与未保存守卫只写一份（见 EditSurface） -->
+    <EditSurface v-model="showCreate" title="新建计划任务" width="480px" :guard="createGuard">
       <el-form ref="formRef" :model="form" :rules="rules" label-width="100px" @submit.prevent>
         <el-form-item label="任务名称" prop="name"><el-input v-model="form.name" placeholder="请输入任务名称" /></el-form-item>
         <el-form-item label="任务类型" prop="type">
@@ -60,7 +61,7 @@
         <el-button @click="createGuard.close">取消</el-button>
         <el-button type="primary" :loading="creating" :disabled="creating" @click="create">创建</el-button>
       </template>
-    </el-dialog>
+    </EditSurface>
   </div>
 </template>
 
@@ -84,6 +85,7 @@ import {
   type ScheduleTask, type TaskType,
 } from '@/api/system/scheduledTasks'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
+import EditSurface from '@/components/EditSurface.vue'
 
 const tasks = ref<ScheduleTask[]>([])
 const loading = ref(false)

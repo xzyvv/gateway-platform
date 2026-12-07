@@ -23,14 +23,15 @@
       @retry="load"
     />
 
-    <!-- 新建 API Key -->
-    <el-dialog
-      :close-on-click-modal="false"
+    <!-- 新建 API Key：宽屏进右侧检查器与列表同屏对照，窄屏/非 Hub 用弹窗；
+         标题、footer 与未保存守卫只写一份（见 EditSurface） -->
+    <EditSurface
       v-model="showCreate"
       title="新建 API Key"
       width="480px"
-      :before-close="createGuard.beforeClose"
-      @close="resetForm"
+      :close-on-click-modal="false"
+      :guard="createGuard"
+      :on-close="resetForm"
     >
       <el-form ref="keyFormRef" :model="form" :rules="keyRules" label-width="100px" scroll-to-error>
         <el-form-item label="名称" prop="name"
@@ -52,7 +53,7 @@
         <el-button @click="createGuard.close">取消</el-button>
         <el-button type="primary" :loading="creating" :disabled="creating" @click="create">创建</el-button>
       </template>
-    </el-dialog>
+    </EditSurface>
 
     <!-- 创建成功：完整 Key 仅此一次展示 -->
     <el-dialog
@@ -104,6 +105,7 @@ import {
 import { formatDate, formatDateTime } from '@/utils/time/datetime'
 import { extractErrorReason } from '@/utils/error/errorHandler'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
+import EditSurface from '@/components/EditSurface.vue'
 
 const keys = ref<ApiKey[]>([])
 const loading = ref(false)

@@ -13,7 +13,7 @@
  */
 import { confirmAction } from '@/utils/ui/confirm'
 import { extractErrorMessage } from '@/utils/error/errorHandler'
-import { ERR } from '@/utils/error/errorCodes'
+import { ERR, readBizCode } from '@/utils/error/errorCodes'
 import {
   writePoints,
   type BatchWriteResultItem,
@@ -49,12 +49,6 @@ export interface PointWriteOnceOutcome {
 
 /** 写结果未知时的统一提示：提示但不阻断重试按钮 */
 export const WRITE_UNCERTAIN_HINT = '设备可能已执行，请先读回核实，不要自动重试'
-
-/** 从错误对象上取业务码（axios 占用 error.code，业务码挂在 error.bizCode） */
-function readBizCode(e: unknown): number | undefined {
-  const code = (e as { bizCode?: unknown } | null)?.bizCode
-  return typeof code === 'number' ? code : undefined
-}
 
 /**
  * 统一写值确认。

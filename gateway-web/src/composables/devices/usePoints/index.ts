@@ -9,6 +9,7 @@ import { createPointBatchImport } from './batchImport'
 import { createPointExport } from './export'
 
 export type { PointRow, PointRowView, PointForm, InlinePatch, BatchDeleteResult, BatchImportResult } from './types'
+export { pointsScopeOf } from './query'
 
 /**
  * Points 页面数据层封装
@@ -43,6 +44,7 @@ export function usePoints() {
     pointForm: form.pointForm, pointFormRef: form.pointFormRef, pointRules: form.pointRules,
     formMode: form.formMode, submitting: form.submitting, showForm: form.showForm,
     currentBusVariant: form.currentBusVariant, formDeviceName: form.formDeviceName,
+    formDeviceId: form.formDeviceId,
     // batch
     showImport: batchImport.showImport, importText: batchImport.importText,
     importing: batchImport.importing, importProgress: batchImport.importProgress,

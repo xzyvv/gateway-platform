@@ -74,7 +74,7 @@ import Tester from './Tester.vue'
 import CurrentValuePanel from './components/CurrentValuePanel.vue'
 import WriteSection from './components/WriteSection.vue'
 import OperationLogPanel from './components/OperationLogPanel.vue'
-import DevicePointSelector from './components/DevicePointSelector.vue'
+import DeviceCapsBadges from './components/DeviceCapsBadges.vue'
 import { resetProtocolCapsCache } from '@/composables/acquisition/useProtocolCaps'
 
 const DEVICE = { id: 'dev-1', name: '现场从站', bus: 'bus-1', protocol: 'modbus' }
@@ -136,7 +136,7 @@ describe('Tester 点位读写', () => {
     // 设备列表改由 useDebugTargets 统一加载，Tester 不再自行 listDevices
     expect(listProtocolCapabilities).toHaveBeenCalled()
     expect(wrapper.findComponent(WriteSection).props('supportsWrite')).toBe(true)
-    expect(wrapper.findComponent(DevicePointSelector).props('supportsDiag')).toBe(true)
+    expect(wrapper.findComponent(DeviceCapsBadges).props('supportsDiag')).toBe(true)
   })
 
   it('能力元数据拿不到：按不支持处理，不放行写入入口', async () => {

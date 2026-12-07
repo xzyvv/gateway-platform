@@ -5,7 +5,7 @@
  * 地址分布图降采样与单元格文案、导出 CSV、点位建议、扫描历史增删。
  * 页面组件只保留参数表单与卡片布局，地址分布图交给 scan/components/RegisterScanGrid.vue。
  */
-import { computed, h, onMounted, ref, type Ref } from 'vue'
+import { computed, h, onMounted, ref, watch, type Ref } from 'vue'
 import { ElButton,  ElTag, type FormInstance } from 'element-plus'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { setFormFieldErrors, clearFormFieldErrors } from '@/utils/error/formFieldError'
@@ -13,8 +13,13 @@ import {
   startScan, getScanResult, listScanResults, deleteScanResult, generatePointSuggestions,
   type ScanResult, type RegType,
 } from '@/api/protocolTools'
+import { batchImportPoints } from '@/api/acquisition/points'
+import { getConfig } from '@/api/uplink/config'
+import { defaultPointConfig } from '@/utils/config/pointDefaults'
+import { modbusAddressOf } from '@/composables/devices/usePoints/modbusAddress'
+import { clampInterval, FALLBACK_NORTH_INTERVAL } from '@/composables/devices/usePoints/validation'
 import { useDebugTargets } from '@/composables/acquisition/useDebugTargets'
-import { useProtocolCaps } from '@/composables/acquisition/useProtocolCaps'
+import { useBusProtocolTarget } from '@/composables/acquisition/useProtocolTarget'
 import { csvFilename, downloadTableCsv } from '@/utils/csv/exportCsv'
 import { copyText } from '@/utils/ui/clipboard'
 import { withDiagHint } from '@/utils/error/diagHints'
@@ -26,6 +31,9 @@ import { confirmAction } from '@/utils/ui/confirm'
 
 /** 点位建议行 */
 export type SuggestionRow = { id: string; name: string; address: string; address_num: number }
+
+/** 寄存器类型 → 读功能码：批量建点位时必须与扫描用的寄存器类型一致 */
+const FC_BY_REG_TYPE: Record<string, number> = { holding: 3, input: 4, coils: 1, discrete: 2 }
 
 /** 地址分布图的一个显示格（降采样后可能是多个地址的聚合）。 */
 export interface GridCell {
@@ -110,14 +118,17 @@ function computeGrid(raw: ScanResult['cells']): GridInfo {
  */
 export function useRegisterScan(formRef: Ref<FormInstance | undefined>) {
   // 共享调试目标（审查#5）：总线选择跨调试页保持一致，选项加载后失效值自动回退第一项
-  const { buses, busOptions, loading: targetsLoading, selectedBus: bus } = useDebugTargets()
+  const { buses, busOptions, devices, loading: targetsLoading, selectedBus: bus } = useDebugTargets()
   // B3：能力位门控（注册表驱动）——只有声明 supports_register_scan 的协议才允许扫描，
   // 元数据缺失时按不支持处理，避免给出「点了必然失败」的按钮。
-  const { loaded: capsLoaded, failed: capsFailed, capsOf } = useProtocolCaps()
-  const selectedBusProtocol = computed(
-    () => buses.value.find((b) => b.port_name === bus.value)?.protocol ?? '',
-  )
-  const scanSupported = computed(() => capsOf(selectedBusProtocol.value)?.supports_register_scan ?? false)
+  // 「总线 → 协议 → 能力」的推导走共享目标选择器，与从站扫描/报文编辑同一口径。
+  const {
+    protocol: selectedBusProtocol,
+    caps: selectedCaps,
+    capsLoaded,
+    capsFailed,
+  } = useBusProtocolTarget(buses, bus)
+  const scanSupported = computed(() => selectedCaps.value?.supports_register_scan ?? false)
   const slaveId = ref(1)
   const regType = ref<RegType>('holding')
   const startAddr = ref(0)
@@ -131,6 +142,22 @@ export function useRegisterScan(formRef: Ref<FormInstance | undefined>) {
   /** 生成点位建议进行中：网关推理往返期间禁用按钮，避免重复点击发起多次请求 */
   const suggesting = ref(false)
   const suggestions = ref<SuggestionRow[]>([])
+  // ===== 点位建议「批量建点位」（#21）=====
+  /** 目标设备：点位必须继承设备的总线/协议，因此只列扫描所在总线上的设备 */
+  const batchDeviceId = ref('')
+  /** 批量建点位的采集周期（秒）；后端要求必填且小于北向上报周期 */
+  const batchInterval = ref(5)
+  const creating = ref(false)
+  /** 北向上报周期：读不到配置时沿用兜底值，不阻塞扫描页 */
+  const northInterval = ref(FALLBACK_NORTH_INTERVAL)
+  const batchDeviceOptions = computed(() =>
+    devices.value
+      .filter((d) => d.bus === currentScan.value?.bus)
+      .map((d) => ({
+        label: `${d.name} (${d.id})${d.slave_id != null ? ` · 从站 ${d.slave_id}` : ''}`,
+        value: d.id,
+      })),
+  )
   const gridInfo = computed<GridInfo>(() => computeGrid(currentScan.value?.cells ?? []))
 
   const { message } = useErrorDisplay()
@@ -260,9 +287,76 @@ export function useRegisterScan(formRef: Ref<FormInstance | undefined>) {
     suggesting.value = true
     try {
       suggestions.value = await generatePointSuggestions(currentScan.value)
+      // 目标设备默认取该总线上第一台，选中后由 watch 带入设备自身的采集周期
+      if (!batchDeviceOptions.value.some((o) => o.value === batchDeviceId.value)) {
+        batchDeviceId.value = batchDeviceOptions.value[0]?.value ?? ''
+      }
       showSuggestions.value = true
     } finally {
       suggesting.value = false
+    }
+  }
+
+  /** 换目标设备时把采集周期换成设备自身的周期（设备未覆盖时保留当前值） */
+  watch(batchDeviceId, (id) => {
+    const dev = devices.value.find((d) => d.id === id)
+    if (dev?.interval) batchInterval.value = dev.interval
+  })
+
+  /** 读取北向上报周期：点位采集周期必须小于它（后端 validate_cycle_conflict） */
+  async function loadNorthInterval() {
+    try {
+      const cfg = await getConfig()
+      northInterval.value =
+        cfg.mqtt?.enabled && cfg.mqtt.publish_interval > 0
+          ? cfg.mqtt.publish_interval
+          : FALLBACK_NORTH_INTERVAL
+    } catch {
+      // 无配置读取权限或网关暂时不可达：沿用兜底值
+    }
+  }
+
+  /**
+   * 把点位建议批量建成点位（走已有的批量导入写入口，不新增后端能力）。
+   *
+   * 字段映射有两处同名不同义，必须显式转换：
+   * - 建议的 `address` 是 0 基起始偏移、`address_num` 是连续寄存器个数；
+   * - 点位的 `address_num` 是 0 基偏移、`register_count` 才是个数。
+   * 直传会让点位寻址落到错误寄存器。
+   */
+  async function batchCreatePoints() {
+    const scan = currentScan.value
+    const device = devices.value.find((d) => d.id === batchDeviceId.value)
+    if (!scan) return
+    if (!device) { ElMessage.warning('请先选择目标设备'); return }
+    if (!suggestions.value.length) { ElMessage.warning('暂无点位建议'); return }
+    const fc = FC_BY_REG_TYPE[scan.regType] ?? 3
+    const interval = clampInterval(batchInterval.value, northInterval.value)
+    const points = suggestions.value.map((s) => {
+      const offset = Number.parseInt(s.address, 10)
+      return defaultPointConfig({
+        id: `${device.id}_${s.address}`,
+        name: s.name,
+        device_id: device.id,
+        bus: device.bus,
+        protocol: device.protocol,
+        address: modbusAddressOf(fc, offset) || s.address,
+        slave_id: scan.slaveId,
+        address_num: Number.isFinite(offset) ? offset : null,
+        function_code: fc,
+        register_count: s.address_num,
+        interval,
+      })
+    })
+    creating.value = true
+    try {
+      await batchImportPoints(points)
+      ElMessage.success(`已为设备 ${device.name} 批量创建 ${points.length} 个点位`)
+      showSuggestions.value = false
+    } catch (e) {
+      ElMessage.errorAction(e, '批量建点位失败')
+    } finally {
+      creating.value = false
     }
   }
 
@@ -306,7 +400,10 @@ export function useRegisterScan(formRef: Ref<FormInstance | undefined>) {
     }),
   ]
 
-  onMounted(loadHistory)
+  onMounted(() => {
+    void loadHistory()
+    void loadNorthInterval()
+  })
   // Bug 178: 轮询卸载清理由 usePolledTask → usePolling 的 onUnmounted 负责，无需手动处理。
 
   return {
@@ -329,6 +426,11 @@ export function useRegisterScan(formRef: Ref<FormInstance | undefined>) {
     suggesting,
     suggestions,
     suggestionColumns,
+    batchDeviceId,
+    batchInterval,
+    batchDeviceOptions,
+    creating,
+    batchCreatePoints,
     historyColumns,
     gridInfo,
     startScanFn,

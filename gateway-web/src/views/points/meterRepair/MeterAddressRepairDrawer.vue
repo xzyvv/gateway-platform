@@ -220,7 +220,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
-import { batchEditPoints, exportPoints, getPointAddressIndex, type BatchEditItemResult, type PointAddressEntry } from '@/api/acquisition/points'
+import { batchEditPoints, exportPoints, getPointAddressIndex, type PointAddressEntry } from '@/api/acquisition/points'
 import { listDevices } from '@/api/acquisition/devices'
 import { getConfig } from '@/api/uplink/config'
 import type { BusConfig, DeviceConfig, PointConfig } from '@/api/types'
@@ -228,7 +228,6 @@ import EmptyState from '@/components/EmptyState.vue'
 import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
 import { useDialogVisible } from '@/composables/core/useDialogVisible'
 import { extractErrorReason } from '@/utils/error/errorHandler'
-import { downloadTableCsv } from '@/utils/csv/exportCsv'
 import {
   scanMeterAddressRepair,
   type MeterRepairItem,
@@ -236,6 +235,8 @@ import {
 } from './meterAddressRepair'
 import { resolveScanSource, usableAddressIndex } from './meterRepairScanSource'
 import { fetchMeterRepairFreshSnapshot, mergeDevices } from './meterRepairFreshSnapshot'
+import { useMeterRepairReceipts, type RepairWriteReceipt } from './useMeterRepairReceipts'
+import { exportMeterRepairPreviewCsv } from './meterRepairPreviewCsv'
 import MeterRepairPreviewTable from './MeterRepairPreviewTable.vue'
 
 const props = withDefaults(defineProps<{
@@ -254,24 +255,6 @@ const emit = defineEmits<{
   /** 写回成功后通知宿主刷新点位清单。 */
   repaired: []
 }>()
-
-type RepairReceiptStatus = 'accepted' | 'verified' | 'mismatch' | 'skipped' | 'error'
-
-interface RepairWriteReceipt {
-  pointId: string
-  pointName: string
-  status: RepairReceiptStatus
-  message: string
-}
-
-interface RepairDiffRow {
-  item: MeterRepairItem
-  hasOriginal: boolean
-  oldAddress: string
-  nextAddress: string
-  oldDataId: string
-  nextDataId: string
-}
 
 const visible = useDialogVisible(props, emit)
 const loading = ref(false)
@@ -297,9 +280,19 @@ const previewTableRef = ref<{
 } | null>(null)
 const repairDialogOpen = ref(false)
 const repairing = ref(false)
-const repairReceipts = ref<Map<string, RepairWriteReceipt>>(new Map())
-const repairOutcome = ref<{ accepted: number; skipped: number; errors: number; saved: boolean } | null>(null)
 let scanToken = 0
+
+const pointsById = computed(() => new Map(scannedPoints.value.map((point) => [point.id, point])))
+const addressEntriesById = computed(() => new Map(scannedAddressEntries.value.map((entry) => [entry.id, entry])))
+
+/**
+ * 写回回执与确认弹窗的 diff（呈现侧状态，见 useMeterRepairReceipts）。
+ * 必须在下面的 immediate watch 之前建立：打开即扫描，runScan 会重置回执状态。
+ */
+const {
+  repairReceipts, repairOutcome, repairReceiptList, failedCount, verifiedCount, mismatchCount,
+  repairDiff, receiptLabel, receiptTagType, receiptFromResult,
+} = useMeterRepairReceipts({ selectedItems, isSelectable, pointsById, addressEntriesById })
 
 // 不依赖 Drawer 的 open 动画事件：v-model 打开（含挂载时已为 true）即扫描。
 watch(() => props.modelValue, (open) => {
@@ -319,53 +312,12 @@ const filteredItems = computed(() => result.value?.items.filter((item) => {
   return true
 }) ?? [])
 
-const pointsById = computed(() => new Map(scannedPoints.value.map((point) => [point.id, point])))
-const addressEntriesById = computed(() => new Map(scannedAddressEntries.value.map((entry) => [entry.id, entry])))
-
 /** 只有同时满足 ready、索引完整、非模板未展开的行才允许写入。 */
 function isSelectable(item: MeterRepairItem): boolean {
   return item.status === 'ready' && !item.scopeBlocked && !item.templateBlocked && !!item.inferredDataId
 }
 
 const selectedCount = computed(() => selectedItems.value.length)
-const failedCount = computed(() => repairReceiptList.value.filter((receipt) =>
-  receipt.status === 'skipped' || receipt.status === 'error' || receipt.status === 'mismatch').length)
-const verifiedCount = computed(() => repairReceiptList.value.filter((receipt) => receipt.status === 'verified').length)
-const mismatchCount = computed(() => repairReceiptList.value.filter((receipt) => receipt.status === 'mismatch').length)
-const repairReceiptList = computed(() => [...repairReceipts.value.values()])
-
-const repairDiff = computed<RepairDiffRow[]>(() => selectedItems.value
-  .filter((item) => isSelectable(item))
-  .map((item) => {
-  const point = pointsById.value.get(item.pointId)
-  const entry = addressEntriesById.value.get(item.pointId)
-  const source = point ?? entry
-  return {
-    item,
-    hasOriginal: !!source,
-    oldAddress: source?.address ?? item.currentAddress,
-    nextAddress: item.deviceAddress,
-    oldDataId: source?.data_id ?? '',
-    nextDataId: item.inferredDataId ?? '',
-  }
-}))
-
-function receiptLabel(status: RepairReceiptStatus): string {
-  switch (status) {
-    case 'verified': return '已核对'
-    case 'accepted': return '已接受'
-    case 'skipped': return '已跳过'
-    case 'mismatch': return '需复核'
-    default: return '错误'
-  }
-}
-
-function receiptTagType(status: RepairReceiptStatus): 'success' | 'info' | 'warning' | 'danger' {
-  if (status === 'verified') return 'success'
-  if (status === 'accepted') return 'info'
-  if (status === 'skipped') return 'warning'
-  return 'danger'
-}
 
 function onPreviewSelectionChange(rows: MeterRepairItem[]): void {
   // DataTable 保存跨页完整行；写回前仍会按最新扫描条件重新过滤。
@@ -465,18 +417,6 @@ function openRepairDialog(): void {
     return
   }
   repairDialogOpen.value = true
-}
-
-function receiptFromResult(item: BatchEditItemResult, pointName: string): RepairWriteReceipt {
-  if (item.status === 'accepted') {
-    return { pointId: item.id, pointName, status: 'accepted', message: '后端已接受，待重新读取核对' }
-  }
-  return {
-    pointId: item.id,
-    pointName,
-    status: item.status === 'skipped' ? 'skipped' : 'error',
-    message: `${item.reason}（${item.reason_code}）`,
-  }
 }
 
 async function confirmRepair(): Promise<void> {
@@ -630,18 +570,7 @@ function retryFailedRepair(): void {
 
 function exportPreviewCsv(): void {
   if (!result.value) return
-  const header = ['point_id', 'point_name', 'device_id', 'device_name', 'protocol', 'current_address', 'device_address', 'inferred_data_id', 'status', 'duplicate', 'conflicting_point_ids', 'runtime_index_complete', 'template_points_included', 'indexed_points', 'reason']
-  const rows = result.value.items.map((item) => [
-    item.pointId, item.pointName, item.deviceId, item.deviceName, item.protocol,
-    item.currentAddress, item.deviceAddress, item.inferredDataId ?? '',
-    item.status, item.duplicate ? 'true' : 'false', item.conflictingPointIds.join('|'),
-    result.value!.scope.runtimeIndexComplete ? 'true' : 'false',
-    result.value!.scope.templatePointsIncluded ? 'true' : 'false',
-    String(result.value!.totals.indexedPoints), item.reason,
-  ])
-  // 公共 CSV 出口统一做公式注入防护和 BOM；这里导出的是扫描结果，不是写回载荷。
-  downloadTableCsv(header, rows, `meter-address-repair-preview-${new Date().toISOString().slice(0, 10)}.csv`)
-  ElMessage.success('已导出扫描预览，不会修改网关配置')
+  exportMeterRepairPreviewCsv(result.value)
 }
 </script>
 

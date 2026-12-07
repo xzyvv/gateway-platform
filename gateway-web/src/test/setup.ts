@@ -20,6 +20,12 @@ import { __resetUsePollingForTests } from '../composables/core/usePolling'
 
 beforeEach(async () => {
   setActivePinia(createPinia())
+  // 通知中心会跨用例持久化；只清通知键（含网关命名空间前缀），
+  // 避免旧用例的记录被恢复后污染计数，同时保留其他存储测试的既有假设。
+  for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+    const key = localStorage.key(i)
+    if (key?.includes('notifications.v1')) localStorage.removeItem(key)
+  }
   __resetSharedTickForTests()
   __resetUsePollingForTests()
   // ③ api → stores 事件化：生产由 app/main.ts 接线；测试在用例前动态接线，

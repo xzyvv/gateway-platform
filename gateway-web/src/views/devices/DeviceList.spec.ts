@@ -1,6 +1,7 @@
 ﻿import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick, ref, reactive } from 'vue'
+import { reportHubContentWidth } from '@/composables/core/useInspector'
 import Devices from './DeviceList.vue'
 
 const routeState = vi.hoisted(() => ({ query: {} as Record<string, string> }))
@@ -10,11 +11,17 @@ const mockAddDevice = vi.fn()
 const mockBatchCheck = vi.fn()
 const mockEditDevice = vi.fn()
 const mockRemoveDevice = vi.fn()
+const mockSaveDevice = vi.fn()
+const mockNextStep = vi.fn()
+const mockRouterPush = vi.fn()
+/** 检查器形态由 HubShell 上报宽度决定：默认 dialog（窄屏），用例里按需切到 inline */
+const sharedShowCreate = ref(false)
 
 // 设备搜索/分组抽屉走 useQueryState（URL 记忆），需要完整的 route/currentRoute 形状
+// push 包一层延迟取值：工厂在模块导入期执行，顶层 const 尚未初始化
 vi.mock('vue-router', () => ({
   useRouter: () => ({
-    push: vi.fn(),
+    push: (...args: unknown[]) => mockRouterPush(...args),
     replace: vi.fn(({ query }: { query: Record<string, string> }) => {
       routeState.query = { ...query }
     }),
@@ -34,7 +41,7 @@ vi.mock('@/composables/devices/useDevices', () => ({
     loadError: ref(''),
     saving: ref(false),
     testingConn: ref(false),
-    showCreate: ref(false),
+    showCreate: sharedShowCreate,
     showDiscover: ref(false),
     editing: ref(false),
     checking: ref(false),
@@ -60,10 +67,38 @@ vi.mock('@/composables/devices/useDevices', () => ({
     editDevice: mockEditDevice,
     onDialogOpen: vi.fn(),
     testDeviceConn: vi.fn(),
-    saveDevice: vi.fn(),
+    saveDevice: mockSaveDevice,
     removeDevice: mockRemoveDevice,
     onDiscoverAdd: vi.fn(),
   }),
+}))
+
+// 工厂在模块导入期执行：顶层 const 尚未初始化，必须包一层延迟取值
+vi.mock('@/utils/ui/nextStepNotification', () => ({
+  showNextStepNotification: (...args: unknown[]) => mockNextStep(...args),
+}))
+
+// 检查器依赖 HubShell 的挂载节点：单测里用等价壳渲染标题与插槽
+vi.mock('@/views/layout/SideInspector.vue', () => ({
+  default: {
+    name: 'SideInspector',
+    props: { title: { type: String, required: true }, subtitle: { type: String, default: '' } },
+    emits: ['close'],
+    template: '<section class="inspector-stub"><h3>{{ title }}</h3><slot /><footer><slot name="footer" /></footer></section>',
+  },
+}))
+
+// 设备表单本体不在本用例范围：只验证保存后的衔接行为
+vi.mock('./dialogs/DeviceForm.vue', () => ({
+  default: { name: 'DeviceForm', template: '<div class="device-form-stub" />' },
+}))
+
+vi.mock('./dialogs/DevicePointsFollowup.vue', () => ({
+  default: {
+    name: 'DevicePointsFollowup',
+    props: { deviceId: { type: String, required: true }, deviceName: { type: String, default: '' } },
+    template: '<div class="points-followup-stub">FOLLOWUP:{{ deviceId }}:{{ deviceName }}</div>',
+  },
 }))
 
 vi.mock('./DeviceGroups.vue', () => ({
@@ -84,6 +119,8 @@ describe('Devices.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     routeState.query = {}
+    sharedShowCreate.value = false
+    reportHubContentWidth(null)
   })
 
   it('renders count badge in toolbar without duplicating the page title', async () => {
@@ -134,6 +171,61 @@ describe('Devices.vue', () => {
     expect(btn).toBeTruthy()
     await btn!.trigger('click')
     expect(mockAddDevice).toHaveBeenCalled()
+  })
+
+  it('工具栏提供「连贯接入」入口：统一打开接入工作台（?tool=onboarding）', async () => {
+    const wrapper = mount(Devices)
+    await settle()
+
+    const btn = wrapper.findAll('button').find((b) => b.text().includes('连贯接入'))
+    expect(btn).toBeTruthy()
+    await btn!.trigger('click')
+    await settle()
+
+    expect(mockRouterPush).toHaveBeenCalledWith({
+      name: 'ConfigHub',
+      query: { tab: 'quick-setup', tool: 'onboarding' },
+    })
+  })
+
+  it('承接「去修改总线」深链（action=edit&device=xxx）：直接打开该设备的编辑表单', async () => {
+    routeState.query = { action: 'edit', device: 'd2' }
+    const wrapper = mount(Devices)
+    await settle()
+
+    expect(mockEditDevice).toHaveBeenCalledTimes(1)
+    expect(mockEditDevice.mock.calls[0]![0]).toMatchObject({ id: 'd2' })
+    wrapper.unmount()
+  })
+
+  it('深链指向不存在的设备时不打开任何表单', async () => {
+    routeState.query = { action: 'edit', device: 'ghost' }
+    const wrapper = mount(Devices)
+    await settle()
+
+    expect(mockEditDevice).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('宽屏保存设备后不关检查器，直接在检查器内续接点位配置', async () => {
+    reportHubContentWidth(1400)
+    sharedShowCreate.value = true
+    // 与真实 saveDevice 一致：保存成功后关闭设备表单
+    mockSaveDevice.mockImplementation(async () => {
+      sharedShowCreate.value = false
+      return { id: 'd1', bus: 'bus1', created: true }
+    })
+
+    const wrapper = mount(Devices)
+    await settle()
+    const save = wrapper.findAll('button').find((b) => b.text().includes('保存'))
+    expect(save).toBeTruthy()
+    await save!.trigger('click')
+    await settle()
+
+    // 检查器切到该设备的点位表单，不再只靠一条通知把人跳走
+    expect(wrapper.find('.points-followup-stub').text()).toContain('FOLLOWUP:d1')
+    expect(mockNextStep).not.toHaveBeenCalled()
   })
 
   it('分组管理打开抽屉并写入 tool，旧深链可直接恢复', async () => {

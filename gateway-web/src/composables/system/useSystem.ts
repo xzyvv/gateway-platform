@@ -11,7 +11,7 @@ import type { VersionInfo, RunStatus } from '@/api/types'
 import { getConfig } from '@/api/uplink/config'
 import { useWebhook } from '@/composables/uplink/useWebhook'
 import { listAuditLogs, type AuditLogEntry } from '@/api/system/auditLog'
-import { useSessionsStore } from '@/stores/sessions'
+import { useLoginSessionsStore } from '@/stores/loginSessions'
 import { useDiagnosticExport } from './useDiagnosticExport'
 import { useHealthReport } from './useHealthReport'
 import { healthRowsFromComponents } from '@/utils/health/healthStatus'
@@ -66,8 +66,8 @@ export function useSystem() {
   }
 
   // ===== 会话管理 =====
-  // DD-66：会话能力已从 composable 上移为 Pinia store（stores/sessions.ts）
-  const sessions = useSessionsStore()
+  // DD-66：会话能力已从 composable 上移为 Pinia store（stores/loginSessions.ts）
+  const sessions = useLoginSessionsStore()
   const sessionList = computed(() => sessions.list())
   async function revokeSession(id: string) {
     if (await confirmAction({ message: '确认强制下线该会话？', title: '强制下线' })) {

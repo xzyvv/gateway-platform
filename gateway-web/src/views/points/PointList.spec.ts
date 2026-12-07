@@ -26,6 +26,8 @@ const allDevicesIncompleteState = ref<boolean | null>(null)
 const defaultRow = () => ({ id: 'p1', name: 'dianya', bus: 'bus1', protocol: 'modbus', address: '40001', slave_id: 1 })
 const mergedRowsState = ref<Array<Record<string, unknown>>>([defaultRow()])
 const pointsState = ref<Array<Record<string, unknown>>>([defaultRow()])
+// 选中设备：决定点位数据范围（device:<id>），换设备必须清勾选
+const selectedDeviceState = ref('d1')
 
 // 选中行由 mock 的 onSelectionChange 回写，才能驱动批量条出现/消失
 const selState = vi.hoisted(() => ({ rows: [] as Array<{ id: string }> }))
@@ -33,6 +35,13 @@ const selState = vi.hoisted(() => ({ rows: [] as Array<{ id: string }> }))
 // 批量导入进度：由 mock 的 usePoints 返回，测试里按需改成「导入中」
 const importState = vi.hoisted(() => ({
   show: false, importing: false, completed: 0, total: 0, running: false,
+}))
+
+// 单点表单：mock 每次调用都会新建 ref，这里固定成一份，便于用例打开表单并断言关闭
+const formState = vi.hoisted(() => ({
+  showForm: null as { value: boolean } | null,
+  submitPoint: vi.fn(),
+  resetForm: vi.fn(),
 }))
 
 // useQueryState 依赖 route.query 与 router.currentRoute：筛选条件记忆走 URL
@@ -47,9 +56,12 @@ vi.mock('vue-router', () => ({
   useRoute: () => routerState.route,
 }))
 
-vi.mock('@/composables/devices/usePoints', () => ({
+vi.mock('@/composables/devices/usePoints', async (importOriginal) => ({
+  // 保留真实导出：pointsScopeOf 是视图判断「是否换数据范围」的依据，不能在测试里另造一份口径
+  ...(await importOriginal<typeof import('@/composables/devices/usePoints')>()),
   usePoints: () => {
     const selection = ref(selState.rows)
+    formState.showForm = formState.showForm ?? ref(false)
     return {
     devices: ref([
       { id: 'd1', name: 'dianbiao1', bus: 'bus1', protocol: 'modbus' },
@@ -63,7 +75,7 @@ vi.mock('@/composables/devices/usePoints', () => ({
     loading: ref(false),
     // 失败态：默认无错误；需要断言失败分支的用例再改这个 ref
     loadError: loadErrorState,
-    selectedDevice: ref('d1'),
+    selectedDevice: selectedDeviceState,
     currentDeviceName: ref('dianbiao1'),
     selection,
     pointForm: reactive({ id: '', name: '', bus: '', protocol: 'modbus', address: '', slave_id: 1, address_num: 0 }),
@@ -71,7 +83,7 @@ vi.mock('@/composables/devices/usePoints', () => ({
     pointRules: {},
     formMode: ref('create' as 'create' | 'edit'),
     submitting: ref(false),
-    showForm: ref(false),
+    showForm: formState.showForm,
     showImport: ref(importState.show),
     importText: ref(''),
     importing: ref(importState.importing),
@@ -101,8 +113,8 @@ vi.mock('@/composables/devices/usePoints', () => ({
     doImport: mockDoImport,
     openCreate: mockOpenCreate,
     openEdit: mockOpenEdit,
-    resetForm: vi.fn(),
-    submitPoint: vi.fn(),
+    resetForm: formState.resetForm,
+    submitPoint: formState.submitPoint,
     toggleWritable: vi.fn().mockResolvedValue(true),
     savePointField: mockSavePointField,
     }
@@ -128,11 +140,55 @@ describe('Points.vue', () => {
     allDevicesIncompleteState.value = null
     mergedRowsState.value = [defaultRow()]
     pointsState.value = [defaultRow()]
+    selectedDeviceState.value = 'd1'
     Object.assign(importState, { show: false, importing: false, completed: 0, total: 0, running: false })
     localStorage.clear()
     // 表格偏好是模块级单例，不重置会让上一条用例的隐藏列/密度泄漏到下一条
     __resetTablePrefsForTests()
     routerState.route = { query: {}, path: '/points' }
+    if (formState.showForm) formState.showForm.value = false
+  })
+
+  it('单点表单：提交接到 submitPoint，取消走未保存守卫并重置表单', async () => {
+    // 壳层统一后 footer 只剩一份：窄屏弹窗与宽屏检查器走同一组按钮，
+    // 提交/取消/关闭重置的接线断掉会静默失效（按钮点得动但没反应）。
+    const wrapper = mount(Points, { attachTo: document.body })
+    await settle()
+    // 表单开关由 mock 的 usePoints 提供：先挂载拿到 ref，再打开表单
+    formState.showForm!.value = true
+    await settle()
+    const buttons = Array.from(document.body.querySelectorAll('button'))
+    const submit = buttons.find((b) => b.textContent?.trim() === '创建')!
+    const cancel = buttons.find((b) => b.textContent?.trim() === '取消')!
+    expect(submit, '应能找到提交按钮').toBeTruthy()
+    expect(cancel, '应能找到取消按钮').toBeTruthy()
+
+    submit.click()
+    await settle()
+    expect(formState.submitPoint).toHaveBeenCalledTimes(1)
+
+    cancel.click()
+    await settle()
+    expect(formState.showForm!.value).toBe(false)
+    expect(formState.resetForm).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('「新建设备」统一打开接入工作台（?tool=onboarding），不再就地弹设备表单', async () => {
+    // 现场风险：设备不在下拉里时用户要跳去设备页再回来，链路断在这里；
+    // 三处「就地建设备」入口已统一到工作台，避免又出现第二套设备创建口径。
+    const wrapper = mount(Points, { attachTo: document.body })
+    await settle()
+    const entry = wrapper.findAll('button').find((b) => b.text().includes('新建设备'))
+    expect(entry, '工具栏应有「新建设备」入口').toBeTruthy()
+    await entry!.trigger('click')
+    await settle()
+
+    expect(routerState.push).toHaveBeenCalledWith({
+      name: 'ConfigHub',
+      query: { tab: 'quick-setup', tool: 'onboarding' },
+    })
+    wrapper.unmount()
   })
 
   it('renders count badge in toolbar without duplicating the page title', async () => {
@@ -386,7 +442,7 @@ describe('Points.vue', () => {
   })
 
   it('从 URL 还原设备与关键词（刷新/切页后筛选不丢）', async () => {
-    routerState.route = { query: { device: 'd2', kw: 'p1' }, path: '/points' }
+    routerState.route = { query: { fdevice: 'd2', kw: 'p1' }, path: '/points' }
     const wrapper = mount(Points)
     await settle()
 
@@ -453,6 +509,31 @@ describe('Points.vue', () => {
     expect(bar.text()).toContain('批量修改')
     // 单页时不显示跨页提示
     expect(bar.text()).not.toContain('可跨页勾选')
+  })
+
+  it('同范围刷新保留跨页勾选（行对象换成新快照），换设备范围才清空', async () => {
+    const wrapper = mount(Points)
+    await settle()
+    await wrapper.findAll('.el-checkbox__original')[1]!.setValue(true)
+    await settle()
+    expect(wrapper.find('.selection-bar').text()).toContain('已选')
+
+    // 保存单个点位后自动重拉：范围没变，勾选必须留着，否则跨页批量操作要重选一遍
+    const refreshed = [{ ...defaultRow(), name: 'dianya-已改名' }]
+    pointsState.value = refreshed
+    mergedRowsState.value = refreshed
+    await settle()
+    expect(wrapper.find('.selection-bar').exists()).toBe(true)
+    // 行对象必须换成新快照：批量操作不能作用在过期数据上
+    expect(mockOnSelectionChange).toHaveBeenLastCalledWith([expect.objectContaining({ name: 'dianya-已改名' })])
+
+    // 换设备 = 换数据范围：旧 id 在新范围里没有意义，必须清空
+    selectedDeviceState.value = 'd2'
+    pointsState.value = [{ ...defaultRow(), id: 'p9' }]
+    mergedRowsState.value = [{ ...defaultRow(), id: 'p9' }]
+    await settle()
+    expect(wrapper.find('.selection-bar').exists()).toBe(false)
+    expect(mockOnSelectionChange).toHaveBeenLastCalledWith([])
   })
 
   it('点击批量删除调用 batchDelete', async () => {

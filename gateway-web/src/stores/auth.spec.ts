@@ -35,7 +35,7 @@ vi.mock('@/api/http', () => ({
   resetLoggingOut: resetLoggingOutMock,
 }))
 // 注（DD-66）：登录会话的登记已移出 auth store（改由 Login.vue 调
-// useSessionsStore().markLogin()），故这里不再需要 mock 会话模块。
+// useLoginSessionsStore().markLogin()），故这里不再需要 mock 会话模块。
 
 describe('auth store\uff08Bug 2.8 \u4e09\u6001\u72b6\u6001\u673a\uff09', () => {
   beforeEach(() => {

@@ -338,6 +338,6 @@ describe('DebugWizard 现场调试向导', () => {
     const btn = step.findAll('button').find((b) => b.text() === '去处理 · 报文捕获看原始帧')
     expect(btn).toBeTruthy()
     await btn!.trigger('click')
-    expect(push).toHaveBeenCalledWith('/acquisition/console?tab=packet-capture')
+    expect(push).toHaveBeenCalledWith('/acquisition/console?tab=packet&sub=packet-capture')
   })
 })

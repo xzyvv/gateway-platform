@@ -22,26 +22,18 @@
       </el-form-item>
     </el-form>
 
+    <!-- 新建表单与校验统一走 QuickBusForm + useQuickBusCreate（FE-06） -->
     <div v-if="showNewBus" class="new-bus">
-      <p class="sub-title">新建总线</p>
-      <el-form label-width="104px" style="max-width: 560px">
-        <el-form-item label="串口端口">
-          <PortSelect v-model="newBus.port_name" />
-        </el-form-item>
-        <el-form-item label="波特率">
-          <BaudrateSelect v-model="newBus.baud_rate" />
-        </el-form-item>
-        <el-form-item label="协议">
-          <ProtocolSelector
-            :model-value="newBus.protocol"
-            @update:model-value="(v: string) => (newBus.protocol = v)"
-          />
-        </el-form-item>
-      </el-form>
-      <div class="step-actions">
-        <el-button v-if="buses.length" @click="closeNewBus">取消</el-button>
-        <el-button type="primary" :loading="addingBus" @click="emit('add-bus')">新增并选中</el-button>
-      </div>
+      <QuickBusForm
+        :bus="newBus"
+        :adding="addingBus"
+        title="新建总线"
+        submit-text="新增并选中"
+        :can-cancel="buses.length > 0"
+        @update:bus="onBusPatch"
+        @submit="emit('add-bus')"
+        @cancel="closeNewBus"
+      />
     </div>
     <div v-else-if="canCreateBus" class="step-actions">
       <el-button plain @click="openNewBus">新增一条总线</el-button>
@@ -54,12 +46,13 @@
  * 部署向导 · 第 1 步：配置通信总线。
  *
  * 已有总线直接下拉选择；没有可用总线时用「串口端口 / 波特率 / 协议」三项就地建一条。
+ * 新建表单由 QuickBusForm 统一渲染（与设备表单、设备发现向导同一份 UI 与校验）。
  *
  * Props:
  *   - buses:      网关现有总线列表（只读渲染下拉项）
  *   - busPick:    当前选中的总线端口名（v-model，选中结果由主组件用于后续步骤）
  *   - showNewBus: 是否展开「新建总线」表单（v-model）
- *   - newBus:     新建总线的表单值（v-model，三个字段由主组件最终组装成 BusConfig）
+ *   - newBus:     新建总线的表单值（v-model，字段改动以局部补丁上抛后合并）
  *   - addingBus:  新建总线请求进行中（按钮 loading）
  *
  * Emits:
@@ -67,9 +60,8 @@
  *
  * 典型应用场景：部署向导的第 1 步，只负责渲染与局部交互，不直接发请求。
  */
-import PortSelect from '@/components/industrial/PortSelect.vue'
-import BaudrateSelect from '@/components/industrial/BaudrateSelect.vue'
-import ProtocolSelector from '@/components/industrial/ProtocolSelector.vue'
+import QuickBusForm from '@/components/industrial/QuickBusForm.vue'
+import type { QuickBusInput } from '@/composables/devices/useDevices/options'
 import type { BusConfig } from '@/api/types'
 import type { NewBusForm } from './types'
 
@@ -91,6 +83,11 @@ const emit = defineEmits<{
   'add-bus': []
 }>()
 
+/** 字段改动：就地合并进主组件持有的同一个表单对象（保持既有 v-model 写回语义） */
+function onBusPatch(patch: Partial<QuickBusInput>) {
+  Object.assign(newBus.value, patch)
+}
+
 /** 展开新建总线表单 */
 function openNewBus() {
   showNewBus.value = true
@@ -105,6 +102,5 @@ function closeNewBus() {
 <style scoped>
 .field-hint { font-size: 0.75rem; color: var(--text-secondary); line-height: 1.5; margin-top: 2px; }
 .new-bus { margin-top: 8px; padding-top: 12px; border-top: 1px dashed var(--border-light); }
-.sub-title { margin: 0 0 8px; font-size: 0.875rem; font-weight: 600; }
 .step-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--el-border-color-lighter); }
 </style>

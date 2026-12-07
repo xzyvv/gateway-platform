@@ -255,7 +255,7 @@ describe('StepSequencePanel 自定义序列', () => {
     expect(wrapper.emitted('structure-changed')).toHaveLength(1)
   })
 
-  it('切换序列时采用序列自带总线（换网关复用同一份序列）', async () => {
+  it('切换序列不改写全局会话总线：序列记录的总线只是导出快照', async () => {
     setSequence({ id: 'seq-1', name: '序列A', bus: 'COM2', steps: [] })
     h.state.sequences.current.value = [
       { id: 'seq-1', name: '序列A', bus: 'COM2', steps: [] },
@@ -267,11 +267,23 @@ describe('StepSequencePanel 自定义序列', () => {
     await settle()
 
     expect(h.state.selectSequence).toHaveBeenCalledWith('seq-1')
-    expect(h.selectedBus.current.value).toBe('COM2')
-    // 选择序列本身已清一次进度；总线跟随又清一次。两次都对应真实的状态变化，
-    // 幂等清空无副作用，因此这里只断言「至少通知一次」。
-    expect(wrapper.emitted('structure-changed')?.length).toBeGreaterThanOrEqual(1)
+    // 选序列不能换掉顶部会话条的调试目标（其他调试页会跟着变）
+    expect(h.selectedBus.current.value).toBe('COM1')
+    // 序列记录的总线也不允许被写回序列（那会把它当运行时状态）
+    expect(h.state.setSequenceBus).not.toHaveBeenCalledWith('seq-1', 'COM2')
+    expect(wrapper.emitted('structure-changed')).toHaveLength(1)
     expect(wrapper.emitted('abort')).toHaveLength(1)
+    // 不一致时明说，而不是静默切换
+    expect(wrapper.text()).toContain('该序列记录的总线是「COM2」')
+  })
+
+  it('序列记录的总线在当前网关已不存在时，提示里点明这一点', async () => {
+    setSequence({ id: 'seq-1', name: '序列A', bus: 'COM9', steps: [] })
+    const wrapper = mountPanel()
+    await settle()
+
+    expect(h.selectedBus.current.value).toBe('COM1')
+    expect(wrapper.text()).toContain('在当前网关已不存在')
   })
 
   it('添加空步骤与从预置添加都落到当前序列', async () => {

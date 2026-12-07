@@ -43,6 +43,11 @@ import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { useRequestLogStore } from '@/stores/requestLog'
 import { useWebsocketStore } from '@/stores/websocket'
 import { useNotificationsStore } from '@/stores/notifications'
+import {
+  buildNotificationJson,
+  redactNotificationText,
+  safeNotificationRoute,
+} from '@/utils/health/notificationExport'
 import { useSharedDebugTarget } from '@/composables/acquisition/useDebugTargets'
 import { useSharedPointTarget } from '@/composables/acquisition/useObjectSession'
 
@@ -279,7 +284,7 @@ export function useDiagnosticExport() {
         ? window.location.pathname + window.location.search + window.location.hash
         : ''
     const scene = {
-      url: sceneUrl,
+      url: safeNotificationRoute(sceneUrl, false) ?? sceneUrl,
       session: {
         bus: selectedBus.value || undefined,
         device: selectedDeviceId.value || undefined,
@@ -288,10 +293,10 @@ export function useDiagnosticExport() {
       notifications: notifications.items.slice(0, SCENE_NOTIFICATION_LIMIT).map((n) => ({
         time: n.timestamp,
         type: n.type,
-        title: n.title,
-        message: n.message,
-        traceId: n.traceId,
-        from: n.from,
+        title: redactNotificationText(n.title) ?? n.title,
+        message: redactNotificationText(n.message) ?? n.message,
+        traceId: redactNotificationText(n.traceId),
+        from: safeNotificationRoute(n.from),
       })),
     }
     return {
@@ -349,7 +354,7 @@ export function useDiagnosticExport() {
 
   /**
    * 诊断包（zip：report.html + requests.har + meta.json + packets.csv +
-   * gateway.log + config.snapshot.json + health.json + north.json）
+   * gateway.log + config.snapshot.json + health.json + north.json + notifications.json）
    *
    * C3 现场知识：现场排障最常问的四件事——「当时配置是什么 / 最近日志 /
    * 健康报告 / 北向通不通」——都应能在脱离网关的环境里直接查看。
@@ -392,6 +397,7 @@ export function useDiagnosticExport() {
       const healthReportJson =
         input.healthReport !== undefined ? JSON.stringify(input.healthReport, null, 2) : null
       const northJson = input.north !== undefined ? JSON.stringify(input.north, null, 2) : null
+      const notificationJson = buildNotificationJson(useNotificationsStore().items, now.getTime())
 
       // meta 只放"人和研发都需要先看一眼"的索引信息：版本、连接态、失败请求的 traceId。
       // 完整请求体在 requests.har 里，完整错误文本在 report.html 里。
@@ -448,6 +454,12 @@ export function useDiagnosticExport() {
           channels: input.north?.channels?.length ?? 0,
           source: 'northbound channel status (GET /api/north/status)',
         },
+        notifications: {
+          included: true,
+          count: useNotificationsStore().items.length,
+          source: 'notification center (current gateway, latest 50 / 7 days)',
+          sanitized: true,
+        },
         failedRequestTraces: (input.failedRequests ?? []).map((r) => ({
           traceId: r.traceId ?? null,
           method: r.method,
@@ -473,6 +485,7 @@ export function useDiagnosticExport() {
       }
       if (healthReportJson !== null) entries.push({ name: 'health.json', data: healthReportJson })
       if (northJson !== null) entries.push({ name: 'north.json', data: northJson })
+      entries.push({ name: 'notifications.json', data: notificationJson })
       const zip = buildZip(entries, now)
       downloadBlob(zip, `gateway-diagnostic-${now.getTime()}.zip`)
 
@@ -482,6 +495,7 @@ export function useDiagnosticExport() {
       if (configSnapshot !== null) parts.push('配置快照')
       if (healthReportJson !== null) parts.push('健康报告')
       if (northJson !== null) parts.push('北向状态')
+      parts.push('通知记录')
       ElMessage.success(`诊断包已生成并下载（${parts.join(' / ')}）`)
     } catch (e) {
       void showCopyable(

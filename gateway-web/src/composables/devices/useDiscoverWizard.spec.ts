@@ -15,10 +15,12 @@ const showToast = vi.hoisted(() => vi.fn())
 const routerPush = vi.hoisted(() => vi.fn())
 const getConfig = vi.hoisted(() => vi.fn())
 const postConfig = vi.hoisted(() => vi.fn())
+const validateConfigDraft = vi.hoisted(() => vi.fn())
 const createDevice = vi.hoisted(() => vi.fn())
 const scanBus = vi.hoisted(() => vi.fn())
 const protocolType = vi.hoisted(() => vi.fn((p: string) => p === 'modbus' ? 'primary' : 'info'))
 const protocolDefaultTimeoutMs = vi.hoisted(() => vi.fn(() => 1500))
+const protocolTransportOf = vi.hoisted(() => vi.fn((p: string) => (p === 'iec104' ? 'tcp' : 'serial')))
 const extractErrorReason = vi.hoisted(() => vi.fn((e: unknown, fallback: string) => (e as Error)?.message || fallback))
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: routerPush }) }))
@@ -27,8 +29,8 @@ vi.mock('element-plus', async () => {
   return { ...actual, ElMessage: msg }
 })
 vi.mock('@/composables/core/useErrorDisplay', () => ({ useErrorDisplay: () => ({ showToast }) }))
-vi.mock('@/api/uplink/config', () => ({ getConfig, postConfig }))
-vi.mock('./protocolMeta', () => ({ protocolType, protocolDefaultTimeoutMs }))
+vi.mock('@/api/uplink/config', () => ({ getConfig, postConfig, validateConfigDraft }))
+vi.mock('./protocolMeta', () => ({ protocolType, protocolDefaultTimeoutMs, protocolTransportOf }))
 vi.mock('@/api/acquisition/devices', () => ({ createDevice }))
 vi.mock('@/api/protocolTools/slaveScan', () => ({
   scanBus,
@@ -72,6 +74,7 @@ describe('useDiscoverWizard — 总线选择与快速新增', () => {
     vi.clearAllMocks()
     getConfig.mockResolvedValue({ buses })
     postConfig.mockResolvedValue({ status: 'ok' })
+    validateConfigDraft.mockResolvedValue({ valid: true, errors: 0, warnings: 0, issues: [] })
     createDevice.mockResolvedValue({})
     scanBus.mockResolvedValue([])
     protocolDefaultTimeoutMs.mockReset().mockReturnValue(1500)
@@ -157,9 +160,25 @@ describe('useDiscoverWizard — 总线选择与快速新增', () => {
       channel_capacity: 128,
     })
     expect(protocolDefaultTimeoutMs).toHaveBeenCalledWith('modbus')
+    // 提交前走后端校验，规则不在前端维护副本
+    expect(validateConfigDraft).toHaveBeenCalledTimes(1)
     // 新增后重新拉取，向导里能立即选到（首次加载 + 新增前读 + 新增后刷新）
     expect(getConfig).toHaveBeenCalledTimes(3)
     expect(String(msg.success.mock.calls[0]![0])).toContain('已新增总线 COM9')
+  })
+
+  it('快速新增网络类协议：缺对端地址时拦截，填了才写入 tcp_addr', async () => {
+    const api = await harness()
+    api.quickBus.value = { port_name: 'iec104_1', baud_rate: 9600, protocol: 'iec104' }
+
+    expect(await api.quickAddBus()).toBe(false)
+    expect(String(msg.warning.mock.calls[0]![0])).toContain('对端地址')
+    expect(postConfig).not.toHaveBeenCalled()
+
+    api.quickBus.value.tcp_addr = '192.168.1.10:2404'
+    expect(await api.quickAddBus()).toBe(true)
+    const payload = postConfig.mock.calls[0]![0] as { buses: Array<Record<string, unknown>> }
+    expect(payload.buses[2]).toMatchObject({ port_name: 'iec104_1', tcp_addr: '192.168.1.10:2404' })
   })
 
   it('快速新增写回失败：带出后端原因并指向运行参数页', async () => {

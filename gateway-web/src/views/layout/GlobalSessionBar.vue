@@ -68,12 +68,13 @@
  * 本组件只负责展示与改选，不新增第二套状态。
  *
  * 与页面内筛选器的边界：
- * - 本条承载「操作目标」（扫描哪条总线、读写哪个点位、诊断哪个对象）；
+ * - 本条承载「操作目标」（扫描哪条总线、读写哪个点位、诊断哪个对象），可改选并双向同步地址栏；
  * - 报文捕获页的 bus/device 是「结果过滤器」，允许为空（=全部），语义不同，
  *   因此该页不显示全局条，过滤器留在原地，避免把「全部」误改成默认第一条；
- * - 设备/点位管理页是「列表筛选」而非单对象操作，同样不显示。
+ * - 设备/点位/历史/质量页的 bus/device/point 同样是「列表筛选」而非单对象操作，
+ *   它们改挂只读的 `SessionTargetReadout.vue`（只显示已选目标、不改选、不写地址栏）。
  *
- * 路由显隐见 sessionVisibility.ts。
+ * 路由显隐与读写模式见 sessionVisibility.ts。
  */
 import { computed } from 'vue'
 import { useRoute } from 'vue-router'
@@ -86,7 +87,9 @@ import { sessionBarVisibility } from './sessionVisibility'
 
 const route = useRoute()
 const visibility = computed(() => sessionBarVisibility(route))
-const visible = computed(() => visibility.value.show)
+// 只读页（设备/点位/历史/质量）由 SessionTargetReadout 承接：本条若被直接挂载也不渲染，
+// 避免在这几页注册 URL 同步 watcher、把会话键写进它们的地址栏。
+const visible = computed(() => visibility.value.show && !visibility.value.readonly)
 const showBus = computed(() => visibility.value.bus)
 const showDevice = computed(() => visibility.value.device)
 const showPoint = computed(() => visibility.value.point)

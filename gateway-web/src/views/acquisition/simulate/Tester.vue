@@ -17,7 +17,7 @@
           title="请先在页面顶部的「当前目标」中选择设备与点位"
         />
 
-        <DevicePointSelector
+        <DeviceCapsBadges
           :selected-protocol="selectedProtocol"
           :caps-known="capsKnown"
           :supports-write="supportsWrite"
@@ -72,7 +72,7 @@
  *
  * 本文件只保留「状态 + 请求编排」，展示部分按区块拆到同目录 components/ 下：
  * - components/TesterIntro.vue        顶部说明条
- * - components/DevicePointSelector.vue 设备/点位选择 + 协议能力徽标
+ * - components/DeviceCapsBadges.vue    当前设备的协议能力徽标
  * - components/CurrentValuePanel.vue  当前值展示 + 读取/协议诊断按钮
  * - components/WriteSection.vue       写入区（按 supports_write 显隐）
  * - components/OperationLogPanel.vue  右侧操作记录（含原始报文 HEX）
@@ -93,7 +93,7 @@ import { csvFilename, downloadTableCsv } from '@/utils/csv/exportCsv'
 import { copyText } from '@/utils/ui/clipboard'
 import { getPackets } from '@/api/protocolTools/packetCapture'
 import TesterIntro from './components/TesterIntro.vue'
-import DevicePointSelector from './components/DevicePointSelector.vue'
+import DeviceCapsBadges from './components/DeviceCapsBadges.vue'
 import CurrentValuePanel from './components/CurrentValuePanel.vue'
 import WriteSection from './components/WriteSection.vue'
 import OperationLogPanel from './components/OperationLogPanel.vue'

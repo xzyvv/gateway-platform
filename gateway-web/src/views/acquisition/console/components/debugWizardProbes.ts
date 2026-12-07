@@ -1,4 +1,4 @@
-/**
+﻿/**
  * 调试向导的「自动检查」实现。
  *
  * 从 `DebugWizard.vue` 拆出：三类探针（总线 / 设备 / 健康）都是纯函数式的
@@ -81,7 +81,7 @@ export function runBusProbe(ctx: BusProbeContext): ProbeResult {
     return {
       tone: 'warning',
       message: '尚未选中调试总线，请先选择一条总线再排查',
-      goto: { label: '去选择总线', to: '/acquisition/console?tab=packet-editor' },
+      goto: { label: '去选择总线', to: '/acquisition/console?tab=packet&sub=packet-editor' },
     }
   }
   const actual = protocolText(busProtocolName(bus))
@@ -89,7 +89,7 @@ export function runBusProbe(ctx: BusProbeContext): ProbeResult {
     return {
       tone: 'warning',
       message: `当前目标总线 ${bus.port_name}（${actual}）与本次排查协议 ${PROTOCOL_LABELS[ctx.protocol]} 不匹配，请先切换总线`,
-      goto: { label: '去选择总线', to: '/acquisition/console?tab=packet-editor' },
+      goto: { label: '去选择总线', to: '/acquisition/console?tab=packet&sub=packet-editor' },
     }
   }
   return {

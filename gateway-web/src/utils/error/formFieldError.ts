@@ -22,8 +22,27 @@
  */
 import { nextTick } from 'vue'
 import type { FormInstance } from 'element-plus'
+import { extractErrorMessage, getErrorNotificationContext } from './errorHandler'
 
 export type FieldErrors = Record<string, string>
+
+/**
+ * 从失败错误的后端结构化上下文里取「字段 prop → 错误消息」映射。
+ *
+ * 后端只在部分拒绝里下发 `details.field`（如点位 DI 冲突 → `data_id`）；
+ * 拿不到字段信息时返回空映射，调用方保持原有的整体提示即可，不必为无字段的
+ * 失败（配额、无权限、网络）造一个假字段。
+ *
+ * 表单里不存在该 prop 时由 `setFormFieldErrors` 静默跳过，不会误高亮别的字段。
+ */
+export function fieldErrorsFromError(e: unknown): FieldErrors {
+  const details = getErrorNotificationContext(e)?.details
+  if (typeof details !== 'object' || details === null) return {}
+  const field = (details as { field?: unknown }).field
+  if (typeof field !== 'string' || field.trim() === '') return {}
+  const message = extractErrorMessage(e, '').trim()
+  return message ? { [field]: message } : {}
+}
 
 /**
  * 给 form 的指定字段设置错误态（让 el-form-item 显示红色边框 + 错误文字）。

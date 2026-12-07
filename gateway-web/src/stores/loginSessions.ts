@@ -12,10 +12,15 @@
  * `stores/auth.ts ⟷ composables/system/useSessions.ts` 互为静态依赖（最后一组静态环）。
  *
  * 环是怎么断的：
- * - `stores/sessions.ts → stores/auth.ts` 保留（下线当前会话要真登出，见 revoke）。
- * - `stores/auth.ts → stores/sessions.ts` **去掉**——登录成功后登记会话改由调用方
- *   （`views/auth/Login.vue`）显式调 `useSessionsStore().markLogin()`。
+ * - `stores/loginSessions.ts → stores/auth.ts` 保留（下线当前会话要真登出，见 revoke）。
+ * - `stores/auth.ts → stores/loginSessions.ts` **去掉**——登录成功后登记会话改由调用方
+ *   （`views/auth/Login.vue`）显式调 `useLoginSessionsStore().markLogin()`。
  *   单向依赖，不再成环。
+ *
+ * 命名（#22）：本文件管的是**登录会话**（谁登录了、来源 IP、强制下线），
+ * 与调试台「当前调试目标」用的 `composables/acquisition/useObjectSession` 是两回事。
+ * 原名 `sessions.ts` 与之同名不同义，统一收敛为 `loginSessions.ts` /
+ * `useLoginSessionsStore`；localStorage 键 `gw_sessions` 保持不变，不迁移用户数据。
  */
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
@@ -63,7 +68,7 @@ function currentSessionId(): string {
   return scopedGet('gw_current_session') || ''
 }
 
-export const useSessionsStore = defineStore('sessions', () => {
+export const useLoginSessionsStore = defineStore('loginSessions', () => {
   // 会话列表持久化到 localStorage；store 实例全局唯一，天然跨页面共享
   const sessions = ref<LoginSession[]>(load())
 

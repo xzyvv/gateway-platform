@@ -27,6 +27,14 @@
                 <el-option label="全部设备（跨设备检索）" value="__all__" />
                 <el-option v-for="d in devices" :key="d.id" :label="d.name" :value="d.id" />
               </el-select>
+              <!-- #7：设备不在列表里时不必跳去设备页：打开接入工作台就地建好并直接为它配置点位 -->
+              <el-tooltip content="打开接入工作台：新建设备后直接为它配置点位" placement="bottom">
+                <span>
+                  <el-button v-if="canWriteDevice" size="small" @click="goOnboarding">
+                    <el-icon><Plus /></el-icon> 新建设备
+                  </el-button>
+                </span>
+              </el-tooltip>
               <template #append>
                 <el-tooltip content="刷新点位列表" placement="bottom">
                   <el-button size="small" :aria-label="'刷新'" @click="loadPoints"><el-icon><Refresh /></el-icon></el-button>
@@ -37,57 +45,16 @@
                     <el-button v-if="canWritePoint" size="small" @click="pointImportVisible = true"><el-icon><Upload /></el-icon> 批量导入</el-button>
                   </span>
                 </el-tooltip>
-                <!-- 导出是只读操作，不受 point.write 限制；先选范围再选格式，
-                     避免「只想导当前设备却导出全部」后还要手工删行 -->
-                <el-popover
+                <!-- 导出面板：范围/格式选择抽到 PointExportPanel，导出动作仍在本页 -->
+                <PointExportPanel
                   v-model:visible="exportPanelVisible"
-                  placement="bottom-end"
-                  :width="336"
-                  trigger="click"
-                  popper-class="point-export-popover"
-                  @show="prepareExportScope"
-                >
-                  <template #reference>
-                    <el-button size="small" :loading="exportingPoints"><el-icon><Download /></el-icon> 导出</el-button>
-                  </template>
-                  <div class="export-panel">
-                    <p class="export-panel__title">导出范围</p>
-                    <el-radio-group v-model="exportScope" class="export-scope">
-                      <el-radio value="device" :disabled="!selectedDevice">
-                        当前设备<span class="export-count">{{ deviceConfigCount }}</span>
-                      </el-radio>
-                      <el-radio value="filtered" :disabled="filteredConfigCount === 0">
-                        当前筛选结果<span class="export-count">{{ filteredConfigCount }}</span>
-                      </el-radio>
-                      <el-radio value="all">全部配置点位</el-radio>
-                    </el-radio-group>
-                    <p v-if="exportScopeBlocked" class="export-panel__hint export-panel__warning">
-                      全部设备快照不完整，不能导出“当前筛选结果”；请先重新加载，或明确选择“全部配置点位”。
-                    </p>
-                    <p class="export-panel__title">文件格式</p>
-                    <el-radio-group v-model="exportFormat" class="export-format">
-                      <el-radio value="csv-basic">CSV 精简 10 列</el-radio>
-                      <el-radio value="csv-full">CSV 完整字段</el-radio>
-                      <el-radio value="json">JSON 完整快照</el-radio>
-                    </el-radio-group>
-                    <p class="export-panel__hint">
-                      “当前筛选结果”导出全部命中的显式配置点位，不受分页影响；模板展开的运行时点位不在导出范围。CSV 可直接改完后通过「批量导入 → 合并」导回。
-                    </p>
-                    <div class="export-panel__actions">
-                      <el-button size="small" @click="exportPanelVisible = false">取消</el-button>
-                      <el-button
-                        class="export-confirm"
-                        type="primary"
-                        size="small"
-                        :loading="exportingPoints"
-                        :disabled="exportScopeBlocked || (exportScope !== 'all' && exportScopeIds.length === 0)"
-                        @click="confirmExport"
-                      >
-                        导出
-                      </el-button>
-                    </div>
-                  </div>
-                </el-popover>
+                  :exporting="exportingPoints"
+                  :has-device="!!selectedDevice && !allDevices"
+                  :device-ids="deviceConfigIds"
+                  :filtered-ids="filteredConfigIds"
+                  :snapshot-incomplete="allDevices && allDevicesIncomplete === true"
+                  @confirm="confirmExport"
+                />
                 <!-- 低频高级能力按上下文收进“更多”，不再与新增/导入/导出同排陈列 -->
                 <el-dropdown trigger="click" @command="onMoreCommand">
                   <el-button size="small">
@@ -187,14 +154,15 @@
 
     <PointsCopyDialog v-model="showCopy" :devices="devices" :selected-device="selectedDevice" :selected-device-name="currentDeviceName" :points="points" @copied="loadPoints" />
 
-    <!-- 单点新增/编辑：窄屏用弹窗，宽屏用右侧检查器；表单模型与回调由本页 provide -->
-    <PointsFormDialog v-if="inspectorMode === 'dialog'" />
-
-    <SideInspector
-      v-if="inspectorMode !== 'dialog' && showForm"
+    <!-- 单点新增/编辑：宽屏进右侧检查器，窄屏/非 Hub 用弹窗；表单模型与回调由本页 provide，
+         壳层（标题/footer/守卫/关闭重置）只写一份（见 EditSurface） -->
+    <EditSurface
+      v-model="showForm"
       :title="formMode === 'create' ? '新增点位' : '编辑点位'"
       :subtitle="`继承设备「${formDeviceName}」的总线与协议`"
-      @close="formGuard.close()"
+      width="620px"
+      :guard="formGuard"
+      :on-close="resetForm"
     >
       <PointsFormBody />
       <template #footer>
@@ -203,7 +171,7 @@
           {{ formMode === 'create' ? '创建' : '保存' }}
         </el-button>
       </template>
-    </SideInspector>
+    </EditSurface>
 
     <MeterAddressRepairDrawer
       v-model="meterRepairVisible"
@@ -244,8 +212,8 @@
 import { computed, nextTick, provide, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
-import { ArrowDown, CopyDocument, Download, MagicStick, Refresh, Upload, Plus, Tools } from '@element-plus/icons-vue'
-import { usePoints } from '@/composables/devices/usePoints'
+import { ArrowDown, CopyDocument, MagicStick, Refresh, Upload, Plus, Tools } from '@element-plus/icons-vue'
+import { usePoints, pointsScopeOf } from '@/composables/devices/usePoints'
 import { useTablePager } from '@/composables/core/useTablePager'
 import { useQueryState } from '@/composables/core/useQueryState'
 import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
@@ -253,17 +221,19 @@ import { useColumnPrefs } from '@/composables/core/useTablePrefs'
 import { usePermission } from '@/composables/auth/usePermission'
 import { useAuthStore } from '@/stores/auth'
 import { canAccessAdminOnly } from '@/router/access/tabPermissions'
-import { useInspectorMode } from '@/composables/core/useInspector'
-import SideInspector from '@/views/layout/SideInspector.vue'
 import TablePrefsMenu from '@/components/TablePrefsMenu.vue'
-import FilterToolbar, { type FilterField } from '@/components/FilterToolbar.vue'
+import FilterToolbar from '@/components/FilterToolbar.vue'
+import EditSurface from '@/components/EditSurface.vue'
 import PageHeaderActions from '@/components/PageHeaderActions'
+import { usePointFilters } from '@/composables/points/usePointFilters'
+import { usePointExport } from '@/composables/points/usePointExport'
+import { usePointBatchActions } from '@/composables/points/usePointBatchActions'
 // 必须显式 import：这些文件在 src/views/points/dialogs/ 下，而 unplugin-vue-components
 // 默认只扫 src/components/，扫不到就只在控制台留一条 Failed to resolve component，
 // 按钮点得动但弹窗永远不出现（静默失效）。
 import PointsCopyDialog from './dialogs/PointsCopyDialog.vue'
-import PointsFormDialog from './dialogs/PointsFormDialog.vue'
 import PointsFormBody from './dialogs/PointsFormBody.vue'
+import PointExportPanel from './components/PointExportPanel.vue'
 import PointTools from './PointTools.vue'
 import PointBatchEditDrawer from './batchEdit/PointBatchEditDrawer.vue'
 import MeterAddressRepairDrawer from './meterRepair/MeterAddressRepairDrawer.vue'
@@ -273,7 +243,7 @@ import { pointFormContextKey } from './pointFormContext'
 import { createPointColumns } from './components/pointColumns'
 import type { PointRowView } from '@/composables/devices/usePoints'
 import { flashHighlightRow } from '@/utils/ui/tableHighlight'
-import { diagnosisLink, historyLink, packetCaptureLink, protocolConvertLink, deviceBatchImportLink } from '@/router/links'
+import { diagnosisLink, historyLink, onboardingLink, packetCaptureLink, protocolConvertLink, readActionQuery, ACTIONS } from '@/router/links'
 import { showNextStepNotification } from '@/utils/ui/nextStepNotification'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
 
@@ -286,7 +256,7 @@ const {
   allDevices, allDevicesIncomplete,
   northInterval, selection,
   pointForm, pointFormRef, pointRules, formMode, submitting, showForm,
-  currentBusVariant, formDeviceName,
+  currentBusVariant, formDeviceName, formDeviceId,
   showCopy,
   exportingPoints, doExportPoints,
   protocolLabel,
@@ -333,6 +303,7 @@ async function onPointSaved(): Promise<{ id: string; device: string; bus: string
 const { can } = usePermission()
 const auth = useAuthStore()
 const canWritePoint = computed(() => can('point.write'))
+const canWriteDevice = computed(() => can('device.write'))
 const canConfigureUplink = computed(() => canAccessAdminOnly({
   roleId: auth.roleId,
   credential: auth.credential,
@@ -343,8 +314,12 @@ const canConfigureUplink = computed(() => canAccessAdminOnly({
 // 弹窗开着跳路由 / 切 Hub tab 仍被 router.beforeEach / HubShell 拦截。
 const formGuard = useDialogDirtyGuard(showForm, () => pointForm, { scope: route.path })
 
-/** inline / drawer 使用右侧检查器；非 Hub 与 <960 一律使用普通弹窗 */
-const inspectorMode = useInspectorMode()
+// ===== #7：就地建设备 =====
+// 设备表单与提交都在接入工作台里（复用设备清单那一份），本页只负责跳转：
+// 工作台建好设备后同屏直接进点位段，不必再回本页重选一次设备。
+function goOnboarding(): void {
+  void router.push(onboardingLink())
+}
 
 /**
  * 点位工具抽屉：状态写在 ?tool=，便于分享/刷新后仍停在同一个工具。
@@ -402,12 +377,12 @@ function goPointConvert(row: PointRowView): void {
   }))
 }
 
-// 单点表单弹窗（PointsFormDialog.vue）的上下文：表单模型是 reactive 对象，
-// 弹窗模板里的 v-model 会直接改它的字段——走 props 下发会被 vue/no-mutating-props
+// 单点表单（PointsFormBody.vue）的上下文：表单模型是 reactive 对象，
+// 表单模板里的 v-model 会直接改它的字段——走 props 下发会被 vue/no-mutating-props
 // 拦下，注入同一个对象则与拆分前行为完全一致（详见 pointFormContext.ts）。
 provide(pointFormContextKey, {
   pointForm, pointRules, pointFormRef, formMode, submitting, showForm,
-  currentDeviceName, currentBusVariant, formDeviceName, northInterval, protocolLabel, formGuard,
+  currentDeviceName, currentBusVariant, formDeviceName, formDeviceId, northInterval, protocolLabel, formGuard,
   submitPoint: onPointSaved,
   resetForm,
 })
@@ -417,16 +392,17 @@ provide(pointFormContextKey, {
  * 点位是单设备可上千行的数据，只靠滚动很难定位；分页后配合 DataTable 的
  * preserve-selection，可以「本页全选 → 翻页继续选 → 一次性批量删除」。
  */
-const keyword = useQueryState('kw')
-const sourceFilter = useQueryState('source')
-const writableFilter = useQueryState('writable')
-const slaveFilter = useQueryState('slave')
-// 设备选择写进 URL：切到别的页面再回来、或刷新后仍停在原来的设备上
-const deviceParam = useQueryState('device')
+const {
+  keyword, sourceFilter, writableFilter, slaveFilter,
+  pointFilterFields, filterValues, hasFilters, clearPointFilters, matches,
+} = usePointFilters(mergedPoints)
+// 设备选择写进 URL：切到别的页面再回来、或刷新后仍停在原来的设备上。
+// 键名带 f 前缀：裸 device 是对象会话的调试目标，页面筛选不能占用（见 frontend-url-params.md）
+const deviceParam = useQueryState('fdevice')
 const ALL_DEVICES = '__all__'
 /**
  * 下拉值与 selectedDevice 分开：空字符串在 el-select 中会被当成 placeholder，
- * 因此“全部设备”使用显式哨兵；URL 则用简短的 device=all。
+ * 因此“全部设备”使用显式哨兵；URL 则用简短的 fdevice=all。
  */
 const deviceView = computed<string>({
   get: () => allDevices.value ? ALL_DEVICES : selectedDevice.value,
@@ -437,114 +413,31 @@ const deviceView = computed<string>({
   },
 })
 
-const pointFilterFields = computed<FilterField[]>(() => [
-  { key: 'kw', type: 'input', placeholder: 'ID / 名称 / 地址 / 设备', ariaLabel: '搜索点位', width: 220 },
-  {
-    key: 'source', type: 'select', placeholder: '点位来源', width: 140, advanced: true,
-    options: [
-      { label: '配置点位', value: 'config' },
-      { label: '模板展开', value: 'template' },
-    ],
-  },
-  {
-    key: 'writable', type: 'select', placeholder: '读写属性', width: 130, advanced: true,
-    options: [
-      { label: '可写', value: 'true' },
-      { label: '只读', value: 'false' },
-    ],
-  },
-  {
-    key: 'slave', type: 'select', placeholder: '从站地址', width: 120, advanced: true,
-    options: [...new Set(mergedPoints.value.map((p) => p.slave_id).filter((v) => v !== null && v !== undefined))]
-      .sort((a, b) => Number(a) - Number(b))
-      .map((v) => ({ label: `从站 ${v}`, value: String(v) })),
-  },
-])
-
-const filterValues = computed({
-  get: () => ({
-    kw: keyword.value,
-    source: sourceFilter.value,
-    writable: writableFilter.value,
-    slave: slaveFilter.value,
-  }),
-  set: (value) => {
-    keyword.value = String(value.kw ?? '')
-    sourceFilter.value = String(value.source ?? '')
-    writableFilter.value = String(value.writable ?? '')
-    slaveFilter.value = String(value.slave ?? '')
-  },
-})
-const hasFilters = computed(() => Object.values(filterValues.value).some(Boolean))
-function clearPointFilters(): void {
-  filterValues.value = { kw: '', source: '', writable: '', slave: '' }
-}
 // 深链带过来的目标点位 ID（?highlight=）：高亮 + 翻页定位 + 滚动到视口中央
 const highlight = useQueryState('highlight')
-const tableRef = ref<{ clearSelection: () => void } | null>(null)
-
-const kw = computed(() => keyword.value.trim().toLowerCase())
-
-/** 导出范围面板：默认跟随当前设备，避免误导出全网关配置 */
-const exportPanelVisible = ref(false)
-const exportScope = ref<'device' | 'filtered' | 'all'>('device')
-const exportFormat = ref<'csv-basic' | 'csv-full' | 'json'>('csv-basic')
-
-/** 当前设备的显式配置点位（未选设备时为空，避免把「全部」误标成「当前设备」） */
-const deviceConfigRows = computed(() => selectedDevice.value && !allDevices.value
-  ? mergedPoints.value.filter((p) => p._source !== 'template')
-  : [])
-const deviceConfigCount = computed(() => deviceConfigRows.value.length)
+const tableRef = ref<{
+  clearSelection: () => void
+  setSelectedRows: (rows: PointRowView[]) => void
+} | null>(null)
 
 const {
   page, pageSize, pageSizes, total, pageCount, matched, paged: pagedPoints, reset,
   sortKey, sortOrder, toggleSort,
 } = useTablePager(
   mergedPoints,
-  (p) => {
-    if (sourceFilter.value === 'template' && p._source !== 'template') return false
-    if (sourceFilter.value === 'config' && p._source === 'template') return false
-    if (writableFilter.value && String(!!p.writable) !== writableFilter.value) return false
-    if (slaveFilter.value && String(p.slave_id ?? '') !== slaveFilter.value) return false
-    return !kw.value ||
-      [p.id, p.name, p.address, p.bus, p._deviceName, p.deviceId, String(p.slave_id ?? '')]
-        .some((v) => String(v ?? '').toLowerCase().includes(kw.value))
-  },
+  matches,
   // 页码/每页行数/排序进 URL：现场出问题时可直接把这一屏的链接发过来
   { syncUrl: true },
 )
 
-/** 当前筛选命中的显式配置点位（matched 含模板展开行，导出时必须剔除） */
-const filteredConfigRows = computed(() => matched.value.filter((p) => p._source !== 'template'))
-const filteredConfigCount = computed(() => filteredConfigRows.value.length)
-const exportScopeIds = computed(() =>
-  exportScope.value === 'device'
-    ? deviceConfigRows.value.map((p) => p.id)
-    : exportScope.value === 'filtered'
-      ? filteredConfigRows.value.map((p) => p.id)
-      : [],
-)
-/** 全量快照不完整时，filtered 只是部分结果，禁止导出冒充完整筛选清单。 */
-const exportScopeBlocked = computed(() =>
-  allDevices.value && allDevicesIncomplete.value === true && exportScope.value === 'filtered')
-
-function prepareExportScope(): void {
-  // 未选设备时「当前设备」不可用，默认落到当前筛选结果；
-  // 一个设备都没选且没有筛选时，用户仍可显式选择「全部配置点位」。
-  if ((!selectedDevice.value || allDevices.value) && exportScope.value === 'device') {
-    exportScope.value = filteredConfigRows.value.length > 0 ? 'filtered' : 'all'
-  }
-  exportPanelVisible.value = true
-}
-
-async function confirmExport(): Promise<void> {
-  const exported = await doExportPoints(exportFormat.value, {
-    scope: exportScope.value,
-    ids: exportScopeIds.value,
-  })
-  // 只有真正下载成功才关闭面板；失败/取消时保留范围与格式，便于直接重试
-  if (exported) exportPanelVisible.value = false
-}
+/** 导出范围面板：默认跟随当前设备，避免误导出全网关配置 */
+const { exportPanelVisible, deviceConfigIds, filteredConfigIds, confirmExport } = usePointExport({
+  mergedPoints,
+  matched,
+  selectedDevice,
+  allDevices,
+  doExportPoints,
+})
 
 /** 模板展开点位只读展示：不参与勾选（批量删除/批量修改只对配置点位生效） */
 function isRowSelectable(row: PointRowView): boolean {
@@ -596,15 +489,29 @@ const emptyAction = computed<{ text: string; run: () => void } | null>(() => {
 // 关键词或高级筛选变化回到第一页，避免搜索后停在空白页
 watch([keyword, sourceFilter, writableFilter, slaveFilter], reset)
 
-// 刷新/切换设备/增删改后数据源整体替换：页码复位并把勾选清空，
-// 否则旧勾选会继续参与批量删除，删到已不存在的点位。
+// 刷新/切换设备/增删改后数据源整体替换：页码复位。
+// 勾选按「数据范围是否变化」处理：
+//   换范围（切设备 / 切全部设备）→ 清空，旧 id 在新范围里没有意义；
+//   同范围刷新（保存单个点位后自动重拉）→ 保留跨页勾选，但把行对象换成新快照，
+//   否则批量操作会作用在过期数据上（DataTable 的选中表存的是行对象）。
+const dataScope = computed(() => pointsScopeOf(selectedDevice.value, allDevices.value))
+let seenScope = dataScope.value
+
 watch(points, () => {
   reset()
-  tableRef.value?.clearSelection()
+  if (dataScope.value !== seenScope) {
+    seenScope = dataScope.value
+    tableRef.value?.clearSelection()
+  } else if (selection.value.length) {
+    const fresh = new Map(mergedPoints.value.map((p) => [p.id, p]))
+    tableRef.value?.setSelectedRows(
+      selection.value.map((row) => fresh.get(row.id)).filter((row): row is PointRowView => !!row),
+    )
+  }
   // 深链带 highlight：数据就绪后翻页 + 滚动定位到目标行
   if (highlight.value) navigateToHighlightedPoint()
   // 诊断失败等深链带 action=edit：列表就绪后直接打开目标点位编辑检查器。
-  if (route.query.action === 'edit') {
+  if (readActionQuery(route.query) === ACTIONS.edit) {
     const targetId = String(route.query.point || highlight.value || '')
     const target = mergedPoints.value.find((p) => p.id === targetId && p._source !== 'template')
     if (target) {
@@ -688,33 +595,10 @@ watch([devices, deviceParam], ([list, wanted]) => {
 }, { immediate: true })
 
 /** 统一批量表格：选中行优先；没有勾选时可对当前设备全部配置行做批量编辑。 */
-const batchGridVisible = ref(false)
-const batchGridMode = ref<'edit' | 'generate'>('edit')
-const meterRepairVisible = ref(false)
-const pointImportVisible = ref(false)
-
-function openBatchEdit(): void {
-  batchGridMode.value = 'edit'
-  batchGridVisible.value = true
-}
-
-function openBatchGenerate(): void {
-  batchGridMode.value = 'generate'
-  batchGridVisible.value = true
-}
-
-async function onBatchSubmitted(): Promise<void> {
-  await loadPoints()
-}
-
-async function onPointsImported(): Promise<void> {
-  await loadPoints()
-}
-
-function goLegacyBatchImport(): void {
-  pointImportVisible.value = false
-  void router.push(deviceBatchImportLink())
-}
+const {
+  batchGridVisible, batchGridMode, meterRepairVisible, pointImportVisible,
+  openBatchEdit, openBatchGenerate, onBatchSubmitted, onPointsImported, goLegacyBatchImport,
+} = usePointBatchActions({ loadPoints })
 
 /** 更多操作菜单：低频动作收进来，保持工具栏主次分明 */
 function onMoreCommand(cmd: string | number | object) {

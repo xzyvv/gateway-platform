@@ -15,18 +15,19 @@
 
 <script setup lang="ts">
 /**
- * 设备与点位选择区（从 Tester.vue 拆出）
+ * 当前设备协议能力区（从 Tester.vue 拆出）
  *
  * 职责：渲染当前设备的协议能力徽标。
  *
- * 设备/点位下拉已上移到全局会话条，本组件只保留协议能力徽标。
- * 保留原文件名是为了不扩大改动面；它现在是「当前设备能力区」。
+ * 命名（#22）：设备/点位下拉早已上移到全局会话条，本组件不再做任何选择，
+ * 只剩能力徽标；原名 `DevicePointSelector.vue` 已名不副实，改名为
+ * `DeviceCapsBadges.vue`，与同目录的 `CapabilityBadges.vue` 语义对齐。
  *
  * Props:
  * - selectedProtocol：所选设备对应的协议名（为空时不渲染能力徽标）
  * - capsKnown / supportsWrite / supportsBatchRead / supportsScanSlaves / supportsDiag：协议能力声明
  *
- * 典型应用场景：点位读写测试页（Tester.vue）的「选择点位」卡片。
+ * 典型应用场景：点位读写测试页（Tester.vue）的「当前点位」卡片。
  */
 import CapabilityBadges from './CapabilityBadges.vue'
 

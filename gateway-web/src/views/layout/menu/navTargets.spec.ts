@@ -14,6 +14,7 @@ import { describe, it, expect } from 'vitest'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { navIndexItems } from './navIndex'
+import { canAccessPath } from '@/router/access/tabPermissions'
 
 interface HubTab {
   /** Hub 路由前缀 */
@@ -69,8 +70,9 @@ describe('侧栏搜索索引', () => {
     // Step 8：上行测试收进上行配置页的工具栏抽屉（-1），34 → 33
     // 第三批：点位读写去掉 HubShell（单能力一级页面，页内分段），页签 33 → 32
     // P1 三处结构性合并后为 29；采集域合一将点位读写并入协议调试台（+1 个 Hub 页签）。
+    // FE-13：报文捕获 / 报文编辑 / 单步调试合并为「报文调试」一个页签（3 → 1），31 → 29。
     // 快速接入是运行时按权限注入的页签（不在静态 adminTabs 中），解析器会额外数到 1 个。
-    expect(hubTabs.length).toBe(31)
+    expect(hubTabs.length).toBe(29)
     expect(hubTabs.filter((tab) => tab.name === 'quick-setup')).toHaveLength(1)
   })
 
@@ -124,11 +126,108 @@ describe('侧栏搜索索引', () => {
     }
   })
 
-  it('索引别名不与其它索引项的主标题冲突（避免搜同一词命中多个不同入口）', () => {
+  it('索引项主标题唯一', () => {
+    const titles = navIndexItems.map((c) => c.title)
+    const dupes = titles.filter((title, index) => titles.indexOf(title) !== index)
+    expect(dupes, `以下主标题重复，搜索会同时命中多个入口：${dupes.join('、')}`).toEqual([])
+  })
+
+  it('索引别名的每个词都不与其它索引项的主标题冲突（避免搜同一词命中多个不同入口）', () => {
     const titles = new Set(navIndexItems.map((c) => c.title))
+    const conflicts: string[] = []
     for (const cmd of navIndexItems) {
       if (!cmd.alias) continue
-      expect(titles.has(cmd.alias), `别名「${cmd.alias}」（${cmd.id}）与某条索引项主标题重复`).toBe(false)
+      // alias 是空格分隔的多个历史叫法；整串比较抓不到「其中一个词等于别项主名」的情况
+      for (const word of cmd.alias.split(/\s+/).filter(Boolean)) {
+        if (word !== cmd.title && titles.has(word)) conflicts.push(`${cmd.id} 的别名「${word}」`)
+      }
     }
+    expect(conflicts, `以下别名与某条索引项主标题重复：${conflicts.join('、')}`).toEqual([])
+  })
+})
+
+/**
+ * 进阶能力入口总表守护：docs/architecture/frontend-url-params.md §5 登记
+ * 「能力 → 宿主 → 触发键 → 权限」。表与代码脱节时，深链会静默落在宿主页默认状态，
+ * 或权限列给出与真实守卫相反的结论，因此这里把表当作受测数据逐行核对。
+ */
+interface AdvancedRow {
+  title: string
+  target: string
+  trigger: string
+  access: string
+}
+
+function readUrlParamsDoc(): string {
+  const candidates = [
+    resolve(process.cwd(), '../docs/architecture/frontend-url-params.md'),
+    resolve(process.cwd(), 'docs/architecture/frontend-url-params.md'),
+  ]
+  for (const file of candidates) {
+    try {
+      return readFileSync(file, 'utf-8')
+    } catch {
+      // 换下一个候选路径
+    }
+  }
+  throw new Error(`找不到 docs/architecture/frontend-url-params.md，已尝试：\n${candidates.join('\n')}`)
+}
+
+/** 解析四列表格行：能力 | `宿主深链` | `触发键` | 权限 */
+function parseAdvancedRows(text: string): AdvancedRow[] {
+  const rows: AdvancedRow[] = []
+  for (const line of text.split(/\r?\n/)) {
+    const m = line.match(/^\|\s*([^|`]+?)\s*\|\s*`([^`]+)`\s*\|\s*`([^`]+)`\s*\|\s*([^|]+?)\s*\|\s*$/)
+    if (!m) continue
+    rows.push({ title: m[1]!, target: m[2]!, trigger: m[3]!, access: m[4]! })
+  }
+  return rows
+}
+
+const advancedRows = parseAdvancedRows(readUrlParamsDoc())
+const advancedItems = navIndexItems.filter((item) => /[?&](?:sub|tool|section)=/.test(item.target))
+
+describe('进阶能力入口总表（docs/architecture/frontend-url-params.md §5）', () => {
+  it('解析到总表行（防止正则失效导致本测试假通过）', () => {
+    expect(advancedRows.length).toBeGreaterThanOrEqual(30)
+  })
+
+  it('表与 navIndex 的进阶入口一一对应，没有漏登记或过期行', () => {
+    const missing = advancedItems
+      .filter((item) => !advancedRows.some((row) => row.target === item.target && row.title === item.title))
+      .map((item) => `${item.title} → ${item.target}`)
+    expect(missing, `以下进阶能力未登记到总表：\n${missing.join('\n')}`).toEqual([])
+
+    const stale = advancedRows
+      .filter((row) => !advancedItems.some((item) => item.target === row.target && item.title === row.title))
+      .map((row) => `${row.title} → ${row.target}`)
+    expect(stale, `以下总表行在 navIndex 中已不存在：\n${stale.join('\n')}`).toEqual([])
+  })
+
+  it('每行触发键真实存在于宿主深链中', () => {
+    const bad = advancedRows.filter((row) => !row.target.includes(row.trigger))
+    expect(bad.map((row) => `${row.title}：${row.trigger} 不在 ${row.target}`)).toEqual([])
+  })
+
+  it('权限列与 tabPermissions / canAccessConfigTab 的真实判定一致', () => {
+    const configWriteKey = { roleId: 'operator' as const, credential: 'api_key' as const, scopes: ['config:write'] }
+    const wrong: string[] = []
+    for (const row of advancedRows) {
+      const operatorAllowed = canAccessPath(row.target, 'operator')
+      const configKeyAllowed = canAccessPath(row.target, configWriteKey)
+      const adminAllowed = canAccessPath(row.target, 'admin')
+      if (!adminAllowed) wrong.push(`${row.title}：管理员也进不去，权限列应重新核对`)
+      if (row.access === '无限制' && !operatorAllowed) wrong.push(`${row.title}：标为无限制但 operator 被拒`)
+      if (row.access === 'config.write' && (operatorAllowed || !configKeyAllowed)) {
+        wrong.push(`${row.title}：标为 config.write 但判定为 operator=${operatorAllowed} / config:write 密钥=${configKeyAllowed}`)
+      }
+      if (row.access === '管理员' && (operatorAllowed || configKeyAllowed)) {
+        wrong.push(`${row.title}：标为管理员但 operator=${operatorAllowed} / config:write 密钥=${configKeyAllowed}`)
+      }
+      if (!['无限制', 'config.write', '管理员'].includes(row.access)) {
+        wrong.push(`${row.title}：权限列取值「${row.access}」不在约定集合内`)
+      }
+    }
+    expect(wrong, `权限列与真实守卫不一致：\n${wrong.join('\n')}`).toEqual([])
   })
 })

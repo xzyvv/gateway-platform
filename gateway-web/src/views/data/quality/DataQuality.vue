@@ -81,7 +81,16 @@
       </el-col>
     </el-row>
 
-    <el-dialog :close-on-click-modal="false" v-model="showForm" title="新建质量规则" width="480px" @closed="resetForm" :before-close="formGuard.beforeClose">
+    <!-- 规则编辑面：宽屏进右侧检查器与列表同屏对照，窄屏/非 Hub 用弹窗；
+         标题、footer 与未保存守卫只写一份（见 EditSurface） -->
+    <EditSurface
+      v-model="showForm"
+      title="新建质量规则"
+      width="480px"
+      :close-on-click-modal="false"
+      :guard="formGuard"
+      :on-close="resetForm"
+    >
       <el-form label-width="100px">
         <el-form-item label="规则名称"><el-input v-model="form.name" /></el-form-item>
         <el-form-item label="检查条件">
@@ -105,7 +114,7 @@
         <el-button @click="formGuard.close">取消</el-button>
         <el-button type="primary" :loading="submitting" :disabled="submitting" @click="save">保存</el-button>
       </template>
-    </el-dialog>
+    </EditSurface>
   </div>
 </template>
 
@@ -130,6 +139,7 @@ import { pointsLink, statsReportLink } from '@/router/links'
 import { formatTimeOfDay } from '@/utils/time/datetime'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
+import EditSurface from '@/components/EditSurface.vue'
 
 const rules = ref<QualityRule[]>([])
 /** 规则数据来源：remote = 已落库网关并下发执行；local = 后端不可用时的本机回退 */

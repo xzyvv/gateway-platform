@@ -184,11 +184,11 @@ describe('History.vue — 进页引导与自动查询', () => {
     expect(setupState(wrapper).query.point_id).toBe('p9')
   })
 
-  it('统一会话 ?point= 优先于本地上次查询，并桥接为历史请求的 point_id', async () => {
+  it('筛选键 ?fpoint= 优先于本地上次查询，并桥接为历史请求的 point_id', async () => {
     scopedSet(LAST_QUERY_KEY, JSON.stringify({ pointId: 'old', spanMs: 3_600_000 }))
     backoffOnce.mockResolvedValue([{ point_id: 'cand' }])
 
-    const { wrapper } = await mountHistory('/history?tab=history&device=d1&point=u2')
+    const { wrapper } = await mountHistory('/history?tab=history&device=d1&fpoint=u2')
 
     const call = requestMock.mock.calls.find((c) => c[0]?.url === '/api/history')![0]
     expect(call.params.point_id).toBe('u2')

@@ -72,7 +72,7 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '检查 A/B 接线与终端电阻',
         detail:
           'RS485 的 A/B 接反是最常见原因，可交换 A、B 再试一次；总线两端各接 120Ω 终端电阻，屏蔽层单点接地。正常收发时设备 TX/RX 指示灯应闪烁。',
-        action: { label: '报文捕获看原始帧', to: '/acquisition/console?tab=packet-capture' },
+        action: { label: '报文捕获看原始帧', to: '/acquisition/console?tab=packet&sub=packet-capture' },
       },
       {
         id: 'match-serial-params',
@@ -117,7 +117,7 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '检查屏蔽双绞线与接地',
         detail:
           '使用 485 专用屏蔽双绞线，屏蔽层接保护地；远离变频器、电机动力线与强电桥架。共模干扰会造成 CRC 随机失败。',
-        action: { label: '报文捕获看原始帧', to: '/acquisition/console?tab=packet-capture' },
+        action: { label: '报文捕获看原始帧', to: '/acquisition/console?tab=packet&sub=packet-capture' },
       },
       {
         id: 'add-termination',
@@ -219,14 +219,14 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '检查 485 接线与表计供电',
         detail:
           'A/B 接反、表计未上电、总线挂表过多都会导致无应答。先单表直连验证，确认单表可读后再逐台接入总线。',
-        action: { label: '报文捕获看原始帧', to: '/acquisition/console?tab=packet-capture' },
+        action: { label: '报文捕获看原始帧', to: '/acquisition/console?tab=packet&sub=packet-capture' },
       },
       {
         id: 'send-read-frame',
         title: '手工发送一帧读地址命令',
         detail:
           '用报文编辑发送一帧已知 DI（如电压 00010000）的读取命令，确认是否有回帧。有回帧说明链路正常，问题在点位地址或解析。',
-        action: { label: '报文编辑', to: '/acquisition/console?tab=packet-editor' },
+        action: { label: '报文编辑', to: '/acquisition/console?tab=packet&sub=packet-editor' },
       },
       {
         id: 'check-dlt-health',

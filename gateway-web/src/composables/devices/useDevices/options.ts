@@ -6,9 +6,9 @@
  * 写错名字后端也能建出记录，但永远采不到数据，所以这里强制走下拉。
  */
 import { listTemplates } from '@/api/acquisition/templates'
-import { getConfig, postConfig } from '@/api/uplink/config'
+import { getConfig, postConfig, validateConfigDraft } from '@/api/uplink/config'
 import { extractErrorMessage } from '@/utils/error/errorHandler'
-import { protocolDefaultTimeoutMs } from '@/composables/devices/protocolMeta'
+import { protocolDefaultTimeoutMs, protocolTransportOf } from '@/composables/devices/protocolMeta'
 import type { BusConfig, DeviceConfig } from '@/api/types'
 import type { DeviceState } from './types'
 
@@ -17,9 +17,21 @@ export interface QuickBusInput {
   port_name: string
   baud_rate: number
   protocol: string
+  /** 网络类协议的对端地址（host:port）；串行协议忽略该字段 */
+  tcp_addr?: string
 }
 
-/** 与部署向导、设备发现共用同一份默认总线参数，避免三个入口各写一套 */
+/** 该协议的总线是否必须给出对端地址（网络类协议没有端点建不出连接） */
+export function quickBusNeedsEndpoint(protocol: string): boolean {
+  return protocolTransportOf(protocol) === 'tcp'
+}
+
+/**
+ * 与部署向导、设备发现共用同一份默认总线参数，避免三个入口各写一套。
+ *
+ * 按协议链路形态门控：网络类协议写 `tcp_addr`（后端据此建 TCP 连接），串行协议
+ * 恒为 null——否则会建出一条「协议是网络类却没有端点」的总线，运行时静默连不上。
+ */
 export function buildQuickBus(input: QuickBusInput): BusConfig {
   return {
     port_name: input.port_name.trim(),
@@ -37,7 +49,7 @@ export function buildQuickBus(input: QuickBusInput): BusConfig {
     variant: null,
     asdu_addr_len: null,
     opcua: null,
-    tcp_addr: null,
+    tcp_addr: quickBusNeedsEndpoint(input.protocol) ? (input.tcp_addr?.trim() || null) : null,
     tcp_concurrent: null,
     channel_capacity: 128,
     reconnect_backoff: { seconds: [1, 2, 5, 10, 30], jitter_ratio: 0.2 },
@@ -49,12 +61,21 @@ export function buildQuickBus(input: QuickBusInput): BusConfig {
  *
  * 调用方负责端口 trim、重复校验与错误提示；这里只保证「基于最新 GET 的 buses
  * 追加后整体 POST」，不把旧列表直接覆盖回去。
+ *
+ * 提交前先走 `POST /api/config/validate`（校验规则单一来源在后端）：存在 error 级
+ * 问题就不落盘，避免把非法总线写进运行配置后才发现（例如端点格式错误、端口重复）。
  */
 export async function appendQuickBus(input: QuickBusInput): Promise<BusConfig[]> {
   const cfg = await getConfig()
   const list: BusConfig[] = Array.isArray(cfg.buses) ? [...cfg.buses] : []
   list.push(buildQuickBus(input))
-  await postConfig({ ...cfg, buses: list })
+  const next = { ...cfg, buses: list }
+  const report = await validateConfigDraft(next)
+  const errors = (report?.issues ?? []).filter((issue) => issue.level === 'error')
+  if (errors.length > 0) {
+    throw new Error(errors.map((issue) => issue.message).join('；'))
+  }
+  await postConfig(next)
   return list
 }
 

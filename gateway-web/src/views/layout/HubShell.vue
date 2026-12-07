@@ -1,10 +1,14 @@
 <template>
-  <div ref="hubRoot" class="hub-shell" :data-inspector-mode="inspectorMode">
+  <div ref="hubRoot" class="hub-shell" :data-inspector-mode="inspectorShellMode">
     <!-- 左侧分组导航：全站 Hub 统一使用这一种页内导航范式。
          之前按页签数量在「左侧分组」和「顶部横向标签条」之间切换，同一个产品
          出现两套二级导航（页签少时还要在两者之间迁移），用户学习成本与视觉
-         一致性都受影响；现固定为左侧分组，页签少时只是导航更短。 -->
-    <nav class="hub-nav" aria-label="功能分组">
+         一致性都受影响；现固定为左侧分组，页签少时只是导航更短。
+
+         层级用词（#22）：对外只有三个词——页签（Hub 左侧导航项）、分段
+         （页签内 SubTabPanel 的 ?sub= 切换）、工具（页内 ?tool= 抽屉）；
+         「分组」专指页签的分组，是页签的容器而非第四个层级，故保留。 -->
+    <nav class="hub-nav" aria-label="页签分组">
       <div v-for="g in groups" :key="g.name" class="hub-nav-group">
         <!-- 9 页签 Hub 的左侧导航很长：分组可折叠，收起后整屏只留高频入口。
              折叠状态按路由持久化，二次进入保持用户上次的组织方式。 -->
@@ -15,7 +19,7 @@
           :class="{ collapsed: isGroupCollapsed(g.name) }"
           :aria-expanded="!isGroupCollapsed(g.name)"
           :aria-controls="groupBodyId(g.name)"
-          :title="isGroupCollapsed(g.name) ? `展开分组：${g.label}` : `收起分组：${g.label}`"
+          :title="isGroupCollapsed(g.name) ? `展开页签分组：${g.label}` : `收起页签分组：${g.label}`"
           @click="toggleGroup(g.name)"
         >
           <el-icon class="hub-nav-caret"><ArrowRight /></el-icon>
@@ -152,9 +156,9 @@ import { canAccessAdminOnly, canAccessQueryTarget } from '@/router/access/tabPer
 import { useCurrentRouteAccess } from '@/router/access/useRouteAccess'
 import { confirmDiscardDirty } from '@/utils/storage/dirtyGuard'
 import { setHubTabLabel } from '@/composables/core/useHubContext'
-import { globalGet, globalSet } from '@/utils/storage/gatewayStorage'
-import { inspectorHostOpen, reportHubContentWidth, useInspectorMode } from '@/composables/core/useInspector'
+import { inspectorHostOpen, inspectorShellMode, reportHubContentWidth } from '@/composables/core/useInspector'
 import { useHubTabPins } from '@/composables/layout/useHubTabPins'
+import { useHubGroupCollapse } from '@/composables/layout/useHubGroupCollapse'
 import { useInspectorResize } from '@/composables/layout/useInspectorResize'
 import { pageHeaderActionsKey } from '@/components/PageHeaderActions'
 
@@ -235,9 +239,9 @@ function isTabPinned(t: HubTab): boolean {
 // 第三栏宽度：拖拽 + localStorage 记忆（逻辑在 composable，便于单测）
 const { inspectorWidth, startResize, resetWidth } = useInspectorResize()
 
-// 容器宽度上报：页面与 data-inspector-mode 共用同一套三态断点。
+// 容器宽度上报：页面与 data-inspector-mode 共用同一套三态断点；
+// 壳层形态另含用户「停靠为第三栏」选择（drawer 停靠后按第三栏渲染）。
 const hubRoot = ref<HTMLElement | null>(null)
-const inspectorMode = useInspectorMode()
 let hubResizeObserver: ResizeObserver | null = null
 
 // v2.0：不再按 tier 过滤（调试/分析功能全免费）。角色权限统一查
@@ -292,56 +296,12 @@ const groupText = computed(() => {
 })
 
 /**
- * 分组折叠状态：按路由持久化到 localStorage。
- * 9 页签 Hub 一次铺开 9 行导航会挤占内容区，收起低频分组后只需 2~3 行。
+ * 分组折叠状态：按路由持久化到 localStorage（逻辑在 composable，便于单测）。
  */
-// 默认收起的分组打底，再叠加用户已持久化的选择（用户的显式展开要能覆盖默认值）
-const collapsedGroups = ref<Record<string, boolean>>({
-  ...defaultCollapsed(),
-  ...loadCollapsedGroups(),
-})
-
-function defaultCollapsed(): Record<string, boolean> {
-  const out: Record<string, boolean> = {}
-  for (const g of props.defaultCollapsedGroups) out[g] = true
-  return out
-}
-
-function collapseStorageKey(): string {
-  return `gw-hub-collapsed:${route.path}`
-}
-
-function loadCollapsedGroups(): Record<string, boolean> {
-  try {
-    const raw = globalGet(collapseStorageKey())
-    const parsed = raw ? JSON.parse(raw) : null
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, boolean>) : {}
-  } catch {
-    return {}
-  }
-}
-
-function saveCollapsedGroups(): void {
-  try {
-    globalSet(collapseStorageKey(), JSON.stringify(collapsedGroups.value))
-  } catch {
-    // 隐私模式 / 配额满：折叠仍可用，只是不记住，无需打扰用户
-  }
-}
-
-function isGroupCollapsed(name: string): boolean {
-  return collapsedGroups.value[name] === true
-}
-
-function toggleGroup(name: string): void {
-  collapsedGroups.value = { ...collapsedGroups.value, [name]: !isGroupCollapsed(name) }
-  saveCollapsedGroups()
-}
-
-/** 稳定 id：给分组内容区提供 aria-controls 目标 */
-function groupBodyId(name: string): string {
-  return `hub-group-${name}`
-}
+const { isGroupCollapsed, toggleGroup, groupBodyId } = useHubGroupCollapse(
+  () => route.path,
+  () => props.defaultCollapsedGroups,
+)
 
 /**
  * 旧页签名 → 宿主页签 + 迁移后的 query。

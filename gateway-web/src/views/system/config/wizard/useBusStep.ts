@@ -6,15 +6,16 @@
  * 这里持有总线相关的全部响应式状态，并把状态与调用方（主组件）共享，
  * 主组件只负责把状态通过 v-model 传给子组件渲染。
  *
+ * 「新建总线」的表单状态、校验与写入全部委托给 useQuickBusCreate（FE-06 单一实现），
+ * 本文件只负责向导自己的两件事：读取总线列表、把新建成功的端口选为当前总线。
+ *
  * 典型应用场景：部署向导的第 1 步（配置通信总线）。
  */
 import { ref, computed } from 'vue'
-import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { getConfig } from '@/api/uplink/config'
-import { appendQuickBus } from '@/composables/devices/useDevices/options'
+import { useQuickBusCreate } from '@/composables/devices/useDevices/quickBus'
 import type { BusConfig } from '@/api/types'
-import type { NewBusForm } from './types'
 
 export function useBusStep() {
   const { showToast } = useErrorDisplay()
@@ -22,12 +23,13 @@ export function useBusStep() {
   const buses = ref<BusConfig[]>([])
   /** 当前选中的总线端口名 */
   const busPick = ref('')
-  /** 是否展开「新建总线」表单 */
-  const showNewBus = ref(false)
-  /** 新建总线请求进行中 */
-  const addingBus = ref(false)
-  /** 新建总线的表单值（三个字段，最终组装成 BusConfig） */
-  const newBus = ref<NewBusForm>({ port_name: '', baud_rate: 9600, protocol: 'modbus' })
+
+  const {
+    showQuickBus: showNewBus,
+    addingBus,
+    quickBus: newBus,
+    submitQuickBus,
+  } = useQuickBusCreate(() => buses.value.map((b) => b.port_name))
 
   /** 当前选中的总线对象 */
   const selectedBus = computed(() => buses.value.find((b) => b.port_name === busPick.value))
@@ -45,31 +47,10 @@ export function useBusStep() {
 
   /** 新建一条总线并写入配置（追加后热重载），成功后自动选中 */
   async function addBus() {
-    const port = newBus.value.port_name.trim()
-    if (!port) {
-      ElMessage.warning('请先选择或输入串口端口')
-      return
-    }
-    if (buses.value.some((b) => b.port_name === port)) {
-      ElMessage.warning(`端口 ${port} 已存在，直接在上方选择该总线即可`)
-      return
-    }
-    addingBus.value = true
-    try {
-      await appendQuickBus({
-        port_name: port,
-        baud_rate: newBus.value.baud_rate,
-        protocol: newBus.value.protocol,
-      })
-      busPick.value = port
-      showNewBus.value = false
-      await loadBuses()
-      ElMessage.success(`已新增总线 ${port}`)
-    } catch (e) {
-      ElMessage.errorAction(e, '新增总线失败')
-    } finally {
-      addingBus.value = false
-    }
+    const port = await submitQuickBus()
+    if (!port) return
+    busPick.value = port
+    await loadBuses()
   }
 
   return {

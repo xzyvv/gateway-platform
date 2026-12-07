@@ -10,7 +10,8 @@ import { createPinia, setActivePinia } from 'pinia'
  * 下面的用例锁住「真登出」的四个动作：清 token、清 store、清当前标记、跳登录页。
  *
  * 迁移说明（DD-66）：原为 `composables/system/useSessions.spec.ts`，
- * 随会话能力上移为 Pinia store 迁到 `stores/sessions.spec.ts`。
+ * 随会话能力上移为 Pinia store 迁到 `stores/sessions.spec.ts`；
+ * #22 命名收敛后改名为 `stores/loginSessions.spec.ts`（登录会话，与调试目标会话区分）。
  */
 const mocks = vi.hoisted(() => ({
   getToken: vi.fn(async () => 'tk'),
@@ -23,7 +24,7 @@ vi.mock('@/api/index', () => ({ getToken: mocks.getToken, clearToken: mocks.clea
 vi.mock('./auth', () => ({ useAuthStore: () => ({ $patch: mocks.patch }) }))
 vi.mock('@/router', () => ({ default: { replace: mocks.replace } }))
 
-import { useSessionsStore } from './sessions'
+import { useLoginSessionsStore } from './loginSessions'
 
 let clock = 1_700_000_000_000
 
@@ -39,7 +40,7 @@ beforeEach(() => {
 
 describe('markLogin', () => {
   it('新登录成为唯一 current，旧会话的 current 被清掉', () => {
-    const { markLogin, list } = useSessionsStore()
+    const { markLogin, list } = useLoginSessionsStore()
     const first = markLogin('10.0.0.1')
     clock += 1000
     const second = markLogin('10.0.0.2')
@@ -51,7 +52,7 @@ describe('markLogin', () => {
   })
 
   it('超过 20 条时保留最新，淘汰最早的非当前会话', () => {
-    const { markLogin, list } = useSessionsStore()
+    const { markLogin, list } = useLoginSessionsStore()
     for (let i = 0; i < 25; i++) {
       clock += 1000
       markLogin()
@@ -66,7 +67,7 @@ describe('markLogin', () => {
   })
 
   it('缺省 IP 落成 127.0.0.1，UA 截断到 120 字符', () => {
-    const { markLogin } = useSessionsStore()
+    const { markLogin } = useLoginSessionsStore()
     const s = markLogin()
     expect(s.ip).toBe('127.0.0.1')
     expect(s.userAgent.length).toBeLessThanOrEqual(120)
@@ -75,7 +76,7 @@ describe('markLogin', () => {
 
 describe('touch', () => {
   it('只刷新当前会话的 lastActiveAt，其他会话不动', () => {
-    const { markLogin, touch, list } = useSessionsStore()
+    const { markLogin, touch, list } = useLoginSessionsStore()
     markLogin('10.0.0.1')
     clock += 1000
     const older = markLogin('10.0.0.2') // older 成为 current
@@ -91,7 +92,7 @@ describe('touch', () => {
 
 describe('revoke', () => {
   it('下线非当前会话：只移除记录，不登出', () => {
-    const { markLogin, revoke, list } = useSessionsStore()
+    const { markLogin, revoke, list } = useLoginSessionsStore()
     const stale = markLogin('10.0.0.1')
     clock += 1000
     const current = markLogin('10.0.0.2')
@@ -105,7 +106,7 @@ describe('revoke', () => {
   })
 
   it('下线当前会话：清 token、清 store、清当前标记并跳登录（Bug 180）', async () => {
-    const { markLogin, revoke } = useSessionsStore()
+    const { markLogin, revoke } = useLoginSessionsStore()
     const current = markLogin('10.0.0.2')
 
     revoke(current.id)
@@ -119,7 +120,7 @@ describe('revoke', () => {
 
   it('当前会话被下线时保留浏览器地址栏中的深链，供重新登录后返回', async () => {
     window.history.replaceState(null, '', '/system?tab=logs&device=dev-1#log-row')
-    const { markLogin, revoke } = useSessionsStore()
+    const { markLogin, revoke } = useLoginSessionsStore()
     const current = markLogin('10.0.0.2')
 
     revoke(current.id)
@@ -134,7 +135,7 @@ describe('revoke', () => {
 
 describe('isLoggedIn', () => {
   it('以 token 是否存在为准', async () => {
-    const { isLoggedIn } = useSessionsStore()
+    const { isLoggedIn } = useLoginSessionsStore()
     await expect(isLoggedIn()).resolves.toBe(true)
     mocks.getToken.mockResolvedValueOnce('')
     await expect(isLoggedIn()).resolves.toBe(false)
@@ -151,8 +152,8 @@ describe('持久化读取', () => {
     ]))
     vi.resetModules()
     setActivePinia(createPinia())
-    const fresh = await import('./sessions')
-    const list = fresh.useSessionsStore().list()
+    const fresh = await import('./loginSessions')
+    const list = fresh.useLoginSessionsStore().list()
 
     expect(list).toHaveLength(1)
     expect(list[0]).toMatchObject({ id: 'ok', current: false, lastActiveAt: 1 })

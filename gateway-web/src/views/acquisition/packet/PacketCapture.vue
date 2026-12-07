@@ -7,6 +7,7 @@
       <el-button size="small" @click="clear">清空</el-button>
       <el-button size="small" :disabled="!filtered.length" @click="copyFiltered">复制报文</el-button>
       <el-button size="small" :disabled="!filtered.length" @click="exportFiltered">导出 CSV</el-button>
+      <el-button size="small" :disabled="!filtered.length" @click="saveAsReplaySession">保存为回放会话</el-button>
       <span class="count" aria-live="polite">共 {{ packets.length }} 包{{ filtered.length !== packets.length ? `（筛选后 ${filtered.length} 包）` : '' }}</span>
     </FilterToolbar>
 
@@ -52,10 +53,11 @@ import { useQueryState } from '@/composables/core/useQueryState'
 import { DRAWER_SIZE_MD } from '@/composables/core/drawerSizes'
 const { showToast } = useErrorDisplay()
 import { ElButton, ElTag } from 'element-plus'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import {VideoPlay, VideoPause} from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn } from '@/composables/core/commonColumns'
-import {startCapture, stopCapture, getPackets, clearPackets, type Packet} from '@/api/protocolTools'
+import {startCapture, stopCapture, getPackets, clearPackets, saveReplaySession, type Packet, type ReplaySession} from '@/api/protocolTools'
 import FilterToolbar, { type FilterField } from '@/components/FilterToolbar.vue'
 import { useDebugTargets } from '@/composables/acquisition/useDebugTargets'
 import { copyText } from '@/utils/ui/clipboard'
@@ -69,16 +71,18 @@ const capturing = ref(false)
 const loading = ref(false)
 /** 加载失败文案（空串 = 正常）：交给 DataTable 统一渲染错误条 + 重试 */
 const loadError = ref('')
-// 筛选条件与 URL 双向同步：切 tab 返回后还原，且可刷新/分享带筛选的链接
-const qsBus = useQueryState('bus')
-const qsDevice = useQueryState('device')
+// 筛选条件与 URL 双向同步：切 tab 返回后还原，且可刷新/分享带筛选的链接。
+// 键名带 f 前缀：裸 bus/device 是对象会话的调试目标，页面筛选不能占用（见 frontend-url-params.md）
+const qsBus = useQueryState('fbus')
+const qsDevice = useQueryState('fdevice')
 const filters = ref<{ bus: string; device: string }>({ bus: qsBus.value, device: qsDevice.value })
 watch(filters, (f) => {
   qsBus.value = f.bus
   qsDevice.value = f.device
 }, { deep: true })
 // keep-alive 下从诊断/通知再次跳入时组件不会重建：URL 是新的事实源，
-// 外部（含顶部统一会话条）改写 bus/device 后同步到筛选；自身写回时值相等，不会循环。
+// 外部改写 fbus/fdevice 后同步到筛选；自身写回时值相等，不会循环。
+// （顶部统一会话条改的是裸 bus/device，不再影响本页筛选。）
 watch([qsBus, qsDevice], ([bus, device]) => {
   if (bus !== filters.value.bus) filters.value.bus = bus
   if (device !== filters.value.device) filters.value.device = device
@@ -145,15 +149,46 @@ function exportFiltered() {
   )
 }
 
-/** 抓包 → 报文编辑闭环：携带 hex 跳转到编辑器 tab，免去手抄报文 */
-const router = useRouter()
+/**
+ * 把当前筛选结果存成回放会话（#18：抓包 → 回放接线）。
+ *
+ * 抓包 `Packet` 与回放 `ReplayPacket` 字段高度重合，只需 id/time/direction/hex/parsed；
+ * 会话不带总线（执行时由调用方指定），归属由服务端按调用者盖章。
+ * 保存的是**当前筛选结果**：先筛出故障设备再存，回放的就是那一段。
+ */
+async function saveAsReplaySession() {
+  const list = filtered.value
+  if (!list.length) return
+  const first = list[0]!
+  const last = list[list.length - 1]!
+  const now = Date.now()
+  const session: ReplaySession = {
+    id: `capture-${now}`,
+    name: `抓包 ${formatDateTime(now)}`,
+    deviceName: first.deviceName || first.deviceId || '',
+    durationMs: Math.max(0, last.time - first.time),
+    packetCount: list.length,
+    createdAt: now,
+    packets: list.map((p) => ({ id: p.id, time: p.time, direction: p.direction, hex: p.hex, parsed: p.parsed })),
+  }
+  try {
+    await saveReplaySession(session)
+    ElMessage.success(`已保存回放会话「${session.name}」（${session.packetCount} 帧）`)
+  } catch (e) {
+    showToast(e, '保存回放会话失败')
+  }
+}
+
+/** 抓包 → 报文编辑闭环：携带 hex 跳转到编辑器 tab，免去手抄报文 */const router = useRouter()
 function sendToEditor(packet: Packet | null = current.value) {
   if (!packet) return
   detailVisible.value = false
   router.push({
     path: '/acquisition/console',
     query: {
-      tab: 'packet-editor',
+      // FE-13：捕获 / 编辑 / 单步已合并为同一页签的三段，直接切到「报文编辑」分段
+      tab: 'packet',
+      sub: 'packet-editor',
       hex: packet.hex,
       // 连同总线/设备一起带过去：报文编辑可直接沿用同一目标，深链也可复现
       ...(packet.bus ? { bus: packet.bus } : {}),

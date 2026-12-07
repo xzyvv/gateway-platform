@@ -117,7 +117,7 @@ Hub tab 的 `subtitle` 必须描述该页**真实存在**的区块，不得承�
 | `DeviceBatchImport` | 设备批量导入 | — |
 | `DeviceBatchCommand` | 批量命令 | — |
 | `PointHub` | 点位管理 | 点位清单 / 回收站 / 虚拟点位 / 批量导入 / 点位克隆 / 进阶工具（查找替换 / 地址换算 / 地址偏移，原「地址换算」Hub 已并入） |
-| `ProtocolConsoleHub` | 采集调试 | 读写验证：点位读写（含批量命令分段）；调试向导；扫描与探测：寄存器扫描 / 从站探测；报文：报文捕获 / 报文编辑 / 单步调试。原 `TesterHub` 已删除，`/acquisition/tester` 重定向到 `?tab=tester`，旧 `?tab=batch-command` 转为 `sub=batch-command`。全局会话条在点位读写页显示设备+点位，在扫描/单步等页显示总线；报文捕获与调试向导隐藏（过滤器可空或自带目标） |
+| `ProtocolConsoleHub` | 采集调试 | 读写验证：点位读写（含批量命令分段）；调试向导；扫描与探测：寄存器扫描 / 从站探测；报文：报文调试（页内三段：报文捕获 / 报文编辑 / 单步调试，旧 `?tab=packet-capture|packet-editor|step-debug` 转为 `sub=`）。原 `TesterHub` 已删除，`/acquisition/tester` 重定向到 `?tab=tester`，旧 `?tab=batch-command` 转为 `sub=batch-command`。全局会话条在点位读写页显示设备+点位，在扫描/报文编辑/单步等页显示总线；报文捕获分段与调试向导隐藏（过滤器可空或自带目标） |
 | `CommTuningHub` | 采集调优（原「通信优化」仅为导航别名） | 通信参数 / 通信画像（表格·矩阵） / 调度优化 |
 | `DataPipelineHub` | 数据流水 | 历史数据 / 区间对比 / 数据压缩 / 断连续传 / 链路追踪 / 质量与治理（质量概览 / 采集退避，原「数据质量」Hub 已并入） |
 | `UplinkHub` | 上行转发 | 转发规则 / 通道参数 / 上行服务状态 / 透传会话 / 上行测试 |

@@ -256,9 +256,9 @@ function setChartEl(el: unknown) {
 // 查询条件与 URL 双向同步：切 Hub tab 返回后还原，且可刷新/分享带条件的链接
 // （start/end 为秒级时间戳字符串，还原时转数字；granularity=raw 为默认不写入 URL）
 const qsPointId = useQueryState('point_id')
-// 统一对象会话使用 ?point=；历史查询自身的 URL/payload 契约仍是 point_id。
-// 两者在入口处桥接：旧书签 ?point_id= 继续有效，新的跨页链接无需关心历史内部字段。
-const qsSessionPoint = useQueryState('point')
+// 本页的主点位写进筛选键 fpoint：裸 point 归对象会话独占，历史页选点位不再改写调试目标。
+// 历史查询自身的 URL/payload 契约仍是 point_id，两者在本页桥接（point_id 优先）。
+const qsSessionPoint = useQueryState('fpoint')
 const qsStart = useQueryState('start')
 const qsEnd = useQueryState('end')
 const qsDownsample = useQueryState('downsample')
@@ -273,7 +273,7 @@ watch(
   () => [query.point_id, query.start, query.end, query.downsample, granularity.value] as const,
   ([pid, s, e, d, g]) => {
     qsPointId.value = pid
-    // 会话只携带单个主点位；多点查询的完整列表仍由 point_id 保存。
+    // fpoint 只带单个主点位；多点查询的完整列表仍由 point_id 保存。
     const primaryPoint = pid.split(',').map((v) => v.trim()).find(Boolean) ?? ''
     qsSessionPoint.value = primaryPoint
     qsStart.value = String(s ?? '')
@@ -295,8 +295,8 @@ watch(qsPointId, (v) => {
 })
 watch(qsSessionPoint, (v) => {
   if (!v) return
-  // 本页把主点位写回 point 时 v 就是当前多点查询的第一个 ID，不应重查；
-  // 只有外部把 point 改成另一个目标（前进/后退、通知恢复）才切换为单点查询。
+  // 本页把主点位写回 fpoint 时 v 就是当前多点查询的第一个 ID，不应重查；
+  // 只有外部把 fpoint 改成另一个目标（前进/后退、通知恢复）才切换为单点查询。
   const primary = query.point_id.split(',').map((s) => s.trim()).find(Boolean) ?? ''
   if (v === primary) return
   query.point_id = v
@@ -406,8 +406,8 @@ onMounted(async () => {
   }
 
   // 分享链接 / 刷新带了条件时以 URL 为准，不覆盖用户明确指定的查询。
-  // 注意 ?point= 已在初始化时写入 query.point_id，因此这里必须判断实际查询值，
-  // 不能只看旧参数 point_id，否则统一会话深链会被“上次查询”覆盖。
+  // 注意 ?fpoint= 已在初始化时写入 query.point_id，因此这里必须判断实际查询值，
+  // 不能只看旧参数 point_id，否则筛选深链会被“上次查询”覆盖。
   if (!query.point_id) {
     const last = readLastQuery()
     if (last) {

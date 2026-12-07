@@ -100,6 +100,21 @@ describe('WizardStepBus.vue', () => {
     expect(button(wrapper, '新增并选中').attributes('disabled')).toBeDefined()
   })
 
+  it('网络类协议改填总线名称与对端地址，不再展示串口端口与波特率', async () => {
+    // 现场风险：网络协议按串口参数建档会得到一条没有端点的总线，运行时静默连不上。
+    const newBus: NewBusForm = { port_name: '', baud_rate: 9600, protocol: 'iec104', tcp_addr: '' }
+    const wrapper = mountStep({ showNewBus: true, newBus })
+
+    expect(wrapper.findComponent(PortSelect).exists()).toBe(false)
+    expect(wrapper.findComponent(BaudrateSelect).exists()).toBe(false)
+    expect(wrapper.text()).toContain('对端地址')
+
+    await wrapper.find('input[placeholder^="如: iec104_1"]').setValue('iec104_1')
+    const endpoint = wrapper.findAll('input').find((i) => (i.attributes('placeholder') ?? '').includes('2404'))!
+    await endpoint.setValue('192.168.1.10:2404')
+    expect(newBus).toMatchObject({ port_name: 'iec104_1', tcp_addr: '192.168.1.10:2404' })
+  })
+
   it('已有总线时取消新建只收起表单，不误发写入事件', async () => {
     // 现场风险：取消操作若触发新增，会在用户明确放弃时仍改写运行中的网关。
     const wrapper = mountStep({ showNewBus: true })

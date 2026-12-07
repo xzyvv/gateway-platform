@@ -15,6 +15,7 @@
           <el-button size="small" :icon="Plus" :disabled="running" @click="onCreateSequence">新建</el-button>
           <el-button size="small" :icon="Delete" :disabled="running || !activeSequence" @click="onDeleteSequence">删除</el-button>
           <el-button size="small" :icon="Upload" :disabled="running" @click="pickFile">导入</el-button>
+          <el-button size="small" :disabled="running" @click="openSessionImport">从回放会话导入</el-button>
           <el-button size="small" :icon="Download" :disabled="!activeSequence" @click="exportFile">导出</el-button>
         </div>
       </div>
@@ -33,6 +34,19 @@
       :total-count="activeSequence?.steps.length ?? 0"
       @select-sequence="onSelectSequence"
       @rename-sequence="onRenameSequence"
+    />
+
+    <!-- 序列记录的总线只是导出快照：与当前会话总线不一致时明说，不再静默切换会话目标 -->
+    <el-alert
+      v-if="seqBusMismatch"
+      class="seq-bus-hint"
+      type="warning"
+      :closable="false"
+      show-icon
+      :title="`该序列记录的总线是「${seqBusMismatch}」，当前会话总线是「${selectedBus}」`"
+      :description="seqBusStale
+        ? `序列记录的总线「${seqBusMismatch}」在当前网关已不存在；执行使用当前会话总线。`
+        : '执行使用当前会话总线；如需按序列记录的总线执行，请在顶部会话条切换总线。'"
     />
 
     <StepListEditor
@@ -64,6 +78,30 @@
     </div>
     <div class="hint">序列仅保存在本机浏览器；导出 JSON 可交接给同事或换机使用。</div>
     <input ref="fileInput" type="file" accept=".json,application/json" class="file-input" @change="onFileChange" />
+
+    <!-- #18：回放会话 → 单步序列。只取请求帧：响应帧是回放比对用的期望值，单步调试不需要 -->
+    <el-dialog v-model="sessionDialog" title="从回放会话导入" width="480px">
+      <el-select
+        v-model="pickedSessionId"
+        placeholder="选择回放会话"
+        aria-label="回放会话"
+        :loading="loadingSessions"
+        style="width: 100%"
+        no-data-text="暂无回放会话（可在「报文捕获」页把抓到的报文保存为会话）"
+      >
+        <el-option
+          v-for="s in replaySessions"
+          :key="s.id"
+          :label="`${s.name}（${s.packetCount} 帧）`"
+          :value="s.id"
+        />
+      </el-select>
+      <div class="hint">导入后追加为新序列，不覆盖现有序列；总线沿用当前会话总线。</div>
+      <template #footer>
+        <el-button @click="sessionDialog = false">取消</el-button>
+        <el-button type="primary" :disabled="!pickedSessionId" @click="confirmSessionImport">导入</el-button>
+      </template>
+    </el-dialog>
   </el-card>
 </template>
 
@@ -110,7 +148,7 @@ import {
 } from '@/composables/acquisition/useStepSequences'
 import { confirmDelete } from '@/utils/ui/confirm'
 import { triggerDownload } from '@/utils/csv/exportCsv'
-import type { PacketPreset } from '@/api/protocolTools'
+import { listReplaySessions, type PacketPreset, type ReplaySession } from '@/api/protocolTools'
 import StepSequenceToolbar from './StepSequenceToolbar.vue'
 import StepListEditor from './StepListEditor.vue'
 import type { StepOutcome } from './stepDebugTypes'
@@ -177,16 +215,22 @@ const pendingIndex = computed(() => activeSequence.value?.steps.findIndex((s) =>
 const hasPending = computed(() => pendingIndex.value >= 0)
 const doneCount = computed(() => activeSequence.value?.steps.filter((s) => props.outcomes[s.id]).length ?? 0)
 
-/** 序列自带的 bus 优先（导出后换网关也能复用），否则把当前总线记进序列 */
-function applySequenceBus(): void {
-  const seq = activeSequence.value
-  if (!seq) return
-  if (seq.bus && props.busOptions.some((o) => o.value === seq.bus)) {
-    if (selectedBus.value !== seq.bus) selectedBus.value = seq.bus
-  } else if (selectedBus.value) {
-    setSequenceBus(seq.id, selectedBus.value)
-  }
-}
+/**
+ * 序列自带的 bus 只是「导出快照」：选中 / 删除 / 导入序列都不再改写全局会话总线。
+ *
+ * 原实现会把 selectedBus 覆盖成序列里记录的总线，后果是「选一个序列」就悄悄换掉
+ * 顶部会话条的调试目标，其他调试页（抓包、寄存器扫描…）跟着一起变。
+ * 运行时一律只读会话总线；序列记录的总线与当前会话不一致时用提示告知，不静默切换。
+ */
+const seqBusMismatch = computed(() => {
+  const recorded = activeSequence.value?.bus
+  if (!recorded || !selectedBus.value) return ''
+  return recorded === selectedBus.value ? '' : recorded
+})
+
+/** 序列记录的总线在当前网关已不存在（换网关 / 删掉总线后导入的序列） */
+const seqBusStale = computed(() =>
+  !!seqBusMismatch.value && !props.busOptions.some((o) => o.value === seqBusMismatch.value))
 
 // 总线由全局会话条切换。这里仍把当前总线记进当前序列（序列导出后可复用），
 // 并清掉旧总线对应的执行结果；日志保留便于对比。
@@ -209,7 +253,6 @@ async function onDeleteSequence(): Promise<void> {
   deleteSequence(seq.id)
   emit('structure-changed')
   emit('abort')
-  applySequenceBus()
   ElMessage.success('已删除')
 }
 
@@ -217,7 +260,6 @@ function onSelectSequence(id: string): void {
   selectSequence(id)
   emit('structure-changed')
   emit('abort')
-  applySequenceBus()
 }
 
 function onRenameSequence(name: string): void {
@@ -254,12 +296,63 @@ async function onFileChange(e: Event): Promise<void> {
   }
   emit('structure-changed')
   emit('abort')
-  applySequenceBus()
   ElMessage.success(result.message)
 }
 
-function safeFileName(name: string): string {
-  return name.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60) || 'step-sequence'
+/**
+ * 从回放会话导入（#18）：把会话里的请求帧转成序列步骤。
+ *
+ * 回放会话没有 steps 概念，按后端 `pair_requests` 的口径，每条 request 帧即一步
+ * （其后的 response 帧只是回放比对用的期望值，单步调试不需要）。转换结果交给
+ * `importFromJson`，与文件导入走同一套校验（非法 HEX 丢弃）、去重与撤销栈。
+ */
+const sessionDialog = ref(false)
+const loadingSessions = ref(false)
+const replaySessions = ref<ReplaySession[]>([])
+const pickedSessionId = ref('')
+
+async function openSessionImport(): Promise<void> {
+  sessionDialog.value = true
+  pickedSessionId.value = ''
+  loadingSessions.value = true
+  try {
+    replaySessions.value = await listReplaySessions()
+  } catch (e) {
+    ElMessage.errorAction(e, '读取回放会话失败')
+  } finally {
+    loadingSessions.value = false
+  }
+}
+
+function confirmSessionImport(): void {
+  const session = replaySessions.value.find((s) => s.id === pickedSessionId.value)
+  if (!session) return
+  const requests = session.packets.filter((p) => p.direction === 'request')
+  if (!requests.length) {
+    ElMessage.warning('该会话没有请求帧，无法转成步骤')
+    return
+  }
+  const result = importFromJson(JSON.stringify({
+    id: `replay-${session.id}`,
+    name: session.name,
+    bus: selectedBus.value,
+    steps: requests.map((p, i) => ({
+      id: `${session.id}-${i}`,
+      name: p.parsed || `请求 ${i + 1}`,
+      hex: p.hex,
+    })),
+  }))
+  if (!result.ok) {
+    ElMessage.error(result.message)
+    return
+  }
+  sessionDialog.value = false
+  emit('structure-changed')
+  emit('abort')
+  ElMessage.success(`已从会话导入 ${requests.length} 个步骤`)
+}
+
+function safeFileName(name: string): string {  return name.replace(/[\\/:*?"<>|\s]+/g, '_').slice(0, 60) || 'step-sequence'
 }
 
 function exportFile(): void {
@@ -289,5 +382,6 @@ function onRedo(): void {
 .action-divider { width: 1px; height: 18px; background: var(--el-border-color); margin: 0 4px; }
 .actions { margin-top: 10px; display: flex; gap: 8px; flex-wrap: wrap; }
 .hint { margin-top: 10px; font-size: 0.75rem; color: var(--el-text-color-secondary); }
+.seq-bus-hint { margin: 8px 0; }
 .file-input { display: none; }
 </style>

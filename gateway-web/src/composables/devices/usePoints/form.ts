@@ -8,6 +8,11 @@ import { modbusAddressOf } from './modbusAddress'
 import { clampInterval, createPointRules } from './validation'
 import type { PointForm, PointRowView, PointsState } from './types'
 import { meterDataIdError, meterProtocolOf } from '@/utils/device/protocolPointAddress'
+import {
+  clearFormFieldErrors,
+  fieldErrorsFromError,
+  setFormFieldErrors,
+} from '@/utils/error/formFieldError'
 
 /**
  * 单点新增 / 编辑表单
@@ -64,9 +69,14 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
    * - 已加载但找不到总线：undefined，表示没有可靠上下文，仍按未知方言兼容，
    *   不能因为历史脏 bus 名把用户的合法 DI 全部拦掉。
    */
+  /** 表单所属设备 ID：新增取当前选中设备，编辑跨设备行时取该行设备。 */
+  const formDeviceId = computed(() => (
+    formMode.value === 'edit' ? editingDeviceId.value : selectedDevice.value
+  ))
+
   /** 表单所属设备名：编辑跨设备列表中的行时显示该行设备，而不是“全部设备”。 */
   const formDeviceName = computed(() => {
-    const id = formMode.value === 'edit' ? editingDeviceId.value : selectedDevice.value
+    const id = formDeviceId.value
     return devices.value.find((d) => d.id === id)?.name || (id || '未知设备')
   })
 
@@ -288,7 +298,14 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
     pointFormRef.value?.clearValidate?.()
   }
 
+  /** 上一次提交失败时后端回填的字段 prop，提交前按它清掉残留红框 */
+  let lastFieldProps: string[] = []
+
   async function submitPoint(): Promise<{ id: string; device: string; bus: string } | null> {
+    if (lastFieldProps.length > 0) {
+      clearFormFieldErrors(pointFormRef.value, lastFieldProps)
+      lastFieldProps = []
+    }
     const ok = await pointFormRef.value?.validate().catch(() => false)
     if (!ok) return null
     const ownerDeviceId = formMode.value === 'edit' ? editingDeviceId.value : selectedDevice.value
@@ -356,6 +373,12 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
       // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示。
       // 必须带上后端原因（id 重复、配额超限、设备不存在等都是可纠正错误）
       ElMessage.errorAction(e, formMode.value === 'create' ? '创建点位失败' : '更新点位失败')
+      // 后端带 details.field 时（如 DI 冲突）把错误落到对应输入框下方
+      const fieldErrors = fieldErrorsFromError(e)
+      if (Object.keys(fieldErrors).length > 0) {
+        setFormFieldErrors(pointFormRef.value, fieldErrors)
+        lastFieldProps = Object.keys(fieldErrors)
+      }
       return null
     } finally {
       if (!state.isUnmounted()) submitting.value = false
@@ -364,7 +387,7 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
 
   return {
     pointForm, pointFormRef, pointRules, formMode, submitting, showForm,
-    currentBusVariant, formDeviceName,
+    currentBusVariant, formDeviceName, formDeviceId,
     openCreate, openEdit, resetForm, submitPoint,
   }
 }

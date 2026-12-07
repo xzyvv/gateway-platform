@@ -65,16 +65,16 @@
       <el-button text class="icon-btn" @click="clock.toggleTheme" :aria-label="isDark ? '切换亮色主题' : '切换暗色主题'" :title="isDark ? '切换亮色' : '切换暗色'">
         <el-icon><Sunny v-if="isDark" /><Moon v-else /></el-icon>
       </el-button>
-      <!-- 通知与运行异常共用一个抽屉；铃铛默认落在通知页签 -->
-      <NotificationCenter ref="notificationCenter" :clock="clock" />
-      <!-- 健康状态主体点击打开同一抽屉的运行异常页签；旁边箭头只负责故障处置。 -->
+      <!-- 通知抽屉只承载「写操作失败留痕」；异常清单统一在「系统 › 日志与审计 › 当前异常」 -->
+      <NotificationCenter />
+      <!-- 健康状态主体点击直达「当前异常」清单；旁边箭头只负责故障处置。 -->
       <div class="gw-triage">
         <button
           type="button"
           class="health-open"
           :title="healthBadgeTitle"
-          :aria-label="`运行异常：${healthOkText}，查看详情`"
-          @click="openHealthCenter"
+          :aria-label="`运行异常：${healthOkText}，查看当前异常`"
+          @click="openAttention"
         >
           <span class="health-badge" :class="healthOkClass">
             <span class="health-dot"></span>
@@ -95,7 +95,7 @@
               <el-dropdown-item v-if="gatewayUnreachable" command="retry">立即重连（1 秒后再次检测）</el-dropdown-item>
               <el-dropdown-item v-if="gatewayUnreachable && isTauriEnv && gateways.length > 1" command="switch">切备用网关</el-dropdown-item>
               <el-dropdown-item v-if="hasInflight" command="abort">放弃在飞请求（{{ inflightCount }} 个）</el-dropdown-item>
-              <el-dropdown-item command="details" divided>查看运行异常...</el-dropdown-item>
+              <el-dropdown-item command="details" divided>查看当前异常...</el-dropdown-item>
             </el-dropdown-menu>
           </template>
         </el-dropdown>
@@ -184,7 +184,7 @@
  *  - 用户菜单「请求监视器」：开发期能力，保留 Ctrl+Shift+M 快捷键即可，不必占菜单项。
  */
 import { computed, onUnmounted, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import {
   Search, Fold, Expand, Connection, ArrowDown, Clock, Sunny, Moon,
@@ -201,6 +201,7 @@ import type { useGatewaySwitcher } from '@/composables/layout/useGatewaySwitcher
 import { getInflightCount, abortAllInflight, onInflightCountChange } from '@/api'
 import { formatDate } from '@/utils/time/datetime'
 import { findGroupFirstPath } from './menu'
+import { attentionLink } from '@/router/links'
 
 type LayoutClockApi = ReturnType<typeof useLayoutClock>
 type GatewaySwitcherApi = ReturnType<typeof useGatewaySwitcher>
@@ -235,10 +236,14 @@ const emit = defineEmits<{
 
 const tier = useTierStore()
 const route = useRoute()
-const notificationCenter = ref<InstanceType<typeof NotificationCenter> | null>(null)
+const router = useRouter()
 
-function openHealthCenter(): void {
-  notificationCenter.value?.open('health')
+/**
+ * 健康徽章与故障处置菜单的「查看当前异常」都直达唯一异常清单。
+ * FE-01：原「通知抽屉 › 运行异常」分段与该清单同源且只是摘要副本，已删除。
+ */
+function openAttention(): void {
+  void router.push(attentionLink()).catch(() => { /* 路由不可用时不制造第二个错误提示 */ })
 }
 
 /**
@@ -411,7 +416,7 @@ function onTriageCmd(cmd: string) {
     abortAllInflight('user request from topbar')
     ElMessage.info(`已放弃 ${n} 个在飞请求`)
   } else if (cmd === 'details') {
-    openHealthCenter()
+    openAttention()
   } else if (cmd === 'diagnostic') {
     emit('diagnostic-report')
   }

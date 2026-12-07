@@ -9,9 +9,9 @@
       <el-button
         text
         class="icon-btn"
-        :title="unread ? `通知与运行异常（${unread} 条未读错误/警告）` : '通知与运行异常'"
-        :aria-label="unread ? `通知与运行异常，${unread} 条未读错误或警告` : '通知与运行异常'"
-        @click="open('notifications')"
+        :title="unread ? `通知（${unread} 条未读错误/警告）` : '通知'"
+        :aria-label="unread ? `通知，${unread} 条未读错误或警告` : '通知'"
+        @click="visible = true"
       >
         <el-icon><Bell /></el-icon>
       </el-button>
@@ -20,31 +20,39 @@
     <!-- append-to-body 必须开启：顶栏 .header 带 backdrop-filter（glass 效果），
          会为 position: fixed 的子元素创建包含块。抽屉若不 teleport 到 body，
          会被限制在 60px 高的顶栏内，标题「通知中心」被挤压遮挡。 -->
-    <el-drawer v-model="visible" title="通知与运行异常" :size="DRAWER_SIZE_SM" append-to-body @open="onOpen">
-      <el-tabs v-model="activeView" class="notice-tabs" @tab-change="onTabChange">
-        <el-tab-pane name="notifications">
-          <template #label>
-            通知<span v-if="unread" class="notice-tab-count">{{ unread > 99 ? '99+' : unread }}</span>
-          </template>
-        </el-tab-pane>
-        <el-tab-pane name="health">
-          <template #label>
-            运行异常<span v-if="healthAnomalyTotal" class="health-tab-count">{{ healthAnomalyTotal }}</span>
-          </template>
-        </el-tab-pane>
-      </el-tabs>
-
-      <template v-if="activeView === 'notifications'">
-        <div class="notice-toolbar">
-          <span class="notice-hint">写操作失败不再弹窗，只在这里留痕</span>
+    <el-drawer v-model="visible" title="通知" :size="DRAWER_SIZE_SM" append-to-body @open="onOpen">
+      <div class="notice-toolbar">
+        <span class="notice-hint">
+          写操作失败在这里留痕；本网关保留最近 50 条 / 7 天
+        </span>
+        <div class="notice-tools">
+          <el-button
+            size="small"
+            text
+            :disabled="!store.items.length"
+            aria-label="复制全部通知"
+            @click="copyAll"
+          >
+            复制全部
+          </el-button>
+          <el-button
+            size="small"
+            text
+            :disabled="!store.items.length"
+            aria-label="导出通知 JSON"
+            @click="exportAll"
+          >
+            导出 JSON
+          </el-button>
           <el-button size="small" text :disabled="!store.items.length" @click="store.clear()">
             清空
           </el-button>
         </div>
+      </div>
 
-        <EmptyState v-if="!store.items.length" description="暂无通知 ✨ 写操作失败会在这里留痕" :image-size="60" />
+      <EmptyState v-if="!store.items.length" description="暂无通知 ✨ 写操作失败会在这里留痕" :image-size="60" />
 
-        <ul v-else class="notice-list">
+      <ul v-else class="notice-list">
         <li
           v-for="n in store.items"
           :key="n.id"
@@ -99,61 +107,13 @@
             请求 · {{ n.requestKey }}
           </p>
         </li>
-        </ul>
-      </template>
+      </ul>
 
-      <section v-else class="health-view" aria-label="运行异常">
-        <el-alert
-          v-if="gatewayUnreachable"
-          type="error"
-          :closable="false"
-          show-icon
-          title="网关当前失联"
-          description="页面数据可能是历史值。可使用健康徽章旁的操作立即重连、切换备用网关或放弃在飞请求。"
-          class="health-alert"
-        />
-        <el-alert
-          v-else-if="healthOk === false && !healthIssues.length"
-          type="warning"
-          :closable="false"
-          show-icon
-          title="健康检查未通过"
-          description="后端未提供具体组件明细，请打开完整异常报告或稍后重新检测。"
-          class="health-alert"
-        />
-
-        <div class="health-summary">
-          <span class="health-summary-label">{{ healthText }}</span>
-          <span v-if="queueLen !== null && queueLen > 0" class="health-queue">
-            上行队列积压 {{ queueLen }} 条
-          </span>
-        </div>
-
-        <ul v-if="healthIssues.length" class="health-issue-list">
-          <li v-for="issue in healthIssues" :key="issue" class="health-issue">
-            <el-icon><WarningFilled /></el-icon>
-            <span>{{ issue }}</span>
-          </li>
-        </ul>
-        <EmptyState
-          v-else-if="healthOk === true"
-          description="当前没有运行异常。安全风险与授权提醒仍在顶栏独立展示。"
-          :image-size="60"
-        />
-        <el-alert
-          v-else-if="healthOk === null"
-          type="info"
-          :closable="false"
-          show-icon
-          title="尚未取得健康检查结果"
-          description="请稍后刷新；完整异常报告只反映已加载的配置/日志，不代表本次探测结论。"
-          class="health-alert"
-        />
-
-        <div class="health-actions">
-          <el-button type="primary" @click="openFullReport">查看完整异常报告</el-button>
-        </div>
-      </section>
+      <!-- FE-01：原「运行异常」分段只是「系统 › 日志与审计 › 当前异常」的摘要副本，
+           已删除；这里只保留一个直达完整异常清单的入口。 -->
+      <div class="notice-footer">
+        <el-button link type="primary" @click="openFullReport">查看完整异常报告</el-button>
+      </div>
     </el-drawer>
   </div>
 </template>
@@ -169,9 +129,9 @@
  * 职责：
  *   - 顶栏铃铛 + 未读角标
  *   - 抽屉按时间倒序列出最近 50 条（store 已限量）
- *   - 同一抽屉提供“运行异常”视图，复用 Layout 的健康轮询数据；
- *     完整异常清单仍跳「系统 › 日志与审计 › 当前异常」
- *   - 打开通知视图即全部标记已读；单条可复制/删除；可整体清空
+ *   - 打开通知抽屉即全部标记已读；单条可复制/删除；可整体清空
+ *   - 「运行异常」分段已删除（FE-01）：它与「系统 › 日志与审计 › 当前异常」
+ *     同源且只是摘要副本，异常清单只保留那一个入口；本抽屉只留一个跳转按钮。
  */
 import { computed, ref } from 'vue'
 import { useRouter } from 'vue-router'
@@ -181,59 +141,37 @@ import { ElBadge } from 'element-plus'
 // 没有 position:relative，而带默认插槽的角标必然是 is-fixed（position:absolute），
 // 于是全站顶栏通知徽标锚点错乱。
 import 'element-plus/es/components/badge/style/css'
-import { Bell, CopyDocument, Close, Position, WarningFilled } from '@element-plus/icons-vue'
+import { Bell, CopyDocument, Close, Position } from '@element-plus/icons-vue'
 import { useNotificationsStore, type AppNotification, type NotificationType } from '@/stores/notifications'
 import { attentionLink } from '@/router/links'
-import type { useLayoutClock } from '@/composables/layout/useLayoutClock'
 import { formatTimeOfDay, pad2 } from '@/utils/time/datetime'
 import { describeErrorDetail, isHttpStatusCode } from '@/utils/error/errorCodes'
-import { buildDiagnosticText } from '@/utils/health/diagnosticReport'
+import { ElMessage } from 'element-plus'
+import {
+  buildAllNotificationsText,
+  buildNotificationJson,
+  notificationExportFilename,
+  redactNotificationText,
+  safeNotificationRoute,
+  sanitizedRequestKey,
+} from '@/utils/health/notificationExport'
 import { copyText } from '@/utils/ui/clipboard'
+import { triggerDownload } from '@/utils/csv/exportCsv'
 import { DRAWER_SIZE_SM } from '@/composables/core/drawerSizes'
-
-const props = defineProps<{
-  /** 与顶栏健康徽章共用同一次健康轮询，不在通知抽屉里另发请求。 */
-  clock?: ReturnType<typeof useLayoutClock>
-}>()
 
 const store = useNotificationsStore()
 const router = useRouter()
 const visible = ref(false)
-const activeView = ref<'notifications' | 'health'>('notifications')
 const unread = computed(() => store.unreadCount)
-const gatewayUnreachable = computed(() => props.clock?.gatewayUnreachable.value ?? false)
-const healthOk = computed(() => props.clock?.healthOk.value ?? null)
-const healthText = computed(() => props.clock?.healthOkText.value ?? '健康状态未知')
-const degradedComponents = computed(() => props.clock?.degradedComponents.value ?? [])
-const anomalyCount = computed(() => props.clock?.anomalyCount.value ?? 0)
-const queueLen = computed(() => props.clock?.queueLen.value ?? null)
-const healthIssues = computed(() => {
-  const issues = [...degradedComponents.value]
-  // 与 Topbar 标题同一口径：队列只在未作为降级组件列出时补一条，避免重复。
-  if (anomalyCount.value > issues.length && (queueLen.value ?? 0) > 0) {
-    issues.push(`上行队列积压：${queueLen.value} 条`)
-  }
-  return issues
-})
-const healthAnomalyTotal = computed(() =>
-  anomalyCount.value + (gatewayUnreachable.value ? 1 : 0),
-)
 
-function open(view: 'notifications' | 'health'): void {
-  activeView.value = view
-  visible.value = true
-}
-
-function onTabChange(name: string | number): void {
-  if (name === 'notifications') store.markAllRead()
+function onOpen() {
+  store.markAllRead()
 }
 
 function openFullReport(): void {
   visible.value = false
   void router.push(attentionLink()).catch(() => { /* 路由不可用时不制造第二个错误提示 */ })
 }
-
-defineExpose({ open })
 
 const TAG_TYPE: Record<NotificationType, 'success' | 'warning' | 'danger' | 'info'> = {
   success: 'success',
@@ -244,10 +182,6 @@ const TAG_TYPE: Record<NotificationType, 'success' | 'warning' | 'danger' | 'inf
 
 function tagType(t: NotificationType) {
   return TAG_TYPE[t]
-}
-
-function onOpen() {
-  if (activeView.value === 'notifications') store.markAllRead()
 }
 
 /** 跳回通知发生时的页面。标题取自路由 meta.title，取不到则用兜底文案 */
@@ -297,17 +231,30 @@ function formatTime(ts: number): string {
  * 后者不可用时会静默失败。
  */
 async function copyOne(n: AppNotification) {
+  const { buildDiagnosticText } = await import('@/utils/health/diagnosticReport')
   await copyText(
     buildDiagnosticText({
       time: n.timestamp,
       code: n.code,
-      traceId: n.traceId,
-      requestKey: n.requestKey,
-      error: `${n.title}: ${n.message}`,
-      page: n.from,
+      traceId: redactNotificationText(n.traceId),
+      requestKey: sanitizedRequestKey(n.requestKey),
+      error: redactNotificationText(`${n.title}: ${n.message}`),
+      page: safeNotificationRoute(n.from),
     }),
     '诊断信息已复制',
   )
+}
+
+async function copyAll() {
+  await copyText(buildAllNotificationsText(store.items), '全部通知已复制（已脱敏）')
+}
+
+function exportAll() {
+  triggerDownload(
+    new Blob([buildNotificationJson(store.items)], { type: 'application/json;charset=utf-8' }),
+    notificationExportFilename(),
+  )
+  ElMessage.success('通知 JSON 已导出（已脱敏）')
 }
 </script>
 
@@ -321,68 +268,6 @@ async function copyOne(n: AppNotification) {
   pointer-events: none;
 }
 
-.notice-tabs {
-  margin-bottom: 12px;
-}
-.notice-tab-count,
-.health-tab-count {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 18px;
-  height: 18px;
-  margin-left: 6px;
-  padding: 0 5px;
-  border-radius: 9px;
-  font-size: 0.6875rem;
-  line-height: 1;
-}
-.notice-tab-count {
-  color: var(--text-danger);
-  background: var(--el-color-danger-light-9);
-}
-.health-tab-count {
-  color: var(--text-warning);
-  background: var(--color-warning-bg);
-}
-.health-alert { margin-bottom: 12px; }
-.health-summary {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  align-items: center;
-  margin-bottom: 12px;
-  font-size: 0.875rem;
-  color: var(--text-primary);
-}
-.health-queue { color: var(--text-warning); }
-.health-issue-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-.health-issue {
-  display: flex;
-  gap: 8px;
-  align-items: flex-start;
-  padding: 9px 10px;
-  border: 1px solid var(--color-warning-border);
-  border-radius: var(--radius-small);
-  background: var(--color-warning-bg);
-  color: var(--text-warning);
-  font-size: 0.8125rem;
-  line-height: 1.5;
-}
-.health-issue .el-icon { margin-top: 3px; flex-shrink: 0; }
-.health-actions {
-  display: flex;
-  justify-content: flex-end;
-  margin-top: 16px;
-}
-
 .notice-toolbar {
   display: flex;
   align-items: center;
@@ -392,9 +277,29 @@ async function copyOne(n: AppNotification) {
 }
 
 .notice-hint {
+  flex: 1;
+  min-width: 0;
   font-size: 0.75rem;
   color: var(--el-text-color-secondary);
   line-height: 1.5;
+}
+
+.notice-tools {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 2px;
+}
+
+@media (max-width: 520px) {
+  .notice-toolbar {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .notice-tools {
+    flex-wrap: wrap;
+  }
 }
 
 .notice-list {
@@ -466,5 +371,11 @@ async function copyOne(n: AppNotification) {
   color: var(--el-text-color-regular);
   user-select: all;
   word-break: break-all;
+}
+
+.notice-footer {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
 }
 </style>

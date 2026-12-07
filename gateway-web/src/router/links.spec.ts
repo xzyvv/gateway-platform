@@ -17,6 +17,7 @@ import {
   packetCaptureLink,
   pointsLink,
   protocolConvertLink,
+  readActionQuery,
   statsReportLink,
   withObjectSession,
 } from './links'
@@ -40,6 +41,8 @@ describe('核心链接构造器', () => {
     expect(resolveQuery(deviceBatchImportLink()).query).toMatchObject({ tab: 'batch-import' })
     expect(resolveQuery(pointsLink({ device: 'd 1', bus: 'b/1' })).query).toMatchObject({
       tab: 'points', device: 'd 1', bus: 'b/1',
+      // 页面筛选键与会话键分离：点位清单的设备选择读 fdevice
+      fdevice: 'd 1',
     })
   })
 
@@ -55,7 +58,11 @@ describe('核心链接构造器', () => {
 
     const packet = resolveQuery(packetCaptureLink(session))
     expect(packet.path).toBe('/acquisition/console')
-    expect(packet.query).toMatchObject({ tab: 'packet-capture', bus: 'bus1' })
+    expect(packet.query).toMatchObject({
+      tab: 'packet', sub: 'packet-capture', bus: 'bus1',
+      // 抓包页按总线/设备过滤读筛选键
+      fbus: 'bus1', fdevice: 'dev1',
+    })
   })
 
   it('日志、协议转换、统计报告和配置向导使用登记的子目标', () => {
@@ -92,5 +99,23 @@ describe('核心链接构造器', () => {
       [QUERY_KEYS.device]: 'explicit',
     }), { device: 'session', point: 'p1' })
     expect(merged).toMatchObject({ query: { device: 'explicit', point: 'p1' } })
+  })
+})
+
+describe('readActionQuery — 深链动作白名单', () => {
+  it('只认已登记的深链动作，其余取值一律忽略', () => {
+    // 现场风险：审计页曾把 action 当筛选值写进 URL，别页读到就会「打开列表自动弹编辑」。
+    expect(readActionQuery({ action: ACTIONS.edit })).toBe('edit')
+    expect(readActionQuery({ action: ACTIONS.create })).toBe('create')
+    expect(readActionQuery({ action: ACTIONS.newRule })).toBe('new-rule')
+    expect(readActionQuery({ action: 'config.update' })).toBeUndefined()
+    expect(readActionQuery({ action: '' })).toBeUndefined()
+    expect(readActionQuery({})).toBeUndefined()
+  })
+
+  it('多值与数组形态取首个并同样走白名单', () => {
+    expect(readActionQuery({ action: ['edit', 'create'] })).toBe('edit')
+    expect(readActionQuery({ action: ['config.update'] })).toBeUndefined()
+    expect(readActionQuery({ action: null })).toBeUndefined()
   })
 })

@@ -1,12 +1,15 @@
 import { describe, it, expect } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
-import { nextTick } from 'vue'
-import { ElButton, ElSelect } from 'element-plus'
+import { nextTick, reactive, ref } from 'vue'
+import { ElButton } from 'element-plus'
+import { routerKey } from 'vue-router'
 import WizardStepPoints from './WizardStepPoints.vue'
 import PointBatchEditDrawer from '@/views/points/batchEdit/PointBatchEditDrawer.vue'
+import PointsFormBody from '@/views/points/dialogs/PointsFormBody.vue'
 import DataTable from '@/components/DataTable.vue'
+import { pointFormContextKey } from '@/views/points/pointFormContext'
 import type { BusConfig, PointConfig } from '@/api/types'
-import type { ManualPointForm } from './types'
+import type { PointForm } from '@/composables/devices/usePoints'
 
 const modbus = { port_name: 'COM1', protocol: 'modbus_rtu', baud_rate: 9600 } as BusConfig
 const savedPoint = {
@@ -23,10 +26,66 @@ interface PointProps {
   deviceAddress: string | undefined
   points: PointConfig[]
   loadingPoints: boolean
-  addingPoint: boolean
+  submitting: boolean
   canAddPoint: boolean
   deviceId?: string
-  manual: ManualPointForm
+}
+
+/** 表单上下文：与向导主组件 provide 的字段一致（表单体只依赖这些） */
+function provideContext() {
+  const pointForm = reactive<PointForm>({
+    id: '',
+    name: '',
+    bus: 'COM1',
+    protocol: 'modbus',
+    address: '',
+    data_id: null,
+    slave_id: 1,
+    address_num: 0,
+    interval: 1,
+    writable: false,
+    write_min: null,
+    write_max: null,
+    unit: '',
+    scale: 1,
+    offset: 0,
+    ct_ratio: null,
+    pt_ratio: null,
+    function_code: 3,
+    data_type: '',
+    byte_order: '',
+    register_count: null,
+    formula: '',
+    deadband: 0,
+    on_change: false,
+    alarm_high: undefined,
+    alarm_low: undefined,
+    aggregation_fn: '',
+    aggregation_window: 60,
+  })
+  return {
+    pointForm,
+    pointRules: {},
+    pointFormRef: ref(),
+    formMode: ref<'create' | 'edit'>('create'),
+    submitting: ref(false),
+    showForm: ref(true),
+    currentDeviceName: ref('电表 A'),
+    formDeviceName: ref('电表 A'),
+    formDeviceId: ref('dev1'),
+    currentBusVariant: ref<string | null | undefined>(undefined),
+    northInterval: ref(60),
+    protocolLabel: {} as Record<string, string>,
+    formGuard: {
+      beforeClose: (done: () => void) => done(),
+      close: async () => {},
+      confirmClose: async () => true,
+      isDirty: () => false,
+      markClean: () => {},
+    },
+    submitPoint: async () => null,
+    resetForm: () => {},
+  }
 }
 
 function mountStep(overrides: Partial<PointProps> = {}) {
@@ -37,18 +96,24 @@ function mountStep(overrides: Partial<PointProps> = {}) {
       deviceAddress: '3',
       points: [savedPoint],
       loadingPoints: false,
-      addingPoint: false,
+      submitting: false,
       canAddPoint: true,
       deviceId: 'dev1',
-      manual: { name: '', address: '', dataId: '', dataType: 'i16' },
       ...overrides,
+    },
+    global: {
+      provide: {
+        [pointFormContextKey as symbol]: provideContext(),
+        // 表单体的「去修改总线」深链需要 router：这里只提供 push 桩
+        [routerKey as symbol]: { push: () => {} },
+      },
     },
   })
 }
 
-function addButton(wrapper: VueWrapper) {
-  const target = wrapper.findAll('button').find((item) => item.text().trim() === '添加点位')
-  expect(target, '应存在添加点位按钮').toBeTruthy()
+function createButton(wrapper: VueWrapper) {
+  const target = wrapper.findAll('button').find((item) => item.text().trim() === '创建点位')
+  expect(target, '应存在创建点位按钮').toBeTruthy()
   return target!
 }
 
@@ -63,8 +128,8 @@ describe('WizardStepPoints.vue', () => {
     const wrapper = mountStep({ loadingPoints: true })
     expect(wrapper.text()).toContain('正在加载该设备的点位…')
     expect(wrapper.findComponent(DataTable).exists()).toBe(false)
-    expect(wrapper.find('.point-form').exists()).toBe(false)
-    expect(wrapper.findAll('button').filter((item) => item.text().includes('添加点位'))).toHaveLength(0)
+    expect(wrapper.findComponent(PointsFormBody).exists()).toBe(false)
+    expect(wrapper.findAll('button').filter((item) => item.text().includes('创建点位'))).toHaveLength(0)
   })
 
   it('已有点位展示名称、地址、类型和周期，同时回显设备与总线', async () => {
@@ -81,31 +146,33 @@ describe('WizardStepPoints.vue', () => {
     expect(tableProps.data).toEqual([savedPoint])
   })
 
-  it('空点位时保留 Modbus 补录表单，添加按钮可用', () => {
+  it('空点位时提示至少建一个点位，并保留统一表单体与创建按钮', () => {
     // 现场风险：新设备往往没有配置点位，空列表不能把唯一补录入口一起隐藏。
     const wrapper = mountStep({ points: [] })
     expect(wrapper.findComponent(DataTable).exists()).toBe(false)
-    expect(wrapper.find('.point-form').exists()).toBe(true)
-    expect(addButton(wrapper).attributes('disabled')).toBeUndefined()
-    expect(wrapper.text()).toContain('5 位地址 = 区段首位 + 1 基序号')
+    expect(wrapper.text()).toContain('该设备还没有配置点位')
+    expect(wrapper.findComponent(PointsFormBody).exists()).toBe(true)
+    expect(createButton(wrapper).attributes('disabled')).toBeUndefined()
   })
 
-  it('补录名称、寄存器和类型写回模型，点击后上抛添加事件并防重复提交', async () => {
-    // 现场风险：地址或数据类型断链会让后端保存错误寻址，现场表现为“有点无数”。
-    const manual: ManualPointForm = { name: '', address: '', dataId: '', dataType: 'i16' }
-    const wrapper = mountStep({ points: [], manual })
-    await wrapper.get('input[placeholder="如：电压"]').setValue('电流')
-    await wrapper.get('input[placeholder="40001"]').setValue('30002')
-    wrapper.findComponent(ElSelect).vm.$emit('update:modelValue', 'u16')
-    await nextTick()
-    expect(manual).toEqual({ name: '电流', address: '30002', dataId: '', dataType: 'u16' })
+  it('单点录入复用点位页表单体，点击创建上抛事件并防重复提交', async () => {
+    // 现场风险：向导自带第二套表单会让字段与校验分叉，必须确认这里渲染的是同一个表单体。
+    const wrapper = mountStep({ points: [] })
+    expect(wrapper.findComponent(PointsFormBody).exists()).toBe(true)
+    expect(wrapper.find('input[placeholder="如: temp_01"]').exists()).toBe(true)
 
-    await addButton(wrapper).trigger('click')
+    await createButton(wrapper).trigger('click')
     expect(wrapper.emitted('add-point')).toHaveLength(1)
-    await wrapper.setProps({ addingPoint: true })
-    const componentButton = wrapper.findAllComponents(ElButton).find((item) => item.text().includes('添加点位'))!
+    await wrapper.setProps({ submitting: true })
+    const componentButton = wrapper.findAllComponents(ElButton).find((item) => item.text().includes('创建点位'))!
     expect(componentButton.props('loading')).toBe(true)
-    expect(addButton(wrapper).attributes('disabled')).toBeDefined()
+    expect(createButton(wrapper).attributes('disabled')).toBeDefined()
+  })
+
+  it('没有点位写权限时只展示已有点位，不渲染录入表单', () => {
+    const wrapper = mountStep({ canAddPoint: false })
+    expect(wrapper.text()).toContain('当前凭证没有点位写权限')
+    expect(wrapper.findComponent(PointsFormBody).exists()).toBe(false)
   })
 
   it('批量录入打开统一表格，并携带当前设备与已有点位', async () => {
@@ -119,29 +186,5 @@ describe('WizardStepPoints.vue', () => {
     expect(drawer.props('mode')).toBe('wizard')
     expect(drawer.props('selectedDevice')).toBe('dev1')
     expect(drawer.props('points')).toEqual([savedPoint])
-  })
-
-  it('DLT645 分开显示设备通信地址与 DI，DI 写入独立模型而不是 address', async () => {
-    const dlt645 = { ...modbus, protocol: 'dlt645' }
-    const manual: ManualPointForm = { name: '', address: '', dataId: '', dataType: 'u32' }
-    const wrapper = mountStep({ selectedBus: dlt645, points: [], manual, deviceAddress: '000000000001' })
-    expect(wrapper.text()).toContain('表计地址与数据标识是两个字段')
-    expect(wrapper.text()).toContain('000000000001')
-    expect(wrapper.find('.point-form').exists()).toBe(true)
-    expect(wrapper.text()).not.toContain('5 位地址 = 区段首位 + 1 基序号')
-    expect(wrapper.find('input[placeholder="按设备协议填写数据标识 / 软元件地址"]').exists()).toBe(false)
-    await wrapper.get('input[placeholder="00010000"]').setValue('00010000')
-    await addButton(wrapper).trigger('click')
-    expect(manual.dataId).toBe('00010000')
-    expect(manual.address).toBe('')
-    expect(wrapper.emitted('add-point')).toHaveLength(1)
-  })
-
-  it('CJT188-2004 显示 4 位 DI 示例，不套用 Vendor7 的 14 位规则', () => {
-    const cjt188 = { ...modbus, protocol: 'cjt188', variant: '2004' } as BusConfig
-    const manual: ManualPointForm = { name: '', address: '', dataId: '', dataType: 'f32' }
-    const wrapper = mountStep({ selectedBus: cjt188, points: [], manual })
-    expect(wrapper.find('input[placeholder="901F"]').exists()).toBe(true)
-    expect(wrapper.text()).toContain('4 位十六进制')
   })
 })

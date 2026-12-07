@@ -2,7 +2,7 @@
  * 单点（新增 / 编辑）表单上下文
  *
  * 背景：PointList.vue 原本把「点位清单」与「单点表单弹窗」写在同一个文件里，
- * 页面文件超过 500 行预算。拆分后表单体独立成 PointsFormDialog.vue，
+ * 页面文件超过 500 行预算。拆分后表单体独立成 PointsFormBody.vue（壳层由 EditSurface 提供），
  * 但表单模型（reactive 对象）、校验规则、el-form 实例引用、提交/重置回调
  * 仍然归 composable（usePoints）与页面（PointList.vue）所有——
  * 这里定义一份显式的契约，把它们交给弹窗组件使用。
@@ -39,6 +39,8 @@ export interface PointFormContext {
   currentDeviceName: Ref<string>
   /** 表单实际所属设备名：编辑跨设备行时取该行设备 */
   formDeviceName?: Ref<string>
+  /** 表单实际所属设备 ID：与 formDeviceName 同源，用于「去修改总线」深链 */
+  formDeviceId?: Ref<string>
   /** 当前总线的 CJT188 variant；undefined=配置未加载或总线未匹配，均按未知方言兼容 */
   currentBusVariant?: Ref<string | null | undefined>
   /** 北向上报周期（秒）：采集周期上界。读不到配置时弹窗退回兜底值 */

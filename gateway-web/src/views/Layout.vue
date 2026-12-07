@@ -71,8 +71,11 @@
           <!-- 全局对象会话：仅在「以某个总线/设备/点位为操作对象」的页面出现，
                显隐与字段裁剪见 layout/sessionVisibility.ts。
                只在可见路由挂载，避免全局 watcher 把 bus/device/point 写进总览等
-               无关页面的地址栏；key 用 path，跨一级路由时重建 URL 同步 watcher。 -->
-          <GlobalSessionBar v-if="sessionVisible" :key="route.fullPath.split('?')[0]" />
+               无关页面的地址栏；key 用 path，跨一级路由时重建 URL 同步 watcher。
+               设备/点位/历史/质量页的 bus/device/point 是列表筛选（空=全部），
+               这几页改挂只读条：只显示已选会话目标，不改选、不写地址栏。 -->
+          <SessionTargetReadout v-if="sessionVisible && sessionReadonly" :key="route.fullPath.split('?')[0]" />
+          <GlobalSessionBar v-else-if="sessionVisible" :key="route.fullPath.split('?')[0]" />
           <router-view v-slot="{ Component, route }">
             <transition name="fade" mode="out-in">
               <!-- 页面级错误边界：单个页面崩了只降级至此页，侧栏顶栏不受影响。
@@ -167,6 +170,7 @@ import RequestMonitor from './layout/RequestMonitor.vue'
 import PageErrorBoundary from '../components/PageErrorBoundary.vue'
 import ConnectivityBanner from '../components/ConnectivityBanner.vue'
 import GlobalSessionBar from './layout/GlobalSessionBar.vue'
+import SessionTargetReadout from './layout/SessionTargetReadout.vue'
 import { sessionBarVisibility } from './layout/sessionVisibility'
 
 const route = useRoute()
@@ -296,8 +300,10 @@ const showLicenseDialog = ref(false)
 
 // ===== 面包屑数据 =====
 const currentTitle = computed(() => (route.meta.title as string) || '')
-/** 全局会话条只在对象操作页出现；显隐规则集中在 sessionVisibility.ts */
-const sessionVisible = computed(() => sessionBarVisibility(route).show)
+/** 全局会话条只在对象操作页出现；显隐与读写模式集中在 sessionVisibility.ts */
+const sessionVisibility = computed(() => sessionBarVisibility(route))
+const sessionVisible = computed(() => sessionVisibility.value.show)
+const sessionReadonly = computed(() => sessionVisibility.value.readonly)
 // 抽屉模式下选中菜单即收起：否则 220px 抽屉会一直盖住刚打开的页面
 watch(
   () => route.fullPath,

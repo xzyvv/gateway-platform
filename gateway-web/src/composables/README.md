@@ -15,7 +15,7 @@
 | useErrorReporter | 页面级错误上报（对接 PageErrorBoundary / 路由错误处理） | 全站 |
 | useUnmountedGuard | 异步组件卸载时取消请求 / 清理定时器 | 多个列表页 / 对话框 |
 | useDialogVisible | el-dialog v-model 简化的 ref/emit 包装 | 多个对话框 |
-| useQueryState | URL query 与页面筛选态双向同步 | Realtime / History / Logs / ConfigAuditLog / PacketCapture 等 |
+| useQueryState | URL query 与页面筛选态双向同步 | Realtime / History / Logs / LogView / PacketCapture 等 |
 | useFavorites | 收藏菜单（用户偏好持久化） | Realtime / useRealtime / useStepSequences |
 | useDataTableColumns | DataTable 的列显隐过滤 / 表格无障碍名称 / 骨架屏列数 | DataTable.vue |
 | useDataTableSelection | DataTable 的勾选态（跨页保留 / 行级禁用 / 全选半选） | DataTable.vue |
@@ -136,7 +136,7 @@
   若将来出现 ≥2 个页面需要同一份设备快照，应上移至 `stores/devices.ts` 并让
   composable 委托读取，而不是各页面直接 `listDevices()`。
 - **登录会话已归 store**（DD-66）：原 `composables/system/useSessions.ts` 已上移为
-  `src/stores/sessions.ts`（`useSessionsStore`）——它跨路由 + 登录页 + 系统总览页，
+  `src/stores/loginSessions.ts`（`useLoginSessionsStore`）——它跨路由 + 登录页 + 系统总览页，
   属"需长期驻留"一类；原先它与 `stores/auth.ts` 互为静态 import，构成最后一组静态环。
 - 命名冲突时以「谁的生命周期更长」为准：跨路由 → store，随页面创建销毁 → composable。
 

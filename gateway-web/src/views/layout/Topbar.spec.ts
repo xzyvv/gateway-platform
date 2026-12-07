@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { ref, computed } from 'vue'
@@ -59,7 +59,10 @@ function setup(propsOverride: Record<string, unknown> = {}) {
   setActivePinia(createPinia())
   const router = createRouter({
     history: createMemoryHistory(),
-    routes: [{ path: '/', component: { template: '<div />' } }],
+    routes: [
+      { path: '/', component: { template: '<div />' } },
+      { path: '/system', name: 'SystemHub', component: { template: '<div />' } },
+    ],
   })
   const wrapper = mount(Topbar, {
     props: {
@@ -133,13 +136,15 @@ describe('Topbar', () => {
     expect(density.value).toBe('default')
   })
 
-  it('健康徽章渲染 clock.healthOkText，点击打开统一抽屉的运行异常页签', async () => {
-    const { wrapper } = setup()
+  it('健康徽章渲染 clock.healthOkText，点击直达「当前异常」清单', async () => {
+    const { wrapper, router } = setup()
     expect(wrapper.find('.health-badge').text()).toContain('服务在线')
     await wrapper.get('.health-open').trigger('click')
-    // 抽屉 append-to-body，直接验证页签与完整报告入口已打开。
-    expect(document.body.querySelector('.health-view')?.textContent).toContain('当前没有运行异常')
-    expect(document.body.querySelector('.health-actions')?.textContent).toContain('查看完整异常报告')
+    await flushPromises()
+    // FE-01：不再打开通知抽屉的「运行异常」分段，异常清单只有「当前异常」一个入口。
+    expect(router.currentRoute.value.name).toBe('SystemHub')
+    expect(router.currentRoute.value.query).toMatchObject({ tab: 'logs', sub: 'attention' })
+    expect(document.body.querySelector('.health-view')).toBeNull()
     wrapper.unmount()
     document.body.innerHTML = ''
   })

@@ -13,6 +13,7 @@
  * 不能拿浏览器视口宽度猜测它可以挂第三栏。
  */
 import { computed, onMounted, onUnmounted, ref, watch, type ComputedRef, type Ref } from 'vue'
+import { globalGet, globalSet } from '@/utils/storage/gatewayStorage'
 
 /** 已挂载的检查器实例数：>0 时 HubShell 展开第三栏 */
 // eslint-disable-next-line no-restricted-syntax
@@ -57,7 +58,14 @@ export function reportHubContentWidth(width: number | null): void {
 
 /** 960–1240：右侧抽屉；960 以下：普通弹窗。 */
 export const INSPECTOR_DRAWER_MIN_WIDTH = 960
-/** >1240：内容区第三栏内联；1240 整仍属于抽屉，避免边界两侧口径不一致。 */
+/**
+ * >1240：内容区第三栏内联；1240 整仍属于抽屉，避免边界两侧口径不一致。
+ *
+ * 阈值不要下调（FE-05 实测）：1366×768 + 125% 缩放的有效视口约 1093px，扣掉折叠侧栏 64px
+ * 与主内容留白 32px 后 Hub 容器约 997px。此宽度下再放 380px 第三栏，内容区只剩约 480px，
+ * 设备/点位表格必须横向滚动——这一档交给抽屉（可手动停靠）而不是内联。
+ * 要让该分辨率常驻第三栏，只能先压缩 Hub 页签导航或检查器默认宽度，属布局改造。
+ */
 export const INSPECTOR_INLINE_MIN_WIDTH = 1241
 
 export type InspectorMode = 'dialog' | 'drawer' | 'inline'
@@ -79,3 +87,44 @@ export function resolveInspectorMode(width: number | null): InspectorMode {
 export function useInspectorMode(): ComputedRef<InspectorMode> {
   return computed(() => resolveInspectorMode(hubContentWidth.value))
 }
+
+/**
+ * drawer 模式下用户可手动把检查器「停靠为第三栏」，与列表同屏对照。
+ *
+ * 断点口径不动：960–1240 仍是抽屉，只是壳层按用户选择渲染成内联第三栏。
+ * 选择记忆在本地（UI 偏好，不随网关隔离），下次进来保持上次的形态。
+ */
+const DOCK_STORAGE_KEY = 'gw-hub-inspector-docked'
+
+// eslint-disable-next-line no-restricted-syntax
+const docked = ref(readDocked())
+
+function readDocked(): boolean {
+  try {
+    return globalGet(DOCK_STORAGE_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
+export function useInspectorDock(): { docked: Ref<boolean>; toggleDock: () => void } {
+  function toggleDock(): void {
+    docked.value = !docked.value
+    try {
+      globalSet(DOCK_STORAGE_KEY, docked.value ? '1' : '0')
+    } catch {
+      // 记不住也不影响本次使用
+    }
+  }
+  return { docked, toggleDock }
+}
+
+/** 壳层实际渲染形态：drawer + 已停靠 → 按内联第三栏渲染（HubShell 写 data-inspector-mode 用） */
+export function resolveShellMode(mode: InspectorMode, isDocked: boolean): InspectorMode {
+  return mode === 'drawer' && isDocked ? 'inline' : mode
+}
+
+/** HubShell 直接消费的壳层形态（断点三态 + 停靠选择） */
+export const inspectorShellMode = computed<InspectorMode>(() =>
+  resolveShellMode(resolveInspectorMode(hubContentWidth.value), docked.value),
+)

@@ -4,12 +4,15 @@ import { mount } from '@vue/test-utils'
 import {
   reportHubContentWidth,
   resolveInspectorMode,
+  resolveShellMode,
+  useInspectorDock,
   useInspectorMode,
   inspectorHostOpen,
   INSPECTOR_DRAWER_MIN_WIDTH,
   INSPECTOR_INLINE_MIN_WIDTH,
   type InspectorMode,
 } from './useInspector'
+import { globalGet } from '@/utils/storage/gatewayStorage'
 import SideInspector from '@/views/layout/SideInspector.vue'
 
 /** 在组件 setup 里取 mode，模拟真实消费者的响应式作用域 */
@@ -68,6 +71,27 @@ describe('useInspectorMode', () => {
   it('无容器宽度（null）时强制 dialog，非 Hub 页不会因宽视口误入检查器', () => {
     reportHubContentWidth(null)
     expect(probe().value).toBe('dialog')
+  })
+})
+
+describe('检查器停靠为第三栏', () => {
+  it('只有 drawer 形态会被停靠改写，inline / dialog 不受影响', () => {
+    expect(resolveShellMode('drawer', true)).toBe('inline')
+    expect(resolveShellMode('drawer', false)).toBe('drawer')
+    expect(resolveShellMode('inline', true)).toBe('inline')
+    expect(resolveShellMode('dialog', true)).toBe('dialog')
+  })
+
+  it('停靠选择写进本地偏好，可来回切换', () => {
+    const { docked, toggleDock } = useInspectorDock()
+    const before = docked.value
+
+    toggleDock()
+    expect(docked.value).toBe(!before)
+    expect(globalGet('gw-hub-inspector-docked')).toBe(docked.value ? '1' : '0')
+
+    toggleDock()
+    expect(docked.value).toBe(before)
   })
 })
 

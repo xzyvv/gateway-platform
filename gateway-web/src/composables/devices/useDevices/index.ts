@@ -54,7 +54,8 @@ export function useDevices() {
     // actions
     loadTemplates: options.loadTemplates, loadBuses: options.loadBuses, applyTemplateProtocol: options.applyTemplateProtocol,
     loadDevices: query.loadDevices, batchCheck: connectivity.batchCheck,
-    addDevice: crud.addDevice, addDeviceWithTemplate: crud.addDeviceWithTemplate, editDevice: crud.editDevice,
+    addDevice: crud.addDevice, addDeviceWithTemplate: crud.addDeviceWithTemplate,
+    editDevice: crud.editDevice,
     resetForm: crud.resetForm, onDialogOpen: crud.onDialogOpen,
     testDeviceConn: connectivity.testDeviceConn, saveDevice: crud.saveDevice, removeDevice: crud.removeDevice,
     onDiscoverAdd: crud.onDiscoverAdd, saveDeviceField: crud.saveDeviceField,

@@ -100,6 +100,16 @@
     <el-dialog v-model="showSuggestions" title="点位建议" width="560px">
       <p class="tip">以下是根据扫描结果自动识别的连续寄存器区域，可作为点位配置参考</p>
       <DataTable :data="suggestions" :columns="suggestionColumns" row-key="id" stripe empty-text="暂无建议" />
+      <!-- 一键转配置（#21）：目标设备限定在扫描所在总线上，点位继承设备的总线/协议 -->
+      <div v-if="canWritePoint && suggestions.length" class="batch-create">
+        <el-select v-model="batchDeviceId" placeholder="选择目标设备" aria-label="目标设备" style="width: 240px" no-data-text="该总线下暂无设备，请先新建设备">
+          <el-option v-for="o in batchDeviceOptions" :key="o.value" :label="o.label" :value="o.value" />
+        </el-select>
+        <el-input-number v-model="batchInterval" :min="1" controls-position="right" aria-label="采集周期（秒）" style="width: 120px" />
+        <span class="unit">秒</span>
+        <el-button type="primary" :loading="creating" :disabled="!batchDeviceId" @click="batchCreatePoints">批量建点位</el-button>
+      </div>
+      <p v-if="canWritePoint && suggestions.length" class="tip">采集周期必填且须小于北向上报周期；点位 ID 按「设备 ID_起始地址」生成，已存在的同 ID 点位会被覆盖。</p>
     </el-dialog>
 
     <!-- 历史扫描 -->
@@ -126,10 +136,14 @@ import { computed, ref } from 'vue'
 import type { FormInstance } from 'element-plus'
 import { VideoPlay } from '@element-plus/icons-vue'
 import { useRegisterScan } from '@/composables/acquisition/useRegisterScan'
+import { usePermission } from '@/composables/auth/usePermission'
 import RegisterScanGrid from './components/RegisterScanGrid.vue'
 
 /** el-form 实例引用，供跨字段校验高亮（校验逻辑在 composable） */
 const formRef = ref<FormInstance>()
+
+const { can } = usePermission()
+const canWritePoint = computed(() => can('point.write'))
 
 const {
   capsLoaded,
@@ -148,6 +162,11 @@ const {
   suggesting,
   suggestions,
   suggestionColumns,
+  batchDeviceId,
+  batchInterval,
+  batchDeviceOptions,
+  creating,
+  batchCreatePoints,
   historyColumns,
   gridInfo,
   startScanFn,
@@ -171,4 +190,6 @@ const scanStatus = computed(() => {
 .section-card { border-radius: var(--radius-card); }
 .scan-stats { display: flex; gap: 8px; margin-top: 12px; }
 .tip { font-size: 0.8125rem; color: var(--text-secondary); margin-bottom: 12px; }
+.batch-create { display: flex; align-items: center; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
+.batch-create .unit { font-size: 0.75rem; color: var(--text-secondary); }
 </style>

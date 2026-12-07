@@ -5,13 +5,13 @@ import type { PointConfig } from '@/api/types'
  *
  # 为什么要收口
 
-新增点位有四条路径——批量导入 CSV、模板展开、批量生成、向导手工添加——每条路径
+新增点位有三条路径——批量导入 CSV、模板展开、批量生成——每条路径
 都要手写一遍「22 个可选字段各填什么」。历史上有 4 份几乎一样的字面量：
 
  * `views/devices/batchImport/pointCsv.ts`   `defaultPointConfig()`
  * `composables/devices/usePoints/state.ts`  模板展开的最小 PointConfig
  * `views/points/batchEdit/PointBatchEditDrawer.vue`  批量生成 / 粘贴新增
- * `views/system/config/wizard/usePointStep.ts`      向导手工添加
+ * `views/system/config/wizard/usePointStep.ts`      向导手工添加（已删除：向导改用 usePoints）
 
 它们本该是同一份语义，却各自漂移：模板展开那处多一个 `writable: false`（导入的点位
 默认不写入现场寄存器），向导那处干脆不传 `writable`。改一个默认值要改四个地方，
@@ -24,7 +24,7 @@ import type { PointConfig } from '@/api/types'
 
 `writable` 的默认值是 `false`：批量导入、模板展开、批量生成三条路径都是「先把点位
 建出来，人工确认后再决定能不能写」。向导路径历史上不传该字段（由后端取默认），
-已改为显式传 `false`——两处行为对齐，且后端对缺省的处理本就等价于 false。
+现已改为复用 `usePoints` 的单点表单，与本文件的默认值同源。
  */
 
 export type PointDefaultOverrides = Partial<PointConfig>

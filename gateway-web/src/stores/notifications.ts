@@ -5,6 +5,11 @@ import {
   getErrorNotificationContext,
   setErrorNotificationContext,
 } from '@/utils/error/errorHandler'
+import {
+  loadNotifications,
+  removeStoredNotifications,
+  saveNotifications,
+} from './notificationPersistence'
 
 export type NotificationType = 'success' | 'error' | 'warning' | 'info'
 
@@ -34,13 +39,13 @@ export interface AppNotification {
  * - 错误码透传（来自后端 ApiError.code）
  */
 export const useNotificationsStore = defineStore('notifications', () => {
-  const items = ref<AppNotification[]>([])
+  const items = ref<AppNotification[]>(loadNotifications())
   const MAX_ITEMS = 50
   const DEDUP_WINDOW_MS = 3000
   /** 同类弹窗的最小间隔：错误/警告最多 3s 弹一次 */
   const POPUP_MIN_INTERVAL_MS = 3000
 
-  let seq = 0
+  let seq = items.value.reduce((max, item) => Math.max(max, item.id), 0)
   /** 各类型最近一次真正弹窗的时刻，用于全局节流 */
   const lastPopupAt: Record<NotificationType, number> = {
     success: 0, error: 0, warning: 0, info: 0,
@@ -127,6 +132,7 @@ export const useNotificationsStore = defineStore('notifications', () => {
         items.value.splice(idx, 1)
         items.value.unshift(recent)
       }
+      persist()
       return recent
     }
 
@@ -149,6 +155,7 @@ export const useNotificationsStore = defineStore('notifications', () => {
     items.value.unshift(item)
     if (items.value.length > MAX_ITEMS) items.value.pop()
     linkError(item, opts.error)
+    persist()
 
     if (!opts.silent) popup(item, now)
     return item
@@ -229,14 +236,72 @@ export const useNotificationsStore = defineStore('notifications', () => {
     return push('info', message, opts)
   }
 
+  function persist(): void {
+    saveNotifications(items.value)
+  }
+
+  /**
+   * 桌面端网关配置恢复后切换命名空间。
+   * 启动早期（配置加载完成前）的内存记录属于当前这次启动，合并一次；
+   * 只同步当前网关，不在运行中反复合并其他网关的数据。
+   */
+  function syncGateway(): void {
+    const startupItems = items.value
+    const restored = loadNotifications()
+    const merged = [...restored]
+    const seen = new Map(
+      restored.map((n) => [`${n.id}:${n.timestamp}:${n.message}`, n]),
+    )
+    const usedIds = new Set(restored.map((n) => n.id))
+    let nextSeq = restored.reduce((max, item) => Math.max(max, item.id), seq)
+
+    for (const item of startupItems) {
+      const key = `${item.id}:${item.timestamp}:${item.message}`
+      const duplicate = seen.get(key)
+      if (duplicate) {
+        // 同一条启动记录可能已通过旧无前缀键迁移到当前网关；保留任一已读状态。
+        duplicate.read = duplicate.read || item.read
+        continue
+      }
+      let mergedItem = item
+      if (usedIds.has(item.id)) {
+        // 网关历史记录与本次启动记录可能都从 id=1 开始；重号会导致删除误删，
+        // 因此给保留下来的启动记录重新分配当前命名空间内的唯一 ID。
+        nextSeq += 1
+        mergedItem = { ...item, id: nextSeq }
+      } else {
+        nextSeq = Math.max(nextSeq, item.id)
+      }
+      usedIds.add(mergedItem.id)
+      seen.set(key, mergedItem)
+      merged.push(mergedItem)
+    }
+    seq = nextSeq
+    merged.sort((a, b) => b.timestamp - a.timestamp || b.id - a.id)
+    items.value = merged.slice(0, MAX_ITEMS)
+    persist()
+  }
+
   function markAllRead() {
-    items.value.forEach((n) => (n.read = true))
+    let changed = false
+    items.value.forEach((n) => {
+      if (!n.read) {
+        n.read = true
+        changed = true
+      }
+    })
+    if (changed) persist()
   }
   function clear() {
     items.value = []
+    removeStoredNotifications()
   }
   function remove(id: number) {
-    items.value = items.value.filter((n) => n.id !== id)
+    const next = items.value.filter((n) => n.id !== id)
+    if (next.length === items.value.length) return
+    items.value = next
+    if (items.value.length) persist()
+    else removeStoredNotifications()
   }
 
   return {
@@ -250,5 +315,6 @@ export const useNotificationsStore = defineStore('notifications', () => {
     markAllRead,
     clear,
     remove,
+    syncGateway,
   }
 })

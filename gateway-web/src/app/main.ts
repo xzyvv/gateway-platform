@@ -143,6 +143,8 @@ async function bootstrap() {
 
       // 配置文件缺失 / 反序列化失败时，loadGatewayConfig 内部已经返回空配置兜底
       await Promise.all([loadGatewayConfig(), migratePromise])
+      // 网关名此时才从桌面配置恢复；将启动早期通知并入该网关命名空间。
+      useNotificationsStore(pinia).syncGateway()
     }
   } catch (e) {
     // 网关配置加载失败兜底：仍然挂载应用，让 Login.vue 引导用户重新填写地址

@@ -9,7 +9,10 @@
       </el-radio-group>
       <p v-if="current?.subtitle" class="subtab-subtitle">{{ current.subtitle }}</p>
     </div>
-    <component :is="current?.component" />
+    <KeepAlive v-if="keepAlive" :max="tabs.length">
+      <component :is="current?.component" :key="current?.name" />
+    </KeepAlive>
+    <component v-else :is="current?.component" />
   </div>
 </template>
 
@@ -35,11 +38,17 @@ export interface SubTab {
   subtitle?: string
 }
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   tabs: SubTab[]
   /** 无有效 ?sub= 时打开的分段（通常为第一个） */
   fallback: string
-}>()
+  /**
+   * 分段是否缓存实例（默认不缓存，切回重新拉取）。
+   * 只给「分段本身就是会话现场」的面板开：抓包缓冲与单步队列原先由 HubShell 的
+   * keep-alive 跨页签保住，合并进同一页签后必须由本组件接住，否则一切就丢。
+   */
+  keepAlive?: boolean
+}>(), { keepAlive: false })
 
 const route = useRoute()
 const router = useRouter()

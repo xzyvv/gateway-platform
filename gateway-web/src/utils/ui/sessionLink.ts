@@ -5,7 +5,7 @@
  * 不会跟过去，用户到了目标页还得重选一遍，深链也就无法分享「带着目标」的现场。
  *
  * 约定：
- * - 只补缺，不覆盖目标页已有的同名参数（如报文编辑自带的 hex、页面自带的 bus 筛选）；
+ * - 只补缺，不覆盖目标页已有的同名参数（如报文编辑自带的 hex、页面自带的 fbus 筛选）；
  * - 空值不写入，保持 URL 干净；
  * - 保留原有 query 与 hash。
  *
@@ -29,8 +29,16 @@ export type SessionLinkParams = ObjectSessionQuery
 
 const SESSION_KEYS = [QUERY_KEYS.bus, QUERY_KEYS.device, QUERY_KEYS.point] as const
 
+/** 会话键 → 页面筛选键：目标页的筛选条件与调试目标分键存放，互不覆盖。 */
+const FILTER_KEY_BY_SESSION: Record<(typeof SESSION_KEYS)[number], string> = {
+  [QUERY_KEYS.bus]: QUERY_KEYS.fbus,
+  [QUERY_KEYS.device]: QUERY_KEYS.fdevice,
+  [QUERY_KEYS.point]: QUERY_KEYS.fpoint,
+}
+
 /** 构造带对象会话的站内链接；只补缺，不覆盖路径里已有的同名参数。
- *  extraQuery 用于 action/highlight 等页面行为参数，同样只补缺。 */
+ *  extraQuery 用于 action/highlight 等页面行为参数，同样只补缺。
+ *  同时补上页面筛选键：抓包页按总线/设备过滤、点位页按设备定位，都读筛选键。 */
 export function buildSessionLink(
   path: string,
   session: SessionLinkParams,
@@ -41,7 +49,12 @@ export function buildSessionLink(
   const params = new URLSearchParams(search)
   for (const key of SESSION_KEYS) {
     const value = session[key]?.trim()
-    if (value && !params.has(key)) params.set(key, value)
+    if (!value) continue
+    // 路径已显式带会话键：以路径为准，筛选键也不再补，避免两套值打架
+    if (params.has(key)) continue
+    params.set(key, value)
+    const filterKey = FILTER_KEY_BY_SESSION[key]
+    if (!params.has(filterKey)) params.set(filterKey, value)
   }
   for (const [key, value] of Object.entries(extraQuery)) {
     if (value && !params.has(key)) params.set(key, value)

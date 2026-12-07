@@ -10,6 +10,7 @@ import { ElButton, ElInput, ElInputNumber, ElMessage } from 'element-plus'
 const mocks = vi.hoisted(() => ({
   getConfig: vi.fn(),
   postConfig: vi.fn(),
+  validateConfigDraft: vi.fn(),
   createDevice: vi.fn(),
   scanBus: vi.fn(),
   routerPush: vi.fn(),
@@ -26,6 +27,7 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.routerPush }) }))
 vi.mock('@/api/uplink/config', () => ({
   getConfig: mocks.getConfig,
   postConfig: mocks.postConfig,
+  validateConfigDraft: mocks.validateConfigDraft,
 }))
 vi.mock('@/api/acquisition/devices', () => ({ createDevice: mocks.createDevice }))
 vi.mock('@/api/protocolTools/slaveScan', async () => {
@@ -102,6 +104,9 @@ describe('DeviceDiscovery 设备发现', () => {
       buses: [{ port_name: 'COM1', protocol: 'modbus', baud_rate: 9600, parity: 'none' }],
     })
     mocks.postConfig.mockReset().mockResolvedValue({ status: 'ok' })
+    mocks.validateConfigDraft
+      .mockReset()
+      .mockResolvedValue({ valid: true, errors: 0, warnings: 0, issues: [] })
     mocks.createDevice.mockReset().mockResolvedValue({})
     mocks.scanBus.mockReset().mockResolvedValue([])
   })

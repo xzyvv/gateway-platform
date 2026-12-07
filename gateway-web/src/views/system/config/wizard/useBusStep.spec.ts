@@ -14,6 +14,7 @@ const msg = vi.hoisted(() => ({ warning: vi.fn(), success: vi.fn(), error: vi.fn
 const showToast = vi.hoisted(() => vi.fn())
 const getConfigMock = vi.hoisted(() => vi.fn())
 const postConfigMock = vi.hoisted(() => vi.fn())
+const validateConfigDraftMock = vi.hoisted(() => vi.fn())
 
 vi.mock('element-plus', async () => {
   const actual = await vi.importActual<typeof import('element-plus')>('element-plus')
@@ -27,6 +28,7 @@ vi.mock('@/composables/core/useErrorDisplay', () => ({
 vi.mock('@/api/uplink/config', () => ({
   getConfig: (...a: unknown[]) => getConfigMock(...a),
   postConfig: (...a: unknown[]) => postConfigMock(...a),
+  validateConfigDraft: (...a: unknown[]) => validateConfigDraftMock(...a),
 }))
 
 import { useBusStep } from './useBusStep'
@@ -86,6 +88,7 @@ describe('useBusStep — 新增总线', () => {
     vi.clearAllMocks()
     getConfigMock.mockResolvedValue(cfgWith([{ port_name: 'COM1' }]))
     postConfigMock.mockResolvedValue({ status: 'ok' })
+    validateConfigDraftMock.mockResolvedValue({ valid: true, errors: 0, warnings: 0, issues: [] })
     showToast.mockClear()
   })
 
@@ -142,7 +145,17 @@ describe('useBusStep — 新增总线', () => {
     expect(addingBus.value).toBe(false)
     // 初次 loadBuses 一次 + addBus 读取一次 + addBus 内重新加载一次
     expect(getConfigMock).toHaveBeenCalledTimes(3)
-    expect(msg.success).toHaveBeenCalledWith('已新增总线 COM2')
+    expect(String(msg.success.mock.calls[0]![0])).toContain('已新增总线 COM2')
+  })
+
+  it('网络类协议缺对端地址时拦截，不写入配置', async () => {
+    const { newBus, addBus } = useBusStep()
+    newBus.value = { port_name: 'iec104_1', baud_rate: 9600, protocol: 'iec104' }
+
+    await addBus()
+
+    expect(String(msg.warning.mock.calls[0]![0])).toContain('对端地址')
+    expect(postConfigMock).not.toHaveBeenCalled()
   })
 
   it('保存失败时带出后端原因并复位状态', async () => {

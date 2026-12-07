@@ -173,7 +173,7 @@ describe('TaskDiagnosis — 设备 / 点位联动', () => {
     await btn!.trigger('click')
     expect(pushMock).toHaveBeenCalledWith({
       name: 'PointHub',
-      query: { tab: 'points', device: 'dev1' },
+      query: { tab: 'points', device: 'dev1', fdevice: 'dev1' },
     })
   })
 
@@ -329,7 +329,7 @@ describe('TaskDiagnosis — 诊断执行与结果展示', () => {
 
     expect(pushMock).toHaveBeenNthCalledWith(1, {
       name: 'ProtocolConsoleHub',
-      query: { tab: 'packet-capture', device: 'dev1', point: 'p1' },
+      query: { tab: 'packet', sub: 'packet-capture', device: 'dev1', point: 'p1', fdevice: 'dev1' },
     })
     expect(pushMock).toHaveBeenNthCalledWith(2, {
       name: 'DataPipelineHub',

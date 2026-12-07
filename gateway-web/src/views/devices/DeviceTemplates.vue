@@ -21,42 +21,29 @@
       </template>
     </DataTable>
 
-    <!-- 宽屏：模板点位多，第三栏内按行折行编辑，可与模板清单对照 -->
-    <SideInspector
-      v-if="inspectorMode !== 'dialog' && showCreate"
-      :title="editing ? '编辑设备模板' : '新建设备模板'"
-      subtitle="点位较多时可在检查器内滚动；模板保存后可用于批量创建设备"
-      @close="closeEditor"
-    >
-      <DeviceTemplateForm :form="form" @add-point="addPoint" @remove-point="removePoint" />
-      <template #footer>
-        <el-button @click="closeEditor">取消</el-button>
-        <el-button type="primary" :loading="creating" :disabled="creating" @click="save">{{ editing ? '保存' : '创建' }}</el-button>
-      </template>
-    </SideInspector>
-
-    <!-- 窄屏保留宽弹窗；关闭时清空草稿，行为与旧实现一致 -->
-    <el-dialog
-      v-if="inspectorMode === 'dialog'"
-      :close-on-click-modal="false"
+    <!-- 模板编辑：宽屏进第三栏（点位多时可滚动、与模板清单对照），窄屏用宽弹窗；
+         标题、footer、未保存守卫与关闭清草稿只写一份（见 EditSurface） -->
+    <EditSurface
       v-model="showCreate"
       :title="editing ? '编辑设备模板' : '新建设备模板'"
+      subtitle="点位较多时可在检查器内滚动；模板保存后可用于批量创建设备"
       width="1080px"
-      :before-close="createGuard.beforeClose"
-      @close="form.name = ''; form.description = ''; form.points = []"
+      :close-on-click-modal="false"
+      :guard="createGuard"
+      :on-close="clearDraft"
     >
       <DeviceTemplateForm :form="form" @add-point="addPoint" @remove-point="removePoint" />
       <template #footer>
-        <el-button @click="createGuard.close">取消</el-button>
+        <el-button @click="createGuard.close()">取消</el-button>
         <el-button type="primary" :loading="creating" :disabled="creating" @click="save">{{ editing ? '保存' : '创建' }}</el-button>
       </template>
-    </el-dialog>
+    </EditSurface>
   </div>
 </template>
 
 <script setup lang="ts">
 import { ref, reactive, onMounted, h } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import { ElButton, } from 'element-plus'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { confirmDelete } from '@/utils/ui/confirm'
@@ -69,8 +56,7 @@ import {
 } from '@/api/acquisition/templates'
 import { formatDateTime } from '@/utils/time/datetime'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
-import { useInspectorMode } from '@/composables/core/useInspector'
-import SideInspector from '@/views/layout/SideInspector.vue'
+import EditSurface from '@/components/EditSurface.vue'
 import DeviceTemplateForm from './DeviceTemplateForm.vue'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 
@@ -131,13 +117,14 @@ function emptyForm() {
 const form = reactive(emptyForm())
 
 // 模板编辑未保存修改守卫：弹窗 X/ESC 与检查器取消/关闭共用同一基线。
-const createGuard = useDialogDirtyGuard(showCreate, () => form)
-const inspectorMode = useInspectorMode()
+// scope 桥接路由级注册表：表单开着切 Hub 页签 / 跳路由同样会被拦，
+// 否则「关弹窗有确认、切走页签静默丢失」是同一个功能两种行为。
+const route = useRoute()
+const createGuard = useDialogDirtyGuard(showCreate, () => form, { scope: route.path })
 
-/** 检查器没有 el-dialog 的 @close 钩子，用户确认放弃后需显式清空草稿。 */
-async function closeEditor(): Promise<void> {
-  await createGuard.close()
-  if (!showCreate.value) Object.assign(form, emptyForm())
+/** 关闭后清空草稿：弹窗与检查器同一口径（EditSurface 在两种形态下都会回调） */
+function clearDraft(): void {
+  Object.assign(form, emptyForm())
 }
 
 function removePoint(index: number): void {

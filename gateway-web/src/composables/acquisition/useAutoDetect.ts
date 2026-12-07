@@ -13,22 +13,25 @@ import { startAutoDetect, getAutoDetectResult, stopAutoDetect, type DetectStep, 
 import { usePolledTask } from '@/composables/core/useTaskProgress'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { useDebugTargets } from '@/composables/acquisition/useDebugTargets'
-import { useProtocolCaps } from '@/composables/acquisition/useProtocolCaps'
+import { useDeviceProtocolTarget } from '@/composables/acquisition/useProtocolTarget'
 import { copyText } from '@/utils/ui/clipboard'
 
 const POLL_INTERVAL_MS = 500
 
 export function useAutoDetect() {
   // 共享调试目标（审查#5）：设备选择跨调试页保持一致，选项加载后失效值自动回退第一台
-  const { devices, deviceOptions, loading: targetsLoading, selectedDeviceId: deviceId } = useDebugTargets()
+  const { devices, deviceOptions, loading: targetsLoading, selectedDeviceId: deviceId, selectedBus } = useDebugTargets()
   // B3：能力位门控（注册表驱动）——只有声明 supports_auto_detect 的协议才允许参数探测，
   // 元数据缺失时按不支持处理，避免给出「点了必然失败」的按钮。
-  const { loaded: capsLoaded, failed: capsFailed, capsOf } = useProtocolCaps()
-  const selectedProtocol = computed(
-    () => devices.value.find((d) => d.id === deviceId.value)?.protocol ?? '',
-  )
+  // 「设备 → 协议 → 能力」的推导走共享目标选择器，与点位能力门控同一口径。
+  const {
+    protocol: selectedProtocol,
+    caps: selectedCaps,
+    capsLoaded,
+    capsFailed,
+  } = useDeviceProtocolTarget(devices, deviceId)
   const autoDetectSupported = computed(
-    () => capsOf(selectedProtocol.value)?.supports_auto_detect ?? false,
+    () => selectedCaps.value?.supports_auto_detect ?? false,
   )
   const { showToast } = useErrorDisplay()
 
@@ -99,6 +102,8 @@ export function useAutoDetect() {
     deviceOptions,
     targetsLoading,
     deviceId,
+    /** 当前调试总线：跳转配置页时带上会话，目标页不必重选 */
+    selectedBus,
     capsLoaded,
     capsFailed,
     selectedProtocol,

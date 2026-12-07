@@ -46,7 +46,7 @@ describe('debugWizardProbes — 总线探针', () => {
     const r = runBusProbe({ buses: [bus()], selectedBus: '', protocol: 'modbus-rtu' })
     expect(r.tone).toBe('warning')
     expect(r.message).toContain('尚未选中调试总线')
-    expect(r.goto?.to).toBe('/acquisition/console?tab=packet-editor')
+    expect(r.goto?.to).toBe('/acquisition/console?tab=packet&sub=packet-editor')
   })
 
   it('协议不匹配时点名两边的协议并给出去切换入口', () => {

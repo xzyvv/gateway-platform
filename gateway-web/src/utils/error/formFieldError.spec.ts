@@ -1,7 +1,8 @@
 import { describe, it, expect, vi } from 'vitest'
 import { nextTick } from 'vue'
 import type { Mock } from 'vitest'
-import { setFormFieldErrors, clearFormFieldErrors } from './formFieldError'
+import { setFormFieldErrors, clearFormFieldErrors, fieldErrorsFromError } from './formFieldError'
+import { setErrorNotificationContext } from './errorHandler'
 
 /** 单个表单项的最小桩：validateState / validateMessage / clearValidate + ARIA 所需的 $el / labelId */
 interface FieldStub {
@@ -179,6 +180,31 @@ describe('formFieldError', () => {
     const form = { clearValidate: vi.fn() } as unknown as Parameters<typeof setFormFieldErrors>[0]
     // 不抛错
     setFormFieldErrors(form, { start: 'err' })
+  })
+})
+
+describe('fieldErrorsFromError — 后端字段级拒绝', () => {
+  it('details.field 存在时映射为 prop → 消息', () => {
+    const e = new Error("点位 DI '00010000' 与 p2 冲突")
+    setErrorNotificationContext(e, { details: { field: 'data_id', conflicts: [] } })
+    expect(fieldErrorsFromError(e)).toEqual({ data_id: "点位 DI '00010000' 与 p2 冲突" })
+  })
+
+  it('没有 details / 没有 field / field 非字符串时返回空映射（不造假字段）', () => {
+    expect(fieldErrorsFromError(new Error('配额超限'))).toEqual({})
+    const noField = new Error('无写权限')
+    setErrorNotificationContext(noField, { details: { reason_code: 'x' } })
+    expect(fieldErrorsFromError(noField)).toEqual({})
+    const badField = new Error('x')
+    setErrorNotificationContext(badField, { details: { field: 42 } })
+    expect(fieldErrorsFromError(badField)).toEqual({})
+    expect(fieldErrorsFromError(null)).toEqual({})
+  })
+
+  it('错误消息为空时不产生空提示', () => {
+    const e = new Error('')
+    setErrorNotificationContext(e, { details: { field: 'data_id' } })
+    expect(fieldErrorsFromError(e)).toEqual({})
   })
 })
 

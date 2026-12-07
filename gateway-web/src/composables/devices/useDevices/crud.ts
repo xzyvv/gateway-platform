@@ -10,6 +10,12 @@ import { ElNotification, ElButton } from 'element-plus'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { confirmDelete } from '@/utils/ui/confirm'
 import { createDevice, updateDevice, deleteDevice } from '@/api/acquisition/devices'
+import { deriveDeviceId as deriveDeviceIdFromName } from '@/utils/device/deviceId'
+import {
+  clearFormFieldErrors,
+  fieldErrorsFromError,
+  setFormFieldErrors,
+} from '@/utils/error/formFieldError'
 import type { DeviceConfig } from '@/api/types'
 import type { DeviceCrudDeps, DeviceInlinePatch, DeviceSnapshot, DeviceState } from './types'
 
@@ -96,33 +102,22 @@ export function createDeviceCrud(state: DeviceState, deps: DeviceCrudDeps) {
   /**
    * 由设备名派生可读且唯一的设备 ID。
    *
-   * S2 修复：原实现 `form.name.trim().replace(/[^\w-]/g, '_')` 里的 `\w` 只含
-   * ASCII 字母数字，中文名会被整段替换成下划线（「电表1」→「__1」），
-   * 不同中文名（「电表1」「水表1」以外的任意中文名）极易撞成同一个 ID；
-   * 后端当时也不校验 ID 唯一性，于是两条设备同 ID 并存，
-   * 而删除按 id 全量匹配 → 删一台会连带删掉另一台及其全部点位。
-   *
-   * 现在：保留中文/字母/数字（`\p{L}\p{N}`），空白与符号折叠为单个下划线；
-   * 若派生结果与现有设备 ID 冲突，追加短后缀直到唯一（后端仍会兜底校验）。
+   * 实现已收敛到 `utils/device/deviceId.ts`，与「部署向导」共用同一份规则，
+   * 避免同一台设备从两个入口创建得到不同 ID（点位 ID 随之错乱）。
    */
   function deriveDeviceId(name: string): string {
-    const cleaned = name
-      .trim()
-      .replace(/[^\p{L}\p{N}_-]/gu, '_')
-      .replace(/_{2,}/g, '_')
-      .replace(/^_+|_+$/g, '')
-    const base = cleaned || 'dev'
-    const taken = new Set(devices.value.map((d) => d.id))
-    if (!taken.has(base)) return base
-    for (let i = 2; i < 1000; i += 1) {
-      const candidate = `${base}_${i}`
-      if (!taken.has(candidate)) return candidate
-    }
-    return `${base}_${Date.now()}`
+    return deriveDeviceIdFromName(name, devices.value.map((d) => d.id))
   }
+
+  /** 上一次保存失败时后端回填的字段 prop，提交前按它清掉残留红框 */
+  let lastFieldProps: string[] = []
 
   async function saveDevice(): Promise<{ id: string; bus: string; created: boolean } | null> {
     if (!formRef.value) return null
+    if (lastFieldProps.length > 0) {
+      clearFormFieldErrors(formRef.value, lastFieldProps)
+      lastFieldProps = []
+    }
     try {
       await formRef.value.validate()
     } catch {
@@ -160,6 +155,12 @@ export function createDeviceCrud(state: DeviceState, deps: DeviceCrudDeps) {
       // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示。
       // 必须带上后端原因：只写「请稍后重试」会让配额超限/无写权限这类可纠正错误无从下手
       ElMessage.errorAction(e, editing.value ? '更新设备失败' : '创建设备失败')
+      // 后端带 details.field 时把错误落到对应输入框下方，用户不必猜该改哪一项
+      const fieldErrors = fieldErrorsFromError(e)
+      if (Object.keys(fieldErrors).length > 0) {
+        setFormFieldErrors(formRef.value, fieldErrors)
+        lastFieldProps = Object.keys(fieldErrors)
+      }
       return null
     } finally {
       if (!state.isUnmounted()) state.saving.value = false
@@ -177,7 +178,9 @@ export function createDeviceCrud(state: DeviceState, deps: DeviceCrudDeps) {
     if (state.isUnmounted()) return false
     const field = Object.keys(patch)[0] ?? ''
     const fieldName = field === 'name' ? '设备名' : field
-    const payload: DeviceConfig = {
+    // interval 的 null 语义（None=用模板默认）生成的 DeviceConfig 类型未体现，
+    // 与 saveDevice 一致用断言下发；字段清单仍是显式的，不回传扩展字段。
+    const payload = {
       id: row.id,
       name: row.name,
       template: row.template,
@@ -186,9 +189,12 @@ export function createDeviceCrud(state: DeviceState, deps: DeviceCrudDeps) {
       address: row.address,
       slave_id: row.slave_id ?? null,
       address_map: row.address_map ?? null,
-      interval: row.interval || 0,
+      // interval 必须与 saveDevice 同口径：0/null 一律下发 null（= 使用模板默认周期）。
+      // 旧实现写 `row.interval || 0`，行内编辑会把空周期覆盖成 0 秒，
+      // 后端按「覆盖为 0 秒」处理 → 展开出的点位 interval=0 校验失败、采集停摆。
+      interval: row.interval || null,
       ...patch,
-    }
+    } as unknown as DeviceConfig
     try {
       await updateDevice(row.id, payload)
       if (state.isUnmounted()) return false

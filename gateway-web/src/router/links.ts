@@ -25,10 +25,29 @@ export const QUERY_KEYS = {
   tool: 'tool',
   section: 'section',
   action: 'action',
+  /**
+   * 审计日志的动作筛选键：与深链动作 `action` 拆开，否则在审计页选个筛选
+   * 就会让其它页误判为「打开编辑」。详见 docs/architecture/frontend-url-params.md。
+   */
+  auditAction: 'audit_action',
   highlight: 'highlight',
+  /**
+   * 接入工作台的一次性预填键：只由「就地建设备」入口写入，工作台挂载时读取一次。
+   * 不得改用裸 bus / device —— 那是对象会话键，由 useObjectSession 独占。
+   */
+  onboardingBus: 'onb_bus',
+  onboardingSlave: 'onb_slave',
   bus: 'bus',
   device: 'device',
   point: 'point',
+  /**
+   * 页面筛选键：页面自己的过滤条件不得占用会话裸键（bus/device/point），
+   * 否则在页面里选个筛选就会静默改写调试目标。详见
+   * docs/architecture/frontend-url-params.md。
+   */
+  fbus: 'fbus',
+  fdevice: 'fdevice',
+  fpoint: 'fpoint',
   pointId: 'point_id',
   filter: 'filter',
   level: 'level',
@@ -41,6 +60,8 @@ export const TABS = {
   history: 'history',
   dataQuality: 'data-quality',
   packetCapture: 'packet-capture',
+  /** 报文页签（捕获 / 编辑 / 单步三段合并后的页签名） */
+  packet: 'packet',
   debugWizard: 'debug-wizard',
   taskDiagnosis: 'task-diagnosis',
   busLoad: 'bus-load',
@@ -49,6 +70,7 @@ export const TABS = {
   forwardConfig: 'forward-config',
   northStatus: 'north-status',
   runtimeConfig: 'runtime-config',
+  quickSetup: 'quick-setup',
 } as const
 
 export const SUB_TABS = {
@@ -68,6 +90,7 @@ export const TOOLS = {
   uplinkTester: 'uplink-tester',
   queueTriage: 'queue-triage',
   wizard: 'wizard',
+  onboarding: 'onboarding',
 } as const
 
 export const ACTIONS = {
@@ -75,6 +98,21 @@ export const ACTIONS = {
   create: 'create',
   newRule: 'new-rule',
 } as const
+
+/** 深链动作取值白名单：不认识的取值一律忽略，避免别页写入的同名键触发动作 */
+const ACTION_VALUES: ReadonlySet<string> = new Set(Object.values(ACTIONS))
+
+/**
+ * 读取一次性深链动作（`?action=xxx`）。
+ *
+ * `action` 只承载深链动作，审计日志的动作筛选已改用 `audit_action`；这里再按白名单
+ * 校验一次，URL 里残留的旧值或别页写入的同名键都不会误触发「自动打开编辑」。
+ */
+export function readActionQuery(query: LocationQueryRaw): string | undefined {
+  const raw = query[QUERY_KEYS.action]
+  const value = Array.isArray(raw) ? raw[0] : raw
+  return typeof value === 'string' && ACTION_VALUES.has(value) ? value : undefined
+}
 
 export interface ObjectSessionQuery {
   bus?: string
@@ -117,6 +155,35 @@ export function withObjectSession(
   return { ...location, query }
 }
 
+/** 会话键 → 页面筛选键：页面筛选与会话目标必须分键，否则互相覆盖。 */
+const FILTER_KEY_BY_SESSION: Record<keyof ObjectSessionQuery, string> = {
+  bus: QUERY_KEYS.fbus,
+  device: QUERY_KEYS.fdevice,
+  point: QUERY_KEYS.fpoint,
+}
+
+/**
+ * 把会话目标同时落到目标页自己的筛选键上（只补缺）。
+ *
+ * 页面筛选键已与会话裸键分离：不显式补这一步，站内跳转虽然带着会话目标，
+ * 目标页的筛选条件却不会跟过来（抓包页要重选总线、点位页要重选设备）。
+ */
+export function withPageFilters(
+  location: RouteLocationRaw,
+  filters: ObjectSessionQuery,
+): RouteLocationRaw {
+  if (typeof location === 'string') return location
+  const query: LocationQueryRaw = { ...(location.query ?? {}) }
+  for (const [sessionKey, filterKey] of Object.entries(FILTER_KEY_BY_SESSION)) {
+    const key = sessionKey as keyof ObjectSessionQuery
+    const value = filters[key]?.trim()
+    // 链接已显式带会话键时以它为准，不再补筛选键，避免两套值打架
+    if (!value || query[key] !== undefined || query[filterKey] !== undefined) continue
+    query[filterKey] = value
+  }
+  return { ...location, query }
+}
+
 export function devicesLink(extra: LinkExtraQuery = {}): RouteLocationRaw {
   return coreLocation(ROUTE_NAMES.devices, TABS.devices, extra)
 }
@@ -129,7 +196,10 @@ export function pointsLink(
   session: ObjectSessionQuery = {},
   extra: LinkExtraQuery = {},
 ): RouteLocationRaw {
-  return withObjectSession(coreLocation(ROUTE_NAMES.points, TABS.points, extra), session)
+  const base = coreLocation(ROUTE_NAMES.points, TABS.points, extra)
+  // 点位清单的「当前设备」是页面筛选：会话设备要同时落到 fdevice，页面才会停在该设备。
+  // 先补筛选键再补会话键：筛选键只补缺，不能盖掉链接里显式写的会话键。
+  return withObjectSession(withPageFilters(base, { device: session.device }), session)
 }
 
 export function historyLink(
@@ -149,8 +219,11 @@ export function diagnosisLink(session: ObjectSessionQuery = {}): RouteLocationRa
 }
 
 export function packetCaptureLink(session: ObjectSessionQuery = {}): RouteLocationRaw {
+  // FE-13：捕获是「报文调试」页签内的分段（?tab=packet&sub=packet-capture）
+  const base = coreLocation(ROUTE_NAMES.console, TABS.packet, { [QUERY_KEYS.sub]: TABS.packetCapture })
+  // 抓包页按总线/设备过滤现场帧：筛选键与设备清单一致用 f 前缀
   return withObjectSession(
-    coreLocation(ROUTE_NAMES.console, TABS.packetCapture),
+    withPageFilters(base, { bus: session.bus, device: session.device }),
     session,
   )
 }
@@ -201,5 +274,24 @@ export function statsReportLink(): RouteLocationRaw {
 export function configWizardLink(): RouteLocationRaw {
   return coreLocation(ROUTE_NAMES.config, TABS.runtimeConfig, {
     [QUERY_KEYS.tool]: TOOLS.wizard,
+  })
+}
+
+/**
+ * 接入工作台（总线 → 设备 → 点位 一屏三段）。
+ *
+ * 与 configWizardLink 的区别：后者落在「运行参数」页内的抽屉，仅 config.write 可进；
+ * 这里指向独立的「快速接入」页签，device.write / point.write / config.write 都能进
+ * （见 canAccessConfigTab），因此可以作为设备/点位/扫描结果上的常驻入口。
+ *
+ * `tool=onboarding` 是工作台的触发键：旧 `?tab=quick-setup` 深链不带它也照样打开同一页签
+ * （HubShell 只按 tab 定位），带上它只是让「就地建设备」入口有统一、可分享的地址。
+ * 预填（总线 / 从站地址）走一次性键 onb_bus / onb_slave，不占用会话键 bus / device。
+ */
+export function onboardingLink(prefill: { bus?: string; slaveId?: number } = {}): RouteLocationRaw {
+  return coreLocation(ROUTE_NAMES.config, TABS.quickSetup, {
+    [QUERY_KEYS.tool]: TOOLS.onboarding,
+    [QUERY_KEYS.onboardingBus]: prefill.bus,
+    [QUERY_KEYS.onboardingSlave]: prefill.slaveId,
   })
 }

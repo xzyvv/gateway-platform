@@ -34,6 +34,8 @@ vi.mock('@/composables/core/useInspector', async () => {
   return {
     useInspectorMode: () => ref(inspectorMode.value),
     useInspectorPresence: () => {},
+    // 停靠开关：本 spec 只验形态切换，不验停靠记忆
+    useInspectorDock: () => ({ docked: ref(false), toggleDock: () => {} }),
   }
 })
 vi.mock('@/api/acquisition/pointsOps', () => ({

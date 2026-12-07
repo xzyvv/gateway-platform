@@ -12,6 +12,17 @@ import { FALLBACK_NORTH_INTERVAL } from './validation'
 const DEVICE_LOAD_ERROR = '无法获取设备列表'
 
 /**
+ * 点位数据范围标识：全部设备视图为 `all`，否则按设备 id。
+ *
+ * 抽成纯函数是为了让视图层也能判断「这次刷新是否换了范围」：
+ * 换范围必须清空勾选（旧的 id 在新范围里没有意义），
+ * 同范围刷新（保存单个点位后自动重拉）则应保留用户的跨页勾选。
+ */
+export function pointsScopeOf(selectedDevice: string, allDevices: boolean): string {
+  return allDevices && !selectedDevice ? 'all' : `device:${selectedDevice}`
+}
+
+/**
  * 点位清单的数据加载
  *
  * 负责设备列表、点位列表的拉取，以及多选变更；
@@ -92,7 +103,7 @@ export function createPointQuery(state: PointsState) {
     const seq = nextRequest()
     selection.value = []
     const wantsAll = allDevices.value && !selectedDevice.value
-    const scope = wantsAll ? 'all' : `device:${selectedDevice.value}`
+    const scope = pointsScopeOf(selectedDevice.value, allDevices.value)
     const scopeChanged = scope !== lastResponseScope
     allDevicesIncomplete.value = wantsAll ? false : null
     if (!wantsAll && !selectedDevice.value) {

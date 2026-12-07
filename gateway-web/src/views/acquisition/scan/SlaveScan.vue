@@ -55,13 +55,17 @@
         <strong>扫描结果</strong>（发现 {{ found }} 台设备<template v-if="scanning">，已扫 {{ scannedCount }} / {{ totalCount }}</template>）
       </template>
       <div class="grid" role="list" aria-label="从站扫描结果">
-        <div v-for="(r, idx) in results" :key="r.slaveId" class="cell" :class="{ on: r.responded, pending: scanning && idx >= scannedCount }" role="listitem" :aria-label="`从站 ${r.slaveId} ${r.responded ? `有响应 ${r.latencyMs}ms` : '无响应'}`" :title="r.responded ? `${r.deviceName ?? '在线 · 未识别'} ${r.latencyMs}ms` : '无响应'">
+        <div v-for="(r, idx) in results" :key="r.slaveId" class="cell" :class="{ on: r.responded, pending: scanning && idx >= scannedCount, clickable: r.responded && canWriteDevice }" :role="r.responded && canWriteDevice ? 'button' : 'listitem'" :tabindex="r.responded && canWriteDevice ? 0 : -1" :aria-label="`从站 ${r.slaveId} ${r.responded ? `有响应 ${r.latencyMs}ms` : '无响应'}`" :title="cellTitle(r)" @click="r.responded && canWriteDevice && openCreateDevice(r)" @keydown.enter.prevent="r.responded && canWriteDevice && openCreateDevice(r)" @keydown.space.prevent="r.responded && canWriteDevice && openCreateDevice(r)">
           <div class="id">{{ r.slaveId }}</div>
           <el-icon v-if="r.responded" class="ic"><CircleCheck /></el-icon>
           <el-icon v-else class="ic off"><Close /></el-icon>
         </div>
       </div>
+      <div v-if="canWriteDevice && found > 0" class="hint">点击有响应的从站，可按扫描结果（总线 + 从站地址）预填打开接入工作台并新建设备。</div>
     </el-card>
+
+    <!-- 扫描结果一键转配置：统一打开接入工作台（?tool=onboarding），把扫描到的
+         总线与从站地址作为一次性预填带过去；工作台建好设备后同屏直接配点位。 -->
 
     <!-- 从站模拟不单独占页签：它是扫描的对偶工具（找从站 vs 扮演从站），
          低频且只在无真实设备联调时使用，按需弹层打开即可。 -->
@@ -79,14 +83,16 @@
   </div>
 </template>
 <script setup lang="ts">
-import { ref, computed, onMounted, defineAsyncComponent } from 'vue'
+import { ref, computed, onDeactivated, onUnmounted, defineAsyncComponent } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { Search, CircleCheck, Close, Connection } from '@element-plus/icons-vue'
 import { scanBus, scanBusStream, canStreamScan, type SlaveScanResult } from '@/api/protocolTools'
-import { listProtocolCapabilities } from '@/api/acquisition/protocols'
-import type { ProtocolCapabilities } from '@/api/generated/ProtocolCapabilities'
 import { useDebugTargets } from '@/composables/acquisition/useDebugTargets'
+import { useBusProtocolTarget } from '@/composables/acquisition/useProtocolTarget'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
+import { usePermission } from '@/composables/auth/usePermission'
+import { onboardingLink } from '@/router/links'
 
 /** 从站模拟按需弹层：异步加载，打开才挂载，避免扫描页默认触发模拟器状态轮询 */
 const SlaveSimulator = defineAsyncComponent(() => import('../simulate/SlaveSimulator.vue'))
@@ -98,44 +104,46 @@ const { buses, selectedBus: bus } = useDebugTargets()
 // 能力门控（审查#3b）：DLT645/CJT188 等协议未实现从站扫描，按钮应禁用并提示，
 // 而非等后端返回错误。能力元数据缺失（未加载/加载失败）时同样禁用：
 // 后端仅对 Modbus 总线开放扫描，盲目放行等于给用户一个「点了必然失败」的按钮。
-const protocolCaps = ref<Record<string, ProtocolCapabilities>>({})
-const capsLoaded = ref(false)
-const capsFailed = ref(false)
-const selectedBusProtocol = computed(() =>
-  buses.value.find((b) => b.port_name === bus.value)?.protocol ?? '',
-)
-const selectedCaps = computed(() =>
-  selectedBusProtocol.value ? protocolCaps.value[selectedBusProtocol.value] ?? null : null,
-)
+// 协议与能力推导统一走共享目标选择器（元数据由 useProtocolCaps 单例提供，
+// 不再由本页自建一份 map、各打一轮 GET /api/protocols）。
+const {
+  protocol: selectedBusProtocol,
+  caps: selectedCaps,
+  capsLoaded,
+  capsFailed,
+} = useBusProtocolTarget(buses, bus)
 const scanSupported = computed(() => {
-  const caps = selectedCaps.value
   // 能力元数据未加载 / 加载失败时**不放行**：后端「从站扫描」只对 Modbus 总线开放，
   // 其余协议请求必然返回 UnsupportedProtocol。旧实现降级为保守放行，
   // 会让 BACnet 等总线出现「按钮可点但一定失败」的错觉。
-  return caps ? caps.supports_scan_slaves : false
+  return selectedCaps.value?.supports_scan_slaves ?? false
 })
 
-async function loadProtocolCaps() {
-  try {
-    const list = await listProtocolCapabilities()
-    const map: Record<string, ProtocolCapabilities> = {}
-    for (const e of list) map[e.name] = e.capabilities
-    protocolCaps.value = map
-  } catch {
-    // 能力元数据获取失败时保持为空 —— 门控按「不支持」处理（不放行），
-    // 避免用户在能力未知的情况下点了扫描才失败。
-    capsFailed.value = true
-  } finally {
-    capsLoaded.value = true
-  }
-}
-onMounted(loadProtocolCaps)
 const start = ref(1); const end = ref(20); const scanning = ref(false)
 /** 扫描失败原因（带处置建议）：常驻页面，避免失败后只剩空白结果区 */
 const scanError = ref('')
 const { message } = useErrorDisplay()
 const results = ref<SlaveScanResult[]>([])
 const found = computed(() => results.value.filter((r) => r.responded).length)
+
+// ===== 扫描结果一键转配置（#21）=====
+// 表单体、校验与提交全部复用接入工作台那一份（与设备清单同源），本页只提供
+// 扫描到的总线与从站地址作为一次性预填（onb_bus / onb_slave）。
+const router = useRouter()
+const { can } = usePermission()
+const canWriteDevice = computed(() => can('device.write'))
+
+/** 格子提示：有响应且可建设备时说明点击后果，避免「点了没反应」或「点了不知道会怎样」 */
+function cellTitle(r: SlaveScanResult): string {
+  if (!r.responded) return '无响应'
+  const base = `${r.deviceName ?? '在线 · 未识别'} ${r.latencyMs}ms`
+  return canWriteDevice.value ? `${base}（点击按此从站打开接入工作台）` : base
+}
+
+function openCreateDevice(r: SlaveScanResult): void {
+  if (!bus.value) { ElMessage.warning('请先选择总线'); return }
+  void router.push(onboardingLink({ bus: bus.value, slaveId: r.slaveId }))
+}
 // P0-2 流式进度：逐格点亮 + 「已扫 N / total」
 const scannedCount = ref(0)
 const totalCount = ref(0)
@@ -201,8 +209,14 @@ async function scan() {
     controller = null
   }
 }
+
+// 采集调试台是 KeepAlive Hub：切到别的页签只触发 onDeactivated，不会卸载。
+// 不在这里中止的话，扫描会在后台继续逐地址探测并占用总线（另一页正在调试时互相抢）。
+// 卸载时同样中止，避免组件没了还在写 results。
+onDeactivated(() => { controller?.abort() })
+onUnmounted(() => { controller?.abort() })
 </script>
 <style scoped>
-.ss{padding:16px}.section-card{margin-bottom:16px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(60px,1fr));gap:8px}.cell{height:60px;border-radius: var(--radius-table);display:flex;flex-direction:column;align-items:center;justify-content:center;border:2px solid var(--el-border-color);background:var(--el-fill-color-light);position:relative}.cell.on{border-color:var(--el-color-success);background:var(--el-color-success-light-9)}.cell.pending{opacity:.45}.id{font-weight:600}.ic{color:var(--el-color-success);position:absolute;top:2px;right:4px;font-size: 0.875rem}.ic.off{color:var(--el-text-color-secondary)}
+.ss{padding:16px}.section-card{margin-bottom:16px}.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(60px,1fr));gap:8px}.cell{height:60px;border-radius: var(--radius-table);display:flex;flex-direction:column;align-items:center;justify-content:center;border:2px solid var(--el-border-color);background:var(--el-fill-color-light);position:relative}.cell.on{border-color:var(--el-color-success);background:var(--el-color-success-light-9)}.cell.pending{opacity:.45}.cell.clickable{cursor:pointer}.cell.clickable:focus-visible{outline:2px solid var(--el-color-primary);outline-offset:2px}.id{font-weight:600}.ic{color:var(--el-color-success);position:absolute;top:2px;right:4px;font-size: 0.875rem}.ic.off{color:var(--el-text-color-secondary)}.hint{margin-top:8px;font-size:0.75rem;color:var(--el-text-color-secondary)}
 .sim-dialog :deep(.el-dialog__body){max-height:72vh;overflow:auto}
 </style>

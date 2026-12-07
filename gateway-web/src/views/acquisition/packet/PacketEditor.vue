@@ -62,6 +62,7 @@ import { isValidHex, isWriteFrame } from '@/utils/hex/hexFrame'
 import { confirmAction } from '@/utils/ui/confirm'
 import { inferParseProtocol, parseFrame, type ParseResult } from '@/utils/frameParser'
 import { useDebugTargets } from '@/composables/acquisition/useDebugTargets'
+import { useBusProtocolTarget } from '@/composables/acquisition/useProtocolTarget'
 import FrameParser from './FrameParser.vue'
 import FrameParseResult from './components/FrameParseResult.vue'
 
@@ -80,10 +81,9 @@ const inputInvalid = ref(false)
 const hexInvalid = computed(() => inputInvalid.value || !isValidHex(hex.value))
 /** 外部改写 hex（模板按钮 / 深链预填）后重置输入态，避免旧错误残留 */
 watch(hex, () => { inputInvalid.value = false })
-/** 当前总线协议：决定能否用帧解析内核展开回帧（modbus-tcp 等结构不同，不映射） */
-const busProtocol = computed(() => buses.value.find((b) => b.port_name === bus.value)?.protocol)
-/** 当前总线是否走 TCP：Modbus 配置里 TCP/RTU 都是 protocol=modbus，靠 tcp_addr 区分（DD-29） */
-const busIsTcp = computed(() => !!buses.value.find((b) => b.port_name === bus.value)?.tcp_addr)
+/** 当前总线协议与是否走 TCP：决定能否用帧解析内核展开回帧（modbus-tcp 等结构不同，不映射）。
+ *  Modbus 配置里 TCP/RTU 都是 protocol=modbus，靠 tcp_addr 区分（DD-29）；推导走共享目标选择器。 */
+const { protocol: busProtocol, isTcp: busIsTcp } = useBusProtocolTarget(buses, bus)
 /** E1：最近一次发送因总线被采集占用而失败 → 展示暂停采集入口 */
 const busBusy = ref(false)
 /** 请求模板：后端唯一定义（P3-4，前端不再硬编码副本）；拉取失败时只是没有快捷按钮 */
@@ -103,9 +103,9 @@ const failReason = computed(() => {
   return withDiagHint(label ? `${label}：${detail}` : detail)
 })
 
-// 抓包页「发送到报文编辑」通过 ?tab=packet-editor&hex=... 跳转，这里承接预填。
+// 抓包分段「发送到报文编辑」通过 ?tab=packet&sub=packet-editor&hex=... 切段，这里承接预填。
 // 用 watchEffect 而非 onMounted：Layout 的 PageErrorBoundary key=route.path，
-// query 变化不重挂组件，所以必须响应式读取 route.query.hex，
+// query 变化不重挂组件（合并进同一页签后连分段切换也不再卸载），所以必须响应式读取 route.query.hex，
 // 避免同实例下 URL 变了但 hex 不刷新。
 const route = useRoute()
 watchEffect(() => {

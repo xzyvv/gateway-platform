@@ -68,12 +68,33 @@ export function createDeviceValidation(state: DeviceState) {
     callback()
   }
 
+  /**
+   * 总线校验：必须是当前配置里真实存在的总线。
+   *
+   * 设备发现弹窗的总线是自由文本，回填后旧规则只校验 required，
+   * 于是能保存出一个指向不存在总线的设备 —— 现场表现是「配好了却永远采不到数据」，
+   * 且没有任何提示。这里把错误拦在保存前。
+   *
+   * 总线列表为空时不校验存在性：列表可能尚未加载完成或加载失败，
+   * 此时拦下保存会把「读不到总线列表」误报成「总线不存在」。
+   */
+  const validateBus: FormItemRule['validator'] = (_rule, value, callback) => {
+    const v = String(value ?? '').trim()
+    if (!v) { callback(new Error('请选择总线')); return }
+    const buses = state.buses.value
+    if (buses.length === 0) { callback(); return }
+    if (!buses.some((b) => b.port_name === v)) {
+      callback(new Error(`总线「${v}」不存在，请在下拉中选择已有总线或就地新建`)); return
+    }
+    callback()
+  }
+
   const rules: FormRules = {
     name: [{ required: true, message: '请输入设备名', trigger: 'blur' }],
     // S3: 模板必填。原规则缺这一条 → 用户漏填时保存必失败「template 不能为空」，
     // 且输入框没有红星，看不出这是必填项。
     template: [{ required: true, message: '请选择设备模板', trigger: 'change' }],
-    bus: [{ required: true, message: '请输入总线', trigger: 'blur' }],
+    bus: [{ validator: validateBus, trigger: 'change' }],
     protocol: [{ required: true, message: '请选择协议', trigger: 'change' }],
     address: [
       { required: true, message: '请输入地址', trigger: 'blur' },

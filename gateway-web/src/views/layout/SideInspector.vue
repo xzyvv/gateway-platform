@@ -6,6 +6,15 @@
           <h3 class="side-inspector-title">{{ title }}</h3>
           <p v-if="subtitle" class="side-inspector-subtitle">{{ subtitle }}</p>
         </div>
+        <!-- drawer 形态才需要选：停靠成第三栏与列表同屏对照，或退回覆盖式抽屉 -->
+        <el-button
+          v-if="mode === 'drawer'"
+          class="side-inspector-dock"
+          text
+          :aria-label="docked ? '恢复为右侧抽屉' : '停靠为第三栏'"
+          :title="docked ? '恢复为右侧抽屉' : '停靠为第三栏，与列表同屏对照'"
+          @click="toggleDock"
+        >{{ docked ? '抽屉' : '停靠' }}</el-button>
         <el-button
           class="side-inspector-close"
           text
@@ -37,7 +46,7 @@
  */
 import { computed, ref } from 'vue'
 import { Close } from '@element-plus/icons-vue'
-import { useInspectorPresence } from '@/composables/core/useInspector'
+import { useInspectorDock, useInspectorMode, useInspectorPresence } from '@/composables/core/useInspector'
 
 defineProps<{
   title: string
@@ -52,6 +61,10 @@ const target = ref<HTMLElement | null>(
 )
 
 useInspectorPresence(computed(() => target.value !== null))
+
+/** drawer 形态下的「停靠为第三栏」开关；选择会被记住（见 useInspectorDock） */
+const mode = useInspectorMode()
+const { docked, toggleDock } = useInspectorDock()
 </script>
 
 <style scoped>
@@ -88,6 +101,10 @@ useInspectorPresence(computed(() => target.value !== null))
 .side-inspector-close {
   flex: none;
   margin: -4px -4px 0 0;
+}
+.side-inspector-dock {
+  flex: none;
+  margin: -4px 0 0 auto;
 }
 .side-inspector-body {
   flex: 1;

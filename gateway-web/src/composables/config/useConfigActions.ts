@@ -23,7 +23,7 @@ import {
 import { useConfigJson } from './useConfigJson'
 import { scopedGet, scopedSet, scopedRemove } from '@/utils/storage/gatewayStorage'
 import { useWebhook } from '@/composables/uplink/useWebhook'
-import { protocolDefaultTimeoutMs } from '@/composables/devices/protocolMeta'
+import { buildQuickBus } from '@/composables/devices/useDevices/options'
 import { useRoute } from 'vue-router'
 import { triggerDownload } from '@/utils/csv/exportCsv'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
@@ -157,28 +157,8 @@ export function useConfigActions() {
     while (used.has(nextIdx)) nextIdx++
     const portName = `/dev/ttyUSB${nextIdx}`
 
-    // 字段补全后端 serde/Default 默认值（channel_capacity 运行时 None 即按 128 处理）
-    config.buses.push({
-      port_name: portName,
-      baud_rate: 9600,
-      parity: 'none',
-      data_bits: 8,
-      stop_bits: 1,
-      timeout_ms: protocolDefaultTimeoutMs('modbus'),
-      protocol: 'modbus',
-      retry_count: 2,
-      retry_delay_ms: 200,
-      de_pin: null,
-      modbus_mode: 'rtu',
-      dlt645_version: '2007',
-      variant: null,
-      asdu_addr_len: null,
-      opcua: null,
-      tcp_addr: null,
-      tcp_concurrent: null,
-      channel_capacity: 128,
-      reconnect_backoff: { seconds: [1, 2, 5, 10, 30], jitter_ratio: 0.2 },
-    })
+    // 字段补全与就地新建总线共用 buildQuickBus（FE-06 单一默认值来源）
+    config.buses.push(buildQuickBus({ port_name: portName, baud_rate: 9600, protocol: 'modbus' }))
   }
 
   function removeBus(index: number) {

@@ -1,10 +1,17 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
-import { nextTick, computed, ref } from 'vue'
+import { nextTick } from 'vue'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import NotificationCenter from './NotificationCenter.vue'
 import { useNotificationsStore } from '@/stores/notifications'
-import type { useLayoutClock } from '@/composables/layout/useLayoutClock'
+import { copyText } from '@/utils/ui/clipboard'
+import { triggerDownload } from '@/utils/csv/exportCsv'
+
+vi.mock('@/utils/ui/clipboard', () => ({ copyText: vi.fn(async () => true) }))
+vi.mock('@/utils/csv/exportCsv', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@/utils/csv/exportCsv')>()
+  return { ...actual, triggerDownload: vi.fn() }
+})
 
 /**
  * 通知中心的行为契约：
@@ -14,20 +21,11 @@ import type { useLayoutClock } from '@/composables/layout/useLayoutClock'
  * 注意：抽屉开了 append-to-body（顶栏 backdrop-filter 会让 fixed 抽屉被
  * 困在 60px 顶栏里），所以抽屉内容 teleport 到 document.body —— 断言要走
  * body 查询，不能再用 wrapper.find。
+ *
+ * FE-01：原「运行异常」分段已删除（与「系统 › 日志与审计 › 当前异常」同源），
+ * 这里必须锁住「不再渲染该分段、只留一个直达入口」，防止回潮。
  */
-function clockStub(overrides: Record<string, unknown> = {}) {
-  return {
-    gatewayUnreachable: computed(() => false),
-    healthOk: ref<boolean | null>(true),
-    healthOkText: computed(() => '服务在线'),
-    degradedComponents: computed(() => [] as string[]),
-    anomalyCount: computed(() => 0),
-    queueLen: computed(() => null as number | null),
-    ...overrides,
-  } as unknown as ReturnType<typeof useLayoutClock>
-}
-
-async function mountCenter(clock?: ReturnType<typeof useLayoutClock>) {
+async function mountCenter() {
   const router = createRouter({
     history: createMemoryHistory(),
     routes: [
@@ -39,20 +37,15 @@ async function mountCenter(clock?: ReturnType<typeof useLayoutClock>) {
   await router.isReady()
   const wrapper = mount(NotificationCenter, {
     attachTo: document.body,
-    props: clock ? { clock } : {},
     global: { plugins: [router] },
   })
   return { wrapper, router }
 }
 
-async function openHealth(wrapper: ReturnType<typeof mount>) {
-  ;(wrapper.vm as unknown as { open: (view: 'health') => void }).open('health')
-  await nextTick()
-  await flushPromises()
-}
-
 describe('NotificationCenter', () => {
   beforeEach(() => {
+    localStorage.clear()
+    vi.clearAllMocks()
     document.body.innerHTML = ''
   })
 
@@ -83,21 +76,14 @@ describe('NotificationCenter', () => {
     wrapper.unmount()
   })
 
-  it('运行异常视图复用健康数据，队列只补一条且保留完整报告深链', async () => {
-    const clock = clockStub({
-      healthOk: ref(false),
-      healthOkText: computed(() => '2 项异常'),
-      degradedComponents: computed(() => ['MQTT 客户端：不可用']),
-      anomalyCount: computed(() => 2),
-      queueLen: computed(() => 18),
-    })
-    const { wrapper, router } = await mountCenter(clock)
-    await openHealth(wrapper)
+  it('不再渲染「运行异常」分段，只保留直达当前异常的入口', async () => {
+    const { wrapper, router } = await mountCenter()
+    await wrapper.get('.icon-btn').trigger('click')
+    await nextTick()
+    await flushPromises()
 
-    const view = document.body.querySelector('.health-view')
-    expect(view?.textContent).toContain('MQTT 客户端：不可用')
-    expect(view?.textContent).toContain('上行队列积压：18 条')
-    expect(view?.querySelectorAll('.health-issue')).toHaveLength(2)
+    expect(document.body.querySelector('.health-view')).toBeNull()
+    expect(document.body.querySelector('.notice-tabs')).toBeNull()
 
     const report = Array.from(document.body.querySelectorAll('button')).find(
       (button) => button.textContent?.trim() === '查看完整异常报告',
@@ -110,26 +96,41 @@ describe('NotificationCenter', () => {
     wrapper.unmount()
   })
 
-  it('健康结果尚未返回时显示检测未知，不误报“当前没有异常”', async () => {
-    const clock = clockStub({ healthOk: ref(null), healthOkText: computed(() => '检测中...') })
-    const { wrapper } = await mountCenter(clock)
-    await openHealth(wrapper)
-    const view = document.body.querySelector('.health-view')
-    expect(view?.textContent).toContain('尚未取得健康检查结果')
-    expect(view?.textContent).not.toContain('当前没有运行异常')
-    wrapper.unmount()
-  })
-
-  it('网关失联时给出恢复操作位置，不展示“无异常”空态', async () => {
-    const clock = clockStub({
-      gatewayUnreachable: computed(() => true),
-      healthOk: ref(false),
-      healthOkText: computed(() => '失联'),
+  it('复制全部与导出 JSON 使用脱敏内容，刷新恢复的通知也可直接取证', async () => {
+    window.history.replaceState({}, '', '/system?token=secret')
+    const store = useNotificationsStore()
+    store.error('token=do-not-export', {
+      silent: true,
+      traceId: 'trace-1',
     })
-    const { wrapper } = await mountCenter(clock)
-    await openHealth(wrapper)
-    expect(document.body.querySelector('.health-view')?.textContent).toContain('网关当前失联')
-    expect(document.body.querySelector('.health-view')?.textContent).not.toContain('当前没有运行异常')
+
+    const { wrapper } = await mountCenter()
+    await wrapper.get('.icon-btn').trigger('click')
+    await nextTick()
+    await flushPromises()
+
+    const copyAll = document.body.querySelector('button[aria-label="复制全部通知"]') as HTMLButtonElement
+    copyAll.click()
+    await flushPromises()
+    expect(copyText).toHaveBeenCalledTimes(1)
+    const copied = vi.mocked(copyText).mock.calls[0]![0]
+    expect(copied).toContain('token=***')
+    expect(copied).not.toContain('do-not-export')
+
+    const exportJson = document.body.querySelector('button[aria-label="导出通知 JSON"]') as HTMLButtonElement
+    exportJson.click()
+    await nextTick()
+    expect(triggerDownload).toHaveBeenCalledTimes(1)
+    const [blob, filename] = vi.mocked(triggerDownload).mock.calls[0]!
+    expect(filename).toMatch(/^gateway-notifications-.*\.json$/)
+    const payload = JSON.parse(await blob.text())
+    expect(payload.schema).toBe('gateway-notifications/v1')
+    expect(payload.items[0]).toMatchObject({
+      traceId: 'trace-1',
+      from: '/system?token=***',
+    })
+    expect(JSON.stringify(payload)).not.toContain('do-not-export')
+
     wrapper.unmount()
   })
 
@@ -152,6 +153,11 @@ describe('NotificationCenter', () => {
 
     expect(store.items).toHaveLength(0)
     expect(document.body.querySelector('.notice-item')).toBeNull()
+    const copyAll = document.body.querySelector('button[aria-label="复制全部通知"]') as HTMLButtonElement
+    const exportJson = document.body.querySelector('button[aria-label="导出通知 JSON"]') as HTMLButtonElement
+    expect(copyAll.disabled).toBe(true)
+    expect(exportJson.disabled).toBe(true)
+    expect(clearBtn!.disabled).toBe(true)
     wrapper.unmount()
   })
 })

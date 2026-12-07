@@ -76,6 +76,17 @@ ESLint 规则会 warn 新增的模块级 ref，防止无意中引入新的全局
 
 > 后续如需 DevTools 追踪或 SSR 兼容，可逐步迁移到 Pinia store。
 
+### 已评估不做：`usePoints` 不收敛为共享实例
+
+`usePoints()` 有 4 个宿主：`PointList.vue`、`PointCreateInspector.vue`（仅被 `ModbusAddressMap` 使用）、
+`DevicePointsFollowup.vue`（仅在 `DeviceList` 内 `v-if`）、`Wizard.vue`。它们分属不同路由，
+**任意两个都不会同时挂载**，因此「各页各拉一次设备/点位列表」不是并发重复请求，共享实例省不下并发开销。
+
+而 `usePoints` 内部依赖 `onMounted(query.loadDevices)`、`useUnmountedGuard()`（首个宿主卸载后
+`isUnmounted()` 恒真，后续加载会被静默丢弃）、`useRequestGuard()`，以及每页各自的 `selectedDevice` /
+表单草稿 / 脏守卫。改成模块级单例必须重写这套生命周期归属，代价是跨页状态泄漏：
+刚建的设备在点位页看不到、上一页钉死的选中设备被带过来。结论：保持每宿主一份实例，不做收敛。
+
 ## 反模式（避免）
 
 - ❌ 在 composable 中管理应该全局共享的状态（如 token）

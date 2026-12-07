@@ -19,6 +19,8 @@ export interface DeviceFormContext {
   templates: Ref<DeviceTemplate[]>
   templatesLoading: Ref<boolean>
   templateLoadError: Ref<string>
+  /** 就地新增模板成功后重新拉取选项 */
+  reloadTemplates: () => Promise<void>
   busSelectOptions: Ref<BusOption[]>
   busesLoading: Ref<boolean>
   busLoadError: Ref<string>

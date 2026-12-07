@@ -16,6 +16,7 @@ vi.mock('@/composables/acquisition/useDebugTargets', () => ({
     deviceOptions: ref([{ label: '1号表 (dev_1)', value: 'dev_1' }]),
     loading: ref(false),
     selectedDeviceId: ref('dev_1'),
+    selectedBus: ref('/dev/ttyUSB0'),
   }),
 }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: vi.fn() }) }))

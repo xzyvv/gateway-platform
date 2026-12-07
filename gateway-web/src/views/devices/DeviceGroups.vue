@@ -62,19 +62,14 @@
       </div>
     </div>
 
-    <!-- 新建/编辑分组 -->
-    <el-dialog
-      :close-on-click-modal="false"
+    <!-- 新建/编辑分组：宽屏进右侧检查器，窄屏/非 Hub 用弹窗；标题、footer 与守卫只写一份 -->
+    <EditSurface
       v-model="showCreate"
       :title="isEdit ? '编辑分组' : '新建分组'"
       width="480px"
-      :before-close="createGuard.beforeClose"
-      @close="
-        isEdit = false;
-        form.name = '';
-        form.description = '';
-        form.color = CHART_PRIMARY
-      "
+      :close-on-click-modal="false"
+      :guard="createGuard"
+      :on-close="resetGroupForm"
     >
       <el-form label-width="80px">
         <el-form-item label="名称"
@@ -105,10 +100,15 @@
         <el-button @click="createGuard.close()">取消</el-button>
         <el-button type="primary" :loading="saving" :disabled="saving" @click="save">保存</el-button>
       </template>
-    </el-dialog>
+    </EditSurface>
 
-    <!-- 为分组选择设备 -->
-    <el-dialog v-model="showManage" title="为分组选择设备" width="560px" :before-close="manageGuard.beforeClose">
+    <!-- 为分组选择设备：同上一处，成员勾选同样走统一编辑壳 -->
+    <EditSurface
+      v-model="showManage"
+      title="为分组选择设备"
+      width="560px"
+      :guard="manageGuard"
+    >
       <p class="tip">请选择要加入到"{{ currentGroup?.name }}"的设备</p>
       <el-alert
         v-if="devicesError"
@@ -163,7 +163,7 @@
           @click="saveDevices"
         >保存</el-button>
       </template>
-    </el-dialog>
+    </EditSurface>
   </div>
 </template>
 
@@ -173,6 +173,7 @@ import { useRoute } from 'vue-router'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { confirmDelete } from '@/utils/ui/confirm'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
+import EditSurface from '@/components/EditSurface.vue'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { Plus, Refresh, Cpu } from '@element-plus/icons-vue'
 import {
@@ -272,6 +273,14 @@ function create() {
   isEdit.value = false
   Object.assign(form, { name: '', description: '', color: CHART_PRIMARY })
   showCreate.value = true
+}
+
+/** 关闭编辑面后复位：否则下次点「新建分组」会带着上一次编辑的残留值与编辑态 */
+function resetGroupForm() {
+  isEdit.value = false
+  form.name = ''
+  form.description = ''
+  form.color = CHART_PRIMARY
 }
 
 async function save() {

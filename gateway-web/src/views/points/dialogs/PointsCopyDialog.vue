@@ -1,5 +1,12 @@
 <template>
-  <el-dialog v-model="visible" title="复制点位到其他设备" width="560px" @close="onCopyDialogClose" :before-close="copyGuard.beforeClose">
+  <!-- 复制点位编辑面：宽屏进右侧检查器，窄屏/非 Hub 用弹窗；标题、footer 与守卫只写一份 -->
+  <EditSurface
+    v-model="visible"
+    title="复制点位到其他设备"
+    width="560px"
+    :guard="copyGuard"
+    :on-close="onCopyDialogClose"
+  >
     <el-form label-width="100px">
       <el-form-item label="源设备">
         <el-select v-model="copySource" placeholder="选择源设备" style="width: 100%">
@@ -27,7 +34,7 @@
         开始复制
       </el-button>
     </template>
-  </el-dialog>
+  </EditSurface>
 </template>
 
 <script setup lang="ts">
@@ -40,6 +47,7 @@ import { runConcurrent } from '@/utils/config/concurrency'
 import { useDialogVisible } from '@/composables/core/useDialogVisible'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
+import EditSurface from '@/components/EditSurface.vue'
 
 const props = defineProps<{
   modelValue: boolean

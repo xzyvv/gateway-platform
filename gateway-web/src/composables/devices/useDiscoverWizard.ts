@@ -2,8 +2,9 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
-import { getConfig, postConfig } from '@/api/uplink/config'
-import { protocolType, protocolDefaultTimeoutMs } from './protocolMeta'
+import { getConfig } from '@/api/uplink/config'
+import { protocolType } from './protocolMeta'
+import { useQuickBusCreate } from './useDevices/quickBus'
 import { createDevice } from '@/api/acquisition/devices'
 import { scanBus, respondedSlaves } from '@/api/protocolTools/slaveScan'
 import type { SlaveScanResult } from '@/api/protocolTools/types'
@@ -78,56 +79,22 @@ export function useDiscoverWizard() {
 
   // ===== P2c: 向导内就地新增总线 =====
   // 原实现无总线时把用户踢到「系统设置 → 运行参数」填 6 个字段再自己走回来，
-  // 上下文切换成本高、容易走丢。这里提供最小可用的三字段（端口/波特率/协议）快速建档，
-  // 其余串口参数按工业默认值填充，需要精调再去运行参数页修改。
-  const quickAdding = ref(false)
-  const quickBus = ref({ port_name: '', baud_rate: 9600, protocol: 'modbus' })
+  // 上下文切换成本高、容易走丢。表单、校验与写入统一走 useQuickBusCreate（FE-06），
+  // 本文件只负责建档后刷新总线列表；写回失败时仍指向运行参数页手动新增。
+  const {
+    addingBus: quickAdding,
+    quickBus,
+    patchQuickBus,
+    submitQuickBus,
+  } = useQuickBusCreate(() => buses.value.map((b) => b.port_name), {
+    failureHint: '请到「系统设置 → 运行参数」手动新增',
+  })
 
   async function quickAddBus(): Promise<boolean> {
-    const port = quickBus.value.port_name.trim()
-    if (!port) {
-      ElMessage.warning('请先选择或输入串口端口')
-      return false
-    }
-    if (buses.value.some((b) => b.port_name === port)) {
-      ElMessage.warning(`端口 ${port} 已存在，请直接在上方选择该总线`)
-      return false
-    }
-    quickAdding.value = true
-    try {
-      const cfg = await getConfig()
-      const list: BusConfig[] = Array.isArray(cfg.buses) ? [...cfg.buses] : []
-      list.push({
-        port_name: port,
-        baud_rate: quickBus.value.baud_rate,
-        parity: 'none',
-        data_bits: 8,
-        stop_bits: 1,
-        timeout_ms: protocolDefaultTimeoutMs(quickBus.value.protocol),
-        protocol: quickBus.value.protocol,
-        retry_count: 2,
-        retry_delay_ms: 200,
-        de_pin: null,
-        modbus_mode: 'rtu',
-        dlt645_version: '2007',
-        variant: null,
-        asdu_addr_len: null,
-        opcua: null,
-        tcp_addr: null,
-        tcp_concurrent: null,
-        channel_capacity: 128,
-        reconnect_backoff: { seconds: [1, 2, 5, 10, 30], jitter_ratio: 0.2 },
-      } as BusConfig)
-      await postConfig({ ...cfg, buses: list })
-      ElMessage.success(`已新增总线 ${port}（其余参数为默认值，可在运行参数页精调）`)
-      await loadBuses()
-      return true
-    } catch (e) {
-      ElMessage.errorAction(e, '新增总线失败', '请到「系统设置 → 运行参数」手动新增')
-      return false
-    } finally {
-      quickAdding.value = false
-    }
+    const port = await submitQuickBus()
+    if (!port) return false
+    await loadBuses()
+    return true
   }
 
   async function doScan() {
@@ -218,7 +185,7 @@ export function useDiscoverWizard() {
     step, scanning, importing, importDone, importedCount,
     busTable, selectedBus, scanForm, scanResult,
     foundDevices, selectedDevices, busNames,
-    quickAdding, quickBus,
+    quickAdding, quickBus, patchQuickBus,
     // computed
     scanCount,
     // helpers

@@ -17,37 +17,14 @@
       @empty-action="openCreate"
     />
 
-    <!-- 宽屏：枚举映射与本地试跑需要对照规则列表，放第三栏常驻编辑 -->
-    <SideInspector
-      v-if="inspectorMode !== 'dialog' && showForm"
-      :title="isEdit ? '编辑转换规则' : '新建转换规则'"
-      subtitle="保存前可在表单末尾用原始值本地试跑"
-      @close="formGuard.close()"
-    >
-      <ProtocolConvertForm
-        ref="formRef"
-        :form="form"
-        :rules="formRules"
-        :points="points"
-        :points-loading="pointsLoading"
-        :source-point-options="sourcePointOptions"
-        :preview-result="previewResult"
-        v-model:preview-raw="previewRaw"
-        @source-point-change="onSourcePointChange"
-      />
-      <template #footer>
-        <el-button @click="formGuard.close">取消</el-button>
-        <el-button type="primary" :loading="submitting" :disabled="submitting" @click="save">保存</el-button>
-      </template>
-    </SideInspector>
-
-    <!-- 窄屏保留弹窗；表单与校验规则共用 -->
-    <el-dialog
-      v-if="inspectorMode === 'dialog'"
+    <!-- 规则编辑：宽屏放第三栏（枚举映射与本地试跑可对照规则列表），窄屏用弹窗；
+         表单、footer 与未保存守卫只写一份（见 EditSurface） -->
+    <EditSurface
       v-model="showForm"
       :title="isEdit ? '编辑转换规则' : '新建转换规则'"
+      subtitle="保存前可在表单末尾用原始值本地试跑"
       width="560px"
-      :before-close="formGuard.beforeClose"
+      :guard="formGuard"
     >
       <ProtocolConvertForm
         ref="formRef"
@@ -64,7 +41,7 @@
         <el-button @click="formGuard.close">取消</el-button>
         <el-button type="primary" :loading="submitting" :disabled="submitting" @click="save">保存</el-button>
       </template>
-    </el-dialog>
+    </EditSurface>
   </div>
 </template>
 
@@ -80,11 +57,11 @@ import { actionColumn } from '@/composables/core/commonColumns'
 import { listConvertRules, createConvertRule, updateConvertRule, deleteConvertRule, toggleConvertRule, PROTO_LABEL, type ConvertRule } from '@/api/protocolTools'
 import { getConfig } from '@/api/uplink/config'
 import type { PointConfig } from '@/api/types'
-import { useInspectorMode } from '@/composables/core/useInspector'
-import SideInspector from '@/views/layout/SideInspector.vue'
+import EditSurface from '@/components/EditSurface.vue'
 import ProtocolConvertForm from './ProtocolConvertForm.vue'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
+import { readActionQuery, ACTIONS } from '@/router/links'
 
 const route = useRoute()
 const router = useRouter()
@@ -198,7 +175,6 @@ const formRules: FormRules = {
 
 // 未保存修改守卫：弹窗 X/ESC 与检查器取消/关闭共用同一基线
 const formGuard = useDialogDirtyGuard(showForm, () => form)
-const inspectorMode = useInspectorMode()
 
 function tfLabel(t: string) { return { raw: '原值', linear: '线性变换', enum: '枚举' }[t] || t }
 function protoLabel(p: string): string {
@@ -312,7 +288,7 @@ async function toggle(id: string) {
 onMounted(async () => {
   await load()
   // 点位行的“上送值转换”：展开本区域后自动打开新建表单并预填源点位。
-  if (route.query.action === 'new-rule' && route.query.point) {
+  if (readActionQuery(route.query) === ACTIONS.newRule && route.query.point) {
     const pointId = String(route.query.point)
     await loadPoints()
     openCreate()
