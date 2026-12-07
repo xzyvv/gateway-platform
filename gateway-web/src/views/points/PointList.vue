@@ -190,6 +190,14 @@
       @submitted="onBatchSubmitted"
     />
 
+    <!-- 点位表单里的「修改设备总线」：本页抽屉改设备，保存后重刷表单继承字段 -->
+    <DeviceEditDrawer
+      v-if="deviceBusDrawerVisible"
+      v-model="deviceBusDrawerVisible"
+      :device-id="deviceBusEditId"
+      @saved="refreshDeviceInheritance"
+    />
+
     <!-- #7：导入就在点位清单完成；旧设备批量导入页仍保留，用于设备导入和旧深链 -->
     <el-drawer
       v-model="pointImportVisible"
@@ -233,6 +241,7 @@ import { usePointBatchActions } from '@/composables/points/usePointBatchActions'
 // 按钮点得动但弹窗永远不出现（静默失效）。
 import PointsCopyDialog from './dialogs/PointsCopyDialog.vue'
 import PointsFormBody from './dialogs/PointsFormBody.vue'
+import DeviceEditDrawer from '@/views/devices/dialogs/DeviceEditDrawer.vue'
 import PointExportPanel from './components/PointExportPanel.vue'
 import PointTools from './PointTools.vue'
 import PointBatchEditDrawer from './batchEdit/PointBatchEditDrawer.vue'
@@ -262,7 +271,7 @@ const {
   protocolLabel,
   onSelectionChange, loadPoints, loadDevices,
   readPoint, removePoint, batchDelete,
-  openCreate, openEdit, resetForm, submitPoint, toggleWritable, savePointField,
+  openCreate, openEdit, resetForm, submitPoint, inheritFromDevice, toggleWritable, savePointField,
 } = usePoints()
 
 /** 点位 → 采集诊断：统一会话链接携带设备/总线/点位，诊断页由 useObjectSession 还原目标 */
@@ -377,6 +386,28 @@ function goPointConvert(row: PointRowView): void {
   }))
 }
 
+/**
+ * 点位表单里的「修改设备总线」：本页抽屉改设备（同一份 DeviceForm），不跳设备清单。
+ *
+ * 抽屉里的保存只动设备；点位表单的继承字段由 refreshDeviceInheritance 重刷，
+ * 已保存过的点位仍需重新保存一次才会跟随新总线（后端按点位自身存的 bus 采集）。
+ */
+const deviceBusDrawerVisible = ref(false)
+const deviceBusEditId = ref('')
+
+function openDeviceBusDrawer(): void {
+  const id = formDeviceId.value
+  if (!id) return
+  deviceBusEditId.value = id
+  deviceBusDrawerVisible.value = true
+}
+
+/** 设备总线 / 协议改完：按最新设备重刷当前表单的继承字段（不动用户已填内容） */
+async function refreshDeviceInheritance(): Promise<void> {
+  await loadDevices()
+  inheritFromDevice()
+}
+
 // 单点表单（PointsFormBody.vue）的上下文：表单模型是 reactive 对象，
 // 表单模板里的 v-model 会直接改它的字段——走 props 下发会被 vue/no-mutating-props
 // 拦下，注入同一个对象则与拆分前行为完全一致（详见 pointFormContext.ts）。
@@ -385,6 +416,9 @@ provide(pointFormContextKey, {
   currentDeviceName, currentBusVariant, formDeviceName, formDeviceId, northInterval, protocolLabel, formGuard,
   submitPoint: onPointSaved,
   resetForm,
+  // 总线与协议属于设备：点位表单里的「修改设备总线」在本页开抽屉改设备，不跳设备清单
+  requestDeviceBusEdit: openDeviceBusDrawer,
+  refreshDeviceInheritance,
 })
 
 /**

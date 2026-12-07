@@ -5,10 +5,13 @@ import { ElDropdown } from 'element-plus'
 import Points from './PointList.vue'
 import PointsCopyDialog from './dialogs/PointsCopyDialog.vue'
 import PointBatchEditDrawer from './batchEdit/PointBatchEditDrawer.vue'
+import DeviceEditDrawer from '@/views/devices/dialogs/DeviceEditDrawer.vue'
 import PointImportBranch from '@/views/devices/batchImport/PointImportBranch.vue'
 import { __resetTablePrefsForTests } from '@/composables/core/useTablePrefs'
 
 const mockLoadPoints = vi.fn()
+const mockLoadDevices = vi.fn()
+const mockInheritFromDevice = vi.fn()
 const mockOpenCreate = vi.fn()
 const mockOpenEdit = vi.fn()
 const mockReadPoint = vi.fn()
@@ -105,7 +108,7 @@ vi.mock('@/composables/devices/usePoints', async (importOriginal) => ({
       selection.value = rows
       mockOnSelectionChange(rows)
     },
-    loadDevices: vi.fn(),
+    loadDevices: mockLoadDevices,
     loadPoints: mockLoadPoints,
     readPoint: mockReadPoint,
     removePoint: mockRemovePoint,
@@ -115,6 +118,9 @@ vi.mock('@/composables/devices/usePoints', async (importOriginal) => ({
     openEdit: mockOpenEdit,
     resetForm: formState.resetForm,
     submitPoint: formState.submitPoint,
+    inheritFromDevice: mockInheritFromDevice,
+    formDeviceId: ref('d1'),
+    formDeviceName: ref('dianbiao1'),
     toggleWritable: vi.fn().mockResolvedValue(true),
     savePointField: mockSavePointField,
     }
@@ -125,6 +131,16 @@ vi.mock('element-plus', async () => {
   const actual = await vi.importActual<typeof import('element-plus')>('element-plus')
   return { ...actual, ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() } }
 })
+
+// 设备抽屉自带一套 useDevices（会真打设备/模板/配置接口）：本页只验证接线，用桩替换
+vi.mock('@/views/devices/dialogs/DeviceEditDrawer.vue', () => ({
+  default: {
+    name: 'DeviceEditDrawer',
+    props: ['modelValue', 'deviceId'],
+    emits: ['update:modelValue', 'saved'],
+    template: '<div class="device-edit-drawer-stub" />',
+  },
+}))
 
 async function settle() {
   await flushPromises()
@@ -174,8 +190,32 @@ describe('Points.vue', () => {
     wrapper.unmount()
   })
 
-  it('「新建设备」统一打开接入工作台（设备 Hub › 快速接入），不再就地弹设备表单', async () => {
-    // 现场风险：设备不在下拉里时用户要跳去设备页再回来，链路断在这里；
+  it('点位表单里的「修改设备总线」在本页开设备抽屉，保存后重刷继承字段', async () => {
+    // 现场风险：原来只有一个跳设备清单的深链，用户要记住设备名再搜一遍；
+    // 抽屉打开后保存成功必须重刷表单继承字段，否则表单还显示旧总线。
+    const wrapper = mount(Points, { attachTo: document.body })
+    await settle()
+    formState.showForm!.value = true
+    await settle()
+
+    const entry = Array.from(document.body.querySelectorAll('button'))
+      .find((b) => b.textContent?.trim() === '修改设备总线')
+    expect(entry, '点位表单应给出就地入口').toBeTruthy()
+    entry!.click()
+    await settle()
+
+    const drawer = wrapper.findComponent(DeviceEditDrawer)
+    expect(drawer.exists(), '应在本页打开设备抽屉').toBe(true)
+    expect(drawer.props('deviceId')).toBe('d1')
+
+    drawer.vm.$emit('saved', 'd1')
+    await settle()
+    expect(mockLoadDevices).toHaveBeenCalled()
+    expect(mockInheritFromDevice).toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('「新建设备」统一打开接入工作台（设备 Hub › 快速接入），不再就地弹设备表单', async () => {    // 现场风险：设备不在下拉里时用户要跳去设备页再回来，链路断在这里；
     // 三处「就地建设备」入口已统一到工作台，避免又出现第二套设备创建口径。
     const wrapper = mount(Points, { attachTo: document.body })
     await settle()
