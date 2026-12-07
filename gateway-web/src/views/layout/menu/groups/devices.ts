@@ -2,7 +2,7 @@ import { Cpu, MagicStick } from '@element-plus/icons-vue'
 import type { MenuGroup } from '../types'
 
 /** 设备菜单组 — 设备域全部入口：
- *  - 快速接入：总线 → 设备 → 点位连续读取的直线向导（跳转部署向导页签，新用户首站）
+ *  - 快速接入：总线 → 设备 → 点位连续读取的直线向导（新用户首站），即设备 Hub 的同名页签
  *  - 设备管理 Hub：设备清单（页内含健康评分）/ 设备分组 /
  *    设备模板 / 批量导入 / 设备发现（原独立「设备运维」Hub 已并入）
  *
@@ -15,12 +15,12 @@ export const devicesGroup: MenuGroup = {
   name: '设备',
   icon: Cpu,
   items: [
-    // path 保留旧快速接入地址作为菜单 index；activeTarget 显式声明重定向后的
-    // 真实页签，侧栏高亮、分组归属和权限预检共用这一元数据。
+    // 接入工作台已归位到设备 Hub：path 就是真实落地地址，不再需要跨 Hub 的 activeTarget 特判；
+    // activeTarget 只为让侧栏在同 Hub 内按 ?tab= 区分「快速接入」与「设备管理」两个菜单项。
     {
       title: '快速接入',
-      path: '/devices/quick-setup',
-      activeTarget: '/system/config?tab=quick-setup',
+      path: '/devices?tab=quick-setup',
+      activeTarget: '/devices?tab=quick-setup',
       icon: MagicStick,
       description: '总线、设备、点位连续接入（无总线配置权限时可选用已有总线）',
     },

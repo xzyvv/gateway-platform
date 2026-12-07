@@ -1,7 +1,7 @@
 import type { LocationQuery } from 'vue-router'
 import type { Role } from '@/types/roles'
 import { routes } from '@/router/routes'
-import { canAccessConfigTab, identityCan, normalizeIdentity, type RouteIdentity } from './capabilities'
+import { canAccessConfigTab, canAccessDeviceTab, identityCan, normalizeIdentity, type RouteIdentity } from './capabilities'
 
 /**
  * 页签 / 页内分段 / 工具抽屉的界面访问策略。
@@ -98,9 +98,13 @@ export function canAccessQueryTarget(
   if (adminOnlyPaths.has(target.path) && !identityCan(access, 'user.manage')) return false
   if (target.path === '/system/config') {
     const tabs = queryValues(target.query.tab)
-    // 无 tab 的历史链接是运行参数入口；只有明确 quick-setup 才走向导。
+    // 无 tab 的历史链接是运行参数入口。
     const effectiveTab = tabs[0] ?? 'runtime-config'
     if (!canAccessConfigTab(access, effectiveTab)) return false
+  }
+  if (target.path === '/devices') {
+    const tabs = queryValues(target.query.tab)
+    if (!canAccessDeviceTab(access, tabs[0])) return false
   }
   // 角色限制仍作用于系统/上行等管理员页签；API Key 的完整配置能力已在上面按 scope 判定。
   return canAccessRestrictedQuery(target, access)
@@ -108,8 +112,6 @@ export function canAccessQueryTarget(
 
 function canAccessRestrictedQuery(target: QueryTarget, identity: RouteIdentity): boolean {
   const access = normalizeIdentity(identity)
-  if (target.path === '/devices/quick-setup' && !identityCan(access, 'device.write')
-    && !identityCan(access, 'point.write') && !identityCan(access, 'config.write')) return false
   for (const restriction of restrictedTargets) {
     if (restriction.path !== target.path) continue
     // key=tab 的规则同时覆盖该页签的所有 sub/tool，新增内部段落无需重复登记。

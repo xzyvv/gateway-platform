@@ -179,3 +179,62 @@ describe('useBusStep — 新增总线', () => {
     expect(msg.error).toHaveBeenCalledWith('新增总线失败')
   })
 })
+
+describe('useBusStep — 就地保存通信参数', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    postConfigMock.mockResolvedValue({ status: 'ok' })
+    validateConfigDraftMock.mockResolvedValue({ valid: true, errors: 0, warnings: 0, issues: [] })
+    getConfigMock.mockResolvedValue(cfgWith([
+      { port_name: 'COM1', timeout_ms: 1000, retry_count: 2, retry_delay_ms: 200 },
+      { port_name: 'COM2', timeout_ms: 1500, retry_count: 3, retry_delay_ms: 300 },
+    ]))
+  })
+
+  it('只改当前总线三项参数后整体写入，并刷新列表', async () => {
+    // 现场风险：就地调参若按整条总线覆盖，会把别的总线参数一起改掉。
+    const { loadBuses, savingBusParams, saveBusCommParams } = useBusStep()
+    await loadBuses()
+
+    await expect(saveBusCommParams({ timeout_ms: 2500, retry_count: 5, retry_delay_ms: 400 })).resolves.toBe(true)
+
+    const posted = postConfigMock.mock.calls[0]![0] as { buses: Array<Record<string, unknown>> }
+    expect(posted.buses[0]).toMatchObject({
+      port_name: 'COM1', timeout_ms: 2500, retry_count: 5, retry_delay_ms: 400,
+    })
+    expect(posted.buses[1]).toMatchObject({ port_name: 'COM2', timeout_ms: 1500, retry_count: 3 })
+    expect(savingBusParams.value).toBe(false)
+    expect(String(msg.success.mock.calls[0]![0])).toContain('已更新总线 COM1')
+  })
+
+  it('后端校验报 error 时不落盘', async () => {
+    validateConfigDraftMock.mockResolvedValue({ issues: [{ level: 'error', message: '超时必须大于 0' }] })
+    const { loadBuses, saveBusCommParams } = useBusStep()
+    await loadBuses()
+
+    await expect(saveBusCommParams({ timeout_ms: 0, retry_count: 1, retry_delay_ms: 100 })).resolves.toBe(false)
+
+    expect(postConfigMock).not.toHaveBeenCalled()
+    expect(String(msg.error.mock.calls[0]![0])).toContain('超时必须大于 0')
+  })
+
+  it('未选中总线时不读也不写配置', async () => {
+    const { saveBusCommParams } = useBusStep()
+
+    await expect(saveBusCommParams({ timeout_ms: 2500, retry_count: 5, retry_delay_ms: 400 })).resolves.toBe(false)
+
+    expect(getConfigMock).not.toHaveBeenCalled()
+    expect(postConfigMock).not.toHaveBeenCalled()
+  })
+
+  it('总线已被删除时提示失败且不写入', async () => {
+    const { loadBuses, busPick, saveBusCommParams } = useBusStep()
+    await loadBuses()
+    busPick.value = 'GONE'
+
+    await expect(saveBusCommParams({ timeout_ms: 2500, retry_count: 5, retry_delay_ms: 400 })).resolves.toBe(false)
+
+    expect(postConfigMock).not.toHaveBeenCalled()
+    expect(String(msg.error.mock.calls[0]![0])).toContain('已不存在')
+  })
+})

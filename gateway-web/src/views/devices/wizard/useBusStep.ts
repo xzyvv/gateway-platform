@@ -14,7 +14,9 @@
 import { ref, computed } from 'vue'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { getConfig } from '@/api/uplink/config'
+import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useQuickBusCreate } from '@/composables/devices/useDevices/quickBus'
+import { updateBusCommParams, type BusCommParams } from '@/composables/devices/useDevices/options'
 import type { BusConfig } from '@/api/types'
 
 export function useBusStep() {
@@ -53,6 +55,32 @@ export function useBusStep() {
     await loadBuses()
   }
 
+  /** 就地保存通信参数请求进行中 */
+  const savingBusParams = ref(false)
+
+  /**
+   * 就地保存当前选中总线的通信参数（超时 / 重试次数 / 重试间隔）。
+   *
+   * 与「运行参数 › 通信参数」写的是同一条总线，只是入口不同：建完总线不必跳页再调参。
+   * 保存成功后重新读取列表，让界面回到后端真实值（避免本地值与落盘值不一致）。
+   */
+  async function saveBusCommParams(patch: BusCommParams): Promise<boolean> {
+    const port = busPick.value
+    if (!port) return false
+    savingBusParams.value = true
+    try {
+      await updateBusCommParams(port, patch)
+      await loadBuses()
+      ElMessage.success(`已更新总线 ${port} 的通信参数`)
+      return true
+    } catch (e) {
+      ElMessage.errorAction(e, '保存总线通信参数失败', '也可到「配置管理 › 运行参数 › 通信参数」逐条调整')
+      return false
+    } finally {
+      savingBusParams.value = false
+    }
+  }
+
   return {
     buses,
     busPick,
@@ -60,7 +88,9 @@ export function useBusStep() {
     addingBus,
     newBus,
     selectedBus,
+    savingBusParams,
     loadBuses,
     addBus,
+    saveBusCommParams,
   }
 }

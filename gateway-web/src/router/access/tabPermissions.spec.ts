@@ -53,15 +53,17 @@ describe('页签级权限策略', () => {
     expect(canAccessQueryTarget({ path: '/system', query: { tab: 'unknown' } }, 'viewer')).toBe(true)
   })
 
-  it('配置 Hub：operator 只能进明确的 quick-setup，无 tab 历史链接按运行参数鉴权', () => {
+  it('配置 Hub 整页回归配置写域；快速接入按设备 Hub 的同名页签鉴权', () => {
     expect(canAccessRouteQuery({ path: '/system/config', query: {} }, 'operator')).toBe(false)
-    expect(canAccessRouteQuery({ path: '/system/config', query: { tab: 'quick-setup' } }, 'operator')).toBe(true)
-    expect(canAccessRouteQuery({ path: '/system/config', query: { tab: 'quick-setup' } }, 'admin')).toBe(true)
-    for (const tab of ['runtime-config', 'config-versions', 'config-io', 'wizard']) {
+    for (const tab of ['runtime-config', 'config-versions', 'config-io']) {
       expect(canAccessRouteQuery({ path: '/system/config', query: { tab } }, 'operator')).toBe(false)
       expect(canAccessRouteQuery({ path: '/system/config', query: { tab } }, 'admin')).toBe(true)
     }
-    expect(canAccessRouteQuery({ path: '/system/config', query: { tab: 'quick-setup' } }, 'viewer')).toBe(false)
+    expect(canAccessRouteQuery({ path: '/devices', query: { tab: 'quick-setup' } }, 'operator')).toBe(true)
+    expect(canAccessRouteQuery({ path: '/devices', query: { tab: 'quick-setup' } }, 'admin')).toBe(true)
+    expect(canAccessRouteQuery({ path: '/devices', query: { tab: 'quick-setup' } }, 'viewer')).toBe(false)
+    // 设备清单等只读页签不受快速接入的写权限影响
+    expect(canAccessRouteQuery({ path: '/devices', query: { tab: 'devices' } }, 'viewer')).toBe(true)
   })
 
   it('静态链接检查支持完整 path/query，并保护配置管理整页', () => {
@@ -70,11 +72,9 @@ describe('页签级权限策略', () => {
     expect(canAccessPath('/system?tab=logs#realtime', 'viewer')).toBe(true)
     expect(canAccessPath('/system/config?tab=runtime-config', 'operator')).toBe(false)
     expect(canAccessPath('/system/config?tab=runtime-config', 'admin')).toBe(true)
-    expect(canAccessPath('/system/config?tab=quick-setup', 'operator')).toBe(true)
-    // 旧快速接入路径会重定向到新页签；静态预检不再把它当管理员页
-    expect(canAccessPath('/devices/quick-setup', 'operator')).toBe(true)
+    expect(canAccessPath('/devices?tab=quick-setup', 'operator')).toBe(true)
     expect(canAccessPath('/acquisition/comm-tuning', 'operator')).toBe(false)
-    expect(canAccessPath('/devices/quick-setup', 'admin')).toBe(true)
+    expect(canAccessPath('/devices?tab=quick-setup', 'admin')).toBe(true)
     expect(canAccessAdminOnly('admin')).toBe(true)
     expect(canAccessAdminOnly('viewer')).toBe(false)
   })

@@ -2,7 +2,7 @@ import { test, expect, type Page, type Response as PlaywrightResponse } from '@p
 import { loginViaForm, stubLanDiscovery } from './helpers'
 
 /**
- * 全量 Hub 页签巡游（8 Hub / 28 页签）。
+ * 全量 Hub 页签巡游（8 Hub / 29 页签）。
  *
  * tabs 的 name/label 与各 Hub 组件中的 tabs/allTabs 定义一一对应；这里保留一份
  * E2E 清单而非从 DOM 动态发现，才能拦住「页签意外消失」。每组只做只读 GET，
@@ -38,6 +38,8 @@ const HUBS: HubDefinition[] = [
     title: '设备管理',
     tabs: [
       { name: 'devices', label: '设备清单' },
+      // 接入工作台已归位到设备 Hub：配置管理不再有第二套向导壳
+      { name: 'quick-setup', label: '快速接入' },
       { name: 'device-templates', label: '设备模板' },
       { name: 'batch-import', label: '批量接入' },
     ],
@@ -234,7 +236,7 @@ for (const hub of HUBS) {
 }
 
 test.describe('P1 合并入口与旧深链兼容', () => {
-  test('设备分组、队列排障、部署向导均在宿主页抽屉中恢复', async ({ page }) => {
+  test('设备分组与队列排障均在宿主页抽屉中恢复', async ({ page }) => {
     await loginViaForm(page)
     const pageErrors = trackPageErrors(page)
 
@@ -242,7 +244,7 @@ test.describe('P1 合并入口与旧深链兼容', () => {
     await expect(page).toHaveURL(/\/devices\?tab=devices&tool=device-groups$/)
     await expect(page.locator('.device-groups-drawer')).toBeVisible()
     await expect(page.locator('.device-groups-drawer').getByText('设备分组', { exact: true }).first()).toBeVisible()
-    await expect(page.locator('.hub-nav-item')).toHaveCount(3)
+    await expect(page.locator('.hub-nav-item')).toHaveCount(4)
     await page.keyboard.press('Escape')
     await expect(page.locator('.device-groups-drawer')).toBeHidden()
     await expect(page).toHaveURL(/\/devices\?tab=devices$/)
@@ -255,21 +257,14 @@ test.describe('P1 合并入口与旧深链兼容', () => {
     await expect(page.locator('.queue-triage-drawer')).toBeHidden()
     await expect(page).toHaveURL(/\/uplink\?tab=north-status$/)
 
-    await page.goto('/system/config?tab=wizard')
-    await expect(page).toHaveURL(/\/system\/config\?tab=runtime-config&tool=wizard$/)
-    await expect(page.locator('.deploy-wizard-drawer')).toBeVisible()
-    await expect(page.locator('.deploy-wizard-drawer').getByText('部署向导', { exact: true }).first()).toBeVisible()
-    await page.keyboard.press('Escape')
-    await expect(page.locator('.deploy-wizard-drawer')).toBeHidden()
-    await expect(page).toHaveURL(/\/system\/config\?tab=runtime-config$/)
-
     await page.goto('/ops?tab=task-diagnosis')
     await expect(page.locator('.hub-nav').getByText('队列排障', { exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: '运行观测与明细' }).click()
     await expect(page.locator('.hub-nav-item')).toHaveCount(4)
+    // 配置管理只剩三个配置页签：部署向导抽屉与 quick-setup 页签都已下线
     await page.goto('/system/config?tab=runtime-config')
     await expect(page.locator('.hub-nav-item')).toHaveCount(3)
-    await expect(page.getByRole('button', { name: '重新运行部署向导' })).toBeVisible()
+    await expect(page.getByRole('button', { name: '重新运行部署向导' })).toHaveCount(0)
 
     expect(pageErrors).toEqual([])
   })
@@ -279,6 +274,9 @@ test.describe('P1 合并入口与旧深链兼容', () => {
 
     await page.goto('/system/config?tab=runtime-config')
     await expect(page.getByRole('button', { name: '打开首次接入向导' })).toBeVisible()
+    // 唯一入口：跳设备域的接入工作台，admin 与 operator 走同一页面
+    await page.getByRole('button', { name: '打开首次接入向导' }).click()
+    await expect(page).toHaveURL(/\/devices\?tab=quick-setup$/)
 
     await page.route('**/api/system/status', async (route) => {
       const response = await route.fetch()
@@ -288,7 +286,6 @@ test.describe('P1 合并入口与旧深链兼容', () => {
     })
     await page.goto('/system/config?tab=runtime-config')
     await expect(page.getByText('开始接入：按总线 → 设备 → 点位完成配置')).toHaveCount(0)
-    await expect(page.getByRole('button', { name: '重新运行部署向导' })).toBeVisible()
   })
 })
 

@@ -94,7 +94,7 @@ describe('Sidebar', () => {
     expect(targets).not.toContain('/system?tab=logs&sub=audit-log')
     expect(targets).not.toContain('/uplink?tab=forward-config')
     // operator 可搜索并进入快速接入，但运行参数等管理员页签仍隐藏
-    expect(targets).toContain('/system/config?tab=quick-setup')
+    expect(targets).toContain('/devices?tab=quick-setup')
     expect(targets).not.toContain('/system/config?tab=runtime-config')
 
     auth.roleId = 'admin'
@@ -104,17 +104,17 @@ describe('Sidebar', () => {
     expect(adminTargets).toContain('/uplink?tab=forward-config')
   })
 
-  it('快速接入菜单：operator 可见，viewer 不可见；高亮仍使用旧路径 index', () => {
+  it('快速接入菜单：operator 可见，viewer 不可见', () => {
     const auth = useAuthStore()
     auth.roleId = 'operator'
     const operatorItems = useFilteredMenuGroups().value
       .find((g) => g.name === '设备')?.items.map((i) => i.path) ?? []
-    expect(operatorItems).toContain('/devices/quick-setup')
+    expect(operatorItems).toContain('/devices?tab=quick-setup')
 
     auth.roleId = 'viewer'
     const viewerItems = useFilteredMenuGroups().value
       .find((g) => g.name === '设备')?.items.map((i) => i.path) ?? []
-    expect(viewerItems).not.toContain('/devices/quick-setup')
+    expect(viewerItems).not.toContain('/devices?tab=quick-setup')
     // 设备清单本身只读可见，不能因快速接入被隐藏而整组消失
     expect(viewerItems).toContain('/devices')
   })

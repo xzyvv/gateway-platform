@@ -112,7 +112,7 @@ gateway-web/src/
 
 ### 3.5 Hub 检查器、会话目标与表计寻址边界
 
-**检查器只服务 HubShell。** 断点唯一事实源是 `composables/core/useInspector.ts`：Hub 根节点上报自身内容区宽度，`<960` 为 `dialog`，`960–1240` 为 `drawer`，`>1240` 为 `inline`。`HubShell` 将三态写到 `data-inspector-mode`，CSS 不再另写像素断点。非 Hub 页、未知宽度和脱离壳层的测试环境一律为 `dialog`，使用原有 `el-dialog`；`SideInspector` 找不到 `#hub-inspector-target` 时不渲染。**非 Hub 页明确不接第三栏检查器，也不要通过视口媒体查询绕过该边界。**
+**检查器只服务 HubShell。** 断点唯一事实源是 `composables/core/useInspector.ts`：Hub 根节点上报自身壳层宽度（含页签导航列），`<960` 为 `dialog`，`960–979` 为 `drawer`，`≥980` 为 `inline`；同一份宽度还驱动页签导航形态（`≤1240` 改顶部横条，写到 `data-nav-mode`），把 132px 让给内容区，使 1366×768 + 125% 缩放（壳层约 997px）也能常驻第三栏。`HubShell` 将三态写到 `data-inspector-mode`，CSS 不再另写像素断点，也不用视口媒体查询（否则 1241 视口 + 宽侧栏会同时出现「竖导航 + 内联检查器」）。检查器默认宽 340px（`useInspectorResize.ts`，可拖 320–560）。非 Hub 页、未知宽度和脱离壳层的测试环境一律为 `dialog`，使用原有 `el-dialog`；`SideInspector` 找不到 `#hub-inspector-target` 时不渲染。**非 Hub 页明确不接第三栏检查器，也不要通过视口媒体查询绕过该边界。**
 
 **会话条只承载单对象操作目标。** 显隐与字段由 `views/layout/sessionVisibility.ts` 按路由/tab/sub 判断：点位读写、采集诊断等“设备/点位是动作必要输入”的页面可接入 `useObjectSession`；总线扫描只显示总线。设备/点位/日志/历史/质量/抓包等页面的同名字段是**列表筛选条件**，空值表示“全部”，不得共用“默认第一台设备/第一个点位”的会话初始化逻辑，也不得把空筛选改写成默认第一项。批量命令是多目标选择，同样不显示单目标会话条。
 

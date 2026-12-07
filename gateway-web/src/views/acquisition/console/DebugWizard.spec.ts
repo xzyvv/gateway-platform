@@ -146,16 +146,16 @@ describe('DebugWizard 现场调试向导', () => {
     expect(wrapper.text()).not.toContain('读不到数 / 从站无应答')
   })
 
-  it('总线检查：未配置任何总线时给出「去配置管理」入口', async () => {
+  it('总线检查：未配置任何总线时给出「去接入工作台」入口', async () => {
     const wrapper = await mountPage()
     const step = await runProbe(wrapper)
 
     expect(probeText(step)).toContain('未配置总线')
     expect(step.classes()).not.toContain('done')
-    const goto = step.findAll('button').find((b) => b.text() === '去配置管理')
+    const goto = step.findAll('button').find((b) => b.text() === '去接入工作台')
     expect(goto).toBeTruthy()
     await goto!.trigger('click')
-    expect(push).toHaveBeenCalledWith('/system/config?tab=runtime-config&tool=wizard')
+    expect(push).toHaveBeenCalledWith('/devices?tab=quick-setup')
   })
 
   it('总线检查：已配置但未选中时提示先选总线', async () => {

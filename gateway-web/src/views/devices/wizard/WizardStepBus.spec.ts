@@ -1,7 +1,7 @@
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import { ElButton, ElOption, ElSelect } from 'element-plus'
+import { ElButton, ElInputNumber, ElOption, ElSelect } from 'element-plus'
 import WizardStepBus from './WizardStepBus.vue'
 import PortSelect from '@/components/industrial/PortSelect.vue'
 import BaudrateSelect from '@/components/industrial/BaudrateSelect.vue'
@@ -9,10 +9,16 @@ import ProtocolSelector from '@/components/industrial/ProtocolSelector.vue'
 import type { BusConfig } from '@/api/types'
 import type { NewBusForm } from './types'
 
+const push = vi.hoisted(() => vi.fn())
+vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
+
 const existingBus = {
   port_name: 'COM1',
   protocol: 'modbus_rtu',
   baud_rate: 9600,
+  timeout_ms: 1000,
+  retry_count: 2,
+  retry_delay_ms: 200,
 } as BusConfig
 
 interface BusProps {
@@ -121,5 +127,45 @@ describe('WizardStepBus.vue', () => {
     await button(wrapper, '取消').trigger('click')
     expect(wrapper.emitted('update:showNewBus')).toEqual([[false]])
     expect(wrapper.emitted('add-bus')).toBeUndefined()
+  })
+
+  it('选中总线后就地露出通信参数，改动后可保存（不必跳页调参）', async () => {
+    // 现场风险：建完总线只能跳到「运行参数 › 通信参数」再调超时/重试，链路在这里断掉。
+    const wrapper = mountStep()
+    const numbers = wrapper.findAllComponents(ElInputNumber)
+    expect(numbers.map((item) => item.props('modelValue'))).toEqual([1000, 2, 200])
+    // 未改动时不允许保存，避免无意义的热重载
+    expect(button(wrapper, '保存通信参数').attributes('disabled')).toBeDefined()
+
+    numbers[0]!.vm.$emit('update:modelValue', 1500)
+    await nextTick()
+    await button(wrapper, '保存通信参数').trigger('click')
+    expect(wrapper.emitted('save-bus-params')).toEqual([[{ timeout_ms: 1500, retry_count: 2, retry_delay_ms: 200 }]])
+  })
+
+  it('切换总线后通信参数回到该总线的真实值', async () => {
+    const other = { ...existingBus, port_name: 'COM2', timeout_ms: 3000, retry_count: 5, retry_delay_ms: 500 }
+    const wrapper = mountStep({ buses: [existingBus, other] })
+    expect(wrapper.findAllComponents(ElInputNumber)[0]!.props('modelValue')).toBe(1000)
+
+    await wrapper.setProps({ busPick: 'COM2' })
+    expect(wrapper.findAllComponents(ElInputNumber).map((item) => item.props('modelValue')))
+      .toEqual([3000, 5, 500])
+    expect(button(wrapper, '保存通信参数').attributes('disabled')).toBeDefined()
+  })
+
+  it('没有总线配置权限时通信参数只读且不提供保存按钮', async () => {
+    const wrapper = mountStep({ canCreateBus: false })
+    expect(wrapper.findAllComponents(ElInputNumber).every((item) => item.props('disabled'))).toBe(true)
+    expect(wrapper.findAll('button').some((item) => item.text().trim() === '保存通信参数')).toBe(false)
+  })
+
+  it('「更多总线参数」直达运行参数 › 总线分节', async () => {
+    const wrapper = mountStep()
+    await button(wrapper, '更多总线参数').trigger('click')
+    expect(push).toHaveBeenCalledWith({
+      name: 'ConfigHub',
+      query: { tab: 'runtime-config', section: 'buses' },
+    })
   })
 })

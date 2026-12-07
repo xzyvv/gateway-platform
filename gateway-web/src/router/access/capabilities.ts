@@ -62,22 +62,28 @@ export function normalizeIdentity(identity: RouteIdentity): AccessIdentity {
 }
 
 /** 配置 Hub 的页签访问 capability；未知页签交给 Hub 回退，不在此误伤。 */
-export type ConfigHubTab = 'quick-setup' | 'runtime-config' | 'config-versions' | 'config-io' | 'wizard'
+export type ConfigHubTab = 'runtime-config' | 'config-versions' | 'config-io'
 
 export function canAccessConfigTab(identity: RouteIdentity, tab: string | undefined): boolean {
   const access = normalizeIdentity(identity)
-  // 无 tab 的 /system/config 是历史运行参数入口；只有明确 quick-setup 才走向导。
+  // 无 tab 的 /system/config 是历史运行参数入口；接入工作台已迁到设备 Hub。
   const value = tab ?? 'runtime-config'
-  if (value === 'quick-setup') {
+  if (value === 'runtime-config' || value === 'config-versions' || value === 'config-io') {
+    // config:write 密钥可进入完整配置页（动作按钮仍按具体 capability 显隐）；
+    // 只有设备/点位写权限的 operator 不允许进入，避免看到整份配置与回滚入口。
+    return identityCan(access, 'config.write')
+  }
+  return true
+}
+
+/** 设备 Hub 的页签访问 capability；未知页签交给 Hub 回退，不在此误伤。 */
+export function canAccessDeviceTab(identity: RouteIdentity, tab: string | undefined): boolean {
+  const access = normalizeIdentity(identity)
+  if (tab === 'quick-setup') {
     // 快速接入是真实写入向导：只读角色/无任何相关写 scope 的密钥不开放。
     return identityCan(access, 'device.write')
       || identityCan(access, 'point.write')
       || identityCan(access, 'config.write')
-  }
-  if (value === 'runtime-config' || value === 'config-versions' || value === 'config-io' || value === 'wizard') {
-    // config:write 密钥可进入完整配置页（动作按钮仍按具体 capability 显隐）；
-    // 只有设备/点位写权限的 operator 不允许进入，避免看到整份配置与回滚入口。
-    return identityCan(access, 'config.write')
   }
   return true
 }

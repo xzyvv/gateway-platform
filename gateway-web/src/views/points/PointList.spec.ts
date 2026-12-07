@@ -174,7 +174,7 @@ describe('Points.vue', () => {
     wrapper.unmount()
   })
 
-  it('「新建设备」统一打开接入工作台（?tool=onboarding），不再就地弹设备表单', async () => {
+  it('「新建设备」统一打开接入工作台（设备 Hub › 快速接入），不再就地弹设备表单', async () => {
     // 现场风险：设备不在下拉里时用户要跳去设备页再回来，链路断在这里；
     // 三处「就地建设备」入口已统一到工作台，避免又出现第二套设备创建口径。
     const wrapper = mount(Points, { attachTo: document.body })
@@ -185,8 +185,8 @@ describe('Points.vue', () => {
     await settle()
 
     expect(routerState.push).toHaveBeenCalledWith({
-      name: 'ConfigHub',
-      query: { tab: 'quick-setup', tool: 'onboarding' },
+      name: 'DeviceHub',
+      query: { tab: 'quick-setup' },
     })
     wrapper.unmount()
   })

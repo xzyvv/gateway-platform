@@ -146,12 +146,24 @@ describe('HubShell 分组 + 受控卸载', () => {
     resize.observer!.emit(960)
     await nextTick()
     expect(wrapper.get('.hub-shell').attributes('data-inspector-mode')).toBe('drawer')
-    resize.observer!.emit(1240)
+    resize.observer!.emit(979)
     await nextTick()
     expect(wrapper.get('.hub-shell').attributes('data-inspector-mode')).toBe('drawer')
-    resize.observer!.emit(1241)
+    resize.observer!.emit(980)
     await nextTick()
     expect(wrapper.get('.hub-shell').attributes('data-inspector-mode')).toBe('inline')
+  })
+
+  it('壳层 ≤1240 时页签导航改顶部横条，更宽才用左侧竖导航', async () => {
+    const wrapper = mountShell()
+    await flushPromises()
+
+    resize.observer!.emit(1240)
+    await nextTick()
+    expect(wrapper.get('.hub-shell').attributes('data-nav-mode')).toBe('top')
+    resize.observer!.emit(1241)
+    await nextTick()
+    expect(wrapper.get('.hub-shell').attributes('data-nav-mode')).toBe('side')
   })
 
   it('页头保持标题与摘要单行，业务主操作传送到右侧动作区', async () => {

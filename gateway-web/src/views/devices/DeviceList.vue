@@ -24,8 +24,13 @@
               </template>
             </FilterToolbar>
             <PageHeaderActions>
-              <el-button v-if="canWriteDevice" size="small" @click="goQuickSetup"><el-icon><MagicStick /></el-icon> 连贯接入</el-button>
-              <el-button v-if="canWriteDevice" type="primary" size="small" @click="openAddDevice"><el-icon><Plus /></el-icon> 新增设备</el-button>
+              <!-- 只加一台已有总线下的设备，并就地续接点位；需要先建总线走「快速接入」页签 -->
+              <el-tooltip
+                content="在已有总线下新增一台设备，保存后可直接续接点位；需要新建总线请用「快速接入」"
+                placement="bottom"
+              >
+                <el-button v-if="canWriteDevice" type="primary" size="small" @click="openAddDevice"><el-icon><Plus /></el-icon> 新增设备</el-button>
+              </el-tooltip>
             </PageHeaderActions>
           </div>
         </div>
@@ -143,7 +148,7 @@ import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
 import FilterToolbar, { type FilterField } from '@/components/FilterToolbar.vue'
 import PageHeaderActions from '@/components/PageHeaderActions'
 import { pointsSessionLink, diagnosisLink, packetCaptureLink } from '@/utils/ui/sessionLink'
-import { onboardingLink, readActionQuery, ACTIONS } from '@/router/links'
+import { readActionQuery, ACTIONS } from '@/router/links'
 import { showNextStepNotification } from '@/utils/ui/nextStepNotification'
 import { useColumnPrefs } from '@/composables/core/useTablePrefs'
 import { usePermission } from '@/composables/auth/usePermission'
@@ -261,16 +266,6 @@ async function afterFollowup(run: () => void): Promise<void> {
 }
 function openAddDevice(): void {
   void afterFollowup(addDevice)
-}
-/**
- * 连贯接入入口：总线 → 设备 → 点位 一屏配完。
- *
- * 接入工作台在「配置管理 › 快速接入」，但入口藏在另一个 Hub 里，
- * 新人从设备清单出发找不到「一次配完」的路。这里只把入口前置，不新增能力：
- * 目标页对 device.write 开放（见 canAccessConfigTab）。
- */
-function goQuickSetup(): void {
-  void router.push(onboardingLink())
 }
 function openEditDevice(row: DeviceRow): void {
   void afterFollowup(() => editDevice(row))

@@ -8,8 +8,10 @@ import {
   useInspectorDock,
   useInspectorMode,
   inspectorHostOpen,
+  hubNavMode,
   INSPECTOR_DRAWER_MIN_WIDTH,
   INSPECTOR_INLINE_MIN_WIDTH,
+  HUB_NAV_TOP_MAX_WIDTH,
   type InspectorMode,
 } from './useInspector'
 import { globalGet } from '@/utils/storage/gatewayStorage'
@@ -36,17 +38,35 @@ afterEach(() => {
 })
 
 describe('resolveInspectorMode', () => {
-  it('959 为弹窗，960–1240 为抽屉，1241 起为内联', () => {
+  it('959 为弹窗，960–979 为抽屉，980 起为内联', () => {
     expect(resolveInspectorMode(959)).toBe('dialog')
     expect(resolveInspectorMode(960)).toBe('drawer')
-    expect(resolveInspectorMode(1240)).toBe('drawer')
-    expect(resolveInspectorMode(1241)).toBe('inline')
+    expect(resolveInspectorMode(979)).toBe('drawer')
+    expect(resolveInspectorMode(980)).toBe('inline')
+  })
+
+  it('1366×768 + 125% 缩放（壳层约 997px）落在内联，不再退化成抽屉', () => {
+    expect(resolveInspectorMode(997)).toBe('inline')
   })
 
   it('未知或无效宽度不猜测视口，统一回退普通弹窗', () => {
     expect(resolveInspectorMode(null)).toBe('dialog')
     expect(resolveInspectorMode(Number.NaN)).toBe('dialog')
     expect(resolveInspectorMode(Number.POSITIVE_INFINITY)).toBe('dialog')
+  })
+})
+
+describe('hubNavMode', () => {
+  it('壳层 ≤1240 时页签导航改顶部横条，更宽才用左侧竖导航', () => {
+    reportHubContentWidth(HUB_NAV_TOP_MAX_WIDTH)
+    expect(hubNavMode.value).toBe('top')
+    reportHubContentWidth(HUB_NAV_TOP_MAX_WIDTH + 1)
+    expect(hubNavMode.value).toBe('side')
+  })
+
+  it('未知宽度按竖导航渲染，不猜测视口', () => {
+    reportHubContentWidth(null)
+    expect(hubNavMode.value).toBe('side')
   })
 })
 
@@ -59,7 +79,7 @@ describe('useInspectorMode', () => {
   })
 
   it('容器宽度响应式变化会驱动模式切换', () => {
-    reportHubContentWidth(1200)
+    reportHubContentWidth(970)
     const mode = probe()
     expect(mode.value).toBe('drawer')
     reportHubContentWidth(900)

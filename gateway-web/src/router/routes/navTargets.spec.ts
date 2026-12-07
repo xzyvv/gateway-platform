@@ -30,12 +30,12 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { routes as routeRecords } from './index'
 import { getRedirectTarget } from '../redirects'
 import {
-  configWizardLink,
   deviceBatchImportLink,
   devicesLink,
   diagnosisLink,
   historyLink,
   logsLink,
+  onboardingLink,
   packetCaptureLink,
   pointsLink,
   protocolConvertLink,
@@ -230,7 +230,6 @@ const toolNamesByBase: Record<string, Set<string>> = {
   '/devices': new Set(['device-groups']),
   '/points': new Set(['point-clone', 'find-replace', 'addr-calculator', 'address-offset']),
   '/uplink': new Set(['queue-triage', 'uplink-tester']),
-  '/system/config': new Set(['wizard']),
 }
 
 /** 明确用于页内区块展开/定位的 sub，而非 SubTabPanel 分段。 */
@@ -518,7 +517,7 @@ describe('路由一致性元测试', () => {
     expect(links.some((l) => l.file === 'views/overview/Overview.vue' &&
       l.target === '/ops?tab=bus-load&sub=metrics-dashboard')).toBe(true)
     expect(links.some((l) => l.file === 'views/acquisition/console/components/debugWizardProbes.ts' &&
-      l.target === '/system/config?tab=runtime-config&tool=wizard')).toBe(true)
+      l.target === '/devices?tab=quick-setup')).toBe(true)
     expect(validateTarget('/ops?tab=stats-report', '负例', false).join('\n')).toContain('旧 tab')
     expect(validateTarget('/ops?tab=bus-load&sub=typo', '负例').join('\n')).toContain("sub 'typo'")
 
@@ -538,7 +537,7 @@ describe('路由一致性元测试', () => {
       logsLink({ device: 'd1', point: 'p1', level: 'error' }),
       protocolConvertLink({ device: 'd1', point: 'p1' }),
       statsReportLink(),
-      configWizardLink(),
+      onboardingLink({ bus: 'COM3', slaveId: 7 }),
     ]
     const targets = examples.map((location) => {
       const resolved = router.resolve(location)

@@ -11,7 +11,7 @@
 | 链路 | 入口 | 设备写入 | 点位写入 |
 | --- | --- | --- | --- |
 | 清单直配 | 设备清单「新增/编辑设备」→ 检查器 | `useDevices/crud.ts` `saveDevice()` | 设备保存后检查器内续接 `DevicePointsFollowup.vue`（复用 `usePoints`） |
-| 接入工作台 | 设备清单「连贯接入」/ 点位清单「新建设备」/ 扫描结果点击从站 / 配置管理 › 快速接入（`?tab=quick-setup&tool=onboarding`） | `useDevices/crud.ts` `saveDevice()`（复用 `DeviceForm.vue`） | `Wizard.vue` 复用 `usePoints` + `PointsFormBody.vue`（同「点位管理」，见 §4） |
+| 接入工作台 | 设备管理 › 快速接入页签 / 点位清单「新建设备」/ 扫描结果点击从站（`/devices?tab=quick-setup`） | `useDevices/crud.ts` `saveDevice()`（复用 `DeviceForm.vue`） | `views/devices/Wizard.vue` 复用 `usePoints` + `PointsFormBody.vue`（同「点位管理」，见 §4） |
 | 扫描发现 | 设备清单「扫描发现」 | `useDiscoverWizard.ts` | — |
 
 三条链路最终都落到同一组后端接口（`POST/PUT /api/devices`、`/api/points`、`/api/config`），
@@ -29,6 +29,7 @@
 | 点位 ID 派生 | `${device.id}_${identity}`（后端与前端同一口径） | 因此**设备 ID 错了，点位归属与历史数据一起错** |
 | 就地新建总线的默认值 | `useDevices/options.ts` `buildQuickBus(input)` | parity `none` / data_bits 8 / stop_bits 1 等工业默认值只在这里补齐 |
 | 追加总线并热重载 | `useDevices/options.ts` `appendQuickBus(input)` | 基于最新 `GET /api/config` 追加后整体 POST，不把旧列表覆盖回去 |
+| 就地调整总线通信参数 | `useDevices/options.ts` `updateBusCommParams(port, patch)` | 与「运行参数 › 通信参数」写的是同一条总线（GET → 只改目标总线 → `validateConfigDraft` → 整体 POST）；接入工作台总线段据此就地改超时 / 重试次数 / 重试间隔，其余默认值项仍给「运行参数 › 总线」直达入口 |
 | 就地新建总线的状态 / 校验 / 表单 UI | `useDevices/quickBus.ts` `useQuickBusCreate()` + `components/industrial/QuickBusForm.vue` | 设备表单、接入工作台总线段、设备发现向导共用同一份；宿主只提供已有端口列表与失败处置提示 |
 | 设备表单校验 | `useDevices/validation.ts` `createDeviceValidation(state)` | 地址按协议分语义（Modbus 1-247 / DLT645 1-65535 / CJT188 …）；总线必须存在于 `state.buses`，列表为空时跳过（读不到列表不能误报成「总线不存在」） |
 | 协议元数据（label / transport / 默认超时 / 地址提示 / 变体） | `composables/devices/protocolMeta.ts` + 后端注册表 | 详见 [frontend-protocol-names.md](frontend-protocol-names.md) |
@@ -83,8 +84,10 @@
 - 未保存守卫：总线 / 设备 / 点位 / 上行四段各建 `useDialogDirtyGuard(..., { scope: route.path })`；
   三段同屏后按「该段前置是否就绪」判脏（未选总线 / 设备未就绪 / 上行未读完时不算未保存）。
 - 「就地建设备」入口：原点位清单与扫描结果各自挂 `points/dialogs/DeviceCreateInspector.vue` + `useDevices#addDeviceWithPrefill()`
-  两处就地表单外壳已删除，统一改为 `onboardingLink()` 打开接入工作台（`?tab=quick-setup&tool=onboarding`），
-  扫描结果的预填走一次性键 `onb_bus` / `onb_slave`（旧 `?tab=quick-setup` 深链继续可用）。
+  两处就地表单外壳已删除，统一改为 `onboardingLink()` 打开接入工作台（`/devices?tab=quick-setup`），
+  扫描结果的预填走一次性键 `onb_bus` / `onb_slave`。
+- 接入工作台已归位到设备 Hub（`views/devices/Wizard.vue`）：配置管理不再保留向导抽屉与
+  `quick-setup` 页签，设备清单也不再保留「连贯接入」按钮，admin 与 operator 走同一入口同一 UI。
 
 ---
 

@@ -7,13 +7,14 @@ import {
   ROUTE_NAMES,
   SUB_TABS,
   TABS,
-  configWizardLink,
+  busConfigSectionLink,
   coreLocation,
   deviceBatchImportLink,
   devicesLink,
   diagnosisLink,
   historyLink,
   logsLink,
+  onboardingLink,
   packetCaptureLink,
   pointsLink,
   protocolConvertLink,
@@ -65,7 +66,7 @@ describe('核心链接构造器', () => {
     })
   })
 
-  it('日志、协议转换、统计报告和配置向导使用登记的子目标', () => {
+  it('日志、协议转换、统计报告和接入工作台使用登记的子目标', () => {
     expect(resolveQuery(logsLink({ point: 'p1', level: 'error' })).query).toMatchObject({
       tab: 'logs', filter: 'p1', level: 'error',
     })
@@ -78,9 +79,15 @@ describe('核心链接构造器', () => {
     expect(resolveQuery(statsReportLink()).query).toMatchObject({
       tab: 'bus-load', sub: 'stats-report',
     })
-    expect(resolveQuery(configWizardLink())).toMatchObject({
+    // 接入工作台归位到设备 Hub：预填走一次性键，不占用会话键
+    expect(resolveQuery(onboardingLink({ bus: 'COM3', slaveId: 7 }))).toMatchObject({
+      path: '/devices',
+      query: { tab: TABS.quickSetup, onb_bus: 'COM3', onb_slave: '7' },
+    })
+    // 工作台「更多总线参数」落到运行参数的总线分节
+    expect(resolveQuery(busConfigSectionLink())).toMatchObject({
       path: '/system/config',
-      query: { tab: 'runtime-config', tool: 'wizard' },
+      query: { tab: TABS.runtimeConfig, section: 'buses' },
     })
   })
 

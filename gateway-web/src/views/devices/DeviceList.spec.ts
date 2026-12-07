@@ -173,19 +173,11 @@ describe('Devices.vue', () => {
     expect(mockAddDevice).toHaveBeenCalled()
   })
 
-  it('工具栏提供「连贯接入」入口：统一打开接入工作台（?tool=onboarding）', async () => {
+  it('工具栏不再提供「连贯接入」：接入入口统一收口到「快速接入」页签', async () => {
     const wrapper = mount(Devices)
     await settle()
 
-    const btn = wrapper.findAll('button').find((b) => b.text().includes('连贯接入'))
-    expect(btn).toBeTruthy()
-    await btn!.trigger('click')
-    await settle()
-
-    expect(mockRouterPush).toHaveBeenCalledWith({
-      name: 'ConfigHub',
-      query: { tab: 'quick-setup', tool: 'onboarding' },
-    })
+    expect(wrapper.findAll('button').some((b) => b.text().includes('连贯接入'))).toBe(false)
   })
 
   it('承接「去修改总线」深链（action=edit&device=xxx）：直接打开该设备的编辑表单', async () => {

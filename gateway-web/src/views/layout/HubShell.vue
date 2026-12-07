@@ -1,9 +1,16 @@
 <template>
-  <div ref="hubRoot" class="hub-shell" :data-inspector-mode="inspectorShellMode">
+  <div
+    ref="hubRoot"
+    class="hub-shell"
+    :data-inspector-mode="inspectorShellMode"
+    :data-nav-mode="hubNavMode"
+  >
     <!-- 左侧分组导航：全站 Hub 统一使用这一种页内导航范式。
          之前按页签数量在「左侧分组」和「顶部横向标签条」之间切换，同一个产品
          出现两套二级导航（页签少时还要在两者之间迁移），用户学习成本与视觉
          一致性都受影响；现固定为左侧分组，页签少时只是导航更短。
+         R4：壳层宽度 ≤1240px 时同一份导航改排成顶部横条（data-nav-mode=top），
+         把 132px 让给内容区，使 980px 档也能常驻第三栏检查器。
 
          层级用词（#22）：对外只有三个词——页签（Hub 左侧导航项）、分段
          （页签内 SubTabPanel 的 ?sub= 切换）、工具（页内 ?tool= 抽屉）；
@@ -156,7 +163,7 @@ import { canAccessAdminOnly, canAccessQueryTarget } from '@/router/access/tabPer
 import { useCurrentRouteAccess } from '@/router/access/useRouteAccess'
 import { confirmDiscardDirty } from '@/utils/storage/dirtyGuard'
 import { setHubTabLabel } from '@/composables/core/useHubContext'
-import { inspectorHostOpen, inspectorShellMode, reportHubContentWidth } from '@/composables/core/useInspector'
+import { inspectorHostOpen, inspectorShellMode, hubNavMode, reportHubContentWidth } from '@/composables/core/useInspector'
 import { useHubTabPins } from '@/composables/layout/useHubTabPins'
 import { useHubGroupCollapse } from '@/composables/layout/useHubGroupCollapse'
 import { useInspectorResize } from '@/composables/layout/useInspectorResize'
@@ -660,7 +667,7 @@ watch(currentTargetDenied, (denied) => {
 
 /* 第三栏：检查器。无内容时 0 宽，有内容时按用户拖拽宽度常驻（320–560px） */
 .hub-inspector {
-  --inspector-width: 380px;
+  --inspector-width: 340px;
   flex: 0 0 0;
   width: 0;
   overflow: hidden;
@@ -668,8 +675,8 @@ watch(currentTargetDenied, (denied) => {
 }
 .hub-inspector.open {
   position: relative;
-  flex: 0 0 var(--inspector-width, 380px);
-  width: var(--inspector-width, 380px);
+  flex: 0 0 var(--inspector-width, 340px);
+  width: var(--inspector-width, 340px);
   align-self: stretch;
   border-left: 1px solid var(--border-light);
 }
@@ -694,7 +701,7 @@ watch(currentTargetDenied, (denied) => {
   background: var(--el-color-primary-light-7);
   outline: none;
 }
-/* 960–1240：第三栏改为右侧抽屉，避免把内容区压到无法阅读。
+/* 960–979：第三栏改为右侧抽屉，避免把内容区压到无法阅读。
    像素阈值只存在于 useInspector.ts，这里由 HubShell 写入的模式驱动。 */
 .hub-shell[data-inspector-mode='drawer'] {
   .hub-inspector.open {
@@ -717,6 +724,34 @@ watch(currentTargetDenied, (denied) => {
 /* <960：检查器不出现（页面同步回退到普通弹窗），避免遮挡内容 */
 .hub-shell[data-inspector-mode='dialog'] .hub-inspector { display: none; }
 
+/* R4：壳层 ≤1240px 时页签导航改排顶部横条，把 132px 让给内容区。
+   仍用 flex：导航独占一行（flex-basis 100%），内容与检查器在第二行并排，
+   因此内联第三栏不会被挤到内容下方。阈值由 HubShell 写入的 data-nav-mode 驱动，
+   不用视口媒体查询——否则 1241 视口 + 宽侧栏会同时出现「竖导航 + 内联检查器」。 */
+.hub-shell[data-nav-mode='top'] { flex-wrap: wrap; }
+.hub-shell[data-nav-mode='top'] .hub-nav {
+  flex: 0 0 100%;
+  width: 100%;
+  min-width: 0;
+  flex-direction: row;
+  gap: 12px;
+  overflow-x: auto;
+  /* 横向排列后纵向不再需要限高；竖分隔线同步换成下划线 */
+  max-height: none;
+  overflow-y: hidden;
+  padding: 0 0 4px;
+  border-right: 0;
+  border-bottom: 1px solid var(--border-light);
+}
+.hub-shell[data-nav-mode='top'] .hub-nav-group { flex-direction: row; align-items: center; gap: 6px; }
+/* 横向滚动条上分组标题与页签同排；折叠仍生效，条目收起后只留标题 */
+.hub-shell[data-nav-mode='top'] .hub-nav-group-label { width: auto; padding: 4px 6px; white-space: nowrap; }
+.hub-shell[data-nav-mode='top'] .hub-nav-group-body { flex-direction: row; gap: 6px; }
+.hub-shell[data-nav-mode='top'] .hub-nav-row { flex: none; }
+.hub-shell[data-nav-mode='top'] .hub-nav-item { white-space: nowrap; padding-right: 10px; }
+/* 横向导航空间有限，置顶按钮仅桌面侧栏提供 */
+.hub-shell[data-nav-mode='top'] .hub-nav-pin { display: none; }
+
 /* 中等窄屏（1280px）：左侧分组导航紧凑化，为内容区腾出空间。
  * 1366×768 + 125% 缩放下有效视口 ~1093px，HubShell nav 从 168px → 124px，
  * 内容区多 44px 对表格横向滚动缓解明显。
@@ -728,30 +763,8 @@ watch(currentTargetDenied, (denied) => {
   .hub-nav-item { padding: 7px 8px; font-size: 0.8125rem; border-radius: var(--radius-small); }
   .hub-body-summary { max-width: 36vw; }
 }
-/* 窄屏：左侧分组导航退化为顶部横向滚动条，避免挤压内容区 */
+/* 窄屏：页头与动作区让位（页签导航的横排已由 data-nav-mode 统一处理） */
 @media (max-width: 768px) {
-  .hub-shell { flex-direction: column; }
-  .hub-nav {
-    flex: none;
-    width: 100%;
-    flex-direction: row;
-    gap: 12px;
-    overflow-x: auto;
-    /* 窄屏改为横向排列，纵向不再需要限高；竖分隔线同步换成下划线 */
-    max-height: none;
-    overflow-y: hidden;
-    padding: 0 0 4px;
-    border-right: 0;
-    border-bottom: 1px solid var(--border-light);
-  }
-  .hub-nav-group { flex-direction: row; align-items: center; gap: 6px; }
-  /* 横向滚动条上分组标题与页签同排；折叠仍生效，条目收起后只留标题 */
-  .hub-nav-group-label { width: auto; padding: 4px 6px; white-space: nowrap; }
-  .hub-nav-group-body { flex-direction: row; gap: 6px; }
-  .hub-nav-row { flex: none; }
-  .hub-nav-item { white-space: nowrap; padding-right: 10px; }
-  /* 横向导航空间有限，置顶按钮仅桌面侧栏提供 */
-  .hub-nav-pin { display: none; }
   .hub-body-header { align-items: flex-start; gap: 8px; }
   .hub-title-line { flex-wrap: wrap; row-gap: 2px; }
   .hub-body-summary { flex-basis: 100%; max-width: 100%; order: 3; }

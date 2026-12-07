@@ -8,9 +8,6 @@
           <el-button size="small" @click="loadConfig">
             <el-icon><Refresh /></el-icon> 重新读取
           </el-button>
-          <el-button size="small" @click="openWizard">
-            <el-icon><MagicStick /></el-icon> 重新运行部署向导
-          </el-button>
           <el-button type="success" size="small" @click="exportConfig">
             <el-icon><Download /></el-icon> 导出
           </el-button>
@@ -205,18 +202,6 @@
 
     <ConfigChangePreview v-model="showDiff" :config="gatewayConfig" :parse-error="parseError" @save="saveConfig" />
 
-    <!-- 部署向导降为低频重放入口；旧 ?tab=wizard 经 HubShell 改写为 ?tool=wizard 后打开。 -->
-    <el-drawer
-      v-model="showWizard"
-      title="部署向导"
-      :size="DRAWER_SIZE_LG"
-      class="deploy-wizard-drawer"
-      destroy-on-close
-      :close-on-click-modal="false"
-    >
-      <Wizard v-if="showWizard" />
-    </el-drawer>
-
     <!-- B5：参数同步并入运行参数。要同步的超时/重试就是本页「总线」节正在编辑的字段，
          原独立页签让「先看当前值、再回上页改」多一次跳转；这里收成默认收起的折叠区块，
          展开后才请求配置，避免仅查看参数时多打一次接口 -->
@@ -231,14 +216,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onMounted, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useConfigActions } from '@/composables/config/useConfigActions'
 import { usePermission } from '@/composables/auth/usePermission'
-import { useQueryState } from '@/composables/core/useQueryState'
-import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
-import { confirmDiscardDirty, isScopeDirty } from '@/utils/storage/dirtyGuard'
-import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
 import { useTierStore, TIER_LABEL } from '@/stores/tier'
 import { getStatus } from '@/api/system/status'
 import { pad2 } from '@/utils/time/datetime'
@@ -273,46 +253,6 @@ const {
 const { can } = usePermission()
 const canWriteConfig = computed(() => can('config.write'))
 const canReloadConfig = computed(() => can('config.reload'))
-
-// 部署向导抽屉：URL 状态与设备分组/上行测试一致，刷新和旧 ?tab=wizard 都能恢复。
-const route = useRoute()
-const Wizard = defineAsyncComponent({ loader: () => import('./Wizard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const WIZARD_TOOL = 'wizard'
-const toolParam = useQueryState('tool')
-const showWizard = ref(toolParam.value === WIZARD_TOOL)
-watch(toolParam, async (tool) => {
-  if (tool !== WIZARD_TOOL) {
-    showWizard.value = false
-    return
-  }
-  // 同一 RuntimeConfig 实例内从首次接入卡片/搜索/通知收到 tool=wizard 时，
-  // 也要经过与按钮一致的草稿确认；首次挂载没有旧编辑，无需拦截。
-  if (isScopeDirty(route.path)) {
-    const confirmed = await confirmDiscardDirty(route.path)
-    if (!confirmed || toolParam.value !== WIZARD_TOOL) {
-      if (toolParam.value === WIZARD_TOOL) toolParam.value = ''
-      return
-    }
-    await loadConfig()
-  }
-  showWizard.value = true
-})
-watch(showWizard, (open, wasOpen) => {
-  if (open) {
-    if (toolParam.value !== WIZARD_TOOL) toolParam.value = WIZARD_TOOL
-  } else {
-    if (toolParam.value === WIZARD_TOOL) toolParam.value = ''
-    // 无论从关闭按钮还是浏览器后退收起，只要向导确实打开过，就刷新底层配置。
-    if (wasOpen) {
-      void loadConfig()
-      void refreshQuotaUsage()
-    }
-  }
-})
-
-function openWizard(): void {
-  toolParam.value = WIZARD_TOOL
-}
 
 /** B5：页内「参数同步」折叠区当前展开项（默认收起） */
 const paramSyncPanels = ref<string[]>([])

@@ -56,17 +56,39 @@ export function reportHubContentWidth(width: number | null): void {
   hubContentWidth.value = width
 }
 
-/** 960–1240：右侧抽屉；960 以下：普通弹窗。 */
+/** 960–979：右侧抽屉；960 以下：普通弹窗。 */
 export const INSPECTOR_DRAWER_MIN_WIDTH = 960
 /**
- * >1240：内容区第三栏内联；1240 整仍属于抽屉，避免边界两侧口径不一致。
+ * ≥980：内容区第三栏内联；979 整仍属于抽屉，避免边界两侧口径不一致。
  *
- * 阈值不要下调（FE-05 实测）：1366×768 + 125% 缩放的有效视口约 1093px，扣掉折叠侧栏 64px
- * 与主内容留白 32px 后 Hub 容器约 997px。此宽度下再放 380px 第三栏，内容区只剩约 480px，
- * 设备/点位表格必须横向滚动——这一档交给抽屉（可手动停靠）而不是内联。
- * 要让该分辨率常驻第三栏，只能先压缩 Hub 页签导航或检查器默认宽度，属布局改造。
+ * 阈值由「内容区下限」反推，而不是拍脑袋（FE-05 实测 + R4 复核）：
+ * - 上报的是 `.hub-shell` 宽度（含页签导航列），把导航改成顶部横条**不会**改变上报值，
+ *   只会让内容区多出 132px；所以不能按「1241 − 132」直接下调到 1100。
+ * - 旧口径：shell ≥1241 才内联，内容区 ≈ 1241 − 132（竖导航）− 16（gap）− 380 = 713px。
+ * - 新口径：shell ≤1240 时导航改横条（见 HUB_NAV_TOP_MAX_WIDTH），内容区 = shell − 16 − 340。
+ *   取 980 时内容区下限 ≈ 624px；1366×768 + 125% 缩放（shell ≈ 997px）落在内联，内容区 ≈ 641px，
+ *   换来总线/设备/点位与检查器真正同屏——这是明确接受的取舍，不是纯收益。
+ * - 若要守住旧的 713px 内容区，阈值应为 1069；那就等于 997px 档仍旧只能抽屉，R4 的目标落空。
  */
-export const INSPECTOR_INLINE_MIN_WIDTH = 1241
+export const INSPECTOR_INLINE_MIN_WIDTH = 980
+
+/**
+ * Hub 页签导航改为顶部横条的壳层宽度上限（≤1240 用横条）。
+ *
+ * 与检查器断点同一事实源（HubShell 上报的容器宽度），由 HubShell 写到根节点
+ * `data-nav-mode`，样式只按属性选择器切换：不能用视口媒体查询，否则 1241 视口 + 宽侧栏
+ * 会同时出现「竖导航 + 内联检查器」，内容区被压到约 500px。
+ */
+export const HUB_NAV_TOP_MAX_WIDTH = 1240
+
+export type HubNavMode = 'top' | 'side'
+
+/** 页签导航形态：未知宽度（非 Hub / 首次回调前）按竖导航渲染，不猜测视口。 */
+export const hubNavMode = computed<HubNavMode>(() => {
+  const width = hubContentWidth.value
+  if (width === null || !Number.isFinite(width)) return 'side'
+  return width <= HUB_NAV_TOP_MAX_WIDTH ? 'top' : 'side'
+})
 
 export type InspectorMode = 'dialog' | 'drawer' | 'inline'
 

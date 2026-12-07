@@ -66,13 +66,6 @@ exports[`路由元数据 > meta 快照：路径 → 标题 / 管理员标记 / �
     "title": null,
   },
   {
-    "lazy": false,
-    "path": "/devices/quick-setup",
-    "redirect": "/system/config?tab=quick-setup",
-    "requireAdmin": false,
-    "title": null,
-  },
-  {
     "lazy": true,
     "path": "/ops",
     "redirect": null,

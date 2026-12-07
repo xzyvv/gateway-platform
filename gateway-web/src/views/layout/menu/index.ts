@@ -108,7 +108,7 @@ export function resolveMenuActiveIndex(path: string, query?: RouteQueryContext):
  * 带页签上下文的分组解析。
  *
  * 优先使用菜单项的 activeTarget 元数据；没有显式映射时沿用 path 前缀归属。
- * 例如「快速接入」菜单属于设备组，但实际落地 `/system/config?tab=quick-setup`，
+ * 例如「快速接入」与「设备管理」同属设备 Hub，靠 activeTarget 的 ?tab= 区分归属与高亮，
  * 该关系声明在 devicesGroup 的菜单项上，而不是在这里增加路径特判。
  */
 export function findGroupNameByRoute(path: string, query?: RouteQueryContext): string {

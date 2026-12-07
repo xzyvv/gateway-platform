@@ -71,9 +71,10 @@ describe('侧栏搜索索引', () => {
     // 第三批：点位读写去掉 HubShell（单能力一级页面，页内分段），页签 33 → 32
     // P1 三处结构性合并后为 29；采集域合一将点位读写并入协议调试台（+1 个 Hub 页签）。
     // FE-13：报文捕获 / 报文编辑 / 单步调试合并为「报文调试」一个页签（3 → 1），31 → 29。
-    // 快速接入是运行时按权限注入的页签（不在静态 adminTabs 中），解析器会额外数到 1 个。
+    // 接入工作台从配置 Hub 的运行时注入页签归位为设备 Hub 的静态页签：总数不变，仍为 29。
     expect(hubTabs.length).toBe(29)
     expect(hubTabs.filter((tab) => tab.name === 'quick-setup')).toHaveLength(1)
+    expect(hubTabs.find((tab) => tab.name === 'quick-setup')?.route).toBe('/devices')
   })
 
   it('每个 Hub 页签都能按页签文字搜到', () => {
@@ -102,9 +103,23 @@ describe('侧栏搜索索引', () => {
     // 运行参数页：section 选「通信参数」分节，sub 展开「调度优化建议」折叠块
     expect(target('nav-schedule-optimize')).toContain('section=comm-params')
     expect(target('nav-schedule-optimize')).toContain('sub=schedule-optimize')
-    // 通信参数/采集调优至少要把分节选中，不能落在默认「总线」分节
+    // 通信参数（含旧「采集调优」叫法）至少要把分节选中，不能落在默认「总线」分节
     expect(target('nav-comm-params')).toContain('section=comm-params')
-    expect(target('nav-comm-profile-hub')).toContain('section=comm-params')
+  })
+
+  it('索引项 target 唯一（同址只留一条入口，其余叫法降为别名）', () => {
+    // R6：同一地址登记两条会让搜索命中两个入口，用户以为有两个功能。
+    // 需要多个叫法时写进同一条的 alias，不要复制条目。
+    const byTarget = new Map<string, string[]>()
+    for (const item of navIndexItems) {
+      const ids = byTarget.get(item.target) ?? []
+      ids.push(item.id)
+      byTarget.set(item.target, ids)
+    }
+    const dupes = [...byTarget.entries()]
+      .filter(([, ids]) => ids.length > 1)
+      .map(([target, ids]) => `${target} ← ${ids.join(' / ')}`)
+    expect(dupes, `以下 target 重复登记：\n${dupes.join('\n')}`).toEqual([])
   })
 
   it('点位导入归位清单后，旧批量导入深链与搜索别名仍保留', () => {

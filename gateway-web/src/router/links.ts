@@ -89,8 +89,6 @@ export const SUB_TABS = {
 export const TOOLS = {
   uplinkTester: 'uplink-tester',
   queueTriage: 'queue-triage',
-  wizard: 'wizard',
-  onboarding: 'onboarding',
 } as const
 
 export const ACTIONS = {
@@ -271,26 +269,28 @@ export function statsReportLink(): RouteLocationRaw {
   })
 }
 
-export function configWizardLink(): RouteLocationRaw {
+/**
+ * 运行参数 › 总线分节。
+ *
+ * 接入工作台就地新建的总线只填端口 / 波特率 / 协议，其余串口与网络参数按工业默认值补齐；
+ * 超时 / 重试 / 重试间隔已在工作台就地可改，这里是「其余默认值项」的精调落点。
+ */
+export function busConfigSectionLink(): RouteLocationRaw {
   return coreLocation(ROUTE_NAMES.config, TABS.runtimeConfig, {
-    [QUERY_KEYS.tool]: TOOLS.wizard,
+    [QUERY_KEYS.section]: 'buses',
   })
 }
 
 /**
  * 接入工作台（总线 → 设备 → 点位 一屏三段）。
  *
- * 与 configWizardLink 的区别：后者落在「运行参数」页内的抽屉，仅 config.write 可进；
- * 这里指向独立的「快速接入」页签，device.write / point.write / config.write 都能进
- * （见 canAccessConfigTab），因此可以作为设备/点位/扫描结果上的常驻入口。
+ * 工作台是设备 Hub 的「快速接入」页签：设备/点位/扫描结果上的「就地建设备」入口
+ * 统一走这里，不再有配置管理里的第二套向导壳。
  *
- * `tool=onboarding` 是工作台的触发键：旧 `?tab=quick-setup` 深链不带它也照样打开同一页签
- * （HubShell 只按 tab 定位），带上它只是让「就地建设备」入口有统一、可分享的地址。
  * 预填（总线 / 从站地址）走一次性键 onb_bus / onb_slave，不占用会话键 bus / device。
  */
 export function onboardingLink(prefill: { bus?: string; slaveId?: number } = {}): RouteLocationRaw {
-  return coreLocation(ROUTE_NAMES.config, TABS.quickSetup, {
-    [QUERY_KEYS.tool]: TOOLS.onboarding,
+  return coreLocation(ROUTE_NAMES.devices, TABS.quickSetup, {
     [QUERY_KEYS.onboardingBus]: prefill.bus,
     [QUERY_KEYS.onboardingSlave]: prefill.slaveId,
   })

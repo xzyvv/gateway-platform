@@ -122,7 +122,7 @@ describe('EditSurface 检查器形态', () => {
   })
 
   it('drawer 形态提供「停靠为第三栏」开关，切换后按钮文案跟着变', async () => {
-    reportHubContentWidth(1100)
+    reportHubContentWidth(970) // 960–979 → drawer
     const host = document.createElement('div')
     host.id = 'hub-inspector-target'
     document.body.appendChild(host)

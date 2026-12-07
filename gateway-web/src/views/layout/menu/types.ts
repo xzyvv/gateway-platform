@@ -9,11 +9,10 @@ export interface MenuItem {
   /** 整项仅管理员可见；用于 path 不带 query、但默认落地页仅管理员的菜单 */
   requireAdmin?: boolean
   /**
-   * 菜单点击后实际落地的路由目标（可含 query，如 `/system/config?tab=quick-setup`）。
+   * 菜单点击后实际落地的路由目标（可含 query，如 `/devices?tab=quick-setup`）。
    *
-   * `path` 仍是 el-menu 的 index（也可保留为旧深链/重定向路径）；
-   * 侧栏高亮、当前分组与权限预检统一使用 `activeTarget`，避免在路由解析函数里
-   * 为某个具体页面堆叠 `path + tab` 特判。未配置时回退到 `path`。
+   * `path` 仍是 el-menu 的 index；侧栏高亮、当前分组与权限预检统一使用 `activeTarget`，
+   * 避免在路由解析函数里为某个具体页面堆叠 `path + tab` 特判。未配置时回退到 `path`。
    */
   activeTarget?: string
 }

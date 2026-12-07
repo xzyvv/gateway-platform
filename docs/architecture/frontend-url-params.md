@@ -26,7 +26,7 @@
 | --- | --- | --- |
 | `tab` | `HubShell.vue`（含 `aliases` / `toolAliases` 兼容）、`Sidebar.vue`、`sessionVisibility.ts` | Hub 页签 |
 | `sub` | `SubTabPanel.vue`、`useSectionOpen.ts`、`PointList.vue`、`HubShell.vue` | 页内分段 |
-| `tool` | `RuntimeConfig.vue`、`UplinkHub.vue`、`UplinkNorthStatus.vue`、`PointList.vue`、`PointTools.vue`、`DeviceList.vue`、`ConfigHub.vue`、`Wizard.vue` | 页内工具（如 `tool=wizard`）；`tool=onboarding` 是接入工作台的入口触发键 |
+| `tool` | `UplinkHub.vue`、`UplinkNorthStatus.vue`、`PointList.vue`、`PointTools.vue`、`DeviceList.vue` | 页内工具抽屉（如 `tool=device-groups`） |
 | `section` | `useConfigActions.ts` | 运行参数分节 |
 
 ### 会话（`useObjectSession`）
@@ -104,8 +104,8 @@
 3. 一次性动作用 `action` + 具体值时，读取方必须走 `router/links.ts#readActionQuery()`
    （只认 `edit` / `create` / `new-rule`），不认识的取值一律忽略；**不要**直接比较 `route.query.action`。
 4. 链接一律用 `router/links.ts` 的构造器（`coreLocation` / `withObjectSession` / `withPageFilters` / `pointsLink` / `historyLink` / `onboardingLink` …），不要手写 `{ path, query }`——手写会绕过 `QUERY_KEYS` 与会话补齐。
-   接入工作台的入口一律用 `onboardingLink()`：它固定带 `tab=quick-setup&tool=onboarding`，
-   旧的 `?tab=quick-setup` 深链不带 `tool` 也照样打开同一个工作台（HubShell 只按 tab 定位）。
+   接入工作台的入口一律用 `onboardingLink()`：它固定落在设备 Hub 的 `?tab=quick-setup`，
+   预填走一次性键 `onb_bus` / `onb_slave`，不占用会话键。
 5. 需要「深链可刷新」的状态才写 URL；纯 UI 态（抽屉开关、tab 内选中）不要写。
 6. 旧深链里的裸 `bus` / `device` / `point` **只当会话值**处理：不做筛选兜底（alias），
    因为顶栏会话条会把裸键写进每个页面的 query，兜底等于把会话值重新当成筛选值。
@@ -143,15 +143,12 @@
 | 蜂窝网络状态 | `/system?tab=peripherals&sub=cellular-status` | `sub=cellular-status` | 管理员 |
 | GPIO 控制 | `/system?tab=peripherals&sub=gpio-control` | `sub=gpio-control` | 管理员 |
 | 通信参数 | `/system/config?tab=runtime-config&section=comm-params` | `section=comm-params` | config.write |
-| 采集调优 | `/system/config?tab=runtime-config&section=comm-params` | `section=comm-params` | config.write |
 | 调度优化 | `/system/config?tab=runtime-config&section=comm-params&sub=schedule-optimize` | `section=comm-params&sub=schedule-optimize` | config.write |
-| 部署向导 | `/system/config?tab=runtime-config&tool=wizard` | `tool=wizard` | config.write |
 | 片段导入 | `/system/config?tab=config-io&sub=fragment-import` | `sub=fragment-import` | config.write |
 | 设备分组 | `/devices?tab=devices&tool=device-groups` | `tool=device-groups` | 无限制 |
 | 设备健康评分 | `/devices?tab=devices&sub=health-score` | `sub=health-score` | 无限制 |
 | 设备发现 | `/devices?tab=batch-import&sub=discover-wizard` | `sub=discover-wizard` | 无限制 |
 | 点位克隆 | `/points?tab=points&tool=point-clone` | `tool=point-clone` | 无限制 |
-| 点位工具 | `/points?tab=points&tool=point-clone` | `tool=point-clone` | 无限制 |
 | 查找替换 | `/points?tab=points&tool=find-replace` | `tool=find-replace` | 无限制 |
 | 地址换算 | `/points?tab=points&tool=addr-calculator` | `tool=addr-calculator` | 无限制 |
 | 地址偏移 | `/points?tab=points&tool=address-offset` | `tool=address-offset` | 无限制 |

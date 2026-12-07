@@ -82,7 +82,7 @@ vi.mock('@/composables/core/useErrorDisplay', () => ({
 
 // 路由：脏守卫按 route.path 注册 scope；预填用例会改写 query
 const routeState = vi.hoisted(() => ({
-  route: { path: '/system/config', query: { tab: 'quick-setup' } as Record<string, unknown> },
+  route: { path: '/devices', query: { tab: 'quick-setup' } as Record<string, unknown> },
 }))
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: mocks.push }),
@@ -207,7 +207,7 @@ beforeEach(() => {
   vi.clearAllMocks()
   // 脏标记是模块级注册表：不重置会让上一条用例的未保存状态泄漏到下一条
   __resetAllDirtyState()
-  routeState.route = { path: '/system/config', query: { tab: 'quick-setup' } }
+  routeState.route = { path: '/devices', query: { tab: 'quick-setup' } }
   pointsState = []
   mocks.getConfig.mockImplementation(async () => gatewayConfig())
   mocks.postConfig.mockResolvedValue({ status: 'ok' })
@@ -316,8 +316,8 @@ describe('Wizard.vue — 一屏三段与总线段', () => {
       buses: [structuredClone(existingBus), { ...structuredClone(existingBus), port_name: 'COM3' }],
     }))
     routeState.route = {
-      path: '/system/config',
-      query: { tab: 'quick-setup', tool: 'onboarding', onb_bus: 'COM3', onb_slave: '7' },
+      path: '/devices',
+      query: { tab: 'quick-setup', onb_bus: 'COM3', onb_slave: '7' },
     }
     const wrapper = mountWizard()
     await settle()
@@ -410,17 +410,17 @@ describe('Wizard.vue — 设备与点位段', () => {
     const wrapper = mountWizard()
     await settle()
     // 刚进入（表单还是空的）不应被判脏，否则每次切页签都弹确认
-    expect(isScopeDirty('/system/config')).toBe(false)
+    expect(isScopeDirty('/devices')).toBe(false)
 
     await fillDevice(wrapper)
-    expect(isScopeDirty('/system/config')).toBe(true)
+    expect(isScopeDirty('/devices')).toBe(true)
     wrapper.unmount()
   })
 
   it('保存成功后不再判脏：已写入网关的内容不算未保存', async () => {
     const wrapper = await createDeviceInWorkbench()
     expect(wrapper.findComponent(WizardStepPoints).exists()).toBe(true)
-    expect(isScopeDirty('/system/config')).toBe(false)
+    expect(isScopeDirty('/devices')).toBe(false)
     wrapper.unmount()
   })
 

@@ -80,6 +80,44 @@ export async function appendQuickBus(input: QuickBusInput): Promise<BusConfig[]>
 }
 
 /**
+ * 总线级通信参数（超时 / 重试次数 / 重试间隔）。
+ *
+ * 与「运行参数 › 通信参数」是同一组字段：就地改与跳页改最终写的是同一条总线，
+ * 区别只在入口，不存在两套口径。
+ */
+export interface BusCommParams {
+  timeout_ms: number
+  retry_count: number
+  retry_delay_ms: number
+}
+
+/**
+ * 就地更新一条已有总线的通信参数。
+ *
+ * 与 appendQuickBus 同口径：基于最新 GET 的配置改一条总线后整体 POST，
+ * 提交前先走 `POST /api/config/validate`，避免把非法参数写进运行配置后才发现。
+ * 端口不存在时抛错（总线可能已被其他会话删除），由调用方提示后刷新列表。
+ */
+export async function updateBusCommParams(portName: string, patch: BusCommParams): Promise<BusConfig[]> {
+  const cfg = await getConfig()
+  const list: BusConfig[] = Array.isArray(cfg.buses) ? cfg.buses : []
+  if (!list.some((bus) => bus.port_name === portName)) {
+    throw new Error(`总线 ${portName} 已不存在，请刷新后重试`)
+  }
+  const buses = list.map((bus) => (bus.port_name === portName
+    ? { ...bus, timeout_ms: patch.timeout_ms, retry_count: patch.retry_count, retry_delay_ms: patch.retry_delay_ms }
+    : bus))
+  const next = { ...cfg, buses }
+  const report = await validateConfigDraft(next)
+  const errors = (report?.issues ?? []).filter((issue) => issue.level === 'error')
+  if (errors.length > 0) {
+    throw new Error(errors.map((issue) => issue.message).join('；'))
+  }
+  await postConfig(next)
+  return buses
+}
+
+/**
  * 设备表单的模板 / 总线选项
  *
  * @param state 共享状态（templates / buses / form）

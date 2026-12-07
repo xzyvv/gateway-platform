@@ -256,7 +256,7 @@ describe('SlaveScan 协议能力门控（#3b）', () => {
 })
 
 /**
- * FE-10：扫描结果「一键转配置」统一打开接入工作台（?tool=onboarding），
+ * FE-10：扫描结果「一键转配置」统一打开设备 Hub 的接入工作台，
  * 扫描到的总线与从站地址走一次性预填键（onb_bus / onb_slave），不占用会话键 bus / device。
  */
 describe('SlaveScan 一键转配置入口（FE-10）', () => {
@@ -279,10 +279,9 @@ describe('SlaveScan 一键转配置入口（FE-10）', () => {
     await flushPromises()
 
     expect(routerMocks.push).toHaveBeenCalledWith({
-      name: 'ConfigHub',
+      name: 'DeviceHub',
       query: {
         tab: 'quick-setup',
-        tool: 'onboarding',
         onb_bus: '/dev/ttyUSB0',
         onb_slave: 2,
       },

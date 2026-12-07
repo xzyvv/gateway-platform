@@ -35,11 +35,11 @@ function problem(overrides: Partial<HealthProblem> = {}): HealthProblem {
 }
 
 describe('debugWizardProbes — 总线探针', () => {
-  it('没有任何总线时给出「去配置管理」入口', () => {
+  it('没有任何总线时给出「去接入工作台」入口', () => {
     const r = runBusProbe({ buses: [], selectedBus: '', protocol: 'modbus-rtu' })
     expect(r.tone).toBe('warning')
     expect(r.message).toContain('未配置总线')
-    expect(r.goto?.to).toBe('/system/config?tab=runtime-config&tool=wizard')
+    expect(r.goto?.to).toBe('/devices?tab=quick-setup')
   })
 
   it('有总线但未选中时提示先选总线', () => {

@@ -5,7 +5,11 @@
 import { ref, onUnmounted } from 'vue'
 import { globalGet, globalSet } from '@/utils/storage/gatewayStorage'
 
-export const INSPECTOR_DEFAULT_WIDTH = 380
+/**
+ * 默认 340px：R4 与「导航改横条」配套下调（原 380px）。
+ * 340px 下设备/点位表单仍能单列排开，内容区在 980px 档多出 40px。
+ */
+export const INSPECTOR_DEFAULT_WIDTH = 340
 export const INSPECTOR_MIN_WIDTH = 320
 export const INSPECTOR_MAX_WIDTH = 560
 const STORAGE_KEY = 'gw-hub-inspector-width'

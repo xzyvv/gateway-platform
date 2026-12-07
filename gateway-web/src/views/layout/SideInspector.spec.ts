@@ -80,13 +80,13 @@ describe('SideInspector.vue', () => {
   })
 
   it('停靠开关只在 drawer 形态出现，inline / dialog 不出现', async () => {
-    reportHubContentWidth(1100) // 960–1240 → drawer
+    reportHubContentWidth(970) // 960–979 → drawer
     const drawer = mountInspector()
     await flushPromises()
     expect(inTarget('.side-inspector-dock')).toBeTruthy()
     drawer.unmount()
 
-    reportHubContentWidth(1400) // >1240 → inline
+    reportHubContentWidth(1400) // ≥980 → inline
     const inline = mountInspector()
     await flushPromises()
     expect(inTarget('.side-inspector-dock')).toBeNull()
@@ -100,7 +100,7 @@ describe('SideInspector.vue', () => {
   })
 
   it('点击停靠会切换并记住选择，按钮文案随之变化', async () => {
-    reportHubContentWidth(1100)
+    reportHubContentWidth(970)
     const wrapper = mountInspector()
     await flushPromises()
 

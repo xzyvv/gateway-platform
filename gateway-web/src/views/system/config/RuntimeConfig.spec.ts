@@ -3,7 +3,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { nextTick } from 'vue'
 import { mount, flushPromises, type VueWrapper } from '@vue/test-utils'
-import { confirmDiscardDirty, isScopeDirty } from '@/utils/storage/dirtyGuard'
 
 const routeState = vi.hoisted(() => ({
   path: '/system/config',
@@ -52,9 +51,6 @@ vi.mock('@/api/system/license', () => ({
     status: 'missing',
     quota: { max_points: null },
   })),
-}))
-vi.mock('./Wizard.vue', () => ({
-  default: { name: 'Wizard', template: '<div class="wizard-content">部署向导内容</div>' },
 }))
 vi.mock('@/composables/uplink/useWebhook', () => ({
   useWebhook: () => ({ notify: vi.fn(async () => {}) }),
@@ -125,8 +121,6 @@ beforeEach(() => {
   m.validateConfig.mockResolvedValue({ valid: true, errors: 0, warnings: 0, issues: [] })
   m.reloadConfig.mockResolvedValue({ status: 'ok', notes: [] })
   routeState.query = {}
-  vi.mocked(isScopeDirty).mockReturnValue(false)
-  vi.mocked(confirmDiscardDirty).mockResolvedValue(true)
 })
 
 afterEach(() => {
@@ -161,37 +155,10 @@ describe('RuntimeConfig.vue 骨架与初始加载', () => {
     ).toEqual(['/dev/ttyUSB0', '/dev/ttyUSB1'])
   })
 
-  it('重新运行部署向导入口与 tool=wizard 恢复共用抽屉状态', async () => {
-    const wrapper = await mountConfig({ global: { stubs: { ElDrawer: true } } })
-    expect(wrapper.findComponent({ name: 'ElDrawer' }).props('modelValue')).toBe(false)
+  it('不再提供部署向导入口：接入工作台已归位到设备 Hub', async () => {
+    const wrapper = await mountConfig()
 
-    const button = wrapper.findAll('button').find((b) => b.text().includes('重新运行部署向导'))
-    expect(button).toBeDefined()
-    await button!.trigger('click')
-    await flushPromises()
-
-    expect(routeState.query.tool).toBe('wizard')
-    expect(wrapper.findComponent({ name: 'ElDrawer' }).props('modelValue')).toBe(true)
-    wrapper.unmount()
-
-    routeState.query = { tab: 'runtime-config', tool: 'wizard' }
-    const restored = await mountConfig({ global: { stubs: { ElDrawer: true } } })
-    expect(restored.findComponent({ name: 'ElDrawer' }).props('modelValue')).toBe(true)
-  })
-
-  it('有未保存配置时取消放弃确认，不打开向导并清除 tool', async () => {
-    vi.mocked(isScopeDirty).mockReturnValue(true)
-    vi.mocked(confirmDiscardDirty).mockResolvedValue(false)
-    const wrapper = await mountConfig({ global: { stubs: { ElDrawer: true } } })
-
-    const button = wrapper.findAll('button').find((b) => b.text().includes('重新运行部署向导'))
-    await button!.trigger('click')
-    await flushPromises()
-
-    expect(confirmDiscardDirty).toHaveBeenCalledWith('/system/config')
-    expect(wrapper.findComponent({ name: 'ElDrawer' }).props('modelValue')).toBe(false)
-    expect(routeState.query.tool).toBeUndefined()
-    expect(m.getConfig).toHaveBeenCalledTimes(1)
+    expect(wrapper.findAll('button').some((b) => b.text().includes('部署向导'))).toBe(false)
   })
 })
 

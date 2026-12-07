@@ -29,8 +29,10 @@
         v-model:new-bus="newBus"
         :buses="buses"
         :adding-bus="addingBus"
+        :saving-bus-params="savingBusParams"
         :can-create-bus="canWriteConfig"
         @add-bus="addBus"
+        @save-bus-params="saveBusCommParams"
       />
     </el-card>
 
@@ -264,7 +266,7 @@ const busy = ref(false)
 const reloading = ref(false)
 
 // ① 总线
-const { buses, busPick, showNewBus, addingBus, newBus, selectedBus, loadBuses, addBus } = useBusStep()
+const { buses, busPick, showNewBus, addingBus, newBus, selectedBus, savingBusParams, loadBuses, addBus, saveBusCommParams } = useBusStep()
 // ② 设备（复用「设备清单」同一份表单、校验、就地建总线/模板与提交）
 const {
   devices, form: deviceForm, formRef: deviceFormRef, rules: deviceRules,

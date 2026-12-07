@@ -2,17 +2,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import ConfigHub from './ConfigHub.vue'
-import { useAuthStore } from '@/stores/auth'
 
 const mocks = vi.hoisted(() => ({
-  route: { path: '/system/config', query: { tab: 'runtime-config' } as Record<string, unknown> },
-  replace: vi.fn(),
+  push: vi.fn(),
   getStatus: vi.fn(),
 }))
 
 vi.mock('vue-router', () => ({
-  useRoute: () => mocks.route,
-  useRouter: () => ({ replace: mocks.replace }),
+  useRouter: () => ({ push: mocks.push }),
 }))
 vi.mock('@/api/system/status', () => ({
   getStatus: mocks.getStatus,
@@ -24,23 +21,18 @@ vi.mock('@/views/layout/HubShell.vue', () => ({
     template: '<div class="hub-stub"><span class="fallback">{{ fallbackTab }}</span><span v-for="tab in tabs" :key="tab.name" class="tab-name">{{ tab.name }}</span><slot name="toolbar" /></div>',
   },
 }))
-vi.mock('./Wizard.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('./RuntimeConfig.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('./ConfigVersions.vue', () => ({ default: { template: '<div />' } }))
 vi.mock('./ConfigTransfer.vue', () => ({ default: { template: '<div />' } }))
 
-describe('ConfigHub 统一权限矩阵', () => {
+describe('ConfigHub 接入入口收口', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
     mocks.getStatus.mockResolvedValue({ bus_count: 0, total_devices: 0, total_points: 0 })
   })
 
-  it('config:write API Key 显示运行参数/版本/导入导出，而不是只有快速接入', async () => {
-    const auth = useAuthStore()
-    auth.roleId = 'operator'
-    auth.credential = 'api_key'
-    auth.scopes = ['config:write']
+  it('只声明三个配置页签：接入工作台已归位到设备 Hub，不再有 quick-setup', async () => {
     const wrapper = mount(ConfigHub)
     await flushPromises()
 
@@ -48,33 +40,37 @@ describe('ConfigHub 统一权限矩阵', () => {
     expect(text).toContain('runtime-config')
     expect(text).toContain('config-versions')
     expect(text).toContain('config-io')
-    // 侧栏「快速接入」的 activeTarget 也必须是 Hub 内真实存在的页签，不能被回退掉。
-    expect(text).toContain('quick-setup')
+    expect(text).not.toContain('quick-setup')
     expect(wrapper.find('.fallback').text()).toBe('runtime-config')
   })
 
-  it('points:write API Key 只显示快速接入，fallback 不指向无权的运行参数', async () => {
-    const auth = useAuthStore()
-    auth.roleId = 'operator'
-    auth.credential = 'api_key'
-    auth.scopes = ['points:write']
+  it('接入未完成时提示卡跳设备域接入工作台（唯一入口）', async () => {
     const wrapper = mount(ConfigHub)
     await flushPromises()
 
-    expect(wrapper.text()).toContain('quick-setup')
-    expect(wrapper.text()).not.toContain('runtime-config')
-    expect(wrapper.find('.fallback').text()).toBe('quick-setup')
+    const button = wrapper.findAll('button').find((b) => b.text().includes('打开首次接入向导'))
+    expect(button, '接入未完成时应展示入口卡片').toBeTruthy()
+    await button!.trigger('click')
+
+    expect(mocks.push).toHaveBeenCalledWith({
+      name: 'DeviceHub',
+      query: { tab: 'quick-setup' },
+    })
   })
 
-  it('主 token 管理员保留完整配置页', async () => {
-    const auth = useAuthStore()
-    auth.roleId = 'admin'
-    auth.credential = 'primary'
-    auth.scopes = ['*']
+  it('三步全部完成后不再展示入口卡片', async () => {
+    mocks.getStatus.mockResolvedValue({ bus_count: 1, total_devices: 1, total_points: 1 })
     const wrapper = mount(ConfigHub)
     await flushPromises()
 
-    expect(wrapper.text()).toContain('config-versions')
-    expect(wrapper.find('.fallback').text()).toBe('runtime-config')
+    expect(wrapper.findAll('button').some((b) => b.text().includes('接入向导'))).toBe(false)
+  })
+
+  it('状态接口不可用时保留入口：不能因探测失败把新人的入口藏起来', async () => {
+    mocks.getStatus.mockRejectedValue(new Error('offline'))
+    const wrapper = mount(ConfigHub)
+    await flushPromises()
+
+    expect(wrapper.findAll('button').some((b) => b.text().includes('打开首次接入向导'))).toBe(true)
   })
 })
