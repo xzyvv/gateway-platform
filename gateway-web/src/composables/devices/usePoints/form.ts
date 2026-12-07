@@ -175,7 +175,14 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
     },
   )
 
-  function prefillFromDevice(deviceId = selectedDevice.value) {
+  /**
+   * 从设备继承总线 / 协议 / 表计通信地址。
+   *
+   * `inheritInterval` 只在新建时为 true：编辑既有点位必须保留它自己的采集周期
+   * （后端 PUT 无条件覆盖 interval），否则「打开编辑点保存」会把 300s 的点位
+   * 静默改成设备默认周期。
+   */
+  function prefillFromDevice(deviceId = selectedDevice.value, inheritInterval = true) {
     const dev = devices.value.find((d) => d.id === deviceId)
     if (dev) {
       pointForm.bus = dev.bus
@@ -187,7 +194,9 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
       }
       // Bug W4: 创建点位必须携带合法 interval（后端必填）。
       // 默认继承设备周期，但要收敛到「小于北向上报周期」，否则后端必然拒绝。
-      pointForm.interval = clampInterval(dev.interval, state.northInterval.value)
+      if (inheritInterval) {
+        pointForm.interval = clampInterval(dev.interval, state.northInterval.value)
+      }
     }
   }
 
@@ -258,10 +267,23 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
     pointForm.aggregation_window = row.aggregation?.window ?? 60
     // N3: 总线/协议继承自所属设备。历史配置里可能存着与设备不一致的值，
     // 这类点位后端建不出对应采集器、永远采不到数据，打开编辑时按设备纠正。
-    if (editingDeviceId.value) prefillFromDevice(editingDeviceId.value)
+    // 采集周期不回退到设备默认：编辑必须保留该点位自己的周期（见 prefillFromDevice）。
+    if (editingDeviceId.value) prefillFromDevice(editingDeviceId.value, false)
     // Modbus 展示地址与 function_code/address_num 对齐（见 syncModbusAddress）
     syncModbusAddress()
     showForm.value = true
+  }
+
+  /**
+   * 设备总线 / 协议被就地改过后：只重刷继承字段，不动用户已填内容。
+   *
+   * 不重置名称 / 地址 / 周期等已填项：用户可能填了一半，换设备总线不该清空表单；
+   * 采集周期也不回退到设备默认（与 openEdit 同一口径）。
+   */
+  function inheritFromDevice(deviceId = formDeviceId.value) {
+    if (!deviceId) return
+    prefillFromDevice(deviceId, false)
+    syncModbusAddress()
   }
 
   function resetForm() {
@@ -388,6 +410,6 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
   return {
     pointForm, pointFormRef, pointRules, formMode, submitting, showForm,
     currentBusVariant, formDeviceName, formDeviceId,
-    openCreate, openEdit, resetForm, submitPoint,
+    openCreate, openEdit, resetForm, submitPoint, inheritFromDevice,
   }
 }

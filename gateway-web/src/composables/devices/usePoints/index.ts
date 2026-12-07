@@ -58,7 +58,8 @@ export function usePoints() {
     readPoint: values.readPoint, removePoint: crud.removePoint, batchDelete: crud.batchDelete,
     doImport: batchImport.doImport,
     openCreate: form.openCreate, openEdit: form.openEdit, resetForm: form.resetForm,
-    submitPoint: form.submitPoint, toggleWritable: crud.toggleWritable, savePointField: crud.savePointField,
+    submitPoint: form.submitPoint, inheritFromDevice: form.inheritFromDevice,
+    toggleWritable: crud.toggleWritable, savePointField: crud.savePointField,
   }
 }
 

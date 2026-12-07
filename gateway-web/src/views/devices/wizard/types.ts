@@ -15,15 +15,6 @@ export interface NewBusForm {
   tcp_addr?: string
 }
 
-/** 上行转发（MQTT 主通道）表单模型（附加区） */
-export interface UplinkFormModel {
-  enabled: boolean
-  broker: string
-  topic: string
-  publishInterval: number
-  qos: number
-}
-
 /** 单个点位的采集验证结果（附加区） */
 export interface ReadResult {
   name: string

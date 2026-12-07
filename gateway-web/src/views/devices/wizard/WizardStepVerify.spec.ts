@@ -9,8 +9,6 @@ import type { ReadResult, VerifyProgress } from './types'
 interface VerifyProps {
   deviceName: string
   pointCount: number
-  uplinkEnabled: boolean
-  uplinkTopic: string
   verifying: boolean
   verifySummary: string
   verifyFailed: boolean
@@ -26,8 +24,6 @@ function mountStep(overrides: Partial<VerifyProps> = {}) {
     props: {
       deviceName: '电表 A',
       pointCount: 2,
-      uplinkEnabled: false,
-      uplinkTopic: '',
       verifying: false,
       verifySummary: '',
       verifyFailed: false,
@@ -53,12 +49,11 @@ async function settle() {
 }
 
 describe('WizardStepVerify.vue', () => {
-  it('初始回显设备、点数和未启用上行，不提前展示验证结论', () => {
+  it('初始回显设备与点数，不提前展示验证结论', () => {
     // 现场风险：尚未读取就显示成功会诱导用户直接完成错误部署。
     const wrapper = mountStep()
     expect(wrapper.text()).toContain('电表 A')
     expect(wrapper.text()).toContain('2 个')
-    expect(wrapper.text()).toContain('未启用')
     expect(wrapper.text()).toContain('逐个读取已配置的点位')
     expect(wrapper.text()).toContain('单次最多读取 20 个点位')
     expect(wrapper.findComponent(ElAlert).exists()).toBe(false)
@@ -83,14 +78,11 @@ describe('WizardStepVerify.vue', () => {
       { name: '电流', id: 'p2', ok: false, value: '从站无响应' },
     ]
     const wrapper = mountStep({
-      uplinkEnabled: true,
-      uplinkTopic: 'factory/gw1',
       verifySummary: '采集测试完成：成功 1 个，失败 1 个。',
       verifyFailed: true,
       readResults: results,
     })
     await settle()
-    expect(wrapper.text()).toContain('MQTT factory/gw1')
     expect(wrapper.findComponent(ElAlert).props('type')).toBe('warning')
     expect(wrapper.text()).toContain('成功 1 个，失败 1 个')
     expect(wrapper.text()).toContain('读取成功')

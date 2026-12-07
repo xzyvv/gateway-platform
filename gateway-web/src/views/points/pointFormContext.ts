@@ -39,8 +39,21 @@ export interface PointFormContext {
   currentDeviceName: Ref<string>
   /** 表单实际所属设备名：编辑跨设备行时取该行设备 */
   formDeviceName?: Ref<string>
-  /** 表单实际所属设备 ID：与 formDeviceName 同源，用于「去修改总线」深链 */
+  /** 表单实际所属设备 ID：与 formDeviceName 同源，用于「修改设备总线」入口 */
   formDeviceId?: Ref<string>
+  /**
+   * 点位表单里「修改设备总线」的接管方。
+   *
+   * 总线与协议属于设备、点位只能继承，所以改总线必须改设备。页面提供该回调时表单给出
+   * 就地入口（点位页开设备抽屉、工作台切到本页设备段），不再跳到设备清单；
+   * 缺省时只显示继承说明。
+   */
+  requestDeviceBusEdit?: () => void
+  /**
+   * 设备总线 / 协议被就地改过后：按最新设备重刷当前表单的继承字段
+   * （总线 / 协议 / 表计通信地址），不动用户已填内容。
+   */
+  refreshDeviceInheritance?: () => Promise<void>
   /** 当前总线的 CJT188 variant；undefined=配置未加载或总线未匹配，均按未知方言兼容 */
   currentBusVariant?: Ref<string | null | undefined>
   /** 北向上报周期（秒）：采集周期上界。读不到配置时弹窗退回兜底值 */

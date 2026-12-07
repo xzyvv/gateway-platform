@@ -14,6 +14,7 @@ import {
   diagnosisLink,
   historyLink,
   logsLink,
+  mqttConfigSectionLink,
   onboardingLink,
   packetCaptureLink,
   pointsLink,
@@ -88,6 +89,11 @@ describe('核心链接构造器', () => {
     expect(resolveQuery(busConfigSectionLink())).toMatchObject({
       path: '/system/config',
       query: { tab: TABS.runtimeConfig, section: 'buses' },
+    })
+    // 工作台不再自带第二套 MQTT 表单：只给到运行参数 › MQTT 的直达入口
+    expect(resolveQuery(mqttConfigSectionLink())).toMatchObject({
+      path: '/system/config',
+      query: { tab: TABS.runtimeConfig, section: 'mqtt' },
     })
   })
 

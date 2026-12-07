@@ -5,7 +5,6 @@ import { ElInputNumber, ElSelect } from 'element-plus'
 import Wizard from './Wizard.vue'
 import WizardStepBus from './wizard/WizardStepBus.vue'
 import WizardStepPoints from './wizard/WizardStepPoints.vue'
-import WizardStepUplink from './wizard/WizardStepUplink.vue'
 import DeviceForm from '@/views/devices/dialogs/DeviceForm.vue'
 import PortSelect from '@/components/industrial/PortSelect.vue'
 import BaudrateSelect from '@/components/industrial/BaudrateSelect.vue'
@@ -13,6 +12,8 @@ import ProtocolSelector from '@/components/industrial/ProtocolSelector.vue'
 import DurationSelect from '@/components/industrial/DurationSelect.vue'
 import ModbusAddressInput from '@/components/industrial/ModbusAddressInput.vue'
 import type { PointConfig } from '@/api/types'
+import { useSharedDebugTarget } from '@/composables/acquisition/useDebugTargets'
+import { useSharedPointTarget } from '@/composables/acquisition/useObjectSession'
 import { __resetAllDirtyState, isScopeDirty } from '@/utils/storage/dirtyGuard'
 
 const mocks = vi.hoisted(() => ({
@@ -78,6 +79,11 @@ vi.mock('@/composables/data/usePointQuality', () => ({
 }))
 vi.mock('@/composables/core/useErrorDisplay', () => ({
   useErrorDisplay: () => ({ showToast: mocks.showToast }),
+}))
+// 删除确认走 ElMessageBox：单测里直接放行，聚焦「删的是哪一行」
+vi.mock('@/utils/ui/confirm', () => ({
+  confirmAction: async () => true,
+  confirmDelete: async () => true,
 }))
 
 // 路由：脏守卫按 route.path 注册 scope；预填用例会改写 query
@@ -175,6 +181,14 @@ async function click(wrapper: VueWrapper, text: string) {
   await settle()
 }
 
+/** 点位表行内动作按钮（读一次 / 编辑 / 删除） */
+async function clickRowAction(wrapper: VueWrapper, text: string) {
+  const target = wrapper.findAll('.row-actions button').find((item) => item.text().trim() === text)
+  expect(target, `应存在行内动作「${text}」`).toBeTruthy()
+  await target!.trigger('click')
+  await settle()
+}
+
 /** 设备段填表单：与「设备清单」同一个表单体（名称 / 模板 / 设备地址 / 从站地址） */
 async function fillDevice(wrapper: VueWrapper) {
   const form = wrapper.findComponent(DeviceForm)
@@ -207,6 +221,11 @@ beforeEach(() => {
   vi.clearAllMocks()
   // 脏标记是模块级注册表：不重置会让上一条用例的未保存状态泄漏到下一条
   __resetAllDirtyState()
+  // 对象会话是模块级单例：同样要重置，避免上一条用例选中的目标影响下一条
+  const { selectedBus, selectedDeviceId } = useSharedDebugTarget()
+  selectedBus.value = ''
+  selectedDeviceId.value = ''
+  useSharedPointTarget().value = ''
   routeState.route = { path: '/devices', query: { tab: 'quick-setup' } }
   pointsState = []
   mocks.getConfig.mockImplementation(async () => gatewayConfig())
@@ -224,6 +243,10 @@ beforeEach(() => {
   mocks.createPoint.mockImplementation(async (_deviceId: string, payload: PointConfig) => {
     pointsState.push(structuredClone(payload))
     return structuredClone(payload)
+  })
+  mocks.deletePoint.mockImplementation(async (id: string) => {
+    pointsState = pointsState.filter((point) => point.id !== id)
+    return { status: 'ok' }
   })
   mocks.readPointNow.mockResolvedValue({ status: 'ok', value: 230.5, quality: 'good' })
 })
@@ -483,6 +506,82 @@ describe('Wizard.vue — 设备与点位段', () => {
     expect(wrapper.findComponent(WizardStepPoints).props('points')).toHaveLength(1)
   })
 
+  it('设备段可就地改设备：同一份表单进编辑态，PUT 后按网关最新设备刷新点位段', async () => {
+    // 现场风险：设备建完才发现地址 / 总线填错时要跳到设备清单再搜回来；
+    // 就地编辑必须走 updateDevice 同一份提交体，并让点位段跟着最新设备走。
+    const wrapper = await createDeviceInWorkbench()
+    await click(wrapper, '编辑该设备')
+
+    const form = wrapper.findComponent(DeviceForm)
+    await itemByLabel(form, '设备地址').find('input').setValue('9')
+    mocks.listDevices.mockResolvedValue([{
+      id: '电表_A', name: '电表 A', template: '三相电表', bus: 'COM1',
+      protocol: 'modbus', address: '9', slave_id: 3,
+    }])
+    await click(wrapper, '保存设备修改')
+
+    expect(mocks.updateDevice).toHaveBeenCalledTimes(1)
+    const [id, payload] = mocks.updateDevice.mock.calls[0]! as [string, Record<string, unknown>]
+    expect(id).toBe('电表_A')
+    expect(payload).toMatchObject({
+      id: '电表_A', name: '电表 A', template: '三相电表', bus: 'COM1', address: '9',
+    })
+    // 不会再建出第二台设备
+    expect(mocks.createDevice).toHaveBeenCalledTimes(1)
+    expect(wrapper.findComponent(WizardStepPoints).exists()).toBe(true)
+    // 编辑态结束后回到新建态
+    expect(button(wrapper, '创建设备')).toBeTruthy()
+  })
+
+  it('点位表单里的「修改设备总线」直接进本页设备段的编辑态，不跳页', async () => {
+    // 现场风险：原来只有一个跳设备清单的深链，工作台里配到一半就被带离现场。
+    const wrapper = await createDeviceInWorkbench()
+    const entry = wrapper.findAll('button').find((item) => item.text().trim() === '修改设备总线')
+    expect(entry, '点位表单应给出就地入口').toBeTruthy()
+    await entry!.trigger('click')
+    await settle()
+
+    expect(button(wrapper, '保存设备修改')).toBeTruthy()
+    expect(mocks.push).not.toHaveBeenCalled()
+  })
+
+  it('取消就地编辑回到空白新建态，不发任何写请求', async () => {
+    const wrapper = await createDeviceInWorkbench()
+    await click(wrapper, '编辑该设备')
+    await click(wrapper, '取消')
+
+    expect(mocks.updateDevice).not.toHaveBeenCalled()
+    expect(button(wrapper, '创建设备')).toBeTruthy()
+    const nameInput = wrapper.findComponent(DeviceForm).get('input[placeholder="请输入设备名称"]')
+    expect((nameInput.element as HTMLInputElement).value).toBe('')
+  })
+
+  it('选中的已有设备同样可就地编辑：切到编辑态后渲染同一份表单并走 updateDevice', async () => {
+    const existing = {
+      id: 'dev-old', name: '旧电表', template: '三相电表', bus: 'COM1',
+      protocol: 'modbus', address: '2', slave_id: 2,
+    }
+    mocks.listDevices.mockResolvedValue([existing])
+    const wrapper = mountWizard()
+    await settle()
+
+    const source = wrapper.findAll('input[type="radio"]').find((input) => input.attributes('value') === 'existing')
+    await source!.setValue(true)
+    await settle()
+    itemByLabel(wrapper, '已有设备').findComponent(ElSelect).vm.$emit('update:modelValue', 'dev-old')
+    await settle()
+    await click(wrapper, '使用该设备')
+    await click(wrapper, '编辑该设备')
+
+    const form = wrapper.findComponent(DeviceForm)
+    expect(form.exists()).toBe(true)
+    expect((form.get('input[placeholder="请输入设备名称"]').element as HTMLInputElement).value).toBe('旧电表')
+
+    await click(wrapper, '保存设备修改')
+    expect(mocks.updateDevice).toHaveBeenCalledWith('dev-old', expect.objectContaining({ name: '旧电表' }))
+    expect(mocks.createDevice).not.toHaveBeenCalled()
+  })
+
   it('新增点位失败显示原因并继续停留；未选设备时点「创建点位」不写网关', async () => {
     // 现场风险：新增失败也不能把本地未保存项当成已有点位。
     mocks.createPoint.mockRejectedValue(new Error('寄存器地址重复'))
@@ -500,29 +599,110 @@ describe('Wizard.vue — 设备与点位段', () => {
     await click(wrapper, '创建点位')
     expect(mocks.createPoint).not.toHaveBeenCalled()
   })
+
+  it('点位行内编辑复用同一表单与提交体：PUT 带上完整点位，保存后回到录入态', async () => {
+    // 现场风险：工作台里改点位要跳到点位管理再搜回来；就地编辑必须走同一份提交体，
+    // 否则 PUT 无条件覆盖的字段（周期 / 变比 / 解码参数）会被默认值清空。
+    pointsState = [structuredClone(savedPoint)]
+    const wrapper = await createDeviceInWorkbench()
+
+    await clickRowAction(wrapper, '编辑')
+    expect(mocks.updatePoint).not.toHaveBeenCalled()
+    expect(button(wrapper, '保存修改')).toBeTruthy()
+
+    await click(wrapper, '保存修改')
+    expect(mocks.updatePoint).toHaveBeenCalledTimes(1)
+    const [id, payload] = mocks.updatePoint.mock.calls[0]! as [string, Record<string, unknown>]
+    expect(id).toBe('电表_A_40001')
+    expect(payload).toMatchObject({
+      id: '电表_A_40001',
+      device_id: '电表_A',
+      bus: 'COM1',
+      protocol: 'modbus',
+      address: '40001',
+      slave_id: 3,
+      data_type: 'f32',
+      interval: 5,
+    })
+    expect(mocks.createPoint).not.toHaveBeenCalled()
+    expect(mocks.success).toHaveBeenCalledWith('点位「电表_A_40001」已更新')
+    // 回到录入态：按钮换回「创建点位」，可继续补录
+    expect(button(wrapper, '创建点位')).toBeTruthy()
+  })
+
+  it('取消编辑回到空白录入态，不发任何写请求', async () => {
+    pointsState = [structuredClone(savedPoint)]
+    const wrapper = await createDeviceInWorkbench()
+    await clickRowAction(wrapper, '编辑')
+    await click(wrapper, '取消编辑')
+    expect(mocks.updatePoint).not.toHaveBeenCalled()
+    expect(mocks.createPoint).not.toHaveBeenCalled()
+    expect(button(wrapper, '创建点位')).toBeTruthy()
+  })
+
+  it('点位行内删除走软删除接口并刷新清单，删掉正在编辑的行时回到录入态', async () => {
+    // 现场风险：删掉表单正在编辑的那一行后继续保存，会 PUT 一个已删除的点位。
+    pointsState = [structuredClone(savedPoint)]
+    const wrapper = await createDeviceInWorkbench()
+    await clickRowAction(wrapper, '编辑')
+    await clickRowAction(wrapper, '删除')
+
+    expect(mocks.deletePoint).toHaveBeenCalledWith('电表_A_40001')
+    expect(wrapper.findComponent(WizardStepPoints).props('points')).toHaveLength(0)
+    expect(button(wrapper, '创建点位')).toBeTruthy()
+  })
+
+  it('点位行内「读一次」走单点读取并给出当前值', async () => {
+    pointsState = [structuredClone(savedPoint)]
+    const wrapper = await createDeviceInWorkbench()
+    await clickRowAction(wrapper, '读一次')
+    expect(mocks.readPointNow).toHaveBeenCalledWith('电表_A_40001')
+    expect(mocks.success).toHaveBeenCalledWith('点位 电表_A_40001 当前值: 230.5')
+  })
+
+  it('工作台的选择写进对象会话：总线 / 设备 / 刚建的点位，且不写本页地址栏', async () => {
+    // 现场风险：建完设备还要到「点位读写」重新选一遍目标；会话若写进本页地址栏，
+    // 又会与一次性预填键（onb_bus / onb_slave）抢同一个位置。
+    const { selectedBus, selectedDeviceId } = useSharedDebugTarget()
+    const sessionPoint = useSharedPointTarget()
+    const wrapper = await createDeviceInWorkbench()
+    expect(selectedBus.value).toBe('COM1')
+    expect(selectedDeviceId.value).toBe('电表_A')
+
+    await fillPointForm(wrapper, '电表_A_40001', '电压')
+    await click(wrapper, '创建点位')
+    expect(sessionPoint.value).toBe('电表_A_40001')
+    expect(routeState.route.query.bus).toBeUndefined()
+    expect(routeState.route.query.device).toBeUndefined()
+    expect(routeState.route.query.point).toBeUndefined()
+  })
+
+  it('删掉会话点位后清空会话目标，避免别页按已删除的 ID 读写', async () => {
+    pointsState = [structuredClone(savedPoint)]
+    const sessionPoint = useSharedPointTarget()
+    const wrapper = await createDeviceInWorkbench()
+    sessionPoint.value = '电表_A_40001'
+    await clickRowAction(wrapper, '删除')
+    expect(mocks.deletePoint).toHaveBeenCalledWith('电表_A_40001')
+    expect(sessionPoint.value).toBe('')
+  })
 })
 
-describe('Wizard.vue — 上行、验证与完整成功链路', () => {
-  it('Broker 和主题逐级必填；保存失败提示原因且不标记已保存', async () => {
-    // 现场风险：上行保存失败仍提示成功会让用户以为数据已上报，实际网关没有新配置。
-    const wrapper = await createDeviceInWorkbench()
-    const step = wrapper.findComponent(WizardStepUplink)
-    await step.get('input[placeholder="mqtt://127.0.0.1:1883"]').setValue('   ')
-    await click(wrapper, '保存上行配置')
-    expect(mocks.warning).toHaveBeenCalledWith('请填写 MQTT Broker 地址')
-    expect(mocks.postConfig).not.toHaveBeenCalled()
+describe('Wizard.vue — 上行入口、验证与完整成功链路', () => {
+  it('上行不再自带第二套表单：只给到「运行参数 › MQTT」分节的直达入口', async () => {
+    // 现场风险：工作台与运行参数各存一份 MQTT 表单时，两套口径会漂移，
+    // 现场按工作台填完以为已生效，实际网关跑的是另一份。
+    const wrapper = mountWizard()
+    await settle()
+    expect(wrapper.text()).toContain('上行转发不在工作台内维护')
+    expect(wrapper.find('input[placeholder="mqtt://127.0.0.1:1883"]').exists()).toBe(false)
 
-    await step.get('input[placeholder="mqtt://127.0.0.1:1883"]').setValue('mqtt://new-broker:1883')
-    await step.get('input[placeholder="如：gateway/data"]').setValue('   ')
-    await click(wrapper, '保存上行配置')
-    expect(mocks.warning).toHaveBeenCalledWith('请填写上报主题')
+    await click(wrapper, '配置上行（MQTT）')
+    expect(mocks.push).toHaveBeenCalledWith({
+      name: 'ConfigHub',
+      query: { tab: 'runtime-config', section: 'mqtt' },
+    })
     expect(mocks.postConfig).not.toHaveBeenCalled()
-
-    await step.get('input[placeholder="如：gateway/data"]').setValue('factory/gw1')
-    mocks.postConfig.mockRejectedValue(new Error('配置热重载失败'))
-    await click(wrapper, '保存上行配置')
-    expect(mocks.error).toHaveBeenCalledWith('保存上行配置失败：配置热重载失败')
-    expect(wrapper.text()).not.toContain('上行配置已保存')
   })
 
   it('全部点位读取失败时展示失败明细并禁止完成跳转', async () => {
@@ -541,7 +721,7 @@ describe('Wizard.vue — 上行、验证与完整成功链路', () => {
     expect(mocks.push).not.toHaveBeenCalled()
   })
 
-  it('完整链路提交设备、点位和 MQTT 的正确参数，验证成功后才允许完成', async () => {
+  it('完整链路提交设备和点位的正确参数，验证成功后才允许完成', async () => {
     // 现场风险：这是首次建站主链路，必须防止任一段参数断链、保存后未生效或验证前提前放行。
     const wrapper = await createDeviceInWorkbench()
 
@@ -574,30 +754,8 @@ describe('Wizard.vue — 上行、验证与完整成功链路', () => {
       function_code: 4,
       slave_id: 3,
     })
-
-    const uplink = wrapper.findComponent(WizardStepUplink)
-    await uplink.get('input[placeholder="mqtt://127.0.0.1:1883"]').setValue('  mqtts://iot.example:8883  ')
-    await uplink.get('input[placeholder="如：gateway/data"]').setValue('  factory/gw1  ')
-    uplink.findComponent(ElInputNumber).vm.$emit('update:modelValue', 20)
-    await settle()
-    await click(wrapper, '保存上行配置')
-
-    const posted = mocks.postConfig.mock.calls[0]![0] as {
-      buses: unknown[]
-      queue: unknown
-      mqtt: Record<string, unknown>
-    }
-    expect(posted.buses).toEqual([existingBus])
-    expect(posted.queue).toEqual({ enabled: true, capacity: 100 })
-    expect(posted.mqtt).toEqual({
-      enabled: true,
-      broker: 'mqtts://iot.example:8883',
-      topic: 'factory/gw1',
-      publish_interval: 20,
-      qos: 1,
-      client_id: 'keep-client',
-    })
-    expect(wrapper.text()).toContain('上行配置已保存')
+    // 工作台不再写 MQTT 分节：整份配置不会被这里顺手改掉
+    expect(mocks.postConfig).not.toHaveBeenCalled()
 
     expect(button(wrapper, '完成').attributes('disabled')).toBeDefined()
     await click(wrapper, '执行采集测试')

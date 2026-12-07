@@ -77,6 +77,11 @@ export function sessionBarVisibility(route: RouteLocationNormalized): SessionVis
   if (name === 'DeviceHub' && (tab === 'devices' || tab === 'health-score')) {
     return { show: true, readonly: true, bus: true, device: true, point: false }
   }
+  // 接入工作台：页内自带总线 / 设备 / 点位选择，不再给第二套改选控件；
+  // 只读条用来确认「这里选的对象已成为全局会话目标」，工作台自己写共享单例。
+  if (name === 'DeviceHub' && tab === 'quick-setup') {
+    return { show: true, readonly: true, bus: true, device: true, point: true }
+  }
   if (name === 'PointHub' && (tab === 'points' || tab === 'point-trash')) {
     return { show: true, readonly: true, bus: false, device: true, point: true }
   }

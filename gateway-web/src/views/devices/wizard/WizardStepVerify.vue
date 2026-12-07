@@ -1,9 +1,8 @@
 <template>
   <div>
-    <el-descriptions :column="3" border size="small" class="info-line">
+    <el-descriptions :column="2" border size="small" class="info-line">
       <el-descriptions-item label="设备">{{ deviceName }}</el-descriptions-item>
       <el-descriptions-item label="点位">{{ pointCount }} 个</el-descriptions-item>
-      <el-descriptions-item label="上行">{{ uplinkEnabled ? `MQTT ${uplinkTopic}` : '未启用' }}</el-descriptions-item>
     </el-descriptions>
 
     <p>
@@ -59,8 +58,6 @@
  * Props:
  *   - deviceName:    设备名称（只读回显）
  *   - pointCount:    已配置点位数量
- *   - uplinkEnabled: 上行转发是否启用
- *   - uplinkTopic:   上报主题
  *   - verifying:     采集测试进行中（按钮 loading）
  *   - verifySummary: 测试结论文案（为空时不显示结论条）
  *   - verifyFailed:  是否有失败点位（决定结论条是 warning 还是 success）
@@ -83,8 +80,6 @@ import type { ReadResult, VerifyProgress } from './types'
 defineProps<{
   deviceName: string
   pointCount: number
-  uplinkEnabled: boolean
-  uplinkTopic: string
   verifying: boolean
   verifySummary: string
   verifyFailed: boolean

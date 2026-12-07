@@ -33,7 +33,7 @@
     <span class="session-readout-spacer" />
 
     <span class="session-readout-hint">
-      只显示已选会话目标；本页筛选为空表示全部，二者互不影响
+      只显示已选会话目标，不会改动本页的筛选条件
     </span>
   </div>
 </template>

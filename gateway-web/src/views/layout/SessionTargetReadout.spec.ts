@@ -61,7 +61,7 @@ describe('SessionTargetReadout', () => {
     expect(wrapper.text()).toContain('设备 dev-1')
     expect(wrapper.find('select').exists()).toBe(false)
     expect(wrapper.find('.el-select').exists()).toBe(false)
-    expect(wrapper.text()).toContain('本页筛选为空表示全部')
+    expect(wrapper.text()).toContain('不会改动本页的筛选条件')
   })
 
   it('点位清单与历史/质量：显示设备与点位，不重复显示总线', () => {

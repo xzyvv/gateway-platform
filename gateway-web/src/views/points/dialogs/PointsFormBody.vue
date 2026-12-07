@@ -12,16 +12,18 @@
            该点位永远采不到数据且界面无任何提示。 -->
       <el-input :model-value="pointForm.bus" disabled placeholder="继承自所属设备" />
       <div class="point-inherit-hint">
-        继承自设备「{{ formDeviceName || currentDeviceName }}」，如需更换请到设备列表修改总线。
-        <!-- 总线只能从设备改：给出直达入口，避免「记住设备名 → 切页 → 搜索 → 编辑」四跳 -->
+        继承自设备「{{ formDeviceName || currentDeviceName }}」，总线与协议由设备决定。
+        <!-- 总线只能从设备改：给就地入口（点位页开设备抽屉 / 工作台切到本页设备段），
+             不再「记住设备名 → 切页 → 搜索 → 编辑」四跳 -->
         <el-button
-          v-if="formDeviceId"
+          v-if="canEditDeviceBus"
           link
           type="primary"
           size="small"
           class="point-bus-link"
-          @click="goEditDeviceBus"
-        >去修改总线</el-button>
+          @click="requestDeviceBusEdit?.()"
+        >修改设备总线</el-button>
+        <span v-else-if="formDeviceId && !canWriteDevice">当前凭证没有 device.write，无法调整。</span>
       </div>
     </el-form-item>
     <el-form-item label="协议" prop="protocol">
@@ -221,9 +223,8 @@
  * - 高级：聚合上传（默认折叠）。
  */
 import { computed, inject, ref } from 'vue'
-import { useRouter } from 'vue-router'
 import { pointFormContextKey } from '../pointFormContext'
-import { devicesLink } from '@/router/links'
+import { usePermission } from '@/composables/auth/usePermission'
 import { protocolAddressPlaceholder } from '@/composables/devices/protocolMeta'
 import { unitChoices } from '@/composables/devices/useUnits'
 import { ratioScopeOf } from '@/composables/devices/useRatio'
@@ -241,25 +242,18 @@ import {
 const ctx = inject(pointFormContextKey, null)
 if (!ctx) throw new Error('PointsFormBody 必须在 PointList 内使用（缺少点位表单上下文）')
 
-const router = useRouter()
-
 const {
   pointForm, pointRules, pointFormRef, formMode,
   currentBusVariant,
   currentDeviceName, formDeviceName, formDeviceId, protocolLabel,
   northInterval: northIntervalRef,
+  requestDeviceBusEdit,
 } = ctx
 
-/**
- * 总线只能从设备改（点位继承，不可单独修改）：给直达入口，
- * 把「记住设备名 → 切到设备页 → 搜索 → 打开编辑」压成一次点击。
- * 设备页按 action=edit + device 深链直接打开该设备的编辑检查器。
- */
-function goEditDeviceBus(): void {
-  const id = formDeviceId?.value?.trim()
-  if (!id) return
-  void router.push(devicesLink({ action: 'edit', device: id }))
-}
+const { can } = usePermission()
+const canWriteDevice = computed(() => can('device.write'))
+/** 有设备归属、有写权限、且页面接管了就地入口时才给出按钮 */
+const canEditDeviceBus = computed(() => !!formDeviceId?.value && canWriteDevice.value && !!requestDeviceBusEdit)
 
 /** 折叠段：默认全部收起，避免一屏 20+ 字段把基础寻址挤出视口 */
 const openSegments = ref<string[]>([])
@@ -368,7 +362,7 @@ void pointFormRef
   line-height: 1.5;
   color: var(--text-secondary);
 }
-/* 「去修改总线」：跟提示文字同排，不另起一行挤占表单高度 */
+/* 「修改设备总线」：跟提示文字同排，不另起一行挤占表单高度 */
 .point-bus-link {
   margin-left: 4px;
   font-size: 0.75rem;

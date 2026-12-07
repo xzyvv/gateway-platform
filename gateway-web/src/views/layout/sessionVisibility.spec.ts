@@ -44,6 +44,10 @@ describe('sessionBarVisibility', () => {
       show: true, readonly: true, bus: true, device: true, point: false,
     })
     expect(sessionBarVisibility(route('DeviceHub', { tab: 'health-score' })).readonly).toBe(true)
+    // 接入工作台：页内自带总线 / 设备 / 点位选择，只读条只用于确认会话目标已跟随
+    expect(sessionBarVisibility(route('DeviceHub', { tab: 'quick-setup' }))).toMatchObject({
+      show: true, readonly: true, bus: true, device: true, point: true,
+    })
     expect(sessionBarVisibility(route('PointHub', { tab: 'points' }))).toMatchObject({
       show: true, readonly: true, bus: false, device: true, point: true,
     })

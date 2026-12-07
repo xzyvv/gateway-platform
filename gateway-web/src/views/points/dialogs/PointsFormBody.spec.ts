@@ -4,9 +4,10 @@ import { defineComponent, h, provide, reactive, ref, nextTick, type Ref } from '
 import type { FormInstance, FormRules } from 'element-plus'
 import PointsFormBody from './PointsFormBody.vue'
 import ModbusAddressInput from '@/components/industrial/ModbusAddressInput.vue'
-import { pointFormContextKey } from '../pointFormContext'
+import { pointFormContextKey, type PointFormContext } from '../pointFormContext'
 import type { PointForm } from '@/composables/devices/usePoints'
 import type { DialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
+import { useAuthStore } from '@/stores/auth'
 
 /**
  * 单点表单体（PointsFormBody.vue）的回归护栏。
@@ -67,7 +68,7 @@ beforeEach(() => {
 })
 
 /** 用一个宿主组件提供上下文：与真实页面（PointList.vue）走同一条 provide/inject 链路 */
-function mountBody(): VueWrapper {
+function mountBody(extra: Partial<PointFormContext> = {}): VueWrapper {
   const Host = defineComponent({
     setup() {
       provide(pointFormContextKey, {
@@ -75,6 +76,7 @@ function mountBody(): VueWrapper {
         currentDeviceName, northInterval,
         protocolLabel: { modbus: 'Modbus', dlt645: 'DLT645' },
         formGuard, submitPoint, resetForm,
+        ...extra,
       })
       return () => h(PointsFormBody)
     },
@@ -159,6 +161,44 @@ describe('PointsFormBody.vue', () => {
     // 上界 = northInterval - 1；提示语里回显当前上报周期
     expect(wrapper.text()).toContain('当前 30 秒')
     expect(wrapper.text()).toContain('必须小于北向上报周期')
+  })
+})
+
+/**
+ * 「修改设备总线」入口护栏：总线与协议属于设备，点位只能继承。
+ *
+ * 原来这里只有一个跳设备清单的深链，用户要记住设备名再搜一遍；现在由页面接管就地入口
+ * （点位页开设备抽屉、工作台切到本页设备段），表单体不再自己跳页。
+ */
+describe('PointsFormBody.vue — 修改设备总线入口', () => {
+  it('给出就地入口并交给页面接管，不再跳设备清单', async () => {
+    const requestDeviceBusEdit = vi.fn()
+    const wrapper = mountBody({ formDeviceId: ref('dev1'), requestDeviceBusEdit })
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('去修改总线')
+    const entry = wrapper.findAll('button').find((item) => item.text().trim() === '修改设备总线')
+    expect(entry).toBeTruthy()
+    await entry!.trigger('click')
+    expect(requestDeviceBusEdit).toHaveBeenCalledTimes(1)
+  })
+
+  it('页面没有接管就地入口时只保留继承说明，不给按钮', async () => {
+    const wrapper = mountBody({ formDeviceId: ref('dev1') })
+    await flushPromises()
+    expect(wrapper.findAll('button').some((item) => item.text().trim() === '修改设备总线')).toBe(false)
+    expect(wrapper.text()).toContain('总线与协议由设备决定')
+  })
+
+  it('没有 device.write 时只说明原因，不给入口', async () => {
+    const auth = useAuthStore()
+    auth.credential = 'api_key'
+    auth.scopes = []
+    const wrapper = mountBody({ formDeviceId: ref('dev1'), requestDeviceBusEdit: vi.fn() })
+    await flushPromises()
+
+    expect(wrapper.findAll('button').some((item) => item.text().trim() === '修改设备总线')).toBe(false)
+    expect(wrapper.text()).toContain('当前凭证没有 device.write')
   })
 })
 

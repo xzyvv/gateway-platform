@@ -29,6 +29,7 @@ interface PointProps {
   submitting: boolean
   canAddPoint: boolean
   deviceId?: string
+  formMode?: 'create' | 'edit'
 }
 
 /** 表单上下文：与向导主组件 provide 的字段一致（表单体只依赖这些） */
@@ -104,7 +105,7 @@ function mountStep(overrides: Partial<PointProps> = {}) {
     global: {
       provide: {
         [pointFormContextKey as symbol]: provideContext(),
-        // 表单体的「去修改总线」深链需要 router：这里只提供 push 桩
+        // 表单体内部仍可能用到 router：这里只提供 push 桩
         [routerKey as symbol]: { push: () => {} },
       },
     },
@@ -186,5 +187,42 @@ describe('WizardStepPoints.vue', () => {
     expect(drawer.props('mode')).toBe('wizard')
     expect(drawer.props('selectedDevice')).toBe('dev1')
     expect(drawer.props('points')).toEqual([savedPoint])
+  })
+
+  it('已有点位行内提供读一次 / 编辑 / 删除，只上抛事件不在本组件发请求', async () => {
+    // 现场风险：工作台里改一个点位要跳到点位管理再搜回来；行内动作必须复用点位页那套实现。
+    const wrapper = mountStep()
+    await settle()
+    for (const [text, event] of [['读一次', 'read-point'], ['编辑', 'edit-point'], ['删除', 'remove-point']] as const) {
+      const target = wrapper.findAll('.row-actions button').find((item) => item.text().trim() === text)
+      expect(target, `应存在行内动作「${text}」`).toBeTruthy()
+      await target!.trigger('click')
+      expect(wrapper.emitted(event)).toHaveLength(1)
+      expect(wrapper.emitted(event)![0]![0]).toEqual(savedPoint)
+    }
+  })
+
+  it('没有点位写权限时行内只留「读一次」', async () => {
+    const wrapper = mountStep({ canAddPoint: false })
+    await settle()
+    const labels = wrapper.findAll('.row-actions button').map((item) => item.text().trim())
+    expect(labels).toEqual(['读一次'])
+  })
+
+  it('编辑态把提交按钮换成「保存修改」并给出取消入口，批量入口让位', async () => {
+    // 现场风险：编辑行时仍显示「创建点位」会让用户以为在新建，重复提交出第二个点位。
+    const wrapper = mountStep({ formMode: 'edit' })
+    expect(wrapper.findAll('button').some((item) => item.text().trim() === '创建点位')).toBe(false)
+    expect(wrapper.findAll('button').some((item) => item.text().trim() === '批量粘贴 / 表格录入')).toBe(false)
+
+    const save = wrapper.findAll('button').find((item) => item.text().trim() === '保存修改')
+    expect(save).toBeTruthy()
+    await save!.trigger('click')
+    expect(wrapper.emitted('add-point')).toHaveLength(1)
+
+    const cancel = wrapper.findAll('button').find((item) => item.text().trim() === '取消编辑')
+    expect(cancel).toBeTruthy()
+    await cancel!.trigger('click')
+    expect(wrapper.emitted('cancel-edit')).toHaveLength(1)
   })
 })

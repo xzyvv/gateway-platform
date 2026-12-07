@@ -282,6 +282,18 @@ export function busConfigSectionLink(): RouteLocationRaw {
 }
 
 /**
+ * 运行参数 › MQTT 分节。
+ *
+ * 工作台不再自带第二套上行表单：MQTT 主通道统一在「运行参数 › MQTT」编辑
+ * （与「上行配置」抽屉同一个 MqttConfigTab），这里只给一个直达入口。
+ */
+export function mqttConfigSectionLink(): RouteLocationRaw {
+  return coreLocation(ROUTE_NAMES.config, TABS.runtimeConfig, {
+    [QUERY_KEYS.section]: 'mqtt',
+  })
+}
+
+/**
  * 接入工作台（总线 → 设备 → 点位 一屏三段）。
  *
  * 工作台是设备 Hub 的「快速接入」页签：设备/点位/扫描结果上的「就地建设备」入口
