@@ -87,14 +87,18 @@ test.describe('gateway-web E2E 冒烟', () => {
   test('登录核心链路：admin/admin 登录成功、健康徽章正常、刷新保持登录', async ({ page }) => {
     await loginViaForm(page)
 
+    // 健康徽章按可访问角色定位，不按 class：license 徽章与 WS 重连徽章都复用了
+    // `.health-badge` 基础样式，按 class 定位会命中多个元素（严格模式冲突）。
+    const healthBadge = page.getByRole('button', { name: /运行异常/ })
+
     // 空配置下 /health/ready 全部组件 ok，徽章应从"检测中..."翻为「服务在线」
     // （P0-5：正常态文案由「网关正常」改为「服务在线」，与后端可达而非设备全好同义）
-    await expect(page.locator('.health-badge')).toHaveText('服务在线')
+    await expect(healthBadge).toHaveText('服务在线')
 
     // token 持久化：整页刷新后路由守卫 whoami 校验通过，仍在 overview
     await page.reload()
     await expect(page).toHaveURL(/\/overview$/)
-    await expect(page.locator('.health-badge')).toHaveText('服务在线')
+    await expect(healthBadge).toHaveText('服务在线')
   })
 
   test('核心路由巡游：5 个核心页面无白屏、无错误降级、无 console/page 错误', async ({ page }) => {
