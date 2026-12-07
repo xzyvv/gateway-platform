@@ -89,35 +89,35 @@ check('DD-65.5', 'authBridge 有回归用例', read('src/api/http/authBridge.spe
 
 console.log('\n=== A-2 / DD-66 auth ⟷ useSessions 2 元环（已修：上移为 store + 断边）===')
 const auth = read('src/stores/auth.ts')
-const sess = read('src/stores/sessions.ts')
-const sessSpec = read('src/stores/sessions.spec.ts')
+const sess = read('src/stores/loginSessions.ts')
+const sessSpec = read('src/stores/loginSessions.spec.ts')
 const loginVue = read('src/views/auth/Login.vue')
 const useSystem = read('src/composables/system/useSystem.ts')
 check('A-2.1', "【DD-66 已修】stores/auth.ts 不再静态引会话模块（auth → sessions 边已断）",
   !/composables\/system\/useSessions/.test(stripComments(auth || '')) && !/from '\.\/sessions'/.test(stripComments(auth || '')),
   `残留 import ${lineOf(stripComments(auth || ''), 'useSessions')}`)
-check('A-2.2', "【DD-66 已修】会话能力上移为 stores/sessions.ts，且静态引 stores/auth（单向）",
-  /export const useSessionsStore = defineStore\('sessions'/.test(stripComments(sess || '')) &&
+check('A-2.2', "【DD-66 已修】会话能力上移为 stores/loginSessions.ts，且静态引 stores/auth（单向）",
+  /export const useLoginSessionsStore = defineStore\('loginSessions'/.test(stripComments(sess || '')) &&
   /from '\.\/auth'/.test(stripComments(sess || '')),
-  `defineStore line ${lineOf(sess, "export const useSessionsStore")}`)
+  `defineStore line ${lineOf(sess, "export const useLoginSessionsStore")}`)
 check('A-2.3', '【DD-66 已修】auth.ts 内不再调 useSessions().markLogin()',
   !/useSessions\(\)\.markLogin\(\)/.test(stripComments(auth || '')))
 check('A-2.4', "sessions store 保留 useAuthStore().$patch 的真登出语义（Bug 180）",
   lineOf(sess, 'useAuthStore().$patch') > 0, `line ${lineOf(sess, 'useAuthStore().$patch')}`)
-check('DD-66.1', 'stores/sessions.ts 存在且导出 LoginSession 类型',
+check('DD-66.1', 'stores/loginSessions.ts 存在且导出 LoginSession 类型',
   sess !== null && /export interface LoginSession/.test(sess || ''))
-check('DD-66.2', 'stores/sessions.spec.ts 存在（用例已随实现迁移）', sessSpec !== null)
+check('DD-66.2', 'stores/loginSessions.spec.ts 存在（用例已随实现迁移）', sessSpec !== null)
 check('DD-66.3', '旧文件 composables/system/useSessions.ts 已删除',
   read('src/composables/system/useSessions.ts') === null)
 check('DD-66.4', '旧 spec composables/system/useSessions.spec.ts 已删除',
   read('src/composables/system/useSessions.spec.ts') === null)
-check('DD-66.5', 'Login.vue 登录成功后显式登记会话 useSessionsStore().markLogin()',
-  lineOf(loginVue, 'useSessionsStore().markLogin()') > 0, `line ${lineOf(loginVue, 'useSessionsStore().markLogin()')}`)
-check('DD-66.6', 'useSystem.ts 改用 useSessionsStore',
-  /import \{ useSessionsStore \} from '@\/stores\/sessions'/.test(useSystem || ''),
-  `line ${lineOf(useSystem, "useSessionsStore } from '@/stores/sessions'")}`)
-check('DD-66.7', "frontend-state.md 的 store 清单含 sessions，且不再把 useSessions 登记为 @singleton",
-  /\| `sessions` \|/.test(fst || '') && !/\| `useSessions` \|/.test(fst || ''))
+check('DD-66.5', 'Login.vue 登录成功后显式登记会话 useLoginSessionsStore().markLogin()',
+  lineOf(loginVue, 'useLoginSessionsStore().markLogin()') > 0, `line ${lineOf(loginVue, 'useLoginSessionsStore().markLogin()')}`)
+check('DD-66.6', 'useSystem.ts 改用 useLoginSessionsStore',
+  /import \{ useLoginSessionsStore \} from '@\/stores\/loginSessions'/.test(useSystem || ''),
+  `line ${lineOf(useSystem, "useLoginSessionsStore } from '@/stores/loginSessions'")}`)
+check('DD-66.7', "frontend-state.md 的 store 清单含 loginSessions，且不再把 useSessions 登记为 @singleton",
+  /\| `loginSessions` \|/.test(fst || '') && !/\| `useSessions` \|/.test(fst || ''))
 check('DD-66.8', 'composables/README.md 不再把 useSessions 列为 composable',
   !/\| useSessions \|/.test(creadme || ''))
 check('DD-66.9', '全仓已无指向 composables/system/useSessions 的 import',
@@ -250,8 +250,8 @@ check('E-14.1', "【DD-80 已修】concurrency.ts 不再含 U+FFFD 残字节", !
 check('E-14.2', 'concurrency.ts:61 附近有完整句子「已在飞的任务照常跑完」（修复时的对照句仍在）', /已在飞的任务照常跑完/.test(conc || ''))
 
 console.log('\n=== D 类文档债 ===')
-check('D-1', '【DOC-F5 已修】frontend.md 指向 api/env.ts 而非不存在的 utils/tauri.ts',
-  !/utils\/tauri\.ts/.test(fm || '') && /api\/env\.ts::isTauri\(\)/.test(fm || ''))
+check('D-1', '【DOC-F5 已修】frontend.md 指向 api/runtime/env.ts 而非不存在的 utils/tauri.ts',
+  !/utils\/tauri\.ts/.test(fm || '') && /api\/runtime\/env\.ts::isTauri\(\)/.test(fm || ''))
 check('D-1b', 'src/utils/tauri.ts 确实不存在', !existsSync(join(src, 'utils', 'tauri.ts')))
 check('D-2', '【DOC-F5 已修】frontend.md store 清单不再含 config，改为真实 8 个',
   !/auth\/config\/gateway/.test(fm || '') && /auth\/gateway\/healthReport\/notifications/.test(fm || ''))
@@ -262,7 +262,7 @@ check('D-4', '【DOC-F3 已修】frontend.md 不再写「不再为 tab 登记 re
 check('D-4b', '【DOC-F3 已修】frontend-naming.md 同款断言已改', !/不再为每个 tab 登记 redirect 别名/.test(fn || ''))
 const routes = read('src/router/routes/index.ts')
 const redirects = (routes.match(/redirect:/g) || []).length
-check('D-4c', `routes/index.ts 实际 redirect 条数 = 11`, redirects === 11, `实际 ${redirects}`)
+check('D-4c', `routes/index.ts 实际 redirect 条数 = 13`, redirects === 13, `实际 ${redirects}`)
 check('D-4d', '【DOC-F3 已修】routes/index.ts 注释不再与同文件 11 条 redirect 自相矛盾',
   !/不再为每个 tab 单独登记 redirect 别名/.test(routes || ''))
 check('D-5', '【DOC-F3 已修】文档已允许 redirect 别名路由用 *Redirect 命名',
@@ -274,7 +274,7 @@ check('D-7', '【DOC-F4 已修】frontend-state.md 不再把 useRequestLog 列�
   !/\| `useRequestLog` \|/.test(fst || ''))
 check('D-8', '【DOC-F7 已修】composables/README.md 不再写「12 个 .spec.ts」', !/12 个/.test(creadme || ''))
 check('D-9', '【DOC-F6 已修】test/README.md 覆盖率阈值改为实测值',
-  /lines 63%/.test(treadme || '') && !/lines \*\*30%\*\*/.test(treadme || ''))
+  /lines 68%/.test(treadme || '') && !/lines \*\*30%\*\*/.test(treadme || ''))
 check('D-10', '【DOC-F3 已修】frontend-naming.md 不再写「旧地址不做兼容」', !/旧地址不做兼容/.test(fn || ''))
 check('D-11', '【DOC-F7 已修】composables/README.md 不再写「9 个子目录」', !/9 个子目录/.test(creadme || ''))
 check('D-15', '【DOC-F8 已修】frontend.md：Element Plus 改为按需自动引入，不再写「全局注册」',
@@ -291,8 +291,10 @@ check('D-20', '【DOC-F9 已修】frontend-naming.md 不再写不存在的 .hub-
   !/\.hub-body-parent/.test(fn || '') && /\.hub-body-title/.test(fn || ''))
 check('D-21', '【DOC-F10 已修】README.md 写「12 个一级目录」且不再写「13 个」',
   !/13 个一级目录/.test(greadme || '') && /12 个一级目录/.test(greadme || ''))
-check('D-24', '【DOC-F10 已修】README.md 优化方向改为「已完成 + 剩余」',
-  /已完成（截至 2026-11-28）/.test(greadme || '') && /10 个 Hub \/ 72 个页签/.test(greadme || ''))
+check('D-24', '【DOC-F10 已修】README.md 优化方向保留「已完成」收口记录',
+  /## 优化方向/.test(greadme || '') &&
+  /持续收口（截至 2026-12-05）/.test(greadme || '') &&
+  /第五轮收口（2026-11-28）/.test(greadme || ''))
 
 console.log('\n=== DD-77 死导出已清理 ===')
 check('DD-77.1', 'hasBlockingIssues 已删除', !/hasBlockingIssues/.test(read('src/composables/config/configValidation.ts') || ''))

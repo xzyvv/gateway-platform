@@ -32,7 +32,7 @@
 | `healthReport` | `/api/health/report` 聚合快照（含分级计数、综合状态） | ✅ |
 | `notifications` | 全局通知队列 | ✅ |
 | `requestLog` | 全局请求日志（拦截器写入 + RequestMonitor 面板读取） | ✅ |
-| `sessions` | 登录会话列表（前端模拟，localStorage 持久化） | ✅ |
+| `loginSessions` | 登录会话列表（前端模拟，localStorage 持久化） | ✅ |
 | `theme` | 主题偏好（明暗），localStorage 持久化 | ✅ |
 | `tier` | license 档位与配额用量 | ✅ |
 | `websocket` | WebSocket 连接状态 | ✅ |
@@ -72,7 +72,7 @@ ESLint 规则会 warn 新增的模块级 ref，防止无意中引入新的全局
 
 > **全局请求日志不在此表**：它已迁为 Pinia store `src/stores/requestLog.ts`（内部用 `shallowRef` + `triggerRef` 管理），没有对应的 `useRequestLog` composable。
 >
-> **登录会话也不在此表**：原为 `@singleton` 的 `composables/system/useSessions.ts` 已于 **DD-66** 上移为 Pinia store `src/stores/sessions.ts`（`useSessionsStore`）。理由：登录会话是**应用级状态**（跨路由 + 登录页 + 系统总览页），按本文「核心原则 / 判断规则」（唯一真源）应归 store；且原先它与 `stores/auth.ts` 互为静态 import，构成最后一组静态循环依赖。
+> **登录会话也不在此表**：原为 `@singleton` 的 `composables/system/useSessions.ts` 已于 **DD-66** 上移为 Pinia store `src/stores/loginSessions.ts`（`useLoginSessionsStore`）。理由：登录会话是**应用级状态**（跨路由 + 登录页 + 系统总览页），按本文「核心原则 / 判断规则」（唯一真源）应归 store；且原先它与 `stores/auth.ts` 互为静态 import，构成最后一组静态循环依赖。
 
 > 后续如需 DevTools 追踪或 SSR 兼容，可逐步迁移到 Pinia store。
 

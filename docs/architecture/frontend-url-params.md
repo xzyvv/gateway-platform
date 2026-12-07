@@ -62,8 +62,8 @@
 | `source` / `writable` / `slave` | `PointList.vue` | — |
 | `point_id` | `History.vue` | 历史页自身的点位契约（可多值，逗号分隔） |
 | `start` / `end` / `downsample` / `granularity` | `History.vue` | — |
-| `filter` / `level` | `Logs.vue` | — |
-| `action` / `target` / `source` / `limit` | `ConfigAuditLog.vue` | 动作筛选键已改为 `audit_action`（与深链动作 `action` 拆开） |
+| `filter` / `level` | `system/logs/logSources.ts`（实时日志源） | 原 `Logs.vue` 已拆为 `LogView.vue` + `logSources.ts` |
+| `action` / `target` / `source` / `limit` | `system/logs/logSources.ts`（审计日志源） | 动作筛选键已改为 `audit_action`（与深链动作 `action` 拆开）；原 `ConfigAuditLog.vue` 已并入日志页 |
 | `fav` | `RealtimeMonitor.vue` | — |
 
 **站内跳转如何带上筛选**：`pointsLink()` / `packetCaptureLink()` 在补会话键之外，

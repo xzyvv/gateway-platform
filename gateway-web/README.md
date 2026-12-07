@@ -56,7 +56,7 @@ npm run dev                     # http://localhost:5173
 ## 更多文档
 
 - 前端架构、目录与 E2E 约定：[`docs/architecture/frontend.md`](../docs/architecture/frontend.md)
-- 功能摸底台账（10 Hub / 72 页签）：[`docs/audit-2026-11/01-功能摸底台账.md`](../docs/audit-2026-11/01-功能摸底台账.md)
+- 功能摸底台账（2026-11 快照，Hub 与页签数量见台账 §1）：[`docs/audit-2026-11/01-功能摸底台账.md`](../docs/audit-2026-11/01-功能摸底台账.md)
 - 前端技术债务摸底与 ROI 清单：[`09-前端专项技术债务摸底.md`](../docs/audit-2026-11/09-前端专项技术债务摸底.md) · [`10-前端债务ROI推荐清单.md`](../docs/audit-2026-11/10-前端债务ROI推荐清单.md)
 
 ---

@@ -104,7 +104,7 @@ describe('TargetComp.vue', () => {
 
 ## E2E（Playwright）
 
-浏览器级用例独立放在 `e2e/`，不参与 vitest 与覆盖率统计：`npm run e2e` 一条命令自动编排空配置 gatewayd 与 vite dev server。当前 5 个 spec 文件：`smoke` / `routes-deep` / `write-flows` / `debug-paths` / `hub-tabs`，其中 `hub-tabs` 对 10 个 Hub 的 72 个页签做全量深链巡游（GPIO、蜂窝按平台能力验证隐藏与回退）。用例约定与 CI 门禁状态见 [`docs/architecture/frontend.md`](../../../docs/architecture/frontend.md) 3.5 节。
+浏览器级用例独立放在 `e2e/`，不参与 vitest 与覆盖率统计：`npm run e2e` 一条命令自动编排空配置 gatewayd 与 vite dev server。当前 5 个 spec 文件：`smoke` / `routes-deep` / `write-flows` / `debug-paths` / `hub-tabs`，其中 `hub-tabs` 对 8 个 Hub 的 28 个页签做全量深链巡游（GPIO、蜂窝按平台能力验证隐藏与回退）。用例约定与 CI 门禁状态见 [`docs/architecture/frontend.md`](../../../docs/architecture/frontend.md) 3.5 节。
 
 ## 已知排除
 

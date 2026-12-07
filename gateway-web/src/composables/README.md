@@ -79,7 +79,7 @@
 | 名称 | 职责 | 应用页面 |
 |------|------|---------|
 | useSystem | 网关信息汇总数据（含后端审计日志只读列表） | SystemOverview.vue |
-| useLogs | 日志查询 / 过滤 / 归档 | Logs.vue / SystemHub.vue（日志页签） |
+| useLogs | 日志查询 / 过滤 / 归档 | SystemHub.vue（日志页签：LogView.vue / logSources.ts） |
 | useGatewayDiscovery | 网关局域网发现 | Login.vue / GatewayScanDialog |
 
 ### uplink/ —— 北向 / 上行
