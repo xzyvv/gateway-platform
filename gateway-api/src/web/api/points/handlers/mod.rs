@@ -108,6 +108,55 @@ pub async fn points_address_index(
     }))
 }
 
+/// 指定设备的模板展开点位数量（`GET /api/point-tools/template-expanded?device_id=…`）
+///
+/// 供前端「设备级字节序整批统一」预览影响范围使用：显式点位数量由调用方从
+/// `GET /api/config` 的 `points` 按 `device_id` 过滤得到，展开点位数量只能由后端算
+/// （模板库在网关侧，前端拿不到），因此单独开一个**只读计算**端点，
+/// 而不是把计算字段塞进 `GET /api/config` 的持久化配置结构（会被前端写回造成污染）。
+///
+/// 展开失败（模板不存在等）不返回错误码，而是 `expanded=false` + `error`：
+/// 预览不能因为一台设备的模板坏了就整页报错，调用方须按「未知」保守处理。
+pub async fn template_expanded_count(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<TemplateExpandedQuery>,
+) -> Result<Json<ApiResponse<TemplateExpandedResp>>, ApiError> {
+    let cfg = state.config.load_full();
+    let devices = cfg.devices.as_deref().unwrap_or(&[]);
+    // 优先按 id 匹配；旧配置可能没有 id（展开以 name 为点位 ID 前缀），此时按 name 兜底。
+    let device = devices
+        .iter()
+        .find(|d| d.id == q.device_id)
+        .or_else(|| devices.iter().find(|d| d.name == q.device_id))
+        .ok_or_else(|| ApiError::not_found(format!("设备 {} 不存在", q.device_id)))?;
+
+    let template = device.template.clone();
+    match state.config.templates.expand_device(device) {
+        Ok(points) => Ok(Json(ApiResponse::ok(TemplateExpandedResp {
+            device_id: q.device_id,
+            template,
+            total: points.len(),
+            expanded: true,
+            error: None,
+        }))),
+        Err(e) => {
+            tracing::warn!(
+                device = %q.device_id,
+                template = %template,
+                "expand device template failed for expanded count: {}",
+                e
+            );
+            Ok(Json(ApiResponse::ok(TemplateExpandedResp {
+                device_id: q.device_id,
+                template,
+                total: 0,
+                expanded: false,
+                error: Some(e.to_string()),
+            })))
+        }
+    }
+}
+
 /// 完整点位配置 → 轻量寻址条目（只取核对必要字段）
 fn address_entry(
     point: &gateway_core::config::PointConfig,

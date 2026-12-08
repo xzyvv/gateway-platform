@@ -32,6 +32,7 @@ fn device(id: &str, name: &str, bus: &str) -> DeviceConfig {
         slave_id: Some(1),
         address_map: None,
         interval: None,
+        byte_order: None,
     }
 }
 

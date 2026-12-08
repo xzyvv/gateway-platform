@@ -1601,6 +1601,7 @@ fn inject_device(state: &Arc<gateway_api::web::AppState>) {
         slave_id: Some(2),
         address_map: None,
         interval: None,
+        byte_order: None,
     }]);
     state.config.config.store(std::sync::Arc::new(cfg));
 }
@@ -1647,6 +1648,7 @@ fn inject_device_with(
         slave_id,
         address_map: None,
         interval: None,
+        byte_order: None,
     }]);
     state.config.config.store(std::sync::Arc::new(cfg));
 }

@@ -344,6 +344,12 @@ impl TemplateManager {
 
         let mut points = Vec::new();
         let interval = device.interval.unwrap_or(template.default_interval);
+        // G3：设备级 byte_order 只覆盖**模板展开点位**，优先级高于模板默认；
+        // 缺省（None）时保持旧行为，仍取模板 `default_byte_order`。
+        let byte_order = device
+            .byte_order
+            .clone()
+            .or_else(|| template.default_byte_order.clone());
 
         for pt in template.points.iter() {
             let point_id = format!("{}_{}", device.name, pt.name);
@@ -388,7 +394,7 @@ impl TemplateManager {
                 data_id: pt.data_id.clone(),
                 function_code: pt.function_code,
                 data_type: pt.data_type.clone(),
-                byte_order: template.default_byte_order.clone(),
+                byte_order: byte_order.clone(),
                 register_count: pt.register_count,
                 interval,
                 timeout_ms: None,

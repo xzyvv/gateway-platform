@@ -49,6 +49,20 @@ pub struct DeviceConfig {
     /// 采集周期覆盖（秒），None=用模板默认
     #[ts(type = "number")]
     pub interval: Option<u64>,
+
+    /// 设备级字节序覆盖（ABCD/DCBA/CDAB/BADC），None=不覆盖、用模板 `default_byte_order`
+    ///
+    /// G3：**只影响模板展开点位**——展开时本字段优先于模板 `default_byte_order`。
+    /// 显式点位（`config.points`）仍逐条写自己的 `byte_order`，不受本字段影响。
+    ///
+    /// `skip_serializing_if`：缺省不落盘，旧配置备份 / 导入导出不会凭空多出该键，
+    /// 因此存量配置零迁移、行为完全不变（缺省 = 不覆盖）。
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[validate(custom(function = "validate_byte_order"))]
+    #[ts(optional)]
+    #[ts(type = "string | null")]
+    pub byte_order: Option<String>,
 }
 
 /// 聚合配置（§3.6）

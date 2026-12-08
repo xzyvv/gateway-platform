@@ -50,6 +50,7 @@ fn build_device(name: &str, address: &str) -> DeviceConfig {
         slave_id: Some(1),
         address_map: None,
         interval: Some(1),
+        byte_order: None,
     }
 }
 
@@ -345,4 +346,115 @@ fn load_template_tolerates_utf8_bom() {
     let devs = vec![build_device("bom_dev", "1")];
     let points = mgr.expand_devices(&devs).expect("BOM 模板应能加载");
     assert_eq!(points[0].id, "bom_dev_temp");
+}
+
+// ===== G3：设备级 byte_order 覆盖模板展开点位 =====
+
+/// 写一份指定 `default_byte_order` 的模板，返回管理器。
+fn mgr_with_default_byte_order(default_byte_order: Option<&str>) -> (TempDir, TemplateManager) {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let mut tpl = build_template();
+    tpl.default_byte_order = default_byte_order.map(str::to_string);
+    std::fs::write(
+        dir.path().join("tpl.json"),
+        serde_json::to_string(&tpl).expect("serialize template"),
+    )
+    .expect("write template");
+    let mgr = TemplateManager::new(dir.path().to_str().unwrap(), "");
+    (dir, mgr)
+}
+
+/// 设备级 byte_order 有值时，展开点位必须取设备级值（优先于模板默认）。
+#[test]
+fn expand_device_prefers_device_byte_order_over_template_default() {
+    let (_dir, mgr) = mgr_with_default_byte_order(Some("ABCD"));
+    let mut dev = build_device("meter", "1");
+    dev.byte_order = Some("DCBA".into());
+
+    let points = mgr.expand_devices(&[dev]).expect("模板应能展开");
+    assert_eq!(points[0].byte_order.as_deref(), Some("DCBA"));
+}
+
+/// 设备级 byte_order 缺省（None）时，展开点位回退到模板 `default_byte_order`。
+#[test]
+fn expand_device_falls_back_to_template_default_byte_order() {
+    let (_dir, mgr) = mgr_with_default_byte_order(Some("CDAB"));
+    let points = mgr
+        .expand_devices(&[build_device("meter", "1")])
+        .expect("模板应能展开");
+    assert_eq!(points[0].byte_order.as_deref(), Some("CDAB"));
+}
+
+/// 向后兼容：旧配置（无设备级 byte_order）+ 模板无默认值时，展开点位仍为 None。
+#[test]
+fn expand_device_without_any_byte_order_keeps_none() {
+    let (_dir, mgr) = mgr_with_default_byte_order(None);
+    let points = mgr
+        .expand_devices(&[build_device("meter", "1")])
+        .expect("模板应能展开");
+    assert_eq!(points[0].byte_order, None);
+}
+
+/// 向后兼容：旧配置 JSON（无 `byte_order` 键）反序列化后为 None，且序列化不写出该键。
+#[test]
+fn legacy_device_json_without_byte_order_round_trips_unchanged() {
+    let legacy = serde_json::json!({
+        "id": "dev-1",
+        "name": "电表",
+        "template": "tpl",
+        "bus": "COM1",
+        "protocol": "gpio",
+        "address": "1",
+        "slave_id": 1,
+        "address_map": null,
+        "interval": 5,
+    });
+    let dev: DeviceConfig = serde_json::from_value(legacy).expect("旧配置应可反序列化");
+    assert_eq!(dev.byte_order, None);
+
+    let serialized = serde_json::to_value(&dev).expect("serialize device");
+    assert!(
+        serialized.get("byte_order").is_none(),
+        "缺省时不应写出 byte_order 键，避免旧配置备份/导入导出凭空多出字段：{serialized}"
+    );
+}
+
+/// 设备级 byte_order 非法值必须在配置校验路径被拒（不能静默回退到 ABCD）。
+#[test]
+fn device_byte_order_invalid_value_is_rejected_by_validate() {
+    use validator::Validate;
+
+    let mut dev = build_device("meter", "1");
+    dev.byte_order = Some("XYZW".into());
+    assert!(
+        dev.validate().is_err(),
+        "非法设备级 byte_order 必须在校验期报错"
+    );
+
+    // 取值规则与点位级一致：大写四字码 + 历史长写法（忽略大小写）
+    for ok in ["ABCD", "CDAB", "big-endian", "little-endian"] {
+        dev.byte_order = Some(ok.into());
+        assert!(dev.validate().is_ok(), "{ok} 应通过校验");
+    }
+
+    dev.byte_order = None;
+    assert!(dev.validate().is_ok(), "缺省应通过校验");
+}
+
+/// 设备级 byte_order 非法值必须让 `GatewayConfig::validate_all` 报错（配置加载/保存的 fail-fast 入口）。
+#[test]
+fn config_validate_all_rejects_invalid_device_byte_order() {
+    let mut dev = build_device("meter", "1");
+    dev.byte_order = Some("middle-endian".into());
+    let cfg = crate::config::GatewayConfig {
+        devices: Some(vec![dev]),
+        ..Default::default()
+    };
+    let errs = cfg
+        .validate_all()
+        .expect_err("非法设备级 byte_order 必须被 validate_all 拒绝");
+    assert!(
+        errs.iter().any(|e| e.contains("byte_order")),
+        "错误应指向 byte_order，实际：{errs:?}"
+    );
 }

@@ -19,6 +19,23 @@ pub(crate) struct DevicePayload {
     pub(crate) address: String,
     pub(crate) slave_id: Option<u8>,
     pub(crate) interval: Option<u64>,
+    /// 设备级字节序覆盖（只影响模板展开点位）。
+    ///
+    /// 双层 `Option`：**缺键**（旧客户端 / 行内编辑的精简提交体）与**显式 null** 语义不同：
+    /// - 缺键 → `None`：更新时**保留**设备上已有的值，不因一次无关的设备编辑把它清掉；
+    /// - `null` → `Some(None)`：显式清空（回到模板默认）；
+    /// - `"CDAB"` → `Some(Some(_))`：写入设备级覆盖。
+    #[serde(default, deserialize_with = "deserialize_double_option")]
+    pub(crate) byte_order: Option<Option<String>>,
+}
+
+/// 把「键缺失」与「键为 null」区分开（`Option<Option<T>>`）。
+fn deserialize_double_option<'de, T, D>(de: D) -> Result<Option<Option<T>>, D::Error>
+where
+    T: Deserialize<'de>,
+    D: serde::Deserializer<'de>,
+{
+    Option::<T>::deserialize(de).map(Some)
 }
 
 /// 聚合参数入参：兼容前端两种写法。

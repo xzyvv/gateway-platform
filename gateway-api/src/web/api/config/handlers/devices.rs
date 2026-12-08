@@ -78,6 +78,8 @@ pub async fn create_device(
         slave_id: payload.slave_id,
         address_map: None,
         interval: payload.interval,
+        // 新建设备不预置设备级字节序覆盖（唯一可写入口是接入工作台的「整批统一」）
+        byte_order: None,
     };
     with_devices_mut(&mut cfg, |devices| devices.push(device.clone()));
     apply_reload(&state, &old, cfg).await?;
@@ -148,6 +150,11 @@ pub async fn update_device(
             d.address = payload.address.clone();
             d.slave_id = payload.slave_id;
             d.interval = payload.interval;
+            // 设备级字节序：请求体缺键（`None`）时保留原值，
+            // 避免「设备清单」的行内编辑 / 精简提交体把它顺手清掉。
+            if let Some(byte_order) = payload.byte_order.clone() {
+                d.byte_order = byte_order;
+            }
         })
     });
     if found.is_none() {
