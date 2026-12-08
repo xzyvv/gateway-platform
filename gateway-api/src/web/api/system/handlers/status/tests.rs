@@ -170,7 +170,10 @@ fn bus_problems_carry_port_name_for_deep_link() {
         .expect("problem 存在");
     assert_eq!(p["bus"], "modbus_tcp_1");
     // 展示名仍留在 message 里，现场看到的还是对端地址
-    assert!(p["message"].as_str().unwrap_or_default().contains("10.0.0.9:502"));
+    assert!(p["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("10.0.0.9:502"));
 }
 
 /// 非总线问题不得凭空多出 `bus` 字段（前端只按 code 决定入口，多给字段会误导）。
