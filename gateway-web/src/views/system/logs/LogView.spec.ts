@@ -7,7 +7,6 @@ const mocks = vi.hoisted(() => ({
   listAuditLogs: vi.fn(),
   showToast: vi.fn(),
   logError: vi.fn(),
-  notify: vi.fn(),
   triggerDownload: vi.fn(),
   downloadTableCsv: vi.fn(),
   success: vi.fn(),
@@ -52,9 +51,6 @@ vi.mock('@/composables/core/useErrorDisplay', () => ({
   useErrorDisplay: () => ({ showToast: mocks.showToast }),
 }))
 vi.mock('@/utils/logger', () => ({ logError: mocks.logError }))
-vi.mock('@/composables/uplink/useWebhook', () => ({
-  useWebhook: () => ({ notify: mocks.notify }),
-}))
 vi.mock('@/utils/csv/exportCsv', () => ({
   triggerDownload: mocks.triggerDownload,
   downloadTableCsv: mocks.downloadTableCsv,
@@ -149,7 +145,6 @@ beforeEach(() => {
     routerState.route.query = { ...query }
     return Promise.resolve()
   })
-  mocks.notify.mockResolvedValue(undefined)
   mocks.listAuditLogs.mockResolvedValue([])
 })
 

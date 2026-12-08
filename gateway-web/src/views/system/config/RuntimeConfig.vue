@@ -97,7 +97,6 @@
             v-model="config.buses"
             :port-errors="busPortErrors"
             @remove="removeBus"
-            @protocol-change="onBusProtocolChange"
           />
         </el-tab-pane>
 
@@ -236,8 +235,6 @@ import ModbusServerConfigTab from './tabs/ModbusServerConfigTab.vue'
 import ModbusPassthroughConfigTab from './tabs/ModbusPassthroughConfigTab.vue'
 import RawJsonTab from './tabs/RawJsonTab.vue'
 import ParamSync from './ParamSync.vue'
-import { protocolDefaultTimeoutMs, isProtocolDefaultTimeout } from '@/composables/devices/protocolMeta'
-import type { BusConfig } from '@/api/types'
 
 const {
   activeTab, showValidate, showDiff,
@@ -328,21 +325,10 @@ const busPortErrors = computed(() => {
   return errs
 })
 
-// 切换总线协议时同步默认超时：仅当超时仍是「协议默认值」（用户未在通信参数页自定义过）
-// 才跟随更新为新协议的默认值，避免覆盖用户显式设置的超时。
-//
-// 同时清空变体与对端地址：两者都带协议语义（如 dlt645 的 1997 子变体、S7 的 ?rack/slot），
-// 残留上一个协议的取值会让新协议按错误参数解析，现场表现为「配好了但采不到数」。
-function onBusProtocolChange(bus: BusConfig, next: string) {
-  bus.protocol = next
-  bus.variant = null
-  bus.tcp_addr = null
-  // OPC UA 认证块只对 opcua 生效：切走或切回都先归零，避免旧凭据残留到新协议/新端点。
-  bus.opcua = null
-  if (isProtocolDefaultTimeout(bus.timeout_ms)) {
-    bus.timeout_ms = protocolDefaultTimeoutMs(next)
-  }
-}
+// G2：总线协议切换已收敛到「设备 › 快速接入 › 总线」（唯一可写入口，立即落盘并热重载）。
+// 本页不再切换协议：切换会清空 variant / tcp_addr / opcua 并重建采集器，
+// 与本页「草稿 + 保存并应用」语义混用会出现「协议改了但参数没跟上」的半成品配置。
+// 副作用规则的唯一实现在 composables/devices/protocolMeta.ts 的 busProtocolChangePatch。
 </script>
 
 <style scoped src="./Config.css"></style>

@@ -135,17 +135,22 @@ describe('BusConfigTab 总线配置', () => {
     expect(wrapper.text()).toContain('留空走串口 Modbus RTU / ASCII；填写后走 Modbus TCP')
   })
 
-  it('切换协议只上抛事件，不擅自改模型', async () => {
+  it('协议只读：不再提供协议下拉，只给带总线名的切换深链（G2）', async () => {
     const buses = [bus()]
     const wrapper = mountTab(buses)
 
-    wrapper.findAllComponents({ name: 'ProtocolSelector' })[0]!.vm.$emit('update:modelValue', 'iec104')
-    await settle()
-
-    const emitted = wrapper.emitted('protocol-change') as unknown as Array<[BusLike, string]>
-    expect(emitted).toHaveLength(1)
-    expect(emitted[0]![1]).toBe('iec104')
+    expect(wrapper.findAllComponents({ name: 'ProtocolSelector' })).toHaveLength(0)
+    expect(wrapper.emitted('protocol-change')).toBeUndefined()
     expect(buses[0]!.protocol).toBe('modbus')
+
+    const sw = wrapper.findAll('button').find((b) => b.text().includes('前往快速接入切换协议'))
+    expect(sw).toBeTruthy()
+    await sw!.trigger('click')
+    // 预填走一次性键 onb_bus，不占用会话键 bus
+    expect(routerPush).toHaveBeenCalledWith({
+      name: 'DeviceHub',
+      query: { tab: 'quick-setup', onb_bus: 'COM3' },
+    })
   })
 
   it('参数区只读：任何控件改动都不写回宿主草稿（含 OPC UA 认证块不被物化）', async () => {
@@ -176,7 +181,8 @@ describe('BusConfigTab 总线配置', () => {
     expect(wrapper.text()).toContain('快速接入 › 总线')
 
     const jumps = wrapper.findAll('button').filter((b) => b.text().includes('前往快速接入'))
-    expect(jumps).toHaveLength(2)
+    // 顶部「新增总线」+ 只读说明 + 每条总线的「切换协议」深链
+    expect(jumps).toHaveLength(3)
     await jumps[1]!.trigger('click')
     expect(routerPush).toHaveBeenCalledWith({ name: 'DeviceHub', query: { tab: 'quick-setup' } })
   })

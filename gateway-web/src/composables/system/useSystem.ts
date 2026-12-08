@@ -1,4 +1,4 @@
-import { ref, reactive, computed, onMounted, onUnmounted } from 'vue'
+import { ref, reactive, computed, onUnmounted } from 'vue'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { confirmAction } from '@/utils/ui/confirm'
@@ -6,13 +6,11 @@ import { useClock } from '@/composables/system/useClock'
 import { usePolling } from '@/composables/core/usePolling'
 import { POLL_MS } from '@/composables/core/pollingIntervals'
 import { useRequestGuard } from '@/composables/core/useRequestGuard'
-import { getStatus, getVersion, getMetrics, parsePrometheusText } from '@/api/system/status'
+import { getStatus, getVersion } from '@/api/system/status'
 import { getNtpStatus, ntpSync, type NtpStatus } from '@/api/system/network'
 import type { VersionInfo, RunStatus } from '@/api/types'
 import { getConfig } from '@/api/uplink/config'
-import { useWebhook } from '@/composables/uplink/useWebhook'
 import { listAuditLogs, type AuditLogEntry } from '@/api/system/auditLog'
-import { useLoginSessionsStore } from '@/stores/loginSessions'
 import { useDiagnosticExport } from './useDiagnosticExport'
 import { useHealthReport } from './useHealthReport'
 import { healthRowsFromComponents } from '@/utils/health/healthStatus'
@@ -24,58 +22,27 @@ import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
 /**
  * System 页面数据层封装
  *
- * 把 System.vue 中的所有状态（status/version/ntp/metrics/loading/auditEntries/
- * sessionList/webhookUrl/diagLoading/backupLoading/lastBackup）、computed（metricsHtml/
- * nowTime/metricsText）、格式化函数、所有按钮操作（refresh/syncNtp/saveWebhook/testWebhook/
- * genDiagnostic/doBackup/onRestoreFile/revokeSession/retryAllNotify）集中到一个
+ * 把 System.vue 中的所有状态（status/version/ntp/loading/auditEntries/
+ * diagLoading/backupLoading/lastBackup）、computed（nowTime）、
+ * 格式化函数、所有按钮操作（refresh/syncNtp/
+ * genDiagnostic/doBackup/onRestoreFile）集中到一个
  * composable，主组件只剩 template。
+ *
+ * 已随第二轮批次 E 移除的能力（不再需要，勿加回）：
+ * - 指标原始文本（metrics / metricsText / metricsHtml）：与「运维监控 › 运行观测 › 运行指标」
+ *   同源（/api/metrics），本页不再重复渲染，也不再每 5s 轮询指标（E3）。
+ * - 登录会话列表与「强制下线」：网关单 token，原实现只是 localStorage 模拟（E2）。
+ * - 审计列表的页面刷新：审计表已收敛到「系统 › 日志与审计 › 配置审计」（E4），
+ *   auditEntries 只保留给备份兜底用。
+ * - 本机浏览器通知（Webhook）：纯 localStorage 的浏览器端通知，非网关能力，已下线。
  */
 export function useSystem() {
   const { showToast } = useErrorDisplay()
-  // ===== 审计日志 =====
-  // B3：前端本地操作审计已下线，这里只读后端 /api/audit/logs（唯一审计来源）。
-  // 后端没有删除端点，所以不提供「清空」，只有刷新。
+  // ===== 审计日志（仅作备份兜底）=====
+  // B3：前端本地操作审计已下线，审计唯一来源是后端 /api/audit/logs。
+  // E4：页面上的审计表已收敛到「系统 › 日志与审计 › 配置审计」，这里不再为页面刷新，
+  // 只在生成备份时兜底（远端拉取失败时沿用上一次结果）。
   const auditEntries = ref<AuditLogEntry[]>([])
-  async function refreshAudit() {
-    try {
-      auditEntries.value = await listAuditLogs({ limit: 200 })
-    } catch {
-      // 后端不可达时保留上一次结果，页面其它区块照常展示
-    }
-  }
-
-  // ===== Webhook =====
-  const webhook = useWebhook()
-  const webhookUrl = webhook.webhookUrl
-  function saveWebhook() {
-    webhook.setUrl(webhookUrl.value)
-    ElMessage.success(webhookUrl.value ? 'Webhook 已启用' : 'Webhook 已禁用')
-  }
-  async function testWebhook() {
-    if (!webhookUrl.value) return
-    try {
-      await webhook.notify('test', '这是一条来自工业网关的测试通知')
-      ElMessage.success('测试通知已发送')
-    } catch {
-      ElMessage.warning('发送失败，请检查 URL')
-    }
-  }
-  /** 重发本机通知重试队列（非设备端死信） */
-  async function retryAllNotify() {
-    const r = await webhook.retryAllNotify()
-    ElMessage.success(`重发完成：成功 ${r.ok}，失败 ${r.fail}`)
-  }
-
-  // ===== 会话管理 =====
-  // DD-66：会话能力已从 composable 上移为 Pinia store（stores/loginSessions.ts）
-  const sessions = useLoginSessionsStore()
-  const sessionList = computed(() => sessions.list())
-  async function revokeSession(id: string) {
-    if (await confirmAction({ message: '确认强制下线该会话？', title: '强制下线' })) {
-      sessions.revoke(id)
-      ElMessage.success('已下线')
-    }
-  }
 
   // ===== 系统指标状态 =====
   // 仅取 System 页需要的四个字段（RunStatus 还含 devices 等本页不用的字段）
@@ -88,7 +55,6 @@ export function useSystem() {
   })
   const version = reactive<VersionInfo>({ version: '-', build_time: '-', git_hash: '-' })
   const ntp = reactive<NtpStatus>({ status: 'unknown' })
-  const metrics = ref<Record<string, unknown>>({})
   const loading = ref(false)
 
   // ===== 健康聚合（B1 单一真源）=====
@@ -125,21 +91,6 @@ export function useSystem() {
   // 格式沿用系统总览的年月日时分秒口径
   const { now: nowTime } = useClock((ts) => formatDateTime(ts))
 
-  const metricsText = computed(() => JSON.stringify(metrics.value, null, 2))
-  const metricsHtml = computed(() => {
-    let json = metricsText.value
-    json = json.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    json = json.replace(/"([^"\\]*(\\.[^"\\]*)*)"(\s*:)?/g, (_m, str, _esc, colon) => {
-      const cls = colon ? 'json-key' : 'json-string'
-      return `<span class="${cls}">"${str}"</span>${colon || ''}`
-    })
-    json = json.replace(/\b(\d+\.?\d*)\b/g, '<span class="json-number">$1</span>')
-    json = json.replace(/\b(true|false)\b/g, '<span class="json-boolean">$1</span>')
-    json = json.replace(/\b(null)\b/g, '<span class="json-null">null</span>')
-    json = json.replace(/\b(undefined)\b/g, '<span class="json-null">—</span>')
-    return json
-  })
-
   function fmtPct(v: unknown): string {
     if (v == null) return '-'
     const n = typeof v === 'number' ? v : Number(v)
@@ -156,24 +107,17 @@ export function useSystem() {
   // 每 5 秒被蒙层覆盖一次、期间无法操作（与首页 Dashboard 同类问题）。
   let hasLoadedOnce = false
 
-  /** 高频刷新（5s）：运行状态 / 指标 / 健康快照——只有这三项需要跟随实时变化 */
+  /** 高频刷新（5s）：运行状态 / 健康快照——只有这两项需要跟随实时变化 */
   async function refreshStatus() {
     const seq = statusGuard.next()
     if (!hasLoadedOnce) loading.value = true
-    const [sRes, mRes] = await Promise.allSettled([
+    const [sRes] = await Promise.allSettled([
       getStatus(),
-      getMetrics(),
       // 健康聚合报告：与 status 同批刷新，TTL 内直接复用共享快照
       health.refresh(),
     ])
     if (!statusGuard.isCurrent(seq)) return
     if (sRes.status === 'fulfilled') Object.assign(status, sRes.value)
-    if (mRes.status === 'fulfilled') {
-      // 后端 /api/metrics 返回 Prometheus 文本（见 status.ts 契约注释），需解析为 Record 供 JSON 查看器展示
-      metrics.value = typeof mRes.value === 'string'
-        ? parsePrometheusText(mRes.value)
-        : (mRes.value || {})
-    }
     loading.value = false
     // 无论成败都标记"已加载过"：设备离线导致持续失败时，后续轮询也不再多三秒遮挡整页。
     hasLoadedOnce = true
@@ -268,29 +212,20 @@ export function useSystem() {
   // 拆成两条流：status/metrics/health 每 5s，version/ntp 每 60s（挂载时都会先跑一次）。
   usePolling(refreshStatus, POLL_MS.frequent)
   usePolling(refreshSlow, POLL_MS.slow)
-  onMounted(() => {
-    refreshAudit()
-  })
   onUnmounted(() => {
     if (ntpTimer) clearTimeout(ntpTimer)
     // 在途请求的作废由 useRequestGuard 自己在卸载时处理
   })
 
   return {
-    // audit（后端日志，只读）
-    auditEntries, refreshAudit,
-    // webhook
-    webhook, webhookUrl, saveWebhook, testWebhook, retryAllNotify,
-    // sessions
-    sessionList, revokeSession,
-    // status / version / ntp / metrics
-    status, version, ntp, metrics, loading,
+    // status / version / ntp
+    status, version, ntp, loading,
     // 健康聚合（组件行 / 问题清单 / 状态）
     healthReport: health.report, healthRows, healthProblems, healthLoading: health.loading,
     healthOverallStatus: health.overallStatus,
     // 分级计数直接取 store 里算好的那份（与结论条共用同一个纯函数，DD-69）
     healthProblemCounts: health.problemCounts,
-    ntpStatusMap, ntpTagType, nowTime, metricsText, metricsHtml, fmtPct,
+    ntpStatusMap, ntpTagType, nowTime, fmtPct,
     refresh, syncNtp,
     // diagnostic
     diagLoading, genDiagnostic, bundleLoading, genDiagnosticBundle,

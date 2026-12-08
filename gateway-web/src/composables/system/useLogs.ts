@@ -2,7 +2,6 @@ import { ref, shallowRef, triggerRef, computed, watch, onMounted, onUnmounted, n
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { GatewayWebSocket } from '@/utils/websocket'
 import { useWebsocketStore } from '@/stores/websocket'
-import { useWebhook } from '@/composables/uplink/useWebhook'
 import { useVirtualLogs } from './useVirtualLogs'
 import { triggerDownload } from '@/utils/csv/exportCsv'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
@@ -90,7 +89,6 @@ export function useLogs() {
     const now = Date.now()
     if (now - lastAlertTime < ALERT_DEBOUNCE_MS) return
     lastAlertTime = now
-    useWebhook().notify('log_alert', line.slice(0, 200), { keyword: hit }).catch(() => { /* ignore */ })
     if ('Notification' in window) {
       if (Notification.permission === 'granted') {
         try {

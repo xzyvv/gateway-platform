@@ -118,6 +118,31 @@ export function getPointAddressIndex(): Promise<PointsAddressIndexResult> {
   return request<PointsAddressIndexResult>({ url: '/api/point-tools/address-index', method: 'GET' })
 }
 
+/**
+ * 指定设备的模板展开点位数量（`GET /api/point-tools/template-expanded`）。
+ *
+ * 只读计算字段：模板库在网关侧，前端拿不到展开结果，因此单独请求。
+ * 显式点位数量仍由调用方从 `GET /api/config` 的 `points` 按 `device_id` 过滤得到。
+ */
+export interface TemplateExpandedResult {
+  device_id: string
+  /** 该设备引用的模板名 */
+  template: string
+  /** 该设备模板展开出来的点位数量（不含显式点位） */
+  total: number
+  /** 模板是否成功展开；false 时 total 无意义，须按「未知」保守处理 */
+  expanded: boolean
+  /** 展开失败原因（expanded=false 时给出） */
+  error: string | null
+}
+
+export function getTemplateExpandedCount(deviceId: string): Promise<TemplateExpandedResult> {
+  return request<TemplateExpandedResult>({
+    url: `/api/point-tools/template-expanded?device_id=${encodeURIComponent(deviceId)}`,
+    method: 'GET',
+  })
+}
+
 /** 创建点位 */
 export function createPoint(deviceId: string, point: PointPayload): Promise<PointConfig> {
   return request<PointConfig>({

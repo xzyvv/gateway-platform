@@ -57,6 +57,26 @@ function button(wrapper: VueWrapper, text: string) {
   return target!
 }
 
+describe('WizardStepBus.vue — 协议切换（G2）', () => {
+  it('选择新协议只上抛 change-protocol，不改草稿也不上抛参数补丁', async () => {
+    const wrapper = mountStep()
+    const selectors = wrapper.findAllComponents(ProtocolSelector)
+    expect(selectors).toHaveLength(1)
+
+    selectors[0]!.vm.$emit('update:modelValue', 'iec104')
+    await nextTick()
+
+    expect(wrapper.emitted('change-protocol')).toEqual([['iec104']])
+    // 协议不走参数补丁：由主组件确认影响范围后单独写入
+    expect(wrapper.emitted('save-bus-params')).toBeUndefined()
+  })
+
+  it('无总线配置权限时协议下拉禁用', () => {
+    const wrapper = mountStep({ canCreateBus: false })
+    expect(wrapper.findComponent(ProtocolSelector).props('disabled')).toBe(true)
+  })
+})
+
 describe('WizardStepBus.vue', () => {
   beforeEach(() => {
     document.body.innerHTML = ''

@@ -28,7 +28,7 @@
 
 | 名称 | 职责 | 应用页面 |
 |------|------|---------|
-| useAutoDetect | 设备协议自动探测状态机 | scan/AutoDetect.vue |
+| useAutoDetect | 设备协议自动探测状态机 | ops/connection/AutoDetect.vue |
 | useDebugTargets | 调试目标（总线 / 从站）选择与筛选 | 协议调试台 / 报文编辑 / 从站扫描 / 点位读写等 |
 | useProtocolCaps | 协议能力矩阵（各协议支持哪些动作） | useRegisterScan / useProtocolGates 等 |
 | useProtocolGates | 按协议能力做门控（不支持的动作禁用并说明） | simulate/Tester.vue / simulate/BatchReadTest.vue |
@@ -73,7 +73,7 @@
 | useRealtimeChart | 实时趋势图：ECharts 实例 / 100ms 节流重绘 / 历史缓冲 / 跨度标签 | RealtimeMonitor.vue / useRealtime |
 | useRealtimeViewport | 实时页视口高度分配（表格 / 图表首屏内布局） | useRealtime |
 
-### system/ —— 系统 / 日志 / 审计 / 登录会话 / 网络
+### system/ —— 系统 / 日志 / 审计 / 网络
 
 | 名称 | 职责 | 应用页面 |
 |------|------|---------|
@@ -87,7 +87,6 @@
 |------|------|---------|
 | useUplinkConfig | 通道参数视图（多 tab 状态） | UplinkConfig.vue |
 | useUplinkTester | 上行测试工具状态机 | UplinkTester.vue |
-| useWebhook | Webhook 配置 + 测试 | Ota.vue / useSystem |
 
 ### layout/ —— 框架外壳行为（顶栏时钟 / 网关切换）
 
@@ -128,15 +127,15 @@
 
 | 数据性质 | 归属 | 判定 |
 |----------|------|------|
-| 跨页面共享、需长期驻留（登录态、登录会话、网关健康、主题、通知、license 档位、WebSocket 连接） | `src/stores/*.ts`（Pinia） | 多个路由 / 布局组件同时消费 |
+| 跨页面共享、需长期驻留（登录态、网关健康、主题、通知、license 档位、WebSocket 连接） | `src/stores/*.ts`（Pinia） | 多个路由 / 布局组件同时消费 |
 | 页面内的一次性数据与交互状态（表单、对话框、分页、筛选） | `src/composables/*/*.ts` | 仅当前页面及其子组件消费 |
 
 - 设备列表当前由 `useDevices` 持有（仅 `DeviceList.vue` 消费），故不设 store；
   若将来出现 ≥2 个页面需要同一份设备快照，应上移至 `stores/devices.ts` 并让
   composable 委托读取，而不是各页面直接 `listDevices()`。
-- **登录会话已归 store**（DD-66）：原 `composables/system/useSessions.ts` 已上移为
-  `src/stores/loginSessions.ts`（`useLoginSessionsStore`）——它跨路由 + 登录页 + 系统总览页，
-  属"需长期驻留"一类；原先它与 `stores/auth.ts` 互为静态 import，构成最后一组静态环。
+- **登录会话已整体删除**（第二轮 E2）：原 `composables/system/useSessions.ts` → `stores/loginSessions.ts`
+  只是前端 localStorage 模拟；网关只支持单 token，「强制下线」对其他会话并不生效，属误导性假功能。
+  要让已有访问失效，只能改登录密码或重新生成 API 密钥（系统 › 安全凭据）。勿再引入会话列表。
 - 命名冲突时以「谁的生命周期更长」为准：跨路由 → store，随页面创建销毁 → composable。
 
 ## 新增 composable 模板

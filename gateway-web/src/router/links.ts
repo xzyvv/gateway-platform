@@ -424,6 +424,13 @@ export function attentionLink(): RouteLocationRaw {
   })
 }
 
+/** 配置审计：审计记录的唯一入口（系统 › 日志与审计 › 配置审计）。 */
+export function auditLogLink(): RouteLocationRaw {
+  return coreLocation(ROUTE_NAMES.system, TABS.logs, {
+    [QUERY_KEYS.sub]: SUB_TABS.auditLog,
+  })
+}
+
 export function protocolConvertLink(session: ObjectSessionQuery = {}): RouteLocationRaw {
   return withObjectSession(coreLocation(ROUTE_NAMES.uplink, TABS.forwardConfig, {
     [QUERY_KEYS.sub]: SUB_TABS.protocolConvert,

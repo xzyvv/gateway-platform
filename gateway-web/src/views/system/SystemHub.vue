@@ -18,7 +18,7 @@
  *  - 高级（advanced）：平台外设（蜂窝网络 + GPIO，默认收起，两者都不支持时整页隐藏）。
  *  R4：限流规则从「API 密钥」页内卡片收进「高级」分组——现场网关多为局域网直连，
  *  限流属低频配置，不该占一级安全入口；保留全部能力，仅调整入口层级。
- *  R5：原「模拟消费者」页签已迁至「运维监控 › 队列排障」，系统域不再保留该入口。
+ *  R5：原「模拟消费者」页签已迁至「上行转发 › 上行状态」的队列排障抽屉，系统域不再保留该入口。
  *  固件升级 / 证书签发原为「固件与证书」独立 Hub，已并入本 Hub 归并同域功能。
  *  原「运行日志」Hub（实时日志 / 日志归档 / 配置审计）已并入本 Hub：三者同属系统域，
  *  与网关信息一起构成「出了事从哪看」的同一条动线。
@@ -57,7 +57,7 @@ const gpioSupported = ref(true)
 const cellularEnabled = ref(true)
 
 const allTabs: HubTab[] = [
-  { name: 'overview', label: '网关信息', group: 'ops', component: SystemOverview, subtitle: '版本与资源占用、组件健康、NTP 同步、Webhook、登录会话与诊断报告' },
+  { name: 'overview', label: '网关信息', group: 'ops', component: SystemOverview, subtitle: '版本与资源占用、组件健康、NTP 同步、诊断报告与系统备份' },
   // 计划任务（cron 自动动作）与看门狗（服务守护/自愈）同属「无人值守自动化」入口
   { name: 'scheduled-tasks', label: '自动化', group: 'ops', component: AutomationBoard, aliases: ['watchdog'], subtitle: '计划任务按 cron 定时读取/备份/同步；看门狗展示服务状态、自愈执行器参数与事件' },
   { name: 'ota', label: '固件升级', group: 'ops', component: Ota, subtitle: '上传固件包并执行在线升级或回滚' },

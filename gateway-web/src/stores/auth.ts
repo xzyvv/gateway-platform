@@ -115,11 +115,9 @@ export const useAuthStore = defineStore('auth', () => {
       loggedIn.value = true
       // 新会话开始，清掉 401 单飞闸门
       resetLoggingOut()
-      // 注意（DD-66）：**登录会话的登记已移出本 store**。
-      // 原先这里调 `useSessions().markLogin()`，使 `stores/auth.ts` 与会话模块
-      // 互为静态依赖（最后一组静态环）。现在由调用方在登录成功后显式登记：
-      // `views/auth/Login.vue` → `useLoginSessionsStore().markLogin()`。
-      // 本 store 不再依赖会话模块，依赖方向单向（loginSessions → auth）。
+      // 注意（DD-66 / 第二轮 E2）：登录会话列表原本由 `stores/loginSessions.ts` 在前端模拟，
+      // 但网关只支持单 token，「强制下线」对其他会话并不生效，已整体删除。
+      // 本 store 只管 token 与登录态，不再依赖任何会话模块。
       // 登录成功后立即 whoami 一次，拿到 username + 默认密码提醒
       await refreshIdentity().catch(() => {
         /* whoami 失败不影响主流程 */

@@ -15,11 +15,17 @@ const showToast = vi.hoisted(() => vi.fn())
 const getConfigMock = vi.hoisted(() => vi.fn())
 const postConfigMock = vi.hoisted(() => vi.fn())
 const validateConfigDraftMock = vi.hoisted(() => vi.fn())
+const confirmMock = vi.hoisted(() => vi.fn())
 
 vi.mock('element-plus', async () => {
   const actual = await vi.importActual<typeof import('element-plus')>('element-plus')
   return { ...actual, ElMessage: msg }
 })
+
+vi.mock('@/utils/ui/confirm', () => ({
+  confirmAction: (...a: unknown[]) => confirmMock(...a),
+  confirmDelete: (...a: unknown[]) => confirmMock(...a),
+}))
 
 vi.mock('@/composables/core/useErrorDisplay', () => ({
   useErrorDisplay: () => ({ showToast }),
@@ -206,10 +212,34 @@ describe('useBusStep — 就地保存总线参数', () => {
     vi.clearAllMocks()
     postConfigMock.mockResolvedValue({ status: 'ok' })
     validateConfigDraftMock.mockResolvedValue({ valid: true, errors: 0, warnings: 0, issues: [] })
+    // G1：保存前必须确认影响范围（热重载会重建该总线采集器）
+    confirmMock.mockResolvedValue(true)
     getConfigMock.mockResolvedValue(cfgWith([
       { port_name: 'COM1', timeout_ms: 1000, retry_count: 2, retry_delay_ms: 200 },
       { port_name: 'COM2', timeout_ms: 1500, retry_count: 3, retry_delay_ms: 300 },
     ]))
+  })
+
+  it('保存前先确认影响范围（重建采集器、在采设备短暂中断）', async () => {
+    const { loadBuses, saveBusParams } = useBusStep()
+    await loadBuses()
+
+    await expect(saveBusParams({ timeout_ms: 2500 })).resolves.toBe(true)
+
+    expect(confirmMock).toHaveBeenCalledTimes(1)
+    const opts = confirmMock.mock.calls[0]![0] as { message: string; title?: string }
+    expect(opts.message).toContain('COM1')
+    expect(opts.message).toContain('短暂中断')
+  })
+
+  it('用户取消确认时不写入配置', async () => {
+    confirmMock.mockResolvedValue(false)
+    const { loadBuses, saveBusParams } = useBusStep()
+    await loadBuses()
+
+    await expect(saveBusParams({ timeout_ms: 2500 })).resolves.toBe(false)
+
+    expect(postConfigMock).not.toHaveBeenCalled()
   })
 
   it('只改当前总线三项参数后整体写入，并刷新列表', async () => {
@@ -270,5 +300,79 @@ describe('useBusStep — 就地保存总线参数', () => {
 
     expect(postConfigMock).not.toHaveBeenCalled()
     expect(String(msg.error.mock.calls[0]![0])).toContain('已不存在')
+  })
+})
+
+describe('useBusStep — 切换总线协议（G2）', () => {
+  beforeEach(() => {
+    vi.clearAllMocks()
+    postConfigMock.mockResolvedValue({ status: 'ok' })
+    validateConfigDraftMock.mockResolvedValue({ valid: true, errors: 0, warnings: 0, issues: [] })
+    confirmMock.mockResolvedValue(true)
+    getConfigMock.mockResolvedValue(cfgWith([
+      {
+        port_name: 'COM1',
+        protocol: 'modbus',
+        timeout_ms: 1000,
+        retry_count: 2,
+        retry_delay_ms: 200,
+        variant: 'abc',
+        tcp_addr: '10.0.0.9:502',
+        opcua: { username: 'u' },
+      },
+    ]))
+  })
+
+  it('切换协议清空 variant / tcp_addr / opcua，并先确认影响范围', async () => {
+    const { loadBuses, changeBusProtocol } = useBusStep()
+    await loadBuses()
+
+    await expect(changeBusProtocol('iec104')).resolves.toBe(true)
+
+    expect(confirmMock).toHaveBeenCalledTimes(1)
+    const opts = confirmMock.mock.calls[0]![0] as { message: string }
+    expect(opts.message).toContain('清空协议变体')
+    expect(opts.message).toContain('短暂中断')
+
+    const posted = postConfigMock.mock.calls[0]![0] as { buses: Array<Record<string, unknown>> }
+    expect(posted.buses[0]).toMatchObject({
+      port_name: 'COM1',
+      protocol: 'iec104',
+      variant: null,
+      tcp_addr: null,
+      opcua: null,
+    })
+  })
+
+  it('用户取消确认时不写入', async () => {
+    confirmMock.mockResolvedValue(false)
+    const { loadBuses, changeBusProtocol } = useBusStep()
+    await loadBuses()
+
+    await expect(changeBusProtocol('iec104')).resolves.toBe(false)
+
+    expect(postConfigMock).not.toHaveBeenCalled()
+  })
+
+  it('选择相同协议或未选中总线时不发请求', async () => {
+    const { loadBuses, busPick, changeBusProtocol } = useBusStep()
+    await loadBuses()
+
+    await expect(changeBusProtocol('modbus')).resolves.toBe(false)
+    busPick.value = ''
+    await expect(changeBusProtocol('iec104')).resolves.toBe(false)
+
+    expect(confirmMock).not.toHaveBeenCalled()
+    expect(postConfigMock).not.toHaveBeenCalled()
+  })
+
+  it('后端校验报 error 时不落盘', async () => {
+    validateConfigDraftMock.mockResolvedValue({ issues: [{ level: 'error', message: '协议与端口不匹配' }] })
+    const { loadBuses, changeBusProtocol } = useBusStep()
+    await loadBuses()
+
+    await expect(changeBusProtocol('iec104')).resolves.toBe(false)
+
+    expect(postConfigMock).not.toHaveBeenCalled()
   })
 })

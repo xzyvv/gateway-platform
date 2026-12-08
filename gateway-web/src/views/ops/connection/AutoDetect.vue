@@ -60,6 +60,9 @@
  * - components/AutoDetectSummary.vue 成功参数汇总、复制与跳转应用入口
  *
  * 本文件只保留布局、参数表单与事件接线。
+ *
+ * 物理位置：views/ops/connection/ —— 唯一宿主是「连通与探测」的 ConnectivityBoard
+ * （第二轮遗留清理：由 views/acquisition/scan/ 归位，components/ 下两个展示块随之同目录）。
  */
 import { useRouter } from 'vue-router'
 import { MagicStick } from '@element-plus/icons-vue'

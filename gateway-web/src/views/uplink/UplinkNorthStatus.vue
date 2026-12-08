@@ -1,7 +1,7 @@
 <template>
   <div class="north-status">
     <!-- W80: 与 VISUAL_SPEC §8.2 一致——使用 card-header + section-header::before 渐变装饰条（保持原 div 结构避免 v-loading 嵌套问题） -->
-    <SectionHeader title="上行服务状态" icon="Share">
+    <SectionHeader title="上行状态" icon="Share">
       <template #extra>
         <el-tag type="info" effect="plain" round size="small" class="count-badge">
           共 {{ status.channels.length }} 个上行通道
@@ -112,6 +112,10 @@
         />
       </el-card>
 
+      <!-- 设备端真实死信：数据在网关本地（北向永久失败的数据批次），与采集队列观测、
+           队列排障同属「发不出去的数据」这一域，故与本页同页处置。 -->
+      <DeviceDeadLetterPanel class="mb-16" />
+
       <!-- 4. 折叠明细：对外服务与透传会话是辅助判断，默认收起，需要时再展开 -->
       <el-collapse class="detail-collapse">
         <el-collapse-item v-if="servers.length > 0" name="servers">
@@ -211,6 +215,7 @@ import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { useQueryState } from '@/composables/core/useQueryState'
 import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
 import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
+import DeviceDeadLetterPanel from '@/views/uplink/components/DeviceDeadLetterPanel.vue'
 /** 采集队列观测（断连续传）：观测与处置同页，不再单独占运维 Hub 的页内分段 */
 const DataBuffering = defineAsyncComponent({
   loader: () => import('./DataBuffering.vue'),
@@ -246,7 +251,7 @@ const autoRefresh = ref(false)
 const laggedDropped = computed(() => status.aggregated?.lagged_dropped_batches || 0)
 
 // 队列排障抽屉：?tool=queue-triage 可刷新/分享；旧 /ops?tab=queue-triage 由路由守卫迁到这里。
-const QueueTriage = defineAsyncComponent({ loader: () => import('@/views/ops/queue/QueueTriage.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
+const QueueTriage = defineAsyncComponent({ loader: () => import('@/views/uplink/QueueTriage.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const QUEUE_TOOL = 'queue-triage'
 const toolParam = useQueryState('tool')
 const showQueue = ref(toolParam.value === QUEUE_TOOL)
@@ -405,7 +410,7 @@ async function load() {
       passthrough.sessions = pt.sessions || []
     }
   } catch (e) {
-    showToast(e, '加载上行服务状态失败')
+    showToast(e, '加载上行状态失败')
     logError('uplink-north', e)
   } finally {
     loading.value = false

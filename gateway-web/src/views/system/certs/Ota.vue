@@ -93,7 +93,6 @@ import { POLL_MS } from '@/composables/core/pollingIntervals'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { confirmAction } from '@/utils/ui/confirm'
 import { getOtaStatus, otaUpload, otaRollback } from '@/api/system/ota'
-import { useWebhook } from '@/composables/uplink/useWebhook'
 import { usePermission } from '@/composables/auth/usePermission'
 import { formatBytes } from '@/utils/time/format'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
@@ -101,7 +100,6 @@ import { useRequestGuard } from '@/composables/core/useRequestGuard'
 
 const { isUnmounted } = useUnmountedGuard()
 const refreshGuard = useRequestGuard()
-const webhook = useWebhook()
 // 按钮级权限：升级需 ota.upgrade，回滚需 ota.rollback
 const { can } = usePermission()
 const canOtaUpgrade = computed(() => can('ota.upgrade'))
@@ -176,8 +174,6 @@ async function doUpload() {
     await otaUpload(buf)
     if (isUnmounted()) return
     ElMessage.success('固件上传成功，正在升级...')
-    // Webhook 变更通知
-    webhook.notify('ota_started', '固件升级已开始').catch(() => { /* ignore */ })
   } catch (e) {
     // 写操作失败全局不再弹窗（拦截器只留痕），无论 HTTP 错误还是客户端错误都在此提示
     ElMessage.error(`固件升级失败：${(e as Error)?.message || '未知错误'}`)

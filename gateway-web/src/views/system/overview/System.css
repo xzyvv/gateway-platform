@@ -28,7 +28,6 @@
 @media (max-height: 800px) {
   .system-grid { gap: 14px; }
   .ntp-btn { margin-top: 10px; }
-  .metrics { max-height: 260px; }
 }
 
 .live-clock {
@@ -60,68 +59,12 @@
   text-decoration: underline;
 }
 
-.metrics {
-  background: var(--code-bg-alt);
-  color: var(--code-text);
-  padding: 14px 16px;
-  border-radius: var(--radius-table);
-  font-family: 'Consolas', 'Monaco', monospace;
-  font-size: 0.75rem;
-  line-height: 1.6;
-  max-height: 400px;
-  overflow: auto;
-  margin: 0;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
-  position: relative;
-  border: 1px solid var(--code-border);
-}
-.metrics::before {
-  content: '';
-  position: sticky;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 2px;
-  display: block;
-  background: linear-gradient(90deg, var(--color-primary), var(--color-accent));
-  margin: -14px -16px 12px;
-}
-.metrics::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
-}
-.metrics::-webkit-scrollbar-track {
-  background: transparent;
-}
-.metrics::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.15);
-  border-radius: 3px;
-}
-.metrics::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.25);
-}
-.metrics .json-key { color: var(--code-key); }
-.metrics .json-string { color: var(--code-string); }
-.metrics .json-number { color: var(--code-number); }
-.metrics .json-boolean { color: var(--code-boolean); }
-.metrics .json-null { color: var(--code-boolean); }
+/* E3：指标原始文本块（.metrics 及其 json-* 高亮）已随「运行指标」卡片删除，
+ * 指标统一在「运维监控 › 运行观测 › 运行指标」查看。 */
 
 /* Webhook */
-.webhook-desc {
-  font-size: 0.8125rem;
-  color: var(--text-secondary);
-  margin-bottom: 12px;
-  line-height: 1.6;
-}
-.webhook-form {
-  display: flex;
-  gap: 8px;
-  align-items: center;
-}
-.webhook-form .el-input {
-  flex: 1;
-}
+/* I1：「本机浏览器通知（Webhook）」已下线，.webhook-desc / .webhook-form 随之删除；
+ * 网关侧真实 Webhook 在「配置管理 › 运行参数 › Webhook」，样式由该页自持。 */
 
 /* 审计日志卡片头 */
 
@@ -141,7 +84,6 @@
   flex-direction: column;
   gap: var(--spacing-card-gap);
 }
-.sk-metrics-card { height: 420px; }
 .sk-hint {
   margin: 0 0 8px;
   font-size: 0.8125rem;

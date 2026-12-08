@@ -10,7 +10,7 @@
         <LocalOnlyBadge
           v-else
           label="规则仅本机"
-          tip="「质量规则配置」里的规则只保存在当前浏览器的 localStorage，网关不加载、不执行，也不会影响上行数据；网关实际使用的质量判定见「点位质量实时状态」。"
+          tip="远端读取失败，这里展示的是浏览器 localStorage 里最近一次成功读取的快照：网关不加载、不执行，也不会影响上行数据；此时只能查看，写入口已禁用。网关实际使用的质量判定见「点位质量实时状态」。"
         />
       </template>
     </SectionHeader>
@@ -19,7 +19,7 @@
       type="info"
       :closable="false"
       show-icon
-      title="本页是点位级明细：质量码与「设备排行」/「拓扑图」使用同一套判定规则（good / 连续失败 1~2 次→不确定 / ≥3 次→坏）。"
+      title="本页是点位级明细：质量码判定规则为 good / 连续失败 1~2 次→不确定 / ≥3 次→坏；网关实际使用的质量判定以本页「点位质量实时状态」为准。"
       style="margin-bottom:12px"
     />
 
@@ -49,9 +49,13 @@
         <el-card shadow="never" class="section-card">
           <template #header><strong>质量规则配置</strong></template>
           <div class="top-bar">
-            <el-button type="primary" size="small" @click="openCreate"><el-icon><Plus /></el-icon> 新建</el-button>
+            <el-button type="primary" size="small" :disabled="!canWriteRules" @click="openCreate"><el-icon><Plus /></el-icon> 新建</el-button>
             <el-button size="small" @click="loadRules">刷新</el-button>
           </div>
+          <!-- 远端不可用时不给「点了必然失败」的写入口：本页规则只是最近一次读取的快照 -->
+          <p v-if="!canWriteRules" class="local-hint">
+            当前展示的是本机缓存的规则快照，网关不执行；恢复连接并刷新后才能新建、启停或删除规则。
+          </p>
           <DataTable
             :data="rules"
             :columns="ruleColumns"
@@ -119,7 +123,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted, h } from 'vue'
+import { ref, reactive, computed, onMounted, h } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElButton,  ElSwitch, ElTag } from 'element-plus'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
@@ -142,8 +146,15 @@ import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import EditSurface from '@/components/EditSurface.vue'
 
 const rules = ref<QualityRule[]>([])
-/** 规则数据来源：remote = 已落库网关并下发执行；local = 后端不可用时的本机回退 */
+/** 规则数据来源：remote = 已落库网关并下发执行；local = 远端读取失败时的本机只读缓存 */
 const rulesSource = ref<QualityRulesSource>('local')
+/**
+ * 写入口只在远端可用时开放（E1）。
+ *
+ * 远端不可用时本页规则只是「最近一次成功读取的快照」，此时新建 / 启停 / 删除必然失败，
+ * 给出按钮只会诱导用户以为改完了；写操作本身也不再回退写本地（见 api/acquisition/dataQuality）。
+ */
+const canWriteRules = computed(() => rulesSource.value === 'remote')
 const stats = ref<QualityStats>({ good: 0, bad: 0, stale: 0, unknown: 0, total: 0 })
 // 点位质量快照统一走 usePointQuality（单一数据入口）
 const { qualities: points, load: loadQualities } = usePointQuality()
@@ -212,13 +223,16 @@ const ruleColumns: ColumnDef<QualityRule>[] = [
       h(ElSwitch, {
         modelValue: row.enabled,
         size: 'small',
+        disabled: !canWriteRules.value,
         'onUpdate:modelValue': (v: unknown) => { row.enabled = Boolean(v) },
         onChange: () => toggleRule(row),
       }),
   },
   actionColumn<QualityRule>({
     width: 70,
-    cell: (row) => h(ElButton, { size: 'small', type: 'danger', link: true, onClick: () => remove(row) }, () => '删除'),
+    cell: (row) => h(ElButton, {
+      size: 'small', type: 'danger', link: true, disabled: !canWriteRules.value, onClick: () => remove(row),
+    }, () => '删除'),
   }),
 ]
 
@@ -320,6 +334,7 @@ onMounted(() => { loadRules(); loadPoints() })
 .stat .val.old { color: var(--text-info); }
 .section-card { margin-bottom: 16px; }
 .top-bar { margin-bottom: 10px; display: flex; gap: 8px; }
+.local-hint { margin: 0 0 10px; font-size: 0.75rem; color: var(--el-text-color-secondary); line-height: 1.5; }
 /* S9: 1366×768 上压缩统计卡自身高度（内边距与数值字号），卡片数量与信息不变。
  * 放在所有 .stat 规则之后，避免被同名选择器覆盖。 */
 @media (max-height: 800px) {

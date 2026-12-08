@@ -1,12 +1,12 @@
 <template>
-  <el-drawer
-    :model-value="modelValue"
+  <!-- H3：壳层与「设备清单」统一为 EditSurface（宽屏检查器 / 窄屏弹窗）+ DeviceFormActions，
+       不再自建 el-drawer 与手写 footer；由此获得与设备清单同口径的「测试连接」。 -->
+  <EditSurface
+    v-model="visible"
     title="修改设备总线 / 协议"
-    size="520px"
-    append-to-body
-    destroy-on-close
-    :before-close="guard.beforeClose"
-    @update:model-value="onModelValue"
+    subtitle="保存后点位表单会按新设备重新继承；测试连接不落盘"
+    :guard="guard"
+    force-dialog
   >
     <el-alert
       type="info"
@@ -18,21 +18,32 @@
     />
     <DeviceForm v-if="ready" />
     <template #footer>
-      <el-button :disabled="saving" @click="guard.close()">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="save">保存设备修改</el-button>
+      <DeviceFormActions
+        :saving="saving"
+        :testing-conn="testingConn"
+        save-label="保存设备修改"
+        @cancel="guard.close()"
+        @test="testDeviceConn"
+        @save="save"
+      />
     </template>
-  </el-drawer>
+  </EditSurface>
 </template>
 
 <script setup lang="ts">
 /**
- * 就地改设备总线 / 协议的抽屉（设备表单体的第三种壳层）。
+ * 就地改设备总线 / 协议的编辑壳（点位页与点位新建检查器共用）。
  *
  * 点位表单里的总线与协议是继承来的，改它们必须改设备。原来点位页只能给一个
  * 「去修改总线」深链跳到设备清单，用户要记住设备名再搜一遍；这里把同一份
- * `DeviceForm` 放进抽屉，保存后由调用方重刷点位表单的继承字段，不离开当前页。
+ * `DeviceForm` 放进统一编辑壳，保存后由调用方重刷点位表单的继承字段，不离开当前页。
  *
- * 表单模型 / 校验 / 提交全部走 `useDevices`（与设备清单同一套），本组件只负责
+ * 壳层与动作条与「设备清单」一致（第二轮 H3）：`EditSurface` + `DeviceFormActions`，
+ * 因此这里同样能在改完总线 / 协议后直接「测试连接」，不必跳回设备清单。
+ * 形态固定为弹窗（`force-dialog`）：两个宿主（点位清单、「在此建点」检查器）都可能已占用
+ * 右侧第三栏，再抢同一栏会与正在编辑的点位表单叠在一起。
+ *
+ * 表单模型 / 校验 / 提交 / 探测全部走 `useDevices`（与设备清单同一套），本组件只负责
  * 「打开时按设备 ID 回填、保存成功后通知调用方」。
  */
 import { computed, nextTick, provide, ref, watch } from 'vue'
@@ -41,7 +52,9 @@ import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
 import { useDevices } from '@/composables/devices/useDevices'
 import type { BusOption } from '@/components/industrial/BusSelect.vue'
+import EditSurface from '@/components/EditSurface.vue'
 import DeviceForm from './DeviceForm.vue'
+import DeviceFormActions from './DeviceFormActions.vue'
 import { deviceFormContextKey } from '../deviceFormContext'
 
 const props = defineProps<{
@@ -62,11 +75,11 @@ const visible = computed({
 })
 
 const {
-  devices, saving, form, formRef, rules,
+  devices, saving, testingConn, form, formRef, rules,
   templates, templatesLoading, templateLoadError,
   buses, busesLoading, busLoadError,
   protocolLabel, protocolAddressPlaceholder, applyTemplateProtocol,
-  loadDevices, loadTemplates, loadBuses, editDevice, saveDevice,
+  loadDevices, loadTemplates, loadBuses, editDevice, saveDevice, testDeviceConn,
 } = useDevices()
 
 /** 总线选项：与「设备清单」同一口径（label 用 port_name，协议名放右侧 meta） */
@@ -92,10 +105,6 @@ const guard = useDialogDirtyGuard(visible, () => ({ ...form, tags: [...form.tags
 
 /** 设备行与模板 / 总线选项都就绪后才渲染表单，避免用旧选项回填 */
 const ready = ref(false)
-
-function onModelValue(value: boolean): void {
-  visible.value = value
-}
 
 watch(visible, async (open) => {
   if (!open) {

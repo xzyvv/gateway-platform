@@ -35,6 +35,7 @@
         :can-create-bus="canWriteConfig"
         @add-bus="addBus"
         @save-bus-params="saveBusParams"
+        @change-protocol="changeBusProtocol"
       />
     </el-card>
 
@@ -100,14 +101,18 @@
 
       <div class="seg-actions">
         <template v-if="deviceEditing">
-          <el-button :disabled="busy" @click="cancelEditDevice">取消</el-button>
-          <!-- 与「设备清单」同一份探测能力：建完设备先确认接线通不通，再去配点位 -->
-          <el-button :loading="testingConn" :disabled="busy" @click="testDeviceConn">
-            <el-icon><Connection /></el-icon> 测试连接
-          </el-button>
-          <el-button type="primary" :loading="busy" :disabled="!canWriteDevice" @click="submitDevice">
-            保存设备修改
-          </el-button>
+          <!-- H3：编辑态动作条与「设备清单」弹窗、「点位页编辑壳」共用 DeviceFormActions，
+               三处宿主的取消 / 测试连接 / 保存行为不再各写一遍 -->
+          <DeviceFormActions
+            :saving="busy"
+            :testing-conn="testingConn"
+            :busy="busy"
+            :save-disabled="!canWriteDevice"
+            save-label="保存设备修改"
+            @cancel="cancelEditDevice"
+            @test="testDeviceConn"
+            @save="submitDevice"
+          />
         </template>
         <template v-else>
           <!-- 只在表单体挂载时给出：选「已有设备」时表单不渲染，探测没有可校验的输入 -->
@@ -158,7 +163,8 @@
           <el-descriptions-item label="设备地址">{{ createdDevice.address }}</el-descriptions-item>
         </el-descriptions>
         <!-- 设备级字节序「整批统一」：本页是唯一可写入口（选择只预览影响范围，二次确认后
-             立即写入网关）；「运行参数 › 通信参数」已改只读展示并指回这里。点位级字节序仍在点位表单里。 -->
+             立即写入网关）；「运行参数 › 通信参数」已改只读展示并指回这里。点位级字节序仍在点位表单里。
+             覆盖范围含模板展开点位：写设备级 byte_order，不把展开点位物化进 config.points。 -->
         <div class="byte-order-bar">
           <span class="bar-label">设备级字节序</span>
           <el-select
@@ -177,7 +183,7 @@
             size="small"
             type="primary"
             :loading="applyingByteOrder"
-            :disabled="!canWritePoint || !byteOrderPlan?.points.length"
+            :disabled="!canWritePoint || !byteOrderPlan || (!byteOrderPlan.points.length && !byteOrderPlan.expandedTotal)"
             @click="applyByteOrder"
           >应用到该设备全部点位</el-button>
         </div>
@@ -283,11 +289,13 @@ import PointWorkspace from '@/views/points/PointWorkspace.vue'
 import { useDevices } from '@/composables/devices/useDevices'
 import { busFrameText } from '@/composables/devices/useDevices/options'
 import DeviceForm from '@/views/devices/dialogs/DeviceForm.vue'
+import DeviceFormActions from '@/views/devices/dialogs/DeviceFormActions.vue'
 import { deviceFormContextKey } from '@/views/devices/deviceFormContext'
 import { QUERY_KEYS, devicesLink } from '@/router/links'
 import { useSharedDebugTarget } from '@/composables/acquisition/useDebugTargets'
 import { useSharedPointTarget } from '@/composables/acquisition/useObjectSession'
-import { batchEditPoints } from '@/api/acquisition/points'
+import { batchEditPoints, getTemplateExpandedCount } from '@/api/acquisition/points'
+import { updateDevice } from '@/api/acquisition/devices'
 import { getConfig } from '@/api/uplink/config'
 import { BYTE_ORDERS } from '@/composables/devices/decodeParams'
 import { confirmAction } from '@/utils/ui/confirm'
@@ -317,7 +325,7 @@ const busy = ref(false)
 const reloading = ref(false)
 
 // ① 总线
-const { buses, busPick, showNewBus, addingBus, newBus, selectedBus, savingBusParams, loadBuses, addBus, saveBusParams } = useBusStep()
+const { buses, busPick, showNewBus, addingBus, newBus, selectedBus, savingBusParams, loadBuses, addBus, saveBusParams, changeBusProtocol } = useBusStep()
 // ② 设备（复用「设备清单」同一份表单、校验、就地建总线/模板与提交）
 const {
   devices, form: deviceForm, formRef: deviceFormRef, rules: deviceRules,
@@ -586,23 +594,36 @@ function goDeviceList(): void {
 /**
  * 设备级字节序「整批统一」：本页是唯一可写入口。
  *
- * 选择只做影响范围预览（不写任何东西），二次确认后走 `batchEditPoints` 立即写入网关，
- * 与本页其它段「每段真实写入、立即生效」同一语义。「运行参数 › 通信参数」的字节序已改只读
- * 展示并指回这里：两处可写会让现场误判是否已保存，且那里的草稿会把刚写入的值覆盖回去。
- *
- * 影响范围取 `GET /api/config` 的 points（与实际写入同一份口径）：模板展开点位不在其中，
- * 预览说「影响 N 个」就只写这 N 个，不会把展开点位当独立点位写回。
+ * 选择只做影响范围预览，二次确认后立即写入网关；「运行参数 › 通信参数」已改只读展示并指回这里。
+ * 写入分两路、口径不同，必须分开报错：
+ *  1. **显式点位**（`GET /api/config` 的 points 按 `device_id` 过滤）——逐条写自己的 `byte_order`；
+ *  2. **模板展开点位**——不物化进 `config.points`，写**设备级** `byte_order`（展开时优先于模板默认）。
+ * 展开数量只能由后端算，走只读端点 `GET /api/point-tools/template-expanded`。
  */
 const byteOrderDraft = ref('')
-const byteOrderPlan = ref<{ value: string; points: PointConfig[]; overridden: number } | null>(null)
+interface ByteOrderPlan {
+  value: string
+  /** 显式点位：逐条写自己的 byte_order；overridden = 其中已单独设置、会被覆盖的个数 */
+  points: PointConfig[]
+  overridden: number
+  /** 模板展开点位数量（只读端点返回）；expandedOk=false 时无意义 */
+  expandedTotal: number
+  expandedOk: boolean
+  expandedError: string | null
+}
+const byteOrderPlan = ref<ByteOrderPlan | null>(null)
 const applyingByteOrder = ref(false)
 
 const byteOrderImpact = computed(() => {
   const plan = byteOrderPlan.value
   if (!plan) return '选择字节序后显示影响范围；确认后立即写入网关'
-  return plan.points.length
-    ? `将影响 ${plan.points.length} 个点位，其中 ${plan.overridden} 个已单独设置字节序（会被覆盖）`
-    : '该设备没有可批量修改的点位（模板展开点位不在此列）'
+  const explicit = plan.points.length
+  const overridden = `其中 ${plan.overridden} 个已单独设置字节序（会被覆盖）`
+  if (!plan.expandedOk) {
+    return `将影响显式 ${explicit} 个点位，${overridden}；模板展开点位数量读取失败（${plan.expandedError ?? '未知原因'}）`
+  }
+  if (!explicit && !plan.expandedTotal) return '该设备没有可批量修改的点位'
+  return `将影响显式 ${explicit} 个点位 + 模板展开 ${plan.expandedTotal} 个，${overridden}`
 })
 
 /** 换设备后上一台设备的预览与选择都不再成立 */
@@ -621,37 +642,71 @@ async function previewByteOrder(value: string): Promise<void> {
   byteOrderDraft.value = value
   const cfg = await getConfig()
   const list = (cfg.points ?? []).filter((p) => p.device_id === device.id)
+  // 展开数量读取失败不能让整段预览失效：显式口径仍可用，展开侧按「未知」提示
+  let expanded = { total: 0, expanded: true, error: null as string | null }
+  try {
+    expanded = await getTemplateExpandedCount(device.id)
+  } catch (e) {
+    expanded = { total: 0, expanded: false, error: e instanceof Error ? e.message : String(e) }
+  }
   byteOrderPlan.value = {
     value,
     points: list,
     overridden: list.filter((p) => !!p.byte_order?.trim()).length,
+    expandedTotal: expanded.total,
+    expandedOk: expanded.expanded,
+    expandedError: expanded.error,
   }
 }
 
 async function applyByteOrder(): Promise<void> {
   const plan = byteOrderPlan.value
   const device = createdDevice.value
-  if (!plan?.points.length || !device || applyingByteOrder.value) return
+  if (!plan || !device || applyingByteOrder.value) return
+  if (!plan.points.length && !plan.expandedTotal) return
   const ok = await confirmAction({
-    message: `将把设备「${activeDeviceName.value}」的 ${plan.points.length} 个点位字节序统一为 ${plan.value}，`
-      + `其中 ${plan.overridden} 个已单独设置的字节序会被覆盖。确认后立即写入网关。`,
+    message: `将把设备「${activeDeviceName.value}」的字节序统一为 ${plan.value}：`
+      + `显式 ${plan.points.length} 个点位逐条改写（其中 ${plan.overridden} 个已单独设置的会被覆盖），`
+      + `模板展开 ${plan.expandedTotal} 个点位改由设备级字节序统一。确认后立即写入网关。`,
     title: '应用到该设备全部点位',
   })
   if (!ok) return
   applyingByteOrder.value = true
   try {
-    await batchEditPoints({
-      add: [],
-      update: plan.points.map((p) => ({ ...p, byte_order: plan.value })),
-      delete: [],
-    })
-    ElMessage.success(`已把设备「${activeDeviceName.value}」的 ${plan.points.length} 个点位字节序统一为 ${plan.value}`)
+    // ① 设备级字节序：只影响模板展开点位（不物化展开点位）
+    let deviceSaved = true
+    try {
+      await updateDevice(device.id, { ...device, byte_order: plan.value } as DeviceConfig)
+      // 设备对象跟上网关最新值，避免后续整行 PUT 用旧值覆盖设备级字节序
+      createdDevice.value = { ...device, byte_order: plan.value }
+    } catch (e) {
+      deviceSaved = false
+      ElMessage.errorAction(e, '设备级字节序写入失败', '模板展开点位仍是旧字节序，请在设备上重试')
+    }
+    // ② 显式点位逐条写自己的 byte_order（保持既有优先级，不受设备级字段影响）
+    let pointsSaved = true
+    if (plan.points.length) {
+      try {
+        await batchEditPoints({
+          add: [],
+          update: plan.points.map((p) => ({ ...p, byte_order: plan.value })),
+          delete: [],
+        })
+      } catch (e) {
+        pointsSaved = false
+        ElMessage.errorAction(e, '显式点位字节序批量写入失败', '批量接口不返回逐条结果，请在点位清单核对哪些点位未生效')
+      }
+    }
+    if (deviceSaved && pointsSaved) {
+      ElMessage.success(
+        `已把设备「${activeDeviceName.value}」的字节序统一为 ${plan.value}`
+        + `（显式 ${plan.points.length} 个 + 模板展开 ${plan.expandedTotal} 个）`,
+      )
+    }
     byteOrderDraft.value = ''
     byteOrderPlan.value = null
     // 点位清单按网关实际结果重拉：批量接口不返回逐条结果，写完必须让清单回到真实值
     await workspaceRef.value?.loadPoints()
-  } catch (e) {
-    ElMessage.errorAction(e, '统一字节序失败', '批量接口未返回逐条结果，请在点位清单核对哪些点位未生效')
   } finally {
     applyingByteOrder.value = false
   }

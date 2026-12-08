@@ -21,7 +21,19 @@ vi.mock('@/api/uplink/uplink', () => ({
   getPassthroughSessions: () => mockGetPassthroughSessions(),
 }))
 
-vi.mock('@/views/ops/queue/QueueTriage.vue', () => ({
+// 设备端死信面板已归位到本页：这里只 stub API 边界，面板自身逻辑用真实实现
+const mockListDeadLetters = vi.fn()
+const mockReplayDeadLetter = vi.fn()
+const mockPurgeDeadLetters = vi.fn()
+const mockConfirmAction = vi.fn()
+vi.mock('@/api/acquisition/deadLetter', () => ({
+  listDeadLetters: (o: unknown) => mockListDeadLetters(o),
+  replayDeadLetter: (id: number) => mockReplayDeadLetter(id),
+  purgeDeadLetters: (olderThanMs?: number) => mockPurgeDeadLetters(olderThanMs),
+}))
+vi.mock('@/utils/ui/confirm', () => ({ confirmAction: (o: unknown) => mockConfirmAction(o) }))
+
+vi.mock('@/views/uplink/QueueTriage.vue', () => ({
   default: {
     name: 'QueueTriage',
     props: { embedded: Boolean },
@@ -78,6 +90,10 @@ describe('UplinkNorthStatus.vue — C1 北向服务统一状态', () => {
     vi.clearAllMocks()
     routeState.query = {}
     mockGetPassthroughSessions.mockResolvedValue(noPassthrough)
+    mockListDeadLetters.mockResolvedValue({ protocol: 'http', total: 0, items: [] })
+    mockReplayDeadLetter.mockResolvedValue({ id: 1, outbox_id: 88, requeued: true })
+    mockPurgeDeadLetters.mockResolvedValue({ deleted: 0 })
+    mockConfirmAction.mockResolvedValue(true)
   })
 
   it('渲染 aggregated 概览统计卡片', async () => {
@@ -262,5 +278,71 @@ describe('UplinkNorthStatus.vue — C1 北向服务统一状态', () => {
     const restored = mount(UplinkNorthStatus, { global: { stubs: { ElDrawer: true } } })
     await flushPromises()
     expect(restored.findComponent({ name: 'ElDrawer' }).props('modelValue')).toBe(true)
+  })
+
+  it('设备端死信面板展示真实未送达数据，支持重投与确认后清理', async () => {
+    mockGetNorthStatus.mockResolvedValue(fullStatus)
+    mockListDeadLetters.mockResolvedValue({
+      protocol: 'http',
+      total: 2,
+      items: [{
+        id: 7,
+        protocol: 'http',
+        data_id: 101,
+        topic: 'http://x',
+        payload_len: 512,
+        payload_preview: '{"a":1}',
+        qos: 1,
+        created_at: 1700000000000,
+        failed_at: 1700000000000,
+        attempt_count: 5,
+        reason: 'http_404',
+        replayed_at: null,
+      }],
+    })
+    const wrapper = mount(UplinkNorthStatus)
+    await flushPromises()
+    await flushPromises()
+
+    const text = wrapper.text()
+    expect(text).toContain('设备端死信（未送达数据）')
+    expect(text).toContain('2 条')
+    expect(text).toContain('http_404')
+    expect(text).toContain('{"a":1}')
+    expect(mockListDeadLetters).toHaveBeenCalledWith({ limit: 50, offset: 0 })
+
+    const replayBtn = wrapper.findAll('button').find((b) => b.text() === '重投')
+    expect(replayBtn).toBeTruthy()
+    await replayBtn!.trigger('click')
+    await flushPromises()
+    expect(mockReplayDeadLetter).toHaveBeenCalledWith(7)
+
+    const purgeBtn = wrapper.findAll('button').find((b) => b.text().includes('清理'))
+    await purgeBtn!.trigger('click')
+    await flushPromises()
+    expect(mockConfirmAction).toHaveBeenCalledTimes(1)
+    expect(mockPurgeDeadLetters).toHaveBeenCalledTimes(1)
+  })
+
+  it('设备端死信为空时显示「无未送达数据」', async () => {
+    mockGetNorthStatus.mockResolvedValue(fullStatus)
+    const wrapper = mount(UplinkNorthStatus)
+    await flushPromises()
+    await flushPromises()
+    expect(wrapper.text()).toContain('无未送达数据')
+  })
+
+  it('死信库 503 时显示「无法确认」，不能渲染成 0 条', async () => {
+    mockGetNorthStatus.mockResolvedValue(fullStatus)
+    mockListDeadLetters.mockRejectedValue({ response: { status: 503 } })
+    const wrapper = mount(UplinkNorthStatus)
+    await flushPromises()
+    await flushPromises()
+
+    const text = wrapper.text()
+    expect(text).toContain('死信库不可用，无法确认是否存在未送达数据')
+    expect(text).toContain('状态未知')
+    // 关键：503 不能退化成空表/0 条
+    expect(text).not.toContain('无未送达数据')
   })
 })

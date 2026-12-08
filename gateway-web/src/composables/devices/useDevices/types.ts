@@ -31,6 +31,13 @@ export interface DeviceFormModel {
   slave_id: number | null
   address_map: { [key: string]: number } | null
   interval: number | null
+  /**
+   * 设备级字节序覆盖（只影响模板展开点位）。
+   *
+   * 表单里**没有可写控件**——唯一可写入口是接入工作台的「设备级字节序整批统一」。
+   * 这里只是把网关上的现值原样带进提交体（PUT 是整行覆盖），避免编辑设备时把它清掉。
+   */
+  byte_order: string | null
   group: string
   tags: string[]
 }
@@ -57,6 +64,8 @@ export interface DeviceSnapshot {
   slave_id: number | null
   address_map: DeviceConfig['address_map']
   interval: number | null
+  /** 撤销删除重建时必须带上设备级字节序，否则恢复后展开点位会回落到模板默认 */
+  byte_order: string | null
 }
 
 /**

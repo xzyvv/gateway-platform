@@ -32,7 +32,6 @@
 | `healthReport` | `/api/health/report` 聚合快照（含分级计数、综合状态） | ✅ |
 | `notifications` | 全局通知队列 | ✅ |
 | `requestLog` | 全局请求日志（拦截器写入 + RequestMonitor 面板读取） | ✅ |
-| `loginSessions` | 登录会话列表（前端模拟，localStorage 持久化） | ✅ |
 | `theme` | 主题偏好（明暗），localStorage 持久化 | ✅ |
 | `tier` | license 档位与配额用量 | ✅ |
 | `websocket` | WebSocket 连接状态 | ✅ |

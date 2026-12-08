@@ -188,7 +188,7 @@ describe('dataQuality 质量规则（远端优先）', () => {
   })
 })
 
-describe('dataQuality 质量规则（本地回退）', () => {
+describe('dataQuality 质量规则（读取回退 + 写入不降级）', () => {
   beforeEach(() => {
     requestMock.mockReset()
     // 模拟后端不可用（离线 / 老版本网关）：所有请求都 reject
@@ -209,9 +209,9 @@ describe('dataQuality 质量规则（本地回退）', () => {
     expect(qualityRulesSource()).toBe('local')
   })
 
-  // 锁定新增回退契约：自动生成 q_<时间戳> id，追加到已有规则之后并落盘到 localStorage
-  // （预置已有规则，避免走「无存储 → 直接 push 到内置默认数组」这条分支）
-  it('远端失败时新增规则生成 q_ 前缀 id 并持久化', async () => {
+  // E1：写操作只走网关。远端失败必须抛错，且不得把变更写进 localStorage——
+  // 否则界面显示「已创建」而网关从不执行（静默假成功）。
+  it('远端失败时新增规则抛错且不写本地', async () => {
     localStorage.setItem(
       RULES_KEY,
       JSON.stringify([
@@ -219,26 +219,20 @@ describe('dataQuality 质量规则（本地回退）', () => {
       ]),
     )
 
-    const created = await createQualityRule({
+    await expect(createQualityRule({
       name: '自定义规则',
       condition: 'nan',
       resultQuality: 'bad',
       enabled: true,
-    })
+    })).rejects.toThrow('offline')
 
-    expect(created.id).toMatch(/^q_\d+$/)
-    expect(created.name).toBe('自定义规则')
-    // 已落盘，重读可见；追加在已有规则之后
     const stored = readStoredRules()
-    expect(stored).toHaveLength(2)
+    expect(stored).toHaveLength(1)
     expect(stored[0]!.id).toBe('q1')
-    expect(stored[1]!.id).toBe(created.id)
-    expect(stored[1]!.name).toBe('自定义规则')
-    expect(qualityRulesSource()).toBe('local')
   })
 
-  // 锁定更新回退契约：按 id 打补丁（merge 语义），未命中的 id 不新增也不报错
-  it('远端失败时更新规则按 id 合并补丁，未命中 id 时静默无操作', async () => {
+  // E1：远端失败时更新必须抛错，本地快照保持原样（不得出现「界面已改、网关未改」）
+  it('远端失败时更新规则抛错且不写本地', async () => {
     localStorage.setItem(
       RULES_KEY,
       JSON.stringify([
@@ -246,23 +240,16 @@ describe('dataQuality 质量规则（本地回退）', () => {
       ]),
     )
 
-    await updateQualityRule('q1', { name: '新名', enabled: false })
+    await expect(updateQualityRule('q1', { name: '新名', enabled: false })).rejects.toThrow('offline')
 
     const stored = readStoredRules()
     expect(stored).toHaveLength(1)
-    expect(stored[0]!.name).toBe('新名')
-    expect(stored[0]!.enabled).toBe(false)
-    // 未提供的字段保持不变
-    expect(stored[0]!.condition).toBe('range')
-    expect(stored[0]!.max).toBe(10)
-
-    await updateQualityRule('not-exist', { name: 'x' })
-    expect(readStoredRules()).toHaveLength(1)
-    expect(qualityRulesSource()).toBe('local')
+    expect(stored[0]!.name).toBe('旧名')
+    expect(stored[0]!.enabled).toBe(true)
   })
 
-  // 锁定删除回退契约：只移除目标 id，其余保留
-  it('远端失败时删除规则只移除目标 id', async () => {
+  // E1：删除是最危险的假成功——本地删掉而网关仍在执行旧规则。远端失败必须抛错且不动本地
+  it('远端失败时删除规则抛错且不写本地', async () => {
     localStorage.setItem(
       RULES_KEY,
       JSON.stringify([
@@ -271,11 +258,9 @@ describe('dataQuality 质量规则（本地回退）', () => {
       ]),
     )
 
-    await deleteQualityRule('q1')
+    await expect(deleteQualityRule('q1')).rejects.toThrow('offline')
 
-    const stored = readStoredRules()
-    expect(stored.map((r) => r.id)).toEqual(['q2'])
-    expect(qualityRulesSource()).toBe('local')
+    expect(readStoredRules().map((r) => r.id)).toEqual(['q1', 'q2'])
   })
 
   // 锁定容错契约：localStorage 内容损坏时回落默认规则，不抛异常

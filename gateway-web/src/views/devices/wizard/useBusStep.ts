@@ -17,6 +17,8 @@ import { getConfig } from '@/api/uplink/config'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useQuickBusCreate } from '@/composables/devices/useDevices/quickBus'
 import { updateBusParams, type BusParamsPatch } from '@/composables/devices/useDevices/options'
+import { busProtocolChangePatch, protocolLabel } from '@/composables/devices/protocolMeta'
+import { confirmAction } from '@/utils/ui/confirm'
 import type { BusConfig } from '@/api/types'
 
 export function useBusStep() {
@@ -64,10 +66,19 @@ export function useBusStep() {
    * 「运行参数 › 总线」与「运行参数 › 通信参数」都已改为只读展示：
    * 本页是总线参数的唯一可写入口，建完总线不必跳页再调参。
    * 保存成功后重新读取列表，让界面回到后端真实值（避免本地值与落盘值不一致）。
+   *
+   * G1：保存即热重载并重建该总线的采集器，在采设备会短暂中断——写入前先确认影响范围，
+   * 避免「以为只是改了个超时，结果整条总线闪断」。
    */
   async function saveBusParams(patch: BusParamsPatch): Promise<boolean> {
     const port = busPick.value
     if (!port) return false
+    const confirmed = await confirmAction({
+      title: '保存总线参数',
+      message: `保存后网关会热重载并重建总线「${port}」的采集器，该总线上正在采集的设备会短暂中断。确认保存？`,
+      confirmText: '保存并重载',
+    })
+    if (!confirmed) return false
     savingBusParams.value = true
     try {
       await updateBusParams(port, patch)
@@ -77,6 +88,38 @@ export function useBusStep() {
     } catch (e) {
       // 不能再把人引到「运行参数 › 总线 / 通信参数」：那两页已只读，去了也改不了。
       ElMessage.errorAction(e, '保存总线参数失败', '参数未写入网关，请按提示修正后在本页重试（此处是唯一可写入口）')
+      return false
+    } finally {
+      savingBusParams.value = false
+    }
+  }
+
+  /**
+   * 切换当前选中总线的协议（G2：协议切换的**唯一可写入口**）。
+   *
+   * 「运行参数 › 总线」的协议已改只读展示并指回本页：协议切换会清空 variant / tcp_addr / opcua，
+   * 这类破坏性改动必须与参数就地保存同页完成，避免「协议选错 → 跳页 → 回来重选总线」。
+   * 副作用规则只有一份：{@link busProtocolChangePatch}。
+   */
+  async function changeBusProtocol(next: string): Promise<boolean> {
+    const bus = selectedBus.value
+    if (!bus || !next || bus.protocol === next) return false
+    const port = bus.port_name
+    const label = protocolLabel[next] ?? next
+    const confirmed = await confirmAction({
+      title: '切换总线协议',
+      message: `切换为「${label}」会清空协议变体、对端地址与 OPC UA 认证（超时若仍是协议默认值会跟随新协议），并立即热重载、重建总线「${port}」的采集器，该总线上正在采集的设备会短暂中断。确认切换？`,
+      confirmText: '切换并重载',
+    })
+    if (!confirmed) return false
+    savingBusParams.value = true
+    try {
+      await updateBusParams(port, busProtocolChangePatch(bus, next))
+      await loadBuses()
+      ElMessage.success(`已切换总线 ${port} 的协议为 ${label}`)
+      return true
+    } catch (e) {
+      ElMessage.errorAction(e, '切换总线协议失败', '协议未写入网关，请按提示修正后在本页重试（此处是唯一可写入口）')
       return false
     } finally {
       savingBusParams.value = false
@@ -94,5 +137,6 @@ export function useBusStep() {
     loadBuses,
     addBus,
     saveBusParams,
+    changeBusProtocol,
   }
 }

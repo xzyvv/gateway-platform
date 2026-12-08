@@ -35,6 +35,7 @@ const mocks = vi.hoisted(() => ({
   restorePoint: vi.fn(),
   exportPoints: vi.fn(),
   getPointAddressIndex: vi.fn(),
+  getTemplateExpandedCount: vi.fn(),
   batchEditPoints: vi.fn(),
   readPointNow: vi.fn(),
   fetchPointQualities: vi.fn(),
@@ -77,6 +78,7 @@ vi.mock('@/api/acquisition/points', () => ({
   restorePoint: (...args: unknown[]) => mocks.restorePoint(...args),
   exportPoints: (...args: unknown[]) => mocks.exportPoints(...args),
   getPointAddressIndex: (...args: unknown[]) => mocks.getPointAddressIndex(...args),
+  getTemplateExpandedCount: (...args: unknown[]) => mocks.getTemplateExpandedCount(...args),
   batchEditPoints: (...args: unknown[]) => mocks.batchEditPoints(...args),
   readPointNow: (...args: unknown[]) => mocks.readPointNow(...args),
 }))
@@ -274,9 +276,17 @@ beforeEach(() => {
   ])
   mocks.listDevices.mockResolvedValue([])
   mocks.fetchPointQualities.mockResolvedValue([])
+  mocks.getTemplateExpandedCount.mockResolvedValue({
+    device_id: '电表_A',
+    template: '三相电表',
+    total: 0,
+    expanded: true,
+    error: null,
+  })
   mocks.batchEditPoints.mockResolvedValue({ status: 'ok', added: 0, updated: 0, deleted: 0 })
   mocks.saveTemplate.mockResolvedValue({ status: 'ok' })
   mocks.createDevice.mockImplementation(async (payload: Record<string, unknown>) => ({ ...payload }))
+  mocks.updateDevice.mockResolvedValue({ status: 'ok' })
   mocks.listPoints.mockImplementation(async () => structuredClone(pointsState))
   mocks.createPoint.mockImplementation(async (_deviceId: string, payload: PointConfig) => {
     pointsState.push(structuredClone(payload))
@@ -828,18 +838,28 @@ describe('Wizard.vue — 上行入口、验证与完整成功链路', () => {
         { ...structuredClone(savedPoint), id: '电表_A_40002', byte_order: 'DCBA' },
       ],
     })
+    mocks.getTemplateExpandedCount.mockResolvedValue({
+      device_id: '电表_A',
+      template: '三相电表',
+      total: 3,
+      expanded: true,
+      error: null,
+    })
 
     const bar = wrapper.find('.byte-order-bar')
     expect(bar.exists()).toBe(true)
     bar.findComponent(ElSelect).vm.$emit('change', 'CDAB')
     await settle()
 
-    // 选择阶段只预览，不写网关
-    expect(wrapper.text()).toContain('将影响 2 个点位')
+    // 选择阶段只预览，不写网关；模板展开数量走只读端点，不塞进持久化配置
+    expect(wrapper.text()).toContain('将影响显式 2 个点位 + 模板展开 3 个')
     expect(wrapper.text()).toContain('其中 1 个已单独设置字节序（会被覆盖）')
+    expect(mocks.getTemplateExpandedCount).toHaveBeenCalledWith('电表_A')
     expect(mocks.batchEditPoints).not.toHaveBeenCalled()
+    expect(mocks.updateDevice).not.toHaveBeenCalled()
 
     await click(wrapper, '应用到该设备全部点位')
+    // ① 显式点位逐条写自己的 byte_order
     const payload = mocks.batchEditPoints.mock.calls[0]![0] as {
       add: unknown[]
       update: PointConfig[]
@@ -848,11 +868,93 @@ describe('Wizard.vue — 上行入口、验证与完整成功链路', () => {
     expect(payload.add).toEqual([])
     expect(payload.delete).toEqual([])
     expect(payload.update.map((p) => p.byte_order)).toEqual(['CDAB', 'CDAB'])
+    // ② 模板展开点位走设备级 byte_order（不物化进 config.points）
+    expect(mocks.updateDevice).toHaveBeenCalledTimes(1)
+    const [deviceId, devicePayload] = mocks.updateDevice.mock.calls[0]! as [string, Record<string, unknown>]
+    expect(deviceId).toBe('电表_A')
+    expect(devicePayload).toMatchObject({ id: '电表_A', byte_order: 'CDAB' })
     // 不再跳到「运行参数 › 通信参数」：本页就是唯一可写入口
     expect(mocks.push).not.toHaveBeenCalledWith({
       name: 'ConfigHub',
       query: { tab: 'runtime-config', sub: 'comm-params' },
     })
+  })
+
+  it('只有模板展开点位时也能整批统一：显式点位为空不阻断应用', async () => {
+    // 现场风险：纯模板设备（点位全靠展开）在旧实现里按钮恒灰，用户以为功能不可用。
+    const wrapper = await createDeviceInWorkbench()
+    mocks.getConfig.mockResolvedValue({ ...gatewayConfig(), points: [] })
+    mocks.getTemplateExpandedCount.mockResolvedValue({
+      device_id: '电表_A',
+      template: '三相电表',
+      total: 4,
+      expanded: true,
+      error: null,
+    })
+
+    const bar = wrapper.find('.byte-order-bar')
+    bar.findComponent(ElSelect).vm.$emit('change', 'DCBA')
+    await settle()
+    expect(wrapper.text()).toContain('将影响显式 0 个点位 + 模板展开 4 个')
+
+    const apply = button(wrapper, '应用到该设备全部点位')
+    expect(apply.attributes('disabled')).toBeUndefined()
+    await click(wrapper, '应用到该设备全部点位')
+
+    expect(mocks.batchEditPoints).not.toHaveBeenCalled()
+    expect(mocks.updateDevice).toHaveBeenCalledTimes(1)
+    expect(mocks.updateDevice.mock.calls[0]![1]).toMatchObject({ byte_order: 'DCBA' })
+  })
+
+  it('模板展开数量读取失败时仍给显式口径并点名原因，且不发任何写请求', async () => {
+    // 现场风险：模板坏了不该让整段预览失效，也不该让人以为「没有展开点位」。
+    const wrapper = await createDeviceInWorkbench()
+    mocks.getConfig.mockResolvedValue({
+      ...gatewayConfig(),
+      points: [structuredClone(savedPoint)],
+    })
+    mocks.getTemplateExpandedCount.mockRejectedValue(new Error('设备 电表_A 不存在'))
+
+    const bar = wrapper.find('.byte-order-bar')
+    bar.findComponent(ElSelect).vm.$emit('change', 'ABCD')
+    await settle()
+
+    expect(wrapper.text()).toContain('将影响显式 1 个点位')
+    expect(wrapper.text()).toContain('模板展开点位数量读取失败')
+    expect(wrapper.text()).toContain('设备 电表_A 不存在')
+    expect(mocks.batchEditPoints).not.toHaveBeenCalled()
+    expect(mocks.updateDevice).not.toHaveBeenCalled()
+  })
+
+  it('两类写入失败分别提示：设备级字段与批量点位互不掩盖', async () => {
+    // 现场风险：两路写入合成一条报错，现场无法判断「哪一半没生效」。
+    const wrapper = await createDeviceInWorkbench()
+    mocks.getConfig.mockResolvedValue({
+      ...gatewayConfig(),
+      points: [structuredClone(savedPoint)],
+    })
+    mocks.getTemplateExpandedCount.mockResolvedValue({
+      device_id: '电表_A',
+      template: '三相电表',
+      total: 2,
+      expanded: true,
+      error: null,
+    })
+
+    const bar = wrapper.find('.byte-order-bar')
+    bar.findComponent(ElSelect).vm.$emit('change', 'BADC')
+    await settle()
+
+    mocks.updateDevice.mockRejectedValue(new Error('设备写入失败：磁盘只读'))
+    mocks.batchEditPoints.mockRejectedValue(new Error('批量写入失败：配额超限'))
+    await click(wrapper, '应用到该设备全部点位')
+
+    expect(mocks.error).toHaveBeenCalledWith(expect.stringContaining('设备级字节序写入失败'))
+    expect(mocks.error).toHaveBeenCalledWith(expect.stringContaining('设备写入失败：磁盘只读'))
+    expect(mocks.error).toHaveBeenCalledWith(expect.stringContaining('显式点位字节序批量写入失败'))
+    expect(mocks.error).toHaveBeenCalledWith(expect.stringContaining('批量写入失败：配额超限'))
+    // 两路都失败时不得报成功
+    expect(mocks.success).not.toHaveBeenCalledWith(expect.stringContaining('字节序统一为'))
   })
 
   it('全部点位读取失败时展示失败明细并禁止完成跳转', async () => {

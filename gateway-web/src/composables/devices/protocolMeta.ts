@@ -11,6 +11,7 @@
 import { reactive } from 'vue'
 
 import { listProtocolCapabilities, type ProtocolCapabilityEntry } from '@/api/acquisition/protocols'
+import type { BusConfig } from '@/api/types'
 import { applyNumericDecodeProtocols } from './decodeParams'
 import { loadPointFields } from './pointFields'
 
@@ -290,4 +291,21 @@ export function protocolDefaultTimeoutMs(protocol: string): number {
  */
 export function isProtocolDefaultTimeout(ms: number): boolean {
   return Object.values(protocolTimeoutMs).includes(ms)
+}
+
+/**
+ * 总线协议切换的字段副作用（**唯一实现**，页面不要再各写一份清空规则）。
+ *
+ * - 清空带协议语义的字段：`variant`（如 dlt645 的 1997 子变体）、`tcp_addr`（对端地址）、
+ *   `opcua`（认证块）——残留上一个协议的取值会让新协议按错误参数解析，
+ *   现场表现为「配好了但采不到数」。
+ * - 超时仅在「仍是某个协议默认值」时跟随新协议默认值，不覆盖用户显式设置。
+ *
+ * 接入工作台（协议切换的唯一可写入口，第二轮 G2）用本函数生成补丁后立即落盘；
+ * 运行参数 › 总线已改为只读展示，不再切换协议。
+ */
+export function busProtocolChangePatch(bus: Pick<BusConfig, 'timeout_ms'>, next: string): Partial<BusConfig> {
+  const patch: Partial<BusConfig> = { protocol: next, variant: null, tcp_addr: null, opcua: null }
+  if (isProtocolDefaultTimeout(bus.timeout_ms)) patch.timeout_ms = protocolDefaultTimeoutMs(next)
+  return patch
 }

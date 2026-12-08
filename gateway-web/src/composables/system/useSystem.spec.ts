@@ -16,9 +16,6 @@ const m = vi.hoisted(() => ({
   getConfig: vi.fn(),
   postConfig: vi.fn(),
   confirmAction: vi.fn(),
-  notify: vi.fn(),
-  setUrl: vi.fn(),
-  retryAllNotify: vi.fn(),
   buildDiagnosticReport: vi.fn(),
   downloadDiagnosticReport: vi.fn(),
   buildBackup: vi.fn(),
@@ -72,25 +69,6 @@ vi.mock('@/utils/systemBackup', () => ({
 vi.mock('@/utils/device/deviceComms', () => ({
   recordRead: (id: string, ok: boolean, lat: number) => m.recordRead(id, ok, lat),
 }))
-vi.mock('@/composables/uplink/useWebhook', async () => {
-  const { ref } = await import('vue')
-  return {
-    useWebhook: () => {
-      const webhookUrl = ref('')
-      const notifyRetryQueue = ref<Array<Record<string, unknown>>>([])
-      return {
-        webhookUrl,
-        notifyRetryQueue,
-        setUrl: m.setUrl,
-        isEnabled: () => !!webhookUrl.value,
-        notify: m.notify,
-        retryAllNotify: m.retryAllNotify,
-        clearNotifyQueue: vi.fn(),
-        retryNotify: vi.fn(),
-      }
-    },
-  }
-})
 
 import { createPinia, setActivePinia } from 'pinia'
 import { useSystem } from './useSystem'
@@ -153,42 +131,27 @@ describe('useSystem', () => {
     expect(api.status).toMatchObject({ online_devices: 0, queue_length: 0, cpu_usage: 0, mem_usage: 0 })
     expect(api.version.version).toBe('-')
     expect(api.ntp.status).toBe('unknown')
-    expect(api.metrics.value).toEqual({})
     expect(api.loading.value).toBe(true)
   })
 
-  it('refresh 将各接口结果写入 status/version/metrics/ntp，并解析 Prometheus 文本', async () => {
+  it('refresh 将各接口结果写入 status/version/ntp', async () => {
     const { api } = harness()
     await flushPromises()
     expect(api.status).toMatchObject({ online_devices: 1, queue_length: 2, cpu_usage: 3, mem_usage: 4 })
     expect(api.version.version).toBe('1.0.0')
     expect(api.ntp).toMatchObject({ status: 'sync', offset: 5 })
-    expect(api.metrics.value).toEqual({ metric_a: 1 })
-    expect(m.parsePrometheusText).toHaveBeenCalledWith('metric_a 1')
     expect(api.loading.value).toBe(false)
   })
 
-  it('refresh 在 getMetrics 返回对象时直接使用对象（不解析文本）', async () => {
+  // E3：本页不再轮询 /api/metrics，也不再暴露 metrics / metricsText / metricsHtml——
+  // 指标统一在「运维监控 › 运行观测 › 运行指标」查看。
+  it('不再请求指标接口，也不暴露指标文本', async () => {
     const { api } = harness()
     await flushPromises()
-    m.parsePrometheusText.mockClear()
-    m.getMetrics.mockResolvedValue({ a: 1 })
-    await api.refresh()
-    expect(api.metrics.value).toEqual({ a: 1 })
-    expect(m.parsePrometheusText).not.toHaveBeenCalled()
-  })
-
-  it('metricsText/metricsHtml：JSON 美化 + 转义 + 语法高亮', () => {
-    const { api } = harness()
-    api.metrics.value = { '<b>': 1, s: 'x', flag: true, none: null }
-    expect(api.metricsText.value).toContain('"<b>": 1')
-    const html = api.metricsHtml.value
-    expect(html).toContain('&lt;b&gt;')
-    expect(html).toContain('json-key')
-    expect(html).toContain('json-number')
-    expect(html).toContain('json-string')
-    expect(html).toContain('json-boolean')
-    expect(html).toContain('json-null')
+    expect(m.getMetrics).not.toHaveBeenCalled()
+    expect('metrics' in api).toBe(false)
+    expect('metricsText' in api).toBe(false)
+    expect('metricsHtml' in api).toBe(false)
   })
 
   it('fmtPct 与 ntpTagType 映射正确', () => {
@@ -215,35 +178,6 @@ describe('useSystem', () => {
     m.ntpSync.mockRejectedValue(new Error('down'))
     await api.syncNtp()
     expect(ElMessage.success).not.toHaveBeenCalled()
-  })
-
-  it('saveWebhook 保存 URL 并根据是否为空提示启用/禁用', async () => {
-    const { api } = harness()
-    await flushPromises()
-    api.webhookUrl.value = '  https://hook/x  '
-    api.saveWebhook()
-    expect(m.setUrl).toHaveBeenCalledWith('  https://hook/x  ')
-    expect(ElMessage.success).toHaveBeenCalledWith('Webhook 已启用')
-
-    api.webhookUrl.value = ''
-    api.saveWebhook()
-    expect(ElMessage.success).toHaveBeenLastCalledWith('Webhook 已禁用')
-  })
-
-  it('testWebhook：无 URL 直接返回；有 URL 时调用 notify；失败提示错误', async () => {
-    const { api } = harness()
-    await flushPromises()
-    await api.testWebhook()
-    expect(m.notify).not.toHaveBeenCalled()
-
-    api.webhookUrl.value = 'https://hook/x'
-    await api.testWebhook()
-    expect(m.notify).toHaveBeenCalledWith('test', expect.any(String))
-    expect(ElMessage.success).toHaveBeenCalledWith('测试通知已发送')
-
-    m.notify.mockRejectedValue(new Error('net'))
-    await api.testWebhook()
-    expect(ElMessage.warning).toHaveBeenCalledWith('发送失败，请检查 URL')
   })
 
   it('genDiagnostic 采集设备连通性并生成/下载报告', async () => {
@@ -338,32 +272,14 @@ describe('useSystem', () => {
   })
 
   /**
-   * B3：前端本地操作审计已下线，审计列表唯一来源是后端 /api/audit/logs。
-   * 后端只有查询端点，没有删除端点，所以只提供 refreshAudit，不提供 clearAudit。
+   * E4：审计表已收敛到「系统 › 日志与审计 › 配置审计」，本页不再暴露审计列表与刷新能力；
+   * 备份仍直接读后端 /api/audit/logs（见 doBackup）。
    */
-  it('refreshAudit：审计列表来自后端，limit 200，且不暴露清空能力', async () => {
+  it('不再暴露审计列表与刷新能力', async () => {
     const { api } = harness()
     await flushPromises()
-    const rows = [
-      { ts: 1700000000000, action: 'config.update', target: 'devices', detail: '2 项变更', source: 'ui' },
-    ]
-    m.listAuditLogs.mockResolvedValue(rows)
-    await api.refreshAudit()
-    expect(m.listAuditLogs).toHaveBeenCalledWith({ limit: 200 })
-    expect(api.auditEntries.value).toEqual(rows)
+    expect('auditEntries' in api).toBe(false)
+    expect('refreshAudit' in api).toBe(false)
     expect('clearAudit' in api).toBe(false)
-  })
-
-  it('refreshAudit：后端不可达时保留上一次结果，不抛错', async () => {
-    const { api } = harness()
-    await flushPromises()
-    const rows = [{ ts: 1, action: 'a', target: 't', detail: 'd', source: 's' }]
-    m.listAuditLogs.mockResolvedValue(rows)
-    await api.refreshAudit()
-    expect(api.auditEntries.value).toEqual(rows)
-
-    m.listAuditLogs.mockRejectedValue(new Error('down'))
-    await api.refreshAudit()
-    expect(api.auditEntries.value).toEqual(rows)
   })
 })

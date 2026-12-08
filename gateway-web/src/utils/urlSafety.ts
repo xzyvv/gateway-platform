@@ -1,17 +1,16 @@
 /**
  * URL 安全校验 — W-14 修复：SSRF / 本地资源 / 危险 scheme 防护
  *
- * 旧实现 `forwardWebhook(url, body)` 与 `useWebhook.setUrl(url)` 都不校验
- * URL——任何 `file:///etc/passwd`、`http://127.0.0.1:22`、`http://192.168.1.1/admin`
+ * 旧实现（`forwardWebhook(url, body)` 等出网调用）不校验 URL——任何
+ * `file:///etc/passwd`、`http://127.0.0.1:22`、`http://192.168.1.1/admin`
  * 都会被透传到 Tauri 后端或浏览器 fetch。
  * 攻击场景：
  * - Tauri 模式下，Rust 进程代为发送请求，URL 解析在内核完成，绕过浏览器同源策略
  * - Web 模式下，`fetch` 走浏览器 CORS 看起来安全，但 fetch 默认 mode 是 cors
  *   时跨源 POST 会被预检（preflight）挡住；mode: 'no-cors' 时虽能发但**浏览器仍会
- *   拦截 file:// 等 scheme**——但 `setUrl` 不校验会让用户在不知情时把 SSRF 风险
- *   引入系统
- * - 用户在配置 webhook URL 时可能误填内网 IP（NAS、PLC 管理页），导致告警 webhook
- *   把变更事件发到内网设备
+ *   拦截 file:// 等 scheme**——出网前不校验会让用户在不知情时把 SSRF 风险引入系统
+ * - 用户在配置出网 URL（如告警 Webhook）时可能误填内网 IP（NAS、PLC 管理页），
+ *   导致变更事件被发到内网设备
  *
  * 修复策略（OWASP SSRF 防护指南，best-effort 前端层）：
  * 1. **Scheme 白名单**：仅 http:// / https://

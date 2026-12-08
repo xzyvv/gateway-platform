@@ -22,7 +22,6 @@ import {
 } from '@/utils/config/configDefaults'
 import { useConfigJson } from './useConfigJson'
 import { scopedGet, scopedSet, scopedRemove } from '@/utils/storage/gatewayStorage'
-import { useWebhook } from '@/composables/uplink/useWebhook'
 import { useRoute } from 'vue-router'
 import { triggerDownload } from '@/utils/csv/exportCsv'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
@@ -310,7 +309,6 @@ export function useConfigActions() {
         markClean()
         // 已真正落盘，本地草稿使命完成，清掉避免下次加载误提示
         discardDraft()
-        useWebhook().notify('config_saved', '网关配置已保存并触发热重载').catch(() => { /* ignore */ })
         loadConfig()
       } catch (e) {
         // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示。

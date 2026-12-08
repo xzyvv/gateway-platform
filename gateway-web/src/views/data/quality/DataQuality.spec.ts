@@ -110,7 +110,8 @@ describe('DataQuality 质量概览', () => {
     listRulesMock.mockResolvedValue(RULES.map((r) => ({ ...r })))
     listPointsMock.mockResolvedValue(POINTS.map((p) => ({ ...p })))
     statsMock.mockResolvedValue({ ...STATS })
-    sourceMock.mockReturnValue('local')
+    // 默认按远端可用：写入口相关的用例都依赖这一点（local 时写入口是禁用的，见 E1 用例）
+    sourceMock.mockReturnValue('remote')
     createRuleMock.mockResolvedValue({ status: 'ok' })
     updateRuleMock.mockResolvedValue({ status: 'ok' })
     deleteRuleMock.mockResolvedValue({ status: 'ok' })
@@ -135,6 +136,7 @@ describe('DataQuality 质量概览', () => {
   })
 
   it('规则来源如实标注：local 显示「规则仅本机」，remote 显示已下发', async () => {
+    sourceMock.mockReturnValue('local')
     const local = mountPage()
     await settle()
     expect(local.text()).toContain('规则仅本机')
@@ -145,6 +147,19 @@ describe('DataQuality 质量概览', () => {
     await settle()
     expect(remote.text()).toContain('远端已落库 · 规则已下发网关执行')
     expect(remote.text()).not.toContain('规则仅本机')
+  })
+
+  // E1：远端不可用时本页规则只是本机快照，写入口必须禁用，不给「点了必然失败」的按钮
+  it('远端不可用时禁用写入口并说明只能查看', async () => {
+    sourceMock.mockReturnValue('local')
+    const wrapper = mountPage()
+    await settle()
+
+    expect(wrapper.text()).toContain('当前展示的是本机缓存的规则快照')
+    expect(button(wrapper, '新建').attributes('disabled')).toBeDefined()
+    const del = wrapper.findAll('button').find((b) => b.text().trim() === '删除')
+    expect(del, '找不到按钮「删除」').toBeTruthy()
+    expect(del!.attributes('disabled')).toBeDefined()
   })
 
   it('规则表与点位表按真实字段渲染，时间与空值有明确占位', async () => {

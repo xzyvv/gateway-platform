@@ -54,9 +54,6 @@ vi.mock('@/api/system/license', () => ({
     quota: { max_points: null },
   })),
 }))
-vi.mock('@/composables/uplink/useWebhook', () => ({
-  useWebhook: () => ({ notify: vi.fn(async () => {}) }),
-}))
 vi.mock('element-plus', async () => {
   const actual = await vi.importActual<typeof import('element-plus')>('element-plus')
   return {

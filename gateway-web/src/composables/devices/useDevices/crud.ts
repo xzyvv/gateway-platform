@@ -68,6 +68,8 @@ export function createDeviceCrud(state: DeviceState, deps: DeviceCrudDeps) {
       slave_id: null,
       address_map: null,
       interval: null,
+      // 设备级字节序同样不能继承上一台设备，否则新建时会把别人的覆盖值带过去
+      byte_order: null,
       group: '',
       tags: [],
     })
@@ -238,6 +240,7 @@ export function createDeviceCrud(state: DeviceState, deps: DeviceCrudDeps) {
         slave_id: row.slave_id ?? null,
         address_map: row.address_map ?? null,
         interval: row.interval ? row.interval : null,
+        byte_order: row.byte_order ?? null,
       }
       ElNotification({
         title: '设备已删除',

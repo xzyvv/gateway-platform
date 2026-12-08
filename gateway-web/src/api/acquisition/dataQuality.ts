@@ -95,7 +95,11 @@ export interface QualityRule {
 /**
  * 规则数据来源：
  * - remote：已落库网关（写接口成功后规则会安装到处理管道，range/rate/nan 真实执行）
- * - local：后端不可用（离线 / 老版本）时的浏览器 localStorage 回退
+ * - local：读取远端失败（离线 / 老版本）时展示的浏览器 localStorage **只读缓存**
+ *
+ * 写操作（新增 / 更新 / 删除）**只走网关**：远端失败一律抛错，绝不回退写本地。
+ * 回退写本地会让「已删除 / 已停用」在界面上成立、而网关仍在执行旧规则——
+ * 属于静默假成功（E1）。localStorage 因此只可能是「最近一次成功读取的快照」。
  */
 export type QualityRulesSource = 'remote' | 'local'
 
@@ -147,42 +151,25 @@ export async function listQualityRules(): Promise<QualityRule[]> {
   }
 }
 
+/**
+ * 新增规则：只写网关。远端失败（含响应契约不合法）直接抛错，由调用方提示失败，
+ * 不再回退写 localStorage —— 否则界面显示「已创建」而网关从不执行。
+ */
 export async function createQualityRule(rule: Omit<QualityRule, 'id'>): Promise<QualityRule> {
-  try {
-    const created = await request<QualityRule>({ url: RULES_URL, method: 'POST', data: rule })
-    if (!created || typeof created.id !== 'string') throw new Error('invalid create response')
-    rulesSource = 'remote'
-    return created
-  } catch {
-    rulesSource = 'local'
-    const rules = loadRules()
-    const r = { ...rule, id: `q_${Date.now()}` }
-    rules.push(r)
-    saveRules(rules)
-    return r
-  }
+  const created = await request<QualityRule>({ url: RULES_URL, method: 'POST', data: rule })
+  if (!created || typeof created.id !== 'string') throw new Error('invalid create response')
+  rulesSource = 'remote'
+  return created
 }
 
+/** 更新规则：后端 PUT 为局部更新，仅提交 patch；远端失败即抛错，不回退写本地 */
 export async function updateQualityRule(id: string, patch: Partial<QualityRule>): Promise<void> {
-  try {
-    // 后端 PUT 为局部更新：仅提交 patch，未提供字段保持网关侧原值
-    await request<void>({ url: `${RULES_URL}/${id}`, method: 'PUT', data: patch })
-    rulesSource = 'remote'
-  } catch {
-    rulesSource = 'local'
-    const rules = loadRules()
-    const r = rules.find((x) => x.id === id)
-    if (r) Object.assign(r, patch)
-    saveRules(rules)
-  }
+  await request<void>({ url: `${RULES_URL}/${id}`, method: 'PUT', data: patch })
+  rulesSource = 'remote'
 }
 
+/** 删除规则：远端失败即抛错——本地删掉而网关仍在执行是最危险的假成功 */
 export async function deleteQualityRule(id: string): Promise<void> {
-  try {
-    await request<void>({ url: `${RULES_URL}/${id}`, method: 'DELETE' })
-    rulesSource = 'remote'
-  } catch {
-    rulesSource = 'local'
-    saveRules(loadRules().filter((x) => x.id !== id))
-  }
+  await request<void>({ url: `${RULES_URL}/${id}`, method: 'DELETE' })
+  rulesSource = 'remote'
 }

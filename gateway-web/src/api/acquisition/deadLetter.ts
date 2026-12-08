@@ -1,8 +1,8 @@
 /**
- * 设备端死信队列 API（Webhook 上报永久失败的数据批次）
+ * 设备端死信队列 API（北向上报永久失败的数据批次）
  *
- * 与 `composables/uplink/useWebhook` 的「通知重试队列」无关：
- * 那边是**本机浏览器**缓存的通知重发项，这里是**网关设备端**持久化的未送达数据。
+ * 这里的死信是**网关设备端**持久化的未送达数据；与已下线的「本机浏览器通知重试队列」
+ * （第二轮 I1 删除）无关——那边只是浏览器 localStorage 里的通知重发项。
  *
  * 契约：
  * - GET    /api/north/dead-letters?protocol=http&limit=50&offset=0

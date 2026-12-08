@@ -83,6 +83,12 @@
   </div>
 </template>
 <script setup lang="ts">
+/**
+ * 从站扫描（运维监控 › 连通与探测 › 从站扫描分段）
+ *
+ * 物理位置：views/ops/connection/ —— 唯一宿主是 ConnectivityBoard（第二轮 H2 由
+ * views/acquisition/scan/ 归位）；页内「从站模拟」弹层 SlaveSimulator 随之同目录。
+ */
 import { ref, computed, onDeactivated, onUnmounted, defineAsyncComponent } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage } from '@/utils/ui/feedbackMessage'

@@ -96,13 +96,13 @@ function hubTabNames(componentRef: string): Set<string> {
 }
 
 // Hub 组件判定：路由组件源码引用 HubShell 即为 Hub 容器。
-// 误判无害（无 name+label 声明时页签集为空，循环空转）；漏判不存在（19 个 Hub 均引用）。
+// 误判无害（无 name+label 声明时页签集为空，循环空转）；漏判不存在（全部 Hub 均引用）。
 function isHubComponent(componentRef: string): boolean {
   return readFileSync(resolve(srcRoot, componentRef.replace(/^@\//, '')), 'utf-8').includes('HubShell')
 }
 
 // Hub 组件的页签声明（有序）。tab 对象字面量均为 `{ name: 'xxx', label: ... }` 相邻结构
-// （已核对 19 个 Hub 文件中全部 96 处 `name:` 均符合此形态，比裸 name: 正则更抗误配）。
+// （已核对全部 Hub 文件中的 `name:` 声明均符合此形态，比裸 name: 正则更抗误配）。
 // first 用于「裸路径命令 = 打开首个页签」的默认 tab 规则判定。
 function hubTabs(componentRef: string): { names: string[]; first?: string } {
   const text = readFileSync(resolve(srcRoot, componentRef.replace(/^@\//, '')), 'utf-8')

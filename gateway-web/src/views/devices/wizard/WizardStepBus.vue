@@ -47,6 +47,18 @@
         <span class="field-hint">保存后立即写入网关并热重载，作用于整条总线上的所有设备</span>
       </div>
       <el-form label-width="104px" class="tuning-form">
+        <!-- G2：协议切换收敛到本页（唯一可写入口）。切换是破坏性改动（清空变体 / 对端地址 /
+             OPC UA 认证并重建采集器），因此与参数就地保存同页完成，不再跳「运行参数 › 总线」。 -->
+        <el-form-item label="协议">
+          <ProtocolSelector
+            :model-value="selectedBus.protocol"
+            :disabled="!canCreateBus || !!savingBusParams"
+            @update:model-value="(v: string) => emit('change-protocol', v)"
+          />
+          <div class="field-hint">
+            切换协议会清空协议变体、对端地址与 OPC UA 认证，并立即热重载重建采集器（在采设备短暂中断）
+          </div>
+        </el-form-item>
         <el-form-item label="超时(ms)">
           <el-input-number
             :model-value="draft.timeout_ms"
@@ -107,9 +119,10 @@
  * 已有总线直接下拉选择；没有可用总线时用「串口端口 / 波特率 / 帧格式 / 协议」就地建一条。
  * 新建表单由 QuickBusForm 统一渲染（与设备表单、设备发现向导同一份 UI 与校验）。
  *
- * 选中总线后本页是**总线参数的唯一可写入口**：超时 / 重试 / 重试间隔加上 `BusParamFields`
+ * 选中总线后本页是**总线参数与协议的唯一可写入口**：超时 / 重试 / 重试间隔加上 `BusParamFields`
  * 的全部字段（帧格式、对端地址、协议变体、OPC UA 认证、IEC104 公共地址长度、TCP 并发、
- * 通道容量、RS485 方向引脚、重连退避）都在这里就地改，保存即落盘并热重载。
+ * 通道容量、RS485 方向引脚、重连退避）都在这里就地改，保存即落盘并热重载；协议也在本页切换
+ * （第二轮 G2），切换会清空变体 / 对端地址 / OPC UA 认证并重建采集器。
  * 「运行参数 › 总线」与「运行参数 › 通信参数」都已改只读展示并给深链指回本页，
  * 不再造第二处可写入口（两处可写会让现场误判是否已保存，且草稿会覆盖本页的立即写入）。
  *
@@ -119,17 +132,19 @@
  *   - showNewBus: 是否展开「新建总线」表单（v-model）
  *   - newBus:     新建总线的表单值（v-model，字段改动以局部补丁上抛后合并）
  *   - addingBus:  新建总线请求进行中（按钮 loading）
- *   - savingBusParams: 保存总线参数请求进行中（按钮 loading）
+ *   - savingBusParams: 保存总线参数 / 切换协议请求进行中（按钮 loading）
  *
  * Emits:
  *   - add-bus:    点击「新增并选中」，由主组件调用真实接口写入配置
  *   - save-bus-params: 点击「保存总线参数」，上抛**改动过的字段**，由主组件写入当前总线
+ *   - change-protocol: 选择了新协议，由主组件确认影响范围后写入（不在本页改草稿）
  *
  * 典型应用场景：部署向导的第 1 步，只负责渲染与局部交互，不直接发请求。
  */
 import { computed, ref, watch } from 'vue'
 import QuickBusForm from '@/components/industrial/QuickBusForm.vue'
 import BusParamFields from '@/components/industrial/BusParamFields.vue'
+import ProtocolSelector from '@/components/industrial/ProtocolSelector.vue'
 import { busFrameText, type BusParamsPatch, type QuickBusInput } from '@/composables/devices/useDevices/options'
 import { defaultBusReconnectBackoff } from '@/utils/config/configDefaults'
 import type { BusConfig } from '@/api/types'
@@ -153,6 +168,8 @@ const newBus = defineModel<NewBusForm>('newBus', { required: true })
 const emit = defineEmits<{
   'add-bus': []
   'save-bus-params': [BusParamsPatch]
+  /** 切换协议：由主组件确认影响范围后写入（副作用规则见 busProtocolChangePatch） */
+  'change-protocol': [next: string]
 }>()
 
 /** 当前选中的总线对象 */
@@ -164,7 +181,7 @@ function busOptionLabel(bus: BusConfig): string {
   return `${bus.port_name} · ${bus.protocol} · ${bus.baud_rate}${frame ? ` · ${frame}` : ''}`
 }
 
-/** 参与比对的参数字段：只有这些字段的改动会被保存（总线名称 / 协议不在本页改） */
+/** 参与比对的参数字段：只有这些字段的改动会被保存（总线名称不在本页改；协议走 change-protocol 事件单独写入） */
 const PARAM_KEYS = [
   'timeout_ms',
   'retry_count',

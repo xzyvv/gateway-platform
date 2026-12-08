@@ -11,7 +11,6 @@ interface FakeWs {
 
 const m = vi.hoisted(() => ({
   diagnosticsExec: vi.fn(),
-  notify: vi.fn(),
 }))
 
 const wsHolder = vi.hoisted(() => ({ last: null as FakeWs | null }))
@@ -22,9 +21,6 @@ vi.mock('element-plus', async () => {
 })
 vi.mock('@/api/diagnostics/raw', () => ({
   diagnosticsExec: (cmd: string) => m.diagnosticsExec(cmd),
-}))
-vi.mock('@/composables/uplink/useWebhook', () => ({
-  useWebhook: () => ({ notify: m.notify }),
 }))
 vi.mock('@/utils/websocket', () => ({
   GatewayWebSocket: class {
@@ -76,7 +72,6 @@ describe('useLogs', () => {
 
   beforeEach(() => {
     vi.clearAllMocks()
-    m.notify.mockResolvedValue(undefined)
     clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   })
 
@@ -233,17 +228,15 @@ describe('useLogs', () => {
     expect(api.logBox.value?.scrollTop).toBe(1000)
   })
 
-  it('告警规则：命中关键词计数并按 5s 去抖通知 webhook', () => {
+  it('告警规则：命中关键词逐条计数', () => {
     vi.useFakeTimers()
     const { api } = harness()
     api.alertKeywords.value = 'error, fail'
     api.updateAlertRules()
     wsHolder.last!.onLog!('an ERROR happened')
     expect(api.alertCount.value).toBe(1)
-    expect(m.notify).toHaveBeenCalledWith('log_alert', 'an ERROR happened', { keyword: 'error' })
     wsHolder.last!.onLog!('fail again')
     expect(api.alertCount.value).toBe(2)
-    expect(m.notify).toHaveBeenCalledTimes(1)
   })
 
   it('暂停后不再接收日志', () => {

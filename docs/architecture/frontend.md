@@ -15,7 +15,7 @@
 | **Vite** | ^8.3.0 | 构建工具 + 开发服务器（5173 端口），`vite.config.ts` 配置 `/api`、`/health` 代理到后端 8080 |
 | **Element Plus** | ^2.14.6 | UI 组件库，`vite.config.ts` 经 unplugin 按需自动引入（见 3.2），中文语言包 zh-cn 由 `app/App.vue` 的 `el-config-provider` 提供 |
 | **@element-plus/icons-vue** | ^2.3.2 | Element Plus 图标集 |
-| **Pinia** | ^4.0.3 | 状态管理，如 `stores/auth.ts` 管理登录 token 与登录态、`stores/loginSessions.ts` 管理登录会话列表 |
+| **Pinia** | ^4.0.3 | 状态管理，如 `stores/auth.ts` 管理登录 token 与登录态 |
 | **Vue Router** | ^5.3.1 | 路由，`router/index.ts` 定义页面路由与登录鉴权守卫 |
 | **Axios** | ^1.20.0 | HTTP 客户端，传输层在 `api/http/`（`instance.ts` / `request` / `responseInterceptor.ts`：自动 Bearer token、统一解包 `{code,message,data}`、401 跳登录、请求日志）；`api/index.ts` 只做业务模块聚合 |
 | **ECharts** | ^6.1.0 | 图表渲染，`utils/chart/echarts.ts` 按需引入（LineChart/CanvasRenderer），用于磁盘健康、指标大盘等 |

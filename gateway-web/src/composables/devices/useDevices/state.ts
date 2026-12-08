@@ -47,6 +47,8 @@ export function createDeviceState(): DeviceState {
     // 采集周期覆盖（秒）：null = 使用模板默认周期（后端 Option<u64>）。
     // 不能下发 0——后端会当作「覆盖为 0 秒」，导致展开出的点位 interval=0 校验失败。
     interval: null as number | null,
+    // 设备级字节序覆盖：表单不提供可写控件，只承载网关现值（见 DeviceFormModel 说明）
+    byte_order: null as string | null,
     group: '',
     tags: [] as string[],
   })

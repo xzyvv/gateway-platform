@@ -20,8 +20,8 @@ import SubTabPanel from '@/components/SubTabPanel.vue'
 import type { SubTab } from '@/components/SubTabPanel.vue'
 
 const LinkTest = defineAsyncComponent({ loader: () => import('./ConnectionTest.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const SlaveScan = defineAsyncComponent({ loader: () => import('@/views/acquisition/scan/SlaveScan.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const AutoDetect = defineAsyncComponent({ loader: () => import('@/views/acquisition/scan/AutoDetect.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
+const SlaveScan = defineAsyncComponent({ loader: () => import('@/views/ops/connection/SlaveScan.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
+const AutoDetect = defineAsyncComponent({ loader: () => import('@/views/ops/connection/AutoDetect.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 const tabs: SubTab[] = [
   { name: 'link-test', label: '连接测试', component: LinkTest, subtitle: '逐个测试设备采集链路与上行通道，汇总通过数、失败数与平均耗时；失败原因与处置建议逐行给出' },
