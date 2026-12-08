@@ -1162,7 +1162,13 @@ async fn outbox_ack_targets_existing_row_when_duplicate() {
         .await
         .expect("send");
     tx.send(OutboxCmd::Ack(77)).await.expect("send");
-    tokio::time::sleep(std::time::Duration::from_millis(400)).await;
+
+    // 不用固定 sleep 推断「writer 已处理完」：写入器是按 100ms / 满 50 条批量 flush，
+    // 并发跑（cargo test 多线程 + 机器负载）时固定等待可能不够，用例随机失败。
+    // 关闭 channel 后 `recv` 会先排空已入队命令再返回 None，随后走 final flush；
+    // `handle.await` 返回即代表两条命令都已处理并落盘，无时间依赖。
+    drop(tx);
+    handle.await.expect("outbox writer 应正常退出");
 
     let pending = outbox
         .lock()
@@ -1174,9 +1180,6 @@ async fn outbox_ack_targets_existing_row_when_duplicate() {
         "重复 persist 后 Ack 必须标记既有 pending 行（当前残留 {} 条）",
         pending.len()
     );
-
-    drop(tx);
-    let _ = handle.await;
 }
 
 /// r38-OBX1 回归：持续命令流量（间隔 < flush_interval）下定时 flush 仍须生效。
