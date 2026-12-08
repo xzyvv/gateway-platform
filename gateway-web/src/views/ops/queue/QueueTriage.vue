@@ -165,6 +165,7 @@ import StatCard from '@/components/StatCard.vue'
 import { getSimConsumerStatus, startSimConsumer, stopSimConsumer } from '@/api/acquisition/simConsumer'
 import type { SimConsumerStatus } from '@/api/types'
 import { usePolling } from '@/composables/core/usePolling'
+import { POLL_MS } from '@/composables/core/pollingIntervals'
 import { usePermission } from '@/composables/auth/usePermission'
 import { extractErrorMessage, failureMessage } from '@/utils/error/errorHandler'
 import { formatTimestamp } from '@/utils/time/datetime'
@@ -329,7 +330,7 @@ async function onStop() {
 }
 
 // 每 2 秒轮询一次状态；usePolling 负责隐藏暂停与卸载清理（onUnmounted → stop）
-usePolling(load, 2000)
+usePolling(load, POLL_MS.fast)
 </script>
 
 <style scoped>

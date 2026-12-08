@@ -6,8 +6,11 @@
  */
 import { computed, ref, type Ref } from 'vue'
 import type { PointRowView } from '@/composables/devices/usePoints'
-import type { PointsExportOptions } from '@/composables/devices/usePoints/export'
-import type { ExportFormat, ExportScope } from '@/views/points/components/PointExportPanel.vue'
+import type {
+  PointsExportOptions,
+  PointsExportFormat,
+  PointsExportScope,
+} from '@/composables/devices/usePoints/export'
 
 export interface PointExportDeps {
   /** 展示用清单（配置点位 + 模板展开行） */
@@ -37,7 +40,7 @@ export function usePointExport(deps: PointExportDeps) {
   const filteredConfigIds = computed(() => filteredConfigRows.value.map((p) => p.id))
 
   /** 面板上抛「范围 + 格式」，这里按范围取 id 集合并执行导出 */
-  async function confirmExport(payload: { scope: ExportScope; format: ExportFormat }): Promise<void> {
+  async function confirmExport(payload: { scope: PointsExportScope; format: PointsExportFormat }): Promise<void> {
     const exported = await doExportPoints(payload.format, {
       scope: payload.scope,
       ids: payload.scope === 'device'

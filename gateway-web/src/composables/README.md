@@ -62,8 +62,7 @@
 
 | 名称 | 职责 | 应用页面 |
 |------|------|---------|
-| useDashboardData | 仪表盘汇总数据 + 布局控制 | Overview.vue |
-| useDashboardLayout | 仪表盘布局设置持久化 | Overview.vue |
+| useDashboardData | 仪表盘汇总数据 | Overview.vue |
 
 ### data/ —— 数据处理与监控
 

@@ -49,6 +49,17 @@
   box-shadow: 0 2px 6px rgba(var(--color-primary-rgb), 0.15);
 }
 
+/* 队列积压只给结论，数值与淘汰线占比在「断连续传」页 */
+.queue-link {
+  margin-left: 8px;
+  font-size: 0.75rem;
+  color: var(--color-primary);
+  text-decoration: none;
+}
+.queue-link:hover {
+  text-decoration: underline;
+}
+
 .metrics {
   background: var(--code-bg-alt);
   color: var(--code-text);
@@ -130,9 +141,6 @@
   flex-direction: column;
   gap: var(--spacing-card-gap);
 }
-.sk-block-md { height: 140px; border-radius: var(--radius-button); }
-.sk-block-lg { height: 220px; border-radius: var(--radius-button); }
-.sk-block-xl { height: 360px; border-radius: var(--radius-button); }
 .sk-metrics-card { height: 420px; }
 .sk-hint {
   margin: 0 0 8px;

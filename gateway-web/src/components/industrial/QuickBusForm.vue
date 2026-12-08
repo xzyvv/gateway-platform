@@ -32,6 +32,26 @@
         @update:model-value="(v: number | string | null) => emit('update:bus', { baud_rate: Number(v) || 9600 })"
       />
     </div>
+    <div v-if="!needsEndpoint" class="quick-bus-form__row">
+      <span class="quick-bus-form__label">帧格式</span>
+      <div class="quick-bus-form__frame">
+        <DataBitsSelect
+          :model-value="bus.data_bits ?? 8"
+          aria-label="数据位"
+          @update:model-value="(v: number | null) => emit('update:bus', { data_bits: Number(v) || 8 })"
+        />
+        <ParitySelect
+          :model-value="bus.parity ?? 'none'"
+          aria-label="校验位"
+          @update:model-value="(v: string | null) => emit('update:bus', { parity: v || 'none' })"
+        />
+        <StopBitsSelect
+          :model-value="bus.stop_bits ?? 1"
+          aria-label="停止位"
+          @update:model-value="(v: number | null) => emit('update:bus', { stop_bits: Number(v) || 1 })"
+        />
+      </div>
+    </div>
     <div class="quick-bus-form__row">
       <span class="quick-bus-form__label">协议</span>
       <ProtocolSelector
@@ -54,11 +74,14 @@
  *
  * 只负责渲染与上抛：字段值由宿主持有（`bus` 只读），改动通过 `update:bus` 传回局部补丁，
  * 校验与写入统一在 useQuickBusCreate → appendQuickBus。
- * 网络类协议不填串口参数，改填「总线名称 + 对端地址」。
+ * 网络类协议不填串口参数，改填「总线名称 + 对端地址」；串行协议填「端口 / 波特率 / 帧格式 / 协议」。
  */
 import { computed } from 'vue'
 import PortSelect from '@/components/industrial/PortSelect.vue'
 import BaudrateSelect from '@/components/industrial/BaudrateSelect.vue'
+import ParitySelect from '@/components/industrial/ParitySelect.vue'
+import DataBitsSelect from '@/components/industrial/DataBitsSelect.vue'
+import StopBitsSelect from '@/components/industrial/StopBitsSelect.vue'
 import ProtocolSelector from '@/components/industrial/ProtocolSelector.vue'
 import { quickBusNeedsEndpoint, type QuickBusInput } from '@/composables/devices/useDevices/options'
 import { protocolEndpointPlaceholder } from '@/composables/devices/protocolMeta'
@@ -97,6 +120,11 @@ const needsEndpoint = computed(() => quickBusNeedsEndpoint(props.bus.protocol))
 .quick-bus-form__label {
   font-size: 0.75rem;
   color: var(--text-secondary);
+}
+.quick-bus-form__frame {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
 }
 .quick-bus-form__actions {
   display: flex;

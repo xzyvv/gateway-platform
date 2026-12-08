@@ -153,19 +153,13 @@
  *     { name: 'overview', label: '网关信息', group: 'daily', component: SystemOverview },
  *   ]" :group-labels="{ daily: '日常' }" fallback-tab="overview" />
  */
-import { ref, computed, watch, onMounted, onUnmounted, nextTick, provide } from 'vue'
+import { ref, watch, onMounted, onUnmounted, nextTick, provide } from 'vue'
 import type { Component } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import type { LocationQuery } from 'vue-router'
 import { ArrowRight, Star, StarFilled, QuestionFilled } from '@element-plus/icons-vue'
-import { useAuthStore } from '@/stores/auth'
-import { canAccessAdminOnly, canAccessQueryTarget } from '@/router/access/tabPermissions'
 import { useCurrentRouteAccess } from '@/router/access/useRouteAccess'
-import { confirmDiscardDirty } from '@/utils/storage/dirtyGuard'
 import { setHubTabLabel } from '@/composables/core/useHubContext'
 import { inspectorHostOpen, inspectorShellMode, hubNavMode, reportHubContentWidth } from '@/composables/core/useInspector'
-import { useHubTabPins } from '@/composables/layout/useHubTabPins'
-import { useHubGroupCollapse } from '@/composables/layout/useHubGroupCollapse'
+import { useHubTabs } from '@/composables/layout/useHubTabs'
 import { useInspectorResize } from '@/composables/layout/useInspectorResize'
 import { pageHeaderActionsKey } from '@/components/PageHeaderActions'
 
@@ -197,9 +191,6 @@ export interface HubTab {
   toolAliases?: string[]
 }
 
-/** 未显式指定分组时的分组名，保证单分组场景也能走分组渲染分支判断 */
-const DEFAULT_GROUP = '__default__'
-
 const props = withDefaults(defineProps<{
   tabs: HubTab[]
   /** URL 无 tab 且无可见 tab 时使用的兜底名 */
@@ -224,9 +215,6 @@ const props = withDefaults(defineProps<{
   defaultCollapsedGroups: () => [],
 })
 
-const auth = useAuthStore()
-const route = useRoute()
-const router = useRouter()
 const { denied: currentTargetDenied, forbidCurrentTarget } = useCurrentRouteAccess()
 
 // 标题行动作目标：onMounted 后允许 Teleport，避免挂载初期目标节点不存在。
@@ -237,11 +225,22 @@ onMounted(async () => {
   headerActionsReady.value = true
 })
 
-/** 用户置顶与声明式 `pin` 叠加：用户 pin 优先，其余保持声明顺序，且只在同分组内前置 */
-const { isPinned, togglePin: toggleTabPin } = useHubTabPins(() => route.path)
-function isTabPinned(t: HubTab): boolean {
-  return t.pin === true || isPinned(t.name)
-}
+/**
+ * 页签状态机（可见性 / 分组 / 置顶 / 折叠 / 脏守卫 / URL 同步）在 useHubTabs 内。
+ * 壳层只保留布局与副作用：403 跳转、宽度上报、面包屑、检查器三态。
+ */
+const {
+  visibleTabs, groups, hubTitle, groupText,
+  activeTab, currentTab, selectTab,
+  isTabPinned, toggleTabPin, isGroupCollapsed, toggleGroup, groupBodyId,
+} = useHubTabs({
+  tabs: () => props.tabs,
+  fallbackTab: () => props.fallbackTab,
+  groupLabels: () => props.groupLabels,
+  defaultCollapsedGroups: () => props.defaultCollapsedGroups,
+  isDenied: () => currentTargetDenied.value,
+  onDenied: forbidCurrentTarget,
+})
 
 // 第三栏宽度：拖拽 + localStorage 记忆（逻辑在 composable，便于单测）
 const { inspectorWidth, startResize, resetWidth } = useInspectorResize()
@@ -250,134 +249,6 @@ const { inspectorWidth, startResize, resetWidth } = useInspectorResize()
 // 壳层形态另含用户「停靠为第三栏」选择（drawer 停靠后按第三栏渲染）。
 const hubRoot = ref<HTMLElement | null>(null)
 let hubResizeObserver: ResizeObserver | null = null
-
-// v2.0：不再按 tier 过滤（调试/分析功能全免费）。角色权限统一查
-// router/access/tabPermissions；平台能力过滤由各 Hub 传入裁剪后的 tabs。
-// 排序：用户/声明 pin 置顶 → 其余保持声明顺序（Array.sort 稳定）
-const visibleTabs = computed(() =>
-  props.tabs
-    .filter((t) => (!t.requireAdmin || canAccessAdminOnly(auth))
-      && canAccessQueryTarget(
-        { path: route.path, query: { tab: t.name } },
-        auth,
-      ))
-    .sort((a, b) => Number(isTabPinned(b)) - Number(isTabPinned(a)))
-)
-
-/** 按 group 归并，保持 tabs 声明顺序 */
-const groups = computed(() => {
-  const map = new Map<string, HubTab[]>()
-  for (const t of visibleTabs.value) {
-    const key = t.group ?? DEFAULT_GROUP
-    const list = map.get(key)
-    if (list) list.push(t)
-    else map.set(key, [t])
-  }
-  return [...map.entries()].map(([name, tabs]) => ({
-    name,
-    // 默认分组不显示标题：单分组 Hub 只列页签，避免把内部占位名 "__default__" 暴露给用户
-    label: name === DEFAULT_GROUP ? '' : props.groupLabels[name] ?? name,
-    tabs,
-  }))
-})
-
-/**
- * 父级（Hub / 菜单）名：取路由 meta.title，与侧栏菜单项同名。
- *
- * H1 统一用这个名字：菜单名 = meta.title = Hub 名 = H1，
- * 页签名（具体视图）只出现在左侧分组导航上。
- * 这样从菜单点进来，页面标题与菜单、浏览器标题、面包屑第二层完全一致。
- */
-const hubTitle = computed(() => (route.meta?.title as string) || '')
-
-/**
- * 当前页签所属分组的展示名（页头小标题）。
- * - 未声明 group（单分组退化场景）不显示，避免冒出无意义的「默认」；
- * - 与页名相同也不显示：如日志 Hub 的分组「运行日志」就等于菜单名，重复一次只是噪声。
- */
-const groupText = computed(() => {
-  const g = currentTab.value?.group
-  if (!g || g === DEFAULT_GROUP) return ''
-  const label = props.groupLabels[g] ?? g
-  return label === hubTitle.value ? '' : label
-})
-
-/**
- * 分组折叠状态：按路由持久化到 localStorage（逻辑在 composable，便于单测）。
- */
-const { isGroupCollapsed, toggleGroup, groupBodyId } = useHubGroupCollapse(
-  () => route.path,
-  () => props.defaultCollapsedGroups,
-)
-
-/**
- * 旧页签名 → 宿主页签 + 迁移后的 query。
- * - aliases：写 ?sub=，交给页内 SubTabPanel 定位分段；
- * - toolAliases：写 ?tool=，交给页内工具抽屉定位。
- * 旧「点位工具」容器（point-tools）历史上把具体工具放在 ?sub=，
- * 迁移时保留该值，避免只落到默认工具。
- */
-function aliasRedirect(name: string): { owner: HubTab; query: LocationQuery } | null {
-  const owner = visibleTabs.value.find(
-    (t) => t.aliases?.includes(name) || t.toolAliases?.includes(name),
-  )
-  if (!owner) return null
-
-  const query: LocationQuery = { ...route.query, tab: owner.name }
-  if (owner.toolAliases?.includes(name)) {
-    const legacySub = typeof route.query.sub === 'string' ? route.query.sub : ''
-    const tool = name === 'point-tools' && legacySub ? legacySub : name
-    delete query.sub
-    query.tool = tool
-  } else {
-    query.sub = name
-  }
-  return { owner, query }
-}
-
-function pickInitialTab(): string {
-  const q = route.query.tab as string | undefined
-  if (q && visibleTabs.value.some((t) => t.name === q)) return q
-  // 旧深链：?tab=health-report 等已合并的页签名，落到宿主页签（地址栏在 onMounted 改写）
-  if (q) {
-    const redirect = aliasRedirect(q)
-    if (redirect) return redirect.owner.name
-  }
-  return visibleTabs.value[0]?.name ?? props.fallbackTab
-}
-
-const activeTab = ref(pickInitialTab())
-
-const currentTab = computed(() => {
-  if (currentTargetDenied.value) return undefined
-  return visibleTabs.value.find((t) => t.name === activeTab.value)
-})
-
-// 未保存更改守卫：tab 切换前检查脏注册表（同路由 query 变化不触发 router.beforeEach）
-// Bug-W6 (fix)：仅清理当前路由 path 的脏标记，保留其他 tab/scope 的未保存数据。
-async function handleBeforeLeave(): Promise<boolean> {
-  return await confirmDiscardDirty(route.path)
-}
-
-/**
- * 页签切换入口（侧栏项与顶部标签共用）：先过脏检查，确认后才切。
- * 显式 await，返回 false 时绝不改变 activeTab —— 组件也就不会被卸载。
- */
-async function selectTab(name: string): Promise<void> {
-  if (name === activeTab.value) return
-  if (!(await handleBeforeLeave())) return
-  activeTab.value = name
-}
-
-watch(activeTab, (tab) => {
-  if (currentTargetDenied.value) return
-  if (tab === route.query.tab) return
-  // 切换主页签时清掉上一个合并页留下的 ?sub= / ?tool=，避免地址栏残留无关分段或工具
-  const rest = { ...route.query }
-  delete rest.sub
-  delete rest.tool
-  router.replace({ query: { ...rest, tab } })
-})
 
 // 顶栏面包屑补一层当前 tab；Hub 卸载时清空，避免离开后残留
 watch(currentTab, (t) => setHubTabLabel(t?.label ?? ''), { immediate: true })
@@ -398,92 +269,6 @@ onUnmounted(() => {
   reportHubContentWidth(null)
 })
 
-// 地址栏不变量：留在本 Hub 时 URL 上的 tab 必须就是界面上显示的 tab
-const hubPath = route.path
-
-/** 把 URL 上的 tab 改写为当前实际显示的 tab（幂等，已一致时不触发 replace） */
-function syncUrlTab(): void {
-  if (currentTargetDenied.value) return
-  if (route.path !== hubPath) return
-  if (route.query.tab === activeTab.value) return
-  router.replace({ query: { ...route.query, tab: activeTab.value } })
-}
-
-/**
- * URL 驱动的切换（浏览器前进/后退、侧栏或外部链接带 ?tab=）同样必须先过脏检查。
- * 否则 activeTab 直接改值会导致旧 tab 组件被卸载，未保存数据静默丢失。
- * 用户拒绝丢弃时把地址栏拉回当前 tab，保证 URL 与界面一致。
- */
-watch(() => route.query.tab, async (tab) => {
-  if (currentTargetDenied.value) {
-    forbidCurrentTarget()
-    return
-  }
-  if (typeof tab !== 'string' || tab === activeTab.value) return
-  // 旧页签名（合并前）：先改地址栏为「宿主页签 + sub」，再切 activeTab，
-  // 这样下面的 activeTab watcher 不会再把 sub 清掉
-  const redirect = aliasRedirect(tab)
-  if (redirect) {
-    if (await confirmDiscardDirty(route.path)) {
-      await router.replace({ query: redirect.query })
-      activeTab.value = redirect.owner.name
-    } else {
-      syncUrlTab()
-    }
-    return
-  }
-  // 无效 tab（拼错、旧链接、角色切换后已不可见的页签）：界面会静默回退到首个可见
-  // tab，此时地址栏必须跟着改，否则刷新/分享会一次次落回同一个无效值
-  if (!visibleTabs.value.some((t) => t.name === tab)) {
-    syncUrlTab()
-    return
-  }
-  if (await confirmDiscardDirty(route.path)) {
-    activeTab.value = tab
-  } else {
-    router.replace({ query: { ...route.query, tab: activeTab.value } })
-  }
-})
-
-// 首次进入就带着无效 tab 或旧页签名：watch 不会为初始值触发，这里补一次同步
-onMounted(() => {
-  // 首次无权限目标由下方 immediate watch 统一跳转，避免重复 replace。
-  if (currentTargetDenied.value) return
-  if (typeof route.query.tab !== 'string') {
-    // 裸路径同样补全首个可见页签；非管理员的首个可见项可能是 logs/north-status。
-    syncUrlTab()
-    return
-  }
-  const q = route.query.tab
-  const redirect = aliasRedirect(q)
-  if (redirect) {
-    router.replace({ query: redirect.query })
-    return
-  }
-  syncUrlTab()
-})
-
-/**
- * 地址栏不变量：留在本 Hub 时 URL 必须带 ?tab=。
- * 页内其他状态（如点位页选设备）会用 useQueryState 重写 query，而它只保留已有 key，
- * 若进页时 URL 本就没有 tab，重写后 tab 依然缺席 —— 刷新或分享链接会丢掉页签定位。
- * 这里统一兜底补回；route.path 已变则说明正在离开本页，绝不能把 tab 写到新路由上。
- */
-watch(() => route.fullPath, () => {
-  if (currentTargetDenied.value) return
-  if (route.path !== hubPath) return
-  if (typeof route.query.tab === 'string') return
-  if (visibleTabs.value.length === 0) return
-  router.replace({ query: { ...route.query, tab: activeTab.value } })
-})
-// 可见 tab 集合变化后（如角色切换），若当前 tab 不可见则回退到第一个可见 tab
-watch(visibleTabs, (list) => {
-  // 权限拒绝由 currentTargetDenied watch 统一处理，这里只处理能力裁剪。
-  if (currentTargetDenied.value) return
-  if (!list.some((t) => t.name === activeTab.value)) {
-    activeTab.value = list[0]?.name ?? props.fallbackTab
-  }
-})
 // 会话内角色被降级时，即使 URL 未变化也不能继续挂载受限组件。
 watch(currentTargetDenied, (denied) => {
   if (denied) forbidCurrentTarget()

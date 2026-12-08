@@ -71,7 +71,7 @@ describe('MqttConfigTab.vue 高级参数分组', () => {
     const wrap = wrapper.find('.el-collapse-item__wrap')
     expect(wrap.isVisible(), '点击标题后高级参数应展开').toBe(true)
     const text = wrapper.text()
-    for (const label of ['心跳间隔（秒）', 'ACK 超时（秒）', '压缩方式', '压缩阈值（字节）', '续传限速（条/秒）', 'CA 证书路径', '重连退避', 'Payload 模板']) {
+    for (const label of ['心跳间隔（秒）', 'ACK 超时（秒）', '压缩方式', '压缩阈值（字节）', '续传限速（条/秒）', 'CA 证书路径', '重连退避', '上送模板']) {
       expect(text, `高级字段缺失：${label}`).toContain(label)
     }
     wrapper.unmount()

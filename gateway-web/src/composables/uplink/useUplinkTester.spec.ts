@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { mqttConfigSectionLink } from '@/router/links'
 import { defineComponent, h } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
 import { ElMessage } from 'element-plus'
@@ -25,6 +26,7 @@ vi.mock('@/api/uplink/uplink', () => {
   ]
   return {
     BUILTIN_TEMPLATES,
+    DEFAULT_UPLINK_TEMPLATE: BUILTIN_TEMPLATES[0]?.template ?? '',
     testUplink: (p: unknown) => m.testUplink(p),
     getUplinkConfig: () => m.getUplinkConfig(),
     listTestHistory: (l: number) => m.listTestHistory(l),
@@ -54,7 +56,7 @@ function harness() {
 describe('useUplinkTester', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    m.getUplinkConfig.mockResolvedValue({ enabled: true, template: '{"from":"cfg"}', encoding: 'json', max_bytes: 100 })
+    m.getUplinkConfig.mockResolvedValue({ enabled: true, template: '{"from":"cfg"}' })
     m.listTestHistory.mockResolvedValue([])
     m.testUplink.mockResolvedValue({ ok: true, rendered: '{}', bytes: 2 })
     m.confirmDelete.mockResolvedValue(true)
@@ -221,10 +223,10 @@ describe('useUplinkTester', () => {
     expect(m.clearTestHistory).toHaveBeenCalledTimes(1)
   })
 
-  it('goConfig 跳转，formatTime 补零', () => {
+  it('goConfig 跳到唯一可写入口（运行参数 › MQTT），formatTime 补零', () => {
     const { api } = harness()
     api.goConfig()
-    expect(m.push).toHaveBeenCalledWith('/uplink?tab=forward-config')
+    expect(m.push).toHaveBeenCalledWith(mqttConfigSectionLink())
     const t = new Date(2024, 0, 2, 3, 4, 5).getTime()
     expect(api.formatTime(t)).toBe('03:04:05')
   })

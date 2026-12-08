@@ -24,7 +24,8 @@
  *   也不执行，换一台电脑或网关重装即丢失，无法承担「与昨日基线对比」这个真实场景。
  *  「区间对比」「链路追踪」「采集退避」页已下线：分别属 BI 型分析、低频取证与队列排障重复，
  *   能力由历史数据、实时日志 + 报文捕获、队列排障承接。
- *  「断连续传」页已并入运维监控的「运行观测」分段：与队列/负载同属一条积压排查动线。
+ *  「断连续传」页已并入「上行转发 › 上行状态」：采集队列观测与队列处置同页，
+ *   不再为了「看积压」跳到运维 Hub（旧 ?tab=bus-load&sub=data-buffering 由路由守卫归一化）。
  */
 import { defineAsyncComponent } from 'vue'
 import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
@@ -41,7 +42,7 @@ const groupLabels = { query: '数据查询', transfer: '传输与压缩', qualit
 const tabs: HubTab[] = [
   { name: 'history', label: '历史数据', group: 'query', component: History, subtitle: '按点位与时间范围查询，支持降采样与聚合' },
   { name: 'data-compression', label: '数据压缩', group: 'transfer', component: DataCompression, subtitle: '按设备对比压缩前后的采集点数与压缩率，配置死区阈值和变化上传' },
-  // 断连续传已并入运维监控 › 运行观测 › 断连续传分段
+  // 断连续传已并入「上行转发 › 上行状态」（采集队列观测 + 队列处置同页）
   // 原「数据质量」Hub 的两个页签（原「质量分布」已并入通信画像，「数据清洗」已迁入协议转换）
   { name: 'data-quality', label: '质量概览', group: 'quality', component: DataQuality, subtitle: '质量等级分布、规则配置与点位实时状态' },
 ]

@@ -1,7 +1,7 @@
 <template>
   <div class="pc">
     <SectionHeader title="协议转换" icon="Share" />
-    <p class="hint">常用值变换模板（原值 / 线性 / 枚举），免脚本编码；按「源点位 ID」匹配采集点，转换结果随既有上行通道上送。</p>
+    <p class="hint">常用值变换模板（原值 / 线性 / 枚举），免脚本编码；按「源点位 ID」匹配采集点，转换结果随已启用的通道转发上送。这里只改「上送出去的值」；采集侧要按公式派生点位，用「点位 › 虚拟点位」。</p>
     <div class="top-bar">
       <el-button type="primary" @click="openCreate"><el-icon><Plus /></el-icon> 新建转换规则</el-button>
       <el-button @click="load"><el-icon><Refresh /></el-icon> 刷新</el-button>

@@ -4,7 +4,7 @@
 
     <div class="top-bar">
       <el-button @click="load"><el-icon><Refresh /></el-icon> 刷新</el-button>
-      <span class="top-hint">点行内「参数」直接编辑 Broker / Topic / 账号等连接字段，保存即生效，无需离开本页</span>
+      <span class="top-hint">本页只看运行态与连通性；Broker / Topic / 账号与「启用」开关统一在「配置管理 › 运行参数」对应分节修改</span>
     </div>
 
     <!-- 空表不能只留一句「暂无转发通道」：配置里没有 mqtt/webhook 段时，
@@ -18,11 +18,11 @@
       title="当前配置里没有 MQTT / HTTP 上报段，因此没有可管理的转发通道"
     >
       <p class="empty-guide-hint">
-        点下方按钮直接在本页填写连接参数，保存后通道会自动出现在这里。
+        连接参数与启用开关统一在「配置管理 › 运行参数」填写，保存并应用后通道会自动出现在这里。
       </p>
       <div class="guide-actions">
-        <el-button size="small" type="primary" @click="openParams('mqtt')">配置 MQTT</el-button>
-        <el-button size="small" plain @click="openParams('http')">配置 Webhook</el-button>
+        <el-button size="small" type="primary" @click="goSection('mqtt')">去配置 MQTT</el-button>
+        <el-button size="small" plain @click="goSection('http')">去配置 Webhook</el-button>
       </div>
     </el-alert>
 
@@ -36,7 +36,7 @@
       title="所有转发通道当前都处于停用状态，网关不会向外上报数据"
     >
       <p class="empty-guide-hint">
-        打开表格里的「启用」开关即可上报，无需离开本页；MQTT 开关即时生效，HTTP 转发需重启网关后生效；要改 Broker / Topic 点行内「参数」即可。
+        到「配置管理 › 运行参数」对应分节打开「启用」并保存并应用；MQTT 立即生效，HTTP 转发需重启网关后生效。
       </p>
       <div class="guide-actions">
         <el-button size="small" type="primary" @click="load">刷新状态</el-button>
@@ -62,58 +62,31 @@
         </template>
       </el-result>
     </el-dialog>
-
-    <!-- 连接参数内联编辑：复用运行参数页的 MQTT / Webhook 表单，避免整页跳走 -->
-    <el-drawer
-      v-model="paramsOpen"
-      :title="paramsTitle"
-      :size="DRAWER_SIZE_MD"
-      :close-on-click-modal="false"
-      destroy-on-close
-    >
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        class="params-tip"
-        :title="paramsType === 'http'
-          ? 'HTTP 转发参数保存后需重启网关生效'
-          : 'MQTT 参数保存后会立即重建连接'"
-      >
-        完整字段（心跳、TLS、Payload 模板等）与「系统 › 运行参数」同源，高级项在表单内折叠。
-      </el-alert>
-
-      <MqttConfigTab v-if="paramsType === 'mqtt' && draftMqtt" v-model="mqttModel" />
-      <WebhookConfigTab v-else-if="paramsType === 'http'" v-model="webhookModel" />
-
-      <template #footer>
-        <el-button @click="paramsOpen = false">取消</el-button>
-        <el-button type="primary" :loading="savingParams" :disabled="savingParams" @click="saveParams">
-          保存并应用
-        </el-button>
-      </template>
-    </el-drawer>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, computed, onMounted, h } from 'vue'
-import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
-const { showToast } = useErrorDisplay()
-import { ElButton,  ElSwitch, ElTag } from 'element-plus'
-import { ElMessage } from '@/utils/ui/feedbackMessage'
+/**
+ * 上行 › 通道转发：只读运行态 + 真实连通性测试。
+ *
+ * N1：连接参数与「启用」开关收敛到「配置管理 › 运行参数」唯一可写入口（草稿 + 后端校验
+ * + 二次确认 + 版本记录）。本页此前自带参数抽屉与启用开关，整份配置直写 /api/config：
+ * 既绕过校验与确认，又会把运行参数页尚未保存的草稿一起覆盖掉，还让用户无法判断
+ * 「改完到底生效没有」。现在两处都改成深链，本页保留它独有的价值：
+ * 运行态连接状态列、真实连通性测试。
+ */
+import { ref, onMounted, h } from 'vue'
+import { useRouter } from 'vue-router'
+import { ElButton, ElTag } from 'element-plus'
 import { Refresh } from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn } from '@/composables/core/commonColumns'
-import { getConfig, postConfig } from '@/api/uplink/config'
+import { getConfig } from '@/api/uplink/config'
 import { getUplinkConfig, getNorthStatus, testUplink } from '@/api/uplink/uplink'
 import { testWebhook } from '@/api/uplink/webhook'
 import { extractErrorReason } from '@/utils/error/errorHandler'
-import { DRAWER_SIZE_MD } from '@/composables/core/drawerSizes'
-import MqttConfigTab from '@/views/system/config/tabs/MqttConfigTab.vue'
-import WebhookConfigTab from '@/views/system/config/tabs/WebhookConfigTab.vue'
-import { DEFAULT_MQTT } from '@/api/generated/configDefaults.generated'
-import type { GatewayConfig, MqttConfig, WebhookConfig } from '@/api/types'
+import { explainMqttTestError } from '@/utils/uplink/explainMqttTestError'
+import { mqttConfigSectionLink, webhookConfigSectionLink } from '@/router/links'
 
 type ForwardType = 'mqtt' | 'http'
 
@@ -140,69 +113,18 @@ interface Channel {
   connected: boolean | null
 }
 
+const router = useRouter()
 const channels = ref<Channel[]>([])
 const loading = ref(false)
 const loadError = ref('')
 const hasLoaded = ref(false)
 const showTest = ref(false)
 
-// ===== 连接参数内联编辑（复用运行参数页组件） =====
-const paramsOpen = ref(false)
-const paramsType = ref<ForwardType>('mqtt')
-const savingParams = ref(false)
-const draft = ref<GatewayConfig | null>(null)
-const paramsTitle = computed(() => (paramsType.value === 'http' ? 'HTTP Webhook 连接参数' : 'MQTT 连接参数'))
-const draftMqtt = computed(() => draft.value?.mqtt ?? null)
-const mqttModel = computed<MqttConfig>({
-  get: () => draft.value!.mqtt,
-  set: (v) => { if (draft.value) draft.value.mqtt = v },
-})
-const webhookModel = computed<WebhookConfig | null>({
-  get: () => draft.value?.webhook ?? null,
-  set: (v) => { if (draft.value) draft.value.webhook = v },
-})
-
-/** 打开参数抽屉：按通道类型加载完整配置；分节不存在时给出可用的默认值 */
-async function openParams(type: ForwardType) {
-  try {
-    draft.value = await getConfig()
-  } catch (e) {
-    showToast(e, '读取配置失败')
-    return
-  }
-  paramsType.value = type
-  if (type === 'mqtt' && !draft.value.mqtt) {
-    draft.value.mqtt = { ...DEFAULT_MQTT, enabled: true }
-  }
-  if (type === 'http' && !draft.value.webhook) {
-    draft.value.webhook = {
-      enabled: true,
-      url: '',
-      headers: {},
-      timeout_secs: 10,
-      batch_size: 100,
-      interval_ms: 1000,
-      max_retries: 3,
-    }
-  }
-  paramsOpen.value = true
+/** 改参数 / 改启用状态的唯一入口：运行参数对应分节（?sub=mqtt / ?sub=webhook） */
+function goSection(type: ForwardType): void {
+  void router.push(type === 'mqtt' ? mqttConfigSectionLink() : webhookConfigSectionLink())
 }
 
-/** 保存连接参数：复用 /api/config 的整配置提交，与运行参数页行为一致 */
-async function saveParams() {
-  if (!draft.value || savingParams.value) return
-  savingParams.value = true
-  try {
-    await postConfig(draft.value)
-    ElMessage.success(paramsType.value === 'http' ? 'Webhook 参数已保存（重启后生效）' : 'MQTT 参数已保存')
-    paramsOpen.value = false
-    await load()
-  } catch (e) {
-    showToast(e, '保存参数失败')
-  } finally {
-    savingParams.value = false
-  }
-}
 /** 测试中：连接测试往返期间禁用该行的测试按钮，避免并发重复探测 */
 const testing = ref(false)
 /** 测试结果：latency 为 null 表示后端未提供延迟数据（不应显示 0 ms） */
@@ -253,24 +175,13 @@ const channelColumns: ColumnDef<Channel>[] = [
       return h(ElTag, { size: 'small', type: 'warning', effect: 'dark', round: true }, () => '已启用·状态未知')
     },
   },
-  {
-    key: 'enabled',
-    title: '启用',
-    width: 80,
-    cell: (row) =>
-      h(ElSwitch, {
-        modelValue: row.enabled,
-        'onUpdate:modelValue': (v: string | number | boolean) => { row.enabled = Boolean(v) },
-        onChange: () => onToggle(row),
-      }),
-  },
   actionColumn<Channel>({
     width: 160,
     fixed: 'right',
     cell: (row) => [
       h(ElButton, { size: 'small', type: 'success', link: true, disabled: testing.value, onClick: () => testConn(row) }, () => '测试'),
-      // 复用运行参数的表单组件在本页抽屉内编辑，避免用户为了改 Broker 整页跳走
-      h(ElButton, { size: 'small', type: 'primary', link: true, onClick: () => void openParams(row.type) }, () => '参数'),
+      // 不在本页直写配置：改参数 / 改启用统一深链到运行参数对应分节
+      h(ElButton, { size: 'small', type: 'primary', link: true, onClick: () => goSection(row.type) }, () => '去配置'),
     ],
   }),
 ]
@@ -314,38 +225,12 @@ async function load() {
   } finally { loading.value = false }
 }
 
-async function onToggle(c: Channel) {
-  try {
-    const cfg = await getConfig()
-    if (c.type === 'mqtt' && cfg.mqtt) cfg.mqtt.enabled = c.enabled
-    else if (c.type === 'http' && cfg.webhook) cfg.webhook.enabled = c.enabled
-    await postConfig(cfg)
-    // HTTP 转发器只在启动时创建，开关改动落盘但不热更，必须明确告知需要重启
-    ElMessage.success(
-      c.type === 'http'
-        ? `${c.enabled ? '已启用' : '已停用'}（需重启网关后生效）`
-        : c.enabled ? '已启用' : '已停用',
-    )
-  } catch (e) { showToast(e, '操作失败') }
-}
-
 /**
- * MQTT 测试失败原因翻译。
- *
- * 后端在「北向没有 MQTT 客户端实例」时统一返回
- * 「MQTT 客户端未启动（mqtt.enabled=false）」。但网关启动时 broker 连不上，
- * 客户端同样会缺席，而配置里 mqtt.enabled 仍是 true —— 直接把这句话透给用户，
- * 会让人跑去把「启用」开关又关又开，方向完全错。
- *
- * 这里按「配置是否启用」区分两种成因，给出各自该做的下一步。
+ * MQTT 测试失败原因翻译：与「运行参数 › MQTT」页共用的同一份实现
+ * （见 utils/uplink/explainMqttTestError.ts）。
  */
 function explainMqttError(err: string | undefined, c: Channel): string {
-  const raw = err || '上行测试失败：MQTT 客户端未启动或模板编译失败'
-  if (!raw.includes('MQTT 客户端未启动')) return raw
-  if (!c.enabled) {
-    return 'MQTT 通道当前是停用状态，网关不会上报任何数据。请先在上表打开「启用」开关并保存。'
-  }
-  return `MQTT 已启用，但网关未能与 ${c.broker || '配置的 Broker'} 建立连接（配置正确、链路不通）。请检查 Broker 地址、端口与网络连通性，必要时到「系统 › 日志」查看连接错误。`
+  return explainMqttTestError(err, c)
 }
 
 /**
@@ -422,5 +307,4 @@ onMounted(load)
 .empty-guide { margin-bottom: 12px; }
 .empty-guide-hint { margin: 0 0 8px; font-size: 0.8125rem; color: var(--text-secondary); }
 .guide-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.params-tip { margin-bottom: 12px; }
 </style>

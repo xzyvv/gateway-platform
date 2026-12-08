@@ -34,12 +34,6 @@ fn test_build_preview_vars_quality_code() {
 }
 
 #[test]
-fn test_default_encoding_and_max_bytes() {
-    assert_eq!(default_encoding(), "json_lines");
-    assert_eq!(default_max_bytes(), 4096);
-}
-
-#[test]
 fn test_default_history_limit() {
     assert_eq!(default_history_limit(), 50);
 }
@@ -84,8 +78,6 @@ fn test_import_request_to_save_preserves_fields() {
     let save_req = import_request_to_save(req);
     assert_eq!(save_req.template, "{\"ts\":${timestamp_ms}}");
     assert!(save_req.enabled);
-    assert_eq!(save_req.encoding, "json_lines");
-    assert_eq!(save_req.max_bytes, 4096);
 }
 
 #[test]
@@ -96,8 +88,7 @@ fn test_import_request_to_save_disabled() {
     };
     let save_req = import_request_to_save(req);
     assert!(!save_req.enabled);
-    assert_eq!(save_req.encoding, "json_lines");
-    assert_eq!(save_req.max_bytes, 4096);
+    assert!(save_req.template.is_empty());
 }
 
 #[test]

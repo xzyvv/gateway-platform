@@ -96,7 +96,6 @@
           <BusConfigTab
             v-model="config.buses"
             :port-errors="busPortErrors"
-            @add="addBus"
             @remove="removeBus"
             @protocol-change="onBusProtocolChange"
           />
@@ -245,7 +244,7 @@ const {
   reloading, saving, config, gatewayConfig, originalToken, rawText, parseError, parseErrorMessage,
   tokenStatusText, rawJsonHtml, hasDraft, draftSavedAt,
   loadConfig, saveConfig, doReload, exportConfig, previewDiff,
-  addBus, removeBus, saveDraft, restoreDraft, discardDraft,
+  removeBus, saveDraft, restoreDraft, discardDraft,
   resetRawText, onRawJsonInput, syncScroll, onLocateIssue,
 } = useConfigActions()
 
@@ -312,7 +311,7 @@ const draftTimeText = computed(() => {
 })
 
 // A1: 总线 tab 实时检测 port_name 重复；第二次起的行显示行内错误。
-// trim 后判等与 checkBusConfig / addBus 保持一致契约。
+// trim 后判等与 checkBusConfig 保持一致契约。
 const busPortErrors = computed(() => {
   const errs = new Map<number, string>()
   const seen = new Map<string, number>()

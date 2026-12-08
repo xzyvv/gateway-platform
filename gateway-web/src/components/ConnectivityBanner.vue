@@ -8,7 +8,7 @@
         <router-link
           v-if="hasQueueBacklog"
           class="conn-link"
-          to="/ops?tab=bus-load&sub=data-buffering"
+          :to="northStatusLink()"
         >查看断连续传 ›</router-link>
       </div>
     </div>
@@ -27,6 +27,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 import { formatRelative } from '@/utils/time/format'
+import { northStatusLink } from '@/router/links'
 
 const props = withDefaults(
   defineProps<{
@@ -38,8 +39,6 @@ const props = withDefaults(
     staleSeconds?: number | null
     /** 降级组件明细 */
     components?: string[]
-    /** 队列积压条数（健康快照自带）；有值时拼入队列积压文案 */
-    queueLen?: number | null
     /** 连续失败次数（用于抑制单次抖动闪烁） */
     failStreak?: number
     /** 重试进行中 */
@@ -50,7 +49,6 @@ const props = withDefaults(
     degraded: false,
     staleSeconds: null,
     components: () => [],
-    queueLen: null,
     failStreak: 0,
     retrying: false,
   },
@@ -77,18 +75,15 @@ const detail = computed(() => {
       : `页面数据停留在 ${formatRelative(props.staleSeconds)}，不是实时值。`
   }
   if (props.components.length) {
-    // 队列积压附上具体条数，现场无需跳转即可判断严重程度
-    const items = props.components.map((c) =>
-      c.includes('队列积压') && props.queueLen != null
-        ? `${c} ${props.queueLen.toLocaleString()} 条`
-        : c,
-    )
-    return `以下组件未就绪：${items.join('、')}`
+    // 只给「哪个组件未就绪」的结论，不在这里给队列条数：
+    // 采集队列长度的数值只在「上行转发 › 上行状态」的「断连续传」区给（含淘汰线占比），
+    // 顶栏再报一次数字会让现场在两处比对同一个数，却不知道哪一处才是权威。
+    return `以下组件未就绪：${props.components.join('、')}`
   }
   return '部分组件未就绪，数据可能不完整。'
 })
 
-/** 是否有队列积压组件：是则提供「查看断连续传」直达链接 */
+/** 是否有队列积压组件：是则提供「查看断连续传」直达链接（数值在那一页） */
 const hasQueueBacklog = computed(() => props.components.some((c) => c.includes('队列积压')))
 </script>
 

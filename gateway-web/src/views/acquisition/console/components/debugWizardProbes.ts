@@ -117,7 +117,7 @@ export function runDeviceProbe(ctx: DeviceProbeContext): ProbeResult {
     return {
       tone: 'warning',
       message: `已加载 ${ctx.devices.length} 台设备，但当前调试设备未选中，请先选择设备`,
-      goto: { label: '去选择设备', to: '/acquisition/console?tab=slave-scan&sub=auto-detect' },
+      goto: { label: '去选择设备', to: '/ops?tab=connection-test&sub=auto-detect' },
     }
   }
   return {

@@ -47,15 +47,15 @@
   .dash-sub { white-space: normal; }
 }
 
-/* 异常入口条：清单本体已收敛到「系统 › 日志与审计 › 当前异常」，
-   总览只给一行结论 + 跳转，不再重复渲染条目列表。 */
-.attention-entry :deep(.el-alert__title) {
+/* R8：页头健康 tag 与异常入口条合并为一行——结论与入口同行给出，
+   清单本体仍在「系统 › 日志与审计 › 当前异常」，总览不重复渲染条目列表。 */
+.attention-entry {
   display: flex;
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
 }
-.attention-entry-text { font-size: 0.8125rem; }
+.attention-entry-text { font-size: 0.8125rem; font-weight: 400; }
 .attention-entry-more { font-size: 0.8125rem; padding: 0; height: auto; }
 
 /* 全局汇总概览 */
@@ -107,6 +107,8 @@ button.sum-card:focus-visible {
 .sum-val { font-size: 1.75rem; font-weight: 700; color: var(--text-primary); line-height: 1.2; }
 .sum-sub { font-size: 0.8125rem; font-weight: 500; color: var(--text-secondary); margin-left: 2px; }
 .sum-lbl { font-size: 0.75rem; color: var(--text-secondary); margin-top: 2px; }
+/* 「今日告警」的口径限定词：与标签同行，不给卡片增加高度 */
+.sum-lbl-note { margin-left: 4px; opacity: .75; white-space: nowrap; }
 .sum-ring {
   position: absolute;
   right: -16px; top: -16px;
@@ -421,10 +423,18 @@ html.dark .sum-c6 .sum-ic { background: rgba(var(--color-accent-rgb), .18); }
   animation: devicePulse 2s ease-in-out 3;
 }
 .device-status-dot.offline {
-  /* 离线用空心环而非纯灰实心：色觉障碍用户也能通过形状区分在线/离线，
-     不只依赖颜色（WCAG 1.4.1）。 */
+  /* 离线 = danger（与 statusTagType('离线') 一致）：空心环 + 红色，
+     既和在线绿点在形状上区分，也和全站「离线」语义同色。 */
   background: transparent;
-  border: 2px solid var(--text-placeholder);
+  border: 2px solid var(--color-danger);
+  width: 6px;
+  height: 6px;
+}
+.device-status-dot.unknown {
+  /* 未知（设备还没点位 / 尚无采集数据）用虚线环：与离线实心环、在线绿点在形状上都不撞，
+     避免把「没数据」误读成「离线」或「在线」。 */
+  background: transparent;
+  border: 2px dashed var(--text-placeholder);
   width: 6px;
   height: 6px;
 }
@@ -662,8 +672,6 @@ html.dark .sum-c6 .sum-ic { background: rgba(var(--color-accent-rgb), .18); }
   .sum-ic { width: 34px; height: 34px; font-size: 1.0625rem; }
   .sum-val { font-size: 1.375rem; }
 
-  .attention-entry { padding: 6px 12px; }
-
   .dash-footer { margin-top: 0; padding: 4px 2px 0; }
 
   .lower-row :deep(.el-card__header) { padding: 8px 14px; }
@@ -676,7 +684,6 @@ html.dark .sum-c6 .sum-ic { background: rgba(var(--color-accent-rgb), .18); }
   .security-notice ~ .route-page .dashboard { gap: 6px; }
   .security-notice ~ .route-page .sum-card { padding: 8px 12px; }
   .security-notice ~ .route-page .dash-footer { padding: 0 2px; }
-  .security-notice ~ .route-page .attention-entry { padding: 4px 12px; }
   .security-notice ~ .route-page .lower-row :deep(.el-card__header) { padding: 6px 14px; }
   .security-notice ~ .route-page .lower-row :deep(.el-card__body) { padding: 6px 14px; }
 }

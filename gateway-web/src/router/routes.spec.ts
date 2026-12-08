@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import type { RouteLocation, RouteRecordRaw } from 'vue-router'
+import type { RouteLocation } from 'vue-router'
 import { routes } from '@/router/routes'
 import { getRedirectTarget } from '@/router/redirects'
 
@@ -92,17 +92,31 @@ describe('路由元数据', () => {
     expect(invalid).toEqual([])
   })
 
-  it('meta 快照：路径 → 标题 / 管理员标记 / 重定向', () => {
-    const snapshot = routes
-      .map((r: RouteRecordRaw) => ({
+  it('9 个 Hub 路由的 path / name / title / 懒加载精确登记', () => {
+    // 显式台账取代整表快照：新增/删除 Hub 会直接给出可读的差异，
+    // 不再需要事后 `vitest -u` 同步一个几百行的快照文件。
+    const expected = [
+      { path: '/overview', name: 'OverviewHub', title: '概览' },
+      { path: '/devices', name: 'DeviceHub', title: '设备管理' },
+      { path: '/points', name: 'PointHub', title: '点位管理' },
+      { path: '/acquisition/console', name: 'ProtocolConsoleHub', title: '采集调试' },
+      { path: '/data', name: 'DataPipelineHub', title: '数据流水' },
+      { path: '/uplink', name: 'UplinkHub', title: '上行转发' },
+      { path: '/ops', name: 'OpsHub', title: '运维监控' },
+      { path: '/system', name: 'SystemHub', title: '系统设置' },
+      { path: '/system/config', name: 'ConfigHub', title: '配置管理' },
+    ].sort((a, b) => a.path.localeCompare(b.path))
+
+    const actual = pageRoutes
+      .map((r) => ({
         path: r.path,
-        title: r.meta?.title ?? null,
-        requireAdmin: (r.meta as { requireAdmin?: boolean } | undefined)?.requireAdmin ?? false,
-        redirect: getRedirectTarget(r.redirect),
+        name: String(r.name),
+        title: r.meta?.title as string,
+        hub: r.meta?.hub === true,
         lazy: typeof r.component === 'function',
       }))
       .sort((a, b) => a.path.localeCompare(b.path))
 
-    expect(snapshot).toMatchSnapshot()
+    expect(actual).toEqual(expected.map((r) => ({ ...r, hub: true, lazy: true })))
   })
 })

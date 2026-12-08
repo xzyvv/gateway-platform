@@ -140,7 +140,7 @@
       </div>
       <div class="login-tip">
         <el-icon><InfoFilled /></el-icon>
-        <span>本网关为单一管理员账号登录，不区分角色；第三方集成请使用 API 密钥（按 scope 限权）</span>
+        <span>登录后按账号角色显示可操作入口（只读账号看不到写入按钮）；第三方集成请使用 API 密钥（按 scope 限权）</span>
       </div>
     </el-card>
   </div>

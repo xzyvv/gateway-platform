@@ -22,9 +22,9 @@
         :placeholder="f.placeholder"
         :aria-label="fieldLabel(f)"
         :style="{ width: (f.width ?? 160) + 'px' }"
-        @update:model-value="(v: string) => setField(f.key, v, false)"
-        @keyup.enter="triggerSearch"
-        @clear="triggerSearch"
+        @update:model-value="(v: string) => pushInput(f.key, v)"
+        @keyup.enter="onInputEnter(f.key)"
+        @clear="onInputClear(f.key)"
       />
     </template>
 
@@ -66,16 +66,16 @@
           :placeholder="f.placeholder"
           :aria-label="fieldLabel(f)"
           :style="{ width: (f.width ?? 160) + 'px' }"
-          @update:model-value="(v: string) => setField(f.key, v, false)"
-          @keyup.enter="triggerSearch"
-          @clear="triggerSearch"
+          @update:model-value="(v: string) => pushInput(f.key, v)"
+          @keyup.enter="onInputEnter(f.key)"
+          @clear="onInputClear(f.key)"
         />
       </template>
       <slot name="advanced" />
     </div>
 
     <template v-if="hasSearch">
-      <el-button size="small" type="primary" @click="emit('search')">
+      <el-button size="small" type="primary" @click="searchNow">
         <el-icon><Search /></el-icon> 查询
       </el-button>
       <el-button size="small" @click="emit('reset')">重置</el-button>
@@ -95,6 +95,17 @@
 </template>
 
 <script lang="ts">
+/**
+ * 文本输入防抖窗口（毫秒）。
+ *
+ * 每敲一个键就同步筛选条件，等于每键一次 `router.replace`（连带路由守卫）和一次
+ * 列表全量重算；输入 20 个字就是 20 轮。停顿 300ms 再统一生效，输入体验不变，
+ * 回车 / 清空 / 点「查询」仍立即落地，不让用户等。
+ *
+ * 导出给页面测试推进定时器用，避免测试里再写死一个数字。
+ */
+export const INPUT_DEBOUNCE_MS = 300
+
 /** 筛选字段描述 */
 export interface FilterFieldOption {
   label: string
@@ -121,7 +132,7 @@ export interface FilterField {
 </script>
 
 <script setup lang="ts">
-import { computed, getCurrentInstance, ref } from 'vue'
+import { computed, getCurrentInstance, onBeforeUnmount, ref } from 'vue'
 import { ArrowDown, ArrowUp, Search } from '@element-plus/icons-vue'
 
 const props = defineProps<{
@@ -161,6 +172,8 @@ const advancedActiveCount = computed(() =>
 
 /** 一键清除仅处理 fields 声明的条件；时间范围等自定义控件由父页面在 clear 中复位。 */
 function clearFilters(): void {
+  // 防抖中的旧输入必须先丢弃，否则 300ms 后会把刚清掉的条件又写回 URL
+  dropPendingInputs()
   const next = { ...props.modelValue }
   for (const f of props.fields) {
     next[f.key] = f.defaultValue ?? (Array.isArray(next[f.key]) ? [] : '')
@@ -184,6 +197,69 @@ function setField(key: string, v: unknown, trigger: boolean) {
   emit('update:modelValue', { ...props.modelValue, [key]: v })
   if (trigger) triggerSearch()
 }
+
+/**
+ * 文本输入防抖：连续键入只落最终值，见 INPUT_DEBOUNCE_MS 的说明。
+ * 回车 / 清空 / 点「查询」走 flush，立即落地。
+ */
+const pendingInputs = new Map<string, { value: string; timer: ReturnType<typeof setTimeout> }>()
+
+function pushInput(key: string, value: string) {
+  const prev = pendingInputs.get(key)
+  if (prev) clearTimeout(prev.timer)
+  const timer = setTimeout(() => {
+    pendingInputs.delete(key)
+    setField(key, value, false)
+  }, INPUT_DEBOUNCE_MS)
+  pendingInputs.set(key, { value, timer })
+}
+
+function cancelInput(key: string) {
+  const pending = pendingInputs.get(key)
+  if (!pending) return
+  clearTimeout(pending.timer)
+  pendingInputs.delete(key)
+}
+
+/** 立即提交某个字段尚未落地的输入（回车 / 点「查询」前调用） */
+function flushInput(key: string) {
+  const pending = pendingInputs.get(key)
+  if (!pending) return
+  clearTimeout(pending.timer)
+  pendingInputs.delete(key)
+  setField(key, pending.value, false)
+}
+
+function flushAllInputs() {
+  for (const key of [...pendingInputs.keys()]) flushInput(key)
+}
+
+/** 丢弃所有未落地的输入：一键清除/卸载时不能让它把旧值再写回去 */
+function dropPendingInputs() {
+  for (const pending of pendingInputs.values()) clearTimeout(pending.timer)
+  pendingInputs.clear()
+}
+
+function onInputEnter(key: string) {
+  // 回车是「我现在就要结果」：先落地防抖中的值，再查询
+  flushInput(key)
+  triggerSearch()
+}
+
+function onInputClear(key: string) {
+  // 清空要立刻生效，否则列表在防抖窗口内仍按旧关键词过滤
+  cancelInput(key)
+  setField(key, '', false)
+  triggerSearch()
+}
+
+/** 查询按钮：先落地所有防抖中的输入，否则会查到上一版条件 */
+function searchNow() {
+  flushAllInputs()
+  triggerSearch()
+}
+
+onBeforeUnmount(dropPendingInputs)
 
 // select 变更 / input 回车与清空时触发查询（对齐既有页面交互）
 function triggerSearch() {

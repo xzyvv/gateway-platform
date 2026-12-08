@@ -59,23 +59,15 @@ describe('ConnectivityBanner', () => {
     expect(wrapper.emitted('retry')).toHaveLength(1)
   })
 
-  it('队列积压时附具体条数，并提供「查看断连续传」链接', () => {
-    const wrapper = mount(ConnectivityBanner, {
-      props: { degraded: true, components: ['采集队列：队列积压'], queueLen: 126484 },
-      global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } },
-    })
-    expect(wrapper.find('.conn-detail').text()).toContain('采集队列：队列积压 126,484 条')
-    expect(wrapper.find('.conn-link').exists()).toBe(true)
-  })
-
-  it('队列积压但快照无 queue_len（老后端）时降级为无数值文案', () => {
+  it('队列积压只给结论与「查看断连续传」链接，不在顶栏给条数', () => {
+    // 采集队列长度的数值只在「断连续传」页给（含淘汰线占比）；
+    // 顶栏再报一次数字会让现场在两处比对同一个数，却不知道哪一处才是权威。
     const wrapper = mount(ConnectivityBanner, {
       props: { degraded: true, components: ['采集队列：队列积压'] },
       global: { stubs: { RouterLink: { template: '<a><slot /></a>' } } },
     })
     expect(wrapper.find('.conn-detail').text()).toContain('采集队列：队列积压')
     expect(wrapper.find('.conn-detail').text()).not.toContain('条')
-    // 链接仍在，引导用户去断连续传页看实时数值
     expect(wrapper.find('.conn-link').exists()).toBe(true)
   })
 

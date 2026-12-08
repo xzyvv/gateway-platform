@@ -98,6 +98,7 @@ import { getIoStatus, controlIo, type IoStatus } from '@/api/acquisition/devices
 import { extractErrorMessage } from '@/utils/error/errorHandler'
 import { logError } from '@/utils/logger'
 import { usePolling } from '@/composables/core/usePolling'
+import { POLL_MS } from '@/composables/core/pollingIntervals'
 import { formatClock } from '@/utils/time/datetime'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 
@@ -152,7 +153,7 @@ async function toggleDo(index: number) {
   }
 }
 
-const { start: startPoll, stop: stopPoll } = usePolling(load, 5000, { autoStart: false })
+const { start: startPoll, stop: stopPoll } = usePolling(load, POLL_MS.frequent, { autoStart: false })
 
 function toggleAuto(val: boolean) {
   if (val) startPoll(true)

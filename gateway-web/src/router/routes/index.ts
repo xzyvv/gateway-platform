@@ -48,10 +48,10 @@ export const routes: RouteRecordRaw[] = [
     meta: { title: '设备管理', hub: true },
   },
   {
-    // 原「设备运维」Hub 已并入设备 Hub，健康评分进一步并入设备清单页内切换，
-    // 旧地址保留重定向，兼容旧书签与外部链接。
+    // 原「设备运维」Hub 已并入设备 Hub（其中的设备健康评分已下线），
+    // 旧地址保留重定向到设备清单，兼容旧书签与外部链接。
     path: '/devices/ops',
-    redirect: legacyRedirect('/devices?tab=devices&sub=health-score'),
+    redirect: legacyRedirect('/devices?tab=devices'),
   },
   {
     path: '/devices/batch-import',
@@ -98,7 +98,7 @@ export const routes: RouteRecordRaw[] = [
     // 原「采集调优」Hub 的唯一页签（通信参数）已并入「配置管理 › 运行参数」：
     // 超时/重试是总线参数，字节序按设备写入，均属配置面；旧地址保留重定向。
     path: '/acquisition/comm-tuning',
-    redirect: legacyRedirect('/system/config?tab=runtime-config&section=comm-params'),
+    redirect: legacyRedirect('/system/config?tab=runtime-config&sub=comm-params'),
   },
 
   // ── 数据 ────────────────────────────────────────

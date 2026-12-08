@@ -33,19 +33,13 @@
         </el-button>
       </div>
       <div v-if="showQuickTemplate" class="quick-tpl">
-        <div class="quick-tpl__title">新建模板（点位清单稍后在「点位管理」补充）</div>
-        <div class="quick-tpl__row">
-          <span class="quick-tpl__label">模板名称</span>
-          <el-input v-model="quickTemplate.name" placeholder="如：三相电表" maxlength="60" />
-        </div>
-        <div class="quick-tpl__row">
-          <span class="quick-tpl__label">协议</span>
-          <ProtocolSelector v-model="quickTemplate.protocol" aria-label="模板协议" />
-        </div>
-        <div class="quick-tpl__row">
-          <span class="quick-tpl__label">采集周期</span>
-          <DurationSelect v-model="quickTemplate.interval" :min="1" :max="3600" :units="['s', 'min']" />
-        </div>
+        <div class="quick-tpl__title">新建模板（可直接把点位一起配完）</div>
+        <!-- 与「设备管理 › 设备模板」同一个表单体：字段、点位行与提交体不再有第二套实现 -->
+        <DeviceTemplateForm
+          :form="quickTemplate"
+          @add-point="addQuickTemplatePoint"
+          @remove-point="removeQuickTemplatePoint"
+        />
         <div class="quick-tpl__actions">
           <el-button size="small" @click="cancelQuickTemplate">取消</el-button>
           <el-button size="small" type="primary" :loading="addingTemplate" @click="submitAndSelectTemplate">
@@ -77,7 +71,7 @@
           没有可选总线？就地新建
         </el-button>
         <span v-else-if="!canWriteConfig && busSelectOptions.length === 0" class="tpl-hint">
-          当前凭证没有总线配置权限，请联系管理员在「配置管理 → 运行参数」新增总线后刷新。
+          当前凭证没有总线配置权限，请联系管理员在「设备 → 快速接入」新增总线后刷新。
         </span>
         <span v-else class="tpl-hint">总线决定设备的物理连接；可选总线来自网关运行参数。</span>
       </div>
@@ -139,9 +133,8 @@
  */
 import { computed, inject } from 'vue'
 import BusSelect from '@/components/industrial/BusSelect.vue'
-import ProtocolSelector from '@/components/industrial/ProtocolSelector.vue'
-import DurationSelect from '@/components/industrial/DurationSelect.vue'
 import QuickBusForm from '@/components/industrial/QuickBusForm.vue'
+import DeviceTemplateForm from '@/views/devices/DeviceTemplateForm.vue'
 import { usePermission } from '@/composables/auth/usePermission'
 import { useQuickBusCreate } from '@/composables/devices/useDevices/quickBus'
 import { useQuickTemplateCreate } from '@/composables/devices/useDevices/quickTemplate'
@@ -165,6 +158,7 @@ const {
 const {
   showQuickTemplate, addingTemplate, quickTemplate,
   openQuickTemplate, cancelQuickTemplate, submitQuickTemplate,
+  addQuickTemplatePoint, removeQuickTemplatePoint,
 } = useQuickTemplateCreate(() => templates.value.map((t) => t.name))
 
 /** 新建成功后刷新下拉并自动选中，用户无需再回列表找一遍 */
@@ -222,17 +216,6 @@ void formRef
   margin-bottom: 8px;
   font-size: 0.8125rem;
   font-weight: 600;
-}
-.quick-tpl__row {
-  display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 8px;
-}
-.quick-tpl__label {
-  font-size: 0.75rem;
-  color: var(--text-secondary);
 }
 .quick-tpl__actions {
   display: flex;

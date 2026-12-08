@@ -23,7 +23,6 @@ import {
 import { useConfigJson } from './useConfigJson'
 import { scopedGet, scopedSet, scopedRemove } from '@/utils/storage/gatewayStorage'
 import { useWebhook } from '@/composables/uplink/useWebhook'
-import { buildQuickBus } from '@/composables/devices/useDevices/options'
 import { useRoute } from 'vue-router'
 import { triggerDownload } from '@/utils/csv/exportCsv'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
@@ -44,14 +43,15 @@ export function useConfigActions() {
   const { showToast } = useErrorDisplay()
 
   // ===== 当前 tab =====
-  // 支持 ?section=mqtt 这类深链：其他页面的「去配置 MQTT」直接落到对应分节，
+  // 支持 ?sub=mqtt 这类深链：其他页面的「去配置 MQTT」直接落到对应分节，
   // 而不是打开运行参数总页让用户再自己找（默认仍是 buses）。
   // 双向同步：页内切分节写回 URL，站内搜索/旧书签改 query 也能实时切过去。
+  // 页内定位参数全站只有 ?sub= 一种（旧 ?section= 由路由守卫归一化后落到这里）。
   const CONFIG_TABS = [
     'buses', 'comm-params', 'web', 'mqtt', 'ntp', 'telemetry', 'queue',
     'webhook', 'opcua', 'modbus-server', 'modbus-passthrough', 'raw',
   ] as const
-  const sectionParam = useQueryState('section')
+  const sectionParam = useQueryState('sub')
   const activeTab = ref<string>('buses')
   if (sectionParam.value && (CONFIG_TABS as readonly string[]).includes(sectionParam.value)) {
     activeTab.value = sectionParam.value
@@ -144,23 +144,8 @@ export function useConfigActions() {
   }
 
   // ===== Bus CRUD =====
-  function addBus() {
-    // 默认端口按 /dev/ttyUSB 前缀递增选下一个未被占用的编号，避免连续点「新增」
-    // 产生同名端口（端口名重复会被 validateConfig 阻断，体验不佳）。
-    // 已用编号集合仅看 /dev/ttyUSB\d+；非该前缀的端口（如 /dev/ttyS1）不阻塞递增。
-    const used = new Set<number>()
-    for (const b of config.buses) {
-      const m = /^\/dev\/ttyUSB(\d+)$/.exec(b.port_name || '')
-      if (m) used.add(Number(m[1]))
-    }
-    let nextIdx = 0
-    while (used.has(nextIdx)) nextIdx++
-    const portName = `/dev/ttyUSB${nextIdx}`
-
-    // 字段补全与就地新建总线共用 buildQuickBus（FE-06 单一默认值来源）
-    config.buses.push(buildQuickBus({ port_name: portName, baud_rate: 9600, protocol: 'modbus' }))
-  }
-
+  // 新增总线已收敛到「设备 › 快速接入 › 总线」（立即落盘并热重载）：本页若也能新增，
+  // 同一件事就有「立即生效」与「保存并应用」两种语义，现场无法判断改完是否生效。
   function removeBus(index: number) {
     config.buses.splice(index, 1)
   }
@@ -397,6 +382,8 @@ export function useConfigActions() {
     showDiff,
     reloading,
     saving,
+    // 供内嵌本表单的其它页面（接入工作台）判断「当前快照不可保存」，避免用默认值覆盖网关
+    loadFailed,
     config,
     gatewayConfig,
     originalToken,
@@ -413,7 +400,6 @@ export function useConfigActions() {
     doReload,
     exportConfig,
     previewDiff,
-    addBus,
     removeBus,
     saveDraft,
     restoreDraft,

@@ -89,6 +89,7 @@
 <script setup lang="ts">
 import { ref, reactive, computed } from 'vue'
 import { usePolling } from '@/composables/core/usePolling'
+import { POLL_MS } from '@/composables/core/pollingIntervals'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { confirmAction } from '@/utils/ui/confirm'
 import { getOtaStatus, otaUpload, otaRollback } from '@/api/system/ota'
@@ -214,7 +215,7 @@ async function refresh() {
 }
 
 // 常驻轮询：usePolling 统一提供隐藏暂停 / 卸载清理（refresh 内部吞错，不触发退避）
-usePolling(refresh, 2000)
+usePolling(refresh, POLL_MS.fast)
 </script>
 
 <style scoped src="./Ota.css"></style>

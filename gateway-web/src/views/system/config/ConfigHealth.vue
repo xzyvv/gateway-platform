@@ -60,6 +60,7 @@ import { listTemplates } from '@/api/acquisition/templates'
 import type { GatewayConfig } from '@/api/types'
 // 体检规则单源在后端，这里只做「后端 issue → UI 行」适配；总览面板共用同一适配层
 import { loadConfigHealthIssues, type ConfigHealthIssue } from '@/composables/config/configHealth'
+import { onboardingLink } from '@/router/links'
 
 // 问题清单列定义，顺序/宽度与原 el-table 保持一致
 const healthColumns: ColumnDef<ConfigHealthIssue>[] = [
@@ -104,7 +105,8 @@ let currentConfig: GatewayConfig | null = null
 let currentTemplateNames: Set<string> = new Set()
 
 function goBusConfig() {
-  router.push({ path: '/system/config', query: { tab: 'runtime-config' } })
+  // 新增总线的唯一入口是「设备 › 快速接入 › 总线」；运行参数 › 总线只做已有总线的精调
+  router.push(onboardingLink())
 }
 function goPoints() {
   router.push({ path: '/points', query: { tab: 'points' } })

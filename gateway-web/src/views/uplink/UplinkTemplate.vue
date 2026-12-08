@@ -9,13 +9,11 @@
           </template>
           <el-button size="small" @click="loadConfig" :loading="loading"><el-icon><Refresh /></el-icon> 重新加载</el-button>
           <el-button size="small" @click="doExportTemplate" :loading="exporting"><el-icon><Download /></el-icon> 导出模板</el-button>
-          <el-button size="small" @click="triggerImport"><el-icon><Upload /></el-icon> 导入模板</el-button>
-          <input ref="importInput" type="file" accept=".json,.txt" style="display:none" @change="handleImport" />
           <el-button size="small" @click="goTester">
             <el-icon><Promotion /></el-icon> 预览渲染 / 测试上行
           </el-button>
-          <el-button type="primary" size="small" :loading="saving" @click="saveConfig" :disabled="!cfg.enabled">
-            <el-icon><Check /></el-icon> 保存配置
+          <el-button type="primary" size="small" @click="goMqttConfig">
+            <el-icon><Setting /></el-icon> 前往运行参数 › MQTT › 高级
           </el-button>
         </SectionHeader>
       </template>
@@ -31,42 +29,45 @@
         <template #title>网关未及时响应，继续等待或稍后重试</template>
       </el-alert>
 
+      <!-- 写入口收敛说明：本页与「运行参数 › MQTT › 高级 › 上送模板」是同一个配置字段
+           （config.mqtt.payload_template），只保留一处可写，避免现场分不清改的是哪一份。 -->
+      <el-alert type="info" :closable="false" show-icon class="readonly-note">
+        <template #title>
+          本页只读展示当前生效的上送模板；唯一可写入口是「配置管理 › 运行参数 › MQTT › 高级 › 上送模板」。
+        </template>
+      </el-alert>
+
       <el-form label-width="100px">
         <el-form-item label="启用模板">
-          <el-switch v-model="cfg.enabled" active-text="自定义模板" inactive-text="内置默认" />
-          <span style="margin-left: 12px; color: var(--text-secondary); font-size: 0.75rem">
-            关闭时使用网关默认 JSON 格式（按设备分组嵌套），不影响 MQTT 上行
+          <span style="color: var(--text-primary); font-size: 0.8125rem">
+            {{ cfg.enabled ? '已启用自定义模板' : '未启用：使用网关默认 JSON 格式（按设备分组嵌套）' }}
           </span>
+          <div style="margin-top: 4px; color: var(--text-secondary); font-size: 0.75rem">
+            启用状态由模板内容是否为空决定，不可单独开关；清空模板即回到网关默认格式。
+          </div>
         </el-form-item>
 
-        <el-form-item label="编码格式">
-          <el-select v-model="cfg.encoding" style="width: 200px" :disabled="!cfg.enabled">
-            <el-option label="JSON（单条/嵌套）" value="json" />
-            <el-option label="JSON Lines（每行一条）" value="json_lines" />
-            <el-option label="纯文本（自定义）" value="text" />
-          </el-select>
-          <span style="margin-left: 12px; color: var(--text-secondary); font-size: 0.75rem">
-            服务器期望的格式（ThingsBoard/阿里云用 JSON；InfluxDB 用纯文本）
-          </span>
-        </el-form-item>
-
-        <el-form-item label="单条字节上限">
-          <el-input-number v-model="cfg.max_bytes" :min="64" :max="65536" :step="64" :disabled="!cfg.enabled" />
-          <span style="margin-left: 12px; color: var(--text-secondary); font-size: 0.75rem">
-            渲染后超过此大小的报文将被丢弃（保护 MQTT broker）
+        <!-- 「编码格式」「单条字节上限」两个控件已删除：后端 get_uplink_config 硬编码返回
+             json_lines / 4096，save 只把入参原样回显、不写入配置，gateway-core 也没有任何
+             按 max_bytes 丢弃报文的实现——用户改完以为生效，刷新即回默认值。
+             这里只如实说明实际行为，不再提供改不动的控件。 -->
+        <el-form-item label="输出格式">
+          <span style="color: var(--text-secondary); font-size: 0.75rem">
+            启用模板后按点位逐行输出（JSON Lines）；关闭时使用网关默认 JSON（按设备分组嵌套）。
+            网关侧不限制单条字节数，报文大小由模板内容与 broker 接收上限决定。
           </span>
         </el-form-item>
 
         <el-form-item label="模板内容">
           <div class="template-editor">
             <el-input
-              v-model="cfg.template"
+              :model-value="cfg.template"
               type="textarea"
               :rows="14"
               spellcheck="false"
-              :disabled="!cfg.enabled"
+              readonly
               class="template-textarea"
-              placeholder='{"ts":${timestamp_ms},"device":"${device_id}","value":${value}}'
+              placeholder="未配置上送模板（使用网关默认 JSON 格式）"
             />
             <div class="editor-footer">
               <span style="color: var(--text-secondary); font-size: 0.75rem">
@@ -77,18 +78,6 @@
               <span v-if="compileError" class="compile-error">{{ compileError }}</span>
             </div>
           </div>
-        </el-form-item>
-
-        <el-form-item label="模板库">
-          <el-select v-model="selectedTemplateId" placeholder="选择预设模板快速填充" style="width: 280px" clearable @change="applyTemplate">
-            <el-option v-for="tpl in BUILTIN_TEMPLATES" :key="tpl.id" :label="tpl.name" :value="tpl.id">
-              <span style="float: left">{{ tpl.name }}</span>
-              <span style="float: right; color: var(--text-secondary); font-size: 0.75rem; margin-left: 8px">{{ tpl.description }}</span>
-            </el-option>
-          </el-select>
-          <el-button size="small" @click="goTester" style="margin-left: 8px">
-            <el-icon><Promotion /></el-icon> 前往调试工具
-          </el-button>
         </el-form-item>
 
         <el-form-item label="可用变量">
@@ -127,26 +116,19 @@
 
 <script setup lang="ts">
 import { h, ref, watch, onUnmounted } from 'vue'
-import { ElButton, ElTag } from 'element-plus'
-import { Plus } from '@element-plus/icons-vue'
+import { ElTag } from 'element-plus'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import type { TemplateVarInfo } from '@/api/uplink/uplink'
 import { useUplinkConfig } from '@/composables/uplink/useUplinkConfig'
 
 const {
-  loading, saving, exporting,
-  templateVars, varsPanelOpen, selectedTemplateId, cfg,
+  loading, exporting,
+  templateVars, varsPanelOpen, cfg,
   compileError, templateBytes, variableCount, totalVariables,
-  BUILTIN_TEMPLATES,
-  loadConfig, saveConfig,
-  doExportTemplate, triggerImport, handleImport, importInput,
-  applyTemplate, insertVar, goTester,
+  loadConfig, doExportTemplate, goMqttConfig, goTester,
 } = useUplinkConfig()
 
-// 模板里的 ref="importInput" 是按名字绑定 setup 变量的，vue-tsc 的 noUnusedLocals 看不到这层引用
-void importInput
-
-// 变量表统一走 DataTable；列顺序/宽度与迁移前保持一致
+// 变量表统一走 DataTable；列顺序/宽度与迁移前保持一致（只读页不再有「插入」动作列）
 const varColumns: ColumnDef<TemplateVarInfo>[] = [
   {
     key: 'name',
@@ -171,17 +153,6 @@ const varColumns: ColumnDef<TemplateVarInfo>[] = [
       ),
   },
   { key: 'description', title: '说明' },
-  {
-    key: 'actions',
-    title: '示例值',
-    width: 120,
-    cell: (row) =>
-      h(
-        ElButton,
-        { text: true, size: 'small', icon: Plus, onClick: () => insertVar(row.name) },
-        () => '插入',
-      ),
-  },
 ]
 
 // 表单请求超过 2.4s 仍未返回时，在表单顶部显示 info 提示（v-loading 已移除）。

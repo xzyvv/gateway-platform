@@ -206,7 +206,7 @@ describe('DeviceForm.vue', () => {
     const entry = wrapper.findAll('button').find((b) => b.text().includes('新建模板'))!
     expect(entry.exists()).toBe(true)
     await entry.trigger('click')
-    expect(wrapper.text()).toContain('新建模板（点位清单稍后在「点位管理」补充）')
+    expect(wrapper.text()).toContain('新建模板（可直接把点位一起配完）')
 
     await wrapper.findAll('.quick-tpl input')[0]!.setValue('三相电表')
     const submit = wrapper.findAll('button').find((b) => b.text().includes('创建并选用'))!
@@ -217,6 +217,43 @@ describe('DeviceForm.vue', () => {
     expect(reloadTemplates).toHaveBeenCalledTimes(1)
     expect(form.template).toBe('三相电表')
     expect(applyTemplateProtocol).toHaveBeenCalledWith('三相电表')
+  })
+
+  it('就地新建模板可直接带点位：点位行与提交体和模板页同源', async () => {
+    // 现场风险：建完模板还要跳回模板页补点位，「总线 → 设备 → 点位」在模板这一步断掉。
+    const wrapper = mountForm()
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('新建模板'))!.trigger('click')
+    await wrapper.findAll('.quick-tpl input')[0]!.setValue('三相电表')
+
+    const addPoint = wrapper.findAll('button').find((b) => b.text().includes('新增点位'))!
+    await addPoint.trigger('click')
+    await flushPromises()
+    const row = wrapper.findAll('.quick-tpl .point-row')[0]!
+    row.findAll('input')[0]!.setValue('电压')
+    row.findAll('input')[1]!.setValue('10')
+    await flushPromises()
+
+    await wrapper.findAll('button').find((b) => b.text().includes('创建并选用'))!.trigger('click')
+    await flushPromises()
+
+    const payload = (tpl.saveTemplate.mock.calls[0] as unknown[])[0] as { points: Array<Record<string, unknown>> }
+    expect(payload.points).toHaveLength(1)
+    expect(payload.points[0]).toMatchObject({ name: '电压', default_address: 10 })
+  })
+
+  it('就地新建模板：点位名称为空时本地拦下，不发请求', async () => {
+    const wrapper = mountForm()
+    await flushPromises()
+    await wrapper.findAll('button').find((b) => b.text().includes('新建模板'))!.trigger('click')
+    await wrapper.findAll('.quick-tpl input')[0]!.setValue('三相电表')
+    await wrapper.findAll('button').find((b) => b.text().includes('新增点位'))!.trigger('click')
+    await flushPromises()
+
+    await wrapper.findAll('button').find((b) => b.text().includes('创建并选用'))!.trigger('click')
+    await flushPromises()
+
+    expect(tpl.saveTemplate).not.toHaveBeenCalled()
   })
 
   it('无 config.write 权限时不给就地新建模板入口', async () => {

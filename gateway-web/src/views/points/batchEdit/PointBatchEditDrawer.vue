@@ -1,12 +1,14 @@
 <template>
-  <el-drawer
-    v-if="visible"
-    v-model="visible"
-    :title="mode === 'generate' ? '批量生成 / 粘贴新增点位' : '批量编辑点位'"
-    :size="DRAWER_SIZE_LG"
-    :close-on-click-modal="false"
-    destroy-on-close
-    :before-close="dirtyGuard.beforeClose"
+  <!--
+    R10：批量能力收敛为单一「批量」入口后，本组件作为「粘贴 / 序列」两段的内嵌主体
+    （embedded=true 时不再自带抽屉外壳，由批量面板统一提供）。非内嵌时保持原抽屉形态。
+  -->
+  <component
+    :is="embedded ? 'div' : ElDrawer"
+    v-if="embedded || visible"
+    :model-value="visible"
+    v-bind="embedded ? { class: 'batch-embed' } : drawerProps"
+    @update:model-value="visible = $event"
     @closed="onClosed"
   >
     <el-alert
@@ -124,7 +126,7 @@
       </el-result>
     </div>
 
-    <template #footer>
+    <template v-if="!embedded" #footer>
       <div class="drawer-footer">
         <span class="footer-note">删除进入回收站，可在「已删除点位」恢复。</span>
         <el-button @click="dirtyGuard.close">取消</el-button>
@@ -138,12 +140,25 @@
         </el-button>
       </div>
     </template>
-  </el-drawer>
+    <!-- 内嵌时没有抽屉 footer：提交按钮直接落在主体末尾，宿主面板负责关闭 -->
+    <div v-if="embedded" class="drawer-footer">
+      <span class="footer-note">删除进入回收站，可在「已删除点位」恢复。</span>
+      <el-button
+        type="primary"
+        :loading="submitting"
+        :disabled="!validation.changedCount || validation.errorCount > 0 || !!submitResult"
+        @click="submit"
+      >
+        一次提交 {{ validation.changedCount }} 项变更
+      </el-button>
+    </div>
+  </component>
 </template>
 
 <script setup lang="ts">
 import { computed, getCurrentInstance, onBeforeUnmount, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { ElDrawer } from 'element-plus'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { meterProtocolOf } from '@/utils/device/protocolPointAddress'
 import PointBatchGrid from './PointBatchGrid.vue'
@@ -177,6 +192,10 @@ const props = withDefaults(defineProps<{
   selectedDevice?: string
   devices?: DeviceConfig[]
   mode?: 'edit' | 'generate' | 'wizard'
+  /** R10：内嵌到「批量」面板时去掉抽屉外壳，提交按钮落在主体末尾 */
+  embedded?: boolean
+  /** R10：内嵌时默认展开哪个录入面板（粘贴 / 地址序列），宿主分段据此切换 */
+  initialPanel?: 'paste' | 'sequence'
   /** 默认读取全量点位做 ID 冲突预检；无配置读取权限时自动降级为当前清单范围。 */
   checkExisting?: boolean
 }>(), {
@@ -185,8 +204,19 @@ const props = withDefaults(defineProps<{
   selectedDevice: '',
   devices: () => [],
   mode: 'edit',
+  embedded: false,
+  initialPanel: undefined,
   checkExisting: true,
 })
+
+/** 非内嵌时的抽屉外壳属性；内嵌时整组不传，宿主面板自己提供外壳 */
+const drawerProps = computed(() => ({
+  title: props.mode === 'generate' ? '批量生成 / 粘贴新增点位' : '批量编辑点位',
+  size: DRAWER_SIZE_LG,
+  closeOnClickModal: false,
+  destroyOnClose: true,
+  beforeClose: dirtyGuard.beforeClose,
+}))
 
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]
@@ -401,6 +431,16 @@ watch(visible, (open) => {
   if (open) void initializeRows()
   else initializeToken += 1
 }, { immediate: true })
+
+// R10：内嵌到「批量」面板时，宿主分段直接决定默认展开哪个录入面板
+watch(
+  () => props.initialPanel,
+  (panel) => {
+    pasteVisible.value = panel === 'paste'
+    sequenceVisible.value = panel === 'sequence'
+  },
+  { immediate: true },
+)
 
 onBeforeUnmount(() => {
   disposed = true

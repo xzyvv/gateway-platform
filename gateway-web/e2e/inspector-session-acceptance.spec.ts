@@ -16,11 +16,6 @@ const point = {
   id: 'p-1', name: '温度', device_id: 'dev-1', bus: 'bus-1', protocol: 'modbus',
   address: '40001', data_type: 'int16', writable: true,
 }
-const asset = {
-  device_id: 'dev-1', asset_no: 'SN-E2E', vendor: '', model: '', location: '',
-  owner: '', purchased_at: '', calibrated_at: '', tags: [],
-}
-
 /**
  * 内联第三栏的宽度下限：必须等于「默认宽」，不能沿用历史值。
  *
@@ -47,7 +42,6 @@ async function installMocks(page: Page): Promise<void> {
   await page.route('**/api/buses*', (route) => json(route, [{ port_name: 'bus-1', protocol: 'modbus' }]))
   await page.route('**/api/device-templates*', (route) => json(route, []))
   await page.route('**/api/virtual-points*', (route) => json(route, []))
-  await page.route('**/api/devices/dev-1/asset*', (route) => json(route, asset))
   await page.route('**/api/protocol-tools/**', (route) => json(route, []))
   await page.route('**/api/config*', (route) => json(route, {
     buses: [{ port_name: 'bus-1', protocol: 'modbus', timeout_ms: 1000, retry_count: 0 }],
@@ -176,21 +170,4 @@ test('虚拟点位与设备模板：宽屏第三栏无横向溢出，窄屏回�
   m = await metrics(page)
   expect(m.inspectorBodyOverflow, JSON.stringify(m.overflowers)).toBe(false)
   expect(m.docOverflow).toBeLessThanOrEqual(2)
-})
-
-test('设备资产：从设备行打开第三栏；关闭后消失', async ({ page }) => {
-  await page.setViewportSize({ width: 1600, height: 900 })
-  await page.goto('/devices?tab=devices')
-  const row = page.locator('.el-table__row').filter({ hasText: '验收设备' }).first()
-  await expect(row).toBeVisible()
-  await row.getByRole('button', { name: '更多' }).click()
-  await page.getByRole('menuitem', { name: '资产信息' }).click()
-  await expect(page.locator('.side-inspector')).toBeVisible()
-  await expect.poll(async () => (await metrics(page)).inspectorWidth).toBeGreaterThanOrEqual(INSPECTOR_INLINE_WIDTH)
-  await expect(page.getByPlaceholder('请输入资产编号')).toHaveValue('SN-E2E')
-  const m = await metrics(page)
-  expect(m.inspectorBodyOverflow).toBe(false)
-  await page.locator('.side-inspector').getByRole('button', { name: '取消' }).click()
-  // 资产表单没有脏检查，取消应立即关闭；若出现确认框则说明误把只读操作当成脏表单。
-  await expect(page.locator('.side-inspector')).toHaveCount(0)
 })

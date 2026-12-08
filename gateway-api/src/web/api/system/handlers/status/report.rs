@@ -14,6 +14,11 @@ use gateway_core::engine::monitor::health::{
 /// 单总线健康汇总（problems 判定与响应体共用的中间结构）
 pub(crate) struct BusHealth {
     pub bus: String,
+    /// 总线标识（配置里的 `port_name`）：设备清单按 `fbus` 筛选用的就是这个值。
+    ///
+    /// 与 `bus`（展示名，填了 `tcp_addr` 时是对端地址）分开：problems 要给前端一个
+    /// 能直接落到「该总线的设备清单」的标识，展示名在网络总线上对不上筛选键。
+    pub port_name: String,
     pub protocol: String,
     /// 该总线上参与采集的设备数（= 有点位落在该总线上的设备）
     pub total_devices: usize,
@@ -69,6 +74,23 @@ fn health_problem(level: &str, code: &str, message: String, hint: &str) -> serde
         "message": message,
         "hint": hint,
     })
+}
+
+/// 总线级问题：比通用条目多一个 `bus`（= 配置里的 `port_name`）。
+///
+/// 目的只有一个：让前端处置入口能直接落到「该总线的设备清单」，不必让现场在设备页
+/// 再自己挑一次总线。取 `port_name` 而不是展示名（`bus`，填了 `tcp_addr` 时是对端地址），
+/// 因为设备清单的筛选键 `fbus` 比的就是 `port_name`。
+fn bus_health_problem(
+    level: &str,
+    code: &str,
+    message: String,
+    hint: &str,
+    bus: &str,
+) -> serde_json::Value {
+    let mut problem = health_problem(level, code, message, hint);
+    problem["bus"] = serde_json::Value::String(bus.to_string());
+    problem
 }
 
 /// 从运行态推导"现场能直接照做"的问题清单。
@@ -190,14 +212,15 @@ pub(crate) fn build_health_problems(input: &HealthProblemInput<'_>) -> Vec<serde
 
     for b in input.buses {
         if b.total_devices > 0 && b.online_devices == 0 {
-            problems.push(health_problem(
+            problems.push(bus_health_problem(
                 "critical",
                 "BUS_ALL_OFFLINE",
                 format!("总线 {}：{} 台设备全部离线", b.bus, b.total_devices),
                 "先查物理层（接线 / 供电 / 终端电阻），再看从站地址与波特率是否与现场一致",
+                &b.port_name,
             ));
         } else if b.online_devices < b.total_devices {
-            problems.push(health_problem(
+            problems.push(bus_health_problem(
                 "warning",
                 "BUS_PARTIAL_OFFLINE",
                 format!(
@@ -205,6 +228,7 @@ pub(crate) fn build_health_problems(input: &HealthProblemInput<'_>) -> Vec<serde
                     b.bus, b.online_devices, b.total_devices
                 ),
                 "按设备健康列表定位掉线设备，确认是单台从站故障还是总线干扰",
+                &b.port_name,
             ));
         }
 
@@ -212,7 +236,7 @@ pub(crate) fn build_health_problems(input: &HealthProblemInput<'_>) -> Vec<serde
         if b.total_reads >= 20 {
             if let Some(rate) = b.success_rate {
                 if rate < 50.0 {
-                    problems.push(health_problem(
+                    problems.push(bus_health_problem(
                         "warning",
                         "BUS_LOW_SUCCESS_RATE",
                         format!(
@@ -220,6 +244,7 @@ pub(crate) fn build_health_problems(input: &HealthProblemInput<'_>) -> Vec<serde
                             b.bus, rate, b.total_reads
                         ),
                         "常见原因：超时过短、校验位/停止位不匹配、从站响应慢，可用协议工具逐帧核对",
+                        &b.port_name,
                     ));
                 }
             }
@@ -330,6 +355,7 @@ pub(crate) async fn get_health_report(State(state): State<Arc<AppState>>) -> imp
                 per_bus.get(&b.port_name).copied().unwrap_or((0, 0));
             BusHealth {
                 bus: display,
+                port_name: b.port_name.clone(),
                 protocol: b.protocol.clone(),
                 total_devices,
                 online_devices,

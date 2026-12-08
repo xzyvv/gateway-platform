@@ -39,10 +39,10 @@
                 <el-tooltip content="刷新点位列表" placement="bottom">
                   <el-button size="small" :aria-label="'刷新'" @click="loadPoints"><el-icon><Refresh /></el-icon></el-button>
                 </el-tooltip>
-                <!-- 点位导入就近放在清单页；旧 /devices?tab=batch-import 与搜索索引继续保留 -->
-                <el-tooltip content="CSV 文件或粘贴 JSON 批量导入" placement="bottom">
+                <!-- R10：粘贴 / 序列 / CSV / 克隆 / 查找替换 / 偏移 / 表计修复收敛为单一「批量」入口 -->
+                <el-tooltip content="批量：粘贴 / 序列 / CSV / 克隆 / 查找替换 / 偏移 / 表计修复" placement="bottom">
                   <span>
-                    <el-button v-if="canWritePoint" size="small" @click="pointImportVisible = true"><el-icon><Upload /></el-icon> 批量导入</el-button>
+                    <el-button v-if="canWritePoint" size="small" @click="openBatchHub()"><el-icon><Operation /></el-icon> 批量</el-button>
                   </span>
                 </el-tooltip>
                 <!-- 导出面板：范围/格式选择抽到 PointExportPanel，导出动作仍在本页 -->
@@ -62,13 +62,8 @@
                   </el-button>
                   <template #dropdown>
                     <el-dropdown-menu>
-                      <el-dropdown-item command="tools"><el-icon><Tools /></el-icon> 地址与批量工具</el-dropdown-item>
-                      <el-dropdown-item command="meter-repair">表计地址误存扫描与修复</el-dropdown-item>
+                      <el-dropdown-item command="addr-calculator"><el-icon><Tools /></el-icon> 地址换算</el-dropdown-item>
                       <el-dropdown-item command="virtual">虚拟点位 / 公式派生</el-dropdown-item>
-                      <template v-if="canWritePoint && selectedDevice">
-                        <el-dropdown-item divided command="copy"><el-icon><CopyDocument /></el-icon> 复制到其他设备</el-dropdown-item>
-                        <el-dropdown-item command="generate"><el-icon><MagicStick /></el-icon> 批量生成</el-dropdown-item>
-                      </template>
                     </el-dropdown-menu>
                   </template>
                 </el-dropdown>
@@ -78,7 +73,7 @@
             <PageHeaderActions>
               <el-tooltip :disabled="!!selectedDevice" content="请选择具体设备后新增；全部设备视图用于检索与导出" placement="bottom">
                 <span>
-                  <el-button v-if="canWritePoint" type="primary" size="small" :disabled="!selectedDevice" @click="openCreate"><el-icon><Plus /></el-icon> 新增点位</el-button>
+                  <el-button v-if="canWritePoint" type="primary" size="small" :disabled="!selectedDevice" @click="openPointForm()"><el-icon><Plus /></el-icon> 新增点位</el-button>
                 </span>
               </el-tooltip>
             </PageHeaderActions>
@@ -147,37 +142,38 @@
       </DataTable>
     </el-card>
 
-    <!-- 点位工具抽屉：与列表同屏，克隆/偏移时能直接对照当前设备；?tool= 可直达 -->
-    <el-drawer v-model="showTools" title="点位工具" :size="DRAWER_SIZE_LG" destroy-on-close>
+    <!-- 地址换算抽屉：只读计算器，不改点位数据；批量能力都在「批量」面板里 -->
+    <el-drawer v-model="showTools" title="地址换算" :size="DRAWER_SIZE_LG" destroy-on-close>
       <PointTools :initial-address="toolAddress" :initial-slave-id="toolSlaveId" />
     </el-drawer>
 
-    <PointsCopyDialog v-model="showCopy" :devices="devices" :selected-device="selectedDevice" :selected-device-name="currentDeviceName" :points="points" @copied="loadPoints" />
-
-    <!-- 单点新增/编辑：宽屏进右侧检查器，窄屏/非 Hub 用弹窗；表单模型与回调由本页 provide，
-         壳层（标题/footer/守卫/关闭重置）只写一份（见 EditSurface） -->
-    <EditSurface
-      v-model="showForm"
-      :title="formMode === 'create' ? '新增点位' : '编辑点位'"
-      :subtitle="`继承设备「${formDeviceName}」的总线与协议`"
-      width="620px"
-      :guard="formGuard"
-      :on-close="resetForm"
-    >
-      <PointsFormBody />
-      <template #footer>
-        <el-button @click="formGuard.close()">取消</el-button>
-        <el-button type="primary" :loading="submitting" @click="onPointSaved">
-          {{ formMode === 'create' ? '创建' : '保存' }}
-        </el-button>
-      </template>
-    </EditSurface>
-
-    <MeterAddressRepairDrawer
-      v-model="meterRepairVisible"
-      :devices="devices"
+    <!-- R10：批量能力统一入口 + 页内分段（粘贴 / 序列 / CSV / 克隆 / 查找替换 / 偏移 / 表计修复） -->
+    <PointBatchDrawer
+      v-model="batchHubVisible"
+      :initial-segment="batchHubSegment"
       :points="points as unknown as PointConfig[]"
+      :devices="devices"
+      :selected-device="allDevices ? '' : selectedDevice"
+      :selected-device-name="currentDeviceName"
+      @submitted="onBatchSubmitted"
+      @imported="onPointsImported"
       @repaired="loadPoints"
+    />
+
+    <!-- 单点新增/编辑：与「接入工作台 · 点位段」「设备保存后续接点位」同一份点位工作区。
+         本页已有跨设备表格与页面级批量入口，所以关掉工作区自带的清单与能力入口；
+         表单模型、校验、提交体与未保存守卫不再由本页各自接线。 -->
+    <PointWorkspace
+      v-if="workspaceDeviceId"
+      ref="workspaceRef"
+      shell="surface"
+      :device-id="workspaceDeviceId"
+      :device-name="workspaceDeviceName"
+      :devices="devices"
+      mode="form-only"
+      :continue-after-save="false"
+      :request-device-bus-edit="openDeviceBusDrawer"
+      @points-changed="loadPoints"
     />
 
     <PointBatchEditDrawer
@@ -197,30 +193,12 @@
       :device-id="deviceBusEditId"
       @saved="refreshDeviceInheritance"
     />
-
-    <!-- #7：导入就在点位清单完成；旧设备批量导入页仍保留，用于设备导入和旧深链 -->
-    <el-drawer
-      v-model="pointImportVisible"
-      title="导入点位"
-      :size="DRAWER_SIZE_LG"
-      :close-on-click-modal="false"
-      destroy-on-close
-    >
-      <PointImportBranch embedded @imported="onPointsImported" />
-      <template #footer>
-        <div class="import-drawer-footer">
-          <el-button @click="pointImportVisible = false">关闭</el-button>
-          <el-button @click="goLegacyBatchImport">打开完整批量导入页</el-button>
-        </div>
-      </template>
-    </el-drawer>
   </div>
 </template>
 <script setup lang="ts">
-import { computed, nextTick, provide, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRouter, useRoute } from 'vue-router'
-import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
-import { ArrowDown, CopyDocument, MagicStick, Refresh, Upload, Plus, Tools } from '@element-plus/icons-vue'
+import { ArrowDown, Refresh, Plus, Tools } from '@element-plus/icons-vue'
 import { usePoints, pointsScopeOf } from '@/composables/devices/usePoints'
 import { useTablePager } from '@/composables/core/useTablePager'
 import { useQueryState } from '@/composables/core/useQueryState'
@@ -231,48 +209,61 @@ import { useAuthStore } from '@/stores/auth'
 import { canAccessAdminOnly } from '@/router/access/tabPermissions'
 import TablePrefsMenu from '@/components/TablePrefsMenu.vue'
 import FilterToolbar from '@/components/FilterToolbar.vue'
-import EditSurface from '@/components/EditSurface.vue'
 import PageHeaderActions from '@/components/PageHeaderActions'
 import { usePointFilters } from '@/composables/points/usePointFilters'
+import { usePointBackoff, type PointBackoffView } from '@/composables/data/usePointBackoff'
 import { usePointExport } from '@/composables/points/usePointExport'
 import { usePointBatchActions } from '@/composables/points/usePointBatchActions'
 // 必须显式 import：这些文件在 src/views/points/dialogs/ 下，而 unplugin-vue-components
 // 默认只扫 src/components/，扫不到就只在控制台留一条 Failed to resolve component，
 // 按钮点得动但弹窗永远不出现（静默失效）。
-import PointsCopyDialog from './dialogs/PointsCopyDialog.vue'
-import PointsFormBody from './dialogs/PointsFormBody.vue'
+import PointWorkspace from './PointWorkspace.vue'
 import DeviceEditDrawer from '@/views/devices/dialogs/DeviceEditDrawer.vue'
 import PointExportPanel from './components/PointExportPanel.vue'
 import PointTools from './PointTools.vue'
+import PointBatchDrawer from './batch/PointBatchDrawer.vue'
 import PointBatchEditDrawer from './batchEdit/PointBatchEditDrawer.vue'
-import MeterAddressRepairDrawer from './meterRepair/MeterAddressRepairDrawer.vue'
 import type { PointConfig } from '@/api/types'
-import PointImportBranch from '@/views/devices/batchImport/PointImportBranch.vue'
-import { pointFormContextKey } from './pointFormContext'
 import { createPointColumns } from './components/pointColumns'
 import type { PointRowView } from '@/composables/devices/usePoints'
 import { flashHighlightRow } from '@/utils/ui/tableHighlight'
-import { diagnosisLink, historyLink, onboardingLink, packetCaptureLink, protocolConvertLink, readActionQuery, ACTIONS } from '@/router/links'
-import { showNextStepNotification } from '@/utils/ui/nextStepNotification'
+import { coreLocation, devicesLink, diagnosisLink, historyLink, onboardingLink, packetCaptureLink, protocolConvertLink, readActionQuery, testerLink, ROUTE_NAMES, TABS, ACTIONS } from '@/router/links'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
 
 const router = useRouter()
 const route = useRoute()
-function goDevices() { router.push("/devices") }
+function goDevices() { router.push(devicesLink()) }
 
 const {
   devices, points, mergedPoints, loading, loadError, selectedDevice, currentDeviceName,
   allDevices, allDevicesIncomplete,
-  northInterval, selection,
-  pointForm, pointFormRef, pointRules, formMode, submitting, showForm,
-  currentBusVariant, formDeviceName, formDeviceId,
-  showCopy,
+  selection,
   exportingPoints, doExportPoints,
-  protocolLabel,
   onSelectionChange, loadPoints, loadDevices,
   readPoint, removePoint, batchDelete,
-  openCreate, openEdit, resetForm, submitPoint, inheritFromDevice, toggleWritable, savePointField,
+  toggleWritable, savePointField,
 } = usePoints()
+
+/**
+ * 单点表单：目标设备钉到「行所属设备」或当前选中设备，表单本体交给点位工作区。
+ *
+ * 工作区自带编辑壳（宽屏检查器 / 窄屏弹窗）、表单上下文与未保存守卫；
+ * 本页只负责决定「这次是给哪台设备配点位」，保存后由工作区上抛 points-changed 重拉清单。
+ */
+const workspaceDeviceId = ref('')
+const workspaceRef = ref<InstanceType<typeof PointWorkspace> | null>(null)
+const workspaceDeviceName = computed(
+  () => devices.value.find((device) => device.id === workspaceDeviceId.value)?.name || '',
+)
+
+async function openPointForm(row?: PointRowView): Promise<void> {
+  const deviceId = row?.deviceId || selectedDevice.value
+  if (!deviceId) return
+  workspaceDeviceId.value = deviceId
+  await nextTick()
+  if (row) workspaceRef.value?.openEdit(row)
+  else workspaceRef.value?.openCreate()
+}
 
 /** 点位 → 采集诊断：统一会话链接携带设备/总线/点位，诊断页由 useObjectSession 还原目标 */
 function goDiagnosis(row: PointRowView) {
@@ -284,28 +275,13 @@ function goDiagnosis(row: PointRowView) {
   }))
 }
 
-/** 保存成功后给出两个明确验证入口；读取仍复用现有单点读取，不引入新的采集契约。 */
-async function onPointSaved(): Promise<{ id: string; device: string; bus: string } | null> {
-  const draftName = pointForm.name
-  const saved = await submitPoint()
-  if (!saved) return null
-  const session = { device: saved.device, bus: saved.bus, point: saved.id }
-  showNextStepNotification({
-    title: '点位已保存',
-    message: `「${draftName || saved.id}」已保存，可立即读取一次验证通信，或查看历史数据。`,
-    actions: [
-      {
-        label: '读取验证',
-        onClick: () => void readPoint({ id: saved.id }),
-      },
-      {
-        label: '查看历史',
-        primary: false,
-        onClick: () => void router.push(historyLink(session)),
-      },
-    ],
-  })
-  return saved
+/** 点位 → 点位读写：与诊断同口径带齐会话键，调试台进入时目标已就位 */
+function goPointTester(row: PointRowView) {
+  void router.push(testerLink({
+    device: row.deviceId || selectedDevice.value,
+    bus: row.bus,
+    point: row.id,
+  }))
 }
 
 // 按钮级权限：写操作（增删改 / 批量导入 / 批量生成）仅 point.write 可见
@@ -319,10 +295,6 @@ const canConfigureUplink = computed(() => canAccessAdminOnly({
   scopes: auth.scopes,
 }))
 
-// 未保存更改守卫：新增/编辑点位弹窗。弹窗级拦 X/ESC/取消；scope 桥接路由级注册表，
-// 弹窗开着跳路由 / 切 Hub tab 仍被 router.beforeEach / HubShell 拦截。
-const formGuard = useDialogDirtyGuard(showForm, () => pointForm, { scope: route.path })
-
 // ===== #7：就地建设备 =====
 // 设备表单与提交都在接入工作台里（复用设备清单那一份），本页只负责跳转：
 // 工作台建好设备后同屏直接进点位段，不必再回本页重选一次设备。
@@ -331,8 +303,11 @@ function goOnboarding(): void {
 }
 
 /**
- * 点位工具抽屉：状态写在 ?tool=，便于分享/刷新后仍停在同一个工具。
- * 兼容两种旧深链：
+ * 页内工具与批量面板：状态写在 ?tool=，便于分享/刷新后仍停在同一个位置。
+ *
+ * R10：克隆 / 查找替换 / 地址偏移已并入统一的「批量」面板（按分段打开），
+ * 这里只剩地址换算（只读计算器，不改点位数据）还留在独立抽屉。
+ * 兼容旧深链：
  * - ?tab=point-tools&sub=addr-calculator（HubShell toolAliases 直接迁移为 ?tool=）
  * - ?tab=points&sub=addr-calculator（外部书签；PointsBoard 会忽略未知分段）
  */
@@ -342,6 +317,8 @@ const subParam = useQueryState('sub')
 const showTools = ref(false)
 const toolAddress = ref('')
 const toolSlaveId = ref<number | undefined>()
+const batchHubVisible = ref(false)
+const batchHubSegment = ref('paste')
 
 if (POINT_TOOL_NAMES.has(subParam.value)) {
   toolParam.value = subParam.value
@@ -349,18 +326,27 @@ if (POINT_TOOL_NAMES.has(subParam.value)) {
 }
 
 watch(toolParam, (v) => {
-  showTools.value = !!v
-}, { immediate: true })
-watch(showTools, (open) => {
-  if (open) {
-    if (!toolParam.value) toolParam.value = 'point-clone'
-  } else if (toolParam.value) {
-    toolParam.value = ''
+  // 批量能力一律进「批量」面板的对应分段；地址换算才开独立抽屉
+  if (v && v !== 'addr-calculator') {
+    batchHubSegment.value = v
+    batchHubVisible.value = true
+    showTools.value = false
+    return
   }
+  showTools.value = !!v
+  if (v) batchHubVisible.value = false
+}, { immediate: true })
+watch([batchHubVisible, showTools], ([hub, tools]) => {
+  if (!hub && !tools && toolParam.value) toolParam.value = ''
 })
+function openBatchHub(segment = 'paste'): void {
+  batchHubSegment.value = segment
+  batchHubVisible.value = true
+}
 function openTools(): void {
   toolAddress.value = ''
   toolSlaveId.value = undefined
+  toolParam.value = 'addr-calculator'
   showTools.value = true
 }
 
@@ -389,36 +375,40 @@ function goPointConvert(row: PointRowView): void {
 /**
  * 点位表单里的「修改设备总线」：本页抽屉改设备（同一份 DeviceForm），不跳设备清单。
  *
- * 抽屉里的保存只动设备；点位表单的继承字段由 refreshDeviceInheritance 重刷，
+ * 抽屉里的保存只动设备；点位表单的继承字段由工作区按最新设备重刷，
  * 已保存过的点位仍需重新保存一次才会跟随新总线（后端按点位自身存的 bus 采集）。
  */
 const deviceBusDrawerVisible = ref(false)
 const deviceBusEditId = ref('')
 
 function openDeviceBusDrawer(): void {
-  const id = formDeviceId.value
+  const id = workspaceRef.value?.formDeviceId || workspaceDeviceId.value
   if (!id) return
   deviceBusEditId.value = id
   deviceBusDrawerVisible.value = true
 }
 
-/** 设备总线 / 协议改完：按最新设备重刷当前表单的继承字段（不动用户已填内容） */
+/** 设备总线 / 协议改完：工作区按最新设备重刷表单继承字段，本页同步设备下拉 */
 async function refreshDeviceInheritance(): Promise<void> {
+  await workspaceRef.value?.refreshDeviceInheritance()
   await loadDevices()
-  inheritFromDevice()
 }
 
-// 单点表单（PointsFormBody.vue）的上下文：表单模型是 reactive 对象，
-// 表单模板里的 v-model 会直接改它的字段——走 props 下发会被 vue/no-mutating-props
-// 拦下，注入同一个对象则与拆分前行为完全一致（详见 pointFormContext.ts）。
-provide(pointFormContextKey, {
-  pointForm, pointRules, pointFormRef, formMode, submitting, showForm,
-  currentDeviceName, currentBusVariant, formDeviceName, formDeviceId, northInterval, protocolLabel, formGuard,
-  submitPoint: onPointSaved,
-  resetForm,
-  // 总线与协议属于设备：点位表单里的「修改设备总线」在本页开抽屉改设备，不跳设备清单
-  requestDeviceBusEdit: openDeviceBusDrawer,
-  refreshDeviceInheritance,
+/**
+ * 采集质量快照：点位清单的「通信质量」列与「只看异常」筛选都读这一份
+ * （/api/devices/backoff，口径与设备列表 / 退避监控页同源）。
+ *
+ * 退避接口失败不阻塞清单：usePointBackoff 内部已吞掉异常，这里只失去质量列。
+ */
+const { points: backoffList, load: loadBackoff } = usePointBackoff()
+onMounted(loadBackoff)
+// 点位重拉（切换设备 / 保存 / 导入）后质量快照可能已过期，随之重拉一次
+watch(points, loadBackoff)
+
+const backoffByPoint = computed<Record<string, PointBackoffView>>(() => {
+  const map: Record<string, PointBackoffView> = {}
+  for (const b of backoffList.value) map[b.pointId] = b
+  return map
 })
 
 /**
@@ -427,9 +417,9 @@ provide(pointFormContextKey, {
  * preserve-selection，可以「本页全选 → 翻页继续选 → 一次性批量删除」。
  */
 const {
-  keyword, sourceFilter, writableFilter, slaveFilter,
+  keyword, sourceFilter, writableFilter, slaveFilter, qualityFilter,
   pointFilterFields, filterValues, hasFilters, clearPointFilters, matches,
-} = usePointFilters(mergedPoints)
+} = usePointFilters(mergedPoints, backoffByPoint)
 // 设备选择写进 URL：切到别的页面再回来、或刷新后仍停在原来的设备上。
 // 键名带 f 前缀：裸 device 是对象会话的调试目标，页面筛选不能占用（见 frontend-url-params.md）
 const deviceParam = useQueryState('fdevice')
@@ -521,7 +511,7 @@ const emptyAction = computed<{ text: string; run: () => void } | null>(() => {
 })
 
 // 关键词或高级筛选变化回到第一页，避免搜索后停在空白页
-watch([keyword, sourceFilter, writableFilter, slaveFilter], reset)
+watch([keyword, sourceFilter, writableFilter, slaveFilter, qualityFilter], reset)
 
 // 刷新/切换设备/增删改后数据源整体替换：页码复位。
 // 勾选按「数据范围是否变化」处理：
@@ -549,7 +539,7 @@ watch(points, () => {
     const targetId = String(route.query.point || highlight.value || '')
     const target = mergedPoints.value.find((p) => p.id === targetId && p._source !== 'template')
     if (target) {
-      openEdit(target)
+      void openPointForm(target)
       const query = { ...route.query }
       delete query.action
       void router.replace({ path: route.path, query })
@@ -630,17 +620,14 @@ watch([devices, deviceParam], ([list, wanted]) => {
 
 /** 统一批量表格：选中行优先；没有勾选时可对当前设备全部配置行做批量编辑。 */
 const {
-  batchGridVisible, batchGridMode, meterRepairVisible, pointImportVisible,
-  openBatchEdit, openBatchGenerate, onBatchSubmitted, onPointsImported, goLegacyBatchImport,
+  batchGridVisible, batchGridMode,
+  openBatchEdit, onBatchSubmitted, onPointsImported,
 } = usePointBatchActions({ loadPoints })
 
 /** 更多操作菜单：低频动作收进来，保持工具栏主次分明 */
 function onMoreCommand(cmd: string | number | object) {
-  if (cmd === 'copy') showCopy.value = true
-  else if (cmd === 'generate') openBatchGenerate()
-  else if (cmd === 'tools') openTools()
-  else if (cmd === 'meter-repair') meterRepairVisible.value = true
-  else if (cmd === 'virtual') void router.push('/points?tab=formula-points')
+  if (cmd === 'addr-calculator') openTools()
+  else if (cmd === 'virtual') void router.push(coreLocation(ROUTE_NAMES.points, TABS.formulaPoints))
 }
 
 /**
@@ -657,6 +644,7 @@ const toggleableColumns = [
   { key: 'address', title: '点位地址' },
   { key: 'slave_id', title: '从站地址' },
   { key: 'ratio', title: '变比' },
+  { key: 'quality', title: '通信质量' },
   { key: 'writable', title: '允许写入' },
 ]
 const { hidden: preferredHiddenColumns } = useColumnPrefs('points', {
@@ -675,9 +663,11 @@ const hiddenColumns = computed(() => allDevices.value
 const pointColumns = createPointColumns({
   canWrite: () => canWritePoint.value,
   readPoint,
-  openEdit,
+  // 行内「编辑」交给点位工作区：目标设备按该行归属钉死，跨设备视图也能正确继承总线与协议
+  openEdit: (row) => { void openPointForm(row) },
   removePoint,
   diagnosePoint: goDiagnosis,
+  testerPoint: goPointTester,
   packetPoint: goPointPacket,
   historyPoint: goPointHistory,
   convertPoint: goPointConvert,
@@ -685,6 +675,7 @@ const pointColumns = createPointColumns({
   openAddressTools,
   toggleWritable,
   savePointField,
+  get backoffByPoint() { return backoffByPoint.value },
 })
 </script>
 

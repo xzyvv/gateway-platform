@@ -29,6 +29,16 @@ vi.mock('@/views/ops/queue/QueueTriage.vue', () => ({
   },
 }))
 
+// 断连续传（采集队列观测）自成一页，见 DataBuffering.spec.ts：
+// 这里只验证它与队列处置同页，用桩替换可避免异步 chunk 在用例结束后才解析完成
+vi.mock('./DataBuffering.vue', () => ({
+  __esModule: true,
+  default: {
+    name: 'DataBuffering',
+    template: '<div class="data-buffering-stub">断连续传</div>',
+  },
+}))
+
 const noPassthrough = { enabled: false, sessions: [] }
 
 const fullStatus = {

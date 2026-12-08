@@ -35,6 +35,7 @@ import { ElButton, ElTag } from 'element-plus'
 import { Promotion } from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn } from '@/composables/core/commonColumns'
+import { coreLocation, ROUTE_NAMES, TABS } from '@/router/links'
 import type { ChannelRow } from './types'
 
 defineProps<{
@@ -49,7 +50,7 @@ const emit = defineEmits<{
 
 const router = useRouter()
 function goUplinkConfig() {
-  void router.push('/uplink?tab=forward-config')
+  void router.push(coreLocation(ROUTE_NAMES.uplink, TABS.forwardConfig))
 }
 
 /** 当前连接状态标签：与迁移前的 v-if 分支一一对应 */

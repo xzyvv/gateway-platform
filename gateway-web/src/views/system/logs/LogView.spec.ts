@@ -74,7 +74,7 @@ vi.mock('@/utils/websocket', () => ({
 }))
 
 import LogView from './LogView.vue'
-import FilterToolbar from '@/components/FilterToolbar.vue'
+import FilterToolbar, { INPUT_DEBOUNCE_MS } from '@/components/FilterToolbar.vue'
 import DataTable from '@/components/DataTable.vue'
 import type { AuditLogEntry } from '@/api/system/auditLog'
 
@@ -103,6 +103,12 @@ async function settle() {
   await flushPromises()
   await nextTick()
   await flushPromises()
+}
+
+/** 文本筛选输入有防抖窗口：等窗口过去再断言（时长取自组件导出，不写死） */
+async function settleAfterTyping() {
+  await new Promise((resolve) => setTimeout(resolve, INPUT_DEBOUNCE_MS))
+  await settle()
 }
 
 async function mountView(source: 'realtime' | 'audit') {
@@ -167,7 +173,7 @@ describe('LogView.vue — 实时日志来源', () => {
 
     await wrapper.get('input[aria-label="过滤日志"]').setValue('disk')
     await button(wrapper, 'ERROR').trigger('click')
-    await settle()
+    await settleAfterTyping()
     expect(wrapper.findAll('.log-line')).toHaveLength(1)
     expect(wrapper.find('.log-line').text()).toContain('disk full')
     expect(wrapper.find('.log-line mark').text()).toBe('disk')
@@ -177,7 +183,7 @@ describe('LogView.vue — 实时日志来源', () => {
     })
 
     await wrapper.get('input[aria-label="过滤日志"]').setValue('不存在的故障')
-    await settle()
+    await settleAfterTyping()
     expect(wrapper.findAll('.log-line')).toHaveLength(0)
     expect(wrapper.text()).toContain('当前过滤条件下没有日志')
   })
@@ -223,7 +229,7 @@ describe('LogView.vue — 实时日志来源', () => {
     expect(wrapper.findAll('.log-line')).toHaveLength(1)
 
     await wrapper.get('input[aria-label="告警关键词"]').setValue('boom')
-    await settle()
+    await settleAfterTyping()
     expect(wrapper.text()).toContain('清除筛选(2)')
 
     await button(wrapper, '清除筛选(2)').trigger('click')

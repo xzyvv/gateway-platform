@@ -6,51 +6,27 @@
       <div class="sk-hint">正在加载网关运行信息…</div>
       <div class="system-grid">
         <el-card shadow="never" class="section-card">
-          <el-skeleton animated>
-            <template #template>
-              <el-skeleton-item variant="rect" class="sk-block-lg" />
-            </template>
-          </el-skeleton>
+          <SkeletonBlock height="220px" radius="var(--radius-button)" />
         </el-card>
         <el-card shadow="never" class="section-card">
-          <el-skeleton animated>
-            <template #template>
-              <el-skeleton-item variant="rect" class="sk-block-lg" />
-            </template>
-          </el-skeleton>
+          <SkeletonBlock height="220px" radius="var(--radius-button)" />
         </el-card>
       </div>
       <el-card shadow="never" class="section-card">
-        <el-skeleton animated>
-          <template #template>
-            <el-skeleton-item variant="rect" class="sk-block-md" />
-          </template>
-        </el-skeleton>
+        <SkeletonBlock height="140px" radius="var(--radius-button)" />
       </el-card>
       <el-card shadow="never" class="section-card sk-metrics-card">
-        <el-skeleton animated>
-          <template #template>
-            <el-skeleton-item variant="rect" class="sk-block-xl" />
-          </template>
-        </el-skeleton>
+        <SkeletonBlock height="360px" radius="var(--radius-button)" />
       </el-card>
     </el-tab-pane>
     <el-tab-pane label="通知与会话" name="notify">
       <el-card v-for="i in 4" :key="i" shadow="never" class="section-card">
-        <el-skeleton animated>
-          <template #template>
-            <el-skeleton-item variant="rect" class="sk-block-md" />
-          </template>
-        </el-skeleton>
+        <SkeletonBlock height="140px" radius="var(--radius-button)" />
       </el-card>
     </el-tab-pane>
     <el-tab-pane label="审计与维护" name="maintain">
       <el-card v-for="i in 3" :key="i" shadow="never" class="section-card">
-        <el-skeleton animated>
-          <template #template>
-            <el-skeleton-item variant="rect" class="sk-block-md" />
-          </template>
-        </el-skeleton>
+        <SkeletonBlock height="140px" radius="var(--radius-button)" />
       </el-card>
     </el-tab-pane>
   </el-tabs>
@@ -76,7 +52,12 @@
               <el-descriptions-item label="CPU 使用率">{{ fmtPct(status.cpu_usage) }}</el-descriptions-item>
               <el-descriptions-item label="内存使用率">{{ fmtPct(status.mem_usage) }}</el-descriptions-item>
               <el-descriptions-item label="在线设备">{{ status.online_devices }}</el-descriptions-item>
-              <el-descriptions-item label="队列积压">{{ status.queue_length }}</el-descriptions-item>
+              <!-- 采集队列长度的数值只在「上行转发 › 上行状态」的「断连续传」区给（含淘汰线占比）；
+                   本页只给是否积压的结论与深链，避免同一个数字在多处出现 -->
+              <el-descriptions-item label="队列积压">
+                {{ status.queue_length > 0 ? '有积压' : '无积压' }}
+                <router-link class="queue-link" :to="northStatusLink()">查看断连续传 ›</router-link>
+              </el-descriptions-item>
             </el-descriptions>
           </el-card>
 
@@ -120,7 +101,7 @@
       <el-tab-pane label="通知与会话" name="notify">
         <el-card shadow="never" class="section-card">
           <template #header>
-            <SectionHeader title="变更通知（Webhook）" icon="Connection">
+            <SectionHeader title="本机浏览器通知（Webhook）" icon="Connection">
               <template #extra>
                 <el-tag v-if="webhook.isEnabled()" type="success" effect="dark" round size="small">已启用</el-tag>
                 <el-tag v-else type="info" effect="plain" round size="small">未启用</el-tag>
@@ -128,7 +109,11 @@
             </SectionHeader>
           </template>
           <div class="webhook-desc">
-            配置 Webhook URL 后，关键事件（配置保存、OTA 完成、日志告警）将自动 POST 到此地址。
+            配置 URL 后，本机浏览器会在关键事件（配置保存、OTA 完成、日志告警）发生时 POST 到此地址。
+            URL 只存在这台电脑的浏览器里，网关不参与发送。
+          </div>
+          <div class="webhook-desc">
+            要让网关自己把数据转发到 HTTP 地址，请用「配置管理 › 运行参数 › Webhook」，那是另一项配置。
           </div>
           <div class="webhook-form">
             <el-input v-model="webhookUrl" placeholder="https://example.com/webhook" aria-label="Webhook 地址" clearable>
@@ -268,7 +253,8 @@ import type { AuditLogEntry } from '@/api/system/auditLog'
 import type { LoginSession } from '@/stores/loginSessions'
 import { useSystem } from '@/composables/system/useSystem'
 import { formatDateTime } from '@/utils/time/datetime'
-import HealthConclusionBar from '@/views/ops/health/HealthConclusionBar.vue'
+import { northStatusLink } from '@/router/links'
+import HealthConclusionBar from '@/components/health/HealthConclusionBar.vue'
 import DeviceDeadLetterPanel from '@/views/uplink/components/DeviceDeadLetterPanel.vue'
 import LocalNotifyQueuePanel from './components/LocalNotifyQueuePanel.vue'
 
@@ -281,7 +267,7 @@ const activeTab = ref('status')
 const router = useRouter()
 /** 跳转到唯一的上行状态页（上行服务状态）；本页不再自持一份转发表 */
 function goNorthStatus() {
-  router.push('/uplink?tab=north-status')
+  router.push(northStatusLink())
 }
 
 const {

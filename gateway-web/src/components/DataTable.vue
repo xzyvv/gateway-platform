@@ -77,9 +77,11 @@
       :is-selected="isSelected"
       :can-select="canSelect"
       :cell-view="cellView"
+      :expand="expand"
       @header-toggle="onHeaderToggle"
       @row-toggle="onRowToggle"
       @sort-change="onSortChange"
+      @expand-change="(row, expanded) => emit('expand-change', row as T, expanded)"
     >
       <template #empty>
         <slot name="empty">
@@ -111,7 +113,7 @@
 </template>
 
 <script setup lang="ts" generic="T">
-import { computed, getCurrentInstance, ref } from 'vue'
+import { computed, getCurrentInstance, ref, type VNodeChild } from 'vue'
 import EmptyState from './EmptyState.vue'
 import SelectionBar from './SelectionBar.vue'
 import TableSkeleton from './TableSkeleton.vue'
@@ -155,6 +157,13 @@ interface Props<T> {
   selectable?: boolean
   /** 行级勾选禁用（例如只读行不参与批量操作）；未提供时全部可选 */
   rowSelectable?: (row: T) => boolean
+  /**
+   * 行展开内容渲染器：提供后表格首列渲染展开箭头，展开行内容由它产出。
+   *
+   * 行展开只有普通表格分支能渲染（虚拟表格的展开只认 children 树形行），
+   * 因此声明了 expand 的表格不再按行数切虚拟滚动。
+   */
+  expand?: (row: T) => VNodeChild
   /** 翻页/换页时保留勾选（配合"跨页批量操作"）；为 false 时数据源一变就清空 */
   preserveSelection?: boolean
   /** 需要隐藏的列 key：由页面把"列显隐"偏好传进来，组件本身不持久化 */
@@ -227,6 +236,8 @@ const emit = defineEmits<{
   (e: 'empty-action'): void
   /** 点击错误条上的「重试」，由页面重新拉数据 */
   (e: 'retry'): void
+  /** 行展开/收起：页面据此懒加载展开内容所需的数据 */
+  (e: 'expand-change', row: T, expanded: boolean): void
 }>()
 
 /**
@@ -329,6 +340,7 @@ const { useVirtual, effectiveHeight, v2RowKey, v2Data, v2Columns } = useDataTabl
   getMaxHeight: () => props.maxHeight,
   getVisibleColumns: () => visibleColumns.value,
   getSelectable: () => props.selectable,
+  getExpand: () => props.expand,
   getSortKey: () => props.sortKey,
   getSortOrder: () => props.sortOrder,
   requestSort,

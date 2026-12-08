@@ -60,10 +60,12 @@ export interface DeviceColumnContext {
   readonly evidenceByDevice: Record<string, DeviceEvidence | undefined>
   /** 在线态判定结果 */
   readonly onlineStateByDevice: Record<string, DeviceOnlineState | undefined>
+  /** 退避接口失败原因；非空时「通信质量 / 最后成功采集」显示「读取失败」 */
+  readonly backoffError?: string
+  /** 抓包接口失败原因；非空时「诊断证据」显示「读取失败」 */
+  readonly packetError?: string
   /** 行内改名等字段级保存（返回是否保存成功） */
   saveDeviceField: (row: DeviceRow, patch: Partial<Pick<DeviceConfig, 'name'>>) => Promise<boolean>
-  /** 打开某设备的资产表单 */
-  openAsset: (row: DeviceRow) => void
   /** 编辑设备 */
   editDevice: (row: DeviceRow) => void
   /** 删除设备 */
@@ -127,6 +129,10 @@ export function createDeviceColumns(ctx: DeviceColumnContext): ColumnDef<DeviceR
             h('span', { class: 'comms-latency' }, bq.intervalLabel),
           ])
         }
+        // 接口失败与「确实没有数据」必须区分：否则空态会误导成设备没采集过
+        if (ctx.backoffError) {
+          return h('span', { class: 'text-placeholder', title: ctx.backoffError }, '读取失败')
+        }
         return h('span', { class: 'text-placeholder' }, '暂无数据')
       },
     },
@@ -139,7 +145,12 @@ export function createDeviceColumns(ctx: DeviceColumnContext): ColumnDef<DeviceR
       // 无数据（从未成功采集）显示「从未」，让「设备坏了」与「值不变」一目了然。
       cell: (row) => {
         const ts = row.last_good_ts
-        if (!ts) return h('span', { class: 'text-placeholder' }, '从未')
+        if (!ts) {
+          // 「从未」是事实陈述，接口失败时不能这么说
+          return ctx.backoffError
+            ? h('span', { class: 'text-placeholder', title: ctx.backoffError }, '读取失败')
+            : h('span', { class: 'text-placeholder' }, '从未')
+        }
         return h(FreshnessBadge, { timestamp: ts })
       },
     },
@@ -154,7 +165,9 @@ export function createDeviceColumns(ctx: DeviceColumnContext): ColumnDef<DeviceR
       cell: (row) => {
         const ev = ctx.evidenceByDevice[row.id]
         if (!ev || (!ev.lastFrameHex && !ev.consecutiveFailures)) {
-          return h('span', { class: 'text-placeholder' }, '—')
+          return ctx.packetError
+            ? h('span', { class: 'text-placeholder', title: ctx.packetError }, '读取失败')
+            : h('span', { class: 'text-placeholder' }, '—')
         }
         const children: VNodeChild[] = []
         // 连续失败次数：>0 时是「设备真的在失败」的硬证据
@@ -225,7 +238,7 @@ export function createDeviceColumns(ctx: DeviceColumnContext): ColumnDef<DeviceR
       },
     },
     actionColumn<DeviceRow>({
-      // 固定在右缘：高频“点位 / 编辑”外露，资产、点位读写、诊断、报文、删除收进更多。
+      // 固定在右缘：高频“点位 / 编辑”外露，点位读写、诊断、报文、删除收进更多。
       width: 148,
       fixed: 'right',
       // 按钮级权限：编辑/删除仅 device.write 可见
@@ -244,7 +257,6 @@ export function createDeviceColumns(ctx: DeviceColumnContext): ColumnDef<DeviceR
           )
         }
         const items = [
-          h(ElDropdownItem, { command: 'asset' }, () => '资产信息'),
           // 与点位清单同口径的会话深链：清单页会话条只读，目标只能靠行内入口带过去
           ...(ctx.debugDevice ? [h(ElDropdownItem, { command: 'debug' }, () => '点位读写')] : []),
           h(ElDropdownItem, { command: 'diagnose' }, () => '采集诊断'),
@@ -256,8 +268,7 @@ export function createDeviceColumns(ctx: DeviceColumnContext): ColumnDef<DeviceR
         children.push(h(ElDropdown, {
           trigger: 'click',
           onCommand: (cmd: string) => {
-            if (cmd === 'asset') ctx.openAsset(row)
-            else if (cmd === 'debug') ctx.debugDevice?.(row)
+            if (cmd === 'debug') ctx.debugDevice?.(row)
             else if (cmd === 'diagnose') ctx.diagnoseDevice(row)
             else if (cmd === 'packet') ctx.packetDevice(row)
             else if (cmd === 'delete') ctx.removeDevice(row)

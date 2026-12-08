@@ -19,7 +19,9 @@ const Tester = defineAsyncComponent({ loader: () => import('./simulate/Tester.vu
 const BatchCommand = defineAsyncComponent({ loader: () => import('@/views/devices/DeviceBatchCommand.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 const tabs: SubTab[] = [
-  { name: 'tester', label: '点位读写', component: Tester, subtitle: '选设备与点位读当前值、下发写入或发起协议诊断；每次收发都记录原始报文，可导出为 CSV' },
+  // 「协议诊断」是协议级链路探测（S7 读 SZL / BACnet Who-Is / IEC104 建链+总召唤），
+  // 与「运维监控 › 采集诊断」的点位级诊断不是同一件事，副标题里直接说清分工。
+  { name: 'tester', label: '点位读写', component: Tester, subtitle: '选设备与点位读当前值、下发写入或发起协议级链路诊断；每次收发都记录原始报文，可导出为 CSV。这个点位为什么读不到 / 变慢，请到「运维监控 › 采集诊断」' },
   { name: 'batch-command', label: '批量命令', component: BatchCommand, subtitle: '按点位批量读取或写入，确认后向所有选中点位真实下发并查看各目标结果与历史' },
 ]
 </script>

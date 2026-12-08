@@ -11,14 +11,14 @@
           <el-option
             v-for="b in buses"
             :key="b.port_name"
-            :label="`${b.port_name} · ${b.protocol} · ${b.baud_rate}`"
+            :label="busOptionLabel(b)"
             :value="b.port_name"
           />
         </el-select>
         <div v-if="!canCreateBus" class="field-hint">
           当前凭证没有总线配置权限，只能选用管理员已建好的总线；若无可用总线，请联系管理员新增。
         </div>
-        <div v-else class="field-hint">还没有可用总线，用下面三项新建一条（其余参数按工业默认值补齐）。</div>
+        <div v-else class="field-hint">还没有可用总线，用下面几项新建一条（超时与重试按工业默认值补齐）。</div>
       </el-form-item>
     </el-form>
 
@@ -39,60 +39,62 @@
       <el-button plain @click="openNewBus">新增一条总线</el-button>
     </div>
 
-    <!-- 就地精调：建完总线不必跳页就能改超时 / 重试（与「运行参数 › 通信参数」同一组字段） -->
+    <!-- 就地精调：选中总线后全部参数都在本页改（超时 / 重试 / 帧格式 / 对端地址 / 协议变体 /
+         采集调优），不必再跳到「运行参数 › 总线」；那一页已改只读展示并指回这里。 -->
     <div v-if="selectedBus" class="bus-tuning">
       <div class="tuning-head">
-        <strong>通信参数</strong>
-        <span class="field-hint">超时 / 重试 / 重试间隔作用于整条总线，保存后该总线上所有设备一起生效</span>
+        <strong>总线参数</strong>
+        <span class="field-hint">保存后立即写入网关并热重载，作用于整条总线上的所有设备</span>
       </div>
       <el-form label-width="104px" class="tuning-form">
         <el-form-item label="超时(ms)">
           <el-input-number
-            v-model="tuning.timeout_ms"
+            :model-value="draft.timeout_ms"
             :min="100"
             :step="100"
             :disabled="!canCreateBus"
             size="small"
             controls-position="right"
+            @update:model-value="(v: number | undefined) => (draft.timeout_ms = v ?? draft.timeout_ms)"
           />
         </el-form-item>
         <el-form-item label="重试次数">
           <el-input-number
-            v-model="tuning.retry_count"
+            :model-value="draft.retry_count ?? 2"
             :min="0"
             :max="10"
             :disabled="!canCreateBus"
             size="small"
             controls-position="right"
+            @update:model-value="(v: number | undefined) => (draft.retry_count = v ?? 2)"
           />
         </el-form-item>
         <el-form-item label="重试间隔(ms)">
           <el-input-number
-            v-model="tuning.retry_delay_ms"
+            :model-value="draft.retry_delay_ms"
             :min="50"
             :step="50"
             :disabled="!canCreateBus"
             size="small"
             controls-position="right"
+            @update:model-value="(v: number | undefined) => (draft.retry_delay_ms = v ?? draft.retry_delay_ms)"
           />
         </el-form-item>
+        <!-- 其余参数与「运行参数 › 总线」共用同一份字段实现；本页可写，那一页只读 -->
+        <BusParamFields :bus="draft" :readonly="!canCreateBus" @update:bus="applyPatch" />
       </el-form>
-      <div class="field-hint">
-        其余参数（校验位 / 数据位 / 停止位 / 对端地址 / 通道容量 / 重连退避）按工业默认值补齐。
-      </div>
       <div class="tuning-actions">
         <el-button
           v-if="canCreateBus"
           type="primary"
           size="small"
           :loading="savingBusParams"
-          :disabled="!tuningDirty"
-          @click="emit('save-bus-params', { ...tuning })"
-        >保存通信参数</el-button>
-        <el-button size="small" link @click="goBusSection">更多总线参数</el-button>
-      </div>
-      <div v-if="!canCreateBus" class="field-hint">
-        当前凭证没有总线配置权限，通信参数只读；需要调整请联系管理员。
+          :disabled="!dirty"
+          @click="emit('save-bus-params', patch)"
+        >保存总线参数</el-button>
+        <span v-else class="field-hint">
+          当前凭证没有总线配置权限，总线参数只读；需要调整请联系管理员。
+        </span>
       </div>
     </div>
   </div>
@@ -102,12 +104,14 @@
 /**
  * 部署向导 · 第 1 步：配置通信总线。
  *
- * 已有总线直接下拉选择；没有可用总线时用「串口端口 / 波特率 / 协议」三项就地建一条。
+ * 已有总线直接下拉选择；没有可用总线时用「串口端口 / 波特率 / 帧格式 / 协议」就地建一条。
  * 新建表单由 QuickBusForm 统一渲染（与设备表单、设备发现向导同一份 UI 与校验）。
  *
- * 选中总线后就地露出「超时 / 重试次数 / 重试间隔」三项：建完总线不必再跳到
- * 「配置管理 › 运行参数」才能调参（写入的是同一条总线，见 updateBusCommParams）。
- * 其余默认值项不在这里展开，只给一个到「运行参数 › 总线」的直达入口。
+ * 选中总线后本页是**总线参数的唯一可写入口**：超时 / 重试 / 重试间隔加上 `BusParamFields`
+ * 的全部字段（帧格式、对端地址、协议变体、OPC UA 认证、IEC104 公共地址长度、TCP 并发、
+ * 通道容量、RS485 方向引脚、重连退避）都在这里就地改，保存即落盘并热重载。
+ * 「运行参数 › 总线」与「运行参数 › 通信参数」都已改只读展示并给深链指回本页，
+ * 不再造第二处可写入口（两处可写会让现场误判是否已保存，且草稿会覆盖本页的立即写入）。
  *
  * Props:
  *   - buses:      网关现有总线列表（只读渲染下拉项）
@@ -115,19 +119,19 @@
  *   - showNewBus: 是否展开「新建总线」表单（v-model）
  *   - newBus:     新建总线的表单值（v-model，字段改动以局部补丁上抛后合并）
  *   - addingBus:  新建总线请求进行中（按钮 loading）
- *   - savingBusParams: 保存通信参数请求进行中（按钮 loading）
+ *   - savingBusParams: 保存总线参数请求进行中（按钮 loading）
  *
  * Emits:
  *   - add-bus:    点击「新增并选中」，由主组件调用真实接口写入配置
- *   - save-bus-params: 点击「保存通信参数」，由主组件写入当前总线
+ *   - save-bus-params: 点击「保存总线参数」，上抛**改动过的字段**，由主组件写入当前总线
  *
  * 典型应用场景：部署向导的第 1 步，只负责渲染与局部交互，不直接发请求。
  */
-import { computed, reactive, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, ref, watch } from 'vue'
 import QuickBusForm from '@/components/industrial/QuickBusForm.vue'
-import { busConfigSectionLink } from '@/router/links'
-import type { BusCommParams, QuickBusInput } from '@/composables/devices/useDevices/options'
+import BusParamFields from '@/components/industrial/BusParamFields.vue'
+import { busFrameText, type BusParamsPatch, type QuickBusInput } from '@/composables/devices/useDevices/options'
+import { defaultBusReconnectBackoff } from '@/utils/config/configDefaults'
 import type { BusConfig } from '@/api/types'
 import type { NewBusForm } from './types'
 
@@ -148,34 +152,105 @@ const newBus = defineModel<NewBusForm>('newBus', { required: true })
 
 const emit = defineEmits<{
   'add-bus': []
-  'save-bus-params': [BusCommParams]
+  'save-bus-params': [BusParamsPatch]
 }>()
-
-const router = useRouter()
 
 /** 当前选中的总线对象 */
 const selectedBus = computed(() => props.buses.find((b) => b.port_name === busPick.value))
 
-/** 就地精调表单：切换总线或列表刷新后回到后端真实值，不保留上一条总线的输入 */
-const tuning = reactive<BusCommParams>({ timeout_ms: 0, retry_count: 0, retry_delay_ms: 0 })
+/** 下拉项文案：串行总线带上帧格式（如 8N1），只看波特率认不出仪表实际帧格式 */
+function busOptionLabel(bus: BusConfig): string {
+  const frame = busFrameText(bus)
+  return `${bus.port_name} · ${bus.protocol} · ${bus.baud_rate}${frame ? ` · ${frame}` : ''}`
+}
+
+/** 参与比对的参数字段：只有这些字段的改动会被保存（总线名称 / 协议不在本页改） */
+const PARAM_KEYS = [
+  'timeout_ms',
+  'retry_count',
+  'retry_delay_ms',
+  'baud_rate',
+  'parity',
+  'data_bits',
+  'stop_bits',
+  'tcp_addr',
+  'variant',
+  'asdu_addr_len',
+  'tcp_concurrent',
+  'channel_capacity',
+  'de_pin',
+  'opcua',
+  'reconnect_backoff',
+] as const
+
+/** 占位总线：渲染由 selectedBus 门控，未选中总线时不会被读到 */
+function emptyBus(): BusConfig {
+  return {
+    port_name: '',
+    baud_rate: 9600,
+    parity: 'none',
+    data_bits: 8,
+    stop_bits: 1,
+    timeout_ms: 0,
+    protocol: '',
+    retry_count: 0,
+    retry_delay_ms: 0,
+    de_pin: null,
+    modbus_mode: 'rtu',
+    dlt645_version: '2007',
+    variant: null,
+    tcp_addr: null,
+    opcua: null,
+    tcp_concurrent: null,
+    channel_capacity: 128,
+    asdu_addr_len: null,
+    reconnect_backoff: defaultBusReconnectBackoff(),
+  }
+}
+
+/** 深一层拷贝：认证块与退避档位是对象，浅拷贝会让草稿与基线共享引用 */
+function cloneBus(bus: BusConfig): BusConfig {
+  return {
+    ...bus,
+    opcua: bus.opcua ? { ...bus.opcua } : null,
+    reconnect_backoff: bus.reconnect_backoff
+      ? { ...bus.reconnect_backoff, seconds: [...bus.reconnect_backoff.seconds] }
+      : bus.reconnect_backoff,
+  }
+}
+
+/** 后端真实值（比对基线）：retry_count 为 null 时按默认 2 展示，避免一进来就判脏 */
+const baseline = ref<BusConfig>(emptyBus())
+/** 就地编辑草稿：切换总线或列表刷新后回到后端真实值，不保留上一条总线的输入 */
+const draft = ref<BusConfig>(emptyBus())
+
 watch(selectedBus, (bus) => {
-  if (!bus) return
-  tuning.timeout_ms = bus.timeout_ms
-  tuning.retry_count = bus.retry_count ?? 2
-  tuning.retry_delay_ms = bus.retry_delay_ms
+  const next = bus ? cloneBus({ ...bus, retry_count: bus.retry_count ?? 2 }) : emptyBus()
+  baseline.value = cloneBus(next)
+  draft.value = cloneBus(next)
 }, { immediate: true })
 
-const tuningDirty = computed(() => {
-  const bus = selectedBus.value
-  if (!bus) return false
-  return tuning.timeout_ms !== bus.timeout_ms
-    || tuning.retry_count !== (bus.retry_count ?? 2)
-    || tuning.retry_delay_ms !== bus.retry_delay_ms
+/** 改动过的字段：只上抛 diff，不整条覆盖（避免把别的会话刚改的字段一起写回去） */
+const patch = computed<BusParamsPatch>(() => {
+  const out: Record<string, unknown> = {}
+  for (const key of PARAM_KEYS) {
+    if (JSON.stringify(draft.value[key] ?? null) !== JSON.stringify(baseline.value[key] ?? null)) {
+      out[key] = draft.value[key]
+    }
+  }
+  return out as BusParamsPatch
 })
 
+const dirty = computed(() => Object.keys(patch.value).length > 0)
+
+/** 字段组件的局部补丁并入草稿（只读态不会上抛，所以无权限时草稿不会被改） */
+function applyPatch(next: Partial<BusConfig>): void {
+  Object.assign(draft.value, next)
+}
+
 /** 字段改动：就地合并进主组件持有的同一个表单对象（保持既有 v-model 写回语义） */
-function onBusPatch(patch: Partial<QuickBusInput>) {
-  Object.assign(newBus.value, patch)
+function onBusPatch(next: Partial<QuickBusInput>) {
+  Object.assign(newBus.value, next)
 }
 
 /** 展开新建总线表单 */
@@ -186,11 +261,6 @@ function openNewBus() {
 /** 收起新建总线表单 */
 function closeNewBus() {
   showNewBus.value = false
-}
-
-/** 其余默认值项的精调落点：运行参数 › 总线分节 */
-function goBusSection() {
-  void router.push(busConfigSectionLink())
 }
 </script>
 

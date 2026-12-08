@@ -48,6 +48,21 @@
         >
           <el-button size="small" type="danger" plain @click="loadDevices">重试</el-button>
         </el-alert>
+        <!-- 证据接口失败要显式提示：否则「最后成功采集=从未 / 证据=—」会被误读成
+             「设备真的从未成功」，实际是退避或抓包接口没读上来。 -->
+        <el-alert
+          v-if="evidenceLoadErrors.length"
+          type="warning"
+          :closable="false"
+          show-icon
+          class="evidence-load-error"
+          title="采集证据未读取：部分单元格显示「读取失败」而不是「从未 / —」"
+        >
+          <div class="evidence-load-error-body">
+            <span>{{ evidenceLoadErrors.join('；') }}</span>
+            <el-button size="small" type="warning" plain @click="retryEvidence">重试</el-button>
+          </div>
+        </el-alert>
         <!-- 分页与空态已下沉到 DataTable，页面只提供数据与动作 -->
         <DataTable
           :data="pagedRows"
@@ -106,33 +121,16 @@
       </template>
     </EditSurface>
 
-    <!-- 宽屏：设备保存后不关检查器，直接续接该设备的点位配置，
-         让「总线 → 设备 → 点位」在同一个第三栏里一次配完。 -->
+    <!-- 设备保存后不关检查器，直接续接该设备的点位配置，
+         让「总线 → 设备 → 点位」在同一个第三栏里一次配完；
+         窄屏由续接面板自带弹窗壳，不再出现「保存后什么都不发生」。 -->
     <DevicePointsFollowup
-      v-if="inspectorMode !== 'dialog' && followupDevice"
+      v-if="followupDevice"
       ref="followupRef"
       :device-id="followupDevice.id"
       :device-name="followupDevice.name"
       @close="followupDevice = null"
     />
-
-    <!-- A7：资产台账从设备行打开。宽屏进第三栏与设备清单同屏对照，窄屏/非 Hub 用弹窗；
-         标题与关闭只写一份（见 EditSurface），不再各维护一套壳。 -->
-    <EditSurface
-      v-model="assetShow"
-      :title="`资产信息 · ${assetDeviceId}`"
-      subtitle="资产编号、厂家、位置与校准记录；保存后即时生效"
-      width="560px"
-      :close-on-click-modal="false"
-    >
-      <DeviceAssetPanel
-        v-if="assetShow"
-        :device-id="assetDeviceId"
-        :can-write="canWriteDevice"
-        @close="assetShow = false"
-        @saved="assetShow = false"
-      />
-    </EditSurface>
   </div>
 </template>
 
@@ -149,14 +147,11 @@ import FilterToolbar, { type FilterField } from '@/components/FilterToolbar.vue'
 import PageHeaderActions from '@/components/PageHeaderActions'
 import { pointsSessionLink, diagnosisLink, packetCaptureLink } from '@/utils/ui/sessionLink'
 import { readActionQuery, ACTIONS, testerLink } from '@/router/links'
-import { showNextStepNotification } from '@/utils/ui/nextStepNotification'
 import { useColumnPrefs } from '@/composables/core/useTablePrefs'
 import { usePermission } from '@/composables/auth/usePermission'
 import TablePrefsMenu from '@/components/TablePrefsMenu.vue'
 import type { BusOption } from '@/components/industrial/BusSelect.vue'
-import { useInspectorMode } from '@/composables/core/useInspector'
 import EditSurface from '@/components/EditSurface.vue'
-import DeviceAssetPanel from './dialogs/DeviceAssetPanel.vue'
 import DeviceDiscoverDialog from './dialogs/DeviceDiscoverDialog.vue'
 import DeviceForm from './dialogs/DeviceForm.vue'
 import DeviceFormActions from './dialogs/DeviceFormActions.vue'
@@ -169,6 +164,7 @@ import {
   type PointBackoffView,
 } from '@/composables/data/usePointBackoff'
 import { getPackets } from '@/api/protocolTools/packetCapture'
+import { extractErrorMessage } from '@/utils/error/errorHandler'
 import type { Packet } from '@/api/protocolTools/types'
 import {
   aggregateBackoffByDevice,
@@ -216,9 +212,6 @@ provide(deviceFormContextKey, {
   protocolLabel, protocolAddressPlaceholder, applyTemplateProtocol,
 })
 
-/** inline / drawer 使用右侧检查器；非 Hub 与 <960 一律使用普通弹窗 */
-const inspectorMode = useInspectorMode()
-
 // 按钮级权限：写操作（新增/编辑/删除）仅 device.write 可见
 const { can } = usePermission()
 const canWriteDevice = computed(() => can('device.write'))
@@ -226,8 +219,8 @@ const canWriteDevice = computed(() => can('device.write'))
 /**
  * 保存成功后的唯一主行动：继续为这台设备配置点位，避免回到清单后不知道下一步。
  *
- * 宽屏：检查器不关闭，直接切到该设备的点位表单（见 DevicePointsFollowup）。
- * 窄屏（检查器不可用）：保持原有的「通知 + 跳转」。
+ * 续接面板（DevicePointsFollowup）自带编辑壳：宽屏进右侧检查器、窄屏走普通弹窗，
+ * 两种形态都直接续接点位工作区，不再出现「窄屏只给通知、链路断在最后一跳」。
  */
 const followupDevice = ref<{ id: string; name: string } | null>(null)
 const followupRef = ref<{ confirmClose: () => Promise<boolean> } | null>(null)
@@ -237,20 +230,7 @@ async function onDeviceSaved(): Promise<void> {
   const draftName = form.name
   const saved = await saveDevice()
   if (!saved) return
-  if (inspectorMode.value !== 'dialog') {
-    followupDevice.value = { id: saved.id, name: draftName || saved.id }
-    return
-  }
-  showNextStepNotification({
-    title: saved.created ? '设备已创建' : '设备已保存',
-    message: '设备配置已生效，下一步可继续配置采集点位。',
-    actions: [{
-      label: '继续配置点位',
-      onClick: () => {
-        void router.push(pointsSessionLink({ device: saved.id, bus: saved.bus }))
-      },
-    }],
-  })
+  followupDevice.value = { id: saved.id, name: draftName || saved.id }
 }
 
 /**
@@ -274,20 +254,6 @@ function openDiscoverAdd(row: Record<string, unknown>, bus: string, protocol: st
   void afterFollowup(() => onDiscoverAdd(row, bus, protocol))
 }
 
-// ===== 资产信息（A7：由「资产台账」页签并入设备行）=====
-// 表单本体在 DeviceAssetPanel.vue（壳由 EditSurface 统一提供）；本页只保留「哪个设备的资产」这一个状态。
-const assetShow = ref(false)
-const assetDeviceId = ref('')
-
-/** 打开某设备的资产表单：已登记则回填，未登记（接口返回空/失败）按新增处理。
- *  资产面板同样占用第三栏，与点位续接表单互斥：先按同一口径确认未保存修改。 */
-function openAsset(row: DeviceRow) {
-  void afterFollowup(() => {
-    assetDeviceId.value = row.id
-    assetShow.value = true
-  })
-}
-
 // 表格统一走 DataTable（A4）：行数据带扩展字段，故按 DeviceRow 视图使用
 // 注入 last_good_ts 供「最后成功采集」列展示与排序；无数据时为 undefined（排序沉底）
 const deviceRows = computed<DeviceRow[]>(() =>
@@ -301,8 +267,10 @@ const deviceRowClass = (row: DeviceRow) => rowClass({ row })
 // ===== 最后成功采集时间（区分「设备坏了」与「值一直不变」）=====
 // 数据来自 /api/devices/backoff 的 PointBackoff.last_good_ts（毫秒，0=从未成功）。
 // 聚合口径（含空 device_id 的前缀反解）统一在 usePointBackoff，避免本页另写一套。
-const { points: backoffList, load: loadBackoff } = usePointBackoff()
-onMounted(loadBackoff)
+const { points: backoffList, error: backoffError, load: loadBackoff } = usePointBackoff()
+// 首屏只由 loadDevices 写入列表触发一次刷退避（watch 在下方）：
+// 原实现 onMounted + watch 会在首屏各打一遍 /api/devices/backoff。
+// 列表加载失败时表格本身已有错误态，证据列无行可展示，不需要再补一次请求。
 // 设备列表刷新时同步刷新退避数据（新增/删除设备后 last_good_ts 映射会变）
 watch(devices, loadBackoff)
 
@@ -318,12 +286,17 @@ const lastGoodByDeviceMap = computed<Record<string, number>>(() =>
 // 还要给出支撑判断的原始证据：最近一帧报文的 hex 与失败原因。
 // 数据源都是后端已有接口：/api/devices/backoff（统计）+ 抓包缓冲（原始帧）。
 const packets = ref<Packet[]>([])
+// 抓包接口失败要显式留痕：证据列显示「读取失败」而不是「—」，
+// 否则现场会把「接口/权限故障」误读成「设备没有报文证据」。
+const packetError = ref('')
 async function loadPackets() {
   try {
     packets.value = await getPackets(200)
-  } catch { /* 抓包接口不可用：证据列显示「—」，不影响主流程 */ }
+    packetError.value = ''
+  } catch (e) {
+    packetError.value = extractErrorMessage(e, '抓包缓冲读取失败')
+  }
 }
-onMounted(loadPackets)
 
 // S7: 承接「设备模板」页「用此模板新建设备」的跳转（/devices?action=create&template=xxx）。
 // 打开新增弹窗并把模板预选好，让按钮真正把用户带到下一步，而不是只弹一条提示。
@@ -369,6 +342,21 @@ function openDeviceFromDeepLink(): void {
 
 // 设备列表刷新时同步刷新抓包缓冲：新增/删除设备后归属关系会变
 watch(devices, loadPackets)
+
+/**
+ * 证据数据源的失败原因（退避 / 抓包）。
+ *
+ * 这两条流都是「静默降级」的旁路数据，失败时列里只能显示占位符；
+ * 汇成一条提示并给出重试，才能区分「接口坏了」与「设备确实没有证据」。
+ */
+const evidenceLoadErrors = computed(() =>
+  [backoffError.value, packetError.value].filter((e): e is string => !!e),
+)
+
+function retryEvidence(): void {
+  if (backoffError.value) void loadBackoff()
+  if (packetError.value) void loadPackets()
+}
 
 /** 设备 → 证据（最后成功时间 + 连续失败数 + 最近原始帧 hex） */
 const evidenceByDevice = computed<Record<string, DeviceEvidence>>(() =>
@@ -559,8 +547,9 @@ const deviceColumns = createDeviceColumns({
   get backoffQuality() { return backoffQuality.value },
   get evidenceByDevice() { return evidenceByDevice.value },
   get onlineStateByDevice() { return onlineStateByDevice.value },
+  get backoffError() { return backoffError.value },
+  get packetError() { return packetError.value },
   saveDeviceField: (row, patch) => saveDeviceField(row, patch),
-  openAsset,
   editDevice: (row) => openEditDevice(row),
   removeDevice: (row) => removeDevice(row),
   // 带上总线：与点位读写/诊断共用同一套对象会话（?bus=&device=）

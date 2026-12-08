@@ -12,8 +12,6 @@ import {
   listBusLoads,
   getBusLoad,
   refreshBusLoads,
-  listModbusErrors,
-  listCommonIssues,
   getStatsReport,
   diagnosePoint,
   getGatewayDiag,
@@ -21,18 +19,14 @@ import {
 } from './raw'
 import {
   toBusLoadView,
-  toModbusErrorView,
-  toCommonIssueView,
   toStatsReportView,
   toDiagResultView,
   toGatewayDiagView,
 } from './convert'
 import type {
   BusLoadView,
-  CommonIssueView,
   DiagResultView,
   GatewayDiagView,
-  ModbusErrorView,
   StatsReportView,
 } from './types'
 import { formatDateTime } from '@/utils/time/datetime'
@@ -53,14 +47,6 @@ export function getBusLoadView(bus: string): Promise<BusLoadView> {
 
 export function refreshBusLoadsView(): Promise<BusLoadView[]> {
   return refreshBusLoads().then((arr) => arr.map(toBusLoadView))
-}
-
-export function listModbusErrorsView(): Promise<ModbusErrorView[]> {
-  return listModbusErrors().then((arr) => arr.map(toModbusErrorView))
-}
-
-export function listCommonIssuesView(): Promise<CommonIssueView[]> {
-  return listCommonIssues().then((arr) => arr.map(toCommonIssueView))
 }
 
 export function getStatsReportView(period: StatsPeriod = 'day'): Promise<StatsReportView> {

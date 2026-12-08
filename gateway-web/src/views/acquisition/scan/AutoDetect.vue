@@ -99,7 +99,7 @@ function gotoCommParams() {
   router.push(
     withObjectSession(
       coreLocation(ROUTE_NAMES.config, TABS.runtimeConfig, {
-        [QUERY_KEYS.section]: 'comm-params',
+        [QUERY_KEYS.sub]: 'comm-params',
       }),
       { bus: selectedBus.value, device: deviceId.value },
     ),

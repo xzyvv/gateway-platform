@@ -9,6 +9,8 @@ import {
   TABS,
   busConfigSectionLink,
   connectionTestLink,
+  historyBoardLink,
+  realtimeLink,
   coreLocation,
   debugWizardLink,
   deviceBatchImportLink,
@@ -26,6 +28,7 @@ import {
   statsReportLink,
   testerLink,
   uplinkTesterLink,
+  webhookConfigSectionLink,
   withObjectSession,
 } from './links'
 
@@ -108,15 +111,28 @@ describe('核心链接构造器', () => {
       path: '/devices',
       query: { tab: TABS.quickSetup, onb_bus: 'COM3', onb_slave: '7' },
     })
-    // 工作台「更多总线参数」落到运行参数的总线分节
+    // 「读取失败 → 核对总线参数」等只读场景仍指到运行参数的总线分节（页内定位统一用 sub）
     expect(resolveQuery(busConfigSectionLink())).toMatchObject({
       path: '/system/config',
-      query: { tab: TABS.runtimeConfig, section: 'buses' },
+      query: { tab: TABS.runtimeConfig, sub: 'buses' },
     })
-    // 工作台不再自带第二套 MQTT 表单：只给到运行参数 › MQTT 的直达入口
+    // N1：MQTT / Webhook 的参数与启用只有运行参数一处可写，通道转发只给深链
     expect(resolveQuery(mqttConfigSectionLink())).toMatchObject({
       path: '/system/config',
-      query: { tab: TABS.runtimeConfig, section: 'mqtt' },
+      query: { tab: TABS.runtimeConfig, sub: 'mqtt' },
+    })
+    expect(resolveQuery(webhookConfigSectionLink())).toMatchObject({
+      path: '/system/config',
+      query: { tab: TABS.runtimeConfig, sub: 'webhook' },
+    })
+    // 实时数据 ↔ 历史数据互链：两页都有趋势图，但数据源与生命周期不同
+    expect(resolveQuery(historyBoardLink())).toMatchObject({
+      path: '/data',
+      query: { tab: TABS.history },
+    })
+    expect(resolveQuery(realtimeLink())).toMatchObject({
+      path: '/overview',
+      query: { tab: TABS.overviewRealtime },
     })
     // 建议设备名同样走一次性键，不占用会话键
     expect(resolveQuery(onboardingLink({ bus: 'COM3', slaveId: 7, name: 'COM3_slave_7' })).query).toMatchObject({

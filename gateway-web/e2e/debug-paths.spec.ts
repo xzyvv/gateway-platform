@@ -57,7 +57,7 @@ test('协议调试台：能力位不支持时禁用从站扫描，切到 Modbus 
   )
 
   await loginViaForm(page)
-  await page.goto('/acquisition/console?tab=slave-scan')
+  await page.goto('/ops?tab=connection-test&sub=slave-scan')
 
   // 默认选中第一条总线（iec104）：入口必须禁用并说明「不适用」
   const scanButton = page.getByRole('button', { name: '扫描', exact: true })

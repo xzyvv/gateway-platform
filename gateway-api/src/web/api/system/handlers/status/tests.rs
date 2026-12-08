@@ -9,6 +9,7 @@ use super::*;
 fn bus(name: &str, total: usize, online: usize, reads: u64, rate: Option<f64>) -> BusHealth {
     BusHealth {
         bus: name.to_string(),
+        port_name: name.to_string(),
         protocol: "modbus".to_string(),
         total_devices: total,
         online_devices: online,
@@ -135,6 +136,67 @@ fn empty_bus_does_not_report_offline() {
         dead_letter_available: true,
     };
     assert!(!codes(&input).contains(&"BUS_ALL_OFFLINE".to_string()));
+}
+
+/// 总线级问题必须带 `bus`（= `port_name`）：前端处置入口靠它落到「该总线的设备清单」。
+///
+/// 取值必须是 `port_name` 而不是展示名 `bus`——网络总线填了 `tcp_addr` 时展示名是对端地址，
+/// 拿它去筛设备清单会一条都筛不出来。
+#[test]
+fn bus_problems_carry_port_name_for_deep_link() {
+    let mut b = bus("/dev/ttyS1", 3, 0, 50, Some(0.0));
+    // 展示名与标识不同的典型形态：网络总线填了对端地址
+    b.bus = "10.0.0.9:502".to_string();
+    b.port_name = "modbus_tcp_1".to_string();
+    let input = HealthProblemInput {
+        mqtt_configured: false,
+        mqtt_connected: false,
+        has_north_consumer: false,
+        max_queue_rows: 1_000_000,
+        queue_len: 0,
+        ota_state: "Idle",
+        buses: &[b],
+        disk_level: DiskLevel::Ok,
+        disk_free_pct: Some(50.0),
+        queue_evicted_rows: 0,
+        queue_evicted_undelivered_rows: 0,
+        dead_letter_rows: 0,
+        dead_letter_available: true,
+    };
+    let probs = build_health_problems(&input);
+    let p = probs
+        .iter()
+        .find(|p| p["code"] == "BUS_ALL_OFFLINE")
+        .expect("problem 存在");
+    assert_eq!(p["bus"], "modbus_tcp_1");
+    // 展示名仍留在 message 里，现场看到的还是对端地址
+    assert!(p["message"].as_str().unwrap_or_default().contains("10.0.0.9:502"));
+}
+
+/// 非总线问题不得凭空多出 `bus` 字段（前端只按 code 决定入口，多给字段会误导）。
+#[test]
+fn non_bus_problems_have_no_bus_field() {
+    let input = HealthProblemInput {
+        mqtt_configured: true,
+        mqtt_connected: false,
+        has_north_consumer: true,
+        max_queue_rows: 1_000_000,
+        queue_len: 0,
+        ota_state: "Idle",
+        buses: &[],
+        disk_level: DiskLevel::Ok,
+        disk_free_pct: Some(50.0),
+        queue_evicted_rows: 0,
+        queue_evicted_undelivered_rows: 0,
+        dead_letter_rows: 0,
+        dead_letter_available: true,
+    };
+    let probs = build_health_problems(&input);
+    let p = probs
+        .iter()
+        .find(|p| p["code"] == "MQTT_DISCONNECTED")
+        .expect("problem 存在");
+    assert!(p.get("bus").is_none());
 }
 
 /// P0-1 回归：同一队列长度（直连调试的 14.9 万条）在有无北向消费者时

@@ -347,8 +347,8 @@ describe('Layout — 连通性横幅', () => {
     for (const w of wrappers.splice(0)) w.unmount()
   })
 
-  it('断连续传页过滤掉「队列积压」重复强调；仍有其它异常时保留横幅', async () => {
-    const { wrapper } = await mountLayout('/ops?tab=bus-load&sub=data-buffering')
+  it('上行状态页（含断连续传）过滤掉「队列积压」重复强调；仍有其它异常时保留横幅', async () => {
+    const { wrapper } = await mountLayout('/uplink?tab=north-status')
     clock().gatewayDegraded.value = true
     clock().degradedComponents.value = ['MQTT 客户端：不可用', '采集队列：队列积压']
     await nextTick()
@@ -360,7 +360,7 @@ describe('Layout — 连通性横幅', () => {
   })
 
   it('只有队列积压一项时整条横幅隐藏，不在同页报两遍', async () => {
-    const { wrapper } = await mountLayout('/ops?tab=bus-load&sub=data-buffering')
+    const { wrapper } = await mountLayout('/uplink?tab=north-status')
     clock().gatewayDegraded.value = true
     clock().degradedComponents.value = ['采集队列：队列积压']
     await nextTick()

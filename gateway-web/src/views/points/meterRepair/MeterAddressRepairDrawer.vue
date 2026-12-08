@@ -1,9 +1,10 @@
 <template>
-  <el-drawer
-    v-model="visible"
-    title="表计地址误存扫描与修复"
-    :size="DRAWER_SIZE_LG"
-    destroy-on-close
+  <!-- R10：内嵌到「批量」面板时去掉抽屉外壳（embedded），由宿主统一提供外壳与关闭 -->
+  <component
+    :is="embedded ? 'div' : ElDrawer"
+    :model-value="visible"
+    v-bind="embedded ? { class: 'repair-embed' } : drawerProps"
+    @update:model-value="visible = $event"
   >
     <el-alert
       type="info"
@@ -149,7 +150,7 @@
       </p>
     </template>
 
-    <template #footer>
+    <template v-if="!embedded" #footer>
       <div class="repair-footer">
         <span>修复只针对勾选的“可勾选修复”行，删除与新增操作不在此抽屉提供。</span>
         <el-button @click="visible = false">关闭</el-button>
@@ -214,11 +215,12 @@
         </div>
       </template>
     </el-dialog>
-  </el-drawer>
+  </component>
 </template>
 
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { ElDrawer } from 'element-plus'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { batchEditPoints, exportPoints, getPointAddressIndex, type PointAddressEntry } from '@/api/acquisition/points'
 import { listDevices } from '@/api/acquisition/devices'
@@ -241,6 +243,8 @@ import MeterRepairPreviewTable from './MeterRepairPreviewTable.vue'
 
 const props = withDefaults(defineProps<{
   modelValue: boolean
+  /** R10：内嵌到「批量」面板时去掉抽屉外壳，宿主统一提供外壳与关闭 */
+  embedded?: boolean
   /** 当前已加载设备；全量扫描时会与 GET /api/config 的设备合并。 */
   devices?: DeviceConfig[]
   /** 导出失败时的降级范围，必须在界面明确标注。 */
@@ -257,6 +261,13 @@ const emit = defineEmits<{
 }>()
 
 const visible = useDialogVisible(props, emit)
+
+/** 非内嵌时的抽屉外壳属性；内嵌时整组不传 */
+const drawerProps = {
+  title: '表计地址误存扫描与修复',
+  size: DRAWER_SIZE_LG,
+  destroyOnClose: true,
+}
 const loading = ref(false)
 const error = ref('')
 const result = ref<MeterRepairScanResult | null>(null)

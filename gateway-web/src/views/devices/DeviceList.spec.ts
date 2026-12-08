@@ -81,7 +81,7 @@ vi.mock('@/utils/ui/nextStepNotification', () => ({
 }))
 
 // 检查器依赖 HubShell 的挂载节点：单测里用等价壳渲染标题与插槽
-vi.mock('@/views/layout/SideInspector.vue', () => ({
+vi.mock('@/components/SideInspector.vue', () => ({
   default: {
     name: 'SideInspector',
     props: { title: { type: String, required: true }, subtitle: { type: String, default: '' } },

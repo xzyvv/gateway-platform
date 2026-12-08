@@ -21,6 +21,13 @@ import type { BatchDeleteResult, InlinePatch, PointFailure, PointRowView, Points
 export function createPointCrud(state: PointsState, loadPoints: () => Promise<void>) {
   const { selection } = state
 
+  /**
+   * 软删除撤销窗口：与设备侧 useDevices/crud.ts 保持一致。
+   * 确认框的 undoSeconds 与通知的 duration 必须同源，否则会出现
+   * 「确认框说不可恢复、删除后又能撤销」的自相矛盾文案。
+   */
+  const UNDO_WINDOW_MS = 8000
+
   /** 剔除仅供表格展示的字段，避免把 _source/_deviceName 当作配置提交。 */
   function pointPayload(row: PointRowView): PointConfig {
     const payload = { ...row }
@@ -30,7 +37,7 @@ export function createPointCrud(state: PointsState, loadPoints: () => Promise<vo
   }
 
   async function removePoint(row: PointRowView) {
-    if (!(await confirmDelete(row.id))) return
+    if (!(await confirmDelete(row.id, { undoSeconds: UNDO_WINDOW_MS / 1000 }))) return
     if (state.isUnmounted()) return
     try {
       await deletePoint(row.id)
@@ -39,7 +46,7 @@ export function createPointCrud(state: PointsState, loadPoints: () => Promise<vo
       // 软删除：成功后给 8 秒可撤销窗口，点击「撤销」直接走恢复接口
       const notice = ElNotification({
         type: 'success',
-        duration: 8000,
+        duration: UNDO_WINDOW_MS,
         title: `已删除点位 ${row.id}`,
         message: h('div', { style: 'display:flex;align-items:center;gap:8px;font-size: 0.75rem' }, [
           h('span', { style: 'color:var(--text-secondary)' }, '可在「已删除点位」中恢复'),
@@ -121,7 +128,7 @@ export function createPointCrud(state: PointsState, loadPoints: () => Promise<vo
 
   async function batchDelete(): Promise<BatchDeleteResult | undefined> {
     if (selection.value.length === 0) return
-    if (!(await confirmDelete(`选中的 ${selection.value.length} 个点位`, { title: '批量删除' }))) return
+    if (!(await confirmDelete(`选中的 ${selection.value.length} 个点位`, { title: '批量删除', undoSeconds: UNDO_WINDOW_MS / 1000 }))) return
     if (state.isUnmounted()) return
     let deleted = 0
     // 记录删除成功的 id：批量撤销只恢复真正删掉的点位
@@ -148,7 +155,7 @@ export function createPointCrud(state: PointsState, loadPoints: () => Promise<vo
       // 软删除：8 秒内可「全部撤销」，内部并发（上限 8）逐条恢复
       const notice = ElNotification({
         type: 'success',
-        duration: 8000,
+        duration: UNDO_WINDOW_MS,
         title: `已删除 ${deleted} 个点位`,
         message: h('div', { style: 'display:flex;align-items:center;gap:8px;font-size: 0.75rem' }, [
           h('span', { style: 'color:var(--text-secondary)' }, '可在「已删除点位」中恢复'),

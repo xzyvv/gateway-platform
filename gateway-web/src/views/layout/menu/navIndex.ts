@@ -21,16 +21,16 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-realtime', title: '实时数据', icon: DataLine, target: '/overview?tab=realtime' },
   // alias 覆盖 Hub 内页签的实际标签：「设备清单」/「点位清单」/「网关信息」/「实时日志」，
   // 否则用户按页签上看到的文字搜索会搜不到（搜索只匹配 title/subtitle/alias）。
-  // A7：原「资产台账」页签已并入设备行（行内「资产」按钮），旧叫法登记为别名
-  { id: 'nav-devices', title: '设备管理', alias: '设备清单 资产台账', icon: Cpu, target: '/devices?tab=devices' },
+  // 「资产台账」与「设备健康评分」已下线（批次 D4），旧叫法不再登记别名
+  { id: 'nav-devices', title: '设备管理', alias: '设备清单 设备运维', icon: Cpu, target: '/devices?tab=devices' },
   { id: 'nav-quick-setup', title: '快速接入', alias: '部署向导 首次接入 接入工作台', subtitle: '总线、设备、点位连续接入并读取验证', icon: MagicStick, target: '/devices?tab=quick-setup' },
   { id: 'nav-points', title: '点位管理', alias: '点位清单', icon: Connection, target: '/points?tab=points' },
   // B5：同址重复清理——「运行参数」就是配置管理 Hub 的首个页签（Hub 无 tab 参数时默认落它），
   // 两条索引指向同一个 Hub 会让搜索命中两个近似入口。权威条目按页面名（= 路由 meta.title = 菜单 label）
   // 保留裸路径，页签名与「参数同步」等旧叫法全部降为别名，搜旧名仍落到同一入口。
   { id: 'nav-config-center', title: '配置管理', alias: '运行参数 参数同步 总线参数同步 超时重试同步', icon: Setting, target: '/system/config' },
-  // R6：原「采集调优」Hub 的唯一页签就是本分节，与「通信参数」同址，旧 Hub 名降为别名
-  { id: 'nav-comm-params', title: '通信参数', alias: '采集调优 通信优化', icon: Setting, target: '/system/config?tab=runtime-config&section=comm-params' },
+  // R6：原「采集调优」Hub 的唯一页签就是本分节，与「通信参数」同址，旧 Hub 名降为别名。
+  { id: 'nav-comm-params', title: '通信参数', alias: '采集调优 通信优化', icon: Setting, target: '/system/config?tab=runtime-config&sub=comm-params' },
   // 命名统一：菜单分组叫「数据流水」，页签叫「历史数据」，此处以「历史数据」为主名、
   // 「数据流水」为别名，两者都能搜到（此前只有 alias 方向，搜「数据流水」才命中）。
   { id: 'nav-history', title: '历史数据', alias: '数据流水', icon: Histogram, target: '/data?tab=history' },
@@ -43,7 +43,8 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-diagnostic-console', title: '诊断命令', icon: Tools, target: '/system?tab=scheduled-tasks&sub=diagnostic-console' },
   { id: 'nav-system', title: '系统设置', alias: '网关信息', icon: InfoFilled, target: '/system' },
   { id: 'nav-ota', title: '固件升级', alias: '固件与证书', icon: Upload, target: '/system?tab=ota' },
-  { id: 'nav-tester', title: '点位读写', alias: '读写测试 单点读写', icon: Operation, target: '/acquisition/console?tab=tester' },
+  // 与「采集诊断」的分工写进副标题：这里是主动读写 + 协议级链路探测，点位级「为什么读不到」在诊断页
+  { id: 'nav-tester', title: '点位读写', alias: '读写测试 单点读写', subtitle: '主动读当前值与写入；协议级链路探测在页内，点位级诊断在「运维监控 › 采集诊断」', icon: Operation, target: '/acquisition/console?tab=tester' },
   // 采集域只保留一个一级入口；协议调试台等旧名保留为搜索别名。
   { id: 'nav-protocol-console', title: '采集调试', alias: '协议调试台 协议工具 协议扫描 协议仿真', subtitle: '点位读写、扫描、报文与模拟一站式调试，先选顶部目标再选动作', icon: Tools, target: '/acquisition/console' },
   // C3：按协议与症状编排的引导式排查，面向新人与现场应急
@@ -55,7 +56,8 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-perf-monitor', title: '运维监控', alias: '性能监控', icon: TrendCharts, target: '/ops' },
   { id: 'nav-health-monitor', title: '健康诊断', alias: '健康检查 健康巡检', icon: FirstAidKit, target: '/ops?tab=gateway-diag' },
   // R6：原「链路诊断」Hub 的连接测试页签与本条同址，旧 Hub 名降为别名
-  { id: 'nav-connection-test', title: '连接测试', alias: '链路诊断 通信诊断 异常码速查', icon: FirstAidKit, target: '/ops?tab=connection-test' },
+  // R9：连接测试与原「采集调试 › 从站探测」合并为本页签的页内三段，页签名改为「连通与探测」
+  { id: 'nav-connection-test', title: '连通与探测', alias: '连接测试 链路诊断 通信诊断 从站探测', icon: FirstAidKit, target: '/ops?tab=connection-test' },
   { id: 'nav-scheduled-tasks', title: '计划任务', alias: '自动化 定时任务', icon: Timer, target: '/system?tab=scheduled-tasks' },
   { id: 'nav-device-templates', title: '设备模板', alias: '点位模板', icon: Collection, target: '/devices?tab=device-templates' },
   // 别名只保留「安全凭据」这一页签叫法；「证书签发」是下方 nav-certificates 的主名，
@@ -73,23 +75,22 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-register-scan', title: '寄存器扫描', icon: Search, target: '/acquisition/console?tab=register-scan' },
   { id: 'nav-config-versions', title: '版本历史', icon: Files, target: '/system/config?tab=config-versions' },
   { id: 'nav-device-groups', title: '设备分组', alias: '分组管理', icon: CollectionTag, target: '/devices?tab=devices&tool=device-groups' },
-  // R3：原「设备状态快照」页签并入健康评分页（作为「期望 vs 实测」子表），旧叫法登记为别名
-  { id: 'nav-health-score', title: '设备健康评分', alias: '设备运维 设备影子 设备状态快照 期望 vs 实测', icon: FirstAidKit, target: '/devices?tab=devices&sub=health-score' },
   { id: 'nav-bus-load', title: '运行观测', alias: '总线负载', icon: DataLine, target: '/ops?tab=bus-load' },
   { id: 'nav-formula-points', title: '虚拟点位', icon: Operation, target: '/points?tab=formula-points' },
-  { id: 'nav-task-diagnosis', title: '采集诊断', icon: FirstAidKit, target: '/ops?tab=task-diagnosis' },
+  { id: 'nav-task-diagnosis', title: '采集诊断', subtitle: '点位级诊断：定位这个点位为什么读不到 / 变慢，并给出处理建议', icon: FirstAidKit, target: '/ops?tab=task-diagnosis' },
   // Step 8：上行测试改为「上行配置」页签的工具栏抽屉，索引直接带到抽屉（?tool=）
   { id: 'nav-uplink-tester', title: '上行测试', icon: Promotion, target: '/uplink?tab=forward-config&tool=uplink-tester' },
   { id: 'nav-stats-report', title: '采集统计', icon: DataLine, target: '/ops?tab=bus-load&sub=stats-report' },
-  { id: 'nav-data-buffering', title: '断连续传', icon: Connection, target: '/ops?tab=bus-load&sub=data-buffering' },
-  // 两条索引都指向页内折叠区：section 选配置分节、sub 展开折叠块（useSectionOpen）
+  // 「断连续传」已并入上行状态同页（采集队列观测 + 队列处置）：不再单独登记索引，
+  // 改成上行状态的别名，避免同一地址登记两条入口让搜索命中两个功能。
+  // 上行配置页的页内折叠区：sub 展开折叠块（useSectionOpen）
   { id: 'nav-protocol-convert', title: '协议转换', alias: '值变换', icon: Switch, target: '/uplink?tab=forward-config&sub=protocol-convert' },
-  { id: 'nav-schedule-optimize', title: '调度优化', icon: Cpu, target: '/system/config?tab=runtime-config&section=comm-params&sub=schedule-optimize' },
   { id: 'nav-data-quality', title: '数据质量', alias: '质量概览 质量统计', icon: CircleCheck, target: '/data?tab=data-quality' },
   { id: 'nav-watchdog', title: '看门狗', icon: FirstAidKit, target: '/system?tab=scheduled-tasks&sub=watchdog' },
   { id: 'nav-data-compression', title: '数据压缩', icon: DataLine, target: '/data?tab=data-compression' },
   { id: 'nav-audit-log', title: '配置审计', icon: Document, target: '/system?tab=logs&sub=audit-log' },
   // R6：「点位工具」抽屉的默认工具就是点位克隆，与本条同址，旧叫法降为别名
+  // R10：克隆 / 查找替换 / 偏移已并入「批量」面板的对应分段，深链地址不变
   { id: 'nav-point-clone', title: '点位克隆', alias: '点位工具 地址工具 批量改点位', icon: Collection, target: '/points?tab=points&tool=point-clone' },
   { id: 'nav-packet', title: '报文调试', alias: '报文捕获 报文编辑 单步调试 帧解析', icon: Monitor, target: '/acquisition/console?tab=packet' },
   { id: 'nav-config-io', title: '导入导出', icon: Document, target: '/system/config?tab=config-io' },
@@ -98,8 +99,9 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-find-replace', title: '查找替换', icon: Search, target: '/points?tab=points&tool=find-replace' },
   { id: 'nav-addr-calculator', title: '地址换算', alias: '地址计算器', icon: Operation, target: '/points?tab=points&tool=addr-calculator' },
   // R6：「从站模拟」已降级为从站扫描页内的按需工具，与本条同址，旧叫法降为别名
-  { id: 'nav-slave-scan', title: '从站扫描', alias: '从站探测 从站模拟 模拟从站', icon: Search, target: '/acquisition/console?tab=slave-scan' },
-  { id: 'nav-auto-detect', title: '参数探测', icon: MagicStick, target: '/acquisition/console?tab=slave-scan&sub=auto-detect' },
+  // R9：从站扫描 / 参数探测并入「运维监控 › 连通与探测」页内分段
+  { id: 'nav-slave-scan', title: '从站扫描', alias: '从站模拟 模拟从站', icon: Search, target: '/ops?tab=connection-test&sub=slave-scan' },
+  { id: 'nav-auto-detect', title: '参数探测', icon: MagicStick, target: '/ops?tab=connection-test&sub=auto-detect' },
   // A5：原「帧解析」页签已并入报文编辑页的离线解析区，旧叫法登记为别名（见 nav-packet）
   { id: 'nav-gateway-diag', title: '自诊断', icon: Cpu, target: '/ops?tab=gateway-diag&sub=gateway-diag' },
   { id: 'nav-health-report', title: '健康报告', alias: '综合健康 处置问题', icon: FirstAidKit, target: '/ops?tab=gateway-diag&sub=health-report' },
@@ -113,13 +115,14 @@ const navIndex: NavIndexItem[] = [
   // 队列排障已贴到上行状态的积压区域；旧 /ops?tab=queue-triage 由路由守卫兼容迁移
   { id: 'nav-queue-triage', title: '队列排障', alias: '模拟消费者 模拟消费 队列兜底消费者 排空队列', icon: Cpu, target: '/uplink?tab=north-status&tool=queue-triage' },
   // R6：「上行透传会话」是上行状态页内的一块内容，与本条同址，旧叫法降为别名
-  { id: 'nav-north-status', title: '上行状态', alias: '上行服务状态 北向状态 北向服务状态 上行透传会话', icon: Connection, target: '/uplink?tab=north-status' },
+  { id: 'nav-north-status', title: '上行状态', alias: '上行服务状态 北向状态 北向服务状态 上行透传会话 断连续传 队列积压', icon: Connection, target: '/uplink?tab=north-status' },
   { id: 'nav-disk-health', title: '磁盘健康', icon: Coin, target: '/ops?tab=bus-load&sub=disk-health' },
   // 以下补齐「Hub 有页签但搜索不到」的缺口（各 Hub 的首个页签已由裸路径条目覆盖，
   // 无需单独登记；守护测试见 navTargets.spec.ts）
   { id: 'nav-point-trash', title: '已删除点位', icon: RefreshLeft, target: '/points?tab=points&sub=point-trash' },
   { id: 'nav-metrics-dashboard', title: '运行指标', icon: Monitor, target: '/ops?tab=bus-load&sub=metrics-dashboard' },
-  // 点位工具抽屉入口见上方 nav-point-clone（默认工具即点位克隆，同址已合并）。
+  // 原「点位工具」抽屉入口见上方 nav-point-clone / nav-find-replace / nav-address-offset：
+  // R10 后三者都落在「批量」面板的对应分段，独立抽屉只剩地址换算（nav-addr-calculator）。
   // 批量命令 / 设备批量导入已接入真实 API，回归「设备管理」Hub
   { id: 'nav-devices-batch-command', title: '批量命令', icon: Operation, target: '/acquisition/console?tab=tester&sub=batch-command' },
   // 设备/点位批量导入已合并为同一页（页签「批量导入」），旧叫法保留为别名避免老习惯搜不到

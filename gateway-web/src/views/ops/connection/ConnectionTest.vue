@@ -39,15 +39,6 @@
       @test-all="testAllChannels"
     />
 
-    <!-- A6：异常码速查并入连接测试。测试失败时现场最需要「这个码是什么意思、怎么处理」，
-         原独立页签会把这一步拆成两次跳转；这里折成可展开的参考区，同一屏对照 -->
-    <el-card shadow="never" class="ct-error-card">
-      <el-collapse v-model="errorPanels">
-        <el-collapse-item name="errors" title="异常码速查：测试失败时对照码表看含义、原因与处理建议">
-          <ModbusError />
-        </el-collapse-item>
-      </el-collapse>
-    </el-card>
   </div>
 </template>
 
@@ -79,7 +70,6 @@ import { debugWizardLink } from '@/router/links'
 import DeviceTestForm from './components/DeviceTestForm.vue'
 import ChannelTestForm from './components/ChannelTestForm.vue'
 import TestSummaryPanel from './components/TestSummaryPanel.vue'
-import ModbusError from '../bus/ModbusError.vue'
 import type { DeviceRow, ChannelRow, TestSummary } from './components/types'
 import { extractErrorMessage } from '@/utils/error/errorHandler'
 import { pointReadFailureText, pointReadSuccessText, toPointReadView } from '@/utils/device/pointReadResult'
@@ -92,8 +82,6 @@ const testing = ref(false)
 const testingDevices = ref(false)
 const testingChannels = ref(false)
 const uplinkTemplate = ref<UplinkConfig | null>(null)
-/** 异常码参考区默认收起，避免一屏塞进整张码表；点标题展开 */
-const errorPanels = ref<string[]>([])
 
 const router = useRouter()
 

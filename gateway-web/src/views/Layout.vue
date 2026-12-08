@@ -42,7 +42,6 @@
             :unreachable="gatewayUnreachable"
             :degraded="bannerDegraded"
             :components="bannerComponents"
-            :queue-len="queueLen"
             :stale-seconds="staleSeconds"
             :fail-streak="failStreak"
             :retrying="connectivityRetrying"
@@ -184,16 +183,17 @@ const sw = useGatewaySwitcher()
 // 模板直接绑定的响应式状态需解构到顶层：普通对象上的 Ref 属性在模板中不会自动解包
 const { showScanDialog, isScanning, scanResults, isSwitchingGateway } = sw
 // 连通性横幅同理（clock 是普通对象，嵌套 Ref 不会在模板自动解包）
-const { gatewayUnreachable, gatewayDegraded, degradedComponents, staleSeconds, failStreak, queueLen } = clock
+// queueLen 不再传给横幅：采集队列长度的数值只在「断连续传」页给，横幅只留结论与深链
+const { gatewayUnreachable, gatewayDegraded, degradedComponents, staleSeconds, failStreak } = clock
 
 /**
- * 告警降扰：断连续传页（/ops?tab=bus-load&sub=data-buffering）本身就是看队列积压的页面，
+ * 告警降扰：上行状态页（/uplink?tab=north-status）本身就含「断连续传」的队列积压观测，
  * 顶部横幅再报一次「队列积压」属于同页重复强调——过滤掉该项；
  * 若过滤后没有其他异常组件，整条横幅不再显示。
  * 老后端无 components 明细时（空数组）保持原逻辑，不误隐藏。
  */
 const isBufferingTab = computed(
-  () => route.path === '/ops' && route.query.tab === 'bus-load' && route.query.sub === 'data-buffering',
+  () => route.path === '/uplink' && route.query.tab === 'north-status',
 )
 const bannerComponents = computed(() =>
   isBufferingTab.value

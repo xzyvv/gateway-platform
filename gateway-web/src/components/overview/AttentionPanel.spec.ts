@@ -25,6 +25,8 @@ vi.mock('vue-router', () => ({
 function sig(patch: Partial<HealthSignal> = {}): HealthSignal {
   return {
     id: 'cpu-high',
+    level: 'warning',
+    code: 'CPU_HIGH',
     severity: 'warning',
     title: 'CPU 占用 65.0%',
     detail: '已超过 60% 预警线。',
@@ -74,16 +76,33 @@ describe('AttentionPanel', () => {
     const wrapper = mount(AttentionPanel, {
       props: {
         signals: [
-          sig({ id: 'a', severity: 'error' }),
-          sig({ id: 'b', severity: 'error' }),
-          sig({ id: 'c', severity: 'warning' }),
+          sig({ id: 'a', level: 'critical', severity: 'error' }),
+          sig({ id: 'b', level: 'critical', severity: 'error' }),
+          sig({ id: 'c', level: 'warning', severity: 'warning' }),
         ],
       },
     })
 
     expect(wrapper.get('.sev-badge').text()).toContain('2 项异常')
-    expect(wrapper.findAll('.attention-item.sev-error')).toHaveLength(2)
+    expect(wrapper.findAll('.attention-item.sev-critical')).toHaveLength(2)
     expect(wrapper.findAll('.attention-item.sev-warning')).toHaveLength(1)
+  })
+
+  it('分级与问题码跟「健康报告」页同一口径（三档 + code）', () => {
+    const wrapper = mount(AttentionPanel, {
+      props: {
+        signals: [
+          sig({ id: 'a', level: 'critical', severity: 'error', code: 'QUEUE_BACKPRESSURE' }),
+          sig({ id: 'b', level: 'info', severity: 'warning', code: 'OTA_IN_PROGRESS' }),
+        ],
+      },
+    })
+
+    // 三档文案来自 utils/healthStatus 的 problemLevelMeta，不再是自造的两档「异常 / 提醒」
+    expect(wrapper.text()).toContain('严重')
+    expect(wrapper.text()).toContain('提示')
+    expect(wrapper.text()).toContain('QUEUE_BACKPRESSURE')
+    expect(wrapper.findAll('.attention-item.sev-info')).toHaveLength(1)
   })
 
   it('只有 warning 时徽标改报提醒数', () => {

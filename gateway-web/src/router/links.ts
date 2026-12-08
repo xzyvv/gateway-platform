@@ -20,9 +20,12 @@ export const ROUTE_NAMES = {
 
 export const QUERY_KEYS = {
   tab: 'tab',
+  /**
+   * 页内定位参数：全站唯一一种。Hub 主页签用 tab，页内分段 / 区块一律用 sub；
+   * 旧 ?section=（运行参数分节）由路由守卫归一化成 sub，新链接不再生成。
+   */
   sub: 'sub',
   tool: 'tool',
-  section: 'section',
   action: 'action',
   /**
    * 审计日志的动作筛选键：与深链动作 `action` 拆开，否则在审计页选个筛选
@@ -53,46 +56,138 @@ export const QUERY_KEYS = {
   level: 'level',
 } as const
 
+/**
+ * Hub 主页签（`?tab=`）全量取值：9 个 Hub 共 30 个页签，一个不漏。
+ *
+ * 与各 Hub 组件 `tabs[].name` 的一致性由 linkConstants.spec.ts 双向守护：
+ * 组件里新增页签而这里漏登记（或这里写了组件里没有的幽灵值）都会让门禁失败。
+ * 两个 Hub 各有一个 `overview` 页签（概览 › 运行总览 / 系统 › 网关信息），
+ * 因此拆成 overview 与 systemOverview 两个键，避免按值反查时混淆。
+ */
 export const TABS = {
+  // ── 概览 /overview ──
+  overview: 'overview',
+  /** 概览 › 实时数据；与 SUB_TABS.realtimeLogs 同值不同键，命名上区分开避免混用 */
+  overviewRealtime: 'realtime',
+  // ── 设备 /devices ──
   devices: 'devices',
+  quickSetup: 'quick-setup',
+  deviceTemplates: 'device-templates',
   batchImport: 'batch-import',
+  // ── 点位 /points ──
   points: 'points',
-  history: 'history',
-  dataQuality: 'data-quality',
-  packetCapture: 'packet-capture',
-  /** 报文页签（捕获 / 编辑 / 单步三段合并后的页签名） */
-  packet: 'packet',
+  formulaPoints: 'formula-points',
+  // ── 采集调试 /acquisition/console ──
   /** 采集调试台的日常闭环页签：选设备与点位 → 读写 → 看原始报文 */
   tester: 'tester',
   debugWizard: 'debug-wizard',
-  taskDiagnosis: 'task-diagnosis',
-  /** 运维 › 连接测试：逐设备采集链路 / 上行通道连通性的执行页 */
-  connectionTest: 'connection-test',
-  busLoad: 'bus-load',
-  gatewayDiag: 'gateway-diag',
+  registerScan: 'register-scan',
+  /** 报文页签（捕获 / 编辑 / 单步三段合并后的页签名） */
+  packet: 'packet',
+  // ── 数据 /data ──
+  history: 'history',
+  dataCompression: 'data-compression',
+  dataQuality: 'data-quality',
+  // ── 配置管理 /system/config ──
+  runtimeConfig: 'runtime-config',
+  configVersions: 'config-versions',
+  configIo: 'config-io',
+  // ── 系统 /system ──
+  /** 系统 › 网关信息；与 TABS.overview 同值不同键 */
+  systemOverview: 'overview',
+  scheduledTasks: 'scheduled-tasks',
+  ota: 'ota',
   logs: 'logs',
+  apiKeys: 'api-keys',
+  peripherals: 'peripherals',
+  // ── 上行 /uplink ──
   forwardConfig: 'forward-config',
   northStatus: 'north-status',
-  runtimeConfig: 'runtime-config',
-  quickSetup: 'quick-setup',
+  // ── 运维 /ops ──
+  taskDiagnosis: 'task-diagnosis',
+  /** 运维 › 连通与探测：逐设备采集链路 / 上行通道连通性的执行页 */
+  connectionTest: 'connection-test',
+  gatewayDiag: 'gateway-diag',
+  busLoad: 'bus-load',
 } as const
 
+/**
+ * 页内分段与区块（`?sub=`）全量取值。
+ *
+ * 三类来源：SubTabPanel 分段（各 Board 的 `tabs[].name`）、页内区块
+ * （如 protocol-convert）、运行参数分节（useConfigActions 的 CONFIG_TABS）。
+ * 覆盖性由 linkConstants.spec.ts 守护。
+ */
 export const SUB_TABS = {
-  healthScore: 'health-score',
+  // ── 采集调试：点位读写 / 寄存器扫描 / 报文调试 ──
+  batchCommand: 'batch-command',
+  modbusMap: 'modbus-map',
+  packetCapture: 'packet-capture',
+  packetEditor: 'packet-editor',
+  stepDebug: 'step-debug',
+  // ── 点位：回收站 ──
+  pointTrash: 'point-trash',
+  // ── 运维：运行观测 / 健康诊断 / 连通与探测 ──
   statsReport: 'stats-report',
+  metricsDashboard: 'metrics-dashboard',
   diskHealth: 'disk-health',
   healthReport: 'health-report',
   configHealth: 'config-health',
-  protocolConvert: 'protocol-convert',
-  auditLog: 'audit-log',
+  /** 自诊断：分段名与宿主页签同名（/ops?tab=gateway-diag&sub=gateway-diag） */
+  gatewayDiag: 'gateway-diag',
+  /** 连通与探测页的默认分段（连接测试） */
+  linkTest: 'link-test',
+  slaveScan: 'slave-scan',
+  autoDetect: 'auto-detect',
+  // ── 系统：自动化 / 安全凭据 / 日志与审计 / 平台外设 ──
+  watchdog: 'watchdog',
+  diagnosticConsole: 'diagnostic-console',
+  certificates: 'certificates',
   /** 日志与审计页的三个分段；异常清单已收敛到该页 */
   attention: 'attention',
   realtimeLogs: 'realtime',
+  auditLog: 'audit-log',
+  cellularStatus: 'cellular-status',
+  gpioControl: 'gpio-control',
+  // ── 配置管理：导入导出 ──
+  fragmentImport: 'fragment-import',
+  // ── 设备：批量接入 ──
+  discoverWizard: 'discover-wizard',
+  // ── 上行：页内区块（useSectionOpen 展开，不是 SubTabPanel 分段） ──
+  protocolConvert: 'protocol-convert',
+  // ── 运行参数分节（与 useConfigActions 的 CONFIG_TABS 一一对应） ──
+  configBuses: 'buses',
+  configCommParams: 'comm-params',
+  configWeb: 'web',
+  configMqtt: 'mqtt',
+  configNtp: 'ntp',
+  configTelemetry: 'telemetry',
+  configQueue: 'queue',
+  configWebhook: 'webhook',
+  configOpcua: 'opcua',
+  configModbusServer: 'modbus-server',
+  configModbusPassthrough: 'modbus-passthrough',
+  configRaw: 'raw',
 } as const
 
+/**
+ * 页内工具抽屉（`?tool=`）全量取值。
+ *
+ * 工具不是 Hub 主页签，无法从 tabs 声明自动提取，因此这里与
+ * navTargets.spec.ts 的 toolNamesByBase 白名单保持一致。
+ */
 export const TOOLS = {
+  /** 上行配置页签的抽屉 */
   uplinkTester: 'uplink-tester',
+  /** 上行状态页的抽屉 */
   queueTriage: 'queue-triage',
+  /** 设备清单的抽屉 */
+  deviceGroups: 'device-groups',
+  /** 点位清单批量面板的各分段：?tool= 直接落到对应分段 */
+  pointClone: 'point-clone',
+  findReplace: 'find-replace',
+  addrCalculator: 'addr-calculator',
+  addressOffset: 'address-offset',
 } as const
 
 export const ACTIONS = {
@@ -131,9 +226,17 @@ function appendQuery(target: LocationQueryRaw, extra: LinkExtraQuery): void {
   }
 }
 
+/**
+ * 路由名取值类型：只接受 ROUTE_NAMES 里的名字。
+ *
+ * 之前是 `string`，拼错路由名要等运行时 404 或元测试才发现；收窄成联合类型后
+ * 编译期就能拦住（站内字符串路径仍可用于搜索索引与重定向等动态场景）。
+ */
+export type RouteName = (typeof ROUTE_NAMES)[keyof typeof ROUTE_NAMES]
+
 /** 构造命名路由链接；空 tab 不写入，额外参数可覆盖默认 tab。 */
 export function coreLocation(
-  name: string,
+  name: RouteName,
   tab?: string,
   extra: LinkExtraQuery = {},
 ): RouteLocationRaw {
@@ -213,6 +316,26 @@ export function historyLink(
   }), session)
 }
 
+/**
+ * 数据 › 历史数据（不带点位）。
+ *
+ * 「实时数据」页的趋势图是 WebSocket 帧在前端内存里的滚动窗口（刷新即丢），
+ * 需要可留存、可复现的完整趋势时用它跳到历史数据页再选点位。
+ */
+export function historyBoardLink(): RouteLocationRaw {
+  return coreLocation(ROUTE_NAMES.data, TABS.history)
+}
+
+/**
+ * 概览 › 实时数据。
+ *
+ * 历史数据页给出「看实时值」的回跳：历史页给的是落盘数据，现场要看「现在还在不在跳」
+ * 必须回实时页，两页互链避免用户自己在两个 Hub 之间找。
+ */
+export function realtimeLink(session: ObjectSessionQuery = {}): RouteLocationRaw {
+  return withObjectSession(coreLocation(ROUTE_NAMES.overview, TABS.overviewRealtime), session)
+}
+
 export function diagnosisLink(session: ObjectSessionQuery = {}): RouteLocationRaw {
   return withObjectSession(
     coreLocation(ROUTE_NAMES.ops, TABS.taskDiagnosis),
@@ -222,7 +345,7 @@ export function diagnosisLink(session: ObjectSessionQuery = {}): RouteLocationRa
 
 export function packetCaptureLink(session: ObjectSessionQuery = {}): RouteLocationRaw {
   // FE-13：捕获是「报文调试」页签内的分段（?tab=packet&sub=packet-capture）
-  const base = coreLocation(ROUTE_NAMES.console, TABS.packet, { [QUERY_KEYS.sub]: TABS.packetCapture })
+  const base = coreLocation(ROUTE_NAMES.console, TABS.packet, { [QUERY_KEYS.sub]: SUB_TABS.packetCapture })
   // 抓包页按总线/设备过滤现场帧：筛选键与设备清单一致用 f 前缀
   return withObjectSession(
     withPageFilters(base, { bus: session.bus, device: session.device }),
@@ -246,6 +369,21 @@ export function debugWizardLink(session: ObjectSessionQuery = {}): RouteLocation
 export function connectionTestLink(session: ObjectSessionQuery = {}): RouteLocationRaw {
   return withObjectSession(
     coreLocation(ROUTE_NAMES.ops, TABS.connectionTest),
+    session,
+  )
+}
+
+/**
+ * 运维 › 连通与探测 › 从站扫描：找出总线上未知的从站地址。
+ *
+ * 从站扫描与参数探测原是「采集调试 › 从站探测」页签的两段，R9 起与连接测试合并为
+ * 同一页的分段；调试向导里的「地址对不对」一类检查统一跳到这里执行。
+ */
+export function slaveScanLink(session: ObjectSessionQuery = {}): RouteLocationRaw {
+  return withObjectSession(
+    coreLocation(ROUTE_NAMES.ops, TABS.connectionTest, {
+      [QUERY_KEYS.sub]: SUB_TABS.slaveScan,
+    }),
     session,
   )
 }
@@ -313,26 +451,34 @@ export function healthReportLink(): RouteLocationRaw {
 }
 
 /**
- * 运行参数 › 总线分节。
+ * 运行参数 › 总线分节（只读展示）。
  *
- * 接入工作台就地新建的总线只填端口 / 波特率 / 协议，其余串口与网络参数按工业默认值补齐；
- * 超时 / 重试 / 重试间隔已在工作台就地可改，这里是「其余默认值项」的精调落点。
+ * 总线参数（波特率 / 帧格式 / 对端地址 / 协议变体 / 采集调优）的唯一可写入口是接入工作台
+ * 的总线段（就地保存并立即生效）；本页只保留总线身份（名称 / 协议）与删除。
+ * 仍需要指到这一页的只有「读取失败 → 核对总线参数」这类只读场景。
  */
 export function busConfigSectionLink(): RouteLocationRaw {
   return coreLocation(ROUTE_NAMES.config, TABS.runtimeConfig, {
-    [QUERY_KEYS.section]: 'buses',
+    [QUERY_KEYS.sub]: SUB_TABS.configBuses,
   })
 }
 
 /**
  * 运行参数 › MQTT 分节。
  *
- * 工作台不再自带第二套上行表单：MQTT 主通道统一在「运行参数 › MQTT」编辑
- * （与「上行配置」抽屉同一个 MqttConfigTab），这里只给一个直达入口。
+ * N1 起 MQTT / Webhook 的连接参数与启用开关只有这一处可写（草稿 + 后端校验 + 二次确认
+ * + 版本记录）；「上行 › 通道转发」只保留运行态与连通性测试，改参数一律深链到这里。
  */
 export function mqttConfigSectionLink(): RouteLocationRaw {
   return coreLocation(ROUTE_NAMES.config, TABS.runtimeConfig, {
-    [QUERY_KEYS.section]: 'mqtt',
+    [QUERY_KEYS.sub]: SUB_TABS.configMqtt,
+  })
+}
+
+/** 运行参数 › Webhook 分节：与 MQTT 同理，通道转发不再自带第二套可写表单。 */
+export function webhookConfigSectionLink(): RouteLocationRaw {
+  return coreLocation(ROUTE_NAMES.config, TABS.runtimeConfig, {
+    [QUERY_KEYS.sub]: SUB_TABS.configWebhook,
   })
 }
 
@@ -365,4 +511,28 @@ export function uplinkTesterLink(): RouteLocationRaw {
   return coreLocation(ROUTE_NAMES.uplink, TABS.forwardConfig, {
     [QUERY_KEYS.tool]: TOOLS.uplinkTester,
   })
+}
+
+// ── 通用页签入口：业务页面跳「某个页签看一眼」时用，避免手写路径字符串 ──────
+
+/** 运维 › 运行观测（总线负载 / 采集统计 / 运行指标 / 磁盘健康的宿主页签）。 */
+export function busLoadLink(): RouteLocationRaw {
+  return coreLocation(ROUTE_NAMES.ops, TABS.busLoad)
+}
+
+/** 运维 › 运行观测 › 运行指标：概览的「今日采集量」与「查看运行指标」直达这里。 */
+export function metricsDashboardLink(): RouteLocationRaw {
+  return coreLocation(ROUTE_NAMES.ops, TABS.busLoad, {
+    [QUERY_KEYS.sub]: SUB_TABS.metricsDashboard,
+  })
+}
+
+/** 上行转发 › 上行状态：采集队列积压与断连续传的权威页。 */
+export function northStatusLink(): RouteLocationRaw {
+  return coreLocation(ROUTE_NAMES.uplink, TABS.northStatus)
+}
+
+/** 系统设置 › 网关信息（该 Hub 的默认页签）。 */
+export function systemLink(): RouteLocationRaw {
+  return coreLocation(ROUTE_NAMES.system, TABS.systemOverview)
 }

@@ -15,7 +15,7 @@ import {
   type InspectorMode,
 } from './useInspector'
 import { globalGet } from '@/utils/storage/gatewayStorage'
-import SideInspector from '@/views/layout/SideInspector.vue'
+import SideInspector from '@/components/SideInspector.vue'
 
 /** 在组件 setup 里取 mode，模拟真实消费者的响应式作用域 */
 function probe(): ComputedRef<InspectorMode> {

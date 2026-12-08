@@ -15,13 +15,11 @@ const routerPush = vi.hoisted(() => vi.fn())
 const mocks = vi.hoisted(() => ({
   reportRef: null as { value: unknown } | null,
   refreshHealth: vi.fn(),
-  sections: null as { value: Array<{ key: string; visible: boolean }> } | null,
-  layoutToggle: vi.fn(),
-  layoutReset: vi.fn(),
   statusSnapshot: vi.fn(),
   version: vi.fn(),
   metrics: vi.fn(),
   parsePrometheus: vi.fn(),
+  parseDeviceOnline: vi.fn(),
   listDevices: vi.fn(),
   getConfig: vi.fn(),
   listTemplates: vi.fn(),
@@ -38,6 +36,7 @@ vi.mock('@/api/system/status', () => ({
   getVersion: mocks.version,
   getMetrics: mocks.metrics,
   parsePrometheusText: mocks.parsePrometheus,
+  parseDeviceOnlineMap: mocks.parseDeviceOnline,
 }))
 vi.mock('@/api/acquisition/devices', () => ({ listDevices: mocks.listDevices }))
 vi.mock('@/api/uplink/config', () => ({ getConfig: mocks.getConfig }))
@@ -60,21 +59,6 @@ vi.mock('@/composables/system/useHealthReport', async () => {
       report: mocks.reportRef,
       overallStatus: computed(() => 'ok'),
       refresh: mocks.refreshHealth,
-    }),
-  }
-})
-
-vi.mock('@/composables/dashboard/useDashboardLayout', async () => {
-  const { ref } = await import('vue')
-  mocks.sections = ref([
-    { key: 'metrics', label: '指标卡片', visible: true, order: 0 },
-    { key: 'trend', label: '健康趋势', visible: false, order: 1 },
-  ])
-  return {
-    useDashboardLayout: () => ({
-      sections: mocks.sections,
-      toggle: mocks.layoutToggle,
-      reset: mocks.layoutReset,
     }),
   }
 })
@@ -194,6 +178,23 @@ describe('useDashboardData — 状态流 / 辅助流', () => {
     expect(api.readSuccessRate.value).toBe(95)
     expect(api.loading.value).toBe(false)
     expect(api.lastUpdate.value).toBeInstanceOf(Date)
+  })
+
+  it('设备在线态复用 /api/metrics 的 gateway_device_online，不再读配置里不存在的字段', async () => {
+    // 指标响应是 Prometheus 文本：这里模拟已导出逐设备在线态
+    mocks.metrics.mockResolvedValue(
+      ['gateway_device_online{device="d1"} 1', 'gateway_device_online{device="d2"} 0'].join('\n'),
+    )
+    mocks.parsePrometheus.mockReturnValue({})
+    mocks.parseDeviceOnline.mockReturnValue({ d1: true, d2: false })
+
+    const api = mountApi()
+    await api.refresh()
+
+    expect(mocks.parseDeviceOnline).toHaveBeenCalledWith(
+      expect.stringContaining('gateway_device_online'),
+    )
+    expect(api.deviceOnline.value).toEqual({ d1: true, d2: false })
   })
 
   it('首次加载后才允许静默轮询：第二次 refresh 不再显示整页遮罩', async () => {
@@ -399,16 +400,11 @@ describe('useDashboardData — 健康派生与格式化', () => {
     expect(api.lastUpdateText.value).toMatch(/^\d{2}:\d{2}:\d{2}$/)
   })
 
-  it('布局可见性与跳转：不可见区块不再渲染，设备跳转带 id', () => {
+  it('设备跳转带 id', () => {
     const api = mountApi()
-
-    expect(api.isVisible('metrics')).toBe(true)
-    expect(api.isVisible('trend')).toBe(false)
-    expect(api.isVisible('unknown')).toBe(true)
 
     api.goDevice({ id: 'd9', name: '设备 9' } as never)
     expect(routerPush).toHaveBeenCalledWith({ path: '/devices', query: { id: 'd9' } })
-    expect(api.showLayout.value).toBe(false)
   })
 
   it('clearTrend 清空曲线并清空本地采样缓存', () => {

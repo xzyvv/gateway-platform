@@ -14,6 +14,9 @@ import { ArrowDown, Edit, FirstAidKit, Reading } from '@element-plus/icons-vue'
 import InlineEditCell from '@/components/InlineEditCell.vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn, protocolColumn } from '@/composables/core/commonColumns'
+import { QUALITY_LABEL } from '@/api/acquisition/dataQuality'
+import { qualityTagType } from '@/utils/ui/statusType'
+import type { PointBackoffView } from '@/composables/data/usePointBackoff'
 import type { InlinePatch, PointRowView } from '@/composables/devices/usePoints'
 
 export interface PointColumnActions {
@@ -27,6 +30,13 @@ export interface PointColumnActions {
   removePoint: (row: PointRowView) => void | Promise<void>
   /** 带设备/点位上下文跳到采集诊断 */
   diagnosePoint: (row: PointRowView) => void
+  /**
+   * 带总线/设备/点位跳到「点位读写」（采集调试台）。
+   *
+   * 配完点位的下一步就是读一次：原来只有设备行能进调试台且只带 bus+device，
+   * 点位行没有入口，现场只能自己记住设备名再去调试台重选一遍。
+   */
+  testerPoint: (row: PointRowView) => void
   /** 查看该点位的报文 / 历史 */
   packetPoint: (row: PointRowView) => void
   historyPoint: (row: PointRowView) => void
@@ -39,6 +49,13 @@ export interface PointColumnActions {
   toggleWritable: (row: PointRowView) => Promise<boolean>
   /** 行内编辑保存（名称 / 地址 / 从站地址） */
   savePointField: (row: PointRowView, patch: InlinePatch) => Promise<boolean>
+  /**
+   * 点位 → 采集退避快照（来自 /api/devices/backoff），按点位 ID 索引。
+   *
+   * 声明为 getter 语义：调用方传 `get x() { return computed.value }`，
+   * 列渲染时才求值——直接传快照会让质量列停在旧数据上。
+   */
+  readonly backoffByPoint: Record<string, PointBackoffView | undefined>
 }
 
 /**
@@ -55,8 +72,9 @@ function readonlyCell(v: string | number | null | undefined) {
 /** 点位清单列定义工厂 */
 export function createPointColumns(actions: PointColumnActions): ColumnDef<PointRowView>[] {
   const {
-    canWrite, readPoint, openEdit, removePoint, diagnosePoint,
+    canWrite, readPoint, openEdit, removePoint, diagnosePoint, testerPoint,
     packetPoint, historyPoint, convertPoint, canConfigureUplink, openAddressTools, toggleWritable, savePointField,
+    backoffByPoint,
   } = actions
   return [
     { key: 'id', title: '点位 ID', minWidth: 160, ellipsis: true, mono: true, sortable: true },
@@ -148,6 +166,25 @@ export function createPointColumns(actions: PointColumnActions): ColumnDef<Point
       },
     },
     {
+      key: 'quality',
+      title: '通信质量',
+      width: 132,
+      // 采集质量来自 /api/devices/backoff：排查「读不到数」时先看这一列，
+      // 不必再跳到退避监控页逐个对点位 ID；文案与取色走全站唯一来源。
+      cell: (row) => {
+        const b = backoffByPoint[row.id]
+        if (!b) return h('span', { class: 'cell-readonly' }, '暂无数据')
+        const detail = b.consecutive_failures > 0
+          ? `连续失败 ${b.consecutive_failures} 次`
+          : b.backing_off ? '已退避' : ''
+        return h('div', { class: 'quality-cell' }, [
+          h(ElTag, { size: 'small', type: qualityTagType(b.quality), effect: 'dark', round: true },
+            () => QUALITY_LABEL[b.quality]),
+          detail ? h('span', { class: 'cell-readonly' }, detail) : null,
+        ])
+      },
+    },
+    {
       key: 'writable',
       title: '允许写入',
       width: 84,
@@ -188,6 +225,8 @@ export function createPointColumns(actions: PointColumnActions): ColumnDef<Point
         const dropdownItems = [
           h(ElDropdownItem, { command: 'read' },
             () => [h(ElIcon, null, () => h(Reading)), ' 读取当前值']),
+          // 配完点位的下一步：进调试台读写一次。与设备行同一口径带齐会话键，调试台无需重选
+          h(ElDropdownItem, { command: 'tester' }, () => '点位读写'),
           // 读不到数/值异常时下一步通常是看诊断；带上设备与点位，诊断页无需重选
           h(ElDropdownItem, { command: 'diagnose' },
             () => [h(ElIcon, null, () => h(FirstAidKit)), ' 采集诊断']),
@@ -205,6 +244,7 @@ export function createPointColumns(actions: PointColumnActions): ColumnDef<Point
             trigger: 'click',
             onCommand: (cmd: string) => {
               if (cmd === 'read') readPoint(row)
+              else if (cmd === 'tester') testerPoint(row)
               else if (cmd === 'diagnose') diagnosePoint(row)
               else if (cmd === 'packet') packetPoint(row)
               else if (cmd === 'history') historyPoint(row)

@@ -14,12 +14,14 @@ const m = vi.hoisted(() => ({
   postConfig: vi.fn(async () => ({ status: 'ok' })),
   validateConfig: vi.fn(async () => ({ valid: true, errors: 0, warnings: 0, issues: [] })),
   reloadConfig: vi.fn(async () => ({ status: 'ok', notes: [] })),
+  push: vi.fn(),
 }))
 
-// useQueryState 与 CommParamsTab 的折叠区深链需要最小的 route/router 形状。
+// useQueryState 与 CommParamsTab / BusConfigTab 的深链需要最小的 route/router 形状。
 vi.mock('vue-router', () => ({
   useRoute: () => routeState,
   useRouter: () => ({
+    push: m.push,
     replace: vi.fn(({ query }: { query: Record<string, string> }) => {
       routeState.query = { ...query }
     }),
@@ -163,17 +165,18 @@ describe('RuntimeConfig.vue 骨架与初始加载', () => {
 })
 
 describe('RuntimeConfig.vue 总线真实交互', () => {
-  it('点新增总线会真实增加一行，并自动选择下一个未占用端口', async () => {
+  it('新增总线只给「快速接入」深链：本页不再新增一行，也不产生未保存草稿', async () => {
+    // 现场风险：两处都能新增总线时，「立即生效」与「保存并应用」两种语义并存，
+    // 用户无法判断改完到底生效没有。
     const wrapper = await mountConfig()
-    const addBtn = wrapper.findAll('button').find((button) => button.text().includes('新增总线'))
+    const addBtn = wrapper.findAll('button').find((button) => button.text().includes('前往快速接入新增总线'))
     expect(addBtn).toBeDefined()
 
     await addBtn!.trigger('click')
 
-    expect(wrapper.findAll('.bus-form')).toHaveLength(3)
-    expect(
-      wrapper.findAllComponents({ name: 'PortSelect' }).map((port) => port.props('modelValue')),
-    ).toEqual(['/dev/ttyUSB0', '/dev/ttyUSB1', '/dev/ttyUSB2'])
+    expect(wrapper.findAll('.bus-form')).toHaveLength(2)
+    expect(m.push).toHaveBeenCalledWith({ name: 'DeviceHub', query: { tab: 'quick-setup' } })
+    expect(m.postConfig).not.toHaveBeenCalled()
   })
 
   it('把第二条总线改为重复端口时显示行内冲突提示', async () => {

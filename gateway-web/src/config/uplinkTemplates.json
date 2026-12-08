@@ -1,0 +1,44 @@
+[
+  {
+    "id": "default",
+    "name": "默认 JSON（按设备分组）",
+    "description": "与历史 payload schema 兼容，按设备嵌套点位数组",
+    "template": "{\n  \"ts\": ${timestamp_ms},\n  \"gateway_id\": \"gateway-001\",\n  \"reports\": [\n    {\n      \"device_id\": \"${device_id}\",\n      \"points\": [\n        {\n          \"point_id\": \"${point_id}\",\n          \"value\": ${value},\n          \"quality\": \"${quality_text}\",\n          \"ts\": ${timestamp_ms}\n        }\n      ]\n    }\n  ]\n}"
+  },
+  {
+    "id": "thingsboard",
+    "name": "ThingsBoard",
+    "description": "ThingsBoard JSON 遥测格式（values 内点位动态作为 key）",
+    "template": "{\"ts\":${timestamp_ms},\"values\":{\"${point_id}\":${value}}}"
+  },
+  {
+    "id": "aliyun",
+    "name": "阿里云 IoT 平台",
+    "description": "阿里云物模型属性上报格式",
+    "template": "{\"method\":\"thing.event.property.post\",\"params\":{\"${point_id}\":${value}}}"
+  },
+  {
+    "id": "huawei",
+    "name": "华为云 IoTDA",
+    "description": "华为云 IoTDA 设备消息上报",
+    "template": "{\"device_id\":\"${device_id}\",\"properties\":{\"${point_id}\":${value}},\"event_time\":${timestamp_ms}}"
+  },
+  {
+    "id": "aws-iot",
+    "name": "AWS IoT Core",
+    "description": "AWS IoT 自定义 topic + payload",
+    "template": "{\"device\":\"${device_id}\",\"timestamp\":${timestamp_ms},\"metric\":\"${point_id}\",\"value\":${value}}"
+  },
+  {
+    "id": "influxdb",
+    "name": "InfluxDB Line Protocol",
+    "description": "InfluxDB 行协议（适合直接写时序库）",
+    "template": "gateway_measurement,device=${device_id},point=${point_id} value=${value} ${timestamp_ms}"
+  },
+  {
+    "id": "json-lines",
+    "name": "JSON Lines（每行一条）",
+    "description": "便于流式处理的 NDJSON 格式",
+    "template": "{\"ts\":${timestamp_ms},\"device\":\"${device_id}\",\"point\":\"${point_id}\",\"value\":${value}}"
+  }
+]

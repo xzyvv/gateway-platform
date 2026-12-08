@@ -12,7 +12,7 @@
  */
 import { ref } from 'vue'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
-import { appendQuickBus, quickBusNeedsEndpoint, type QuickBusInput } from './options'
+import { appendQuickBus, busFrameText, quickBusNeedsEndpoint, type QuickBusInput } from './options'
 
 export interface QuickBusCreateOptions {
   /** 写入失败时的处置建议（errorAction 第三参），各入口指向自己的精调页 */
@@ -26,6 +26,9 @@ export function useQuickBusCreate(existingPorts: () => string[], options: QuickB
     port_name: '',
     baud_rate: 9600,
     protocol: 'modbus',
+    parity: 'none',
+    data_bits: 8,
+    stop_bits: 1,
     tcp_addr: '',
   })
 
@@ -67,7 +70,12 @@ export function useQuickBusCreate(existingPorts: () => string[], options: QuickB
     try {
       await appendQuickBus({ ...quickBus.value, port_name: port })
       showQuickBus.value = false
-      ElMessage.success(`已新增总线 ${port}，其余串口参数使用工业默认值`)
+      const frame = busFrameText(quickBus.value)
+      ElMessage.success(
+        frame
+          ? `已新增总线 ${port}（帧格式 ${frame}），其余参数使用工业默认值`
+          : `已新增总线 ${port}，其余参数使用工业默认值`,
+      )
       return port
     } catch (e) {
       ElMessage.errorAction(e, '新增总线失败', options.failureHint)

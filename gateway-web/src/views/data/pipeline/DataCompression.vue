@@ -15,12 +15,27 @@
     <el-row :gutter="16">
       <el-col :span="10">
         <el-card shadow="never" class="section-card">
-          <template #header><strong>压缩参数（基于点位配置）</strong></template>
+          <template #header><strong>压缩参数（应用到全部点位）</strong></template>
           <el-form label-width="130px" size="small">
-            <el-form-item label="启用变化上传"><el-switch v-model="cfg.onChange" active-text="开" inactive-text="关" @change="save" /></el-form-item>
-            <el-form-item label="死区阈值"><el-input-number v-model="cfg.deadband" :step="0.1" :min="0" controls-position="right" @change="save" /></el-form-item>
+            <el-form-item label="启用变化上传"><el-switch v-model="cfg.onChange" active-text="开" inactive-text="关" /></el-form-item>
+            <el-form-item label="死区阈值"><el-input-number v-model="cfg.deadband" :step="0.1" :min="0" controls-position="right" /></el-form-item>
             <el-form-item label="说明">
               <span class="hint">死区压缩：新值与上次存储值之差超过死区时才存储。<br/>变化上传：仅当数据变化时上传，减少网络流量。</span>
+            </el-form-item>
+            <!-- 当前值来自点位实际配置；点位之间不一致时必须说清，否则开关显示的值会被误读成「已生效」 -->
+            <el-form-item v-if="mixed" label="当前点位">
+              <el-tag type="warning" effect="plain" size="small">
+                各点位设置不一致：{{ onCount }} 个开 / {{ offCount }} 个关
+              </el-tag>
+              <div class="hint">上方开关表示「点击应用后统一写入的值」，不是当前生效值。</div>
+            </el-form-item>
+            <el-form-item>
+              <el-button type="primary" :loading="applying" :disabled="totalPoints === 0" @click="applyToAll">
+                应用到全部 {{ totalPoints }} 个点位
+              </el-button>
+              <div class="hint">
+                会整体覆盖每个点位的「变化上传」与「死区」两项；设备模板展开的点位不在此列，需在「点位管理」单独配置。
+              </div>
             </el-form-item>
           </el-form>
         </el-card>
@@ -38,7 +53,7 @@
             show-icon
             title="当前没有启用变化上传的点位，暂不生成压缩对比"
           >
-            <p class="guide-hint">在左侧打开「启用变化上传」开关并保存后，这里会按设备展示压缩前后的数据量对比。设备模板展开的点位需在「点位管理」单独配置后才会计入。</p>
+            <p class="guide-hint">在左侧设置参数并点「应用到全部点位」后，这里会按设备展示压缩前后的数据量对比。设备模板展开的点位需在「点位管理」单独配置后才会计入。</p>
           </el-alert>
         </el-card>
       </el-col>
@@ -57,12 +72,10 @@ import echarts, { initChart, disposeChart } from '@/utils/chart/echarts-extra'
 import { tooltipStyle, defaultGrid, valueAxisStyle, categoryAxisStyle, legendStyle } from '@/utils/chart/chartStyle'
 import { CHART_MUTED_TEXT, CHART_SUCCESS } from '@/utils/chart/chartTheme'
 import { getConfig } from '@/api/uplink/config'
-import { scopedGet, scopedSet } from '@/utils/storage/gatewayStorage'
 import { useStatsReport } from '@/composables/data/useStatsReport'
 import { batchEditPoints } from '@/api/acquisition/points'
 import type { PointConfig } from '@/api/types'
 
-const CFG_KEY = 'compression_config'
 interface LocalCfg { onChange: boolean; deadband: number }
 
 const stat = ref({ rawPoints: 0, storedPoints: 0, ratio: 0 })
@@ -71,21 +84,46 @@ const chartRef = ref<HTMLElement>()
 let chart: echarts.ECharts | null = null
 const totalPoints = ref(0)
 const onChangedCount = ref(0)
+/** 点位之间的 on_change / deadband 是否不一致；不一致时开关不能冒充「当前生效值」 */
+const mixed = ref(false)
+const onCount = ref(0)
+const offCount = ref(0)
+const applying = ref(false)
 // 报表取数统一走 useStatsReport（单一数据入口）
 const { load: loadStats } = useStatsReport()
 
-function loadLocalCfg() {
-  try { Object.assign(cfg.value, JSON.parse(scopedGet(CFG_KEY) || '{}')) } catch { /* default */ }
+/**
+ * 从点位实际配置推导左侧参数值。
+ *
+ * 此前这里读的是 localStorage（compression_config）：那只是「上次在本页点过什么」，
+ * 与点位真实配置无关——用户在点位管理单独关掉某点位的变化上传，回到本页开关仍显示
+ * 本地偏好值，界面与实际生效配置不一致。现在以点位配置为唯一真源，本地偏好不再参与。
+ */
+function deriveFromPoints(points: PointConfig[]): void {
+  onCount.value = points.filter((p) => p.on_change).length
+  offCount.value = points.length - onCount.value
+  if (!points.length) {
+    mixed.value = false
+    return
+  }
+  const first = points[0]!
+  const sameOnChange = points.every((p) => !!p.on_change === !!first.on_change)
+  const sameDeadband = points.every((p) => (p.deadband ?? 0) === (first.deadband ?? 0))
+  mixed.value = !(sameOnChange && sameDeadband)
+  // 一致时直接显示真实值；不一致时保留上一次选择作为「待应用值」，由 mixed 提示说明
+  if (!mixed.value) {
+    cfg.value.onChange = !!first.on_change
+    cfg.value.deadband = first.deadband ?? 0
+  }
 }
-function saveLocalCfg() { scopedSet(CFG_KEY, JSON.stringify(cfg.value)) }
 
 async function load() {
-  loadLocalCfg()
   try {
     const [config, stats] = await Promise.all([getConfig(), loadStats()])
     const points: PointConfig[] = config.points || []
     totalPoints.value = points.length
     onChangedCount.value = points.filter((p) => p.on_change).length
+    deriveFromPoints(points)
 
     // DD-52：采集成功量 / 实际存储量均由后端统计下发，禁止用配置比例估算。
     // 分母用 dataPoints（采集成功次数）而非 totalReads（含失败尝试），
@@ -127,14 +165,21 @@ async function load() {
   } catch (e) { showToast(e, '加载失败') }
 }
 
-async function save() {
-  saveLocalCfg()
+/**
+ * 把左侧参数应用到全部点位。
+ *
+ * 此前开关与输入框绑了 `@change="save"`：拨一下开关就静默全量覆盖所有点位的
+ * on_change / deadband，既无确认也无范围提示。改为显式按钮，并把覆盖范围写在按钮上。
+ */
+async function applyToAll() {
+  if (applying.value) return
+  applying.value = true
   try {
     const config = await getConfig()
     const points = (config.points || []).map((p) => ({ ...p, on_change: cfg.value.onChange, deadband: cfg.value.deadband }))
     if (!points.length) {
       // 模板展开点位不在 config.points 中，此时「已应用到全部 0 个点位」是误导
-      ElMessage.info('参数已保存到本地偏好；当前没有单独配置的点位（模板展开点位不在此列），无可应用对象')
+      ElMessage.info('当前没有单独配置的点位（模板展开点位不在此列），无可应用对象')
       await load()
       return
     }
@@ -149,6 +194,8 @@ async function save() {
     const message = '批量接口未返回逐条结果，若部分点位未生效请重新应用或逐条核对。'
     useNotificationsStore().warning(message, { silent: true, title })
     ElNotification({ type: 'warning', title, duration: 0, message })
+  } finally {
+    applying.value = false
   }
 }
 

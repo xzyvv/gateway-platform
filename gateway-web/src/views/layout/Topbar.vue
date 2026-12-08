@@ -53,10 +53,6 @@
           </el-dropdown-menu>
         </template>
       </el-dropdown>
-      <div class="topbar-clock" :title="now">
-        <el-icon><Clock /></el-icon>
-        <span class="topbar-clock-time">{{ now }}</span>
-      </div>
       <el-button text class="icon-btn density-btn" @click="toggleDensity"
         :aria-label="density === 'compact' ? '切换表格密度为标准' : '切换表格密度为紧凑'"
         :title="density === 'compact' ? '表格密度：紧凑（点击切换为标准）' : '表格密度：标准（点击切换为紧凑）'">
@@ -148,7 +144,12 @@
         </el-button>
         <template #dropdown>
           <el-dropdown-menu>
-            <el-dropdown-item command="change-password">
+            <!-- 时钟从顶栏移进用户菜单：它不是操作入口，只是「现在几点」的参考，
+                 顶栏每多一个常驻元素就少一格给真正要点的入口。 -->
+            <el-dropdown-item disabled class="user-menu-clock">
+              <el-icon><Clock /></el-icon> {{ now }}
+            </el-dropdown-item>
+            <el-dropdown-item command="change-password" divided>
               <el-icon><Lock /></el-icon> 修改密码
             </el-dropdown-item>
             <el-dropdown-item command="open-license">
@@ -172,16 +173,17 @@
 /**
  * Layout 顶栏
  *
- * 负责：折叠按钮 + 面包屑 + 网关切换 dropdown + 时钟 + 主题切换 + 表格密度
+ * 负责：折叠按钮 + 面包屑 + 网关切换 dropdown + 主题切换 + 表格密度
  *       + 健康徽章 + License 徽章（点击打开授权管理）
- *       + 用户菜单（修改密码/授权管理/诊断报告/退出）
+ *       + 用户菜单（时钟/修改密码/授权管理/诊断报告/退出）
  *
  * 通过 props 接受外部状态/方法（clock / gatewaySwitcher），
  * 业务行为通过 emits 上交父组件处理（折叠、退出等副作用逻辑留在 Layout）。
  *
  * 已移除的入口：
  *  - DEV 档位切换器：v2.0 起档位只约束点位配额，不再门控功能，留着只会显示假档位；
- *  - 用户菜单「请求监视器」：开发期能力，保留 Ctrl+Shift+M 快捷键即可，不必占菜单项。
+ *  - 用户菜单「请求监视器」：开发期能力，保留 Ctrl+Shift+M 快捷键即可，不必占菜单项；
+ *  - 顶栏常驻时钟：纯参考信息，移进用户菜单，把顶栏位置让给真正要点的入口。
  */
 import { computed, onUnmounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'

@@ -1,6 +1,6 @@
 <template>
   <Teleport v-if="target" :to="target">
-    <section class="side-inspector" aria-label="详情检查器">
+    <section ref="root" class="side-inspector" aria-label="详情检查器" tabindex="-1">
       <header class="side-inspector-head">
         <div class="side-inspector-heading">
           <h3 class="side-inspector-title">{{ title }}</h3>
@@ -63,8 +63,29 @@ const emit = defineEmits<{ close: [] }>()
 function onKeydown(event: KeyboardEvent): void {
   if (event.key === 'Escape') emit('close')
 }
-onMounted(() => window.addEventListener('keydown', onKeydown))
-onUnmounted(() => window.removeEventListener('keydown', onKeydown))
+
+/**
+ * 焦点管理：与 el-dialog / el-drawer 对齐。
+ *
+ * 弹窗打开会把焦点移入并把关闭后的焦点还给触发元素；检查器此前只挂 Esc，
+ * 键盘/读屏用户打开编辑面后焦点还停在列表行上，需要再 Tab 一长串才能到表单，
+ * 关闭后又落到 document.body。这里补上「进入即聚焦 + 关闭还原」。
+ */
+const root = ref<HTMLElement | null>(null)
+let previouslyFocused: HTMLElement | null = null
+
+onMounted(() => {
+  previouslyFocused = document.activeElement instanceof HTMLElement ? document.activeElement : null
+  root.value?.focus()
+  window.addEventListener('keydown', onKeydown)
+})
+onUnmounted(() => {
+  window.removeEventListener('keydown', onKeydown)
+  // 触发元素可能已随列表刷新被移除：不可连接时不再抢焦点
+  if (previouslyFocused && previouslyFocused !== document.body && previouslyFocused.isConnected) {
+    previouslyFocused.focus()
+  }
+})
 
 // 挂载时 HubShell 的容器已在 DOM 中（父级先渲染），同步取到可避免先内联闪一下再传送
 const target = ref<HTMLElement | null>(

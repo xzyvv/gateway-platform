@@ -14,32 +14,32 @@
         :lg="4"
       >
         <div class="sk-card">
-          <el-skeleton animated>
-            <template #template>
-              <div class="sk-card-inner">
-                <el-skeleton-item variant="circle" class="sk-icon" />
-                <div class="sk-lines">
-                  <el-skeleton-item variant="h3" style="width: 55%" />
-                  <el-skeleton-item variant="text" style="width: 80%; margin-top: 8px" />
-                </div>
-              </div>
-            </template>
-          </el-skeleton>
+          <div class="sk-card-inner">
+            <SkeletonBlock variant="circle" width="40px" height="40px" />
+            <div class="sk-lines">
+              <SkeletonBlock variant="h3" width="55%" />
+              <SkeletonBlock variant="text" width="80%" style="margin-top: 8px" />
+            </div>
+          </div>
         </div>
       </el-col>
     </el-row>
 
+    <!-- 区块骨架同样走 SkeletonBlock：行距与卡片内一致，不再手写 el-skeleton -->
     <div class="sk-section">
-      <el-skeleton :rows="2" animated />
+      <SkeletonBlock variant="text" height="16px" style="margin-bottom: 16px" />
+      <SkeletonBlock variant="text" height="16px" width="70%" />
     </div>
     <div class="sk-section">
-      <el-skeleton :rows="3" animated />
+      <SkeletonBlock variant="text" height="16px" style="margin-bottom: 16px" />
+      <SkeletonBlock variant="text" height="16px" style="margin-bottom: 16px" />
+      <SkeletonBlock variant="text" height="16px" width="60%" />
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ElCol, ElRow, ElSkeleton, ElSkeletonItem } from 'element-plus'
+import { ElCol, ElRow } from 'element-plus'
 </script>
 
 <style scoped>
@@ -65,12 +65,6 @@ import { ElCol, ElRow, ElSkeleton, ElSkeletonItem } from 'element-plus'
   display: flex;
   align-items: center;
   gap: 12px;
-}
-
-.sk-icon {
-  width: 40px;
-  height: 40px;
-  flex-shrink: 0;
 }
 
 .sk-lines {

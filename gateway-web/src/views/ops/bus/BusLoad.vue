@@ -77,6 +77,7 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted, nextTick, type ComponentPublicInstance } from 'vue'
 import { usePolling } from '@/composables/core/usePolling'
+import { POLL_MS } from '@/composables/core/pollingIntervals'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 const { showToast } = useErrorDisplay()
 import {Refresh, Connection, Odometer} from '@element-plus/icons-vue'
@@ -221,7 +222,7 @@ async function refreshOne(bus: string) {
 
 // 常驻轮询：usePolling 统一提供隐藏暂停 / 失败退避 / 卸载清理。
 // 首屏用 load（listBusLoads），轮询用 refresh（refreshBusLoads 触发后端主动采样），两者不同接口。
-const { start: startPoll } = usePolling(refresh, 3000, { autoStart: false })
+const { start: startPoll } = usePolling(refresh, POLL_MS.standard, { autoStart: false })
 
 onMounted(async () => {
   await load()

@@ -36,6 +36,7 @@ import { Cpu } from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn } from '@/composables/core/commonColumns'
 import { wizardSessionLink } from '@/utils/ui/sessionLink'
+import { devicesLink } from '@/router/links'
 import type { DeviceRow } from './types'
 
 defineProps<{
@@ -50,7 +51,7 @@ const emit = defineEmits<{
 
 const router = useRouter()
 function goDevices() {
-  void router.push('/devices?tab=devices')
+  void router.push(devicesLink())
 }
 /** 测试失败的设备直接带着总线与设备去调试向导，免去在目标条重选一遍 */
 function goDebug(row: DeviceRow) {

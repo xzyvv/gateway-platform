@@ -1,6 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { mount, flushPromises } from '@vue/test-utils'
+import { mount, flushPromises, config } from '@vue/test-utils'
 import { nextTick } from 'vue'
+
+// 队列积压只给结论 + 「查看断连续传」深链；本页用例不装 router，统一 stub 避免解析警告刷屏
+config.global.stubs = {
+  ...config.global.stubs,
+  RouterLink: { template: '<a><slot /></a>' },
+}
 
 const m = vi.hoisted(() => ({
   refreshAudit: vi.fn(),
@@ -92,6 +98,7 @@ vi.mock('@/composables/system/useSystem', async () => {
 })
 
 import SystemOverview from './SystemOverview.vue'
+import { northStatusLink } from '@/router/links'
 
 async function gotoTab(wrapper: ReturnType<typeof mount>, index: number) {
   const items = wrapper.findAll('.el-tabs__item')
@@ -195,7 +202,9 @@ describe('SystemOverview.vue', () => {
     await flushPromises()
     await gotoTab(wrapper, 1)
     const text = wrapper.text()
-    expect(text).toContain('变更通知（Webhook）')
+    expect(text).toContain('本机浏览器通知（Webhook）')
+    // 与网关侧的 HTTP 转发通道（运行参数 › Webhook）严格区分，避免同名不同物
+    expect(text).toContain('网关不参与发送')
     expect(text).toContain('未启用')
 
     const saveBtn = wrapper.findAll('button').find((b) => b.text().includes('保存'))
@@ -221,7 +230,7 @@ describe('SystemOverview.vue', () => {
     const goBtn = wrapper.findAll('button').find((b) => b.text().includes('打开上行服务状态'))
     expect(goBtn).toBeTruthy()
     await goBtn!.trigger('click')
-    expect(m.push).toHaveBeenCalledWith('/uplink?tab=north-status')
+    expect(m.push).toHaveBeenCalledWith(northStatusLink())
 
     const retryAll = wrapper.findAll('button').find((b) => b.text().includes('全部重发'))
     expect(retryAll!.attributes('disabled')).toBeUndefined()

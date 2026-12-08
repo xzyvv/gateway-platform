@@ -5,8 +5,6 @@
  * - GET  /api/diagnostics/bus-load              -> listBusLoads
  * - GET  /api/diagnostics/bus-load/:bus          -> getBusLoad
  * - POST /api/diagnostics/bus-load/refresh        -> refreshBusLoads
- * - GET  /api/diagnostics/modbus-errors          -> listModbusErrors
- * - GET  /api/diagnostics/modbus-errors/issues      -> listCommonIssues
  * - GET  /api/diagnostics/stats                   -> getStatsReport
  * - POST /api/diagnostics/task-diag/:pointId       -> diagnosePoint
  * - GET  /api/diagnostics/gateway                 -> getGatewayDiag
@@ -35,11 +33,8 @@ export function diagnosticsExec(command: string): Promise<{ output: string }> {
 import type {
   BusLoad,
   BusLoadHistory,
-  CommonIssue,
   DiagResult,
   GatewayDiag,
-  ModbusError,
-  ScheduleOptimizeReport,
   ScheduleTimeline,
   StatsReport,
 } from '../generated'
@@ -47,21 +42,10 @@ import type {
 export type {
   BusLoad,
   BusLoadHistory,
-  CommonIssue,
   DiagResult,
   GatewayDiag,
-  ModbusError,
-  ScheduleOptimizeReport,
   ScheduleTimeline,
   StatsReport,
-}
-
-// ============================================================================
-// 调度优化（DD-11：合并计划由后端计算，前端只渲染）
-// ============================================================================
-
-export function getScheduleOptimizeReport(): Promise<ScheduleOptimizeReport> {
-  return request<ScheduleOptimizeReport>({ url: '/api/diagnostics/schedule-optimize', method: 'GET' })
 }
 
 // ============================================================================
@@ -83,18 +67,6 @@ export function refreshBusLoads(): Promise<BusLoad[]> {
 // ============================================================================
 // 总线嗅探 / 抓包 —— 已合并到 /api/protocol-tools/packet-capture（见 api/protocolTools）
 // ============================================================================
-
-// ============================================================================
-// Modbus 异常码速查（静态知识库）
-// ============================================================================
-
-export function listModbusErrors(): Promise<ModbusError[]> {
-  return request<ModbusError[]>({ url: '/api/diagnostics/modbus-errors', method: 'GET' })
-}
-
-export function listCommonIssues(): Promise<CommonIssue[]> {
-  return request<CommonIssue[]>({ url: '/api/diagnostics/modbus-errors/issues', method: 'GET' })
-}
 
 // ============================================================================
 // 采集统计

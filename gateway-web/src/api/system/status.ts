@@ -55,6 +55,29 @@ export function parsePrometheusText(text: string): Record<string, number> {
 }
 
 /**
+ * 解析设备在线态（`gateway_device_online{device="<设备 id>"} 1|0`）。
+ *
+ * 后端口径（gateway-core `ScopedCollectMetrics::render_device_online`）：
+ * 设备下任一点位「最近一次采集成功」即为在线，与 `/api/status` 的 `online_devices` 同源。
+ * 总览设备卡不能读 `DeviceConfig` 的字段（配置里没有运行态），又不宜为此额外请求
+ * `/api/devices/health`——指标响应里已经带了逐设备在线态，直接复用本次已取的文本即可。
+ *
+ * 未出现在结果里的设备（如还没有点位）表示「未知」，由调用方渲染成中性态，
+ * 不能默认当成在线。
+ */
+export function parseDeviceOnlineMap(text: string): Record<string, boolean> {
+  const out: Record<string, boolean> = {}
+  for (const line of parsePrometheusLines(text)) {
+    if (line.kind !== 'sample' || line.sample.name !== 'gateway_device_online') continue
+    // 设备 id 为空串的样本无法对应到任何卡片，跳过
+    const id = line.sample.labels.device
+    if (!id) continue
+    out[id] = line.sample.value >= 1
+  }
+  return out
+}
+
+/**
  * 健康检查（就绪探针）
  *
  * `/health/ready` 是 Kubernetes 风格的就绪探针：网关任一组件降级时返回
@@ -89,6 +112,13 @@ export interface HealthProblem {
   code: string
   message: string
   hint: string
+  /**
+   * 总线标识（配置里的 `port_name`）；只有 `BUS_*` 三类问题带。
+   *
+   * 用途：处置入口据此落到「该总线的设备清单」。取值是 `port_name` 而不是展示名
+   * （展示名在网络总线上是对端地址），因此与设备清单的筛选键 `fbus` 同一口径。
+   */
+  bus?: string
 }
 
 /** 单总线近 24h 健康汇总；窗口内无采集时各比率字段为 null */

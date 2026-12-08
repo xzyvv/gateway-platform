@@ -6,6 +6,16 @@
        淘汰线是 max_rows 的 90%，不是背压阈值 100000（DD-51），前端不再写死。 -->
   <div class="db">
     <SectionHeader title="断连续传" icon="Connection" />
+    <!-- 本页是「采集队列长度」的权威视图：顶栏横幅与「系统 › 网关信息」只给是否积压的结论与本页深链。
+         北向待发消息数是另一个队列，在本页上方的「消息队列积压」，两者不可互相换算。 -->
+    <el-alert
+      type="info"
+      :closable="false"
+      show-icon
+      class="db-note"
+      title="本页是采集队列长度的权威视图（含容量淘汰线占比）"
+      description="顶栏横幅与「系统 › 网关信息」只给是否积压的结论；北向待发消息数是另一个队列，见本页上方的「消息队列积压」。"
+    />
 
     <el-row :gutter="16">
       <el-col :span="6"><StatCard label="网关连接" :value="connected ? '在线' : '离线'" :color="connected ? 'var(--text-success)' : 'var(--text-danger)'" /></el-col>
@@ -86,6 +96,7 @@ onMounted(load)
 
 <style scoped>
 .db { padding: 16px; }
+.db-note { margin-bottom: 12px; }
 .section-card { margin-bottom: 16px; }
 .meta { display: flex; gap: 20px; margin-top: 10px; font-size: 0.8125rem; color: var(--el-text-color-secondary); flex-wrap: wrap; }
 .over-hint { margin-top: 8px; font-size: 0.8125rem; color: var(--text-warning); }

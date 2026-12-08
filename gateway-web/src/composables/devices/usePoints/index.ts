@@ -21,7 +21,7 @@ export { pointsScopeOf } from './query'
  * state（共享状态）/ query（列表加载）/ values（读值）/ crud（增删改）/
  * form（单点表单）/ batchImport（批量导入）/ export（批量导出）/ validation（校验与取值收敛）/ types（类型）。
  */
-export function usePoints() {
+export function usePoints(options: { autoLoadDevices?: boolean } = {}) {
   const state = createPointsState()
   const query = createPointQuery(state)
   const values = createPointValues()
@@ -30,7 +30,9 @@ export function usePoints() {
   const batchImport = createPointBatchImport(state, query.loadPoints)
   const pointExport = createPointExport()
 
-  onMounted(query.loadDevices)
+  // 宿主已持有设备列表（如同屏的点位清单页）时关掉自拉：同一屏不该有两套请求。
+  // 需要手动重拉时仍可调用返回的 loadDevices。
+  if (options.autoLoadDevices !== false) onMounted(query.loadDevices)
 
   return {
     // state

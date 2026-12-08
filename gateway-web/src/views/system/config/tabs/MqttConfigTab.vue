@@ -41,6 +41,23 @@
       <el-input v-model="mqtt.password" type="password" show-password placeholder="留空=无密码" clearable />
     </el-form-item>
 
+    <!-- 连通性测试：配完即验，不必再去「上行转发 › 通道转发」测一次。
+         必须写清「测的是已生效配置」：本页是草稿，未保存的修改不参与测试，
+         否则用户会以为改完 broker 立刻就能测通。 -->
+    <el-form-item label="连通性测试">
+      <div class="mqtt-test">
+        <el-button :loading="testing" @click="runTest">
+          <el-icon><Connection /></el-icon> 测试当前生效配置
+        </el-button>
+        <span v-if="testResult" class="mqtt-test-result" :class="testResult.ok ? 'ok' : 'bad'">
+          {{ testResult.message }}
+        </span>
+      </div>
+      <div class="field-hint">
+        向网关当前生效的 MQTT 配置真实发一条消息。本页未「保存并应用」的修改不参与测试。
+      </div>
+    </el-form-item>
+
     <!-- 高级参数：心跳/ACK/压缩/限速/Payload 模板属于调优项，多数部署用默认值即可，
          默认折叠避免与必填项抢注意力；折叠标题上直接摘要当前值，不展开也能看到配置现状。 -->
     <el-collapse v-model="advancedOpen" class="mqtt-advanced">
@@ -115,8 +132,13 @@
             </div>
           </div>
         </el-form-item>
-        <el-form-item label="Payload 模板">
+        <el-form-item label="上送模板">
           <el-input v-model="mqtt.payload_template" type="textarea" :rows="3" placeholder="留空=默认 JSON 格式" />
+          <!-- 与「上行转发 › 上行配置 › 上送模板」是同一个配置字段（config.mqtt.payload_template）：
+               写入口已收敛到本页，那一页只读展示同一份值，避免现场分不清改的是哪一份 -->
+          <div class="field-hint">
+            本页是上送模板的唯一可写入口；「上行转发 › 上行配置 › 上送模板」只读展示同一项配置。留空 = 使用网关默认 JSON 格式。
+          </div>
         </el-form-item>
       </el-collapse-item>
     </el-collapse>
@@ -125,10 +147,14 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
+import { Connection } from '@element-plus/icons-vue'
 import DurationSelect from '@/components/industrial/DurationSelect.vue'
 import PresetNumberSelect from '@/components/industrial/PresetNumberSelect.vue'
 import ReportStrategy from './ReportStrategy.vue'
 import type { MqttConfig } from '@/api/types'
+import { getUplinkConfig, testUplink } from '@/api/uplink/uplink'
+import { extractErrorReason } from '@/utils/error/errorHandler'
+import { explainMqttTestError } from '@/utils/uplink/explainMqttTestError'
 import {
   BACKOFF_LABELS,
   BACKOFF_OPTIONS,
@@ -143,6 +169,47 @@ const mqtt = defineModel<MqttConfig>({ required: true })
 
 /** 高级分组默认收起：这些参数多数部署用默认值即可 */
 const advancedOpen = ref<string[]>([])
+
+/**
+ * 就地连通性测试：复用「上行转发 › 通道转发」的真实探测（POST /api/uplink/test，send=true），
+ * 由网关向真实 broker 发一条并回执 delivered / latency_ms。
+ *
+ * 注意语义：探测走的是**已生效**配置，本页草稿不参与；因此按钮文案与提示都写明这一点，
+ * 避免用户改完 broker 立刻点测试、失败后误判「地址填错了」。
+ */
+const testing = ref(false)
+const testResult = ref<{ ok: boolean; message: string } | null>(null)
+
+async function runTest(): Promise<void> {
+  if (testing.value) return
+  testing.value = true
+  const started = Date.now()
+  try {
+    const uplink = await getUplinkConfig()
+    const r = await testUplink({
+      template: uplink.template || '{"point_id":"${point_id}","value":${value}}',
+      vars: { point_id: 'connection_test', device_id: 'connection_test', value: 1 },
+      send: true,
+    })
+    const latency = r.publish?.latency_ms ?? Math.round(Date.now() - started)
+    testResult.value = r.ok && r.publish?.delivered
+      ? {
+          ok: true,
+          message: `连接成功：已发布一条测试消息（Topic：${r.publish?.topic || mqtt.value?.topic || '-'}，延迟 ${latency} ms）`,
+        }
+      : {
+          ok: false,
+          message: explainMqttTestError(r.error, {
+            enabled: !!mqtt.value?.enabled,
+            broker: mqtt.value?.broker,
+          }),
+        }
+  } catch (e) {
+    testResult.value = { ok: false, message: extractErrorReason(e, '连接测试请求失败') }
+  } finally {
+    testing.value = false
+  }
+}
 
 /** 心跳常用档位（后端默认 30 秒，校验区间 5~300） */
 const KEEP_ALIVE_PRESETS = [15, 30, 60, 120, 180, 300]
@@ -272,4 +339,16 @@ const advancedSummary = computed(() => {
   line-height: 1.5;
   color: var(--text-secondary);
 }
+.mqtt-test {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.mqtt-test-result {
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.mqtt-test-result.ok { color: var(--text-success); }
+.mqtt-test-result.bad { color: var(--text-danger); }
 </style>

@@ -25,6 +25,15 @@
 .load-error {
   margin-bottom: 12px;
 }
+.evidence-load-error {
+  margin-bottom: 12px;
+}
+.evidence-load-error-body {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
 /* W30: 与 VISUAL_SPEC §3.1 / Dashboard / Realtime / Logs 统一——渐变方向 90deg */
 .count-badge {
   margin-left: 4px;
@@ -90,7 +99,12 @@
   animation: devicePulse 2s ease-in-out 3;
 }
 .state-dot.offline {
-  background: var(--text-placeholder);
+  /* 离线 = danger（与 statusTagType('离线')、总览「网关离线」同色）；
+     保留空心环形状，色觉障碍用户仍能靠形状区分离线/在线（WCAG 1.4.1）。 */
+  background: transparent;
+  border: 2px solid var(--color-danger);
+  width: 6px;
+  height: 6px;
 }
 /* 未知态：灰黄空心点，避免在无采集记录时误报「在线」 */
 .state-dot.unknown {

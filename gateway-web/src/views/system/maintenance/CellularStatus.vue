@@ -117,6 +117,7 @@ import {Refresh} from '@element-plus/icons-vue'
 import { getCellularStatus, type CellularStatus } from '@/api/system/network'
 import { logError } from '@/utils/logger'
 import { usePolling } from '@/composables/core/usePolling'
+import { POLL_MS } from '@/composables/core/pollingIntervals'
 import { formatClock, formatTimestamp } from '@/utils/time/datetime'
 import { statusTagType, type TagType } from '@/utils/ui/statusType'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
@@ -224,7 +225,7 @@ async function load() {
 }
 
 // 自动刷新统一走 usePolling：开关式（autoStart:false）、标签页隐藏暂停、卸载自动清理
-const { start: startPoll, stop: stopPoll } = usePolling(load, 10000, { autoStart: false })
+const { start: startPoll, stop: stopPoll } = usePolling(load, POLL_MS.relaxed, { autoStart: false })
 
 function toggleAuto(val: boolean) {
   // W100: start(true) 开启后立即加载一次，避免用户等待 10 秒才能看到首批数据

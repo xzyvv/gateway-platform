@@ -38,6 +38,8 @@
             <el-button :disabled="!history.length" @click="compareOpen = true">
               <el-icon><DataAnalysis /></el-icon> 区间对比
             </el-button>
+            <!-- 本页给的是落盘历史；「现在还在不在跳」必须回实时页，两页互链 -->
+            <el-button link type="primary" @click="goRealtime">看实时值</el-button>
           </el-form-item>
         </div>
 
@@ -173,6 +175,7 @@
 
 <script setup lang="ts">
 import { h, computed, watch, ref, nextTick, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElTag } from 'element-plus'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import StatCard from '@/components/StatCard.vue'
@@ -183,6 +186,7 @@ import { fetchPointBackoffOnce } from '@/composables/data/usePointBackoff'
 import { fetchPointQualities } from '@/composables/data/usePointQuality'
 import { usePointOptions } from '@/composables/data/usePointOptions'
 import { qualityText } from '@/utils/ui/qualityLabels'
+import { realtimeLink } from '@/router/links'
 import { scopedGet, scopedSet } from '@/utils/storage/gatewayStorage'
 
 /** 历史行：原始查询与聚合结果共用同一形状 */
@@ -221,6 +225,12 @@ const compareOpen = ref(false)
 const comparePointId = computed(() => activePointId.value || query.point_id.split(',')[0]?.trim() || '')
 
 const exportFormat = ref<'csv' | 'json'>('csv')
+
+/** 回跳「概览 › 实时数据」：本页是落盘历史，现场要看「现在还在不在跳」必须回实时页 */
+const router = useRouter()
+function goRealtime(): void {
+  void router.push(realtimeLink())
+}
 
 /** 时间默认近 1 小时不算“已生效高级条件”；自定义时间、降采样与聚合才计数。 */
 const showAdvancedFilters = ref(false)

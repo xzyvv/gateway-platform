@@ -52,6 +52,16 @@ export function sessionBarVisibility(route: RouteLocationNormalized): SessionVis
     return { show: true, readonly: false, bus: false, device: true, point: true }
   }
 
+  // 连通与探测页：连接测试逐设备执行，不需要会话目标；探测两段以总线为单位
+  // （参数探测的目标设备由页内下拉选择），沿用原「采集调试 › 从站探测」的字段裁剪。
+  if (name === 'OpsHub' && tab === 'connection-test') {
+    const sub = typeof route.query.sub === 'string' ? route.query.sub : ''
+    if (sub === 'slave-scan' || sub === 'auto-detect') {
+      return { show: true, readonly: false, bus: true, device: false, point: false }
+    }
+    return HIDDEN
+  }
+
   if (name === 'ProtocolConsoleHub') {
     // 报文捕获的 bus/device 是结果过滤器，保留页内 FilterToolbar，不显示全局条；
     // 调试向导自带目标选择（含从站等上下文），避免双总线选择。

@@ -17,7 +17,7 @@ test.beforeEach(async ({ page }) => {
   await stubLanDiscovery(page)
 })
 
-test('上行连接参数抽屉：修改 Topic 后 POST 完整配置并提示成功', async ({ page }) => {
+test('通道转发不再直写配置：行内「去配置」深链到运行参数 › MQTT，本页不发 POST', async ({ page }) => {
   const config = {
     buses: [],
     devices: [],
@@ -72,8 +72,6 @@ test('上行连接参数抽屉：修改 Topic 后 POST 完整配置并提示成�
   await page.route('**/api/uplink/config', (route) => fulfillJson(route, {
     enabled: false,
     template: '{"value":${value}}',
-    encoding: 'json',
-    max_bytes: 4096,
   }))
   await page.route('**/api/uplink/vars', (route) => fulfillJson(route, []))
 
@@ -83,19 +81,14 @@ test('上行连接参数抽屉：修改 Topic 后 POST 完整配置并提示成�
 
   const mqttRow = page.locator('.el-table__row').filter({ hasText: 'MQTT 转发' }).first()
   await expect(mqttRow).toBeVisible()
-  await mqttRow.getByRole('button', { name: '参数', exact: true }).click()
-
-  const drawer = page.getByRole('dialog', { name: 'MQTT 连接参数' })
-  await expect(drawer).toBeVisible()
-  const newTopic = 'factory/line-1/e2e'
-  await drawer.getByPlaceholder('gateway/data').fill(newTopic)
-  await drawer.getByRole('button', { name: '保存并应用' }).click()
-
-  await expect(page.getByText('MQTT 参数已保存', { exact: true })).toBeVisible()
-  expect(captured.method).toBe('POST')
-  expect(captured.body?.mqtt?.topic).toBe(newTopic)
-  expect(captured.body).toHaveProperty('buses')
+  // N1：参数抽屉与「启用」开关已下线，这一页不再整份直写 /api/config
+  await expect(page.getByRole('button', { name: '参数', exact: true })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '保存并应用', exact: true })).toHaveCount(0)
   expect(consoleErrors).toEqual([])
+
+  await mqttRow.getByRole('button', { name: '去配置', exact: true }).click()
+  await expect(page).toHaveURL(/\/system\/config\?tab=runtime-config&sub=mqtt/)
+  expect(captured.method).toBeUndefined()
 })
 
 test('配置版本回滚：确认后写回并刷新列表，取消不发写请求', async ({ page }) => {

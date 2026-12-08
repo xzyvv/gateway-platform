@@ -15,33 +15,21 @@
       </el-tooltip>
     </SectionHeader>
 
-    <!-- 骨架分支：与真实卡片区等宽等高占位，数据到达时布局不跳 -->
+    <!-- 骨架分支：与真实卡片区等宽等高占位，数据到达时布局不跳（尺寸走 SkeletonBlock） -->
     <template v-if="loading">
-      <el-skeleton animated class="sk-health">
-        <template #template>
-          <el-skeleton-item variant="rect" class="sk-health-box" />
-        </template>
-      </el-skeleton>
+      <SkeletonBlock height="56px" radius="var(--radius-table)" style="margin-bottom: 16px" />
       <el-row :gutter="16" v-if="status.aggregated" class="sk-agg">
         <el-col :span="6" v-for="i in 4" :key="`agg-${i}`">
-          <el-skeleton animated class="sk-stat-card">
-            <template #template>
-              <el-skeleton-item variant="rect" class="sk-stat-box" />
-            </template>
-          </el-skeleton>
+          <SkeletonBlock height="72px" radius="var(--radius-table)" />
         </el-col>
       </el-row>
       <el-row :gutter="16">
         <el-col :xs="24" :sm="12" :md="8" v-for="i in 6" :key="`ch-${i}`">
           <el-card shadow="never" class="channel-card">
-            <el-skeleton animated>
-              <template #template>
-                <el-skeleton-item variant="text" class="sk-head-line" />
-                <el-skeleton-item variant="text" class="sk-body-line" />
-                <el-skeleton-item variant="text" class="sk-body-line" />
-                <el-skeleton-item variant="text" class="sk-body-line short" />
-              </template>
-            </el-skeleton>
+            <SkeletonBlock variant="text" width="60%" height="16px" style="margin-bottom: 12px" />
+            <SkeletonBlock variant="text" width="85%" height="13px" style="margin-bottom: 8px" />
+            <SkeletonBlock variant="text" width="85%" height="13px" style="margin-bottom: 8px" />
+            <SkeletonBlock variant="text" width="50%" height="13px" />
           </el-card>
         </el-col>
       </el-row>
@@ -70,6 +58,12 @@
           <StatCard :label="d.label" :value="d.value" :color="d.color" class="mb-16" />
         </el-col>
       </el-row>
+      <!-- 两个队列不是同一个数：这里的「消息队列积压」是北向待发消息数；
+           采集队列长度（含容量淘汰线占比）是另一个队列，在本页下方的「断连续传」。
+           不写清会让现场把两个数字互相换算，得出错误的处置结论。 -->
+      <p v-if="status.aggregated" class="queue-scope-note">
+        「消息队列积压」是北向待发消息数；采集队列长度（含容量淘汰线占比）是另一个队列，见本页下方的「断连续传」。
+      </p>
 
       <el-alert
         v-if="queueAbnormal"
@@ -83,6 +77,10 @@
           前往积压处置
         </el-button>
       </el-alert>
+
+      <!-- 采集队列观测（原「运维监控 › 运行观测 › 断连续传」）：观测与处置同页，
+           不再为了「看积压」跳到另一个 Hub；本页也是采集队列长度的权威视图。 -->
+      <DataBuffering class="mb-16" />
 
       <!-- 扇出订阅 Lagged 丢帧：通道消费不及导致批次被丢弃，属真实数据缺口，必须显式提示 -->
       <el-alert
@@ -208,10 +206,17 @@
 import { ref, reactive, computed, h, defineAsyncComponent, onMounted, onUnmounted, watch } from 'vue'
 import { ElTag } from 'element-plus'
 import { usePolling } from '@/composables/core/usePolling'
+import { POLL_MS } from '@/composables/core/pollingIntervals'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { useQueryState } from '@/composables/core/useQueryState'
 import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
 import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
+/** 采集队列观测（断连续传）：观测与处置同页，不再单独占运维 Hub 的页内分段 */
+const DataBuffering = defineAsyncComponent({
+  loader: () => import('./DataBuffering.vue'),
+  loadingComponent: AsyncTabLoading,
+  delay: 200,
+})
 const { showToast } = useErrorDisplay()
 import { Refresh, Connection, Cpu } from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
@@ -408,7 +413,7 @@ async function load() {
 }
 
 // 自动刷新轮询：usePolling 统一提供隐藏暂停 / 失败退避 / 卸载清理
-const { start: startPoll, stop: stopPoll } = usePolling(load, 10000, { autoStart: false })
+const { start: startPoll, stop: stopPoll } = usePolling(load, POLL_MS.relaxed, { autoStart: false })
 
 function toggleAuto(val: boolean) {
   if (val) {
@@ -432,6 +437,9 @@ onUnmounted(() => {
 <style scoped>
 .north-status { padding: 0px; }
 .mb-16 { margin-bottom: 16px; }
+.queue-scope-note { margin: 0 0 12px; font-size: 0.75rem; color: var(--text-secondary); }
+.queue-scope-note a { color: var(--color-primary); text-decoration: none; }
+.queue-scope-note a:hover { text-decoration: underline; }
 
 /* C2 统一结论：标题一行说结论，问题清单可逐条对照现场 */
 .health-issues {
@@ -463,8 +471,6 @@ onUnmounted(() => {
 /* 折叠明细：默认收起，展开后仍是原来的卡片样式 */
 .detail-collapse { margin-top: 4px; }
 
-.sk-health { margin-bottom: 16px; }
-.sk-health-box { height: 56px; border-radius: var(--radius-table); }
 .channel-card {
   border-radius: var(--radius-card); margin-bottom: 16px;
   border: 1px solid var(--border-base);
@@ -485,8 +491,4 @@ onUnmounted(() => {
 
 /* 骨架占位样式：与真实 channel-card / StatCard 等宽等高 */
 .sk-agg { margin-bottom: 16px; }
-.sk-stat-box { height: 72px; border-radius: var(--radius-table); }
-.sk-head-line { width: 60%; height: 16px; margin-bottom: 12px; }
-.sk-body-line { width: 85%; height: 13px; margin-bottom: 8px; }
-.sk-body-line.short { width: 50%; margin-bottom: 0; }
 </style>

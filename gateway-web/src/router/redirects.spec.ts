@@ -76,7 +76,7 @@ describe('异常页来源地址', () => {
 
 describe('旧路径重定向', () => {
   it('保留来源 query/hash，固定 tab/sub/tool 覆盖旧值', () => {
-    const redirect = legacyRedirect('/devices?tab=devices&sub=health-score')
+    const redirect = legacyRedirect('/ops?tab=gateway-diag&sub=health-report')
     const result = redirect(sourceRoute({
       tab: 'old-devices',
       sub: 'old-sub',
@@ -86,10 +86,10 @@ describe('旧路径重定向', () => {
     }))
 
     expect(result).toMatchObject({
-      path: '/devices',
+      path: '/ops',
       query: {
-        tab: 'devices',
-        sub: 'health-score',
+        tab: 'gateway-diag',
+        sub: 'health-report',
         device: 'dev-1',
         point: 'p&1',
         tag: ['a', 'b'],

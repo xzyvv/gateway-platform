@@ -74,7 +74,8 @@ describe('侧栏搜索索引', () => {
     // FE-13：报文捕获 / 报文编辑 / 单步调试合并为「报文调试」一个页签（3 → 1），31 → 29。
     // 接入工作台从配置 Hub 的运行时注入页签归位为设备 Hub 的静态页签：总数不变，仍为 29。
     // C2：概览纳入 Hub 壳，运行总览 / 实时数据由独立路由页变为两个页签（+2），29 → 31。
-    expect(hubTabs.length).toBe(31)
+    // R9：从站探测并入「运维监控 › 连通与探测」页内分段（-1），31 → 30。
+    expect(hubTabs.length).toBe(30)
     expect(hubTabs.filter((tab) => tab.name === 'quick-setup')).toHaveLength(1)
     expect(hubTabs.find((tab) => tab.name === 'quick-setup')?.route).toBe('/devices')
   })
@@ -98,15 +99,16 @@ describe('侧栏搜索索引', () => {
     expect(unreachable, `以下页签在侧栏搜索里搜不到：\n${unreachable.join('\n')}`).toEqual([])
   })
 
-  it('指向页内折叠区的索引带 section/sub，落地即可展开目标区块', () => {
+  it('指向页内区块的索引带 sub，落地即可定位目标区块', () => {
     const target = (id: string) => navIndexItems.find((c) => c.id === id)?.target ?? ''
     // 上行配置页：sub 控制折叠区展开（UplinkConfig / useSectionOpen）
     expect(target('nav-protocol-convert')).toContain('sub=protocol-convert')
-    // 运行参数页：section 选「通信参数」分节，sub 展开「调度优化建议」折叠块
-    expect(target('nav-schedule-optimize')).toContain('section=comm-params')
-    expect(target('nav-schedule-optimize')).toContain('sub=schedule-optimize')
     // 通信参数（含旧「采集调优」叫法）至少要把分节选中，不能落在默认「总线」分节
-    expect(target('nav-comm-params')).toContain('section=comm-params')
+    expect(target('nav-comm-params')).toContain('sub=comm-params')
+    // 页内定位参数只有 sub 一种：索引里不得再出现已收敛的 section
+    for (const item of navIndexItems) {
+      expect(item.target, `${item.id} 不应再使用 section 参数`).not.toContain('section=')
+    }
   })
 
   it('索引项 target 唯一（同址只留一条入口，其余叫法降为别名）', () => {
@@ -206,7 +208,8 @@ const advancedItems = navIndexItems.filter((item) => /[?&](?:sub|tool|section)=/
 
 describe('进阶能力入口总表（docs/architecture/frontend-url-params.md §5）', () => {
   it('解析到总表行（防止正则失效导致本测试假通过）', () => {
-    expect(advancedRows.length).toBeGreaterThanOrEqual(30)
+    // 下限随表内容变化：「断连续传」已并入上行状态同页，不再有触发键，因此从总表移除
+    expect(advancedRows.length).toBeGreaterThanOrEqual(29)
   })
 
   it('表与 navIndex 的进阶入口一一对应，没有漏登记或过期行', () => {

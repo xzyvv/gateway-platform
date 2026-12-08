@@ -47,6 +47,7 @@
 <script setup lang="ts">
 import { h, ref, computed, watch, onMounted, onUnmounted } from 'vue'
 import { usePolling } from '@/composables/core/usePolling'
+import { POLL_MS } from '@/composables/core/pollingIntervals'
 import { useRouter } from 'vue-router'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { useQueryState } from '@/composables/core/useQueryState'
@@ -249,7 +250,7 @@ function safeLoad() {
 }
 
 // 抓包轮询：usePolling 统一提供隐藏暂停 / 失败退避 / 卸载清理（后端持续抓包，前端暂停拉取无数据损失）
-const { start: startPoll, stop: stopPoll } = usePolling(load, 500, {
+const { start: startPoll, stop: stopPoll } = usePolling(load, POLL_MS.realtime, {
   autoStart: false,
   // 轮询失败时调度器只退避、不提示：不接管的话界面会一直停在「暂无报文」，
   // 与「链路上确实没有报文往来」无法区分

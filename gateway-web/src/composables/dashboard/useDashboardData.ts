@@ -1,6 +1,6 @@
 import { ref, reactive, computed } from 'vue'
 import { useRouter } from 'vue-router'
-import { getStatusSnapshot, getVersion, getMetrics, parsePrometheusText } from '@/api/system/status'
+import { getStatusSnapshot, getVersion, getMetrics, parsePrometheusText, parseDeviceOnlineMap } from '@/api/system/status'
 import { listDevices } from '@/api/acquisition/devices'
 import { getConfig } from '@/api/uplink/config'
 import { listTemplates } from '@/api/acquisition/templates'
@@ -8,11 +8,11 @@ import type { DeviceConfig, HealthComponent, RunStatus, VersionInfo } from '@/ap
 import { loadConfigHealthIssues, type ConfigHealthIssue } from '@/composables/config/configHealth'
 import { pushMetrics, getMetricsHistory, clearMetricsHistory } from '@/utils/metricsHistory'
 import { usePolling } from '@/composables/core/usePolling'
+import { POLL_MS } from '@/composables/core/pollingIntervals'
 import { useSharedTick } from '@/composables/core/useSharedTick'
 import { useRequestGuard } from '@/composables/core/useRequestGuard'
 import { useGatewayStore } from '@/stores/gateway'
 import { useHealthReport } from '@/composables/system/useHealthReport'
-import { useDashboardLayout } from './useDashboardLayout'
 import { useHealthSignals, THRESHOLDS } from './useHealthSignals'
 import { formatTimeOfDay } from '@/utils/time/datetime'
 import { healthSeverity, healthRowsFromComponents } from '@/utils/health/healthStatus'
@@ -23,23 +23,16 @@ import { formatRelative } from '@/utils/time/format'
  *
  * 把 Dashboard.vue 中的状态（status/version/healthRows/deviceList/trendData/summary/metrics）、
  * computed（healthSummary/overallHealthClass/...）、格式化函数、refresh 轮询、resize 处理
- * 集中到一个 composable，主组件只剩 template 与布局可见性判断。
+ * 集中到一个 composable，主组件只剩 template。
  *
- * 同时返回 layout 状态与路由跳转方法，避免组件重复 import router/layout。
+ * 同时返回路由跳转方法，避免组件重复 import router。
  */
 export function useDashboardData() {
   const router = useRouter()
   // 健康快照由 Layout 顶栏的 5s 轮询写入 store，总览只读不重复请求
   const gateway = useGatewayStore()
   // B1：健康状态 / 组件明细 / 问题清单统一取自聚合报告（模块级快照，TTL 10s）
-  const {
-    report: healthReport,
-    overallStatus,
-    refresh: refreshHealthReport,
-  } = useHealthReport()
-  const { sections: layoutSections, toggle: layoutToggle, reset: layoutReset } = useDashboardLayout()
-  const showLayout = ref(false)
-  const isVisible = (key: string) => layoutSections.value.find((s) => s.key === key)?.visible !== false
+  const { report: healthReport, overallStatus, refresh: refreshHealthReport } = useHealthReport()
 
   function goDevice(d: DeviceConfig) {
     router.push({ path: '/devices', query: { id: d.id } })
@@ -119,6 +112,10 @@ export function useDashboardData() {
     healthRowsFromComponents(healthReport.value?.components),
   )
   const deviceList = ref<DeviceConfig[]>([])
+  // 逐设备在线态（设备 id -> 是否在线）：由 /api/metrics 的 gateway_device_online 派生。
+  // 设备卡曾读 DeviceConfig 里根本不存在的 enabled 字段 → 恒显示在线；这里复用同一次
+  // 指标响应，既不多发请求，也与「X/Y 台在线」采用后端同一份判定口径。
+  const deviceOnline = ref<Record<string, boolean>>({})
   // 配置体检结果：让「配置本身就错了」也能出现在总览异常面板里。
   // 低频拉取（5 分钟），配置只在人工改动时变化，无需跟随 3s 轮询。
   const configIssues = ref<ConfigHealthIssue[]>([])
@@ -341,7 +338,11 @@ export function useDashboardData() {
       // 不再猜测旧别名（read_total / read_count 等）。测试 mock 直传对象时兼容。
       // getMetrics() 声明返回 string；这里以 unknown 承载，兼容测试 mock 直传对象
       const raw: unknown = mRes.value
-      const m = typeof raw === 'string' ? parsePrometheusText(raw) : ((raw || {}) as Record<string, unknown>)
+      const isText = typeof raw === 'string'
+      const m = isText ? parsePrometheusText(raw) : ((raw || {}) as Record<string, unknown>)
+      // 设备卡的逐设备在线态：同一份文本里的 gateway_device_online{device="<id>"}，
+      // 与 summary.onlineDevices 同口径；请求失败时保留上一次快照，不把设备误判成离线。
+      if (isText) deviceOnline.value = parseDeviceOnlineMap(raw)
       // 后端导出名（prometheus.rs）：gateway_collect_total / gateway_collect_failures
       //                            / gateway_point_write_total / gateway_point_write_error_total
       // 读 / 写两类指标在此简化：read=采集侧、write=控制下行（点位写入等）
@@ -414,20 +415,20 @@ export function useDashboardData() {
 
   // 3s：状态（健康快照读 Layout 的 5s 轮询结果）；30s：版本/设备/指标。
   // 两者都在标签页隐藏时暂停、网关失联时指数退避（usePolling 统一策略）。
-  usePolling(refreshStatus, 3000)
-  usePolling(refreshAux, 30000)
-  // 配置只在人工改动时变化，5 分钟一次足够；挂载时会立即执行一次（runNow）
-  usePolling(refreshConfigHealthIssues, 300000)
+  usePolling(refreshStatus, POLL_MS.standard)
+  usePolling(refreshAux, POLL_MS.background)
+  // 配置只在人工改动时变化，低频一次足够；挂载时会立即执行一次（runNow）
+  usePolling(refreshConfigHealthIssues, POLL_MS.rare)
 
   return {
-    // layout
-    showLayout, layoutSections, layoutToggle, layoutReset, isVisible, goDevice,
+    // 路由跳转
+    goDevice,
     // summary
     summary, ringBg, formatNum,
     // trend
     trendData, trendMax, clearTrend,
     // status / version / metrics / health / devices
-    status, version, healthRows, deviceList, loading, metrics, readSuccessRate,
+    status, version, healthRows, deviceList, deviceOnline, loading, metrics, readSuccessRate,
     // 健康聚合状态（与健康报告 / 自诊断 / 网关信息同一份快照）
     overallStatus,
     // 异常聚合（AttentionPanel 数据源）

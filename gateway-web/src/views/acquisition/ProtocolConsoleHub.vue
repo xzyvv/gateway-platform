@@ -1,10 +1,8 @@
 <template>
   <!-- keep-alive：抓包缓冲、单步队列都是会话现场，切页签不应丢失 -->
-  <!-- 常用优先：首屏保留向导、扫描、抓包、单步四类主路径；低级动作与模拟能力默认折叠 -->
   <HubShell
     :tabs="tabs"
     :group-labels="groupLabels"
-    :default-collapsed-groups="['advanced', 'simulate']"
     fallback-tab="tester"
     keep-alive
   />
@@ -15,15 +13,13 @@
  *
  * 交互主线是「选目标 → 选动作 → 看结果」：
  *  - 目标由 Layout 顶部的全局会话条承载（跨页共享、写入地址栏）；
- *  - 左侧按分组列出全部动作页签（调试向导 / 扫描与探测 / 报文查看与下发 / 高级工具）；
+ *  - 左侧按分组列出全部动作页签（读写验证 / 调试向导 / 扫描与探测 / 报文查看与下发）；
  *  - 内容区渲染当前动作。报文捕获的总线/设备是结果过滤器，保留页内筛选，
  *    因此该页隐藏全局会话条；调试向导自带目标选择，同样隐藏。
  *
  * 页签 name 保持与旧 Hub 完全一致，旧带 ?tab= 的链接经路由重定向后仍能落到同一页，
  * 搜索索引的深链接也无需改写 name。报文三段（捕获 / 编辑 / 单步）合并为 `packet` 页签，
  * 旧页签名作为 aliases 转入页内分段。
- *
- * 从站模拟不再做 DEV 门控：后端正转为真实可用，生产构建同样登记该页签。
  */
 import { defineAsyncComponent } from 'vue'
 import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
@@ -32,7 +28,6 @@ import type { HubTab } from '@/views/layout/HubShell.vue'
 
 const TesterBoard = defineAsyncComponent({ loader: () => import('./TesterBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const ScanBoard = defineAsyncComponent({ loader: () => import('./scan/ScanBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const SlaveProbeBoard = defineAsyncComponent({ loader: () => import('./scan/SlaveProbeBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
 const PacketBoard = defineAsyncComponent({ loader: () => import('./packet/PacketBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
@@ -43,13 +38,13 @@ const groupLabels = {
   guide: '调试向导',
   scan: '扫描与探测',
   packet: '报文查看与下发',
-  advanced: '高级工具',
 }
 
 const tabs: HubTab[] = [
   // 最高频的现场闭环：选设备与点位 → 读取/写入 → 看原始报文；批量命令是页内分段。
   // aliases 兼容原 /acquisition/console?tab=batch-command，由 HubShell 转成 sub=batch-command。
-  { name: 'tester', label: '点位读写', group: 'daily', component: TesterBoard, aliases: ['batch-command'], subtitle: '单点读取、写入与协议诊断，或批量读写；每次操作保留原始报文与结果' },
+  // 与「运维监控 › 采集诊断」的分工：这里是主动读写 + 协议级链路探测，点位级「为什么读不到」在诊断页。
+  { name: 'tester', label: '点位读写', group: 'daily', component: TesterBoard, aliases: ['batch-command'], subtitle: '主动读当前值与下发写入，批量读写在页内分段；页内「协议诊断」是协议级链路探测。某个点位为什么读不到 / 变慢，请到「运维监控 › 采集诊断」' },
   // 向导放在第二组：新人第一次进调试台，先沿着「症状 → 检查项」走，再进具体动作页
   { name: 'debug-wizard', label: '现场调试向导', group: 'guide', component: DebugWizard, subtitle: '按协议与症状按顺序执行检查项，可自动检查总线/健康/设备' },
   // 菜单落地优先给扫描能力；地址占用映射作为同一地址空间的第二种视图，收进页内切换
@@ -58,11 +53,8 @@ const tabs: HubTab[] = [
   // 先「看」总线上的报文，再「造/发」报文做验证：三段收进同一页签（PacketBoard），
   // aliases 让旧 ?tab=packet-capture / packet-editor / step-debug 落到对应分段。
   { name: 'packet', label: '报文调试', group: 'packet', component: PacketBoard, aliases: ['packet-capture', 'packet-editor', 'step-debug'], subtitle: '捕获原始帧、编辑并发送报文、逐步下发序列，三段同属一条动线' },
-
-  // 未知地址探测属低频动作，收进默认折叠的「高级工具」
-  // R2：从站扫描负责「找未知地址」，参数探测负责「确认已知地址的参数」，两者已合并为
-  // 「从站探测」页内分段（同一动线的互补动作，旧 ?tab=auto-detect 由 aliases 转入）
-  { name: 'slave-scan', label: '从站探测', group: 'advanced', component: SlaveProbeBoard, aliases: ['auto-detect'], subtitle: '按总线与地址范围扫描 1–247 从站（从站扫描），或对已知地址的设备逐项确认通信参数（参数探测）；页内可打开「从站模拟」按需工具' },
+  // R9：从站扫描 / 参数探测已并入「运维监控 › 连通与探测」页内分段（与连接测试同属
+  // 连通性排查动线）；旧深链 ?tab=slave-scan|auto-detect 由路由守卫归一化过去。
   // 从站模拟已降级为「从站扫描」页内的按需工具弹层；协议转换规则并入「上行配置」
 ]
 </script>

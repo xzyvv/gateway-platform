@@ -12,7 +12,7 @@ vi.mock('@/api/uplink/config', () => ({
   validateConfigDraft: api.validateConfigDraft,
 }))
 
-import { appendQuickBus, buildQuickBus } from './options'
+import { appendQuickBus, buildQuickBus, busFrameText } from './options'
 
 const cleanReport = { valid: true, errors: 0, warnings: 0, issues: [] }
 
@@ -46,6 +46,26 @@ describe('quickBus 共享建总线动作', () => {
         tcp_addr: ' 192.168.1.10:2404 ',
       }).tcp_addr,
     ).toBe('192.168.1.10:2404')
+  })
+
+  it('buildQuickBus：显式给出的帧格式原样落库，不被工业默认值覆盖', () => {
+    // 现场风险：仪表是 7E2 时若被默认成 8N1，整条总线读出来全是乱码/超时。
+    const bus = buildQuickBus({
+      port_name: 'COM9',
+      baud_rate: 2400,
+      protocol: 'dlt645',
+      parity: 'even',
+      data_bits: 7,
+      stop_bits: 2,
+    })
+    expect(bus).toMatchObject({ parity: 'even', data_bits: 7, stop_bits: 2 })
+  })
+
+  it('busFrameText：串行总线给出 8N1 风格文本，网络类协议为空串', () => {
+    expect(busFrameText({ protocol: 'modbus', parity: 'none', data_bits: 8, stop_bits: 1 })).toBe('8N1')
+    expect(busFrameText({ protocol: 'dlt645', parity: 'even', data_bits: 7, stop_bits: 2 })).toBe('7E2')
+    expect(busFrameText({ protocol: 'dlt645', parity: 'odd' })).toBe('8O1')
+    expect(busFrameText({ protocol: 'iec104', parity: 'none', data_bits: 8, stop_bits: 1 })).toBe('')
   })
 
   it('appendQuickBus：基于最新配置追加，不覆盖其他分节，且只 POST 一次', async () => {

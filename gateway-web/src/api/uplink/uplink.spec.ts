@@ -6,11 +6,9 @@ vi.mock('../index', () => ({ request: requestMock }))
 
 import {
   getUplinkConfig,
-  saveUplinkConfig,
   listTemplateVars,
   testUplink,
   exportTemplate,
-  importTemplate,
   listTestHistory,
   clearTestHistory,
   getPassthroughSessions,
@@ -33,8 +31,6 @@ function uplinkCfg(patch: Partial<UplinkConfig> = {}): UplinkConfig {
   return {
     enabled: true,
     template: '{"v":${value}}',
-    encoding: 'json',
-    max_bytes: 4096,
     updated_at: '2026-01-01T00:00:00Z',
     ...patch,
   }
@@ -58,19 +54,6 @@ describe('uplink 模板配置契约', () => {
     const c = firstCallConfig()
     expect(c.method).toBe('GET')
     expect(c.url).toBe('/api/uplink/config')
-  })
-
-  // 锁定保存契约：POST 同路径（不是 PUT），请求体原样透传整个配置
-  it('保存上行配置走 POST /api/uplink/config，请求体原样透传', async () => {
-    const cfg = uplinkCfg({ max_bytes: 8192 })
-    requestMock.mockResolvedValue(cfg)
-
-    await saveUplinkConfig(cfg)
-
-    const c = firstCallConfig()
-    expect(c.method).toBe('POST')
-    expect(c.url).toBe('/api/uplink/config')
-    expect(c.data).toEqual(cfg)
   })
 
   // 锁定模板变量契约：GET /api/uplink/vars
@@ -113,7 +96,7 @@ describe('uplink 上送测试契约', () => {
   })
 })
 
-describe('uplink 模板导入导出与测试历史契约', () => {
+describe('uplink 模板导出与测试历史契约', () => {
   beforeEach(() => {
     requestMock.mockReset()
   })
@@ -128,18 +111,6 @@ describe('uplink 模板导入导出与测试历史契约', () => {
     const c = firstCallConfig()
     expect(c.method).toBe('GET')
     expect(c.url).toBe('/api/uplink/template/export')
-  })
-
-  // 锁定导入契约：POST /api/uplink/template/import，请求体只含 template + enabled
-  it('导入模板走 POST /api/uplink/template/import，请求体只含 template 与 enabled', async () => {
-    requestMock.mockResolvedValue(uplinkCfg())
-
-    await importTemplate({ template: '{"v":1}', enabled: false })
-
-    const c = firstCallConfig()
-    expect(c.method).toBe('POST')
-    expect(c.url).toBe('/api/uplink/template/import')
-    expect(c.data).toEqual({ template: '{"v":1}', enabled: false })
   })
 
   // 锁定历史列表契约：GET /api/uplink/test/history?limit=N（limit 进 query string，默认 50）

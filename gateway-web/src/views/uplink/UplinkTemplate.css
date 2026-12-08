@@ -1,6 +1,10 @@
 .uplink-config {
   padding: 0;
 }
+/* 只读说明：与卡片内表单留出间距，避免贴着上面的加载提示 */
+.readonly-note {
+  margin-bottom: 12px;
+}
 /* W84: 与 VISUAL_SPEC §3.1 一致——section-header::before 渐变装饰条 */
 .template-editor {
   width: 100%;

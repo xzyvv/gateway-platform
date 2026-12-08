@@ -1,24 +1,19 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
+import { mqttConfigSectionLink, uplinkTesterLink } from '@/router/links'
 import { defineComponent, h } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
-import { ElMessage, ElNotification } from 'element-plus'
+import { ElMessage } from 'element-plus'
 
 const m = vi.hoisted(() => ({
   push: vi.fn(),
   getUplinkConfig: vi.fn(),
-  saveUplinkConfig: vi.fn(),
   listTemplateVars: vi.fn(),
   exportTemplate: vi.fn(),
-  importTemplate: vi.fn(),
   logWarn: vi.fn(),
 }))
 
 vi.mock('vue-router', () => ({
   useRouter: () => ({ push: m.push }),
-  useRoute: () => ({ path: '/test-uplink' }),
-}))
-vi.mock('@/utils/storage/dirtyGuard', () => ({
-  registerDirtyGuard: () => ({ reset: vi.fn(), mark: vi.fn(), unregister: vi.fn() }),
 }))
 vi.mock('element-plus', async () => {
   const actual = await vi.importActual<typeof import('element-plus')>('element-plus')
@@ -33,20 +28,11 @@ vi.mock('element-plus', async () => {
     }),
   }
 })
-vi.mock('@/api/uplink/uplink', () => {
-  const BUILTIN_TEMPLATES = [
-    { id: 'default', name: '默认', description: '', template: '{"a":${value}}' },
-    { id: 'tb', name: 'ThingsBoard', description: '', template: '{"ts":${timestamp_ms}}' },
-  ]
-  return {
-    BUILTIN_TEMPLATES,
-    getUplinkConfig: () => m.getUplinkConfig(),
-    saveUplinkConfig: (c: unknown) => m.saveUplinkConfig(c),
-    listTemplateVars: () => m.listTemplateVars(),
-    exportTemplate: () => m.exportTemplate(),
-    importTemplate: (p: unknown) => m.importTemplate(p),
-  }
-})
+vi.mock('@/api/uplink/uplink', () => ({
+  getUplinkConfig: () => m.getUplinkConfig(),
+  listTemplateVars: () => m.listTemplateVars(),
+  exportTemplate: () => m.exportTemplate(),
+}))
 vi.mock('@/utils/logger', () => ({ logWarn: (...a: unknown[]) => m.logWarn(...a) }))
 
 import { useUplinkConfig } from './useUplinkConfig'
@@ -66,17 +52,15 @@ function harness() {
   return { wrapper, get api() { return api! } }
 }
 
-describe('useUplinkConfig', () => {
+describe('useUplinkConfig（只读）', () => {
   let clickSpy: ReturnType<typeof vi.spyOn>
 
   beforeEach(() => {
     vi.clearAllMocks()
     clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    m.getUplinkConfig.mockResolvedValue({ enabled: false, template: '{"x":${value}}', encoding: 'json', max_bytes: 4096 })
+    m.getUplinkConfig.mockResolvedValue({ enabled: false, template: '{"x":${value}}' })
     m.listTemplateVars.mockResolvedValue([{ name: 'value', type: 'number', description: 'v' }])
-    m.saveUplinkConfig.mockImplementation(async (c: unknown) => c)
     m.exportTemplate.mockResolvedValue({ template: 't', enabled: true, encoding: 'json', max_bytes: 100, exported_at: 'now' })
-    m.importTemplate.mockResolvedValue({})
   })
 
   afterEach(() => {
@@ -100,7 +84,8 @@ describe('useUplinkConfig', () => {
     const { api } = harness()
     await flushPromises()
     expect(api.templateVars.value).toHaveLength(0)
-    expect(m.logWarn).toHaveBeenCalled()
+    // 不只断言「调用过」：作用域/文案是排障时唯一能区分故障来源的信息
+    expect(m.logWarn).toHaveBeenCalledWith('uplink:vars', expect.any(Error), '变量清单加载失败')
   })
 
   it('compileError：未闭合 ${ 报错，闭合/空模板为 null', () => {
@@ -120,79 +105,38 @@ describe('useUplinkConfig', () => {
     expect(api.templateBytes.value).toBe(new Blob(['a${x} b${y}']).size)
   })
 
-  it('applyTemplate 命中内置模板则更新并提示，未命中不变', () => {
-    const { api } = harness()
-    api.applyTemplate('tb')
-    expect(api.cfg.value.template).toBe('{"ts":${timestamp_ms}}')
-    expect(ElMessage.success).toHaveBeenCalledWith('已应用模板：ThingsBoard')
-
-    const before = api.cfg.value.template
-    api.applyTemplate('nope')
-    expect(api.cfg.value.template).toBe(before)
-  })
-
-  it('insertVar 追加变量，行尾已有换行时不重复插入', () => {
-    const { api } = harness()
-    api.cfg.value.template = 'abc'
-    api.insertVar('value')
-    expect(api.cfg.value.template).toBe('abc\n${value}')
-
-    api.cfg.value.template = 'abc\n'
-    api.insertVar('x')
-    expect(api.cfg.value.template).toBe('abc\n${x}')
-    expect(ElMessage.success).toHaveBeenCalledWith('已追加 ${x}')
-  })
-
-  it('loadConfig 失败时记录 warn 且保留默认配置', async () => {
-    const { api } = harness()
-    await flushPromises()
-    const defaultTpl = api.cfg.value.template
+  it('首次读取失败时记录 warn 且保持空模板（不展示一份并不生效的默认模板）', async () => {
     m.getUplinkConfig.mockRejectedValue(new Error('404'))
-    await api.loadConfig()
-    expect(m.logWarn).toHaveBeenCalled()
+    const { api } = harness()
+    await flushPromises()
+    expect(m.logWarn).toHaveBeenCalledWith(
+      'uplink',
+      expect.stringContaining('load config failed'),
+      expect.any(Error),
+    )
     expect(api.loading.value).toBe(false)
-    expect(api.cfg.value.template).toBe(defaultTpl)
+    expect(api.cfg.value.template).toBe('')
+    expect(api.cfg.value.enabled).toBe(false)
   })
 
-  it('saveConfig：编译错误时拦截；正常时保存并通知', async () => {
+  it('不暴露任何写动作：保存 / 导入 / 应用模板 / 插入变量均已移除', () => {
     const { api } = harness()
-    await flushPromises()
-    api.cfg.value.template = '{"a": ${value'
-    await api.saveConfig()
-    expect(ElMessage.error).toHaveBeenCalledWith('模板编译失败，无法保存')
-    expect(m.saveUplinkConfig).not.toHaveBeenCalled()
-
-    api.cfg.value.template = '{"a": ${value}}'
-    await api.saveConfig()
-    expect(m.saveUplinkConfig).toHaveBeenCalledTimes(1)
-    expect(ElNotification.success).toHaveBeenCalledWith(expect.objectContaining({ title: '已保存' }))
-    expect(api.saving.value).toBe(false)
+    const exposed = api as unknown as Record<string, unknown>
+    for (const name of ['saveConfig', 'saving', 'triggerImport', 'handleImport', 'importInput', 'applyTemplate', 'insertVar', 'selectedTemplateId']) {
+      expect(exposed[name], `不应再暴露 ${name}`).toBeUndefined()
+    }
   })
 
-  it('handleImport：缺 template 报错；合法 JSON 导入并重载；非法 JSON 提示解析失败', async () => {
+  it('goMqttConfig 跳到唯一可写入口（运行参数 › MQTT）', () => {
     const { api } = harness()
-    await flushPromises()
-
-    const makeEvent = (text: string) =>
-      ({ target: { files: [{ text: async () => text }], value: 'f.json' } }) as unknown as Event
-
-    await api.handleImport(makeEvent('{"enabled":true}'))
-    expect(ElMessage.warning).toHaveBeenCalledWith('文件格式不正确：缺少 template 字符串字段')
-    expect(m.importTemplate).not.toHaveBeenCalled()
-
-    m.getUplinkConfig.mockClear()
-    await api.handleImport(makeEvent('{"template":"${value}"}'))
-    expect(m.importTemplate).toHaveBeenCalledWith({ template: '${value}', enabled: true })
-    expect(m.getUplinkConfig).toHaveBeenCalled() // 导入后 loadConfig 重载
-
-    await api.handleImport(makeEvent('{bad json'))
-    expect(ElMessage.warning).toHaveBeenCalledWith(expect.stringContaining('JSON 解析失败'))
+    api.goMqttConfig()
+    expect(m.push).toHaveBeenCalledWith(mqttConfigSectionLink())
   })
 
   it('goTester 跳转调试页', () => {
     const { api } = harness()
     api.goTester()
-    expect(m.push).toHaveBeenCalledWith('/uplink?tab=forward-config&tool=uplink-tester')
+    expect(m.push).toHaveBeenCalledWith(uplinkTesterLink())
   })
 
   it('doExportTemplate 导出并下载', async () => {

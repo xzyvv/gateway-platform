@@ -16,7 +16,7 @@ import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { getConfig } from '@/api/uplink/config'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useQuickBusCreate } from '@/composables/devices/useDevices/quickBus'
-import { updateBusCommParams, type BusCommParams } from '@/composables/devices/useDevices/options'
+import { updateBusParams, type BusParamsPatch } from '@/composables/devices/useDevices/options'
 import type { BusConfig } from '@/api/types'
 
 export function useBusStep() {
@@ -59,22 +59,24 @@ export function useBusStep() {
   const savingBusParams = ref(false)
 
   /**
-   * 就地保存当前选中总线的通信参数（超时 / 重试次数 / 重试间隔）。
+   * 就地保存当前选中总线的参数（超时 / 重试 / 帧格式 / 对端地址 / 协议变体 / 采集调优）。
    *
-   * 与「运行参数 › 通信参数」写的是同一条总线，只是入口不同：建完总线不必跳页再调参。
+   * 「运行参数 › 总线」与「运行参数 › 通信参数」都已改为只读展示：
+   * 本页是总线参数的唯一可写入口，建完总线不必跳页再调参。
    * 保存成功后重新读取列表，让界面回到后端真实值（避免本地值与落盘值不一致）。
    */
-  async function saveBusCommParams(patch: BusCommParams): Promise<boolean> {
+  async function saveBusParams(patch: BusParamsPatch): Promise<boolean> {
     const port = busPick.value
     if (!port) return false
     savingBusParams.value = true
     try {
-      await updateBusCommParams(port, patch)
+      await updateBusParams(port, patch)
       await loadBuses()
-      ElMessage.success(`已更新总线 ${port} 的通信参数`)
+      ElMessage.success(`已更新总线 ${port} 的参数`)
       return true
     } catch (e) {
-      ElMessage.errorAction(e, '保存总线通信参数失败', '也可到「配置管理 › 运行参数 › 通信参数」逐条调整')
+      // 不能再把人引到「运行参数 › 总线 / 通信参数」：那两页已只读，去了也改不了。
+      ElMessage.errorAction(e, '保存总线参数失败', '参数未写入网关，请按提示修正后在本页重试（此处是唯一可写入口）')
       return false
     } finally {
       savingBusParams.value = false
@@ -91,6 +93,6 @@ export function useBusStep() {
     savingBusParams,
     loadBuses,
     addBus,
-    saveBusCommParams,
+    saveBusParams,
   }
 }

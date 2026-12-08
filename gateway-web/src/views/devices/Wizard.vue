@@ -34,7 +34,7 @@
         :saving-bus-params="savingBusParams"
         :can-create-bus="canWriteConfig"
         @add-bus="addBus"
-        @save-bus-params="saveBusCommParams"
+        @save-bus-params="saveBusParams"
       />
     </el-card>
 
@@ -56,6 +56,7 @@
         <el-descriptions-item label="总线">{{ selectedBus.port_name }}</el-descriptions-item>
         <el-descriptions-item label="协议">{{ selectedBus.protocol }}</el-descriptions-item>
         <el-descriptions-item label="波特率">{{ selectedBus.baud_rate }}</el-descriptions-item>
+        <el-descriptions-item v-if="selectedBusFrame" label="帧格式">{{ selectedBusFrame }}</el-descriptions-item>
       </el-descriptions>
 
       <el-alert
@@ -100,11 +101,24 @@
       <div class="seg-actions">
         <template v-if="deviceEditing">
           <el-button :disabled="busy" @click="cancelEditDevice">取消</el-button>
+          <!-- 与「设备清单」同一份探测能力：建完设备先确认接线通不通，再去配点位 -->
+          <el-button :loading="testingConn" :disabled="busy" @click="testDeviceConn">
+            <el-icon><Connection /></el-icon> 测试连接
+          </el-button>
           <el-button type="primary" :loading="busy" :disabled="!canWriteDevice" @click="submitDevice">
             保存设备修改
           </el-button>
         </template>
         <template v-else>
+          <!-- 只在表单体挂载时给出：选「已有设备」时表单不渲染，探测没有可校验的输入 -->
+          <el-button
+            v-if="deviceSource === 'create'"
+            :loading="testingConn"
+            :disabled="busy"
+            @click="testDeviceConn"
+          >
+            <el-icon><Connection /></el-icon> 测试连接
+          </el-button>
           <el-button
             v-if="deviceSource === 'create'"
             type="primary"
@@ -137,48 +151,50 @@
         title="先在「设备」段创建或选择一台设备"
         description="点位必须挂在具体设备上；设备就绪后这里会加载它的点位并可直接补录。"
       />
-      <WizardStepPoints
-        v-else
-        :device-name="activeDeviceName"
-        :selected-bus="activeBus"
-        :device-address="createdDevice.address"
-        :device-id="createdDevice.id"
-        :device="createdDevice"
-        :devices="devices"
-        :points="points"
-        :loading-points="loadingPoints"
-        :submitting="submitting"
-        :can-add-point="canWritePoint"
-        :form-mode="formMode"
-        @add-point="handleAddPoint"
-        @batch-submitted="onWizardBatchSubmitted"
-        @edit-point="handleEditPoint"
-        @read-point="handleReadPoint"
-        @remove-point="handleRemovePoint"
-        @cancel-edit="backToCreateForm"
-        @scan-created="onScanPointsCreated"
-      />
+      <template v-else>
+        <el-descriptions :column="3" border size="small" class="info-line">
+          <el-descriptions-item label="设备">{{ activeDeviceName }}</el-descriptions-item>
+          <el-descriptions-item label="总线">{{ activeBus?.port_name }}</el-descriptions-item>
+          <el-descriptions-item label="设备地址">{{ createdDevice.address }}</el-descriptions-item>
+        </el-descriptions>
+        <!-- 设备级字节序「整批统一」：本页是唯一可写入口（选择只预览影响范围，二次确认后
+             立即写入网关）；「运行参数 › 通信参数」已改只读展示并指回这里。点位级字节序仍在点位表单里。 -->
+        <div class="byte-order-bar">
+          <span class="bar-label">设备级字节序</span>
+          <el-select
+            :model-value="byteOrderDraft"
+            size="small"
+            class="bar-select"
+            placeholder="选择字节序"
+            aria-label="设备级字节序"
+            :disabled="!canWritePoint"
+            @change="previewByteOrder"
+          >
+            <el-option v-for="b in BYTE_ORDERS" :key="b.value" :label="b.label" :value="b.value" />
+          </el-select>
+          <span class="field-hint">{{ byteOrderImpact }}</span>
+          <el-button
+            size="small"
+            type="primary"
+            :loading="applyingByteOrder"
+            :disabled="!canWritePoint || !byteOrderPlan?.points.length"
+            @click="applyByteOrder"
+          >应用到该设备全部点位</el-button>
+        </div>
+        <!-- 点位段只传目标设备：表单 / 批量 / 扫描 / 复制 / 工具 / 导入 / 脏守卫都是点位工作区那一套 -->
+        <PointWorkspace
+          ref="workspaceRef"
+          :device-id="createdDevice.id"
+          :device-name="activeDeviceName"
+          :device="createdDevice"
+          :request-device-bus-edit="startEditDevice"
+          @saved="onPointSaved"
+          @points-changed="onPointsChanged"
+        />
+      </template>
     </el-card>
 
     <!-- 以下为附加区：不再是主流程的门控步骤，能力保持不变 -->
-    <el-card shadow="never" class="section-card wz-extra">
-      <template #header>
-        <strong>附加 · 上行转发</strong>
-        <span class="seg-desc">MQTT 主通道统一在「配置管理 › 运行参数 › MQTT」配置</span>
-      </template>
-      <el-alert
-        type="info"
-        :closable="false"
-        show-icon
-        title="上行转发不在工作台内维护"
-        description="Broker / 主题 / 周期 / QoS 与 TLS、客户端 ID 等参数同属一个 MQTT 分节，工作台再放一份只会造成两套口径；这里给一个直达入口。HTTP / OPC UA 等其余北向通道同样在运行参数按分节配置。"
-      />
-      <div class="seg-actions">
-        <el-button type="primary" @click="goMqttSection">配置上行（MQTT）</el-button>
-        <span v-if="!canWriteConfig" class="seg-hint">当前凭证没有 config.write，进入后只能查看</span>
-      </div>
-    </el-card>
-
     <el-card shadow="never" class="section-card wz-extra">
       <template #header>
         <strong>附加 · 验证采集</strong>
@@ -207,15 +223,19 @@
         @verify="handleVerify"
       />
       <div class="seg-actions">
+        <!-- 上行入口常驻：原「附加 · 上行转发」整张卡片只有一个跳转按钮，已并到这里；
+             现在点它是在本页展开下方的上行表单，不再跳到配置管理 -->
+        <span v-if="finished" class="finish-summary">接入已完成：{{ finishSummary }}</span>
+        <el-button @click="openUplinkSection">配置上行（MQTT）</el-button>
+        <span v-if="!canWriteConfig" class="seg-hint">当前凭证没有 config.write，下方上行表单只能查看</span>
+        <el-button v-if="finished && uplinkSectionRef?.canTestUplink" @click="openTester">验证转发</el-button>
         <el-button v-if="!finished" type="success" :disabled="!verified" @click="finish">完成</el-button>
-        <template v-else>
-          <span class="finish-summary">接入已完成：{{ finishSummary }}</span>
-          <el-button @click="goUplinkTester">验证转发</el-button>
-          <el-button @click="goMqttSection">配置上行（MQTT）</el-button>
-          <el-button type="primary" @click="goDeviceList">回到设备清单</el-button>
-        </template>
+        <el-button v-else type="primary" @click="goDeviceList">回到设备清单</el-button>
       </div>
     </el-card>
+
+    <!-- 附加 · 上行转发：表单体、保存语义与上行测试抽屉都在子组件里（复用运行参数同一份实现） -->
+    <WizardUplinkSection ref="uplinkSectionRef" :can-write-config="canWriteConfig" />
   </div>
   </div>
 </template>
@@ -229,44 +249,50 @@
  *  - 段间不再有「下一步」阻断，缺前置时只给占位提示（总线未选 / 设备未就绪 / 零点位）；
  *  - 每段自带动作按钮（创建设备 / 使用该设备 / 编辑该设备 / 创建点位 / 执行采集测试）；
  *  - 验证采集降为底部附加区：能力不变，但不再参与主流程门控；
- *  - 上行转发不再有第二套表单：MQTT 统一在「运行参数 › MQTT」编辑，这里只给直达入口。
+ *  - 上行转发同样降为附加区（`WizardUplinkSection`）：MQTT 表单直接复用「运行参数 › MQTT」
+ *    那一份组件，保存也复用 `useConfigActions`（后端校验 + 二次确认 + 脏守卫），
+ *    工作台不自带第二套实现。
  *
  * 真实链路不变，每一段都调用后端并立即生效：
  *  1. 总线：`GET /api/config` + `POST /api/config`（追加一条总线并热重载）
  *  2. 设备：`POST /api/devices`（模板必选）
  *  3. 点位：`POST /api/devices/:id/points`，列表用 `GET /api/devices/:id/points`
  *  4. 验证：逐点 `GET /api/points/:id/read`，失败项如实列出
+ *  5. 上行：整份配置 `POST /api/config`（保存前先对齐网关最新配置，见 WizardUplinkSection）
  *
  * 关于「回滚」：每段是独立的真实写入，放弃工作台不撤销已完成部分（避免误删现场刚配好的
  * 设备）。失败时停在当前段并提示已生效的部分，用户可到对应页面修改或删除。
  *
- * 设备表单与点位表单都不自带第二套实现：分别复用「设备清单」的 `useDevices` + `DeviceForm`
- * 与「点位管理」的 `usePoints` + `PointsFormBody`（模型、校验规则、提交体完全同源），本组件
- * 只负责把目标设备钉死为刚建/选中的这台，并把表单上下文 provide 给子组件。
+ * 设备表单与点位表单都不自带第二套实现：设备段复用「设备清单」的 `useDevices` + `DeviceForm`，
+ * 点位段直接渲染「点位工作区」（`PointWorkspace`），本页只传目标设备——表单、批量、扫描、
+ * 复制、工具、导入与未保存守卫都由工作区提供，验证采集与完成摘要读它暴露的点位清单。
  */
 import { computed, provide, ref, onMounted, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
-import { Refresh } from '@element-plus/icons-vue'
+import { Connection, Refresh } from '@element-plus/icons-vue'
 import SectionHeader from '@/components/SectionHeader.vue'
 import WizardStepBus from './wizard/WizardStepBus.vue'
-import WizardStepPoints from './wizard/WizardStepPoints.vue'
 import WizardStepVerify from './wizard/WizardStepVerify.vue'
+import WizardUplinkSection from './wizard/WizardUplinkSection.vue'
 import { useBusStep } from './wizard/useBusStep'
 import { useVerifyStep } from './wizard/useVerifyStep'
 import { usePermission } from '@/composables/auth/usePermission'
-import { usePoints } from '@/composables/devices/usePoints'
-import { pointFormContextKey } from '@/views/points/pointFormContext'
+import PointWorkspace from '@/views/points/PointWorkspace.vue'
 import { useDevices } from '@/composables/devices/useDevices'
+import { busFrameText } from '@/composables/devices/useDevices/options'
 import DeviceForm from '@/views/devices/dialogs/DeviceForm.vue'
 import { deviceFormContextKey } from '@/views/devices/deviceFormContext'
-import { QUERY_KEYS, devicesLink, mqttConfigSectionLink, uplinkTesterLink } from '@/router/links'
+import { QUERY_KEYS, devicesLink } from '@/router/links'
 import { useSharedDebugTarget } from '@/composables/acquisition/useDebugTargets'
 import { useSharedPointTarget } from '@/composables/acquisition/useObjectSession'
+import { batchEditPoints } from '@/api/acquisition/points'
+import { getConfig } from '@/api/uplink/config'
+import { BYTE_ORDERS } from '@/composables/devices/decodeParams'
+import { confirmAction } from '@/utils/ui/confirm'
 import type { BusOption } from '@/components/industrial/BusSelect.vue'
 import type { DeviceConfig, PointConfig } from '@/api/types'
-import { mapIdFields } from '@/utils/case/keys'
 
 const router = useRouter()
 const route = useRoute()
@@ -291,7 +317,7 @@ const busy = ref(false)
 const reloading = ref(false)
 
 // ① 总线
-const { buses, busPick, showNewBus, addingBus, newBus, selectedBus, savingBusParams, loadBuses, addBus, saveBusCommParams } = useBusStep()
+const { buses, busPick, showNewBus, addingBus, newBus, selectedBus, savingBusParams, loadBuses, addBus, saveBusParams } = useBusStep()
 // ② 设备（复用「设备清单」同一份表单、校验、就地建总线/模板与提交）
 const {
   devices, form: deviceForm, formRef: deviceFormRef, rules: deviceRules,
@@ -300,6 +326,7 @@ const {
   protocolLabel: deviceProtocolLabel, protocolAddressPlaceholder, applyTemplateProtocol,
   loadDevices: loadDeviceList, loadTemplates: loadDeviceTemplates, loadBuses: loadDeviceBuses,
   editDevice, resetForm: resetDeviceForm, saveDevice,
+  testingConn, testDeviceConn,
 } = useDevices()
 // 模板里的 ref="formRef" 是按名字绑定 setup 变量的，vue-tsc 的 noUnusedLocals 看不到这层引用
 void deviceFormRef
@@ -329,14 +356,10 @@ const existingDevice = computed(() => devices.value.find((d) => d.id === existin
 const createdDevice = ref<DeviceConfig | null>(null)
 /** 设备段就地编辑中：表单切到 editing 态，提交走 updateDevice */
 const deviceEditing = ref(false)
-// ③ 点位（复用点位页同一份表单、校验与提交）
-const {
-  devices: pointDevices, points, loading: loadingPoints, selectedDevice, allDevices,
-  pointForm, pointFormRef, pointRules, formMode, submitting, showForm,
-  currentBusVariant, formDeviceName, formDeviceId, currentDeviceName, northInterval,
-  protocolLabel,
-  loadPoints, openCreate, openEdit, resetForm, submitPoint, readPoint, removePoint,
-} = usePoints()
+// ③ 点位：表单 / 批量 / 扫描 / 复制 / 工具 / 导入 / 脏守卫全部由点位工作区提供，
+// 本页只传目标设备；验证采集与完成摘要读工作区暴露的点位清单
+const workspaceRef = ref<InstanceType<typeof PointWorkspace> | null>(null)
+const points = computed<PointConfig[]>(() => workspaceRef.value?.points ?? [])
 
 /**
  * 对象会话：工作台选中的总线 / 设备 / 刚建的点位直接成为全局调试目标。
@@ -376,28 +399,6 @@ const deviceGuard = useDialogDirtyGuard(
   () => ({ ...deviceForm, tags: [...deviceForm.tags] }),
   { scope: route.path },
 )
-/** 点位表单：与点位页同一口径（表单模型 + 路由级 scope 桥接） */
-const pointGuard = useDialogDirtyGuard(
-  computed(() => !!createdDevice.value),
-  () => pointForm,
-  { scope: route.path },
-)
-
-/**
- * 点位表单上下文。
- *
- * 表单体是点位页同一个 `PointsFormBody`，模型 / 校验 / 提交全部来自 `usePoints`；
- * 这里只把「未保存守卫」与「提交入口」换成工作台自己的实现。
- */
-provide(pointFormContextKey, {
-  pointForm, pointRules, pointFormRef, formMode, submitting, showForm,
-  currentDeviceName, currentBusVariant, formDeviceName, formDeviceId, northInterval, protocolLabel,
-  formGuard: pointGuard,
-  submitPoint: handleAddPoint,
-  resetForm,
-  // 点位表单里的「修改设备总线」：本页设备段就在旁边，直接进编辑态，不再跳页也不再开抽屉
-  requestDeviceBusEdit: startEditDevice,
-})
 
 const activeDeviceName = computed(() => createdDevice.value?.name || deviceForm.name || '—')
 /** 已有设备可能属于另一条总线；点位协议与总线必须跟随设备，而不是总线段筛选值。 */
@@ -422,6 +423,9 @@ const activeBus = computed(() => {
 watch(selectedBus, (bus) => {
   if (bus && !deviceForm.bus) deviceForm.bus = bus.port_name
 })
+
+/** 设备段的串口帧格式回显：网络类协议没有帧格式，不占一格 */
+const selectedBusFrame = computed(() => (selectedBus.value ? busFrameText(selectedBus.value) : ''))
 
 async function reloadAll() {
   reloading.value = true
@@ -451,7 +455,7 @@ async function submitDevice(): Promise<void> {
       return
     }
     createdDevice.value = existingDevice.value
-    await enterPointsSection()
+    markDeviceReady()
     return
   }
   if (!canWriteDevice.value) {
@@ -463,7 +467,7 @@ async function submitDevice(): Promise<void> {
   // 幂等：保存成功后表单被清空，再点一次会派生出新 ID 再建一台；已在本次会话里建过就直接复用。
   if (createdDevice.value && createdDevice.value.name === deviceForm.name) {
     ElMessage.warning('该设备已创建；如需修改请点「编辑该设备」')
-    await enterPointsSection()
+    markDeviceReady()
     return
   }
   const draft = { ...deviceForm, tags: [...deviceForm.tags] }
@@ -475,7 +479,7 @@ async function submitDevice(): Promise<void> {
     // 已写入网关的内容不算未保存：重取基线，避免切页签时被误报
     deviceGuard.markClean()
     ElMessage.success(`已创建设备 ${draft.name}`)
-    await enterPointsSection()
+    markDeviceReady()
     return
   }
   const targetId = deviceForm.id
@@ -485,7 +489,7 @@ async function submitDevice(): Promise<void> {
   if (!hit) return
   createdDevice.value = hit
   ElMessage.warning(`网关中已存在设备「${hit.name}」（${hit.id}），已沿用现有设备继续`)
-  await enterPointsSection()
+  markDeviceReady()
 }
 
 /** 就地编辑已就绪的设备：同一份 DeviceForm 切到 editing 态（提交体走 updateDevice） */
@@ -524,117 +528,31 @@ async function submitDeviceEdit(): Promise<void> {
   const fresh = devices.value.find((d) => d.id === saved.id)
   if (fresh) createdDevice.value = fresh
   ElMessage.success(`设备「${createdDevice.value?.name ?? saved.id}」已更新`)
-  await enterPointsSection()
+  markDeviceReady()
 }
 
-/** 表单当前所属设备：换设备必须重置表单，同设备重复进入则保留草稿。 */
-const pointFormOwner = ref('')
-
 /**
- * 设备就绪后把点位页那套表单钉到这台设备上。
+ * 设备就绪：把会话目标钉到这台设备上。
  *
- * openCreate 按 selectedDevice 从设备列表继承总线/协议/采集周期，
- * 所以列表里必须能找到这台设备（刚创建的设备可能还没被列表接口返回）。
+ * 点位段本身由点位工作区接管（它自己会按目标设备拉清单、开空白表单、按最新设备重刷继承字段），
+ * 本页只剩「设备就绪即成为会话目标」这一件事：建完直接去「点位读写 / 采集诊断」不必再选一遍。
  */
-async function enterPointsSection(): Promise<void> {
+function markDeviceReady(): void {
   const device = createdDevice.value
   if (!device) return
-  // 设备可能刚被就地改过（总线 / 协议 / 地址）：列表里的旧快照必须换成最新的，
-  // 否则点位表单会继续继承改之前的总线与协议。
-  const index = pointDevices.value.findIndex((item) => item.id === device.id)
-  pointDevices.value = index >= 0
-    ? pointDevices.value.map((item, i) => (i === index ? device : item))
-    : [...pointDevices.value, device]
-  allDevices.value = false
-  selectedDevice.value = device.id
-  // 设备就绪即成为会话目标：建完直接去「点位读写 / 采集诊断」不必再选一遍
   if (device.id !== sessionDevice.value) sessionDevice.value = device.id
-  await loadPoints()
-  const sameOwner = pointFormOwner.value === device.id
-  pointFormOwner.value = device.id
-  if (sameOwner && pointGuard.isDirty()) return
-  openCreate()
-  // openCreate 不填从站地址：沿用设备自身的从站号（表计取通信地址）。
-  pointForm.slave_id = device.slave_id ?? (Number(device.address) || 1)
-  pointGuard.markClean()
 }
 
-/** 回到空白录入态：从站地址沿用设备自身的从站号（表计取通信地址）。 */
-function backToCreateForm(): void {
-  openCreate()
-  pointForm.slave_id = createdDevice.value?.slave_id ?? (Number(createdDevice.value?.address) || 1)
-  pointGuard.markClean()
-}
-
-/**
- * 点位段：创建 / 编辑点位（提交体与「点位管理」完全一致），成功后回到空白表单继续录入。
- *
- * 编辑走同一个 `submitPoint()`：`formMode` 由 `openEdit` 置为 edit，提交体与校验不变。
- */
-async function handleAddPoint(): Promise<{ id: string; device: string; bus: string } | null> {
-  const editing = formMode.value === 'edit'
-  const saved = await submitPoint()
-  if (!saved) return null
-  await loadPoints()
-  backToCreateForm()
-  // 刚保存的点位即会话点位：进「点位读写」时已选中它
+/** 点位工作区保存成功：刚保存的点位即会话点位，进「点位读写」时已选中它 */
+function onPointSaved(saved: { id: string; device: string; bus: string }): void {
   if (saved.id !== sessionPoint.value) sessionPoint.value = saved.id
-  ElMessage.success(editing ? `点位「${saved.id}」已更新` : `点位「${saved.id}」已添加`)
-  return saved
 }
 
-/** 点位行内「编辑」：把该行灌进同一个表单体（模型 / 校验 / 提交与点位页同源） */
-function handleEditPoint(row: PointConfig): void {
-  if (!canWritePoint.value) return
-  openEdit(mapIdFields(row))
-  // 刚回填的内容不算未保存：没改就离开不该弹确认
-  pointGuard.markClean()
-}
-
-/** 点位行内「读一次」：单点实时读取，结果以提示给出（与点位页同一入口） */
-function handleReadPoint(row: PointConfig): void {
-  void readPoint({ id: row.id })
-}
-
-/** 点位行内「删除」：软删除 + 8 秒可撤销；删掉的正是表单正在编辑的行时回到录入态 */
-async function handleRemovePoint(row: PointConfig): Promise<void> {
-  if (!canWritePoint.value) return
-  await removePoint(mapIdFields(row))
-  await loadPoints()
-  const gone = !points.value.some((item) => item.id === row.id)
-  if (gone && sessionPoint.value === row.id) sessionPoint.value = ''
-  if (formMode.value === 'edit' && pointForm.id === row.id && gone) {
-    backToCreateForm()
+/** 点位清单已变化：会话点位若已不在清单里（被删除）就清空，避免别页按已删除的 ID 读写 */
+function onPointsChanged(): void {
+  if (sessionPoint.value && !points.value.some((point) => point.id === sessionPoint.value)) {
+    sessionPoint.value = ''
   }
-}
-
-async function onWizardBatchSubmitted(): Promise<void> {
-  await loadPoints()
-}
-
-/**
- * 扫描面板批量建点位完成后回填点位列表，并按网关实际结果给反馈。
- *
- * 批量导入接口只回整体状态，逐条成败要从重拉后的点位清单核对：提交了但清单里
- * 没有的 ID 就是没落库的那几条，必须点名，不能只报「已创建 N 个」。
- */
-async function onScanPointsCreated(drafts: PointConfig[]): Promise<void> {
-  await loadPoints()
-  const present = new Set(points.value.map((point) => point.id))
-  const missing = drafts.filter((draft) => !present.has(draft.id))
-  if (!missing.length) {
-    ElMessage.success(`已为设备「${activeDeviceName.value}」批量创建 ${drafts.length} 个点位`)
-    return
-  }
-  ElMessage.warning(
-    `成功 ${drafts.length - missing.length} 个，失败 ${missing.length} 个：` +
-    `${missing.slice(0, 3).map((draft) => draft.id).join('、')} 未出现在网关点位清单中，请到「点位管理」核对`,
-  )
-}
-
-/** 附加 · 上行转发：不再自带表单，直达「运行参数 › MQTT」分节（同一份 MqttConfigTab） */
-function goMqttSection(): void {
-  void router.push(mqttConfigSectionLink())
 }
 
 /** 附加 · 验证采集：执行抽样读取 */
@@ -645,9 +563,9 @@ function handleVerify() {
 /**
  * 完成：不再直接跳走，改为在本页给出任务链的下一步。
  *
- * 建站链路是「配点位 → 验证采集 → 配上行 → 验证转发」，本页只覆盖前两段。
+ * 建站链路是「配点位 → 验证采集 → 配上行 → 验证转发」，前两段在本页主流程，
+ * 后两段在本页附加区（上行表单内嵌 + 上行测试抽屉），整条链路不再跨 Hub。
  * 原来点完成就跳设备清单，用户容易以为整条链路已经走完，上行没配就以为数据已经通了。
- * 下一步全部是既有深链，不在本页再搬一套上行表单。
  */
 const finished = ref(false)
 const finishSummary = computed(() => {
@@ -661,12 +579,99 @@ function finish(): void {
   ElMessage.success('接入已完成：下方是下一步（配置上行 / 验证转发）')
 }
 
-function goUplinkTester(): void {
-  void router.push(uplinkTesterLink())
-}
-
 function goDeviceList(): void {
   void router.push(devicesLink())
+}
+
+/**
+ * 设备级字节序「整批统一」：本页是唯一可写入口。
+ *
+ * 选择只做影响范围预览（不写任何东西），二次确认后走 `batchEditPoints` 立即写入网关，
+ * 与本页其它段「每段真实写入、立即生效」同一语义。「运行参数 › 通信参数」的字节序已改只读
+ * 展示并指回这里：两处可写会让现场误判是否已保存，且那里的草稿会把刚写入的值覆盖回去。
+ *
+ * 影响范围取 `GET /api/config` 的 points（与实际写入同一份口径）：模板展开点位不在其中，
+ * 预览说「影响 N 个」就只写这 N 个，不会把展开点位当独立点位写回。
+ */
+const byteOrderDraft = ref('')
+const byteOrderPlan = ref<{ value: string; points: PointConfig[]; overridden: number } | null>(null)
+const applyingByteOrder = ref(false)
+
+const byteOrderImpact = computed(() => {
+  const plan = byteOrderPlan.value
+  if (!plan) return '选择字节序后显示影响范围；确认后立即写入网关'
+  return plan.points.length
+    ? `将影响 ${plan.points.length} 个点位，其中 ${plan.overridden} 个已单独设置字节序（会被覆盖）`
+    : '该设备没有可批量修改的点位（模板展开点位不在此列）'
+})
+
+/** 换设备后上一台设备的预览与选择都不再成立 */
+watch(createdDevice, () => {
+  byteOrderDraft.value = ''
+  byteOrderPlan.value = null
+})
+
+async function previewByteOrder(value: string): Promise<void> {
+  const device = createdDevice.value
+  if (!device || !value) {
+    byteOrderDraft.value = ''
+    byteOrderPlan.value = null
+    return
+  }
+  byteOrderDraft.value = value
+  const cfg = await getConfig()
+  const list = (cfg.points ?? []).filter((p) => p.device_id === device.id)
+  byteOrderPlan.value = {
+    value,
+    points: list,
+    overridden: list.filter((p) => !!p.byte_order?.trim()).length,
+  }
+}
+
+async function applyByteOrder(): Promise<void> {
+  const plan = byteOrderPlan.value
+  const device = createdDevice.value
+  if (!plan?.points.length || !device || applyingByteOrder.value) return
+  const ok = await confirmAction({
+    message: `将把设备「${activeDeviceName.value}」的 ${plan.points.length} 个点位字节序统一为 ${plan.value}，`
+      + `其中 ${plan.overridden} 个已单独设置的字节序会被覆盖。确认后立即写入网关。`,
+    title: '应用到该设备全部点位',
+  })
+  if (!ok) return
+  applyingByteOrder.value = true
+  try {
+    await batchEditPoints({
+      add: [],
+      update: plan.points.map((p) => ({ ...p, byte_order: plan.value })),
+      delete: [],
+    })
+    ElMessage.success(`已把设备「${activeDeviceName.value}」的 ${plan.points.length} 个点位字节序统一为 ${plan.value}`)
+    byteOrderDraft.value = ''
+    byteOrderPlan.value = null
+    // 点位清单按网关实际结果重拉：批量接口不返回逐条结果，写完必须让清单回到真实值
+    await workspaceRef.value?.loadPoints()
+  } catch (e) {
+    ElMessage.errorAction(e, '统一字节序失败', '批量接口未返回逐条结果，请在点位清单核对哪些点位未生效')
+  } finally {
+    applyingByteOrder.value = false
+  }
+}
+
+// ===== 附加 · 上行转发 =====
+// 表单体、保存语义与上行测试抽屉都在 WizardUplinkSection 里；本页只负责把完成区的
+// 「配置上行（MQTT）」/「验证转发」两个按钮接到它的页内动作上，不再跳到另外两个 Hub。
+const uplinkSectionRef = ref<{
+  openUplinkSection: () => void
+  openTester: () => void
+  canTestUplink: boolean
+} | null>(null)
+
+function openUplinkSection(): void {
+  uplinkSectionRef.value?.openUplinkSection()
+}
+
+function openTester(): void {
+  uplinkSectionRef.value?.openTester()
 }
 
 /**
@@ -726,6 +731,9 @@ onMounted(async () => {
 .seg-desc { margin-left: 8px; font-size: 0.75rem; color: var(--text-secondary); }
 .seg-placeholder { margin-bottom: 12px; }
 .info-line { margin-bottom: 16px; }
+.byte-order-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; }
+.bar-label { font-size: 0.8125rem; font-weight: 600; }
+.bar-select { width: 176px; }
 .permission-tip { margin-bottom: 16px; }
 .source-switch { margin-bottom: 18px; }
 .field-hint { font-size: 0.75rem; color: var(--text-secondary); line-height: 1.5; margin-top: 2px; }

@@ -62,9 +62,12 @@
  */
 import { computed, ref } from 'vue'
 import { Download } from '@element-plus/icons-vue'
-
-export type ExportScope = 'device' | 'filtered' | 'all'
-export type ExportFormat = 'csv-basic' | 'csv-full' | 'json'
+// 范围/格式是导出动作的领域类型，定义在 composables（usePoints/export），
+// 面板只做选择与上抛；不要反过来让 composable 依赖视图目录。
+import type {
+  PointsExportFormat as ExportFormat,
+  PointsExportScope as ExportScope,
+} from '@/composables/devices/usePoints/export'
 
 const props = defineProps<{
   visible: boolean

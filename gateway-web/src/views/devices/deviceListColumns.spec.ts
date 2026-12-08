@@ -48,7 +48,6 @@ function makeCtx(overrides: Partial<DeviceColumnContext> = {}): DeviceColumnCont
     evidenceByDevice: {},
     onlineStateByDevice: {},
     saveDeviceField: vi.fn(async () => true),
-    openAsset: vi.fn(),
     editDevice: vi.fn(),
     removeDevice: vi.fn(),
     gotoPoints: vi.fn(),
@@ -145,6 +144,19 @@ describe('deviceListColumns', () => {
     const cols = createDeviceColumns(makeCtx())
     const { text } = renderCell(cols.find((c) => c.key === 'evidence')!, baseRow)
     expect(text).toContain('—')
+  })
+
+  it('接口失败时列内显示「读取失败」，不能伪装成「从未 / —」', () => {
+    const cols = createDeviceColumns(makeCtx({
+      backoffError: '退避状态读取失败',
+      packetError: '抓包缓冲读取失败',
+    }))
+
+    expect(renderCell(cols.find((c) => c.key === 'last_good_ts')!, baseRow).text).toContain('读取失败')
+    expect(renderCell(cols.find((c) => c.key === 'comms')!, baseRow).text).toContain('读取失败')
+    expect(renderCell(cols.find((c) => c.key === 'evidence')!, baseRow).text).toContain('读取失败')
+    // 「从未」是事实陈述：接口失败时不能这样写
+    expect(renderCell(cols.find((c) => c.key === 'last_good_ts')!, baseRow).text).not.toContain('从未')
   })
 
   it('证据列：连续失败次数渲染为标签', () => {

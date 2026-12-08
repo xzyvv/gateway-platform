@@ -19,7 +19,18 @@
     :max-height="maxHeight"
     :default-sort="defaultSort"
     @sort-change="emit('sort-change', $event)"
+    @expand-change="onExpandChange"
   >
+    <!--
+      行展开列：只有页面显式提供 expand 渲染器时才出现。
+      展开内容同样经 cellView 渲染，展开行里的节点才会带上使用方的 scopeId。
+    -->
+    <ElTableColumn v-if="expand" type="expand" width="44">
+      <template #default="{ row }">
+        <component :is="cellView" :render="() => expand!(row)" />
+      </template>
+    </ElTableColumn>
+
     <ElTableColumn v-if="selectable" width="50" align="center" fixed="left">
       <!-- 复选框没有可见文案，用 sr-only 文本给读屏提供可访问名称 -->
       <template #header>
@@ -101,7 +112,7 @@
  *
  * 典型应用场景：DataTable 内部按行数自动选择普通表 / 虚拟表，页面不直接引用本组件。
  */
-import { computed, ref, watch, type Component } from 'vue'
+import { computed, ref, watch, type Component, type VNodeChild } from 'vue'
 // 静态引入 + 手动带样式：模板里的标签会被编译器解析成 setup 绑定，不再产生
 // resolveComponent() 调用，unplugin-vue-components 的 ElementPlusResolver 看不到它，
 // 按需样式不会自动注入，必须显式 import 样式入口。
@@ -134,6 +145,8 @@ interface Props<T> {
   sortKey?: string | null
   /** 是否显示复选框列 */
   selectable: boolean
+  /** 行展开内容渲染器（不传则不渲染展开列） */
+  expand?: (row: T) => VNodeChild
   /** 当前页是否全选 */
   allSelected: boolean
   /** 当前页是否半选 */
@@ -155,7 +168,17 @@ const emit = defineEmits<{
   (e: 'header-toggle', checked: unknown): void
   /** 行勾选切换 */
   (e: 'row-toggle', row: T, checked: unknown): void
+  /** 行展开/收起（页面据此懒加载展开内容所需的数据） */
+  (e: 'expand-change', row: T, expanded: boolean): void
 }>()
+
+/**
+ * 展开列的 expand-change 载荷是「当前所有展开行」，树形表格才是布尔值；
+ * 这里统一归一化成「这一行是否展开」，页面不必再关心两种形态。
+ */
+function onExpandChange(row: T, payload: T[] | boolean): void {
+  emit('expand-change', row, Array.isArray(payload) ? payload.includes(row) : Boolean(payload))
+}
 
 const tableRef = ref<TableInstance>()
 

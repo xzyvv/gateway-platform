@@ -14,8 +14,6 @@ pub async fn get_uplink_config(State(state): State<Arc<AppState>>) -> Resp {
             .as_ref()
             .is_some_and(|s| !s.trim().is_empty()),
         template: mqtt.payload_template.clone().unwrap_or_default(),
-        encoding: "json_lines".into(),
-        max_bytes: 4096,
         updated_at: Some(Utc::now().to_rfc3339()),
     };
     ok(dto)
@@ -106,8 +104,6 @@ async fn do_save_uplink_config(
     let dto = UplinkConfigDto {
         enabled: new_cfg.mqtt.payload_template.is_some(),
         template: new_cfg.mqtt.payload_template.clone().unwrap_or_default(),
-        encoding: req.encoding,
-        max_bytes: req.max_bytes,
         updated_at: Some(Utc::now().to_rfc3339()),
     };
     ok(dto)
@@ -149,12 +145,10 @@ pub async fn import_template(
     .await
 }
 
-/// 将导入请求转换为内部 save 请求（填充默认 encoding/max_bytes，便于测试）
+/// 将导入请求转换为内部 save 请求（与 save 走同一套校验与落盘链路）
 pub(crate) fn import_request_to_save(req: ImportTemplateRequest) -> SaveUplinkConfigRequest {
     SaveUplinkConfigRequest {
         template: req.template,
         enabled: req.enabled,
-        encoding: default_encoding(),
-        max_bytes: default_max_bytes(),
     }
 }

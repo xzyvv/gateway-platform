@@ -3,16 +3,18 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { ElFormItem, ElSelect } from 'element-plus'
 import EmptyState from '@/components/EmptyState.vue'
+import BusParamFields from '@/components/industrial/BusParamFields.vue'
 
 /**
  * D1：参数配置 › 总线配置页签行为测试。
  *
  * 这一页决定「采集器连什么、怎么连」，字段选错等于现场从第一天就采不到数。
- * 必须钉住的几条：
+ * 本轮把参数收敛到接入工作台（唯一可写入口），因此必须钉住：
  *   1. 串行协议才出现波特率/校验/数据位/停止位；网络协议必须出现对端地址；
  *      Modbus 例外——它是串行协议但填了 tcp_addr 就走 TCP，所以两者都显示；
- *   2. OPC UA 认证默认匿名 + 明文，且**不在渲染期写回模型**（不配置即保持 null）；
- *   3. 安全策略与安全模式互为约束，选择时自动纠正，别等保存才被后端拦下；
+ *   2. 参数区以 `readonly` 渲染：任何控件改动都**不写回宿主草稿**（否则会与工作台的
+ *      立即写入互相覆盖），OPC UA 认证块也不得被物化出来；
+ *   3. 仍可写的只有总线身份（名称 / 协议）与删除，且都走「草稿 + 保存并应用」；
  *   4. 空列表要有创建入口，删除要按索引上抛。
  */
 
@@ -29,6 +31,12 @@ vi.mock('@/composables/devices/protocolMeta', () => ({
     ({ iec104: 'tcp', opcua: 'tcp', modbus: 'serial', dlt645: 'serial', iec101: 'serial' })[p] ?? 'serial',
   protocolVariantsOf: (p: string) => (p === 'iec101' ? [{ value: 'iec101_balanced', label: '平衡式' }] : []),
   protocolEndpointPlaceholder: (p: string) => `对端地址（${p}）`,
+}))
+
+const routerPush = vi.hoisted(() => vi.fn())
+// 新增总线与参数调整都已收敛到「设备 › 快速接入」：本页只给深链，不再新增一行、也不再可写
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: routerPush }),
 }))
 
 import BusConfigTab from './BusConfigTab.vue'
@@ -86,16 +94,12 @@ function labels(wrapper: ReturnType<typeof mountTab>): string[] {
   return wrapper.findAll('.el-form-item__label').map((l) => l.text())
 }
 
-function selects(wrapper: ReturnType<typeof mountTab>) {
-  return wrapper.findAllComponents(ElSelect)
-}
-
 describe('BusConfigTab 总线配置', () => {
   beforeEach(() => {
     vi.clearAllMocks()
   })
 
-  it('串行协议：显示波特率/校验位/数据位/停止位，总线名走串口选择', async () => {
+  it('串行协议：展示波特率/校验位/数据位/停止位，总线名走串口选择', async () => {
     const buses = [bus({ protocol: 'dlt645' })]
     const wrapper = mountTab(buses)
 
@@ -144,124 +148,62 @@ describe('BusConfigTab 总线配置', () => {
     expect(buses[0]!.protocol).toBe('modbus')
   })
 
-  it('协议变体只在协议有变体时出现，选择后写入 variant，清空写回 null', async () => {
-    const buses = [bus({ protocol: 'iec101', variant: null })]
-    const wrapper = mountTab(buses)
-
-    const variantSelect = selects(wrapper)[0]!
-    variantSelect.vm.$emit('update:modelValue', 'iec101_balanced')
-    await settle()
-    expect(buses[0]!.variant).toBe('iec101_balanced')
-
-    variantSelect.vm.$emit('update:modelValue', '')
-    await settle()
-    expect(buses[0]!.variant).toBeNull()
-
-    // 没有变体的协议不渲染这一项
-    const noVariant = mountTab([bus()])
-    expect(labels(noVariant)).not.toContain('协议变体')
-  })
-
-  it('OPC UA 默认匿名 + 明文，渲染期不写回 opcua（不配置就是 null）', async () => {
-    const buses = [bus({ protocol: 'opcua', port_name: 'opcua_1', tcp_addr: 'opc.tcp://10.0.0.9:4840' })]
-    const wrapper = mountTab(buses)
-
-    expect(wrapper.text()).toContain('OPC UA 认证（不配置即匿名只读）')
-    const sel = selects(wrapper)
-    expect(sel[0]!.props('modelValue')).toBe('anonymous')
-    expect(sel[1]!.props('modelValue')).toBe('none')
-    expect(sel[2]!.props('modelValue')).toBe('none')
-    // 关键：只读展示不得物化出 opcua 对象
-    expect(buses[0]!.opcua).toBeUndefined()
-  })
-
-  it('切到用户名认证：出现用户名/密码输入，并把值写回 opcua', async () => {
-    const buses = [bus({ protocol: 'opcua', tcp_addr: 'opc.tcp://10.0.0.9:4840' })]
-    const wrapper = mountTab(buses)
-
-    selects(wrapper)[0]!.vm.$emit('update:modelValue', 'username')
-    await settle()
-
-    expect(wrapper.find('input[placeholder="Server 分配的用户名"]').exists()).toBe(true)
-    expect(wrapper.find('input[placeholder="支持 enc: 密文"]').exists()).toBe(true)
-
-    await wrapper.find('input[placeholder="Server 分配的用户名"]').setValue('ops')
-    await settle()
-    expect(buses[0]!.opcua).toMatchObject({ auth: 'username', username: 'ops', security_mode: 'none' })
-  })
-
-  it('安全策略切到非 none 时，安全模式自动升级为签名加密', async () => {
-    const buses = [bus({ protocol: 'opcua', tcp_addr: 'opc.tcp://10.0.0.9:4840' })]
-    const wrapper = mountTab(buses)
-
-    selects(wrapper)[1]!.vm.$emit('update:modelValue', 'basic256sha256')
-    await settle()
-
-    expect(buses[0]!.opcua).toMatchObject({
-      security_policy: 'basic256sha256',
-      security_mode: 'sign_and_encrypt',
-    })
-  })
-
-  it('安全策略切回 none 时，安全模式被强制回退为 none', async () => {
+  it('参数区只读：任何控件改动都不写回宿主草稿（含 OPC UA 认证块不被物化）', async () => {
+    // 现场风险：配置页若也能改参数，工作台的立即写入会被这里的未保存草稿覆盖回去。
     const buses = [
-      bus({
-        protocol: 'opcua',
-        tcp_addr: 'opc.tcp://10.0.0.9:4840',
-        opcua: { auth: 'anonymous', security_policy: 'basic256sha256', security_mode: 'sign' },
-      }),
+      bus({ protocol: 'opcua', port_name: 'opcua_1', tcp_addr: 'opc.tcp://10.0.0.9:4840' }),
     ]
     const wrapper = mountTab(buses)
 
-    selects(wrapper)[1]!.vm.$emit('update:modelValue', 'none')
+    expect(wrapper.findComponent(BusParamFields).props('readonly')).toBe(true)
+    expect(wrapper.text()).toContain('OPC UA 认证（不配置即匿名只读）')
+
+    for (const select of wrapper.findAllComponents(ElSelect)) {
+      // 'fast' 对退避下拉是合法档位，对其它下拉只是普通字符串：只读态下一律不得写回
+      select.vm.$emit('update:modelValue', 'fast')
+    }
     await settle()
 
-    expect(buses[0]!.opcua).toMatchObject({ security_policy: 'none', security_mode: 'none' })
+    expect(buses[0]!.opcua).toBeUndefined()
+    expect(buses[0]!.variant).toBeNull()
+    expect(buses[0]!.tcp_concurrent).toBeUndefined()
   })
 
-  it('选了签名模式但策略仍是 none 时，策略自动升到 Basic256Sha256', async () => {
-    const buses = [bus({ protocol: 'opcua', tcp_addr: 'opc.tcp://10.0.0.9:4840' })]
-    const wrapper = mountTab(buses)
+  it('给出只读说明与指向快速接入的深链（顶部按钮与说明按钮同一落点）', async () => {
+    const wrapper = mountTab([bus()])
 
-    selects(wrapper)[2]!.vm.$emit('update:modelValue', 'sign')
-    await settle()
+    expect(wrapper.text()).toContain('此处仅展示当前值')
+    expect(wrapper.text()).toContain('快速接入 › 总线')
 
-    expect(buses[0]!.opcua).toMatchObject({ security_mode: 'sign', security_policy: 'basic256sha256' })
+    const jumps = wrapper.findAll('button').filter((b) => b.text().includes('前往快速接入'))
+    expect(jumps).toHaveLength(2)
+    await jumps[1]!.trigger('click')
+    expect(routerPush).toHaveBeenCalledWith({ name: 'DeviceHub', query: { tab: 'quick-setup' } })
   })
 
-  it('X.509 认证或非 none 策略才要求证书与私钥路径', async () => {
-    const buses = [bus({ protocol: 'opcua', tcp_addr: 'opc.tcp://10.0.0.9:4840' })]
-    const wrapper = mountTab(buses)
+  it('网络协议缺对端地址时给出补填提示，并带总线名深链到快速接入', async () => {
+    // 现场风险：协议切换会清空 tcp_addr，而本页参数只读；不给提示会让用户以为这条总线已配好。
+    const wrapper = mountTab([bus({ protocol: 'iec104', port_name: 'iec104_1' })])
 
-    expect(wrapper.find('input[placeholder="/etc/gateway/opcua/client.crt"]').exists()).toBe(false)
-    selects(wrapper)[0]!.vm.$emit('update:modelValue', 'certificate')
-    await settle()
-    expect(wrapper.find('input[placeholder="/etc/gateway/opcua/client.crt"]').exists()).toBe(true)
-    expect(wrapper.find('input[placeholder="/etc/gateway/opcua/client.key"]').exists()).toBe(true)
+    expect(wrapper.text()).toContain('未填对端地址')
+    const fill = wrapper.findAll('button').find((b) => b.text().includes('前往快速接入补填'))!
+    expect(fill).toBeTruthy()
+    await fill.trigger('click')
+    // 预填走一次性键 onb_bus，不占用会话键 bus
+    expect(routerPush).toHaveBeenCalledWith({
+      name: 'DeviceHub',
+      query: { tab: 'quick-setup', onb_bus: 'iec104_1' },
+    })
   })
 
-  it('IEC104 才有公共地址长度，清空写回 null（默认 2 字节）', async () => {
-    const buses = [bus({ protocol: 'iec104', asdu_addr_len: null })]
-    const wrapper = mountTab(buses)
+  it('已填对端地址的网络总线与串行总线都不出现补填提示', async () => {
+    // Modbus 留空走串口是合法配置，不能被当成缺参数
+    const wrapper = mountTab([
+      bus({ protocol: 'iec104', port_name: 'iec104_1', tcp_addr: '10.0.0.9:2404' }),
+      bus({ protocol: 'modbus', port_name: 'COM3' }),
+    ])
 
-    expect(labels(wrapper)).toContain('公共地址长度')
-    selects(wrapper)[0]!.vm.$emit('update:modelValue', 1)
-    await settle()
-    expect(buses[0]!.asdu_addr_len).toBe(1)
-
-    selects(wrapper)[0]!.vm.$emit('update:modelValue', undefined)
-    await settle()
-    expect(buses[0]!.asdu_addr_len).toBeNull()
-
-    expect(labels(mountTab([bus()]))).not.toContain('公共地址长度')
-  })
-
-  it('仅当填写了 tcp_addr 才出现 TCP 并发（串口总线恒为 1）', async () => {
-    expect(labels(mountTab([bus()]))).not.toContain('TCP 并发')
-
-    const wrapper = mountTab([bus({ tcp_addr: '192.168.1.10:502' })])
-    expect(labels(wrapper)).toContain('TCP 并发')
-    expect(wrapper.text()).toContain('单连接同时在途请求数，默认 8')
+    expect(wrapper.findAll('button').some((b) => b.text().includes('前往快速接入补填'))).toBe(false)
   })
 
   it('总线名为空时把该行的校验错误透传给表单项', async () => {
@@ -271,7 +213,7 @@ describe('BusConfigTab 总线配置', () => {
     expect(nameItem.props('error')).toBe('总线名称不能为空')
   })
 
-  it('删除按索引上抛，新增走 add 事件', async () => {
+  it('删除按索引上抛；新增总线只给「快速接入」深链，不再在本页新增一行', async () => {
     const wrapper = mountTab([bus(), bus({ port_name: 'COM4' })])
 
     const deleteBtns = wrapper.findAll('button').filter((b) => b.text() === '删除')
@@ -279,12 +221,15 @@ describe('BusConfigTab 总线配置', () => {
     await deleteBtns[1]!.trigger('click')
     expect(wrapper.emitted('remove')).toEqual([[1]])
 
-    const addBtns = wrapper.findAll('button').filter((b) => b.text().includes('新增总线'))
+    // 两处都能新增会让现场误判「改完到底生效没有」：本页只保留已有总线的身份与删除
+    expect(wrapper.emitted('add')).toBeUndefined()
+    const addBtns = wrapper.findAll('button').filter((b) => b.text().includes('前往快速接入新增总线'))
+    expect(addBtns).toHaveLength(1)
     await addBtns[0]!.trigger('click')
-    expect(wrapper.emitted('add')).toHaveLength(1)
+    expect(routerPush).toHaveBeenCalledWith({ name: 'DeviceHub', query: { tab: 'quick-setup' } })
   })
 
-  it('空列表：显示空态，空态按钮同样触发新增', async () => {
+  it('空列表：显示空态，空态按钮同样深链到快速接入', async () => {
     const wrapper = mountTab([])
 
     const empty = wrapper.findComponent(EmptyState)
@@ -292,6 +237,6 @@ describe('BusConfigTab 总线配置', () => {
     expect(empty.text()).toContain('还没有总线')
     empty.vm.$emit('action')
     await settle()
-    expect(wrapper.emitted('add')).toHaveLength(1)
+    expect(routerPush).toHaveBeenCalledWith({ name: 'DeviceHub', query: { tab: 'quick-setup' } })
   })
 })

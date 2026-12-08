@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const { requestMock } = vi.hoisted(() => ({ requestMock: vi.fn() }))
 vi.mock('../index', () => ({ request: requestMock }))
 
-import { healthReady } from './status'
+import { healthReady, parseDeviceOnlineMap } from './status'
 
 interface RequestConfig {
   url: string
@@ -35,5 +35,30 @@ describe('healthReady（就绪探针）', () => {
     const degraded = { status: 'degraded', components: { mqtt: 'down' } }
     requestMock.mockResolvedValue(degraded)
     await expect(healthReady()).resolves.toEqual(degraded)
+  })
+})
+
+describe('parseDeviceOnlineMap（总览设备卡在线态）', () => {
+  it('只取 gateway_device_online，按 device 标签映射为布尔', () => {
+    const text = [
+      '# HELP gateway_device_online Device online state (1 = any point\'s last collection succeeded)',
+      '# TYPE gateway_device_online gauge',
+      'gateway_device_online{device="d1"} 1',
+      'gateway_device_online{device="d2"} 0',
+      // 其它指标不能被误收进设备在线表
+      'gateway_collect_total 100',
+    ].join('\n')
+
+    expect(parseDeviceOnlineMap(text)).toEqual({ d1: true, d2: false })
+  })
+
+  it('无 device 标签或标签为空的样本跳过，不影响其它设备', () => {
+    const text = [
+      'gateway_device_online 1',
+      'gateway_device_online{device=""} 1',
+      'gateway_device_online{device="d3"} 1',
+    ].join('\n')
+
+    expect(parseDeviceOnlineMap(text)).toEqual({ d3: true })
   })
 })

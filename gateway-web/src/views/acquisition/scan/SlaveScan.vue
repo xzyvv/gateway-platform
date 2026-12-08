@@ -210,7 +210,7 @@ async function scan() {
   }
 }
 
-// 采集调试台是 KeepAlive Hub：切到别的页签只触发 onDeactivated，不会卸载。
+// 宿主若缓存实例（如 KeepAlive Hub）：切到别的页签只触发 onDeactivated，不会卸载。
 // 不在这里中止的话，扫描会在后台继续逐地址探测并占用总线（另一页正在调试时互相抢）。
 // 卸载时同样中止，避免组件没了还在写 results。
 onDeactivated(() => { controller?.abort() })

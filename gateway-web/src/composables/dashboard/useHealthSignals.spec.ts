@@ -33,8 +33,8 @@ function report(patch: Partial<HealthReport> = {}): HealthReport {
   }
 }
 
-function problem(level: HealthProblem['level'], code: string): HealthProblem {
-  return { level, code, message: `${code} 描述`, hint: `${code} 处置提示` }
+function problem(level: HealthProblem['level'], code: string, bus?: string): HealthProblem {
+  return { level, code, message: `${code} 描述`, hint: `${code} 处置提示`, ...(bus ? { bus } : {}) }
 }
 
 function build(patch: Partial<Parameters<typeof buildHealthSignals>[0]> = {}) {
@@ -73,12 +73,62 @@ describe('buildHealthSignals（基于健康聚合报告）', () => {
     const list = build({
       report: report({ status: 'critical', problems: [problem('critical', 'QUEUE_BACKPRESSURE')] }),
     })
-    expect(list[0]!.to).toEqual({ path: '/ops', query: { tab: 'task-diagnosis' } })
+    // 队列问题的处置动作在上行侧；problems 不带对象标识，不能落到需要会话的采集诊断
+    expect(list[0]!.to).toEqual({ path: '/uplink', query: { tab: 'north-status' } })
 
     const bus = build({
       report: report({ status: 'degraded', problems: [problem('warning', 'BUS_ALL_OFFLINE')] }),
     })
-    expect(bus[0]!.to).toEqual({ path: '/devices' })
+    expect(bus[0]!.to).toEqual({ path: '/devices', query: { tab: 'devices' } })
+  })
+
+  it('总线问题带 bus 时直接落到该总线的设备清单，省掉现场再挑一次总线', () => {
+    const list = build({
+      report: report({
+        status: 'critical',
+        problems: [problem('critical', 'BUS_ALL_OFFLINE', 'modbus_tcp_1')],
+      }),
+    })
+    // fbus 是页面筛选键；不得占用会话键 bus（见 frontend-url-params.md）
+    expect(list[0]!.to).toEqual({ path: '/devices', query: { tab: 'devices', fbus: 'modbus_tcp_1' } })
+  })
+
+  it('bus 为空串或空白时退回全部设备，不把设备清单筛成空列表', () => {
+    for (const bus of ['', '   ']) {
+      const list = build({
+        report: report({ status: 'critical', problems: [problem('critical', 'BUS_PARTIAL_OFFLINE', bus)] }),
+      })
+      expect(list[0]!.to).toEqual({ path: '/devices', query: { tab: 'devices' } })
+    }
+  })
+
+  it('非总线问题即使带上 bus 也不追加筛选键', () => {
+    const list = build({
+      report: report({ status: 'critical', problems: [problem('critical', 'MQTT_DISCONNECTED', 'modbus_tcp_1')] }),
+    })
+    expect(list[0]!.to).toEqual({ path: '/uplink', query: { tab: 'north-status' } })
+  })
+
+  it('死信与数据淘汰有明确处置入口，不再退化为健康报告', () => {
+    const dead = build({
+      report: report({ status: 'degraded', problems: [problem('warning', 'DEAD_LETTER_PENDING')] }),
+    })
+    expect(dead[0]!.to).toEqual({ path: '/system', query: { tab: 'overview' } })
+
+    const evicted = build({
+      report: report({ status: 'critical', problems: [problem('critical', 'QUEUE_DATA_EVICTED')] }),
+    })
+    expect(evicted[0]!.to).toEqual({ path: '/uplink', query: { tab: 'north-status' } })
+  })
+
+  it('信号携带后端三档分级与问题码，供「当前异常」与「健康报告」同口径渲染', () => {
+    const list = build({
+      report: report({ status: 'degraded', problems: [problem('info', 'OTA_IN_PROGRESS')] }),
+    })
+    expect(list[0]!.level).toBe('info')
+    expect(list[0]!.code).toBe('OTA_IN_PROGRESS')
+    // 两档严重度只用于计数与排序：info 归 warning
+    expect(list[0]!.severity).toBe('warning')
   })
 
   it('未登记的问题码退化为「查看健康报告」，不吞掉后端新增问题', () => {

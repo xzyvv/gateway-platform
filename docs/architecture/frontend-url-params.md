@@ -25,9 +25,11 @@
 | 键 | 读写方 | 说明 |
 | --- | --- | --- |
 | `tab` | `HubShell.vue`（含 `aliases` / `toolAliases` 兼容）、`Sidebar.vue`、`sessionVisibility.ts` | Hub 页签 |
-| `sub` | `SubTabPanel.vue`、`useSectionOpen.ts`、`PointList.vue`、`HubShell.vue` | 页内分段 |
-| `tool` | `UplinkHub.vue`、`UplinkNorthStatus.vue`、`PointList.vue`、`PointTools.vue`、`DeviceList.vue` | 页内工具抽屉（如 `tool=device-groups`） |
-| `section` | `useConfigActions.ts` | 运行参数分节 |
+| `sub` | `SubTabPanel.vue`、`useSectionOpen.ts`、`useConfigActions.ts`、`PointList.vue`、`HubShell.vue` | 页内定位（分段 / 区块 / 运行参数分节），全站唯一 |
+| `tool` | `UplinkHub.vue`、`UplinkNorthStatus.vue`、`PointList.vue`、`DeviceList.vue` | 页内工具抽屉 / 批量面板分段（如 `tool=device-groups`、`tool=point-clone`） |
+
+旧 `?section=`（运行参数分节）已收敛进 `sub`：路由守卫会把旧书签 / 外部深链归一化，
+新链接一律用 `sub`。
 
 ### 会话（`useObjectSession`）
 
@@ -76,7 +78,6 @@
 | 键 | 读写方 |
 | --- | --- |
 | `page` / `size` / `sort` | `useTablePager.ts`（`syncUrl` 时） |
-| `sort` | `HealthScore.vue` |
 
 ### 一次性动作
 
@@ -120,7 +121,7 @@
 
 ## 5. 进阶能力入口总表（能力 → 宿主 → 触发键 → 权限）
 
-「进阶能力」指**不占一级页签**、只能靠页内分段 / 抽屉 / 分节进入的能力。它们由 `?sub=`、`?tool=`、`?section=`
+「进阶能力」指**不占一级页签**、只能靠页内分段 / 抽屉 / 分节进入的能力。它们由 `?sub=`、`?tool=`
 触发，深链写错键就会**静默落在宿主页的默认状态**（用户以为功能没了）。下表与三处代码登记保持一致：
 
 - 入口与触发键：`views/layout/menu/navIndex.ts`（侧栏搜索索引，也是这些能力唯一可被搜到的入口）
@@ -142,11 +143,9 @@
 | 诊断命令 | `/system?tab=scheduled-tasks&sub=diagnostic-console` | `sub=diagnostic-console` | 管理员 |
 | 蜂窝网络状态 | `/system?tab=peripherals&sub=cellular-status` | `sub=cellular-status` | 管理员 |
 | GPIO 控制 | `/system?tab=peripherals&sub=gpio-control` | `sub=gpio-control` | 管理员 |
-| 通信参数 | `/system/config?tab=runtime-config&section=comm-params` | `section=comm-params` | config.write |
-| 调度优化 | `/system/config?tab=runtime-config&section=comm-params&sub=schedule-optimize` | `section=comm-params&sub=schedule-optimize` | config.write |
+| 通信参数 | `/system/config?tab=runtime-config&sub=comm-params` | `sub=comm-params` | config.write |
 | 片段导入 | `/system/config?tab=config-io&sub=fragment-import` | `sub=fragment-import` | config.write |
 | 设备分组 | `/devices?tab=devices&tool=device-groups` | `tool=device-groups` | 无限制 |
-| 设备健康评分 | `/devices?tab=devices&sub=health-score` | `sub=health-score` | 无限制 |
 | 设备发现 | `/devices?tab=batch-import&sub=discover-wizard` | `sub=discover-wizard` | 无限制 |
 | 点位克隆 | `/points?tab=points&tool=point-clone` | `tool=point-clone` | 无限制 |
 | 查找替换 | `/points?tab=points&tool=find-replace` | `tool=find-replace` | 无限制 |
@@ -157,11 +156,11 @@
 | 协议转换 | `/uplink?tab=forward-config&sub=protocol-convert` | `sub=protocol-convert` | 管理员 |
 | 队列排障 | `/uplink?tab=north-status&tool=queue-triage` | `tool=queue-triage` | 无限制 |
 | Modbus 地址映射 | `/acquisition/console?tab=register-scan&sub=modbus-map` | `sub=modbus-map` | 无限制 |
-| 参数探测 | `/acquisition/console?tab=slave-scan&sub=auto-detect` | `sub=auto-detect` | 无限制 |
+| 从站扫描 | `/ops?tab=connection-test&sub=slave-scan` | `sub=slave-scan` | 无限制 |
+| 参数探测 | `/ops?tab=connection-test&sub=auto-detect` | `sub=auto-detect` | 无限制 |
 | 批量命令 | `/acquisition/console?tab=tester&sub=batch-command` | `sub=batch-command` | 无限制 |
 | 运行指标 | `/ops?tab=bus-load&sub=metrics-dashboard` | `sub=metrics-dashboard` | 无限制 |
 | 采集统计 | `/ops?tab=bus-load&sub=stats-report` | `sub=stats-report` | 无限制 |
-| 断连续传 | `/ops?tab=bus-load&sub=data-buffering` | `sub=data-buffering` | 无限制 |
 | 磁盘健康 | `/ops?tab=bus-load&sub=disk-health` | `sub=disk-health` | 无限制 |
 | 自诊断 | `/ops?tab=gateway-diag&sub=gateway-diag` | `sub=gateway-diag` | 无限制 |
 | 健康报告 | `/ops?tab=gateway-diag&sub=health-report` | `sub=health-report` | 无限制 |

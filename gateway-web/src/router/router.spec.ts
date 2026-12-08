@@ -30,8 +30,10 @@ vi.mock('./routes', () => ({
     { path: '/dashboard', name: 'Dashboard', component: { template: '<div>dash</div>' }, meta: { title: '仪表盘' } },
     { path: '/plain', name: 'Plain', component: { template: '<div>plain</div>' }, meta: { title: '普通页' } },
     { path: '/ops', name: 'Ops', component: { template: '<div>ops</div>' }, meta: { title: '运维监控' } },
+    { path: '/acquisition/console', name: 'Console', component: { template: '<div>console</div>' }, meta: { title: '采集调试' } },
     { path: '/uplink', name: 'Uplink', component: { template: '<div>uplink</div>' }, meta: { title: '上行转发' } },
     { path: '/system', name: 'System', component: { template: '<div>system</div>' }, meta: { title: '系统设置' } },
+    { path: '/system/config', name: 'Config', component: { template: '<div>config</div>' }, meta: { title: '运行参数' } },
     {
       path: '/admin-only',
       name: 'AdminOnly',
@@ -190,6 +192,72 @@ describe('router 守卫', () => {
 
     expect(router.currentRoute.value.fullPath).toBe(
       '/uplink?tab=north-status&device=dev1&tool=queue-triage#backlog',
+    )
+  })
+
+  it('旧断连续传深链迁移到上行状态，并保留其他查询参数与 hash', async () => {
+    // 断连续传（采集队列观测）已从运维 Hub 的运行观测分段移入上行状态，与队列处置同页
+    const auth = useAuthStore()
+    auth.loggedIn = true
+    auth.username = 'op'
+    auth.roleId = 'operator'
+
+    await router.push('/ops?tab=bus-load&sub=data-buffering&device=dev1#backlog')
+
+    expect(router.currentRoute.value.fullPath).toBe(
+      '/uplink?tab=north-status&device=dev1#backlog',
+    )
+    expect(router.currentRoute.value.query.sub).toBeUndefined()
+  })
+
+  it('旧 ?section= 深链归一化为 ?sub=，并保留其他参数与 hash', async () => {
+    // 页内定位参数全站只有 sub：旧书签 / 外部深链不能因为改参数名直接失效
+    const auth = useAuthStore()
+    auth.loggedIn = true
+    auth.username = 'admin'
+    auth.roleId = 'admin'
+
+    await router.push('/system/config?tab=runtime-config&section=comm-params#scroll')
+
+    expect(router.currentRoute.value.fullPath).toBe(
+      '/system/config?tab=runtime-config&sub=comm-params#scroll',
+    )
+    expect(router.currentRoute.value.query.section).toBeUndefined()
+  })
+
+  it('已有 ?sub= 时不再被旧 ?section= 覆盖', async () => {
+    const auth = useAuthStore()
+    auth.loggedIn = true
+    auth.username = 'admin'
+    auth.roleId = 'admin'
+
+    await router.push('/system/config?tab=runtime-config&sub=mqtt&section=comm-params')
+
+    expect(router.currentRoute.value.query.sub).toBe('mqtt')
+    expect(router.currentRoute.value.query.section).toBeUndefined()
+  })
+
+  it('旧从站探测深链迁移到运维 › 连通与探测分段，并保留其他参数与 hash', async () => {
+    const auth = useAuthStore()
+    auth.loggedIn = true
+    auth.username = 'op'
+    auth.roleId = 'operator'
+
+    await router.push('/acquisition/console?tab=slave-scan&bus=bus1#grid')
+    expect(router.currentRoute.value.fullPath).toBe(
+      '/ops?tab=connection-test&bus=bus1&sub=slave-scan#grid',
+    )
+
+    // 旧链接已带 sub 时以 sub 为准，不被旧页签名覆盖
+    await router.push('/acquisition/console?tab=slave-scan&sub=auto-detect')
+    expect(router.currentRoute.value.fullPath).toBe(
+      '/ops?tab=connection-test&sub=auto-detect',
+    )
+
+    // 旧 ?tab=auto-detect 同样落到参数探测分段
+    await router.push('/acquisition/console?tab=auto-detect')
+    expect(router.currentRoute.value.fullPath).toBe(
+      '/ops?tab=connection-test&sub=auto-detect',
     )
   })
 

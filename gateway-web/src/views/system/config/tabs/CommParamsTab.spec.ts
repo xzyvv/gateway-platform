@@ -9,15 +9,16 @@ import type { BusConfig, DeviceConfig, PointConfig } from '@/api/types'
 /**
  * 运行参数 › 通信参数页签行为测试。
  *
- * 必须钉住的两条：
+ * 必须钉住的三条：
  *   1. 超时 / 重试次数 / 重试间隔在本页只读（唯一可写入口是接入工作台的「快速接入 › 总线」），
  *      且存在指向 /devices?tab=quick-setup 的跳转入口；
- *   2. 设备级字节序是显式动作：选择只做影响预览、不动草稿；二次确认后才写入宿主草稿，
- *      取消则草稿不变（落盘仍走「保存并应用」，不在本页直接写库）。
+ *   2. 设备级字节序同样只读展示（唯一可写入口是「快速接入 › 点位」段的整批统一），
+ *      本页不再提供下拉与「应用到该设备全部点位」，也不写宿主草稿；
+ *   3. 只读态下外部推入新值也不写回：两处可写会让现场误判是否已保存，且草稿会覆盖
+ *      工作台刚写入的值。
  */
 
 const mocks = vi.hoisted(() => ({
-  confirmAction: vi.fn(),
   push: vi.fn(),
 }))
 
@@ -29,21 +30,8 @@ vi.mock('vue-router', () => ({
     currentRoute: { value: { path: '/system/config', query: {} } },
   }),
 }))
-vi.mock('@/utils/ui/confirm', () => ({
-  confirmAction: (...args: unknown[]) => mocks.confirmAction(...args),
-}))
-vi.mock('@/utils/ui/feedbackMessage', () => ({
-  ElMessage: {
-    success: vi.fn(),
-    warning: vi.fn(),
-    error: vi.fn(),
-    info: vi.fn(),
-    errorAction: vi.fn(),
-  },
-}))
 
 import CommParamsTab from './CommParamsTab.vue'
-import { ElMessage } from '@/utils/ui/feedbackMessage'
 
 function makeBus(over: Partial<BusConfig> = {}): BusConfig {
   return {
@@ -121,14 +109,9 @@ async function mountTab(
   return wrapper
 }
 
-function applyButton(wrapper: VueWrapper) {
-  return wrapper.findAll('button').find((b) => b.text().includes('应用到该设备全部点位'))
-}
-
 beforeEach(() => {
   vi.clearAllMocks()
   wrappers.splice(0).forEach((w) => w.unmount())
-  mocks.confirmAction.mockResolvedValue(true)
 })
 
 describe('CommParamsTab 总线通信参数只读', () => {
@@ -167,56 +150,36 @@ describe('CommParamsTab 总线通信参数只读', () => {
   })
 })
 
-describe('CommParamsTab 设备级字节序', () => {
-  it('选择字节序不写草稿：只展示影响范围与将被覆盖的点位数量', async () => {
+describe('CommParamsTab 设备级字节序只读', () => {
+  it('只展示当前字节序与已配置点位数，不提供下拉与整批应用入口', async () => {
     const points = [makePoint({ id: 'p1', byte_order: 'DCBA' }), makePoint({ id: 'p2' })]
     const wrapper = await mountTab({ points })
 
-    wrapper.findAllComponents(ElSelect)[0]!.vm.$emit('update:modelValue', 'CDAB')
-    await settle()
+    // 整批统一已收敛到「快速接入 › 点位」：本页不再有第二个可写入口
+    expect(wrapper.findAllComponents(ElSelect)).toHaveLength(0)
+    expect(wrapper.findAll('button').some((b) => b.text().includes('应用到该设备全部点位'))).toBe(false)
 
-    expect(wrapper.text()).toContain('将影响 2 个点位')
-    expect(wrapper.text()).toContain('其中 1 个已单独设置字节序（会被覆盖）')
-    // 选择阶段不得静默改写草稿
+    expect(wrapper.text()).toContain('DCBA')
+    expect(wrapper.text()).toContain('2 个')
+    // 只读展示不得改写草稿
     expect(points[0]!.byte_order).toBe('DCBA')
     expect(points[1]!.byte_order).toBeNull()
   })
 
-  it('二次确认后写入宿主草稿，并提示需「保存并应用」才生效', async () => {
-    const points = [makePoint({ id: 'p1', byte_order: 'DCBA' }), makePoint({ id: 'p2' })]
-    const wrapper = await mountTab({ points })
+  it('没有单独设置字节序的设备如实显示「未单独设置」', async () => {
+    const wrapper = await mountTab({ points: [makePoint({ id: 'p1' })] })
 
-    wrapper.findAllComponents(ElSelect)[0]!.vm.$emit('update:modelValue', 'CDAB')
-    await settle()
-    await applyButton(wrapper)!.trigger('click')
-    await settle()
-
-    expect(mocks.confirmAction).toHaveBeenCalledTimes(1)
-    expect(points.every((p) => p.byte_order === 'CDAB')).toBe(true)
-    expect(ElMessage.success).toHaveBeenCalledWith(expect.stringContaining('保存并应用'))
+    expect(wrapper.text()).toContain('未单独设置')
   })
 
-  it('取消二次确认则草稿不变', async () => {
-    mocks.confirmAction.mockResolvedValue(false)
-    const points = [makePoint({ id: 'p1', byte_order: 'DCBA' })]
-    const wrapper = await mountTab({ points })
+  it('给出只读说明与指向快速接入的深链', async () => {
+    const wrapper = await mountTab()
 
-    wrapper.findAllComponents(ElSelect)[0]!.vm.$emit('update:modelValue', 'CDAB')
-    await settle()
-    await applyButton(wrapper)!.trigger('click')
-    await settle()
+    expect(wrapper.text()).toContain('整批统一请前往「快速接入 › 点位」段')
 
-    expect(mocks.confirmAction).toHaveBeenCalledTimes(1)
-    expect(points[0]!.byte_order).toBe('DCBA')
-  })
-
-  it('该设备没有点位时不提供应用入口', async () => {
-    const wrapper = await mountTab({ points: [] })
-
-    wrapper.findAllComponents(ElSelect)[0]!.vm.$emit('update:modelValue', 'CDAB')
-    await settle()
-
-    expect(wrapper.text()).toContain('该设备没有可批量修改的点位')
-    expect(applyButton(wrapper)!.attributes('disabled')).toBeDefined()
+    const jumps = wrapper.findAll('button').filter((b) => b.text().includes('前往快速接入'))
+    expect(jumps).toHaveLength(2)
+    await jumps[1]!.trigger('click')
+    expect(mocks.push).toHaveBeenCalledWith(onboardingLink())
   })
 })

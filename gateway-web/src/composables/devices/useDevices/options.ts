@@ -12,11 +12,17 @@ import { protocolDefaultTimeoutMs, protocolTransportOf } from '@/composables/dev
 import type { BusConfig, DeviceConfig } from '@/api/types'
 import type { DeviceState } from './types'
 
-/** 就地新建总线的最小输入；其余串口参数按工业默认值补齐 */
+/** 就地新建总线的最小输入；未给出的参数按工业默认值补齐 */
 export interface QuickBusInput {
   port_name: string
   baud_rate: number
   protocol: string
+  /** 串口校验位（none / even / odd）；未给按 none */
+  parity?: string
+  /** 串口数据位；未给按 8 */
+  data_bits?: number
+  /** 串口停止位；未给按 1 */
+  stop_bits?: number
   /** 网络类协议的对端地址（host:port）；串行协议忽略该字段 */
   tcp_addr?: string
 }
@@ -24,6 +30,22 @@ export interface QuickBusInput {
 /** 该协议的总线是否必须给出对端地址（网络类协议没有端点建不出连接） */
 export function quickBusNeedsEndpoint(protocol: string): boolean {
   return protocolTransportOf(protocol) === 'tcp'
+}
+
+/**
+ * 串口帧格式的可读文本（如 `8N1` / `7E2`）。
+ *
+ * 现场仪表的帧格式各不相同，只看波特率认不出对不对；网络类协议没有串口帧格式，返回空串。
+ */
+export function busFrameText(bus: {
+  protocol?: string
+  parity?: string | null
+  data_bits?: number | null
+  stop_bits?: number | null
+}): string {
+  if (bus.protocol && protocolTransportOf(bus.protocol) !== 'serial') return ''
+  const parity = bus.parity === 'even' ? 'E' : bus.parity === 'odd' ? 'O' : 'N'
+  return `${bus.data_bits ?? 8}${parity}${bus.stop_bits ?? 1}`
 }
 
 /**
@@ -36,9 +58,9 @@ export function buildQuickBus(input: QuickBusInput): BusConfig {
   return {
     port_name: input.port_name.trim(),
     baud_rate: input.baud_rate,
-    parity: 'none',
-    data_bits: 8,
-    stop_bits: 1,
+    parity: input.parity ?? 'none',
+    data_bits: input.data_bits ?? 8,
+    stop_bits: input.stop_bits ?? 1,
     timeout_ms: protocolDefaultTimeoutMs(input.protocol),
     protocol: input.protocol,
     retry_count: 2,
@@ -80,33 +102,27 @@ export async function appendQuickBus(input: QuickBusInput): Promise<BusConfig[]>
 }
 
 /**
- * 总线级通信参数（超时 / 重试次数 / 重试间隔）。
+ * 就地更新一条已有总线的参数（超时 / 重试 / 帧格式 / 对端地址 / 协议变体 / 采集调优……）。
  *
- * 与「运行参数 › 通信参数」是同一组字段：就地改与跳页改最终写的是同一条总线，
- * 区别只在入口，不存在两套口径。
+ * 唯一可写入口是接入工作台的总线段：运行参数 › 总线与 › 通信参数都已改只读展示，
+ * 避免「两处可写」让现场误判是否已保存、以及工作台的立即写入被配置页草稿覆盖。
  */
-export interface BusCommParams {
-  timeout_ms: number
-  retry_count: number
-  retry_delay_ms: number
-}
+export type BusParamsPatch = Partial<BusConfig>
 
 /**
- * 就地更新一条已有总线的通信参数。
+ * 就地更新一条已有总线的参数。
  *
  * 与 appendQuickBus 同口径：基于最新 GET 的配置改一条总线后整体 POST，
  * 提交前先走 `POST /api/config/validate`，避免把非法参数写进运行配置后才发现。
  * 端口不存在时抛错（总线可能已被其他会话删除），由调用方提示后刷新列表。
  */
-export async function updateBusCommParams(portName: string, patch: BusCommParams): Promise<BusConfig[]> {
+export async function updateBusParams(portName: string, patch: BusParamsPatch): Promise<BusConfig[]> {
   const cfg = await getConfig()
   const list: BusConfig[] = Array.isArray(cfg.buses) ? cfg.buses : []
   if (!list.some((bus) => bus.port_name === portName)) {
     throw new Error(`总线 ${portName} 已不存在，请刷新后重试`)
   }
-  const buses = list.map((bus) => (bus.port_name === portName
-    ? { ...bus, timeout_ms: patch.timeout_ms, retry_count: patch.retry_count, retry_delay_ms: patch.retry_delay_ms }
-    : bus))
+  const buses = list.map((bus) => (bus.port_name === portName ? { ...bus, ...patch } : bus))
   const next = { ...cfg, buses }
   const report = await validateConfigDraft(next)
   const errors = (report?.issues ?? []).filter((issue) => issue.level === 'error')

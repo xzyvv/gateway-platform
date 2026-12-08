@@ -38,6 +38,6 @@ const tabs: HubTab[] = [
     subtitle: '单点增删改查、批量操作与允许写入设置；页内可切换到已删除点位或打开点位工具',
   },
   // 虚拟点位为低频入口，收进默认折叠分组
-  { name: 'formula-points', label: '虚拟点位', group: 'advanced', component: FormulaPoints, subtitle: '按公式引用其它点位计算，支持公式校验与重算' },
+  { name: 'formula-points', label: '虚拟点位', group: 'advanced', component: FormulaPoints, subtitle: '采集侧派生：按公式引用其它点位计算，支持公式校验与重算。转发时的值变换与数据清洗是另一层，在「上行转发 › 上行配置 › 协议转换」' },
 ]
 </script>

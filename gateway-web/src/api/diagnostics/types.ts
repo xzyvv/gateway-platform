@@ -26,19 +26,6 @@ export interface BusLoadView {
   history: BusLoadHistoryView[]
 }
 
-export interface ModbusErrorView {
-  code: string
-  name: string
-  meaning: string
-  cause: string
-  solution: string
-}
-
-export interface CommonIssueView {
-  symptom: string
-  checks: string[]
-}
-
 export interface DeviceStatView {
   deviceId: string
   deviceName: string

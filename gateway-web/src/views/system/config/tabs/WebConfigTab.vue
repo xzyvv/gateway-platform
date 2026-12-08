@@ -121,62 +121,48 @@
       </el-collapse>
     </el-form>
 
-    <!-- 访问密码：独立走 /api/auth/password（服务端哈希），不写 password_hash 字段 -->
+    <!-- 访问密码：唯一入口是「修改密码」页（顶栏用户菜单同样指向它）。
+         本页曾内嵌第二份改密表单，与该页调同一个 /api/auth/password，
+         两处并存时用户分不清哪份生效；这里只留状态与跳转。 -->
     <div class="pwd-block">
       <div class="pwd-head">
         <span class="pwd-title">访问密码</span>
         <el-tag size="small" :type="hasPassword ? 'success' : 'warning'" effect="plain">
-          {{ hasPassword ? '已设置' : '仍为默认密码 admin / admin' }}
+          {{ hasPassword ? '已设置' : '尚未设置（仍在使用初始密码）' }}
         </el-tag>
       </div>
       <div class="field-hint pwd-hint">
-        密码由网关加盐哈希后写入配置，此处只提交新旧密码，不直接编辑哈希值。
-        未设置密码时，当前密码填 admin 即可。
+        密码由网关加盐哈希后写入配置，界面不显示也不编辑哈希值；修改请到「修改密码」页。
       </div>
-      <el-form label-width="120px" class="pwd-form" @submit.prevent>
-        <el-form-item label="当前密码">
-          <el-input v-model="oldPassword" type="password" show-password autocomplete="current-password" placeholder="默认密码为 admin" />
-        </el-form-item>
-        <el-form-item label="新密码">
-          <el-input v-model="newPassword" type="password" show-password autocomplete="new-password" placeholder="至少 6 位" />
-        </el-form-item>
-        <el-form-item label="确认新密码">
-          <el-input v-model="confirmPassword" type="password" show-password autocomplete="new-password" placeholder="再输入一次" />
-        </el-form-item>
-        <el-form-item>
-          <el-button type="primary" :loading="savingPwd" :disabled="!canSubmitPwd" @click="submitPassword">
-            修改密码
-          </el-button>
-        </el-form-item>
-      </el-form>
+      <el-button type="primary" @click="goChangePassword">前往修改密码</el-button>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { ElMessage } from '@/utils/ui/feedbackMessage'
+import { useRouter } from 'vue-router'
 import PresetNumberSelect from '@/components/industrial/PresetNumberSelect.vue'
 import type { WebConfig } from '@/api/types'
-import { changePassword } from '@/api/system/auth'
 
+const router = useRouter()
 const web = defineModel<WebConfig | null>({ required: true })
 const props = defineProps<{ originalToken: string; tokenStatusText: string }>()
 
-/** password_hash 在 GET /api/config 中被脱敏为 `********`；空串表示未设置（仍用默认密码） */
+/** password_hash 在 GET /api/config 中被脱敏为 `********`；空串表示未设置（仍用初始密码） */
 const hasPassword = computed(() => !!web.value?.password_hash)
 const bindsAll = computed(() => {
   const addr = (web.value?.listen_addr || '').trim()
   return addr.startsWith('0.0.0.0') || addr.startsWith('[::]')
 })
 
-const oldPassword = ref('')
-const newPassword = ref('')
-const confirmPassword = ref('')
-const savingPwd = ref(false)
+/** 改密的唯一入口：独立页（顶栏用户菜单指向同一地址），本页不再内嵌第二份表单 */
+function goChangePassword(): void {
+  void router.push('/change-password')
+}
+
 /** 高级分组默认收起：性能与限流参数多数部署用默认值即可 */
 const advancedOpen = ref<string[]>([])
-
 /**
  * 接口限流开关：配置里 `null` 表示不限流。
  * 关闭时写回 null；重新开启时回落到上次的数值（默认 60 次/秒），
@@ -228,10 +214,6 @@ function onCorsInput(v: string) {
     .map((s) => s.trim())
     .filter(Boolean)
 }
-const canSubmitPwd = computed(
-  () => !!oldPassword.value && newPassword.value.length >= 6 && newPassword.value === confirmPassword.value,
-)
-
 /** Webhook 测试白名单：配置里是数组，表单以逗号分隔文本编辑（编辑态不丢未提交的输入） */
 const allowHostsText = computed(() => (web.value?.webhook_test_allow_hosts ?? []).join(', '))
 function onAllowHostsInput(v: string) {
@@ -242,26 +224,6 @@ function onAllowHostsInput(v: string) {
     .filter(Boolean)
 }
 
-async function submitPassword() {
-  if (newPassword.value !== confirmPassword.value) {
-    ElMessage.warning('两次输入的新密码不一致')
-    return
-  }
-  savingPwd.value = true
-  try {
-    await changePassword(oldPassword.value, newPassword.value)
-    // 改密成功后服务端会轮换 api_token，此处只需刷新展示态
-    if (web.value) web.value.password_hash = '********'
-    oldPassword.value = ''
-    newPassword.value = ''
-    confirmPassword.value = ''
-    ElMessage.success('访问密码已更新')
-  } catch (e) {
-    ElMessage.errorAction(e, '修改密码失败')
-  } finally {
-    savingPwd.value = false
-  }
-}
 // props 仅用于类型声明，`originalToken` / `tokenStatusText` 已在模板中使用
 void props
 </script>
@@ -320,8 +282,5 @@ void props
 }
 .pwd-hint {
   margin-bottom: 12px;
-}
-.pwd-form {
-  max-width: 480px;
 }
 </style>

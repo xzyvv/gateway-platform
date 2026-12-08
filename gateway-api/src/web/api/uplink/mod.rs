@@ -74,8 +74,6 @@ fn err(status: StatusCode, code: i32, msg: impl Into<String>) -> Resp {
 pub(crate) struct UplinkConfigDto {
     pub enabled: bool,
     pub template: String,
-    pub encoding: String,
-    pub max_bytes: u32,
     pub updated_at: Option<String>,
 }
 
@@ -83,17 +81,6 @@ pub(crate) struct UplinkConfigDto {
 pub(crate) struct SaveUplinkConfigRequest {
     pub enabled: bool,
     pub template: String,
-    #[serde(default = "default_encoding")]
-    pub encoding: String,
-    #[serde(default = "default_max_bytes")]
-    pub max_bytes: u32,
-}
-
-fn default_encoding() -> String {
-    "json_lines".into()
-}
-fn default_max_bytes() -> u32 {
-    4096
 }
 
 #[derive(Deserialize)]

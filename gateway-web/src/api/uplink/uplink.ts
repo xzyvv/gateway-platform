@@ -1,17 +1,18 @@
 // 上行模板配置 REST 客户端
-// 提供：模板 CRUD + 编译预览 + 测试发送
+// 提供：模板读取 + 编译预览 + 测试发送
+//
+// 写入口已收敛：「上送模板」页只读展示，唯一可写入口是「配置管理 › 运行参数 › MQTT › 高级 ›
+// 上送模板」（同一个配置字段 config.mqtt.payload_template），因此这里不再保留保存/导入两个写方法。
 
 import { request } from '../index'
+// 内置模板属于运营配置（见下方 BUILTIN_TEMPLATES 注释），单独放 JSON 便于不改代码调整
+import templatePresets from '@/config/uplinkTemplates.json'
 
 export interface UplinkConfig {
-  /** 是否启用自定义上行模板 */
+  /** 是否启用自定义上行模板（后端按 payload_template 是否非空派生，不可单独配置） */
   enabled: boolean
   /** JSON 模板字符串（含 ${var} 占位符） */
   template: string
-  /** 输出编码：json / json_lines / text（json_lines = 每行一条记录） */
-  encoding: 'json' | 'json_lines' | 'text'
-  /** 单条最大字节数（超过则丢弃并记 warn） */
-  max_bytes: number
   /** 更新时间 ISO8601 */
   updated_at?: string
 }
@@ -52,11 +53,6 @@ export function getUplinkConfig() {
   return request<UplinkConfig>({ url: '/api/uplink/config', method: 'GET' })
 }
 
-/** 保存上行模板配置 */
-export function saveUplinkConfig(cfg: UplinkConfig) {
-  return request<UplinkConfig>({ url: '/api/uplink/config', method: 'POST', data: cfg })
-}
-
 /** 列出所有可用模板变量（含说明） */
 export function listTemplateVars() {
   return request<TemplateVarInfo[]>({ url: '/api/uplink/vars', method: 'GET' })
@@ -67,86 +63,51 @@ export function testUplink(payload: UplinkTestRequest) {
   return request<UplinkTestResponse>({ url: '/api/uplink/test', method: 'POST', data: payload })
 }
 
-/** 内置模板库（按场景预设好的 JSON） */
-export const BUILTIN_TEMPLATES: Array<{
+/**
+ * 内置模板库（按场景预设好的 JSON）。
+ *
+ * 数据源在 `src/config/uplinkTemplates.json`：模板是**运营配置**而非接口契约，
+ * 云平台格式随客户变化时只改这个 JSON，不动 API 层与业务组件（D19）。
+ * 这里做一次结构校验：手改配置漏字段时只丢该条，不让整页在选择模板时崩掉。
+ */
+export interface UplinkTemplatePreset {
   id: string
   name: string
   description: string
   template: string
-}> = [
-  {
-    id: 'default',
-    name: '默认 JSON（按设备分组）',
-    description: '与历史 payload schema 兼容，按设备嵌套点位数组',
-    template: `{
-  "ts": \${timestamp_ms},
-  "gateway_id": "gateway-001",
-  "reports": [
-    {
-      "device_id": "\${device_id}",
-      "points": [
-        {
-          "point_id": "\${point_id}",
-          "value": \${value},
-          "quality": "\${quality_text}",
-          "ts": \${timestamp_ms}
-        }
-      ]
-    }
-  ]
-}`,
-  },
-  {
-    id: 'thingsboard',
-    name: 'ThingsBoard',
-    description: 'ThingsBoard JSON 遥测格式（values 内点位动态作为 key）',
-    template: `{"ts":\${timestamp_ms},"values":{"\${point_id}":\${value}}}`,
-  },
-  {
-    id: 'aliyun',
-    name: '阿里云 IoT 平台',
-    description: '阿里云物模型属性上报格式',
-    template: `{"method":"thing.event.property.post","params":{"\${point_id}":\${value}}}`,
-  },
-  {
-    id: 'huawei',
-    name: '华为云 IoTDA',
-    description: '华为云 IoTDA 设备消息上报',
-    template: `{"device_id":"\${device_id}","properties":{"\${point_id}":\${value}},"event_time":\${timestamp_ms}}`,
-  },
-  {
-    id: 'aws-iot',
-    name: 'AWS IoT Core',
-    description: 'AWS IoT 自定义 topic + payload',
-    template: `{"device":"\${device_id}","timestamp":\${timestamp_ms},"metric":"\${point_id}","value":\${value}}`,
-  },
-  {
-    id: 'influxdb',
-    name: 'InfluxDB Line Protocol',
-    description: 'InfluxDB 行协议（适合直接写时序库）',
-    template: `gateway_measurement,device=\${device_id},point=\${point_id} value=\${value} \${timestamp_ms}`,
-  },
-  {
-    id: 'json-lines',
-    name: 'JSON Lines（每行一条）',
-    description: '便于流式处理的 NDJSON 格式',
-    template: `{"ts":\${timestamp_ms},"device":"\${device_id}","point":"\${point_id}","value":\${value}}`,
-  },
-]
-// ===== 模板导入/导出（细粒度：仅模板字符串，不含其他网关配置） =====
+}
+
+function isUplinkTemplatePreset(v: unknown): v is UplinkTemplatePreset {
+  if (!v || typeof v !== 'object') return false
+  const t = v as Record<string, unknown>
+  return typeof t.id === 'string' && t.id.length > 0
+    && typeof t.name === 'string' && t.name.length > 0
+    && typeof t.description === 'string'
+    && typeof t.template === 'string' && t.template.length > 0
+}
+
+export const BUILTIN_TEMPLATES: UplinkTemplatePreset[] = (templatePresets as unknown[])
+  .filter(isUplinkTemplatePreset)
+
+/**
+ * 新建配置 / 打开测试台时的默认模板。
+ *
+ * 消费方（useUplinkTester）此前写 `BUILTIN_TEMPLATES[0]!`：
+ * 非空断言在数组被清空/重排时不会报错，只会让整页在初始化阶段崩掉；默认值也只散在
+ * 各处。这里收敛成一处，取不到时给空串（页面会提示模板为空，而不是白屏）。
+ */
+export const DEFAULT_UPLINK_TEMPLATE: string = BUILTIN_TEMPLATES[0]?.template ?? ''
+
+// ===== 模板导出（细粒度：仅模板字符串，不含其他网关配置） =====
 
 export interface UplinkTemplateExport {
   template: string
   enabled: boolean
+  /** 后端导出时附带的历史遗留字段（固定值，不参与配置读写） */
   encoding: string
   max_bytes: number
   /** 导出时间 ISO8601 */
   exported_at: string
-}
-
-export interface UplinkTemplateImport {
-  template: string
-  enabled: boolean
 }
 
 // ===== 测试历史 =====
@@ -168,11 +129,6 @@ export interface UplinkTestHistoryItem {
 /** 导出当前模板（仅模板字符串与 enabled 状态） */
 export function exportTemplate() {
   return request<UplinkTemplateExport>({ url: '/api/uplink/template/export', method: 'GET' })
-}
-
-/** 导入模板（编译校验 + 写盘 + 热重载 + 版本快照） */
-export function importTemplate(payload: UplinkTemplateImport) {
-  return request<UplinkConfig>({ url: '/api/uplink/template/import', method: 'POST', data: payload })
 }
 
 /** 列出最近的测试历史（默认 50 条，最多 200 条） */

@@ -23,7 +23,7 @@
  *
  *  J 组收敛（W2-#13）：原「上行通道」「上行通道参数」「上行服务状态」三页都读同一份
  *  上行配置与同一份连接状态，用户分不清差异。现合并为两页：
- *   - 上行配置（forward-config，tab 名保留以兼容旧链接）= 通道转发（目标/周期/启停/测试）+ 上送模板（内容/编码）；
+ *   - 上行配置（forward-config，tab 名保留以兼容旧链接）= 通道转发（目标/周期/运行态/测试）+ 上送模板（只读展示生效内容）；
  *   - 上行状态（north-status）= 北向健康统一视图（通道连接/积压/成败 + 对外 Server 存活 + 透传会话）。
  *
  *  C3 术语收口：两个曾用同一前缀「上行通道」的入口拆分为
@@ -70,9 +70,9 @@ const tabs: HubTab[] = [
     component: UplinkConfig,
     // 旧「上行测试」页签深链 → 上行配置 + 测试抽屉
     toolAliases: ['uplink-tester'],
-    subtitle: '「通道转发」配置数据发往哪里（目标/周期/启停/连接测试），「上送模板」配置数据长什么样（内容/编码/字节上限）；联调时可点右上角「上行测试」在抽屉里试渲染与发送',
+    subtitle: '「通道转发」看数据发往哪里（目标/周期/运行态/连接测试，参数与启用在「运行参数」改），「上送模板」只读展示当前生效的模板内容（在「运行参数 › MQTT › 高级」改）；联调时可点右上角「上行测试」在抽屉里试渲染与发送',
   },
-  { name: 'north-status', label: '上行状态', group: 'observe', component: UplinkNorthStatus, aliases: ['passthrough-sessions'], subtitle: '北向健康统一视图：一句话结论 + 上行通道连接数/消息积压/成功失败统计 + 对外服务 Server（OPC UA / Modbus / 透传）存活与透传会话' },
+  { name: 'north-status', label: '上行状态', group: 'observe', component: UplinkNorthStatus, aliases: ['passthrough-sessions'], subtitle: '北向健康统一视图：一句话结论 + 北向连接（上行通道）数/消息积压/成功失败统计 + 对外服务 Server（OPC UA / Modbus / 透传）存活与透传会话' },
 ]
 
 /** 抽屉工具名：与 HubShell toolAliases 的迁移值保持一致 */

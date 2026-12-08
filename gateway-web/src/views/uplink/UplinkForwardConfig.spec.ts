@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
-import { ElMessage, ElSwitch } from 'element-plus'
 
 /**
  * D1：上行 › 通道转发行为测试。
@@ -11,7 +10,8 @@ import { ElMessage, ElSwitch } from 'element-plus'
  *   1. 「已启用」不等于「已连接」——三态 tag 必须如实反映运行态；
  *   2. 测试结论必须来自真实探测结果，失败原因要翻译成正确的下一步；
  *   3. 空配置 / 全部停用都要给出可点击的下一步，而不是一句「暂无数据」；
- *   4. 开关只改目标通道，不许把另一段配置一起写坏。
+ *   4. N1 起本页不再直写配置：参数与「启用」只有「运行参数」一个可写入口，
+ *      这一页必须不再出现任何 POST /api/config。
  */
 
 const { showToast, push } = vi.hoisted(() => ({ showToast: vi.fn(), push: vi.fn() }))
@@ -146,32 +146,23 @@ describe('UplinkForwardConfig 通道转发', () => {
     expect(wrapper.text()).not.toContain('已启用·已连接')
   })
 
-  it('切换启用开关只改目标通道，另一段配置保持原样', async () => {
+  it('本页不再直写配置：没有启用开关，改参数只给运行参数深链', async () => {
+    // 现场风险：这一页曾整份直写 /api/config，既绕过校验与二次确认，
+    // 又会把运行参数页尚未保存的草稿一起覆盖掉。
     const wrapper = await mountPage()
-    const switches = wrapper.findAllComponents(ElSwitch)
-    expect(switches).toHaveLength(2)
+    expect(wrapper.findAllComponents({ name: 'ElSwitch' })).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('无需离开本页')
 
-    switches[0]!.vm.$emit('update:modelValue', false)
-    switches[0]!.vm.$emit('change', false)
+    const actions = wrapper.findAll('button').filter((b) => b.text() === '去配置')
+    expect(actions).toHaveLength(2)
+    await actions[0]!.trigger('click')
     await settle()
+    expect(push).toHaveBeenCalledWith({ name: 'ConfigHub', query: { tab: 'runtime-config', sub: 'mqtt' } })
 
-    const body = vi.mocked(postConfig).mock.calls[0]![0] as unknown as CfgLike
-    expect(body.mqtt?.enabled).toBe(false)
-    expect(body.webhook).toMatchObject({ enabled: false, url: 'https://hook/api' })
-    expect(body.webhook?.headers).toEqual({ 'X-Api-Key': undefined })
-    expect(ElMessage.success).toHaveBeenCalledWith('已停用')
-  })
-
-  it('切换失败时走统一错误提示，不静默吞掉', async () => {
-    vi.mocked(postConfig).mockRejectedValue(new Error('disk full'))
-    const wrapper = await mountPage()
-    const switches = wrapper.findAllComponents(ElSwitch)
-    switches[0]!.vm.$emit('update:modelValue', false)
-    switches[0]!.vm.$emit('change', false)
+    await actions[1]!.trigger('click')
     await settle()
-
-    expect(showToast).toHaveBeenCalled()
-    expect(showToast.mock.calls[0]![1]).toBe('操作失败')
+    expect(push).toHaveBeenCalledWith({ name: 'ConfigHub', query: { tab: 'runtime-config', sub: 'webhook' } })
+    expect(postConfig).not.toHaveBeenCalled()
   })
 
   it('MQTT 测试成功：显示真实延迟与 Topic，而不是「字段非空即成功」', async () => {
@@ -198,7 +189,7 @@ describe('UplinkForwardConfig 通道转发', () => {
     expect(text).toContain('消息未成功送达 Broker')
   })
 
-  it('MQTT 客户端未启动 + 通道已停用：提示先打开启用开关', async () => {
+  it('MQTT 客户端未启动 + 通道已停用：指向运行参数里打开启用', async () => {
     vi.mocked(getConfig).mockResolvedValue(structuredClone({ ...cfgBoth(), mqtt: { ...cfgBoth().mqtt!, enabled: false } }) as never)
     vi.mocked(testUplink).mockResolvedValue({ ok: false, error: 'MQTT 客户端未启动（mqtt.enabled=false）' } as never)
     const wrapper = await mountPage()
@@ -206,7 +197,7 @@ describe('UplinkForwardConfig 通道转发', () => {
 
     const text = dialogText()
     expect(text).toContain('MQTT 通道当前是停用状态')
-    expect(text).toContain('启用')
+    expect(text).toContain('运行参数 › MQTT')
   })
 
   it('MQTT 客户端未启动 + 通道已启用：指向链路不通，别让用户反复关开开关', async () => {
@@ -219,7 +210,7 @@ describe('UplinkForwardConfig 通道转发', () => {
     expect(text).toContain('tcp://broker:1883')
     expect(text).toContain('建立连接')
     expect(text).toContain('网络连通性')
-    expect(text).not.toContain('请先在上表打开')
+    expect(text).not.toContain('停用状态')
   })
 
   it('HTTP 测试成功：按真实状态码回显', async () => {
@@ -267,21 +258,18 @@ describe('UplinkForwardConfig 通道转发', () => {
     expect(text).toContain('网络不可达')
   })
 
-  it('配置里没有任何上报段时给出可点击的下一步（本页抽屉直接配置）', async () => {
+  it('配置里没有任何上报段时给出可点击的下一步（深链到运行参数对应分节）', async () => {
     vi.mocked(getConfig).mockResolvedValue(structuredClone({ buses: [] }) as never)
     const wrapper = await mountPage()
 
     expect(wrapper.text()).toContain('当前配置里没有 MQTT / HTTP 上报段')
-    await clickButton(wrapper, '配置 MQTT')
-    // 不再跳运行参数页：抽屉里直接复用 MQTT 表单
-    expect(push).not.toHaveBeenCalled()
-    expect(dialogText()).toContain('MQTT 连接参数')
-    expect(dialogText()).toContain('Broker 地址')
+    await clickButton(wrapper, '去配置 MQTT')
+    expect(push).toHaveBeenCalledWith({ name: 'ConfigHub', query: { tab: 'runtime-config', sub: 'mqtt' } })
 
-    await clickButton(wrapper, '配置 Webhook')
-    expect(dialogText()).toContain('HTTP Webhook 连接参数')
-    expect(dialogText()).toContain('目标 URL')
-    expect(push).not.toHaveBeenCalled()
+    await clickButton(wrapper, '去配置 Webhook')
+    expect(push).toHaveBeenCalledWith({ name: 'ConfigHub', query: { tab: 'runtime-config', sub: 'webhook' } })
+    // 本页不再自带可写表单：任何整份配置写入都不该从这里发出
+    expect(postConfig).not.toHaveBeenCalled()
   })
 
   it('通道全部停用时显式提示「网关不会向外上报数据」', async () => {
@@ -295,7 +283,7 @@ describe('UplinkForwardConfig 通道转发', () => {
     const wrapper = await mountPage()
 
     expect(wrapper.text()).toContain('所有转发通道当前都处于停用状态')
-    // 停用态不再把人送去运行参数页，改为就地刷新状态
+    expect(wrapper.text()).toContain('配置管理 › 运行参数')
     await clickButton(wrapper, '刷新状态')
     expect(getConfig).toHaveBeenCalledTimes(2)
   })
@@ -331,15 +319,9 @@ describe('UplinkForwardConfig 通道转发', () => {
     expect(wrapper.find('.table-error').exists()).toBe(false)
   })
 
-  it('「参数」按钮按通道类型打开对应表单抽屉（HTTP → webhook）', async () => {
+  it('不再有「参数」抽屉：行内只保留真实连通性测试', async () => {
     const wrapper = await mountPage()
-    const params = wrapper.findAll('button').filter((b) => b.text() === '参数')
-    expect(params).toHaveLength(2)
-    await params[1]!.trigger('click')
-    await settle()
-
-    expect(push).not.toHaveBeenCalled()
-    expect(dialogText()).toContain('HTTP Webhook 连接参数')
-    expect(dialogText()).toContain('目标 URL')
+    expect(wrapper.findAll('button').filter((b) => b.text() === '参数')).toHaveLength(0)
+    expect(wrapper.text()).not.toContain('保存并应用')
   })
 })

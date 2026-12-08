@@ -3,6 +3,7 @@ import { useThemeStore } from '@/stores/theme'
 import { useGatewayStore } from '@/stores/gateway'
 import { useClock } from '@/composables/system/useClock'
 import { usePolling } from '@/composables/core/usePolling'
+import { POLL_MS } from '@/composables/core/pollingIntervals'
 import { healthComponentLabel, healthSeverity, healthStatusLabel, healthSnapshotDegraded } from '@/utils/health/healthStatus'
 import { globalGet, scopedGet, scopedKey } from '@/utils/storage/gatewayStorage'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
@@ -73,7 +74,7 @@ export function useLayoutClock() {
     await checkHealth()
     if (gateway.errors.health) throw new Error('gateway health check failed')
   }
-  const { running: healthPolling } = usePolling(pollHealth, 5000)
+  const { running: healthPolling } = usePolling(pollHealth, POLL_MS.frequent)
 
   const healthOkClass = computed(() => {
     if (healthOk.value === null) return { healthy: false, warning: false, unknown: true }

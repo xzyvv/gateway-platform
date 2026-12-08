@@ -234,7 +234,6 @@ const toolNamesByBase: Record<string, Set<string>> = {
 
 /** 明确用于页内区块展开/定位的 sub，而非 SubTabPanel 分段。 */
 const sectionSubNames: Record<string, Set<string>> = {
-  '/system/config': new Set(['schedule-optimize']),
   '/uplink': new Set(['protocol-convert']),
 }
 
@@ -267,18 +266,20 @@ function validateTarget(t: string, kind: string, allowLegacyTab = true): string[
 
     const sub = query.get('sub')
     if (sub && comp) {
+      // 运行参数页的 ?sub= 是配置分节（CONFIG_TABS），不是 SubTabPanel 分段
+      const configSections = base === '/system/config' && tab === 'runtime-config'
+        ? configSectionNames()
+        : new Set<string>()
       const knownSubs = subTabNamesFor(comp, tab)
-      if (!knownSubs.has(sub) && !sectionSubNames[base]?.has(sub)) {
-        errs.push(`${kind} 的 sub '${sub}' 不是 ${base}?tab=${tab ?? '<默认>'} 已声明的分段或区块（可用: ${[...knownSubs, ...(sectionSubNames[base] ?? [])].join(', ')}）`)
+      const allowed = new Set<string>([...knownSubs, ...(sectionSubNames[base] ?? []), ...configSections])
+      if (!allowed.has(sub)) {
+        errs.push(`${kind} 的 sub '${sub}' 不是 ${base}?tab=${tab ?? '<默认>'} 已声明的分段或区块（可用: ${[...allowed].join(', ')}）`)
       }
     }
 
-    const section = query.get('section')
-    if (section && base === '/system/config' && tab === 'runtime-config') {
-      const sections = configSectionNames()
-      if (!sections.has(section)) {
-        errs.push(`${kind} 的 section '${section}' 不存在于运行参数（可用: ${[...sections].join(', ')}）`)
-      }
+    // 页内定位参数全站只有 ?sub= 一种：链接里再出现 ?section= 说明又造了第二个参数
+    if (query.has('section')) {
+      errs.push(`${kind} 仍使用已收敛的旧参数 section，请改用 sub: ${t}`)
     }
 
     const tool = query.get('tool')
@@ -301,7 +302,13 @@ function sourceFiles(dir: string): string[] {
     if (entry.name === 'generated' || entry.name === 'node_modules') continue
     const path = join(dir, entry.name)
     if (entry.isDirectory()) out.push(...sourceFiles(path))
-    else if (/\.(ts|vue)$/.test(entry.name) && !/\.spec\.ts$/.test(entry.name)) out.push(path)
+    // legacyUrlMap.ts 是兼容规则登记表：它的 { path, query } 字面量描述的是「已下线的旧地址」，
+    // 不是业务链接，交给 legacyUrlMap.spec.ts 单独守护（否则旧 tab 会被这里判成违规链接）。
+    else if (
+      /\.(ts|vue)$/.test(entry.name)
+      && !/\.spec\.ts$/.test(entry.name)
+      && entry.name !== 'legacyUrlMap.ts'
+    ) out.push(path)
   }
   return out
 }
@@ -514,8 +521,10 @@ describe('路由一致性元测试', () => {
   it('业务源码中的静态 RouterLink / router.push 不得指向未注册路径或旧 tab', () => {
     const links = collectBusinessLinks()
     expect(links.length, '未扫描到业务导航链接，AST 提取可能失效').toBeGreaterThan(40)
-    expect(links.some((l) => l.file === 'views/overview/Overview.vue' &&
-      l.target === '/ops?tab=bus-load&sub=metrics-dashboard')).toBe(true)
+    // 哨兵：确保 AST 提取对 .vue 业务文件仍然生效。业务页面的手写路径已逐步改为
+    // links.ts 构造器（L5），因此哨兵改用仍保留静态跳转的登录后回首页。
+    expect(links.some((l) => l.file === 'views/auth/ChangePassword.vue' &&
+      l.target === '/overview')).toBe(true)
     expect(links.some((l) => l.file === 'views/acquisition/console/components/debugWizardProbes.ts' &&
       l.target === '/devices?tab=quick-setup')).toBe(true)
     expect(validateTarget('/ops?tab=stats-report', '负例', false).join('\n')).toContain('旧 tab')
@@ -570,7 +579,8 @@ describe('路由一致性元测试', () => {
     // P1 仅三处结构性合并：设备分组、队列排障、部署向导分别并入宿主页抽屉；
     // 声明页签由 32 降为 29，旧名仍由 aliases/toolAliases 兼容。
     // C2：概览纳入 Hub 壳，运行总览 / 实时数据由独立路由页变为两个页签（+2），29 → 31。
-    expect(tabTotal, '解析到的 Hub 页签过少，name/label 提取正则可能腐坏').toBeGreaterThanOrEqual(31)
+    // R9：从站探测并入「运维监控 › 连通与探测」页内分段（-1），31 → 30。
+    expect(tabTotal, '解析到的 Hub 页签过少，name/label 提取正则可能腐坏').toBeGreaterThanOrEqual(30)
     expect(
       missing,
       `以下 Hub 页签在菜单/搜索索引无入口，用户只能靠翻页签发现：\n${missing.join('\n')}`,

@@ -1,4 +1,4 @@
-import { computed, h, isVNode, type Component, type VNode } from 'vue'
+import { computed, h, isVNode, type Component, type VNode, type VNodeChild } from 'vue'
 import { ElCheckbox, ElTooltip, type Column } from 'element-plus'
 import type { TableV2FixedDir } from 'element-plus/es/components/table-v2'
 import type { ColumnDef } from '@/types/dataTable'
@@ -54,6 +54,8 @@ export interface DataTableVirtualOptions<T> {
   getVisibleColumns: () => ColumnDef<T>[]
   /** 是否启用复选框列 */
   getSelectable: () => boolean
+  /** 行展开内容渲染器；提供时强制走普通表格（虚拟表格的展开只支持 children 树形行） */
+  getExpand: () => ((row: T) => VNodeChild) | undefined
   /** 受控排序：当前排序列 key */
   getSortKey: () => string | null
   /** 受控排序方向 */
@@ -75,6 +77,9 @@ export interface DataTableVirtualOptions<T> {
  */
 export function useDataTableVirtual<T>(options: DataTableVirtualOptions<T>) {
   const useVirtual = computed(() => {
+    // 行展开内容只有普通表格能渲染：虚拟表格的展开只认 rowData.children（树形行），
+    // 渲染不了自定义详情面板，所以声明了 expand 的表格一律走普通表格。
+    if (options.getExpand()) return false
     const mode = options.getVirtualMode()
     if (mode === true) return true
     if (mode === false) return false

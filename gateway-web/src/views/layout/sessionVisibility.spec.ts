@@ -80,6 +80,16 @@ describe('sessionBarVisibility', () => {
     })).show).toBe(false)
     // 采集诊断之外的运维页也不显示
     expect(sessionBarVisibility(route('OpsHub', { tab: 'performance' })).show).toBe(false)
+    // 连通与探测页的默认分段（连接测试）逐设备执行，不需要会话目标
     expect(sessionBarVisibility(route('OpsHub', { tab: 'connection-test' })).show).toBe(false)
+    expect(sessionBarVisibility(route('OpsHub', { tab: 'connection-test', sub: 'link-test' })).show).toBe(false)
+  })
+
+  it('连通与探测页的探测分段按总线显示会话条（连接测试不需要目标）', () => {
+    for (const sub of ['slave-scan', 'auto-detect']) {
+      expect(sessionBarVisibility(route('OpsHub', { tab: 'connection-test', sub }))).toMatchObject({
+        show: true, readonly: false, bus: true, device: false, point: false,
+      })
+    }
   })
 })

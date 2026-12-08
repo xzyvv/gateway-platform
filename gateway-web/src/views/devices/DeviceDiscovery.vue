@@ -139,13 +139,13 @@ import { actionColumn, protocolColumn } from '@/composables/core/commonColumns'
 import type { BusConfig } from '@/api/types'
 import { useDiscoverWizard } from '@/composables/devices/useDiscoverWizard'
 import { usePermission } from '@/composables/auth/usePermission'
-import { onboardingLink } from '@/router/links'
+import { coreLocation, onboardingLink, ROUTE_NAMES, TABS } from '@/router/links'
 import QuickBusForm from '@/components/industrial/QuickBusForm.vue'
 
 const router = useRouter()
 /** N5: 无总线空态直达「运行参数 → 总线」页签（Hub 页签必须显式带 tab，否则不会挂载） */
 function goAddBus() {
-  router.push('/system/config?tab=runtime-config')
+  router.push(coreLocation(ROUTE_NAMES.config, TABS.runtimeConfig))
 }
 
 const { can } = usePermission()

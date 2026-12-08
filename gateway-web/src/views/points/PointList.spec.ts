@@ -3,8 +3,10 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick, ref, reactive } from 'vue'
 import { ElDropdown } from 'element-plus'
 import Points from './PointList.vue'
-import PointsCopyDialog from './dialogs/PointsCopyDialog.vue'
+import { INPUT_DEBOUNCE_MS } from '@/components/FilterToolbar.vue'
+import PointBatchDrawer from './batch/PointBatchDrawer.vue'
 import PointBatchEditDrawer from './batchEdit/PointBatchEditDrawer.vue'
+import PointTools from './PointTools.vue'
 import DeviceEditDrawer from '@/views/devices/dialogs/DeviceEditDrawer.vue'
 import PointImportBranch from '@/views/devices/batchImport/PointImportBranch.vue'
 import { __resetTablePrefsForTests } from '@/composables/core/useTablePrefs'
@@ -127,6 +129,28 @@ vi.mock('@/composables/devices/usePoints', async (importOriginal) => ({
   },
 }))
 
+// 采集质量快照：默认无记录（列显示「暂无数据」）；需要断言质量列/筛选时按需替换
+const backoffState = vi.hoisted(() => ({
+  rows: [] as Array<Record<string, unknown>>,
+  load: vi.fn(),
+}))
+
+vi.mock('@/composables/data/usePointBackoff', async (importOriginal) => {
+  const { ref } = await import('vue')
+  const actual = await importOriginal<typeof import('@/composables/data/usePointBackoff')>()
+  return {
+    // isPointAbnormal 等口径必须是真实实现，否则筛选测试验证的是桩的口径
+    ...actual,
+    usePointBackoff: () => ({
+      points: ref(backoffState.rows),
+      loading: ref(false),
+      error: ref(''),
+      stats: ref({ total: backoffState.rows.length, backingOff: 0, failing: 0, normal: 0 }),
+      load: backoffState.load,
+    }),
+  }
+})
+
 vi.mock('element-plus', async () => {
   const actual = await vi.importActual<typeof import('element-plus')>('element-plus')
   return { ...actual, ElMessage: { success: vi.fn(), error: vi.fn(), warning: vi.fn(), info: vi.fn() } }
@@ -147,6 +171,12 @@ async function settle() {
   await nextTick()
 }
 
+/** 文本筛选输入有防抖窗口：等窗口过去再断言（时长取自组件导出，不写死） */
+async function settleAfterTyping() {
+  await new Promise((resolve) => setTimeout(resolve, INPUT_DEBOUNCE_MS))
+  await settle()
+}
+
 describe('Points.vue', () => {
   beforeEach(() => {
     vi.clearAllMocks()
@@ -162,6 +192,7 @@ describe('Points.vue', () => {
     // 表格偏好是模块级单例，不重置会让上一条用例的隐藏列/密度泄漏到下一条
     __resetTablePrefsForTests()
     routerState.route = { query: {}, path: '/points' }
+    backoffState.rows = []
     if (formState.showForm) formState.showForm.value = false
   })
 
@@ -170,7 +201,11 @@ describe('Points.vue', () => {
     // 提交/取消/关闭重置的接线断掉会静默失效（按钮点得动但没反应）。
     const wrapper = mount(Points, { attachTo: document.body })
     await settle()
-    // 表单开关由 mock 的 usePoints 提供：先挂载拿到 ref，再打开表单
+    // 表单本体现在是点位工作区：先点「新增点位」把它挂出来
+    Array.from(document.body.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('新增点位'))!.click()
+    await settle()
+    // 表单开关由 mock 的 usePoints 提供：再打开表单壳
     formState.showForm!.value = true
     await settle()
     const buttons = Array.from(document.body.querySelectorAll('button'))
@@ -194,6 +229,9 @@ describe('Points.vue', () => {
     // 现场风险：原来只有一个跳设备清单的深链，用户要记住设备名再搜一遍；
     // 抽屉打开后保存成功必须重刷表单继承字段，否则表单还显示旧总线。
     const wrapper = mount(Points, { attachTo: document.body })
+    await settle()
+    Array.from(document.body.querySelectorAll('button'))
+      .find((b) => b.textContent?.includes('新增点位'))!.click()
     await settle()
     formState.showForm!.value = true
     await settle()
@@ -248,8 +286,9 @@ describe('Points.vue', () => {
     // 主操作直接露出，刷新降为图标按钮（文案挂在 aria-label 上）
     expect(wrapper.find('button[aria-label="刷新"]').exists()).toBe(true)
     expect(text).toContain('新增点位')
-    // 批量导入统一收口到「CSV / 粘贴 JSON」双模式页面，入口按钮只负责跳转
-    expect(text).toContain('批量导入')
+    // R10：粘贴 / 序列 / CSV / 克隆 / 查找替换 / 偏移 / 表计修复收敛为单一「批量」入口
+    expect(text).toContain('批量')
+    expect(text).not.toContain('批量导入')
     expect(text).not.toContain('JSON 批量导入')
     expect(text).toContain('更多')
     // 低频操作收进"更多"，不再和主操作争夺注意力
@@ -257,46 +296,55 @@ describe('Points.vue', () => {
     expect(text).not.toContain('复制到其他设备')
   })
 
-  it('展开更多操作后可见复制到其他设备与批量生成', async () => {
+  it('展开更多操作后只剩地址换算与虚拟点位，批量能力不再散落在下拉里', async () => {
     const wrapper = mount(Points, { attachTo: document.body })
     await settle()
     const more = wrapper.findAll('button').find((b) => b.text().trim() === '更多')
     await more!.trigger('click')
     await settle()
     const bodyText = document.body.textContent || ''
-    expect(bodyText).toContain('复制到其他设备')
-    expect(bodyText).toContain('批量生成')
+    expect(bodyText).toContain('地址换算')
+    expect(bodyText).toContain('虚拟点位 / 公式派生')
+    expect(bodyText).not.toContain('复制到其他设备')
+    expect(bodyText).not.toContain('批量生成')
     wrapper.unmount()
   })
 
   /**
-   * 防静默失效守护：三个弹窗组件曾因不在 src/components/ 下、又没显式 import，
+   * 防静默失效守护：弹窗/抽屉组件曾因不在 src/components/ 下、又没显式 import，
    * 被 unplugin-vue-components 漏掉，按钮点得动但弹窗永不出现。这里挂真实组件
-   * （不再用 stubs 掩盖），断言下拉命令确实把弹窗打开了。
+   * （不再用 stubs 掩盖），断言入口确实把面板打开了。
    */
-  it('更多操作 → 复制到其他设备，弹窗真正打开', async () => {
-    const wrapper = mount(Points)
+  it('更多操作 → 地址换算，独立抽屉真正打开', async () => {
+    const wrapper = mount(Points, { attachTo: document.body })
     await settle()
     // 页面上有多个下拉（批量导出 / 更多操作），按触发文案定位，避免下标耦合
     const more = wrapper.findAllComponents(ElDropdown).find((d) => d.text().trim() === '更多')
-    more!.vm.$emit('command', 'copy')
+    more!.vm.$emit('command', 'addr-calculator')
     await settle()
-    const dialog = wrapper.findComponent(PointsCopyDialog)
-    expect(dialog.exists()).toBe(true)
-    expect(dialog.props('modelValue')).toBe(true)
-    expect(wrapper.text()).toContain('复制点位到其他设备')
+    const tools = wrapper.findComponent(PointTools)
+    expect(tools.exists()).toBe(true)
+    expect(document.body.textContent || '').toContain('地址换算')
+    wrapper.unmount()
   })
 
-  it('更多操作 → 批量生成，统一表格以生成模式真正打开', async () => {
-    const wrapper = mount(Points)
+  it('工具栏「批量」按钮打开统一批量面板（默认粘贴段），内嵌表格以生成模式真正打开', async () => {
+    const wrapper = mount(Points, { attachTo: document.body })
     await settle()
-    const more = wrapper.findAllComponents(ElDropdown).find((d) => d.text().trim() === '更多')
-    more!.vm.$emit('command', 'generate')
+    const entry = wrapper.findAll('button').find((b) => b.text().trim() === '批量')
+    expect(entry, '工具栏应只留一个「批量」入口').toBeTruthy()
+    await entry!.trigger('click')
     await settle()
+
+    const hub = wrapper.findComponent(PointBatchDrawer)
+    expect(hub.exists()).toBe(true)
+    expect(hub.props('modelValue')).toBe(true)
+    expect(hub.props('initialSegment')).toBe('paste')
+
     const drawer = wrapper.findComponent(PointBatchEditDrawer)
     expect(drawer.exists()).toBe(true)
-    expect(drawer.props('modelValue')).toBe(true)
     expect(drawer.props('mode')).toBe('generate')
+    expect(drawer.props('embedded')).toBe(true)
     wrapper.unmount()
   })
 
@@ -335,17 +383,17 @@ describe('Points.vue', () => {
 
     const input = wrapper.get('input[aria-label="搜索点位"]')
     await input.setValue('二号表')
-    await settle()
+    await settleAfterTyping()
     expect(wrapper.text()).toContain('p2')
     expect(wrapper.text()).not.toContain('dianya')
 
     await input.setValue('d1')
-    await settle()
+    await settleAfterTyping()
     expect(wrapper.text()).toContain('p1')
     expect(wrapper.text()).not.toContain('shuiya')
 
     await input.setValue('')
-    await settle()
+    await settleAfterTyping()
     const exportButton = wrapper.findAll('button').find((b) => b.text().includes('导出'))!
     await exportButton.trigger('click')
     await settle()
@@ -428,6 +476,49 @@ describe('Points.vue', () => {
     wrapper.unmount()
   })
 
+  it('通信质量列：展示后端退避快照里的质量与连续失败次数', async () => {
+    // 现场风险：读不到数时只能跳到退避监控页逐个对点位 ID，排查链路断在清单外。
+    backoffState.rows = [
+      {
+        pointId: 'p1', deviceId: 'd1', quality: 'bad', consecutive_failures: 3, backing_off: true,
+        base_interval_ms: 1000, current_interval_ms: 4000, last_good_ts: 0,
+      },
+    ]
+    const wrapper = mount(Points)
+    await settle()
+
+    expect(wrapper.find('.el-table__header').text()).toContain('通信质量')
+    const row = wrapper.findAll('.el-table__body tr')[0]!
+    expect(row.text()).toContain('坏值')
+    expect(row.text()).toContain('连续失败 3 次')
+    wrapper.unmount()
+  })
+
+  it('「只看异常」筛选：只留退避快照里异常的点位', async () => {
+    mergedRowsState.value = [
+      { ...defaultRow(), id: 'p1', name: 'dianya' },
+      { ...defaultRow(), id: 'p2', name: 'dianliu' },
+    ]
+    pointsState.value = mergedRowsState.value
+    backoffState.rows = [
+      {
+        pointId: 'p1', deviceId: 'd1', quality: 'bad', consecutive_failures: 2, backing_off: false,
+        base_interval_ms: 1000, current_interval_ms: 1000, last_good_ts: 0,
+      },
+      {
+        pointId: 'p2', deviceId: 'd1', quality: 'good', consecutive_failures: 0, backing_off: false,
+        base_interval_ms: 1000, current_interval_ms: 1000, last_good_ts: 1,
+      },
+    ]
+    routerState.route = { query: { quality: 'abnormal' }, path: '/points' }
+    const wrapper = mount(Points)
+    await settle()
+
+    expect(wrapper.text()).toContain('dianya')
+    expect(wrapper.text()).not.toContain('dianliu')
+    wrapper.unmount()
+  })
+
   it('renders point table with point id and name', async () => {
     const wrapper = mount(Points)
     await settle()
@@ -451,6 +542,8 @@ describe('Points.vue', () => {
     const btn = wrapper.findAll('button').find((b) => b.text().includes('新增点位'))
     expect(btn).toBeTruthy()
     await btn!.trigger('click')
+    // 表单在点位工作区里：先把工作区挂出来再打开空白表单
+    await settle()
     expect(mockOpenCreate).toHaveBeenCalled()
   })
 
@@ -459,16 +552,16 @@ describe('Points.vue', () => {
     await settle()
 
     await wrapper.get('input[aria-label="搜索点位"]').setValue('dianya')
-    await settle()
+    await settleAfterTyping()
     expect(wrapper.text()).toContain('p1')
 
     await wrapper.get('input[aria-label="搜索点位"]').setValue('不存在的点位')
-    await settle()
+    await settleAfterTyping()
     // 空态必须说明「是搜索没命中」，而不是笼统的「该设备暂无点位」
     expect(wrapper.text()).toContain('没有符合当前筛选条件的点位')
 
     await wrapper.get('input[aria-label="搜索点位"]').setValue('')
-    await settle()
+    await settleAfterTyping()
     expect(wrapper.text()).toContain('dianya')
   })
 
@@ -603,18 +696,30 @@ describe('Points.vue', () => {
     expect(mockOnSelectionChange).toHaveBeenLastCalledWith([])
   })
 
-  it('「批量导入」在点位清单抽屉内打开复用的导入组件，不再跳离当前清单', async () => {
+  it('批量面板的 CSV 段在点位清单抽屉内打开复用的导入组件，不再跳离当前清单', async () => {
+    // R10：导入不再是独立抽屉，?tool=csv 直达批量面板的 CSV 段
+    routerState.route = { query: { tool: 'csv' }, path: '/points' }
     const wrapper = mount(Points, { attachTo: document.body })
     await settle()
 
-    const btn = wrapper.findAll('button').find((b) => b.text().includes('批量导入'))
-    expect(btn).toBeTruthy()
-    await btn!.trigger('click')
-    await settle()
+    const hub = wrapper.findComponent(PointBatchDrawer)
+    expect(hub.props('modelValue')).toBe(true)
     const branch = wrapper.findComponent(PointImportBranch)
     expect(branch.exists()).toBe(true)
     expect(branch.props('embedded')).toBe(true)
     expect(routerState.push).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('旧深链 ?tool=point-clone 落到批量面板的克隆段，不再另开工具抽屉', async () => {
+    routerState.route = { query: { tool: 'point-clone' }, path: '/points' }
+    const wrapper = mount(Points, { attachTo: document.body })
+    await settle()
+
+    const hub = wrapper.findComponent(PointBatchDrawer)
+    expect(hub.props('modelValue')).toBe(true)
+    expect(hub.props('initialSegment')).toBe('point-clone')
+    expect(wrapper.findComponent(PointTools).exists()).toBe(false)
     wrapper.unmount()
   })
 

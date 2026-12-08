@@ -323,7 +323,13 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
   /** 上一次提交失败时后端回填的字段 prop，提交前按它清掉残留红框 */
   let lastFieldProps: string[] = []
 
-  async function submitPoint(): Promise<{ id: string; device: string; bus: string } | null> {
+  /**
+   * 提交点位。
+   *
+   * `reload`：保存后是否重拉本实例的点位清单。页面自己持有清单时（PointWorkspace 的
+   * list=false）传 false，由宿主在 points-changed 后统一刷新，避免保存一次拉两遍。
+   */
+  async function submitPoint(options: { reload?: boolean } = {}): Promise<{ id: string; device: string; bus: string } | null> {
     if (lastFieldProps.length > 0) {
       clearFormFieldErrors(pointFormRef.value, lastFieldProps)
       lastFieldProps = []
@@ -389,7 +395,7 @@ export function createPointForm(state: PointsState, loadPoints: () => Promise<vo
         if (state.isUnmounted()) return null
       }
       showForm.value = false
-      loadPoints()
+      if (options.reload !== false) loadPoints()
       return savedTarget
     } catch (e) {
       // 写操作失败全局不再弹窗（拦截器只留痕），此处给出带动作语境的提示。

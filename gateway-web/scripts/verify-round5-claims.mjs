@@ -175,7 +175,7 @@ check('E-1.4', '【DD-68 已修】HealthReport.vue 改用 healthStatusInfo + hea
 
 console.log('\n=== E-2 问题分级计数两份 ===')
 const hstore = read('src/stores/healthReport.ts')
-const hbar = read('src/views/ops/health/HealthConclusionBar.vue')
+const hbar = read('src/components/health/HealthConclusionBar.vue')
 check('E-2.1', 'stores/healthReport.ts 仍持有 problemCounts computed', /const problemCounts = computed/.test(hstore || ''), `line ${lineOf(hstore, 'const problemCounts = computed')}`)
 check('E-2.2', '【DD-69 已修】HealthConclusionBar 不再自带 reduce，改用 countProblemLevels',
   !/c\[p\.level\] \+= 1/.test(hbar || '') && /countProblemLevels/.test(hbar || ''))

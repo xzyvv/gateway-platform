@@ -6,6 +6,7 @@
     width="560px"
     :guard="copyGuard"
     :on-close="onCopyDialogClose"
+    :force-dialog="forceDialog"
   >
     <el-form label-width="100px">
       <el-form-item label="源设备">
@@ -55,6 +56,8 @@ const props = defineProps<{
   selectedDevice: string
   selectedDeviceName: string
   points: PointConfig[]
+  /** 宿主已占着右侧检查器（如设备保存后的点位续接）时强制走弹窗，避免两个检查器抢同一栏 */
+  forceDialog?: boolean
 }>()
 const emit = defineEmits<{
   'update:modelValue': [value: boolean]

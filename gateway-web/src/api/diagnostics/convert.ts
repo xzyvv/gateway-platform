@@ -10,21 +10,17 @@
 import type {
   BusLoad,
   BusLoadHistory,
-  CommonIssue,
   DiagResult,
   GatewayDiag,
-  ModbusError,
   StatsReport,
 } from './raw'
 import type {
   BusLoadHistoryView,
   BusLoadView,
-  CommonIssueView,
   DeviceStatView,
   DiagResultView,
   DiagStepView,
   GatewayDiagView,
-  ModbusErrorView,
   StatsReportView,
 } from './types'
 
@@ -45,14 +41,6 @@ export function toBusLoadView(b: BusLoad): BusLoadView {
     utilization: b.utilization,
     history: b.history.map(toBusLoadHistoryView),
   }
-}
-
-export function toModbusErrorView(e: ModbusError): ModbusErrorView {
-  return { code: e.code, name: e.name, meaning: e.meaning, cause: e.cause, solution: e.solution }
-}
-
-export function toCommonIssueView(i: CommonIssue): CommonIssueView {
-  return { symptom: i.symptom, checks: i.checks }
 }
 
 export function toStatsReportView(r: StatsReport): StatsReportView {

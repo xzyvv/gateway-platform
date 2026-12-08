@@ -114,6 +114,26 @@ describe('SideInspector.vue', () => {
     wrapper.unmount()
   })
 
+  it('焦点管理：打开即移入检查器，关闭后还给触发元素（与弹窗一致）', async () => {
+    const trigger = document.createElement('button')
+    trigger.textContent = '编辑'
+    document.body.appendChild(trigger)
+    trigger.focus()
+
+    const wrapper = mountInspector()
+    await flushPromises()
+
+    // 焦点进入检查器容器，键盘用户无需再从列表 Tab 一长串
+    const root = inTarget('.side-inspector') as HTMLElement
+    expect(root).toBeTruthy()
+    expect(document.activeElement).toBe(root)
+
+    wrapper.unmount()
+    // 关闭后回到触发按钮；卸载期间触发元素仍在文档里
+    expect(document.activeElement).toBe(trigger)
+    trigger.remove()
+  })
+
   it('Esc 关闭：与弹窗 / 抽屉同一套关闭语义，卸载后不再响应', async () => {
     const wrapper = mountInspector()
     await flushPromises()

@@ -43,6 +43,17 @@ export function summarizeBackoff(points: PointBackoffView[]): BackoffStats {
 }
 
 /**
+ * 点位是否处于采集异常态（点位清单「只看异常」筛选的唯一口径）。
+ *
+ * 质量非 good、有连续失败、正在退避三者任一成立即算异常；
+ * 没有退避记录（从未采集 / 虚拟点位）不算异常，避免「只看异常」把整张清单都筛掉。
+ */
+export function isPointAbnormal(b: PointBackoffView | undefined): boolean {
+  if (!b) return false
+  return b.quality !== 'good' || b.consecutive_failures > 0 || b.backing_off
+}
+
+/**
  * 退避记录 → 设备 ID。
  *
  * 后端退避快照里 `device_id` 可能为空（模板展开点位的归属未写入），

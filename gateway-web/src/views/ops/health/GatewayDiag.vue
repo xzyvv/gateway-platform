@@ -63,7 +63,7 @@ import { getGatewayDiagView as getDiag, type GatewayDiagView as GatewayDiag, typ
 import { useHealthReport } from '@/composables/system/useHealthReport'
 import { formatBytes } from '@/utils/time/format'
 import { extractErrorReason } from '@/utils/error/errorHandler'
-import HealthConclusionBar from '@/views/ops/health/HealthConclusionBar.vue'
+import HealthConclusionBar from '@/components/health/HealthConclusionBar.vue'
 
 const diag = ref<GatewayDiag>({} as GatewayDiag)
 

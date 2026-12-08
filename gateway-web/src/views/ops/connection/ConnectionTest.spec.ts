@@ -57,7 +57,7 @@ describe('ConnectionTest.vue — S4 容器集成测试', () => {
       },
     ])
     mockReadPointNow.mockResolvedValue({ status: 'ok', value: 220 })
-    mockGetUplinkConfig.mockResolvedValue({ enabled: true, template: '{"device":"${device_id}","value":${value}}', encoding: 'json', max_bytes: 1024 })
+    mockGetUplinkConfig.mockResolvedValue({ enabled: true, template: '{"device":"${device_id}","value":${value}}' })
     mockTestUplink.mockResolvedValue({ ok: true, rendered: '{}', bytes: 2, publish: { topic: 't/q', qos: 1, delivered: true, latency_ms: 5 } })
   })
 

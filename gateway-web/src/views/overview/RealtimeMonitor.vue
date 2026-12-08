@@ -83,6 +83,12 @@
             <el-tag type="info" effect="plain" round size="small" class="count-tag">
               {{ chartTimeSpan }}
             </el-tag>
+            <!-- 两页都有「趋势图」但数据源不同：本页是 WS 帧的前端滚动窗口，刷新即丢；
+                 可留存、可复现的完整趋势在「数据 › 历史数据」，这里直接给互链。 -->
+            <span class="trend-scope">
+              实时帧快照，刷新即丢；完整历史趋势见
+              <el-button link type="primary" size="small" @click="goHistoryBoard">数据 › 历史数据</el-button>
+            </span>
           </template>
         </SectionHeader>
       </template>
@@ -116,6 +122,7 @@ import type { DataPoint } from '@/api/types'
 import type { WithCamelIds } from '@/utils/case/keys'
 import { useRealtime } from '@/composables/data/useRealtime'
 import { useQueryState } from '@/composables/core/useQueryState'
+import { historyBoardLink } from '@/router/links'
 
 type RealtimePoint = WithCamelIds<DataPoint> & {
   _flash?: boolean
@@ -137,6 +144,11 @@ const {
 } = useRealtime()
 
 const router = useRouter()
+
+/** 完整历史趋势在「数据 › 历史数据」：本页趋势图只是 WS 帧的内存滚动窗口 */
+function goHistoryBoard() {
+  router.push(historyBoardLink())
+}
 
 /** N4: 空态主行动——取消筛选 / 重连 / 跳到解决该问题的页面 */
 function onEmptyAction() {

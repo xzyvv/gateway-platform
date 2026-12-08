@@ -44,10 +44,10 @@ describe('useSectionOpen', () => {
   })
 
   it('URL 变化（前进/后退/外部深链）同步到折叠区', async () => {
-    const { router, open } = await harness('schedule-optimize')
-    await router.push('/?sub=schedule-optimize')
+    const { router, open } = await harness('protocol-convert')
+    await router.push('/?sub=protocol-convert')
     await flushPromises()
-    expect(open.value).toEqual(['schedule-optimize'])
+    expect(open.value).toEqual(['protocol-convert'])
 
     await router.push('/')
     await flushPromises()

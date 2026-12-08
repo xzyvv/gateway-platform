@@ -36,6 +36,7 @@
  * 「打开时按设备 ID 回填、保存成功后通知调用方」。
  */
 import { computed, nextTick, provide, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
 import { useDevices } from '@/composables/devices/useDevices'
@@ -84,7 +85,10 @@ provide(deviceFormContextKey, {
   protocolLabel, protocolAddressPlaceholder, applyTemplateProtocol,
 })
 
-const guard = useDialogDirtyGuard(visible, () => ({ ...form, tags: [...form.tags] }))
+const route = useRoute()
+// scope 桥接路由级脏表：抽屉开着改了一半就切 Hub 页签 / 跳路由，同样会被拦下确认，
+// 不再只有「关抽屉」这一层守卫（与 PointList / 工作台同一口径）
+const guard = useDialogDirtyGuard(visible, () => ({ ...form, tags: [...form.tags] }), { scope: route.path })
 
 /** 设备行与模板 / 总线选项都就绪后才渲染表单，避免用旧选项回填 */
 const ready = ref(false)

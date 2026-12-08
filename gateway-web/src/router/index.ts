@@ -3,6 +3,7 @@ import { useAuthStore } from '../stores/auth'
 import { routes as pageRoutes } from './routes'
 import { isScopeDirty, confirmDiscardDirty } from '../utils/storage/dirtyGuard'
 import { buildLoginLocation, normalizeFallbackFrom } from './redirects'
+import { normalizeLegacyUrl } from './legacyUrlMap'
 import { canAccessRouteQuery } from './access/tabPermissions'
 import { identityCan } from './access/capabilities'
 import { createRouteErrorHandler, showStaticLoadFailedRecovery } from './routeErrorHandler'
@@ -151,16 +152,11 @@ router.beforeEach(async (to, from) => {
     return { name: 'Forbidden', query: from ? { from } : {} }
   }
 
-  // 队列排障已从运维 Hub 并入「上行状态」的积压区域。旧 ?tab=queue-triage 是跨 Hub
-  // 深链，不能只在 OpsHub 内换组件；在这里一次性归一化，保留其他筛选参数与 hash。
-  if (to.path === '/ops' && to.query.tab === 'queue-triage') {
-    return {
-      path: '/uplink',
-      query: { ...to.query, tab: 'north-status', tool: 'queue-triage' },
-      hash: to.hash,
-      replace: true,
-    }
-  }
+  // 跨 Hub 的旧地址归一化：HubShell 的 aliases 只能处理同 Hub 内的旧 tab，
+  // 跨 Hub 迁移（队列排障 / 断连续传 / 从站扫描 / 参数探测 / section→sub）在这里一次性处理。
+  // 规则统一登记在 legacyUrlMap.ts（layer='guard'），保留其他筛选参数与 hash。
+  const legacy = normalizeLegacyUrl(to)
+  if (legacy) return legacy
 
   return true
 })

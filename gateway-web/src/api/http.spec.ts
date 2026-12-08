@@ -72,9 +72,21 @@ describe('sanitizeForLog（W-4 脱敏）', () => {
   it('循环引用安全（depth 截断，原值返回）', () => {
     const a: Record<string, unknown> = { x: 1 }
     a['self'] = a
-    // 不抛异常即可
     const out = sanitizeForLog(a)
-    expect(out).toBeDefined()
+
+    // 顶层是深拷贝，不是原对象
+    expect(out).not.toBe(a)
+    expect(out.x).toBe(1)
+
+    // 深度截断：沿 self 往下最多展开 9 层就回到原引用，不会无限复制，也不会丢成别的值
+    let cursor: unknown = out
+    let depth = 0
+    while (cursor !== a && depth < 20) {
+      cursor = (cursor as Record<string, unknown>).self
+      depth++
+    }
+    expect(cursor).toBe(a)
+    expect(depth).toBeLessThanOrEqual(9)
   })
 
   it('类实例 / Date 等非 plain object 字段保持引用', () => {

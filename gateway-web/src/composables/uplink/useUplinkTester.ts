@@ -4,12 +4,14 @@ import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { confirmDelete } from '@/utils/ui/confirm'
 import { copyText } from '@/utils/ui/clipboard'
 import { formatTimestamp } from '@/utils/time/datetime'
+import { mqttConfigSectionLink } from '@/router/links'
 import {
   testUplink,
   getUplinkConfig,
   listTestHistory,
   clearTestHistory,
   BUILTIN_TEMPLATES,
+  DEFAULT_UPLINK_TEMPLATE,
   type UplinkTestResponse,
   type UplinkTestHistoryItem,
 } from '@/api/uplink/uplink'
@@ -41,7 +43,7 @@ export function useUplinkTester() {
   const historyLoading = ref(false)
 
   const state = reactive<TesterState>({
-    template: BUILTIN_TEMPLATES[0]!.template,
+    template: DEFAULT_UPLINK_TEMPLATE,
     vars: {
       device_id: '电表1',
       device_group: '车间A',
@@ -115,8 +117,8 @@ export function useUplinkTester() {
   }
 
   function goConfig() {
-    // W2-#13：模板配置已并入「上行配置」页，旧 uplink-config 页签已下线
-    router.push('/uplink?tab=forward-config')
+    // 写入口已收敛：「上送模板」页只读，生效模板只在「运行参数 › MQTT › 高级」可改
+    router.push(mqttConfigSectionLink())
   }
 
   async function copyRendered() {

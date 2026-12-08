@@ -110,7 +110,7 @@ describe('ConfigHealth 配置体检', () => {
     expect(wrapper.findAllComponents({ name: 'DataTable' })).toHaveLength(0)
 
     await button(wrapper, '去新增总线').trigger('click')
-    expect(routerPush).toHaveBeenCalledWith({ path: '/system/config', query: { tab: 'runtime-config' } })
+    expect(routerPush).toHaveBeenCalledWith({ name: 'DeviceHub', query: { tab: 'quick-setup' } })
     await button(wrapper, '去配置点位').trigger('click')
     expect(routerPush).toHaveBeenCalledWith({ path: '/points', query: { tab: 'points' } })
   })

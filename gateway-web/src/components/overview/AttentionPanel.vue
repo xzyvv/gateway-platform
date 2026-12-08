@@ -20,14 +20,16 @@
     </div>
 
     <ul v-else class="attention-list">
-      <li v-for="s in signals" :key="s.id" class="attention-item" :class="`sev-${s.severity}`">
+      <li v-for="s in signals" :key="s.id" class="attention-item" :class="`sev-${s.level}`">
         <span class="sev-dot" aria-hidden="true"></span>
         <div class="item-body">
           <div class="item-title">
             {{ s.title }}
-            <el-tag :type="s.severity === 'error' ? 'danger' : 'warning'" size="small" effect="plain" round>
-              {{ s.severity === 'error' ? '异常' : '提醒' }}
+            <el-tag :type="levelMeta(s.level).type" size="small" effect="plain" round>
+              {{ levelMeta(s.level).label }}
             </el-tag>
+            <!-- 与「健康报告」页同一份问题码：现场与研发对同一现象能对上号 -->
+            <code v-if="s.code" class="item-code">{{ s.code }}</code>
           </div>
           <div class="item-detail" :title="s.detail">{{ s.detail }}</div>
         </div>
@@ -54,12 +56,17 @@ import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import { CircleCheckFilled } from '@element-plus/icons-vue'
 import type { HealthSignal } from '@/composables/dashboard/useHealthSignals'
+import { problemLevelMeta } from '@/utils/health/healthStatus'
 
 const props = defineProps<{ signals: HealthSignal[] }>()
 
 const router = useRouter()
 
+/** 计数仍按两档严重度（error = critical），避免把「提示」也算进异常数 */
 const errorCount = computed(() => props.signals.filter((s) => s.severity === 'error').length)
+
+/** 分级文案与徽章色统一走 utils/healthStatus，与「健康报告」页的问题清单同一口径 */
+const levelMeta = (level: string) => problemLevelMeta(level)
 
 function go(s: HealthSignal) {
   router.push(s.to)
@@ -103,13 +110,16 @@ function go(s: HealthSignal) {
   transition: border-color 0.2s, background 0.2s;
 }
 .attention-item:hover { border-color: var(--color-primary); }
-.attention-item.sev-error {
+.attention-item.sev-critical {
   border-left: 3px solid var(--color-danger);
   background: var(--color-danger-bg);
 }
 .attention-item.sev-warning {
   border-left: 3px solid var(--color-warning);
   background: var(--color-warning-bg);
+}
+.attention-item.sev-info {
+  border-left: 3px solid var(--el-color-info);
 }
 
 .sev-dot {
@@ -118,8 +128,15 @@ function go(s: HealthSignal) {
   height: 8px;
   border-radius: 50%;
 }
-.sev-error .sev-dot { background: var(--color-danger); }
+.sev-critical .sev-dot { background: var(--color-danger); }
 .sev-warning .sev-dot { background: var(--color-warning); }
+.sev-info .sev-dot { background: var(--el-color-info); }
+
+.item-code {
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
 
 .item-body { flex: 1; min-width: 0; }
 .item-title {

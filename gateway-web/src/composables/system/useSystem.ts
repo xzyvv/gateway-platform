@@ -4,6 +4,7 @@ import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { confirmAction } from '@/utils/ui/confirm'
 import { useClock } from '@/composables/system/useClock'
 import { usePolling } from '@/composables/core/usePolling'
+import { POLL_MS } from '@/composables/core/pollingIntervals'
 import { useRequestGuard } from '@/composables/core/useRequestGuard'
 import { getStatus, getVersion, getMetrics, parsePrometheusText } from '@/api/system/status'
 import { getNtpStatus, ntpSync, type NtpStatus } from '@/api/system/network'
@@ -265,8 +266,8 @@ export function useSystem() {
   // ===== 生命周期 =====
   // 统一走 usePolling（P2 收敛）：标签页隐藏时暂停、卸载自动清理、首次立即执行一次。
   // 拆成两条流：status/metrics/health 每 5s，version/ntp 每 60s（挂载时都会先跑一次）。
-  usePolling(refreshStatus, 5000)
-  usePolling(refreshSlow, 60000)
+  usePolling(refreshStatus, POLL_MS.frequent)
+  usePolling(refreshSlow, POLL_MS.slow)
   onMounted(() => {
     refreshAudit()
   })

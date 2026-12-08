@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import FilterToolbar, { type FilterField } from './FilterToolbar.vue'
 
@@ -52,6 +52,66 @@ describe('FilterToolbar 查询/重置按钮', () => {
     await wrapper.vm.$nextTick()
     expect(wrapper.emitted('update:modelValue')?.[0]?.[0]).toEqual({ kw: '', level: 'error' })
     expect(wrapper.emitted('search')).toHaveLength(1)
+  })
+
+  it('文本输入 300ms 防抖：连续键入只落最终值，避免每键一次路由写入与全量重算', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mountToolbar()
+      const input = wrapper.get('input[placeholder="关键词"]')
+      await input.setValue('a')
+      await input.setValue('ab')
+      await input.setValue('abc')
+
+      // 防抖窗口内不落值
+      expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+      vi.advanceTimersByTime(299)
+      expect(wrapper.emitted('update:modelValue')).toBeUndefined()
+
+      vi.advanceTimersByTime(1)
+      expect(wrapper.emitted('update:modelValue')).toHaveLength(1)
+      expect(wrapper.emitted('update:modelValue')![0]![0]).toEqual({ kw: 'abc', level: '' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('回车立即落地防抖中的输入，且不会在窗口结束时重复下发', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mountToolbar({ onSearch: () => {} })
+      const input = wrapper.get('input[placeholder="关键词"]')
+      await input.setValue('abc')
+      await input.trigger('keyup.enter')
+
+      expect(wrapper.emitted('update:modelValue')).toHaveLength(1)
+      expect(wrapper.emitted('update:modelValue')![0]![0]).toEqual({ kw: 'abc', level: '' })
+      expect(wrapper.emitted('search')).toHaveLength(1)
+
+      vi.advanceTimersByTime(300)
+      expect(wrapper.emitted('update:modelValue')).toHaveLength(1)
+      expect(wrapper.emitted('search')).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('点「查询」前先落地防抖中的值，避免查到上一版条件', async () => {
+    vi.useFakeTimers()
+    try {
+      const wrapper = mountToolbar({ onSearch: () => {} })
+      await wrapper.get('input[placeholder="关键词"]').setValue('abc')
+      await wrapper.findAll('button').find((b) => b.text().includes('查询'))!.trigger('click')
+
+      expect(wrapper.emitted('update:modelValue')?.[0]?.[0]).toEqual({ kw: 'abc', level: '' })
+      expect(wrapper.emitted('search')).toHaveLength(1)
+
+      vi.advanceTimersByTime(300)
+      expect(wrapper.emitted('update:modelValue')).toHaveLength(1)
+      expect(wrapper.emitted('search')).toHaveLength(1)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('高级条件默认收起，生效数量与清除计数包含自定义控件', async () => {

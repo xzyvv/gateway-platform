@@ -33,6 +33,14 @@
       <el-button type="primary" :loading="submitting" :disabled="!targetDeviceId" @click="onSubmit">创建</el-button>
     </template>
   </EditSurface>
+
+  <!-- 与点位清单同一份就地改设备总线抽屉：表单里的总线/协议只能继承，缺入口时用户只能跳页重找设备 -->
+  <DeviceEditDrawer
+    v-if="deviceBusDrawerVisible"
+    v-model="deviceBusDrawerVisible"
+    :device-id="deviceBusEditId"
+    @saved="refreshDeviceInheritance"
+  />
 </template>
 
 <script setup lang="ts">
@@ -50,6 +58,7 @@ import { usePoints } from '@/composables/devices/usePoints'
 import { modbusAddressOf } from '@/composables/devices/usePoints/modbusAddress'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
 import EditSurface from '@/components/EditSurface.vue'
+import DeviceEditDrawer from '@/views/devices/dialogs/DeviceEditDrawer.vue'
 import PointsFormBody from './PointsFormBody.vue'
 import { pointFormContextKey } from '../pointFormContext'
 
@@ -78,7 +87,7 @@ const {
   devices, allDevices, selectedDevice, currentDeviceName,
   pointForm, pointFormRef, pointRules, formMode, submitting, showForm,
   currentBusVariant, formDeviceName, formDeviceId, northInterval, protocolLabel,
-  loadDevices, openCreate, resetForm, submitPoint,
+  loadDevices, openCreate, resetForm, submitPoint, inheritFromDevice,
 } = usePoints()
 
 const route = useRoute()
@@ -143,10 +152,28 @@ async function onSubmit(): Promise<{ id: string; device: string; bus: string } |
   return saved
 }
 
+/** 表单里「修改设备总线」的就地入口：目标设备就是上面选中的那台 */
+const deviceBusDrawerVisible = ref(false)
+const deviceBusEditId = ref('')
+
+function requestDeviceBusEdit(): void {
+  if (!targetDeviceId.value) return
+  deviceBusEditId.value = targetDeviceId.value
+  deviceBusDrawerVisible.value = true
+}
+
+/** 设备总线 / 协议改完：重拉设备并只重刷继承字段，不动用户已填的地址与名称 */
+async function refreshDeviceInheritance(): Promise<void> {
+  await loadDevices()
+  inheritFromDevice()
+}
+
 provide(pointFormContextKey, {
   pointForm, pointRules, pointFormRef, formMode, submitting, showForm,
   currentDeviceName, currentBusVariant, formDeviceName, formDeviceId, northInterval, protocolLabel,
   formGuard,
+  requestDeviceBusEdit,
+  refreshDeviceInheritance,
   submitPoint: onSubmit,
   resetForm,
 })

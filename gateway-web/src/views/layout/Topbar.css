@@ -143,35 +143,14 @@
   color: var(--text-secondary);
 }
 
-/* 顶栏时钟 */
-.topbar-clock {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 4px 12px;
-  border-radius: 16px;
-  background: var(--bg-fill);
-  color: var(--text-regular);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  border: 1px solid var(--border-light);
+/* 用户菜单里的时钟：只读信息，不占顶栏常驻位置 */
+.user-menu-clock {
   font-variant-numeric: tabular-nums;
-  transition: background-color, border-color, color, box-shadow, transform 0.2s;
 }
-html.dark .topbar-clock { color: var(--text-primary); }
 /* 暗色：顶栏分隔靠阴影，底部边框在深底上几乎不可见 —— 阴影加深 + 底边描边提亮 */
 html.dark .header {
   box-shadow: 0 1px 4px rgba(0, 0, 0, 0.5);
   border-bottom-color: var(--border-base);
-}
-.topbar-clock:hover {
-  background: linear-gradient(135deg, var(--color-primary-bg) 0%, var(--color-primary-lighter) 100%);
-  border-color: var(--color-primary);
-  transform: translateY(-1px);
-  box-shadow: 0 2px 6px rgba(var(--color-primary-rgb), 0.15);
-}
-.topbar-clock .el-icon {
-  font-size: 0.8125rem;
 }
 .health-badge.healthy {
   background: var(--color-success-bg);
@@ -394,9 +373,6 @@ html.dark .header-right .el-dropdown-menu {
 
 /* 笔记本/小窗口：藏纯信息型控件 */
 @media (max-width: 1200px) {
-  .topbar-clock {
-    display: none;
-  }
   .density-btn {
     display: none;
   }

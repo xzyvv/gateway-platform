@@ -137,5 +137,11 @@
 .cell-readonly {
   color: var(--text-secondary);
 }
+/* 通信质量列：质量徽章 + 连续失败/退避说明同排 */
+.quality-cell {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
 /* N3 / BUG-B 的「继承提示」与「成对输入」样式随单点表单体一起迁到
    src/views/points/dialogs/PointsFormBody.vue 的 scoped 样式里。 */

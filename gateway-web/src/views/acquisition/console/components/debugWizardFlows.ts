@@ -11,7 +11,7 @@
  */
 import type { RouteLocationRaw } from 'vue-router'
 import type { BusConfig } from '@/api/types'
-import { connectionTestLink } from '@/router/links'
+import { connectionTestLink, slaveScanLink } from '@/router/links'
 
 export const WIZARD_PROTOCOLS = [
   'modbus-rtu',
@@ -93,14 +93,14 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '核对串口参数与设备铭牌',
         detail:
           '波特率、数据位、校验位、停止位必须与设备铭牌/手册一致（常见 9600 8N1）；现场拨码开关也要一致。三处不一致时表现为完全无应答。',
-        action: { label: '通信参数', to: '/system/config?tab=runtime-config&section=comm-params' },
+        action: { label: '通信参数', to: '/system/config?tab=runtime-config&sub=comm-params' },
       },
       {
         id: 'check-slave-id',
         title: '核对从站地址并扫描该地址',
         detail:
           '从站地址取值 1–247，必须与设备拨码/铭牌一致，且同一总线不能重复。用从站扫描确认该地址是否真的有响应，避免把「地址写错」当成「设备坏」。',
-        action: { label: '从站扫描', to: '/acquisition/console?tab=slave-scan' },
+        action: { label: '从站扫描', to: slaveScanLink() },
       },
       {
         id: 'check-bus-health',
@@ -123,7 +123,7 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '确认 RTU 参数与设备完全一致',
         detail:
           '波特率、校验位、停止位任一不一致都会让 CRC 大面积失败。先确认总线配置与设备铭牌一致，再动接线。',
-        action: { label: '通信参数', to: '/system/config?tab=runtime-config&section=comm-params' },
+        action: { label: '通信参数', to: '/system/config?tab=runtime-config&sub=comm-params' },
         probe: 'bus',
       },
       {
@@ -144,7 +144,7 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '降低波特率并调整重试',
         detail:
           '把 9600 降到 4800/2400 试验，同时把超时设为 1000–1500ms、重试 2–3 次观察 CRC 是否下降。若明显好转，说明是线路质量或干扰问题。',
-        action: { label: '通信参数', to: '/system/config?tab=runtime-config&section=comm-params' },
+        action: { label: '通信参数', to: '/system/config?tab=runtime-config&sub=comm-params' },
       },
       {
         id: 'compare-captured-frame',
@@ -181,7 +181,7 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '核对从站地址（Unit ID）',
         detail:
           'Modbus TCP 网关下多台表通常使用不同 Unit ID，直连 PLC 常用 1 或 255。Unit ID 与设备文档不一致时，TCP 能连上但读写无响应。',
-        action: { label: '从站扫描', to: '/acquisition/console?tab=slave-scan' },
+        action: { label: '从站扫描', to: slaveScanLink() },
       },
       {
         id: 'tune-tcp-concurrency',
@@ -226,7 +226,7 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '核对串口参数',
         detail:
           '常见 2400/9600 波特率、偶校验 even、8 数据位、1 停止位，最终以电表铭牌为准。校验位或停止位不一致时整帧都收不到。',
-        action: { label: '通信参数', to: '/system/config?tab=runtime-config&section=comm-params' },
+        action: { label: '通信参数', to: '/system/config?tab=runtime-config&sub=comm-params' },
       },
       {
         id: 'check-meter-power',
@@ -278,7 +278,7 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '核对串口参数',
         detail:
           '常见 9600 8E1，部分热量表为 2400/1200；波特率、校验位、停止位以铭牌为准，不能套用 Modbus 的默认值。',
-        action: { label: '通信参数', to: '/system/config?tab=runtime-config&section=comm-params' },
+        action: { label: '通信参数', to: '/system/config?tab=runtime-config&sub=comm-params' },
       },
       {
         id: 'check-cjt-wiring',
@@ -336,7 +336,7 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '查看队列积压与断连续传',
         detail:
           '若连接正常但数据延迟，检查队列存量是否持续增长；断网期间的积压会在恢复后按策略补发，积压过大需先处理网络或降低上报频率。',
-        action: { label: '断连续传', to: '/ops?tab=bus-load&sub=data-buffering' },
+        action: { label: '断连续传', to: '/uplink?tab=north-status' },
       },
     ],
   },
@@ -374,7 +374,7 @@ export const debugWizardFlows: WizardFlow[] = [
         title: '核对数据类型、字节序与倍率',
         detail:
           '确认 16/32 位、大小端与缩放系数；写入原始值 = 工程值 × 倍率。字节序错时回读值会出现明显倍数偏差或高低字颠倒。',
-        action: { label: '通信参数', to: '/system/config?tab=runtime-config&section=comm-params' },
+        action: { label: '通信参数', to: '/system/config?tab=runtime-config&sub=comm-params' },
       },
       {
         id: 'write-then-readback',

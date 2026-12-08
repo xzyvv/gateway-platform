@@ -1,7 +1,7 @@
-import { ref, watch } from 'vue'
+import { storeToRefs } from 'pinia'
 import { isTauri, forwardWebhook } from '@/api'
 import { extractErrorMessage } from '@/utils/error/errorHandler'
-import { scopedGet, scopedSet } from '@/utils/storage/gatewayStorage'
+import { useWebhookStore, MAX_NOTIFY_QUEUE, type WebhookEvent } from '@/stores/webhook'
 import {
   formatUrlSafetyError,
   validateOutboundUrl,
@@ -16,64 +16,21 @@ import {
  * 注意：本文件里的队列是**本机浏览器缓存**，只记录「这台电脑发出的通知」。
  * 它**不是设备端数据死信**：不进网关数据库、不随设备迁移、换台电脑就是空的。
  * 设备端未送达的数据请走 `@/api/deadLetter`（GET /api/north/dead-letters）。
+ *
+ * 状态（URL / 队列）住在 `stores/webhook.ts`：跨页面共享 + 持久化 + devtools 可追踪，
+ * 不再用模块级 ref 绕过「禁止模块级可变单例」规则。
  */
-const STORAGE_KEY = 'gw_webhook_url'
-const NOTIFY_QUEUE_KEY = 'gw_webhook_notify_queue'
-
-export interface WebhookEvent {
-  event: string
-  message: string
-  timestamp: number
-  data?: Record<string, unknown>
-}
-
-interface QueuedEvent {
-  id: string
-  payload: WebhookEvent
-  retryCount: number
-  lastError?: string
-}
-
 const MAX_RETRY = 3
-const MAX_NOTIFY_QUEUE = 50
-
-function readUrl(): string {
-  try { return scopedGet(STORAGE_KEY) || '' } catch { return '' }
-}
-
-function readNotifyQueue(): QueuedEvent[] {
-  try {
-    const raw = scopedGet(NOTIFY_QUEUE_KEY)
-    if (!raw) return []
-    const parsed = JSON.parse(raw)
-    if (!Array.isArray(parsed)) return []
-    // 过滤脏数据：缺 id 或 payload 一律丢弃，避免 retryNotify 找不到/出错
-    return parsed.filter((q: unknown): q is QueuedEvent =>
-      !!q && typeof q === 'object' && typeof (q as QueuedEvent).id === 'string' &&
-      !!(q as QueuedEvent).payload && typeof (q as QueuedEvent).payload === 'object'
-    ).slice(-MAX_NOTIFY_QUEUE)
-  } catch { return [] }
-}
-
-// @singleton: Webhook 配置需跨页面共享（设置页 + 通知触发点），有意使用模块级 ref
-// 持久化到 localStorage，后续如需 devtools 追踪可迁移到 Pinia store
-// eslint-disable-next-line no-restricted-syntax
-const webhookUrl = ref(readUrl())
-// eslint-disable-next-line no-restricted-syntax
-const notifyRetryQueue = ref<QueuedEvent[]>(readNotifyQueue())
-
-watch(webhookUrl, (v) => {
-  try { scopedSet(STORAGE_KEY, v) } catch { /* ignore */ }
-})
-watch(notifyRetryQueue, (v) => {
-  try { scopedSet(NOTIFY_QUEUE_KEY, JSON.stringify(v)) } catch { /* ignore */ }
-}, { deep: true })
 
 function delay(ms: number) {
   return new Promise((r) => setTimeout(r, ms))
 }
 
+export type { WebhookEvent }
+
 export function useWebhook() {
+  const { url: webhookUrl, notifyRetryQueue } = storeToRefs(useWebhookStore())
+
   /**
    * W-14 修复：设置 webhook URL 时同步做基本安全校验。
    * 失败抛错给 UI 层（设置页 catch 后显示错误消息）。

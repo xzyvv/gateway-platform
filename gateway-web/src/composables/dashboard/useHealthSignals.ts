@@ -13,7 +13,8 @@ import { computed } from 'vue'
 import type { ComputedRef, Ref } from 'vue'
 import type { HealthProblem, HealthReport } from '@/api/system/status'
 import type { ConfigHealthIssue } from '@/composables/config/configHealth'
-import { overallStatusMeta } from '@/utils/health/healthStatus'
+import { overallStatusMeta, type ProblemLevel } from '@/utils/health/healthStatus'
+import { problemActionFor } from '@/utils/health/problemAction'
 
 export type SignalSeverity = 'error' | 'warning'
 
@@ -29,6 +30,14 @@ export const THRESHOLDS = {
 export interface HealthSignal {
   /** 稳定 id，用于 key 与测试断言 */
   id: string
+  /**
+   * 三档分级，与后端 `problems[].level` 及「健康报告」页的问题清单同一口径。
+   * 展示（徽章文案 / 配色）只认这一档，不再由 severity 另算一套两档视觉。
+   */
+  level: ProblemLevel
+  /** 后端问题码（如 QUEUE_BACKPRESSURE）；配置体检等非 problems 条目无码 */
+  code?: string
+  /** 两档严重度：仅用于计数与排序（critical → error，其余 → warning） */
   severity: SignalSeverity
   /** 一句话说明发生了什么 */
   title: string
@@ -49,64 +58,33 @@ interface SignalInput {
   configIssues?: ConfigHealthIssue[]
 }
 
-/** 问题码 → 处理入口；未登记的新问题码退化为「查看健康报告」，不吞掉 */
-const PROBLEM_ACTION: Record<string, { action: string; to: HealthSignal['to'] }> = {
-  MQTT_DISCONNECTED: {
-    action: '查看上行服务状态',
-    to: { path: '/uplink', query: { tab: 'north-status' } },
-  },
-  QUEUE_BACKPRESSURE: {
-    action: '前往采集诊断',
-    to: { path: '/ops', query: { tab: 'task-diagnosis' } },
-  },
-  QUEUE_CAPACITY_PRESSURE: {
-    action: '前往采集诊断',
-    to: { path: '/ops', query: { tab: 'task-diagnosis' } },
-  },
-  QUEUE_BACKLOG: {
-    action: '前往采集诊断',
-    to: { path: '/ops', query: { tab: 'task-diagnosis' } },
-  },
-  QUEUE_LOCAL_HISTORY: {
-    action: '查看健康报告',
-    to: { path: '/ops', query: { tab: 'gateway-diag', sub: 'health-report' } },
-  },
-  BUS_ALL_OFFLINE: { action: '查看设备管理', to: { path: '/devices' } },
-  BUS_PARTIAL_OFFLINE: { action: '查看设备管理', to: { path: '/devices' } },
-  BUS_LOW_SUCCESS_RATE: { action: '查看设备管理', to: { path: '/devices' } },
-  // 磁盘水位分级：处置入口统一指向「磁盘健康」页签（剩余空间趋势 + 阈值线）
-  DISK_SPACE_LOW: {
-    action: '查看磁盘健康',
-    to: { path: '/ops', query: { tab: 'bus-load', sub: 'disk-health' } },
-  },
-  DISK_SPACE_CRITICAL: {
-    action: '查看磁盘健康',
-    to: { path: '/ops', query: { tab: 'bus-load', sub: 'disk-health' } },
-  },
-  OTA_IN_PROGRESS: {
-    action: '查看固件升级',
-    to: { path: '/system', query: { tab: 'ota' } },
-  },
+/** 配置体检的 level（error / warning / info）与健康问题的三档对齐 */
+function configLevel(level: ConfigHealthIssue['level']): ProblemLevel {
+  if (level === 'error') return 'critical'
+  if (level === 'warning') return 'warning'
+  return 'info'
 }
 
-const DEFAULT_PROBLEM_ACTION = {
-  action: '查看健康报告',
-  to: { path: '/ops', query: { tab: 'gateway-diag', sub: 'health-report' } },
+/** 三档分级 → 两档严重度（仅计数与排序用） */
+function severityOf(level: ProblemLevel): SignalSeverity {
+  return level === 'critical' ? 'error' : 'warning'
 }
 
 /**
  * 单条 problem → 信号。
  *
- * 严重度映射：critical → error（面板红色），warning / info → warning（琥珀色）。
- * AttentionPanel 只有两档视觉，info（如 OTA 升级中）仍需要被看见，
- * 因此不静默丢弃，而是按「提醒」展示。
+ * 处置入口统一走 `problemActionFor`：后端 problems 不带 device / point，
+ * 入口只能落在不需要预先选定会话目标的页面（见 utils/health/problemAction.ts）；
+ * `BUS_*` 额外带的 `bus` 用于把设备清单直接筛到该总线。
  */
 function problemSignal(p: HealthProblem, index: number): HealthSignal {
-  const meta = PROBLEM_ACTION[p.code] ?? DEFAULT_PROBLEM_ACTION
+  const meta = problemActionFor(p.code, p.bus)
   return {
     // 同一 code 会按总线重复（BUS_ALL_OFFLINE 可能有多条），索引保证 key 唯一
     id: `problem-${p.code}-${index}`,
-    severity: p.level === 'critical' ? 'error' : 'warning',
+    level: p.level,
+    code: p.code,
+    severity: severityOf(p.level),
     title: p.message,
     detail: p.hint,
     action: meta.action,
@@ -125,6 +103,7 @@ export function buildHealthSignals({
   if (!gatewayOnline) {
     out.push({
       id: 'gateway-offline',
+      level: 'critical',
       severity: 'error',
       title: '网关健康检查未通过',
       detail: '健康检查未通过，页面数据可能不完整或已停止更新。',
@@ -143,9 +122,11 @@ export function buildHealthSignals({
   // 总览会显示一切正常，与健康报告页的「降级」自相矛盾。
   if (report && report.status !== 'ok' && !report.problems.length) {
     const label = overallStatusMeta(report.status).label
+    const level: ProblemLevel = report.status === 'critical' ? 'critical' : 'warning'
     out.push({
       id: 'health-status',
-      severity: report.status === 'critical' ? 'error' : 'warning',
+      level,
+      severity: severityOf(level),
       title: `网关健康状态：${label}`,
       detail: `后端健康聚合判定为「${label}」，组件明细与处置建议见健康报告。`,
       action: '查看健康报告',
@@ -158,9 +139,11 @@ export function buildHealthSignals({
   // 只取 error/warning（info 属于改进建议，不该占据异常面板），且最多 3 条。
   const cfgProblems = configIssues.filter((i) => i.level === 'error' || i.level === 'warning')
   for (const issue of cfgProblems.slice(0, 3)) {
+    const level = configLevel(issue.level)
     out.push({
       id: `cfg-${issue.id}`,
-      severity: issue.level === 'error' ? 'error' : 'warning',
+      level,
+      severity: severityOf(level),
       title: `配置问题：${issue.category}`,
       detail: `${issue.target} —— ${issue.description}。${issue.suggestion}`,
       action: '去配置体检',
@@ -170,6 +153,7 @@ export function buildHealthSignals({
   if (cfgProblems.length > 3) {
     out.push({
       id: 'cfg-more',
+      level: 'warning',
       severity: 'warning',
       title: `另有 ${cfgProblems.length - 3} 项配置问题`,
       detail: '总览只展示最前面的 3 条，完整清单与一键修复在配置体检页。',

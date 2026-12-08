@@ -2,7 +2,7 @@ import { test, expect, type Page, type Response as PlaywrightResponse } from '@p
 import { loginViaForm, stubLanDiscovery } from './helpers'
 
 /**
- * 全量 Hub 页签巡游（9 Hub / 31 页签）。
+ * 全量 Hub 页签巡游（9 Hub / 30 页签）。
  *
  * tabs 的 name/label 与各 Hub 组件中的 tabs/allTabs 定义一一对应；这里保留一份
  * E2E 清单而非从 DOM 动态发现，才能拦住「页签意外消失」。每组只做只读 GET，
@@ -67,7 +67,7 @@ const HUBS: HubDefinition[] = [
       { name: 'tester', label: '点位读写' },
       { name: 'debug-wizard', label: '现场调试向导' },
       { name: 'register-scan', label: '寄存器扫描' },
-      { name: 'slave-scan', label: '从站探测' },
+      // 从站扫描 / 参数探测已并入「运维监控 › 连通与探测」页内分段
       // 报文捕获 / 报文编辑 / 单步调试已合并为「报文调试」页签的页内三段
       { name: 'packet', label: '报文调试' },
     ],
@@ -124,7 +124,7 @@ const HUBS: HubDefinition[] = [
       // 空配置没有总线卡片；负载页的「刷新」工具栏是其正常短空态锚点
       { name: 'bus-load', label: '运行观测', emptyStateMarker: '刷新' },
       { name: 'task-diagnosis', label: '采集诊断' },
-      { name: 'connection-test', label: '连接测试' },
+      { name: 'connection-test', label: '连通与探测' },
       { name: 'gateway-diag', label: '健康诊断' },
     ],
   },

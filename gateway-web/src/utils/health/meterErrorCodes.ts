@@ -8,7 +8,7 @@
  * 背景：Modbus 异常码由后端静态知识库接口提供（GET /api/diagnostics/modbus-errors），
  * 但 DL/T 645 与 CJ/T 188 两种表计协议没有对应接口——现场排查时只能对着
  * 一帧 hex 猜「ERR 字节到底什么意思」。本模块把两者的错误信息字定义
- * 落到前端，供「异常码速查」页与帧解析器共用。
+ * 落到前端，供帧解析器解码用；完整码表已移入 `docs/故障处置卡.md` 附录。
  *
  * 两者的错误表达机制与 Modbus 完全不同，必须分开建模：
  *
@@ -28,21 +28,6 @@
  * 规定「第二字节为厂商定义」，不同厂商取值可能不同——因此文案里标注了
  * 「厂商相关」，避免用户误以为是标准强制值。
  */
-
-export type MeterErrorProtocol = 'dlt645' | 'cjt188'
-
-export interface MeterErrorEntry {
-  /** 码/位的展示形式，如 "ERR bit0" / "JD 0x01" */
-  code: string
-  /** 名称 */
-  name: string
-  /** 中文含义 */
-  meaning: string
-  /** 常见原因 */
-  cause: string
-  /** 建议处理方式 */
-  solution: string
-}
 
 /* ============================================================
  * DL/T 645-2007 错误信息字 ERR（位标志）
@@ -303,61 +288,4 @@ export function decodeCjt188St(stBytes: number[]): {
     if (hit) diagnostics.push(hit)
   }
   return { bits, diagnostics }
-}
-
-/** 协议中文名 */
-export const METER_ERROR_PROTOCOL_LABEL: Record<MeterErrorProtocol, string> = {
-  dlt645: 'DL/T 645-2007',
-  cjt188: 'CJ/T 188-2018',
-}
-
-/**
- * 把某个协议的完整码表转成统一表格行（供「异常码速查」页渲染）。
- *
- * DLT645 的码表是位标志，与 Modbus 的「一码一条」形态不同——列表里按
- * bit 逐行列出，并标注该位可与哪些位并存，避免用户以为 ERR 只有一个错误。
- */
-export function buildMeterErrorEntries(protocol: MeterErrorProtocol): MeterErrorEntry[] {
-  if (protocol === 'dlt645') {
-    return DLT645_ERR_BITS.map((b) => ({
-      code: `ERR bit${b.bit}`,
-      name: b.name,
-      meaning: b.meaning,
-      cause: b.cause,
-      solution: b.solution,
-    }))
-  }
-  const rows: MeterErrorEntry[] = CJT188_ST_BITS.map((b) => ({
-    code: `ST bit${b.bit}`,
-    name: b.name,
-    meaning: b.meaning,
-    cause: b.cause,
-    solution: b.solution,
-  }))
-  rows.push(
-    ...CJT188_JD_ENTRIES.map((d) => ({
-      code: `JD ${d.code}`,
-      name: d.name,
-      meaning: d.meaning,
-      cause: d.cause,
-      solution: d.solution,
-    })),
-  )
-  return rows
-}
-
-/**
- * 各协议码表的补充说明（页面上作为提示展示）。
- * DLT645 特别说明 ERR 是位标志——这是最容易误解的一点。
- */
-export const METER_ERROR_NOTES: Record<MeterErrorProtocol, string> = {
-  dlt645:
-    'DL/T 645-2007 的错误信息字 ERR 是**位标志**而非码值表：一个字节可同时表示多个错误（各位独立置位）。'
-    + '从站异常应答帧格式为 68 A0..A5 68 Cx 01 ERR CS 16，其中控制码 D6 位=1 表示异常应答、数据域长度 L=01H，'
-    + '数据域唯一字节即为 ERR（未加 33H 加密）。bit1~bit6 之外的情形统一归入 bit0「其他错误」。',
-  cjt188:
-    'CJ/T 188-2018 的状态 ST 占 2 字节：第一字节是位标志（阀门开关/阀门状态/电池电压），'
-    + '第二字节是诊断信息码 JD（低 4 位为电池/换能器/E2PROM 类互斥码，高 4 位为温度传感器类可并存码）。'
-    + '从站异常应答帧的数据域为 SER(1B) + 状态ST(2B)，L=03H。'
-    + '注意：标准只规定第二字节为厂商定义，JD 具体取值随厂商而异，下表为主流超声水表实现的常见取值。',
 }

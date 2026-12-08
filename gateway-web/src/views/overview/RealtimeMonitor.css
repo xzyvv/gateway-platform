@@ -43,6 +43,13 @@
   font-weight: 400;
 }
 
+/* 趋势图口径说明：本页是 WS 帧快照，完整历史趋势在「数据 › 历史数据」 */
+.trend-scope {
+  font-size: 0.75rem;
+  font-weight: 400;
+  color: var(--text-secondary);
+}
+
 .dot {
   width: 8px;
   height: 8px;

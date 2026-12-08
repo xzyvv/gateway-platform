@@ -158,6 +158,27 @@ describe('useBusStep — 新增总线', () => {
     expect(postConfigMock).not.toHaveBeenCalled()
   })
 
+  it('向导里选定的帧格式原样写入配置，不被默认值覆盖', async () => {
+    // 现场风险：表单选了 7E2 但落库仍是 8N1，仪表读出来全是乱码且只在运行时才暴露。
+    getConfigMock.mockResolvedValue(cfgWith([]))
+    const { newBus, addBus } = useBusStep()
+    newBus.value = {
+      port_name: 'COM2',
+      baud_rate: 2400,
+      protocol: 'dlt645',
+      parity: 'even',
+      data_bits: 7,
+      stop_bits: 2,
+    }
+
+    await addBus()
+
+    const posted = postConfigMock.mock.calls[0]![0] as {
+      buses: Array<Record<string, unknown>>
+    }
+    expect(posted.buses[0]).toMatchObject({ parity: 'even', data_bits: 7, stop_bits: 2 })
+  })
+
   it('保存失败时带出后端原因并复位状态', async () => {
     postConfigMock.mockRejectedValue(new Error('无写入权限'))
     const { newBus, addingBus, addBus } = useBusStep()
@@ -180,7 +201,7 @@ describe('useBusStep — 新增总线', () => {
   })
 })
 
-describe('useBusStep — 就地保存通信参数', () => {
+describe('useBusStep — 就地保存总线参数', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     postConfigMock.mockResolvedValue({ status: 'ok' })
@@ -193,10 +214,10 @@ describe('useBusStep — 就地保存通信参数', () => {
 
   it('只改当前总线三项参数后整体写入，并刷新列表', async () => {
     // 现场风险：就地调参若按整条总线覆盖，会把别的总线参数一起改掉。
-    const { loadBuses, savingBusParams, saveBusCommParams } = useBusStep()
+    const { loadBuses, savingBusParams, saveBusParams } = useBusStep()
     await loadBuses()
 
-    await expect(saveBusCommParams({ timeout_ms: 2500, retry_count: 5, retry_delay_ms: 400 })).resolves.toBe(true)
+    await expect(saveBusParams({ timeout_ms: 2500, retry_count: 5, retry_delay_ms: 400 })).resolves.toBe(true)
 
     const posted = postConfigMock.mock.calls[0]![0] as { buses: Array<Record<string, unknown>> }
     expect(posted.buses[0]).toMatchObject({
@@ -207,32 +228,45 @@ describe('useBusStep — 就地保存通信参数', () => {
     expect(String(msg.success.mock.calls[0]![0])).toContain('已更新总线 COM1')
   })
 
-  it('后端校验报 error 时不落盘', async () => {
-    validateConfigDraftMock.mockResolvedValue({ issues: [{ level: 'error', message: '超时必须大于 0' }] })
-    const { loadBuses, saveBusCommParams } = useBusStep()
+  it('只上抛改动字段：未给出的字段保持网关原值', async () => {
+    // 现场风险：整条覆盖会把别的会话刚改的字段（如对端地址）一起写回旧值。
+    const { loadBuses, saveBusParams } = useBusStep()
     await loadBuses()
 
-    await expect(saveBusCommParams({ timeout_ms: 0, retry_count: 1, retry_delay_ms: 100 })).resolves.toBe(false)
+    await expect(saveBusParams({ channel_capacity: 512 })).resolves.toBe(true)
+
+    const posted = postConfigMock.mock.calls[0]![0] as { buses: Array<Record<string, unknown>> }
+    expect(posted.buses[0]).toMatchObject({
+      port_name: 'COM1', timeout_ms: 1000, retry_count: 2, retry_delay_ms: 200, channel_capacity: 512,
+    })
+  })
+
+  it('后端校验报 error 时不落盘', async () => {
+    validateConfigDraftMock.mockResolvedValue({ issues: [{ level: 'error', message: '超时必须大于 0' }] })
+    const { loadBuses, saveBusParams } = useBusStep()
+    await loadBuses()
+
+    await expect(saveBusParams({ timeout_ms: 0, retry_count: 1, retry_delay_ms: 100 })).resolves.toBe(false)
 
     expect(postConfigMock).not.toHaveBeenCalled()
     expect(String(msg.error.mock.calls[0]![0])).toContain('超时必须大于 0')
   })
 
   it('未选中总线时不读也不写配置', async () => {
-    const { saveBusCommParams } = useBusStep()
+    const { saveBusParams } = useBusStep()
 
-    await expect(saveBusCommParams({ timeout_ms: 2500, retry_count: 5, retry_delay_ms: 400 })).resolves.toBe(false)
+    await expect(saveBusParams({ timeout_ms: 2500, retry_count: 5, retry_delay_ms: 400 })).resolves.toBe(false)
 
     expect(getConfigMock).not.toHaveBeenCalled()
     expect(postConfigMock).not.toHaveBeenCalled()
   })
 
   it('总线已被删除时提示失败且不写入', async () => {
-    const { loadBuses, busPick, saveBusCommParams } = useBusStep()
+    const { loadBuses, busPick, saveBusParams } = useBusStep()
     await loadBuses()
     busPick.value = 'GONE'
 
-    await expect(saveBusCommParams({ timeout_ms: 2500, retry_count: 5, retry_delay_ms: 400 })).resolves.toBe(false)
+    await expect(saveBusParams({ timeout_ms: 2500, retry_count: 5, retry_delay_ms: 400 })).resolves.toBe(false)
 
     expect(postConfigMock).not.toHaveBeenCalled()
     expect(String(msg.error.mock.calls[0]![0])).toContain('已不存在')

@@ -51,8 +51,8 @@ const GROUP_CORE: TourRoute[] = [
   { path: '/overview', finalUrl: /\/overview\?tab=overview$/, docTitle: '概览' },
   { path: '/overview/realtime', finalUrl: /\/overview\?tab=realtime$/, docTitle: '概览' },
   { path: '/devices', finalUrl: /\/devices(\?.*)?$/, docTitle: '设备管理' },
-  // 旧「设备运维」Hub → 设备管理 › 设备健康评分
-  { path: '/devices/ops', finalUrl: /\/devices\?tab=devices&sub=health-score$/, docTitle: '设备管理' },
+  // 旧「设备运维」Hub → 设备管理 › 设备清单
+  { path: '/devices/ops', finalUrl: /\/devices\?tab=devices$/, docTitle: '设备管理' },
 ]
 
 const GROUP_DATA: TourRoute[] = [
@@ -69,9 +69,9 @@ const GROUP_DATA: TourRoute[] = [
   { path: '/devices/batch-command', finalUrl: /\/acquisition\/console\?tab=tester&sub=batch-command$/, docTitle: '采集调试' },
   { path: '/acquisition/console', finalUrl: /\/acquisition\/console(\?.*)?$/, docTitle: '采集调试' },
   // 旧「采集调优」Hub → 配置管理 › 运行参数 › 通信参数
-  { path: '/acquisition/comm-tuning', finalUrl: /\/system\/config\?tab=runtime-config&section=comm-params$/, docTitle: '配置管理' },
-  // 合并前进来的旧页签名：从站扫描 / 参数探测
-  { path: '/acquisition/console?tab=auto-detect', finalUrl: /\/acquisition\/console\?tab=slave-scan&sub=auto-detect$/, docTitle: '采集调试' },
+  { path: '/acquisition/comm-tuning', finalUrl: /\/system\/config\?tab=runtime-config&sub=comm-params$/, docTitle: '配置管理' },
+  // 合并前进来的旧页签名：从站扫描 / 参数探测已并入运维监控 › 连通与探测
+  { path: '/acquisition/console?tab=auto-detect', finalUrl: /\/ops\?tab=connection-test&sub=auto-detect$/, docTitle: '运维监控' },
   { path: '/data', finalUrl: /\/data(\?.*)?$/, docTitle: '数据流水' },
 ]
 

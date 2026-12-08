@@ -548,6 +548,11 @@ describe('usePoints', () => {
 
       expect(res).toEqual({ deleted: 2, failed: [] })
       expect(ElMessage.success).toHaveBeenCalledWith(expect.stringContaining('2'))
+      // 确认框文案必须与随后的 8 秒可撤销窗口一致，不能说「删除后不可恢复」
+      expect(m.confirmDelete).toHaveBeenCalledWith('选中的 2 个点位', {
+        title: '批量删除',
+        undoSeconds: 8,
+      })
       // 软删除后可整体撤销：成功后必须给一条带「全部撤销」的通知
       expect(m.notify).toHaveBeenCalledWith(
         expect.objectContaining({ type: 'success', duration: 8000 }),
@@ -617,6 +622,8 @@ describe('usePoints', () => {
       await removePoint(makePointRow({ id: 'p1' }))
 
       expect(deletePoint).toHaveBeenCalledWith('p1')
+      // 软删除可撤销：确认框要提前说明 8 秒撤销窗口，而不是「不可恢复」
+      expect(m.confirmDelete).toHaveBeenCalledWith('p1', { undoSeconds: 8 })
       expect(m.notify).toHaveBeenCalledWith(
         expect.objectContaining({
           type: 'success',

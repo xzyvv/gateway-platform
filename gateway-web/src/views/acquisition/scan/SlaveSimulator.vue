@@ -30,6 +30,7 @@
 import { ref, onMounted, h } from 'vue'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { usePolling } from '@/composables/core/usePolling'
+import { POLL_MS } from '@/composables/core/pollingIntervals'
 import { ElButton,  ElMessageBox } from 'element-plus'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import {VideoPlay} from '@element-plus/icons-vue'
@@ -73,7 +74,7 @@ async function load() {
  * 走 usePolling 而不是手写 setInterval，拿到的是全站统一的：标签页隐藏时停表、
  * KeepAlive 切走时停表、连续失败自动退避（网关重启期间不会每 2 秒打一次）。
  */
-const { start: startPoll, stop: stopPoll } = usePolling(refreshStatus, 2000, {
+const { start: startPoll, stop: stopPoll } = usePolling(refreshStatus, POLL_MS.fast, {
   autoStart: false,
   // 状态轮询失败不弹提示：期间界面仍显示上次状态，退避由 usePolling 负责
   onError: () => {},

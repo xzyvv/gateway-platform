@@ -52,35 +52,20 @@ import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn } from '@/composables/core/commonColumns'
 import {
   listTemplates, saveTemplate, deleteTemplate,
-  type DeviceTemplate, type TemplatePoint,
+  type DeviceTemplate,
 } from '@/api/acquisition/templates'
+import {
+  appendTemplatePoint,
+  buildTemplatePayload,
+  createTemplateDraft,
+  templateDraftOf,
+  validateTemplateDraft,
+} from '@/composables/devices/useDevices/templateDraft'
 import { formatDateTime } from '@/utils/time/datetime'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
 import EditSurface from '@/components/EditSurface.vue'
 import DeviceTemplateForm from './DeviceTemplateForm.vue'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
-
-/** 表单点位类型：在 API TemplatePoint 基础上补充表单所需字段 */
-interface FormPoint extends TemplatePoint {
-  /** 表单编辑的是 0 基寄存器偏移（后端 default_address），不是 5 位展示地址 */
-  address: string
-  function_code: number
-  unit: string
-  data_type: string
-  ct_ratio: number | null
-  pt_ratio: number | null
-  /**
-   * 表单内唯一标识，仅用于 Vue 的 v-for key。
-   *
-   * 不能用 index 当 key：点位行可被删除，删中间一行时 index 会整体前移，
-   * Vue 复用了错误的 DOM，输入框里已填的值会错位到隔壁行。
-   * 该字段不提交后端（保存时只挑业务字段）。
-   */
-  _uid: number
-}
-
-/** 表单内 uid 计数器（只增不减，删除行不影响已有 uid） */
-let formPointUid = 0
 
 const templates = ref<DeviceTemplate[]>([])
 const loading = ref(false)
@@ -92,29 +77,7 @@ const editing = ref(false)
 const creating = ref(false)
 const { showToast } = useErrorDisplay()
 
-function emptyPoint(): FormPoint {
-  return {
-    name: '',
-    address: '0',
-    function_code: 3,
-    data_type: 'u16',
-    unit: '',
-    ct_ratio: null,
-    pt_ratio: null,
-    _uid: ++formPointUid,
-  }
-}
-
-function emptyForm() {
-  return {
-    name: '', description: '', protocol: 'modbus',
-    /** 模板默认采集周期（秒）：设备未显式配置 interval 时按此值展开 */
-    defaultInterval: 1,
-    points: [emptyPoint()] as FormPoint[],
-  }
-}
-
-const form = reactive(emptyForm())
+const form = reactive(createTemplateDraft())
 
 // 模板编辑未保存修改守卫：弹窗 X/ESC 与检查器取消/关闭共用同一基线。
 // scope 桥接路由级注册表：表单开着切 Hub 页签 / 跳路由同样会被拦，
@@ -124,7 +87,7 @@ const createGuard = useDialogDirtyGuard(showCreate, () => form, { scope: route.p
 
 /** 关闭后清空草稿：弹窗与检查器同一口径（EditSurface 在两种形态下都会回调） */
 function clearDraft(): void {
-  Object.assign(form, emptyForm())
+  Object.assign(form, createTemplateDraft())
 }
 
 function removePoint(index: number): void {
@@ -158,10 +121,7 @@ const tplColumns: ColumnDef<DeviceTemplate>[] = [
 ]
 
 function addPoint() {
-  // 地址默认接着上一行递增，避免新增点位还要自己数偏移
-  const next = emptyPoint()
-  next.address = String(form.points.length)
-  form.points.push(next)
+  appendTemplatePoint(form)
 }
 
 async function load() {
@@ -171,84 +131,29 @@ async function load() {
 
 function openCreate() {
   editing.value = false
-  Object.assign(form, emptyForm())
+  Object.assign(form, createTemplateDraft())
   showCreate.value = true
 }
 
 /** 编辑既有模板：后端 /api/templates 以 name 为键覆盖，故保存即更新 */
 function openEdit(t: DeviceTemplate) {
   editing.value = true
-  form.name = t.name
-  form.description = String(t.description ?? '')
-  form.protocol = t.protocol || 'modbus'
-  // 默认采集周期：后端字段为 default_interval，历史模板可能缺失 → 兜底 1 秒
-  form.defaultInterval = Number(t.default_interval ?? 1)
   // 用展开运算保留表单未编辑的字段（unit/scale/offset/formula/deadband…），
   // 否则「编辑模板再保存」会把这些字段整体抹掉，等于静默破坏模板
-  form.points = (Array.isArray(t.points) ? t.points : []).map((p) => ({
-    ...p,
-    // 每行补一个新的表单内 key（后端数据没有 _uid）
-    _uid: ++formPointUid,
-    name: String(p.name ?? ''),
-    address: String(p.default_address ?? p.address ?? ''),
-    function_code: Number(p.function_code ?? 3),
-    data_type: String(p.data_type ?? 'u16'),
-    unit: String(p.unit ?? ''),
-    ct_ratio: p.ct_ratio == null ? null : Number(p.ct_ratio),
-    pt_ratio: p.pt_ratio == null ? null : Number(p.pt_ratio),
-  }))
-  if (form.points.length === 0) form.points = [emptyPoint()]
+  Object.assign(form, templateDraftOf(t))
   showCreate.value = true
 }
 
 async function save() {
   if (!form.name.trim()) { ElMessage.warning('请输入模板名称'); return }
-  if (form.points.some((p) => !p.name.trim())) { ElMessage.warning('请填写所有点位名称'); return }
-  // 变比必须 > 0：0 会把一次侧值乘成 0，负数会反号；留空表示不启用
-  for (const p of form.points) {
-    const invalid = (p.ct_ratio != null && !(Number(p.ct_ratio) > 0))
-      || (p.pt_ratio != null && !(Number(p.pt_ratio) > 0))
-    if (invalid) {
-      ElMessage.warning(`${p.name.trim() || '点位'} 的 CT/PT 变比必须大于 0（无需变比请留空）`)
-      return
-    }
-  }
+  const invalid = validateTemplateDraft(form)
+  if (invalid) { ElMessage.warning(invalid); return }
   creating.value = true
   try {
-    // F-01：后端 DeviceTemplate 的契约是 protocol / default_interval 必填，
-    // 点位字段名为 default_address（不是 address）、data_id（不是 register_type）。
-    // 旧提交体既缺 default_interval，又用错点位字段名，另外还缺 vendor/model，
-    // 结果整份反序列化失败——「新建模板」实际不可用。
-    const payload: DeviceTemplate = {
-      name: form.name.trim(),
-      vendor: '',
-      model: '',
-      // Option<String>：留空就不写，避免把空串当成有效描述
-      description: form.description.trim() || undefined,
-      protocol: form.protocol,
-      default_interval: form.defaultInterval,
-      points: form.points.map((p) => {
-        const addr = p.address.trim() === '' ? undefined : Number(p.address)
-        // _uid 只是表单内的 v-for key，不属于后端契约，提交前摘掉
-        const { _uid: _uidForKey, ...business } = p
-        void _uidForKey
-        return {
-          // 展开保留表单未编辑的字段（unit/scale/offset/register_count/function_code…），
-          // 否则编辑模板再保存会把它们整体抹掉
-          ...business,
-          name: p.name.trim(),
-          address: p.address,
-          default_address: addr,
-          data_type: p.data_type || undefined,
-          ct_ratio: p.ct_ratio ?? undefined,
-          pt_ratio: p.pt_ratio ?? undefined,
-        }
-      }),
-    }
-    await saveTemplate(payload)
+    await saveTemplate(buildTemplatePayload(form))
     ElMessage.success(editing.value ? '已保存' : '已创建')
     showCreate.value = false
-    Object.assign(form, emptyForm())
+    Object.assign(form, createTemplateDraft())
     load()
   } catch (e) {
     // 写操作全局静默（拦截器只留痕），必须给出可见提示，否则用户以为保存成功

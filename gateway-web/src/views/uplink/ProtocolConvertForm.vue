@@ -25,7 +25,7 @@
     </el-form-item>
     <el-form-item label="源点位名称"><el-input v-model="form.sourcePointName" placeholder="展示名称（可选）" /></el-form-item>
     <el-form-item label="目标协议">
-      <!-- 目标协议是上行通道（MQTT / Modbus TCP 等），与南向协议注册表不是同一命名空间，保留独立清单 -->
+      <!-- 目标协议是通道转发的北向协议（MQTT / Modbus TCP 等），与南向协议注册表不是同一命名空间，保留独立清单 -->
       <el-select v-model="form.targetProto" style="width:100%"><el-option v-for="(l,k) in PROTO_LABEL" :key="k" :label="l" :value="k" /></el-select>
     </el-form-item>
     <el-form-item label="目标标签"><el-input v-model="form.targetTag" placeholder="如 factory/line1/temp" /></el-form-item>
