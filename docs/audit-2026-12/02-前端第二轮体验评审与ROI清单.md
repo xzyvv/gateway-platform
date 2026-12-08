@@ -334,3 +334,15 @@
 - `cargo test -p gateway-core`（含集成测试、并发）下既有 flaky 用例 `north::mqtt::outbox::tests::outbox_ack_targets_existing_row_when_duplicate`（内部 `sleep(400ms)` 竞态）会失败；单独跑与 `--lib` 均通过，与本次改动无关。
 - `update_device` 采用「缺键保留」而非整行覆盖，以避免设备清单行内编辑的精简提交体清掉设备级字节序；若将来要求 PUT 严格整行覆盖，需同步让所有提交路径带该字段。
 - 设备级字节序只能由 `PUT /api/devices/:id` 写入（`create_device` 忽略该字段）。
+
+### 遗留清理（2026-12-08，已完成）
+
+- `views/acquisition/scan/AutoDetect.vue` + spec 与 `components/AutoDetectSteps.vue` / `AutoDetectSummary.vue` 归位到 `views/ops/connection/`（唯一宿主是「连通与探测」的 `ConnectivityBoard`）；`ConnectivityBoard.vue` 导入与 `composables/README.md` 路径同步，文件头补「物理位置」说明。
+- 删除 `gateway-web/scripts/verify-round5-claims.mjs`（历史一次性校验脚本，不在门禁内；其 DD-66 断言已随 E2 删除登录会话而过时）。
+- `utils/urlSafety.ts`、`api/acquisition/deadLetter.ts` 注释去掉对已下线 `useWebhook` 的引用。
+
+**门禁结果**
+- `npm run lint` / `npm run test`（323 文件 / 3147 用例）/ `npm run build` 通过；`git push` 的 pre-push 门禁（type-check + lint + test + build）全绿。
+
+**本轮收尾**
+- 第二轮清单 E / F / G1 / G2 / G3 / H1 / H2 / H3 / I1 / I2 / I3 与全部遗留项均已落地，无待执行项。
