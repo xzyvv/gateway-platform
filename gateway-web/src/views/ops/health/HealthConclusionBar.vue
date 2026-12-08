@@ -19,13 +19,15 @@
  * 网关级健康结论此前分散在健康报告、自诊断、网关信息、交付自检四处各自渲染，
  * 同一台网关在同一时刻可能出现多个「结论」，现场不知道该信哪一个。
  *
- * 收敛规则：`运维 › 健康报告` 是唯一的结论页（完整汇总 + 逐总线明细 + 分级处置），
- * 其它页面只留这一行结论摘要，并统一深链到该页；问题清单仍复用 HealthProblemList。
+ * 收敛规则：`运维 › 健康报告` 是唯一的结论页（完整汇总 + 组件明细 + 逐总线明细 + 分级处置），
+ * 其它页面只留这一行结论摘要，并统一深链到该页；组件明细表与问题清单只在权威页绘制，
+ * 引用方不再各自再画一遍。
  */
 import { computed } from 'vue'
 import { useRouter } from 'vue-router'
 import type { HealthProblem } from '@/api/system/status'
 import type { OverallHealthStatus, ProblemCounts } from '@/stores/healthReport'
+import { healthReportLink } from '@/router/links'
 import { countProblemLevels } from '@/utils/health/healthStatus'
 import { formatTimeOfDay } from '@/utils/time/datetime'
 
@@ -65,7 +67,8 @@ const generatedAt = computed(() => {
 const router = useRouter()
 
 function goReport() {
-  router.push({ path: '/ops', query: { tab: 'gateway-diag', sub: 'health-report' } })
+  // 目标页签由 links.ts 登记，避免各页手写 path/query 拼错成另一个分段
+  router.push(healthReportLink())
 }
 </script>
 

@@ -25,8 +25,9 @@ interface HubTab {
   label: string
 }
 
-/** Hub 源文件 → 路由前缀（16 → 9：点位读写已是一级页面，不再算 Hub） */
+/** Hub 源文件 → 路由前缀（16 → 9：点位读写已是一级页面，不再算 Hub；概览已纳入 Hub 壳） */
 const HUB_ROUTES: Record<string, string> = {
+  'overview/OverviewHub.vue': '/overview',
   'system/SystemHub.vue': '/system',
   'system/config/ConfigHub.vue': '/system/config',
   'devices/DeviceHub.vue': '/devices',
@@ -72,7 +73,8 @@ describe('侧栏搜索索引', () => {
     // P1 三处结构性合并后为 29；采集域合一将点位读写并入协议调试台（+1 个 Hub 页签）。
     // FE-13：报文捕获 / 报文编辑 / 单步调试合并为「报文调试」一个页签（3 → 1），31 → 29。
     // 接入工作台从配置 Hub 的运行时注入页签归位为设备 Hub 的静态页签：总数不变，仍为 29。
-    expect(hubTabs.length).toBe(29)
+    // C2：概览纳入 Hub 壳，运行总览 / 实时数据由独立路由页变为两个页签（+2），29 → 31。
+    expect(hubTabs.length).toBe(31)
     expect(hubTabs.filter((tab) => tab.name === 'quick-setup')).toHaveLength(1)
     expect(hubTabs.find((tab) => tab.name === 'quick-setup')?.route).toBe('/devices')
   })

@@ -110,8 +110,7 @@ Hub tab 的 `subtitle` 必须描述该页**真实存在**的区块，不得承�
 
 | 页面 | 中文名 | 同域 tab 命名要点 |
 | --- | --- | --- |
-| `Overview` | 运行总览 | — |
-| `RealtimeMonitor` | 实时数据 | — |
+| `OverviewHub` | 概览 | 运行总览 / 实时数据（原两个独立路由页已并入 Hub 页签；`RealtimeMonitor.vue` 现为页签组件，旧 `/overview/realtime` 重定向到 `?tab=realtime`，旧页签名 `?tab=realtime-monitor` 由 aliases 兼容） |
 | `DeviceHub` | 设备管理 | 设备清单 / 分组 / 批量命令 / 健康评分 / 状态快照 / 远程控制 / 模板 / 批量导入 / 设备发现（原「设备运维」Hub 已并入） |
 | `DeviceTopology` | 设备拓扑 | — |
 | `DeviceBatchImport` | 设备批量导入 | — |

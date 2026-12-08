@@ -1,7 +1,7 @@
 import {
   DataLine, Cpu, Connection, Setting, Histogram, Document, InfoFilled, HomeFilled,
   Upload, Operation, Monitor, Timer, Collection, Switch,
-  TrendCharts, Management,
+  TrendCharts,
   Key, Lock, Grid, Promotion, Search, Files,
   CollectionTag, FirstAidKit, RefreshLeft, MagicStick, CircleCheck, Coin, Tools, Compass,
 } from '@element-plus/icons-vue'
@@ -15,18 +15,20 @@ import type { NavIndexItem } from './types'
  * alias 用于登记历史叫法（页面改名 / 合并前的旧名），让老习惯仍能搜到。
  */
 const navIndex: NavIndexItem[] = [
-  { id: 'nav-dashboard', title: '运行总览', icon: HomeFilled, target: '/overview' },
-  { id: 'nav-realtime', title: '实时数据', icon: DataLine, target: '/overview/realtime' },
+  // 概览已纳入 Hub 壳：两个页签各自登记精确 ?tab= 入口；「概览」是 Hub 名（= 菜单组名），
+  // 登记为别名，搜 Hub 名同样落到运行总览页签。
+  { id: 'nav-dashboard', title: '运行总览', alias: '概览', icon: HomeFilled, target: '/overview?tab=overview' },
+  { id: 'nav-realtime', title: '实时数据', icon: DataLine, target: '/overview?tab=realtime' },
   // alias 覆盖 Hub 内页签的实际标签：「设备清单」/「点位清单」/「网关信息」/「实时日志」，
   // 否则用户按页签上看到的文字搜索会搜不到（搜索只匹配 title/subtitle/alias）。
   // A7：原「资产台账」页签已并入设备行（行内「资产」按钮），旧叫法登记为别名
   { id: 'nav-devices', title: '设备管理', alias: '设备清单 资产台账', icon: Cpu, target: '/devices?tab=devices' },
   { id: 'nav-quick-setup', title: '快速接入', alias: '部署向导 首次接入 接入工作台', subtitle: '总线、设备、点位连续接入并读取验证', icon: MagicStick, target: '/devices?tab=quick-setup' },
   { id: 'nav-points', title: '点位管理', alias: '点位清单', icon: Connection, target: '/points?tab=points' },
-  // R6：同址重复清理——「参数同步」已并入运行参数页内折叠区，原独立索引与本条同址，
-  // 旧叫法降为别名（搜「参数同步」仍命中同一入口）。
-  { id: 'nav-config', title: '运行参数', alias: '参数同步 总线参数同步 超时重试同步', icon: Management, target: '/system/config?tab=runtime-config' },
-  { id: 'nav-config-center', title: '配置管理', icon: Setting, target: '/system/config' },
+  // B5：同址重复清理——「运行参数」就是配置管理 Hub 的首个页签（Hub 无 tab 参数时默认落它），
+  // 两条索引指向同一个 Hub 会让搜索命中两个近似入口。权威条目按页面名（= 路由 meta.title = 菜单 label）
+  // 保留裸路径，页签名与「参数同步」等旧叫法全部降为别名，搜旧名仍落到同一入口。
+  { id: 'nav-config-center', title: '配置管理', alias: '运行参数 参数同步 总线参数同步 超时重试同步', icon: Setting, target: '/system/config' },
   // R6：原「采集调优」Hub 的唯一页签就是本分节，与「通信参数」同址，旧 Hub 名降为别名
   { id: 'nav-comm-params', title: '通信参数', alias: '采集调优 通信优化', icon: Setting, target: '/system/config?tab=runtime-config&section=comm-params' },
   // 命名统一：菜单分组叫「数据流水」，页签叫「历史数据」，此处以「历史数据」为主名、
@@ -47,7 +49,7 @@ const navIndex: NavIndexItem[] = [
   // C3：按协议与症状编排的引导式排查，面向新人与现场应急
   { id: 'nav-debug-wizard', title: '现场调试向导', alias: '排查向导 调试向导 读不到数', subtitle: '按协议与症状按顺序执行检查项，可自动检查总线 / 健康 / 设备', icon: Compass, target: '/acquisition/console?tab=debug-wizard' },
   // S7: 原「批量任务」是误导性别名；W1 后独立页下线，入口并入实时数据的「仅看收藏」筛选。
-  { id: 'nav-monitor', title: '收藏监控', alias: '监视列表 收藏列表', icon: Monitor, target: '/overview/realtime?fav=1' },
+  { id: 'nav-monitor', title: '收藏监控', alias: '监视列表 收藏列表', icon: Monitor, target: '/overview?tab=realtime&fav=1' },
   // 原「性能监控 / 链路诊断 / 健康巡检」三个 Hub 已合并为「运维监控」Hub：
   // 菜单主名取 Hub 名，三个旧 Hub 名全部降为别名，旧习惯仍能搜到。
   { id: 'nav-perf-monitor', title: '运维监控', alias: '性能监控', icon: TrendCharts, target: '/ops' },

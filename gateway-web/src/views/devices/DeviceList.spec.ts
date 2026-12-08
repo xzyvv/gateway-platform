@@ -1,7 +1,9 @@
 ﻿import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick, ref, reactive } from 'vue'
+import { ElDropdown } from 'element-plus'
 import { reportHubContentWidth } from '@/composables/core/useInspector'
+import { diagnosisLink, testerLink } from '@/router/links'
 import Devices from './DeviceList.vue'
 
 const routeState = vi.hoisted(() => ({ query: {} as Record<string, string> }))
@@ -218,6 +220,36 @@ describe('Devices.vue', () => {
     // 检查器切到该设备的点位表单，不再只靠一条通知把人跳走
     expect(wrapper.find('.points-followup-stub').text()).toContain('FOLLOWUP:d1')
     expect(mockNextStep).not.toHaveBeenCalled()
+  })
+
+  it('行内「采集诊断」与「点位读写」都带该行总线 + 设备进入目标页，目标页无需重选', async () => {
+    const wrapper = mount(Devices)
+    await settle()
+
+    // 按触发文案定位行内「更多」下拉，避免与页面上其它下拉按下了标耦合
+    const more = wrapper.findAllComponents(ElDropdown).find((d) => d.text().trim() === '更多')
+    expect(more).toBeTruthy()
+
+    // 与点位清单同口径：会话键走 links 构造器，不手写 path/query
+    more!.vm.$emit('command', 'diagnose')
+    expect(mockRouterPush).toHaveBeenCalledWith(diagnosisLink({ device: 'd1', bus: 'bus1' }))
+
+    more!.vm.$emit('command', 'debug')
+    expect(mockRouterPush).toHaveBeenCalledWith(testerLink({ device: 'd1', bus: 'bus1' }))
+  })
+
+  it('行内「更多」菜单里确有采集诊断与点位读写入口', async () => {
+    const wrapper = mount(Devices)
+    await settle()
+
+    const trigger = wrapper.findAll('button').find((b) => b.text().includes('更多'))
+    expect(trigger).toBeTruthy()
+    await trigger!.trigger('click')
+    await settle()
+
+    // 下拉内容 teleport 到 body：入口必须真的渲染出来，而不是只在命令分支里存在
+    expect(document.body.textContent).toContain('采集诊断')
+    expect(document.body.textContent).toContain('点位读写')
   })
 
   it('分组管理打开抽屉并写入 tool，旧深链可直接恢复', async () => {

@@ -657,7 +657,11 @@ describe('Wizard.vue — 设备与点位段', () => {
     const wrapper = await createDeviceInWorkbench()
     await clickRowAction(wrapper, '读一次')
     expect(mocks.readPointNow).toHaveBeenCalledWith('电表_A_40001')
-    expect(mocks.success).toHaveBeenCalledWith('点位 电表_A_40001 当前值: 230.5')
+    // 统一呈现：数值 + 质量 + 读取时间（时间由 formatClock 现算，用正则钉住形态）
+    const message = mocks.success.mock.calls.at(-1)?.[0] as string
+    expect(message).toContain('点位 电表_A_40001 当前值: 230.5')
+    expect(message).toContain('质量：良好')
+    expect(message).toMatch(/读取于 \d{2}:\d{2}:\d{2}/)
   })
 
   it('工作台的选择写进对象会话：总线 / 设备 / 刚建的点位，且不写本页地址栏', async () => {
@@ -685,6 +689,27 @@ describe('Wizard.vue — 设备与点位段', () => {
     await clickRowAction(wrapper, '删除')
     expect(mocks.deletePoint).toHaveBeenCalledWith('电表_A_40001')
     expect(sessionPoint.value).toBe('')
+  })
+
+  it('扫描批量建点位后回填点位列表：全部落库报成功，缺项必须点名报失败', async () => {
+    // 现场风险：批量导入接口只回整体状态，没落库的点位若不点名，用户会以为 N 个都建好了。
+    const wrapper = await createDeviceInWorkbench()
+    const step = wrapper.findComponent(WizardStepPoints)
+    const drafts = [{ id: '电表_A_0' }, { id: '电表_A_10' }] as PointConfig[]
+
+    pointsState = [{ id: '电表_A_0', name: '建议一' }, { id: '电表_A_10', name: '建议二' }] as PointConfig[]
+    const before = mocks.listPoints.mock.calls.length
+    step.vm.$emit('scan-created', drafts)
+    await settle()
+    expect(mocks.listPoints.mock.calls.length).toBeGreaterThan(before)
+    expect(mocks.success).toHaveBeenCalledWith(expect.stringContaining('批量创建 2 个点位'))
+
+    // 网关只落库了一条：另一条必须点名，不能只报成功
+    pointsState = [{ id: '电表_A_0', name: '建议一' }] as PointConfig[]
+    step.vm.$emit('scan-created', drafts)
+    await settle()
+    expect(mocks.warning).toHaveBeenCalledWith(expect.stringContaining('成功 1 个，失败 1 个'))
+    expect(mocks.warning).toHaveBeenCalledWith(expect.stringContaining('电表_A_10'))
   })
 })
 
@@ -763,7 +788,20 @@ describe('Wizard.vue — 上行入口、验证与完整成功链路', () => {
     expect(wrapper.text()).toContain('1 个点位全部读取成功')
     expect(button(wrapper, '完成').attributes('disabled')).toBeUndefined()
     await click(wrapper, '完成')
-    expect(mocks.success).toHaveBeenCalledWith('接入流程完成：设备与点位已就绪，可到设备清单继续观察采集状态')
-    expect(mocks.push).toHaveBeenCalledWith('/devices?tab=devices')
+    // 完成后不直接跳走：本页给出任务链的下一步（配上行 / 验证转发），
+    // 否则用户会以为整条建站链路已经走完，上行没配就以为数据已经通了。
+    expect(mocks.success).toHaveBeenCalledWith('接入已完成：下方是下一步（配置上行 / 验证转发）')
+    expect(mocks.push).not.toHaveBeenCalled()
+    expect(wrapper.text()).toContain('接入已完成')
+    expect(button(wrapper, '验证转发')).toBeTruthy()
+
+    await click(wrapper, '验证转发')
+    expect(mocks.push).toHaveBeenCalledWith({
+      name: 'UplinkHub',
+      query: { tab: 'forward-config', tool: 'uplink-tester' },
+    })
+
+    await click(wrapper, '回到设备清单')
+    expect(mocks.push).toHaveBeenCalledWith({ name: 'DeviceHub', query: { tab: 'devices' } })
   })
 })

@@ -1,15 +1,16 @@
 <template>
   <div class="dashboard" :aria-busy="loading">
-    <!-- 页头与全站范式对齐：标题 + 一句话现状（判断「现在是否正常」不必先读 6 张汇总卡） -->
+    <!-- 页头与全站范式对齐：健康结论 + 一句话现状（判断「现在是否正常」不必先读 6 张汇总卡）。
+         页面名由 HubShell 的页头承担（Hub 名 = meta.title），页内不再重复写页面名，
+         否则同页会出现两个页面名与两个 h1。 -->
     <header class="dash-head">
       <div class="dash-head-text">
-        <h1 class="dash-title">
-          运行总览
+        <p class="dash-title">
           <!-- B1：与健康报告 / 自诊断 / 网关信息同一份聚合状态，不再各自下结论 -->
           <el-tag :type="overallStatus.type" effect="dark" round size="small" class="dash-health-tag">
             {{ overallStatus.label }}
           </el-tag>
-        </h1>
+        </p>
         <p class="dash-sub">{{ statusSummary }}</p>
       </div>
       <div class="dash-toolbar">
@@ -124,14 +125,23 @@
       </span>
     </footer>
 
-    <!-- N7: 设备概览与组件健康状态并排。此前两张卡片纵向堆叠，1366×768 下
+    <!-- N7: 设备概览与健康入口并排。此前两张卡片纵向堆叠，1366×768 下
          需要滚动才能看到组件健康状态；并排后两者同屏，首屏纵向高度直接减半。 -->
     <el-row v-if="isVisible('devices') || isVisible('health')" :gutter="14" class="lower-row">
       <el-col v-if="isVisible('devices')" :xs="24" :lg="14">
         <DeviceSummary :device-list="deviceList" @device-click="goDevice" />
       </el-col>
       <el-col v-if="isVisible('health')" :xs="24" :lg="10">
-        <HealthStatus :health-rows="healthRows" :loading="loading" />
+        <!-- 组件健康状态表与健康报告页画的是同一份 /api/health/report 快照：
+             总览只留页头结论与这里的入口，明细（组件状态 / 问题清单 / 逐总线）统一去权威页看。 -->
+        <el-card shadow="never" class="section-card">
+          <p style="font-size:0.8125rem;color:var(--text-secondary);margin:0 0 8px">
+            组件状态、健康问题清单与逐总线明细统一在「运维 › 健康诊断 › 健康报告」查看。
+          </p>
+          <el-button link type="primary" @click="$router.push(healthReportLink())">
+            查看健康报告 →
+          </el-button>
+        </el-card>
       </el-col>
     </el-row>
     </template>
@@ -160,15 +170,14 @@ import { ElSwitch } from 'element-plus'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import type { DashboardSection } from '@/composables/dashboard/useDashboardLayout'
 import { useDashboardData } from '@/composables/dashboard/useDashboardData'
-import { attentionLink } from '@/router/links'
+import { attentionLink, healthReportLink } from '@/router/links'
 import DashboardSkeleton from '@/components/overview/DashboardSkeleton.vue'
 import DeviceSummary from '@/components/overview/DeviceSummary.vue'
-import HealthStatus from './HealthStatus.vue'
 
 const {
   showLayout, layoutSections, layoutToggle, layoutReset, isVisible, goDevice,
   summary, ringBg, formatNum,
-  version, healthRows, deviceList, loading,
+  version, deviceList, loading,
   overallStatus,
   healthSignals,
   lastUpdate, lastUpdateText,

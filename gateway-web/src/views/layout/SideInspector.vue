@@ -44,7 +44,7 @@
  * 检查器只服务 HubShell。找不到挂载节点（非 Hub 页面或脱离壳层的组件测试）时
  * 不渲染，也不退化为页面内联块，避免绕过统一容器规则。
  */
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { Close } from '@element-plus/icons-vue'
 import { useInspectorDock, useInspectorMode, useInspectorPresence } from '@/composables/core/useInspector'
 
@@ -54,6 +54,17 @@ defineProps<{
 }>()
 
 const emit = defineEmits<{ close: [] }>()
+
+/**
+ * Esc 关闭：与 el-dialog / el-drawer 保持同一套关闭语义。
+ * 只读详情从抽屉迁进检查器后不能因此丢掉 Esc；编辑表单经 EditSurface 的
+ * requestClose 仍先过未保存守卫，口径与弹窗的 before-close 一致。
+ */
+function onKeydown(event: KeyboardEvent): void {
+  if (event.key === 'Escape') emit('close')
+}
+onMounted(() => window.addEventListener('keydown', onKeydown))
+onUnmounted(() => window.removeEventListener('keydown', onKeydown))
 
 // 挂载时 HubShell 的容器已在 DOM 中（父级先渲染），同步取到可避免先内联闪一下再传送
 const target = ref<HTMLElement | null>(

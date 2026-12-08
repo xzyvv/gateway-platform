@@ -131,21 +131,30 @@ describe('SystemOverview.vue', () => {
     wrapper.unmount()
   })
 
-  it('"运行状态"tab：组件健康表数据源是聚合健康报告快照', async () => {
+  it('"运行状态"tab：组件健康明细表不再重复绘制，只留结论条与权威页入口', async () => {
     m.healthComponents = { mqtt: 'down', process: 'ok' }
     const wrapper = mount(SystemOverview)
     await flushPromises()
     await nextTick()
     const text = wrapper.text()
-    expect(text).toContain('组件健康状态')
-    expect(text).toContain('MQTT 客户端')
-    expect(text).toContain('不可用')
-    expect(text).toContain('网关主进程')
+    // 组件明细表与「运维 › 健康诊断 › 健康报告」画的是同一份 report.components
+    expect(text).not.toContain('组件健康状态')
+    expect(text).not.toContain('MQTT 客户端')
+    // 结论条仍在：综合状态 + 分级计数 + 深链
     expect(text).toContain('正常')
+    expect(text).toContain('严重 0')
+
+    const goReport = wrapper.findAll('button').find((b) => b.text().includes('查看健康报告'))
+    expect(goReport).toBeTruthy()
+    await goReport!.trigger('click')
+    expect(m.push).toHaveBeenCalledWith({
+      name: 'OpsHub',
+      query: { tab: 'gateway-diag', sub: 'health-report' },
+    })
     wrapper.unmount()
   })
 
-  it('"运行状态"tab：问题清单与健康报告同一份 problems', async () => {
+  it('"运行状态"tab：健康问题清单不再重复绘制，结论条按同一份 problems 计数', async () => {
     m.healthProblems = [
       { level: 'critical', code: 'MQTT_DISCONNECTED', message: 'MQTT 未连接：采集到的数据无法上传', hint: '检查 broker 地址与凭据' },
     ]
@@ -153,17 +162,21 @@ describe('SystemOverview.vue', () => {
     await flushPromises()
     await nextTick()
     const text = wrapper.text()
-    expect(text).toContain('健康问题（1）')
-    expect(text).toContain('MQTT_DISCONNECTED')
-    expect(text).toContain('检查 broker 地址与凭据')
+    // 条目本体只在权威页展开；本页只给分级计数
+    expect(text).not.toContain('健康问题（1）')
+    expect(text).not.toContain('MQTT_DISCONNECTED')
+    expect(text).not.toContain('检查 broker 地址与凭据')
+    expect(text).toContain('严重 1')
     wrapper.unmount()
   })
 
-  it('没有健康快照时组件健康表显示空态，不报错', async () => {
+  it('没有健康快照时结论条如实显示计数为 0，不再渲染组件表空态', async () => {
     const wrapper = mount(SystemOverview)
     await flushPromises()
     await nextTick()
-    expect(wrapper.text()).toContain('暂无组件状态数据')
+    const text = wrapper.text()
+    expect(text).not.toContain('暂无组件状态数据')
+    expect(text).toContain('严重 0')
     wrapper.unmount()
   })
 

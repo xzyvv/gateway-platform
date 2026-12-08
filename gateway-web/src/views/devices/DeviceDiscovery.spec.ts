@@ -14,6 +14,7 @@ const mocks = vi.hoisted(() => ({
   createDevice: vi.fn(),
   scanBus: vi.fn(),
   routerPush: vi.fn(),
+  can: vi.fn(),
 }))
 
 vi.mock('element-plus', async () => {
@@ -24,6 +25,7 @@ vi.mock('element-plus', async () => {
   }
 })
 vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.routerPush }) }))
+vi.mock('@/composables/auth/usePermission', () => ({ usePermission: () => ({ can: mocks.can }) }))
 vi.mock('@/api/uplink/config', () => ({
   getConfig: mocks.getConfig,
   postConfig: mocks.postConfig,
@@ -37,6 +39,7 @@ vi.mock('@/api/protocolTools/slaveScan', async () => {
 
 import DeviceDiscovery from './DeviceDiscovery.vue'
 import DataTable from '@/components/DataTable.vue'
+import { onboardingLink } from '@/router/links'
 import type { DeviceConfig } from '@/api/types'
 import type { SlaveScanResult } from '@/api/protocolTools/types'
 
@@ -109,6 +112,7 @@ describe('DeviceDiscovery 设备发现', () => {
       .mockResolvedValue({ valid: true, errors: 0, warnings: 0, issues: [] })
     mocks.createDevice.mockReset().mockResolvedValue({})
     mocks.scanBus.mockReset().mockResolvedValue([])
+    mocks.can.mockReset().mockReturnValue(true)
   })
 
   it('按所选总线和起止范围扫描，扫描中显示加载态，结果仅保留有响应从站', async () => {
@@ -218,5 +222,39 @@ describe('DeviceDiscovery 设备发现', () => {
     expect(wrapper.findAll('button').some((b) => b.text().trim() === '下一步')).toBe(false)
     expect(wrapper.findComponent(DataTable).exists()).toBe(false)
     expect(mocks.createDevice).not.toHaveBeenCalled()
+  })
+
+  it('发现结果可一键带进接入工作台接着配点位，预填走一次性键且不等于建档', async () => {
+    // 现场风险：原来只能批量导入建出空设备，点位还得自己去设备清单里找那台设备再配；
+    // 预填必须走 onb_* 一次性键，不能占用会话键 bus / device。
+    mocks.scanBus.mockResolvedValueOnce([{ slaveId: 10, responded: true }])
+    const wrapper = await mountPage()
+    await prepareScan(wrapper, 10, 10)
+    await button(wrapper, '开始扫描').trigger('click')
+    await settle()
+
+    await button(wrapper, '去配点位').trigger('click')
+    await settle()
+
+    expect(mocks.routerPush).toHaveBeenCalledWith(
+      onboardingLink({ bus: 'COM1', slaveId: 10, name: 'COM1_slave_10' }),
+    )
+    // 只是带参数过去，设备仍由工作台那一份表单创建
+    expect(mocks.createDevice).not.toHaveBeenCalled()
+  })
+
+  it('没有 device.write 时不给「去配点位」入口的可用态，避免点了才知道没权限', async () => {
+    mocks.can.mockReturnValue(false)
+    mocks.scanBus.mockResolvedValueOnce([{ slaveId: 10, responded: true }])
+    const wrapper = await mountPage()
+    await prepareScan(wrapper, 10, 10)
+    await button(wrapper, '开始扫描').trigger('click')
+    await settle()
+
+    const entry = button(wrapper, '去配点位')
+    expect(entry.attributes('disabled')).toBeDefined()
+    await entry.trigger('click')
+    await settle()
+    expect(mocks.routerPush).not.toHaveBeenCalled()
   })
 })

@@ -87,6 +87,7 @@
         <el-option v-for="b in BYTE_ORDERS" :key="b.value" :label="b.label" :value="b.value" />
       </el-select>
       <div class="point-inherit-hint">只对多字节类型（f32 / u32 等）有意义：留空按 ABCD（大端）解码，与设备手册的字节序一致即可；填错会导致数值乱码或明显偏离。</div>
+      <div class="point-inherit-hint">在「运行参数 › 通信参数」按设备统一字节序会覆盖此处单独设置。</div>
     </el-form-item>
     <el-form-item label="采集周期" prop="interval">
       <!-- 上界跟随北向上报周期；已有大周期点位保留原值（编辑不应静默改频率） -->

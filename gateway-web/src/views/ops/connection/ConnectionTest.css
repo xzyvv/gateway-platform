@@ -19,7 +19,7 @@
 }
 .ct-title h3 { margin: 0; font-size: 1.125rem; }
 .ct-title p { margin: 4px 0 0; color: var(--text-secondary); font-size: 0.8125rem; }
-.ct-actions { display: flex; gap: 8px; flex-shrink: 0; }
+.ct-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; flex-shrink: 0; }
 .ct-error-card { margin-bottom: 16px; }
 /* 嵌入的异常码组件自带页面级内边距，展开后与外层卡片内边距会叠加，这里清零 */
 .ct-error-card :deep(.me) { padding: 0; }

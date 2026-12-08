@@ -32,6 +32,16 @@ const { tgt, health, push } = vi.hoisted(() => ({
 
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 
+// 向导的连通性检查项不得自己发链路探测：读点与上行发送只在连接测试执行
+vi.mock('@/api/acquisition/points', () => ({
+  listPoints: vi.fn(),
+  readPointNow: vi.fn(),
+}))
+vi.mock('@/api/uplink/uplink', () => ({
+  getUplinkConfig: vi.fn(),
+  testUplink: vi.fn(),
+}))
+
 vi.mock('@/composables/acquisition/useDebugTargets', async () => {
   const { ref } = await vi.importActual<typeof import('vue')>('vue')
   return {
@@ -57,6 +67,9 @@ vi.mock('@/composables/system/useHealthReport', async () => {
 })
 
 import DebugWizard from './DebugWizard.vue'
+import { connectionTestLink } from '@/router/links'
+import { listPoints, readPointNow } from '@/api/acquisition/points'
+import { getUplinkConfig, testUplink } from '@/api/uplink/uplink'
 
 async function settle() {
   await flushPromises()
@@ -339,5 +352,50 @@ describe('DebugWizard 现场调试向导', () => {
     expect(btn).toBeTruthy()
     await btn!.trigger('click')
     expect(push).toHaveBeenCalledWith('/acquisition/console?tab=packet&sub=packet-capture')
+  })
+
+  it('链路连通性检查项跳到连接测试执行，携带会话且不自己发探测请求', async () => {
+    tgt.buses = [{ port_name: 'bus-1', protocol: 'modbus', tcp_addr: '192.168.1.10:502' }]
+    tgt.devices = [{ id: 'dev-1', name: '电表一号' }]
+    tgt.selectedBus = 'bus-1'
+    tgt.selectedDeviceId = 'dev-1'
+    const wrapper = await mountPage()
+    wrapper.findComponent(ElRadioGroup).vm.$emit('update:modelValue', 'modbus-tcp')
+    await settle()
+
+    const step = wrapper.findAll('.step').find((s) => s.text().includes('502 端口'))!
+    const btn = step.findAll('button').find((b) => b.text() === '去处理 · 连接测试')
+    expect(btn).toBeTruthy()
+    await btn!.trigger('click')
+
+    // 用构造器比对，不写死 path/query
+    expect(push).toHaveBeenCalledWith(connectionTestLink({ bus: 'bus-1', device: 'dev-1' }))
+    // 这一步没有自动检查：连通性由连接测试执行，向导不再重复发同一类探测
+    expect(step.findAll('button').some((b) => b.text() === '自动检查')).toBe(false)
+    expect(tgt.reload).not.toHaveBeenCalled()
+    expect(health.refresh).not.toHaveBeenCalled()
+    expect(listPoints).not.toHaveBeenCalled()
+    expect(readPointNow).not.toHaveBeenCalled()
+    expect(getUplinkConfig).not.toHaveBeenCalled()
+    expect(testUplink).not.toHaveBeenCalled()
+  })
+
+  it('设备链路检查项保留「目标已选中」校验，在线判定交给连接测试', async () => {
+    tgt.devices = [{ id: 'dev-1', name: '电表一号' }]
+    tgt.selectedDeviceId = 'dev-1'
+    const wrapper = await mountPage()
+    wrapper.findComponent(ElRadioGroup).vm.$emit('update:modelValue', 'generic')
+    await settle()
+
+    const step = await runProbe(wrapper)
+    // 自动检查只核对选中，不声称设备在线
+    expect(probeText(step)).toContain('电表一号')
+    expect(probeText(step)).not.toContain('在线')
+    expect(readPointNow).not.toHaveBeenCalled()
+
+    const btn = step.findAll('button').find((b) => b.text() === '去处理 · 连接测试')
+    expect(btn).toBeTruthy()
+    await btn!.trigger('click')
+    expect(push).toHaveBeenCalledWith(connectionTestLink({ bus: '', device: 'dev-1' }))
   })
 })

@@ -8,6 +8,15 @@
       <span v-else>{{ currentValue }}</span>
       <span v-if="valueUnit" class="value-unit">{{ valueUnit }}</span>
     </div>
+    <!-- 与其它「读一次」入口同一份呈现：质量 / 读取时间 / 失败原因 / 处置建议 -->
+    <div v-if="!valueLoading && (valueQuality || valueReadAt)" class="value-meta">
+      <span v-if="valueQuality">质量：{{ valueQuality }}</span>
+      <span v-if="valueReadAt">读取于 {{ valueReadAt }}</span>
+    </div>
+    <div v-if="!valueLoading && valueError" class="value-reason">
+      <div v-if="valueReason">失败原因：{{ valueReason }}</div>
+      <div v-if="valueAdvice">处置建议：{{ valueAdvice }}</div>
+    </div>
   </div>
 
   <!-- 读按钮 -->
@@ -45,6 +54,8 @@
  * - currentValue：最近一次读取到的值
  * - valueLoading / valueError：读取中 / 读取失败标记
  * - valueUnit：点位单位（数据类型或协议名），为空则不展示
+ * - valueQuality / valueReadAt / valueReason / valueAdvice：统一读结果呈现的
+ *   质量 / 读取时间 / 失败原因 / 处置建议（由 `utils/device/pointReadResult` 给出）
  * - diagLoading：协议诊断进行中
  * - supportsDiag：协议是否声明支持诊断（能力未知时按不支持处理）
  *
@@ -67,6 +78,14 @@ defineProps<{
   valueError: boolean
   /** 点位单位（数据类型或协议名） */
   valueUnit: string
+  /** 质量文案；未读取或后端未给质量时为空串 */
+  valueQuality?: string
+  /** 本次读取时间（HH:mm:ss）；未读取时为空串 */
+  valueReadAt?: string
+  /** 失败原因（后端原文）；成功或未读取时为空串 */
+  valueReason?: string
+  /** 失败时的处置建议；成功或未读取时为空串 */
+  valueAdvice?: string
   /** 协议诊断进行中 */
   diagLoading: boolean
   /** 协议是否声明支持诊断 */
@@ -111,6 +130,21 @@ const emit = defineEmits<{
   margin-left: 6px;
 }
 .value-loading { font-size: 1rem; color: var(--text-secondary); }
+.value-meta {
+  display: flex;
+  justify-content: center;
+  gap: 12px;
+  margin-top: 8px;
+  font-size: 0.75rem;
+  color: var(--text-secondary);
+}
+.value-reason {
+  margin-top: 8px;
+  font-size: 0.75rem;
+  line-height: 1.5;
+  color: var(--text-danger);
+  text-align: left;
+}
 
 .action-row {
   display: flex;

@@ -105,8 +105,14 @@
       />
     </div>
 
-    <!-- 健康详情抽屉 -->
-    <el-drawer v-model="showDetailDrawer" title="设备健康详情" :size="DRAWER_SIZE_MD">
+    <!-- 健康详情：只读。宽屏进第三栏与评分列表同屏对照，窄屏/非 Hub 用弹窗；
+         标题与关闭只写一份（见 EditSurface），不再各维护一套壳。 -->
+    <EditSurface
+      v-model="showDetailDrawer"
+      title="设备健康详情"
+      :subtitle="current ? `${current.deviceName} · ${current.protocol}` : ''"
+      width="460px"
+    >
       <div v-if="current" class="detail">
         <div class="detail-score" :class="levelClass(current.score)">
           <div class="detail-score-num">{{ current.score ?? '—' }}</div>
@@ -140,9 +146,10 @@
           <el-progress :percentage="d.score" :color="scoreColor(d.score)" :show-text="false" :stroke-width="8" />
         </div>
       </div>
-    </el-drawer>
+    </EditSurface>
 
-    <!-- 快照点位抽屉：原「设备状态快照」页的逐点最新值能力，收进本页的按需查看 -->
+    <!-- 快照点位抽屉：内含 3 列点位表（最小约 380px），检查器默认 340px 下会横向滚动，
+         与列表同屏的收益抵不过可读性损失，故保留覆盖式抽屉。 -->
     <el-drawer v-model="showShadowDrawer" title="设备状态快照 · 点位明细" :size="DRAWER_SIZE_MD">
       <div v-if="currentShadow">
         <el-descriptions :column="2" border size="small">
@@ -167,6 +174,11 @@
 </template>
 
 <script setup lang="ts">
+/**
+ * 归属说明：本组件已降级为「设备管理 › 设备清单」页内切换（DeviceBoard.vue 的 sub=health-score），
+ * 唯一入口路径为 /devices?tab=devices&sub=health-score。
+ * 文件与宿主同目录，无需搬迁；不要再为它新增菜单项、路由或第二个搜索索引入口。
+ */
 import { h, ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { diagnosisLink } from '@/utils/ui/sessionLink'
@@ -184,6 +196,7 @@ import { useColumnPrefs } from '@/composables/core/useTablePrefs'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { useQueryState } from '@/composables/core/useQueryState'
 import { DRAWER_SIZE_MD } from '@/composables/core/drawerSizes'
+import EditSurface from '@/components/EditSurface.vue'
 import { formatElapsed, formatRelative } from '@/utils/time/format'
 const { showToast } = useErrorDisplay()
 import TablePrefsMenu from '@/components/TablePrefsMenu.vue'

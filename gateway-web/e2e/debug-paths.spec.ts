@@ -79,7 +79,7 @@ test('协议调试台：能力位不支持时禁用从站扫描，切到 Modbus 
   await expect(scanButton).toBeEnabled()
 })
 
-test('运行参数 › 通信参数：改总线超时后随「保存并应用」提交完整配置', async ({ page }) => {
+test('运行参数 › 通信参数：总线超时/重试只读，唯一可写入口在接入工作台', async ({ page }) => {
   const config = {
     buses: [
       { port_name: 'bus-1', protocol: 'modbus', timeout_ms: 1000, retry_count: 2, retry_delay_ms: 500 },
@@ -108,18 +108,23 @@ test('运行参数 › 通信参数：改总线超时后随「保存并应用」
   await expect(page.getByRole('cell', { name: 'bus-1', exact: true }).first()).toBeVisible()
   const timeoutInput = page.getByRole('spinbutton').first()
   await expect(timeoutInput).toHaveValue('1000')
-
-  await timeoutInput.fill('1500')
-  await timeoutInput.press('Tab')
+  // A2：这三项在本页只读，唯一可写入口是接入工作台的总线段（就地保存并立即生效）
+  await expect(timeoutInput).toBeDisabled()
+  await expect(page.getByText('此处仅展示当前值')).toBeVisible()
 
   // 合并后随宿主「保存并应用」统一落盘（不再逐行自动保存）
   await page.getByRole('button', { name: '保存并应用' }).click()
   await page.getByRole('button', { name: '确认保存' }).click()
   await expect(page.getByText('配置已保存并热重载')).toBeVisible()
 
-  expect(captured.body?.buses?.[0]).toMatchObject({ port_name: 'bus-1', timeout_ms: 1500 })
+  // 只读字段不得被本页保存改写
+  expect(captured.body?.buses?.[0]).toMatchObject({ port_name: 'bus-1', timeout_ms: 1000 })
   // 保存必须提交完整配置：未被编辑的 bus-2 保持原值
   expect(captured.body?.buses?.[1]).toMatchObject({ port_name: 'bus-2', timeout_ms: 2000 })
+
+  // 跳转入口落到接入工作台
+  await page.getByRole('button', { name: '前往快速接入' }).click()
+  await expect(page).toHaveURL(/\/devices\?tab=quick-setup/)
 })
 
 test('点位读写：读取回显 → 写入二次确认 → 写入结果回显', async ({ page }) => {

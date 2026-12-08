@@ -28,7 +28,8 @@ async function loginOnce(page: Page): Promise<void> {
   await page.getByPlaceholder(USERNAME_PLACEHOLDER).fill('admin')
   await page.getByPlaceholder(PASSWORD_PLACEHOLDER).fill('admin')
   await page.getByRole('button', { name: '登录' }).click()
-  await expect(page).toHaveURL(/\/overview$/, { timeout: 30_000 })
+  // 概览已是 Hub 壳：落地时默认页签会把 URL 补成 /overview?tab=overview
+  await expect(page).toHaveURL(/\/overview(\?tab=overview)?$/, { timeout: 30_000 })
 }
 
 export default async function globalSetup(): Promise<void> {

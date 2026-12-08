@@ -8,7 +8,6 @@ const m = vi.hoisted(() => ({ loading: false, stale: false }))
 
 // Mock child view modules to avoid loading echarts and other heavy deps
 vi.mock('@/components/overview/DeviceSummary.vue', () => ({ default: { name: 'DeviceSummary', render: () => null } }))
-vi.mock('./HealthStatus.vue', () => ({ default: { name: 'HealthStatus', render: () => null } }))
 
 vi.mock('@/composables/dashboard/useDashboardData', () => ({
   useDashboardData: () => ({
@@ -152,6 +151,26 @@ describe('Dashboard.vue', () => {
     expect(push).toHaveBeenCalledWith({
       name: 'SystemHub',
       query: { tab: 'logs', sub: 'attention' },
+    })
+  })
+
+  it('组件健康明细不再在总览重复绘制，只留结论与权威页入口', async () => {
+    const push = vi.fn()
+    const wrapper = mount(Dashboard, { global: { mocks: { $router: { push } } } })
+    await settle()
+    // 明细表与健康报告页画的是同一份 /api/health/report 快照：总览不再画第二遍
+    expect(wrapper.findComponent({ name: 'HealthStatus' }).exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('组件健康状态')
+    expect(wrapper.text()).not.toContain('暂无组件状态数据')
+    // 页头结论仍在（综合状态徽章 + 现状摘要）
+    expect(wrapper.text()).toContain('正常')
+    // 入口直达权威页「运维 › 健康诊断 › 健康报告」
+    const entry = wrapper.findAll('button').find((b) => b.text().includes('查看健康报告'))
+    expect(entry).toBeTruthy()
+    await entry!.trigger('click')
+    expect(push).toHaveBeenCalledWith({
+      name: 'OpsHub',
+      query: { tab: 'gateway-diag', sub: 'health-report' },
     })
   })
 

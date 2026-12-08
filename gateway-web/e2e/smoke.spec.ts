@@ -34,7 +34,8 @@ import { GATEWAY_E2E_URL } from './env'
  * main.ts afterEach 据此设置标签页标题）。
  */
 const TOUR_ROUTES = [
-  { path: '/overview', finalUrl: /\/overview$/, docTitle: '运行总览' },
+  // 概览已纳入 Hub 壳：默认页签会把 URL 补成 ?tab=overview，页面名取 Hub 名「概览」
+  { path: '/overview', finalUrl: /\/overview\?tab=overview$/, docTitle: '概览' },
   { path: '/devices', finalUrl: /\/devices(\?.*)?$/, docTitle: '设备管理' },
   { path: '/system/config?tab=runtime-config', finalUrl: /\/system\/config(\?.*)?$/, docTitle: '配置管理' },
   { path: '/data', finalUrl: /\/data(\?.*)?$/, docTitle: '数据流水' },
@@ -97,7 +98,7 @@ test.describe('gateway-web E2E 冒烟', () => {
 
     // token 持久化：整页刷新后路由守卫 whoami 校验通过，仍在 overview
     await page.reload()
-    await expect(page).toHaveURL(/\/overview$/)
+    await expect(page).toHaveURL(/\/overview(\?tab=overview)?$/)
     await expect(healthBadge).toHaveText('服务在线')
   })
 

@@ -35,6 +35,24 @@
         description="如需补录点位，请联系管理员授予 points:write。"
       />
       <template v-else>
+        <!-- 扫描入口：协议不支持时不露出，避免给出必然失败的入口（无点位写权限时整段不渲染） -->
+        <div v-if="scanDevice" class="scan-entry">
+          <el-button v-if="scanSupported" @click="scanVisible = true">扫描地址并批量建点位</el-button>
+          <span v-else-if="capsFailed" class="field-hint">
+            协议能力元数据加载失败，寄存器扫描入口已隐藏；请刷新页面重试。
+          </span>
+          <span v-else-if="capsLoaded" class="field-hint">
+            当前设备协议（{{ scanProtocol }}）不支持寄存器扫描，无法在此扫描地址；可继续用下方表单或「批量粘贴 / 表格录入」。
+          </span>
+        </div>
+        <WizardScanPanel
+          v-if="scanVisible && scanSupported && scanDevice"
+          :device="scanDevice"
+          :points="points"
+          :scan-supported="scanSupported"
+          @close="scanVisible = false"
+          @created="emit('scan-created', $event)"
+        />
         <!-- 与「点位管理」同一个表单体：字段、校验与提交体不再有第二套实现 -->
         <div class="point-form">
           <PointsFormBody />
@@ -76,6 +94,8 @@ import DataTable, { type ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn, addressColumn } from '@/composables/core/commonColumns'
 import PointsFormBody from '@/views/points/dialogs/PointsFormBody.vue'
 import PointBatchEditDrawer from '@/views/points/batchEdit/PointBatchEditDrawer.vue'
+import WizardScanPanel from './WizardScanPanel.vue'
+import { useProtocolCaps } from '@/composables/acquisition/useProtocolCaps'
 import type { BusConfig, DeviceConfig, PointConfig } from '@/api/types'
 import type { BatchEditPointsResult } from '@/api/acquisition/points'
 
@@ -91,9 +111,12 @@ const props = defineProps<{
   devices?: DeviceConfig[]
   /** 单点表单当前模式：编辑行时按钮换成「保存修改 / 取消编辑」 */
   formMode?: 'create' | 'edit'
+  /** 主组件已就绪的那台设备：刚建的设备可能还没进设备列表，扫描参数必须以它为准 */
+  device?: DeviceConfig | null
 }>()
 
 const batchVisible = ref(false)
+const scanVisible = ref(false)
 
 const wizardDevices = computed<DeviceConfig[]>(() => {
   const list = [...(props.devices ?? [])]
@@ -113,6 +136,21 @@ const wizardDevices = computed<DeviceConfig[]>(() => {
   return list
 })
 
+/** 扫描面板的目标设备：优先用主组件给的就绪设备，其次才回退到列表里那台 */
+const scanDevice = computed<DeviceConfig | null>(
+  () => props.device ?? wizardDevices.value.find((device) => device.id === props.deviceId) ?? null,
+)
+const scanProtocol = computed(() => scanDevice.value?.protocol || props.selectedBus?.protocol || '')
+
+/**
+ * 寄存器扫描的协议门控。
+ *
+ * 与扫描页同一口径：只对声明 supports_register_scan 的协议露出入口；能力未知
+ * （元数据未加载 / 加载失败 / 未知协议）一律按不支持，不给「点了必然失败」的按钮。
+ */
+const { capsOf, loaded: capsLoaded, failed: capsFailed } = useProtocolCaps()
+const scanSupported = computed(() => capsOf(scanProtocol.value)?.supports_register_scan ?? false)
+
 const emit = defineEmits<{
   'add-point': []
   'batch-submitted': [result: BatchEditPointsResult]
@@ -120,6 +158,8 @@ const emit = defineEmits<{
   'read-point': [row: PointConfig]
   'remove-point': [row: PointConfig]
   'cancel-edit': []
+  /** 扫描批量建点位已写入网关：上抛实际提交的点位，由主组件回填并给结果反馈 */
+  'scan-created': [drafts: PointConfig[]]
 }>()
 
 function onBatchSubmitted(result: BatchEditPointsResult): void {
@@ -155,6 +195,8 @@ const pointColumns: ColumnDef<PointConfig>[] = [
 .info-line { margin-bottom: 16px; }
 .point-form { margin-top: 16px; max-width: 720px; }
 .point-tip { margin-top: 16px; }
+.scan-entry { margin-top: 16px; }
+.field-hint { font-size: 0.75rem; color: var(--text-secondary); line-height: 1.5; }
 .loading-line { color: var(--text-secondary); font-size: 0.875rem; padding: 12px 0; }
 .step-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--el-border-color-lighter); }
 .point-actions { border-top: 0; }

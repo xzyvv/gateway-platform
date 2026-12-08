@@ -6,6 +6,7 @@
  * 集中成纯函数后可以脱离页面单测，避免结论文案被后续改动悄悄改错。
  */
 import type { ProbeResult } from './debugWizardProbes'
+import type { WizardTarget } from './debugWizardFlows'
 
 /** 汇总结论的色调 */
 export type VerdictTone = 'danger' | 'warning' | 'success' | 'info'
@@ -34,7 +35,9 @@ export interface ProbeStats {
 /** 汇总卡里的下一步入口 */
 export interface NextAction {
   label: string
-  to: string
+  to: WizardTarget
+  /** 渲染 key 与去重键：构造器产出的对象目标不能直接当 key */
+  key: string
 }
 
 /**
@@ -87,16 +90,21 @@ export function computeVerdictText(input: VerdictInput, stats: ProbeStats): stri
 
 /**
  * 汇总卡里的下一步入口：按路由去重，避免同一页签重复出现。
+ *
+ * 目标可能是字符串路径，也可能是 links 构造器产出的命名路由位置，
+ * 因此按稳定键去重而不是直接拿对象比引用。
  */
 export function computeNextActions(
-  steps: Array<{ action?: NextAction }>,
+  steps: Array<{ action?: { label: string; to: WizardTarget } }>,
 ): NextAction[] {
   const seen = new Set<string>()
   const out: NextAction[] = []
   for (const s of steps) {
-    if (!s.action || seen.has(s.action.to)) continue
-    seen.add(s.action.to)
-    out.push(s.action)
+    if (!s.action) continue
+    const key = typeof s.action.to === 'string' ? s.action.to : JSON.stringify(s.action.to)
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ ...s.action, key })
   }
   return out
 }

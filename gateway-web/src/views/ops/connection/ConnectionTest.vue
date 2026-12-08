@@ -7,10 +7,11 @@
           <el-icon class="ct-title-icon"><Connection /></el-icon>
           <div>
             <h3>连接测试中心</h3>
-            <p>统一检测设备采集链路与上行通道的连通性，测试前请确保网关配置已保存。</p>
+            <p>连接测试是逐设备采集链路与上行通道的连通性执行页，测试前请确保网关配置已保存。</p>
           </div>
         </div>
         <div class="ct-actions">
+          <el-button link type="primary" @click="goWizard">不知道从哪查起 → 现场调试向导</el-button>
           <el-button :icon="Refresh" @click="loadAll" :loading="loading">刷新</el-button>
           <el-button type="primary" :icon="VideoPlay" @click="testAll" :loading="testing" :disabled="!hasItems">
             {{ testing ? '测试中...' : '一键测试全部' }}
@@ -62,20 +63,26 @@
  *
  * 子组件通过 emit 上抛 test-one / test-all 事件，容器在此调用对应测试函数；
  * 测试状态字段（_status/_latency/_error/_detail）写在行对象上，响应式驱动子组件刷新。
+ *
+ * 与现场调试向导的分工：这里是连通性**执行页**（真的发一次读点 / 一次上行），
+ * 向导按协议与症状给排查顺序，链路通不通一律跳到这里做，不各自发探测。
  */
 import { ref, computed, onMounted } from 'vue'
+import { useRouter } from 'vue-router'
 import { Connection, Refresh, VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { listDevices } from '@/api/acquisition/devices'
 import { listPoints, readPointNow } from '@/api/acquisition/points'
 import { getNorthStatus, type NorthStatus } from '@/api/uplink/uplink'
 import { getUplinkConfig, testUplink, type UplinkConfig } from '@/api/uplink/uplink'
+import { debugWizardLink } from '@/router/links'
 import DeviceTestForm from './components/DeviceTestForm.vue'
 import ChannelTestForm from './components/ChannelTestForm.vue'
 import TestSummaryPanel from './components/TestSummaryPanel.vue'
 import ModbusError from '../bus/ModbusError.vue'
 import type { DeviceRow, ChannelRow, TestSummary } from './components/types'
 import { extractErrorMessage } from '@/utils/error/errorHandler'
+import { pointReadFailureText, pointReadSuccessText, toPointReadView } from '@/utils/device/pointReadResult'
 import { formatClock } from '@/utils/time/datetime'
 
 const devices = ref<DeviceRow[]>([])
@@ -87,6 +94,13 @@ const testingChannels = ref(false)
 const uplinkTemplate = ref<UplinkConfig | null>(null)
 /** 异常码参考区默认收起，避免一屏塞进整张码表；点标题展开 */
 const errorPanels = ref<string[]>([])
+
+const router = useRouter()
+
+/** 不知道从哪查起时回到向导：本页只负责执行连通性，不承担「按症状该查哪」 */
+function goWizard() {
+  void router.push(debugWizardLink())
+}
 
 const hasItems = computed(() => devices.value.length > 0 || channels.value.length > 0)
 
@@ -130,25 +144,43 @@ async function loadAll() {
   }
 }
 
-/** 测试单个设备：取第一个点位读取 */
+/**
+ * 测试单个设备：取第一个点位读一次。
+ *
+ * 呈现统一走 `utils/device/pointReadResult`：后端 200 + `status:'error'` 必须算失败
+ * （此前只要请求不 reject 就记成「在线」，把协议失败当成连通），失败行给出后端原因
+ * 与处置建议，成功行给出当前值 / 质量 / 读取时间。触发链路（listPoints → readPointNow）不变。
+ */
 async function testDevice(dev: DeviceRow) {
   dev._status = 'testing'
   dev._error = undefined
+  dev._detail = undefined
   dev._latency = undefined
+  let pts: Awaited<ReturnType<typeof listPoints>>
   try {
-    const pts = await listPoints(dev.id)
-    if (pts.length === 0) {
-      dev._status = 'fail'
-      dev._error = '无点位，无法读取'
-      return
-    }
-    const t0 = performance.now()
-    await readPointNow(pts[0]!.id)
-    dev._latency = Math.round(performance.now() - t0)
-    dev._status = 'ok'
+    pts = await listPoints(dev.id)
   } catch (e: unknown) {
     dev._status = 'fail'
-    dev._error = extractErrorMessage(e)
+    dev._error = `点位加载失败：${extractErrorMessage(e)}`
+    return
+  }
+  if (pts.length === 0) {
+    dev._status = 'fail'
+    dev._error = '无点位，无法读取'
+    return
+  }
+  const point = pts[0]!
+  const t0 = performance.now()
+  try {
+    const view = toPointReadView(await readPointNow(point.id))
+    dev._latency = Math.round(performance.now() - t0)
+    dev._status = view.ok ? 'ok' : 'fail'
+    if (view.ok) dev._detail = pointReadSuccessText(point.id, view)
+    else dev._error = pointReadFailureText(point.id, view)
+  } catch (e: unknown) {
+    dev._latency = Math.round(performance.now() - t0)
+    dev._status = 'fail'
+    dev._error = pointReadFailureText(point.id, toPointReadView({ error: extractErrorMessage(e) }))
   }
 }
 

@@ -90,7 +90,10 @@ describe('useVerifyStep', () => {
     expect(result.verified.value).toBe(true)
     expect(result.verifySummary.value).toContain('成功 2 个，失败 1 个')
     expect(result.verifySummary.value).toContain('从站地址')
-    expect(result.readResults.value[1]!.value).toBe('从站无响应')
+    // 失败行必须带后端原因原文与处置建议，不能只把原因塞进「数值」列
+    expect(result.readResults.value[1]!.reason).toBe('从站无响应')
+    expect(result.readResults.value[1]!.value).toBe('—')
+    expect(result.readResults.value[1]!.advice).toContain('从站无响应')
     // 名称缺失时回退到点位 id，避免列表出现空行
     expect(result.readResults.value[0]!.name).toBe('p1')
     expect(messageMock.warning).toHaveBeenCalledWith('部分点位读取失败，请按提示核对配置')
@@ -105,7 +108,7 @@ describe('useVerifyStep', () => {
 
     expect(result.verified.value).toBe(false)
     expect(result.verifyFailed.value).toBe(true)
-    expect(result.readResults.value[0]!.value).toBe('无响应')
+    expect(result.readResults.value[0]!.reason).toBe('无响应')
     expect(messageMock.success).not.toHaveBeenCalled()
   })
 

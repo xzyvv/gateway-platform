@@ -5,7 +5,7 @@
  * 地址分布图降采样与单元格文案、导出 CSV、点位建议、扫描历史增删。
  * 页面组件只保留参数表单与卡片布局，地址分布图交给 scan/components/RegisterScanGrid.vue。
  */
-import { computed, h, onMounted, ref, watch, type Ref } from 'vue'
+import { computed, h, onMounted, onUnmounted, ref, watch, type Ref } from 'vue'
 import { ElButton,  ElTag, type FormInstance } from 'element-plus'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { setFormFieldErrors, clearFormFieldErrors } from '@/utils/error/formFieldError'
@@ -26,6 +26,7 @@ import { withDiagHint } from '@/utils/error/diagHints'
 import { useErrorDisplay } from '@/composables/core/useErrorDisplay'
 import { usePolledTask } from '@/composables/core/useTaskProgress'
 import type { ColumnDef } from '@/types/dataTable'
+import type { DeviceConfig, PointConfig } from '@/api/types'
 import { actionColumn, timeColumn } from '@/composables/core/commonColumns'
 import { confirmAction } from '@/utils/ui/confirm'
 
@@ -113,12 +114,37 @@ function computeGrid(raw: ScanResult['cells']): GridInfo {
 }
 
 /**
+ * 接入工作台等「目标已钉死」的调用方传入的锁定项。
+ *
+ * 扫描页是会话级选择（总线由全局会话条给），工作台则是「按当前设备扫」：总线、
+ * 协议门控与批量建点位的目标设备都由调用方钉死，不能再让用户选一遍，也不能再读
+ * 会话总线（会话总线可能是另一条）。不传时行为与扫描页完全一致。
+ */
+export interface RegisterScanOptions {
+  /** 锁定扫描总线（port_name）；传入后不再读全局会话总线 */
+  bus?: Ref<string>
+  /** 锁定协议能力门控；传入后不再按「会话总线 → 协议 → 能力」推导 */
+  scanSupported?: Ref<boolean>
+  /** 锁定批量建点位的目标设备；传入后固定用它，不再让用户选设备 */
+  device?: Ref<DeviceConfig | null>
+  /** 批量建点位前的闸门：返回 false 时不调用批量接口（工作台用它做覆盖二次确认） */
+  confirmBatch?: (drafts: PointConfig[]) => Promise<boolean>
+  /** 批量建点位成功后的回调；传入后由调用方给结果反馈（工作台要按回填结果报成功 N / 失败 M） */
+  onBatchCreated?: (drafts: PointConfig[]) => void | Promise<void>
+}
+
+/**
  * formRef 由页面传入：模板 ref 只能绑定在页面里，跨字段校验高亮的具体调用
  * 仍集中在这里（startScanFn），页面不重复实现校验逻辑。
  */
-export function useRegisterScan(formRef: Ref<FormInstance | undefined>) {
+export function useRegisterScan(
+  formRef: Ref<FormInstance | undefined>,
+  options: RegisterScanOptions = {},
+) {
   // 共享调试目标（审查#5）：总线选择跨调试页保持一致，选项加载后失效值自动回退第一项
   const { buses, busOptions, devices, loading: targetsLoading, selectedBus: bus } = useDebugTargets()
+  /** 本次扫描实际使用的总线：调用方锁定时以锁定值为准 */
+  const scanBus = options.bus ?? bus
   // B3：能力位门控（注册表驱动）——只有声明 supports_register_scan 的协议才允许扫描，
   // 元数据缺失时按不支持处理，避免给出「点了必然失败」的按钮。
   // 「总线 → 协议 → 能力」的推导走共享目标选择器，与从站扫描/报文编辑同一口径。
@@ -127,8 +153,8 @@ export function useRegisterScan(formRef: Ref<FormInstance | undefined>) {
     caps: selectedCaps,
     capsLoaded,
     capsFailed,
-  } = useBusProtocolTarget(buses, bus)
-  const scanSupported = computed(() => selectedCaps.value?.supports_register_scan ?? false)
+  } = useBusProtocolTarget(buses, scanBus)
+  const scanSupported = options.scanSupported ?? computed(() => selectedCaps.value?.supports_register_scan ?? false)
   const slaveId = ref(1)
   const regType = ref<RegType>('holding')
   const startAddr = ref(0)
@@ -189,8 +215,27 @@ export function useRegisterScan(formRef: Ref<FormInstance | undefined>) {
     },
   })
 
+  /**
+   * 本轮扫描是否已被放弃（面板收起 / 换设备 / 组件卸载）。
+   *
+   * `startScan` 是 POST，请求在飞期间面板可能已经关掉：此时若仍 `beginPoll()`，
+   * usePolling 的 onUnmounted 已经跑过，订阅者会永久挂在共享调度器上继续轮询。
+   */
+  let disposed = false
+
+  /**
+   * 停止扫描轮询与在途请求的后续动作（面板收起 / 换设备 / 离开页面）。
+   *
+   * `end()` 幂等且带收尾闩：迟到的进度响应不会再改状态、不会再触发收尾。
+   */
+  function stopScan(): void {
+    disposed = true
+    endPoll()
+    scanning.value = false
+  }
+
   async function startScanFn() {
-    if (!bus.value) { ElMessage.warning('请先选择总线'); return }
+    if (!scanBus.value) { ElMessage.warning('请先选择总线'); return }
     if (!scanSupported.value) { ElMessage.warning('当前总线协议不支持寄存器扫描'); return }
     // ROI: 跨字段校验同时高亮涉及的字段（原实现只弹 toast）
     if (endAddr.value < startAddr.value) {
@@ -204,10 +249,13 @@ export function useRegisterScan(formRef: Ref<FormInstance | undefined>) {
     clearFormFieldErrors(formRef.value, ['startAddr', 'endAddr'])
     scanning.value = true
     scanError.value = ''
+    disposed = false
     // Bug 178: 重复点击「开始扫描」前先停掉上一轮轮询（end 幂等）
     endPoll()
     try {
-      activeScanId = await startScan(bus.value, slaveId.value, regType.value, startAddr.value, endAddr.value)
+      activeScanId = await startScan(scanBus.value, slaveId.value, regType.value, startAddr.value, endAddr.value)
+      // 面板在请求在飞期间被收起 / 换设备：不能再开轮询
+      if (disposed) return
       // 查询扫描结果
       beginPoll()
     } catch (e) {
@@ -299,6 +347,8 @@ export function useRegisterScan(formRef: Ref<FormInstance | undefined>) {
 
   /** 换目标设备时把采集周期换成设备自身的周期（设备未覆盖时保留当前值） */
   watch(batchDeviceId, (id) => {
+    // 目标设备已由调用方锁定：周期由调用方按设备预填，不能被会话设备列表覆盖
+    if (options.device) return
     const dev = devices.value.find((d) => d.id === id)
     if (dev?.interval) batchInterval.value = dev.interval
   })
@@ -323,13 +373,15 @@ export function useRegisterScan(formRef: Ref<FormInstance | undefined>) {
    * - 建议的 `address` 是 0 基起始偏移、`address_num` 是连续寄存器个数；
    * - 点位的 `address_num` 是 0 基偏移、`register_count` 才是个数。
    * 直传会让点位寻址落到错误寄存器。
+   *
+   * @returns 实际提交的点位；取消确认 / 无建议 / 失败时为 null
    */
-  async function batchCreatePoints() {
+  async function batchCreatePoints(): Promise<PointConfig[] | null> {
     const scan = currentScan.value
-    const device = devices.value.find((d) => d.id === batchDeviceId.value)
-    if (!scan) return
-    if (!device) { ElMessage.warning('请先选择目标设备'); return }
-    if (!suggestions.value.length) { ElMessage.warning('暂无点位建议'); return }
+    const device = options.device?.value ?? devices.value.find((d) => d.id === batchDeviceId.value)
+    if (!scan) return null
+    if (!device) { ElMessage.warning('请先选择目标设备'); return null }
+    if (!suggestions.value.length) { ElMessage.warning('暂无点位建议'); return null }
     const fc = FC_BY_REG_TYPE[scan.regType] ?? 3
     const interval = clampInterval(batchInterval.value, northInterval.value)
     const points = suggestions.value.map((s) => {
@@ -348,13 +400,18 @@ export function useRegisterScan(formRef: Ref<FormInstance | undefined>) {
         interval,
       })
     })
+    // 覆盖语义：同 ID 会覆盖已有点位，调用方必须先让用户确认，取消则一条都不写
+    if (options.confirmBatch && !(await options.confirmBatch(points))) return null
     creating.value = true
     try {
       await batchImportPoints(points)
-      ElMessage.success(`已为设备 ${device.name} 批量创建 ${points.length} 个点位`)
+      if (options.onBatchCreated) await options.onBatchCreated(points)
+      else ElMessage.success(`已为设备 ${device.name} 批量创建 ${points.length} 个点位`)
       showSuggestions.value = false
+      return points
     } catch (e) {
       ElMessage.errorAction(e, '批量建点位失败')
+      return null
     } finally {
       creating.value = false
     }
@@ -404,7 +461,8 @@ export function useRegisterScan(formRef: Ref<FormInstance | undefined>) {
     void loadHistory()
     void loadNorthInterval()
   })
-  // Bug 178: 轮询卸载清理由 usePolledTask → usePolling 的 onUnmounted 负责，无需手动处理。
+  // 卸载时除了停轮询，还要拦住「startScan 在飞、组件已卸载」后再开轮询的情况（见 disposed）。
+  onUnmounted(stopScan)
 
   return {
     busOptions,
@@ -434,6 +492,7 @@ export function useRegisterScan(formRef: Ref<FormInstance | undefined>) {
     historyColumns,
     gridInfo,
     startScanFn,
+    stopScan,
     exportScan,
     viewSuggestions,
   }

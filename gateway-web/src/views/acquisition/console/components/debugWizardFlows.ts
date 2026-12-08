@@ -6,9 +6,12 @@
  * 页面只负责渲染与勾选进度，流程内容集中在本文件，便于持续补充经验。
  *
  * 约束：`action.to` 只允许使用站内真实路由（含已有 Hub 的 `?tab=`），
- * `protocol` 只取 {@link WIZARD_PROTOCOLS} 中的值。
+ * 链路连通性这类「要真的发一次请求」的检查统一用 `connectionTestLink()`，
+ * 不在向导里另写一套探测；`protocol` 只取 {@link WIZARD_PROTOCOLS} 中的值。
  */
+import type { RouteLocationRaw } from 'vue-router'
 import type { BusConfig } from '@/api/types'
+import { connectionTestLink } from '@/router/links'
 
 export const WIZARD_PROTOCOLS = [
   'modbus-rtu',
@@ -31,6 +34,17 @@ export const PROTOCOL_LABELS: Record<WizardProtocol, string> = {
   'generic': '通用',
 }
 
+/**
+ * 检查项的跳转目标：字符串路径（流程数据里的动态目标，页面按会话补键）或
+ * `router/links` 构造器产出的命名路由位置（固定业务入口，不手写 path/query）。
+ */
+export type WizardTarget = string | RouteLocationRaw
+
+export interface WizardAction {
+  label: string
+  to: WizardTarget
+}
+
 export interface WizardStep {
   id: string
   /** 检查项标题，动宾结构 */
@@ -38,8 +52,8 @@ export interface WizardStep {
   /** 为什么查、查到什么算正常 */
   detail: string
   /** 可跳转的处置入口（站内路由） */
-  action?: { label: string; to: string }
-  /** 自动检查项：交给页面执行现成检测 */
+  action?: WizardAction
+  /** 自动检查项：交给页面执行现成检测（只判配置与健康快照，不发链路探测） */
   probe?: 'bus' | 'health' | 'device'
 }
 
@@ -159,8 +173,8 @@ export const debugWizardFlows: WizardFlow[] = [
         id: 'test-ip-port',
         title: '测试目标 IP 与 502 端口连通',
         detail:
-          '先 ping 目标 IP，确认网关与设备同网段、网线已接好；再测 502 端口是否开放，检查防火墙与端口占用。',
-        action: { label: '连接测试', to: '/ops?tab=connection-test' },
+          '先 ping 目标 IP，确认网关与设备同网段、网线已接好；再测 502 端口是否开放，检查防火墙与端口占用。链路是否真的连通统一到连接测试实测，向导不再自己发探测。',
+        action: { label: '连接测试', to: connectionTestLink() },
       },
       {
         id: 'check-unit-id',
@@ -335,9 +349,10 @@ export const debugWizardFlows: WizardFlow[] = [
     steps: [
       {
         id: 'check-target-device',
-        title: '确认目标设备在线',
+        title: '确认调试设备已选中',
         detail:
-          '先确认调试设备已选中且在线；设备离线时写入会直接失败，先回到链路排查，不要改点位配置。',
+          '先确认调试设备已选中；自动检查只核对「目标选没选」，设备采集链路通不通请到连接测试逐台实测。设备离线时写入会直接失败，先回到链路排查，不要改点位配置。',
+        action: { label: '连接测试', to: connectionTestLink() },
         probe: 'device',
       },
       {

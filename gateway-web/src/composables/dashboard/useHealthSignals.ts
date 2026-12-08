@@ -129,7 +129,8 @@ export function buildHealthSignals({
       title: '网关健康检查未通过',
       detail: '健康检查未通过，页面数据可能不完整或已停止更新。',
       action: '查看组件健康状态',
-      to: { path: '/ops', query: { tab: 'gateway-diag' } },
+      // 组件状态明细只由「健康报告」分段绘制，入口直接落到那里，省一次跳转
+      to: { path: '/ops', query: { tab: 'gateway-diag', sub: 'health-report' } },
     })
   }
 

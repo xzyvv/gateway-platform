@@ -6,6 +6,8 @@ export interface DeviceRow extends DeviceConfig {
   _status?: 'idle' | 'testing' | 'ok' | 'fail'
   _latency?: number
   _error?: string
+  /** 读取成功时的统一呈现文案（当前值 / 质量 / 读取时间） */
+  _detail?: string
 }
 
 /** 扩展通道行：附加测试状态字段 */

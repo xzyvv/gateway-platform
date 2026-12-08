@@ -20,7 +20,7 @@
 import { ref } from 'vue'
 import UplinkForwardConfig from './UplinkForwardConfig.vue'
 import UplinkTemplate from './UplinkTemplate.vue'
-import ProtocolConvert from '@/views/acquisition/simulate/ProtocolConvert.vue'
+import ProtocolConvert from './ProtocolConvert.vue'
 import { useSectionOpen } from '@/composables/core/useSectionOpen'
 
 // 搜索索引 / 外部深链带 ?sub=protocol-convert 时直接展开并滚到该区块

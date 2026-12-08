@@ -7,8 +7,7 @@ import type { LocationQueryRaw, RouteLocationRaw } from 'vue-router'
  * 不同 path/query；来自搜索索引、重定向和动态向导的数据仍可使用字符串路径。
  */
 export const ROUTE_NAMES = {
-  overview: 'Overview',
-  realtime: 'RealtimeMonitor',
+  overview: 'OverviewHub',
   devices: 'DeviceHub',
   points: 'PointHub',
   console: 'ProtocolConsoleHub',
@@ -37,6 +36,7 @@ export const QUERY_KEYS = {
    */
   onboardingBus: 'onb_bus',
   onboardingSlave: 'onb_slave',
+  onboardingName: 'onb_name',
   bus: 'bus',
   device: 'device',
   point: 'point',
@@ -62,8 +62,12 @@ export const TABS = {
   packetCapture: 'packet-capture',
   /** 报文页签（捕获 / 编辑 / 单步三段合并后的页签名） */
   packet: 'packet',
+  /** 采集调试台的日常闭环页签：选设备与点位 → 读写 → 看原始报文 */
+  tester: 'tester',
   debugWizard: 'debug-wizard',
   taskDiagnosis: 'task-diagnosis',
+  /** 运维 › 连接测试：逐设备采集链路 / 上行通道连通性的执行页 */
+  connectionTest: 'connection-test',
   busLoad: 'bus-load',
   gatewayDiag: 'gateway-diag',
   logs: 'logs',
@@ -234,6 +238,32 @@ export function debugWizardLink(session: ObjectSessionQuery = {}): RouteLocation
 }
 
 /**
+ * 运维 › 连接测试：逐设备采集链路 / 上行通道连通性的**执行页**。
+ *
+ * 调试向导里「链路通不通」这一类检查不再自己探测，统一跳到这里执行
+ * （带着总线/设备会话），避免同一件事在两个入口各做一遍。
+ */
+export function connectionTestLink(session: ObjectSessionQuery = {}): RouteLocationRaw {
+  return withObjectSession(
+    coreLocation(ROUTE_NAMES.ops, TABS.connectionTest),
+    session,
+  )
+}
+
+/**
+ * 点位读写：采集调试台里唯一以「设备」为入口的日常闭环（读写 → 看原始报文）。
+ *
+ * 设备清单的会话条是只读的（页面筛选不写地址栏，见 sessionVisibility.ts），
+ * 从清单去调试台只能靠行内深链把总线 + 设备带过去，否则目标页要重选一遍。
+ */
+export function testerLink(session: ObjectSessionQuery = {}): RouteLocationRaw {
+  return withObjectSession(
+    coreLocation(ROUTE_NAMES.console, TABS.tester),
+    session,
+  )
+}
+
+/**
  * 日志与审计：用设备/点位 ID 作为关键词过滤，级别默认 error。
  * 日志正文未必包含结构化字段，因此关键词是现有能力下最稳妥的定位方式。
  *
@@ -270,6 +300,19 @@ export function statsReportLink(): RouteLocationRaw {
 }
 
 /**
+ * 运维 › 健康诊断 › 健康报告：网关级健康结论与明细的唯一权威页。
+ *
+ * 组件状态、分级问题清单与逐总线明细只在这一页完整绘制，其它页面（运行总览、
+ * 系统 › 网关信息、自诊断）一律只留结论并深链到这里，避免同一份
+ * /api/health/report 快照在多处各画一遍。
+ */
+export function healthReportLink(): RouteLocationRaw {
+  return coreLocation(ROUTE_NAMES.ops, TABS.gatewayDiag, {
+    [QUERY_KEYS.sub]: SUB_TABS.healthReport,
+  })
+}
+
+/**
  * 运行参数 › 总线分节。
  *
  * 接入工作台就地新建的总线只填端口 / 波特率 / 协议，其余串口与网络参数按工业默认值补齐；
@@ -299,11 +342,27 @@ export function mqttConfigSectionLink(): RouteLocationRaw {
  * 工作台是设备 Hub 的「快速接入」页签：设备/点位/扫描结果上的「就地建设备」入口
  * 统一走这里，不再有配置管理里的第二套向导壳。
  *
- * 预填（总线 / 从站地址）走一次性键 onb_bus / onb_slave，不占用会话键 bus / device。
+ * 预填（总线 / 从站地址 / 建议设备名）走一次性键 onb_bus / onb_slave / onb_name，
+ * 不占用会话键 bus / device。
  */
-export function onboardingLink(prefill: { bus?: string; slaveId?: number } = {}): RouteLocationRaw {
+export function onboardingLink(
+  prefill: { bus?: string; slaveId?: number; name?: string } = {},
+): RouteLocationRaw {
   return coreLocation(ROUTE_NAMES.devices, TABS.quickSetup, {
     [QUERY_KEYS.onboardingBus]: prefill.bus,
     [QUERY_KEYS.onboardingSlave]: prefill.slaveId,
+    [QUERY_KEYS.onboardingName]: prefill.name,
+  })
+}
+
+/**
+ * 上行测试：上行配置页签内的抽屉（`?tool=uplink-tester`）。
+ *
+ * 建站链路的最后一段是「验证转发真的发出去了」，工作台不搬第二套上行表单，
+ * 只给到这一个既有抽屉的直达入口。
+ */
+export function uplinkTesterLink(): RouteLocationRaw {
+  return coreLocation(ROUTE_NAMES.uplink, TABS.forwardConfig, {
+    [QUERY_KEYS.tool]: TOOLS.uplinkTester,
   })
 }

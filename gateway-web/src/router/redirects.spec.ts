@@ -113,12 +113,13 @@ describe('旧路径重定向', () => {
   })
 
   it('目标自带固定 fav=1 时覆盖来源 fav=0，其他参数仍保留', () => {
-    const redirect = legacyRedirect('/overview/realtime?fav=1')
+    // 与 /ops/batch-monitor 的真实重定向目标同形：实时数据已是概览 Hub 的页签
+    const redirect = legacyRedirect('/overview?tab=realtime&fav=1')
     const result = redirect(sourceRoute({ fav: '0', device: 'dev-1' }))
 
     expect(result).toMatchObject({
-      path: '/overview/realtime',
-      query: { fav: '1', device: 'dev-1' },
+      path: '/overview',
+      query: { tab: 'realtime', fav: '1', device: 'dev-1' },
       hash: '#source-row',
     })
   })

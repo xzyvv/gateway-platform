@@ -74,8 +74,8 @@ describe('WizardStepVerify.vue', () => {
   it('部分失败使用警告结论并逐条保留成功值与失败原因', async () => {
     // 现场风险：隐藏失败项会让用户误以为整只电表可采，必须同时展示成败明细。
     const results: ReadResult[] = [
-      { name: '电压', id: 'p1', ok: true, value: '230.5' },
-      { name: '电流', id: 'p2', ok: false, value: '从站无响应' },
+      { name: '电压', id: 'p1', ok: true, value: '230.5', quality: 'good', readAt: '12:31:14', reason: '', advice: '' },
+      { name: '电流', id: 'p2', ok: false, value: '—', quality: 'bad', readAt: '12:31:15', reason: '从站无响应', advice: '从站无响应：请检查总线接线与从站地址' },
     ]
     const wrapper = mountStep({
       verifySummary: '采集测试完成：成功 1 个，失败 1 个。',
@@ -89,6 +89,10 @@ describe('WizardStepVerify.vue', () => {
     expect(wrapper.text()).toContain('读取失败')
     expect(wrapper.text()).toContain('230.5')
     expect(wrapper.text()).toContain('从站无响应')
+    // 统一呈现：质量 / 读取时间 / 处置建议都要在表里看得到
+    expect(wrapper.text()).toContain('良好')
+    expect(wrapper.text()).toContain('12:31:14')
+    expect(wrapper.text()).toContain('请检查总线接线与从站地址')
     const tableProps = wrapper.findComponent(DataTable).props() as unknown as { data: ReadResult[] }
     expect(tableProps.data).toEqual(results)
   })
@@ -118,7 +122,9 @@ describe('WizardStepVerify.vue', () => {
 
   it('全部成功使用成功结论并保留逐点读取记录', async () => {
     // 现场风险：只有“成功”总文案而没有明细，现场无法核对数值是否属于目标点位。
-    const results: ReadResult[] = [{ name: '电压', id: 'p1', ok: true, value: '231.2' }]
+    const results: ReadResult[] = [
+      { name: '电压', id: 'p1', ok: true, value: '231.2', quality: 'good', readAt: '12:31:14', reason: '', advice: '' },
+    ]
     const wrapper = mountStep({
       pointCount: 1,
       verifySummary: '采集测试完成：1 个点位全部读取成功。',

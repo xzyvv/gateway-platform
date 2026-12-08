@@ -47,8 +47,9 @@ interface TourRoute {
  * 保留为重定向——这里刻意把它们一起巡游，用于守住「旧书签仍可用」。
  */
 const GROUP_CORE: TourRoute[] = [
-  { path: '/overview', finalUrl: /\/overview$/, docTitle: '运行总览' },
-  { path: '/overview/realtime', finalUrl: /\/overview\/realtime$/, docTitle: '实时数据' },
+  // 概览已纳入 Hub 壳：裸路径落默认页签，旧独立页地址重定向到对应页签
+  { path: '/overview', finalUrl: /\/overview\?tab=overview$/, docTitle: '概览' },
+  { path: '/overview/realtime', finalUrl: /\/overview\?tab=realtime$/, docTitle: '概览' },
   { path: '/devices', finalUrl: /\/devices(\?.*)?$/, docTitle: '设备管理' },
   // 旧「设备运维」Hub → 设备管理 › 设备健康评分
   { path: '/devices/ops', finalUrl: /\/devices\?tab=devices&sub=health-score$/, docTitle: '设备管理' },

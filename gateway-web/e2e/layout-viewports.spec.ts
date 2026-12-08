@@ -13,8 +13,9 @@ import { loginViaForm, stubLanDiscovery } from './helpers'
  */
 
 const PAGES = [
-  { path: '/overview', label: '总览' },
-  { path: '/overview/realtime', label: '实时监控' },
+  // 概览已纳入 Hub 壳：按页签深链量测，壳层导航形态（竖导航 / 顶部横条）才会生效
+  { path: '/overview?tab=overview', label: '总览' },
+  { path: '/overview?tab=realtime', label: '实时监控' },
   { path: '/devices?tab=devices', label: '设备清单' },
   { path: '/points?tab=points', label: '点位清单' },
   { path: '/data?tab=history', label: '历史数据' },

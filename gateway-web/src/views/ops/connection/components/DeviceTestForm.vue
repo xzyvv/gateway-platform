@@ -67,7 +67,7 @@ function statusTag(status: DeviceRow['_status']) {
   return h(ElTag, { type: 'info', size: 'small' }, () => '未测试')
 }
 
-/** 详情列：错误信息 + 去排查 > 读取成功 > 占位符 */
+/** 详情列：失败原因 + 处置建议 + 去排查 > 读取成功（当前值 / 质量 / 读取时间） > 占位符 */
 function detailCell(row: DeviceRow) {
   if (row._error) {
     return h('span', { class: 'ct-error' }, [
@@ -79,7 +79,7 @@ function detailCell(row: DeviceRow) {
       ),
     ])
   }
-  if (row._status === 'ok') return h('span', { class: 'ct-ok' }, '读取成功')
+  if (row._status === 'ok') return h('span', { class: 'ct-ok' }, row._detail || '读取成功')
   return h('span', { class: 'ct-muted' }, '-')
 }
 

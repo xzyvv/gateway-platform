@@ -75,6 +75,8 @@ import { h } from 'vue'
 import { ElTag } from 'element-plus'
 import { VideoPlay } from '@element-plus/icons-vue'
 import DataTable, { type ColumnDef } from '@/components/DataTable.vue'
+import { qualityText } from '@/utils/ui/qualityLabels'
+import { qualityTagType } from '@/utils/ui/statusType'
 import type { ReadResult, VerifyProgress } from './types'
 
 defineProps<{
@@ -94,7 +96,7 @@ const emit = defineEmits<{
   verify: []
 }>()
 
-/** 读取结果表列定义 */
+/** 读取结果表列定义：与统一读结果呈现同口径（数值 / 质量 / 读取时间 / 原因 / 处置建议） */
 const readColumns: ColumnDef<ReadResult>[] = [
   { key: 'name', title: '点位', minWidth: 140, ellipsis: true },
   { key: 'id', title: '点位 ID', minWidth: 180, ellipsis: true },
@@ -108,6 +110,18 @@ const readColumns: ColumnDef<ReadResult>[] = [
       ),
   },
   { key: 'value', title: '数值', width: 140 },
+  {
+    key: 'quality',
+    title: '质量',
+    width: 100,
+    cell: (row) =>
+      row.quality
+        ? h(ElTag, { type: qualityTagType(row.quality), size: 'small' }, () => qualityText(row.quality))
+        : '—',
+  },
+  { key: 'readAt', title: '读取时间', width: 110 },
+  { key: 'reason', title: '失败原因', minWidth: 160, ellipsis: true },
+  { key: 'advice', title: '处置建议', minWidth: 220, ellipsis: true },
 ]
 </script>
 

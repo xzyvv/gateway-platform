@@ -85,7 +85,7 @@
 | `highlight` | `PointList.vue`、`RealtimeMonitor.vue`、`useDevices/query.ts` | 定位并高亮目标行 |
 | `id` | `useDevices/query.ts` | 设备定位（与 `highlight` 互为兜底） |
 | `action` | `PointList.vue`（`edit`）、`DeviceList.vue`（`create` / `edit`）、`ProtocolConvert.vue`（`new-rule`） | 一次性深链动作；读取方统一走 `router/links.ts#readActionQuery()` 白名单校验 |
-| `onb_bus` / `onb_slave` | `Wizard.vue`（接入工作台，挂载时读一次） | 「就地建设备」入口带的一次性预填（总线端口 / 从站地址）。带 `onb_` 前缀，**不得**改用裸 `bus` / `device`（会话键）；写入方统一走 `router/links.ts#onboardingLink()` |
+| `onb_bus` / `onb_slave` / `onb_name` | `Wizard.vue`（接入工作台，挂载时读一次） | 「就地建设备」入口带的一次性预填（总线端口 / 从站地址 / 建议设备名）。带 `onb_` 前缀，**不得**改用裸 `bus` / `device`（会话键）；写入方统一走 `router/links.ts#onboardingLink()` |
 
 ---
 
@@ -105,7 +105,7 @@
    （只认 `edit` / `create` / `new-rule`），不认识的取值一律忽略；**不要**直接比较 `route.query.action`。
 4. 链接一律用 `router/links.ts` 的构造器（`coreLocation` / `withObjectSession` / `withPageFilters` / `pointsLink` / `historyLink` / `onboardingLink` …），不要手写 `{ path, query }`——手写会绕过 `QUERY_KEYS` 与会话补齐。
    接入工作台的入口一律用 `onboardingLink()`：它固定落在设备 Hub 的 `?tab=quick-setup`，
-   预填走一次性键 `onb_bus` / `onb_slave`，不占用会话键。
+   预填走一次性键 `onb_bus` / `onb_slave` / `onb_name`，不占用会话键。
 5. 需要「深链可刷新」的状态才写 URL；纯 UI 态（抽屉开关、tab 内选中）不要写。
 6. 旧深链里的裸 `bus` / `device` / `point` **只当会话值**处理：不做筛选兜底（alias），
    因为顶栏会话条会把裸键写进每个页面的 query，兜底等于把会话值重新当成筛选值。

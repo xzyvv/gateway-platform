@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { nextTick, reactive, ref } from 'vue'
 import { ElButton } from 'element-plus'
@@ -8,8 +8,26 @@ import PointBatchEditDrawer from '@/views/points/batchEdit/PointBatchEditDrawer.
 import PointsFormBody from '@/views/points/dialogs/PointsFormBody.vue'
 import DataTable from '@/components/DataTable.vue'
 import { pointFormContextKey } from '@/views/points/pointFormContext'
+import { listProtocolCapabilities } from '@/api/acquisition/protocols'
+import { resetProtocolCapsCache } from '@/composables/acquisition/useProtocolCaps'
 import type { BusConfig, PointConfig } from '@/api/types'
 import type { PointForm } from '@/composables/devices/usePoints'
+
+// 协议能力是模块级单例：只拦接口，具体门控口径仍走真实 useProtocolCaps
+vi.mock('@/api/acquisition/protocols', () => ({ listProtocolCapabilities: vi.fn() }))
+// 扫描面板在本文件只验证「入口显隐 + 事件接线」：面板自身的行为见 WizardScanPanel.spec.ts，
+// 用桩替换可避免这里真的发起扫描/配置请求
+vi.mock('./WizardScanPanel.vue', () => ({
+  default: {
+    name: 'WizardScanPanel',
+    props: ['device', 'points', 'scanSupported'],
+    emits: ['close', 'created'],
+    template: `<div class="scan-panel-stub">
+      <button class="stub-close" @click="$emit('close')">stub-close</button>
+      <button class="stub-created" @click="$emit('created', [{ id: 'dev1_0' }])">stub-created</button>
+    </div>`,
+  },
+}))
 
 const modbus = { port_name: 'COM1', protocol: 'modbus_rtu', baud_rate: 9600 } as BusConfig
 const savedPoint = {
@@ -31,7 +49,6 @@ interface PointProps {
   deviceId?: string
   formMode?: 'create' | 'edit'
 }
-
 /** 表单上下文：与向导主组件 provide 的字段一致（表单体只依赖这些） */
 function provideContext() {
   const pointForm = reactive<PointForm>({
@@ -122,6 +139,32 @@ async function settle() {
   await flushPromises()
   await nextTick()
 }
+
+/** 协议能力元数据：默认声明支持寄存器扫描 */
+function mockCaps(supportsRegisterScan: boolean) {
+  vi.mocked(listProtocolCapabilities).mockResolvedValue([
+    {
+      name: 'modbus_rtu',
+      capabilities: {
+        supports_write: true,
+        supports_batch_read: true,
+        supports_scan_slaves: true,
+        supports_diag: true,
+        supports_frame_extract: true,
+        supports_register_scan: supportsRegisterScan,
+        supports_auto_detect: false,
+        supports_write_multi: false,
+      },
+    },
+  ] as never)
+}
+
+beforeEach(() => {
+  // 协议能力是模块级单例：不清掉上一条用例的快照，本用例的 mock 不会被重新请求
+  resetProtocolCapsCache()
+  vi.clearAllMocks()
+  mockCaps(true)
+})
 
 describe('WizardStepPoints.vue', () => {
   it('加载中只显示明确进度，不用旧表格或空表单误导操作', () => {
@@ -224,5 +267,63 @@ describe('WizardStepPoints.vue', () => {
     expect(cancel).toBeTruthy()
     await cancel!.trigger('click')
     expect(wrapper.emitted('cancel-edit')).toHaveLength(1)
+  })
+
+  it('协议支持寄存器扫描时露出扫描入口，点击后打开面板并把当前设备与已有点位交给它', async () => {
+    // 现场风险：找寄存器地址是建站最耗时的一步，入口藏起来等于把人赶回「采集调试」页。
+    const wrapper = mountStep()
+    await settle()
+    const entry = wrapper.findAll('button').find((item) => item.text().trim() === '扫描地址并批量建点位')
+    expect(entry, '应存在扫描入口').toBeTruthy()
+    expect(wrapper.find('.scan-panel-stub').exists()).toBe(false)
+
+    await entry!.trigger('click')
+    await nextTick()
+    const panel = wrapper.findComponent({ name: 'WizardScanPanel' })
+    expect(panel.exists()).toBe(true)
+    expect(panel.props('device')).toMatchObject({ id: 'dev1', protocol: 'modbus_rtu' })
+    expect(panel.props('points')).toEqual([savedPoint])
+    expect(panel.props('scanSupported')).toBe(true)
+  })
+
+  it('协议不支持寄存器扫描时不露出入口，只说明原因', async () => {
+    // 现场风险：给所有协议硬开入口，用户点下去必然失败，只会怀疑设备坏了。
+    mockCaps(false)
+    const wrapper = mountStep()
+    await settle()
+    expect(wrapper.findAll('button').some((item) => item.text().trim() === '扫描地址并批量建点位')).toBe(false)
+    expect(wrapper.text()).toContain('不支持寄存器扫描')
+    expect(wrapper.find('.scan-panel-stub').exists()).toBe(false)
+  })
+
+  it('能力元数据加载失败时按不支持处理，不露出入口', async () => {
+    vi.mocked(listProtocolCapabilities).mockRejectedValue(new Error('network down'))
+    const wrapper = mountStep()
+    await settle()
+    expect(wrapper.findAll('button').some((item) => item.text().trim() === '扫描地址并批量建点位')).toBe(false)
+    expect(wrapper.text()).toContain('协议能力元数据加载失败')
+  })
+
+  it('没有点位写权限时不露出扫描入口', async () => {
+    // 现场风险：批量建点位是写操作，无权限还给入口只会吃 403。
+    const wrapper = mountStep({ canAddPoint: false })
+    await settle()
+    expect(wrapper.findAll('button').some((item) => item.text().trim() === '扫描地址并批量建点位')).toBe(false)
+  })
+
+  it('面板收起与批量建点位结果都上抛给主组件，由主组件回填点位列表', async () => {
+    const wrapper = mountStep()
+    await settle()
+    const entry = wrapper.findAll('button').find((item) => item.text().trim() === '扫描地址并批量建点位')!
+    await entry.trigger('click')
+    await nextTick()
+
+    await wrapper.find('.stub-created').trigger('click')
+    expect(wrapper.emitted('scan-created')).toHaveLength(1)
+    expect(wrapper.emitted('scan-created')![0]![0]).toEqual([{ id: 'dev1_0' }])
+
+    await wrapper.find('.stub-close').trigger('click')
+    await nextTick()
+    expect(wrapper.find('.scan-panel-stub').exists()).toBe(false)
   })
 })

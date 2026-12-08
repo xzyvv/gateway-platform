@@ -35,7 +35,6 @@ vi.mock('vue-router', () => ({ useRouter: () => ({ push: mocks.push }) }))
 
 import GatewayDiag from './health/GatewayDiag.vue'
 import DataTable from '@/components/DataTable.vue'
-import HealthStatus from '@/views/overview/HealthStatus.vue'
 import { getGatewayDiagView } from '@/api/diagnostics/view'
 
 function makeDiag(patch: Partial<GatewayDiagView> = {}): GatewayDiagView {
@@ -116,8 +115,8 @@ afterEach(() => {
 })
 
 describe('GatewayDiag 网关自诊断', () => {
-  it('加载后展示真实资源指标、系统信息及网络/串口诊断状态与问题详情', async () => {
-    // 现场风险：指标或接口明细错绑会让运维误判高温、断网、串口故障；问题提示也必须给出可执行处置。
+  it('加载后展示真实资源指标、系统信息及网络/串口诊断状态，并给出结论与权威页入口', async () => {
+    // 现场风险：指标或接口明细错绑会让运维误判高温、断网、串口故障；健康结论必须仍给出分级计数与去向。
     const wrapper = mountPage()
     await settle()
 
@@ -130,20 +129,21 @@ describe('GatewayDiag 网关自诊断', () => {
     expect(wrapper.text()).toContain('12 天 3 小时')
     expect(wrapper.text()).toContain('2 条总线 · 6/8 台设备在线')
 
+    // 组件明细表与问题清单只在相邻的「健康报告」分段绘制，本页不再画第二遍
     const tables = wrapper.findAllComponents(DataTable)
-    expect(tables).toHaveLength(3)
-    expect((tables[1]!.props() as unknown as { data: GatewayDiagView['netInterfaces'] }).data).toEqual(makeDiag().netInterfaces)
-    expect((tables[2]!.props() as unknown as { data: GatewayDiagView['serialPorts'] }).data).toEqual(makeDiag().serialPorts)
+    expect(tables).toHaveLength(2)
+    expect((tables[0]!.props() as unknown as { data: GatewayDiagView['netInterfaces'] }).data).toEqual(makeDiag().netInterfaces)
+    expect((tables[1]!.props() as unknown as { data: GatewayDiagView['serialPorts'] }).data).toEqual(makeDiag().serialPorts)
     for (const text of ['eth0', '192.168.1.10', 'up', 'down', 'ttyS0', 'RS485-2', 'ok', 'error']) {
       expect(wrapper.text()).toContain(text)
     }
-    expect(wrapper.text()).toContain('MQTT 客户端')
-    expect(wrapper.text()).toContain('不可用')
-    expect(wrapper.text()).toContain('队列积压')
-    expect(wrapper.text()).toContain('MQTT_DISCONNECTED')
-    expect(wrapper.text()).toContain('检查 Broker 地址与认证配置')
+    for (const gone of ['组件健康状态', 'MQTT 客户端', '不可用', '队列积压', 'MQTT_DISCONNECTED', '检查 Broker 地址与认证配置']) {
+      expect(wrapper.text()).not.toContain(gone)
+    }
+    // 结论条仍在：分级计数 + 去权威页的入口
     expect(wrapper.text()).toContain('严重 1')
     expect(wrapper.text()).toContain('警告 1')
+    expect(wrapper.text()).toContain('查看健康报告')
   })
 
   it('空接口与不可采集指标显示明确空态和占位符，不用 0 冒充真实值', async () => {
@@ -169,8 +169,10 @@ describe('GatewayDiag 网关自诊断', () => {
     expect(values[0]!.classes()).not.toContain('warn')
     expect(wrapper.text()).toContain('暂无接口')
     expect(wrapper.text()).toContain('暂无串口')
-    expect(wrapper.text()).toContain('暂无组件状态数据')
-    expect(wrapper.text()).toContain('未发现需要处置的问题')
+    // 组件表与问题清单已收敛到健康报告页：这里不再出现它们的空态
+    expect(wrapper.text()).not.toContain('暂无组件状态数据')
+    expect(wrapper.text()).not.toContain('未发现需要处置的问题')
+    expect(wrapper.text()).toContain('严重 0')
     expect(wrapper.text()).not.toContain('NaN')
     expect(wrapper.text()).not.toContain('undefined')
   })
@@ -188,14 +190,12 @@ describe('GatewayDiag 网关自诊断', () => {
 
     const wrapper = mountPage()
     await nextTick()
-    expect(wrapper.findComponent(HealthStatus).props('loading')).toBe(true)
     expect(wrapper.text()).toContain('读取中')
     expect(wrapper.findAll('.mcard .v').map((item) => item.text())).toEqual(['—', '—', '—', '—'])
 
     resolveDiag(makeDiag({ cpuTemp: 55, cpuUsage: 20 }))
     await settle()
     expect(wrapper.findAll('.mcard .v').map((item) => item.text())).toEqual(['55℃', '20%', '61%', '73%'])
-    expect(wrapper.findComponent(HealthStatus).props('loading')).toBe(true)
   })
 
   it('诊断接口失败显示页内原因与重试，重试成功后恢复真实指标', async () => {

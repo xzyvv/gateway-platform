@@ -73,6 +73,8 @@ export interface DeviceColumnContext {
   /** 设备诊断与现场报文 */
   diagnoseDevice: (row: DeviceRow) => void
   packetDevice: (row: DeviceRow) => void
+  /** 带总线/设备进入采集调试台（点位读写）；缺省时该入口不渲染（列定义可脱离页面单测） */
+  debugDevice?: (row: DeviceRow) => void
   /** 是否具备写权限（device.write） */
   readonly canWriteDevice: boolean
 }
@@ -223,7 +225,7 @@ export function createDeviceColumns(ctx: DeviceColumnContext): ColumnDef<DeviceR
       },
     },
     actionColumn<DeviceRow>({
-      // 固定在右缘：高频“点位 / 编辑”外露，资产、诊断、报文、删除收进更多。
+      // 固定在右缘：高频“点位 / 编辑”外露，资产、点位读写、诊断、报文、删除收进更多。
       width: 148,
       fixed: 'right',
       // 按钮级权限：编辑/删除仅 device.write 可见
@@ -243,6 +245,8 @@ export function createDeviceColumns(ctx: DeviceColumnContext): ColumnDef<DeviceR
         }
         const items = [
           h(ElDropdownItem, { command: 'asset' }, () => '资产信息'),
+          // 与点位清单同口径的会话深链：清单页会话条只读，目标只能靠行内入口带过去
+          ...(ctx.debugDevice ? [h(ElDropdownItem, { command: 'debug' }, () => '点位读写')] : []),
           h(ElDropdownItem, { command: 'diagnose' }, () => '采集诊断'),
           h(ElDropdownItem, { command: 'packet' }, () => '查看报文'),
         ]
@@ -253,6 +257,7 @@ export function createDeviceColumns(ctx: DeviceColumnContext): ColumnDef<DeviceR
           trigger: 'click',
           onCommand: (cmd: string) => {
             if (cmd === 'asset') ctx.openAsset(row)
+            else if (cmd === 'debug') ctx.debugDevice?.(row)
             else if (cmd === 'diagnose') ctx.diagnoseDevice(row)
             else if (cmd === 'packet') ctx.packetDevice(row)
             else if (cmd === 'delete') ctx.removeDevice(row)

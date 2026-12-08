@@ -6,7 +6,7 @@
       </template>
     </SectionHeader>
 
-    <p class="cap">按协议与症状排查，按顺序执行检查项；不确定跳过也可以，最后会给出下一步入口。</p>
+    <p class="cap">按协议与症状排查，按顺序执行检查项；链路通不通统一到连接测试实测，不确定跳过也可以，最后会给出下一步入口。</p>
 
     <el-card shadow="never" class="section-card filters">
       <div class="filter-row">
@@ -117,7 +117,7 @@
           <span class="lbl">下一步</span>
           <el-button
             v-for="a in nextActions"
-            :key="a.to"
+            :key="a.key"
             size="small"
             @click="go(a.to)"
           >{{ a.label }}</el-button>
@@ -141,6 +141,9 @@
  * - health → useHealthReport() 的聚合快照，列出与该协议相关的 problems
  * - device → useDebugTargets() 的真实设备列表与当前选中设备
  *
+ * 三类自动检查都只看配置与健康快照，不发链路探测：链路是否连通由连接测试执行，
+ * 向导的连通性检查项只给到那里的入口（见 debugWizardFlows 的 connectionTestLink）。
+ *
  * 勾选状态仅保存在组件内（切换流程即清空），不引入新的全局单例。
  */
 import { computed, ref, watch } from 'vue'
@@ -150,6 +153,7 @@ import { useDebugTargets } from '@/composables/acquisition/useDebugTargets'
 import { useHealthReport } from '@/composables/system/useHealthReport'
 import { extractErrorMessage } from '@/utils/error/errorHandler'
 import { buildSessionLink } from '@/utils/ui/sessionLink'
+import { withObjectSession } from '@/router/links'
 import {
   PROTOCOL_LABELS,
   WIZARD_PROTOCOLS,
@@ -157,6 +161,7 @@ import {
   type WizardFlow,
   type WizardProtocol,
   type WizardStep,
+  type WizardTarget,
 } from './components/debugWizardFlows'
 import {
   levelTagType,
@@ -251,10 +256,13 @@ watch(selectedFlowId, () => {
   loadingStepId.value = null
 })
 
-function go(to: string | undefined) {
+function go(to: WizardTarget | undefined) {
   if (!to) return
-  // 带着当前总线/设备去目标页：抓包筛选、点位清单无需重选，整理出的链接也可直接分享
-  void router.push(buildSessionLink(to, { bus: selectedBus.value, device: selectedDeviceId.value }))
+  // 带着当前总线/设备去目标页：抓包筛选、点位清单无需重选，整理出的链接也可直接分享。
+  // 字符串目标来自流程数据（可带 ?tab= / 页面筛选键），命名路由目标由 links 构造器产出，
+  // 两类都只补缺地带上会话键。
+  const session = { bus: selectedBus.value, device: selectedDeviceId.value }
+  void router.push(typeof to === 'string' ? buildSessionLink(to, session) : withObjectSession(to, session))
 }
 
 function setProbe(stepId: string, result: ProbeResult) {

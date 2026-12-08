@@ -64,7 +64,7 @@ describe('sessionBarVisibility', () => {
   })
 
   it('其余列表筛选、多对象查询与批量任务不显示，避免把「全部」误当成会话目标', () => {
-    for (const name of ['Overview', 'UplinkHub', 'SystemHub', 'ConfigHub']) {
+    for (const name of ['OverviewHub', 'UplinkHub', 'SystemHub', 'ConfigHub']) {
       expect(sessionBarVisibility(route(name)).show, name).toBe(false)
     }
     // 同 Hub 的其它页签不是单对象操作页

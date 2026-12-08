@@ -49,6 +49,7 @@ vi.mock('@/composables/system/useHealthReport', async () => {
 
 import HealthReport from './HealthReport.vue'
 import HealthProblemList from './HealthProblemList.vue'
+import HealthStatus from '@/views/overview/HealthStatus.vue'
 
 function report(over: Record<string, unknown> = {}) {
   return {
@@ -147,13 +148,27 @@ describe('HealthReport 健康结论页', () => {
     const wrapper = mount(HealthReport)
     await settle()
     const text = wrapper.text()
-    expect(text).toContain('MQTT 客户端：正常')
+    expect(text).toContain('MQTT 客户端')
+    expect(text).toContain('正常')
     expect(text).toContain('降级运行')
     expect(text).toContain('不可用')
     // 英文原词不再透出（DD-68：改走 utils/healthStatus 的中文词表）
     expect(text).not.toContain('mqtt：ok')
     expect(text).not.toContain('modbus：degraded')
     expect(text).not.toContain('iec104：down')
+  })
+
+  it('组件明细表只在本页绘制：其它页面收敛后，这里仍是完整落点', async () => {
+    const wrapper = mount(HealthReport)
+    await settle()
+    const table = wrapper.findComponent(HealthStatus)
+    expect(table.exists()).toBe(true)
+    expect(table.props('healthRows')).toEqual([
+      { name: 'mqtt', status: 'ok' },
+      { name: 'modbus', status: 'degraded' },
+      { name: 'iec104', status: 'down' },
+    ])
+    expect(wrapper.text()).toContain('组件状态（3 项）')
   })
 
   it('总线明细按行渲染，缺失值统一显示「—」', async () => {

@@ -87,11 +87,11 @@
         </div>
       </el-collapse-item>
       <el-collapse-item name="components">
-        <template #title>组件状态（{{ componentChips.length }} 项）</template>
+        <template #title>组件状态（{{ componentCount }} 项）</template>
+        <!-- B2：组件状态表只在本页绘制一次。运行总览 / 网关信息 / 自诊断此前各画一遍
+             同一份 report.components，用户要在几处比对同源副本；现在它们只留结论 + 深链。 -->
+        <HealthStatus :health-rows="healthRows" />
         <div class="chips">
-          <el-tag v-for="c in componentChips" :key="c.key" :type="c.tag" size="small">
-            {{ c.name }}：{{ c.label }}
-          </el-tag>
           <span class="generated">{{ generatedAt }}</span>
         </div>
       </el-collapse-item>
@@ -117,9 +117,10 @@ import type { ColumnDef } from '@/components/DataTable.vue'
 import type { HealthBusRow } from '@/api/system/status'
 import { useHealthReport } from '@/composables/system/useHealthReport'
 import { busSuccessTag, QUEUE_BACKLOG_WARN } from '@/utils/health/healthVerdict'
-import { diskLevelMeta, healthComponentLabel, healthStatusInfo } from '@/utils/health/healthStatus'
+import { diskLevelMeta, healthRowsFromComponents } from '@/utils/health/healthStatus'
 import { formatTimeOfDay } from '@/utils/time/datetime'
 import HealthProblemList from './HealthProblemList.vue'
+import HealthStatus from '@/views/overview/HealthStatus.vue'
 
 // 与运行总览 / 自诊断 / 网关信息共享同一份模块级快照；手动刷新强制绕过 10s TTL
 const { report, loading, refresh, overallStatus, problemCounts } = useHealthReport()
@@ -141,6 +142,9 @@ const summary = computed(
 )
 const components = computed(() => report.value?.components ?? {})
 const buses = computed(() => report.value?.buses ?? [])
+/** 组件明细行：与共享表格组件同源（组件名/状态名走 utils/healthStatus 的唯一词表） */
+const healthRows = computed(() => healthRowsFromComponents(components.value))
+const componentCount = computed(() => healthRows.value.length)
 
 const statusMeta = computed(() => {
   // 首次加载时沿用「读取中」，避免把「还没数据」显示成「暂无数据」
@@ -198,21 +202,6 @@ const queueBad = computed(() => summary.value.queue_len >= QUEUE_BACKLOG_WARN)
  */
 const evictedRows = computed(() => summary.value.queue_evicted_rows ?? 0)
 const evictedUndeliveredRows = computed(() => summary.value.queue_evicted_undelivered_rows ?? 0)
-
-const componentChips = computed(() =>
-  Object.entries(components.value).map(([name, status]) => {
-    // 组件名 / 状态名 / 徽章色统一走 utils/healthStatus：那里登记的是后端
-    // /health/ready 的真实取值（process/mqtt/queue/ota、ok/down/backpressure/
-    // degraded），本页不再自建一套映射。
-    const info = healthStatusInfo(status)
-    return {
-      key: name,
-      name: healthComponentLabel(name),
-      label: info.label,
-      tag: info.tag,
-    }
-  }),
-)
 
 const diskLevel = computed(() => diskLevelMeta(summary.value.disk_level))
 

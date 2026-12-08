@@ -569,7 +569,8 @@ describe('路由一致性元测试', () => {
     }
     // P1 仅三处结构性合并：设备分组、队列排障、部署向导分别并入宿主页抽屉；
     // 声明页签由 32 降为 29，旧名仍由 aliases/toolAliases 兼容。
-    expect(tabTotal, '解析到的 Hub 页签过少，name/label 提取正则可能腐坏').toBeGreaterThanOrEqual(29)
+    // C2：概览纳入 Hub 壳，运行总览 / 实时数据由独立路由页变为两个页签（+2），29 → 31。
+    expect(tabTotal, '解析到的 Hub 页签过少，name/label 提取正则可能腐坏').toBeGreaterThanOrEqual(31)
     expect(
       missing,
       `以下 Hub 页签在菜单/搜索索引无入口，用户只能靠翻页签发现：\n${missing.join('\n')}`,

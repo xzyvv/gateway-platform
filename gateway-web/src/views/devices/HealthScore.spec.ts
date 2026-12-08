@@ -1,6 +1,7 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
+import { reportHubContentWidth } from '@/composables/core/useInspector'
 
 /**
  * D1：设备管理 › 设备健康评分（HealthScore）行为测试。
@@ -110,8 +111,22 @@ async function settle() {
   await nextTick()
 }
 
+/** 本文件所有挂载过的页面实例：必须统一卸载，否则上报宽度后旧实例会跟着切到检查器形态并投送到新挂载点 */
+const mounted: Array<ReturnType<typeof mount>> = []
+
 function mountPage() {
-  return mount(HealthScore, { global: { stubs: { ElDrawer: DrawerStub } } })
+  const wrapper = mount(HealthScore, { global: { stubs: { ElDrawer: DrawerStub } } })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+/** 模拟 Hub 页：第三栏挂载点 + 已上报的壳层宽度，检查器才可能内联 */
+function withHubTarget(width = 1400): HTMLElement {
+  reportHubContentWidth(width)
+  const host = document.createElement('div')
+  host.id = 'hub-inspector-target'
+  document.body.appendChild(host)
+  return host
 }
 
 function button(wrapper: ReturnType<typeof mountPage>, text: string) {
@@ -129,6 +144,14 @@ describe('HealthScore 设备健康评分', () => {
     vi.clearAllMocks()
     listHealthMock.mockResolvedValue([...ROWS])
     listShadowsMock.mockResolvedValue([...SHADOWS])
+  })
+
+  afterEach(() => {
+    for (const w of mounted) w.unmount()
+    mounted.length = 0
+    // 模块级容器宽度与 Hub 挂载点必须复位，否则会泄漏到其它用例
+    reportHubContentWidth(null)
+    document.body.innerHTML = ''
   })
 
   it('首屏：汇总只对已评分设备取均值，五档计数与列表一致', async () => {
@@ -230,7 +253,7 @@ describe('HealthScore 设备健康评分', () => {
     expect(text).toContain('严重')
   })
 
-  it('查看详情抽屉：等级文案、null 指标渲染「—」、趋势明细逐项给分', async () => {
+  it('查看详情：等级文案、null 指标渲染「—」、趋势明细逐项给分', async () => {
     const wrapper = mountPage()
     await settle()
     await button(wrapper, '查看详情').trigger('click')
@@ -245,13 +268,39 @@ describe('HealthScore 设备健康评分', () => {
     expect(detail.findAllComponents({ name: 'ElProgress' })).toHaveLength(2)
   })
 
+  it('宽屏：健康详情进第三栏而不是新弹窗，关闭后列表原样保留', async () => {
+    const host = withHubTarget()
+    const wrapper = mountPage()
+    await settle()
+
+    await button(wrapper, '查看详情').trigger('click')
+    await settle()
+
+    // 详情投送到 Hub 预留的第三栏，页面内不再出现覆盖式弹窗
+    expect(host.querySelector('.detail')).not.toBeNull()
+    expect(host.querySelector('.side-inspector-title')?.textContent).toBe('设备健康详情')
+    expect(host.textContent).toContain('采集成功率')
+    expect(wrapper.find('.el-dialog').exists()).toBe(false)
+    // 跳转动作不能因迁移丢失
+    expect(host.textContent).toContain('去采集诊断')
+
+    host.querySelector<HTMLButtonElement>('.side-inspector-close')!.click()
+    await settle()
+
+    expect(host.querySelector('.side-inspector')).toBeNull()
+    // 关闭详情不得影响列表：五台设备与排序都还在
+    expect(tableData(wrapper).map((r) => r.deviceId)).toEqual(['A', 'B', 'C', 'D', 'E'])
+    expect(wrapper.find('.score-num').text()).toBe('65')
+  })
+
   it('查看点位抽屉：按设备展示点位快照与质量标签', async () => {
     const wrapper = mountPage()
     await settle()
     await button(wrapper, '查看点位').trigger('click')
     await settle()
 
-    const drawerText = wrapper.findAll('.drawer-stub')[1]!.text()
+    // 点位明细仍是覆盖式抽屉（内含 3 列点位表，检查器宽度下会横向滚动）
+    const drawerText = wrapper.findAll('.drawer-stub')[0]!.text()
     expect(drawerText).toContain('温度 25℃')
     expect(drawerText).toContain('5 秒')
     // 点位质量标签按统一口径本地化：bad → 坏值

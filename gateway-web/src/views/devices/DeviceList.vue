@@ -148,7 +148,7 @@ import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
 import FilterToolbar, { type FilterField } from '@/components/FilterToolbar.vue'
 import PageHeaderActions from '@/components/PageHeaderActions'
 import { pointsSessionLink, diagnosisLink, packetCaptureLink } from '@/utils/ui/sessionLink'
-import { readActionQuery, ACTIONS } from '@/router/links'
+import { readActionQuery, ACTIONS, testerLink } from '@/router/links'
 import { showNextStepNotification } from '@/utils/ui/nextStepNotification'
 import { useColumnPrefs } from '@/composables/core/useTablePrefs'
 import { usePermission } from '@/composables/auth/usePermission'
@@ -570,6 +570,7 @@ const deviceColumns = createDeviceColumns({
   })),
   diagnoseDevice: (row) => router.push(diagnosisLink({ device: row.id, bus: row.bus })),
   packetDevice: (row) => router.push(packetCaptureLink({ device: row.id, bus: row.bus })),
+  debugDevice: (row) => router.push(testerLink({ device: row.id, bus: row.bus })),
   get canWriteDevice() { return canWriteDevice.value },
 })
 </script>

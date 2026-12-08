@@ -15,12 +15,26 @@ export interface NewBusForm {
   tcp_addr?: string
 }
 
-/** 单个点位的采集验证结果（附加区） */
+/**
+ * 单个点位的采集验证结果（附加区）。
+ *
+ * 字段与 `utils/device/pointReadResult` 的统一视图对齐：成功看数值/质量/读取时间，
+ * 失败看原因原文与处置建议，避免同一动作在验证表里只剩一列「数值」承载两种含义。
+ */
 export interface ReadResult {
   name: string
   id: string
   ok: boolean
+  /** 读取到的数值文本；失败时为 '—' */
   value: string
+  /** 后端质量码原文；未给质量时为空串（文案与徽章色由统一口径现算） */
+  quality: string
+  /** 本次读取时间（HH:mm:ss） */
+  readAt: string
+  /** 失败原因（后端原文）；成功时为空串 */
+  reason: string
+  /** 失败时的处置建议；成功时为空串 */
+  advice: string
 }
 
 /** 本轮采集验证的抽样/分批进度（附加区） */

@@ -11,6 +11,7 @@
 import { computed, ref } from 'vue'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useReadPointNow } from '@/composables/data/useReadPointNow'
+import { toPointReadView } from '@/utils/device/pointReadResult'
 import type { PointConfig } from '@/api/types'
 import type { ReadResult, VerifyProgress } from './types'
 import { useUnmountedGuard } from '@/composables/core/useUnmountedGuard'
@@ -104,11 +105,17 @@ export function useVerifyStep() {
           if (outcome.ok) ok++
           completed++
           const name = point ? point.name || point.id : outcome.pointId
+          // 逐条结果走统一呈现：失败项必须带后端原因与处置建议，不能只剩一列「数值」
+          const view = toPointReadView(outcome)
           readResults.value.push({
             name,
             id: outcome.pointId,
-            ok: outcome.ok,
-            value: outcome.ok ? String(outcome.value) : outcome.error || '无响应',
+            ok: view.ok,
+            value: view.ok ? view.valueText : '—',
+            quality: view.qualityCode,
+            readAt: view.readAt,
+            reason: view.ok ? '' : view.reason || '无响应',
+            advice: view.advice,
           })
           completedCount.value = completed
           successCount.value = ok

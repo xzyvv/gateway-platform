@@ -157,7 +157,7 @@ describe('Tester 点位读写', () => {
     await settle()
 
     expect(readOnce).toHaveBeenCalledWith('p-1')
-    expect(wrapper.findComponent(CurrentValuePanel).props('currentValue')).toBe(25.5)
+    expect(wrapper.findComponent(CurrentValuePanel).props('currentValue')).toBe('25.5')
     const logs = logsOf(wrapper)
     expect(logs[0]?.tag).toBe('读取')
     expect(logs[0]?.message).toContain('温度 = 25.5')
@@ -200,9 +200,13 @@ describe('Tester 点位读写', () => {
 
     expect(wrapper.findComponent(CurrentValuePanel).props('currentValue')).toBe('—')
     expect(wrapper.findComponent(CurrentValuePanel).props('valueError')).toBe(true)
+    // 面板常驻给出原因与下一步，不只把底层错误串写进操作记录
+    expect(wrapper.findComponent(CurrentValuePanel).props('valueReason')).toBe('timeout after 3 retries')
+    expect(wrapper.findComponent(CurrentValuePanel).props('valueAdvice')).toContain('超时')
     const logs = logsOf(wrapper)
     expect(logs[0]?.type).toBe('danger')
     expect(logs[0]?.message).toContain('读取失败')
+    expect(logs[0]?.message).toContain('timeout after 3 retries')
   })
 
   it('写入前必须二次确认：未确认则不发起写入请求', async () => {

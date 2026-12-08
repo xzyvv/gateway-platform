@@ -1,8 +1,9 @@
 <template>
   <div class="gd"><SectionHeader title="自诊断" icon="Cpu" />
     <!-- R2：网关级健康结论已收敛到「运维 › 健康报告」唯一结论页。
-         本页只保留一行摘要 + 深链，不再自渲染一张结论卡（与相邻的健康报告页签会给出两个结论）；
-         组件清单与问题清单仍复用同一份 /api/health/report 快照；下方 CPU/网络/串口明细走自诊断接口。 -->
+         本页只保留一行摘要 + 深链，不再自渲染一张结论卡（与相邻的健康报告页签会给出两个结论）。
+         B2：组件明细表与问题清单同样只由健康报告页绘制——本页与它是同一页签组里的相邻分段，
+         再各画一遍等于让用户比对两份同源快照；本页只保留自诊断接口独有的硬件 / 网络 / 串口明细。 -->
     <HealthConclusionBar
       :problems="report?.problems ?? []"
       :status="overallStatus"
@@ -10,8 +11,6 @@
       :generated-at-ms="report?.generated_at_ms"
       :summary-text="summaryText"
     />
-    <HealthStatus :health-rows="healthRows" :loading="loading" />
-    <HealthProblemList :problems="report?.problems ?? []" />
     <!-- 自诊断接口失败不能只剩 toast：页面全是「—」时运维无法区分「平台不支持」与「读取失败」，
          必须给出页内原因与重试入口 -->
     <el-alert
@@ -62,19 +61,15 @@ import type { ColumnDef } from '@/components/DataTable.vue'
 import { tagColumn } from '@/composables/core/commonColumns'
 import { getGatewayDiagView as getDiag, type GatewayDiagView as GatewayDiag, type NetInterfaceView, type SerialPortView } from '@/api/diagnostics/view'
 import { useHealthReport } from '@/composables/system/useHealthReport'
-import { healthRowsFromComponents } from '@/utils/health/healthStatus'
 import { formatBytes } from '@/utils/time/format'
 import { extractErrorReason } from '@/utils/error/errorHandler'
-import HealthStatus from '@/views/overview/HealthStatus.vue'
 import HealthConclusionBar from '@/views/ops/health/HealthConclusionBar.vue'
-import HealthProblemList from './HealthProblemList.vue'
 
 const diag = ref<GatewayDiag>({} as GatewayDiag)
 
-// 健康结论 / 组件清单 / 问题清单来自聚合报告（与总览/健康报告同源）
-const { report, loading, refresh, overallStatus, problemCounts } = useHealthReport()
-const healthRows = computed(() => healthRowsFromComponents(report.value?.components))
-// 一行摘要：总线数与在线设备数，完整结论（逐总线明细/分级处置）在健康报告页
+// 健康结论（综合状态 + 分级计数 + 一行摘要）来自聚合报告，与总览/健康报告同源
+const { report, refresh, overallStatus, problemCounts } = useHealthReport()
+// 一行摘要：总线数与在线设备数，完整结论（组件明细/逐总线/分级处置）在健康报告页
 const summaryText = computed(() => {
   const s = report.value?.summary
   if (!s) return ''

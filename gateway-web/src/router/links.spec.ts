@@ -8,10 +8,13 @@ import {
   SUB_TABS,
   TABS,
   busConfigSectionLink,
+  connectionTestLink,
   coreLocation,
+  debugWizardLink,
   deviceBatchImportLink,
   devicesLink,
   diagnosisLink,
+  healthReportLink,
   historyLink,
   logsLink,
   mqttConfigSectionLink,
@@ -21,6 +24,8 @@ import {
   protocolConvertLink,
   readActionQuery,
   statsReportLink,
+  testerLink,
+  uplinkTesterLink,
   withObjectSession,
 } from './links'
 
@@ -67,6 +72,24 @@ describe('核心链接构造器', () => {
     })
   })
 
+  it('点位读写带对象会话落到采集调试台（清单 → 调试不必重选目标）', () => {
+    const tester = resolveQuery(testerLink({ bus: 'bus1', device: 'dev1' }))
+    expect(tester.path).toBe('/acquisition/console')
+    expect(tester.query).toMatchObject({ tab: 'tester', bus: 'bus1', device: 'dev1' })
+  })
+
+  it('连接测试与调试向导互相指向，并带上对象会话', () => {
+    // 连通性执行只在连接测试做：向导的链路类检查项跳到这里，连接测试失败后跳回向导
+    const session = { bus: 'bus1', device: 'dev1' }
+    const ct = resolveQuery(connectionTestLink(session))
+    expect(ct.path).toBe('/ops')
+    expect(ct.query).toMatchObject({ tab: TABS.connectionTest, bus: 'bus1', device: 'dev1' })
+
+    const wizard = resolveQuery(debugWizardLink(session))
+    expect(wizard.path).toBe('/acquisition/console')
+    expect(wizard.query).toMatchObject({ tab: TABS.debugWizard, bus: 'bus1', device: 'dev1' })
+  })
+
   it('日志、协议转换、统计报告和接入工作台使用登记的子目标', () => {
     expect(resolveQuery(logsLink({ point: 'p1', level: 'error' })).query).toMatchObject({
       tab: 'logs', filter: 'p1', level: 'error',
@@ -95,6 +118,22 @@ describe('核心链接构造器', () => {
       path: '/system/config',
       query: { tab: TABS.runtimeConfig, section: 'mqtt' },
     })
+    // 建议设备名同样走一次性键，不占用会话键
+    expect(resolveQuery(onboardingLink({ bus: 'COM3', slaveId: 7, name: 'COM3_slave_7' })).query).toMatchObject({
+      onb_name: 'COM3_slave_7',
+    })
+    // 建站最后一段「验证转发」落到上行配置页签内的上行测试抽屉
+    expect(resolveQuery(uplinkTesterLink())).toMatchObject({
+      path: '/uplink',
+      query: { tab: TABS.forwardConfig, tool: 'uplink-tester' },
+    })
+  })
+
+  it('健康报告深链固定落到运维 › 健康诊断 › 健康报告分段', () => {
+    // 引用方（结论条 / 总览入口）都走这个构造器，不各自手写 path/query
+    const health = resolveQuery(healthReportLink())
+    expect(health.path).toBe('/ops')
+    expect(health.query).toMatchObject({ tab: TABS.gatewayDiag, sub: SUB_TABS.healthReport })
   })
 
   it('空值不写入；额外 query 可覆盖默认 tab；会话只补缺不覆盖显式筛选', () => {

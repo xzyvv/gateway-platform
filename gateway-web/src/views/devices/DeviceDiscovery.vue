@@ -138,12 +138,27 @@ import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn, protocolColumn } from '@/composables/core/commonColumns'
 import type { BusConfig } from '@/api/types'
 import { useDiscoverWizard } from '@/composables/devices/useDiscoverWizard'
+import { usePermission } from '@/composables/auth/usePermission'
+import { onboardingLink } from '@/router/links'
 import QuickBusForm from '@/components/industrial/QuickBusForm.vue'
 
 const router = useRouter()
 /** N5: 无总线空态直达「运行参数 → 总线」页签（Hub 页签必须显式带 tab，否则不会挂载） */
 function goAddBus() {
   router.push('/system/config?tab=runtime-config')
+}
+
+const { can } = usePermission()
+const canWriteDevice = computed(() => can('device.write'))
+
+/**
+ * 发现结果转配置：总线、从站地址与建议设备名作为一次性预填带进接入工作台。
+ *
+ * 本向导原本只能「批量导入」建出空设备，点位还得自己去设备清单里找到那台设备再配；
+ * 这里给一条直接进工作台接着配点位的路，表单仍是工作台那一份，不新增第二套实现。
+ */
+function openOnboarding(row: FoundDeviceRow): void {
+  void router.push(onboardingLink({ bus: row.bus, slaveId: row.slave_id, name: row.name }))
 }
 
 const {
@@ -211,6 +226,23 @@ const foundColumns: ColumnDef<FoundDeviceRow>[] = [
         'onUpdate:modelValue': (v: string) => { row.id = v },
       }),
   },
+  actionColumn<FoundDeviceRow>({
+    key: 'action',
+    width: 130,
+    cell: (row) =>
+      h(
+        ElButton,
+        {
+          size: 'small',
+          disabled: !canWriteDevice.value,
+          title: canWriteDevice.value
+            ? '按该从站打开接入工作台，接着配置点位'
+            : '当前凭证没有 device.write，无法建设备',
+          onClick: () => openOnboarding(row),
+        },
+        () => '去配点位',
+      ),
+  }),
 ]
 </script>
 

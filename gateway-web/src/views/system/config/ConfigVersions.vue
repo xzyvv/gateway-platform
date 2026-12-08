@@ -69,7 +69,14 @@
       </el-timeline-item>
     </el-timeline>
 
-    <el-drawer v-model="showSnapshot" :title="`版本 v${snapshotVersion?.id ?? ''} 配置快照`" :size="DRAWER_SIZE_LG">
+    <!-- 配置快照：只读。宽屏进第三栏与版本时间线同屏对照，窄屏/非 Hub 用弹窗；
+         JSON 走 pre-wrap + break-all，窄栏只是折行，不会截断（见 EditSurface）。 -->
+    <EditSurface
+      v-model="showSnapshot"
+      :title="`版本 v${snapshotVersion?.id ?? ''} 配置快照`"
+      :subtitle="snapshotVersion ? `${snapshotVersion.message || '(无备注)'} · ${formatTime(snapshotVersion.created_at)}` : ''"
+      width="720px"
+    >
       <div class="snapshot-body">
         <!-- 快照加载中用代码行骨架占位，避免用「加载中...」空态伪装 loading -->
         <el-skeleton v-if="snapshotLoading && !snapshotJson" animated class="snapshot-skeleton">
@@ -86,8 +93,9 @@
         <pre v-else-if="snapshotJson">{{ snapshotJson }}</pre>
         <empty-state v-else description="暂无快照内容" />
       </div>
-    </el-drawer>
+    </EditSurface>
 
+    <!-- 版本对比：双栏 JSON diff + 两个 200px 下拉，检查器宽度下不可读，保留覆盖式抽屉 -->
     <el-drawer v-model="showCompare" title="版本对比" :size="DRAWER_SIZE_LG">
       <div class="compare-bar">
         <span>从</span>
@@ -148,6 +156,7 @@
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { useConfigVersions } from '@/composables/config/useConfigVersions'
 import { DRAWER_SIZE_LG } from '@/composables/core/drawerSizes'
+import EditSurface from '@/components/EditSurface.vue'
 
 const {
   versions, loading, backingUp,

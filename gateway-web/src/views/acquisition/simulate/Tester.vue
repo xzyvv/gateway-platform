@@ -32,6 +32,10 @@
           :value-loading="valueLoading"
           :value-error="valueError"
           :value-unit="selectedPointType"
+          :value-quality="valueQuality"
+          :value-read-at="valueReadAt"
+          :value-reason="valueReason"
+          :value-advice="valueAdvice"
           :diag-loading="diagLoading"
           :supports-diag="supportsDiag"
           @read="doRead"
@@ -88,6 +92,7 @@ import { useObjectSession } from '@/composables/acquisition/useObjectSession'
 import { useProtocolGates } from '@/composables/acquisition/useProtocolGates'
 import { extractErrorMessage } from '@/utils/error/errorHandler'
 import { withDiagHint } from '@/utils/error/diagHints'
+import { toPointReadView } from '@/utils/device/pointReadResult'
 import { formatClock } from '@/utils/time/datetime'
 import { csvFilename, downloadTableCsv } from '@/utils/csv/exportCsv'
 import { copyText } from '@/utils/ui/clipboard'
@@ -119,6 +124,11 @@ const { selectedProtocol, capsKnown, supportsWrite, supportsBatchRead, supportsS
 const currentValue = ref<number | string>('—')
 const valueLoading = ref(false)
 const valueError = ref(false)
+/** 统一读结果呈现的其余字段：质量 / 读取时间 / 失败原因 / 处置建议 */
+const valueQuality = ref('')
+const valueReadAt = ref('')
+const valueReason = ref('')
+const valueAdvice = ref('')
 const writeLoading = ref(false)
 const writeValue = ref<number | null>(null)
 const diagLoading = ref(false)
@@ -167,13 +177,20 @@ async function attachFrames(entry: LogEntry, startedAtMs: number, bus: string) {
  * useObjectSession 的模块级 watch 统一负责（含过期响应丢弃）。
  */
 watch([selectedDevice, selectedPoint], () => {
-  currentValue.value = '—'
-  valueError.value = false
+  resetReadView()
 })
 
-function onPointChange() {
+function resetReadView() {
   currentValue.value = '—'
   valueError.value = false
+  valueQuality.value = ''
+  valueReadAt.value = ''
+  valueReason.value = ''
+  valueAdvice.value = ''
+}
+
+function onPointChange() {
+  resetReadView()
   // 切换点位时清空写入值，避免上一轮输入被误用到新点位
   writeValue.value = null
 }
@@ -192,8 +209,14 @@ async function doRead() {
     if (isUnmounted()) return
     const latency = outcome.latencyMs
     const pt = selectedPointObj.value
-    if (outcome.ok) {
-      currentValue.value = outcome.value ?? '—'
+    // 呈现统一走共享读结果视图：质量 / 读取时间 / 原因 / 处置建议不再各写一套
+    const view = toPointReadView(outcome)
+    valueQuality.value = view.qualityText
+    valueReadAt.value = view.readAt
+    valueReason.value = view.reason
+    valueAdvice.value = view.advice
+    if (view.ok) {
+      currentValue.value = view.valueText
       const entry = addLog('success', '读取', `${ptName} = ${currentValue.value} (${latency.toFixed(0)}ms)`)
       void attachFrames(entry, startedAtMs, bus)
       if (pt) {
@@ -203,7 +226,7 @@ async function doRead() {
       valueError.value = true
       currentValue.value = '—'
       // 现场排障需要"下一步做什么"，而不是只看到底层错误串
-      const entry = addLog('danger', '读取', `${ptName} 读取失败: ${withDiagHint(outcome.error)}`)
+      const entry = addLog('danger', '读取', `${ptName} 读取失败: ${view.reason}。${view.advice}`)
       void attachFrames(entry, startedAtMs, bus)
       if (pt) {
         recordDeviceRead(pt.device_id || pt.id, false, latency)

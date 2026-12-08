@@ -102,7 +102,7 @@ describe('SessionTargetReadout', () => {
     h.route = { name: 'ProtocolConsoleHub', query: { tab: 'tester' } }
     expect(mount(SessionTargetReadout).find('.session-readout').exists()).toBe(false)
 
-    h.route = { name: 'Overview', query: {} }
+    h.route = { name: 'OverviewHub', query: {} }
     expect(mount(SessionTargetReadout).find('.session-readout').exists()).toBe(false)
   })
 })

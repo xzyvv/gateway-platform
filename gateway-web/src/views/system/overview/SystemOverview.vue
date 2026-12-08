@@ -105,10 +105,9 @@
         <!-- 组件健康状态：与运行总览 / 健康报告 / 自诊断同一份 /api/health/report 快照（B1）。
              报告不含 NTP 与磁盘余量，故 NTP 卡与上方系统信息仍走各自的既有接口。
              R2：网关级结论收敛到「运维 › 健康报告」唯一结论页 —— 这里只留一行摘要 + 深链，
-             综合状态不再由本页重复渲染（原先 HealthStatus 头部的状态标签已移除）。 -->
+             综合状态不再由本页重复渲染（原先 HealthStatus 头部的状态标签已移除）。
+             B2：组件明细表与问题清单同样只在该页绘制，本页不再画第二遍。 -->
         <HealthConclusionBar :problems="healthProblems" :status="healthOverallStatus" :counts="healthProblemCounts" />
-        <HealthStatus :health-rows="healthRows" :loading="healthLoading" />
-        <HealthProblemList :problems="healthProblems" title="健康问题" />
 
         <el-card shadow="never" class="section-card">
           <template #header>
@@ -269,8 +268,6 @@ import type { AuditLogEntry } from '@/api/system/auditLog'
 import type { LoginSession } from '@/stores/loginSessions'
 import { useSystem } from '@/composables/system/useSystem'
 import { formatDateTime } from '@/utils/time/datetime'
-import HealthStatus from '@/views/overview/HealthStatus.vue'
-import HealthProblemList from '@/views/ops/health/HealthProblemList.vue'
 import HealthConclusionBar from '@/views/ops/health/HealthConclusionBar.vue'
 import DeviceDeadLetterPanel from '@/views/uplink/components/DeviceDeadLetterPanel.vue'
 import LocalNotifyQueuePanel from './components/LocalNotifyQueuePanel.vue'
@@ -278,7 +275,7 @@ import LocalNotifyQueuePanel from './components/LocalNotifyQueuePanel.vue'
 const activeTab = ref('status')
 
 /**
- * 组件健康区块的数据源在 useSystem 内：复用 /api/health/report 的模块级快照
+ * 健康结论条的数据源在 useSystem 内：复用 /api/health/report 的共享快照
  * （与运行总览 / 健康报告 / 自诊断同一口径），不再读 Layout 的 /health/ready 副本。
  */
 const router = useRouter()
@@ -292,7 +289,7 @@ const {
   webhook, webhookUrl, saveWebhook, testWebhook, retryAllNotify,
   sessionList, revokeSession,
   status, version, ntp, loading,
-  healthRows, healthProblems, healthLoading, healthOverallStatus, healthProblemCounts,
+  healthProblems, healthOverallStatus, healthProblemCounts,
   ntpStatusMap, ntpTagType, nowTime, metricsHtml, fmtPct,
   syncNtp,
   diagLoading, genDiagnostic, bundleLoading, genDiagnosticBundle,

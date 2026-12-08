@@ -113,4 +113,24 @@ describe('SideInspector.vue', () => {
     expect(globalThis.localStorage.getItem('gw-hub-inspector-docked')).toBe('1')
     wrapper.unmount()
   })
+
+  it('Esc 关闭：与弹窗 / 抽屉同一套关闭语义，卸载后不再响应', async () => {
+    const wrapper = mountInspector()
+    await flushPromises()
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'a' }))
+    await flushPromises()
+    expect(wrapper.emitted('close')).toBeUndefined()
+
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    // 卸载后 emitted() 不再可读，先取快照再验证「卸载后不再响应」
+    const closeEvents = wrapper.emitted('close')
+    expect(closeEvents).toHaveLength(1)
+
+    wrapper.unmount()
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+    await flushPromises()
+    expect(closeEvents).toHaveLength(1)
+  })
 })

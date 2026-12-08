@@ -24,16 +24,19 @@ import { legacyRedirect } from '../redirects'
 export const routes: RouteRecordRaw[] = [
   // ── 概览 ────────────────────────────────────────
   {
+    // 概览已纳入 Hub 壳：运行总览 / 实时数据是同一业务域的两个页签，与其它 Hub 一样
+    // 用左侧页签导航 + 第三栏检查器挂载点。Hub 名（= 菜单组名）取「概览」，
+    // 页签名仍为「运行总览 / 实时数据」，避免 H1 与页签同名。
     path: '/overview',
-    name: 'Overview',
-    component: () => import('@/views/overview/Overview.vue'),
-    meta: { title: '运行总览', pageHeader: true },
+    name: 'OverviewHub',
+    component: () => import('@/views/overview/OverviewHub.vue'),
+    meta: { title: '概览', hub: true },
   },
   {
+    // 原「实时数据」独立页已并入概览 Hub 的页签，旧地址保留重定向（兼容旧书签与外部深链）。
     path: '/overview/realtime',
-    name: 'RealtimeMonitor',
-    component: () => import('@/views/overview/RealtimeMonitor.vue'),
-    meta: { title: '实时数据' },
+    name: 'RealtimeMonitorRedirect',
+    redirect: legacyRedirect('/overview?tab=realtime'),
   },
 
   // ── 设备 ────────────────────────────────────────
@@ -142,11 +145,11 @@ export const routes: RouteRecordRaw[] = [
     redirect: legacyRedirect('/ops?tab=gateway-diag'),
   },
   {
-    // 「收藏监控」独立页已下线（W1）：与「运行总览 › 实时数据」的收藏筛选（?fav=1）完全同源
+    // 「收藏监控」独立页已下线（W1）：与「概览 › 实时数据」的收藏筛选（?fav=1）完全同源
     // （同一份 WebSocket 实时流 + 同一份本地收藏表），保留跳转只为兼容旧书签与外部链接。
     path: '/ops/batch-monitor',
     name: 'BatchMonitorRedirect',
-    redirect: legacyRedirect('/overview/realtime?fav=1'),
+    redirect: legacyRedirect('/overview?tab=realtime&fav=1'),
   },
 
   // ── 系统 ────────────────────────────────────────

@@ -50,11 +50,12 @@ describe('buildHealthSignals（基于健康聚合报告）', () => {
     expect(build()).toEqual([])
   })
 
-  it('网关健康检查未通过时产出 error 条目并指向健康巡检', () => {
+  it('网关健康检查未通过时产出 error 条目并指向权威的健康报告', () => {
     const list = build({ gatewayOnline: false })
     const s = list.find((x) => x.id === 'gateway-offline')!
     expect(s.severity).toBe('error')
-    expect(s.to).toEqual({ path: '/ops', query: { tab: 'gateway-diag' } })
+    // 组件状态明细只在健康报告分段绘制：入口必须直接落到那里
+    expect(s.to).toEqual({ path: '/ops', query: { tab: 'gateway-diag', sub: 'health-report' } })
   })
 
   it('报告里的 critical problem 映射为 error，并按问题码给出处理入口', () => {

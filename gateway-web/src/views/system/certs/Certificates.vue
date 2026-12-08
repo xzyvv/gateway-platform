@@ -53,8 +53,14 @@
       </template>
     </el-drawer>
 
-    <!-- 证书详情 -->
-    <el-drawer v-model="showDetailDialog" title="证书详情" :size="DRAWER_SIZE_MD">
+    <!-- 证书详情：只读。宽屏进第三栏与证书列表同屏对照，窄屏/非 Hub 用弹窗；
+         标题与关闭只写一份（见 EditSurface），不再各维护一套壳。 -->
+    <EditSurface
+      v-model="showDetailDialog"
+      title="证书详情"
+      :subtitle="detail ? `${detail.name} · ${typeLabel[detail.cert_type]}` : ''"
+      width="460px"
+    >
       <el-descriptions v-if="detail" :column="1" border>
         <el-descriptions-item label="名称">{{ detail.name }}</el-descriptions-item>
         <el-descriptions-item label="类型">{{ typeLabel[detail.cert_type] }}</el-descriptions-item>
@@ -66,7 +72,7 @@
         <el-descriptions-item label="指纹(SHA256)">{{ detail.fingerprint }}</el-descriptions-item>
         <el-descriptions-item label="绑定服务">{{ detail.bound_to || '无' }}</el-descriptions-item>
       </el-descriptions>
-    </el-drawer>
+    </EditSurface>
   </div>
 </template>
 
@@ -90,6 +96,7 @@ import {
 } from '@/api/system/certificates'
 import { formatDate, formatDateTime } from '@/utils/time/datetime'
 import { useDialogDirtyGuard } from '@/composables/core/useDialogDirtyGuard'
+import EditSurface from '@/components/EditSurface.vue'
 import CurrentCertificate from './CurrentCertificate.vue'
 
 const { showToast } = useErrorDisplay()

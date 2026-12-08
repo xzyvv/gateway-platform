@@ -1,7 +1,8 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest'
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
 import { ElMessage } from 'element-plus'
+import { reportHubContentWidth } from '@/composables/core/useInspector'
 
 /**
  * D1：系统配置 › 版本历史（ConfigVersions）行为测试。
@@ -60,8 +61,22 @@ async function settle() {
   await nextTick()
 }
 
+/** 本文件所有挂载过的页面实例：必须统一卸载，否则上报宽度后旧实例会跟着切到检查器形态并投送到新挂载点 */
+const mounted: Array<ReturnType<typeof mount>> = []
+
 function mountPage() {
-  return mount(ConfigVersions, { global: { stubs: { ElDialog: DialogStub } } })
+  const wrapper = mount(ConfigVersions, { global: { stubs: { ElDialog: DialogStub } } })
+  mounted.push(wrapper)
+  return wrapper
+}
+
+/** 模拟 Hub 页：第三栏挂载点 + 已上报的壳层宽度，检查器才可能内联 */
+function withHubTarget(width = 1400): HTMLElement {
+  reportHubContentWidth(width)
+  const host = document.createElement('div')
+  host.id = 'hub-inspector-target'
+  document.body.appendChild(host)
+  return host
 }
 
 function button(wrapper: ReturnType<typeof mountPage>, text: string) {
@@ -84,6 +99,14 @@ describe('ConfigVersions 配置版本历史', () => {
       changed_fields: ['buses', 'mqtt', 'unknown_key'],
     })
     confirmActionMock.mockResolvedValue(true)
+  })
+
+  afterEach(() => {
+    for (const w of mounted) w.unmount()
+    mounted.length = 0
+    // 模块级容器宽度与 Hub 挂载点必须复位，否则会泄漏到其它用例
+    reportHubContentWidth(null)
+    document.body.innerHTML = ''
   })
 
   it('无版本时显示空态并提供「刷新一下」入口', async () => {
@@ -246,6 +269,31 @@ describe('ConfigVersions 配置版本历史', () => {
 
     expect(ElMessage.error).toHaveBeenCalledWith('加载快照失败：snap 404')
     expect(wrapper.find('.snapshot-body').text()).toContain('暂无快照内容')
+  })
+
+  it('宽屏：配置快照进第三栏而不是新弹窗，关闭后版本列表原样保留', async () => {
+    const host = withHubTarget()
+    const wrapper = mountPage()
+    await settle()
+
+    await button(wrapper, '查看快照').trigger('click')
+    await settle()
+
+    // 快照投送到 Hub 预留的第三栏，页面内不再出现覆盖式弹窗
+    expect(host.querySelector('.side-inspector')).not.toBeNull()
+    expect(host.querySelector('.side-inspector-title')?.textContent).toContain('配置快照')
+    expect(host.querySelector('.snapshot-body pre')?.textContent).toContain('"bus1"')
+    expect(wrapper.find('.dialog-stub').exists()).toBe(false)
+
+    host.querySelector<HTMLButtonElement>('.side-inspector-close')!.click()
+    await settle()
+
+    expect(host.querySelector('.side-inspector')).toBeNull()
+    // 关闭快照不得影响版本时间线：三个版本与当前标记都还在
+    expect(wrapper.findAll('.version-card')).toHaveLength(3)
+    expect(wrapper.findAll('.version-title .el-tag').map((t) => t.text())).toEqual([
+      'v3', '当前', 'v2', 'v1',
+    ])
   })
 
   it('版本不足 2 个时不能打开对比', async () => {

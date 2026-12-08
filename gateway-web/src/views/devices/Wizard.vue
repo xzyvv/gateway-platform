@@ -143,6 +143,7 @@
         :selected-bus="activeBus"
         :device-address="createdDevice.address"
         :device-id="createdDevice.id"
+        :device="createdDevice"
         :devices="devices"
         :points="points"
         :loading-points="loadingPoints"
@@ -155,6 +156,7 @@
         @read-point="handleReadPoint"
         @remove-point="handleRemovePoint"
         @cancel-edit="backToCreateForm"
+        @scan-created="onScanPointsCreated"
       />
     </el-card>
 
@@ -205,7 +207,13 @@
         @verify="handleVerify"
       />
       <div class="seg-actions">
-        <el-button type="success" :disabled="!verified" @click="finish">完成</el-button>
+        <el-button v-if="!finished" type="success" :disabled="!verified" @click="finish">完成</el-button>
+        <template v-else>
+          <span class="finish-summary">接入已完成：{{ finishSummary }}</span>
+          <el-button @click="goUplinkTester">验证转发</el-button>
+          <el-button @click="goMqttSection">配置上行（MQTT）</el-button>
+          <el-button type="primary" @click="goDeviceList">回到设备清单</el-button>
+        </template>
       </div>
     </el-card>
   </div>
@@ -253,7 +261,7 @@ import { pointFormContextKey } from '@/views/points/pointFormContext'
 import { useDevices } from '@/composables/devices/useDevices'
 import DeviceForm from '@/views/devices/dialogs/DeviceForm.vue'
 import { deviceFormContextKey } from '@/views/devices/deviceFormContext'
-import { QUERY_KEYS, mqttConfigSectionLink } from '@/router/links'
+import { QUERY_KEYS, devicesLink, mqttConfigSectionLink, uplinkTesterLink } from '@/router/links'
 import { useSharedDebugTarget } from '@/composables/acquisition/useDebugTargets'
 import { useSharedPointTarget } from '@/composables/acquisition/useObjectSession'
 import type { BusOption } from '@/components/industrial/BusSelect.vue'
@@ -604,6 +612,26 @@ async function onWizardBatchSubmitted(): Promise<void> {
   await loadPoints()
 }
 
+/**
+ * 扫描面板批量建点位完成后回填点位列表，并按网关实际结果给反馈。
+ *
+ * 批量导入接口只回整体状态，逐条成败要从重拉后的点位清单核对：提交了但清单里
+ * 没有的 ID 就是没落库的那几条，必须点名，不能只报「已创建 N 个」。
+ */
+async function onScanPointsCreated(drafts: PointConfig[]): Promise<void> {
+  await loadPoints()
+  const present = new Set(points.value.map((point) => point.id))
+  const missing = drafts.filter((draft) => !present.has(draft.id))
+  if (!missing.length) {
+    ElMessage.success(`已为设备「${activeDeviceName.value}」批量创建 ${drafts.length} 个点位`)
+    return
+  }
+  ElMessage.warning(
+    `成功 ${drafts.length - missing.length} 个，失败 ${missing.length} 个：` +
+    `${missing.slice(0, 3).map((draft) => draft.id).join('、')} 未出现在网关点位清单中，请到「点位管理」核对`,
+  )
+}
+
 /** 附加 · 上行转发：不再自带表单，直达「运行参数 › MQTT」分节（同一份 MqttConfigTab） */
 function goMqttSection(): void {
   void router.push(mqttConfigSectionLink())
@@ -614,15 +642,37 @@ function handleVerify() {
   return verify(points.value)
 }
 
-function finish() {
-  ElMessage.success('接入流程完成：设备与点位已就绪，可到设备清单继续观察采集状态')
-  router.push('/devices?tab=devices')
+/**
+ * 完成：不再直接跳走，改为在本页给出任务链的下一步。
+ *
+ * 建站链路是「配点位 → 验证采集 → 配上行 → 验证转发」，本页只覆盖前两段。
+ * 原来点完成就跳设备清单，用户容易以为整条链路已经走完，上行没配就以为数据已经通了。
+ * 下一步全部是既有深链，不在本页再搬一套上行表单。
+ */
+const finished = ref(false)
+const finishSummary = computed(() => {
+  const bus = createdDevice.value?.bus || busPick.value || '—'
+  const verify = verifyFailed.value ? '采集验证有失败项（见上方结论）' : '采集验证已通过'
+  return `总线 ${bus} · 设备 ${activeDeviceName.value} · 点位 ${points.value.length} 个 · ${verify}`
+})
+
+function finish(): void {
+  finished.value = true
+  ElMessage.success('接入已完成：下方是下一步（配置上行 / 验证转发）')
+}
+
+function goUplinkTester(): void {
+  void router.push(uplinkTesterLink())
+}
+
+function goDeviceList(): void {
+  void router.push(devicesLink())
 }
 
 /**
- * 「就地建设备」入口带来的一次性预填（onb_bus / onb_slave）。
+ * 「就地建设备」入口带来的一次性预填（onb_bus / onb_slave / onb_name）。
  *
- * 只读一次：总线段选中该端口（存在时），设备表单带上总线与从站地址。
+ * 只读一次：总线段选中该端口（存在时），设备表单带上总线、从站地址与建议设备名。
  * 键名带 onb_ 前缀，不占用对象会话键 bus / device。
  */
 function applyOnboardingPrefill(): void {
@@ -635,6 +685,9 @@ function applyOnboardingPrefill(): void {
   const rawSlave = route.query[QUERY_KEYS.onboardingSlave]
   const slaveValue = Number(Array.isArray(rawSlave) ? rawSlave[0] : rawSlave)
   if (Number.isInteger(slaveValue) && slaveValue >= 1) deviceForm.slave_id = slaveValue
+  const rawName = route.query[QUERY_KEYS.onboardingName]
+  const deviceName = Array.isArray(rawName) ? rawName[0] : rawName
+  if (typeof deviceName === 'string' && deviceName) deviceForm.name = deviceName
 }
 
 onMounted(async () => {
@@ -678,5 +731,6 @@ onMounted(async () => {
 .field-hint { font-size: 0.75rem; color: var(--text-secondary); line-height: 1.5; margin-top: 2px; }
 .seg-actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--el-border-color-lighter); }
 .seg-done { font-size: 0.75rem; color: var(--text-success); }
+.finish-summary { margin-right: auto; font-size: 0.75rem; color: var(--text-secondary); }
 .seg-hint { font-size: 0.75rem; color: var(--text-secondary); }
 </style>

@@ -95,7 +95,7 @@ import { usePermission } from '@/composables/auth/usePermission'
 import { onboardingLink } from '@/router/links'
 
 /** 从站模拟按需弹层：异步加载，打开才挂载，避免扫描页默认触发模拟器状态轮询 */
-const SlaveSimulator = defineAsyncComponent(() => import('../simulate/SlaveSimulator.vue'))
+const SlaveSimulator = defineAsyncComponent(() => import('./SlaveSimulator.vue'))
 const simOpen = ref(false)
 
 // 共享调试目标（审查#5）：总线选择跨调试页保持一致，选项加载后失效值自动回退第一项

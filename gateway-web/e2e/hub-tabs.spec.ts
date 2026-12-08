@@ -2,7 +2,7 @@ import { test, expect, type Page, type Response as PlaywrightResponse } from '@p
 import { loginViaForm, stubLanDiscovery } from './helpers'
 
 /**
- * 全量 Hub 页签巡游（8 Hub / 29 页签）。
+ * 全量 Hub 页签巡游（9 Hub / 31 页签）。
  *
  * tabs 的 name/label 与各 Hub 组件中的 tabs/allTabs 定义一一对应；这里保留一份
  * E2E 清单而非从 DOM 动态发现，才能拦住「页签意外消失」。每组只做只读 GET，
@@ -33,6 +33,14 @@ interface HubDefinition {
 }
 
 const HUBS: HubDefinition[] = [
+  {
+    route: '/overview',
+    title: '概览',
+    tabs: [
+      { name: 'overview', label: '运行总览' },
+      { name: 'realtime', label: '实时数据' },
+    ],
+  },
   {
     route: '/devices',
     title: '设备管理',
@@ -286,6 +294,37 @@ test.describe('P1 合并入口与旧深链兼容', () => {
     })
     await page.goto('/system/config?tab=runtime-config')
     await expect(page.getByText('开始接入：按总线 → 设备 → 点位完成配置')).toHaveCount(0)
+  })
+})
+
+/**
+ * 概览纳入 Hub 壳（C2）：运行总览 / 实时数据由独立路由页变为页签，
+ * 旧地址与旧页签名深链必须仍落到实时数据页签，且不丢收藏筛选参数。
+ */
+test.describe('概览 Hub（旧独立页并入页签）', () => {
+  test('旧 /overview/realtime 与旧页签名深链都落到实时数据页签', async ({ page }) => {
+    await loginViaForm(page)
+    const pageErrors = trackPageErrors(page)
+
+    await page.goto('/overview/realtime')
+    await expect(page).toHaveURL(/\/overview\?tab=realtime$/)
+    await expect(page.locator('.hub-nav-item')).toHaveCount(2)
+
+    // 旧地址带的页面筛选参数不能被重定向吞掉（参数顺序由重定向实现决定，这里按值断言）
+    await page.goto('/overview/realtime?fav=1')
+    await expect
+      .poll(() => page.evaluate(() => {
+        const url = new URL(window.location.href)
+        return { path: url.pathname, tab: url.searchParams.get('tab'), fav: url.searchParams.get('fav') }
+      }))
+      .toEqual({ path: '/overview', tab: 'realtime', fav: '1' })
+
+    // 旧独立页名被当作 tab 值写入时，由 aliases 落到实时数据，而不是静默回退运行总览
+    await page.goto('/overview?tab=realtime-monitor')
+    await expect(page).toHaveURL(/\/overview\?tab=realtime&sub=realtime-monitor$/)
+    await expect(page.locator('.hub-nav-item.active')).toHaveText('实时数据')
+
+    expect(pageErrors).toEqual([])
   })
 })
 
