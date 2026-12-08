@@ -70,7 +70,8 @@ test('协议调试台：能力位不支持时禁用从站扫描，切到 Modbus 
   ).toBeVisible()
 
   // 切到 modbus 总线：能力位放行，提示消失
-  await page.locator('.ss .el-select__wrapper').first().click()
+  // 总线选择已上移到壳层的全局会话条（扫描页内不再有下拉），故在会话条内定位
+  await page.locator('.global-session .el-select__wrapper').first().click()
   await page.getByRole('option', { name: 'bus-mb (modbus)' }).click()
 
   await expect(
@@ -187,11 +188,12 @@ test('点位读写：读取回显 → 写入二次确认 → 写入结果回显'
   await page.goto('/acquisition/console?tab=tester')
 
   // 选设备 → 选点位（能力徽标随协议声明出现）
-  await page.locator('.el-select__wrapper').nth(0).click()
-  await page.getByRole('option', { name: '现场从站 (modbus)' }).click()
+  // 设备/点位下拉同样在全局会话条；选项文案是「名称 (id)」（useDebugTargets 的统一口径）
+  await page.locator('.global-session .el-select__wrapper').nth(0).click()
+  await page.getByRole('option', { name: '现场从站 (dev-1)' }).click()
   await expect(page.getByText('支持写入', { exact: true })).toBeVisible()
 
-  const pointSelect = page.locator('.el-select__wrapper').nth(1)
+  const pointSelect = page.locator('.global-session .el-select__wrapper').nth(1)
   await pointSelect.click()
   await page.getByRole('option', { name: '温度 (int16)' }).click()
 

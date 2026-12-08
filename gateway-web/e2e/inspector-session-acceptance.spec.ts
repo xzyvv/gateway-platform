@@ -21,6 +21,18 @@ const asset = {
   owner: '', purchased_at: '', calibrated_at: '', tags: [],
 }
 
+/**
+ * 内联第三栏的宽度下限：必须等于「默认宽」，不能沿用历史值。
+ *
+ * 唯一事实源是 `src/composables/layout/useInspectorResize.ts` 的 INSPECTOR_DEFAULT_WIDTH：
+ * R4（f250f62）把默认宽由 380 下调到 340，以便在 980px 档给内容区多留 40px；
+ * VISUAL_SPEC.md 10.2 与 docs/architecture/frontend.md 3.5 都是 340 口径。
+ * 旧断言 360 是默认 380 时代的遗留（R4 只同步了实现/规范，漏改本文件），
+ * 与当前设计与常量冲突，故按规范改期望而不是改实现——把默认宽改回 360+ 会让
+ * VISUAL_SPEC 里「内容区 = 壳层 − 16 − 340，980 档下限 ≈ 624px」的取舍失效。
+ */
+const INSPECTOR_INLINE_WIDTH = 340
+
 async function json(route: Route, body: unknown): Promise<void> {
   await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) })
 }
@@ -122,7 +134,7 @@ test('虚拟点位与设备模板：宽屏第三栏无横向溢出，窄屏回�
   await page.setViewportSize({ width: 1600, height: 900 })
   await openNewFormula(page)
   // 第三栏有 180ms 展开动画；等宽度稳定后再量，避免把中间帧误判成布局缺陷。
-  await expect.poll(async () => (await metrics(page)).inspectorWidth).toBeGreaterThanOrEqual(360)
+  await expect.poll(async () => (await metrics(page)).inspectorWidth).toBeGreaterThanOrEqual(INSPECTOR_INLINE_WIDTH)
   let m = await metrics(page)
   expect(m.inspectors).toBe(1)
   expect(m.dialogs).toBe(0)
@@ -153,7 +165,7 @@ test('虚拟点位与设备模板：宽屏第三栏无横向溢出，窄屏回�
 
   await openNewTemplate(page)
   await expect.poll(async () => (await metrics(page)).inspectors).toBe(1)
-  await expect.poll(async () => (await metrics(page)).inspectorWidth).toBeGreaterThanOrEqual(360)
+  await expect.poll(async () => (await metrics(page)).inspectorWidth).toBeGreaterThanOrEqual(INSPECTOR_INLINE_WIDTH)
   m = await metrics(page)
   expect(m.dialogs).toBe(0)
   expect(m.inspectorBodyOverflow, JSON.stringify(m.overflowers)).toBe(false)
@@ -174,7 +186,7 @@ test('设备资产：从设备行打开第三栏；关闭后消失', async ({ pa
   await row.getByRole('button', { name: '更多' }).click()
   await page.getByRole('menuitem', { name: '资产信息' }).click()
   await expect(page.locator('.side-inspector')).toBeVisible()
-  await expect.poll(async () => (await metrics(page)).inspectorWidth).toBeGreaterThanOrEqual(360)
+  await expect.poll(async () => (await metrics(page)).inspectorWidth).toBeGreaterThanOrEqual(INSPECTOR_INLINE_WIDTH)
   await expect(page.getByPlaceholder('请输入资产编号')).toHaveValue('SN-E2E')
   const m = await metrics(page)
   expect(m.inspectorBodyOverflow).toBe(false)
