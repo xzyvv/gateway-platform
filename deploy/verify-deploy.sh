@@ -212,7 +212,7 @@ write_report() {
       esac
       echo "- 有硬件时：短接 DI0→+24V 验证 DI0 变 HIGH；插 Modbus 从站后新建设备跑发现向导。"
       echo "- systemd 设备放行（DeviceAllow）为白名单语义：设备节点存在但未放行时，"
-      echo "  systemd 会在程序 open() 之前 EPERM 拒绝，看门狗/GPIO/OTA 会**静默失效**"
+      echo "  systemd 会在程序 open() 之前 EPERM 拒绝，看门狗/GPIO 会**静默失效**"
       echo "  （服务正常、控制台能开，但硬件功能为空）。本脚本已逐项核对本机实际硬件"
       echo "  与 unit 放行列表的一致性；如需调整，改 unit 后务必 daemon-reload + restart。"
     else
@@ -863,23 +863,6 @@ if [ -n "$TOKEN" ]; then
   CODE=$(curl -s -o /dev/null -w "%{http_code}" "${AUTH_HEADER[@]}" "$API/api/point-trash" 2>/dev/null || echo "000")
   [ "$CODE" = "200" ] && ok "GET /api/point-trash → 200" || fail "GET /api/point-trash → $CODE"
 
-  CODE=$(curl -s -o /dev/null -w "%{http_code}" "${AUTH_HEADER[@]}" "$API/api/io/status" 2>/dev/null || echo "000")
-  if [ "$CODE" = "200" ]; then
-    ok "GET /api/io/status → 200"
-    # 解析 JSON 结构
-    IO_JSON=$(curl -s "${AUTH_HEADER[@]}" "$API/api/io/status" 2>/dev/null || echo "{}")
-    # 响应是 {code,data,message} 信封，di/do_state/di_quality 在 data 下
-    if echo "$IO_JSON" | python3 -c "import json,sys; d=json.load(sys.stdin); d=d.get('data',d) if isinstance(d,dict) else d; assert 'di' in d and 'do_state' in d and 'di_quality' in d and len(d['di'])==4 and len(d['do_state'])==4" 2>/dev/null; then
-      ok "GPIO 状态 JSON 结构正确 (di[4] + di_quality[4] + do_state[4])"
-    else
-      fail "GPIO 状态 JSON 结构不正确: $(echo "$IO_JSON" | head -c 200)"
-    fi
-  elif [ "$CODE" = "401" ] || [ "$CODE" = "403" ]; then
-    warn "GET /api/io/status → $CODE (无权限)"
-  else
-    fail "GET /api/io/status → $CODE"
-  fi
-
   # 第 1 期冗余收口：原 /api/north/servers 已删除，Server 存活列表并入 /api/north/status
   CODE=$(curl -s -o /dev/null -w "%{http_code}" "${AUTH_HEADER[@]}" "$API/api/north/status" 2>/dev/null || echo "000")
   [ "$CODE" = "200" ] && ok "GET /api/north/status → 200" || fail "GET /api/north/status → $CODE"
@@ -967,9 +950,7 @@ info "内核: $KERNEL / $ARCH"
 #     只查 /dev/watchdog 会在 watchdog0 的板卡上误判为「无硬件看门狗」。
 #   · GPIO 代码硬编码 /dev/gpiochip0（gateway-core/src/platform/gpio.rs 的
 #     gpiod::Chip::new("/dev/gpiochip0")）。
-#   · OTA 分区代码读 GATEWAY_OTA_SLOT_A/B 环境变量，缺省回退 /dev/mmcblk0p2/p3
-#     （gateway-core/src/platform/ota/mod.rs 的 AbPartitionConfig::default）。
-# 三处常量与 scripts/deploy_lint.ps1 的 C25 双向断言，改一处必须同步另一处。
+# 两处常量与 scripts/deploy_lint.ps1 的 C25 双向断言，改一处必须同步另一处。
 
 # GPIO chip
 GPIO_CHIP="/dev/gpiochip0"
@@ -1105,7 +1086,7 @@ fi
 # 未列出的设备一律拒绝。而 systemd 的拒绝发生在**程序 open() 之前**：
 #   · 程序里的 watch 是 "no such device"，
 #   · 但服务本身启动正常、HTTP 正常、控制台能打开，
-#   · 看门狗/GPIO/OTA 却是**静默失效**的——
+#   · 看门狗/GPIO 却是**静默失效**的——
 #     现象是「设备卡死不会被硬件复位」「DI 采集不出数」，现场极难定位。
 #
 # 因此这里做**双向**核对：
@@ -1143,43 +1124,6 @@ else
       esac
     done
     return 1
-  }
-
-  # 由分区路径推出所属整盘路径，供 OTA 介质匹配判断使用：
-  #   /dev/mmcblk0p2 → /dev/mmcblk0   （pN 后缀：mmcblk / nvme 命名）
-  #   /dev/nvme0n1p2 → /dev/nvme0n1
-  #   /dev/sda1     → /dev/sda       （sdX N 命名）
-  #   /dev/mmcblk0  → /dev/mmcblk0   （本来就是整盘，不做裁剪）
-  # 注意不能用无脑的「剥掉尾部数字」：那会把整盘 /dev/mmcblk0 削成 /dev/mmcblk、
-  # 把 /dev/nvme0n1 削成 /dev/nvme0n，媒体匹配判断就失真了。
-  ota_parent_disk() {
-    local p="$1" base dir nums rest stem
-    base="${p##*/}"
-    case "$p" in
-      */*) dir="${p%/*}" ;;
-      *) dir="." ;;
-    esac
-    nums="${base##*[^0-9]}"     # 结尾的数字串（分区号），无则为空
-    rest="${base%"$nums"}"      # 去掉分区号后的部分
-    case "$base" in
-      *[0-9]p[0-9]*)
-        # pN 命名：mmcblk0p2 → mmcblk0；nvme0n1p2 → nvme0n1
-        stem="${rest%p}"
-        ;;
-      sd*|hd*|vd*|xvd*)
-        # sdX N 命名：sda1 → sda；整盘 sda 无数字 → 保持不变
-        if [ -n "$nums" ]; then stem="$rest"; else stem="$base"; fi
-        ;;
-      *)
-        # mmcblk0 / nvme0n1 / loop0 这类整盘名本身带数字，不能削
-        stem="$base"
-        ;;
-    esac
-    if [ "$dir" = "." ]; then
-      printf '%s\n' "$stem"
-    else
-      printf '%s/%s\n' "$dir" "$stem"
-    fi
   }
 
   if [ "$ALLOW_COUNT" -eq 0 ]; then
@@ -1224,44 +1168,6 @@ else
       fi
     fi
 
-    # OTA A/B 分区：代码读的是 Environment=GATEWAY_OTA_SLOT_A/B（AbPartitionConfig::default
-    # 先读环境变量，缺省才回退 /dev/mmcblk0p2/p3），所以**环境变量里的路径才是操作性路径**，
-    # DeviceAllow 只是放行侧。两者必须都指向真实存在的节点。
-    # 现场用 SD/NVMe 做 OTA 介质时，install.sh 会同步改写这两处；若 unit 是手工改的、
-    # 或换过介质而没同步，路径就指向不存在的节点 → OTA 现场直接失败。
-    OTA_ENV_PATHS=$(grep -E '^[[:space:]]*Environment=GATEWAY_OTA_SLOT_[AB]=' "$SVC_UNIT" 2>/dev/null |
-      sed -E 's/^[[:space:]]*Environment=GATEWAY_OTA_SLOT_[AB]=//' | tr -d ' ' || true)
-    if [ -z "$OTA_ENV_PATHS" ]; then
-      warn "unit 里没有 Environment=GATEWAY_OTA_SLOT_A/B —— 代码会回退到默认分区 /dev/mmcblk0p2/p3；若本机介质不是 eMMC，OTA 会写到不存在的节点"
-    fi
-    # OTA 分区路径与实际介质的匹配判断，分三种情形：
-    #   ① 分区节点存在 → PASS
-    #   ② 分区节点不存在，但**同一块磁盘**存在（如配 /dev/mmcblk0p2 而 /dev/mmcblk0 在）
-    #      → 分区号配错，是配置错误 → FAIL
-    #   ③ 整块磁盘都不存在（本机没有同族 eMMC）→ 这台机器没有可做 A/B 的介质 → WARN
-    # 判据必须是「同族磁盘」而不是「有没有任何块设备」：
-    # 现场机可能是 NVMe（配 /dev/nvme0n1p2）而 CI runner 只有 /dev/sda，
-    # 用「有无任意块设备」会把没装 eMMC 的 CI runner 误判成部署失败。
-    for op in $OTA_ENV_PATHS; do
-      # 由分区路径推出所属磁盘：/dev/mmcblk0p2 → /dev/mmcblk0；/dev/sda1 → /dev/sda
-      op_disk=$(ota_parent_disk "$op")
-      disk_present=0
-      for bd in "${op_disk}"*; do
-        if [ -e "$bd" ]; then disk_present=1; break; fi
-      done
-      if [ -e "$op" ]; then
-        ok "OTA 分区 $op 存在（Environment 指定）"
-      elif [ "$disk_present" -eq 1 ]; then
-        fail "OTA 分区 $op 不存在，但所属磁盘 ${op_disk} 在本机存在 —— 分区号配错，与实际介质不匹配，OTA 写分区必然失败；请用 --ota-slot-a/b 改写为真实分区"
-      else
-        warn "OTA 分区 $op 不存在，且本机没有同族磁盘 ${op_disk} —— 这台机器没有可做 A/B 的介质，本轮 OTA 不可用（介质在别的盘上时请用 --ota-slot-a/b 指定）"
-      fi
-      if device_allowed "$op"; then
-        ok "OTA 分区 $op 已被 DeviceAllow 放行"
-      else
-        fail "OTA 分区 $op 未被 DeviceAllow 放行 —— systemd 会在程序 open() 之前 EPERM 拒绝，OTA 写分区必然失败"
-      fi
-    done
     # 放行侧：unit 里出现但本机不存在的 mmcblk/sd/nvme 节点
     OTA_ALLOW_PATHS=$(printf '%s\n' "$DEVICE_ALLOW_PATHS" | grep -E '^/dev/(mmcblk|sd|nvme)' || true)
     for op in $OTA_ALLOW_PATHS; do

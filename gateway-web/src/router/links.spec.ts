@@ -12,7 +12,6 @@ import {
   historyBoardLink,
   realtimeLink,
   coreLocation,
-  debugWizardLink,
   deviceBatchImportLink,
   devicesLink,
   diagnosisLink,
@@ -81,16 +80,11 @@ describe('核心链接构造器', () => {
     expect(tester.query).toMatchObject({ tab: 'tester', bus: 'bus1', device: 'dev1' })
   })
 
-  it('连接测试与调试向导互相指向，并带上对象会话', () => {
-    // 连通性执行只在连接测试做：向导的链路类检查项跳到这里，连接测试失败后跳回向导
+  it('连接测试带对象会话落到运维 Hub', () => {
     const session = { bus: 'bus1', device: 'dev1' }
     const ct = resolveQuery(connectionTestLink(session))
     expect(ct.path).toBe('/ops')
     expect(ct.query).toMatchObject({ tab: TABS.connectionTest, bus: 'bus1', device: 'dev1' })
-
-    const wizard = resolveQuery(debugWizardLink(session))
-    expect(wizard.path).toBe('/acquisition/console')
-    expect(wizard.query).toMatchObject({ tab: TABS.debugWizard, bus: 'bus1', device: 'dev1' })
   })
 
   it('日志、协议转换、统计报告和接入工作台使用登记的子目标', () => {

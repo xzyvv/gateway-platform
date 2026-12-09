@@ -69,7 +69,7 @@ describe('healthComponentLabel', () => {
     expect(healthComponentLabel('process')).toBe('网关主进程')
     expect(healthComponentLabel('mqtt')).toBe('MQTT 客户端')
     expect(healthComponentLabel('queue')).toBe('采集队列')
-    expect(healthComponentLabel('ota')).toBe('OTA 升级')
+    expect(healthComponentLabel('storage')).toBe('存储磁盘')
   })
 
   it('历史组件名仍可显示', () => {
@@ -86,7 +86,7 @@ describe('healthSnapshotDegraded', () => {
   it('全 ok 时不算降级（不按后端聚合 status）', () => {
     expect(
       healthSnapshotDegraded(
-        { process: 'ok', mqtt: 'ok', queue: 'ok', ota: 'ok' },
+        { process: 'ok', mqtt: 'ok', queue: 'ok', storage: 'ok' },
         'degraded',
       ),
     ).toBe(false)
@@ -95,7 +95,7 @@ describe('healthSnapshotDegraded', () => {
   it('存在 down / backpressure / degraded 时算降级', () => {
     expect(healthSnapshotDegraded({ mqtt: 'down' }, 'degraded')).toBe(true)
     expect(healthSnapshotDegraded({ queue: 'backpressure' }, 'degraded')).toBe(true)
-    expect(healthSnapshotDegraded({ ota: 'degraded' }, 'degraded')).toBe(true)
+    expect(healthSnapshotDegraded({ storage: 'degraded' }, 'degraded')).toBe(true)
   })
 
   it('没有组件明细时回退到后端聚合 status', () => {

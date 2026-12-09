@@ -16,11 +16,10 @@ describe('sessionBarVisibility', () => {
     })
   })
 
-  it('协议调试台的总线动作只显示总线；调试向导隐藏（自带选择）', () => {
+  it('协议调试台的总线动作只显示总线', () => {
     expect(sessionBarVisibility(route('ProtocolConsoleHub', { tab: 'register-scan' }))).toMatchObject({
       show: true, readonly: false, bus: true, device: false, point: false,
     })
-    expect(sessionBarVisibility(route('ProtocolConsoleHub', { tab: 'debug-wizard' })).show).toBe(false)
   })
 
   it('报文页签按分段判：捕获段是结果过滤器（隐藏），编辑/单步显示总线', () => {

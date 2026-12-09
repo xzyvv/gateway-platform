@@ -85,10 +85,9 @@ impl MqttClient {
             let opened_at = self
                 .circuit_opened_at
                 .load(std::sync::atomic::Ordering::Relaxed);
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
+            // 单调钟：与 `record_circuit_failure` 写入的 `opened_at` 同源。
+            // 用挂钟会在时钟回拨后恒判「冷却中」，断路器永久卡死（见 mono_secs）。
+            let now = super::mono_secs();
             if circuit_cooldown_active(opened_at, now, CIRCUIT_COOLDOWN_SECS) {
                 tracing::debug!(
                     "circuit open, skipping publish (cooldown {}s/{})",

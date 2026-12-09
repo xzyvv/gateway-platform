@@ -48,7 +48,6 @@ pub(crate) struct HealthProblemInput<'a> {
     pub queue_len: usize,
     /// 当前生效的队列表行数硬上限（配置项 `queue.max_rows`）。
     pub max_queue_rows: i64,
-    pub ota_state: &'a str,
     pub buses: &'a [BusHealth],
     /// 磁盘水位档位（分级告警的唯一真源）。
     pub disk_level: DiskLevel,
@@ -284,15 +283,6 @@ pub(crate) fn build_health_problems(input: &HealthProblemInput<'_>) -> Vec<serde
         DiskLevel::Blocking => {}
     }
 
-    if input.ota_state != "Idle" {
-        problems.push(health_problem(
-            "info",
-            "OTA_IN_PROGRESS",
-            format!("OTA 状态为 {}", input.ota_state),
-            "升级期间部分点位可能暂停采集，等状态回到 Idle 后再做验收",
-        ));
-    }
-
     problems
 }
 
@@ -376,7 +366,6 @@ pub(crate) async fn get_health_report(State(state): State<Arc<AppState>>) -> imp
         has_north_consumer: snap.has_north_consumer,
         queue_len: snap.queue_len,
         max_queue_rows: snap.max_queue_rows,
-        ota_state: &snap.ota_state,
         buses: &buses,
         disk_level: snap.disk_level,
         disk_free_pct: snap.disk_free_pct,

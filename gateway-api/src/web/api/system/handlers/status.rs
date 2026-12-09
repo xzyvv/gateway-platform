@@ -57,7 +57,6 @@ pub(crate) async fn health_ready(state: State<Arc<AppState>>) -> impl IntoRespon
         "status": status,
         "components": snap.components,
         "queue_len": snap.queue_len,
-        "ota_state": snap.ota_state,
     });
     (code, Json(resp))
 }

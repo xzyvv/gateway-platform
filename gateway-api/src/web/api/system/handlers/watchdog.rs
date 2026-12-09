@@ -1,6 +1,6 @@
 //! 看门狗与自愈 API
 //!
-//! 聚合现有组件（进程 / MQTT / 采集调度 / 队列 / OTA / HA）的健康状态，
+//! 聚合现有组件（进程 / MQTT / 采集调度 / 队列 / HA）的健康状态，
 //! 提供服务列表、自愈事件记录、手动重启入口。
 //!
 //! 路由：
@@ -158,26 +158,6 @@ pub(crate) async fn list_services(
     services.push(ServiceInfo {
         name: "数据队列".to_string(),
         status: queue_status,
-        pid: 0,
-        uptime,
-        cpu: 0.0,
-        mem: 0,
-        panic_count: 0,
-        publish_fail_count: 0,
-        collect_fail_count: 0,
-        heartbeat_stall_count: 0,
-    });
-
-    // 5. OTA
-    let ota_info = state.north.ota.status();
-    let ota_status = match ota_info.state {
-        crate::web::traits::OtaStateView::Idle => ServiceStatus::Running,
-        crate::web::traits::OtaStateView::PendingReboot => ServiceStatus::Restarting,
-        _ => ServiceStatus::Unknown,
-    };
-    services.push(ServiceInfo {
-        name: "OTA 升级".to_string(),
-        status: ota_status,
         pid: 0,
         uptime,
         cpu: 0.0,

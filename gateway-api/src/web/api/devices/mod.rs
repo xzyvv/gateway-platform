@@ -1,4 +1,4 @@
-//! Web API 设备端点：设备发现、IO 控制、OTA、NTP、运维扩展
+//! Web API 设备端点：设备发现、IO 控制、NTP、运维扩展
 //!
 //! 数据模型集中在 `model`，handler 按业务子域拆分在 `handlers/` 下。
 

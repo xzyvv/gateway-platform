@@ -7,8 +7,7 @@
 //!
 //! 鉴权策略：读走 `require_auth_if_anon_disabled`，写走 `require_auth`。
 //! 启停会直接改变队列数据的去向（被消费掉且不外发），属运行期控制面操作，
-//! 必须有 token，且 API 密钥需持 `config:write`（见 `middleware::auth`
-//! 的 `required_write_scope` 归类）。
+//! 必须有主 token。
 
 use std::sync::Arc;
 

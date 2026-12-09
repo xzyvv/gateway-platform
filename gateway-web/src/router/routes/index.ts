@@ -171,7 +171,7 @@ export const routes: RouteRecordRaw[] = [
     name: 'ConfigHub',
     component: () => import('@/views/system/config/ConfigHub.vue'),
     // 整页仍是配置写域：接入工作台已归位到设备 Hub（/devices?tab=quick-setup），
-    // 这里只剩运行参数、版本历史与导入导出，全部要求 config.write。
+    // 这里只剩运行参数，要求 config.write。
     meta: { title: '配置管理', hub: true },
   },
 ]

@@ -176,8 +176,20 @@ pub(crate) async fn replay_pending_outbox(
                         // 送达成功后必须同步 ack 队列中同一批数据（data_ids），
                         // 否则队列（崩溃恢复后 in_flight 复位 / 仍 pending）会把
                         // 已送达的数据交给 publish_batch 再次投递。
-                        replay_ack_converged(outbox, queue, oid, msg.data_ids.clone()).await;
-                        tracing::info!("outbox replay batch {} acked", oid);
+                        if replay_ack_converged(outbox, queue, oid, msg.data_ids.clone()).await {
+                            tracing::info!("outbox replay batch {} acked", oid);
+                        } else {
+                            // ROI-14：消息已送达但 outbox 记录没能确认（行仍 status=0）。
+                            // 游标必须回退到 page_anchor，否则下次 replay 从 `id > oid`
+                            // 起步会永久跳过该行；代价是本行被重发一次（at-least-once
+                            // 固有的重复）。本页中已成功确认的行 status=1，会被
+                            // replay_pending_batch 自然过滤，不会被重复投递。
+                            tracing::warn!(
+                                "outbox replay batch {} delivered but mark_acked failed, will retry",
+                                oid
+                            );
+                            failed = true;
+                        }
                     }
                     Ok(Err(_)) => {
                         // sender 被移除但未 signal：按 ack_id 定位移除自有槽位
@@ -254,16 +266,31 @@ pub(crate) async fn replay_pending_outbox(
 /// 顺序：先 ack 队列（关闭系统性重复来源），再 mark_acked outbox。
 /// 两库非同一事务，崩溃恰好落在两者之间时最多产生一次 at-least-once
 /// 固有的重复投递，不会丢数据。
+///
+/// ROI-14：返回 outbox 记录是否确认成功。原实现 `let _ =` 吞掉 `mark_acked` 错误，
+/// 调用方按「已送达」把游标推进到本行 oid 并落盘，而该行 status 仍为 0——
+/// 下次 replay 从 `id > oid` 起步永远拉不到它（永久跳过，pending 行无限堆积）。
+/// 调用方必须在失败时回退游标到本页锚点重试。
 pub(crate) async fn replay_ack_converged(
     outbox: &Arc<AsyncMutex<OutboxStore>>,
     queue: &Arc<DataQueue>,
     oid: i64,
     data_ids: Vec<i64>,
-) {
+) -> bool {
     if let Err(e) = queue.ack(data_ids).await {
         tracing::warn!(outbox_id = oid, "replay: queue ack failed: {}", e);
     }
-    let _ = outbox_blocking(outbox.clone(), move |s| s.mark_acked(oid)).await;
+    match outbox_blocking(outbox.clone(), move |s| s.mark_acked(oid)).await {
+        Some(Ok(())) => true,
+        Some(Err(e)) => {
+            tracing::warn!(outbox_id = oid, "replay: outbox mark_acked failed: {}", e);
+            false
+        }
+        None => {
+            tracing::warn!(outbox_id = oid, "replay: outbox mark_acked task failed");
+            false
+        }
+    }
 }
 
 /// A3: 把 outbox 同步操作包装到 spawn_blocking，避免 SQLite 调用阻塞 tokio runtime。

@@ -1,4 +1,4 @@
-//! 采集链辅助函数（Step 2-7：logging/watchdog/NTP/GPIO/串口/采集器）
+//! 采集链辅助函数（Step 2-7：logging/watchdog/NTP/串口/采集器）
 //!
 //! 对应 bootstrap 三段拆分中的 CollectionChain 阶段。
 
@@ -9,13 +9,12 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::Result;
-use parking_lot::Mutex;
 use tracing::{info, warn};
 
 use gateway_core::config::{GatewayConfig, NtpConfig, PointConfig, TemplateManager};
 #[cfg(target_os = "linux")]
 use gateway_core::platform::Watchdog;
-use gateway_core::platform::{GpioController, NtpManager};
+use gateway_core::platform::NtpManager;
 use gateway_core::south::bus::{BusManager, SerialManager};
 use gateway_core::south::protocol::Collector;
 
@@ -280,7 +279,7 @@ fn pick_watchdog_device() -> Option<String> {
 // 阶段函数：Step 2-7（采集链初始化）
 // ============================================================================
 
-/// Step 2-7：初始化采集链（logging/watchdog/NTP/GPIO/串口总线/采集器）。
+/// Step 2-7：初始化采集链（logging/watchdog/NTP/串口总线/采集器）。
 ///
 /// 注意：Step 1（config 加载）保留在主函数，因为 `config_loader` 需供
 /// `AppState` 使用；本函数只接收已加载的 `config: &GatewayConfig`。
@@ -370,18 +369,6 @@ pub(crate) async fn init_collection_chain(
     ntp.start();
     info!("ntp manager started (server={})", ntp_server);
 
-    // ===== Step 5: GPIO =====
-    // F-05：原先只 new 不 init，`GpioController::init()` 全仓零调用，
-    // 导致 /api/io/status 的 DI 读数恒为假值（cached LineHandle 从未建立）。
-    // 采集与 DO 写走的是另一条全局路径，故此项只影响 DI 状态展示。
-    // init 失败不阻断启动（无 gpiochip 的开发机/容器很常见，仅降级为无缓存路径）。
-    let mut gpio_ctrl = GpioController::new();
-    if let Err(e) = gpio_ctrl.init() {
-        warn!("gpio init failed (DI status will be unavailable): {}", e);
-    }
-    let gpio = Arc::new(Mutex::new(gpio_ctrl));
-    info!("gpio controller initialized");
-
     // ===== Step 6: 打开串口总线 =====
     let (_serial_mgr, bus_managers) = open_serial_buses(config, metrics.clone());
 
@@ -391,7 +378,6 @@ pub(crate) async fn init_collection_chain(
 
     Ok(CollectionChain {
         ntp,
-        gpio,
         bus_managers,
         collectors,
         expanded_points,

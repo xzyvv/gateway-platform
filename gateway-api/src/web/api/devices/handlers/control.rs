@@ -60,10 +60,14 @@ pub(crate) async fn list_commands(
     use gateway_core::engine::audit::AuditFilter;
     use gateway_core::engine::write::{parse_write_detail, ParsedWriteStatus};
     let cfg = state.config.load_full();
-    let entries = state
-        .platform
-        .audit
-        .list(AuditFilter {
+    // 审计查询含「等待落盘屏障 + 读取文件尾部（最多 1 MiB）+ 逐行 JSON 解析」三步
+    // 同步 IO：直接在 async handler 里执行会占住 tokio worker。ARM 网关 worker 数少，
+    // 前端轮询本接口 + 审计写积压时会让 5s 喂狗循环饿死 → 15s 后硬件看门狗 abort
+    // → systemd 拉起 → 再次轮询，形成启动-崩溃循环。放 spawn_blocking 隔离到专用线程池
+    // （与 `audit/handlers` 同源）。
+    let audit = state.platform.audit.clone();
+    let entries = tokio::task::spawn_blocking(move || {
+        audit.list(AuditFilter {
             action: Some("point.write".to_string()),
             target: None,
             source: None,
@@ -71,7 +75,9 @@ pub(crate) async fn list_commands(
             ts_to: None,
             limit: Some(50),
         })
-        .map_err(ApiError::from)?;
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("audit list join failed: {}", e)))??;
 
     let commands: Vec<ControlCommand> = entries
         .into_iter()

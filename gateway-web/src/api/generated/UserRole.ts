@@ -5,10 +5,10 @@
  *
  * 语义（V1 诚实说明）：角色只是**登记信息 + 界面分组**，后端不做任何按角色的授权判定。
  * 登录始终校验 [`WebConfig::username`] / [`WebConfig::password_hash`]，通过后签发同一个
- * 主 api_token；真正的权限边界是「主 token（管理员等价）vs API 密钥 scope」，
+ * 主 api_token；真正的权限边界是「主 token（管理员等价）vs 匿名只读」，
  * 由 gateway-api 的 `web/middleware.rs` 强制执行。
  *
  * 前端不再假定「当前用户恒为 admin」，而是按 `GET /api/auth/whoami` 返回的
- * `credential` / `scopes` 推导界面权限。
+ * `credential` 推导界面权限。
  */
 export type UserRole = "admin" | "operator" | "viewer";

@@ -148,8 +148,6 @@ export function useRealtimeLogSource() {
 const AUDIT_ACTIONS = [
   'config.update',
   'config.rollback',
-  'ota.upload',
-  'ota.rollback',
   'device.create',
   'device.update',
   'device.delete',
@@ -162,7 +160,6 @@ function actionType(a: string): 'primary' | 'success' | 'warning' | 'danger' | '
   if (a.includes('delete') || a.includes('rollback')) return 'danger'
   if (a.includes('create')) return 'success'
   if (a.includes('update')) return 'warning'
-  if (a.includes('ota')) return 'info'
   return 'primary'
 }
 

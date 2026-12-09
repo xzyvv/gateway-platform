@@ -8,14 +8,13 @@ use gateway_core::engine::monitor::health::DiskLevel;
 
 /// 组件健康快照（`/health/ready` 与 `/api/health/report` 共用）
 ///
-/// 抽出来的理由：两个接口都要"process / mqtt / queue / ota / storage"这套口径，
+/// 抽出来的理由：两个接口都要"process / mqtt / queue / storage"这套口径，
 /// 分开各写一份必然在后续改动中分叉（一个改了阈值另一个没改）。
 pub(crate) struct ComponentSnapshot {
     pub components: std::collections::BTreeMap<&'static str, &'static str>,
     pub queue_len: usize,
     /// 当前生效的队列表行数硬上限（配置项 `queue.max_rows`，运行期现取）。
     pub max_queue_rows: i64,
-    pub ota_state: String,
     /// 是否注入了 MQTT 客户端（= 配置里启用了 MQTT）
     pub mqtt_configured: bool,
     pub mqtt_connected: bool,
@@ -88,12 +87,6 @@ pub(crate) async fn collect_components(state: &Arc<AppState>) -> ComponentSnapsh
     let queue_health = queue_health(queue_len as i64, max_queue_rows, has_north_consumer);
     components.insert("queue", queue_health.label());
 
-    // OTA 状态：PendingReboot 视为 degraded（切流会丢点）
-    let ota_info = state.north.ota.status();
-    let ota_state = format!("{:?}", ota_info.state);
-    let ota_ok = ota_info.state == crate::web::traits::OtaStateView::Idle;
-    components.insert("ota", if ota_ok { "ok" } else { "degraded" });
-
     // P9：存储组件（磁盘压力）。磁盘剩余空间低于阈值时网关会**阻断入队**、
     // 丢弃低优先级点——这是真实的生产影响，此前没有任何对外信号，现场只能
     // 从"点没上来"反推。前端健康横幅已有 `storage` 组件的期望（见
@@ -139,7 +132,6 @@ pub(crate) async fn collect_components(state: &Arc<AppState>) -> ComponentSnapsh
         components,
         queue_len,
         max_queue_rows,
-        ota_state,
         mqtt_configured,
         mqtt_connected,
         has_north_consumer,

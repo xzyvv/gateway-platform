@@ -1,25 +1,17 @@
 <template>
-  <!-- 常用优先：首屏直出网关信息、计划任务、固件升级、实时日志与安全凭据；
-       看门狗、Webhook、平台相关页与低频运维项统一收进「高级与低频」并默认折叠。
-       其中蜂窝网络 / GPIO 会在探测到平台无对应能力时整页隐藏（W1-3）。 -->
   <HubShell
     :tabs="tabs"
     :group-labels="groupLabels"
-    :default-collapsed-groups="['advanced']"
     fallback-tab="overview"
   />
 </template>
 
 <script setup lang="ts">
-/** 系统 Hub：按「运维 / 日志 / 安全 / 高级」四类语义归组。
- *  - 运维（ops）：网关信息、自动化（计划任务 + 看门狗）、固件升级；
+/** 系统 Hub：按「运维 / 日志 / 安全」三类语义归组。
+ *  - 运维（ops）：网关信息、自动化（计划任务 + 看门狗）；
  *  - 日志（logs）：日志与审计（实时日志 + 配置审计，审计分段仅管理员可见）；
- *  - 安全（security）：安全凭据（API 密钥 + 证书签发）；
- *  - 高级（advanced）：平台外设（蜂窝网络 + GPIO，默认收起，两者都不支持时整页隐藏）。
- *  R4：限流规则从「API 密钥」页内卡片收进「高级」分组——现场网关多为局域网直连，
- *  限流属低频配置，不该占一级安全入口；保留全部能力，仅调整入口层级。
+ *  - 安全（security）：安全凭据（证书签发）。
  *  R5：原「模拟消费者」页签已迁至「上行转发 › 上行状态」的队列排障抽屉，系统域不再保留该入口。
- *  固件升级 / 证书签发原为「固件与证书」独立 Hub，已并入本 Hub 归并同域功能。
  *  原「运行日志」Hub（实时日志 / 日志归档 / 配置审计）已并入本 Hub：三者同属系统域，
  *  与网关信息一起构成「出了事从哪看」的同一条动线。
  *  「帮助」页已下线：页面内容为硬编码常量，文档迁至文档站（F-15）。
@@ -31,55 +23,26 @@
  * 运维项、安全项和配置审计的角色规则集中在 router/access/tabPermissions，
  * 由全局守卫与 HubShell / SubTabPanel 统一执行；日志页签对所有角色开放。
  */
-import { defineAsyncComponent, computed, onMounted, ref } from 'vue'
+import { defineAsyncComponent } from 'vue'
 import AsyncTabLoading from '@/components/AsyncTabLoading.vue'
 import HubShell from '@/views/layout/HubShell.vue'
 import type { HubTab } from '@/views/layout/HubShell.vue'
-import { getIoStatus } from '@/api/acquisition/devices'
-import { getCellularStatus } from '@/api/system/network'
 
 const SystemOverview = defineAsyncComponent({ loader: () => import('./overview/SystemOverview.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const AutomationBoard = defineAsyncComponent({ loader: () => import('./maintenance/AutomationBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const PlatformPeripheralsBoard = defineAsyncComponent({ loader: () => import('./maintenance/PlatformPeripheralsBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const Ota = defineAsyncComponent({ loader: () => import('./certs/Ota.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const SecurityCredentialsBoard = defineAsyncComponent({ loader: () => import('./access/SecurityCredentialsBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 const LogsBoard = defineAsyncComponent({ loader: () => import('./logs/LogsBoard.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
-const groupLabels = { ops: '运维', logs: '日志', security: '安全', advanced: '高级与低频' }
+const groupLabels = { ops: '运维', logs: '日志', security: '安全' }
 
-/**
- * 平台能力探测（W1）：GPIO 与蜂窝网络是硬件相关页，当前平台不具备时整页隐藏，
- * 避免现场用户点进去只看到「不支持」的空壳。
- * 默认按「支持」展示——探测失败（离线 / 老版本后端无该字段）时不能误隐藏真实可用的页，
- * 只有后端明确返回「不支持 / 未启用」才收敛。
- */
-const gpioSupported = ref(true)
-const cellularEnabled = ref(true)
-
-const allTabs: HubTab[] = [
+const tabs: HubTab[] = [
   { name: 'overview', label: '网关信息', group: 'ops', component: SystemOverview, subtitle: '版本与资源占用、组件健康、NTP 同步、诊断报告与系统备份' },
   // 计划任务（cron 自动动作）与看门狗（服务守护/自愈）同属「无人值守自动化」入口
   { name: 'scheduled-tasks', label: '自动化', group: 'ops', component: AutomationBoard, aliases: ['watchdog'], subtitle: '计划任务按 cron 定时读取/备份/同步；看门狗展示服务状态、自愈执行器参数与事件' },
-  { name: 'ota', label: '固件升级', group: 'ops', component: Ota, subtitle: '上传固件包并执行在线升级或回滚' },
   // 实时日志与配置审计合并为一个页签：日志对所有角色开放（logs.read 全角色都有），
   // 审计分段由 SubTabPanel 按集中权限表过滤，故本页签对所有角色可见
   { name: 'logs', label: '日志与审计', group: 'logs', component: LogsBoard, aliases: ['audit-log'], subtitle: '实时日志流与配置审计（审计仅管理员可见），按时间与关键词排查' },
-  // API 密钥与证书同属「网关对外身份与凭据」，合并为一个安全入口
-  { name: 'api-keys', label: '安全凭据', group: 'security', component: SecurityCredentialsBoard, aliases: ['certificates'], subtitle: 'API 密钥与 TLS 证书：签发、查看权限/有效期、删除与重新生成' },
-  // 蜂窝网络与 GPIO 都是硬件 SKU 能力，合并为一页；两者都不支持时整页隐藏
-  { name: 'peripherals', label: '平台外设', group: 'advanced', component: PlatformPeripheralsBoard, aliases: ['cellular-status', 'gpio-control'], subtitle: '4G/5G 模块信号、流量与拨号状态，以及 4 路数字输入 / 4 路数字输出（按硬件能力显示）' },
+  // 证书签发属「网关对外身份与凭据」，归入安全入口
+  { name: 'api-keys', label: '安全凭据', group: 'security', component: SecurityCredentialsBoard, aliases: ['certificates'], subtitle: 'TLS 证书：签发、查看有效期、删除与重新生成' },
 ]
-
-const tabs = computed<HubTab[]>(() =>
-  allTabs.filter((t) => {
-    if (t.name === 'peripherals') return gpioSupported.value || cellularEnabled.value
-    return true
-  }),
-)
-
-onMounted(async () => {
-  const [io, cellular] = await Promise.allSettled([getIoStatus(), getCellularStatus()])
-  if (io.status === 'fulfilled' && io.value.platform_supported === false) gpioSupported.value = false
-  if (cellular.status === 'fulfilled' && cellular.value.enabled === false) cellularEnabled.value = false
-})
 </script>

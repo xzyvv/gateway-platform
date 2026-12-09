@@ -4,8 +4,8 @@
  * 设计要点：
  * - 生产模式（`import.meta.env.DEV` 为 false，或 VITE_USE_MOCK != 'true'）：从 localStorage.gw_username 读取当前登录用户；
  *   后端没有「用户 → 角色」映射，故角色由 auth store 按 whoami 返回的
- *   `credential`/`scopes` 推导（主 token → admin，API 密钥按写 scope → operator/viewer）。
- *   该角色只用于界面显隐，真正的授权由后端 API Key scope 强制执行。
+ *   `credential` 推导（主 token → admin）。
+ *   该角色只用于界面显隐，真正的授权由后端主 token 鉴权强制执行。
  * - 开发模式（DEV 且 VITE_USE_MOCK=true）：动态 import mock/system/userPermissions，支持切换 operator/viewer
  *   演示不同权限下按钮显隐。注意：mock 路径被 vite manualChunks 集中到 'mock-data' chunk，
  *   生产构建时整条动态 import 链被 tree-shake 掉，**不会进入生产包**
@@ -56,9 +56,7 @@ export function usePermission() {
   /**
    * 是否拥有某项界面 capability。
    *
-   * 统一走 router/access/capabilities：主 token/旧网关按角色矩阵，API Key
-   * 按 whoami 的真实 scopes。`config.admin` 与 `config.write` 分离，避免
-   * config:write 密钥看到/触发仅主 token 可执行的整份导入、回滚等操作。
+   * 统一走 router/access/capabilities：主 token/旧网关按角色矩阵。
    * 后端授权始终是最终依据，这里只负责少展示无效入口。
    */
   const can = (perm: Permission) => identityCan({

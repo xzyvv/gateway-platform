@@ -12,7 +12,7 @@
 //!
 //! - **顶层字段**（跨子系统的状态 / 当日滚动 / 杂项 Gauge）：`queue_depth`、
 //!   `points_online/offline`、`outbox_pending`、`process_rss_bytes`、
-//!   `daily_*`、`metric_day`、`ota_progress`。
+//!   `daily_*`、`metric_day`。
 //! - **8 个子结构**：`MqttMetrics` / `WebhookMetrics` / `QueuePersistMetrics` /
 //!   `CollectMetrics` / `TransactionMetrics` / `AlarmMetrics` /
 //!   `LifecycleMetrics` / `ProtocolExceptionMetrics`。
@@ -102,7 +102,7 @@ pub(super) const TRANSACTION_DURATION_BUCKETS: [u64; BUCKETS_LEN] = [
 
 /// 网关指标采集器
 ///
-/// 顶层字段仅承载"跨子系统状态量 / 当日滚动 / OTA"等不属于任何子结构语义
+/// 顶层字段仅承载"跨子系统状态量 / 当日滚动"等不属于任何子结构语义
 /// 的指标；其余写入请求由 9 个子结构 + 公共 [Histogram] 负责。
 ///
 /// 所有原子操作均使用 `Ordering::Relaxed`——指标采集不要求与其它内存事件建立
@@ -149,9 +149,6 @@ pub struct Metrics {
     /// 降采样聚合表行数（受 `MAX_AGGREGATED_ROWS` 约束）。
     /// Prom 命名：`gateway_aggregated_rows`。
     pub aggregated_rows: AtomicI64,
-    /// OTA 升级进度（0-100）。注：写入仅来自 `ota` 模块，但语义属于"对外状态"
-    /// 而非横切 lifecycle，故留在顶层。
-    pub ota_progress: AtomicI64,
 
     /// 点位写入总次数（Web/API 下行写入：单点写、批量写、远程控制、GPIO DO 输出）。
     /// Prom 命名：`gateway_point_write_total`。

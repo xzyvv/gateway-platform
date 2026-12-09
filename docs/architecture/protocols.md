@@ -32,12 +32,12 @@
 | `history_routes` | 读层 | 历史数据查询与 CSV 导出（带截断标记响应头） |
 | `realtime_routes` | 读层 | 实时数据 WebSocket |
 | `license_routes` | 分层 | 授权状态只读 + 导入/激活写入 |
-| `devices_routes` | 分层 | **`/api/devices*` 唯一注册点**：设备 CRUD（原 `config`）+ 运维（原 `device_ops`）+ IO 控制 / 设备模板 |
+| `devices_routes` | 分层 | **`/api/devices*` 唯一注册点**：设备 CRUD（原 `config`）+ 运维（原 `device_ops`）+ 设备模板 |
 | `points_routes` | 分层 | **`/api/points*` 唯一注册点**：点位 CRUD / 回收站（原 `config`）+ 即时读写 + 虚拟点位 / 批量工具（原 `points_ops`） |
-| `config_routes` | 分层 | **`/api/config*` 唯一注册点** + `/api/project/*` + `/api/buses/*`（导入导出 / 热重载 / 校验 / 版本与回滚） |
+| `config_routes` | 分层 | **`/api/config*` 唯一注册点** + `/api/buses/*`（热重载 / 校验 / 差异计算） |
 | `uplink_routes` | 分层 | 上送通道配置 + 上送测试 |
 | `diagnostics_routes` | 分层 | **`/api/diagnostics*` 唯一注册点**：诊断聚合 / 日志 tail 与归档 / 只读 Shell（受 `remote-shell` 门控） |
-| `access_routes` | 分层 | API 密钥与限流规则 |
+| `access_routes` | 分层 | 限流规则与计划任务 |
 | `protocol_tools_routes` | 分层 | 协议工具（报文解析/组帧/连通性测试等） |
 | `fallback_service` | — | `gateway-web/dist/` 静态托管 + SPA fallback（`/api`、`/health` 未命中回 404 JSON） |
 
@@ -52,8 +52,6 @@
 | POST | `/api/auth/password` | 修改密码 |
 | GET | `/api/config` | 获取完整配置 |
 | POST | `/api/config` | 保存配置（热加载） |
-| GET/POST | `/api/config/versions` | 配置版本列表 / 回滚 |
-| GET | `/api/config/versions/:id/compare` | 版本差异对比 |
 | POST | `/api/config/diff` | 配置差异计算 |
 | GET | `/api/status` | 网关运行状态 |
 | GET | `/api/metrics` | Prometheus 风格指标 |
@@ -66,7 +64,6 @@
 | GET | `/api/point-tools/export` | 配置点位批量导出（CSV/JSON 的前端另存数据源） |
 | POST | `/api/point-tools/write` | 点位统一写入口 |
 | POST | `/api/discover` | 设备发现 |
-| GET/POST | `/api/io/status`、`/api/io/{index}` | GPIO 状态 / 控制 |
 | GET/POST | `/api/ota/status`、`/api/ota/upload`、`/api/ota/rollback` | OTA 升级 |
 | GET/POST | `/api/ntp/status`、`/api/ntp/sync` | NTP 状态 / 同步 |
 | GET | `/api/audit/logs` | 审计日志 |

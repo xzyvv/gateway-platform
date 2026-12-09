@@ -1,7 +1,7 @@
 //! 数据质量规则存储（SQLite）
 //!
-//! 与 config_versions / rate_limit_rules 共用 `default_version_db()` 库文件，
-//! 每次操作独立开连接（WAL + busy_timeout=5000，与 version.rs 同一约定）。
+//! 与 rate_limit_rules 共用 `default_version_db()` 库文件，
+//! 每次操作独立开连接（WAL + busy_timeout=5000）。
 //!
 //! 语义说明：
 //! - `range` / `rate` / `nan` 规则由处理管道在数据点出口前真实执行

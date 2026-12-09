@@ -4,7 +4,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest'
 const { requestMock } = vi.hoisted(() => ({ requestMock: vi.fn() }))
 vi.mock('../index', () => ({ request: requestMock }))
 
-import { listDevices, createDevice, updateDevice, deleteDevice, getIoStatus, controlIo } from './devices'
+import { listDevices, createDevice, updateDevice, deleteDevice } from './devices'
 import type { DeviceConfig } from '../types'
 
 interface RequestConfig {
@@ -87,30 +87,6 @@ describe('devices 设备 CRUD 契约', () => {
     const cfg = firstCallConfig()
     expect(cfg.method).toBe('DELETE')
     expect(cfg.url).toBe('/api/devices/dev-1')
-  })
-
-  // 锁定 GPIO 读路径：/api/io/status（与写路径 /api/io/:index 区分）
-  it('GPIO 状态走 GET /api/io/status', async () => {
-    const io = { di: [true, false], di_quality: [true, true], do_state: [false, false], platform_supported: true }
-    requestMock.mockResolvedValue(io)
-
-    await expect(getIoStatus()).resolves.toEqual(io)
-
-    const cfg = firstCallConfig()
-    expect(cfg.method).toBe('GET')
-    expect(cfg.url).toBe('/api/io/status')
-  })
-
-  // 锁定 GPIO 写路径：引脚序号进路径，action 进 body（字段名必须是 action）
-  it('GPIO 控制走 POST /api/io/:index，请求体为 { action }', async () => {
-    requestMock.mockResolvedValue({ status: 'ok', index: 2, on: true })
-
-    await controlIo(2, 'on')
-
-    const cfg = firstCallConfig()
-    expect(cfg.method).toBe('POST')
-    expect(cfg.url).toBe('/api/io/2')
-    expect(cfg.data).toEqual({ action: 'on' })
   })
 
   // 锁定错误分支：后端失败时 promise reject 原样抛出，不在此处吞掉/包装

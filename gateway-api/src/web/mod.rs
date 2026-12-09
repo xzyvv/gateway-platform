@@ -4,7 +4,7 @@
 //! 端点清单以 [`docs/api-surface.md`](../../../docs/api-surface.md) 为准——该文件由
 //! `scripts/gen_api_surface.py` 从各子域 `routes.rs` 自动生成并由 CI 校验，
 //! 勿在本注释里维护端点数量（历史上「14 个端点」已长期失真）。
-//! 提供配置管理、状态查询、实时数据 WebSocket、IO 控制、OTA、NTP、历史、模板等接口。
+//! 提供配置管理、状态查询、实时数据 WebSocket、IO 控制、NTP、历史、模板等接口。
 //! Q16: 新增设备/测点 CRUD 路由组（api::config_routes），供 Go+Vue 调试软件调用。
 
 pub mod api;
@@ -22,9 +22,7 @@ pub mod types;
 pub mod uptime;
 pub mod write_idempotency;
 
-pub use traits::{
-    DataQueueTrait, GatewayRuntimeTrait, OtaStateView, OtaStatusView, OtaTrait, SchedulerTrait,
-};
+pub use traits::{DataQueueTrait, GatewayRuntimeTrait, SchedulerTrait};
 pub use types::AppState;
 
 use std::net::SocketAddr;
@@ -166,7 +164,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         }
     );
 
-    // Q16: 配置域路由组（/api/config*、/api/project/*、/api/buses/*）
+    // Q16: 配置域路由组（/api/config*、/api/buses/*）
     let config_routes = api::config_routes(state.clone());
 
     // 合并：健康检查 + 各业务子域路由（每域自带鉴权分层）+ Q16 配置域

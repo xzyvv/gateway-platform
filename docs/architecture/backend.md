@@ -33,7 +33,7 @@
 
 | 技术 | 版本 | 用途 |
 |---|---|---|
-| **rusqlite** | ^0.31 (bundled) | SQLite 数据库（WAL 模式），存历史缓冲 `data_queue.db`、MQTT outbox `mqtt_outbox.db`、配置版本 `config_versions.db` |
+| **rusqlite** | ^0.31 (bundled) | SQLite 数据库（WAL 模式），存历史缓冲 `data_queue.db`、MQTT outbox `mqtt_outbox.db`、配置域共享库 `config_versions.db` |
 
 ### 4.4 北向上报
 
@@ -80,11 +80,11 @@ gateway-core/src/      # 引擎库（lib）
 │   ├── codec/       # crc.rs 校验 + encoding.rs 二进制编解码
 │   ├── formula.rs   # 点位级工程量换算公式（evalexpr；原在 pipeline::formula，上提至中立 engine 层）
 │   └── model.rs     # 公共领域模型（DataPoint 等）
-├── license/         # Ed25519 离线验签 + 机器指纹（授权许可，与 OTA 的 HMAC-SHA256 不同）
+├── license/         # Ed25519 离线验签 + 机器指纹（授权许可）
 ├── north/           # 北向：MQTT / webhook/（HTTP 回调，已拆目录）/ dispatch.rs（RealtimeBus 分发）/ server/（被动服务端）/ server_adapters/（数据推送适配器）
 ├── pipeline/        # 处理管道：边缘过滤 → ConvertEngine(raw/linear/enum) → 质量规则/虚拟点位 → 入队 → 实时广播
 │                    # 注：工程量换算（CT/PT/scale+offset）在南向 decode.rs，不在此层
-├── platform/        # 平台/系统集成层：NTP 客户端 / OTA / GPIO / 蜂窝 / 看门狗（含 watchdog_flush.rs 队列落盘冲刷）
+├── platform/        # 平台/系统集成层：NTP 客户端 / GPIO / 蜂窝 / 看门狗（含 watchdog_flush.rs 队列落盘冲刷）
 ├── queue/           # 断点续传队列（SQLite WAL）
 ├── south/           # 南向：总线管理 / 协议栈 / 调度器
 │   ├── bus/         # 串口/TCP 总线 + 帧缓冲（frame_extract.rs 仅做分发，实现归各协议 frames.rs）

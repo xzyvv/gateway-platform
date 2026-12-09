@@ -84,9 +84,7 @@ export const ERR = {
   LICENSE_INVALID: 7003,
   /** 鉴权失效 / token 过期 */
   UNAUTHORIZED: 8000,
-  /** API Key 缺少写权限（只读密钥调用写接口） */
-  API_KEY_NO_WRITE: 8003,
-  /** API Key 权限范围不足（如缺 diagnostics:exec） */
+  /** 越权访问他人资源（如回放会话归属不符） */
   API_KEY_SCOPE: 8004,
   /** 拒绝通过普通配置写修改 web 凭据等敏感字段 */
   SENSITIVE_FIELD_DENIED: 8005,
@@ -236,13 +234,9 @@ export const ERROR_CODES: Readonly<Record<number, ErrorCodeEntry>> = {
     message: '授权已失效',
     hint: '请检查有效期与设备码，必要时重新导入授权文件',
   },
-  [ERR.API_KEY_NO_WRITE]: {
-    message: 'API 密钥没有写权限',
-    hint: '请改用带写权限的密钥',
-  },
   [ERR.API_KEY_SCOPE]: {
-    message: 'API 密钥权限范围不足',
-    hint: '该接口需要更高 scope，请换用具备对应权限的密钥',
+    message: '无权访问他人资源',
+    hint: '只能管理自己保存的内容',
   },
   [ERR.SENSITIVE_FIELD_DENIED]: {
     message: '敏感字段不允许这样修改',
@@ -266,7 +260,6 @@ export const ERROR_CODES: Readonly<Record<number, ErrorCodeEntry>> = {
 const BACKEND_MESSAGE_ZH: Readonly<Record<string, string>> = {
   'group not found': '设备分组不存在，可能已被删除',
   'user not found': '用户不存在，可能已被删除',
-  'api key lacks write scope': '当前 API 密钥没有写权限，请改用带写权限的密钥',
   'license required': '尚未导入授权文件，请在「授权管理」中导入 .lic 文件',
   'license expired or invalid': '授权已失效，请检查有效期或重新导入授权文件',
   // E 批：NoReply 现在走 504（上游未响应），后端 Display 原文是这句

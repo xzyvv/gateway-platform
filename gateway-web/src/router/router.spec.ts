@@ -152,7 +152,7 @@ describe('router 守卫', () => {
   })
 
   it.each([
-    ['/system?tab=ota'],
+    ['/system?tab=api-keys'],
     ['/system?tab=logs&sub=audit-log'],
     ['/system?tab=audit-log'],
     ['/uplink?tab=forward-config'],

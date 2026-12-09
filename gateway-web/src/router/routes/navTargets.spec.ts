@@ -520,13 +520,13 @@ describe('路由一致性元测试', () => {
 
   it('业务源码中的静态 RouterLink / router.push 不得指向未注册路径或旧 tab', () => {
     const links = collectBusinessLinks()
-    expect(links.length, '未扫描到业务导航链接，AST 提取可能失效').toBeGreaterThan(40)
+    expect(links.length, '未扫描到业务导航链接，AST 提取可能失效').toBeGreaterThan(24)
     // 哨兵：确保 AST 提取对 .vue 业务文件仍然生效。业务页面的手写路径已逐步改为
     // links.ts 构造器（L5），因此哨兵改用仍保留静态跳转的登录后回首页。
     expect(links.some((l) => l.file === 'views/auth/ChangePassword.vue' &&
       l.target === '/overview')).toBe(true)
-    expect(links.some((l) => l.file === 'views/acquisition/console/components/debugWizardProbes.ts' &&
-      l.target === '/devices?tab=quick-setup')).toBe(true)
+    expect(links.some((l) => l.file === 'utils/health/problemAction.ts' &&
+      l.target === '/ops?tab=gateway-diag&sub=health-report')).toBe(true)
     expect(validateTarget('/ops?tab=stats-report', '负例', false).join('\n')).toContain('旧 tab')
     expect(validateTarget('/ops?tab=bus-load&sub=typo', '负例').join('\n')).toContain("sub 'typo'")
 
@@ -580,7 +580,9 @@ describe('路由一致性元测试', () => {
     // 声明页签由 32 降为 29，旧名仍由 aliases/toolAliases 兼容。
     // C2：概览纳入 Hub 壳，运行总览 / 实时数据由独立路由页变为两个页签（+2），29 → 31。
     // R9：从站探测并入「运维监控 › 连通与探测」页内分段（-1），31 → 30。
-    expect(tabTotal, '解析到的 Hub 页签过少，name/label 提取正则可能腐坏').toBeGreaterThanOrEqual(30)
+    // 固件升级 / 平台外设 / 现场调试向导三项下线（-3），30 → 27。
+    // 配置管理的版本历史与导入导出两个页签下线（-2），27 → 25。
+    expect(tabTotal, '解析到的 Hub 页签过少，name/label 提取正则可能腐坏').toBeGreaterThanOrEqual(25)
     expect(
       missing,
       `以下 Hub 页签在菜单/搜索索引无入口，用户只能靠翻页签发现：\n${missing.join('\n')}`,
@@ -600,7 +602,7 @@ describe('路由一致性元测试', () => {
         if (m[1] && !searchable.has(m[1])) orphan.push(`${m[1]}（${f.replace(/\\/g, '/')}）`)
       }
     }
-    expect(searchable.size, '未从 navIndex.ts 解析到可搜索名，提取正则可能腐坏').toBeGreaterThanOrEqual(100)
+    expect(searchable.size, '未从 navIndex.ts 解析到可搜索名，提取正则可能腐坏').toBeGreaterThanOrEqual(93)
     expect(
       orphan,
       `以下菜单标题在侧栏搜索搜不到，需统一命名或在 NavIndexItem.alias 登记菜单名：\n${orphan.join('\n')}`,

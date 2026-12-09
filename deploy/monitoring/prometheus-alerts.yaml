@@ -6,7 +6,7 @@
 # 部署方式：
 #   0) 先解决抓取鉴权：/api/metrics 默认受 web.allow_anon_read=false 保护，
 #      Prometheus 的 scrape_config 必须配 `authorization: {type: Bearer, credentials_file: ...}`
-#      （内容为 web.api_token 或只读 API 密钥），否则抓取恒 401；
+#      （内容为 web.api_token），否则抓取恒 401；
 #      完整示例见 docs/architecture/deployment.md §8.9「监控抓取与告警」。
 #   1) 将本文件放入 Prometheus 的 rules 目录（如 /etc/prometheus/rules/）；
 #   2) 在 prometheus.yml 的 rule_files 中加入该路径；

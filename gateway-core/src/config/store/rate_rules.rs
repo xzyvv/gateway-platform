@@ -1,7 +1,7 @@
 //! API 限流规则 + 访问日志存储（SQLite）
 //!
-//! 与 config_versions / uplink_test_history 共用 `default_version_db()` 库文件，
-//! 各持独立连接并发写（WAL + busy_timeout=5000，与 version.rs 同一约定）。
+//! 与 uplink_test_history 共用 `default_version_db()` 库文件，
+//! 各持独立连接并发写（WAL + busy_timeout=5000）。
 //!
 //! - `rate_limit_rules`：按「路径前缀 + 方法」声明每分钟/每小时配额与突发余量，
 //!   由 gateway-api 的 rate_limit 中间件在请求路径上真实执行。

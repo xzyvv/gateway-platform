@@ -66,8 +66,8 @@ export const useAuthStore = defineStore('auth', () => {
   /**
    * 当前界面角色（仅用于按钮/菜单显隐，后端不做角色判定）。
    *
-   * 生产模式由 whoami 返回的 `credential`/`scopes` 推导（见 refreshIdentity）：
-   * 主 token → admin，API 密钥按写 scope 区分 operator/viewer。
+   * 生产模式由 whoami 返回的 `credential` 推导（见 refreshIdentity）：
+   * 主 token → admin。
    * 默认先按 admin，避免路由守卫首帧把有权用户误判为无权限；
    * whoami 成功后才校正。
    * 开发模式（VITE_USE_MOCK=true）由 mock 用户设定，供演示角色差异。
@@ -75,15 +75,14 @@ export const useAuthStore = defineStore('auth', () => {
   const roleId = ref<Role['id']>('admin')
 
   /** whoami 返回的凭证类型（旧版本网关缺失时为 'unknown'） */
-  const credential = ref<'primary' | 'api_key' | 'unknown'>('unknown')
-  /** whoami 返回的 API 密钥 scope（主 token 为 ['*']） */
+  const credential = ref<'primary' | 'unknown'>('unknown')
+  /** whoami 返回的能力标记（主 token 为 ['*']） */
   const scopes = ref<string[]>([])
 
   /** 按凭证真实能力推导界面角色（不涉及后端授权） */
-  function deriveRoleFromCredential(c: 'primary' | 'api_key' | 'unknown', s: string[]): Role['id'] {
+  function deriveRoleFromCredential(c: 'primary' | 'unknown', s: string[]): Role['id'] {
     if (c === 'primary') return 'admin'
     if (s.some((x) => x === '*' || x === 'admin')) return 'admin'
-    if (s.some((x) => x.endsWith(':write'))) return 'operator'
     return 'viewer'
   }
 

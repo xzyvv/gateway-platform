@@ -69,28 +69,6 @@ async fn do_save_uplink_config(
         mqtt.set_point_configs(points);
     }
 
-    // 持久化配置版本快照（含模板），支持前端 GET /api/config/versions 回滚到上一版模板。
-    // E-6：配置已生效却没有可回滚版本，不能只 warn —— 必须显式上报 5xx。
-    match state
-        .config
-        .version_store
-        .save_version(&new_cfg, audit_action)
-    {
-        Ok(vid) => tracing::info!(
-            "uplink config version v{} saved (action={})",
-            vid,
-            audit_action
-        ),
-        Err(e) => {
-            tracing::error!("failed to save uplink config version: {}", e);
-            return err(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                50003,
-                format!("配置已保存并生效，但版本快照写入失败：{}", e),
-            );
-        }
-    }
-
     state.platform.audit.log(
         "uplink_template_update",
         "mqtt.payload_template",
@@ -132,7 +110,7 @@ pub async fn export_template(State(state): State<Arc<AppState>>) -> Resp {
     }))
 }
 
-/// 导入模板：编译校验 + 写盘 + 热重载 + 版本快照（复用 save 逻辑）
+/// 导入模板：编译校验 + 写盘 + 热重载（复用 save 逻辑）
 pub async fn import_template(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ImportTemplateRequest>,

@@ -13,9 +13,7 @@
 //! | `license`  | License 快照与错误类型 |
 //! | `shared`   | 跨层共享的纯工具（cron 求值 / 时钟可信度 / 默认路径） |
 //!
-//! 曾经的 `platform` 让步已消除：`OtaState` 现已收敛到 `crate::web::traits`
-//! 的 Web 契约视图（`OtaStateView`），handler 不再直接引用
-//! `gateway_core::platform`。
+//! 曾经的 `platform` 让步已消除：handler 不再直接引用 `gateway_core::platform`。
 //!
 //! ## 禁止引用
 //!
@@ -36,7 +34,7 @@ use std::path::{Path, PathBuf};
 /// 允许 `web/api` 引用的 gateway_core 顶层模块白名单。
 ///
 /// 维护指引：仅当某模块确属「Web 契约层」时才加入。`platform` 曾因
-/// 读取 `OtaState` 而临时列入，现已收敛到 `crate::web::traits`
+/// 读取状态枚举而临时列入，现已收敛到 `crate::web::traits`
 /// 的 Web 契约视图，故将其移出——新增模块时须显式评估后再加入。
 ///
 /// `shared` 取代了已解散的 `support` 层：它只含跨层共享的纯工具
@@ -162,7 +160,7 @@ fn web_api_must_only_reference_allowlisted_core_modules() {
                  分层规则：web/api（HTTP handler 层）只允许引用白名单模块 {:?}，\n\
                  不得直接触碰引擎内部实现（south / north / queue / pipeline 等）。\n\
                  若确需访问底层能力，请经 `crate::web::services` 门面或\n\
-                 AppState 的 trait 对象（scheduler / queue / gateway / ota）；\n\
+                 AppState 的 trait 对象（scheduler / queue / gateway）；\n\
                  若确需共享数据类型，请上提至 `gateway_core::engine` 中立层\n\
                  （参考 DataPoint -> crate::engine::model 的先例）。\n\
                  文件：{}",

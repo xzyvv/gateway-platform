@@ -28,17 +28,3 @@ export function ntpSync(): Promise<{ status: string }> {
   return request({ url: '/api/ntp/sync', method: 'POST' })
 }
 
-/** B3 蜂窝网络状态 */
-export interface CellularStatus {
-  enabled: boolean
-  /** 当前平台是否支持 4G 拨号（pppd，仅 Linux）；false 时仅链路监控/故障切换 */
-  dial_supported: boolean
-  /** 运行平台标识，如 linux / windows */
-  platform: string
-  status: {state: string; signal_strength: number; operator: string; ip_address: string|null; network_type: string; updated_at: number}|null
-  link_state: string|null
-}
-export function getCellularStatus(): Promise<CellularStatus> {
-  return request({ url: '/api/cellular/status', method: 'GET' })
-}
-

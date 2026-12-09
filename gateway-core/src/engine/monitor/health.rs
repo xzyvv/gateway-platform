@@ -554,7 +554,7 @@ impl DiskHistoryStore {
 
     /// 打开本库连接并设置共享库所需 PRAGMA。
     ///
-    /// r39-VER1：disk_history 与 config_versions / uplink_test_history 共用
+    /// r39-VER1：disk_history 与 uplink_test_history 共用
     /// default_version_db 库文件，三处各持独立连接并发写。busy_timeout 是
     /// per-connection 设置，每次 open 都必须重设，否则并发写遇 SQLITE_BUSY
     /// 会立即失败（默认 0ms）→ 磁盘采样偶发丢失。

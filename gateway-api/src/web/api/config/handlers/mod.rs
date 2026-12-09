@@ -3,7 +3,7 @@
 //! 从原 handlers.rs（376 行单文件）拆分为目录，按职责分文件：
 //! - devices.rs：设备 CRUD
 //! - points.rs：测点 CRUD
-//! - config.rs：配置导入导出 + 热重载
+//! - config.rs：配置热重载 / 校验 / 手动备份
 //!
 //! 共享辅助（apply_reload / with_devices_mut）放本文件，
 //! 子模块通过 `use super::*;` 拿到共享 import 与辅助函数。
@@ -16,7 +16,6 @@ pub mod bus_control;
 pub mod config;
 pub mod devices;
 pub mod points;
-pub mod project;
 pub mod types;
 
 // 将各子模块的 handler 函数提升到 handlers 命名空间
@@ -24,7 +23,6 @@ pub(crate) use bus_control::*;
 pub(crate) use config::*;
 pub(crate) use devices::*;
 pub(crate) use points::*;
-pub(crate) use project::*;
 pub(crate) use types::*;
 
 // ===== 内部辅助 =====
@@ -51,10 +49,10 @@ where
 
 /// 敏感导出（含明文凭据）只允许**主 token**。
 ///
-/// 只读 HTTP 方法不触发 API Key 的 scope 校验（见 `middleware::is_write_method`），
-/// 因此导出端点若默认返回明文，任何只读 API Key 都能取走 MQTT 凭据 / 密码哈希 /
-/// OTA 签名私钥。默认行为改为脱敏；仅当调用方显式要求明文且持主 token 时放行，
-/// 并落审计日志。API Key 一律拒绝（即便持有 `*:write`）。
+/// 匿名读模式下的只读请求不校验凭证，因此导出端点若默认返回明文，
+/// 任何匿名调用方都能取走 MQTT 凭据 / 密码哈希。
+/// 默认行为改为脱敏；仅当调用方显式要求明文且持主 token 时放行，
+/// 并落审计日志。
 pub(crate) fn ensure_primary_token(
     state: &Arc<AppState>,
     headers: &axum::http::HeaderMap,

@@ -120,7 +120,7 @@ describe('apiRateLimit（access 域限流规则 + 访问日志契约）', () => 
     expect(cfg.url).toBe('/api/access/rate-rules/r1')
   })
 
-  // 回归（W3a-2）：规则 id 同样必须 URL 转义（与 apiKeys 一致）
+  // 回归（W3a-2）：规则 id 同样必须 URL 转义
   it('updateRule / deleteRule 对 id 做 URL 编码', async () => {
     requestMock.mockResolvedValue(undefined)
 

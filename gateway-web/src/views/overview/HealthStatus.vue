@@ -30,7 +30,7 @@ import { healthComponentLabel, healthStatusInfo } from '@/utils/health/healthSta
 defineProps<{ healthRows: HealthComponent[]; loading?: boolean; status?: OverallHealthStatus }>()
 
 // 组件名 / 状态名 / 徽章色统一走 utils/healthStatus：
-// 那里登记的是后端 /health/ready 的真实取值（组件 process/mqtt/queue/ota，
+// 那里登记的是后端 /health/ready 的真实取值（组件 process/mqtt/queue/storage，
 // 状态 ok/down/backpressure/degraded），前端不再另立一套映射。
 
 // 表格统一走 DataTable：状态列由模板 #default 改成 cell 渲染，列宽/列顺序与迁移前一致

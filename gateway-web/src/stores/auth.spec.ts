@@ -77,7 +77,7 @@ describe('auth store\uff08Bug 2.8 \u4e09\u6001\u72b6\u6001\u673a\uff09', () => {
     expect(auth.username).toBe('admin')
   })
 
-  it('validate() 按 whoami 凭证推导界面角色（主 token=admin，只读密钥=viewer）', async () => {
+  it('validate() 按 whoami 凭证推导界面角色（主 token=admin）', async () => {
     getTokenMock.mockResolvedValue('primary-token')
     whoamiMock.mockResolvedValue({
       username: 'admin',
@@ -90,17 +90,6 @@ describe('auth store\uff08Bug 2.8 \u4e09\u6001\u72b6\u6001\u673a\uff09', () => {
     await auth.validate()
     expect(auth.credential).toBe('primary')
     expect(auth.roleId).toBe('admin')
-
-    whoamiMock.mockResolvedValue({
-      username: 'api-client',
-      using_default_password: false,
-      security_warnings: [],
-      credential: 'api_key',
-      scopes: ['points:read'],
-    })
-    await auth.validate()
-    expect(auth.credential).toBe('api_key')
-    expect(auth.roleId).toBe('viewer')
   })
 
   it('validate() 401 → anonymous, 返回 false', async () => {

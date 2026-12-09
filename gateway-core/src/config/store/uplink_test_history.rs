@@ -3,7 +3,7 @@
 //! 每次通过 `/api/uplink/test` 真实发送测试数据到 broker 时，
 //! 自动记录一份历史：模板、渲染结果、变量、是否成功、延迟、错误信息。
 //! 前端可在 UplinkTester 翻查历史，对比不同模板/参数的发送效果。
-//! 存储在 SQLite 中（与 config_versions 同库，独立表），保留最近 200 条。
+//! 存储在 SQLite 中（与限流规则等同库，独立表），保留最近 200 条。
 
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -63,8 +63,8 @@ impl UplinkTestHistoryStore {
     /// 创建历史存储并初始化表
     pub fn new(db_path: &str) -> GatewayResult<Self> {
         let conn = SharedConn::open(std::path::Path::new(db_path), "open test history db")?;
-        // r39-VER1：本库文件由 uplink_test_history / config_versions / disk_history
-        // 三处共享，各持独立连接并发写，WAL + busy_timeout 由 SharedConn::open 统一设置
+        // r39-VER1：本库文件由 uplink_test_history / disk_history
+        // 等处共享，各持独立连接并发写，WAL + busy_timeout 由 SharedConn::open 统一设置
         // （与 outbox C18 一致）。
         conn.get()
             .execute(

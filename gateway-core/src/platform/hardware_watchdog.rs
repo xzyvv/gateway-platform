@@ -14,19 +14,19 @@
 //!
 //! `/dev/watchdog` 在绝大多数 watchdog 驱动下是**独占设备**：第一个
 //! `open()` 成功后，第二个 `open()` 直接返回 `EBUSY`。
-//! 历史上 OTA 写入路径（`ota/apply.rs` 的 `kick_platform_watchdog`）为了
+//! 历史上长耗时写入路径（`kick_platform_watchdog`）为了
 //! "喂狗"会独立再 open 一次设备——在 Linux 上**必然拿不到 fd**，写失败还被
-//! 静默吞掉，结果是：OTA 长写入期间硬件看门狗**实际未被喂**，写满超时后
-//! 整机被 watchdog 复位（升级变砖）。
+//! 静默吞掉，结果是：长写入期间硬件看门狗**实际未被喂**，写满超时后
+//! 整机被 watchdog 复位。
 //!
-//! 现在设备句柄只有一份（模块级全局），主循环与 OTA 复用同一个 fd，
+//! 现在设备句柄只有一份（模块级全局），主循环与长耗时路径复用同一个 fd，
 //! 从根上消除 EBUSY。
 //!
 //! # 写失败必须可见
 //!
 //! 喂狗失败 = 硬件看门狗已失效（fd 失效 / 权限回收 / 驱动异常），
 //! 此时进程卡死将**无法**被硬件复位——这是最难排查的现场事故类型。
-//! 历史上 `kick()` / `stop()` / OTA 喂狗三处都把写错误整个吞掉，
+//! 历史上 `kick()` / `stop()` / 长耗时路径喂狗三处都把写错误整个吞掉，
 //! 日志里没有任何线索。现在每次失败计数 + `error!` 日志。
 
 use std::io::Write;
@@ -46,7 +46,7 @@ pub fn set_flush_callback<F: Fn() + Send + Sync + 'static>(f: F) {
 /// 进程级硬件看门狗设备句柄（全局唯一）。
 ///
 /// 见模块文档「设备句柄全局唯一」：独占设备只能被 open 一次，
-/// 所有喂狗路径（主循环 / OTA）必须共用这一个 fd。
+/// 所有喂狗路径（主循环 / 长耗时路径）必须共用这一个 fd。
 static HW_FD: OnceLock<Mutex<Option<std::fs::File>>> = OnceLock::new();
 
 /// 全局硬件看门狗设备槽（非 Linux 恒为 `None`）。
@@ -54,7 +54,7 @@ fn hw_fd_slot() -> &'static Mutex<Option<std::fs::File>> {
     HW_FD.get_or_init(|| Mutex::new(None))
 }
 
-/// 进程级看门狗内部状态（供 OTA 等其它路径读取错误计数）。
+/// 进程级看门狗内部状态（供其它路径读取错误计数）。
 static ACTIVE_INNER: OnceLock<Arc<WatchdogInner>> = OnceLock::new();
 
 /// 硬件看门狗写操作的结果分类（**纯函数，跨平台可测**）。
@@ -360,35 +360,35 @@ pub fn hw_write_errors_total() -> u64 {
         .unwrap_or(0)
 }
 
-/// 长耗时路径（OTA 写入等）复用主看门狗的 fd 喂狗。
+/// 长耗时路径复用主看门狗的 fd 喂狗。
 ///
 /// **不要**在这里自己 `open("/dev/watchdog")`：独占设备第二次 open 必然
-/// `EBUSY`，写失败被吞掉后表现为"硬件喂狗在 OTA 期间静默失效"。
+/// `EBUSY`，写失败被吞掉后表现为"硬件喂狗在长写入期间静默失效"。
 pub fn kick_platform_watchdog() {
     let outcome = {
         let mut guard = match hw_fd_slot().lock() {
             Ok(g) => g,
             Err(_) => {
-                tracing::error!("hardware watchdog fd slot poisoned: OTA kick skipped");
+                tracing::error!("hardware watchdog fd slot poisoned: kick skipped");
                 return;
             }
         };
         hw_write(guard.as_mut(), b"\0")
     };
     match outcome {
-        HwWriteOutcome::Ok => tracing::debug!("OTA: hardware watchdog kicked"),
+        HwWriteOutcome::Ok => tracing::debug!("hardware watchdog kicked"),
         HwWriteOutcome::Failed => {
             if let Some(inner) = ACTIVE_INNER.get() {
-                inner.record_hw_write_failure("ota kick");
+                inner.record_hw_write_failure("long-write kick");
             } else {
                 tracing::error!(
-                    "OTA: hardware watchdog write failed — the hardware watchdog is NOT being fed \
-                     during the OTA write; a hung write will NOT be reset by hardware"
+                    "hardware watchdog write failed — the hardware watchdog is NOT being fed \
+                     during the long write; a hung write will NOT be reset by hardware"
                 );
             }
         }
         HwWriteOutcome::NoDevice => {
-            tracing::debug!("OTA: no hardware watchdog device, kick skipped")
+            tracing::debug!("no hardware watchdog device, kick skipped")
         }
     }
 }

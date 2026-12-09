@@ -67,8 +67,6 @@ thiserror = "1"
 evalexpr = "11"
 validator = { version = "0.21", features = ["derive"] }
 flate2 = "1.0"
-# OTA 差分升级：bsdiff 4.x 兼容的补丁应用（纯 Rust，无 C/交叉编译负担）
-qbsdiff = { version = "1.4", default-features = false }
 libc = "0.2"
 # OPC UA：子特性 server / client 由 gateway-core 的 feature 决定
 # （opcua-server / opcua-client），此处不要写死 features —— 一旦在 workspace

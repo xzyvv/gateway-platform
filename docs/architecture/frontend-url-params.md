@@ -130,7 +130,7 @@
 
 权限列取值：
 
-- **管理员**：仅 admin（`user.manage`）；`operator` 与只带 `config:write` 的 API Key 都进不去。
+- **管理员**：仅 admin（`user.manage`）；`operator` 进不去。
 - **config.write**：配置写权限；`operator` 进不去，`config:write` 密钥可进（动作按钮仍按具体 capability 显隐）。
 - **无限制**：仅需登录；页面内的写动作仍按各自 capability 显隐，后端授权才是最终依据。
 
@@ -141,10 +141,7 @@
 | 证书签发 | `/system?tab=api-keys&sub=certificates` | `sub=certificates` | 管理员 |
 | 看门狗 | `/system?tab=scheduled-tasks&sub=watchdog` | `sub=watchdog` | 管理员 |
 | 诊断命令 | `/system?tab=scheduled-tasks&sub=diagnostic-console` | `sub=diagnostic-console` | 管理员 |
-| 蜂窝网络状态 | `/system?tab=peripherals&sub=cellular-status` | `sub=cellular-status` | 管理员 |
-| GPIO 控制 | `/system?tab=peripherals&sub=gpio-control` | `sub=gpio-control` | 管理员 |
 | 通信参数 | `/system/config?tab=runtime-config&sub=comm-params` | `sub=comm-params` | config.write |
-| 片段导入 | `/system/config?tab=config-io&sub=fragment-import` | `sub=fragment-import` | config.write |
 | 设备分组 | `/devices?tab=devices&tool=device-groups` | `tool=device-groups` | 无限制 |
 | 设备发现 | `/devices?tab=batch-import&sub=discover-wizard` | `sub=discover-wizard` | 无限制 |
 | 点位克隆 | `/points?tab=points&tool=point-clone` | `tool=point-clone` | 无限制 |

@@ -187,9 +187,9 @@ fn test_parse_gpio_pin_errors() {
     }
 }
 
-/// `write_do` 与 `GpioController` 共享同一状态位图（单一来源）
+/// `write_do` 与 `do_state` 共享同一状态位图（单一来源）
 ///
-/// 采集路径写 DO 后，`/api/io/status` 读到的状态应立即一致。
+/// 采集路径写 DO 后，`platform::gpio::do_state` 读到的状态应立即一致。
 ///
 /// 不变式：**状态位必须与硬件写入结果一致**——
 /// - 写入成功 → 对应状态位置位；

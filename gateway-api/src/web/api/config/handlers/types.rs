@@ -5,7 +5,7 @@
 
 use serde::Deserialize;
 
-use gateway_core::config::{AggregationConfig, GatewayConfig};
+use gateway_core::config::AggregationConfig;
 use gateway_core::engine::model::AggFn;
 
 /// 创建设备请求
@@ -118,12 +118,6 @@ pub(crate) struct PointPayload {
     pub(crate) write_min: Option<f64>,
     /// ROI-06: 写入上限（含），None=不限制
     pub(crate) write_max: Option<f64>,
-}
-
-/// 配置导入请求
-#[derive(Deserialize)]
-pub(crate) struct ConfigImport {
-    pub(crate) config: GatewayConfig,
 }
 
 /// 热重载请求

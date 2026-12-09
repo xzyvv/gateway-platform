@@ -57,7 +57,7 @@ export const QUERY_KEYS = {
 } as const
 
 /**
- * Hub 主页签（`?tab=`）全量取值：9 个 Hub 共 30 个页签，一个不漏。
+ * Hub 主页签（`?tab=`）全量取值：9 个 Hub 共 25 个页签，一个不漏。
  *
  * 与各 Hub 组件 `tabs[].name` 的一致性由 linkConstants.spec.ts 双向守护：
  * 组件里新增页签而这里漏登记（或这里写了组件里没有的幽灵值）都会让门禁失败。
@@ -80,7 +80,6 @@ export const TABS = {
   // ── 采集调试 /acquisition/console ──
   /** 采集调试台的日常闭环页签：选设备与点位 → 读写 → 看原始报文 */
   tester: 'tester',
-  debugWizard: 'debug-wizard',
   registerScan: 'register-scan',
   /** 报文页签（捕获 / 编辑 / 单步三段合并后的页签名） */
   packet: 'packet',
@@ -90,16 +89,12 @@ export const TABS = {
   dataQuality: 'data-quality',
   // ── 配置管理 /system/config ──
   runtimeConfig: 'runtime-config',
-  configVersions: 'config-versions',
-  configIo: 'config-io',
   // ── 系统 /system ──
   /** 系统 › 网关信息；与 TABS.overview 同值不同键 */
   systemOverview: 'overview',
   scheduledTasks: 'scheduled-tasks',
-  ota: 'ota',
   logs: 'logs',
   apiKeys: 'api-keys',
-  peripherals: 'peripherals',
   // ── 上行 /uplink ──
   forwardConfig: 'forward-config',
   northStatus: 'north-status',
@@ -139,7 +134,7 @@ export const SUB_TABS = {
   linkTest: 'link-test',
   slaveScan: 'slave-scan',
   autoDetect: 'auto-detect',
-  // ── 系统：自动化 / 安全凭据 / 日志与审计 / 平台外设 ──
+  // ── 系统：自动化 / 安全凭据 / 日志与审计 ──
   watchdog: 'watchdog',
   diagnosticConsole: 'diagnostic-console',
   certificates: 'certificates',
@@ -147,10 +142,6 @@ export const SUB_TABS = {
   attention: 'attention',
   realtimeLogs: 'realtime',
   auditLog: 'audit-log',
-  cellularStatus: 'cellular-status',
-  gpioControl: 'gpio-control',
-  // ── 配置管理：导入导出 ──
-  fragmentImport: 'fragment-import',
   // ── 设备：批量接入 ──
   discoverWizard: 'discover-wizard',
   // ── 上行：页内区块（useSectionOpen 展开，不是 SubTabPanel 分段） ──
@@ -353,18 +344,11 @@ export function packetCaptureLink(session: ObjectSessionQuery = {}): RouteLocati
   )
 }
 
-export function debugWizardLink(session: ObjectSessionQuery = {}): RouteLocationRaw {
-  return withObjectSession(
-    coreLocation(ROUTE_NAMES.console, TABS.debugWizard),
-    session,
-  )
-}
-
 /**
  * 运维 › 连接测试：逐设备采集链路 / 上行通道连通性的**执行页**。
  *
- * 调试向导里「链路通不通」这一类检查不再自己探测，统一跳到这里执行
- * （带着总线/设备会话），避免同一件事在两个入口各做一遍。
+ * 「链路通不通」这一类检查统一跳到这里执行（带着总线/设备会话），
+ * 避免同一件事在两个入口各做一遍。
  */
 export function connectionTestLink(session: ObjectSessionQuery = {}): RouteLocationRaw {
   return withObjectSession(
@@ -377,7 +361,7 @@ export function connectionTestLink(session: ObjectSessionQuery = {}): RouteLocat
  * 运维 › 连通与探测 › 从站扫描：找出总线上未知的从站地址。
  *
  * 从站扫描与参数探测原是「采集调试 › 从站探测」页签的两段，R9 起与连接测试合并为
- * 同一页的分段；调试向导里的「地址对不对」一类检查统一跳到这里执行。
+ * 同一页的分段。
  */
 export function slaveScanLink(session: ObjectSessionQuery = {}): RouteLocationRaw {
   return withObjectSession(

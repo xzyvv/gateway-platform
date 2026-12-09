@@ -49,13 +49,12 @@ AUTH_MW_RE = re.compile(
 AUTH_LABEL = {
     "require_auth": "token",
     "require_auth_if_anon_disabled": "token（`allow_anon_read=true` 时可匿名）",
-    "require_admin_or_exec_scope": "admin / exec scope",
 }
 
 GROUP_LABELS = {
     "health": "健康检查（探针，内联于 `web/mod.rs`）",
     "auth": "认证与会话",
-    "system": "系统（状态 / OTA / NTP / 指标 / 证书 / 看门狗 / 上行）",
+    "system": "系统（状态 / NTP / 指标 / 证书 / 看门狗 / 上行）",
     "audit": "审计日志",
     "history": "历史数据",
     "points": "点位域（CRUD / 回收站 / 即时读写 / 虚拟点位 / 批量）",
@@ -66,7 +65,7 @@ GROUP_LABELS = {
     "uplink": "上行配置与上送测试",
     "users": "用户管理",
     "diagnostics": "诊断（含日志流 / exec）",
-    "access": "访问控制（密钥 / 限流 / 计划任务）",
+    "access": "访问控制（限流 / 计划任务）",
     "protocol_tools": "协议工具",
     "quality": "数据质量规则",
     "sim_consumer": "内置模拟消费者",
@@ -242,7 +241,7 @@ def render(groups: list[tuple[str, str, list[tuple[str, str, str, str]]]]) -> st
         "",
         "**鉴权说明**：`token` = 始终需要 `Authorization: Bearer <token>`；"
         "`token（allow_anon_read=true 时可匿名）` = 匿名只读开关打开时可不带 token；",
-        "`admin / exec scope` = 需要管理员或 `exec` scope 的 API 密钥；`无` = 公开端点。",
+        "`无` = 公开端点。",
         "",
     ]
 

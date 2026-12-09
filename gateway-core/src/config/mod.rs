@@ -62,9 +62,8 @@ pub use self_heal::SelfHealConfig;
 pub use shard::expand_includes;
 pub use sim_consumer::SimConsumerConfig;
 pub use store::{
-    ApiAccessLog, ApiKeyRecord, ApiKeyStore, ConfigVersion, ConfigVersionStore, QualityRule,
-    QualityRuleStore, RateLimitStats, RateRule, RateRuleStore, ScheduledTask, ScheduledTaskStore,
-    TaskRunStatus, TaskType,
+    ApiAccessLog, QualityRule, QualityRuleStore, RateLimitStats, RateRule, RateRuleStore,
+    ScheduledTask, ScheduledTaskStore, TaskRunStatus, TaskType,
 };
 pub use telemetry::TelemetryConfig;
 pub use template::{DeviceTemplate, TemplateManager};
@@ -101,7 +100,6 @@ pub fn sensitive_field_paths() -> &'static [&'static str] {
     &[
         "/web/api_token",
         "/web/password_hash",
-        "/web/ota_signing_key",
         "/mqtt/username",
         "/mqtt/password",
         "/cellular/username",
@@ -151,7 +149,6 @@ fn redact_debug_value(value: &mut serde_json::Value) {
                     "password"
                         | "password_hash"
                         | "api_token"
-                        | "ota_signing_key"
                         | "pin"
                         | "secret"
                         | "token"
@@ -343,8 +340,6 @@ impl Default for WebConfig {
             allow_anon_read: web::default_allow_anon_read(),
             realtime_buffer: web::default_realtime_buffer(),
             realtime_max_subscribers: web::default_realtime_max_subscribers(),
-            ota_signing_key: None,
-            ota_public_keys: None,
             rate_limit_per_sec: None,
             cors_origins: None,
             allow_default_token: web::default_allow_default_token(),
@@ -379,7 +374,6 @@ mod debug_redaction_tests {
         const SECRETS: &[&str] = &[
             "TOKEN-PLAINTEXT-123",
             "HASH-PLAINTEXT-456",
-            "OTA-KEY-PLAINTEXT-789",
             "MQTT-USER-PLAINTEXT",
             "MQTT-PASS-PLAINTEXT",
             "CELL-PASS-PLAINTEXT",
@@ -392,7 +386,6 @@ mod debug_redaction_tests {
             web: Some(WebConfig {
                 api_token: "TOKEN-PLAINTEXT-123".into(),
                 password_hash: "HASH-PLAINTEXT-456".into(),
-                ota_signing_key: Some("OTA-KEY-PLAINTEXT-789".into()),
                 ..Default::default()
             }),
             mqtt: MqttConfig {

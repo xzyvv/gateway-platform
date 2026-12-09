@@ -13,7 +13,7 @@ import { GATEWAY_E2E_URL } from './env'
  * routerError.spec）完全覆盖，e2e 只保留「真实浏览器 + 真实后端」才能验证的链路。
  *
  * 约定：
- * - 后端为空配置 gateway-core（无总线/点位/MQTT，不做任何写操作、串口、OTA）
+ * - 后端为空配置 gateway-core（无总线/点位/MQTT，不做任何写操作、串口）
  * - Playwright 默认每条用例获得全新 BrowserContext：localStorage/IndexedDB/cookie
  *   天然隔离，用例间无登录态污染，无需手工清理
  * - 禁止固定 sleep：全部依赖 web-first 断言（toBeVisible/toHaveURL/toHaveText 等）

@@ -1,112 +1,17 @@
-//! 系统域的 OTA 与 NTP handler
+//! 系统域的 NTP handler
 //!
 //! 路由（注册在 `system/routes.rs`）：
-//! - POST /api/ota/upload              -> ota_upload
-//! - GET  /api/ota/status              -> ota_status
-//! - POST /api/ota/rollback            -> ota_rollback
 //! - POST /api/ntp/sync                -> ntp_sync
 //! - GET  /api/ntp/status              -> ntp_status
 //!
 //! DD-44 归位说明：这些 handler 物理上曾放在 `devices/handlers/discovery.rs`，
-//! 但 OTA（网关固件升级）与 NTP（时钟校准）操作的都是**网关自身**，
-//! 与设备发现、设备 IO 控制无关；路由也一直由系统域注册（`/api/ota/*`、`/api/ntp/*`，
+//! 但 NTP（时钟校准）操作的是**网关自身**，
+//! 与设备发现、设备 IO 控制无关；路由也一直由系统域注册（`/api/ntp/*`，
 //! 不在 `/api/devices/*` 前缀下）。故按「调用方归位」原则移入本模块，
 //! 与证书 handler（`certificates.rs`）同处系统域。设备域只保留真正的设备能力
 //! （发现 / IO 控制）。
 
 use super::*;
-use crate::web::types::OtaStatus;
-
-/// POST /api/ota/upload — 上传固件包（整包或 GWDT 差分包）
-pub(crate) async fn ota_upload(
-    State(state): State<Arc<AppState>>,
-    body: axum::body::Bytes,
-) -> Result<impl IntoResponse, ApiError> {
-    let ota = state.north.ota.clone();
-    let data = body.to_vec();
-    if data.is_empty() {
-        return Err(ApiError::bad_request("empty firmware"));
-    }
-    let is_delta = data.len() >= 4 && &data[0..4] == b"GWDT";
-    let upload_type = if is_delta { "delta" } else { "full" };
-    // DD-40 / ROI-43：先同步校验包头 / CRC / 签名，坏包当场拒绝并落审计。
-    // 旧实现一律回 200「uploading」，验签失败也只体现在后台状态里，接口无法区分拒绝与受理。
-    let version = match if is_delta {
-        ota.precheck_delta(&data)
-    } else {
-        ota.precheck_firmware(&data)
-    } {
-        Ok(v) => v,
-        Err(e) => {
-            state.platform.audit.log(
-                "ota.upgrade",
-                "gateway",
-                &format!(
-                    "reject {} firmware ({} bytes): {}",
-                    upload_type,
-                    data.len(),
-                    e
-                ),
-                "api",
-            );
-            return Err(ApiError::bad_request(format!("固件校验失败：{e}")));
-        }
-    };
-    // D3: OTA 升级为敏感操作，须落审计（action=ota.upgrade，供自愈事件/审计查询消费）
-    state.platform.audit.log(
-        "ota.upgrade",
-        "gateway",
-        &format!(
-            "accept {} firmware v{} ({} bytes)",
-            upload_type,
-            version,
-            data.len()
-        ),
-        "api",
-    );
-    let audit = state.platform.audit.clone();
-    gateway_core::engine::supervision::spawn_catch_unwind("ota_process", async move {
-        let result = if is_delta {
-            ota.process_delta(data).await
-        } else {
-            ota.process_firmware(data).await
-        };
-        // DD-46：安装结果必须落审计，不能只有开始记录
-        match result {
-            Ok(()) => audit.log(
-                "ota.upgrade",
-                "gateway",
-                &format!("install {} firmware v{}: ok", upload_type, version),
-                "api",
-            ),
-            Err(e) => {
-                tracing::error!("OTA {} process failed: {}", upload_type, e);
-                audit.log(
-                    "ota.upgrade",
-                    "gateway",
-                    &format!(
-                        "install {} firmware v{}: failed: {}",
-                        upload_type, version, e
-                    ),
-                    "api",
-                );
-            }
-        }
-    });
-    Ok(Json(
-        serde_json::json!({"status": "uploading", "type": upload_type}),
-    ))
-}
-
-/// GET /api/ota/status — 固件升级进度
-pub(crate) async fn ota_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    let s = state.north.ota.status();
-    Json(OtaStatus {
-        progress: s.progress,
-        status: s.state.as_str().to_string(),
-        error: s.error,
-    })
-}
 
 /// POST /api/ntp/sync — 立即触发一次校时
 pub(crate) async fn ntp_sync(
@@ -166,23 +71,6 @@ pub(crate) async fn ntp_status(State(state): State<Arc<AppState>>) -> impl IntoR
         clock_untrust_reason: reason,
         ntp: serde_json::to_value(ntp).unwrap_or(serde_json::Value::Null),
     })
-}
-
-/// POST /api/ota/rollback — 将固件回滚到上一个版本
-pub(crate) async fn ota_rollback(
-    State(state): State<Arc<AppState>>,
-) -> Result<impl IntoResponse, ApiError> {
-    state.north.ota.rollback().map_err(ApiError::from)?;
-
-    // D3: OTA 回滚为敏感操作，须落审计
-    state
-        .platform
-        .audit
-        .log("ota.rollback", "gateway", "rollback firmware", "api");
-
-    Ok(Json(serde_json::json!({
-        "status": "rolled_back",
-    })))
 }
 
 #[cfg(test)]

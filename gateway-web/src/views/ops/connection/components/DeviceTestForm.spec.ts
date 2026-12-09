@@ -1,11 +1,10 @@
 import { describe, it, expect, vi } from 'vitest'
 import { mount, flushPromises } from '@vue/test-utils'
 import { nextTick } from 'vue'
-// 空态行动与失败行「去排查」会走路由；这里只需要一个可调用的 push
+// 空态行动会走路由；这里只需要一个可调用的 push
 const { push } = vi.hoisted(() => ({ push: vi.fn() }))
 vi.mock('vue-router', () => ({ useRouter: () => ({ push }) }))
 import DeviceTestForm from './DeviceTestForm.vue'
-import { debugWizardLink } from '@/router/links'
 import type { DeviceRow } from './types'
 
 /** 构造一个最小合法的设备行（满足 DeviceConfig 必填字段），可覆盖测试状态字段 */
@@ -96,16 +95,5 @@ describe('DeviceTestForm.vue — 设备采集链路测试表单', () => {
     })
     const btn = wrapper.find('.ct-section-header button')
     expect(btn.classes().some((c) => c.includes('loading'))).toBe(true)
-  })
-
-  it('失败行「去排查」带着总线与设备跳调试向导（用 links 构造器比对）', async () => {
-    const devices = [makeDevice({ id: 'd1', bus: 'modbus-1', _status: 'fail', _error: '读取超时' })]
-    const wrapper = mount(DeviceTestForm, { props: { devices, testing: false } })
-    await settle()
-
-    const btn = wrapper.findAll('button').find((b) => b.text().trim() === '去排查')
-    expect(btn).toBeTruthy()
-    await btn!.trigger('click')
-    expect(push).toHaveBeenCalledWith(debugWizardLink({ bus: 'modbus-1', device: 'd1' }))
   })
 })

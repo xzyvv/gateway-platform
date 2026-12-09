@@ -90,7 +90,7 @@ describe('Sidebar', () => {
 
     expect(targets).toContain('/system?tab=logs')
     expect(targets).toContain('/uplink?tab=north-status')
-    expect(targets).not.toContain('/system?tab=ota')
+    expect(targets).not.toContain('/system?tab=api-keys')
     expect(targets).not.toContain('/system?tab=logs&sub=audit-log')
     expect(targets).not.toContain('/uplink?tab=forward-config')
     // operator 可搜索并进入快速接入，但运行参数等管理员页签仍隐藏
@@ -99,7 +99,7 @@ describe('Sidebar', () => {
 
     auth.roleId = 'admin'
     const adminTargets = useNavIndex().value.map((item) => item.target)
-    expect(adminTargets).toContain('/system?tab=ota')
+    expect(adminTargets).toContain('/system?tab=api-keys')
     expect(adminTargets).toContain('/system?tab=logs&sub=audit-log')
     expect(adminTargets).toContain('/uplink?tab=forward-config')
   })

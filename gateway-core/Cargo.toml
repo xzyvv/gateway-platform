@@ -34,8 +34,6 @@ thiserror = { workspace = true }
 evalexpr = { workspace = true }
 validator = { workspace = true }
 flate2 = { workspace = true }
-# OTA 差分升级：bsdiff 4.x 兼容补丁应用（纯 Rust）
-qbsdiff = { workspace = true }
 libc = { workspace = true }
 # F2: OPC UA（async-opcua，纯 Rust + tokio 原生异步）
 # optional：由 opcua-client / opcua-server 两个 feature 各自激活，

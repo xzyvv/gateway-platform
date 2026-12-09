@@ -52,8 +52,22 @@ import { Check } from '@element-plus/icons-vue'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { configDiff } from '@/api/uplink/config'
 import type { GatewayConfig } from '@/api/types'
-import { fieldLabel } from '@/composables/config/useConfigVersions'
 import { useDialogVisible } from '@/composables/core/useDialogVisible'
+
+/** 字段中文标签映射（配置对比时使用） */
+const FIELD_LABELS: Record<string, string> = {
+  buses: '总线配置',
+  points: '点位配置',
+  devices: '设备配置',
+  mqtt: 'MQTT 通道',
+  web: 'Web 配置',
+  ntp: 'NTP 配置',
+}
+
+/** 配置字段名转中文标签（无映射时回退为原始字段名） */
+function fieldLabel(f: string) {
+  return FIELD_LABELS[f] || f
+}
 
 const props = defineProps<{
   modelValue: boolean

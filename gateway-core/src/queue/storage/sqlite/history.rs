@@ -310,6 +310,21 @@ fn count_aggregated_buckets(
 /// 避免每次维护都全表重扫。写入用 UPSERT 且**只允许样本数不减**：
 /// 若原始行已被 retention 删掉一部分，重算出的残缺桶不会覆盖已有的完整桶。
 ///
+/// ROI-17：水位必须**按点位**取。原实现只有一条以全表 `MAX(window_start)` 为下界的
+/// 语句，全局水位单调前进，导致两类数据**永远不会被聚合**：
+/// 1. 迟到数据（采集缓冲补写 / `flush_fallback` 回灌 / 时钟前跳）——timestamp 早于
+///    全局水位；
+/// 2. 聚合水位落后的点位——它自己的水位低于全局水位（点位中途新增、数据回填等）。
+/// 现拆成两条语句：① 快路径保持原下界（`idx_queue_ts` 范围扫描，成本不变）；
+/// ② 追赶路径以聚合表为驱动表（每点位一行，`idx_agg_point_ts` 支撑 MAX），
+/// `CROSS JOIN` 强制它做外层循环，原始表按 `idx_queue_point_ts(point_id, timestamp)`
+/// 做**每点位范围扫描**，只读「该点位水位前一个桶起、早于快路径下界」的行，
+/// 不会退化成全表扫描。
+///
+/// 仍未覆盖（保留原语义，不做无界扫描）：聚合表里**完全没有**该点位、且其原始行
+/// 早于全局水位（历史数据回填 / 聚合历史被磁盘压力清空后）——这类行由 ① 在其跨过
+/// 24h 边界时自然纳入，不额外为它付一次全表扫描。
+///
 /// 返回本次写入（含更新）的桶数，供维护日志按需打印。
 pub fn aggregate_minute_windows(conn: &Connection, now_ms: i64) -> rusqlite::Result<usize> {
     let horizon = now_ms - AGG_HORIZON_MS;
@@ -323,20 +338,44 @@ pub fn aggregate_minute_windows(conn: &Connection, now_ms: i64) -> rusqlite::Res
     )?;
     let from_ms = watermark.map(|w| w - MINUTE_MS).unwrap_or(i64::MIN);
 
-    let written = conn.execute(
+    // UPSERT 尾部：只允许样本数不减（重算出的残缺桶不覆盖已有的完整桶）。
+    const UPSERT_TAIL: &str = "ON CONFLICT(point_id, window_start) DO UPDATE SET \
+             avg_value = excluded.avg_value, \
+             min_value = excluded.min_value, \
+             max_value = excluded.max_value, \
+             sample_count = excluded.sample_count \
+         WHERE excluded.sample_count >= data_queue_aggregated.sample_count";
+
+    // ① 快路径：全局水位之后的新桶（口径与修复前完全一致）。
+    let frontier_sql = format!(
         "INSERT INTO data_queue_aggregated \
              (point_id, window_start, avg_value, min_value, max_value, sample_count) \
          SELECT point_id, (timestamp / ?1) * ?1 AS w, AVG(value), MIN(value), MAX(value), COUNT(*) \
          FROM data_queue WHERE timestamp < ?2 AND timestamp >= ?3 \
          GROUP BY point_id, w \
-         ON CONFLICT(point_id, window_start) DO UPDATE SET \
-             avg_value = excluded.avg_value, \
-             min_value = excluded.min_value, \
-             max_value = excluded.max_value, \
-             sample_count = excluded.sample_count \
-         WHERE excluded.sample_count >= data_queue_aggregated.sample_count",
-        params![MINUTE_MS, horizon, from_ms],
-    )?;
+         {UPSERT_TAIL}"
+    );
+    let mut written = conn.execute(&frontier_sql, params![MINUTE_MS, horizon, from_ms])?;
+
+    // ② 追赶路径：按点位各自的水位补齐早于快路径下界的桶。
+    // 空表（from_ms = i64::MIN）时区间为空，直接跳过。
+    if from_ms > i64::MIN {
+        let catchup_sql = format!(
+            "INSERT INTO data_queue_aggregated \
+                 (point_id, window_start, avg_value, min_value, max_value, sample_count) \
+             SELECT q.point_id, (q.timestamp / ?1) * ?1 AS w, \
+                    AVG(q.value), MIN(q.value), MAX(q.value), COUNT(*) \
+             FROM (SELECT point_id, MAX(window_start) AS wm \
+                    FROM data_queue_aggregated GROUP BY point_id) a \
+             CROSS JOIN data_queue q \
+                   ON q.point_id = a.point_id \
+                  AND q.timestamp >= a.wm - ?1 \
+                  AND q.timestamp < ?2 \
+             GROUP BY q.point_id, w \
+             {UPSERT_TAIL}"
+        );
+        written += conn.execute(&catchup_sql, params![MINUTE_MS, from_ms])?;
+    }
     Ok(written)
 }
 

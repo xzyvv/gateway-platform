@@ -20,7 +20,7 @@
 //! 鉴权策略：
 //! - GET 类：allow_anon_read=false 时要求 token
 //! - POST 类（refresh / task-diag）：始终要求 token
-//! - `POST /api/diagnostics/exec`：`require_admin_or_exec_scope`（白名单 shell，最严一级）
+//! - `POST /api/diagnostics/exec`：`require_auth`（白名单 shell，最严一级）
 //!
 //! License gate（v2.0）：诊断/性能监控功能全部免费，不挂中间件。
 //! `gateway` 总览（运维基线）本就不进 gate。
@@ -40,9 +40,7 @@ use super::{
 };
 // 日志流 / 命令执行 handler 原属 `realtime` 子域，经 `web::api` 扁平重导出取用。
 use crate::web::api::{diagnostics_exec, diagnostics_logs_ws};
-use crate::web::types::{
-    require_admin_or_exec_scope, require_auth, require_auth_if_anon_disabled, AppState,
-};
+use crate::web::types::{require_auth, require_auth_if_anon_disabled, AppState};
 
 /// 构建诊断运维路由组
 pub fn diagnostics_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
@@ -94,7 +92,7 @@ pub fn diagnostics_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 
     let exec = Router::new()
         .route("/api/diagnostics/exec", post(diagnostics_exec))
-        .route_layer(from_fn_with_state(state, require_admin_or_exec_scope));
+        .route_layer(from_fn_with_state(state, require_auth));
 
     Router::new()
         .merge(perf_read)

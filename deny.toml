@@ -68,9 +68,6 @@ allow = [
     "CC0-1.0",
     "OpenSSL",
     "MPL-2.0",
-    # OTA 差分升级（qbsdiff → bzip2 → libbz2-rs-sys 纯 Rust bz2 后端）间接引入。
-    # bzip2-1.0.6 为 BSD 风格宽松许可（OSI 批准，允许闭源商用再分发），仅此一处使用。
-    "bzip2-1.0.6",
     # fuzz workspace 的 libfuzzer-sys 为 (MIT OR Apache-2.0) AND NCSA；
     # NCSA 是 OSI/FSF 认可的宽松许可（与 BSD-3 等价），仅 fuzz target 使用，不进交付产物。
     "NCSA",

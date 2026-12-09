@@ -9,7 +9,6 @@ use std::time::Duration;
 
 use tracing::info;
 
-use gateway_api::web::AppState;
 use gateway_core::engine::metrics::Metrics;
 use gateway_core::north::mqtt::MqttClient;
 use gateway_core::north::server::NorthServer;
@@ -24,6 +23,16 @@ use gateway_core::south::scheduler::Scheduler;
 /// 较大（默认 1s）退出会稍有延迟，5s 覆盖默认间隔并留足余量；超时仅告警不
 /// abort（abort 可能撕裂进行中的 SQLite 写），停机序继续推进。
 const RUN_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// ROI-16：Web/API 停机的等待上限（与北向 run 循环的 5s 分开）。
+///
+/// Web 走 `with_graceful_shutdown`，要等**在飞请求**自然结束：一次配置保存就可能
+/// 包含 MQTT 重连（prepare 阶段最长 10s）+ 落盘，长窗口历史查询也远超 5s。
+/// 沿用 `RUN_EXIT_TIMEOUT` 会在请求中途放弃，随后 `scheduler.stop()` /
+/// `pipeline.shutdown()` / `queue.drain_and_wait()` 与仍在收尾的请求并发——
+/// 正是 r74-SD1 把 Web 放到停机序第一步要避免的形态。
+/// 30s 仍在 80s 总宽限内（systemd `TimeoutStopSec=90s` 留有余量）。
+const WEB_EXIT_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// r68-SD1：统一"await 后台任务 JoinHandle + 三态日志"模板。
 ///
@@ -167,7 +176,6 @@ pub(crate) struct ShutdownInputs {
     pub(crate) north_dispatcher: Arc<NorthDispatcher>,
     pub(crate) mqtt: Option<Arc<MqttClient>>,
     pub(crate) queue: Arc<DataQueue>,
-    pub(crate) state: Arc<AppState>,
     pub(crate) cellular: Option<Arc<gateway_core::platform::cellular::CellularManager>>,
     pub(crate) health_handles: Vec<tokio::task::JoinHandle<()>>,
     pub(crate) north_servers: Vec<Arc<dyn NorthServer>>,
@@ -212,6 +220,23 @@ impl Drop for WatchdogDisarmGuard {
     }
 }
 
+/// GPIO DO 安全态守卫：Drop 时把 4 路 DO 输出全部拉低。
+///
+/// 与 [`WatchdogDisarmGuard`] 同理放在**外层**：只有外层能覆盖「外层 timeout
+/// 命中（inner future 被 drop）」与「inner panic 栈展开」两种 inner 末尾不可达的
+/// 路径。DO 一旦被置高，停机后继电器 / 指示灯会保持吸合直到外部复位，故必须在
+/// 任何停机结局下都收敛到安全态。
+///
+/// 时序：守卫在 inner 返回（或被 drop）之后执行，此时 `scheduler.stop()` 已完成，
+/// 不会再有采集器把 DO 重新拉高。
+struct GpioFailsafeGuard;
+
+impl Drop for GpioFailsafeGuard {
+    fn drop(&mut self) {
+        gateway_core::platform::gpio::failsafe_do();
+    }
+}
+
 /// 优雅停机：先停采集 -> drain queue -> 停 MQTT -> 释放资源。
 ///
 /// #10: 完整停机序列——stop scheduler -> drain pipeline -> stop 北向 fan-out
@@ -230,7 +255,6 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
         north_dispatcher,
         mqtt,
         queue,
-        state,
         cellular,
         health_handles,
         north_servers,
@@ -260,14 +284,7 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
         tracing::info!("graceful_shutdown: web server graceful shutdown signalled");
     }
     if let Some(h) = web_run {
-        await_join_with_log("web server", h, RUN_EXIT_TIMEOUT).await;
-    }
-
-    // API Key 调用统计最终落盘：Web 已停机，鉴权热路径不再产生新增量，
-    // 此处把最后一个刷新周期（最多 5s）的增量强制写回 SQLite。
-    match state.platform.api_keys.flush() {
-        Ok(()) => tracing::info!("graceful_shutdown: api key usage flushed"),
-        Err(e) => tracing::warn!("graceful_shutdown: api key usage flush failed: {}", e),
+        await_join_with_log("web server", h, WEB_EXIT_TIMEOUT).await;
     }
 
     // 自愈执行器优先停机：先 cancel 再 await，确保在飞动作完成后再拆解运行时。
@@ -462,6 +479,7 @@ pub(crate) async fn graceful_shutdown(inputs: ShutdownInputs) {
     // r15-SD3 (fix): 守卫必须在**外层**——只有它能覆盖「外层 timeout 命中」
     // 与「inner panic 栈展开」两种 inner 最后一行不可达的路径。
     let _watchdog_disarm = WatchdogDisarmGuard;
+    let _gpio_failsafe = GpioFailsafeGuard;
     let inputs_for_outer = inputs;
     let timed_out = tokio::time::timeout(
         TOTAL_DEADLINE,

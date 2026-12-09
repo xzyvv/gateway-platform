@@ -47,8 +47,8 @@ fn new_task(cron: &str, enabled: bool, next_run_at: Option<i64>) -> ScheduledTas
     ScheduledTask {
         id: String::new(),
         name: "clock jump case".into(),
-        // 用 backup_config：本文件只验证排程，不触发采集/读点等依赖 mock 的行为
-        task_type: TaskType::BackupConfig,
+        // 用 sync_ntp：本文件只验证排程，不触发采集/读点等依赖 mock 的行为
+        task_type: TaskType::SyncNtp,
         target: None,
         cron: cron.into(),
         enabled,

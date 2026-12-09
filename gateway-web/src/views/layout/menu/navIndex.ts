@@ -2,8 +2,8 @@ import {
   DataLine, Cpu, Connection, Setting, Histogram, Document, InfoFilled, HomeFilled,
   Upload, Operation, Monitor, Timer, Collection, Switch,
   TrendCharts,
-  Key, Lock, Grid, Promotion, Search, Files,
-  CollectionTag, FirstAidKit, RefreshLeft, MagicStick, CircleCheck, Coin, Tools, Compass,
+  Key, Lock, Grid, Promotion, Search,
+  CollectionTag, FirstAidKit, RefreshLeft, MagicStick, CircleCheck, Coin, Tools,
 } from '@element-plus/icons-vue'
 import type { NavIndexItem } from './types'
 
@@ -42,13 +42,10 @@ const navIndex: NavIndexItem[] = [
   // 诊断命令从实时日志页移到自动化（该页签限管理员）
   { id: 'nav-diagnostic-console', title: '诊断命令', icon: Tools, target: '/system?tab=scheduled-tasks&sub=diagnostic-console' },
   { id: 'nav-system', title: '系统设置', alias: '网关信息', icon: InfoFilled, target: '/system' },
-  { id: 'nav-ota', title: '固件升级', alias: '固件与证书', icon: Upload, target: '/system?tab=ota' },
   // 与「采集诊断」的分工写进副标题：这里是主动读写 + 协议级链路探测，点位级「为什么读不到」在诊断页
   { id: 'nav-tester', title: '点位读写', alias: '读写测试 单点读写', subtitle: '主动读当前值与写入；协议级链路探测在页内，点位级诊断在「运维监控 › 采集诊断」', icon: Operation, target: '/acquisition/console?tab=tester' },
   // 采集域只保留一个一级入口；协议调试台等旧名保留为搜索别名。
   { id: 'nav-protocol-console', title: '采集调试', alias: '协议调试台 协议工具 协议扫描 协议仿真', subtitle: '点位读写、扫描、报文与模拟一站式调试，先选顶部目标再选动作', icon: Tools, target: '/acquisition/console' },
-  // C3：按协议与症状编排的引导式排查，面向新人与现场应急
-  { id: 'nav-debug-wizard', title: '现场调试向导', alias: '排查向导 调试向导 读不到数', subtitle: '按协议与症状按顺序执行检查项，可自动检查总线 / 健康 / 设备', icon: Compass, target: '/acquisition/console?tab=debug-wizard' },
   // S7: 原「批量任务」是误导性别名；W1 后独立页下线，入口并入实时数据的「仅看收藏」筛选。
   { id: 'nav-monitor', title: '收藏监控', alias: '监视列表 收藏列表', icon: Monitor, target: '/overview?tab=realtime&fav=1' },
   // 原「性能监控 / 链路诊断 / 健康巡检」三个 Hub 已合并为「运维监控」Hub：
@@ -60,9 +57,9 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-connection-test', title: '连通与探测', alias: '连接测试 链路诊断 通信诊断 从站探测', icon: FirstAidKit, target: '/ops?tab=connection-test' },
   { id: 'nav-scheduled-tasks', title: '计划任务', alias: '自动化 定时任务', icon: Timer, target: '/system?tab=scheduled-tasks' },
   { id: 'nav-device-templates', title: '设备模板', alias: '点位模板', icon: Collection, target: '/devices?tab=device-templates' },
-  // 别名只保留「安全凭据」这一页签叫法；「证书签发」是下方 nav-certificates 的主名，
-  // 再登记一次会让同一个词命中两个不同入口（守护见 navTargets.spec.ts）。
-  { id: 'nav-api-keys', title: 'API 密钥', alias: '安全凭据', icon: Key, target: '/system?tab=api-keys' },
+  // 「安全凭据」是 SystemHub 的页签名；「证书签发」是下方 nav-certificates 的主名，
+  // 两者各登记一次会让同一个词命中两个不同入口（守护见 navTargets.spec.ts）。
+  { id: 'nav-api-keys', title: '安全凭据', icon: Key, target: '/system?tab=api-keys' },
   // 证书「签发」「详情」已在 SystemHub 合并为单页签，搜索索引也只保留这一条入口，
   // 别名覆盖合并前的两种叫法，旧习惯仍能搜到。
   { id: 'nav-certificates', title: '证书签发', alias: '证书管理 证书详情 证书状态', icon: Lock, target: '/system?tab=api-keys&sub=certificates' },
@@ -73,7 +70,6 @@ const navIndex: NavIndexItem[] = [
   { id: 'nav-forward-config', title: '上行配置', alias: '通道转发 上送模板 上行通道 上行通道参数 转发规则 上行模板', icon: Promotion, target: '/uplink?tab=forward-config' },
   { id: 'nav-uplink', title: '上行转发', icon: Upload, target: '/uplink' },
   { id: 'nav-register-scan', title: '寄存器扫描', icon: Search, target: '/acquisition/console?tab=register-scan' },
-  { id: 'nav-config-versions', title: '版本历史', icon: Files, target: '/system/config?tab=config-versions' },
   { id: 'nav-device-groups', title: '设备分组', alias: '分组管理', icon: CollectionTag, target: '/devices?tab=devices&tool=device-groups' },
   { id: 'nav-bus-load', title: '运行观测', alias: '总线负载', icon: DataLine, target: '/ops?tab=bus-load' },
   { id: 'nav-formula-points', title: '虚拟点位', icon: Operation, target: '/points?tab=formula-points' },
@@ -93,7 +89,6 @@ const navIndex: NavIndexItem[] = [
   // R10：克隆 / 查找替换 / 偏移已并入「批量」面板的对应分段，深链地址不变
   { id: 'nav-point-clone', title: '点位克隆', alias: '点位工具 地址工具 批量改点位', icon: Collection, target: '/points?tab=points&tool=point-clone' },
   { id: 'nav-packet', title: '报文调试', alias: '报文捕获 报文编辑 单步调试 帧解析', icon: Monitor, target: '/acquisition/console?tab=packet' },
-  { id: 'nav-config-io', title: '导入导出', icon: Document, target: '/system/config?tab=config-io' },
   { id: 'nav-address-offset', title: '地址偏移', alias: '偏移换算', icon: Operation, target: '/points?tab=points&tool=address-offset' },
   { id: 'nav-config-health', title: '配置体检', icon: FirstAidKit, target: '/ops?tab=gateway-diag&sub=config-health' },
   { id: 'nav-find-replace', title: '查找替换', icon: Search, target: '/points?tab=points&tool=find-replace' },
@@ -105,13 +100,7 @@ const navIndex: NavIndexItem[] = [
   // A5：原「帧解析」页签已并入报文编辑页的离线解析区，旧叫法登记为别名（见 nav-packet）
   { id: 'nav-gateway-diag', title: '自诊断', icon: Cpu, target: '/ops?tab=gateway-diag&sub=gateway-diag' },
   { id: 'nav-health-report', title: '健康报告', alias: '综合健康 处置问题', icon: FirstAidKit, target: '/ops?tab=gateway-diag&sub=health-report' },
-  { id: 'nav-fragment-import', title: '片段导入', alias: '配置片段', icon: CircleCheck, target: '/system/config?tab=config-io&sub=fragment-import' },
   { id: 'nav-discover-wizard', title: '设备发现', icon: Search, target: '/devices?tab=batch-import&sub=discover-wizard' },
-  // 两个子能力各自有独立索引（下方 nav-cellular-status / nav-gpio-control），
-  // 这里不再把它们的名称登记为别名，避免同一词命中宿主与子能力两个入口。
-  { id: 'nav-peripherals', title: '平台外设', icon: Switch, target: '/system?tab=peripherals' },
-  { id: 'nav-cellular-status', title: '蜂窝网络状态', icon: Promotion, target: '/system?tab=peripherals&sub=cellular-status' },
-  { id: 'nav-gpio-control', title: 'GPIO 控制', icon: Switch, target: '/system?tab=peripherals&sub=gpio-control' },
   // 队列排障已贴到上行状态的积压区域；旧 /ops?tab=queue-triage 由路由守卫兼容迁移
   { id: 'nav-queue-triage', title: '队列排障', alias: '模拟消费者 模拟消费 队列兜底消费者 排空队列', icon: Cpu, target: '/uplink?tab=north-status&tool=queue-triage' },
   // R6：「上行透传会话」是上行状态页内的一块内容，与本条同址，旧叫法降为别名

@@ -1,8 +1,8 @@
-import { test, expect, type Page, type Response as PlaywrightResponse } from '@playwright/test'
+import { test, expect, type Page } from '@playwright/test'
 import { loginViaForm, stubLanDiscovery } from './helpers'
 
 /**
- * 全量 Hub 页签巡游（9 Hub / 30 页签）。
+ * 全量 Hub 页签巡游（9 Hub / 25 页签）。
  *
  * tabs 的 name/label 与各 Hub 组件中的 tabs/allTabs 定义一一对应；这里保留一份
  * E2E 清单而非从 DOM 动态发现，才能拦住「页签意外消失」。每组只做只读 GET，
@@ -12,16 +12,9 @@ import { loginViaForm, stubLanDiscovery } from './helpers'
  * 「点位读写」已不套 HubShell（一级页面 + 页内分段），单独用下方用例守护。
  */
 
-interface PlatformCapability {
-  endpoint: string
-  field: 'platform_supported' | 'enabled'
-}
-
 interface HubTabDefinition {
   name: string
   label: string
-  /** 多能力页签：任一能力为 true 即显示（如「平台外设」= 蜂窝 或 GPIO） */
-  capabilities?: PlatformCapability[]
   /** 空配置下合法短空态的组件专属锚点；不能用通用阈值放宽代替这个明确约定 */
   emptyStateMarker?: string
 }
@@ -65,7 +58,6 @@ const HUBS: HubDefinition[] = [
     title: '采集调试',
     tabs: [
       { name: 'tester', label: '点位读写' },
-      { name: 'debug-wizard', label: '现场调试向导' },
       { name: 'register-scan', label: '寄存器扫描' },
       // 从站扫描 / 参数探测已并入「运维监控 › 连通与探测」页内分段
       // 报文捕获 / 报文编辑 / 单步调试已合并为「报文调试」页签的页内三段
@@ -86,8 +78,6 @@ const HUBS: HubDefinition[] = [
     title: '配置管理',
     tabs: [
       { name: 'runtime-config', label: '运行参数' },
-      { name: 'config-versions', label: '版本历史' },
-      { name: 'config-io', label: '导入导出' },
     ],
   },
   {
@@ -96,17 +86,8 @@ const HUBS: HubDefinition[] = [
     tabs: [
       { name: 'overview', label: '网关信息' },
       { name: 'scheduled-tasks', label: '自动化' },
-      { name: 'ota', label: '固件升级' },
       { name: 'logs', label: '日志与审计' },
       { name: 'api-keys', label: '安全凭据' },
-      {
-        name: 'peripherals',
-        label: '平台外设',
-        capabilities: [
-          { endpoint: '/api/cellular/status', field: 'enabled' },
-          { endpoint: '/api/io/status', field: 'platform_supported' },
-        ],
-      },
     ],
   },
   {
@@ -169,48 +150,6 @@ function trackPageErrors(page: Page): string[] {
   return pageErrors
 }
 
-/**
- * GPIO / 蜂窝能力由 SystemHub 按真实能力响应动态隐藏（Windows/未配置时常见）。
- * 「平台外设」是合并页签：任一能力为 true 即显示，两者都不支持时才隐藏。
- * 不 mock 能力、不静默 skip：明确返回 false 时，验证入口消失并回退「网关信息」，
- * 同时写入测试 annotation 与运行日志；返回 true 时仍执行完整的页签渲染断言。
- */
-async function isCapabilityHidden(
-  page: Page,
-  hub: HubDefinition,
-  tab: HubTabDefinition,
-  responses: Promise<PlaywrightResponse>[],
-): Promise<boolean> {
-  const capabilities = tab.capabilities ?? []
-  if (!capabilities.length || responses.length !== capabilities.length) return false
-
-  const settled = await Promise.all(
-    capabilities.map(async (capability, i) => {
-      const response = await responses[i]!
-      expect(response.ok(), `${capability.endpoint} 能力探测请求失败`).toBeTruthy()
-      const envelope = (await response.json()) as { code?: number; data?: Record<string, unknown> }
-      expect(envelope.code, `${capability.endpoint} 应返回成功信封`).toBe(0)
-      const value = envelope.data?.[capability.field]
-      expect(typeof value, `${capability.endpoint} 缺少布尔字段 ${capability.field}`).toBe('boolean')
-      return { capability, value: value as boolean }
-    }),
-  )
-
-  // 任一能力可用即显示合并页签
-  if (settled.some((s) => s.value !== false)) return false
-
-  const fallback = hub.tabs[0]
-  await assertTabRendered(page, hub, fallback)
-  await expect(page.locator('.hub-nav-item').getByText(tab.label, { exact: true })).toHaveCount(0)
-
-  const description = `${hub.route}?tab=${tab.name}：${settled
-    .map((s) => `${s.capability.endpoint} 返回 ${s.capability.field}=false`)
-    .join('，')}，页签按设计隐藏并回退「${fallback.label}」`
-  test.info().annotations.push({ type: '平台能力隐藏', description })
-  console.log(`[平台能力隐藏] ${description}`)
-  return true
-}
-
 test.beforeEach(async ({ page }) => {
   await stubLanDiscovery(page)
 })
@@ -223,19 +162,8 @@ for (const hub of HUBS) {
 
       for (const tab of hub.tabs) {
         await test.step(`${tab.label}（${tab.name}）`, async () => {
-          const capabilityResponses = (tab.capabilities ?? []).map((capability) =>
-            page.waitForResponse(
-              (item) =>
-                new URL(item.url()).pathname === capability.endpoint && item.request().method() === 'GET',
-            ),
-          )
-
           await page.goto(`${hub.route}?tab=${tab.name}`)
-
-          if (!(await isCapabilityHidden(page, hub, tab, capabilityResponses))) {
-            await assertTabRendered(page, hub, tab)
-          }
-
+          await assertTabRendered(page, hub, tab)
           expect(pageErrors.splice(0), `${tab.label} 存在未捕获异常`).toEqual([])
         })
       }
@@ -269,9 +197,9 @@ test.describe('P1 合并入口与旧深链兼容', () => {
     await expect(page.locator('.hub-nav').getByText('队列排障', { exact: true })).toHaveCount(0)
     await page.getByRole('button', { name: '运行观测与明细' }).click()
     await expect(page.locator('.hub-nav-item')).toHaveCount(4)
-    // 配置管理只剩三个配置页签：部署向导抽屉与 quick-setup 页签都已下线
+    // 配置管理只剩运行参数一个页签：部署向导抽屉、quick-setup、版本历史与导入导出都已下线
     await page.goto('/system/config?tab=runtime-config')
-    await expect(page.locator('.hub-nav-item')).toHaveCount(3)
+    await expect(page.locator('.hub-nav-item')).toHaveCount(1)
     await expect(page.getByRole('button', { name: '重新运行部署向导' })).toHaveCount(0)
 
     expect(pageErrors).toEqual([])

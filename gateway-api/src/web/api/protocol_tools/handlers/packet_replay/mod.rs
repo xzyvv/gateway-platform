@@ -12,7 +12,7 @@ mod sessions;
 #[cfg(test)]
 mod tests;
 
-use crate::web::middleware::{AuthedApiKey, AuthedMainToken};
+use crate::web::middleware::AuthedMainToken;
 use crate::web::types::{ApiResponse, AppState};
 use axum::extract::{Extension, Path, State};
 use axum::Json;
@@ -72,7 +72,7 @@ pub struct ReplaySession {
     pub packet_count: i32,
     #[ts(type = "number")]
     pub created_at_ms: i64,
-    /// 会话归属（DD-26）：主 token 保存为 `"admin"`，API 密钥保存为 `key.id`；
+    /// 会话归属（DD-26）：主 token 保存为 `"admin"`；
     /// 升级前的历史会话为 null，只对管理员可见。保存时可省略，服务端按调用者盖章。
     #[serde(default)]
     #[ts(optional)]
@@ -87,12 +87,12 @@ fn now_ms() -> i64 {
         .unwrap_or(0)
 }
 
-/// 调用者身份（DD-26）：回放会话必须归属到具体用户/密钥，互相不可见、不可删。
+/// 调用者身份（DD-26）：回放会话必须归属到具体调用者，互相不可见、不可删。
 #[derive(Debug, Clone)]
 pub(crate) struct Caller {
-    /// 归属标识：主 token 为 `"admin"`，API 密钥为 `key.id`
+    /// 归属标识：主 token 为 `"admin"`
     pub(crate) owner: String,
-    /// 管理员（主 token 或带 `*` / `admin` scope 的密钥）可管理全部会话
+    /// 管理员（主 token）可管理全部会话
     pub(crate) admin: bool,
 }
 
@@ -100,7 +100,7 @@ impl Caller {
     /// 是否可见/可管理该会话。
     ///
     /// 历史会话 `owner=None` 只对管理员可见——升级后宁可让管理员先看到，
-    /// 也不能让任一 API 密钥读到别人的会话。
+    /// 也不能让匿名读读到别人的会话。
     pub(crate) fn can_view(&self, s: &ReplaySession) -> bool {
         if self.admin {
             return true;
@@ -109,26 +109,17 @@ impl Caller {
     }
 }
 
-pub(crate) fn caller_of(
-    main: Option<Extension<AuthedMainToken>>,
-    key: Option<Extension<AuthedApiKey>>,
-) -> Caller {
+pub(crate) fn caller_of(main: Option<Extension<AuthedMainToken>>) -> Caller {
     if main.is_some() {
         return Caller {
             owner: "admin".into(),
             admin: true,
         };
     }
-    match key {
-        Some(Extension(k)) => Caller {
-            admin: k.0.scopes.iter().any(|s| s == "*" || s == "admin"),
-            owner: k.0.id,
-        },
-        // 匿名读（allow_anon_read）没有身份：既看不到任何持久化会话，也管理不了
-        None => Caller {
-            owner: String::new(),
-            admin: false,
-        },
+    // 匿名读（allow_anon_read）没有身份：既看不到任何持久化会话，也管理不了
+    Caller {
+        owner: String::new(),
+        admin: false,
     }
 }
 
@@ -144,7 +135,6 @@ fn forbidden_owner() -> crate::web::types::ApiError {
 pub(crate) async fn list_replay_sessions(
     State(state): State<Arc<AppState>>,
     main: Option<Extension<AuthedMainToken>>,
-    key: Option<Extension<AuthedApiKey>>,
 ) -> Result<Json<ApiResponse<Vec<ReplaySession>>>, crate::web::types::ApiError> {
     // 首次调用时从磁盘加载持久化会话（幂等，call_once 保证只做一次）
     let cfg_dir = state
@@ -156,7 +146,7 @@ pub(crate) async fn list_replay_sessions(
         .to_path_buf();
     replay_store::ensure_loaded(&cfg_dir);
 
-    let caller = caller_of(main, key);
+    let caller = caller_of(main);
     let mut sessions = builtin_sessions(&state); // 仅在 demo 开关开启时含预置模板
                                                  // DD-26：只返回属于调用者的会话（管理员可见全部）
     sessions.extend(
@@ -170,7 +160,6 @@ pub(crate) async fn list_replay_sessions(
 pub(crate) async fn get_replay_session(
     State(state): State<Arc<AppState>>,
     main: Option<Extension<AuthedMainToken>>,
-    key: Option<Extension<AuthedApiKey>>,
     Path(id): Path<String>,
 ) -> Result<Json<ApiResponse<Option<ReplaySession>>>, crate::web::types::ApiError> {
     let cfg_dir = state
@@ -182,7 +171,7 @@ pub(crate) async fn get_replay_session(
         .to_path_buf();
     replay_store::ensure_loaded(&cfg_dir);
 
-    let caller = caller_of(main, key);
+    let caller = caller_of(main);
     // 先查持久化（不可见的会话按不存在处理，不泄露他人会话是否存在），找不到回预置
     let s = replay_store::get(&cfg_dir, &id)
         .filter(|s| caller.can_view(s))
@@ -197,7 +186,6 @@ pub(crate) async fn get_replay_session(
 pub(crate) async fn save_replay_session(
     State(state): State<Arc<AppState>>,
     main: Option<Extension<AuthedMainToken>>,
-    key: Option<Extension<AuthedApiKey>>,
     Json(session): Json<ReplaySession>,
 ) -> Result<Json<ApiResponse<ReplaySession>>, crate::web::types::ApiError> {
     let cfg_dir = state
@@ -209,7 +197,7 @@ pub(crate) async fn save_replay_session(
         .to_path_buf();
     replay_store::ensure_loaded(&cfg_dir);
 
-    let caller = caller_of(main, key);
+    let caller = caller_of(main);
     // 预置会话（demo 开关开启时的 s1/s2）不允许覆盖——id 匹配则返回 400
     let builtin: Vec<ReplaySession> = builtin_sessions(&state);
     let builtin_ids: Vec<&str> = builtin.iter().map(|s| s.id.as_str()).collect();
@@ -235,7 +223,6 @@ pub(crate) async fn save_replay_session(
 pub(crate) async fn delete_replay_session(
     State(state): State<Arc<AppState>>,
     main: Option<Extension<AuthedMainToken>>,
-    key: Option<Extension<AuthedApiKey>>,
     Path(id): Path<String>,
 ) -> Result<Json<ApiResponse<()>>, crate::web::types::ApiError> {
     let cfg_dir = state
@@ -255,7 +242,7 @@ pub(crate) async fn delete_replay_session(
         ));
     }
     // DD-26：不能删别人的会话（不存在则保持 no-op 成功，与旧行为一致）
-    let caller = caller_of(main, key);
+    let caller = caller_of(main);
     if let Some(existing) = replay_store::get(&cfg_dir, &id) {
         if !caller.can_view(&existing) {
             return Err(forbidden_owner());

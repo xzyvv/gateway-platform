@@ -132,7 +132,7 @@ export function validateConfigDraft(
  *
  * 默认返回**脱敏**配置（凭据字段为 `********`），导入同一网关时会被后端还原为原值；
  * 迁移到新网关时需重新填写凭据。`includeSecrets` 仅供主 token 的灾备场景使用，
- * 传 true 时返回明文（API Key 调用会被 403）。
+ * 传 true 时返回明文（非主 token 调用会被 403）。
  *
  * D-01：后端已把原 `/api/config/export` 合并进 `GET /api/config`（载荷等价），
  * 本函数仅作为「导出」语义的薄封装保留。
@@ -145,14 +145,6 @@ export function exportConfig(includeSecrets = false): Promise<GatewayConfig> {
   })
 }
 
-/** 导入配置（需重启的分节会弹提示） */
-export async function importConfig(config: GatewayConfig): Promise<ConfigReloadResult> {
-  const r = await request<ConfigReloadResult>({ url: '/api/config/import', method: 'PUT', data: { config } })
-  notifyRestartRequired(r)
-  notifyReloadNotes(r)
-  return r
-}
-
 /** 热重载配置（需重启的分节会弹提示） */
 export async function reloadConfig(): Promise<ConfigReloadResult> {
   const r = await request<ConfigReloadResult>({ url: '/api/config/reload', method: 'POST' })
@@ -161,60 +153,7 @@ export async function reloadConfig(): Promise<ConfigReloadResult> {
   return r
 }
 
-/** 配置版本列表摘要（后端返回的精简元数据，不含完整 config_json） */
-export interface ConfigVersionSummary {
-  id: number
-  created_at: number
-  message: string
-  size: number
-  is_current: boolean
-}
-
-/** 配置版本列表（后端返回 {versions: [...]}，此处解开为数组） */
-export async function listConfigVersions(): Promise<ConfigVersionSummary[]> {
-  const r = await request<{ versions: ConfigVersionSummary[] }>({ url: '/api/config/versions', method: 'GET' })
-  return r?.versions ?? []
-}
-
-/** 获取指定版本的配置快照 */
-export function getConfigVersion(id: string | number): Promise<GatewayConfig> {
-  return request<GatewayConfig>({ url: `/api/config/versions/${id}`, method: 'GET' })
-}
-
-/** 回滚到指定版本（需重启的分节会弹提示） */
-export async function rollbackConfigVersion(id: string | number): Promise<ConfigReloadResult> {
-  const r = await request<ConfigReloadResult>({ url: `/api/config/versions/${id}/rollback`, method: 'POST' })
-  notifyRestartRequired(r)
-  notifyReloadNotes(r)
-  return r
-}
-
 /** 配置差异对比（提交配置 vs 当前内存配置） */
 export function configDiff(config: GatewayConfig): Promise<{ changed_fields: string[]; has_changes: boolean }> {
   return request({ url: '/api/config/diff', method: 'POST', data: config })
-}
-
-/** 手动备份当前配置（在网关侧落一个版本快照，可通过版本历史回滚） */
-export interface ConfigBackupResult { status: string; version_id: number; points: number; devices: number }
-export function backupConfig(): Promise<ConfigBackupResult> {
-  return request({ url: '/api/config/backup', method: 'POST' })
-}
-
-/** 两个版本对比结果 */
-export interface ConfigVersionMeta {
-  changed_fields: string[]
-  has_changes: boolean
-  from: { id: number; created_at: number; message: string }
-  to: { id: number; created_at: number; message: string }
-}
-
-/** 两个版本之间的字段级差异对比 */
-export function compareConfigVersions(
-  id: string | number,
-  compareTo: string | number,
-): Promise<ConfigVersionMeta> {
-  return request({
-    url: `/api/config/versions/${id}/compare?compare_to=${compareTo}`,
-    method: 'GET',
-  })
 }

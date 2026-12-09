@@ -3,7 +3,7 @@
 //! 供 Go+Vue 调试软件调用，支持：
 //! - 设备增删改查（POST/GET/PUT/DELETE /api/devices[/:id]）
 //! - 测点增删改查（POST/GET /api/devices/:id/points, PUT/DELETE /api/points/:id）
-//! - 配置导入导出（GET/PUT /api/config）
+//! - 整份配置读写（GET/POST /api/config）
 //! - 触发热重载（POST /api/config/reload）
 //!
 //! 设计要点：

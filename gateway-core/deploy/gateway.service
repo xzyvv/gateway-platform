@@ -42,7 +42,7 @@ Environment=RUST_BACKTRACE=1
 # Environment=GATEWAY_TZ=+08:00
 
 # 启动前确保目录存在
-ExecStartPre=/bin/mkdir -p /var/lib/gateway/certs /var/lib/gateway/ota /var/log/gateway
+ExecStartPre=/bin/mkdir -p /var/lib/gateway/certs /var/log/gateway
 ExecStartPre=/bin/chown -R gateway:gateway /var/lib/gateway /var/log/gateway
 
 # 文件描述符上限（MQTT/WebSocket/SQLite 连接池）
@@ -105,20 +105,6 @@ DeviceAllow=/dev/gpiochip0 rw
 DeviceAllow=char-ttyUSB rw
 DeviceAllow=char-ttyS rw
 DeviceAllow=char-ttyACM rw
-# OTA A/B 分区（默认 eMMC）。这里用**路径形式**是对的：分区节点是真实节点
-# （/dev/mmcblk0p2、/dev/mmcblk0p3），不像串口那种裸设备名。
-# 现场若用 SD / NVMe 做 OTA 介质，分区路径会变（/dev/sda2、/dev/nvme0n1p2 …），
-# 必须同时改两处，缺一 OTA 直接失败：
-#   1) 下面的 DeviceAllow（systemd 白名单，不放行则 open() 之前 EPERM）
-#   2) 环境变量 GATEWAY_OTA_SLOT_A / GATEWAY_OTA_SLOT_B（决定写到哪个分区）
-# install.sh 会用这两个环境变量同时改写本段与 Environment= 行
-# （见 gateway-core/src/platform/ota/mod.rs 的 AbPartitionConfig::default）。
-# OTA-PARTITIONS-BEGIN
-DeviceAllow=/dev/mmcblk0p2 rw
-DeviceAllow=/dev/mmcblk0p3 rw
-# OTA-PARTITIONS-END
-# Environment=GATEWAY_OTA_SLOT_A=/dev/mmcblk0p2
-# Environment=GATEWAY_OTA_SLOT_B=/dev/mmcblk0p3
 
 # 资源限制
 MemoryMax=512M

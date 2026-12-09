@@ -14,7 +14,7 @@ function report(patch: Partial<HealthReport> = {}): HealthReport {
   return {
     generated_at_ms: 1,
     status: 'ok',
-    components: { process: 'ok', mqtt: 'ok', queue: 'ok', ota: 'ok', storage: 'ok' },
+    components: { process: 'ok', mqtt: 'ok', queue: 'ok', storage: 'ok' },
     summary: {
       total_devices: 10,
       collecting_devices: 10,
@@ -123,10 +123,10 @@ describe('buildHealthSignals（基于健康聚合报告）', () => {
 
   it('信号携带后端三档分级与问题码，供「当前异常」与「健康报告」同口径渲染', () => {
     const list = build({
-      report: report({ status: 'degraded', problems: [problem('info', 'OTA_IN_PROGRESS')] }),
+      report: report({ status: 'degraded', problems: [problem('info', 'INFO_HINT')] }),
     })
     expect(list[0]!.level).toBe('info')
-    expect(list[0]!.code).toBe('OTA_IN_PROGRESS')
+    expect(list[0]!.code).toBe('INFO_HINT')
     // 两档严重度只用于计数与排序：info 归 warning
     expect(list[0]!.severity).toBe('warning')
   })
@@ -138,13 +138,14 @@ describe('buildHealthSignals（基于健康聚合报告）', () => {
     expect(list[0]!.to).toEqual({ path: '/ops', query: { tab: 'gateway-diag', sub: 'health-report' } })
   })
 
-  it('info 级问题（如 OTA 升级中）按提醒展示，不静默丢弃', () => {
+  it('info 级问题按提醒展示，不静默丢弃', () => {
     const list = build({
-      report: report({ status: 'ok', problems: [problem('info', 'OTA_IN_PROGRESS')] }),
+      report: report({ status: 'ok', problems: [problem('info', 'INFO_HINT')] }),
     })
     expect(list).toHaveLength(1)
     expect(list[0]!.severity).toBe('warning')
-    expect(list[0]!.to).toEqual({ path: '/system', query: { tab: 'ota' } })
+    // 未登记处置入口的问题码统一落到健康报告
+    expect(list[0]!.to).toEqual({ path: '/ops', query: { tab: 'gateway-diag', sub: 'health-report' } })
   })
 
   it('同一问题码重复出现时 id 唯一（多条总线不互相覆盖）', () => {

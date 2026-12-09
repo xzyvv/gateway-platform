@@ -93,7 +93,7 @@ describe('AttentionPanel', () => {
       props: {
         signals: [
           sig({ id: 'a', level: 'critical', severity: 'error', code: 'QUEUE_BACKPRESSURE' }),
-          sig({ id: 'b', level: 'info', severity: 'warning', code: 'OTA_IN_PROGRESS' }),
+          sig({ id: 'b', level: 'info', severity: 'warning', code: 'INFO_HINT' }),
         ],
       },
     })

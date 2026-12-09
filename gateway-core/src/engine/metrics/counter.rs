@@ -202,12 +202,6 @@ impl Metrics {
         self.collect.inc_decode_error();
     }
 
-    /// 设置 OTA 升级进度（0-100）
-    pub fn set_ota_progress(&self, progress: i64) {
-        self.ota_progress
-            .store(progress.clamp(0, 100), Ordering::Relaxed);
-    }
-
     /// 记录一次采集（含耗时，微秒）
     pub fn record_collect(&self, success: bool, duration_us: u64) {
         self.record_collect_with_reason(success, duration_us, None);
@@ -265,7 +259,7 @@ impl Metrics {
 
     /// 记录一次点位写入结果（下行写入口调用）。
     ///
-    /// 调用点：`POST /api/point-tools/write`（点位写统一入口）、`POST /api/io/:index`。
+    /// 调用点：`POST /api/point-tools/write`（点位写统一入口）。
     /// 写失败此前在运行指标上完全不可见（Dashboard 的 write_error 恒 0），
     /// 现场无法区分「没人下发」与「下发了但全失败」。
     pub fn record_point_write(&self, success: bool) {

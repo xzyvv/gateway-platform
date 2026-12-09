@@ -1,6 +1,6 @@
 //! AppState mock 工厂（M2-15）
 //!
-//! 为鉴权集成测试构造可用的 AppState：4 个关键字段（scheduler/queue/gateway/ota）
+//! 为鉴权集成测试构造可用的 AppState：3 个关键字段（scheduler/queue/gateway）
 //! 注入空实现 mock，其余具体字段用真实构造器（dummy 路径 / SQLite 临时库）。
 //! 鉴权中间件只读 `state.config.web` 与 `state.web`，所以 mock 方法不会被实际调用，
 //! 但 trait bound 必须满足，故提供空实现。
@@ -12,18 +12,14 @@ use std::sync::atomic::AtomicUsize;
 use std::sync::Arc;
 
 use gateway_api::web::traits::{VirtualPointStateView, WriteEnv};
-use gateway_api::web::{
-    AppState, DataQueueTrait, GatewayRuntimeTrait, OtaStateView, OtaStatusView, OtaTrait,
-    SchedulerTrait,
-};
+use gateway_api::web::{AppState, DataQueueTrait, GatewayRuntimeTrait, SchedulerTrait};
 use gateway_core::config::PointConfig;
 use gateway_core::config::{
-    BusConfig, ConfigLoader, ConfigVersionStore, GatewayConfig, NtpConfig, TemplateManager,
-    UplinkTestHistoryStore, WebConfig,
+    BusConfig, ConfigLoader, GatewayConfig, NtpConfig, TemplateManager, UplinkTestHistoryStore,
+    WebConfig,
 };
 use gateway_core::crypto::cert::CertManager;
 use gateway_core::engine::audit::AuditLog;
-use gateway_core::engine::error::{GatewayError, GatewayResult};
 use gateway_core::engine::metrics::Metrics;
 use gateway_core::engine::model::DataPoint;
 use gateway_core::engine::monitor::health::DiskHistoryStore;
@@ -33,7 +29,7 @@ use gateway_core::license::LicenseManager;
 use gateway_core::north::mqtt::MqttClient;
 use gateway_core::north::sim_consumer::SimConsumer;
 use gateway_core::pipeline::RealtimeBus;
-use gateway_core::platform::{GpioController, NtpManager};
+use gateway_core::platform::NtpManager;
 use gateway_core::south::protocol::{Collector, CollectorError, CollectorResult};
 use gateway_core::south::scheduler::DeviceStatus;
 use parking_lot::Mutex;
@@ -326,7 +322,7 @@ impl GatewayRuntimeTrait for MockGateway {
         old: &'a GatewayConfig,
         new: &'a GatewayConfig,
         _expanded_points: Vec<PointConfig>,
-        persist: Box<dyn FnOnce() -> Result<(), String> + Send + 'a>,
+        persist: Box<dyn FnOnce() -> Result<(), String> + Send + 'static>,
     ) -> Pin<
         Box<
             dyn Future<Output = Result<Vec<String>, gateway_core::runtime::ConfigApplyError>>
@@ -433,63 +429,6 @@ impl GatewayRuntimeTrait for MockGateway {
             )
             .await
         })
-    }
-}
-
-pub struct MockOta;
-impl OtaTrait for MockOta {
-    fn status(&self) -> OtaStatusView {
-        OtaStatusView {
-            state: OtaStateView::Idle,
-            progress: 0,
-            error: None,
-        }
-    }
-    fn precheck_firmware(&self, data: &[u8]) -> GatewayResult<u32> {
-        // mock 只复刻上传接口需要区分的分支：包头非法 vs 未签名
-        if data.len() < 12 {
-            return Err(GatewayError::Protocol("firmware too small".into()));
-        }
-        if &data[0..4] != b"GWOT" {
-            return Err(GatewayError::Protocol("invalid firmware magic".into()));
-        }
-        Err(GatewayError::Config(
-            "固件未签名，已拒绝安装（fail-closed；请使用 Ed25519 签名包）".into(),
-        ))
-    }
-    fn precheck_delta(&self, data: &[u8]) -> GatewayResult<u32> {
-        if data.len() < 12 {
-            return Err(GatewayError::Protocol("delta package too small".into()));
-        }
-        if &data[0..4] != b"GWDT" {
-            return Err(GatewayError::Protocol("invalid delta magic".into()));
-        }
-        Err(GatewayError::Config(
-            "差分包未签名，已拒绝安装（fail-closed；请使用 Ed25519 签名包）".into(),
-        ))
-    }
-    fn process_firmware(
-        self: Arc<Self>,
-        _data: Vec<u8>,
-    ) -> Pin<Box<dyn Future<Output = GatewayResult<()>> + Send>> {
-        Box::pin(async {
-            Err(GatewayError::Message(
-                "mock: process_firmware not implemented".into(),
-            ))
-        })
-    }
-    fn process_delta(
-        self: Arc<Self>,
-        _data: Vec<u8>,
-    ) -> Pin<Box<dyn Future<Output = GatewayResult<()>> + Send>> {
-        Box::pin(async {
-            Err(GatewayError::Message(
-                "mock: process_delta not implemented".into(),
-            ))
-        })
-    }
-    fn rollback(&self) -> GatewayResult<()> {
-        Ok(())
     }
 }
 
@@ -679,8 +618,6 @@ fn build_mock_state_with_devices(
         allow_default_token: true,
         realtime_buffer: 1024,
         realtime_max_subscribers: 64,
-        ota_signing_key: None,
-        ota_public_keys: None,
         rate_limit_per_sec: None,
         cors_origins: None,
         users: Vec::new(),
@@ -698,10 +635,6 @@ fn build_mock_state_with_devices(
         ..Default::default()
     };
     let config = Arc::new(config_inner);
-    let version_store = Arc::new(
-        ConfigVersionStore::new(db_path.to_str().expect("utf8 path"))
-            .expect("ConfigVersionStore::new"),
-    );
     let uplink_test_history = Arc::new(
         UplinkTestHistoryStore::new(db_path.to_str().expect("utf8 path"))
             .expect("UplinkTestHistoryStore::new"),
@@ -710,7 +643,7 @@ fn build_mock_state_with_devices(
         DiskHistoryStore::new(1440, db_path.to_str().expect("utf8 path"))
             .expect("DiskHistoryStore::new"),
     );
-    // 访问控制域存储（与版本库共用同一临时库文件）
+    // 访问控制域存储（共用同一临时库文件）
     let rate_rules = Arc::new(
         gateway_core::config::RateRuleStore::new(db_path.to_str().expect("utf8 path"))
             .expect("RateRuleStore::new"),
@@ -718,10 +651,6 @@ fn build_mock_state_with_devices(
     let quality_rule_store = Arc::new(
         gateway_core::config::QualityRuleStore::new(db_path.to_str().expect("utf8 path"))
             .expect("QualityRuleStore::new"),
-    );
-    let api_keys = Arc::new(
-        gateway_core::config::ApiKeyStore::new(db_path.to_str().expect("utf8 path"))
-            .expect("ApiKeyStore::new"),
     );
     let sched_tasks = Arc::new(
         gateway_core::config::ScheduledTaskStore::new(db_path.to_str().expect("utf8 path"))
@@ -745,13 +674,11 @@ fn build_mock_state_with_devices(
             config: arc_swap::ArcSwap::new(config),
             config_loader: ConfigLoader::new(config_path.to_str().expect("utf8 path")),
             config_reload_lock: Arc::new(tokio::sync::Mutex::new(())),
-            version_store,
             templates: Arc::new(TemplateManager::new(&tpl_dir_str, &tpl_dir_str)),
             uplink_test_history,
             generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         },
         north: NorthRefs {
-            ota: Arc::new(MockOta),
             // 证书对落盘到本实例的临时目录：原实现用相对路径 `dummy_cert.pem`，
             // 会在测试进程的 CWD（gateway-api/）留下未跟踪的仓库垃圾文件，
             // 且并行测试共用同一对文件名会互相覆盖。临时目录按实例隔离，
@@ -800,7 +727,6 @@ fn build_mock_state_with_devices(
             passthrough: None,
         },
         platform: PlatformRefs {
-            gpio: Arc::new(Mutex::new(GpioController::new())),
             ntp: Arc::new(NtpManager::new(NtpConfig::default())),
             cellular,
             diagnostics: Diagnostics::new(tmp_dir.join("diag.log").to_str().expect("utf8 path")),
@@ -814,7 +740,6 @@ fn build_mock_state_with_devices(
             quality_rule_installer: Arc::new(
                 gateway_core::pipeline::quality_rules::QualityRuleRuntime::default(),
             ),
-            api_keys,
             sched_tasks,
             write_idempotency: Arc::new(
                 gateway_api::web::write_idempotency::WriteIdempotencyStore::new(),

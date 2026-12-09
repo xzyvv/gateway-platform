@@ -23,16 +23,13 @@
 </template>
 
 <script setup lang="ts">
-/** 配置管理 Hub：按「配置 / 运维」两类语义归组（与 SystemHub 统一口径）。
- *  - 配置（config）：运行参数、导入导出（含片段导入）；
+/** 配置管理 Hub：只剩「运行参数」一个页签（与 SystemHub 统一口径）。
  *  - 首次接入未完成时，Hub 顶部保留显著入口，但只跳设备域的接入工作台，不在本 Hub 内再开一套向导壳；
- *  - 运维（ops）：版本历史（内含对比与撤销）。
  *  B5：原独立「参数同步」页签已并入「运行参数」（同步的就是该页编辑的总线超时与重试参数，
  *  拆两个页签会让「先看参数再回上页改」多一次跳转）。
  *  分组后左侧竖排导航不再换行，且只有当前 tab 挂载（见 HubShell 说明）。
- *  「版本对比」「撤销重做」两个独立页签已并入版本历史页（对比弹窗 + 撤销到上一版本按钮）。
+ *  「版本历史」（含版本对比与撤销到上一版本）与「导入导出」（含片段导入）两个页签已下线。
  *  「配置体检」已迁入运维监控的「健康诊断」页（与自诊断、健康报告同一排查动线）；
- *  「片段导入」已并入「导入导出」页内切换（同属配置搬入/搬出）。
  *  「配置锁定」页已下线：其锁定状态只存 localStorage，后端无对应端点、全仓无消费者（F-10）。
  *  「网络配置」页已下线：与「健康检查 › 自诊断」同源（同一 /api/diagnostics/gateway 的子集），
  *  收/发统计已并入自诊断页的网络接口表。
@@ -49,16 +46,11 @@ import { getStatus } from '@/api/system/status'
 import { onboardingLink } from '@/router/links'
 
 const RuntimeConfig = defineAsyncComponent({ loader: () => import('./RuntimeConfig.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const ConfigVersions = defineAsyncComponent({ loader: () => import('./ConfigVersions.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
-const ConfigTransfer = defineAsyncComponent({ loader: () => import('./ConfigTransfer.vue'), loadingComponent: AsyncTabLoading, delay: 200 })
 
-const groupLabels = { config: '配置', ops: '运维' }
+const groupLabels = { config: '配置' }
 
 const tabs: HubTab[] = [
   { name: 'runtime-config', label: '运行参数', group: 'config', component: RuntimeConfig, subtitle: '按总线、Web、MQTT 等分节编辑并热重载；页内底部可展开「参数同步」', pin: true },
-  { name: 'config-versions', label: '版本历史', group: 'ops', component: ConfigVersions, subtitle: '查看配置变更历史、回滚到任意版本', pin: true },
-  // 整份导入导出与片段导入合并为同一入口，页内分段切换
-  { name: 'config-io', label: '导入导出', group: 'config', component: ConfigTransfer, aliases: ['fragment-import'], subtitle: '导入导出完整配置与工程文件，或只按主键合并配置片段' },
 ]
 
 /** 接入未完成时才显示入口卡片；权限由路由与 HubShell 统一判定（进入本 Hub 即有 config.write）。 */

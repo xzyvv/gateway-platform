@@ -1,7 +1,6 @@
 //! 诊断与访问控制写接口集成测试（决策清单 P1-4 补差集）
 //!
 //! 覆盖 `docs/api-surface.md` 中此前无测试的写端点：
-//! - DELETE /api/access/api-keys/:id
 //! - DELETE /api/access/rate-rules/:id
 //! - DELETE /api/access/scheduled-tasks/:id
 //! - POST   /api/access/scheduled-tasks/:id/run
@@ -100,48 +99,6 @@ async fn state_with_point() -> axum::Router {
 }
 
 #[tokio::test]
-async fn api_key_delete_removes_key_and_second_delete_is_404() {
-    let state = common::mock_state::mock_app_state();
-    let app = gateway_api::web::build_router(state.clone());
-
-    let body = call(
-        &app,
-        "POST",
-        "/api/access/api-keys",
-        Some(json!({ "name": "读点位", "scopes": ["points:read"], "expires_days": 0 })),
-    )
-    .await;
-    assert_eq!(body["code"], 0, "创建密钥失败: {body}");
-    let id = body["data"]["id"].as_str().unwrap().to_string();
-    assert_eq!(
-        state.platform.api_keys.list().unwrap().len(),
-        1,
-        "创建后应有一条密钥"
-    );
-
-    let body = call(
-        &app,
-        "DELETE",
-        &format!("/api/access/api-keys/{}", id),
-        None,
-    )
-    .await;
-    assert_eq!(body["code"], 0, "删除密钥失败: {body}");
-    assert_eq!(body["data"], json!(true));
-    assert!(state.platform.api_keys.list().unwrap().is_empty());
-
-    let body = call(
-        &app,
-        "DELETE",
-        &format!("/api/access/api-keys/{}", id),
-        None,
-    )
-    .await;
-    assert_eq!(body["code"], 4004);
-    assert!(body["message"].as_str().unwrap().contains("不存在"));
-}
-
-#[tokio::test]
 async fn rate_rule_delete_and_admin_cover_guard() {
     let state = common::mock_state::mock_app_state();
     let app = gateway_api::web::build_router(state.clone());
@@ -203,7 +160,7 @@ async fn rate_rule_delete_and_admin_cover_guard() {
 }
 
 #[tokio::test]
-async fn scheduled_task_run_now_backup_config_then_delete() {
+async fn scheduled_task_run_now_read_point_then_delete() {
     let state = common::mock_state::mock_app_state();
     let app = gateway_api::web::build_router(state.clone());
 
@@ -211,19 +168,16 @@ async fn scheduled_task_run_now_backup_config_then_delete() {
         &app,
         "POST",
         "/api/access/scheduled-tasks",
-        Some(json!({ "name": "每日配置备份", "type": "backup_config", "cron": "*/5 * * * *" })),
+        Some(json!({
+            "name": "每5分钟读点位", "type": "read_point",
+            "target": "ghost-point", "cron": "*/5 * * * *"
+        })),
     )
     .await;
     assert_eq!(body["code"], 0, "创建计划任务失败: {body}");
     let id = body["data"]["id"].as_str().unwrap().to_string();
 
-    // 立即执行：backup_config 在 mock 状态下可成功（写一条版本快照）
-    let versions_before = state
-        .config
-        .version_store
-        .list_versions()
-        .map(|v| v.len())
-        .unwrap_or(0);
+    // 立即执行：mock 状态下没有该点位，执行如实失败并回写任务记录
     let body = call(
         &app,
         "POST",
@@ -232,17 +186,25 @@ async fn scheduled_task_run_now_backup_config_then_delete() {
     )
     .await;
     assert_eq!(body["code"], 0, "执行计划任务失败: {body}");
-    assert_eq!(body["data"]["status"], "success");
-    assert_eq!(body["data"]["error"], serde_json::Value::Null);
-    let versions_after = state
-        .config
-        .version_store
-        .list_versions()
-        .map(|v| v.len())
-        .unwrap_or(0);
+    assert_eq!(body["data"]["status"], "error");
     assert!(
-        versions_after > versions_before,
-        "backup_config 应新增一条版本快照: {versions_before} -> {versions_after}"
+        body["data"]["error"]
+            .as_str()
+            .unwrap_or("")
+            .contains("ghost-point"),
+        "失败原因应点名目标点位: {body}"
+    );
+    let task = state
+        .platform
+        .sched_tasks
+        .get(&id)
+        .expect("get scheduled task")
+        .expect("task should exist");
+    assert_eq!(task.run_count, 1, "立即执行应回写 run_count");
+    assert_eq!(
+        task.last_status,
+        Some(gateway_core::config::TaskRunStatus::Error),
+        "立即执行应回写失败状态"
     );
 
     // 删除后再次执行 → 404

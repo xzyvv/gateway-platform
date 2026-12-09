@@ -1,4 +1,4 @@
-//! GPIO 控制（§11 启动流程第 4 步 + Web API IO 端点）
+//! GPIO 底层访问（RS485 DE/RE 方向控制 + GPIO 协议采集器）
 //!
 //! - DI（数字输入）4 路
 //! - DO（数字输出）4 路
@@ -10,9 +10,8 @@
 //!
 //! # DO 输出状态单一来源
 //!
-//! DO 输出状态收敛到模块级 `DO_BITS`（4 位位图）。Web 控制路径
-//! （`GpioController::set_do`）与采集写路径（`write_do`，由 GPIO 采集器
-//! `Collector::write` 调用）都写入该位图，`/api/io/status` 也从此读取，
+//! DO 输出状态收敛到模块级 `DO_BITS`（4 位位图）。采集写路径 `write_do`
+//! （由 GPIO 采集器 `Collector::write` 调用）写入该位图，`do_state` 读取，
 //! 避免两条路径各自维护副本导致状态分歧（与 Bug 53 同类的静默不一致）。
 //!
 //! # gpiod API 说明（0.2.x 批量值 API）
@@ -30,14 +29,12 @@ use std::sync::Mutex;
 
 #[cfg(target_os = "linux")]
 use once_cell::sync::OnceCell;
-use serde::{Deserialize, Serialize};
 
 use crate::engine::error::{GatewayError, GatewayResult};
 
 /// DO 输出状态位图（bit i = DO i 电平，i 属于 0..4）
 ///
-/// 单一来源：`GpioController::set_do`（Web 路径）与 `write_do`（采集路径）
-/// 均写入，`do_state` 读取。
+/// 单一来源：`write_do`（采集写路径）写入，`do_state` 读取。
 static DO_BITS: AtomicU8 = AtomicU8::new(0);
 
 /// 读取 DO 位图快照（索引即 DO 序号，0..4）
@@ -64,9 +61,9 @@ fn set_do_bit(index: usize, on: bool) {
 /// 写 DO 输出线并更新单一状态源。
 ///
 /// `pin` 为**绝对线号**，DO 段约定为 `4..=7`（序号 = `pin - 4`），
-/// 与 `GpioController::set_do` 的 `index + 4` 映射、以及 Web
-/// `/api/io/:index` 语义一致。越界线号返回错误；硬件驱动失败返回错误且
-/// **不**更新状态位，确保 `/api/io/status` 不显示与实际输出不一致的假状态。
+/// 与 GPIO 协议采集器 `do:<n>` 地址约定的 `n + 4` 映射一致。
+/// 越界线号返回错误；硬件驱动失败返回错误且**不**更新状态位，
+/// 确保 `do_state` 不反映与实际输出不一致的假状态。
 pub fn write_do(pin: u32, on: bool) -> GatewayResult<()> {
     if !(4..=7).contains(&pin) {
         return Err(GatewayError::NotFound(format!(
@@ -80,21 +77,31 @@ pub fn write_do(pin: u32, on: bool) -> GatewayResult<()> {
 }
 
 /// 当前平台是否具备真实 GPIO 能力（仅 Linux + gpiod 支持）
-///
-/// 前端据此在非 Linux 平台上隐藏/禁用控制入口，而不是把全 false 的
-/// 状态当成「信号异常」展示。
 pub const fn platform_supported() -> bool {
     cfg!(target_os = "linux")
 }
 
-/// IO 状态
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct IoStatus {
-    pub di: [bool; 4],
-    pub di_quality: [bool; 4],
-    pub do_state: [bool; 4],
-    /// 平台是否支持 GPIO 读写；false 时其余字段无物理意义，前端应据此禁用入口
-    pub platform_supported: bool,
+/// 停机安全态：把 4 路 DO 输出全部拉低。
+///
+/// 原实现是 `GpioController::failsafe`（Bug 158 修复：旧版只清内存位图、不驱动
+/// 硬件，进程退出后 DO 仍保持原电平）。该方法随 GPIO Web 控制面一并删除，但
+/// **安全态与控制面无关**：DO 一旦被置高（点位写 / `do:<n>` 采集写），网关优雅
+/// 停机后继电器 / 指示灯会一直保持吸合直到外部复位。故保留为自由函数，由
+/// `gatewayd` 停机序调用。
+///
+/// 逐路实际驱动硬件（不只清 `DO_BITS`）；单路失败仅告警并继续处理其余路，
+/// 尽力把输出收敛到安全态。非 Linux 平台直接返回（`write_do` 必然报错，
+/// 无需为必然失败的调用刷 4 条告警）。
+pub fn failsafe_do() {
+    if !platform_supported() {
+        return;
+    }
+    tracing::warn!("GPIO failsafe: setting all DO to safe state (low)");
+    for i in 0..4u32 {
+        if let Err(e) = write_do(i + 4, false) {
+            tracing::warn!("GPIO failsafe: set DO{} low failed: {}", i, e);
+        }
+    }
 }
 
 /// DI 段线号（绝对线号 0..3）
@@ -103,134 +110,6 @@ pub struct IoStatus {
 /// 避免「Linux 专属分支永久零覆盖」。
 #[cfg(any(target_os = "linux", test))]
 const DI_PIN_IDS: [u32; 4] = [0, 1, 2, 3];
-
-/// GPIO 控制器
-pub struct GpioController {
-    /// Linux 平台占位字段。
-    ///
-    /// 历史实现把 `gpiod::Chip` 与 DI 输入句柄存在**实例**里，导致：
-    /// - Web API（`GpioController`）与采集器（`read_gpio_line`）各开各的
-    ///   `/dev/gpiochip0` fd，各自 request 同一批物理线 → gpiod chardev
-    ///   语义下同一条线**只能被 request 一次**，第二次必然 `EBUSY`；
-    /// - DI 采集（`read_gpio_line`）在 Web 控制器已 request 后必然失败，
-    ///   表现为「DI 点位永远读不到值」且错误信息被 EBUSY 掩盖。
-    ///
-    /// 现在 DI 句柄提升为**进程级全局**（`di_lines()`），chip 也统一走
-    /// `get_gpio_chip()`，所有路径共用同一份 request，不再重复占用。
-    #[cfg(target_os = "linux")]
-    _linux: (),
-}
-
-impl Drop for GpioController {
-    fn drop(&mut self) {
-        self.failsafe();
-    }
-}
-
-impl GpioController {
-    pub fn new() -> Self {
-        Self {
-            #[cfg(target_os = "linux")]
-            _linux: (),
-        }
-    }
-
-    pub fn failsafe(&mut self) {
-        tracing::warn!("GPIO failsafe: setting all DO to safe state (low)");
-        // Bug 158: 旧实现只把内存 `do_state` 置 false，未真正驱动硬件输出——
-        // 进程退出（Drop）/掉电时 DO 引脚仍保持原值，工业输出不进安全态。
-        // 现逐路将 DO 线（line index = DO 序号 + 4）实际写回 0。
-        #[cfg(target_os = "linux")]
-        {
-            for i in 0..4u32 {
-                if let Err(e) = set_gpio_output(i + 4, false) {
-                    tracing::warn!("GPIO failsafe: set DO{} low failed: {}", i, e);
-                }
-            }
-        }
-        // 同步单一状态源：无论各线驱动是否成功，内存态一并回安全值，
-        // 避免 /api/io/status 显示陈旧 DO 状态。
-        DO_BITS.store(0, Ordering::Relaxed);
-    }
-
-    pub fn init(&mut self) -> GatewayResult<()> {
-        #[cfg(target_os = "linux")]
-        {
-            // 预先打开 chip（失败直接返回错误，让运维看到真实原因）。
-            get_gpio_chip()?;
-
-            // 一次性 request 4 条 DI 输入线并存入**进程级全局**句柄。
-            // 失败不阻断启动：降级到"按需 request"路径（read_di_levels 内部
-            // 仍会把 request 错误传播出去）。
-            match ensure_di_lines() {
-                Ok(()) => tracing::info!("GPIO init: cached 4 DI input lines (process-wide)"),
-                Err(e) => {
-                    tracing::warn!("GPIO init: request DI INPUT lines failed: {}", e);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    pub fn read_di_with_quality(&self) -> ([bool; 4], [bool; 4]) {
-        // Bug 47: 原实现 `let quality;` 在 Linux 分支当 chip 不可用或读取失败时
-        // 可能未被赋值，导致返回未初始化内存。修复：显式初始化为 [false; 4]，
-        // 仅在成功读取时置为 true。
-        #[allow(unused_mut)]
-        let mut di = [false; 4];
-        #[cfg(target_os = "linux")]
-        let mut quality = [false; 4];
-        // 非 Linux 平台没有任何真实采样，质量位必须为 false；
-        // 之前填 true 会让前端把「没有数据」误读成「信号全部正常」。
-        #[cfg(not(target_os = "linux"))]
-        let quality = [false; 4];
-
-        #[cfg(target_os = "linux")]
-        {
-            // 走进程级共享句柄：Web API 与采集器共用同一份 request，
-            // 杜绝同线重复 request 导致的 EBUSY。
-            match read_di_levels() {
-                Ok(vals) => {
-                    for i in 0..4usize {
-                        di[i] = vals[i];
-                        quality[i] = true;
-                    }
-                }
-                Err(e) => {
-                    tracing::warn!("read DI values failed: {}", e);
-                }
-            }
-        }
-
-        (di, quality)
-    }
-
-    pub fn set_do(&mut self, index: usize, on: bool) -> GatewayResult<()> {
-        if index >= 4 {
-            return Err(GatewayError::NotFound("DO index out of range".to_string()));
-        }
-        // Bug 53: 硬件不可用时不得静默返回 Ok（掩盖故障）。
-        // 统一走 write_do：驱动硬件 + 更新单一状态源，与采集写路径共享同一实现，
-        // 硬件失败时返回错误（且不写状态位），保证状态与输出一致。
-        write_do((index + 4) as u32, on)
-    }
-
-    pub fn status(&self) -> IoStatus {
-        let (di, di_quality) = self.read_di_with_quality();
-        IoStatus {
-            di,
-            di_quality,
-            do_state: do_state(),
-            platform_supported: platform_supported(),
-        }
-    }
-}
-
-impl Default for GpioController {
-    fn default() -> Self {
-        Self::new()
-    }
-}
 
 /// 全局复用的 GPIO chip
 #[cfg(target_os = "linux")]
@@ -254,14 +133,11 @@ fn get_gpio_chip() -> GatewayResult<&'static Mutex<gpiod::Chip>> {
 /// # 为什么必须是进程级共享（r15-GPIO3 fix）
 ///
 /// gpiod chardev 语义：**同一条物理线在同一时刻只能被 request 一次**，
-/// 第二次 request 返回 `EBUSY`。历史实现把 DI 句柄存在 `GpioController`
-/// 实例里，而采集器 `read_gpio_line()` 走的是另一条路径再 request 一遍，
-/// 于是：
-/// - Web API 一旦 `init()` 成功，采集器的 DI 读取**必然 EBUSY 失败**；
-/// - 错误被 `map_err` 成 `CollectorError::IoError` 上抛，现场表现是
-///   「DI 点位永远读不到值」，且根因被 EBUSY 掩盖。
+/// 第二次 request 返回 `EBUSY`。历史实现把 DI 句柄存在控制器实例里，而
+/// 采集器 `read_gpio_line()` 走的是另一条路径再 request 一遍，于是
+/// 「DI 点位永远读不到值」，且根因被 EBUSY 掩盖。
 ///
-/// 现在 DI 句柄提升为进程级全局，Web API 与采集器共用同一份 request。
+/// 现在 DI 句柄提升为进程级全局，所有读取路径共用同一份 request。
 #[cfg(target_os = "linux")]
 static DI_LINES: OnceCell<parking_lot::Mutex<Option<gpiod::Lines<gpiod::Input>>>> = OnceCell::new();
 
@@ -351,7 +227,7 @@ pub fn set_gpio_output(pin: u32, on: bool) -> GatewayResult<()> {
     {
         let _ = (pin, on);
         // 非 Linux 没有 gpiod，不能假装成功：返回明确错误，
-        // 让上层（Web /api/io、RS485 DE/RE 控制）如实报错而不是静默通过。
+        // 让上层（RS485 DE/RE 控制、GPIO 协议采集写）如实报错而不是静默通过。
         return Err(GatewayError::Io(
             "当前平台不支持 GPIO 输出（需 Linux + gpiod）".to_string(),
         ));
@@ -429,7 +305,7 @@ mod tests {
     }
 
     /// DO 线号越界必须报错，且**不得**改动状态位图
-    /// （避免 /api/io/status 显示与实际输出不一致的假状态）。
+    /// （避免 `do_state` 反映与实际输出不一致的假状态）。
     #[test]
     fn write_do_rejects_out_of_range_pin() {
         let _guard = DO_LOCK.lock().unwrap_or_else(|e| e.into_inner());

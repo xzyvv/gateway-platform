@@ -118,7 +118,6 @@ async fn execute(state: &Arc<AppState>, task: &ScheduledTask) -> ExecResult {
     match task.task_type {
         TaskType::ReadPoint => execute_read_point(state, task).await,
         TaskType::ReadDevice => execute_read_device(state, task).await,
-        TaskType::BackupConfig => execute_backup_config(state),
         TaskType::SyncNtp => execute_sync_ntp(state).await,
     }
 }
@@ -135,7 +134,9 @@ async fn execute_read_point(state: &Arc<AppState>, task: &ScheduledTask) -> Exec
         return missing_target();
     };
     let config = state.config.load_full();
-    let Some(point) = config.points.iter().find(|p| p.id == target).cloned() else {
+    // ROI-09：点位表与采集循环同口径（含设备模板展开），否则模板点位任务恒报「不存在」。
+    let expanded = crate::web::config_apply::expand_points(state, &config);
+    let Some(point) = expanded.into_iter().find(|p| p.id == target) else {
         return ExecResult {
             ok: false,
             message: format!("点位 {} 不存在", target),
@@ -165,12 +166,11 @@ async fn execute_read_device(state: &Arc<AppState>, task: &ScheduledTask) -> Exe
         return missing_target();
     };
     let config = state.config.load_full();
-    // 与 /api/devices/:id/points 同口径：优先按 device_id 匹配，回退按 bus 名
-    let points: Vec<_> = config
-        .points
-        .iter()
+    // 与 /api/devices/:id/points 同口径：优先按 device_id 匹配，回退按 bus 名。
+    // ROI-09：点位表必须含设备模板展开结果，否则模板设备任务恒报「设备下没有点位」。
+    let points: Vec<_> = crate::web::config_apply::expand_points(state, &config)
+        .into_iter()
         .filter(|p| p.device_id.as_deref() == Some(target) || p.bus == target)
-        .cloned()
         .collect();
     if points.is_empty() {
         return ExecResult {
@@ -205,24 +205,6 @@ async fn execute_read_device(state: &Arc<AppState>, task: &ScheduledTask) -> Exe
                 err_msgs.join("; ")
             ),
         }
-    }
-}
-
-fn execute_backup_config(state: &Arc<AppState>) -> ExecResult {
-    let config = state.config.load_full();
-    match state
-        .config
-        .version_store
-        .save_version(&config, "scheduled backup")
-    {
-        Ok(id) => ExecResult {
-            ok: true,
-            message: format!("配置已备份为版本 v{}", id),
-        },
-        Err(e) => ExecResult {
-            ok: false,
-            message: format!("配置备份失败: {}", e),
-        },
     }
 }
 

@@ -88,7 +88,7 @@ function healthReport(patch: Partial<HealthReport> = {}): HealthReport {
   return {
     generated_at_ms: 1,
     status: 'ok',
-    components: { process: 'ok', mqtt: 'ok', queue: 'ok', ota: 'ok', storage: 'ok' },
+    components: { process: 'ok', mqtt: 'ok', queue: 'ok', storage: 'ok' },
     summary: {
       total_devices: 10,
       collecting_devices: 10,

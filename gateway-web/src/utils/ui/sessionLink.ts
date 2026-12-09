@@ -15,7 +15,6 @@
 import type { RouteLocationRaw } from 'vue-router'
 import {
   QUERY_KEYS,
-  debugWizardLink,
   diagnosisLink as coreDiagnosisLink,
   historyLink as coreHistoryLink,
   logsLink as coreLogsLink,
@@ -83,11 +82,6 @@ export function diagnosisLink(session: SessionLinkParams = {}): RouteLocationRaw
 /** 报文捕获：按总线/设备过滤现场帧 */
 export function packetCaptureLink(session: SessionLinkParams = {}): RouteLocationRaw {
   return corePacketCaptureLink(session)
-}
-
-/** 调试向导：连接测试失败后带着总线/设备进入排查流程。 */
-export function wizardSessionLink(session: SessionLinkParams = {}): RouteLocationRaw {
-  return debugWizardLink(session)
 }
 
 /**

@@ -1,4 +1,4 @@
-//! 访问控制域 handler：限流规则 / 访问日志 / API 密钥 / 计划任务
+//! 访问控制域 handler：限流规则 / 访问日志 / 计划任务
 //!
 //! 数据全部落 SQLite（`default_version_db`），写操作记审计日志。
 
@@ -8,7 +8,7 @@ use axum::extract::{Path, Query, State};
 use axum::Json;
 use serde::Deserialize;
 
-use gateway_core::config::{ApiKeyRecord, RateRule, ScheduledTask, TaskType};
+use gateway_core::config::{RateRule, ScheduledTask, TaskType};
 
 use crate::web::error::ApiError;
 use crate::web::types::{ApiResponse, AppState};
@@ -57,7 +57,7 @@ fn validate_rule(req: &RateRuleReq) -> Result<String, ApiError> {
     }
     if covers_access_admin(&req.path) {
         return Err(ApiError::bad_request(
-            "限流规则不能覆盖 /api/access/*（限流/密钥/任务管理入口），否则误配后无法进入面板解除",
+            "限流规则不能覆盖 /api/access/*（限流/任务管理入口），否则误配后无法进入面板解除",
         ));
     }
     let method = req.method.to_uppercase();
@@ -182,124 +182,6 @@ pub async fn rate_logs(
     Ok(Json(ApiResponse::ok(
         state.platform.rate_rules.recent_access_logs(limit)?,
     )))
-}
-
-// ============================================================================
-// API 密钥
-// ============================================================================
-
-/// 允许的权限范围白名单（与前端 `apiKeys.ts` / `docs/api-access.md` 保持一致）
-///
-/// 刻意不提供 `system:write`：系统域写端点（`/api/users`、`/api/access`、
-/// `/api/system` 等）只接受主 api_token。若密钥可持系统域写权限，持有者可通过
-/// 建用户或建密钥把权限提升到管理员，按域授权本身即失效。
-const ALL_SCOPES: &[&str] = &[
-    "devices:read",
-    "devices:write",
-    "points:read",
-    "points:write",
-    "config:read",
-    "config:write",
-    "history:read",
-];
-
-#[derive(Debug, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreateApiKeyReq {
-    pub name: String,
-    #[serde(default)]
-    pub scopes: Vec<String>,
-    /// 有效期（天）；0/None = 永不过期
-    #[serde(default)]
-    pub expires_days: Option<u32>,
-}
-
-/// 创建成功响应：完整 Key 仅此一次返回
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct CreatedApiKey {
-    #[serde(flatten)]
-    pub record: ApiKeyRecord,
-    pub key: String,
-}
-
-pub async fn list_api_keys(
-    State(state): State<Arc<AppState>>,
-) -> Result<Json<ApiResponse<Vec<ApiKeyRecord>>>, ApiError> {
-    Ok(Json(ApiResponse::ok(state.platform.api_keys.list()?)))
-}
-
-pub async fn create_api_key(
-    State(state): State<Arc<AppState>>,
-    Json(req): Json<CreateApiKeyReq>,
-) -> Result<Json<ApiResponse<CreatedApiKey>>, ApiError> {
-    if req.name.trim().is_empty() || req.name.len() > 64 {
-        return Err(ApiError::bad_request("名称不能为空且不超过 64 字符"));
-    }
-    if let Some(bad) = req
-        .scopes
-        .iter()
-        .find(|s| !ALL_SCOPES.contains(&s.as_str()))
-    {
-        return Err(ApiError::bad_request(format!("未知权限范围: {}", bad)));
-    }
-    if let Some(d) = req.expires_days {
-        if d > 3650 {
-            return Err(ApiError::bad_request("有效期不能超过 3650 天"));
-        }
-    }
-    let (record, key) = state.platform.api_keys.create(
-        req.name.trim(),
-        &req.scopes,
-        req.expires_days.filter(|d| *d > 0),
-    )?;
-    state.platform.audit.log(
-        "api_key.create",
-        &format!("api_key:{}", record.id),
-        &format!("{} scopes={:?}", record.name, record.scopes),
-        "web",
-    );
-    Ok(Json(ApiResponse::ok(CreatedApiKey { record, key })))
-}
-
-#[derive(Debug, Deserialize)]
-pub struct UpdateApiKeyReq {
-    pub enabled: bool,
-}
-
-pub async fn update_api_key(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-    Json(req): Json<UpdateApiKeyReq>,
-) -> Result<Json<ApiResponse<bool>>, ApiError> {
-    if !state.platform.api_keys.set_enabled(&id, req.enabled)? {
-        return Err(ApiError::not_found(format!("密钥 {} 不存在", id)));
-    }
-    state.platform.audit.log(
-        if req.enabled {
-            "api_key.enable"
-        } else {
-            "api_key.disable"
-        },
-        &format!("api_key:{}", id),
-        "",
-        "web",
-    );
-    Ok(Json(ApiResponse::ok(true)))
-}
-
-pub async fn delete_api_key(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> Result<Json<ApiResponse<bool>>, ApiError> {
-    if !state.platform.api_keys.delete(&id)? {
-        return Err(ApiError::not_found(format!("密钥 {} 不存在", id)));
-    }
-    state
-        .platform
-        .audit
-        .log("api_key.delete", &format!("api_key:{}", id), "", "web");
-    Ok(Json(ApiResponse::ok(true)))
 }
 
 // ============================================================================

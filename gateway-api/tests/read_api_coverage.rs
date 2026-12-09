@@ -5,7 +5,7 @@
 //! - diagnostics：bus-load / modbus-errors / stats / schedule-timeline / logs
 //! - points：offset / clone/devices / :id/read
 //! - protocol-tools：presets / convert rules / simulator / register-scan / auto-detect / diag
-//! - system：config versions compare / cellular / north / ota / passthrough / disk history
+//! - system：cellular / north / passthrough / disk history
 //!   / watchdog events / uplink / health.live / health.ready
 //!
 //! 约定：只读接口大多返回 `{code,message,data}` 信封（`/health/*` 为裸 JSON）；
@@ -584,29 +584,6 @@ async fn protocol_diag_requires_running_collector() {
 // ============================================================
 
 #[tokio::test]
-async fn config_version_compare() {
-    let (_state, app) = state_with_device().await;
-
-    // id == compare_to：无需版本记录即可返回「无变化」比较结果
-    let uri = format!("/api/config/versions/{}/compare?compare_to={}", 7, 7);
-    let body = call(&app, "GET", &uri, None).await;
-    assert_eq!(body["code"], 0, "{body}");
-    assert_eq!(body["data"]["has_changes"], false, "{body}");
-    assert_eq!(body["data"]["from"], 7);
-    assert_eq!(body["data"]["to"], 7);
-    assert!(body["data"]["changed_fields"]
-        .as_array()
-        .expect("changed_fields")
-        .is_empty());
-
-    // 版本不存在 → 404（临时库里没有该版本）
-    let uri = format!("/api/config/versions/{}/compare?compare_to={}", 99, 100);
-    let (status, body) = call_status(&app, "GET", &uri, None).await;
-    assert_eq!(status, 404, "{body}");
-    assert_eq!(body["code"], 4004, "{body}");
-}
-
-#[tokio::test]
 async fn system_status_snapshots() {
     let (_state, app) = state_with_device().await;
 
@@ -615,13 +592,6 @@ async fn system_status_snapshots() {
     assert_eq!(body["code"], 0, "{body}");
     assert_eq!(body["data"]["enabled"], false);
     assert!(body["data"]["status"].is_null());
-
-    // OTA mock 恒为 Idle
-    let body = call(&app, "GET", "/api/ota/status", None).await;
-    assert_eq!(body["code"], 0, "{body}");
-    assert_eq!(body["data"]["status"], "idle");
-    assert_eq!(body["data"]["progress"], 0);
-    assert!(body["data"]["error"].is_null());
 
     // 透传未启用 → enabled=false + 空会话
     let body = call(&app, "GET", "/api/passthrough/sessions", None).await;
@@ -697,7 +667,6 @@ async fn health_probes_are_public_and_raw() {
     assert!(body["components"].is_object(), "{body}");
     assert!(body["components"]["process"] == "ok");
     assert!(body["queue_len"].is_number());
-    assert!(body["ota_state"].is_string());
 
     let (status, body) = call_anon(&app, "GET", "/health/live").await;
     assert_eq!(status, 200, "健康探针必须免鉴权: {body}");

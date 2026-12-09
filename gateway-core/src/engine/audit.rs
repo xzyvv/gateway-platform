@@ -1,6 +1,6 @@
 //! 操作审计日志
 //!
-//! 记录配置修改、OTA 升级、控制指令等敏感操作，支持 JSON Lines 格式落盘。
+//! 记录配置修改、控制指令等敏感操作，支持 JSON Lines 格式落盘。
 //! 便于事后追溯谁在什么时间做了什么操作。
 //! A14: 新增 list(filter) 查询接口，支持子串/时间范围过滤 + 条数上限。
 
@@ -51,7 +51,7 @@ fn record_write_failure(counter: &AtomicU64, context: &str, reason: impl std::fm
 pub struct AuditEntry {
     /// 时间戳（毫秒 epoch）
     pub ts: i64,
-    /// 操作类型，如 "config.update" / "ota.rollback"
+    /// 操作类型，如 "config.update" / "device.command"
     pub action: String,
     /// 操作对象，如 "gateway" / "device:dev_1"
     pub target: String,
@@ -393,7 +393,7 @@ mod tests {
             log.log("config.update", &format!("bulk-{}", i), "d", "test");
         }
         // 哨兵：排在队列末尾，写线程必须先清空积压才会写它
-        log.log("ota.rollback", "sentinel", "d", "test");
+        log.log("config.rollback", "sentinel", "d", "test");
 
         // 写完立即查询，不等待
         let entries = log

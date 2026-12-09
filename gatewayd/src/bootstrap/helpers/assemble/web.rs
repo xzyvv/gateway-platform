@@ -73,8 +73,12 @@ pub(crate) fn prepare_web_config(config: &GatewayConfig) -> Result<WebConfig> {
         // Bug 172: 默认收敛——不再默认监听所有网卡（旧值为 0.0.0.0:8080），改为回环地址，
         // 避免出厂即把控制接口暴露给整段车间网。需要「插网线直连调试」的现场，
         // 请在 config.json 显式设置 web.listen_addr = "0.0.0.0:8080" 并配合 web.password_hash。
-        warn!("web config missing: using safe defaults: listen=127.0.0.1:8080 (loopback only), generated api_token (set web.api_token in config.json to override)");
-        eprintln!("[bootstrap] generated api_token={} (shown once, save it now)", token);
+        // 不打印 token 明文：stderr 会进 systemd journal / 容器日志 / 串口控制台并长期
+        // 留存，任何能读日志的人即可拿到管理员 token（配合默认 `allow_default_token`
+        // + 空 `password_hash` 等于直接拿到控制面）。token 改由登录接口返回：
+        // `POST /api/auth/login` 用默认凭据 admin/admin（或 config.json 里已配置的账号）
+        // 换取，与常规使用路径一致。
+        warn!("web config missing: using safe defaults: listen=127.0.0.1:8080 (loopback only), generated api_token (set web.api_token in config.json to override; otherwise obtain it via POST /api/auth/login)");
         WebConfig {
             api_token: token,
             username: "admin".to_string(),
@@ -83,8 +87,6 @@ pub(crate) fn prepare_web_config(config: &GatewayConfig) -> Result<WebConfig> {
             allow_anon_read: false,
             realtime_buffer: 1024,
             realtime_max_subscribers: gateway_core::config::default_realtime_max_subscribers(),
-            ota_signing_key: None,
-            ota_public_keys: None,
             rate_limit_per_sec: None,
             cors_origins: None,
             allow_default_token: true,
@@ -97,11 +99,8 @@ pub(crate) fn prepare_web_config(config: &GatewayConfig) -> Result<WebConfig> {
     });
     if web_cfg.api_token.is_empty() {
         let token = generate_default_web_token();
-        warn!("web.api_token is empty, auto-generated token (set web.api_token in config.json to override)");
-        eprintln!(
-            "[bootstrap] generated api_token={} (shown once, save it now)",
-            token
-        );
+        // 同上：不打印 token 明文，避免管理员凭证随日志外泄。
+        warn!("web.api_token is empty, auto-generated token (set web.api_token in config.json to override; otherwise obtain it via POST /api/auth/login)");
         web_cfg.api_token = token;
     }
 

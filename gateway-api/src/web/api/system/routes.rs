@@ -1,4 +1,4 @@
-//! 系统级路由组（版本 / 状态 / 配置管理 / OTA / NTP / 指标 / 证书 / 看门狗 / webhook）
+//! 系统级路由组（版本 / 状态 / 配置管理 / NTP / 指标 / 证书 / 看门狗 / webhook）
 //!
 //! 鉴权策略：
 //! - read_routes：`allow_anon_read=false` 时要求 token（require_auth_if_anon_disabled）
@@ -22,7 +22,6 @@
 use std::sync::Arc;
 
 use axum::{
-    extract::DefaultBodyLimit,
     middleware::from_fn_with_state,
     routing::{delete, get, post},
     Router,
@@ -31,14 +30,10 @@ use axum::{
 use crate::web::api::{
     cellular_status, disk_health_history, get_health_report, get_metrics, get_status, get_version,
     list_certificates, list_dead_letters, list_heal_events, list_services, north_status,
-    ntp_status, ntp_sync, ota_rollback, ota_status, ota_upload, passthrough_sessions,
-    purge_dead_letters, renew_certificate, replay_dead_letter, restart_service, test_webhook,
-    upload_certificate,
+    ntp_status, ntp_sync, passthrough_sessions, purge_dead_letters, renew_certificate,
+    replay_dead_letter, restart_service, test_webhook, upload_certificate,
 };
 use crate::web::types::{require_auth, require_auth_if_anon_disabled, AppState};
-
-/// OTA 固件上传体上限（64MB，与前端 `Ota.vue` 的选择校验保持一致）
-pub(crate) const OTA_UPLOAD_LIMIT_BYTES: usize = 64 * 1024 * 1024;
 
 /// 构建系统级路由组（read_routes + write_routes）
 ///
@@ -52,7 +47,6 @@ pub fn system_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/version", get(get_version))
         .route("/api/status", get(get_status))
         .route("/api/health/report", get(get_health_report))
-        .route("/api/ota/status", get(ota_status))
         .route("/api/ntp/status", get(ntp_status))
         .route("/api/metrics", get(get_metrics))
         .route("/api/cellular/status", get(cellular_status))
@@ -70,14 +64,6 @@ pub fn system_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 
     // 写入路由（POST/PUT/DELETE）：始终要求鉴权
     let write_routes = Router::new()
-        // OTA 固件整包上传：axum 对 `Bytes` 等缓冲型提取器默认只放行 2MB，
-        // 真实固件（kernel + rootfs + app）远超该值，会在 handler 之外直接 413。
-        // 只对本路由放开到与前端一致的上限（Ota.vue 的 64MB 校验），不要做成全局。
-        .route(
-            "/api/ota/upload",
-            post(ota_upload).layer(DefaultBodyLimit::max(OTA_UPLOAD_LIMIT_BYTES)),
-        )
-        .route("/api/ota/rollback", post(ota_rollback))
         .route("/api/ntp/sync", post(ntp_sync))
         .route(
             "/api/watchdog/services/:name/restart",

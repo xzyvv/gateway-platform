@@ -43,7 +43,7 @@ impl ReloadScope {
 /// Web 配置中「改了必须重启」的字段判定。
 ///
 /// `api_token` / `username` / `password_hash` / `allow_anon_read` / `allow_default_token` /
-/// `ota_signing_key` / `users` / `realtime_max_subscribers` 由鉴权中间件与各 handler 从
+/// `users` / `realtime_max_subscribers` 由鉴权中间件与各 handler 从
 /// `state.config` 动态读取，可即时生效；
 /// 其余字段在启动期被固化：监听 socket、CORS 中间件、限流器、实时广播缓冲容量。
 fn web_needs_restart(old: Option<&WebConfig>, new: Option<&WebConfig>) -> bool {

@@ -1,6 +1,6 @@
 //! Web 层 trait 注入接口（M2-15）
 //!
-//! 将 AppState 中的关键字段（scheduler/queue/gateway/ota）抽象为 trait 对象，
+//! 将 AppState 中的关键字段（scheduler/queue/gateway）抽象为 trait 对象，
 //! 便于在集成测试中注入 mock 实例，避免依赖真实硬件/SQLite/串口。
 //!
 //! 设计原则（A-2 风格，与 gateway_core::south::protocol::Collector 保持一致）：
@@ -22,7 +22,6 @@ use gateway_core::engine::error::GatewayResult;
 use gateway_core::engine::metrics::Metrics;
 use gateway_core::engine::write::{PointWriteResult, WriteContext, WriteMode, WriteRequest};
 use gateway_core::north::mqtt::MqttClient;
-use gateway_core::platform::ota::OtaManager;
 use gateway_core::queue::DataQueue;
 use gateway_core::runtime::GatewayRuntime;
 use gateway_core::south::protocol::Collector;
@@ -61,7 +60,7 @@ pub trait SchedulerTrait: Send + Sync {
     /// E1：暂停某总线的采集（调试独占前让路）。
     ///
     /// 接收者用 `self: Arc<Self>`：暂停/恢复内部要调 `reload_points_incremental`，
-    /// 后者需要 `Arc<Self>` 才能 spawn 采集任务（与 OtaTrait 同一写法，保持对象安全）。
+    /// 后者需要 `Arc<Self>` 才能 spawn 采集任务（保持对象安全）。
     /// 默认实现返回「不支持」：mock 调度器无需关心该能力，只有真实 `Scheduler` 才覆盖。
     fn pause_bus(
         self: Arc<Self>,
@@ -177,7 +176,7 @@ pub trait GatewayRuntimeTrait: Send + Sync {
         old: &'a GatewayConfig,
         new: &'a GatewayConfig,
         expanded_points: Vec<PointConfig>,
-        persist: Box<dyn FnOnce() -> Result<(), String> + Send + 'a>,
+        persist: Box<dyn FnOnce() -> Result<(), String> + Send + 'static>,
     ) -> Pin<
         Box<
             dyn Future<Output = Result<Vec<String>, gateway_core::runtime::ConfigApplyError>>
@@ -250,84 +249,6 @@ pub struct VirtualPointStateView {
     pub error: Option<String>,
     /// 最近一次求值时刻（UTC 毫秒）
     pub updated_at_ms: i64,
-}
-
-/// OTA 状态（Web 契约层视图）
-///
-/// 端口实现负责把 core 的 `OtaState` 映射到本枚举，使 `web/api` 不再直接
-/// 依赖 `gateway_core::platform::ota` 的内部状态枚举。`as_str()` 的输出即
-/// HTTP 契约（/api/ota/status 的 state 字段），不随 core 枚举改名而漂移。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OtaStateView {
-    Idle,
-    Uploading,
-    Verifying,
-    Writing,
-    /// 写入完成，等待重启
-    PendingReboot,
-    Failed,
-}
-
-impl OtaStateView {
-    /// 稳定的机器可读标签（小写），供 HTTP 响应使用。
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            OtaStateView::Idle => "idle",
-            OtaStateView::Uploading => "uploading",
-            OtaStateView::Verifying => "verifying",
-            OtaStateView::Writing => "writing",
-            OtaStateView::PendingReboot => "pendingreboot",
-            OtaStateView::Failed => "failed",
-        }
-    }
-}
-
-impl From<gateway_core::platform::ota::OtaState> for OtaStateView {
-    fn from(state: gateway_core::platform::ota::OtaState) -> Self {
-        // 穷尽匹配：core 新增状态时此处编译失败，强制显式补齐 Web 契约。
-        match state {
-            gateway_core::platform::ota::OtaState::Idle => OtaStateView::Idle,
-            gateway_core::platform::ota::OtaState::Uploading => OtaStateView::Uploading,
-            gateway_core::platform::ota::OtaState::Verifying => OtaStateView::Verifying,
-            gateway_core::platform::ota::OtaState::Writing => OtaStateView::Writing,
-            gateway_core::platform::ota::OtaState::PendingReboot => OtaStateView::PendingReboot,
-            gateway_core::platform::ota::OtaState::Failed => OtaStateView::Failed,
-        }
-    }
-}
-
-/// OTA 状态信息（Web 契约层视图，仅含 handler 实际使用的字段）
-#[derive(Debug, Clone)]
-pub struct OtaStatusView {
-    pub state: OtaStateView,
-    pub progress: u8,
-    pub error: Option<String>,
-}
-
-/// OTA trait（仅包含 web handler 实际调用的方法）
-///
-/// 注意：process_firmware / process_delta 使用 self: Arc<Self> receiver，
-/// 这是对象安全的（Rust receiver-variants 特性），支持 Arc<dyn OtaTrait> 调用。
-pub trait OtaTrait: Send + Sync {
-    /// 获取 OTA 当前状态（Web 契约视图，不暴露 core 状态枚举）
-    fn status(&self) -> OtaStatusView;
-    /// 同步预校验整包（DD-40）：只验包头/CRC/签名，不改状态；返回固件版本
-    fn precheck_firmware(&self, data: &[u8]) -> GatewayResult<u32>;
-    /// 同步预校验差分包：只验包头/签名，不改状态；返回目标版本
-    fn precheck_delta(&self, data: &[u8]) -> GatewayResult<u32>;
-    /// 处理完整固件包并执行升级
-    fn process_firmware(
-        self: Arc<Self>,
-        data: Vec<u8>,
-    ) -> Pin<Box<dyn Future<Output = GatewayResult<()>> + Send>>;
-    /// 处理差分升级包
-    fn process_delta(
-        self: Arc<Self>,
-        data: Vec<u8>,
-    ) -> Pin<Box<dyn Future<Output = GatewayResult<()>> + Send>>;
-
-    /// 回滚到上一分区（仅 PendingReboot 状态下可用）
-    fn rollback(&self) -> GatewayResult<()>;
 }
 
 // ===== 为具体类型 impl trait（自动满足 bootstrap 注入） =====
@@ -425,7 +346,7 @@ impl GatewayRuntimeTrait for GatewayRuntime {
         old: &'a GatewayConfig,
         new: &'a GatewayConfig,
         expanded_points: Vec<PointConfig>,
-        persist: Box<dyn FnOnce() -> Result<(), String> + Send + 'a>,
+        persist: Box<dyn FnOnce() -> Result<(), String> + Send + 'static>,
     ) -> Pin<
         Box<
             dyn Future<Output = Result<Vec<String>, gateway_core::runtime::ConfigApplyError>>
@@ -522,42 +443,5 @@ impl GatewayRuntimeTrait for GatewayRuntime {
             )
             .await
         })
-    }
-}
-
-impl OtaTrait for OtaManager {
-    fn status(&self) -> OtaStatusView {
-        let info = OtaManager::status(self);
-        OtaStatusView {
-            state: info.state.into(),
-            progress: info.progress,
-            error: info.error,
-        }
-    }
-
-    fn precheck_firmware(&self, data: &[u8]) -> GatewayResult<u32> {
-        OtaManager::precheck_firmware(self, data)
-    }
-
-    fn precheck_delta(&self, data: &[u8]) -> GatewayResult<u32> {
-        OtaManager::precheck_delta(self, data)
-    }
-
-    fn process_firmware(
-        self: Arc<Self>,
-        data: Vec<u8>,
-    ) -> Pin<Box<dyn Future<Output = GatewayResult<()>> + Send>> {
-        Box::pin(async move { OtaManager::process_firmware(self, data).await })
-    }
-
-    fn process_delta(
-        self: Arc<Self>,
-        data: Vec<u8>,
-    ) -> Pin<Box<dyn Future<Output = GatewayResult<()>> + Send>> {
-        Box::pin(async move { OtaManager::process_delta(self, data).await })
-    }
-
-    fn rollback(&self) -> GatewayResult<()> {
-        OtaManager::rollback(self)
     }
 }

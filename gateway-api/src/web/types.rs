@@ -11,23 +11,18 @@ pub(crate) const WEB_UI_HTML: &str = include_str!("builtin_ui.html");
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
-use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 
-use gateway_core::config::ConfigVersionStore;
 use gateway_core::config::TemplateManager;
 use gateway_core::config::{ConfigLoader, GatewayConfig, WebConfig};
 use gateway_core::engine::Diagnostics;
 use gateway_core::north::server::NorthServer;
 use gateway_core::north::sim_consumer::SimConsumer;
-use gateway_core::platform::GpioController;
 use gateway_core::platform::NtpManager;
 
 // 兼容 re-export：原有 `crate::web::types::ApiError` / `require_auth` 引用无需改动
 pub use super::error::ApiError;
-pub(crate) use super::middleware::{
-    require_admin_or_exec_scope, require_auth, require_auth_if_anon_disabled,
-};
+pub(crate) use super::middleware::{require_auth, require_auth_if_anon_disabled};
 // F-11：调度时序响应体定义在 core 采集层，但 `web/api` handler 层只允许引用
 // 白名单模块（见 `gateway-api/tests/arch_deps.rs`），故在 web 契约层统一透出，
 // handler 不必直引 `gateway_core::south`。
@@ -39,7 +34,7 @@ pub(crate) use gateway_core::south::scheduler::DeviceStatus;
 // `web/api` handler 层允许直引 `gateway_core::engine`，此处统一透出契约类型。
 pub(crate) use gateway_core::engine::bus::{BusConsumerKind, LaggedCounts};
 
-/// 配置相关依赖聚合：动态配置、加载器、reload 锁、版本库、模板、上行测试历史
+/// 配置相关依赖聚合：动态配置、加载器、reload 锁、模板、上行测试历史
 ///
 /// `Clone` 必须**手写**——`ArcSwap<T>` 在其默认 `HybridStrategy` 下不实现
 /// `Clone`（`Clone for ArcSwapAny<T, S>` 要求 `S: LockStorage`，而 `DefaultStrategy`
@@ -49,7 +44,6 @@ pub struct ConfigRefs {
     pub config: ArcSwap<GatewayConfig>,
     pub config_loader: ConfigLoader,
     pub config_reload_lock: Arc<tokio::sync::Mutex<()>>,
-    pub version_store: Arc<ConfigVersionStore>,
     pub templates: Arc<TemplateManager>,
     pub uplink_test_history: Arc<gateway_core::config::UplinkTestHistoryStore>,
     /// U-4：配置代次。每次成功 `store` 新配置后自增。
@@ -67,7 +61,6 @@ impl Clone for ConfigRefs {
             config: arc_swap::ArcSwap::from(self.config.load_full()),
             config_loader: self.config_loader.clone(),
             config_reload_lock: self.config_reload_lock.clone(),
-            version_store: self.version_store.clone(),
             templates: self.templates.clone(),
             uplink_test_history: self.uplink_test_history.clone(),
             generation: self.generation.clone(),
@@ -75,7 +68,7 @@ impl Clone for ConfigRefs {
     }
 }
 
-/// 北向依赖聚合：MQTT/OTA/证书/网关组件管理器
+/// 北向依赖聚合：MQTT/证书/网关组件管理器
 ///
 /// 不持有 MQTT 客户端快照：热重载会替换/移除客户端，快照必然过期。
 /// 需要 MQTT 客户端时一律走 [`NorthRefs::has_north_consumer`] 所依赖的
@@ -85,7 +78,6 @@ impl Clone for ConfigRefs {
 /// 但**不会**复制底层 trait 对象实例，而只是把引用计数 `+1`，与原手写 Clone 行为一致。
 #[derive(Clone)]
 pub struct NorthRefs {
-    pub ota: Arc<dyn crate::web::traits::OtaTrait>,
     pub cert_manager: Arc<gateway_core::crypto::cert::CertManager>,
     pub gateway: Arc<dyn crate::web::traits::GatewayRuntimeTrait>,
     pub north_servers: Vec<Arc<dyn NorthServer>>,
@@ -157,10 +149,9 @@ impl ConfigRefs {
     }
 }
 
-/// 平台基础设施依赖聚合：GPIO/NTP/蜂窝/诊断/指标/磁盘历史/审计/license
+/// 平台基础设施依赖聚合：NTP/蜂窝/诊断/指标/磁盘历史/审计/license
 #[derive(Clone)]
 pub struct PlatformRefs {
-    pub gpio: Arc<Mutex<GpioController>>,
     pub ntp: Arc<NtpManager>,
     pub cellular: Option<Arc<gateway_core::platform::cellular::CellularManager>>,
     pub diagnostics: Arc<Diagnostics>,
@@ -183,8 +174,6 @@ pub struct PlatformRefs {
     /// `web/api` 无需引用 `gateway_core::pipeline`。
     pub quality_rule_installer:
         Arc<dyn gateway_core::engine::quality_rule_port::QualityRuleInstaller>,
-    /// API 密钥（SQLite，仅存哈希与预览；鉴权中间件查表）
-    pub api_keys: Arc<gateway_core::config::ApiKeyStore>,
     /// 计划任务（SQLite；调度执行器轮询到期任务并回写执行结果）
     pub sched_tasks: Arc<gateway_core::config::ScheduledTaskStore>,
     /// ROI-09：写请求幂等键缓存（同一 key 的重复提交返回首次结果）。
@@ -208,7 +197,7 @@ pub struct AppState {
 }
 
 /// `/api/metrics` 的最小依赖面：指标、北向队列/分发器与实时总线。
-/// 避免只读导出接口持有 config、OTA、证书等无关能力。
+/// 避免只读导出接口持有 config、证书等无关能力。
 #[derive(Clone)]
 pub(crate) struct MetricsApiState {
     pub metrics: Arc<gateway_core::engine::metrics::Metrics>,
@@ -289,21 +278,6 @@ pub(crate) struct RunStatus {
     /// 字段名从 `devices` 更名而来：旧名让消费方误以为是设备粒度
     /// （实测 4 行 / `total_devices`=1）。
     pub(crate) point_rows: Vec<DeviceStatus>,
-}
-
-/// IO 控制请求
-#[derive(Deserialize)]
-pub(crate) struct IoControlRequest {
-    pub(crate) action: String,
-}
-
-/// OTA 状态
-#[derive(Serialize, Default, ts_rs::TS)]
-#[ts(export)]
-pub(crate) struct OtaStatus {
-    pub(crate) progress: u8,
-    pub(crate) status: String,
-    pub(crate) error: Option<String>,
 }
 
 /// 内置模拟消费者（SimConsumer）状态快照
@@ -502,7 +476,6 @@ mod status_mapping_tests {
         assert_eq!(err_status(7000), StatusCode::FORBIDDEN);
         // 鉴权：未认证 401，权限不足 403
         assert_eq!(err_status(8000), StatusCode::UNAUTHORIZED);
-        assert_eq!(err_status(8003), StatusCode::FORBIDDEN);
         assert_eq!(err_status(8004), StatusCode::FORBIDDEN);
         assert_eq!(err_status(8005), StatusCode::FORBIDDEN);
         // 限流 / 依赖不可用 / 上游超时
@@ -515,7 +488,7 @@ mod status_mapping_tests {
 
 #[cfg(test)]
 mod export_ts {
-    use gateway_core::config::{ConfigVersion, DeviceConfig, GatewayConfig, PointConfig};
+    use gateway_core::config::{DeviceConfig, GatewayConfig, PointConfig};
     use ts_rs::TS;
 
     #[test]
@@ -525,11 +498,9 @@ mod export_ts {
         GatewayConfig::export_all_to(out).expect("GatewayConfig");
         PointConfig::export_all_to(out).expect("PointConfig");
         DeviceConfig::export_all_to(out).expect("DeviceConfig");
-        ConfigVersion::export_all_to(out).expect("ConfigVersion");
         crate::web::types::VersionInfo::export_all_to(out).expect("VersionInfo");
         crate::web::types::QueueThresholds::export_all_to(out).expect("QueueThresholds");
         crate::web::types::RunStatus::export_all_to(out).expect("RunStatus");
-        crate::web::types::OtaStatus::export_all_to(out).expect("OtaStatus");
         crate::web::types::SimConsumerStatus::export_all_to(out).expect("SimConsumerStatus");
         // D3：死信 DTO（列表响应里嵌 `DeadLetterDto[]`）
         crate::web::traits::DeadLetterDto::export_all_to(out).expect("DeadLetterDto");

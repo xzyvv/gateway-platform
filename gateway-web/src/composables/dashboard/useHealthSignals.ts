@@ -118,7 +118,7 @@ export function buildHealthSignals({
   }
 
   // 只有「状态不 ok 且没有可处置问题」时才补一条状态条目。
-  // 典型场景：storage / ota 组件降级，后端没有对应的 problem，若只看 problems
+  // 典型场景：storage 组件降级，后端没有对应的 problem，若只看 problems
   // 总览会显示一切正常，与健康报告页的「降级」自相矛盾。
   if (report && report.status !== 'ok' && !report.problems.length) {
     const label = overallStatusMeta(report.status).label

@@ -14,8 +14,10 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, Mutex};
+use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
+
+use parking_lot::Mutex;
 
 use crate::config::{BusConfig, ReconnectBackoffConfig};
 use crate::engine::codec::crc::crc16;
@@ -25,7 +27,64 @@ use crate::south::protocol::modbus::transaction::{
 };
 use crate::south::protocol::CollectorError;
 
+use super::serial_task::TxnResponder;
 use super::{BusTransaction, DEFAULT_RETRY_COUNT, DEFAULT_RETRY_DELAY_MS};
+
+/// TCP 总线任务的收尾守卫（ROI-15）。
+///
+/// `BusManager::drop` / `close_task` 会直接 `abort` 本任务，函数末尾的清理代码
+/// **不会执行**：`in_flight` 里的 JoinHandle 随 Vec 一起 drop 变成 detach，
+/// `TransactionPool` 的 reader loop 与 socket 也就**永远不会被关闭**——
+/// 每次 TCP 总线热重载泄漏一条连接与一个 reader task。
+///
+/// 收尾分两条路径，语义不同：
+/// - 正常退出（通道关闭）：调用方已全部取消，直接 abort 在途事务 + 关闭 pool；
+/// - 被 abort（reload 重建总线）：**在途事务必须自然结束**——写帧可能已下发，
+///   abort 会让调用方拿到「结果未知」甚至误判为可安全重试（重复写）。
+///   因此只接管这些 JoinHandle，等它们全部结束后再关闭 pool。
+///
+/// `pool_slot` 用同步锁而非 `tokio::sync::Mutex`：`Drop` 里不能 await，
+/// 临界区只有一次 Arc clone / 赋值，切换成同步锁不影响主循环。
+struct TcpTaskGuard {
+    in_flight: Vec<JoinHandle<()>>,
+    pool_slot: Arc<Mutex<Option<Arc<TransactionPool>>>>,
+    /// 正常退出路径已自行清理；Drop 只在任务被 abort 时兜底。
+    cleaned: bool,
+}
+
+impl Drop for TcpTaskGuard {
+    fn drop(&mut self) {
+        if self.cleaned {
+            return;
+        }
+        let handles = std::mem::take(&mut self.in_flight);
+        let pool_slot = self.pool_slot.clone();
+        match tokio::runtime::Handle::try_current() {
+            // 在途事务跑完 → 再关 pool：既不打断已下发的写，也不泄漏连接。
+            Ok(rt) => {
+                rt.spawn(async move {
+                    for h in handles {
+                        let _ = h.await;
+                    }
+                    let pool = pool_slot.lock().clone();
+                    if let Some(pool) = pool {
+                        pool.shutdown();
+                    }
+                });
+            }
+            // 无 runtime（进程退出等）：只能立即中止，避免泄漏。
+            Err(_) => {
+                for h in handles {
+                    h.abort();
+                }
+                let pool = pool_slot.lock().clone();
+                if let Some(pool) = pool {
+                    pool.shutdown();
+                }
+            }
+        }
+    }
+}
 
 /// 重连退避计数推进：只有确认「上次连接真正完成过一次事务」才清零，否则累加。
 ///
@@ -90,7 +149,11 @@ pub(crate) async fn bus_task_tcp(
     // 主循环负责（重）连接与构造 pool；spawn 的 submit task 在 Disconnected/Io 时
     // 将 pool 置 None，触发主循环下次循环重连。
     let pool_slot: Arc<Mutex<Option<Arc<TransactionPool>>>> = Arc::new(Mutex::new(None));
-    let mut in_flight: Vec<JoinHandle<()>> = Vec::new();
+    let mut guard = TcpTaskGuard {
+        in_flight: Vec::new(),
+        pool_slot: pool_slot.clone(),
+        cleaned: false,
+    };
     // 控制（写）指令的独立并发额度，默认 1：
     // - 写之间串行，保证同一设备的写序一致（并发写会互相覆盖）；
     // - 写事务不必等采集在途事务全部结束才开始下发（写有自己的排队位）。
@@ -133,7 +196,7 @@ pub(crate) async fn bus_task_tcp(
         // P1+S3: 懒连接 / 断线重连（带指数退避）
         // 关键修复：sleep 与 connect 移出 lock 作用域，避免持锁 await 导致主循环
         // 在指数退避期间（最长 30s）卡死，spawn 的 submit task 也无法置 pool=None。
-        let need_reconnect = pool_slot.lock().await.is_none();
+        let need_reconnect = pool_slot.lock().is_none();
         if need_reconnect {
             // r15-SD4：仅当上次连接真正通信过才清零；"连上即断"保留累加值。
             // DD-09：假在线（连上过、零成功事务就掉线）在这里推进一档；
@@ -176,7 +239,7 @@ pub(crate) async fn bus_task_tcp(
                     let _ = s.set_nodelay(true);
                     let pool = TransactionPool::with_stream(max_concurrent, s);
                     // 仅在赋值时短暂持锁
-                    *pool_slot.lock().await = Some(pool);
+                    *pool_slot.lock() = Some(pool);
                     // r15-SD4：此处不再清零——建连成功不等于设备可用。
                     if ever_connected {
                         metrics.inc_bus_reconnect(&name);
@@ -209,7 +272,8 @@ pub(crate) async fn bus_task_tcp(
         }
 
         // 取当前 pool 的 Arc clone（不持锁跨 await）
-        let pool = match pool_slot.lock().await.clone() {
+        let pool_opt = pool_slot.lock().clone();
+        let pool = match pool_opt {
             Some(p) => p,
             None => {
                 // 理论不可达：上面已确保 Some。兜底处理。
@@ -224,6 +288,13 @@ pub(crate) async fn bus_task_tcp(
         let write_sem = write_sem.clone();
         // 取 slave_id 用于构造 RTU 响应帧
         let slave_id = tx.request.first().copied().unwrap_or(0);
+        // 单次尝试超时：与 `serial_task` 同源——优先采用随事务下发的点位级/自适应
+        // 超时（`BusManager` 按帧长/波特率/点位 `timeout_ms` 算好），拿不到才退回
+        // 总线配置值。原实现固定用总线 `timeout`，导致点位级 `timeout_ms` 在
+        // Modbus TCP 上**静默失效**：慢设备恒定 Timeout→NoReply，且调用侧的应答
+        // 预算按放大的 `attempt_timeout` 推导，白等数倍时间后才拿到 NoReply，
+        // 错误还被归因为「设备不应答」，误导现场排查方向。
+        let attempt_timeout = tx.timeout_ms.map(Duration::from_millis).unwrap_or(timeout);
 
         // P1: spawn 并发处理该 tx
         // Bug-R2 防御性分析：spawn_catch_unwind 包裹的 future panic 时会被吸收，
@@ -236,14 +307,27 @@ pub(crate) async fn bus_task_tcp(
         // 自身 timeout 内拿到 `BusClosed`/`Timeout` 错误并向上汇报。
         // 当前三处显式 `response_tx.send()` 仅是为 caller 提供更精确的语义
         // （disconnected / parse_rtu 错误等），不依赖它们也能保证 caller 不挂死。
+        //
+        // ROI-15：写事务改用与串口侧同一套 `TxnResponder`——任务被 abort 且写帧
+        // 已下发时回送 `WriteUncertain`。原实现直接 drop sender，调用方拿到
+        // `BusClosed`，写路径把它等价于「明确失败、可安全重试」→ 重复写。
+        let metrics_txn = metrics.clone();
         let handle = crate::engine::supervision::spawn_catch_unwind("tcp_txn", async move {
+            let is_write = !tx.retry_allowed;
+            let frame_sent = Arc::clone(&tx.frame_sent);
+            let mut responder = TxnResponder {
+                response_tx: Some(tx.response_tx),
+                frame_sent: Arc::clone(&frame_sent),
+                is_write,
+                metrics: metrics_txn,
+            };
             // 控制（写）指令占用独立额度（默认 1）：写之间串行保证写序，
             // 且不与采集抢同一批 pool 槽位。
             let _write_permit = if tx.priority == super::BusPriority::Control {
                 match write_sem.acquire().await {
                     Ok(p) => Some(p),
                     Err(_) => {
-                        let _ = tx.response_tx.send(Err(CollectorError::BusClosed));
+                        responder.respond(Err(CollectorError::BusClosed));
                         return;
                     }
                 }
@@ -251,10 +335,10 @@ pub(crate) async fn bus_task_tcp(
                 None
             };
             // 解析 RTU -> ModbusRequest
-            let req = match parse_rtu_request(&tx.request, timeout) {
+            let req = match parse_rtu_request(&tx.request, attempt_timeout) {
                 Ok(r) => r,
                 Err(e) => {
-                    let _ = tx.response_tx.send(Err(e));
+                    responder.respond(Err(e));
                     return;
                 }
             };
@@ -264,12 +348,17 @@ pub(crate) async fn bus_task_tcp(
             let is_control = tx.priority == super::BusPriority::Control;
             let mut attempt: u32 = 0;
             loop {
+                // 写帧一旦交给 pool 就可能已经写进 socket：提交前置位，
+                // 任务被 abort 时 `TxnResponder::drop` 才能回「结果未知」。
+                if is_write {
+                    frame_sent.store(true, Ordering::SeqCst);
+                }
                 match pool.submit_with_priority(req.clone(), is_control).await {
                     Ok(pdu_resp) => {
                         // r15-SD4：一次真实事务成功才证明连接有效。
                         had_successful_comm.store(true, Ordering::Relaxed);
                         let rtu = build_rtu_response(slave_id, &pdu_resp);
-                        let _ = tx.response_tx.send(Ok(rtu));
+                        responder.respond(Ok(rtu));
                         return;
                     }
                     Err(e) if tcp_should_retry(&e, attempt, retry_count, tx.retry_allowed) => {
@@ -286,37 +375,37 @@ pub(crate) async fn bus_task_tcp(
                         // 此时主循环往往已重连并写入**新** pool；原实现无条件置 None，
                         // 会把刚建好的新连接一并丢弃 → 反复重连（重连风暴）。
                         // 用 Arc::ptr_eq 做连接代次校验，只清理属于本代次的 pool。
-                        let mut slot = pool_slot_clone.lock().await;
+                        let mut slot = pool_slot_clone.lock();
                         if slot.as_ref().is_some_and(|p| Arc::ptr_eq(p, &pool)) {
                             *slot = None;
                         }
                         drop(slot);
-                        let _ = tx
-                            .response_tx
-                            .send(Err(CollectorError::IoError("disconnected".into())));
+                        responder.respond(Err(CollectorError::IoError("disconnected".into())));
                         return;
                     }
                     Err(e) => {
-                        let _ = tx.response_tx.send(Err(map_txn_err(e)));
+                        responder.respond(Err(map_txn_err(e)));
                         return;
                     }
                 }
             }
         });
-        in_flight.push(handle);
+        guard.in_flight.push(handle);
 
         // 清理已完成的 in_flight handles（避免 Vec 无限增长）
-        in_flight.retain(|h| !h.is_finished());
+        guard.in_flight.retain(|h| !h.is_finished());
     }
 
-    // shutdown：abort 所有 in-flight，关闭 pool 的 reader
-    for h in in_flight.drain(..) {
+    // 正常退出（通道关闭）：调用方已全部取消，直接 abort 在途事务并关闭 pool，
+    // 与修复前行为一致；置 cleaned 让 Drop 不再重复兜底。
+    for h in guard.in_flight.drain(..) {
         h.abort();
     }
-    let guard = pool_slot.lock().await;
-    if let Some(pool) = guard.as_ref() {
+    let pool = pool_slot.lock().clone();
+    if let Some(pool) = pool {
         pool.shutdown();
     }
+    guard.cleaned = true;
     tracing::info!("modbus tcp task {} ended", name);
 }
 

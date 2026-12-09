@@ -1,7 +1,7 @@
 //! 业务库存储维护与占用采样
 //!
-//! 配置域共享库（`config_versions.db`）承载 `config_versions` / `api_access_logs`
-//! / `disk_history` / `uplink_test_history` 四张表，它们都有行数 retention，但
+//! 配置域共享库（`config_versions.db`）承载 `api_access_logs`
+//! / `disk_history` / `uplink_test_history` 三张表，它们都有行数 retention，但
 //! SQLite 默认（`auto_vacuum=NONE`）不会把 `DELETE` 释放的页还给文件系统 →
 //! 行数受控、**文件却只增不减**。队列主库（`data_queue.db`）走同一套逻辑，
 //! 公共实现收口在 [`crate::shared::sqlite_maintenance`]；这里只管配置库这条链：

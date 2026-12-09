@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 
 /// Web 服务配置（§11.4 API 鉴权）
 ///
-/// 工业现场不能无鉴权暴露控制接口（IO 控制/配置热重载/OTA/模板覆盖），
+/// 工业现场不能无鉴权暴露控制接口（IO 控制/配置热重载/模板覆盖），
 /// 必须在配置中显式设置 api_token 才允许启动 Web 服务。
 #[derive(Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
 #[ts(export)]
@@ -46,21 +46,6 @@ pub struct WebConfig {
     /// 运行期从 `state.config` 动态读取：改配置后对新连接立即生效，无需重启。
     #[serde(default = "default_realtime_max_subscribers")]
     pub realtime_max_subscribers: usize,
-
-    /// OTA 旧格式签名密钥（HMAC-SHA256，base64 编码）
-    ///
-    /// 仅为兼容已签发的旧固件包保留；新包请使用 Ed25519（见 `ota_public_keys`）。
-    /// 无签名的固件一律拒绝，与是否配置本字段无关（fail-closed）。
-    #[serde(default)]
-    pub ota_signing_key: Option<String>,
-
-    /// OTA 固件验签公钥（Ed25519，64 位 hex，可多把实现换钥过渡，上限 8 把）
-    ///
-    /// 与编译内置公钥合并；两者都为空时拒绝一切固件升级（fail-closed）。
-    /// 公钥非机密，落盘不加密；但能改 `config.json` 的人即可更换固件信任根，
-    /// 现场应保证配置目录权限。
-    #[serde(default)]
-    pub ota_public_keys: Option<Vec<String>>,
 
     /// API 速率限制：每秒最大请求数，None=不限
     #[serde(default)]
@@ -110,7 +95,7 @@ pub struct WebConfig {
     pub demo_replay_sessions: bool,
 }
 
-/// `api_token` / `password_hash` / `ota_signing_key` 不得随 `{:?}` 进入日志。
+/// `api_token` / `password_hash` 不得随 `{:?}` 进入日志。
 impl std::fmt::Debug for WebConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         crate::config::fmt_redacted_debug(self, f)
@@ -203,11 +188,11 @@ impl WebConfig {
 ///
 /// 语义（V1 诚实说明）：角色只是**登记信息 + 界面分组**，后端不做任何按角色的授权判定。
 /// 登录始终校验 [`WebConfig::username`] / [`WebConfig::password_hash`]，通过后签发同一个
-/// 主 api_token；真正的权限边界是「主 token（管理员等价）vs API 密钥 scope」，
+/// 主 api_token；真正的权限边界是「主 token（管理员等价）vs 匿名只读」，
 /// 由 gateway-api 的 `web/middleware.rs` 强制执行。
 ///
 /// 前端不再假定「当前用户恒为 admin」，而是按 `GET /api/auth/whoami` 返回的
-/// `credential` / `scopes` 推导界面权限。
+/// `credential` 推导界面权限。
 #[derive(
     Debug,
     Default,

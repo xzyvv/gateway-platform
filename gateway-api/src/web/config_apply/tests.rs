@@ -13,7 +13,6 @@ fn sample_config() -> GatewayConfig {
     let web = WebConfig {
         api_token: "real-web-token".to_string(),
         password_hash: "real-password-hash".to_string(),
-        ota_signing_key: Some("real-ota-signing-key".to_string()),
         ..Default::default()
     };
     cfg.web = Some(web);
@@ -194,7 +193,6 @@ fn sensitive_field_paths_are_single_source_snapshot() {
     let expected: &[&str] = &[
         "/web/api_token",
         "/web/password_hash",
-        "/web/ota_signing_key",
         "/mqtt/username",
         "/mqtt/password",
         "/cellular/username",
@@ -204,8 +202,8 @@ fn sensitive_field_paths_are_single_source_snapshot() {
     assert_eq!(sensitive_field_paths(), expected);
 }
 
-/// 工程文件导出使用 `/northbound` 前缀脱敏北向通道；`buses` 位于根层级，
-/// 必须同时被覆盖，否则默认导出会带出 OPC UA 明文凭据。
+/// `redact_secrets_at` 的 `/northbound` 前缀分支必须同时覆盖根层级 `buses`，
+/// 否则带该前缀的导出仍会带出 OPC UA 明文凭据。
 #[test]
 fn project_prefix_redaction_covers_root_buses() {
     let old = sample_config();
@@ -220,7 +218,7 @@ fn project_prefix_redaction_covers_root_buses() {
             "工程导出（/northbound 前缀）未脱敏 buses[].opcua.{key}"
         );
     }
-    // 完整配置 JSON 中 opcua 位于根层级；工程文件里才挂在 `/northbound` 下。
+    // 完整配置 JSON 中 opcua 位于根层级；带前缀布局里才挂在 `/northbound` 下。
     assert_eq!(
         value
             .pointer("/opcua/users/0/password")
@@ -228,7 +226,7 @@ fn project_prefix_redaction_covers_root_buses() {
         Some(REDACTED_SECRET),
         "完整配置未脱敏 opcua.users[].password"
     );
-    // 工程文件布局：opcua 挂在 `/northbound` 下，同样必须脱敏。
+    // 带前缀布局：opcua 挂在 `/northbound` 下，同样必须脱敏。
     let mut project = serde_json::json!({
         "northbound": {
             "opcua": {
@@ -242,7 +240,7 @@ fn project_prefix_redaction_covers_root_buses() {
             .pointer("/northbound/opcua/users/0/password")
             .and_then(|v| v.as_str()),
         Some(REDACTED_SECRET),
-        "工程文件未脱敏 northbound.opcua.users[].password"
+        "带 /northbound 前缀的载荷未脱敏 northbound.opcua.users[].password"
     );
 }
 
@@ -504,18 +502,13 @@ fn non_secret_changes_do_not_trigger_primary_token_gate() {
     assert!(!system_secrets_changed(&old, &new));
 }
 
-/// 三个整份配置入口必须全部接入门禁（文本契约，防止新增入口漏接）。
+/// 整份配置入口必须接入门禁（文本契约，防止新增入口漏接）。
 #[test]
 fn all_whole_config_entrypoints_call_primary_token_gate() {
-    let import_src = include_str!("../api/config/handlers/config.rs");
-    assert!(
-        import_src.contains("ensure_system_secrets_allowed"),
-        "PUT /api/config/import 必须校验主 token"
-    );
     let system_src = include_str!("../api/system/handlers/config.rs");
     let gate_count = system_src.matches("ensure_system_secrets_allowed").count();
     assert!(
-        gate_count >= 2,
-        "POST /api/config 与版本回滚必须都校验主 token（实际 {gate_count} 处）"
+        gate_count >= 1,
+        "POST /api/config 必须校验主 token（实际 {gate_count} 处）"
     );
 }

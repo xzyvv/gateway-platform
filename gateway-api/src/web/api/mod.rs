@@ -18,10 +18,10 @@
 //! |---|---|---|
 //! | `/api/devices*` | `devices` | `devices`(IO/拓扑/质量)、`device_ops`(健康/影子/资产/分组)、`config`(设备 CRUD) |
 //! | `/api/points*`、`/api/point-tools*`、`/api/point-trash*` | `points` | `points`(即时读写)、`points_ops`(虚拟/偏移/克隆/替换)、`config`(点位 CRUD/回收站) |
-//! | `/api/config*` | `config` | `config`(导入/重载/校验/版本)、`system`(整份读写的 handler) |
+//! | `/api/config*` | `config` | `config`(重载/校验/备份/版本)、`system`(整份读写的 handler) |
 //! | `/api/diagnostics*` | `diagnostics` | `diagnostics`、`realtime`(日志流/exec) |
-//! | `/api/io/*`、`/api/templates` | `devices` | `devices` |
-//! | `/api/project/*`、`/api/buses/*` | `config` | `config` |
+//! | `/api/templates` | `devices` | `devices` |
+//! | `/api/buses/*` | `config` | `config` |
 //! | 其余单前缀 | 同名子域 | 同子域 |
 //!
 //! 新增端点：挂到**该前缀**的注册点（不是实现所在子域），并在该 `routes.rs` 顶部

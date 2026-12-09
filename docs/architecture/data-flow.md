@@ -90,8 +90,7 @@ Web「按设备统计通信质量 / 最后成功采集」），而不是退化�
 - 运行参数（`batch_size` / `interval_ms` / `log_every`）**运行中不可改**：
   `update_params` 返回错误（`config error: sim consumer 正在运行：…`），
   需先 `stop` 再改再 `start`。
-- 读接口匿名可读（跟随 `web.allow_anon_read`），写接口需 token；API 密钥需持
-  `config:write`（与 `uplink` 同域）。
+- 读接口匿名可读（跟随 `web.allow_anon_read`），写接口需主 token。
 
 #### 7.2.2 指标
 

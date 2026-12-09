@@ -63,9 +63,7 @@ export function sessionBarVisibility(route: RouteLocationNormalized): SessionVis
   }
 
   if (name === 'ProtocolConsoleHub') {
-    // 报文捕获的 bus/device 是结果过滤器，保留页内 FilterToolbar，不显示全局条；
-    // 调试向导自带目标选择（含从站等上下文），避免双总线选择。
-    if (tab === 'debug-wizard') return HIDDEN
+    // 报文捕获的 bus/device 是结果过滤器，保留页内 FilterToolbar，不显示全局条。
     // 报文三段合并为 `packet` 页签后按分段判：捕获段是结果过滤器（隐藏），
     // 编辑 / 单步按总线动作（显示总线）。旧 ?tab=packet-* 深链在 HubShell 转写前也按分段处理。
     if (tab === 'packet' || tab === 'packet-capture' || tab === 'packet-editor' || tab === 'step-debug') {

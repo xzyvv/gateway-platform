@@ -4,7 +4,7 @@
 //! （`id` / `point_id` 等价）。
 //!
 //! 须验证：
-//! - 鉴权与既有写路由一致：无 token → 401，只读 scope 的 API 密钥 → 403；
+//! - 鉴权与既有写路由一致：无 token → 401，错误 token → 401；
 //! - 1 条走**单写**业务：成功返回统一摘要；点位不存在 → 404（而非逐项失败）、
 //!   写失败 → 业务码 5101（与 `/:id/write`、`/devices/control/send` 一致）；
 //! - ≥2 条走**批写**业务：按 bus 分组 write_multi，失败项独立返回、不影响其它条；
@@ -116,25 +116,19 @@ async fn unified_write_without_token_returns_401() {
     assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 }
 
-/// 只读 scope 的 API 密钥调用写路由 → 403（不得绕过域写权限）
+/// 错误 token 调用写路由 → 401（只有主 token 能写）
 #[tokio::test]
-async fn unified_write_with_readonly_api_key_returns_403() {
-    let state = mock_app_state();
-    let (_, key) = state
-        .platform
-        .api_keys
-        .create("readonly", &["points:read".to_string()], None)
-        .expect("create api key");
-    let app = build_router(state);
+async fn unified_write_with_invalid_token_returns_401() {
+    let app = build_router(mock_app_state());
     let req = Request::builder()
         .method("POST")
         .uri("/api/point-tools/write")
         .header("content-type", "application/json")
-        .header("x-api-token", key)
+        .header("x-api-token", "not-the-main-token")
         .body(Body::from(r#"{"writes":[{"id":"p1","value":1.0}]}"#))
         .unwrap();
     let res = app.oneshot(req).await.unwrap();
-    assert_eq!(res.status(), StatusCode::FORBIDDEN);
+    assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
 }
 
 /// 空 writes → 400

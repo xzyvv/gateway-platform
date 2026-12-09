@@ -264,7 +264,6 @@ WebConfig.api_token = string
 WebConfig.cors_origins = array|null
 WebConfig.demo_replay_sessions = boolean
 WebConfig.listen_addr = string
-WebConfig.ota_signing_key = null|string
 WebConfig.password_hash = string
 WebConfig.rate_limit_per_sec = integer|null
 WebConfig.realtime_buffer = integer

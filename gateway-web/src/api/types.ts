@@ -9,8 +9,6 @@ export type {
   DeviceConfig,
   RunStatus,
   VersionInfo,
-  OtaStatus,
-  ConfigVersion,
   AggFn,
   AggregationConfig,
   GatewayConfig,

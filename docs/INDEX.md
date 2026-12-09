@@ -43,8 +43,8 @@ Gateway Platform 仓库所有文档的统一入口。按主题分类，便于快
 | 文档 | 说明 |
 |---|---|
 | [`docs/api-surface.md`](api-surface.md) | **全量端点清单**（REST + WebSocket，含鉴权层级与 handler）：由 `scripts/gen_api_surface.py` 从 `gateway-api/src/web/**/routes.rs` 生成，CI `--check` 校验，禁止手改 |
-| [`docs/api-access.md`](api-access.md) | 访问控制域（`/api/access/*`）REST 契约：限流规则 / API 密钥 / 计划任务 / 访问日志 / 统计 |
-| [`docs/api-devices.md`](api-devices.md) | 设备运维域（`/api/devices/*`、`/api/device-groups/*`、`/api/io/*`）REST 契约：通信质量 / 退避 / 健康分 / 影子 / 拓扑 / 资产 / 控制 / 分组，含已知偏差清单（原 `/api/discover` 已下线，等价能力见协议工具域 `POST /api/protocol-tools/slave-scan`） |
+| [`docs/api-access.md`](api-access.md) | 访问控制域（`/api/access/*`）REST 契约：限流规则 / 计划任务 / 访问日志 / 统计 |
+| [`docs/api-devices.md`](api-devices.md) | 设备运维域（`/api/devices/*`、`/api/device-groups/*`）REST 契约：通信质量 / 退避 / 健康分 / 影子 / 拓扑 / 资产 / 控制 / 分组，含已知偏差清单（原 `/api/discover` 已下线，等价能力见协议工具域 `POST /api/protocol-tools/slave-scan`） |
 | [`docs/api-protocol-tools.md`](api-protocol-tools.md) | 协议工具域（`/api/protocol-tools/*`、`/api/protocols/*`）REST 契约：发帧 / 抓包 / 回放 / 探测 / 扫描 / 从站模拟 / 转换规则；**§3 明确 4 处进程内临时态及留证据方式** |
 
 ## 现场运维
@@ -52,16 +52,16 @@ Gateway Platform 仓库所有文档的统一入口。按主题分类，便于快
 | 文档 | 说明 |
 |---|---|
 | [`docs/点位配置与换算.md`](点位配置与换算.md) | **点位换算与协议配置参考**：读/写换算管线（scale/offset/formula + CT/PT 变比）、变比单位门控表、各协议地址与 data_type 语义、字节序、读写对称性矩阵、模板换算字段、常见误配速查 |
-| [`docs/硬件规格书.md`](硬件规格书.md) | **硬件选型建议书**：选型硬约束（musl 静态链接 / OTA A/B / 看门狗 / gpiochip0 / 串口 / RTC）、算力与内存从压测反推、**RAM/存储各档位的价值与升级判据**、3 套**固化**推荐配置（RK3568 / T527 / i.MX93，x86 已排除）的性能·型号·价格·功能·**逐件购买链接**、底板电气规格、到货验收清单、待验证项 |
-| [`docs/装机前准备清单.md`](装机前准备清单.md) | **面向现场工程师**的装机前准备清单：软件产物 / 系统前置 / 硬件接法（串口驱动、稳定名、DeviceAllow、OTA 分区）/ 完整配置 / fail-closed 安全顺序 / 许可证前置，附「看着正常其实没生效」速查表 |
+| [`docs/硬件规格书.md`](硬件规格书.md) | **硬件选型建议书**：选型硬约束（musl 静态链接 / 看门狗 / gpiochip0 / 串口 / RTC）、算力与内存从压测反推、**RAM/存储各档位的价值与升级判据**、3 套**固化**推荐配置（RK3568 / T527 / i.MX93，x86 已排除）的性能·型号·价格·功能·**逐件购买链接**、底板电气规格、到货验收清单、待验证项 |
+| [`docs/装机前准备清单.md`](装机前准备清单.md) | **面向现场工程师**的装机前准备清单：软件产物 / 系统前置 / 硬件接法（串口驱动、稳定名、DeviceAllow）/ 完整配置 / fail-closed 安全顺序 / 许可证前置，附「看着正常其实没生效」速查表 |
 | [`docs/真机验收前准备清单.md`](真机验收前准备清单.md) | **真机验收前的准备与判定单**：G 硬件接线 / H 故障注入能力 / I 判定与留档 / J 人员窗口 / K 出发前门禁五组，附 16 项验收「准备物 → 判据」对照、现场执行顺序、首跑归档步骤与「准备不足导致的表观失败」速查 |
-| [`docs/真机验收checklist.md`](真机验收checklist.md) | **现场逐项打勾的执行单**：装机配置 → 硬件通路 → 重启自启与启动基线 → 物理断电续传 → OTA → 断网死信 → 其余判定项，A–H 八阶段、每项「通过/未验/失败」三态勾选与备注栏，末尾汇总签字栏与保密红线（签字件/诊断包不入 public 仓库） |
+| [`docs/真机验收checklist.md`](真机验收checklist.md) | **现场逐项打勾的执行单**：装机配置 → 硬件通路 → 重启自启与启动基线 → 物理断电续传 → 断网死信 → 其余判定项，A–H 八阶段、每项「通过/未验/失败」三态勾选与备注栏，末尾汇总签字栏与保密红线（签字件/诊断包不入 public 仓库） |
 | [`docs/容量规划.md`](容量规划.md) | **点位规模 → 磁盘占用换算参考表**：点位 × 采集周期 → 每天行数 → `queue.max_rows` 建议值 → eMMC/SD 卡选型；含原始队列/聚合表/备份/WAL/journald 五项占用总账、磁盘水位四档、现场自查命令与常见误配 |
 | [`docs/config-reload-matrix.md`](config-reload-matrix.md) | **配置生效矩阵**：每个配置分节保存后是热更、需重启还是纯元数据；含持久化/落盘失败语义与「新增分节必须做的 4 步」 |
 | [`docs/license-签发流程.md`](license-签发流程.md) | **许可证签发的顺序依赖**：公钥落地 → 装机取码 → 签发 → 校时 → 导入 → 配点，共 8 条「必须先于否则」依赖，逐条给出代码依据与现场可见现象 |
 | [`docs/故障处置卡.md`](故障处置卡.md) | 现场 6 类常见故障（证书过期 / License 到期 / NTP 失步 / 看门狗触发 / 网络切换 / 南向长时无响应）的判定入口、处置步骤与数据完整性核对口径 |
 | [`deploy/monitoring/prometheus-alerts.yaml`](../deploy/monitoring/prometheus-alerts.yaml) | **数据丢弃 / 静默降级告警规则**（Prometheus，6 条）：outbox 降级内存 / 队列淘汰 / 死信增长 / 持久化丢弃 / 进程失联；**抓取鉴权与部署步骤见 [deployment.md §8.9](architecture/deployment.md#89-监控抓取与告警)**（默认 `allow_anon_read=false`，必须配 Bearer token） |
-| [`docs/linux-branch-review.md`](linux-branch-review.md) | **Linux 专属分支审查报告**（部署前风险排除）：14 处 `cfg(target_os="linux")` 代码块清单、已修 **19 项** P0/P1 缺陷（两轮：看门狗 / OTA 变砖 / GPIO EBUSY / failover 静默断网 / 密钥权限竞态 / 优雅停机误复位 / A/B 回滚失效 / 并发写分区交错 / 北向静默无数据 / 心跳僵死检测失效 / 许可证指纹漂移）、跨平台纯函数化验证手段、长周期 soak 回归验证（3h 基线 + 2h post-fix，判定两次均通过）、真机验收清单 |
+| [`docs/linux-branch-review.md`](linux-branch-review.md) | **Linux 专属分支审查报告**（部署前风险排除）：14 处 `cfg(target_os="linux")` 代码块清单、已修 **19 项** P0/P1 缺陷（两轮：看门狗 / GPIO EBUSY / failover 静默断网 / 密钥权限竞态 / 优雅停机误复位 / 北向静默无数据 / 心跳僵死检测失效 / 许可证指纹漂移；其中涉及固件分区的条目已随该能力删除失效，见文首说明）、跨平台纯函数化验证手段、长周期 soak 回归验证（3h 基线 + 2h post-fix，判定两次均通过）、真机验收清单 |
 
 ## 性能基线报告
 

@@ -136,7 +136,7 @@ pub fn decrypt(input: &str) -> Option<String> {
 /// 下游模块拿到后会用字面串当凭据使用，导致"启动看似正常但链路失败"且无任何告警。
 ///
 /// 覆盖字段（须与 [`encrypt_config_secrets`] 完全一致，保证加解密往返）：
-/// - web.api_token / web.password_hash / web.ota_signing_key
+/// - web.api_token / web.password_hash
 /// - mqtt.username / mqtt.password
 /// - cellular.username / cellular.password / cellular.pin
 /// - buses[].opcua.username / buses[].opcua.password（P0-3，按数组下标逐项处理）
@@ -145,9 +145,6 @@ pub fn decrypt_config_secrets(config: &mut GatewayConfig) -> Result<(), String> 
     if let Some(web) = config.web.as_mut() {
         decrypt_field(&mut web.api_token, "web.api_token")?;
         decrypt_field(&mut web.password_hash, "web.password_hash")?;
-        if let Some(key) = web.ota_signing_key.as_mut() {
-            decrypt_field(key, "web.ota_signing_key")?;
-        }
     }
     if let Some(u) = config.mqtt.username.as_mut() {
         decrypt_field(u, "mqtt.username")?;
@@ -187,9 +184,9 @@ pub fn decrypt_config_secrets(config: &mut GatewayConfig) -> Result<(), String> 
 
 /// 扫描配置中的敏感字段，落盘前就地加密为 `enc:<base64>`。
 ///
-/// Bug C5: `ConfigLoader::save` / `ConfigVersionStore::save_version` 直接序列化内存中的
+/// Bug C5: `ConfigLoader::save` 直接序列化内存中的
 /// 配置，而内存中的配置已被 `load()` / `reload()` 解密为**明文**。于是任何一次在线编辑
-/// （web 改配置、版本快照）都会把 api_token / password 以明文写回磁盘，
+/// （web 改配置）都会把 api_token / password 以明文写回磁盘，
 /// `enc:` 保护在第一次保存后即失效。落盘前统一重新加密。
 ///
 /// 幂等：已是 `enc:` 的字段跳过，空串跳过，可安全重复调用。
@@ -198,9 +195,6 @@ pub fn encrypt_config_secrets(config: &mut GatewayConfig) -> Result<(), String> 
     if let Some(web) = config.web.as_mut() {
         encrypt_field(&mut web.api_token, "web.api_token")?;
         encrypt_field(&mut web.password_hash, "web.password_hash")?;
-        if let Some(key) = web.ota_signing_key.as_mut() {
-            encrypt_field(key, "web.ota_signing_key")?;
-        }
     }
     if let Some(u) = config.mqtt.username.as_mut() {
         encrypt_field(u, "mqtt.username")?;

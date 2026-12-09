@@ -18,12 +18,6 @@ use gateway_core::engine::metrics::SinkId;
 pub(crate) mod handlers;
 mod routes;
 
-/// 两个版本之间的字段级差异对比查询参数
-#[derive(serde::Deserialize)]
-pub(crate) struct CompareParams {
-    pub compare_to: i64,
-}
-
 /// 北向状态构建的输入参数（替代 13 个位置参数，提升可读性）
 ///
 /// N-7：`*_connected` / `*_last_error` 一律来自 connector 的 `health()`，

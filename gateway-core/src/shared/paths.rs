@@ -115,12 +115,6 @@ impl_path_resolver!(
     "./config_versions.db"
 );
 impl_path_resolver!(
-    default_ota_staging,
-    "GATEWAY_OTA_STAGING",
-    "/var/lib/gateway/ota",
-    "./ota"
-);
-impl_path_resolver!(
     default_diag_log,
     "GATEWAY_DIAG_LOG",
     "/var/log/gateway/gateway.log",

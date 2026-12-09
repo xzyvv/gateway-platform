@@ -205,7 +205,7 @@ const props = withDefaults(defineProps<{
   keepAlive?: boolean
   /**
    * 首次进入时默认收起的分组名（「常用优先」）：
-   * 13 页签的 SystemHub 一次铺开会把常用项挤出首屏，低频分组（高级/固件与证书）默认收起，
+   * 13 页签的 SystemHub 一次铺开会把常用项挤出首屏，低频分组（高级/证书）默认收起，
    * 首屏只留高频入口。用户手动展开后的状态仍按路由持久化，下次进入尊重用户选择。
    */
   defaultCollapsedGroups?: string[]

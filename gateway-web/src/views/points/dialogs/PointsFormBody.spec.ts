@@ -192,8 +192,7 @@ describe('PointsFormBody.vue — 修改设备总线入口', () => {
 
   it('没有 device.write 时只说明原因，不给入口', async () => {
     const auth = useAuthStore()
-    auth.credential = 'api_key'
-    auth.scopes = []
+    auth.roleId = 'viewer'
     const wrapper = mountBody({ formDeviceId: ref('dev1'), requestDeviceBusEdit: vi.fn() })
     await flushPromises()
 

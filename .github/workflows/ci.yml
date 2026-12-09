@@ -496,12 +496,11 @@ jobs:
           RUSTFLAGS: ""
 
       # 只编译不算数：Linux 专属代码路径必须在 Linux 上真跑一遍用例。
-      # cfg(target_os="linux") / cfg(unix) 里的逻辑（/proc 解析、gpiod 分支、
-      # OTA 分区与 env 分支）在 Windows CI 上连编译都不参与 → 改坏了只有等
-      # 真机部署才发现。本 job 补三组真实执行：
+      # cfg(target_os="linux") / cfg(unix) 里的逻辑（/proc 解析、gpiod 分支）
+      # 在 Windows CI 上连编译都不参与 → 改坏了只有等
+      # 真机部署才发现。本 job 补两组真实执行：
       #   ① engine::monitor::host —— /proc/cpuinfo、/proc/meminfo 读取与本机 IPv4 探测
       #   ② platform::gpio        —— GPIO 通道映射；Linux 走 gpiod 分支（无硬件时断言"不误报平台不支持"）
-      #   ③ platform::ota         —— A/B 分区路径解析 + bootenv 读写分支
       # 每组都必须真的跑到用例：过滤条件失配时 cargo 报 0 passed 却返回 0，
       # 那样这道门禁会静默退化成空跑——必须显式卡住。
       - name: run linux-only tests
@@ -526,9 +525,6 @@ jobs:
           # ② GPIO 通道映射：Linux 走 gpiod 分支，Windows 上整个模块被 cfg 掉
           run_filter gpio cargo test --target x86_64-unknown-linux-gnu \
             -p gateway-core --lib -- platform::gpio
-          # ③ OTA A/B 分区路径解析与 bootenv 分支（env 覆盖 / 默认回退 / 写回）
-          run_filter ota cargo test --target x86_64-unknown-linux-gnu \
-            -p gateway-core --lib -- platform::ota
         env:
           # 全局 env 里是 RUSTFLAGS: -D warnings（见文件头），测试代码里的
           # warning 不该阻断"Linux 专属路径能不能跑通"这个判定；
@@ -689,7 +685,6 @@ jobs:
       #   · systemd DeviceAllow 白名单漏掉代码会 open 的设备（→ 设备上被 EPERM 静默拒绝）
       #   · DeviceAllow 写成「路径形式但非真实节点」（/dev/ttyUSB）→ systemd 整条丢弃该条目
       #   · install.sh 与 gateway.service 的配置目录权限不一致（→ 在线改配置 500）
-      #   · install.sh 的 OTA 分区改写不幂等 / 同一变量写两遍
       #   · build-release.sh 的协议白名单与 Cargo.toml feature 漂移
       #   · 串口稳定名链路断链（生成器/安装/打包/校验任一环缺失）
       # ubuntu runner 自带 pwsh（见 check_repo_health.ps1 的既有用法）。

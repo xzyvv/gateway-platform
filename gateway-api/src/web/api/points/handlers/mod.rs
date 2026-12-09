@@ -42,7 +42,7 @@ pub async fn points_batch(
 /// 导入端点 `POST /api/point-tools/batch` 是 upsert 进 `cfg.points`，
 /// 若把展开点位一并导出，用户改完再导回就会把它们固化成显式点位，
 /// 运行期同一批点位出现两份（模板展开一份 + 显式一份）。
-/// 模板点位随设备模板走，整份工程用 `/api/project/export` 搬运。
+/// 模板点位随设备模板走，整份工程用 `GET /api/config` 读取后自行搬运。
 pub async fn export_points(
     State(state): State<Arc<AppState>>,
 ) -> Json<ApiResponse<PointsExportResp>> {
@@ -62,7 +62,7 @@ pub async fn export_points(
 /// - `template_expanded=false` 表示模板展开失败，索引未覆盖运行期全集，
 ///   调用方必须保守处理，不能据此判定“无冲突”。
 ///
-/// 鉴权与 `/api/point-tools/export` 同层（只读中间件，任意有效 API 密钥均可读），
+/// 鉴权与 `/api/point-tools/export` 同层（只读中间件，匿名读模式下可读），
 /// 不会因为缺少配置导出能力而退化成只看当前设备。
 pub async fn points_address_index(
     State(state): State<Arc<AppState>>,
@@ -676,8 +676,15 @@ pub async fn points_write_unified(
         }
     }
     let body = write_summary_json(&items);
+    // 幂等键只缓存「不可安全重发」的响应（与 write_idempotency 模块文档一致）。
+    // `retryable=true` 表示全部明确失败（无已生效、无结果未知）——批写失败恰恰是
+    // 最需要上游重试的场景，缓存首次失败体会让同一 key 的重试在 TTL(600s) 内
+    // 永远命中缓存写不进去。
+    let cacheable = body.get("retryable").and_then(|v| v.as_bool()) != Some(true);
     if let Some(key) = idempotency_key {
-        state.platform.write_idempotency.put(key, body.clone());
+        if cacheable {
+            state.platform.write_idempotency.put(key, body.clone());
+        }
     }
     Ok(Json(body).into_response())
 }
@@ -708,6 +715,11 @@ pub(crate) async fn write_points_core(
     }
 
     let config = state.config.load_full();
+    // ROI-09：点位表必须与采集循环同口径（手动点位 + 设备模板展开）。
+    // 原实现只传 `config.points`，模板展开点位在写路径上恒被判成「点位不存在」，
+    // 与 `point_read_now` 的回退查找不一致。模板展开点位 `writable` 恒为 false，
+    // 因此这里只是把误报的 404 纠正为准确的「不在写入白名单」拒绝，不放开任何写权限。
+    let points = crate::web::config_apply::expand_points(state, &config);
     let collectors = state.south.scheduler.collectors();
     let requests: Vec<WriteRequest> = writes
         .iter()
@@ -721,7 +733,7 @@ pub(crate) async fn write_points_core(
         // U-4：记录写入时的配置代次，跨 reload 写可事后追溯（决议 A：允许跨代写）。
         .with_config_generation(Some(state.config.generation()));
     let env = crate::web::traits::WriteEnv {
-        points: &config.points,
+        points: &points,
         collectors: &collectors,
         metrics: state.platform.metrics.as_ref(),
         audit: state.platform.audit.as_ref(),

@@ -5,8 +5,6 @@ use axum::{extract::State, Json};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 
-pub(crate) use crate::web::middleware::AuthedApiKey;
-
 #[derive(Deserialize)]
 pub(crate) struct LoginRequest {
     pub(crate) username: String,
@@ -39,8 +37,9 @@ pub(crate) struct WhoAmIResponse {
     /// 前端登录后据此提示一次；空数组表示无风险项
     pub(crate) security_warnings: Vec<String>,
     /// 调用者凭证类型：`primary` = Web 登录换取的主 api_token（等同管理员）；
-    /// `api_key` = API 密钥。前端据此决定管理类入口的显隐，取代原先「前端恒为 admin」。
+    /// `unknown` = 未命中主 token。前端据此决定管理类入口的显隐，
+    /// 取代原先「前端恒为 admin」。
     pub(crate) credential: String,
-    /// 主 token 为 `["*"]`；API 密钥为其 scopes 列表（只读密钥可能为空/仅 `*:read`）。
+    /// 主 token 为 `["*"]`；未命中主 token 时为空。
     pub(crate) scopes: Vec<String>,
 }

@@ -197,7 +197,7 @@ describe('台账自身合法', () => {
   it('台账条数与文件头注释里的统计一致', () => {
     const counts = legacyRuleCounts()
     expect(counts['route-redirect']).toBe(13)
-    expect(counts['hub-alias']).toBe(28)
+    expect(counts['hub-alias']).toBe(25)
     expect(counts.guard).toBe(5)
   })
 })

@@ -3,16 +3,16 @@
 //! 对应 bootstrap 三段拆分中的 GatewayHandles 阶段，以及停机序列。
 //!
 //! 模块划分（C24 行数预算，行为不变）：
-//! - 本文件：AppState 组装、版本基线落库、Step 12-13 装配主流程
-//! - `deps`：AppState 重依赖（版本库 / OTA / 诊断 / 磁盘历史）与死信门面
+//! - 本文件：AppState 组装、Step 12-13 装配主流程
+//! - `deps`：AppState 重依赖（诊断 / 磁盘历史）与死信门面
 //! - `web`：WebConfig 准备与 Web Server 启动
 //! - `license`：License 加载与重校验 / NTP 对账任务
 //! - `services`：报警引擎与透传模式启动
 
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
-use tracing::{info, warn};
+use anyhow::Result;
+use tracing::info;
 
 use gateway_api::web::AppState;
 use gateway_core::config::{ConfigLoader, GatewayConfig, WebConfig};
@@ -91,13 +91,11 @@ pub(crate) fn build_app_state(inputs: AppStateInputs<'_>) -> Arc<AppState> {
             config: arc_swap::ArcSwap::new(std::sync::Arc::new(config.clone())),
             config_loader: config_loader_arc(config_loader),
             config_reload_lock: Arc::new(tokio::sync::Mutex::new(())),
-            version_store: deps.version_store.clone(),
             templates: chain.templates.clone(),
             uplink_test_history: deps.uplink_test_history.clone(),
             generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         },
         north: NorthRefs {
-            ota: deps.ota.clone(),
             cert_manager: Arc::new(north.cert_manager.clone()),
             gateway: gateway.clone(),
             north_servers: north_servers.clone(),
@@ -117,7 +115,6 @@ pub(crate) fn build_app_state(inputs: AppStateInputs<'_>) -> Arc<AppState> {
             passthrough: passthrough_manager.clone(),
         },
         platform: PlatformRefs {
-            gpio: chain.gpio.clone(),
             ntp: chain.ntp.clone(),
             cellular,
             diagnostics: deps.diagnostics.clone(),
@@ -131,7 +128,6 @@ pub(crate) fn build_app_state(inputs: AppStateInputs<'_>) -> Arc<AppState> {
             quality_rule_store: deps.quality_rule_store.clone(),
             // DD-14：与 pipeline 共享同一质量规则运行时，写接口经此重装规则。
             quality_rule_installer: north.quality_rules.clone(),
-            api_keys: deps.api_keys.clone(),
             sched_tasks: deps.sched_tasks.clone(),
             write_idempotency: Arc::new(
                 gateway_api::web::write_idempotency::WriteIdempotencyStore::new(),
@@ -145,42 +141,6 @@ pub(crate) fn build_app_state(inputs: AppStateInputs<'_>) -> Arc<AppState> {
 // ============================================================================
 // 阶段函数：Step 12-13（组装并启动服务）
 // ============================================================================
-
-/// P2-1：配置版本库为空时，用当前生效配置落一条基线快照。
-///
-/// 说明：`state.config` 是启动时解密/模板展开后的生效配置；`save_version`
-/// 内部会重新加密敏感字段，因此落库的是可回滚的真实快照（各版本的读取
-/// 接口仍按 GET /api/config 的口径脱敏）。失败只告警不阻塞启动——版本库
-/// 不可用不应让网关起不来，用户仍可在配置页手动保存生成版本。
-fn seed_baseline_config_version(state: &AppState) {
-    let store = state.config.version_store.as_ref();
-    let cfg = state.config.load_full();
-    seed_baseline_version_if_empty(store, &cfg);
-}
-
-/// 版本库为空则落基线；返回是否新写入（便于单测断言）。
-fn seed_baseline_version_if_empty(
-    store: &gateway_core::config::ConfigVersionStore,
-    config: &GatewayConfig,
-) -> bool {
-    match store.list_versions() {
-        Ok(list) if list.is_empty() => match store.save_version(config, "initial baseline") {
-            Ok(id) => {
-                info!("config baseline version v{} saved", id);
-                true
-            }
-            Err(e) => {
-                warn!("failed to save config baseline version: {}", e);
-                false
-            }
-        },
-        Ok(_) => false,
-        Err(e) => {
-            warn!("failed to inspect config version history: {}", e);
-            false
-        }
-    }
-}
 
 /// Step 12-13：组装并启动所有服务（Scheduler/GatewayRuntime/AppState/Web/HA/北向/报警/透传）。
 ///
@@ -223,43 +183,18 @@ pub(crate) async fn assemble_and_start_services(
         virtual_points: north.virtual_points.clone(),
     }));
 
-    // Bug C8: 把配置里的 OTA 签名密钥接入运行时的 OtaManager——原实现恒传 None，
-    // 导致 web.ota_signing_key 配了也从不验签（强制签名形同虚设）。
-    // 未配置 → None（保持向后兼容）；配置了但 base64 不合法 → fail-closed 阻断启动。
-    let ota_signing_key = match config
-        .web
-        .as_ref()
-        .and_then(|w| w.ota_signing_key.as_deref())
-    {
-        Some(s) if !s.is_empty() => Some(
-            gateway_core::platform::ota::parse_signing_key(s)
-                .context("解析 web.ota_signing_key 失败")?,
-        ),
-        _ => None,
-    };
-    // DD-40 / ROI-43：固件验签公钥 = 编译内置 + web.ota_public_keys（hex）。
-    // 任一把格式非法或超上限 → fail-closed 阻断启动，避免静默降级为「拒绝一切固件」。
-    let extra_ota_keys = config
-        .web
-        .as_ref()
-        .and_then(|w| w.ota_public_keys.as_deref())
-        .unwrap_or(&[]);
-    let ota_public_keys = gateway_core::platform::ota::parse_ota_public_keys(extra_ota_keys)
-        .context("解析 web.ota_public_keys 失败")?;
-    let deps =
-        build_app_state_dependencies(ota_signing_key, ota_public_keys, gateway_metrics.clone())?;
+    let deps = build_app_state_dependencies(gateway_metrics.clone())?;
 
     // ===== P4：硬件看门狗 abort 前的 flush 回调接线 =====
     // 看门狗超时 = 进程卡死，此时唯一的补救是在 `std::process::abort()` 前把
     // 内存态落盘。此前 `set_flush_callback` 零调用 ⇒ 该分支直接 abort，
-    // 内存 fallback 缓冲里的数据点与 OTA 进行中标记全部丢失——
+    // 内存 fallback 缓冲里的数据点全部丢失——
     // 保护机制在自己最该生效的场景下反而丢数据。
     //
     // 回调体全部同步执行（卡死场景下 tokio 运行时可能无法调度，异步路径不可用），
     // 实现见 core 的 `platform::watchdog_flush`；这里只做装配。
     gateway_core::platform::watchdog_flush::install_watchdog_flush(
         north.queue.clone(),
-        deps.ota.clone(),
         std::path::PathBuf::from(gateway_core::shared::default_watchdog_state()),
     );
     info!(
@@ -327,12 +262,6 @@ pub(crate) async fn assemble_and_start_services(
         audit: audit.clone(),
     });
 
-    // ===== P2-1: 保证配置版本库有基线快照 =====
-    // 版本快照此前只在 POST /api/config 保存时写入：全新安装/换机导入后从未通过
-    // 网页保存过配置，版本列表就是空的，"回滚到出厂配置"入口形同虚设。启动时
-    // 若版本库为空，就把当前生效配置落成基线（后续保存会自然追加新版本）。
-    seed_baseline_config_version(&app_state);
-
     // 启动 license 每日重校验后台任务（§7 refresh_loop）
     spawn_license_refresh_loop(license.manager.clone());
     // 启动 NTP 校时 → 时钟基准对账任务（§9：断电恢复场景自动洗白，无需重启）
@@ -341,7 +270,7 @@ pub(crate) async fn assemble_and_start_services(
     // 由 maintenance 周期按 FIFO 截断执行；如需调整走运维配置，不再随 license 变化。
 
     // ===== Step 13i: 计划任务调度执行器 =====
-    // 轮询 scheduled_tasks 表的到期任务并执行（读点位/备份配置/NTP 校时）。
+    // 轮询 scheduled_tasks 表的到期任务并执行（读点位/NTP 校时）。
     // panic 由 spawn_supervised 按退避重启，任务执行失败只回写记录不影响循环。
     {
         let st = app_state.clone();
@@ -422,44 +351,4 @@ pub(crate) async fn assemble_and_start_services(
             web_run: Some(web_run),
         },
     ))
-}
-
-#[cfg(test)]
-mod baseline_version_tests {
-    use super::*;
-
-    /// P2-1 回归：空版本库落基线且幂等。
-    ///
-    /// 线上问题：版本库只在网页保存配置时写入，全新部署从未保存过配置，
-    /// `GET /api/config/versions` 永远是空列表（"回滚到出厂配置"无从谈起）。
-    #[test]
-    fn seeds_baseline_only_when_history_is_empty() {
-        // 用文件库而非 ":memory:"：与其他 Store 一样走长驻连接，
-        // 内存库在 Store drop 后即消失，不利于断言落盘结果。
-        let tmp = tempfile::tempdir().expect("create temp dir");
-        let db_path = tmp.path().join("version-baseline.db");
-        let store =
-            gateway_core::config::ConfigVersionStore::new(db_path.to_str().unwrap()).unwrap();
-        let cfg = GatewayConfig::default();
-
-        assert!(
-            seed_baseline_version_if_empty(&store, &cfg),
-            "空版本库应落基线快照"
-        );
-        let versions = store.list_versions().unwrap();
-        assert_eq!(versions.len(), 1);
-        assert_eq!(versions[0].note, "initial baseline");
-
-        // 幂等：已有历史时重启不再写第二条基线
-        assert!(!seed_baseline_version_if_empty(&store, &cfg));
-        assert_eq!(store.list_versions().unwrap().len(), 1);
-
-        // 回滚输入可用：基线快照能按 id 读回，且是完整配置 JSON（含 schema_version）
-        let baseline = store.get_version(1).unwrap().expect("baseline readable");
-        assert!(
-            baseline.config_json.contains("schema_version"),
-            "基线快照应为可回滚的完整配置, got {}",
-            baseline.config_json
-        );
-    }
 }

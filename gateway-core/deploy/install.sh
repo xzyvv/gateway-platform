@@ -78,13 +78,6 @@ DATA_DIR="/var/lib/gateway"
 LOG_DIR="/var/log/gateway"
 SERVICE_FILE="/etc/systemd/system/gateway.service"
 PORT="${GATEWAY_PORT:-}"
-# OTA A/B 分区设备：现场介质不一定是 eMMC（可能是 SD / NVMe），分区节点名随之变化。
-# 这两个值必须同时体现在两处，缺一 OTA 直接失败：
-#   1) systemd unit 的 DeviceAllow（不放行 → 程序 open() 之前被 EPERM 拒绝）
-#   2) 进程环境变量 GATEWAY_OTA_SLOT_A / GATEWAY_OTA_SLOT_B（代码读它决定写哪个分区）
-# 部署时用环境变量指定：GATEWAY_OTA_SLOT_A=/dev/sda2 GATEWAY_OTA_SLOT_B=/dev/sda3 bash install.sh
-OTA_SLOT_A="${GATEWAY_OTA_SLOT_A:-/dev/mmcblk0p2}"
-OTA_SLOT_B="${GATEWAY_OTA_SLOT_B:-/dev/mmcblk0p3}"
 # 健康检查目标主机：gatewayd 只读 config.json，不读 GATEWAY_PORT；
 # 未显式指定端口时下面会按已落盘的 web.listen_addr 探测（自定义端口才能验证到真实监听）
 HEALTH_HOST="127.0.0.1"
@@ -170,7 +163,7 @@ echo "[2/7] 创建目录结构..."
 mkdir -p "$INSTALL_DIR"
 mkdir -p "$UI_DIR"
 mkdir -p "$CONFIG_DIR/templates/builtin" "$CONFIG_DIR/templates/custom" "$CONFIG_DIR/scripts"
-mkdir -p "$DATA_DIR/certs" "$DATA_DIR/ota"
+mkdir -p "$DATA_DIR/certs"
 mkdir -p "$LOG_DIR"
 
 # 3. 拷贝二进制
@@ -464,52 +457,6 @@ fi
 if [ -n "$TZ_ENV_LINE" ] && ! echo "$SERVICE_CONTENT" | grep -qE "^Environment=(GATEWAY_TZ|TZ)="; then
     SERVICE_CONTENT="$(echo "$SERVICE_CONTENT" | sed '/^Environment=RUST_LOG=/a '"$TZ_ENV_LINE")"
 fi
-# OTA A/B 分区：把 **DeviceAllow 白名单** 与 **Environment 变量** 同步改写到实际介质。
-# 这两处必须同时改，缺一 OTA 现场直接失败：
-#   - 只改 Environment 不同步 DeviceAllow → systemd 在 open() 之前 EPERM 拒绝
-#   - 只改 DeviceAllow 不同步 Environment → 进程仍去写默认的 /dev/mmcblk0p2
-# 规则：
-#   1) 标记块（# OTA-PARTITIONS-BEGIN/END）内的 DeviceAllow 整块替换为本机分区
-#   2) 块外的同款行也替换（防止标记被手工删掉后留下默认值）
-#   3) Environment 赋值必须**有且只有一组**：
-#      - unit 里已有注释态示例（# Environment=GATEWAY_OTA_SLOT_A=…）→ 就地取消注释并替换值
-#      - 没有示例 → 在 Environment=RUST_LOG= 之后补写；连 RUST_LOG 都没有 → 写进标记块内
-#      （曾经两条路径都会命中，导致同一变量被写两遍 —— systemd 取最后一行，
-#        看似能跑，但 unit 与实际介质不一致时排查极困难）
-if printf '%s\n' "$SERVICE_CONTENT" | grep -E '^#? *Environment=GATEWAY_OTA_SLOT_A=' >/dev/null 2>&1; then
-    HAVE_SLOT_ENV=1
-else
-    HAVE_SLOT_ENV=0
-fi
-SERVICE_CONTENT="$(printf '%s\n' "$SERVICE_CONTENT" | awk -v a="$OTA_SLOT_A" -v b="$OTA_SLOT_B" -v haveenv="$HAVE_SLOT_ENV" '
-    /^# OTA-PARTITIONS-BEGIN/ {
-        inblk=1; print
-        print "DeviceAllow=" a " rw"; print "DeviceAllow=" b " rw"
-        if (haveenv + 0 == 0 && !placed) {
-            print "Environment=GATEWAY_OTA_SLOT_A=" a
-            print "Environment=GATEWAY_OTA_SLOT_B=" b
-            placed=1
-        }
-        next
-    }
-    /^# OTA-PARTITIONS-END/   { inblk=0; print; next }
-    inblk && /^DeviceAllow=/   { next }
-    /^DeviceAllow=\/dev\/mmcblk0p2/ { print "DeviceAllow=" a " rw"; next }
-    /^DeviceAllow=\/dev\/mmcblk0p3/ { print "DeviceAllow=" b " rw"; next }
-    /^# *Environment=GATEWAY_OTA_SLOT_A=/ { print "Environment=GATEWAY_OTA_SLOT_A=" a; placed=1; next }
-    /^# *Environment=GATEWAY_OTA_SLOT_B=/ { print "Environment=GATEWAY_OTA_SLOT_B=" b; placed=1; next }
-    /^Environment=GATEWAY_OTA_SLOT_A=/ { print "Environment=GATEWAY_OTA_SLOT_A=" a; placed=1; next }
-    /^Environment=GATEWAY_OTA_SLOT_B=/ { print "Environment=GATEWAY_OTA_SLOT_B=" b; placed=1; next }
-    /^Environment=RUST_LOG=/ && haveenv + 0 == 0 && !placed {
-        print
-        print "Environment=GATEWAY_OTA_SLOT_A=" a
-        print "Environment=GATEWAY_OTA_SLOT_B=" b
-        placed=1
-        next
-    }
-    { print }
-')"
-echo "  ✓ OTA 分区: $OTA_SLOT_A / $OTA_SLOT_B（已同步写入 DeviceAllow 与 Environment）"
 echo "$SERVICE_CONTENT" > "$SERVICE_FILE"
 systemctl daemon-reload
 systemctl enable gateway

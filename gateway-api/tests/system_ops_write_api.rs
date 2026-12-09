@@ -1,10 +1,9 @@
 //! 系统运维写接口集成测试（决策清单 P1-4 收尾）
 //!
-//! 覆盖 `docs/api-surface.md` 中最后 6 个无测试写端点：
+//! 覆盖 `docs/api-surface.md` 中最后 5 个无测试写端点：
 //! - POST /api/certificates/upload
 //! - POST /api/certificates/renew
 //! - POST /api/ntp/sync
-//! - POST /api/ota/upload
 //! - POST /api/watchdog/services/:name/restart
 //! - POST /api/webhook/test
 
@@ -31,16 +30,6 @@ fn req(method: &str, uri: &str, body: Option<Value>) -> Request<Body> {
     }
 }
 
-fn req_raw(method: &str, uri: &str, bytes: Vec<u8>) -> Request<Body> {
-    Request::builder()
-        .method(method)
-        .uri(uri)
-        .header(header::AUTHORIZATION, format!("Bearer {}", TOKEN))
-        .header(header::CONTENT_TYPE, "application/octet-stream")
-        .body(Body::from(bytes))
-        .unwrap()
-}
-
 async fn json_body(resp: axum::response::Response) -> Value {
     let bytes = axum::body::to_bytes(resp.into_body(), usize::MAX)
         .await
@@ -50,15 +39,6 @@ async fn json_body(resp: axum::response::Response) -> Value {
 
 async fn call(app: &axum::Router, method: &str, uri: &str, body: Option<Value>) -> Value {
     let resp = app.clone().oneshot(req(method, uri, body)).await.unwrap();
-    json_body(resp).await
-}
-
-async fn call_raw(app: &axum::Router, method: &str, uri: &str, bytes: Vec<u8>) -> Value {
-    let resp = app
-        .clone()
-        .oneshot(req_raw(method, uri, bytes))
-        .await
-        .unwrap();
     json_body(resp).await
 }
 
@@ -125,52 +105,6 @@ async fn ntp_sync_always_reports_synced_because_rtc_fallback_is_not_error() {
         body["data"]["clock_trusted"].as_bool().unwrap(),
         "校时后时钟应可信: {body}"
     );
-}
-
-#[tokio::test]
-async fn ota_upload_rejects_empty_and_unsigned_firmware() {
-    let state = common::mock_state::mock_app_state();
-    let app = gateway_api::web::build_router(state);
-
-    // 空固件 → 4000，不得触发后台处理任务
-    let body = call_raw(&app, "POST", "/api/ota/upload", Vec::new()).await;
-    assert_eq!(body["code"], 4000);
-    assert!(body["message"].as_str().unwrap().contains("empty firmware"));
-
-    // 合法包头但无签名（空载荷 CRC32=0）→ 当场拒绝，不再回 200「uploading」
-    let mut full = b"GWOT".to_vec();
-    full.extend_from_slice(&1u32.to_le_bytes());
-    full.extend_from_slice(&0u32.to_le_bytes());
-    let body = call_raw(&app, "POST", "/api/ota/upload", full).await;
-    assert_eq!(body["code"], 4000, "无签名固件必须被拒绝: {body}");
-    assert!(
-        body["message"].as_str().unwrap().contains("固件未签名"),
-        "应指明是整包未签名: {body}"
-    );
-
-    // GWDT 魔数 → 走差分校验分支（差分包头不预先校验 new_crc32）
-    let mut delta = b"GWDT".to_vec();
-    delta.extend_from_slice(&1u32.to_le_bytes());
-    delta.extend_from_slice(&0u32.to_le_bytes());
-    let body = call_raw(&app, "POST", "/api/ota/upload", delta).await;
-    assert_eq!(body["code"], 4000, "无签名差分包必须被拒绝: {body}");
-    assert!(
-        body["message"].as_str().unwrap().contains("差分包未签名"),
-        "应指明是差分包未签名: {body}"
-    );
-}
-
-#[tokio::test]
-async fn ota_upload_accepts_firmware_larger_than_default_body_limit() {
-    let state = common::mock_state::mock_app_state();
-    let app = gateway_api::web::build_router(state);
-
-    // 回归：axum 对 Bytes 提取器默认只放行 2MB，真实固件会被框架直接 413
-    // （响应不是 API 信封，前端只会看到「升级失败」）。本路由必须单独放开上限。
-    // 内容不是合法固件，但必须进入 handler 并返回信封 4000，而不是 413。
-    let payload = vec![0x5Au8; 3 * 1024 * 1024];
-    let body = call_raw(&app, "POST", "/api/ota/upload", payload).await;
-    assert_eq!(body["code"], 4000, "3MB 固件应进入校验，不得 413: {body}");
 }
 
 #[tokio::test]

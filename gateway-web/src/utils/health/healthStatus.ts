@@ -8,7 +8,7 @@
  *   - 判定「未在运行」用的是「非 running 且非 error」，而 ok 从不满足 running
  *     → 系统完全正常时，仪表盘也会挂一条「N 个组件未在运行」的假告警；
  *   - 徽章文字直接透出英文原词（ok / down / degraded），现场看不懂；
- *   - 组件名也全是英文原词（process / mqtt / queue / ota）。
+ *   - 组件名也全是英文原词（process / mqtt / queue）。
  *
  * 这里把后端真实取值登记为第一等公民（旧词保留兼容），
  * 组件名 / 状态名 / 严重度 / 徽章色在此定义一次，
@@ -59,7 +59,7 @@ const TAG_OVERRIDE: Record<string, TagType> = {
 /**
  * 组件名 → 中文名。
  *
- * 后端 /health/ready 的 components 键是 process / mqtt / queue / ota / storage；
+ * 后端 /health/ready 的 components 键是 process / mqtt / queue / storage；
  * 旧表登记的却是 web_server / mqtt_client 等从未出现在该接口上的名字，
  * 导致表格里长期显示英文原名。两套都保留。
  */
@@ -68,7 +68,6 @@ const COMPONENT_NAMES: Record<string, string> = {
   process: '网关主进程',
   mqtt: 'MQTT 客户端',
   queue: '采集队列',
-  ota: 'OTA 升级',
   storage: '存储磁盘',
 
   // 历史名（保留兼容）

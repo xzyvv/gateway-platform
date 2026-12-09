@@ -18,7 +18,6 @@
     检查项：
       C1  bash -n 语法检查（deploy/*.sh + gateway-core/deploy/install.sh）
       C2  gateway.service 的 DeviceAllow 白名单覆盖代码里全部看门狗候选路径
-      C3  gateway.service 的 DeviceAllow 覆盖代码里 OTA 默认分区设备
       C4  gateway.service / install.sh / verify-deploy.sh 的配置路径一致
           （= 代码里 default_config_path 的 Linux 值）
       C5  build-release.sh 的协议白名单与 Cargo.toml 的协议 feature 一致
@@ -35,7 +34,6 @@
           （组可写 ⇔ ReadWritePaths 含该目录；且组名 = service 的 Group）
       C12 DeviceAllow 的路径形式不得写成「非真实节点」的裸设备名
           （/dev/ttyUSB 这类在 systemd v255 会被 stat 失败后整条丢弃）
-      C13 install.sh 的 OTA 分区改写幂等，且每个 SLOT 变量恰好一条赋值
       C14 串口稳定名链路完整：生成器按稳定标识匹配并保留已有绑定、
           install.sh 接入、build-release.sh 打包、verify-deploy.sh 核对 port_name
       C15~C25 见脚本内各段注释（数据留存边界 / 依赖倒置 / 巨型文件拆分 /
@@ -214,39 +212,6 @@ else {
             }
             else {
                 Fail "DeviceAllow 未放行看门狗候选路径 $c（代码会探测它，但 systemd 会先 EPERM 拒绝 → 看门狗静默失效）"
-            }
-        }
-    }
-}
-Write-Host ""
-
-# ══════════════════════════════════════════════════════════
-# C3  DeviceAllow 覆盖代码里的 OTA 默认分区设备
-# ══════════════════════════════════════════════════════════
-Write-Host "[C3] gateway.service DeviceAllow 覆盖 OTA 默认分区设备" -ForegroundColor Cyan
-$otaText = ReadText "gateway-core/src/platform/ota/mod.rs"
-if ($null -eq $serviceText) {
-    # 已在 C2 报过
-}
-elseif ($null -eq $otaText) {
-    Warn "找不到 gateway-core/src/platform/ota/mod.rs（跳过 OTA 分区断言）"
-}
-else {
-    $m = [regex]::Match($otaText, '(?s)impl Default for AbPartitionConfig.*?\{(.*?)\n\s*\}')
-    if (-not $m.Success) {
-        Warn "无法从 ota/mod.rs 解析 AbPartitionConfig::default（跳过）"
-    }
-    else {
-        $devs = [regex]::Matches($m.Groups[1].Value, '"(/dev/[^"]+)"') | ForEach-Object { $_.Groups[1].Value }
-        if ($devs.Count -eq 0) {
-            Warn "未从 AbPartitionConfig::default 解析到分区设备（跳过）"
-        }
-        foreach ($d in $devs) {
-            if ($serviceText -match "(?m)^\s*DeviceAllow=$([regex]::Escape($d))\s") {
-                Ok "DeviceAllow 已放行 $d"
-            }
-            else {
-                Fail "DeviceAllow 未放行 OTA 分区设备 $d（OTA 现场直接失败：systemd 在 open() 前 EPERM）"
             }
         }
     }
@@ -884,129 +849,6 @@ else {
         foreach ($b in $bad) {
             $bn = [System.IO.Path]::GetFileName($b)
             Fail "DeviceAllow=$b 是「路径形式但非真实节点」—— systemd v255 解析时 stat 失败会**整条丢弃**该条目（Couldn't stat device），串口/设备在 open() 前被 EPERM 拒绝。应改用设备组形式（如 DeviceAllow=char-$bn rw）"
-        }
-    }
-}
-Write-Host ""
-
-# ══════════════════════════════════════════════════════════
-# C13  install.sh 的 OTA 改写：幂等 + 每个变量恰好一条赋值
-# ══════════════════════════════════════════════════════════
-# install.sh 用 awk 把 OTA 分区同时改写进 DeviceAllow 与 Environment。
-# 这段 awk 的输入是 unit 原文、输出是 unit 新文，两条路径（注释示例就地替换 /
-# RUST_LOG 之后补写）若同时命中就会把同一变量写两遍 —— systemd 取最后一行，
-# 表面能跑，实际生效值与现场介质可能对不上；重复执行 install.sh 也会叠加。
-# 这里把 install.sh 里那段 awk 抽出来实跑，验证：
-#   1) 幂等：对已改写的 unit 再改写一次，结果不变
-#   2) 每个 SLOT 变量恰好一条赋值，且 DeviceAllow 与之一致
-Write-Host "[C13] install.sh 的 OTA 改写幂等且赋值唯一" -ForegroundColor Cyan
-if ($null -eq $installText) {
-    Warn "找不到 gateway-core/deploy/install.sh（已在 C11 报告），跳过 C13"
-}
-elseif ($null -eq $serviceText) {
-    Warn "找不到 gateway.service（已在 C2 报告），跳过 C13"
-}
-elseif ($null -eq $bash) {
-    Warn "未找到 bash，无法实跑 install.sh 的改写块（跳过 C13）"
-}
-else {
-    # 从 install.sh 里抽出改写块：从 HAVE_SLOT_ENV 探测语句到 awk 结束行
-    $blockMatch = [regex]::Match(
-        $installText,
-        '(?s)(if printf ''%s\\n'' "\$SERVICE_CONTENT" \| grep -q?E.*?\n''\)"\n)')
-    if (-not $blockMatch.Success) {
-        Fail "无法从 install.sh 解析 OTA 改写块（脚本结构已变）—— C13 失效，请同步更新正则"
-    }
-    else {
-        $block = $blockMatch.Groups[1].Value
-        # 改写块通过 base64 传给 bash：避开 Windows/Linux 的路径与引号差异，
-        # 也避开「中文注释 + 引号」在 shell 里的转义地狱。
-        $blockB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($block))
-        $unitB64 = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($serviceText))
-        # runner 脚本：解码 unit 与改写块 → 模拟 install.sh 的改写 → 输出结果
-        $runnerSh = @'
-set -u
-d="$(mktemp -d)"
-trap 'rm -rf "$d"' EXIT
-# base64 解码：GNU coreutils 用 -d，macOS/BSD 用 -D，两个都试
-b64dec() { base64 -d 2>/dev/null || base64 -D 2>/dev/null || base64 --decode; }
-printf '%s' "$GW_UNIT_B64" | b64dec > "$d/unit.service"
-printf '%s' "$GW_BLOCK_B64" | b64dec > "$d/block.sh"
-run_rewrite() {
-  SERVICE_CONTENT="$(cat "$d/unit.service")"
-  OTA_SLOT_A="$1"
-  OTA_SLOT_B="$2"
-  # shellcheck disable=SC1090
-  . "$d/block.sh"
-  printf '%s\n' "$SERVICE_CONTENT"
-}
-run_rewrite "$1" "$2" > "$d/out1.service"
-cp "$d/out1.service" "$d/unit.service"
-run_rewrite "$1" "$2" > "$d/out2.service"
-echo "=====OUT1====="
-cat "$d/out1.service"
-echo "=====OUT2====="
-cat "$d/out2.service"
-'@
-        $runner = Join-Path ([System.IO.Path]::GetTempPath()) ("deploy_lint_c13_" + [guid]::NewGuid().ToString("N") + ".sh")
-        try {
-            # 用 UTF-8 无 BOM 写：bash 不认 BOM（会被当成命令的一部分）
-            [System.IO.File]::WriteAllText($runner, $runnerSh, (New-Object System.Text.UTF8Encoding($false)))
-            $env:GW_UNIT_B64 = $unitB64
-            $env:GW_BLOCK_B64 = $blockB64
-            $out = & $bash $runner "/dev/sda2" "/dev/sda3" 2>&1
-            $raw = ($out -join "`n")
-            if ($LASTEXITCODE -ne 0) {
-                Fail "install.sh 的 OTA 改写块实跑失败: $raw"
-            }
-            else {
-                $m = [regex]::Match($raw, '(?s)=====OUT1=====\r?\n(.*?)\r?\n=====OUT2=====\r?\n(.*)$')
-                if (-not $m.Success) {
-                    Fail "install.sh 的 OTA 改写块输出格式异常，C13 失效"
-                }
-                else {
-                    $r1 = $m.Groups[1].Value
-                    $r2 = $m.Groups[2].Value.TrimEnd("`r", "`n")
-                    if ($r1 -eq $r2) {
-                        Ok "install.sh 的 OTA 改写幂等（对已改写 unit 再跑一次结果不变）"
-                    }
-                    else {
-                        Fail "install.sh 的 OTA 改写**不幂等** —— 重复部署会叠加 Environment/DeviceAllow 行（改写块有多条路径同时命中）"
-                    }
-                    # 每个 SLOT 变量恰好一条赋值
-                    $cntA = ([regex]::Matches($r1, '(?m)^Environment=GATEWAY_OTA_SLOT_A=')).Count
-                    $cntB = ([regex]::Matches($r1, '(?m)^Environment=GATEWAY_OTA_SLOT_B=')).Count
-                    if ($cntA -eq 1 -and $cntB -eq 1) {
-                        Ok "改写后每个 OTA SLOT 变量恰好一条 Environment 赋值（A=$cntA B=$cntB）"
-                    }
-                    else {
-                        Fail "改写后 Environment=GATEWAY_OTA_SLOT_A 出现 $cntA 次、_B 出现 $cntB 次（各应为 1 次）—— systemd 取最后一行，生效值可能与实际介质不符"
-                    }
-                    # DeviceAllow 与 Environment 必须指向同一分区
-                    $envA = [regex]::Match($r1, '(?m)^Environment=GATEWAY_OTA_SLOT_A=(\S+)').Groups[1].Value
-                    $envB = [regex]::Match($r1, '(?m)^Environment=GATEWAY_OTA_SLOT_B=(\S+)').Groups[1].Value
-                    $allowA = [regex]::Match($r1, "(?m)^DeviceAllow=$([regex]::Escape($envA)) rw\s*$").Success
-                    $allowB = [regex]::Match($r1, "(?m)^DeviceAllow=$([regex]::Escape($envB)) rw\s*$").Success
-                    if ($allowA -and $allowB) {
-                        Ok "DeviceAllow 与 Environment 指向同一对分区（$envA / $envB）"
-                    }
-                    else {
-                        Fail "改写后 DeviceAllow 与 Environment=GATEWAY_OTA_SLOT_A/B（$envA / $envB）不一致 —— OTA 会写错分区"
-                    }
-                    # 不得残留旧默认分区
-                    if ($r1 -match '(?m)^DeviceAllow=/dev/mmcblk0p[23] rw\s*$') {
-                        Fail "改写后仍残留默认分区 DeviceAllow=/dev/mmcblk0p2|p3 —— 现场介质非 eMMC 时 OTA 仍写错分区"
-                    }
-                    else {
-                        Ok "改写后无残留的默认 eMMC 分区白名单"
-                    }
-                }
-            }
-        }
-        finally {
-            Remove-Item Env:\GW_UNIT_B64 -ErrorAction SilentlyContinue
-            Remove-Item Env:\GW_BLOCK_B64 -ErrorAction SilentlyContinue
-            Remove-Item $runner -ErrorAction SilentlyContinue
         }
     }
 }
@@ -2453,12 +2295,10 @@ Write-Host ""
 # 根因是脚本里的设备路径各写各的：代码加了一个看门狗候选路径，脚本没跟上，
 # 脚本就会在 watchdog0 的板卡上判「无硬件看门狗」，验收结论直接是错的。
 #
-# 这里把三处口径双向钉死（脚本 ↔ 代码）：
+# 这里把两处口径双向钉死（脚本 ↔ 代码）：
 #   ① 看门狗候选：collection.rs 的 WATCHDOG_DEVICE_CANDIDATES ≡ 脚本的 WD_CANDIDATES
 #      （含顺序：代码取第一个存在的，脚本选错优先级会报出另一个设备）
 #   ② GPIO 芯片：gpio.rs 里 gpiod::Chip::new(...) 的路径 ≡ 脚本的 GPIO_CHIP
-#   ③ OTA 默认分区：ota/mod.rs 的 AbPartitionConfig::default ≡ install.sh 写进 unit 的
-#      Environment 默认值（install.sh 是唯一写 unit 的地方，verify-deploy.sh 读回校验）
 # 任一侧增删，另一侧必须同步改，否则这里 FAIL。
 Write-Host "[C25] verify-deploy.sh 的硬件探测口径与代码常量一致" -ForegroundColor Cyan
 $verifyText = ReadText "deploy/verify-deploy.sh"
@@ -2530,42 +2370,6 @@ else {
             }
             else {
                 Fail "GPIO 探测口径不一致：代码打开 $codeGpio，但 verify-deploy.sh 探测 $scriptGpio —— 探测的不是同一个设备"
-            }
-        }
-    }
-
-    # ── ③ OTA 默认分区 ──
-    # 口径链是三方：代码 default（ota/mod.rs）→ install.sh 写入 unit 的 Environment
-    # → verify-deploy.sh 读回 Environment 校验。
-    # install.sh 与代码默认值不一致时，install.sh 会把 unit 写成另一套路径，
-    # 而代码在环境变量缺失时回退自己那套 —— 两边指向不同分区，OTA 静默失败。
-    $otaText2 = ReadText "gateway-core/src/platform/ota/mod.rs"
-    $installText = ReadText "gateway-core/deploy/install.sh"
-    if ($null -eq $otaText2) {
-        Warn "找不到 ota/mod.rs（已在 C3 报告），跳过 OTA 口径断言"
-    }
-    elseif ($null -eq $installText) {
-        Warn "找不到 gateway-core/deploy/install.sh（已在 C3 报告），跳过 OTA 口径断言"
-    }
-    else {
-        $otaDefM = [regex]::Match($otaText2, '(?s)impl Default for AbPartitionConfig.*?\{(.*?)\n\s*\}')
-        $instM = [regex]::Match($installText, '(?m)^OTA_SLOT_A="\$\{GATEWAY_OTA_SLOT_A:-(/dev/[^"]+)\}"')
-        $instMB = [regex]::Match($installText, '(?m)^OTA_SLOT_B="\$\{GATEWAY_OTA_SLOT_B:-(/dev/[^"]+)\}"')
-        if (-not $otaDefM.Success) {
-            Warn "无法从 ota/mod.rs 解析 AbPartitionConfig::default（跳过）"
-        }
-        elseif (-not $instM.Success -or -not $instMB.Success) {
-            Warn "无法从 install.sh 解析 OTA_SLOT_A/B 的默认值（跳过）"
-        }
-        else {
-            $codeOta = @([regex]::Matches($otaDefM.Groups[1].Value, '"(/dev/[^"]+)"') | ForEach-Object { $_.Groups[1].Value })
-            $instOta = @($instM.Groups[1].Value, $instMB.Groups[1].Value)
-            $otaMiss = @($codeOta | Where-Object { $instOta -notcontains $_ })
-            if ($otaMiss.Count -eq 0) {
-                Ok "OTA 默认分区口径一致（代码 default 与 install.sh 均为 $($codeOta -join ', ')）"
-            }
-            else {
-                Fail "代码的 OTA 默认分区与 install.sh 写入 unit 的不一致：代码 $($codeOta -join ', ') vs install.sh $($instOta -join ', ') —— 环境变量缺失时两边会指向不同分区，OTA 静默失败"
             }
         }
     }

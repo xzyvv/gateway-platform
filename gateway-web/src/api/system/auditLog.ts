@@ -13,7 +13,7 @@ import { request } from '../index'
 export interface AuditLogEntry {
   /** 时间戳（毫秒 epoch） */
   ts: number
-  /** 操作类型，如 "config.update" / "ota.rollback" */
+  /** 操作类型，如 "config.update" / "config.rollback" */
   action: string
   /** 操作对象 */
   target: string

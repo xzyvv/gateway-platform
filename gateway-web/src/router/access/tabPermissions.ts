@@ -10,7 +10,7 @@ import { canAccessConfigTab, canAccessDeviceTab, identityCan, normalizeIdentity,
  * 判断角色，直接输入无权限深链时又会被当成“无效页签”静默回退。这里集中登记
  * 这些受限目标，供全局守卫、HubShell、SubTabPanel 和导航搜索共同使用。
  *
- * 角色只控制界面入口；API Key 还必须结合 whoami 返回的真实 scopes。
+ * 角色只控制界面入口。
  * 硬件能力、功能开关造成的动态隐藏不属于权限，仍由各 Hub 自行过滤。
  */
 export type TabAccessRole = Role['id']
@@ -40,14 +40,14 @@ const restrictedTargets: readonly RestrictedTarget[] = [
   {
     path: '/system',
     key: 'tab',
-    values: ['overview', 'scheduled-tasks', 'ota', 'api-keys', 'peripherals'],
+    values: ['overview', 'scheduled-tasks', 'api-keys'],
     roles: ADMIN_ONLY,
   },
   // 已合并页签的旧名同样受限；不能只保护转换后的宿主页签。
   {
     path: '/system',
     key: 'tab',
-    values: ['watchdog', 'certificates', 'cellular-status', 'gpio-control'],
+    values: ['watchdog', 'certificates'],
     roles: ADMIN_ONLY,
   },
   {
@@ -106,7 +106,7 @@ export function canAccessQueryTarget(
     const tabs = queryValues(target.query.tab)
     if (!canAccessDeviceTab(access, tabs[0])) return false
   }
-  // 角色限制仍作用于系统/上行等管理员页签；API Key 的完整配置能力已在上面按 scope 判定。
+  // 角色限制仍作用于系统/上行等管理员页签。
   return canAccessRestrictedQuery(target, access)
 }
 

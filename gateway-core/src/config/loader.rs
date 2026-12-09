@@ -208,11 +208,11 @@ impl ConfigLoader {
     ///   - 解析/校验失败 -> 返回 Err（不静默回退）。
     ///
     /// Bug 185 (N08): `reload` 现在返回 `Result` 已经 fail-closed，但调用方（API
-    /// 端点）在 reload 失败时只把错误透传出去，没有任何指引/审计/版本快照。
+    /// 端点）在 reload 失败时只把错误透传出去，没有任何指引/审计。
     /// 现场运维需要：
     ///   1. 知道 reload 失败次数 —— `Metrics::config_reload_rejected_total`（增量）
-    ///   2. reload 失败时能回退 —— 调用方应在调用 `reload()` 前先保存一份
-    ///      version_store 快照（见 config_apply.rs / API handler）。
+    ///   2. reload 失败时能回退 —— 调用方应保证磁盘与内存仍持有旧配置
+    ///      （见 config_apply.rs / API handler）。
     ///
     /// 本函数本身只做校验与装载；不直接访问 metrics（保持 ConfigLoader 不依赖
     /// 全局状态），指标与审计由调用方集中处理。

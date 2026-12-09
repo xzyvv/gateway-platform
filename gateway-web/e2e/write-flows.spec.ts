@@ -160,7 +160,7 @@ test('点位新增与删除：POST / DELETE 各走通一次并给出成功提示
  *
  * 注意：该用例不 mock 任何请求；端口隔离保证不会打到 8080 上的现场网关。
  */
-test('真实写链路：保存配置落版本快照（隔离网关，不 mock）', async ({ request }) => {
+test('真实写链路：保存配置落盘并生效（隔离网关，不 mock）', async ({ request }) => {
   const login = await request.post('/api/auth/login', {
     data: { username: 'admin', password: 'admin' },
   })
@@ -180,15 +180,7 @@ test('真实写链路：保存配置落版本快照（隔离网关，不 mock）
   expect(envelope.data).toBeTruthy()
   expect(envelope.data).toHaveProperty('buses')
 
-  // 2) 基线快照：空配置网关启动后版本库至少有一条（P2-1）
-  const before = await request.get('/api/config/versions', { headers })
-  expect(before.ok()).toBeTruthy()
-  // /api/config/versions 同样走 ApiResponse 信封（code/data/message），需解包 .data
-  const beforeBody = (await before.json()) as { code: number; data: { versions: unknown[] } }
-  expect(beforeBody.code).toBe(0)
-  expect(beforeBody.data.versions.length).toBeGreaterThanOrEqual(1)
-
-  // 3) 真实保存：原样提交当前配置（校验 → 热重载判定 → 落盘 → 落版本）
+  // 2) 真实保存：原样提交当前配置（校验 → 热重载判定 → 落盘）
   const saveResp = await request.post('/api/config', {
     headers,
     data: envelope.data,
@@ -198,10 +190,12 @@ test('真实写链路：保存配置落版本快照（隔离网关，不 mock）
   expect(saved.code).toBe(0)
   expect(saved.data.status).toBe('ok')
 
-  // 版本历史只追加：成功保存必须新增一条快照
-  const after = await request.get('/api/config/versions', { headers })
-  const afterBody = (await after.json()) as { code: number; data: { versions: unknown[] } }
-  expect(afterBody.data.versions.length).toBe(beforeBody.data.versions.length + 1)
+  // 3) 保存后重新读取仍拿到等价配置（落盘生效）
+  const afterResp = await request.get('/api/config', { headers })
+  expect(afterResp.status()).toBe(200)
+  const after = (await afterResp.json()) as { code: number; data: Record<string, unknown> }
+  expect(after.code).toBe(0)
+  expect(after.data).toHaveProperty('buses')
 })
 
 test('选设备后 URL 自动补回 ?tab=：页签定位不丢，内容区不卸载', async ({ page }) => {

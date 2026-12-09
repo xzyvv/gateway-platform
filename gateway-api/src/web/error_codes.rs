@@ -115,9 +115,7 @@ pub const LICENSE_REQUIRED: i32 = 7001;
 pub const LICENSE_INVALID: i32 = 7003;
 /// 未认证 / token 失效
 pub const UNAUTHORIZED: i32 = 8000;
-/// API Key 缺少写权限
-pub const API_KEY_NO_WRITE: i32 = 8003;
-/// API Key 缺少所需 scope（如 diagnostics:exec）
+/// 越权访问他人资源（如回放会话归属不符）
 pub const API_KEY_SCOPE: i32 = 8004;
 /// 拒绝通过普通配置写修改 web 凭据等敏感字段
 pub const SENSITIVE_FIELD_DENIED: i32 = 8005;
@@ -164,8 +162,7 @@ pub const ALL_CODES: &[(i32, &str)] = &[
     (LICENSE_REQUIRED, "尚未导入授权"),
     (LICENSE_INVALID, "授权已失效"),
     (UNAUTHORIZED, "未认证或登录已失效"),
-    (API_KEY_NO_WRITE, "API 密钥缺少写权限"),
-    (API_KEY_SCOPE, "API 密钥权限范围不足"),
+    (API_KEY_SCOPE, "越权访问他人资源"),
     (SENSITIVE_FIELD_DENIED, "敏感字段拒绝修改"),
     (REALTIME_LIMIT, "实时连接数超限"),
     (INTERNAL, "网关内部错误"),
@@ -210,7 +207,7 @@ pub fn http_status(code: i32) -> StatusCode {
 ///
 /// - `client`：改请求参数 / 换名字 / 先处理冲突资源
 /// - `device`：查总线与现场设备（接线、从站地址、采集是否在跑）
-/// - `auth`：换凭证、补 scope、导入或更新授权
+/// - `auth`：换凭证、导入或更新授权
 /// - `server`：记日志联系维护方
 /// - `ok`：成功
 pub fn category(code: i32) -> &'static str {
@@ -287,7 +284,7 @@ mod tests {
         }
         // 鉴权：未认证 401，权限不足 403
         assert_eq!(http_status(UNAUTHORIZED), StatusCode::UNAUTHORIZED);
-        for code in [API_KEY_NO_WRITE, API_KEY_SCOPE, SENSITIVE_FIELD_DENIED] {
+        for code in [API_KEY_SCOPE, SENSITIVE_FIELD_DENIED] {
             assert_eq!(http_status(code), StatusCode::FORBIDDEN, "code={code}");
         }
         // 依赖能力

@@ -168,7 +168,7 @@ pub async fn acquire_bus(state: &AppState, bus_name: &str) -> Result<DebugLease,
     })
 }
 
-/// 写一条调试下发审计（与 OTA/点位写入同级），失败不阻断业务流程。
+/// 写一条调试下发审计（与点位写入同级），失败不阻断业务流程。
 pub fn audit_send(state: &AppState, bus: &str, detail: &str) {
     state
         .platform

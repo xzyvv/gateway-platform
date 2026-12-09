@@ -69,7 +69,7 @@ describe('GlobalSessionBar', () => {
     expect(wrapper.text()).toContain('Modbus RTU')
   })
 
-  it('扫描页只显示总线；报文捕获与调试向导完全隐藏', async () => {
+  it('扫描页只显示总线；报文捕获完全隐藏', async () => {
     h.route.query = { tab: 'register-scan' }
     const scan = mount(GlobalSessionBar)
     expect(scan.find('[aria-label="当前会话总线"]').exists()).toBe(true)
@@ -78,10 +78,6 @@ describe('GlobalSessionBar', () => {
     h.route.query = { tab: 'packet-capture' }
     const capture = mount(GlobalSessionBar)
     expect(capture.find('.global-session').exists()).toBe(false)
-
-    h.route.query = { tab: 'debug-wizard' }
-    const wizard = mount(GlobalSessionBar)
-    expect(wizard.find('.global-session').exists()).toBe(false)
   })
 
   it('复制当前完整 URL，成功提示由 copyText 统一负责', async () => {

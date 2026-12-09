@@ -2,7 +2,7 @@
 //!
 //! 位置说明：本模块放在 `web/` 而非 `web/api/`。`arch_deps` 只约束 `web/api`
 //! 不得直接触摸 `gateway_core::south`；这里正是把 core 的总线能力收敛成
-//! handler 可用的稳定视图（与 `traits.rs` 的 `OtaStateView` 同一手法），
+//! handler 可用的稳定视图（与 `traits.rs` 的契约视图同一手法），
 //! handler 只依赖本模块的本地类型，core 侧重构不会外溢到业务代码。
 //!
 //! 分工：

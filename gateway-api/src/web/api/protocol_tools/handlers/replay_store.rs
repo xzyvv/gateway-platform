@@ -9,6 +9,7 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard};
 
 use once_cell::sync::Lazy;
@@ -43,6 +44,8 @@ fn purge_expired(lock: &mut Vec<ReplaySession>, now: i64) -> bool {
 /// 全局存储：进程启动后 lazy 初始化一次，之后所有 handler 共用同一实例。
 static STORE: Lazy<Mutex<Vec<ReplaySession>>> = Lazy::new(|| Mutex::new(Vec::new()));
 static LOADED: Once = Once::new();
+/// 落盘临时文件的进程内序号（保证并发落盘各用各的 tmp 名）。
+static TMP_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// 取全局存储的锁。
 ///
@@ -81,18 +84,24 @@ pub fn ensure_loaded(config_dir: &Path) {
     let _ = loaded;
 }
 
-/// 原子落盘：tmp + rename（跨文件系统时 fallback 到直接写）
-fn persist(config_dir: &Path) {
+/// 原子落盘：tmp + rename（跨文件系统时 fallback 到直接写）。
+///
+/// ROI-13：**调用方必须已持有 STORE 锁**并传入该锁下的快照。
+/// 原实现自行取锁克隆快照、在锁外写盘：两个并发 upsert/delete 会按各自的旧快照
+/// 交错写 tmp，最后 rename 的那份可能不是最新内存态（丢更新），而且两者写的是
+/// 同一个固定 tmp 名，可能把对方写了一半的内容 rename 成正式文件。
+fn persist_locked(config_dir: &Path, sessions: &[ReplaySession]) {
     let path = sessions_path(config_dir);
-    let sessions = lock_store().clone();
-    let Ok(json) = serde_json::to_string_pretty(&sessions) else {
+    let Ok(json) = serde_json::to_string_pretty(sessions) else {
         tracing::error!("packet-replay: serialize failed");
         return;
     };
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let tmp = path.with_extension("json.tmp");
+    // tmp 名带 pid + 进程内序号，避免并发落盘互相覆盖（与 ConfigLoader 同手法）。
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = path.with_extension(format!("json.tmp.{}.{seq}", std::process::id()));
     if std::fs::File::create(&tmp)
         .and_then(|mut f| f.write_all(json.as_bytes()))
         .and_then(|_| std::fs::rename(&tmp, &path))
@@ -123,10 +132,10 @@ fn purge_and_collect(config_dir: &Path) -> Vec<ReplaySession> {
     let mut lock = lock_store();
     let removed = purge_expired(&mut lock, now_ms());
     let snapshot = lock.clone();
-    drop(lock);
     if removed {
-        persist(config_dir);
+        persist_locked(config_dir, &snapshot);
     }
+    drop(lock);
     snapshot
 }
 
@@ -139,8 +148,8 @@ pub fn upsert(config_dir: &Path, session: ReplaySession) {
     } else {
         lock.push(session);
     }
-    drop(lock);
-    persist(config_dir);
+    // 持锁落盘：保证磁盘上的内容与内存态一致，不会被并发的旧快照覆盖。
+    persist_locked(config_dir, &lock);
 }
 
 /// 按 id 删除（不存在则 no-op）
@@ -149,10 +158,7 @@ pub fn delete(config_dir: &Path, id: &str) {
     let before = lock.len();
     lock.retain(|s| s.id != id);
     if lock.len() != before {
-        drop(lock);
-        persist(config_dir);
-    } else {
-        drop(lock);
+        persist_locked(config_dir, &lock);
     }
 }
 

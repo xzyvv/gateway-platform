@@ -31,8 +31,8 @@ mod trait_impl;
 pub(crate) use crate::south::protocol::convert_value;
 pub(crate) use crate::south::protocol::reverse_convert;
 pub(crate) use batch::{
-    encode_register_values, merge_batches, merge_write_batches, parse_point_value, write_kind_of,
-    WriteKind, MAX_WRITE_COILS, MAX_WRITE_REGISTERS,
+    encode_register_values, merge_batches, merge_write_batches, parse_point_value,
+    read_register_count, write_kind_of, WriteKind, MAX_WRITE_COILS, MAX_WRITE_REGISTERS,
 };
 // 供 gateway-api 的协议工具复用（帧构造单一来源），其余解析函数仍限 crate 内
 pub use frames::{build_read_request, rtu_frame};

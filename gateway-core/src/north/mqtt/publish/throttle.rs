@@ -12,6 +12,11 @@ use super::{MAX_THROTTLE_WAIT_MS, TOKEN_BUCKET_BURST_FACTOR};
 /// `now - opened_at < cooldown` 为假 → 误判"冷却已过"提前半开。
 /// 改为饱和减法：时钟回拨时 `elapsed = 0`，按"刚打开"处理（保守地留在冷却期，
 /// 不提前放行对故障 broker 的发布）。
+///
+/// 饱和减法只能"不提前放行"，**不能**解除回拨——`elapsed` 恒为 0 时调用方会
+/// 永久停在冷却期。故调用方（`state.rs::record_circuit_failure` 与
+/// `publish.rs::publish_batch`）已统一改用单调钟 [`super::mono_secs`]，
+/// 从源头消除 `now < opened_at`；本函数的饱和语义保留为纵深防御。
 pub(super) fn circuit_cooldown_active(opened_at: u64, now: u64, cooldown_secs: u64) -> bool {
     now.saturating_sub(opened_at) < cooldown_secs
 }

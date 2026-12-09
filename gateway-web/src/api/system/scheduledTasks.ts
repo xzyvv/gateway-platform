@@ -2,12 +2,12 @@
  * 计划任务（网关真实后端：/api/access/scheduled-tasks）
  *
  * 任务持久化在网关 SQLite，由网关内置调度器（15s tick）真实执行：
- * 读取点位 / 读取设备 / 备份配置 / 同步 NTP，单任务 60s 超时，到点串行执行。
+ * 读取点位 / 读取设备 / 同步 NTP，单任务 60s 超时，到点串行执行。
  * 下次执行时间（nextRunAt）由后端按 cron 表达式计算，前端不再推算。
  */
 import { request } from '../index'
 
-export type TaskType = 'read_point' | 'read_device' | 'backup_config' | 'sync_ntp'
+export type TaskType = 'read_point' | 'read_device' | 'sync_ntp'
 
 export interface ScheduleTask {
   id: string

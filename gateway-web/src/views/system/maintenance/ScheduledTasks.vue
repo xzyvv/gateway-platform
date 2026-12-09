@@ -31,7 +31,6 @@
           <el-select v-model="form.type" style="width: 100%">
             <el-option label="读取点位" value="read_point" />
             <el-option label="读取设备全部点位" value="read_device" />
-            <el-option label="备份配置" value="backup_config" />
             <el-option label="同步 NTP" value="sync_ntp" />
           </el-select>
         </el-form-item>
@@ -99,7 +98,6 @@ const presets = getCronPresets()
 const typeLabel: Record<TaskType, string> = {
   read_point: '读取点位',
   read_device: '读取设备',
-  backup_config: '备份配置',
   sync_ntp: '同步 NTP',
 }
 

@@ -10,17 +10,11 @@ vi.mock('element-plus', async () => {
 })
 
 import {
-  backupConfig,
-  compareConfigVersions,
   configDiff,
   exportConfig,
   getConfig,
-  getConfigVersion,
-  importConfig,
-  listConfigVersions,
   postConfig,
   reloadConfig,
-  rollbackConfigVersion,
   validateConfigDraft,
 } from './config'
 import type { GatewayConfig } from '../types'
@@ -163,19 +157,6 @@ describe('config 配置读写契约', () => {
     expect(firstCallConfig().params).toEqual({ include_secrets: true })
   })
 
-  // 锁定导入：PUT /api/config/import + { config } 包裹体
-  it('importConfig 走 PUT /api/config/import，请求体是 { config } 包裹体', async () => {
-    requestMock.mockResolvedValue({ status: 'ok' })
-    const cfg = sampleConfig()
-
-    await importConfig(cfg)
-
-    const call = firstCallConfig()
-    expect(call.method).toBe('PUT')
-    expect(call.url).toBe('/api/config/import')
-    expect(call.data).toEqual({ config: cfg })
-  })
-
   // 锁定热重载路径：POST /api/config/reload（不带请求体）
   it('reloadConfig 走 POST /api/config/reload 且不带请求体', async () => {
     requestMock.mockResolvedValue({ status: 'ok' })
@@ -186,47 +167,6 @@ describe('config 配置读写契约', () => {
     expect(call.method).toBe('POST')
     expect(call.url).toBe('/api/config/reload')
     expect(call.data).toBeUndefined()
-  })
-
-  // 锁定版本列表：后端返回 { versions: [...] } 包裹体，前端必须解开成数组
-  it('listConfigVersions 走 GET /api/config/versions 并把 { versions } 解开为数组', async () => {
-    const versions = [{ id: 3, created_at: 1700000000, message: 'backup', size: 12, is_current: true }]
-    requestMock.mockResolvedValue({ versions })
-
-    await expect(listConfigVersions()).resolves.toEqual(versions)
-
-    const call = firstCallConfig()
-    expect(call.method).toBe('GET')
-    expect(call.url).toBe('/api/config/versions')
-  })
-
-  // 边界：后端返回体缺 versions 字段时回退空数组，避免页面拿到 undefined 而崩溃
-  it('listConfigVersions 在响应缺少 versions 时回退空数组', async () => {
-    requestMock.mockResolvedValue({})
-    await expect(listConfigVersions()).resolves.toEqual([])
-  })
-
-  // 锁定单版本快照路径：GET /api/config/versions/:id
-  it('getConfigVersion 走 GET /api/config/versions/:id', async () => {
-    const snap = { schema_version: 1 }
-    requestMock.mockResolvedValue(snap)
-
-    await expect(getConfigVersion(7)).resolves.toBe(snap)
-
-    const call = firstCallConfig()
-    expect(call.method).toBe('GET')
-    expect(call.url).toBe('/api/config/versions/7')
-  })
-
-  // 锁定回滚路径：POST /api/config/versions/:id/rollback
-  it('rollbackConfigVersion 走 POST /api/config/versions/:id/rollback', async () => {
-    requestMock.mockResolvedValue({ status: 'ok' })
-
-    await rollbackConfigVersion(7)
-
-    const call = firstCallConfig()
-    expect(call.method).toBe('POST')
-    expect(call.url).toBe('/api/config/versions/7/rollback')
   })
 
   // 锁定 diff 请求体：后端 config_diff 直接吃 Json<GatewayConfig>，与 postConfig 同样是原始体
@@ -240,30 +180,6 @@ describe('config 配置读写契约', () => {
     expect(call.method).toBe('POST')
     expect(call.url).toBe('/api/config/diff')
     expect(call.data).toBe(cfg)
-  })
-
-  // 锁定手动备份路径：POST /api/config/backup
-  it('backupConfig 走 POST /api/config/backup', async () => {
-    requestMock.mockResolvedValue({ status: 'ok', version_id: 5, points: 12, devices: 3 })
-
-    await backupConfig()
-
-    const call = firstCallConfig()
-    expect(call.method).toBe('POST')
-    expect(call.url).toBe('/api/config/backup')
-  })
-
-  // 锁定版本对比路径：compare_to 以查询串直接拼进 url（不是 axios params），
-  // 误改成 params 会让后端拿不到 compare_to、退化成单版本自比较。
-  it('compareConfigVersions 把 compare_to 拼进 url 查询串', async () => {
-    requestMock.mockResolvedValue({ changed_fields: [], has_changes: false })
-
-    await compareConfigVersions(7, 9)
-
-    const call = firstCallConfig()
-    expect(call.method).toBe('GET')
-    expect(call.url).toBe('/api/config/versions/7/compare?compare_to=9')
-    expect(call.params).toBeUndefined()
   })
 
   // 错误分支：后端失败原样 reject，由页面给出「保存失败」等具体文案，api 层不吞错

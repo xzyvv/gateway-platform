@@ -1,10 +1,10 @@
 //! 配置域 SQLite 长驻连接
 //!
-//! 配置域的 6 个存储（配置版本快照 / 上行测试历史 / 限流规则 / API 密钥 /
+//! 配置域的 5 个存储（配置版本快照 / 上行测试历史 / 限流规则 /
 //! 计划任务 / 数据质量规则）此前**每个方法都新开一次连接**：`Connection::open`
 //! → `PRAGMA journal_mode=WAL` → `busy_timeout` → 用完即关。
 //!
-//! 其中 `ApiKeyStore::authenticate` 与 `RateRuleStore` 在**每个带 Key 的 HTTP
+//! 其中 `RateRuleStore` 在**每个带 Key 的 HTTP
 //! 请求**上都会被调用，属于请求热路径。单次 open 虽只有几十微秒，但包含打开
 //! 文件、解析库头、建 WAL 索引、关闭时刷 page cache 等系统调用与内存分配，
 //! 高频下是无谓开销，也让磁盘 IO 无法被 page cache 复用。
@@ -34,7 +34,7 @@ impl SharedConn {
     ///
     /// - `journal_mode=WAL`：写入不阻塞读，崩溃恢复由 WAL 保证
     /// - `busy_timeout=5000`：本库文件由多个 Store 各自持连接共享（如
-    ///   `config_versions.db` 同时被版本快照 / 上行测试历史 / 磁盘历史使用），
+    ///   `config_versions.db` 同时被上行测试历史 / 磁盘历史等使用），
     ///   WAL 下写者互斥，未设置超时会在 `SQLITE_BUSY` 时立即失败
     ///
     /// `ctx` 只用于错误信息，便于定位是哪个 Store 打开失败。

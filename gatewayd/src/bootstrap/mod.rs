@@ -8,7 +8,6 @@
 //!  2. 初始化日志（JSON + 日志轮转）
 //!  3. 启动看门狗（软件 + 可选硬件）
 //!  4. 初始化 NTP 同步
-//!  5. 初始化 GPIO（Linux）
 //!  6. 打开串口总线 + BusManager
 //!  7. 初始化 Collector（ProtocolRegistry 创建）
 //!  8. 初始化 SQLite 队列（DataQueue）
@@ -64,10 +63,9 @@ impl Drop for StartupCleanupGuard {
 // 3 个结构体承载子函数之间的依赖传递
 // ============================================================================
 
-/// 采集链（Step 2-7 产物）：logging/watchdog/NTP/GPIO/串口总线/采集器初始化结果。
+/// 采集链（Step 2-7 产物）：logging/watchdog/NTP/串口总线/采集器初始化结果。
 pub(crate) struct CollectionChain {
     pub(crate) ntp: Arc<gateway_core::platform::NtpManager>,
-    pub(crate) gpio: Arc<parking_lot::Mutex<gateway_core::platform::GpioController>>,
     pub(crate) bus_managers:
         std::collections::HashMap<String, Arc<gateway_core::south::bus::BusManager>>,
     pub(crate) collectors:
@@ -157,8 +155,8 @@ pub async fn run_with_config_path(config_path: &str) -> Result<()> {
     // 1.2: 初始化 supervision 基础设施层 metrics（供 spawn_supervised 等内部读取）
     gateway_core::engine::supervision::init(metrics.clone());
 
-    // 配置域共享库（config_versions.db）承载 config_versions / api_access_logs /
-    // disk_history / uplink_test_history 四张表，都有行数 retention，但 SQLite
+    // 配置域共享库（config_versions.db）承载 api_access_logs /
+    // disk_history / uplink_test_history 三张表，都有行数 retention，但 SQLite
     // 默认不会把 DELETE 释放的页还给文件系统 → 文件只增不减。
     // 在创建任何 Store 长驻连接之前做一次性 auto_vacuum 转换
     // （已有库需要跑一次 VACUUM），之后由 storage_maintenance 周期回收。
@@ -166,7 +164,7 @@ pub async fn run_with_config_path(config_path: &str) -> Result<()> {
         std::path::Path::new(gateway_core::shared::default_version_db()),
     );
 
-    // ===== Step 2-7: 采集链初始化（logging/watchdog/NTP/GPIO/串口/采集器）=====
+    // ===== Step 2-7: 采集链初始化（logging/watchdog/NTP/串口/采集器）=====
     let chain = init_collection_chain(&config, metrics.clone()).await?;
     // ===== Step 8-11: 北向与处理链初始化（队列/证书/MQTT/Pipeline）=====
     // P3：mut 供 assemble 取走北向通道表（含非 Clone 的 JoinHandle）。
@@ -179,23 +177,6 @@ pub async fn run_with_config_path(config_path: &str) -> Result<()> {
             .await?;
 
     // ===== 后台监控任务 =====
-    // API Key 调用统计批量化落盘：鉴权热路径只做内存自增，这里每 5s 单事务
-    // 批量写回 SQLite。任务随 runtime 退出；正常停机路径在 graceful_shutdown
-    // 中还会强制 flush 一次，确保最后一个周期的增量不丢。
-    {
-        let api_keys = app_state.platform.api_keys.clone();
-        gateway_core::engine::supervision::spawn_catch_unwind("api_key_usage_flush", async move {
-            let mut ticker = tokio::time::interval(std::time::Duration::from_secs(5));
-            ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            loop {
-                ticker.tick().await;
-                if let Err(e) = api_keys.flush() {
-                    tracing::warn!("api key usage flush failed: {}", e);
-                }
-            }
-        });
-    }
-
     // spawn_disk_monitor 内部使用 spawn_supervised（self-recovery），
     // 不返回 JoinHandle，因此 health_handles 始终为空；graceful_shutdown 中
     // 的 abort() 在空 Vec 上是 no-op。
@@ -295,7 +276,6 @@ pub async fn run_with_config_path(config_path: &str) -> Result<()> {
         north_dispatcher: north.north_dispatcher.clone(),
         mqtt: north.mqtt.clone(),
         queue: north.queue.clone(),
-        state: app_state.clone(),
         cellular,
         health_handles,
         north_servers,

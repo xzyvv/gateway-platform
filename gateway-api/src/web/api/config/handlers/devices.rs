@@ -205,7 +205,7 @@ pub async fn delete_device(
     }
     apply_reload(&state, &old, cfg).await?;
     // E1: 级联删除测点是破坏性操作，须落审计——原实现只打 tracing::warn，
-    // 审计日志中无任何删除记录。与 D3 的 config.rollback / ota.* 单独审计一致：
+    // 审计日志中无任何删除记录。与 D3 的 config.rollback 单独审计一致：
     // 在统一入口已落的通用 config.update 之外，再补一条带设备与级联数量的
     // 专用记录，便于事后追溯「删了哪台设备、连带删了多少测点」。
     // 放在 apply_reload 成功之后：保存/热重载失败时删除并未生效，不应留审计。

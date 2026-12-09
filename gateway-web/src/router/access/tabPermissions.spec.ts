@@ -8,7 +8,7 @@ import {
 
 describe('页签级权限策略', () => {
   it('系统管理页签仅管理员可访问，日志页签对所有角色开放', () => {
-    for (const tab of ['overview', 'scheduled-tasks', 'ota', 'api-keys', 'peripherals']) {
+    for (const tab of ['overview', 'scheduled-tasks', 'api-keys']) {
       expect(canAccessRouteQuery({ path: '/system', query: { tab } }, 'operator')).toBe(false)
       expect(canAccessRouteQuery({ path: '/system', query: { tab } }, 'viewer')).toBe(false)
       expect(canAccessRouteQuery({ path: '/system', query: { tab } }, 'admin')).toBe(true)
@@ -29,9 +29,6 @@ describe('页签级权限策略', () => {
       path: '/system', query: { tab: 'api-keys', sub: 'certificates' },
     }, 'operator')).toBe(false)
     expect(canAccessRouteQuery({
-      path: '/system', query: { tab: 'peripherals', sub: 'gpio-control' },
-    }, 'viewer')).toBe(false)
-    expect(canAccessRouteQuery({
       path: '/system', query: { tab: 'scheduled-tasks', sub: 'watchdog' },
     }, 'operator')).toBe(false)
     expect(canAccessRouteQuery({
@@ -48,17 +45,15 @@ describe('页签级权限策略', () => {
   })
 
   it('其他 Hub 的未知 tab 交给路由契约和 Hub 回退，不在权限表中误伤', () => {
-    expect(canAccessRouteQuery({ path: '/ops', query: { tab: 'ota' } }, 'viewer')).toBe(true)
+    expect(canAccessRouteQuery({ path: '/ops', query: { tab: 'peripherals' } }, 'viewer')).toBe(true)
     expect(canAccessRouteQuery({ path: '/points', query: { tab: 'points', tool: 'point-clone' } }, 'viewer')).toBe(true)
     expect(canAccessQueryTarget({ path: '/system', query: { tab: 'unknown' } }, 'viewer')).toBe(true)
   })
 
   it('配置 Hub 整页回归配置写域；快速接入按设备 Hub 的同名页签鉴权', () => {
     expect(canAccessRouteQuery({ path: '/system/config', query: {} }, 'operator')).toBe(false)
-    for (const tab of ['runtime-config', 'config-versions', 'config-io']) {
-      expect(canAccessRouteQuery({ path: '/system/config', query: { tab } }, 'operator')).toBe(false)
-      expect(canAccessRouteQuery({ path: '/system/config', query: { tab } }, 'admin')).toBe(true)
-    }
+    expect(canAccessRouteQuery({ path: '/system/config', query: { tab: 'runtime-config' } }, 'operator')).toBe(false)
+    expect(canAccessRouteQuery({ path: '/system/config', query: { tab: 'runtime-config' } }, 'admin')).toBe(true)
     expect(canAccessRouteQuery({ path: '/devices', query: { tab: 'quick-setup' } }, 'operator')).toBe(true)
     expect(canAccessRouteQuery({ path: '/devices', query: { tab: 'quick-setup' } }, 'admin')).toBe(true)
     expect(canAccessRouteQuery({ path: '/devices', query: { tab: 'quick-setup' } }, 'viewer')).toBe(false)
@@ -67,7 +62,7 @@ describe('页签级权限策略', () => {
   })
 
   it('静态链接检查支持完整 path/query，并保护配置管理整页', () => {
-    expect(canAccessPath('/system?tab=ota', 'operator')).toBe(false)
+    expect(canAccessPath('/system?tab=api-keys', 'operator')).toBe(false)
     expect(canAccessPath('/system?tab=logs&sub=audit-log#row', 'operator')).toBe(false)
     expect(canAccessPath('/system?tab=logs#realtime', 'viewer')).toBe(true)
     expect(canAccessPath('/system/config?tab=runtime-config', 'operator')).toBe(false)

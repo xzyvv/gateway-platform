@@ -402,7 +402,6 @@ jobs:
             --test api_contract \
             --test read_api_coverage \
             --test health_report_api \
-            --test config_version_redaction \
             --test core_domains_api \
             --test quality_api \
             --test license_api \
@@ -497,7 +496,6 @@ jobs:
             GATEWAY_AUDIT_LOG="$WORK/audit.log" \
             GATEWAY_DIAG_LOG="$WORK/gateway.log" \
             GATEWAY_LOG_DIR="$WORK/logs" \
-            GATEWAY_OTA_STAGING="$WORK/ota" \
             GATEWAY_TEMPLATE_BUILTIN="$WORK/templates/builtin" \
             GATEWAY_TEMPLATE_CUSTOM="$WORK/templates/custom" \
             GATEWAY_LUA_SCRIPT="$WORK/process.lua" \

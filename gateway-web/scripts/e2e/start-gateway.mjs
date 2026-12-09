@@ -104,7 +104,6 @@ const isolatedEnv = {
   GATEWAY_AUDIT_LOG: join(workDir, 'audit.log'),
   GATEWAY_DIAG_LOG: join(workDir, 'gateway.log'),
   GATEWAY_LOG_DIR: join(workDir, 'logs'),
-  GATEWAY_OTA_STAGING: join(workDir, 'ota'),
   GATEWAY_TEMPLATE_BUILTIN: join(workDir, 'templates', 'builtin'),
   GATEWAY_TEMPLATE_CUSTOM: join(workDir, 'templates', 'custom'),
   GATEWAY_LUA_SCRIPT: join(workDir, 'process.lua'),

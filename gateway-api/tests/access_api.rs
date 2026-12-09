@@ -1,10 +1,9 @@
-//! 访问控制域（限流规则 / API 密钥 / 计划任务）集成测试
+//! 访问控制域（限流规则 / 计划任务）集成测试
 //!
 //! 覆盖范围：
 //! - 读接口匿名可访问、写接口必须带主 token（鉴权分层）
 //! - 限流规则 CRUD、入参校验（含防自锁）、规则真实生效（429 + Retry-After）
 //! - 访问日志/统计落库（异步旁路写，故用轮询等待）
-//! - API 密钥一次性返回完整 Key、scope 校验、停用后失效
 //! - 计划任务 CRUD、nextRunAt 计算、run-now 结果回写
 
 mod common;
@@ -81,7 +80,7 @@ async fn read_endpoints_require_token_under_sensitive_path() {
     let state = mock_app_state();
     let app = gateway_api::web::build_router(state);
 
-    // `/api/access/*` 属敏感读路径（密钥与限流日志即凭据）：即便 allow_anon_read=true，
+    // `/api/access/*` 属敏感读路径（限流规则与访问日志即凭据）：即便 allow_anon_read=true，
     // 匿名读也必须被拦成 401（见 middleware::auth::is_sensitive_read_path）
     let (status, _) = call(&app, req("GET", "/api/access/rate-rules", None, None)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
@@ -90,7 +89,6 @@ async fn read_endpoints_require_token_under_sensitive_path() {
         "/api/access/rate-rules",
         "/api/access/rate-stats",
         "/api/access/rate-logs",
-        "/api/access/api-keys",
         "/api/access/scheduled-tasks",
     ] {
         let (status, body) = call_auth(&app, "GET", uri, None).await;
@@ -264,162 +262,6 @@ async fn rate_rule_actually_limits_and_logs() {
     );
     let stats = state.platform.rate_rules.stats().expect("stats");
     assert!(stats.limited_requests >= 1, "限流计数应增加: {:?}", stats);
-}
-
-#[tokio::test]
-async fn api_key_create_returns_full_key_once() {
-    let state = mock_app_state();
-    let app = gateway_api::web::build_router(state);
-
-    let (status, body) = call_auth(
-        &app,
-        "POST",
-        "/api/access/api-keys",
-        Some(
-            serde_json::json!({ "name": "对接方A", "scopes": ["points:read"], "expiresDays": 30 }),
-        ),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "创建失败: {}", body);
-
-    let key = body["data"]["key"].as_str().expect("完整 key").to_string();
-    let preview = body["data"]["keyPreview"]
-        .as_str()
-        .expect("预览")
-        .to_string();
-    assert!(key.starts_with("gwk_"));
-    assert_eq!(key.len(), 44, "gwk_ + 40 hex");
-    assert_eq!(preview, format!("{}…{}", &key[..8], &key[key.len() - 4..]));
-    assert!(body["data"]["expiresAt"].is_number());
-
-    // 列表不再暴露完整 Key（/api/access 为敏感读路径，需带 token）
-    let (_, list) = call_auth(&app, "GET", "/api/access/api-keys", None).await;
-    let items = list["data"].as_array().expect("array");
-    assert_eq!(items.len(), 1);
-    assert!(items[0].get("key").is_none(), "列表不应返回完整 Key");
-    assert_eq!(items[0]["keyPreview"], preview);
-    assert_eq!(items[0]["callCount"], 0);
-}
-
-#[tokio::test]
-async fn api_key_scope_and_lifecycle() {
-    let state = mock_app_state();
-    let app = gateway_api::web::build_router(state);
-
-    let (_, created) = call_auth(
-        &app,
-        "POST",
-        "/api/access/api-keys",
-        Some(serde_json::json!({ "name": "只读", "scopes": ["points:read"] })),
-    )
-    .await;
-    let id = created["data"]["id"].as_str().expect("id").to_string();
-    let key = created["data"]["key"].as_str().expect("key").to_string();
-
-    // 只读密钥可读
-    let (status, _) = call(&app, req("GET", "/api/access/rate-stats", None, Some(&key))).await;
-    assert_eq!(status, StatusCode::OK);
-
-    // 只读密钥写 → 403/8003
-    let (status, body) = call(
-        &app,
-        req(
-            "POST",
-            "/api/access/rate-rules",
-            Some(rule_body("r", "/api/points", "GET", 10)),
-            Some(&key),
-        ),
-    )
-    .await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(body["code"], 8003);
-
-    // 主 token 停用密钥后，密钥立即失效（401，与错误 token 同返，防枚举）
-    let uri = format!("/api/access/api-keys/{}", id);
-    let (status, _) = call_auth(
-        &app,
-        "PUT",
-        &uri,
-        Some(serde_json::json!({ "enabled": false })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-
-    let (status, body) = call(
-        &app,
-        req(
-            "POST",
-            "/api/access/rate-rules",
-            Some(rule_body("r", "/api/points", "GET", 10)),
-            Some(&key),
-        ),
-    )
-    .await;
-    assert_eq!(status, StatusCode::UNAUTHORIZED);
-    assert_eq!(body["code"], 8000);
-}
-
-#[tokio::test]
-async fn api_key_with_write_scope_can_write() {
-    let state = mock_app_state();
-    let app = gateway_api::web::build_router(state);
-
-    let (_, created) = call_auth(
-        &app,
-        "POST",
-        "/api/access/api-keys",
-        Some(serde_json::json!({ "name": "可写", "scopes": ["points:write"] })),
-    )
-    .await;
-    let key = created["data"]["key"].as_str().expect("key").to_string();
-
-    // points:write 密钥可写点位域（POST 语义的检索接口，入参简单且无副作用）
-    let (status, body) = call(
-        &app,
-        req(
-            "POST",
-            "/api/point-tools/find-replace/search",
-            Some(serde_json::json!({ "keyword": "不存在", "scope": "all" })),
-            Some(&key),
-        ),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "点位域写 scope 应放行: {}", body);
-    assert_eq!(body["code"], 0);
-    assert!(body["data"].is_array(), "返回结果数组");
-
-    // 跨域写被拒：同一密钥不能改限流规则（系统域写操作仅主 token）
-    let (status, body) = call(
-        &app,
-        req(
-            "POST",
-            "/api/access/rate-rules",
-            Some(rule_body("r", "/api/devices", "GET", 20)),
-            Some(&key),
-        ),
-    )
-    .await;
-    assert_eq!(status, StatusCode::FORBIDDEN, "跨域写应被拒: {}", body);
-    assert_eq!(body["code"], 8003);
-}
-
-#[tokio::test]
-async fn api_key_rejects_unknown_scope() {
-    let state = mock_app_state();
-    let app = gateway_api::web::build_router(state);
-
-    let (status, body) = call_auth(
-        &app,
-        "POST",
-        "/api/access/api-keys",
-        Some(serde_json::json!({ "name": "x", "scopes": ["root:all"] })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert!(body["message"]
-        .as_str()
-        .unwrap_or("")
-        .contains("未知权限范围"));
 }
 
 #[tokio::test]

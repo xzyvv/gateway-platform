@@ -1,6 +1,6 @@
 //! 计划任务存储（SQLite）
 //!
-//! 与 config_versions 共用 `default_version_db()` 库文件（WAL + busy_timeout=5000）。
+//! 与限流规则共用 `default_version_db()` 库文件（WAL + busy_timeout=5000）。
 //!
 //! 调度语义：
 //! - `cron` 为 5 段标准 cron 表达式（分 时 日 月 周），由 `shared::cron` 解析
@@ -27,9 +27,6 @@ pub enum TaskType {
     /// 读取设备全部点位
     #[serde(rename = "read_device")]
     ReadDevice,
-    /// 备份当前配置（写一条配置版本快照）
-    #[serde(rename = "backup_config")]
-    BackupConfig,
     /// 立即同步 NTP 时间
     #[serde(rename = "sync_ntp")]
     SyncNtp,
@@ -40,7 +37,6 @@ impl TaskType {
         match self {
             TaskType::ReadPoint => "read_point",
             TaskType::ReadDevice => "read_device",
-            TaskType::BackupConfig => "backup_config",
             TaskType::SyncNtp => "sync_ntp",
         }
     }
@@ -48,7 +44,6 @@ impl TaskType {
         match s {
             "read_point" => Some(TaskType::ReadPoint),
             "read_device" => Some(TaskType::ReadDevice),
-            "backup_config" => Some(TaskType::BackupConfig),
             "sync_ntp" => Some(TaskType::SyncNtp),
             _ => None,
         }
@@ -275,13 +270,22 @@ impl ScheduledTaskStore {
 fn row_to_task(row: &rusqlite::Row<'_>) -> rusqlite::Result<ScheduledTask> {
     let task_type_str: String = row.get(2)?;
     let last_status_str: Option<String> = row.get(9)?;
+    // 未知任务类型不能静默改写成 `read_point`：典型来源是已下线的 `backup_config`
+    // 留在旧库里的历史行——它们没有 target，改写后会变成「读点位」任务，每个 cron
+    // 周期执行一次并回写 `last_error="任务缺少目标 ID"`，`run_count` 持续增长，
+    // 前端展示成无目标的读点位任务，原类型永久丢失。
+    //
+    // 改为强制禁用：任务仍出现在列表里（运维看得见、可手工删除或改类型），
+    // 但不进 `due_tasks`，不再产生噪声执行记录。`update` 走显式 `TaskType`，
+    // 用户重新启用时会把类型一并落库，不会再回到未知态。
+    let task_type = TaskType::parse(&task_type_str);
     Ok(ScheduledTask {
         id: row.get(0)?,
         name: row.get(1)?,
-        task_type: TaskType::parse(&task_type_str).unwrap_or(TaskType::ReadPoint),
+        task_type: task_type.unwrap_or(TaskType::ReadPoint),
         target: row.get(3)?,
         cron: row.get(4)?,
-        enabled: row.get::<_, i64>(5)? != 0,
+        enabled: row.get::<_, i64>(5)? != 0 && task_type.is_some(),
         last_run_at: row.get(6)?,
         next_run_at: row.get(7)?,
         run_count: row.get::<_, i64>(8)? as u64,

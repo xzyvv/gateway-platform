@@ -54,8 +54,9 @@ import { ElMessage } from 'element-plus'
 
 const TASK: ScheduleTask = {
   id: 't1',
-  name: '每日备份',
-  type: 'backup_config',
+  name: '每日读点位',
+  type: 'read_point',
+  target: 'temp_01',
   cron: '0 2 * * *',
   enabled: true,
   nextRunAt: 1780000000000,
@@ -102,8 +103,8 @@ describe('ScheduledTasks.vue', () => {
 
     expect(listTasksMock).toHaveBeenCalledTimes(1)
     const text = wrapper.text()
-    expect(text).toContain('每日备份')
-    expect(text).toContain('备份配置')
+    expect(text).toContain('每日读点位')
+    expect(text).toContain('读取点位')
     expect(text).toContain('0 2 * * *')
     expect(text).toContain('成功')
     // 启用中且有 nextRunAt：渲染 formatDateTime 结果；绝不出现 Invalid Date
@@ -185,7 +186,7 @@ describe('ScheduledTasks.vue', () => {
     await (await findButton(wrapper, '删除')).trigger('click')
     await settle()
 
-    expect(confirmDeleteMock).toHaveBeenCalledWith('每日备份')
+    expect(confirmDeleteMock).toHaveBeenCalledWith('每日读点位')
     expect(deleteTaskMock).toHaveBeenCalledWith('t1')
     expect(ElMessage.success).toHaveBeenCalledWith('已删除')
     expect(listTasksMock).toHaveBeenCalledTimes(2)
@@ -201,14 +202,14 @@ describe('ScheduledTasks.vue', () => {
 
     await (await findButton(wrapper, '重试')).trigger('click')
     await settle()
-    expect(wrapper.text()).toContain('每日备份')
+    expect(wrapper.text()).toContain('每日读点位')
     expect(wrapper.find('.table-error').exists()).toBe(false)
 
     listTasksMock.mockRejectedValueOnce(new Error('network down'))
     await (await findButton(wrapper, '刷新')).trigger('click')
     await settle()
 
-    expect(wrapper.text()).toContain('每日备份')
+    expect(wrapper.text()).toContain('每日读点位')
     expect(wrapper.text()).toContain('刷新计划任务失败，以下旧列表可能不是最新：network down')
   })
 

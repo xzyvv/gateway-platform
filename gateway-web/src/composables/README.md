@@ -56,7 +56,6 @@
 |------|------|---------|
 | useConfigActions | 配置编辑动作（保存/导入/导出/预览） | RuntimeConfig.vue |
 | useConfigJson | 「原始 JSON」标签文本态与 raw ↔ config 双向同步 | useConfigActions |
-| useConfigVersions | 配置版本历史 + diff | ConfigVersions.vue / dialogs/ConfigChangePreview.vue |
 
 ### dashboard/ —— 仪表盘
 
@@ -135,7 +134,7 @@
   composable 委托读取，而不是各页面直接 `listDevices()`。
 - **登录会话已整体删除**（第二轮 E2）：原 `composables/system/useSessions.ts` → `stores/loginSessions.ts`
   只是前端 localStorage 模拟；网关只支持单 token，「强制下线」对其他会话并不生效，属误导性假功能。
-  要让已有访问失效，只能改登录密码或重新生成 API 密钥（系统 › 安全凭据）。勿再引入会话列表。
+  要让已有访问失效，只能改登录密码或重新生成主 API Token（系统 › 安全凭据）。勿再引入会话列表。
 - 命名冲突时以「谁的生命周期更长」为准：跨路由 → store，随页面创建销毁 → composable。
 
 ## 新增 composable 模板

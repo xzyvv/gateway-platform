@@ -179,7 +179,7 @@ fn p0_3_opcua_bus_credentials_encrypt_roundtrip() {
 
 // ===== C5 修复配套回归测试 =====
 
-// C5: 内存中的配置在 load() 时已被 decrypt 成明文，若 save()/save_version()
+// C5: 内存中的配置在 load() 时已被 decrypt 成明文，若 save()
 // 直接序列化内存配置，就会把 api_token / password 明文写回磁盘，
 // 使 `enc:` 保护在第一次在线保存后即失效。encrypt_config_secrets 在落盘前
 // 统一重新加密；这里钉住三点：
@@ -192,7 +192,6 @@ fn c5_encrypt_config_secrets_roundtrip_and_idempotent() {
 
     const PLAIN_WEB_TOKEN: &str = "web-token-plain";
     const PLAIN_WEB_PWHASH: &str = "pbkdf2$1000$salt$hash-plain";
-    const PLAIN_OTA_KEY: &str = "ota-signing-key-plain";
     const PLAIN_MQTT_USER: &str = "mqtt-user-plain";
     const PLAIN_MQTT_PASS: &str = "mqtt-pass-plain";
     const PLAIN_CELL_USER: &str = "cell-user-plain";
@@ -205,7 +204,6 @@ fn c5_encrypt_config_secrets_roundtrip_and_idempotent() {
     let web = WebConfig {
         api_token: PLAIN_WEB_TOKEN.to_string(),
         password_hash: PLAIN_WEB_PWHASH.to_string(),
-        ota_signing_key: Some(PLAIN_OTA_KEY.to_string()),
         ..Default::default()
     };
     cfg.web = Some(web);
@@ -226,10 +224,6 @@ fn c5_encrypt_config_secrets_roundtrip_and_idempotent() {
     let web = cfg.web.as_ref().unwrap();
     assert!(is_encrypted(&web.api_token), "web.api_token 未加密");
     assert!(is_encrypted(&web.password_hash), "web.password_hash 未加密");
-    assert!(
-        is_encrypted(web.ota_signing_key.as_deref().unwrap()),
-        "web.ota_signing_key 未加密"
-    );
     assert!(
         is_encrypted(cfg.mqtt.username.as_deref().unwrap()),
         "mqtt.username 未加密"
@@ -260,7 +254,6 @@ fn c5_encrypt_config_secrets_roundtrip_and_idempotent() {
     let web = cfg.web.as_ref().unwrap();
     assert_eq!(web.api_token, PLAIN_WEB_TOKEN);
     assert_eq!(web.password_hash, PLAIN_WEB_PWHASH);
-    assert_eq!(web.ota_signing_key.as_deref(), Some(PLAIN_OTA_KEY));
     assert_eq!(cfg.mqtt.username.as_deref(), Some(PLAIN_MQTT_USER));
     assert_eq!(cfg.mqtt.password.as_deref(), Some(PLAIN_MQTT_PASS));
     let cell = cfg.cellular.as_ref().unwrap();

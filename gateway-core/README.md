@@ -10,9 +10,9 @@
 - **边缘处理**：时间窗口聚合（last/avg/max/min/sum）、死区过滤、变化上传
 - **断网续传**：SQLite WAL 持久化队列，MQTT QoS1 ACK 确认
 - **工程量换算**：公式/scale+offset 两层换算 + CT/PT 变比独立分层
-- **安全**：OTA Ed25519 签名验签、HTTPS、配置敏感字段加密、Bearer Token 鉴权
+- **安全**：HTTPS、配置敏感字段加密、Bearer Token 鉴权
 - **运维**：Web UI（Vue 3 前端，按设备 / 点位 / 采集 / 数据 / 上行 / 运维 / 系统业务域分组，共同构成 70+ 功能页签；协议调试台统一扫描、报文与从站模拟）、Prometheus 指标、JSON 结构化日志、配置版本回滚
-- **可靠性**：软件+硬件看门狗、A/B 分区 OTA、supervision 自动重启
+- **可靠性**：软件+硬件看门狗、supervision 自动重启
 
 ## 编译
 
@@ -53,7 +53,6 @@ cargo test
   data_queue.db        # 数据队列（SQLite WAL）
   mqtt_outbox.db       # MQTT QoS1 持久化 outbox
   config_versions.db   # 配置版本快照（SQLite）
-  ota/                 # OTA 固件暂存
   certs/               # TLS 证书（自动生成）
 /var/log/gateway/
   gateway.log          # 日志（按天滚动，保留7天）
@@ -86,7 +85,7 @@ sudo usermod -aG dialout gateway
 
 # 创建目录
 sudo mkdir -p /opt/gatewayd /etc/gateway/templates/builtin /etc/gateway/templates/custom
-sudo mkdir -p /var/lib/gateway/certs /var/lib/gateway/ota /var/log/gateway
+sudo mkdir -p /var/lib/gateway/certs /var/log/gateway
 
 # 拷贝二进制和配置
 sudo cp target/release/gatewayd /opt/gatewayd/
@@ -218,15 +217,7 @@ sudo systemctl start gateway
 - **功率/电量点**：配 `ct_ratio` + `pt_ratio`（两个都填）
 - **频率/功率因数**：不配变比
 
-### 6. OTA 升级
-
-1. 进入「固件升级」tab
-2. 上传固件包（`.bin` 文件）
-3. 系统自动验证 → 写入备用分区 → 等待重启
-4. 点击「重启」应用新固件
-5. 如新固件启动失败，A/B 分区自动回滚
-
-### 7. 敏感字段加密
+### 6. 敏感字段加密
 
 配置文件中的 `api_token` 和 `mqtt.password` 支持加密存储：
 
@@ -252,7 +243,7 @@ gateway-core/src/     # 引擎库（lib）
   pipeline/         # 边缘处理管道（过滤/公式/入队）
   queue/            # SQLite WAL 队列
   north/            # 北向上报（MQTT/Webhook/Server）
-  platform/         # NTP / OTA / GPIO / 蜂窝 / 看门狗
+  platform/         # NTP / GPIO / 蜂窝 / 看门狗
   engine/           # 日志 / 指标 / 事件总线 / 健康监控
   crypto/ license/  # 加密与 license 校验
 

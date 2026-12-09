@@ -98,17 +98,17 @@ fn build_probe_frame(_slave: u8) -> Option<Vec<u8>> {
 /// 「明确失败、可安全重试」，会造成重复写（累加 / 脉冲类点位直接出错）。
 ///
 /// 正常路径通过 [`Self::respond`] 回送并置空 sender；`Drop` 只在异常取消时兜底。
-struct TxnResponder {
-    response_tx: Option<tokio::sync::oneshot::Sender<Result<Vec<u8>, CollectorError>>>,
-    frame_sent: Arc<AtomicBool>,
-    is_write: bool,
+pub(super) struct TxnResponder {
+    pub(super) response_tx: Option<tokio::sync::oneshot::Sender<Result<Vec<u8>, CollectorError>>>,
+    pub(super) frame_sent: Arc<AtomicBool>,
+    pub(super) is_write: bool,
     /// U-7：取消写计数（与总体 `write_uncertain_total` 分开，回答
     /// 「这次 reload 打断了多少写」）。
-    metrics: Arc<Metrics>,
+    pub(super) metrics: Arc<Metrics>,
 }
 
 impl TxnResponder {
-    fn respond(&mut self, result: Result<Vec<u8>, CollectorError>) {
+    pub(super) fn respond(&mut self, result: Result<Vec<u8>, CollectorError>) {
         if let Some(tx) = self.response_tx.take() {
             let _ = tx.send(result);
         }

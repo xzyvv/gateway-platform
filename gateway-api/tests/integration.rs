@@ -351,7 +351,7 @@ mod uplink_auth_integration {
 
 // ============================================================
 // 回归：配置敏感字段脱敏（P0-2 / P0-3）
-// GET /api/config 与 /api/config/versions/:id 必须脱敏明文凭据；
+// GET /api/config 必须脱敏明文凭据；
 // 保存路径必须把前端回传的占位值还原为真实值（不触碰即保留），
 // 用户清空字段才是真正清除。
 // ============================================================
@@ -494,39 +494,6 @@ mod config_redaction_integration {
             !body.contains("Failed to deserialize query string"),
             "不应再透出 axum 原始文案, got {body}"
         );
-    }
-
-    /// P0-3：版本快照同样脱敏（快照可能来自 export 等带明文的内容）
-    #[tokio::test]
-    async fn config_version_snapshot_redacts_secrets() {
-        let state = mock_app_state();
-        let mut cfg = state.config.load_full().as_ref().clone();
-        cfg.mqtt.username = Some("snap-user".to_string());
-        cfg.mqtt.password = Some("snap-pass-s3cret".to_string());
-        let body = serde_json::to_string(&cfg).unwrap();
-        let app = build_router(state.clone());
-        let res = app.oneshot(post_config_req(body)).await.unwrap();
-        assert_eq!(
-            res.status(),
-            StatusCode::OK,
-            "POST /api/config 应成功以创建快照"
-        );
-        // 快照读同属敏感读路径（必须带 token），且响应必须脱敏
-        let app = build_router(state);
-        let req = Request::builder()
-            .method("GET")
-            .uri("/api/config/versions/1")
-            .header("authorization", format!("Bearer {}", TOKEN))
-            .body(Body::empty())
-            .unwrap();
-        let res = app.oneshot(req).await.unwrap();
-        let body = body_string(res).await;
-        assert!(
-            !body.contains("snap-pass-s3cret"),
-            "快照 mqtt 密码泄露: {}",
-            body
-        );
-        assert!(body.contains(REDACTED), "快照脱敏占位值缺失: {}", body);
     }
 
     /// 保存路径还原占位值：前端不触碰敏感字段（回传 ********）时保留真实值
@@ -802,7 +769,7 @@ mod points_address_index_integration {
 // D3: 审计日志覆盖 —— 敏感操作必须写入真实 AuditLog 且可查询
 // ============================================================
 // 回归：原先 web 层仅调用 tracing 桩 `audit_log_imported()`，真实 AuditLog
-// 从不落盘，`/api/audit/logs` 恒为空。现敏感操作（OTA / 配置变更）统一写入
+// 从不落盘，`/api/audit/logs` 恒为空。现敏感操作（NTP 校时 / 配置变更）统一写入
 // AuditLog，须能通过查询端点读回。
 
 mod audit_integration {
@@ -820,25 +787,27 @@ mod audit_integration {
         serde_json::from_slice(&bytes).unwrap()
     }
 
-    /// OTA 回滚成功后，审计查询端点应能读回 action=ota.rollback 的记录
+    /// NTP 校时成功后，审计查询端点应能读回 action=ntp.sync 的记录
     #[tokio::test]
-    async fn ota_rollback_writes_queryable_audit_entry() {
+    async fn ntp_sync_writes_queryable_audit_entry() {
         let state = mock_app_state();
         let app = build_router(state);
 
-        // 1) 执行敏感操作：OTA 回滚（mock OTA 返回 Ok，不触碰磁盘）
-        let res = app
-            .clone()
-            .oneshot(
+        // 1) 执行敏感操作：手动校时（NTP 不可达时回落 RTC，接口不报错）
+        let res = tokio::time::timeout(
+            std::time::Duration::from_secs(60),
+            app.clone().oneshot(
                 Request::builder()
                     .method("POST")
-                    .uri("/api/ota/rollback")
+                    .uri("/api/ntp/sync")
                     .header("authorization", TOKEN)
                     .body(Body::empty())
                     .unwrap(),
-            )
-            .await
-            .unwrap();
+            ),
+        )
+        .await
+        .expect("校时接口不应挂起超过 60s")
+        .unwrap();
         assert_eq!(res.status(), StatusCode::OK);
 
         // 2) 查询审计日志，必须读回该记录（证明写入的是真实 AuditLog，而非 tracing 桩）
@@ -846,7 +815,7 @@ mod audit_integration {
             .oneshot(
                 Request::builder()
                     .method("GET")
-                    .uri("/api/audit/logs?action=ota.rollback")
+                    .uri("/api/audit/logs?action=ntp.sync")
                     .header("authorization", TOKEN)
                     .body(Body::empty())
                     .unwrap(),
@@ -858,8 +827,8 @@ mod audit_integration {
         // P1-1：/api/audit/logs 已纳入统一 ApiResponse 信封
         let logs = v["data"]["logs"].as_array().expect("logs array");
         assert!(
-            logs.iter().any(|e| e["action"] == "ota.rollback"),
-            "审计查询应返回 ota.rollback 记录, got {v}"
+            logs.iter().any(|e| e["action"] == "ntp.sync"),
+            "审计查询应返回 ntp.sync 记录, got {v}"
         );
     }
 
@@ -1379,129 +1348,6 @@ mod point_write_integration {
             tokio::time::sleep(std::time::Duration::from_millis(50)).await;
         }
         assert!(found, "写点位应落审计 point.write");
-    }
-}
-
-// ============================================================
-// 配置备份接口（POST /api/config/backup）集成测试
-// ============================================================
-// 回归：调试 WEB 计划任务的「备份配置」（scheduledTasks.ts → POST /api/config/backup）
-// 此前后端无任何 backup 路由，请求必然 404（且被 try/catch 静默吞掉）。
-// 现补 backup_config（在网关侧落一个可回滚的版本快照），须验证：
-// 写路由鉴权 fail-closed、返回 version_id、快照出现在 /api/config/versions、
-// 且落审计 config.backup。
-
-mod config_backup_integration {
-    use super::common::mock_state::mock_app_state;
-    use axum::body::Body;
-    use axum::http::{Request, StatusCode};
-    use gateway_api::web::build_router;
-    use tower::ServiceExt;
-
-    const TOKEN: &str = "Bearer test-token-0123456789abcdef";
-
-    fn backup_req(token: Option<&str>) -> Request<Body> {
-        let mut builder = Request::builder().method("POST").uri("/api/config/backup");
-        if let Some(t) = token {
-            builder = builder.header("authorization", t);
-        }
-        builder.body(Body::empty()).unwrap()
-    }
-
-    async fn body_json(res: axum::response::Response) -> serde_json::Value {
-        let bytes = axum::body::to_bytes(res.into_body(), 65536).await.unwrap();
-        serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null)
-    }
-
-    /// 无 token → 401（config 管理写路由 require_auth fail-closed）
-    #[tokio::test]
-    async fn backup_without_token_returns_401() {
-        let app = build_router(mock_app_state());
-        let res = app.oneshot(backup_req(None)).await.unwrap();
-        assert_eq!(res.status(), StatusCode::UNAUTHORIZED);
-    }
-
-    /// 正常备份 → 200，data 带自增 version_id（证明快照已落盘）
-    #[tokio::test]
-    async fn backup_success_returns_version_id() {
-        let app = build_router(mock_app_state());
-        let res = app.oneshot(backup_req(Some(TOKEN))).await.unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let v = body_json(res).await;
-        assert_eq!(v["code"], 0, "备份应成功, got {v}");
-        assert_eq!(v["data"]["status"], "ok");
-        let vid = v["data"]["version_id"].as_i64().expect("version_id");
-        assert!(vid > 0, "version_id 应为自增正整数, got {vid}");
-    }
-
-    /// 备份后，快照应出现在 /api/config/versions 列表且被标记为当前版本
-    #[tokio::test]
-    async fn backup_creates_listed_version_snapshot() {
-        let app = build_router(mock_app_state());
-
-        let res = app.clone().oneshot(backup_req(Some(TOKEN))).await.unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-
-        let res = app
-            .oneshot(
-                Request::builder()
-                    .method("GET")
-                    .uri("/api/config/versions")
-                    .header("authorization", TOKEN)
-                    .body(Body::empty())
-                    .unwrap(),
-            )
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let v = body_json(res).await;
-        // P1-1：/api/config/versions 已纳入统一 ApiResponse 信封
-        let versions = v["data"]["versions"].as_array().expect("versions array");
-        assert!(
-            versions.iter().any(|e| e["message"] == "manual backup"),
-            "备份应生成 note=manual backup 的版本快照, got {v}"
-        );
-        assert_eq!(
-            versions[0]["is_current"], true,
-            "最新版本应被标记 is_current"
-        );
-    }
-
-    /// 备份应落审计 config.backup（后台线程异步落盘，轮询等待最多 ~2s）
-    #[tokio::test]
-    async fn backup_writes_queryable_audit() {
-        let app = build_router(mock_app_state());
-        let res = app.clone().oneshot(backup_req(Some(TOKEN))).await.unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-
-        let mut found = false;
-        for _ in 0..40 {
-            let res = app
-                .clone()
-                .oneshot(
-                    Request::builder()
-                        .method("GET")
-                        .uri("/api/audit/logs?action=config.backup")
-                        .header("authorization", TOKEN)
-                        .body(Body::empty())
-                        .unwrap(),
-                )
-                .await
-                .unwrap();
-            assert_eq!(res.status(), StatusCode::OK);
-            let v = body_json(res).await;
-            // P1-1：/api/audit/logs 已纳入统一 ApiResponse 信封
-            if v["data"]["logs"]
-                .as_array()
-                .map(|a| a.iter().any(|e| e["action"] == "config.backup"))
-                .unwrap_or(false)
-            {
-                found = true;
-                break;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
-        }
-        assert!(found, "备份配置应落审计 config.backup");
     }
 }
 

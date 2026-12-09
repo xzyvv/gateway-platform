@@ -30,10 +30,10 @@ export interface WhoAmIResponse {
   security_warnings: string[]
   /**
    * 调用者凭证类型：`primary` = Web 登录换取的主 token（等同管理员）；
-   * `api_key` = API 密钥。旧版本网关可能不返回，按未知处理。
+   * `unknown` = 未命中主 token。旧版本网关可能不返回，按未知处理。
    */
-  credential?: 'primary' | 'api_key' | 'unknown'
-  /** 主 token 为 `["*"]`；API 密钥为其 scope 列表 */
+  credential?: 'primary' | 'unknown'
+  /** 主 token 为 `["*"]`；未命中主 token 时为空 */
   scopes?: string[]
 }
 

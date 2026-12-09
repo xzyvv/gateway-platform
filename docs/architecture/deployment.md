@@ -16,8 +16,7 @@
 /var/lib/gateway/
   data_queue.db            # 数据队列（SQLite WAL）
   mqtt_outbox.db           # MQTT 离线 outbox
-  config_versions.db       # 配置版本快照
-  ota/                     # OTA 固件暂存
+  config_versions.db       # 配置域共享库（限流/访问日志/计划任务/上行测试历史等）
   certs/                   # TLS 证书（自动生成）
 /var/log/gateway/
   gateway.log              # 主日志（按天滚动，保留 7 天）
@@ -230,10 +229,10 @@ scrape_configs:
       - targets: ["10.0.0.10:8080"]
     authorization:
       type: Bearer
-      credentials_file: /etc/prometheus/gateway.token   # 内容为 web.api_token 或只读 API 密钥
+      credentials_file: /etc/prometheus/gateway.token   # 内容为 web.api_token
 ```
 
-- 抓取账号优先用**只读 API 密钥**（不授予任何 `*:write`），不要直接用主 token。
+- 抓取账号只能使用主 token（`web.api_token`）。
 - 确需调试便利时才开 `web.allow_anon_read=true`——它会让同网段任意主机无需 token
   读取全部 GET 只读接口，生产环境不推荐。
 - 告警规则见 [`deploy/monitoring/prometheus-alerts.yaml`](../../deploy/monitoring/prometheus-alerts.yaml)：

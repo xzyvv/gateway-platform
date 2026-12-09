@@ -6,10 +6,10 @@
 
 **数据来源**：`gateway-api/src/web/mod.rs`（health 探针）+ `gateway-api/src/web/api/*/routes.rs`（各业务子域）。
 
-**统计**：16 个路由组 / 147 条唯一路径 / 176 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
+**统计**：16 个路由组 / 142 条唯一路径 / 171 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
 
 **鉴权说明**：`token` = 始终需要 `Authorization: Bearer <token>`；`token（allow_anon_read=true 时可匿名）` = 匿名只读开关打开时可不带 token；
-`admin / exec scope` = 需要管理员或 `exec` scope 的 API 密钥；`无` = 公开端点。
+`无` = 公开端点。
 
 ## `health` — 健康检查（探针，内联于 `web/mod.rs`）
 
@@ -20,23 +20,19 @@
 | GET | `/health/live` | 无 | `health_live` |
 | GET | `/health/ready` | 无 | `health_ready` |
 
-## `access` — 访问控制（密钥 / 限流 / 计划任务）
+## `access` — 访问控制（限流 / 计划任务）
 
-入口函数：`access_routes`；端点数：15
+入口函数：`access_routes`；端点数：11
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
 | GET | `/api/access/rate-rules` | token（`allow_anon_read=true` 时可匿名） | `list_rate_rules` |
 | GET | `/api/access/rate-stats` | token（`allow_anon_read=true` 时可匿名） | `rate_stats` |
 | GET | `/api/access/rate-logs` | token（`allow_anon_read=true` 时可匿名） | `rate_logs` |
-| GET | `/api/access/api-keys` | token（`allow_anon_read=true` 时可匿名） | `list_api_keys` |
 | GET | `/api/access/scheduled-tasks` | token（`allow_anon_read=true` 时可匿名） | `list_sched_tasks` |
 | POST | `/api/access/rate-rules` | token | `create_rate_rule` |
 | PUT | `/api/access/rate-rules/:id` | token | `update_rate_rule` |
 | DELETE | `/api/access/rate-rules/:id` | token | `delete_rate_rule` |
-| POST | `/api/access/api-keys` | token | `create_api_key` |
-| PUT | `/api/access/api-keys/:id` | token | `update_api_key` |
-| DELETE | `/api/access/api-keys/:id` | token | `delete_api_key` |
 | POST | `/api/access/scheduled-tasks` | token | `create_sched_task` |
 | PUT | `/api/access/scheduled-tasks/:id` | token | `update_sched_task` |
 | DELETE | `/api/access/scheduled-tasks/:id` | token | `delete_sched_task` |
@@ -60,32 +56,24 @@
 | GET | `/api/auth/whoami` | token | `whoami` |
 | POST | `/api/auth/password` | token | `change_password` |
 
-## `config` — 配置域（config / project / buses）
+## `config` — 配置域（config / buses）
 
-入口函数：`config_routes`；端点数：16
+入口函数：`config_routes`；端点数：13
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
 | GET | `/api/buses/paused` | token（`allow_anon_read=true` 时可匿名） | `list_paused_buses` |
 | POST | `/api/buses/:name/pause` | token | `pause_bus_collect` |
 | POST | `/api/buses/:name/resume` | token | `resume_bus_collect` |
-| POST | `/api/config/backup` | token | `backup_config` |
-| PUT | `/api/config/import` | token | `import_config` |
 | POST | `/api/config/reload` | token | `reload_config` |
 | POST | `/api/config/validate` | token | `validate_config_report` |
-| GET | `/api/project/export` | token | `export_project` |
-| POST | `/api/project/import` | token | `import_project` |
 | GET | `/api/config` | token（`allow_anon_read=true` 时可匿名） | `get_config` |
-| GET | `/api/config/versions` | token（`allow_anon_read=true` 时可匿名） | `list_config_versions` |
-| GET | `/api/config/versions/:id` | token（`allow_anon_read=true` 时可匿名） | `get_config_version` |
-| GET | `/api/config/versions/:id/compare` | token（`allow_anon_read=true` 时可匿名） | `compare_config_versions` |
 | POST | `/api/config` | token | `post_config` |
-| POST | `/api/config/versions/:id/rollback` | token | `rollback_config_version` |
 | POST | `/api/config/diff` | token | `config_diff` |
 
-## `devices` — 设备域（CRUD / 运维 / IO / 模板）
+## `devices` — 设备域（CRUD / 运维 / 模板）
 
-入口函数：`devices_routes`；端点数：29（新增批量点位查询、下线 `control/send`，净数量不变）
+入口函数：`devices_routes`；端点数：27
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
@@ -113,9 +101,7 @@
 | POST | `/api/device-groups/:id/devices` | token | `add_device_to_group` |
 | DELETE | `/api/device-groups/:id/devices/:did` | token | `remove_device_from_group` |
 | PUT | `/api/devices/:id/asset` | token | `update_asset` |
-| GET | `/api/io/status` | token（`allow_anon_read=true` 时可匿名） | `io_status` |
 | GET | `/api/templates` | token（`allow_anon_read=true` 时可匿名） | `list_templates` |
-| POST | `/api/io/:index` | token | `control_io` |
 | POST | `/api/templates` | token | `save_template` |
 | DELETE | `/api/templates/:name` | token | `delete_template` |
 
@@ -138,7 +124,7 @@
 | POST | `/api/diagnostics/task-diag/:point_id` | token | `diagnose_point` |
 | GET | `/api/diagnostics/gateway` | token（`allow_anon_read=true` 时可匿名） | `get_gateway_diag` |
 | GET | `/api/diagnostics/logs` | token（`allow_anon_read=true` 时可匿名） | `diagnostics_logs_ws` |
-| POST | `/api/diagnostics/exec` | admin / exec scope | `diagnostics_exec` |
+| POST | `/api/diagnostics/exec` | token | `diagnostics_exec` |
 
 ## `history` — 历史数据
 
@@ -255,16 +241,15 @@
 | POST | `/api/sim_consumer/start` | token | `start_sim_consumer` |
 | POST | `/api/sim_consumer/stop` | token | `stop_sim_consumer` |
 
-## `system` — 系统（状态 / OTA / NTP / 指标 / 证书 / 看门狗 / 上行）
+## `system` — 系统（状态 / NTP / 指标 / 证书 / 看门狗 / 上行）
 
-入口函数：`system_routes`；端点数：23
+入口函数：`system_routes`；端点数：20
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
 | GET | `/api/version` | token（`allow_anon_read=true` 时可匿名） | `get_version` |
 | GET | `/api/status` | token（`allow_anon_read=true` 时可匿名） | `get_status` |
 | GET | `/api/health/report` | token（`allow_anon_read=true` 时可匿名） | `get_health_report` |
-| GET | `/api/ota/status` | token（`allow_anon_read=true` 时可匿名） | `ota_status` |
 | GET | `/api/ntp/status` | token（`allow_anon_read=true` 时可匿名） | `ntp_status` |
 | GET | `/api/metrics` | token（`allow_anon_read=true` 时可匿名） | `get_metrics` |
 | GET | `/api/cellular/status` | token（`allow_anon_read=true` 时可匿名） | `cellular_status` |
@@ -275,8 +260,6 @@
 | GET | `/api/watchdog/services` | token（`allow_anon_read=true` 时可匿名） | `list_services` |
 | GET | `/api/watchdog/events` | token（`allow_anon_read=true` 时可匿名） | `list_heal_events` |
 | GET | `/api/certificates` | token（`allow_anon_read=true` 时可匿名） | `list_certificates` |
-| POST | `/api/ota/upload` | token | `ota_upload` |
-| POST | `/api/ota/rollback` | token | `ota_rollback` |
 | POST | `/api/ntp/sync` | token | `ntp_sync` |
 | POST | `/api/watchdog/services/:name/restart` | token | `restart_service` |
 | POST | `/api/certificates/upload` | token | `upload_certificate` |

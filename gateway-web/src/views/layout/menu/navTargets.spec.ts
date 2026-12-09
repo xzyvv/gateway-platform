@@ -75,7 +75,9 @@ describe('侧栏搜索索引', () => {
     // 接入工作台从配置 Hub 的运行时注入页签归位为设备 Hub 的静态页签：总数不变，仍为 29。
     // C2：概览纳入 Hub 壳，运行总览 / 实时数据由独立路由页变为两个页签（+2），29 → 31。
     // R9：从站探测并入「运维监控 › 连通与探测」页内分段（-1），31 → 30。
-    expect(hubTabs.length).toBe(30)
+    // 固件升级 / 平台外设 / 现场调试向导三项下线（-3），30 → 27。
+    // 配置管理的版本历史与导入导出两个页签下线（-2），27 → 25。
+    expect(hubTabs.length).toBe(25)
     expect(hubTabs.filter((tab) => tab.name === 'quick-setup')).toHaveLength(1)
     expect(hubTabs.find((tab) => tab.name === 'quick-setup')?.route).toBe('/devices')
   })
@@ -208,8 +210,9 @@ const advancedItems = navIndexItems.filter((item) => /[?&](?:sub|tool|section)=/
 
 describe('进阶能力入口总表（docs/architecture/frontend-url-params.md §5）', () => {
   it('解析到总表行（防止正则失效导致本测试假通过）', () => {
-    // 下限随表内容变化：「断连续传」已并入上行状态同页，不再有触发键，因此从总表移除
-    expect(advancedRows.length).toBeGreaterThanOrEqual(29)
+    // 下限随表内容变化：「断连续传」已并入上行状态同页，不再有触发键，因此从总表移除；
+    // 「片段导入」随导入导出页签下线一并移除
+    expect(advancedRows.length).toBeGreaterThanOrEqual(26)
   })
 
   it('表与 navIndex 的进阶入口一一对应，没有漏登记或过期行', () => {
@@ -230,19 +233,17 @@ describe('进阶能力入口总表（docs/architecture/frontend-url-params.md §
   })
 
   it('权限列与 tabPermissions / canAccessConfigTab 的真实判定一致', () => {
-    const configWriteKey = { roleId: 'operator' as const, credential: 'api_key' as const, scopes: ['config:write'] }
     const wrong: string[] = []
     for (const row of advancedRows) {
       const operatorAllowed = canAccessPath(row.target, 'operator')
-      const configKeyAllowed = canAccessPath(row.target, configWriteKey)
       const adminAllowed = canAccessPath(row.target, 'admin')
       if (!adminAllowed) wrong.push(`${row.title}：管理员也进不去，权限列应重新核对`)
       if (row.access === '无限制' && !operatorAllowed) wrong.push(`${row.title}：标为无限制但 operator 被拒`)
-      if (row.access === 'config.write' && (operatorAllowed || !configKeyAllowed)) {
-        wrong.push(`${row.title}：标为 config.write 但判定为 operator=${operatorAllowed} / config:write 密钥=${configKeyAllowed}`)
+      if (row.access === 'config.write' && operatorAllowed) {
+        wrong.push(`${row.title}：标为 config.write 但 operator 被放行`)
       }
-      if (row.access === '管理员' && (operatorAllowed || configKeyAllowed)) {
-        wrong.push(`${row.title}：标为管理员但 operator=${operatorAllowed} / config:write 密钥=${configKeyAllowed}`)
+      if (row.access === '管理员' && operatorAllowed) {
+        wrong.push(`${row.title}：标为管理员但 operator 被放行`)
       }
       if (!['无限制', 'config.write', '管理员'].includes(row.access)) {
         wrong.push(`${row.title}：权限列取值「${row.access}」不在约定集合内`)

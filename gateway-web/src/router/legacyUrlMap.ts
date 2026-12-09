@@ -6,7 +6,7 @@
  * | 层 | 实现位置 | 机制 | 本台账条数 |
  * |---|---|---|---|
  * | route-redirect | `routes/index.ts` 的 `legacyRedirect` | 旧 path → 新 path+query | 13 |
- * | hub-alias | 各 Hub `tabs[].aliases` / `toolAliases` | 同 Hub 内 `?tab=旧名` → `?tab=宿主&sub\|tool=旧名` | 28 |
+ * | hub-alias | 各 Hub `tabs[].aliases` / `toolAliases` | 同 Hub 内 `?tab=旧名` → `?tab=宿主&sub\|tool=旧名` | 25 |
  * | guard | `router/index.ts` 的 `beforeEach` | 跨 Hub 迁移，HubShell 处理不了 | 5 |
  *
  * 这三层过去只散落在实现里，没有统一台账，导致两个问题：
@@ -305,27 +305,6 @@ export const LEGACY_URL_RULES: readonly LegacyUrlRule[] = [
     layer: 'hub-alias',
     introducedBy: '安全凭据页签合并',
     reason: '证书签发从页签降为安全凭据页的页内分段',
-  },
-  {
-    from: { path: '/system', query: { tab: 'cellular-status' } },
-    to: { path: '/system', query: { tab: 'peripherals', sub: 'cellular-status' } },
-    layer: 'hub-alias',
-    introducedBy: '平台外设合并',
-    reason: '蜂窝网络状态从页签降为平台外设页的页内分段',
-  },
-  {
-    from: { path: '/system', query: { tab: 'gpio-control' } },
-    to: { path: '/system', query: { tab: 'peripherals', sub: 'gpio-control' } },
-    layer: 'hub-alias',
-    introducedBy: '平台外设合并',
-    reason: 'GPIO 控制从页签降为平台外设页的页内分段',
-  },
-  {
-    from: { path: '/system/config', query: { tab: 'fragment-import' } },
-    to: { path: '/system/config', query: { tab: 'config-io', sub: 'fragment-import' } },
-    layer: 'hub-alias',
-    introducedBy: '导入导出合并',
-    reason: '片段导入从页签降为导入导出页的页内分段',
   },
   {
     from: { path: '/uplink', query: { tab: 'passthrough-sessions' } },

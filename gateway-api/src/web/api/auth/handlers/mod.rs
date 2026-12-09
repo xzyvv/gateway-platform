@@ -156,7 +156,7 @@ pub(crate) async fn change_password(
     let new_token = gateway_core::crypto::generate_api_token();
     if let Some(web) = cfg.web.as_mut() {
         web.password_hash = hash;
-        web.api_token = new_token;
+        web.api_token = new_token.clone();
     } else {
         return Err(ApiError::internal("web config not set"));
     }
@@ -169,7 +169,10 @@ pub(crate) async fn change_password(
         "api",
     );
     tracing::info!("web password changed; api_token rotated");
-    Ok(Json(serde_json::json!({"status":"ok"})))
+    // ROI-12：旧 token 已即刻失效，必须把新 token 回传给调用方。
+    // 原实现只回 {"status":"ok"}，改密成功的这个客户端下一请求必然 401，
+    // 现场表现为「改完密自己被踢下线」，只能重新登录。
+    Ok(Json(serde_json::json!({"status":"ok","token": new_token})))
 }
 
 /// 恒定时间比较，防止时序攻击
@@ -196,29 +199,20 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 /// 额外返回 `credential` / `scopes`：后端没有「用户 → 角色」映射
 /// （`WebConfig.users` 只是元数据，登录始终校验 `web.username/password_hash`），
 /// 因此前端不再虚构角色，而是按**凭证真实能力**推导界面权限：
-/// 主 token 为管理员，API 密钥按 scope 区分读写。
+/// 主 token 为管理员。
 pub(crate) async fn whoami(
     State(state): State<Arc<AppState>>,
-    authed: Option<axum::extract::Extension<AuthedApiKey>>,
     headers: axum::http::HeaderMap,
 ) -> Result<Json<WhoAmIResponse>, ApiError> {
     use crate::web::middleware::{api_token, extract_token_from_headers, token_matches};
-    // require_auth 已把已认证的 API 密钥放进 request extensions，这里直接读取。
-    // 旧实现在此处再调一次 authenticate：同一请求会查库两次、调用计数也加两次。
-    let (credential, scopes) = match authed {
-        Some(axum::extract::Extension(AuthedApiKey(key))) => ("api_key".to_string(), key.scopes),
-        // 无扩展 = 主 token（require_auth 只对 API 密钥写扩展）。
-        // 兜底按 header 判定，保持 handler 被直接调用时的旧语义。
-        None => {
-            let is_primary = extract_token_from_headers(&headers)
-                .map(|t| token_matches(&t, &api_token(&state)))
-                .unwrap_or(false);
-            if is_primary {
-                ("primary".to_string(), vec!["*".to_string()])
-            } else {
-                ("unknown".to_string(), Vec::new())
-            }
-        }
+    // 按 header 判定调用者是否持有主 token（require_auth 已保证只有主 token 能到达本接口）。
+    let is_primary = extract_token_from_headers(&headers)
+        .map(|t| token_matches(&t, &api_token(&state)))
+        .unwrap_or(false);
+    let (credential, scopes) = if is_primary {
+        ("primary".to_string(), vec!["*".to_string()])
+    } else {
+        ("unknown".to_string(), Vec::new())
     };
 
     let cfg = state.config.load_full();

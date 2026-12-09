@@ -16,7 +16,6 @@
 2. **初始化日志** — tracing JSON + 按天滚动
 3. **看门狗** — 软件 + 硬件 `/dev/watchdog`（15s 超时）
 4. **NTP 同步** — `NtpManager`，默认 `pool.ntp.org`，3600s 间隔
-5. **GPIO** — `GpioController`（Linux）
 6. **串口总线** — `SerialManager` + `BusManager`，按总线名建 HashMap
 7. **Collector** — `ProtocolRegistry` 按协议创建采集器
 8. **SQLite 队列** — `DataQueue`（WAL，1 万条有界通道）；随后初始化 X.509 设备证书（Step 8b，供 OPC UA / MQTT 双向 TLS；`GATEWAY_REQUIRE_EXTERNAL_CERT=1` 时初始化失败即阻断启动）
@@ -31,18 +30,17 @@
 兜底（命中则 `shutdown_forced_total+1` 并强制退出，日志明确提示可能丢未发数据）。`graceful_shutdown_inner` 依次为：
 
 1. **Web 优雅停机**（停机序第一步）— `sig.shutdown()` 停止接受新连接并等在飞请求结束，再 await run 句柄；避免 80s 窗口内 HTTP 仍接受写请求、与后续拆解并发。
-2. **API Key 调用统计落盘** — Web 已停、鉴权热路径不再增量，强制刷新最后一个周期。
-3. **自愈执行器** — 先 `cancel` 再 await（35s，配置重载等动作可能重 IO）。
-4. **调度器** — `scheduler.stop()`。
-5. **管道** — `pipeline.shutdown()` + 500ms 冲刷。
-6. **关闭北向专用队列发送端** — `pipeline.close_north_feed()`，让 `NorthDispatcher` 消费完积压后自然退出；必须在 drain 之前，确保最后一批已 fan-out。
-7. **北向 fan-out** — `shutdown_token()` 触发后 await run 循环真正退出（5s，超时只告警不 abort）。
-8. **蜂窝 / 健康监控** — `cell.stop()`，health 句柄 `abort()`。
-9. **队列排空** — 先同步冲刷 fallback 缓冲（`flush_fallback_sync`，纯内存最多 5000 点，异步路径此刻可能已失效），再 `drain_and_wait()`（30s；超时仅告警，未发数据落 SQLite 下次启动 replay）。
-10. **北向 run 循环** — 按通道表顺序「发信号 → await 退出」（webhook → HA → 报警 → 透传），须在 mqtt.stop 之前停干净。
-11. **北向 Server** — OPC UA / Modbus / 透传并行 `stop()`（整组 3s；旧实现串行 N×3s 与 80s 宽限失配）。
-12. **MQTT** — `mqtt.stop()`（5s）。
-13. **解除硬件看门狗** — `stop_platform_watchdog()` 置于**最后**：停机期间看门狗继续保护进程（写卡死即整机复位），全部资源释放后才写 magic char 'V' 解除 armed。
+2. **自愈执行器** — 先 `cancel` 再 await（35s，配置重载等动作可能重 IO）。
+3. **调度器** — `scheduler.stop()`。
+4. **管道** — `pipeline.shutdown()` + 500ms 冲刷。
+5. **关闭北向专用队列发送端** — `pipeline.close_north_feed()`，让 `NorthDispatcher` 消费完积压后自然退出；必须在 drain 之前，确保最后一批已 fan-out。
+6. **北向 fan-out** — `shutdown_token()` 触发后 await run 循环真正退出（5s，超时只告警不 abort）。
+7. **蜂窝 / 健康监控** — `cell.stop()`，health 句柄 `abort()`。
+8. **队列排空** — 先同步冲刷 fallback 缓冲（`flush_fallback_sync`，纯内存最多 5000 点，异步路径此刻可能已失效），再 `drain_and_wait()`（30s；超时仅告警，未发数据落 SQLite 下次启动 replay）。
+9. **北向 run 循环** — 按通道表顺序「发信号 → await 退出」（webhook → HA → 报警 → 透传），须在 mqtt.stop 之前停干净。
+10. **北向 Server** — OPC UA / Modbus / 透传并行 `stop()`（整组 3s；旧实现串行 N×3s 与 80s 宽限失配）。
+11. **MQTT** — `mqtt.stop()`（5s）。
+12. **解除硬件看门狗** — `stop_platform_watchdog()` 置于**最后**：停机期间看门狗继续保护进程（写卡死即整机复位），全部资源释放后才写 magic char 'V' 解除 armed。
 
 > 启动期由 `StartupCleanupGuard`（`bootstrap/mod.rs`）包裹：任一步 `?` 提前返回都在 Drop 中统一 `stop_platform_watchdog()` + `shutdown_logging()`；两个动作均幂等，与正常停机路径不冲突。
 
@@ -60,13 +58,11 @@
 | `convert.rs` | 协议转换规则配置（raw / linear / enum 三档模板） |
 | `bus.rs` / `point.rs` / `virtual_point.rs` / `mqtt.rs` / `web.rs` / `opcua.rs` / `webhook.rs` / `modbus_server.rs` / `modbus_passthrough.rs` / `cellular.rs` / `ntp.rs` / `telemetry.rs` / `backoff.rs` / `license.rs` / `self_heal.rs` / `groups_assets.rs` | 各配置结构体（Serde 反序列化；cellular 归属 config 层避免反向依赖） |
 | `template.rs` | `TemplateManager`：内置+自定义设备模板 |
-| `store/version.rs` | `ConfigVersionStore`：配置版本快照（SQLite） |
 | `store/uplink_test_history.rs` | 上送测试历史记录（SQLite 落盘） |
-| `store/api_keys.rs` | API 密钥（scope / 过期 / 吊销）存储（SQLite） |
 | `store/rate_rules.rs` | API 限流规则 + 访问日志（SQLite） |
 | `store/scheduled_tasks.rs` | 计划任务（cron）存储与调度（SQLite） |
 
-> `template.rs`（模板定义 + 展开）属配置域逻辑，留在 `config/` 顶层；落盘持久化（配置版本快照、上行测试历史）统一收在 `config/store/`，与纯配置模型区分。
+> `template.rs`（模板定义 + 展开）属配置域逻辑，留在 `config/` 顶层；落盘持久化（上行测试历史等）统一收在 `config/store/`，与纯配置模型区分。
 
 配置热加载：`arc-swap` 原子替换，读取无锁；`Scheduler::reload` 动态增删采集任务。
 
@@ -171,7 +167,7 @@ Rust 侧（`vformula/tests.rs`）与前端侧（`formulaEngine.spec.ts`）读同
 |---|---|
 | `ntp.rs` | NTP 时间同步 |
 | `ota/` | A/B 分区 OTA 升级与固件验签：**Ed25519**（公钥来自编译内置 + `WebConfig::ota_public_keys`，签名覆盖包头 + 载荷）为主，旧 HMAC-SHA256（`ota_signing_key`）仅兼容；**无签名/验签失败一律拒绝**（fail-closed），上传接口同步预校验并落审计，升级失败自动回滚 |
-| `gpio.rs` | Linux GPIO 控制（gpiod） |
+| `gpio.rs` | Linux GPIO 底层访问（gpiod）：DI/DO 线与 RS485 DE/RE 方向控制，供 GPIO 协议采集器与串口总线使用 |
 | `cellular/` | 蜂窝网络状态查询（含 manager/modem/stub） |
 | `hardware_watchdog.rs` | 软件+硬件看门狗 |
 | `watchdog_flush.rs` | 看门狗超时前的队列落盘冲刷（避免重启丢失未持久化数据） |

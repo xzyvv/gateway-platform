@@ -13,7 +13,7 @@
 //! `point.address` 解析为**绝对线号**，支持：
 //! - 裸整数 `"5"`：线号 5（兼容旧行为）
 //! - `"di:<n>"`：数字输入线 n → 线号 n
-//! - `"do:<n>"`：数字输出 DO n（n 属于 0..4）→ 线号 n + 4（与 Web `/api/io/:index` 一致）
+//! - `"do:<n>"`：数字输出 DO n（n 属于 0..4）→ 线号 n + 4
 //!
 //! 写操作仅接受落在 DO 段 `4..=7` 的线号（否则返回错误）。
 //!
@@ -38,7 +38,7 @@ use crate::south::protocol::{Collector, CollectorError, CollectorResult};
 mod filter;
 use filter::{DiMode, DiState};
 
-/// DO 输出绝对线号区间（序号 = 线号 - 4，与 Web `/api/io/:index` 对齐）
+/// DO 输出绝对线号区间（序号 = 线号 - 4）
 const DO_PIN_RANGE: std::ops::RangeInclusive<u32> = 4..=7;
 
 /// 解析 GPIO 点位地址为**绝对线号**
@@ -168,7 +168,7 @@ impl Collector for GpioCollector {
     ///
     /// 地址解析出绝对线号后，仅接受 DO 段 `4..=7`；`value != 0` 视为置位。
     /// 硬件驱动失败返回 [`CollectorError::IoError`]，且不更新 DO 状态位，
-    /// 保证 `/api/io/status` 与实际输出一致。
+    /// 保证 `platform::gpio::do_state` 与实际输出一致。
     fn write<'a>(
         &'a self,
         point: &'a PointConfig,

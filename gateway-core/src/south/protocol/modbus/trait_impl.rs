@@ -16,8 +16,8 @@ use super::merge::WriteItem;
 use super::{
     build_read_request, build_write_multi_coils, build_write_multi_registers,
     clone_collector_error, convert_value, encode_register_values, merge_write_batches,
-    parse_point_value, parse_read_response, reverse_convert, write_kind_of, Collector,
-    CollectorError, CollectorResult, ModbusCollector, ModbusExceptionCode, WriteKind,
+    parse_point_value, parse_read_response, read_register_count, reverse_convert, write_kind_of,
+    Collector, CollectorError, CollectorResult, ModbusCollector, ModbusExceptionCode, WriteKind,
     MAX_WRITE_COILS, MAX_WRITE_REGISTERS,
 };
 
@@ -337,12 +337,12 @@ impl Collector for ModbusCollector {
                         let units = if kind == WriteKind::Coil {
                             1
                         } else {
-                            point.register_count.unwrap_or_else(|| {
-                                point
-                                    .data_type_enum()
-                                    .map(|d| d.register_count())
-                                    .unwrap_or(1)
-                            })
+                            // ROI-11：寄存器宽度必须与**实际写值编码**同源。
+                            // `encode_register_values` 只按 `data_type` 取宽度，这里若优先用
+                            // 手填的 `register_count`，两者矛盾时（如 data_type=f32 却填
+                            // register_count=1）合并出的起始地址会按 1 个寄存器错位，
+                            // 整帧把值写进错误的寄存器。统一复用读侧同一函数。
+                            read_register_count(point)
                         };
                         groups
                             .entry((slave, kind))

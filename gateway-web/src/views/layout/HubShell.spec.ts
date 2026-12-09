@@ -431,8 +431,8 @@ describe('HubShell 分组 + 受控卸载', () => {
 
   it('集中登记的管理深链在 Hub 内只触发一次 403，且不挂载任何页签', async () => {
     useAuthStore().roleId = 'operator'
-    m.route.query.tab = 'ota'
-    m.route.fullPath = '/system?tab=ota'
+    m.route.query.tab = 'api-keys'
+    m.route.fullPath = '/system?tab=api-keys'
     const wrapper = mountShell()
     await flushPromises()
 
@@ -440,7 +440,7 @@ describe('HubShell 分组 + 受控卸载', () => {
     expect(m.replace).toHaveBeenCalledTimes(1)
     expect(m.replace).toHaveBeenCalledWith({
       name: 'Forbidden',
-      query: { from: '/system?tab=ota' },
+      query: { from: '/system?tab=api-keys' },
     })
     wrapper.unmount()
   })

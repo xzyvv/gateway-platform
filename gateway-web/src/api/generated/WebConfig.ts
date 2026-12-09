@@ -4,7 +4,7 @@ import type { WebUser } from "./WebUser";
 /**
  * Web 服务配置（§11.4 API 鉴权）
  *
- * 工业现场不能无鉴权暴露控制接口（IO 控制/配置热重载/OTA/模板覆盖），
+ * 工业现场不能无鉴权暴露控制接口（IO 控制/配置热重载/模板覆盖），
  * 必须在配置中显式设置 api_token 才允许启动 Web 服务。
  */
 export type WebConfig = { 
@@ -46,21 +46,6 @@ realtime_buffer: number,
  * 运行期从 `state.config` 动态读取：改配置后对新连接立即生效，无需重启。
  */
 realtime_max_subscribers: number, 
-/**
- * OTA 旧格式签名密钥（HMAC-SHA256，base64 编码）
- *
- * 仅为兼容已签发的旧固件包保留；新包请使用 Ed25519（见 `ota_public_keys`）。
- * 无签名的固件一律拒绝，与是否配置本字段无关（fail-closed）。
- */
-ota_signing_key: string | null, 
-/**
- * OTA 固件验签公钥（Ed25519，64 位 hex，可多把实现换钥过渡，上限 8 把）
- *
- * 与编译内置公钥合并；两者都为空时拒绝一切固件升级（fail-closed）。
- * 公钥非机密，落盘不加密；但能改 `config.json` 的人即可更换固件信任根，
- * 现场应保证配置目录权限。
- */
-ota_public_keys: Array<string> | null, 
 /**
  * API 速率限制：每秒最大请求数，None=不限
  */

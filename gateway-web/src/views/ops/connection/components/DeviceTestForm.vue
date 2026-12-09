@@ -35,7 +35,6 @@ import { ElButton, ElTag } from 'element-plus'
 import { Cpu } from '@element-plus/icons-vue'
 import type { ColumnDef } from '@/components/DataTable.vue'
 import { actionColumn } from '@/composables/core/commonColumns'
-import { wizardSessionLink } from '@/utils/ui/sessionLink'
 import { devicesLink } from '@/router/links'
 import type { DeviceRow } from './types'
 
@@ -53,12 +52,6 @@ const router = useRouter()
 function goDevices() {
   void router.push(devicesLink())
 }
-/** 测试失败的设备直接带着总线与设备去调试向导，免去在目标条重选一遍 */
-function goDebug(row: DeviceRow) {
-  void router.push(
-    wizardSessionLink({ bus: row.bus, device: row.id }),
-  )
-}
 
 /** 测试状态标签：与迁移前的 v-if 分支一一对应 */
 function statusTag(status: DeviceRow['_status']) {
@@ -68,18 +61,9 @@ function statusTag(status: DeviceRow['_status']) {
   return h(ElTag, { type: 'info', size: 'small' }, () => '未测试')
 }
 
-/** 详情列：失败原因 + 处置建议 + 去排查 > 读取成功（当前值 / 质量 / 读取时间） > 占位符 */
+/** 详情列：失败原因 + 处置建议 > 读取成功（当前值 / 质量 / 读取时间） > 占位符 */
 function detailCell(row: DeviceRow) {
-  if (row._error) {
-    return h('span', { class: 'ct-error' }, [
-      row._error,
-      h(
-        ElButton,
-        { size: 'small', type: 'primary', link: true, class: 'ct-debug', onClick: () => goDebug(row) },
-        () => '去排查',
-      ),
-    ])
-  }
+  if (row._error) return h('span', { class: 'ct-error' }, row._error)
   if (row._status === 'ok') return h('span', { class: 'ct-ok' }, row._detail || '读取成功')
   return h('span', { class: 'ct-muted' }, '-')
 }
@@ -112,6 +96,5 @@ const columns: ColumnDef<DeviceRow>[] = [
 }
 .ct-ok { color: var(--text-success); }
 .ct-error { color: var(--text-danger); font-size: 0.75rem; }
-.ct-debug { margin-left: 6px; font-size: 0.75rem; }
 .ct-muted { color: var(--text-placeholder); }
 </style>

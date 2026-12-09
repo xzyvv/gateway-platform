@@ -47,8 +47,7 @@
 > 走的是 axum 默认 200，业务错误会以 **HTTP 200 + 非 0 code** 返回。
 > 设备分组、配置域（设备/点位/配置导入）、用户域均直接返回 `ApiResponse`；统一写入口的单写错误同样通过 `ApiResponse::IntoResponse` 映射为非 2xx。
 
-> 例外：`POST /api/io/{index}`、`GET /api/io/status` 直接返回裸 JSON，
-> **不套** `ApiResponse`（见 §10）；OTA / NTP 端点虽在同批 handler 中，但路由归属系统域
+> NTP 端点虽在同批 handler 中，但路由归属系统域
 > （`api/system/routes.rs`），不在本文档范围。
 
 ### 1.2 鉴权
@@ -96,8 +95,6 @@
 | DELETE | `/api/device-groups/{id}` | `delete_group` | 写 |
 | POST | `/api/device-groups/{id}/devices` | `add_device_to_group` | 写 |
 | DELETE | `/api/device-groups/{id}/devices/{did}` | `remove_device_from_group` | 写 |
-| GET | `/api/io/status` | `io_status` | 读（裸 JSON） |
-| POST | `/api/io/{index}` | `control_io` | 写（裸 JSON） |
 
 > 路径参数 `{id}` / `{did}` 为 `DeviceConfig.id` / 分组 ID；两者在配置里均允许为空串，
 > 但作为路径参数时不能为空，否则路由不匹配。
@@ -411,36 +408,15 @@ Content-Type: application/json
 
 ---
 
-## 10. IO 控制
+## 10. 已下线端点
 
-这两个端点注册在 [`gateway-api/src/web/api/devices/routes.rs`](../gateway-api/src/web/api/devices/routes.rs)，
-与 §3~§5 的 `devices` handler 同模块，鉴权策略相同（GET 看 `allow_anon_read`，POST 必须 token）。
-**返回裸 JSON，不套 `ApiResponse`**。
-
+> **IO 控制已下线**：原 `GET /api/io/status` 与 `POST /api/io/{index}`（GPIO 状态 / DO 控制）
+> 已随前端「GPIO 控制」界面一并删除，后端不再注册路由。
+>
 > **设备发现端点已下线**：原 `POST /api/discover` 与 `POST /api/protocol-tools/slave-scan`
 > 是同一套扫描引擎的等价实现（同一校验、同一错误语义），现已统一为 slave-scan，
 > 契约见 [api-protocol-tools.md](api-protocol-tools.md)。前端的设备发现向导、
 > 设备扫描弹窗与单从站连通性探测均改调 slave-scan，不再保留第二套封装。
-
-### 10.1 GET `/api/io/status`
-
-返回 GPIO 原始状态（`IoStatus`），4 路固定长度数组：
-
-```json
-{ "di": [false, true, false, false], "di_quality": [true, true, false, false], "do_state": [false, false, true, false] }
-```
-
-`di` = 数字输入电平；`di_quality` = 该路 DI 读数是否有效；`do_state` = 数字输出当前状态。
-
-### 10.3 POST `/api/io/{index}`
-
-请求体：`{ "action": "on" | "off" }`（`IoControlRequest`，必填）。
-
-| 场景 | 返回 |
-|---|---|
-| 成功 | 200，`{ "status": "ok", "index": <index>, "on": true/false }` |
-| `action` 不是 `on` / `off` | 400，`code=4000`，`invalid action: {action}` |
-| 写 GPIO 失败 | 由 `GatewayError` 映射为 `ApiError`（错误码随底层错误，通常 4xx/5xx） |
 
 ---
 

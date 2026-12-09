@@ -198,7 +198,7 @@ describe('buildDiagnosticReport 健康检查分节', () => {
     const html = buildDiagnosticReport({
       health: {
         status: 'degraded',
-        components: { mqtt: 'down', ota: 'degraded', queue: 'ok' },
+        components: { mqtt: 'down', storage: 'degraded', queue: 'ok' },
       },
     })
     expect(html).toContain('MQTT 客户端')
@@ -213,7 +213,7 @@ describe('buildDiagnosticReport 健康检查分节', () => {
     const html = buildDiagnosticReport({
       health: {
         status: 'degraded',
-        components: { process: 'ok', mqtt: 'ok', queue: 'ok', ota: 'ok' },
+        components: { process: 'ok', mqtt: 'ok', queue: 'ok', storage: 'ok' },
       },
     })
     // 组件都正常时整体判定为正常（不按后端聚合 status 判降级）

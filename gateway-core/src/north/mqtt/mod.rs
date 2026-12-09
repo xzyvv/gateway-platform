@@ -57,6 +57,24 @@ const CIRCUIT_FAILURE_THRESHOLD: u32 = 5;
 /// 断路器：断开后此时间内拒绝所有 publish
 const CIRCUIT_COOLDOWN_SECS: u64 = 30;
 
+/// 断路器冷却计时用的单调时钟（秒，自进程启动起算）。
+///
+/// 不用 `SystemTime`（挂钟）：NTP / 手动校时把系统时钟**往回**拨后
+/// `now < opened_at`，`circuit_cooldown_active` 的饱和减法恒得 `elapsed = 0`
+/// → 恒判「冷却中」→ `circuit_open` 的唯一清除点（`publish_batch` 半开分支）
+/// 永不执行，断路器**永久卡死**：MQTT 上行静默停摆且故障态自我维持，数据一路
+/// 积压到队列按 `max_rows` 淘汰（淘汰未送达行 = 真实数据丢失）。
+///
+/// 与 `platform::hardware_watchdog::mono_millis` / `engine::monitor::heartbeat`
+/// 口径统一——那两处已因同类挂钟问题改用 `Instant`。
+pub(super) fn mono_secs() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs()
+}
+
 /// C-6 修复：并发 publish 数量上限。
 ///
 /// rumqttc 0.24 的 `AsyncClient::publish` 不返回 packet_id（pkid），`Incoming::PubAck`

@@ -36,7 +36,6 @@ vi.mock('@/api/uplink/config', () => ({
   exportConfig: async () => ({}),
   reloadConfig: async () => ({ status: 'ok', notes: [] }),
   getConfig: async () => ({}),
-  importConfig: async () => ({ status: 'ok' }),
 }))
 vi.mock('@/api', () => ({ setToken: vi.fn(async () => {}) }))
 vi.mock('element-plus', async () => {

@@ -68,13 +68,6 @@ impl Metrics {
             self.outbox_pending.load(Ordering::Relaxed)
         ));
 
-        out.push_str("# HELP gateway_ota_progress OTA upgrade progress (0-100)\n");
-        out.push_str("# TYPE gateway_ota_progress gauge\n");
-        out.push_str(&format!(
-            "gateway_ota_progress {}\n",
-            self.ota_progress.load(Ordering::Relaxed)
-        ));
-
         // P9：磁盘压力标志。1 = 剩余空间低于阈值，网关正在阻断入队、
         // 低优先级点被丢弃。此前的降采样标志只写不读，磁盘满完全不可见。
         out.push_str(

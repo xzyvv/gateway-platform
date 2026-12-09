@@ -1,4 +1,4 @@
-//! 设备域路由组：`/api/devices*` + `/api/io/*` + `/api/templates`
+//! 设备域路由组：`/api/devices*` + `/api/templates`
 //!
 //! **`/api/devices*` 前缀的唯一注册点**。handler 分散在三个子域
 //! （`config` 的设备 CRUD、`device_ops` 的运维接口、本模块的 control/topology/
@@ -25,8 +25,6 @@
 //! - GET    /api/devices/point-quality            -> list_point_quality
 //! - GET    /api/devices/point-quality/stats      -> point_quality_stats
 //! - GET    /api/devices/backoff                  -> list_point_backoff
-//! - GET    /api/io/status                        -> io_status
-//! - POST   /api/io/{index}                       -> control_io
 //! - GET    /api/templates                        -> list_templates
 //! - POST   /api/templates                        -> save_template
 //! - DELETE /api/templates/{name}                 -> delete_template
@@ -50,7 +48,7 @@
 //!   指标/审计的数字才能跨版本连续比对；
 //! - 设备运维（assets/health/shadows/topology/quality/backoff/control）：
 //!   读匿名可读、写必须 token，**无**分类标记（沿用 `device_ops` 原状）；
-//! - IO / 模板：同运维组，无分类标记（沿用 `devices` 原状）。
+//! - 模板：同运维组，无分类标记（沿用 `devices` 原状）。
 
 use std::sync::Arc;
 
@@ -61,8 +59,8 @@ use axum::{
 };
 
 use super::{
-    control_io, delete_template, device_topology, io_status, list_commands, list_point_backoff,
-    list_point_quality, list_templates, list_writable_points, point_quality_stats, save_template,
+    delete_template, device_topology, list_commands, list_point_backoff, list_point_quality,
+    list_templates, list_writable_points, point_quality_stats, save_template,
 };
 // 设备 CRUD 与运维 handler 分属 `config` / `device_ops` 子域，
 // 由 `web::api` 的扁平重导出统一暴露（见 `web/api/mod.rs`）。
@@ -123,17 +121,15 @@ pub fn devices_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/devices/:id/asset", put(update_asset))
         .route_layer(from_fn_with_state(state.clone(), require_auth));
 
-    // === IO 控制 / 设备模板（本模块自有）===
-    let io_read = Router::new()
-        .route("/api/io/status", get(io_status))
+    // === 设备模板（本模块自有）===
+    let template_read = Router::new()
         .route("/api/templates", get(list_templates))
         .route_layer(from_fn_with_state(
             state.clone(),
             require_auth_if_anon_disabled,
         ));
 
-    let io_write = Router::new()
-        .route("/api/io/:index", post(control_io))
+    let template_write = Router::new()
         .route("/api/templates", post(save_template))
         .route("/api/templates/:name", delete(delete_template))
         .route_layer(from_fn_with_state(state, require_auth));
@@ -143,6 +139,6 @@ pub fn devices_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .merge(crud_write)
         .merge(ops_read)
         .merge(ops_write)
-        .merge(io_read)
-        .merge(io_write)
+        .merge(template_read)
+        .merge(template_write)
 }

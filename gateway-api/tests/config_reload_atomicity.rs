@@ -9,8 +9,8 @@
 //!
 //! 覆盖三条此前无测试的路径：
 //! 1. core 热重载返回错误（总线/采集器重建失败）→ 内存快照指针都不应被替换；
-//! 2. 深层结构校验失败（通过 handler 的浅校验、被 `validate_all` 拦下）→ 同上；
-//! 3. 并发导入时读者永远看不到混合快照（ArcSwap 换的是整份配置，而非逐字段改）。
+//! 2. 深层结构校验失败（被 `validate_all` 拦下）→ 同上；
+//! 3. 并发整份写入时读者永远看不到混合快照（ArcSwap 换的是整份配置，而非逐字段改）。
 
 mod common;
 
@@ -91,9 +91,9 @@ async fn reload_failure_leaves_memory_and_disk_untouched() {
     let resp = app
         .clone()
         .oneshot(req(
-            "PUT",
-            "/api/config/import",
-            Some(json!({ "config": fixture(&state, "gw/new", "operator") })),
+            "POST",
+            "/api/config",
+            Some(serde_json::to_value(fixture(&state, "gw/new", "operator")).unwrap()),
         ))
         .await
         .unwrap();
@@ -132,25 +132,25 @@ async fn reload_failure_leaves_memory_and_disk_untouched() {
         "失败路径不得推进配置代次（U-4：代次只在成功 store 后自增）"
     );
 
-    // 失败是一次性的：紧接着的同一份配置应能正常导入（模拟 core 恢复）
+    // 失败是一次性的：紧接着的同一份配置应能正常写入（模拟 core 恢复）
     let resp = app
         .clone()
         .oneshot(req(
-            "PUT",
-            "/api/config/import",
-            Some(json!({ "config": fixture(&state, "gw/new", "operator") })),
+            "POST",
+            "/api/config",
+            Some(serde_json::to_value(fixture(&state, "gw/new", "operator")).unwrap()),
         ))
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK, "core 恢复后应可正常导入");
+    assert_eq!(resp.status(), StatusCode::OK, "core 恢复后应可正常写入");
     assert_eq!(
         state.config.generation(),
         gen_before + 1,
-        "成功导入必须推进一代，后续写审计才能归因到新配置"
+        "成功写入必须推进一代，后续写审计才能归因到新配置"
     );
 }
 
-/// 深层结构校验失败（通过了 handler 的浅校验）同样不得改动内存与磁盘。
+/// 深层结构校验失败同样不得改动内存与磁盘。
 #[tokio::test]
 async fn deep_validation_failure_leaves_memory_and_disk_untouched() {
     let state = common::mock_state::mock_app_state();
@@ -159,7 +159,7 @@ async fn deep_validation_failure_leaves_memory_and_disk_untouched() {
     let mem_before = state.config.load_full();
     let disk_before = disk_bytes(&state);
 
-    // devices 非空 → 通过 import handler 的浅校验；点位协议非法 → 被 validate_all 拦下
+    // devices 非空；点位协议非法 → 被 validate_all 拦下
     let mut cfg = fixture(&state, "gw/new", "operator");
     cfg.points = vec![serde_json::from_value(json!({
         "id": "bad-p1",
@@ -172,9 +172,9 @@ async fn deep_validation_failure_leaves_memory_and_disk_untouched() {
 
     let resp = app
         .oneshot(req(
-            "PUT",
-            "/api/config/import",
-            Some(json!({ "config": cfg })),
+            "POST",
+            "/api/config",
+            Some(serde_json::to_value(&cfg).unwrap()),
         ))
         .await
         .unwrap();
@@ -198,23 +198,23 @@ async fn deep_validation_failure_leaves_memory_and_disk_untouched() {
     );
 }
 
-/// 并发导入期间，读者看到的每份快照都必须是完整的一版（不会 A 的字段 + B 的字段）。
+/// 并发整份写入期间，读者看到的每份快照都必须是完整的一版（不会 A 的字段 + B 的字段）。
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn concurrent_imports_never_expose_mixed_snapshot() {
+async fn concurrent_writes_never_expose_mixed_snapshot() {
     let state = common::mock_state::mock_app_state();
     let app = gateway_api::web::build_router(state.clone());
 
-    // 基线：先成功导入 A，保证读者观察期间快照始终是 A 或 B 之一
+    // 基线：先成功写入 A，保证读者观察期间快照始终是 A 或 B 之一
     let resp = app
         .clone()
         .oneshot(req(
-            "PUT",
-            "/api/config/import",
-            Some(json!({ "config": fixture(&state, "gw/A", "adminA") })),
+            "POST",
+            "/api/config",
+            Some(serde_json::to_value(fixture(&state, "gw/A", "adminA")).unwrap()),
         ))
         .await
         .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK, "基线导入失败");
+    assert_eq!(resp.status(), StatusCode::OK, "基线写入失败");
 
     let stop = Arc::new(AtomicBool::new(false));
     let reader_state = state.clone();
@@ -251,13 +251,13 @@ async fn concurrent_imports_never_expose_mixed_snapshot() {
         let resp = app
             .clone()
             .oneshot(req(
-                "PUT",
-                "/api/config/import",
-                Some(json!({ "config": fixture(&state, topic, user) })),
+                "POST",
+                "/api/config",
+                Some(serde_json::to_value(fixture(&state, topic, user)).unwrap()),
             ))
             .await
             .unwrap();
-        assert_eq!(resp.status(), StatusCode::OK, "第 {i} 次导入失败");
+        assert_eq!(resp.status(), StatusCode::OK, "第 {i} 次写入失败");
     }
 
     stop.store(true, Ordering::Relaxed);

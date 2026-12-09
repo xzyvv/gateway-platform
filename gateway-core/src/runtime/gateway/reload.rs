@@ -42,14 +42,19 @@ impl GatewayRuntime {
         old: &GatewayConfig,
         new: &GatewayConfig,
         expanded_points: Vec<PointConfig>,
-        persist: Box<dyn FnOnce() -> Result<(), String> + Send + '_>,
+        persist: Box<dyn FnOnce() -> Result<(), String> + Send + 'static>,
     ) -> Result<Vec<String>, ConfigApplyError> {
         let plan = self
             .prepare_reload(old, new, expanded_points)
             .await
             .map_err(ConfigApplyError::Prepare)?;
         // 落盘失败：plan 在此 drop，运行态零改动（prepare 不产生任何副作用）。
-        persist().map_err(ConfigApplyError::Persist)?;
+        // ROI-10：落盘是同步文件 I/O（含 secrets 重新加密），必须移出 tokio worker——
+        // 直接在 async 上下文里跑会占住一个 worker 线程，保存配置期间拖慢采集与北向。
+        tokio::task::spawn_blocking(move || persist())
+            .await
+            .map_err(|e| ConfigApplyError::Persist(format!("config save task failed: {e}")))?
+            .map_err(ConfigApplyError::Persist)?;
         self.commit_reload(plan)
             .await
             .map_err(ConfigApplyError::Commit)

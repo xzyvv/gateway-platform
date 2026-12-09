@@ -4,7 +4,7 @@
 
 判定逻辑的唯一来源是 [`gateway-core/src/config/reload_scope.rs`](../gateway-core/src/config/reload_scope.rs)；
 保存链路是 `POST /api/config` → `persist_then_apply`，按 **prepare（零副作用）→ 落盘 → commit（内存交换）**
-三阶段执行（ROI-12），最后写入配置版本库。
+三阶段执行（ROI-12），全部成功后配置即生效。
 
 - prepare 阶段校验/预构建失败（协议未注册、点位组缺 collector、新 MQTT 连不上）：
   整次保存被拒，**磁盘、内存、运行态都保持旧配置**；
@@ -53,9 +53,9 @@
 | 项 | 说明 |
 |---|---|
 | 配置文件 | `GATEWAY_CONFIG_PATH`（Linux 默认 `/etc/gateway/config.json`），整份原子替换 |
-| 版本库 | `GATEWAY_VERSION_DB`（默认 `config/versions.db`）；`POST /api/config`、`PUT /api/config/import`、回滚、手动备份都会留快照 |
+| 配置域共享库 | `GATEWAY_VERSION_DB`（默认 `config/versions.db`）；承载限流规则、访问日志、计划任务、上行测试历史等表 |
 | 落盘失败 | 返回 500，磁盘、内存与运行态都保持旧配置（prepare 已成功但尚未 commit，预建资源自动释放） |
-| 导入老配置 | `PUT /api/config/import` 遇到 `mqtt.enabled` 与 `sim_consumer.enabled` 同时为真（两个消费者分流同一批队列数据导致静默丢数）时，按存量策略**关掉模拟消费者后落盘**，响应 `sanitized` 字段给出说明——与磁盘加载路径一致，老版本备份恢复不会被 400 挡死；Web 交互式保存仍严格拒绝该组合，不让新配置继续写非法值 |
+| 载入老配置 | 磁盘加载路径遇到 `mqtt.enabled` 与 `sim_consumer.enabled` 同时为真（两个消费者分流同一批队列数据导致静默丢数）时，按存量策略**关掉模拟消费者后落盘**，不把老版本配置挡在门外；Web 交互式保存仍严格拒绝该组合，不让新配置继续写非法值 |
 | 热重启 | 不做进程自重启（主进程无法通过 API 重启），只热更新可分节 |
 
 ## 五、新增分节时怎么做

@@ -20,7 +20,7 @@ function makeProblems(): HealthProblem[] {
     { level: 'critical', code: 'MQTT_DISCONNECTED', message: 'MQTT 未连接', hint: '检查 broker' },
     { level: 'warning', code: 'QUEUE_BACKLOG', message: '队列积压', hint: '检查上行' },
     { level: 'warning', code: 'BUS_TIMEOUT', message: '总线超时', hint: '检查串口' },
-    { level: 'info', code: 'OTA_PENDING', message: '有固件待升级', hint: '升级后观察' },
+    { level: 'info', code: 'INFO_HINT', message: '有一条改进建议', hint: '按提示处理' },
   ] as HealthProblem[]
 }
 

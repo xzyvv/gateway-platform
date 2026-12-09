@@ -5,7 +5,7 @@
 //!
 //! 注：这里封装的能力均为**无状态纯函数/常量**，故使用门面函数与再导出，
 //! 而非 `web::traits` 的 trait 注入——trait 注入是为需要 mock 的有状态依赖
-//! （scheduler/queue/gateway/ota）设计的。
+//! （scheduler/queue/gateway）设计的。
 
 use std::sync::Arc;
 use std::time::Duration;

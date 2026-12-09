@@ -172,8 +172,8 @@ impl GatewayConfig {
 
     /// 点位 id 必须全局唯一：队列去重索引是 `(point_id, timestamp)`（不含 device_id），
     /// 采集侧又用 `HashMap<point_id, DataPoint>` 跨设备分组记账。两个同 id 点位会在
-    /// 同一批次互相覆盖，且配置层此前完全不校验——`POST /api/config/import`、
-    /// 工程文件导入、手工编辑 config.json 三条路径都能写入重复 id。
+    /// 同一批次互相覆盖，且配置层此前完全不校验——`POST /api/config`、
+    /// 手工编辑 config.json 两条路径都能写入重复 id。
     fn validate_point_id_uniqueness(&self) -> Vec<String> {
         let mut errs = Vec::new();
         let mut seen: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();

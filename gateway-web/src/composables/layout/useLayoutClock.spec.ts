@@ -246,7 +246,7 @@ describe('useLayoutClock 连通性（W8）', () => {
     const { api } = harness()
     mocks.loadHealth.mockResolvedValue({
       status: 'degraded',
-      components: { process: 'ok', mqtt: 'ok', queue: 'ok', ota: 'ok' },
+      components: { process: 'ok', mqtt: 'ok', queue: 'ok', storage: 'ok' },
     })
     await api.checkHealth()
     expect(api.gatewayUnreachable.value).toBe(false)

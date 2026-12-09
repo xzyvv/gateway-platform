@@ -130,7 +130,7 @@ fn mqtt_broker_scheme_matches_runtime_parser() {
 }
 
 /// 点位 id 是队列去重索引 `(point_id, timestamp)` 与采集 HashMap 的键，必须全局唯一。
-/// 导入 / 工程文件 / 手工编辑 config 三条路径此前都能写入重复 id 并静默丢数。
+/// 整份写入 / 手工编辑 config 两条路径此前都能写入重复 id 并静默丢数。
 #[test]
 fn duplicate_point_ids_are_rejected_by_gate() {
     let mut cfg = GatewayConfig::default();

@@ -22,8 +22,6 @@ vi.mock('@/views/layout/HubShell.vue', () => ({
   },
 }))
 vi.mock('./RuntimeConfig.vue', () => ({ default: { template: '<div />' } }))
-vi.mock('./ConfigVersions.vue', () => ({ default: { template: '<div />' } }))
-vi.mock('./ConfigTransfer.vue', () => ({ default: { template: '<div />' } }))
 
 describe('ConfigHub 接入入口收口', () => {
   beforeEach(() => {
@@ -32,14 +30,14 @@ describe('ConfigHub 接入入口收口', () => {
     mocks.getStatus.mockResolvedValue({ bus_count: 0, total_devices: 0, total_points: 0 })
   })
 
-  it('只声明三个配置页签：接入工作台已归位到设备 Hub，不再有 quick-setup', async () => {
+  it('只声明运行参数一个配置页签：版本历史与导入导出已下线，接入工作台已归位到设备 Hub', async () => {
     const wrapper = mount(ConfigHub)
     await flushPromises()
 
     const text = wrapper.text()
     expect(text).toContain('runtime-config')
-    expect(text).toContain('config-versions')
-    expect(text).toContain('config-io')
+    expect(text).not.toContain('config-versions')
+    expect(text).not.toContain('config-io')
     expect(text).not.toContain('quick-setup')
     expect(wrapper.find('.fallback').text()).toBe('runtime-config')
   })

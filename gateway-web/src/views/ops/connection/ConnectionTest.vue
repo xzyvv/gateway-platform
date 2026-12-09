@@ -11,7 +11,6 @@
           </div>
         </div>
         <div class="ct-actions">
-          <el-button link type="primary" @click="goWizard">不知道从哪查起 → 现场调试向导</el-button>
           <el-button :icon="Refresh" @click="loadAll" :loading="loading">刷新</el-button>
           <el-button type="primary" :icon="VideoPlay" @click="testAll" :loading="testing" :disabled="!hasItems">
             {{ testing ? '测试中...' : '一键测试全部' }}
@@ -55,18 +54,15 @@
  * 子组件通过 emit 上抛 test-one / test-all 事件，容器在此调用对应测试函数；
  * 测试状态字段（_status/_latency/_error/_detail）写在行对象上，响应式驱动子组件刷新。
  *
- * 与现场调试向导的分工：这里是连通性**执行页**（真的发一次读点 / 一次上行），
- * 向导按协议与症状给排查顺序，链路通不通一律跳到这里做，不各自发探测。
+ * 本页是连通性**执行页**（真的发一次读点 / 一次上行），链路通不通一律在这里做。
  */
 import { ref, computed, onMounted } from 'vue'
-import { useRouter } from 'vue-router'
 import { Connection, Refresh, VideoPlay } from '@element-plus/icons-vue'
 import { ElMessage } from '@/utils/ui/feedbackMessage'
 import { listDevices } from '@/api/acquisition/devices'
 import { listPoints, readPointNow } from '@/api/acquisition/points'
 import { getNorthStatus, type NorthStatus } from '@/api/uplink/uplink'
 import { getUplinkConfig, testUplink, type UplinkConfig } from '@/api/uplink/uplink'
-import { debugWizardLink } from '@/router/links'
 import DeviceTestForm from './components/DeviceTestForm.vue'
 import ChannelTestForm from './components/ChannelTestForm.vue'
 import TestSummaryPanel from './components/TestSummaryPanel.vue'
@@ -82,13 +78,6 @@ const testing = ref(false)
 const testingDevices = ref(false)
 const testingChannels = ref(false)
 const uplinkTemplate = ref<UplinkConfig | null>(null)
-
-const router = useRouter()
-
-/** 不知道从哪查起时回到向导：本页只负责执行连通性，不承担「按症状该查哪」 */
-function goWizard() {
-  void router.push(debugWizardLink())
-}
 
 const hasItems = computed(() => devices.value.length > 0 || channels.value.length > 0)
 

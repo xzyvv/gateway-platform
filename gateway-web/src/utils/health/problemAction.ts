@@ -72,7 +72,6 @@ const PROBLEM_ACTION: Record<string, ProblemAction> = {
     action: '查看磁盘健康',
     to: { path: '/ops', query: { tab: 'bus-load', sub: 'disk-health' } },
   },
-  OTA_IN_PROGRESS: { action: '查看固件升级', to: { path: '/system', query: { tab: 'ota' } } },
 }
 
 /** 未登记的新问题码退化为「查看健康报告」，不静默吞掉 */

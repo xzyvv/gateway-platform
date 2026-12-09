@@ -70,12 +70,9 @@ impl MqttClient {
         {
             self.circuit_open
                 .store(true, std::sync::atomic::Ordering::Relaxed);
-            let now = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0);
+            // 单调钟：挂钟回拨会让冷却判定恒为真 → 断路器永久卡死（见 mono_secs）。
             self.circuit_opened_at
-                .store(now, std::sync::atomic::Ordering::Relaxed);
+                .store(super::mono_secs(), std::sync::atomic::Ordering::Relaxed);
             tracing::error!(
                 "mqtt circuit breaker opened after {} consecutive failures, cooldown {}s",
                 failures,

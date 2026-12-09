@@ -460,7 +460,6 @@ pub(crate) fn restore_redacted_secrets(old: &GatewayConfig, new: &mut GatewayCon
         if is_redacted_secret(&n.password_hash) {
             n.password_hash = o.password_hash.clone();
         }
-        restore_secret_opt(&o.ota_signing_key, &mut n.ota_signing_key);
     }
     restore_secret_opt(&old.mqtt.username, &mut new.mqtt.username);
     restore_secret_opt(&old.mqtt.password, &mut new.mqtt.password);
@@ -534,11 +533,10 @@ fn system_secrets_changed(old: &GatewayConfig, effective: &GatewayConfig) -> boo
 
 /// 系统级凭据字段变更的主 token 门禁（P0 提权修复）。
 ///
-/// 背景：`config:write` scope 的 API Key 只能改业务配置，但三个「整份配置替换」
-/// 入口（POST /api/config、PUT /api/config/import、版本回滚）会把请求体里的
-/// `web` 段原样落盘。持有 config:write 密钥者可构造请求把 `web.api_token`
-/// 改成自己知道的值，等价于自造管理员凭据——完全绕过 docs/api-access.md
-/// 定义的「系统域仅主 token」模型。
+/// 背景：「整份配置替换」入口（POST /api/config、版本回滚）会把请求体里的
+/// `web` 段原样落盘。调用方可构造请求把 `web.api_token`
+/// 改成自己知道的值，等价于自造管理员凭据——完全绕过「只有主 token 是管理员」
+/// 的模型。
 ///
 /// 判定必须在 [`restore_redacted_secrets`] **之后**：前端回传 "********" 是
 /// 「未改动」而非变更，否则每次普通保存都会被误判为提权。
@@ -665,7 +663,10 @@ async fn persist_then_apply_inner(
     // 不能只靠 `save(old)` 回写：save 会重新序列化并重新加密 secrets，
     // 语义相同但磁盘字节必然变化（同一明文 token 每次密文不同），
     // 会让"本次未保存"在字节层面不成立。
-    let disk_before = std::fs::read(state.config.config_loader.path()).ok();
+    // ROI-10：读盘改异步，避免同步文件 I/O 占住 tokio worker。
+    let disk_before = tokio::fs::read(state.config.config_loader.path())
+        .await
+        .ok();
 
     // ② 事务式热重载：prepare（可失败，零副作用）→ 落盘 → commit（内存交换）。
     //    旧实现先落盘再 reload，失败后靠磁盘字节回滚；若回滚本身失败或进程中断，
