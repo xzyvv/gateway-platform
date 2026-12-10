@@ -105,9 +105,12 @@ $desktopProc = $null
 if ($Desktop) {
     $desktopDir = Join-Path $root "gateway-desktop"
     if (-not $frontendReady) {
-        Write-Warning "gateway-web 已删除：tauri dev 缺少 frontendDist（../../gateway-web/dist），桌面端预计启动失败"
-    }
-    if (Test-Path $desktopDir) {
+        # gateway-web 已删除：tauri.conf.json 的 frontendDist（../../gateway-web/dist）与
+        # beforeDevCommand（cd ../gateway-web && npm run dev）都指向不存在的目录，
+        # npx tauri dev 起来立刻退出。这里直接跳过，避免起一个必失败的进程；
+        # 前端重写落地（gateway-web/package.json 重新出现）后本分支自动恢复启动。
+        Write-Warning "gateway-web 不存在（前端已删除/重构中）：跳过桌面端启动（tauri 缺 frontendDist / beforeDevCommand 目标目录）"
+    } elseif (Test-Path $desktopDir) {
         $tauriExe = (Get-Command npx -ErrorAction SilentlyContinue).Source
         if ($tauriExe) {
             Write-Step Green "==> 启动 Tauri 桌面端 (npx tauri dev)..."

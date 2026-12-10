@@ -5,6 +5,21 @@
 > 不再分发 Tauri 安装包；CI 的 `desktop-build` job 已移除。
 > 代码保留以支持历史分支合并，冻结期间不接受新功能；如需恢复，见
 > `.github/workflows/ci.yml` 的 gateway-desktop 冻结说明。
+>
+> **桌面端已冻结，前端重写完成前无法构建**：`gateway-web/` 已在提交 `eb2c2b3`
+> 整体删除，仓库内既没有 `gateway-web/dist` 也没有 `package.json`，所以本目录下的
+> `npm run dev` / `npm run build`（即 `npx tauri dev` / `npx tauri build`）必然失败：
+> `src-tauri/tauri.conf.json` 的 `frontendDist` 指向 `../../gateway-web/dist`，
+> `beforeDevCommand` / `beforeBuildCommand` 又会先 `cd ../gateway-web`（目录不存在）。
+> 冻结期间请勿本地尝试构建；`scripts/dev-all.ps1 -Desktop` 已在前端不存在时
+> 直接跳过桌面端启动。
+>
+> **恢复构建需要补齐**：
+> 1. 重写 `gateway-web/`，至少含 `package.json` 与 `npm run dev` / `npm run build` 脚本；
+> 2. 构建产物落到 `gateway-web/dist`（即 `frontendDist` 的目标路径；该字段刻意保持
+>    原样，前端重写后无需改配置）；
+> 3. 在本目录 `npm install`（装 `@tauri-apps/cli`）后执行 `npm run dev` / `npm run build`；
+> 4. 恢复 CI 的 `desktop-build` job（见 `.github/workflows/ci.yml` 的冻结说明）。
 
 工业网关调试控制台 - 桌面客户端（Tauri）。
 

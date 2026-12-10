@@ -150,11 +150,16 @@ impl Drop for TxnResponder {
 pub(crate) async fn run_serial_bus_task(
     bus_config: BusConfig,
     serial: Option<SerialHandle>,
-    mut rx: mpsc::Receiver<BusTransaction>,
-    mut ctrl_rx: mpsc::Receiver<BusTransaction>,
+    rx: mpsc::Receiver<BusTransaction>,
+    ctrl_rx: mpsc::Receiver<BusTransaction>,
     metrics: Arc<Metrics>,
     deps: BusDeps,
 ) {
+    // 缺陷 72：两条事务通道包一层 Drop 守卫——task 退出 / 被 abort / panic 时，
+    // 把通道里剩余事务的排队深度逐条扣回（唯一 -1 在 prepare_dequeued，
+    // 未取出的事务不会再经过它，否则全局 gauge 单调虚高）。
+    let mut rx = super::QueueDepthDrain::new(rx, Arc::clone(&metrics));
+    let mut ctrl_rx = super::QueueDepthDrain::new(ctrl_rx, Arc::clone(&metrics));
     let name = bus_config.port_name.clone();
     let protocol = bus_config.protocol.clone();
     let timeout = Duration::from_millis(bus_config.timeout_ms);

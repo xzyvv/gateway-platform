@@ -102,10 +102,17 @@ impl SqliteStorage {
             return 0;
         }
 
-        if undelivered > 0 {
-            Self::saturating_dec(depth, undelivered);
-        }
         if deleted > 0 {
+            // 缺陷 73：计数扣减必须与**实际删除行数**绑定。DELETE 命中
+            // SQLITE_BUSY / IO 错误时 `deleted = 0`（一行未删），此时绝不能按
+            // 探测值 `undelivered` 扣 depth（深度虚低 → unsent_overflow / 容量
+            // 判定失真）。另以 `deleted` 为上限：depth 语义是 delivered=0 的行数，
+            // 只有未送达子集需要扣（已送达行在 ack 时已扣过），但探测值在只删掉
+            // 部分行时可能大于实删行数。
+            let undelivered_deleted = undelivered.min(deleted);
+            if undelivered_deleted > 0 {
+                Self::saturating_dec(depth, undelivered_deleted);
+            }
             // P1-2：retention 删的是全表行，`rows_total` 必须同步扣减，
             // 否则计数器单调虚高 → 容量判定误认为一直超限、每批入队都触发淘汰。
             Self::saturating_dec(rows_total, deleted);
@@ -113,7 +120,7 @@ impl SqliteStorage {
                 "retention cleanup: deleted {} records older than {}h ({} undelivered, cutoff={})",
                 deleted,
                 max_age_hours,
-                undelivered,
+                undelivered_deleted,
                 cutoff_ms
             );
         }

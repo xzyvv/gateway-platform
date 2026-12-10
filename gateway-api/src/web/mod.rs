@@ -29,11 +29,7 @@ use std::net::SocketAddr;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use axum::{
-    response::{IntoResponse, Json},
-    routing::get,
-    Router,
-};
+use axum::{response::IntoResponse, routing::get, Router};
 use tower::limit::ConcurrencyLimitLayer;
 use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::compression::CompressionLayer;
@@ -200,19 +196,19 @@ pub fn build_router(state: Arc<AppState>) -> Router {
             state.clone(),
             rate_limit,
         ))
+        // panic 兜底必须挂在 CORS **内层**：CatchPanicLayer 直接返回兜底响应、不再经过
+        // 外层，若它在 CORS 外侧，panic 响应就没有 Access-Control-* 头，跨域场景下
+        // 浏览器读不到该响应。放在 CORS 内层后兜底响应同样被 CORS 包装。
+        //
+        // 响应体用 `ApiError::internal`：与 ApiError / ApiResponse::err 同一信封，
+        // 带 code/message/retryable/category，客户端分派逻辑取得到字段。
+        .layer(CatchPanicLayer::custom(|err| {
+            tracing::error!("handler panicked: {:?}", err);
+            error::ApiError::internal("internal server error (panic)").into_response()
+        }))
         // CORS：按 web.cors_origins 配置。None=开发模式允许所有（向后兼容），
         // Some(list) = 仅允许列表内来源，空列表=拒绝所有跨域（生产推荐）
         .layer(build_cors_layer(&state.web.cors_origins))
-        .layer(CatchPanicLayer::custom(|err| {
-            tracing::error!("handler panicked: {:?}", err);
-            (
-                axum::http::StatusCode::INTERNAL_SERVER_ERROR,
-                Json(serde_json::json!({
-                    "error": "internal server error (panic)"
-                })),
-            )
-                .into_response()
-        }))
         // 请求 ID 放在最外层：限速拒绝、鉴权失败、panic 兜底响应也带 trace ID。
         // 用户报障时只需提供一个 ID，即可在日志里定位到具体请求与耗时。
         .layer(axum::middleware::from_fn(request_id))

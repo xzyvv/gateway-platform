@@ -728,6 +728,57 @@ async fn bus_task(
     serial_task::run_serial_bus_task(bus_config, serial, rx, ctrl_rx, metrics, deps).await;
 }
 
+/// 事务通道的 Drop 守卫：总线 task 退出（正常返回 / 被 `abort` / panic）时，
+/// 把通道里**尚未取出**的事务逐条扣回排队深度。
+///
+/// 排队深度只在 `BusManager` 入队成功后 +1（`inc_bus_queue_depth`），唯一的 -1
+/// 在 [`prepare_dequeued`]（主循环取出事务时）。task 被 `close_task` / 热重载 /
+/// panic 终止时，留在通道里的事务不会再经过 `prepare_dequeued`，全局 gauge 会
+/// 单调虚高且永不恢复，排队告警与「总线是否积压」的判断随之失真。
+///
+/// 计数正确性：
+/// - **不重复扣**：`try_recv` 取出的事务已从通道移除，主循环不可能再取到它，
+///   因此每条事务要么在 [`prepare_dequeued`] 扣一次，要么在这里扣一次，二者互斥；
+/// - **不下溢**：每条入队事务在 `send` 成功后立即 +1（`send` 与 +1 之间没有
+///   await 取消点），这里按**实际取出**的条数等量扣回，与既有出队口径一致；
+/// - **不改正常收发语义**：主循环经 `Deref` 直接使用底层 `Receiver`。
+pub(crate) struct QueueDepthDrain {
+    rx: mpsc::Receiver<BusTransaction>,
+    metrics: Arc<Metrics>,
+}
+
+impl QueueDepthDrain {
+    pub(crate) fn new(rx: mpsc::Receiver<BusTransaction>, metrics: Arc<Metrics>) -> Self {
+        Self { rx, metrics }
+    }
+}
+
+impl std::ops::Deref for QueueDepthDrain {
+    type Target = mpsc::Receiver<BusTransaction>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.rx
+    }
+}
+
+impl std::ops::DerefMut for QueueDepthDrain {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.rx
+    }
+}
+
+impl Drop for QueueDepthDrain {
+    fn drop(&mut self) {
+        // 先关闭接收端：阻塞中的 sender 立即拿到 SendError（该路径本就不 +1），
+        // 通道缓冲里已入队的消息仍可逐条取出。取出的事务随之 drop，
+        // 其 oneshot sender 关闭 → 调用方按既有语义拿到 BusClosed。
+        self.rx.close();
+        while self.rx.try_recv().is_ok() {
+            self.metrics.dec_bus_queue_depth();
+        }
+    }
+}
+
 /// 出队后的统一前置处理：更新排队指标，并判断事务是否已被调用方放弃。
 ///
 /// 返回 `false` 时必须**直接丢弃、不得下发**：

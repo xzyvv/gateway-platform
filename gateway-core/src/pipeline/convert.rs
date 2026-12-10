@@ -223,9 +223,8 @@ impl ConvertEngine {
                             dp.value = v;
                             self.record_hit(&rule.id, format!("{}", v), now);
                         } else {
-                            // 防御深度：换算结果 NaN/Inf 时降级，不让脏数据进北向/落库
-                            dp.quality = Quality::Uncertain;
-                            dp.quality_reason = "convert:NON_FINITE".to_string();
+                            // 防御深度：换算结果 NaN/Inf 时降级，不让脏数据进北向/落库。
+                            // 日志先打（此时 dp.value 仍是换算前的原始量纲值，便于定位配置）。
                             tracing::warn!(
                                 "convert rule {}: linear({}*{}+{}) 非有限，点 {} 降级 Uncertain",
                                 rule.id,
@@ -234,6 +233,18 @@ impl ConvertEngine {
                                 offset,
                                 dp.point_id
                             );
+                            // value 归零：`value` 字段的语义是「换算后的工程量」，换算失败时
+                            // 保留未换算的原始量纲值会让下游（历史/报警/北向）把它当工程量误读；
+                            // 归零与 `DataPoint::good` 的非有限口径一致（原始读数仍在 raw_value）。
+                            dp.value = 0.0;
+                            // 清空 value_text：同一 chain 里排在 linear 之前的 enum 规则可能已按
+                            // 未换算值贴过标签，留着就是错误状态文本。
+                            dp.value_text = None;
+                            dp.quality = Quality::Uncertain;
+                            dp.quality_reason = "convert:NON_FINITE".to_string();
+                            // 该点位剩余规则（含 enum）一律不再执行：降级后继续查表只会按
+                            // 未换算值贴错标签。
+                            break;
                         }
                     }
                     Transform::Enum(map) => {
