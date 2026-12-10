@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """后端覆盖率"防回落地板"：按目录聚合 lcov，低于阈值即失败（CI 门禁）。
 
-对标前端 `gateway-web/vitest.config.ts` 的分目录 thresholds：
+分目录 thresholds 口径（原对标的前端 `gateway-web/vitest.config.ts` 已随前端删除）：
 - 同样按目录分桶，而不是只看总数（总数被个别高覆盖目录拉平，掩盖回退）；
 - 同样"下取整、留约 3pp 波动余量"定档，避免为追绿而反复改阈值；
 - 同样"补测试时只许上调、不许下调"——下调阈值会吃掉已补的测试价值。

@@ -4,20 +4,20 @@
 
 ## 1. 仓库级：`/scripts/`（本目录）
 
-服务于**整个仓库**的工具脚本，跨 `gateway-core` / `gateway-api` / `gatewayd` / `gateway-web` / `gateway-desktop` 多个子项目。
+服务于**整个仓库**的工具脚本，跨 `gateway-core` / `gateway-api` / `gatewayd` / `gateway-desktop` 多个子项目（前端 `gateway-web` 已整体删除，准备从零重构）。
 
 | 脚本 | 作用 |
 |------|------|
-| `pre-push` | 本地推送门禁（`cp scripts/pre-push .git/hooks/pre-push` 安装）：Rust 侧 `fmt --check` / `check --workspace` / `clippy -D warnings` / workspace 单测，ts-rs 生成物漂移检查（`git status --porcelain` 口径，能抓新增未跟踪文件），前端 `lint --max-warnings=0` / `vue-tsc` / `vitest`。纯文档推送自动跳过；`gateway-web/node_modules` 缺失时跳前端段（CI 侧仍全量执行）；`SKIP_GATE=1 git push` 可临时绕过 |
-| `dev-all.ps1` | 一键联调：同时启动 Rust 网关 (`cargo run -p gatewayd`) + Vite dev server (`npm run dev`)，Ctrl+C 同时终止（PowerShell 5+；`-Desktop` 一并启动 Tauri 壳） |
-| `check_repo_health.ps1` / `check_repo_health.sh` | 仓库健康度扫描：bare CR 检测、rust-toolchain 与 ci.yml 版本一致性、ts-rs generated 完整性、CRLF/LF 一致性、构建产物泄漏检测 |
+| `pre-push` | 本地推送门禁（`cp scripts/pre-push .git/hooks/pre-push` 安装）：Rust 侧 `fmt --check` / `check --workspace` / `clippy -D warnings` / workspace 单测 + ts-rs 导出可跑通（产物在 `target/ts-types/`，不入库故无漂移检查）。纯文档推送自动跳过；`SKIP_GATE=1 git push` 可临时绕过。前端门禁已随前端删除移除 |
+| `dev-all.ps1` | 一键联调：启动 Rust 网关 (`cargo run -p gatewayd`)，`gateway-web/package.json` 存在时一并起 Vite dev server (`npm run dev`)，Ctrl+C 同时终止（PowerShell 5+；`-Desktop` 一并启动 Tauri 壳） |
+| `check_repo_health.ps1` / `check_repo_health.sh` | 仓库健康度扫描：bare CR 检测、rust-toolchain 与 ci.yml 版本一致性、ts-rs 导出完整性（`target/ts-types/`）、CRLF/LF 一致性、构建产物泄漏检测 |
 | `f2_supply_chain_check.ps1` / `f2_supply_chain_check.sh` | F2 供应链门禁本地等效：包装 `cargo deny` + `cargo audit`（与 CI `security.yml` 同口径），建议挂 pre-push；退出码 0 干净 / 1 工具安装失败 / 2 deny 失败 / 3 audit 失败 / 4 两者均失败 |
 | `soak.ps1` / `soak.sh` | 浸泡测试驱动：串起 Rust `cargo test --test soak` 与进程级 RSS/句柄采样，产物写 `soak-out`（默认 24h，`.ps1` 用 `-DurationSecs`、`.sh` 用 `SOAK_DURATION_SECS` 缩为冒烟）。两侧环境变量同名同义；进程级采样在 Windows 取 `WorkingSet64`/`HandleCount`，在 Linux 取 `/proc/<pid>/statm` 与 `/proc/<pid>/fd`。CI 的 `soak smoke` 作业跑 `.sh` |
 | `e2e_smoke.ps1` | 真实进程端到端冒烟：临时配置 + 独立端口拉起 `gatewayd.exe` → 探活 → 登录 → 状态/配置校验/回放会话/协议/诊断/健康 → 清理；退出码 0 通过 / 1 失败（`-Build` 先编译、`-Port` 换端口、`-KeepTemp` 保留日志） |
-| `release_gate.ps1` | 发版前 Windows 一键门禁：按 CI 同口径串起仓库健康度 / api-surface / Rust fmt+check+clippy+test / gatewayd 构建 / 前端 lint+类型+构建+体积+单测覆盖率 / Playwright E2E / 真实进程冒烟，输出每步日志与 `summary.md`；默认 fail-fast，`-KeepGoing` 全跑汇总，`-Only` 重跑单项，退出码 0 通过 / 1 失败 |
+| `release_gate.ps1` | 发版前 Windows 一键门禁：按 CI 同口径串起仓库健康度 / api-surface / Rust fmt+check+clippy+test / gatewayd 构建 / 真实进程冒烟，输出每步日志与 `summary.md`；前端与 Playwright E2E 步骤在 `gateway-web/package.json` 不存在时自动 SKIP；默认 fail-fast，`-KeepGoing` 全跑汇总，`-Only` 重跑单项，退出码 0 通过 / 1 失败 |
 | `gen_api_surface.py` | 从 `gateway-api/src/web/**/routes.rs` 解析路由，生成 `docs/api-surface.md`（端点/方法/鉴权/handler）；`--check` 只校验不一致并以退出码 1 失败（CI 门禁，防路由与文档漂移） |
-| `verify_bugfix.ps1` | bug 修复验证（Windows PowerShell 5+）：① 改动范围体检（吞错模式 / 门禁口径变更 / 契约面变更）② 证据链检查（有无回归网、断言是否被改软）③ 全量门禁（Rust fmt+clippy+test、前端 lint+type-check+test、deploy_lint、接口覆盖、api-surface 一致性）。`-Base <ref>` 换对比基线，`-SkipRust/-SkipWeb/-SkipExtra` 跳段，`-AllowNoTest` 放行纯文档改动，`-AllowGateFailure` 只降级门禁失败，`-SummaryPath` 输出汇总；退出码 0 通过 / 1 阻断。配套清单见 [docs/audit-2026-11/06-bug修复验证清单.md](../docs/audit-2026-11/06-bug修复验证清单.md) |
-| `check_coverage.py` | 后端覆盖率"防回落地板"：解析 `lcov.info` 并按目录分桶（core 各模块 / api/web / total），低于阈值即退出码 1（CI 门禁）；`--print` 只打印实测值。口径对标前端 `gateway-web/vitest.config.ts` 的分目录 thresholds——下取整留约 3pp 余量，补测试只许上调不许下调。后端 lcov 无分支数据（`BRF` 恒 0），故只对 lines / functions 设阈值 |
+| `verify_bugfix.ps1` | bug 修复验证（Windows PowerShell 5+）：① 改动范围体检（吞错模式 / 门禁口径变更 / 契约面变更）② 证据链检查（有无回归网、断言是否被改软）③ 全量门禁（Rust fmt+clippy+test、deploy_lint、接口覆盖、api-surface 一致性；前端门禁在 `gateway-web/package.json` 不存在时跳过）。`-Base <ref>` 换对比基线，`-SkipRust/-SkipWeb/-SkipExtra` 跳段，`-AllowNoTest` 放行纯文档改动，`-AllowGateFailure` 只降级门禁失败，`-SummaryPath` 输出汇总；退出码 0 通过 / 1 阻断。配套清单见 [docs/audit-2026-11/06-bug修复验证清单.md](../docs/audit-2026-11/06-bug修复验证清单.md) |
+| `check_coverage.py` | 后端覆盖率"防回落地板"：解析 `lcov.info` 并按目录分桶（core 各模块 / api/web / total），低于阈值即退出码 1（CI 门禁）；`--print` 只打印实测值。分目录 thresholds 口径——下取整留约 3pp 余量，补测试只许上调不许下调。后端 lcov 无分支数据（`BRF` 恒 0），故只对 lines / functions 设阈值 |
 | `clean-targets.ps1` | 清理 Rust 构建产物：仓库根 `target/`（`-KeepRelease` 保留 release 产物）+ Trae 智能体会话沙箱（`%APPDATA%\...\work-mode-projects\`）里散落的 `target` / `*_target` 目录；`-DryRun` 只统计不删。删除走 `\\?\` 长路径接口，规避 Windows MAX_PATH 260 字符限制 |
 
 **何时用这里：** 需要同时操作多个子项目、或扫描整个仓库一致性时。
@@ -35,7 +35,7 @@
 
 | 脚本 | 作用 |
 |------|------|
-| `ci.sh` | CI 6 阶段门禁：`cargo fmt --check` → `cargo check --all-targets --all-features` → `cargo clippy -D warnings` → `cargo test --lib` → `cargo test -p license-issuer` → `cargo build`，任意失败即非 0 退出。前端与 ts-rs 门禁由 CI 的 `check` job 单独执行，本地等价物见仓库级 `pre-push`。Windows 请在 Git Bash / WSL 下执行 |
+| `ci.sh` | CI 6 阶段门禁：`cargo fmt --check` → `cargo check --all-targets --all-features` → `cargo clippy -D warnings` → `cargo test --lib` → `cargo test -p license-issuer` → `cargo build`，任意失败即非 0 退出。ts-rs 导出与仓库一致性门禁由 CI 的 `check` job 单独执行，本地等价物见仓库级 `pre-push`。Windows 请在 Git Bash / WSL 下执行 |
 | `perf_baseline.py` | 性能基线测试（采集延迟、吞吐量等指标） |
 
 **何时用这里：** 只涉及 Rust 后端的 CI、性能、构建相关操作。
@@ -43,7 +43,7 @@
 ## 选择指南
 
 ```
-脚本会同时碰 gateway-core 和 gateway-web 吗？
+脚本会同时碰多个子项目（gateway-core / gateway-api / gatewayd / desktop）吗？
   ├─ 是 → 放 /scripts/
   └─ 否 → 只碰 gateway-core 吗？
               ├─ 是 → 放 /gateway-core/scripts/

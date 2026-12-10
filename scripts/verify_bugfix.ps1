@@ -52,10 +52,10 @@ function Write-Step {
 
 $gateFiles = @(
     'scripts/check_coverage.py', 'scripts/line_budget_frozen.txt', 'scripts/deploy_lint.ps1',
-    'gateway-web/vitest.config.ts', 'Cargo.toml', 'Cargo.lock', 'docs/api-surface.md'
+    'Cargo.toml', 'Cargo.lock', 'docs/api-surface.md'
 )
 $contractPatterns = @(
-    'gateway-web/src/api/generated/', 'docs/api-devices.md', 'docs/api-error-codes.md',
+    'docs/api-devices.md', 'docs/api-error-codes.md',
     'gateway-api/src/web/api/.*/model\.rs$'
 )
 
