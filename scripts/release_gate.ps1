@@ -82,7 +82,7 @@ if ($null -eq $pythonCmd) { $pythonCmd = Get-Command python3 -ErrorAction Silent
 $nodeCmd = Get-Command node -ErrorAction SilentlyContinue
 $llvmCovReady = $null -ne (Get-Command cargo-llvm-cov -ErrorAction SilentlyContinue)
 $gatewaydReady = Test-Path (Join-Path $repoRoot "target\debug\gatewayd.exe")
-$nodeModulesReady = Test-Path (Join-Path $webRoot "node_modules")
+$nodeModulesReady = (Test-Path (Join-Path $webRoot "package.json")) -and (Test-Path (Join-Path $webRoot "node_modules"))
 $configReady = Test-Path (Join-Path $repoRoot "config.json")
 $playwrightBrowsersReady = Test-Path (Join-Path $env:LOCALAPPDATA "ms-playwright")
 
@@ -289,7 +289,6 @@ function Write-Summary {
 Add-Step -Id "preflight" -Title "前置检查（目录 / 工具链 / 可选依赖）" -Action {
     $ok = $true
     $required = @(
-        "gateway-web\package.json",
         "gateway-core\Cargo.toml",
         "gateway-api\Cargo.toml",
         "gatewayd\Cargo.toml",
@@ -372,7 +371,7 @@ if (-not $SkipBackend) {
             return $false
         }
         return $true
-    } -SkipReason $(if ($null -eq $gitCmd) { "未检测到 git，无法判定 ts-rs 生成物是否已提交（CI check job 覆盖此项）" } else { "" })
+    } -SkipReason "ts-rs 产物已迁到 target/ts-types（构建产物，不入库），无需提交检查"
 
     Add-Step -Id "build-gatewayd" -Title "构建发布入口二进制（cargo build -p gatewayd）" -Action {
         return (Run-Native -Exe "cargo" -Arguments @("build", "-p", "gatewayd", "--quiet"))
@@ -439,7 +438,10 @@ if (-not $SkipBackend) {
 
 if (-not $SkipFrontend) {
     $webSkipReason = ""
-    if ($null -eq $npmCmd) {
+    if (-not (Test-Path (Join-Path $webRoot "package.json"))) {
+        $webSkipReason = "前端源码已整体删除（准备从零重构），跳过前端检查"
+    }
+    elseif ($null -eq $npmCmd) {
         $webSkipReason = "未检测到 npm，跳过前端检查"
     }
     elseif (-not $nodeModulesReady -and -not $InstallDeps) {
@@ -449,7 +451,7 @@ if (-not $SkipFrontend) {
     if ($InstallDeps) {
         Add-Step -Id "web-deps" -Title "安装前端依赖（npm ci）" -Action {
             return (Run-Native -Exe "npm" -Arguments @("ci") -WorkDir $webRoot)
-        } -SkipReason $(if ($null -eq $npmCmd) { "未检测到 npm" } else { "" })
+        } -SkipReason $(if ($webSkipReason) { $webSkipReason } elseif ($null -eq $npmCmd) { "未检测到 npm" } else { "" })
     }
 
     Add-Step -Id "web-lint" -Title "前端 lint（eslint，warning 零容忍）" -Action {

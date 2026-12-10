@@ -69,6 +69,18 @@
   断网缓冲 24 小时算），示例点位采集周期由 1 秒改为 10 秒（`publish_interval` 同步提到 15），
   Rust 单测与 `deploy_lint` 均把这两项钉死。
 
+### 移除
+
+- **前端源码整体删除（准备从零重构）**：`gateway-web/`（1006 个文件）已从仓库移除，
+  旧实现完整留档于 tag `frontend-legacy-final`，视觉规范与旧 README 复制到
+  `docs/legacy-frontend/`。配套调整：
+  - ts-rs 类型导出目录由 `gateway-web/src/api/generated/` 迁到 `target/ts-types/`（构建产物，不再入库）；
+  - `api_contract` 契约测试在前端目录不存在时显式跳过（不再空集恒通过）；
+  - **发布包不再带 `ui-dist`**：`build-release.sh` 去掉前端构建与拷贝，
+    `verify-deploy.sh` 的 `ui-dist/index.html` 与 `GATEWAY_WEB_DIR` 检查由 FAIL 降为 WARN；
+  - 现场 `/` 由内置兜底页 `builtin_ui.html` 响应，API 与健康检查不受影响；
+  - CI 去掉前端 lint / build / 单测 / 覆盖率 / bundle 体积 / E2E 与 npm 依赖审计。
+
 ### 文档
 
 - **公式引擎双实现改共享 fixture 驱动**（O-7）：`pipeline/vformula.rs`（Rust，权威语义）与

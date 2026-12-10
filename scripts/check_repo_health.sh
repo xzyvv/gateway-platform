@@ -4,7 +4,7 @@
 # 用途：CI / 本地 dev 防回归检测，扫描 4 类潜在问题：
 #   1. bare CR 检测（\r\r\n 损坏换行符）
 #   2. rust-toolchain.toml 与 ci.yml 工具链版本一致性
-#   3. ts-rs generated 完整性检测（gateway-web/src/api/generated/ 应由 cargo test 生成）
+#   3. ts-rs 导出完整性检测（target/ts-types/ 应由 cargo test 生成）
 #   4. CRLF/LF 一致性检测（同类型文件不应混用）
 #
 # 退出码：0 = 通过 / 1 = 有阻断性失败
@@ -65,18 +65,18 @@ else
 fi
 
 echo ""
-echo "=== 3. ts-rs generated 完整性检测 ==="
-gen_dir="gateway-web/src/api/generated"
+echo "=== 3. ts-rs 导出完整性检测 ==="
+gen_dir="target/ts-types"
 if [[ -d "$gen_dir" ]]; then
     gen_count=$(find "$gen_dir" -maxdepth 1 -name '*.ts' | wc -l)
     if [[ $gen_count -gt 0 ]]; then
-        echo -e "${GREEN}OK${NC}: generated/ 有 $gen_count 个 .ts 文件"
+        echo -e "${GREEN}OK${NC}: target/ts-types/ 有 $gen_count 个 .ts 文件"
     else
-        echo -e "${YELLOW}WARN${NC}: gateway-web/src/api/generated/ 为空，运行 cargo test export_ts_types 生成"
+        echo -e "${YELLOW}WARN${NC}: target/ts-types/ 为空，运行 cargo test export_ts_types 生成"
         warn=1
     fi
 else
-    echo -e "${YELLOW}WARN${NC}: gateway-web/src/api/generated/ 不存在，运行 cargo test export_ts_types 生成"
+    echo -e "${YELLOW}WARN${NC}: target/ts-types/ 不存在，运行 cargo test export_ts_types 生成"
     warn=1
 fi
 

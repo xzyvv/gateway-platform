@@ -264,7 +264,7 @@ if [ "$PACKAGE_ONLY" -eq 1 ]; then
   if [ -f "$PKG/ui-dist/index.html" ]; then
     ok "ui-dist/index.html"
   else
-    fail "ui-dist/index.html 缺失（现场控制台会白屏）"
+    warn "ui-dist/index.html 缺失 —— 前端已整体删除（准备从零重构），发布包不再带 ui-dist；现场 / 由内置兜底页响应，API 不受影响"
   fi
   if [ -d "$PKG/templates" ] && [ -n "$(ls -A "$PKG/templates" 2>/dev/null)" ]; then
     ok "templates/ 非空"
@@ -526,7 +526,7 @@ if svc_env_set "GATEWAY_WEB_DIR"; then
   if [ -f "$WEB_DIR/index.html" ]; then
     ok "GATEWAY_WEB_DIR=$WEB_DIR（含 index.html）"
   else
-    fail "GATEWAY_WEB_DIR=$WEB_DIR 下没有 index.html —— 控制台会退化为内置兜底页"
+    warn "GATEWAY_WEB_DIR=$WEB_DIR 下没有 index.html —— 控制台走内置兜底页（前端已删除，发布包不带 ui-dist）"
   fi
 else
   info "未设 GATEWAY_WEB_DIR，按 WorkingDirectory 下的 ./ui-dist 查找前端"

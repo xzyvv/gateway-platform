@@ -55,6 +55,8 @@
    （`0.0.0.0` + 默认凭据 admin/admin = 硬性违规）。首次部署可先用默认凭据在回环地址登录，
    `POST /api/auth/password` 改密（哈希会持久化到 `config.json`），再改监听地址；
 3. 前端产物已部署到 `gateway-core/ui-dist/`（见 8.3.2）。
+   **当前状态**：前端源码已整体删除（准备从零重构），发布包不再带 `ui-dist`，
+   现场 `/` 由内置兜底页响应；前端重写落地后本条恢复为必做项。
 
 > HTTP 访问属非安全上下文，`crypto.subtle` 不可用，前端 `secureStorage` 会降级为明文 localStorage
 > 并记录降级告警；功能不受影响，仅安全等级下降。
@@ -63,11 +65,11 @@
 
 生产部署：前端 `dist/` 静态文件由后端 `tower_http::services::ServeDir` 托管，无 CDN 依赖，支持网线直连离线调试。
 
-- 部署命令：`cd gateway-web && npm run deploy:gateway` —— 先 `npm run build`，再清理并复制 `dist/` 到 `gateway-core/ui-dist/`
+- 部署命令：前端重写落地后，把 `dist/` 清理并复制到 `gateway-core/ui-dist/`（旧命令 `npm run deploy:gateway` 已随前端删除）
 - 静态目录由环境变量 `GATEWAY_WEB_DIR` 控制（默认相对路径 `./ui-dist`，即以 `gateway-core/` 为工作目录启动）；
-  生产环境由 `install.sh` 设为 `/opt/gatewayd/ui-dist`
-- SPA fallback：未匹配的路由请求返回 `ui-dist/index.html`，由前端 Vue Router 接管
-- 嵌入式兜底：若 `ui-dist/` 目录不存在或 `index.html` 缺失，返回编译时嵌入的内置 UI 页面，保证网关首次启动即可访问
+  生产环境由 `install.sh` 设为 `/opt/gatewayd/ui-dist`（当前发布包不含 ui-dist，该目录不存在）
+- SPA fallback：未匹配的路由请求返回 `ui-dist/index.html`，由前端路由接管
+- 嵌入式兜底：若 `ui-dist/` 目录不存在或 `index.html` 缺失，返回编译时嵌入的内置 UI 页面，保证网关首次启动即可访问（**前端重构期的实际行为**）
 - 产物为纯静态文件，ServeDir 每请求读取，替换 `ui-dist/` 内容后**无需重启**网关
 
 **8.3.3 一键交付（安装 → 验证 → 交付检查单）**

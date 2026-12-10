@@ -63,13 +63,7 @@ cargo test --lib
 # 后端完整五阶段门禁：fmt → check → clippy → test → build
 bash gateway-core/scripts/ci.sh
 
-# 前端
-cd gateway-web
-npm ci
-npm run lint          # ESLint
-npm run type-check    # vue-tsc
-npm run test          # vitest
-npm run e2e           # Playwright（需先 npm run e2e:install）
+# 前端：源码已整体删除（准备从零重构），旧实现见 tag frontend-legacy-final
 ```
 
 ### 一次性跑完全部门禁（推荐）
@@ -136,9 +130,11 @@ GitHub Actions 直接调用它（不在 `ci.yml` 里内联同一串命令），�
 - 涉及现场状态的错误信息，用运维能看懂的话（"TCP 已连接但从站无应答"），
   不要用内部术语（"recv timeout"）。
 
-### 前端
+### 前端（旧实现约定，重写时参考）
 
-- ESLint + Prettier，配置见 `gateway-web/eslint.config.js`。
+> 前端源码已整体删除；以下为旧实现的约定，供从零重构时参考。
+
+- ESLint + Prettier，配置见 `gateway-web/eslint.config.js`（已随目录删除）。
 - 组件用 `<script setup lang="ts">`。
 - 业务逻辑放 `src/composables/`，页面组件只做编排。
 - API 调用统一走 `src/api/`，不要在组件里直接 fetch。
@@ -180,10 +176,10 @@ python scripts/gen_api_surface.py            # 重新生成
 python scripts/gen_api_surface.py --check    # CI 用的校验模式
 ```
 
-改了 Rust 结构体并加了 `ts-rs` 导出时，前端类型也要同步：
+改了 Rust 结构体并加了 `ts-rs` 导出时，类型产物由 `cargo test` 刷新到 `target/ts-types/`（构建产物，不入库）：
 
 ```bash
-cd gateway-web && npm run types:check
+cargo test export_ts_types
 ```
 
 API 设计上的几条硬规矩：
@@ -195,6 +191,8 @@ API 设计上的几条硬规矩：
 ---
 
 ## 改动前端
+
+> 前端源码已整体删除（准备从零重构）。以下为旧实现时期的约定，重写落地后按新栈更新本节。
 
 - 新增页面组件要同步 [docs/INDEX.md](docs/INDEX.md) 与功能清单文档（页签数会变）。
 - 涉及按钮可用性的，**以能力位为准**：`useProtocolCaps` 是唯一判据，不要在组件里硬判协议名。

@@ -13,8 +13,6 @@
 - [ ] 改动了协议能力位（`registry/capabilities.rs`）
 - [ ] 新增/删除/变更了 HTTP 端点
 - [ ] 改动了配置格式或字段语义
-- [ ] 改动了前端页面或页签结构（需同步 `docs/INDEX.md`）
-- [ ] 改动了产物体积（需跑 `npm run check:bundle`）
 - [ ] 改动了协议帧解析 / 状态机 / 重连退避
 - [ ] 仅文档改动
 
@@ -33,10 +31,8 @@ CI 会用 --check 模式校验。
 
 - [ ] `bash gateway-core/scripts/ci.sh`（fmt / check / clippy / test / build）
 - [ ] `cargo test -p gateway-api`（若改了 API）
-- [ ] `npm run lint && npm run type-check && npm run test`（若改了前端）
-- [ ] `npm run e2e`（若改了页面主流程）
 - [ ] `python scripts/gen_api_surface.py --check`（若改了端点）
-- [ ] `npm run types:check`（若改了 ts-rs 导出）
+- [ ] `cargo test export_ts_types`（若改了 ts-rs 导出，产物在 `target/ts-types/`）
 - [ ] `pwsh scripts/check_repo_health.ps1`
 
 ## 失败模式

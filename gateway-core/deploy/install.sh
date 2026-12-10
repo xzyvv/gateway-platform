@@ -29,15 +29,16 @@ detect_system_tz() {
 # 用法: sudo bash install.sh [binary_path] [ui_dist_path] [--no-start]
 #
 # 路径解析以「本脚本所在目录」为基准，同时兼容两种布局：
-#   A. 发布包（build-release.sh 产物）：gatewayd / ui-dist / gateway.service /
+#   A. 发布包（build-release.sh 产物）：gatewayd / gateway.service /
 #      install.sh / verify-deploy.sh / deliver.sh / templates 全部同级
-#   B. 仓库源码（gateway-core/deploy/）：二进制在 target/、前端在 gateway-web/dist、
+#      （前端已整体删除，发布包不再带 ui-dist；显式传入 ui_dist_path 时仍会安装）
+#   B. 仓库源码（gateway-core/deploy/）：二进制在 target/、
 #      service 与脚本同级、templates 在仓库根
 #
 # --no-start：只安装不启动（留给编排脚本或手工排障；默认安装后启动并等待健康检查）
 #
-# 前置：已用 build-release.sh 或手动构建出前端 dist/ 和 gatewayd
-# 本脚本安装二进制 + 前端静态资源 + systemd 服务
+# 前置：已用 build-release.sh 或手动构建出 gatewayd
+# 本脚本安装二进制 + systemd 服务（前端静态资源可选，缺失时 / 返回内置兜底页）
 # ────────────────────────────────────────────────────────────
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -94,10 +95,10 @@ if [ -z "$BINARY" ]; then
   done
 fi
 
-# ── 前端产物：参数优先，否则按包布局 / 源码布局探测 ──
+# ── 前端产物：参数优先，否则按包布局探测 ──
+# 前端源码已整体删除（准备从零重构），发布包不再带 ui-dist；探测不到就走内置兜底页。
 if [ -z "$UI_DIST" ]; then
-  for candidate in "$SCRIPT_DIR/ui-dist" "$SCRIPT_DIR/../ui-dist" \
-                   "$SCRIPT_DIR/../../gateway-web/dist"; do
+  for candidate in "$SCRIPT_DIR/ui-dist" "$SCRIPT_DIR/../ui-dist"; do
     if [ -d "$candidate" ] && [ -f "$candidate/index.html" ]; then
       UI_DIST="$candidate"
       break

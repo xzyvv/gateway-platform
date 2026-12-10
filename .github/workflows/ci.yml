@@ -31,7 +31,7 @@ on:
 #    的重作业纯属浪费公共算力。
 #
 # 因此分两级：
-# - **快门禁**（每次 push/PR 都跑）：check（fmt/clippy/test）、e2e、deploy-lint、
+# - **快门禁**（每次 push/PR 都跑）：check（fmt/clippy/test）、deploy-lint、
 #   deploy-smoke、cross-platform-check、encryption-check、linux-runtime
 # - **重作业**：static-musl、cross-arm、sku-size-matrix、release-package、bench、
 #   soak-smoke、chaos、coverage —— 这些已抽到 .github/workflows/heavy.yml（可复用工作流），
@@ -49,7 +49,7 @@ on:
 #   （heavy.yml 内部不带 if —— 被 workflow_call 调用时 github.event_name 是
 #    调用方的事件名，门禁写在被调用方会被静默跳过。）
 #
-# 同一个 ref 只保留最新一次运行：连推时自动取消旧运行，避免多份 check/e2e 并行抢 runner
+# 同一个 ref 只保留最新一次运行：连推时自动取消旧运行，避免多份 check 并行抢 runner
 concurrency:
   group: ci-${{ github.ref }}
   cancel-in-progress: true
@@ -261,89 +261,20 @@ jobs:
           RUSTFLAGS: ""
         continue-on-error: true
 
-      - name: Verify ts-rs bindings are up to date
-        run: |
-          # ts-rs 通过 build.rs 注入 TS_RS_EXPORT_DIR，直接导出到 gateway-web/src/api/generated/，cargo test --lib 触发
-          # 用 git status --porcelain 而非 git diff --exit-code：
-          # diff 只能捕获"已跟踪文件内容变化"，捕获不到"新增 #[ts(export)] 类型产生的未跟踪 .ts 文件"——
-          # 开发者提交了 Rust 类型但忘了提交生成的绑定，旧检查会漏过。
-          status=$(git status --porcelain -- gateway-web/src/api/generated/)
-          if [ -n "$status" ]; then
-            echo "::error::ts-rs generated types are out of date. Run 'cargo test --lib' and commit the updated generated/."
-            echo "$status"
-            exit 1
-          fi
-
       - name: Verify build order prerequisites
-        # Q7: gateway-core 与 gateway-api 为库、先编译，gatewayd 依赖二者；构建顺序 gateway-web -> gatewayd
+        # Q7: gateway-core 与 gateway-api 为库、先编译，gatewayd 依赖二者
+        # 前端源码已整体删除（准备从零重构），构建链路只剩 Rust crates；
+        # ts-rs 类型改由 cargo test 导出到 target/ts-types/（构建产物，不再入库，故无漂移检查）
         # gateway-desktop 已冻结（不再构建/发布），但目录必须保留，防止合并时误删
         run: |
-          echo "Build order: gateway-web -> gatewayd (depends on libs gateway-core + gateway-api)；gateway-desktop 已冻结"
-          for d in gateway-web gateway-core gateway-api gatewayd gateway-desktop; do
+          echo "Build order: gatewayd (depends on libs gateway-core + gateway-api)；gateway-desktop 已冻结"
+          for d in gateway-core gateway-api gatewayd gateway-desktop; do
             test -d "$d" || { echo "::error::missing required directory $d"; exit 1; }
           done
-          test -f gateway-web/package.json || { echo "::error::missing gateway-web/package.json"; exit 1; }
           test -f gateway-core/Cargo.toml || { echo "::error::missing gateway-core/Cargo.toml"; exit 1; }
           test -f gateway-api/Cargo.toml || { echo "::error::missing gateway-api/Cargo.toml"; exit 1; }
           test -f gatewayd/Cargo.toml || { echo "::error::missing gatewayd/Cargo.toml"; exit 1; }
           test -f gateway-desktop/src-tauri/Cargo.toml || { echo "::error::missing gateway-desktop/src-tauri/Cargo.toml"; exit 1; }
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          # vitest 5 的 engines 要求 node ^22.12：Node 20 上 vmThreads 池会
-          # 整批报 ERR_VM_DYNAMIC_IMPORT_CALLBACK_MISSING（212 个文件起不来）。
-          node-version: '22'
-
-      - name: Lint frontend (gateway-web)
-        run: |
-          cd gateway-web
-          npm ci
-          npm run lint -- --max-warnings 0
-        # #15: lint 错误/警告必须阻断 CI（warning 零容忍，防止持续累积）
-
-      - name: Build frontend (gateway-web)
-        run: |
-          cd gateway-web
-          # B9: vite build 不会触发 vue-tsc 严格类型检查；
-          # 显式跑 npm run type-check（vue-tsc --noEmit）单独拦类型错误。
-          npm run type-check
-          npm run build
-
-      - name: Check bundle size budget (gateway-web)
-        run: |
-          cd gateway-web
-          # 前端 gzip 产物体积门禁：超预算即失败，防止体积无声漂移（约束：500KB–1MB）
-          npm run check:bundle
-
-      - name: Run frontend tests with coverage (vitest)
-        run: |
-          cd gateway-web
-          npm run test:coverage -- --reporter=dot
-        # #8/#15/#16: 测试失败或覆盖率低于阈值必须阻断 CI
-
-      - name: Upload web coverage report
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: web-coverage-report
-          path: gateway-web/coverage/
-          retention-days: 7
-
-      - name: Copy frontend dist to ui-dist/
-        run: |
-          # ui-dist 是构建产物目录（.gitignore 排除），干净 checkout 里不存在
-          mkdir -p ui-dist
-          rm -rf ui-dist/*
-          cp -r gateway-web/dist/* ui-dist/
-
-      - name: Upload web dist artifact
-        # 交付包构建 / 本地复现按需取用（desktop 已冻结，不再消费此 artifact）
-        uses: actions/upload-artifact@v7
-        with:
-          name: gateway-web-dist
-          path: ui-dist/
-          retention-days: 1
 
       - name: cargo build
         run: cargo build --quiet
@@ -532,72 +463,8 @@ jobs:
           # 只用默认 features（all-protocols）——encryption 需要 openssl，不进这道门禁。
           RUSTFLAGS: ""
 
-  # Playwright E2E 冒烟（阶段 3：强制门禁）
-  # ─────────────────────────────────────────────────────────
-  # S5: 由观察期转为强制门禁——用例失败将阻塞合并。
-  # 编排细节见 gateway-web/playwright.config.ts：webServer 自动拉起空配置
-  # gatewayd（scripts/e2e/start-gateway.mjs，二进制取 target/debug/gatewayd）
-  # 与 vite:5199，测试结束自动回收。
-  e2e:
-    name: e2e smoke
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@v7
-
-      # apt 源多路 fallback：官方源优先、国内镜像兜底，避免 ubuntu.com 域
-      # 整体 DNS 故障时这一串装包步骤一起失败
-      - name: Setup apt mirrors
-        uses: ./.github/actions/setup-apt
-
-      # 独立 key（-cargo-e2e-）：与其他 job 的 target 缓存互不干扰
-      - uses: ./.github/actions/rust-setup
-        with:
-          cache-key: "e2e"
-
-      # 只编译 E2E 需要的 gatewayd（web 静态目录运行时解析，无构建期 ui-dist 依赖）
-      - name: Build gatewayd
-        run: cargo build -p gatewayd --quiet
-        env:
-          RUSTFLAGS: ""
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          # 与前端作业保持一致：vite 8 / vitest 5 都要求 node ≥ 22.12
-          node-version: '22'
-
-      - name: Install frontend deps
-        run: |
-          cd gateway-web
-          npm ci
-
-      - name: Install Playwright chromium
-        run: |
-          cd gateway-web
-          npx playwright install --with-deps chromium
-
-      # --with-deps 不含中文字体；装上后失败截图/视频里的中文才可读，方便排障
-      - name: Install CJK fonts
-        run: sudo apt-get update && sudo apt-get install -y fonts-noto-cjk
-
-      - name: Run E2E smoke
-        run: |
-          cd gateway-web
-          npm run e2e
-
-      # e2e 已是强制门禁（见本 job 顶部 S5 说明），此处用 always() 是为了
-      # **用例失败时仍上传**报告/trace（默认 success() 会跳过）。
-      # test-results 仅失败时有内容，用 if-no-files-found: ignore 兜底
-      - name: Upload Playwright report & traces
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: e2e-playwright-report
-          path: |
-            gateway-web/playwright-report/
-            gateway-web/test-results/
-          retention-days: 7
-          if-no-files-found: ignore
+  # Playwright E2E 冒烟已随前端源码整体删除（准备从零重构）一并移除：
+  # 用例与 webServer 编排都在 gateway-web/ 内，前端重写落地后再恢复本 job。
 
   # gateway-desktop 已冻结（2026-11）：
   # 桌面端只服务早期现场调试，现统一由 Web 控制台承担；冻结含义是**不再构建/打包/
@@ -723,18 +590,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends musl-tools
-
-      - uses: actions/setup-node@v7
-        with:
-          # vite 8 要求 node ≥ 22.12（与前端作业同一运行时）
-          node-version: '22'
-
-      # 预置 node_modules：脚本内是「没有 node_modules 才 npm install」，
-      # CI 里我们先用 npm ci（严格按锁文件）装好，脚本直接复用、只跑 build。
-      - name: Install frontend dependencies
-        run: |
-          cd gateway-web
-          npm ci --no-audit --no-fund
 
       - name: Build release package via deploy/build-release.sh
         # 用 `bash <脚本>` 而不是 `./脚本`：后者依赖 git 里的可执行位，

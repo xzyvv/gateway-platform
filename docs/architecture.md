@@ -1,6 +1,6 @@
 # Gateway Platform 技术架构文档
 
-> 工业协议网关统一仓库 —— Vue 3 调试前端 + Rust 核心引擎，前后端独立编译部署，通过 REST + WebSocket 通信。
+> 工业协议网关统一仓库 —— Rust 核心引擎 + Web API；前端调试控制台已整体删除、正在从零重构（旧实现留档于 tag `frontend-legacy-final`）。
 
 ## 1. 项目概述
 
@@ -8,7 +8,6 @@ Gateway Platform 是面向工厂环境（表计、PLC、空调等）的工业数
 
 | 子项目 | 语言 | 构建 | 产物 | 职责 |
 |---|---|---|---|---|
-| `gateway-web/` | TypeScript / Vue 3 | `npm run build` | `gateway-web/dist/` | 调试控制台（设备/点位/配置/诊断/上送测试） |
 | `gateway-core/` | Rust 2021 | `cargo build --release -p gateway-core` | `target/release/libgateway_core.rlib`（引擎库） | 采集引擎 + 数据处理 + 北向上报 |
 | `gateway-api/` | Rust 2021 | `cargo build --release -p gateway-api` | `target/release/libgateway_api.rlib`（Web 面库） | Web API（REST/WS，axum + tower） |
 | `gatewayd/` | Rust 2021 | `cargo build --release -p gatewayd` | `target/release/gatewayd`（可执行） | 启动编排 + 网关主程序 |
@@ -21,9 +20,9 @@ Gateway Platform 是面向工厂环境（表计、PLC、空调等）的工业数
 
 ```
                         ┌──────────────────────────────────────┐
-                        │        gateway-web (Vue 3 + TS)      │
-                        │  Element Plus / Pinia / Vue Router    │
-                        │  Axios (REST) / WebSocket (实时)       │
+                        │   前端控制台（已删除，重构中）        │
+                        │   旧实现见 tag frontend-legacy-final  │
+                        │   当前 / 返回内置兜底页 builtin_ui    │
                         └──────────────┬───────────────────────┘
                                        │  REST + WS (8080)
                         ┌──────────────▼───────────────────────┐
@@ -65,7 +64,7 @@ Gateway Platform 是面向工厂环境（表计、PLC、空调等）的工业数
 
 | 主题 | 文档 |
 |---|---|
-| 前端技术栈（gateway-web/） | [architecture/frontend.md](architecture/frontend.md) |
+| 旧前端技术栈（已删除，重写参考） | [architecture/frontend.md](architecture/frontend.md) |
 | 后端技术栈（gateway-core / gateway-api / gatewayd） | [architecture/backend.md](architecture/backend.md) |
 | 通信协议（REST/WS + 南向北向） | [architecture/protocols.md](architecture/protocols.md) |
 | 核心模块说明（启动流程/config/south/pipeline/queue/north/web api/platform/engine/目录约定） | [architecture/modules.md](architecture/modules.md) |

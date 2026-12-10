@@ -1,4 +1,8 @@
-# 前端技术栈（gateway-web/）
+# 前端技术栈（gateway-web/，已删除）
+
+> **状态**：前端源码 `gateway-web/` 已整体删除（准备从零重构）。
+> 旧实现完整留档于 tag `frontend-legacy-final`；视觉规范与旧 README 已复制到
+> `docs/legacy-frontend/`。本页保留旧技术栈与约定，作为重写时的参考输入。
 
 > Gateway Platform 文档子页：原 [architecture.md](../architecture.md) 第 3 节独立成页，便于按主题检索与维护。
 

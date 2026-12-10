@@ -259,7 +259,11 @@ if (-not $SkipRust) {
 if (-not $SkipWeb) {
     Write-Step "4. 前端门禁"
     $webDir = Join-Path $repoRoot "gateway-web"
-    if (Test-Path (Join-Path $webDir "node_modules")) {
+    if (-not (Test-Path (Join-Path $webDir "package.json"))) {
+        Write-Host "  [跳过] 前端源码已整体删除（准备从零重构），前端门禁不再执行" -ForegroundColor Yellow
+        Add-Result "门禁" "前端门禁" "WARN" "前端源码已删除"
+    }
+    elseif (Test-Path (Join-Path $webDir "node_modules")) {
         $gateFail += (Invoke-Gate "npm run lint" $webDir "npm" @("run", "lint"))
         $gateFail += (Invoke-Gate "npm run type-check" $webDir "npm" @("run", "type-check"))
         $gateFail += (Invoke-Gate "npm run test" $webDir "npm" @("run", "test"))

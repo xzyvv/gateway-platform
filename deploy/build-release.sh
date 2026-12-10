@@ -3,7 +3,7 @@ set -euo pipefail
 
 # ────────────────────────────────────────────────────────────
 # 工业网关一键构建脚本
-# 产物：前端 dist/ + Rust gatewayd release
+# 产物：Rust gatewayd release（前端已整体删除，发布包不再带 ui-dist）
 # 可选：交叉编译到 Linux ARM64 / ARMv7（在 x86 开发机上）
 # 用法：
 #   ./deploy/build-release.sh                    # 本地 host，默认标准版 SKU
@@ -46,7 +46,6 @@ set -euo pipefail
 # ────────────────────────────────────────────────────────────
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-FRONTEND="$ROOT/gateway-web"
 RUST_ROOT="$ROOT"
 OUT="$ROOT/deploy/out"
 
@@ -169,18 +168,8 @@ MAX_GLIBC="${MAX_GLIBC:-2.31}"
 
 mkdir -p "$OUT"
 
-# ── 1. 前端构建（纯静态产物，跨平台通用） ──
-echo "[1/3] 构建前端..."
-cd "$FRONTEND"
-if [ ! -d node_modules ]; then
-  echo "  安装依赖..."
-  npm install --no-audit --no-fund
-fi
-npm run build  # vue-tsc + vite build
-echo "  ✓ 前端产物: $FRONTEND/dist/"
-
-# ── 2. Rust release 构建 ──
-echo "[2/3] 构建 Rust gatewayd..."
+# ── 1. Rust release 构建 ──
+echo "[1/2] 构建 Rust gatewayd..."
 cd "$RUST_ROOT"
 
 # ── 交叉编译工具链选择 ──
@@ -341,17 +330,16 @@ else
   echo "  ⚠ 未能检测链接方式与 glibc 版本（构建机缺 file/objdump/readelf），请人工核对"
 fi
 
-# ── 3. 打产物包 ──
-echo "[3/3] 打产物包..."
-# 先清掉上次的产物：ui-dist 已存在时 `cp -r dist ui-dist` 会变成 ui-dist/dist
-# （index.html 找不到，install.sh 判定前端缺失）；多架构 gatewayd-* 残留会让
+# ── 2. 打产物包 ──
+echo "[2/2] 打产物包..."
+# 先清掉上次的产物：前端已删除，发布包不再带 ui-dist，但历史产物仍要清掉，
+# 否则旧控制台会被原样带给现场；多架构 gatewayd-* 残留会让
 # install.sh 的 `gatewayd-*` 通配选到别的架构。检查单（*.md）保留不动。
 rm -rf "$OUT/ui-dist" "$OUT/templates" "$OUT/gatewayd" "$OUT"/gatewayd-* \
        "$OUT/deploy-linux.sh" "$OUT/serial-rules.sh" "$OUT/BUILD-INFO.txt"
 BIN_NAME="gatewayd"
 [ -n "$RUST_TARGET" ] && BIN_NAME="gatewayd-$RUST_TARGET"
 cp "$BIN_SRC" "$OUT/$BIN_NAME"
-cp -r "$FRONTEND/dist" "$OUT/ui-dist"
 cp "$ROOT/gateway-core/deploy/gateway.service" "$OUT/"
 cp "$ROOT/gateway-core/deploy/install.sh" "$OUT/"
 cp "$ROOT/gateway-core/deploy/install.sh" "$OUT/deploy-linux.sh"  # 别名方便远程
@@ -526,5 +514,5 @@ echo ""
 echo "部署到目标 Linux:"
 echo "  scp -r deploy/out/ gateway@<target>:/tmp/gw-out"
 echo "  ssh gateway@<target> 'cd /tmp/gw-out && sudo bash deliver.sh'   # 安装 + 验证 + 检查单"
-echo "  （或分步: sudo bash install.sh ./$BIN_NAME ./ui-dist && sudo bash verify-deploy.sh）"
+echo "  （或分步: sudo bash install.sh ./$BIN_NAME && sudo bash verify-deploy.sh）"
 echo "═══════════════════════════════════════════════"

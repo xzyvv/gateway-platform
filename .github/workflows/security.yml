@@ -28,7 +28,7 @@ env:
 # 43015859884，13/13），其中对宿主镜像最敏感的两个也实测通过 ——
 #   · release package (arm64 musl)
 #   · static musl (x86_64 / armv7)
-# 日志里 Runner Image 均为 ubuntu-26.04；security 三个审计 job 同样在 26.04 上
+# 日志里 Runner Image 均为 ubuntu-26.04；security 两个审计 job 同样在 26.04 上
 # 通过。所以钉 26.04 是「保持现状」而不是换环境，无需再验证一轮。
 #
 # 钉住而不是继续用 latest 的理由：
@@ -84,28 +84,5 @@ jobs:
       - name: cargo deny check (fuzz workspace)
         run: cargo deny --manifest-path fuzz/Cargo.toml --config deny.toml check
 
-  npm-audit:
-    name: npm audit (frontend deps)
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@v7
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v7
-        with:
-          # 与 ci.yml 一致：vite 8 / vitest 5 要求 node ≥ 22.12
-          node-version: '22'
-
-      - name: Install frontend deps
-        run: |
-          cd gateway-web
-          npm ci
-
-      - name: npm audit (production deps)
-        run: |
-          cd gateway-web
-          # 仅审计生产依赖，dev 依赖漏洞仅警告不阻断
-          npm audit --omit=dev --audit-level=high || {
-            echo "::warning::npm audit found vulnerabilities in production dependencies"
-            exit 1
-          }
+  # npm-audit（前端依赖审计）已随前端源码整体删除一并移除；
+  # 前端重写落地后按新依赖树恢复本 job。

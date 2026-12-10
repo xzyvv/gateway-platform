@@ -6,7 +6,7 @@
 /// 嵌入式 Web UI 兜底页（单文件 HTML，编译进二进制）
 ///
 /// 当 `GATEWAY_WEB_DIR` 指向的目录不存在 `index.html` 时，返回此兜底页面。
-/// 完整调试控制台由 CI 把 `gateway-web/dist/` 复制到 `gateway-core/ui-dist/` 后提供。
+/// 前端源码已整体删除（准备从零重构），发布包不再带 `ui-dist`，此兜底页是当前唯一页面。
 pub(crate) const WEB_UI_HTML: &str = include_str!("builtin_ui.html");
 use std::sync::Arc;
 

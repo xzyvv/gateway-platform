@@ -78,18 +78,18 @@ if ($ciVers.Count -gt 1) {
 }
 
 Write-Host ""
-Write-Host "=== 3. ts-rs generated 完整性检测 ==="
-$genDir = "gateway-web/src/api/generated"
+Write-Host "=== 3. ts-rs 导出完整性检测 ==="
+$genDir = "target/ts-types"
 if (Test-Path $genDir) {
     $genFiles = Get-ChildItem -Path $genDir -Filter "*.ts" -ErrorAction SilentlyContinue
     if ($genFiles -and $genFiles.Count -gt 0) {
-        Write-Host "OK: generated/ 有 $($genFiles.Count) 个 .ts 文件" -ForegroundColor Green
+        Write-Host "OK: target/ts-types/ 有 $($genFiles.Count) 个 .ts 文件" -ForegroundColor Green
     } else {
-        Write-Host "WARN: gateway-web/src/api/generated/ 为空，运行 cargo test export_ts_types 生成" -ForegroundColor Yellow
+        Write-Host "WARN: target/ts-types/ 为空，运行 cargo test export_ts_types 生成" -ForegroundColor Yellow
         $warn = $true
     }
 } else {
-    Write-Host "WARN: gateway-web/src/api/generated/ 不存在，运行 cargo test export_ts_types 生成" -ForegroundColor Yellow
+    Write-Host "WARN: target/ts-types/ 不存在，运行 cargo test export_ts_types 生成" -ForegroundColor Yellow
     $warn = $true
 }
 

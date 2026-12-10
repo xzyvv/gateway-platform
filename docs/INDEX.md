@@ -132,11 +132,14 @@ Gateway Platform 仓库所有文档的统一入口。按主题分类，便于快
 | [`gateway-core/scripts/README.md`](../gateway-core/scripts/README.md) | CI 脚本、性能基线脚本说明 |
 | [`gateway-core/tests/chaos/README.md`](../gateway-core/tests/chaos/README.md) | 混沌测试说明 |
 
-## 前端（gateway-web）
+## 旧前端（gateway-web，已删除）
+
+> 前端源码已整体删除（准备从零重构），旧实现留档于 tag `frontend-legacy-final`。
 
 | 文档 | 说明 |
 |---|---|
-| [`gateway-web/VISUAL_SPEC.md`](../gateway-web/VISUAL_SPEC.md) | 前端视觉规范、设计系统 |
+| [`legacy-frontend/VISUAL_SPEC.md`](legacy-frontend/VISUAL_SPEC.md) | 旧前端视觉规范、设计系统（重写时的交互/视觉参考） |
+| [`legacy-frontend/README.md`](legacy-frontend/README.md) | 旧前端结构与命令说明 |
 
 ## 桌面端（gateway-desktop）
 
@@ -152,7 +155,7 @@ Gateway Platform 仓库所有文档的统一入口。按主题分类，便于快
 
 | 路径 | 含义 | 是否进 git |
 |---|---|---|
-| `gateway-web/` | Vue 前端**源码** | 是 |
+| `gateway-web/` | Vue 前端**源码**（已整体删除，旧实现见 tag `frontend-legacy-final`） | 否（已删） |
 | `gateway-api/src/web/` | Rust Web API **源码模块** | 是 |
-| `gateway-api/src/web/builtin_ui.html` | 编译进二进制的**兜底 UI** | 是 |
-| `gateway-core/ui-dist/` | `npm run deploy:gateway` 生成的前端 dist **部署目录**（gatewayd 默认 `./ui-dist`，可用 `GATEWAY_WEB_DIR` 覆盖） | 否（gitignore） |
+| `gateway-api/src/web/builtin_ui.html` | 编译进二进制的**兜底 UI**（前端重构期的唯一页面） | 是 |
+| `gateway-core/ui-dist/` | 前端 dist **部署目录**（gatewayd 默认 `./ui-dist`，可用 `GATEWAY_WEB_DIR` 覆盖；前端删除后发布包不再产出） | 否（gitignore） |

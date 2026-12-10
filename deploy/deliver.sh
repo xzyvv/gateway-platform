@@ -13,7 +13,7 @@ set -uo pipefail
 #   --port/--host 省略时自动读 /etc/gateway/config.json 的 web.listen_addr。
 #
 #   或显式指定产物（源码/包布局均可）:
-#   sudo bash deliver.sh gatewayd-<target> ./ui-dist
+#   sudo bash deliver.sh gatewayd-<target>          # 前端已删除，发布包不带 ui-dist
 #
 # 为什么由本脚本串起来：install 只负责落盘，verify 只负责判定；交付方
 # 真正需要的是「一条命令跑完并留下一份可签字的检查单」。检查单由
