@@ -6,7 +6,7 @@
 
 **数据来源**：`gateway-api/src/web/mod.rs`（health 探针）+ `gateway-api/src/web/api/*/routes.rs`（各业务子域）。
 
-**统计**：16 个路由组 / 142 条唯一路径 / 171 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
+**统计**：16 个路由组 / 134 条唯一路径 / 161 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
 
 **鉴权说明**：`token` = 始终需要 `Authorization: Bearer <token>`；`token（allow_anon_read=true 时可匿名）` = 匿名只读开关打开时可不带 token；
 `无` = 公开端点。
@@ -56,9 +56,9 @@
 | GET | `/api/auth/whoami` | token | `whoami` |
 | POST | `/api/auth/password` | token | `change_password` |
 
-## `config` — 配置域（config / buses）
+## `config` — 配置域（config / project / buses）
 
-入口函数：`config_routes`；端点数：13
+入口函数：`config_routes`；端点数：8
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
@@ -71,14 +71,14 @@
 | POST | `/api/config` | token | `post_config` |
 | POST | `/api/config/diff` | token | `config_diff` |
 
-## `devices` — 设备域（CRUD / 运维 / 模板）
+## `devices` — 设备域（CRUD / 运维 / IO / 模板）
 
 入口函数：`devices_routes`；端点数：27
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
 | GET | `/api/devices` | token（`allow_anon_read=true` 时可匿名） | `list_devices` |
-| GET | `/api/devices/points` | token（`allow_anon_read=true` 时可匿名） | `list_points_batch`（重复 `ids` 参数，最多 200 台） |
+| GET | `/api/devices/points` | token（`allow_anon_read=true` 时可匿名） | `list_points_batch` |
 | GET | `/api/devices/:id/points` | token（`allow_anon_read=true` 时可匿名） | `list_points` |
 | POST | `/api/devices` | token | `create_device` |
 | PUT | `/api/devices/:id` | token | `update_device` |
@@ -146,7 +146,7 @@
 
 ## `points` — 点位域（CRUD / 回收站 / 即时读写 / 虚拟点位 / 批量）
 
-入口函数：`points_routes`；端点数：22（新增轻量寻址索引）
+入口函数：`points_routes`；端点数：23
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
@@ -165,7 +165,8 @@
 | PUT | `/api/point-tools/virtual/:id` | token | `update_virtual_point` |
 | DELETE | `/api/point-tools/virtual/:id` | token | `delete_virtual_point` |
 | GET | `/api/point-tools/export` | token（`allow_anon_read=true` 时可匿名） | `export_points` |
-| GET | `/api/point-tools/address-index` | token（`allow_anon_read=true` 时可匿名） | `points_address_index`（轻量寻址索引，含模板展开点位） |
+| GET | `/api/point-tools/address-index` | token（`allow_anon_read=true` 时可匿名） | `points_address_index` |
+| GET | `/api/point-tools/template-expanded` | token（`allow_anon_read=true` 时可匿名） | `template_expanded_count` |
 | GET | `/api/point-tools/offset` | token（`allow_anon_read=true` 时可匿名） | `offset_list` |
 | GET | `/api/point-tools/clone/devices` | token（`allow_anon_read=true` 时可匿名） | `clone_devices` |
 | POST | `/api/point-tools/find-replace/search` | token | `find_replace_search` |

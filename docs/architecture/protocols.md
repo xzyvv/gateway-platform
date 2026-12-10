@@ -27,7 +27,7 @@
 |---|---|---|
 | `health_routes`（内联） | 无 | `/health/live`、`/health/ready`，供 K8s / 负载均衡探测 |
 | `auth_routes` | 分层 | `POST /api/auth/login` 无鉴权；`whoami` / 改密始终需 token |
-| `system_routes` | 分层 | 读：`allow_anon_read=false` 时需 token；写：始终需 token（状态 / 版本 / 指标 / 健康报告 / OTA / NTP / 服务与证书 / 上行与死信） |
+| `system_routes` | 分层 | 读：`allow_anon_read=false` 时需 token；写：始终需 token（状态 / 版本 / 指标 / 健康报告 / NTP / 服务与证书 / 上行与死信） |
 | `audit_routes` | 读层 | 审计日志查询 |
 | `history_routes` | 读层 | 历史数据查询与 CSV 导出（带截断标记响应头） |
 | `realtime_routes` | 读层 | 实时数据 WebSocket |
@@ -64,7 +64,6 @@
 | GET | `/api/point-tools/export` | 配置点位批量导出（CSV/JSON 的前端另存数据源） |
 | POST | `/api/point-tools/write` | 点位统一写入口 |
 | POST | `/api/discover` | 设备发现 |
-| GET/POST | `/api/ota/status`、`/api/ota/upload`、`/api/ota/rollback` | OTA 升级 |
 | GET/POST | `/api/ntp/status`、`/api/ntp/sync` | NTP 状态 / 同步 |
 | GET | `/api/audit/logs` | 审计日志 |
 | GET/POST/DELETE | `/api/templates` | 设备模板管理 |
