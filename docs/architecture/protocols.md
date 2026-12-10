@@ -39,7 +39,7 @@
 | `diagnostics_routes` | 分层 | **`/api/diagnostics*` 唯一注册点**：诊断聚合 / 日志 tail 与归档 / 只读 Shell（受 `remote-shell` 门控） |
 | `access_routes` | 分层 | 限流规则与计划任务 |
 | `protocol_tools_routes` | 分层 | 协议工具（报文解析/组帧/连通性测试等） |
-| `fallback_service` | — | `gateway-web/dist/` 静态托管 + SPA fallback（`/api`、`/health` 未命中回 404 JSON） |
+| `fallback_service` | — | 静态托管 `GATEWAY_WEB_DIR`（默认 `./ui-dist`）+ SPA fallback；`index.html` 缺失时回退编译进二进制的 `builtin_ui.html`（`/api`、`/health` 未命中回 404 JSON） |
 
 > 「分层」= 同一子域内读接口用 `require_auth_if_anon_disabled`、写接口用 `require_auth`。
 > 全量端点清单见 [`docs/api-surface.md`](../api-surface.md)（由 `scripts/gen_api_surface.py` 生成并纳入 CI 校验）。
