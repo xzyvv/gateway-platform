@@ -64,7 +64,7 @@ rusqlite = { version = "0.42", features = ["bundled", "backup"] }
 tokio-serial = "5"
 rsntp = "3"
 thiserror = "1"
-evalexpr = "11"
+evalexpr = "14"
 validator = { version = "0.21", features = ["derive"] }
 flate2 = "1.0"
 libc = "0.2"
