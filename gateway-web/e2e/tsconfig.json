@@ -1,9 +1,0 @@
-{
-  "extends": "../tsconfig.json",
-  "compilerOptions": {
-    "types": ["node"],
-    "noUnusedLocals": false,
-    "noUnusedParameters": false
-  },
-  "include": [".", "../playwright.config.ts", "../scripts/e2e"]
-}
