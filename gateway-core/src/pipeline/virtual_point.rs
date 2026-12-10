@@ -25,7 +25,7 @@
 //! `GatewayRuntime::reload_config` 检测 `virtual_points` 差异后调 `update_rules`
 //! 原子替换规则集（ArcSwap），求值状态（最近值 / 错误）跨重载保留。
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use arc_swap::ArcSwap;
@@ -157,6 +157,22 @@ impl VirtualPointEngine {
             if let Some(interval) = intervals.get(dp.point_id.as_str()) {
                 self.cache.put(&dp.point_id, dp.value, now, *interval);
             }
+        }
+        // 本轮**未上报**的 Good 点（被死区 / 变化阈值 / 聚合窗口过滤）：只把已有缓存项
+        // 的时间戳推到当前时刻，**保留上一条上报口径值**，不写采集原始值（量纲不同）。
+        // 否则源点数值稳定时 TTL（max(30s, 3×interval)）到期后缓存消失，引用它的虚拟
+        // 点位会误报「引用不可用」并产出 Uncertain + value=0。
+        // 质量被降级（Bad/Uncertain）的点**不刷新**，沿用原语义让 TTL 自然过期。
+        let reported: HashSet<&str> = final_points
+            .iter()
+            .filter(|dp| dp.quality == Quality::Good)
+            .map(|dp| dp.point_id.as_str())
+            .collect();
+        for (cfg, dp) in items {
+            if dp.quality != Quality::Good || reported.contains(dp.point_id.as_str()) {
+                continue;
+            }
+            self.cache.touch(&dp.point_id, now, cfg.interval);
         }
     }
 

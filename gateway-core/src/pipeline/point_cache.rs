@@ -63,6 +63,19 @@ impl PointValueCache {
         );
     }
 
+    /// 仅刷新已有条目的时间戳（**不写值**）
+    ///
+    /// 用于「本轮被死区 / 变化阈值 / 聚合窗口过滤掉、但缓存里仍有上一条上报口径值」
+    /// 的点：值保持不变，只把 `ts_ms` 推到当前时刻，避免 TTL 到期后引用它的虚拟点位
+    /// 误报「引用不可用」。绝不写入采集原始值（量纲不同）。条目不存在时不做任何事。
+    pub fn touch(&self, point_id: &str, ts_ms: i64, interval_secs: u64) {
+        let ttl_ms = std::cmp::max(MIN_TTL_MS, interval_secs as i64 * 3 * 1000);
+        if let Some(rec) = self.inner.write().get_mut(point_id) {
+            rec.ts_ms = ts_ms;
+            rec.ttl_ms = ttl_ms;
+        }
+    }
+
     /// 读取点位最新值（已过期视为不存在）
     pub fn get(&self, point_id: &str, now_ms: i64) -> Option<f64> {
         let guard = self.inner.read();

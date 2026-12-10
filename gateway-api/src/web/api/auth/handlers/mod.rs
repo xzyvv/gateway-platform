@@ -1,6 +1,7 @@
 //! 登录 / 改密 API 处理函数
 
 use super::*;
+use crate::web::error_codes as codes;
 
 /// POST /api/auth/login — 校验用户名密码，返回 api_token
 ///
@@ -74,10 +75,13 @@ fn check_login_rate_limit(username: &str) -> Result<(), ApiError> {
         if count >= MAX_LOGIN_FAILURES {
             let elapsed = first_at.elapsed().as_secs();
             if elapsed < LOGIN_LOCKOUT_SECS {
-                return Err(ApiError::bad_request(format!(
-                    "too many login failures, try again in {}s",
-                    LOGIN_LOCKOUT_SECS - elapsed
-                )));
+                return Err(ApiError::with_code(
+                    codes::RATE_LIMITED,
+                    format!(
+                        "too many login failures, try again in {}s",
+                        LOGIN_LOCKOUT_SECS - elapsed
+                    ),
+                ));
             }
         }
     }

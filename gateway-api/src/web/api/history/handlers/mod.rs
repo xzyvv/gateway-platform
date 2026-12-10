@@ -9,6 +9,29 @@ fn clamp_history_limit(limit: usize) -> usize {
     limit.min(MAX_HISTORY_LIMIT)
 }
 
+/// CSV 字段转义（ROI-69）。
+///
+/// `point_id` / `raw_type` / `quality` 来自查询参数或运行态字符串，直接拼进 CSV 会：
+/// 1. 含 `,` / `"` / 换行时破坏列结构（外部脚本按列号解析会错位）；
+/// 2. 以 `=` / `+` / `-` / `@` 开头时被 Excel 当公式执行（CSV 注入，匿名只读模式下
+///    只需诱导运维点开构造的导出链接）。
+///
+/// 因此按需加引号并转义内部引号，公式前缀前置 `'`。数值列不走本函数（负号必须保留）。
+fn csv_field(s: &str) -> String {
+    let guarded = match s.chars().next() {
+        Some('=' | '+' | '-' | '@') => format!("'{s}"),
+        _ => s.to_string(),
+    };
+    if guarded
+        .chars()
+        .any(|c| matches!(c, ',' | '"' | '\n' | '\r'))
+    {
+        format!("\"{}\"", guarded.replace('"', "\"\""))
+    } else {
+        guarded
+    }
+}
+
 pub(crate) async fn history_export_csv(
     State(state): State<Arc<AppState>>,
     Query(params): Query<std::collections::HashMap<String, String>>,
@@ -45,11 +68,11 @@ pub(crate) async fn history_export_csv(
         csv.push_str(&format!(
             "{},{},{},{},{},{},{},{},{}\n",
             item.timestamp,
-            point_id,
+            csv_field(&point_id),
             item.value,
             item.raw_value.map(|v| v.to_string()).unwrap_or_default(),
-            item.raw_type.as_deref().unwrap_or_default(),
-            item.quality,
+            csv_field(item.raw_type.as_deref().unwrap_or_default()),
+            csv_field(&item.quality.to_string()),
             item.min_value.map(|v| v.to_string()).unwrap_or_default(),
             item.max_value.map(|v| v.to_string()).unwrap_or_default(),
             item.sample_count

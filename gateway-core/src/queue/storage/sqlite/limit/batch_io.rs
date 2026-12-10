@@ -358,8 +358,10 @@ impl SqliteStorage {
     /// 反压（in_flight 达上限）时也应调用——即使不发数据，也要把旧样本收敛掉，
     /// 否则积压行会持续占磁盘并抬高队列水位。
     ///
-    /// 注意：调用方必须保证此时没有「即将被选中」的行被误折叠——本语句以
-    /// `in_flight = 0` 为前提，已在途（待 ACK）的行不受影响。
+    /// 注意：外层 UPDATE 仍只折叠 `in_flight = 0` 的行（在途待 ACK 的行不动）；但
+    /// 「每点位最新行」的判定**不再排除在途行**——否则某点位最新行正在途时，更旧的
+    /// 样本会被当作「最新」保留，随后与新行同批上行，造成旧值晚于新值到达（乱序 +
+    /// 重复），按到达序覆盖的接收端会停在旧值。在途最新行仍能压住更旧样本。
     ///
     /// 返回 `(折叠行数, cutoff)`：`cutoff` 是折叠时刻表内 `MAX(id)`，作为本周期
     /// 出队上界。与折叠同事务读取，保证「折叠边界 = 出队边界」，不会漏掉折叠前
@@ -373,7 +375,7 @@ impl SqliteStorage {
              WHERE delivered = 0 AND in_flight = 0
                AND id NOT IN (
                    SELECT MAX(id) FROM data_queue
-                   WHERE in_flight = 0 AND delivered = 0
+                   WHERE delivered = 0
                    GROUP BY device_id, point_id
                )",
             [],

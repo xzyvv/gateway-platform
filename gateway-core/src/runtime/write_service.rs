@@ -108,6 +108,29 @@ async fn execute_single(
             message,
         );
     }
+    // ROI-66：配了 formula 的点位写入无法反推原始值（公式不可逆），静默按
+    // scale/offset 反算会写错值且读回不一致，直接拒绝、不下发。
+    if let Some(message) = formula_write_error(&point) {
+        audit_reject(
+            audit,
+            metrics,
+            &point.id,
+            Some(&point),
+            w.value,
+            WriteOutcome::Failed,
+            &message,
+            ctx,
+        );
+        return PointWriteResult::rejected(
+            &point.id,
+            point.name.clone(),
+            point.device_id.clone(),
+            point.bus.clone(),
+            w.value,
+            RejectReason::NotWritable,
+            message,
+        );
+    }
     // ROI-06（W-1）：越界直接拒绝，不下发到设备。
     if let Some(message) = point.write_range_error(w.value) {
         audit_reject(
@@ -237,7 +260,28 @@ async fn execute_batch(
     for (i, w) in writes.iter().enumerate() {
         match points.iter().find(|p| p.id == w.id) {
             Some(p) if p.writable => {
-                if let Some(message) = p.write_range_error(w.value) {
+                // ROI-66：配了 formula 的点位写入无法反推原始值，直接拒绝。
+                if let Some(message) = formula_write_error(p) {
+                    audit_reject(
+                        audit,
+                        metrics,
+                        &p.id,
+                        Some(p),
+                        w.value,
+                        WriteOutcome::Failed,
+                        &message,
+                        ctx,
+                    );
+                    results[i] = Some(PointWriteResult::rejected(
+                        &p.id,
+                        p.name.clone(),
+                        p.device_id.clone(),
+                        p.bus.clone(),
+                        w.value,
+                        RejectReason::NotWritable,
+                        message,
+                    ));
+                } else if let Some(message) = p.write_range_error(w.value) {
                     audit_reject(
                         audit,
                         metrics,
@@ -476,6 +520,20 @@ fn whitelist_message(point: &PointConfig) -> String {
         "point {} 不在写入白名单中：需在点位配置中将 writable 置为 true 后方可写入",
         point.id
     )
+}
+
+/// ROI-66：配了 `formula` 的点位不允许写入。
+///
+/// 读路径 `convert_value` 公式优先，写路径 `reverse_convert` 无法反推公式
+/// （既有不变量 I-15），若继续按 scale/offset 反算，写下去的值与读回值不一致
+/// 且无任何告警。与其静默写错，不如在写入口直接拒绝、不下发到设备。
+fn formula_write_error(point: &PointConfig) -> Option<String> {
+    point.formula.as_ref().map(|f| {
+        format!(
+            "point {} 配置了公式 {}，写入无法反推原始值（公式不可逆）；请改用 scale/offset 或取消 formula",
+            point.id, f
+        )
+    })
 }
 
 /// 写审计 detail 的统一格式 + U-4 配置代次后缀。

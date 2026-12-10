@@ -15,7 +15,7 @@ use crate::engine::metrics::Metrics;
 use crate::{engine::model::DataPoint, shared::sqlite_maintenance::run_incremental_vacuum};
 
 use super::db_init::init_queue_db;
-use super::history::{aggregate_minute_windows, query_history_ex, query_raw_rows, AGG_HORIZON_MS};
+use super::history::{aggregate_minute_windows, query_history_ex, query_raw_rows, MINUTE_MS};
 use super::read_pool::ReadPool;
 use super::retention::run_retention_cleanup;
 use super::wal::{backup_db_online, check_wal_size, run_wal_checkpoint, wal_path_for};
@@ -550,18 +550,18 @@ impl QueueStorage for SqliteStorage {
     fn stored_counts(&self, start: i64, end: i64) -> GatewayResult<HashMap<String, i64>> {
         // 原始表按行计数；聚合表按 sample_count 还原成原始样本数。
         //
-        // 两段必须按 24h 聚合水位切分（与 `query_history_ex` 同口径）：超过 24h 的
-        // 原始行会被压成分钟桶写进 `data_queue_aggregated`，但**原始行本身不会被
+        // 两段必须按**聚合表水位**切分：水位之后的原始行尚未压桶，只存在于原始表；
+        // 水位之前的行已压成分钟桶写进 `data_queue_aggregated`，但**原始行本身不会被
         // 聚合删除**（只由 retention 按保留天数清理），同一批样本因此同时存在于两张
-        // 表。旧实现在整个窗口上把两者相加，`period=week/month` 时 24h 之前的样本被
+        // 表。旧实现在整个窗口上把两者相加，`period=week/month` 时水位之前的样本被
         // 重复计一遍，落库量虚增约 2 倍。
         //
-        // 切分点用真实当前时间（而非 end）：聚合只把 `timestamp < now - 24h` 的行压桶，
-        // 故新段（原始表）取 `timestamp >= now - 24h`，旧段（聚合表）取
-        // `window_start < now - 24h`，两段在样本层面不重叠。
-        let horizon = DataPoint::now() - AGG_HORIZON_MS;
-        let recent_start = start.max(horizon);
-        let older_end = end.min(horizon);
+        // 切分点**不能**用 `now - 24h`：`aggregate_minute_windows` 的实际覆盖范围由
+        // 聚合表水位决定（从「水位 - 1 分钟」起、到 `now - 24h` 止），上次聚合之后
+        // 新跨过 24h 的原始行既不满足原始段（`timestamp < now - 24h`）、聚合表里也还
+        // 没有对应桶 → 两段都不计，落库量静默漏计；聚合维护停摆/失败时缺口会扩大到
+        // 全部 24h 前数据。故取 `MAX(window_start) + 1 分钟` 作切分点，与聚合覆盖范围
+        // 严格对齐；聚合表为空（无水位）时整窗走原始表。
         const SQL: &str = "SELECT point_id, SUM(n) FROM (\
              SELECT point_id, COUNT(*) AS n FROM data_queue \
                WHERE timestamp >= ?3 AND timestamp BETWEEN ?1 AND ?2 GROUP BY point_id \
@@ -570,6 +570,16 @@ impl QueueStorage for SqliteStorage {
                WHERE window_start >= ?1 AND window_start < ?4 GROUP BY point_id\
            ) GROUP BY point_id";
         let run = |conn: &Connection| -> rusqlite::Result<HashMap<String, i64>> {
+            let watermark: Option<i64> = conn.query_row(
+                "SELECT MAX(window_start) FROM data_queue_aggregated",
+                [],
+                |row| row.get::<_, Option<i64>>(0),
+            )?;
+            let split = watermark
+                .map(|w| w.saturating_add(MINUTE_MS))
+                .unwrap_or(i64::MIN);
+            let recent_start = start.max(split);
+            let older_end = end.min(split);
             let mut stmt = conn.prepare(SQL)?;
             let rows = stmt.query_map([start, end, recent_start, older_end], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))

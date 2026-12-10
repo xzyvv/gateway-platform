@@ -29,7 +29,7 @@ pub const HISTORY_HARD_LIMIT: i64 = 100_000;
 pub const AGG_HORIZON_MS: i64 = 24 * 3600 * 1000;
 
 /// 分钟桶宽度（聚合表的最小粒度）
-const MINUTE_MS: i64 = 60_000;
+pub(super) const MINUTE_MS: i64 = 60_000;
 
 /// 降采样桶宽的取值范围（毫秒）：最短 1 秒，最长 1 天。
 ///
