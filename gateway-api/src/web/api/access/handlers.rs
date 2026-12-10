@@ -11,6 +11,7 @@ use serde::Deserialize;
 use gateway_core::config::{RateRule, ScheduledTask, TaskType};
 
 use crate::web::error::ApiError;
+use crate::web::error_codes as codes;
 use crate::web::types::{ApiResponse, AppState};
 
 // ============================================================================
@@ -98,9 +99,15 @@ impl RateRuleReq {
 pub async fn list_rate_rules(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<ApiResponse<Vec<RateRule>>>, ApiError> {
-    Ok(Json(ApiResponse::ok(
-        state.platform.rate_rules.list_rules()?,
-    )))
+    // ROI-70：限流规则 store 是同步 SQLite（长驻连接 + parking_lot 互斥 + WAL
+    // busy_timeout=5000），库被锁或慢盘时最长可阻塞 5s；直接在 async handler 里
+    // 执行会占住 tokio worker，叠加管理台轮询会拖慢同 worker 上的采集与上行。
+    // 放 to spawn_blocking，把阻塞隔离到专用线程池（口径同 audit 域）。
+    let store = state.platform.rate_rules.clone();
+    let rules = tokio::task::spawn_blocking(move || store.list_rules())
+        .await
+        .map_err(|e| ApiError::internal(format!("rate rules list join failed: {}", e)))??;
+    Ok(Json(ApiResponse::ok(rules)))
 }
 
 pub async fn create_rate_rule(
@@ -108,10 +115,12 @@ pub async fn create_rate_rule(
     Json(req): Json<RateRuleReq>,
 ) -> Result<Json<ApiResponse<RateRule>>, ApiError> {
     let method = validate_rule(&req)?;
-    let rule = state
-        .platform
-        .rate_rules
-        .create_rule(req.into_rule(method))?;
+    let new_rule = req.into_rule(method);
+    // ROI-70：同步 store 写入放阻塞线程池（原因同 list_rate_rules）。
+    let store = state.platform.rate_rules.clone();
+    let rule = tokio::task::spawn_blocking(move || store.create_rule(new_rule))
+        .await
+        .map_err(|e| ApiError::internal(format!("rate rule create join failed: {}", e)))??;
     state.platform.audit.log(
         "rate_rule.create",
         &format!("rate_rule:{}", rule.id),
@@ -130,10 +139,13 @@ pub async fn update_rate_rule(
     Json(req): Json<RateRuleReq>,
 ) -> Result<Json<ApiResponse<RateRule>>, ApiError> {
     let method = validate_rule(&req)?;
-    let updated = state
-        .platform
-        .rate_rules
-        .update_rule(&id, &req.into_rule(method))?
+    let new_rule = req.into_rule(method);
+    // ROI-70：同步 store 写入放阻塞线程池（原因同 list_rate_rules）。
+    let store = state.platform.rate_rules.clone();
+    let id_for_store = id.clone();
+    let updated = tokio::task::spawn_blocking(move || store.update_rule(&id_for_store, &new_rule))
+        .await
+        .map_err(|e| ApiError::internal(format!("rate rule update join failed: {}", e)))??
         .ok_or_else(|| ApiError::not_found(format!("规则 {} 不存在", id)))?;
     state.platform.audit.log(
         "rate_rule.update",
@@ -148,7 +160,13 @@ pub async fn delete_rate_rule(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Json<ApiResponse<bool>>, ApiError> {
-    if !state.platform.rate_rules.delete_rule(&id)? {
+    // ROI-70：同步 store 写入放阻塞线程池（原因同 list_rate_rules）。
+    let store = state.platform.rate_rules.clone();
+    let id_for_store = id.clone();
+    let deleted = tokio::task::spawn_blocking(move || store.delete_rule(&id_for_store))
+        .await
+        .map_err(|e| ApiError::internal(format!("rate rule delete join failed: {}", e)))??;
+    if !deleted {
         return Err(ApiError::not_found(format!("规则 {} 不存在", id)));
     }
     state
@@ -161,7 +179,12 @@ pub async fn delete_rate_rule(
 pub async fn rate_stats(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<ApiResponse<gateway_core::config::RateLimitStats>>, ApiError> {
-    Ok(Json(ApiResponse::ok(state.platform.rate_rules.stats()?)))
+    // ROI-70：统计查询要聚合访问日志表，同步 SQLite 放阻塞线程池。
+    let store = state.platform.rate_rules.clone();
+    let stats = tokio::task::spawn_blocking(move || store.stats())
+        .await
+        .map_err(|e| ApiError::internal(format!("rate stats join failed: {}", e)))??;
+    Ok(Json(ApiResponse::ok(stats)))
 }
 
 #[derive(Debug, Deserialize)]
@@ -179,9 +202,12 @@ pub async fn rate_logs(
     Query(q): Query<LogsQuery>,
 ) -> Result<Json<ApiResponse<Vec<gateway_core::config::ApiAccessLog>>>, ApiError> {
     let limit = q.limit.clamp(1, 500);
-    Ok(Json(ApiResponse::ok(
-        state.platform.rate_rules.recent_access_logs(limit)?,
-    )))
+    // ROI-70：访问日志读取是同步 SQLite 查询，放阻塞线程池。
+    let store = state.platform.rate_rules.clone();
+    let logs = tokio::task::spawn_blocking(move || store.recent_access_logs(limit))
+        .await
+        .map_err(|e| ApiError::internal(format!("rate logs join failed: {}", e)))??;
+    Ok(Json(ApiResponse::ok(logs)))
 }
 
 // ============================================================================
@@ -231,7 +257,13 @@ fn validate_task(req: &SchedTaskReq) -> Result<(TaskType, Option<i64>), ApiError
 pub async fn list_sched_tasks(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<ApiResponse<Vec<ScheduledTask>>>, ApiError> {
-    Ok(Json(ApiResponse::ok(state.platform.sched_tasks.list()?)))
+    // ROI-70：计划任务 store 同样是同步 SQLite（与限流规则同库同连接口径），
+    // 查询放阻塞线程池，避免占住 tokio worker。
+    let store = state.platform.sched_tasks.clone();
+    let tasks = tokio::task::spawn_blocking(move || store.list())
+        .await
+        .map_err(|e| ApiError::internal(format!("sched tasks list join failed: {}", e)))??;
+    Ok(Json(ApiResponse::ok(tasks)))
 }
 
 pub async fn create_sched_task(
@@ -240,7 +272,7 @@ pub async fn create_sched_task(
 ) -> Result<Json<ApiResponse<ScheduledTask>>, ApiError> {
     let (task_type, next) = validate_task(&req)?;
     let enabled = req.enabled.unwrap_or(true);
-    let task = state.platform.sched_tasks.create(ScheduledTask {
+    let new_task = ScheduledTask {
         id: String::new(),
         name: req.name.trim().to_string(),
         task_type,
@@ -254,7 +286,12 @@ pub async fn create_sched_task(
         last_status: None,
         last_error: None,
         created_at: 0,
-    })?;
+    };
+    // ROI-70：同步 store 写入放阻塞线程池（原因同 list_sched_tasks）。
+    let store = state.platform.sched_tasks.clone();
+    let task = tokio::task::spawn_blocking(move || store.create(new_task))
+        .await
+        .map_err(|e| ApiError::internal(format!("sched task create join failed: {}", e)))??;
     state.platform.audit.log(
         "sched_task.create",
         &format!("sched_task:{}", task.id),
@@ -269,26 +306,34 @@ pub async fn update_sched_task(
     Path(id): Path<String>,
     Json(req): Json<SchedTaskReq>,
 ) -> Result<Json<ApiResponse<ScheduledTask>>, ApiError> {
-    let existing = state
-        .platform
-        .sched_tasks
-        .get(&id)?
+    // ROI-70：回查与写入都是同步 SQLite，各放一次阻塞线程池。
+    let store = state.platform.sched_tasks.clone();
+    let id_for_get = id.clone();
+    let existing = tokio::task::spawn_blocking(move || store.get(&id_for_get))
+        .await
+        .map_err(|e| ApiError::internal(format!("sched task get join failed: {}", e)))??
         .ok_or_else(|| ApiError::not_found(format!("任务 {} 不存在", id)))?;
     let (task_type, next) = validate_task(&req)?;
     let enabled = req.enabled.unwrap_or(existing.enabled);
-    let updated = state
-        .platform
-        .sched_tasks
-        .update(
-            &id,
-            req.name.trim(),
+    let name = req.name.trim().to_string();
+    let target = req.target.as_deref().map(str::trim).map(str::to_string);
+    let cron = req.cron.trim().to_string();
+    let store = state.platform.sched_tasks.clone();
+    let id_for_update = id.clone();
+    let updated = tokio::task::spawn_blocking(move || {
+        store.update(
+            &id_for_update,
+            &name,
             task_type,
-            req.target.as_deref().map(str::trim),
-            req.cron.trim(),
+            target.as_deref(),
+            &cron,
             enabled,
             if enabled { next } else { None },
-        )?
-        .ok_or_else(|| ApiError::not_found(format!("任务 {} 不存在", id)))?;
+        )
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("sched task update join failed: {}", e)))??
+    .ok_or_else(|| ApiError::not_found(format!("任务 {} 不存在", id)))?;
     state.platform.audit.log(
         "sched_task.update",
         &format!("sched_task:{}", id),
@@ -302,7 +347,13 @@ pub async fn delete_sched_task(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Json<ApiResponse<bool>>, ApiError> {
-    if !state.platform.sched_tasks.delete(&id)? {
+    // ROI-70：同步 store 写入放阻塞线程池（原因同 list_sched_tasks）。
+    let store = state.platform.sched_tasks.clone();
+    let id_for_store = id.clone();
+    let deleted = tokio::task::spawn_blocking(move || store.delete(&id_for_store))
+        .await
+        .map_err(|e| ApiError::internal(format!("sched task delete join failed: {}", e)))??;
+    if !deleted {
         return Err(ApiError::not_found(format!("任务 {} 不存在", id)));
     }
     state.platform.audit.log(
@@ -319,10 +370,12 @@ pub async fn run_sched_task_now(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, ApiError> {
-    let task = state
-        .platform
-        .sched_tasks
-        .get(&id)?
+    // ROI-70：回查任务是同步 SQLite 查询，放阻塞线程池。
+    let store = state.platform.sched_tasks.clone();
+    let id_for_store = id.clone();
+    let task = tokio::task::spawn_blocking(move || store.get(&id_for_store))
+        .await
+        .map_err(|e| ApiError::internal(format!("sched task get join failed: {}", e)))??
         .ok_or_else(|| ApiError::not_found(format!("任务 {} 不存在", id)))?;
     let result = super::executor::execute_and_record(&state, &task).await;
     state.platform.audit.log(
@@ -331,9 +384,15 @@ pub async fn run_sched_task_now(
         &result.message,
         "web",
     );
+    // ROI-67：执行失败必须返回错误码，不能再 200 + code 0 —— 只按 `code` 判定的
+    // 客户端与监控会把失败记成成功，失败原因只在 `data.status` 里才看得到。
+    // 任务记录（run_count / last_status）与审计已在上面回写，不受本改动影响。
+    if !result.ok {
+        return Err(ApiError::with_code(codes::INTERNAL, result.message));
+    }
     Ok(Json(ApiResponse::ok(serde_json::json!({
-        "status": if result.ok { "success" } else { "error" },
-        "error": if result.ok { None } else { Some(result.message) },
+        "status": "success",
+        "error": serde_json::Value::Null,
     }))))
 }
 

@@ -98,17 +98,26 @@ pub async fn execute_and_record(state: &Arc<AppState>, task: &ScheduledTask) -> 
     } else {
         TaskRunStatus::Error
     };
-    if let Err(e) = state.platform.sched_tasks.record_run(
-        &task.id,
-        status,
-        if result.ok {
-            None
-        } else {
-            Some(result.message.as_str())
-        },
-        next,
-    ) {
-        tracing::warn!("scheduled task record_run failed: {}", e);
+    // ROI-70：回写执行记录是同步 SQLite（长驻连接 + parking_lot 互斥 + WAL
+    // busy_timeout=5000），库被锁或慢盘时最长阻塞 5s；放在调度循环里会占住
+    // tokio worker，拖慢同 worker 上的采集与上行。放 to spawn_blocking。
+    let store = state.platform.sched_tasks.clone();
+    let task_id = task.id.clone();
+    let error = if result.ok {
+        None
+    } else {
+        Some(result.message.clone())
+    };
+    match tokio::task::spawn_blocking(move || {
+        store.record_run(&task_id, status, error.as_deref(), next)
+    })
+    .await
+    {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => tracing::warn!("scheduled task record_run failed: {}", e),
+        // 阻塞任务 panic（JoinError）：与 store 失败同处置，只告警不 panic，
+        // 不影响后续任务与下一个 tick。
+        Err(e) => tracing::warn!("scheduled task record_run join failed: {}", e),
     }
     result
 }
@@ -223,8 +232,11 @@ async fn execute_sync_ntp(state: &Arc<AppState>) -> ExecResult {
 
 /// 扫描并串行执行到期任务。
 async fn run_due_tasks(state: &Arc<AppState>, now_ms: i64) {
-    match state.platform.sched_tasks.due_tasks(now_ms) {
-        Ok(due) => {
+    // ROI-70：到期扫描是同步 SQLite 查询（原因同 record_run），放 to
+    // spawn_blocking，避免每 15s 一次的扫描占住 tokio worker。
+    let store = state.platform.sched_tasks.clone();
+    match tokio::task::spawn_blocking(move || store.due_tasks(now_ms)).await {
+        Ok(Ok(due)) => {
             for task in due {
                 let result = execute_and_record(state, &task).await;
                 if !result.ok {
@@ -244,8 +256,12 @@ async fn run_due_tasks(state: &Arc<AppState>, now_ms: i64) {
                 }
             }
         }
-        Err(e) => {
+        Ok(Err(e)) => {
             tracing::warn!("scheduled tasks due scan failed: {}", e);
+        }
+        // 阻塞任务 panic（JoinError）：与扫描失败同处置，只告警不 panic。
+        Err(e) => {
+            tracing::warn!("scheduled tasks due scan join failed: {}", e);
         }
     }
 }
@@ -292,7 +308,14 @@ pub async fn run_loop(state: Arc<AppState>) {
                         delta_ms / 1000
                     ),
                 }
-                reanchor_all(&state, now);
+                // ROI-70：reanchor_all 内部全是同步 SQLite 读写（list + 逐条
+                // set_next_run_at），整体放 to spawn_blocking，避免占住 tokio worker。
+                let reanchor_state = state.clone();
+                if let Err(e) =
+                    tokio::task::spawn_blocking(move || reanchor_all(&reanchor_state, now)).await
+                {
+                    tracing::warn!("re-anchor scheduled tasks join failed: {}", e);
+                }
                 run_due_tasks(&state, now).await;
             }
             ClockAction::RunTasks => run_due_tasks(&state, now).await,

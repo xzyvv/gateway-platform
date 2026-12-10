@@ -306,6 +306,16 @@ impl PipelineNode for DeadbandNode {
     }
 
     fn process(&self, point: &PointConfig, dp: DataPoint) -> Option<DataPoint> {
+        // ROI-71：配了报警限值的点位强制放行（等价于 `process_recovered`：更新基线 + 上行）。
+        //
+        // 报警引擎只消费**过滤后**的实时广播批：恢复样本（数值回落但变化量小于死区）
+        // 会被死区吞掉，引擎既收不到恢复样本也收不到持续越限样本，`trigger_or_keep`
+        // 永远不解除，报警会一直卡在触发态。因此这类点位不再享受死区的上行抑制，
+        // 每个周期都上行——这是有意取舍：配了报警限值的点位数量少，且「报警引擎必须
+        // 看到每一个样本」是硬需求。
+        if point.alarm_high.is_some() || point.alarm_low.is_some() {
+            return self.process_recovered(point, dp);
+        }
         if point.deadband <= 0.0 {
             return Some(dp);
         }
@@ -371,6 +381,12 @@ impl PipelineNode for ChangeNode {
     }
 
     fn process(&self, point: &PointConfig, dp: DataPoint) -> Option<DataPoint> {
+        // ROI-71：配了报警限值的点位强制放行（等价于 `process_recovered`：更新基线 + 上行）。
+        // 原因与取舍同 `DeadbandNode::process`：报警引擎只看过滤后的广播批，变化阈值
+        // 吞掉恢复样本会让报警永远卡在触发态，故这类点位每个周期都上行。
+        if point.alarm_high.is_some() || point.alarm_low.is_some() {
+            return self.process_recovered(point, dp);
+        }
         if !point.on_change {
             return Some(dp);
         }

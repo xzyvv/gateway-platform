@@ -177,7 +177,7 @@ async fn scheduled_task_run_now_read_point_then_delete() {
     assert_eq!(body["code"], 0, "创建计划任务失败: {body}");
     let id = body["data"]["id"].as_str().unwrap().to_string();
 
-    // 立即执行：mock 状态下没有该点位，执行如实失败并回写任务记录
+    // 立即执行：mock 状态下没有该点位，执行如实失败并回写任务记录；接口返回错误码（ROI-67）
     let body = call(
         &app,
         "POST",
@@ -185,10 +185,9 @@ async fn scheduled_task_run_now_read_point_then_delete() {
         None,
     )
     .await;
-    assert_eq!(body["code"], 0, "执行计划任务失败: {body}");
-    assert_eq!(body["data"]["status"], "error");
+    assert_eq!(body["code"], 9999, "执行失败应返回错误码: {body}");
     assert!(
-        body["data"]["error"]
+        body["message"]
             .as_str()
             .unwrap_or("")
             .contains("ghost-point"),

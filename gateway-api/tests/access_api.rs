@@ -307,11 +307,23 @@ async fn sched_task_crud_and_run_now() {
     assert_eq!(status, StatusCode::OK);
     assert!(updated["data"]["nextRunAt"].is_null(), "停用任务不排程");
 
-    // run-now：目标点位不存在 → 执行失败但接口本身 200，并回写任务记录
+    // run-now：目标点位不存在 → 执行失败必须返回错误码（ROI-67），任务记录仍回写
     let (status, run) = call_auth(&app, "POST", &format!("{}/run", uri), None).await;
-    assert_eq!(status, StatusCode::OK, "run-now 应返回 200: {}", run);
-    assert_eq!(run["data"]["status"], "error");
-    assert!(run["data"]["error"].is_string());
+    assert_eq!(
+        status,
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "执行失败不应再返回 200: {}",
+        run
+    );
+    assert_eq!(run["code"], 9999, "失败应带业务错误码: {}", run);
+    assert!(
+        run["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("missing-point"),
+        "失败原因应点名目标点位: {}",
+        run
+    );
 
     let (_, list) = call_auth(&app, "GET", "/api/access/scheduled-tasks", None).await;
     let task = &list["data"][0];

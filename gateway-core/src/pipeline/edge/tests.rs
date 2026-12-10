@@ -446,6 +446,54 @@ fn test_add_to_buffer_catch_up_is_capped() {
     );
 }
 
+/// 回归测试（ROI-71）：配了报警限值的点位必须强制穿过死区/变化阈值过滤。
+///
+/// 报警引擎只订阅**过滤后**的实时广播批：数值回落到正常范围但变化量小于死区的恢复
+/// 样本会被死区/变化阈值吞掉，引擎收不到恢复样本，`trigger_or_keep` 永远不解除，
+/// 报警会一直卡在触发态。因此过滤类节点对配了 `alarm_high` / `alarm_low` 的点位
+/// 强制放行（更新基线 + 上行），未配限值的点位过滤行为不变。
+#[test]
+fn alarm_limit_points_bypass_deadband_and_change_filter() {
+    let ep = EdgeProcessor::new();
+
+    // 同一批两个点位：死区 1.0 + on_change，数值都不变
+    let mut with_alarm = make_point("p_alarm", 1.0, true);
+    with_alarm.alarm_high = Some(100.0);
+    let without_alarm = make_point("p_plain", 1.0, true);
+
+    // 首轮建立基线，两个点位都上行
+    assert!(ep
+        .process(
+            &with_alarm,
+            DataPoint::good("p_alarm", "dev", 10.0, 10.0, "u16")
+        )
+        .is_some());
+    assert!(ep
+        .process(
+            &without_alarm,
+            DataPoint::good("p_plain", "dev", 10.0, 10.0, "u16")
+        )
+        .is_some());
+
+    // 第二轮数值完全不变：配了报警限值的必须放行，未配的仍被过滤
+    assert!(
+        ep.process(
+            &with_alarm,
+            DataPoint::good("p_alarm", "dev", 10.0, 10.0, "u16")
+        )
+        .is_some(),
+        "配了 alarm_high 的点位必须放行，报警引擎要看到每一个样本"
+    );
+    assert!(
+        ep.process(
+            &without_alarm,
+            DataPoint::good("p_plain", "dev", 10.0, 10.0, "u16")
+        )
+        .is_none(),
+        "未配报警限值的点位仍应被死区/变化阈值过滤"
+    );
+}
+
 /// 反向守卫（Bug 168）：缺口小于上限时，补窗必须逐窗完整生成，不能被误截断。
 ///
 /// 该用例锁定「上限只做保护、不改变正常语义」：1s 窗口跨 5 个窗口的缺口
