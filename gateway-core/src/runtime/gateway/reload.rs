@@ -51,7 +51,7 @@ impl GatewayRuntime {
         // 落盘失败：plan 在此 drop，运行态零改动（prepare 不产生任何副作用）。
         // ROI-10：落盘是同步文件 I/O（含 secrets 重新加密），必须移出 tokio worker——
         // 直接在 async 上下文里跑会占住一个 worker 线程，保存配置期间拖慢采集与北向。
-        tokio::task::spawn_blocking(move || persist())
+        tokio::task::spawn_blocking(persist)
             .await
             .map_err(|e| ConfigApplyError::Persist(format!("config save task failed: {e}")))?
             .map_err(ConfigApplyError::Persist)?;

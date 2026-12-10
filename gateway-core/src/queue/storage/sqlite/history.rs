@@ -315,6 +315,7 @@ fn count_aggregated_buckets(
 /// 1. 迟到数据（采集缓冲补写 / `flush_fallback` 回灌 / 时钟前跳）——timestamp 早于
 ///    全局水位；
 /// 2. 聚合水位落后的点位——它自己的水位低于全局水位（点位中途新增、数据回填等）。
+///
 /// 现拆成两条语句：① 快路径保持原下界（`idx_queue_ts` 范围扫描，成本不变）；
 /// ② 追赶路径以聚合表为驱动表（每点位一行，`idx_agg_point_ts` 支撑 MAX），
 /// `CROSS JOIN` 强制它做外层循环，原始表按 `idx_queue_point_ts(point_id, timestamp)`
