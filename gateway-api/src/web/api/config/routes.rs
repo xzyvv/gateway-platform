@@ -32,8 +32,7 @@ use axum::{
 };
 
 use super::{
-    list_paused_buses, pause_bus_collect, reload_config, resume_bus_collect,
-    validate_config_report,
+    list_paused_buses, pause_bus_collect, reload_config, resume_bus_collect, validate_config_report,
 };
 use crate::web::api::{config_diff, get_config, post_config};
 use crate::web::types::{require_auth, require_auth_if_anon_disabled, AppState};

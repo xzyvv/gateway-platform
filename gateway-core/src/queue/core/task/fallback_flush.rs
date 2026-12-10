@@ -13,8 +13,7 @@ use crate::engine::model::DataPoint;
 use crate::queue::storage::QueueStorage;
 
 use super::disk_full::{
-    is_disk_full_error, mono_secs, reclaim_fallback_points, sync_degraded,
-    DISK_FULL_BACKOFF_SECS,
+    is_disk_full_error, mono_secs, reclaim_fallback_points, sync_degraded, DISK_FULL_BACKOFF_SECS,
 };
 
 /// #3 修复（数据丢失）：fallback 缓冲只在「下次 enqueue」时被上层 flush——采集
@@ -90,8 +89,7 @@ pub(super) async fn flush_fallback_if_needed(
             if is_disk_full_error(&e) {
                 // DD-18: 冲刷探测仍失败 → 重新退避，避免每批都撞注定失败的写。
                 disk_full.store(true, Ordering::Relaxed);
-                disk_full_retry_at
-                    .store(mono_secs() + DISK_FULL_BACKOFF_SECS, Ordering::Relaxed);
+                disk_full_retry_at.store(mono_secs() + DISK_FULL_BACKOFF_SECS, Ordering::Relaxed);
                 tracing::warn!(
                     "fallback flush: disk full, retry in {}s: {}",
                     DISK_FULL_BACKOFF_SECS,

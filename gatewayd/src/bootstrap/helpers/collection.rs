@@ -12,9 +12,9 @@ use anyhow::Result;
 use tracing::{info, warn};
 
 use gateway_core::config::{GatewayConfig, NtpConfig, PointConfig, TemplateManager};
+use gateway_core::platform::NtpManager;
 #[cfg(target_os = "linux")]
 use gateway_core::platform::Watchdog;
-use gateway_core::platform::NtpManager;
 use gateway_core::south::bus::{BusManager, SerialManager};
 use gateway_core::south::protocol::Collector;
 

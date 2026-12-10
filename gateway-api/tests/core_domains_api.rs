@@ -304,4 +304,3 @@ async fn templates_read_write_delete() {
         list
     );
 }
-

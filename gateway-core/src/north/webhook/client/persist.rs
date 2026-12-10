@@ -161,7 +161,11 @@ impl WebhookClient {
     pub(super) async fn enforce_pending_limit(&self) {
         let timer = self.outbox_cleanup_timing.start();
         let outbox = self.outbox.clone();
-        let grace_ms = self.config.timeout_secs.saturating_mul(2).saturating_mul(1000);
+        let grace_ms = self
+            .config
+            .timeout_secs
+            .saturating_mul(2)
+            .saturating_mul(1000);
         let joined = tokio::task::spawn_blocking(move || {
             // parking_lot::Mutex 永不自毒；spawn_blocking 内是同步调用，不阻塞运行时。
             let mut store = outbox.lock();
