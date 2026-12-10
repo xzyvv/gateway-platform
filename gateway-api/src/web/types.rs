@@ -493,7 +493,7 @@ mod export_ts {
 
     #[test]
     fn export_ts_types() {
-        let out = std::path::Path::new("../gateway-web/src/api/generated");
+        let out = std::path::Path::new("../target/ts-types");
         std::fs::create_dir_all(out).expect("create generated dir");
         GatewayConfig::export_all_to(out).expect("GatewayConfig");
         PointConfig::export_all_to(out).expect("PointConfig");
@@ -514,7 +514,7 @@ mod export_ts {
 
     /// DD-22：前端不再手抄 serde 默认值——把后端真实默认值导出为同源 TS 常量。
     ///
-    /// 测试名包含 `export_ts_types`，会随 `npm run types:export` 一起执行；
+    /// 测试名包含 `export_ts_types`，执行 `cargo test` 时一并刷新 target/ts-types/；
     /// 默认值今后只在 `gateway-core/src/config/*.rs` 维护一份。
     #[test]
     fn export_ts_types_web_defaults() {
@@ -522,7 +522,7 @@ mod export_ts {
             BusConfig, MqttConfig, QueueConfig, SimConsumerConfig, WebConfig,
         };
 
-        let out = std::path::Path::new("../gateway-web/src/api/generated");
+        let out = std::path::Path::new("../target/ts-types");
         std::fs::create_dir_all(out).expect("create generated dir");
         let empty = serde_json::json!({});
         let web: WebConfig = serde_json::from_value(empty.clone()).expect("web defaults");
@@ -532,7 +532,7 @@ mod export_ts {
         let bus = BusConfig::default().reconnect_backoff;
 
         let body = format!(
-            "// 本文件由 `npm run types:export`（cargo test export_ts_types_web_defaults）生成，请勿手改。\n\
+            "// 本文件由 `cargo test export_ts_types_web_defaults` 生成，请勿手改。\n\
              import type {{ MqttConfig, SimConsumerConfig, WebConfig }} from '../types'\n\n\
              export const DEFAULT_WEB = {web} as unknown as WebConfig;\n\
              export const DEFAULT_MQTT = {mqtt} as unknown as MqttConfig;\n\

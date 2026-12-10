@@ -1,8 +1,11 @@
 //! build script：注入 ts-rs 导出目录 + 构建信息
 //!
 //! Web 面（原 gateway-core/src/web）拆至本 crate 后，其中的 #[ts(export)] 类型
-//! 仍须导出到 gateway-web/src/api/generated/。缺少本脚本时 ts-rs 会退回到
-//! 默认目录（gateway-api/bindings/），导致前端契约绑定错位。
+//! 仍须导出到统一目录 target/ts-types/。缺少本脚本时 ts-rs 会退回到
+//! 默认目录（gateway-api/bindings/），导致与 gateway-core 的产物分散在两处。
+//!
+//! 前端源码已整体删除（准备从零重构），导出目录改为构建产物目录 target/ts-types/，
+//! 不再写回仓库内的前端目录。
 //!
 //! 与 gateway-core/build.rs 同口径：cargo:rustc-env 在编译期对过程宏可见，
 //! 路径相对于 CARGO_MANIFEST_DIR（gateway-api/）。
@@ -15,7 +18,7 @@ use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 fn main() {
-    println!("cargo:rustc-env=TS_RS_EXPORT_DIR=../gateway-web/src/api/generated");
+    println!("cargo:rustc-env=TS_RS_EXPORT_DIR=../target/ts-types");
 
     // 构建时间：UTC，形如 2026-10-29T08:25:00Z（前端直接展示，无需再解析）
     let secs = SystemTime::now()

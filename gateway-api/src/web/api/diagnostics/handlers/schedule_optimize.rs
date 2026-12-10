@@ -181,10 +181,10 @@ pub(crate) async fn get_schedule_optimize(
 mod tests {
     use super::*;
 
-    /// DD-11：把响应体导出为前端类型，随 `npm run types:export` 一起刷新。
+    /// DD-11：把响应体导出为前端类型，执行 `cargo test` 时刷新到 target/ts-types/。
     #[test]
     fn export_ts_types_schedule_optimize() {
-        let out = std::path::Path::new("../gateway-web/src/api/generated");
+        let out = std::path::Path::new("../target/ts-types");
         std::fs::create_dir_all(out).expect("create generated dir");
         ScheduleOptimizeReport::export_all_to(out).expect("ScheduleOptimizeReport");
     }

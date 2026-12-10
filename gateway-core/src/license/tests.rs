@@ -604,7 +604,7 @@ fn apply_ntp_resync_with_loaded_path_does_not_deadlock() {
 
 #[test]
 fn export_ts_types() {
-    let out = std::path::Path::new("../gateway-web/src/api/generated");
+    let out = std::path::Path::new("../target/ts-types");
     std::fs::create_dir_all(out).expect("create generated dir");
     LicenseState::export_all_to(out).expect("LicenseState");
 }

@@ -7,7 +7,7 @@
 /// 每个协议声明自身支持的能力位，Web 前端据此决定显示哪些操作面板。
 ///
 /// TS 类型统一由 `web::types::export_ts::export_ts_types` 测试导出到
-/// `gateway-web/src/api/generated/`，不要在此使用 `#[ts(export, export_to = ...)]`
+/// `target/ts-types/`，不要在此使用 `#[ts(export, export_to = ...)]`
 /// 单独导出（路径基准不同，会生成到错误的嵌套目录）。
 #[derive(Debug, Clone, Copy, serde::Serialize, ts_rs::TS)]
 pub struct ProtocolCapabilities {

@@ -4,6 +4,9 @@
 //! 与后端 `gateway-api/src/web/api/**/routes.rs` 中注册的路由对比，
 //! 确保前端调用的每个接口在后端都有对应路由。
 //!
+//! 前端源码已整体删除（准备从零重构）：目录不存在时**显式跳过并打印**，
+//! 不做空集恒通过的假守卫；前端重写落地后本用例自动恢复。
+//!
 //! 运行：`cargo test -p gateway-api --test api_contract`
 
 use std::collections::HashSet;
@@ -150,6 +153,12 @@ fn frontend_urls_match_backend_routes() {
 
     // 2. 收集前端 URL
     let frontend_dir = workspace.join("gateway-web/src/api");
+    if !frontend_dir.exists() {
+        // 前端源码已整体删除（准备从零重构）：显式跳过，避免退化成「空集恒通过」的假守卫。
+        // 前端重写落地后本用例自动恢复守卫能力。
+        println!("跳过：前端目录 {:?} 不存在（前端重构中）", frontend_dir);
+        return;
+    }
     let frontend_files = collect_files(&frontend_dir, "ts");
     let mut frontend_urls: HashSet<String> = HashSet::new();
     for f in &frontend_files {

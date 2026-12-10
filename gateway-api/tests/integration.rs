@@ -102,13 +102,13 @@ mod sqlite_e2e {
 mod ts_bindings_e2e {
     use std::fs;
 
-    /// 端到端：ts-rs generated 文件存在且非空
+    /// 端到端：ts-rs 导出文件存在且非空（产物目录 target/ts-types/）
     #[test]
     fn ts_bindings_files_exist() {
-        let bindings_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../gateway-web/src/api/generated");
+        let bindings_dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/ts-types");
         if !bindings_dir.exists() {
-            // CI 环境可能尚未生成
+            // 导出测试尚未跑过（clean 后的首次 `cargo test` 可能先于导出用例）
             return;
         }
         let ts_files: Vec<_> = fs::read_dir(&bindings_dir)
