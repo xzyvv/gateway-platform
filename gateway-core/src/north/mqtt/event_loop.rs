@@ -349,12 +349,19 @@ impl MqttClient {
                         // Bug 169: COUNT+DELETE 是同步 SQLite 操作，直接在 tokio worker 上
                         // 执行会阻塞该 worker（与上方 A3 的 cleanup_outbox 处理方式对齐，
                         // 改走 spawn_blocking）。try_lock 拿不到锁说明另有任务在写，跳过即可。
-                        // r71-OBX1：传 `Some(60_000)` 1 分钟宽限窗口——broker 已收到但
-                        // PubAck 在途的行（`last_attempt_at` 较新）暂时保留，避免被立即
-                        // 删后 reconcile 永久 orphan。60s 是 ack_timeout_secs=10s 的 6 倍
-                        // 余量，足够覆盖网络最坏抖动。
+                        // r71-OBX1：宽限窗口——broker 已收到但 PubAck 在途的行
+                        // （`last_attempt_at` 较新）暂时保留，避免被立即删后 reconcile
+                        // 永久 orphan。窗口必须跟随 `ack_timeout_secs`：固定 60s 在运维把
+                        // 超时调大（如 120s）后小于单次在途时间，容量回收会把「已发出、
+                        // PubAck 仍在途」的行物理删除。保持原口径的 6 倍余量（默认 10s → 60s）。
                         if let Some(outbox) = &self.outbox {
                             let outbox_clone = outbox.clone();
+                            let grace_ms = self
+                                .config
+                                .ack_timeout_secs
+                                .unwrap_or(10)
+                                .saturating_mul(6)
+                                .saturating_mul(1000);
                             let joined = tokio::task::spawn_blocking(move || {
                                 // try_lock 拿不到锁说明另有任务在写，跳过本周期即可；
                                 // 拿到锁后必须把 COUNT/DELETE 的错误带出来，不能吞掉。
@@ -362,7 +369,7 @@ impl MqttClient {
                                     store.enforce_pending_limit(
                                         "mqtt",
                                         MAX_MQTT_OUTBOX_PENDING,
-                                        Some(60_000),
+                                        Some(grace_ms),
                                     )
                                 })
                             })

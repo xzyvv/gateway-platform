@@ -289,9 +289,21 @@ impl McCollector {
             self.connected.store(true, Ordering::Relaxed);
             return Ok(());
         }
-        let stream = TcpStream::connect(&self.addr).await.map_err(|e| {
-            CollectorError::IoError(format!("mc connect {} failed: {e}", self.addr))
-        })?;
+        // 建链超时：SYN 被丢弃（设备掉电 / 黑洞路由 / 防火墙 DROP）时裸 connect 会
+        // 挂到内核超时，期间同总线读写全部排在 stream 锁后（与 bus::tcp_task 同口径）。
+        let stream = tokio::time::timeout(
+            crate::south::protocol::CONNECT_TIMEOUT,
+            TcpStream::connect(&self.addr),
+        )
+        .await
+        .map_err(|_| {
+            CollectorError::IoError(format!(
+                "mc connect {} timeout after {}s",
+                self.addr,
+                crate::south::protocol::CONNECT_TIMEOUT.as_secs()
+            ))
+        })?
+        .map_err(|e| CollectorError::IoError(format!("mc connect {} failed: {e}", self.addr)))?;
         stream.set_nodelay(true).ok();
         *guard = Some(stream);
         self.connected.store(true, Ordering::Relaxed);

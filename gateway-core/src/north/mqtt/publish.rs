@@ -568,10 +568,9 @@ impl MqttClient {
     /// 注：调用点由 `publish_semaphore`（permit=1）串行，故此处对两个原子的
     /// 读-算-写无需 CAS 循环。
     pub(crate) fn rate_available(&self, rate: u64) -> u64 {
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
+        // 单调钟：挂钟回拨会让 elapsed_ms 恒为 0 且 last_refill 永不更新，令牌桶
+        // 永久不再补充 → 上行恒 Throttled（见 mono_millis）。
+        let now_ms = super::mono_millis();
         let (last, tokens) = token_bucket_refill(
             self.rate_last_refill
                 .load(std::sync::atomic::Ordering::Relaxed),

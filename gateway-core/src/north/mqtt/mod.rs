@@ -68,11 +68,25 @@ const CIRCUIT_COOLDOWN_SECS: u64 = 30;
 /// 与 `platform::hardware_watchdog::mono_millis` / `engine::monitor::heartbeat`
 /// 口径统一——那两处已因同类挂钟问题改用 `Instant`。
 pub(super) fn mono_secs() -> u64 {
+    mono_start().elapsed().as_secs()
+}
+
+/// 令牌桶补充计时用的单调时钟（毫秒，自进程启动起算）。
+///
+/// 与 [`mono_secs`] 共用同一个锚点 [`mono_start`]，只是单位不同：令牌桶补充量按
+/// `rate * elapsed_ms / 1000` 计算，需要毫秒精度。不用挂钟的理由同 [`mono_secs`]：
+/// 时钟回拨后 `now_ms < last_refill` → `token_bucket_refill` 的 `elapsed_ms` 饱和为
+/// 0 且 `last_refill` 永不更新 → 令牌耗尽后不再补充 → `rate_available` 恒 0 →
+/// `publish_batch` 恒 `Throttled`，MQTT 上行静默停摆直到队列按 `max_rows` 淘汰数据。
+pub(super) fn mono_millis() -> u64 {
+    mono_start().elapsed().as_millis() as u64
+}
+
+/// 单调钟锚点（进程启动时刻），`mono_secs` / `mono_millis` 共用，保证两个口径的
+/// 时间差可比。
+fn mono_start() -> std::time::Instant {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    START
-        .get_or_init(std::time::Instant::now)
-        .elapsed()
-        .as_secs()
+    *START.get_or_init(std::time::Instant::now)
 }
 
 /// C-6 修复：并发 publish 数量上限。
@@ -135,7 +149,7 @@ pub struct MqttClient {
     /// 断点续传令牌桶：当前可用令牌数
     rate_tokens: std::sync::atomic::AtomicU64,
 
-    /// 上次补充令牌的时间戳（ms）
+    /// 上次补充令牌的时间戳（ms，单调钟，见 [`mono_millis`]）
     rate_last_refill: std::sync::atomic::AtomicU64,
 
     /// QoS1 持久化 outbox（可选，启用后未确认消息持久化到 SQLite）

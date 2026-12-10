@@ -291,6 +291,9 @@ pub(crate) fn protocol_capabilities() -> Vec<Value> {
 }
 
 /// DD-11：「调度优化」页的单个合并读取组（只读展示）。
+// 裁剪构建（未启用 modbus）下 `merge_plan` 恒返回空 Vec，本结构不会被构造，
+// 字段也不会被读取——显式放行 dead_code，避免 `-D warnings` 的裁剪构建失败。
+#[cfg_attr(not(feature = "modbus"), allow(dead_code))]
 pub(crate) struct MergeGroupDto {
     pub slave_id: u8,
     pub function_code: u8,
@@ -304,6 +307,7 @@ pub(crate) struct MergeGroupDto {
 /// 旧前端自己按「地址差 ≤ 5」估算，忽略从站号 / 功能码 / 寄存器宽度 /
 /// 运行时自适应 gap，显示出的优化率是假的。这里直接复用 `merge_batches`，
 /// `gap` 由 `SchedulerTrait::merge_gap` 从运行时自适应状态读取。
+#[cfg(feature = "modbus")]
 pub(crate) fn merge_plan(
     points: &[&gateway_core::config::PointConfig],
     gap: u16,
@@ -318,4 +322,15 @@ pub(crate) fn merge_plan(
             point_count: g.point_count,
         })
         .collect()
+}
+
+/// 协议裁剪构建（未启用 `modbus`）下的退化实现：core 的
+/// `south::protocol::modbus` 在编译期被剥离，返回空计划而不是让整个
+/// gateway-api 编译失败（同 `modbus_read_request_frame` 的处理口径）。
+#[cfg(not(feature = "modbus"))]
+pub(crate) fn merge_plan(
+    _points: &[&gateway_core::config::PointConfig],
+    _gap: u16,
+) -> Vec<MergeGroupDto> {
+    Vec::new()
 }

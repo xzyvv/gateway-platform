@@ -134,12 +134,11 @@ impl Collector for ModbusCollector {
                 });
             }
 
-            let reg_count = point.register_count.unwrap_or_else(|| {
-                point
-                    .data_type_enum()
-                    .map(|d| d.register_count())
-                    .unwrap_or(1)
-            });
+            // 寄存器宽度必须与批量/写路径同源（`read_register_count`：`data_type`
+            // 优先、`register_count` 仅兜底）。旧实现这里反过来以 `register_count`
+            // 优先，配 `data_type: f32` + `register_count: 1` 时只申请 1 个寄存器，
+            // `parse_point_value` 判定越界 → 单点读静默返回 Bad，而批量采集正常。
+            let reg_count = read_register_count(point);
             let slave = point.slave_id.unwrap_or(1);
             let fc = point.function_code.unwrap_or(3);
             let addr = point.address_num.unwrap_or(0);

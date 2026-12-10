@@ -144,16 +144,19 @@ pub(crate) async fn list_replay_sessions(
         .parent()
         .unwrap_or_else(|| std::path::Path::new("."))
         .to_path_buf();
-    replay_store::ensure_loaded(&cfg_dir);
+    // 读盘 + 过期清理命中时的持锁落盘都是同步阻塞操作，放 spawn_blocking 隔离到
+    // 专用线程池，避免占住 tokio worker（与配置落盘 / 审计查询同口径）。
+    let persisted = tokio::task::spawn_blocking(move || {
+        replay_store::ensure_loaded(&cfg_dir);
+        replay_store::list(&cfg_dir)
+    })
+    .await
+    .map_err(|e| crate::web::types::ApiError::internal(format!("replay store join failed: {e}")))?;
 
     let caller = caller_of(main);
     let mut sessions = builtin_sessions(&state); // 仅在 demo 开关开启时含预置模板
                                                  // DD-26：只返回属于调用者的会话（管理员可见全部）
-    sessions.extend(
-        replay_store::list(&cfg_dir)
-            .into_iter()
-            .filter(|s| caller.can_view(s)),
-    );
+    sessions.extend(persisted.into_iter().filter(|s| caller.can_view(s)));
     Ok(Json(ApiResponse::ok(sessions)))
 }
 
@@ -169,11 +172,19 @@ pub(crate) async fn get_replay_session(
         .parent()
         .unwrap_or_else(|| std::path::Path::new("."))
         .to_path_buf();
-    replay_store::ensure_loaded(&cfg_dir);
+    // 同步阻塞的读盘 / 落盘放 spawn_blocking（与 list 端点同口径）。
+    let store_dir = cfg_dir.clone();
+    let store_id = id.clone();
+    let persisted = tokio::task::spawn_blocking(move || {
+        replay_store::ensure_loaded(&store_dir);
+        replay_store::get(&store_dir, &store_id)
+    })
+    .await
+    .map_err(|e| crate::web::types::ApiError::internal(format!("replay store join failed: {e}")))?;
 
     let caller = caller_of(main);
     // 先查持久化（不可见的会话按不存在处理，不泄露他人会话是否存在），找不到回预置
-    let s = replay_store::get(&cfg_dir, &id)
+    let s = persisted
         .filter(|s| caller.can_view(s))
         .or_else(|| builtin_sessions(&state).into_iter().find(|s| s.id == id));
     Ok(Json(ApiResponse::ok(s)))
@@ -195,7 +206,15 @@ pub(crate) async fn save_replay_session(
         .parent()
         .unwrap_or_else(|| std::path::Path::new("."))
         .to_path_buf();
-    replay_store::ensure_loaded(&cfg_dir);
+    // 同步阻塞的读盘 / 落盘放 spawn_blocking（与 list 端点同口径）。
+    let store_dir = cfg_dir.clone();
+    let store_id = session.id.clone();
+    let existing = tokio::task::spawn_blocking(move || {
+        replay_store::ensure_loaded(&store_dir);
+        replay_store::get(&store_dir, &store_id)
+    })
+    .await
+    .map_err(|e| crate::web::types::ApiError::internal(format!("replay store join failed: {e}")))?;
 
     let caller = caller_of(main);
     // 预置会话（demo 开关开启时的 s1/s2）不允许覆盖——id 匹配则返回 400
@@ -207,7 +226,7 @@ pub(crate) async fn save_replay_session(
         ));
     }
     // DD-26：不能覆盖别人的会话
-    if let Some(existing) = replay_store::get(&cfg_dir, &session.id) {
+    if let Some(existing) = existing {
         if !caller.can_view(&existing) {
             return Err(forbidden_owner());
         }
@@ -215,7 +234,12 @@ pub(crate) async fn save_replay_session(
 
     let mut session = session;
     session.owner = Some(caller.owner.clone());
-    replay_store::upsert(&cfg_dir, session.clone());
+    let upsert_session = session.clone();
+    tokio::task::spawn_blocking(move || replay_store::upsert(&cfg_dir, upsert_session))
+        .await
+        .map_err(|e| {
+            crate::web::types::ApiError::internal(format!("replay store join failed: {e}"))
+        })?;
     Ok(Json(ApiResponse::ok(session)))
 }
 
@@ -232,7 +256,15 @@ pub(crate) async fn delete_replay_session(
         .parent()
         .unwrap_or_else(|| std::path::Path::new("."))
         .to_path_buf();
-    replay_store::ensure_loaded(&cfg_dir);
+    // 同步阻塞的读盘 / 落盘放 spawn_blocking（与 list 端点同口径）。
+    let store_dir = cfg_dir.clone();
+    let store_id = id.clone();
+    let existing = tokio::task::spawn_blocking(move || {
+        replay_store::ensure_loaded(&store_dir);
+        replay_store::get(&store_dir, &store_id)
+    })
+    .await
+    .map_err(|e| crate::web::types::ApiError::internal(format!("replay store join failed: {e}")))?;
 
     let builtin: Vec<ReplaySession> = builtin_sessions(&state);
     let builtin_ids: Vec<&str> = builtin.iter().map(|s| s.id.as_str()).collect();
@@ -243,11 +275,15 @@ pub(crate) async fn delete_replay_session(
     }
     // DD-26：不能删别人的会话（不存在则保持 no-op 成功，与旧行为一致）
     let caller = caller_of(main);
-    if let Some(existing) = replay_store::get(&cfg_dir, &id) {
+    if let Some(existing) = existing {
         if !caller.can_view(&existing) {
             return Err(forbidden_owner());
         }
     }
-    replay_store::delete(&cfg_dir, &id);
+    tokio::task::spawn_blocking(move || replay_store::delete(&cfg_dir, &id))
+        .await
+        .map_err(|e| {
+            crate::web::types::ApiError::internal(format!("replay store join failed: {e}"))
+        })?;
     Ok(Json(ApiResponse::ok(())))
 }

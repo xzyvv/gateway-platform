@@ -87,6 +87,13 @@ impl QualityRuleRuntime {
             if dp.quality != Quality::Good {
                 continue;
             }
+            // 变化率基线整批**只取一次、只记一次**：多条 rate 规则必须共用同一份上值。
+            // 旧实现把 `record_rate` 放在规则循环内，第一条 rate 规则判定后就把上值
+            // 覆写成本次采样值，第二条及之后的规则读到的差值恒为 0（`0 > max_rate`
+            // 恒假）→ 永不生效且无任何日志；前面规则命中 break 时基线还会整轮不更新。
+            let rate_prev = rate_state
+                .as_ref()
+                .and_then(|state| state.get(&dp.point_id).copied());
             for rule in rules.iter() {
                 if !rule.enabled {
                     continue;
@@ -100,19 +107,12 @@ impl QualityRuleRuntime {
                         }
                     }
                     "rate" => {
-                        let hit = match rate_state.as_mut() {
-                            Some(state) => {
-                                let prev = state.get(&dp.point_id).copied();
+                        let hit = match rate_prev {
+                            Some(p) => {
                                 let max_rate = rule.max_rate.unwrap_or(f64::NAN);
-                                let hit = prev
-                                    .map(|p| {
-                                        max_rate.is_finite()
-                                            && max_rate >= 0.0
-                                            && (dp.value - p.last_value).abs() > max_rate
-                                    })
-                                    .unwrap_or(false);
-                                record_rate(&mut *state, &dp.point_id, dp.value, now_ms);
-                                hit
+                                max_rate.is_finite()
+                                    && max_rate >= 0.0
+                                    && (dp.value - p.last_value).abs() > max_rate
                             }
                             None => false,
                         };
@@ -137,6 +137,10 @@ impl QualityRuleRuntime {
                     dp.quality_reason = format!("quality_rule:{}", rule.name);
                     break;
                 }
+            }
+            // 本批基线统一在规则循环结束后记录（每点一次），不受命中 break 影响。
+            if let Some(state) = rate_state.as_mut() {
+                record_rate(&mut *state, &dp.point_id, dp.value, now_ms);
             }
         }
     }

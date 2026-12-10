@@ -155,15 +155,17 @@ impl WebhookClient {
     /// P0：限制 outbox 中 `protocol='http'` 的 pending 行数，超出按最旧物理删除。
     ///
     /// 与 `mqtt/event_loop.rs`、`kafka/mod.rs` 的 `enforce_pending_limit` 同级保护。
-    /// `Some(60_000)` 宽限窗口：不删 `last_attempt_at` 较新的行，避免把「已 POST 出去、
-    /// 响应在途」的行当垃圾回收（reqwest timeout 默认 30s，60s 是 2 倍余量）。
+    /// 宽限窗口不删 `last_attempt_at` 较新的行，避免把「已 POST 出去、响应在途」的行
+    /// 当垃圾回收。窗口跟随 `config.timeout_secs`（2 倍余量，reqwest 默认 30s → 60s）：
+    /// 固定 60s 在运维把超时调大（如 90s）后小于单次在途时间，同样会删掉在途行。
     pub(super) async fn enforce_pending_limit(&self) {
         let timer = self.outbox_cleanup_timing.start();
         let outbox = self.outbox.clone();
+        let grace_ms = self.config.timeout_secs.saturating_mul(2).saturating_mul(1000);
         let joined = tokio::task::spawn_blocking(move || {
             // parking_lot::Mutex 永不自毒；spawn_blocking 内是同步调用，不阻塞运行时。
             let mut store = outbox.lock();
-            store.enforce_pending_limit("http", MAX_WEBHOOK_PENDING, Some(60_000))
+            store.enforce_pending_limit("http", MAX_WEBHOOK_PENDING, Some(grace_ms))
         })
         .await;
         let failed = !matches!(&joined, Ok(Ok(_)));

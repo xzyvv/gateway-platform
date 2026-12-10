@@ -159,8 +159,9 @@ pub(crate) async fn post_config(
     let (mut outcome, effective) =
         crate::web::config_apply::persist_then_apply(&state, &old, &new_config).await?;
 
-    // 记录配置热重载指标
-    state.platform.metrics.inc_config_reload();
+    // 热重载指标由 `config_apply::persist_then_apply` 内部的 `record_reload_attempt`
+    // 统一计数（与 succeeded / rejected 配套）；这里再 `inc_config_reload()` 会对
+    // 同一次保存重复 +1 `config_reload_total`，看板上的「热更次数」虚增。
 
     // 6. Web 配置变更说明（基于真实生效配置比较，避免脱敏占位值造成误判）
     //    监听地址 / CORS / 限流 / 实时缓冲容量在启动期固化，其余鉴权字段由中间件动态读取。

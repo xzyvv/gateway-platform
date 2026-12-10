@@ -32,6 +32,9 @@ pub(crate) const MAX_ASDU_LEN: usize = 249;
 /// U-frame 控制域：STARTDT act
 pub(crate) const STARTDT_ACT: [u8; 4] = [0x07, 0x00, 0x00, 0x00];
 
+/// U-frame 控制域：STARTDT con（从站对 STARTDT act 的确认，建链成功的唯一依据）
+pub(crate) const STARTDT_CON: [u8; 4] = [0x0B, 0x00, 0x00, 0x00];
+
 /// 构建 I-frame
 ///
 /// 控制域 4 字节：低 2 位为 0（I 格式），字节 0/1 = 发送序号 N(S)，

@@ -12,7 +12,7 @@ use crate::engine::metrics::Metrics;
 use crate::engine::model::DataPoint;
 use crate::queue::storage::QueueStorage;
 
-use super::disk_full::{is_disk_full_error, sync_degraded, unix_now_secs, DISK_FULL_BACKOFF_SECS};
+use super::disk_full::{is_disk_full_error, mono_secs, sync_degraded, DISK_FULL_BACKOFF_SECS};
 
 /// 处理一条 `QueueCommand::Enqueue`：写库成功即清磁盘满标志；失败（含 panic /
 /// JoinError）时把整批点回退进 fallback 缓冲，避免静默丢点。
@@ -94,7 +94,7 @@ pub(super) async fn handle_enqueue(
                 .fetch_add(1, Ordering::Relaxed);
             if is_disk_full_error(&e) {
                 disk_full.store(true, Ordering::Relaxed);
-                let retry_at = unix_now_secs() + DISK_FULL_BACKOFF_SECS;
+                let retry_at = mono_secs() + DISK_FULL_BACKOFF_SECS;
                 disk_full_retry_at.store(retry_at, Ordering::Relaxed);
                 tracing::error!(
                     "disk full detected, pausing enqueue for {}s: {}",

@@ -34,7 +34,21 @@ impl Collector for S7CommCollector {
                 return Ok(());
             }
 
-            let stream = TcpStream::connect(&self.addr).await.map_err(|e| {
+            // 建链超时：SYN 被丢弃（设备掉电 / 黑洞路由 / 防火墙 DROP）时裸 connect 会
+            // 挂到内核超时，期间同总线读写全部排在 stream 锁后（与 bus::tcp_task 同口径）。
+            let stream = tokio::time::timeout(
+                crate::south::protocol::CONNECT_TIMEOUT,
+                TcpStream::connect(&self.addr),
+            )
+            .await
+            .map_err(|_| {
+                CollectorError::IoError(format!(
+                    "S7 connect {} timeout after {}s",
+                    self.addr,
+                    crate::south::protocol::CONNECT_TIMEOUT.as_secs()
+                ))
+            })?
+            .map_err(|e| {
                 CollectorError::IoError(format!("S7 connect {} failed: {}", self.addr, e))
             })?;
             let mut stream = stream;
@@ -52,7 +66,18 @@ impl Collector for S7CommCollector {
                 })?
                 .map_err(|e| CollectorError::IoError(format!("S7 send COTP connect: {}", e)))?;
             // 等待 Connect Confirm，校验响应类型
-            let cotp_resp = frames::read_tpkt_frame(&mut stream).await?;
+            // 读必须与写同样带超时：设备端口可连但不回 COTP Connect Confirm（防火墙
+            // accept 后丢包 / PLC 通信栈挂起 / 从站未使能）时，裸 read_exact 会永久
+            // 挂起并一直占着 stream 锁，诊断接口的 HTTP 请求永不返回。
+            let cotp_resp =
+                tokio::time::timeout(self.io_timeout, frames::read_tpkt_frame(&mut stream))
+                    .await
+                    .map_err(|_| {
+                        CollectorError::IoError(format!(
+                            "S7 read COTP connect confirm timeout ({} ms)",
+                            self.io_timeout.as_millis()
+                        ))
+                    })??;
             if cotp_resp.len() < 2 {
                 return Err(CollectorError::InvalidFrame(
                     "COTP Connect Confirm too short".into(),
@@ -78,7 +103,15 @@ impl Collector for S7CommCollector {
                     ))
                 })?
                 .map_err(|e| CollectorError::IoError(format!("S7 send setup comm: {}", e)))?;
-            let setup_resp = frames::read_tpkt_frame(&mut stream).await?;
+            let setup_resp =
+                tokio::time::timeout(self.io_timeout, frames::read_tpkt_frame(&mut stream))
+                    .await
+                    .map_err(|_| {
+                        CollectorError::IoError(format!(
+                            "S7 read setup comm timeout ({} ms)",
+                            self.io_timeout.as_millis()
+                        ))
+                    })??;
             // 验证 Setup Communication 响应的 PDU type
             // setup_resp 结构: COTP(3) + S7 Header(12 = 10 基础头 + Error class/code) + Parameter(8)
             // setup_resp[3] = Protocol ID (0x32), setup_resp[4] = PDU type

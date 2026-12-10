@@ -97,15 +97,21 @@ pub(super) fn disk_full_backoff_active(disk_full: &AtomicBool, retry_at: &Atomic
     if !disk_full.load(Ordering::Relaxed) {
         return false;
     }
-    unix_now_secs() < retry_at.load(Ordering::Relaxed)
+    mono_secs() < retry_at.load(Ordering::Relaxed)
 }
 
-/// 当前 unix 秒。SystemTime 异常时按 0 处理（宁可不退避，也不 panic）。
-pub(super) fn unix_now_secs() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs())
-        .unwrap_or(0)
+/// 退避窗口计时用的单调时钟（秒，自进程启动起算）。
+///
+/// 不用 `SystemTime`（挂钟）：`retry_at` 存的是**绝对秒**，NTP 校时把系统时钟往回
+/// 拨 X 秒后 `now < retry_at` 的窗口就从 30s 变成 X+30s，期间所有采集点只进
+/// `FALLBACK_CAPACITY` 的内存 fallback，超出即计入 `persist_dropped` 静默丢数据。
+/// 与 MQTT 断路器（ROI-04）同类问题，统一改单调钟。
+pub(super) fn mono_secs() -> u64 {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_secs()
 }
 
 /// DD-17: 把内存缓冲深度与「当前是否降级」同步到指标。

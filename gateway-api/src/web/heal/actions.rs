@@ -111,7 +111,8 @@ pub(crate) async fn reload_services(
         .platform
         .audit
         .log("config.reload", "gateway", audit_detail, audit_actor);
-    state.platform.metrics.inc_config_reload();
+    // 热重载指标由 `persist_then_apply_skip_quota` 内部的 `record_reload_attempt`
+    // 统一计数（与 succeeded / rejected 配套），此处不再重复 `inc_config_reload()`。
     Ok(())
 }
 

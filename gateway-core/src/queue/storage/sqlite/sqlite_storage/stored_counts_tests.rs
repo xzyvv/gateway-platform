@@ -1,11 +1,14 @@
 //! DD-52：`stored_counts` 必须返回窗口内真实落库的样本数。
 //!
 //! 覆盖两点：
-//! 1. 原始表按行计数，聚合表按 `sample_count` 还原原始样本数，两者相加；
+//! 1. 新段（24h 内）按原始表行计数，旧段（24h 前）按聚合表 `sample_count` 还原，
+//!    两段相加；旧段的原始行仍在表里（聚合不删原始行），**不得**与聚合桶重复计；
 //! 2. 窗口边界外（早于 start / 晚于 end）的行不计入。
 
+use super::super::history::AGG_HORIZON_MS;
 use super::SqliteStorage;
 use crate::engine::metrics::Metrics;
+use crate::engine::model::DataPoint;
 use crate::queue::storage::QueueStorage;
 use std::sync::Arc;
 
@@ -42,17 +45,26 @@ fn insert_agg(storage: &SqliteStorage, point_id: &str, window_start: i64, sample
 #[test]
 fn counts_raw_and_aggregated_samples() {
     let (_dir, storage) = make_storage();
-    let start = 1_700_000_000_000i64;
-    let end = start + 60_000;
+    // 窗口跨过 24h 聚合水位：旧段只能来自聚合表，新段来自原始表。
+    let now = DataPoint::now();
+    let start = now - 2 * AGG_HORIZON_MS;
+    let end = now;
 
-    insert_raw(&storage, "p1", start + 1_000);
-    insert_raw(&storage, "p1", start + 2_000);
-    insert_raw(&storage, "p2", start + 3_000);
-    // 聚合表：一个分钟桶代表 10 条原始样本
+    // 新段（24h 内）：原始行
+    insert_raw(&storage, "p1", now - 2_000);
+    insert_raw(&storage, "p1", now - 1_000);
+    insert_raw(&storage, "p2", now - 3_000);
+    // 旧段（24h 前）：一个分钟桶代表 10 条原始样本
     insert_agg(&storage, "p1", start + 30_000, 10);
+    // 同一批样本的原始行仍在表里（聚合不删原始行），不得与聚合桶重复计数
+    insert_raw(&storage, "p1", start + 30_000);
 
     let counts = storage.stored_counts(start, end).unwrap();
-    assert_eq!(counts.get("p1"), Some(&12), "原始 2 行 + 聚合 10 样本");
+    assert_eq!(
+        counts.get("p1"),
+        Some(&12),
+        "新段原始 2 行 + 旧段聚合 10 样本；旧段原始行不得重复计"
+    );
     assert_eq!(counts.get("p2"), Some(&1));
     assert_eq!(counts.get("missing"), None);
 }
@@ -60,8 +72,10 @@ fn counts_raw_and_aggregated_samples() {
 #[test]
 fn excludes_rows_outside_window() {
     let (_dir, storage) = make_storage();
-    let start = 1_700_000_000_000i64;
-    let end = start + 60_000;
+    // 窗口整体落在 24h 内，原始表覆盖整个窗口。
+    let now = DataPoint::now();
+    let start = now - 60_000;
+    let end = now;
 
     insert_raw(&storage, "p1", start - 1);
     insert_raw(&storage, "p1", end + 1);

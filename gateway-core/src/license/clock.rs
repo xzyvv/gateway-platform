@@ -199,10 +199,23 @@ impl ClockGuard {
         // 与 check_and_update 同口径：主库读失败 fail-closed；仅旁路副本幸存不采信。
         let db_copy = self.read_db()?;
         let file_copy = self.read_replica();
+        // replica-only（主库被删、只剩 `.replica`）是 `check_and_update` 直接判
+        // Tampered 的攻击特征。旧实现把它与「双副本全丢」合并成 `last = None`，
+        // 随后 `_ => ntp_now` 无条件把基准重写成 NTP 时间并同时重写两份副本——
+        // 一次 NTP 对时就把回拨基准抹平，模块文档承诺的「删除任意一份都不再重置
+        // 基准」被违反。这里拒绝写入并返回 Err，由 `apply_ntp_resync` 记 warn 后
+        // 跳过本次重校验（不改变任何已持久化的基准）。
+        if db_copy.is_none() && file_copy.is_some() {
+            return Err(
+                "license clock resync refused: only sidecar replica present (possible tamper)"
+                    .to_string(),
+            );
+        }
         let last = match (db_copy, file_copy) {
             (Some(db), Some(fb)) => Some(db.last_seen.max(fb.last_seen)),
             (Some(db), None) => Some(db.last_seen),
-            (None, Some(_)) | (None, None) => None,
+            // replica-only 已在上方拒绝，此处只剩「双副本全丢」（合法首启）。
+            (None, None) | (None, Some(_)) => None,
         };
         // 写入计数取两副本 max 后 +1，保持单调（任一份被回滚也不倒退）。
         let writes = db_copy

@@ -14,7 +14,7 @@ use crate::south::protocol::{
     convert_value, Collector, CollectorError, CollectorResult, ResultSlots,
 };
 
-use super::frames::{build_uframe, encode_command_object, read_frame, STARTDT_ACT};
+use super::frames::{build_uframe, encode_command_object, read_frame, STARTDT_ACT, STARTDT_CON};
 use super::{command_type_of, Iec104Collector};
 
 impl Iec104Collector {
@@ -239,7 +239,21 @@ impl Collector for Iec104Collector {
                 return Ok(());
             }
 
-            let stream = TcpStream::connect(&self.addr).await.map_err(|e| {
+            // 建链超时：SYN 被丢弃（设备掉电 / 黑洞路由 / 防火墙 DROP）时裸 connect 会
+            // 挂到内核超时，期间同总线读写全部排在 stream 锁后（与 bus::tcp_task 同口径）。
+            let stream = tokio::time::timeout(
+                crate::south::protocol::CONNECT_TIMEOUT,
+                TcpStream::connect(&self.addr),
+            )
+            .await
+            .map_err(|_| {
+                CollectorError::IoError(format!(
+                    "IEC104 connect {} timeout after {}s",
+                    self.addr,
+                    crate::south::protocol::CONNECT_TIMEOUT.as_secs()
+                ))
+            })?
+            .map_err(|e| {
                 CollectorError::IoError(format!("IEC104 connect {} failed: {}", self.addr, e))
             })?;
 
@@ -251,10 +265,27 @@ impl Collector for Iec104Collector {
                 .await
                 .map_err(|e| CollectorError::IoError(format!("send STARTDT: {}", e)))?;
 
-            let resp = read_frame(&mut stream).await?;
-            if resp.len() >= 4 && resp[0] == 0x0B {
-                tracing::debug!("IEC104 STARTDT confirmed");
+            // 读必须带超时：从站不回 STARTDT_CON 时裸 read_exact 会永久挂起并占住
+            // stream 锁（keepalive / 采集 / 诊断全部排队等待）。
+            let resp = tokio::time::timeout(self.io_timeout, read_frame(&mut stream))
+                .await
+                .map_err(|_| {
+                    CollectorError::IoError(format!(
+                        "IEC104 STARTDT no response within {} ms",
+                        self.io_timeout.as_millis()
+                    ))
+                })??;
+            // STARTDT_CON 是建链成功的唯一依据。旧实现只在命中时打 debug、其它应答
+            // 一律放行并置 connected=true：从站回残留数据 / 其它 U 帧时建链被误判成功，
+            // 后续总召唤与遥控全部无应答，现场表现为整条总线 Timeout 且日志无线索。
+            if resp.len() < 4 || resp[0] != STARTDT_CON[0] {
+                return Err(CollectorError::IoError(format!(
+                    "IEC104 STARTDT not confirmed (control field 0x{:02X}, len {})",
+                    resp.first().copied().unwrap_or(0),
+                    resp.len()
+                )));
             }
+            tracing::debug!("IEC104 STARTDT confirmed");
 
             self.connected.store(true, Ordering::Relaxed);
             // 新建链：IEC 104 的 N(S)/N(R) 从 0 重新开始

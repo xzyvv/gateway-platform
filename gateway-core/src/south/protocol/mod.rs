@@ -98,6 +98,25 @@ use thiserror::Error;
 /// 采集结果类型
 pub type CollectorResult<T> = Result<T, CollectorError>;
 
+/// 直连型采集器（fins / iec104 / mc / s7comm）的 TCP 建链超时上限，
+/// 与 `bus::tcp_task` 的 10s 上限同口径。
+///
+/// 不加超时时，SYN 被丢弃（设备掉电 / 黑洞路由 / 防火墙 DROP）会让
+/// `TcpStream::connect` 一直挂到内核超时（Linux 约 130s），期间这些采集器还持有
+/// `stream` 互斥锁，同总线所有读写全部排队等待；采集侧只能靠组超时整批判 Timeout，
+/// 诊断 / 写回等直连 `connect()` 的路径则完全没有兜底。
+// 协议裁剪构建（四个直连协议都未启用）下无调用方，显式放行 dead_code。
+#[cfg_attr(
+    not(any(
+        feature = "fins",
+        feature = "iec104",
+        feature = "mc",
+        feature = "s7comm"
+    )),
+    allow(dead_code)
+)]
+pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
+
 /// 共享进度槽：批量读取每完成一个点位就把结果写入对应下标。
 ///
 /// 调度层在 `tokio::time::timeout` 下使用：超时 drop 掉 future 时，已完成点位的

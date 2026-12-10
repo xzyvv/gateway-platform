@@ -136,9 +136,21 @@ impl FinsCollector {
             self.connected.store(true, Ordering::Relaxed);
             return Ok(());
         }
-        let mut stream = TcpStream::connect(&self.addr).await.map_err(|e| {
-            CollectorError::IoError(format!("fins connect {} failed: {e}", self.addr))
-        })?;
+        // 建链超时：SYN 被丢弃（设备掉电 / 黑洞路由 / 防火墙 DROP）时裸 connect 会
+        // 挂到内核超时，期间同总线读写全部排在 stream 锁后（与 bus::tcp_task 同口径）。
+        let mut stream = tokio::time::timeout(
+            crate::south::protocol::CONNECT_TIMEOUT,
+            TcpStream::connect(&self.addr),
+        )
+        .await
+        .map_err(|_| {
+            CollectorError::IoError(format!(
+                "fins connect {} timeout after {}s",
+                self.addr,
+                crate::south::protocol::CONNECT_TIMEOUT.as_secs()
+            ))
+        })?
+        .map_err(|e| CollectorError::IoError(format!("fins connect {} failed: {e}", self.addr)))?;
         stream.set_nodelay(true).ok();
 
         // 握手：节点地址数据发送

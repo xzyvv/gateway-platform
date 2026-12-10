@@ -66,13 +66,13 @@ impl ReloadOutcome {
     }
 }
 
-/// F-04：配置热更指标写入（total / succeeded / rejected + 4 个细分原因）。
+/// F-04：配置热更指标写入（total / succeeded / rejected + 细分原因）。
 ///
 /// 历史上这 6 个 counter 的唯一写入点在
 /// `gateway_core::config::loader::reload_atomic`，而该函数全仓零调用（死代码），
 /// 运维看板上的 `gateway_config_reload_*` 因此恒为 0。现将写入点迁到真实热更路径
-/// （本模块的 `persist_then_apply`）：每次尝试 +1 total，
-/// 成功 +1 succeeded，失败 +1 rejected 并按错误语义分桶（前缀规则与旧实现一致）。
+/// （本模块的 `persist_then_apply*`）：进入保存流程即 +1 total，
+/// 成功 +1 succeeded，任何阶段被拒 +1 rejected 并按阶段分桶（见 [`RejectBucket`]）。
 fn record_reload_attempt(state: &Arc<AppState>) {
     state
         .platform
@@ -91,22 +91,35 @@ fn record_reload_success(state: &Arc<AppState>) {
         .fetch_add(1, Ordering::Relaxed);
 }
 
-fn record_reload_rejected(state: &Arc<AppState>, err: &ApiError) {
+/// 拒绝原因分桶：由调用方按**阶段**显式传入。
+///
+/// 旧实现按 `err.message` 是否含 "schema" / "decrypt" / "validate" / "include"
+/// 猜分桶，但能走到 `record_reload_rejected` 的只有 Persist / Prepare / Commit
+/// 三类错误（消息形如 `save config failed: …` / `internal server error`），四个
+/// 细分桶恒为 0；现场最常见的校验 / 配额 / DI 冲突拒绝又在计数点之前就 `?` 返回，
+/// 连 total 都不计。改为按阶段分桶后各 counter 才与实际拒绝原因对应。
+#[derive(Clone, Copy)]
+enum RejectBucket {
+    /// 结构完整性校验失败（`validate_config`）
+    Schema,
+    /// 设备模板展开失败（`validate_template_expansion`）
+    Include,
+    /// 语义校验失败（展开后点位 id 唯一性 / 新增 DI 冲突）
+    Validate,
+    /// 其余（license 配额 / 落盘 / prepare / commit）
+    Other,
+}
+
+fn record_reload_rejected(state: &Arc<AppState>, bucket: RejectBucket) {
     let metrics = &state.platform.metrics.lifecycle;
     metrics
         .config_reload_rejected_total
         .fetch_add(1, Ordering::Relaxed);
-    let msg = err.message.to_ascii_lowercase();
-    let counter = if msg.contains("schema") {
-        &metrics.config_reload_rejected_schema
-    } else if msg.contains("decrypt") {
-        &metrics.config_reload_rejected_decrypt
-    } else if msg.contains("validate") {
-        &metrics.config_reload_rejected_validate
-    } else if msg.contains("include") {
-        &metrics.config_reload_rejected_include
-    } else {
-        &metrics.config_reload_rejected_other
+    let counter = match bucket {
+        RejectBucket::Schema => &metrics.config_reload_rejected_schema,
+        RejectBucket::Include => &metrics.config_reload_rejected_include,
+        RejectBucket::Validate => &metrics.config_reload_rejected_validate,
+        RejectBucket::Other => &metrics.config_reload_rejected_other,
     };
     counter.fetch_add(1, Ordering::Relaxed);
 }
@@ -642,19 +655,38 @@ async fn persist_then_apply_inner(
     // P0-2：先还原脱敏占位值，校验/热重载/落盘看到的都是真实值。
     let mut new = new.clone();
     restore_redacted_secrets(old, &mut new);
-    validate_config(&new)?;
-    validate_template_expansion(state, &new)?;
+    // 计数点前移到所有校验之前：进入保存流程即算一次尝试，任何阶段的拒绝都要计入
+    // rejected（否则最常见的校验 / 配额 / DI 冲突拒绝既不计 total 也不计 rejected，
+    // 看板上的成功率与拒绝原因全是假的）。
+    record_reload_attempt(state);
+    if let Err(e) = validate_config(&new) {
+        record_reload_rejected(state, RejectBucket::Schema);
+        return Err(e);
+    }
+    if let Err(e) = validate_template_expansion(state, &new) {
+        record_reload_rejected(state, RejectBucket::Include);
+        return Err(e);
+    }
     if !skip_quota {
-        check_config_quota(state, &new)?;
+        if let Err(e) = check_config_quota(state, &new) {
+            record_reload_rejected(state, RejectBucket::Other);
+            return Err(e);
+        }
     }
     // 契约层如实上报：本次变更哪些分节可在线生效、哪些需重启（基于还原后的真实配置比较）
     let scope = reload_scope(old, &new);
     let expanded = expand_points(state, &new);
     // 跨源（手工点位 + 模板展开）撞名同样会丢数，validate_all 看不到模板库，须在此补拦。
-    ensure_unique_expanded_point_ids(&expanded)?;
+    if let Err(e) = ensure_unique_expanded_point_ids(&expanded) {
+        record_reload_rejected(state, RejectBucket::Validate);
+        return Err(e);
+    }
     if check_data_id_conflicts {
         let old_expanded = expand_points(state, old);
-        ensure_no_increased_data_id_conflicts(old, &new, &old_expanded, &expanded)?;
+        if let Err(e) = ensure_no_increased_data_id_conflicts(old, &new, &old_expanded, &expanded) {
+            record_reload_rejected(state, RejectBucket::Validate);
+            return Err(e);
+        }
     }
     // 活跃点位集在 reload 前按配置口径算好（expanded 随后会被 move 进 reload_config）。
     let active_points = build_active_points(&expanded, &new);
@@ -672,7 +704,7 @@ async fn persist_then_apply_inner(
     //    旧实现先落盘再 reload，失败后靠磁盘字节回滚；若回滚本身失败或进程中断，
     //    就会出现「磁盘已新、运行态仍旧」的中间态。现在落盘被夹在
     //    prepare 与 commit 之间：prepare 失败不写盘，写盘失败运行态零改动。
-    record_reload_attempt(state);
+    //    （尝试计数已在函数入口完成，见上方 `record_reload_attempt`。）
     let save_state = state.clone();
     let save_config = new.clone();
     let notes = match state
@@ -700,20 +732,20 @@ async fn persist_then_apply_inner(
             // 落盘失败：运行态与磁盘都保持旧配置。
             tracing::error!("config save failed, runtime untouched: {}", msg);
             let err = ApiError::internal(format!("save config failed: {}", msg));
-            record_reload_rejected(state, &err);
+            record_reload_rejected(state, RejectBucket::Other);
             return Err(err);
         }
         Err(ConfigApplyError::Prepare(e)) => {
             // prepare 阶段被拒发生在落盘之前：磁盘仍是旧配置，无需回滚。
             let err: ApiError = e.into();
-            record_reload_rejected(state, &err);
+            record_reload_rejected(state, RejectBucket::Other);
             return Err(err);
         }
         Err(ConfigApplyError::Commit(e)) => {
             // commit 阶段（串口交接）失败：运行态已自愈回滚，但磁盘已是新配置 → 回滚磁盘。
             let err: ApiError = e.into();
             let err = rollback_saved_config(state, old, disk_before.as_deref(), err);
-            record_reload_rejected(state, &err);
+            record_reload_rejected(state, RejectBucket::Other);
             return Err(err);
         }
     };

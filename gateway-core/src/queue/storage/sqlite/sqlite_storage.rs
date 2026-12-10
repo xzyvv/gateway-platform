@@ -15,7 +15,7 @@ use crate::engine::metrics::Metrics;
 use crate::{engine::model::DataPoint, shared::sqlite_maintenance::run_incremental_vacuum};
 
 use super::db_init::init_queue_db;
-use super::history::{aggregate_minute_windows, query_history_ex, query_raw_rows};
+use super::history::{aggregate_minute_windows, query_history_ex, query_raw_rows, AGG_HORIZON_MS};
 use super::read_pool::ReadPool;
 use super::retention::run_retention_cleanup;
 use super::wal::{backup_db_online, check_wal_size, run_wal_checkpoint, wal_path_for};
@@ -548,18 +548,30 @@ impl QueueStorage for SqliteStorage {
     }
 
     fn stored_counts(&self, start: i64, end: i64) -> GatewayResult<HashMap<String, i64>> {
-        // 原始表按行计数；聚合表按 sample_count 还原成原始样本数，
-        // 两者相加才是「窗口内实际落库的样本量」。
+        // 原始表按行计数；聚合表按 sample_count 还原成原始样本数。
+        //
+        // 两段必须按 24h 聚合水位切分（与 `query_history_ex` 同口径）：超过 24h 的
+        // 原始行会被压成分钟桶写进 `data_queue_aggregated`，但**原始行本身不会被
+        // 聚合删除**（只由 retention 按保留天数清理），同一批样本因此同时存在于两张
+        // 表。旧实现在整个窗口上把两者相加，`period=week/month` 时 24h 之前的样本被
+        // 重复计一遍，落库量虚增约 2 倍。
+        //
+        // 切分点用真实当前时间（而非 end）：聚合只把 `timestamp < now - 24h` 的行压桶，
+        // 故新段（原始表）取 `timestamp >= now - 24h`，旧段（聚合表）取
+        // `window_start < now - 24h`，两段在样本层面不重叠。
+        let horizon = DataPoint::now() - AGG_HORIZON_MS;
+        let recent_start = start.max(horizon);
+        let older_end = end.min(horizon);
         const SQL: &str = "SELECT point_id, SUM(n) FROM (\
              SELECT point_id, COUNT(*) AS n FROM data_queue \
-               WHERE timestamp BETWEEN ?1 AND ?2 GROUP BY point_id \
+               WHERE timestamp >= ?3 AND timestamp BETWEEN ?1 AND ?2 GROUP BY point_id \
              UNION ALL \
              SELECT point_id, SUM(sample_count) AS n FROM data_queue_aggregated \
-               WHERE window_start BETWEEN ?1 AND ?2 GROUP BY point_id\
+               WHERE window_start >= ?1 AND window_start < ?4 GROUP BY point_id\
            ) GROUP BY point_id";
         let run = |conn: &Connection| -> rusqlite::Result<HashMap<String, i64>> {
             let mut stmt = conn.prepare(SQL)?;
-            let rows = stmt.query_map([start, end], |r| {
+            let rows = stmt.query_map([start, end, recent_start, older_end], |r| {
                 Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)?))
             })?;
             let mut out = HashMap::new();

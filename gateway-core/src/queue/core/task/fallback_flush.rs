@@ -13,7 +13,7 @@ use crate::engine::model::DataPoint;
 use crate::queue::storage::QueueStorage;
 
 use super::disk_full::{
-    is_disk_full_error, reclaim_fallback_points, sync_degraded, unix_now_secs,
+    is_disk_full_error, mono_secs, reclaim_fallback_points, sync_degraded,
     DISK_FULL_BACKOFF_SECS,
 };
 
@@ -91,7 +91,7 @@ pub(super) async fn flush_fallback_if_needed(
                 // DD-18: 冲刷探测仍失败 → 重新退避，避免每批都撞注定失败的写。
                 disk_full.store(true, Ordering::Relaxed);
                 disk_full_retry_at
-                    .store(unix_now_secs() + DISK_FULL_BACKOFF_SECS, Ordering::Relaxed);
+                    .store(mono_secs() + DISK_FULL_BACKOFF_SECS, Ordering::Relaxed);
                 tracing::warn!(
                     "fallback flush: disk full, retry in {}s: {}",
                     DISK_FULL_BACKOFF_SECS,

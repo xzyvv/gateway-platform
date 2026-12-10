@@ -96,7 +96,7 @@ impl OutboxStore {
     ///
     /// `grace_ms` 指定「自上次尝试以来多少毫秒内**不删**」——broker 收到但 PubAck
     /// 仍可能在途的消息得以保留。`None` = 旧行为（无宽限，立即删最旧）。生产路径
-    /// 推荐传 `Some(60_000)`（1 分钟）以匹配 ack_timeout_secs=10s 的 6 倍余量。
+    /// 由调用方按 `ack_timeout_secs` 的 6 倍余量传入（默认 10s → 60_000）。
     ///
     /// 宽限期内若仍超限（graced 行占用了大部分容量），本函数在 commit 后 warn
     /// 一行 `still_over_limit` 提示运维——不会无限重试或死循环。
@@ -166,12 +166,16 @@ impl OutboxStore {
         let cutoff_ms: Option<i64> = grace_ms.map(|g| now_ms().saturating_sub(g as i64));
         let n = if let Some(cutoff) = cutoff_ms {
             tx.execute(
+                // 括号必须把「已尝试」与「未尝试」两条判定各自包住：写成
+                // `A AND B OR C` 时优先级等价于 `(A AND B) OR C`，任何
+                // `created_at < cutoff` 的行（哪怕刚刚 record_attempt 过、PubAck
+                // 仍在途）都会满足 C 被删掉，宽限窗口形同虚设。
                 "DELETE FROM mqtt_outbox WHERE id IN (
                     SELECT id FROM mqtt_outbox
                     WHERE status = 0 AND protocol = ?1
                       AND id > ?4
-                      AND (last_attempt_at IS NOT NULL AND last_attempt_at < ?2
-                           OR created_at < ?2)
+                      AND ((last_attempt_at IS NOT NULL AND last_attempt_at < ?2)
+                           OR (last_attempt_at IS NULL AND created_at < ?2))
                     ORDER BY id ASC LIMIT ?3
                 )",
                 params![protocol, cutoff, to_delete, cursor],
