@@ -8,6 +8,7 @@ use axum::{extract::State, Json};
 use serde::{Deserialize, Serialize};
 
 use super::find_replace::reload_points;
+use crate::web::error_codes as codes;
 use crate::web::types::{ApiError, ApiResponse, AppState};
 
 #[derive(Serialize, ts_rs::TS)]
@@ -54,13 +55,37 @@ pub(crate) async fn offset_apply(
     let _guard = state.config.config_reload_lock.lock().await;
     let old = state.config.load_full();
     let mut new_cfg = old.as_ref().clone();
+    // 先整批校验：越界一律拒绝，不做限幅。限幅会把多个点位悄悄压到 0 / 65535
+    // （撞同一寄存器地址、采集错乱）且接口仍报成功，与 WRITE_OUT_OF_RANGE
+    // 「限幅会悄悄改写用户意图，直接拒绝」的既定原则相反。
+    for p in &new_cfg.points {
+        if !req.ids.contains(&p.id) {
+            continue;
+        }
+        // 用 i128 运算：offset 来自用户输入，i64 下 `cur + offset` 可能溢出
+        // （debug 构建直接 panic），必须先扩位再判界。
+        let cur = p.address_num.unwrap_or(0) as i128;
+        let next = cur + req.offset as i128;
+        if next < 0 || next > u16::MAX as i128 {
+            return Err(ApiError::with_code(
+                codes::WRITE_OUT_OF_RANGE,
+                format!(
+                    "点位 {} 地址偏移后越界：{} {:+} = {}（允许 0–{}）",
+                    p.id,
+                    cur,
+                    req.offset,
+                    next,
+                    u16::MAX
+                ),
+            ));
+        }
+    }
     let mut count = 0usize;
     for p in &mut new_cfg.points {
         if !req.ids.contains(&p.id) {
             continue;
         }
-        let cur = p.address_num.unwrap_or(0) as i64;
-        let next = (cur + req.offset).max(0).min(u16::MAX as i64) as u16;
+        let next = (p.address_num.unwrap_or(0) as i128 + req.offset as i128) as u16;
         if p.address_num != Some(next) {
             p.address_num = Some(next);
             count += 1;

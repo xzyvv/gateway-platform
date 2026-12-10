@@ -656,17 +656,28 @@ mod points_export_integration {
         assert_eq!(ids, vec!["p1", "p2"], "导出的点位应与写入的一致");
     }
 
-    /// 导出是只读端点：mock 夹具开了 allow_anon_read，匿名请求也应放行
+    /// 导出属敏感读：完整点位表与强制鉴权的 `/api/config` 属同源数据，
+    /// 因此 mock 夹具开了 allow_anon_read 时匿名请求也必须被拦下；持 token 才放行。
     #[tokio::test]
-    async fn export_is_read_only_and_anon_readable() {
+    async fn export_requires_auth_even_in_anon_read_mode() {
         let app = build_router(mock_app_state());
         let req = Request::builder()
             .method("GET")
             .uri("/api/point-tools/export")
             .body(Body::empty())
             .expect("构建请求");
-        let res = app.oneshot(req).await.unwrap();
-        assert_eq!(res.status(), StatusCode::OK, "只读导出不该被写权限拦下");
+        let res = app.clone().oneshot(req).await.unwrap();
+        assert_eq!(
+            res.status(),
+            StatusCode::UNAUTHORIZED,
+            "完整点位表属敏感读，匿名只读模式下也必须鉴权"
+        );
+
+        let res = app
+            .oneshot(authed("GET", "/api/point-tools/export", None))
+            .await
+            .unwrap();
+        assert_eq!(res.status(), StatusCode::OK, "持 token 的只读导出必须放行");
     }
 }
 

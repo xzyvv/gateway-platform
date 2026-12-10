@@ -2,7 +2,7 @@
 //!
 //! 覆盖 `docs/api-surface.md` 中此前无测试的 5 个写端点：
 //! - PUT  /api/points/:id              编辑点位（字段校验 + 归属设备继承）
-//! - POST /api/point-tools/offset/apply     批量地址偏移（只影响选中点位、下界钳制）
+//! - POST /api/point-tools/offset/apply     批量地址偏移（只影响选中点位、越界拒绝）
 //! - POST /api/point-tools/clone/apply      跨设备克隆点位（重命名 + 跳过已存在）
 //! - POST /api/buses/:name/pause       暂停总线采集
 //! - POST /api/buses/:name/resume      恢复总线采集
@@ -189,7 +189,7 @@ async fn update_point_validates_fields_and_owner_device() {
 }
 
 #[tokio::test]
-async fn point_offset_apply_touches_only_selected_and_clamps_at_zero() {
+async fn point_offset_apply_touches_only_selected_and_rejects_out_of_range() {
     let (state, app) = state_with_points().await;
     // 第二个点位：address_num=5
     let body = call(
@@ -216,7 +216,9 @@ async fn point_offset_apply_touches_only_selected_and_clamps_at_zero() {
     assert_eq!(p1.address_num, Some(11));
     assert_eq!(p2.address_num, Some(5), "未选中的点位不得被改动");
 
-    // 负偏移越界 → 钳到 0，而不是回绕成 65535
+    // 负偏移越界 → 整批拒绝（4011），不做限幅：限幅会把点位悄悄压到 0
+    // （多点位撞同一寄存器地址、采集错乱）且接口仍报成功，与 WRITE_OUT_OF_RANGE
+    // 「限幅会悄悄改写用户意图，直接拒绝」的既定原则相反。
     let body = call(
         &app,
         "POST",
@@ -224,8 +226,7 @@ async fn point_offset_apply_touches_only_selected_and_clamps_at_zero() {
         Some(json!({ "ids": ["p1"], "offset": -20 })),
     )
     .await;
-    assert_eq!(body["code"], 0);
-    assert_eq!(body["data"]["updated"], 1);
+    assert_eq!(body["code"], 4011, "越界偏移必须拒绝: {body}");
     let cfg = current_config(&state);
     assert_eq!(
         cfg.points
@@ -233,7 +234,8 @@ async fn point_offset_apply_touches_only_selected_and_clamps_at_zero() {
             .find(|p| p.id == "p1")
             .unwrap()
             .address_num,
-        Some(0)
+        Some(11),
+        "被拒绝的批次不得写盘"
     );
 }
 

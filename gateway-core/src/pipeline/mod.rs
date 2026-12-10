@@ -29,7 +29,6 @@ use tracing::Instrument;
 
 use crate::config::PointConfig;
 use crate::engine::model::DataPoint;
-use crate::engine::model::Quality;
 use crate::north::NorthSender;
 use crate::queue::DataQueue;
 
@@ -374,11 +373,10 @@ impl ProcessingPipeline {
         //    flushed 批（聚合窗口刷新产物）走 process_flushed：聚合值已是最终结果，
         //    不能再经聚合节点入窗缓冲（否则当轮丢失 + 每秒重复上报）。
         for (point, dp) in &batch.items {
-            // 失败数据直接上传（让平台感知设备状态）
-            if dp.quality != Quality::Good {
-                to_upload.push(dp.clone());
-                continue;
-            }
+            // 非 Good 样本由 edge.process 内部直通（Bad 直传，让平台感知设备状态）
+            // 并记账质量边沿：若在此提前 continue，last_quality 只会写入 Good，
+            // Bad→Good 的恢复边沿永远识别不到，恢复后的同值样本会被死区/变化上传
+            // 吞掉，云端一直停在 Bad 状态。
             let filtered = if batch.flushed {
                 self.edge.process_flushed(point, dp.clone())
             } else {

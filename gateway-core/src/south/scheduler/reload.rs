@@ -194,7 +194,6 @@ impl Scheduler {
         } = plan;
 
         if skip {
-            self.metrics.inc_config_reload();
             *self.points.lock() = new_points;
             return;
         }
@@ -288,7 +287,9 @@ impl Scheduler {
         self.pipeline.prune_state(&new_ids);
 
         // 6. 重建变更组
-        self.metrics.inc_config_reload();
+        // 注：`config_reload_total` 的唯一写入点保留在 `config_apply.rs`（与
+        // succeeded / rejected 配套）。此处再 +1 会让一次成功保存计 2 次，
+        // 看板「热更次数」虚增一倍、成功率恒低于 100%。
         tracing::info!(
             "commit_points_reload: rebuilding {} groups, stopped {} groups ({} ms into reload)",
             to_rebuild.len(),

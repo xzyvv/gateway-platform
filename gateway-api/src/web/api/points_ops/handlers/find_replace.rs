@@ -83,6 +83,12 @@ pub(crate) async fn find_replace_apply(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ReplaceRequest>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, ApiError> {
+    // `from` 为空时 `str::replace` 会在每个字符间插入 `to`，把点位名/地址/单位
+    // 整体写坏并落盘、返回 `updated: N` 成功；与 search 的 keyword 判空保持一致，
+    // apply 必须先拒绝。
+    if req.from.is_empty() {
+        return Err(ApiError::bad_request("from 不能为空"));
+    }
     let _guard = state.config.config_reload_lock.lock().await;
     let old = state.config.load_full();
     let mut new_cfg = old.as_ref().clone();

@@ -289,7 +289,7 @@ impl WebhookClient {
             }
         }
 
-        // r49/r59-WH1：游标只前移到实际处理过的最大 id（退避 continue 的行不计入）；
+        // r49/r59-WH1：游标只前移到**连续**处理过的最大 id（遇退避 continue 的行即停）；
         // 全部退避时 next_processed_max_id 返回 0，此时**不前进**游标以保留重试机会，
         // 避免"首页 50 条卡退避、后续 51+ 饥饿"及退避行被 id>游标 永久跳过。
         let processed_max_id = next_processed_max_id(&msgs, &processed);
@@ -436,23 +436,29 @@ impl WebhookClient {
 }
 
 // 注：r49 的 next_flush_after_id 已由 r59 的 next_processed_max_id 取代，定义与专属测试移入下方测试模块（r69）。
-/// r59-WH1：在「每行是否被本轮处理」的标志序列中取最大 id。
+/// r59-WH1 / r60-WH1：取「从窗口首行起**连续** `processed[i] == true`」的最大 id。
 ///
-/// `flush_pending` 内联循环对每条消息按退避闸门 / 实际 send_once 判定
-/// `processed[i]`，本函数返回 `processed[i] == true` 的最大 outbox_id。
-/// 若全 false（全部退避跳过）则返回 0，由调用方决定是否前移游标（r59 选择**不前进**）。
+/// `flush_pending` 内联循环对每条消息按退避闸门 / 实际 send_once 判定 `processed[i]`。
+/// 原实现取「所有 true 行的最大 id」，退避行**之后**的已处理行会把游标推过退避行：
+/// 下一轮 `replay_pending_batch` 的 `WHERE id > cursor` 永远查不到这些退避行，
+/// 它们既不计入 attempts 也不进死信，只有窗口排空或重启才重试。
+/// 因此这里遇到第一个 false 即停，保证游标不越过任何未处理行。
+/// 若首行即 false（全部退避）则返回 0，由调用方决定是否前移游标（选择**不前进**）。
 ///
 /// `msgs` 与 `processed` 长度必须一致，且 `msgs` 按 id ASC 排序
-/// （与 `replay_pending_batch` SQL `ORDER BY id` 一致），否则「最大 id」语义不严谨。
+/// （与 `replay_pending_batch` SQL `ORDER BY id` 一致），否则「连续前缀」语义不成立。
 pub(crate) fn next_processed_max_id(msgs: &[(i64, OutgoingMsg)], processed: &[bool]) -> i64 {
     debug_assert_eq!(
         msgs.len(),
         processed.len(),
         "r59: msgs/processed 长度不一致"
     );
-    msgs.iter()
-        .zip(processed.iter())
-        .filter_map(|((id, _), &p)| if p { Some(*id) } else { None })
-        .max()
-        .unwrap_or(0)
+    let mut max_id = 0;
+    for ((id, _), &p) in msgs.iter().zip(processed.iter()) {
+        if !p {
+            break;
+        }
+        max_id = *id;
+    }
+    max_id
 }

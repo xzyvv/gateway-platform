@@ -161,6 +161,34 @@ fn r59_next_processed_max_id_empty_returns_zero() {
     assert_eq!(next_processed_max_id(&msgs, &processed), 0);
 }
 
+/// r60-WH1：退避行**之后**的已处理行不得把游标推过退避行。
+/// 窗口 [10, 50, 100, 150, 200]，仅 50 处于退避期：游标只能停在 10。
+/// 原实现取「所有 true 行的最大 id」= 200，下一轮 `id > 200` 永远查不到 50，
+/// 采集持续产出时该行永不重试（不计入 attempts、不进死信）。
+#[test]
+fn r60_next_processed_max_id_stops_at_first_skipped_row() {
+    let mk = |id: i64| {
+        (
+            id,
+            OutgoingMsg {
+                data_id: id,
+                data_ids: vec![],
+                topic: "http://t/".into(),
+                payload: vec![0],
+                qos: 1,
+                protocol: "http".into(),
+            },
+        )
+    };
+    let msgs = vec![mk(10), mk(50), mk(100), mk(150), mk(200)];
+    let processed = vec![true, false, true, true, true];
+    assert_eq!(
+        next_processed_max_id(&msgs, &processed),
+        10,
+        "r60: 游标必须停在首个未处理行之前，不能被其后的已处理行推过",
+    );
+}
+
 // ===== r61-SD1 回归：webhook 的 shutdown signal 修复 =====
 //
 // 旧实现 webhook.run 是无尽的 `loop { interval.tick().await; ...
