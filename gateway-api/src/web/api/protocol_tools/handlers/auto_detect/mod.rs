@@ -25,7 +25,7 @@ mod judge;
 mod tests;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
 
 use crate::web::services::protocol_capabilities_of as protocol_capabilities;
@@ -167,7 +167,15 @@ pub(crate) async fn start_auto_detect(
     }
 
     // ── 建结果条目 + spawn 后台任务
-    let id = format!("detect_{}", now_ms());
+    // P1-16：毫秒时间戳 + 进程内自增序号，避免同毫秒并发探测撞 id 覆盖条目。
+    let id = {
+        static DETECT_ID_SEQ: AtomicU64 = AtomicU64::new(1);
+        format!(
+            "detect_{}_{}",
+            now_ms(),
+            DETECT_ID_SEQ.fetch_add(1, Ordering::Relaxed)
+        )
+    };
     let result = AutoDetectResult {
         id: id.clone(),
         device_id: body.device_id.clone(),

@@ -20,8 +20,8 @@ use crate::web::api::protocol_tools::{
     accepts_sse, acquire_bus, audit_send, error_response, sse_response, DebugLease, IntoSseEvent,
 };
 use crate::web::debug_bus::{
-    clamp_scan_interval_ms, clamp_scan_timeout_ms, verify_modbus_rtu, BusErrorKind, FrameCheck,
-    MAX_SCAN_DURATION,
+    clamp_scan_interval_ms, clamp_scan_timeout_ms, sleep_with_cancel, verify_modbus_rtu,
+    BusErrorKind, FrameCheck, MAX_SCAN_DURATION,
 };
 use crate::web::services::modbus_read_request_frame as build_read_request;
 use crate::web::services::protocol_capabilities_of as protocol_capabilities;
@@ -298,7 +298,7 @@ pub(crate) fn spawn_scan(
             }
             // 探测间隔：保护 RTU 半双工总线（首个地址前无需等待）
             if idx > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(interval_ms)).await;
+                sleep_with_cancel(interval_ms, || tx.is_closed()).await;
             }
             // 客户端已断开：不再探测新地址（契约 §6.3「下一个地址开始前停止」）
             if tx.is_closed() {

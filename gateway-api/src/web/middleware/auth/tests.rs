@@ -212,6 +212,19 @@ fn sensitive_read_device_health_paths() {
     assert!(!is_sensitive_read_path("/api/devices/healthx"));
 }
 
+/// P0-10：上行模板/测试历史与协议诊断（有总线副作用）匿名读模式下也必须鉴权。
+#[test]
+fn sensitive_read_covers_uplink_and_protocol_diag() {
+    assert!(is_sensitive_read_path("/api/uplink/config"));
+    assert!(is_sensitive_read_path("/api/uplink/test/history"));
+    assert!(is_sensitive_read_path("/api/protocols/s7/diag"));
+    assert!(is_sensitive_read_path("/api/protocols/modbus-rtu/diag"));
+    // 相邻路径不得误伤
+    assert!(!is_sensitive_read_path("/api/uplink/vars"));
+    assert!(!is_sensitive_read_path("/api/protocols"));
+    assert!(!is_sensitive_read_path("/api/protocols/s7/diagx"));
+}
+
 #[test]
 fn non_sensitive_read_paths_stay_anonymous() {
     assert!(!is_sensitive_read_path("/api/status"));

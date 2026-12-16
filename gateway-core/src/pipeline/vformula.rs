@@ -226,8 +226,14 @@ impl CompiledFormula {
                 v
             )));
         }
-        // 与前端一致：结果归一到 6 位小数，消除浮点尾差
-        Ok(js_round(v * 1e6) / 1e6)
+        // 与前端一致：结果归一到 6 位小数，消除浮点尾差。
+        // P1-12：v 有限但接近 f64 上限时 v * 1e6 会溢出成 inf，舍入后必须再查有限性，
+        // 否则会把 Good + inf 写入虚拟点 / JSON / SQLite。
+        let rounded = js_round(v * 1e6) / 1e6;
+        if !rounded.is_finite() {
+            return Err(FormulaError::Eval(format!("计算结果舍入后溢出: {}", v)));
+        }
+        Ok(rounded)
     }
 }
 
@@ -579,10 +585,28 @@ fn js_round(x: f64) -> f64 {
     (x + 0.5).floor()
 }
 
-/// 按小数位舍入（半值朝 +∞，与前端一致）
+/// 按小数位舍入（半值朝 +∞，与前端一致）。
+///
+/// P1-12：乘法溢出（如 v≈f64::MAX 且 decimals>0）时不再返回 inf/NaN，
+/// 原值有限则保留原值（避免产生非有限输出）；非有限输入原样返回由调用方判定。
 pub fn round_to_decimals(v: f64, decimals: u8) -> f64 {
+    if !v.is_finite() {
+        return v;
+    }
     let factor = 10f64.powi(decimals as i32);
-    js_round(v * factor) / factor
+    if !factor.is_finite() || factor == 0.0 {
+        return v;
+    }
+    let scaled = v * factor;
+    if !scaled.is_finite() {
+        return v;
+    }
+    let rounded = js_round(scaled) / factor;
+    if rounded.is_finite() {
+        rounded
+    } else {
+        v
+    }
 }
 
 #[cfg(test)]

@@ -202,9 +202,9 @@ fn p14_timeout_removal_then_late_puback_does_not_steal_next_slot() {
         tx: tx_b,
     });
 
-    // 槽位 1 超时：按 ack_id 移除并 orphan++（publish 可能已到达 broker）
-    assert!(remove_slot_by_ack_id(&q, 1));
-    orphans.fetch_add(1, Ordering::Relaxed);
+    // 槽位 1 超时：同一队列锁内按 ack_id 移除并 orphan++（P1-14 原子化）
+    assert!(remove_slot_and_count_orphan(&q, &orphans, 1));
+    assert_eq!(orphans.load(Ordering::Relaxed), 1);
 
     // 迟到的 PubAck（属于槽位 1）到达：被孤儿计数消化，不偷槽位 2
     assert!(reconcile_puback(&q, &orphans).is_none());

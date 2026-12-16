@@ -3,7 +3,7 @@
 //! 内容协商 / 响应组装 / 心跳已收敛到 `protocol_tools::sse`（p0-2 起与从站扫描共用）
 
 use crate::web::api::protocol_tools::{DebugLease, IntoSseEvent};
-use crate::web::debug_bus::{parse_hex, to_hex, BusErrorKind};
+use crate::web::debug_bus::{parse_hex, sleep_with_cancel, to_hex, BusErrorKind};
 use axum::response::sse::Event;
 use futures::channel::mpsc;
 use futures::SinkExt;
@@ -157,7 +157,7 @@ pub(super) fn spawn_replay(
             }
             // 帧间静默：保护 RTU 半双工总线（首个帧前无需等待）
             if idx > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(interval_ms)).await;
+                sleep_with_cancel(interval_ms, || tx.is_closed()).await;
             }
             // 客户端已断开：不再下发新帧（契约 §4「下一帧开始前停止」）
             if tx.is_closed() {

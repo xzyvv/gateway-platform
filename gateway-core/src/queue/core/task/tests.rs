@@ -79,6 +79,8 @@ struct FaultInjectingStorage {
     fail_release: Arc<std::sync::atomic::AtomicBool>,
     /// DD-18：注入磁盘满写入失败，并统计实际写库次数。
     fail_enqueue: Arc<std::sync::atomic::AtomicBool>,
+    /// P0-6：注入快照折叠失败。
+    fail_collapse: Arc<std::sync::atomic::AtomicBool>,
     enqueue_calls: Arc<AtomicUsize>,
 }
 
@@ -89,6 +91,7 @@ impl FaultInjectingStorage {
             fail_dequeue: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             fail_release: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             fail_enqueue: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            fail_collapse: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             enqueue_calls: Arc::new(AtomicUsize::new(0)),
         }
     }
@@ -140,12 +143,41 @@ impl QueueStorage for FaultInjectingStorage {
     fn maintenance(&self) -> GatewayResult<()> {
         self.inner.maintenance()
     }
+    fn collapse_snapshot(&self) -> GatewayResult<crate::queue::storage::SnapshotCollapse> {
+        if self.fail_collapse.load(Ordering::SeqCst) {
+            return Err(GatewayError::Queue(
+                "test: snapshot collapse DB failure".into(),
+            ));
+        }
+        self.inner.collapse_snapshot()
+    }
     fn needs_maintenance(&self) -> bool {
         false
     }
     fn name(&self) -> &str {
         "fault-injecting"
     }
+}
+
+/// P0-6：快照折叠 DB 失败必须上抛 Err，而不是伪装成 unrestricted 成功。
+#[tokio::test]
+async fn snapshot_collapse_db_error_is_propagated_not_masked() {
+    let raw = Arc::new(FaultInjectingStorage::new());
+    raw.fail_collapse.store(true, Ordering::SeqCst);
+    let storage: Arc<dyn QueueStorage> = raw;
+    let queue = crate::queue::DataQueue::with_storage(storage).unwrap();
+    let metrics = Arc::new(Metrics::new());
+    queue.set_metrics(metrics.clone());
+
+    let res = queue.collapse_snapshot().await;
+    if let Ok(c) = res {
+        panic!("折叠失败不得返回 Ok，实际 cutoff={}", c.cutoff);
+    }
+    assert_eq!(
+        metrics.queue_persist.persist_failed.load(Ordering::Relaxed),
+        1,
+        "折叠失败应计入 persist_failed"
+    );
 }
 
 /// #104 (fix): DB 错误必须上抛为 Err，且递增失败指标——不能再被吞成空批，

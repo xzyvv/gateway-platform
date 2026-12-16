@@ -18,8 +18,8 @@ use crate::engine::model::DataPoint;
 use crate::queue::QueuedItem;
 
 use super::{
-    next_ack_id, remove_slot_by_ack_id, MqttClient, OutboxCmd, OutgoingMsg, PendingAckSlot,
-    CIRCUIT_COOLDOWN_SECS,
+    next_ack_id, remove_slot_and_count_orphan, remove_slot_by_ack_id, MqttClient, OutboxCmd,
+    OutgoingMsg, PendingAckSlot, CIRCUIT_COOLDOWN_SECS,
 };
 
 /// 自适应单批条数下限。
@@ -77,6 +77,13 @@ impl MqttClient {
             }
         };
         if !self.config.enabled {
+            return BatchOutcome::Failed;
+        }
+        // P0-5：断网期间直接跳过，不能 dequeue/写 outbox 后调用 client.publish。
+        // rumqttc 在未连接时仍会把请求缓存在通道里；这些旧请求在重连后先于新流量
+        // 发出，而对应槽位已被 ConnAck 清空，会把 PubAck 错位到新批次（幽灵发布 + 假确认）。
+        if !self.is_connected() {
+            tracing::debug!("mqtt publish skipped: not connected");
             return BatchOutcome::Failed;
         }
 
@@ -291,12 +298,9 @@ impl MqttClient {
                     Ok(Err(_)) => {
                         tracing::warn!("mqtt ack channel closed, releasing in_flight for retry");
                         self.metrics.inc_mqtt_publish(false);
-                        // P1-4：按 ack_id 移除自有槽位（非盲 pop_front）；消息
-                        // 可能已发出，orphan++ 对账迟到的 PubAck。
-                        if remove_slot_by_ack_id(&self.pending_ack, ack_id) {
-                            self.orphan_acks
-                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        }
+                        // P1-4/P1-14：按 ack_id 原子移除自有槽位并 orphan++（同一队列锁内），
+                        // 对账迟到的 PubAck，避免与事件循环 pop_front 竞态。
+                        remove_slot_and_count_orphan(&self.pending_ack, &self.orphan_acks, ack_id);
                         self.queue.release(ids).await;
                         // #9: 统一清理 outbox——避免重连后 replay 与 queue 重新 dequeue 重复上报
                         self.cleanup_outbox_on_failure(data_id).await;
@@ -306,13 +310,8 @@ impl MqttClient {
                     Err(_) => {
                         tracing::warn!("mqtt PubAck timeout, releasing in_flight for retry");
                         self.metrics.inc_mqtt_publish(false);
-                        // P1-4：同上——按 ack_id 移除自有槽位并 orphan++
-                        // （publish 可能已到达 broker，PubAck 迟到，由事件循环
-                        // reconcile_puback 对账消化，不偷 FIFO 头部）。
-                        if remove_slot_by_ack_id(&self.pending_ack, ack_id) {
-                            self.orphan_acks
-                                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        }
+                        // P1-4/P1-14：同上——同一队列锁内原子移除槽位并 orphan++。
+                        remove_slot_and_count_orphan(&self.pending_ack, &self.orphan_acks, ack_id);
                         self.queue.release(ids).await;
                         // #9: 同上，超时也要清理 outbox
                         self.cleanup_outbox_on_failure(data_id).await;

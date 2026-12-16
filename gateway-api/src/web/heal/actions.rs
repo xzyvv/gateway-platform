@@ -117,7 +117,15 @@ pub(crate) async fn reload_services(
         .config_loader
         .reload()
         .map_err(|e| ApiError::internal(format!("reload failed: {}", e)))?;
-    let _ = crate::web::config_apply::persist_then_apply(state, &old, &new).await?;
+    let (outcome, _effective) =
+        crate::web::config_apply::persist_then_apply(state, &old, &new).await?;
+    // P1-17：磁盘配置与内存一致时 prepare_reload 返回空计划（无组件被重启），
+    // 旧实现照样写审计并返回成功，自愈/运维会误以为服务已重启恢复。
+    if outcome.notes.is_empty() {
+        return Err(ApiError::conflict(
+            "配置与当前运行态一致，未检测到需要重启的组件（未执行重启）",
+        ));
+    }
     state
         .platform
         .audit

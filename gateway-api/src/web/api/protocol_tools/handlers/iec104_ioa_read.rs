@@ -37,10 +37,12 @@ use serde::{Deserialize, Serialize};
 
 use gateway_core::engine::model::{AddressReadEntry, AddressReadResult};
 
-use crate::web::api::protocol_tools::{audit_send, error_response};
+use crate::web::api::protocol_tools::{audit_send, error_response, try_lock_bus_debug};
 use crate::web::debug_bus::BusErrorKind;
 use crate::web::error::ApiError;
-use crate::web::services::{iec104_read_standalone, iec104_read_via_collector, Iec104ReadSource};
+use crate::web::services::{
+    iec104_read_standalone, iec104_read_via_collector, AddressReadFailure, Iec104ReadSource,
+};
 use crate::web::types::{ApiResponse, AppState};
 
 /// IEC 104 信息体地址（IOA）合法上限：IOA 恒 3 字节
@@ -183,6 +185,13 @@ pub(crate) async fn read_iec104_ioas(
     };
 
     // ── 取数：复用采集器优先，自建连接兜底 ──
+    // P1-18：纳入进程级总线调试互斥（与 replay/editor/scan 共用同一把锁），
+    // 避免暂停总线上的直读与其它调试会话并发争用链路 / 自建多条 TCP 连接。
+    let _debug_guard = match try_lock_bus_debug(&bus_name) {
+        Ok(g) => g,
+        Err(e) => return Ok(error_response(e.kind, e.detail)),
+    };
+    let window_ms = timeout_ms.unwrap_or(bus.timeout_ms);
     let collectors = state.south.scheduler.collectors();
     let (source, result) = match collectors.get(&bus_name).cloned() {
         Some(collector) => {
@@ -196,14 +205,24 @@ pub(crate) async fn read_iec104_ioas(
                     ),
                 ));
             }
-            (
-                Iec104ReadSource::Collector,
-                iec104_read_via_collector(&collector, &body.ioas).await,
+            // P1-18：collector 分支同样遵守调用方 timeout_ms（旧实现忽略该参数）。
+            let res = match tokio::time::timeout(
+                std::time::Duration::from_millis(window_ms),
+                iec104_read_via_collector(&collector, &body.ioas),
             )
+            .await
+            {
+                Ok(r) => r,
+                Err(_) => Err(AddressReadFailure {
+                    kind: BusErrorKind::Timeout,
+                    detail: format!("总召唤超时（{} ms）", window_ms),
+                }),
+            };
+            (Iec104ReadSource::Collector, res)
         }
         None => (
             Iec104ReadSource::Standalone,
-            iec104_read_standalone(&bus, &body.ioas, timeout_ms).await,
+            iec104_read_standalone(&bus, &body.ioas, Some(window_ms)).await,
         ),
     };
 

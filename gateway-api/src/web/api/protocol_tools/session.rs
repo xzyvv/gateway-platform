@@ -110,6 +110,17 @@ pub struct DebugError {
     pub detail: String,
 }
 
+/// 仅申请某条总线的调试互斥锁（不解析配置/不取 DebugBusTrait 句柄）。
+///
+/// 供 IEC104 按 IOA 直读复用已有 collector 时也纳入同一把总线调试锁，避免与
+/// replay/editor/scan 等独占会话并发争用同一链路。
+pub(crate) fn try_lock_bus_debug(bus_name: &str) -> Result<OwnedMutexGuard<()>, LeaseError> {
+    lock_for(bus_name).try_lock_owned().map_err(|_| LeaseError {
+        kind: BusErrorKind::BusBusy,
+        detail: format!("总线 {} 已被另一调试会话占用，请等待其结束后重试", bus_name),
+    })
+}
+
 /// 申请某条总线的独占调试权。
 ///
 /// 判定顺序有意为之：**先看配置存在性 → 再看采集占用 → 最后抢调试锁**。

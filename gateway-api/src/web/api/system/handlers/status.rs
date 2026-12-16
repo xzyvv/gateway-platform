@@ -87,6 +87,20 @@ fn mem_usage_pct() -> f32 {
     host::mem_usage_pct_now().unwrap_or(0.0) as f32
 }
 
+/// P0-7：点位运行态行 → 设备聚合键。
+///
+/// 模板展开点位带 `device_id`；旧式纯 `cfg.points` 配置的 `device_id` 为空，
+/// 退化为「一点位 = 一设备」(`point:{point_id}`)。`/api/status` 与
+/// `/api/health/report` 必须共用本函数，否则后者会把纯点位配置统计成 0 设备，
+/// 导致 `BUS_ALL_OFFLINE` 等掉线告警永不触发。
+pub(super) fn device_key(row: &DeviceStatus) -> String {
+    if row.device_id.is_empty() {
+        format!("point:{}", row.point_id)
+    } else {
+        row.device_id.clone()
+    }
+}
+
 /// 从点位运行态行汇总「设备总数 / 在线设备数」。
 ///
 /// `device_status()` 每行是**一个点位**的运行态（模板展开点位也在此列），
@@ -98,11 +112,7 @@ fn summarize_devices(rows: &[DeviceStatus]) -> (usize, usize) {
     let mut all: HashSet<String> = HashSet::new();
     let mut online: HashSet<String> = HashSet::new();
     for row in rows {
-        let key = if row.device_id.is_empty() {
-            format!("point:{}", row.point_id)
-        } else {
-            row.device_id.clone()
-        };
+        let key = device_key(row);
         all.insert(key.clone());
         if row.consecutive_failures == 0 {
             online.insert(key);

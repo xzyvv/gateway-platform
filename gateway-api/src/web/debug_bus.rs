@@ -279,7 +279,25 @@ pub fn clamp_timeout_ms(v: Option<u64>) -> u64 {
 
 /// 把调用方传入的回放间隔截断到 `[MIN_INTERVAL_MS, MAX_TIMEOUT_MS]`；缺省用默认值
 pub fn clamp_interval_ms(v: Option<u64>) -> u64 {
-    v.unwrap_or(DEFAULT_INTERVAL_MS).max(MIN_INTERVAL_MS)
+    v.unwrap_or(DEFAULT_INTERVAL_MS)
+        .clamp(MIN_INTERVAL_MS, MAX_TIMEOUT_MS)
+}
+
+/// 可取消的间隔等待：每 50ms 检查一次取消条件，避免配置了长间隔（现已钳制上限）
+/// 或客户端断开/被 stop 后仍必须睡满整个区间、任务退不出且占着总线租约。
+pub async fn sleep_with_cancel(ms: u64, mut cancelled: impl FnMut() -> bool) {
+    let deadline = tokio::time::Instant::now() + Duration::from_millis(ms);
+    loop {
+        if cancelled() {
+            return;
+        }
+        let now = tokio::time::Instant::now();
+        if now >= deadline {
+            return;
+        }
+        let step = (deadline - now).min(Duration::from_millis(50));
+        tokio::time::sleep(step).await;
+    }
 }
 
 /// 从站扫描单地址探测超时：缺省 [`DEFAULT_SCAN_TIMEOUT_MS`]，截断到 `[1, MAX_TIMEOUT_MS]`
@@ -288,9 +306,10 @@ pub fn clamp_scan_timeout_ms(v: Option<u64>) -> u64 {
         .clamp(1, MAX_TIMEOUT_MS)
 }
 
-/// 从站扫描相邻探测间隔：缺省 [`DEFAULT_SCAN_INTERVAL_MS`]，不低于 [`MIN_INTERVAL_MS`]
+/// 从站扫描相邻探测间隔：缺省 [`DEFAULT_SCAN_INTERVAL_MS`]，截断到 `[MIN_INTERVAL_MS, MAX_TIMEOUT_MS]`
 pub fn clamp_scan_interval_ms(v: Option<u64>) -> u64 {
-    v.unwrap_or(DEFAULT_SCAN_INTERVAL_MS).max(MIN_INTERVAL_MS)
+    v.unwrap_or(DEFAULT_SCAN_INTERVAL_MS)
+        .clamp(MIN_INTERVAL_MS, MAX_TIMEOUT_MS)
 }
 
 #[cfg(test)]
@@ -336,6 +355,7 @@ mod tests {
     fn clamp_interval_不低于下限() {
         assert_eq!(clamp_interval_ms(None), DEFAULT_INTERVAL_MS);
         assert_eq!(clamp_interval_ms(Some(0)), MIN_INTERVAL_MS);
+        assert_eq!(clamp_interval_ms(Some(u64::MAX)), MAX_TIMEOUT_MS);
     }
 
     #[test]
@@ -345,6 +365,7 @@ mod tests {
         assert_eq!(clamp_scan_timeout_ms(Some(99_999)), MAX_TIMEOUT_MS);
         assert_eq!(clamp_scan_interval_ms(None), DEFAULT_SCAN_INTERVAL_MS);
         assert_eq!(clamp_scan_interval_ms(Some(0)), MIN_INTERVAL_MS);
+        assert_eq!(clamp_scan_interval_ms(Some(u64::MAX)), MAX_TIMEOUT_MS);
     }
 
     #[test]

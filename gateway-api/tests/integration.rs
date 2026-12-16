@@ -330,22 +330,24 @@ mod uplink_auth_integration {
         );
     }
 
-    /// 读接口在 allow_anon_read=true（mock 默认）下匿名 GET 不应 401
+    /// P0-10：即便如此匿名只读开启，上行模板配置/测试历史仍属敏感读，必须带 token。
     #[tokio::test]
-    async fn uplink_read_anon_not_401() {
+    async fn uplink_read_requires_auth_even_with_anon_read() {
         let state = mock_app_state();
         let app = build_router(state);
-        let req = Request::builder()
-            .method("GET")
-            .uri("/api/uplink/config")
-            .body(Body::empty())
-            .unwrap();
-        let res = app.oneshot(req).await.unwrap();
-        assert_ne!(
-            res.status(),
-            StatusCode::UNAUTHORIZED,
-            "anon read enabled: GET should pass auth middleware"
-        );
+        for uri in ["/api/uplink/config", "/api/uplink/test/history"] {
+            let req = Request::builder()
+                .method("GET")
+                .uri(uri)
+                .body(Body::empty())
+                .unwrap();
+            let res = app.clone().oneshot(req).await.unwrap();
+            assert_eq!(
+                res.status(),
+                StatusCode::UNAUTHORIZED,
+                "{uri} 必须强制鉴权（匿名只读模式也不得暴露模板/历史报文）"
+            );
+        }
     }
 }
 

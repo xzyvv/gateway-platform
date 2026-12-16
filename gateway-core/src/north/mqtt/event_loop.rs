@@ -130,12 +130,15 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                         // 时 broker 代发的 offline。失败只告警（最常见原因是 broker ACL
                         // 未放行 `<topic>/status` 的发布权限），不能影响数据上行；加超时
                         // 是因为此刻事件循环未 poll，请求通道满时会一直等下去。
+                        // P0-4：必须用 QoS0——此处无法登记 pending_ack 槽位/信号量，
+                        // 若用 QoS1 其 PubAck 会被 reconcile_puback 当作后续 replay/批次的
+                        // 队头确认（假确认 + FIFO 错位）。QoS0 不产生 PubAck，状态消息允许丢失。
                         let status = crate::north::mqtt::status::status_topic(&config.topic);
                         match tokio::time::timeout(
                             Duration::from_secs(2),
                             client.publish(
                                 &status,
-                                QoS::AtLeastOnce,
+                                QoS::AtMostOnce,
                                 true,
                                 crate::north::mqtt::status::online_payload(),
                             ),

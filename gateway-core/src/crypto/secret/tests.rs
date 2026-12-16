@@ -261,3 +261,57 @@ fn c5_encrypt_config_secrets_roundtrip_and_idempotent() {
     assert_eq!(cell.password, PLAIN_CELL_PASS);
     assert_eq!(cell.pin.as_deref(), Some(PLAIN_CELL_PIN));
 }
+
+/// P0-9：webhook.headers 中的 Authorization 等凭据必须加密落盘，往返还原，空值跳过。
+#[test]
+fn p09_webhook_headers_are_encrypted_and_roundtrip() {
+    use crate::config::{GatewayConfig, WebhookConfig};
+    use std::collections::HashMap;
+
+    let mut cfg = GatewayConfig {
+        webhook: Some(WebhookConfig {
+            enabled: true,
+            url: "https://example.test/hook".into(),
+            headers: HashMap::from([
+                (
+                    "Authorization".to_string(),
+                    "Bearer plain-secret".to_string(),
+                ),
+                ("X-Api-Key".to_string(), "key-123".to_string()),
+                ("X-Empty".to_string(), String::new()),
+            ]),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+
+    encrypt_config_secrets(&mut cfg).expect("encrypt must succeed on a normal host");
+    let headers = &cfg.webhook.as_ref().unwrap().headers;
+    assert!(
+        is_encrypted(&headers["Authorization"]),
+        "webhook.headers.Authorization 必须加密落盘"
+    );
+    assert!(
+        is_encrypted(&headers["X-Api-Key"]),
+        "webhook.headers.X-Api-Key 必须加密落盘"
+    );
+    assert_eq!(headers["X-Empty"], "", "空头值保持空串");
+    assert!(
+        !headers["Authorization"].contains("plain-secret"),
+        "磁盘态不得出现明文凭据"
+    );
+
+    // 幂等
+    let enc_once = headers["Authorization"].clone();
+    encrypt_config_secrets(&mut cfg).expect("second encrypt must be a no-op");
+    assert_eq!(
+        cfg.webhook.as_ref().unwrap().headers["Authorization"],
+        enc_once
+    );
+
+    decrypt_config_secrets(&mut cfg).expect("decrypt must round-trip");
+    let headers = &cfg.webhook.as_ref().unwrap().headers;
+    assert_eq!(headers["Authorization"], "Bearer plain-secret");
+    assert_eq!(headers["X-Api-Key"], "key-123");
+    assert_eq!(headers["X-Empty"], "");
+}

@@ -141,6 +141,7 @@ pub fn decrypt(input: &str) -> Option<String> {
 /// - cellular.username / cellular.password / cellular.pin
 /// - buses[].opcua.username / buses[].opcua.password（P0-3，按数组下标逐项处理）
 /// - opcua.users[].password（OPC UA Server 用户名认证，按数组下标逐项处理）
+/// - webhook.headers.*（P0-9，逐项加密请求头值）
 pub fn decrypt_config_secrets(config: &mut GatewayConfig) -> Result<(), String> {
     if let Some(web) = config.web.as_mut() {
         decrypt_field(&mut web.api_token, "web.api_token")?;
@@ -177,6 +178,13 @@ pub fn decrypt_config_secrets(config: &mut GatewayConfig) -> Result<(), String> 
     if let Some(opcua) = config.opcua.as_mut() {
         for (i, u) in opcua.users.iter_mut().enumerate() {
             decrypt_field(&mut u.password, &format!("opcua.users[{}].password", i))?;
+        }
+    }
+    // P0-9：webhook.headers 常含 Authorization / X-Api-Key 等凭据，
+    // API 读出时会逐项脱敏，落盘同样必须加密（此前遗漏导致明文写入 config.json）。
+    if let Some(webhook) = config.webhook.as_mut() {
+        for (name, value) in webhook.headers.iter_mut() {
+            decrypt_field(value, &format!("webhook.headers.{}", name))?;
         }
     }
     Ok(())
@@ -225,6 +233,12 @@ pub fn encrypt_config_secrets(config: &mut GatewayConfig) -> Result<(), String> 
     if let Some(opcua) = config.opcua.as_mut() {
         for (i, u) in opcua.users.iter_mut().enumerate() {
             encrypt_field(&mut u.password, &format!("opcua.users[{}].password", i))?;
+        }
+    }
+    // P0-9：webhook.headers 逐项加密，与 decrypt_config_secrets 覆盖范围严格一致。
+    if let Some(webhook) = config.webhook.as_mut() {
+        for (name, value) in webhook.headers.iter_mut() {
+            encrypt_field(value, &format!("webhook.headers.{}", name))?;
         }
     }
     Ok(())

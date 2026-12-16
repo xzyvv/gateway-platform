@@ -132,18 +132,29 @@ async fn ntp_sync_failure_returns_service_unavailable_and_keeps_rtc_untrusted() 
     );
 }
 
+/// P1-17：配置无变化时没有组件会被真正重启，接口必须如实报错而不是假成功。
 #[tokio::test]
-async fn watchdog_restart_reloads_services_and_records_event() {
+async fn watchdog_restart_without_config_change_reports_not_restarted() {
     let state = common::mock_state::mock_app_state();
     let app = gateway_api::web::build_router(state.clone());
 
     let body = call(&app, "POST", "/api/watchdog/services/gateway/restart", None).await;
-    assert_eq!(body["code"], 0, "重启服务失败: {body}");
+    assert_ne!(
+        body["code"], 0,
+        "配置未变更时不得报重启成功（实际未重启任何组件）: {body}"
+    );
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("未执行重启"),
+        "应明确说明未执行重启: {body}"
+    );
 
     let body = call(&app, "GET", "/api/watchdog/services", None).await;
     assert_eq!(body["code"], 0);
 
-    // 自愈事件里必须留下这次手动重启（便于事后审计「谁在什么时候重启过」）
+    // 手动重启失败也必须留下 failed 自愈事件（便于事后审计真实结果）
     let events = state.platform.heal_events.recent(10);
     let summary: Vec<String> = events
         .iter()
@@ -152,8 +163,8 @@ async fn watchdog_restart_reloads_services_and_records_event() {
     assert!(
         events
             .iter()
-            .any(|e| e.target == "gateway" && e.result == "success"),
-        "应记录一条成功的自愈事件: {summary:?}"
+            .any(|e| e.target == "gateway" && e.result == "failed"),
+        "应记录一条失败的自愈事件: {summary:?}"
     );
 }
 

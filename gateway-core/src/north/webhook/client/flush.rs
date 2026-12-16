@@ -5,6 +5,21 @@
 use super::super::retry::{
     is_retriable_status, retry_backoff, FlushGuard, RetryState, SendOutcome, REPLAY_BATCH_SIZE,
 };
+use std::collections::HashMap;
+
+/// P1-15：内存重试状态表上限。容量回收（enforce_pending_limit）会物理删除最旧
+/// pending 行但不会通知 retries 表；若不设上限，长期故障下 retries 随失败批次数
+/// 线性增长。超限时淘汰最小 outbox id（与容量回收「删最旧」口径一致）。
+const MAX_RETRY_STATES: usize = 4096;
+
+fn prune_retry_states_for_insert(retries: &mut HashMap<i64, RetryState>, incoming_id: i64) {
+    if retries.contains_key(&incoming_id) || retries.len() < MAX_RETRY_STATES {
+        return;
+    }
+    if let Some(oldest_id) = retries.keys().min().copied() {
+        retries.remove(&oldest_id);
+    }
+}
 use super::*;
 use crate::north::mqtt::outbox::OutgoingMsg;
 
@@ -114,7 +129,9 @@ impl WebhookClient {
                     // 仍失败则把该行标记为"已达尝试上限"，让退避闸门在本进程内
                     // 永久跳过，避免每轮重复发送。
                     if let Err(e) = self.remove_acked_row(outbox_id).await {
-                        self.retries.lock().insert(
+                        let mut retries = self.retries.lock();
+                        prune_retry_states_for_insert(&mut retries, outbox_id);
+                        retries.insert(
                             outbox_id,
                             RetryState {
                                 attempts: self.config.max_retries,
@@ -136,6 +153,7 @@ impl WebhookClient {
                     // 更新该消息的重试状态（计算全部在锁内完成，不跨 await 持锁）。
                     let attempts = {
                         let mut retries = self.retries.lock();
+                        prune_retry_states_for_insert(&mut retries, outbox_id);
                         let st = retries.entry(outbox_id).or_insert(RetryState {
                             attempts: 0,
                             next_at: now,
@@ -269,6 +287,7 @@ impl WebhookClient {
                                 e
                             );
                             let mut retries = self.retries.lock();
+                            prune_retry_states_for_insert(&mut retries, outbox_id);
                             retries.insert(
                                 outbox_id,
                                 RetryState {
@@ -284,6 +303,7 @@ impl WebhookClient {
                                 e
                             );
                             let mut retries = self.retries.lock();
+                            prune_retry_states_for_insert(&mut retries, outbox_id);
                             retries.insert(
                                 outbox_id,
                                 RetryState {

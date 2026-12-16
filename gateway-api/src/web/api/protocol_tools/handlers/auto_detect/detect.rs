@@ -9,7 +9,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 
 use crate::web::api::protocol_tools::DebugLease;
-use crate::web::debug_bus::{BusErrorKind, MAX_SCAN_DURATION};
+use crate::web::debug_bus::{sleep_with_cancel, BusErrorKind, MAX_SCAN_DURATION};
 
 use super::judge::{
     judge_byteorder, judge_connectivity, judge_fc, judge_latency, judge_slave_id, read_one_frame,
@@ -57,7 +57,7 @@ pub(super) fn spawn_auto_detect(
                 break;
             }
             if i > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(interval_ms)).await;
+                sleep_with_cancel(interval_ms, || cancel.load(Ordering::Relaxed)).await;
             }
             if cancel.load(Ordering::Relaxed) {
                 aborted = true;
@@ -91,7 +91,7 @@ pub(super) fn spawn_auto_detect(
                         // 总线已掉线，不再发第二帧
                         judge_fc(out03, Err(BusErrorKind::BusOffline))
                     } else {
-                        tokio::time::sleep(std::time::Duration::from_millis(interval_ms)).await;
+                        sleep_with_cancel(interval_ms, || cancel.load(Ordering::Relaxed)).await;
                         let out04 = lease
                             .session
                             .exchange(&read_one_frame(slave_id, 0x04), timeout_ms)
@@ -104,7 +104,7 @@ pub(super) fn spawn_auto_detect(
                     let mut outcomes = Vec::with_capacity(3);
                     for k in 0..3 {
                         if k > 0 {
-                            tokio::time::sleep(std::time::Duration::from_millis(interval_ms)).await;
+                            sleep_with_cancel(interval_ms, || cancel.load(Ordering::Relaxed)).await;
                         }
                         let outcome = lease
                             .session

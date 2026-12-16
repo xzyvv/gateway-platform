@@ -306,15 +306,17 @@ pub(crate) async fn get_health_report(State(state): State<Arc<AppState>>) -> imp
     let mut device_online: HashSet<String> = HashSet::new();
     for row in &point_rows {
         let bus = row.bus.as_str();
-        let dev = row.device_id.as_str();
-        if bus.is_empty() || dev.is_empty() {
+        if bus.is_empty() {
             continue;
         }
+        // P0-7：与 /api/status 共用 device_key——纯点位配置无 device_id 时
+        // 退化为 point:{point_id}，不能直接跳过（否则设备数恒 0、掉线告警失效）。
+        let dev = super::device_key(row);
         device_bus
-            .entry(dev.to_string())
+            .entry(dev.clone())
             .or_insert_with(|| bus.to_string());
         if row.consecutive_failures == 0 {
-            device_online.insert(dev.to_string());
+            device_online.insert(dev);
         }
     }
     let mut per_bus: HashMap<String, (usize, usize)> = HashMap::new();

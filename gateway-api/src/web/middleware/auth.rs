@@ -222,6 +222,10 @@ fn is_sensitive_read_path(path: &str) -> bool {
         || p == "/api/north/status"
         || p == "/api/point-tools/export"
         || p == "/api/protocol-tools/packet-capture/packets"
+        || p == "/api/uplink/config"
+        || p == "/api/uplink/test/history"
+        || p.starts_with("/api/uplink/test/history/")
+        || (p.starts_with("/api/protocols/") && p.ends_with("/diag"))
         || p == "/api/diagnostics/logs"
         || p.starts_with("/api/diagnostics/logs/")
         || p == "/api/watchdog"

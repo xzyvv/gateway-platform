@@ -475,20 +475,44 @@ impl GatewayRuntime {
                 let serial_opt = if bus_cfg.tcp_addr.is_some() {
                     None
                 } else {
+                    // P0-8：串口是独占资源，必须先关闭旧 BusManager task 并等待端口释放，
+                    // 再打开新口（与 apply_bus_plan 同一交接口径）。旧实现直接 open_bus
+                    // 会让旧 task 继续占口：Windows 下必然失败（自愈 ResetSerial 恒失败），
+                    // Linux 下新旧任务短暂并行收发。
+                    if let Some(old) = old_managers.get(name) {
+                        old.close_task(std::time::Duration::from_millis(300)).await;
+                    }
                     match self.serial_mgr.open_bus(bus_cfg) {
                         Ok(s) => Some(s),
                         Err(e) => {
-                            // r36-APP2: 打开失败时**不能**直接 `continue` 丢弃该总线——
-                            // 旧实现使其既不入 new_managers 也不入 all_collectors，而
-                            // 下方 `bus_managers` 被整体替换后旧 manager 会被 drop，
-                            // 该总线采集随即静默停止且不再重试（配置重载却报成功）。
-                            // 此处回退保留旧 manager/collector，等价于"本次重建未生效"，
-                            // 并跳过 changed_buses 计数，避免误报已重建。
                             tracing::error!(
-                                "reload_buses: failed to open bus {} ({}); keeping previous instance",
+                                "reload_buses: failed to open bus {} ({}); attempting rollback to previous config",
                                 bus_cfg.port_name,
                                 e
                             );
+                            // 旧口已被关闭：先尝试按旧配置重新打开并重建 collector，
+                            // 避免「重建失败 + 旧口已关」把该总线彻底打瘫。
+                            if let Some(old_cfg) = old_bus_map.get(name.as_str()).copied() {
+                                if let Ok(handle) = self.serial_mgr.open_bus(old_cfg) {
+                                    let bus = Arc::new(BusManager::spawn(
+                                        old_cfg,
+                                        Some(handle),
+                                        self.metrics.clone(),
+                                    ));
+                                    if let Some(collector) = self.protocol_registry.create(
+                                        &old_cfg.protocol,
+                                        name,
+                                        bus.clone(),
+                                        self.metrics.clone(),
+                                    ) {
+                                        new_managers.insert(name.clone(), bus);
+                                        all_collectors.insert(name.clone(), collector);
+                                        continue;
+                                    }
+                                }
+                            }
+                            // 回滚也失败：保留旧 manager/collector 引用（等价本次重建未生效），
+                            // 并跳过 changed_buses 计数，避免误报已重建。
                             if let Some(mgr) = old_managers.get(name) {
                                 new_managers.insert(name.clone(), mgr.clone());
                             }

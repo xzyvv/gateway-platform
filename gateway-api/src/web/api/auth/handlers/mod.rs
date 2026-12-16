@@ -88,18 +88,37 @@ fn check_login_rate_limit(username: &str) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// 为当前用户名腾出计数桶：表满时先清过期，仍满则淘汰最旧桶。
+///
+/// 旧实现表满后直接 `return` 丢弃本次失败记录：攻击者用随机用户名把 1024 个桶
+/// 填满后，目标用户名（如 admin）的失败永远不会被计数，5 次锁定可被完全绕过。
+fn make_room_for_failure(
+    guard: &mut std::collections::HashMap<String, (u32, std::time::Instant)>,
+    username: &str,
+) {
+    if guard.len() < MAX_RATE_BUCKETS || guard.contains_key(username) {
+        return;
+    }
+    guard.retain(|_, (_, first_at)| first_at.elapsed().as_secs() < LOGIN_LOCKOUT_SECS);
+    if guard.len() < MAX_RATE_BUCKETS {
+        return;
+    }
+    if let Some(oldest_key) = guard
+        .iter()
+        .min_by_key(|(_, (_, first_at))| *first_at)
+        .map(|(k, _)| k.clone())
+    {
+        guard.remove(&oldest_key);
+    }
+}
+
 fn record_login_failure(username: &str) {
     if username.len() > MAX_USERNAME_LEN {
         return;
     }
     let mut guard = LOGIN_FAILURES.lock();
-    // #11: 表满时先清理锁定期已过的条目；仍满则放弃记录（有界内存优先）
-    if guard.len() >= MAX_RATE_BUCKETS {
-        guard.retain(|_, (_, first_at)| first_at.elapsed().as_secs() < LOGIN_LOCKOUT_SECS);
-        if guard.len() >= MAX_RATE_BUCKETS {
-            return;
-        }
-    }
+    // #11: 有界内存优先，但不能丢弃当前用户名的失败计数——否则表满即绕过锁定。
+    make_room_for_failure(&mut guard, username);
     let entry = guard
         .entry(username.to_string())
         .or_insert((0, std::time::Instant::now()));
@@ -233,4 +252,62 @@ pub(crate) async fn whoami(
         credential,
         scopes,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::time::{Duration, Instant};
+
+    fn full_buckets() -> HashMap<String, (u32, Instant)> {
+        let now = Instant::now();
+        let mut guard = HashMap::new();
+        for i in 0..MAX_RATE_BUCKETS {
+            // 让 u0 成为最旧条目，其余条目均未过期（仍在 60s 锁定窗口内）
+            let at = if i == 0 {
+                now - Duration::from_secs(5)
+            } else {
+                now
+            };
+            guard.insert(format!("u{i}"), (1u32, at));
+        }
+        guard
+    }
+
+    /// P0-1：失败计数表被随机用户名打满后，仍必须为新用户名（如 admin）腾出桶，
+    /// 否则表满即绕过登录失败锁定。
+    #[test]
+    fn full_failure_table_evicts_oldest_for_new_username() {
+        let mut guard = full_buckets();
+        make_room_for_failure(&mut guard, "admin");
+        assert_eq!(guard.len(), MAX_RATE_BUCKETS - 1);
+        assert!(!guard.contains_key("u0"), "应淘汰最旧桶");
+        assert!(!guard.contains_key("admin"), "新用户名尚未计数，只腾位置");
+        // 后续 entry 插入可落库（模拟 record_login_failure 后续流程）
+        let entry = guard
+            .entry("admin".to_string())
+            .or_insert((0, Instant::now()));
+        entry.0 += 1;
+        assert_eq!(guard.len(), MAX_RATE_BUCKETS);
+        assert!(guard.contains_key("admin"));
+    }
+
+    /// 已存在的用户名不得被淘汰逻辑误删。
+    #[test]
+    fn existing_username_keeps_its_bucket_when_table_full() {
+        let now = Instant::now();
+        let mut guard = HashMap::new();
+        guard.insert("admin".to_string(), (3u32, now - Duration::from_secs(5)));
+        for i in 0..MAX_RATE_BUCKETS - 1 {
+            guard.insert(format!("u{i}"), (1u32, now));
+        }
+        make_room_for_failure(&mut guard, "admin");
+        assert_eq!(guard.len(), MAX_RATE_BUCKETS, "不得删除已有桶");
+        assert_eq!(
+            guard.get("admin").map(|(c, _)| *c),
+            Some(3),
+            "已有用户名的失败计数必须保留"
+        );
+    }
 }

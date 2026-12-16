@@ -6,7 +6,7 @@ use std::sync::Arc;
 use parking_lot::Mutex;
 
 use crate::web::api::protocol_tools::DebugLease;
-use crate::web::debug_bus::MAX_SCAN_DURATION;
+use crate::web::debug_bus::{sleep_with_cancel, MAX_SCAN_DURATION};
 use crate::web::services::WordProbe;
 
 use super::judge::{area_for, judge_cell, judge_word_probe, read_frame};
@@ -53,7 +53,7 @@ pub(super) fn spawn_register_scan(
                 break;
             }
             if idx > 0 {
-                tokio::time::sleep(std::time::Duration::from_millis(interval_ms)).await;
+                sleep_with_cancel(interval_ms, || cancel.load(Ordering::Relaxed)).await;
             }
             // /stop 中止：下一地址开始前停止（契约 §6.3）
             if cancel.load(Ordering::Relaxed) {

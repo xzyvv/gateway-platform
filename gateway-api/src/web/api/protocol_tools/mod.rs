@@ -21,5 +21,7 @@ mod sse;
 
 pub(crate) use handlers::*;
 pub(crate) use routes::protocol_tools_routes;
-pub(crate) use session::{acquire_bus, audit_send, error_response, DebugError, DebugLease};
+pub(crate) use session::{
+    acquire_bus, audit_send, error_response, try_lock_bus_debug, DebugError, DebugLease,
+};
 pub(crate) use sse::{accepts_sse, sse_response, IntoSseEvent};

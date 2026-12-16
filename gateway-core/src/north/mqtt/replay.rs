@@ -11,7 +11,10 @@ use tokio::sync::{oneshot, Mutex as AsyncMutex};
 use crate::north::mqtt::outbox::OutboxStore;
 use crate::queue::DataQueue;
 
-use super::ack::{next_ack_id, remove_slot_by_ack_id, PendingAckQueue, PendingAckSlot};
+use super::ack::{
+    next_ack_id, remove_slot_and_count_orphan, remove_slot_by_ack_id, PendingAckQueue,
+    PendingAckSlot,
+};
 
 /// `replay_pending_outbox` 的共享句柄集合。
 /// 用结构体承载以避免超长参数列表（clippy::too_many_arguments）。
@@ -139,15 +142,15 @@ pub(crate) async fn replay_pending_outbox(
             // 顺序与槽位 push_back 顺序一致。try_acquire 失败说明
             // publish_batch 正在等 ack（replay_in_progress 单飞窗口的竞态），
             // 放弃本次 replay，等下个 ConnAck 再试。
-            let _permit = match publish_semaphore.try_acquire() {
+            // P1-11：等待信号量而不是 try_acquire 失败就放弃整轮。
+            // 旧实现只要撞上 publish_batch 正在等 ack（permit 被占用）就退出，
+            // 积压 outbox 要等到下一次断线重连才会再重放。
+            let _permit = match publish_semaphore.acquire().await {
                 Ok(p) => p,
                 Err(_) => {
-                    // r67-OBX1：try_acquire fail 时 publish 未发出，回退 after_id
-                    // 到本页锚点（page_anchor），下次重扫仍能从 `id > page_anchor`
-                    // 找到当前行。`after_id` 拨回后写入游标表，让持久化层与
-                    // 内存一致——否则下次启动仍会从 `after_id=oid` 开始，跳过此行。
+                    // 信号量关闭（客户端停机）：回退游标，交由重启/下次连接重放。
                     after_id = page_anchor;
-                    tracing::debug!("outbox replay skipped: publish in flight");
+                    tracing::warn!("outbox replay stopped: publish semaphore closed");
                     break 'pages;
                 }
             };
@@ -192,11 +195,8 @@ pub(crate) async fn replay_pending_outbox(
                         }
                     }
                     Ok(Err(_)) => {
-                        // sender 被移除但未 signal：按 ack_id 定位移除自有槽位
-                        // （非盲 pop_front）；消息可能已发出，orphan++ 对账。
-                        if remove_slot_by_ack_id(pending_ack, ack_id) {
-                            orphan_acks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        }
+                        // sender 被移除但未 signal：同一队列锁内原子移除槽位并 orphan++。
+                        remove_slot_and_count_orphan(pending_ack, orphan_acks, ack_id);
                         // r75-OBX1：ack channel 关闭——broker 可能已收到但 PubAck
                         // 丢失。行 status=0 必须能下次被拉到，回退 page_anchor。
                         tracing::warn!(
@@ -206,12 +206,8 @@ pub(crate) async fn replay_pending_outbox(
                         failed = true;
                     }
                     Err(_) => {
-                        // P1-4：超时按 ack_id 移除自有槽位并 orphan++（publish
-                        // 可能已到达 broker，PubAck 迟到，由事件循环
-                        // reconcile_puback 对账消化，不偷 FIFO 头部）。
-                        if remove_slot_by_ack_id(pending_ack, ack_id) {
-                            orphan_acks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                        }
+                        // P1-4/P1-14：超时在同一队列锁内原子移除槽位并 orphan++。
+                        remove_slot_and_count_orphan(pending_ack, orphan_acks, ack_id);
                         // r75-OBX1：ack 超时——同样回退 page_anchor。
                         tracing::warn!("outbox replay batch {} timeout, will retry", oid);
                         failed = true;

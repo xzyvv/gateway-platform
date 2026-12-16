@@ -42,7 +42,10 @@ fn default_true() -> bool {
 fn covers_access_admin(path: &str) -> bool {
     const ADMIN_PREFIX: &str = "/api/access/";
     match path.strip_suffix('*') {
-        Some(prefix) => ADMIN_PREFIX.starts_with(prefix),
+        // P0-3：通配前缀必须与 /api/access/ 有交集即拒绝。
+        // 旧实现只判断 ADMIN_PREFIX.starts_with(prefix)，`/api/access/rate*`
+        // （prefix 比 ADMIN_PREFIX 更长）会漏过，却能匹配限流/日志全部管理端点。
+        Some(prefix) => ADMIN_PREFIX.starts_with(prefix) || prefix.starts_with(ADMIN_PREFIX),
         None => path == "/api/access" || path.starts_with(ADMIN_PREFIX),
     }
 }
@@ -252,6 +255,10 @@ mod tests {
         assert!(covers_access_admin("/api/*"));
         assert!(covers_access_admin("/api*"));
         assert!(covers_access_admin("/*"));
+        // P0-3：比 ADMIN_PREFIX 更长的前缀同样覆盖管理/日志端点
+        assert!(covers_access_admin("/api/access/rate*"));
+        assert!(covers_access_admin("/api/access/rate-rule*"));
+        assert!(covers_access_admin("/api/access/rate-logs*"));
     }
 
     #[test]

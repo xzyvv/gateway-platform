@@ -62,7 +62,8 @@ pub(crate) enum QueueCommand {
     },
     /// 快照折叠：只标记不发送。返回折叠行数与本周期出队上界。
     CollapseSnapshot {
-        reply: oneshot::Sender<SnapshotCollapse>,
+        // P0-6：DB/Join 错误必须上抛，不能让调用方把失败误当 unrestricted 继续排空
+        reply: oneshot::Sender<GatewayResult<SnapshotCollapse>>,
     },
     /// 确认已发送并标记 delivered；历史行由 retention / 容量回收删除。
     ///
@@ -223,16 +224,23 @@ pub(crate) async fn queue_task(
                             })
                             .await
                             {
-                                Ok(Ok(r)) => r,
-                                Ok(Err(e)) => {
-                                    tracing::warn!("snapshot collapse failed: {}", e);
-                                    SnapshotCollapse::unrestricted()
-                                }
+                                Ok(r) => r,
                                 Err(e) => {
                                     tracing::warn!("snapshot collapse join failed: {}", e);
-                                    SnapshotCollapse::unrestricted()
+                                    Err(GatewayError::Queue(format!(
+                                        "snapshot collapse join failed: {}",
+                                        e
+                                    )))
                                 }
                             };
+                            if let Err(e) = &result {
+                                tracing::warn!("snapshot collapse failed: {}", e);
+                                metrics
+                                    .lock()
+                                    .queue_persist
+                                    .persist_failed
+                                    .fetch_add(1, Ordering::Relaxed);
+                            }
                             let _ = reply.send(result);
                         }
                         QueueCommand::DequeueSnapshot {

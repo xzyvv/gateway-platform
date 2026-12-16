@@ -272,11 +272,16 @@ impl VirtualPointEngine {
                 );
                 continue;
             }
-            let error = errors.get(&rule.id).cloned();
-            let value = resolved
-                .get(&rule.id)
-                .copied()
-                .map(|v| vformula::round_to_decimals(v, rule.decimals));
+            let mut error = errors.get(&rule.id).cloned();
+            let value = resolved.get(&rule.id).copied().and_then(|v| {
+                let rounded = vformula::round_to_decimals(v, rule.decimals);
+                if rounded.is_finite() {
+                    Some(rounded)
+                } else {
+                    error = Some("计算结果无效（非有限值）".to_string());
+                    None
+                }
+            });
             states.insert(
                 rule.id.clone(),
                 VirtualPointState {
@@ -333,7 +338,14 @@ impl VirtualPointEngine {
         let (value, error) = match &rule.compiled {
             Err(e) => (None, Some(e.clone())),
             Ok(compiled) => match compiled.eval(&scope) {
-                Ok(v) => (Some(vformula::round_to_decimals(v, rule.decimals)), None),
+                Ok(v) => {
+                    let rounded = vformula::round_to_decimals(v, rule.decimals);
+                    if rounded.is_finite() {
+                        (Some(rounded), None)
+                    } else {
+                        (None, Some("计算结果无效（非有限值）".to_string()))
+                    }
+                }
                 Err(e) => (None, Some(e.to_string())),
             },
         };

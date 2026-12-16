@@ -126,15 +126,18 @@ impl RuleCompiled {
                     .as_deref()
                     .unwrap_or(&[])
                     .iter()
-                    .filter(|item| {
-                        item.key
-                            .trim()
-                            .parse::<f64>()
-                            .map(|v| v.is_finite())
-                            .unwrap_or(false)
-                            && !item.label.is_empty()
+                    .filter_map(|item| {
+                        if item.label.is_empty() {
+                            return None;
+                        }
+                        let v = item.key.trim().parse::<f64>().ok()?;
+                        if !v.is_finite() {
+                            return None;
+                        }
+                        // P1-13：按运行期同一归一化键入库（"1.0"/"01"/"+1"/"1e0" → "1"），
+                        // 否则配置校验通过但永远匹配不到 format!("{}", value)。
+                        Some((enum_key_for_value(v), item.label.clone()))
                     })
-                    .map(|item| (item.key.trim().to_string(), item.label.clone()))
                     .collect();
                 if map.is_empty() {
                     return Err("enum_map 为空或全部非法".to_string());
@@ -154,6 +157,12 @@ impl RuleCompiled {
             transform,
         }))
     }
+}
+
+/// enum 数值键的归一化字符串：与 f64 Display 口径一致，并把 `-0.0` 统一成 `0`。
+fn enum_key_for_value(value: f64) -> String {
+    let normalized = if value == 0.0 { 0.0 } else { value };
+    format!("{}", normalized)
 }
 
 /// 协议转换引擎（线程安全；apply 只读规则快照，热重载无锁切换）
@@ -250,7 +259,7 @@ impl ConvertEngine {
                     Transform::Enum(map) => {
                         // Rust f64 Display 已归一化整数（1.0 → "1"），一次查找同时覆盖
                         // 精确匹配（1.5 → "1.5"）与整数匹配（1.0 命中 key "1"）。
-                        let key = format!("{}", dp.value);
+                        let key = enum_key_for_value(dp.value);
                         if let Some(label) = map.get(&key) {
                             dp.value_text = Some(label.clone());
                             self.record_hit(&rule.id, label.clone(), now);
@@ -281,7 +290,7 @@ impl ConvertEngine {
         let rules = self.rules.load();
         // 走索引：只在该点位自己的规则里找 enum，不再全表线性扫描
         let matched = rules.by_point.get(point_id)?;
-        let key = format!("{}", value);
+        let key = enum_key_for_value(value);
         for rule in matched.iter() {
             if let Transform::Enum(map) = &rule.transform {
                 if let Some(label) = map.get(&key) {
@@ -396,6 +405,43 @@ mod tests {
         engine2.apply(&mut points3);
         assert!(points3[0].value_text.is_none());
         assert_eq!(engine2.hits_snapshot()["cv4"].last_value, "半速");
+    }
+
+    /// P1-13：enum_map 的数值 key 必须按运行期归一化口径匹配。
+    #[test]
+    fn enum_keys_are_normalized_to_runtime_format() {
+        let mut r = rule("cv-norm", "p1", "enum");
+        r.enum_map = Some(vec![
+            ConvertEnumItemConfig {
+                key: "1.0".to_string(),
+                label: "运行".to_string(),
+            },
+            ConvertEnumItemConfig {
+                key: "0.50".to_string(),
+                label: "半速".to_string(),
+            },
+            ConvertEnumItemConfig {
+                key: "02".to_string(),
+                label: "二".to_string(),
+            },
+            ConvertEnumItemConfig {
+                key: "1e1".to_string(),
+                label: "十".to_string(),
+            },
+        ]);
+        let engine = ConvertEngine::new(vec![r]);
+        assert_eq!(engine.compile_issues().len(), 0, "合法数值 key 不应报错");
+        for (value, expect) in [(1.0, "运行"), (0.5, "半速"), (2.0, "二"), (10.0, "十")] {
+            let mut pts = vec![dp("p1", value)];
+            engine.apply(&mut pts);
+            assert_eq!(
+                pts[0].value_text.as_deref(),
+                Some(expect),
+                "value={value} 应命中归一化后的 enum key"
+            );
+        }
+        assert_eq!(engine.enum_label_for("p1", 5.0), None);
+        assert_eq!(engine.enum_label_for("p1", 0.5).as_deref(), Some("半速"));
     }
 
     /// 回归（性能优化 #5）：按 `point_id` 建索引后，同一 point 的多条规则

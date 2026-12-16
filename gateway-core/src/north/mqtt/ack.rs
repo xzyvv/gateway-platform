@@ -47,6 +47,28 @@ pub(crate) fn remove_slot_by_ack_id(
     }
 }
 
+/// P1-14：按 ack_id 移除槽位并在**同一把队列锁内**递增 orphan 计数。
+///
+/// 旧实现先 `remove_slot_by_ack_id` 再单独 `orphan_acks.fetch_add(1)`，两步之间
+/// 迟到 PubAck 可被 `reconcile_puback` 当作正常 ack pop_front，造成孤儿计数
+/// 永久 +1、后续真实 PubAck 全被吞掉的错位。现与 `reconcile_puback` 共用队列锁，
+/// 保证「移除槽位」与「孤儿计数」对 PubAck 对账是原子的。
+pub(crate) fn remove_slot_and_count_orphan(
+    pending_ack: &Arc<parking_lot::Mutex<VecDeque<PendingAckSlot>>>,
+    orphan_acks: &std::sync::atomic::AtomicU64,
+    ack_id: u64,
+) -> bool {
+    let mut q = pending_ack.lock();
+    match q.iter().position(|s| s.ack_id == ack_id) {
+        Some(pos) => {
+            q.remove(pos);
+            orphan_acks.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            true
+        }
+        None => false,
+    }
+}
+
 /// 断连 / 事件循环出错时清空 pending_ack 槽位（避免僵尸槽位永久滞留）。
 ///
 /// 背景：rumqttc `clean_session=true` 下断线时未完成的 inflight 会被
@@ -162,11 +184,14 @@ pub(crate) fn reconcile_puback(
     pending_ack: &Arc<parking_lot::Mutex<VecDeque<PendingAckSlot>>>,
     orphan_acks: &std::sync::atomic::AtomicU64,
 ) -> Option<PendingAckSlot> {
+    // P1-14：先持队列锁再读写 orphan，与 remove_slot_and_count_orphan 串行化，
+    // 消除「刚移除槽位 / 迟到 ack」之间的窗口竞态。
+    let mut q = pending_ack.lock();
     if orphan_acks.load(std::sync::atomic::Ordering::Relaxed) > 0 {
         orphan_acks.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
         return None;
     }
-    pending_ack.lock().pop_front()
+    q.pop_front()
 }
 
 /// 待确认的发布：收到 PubAck 时 signal，publish_batch 据此删除队列数据。

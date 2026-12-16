@@ -240,6 +240,16 @@ fn test_ceil_floor() {
     );
 }
 
+/// P1-12：舍入乘法溢出必须判为错误/保持有限，不能产出 inf/NaN。
+#[test]
+fn test_eval_and_round_reject_overflow() {
+    let f = compile("POW(10, 308)").expect("compile");
+    let err = f.eval(&std::collections::HashMap::new());
+    assert!(err.is_err(), "舍入溢出必须返回 Err 而不是 Ok(inf)");
+    assert!(round_to_decimals(f64::MAX, 2).is_finite());
+    assert!(round_to_decimals(f64::INFINITY, 2).is_infinite());
+}
+
 #[test]
 fn test_round_to_decimals_uses_half_up() {
     // 注意：JS `Math.round` 是「朝 +∞ 取整」（Math.round(-0.5) === -0），

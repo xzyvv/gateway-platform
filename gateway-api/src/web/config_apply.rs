@@ -545,76 +545,88 @@ async fn persist_then_apply_inner(
     let active_points = build_active_points(&collect_points, &new);
     let expanded = collect_points;
 
-    // ① 抓一份磁盘原始字节：仅 commit 阶段（串口交接）失败时才需要字节级回滚。
-    // 不能只靠 `save(old)` 回写：save 会重新序列化并重新加密 secrets，
-    // 语义相同但磁盘字节必然变化（同一明文 token 每次密文不同），
-    // 会让"本次未保存"在字节层面不成立。
-    // ROI-10：读盘改异步，避免同步文件 I/O 占住 tokio worker。
-    let disk_before = tokio::fs::read(state.config.config_loader.path())
-        .await
-        .ok();
+    // P1-19：critical section（落盘 + 热重载提交 + 内存快照 store + 北向通知 + 审计）
+    // 放进独立 tokio 任务执行。请求 future 被取消（浏览器刷新/反代超时）时，
+    // spawn_blocking 写盘不会停止，但原实现后续 commit/store 会随请求被 drop，
+    // 造成「磁盘已新、内存/运行态仍旧」的永久分裂；独立任务不随请求取消而中止。
+    let state_owned = state.clone();
+    let old_owned = old.clone();
+    let new_owned = new;
+    let task = tokio::spawn(async move {
+        let state = &state_owned;
+        let old = &old_owned;
+        let new = new_owned;
 
-    // ② 事务式热重载：prepare（可失败，零副作用）→ 落盘 → commit（内存交换）。
-    //    旧实现先落盘再 reload，失败后靠磁盘字节回滚；若回滚本身失败或进程中断，
-    //    就会出现「磁盘已新、运行态仍旧」的中间态。现在落盘被夹在
-    //    prepare 与 commit 之间：prepare 失败不写盘，写盘失败运行态零改动。
-    //    （尝试计数已在函数入口完成，见上方 `record_reload_attempt`。）
-    let save_state = state.clone();
-    let save_config = new.clone();
-    let notes = match state
-        .north
-        .gateway
-        .apply_config_transaction(
-            old,
-            &new,
-            expanded,
-            Box::new(move || {
-                save_state
-                    .config
-                    .config_loader
-                    .save(&save_config)
-                    .map_err(|e| e.to_string())
-            }),
-        )
-        .await
-    {
-        Ok(notes) => {
-            record_reload_success(state);
-            notes
-        }
-        Err(ConfigApplyError::Persist(msg)) => {
-            // 落盘失败：运行态与磁盘都保持旧配置。
-            tracing::error!("config save failed, runtime untouched: {}", msg);
-            let err = ApiError::internal(format!("save config failed: {}", msg));
-            record_reload_rejected(state, RejectBucket::Other);
-            return Err(err);
-        }
-        Err(ConfigApplyError::Prepare(e)) => {
-            // prepare 阶段被拒发生在落盘之前：磁盘仍是旧配置，无需回滚。
-            let err: ApiError = e.into();
-            record_reload_rejected(state, RejectBucket::Other);
-            return Err(err);
-        }
-        Err(ConfigApplyError::Commit(e)) => {
-            // commit 阶段（串口交接）失败：运行态已自愈回滚，但磁盘已是新配置 → 回滚磁盘。
-            let err: ApiError = e.into();
-            let err = rollback_saved_config(state, old, disk_before.as_deref(), err);
-            record_reload_rejected(state, RejectBucket::Other);
-            return Err(err);
-        }
-    };
+        // ① 抓一份磁盘原始字节：仅 commit 阶段（串口交接）失败时才需要字节级回滚。
+        // 不能只靠 `save(old)` 回写：save 会重新序列化并重新加密 secrets，
+        // 语义相同但磁盘字节必然变化（同一明文 token 每次密文不同），
+        // 会让"本次未保存"在字节层面不成立。
+        // ROI-10：读盘改异步，避免同步文件 I/O 占住 tokio worker。
+        let disk_before = tokio::fs::read(state.config.config_loader.path())
+            .await
+            .ok();
 
-    // ③ 落盘与热重载都已成功，才让内存快照与新运行态对外可见。
-    state.config.store(Arc::new(new.clone()));
-    // 北向节点集同步：按配置口径裁剪地址空间（清理删除/改名的点位节点）并刷新写权限。
-    // 放在 store 之后：此刻运行态配置已是新值，通知逻辑与配置口径一致。
-    notify_north_points_changed(state, &active_points);
-    // D3: 所有配置变更（含用户/密码/分组/资产等元数据）统一落审计。
-    state
-        .platform
-        .audit
-        .log("config.update", "gateway", "config update via api", "api");
-    Ok((ReloadOutcome::new(notes, scope), new))
+        // ② 事务式热重载：prepare（可失败，零副作用）→ 落盘 → commit（内存交换）。
+        let save_state = state.clone();
+        let save_config = new.clone();
+        let notes = match state
+            .north
+            .gateway
+            .apply_config_transaction(
+                old,
+                &new,
+                expanded,
+                Box::new(move || {
+                    save_state
+                        .config
+                        .config_loader
+                        .save(&save_config)
+                        .map_err(|e| e.to_string())
+                }),
+            )
+            .await
+        {
+            Ok(notes) => {
+                record_reload_success(state);
+                notes
+            }
+            Err(ConfigApplyError::Persist(msg)) => {
+                // 落盘失败：运行态与磁盘都保持旧配置。
+                tracing::error!("config save failed, runtime untouched: {}", msg);
+                let err = ApiError::internal(format!("save config failed: {}", msg));
+                record_reload_rejected(state, RejectBucket::Other);
+                return Err(err);
+            }
+            Err(ConfigApplyError::Prepare(e)) => {
+                // prepare 阶段被拒发生在落盘之前：磁盘仍是旧配置，无需回滚。
+                let err: ApiError = e.into();
+                record_reload_rejected(state, RejectBucket::Other);
+                return Err(err);
+            }
+            Err(ConfigApplyError::Commit(e)) => {
+                // commit 阶段（串口交接）失败：运行态已自愈回滚，但磁盘已是新配置 → 回滚磁盘。
+                let err: ApiError = e.into();
+                let err = rollback_saved_config(state, old, disk_before.as_deref(), err);
+                record_reload_rejected(state, RejectBucket::Other);
+                return Err(err);
+            }
+        };
+
+        // ③ 落盘与热重载都已成功，才让内存快照与新运行态对外可见。
+        state.config.store(Arc::new(new.clone()));
+        // 北向节点集同步：按配置口径裁剪地址空间（清理删除/改名的点位节点）并刷新写权限。
+        // 放在 store 之后：此刻运行态配置已是新值，通知逻辑与配置口径一致。
+        notify_north_points_changed(state, &active_points);
+        // D3: 所有配置变更（含用户/密码/分组/资产等元数据）统一落审计。
+        state
+            .platform
+            .audit
+            .log("config.update", "gateway", "config update via api", "api");
+        Ok((ReloadOutcome::new(notes, scope), new))
+    });
+
+    task.await
+        .map_err(|e| ApiError::internal(format!("config apply task failed: {e}")))?
 }
 
 /// 热重载被拒后把磁盘退回旧配置。

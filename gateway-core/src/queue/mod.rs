@@ -530,7 +530,7 @@ impl DataQueue {
             .await
             .map_err(|e| GatewayError::Queue(format!("collapse snapshot send failed: {}", e)))?;
         rx.await
-            .map_err(|e| GatewayError::Queue(format!("collapse snapshot recv failed: {}", e)))
+            .map_err(|e| GatewayError::Queue(format!("collapse snapshot recv failed: {}", e)))?
     }
 
     /// 快照出队（`report_mode = snapshot`）：每个点位只返回最新一行，且只取
