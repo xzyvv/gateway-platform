@@ -84,26 +84,51 @@ async fn certificate_upload_then_renew_replaces_pair() {
     let _ = std::fs::remove_file(key_path);
 }
 
+/// B14：手动校时遇到 NTP 失败（回退 RTC）必须如实返回错误，不能报 synced。
 #[tokio::test]
-async fn ntp_sync_always_reports_synced_because_rtc_fallback_is_not_error() {
+async fn ntp_sync_failure_returns_service_unavailable_and_keeps_rtc_untrusted() {
     let state = common::mock_state::mock_app_state();
+    // 指向必然立即失败的地址，避免依赖外网/真实 NTP 服务器
+    state
+        .platform
+        .ntp
+        .update_config(gateway_core::config::NtpConfig {
+            server: "127.0.0.1:1".to_string(),
+            sync_interval: 3600,
+        });
     let app = gateway_api::web::build_router(state);
 
-    // 设计约定：NTP 不可达时回落到 RTC，接口不报错（避免运维误判为致命故障）
     let body = tokio::time::timeout(
-        std::time::Duration::from_secs(60),
+        std::time::Duration::from_secs(30),
         call(&app, "POST", "/api/ntp/sync", None),
     )
     .await
-    .expect("校时接口不应挂起超过 60s");
-    assert_eq!(body["code"], 0, "校时接口不应返回错误: {body}");
-    assert_eq!(body["data"]["status"], "synced");
+    .expect("校时接口不应挂起超过 30s");
+    assert_ne!(body["code"], 0, "NTP 失败不得返回成功: {body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("NTP 同步失败"),
+        "应说明 NTP 同步失败并回退 RTC: {body}"
+    );
 
     let body = call(&app, "GET", "/api/ntp/status", None).await;
     assert_eq!(body["code"], 0);
+    assert_eq!(
+        body["data"]["source"], "RTC",
+        "失败后时间源应为 RTC: {body}"
+    );
     assert!(
-        body["data"]["clock_trusted"].as_bool().unwrap(),
-        "校时后时钟应可信: {body}"
+        body["data"]["status"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("error:"),
+        "状态必须保留可读失败原因: {body}"
+    );
+    assert!(
+        body["data"]["last_sync"].is_null(),
+        "失败不得伪造同步时间戳: {body}"
     );
 }
 

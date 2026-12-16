@@ -21,9 +21,17 @@ use super::{now_sec, HealDecision, HealEvent};
 /// 复用配置热重载已验证的总线重建路径（`GatewayRuntime::reset_serial_buses`），
 /// 不新增独立旁路恢复逻辑；走 `reload_lock` 串行化，与并发配置重载互斥。
 pub(super) async fn reset_serial(state: &Arc<AppState>, target: &str) -> Result<(), String> {
+    // B13：与配置保存共用 config_reload_lock，并在锁内重新读取配置快照。
+    // 旧实现不持锁且在等 gateway reload_lock 前就读 cfg；若并发配置保存刚好
+    // 完成（磁盘/内存已新），自愈随后用旧快照重建总线/调度器，会把运行态
+    // 整体回退到旧配置，直到下次保存或重启。
+    let _guard = state.config.config_reload_lock.lock().await;
     let cfg = state.config.load_full();
     let bus_name = serial_bus_target(&cfg.buses, target)?;
-    let points = crate::web::config_apply::expand_points(state, cfg.as_ref());
+    // A4：与 persist_then_apply 同口径——停用点位（enabled=false）不进入采集调度。
+    // expand_points 只做模板展开、不过滤 enabled；不过滤会让自愈重建把停用点位
+    // 重新塞回调度器并恢复采集，直到下次配置保存/重启。
+    let points = enabled_only(crate::web::config_apply::expand_points(state, cfg.as_ref()));
     let rebuilt = state
         .north
         .gateway
@@ -42,6 +50,13 @@ pub(super) async fn reset_serial(state: &Arc<AppState>, target: &str) -> Result<
         target
     );
     Ok(())
+}
+
+/// 只保留启用中的点位（自愈重建调度器与配置热重载同一口径）。
+pub(super) fn enabled_only(
+    points: Vec<gateway_core::config::PointConfig>,
+) -> Vec<gateway_core::config::PointConfig> {
+    points.into_iter().filter(|p| p.enabled).collect()
 }
 
 /// 解析并校验 `ResetSerial` 目标：剥离 `bus:` 前缀，确认它是配置中的串口总线。

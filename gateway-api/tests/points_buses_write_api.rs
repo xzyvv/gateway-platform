@@ -99,7 +99,7 @@ async fn state_with_points() -> (Arc<gateway_api::web::AppState>, axum::Router) 
         },
         {
             "id": "dev2", "name": "dev2", "template": "t1", "bus": "bus0",
-            "protocol": "modbus", "address": "2", "slave_id": 1, "interval": 10
+            "protocol": "modbus", "address": "2", "slave_id": 2, "interval": 10
         }
     ]);
     let cfg: GatewayConfig = serde_json::from_value(v).expect("夹具配置应可反序列化");
@@ -214,6 +214,10 @@ async fn point_offset_apply_touches_only_selected_and_rejects_out_of_range() {
     let p1 = cfg.points.iter().find(|p| p.id == "p1").unwrap();
     let p2 = cfg.points.iter().find(|p| p.id == "p2").unwrap();
     assert_eq!(p1.address_num, Some(11));
+    assert_eq!(
+        p1.address, "30012",
+        "Modbus 展示地址必须随 address_num 同步重建（fc3 + 11 → 30012）"
+    );
     assert_eq!(p2.address_num, Some(5), "未选中的点位不得被改动");
 
     // 负偏移越界 → 整批拒绝（4011），不做限幅：限幅会把点位悄悄压到 0
@@ -264,7 +268,17 @@ async fn point_clone_apply_copies_to_target_and_skips_existing() {
         .expect("目标设备上应出现克隆点位");
     assert_eq!(cloned.device_id.as_deref(), Some("dev2"));
     assert_eq!(cloned.name.as_deref(), Some("电压_copy"));
-    assert_eq!(cloned.address_num, Some(1), "克隆应保留源地址");
+    assert_eq!(
+        cloned.address_num,
+        Some(1),
+        "克隆应保留源 Modbus 寄存器地址"
+    );
+    assert_eq!(
+        cloned.slave_id,
+        Some(2),
+        "克隆点位必须改绑目标设备的从站地址"
+    );
+    assert_eq!(cloned.bus, "bus0", "克隆点位必须使用目标设备的总线");
 
     // 重复克隆：已存在的 id 跳过，不产生重复条目
     let before = current_config(&state).points.len();
@@ -296,6 +310,55 @@ async fn point_clone_apply_copies_to_target_and_skips_existing() {
     .await;
     assert_eq!(body["code"], 4004);
     assert!(body["message"].as_str().unwrap().contains("not found"));
+}
+
+/// B9：查找替换 Modbus address 必须同步更新 address_num（实际寻址字段），
+/// 替换结果不是合法 5 位展示地址时整批拒绝，不得假成功。
+#[tokio::test]
+async fn point_find_replace_address_updates_modbus_address_num() {
+    let (state, app) = state_with_points().await;
+    let mut payload = point_payload("p3", "功率", 0, 10);
+    payload["address"] = json!("30001");
+    let body = call(&app, "POST", "/api/devices/dev1/points", Some(payload)).await;
+    assert_eq!(body["code"], 0, "创建 p3 失败: {body}");
+
+    let body = call(
+        &app,
+        "POST",
+        "/api/point-tools/find-replace/apply",
+        Some(json!({
+            "ids": ["p3"],
+            "field": "address",
+            "from": "30001",
+            "to": "30010"
+        })),
+    )
+    .await;
+    assert_eq!(body["code"], 0, "地址替换失败: {body}");
+    assert_eq!(body["data"]["updated"], 1);
+    let cfg = current_config(&state);
+    let p3 = cfg.points.iter().find(|p| p.id == "p3").unwrap();
+    assert_eq!(p3.address, "30010", "展示地址应更新");
+    assert_eq!(p3.address_num, Some(9), "address_num 必须同步为 0 基偏移 9");
+
+    // 非法替换结果：整批拒绝且落盘配置不变
+    let body = call(
+        &app,
+        "POST",
+        "/api/point-tools/find-replace/apply",
+        Some(json!({
+            "ids": ["p3"],
+            "field": "address",
+            "from": "30010",
+            "to": "XXXXX"
+        })),
+    )
+    .await;
+    assert_ne!(body["code"], 0, "非法展示地址必须拒绝: {body}");
+    let cfg = current_config(&state);
+    let p3 = cfg.points.iter().find(|p| p.id == "p3").unwrap();
+    assert_eq!(p3.address, "30010", "被拒绝的替换不得落盘");
+    assert_eq!(p3.address_num, Some(9), "被拒绝的替换不得改 address_num");
 }
 
 #[tokio::test]

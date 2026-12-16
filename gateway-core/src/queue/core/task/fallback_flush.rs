@@ -13,7 +13,8 @@ use crate::engine::model::DataPoint;
 use crate::queue::storage::QueueStorage;
 
 use super::disk_full::{
-    is_disk_full_error, mono_secs, reclaim_fallback_points, sync_degraded, DISK_FULL_BACKOFF_SECS,
+    disk_full_backoff_active, is_disk_full_error, mono_secs, reclaim_fallback_points,
+    sync_degraded, DISK_FULL_BACKOFF_SECS,
 };
 
 /// #3 修复（数据丢失）：fallback 缓冲只在「下次 enqueue」时被上层 flush——采集
@@ -32,6 +33,11 @@ pub(super) async fn flush_fallback_if_needed(
     disk_full_retry_at: &Arc<AtomicU64>,
 ) {
     if fallback.lock().is_empty() {
+        return;
+    }
+    // A3：磁盘满退避窗口内不要 drain 缓冲去撞注定失败的写——否则每 30s tick
+    // 都会消耗一次 fallback 反弹预算并最终把整个缓冲判丢。退避到期后再探测。
+    if disk_full_backoff_active(disk_full, disk_full_retry_at) {
         return;
     }
     // #106 (fix): items 改用 Arc 共享。旧实现把 Vec move 进 spawn_blocking
@@ -86,7 +92,8 @@ pub(super) async fn flush_fallback_if_needed(
                 .queue_persist
                 .persist_failed
                 .fetch_add(1, Ordering::Relaxed);
-            if is_disk_full_error(&e) {
+            let disk_full_err = is_disk_full_error(&e);
+            if disk_full_err {
                 // DD-18: 冲刷探测仍失败 → 重新退避，避免每批都撞注定失败的写。
                 disk_full.store(true, Ordering::Relaxed);
                 disk_full_retry_at.store(mono_secs() + DISK_FULL_BACKOFF_SECS, Ordering::Relaxed);
@@ -100,15 +107,31 @@ pub(super) async fn flush_fallback_if_needed(
             }
             // 写失败：回退到 fallback 缓冲。复用 push_into_fallback
             // 走反弹计数与优先级淘汰。
-            let mut cnt = retry_count_clone.lock();
-            let (retained, dropped) = {
+            // A3：磁盘满属于系统级降级，使用哨兵计数不消耗反弹预算（同 DataQueue::enqueue）；
+            // 否则磁盘持续满时每 30s 探测一次，5 次后整批缓冲会被判丢。
+            let (retained, dropped, bounce_triggered, bounce_count) = if disk_full_err {
+                let mut no_bounce = 0u32;
                 let mut buf = fallback_clone.lock();
-                crate::queue::push_into_fallback(
+                let (retained, dropped) = crate::queue::push_into_fallback(
                     &mut buf,
                     crate::queue::FALLBACK_CAPACITY,
                     pts,
-                    &mut cnt,
-                )
+                    &mut no_bounce,
+                );
+                (retained, dropped, false, no_bounce)
+            } else {
+                let mut cnt = retry_count_clone.lock();
+                let (retained, dropped) = {
+                    let mut buf = fallback_clone.lock();
+                    crate::queue::push_into_fallback(
+                        &mut buf,
+                        crate::queue::FALLBACK_CAPACITY,
+                        pts,
+                        &mut cnt,
+                    )
+                };
+                let bounce_triggered = dropped > 0 && *cnt == 0;
+                (retained, dropped, bounce_triggered, *cnt)
             };
             if dropped > 0 {
                 metrics_clone
@@ -116,7 +139,7 @@ pub(super) async fn flush_fallback_if_needed(
                     .queue_persist
                     .persist_dropped
                     .fetch_add(dropped as u64, Ordering::Relaxed);
-                if *cnt == 0 {
+                if bounce_triggered {
                     metrics_clone
                         .lock()
                         .queue_persist
@@ -129,7 +152,7 @@ pub(super) async fn flush_fallback_if_needed(
                 n,
                 retained,
                 dropped,
-                *cnt
+                bounce_count
             );
             // DD-17: 冲刷失败后缓冲仍有数据 → 降级态照实上报。
             sync_degraded(metrics, fallback, disk_full.load(Ordering::Relaxed));

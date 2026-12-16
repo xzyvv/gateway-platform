@@ -47,8 +47,24 @@ impl NtpManager {
         }
     }
 
-    /// 立即同步一次
+    /// 立即同步一次（启动/后台周期调用口径：失败静默回退 RTC，不返回 Err 阻断启动）
     pub async fn sync_now(&self) -> GatewayResult<()> {
+        match self.sync_inner().await {
+            Ok(()) => Ok(()),
+            // M1-8 + M2-1: fallback 不返回 Err，避免启动流程中断
+            Err(_) => Ok(()),
+        }
+    }
+
+    /// 立即同步一次（显式调用口径：NTP 失败回退 RTC 时返回 Err，供手动校时接口如实报错）。
+    ///
+    /// 无论成功失败都会更新 `status`（失败保留 `error:` 原因且 source=RTC），
+    /// 区别只在返回值，避免「手动点校时失败却提示已同步」。
+    pub async fn sync_now_strict(&self) -> GatewayResult<()> {
+        self.sync_inner().await
+    }
+
+    async fn sync_inner(&self) -> GatewayResult<()> {
         let server = self.config.lock().server.clone();
         let result = sync_ntp(&server).await;
         let mut status = self.status.lock();
@@ -78,14 +94,13 @@ impl NtpManager {
                     "ntp sync failed: {}, falling back to RTC (system clock continues, drift unbounded)",
                     e
                 );
-                // M1-8 + M2-1: fallback 不返回 Err，避免启动流程中断
                 // M2-1: 告警 metric（metrics 模块暂无 ntp_fallback 字段，仅日志）
                 tracing::error!(
                     target: "ntp_fallback",
-                    ntp_server = % self .config. lock ().server,
+                    ntp_server = % self.config.lock().server,
                     "NTP sync failed, falling back to RTC; clock drift unbounded"
                 );
-                Ok(())
+                Err(e)
             }
         }
     }

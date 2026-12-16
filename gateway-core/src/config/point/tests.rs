@@ -271,3 +271,22 @@ fn description_and_enabled_serde_roundtrip() {
     assert!(!back.enabled);
     assert_eq!(back.description.as_deref(), Some("现场备注"));
 }
+
+/// B9/B11：Modbus 5 位展示地址解析与生成必须互逆，非法输入返回 None。
+#[test]
+fn modbus_display_address_roundtrip_and_rejects_invalid() {
+    assert_eq!(parse_modbus_display_address("30001"), Some(0));
+    assert_eq!(parse_modbus_display_address("30010"), Some(9));
+    assert_eq!(parse_modbus_display_address("40001"), Some(0));
+    assert_eq!(parse_modbus_display_address("00001"), Some(0));
+    assert_eq!(
+        modbus_display_address(Some(3), parse_modbus_display_address("30010")).as_deref(),
+        Some("30010")
+    );
+    // 非法：非 5 位、非数字、1 基偏移为 0
+    assert_eq!(parse_modbus_display_address("3001"), None);
+    assert_eq!(parse_modbus_display_address("300000"), None);
+    assert_eq!(parse_modbus_display_address("3000A"), None);
+    assert_eq!(parse_modbus_display_address("30000"), None);
+    assert_eq!(parse_modbus_display_address(""), None);
+}

@@ -1228,6 +1228,79 @@ fn read_roundtrip_covers_coil_and_register_length_formulas() {
     }
 }
 
+/// B12：FC16 合并写的地址步长必须与 encode_register_values 的实际编码宽度一致。
+#[test]
+fn fc16_write_units_match_encoded_width_without_data_type() {
+    use crate::config::PointConfig;
+
+    let mut legacy = PointConfig {
+        protocol: "modbus".into(),
+        function_code: Some(6),
+        data_type: None,
+        register_count: Some(2),
+        ..Default::default()
+    };
+    assert_eq!(
+        super::encoded_register_count(&legacy),
+        1,
+        "无 data_type 时编码恒为 U16 单寄存器"
+    );
+    assert_eq!(
+        super::encode_register_values(&legacy, 5.0).len(),
+        1,
+        "编码长度必须与合并步长一致"
+    );
+
+    legacy.data_type = Some("f32".into());
+    assert_eq!(super::encoded_register_count(&legacy), 2);
+    assert_eq!(super::encode_register_values(&legacy, 5.0).len(), 2);
+
+    // 两个相邻点位按 1 寄存器步长合并：合并总单元数必须等于寄存器列表长度。
+    let p1 = PointConfig {
+        address_num: Some(10),
+        ..legacy.clone()
+    };
+    let mut p2 = p1.clone();
+    p2.address_num = Some(12);
+    let keys = vec![(10u16, 2u16), (12u16, 2u16)];
+    let batches = super::merge_write_batches(&keys, super::MAX_WRITE_REGISTERS);
+    assert_eq!(batches.len(), 1, "相邻 2 寄存器点位应合并为一帧");
+    assert_eq!(batches[0].units, 4);
+    let total_regs = super::encode_register_values(&p1, 1.0).len()
+        + super::encode_register_values(&p2, 2.0).len();
+    assert_eq!(batches[0].units as usize, total_regs);
+}
+
+/// A1：读路径必须把可写功能码归一化为读功能码，避免轮询时下发写帧。
+#[test]
+fn read_path_normalizes_writable_function_codes() {
+    use crate::config::PointConfig;
+
+    let point = |fc: Option<u8>| PointConfig {
+        slave_id: Some(1),
+        function_code: fc,
+        timeout_ms: None,
+        ..Default::default()
+    };
+
+    // 读功能码保持不变
+    assert_eq!(super::read_function_code(&point(Some(1))), 1);
+    assert_eq!(super::read_function_code(&point(Some(2))), 2);
+    assert_eq!(super::read_function_code(&point(Some(3))), 3);
+    assert_eq!(super::read_function_code(&point(Some(4))), 4);
+    // 写功能码映射到对应读功能码
+    assert_eq!(super::read_function_code(&point(Some(5))), 1);
+    assert_eq!(super::read_function_code(&point(Some(6))), 3);
+    assert_eq!(super::read_function_code(&point(Some(15))), 1);
+    assert_eq!(super::read_function_code(&point(Some(16))), 3);
+    // 未配置/非法值回退 FC03
+    assert_eq!(super::read_function_code(&point(None)), 3);
+    assert_eq!(super::read_function_code(&point(Some(0x0C))), 3);
+    // 分组键也走归一化后的读功能码（FC06 点位与 FC03 点位可合并读）
+    assert_eq!(super::collector::read_group_key(&point(Some(6))).1, 3);
+    assert_eq!(super::collector::read_group_key(&point(Some(15))).1, 1);
+}
+
 /// ROI-11：点位级超时参与合并分组键。
 ///
 /// 不同超时的点位必须落在不同子组，否则只能退化为取最大值；

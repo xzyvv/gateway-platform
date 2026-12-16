@@ -14,21 +14,33 @@
 use super::*;
 
 /// POST /api/ntp/sync — 立即触发一次校时
+///
+/// B14：手动校时必须如实反映结果。`sync_now()` 失败时静默回退 RTC 并返回 Ok
+/// （适合作启动/后台周期调用），但手动接口若照样返回 synced 会让运维误判
+/// 时钟已校准；这里改用 `sync_now_strict()`，失败返回 503 且不写成功审计。
 pub(crate) async fn ntp_sync(
     State(state): State<Arc<AppState>>,
 ) -> Result<impl IntoResponse, ApiError> {
-    state
-        .platform
-        .ntp
-        .sync_now()
-        .await
-        .map_err(ApiError::from)?;
-    // 校时会影响全站时间戳/历史数据对齐，属运维敏感动作
-    state
-        .platform
-        .audit
-        .log("ntp.sync", "gateway", "manual ntp sync", "api");
-    Ok(Json(serde_json::json!({"status": "synced"})))
+    match state.platform.ntp.sync_now_strict().await {
+        Ok(()) => {
+            // 校时会影响全站时间戳/历史数据对齐，属运维敏感动作
+            state
+                .platform
+                .audit
+                .log("ntp.sync", "gateway", "manual ntp sync", "api");
+            Ok(Json(serde_json::json!({"status": "synced"})))
+        }
+        Err(e) => {
+            let msg = format!("NTP 同步失败，已回退 RTC（系统时钟未校准）：{}", e);
+            state.platform.audit.log(
+                "ntp.sync_failed",
+                "gateway",
+                &format!("manual ntp sync failed (fallback RTC): {}", e),
+                "api",
+            );
+            Err(ApiError::service_unavailable(msg))
+        }
+    }
 }
 
 /// `/api/ntp/status` 响应：NTP 字段保持原结构（flatten），额外附上时钟可信度。

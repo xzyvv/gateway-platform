@@ -217,6 +217,56 @@ async fn permanent_4xx_moves_pending_into_dead_letter() {
     );
 }
 
+/// A2：可重试失败行不得被游标跳过。
+///
+/// 首轮 503 让两条 pending 都进入退避重试；端点恢复后，下一轮 flush 必须
+/// **立刻**重新取到并发送这两行。旧实现 send_once 前就标记 processed=true，
+/// 游标越过失败行；只要后续持续有新数据，这两行就永远查不到、最终被上限淘汰。
+#[tokio::test]
+async fn retriable_rows_are_not_skipped_by_cursor_after_endpoint_recovers() {
+    let (url, status, hits) = spawn_stub(503).await;
+    let (client, _metrics, _dir) = new_client(&url, 0);
+    for data_id in [TEST_DATA_ID, TEST_DATA_ID + 1] {
+        let id = client
+            .outbox
+            .lock()
+            .persist(&OutgoingMsg {
+                data_id,
+                data_ids: Vec::new(),
+                topic: url.clone(),
+                payload: b"payload".to_vec(),
+                qos: 1,
+                protocol: "http".into(),
+            })
+            .expect("persist pending");
+        assert!(id > 0);
+    }
+
+    // 首轮：两次请求都返回 503，两条进入可重试状态，仍留在 outbox。
+    client.flush_pending().await;
+    assert_eq!(hits.load(Ordering::SeqCst), 2, "首轮应尝试发送两条 pending");
+    assert_eq!(
+        client.outbox.lock().pending_count(Some("http")).unwrap(),
+        2,
+        "可重试失败后 pending 行必须保留"
+    );
+
+    // 端点恢复：下一轮 flush 必须直接从 outbox 头部重新取到失败行并送达，
+    // 不能因游标已越过它们而先返回空批。
+    status.store(200, Ordering::SeqCst);
+    client.flush_pending().await;
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        4,
+        "恢复后的首轮必须立刻重试两条失败行"
+    );
+    assert_eq!(
+        client.outbox.lock().pending_count(Some("http")).unwrap(),
+        0,
+        "重试成功后 pending 行必须被 ack 删除"
+    );
+}
+
 /// 持续 5xx（可重试）→ 重试到 `MAX_WEBHOOK_ATTEMPTS` → 死信 reason=retry_exhausted。
 ///
 /// `interval_ms = 0` 让指数退避恒为 0，用例无需真等 1s/2s/4s…；

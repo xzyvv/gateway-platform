@@ -38,6 +38,26 @@ async fn ntp_sync_failure_falls_back_to_rtc_without_error() {
     );
 }
 
+/// B14：显式调用（手动校时）必须把 NTP 失败如实返回 Err；`sync_now` 仍保持
+/// 静默回退 RTC 以兼容启动/后台周期调用。
+#[tokio::test]
+async fn ntp_sync_strict_reports_failure_while_sync_now_stays_ok() {
+    let mgr = NtpManager::new(NtpConfig {
+        server: "127.0.0.1:1".to_string(),
+        ..Default::default()
+    });
+
+    let strict = mgr.sync_now_strict().await;
+    assert!(strict.is_err(), "手动校时失败必须返回 Err");
+    let after = mgr.status();
+    assert_eq!(after.source, "RTC");
+    assert!(after.last_sync.is_none());
+    assert!(after.status.starts_with("error:"));
+
+    // 兼容口径不变：非严格入口仍返回 Ok
+    assert!(mgr.sync_now().await.is_ok());
+}
+
 /// 启动即校时：不能先睡满一个同步周期（默认 3600s）才开始。
 ///
 /// 回归背景：原实现 `start()` 进循环先 `sleep(sync_interval)`，导致网关启动后

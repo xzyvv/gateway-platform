@@ -6,7 +6,7 @@ use crate::engine::error::{GatewayError, GatewayResult};
 use crate::engine::metrics::Metrics;
 use crate::engine::model::{DataPoint, Quality};
 use crate::queue::{MemoryStorage, QueueStorage, QueuedItem, FALLBACK_MAX_RETRIES};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 
 /// r15-Q1 (fix): 错误码前缀解析必须可靠。
@@ -270,6 +270,94 @@ async fn dd18_disk_full_backoff_pauses_storage_writes() {
         raw.enqueue_calls.load(Ordering::SeqCst),
         1,
         "退避期内不得再次尝试写库（真暂停，而非只打日志）"
+    );
+}
+
+/// A3：磁盘满写失败不得消耗 fallback 反弹预算（与 DataQueue::enqueue 同口径）。
+#[tokio::test]
+async fn disk_full_enqueue_does_not_consume_retry_budget() {
+    let raw = Arc::new(FaultInjectingStorage::new());
+    raw.fail_enqueue.store(true, Ordering::SeqCst);
+    let storage: Arc<dyn QueueStorage> = raw;
+    let fallback = Arc::new(parking_lot::Mutex::new(std::collections::VecDeque::new()));
+    let retry = Arc::new(parking_lot::Mutex::new(0u32));
+    let metrics = Arc::new(parking_lot::Mutex::new(Arc::new(Metrics::new())));
+    let disk_full = Arc::new(AtomicBool::new(false));
+    let retry_at = Arc::new(AtomicU64::new(0));
+
+    super::enqueue::handle_enqueue(
+        make_points(2),
+        &storage,
+        &fallback,
+        &retry,
+        &metrics,
+        &disk_full,
+        &retry_at,
+    )
+    .await;
+
+    assert!(disk_full.load(Ordering::Relaxed), "磁盘满标志必须置位");
+    assert_eq!(*retry.lock(), 0, "磁盘满失败不得消耗 fallback 反弹预算");
+    assert_eq!(fallback.lock().len(), 2, "整批点必须回退到 fallback 缓冲");
+}
+
+/// A3：磁盘满时 30s tick 反复探测失败，不得把整批 fallback 缓冲判丢。
+///
+/// 旧实现每次失败都递增全局反弹计数，第 6 次失败时整批（此处 3 点）被丢弃；
+/// 修复后磁盘满路径使用哨兵计数，退避到期仍可探测，但数据只受容量约束。
+#[tokio::test]
+async fn disk_full_fallback_flush_repeated_failures_do_not_drop_buffer() {
+    let raw = Arc::new(FaultInjectingStorage::new());
+    raw.fail_enqueue.store(true, Ordering::SeqCst);
+    let storage: Arc<dyn QueueStorage> = raw.clone();
+    let fallback = Arc::new(parking_lot::Mutex::new(
+        make_points(3)
+            .into_iter()
+            .collect::<std::collections::VecDeque<_>>(),
+    ));
+    let retry = Arc::new(parking_lot::Mutex::new(0u32));
+    let metrics = Arc::new(parking_lot::Mutex::new(Arc::new(Metrics::new())));
+    let disk_full = Arc::new(AtomicBool::new(false));
+    let retry_at = Arc::new(AtomicU64::new(0));
+
+    for round in 1..=8 {
+        // 模拟退避窗口到期：允许本轮探测（否则退避期内会直接跳过）。
+        retry_at.store(0, Ordering::Relaxed);
+        super::fallback_flush::flush_fallback_if_needed(
+            &storage, &fallback, &retry, &metrics, &disk_full, &retry_at,
+        )
+        .await;
+        assert_eq!(
+            fallback.lock().len(),
+            3,
+            "第 {} 轮探测失败后缓冲必须完整保留",
+            round
+        );
+    }
+
+    assert_eq!(
+        raw.enqueue_calls.load(Ordering::SeqCst),
+        8,
+        "每轮退避到期应各探测一次"
+    );
+    assert_eq!(*retry.lock(), 0, "磁盘满探测失败不得消耗反弹预算");
+    assert_eq!(
+        metrics
+            .lock()
+            .queue_persist
+            .persist_dropped
+            .load(Ordering::Relaxed),
+        0,
+        "磁盘满反复失败不得丢弃缓冲数据"
+    );
+    assert_eq!(
+        metrics
+            .lock()
+            .queue_persist
+            .fallback_bounce
+            .load(Ordering::Relaxed),
+        0,
+        "磁盘满不是反弹上限事件，不得计入 bounce"
     );
 }
 

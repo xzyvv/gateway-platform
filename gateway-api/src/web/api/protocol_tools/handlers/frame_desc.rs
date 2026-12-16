@@ -111,7 +111,14 @@ pub(crate) fn modbus_verdict(is_tcp: bool, response: &[u8]) -> FrameVerdict {
         ));
     }
     if response[7] & 0x80 != 0 {
-        let code = response[8];
+        // A6：8 字节截断异常帧（declared=2 与总长自洽，但缺少异常码字节）
+        // 直接索引 response[8] 会 panic；按 Invalid 返回，避免接口 500。
+        let Some(&code) = response.get(8) else {
+            return FrameVerdict::Invalid(format!(
+                "MBAP 异常帧过短（{} 字节），缺少异常码，无法解析",
+                response.len()
+            ));
+        };
         return FrameVerdict::Exception {
             code,
             text: exception_text(code),
@@ -410,6 +417,31 @@ mod tests {
     fn unsupported_protocol_is_explicit_not_guessed() {
         let text = describe("s7comm", false, None, &[0x03, 0x00, 0x00], true);
         assert!(text.contains("本协议暂无解析器"), "实际：{text}");
+    }
+
+    /// A6：8 字节的截断 Modbus TCP 异常帧必须判为 Invalid，不得越界 panic。
+    #[test]
+    fn eight_byte_tcp_exception_frame_is_invalid_not_panicking() {
+        // MBAP 长度字段=2 与总长 8 自洽，但缺少异常码字节
+        let frame = [0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x01, 0x83];
+        let verdict = modbus_verdict(true, &frame);
+        assert!(
+            matches!(verdict, FrameVerdict::Invalid(_)),
+            "8 字节截断帧应判为 Invalid"
+        );
+        // describe 路径同样不得 panic
+        let text = describe("modbus", true, None, &frame, false);
+        assert!(text.contains("无法解析"), "实际：{text}");
+    }
+
+    /// A6：9 字节完整异常帧仍正常解析出异常码。
+    #[test]
+    fn nine_byte_tcp_exception_frame_reports_exception_code() {
+        let frame = [0x00, 0x01, 0x00, 0x00, 0x00, 0x03, 0x01, 0x83, 0x02];
+        match modbus_verdict(true, &frame) {
+            FrameVerdict::Exception { code, .. } => assert_eq!(code, 0x02),
+            _ => panic!("应识别为异常帧"),
+        }
     }
 
     #[test]

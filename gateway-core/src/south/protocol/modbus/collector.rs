@@ -13,7 +13,8 @@ use crate::engine::model::{DataPoint, Quality};
 
 use super::{
     build_read_request, convert_value, merge_batches, parse_coils_response, parse_point_value,
-    parse_read_response, CollectorError, CollectorResult, ModbusCollector, ModbusExceptionCode,
+    parse_read_response, read_function_code, CollectorError, CollectorResult, ModbusCollector,
+    ModbusExceptionCode,
 };
 use crate::south::protocol::ResultSlots;
 
@@ -22,11 +23,7 @@ use crate::south::protocol::ResultSlots;
 /// 点位级超时参与分组，保证不同超时的点位不会合进同一帧——否则只能取最大值，
 /// 让快点位为慢点位买单。`None` 表示沿用总线超时，全部落在同一组。
 pub(super) fn read_group_key(p: &PointConfig) -> (u8, u8, Option<u64>) {
-    (
-        p.slave_id.unwrap_or(1),
-        p.function_code.unwrap_or(3),
-        p.timeout_ms,
-    )
+    (p.slave_id.unwrap_or(1), read_function_code(p), p.timeout_ms)
 }
 
 impl ModbusCollector {

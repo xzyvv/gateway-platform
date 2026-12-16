@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use tokio::sync::OwnedMutexGuard;
 
-use crate::config::{BusConfig, ConvertRuleConfig, NtpConfig, VirtualPoint};
+use crate::config::{BusConfig, ConvertRuleConfig, NtpConfig, PointConfig, VirtualPoint};
 use crate::engine::error::GatewayError;
 use crate::north::mqtt::MqttClient;
 use crate::south::bus::BusManager;
@@ -90,6 +90,8 @@ pub struct ReloadPlan {
     pub(super) buses: Option<BusReloadPlan>,
     pub(super) points: Option<PointsReloadPlan>,
     pub(super) mqtt: Option<PreparedMqtt>,
+    /// MQTT 模板渲染所需的点位元数据快照（点位或 MQTT 配置变化时下发到当前客户端）
+    pub(super) mqtt_point_configs: Option<Vec<PointConfig>>,
     pub(super) ntp: Option<NtpConfig>,
     pub(super) convert: Option<Vec<ConvertRuleConfig>>,
     pub(super) virtual_points: Option<Vec<VirtualPoint>>,

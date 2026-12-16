@@ -52,10 +52,14 @@ fn validate_rule(req: &RateRuleReq) -> Result<String, ApiError> {
     if req.name.trim().is_empty() || req.name.len() > 64 {
         return Err(ApiError::bad_request("规则名称不能为空且不超过 64 字符"));
     }
-    if !req.path.starts_with('/') || req.path.len() > 256 {
+    // A7：校验必须针对 trim 后的归一化路径（into_rule 入库时会 trim）。
+    // 旧实现用原始 req.path 判防自锁，`"/api/access* "` 这类尾部带空白的输入
+    // 能通过校验，落库变成 `/api/access*` 后限流全部管理入口，管理员无法进面板解除。
+    let path = req.path.trim();
+    if !path.starts_with('/') || path.len() > 256 {
         return Err(ApiError::bad_request("路径必须以 / 开头且不超过 256 字符"));
     }
-    if covers_access_admin(&req.path) {
+    if covers_access_admin(path) {
         return Err(ApiError::bad_request(
             "限流规则不能覆盖 /api/access/*（限流/任务管理入口），否则误配后无法进入面板解除",
         ));
@@ -211,7 +215,33 @@ pub async fn rate_logs(
 
 #[cfg(test)]
 mod tests {
-    use super::covers_access_admin;
+    use super::{covers_access_admin, validate_rule, RateRuleReq};
+
+    fn sample(path: &str) -> RateRuleReq {
+        RateRuleReq {
+            name: "测试规则".into(),
+            path: path.into(),
+            method: "GET".into(),
+            limit_per_minute: 60,
+            limit_per_hour: 1000,
+            burst: 0,
+            enabled: true,
+        }
+    }
+
+    /// A7：校验必须基于 trim 后的路径，尾部空白不得绕过防自锁。
+    #[test]
+    fn refuses_access_admin_rule_with_surrounding_whitespace() {
+        assert!(validate_rule(&sample("/api/access* ")).is_err());
+        assert!(validate_rule(&sample("  /api/access/*")).is_err());
+        assert!(validate_rule(&sample("/api/access/rate-rules ")).is_err());
+        assert!(validate_rule(&sample("/api/access*")).is_err());
+        // 普通管理接口路径不受影响
+        match validate_rule(&sample(" /api/points ")) {
+            Ok(method) => assert_eq!(method, "GET"),
+            Err(_) => panic!("普通路径应通过"),
+        }
+    }
 
     #[test]
     fn refuses_rules_covering_access_admin() {

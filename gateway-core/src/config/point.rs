@@ -421,6 +421,48 @@ pub fn allowed_function_codes(protocol: &str) -> Option<&'static [u8]> {
     }
 }
 
+/// 由功能码 + 0 基寄存器偏移生成 Modbus 5 位展示地址。
+///
+/// 与前端 `modbusAddressOf` 同一套区段规则：线圈 0xxxx / 离散输入 1xxxx /
+/// 输入寄存器 4xxxx / 保持寄存器 3xxxx，后四位是 1 基地址。
+/// 偏移超过 9998 时返回 `None`（5 位串装不下），由调用方兜底，避免编造错地址。
+///
+/// 模板展开、点位地址偏移与查找替换共用本函数，避免展示地址与实际
+/// `address_num` 寻址口径漂移。
+pub fn modbus_display_address(
+    function_code: Option<u8>,
+    address_num: Option<u16>,
+) -> Option<String> {
+    let offset = u32::from(address_num?) + 1;
+    if offset > 9999 {
+        return None;
+    }
+    let head = match function_code {
+        Some(1) | Some(5) | Some(15) => '0',
+        Some(2) => '1',
+        Some(4) => '4',
+        _ => '3',
+    };
+    Some(format!("{}{:04}", head, offset))
+}
+
+/// 解析 Modbus 5 位展示地址（如 `40001`）为 0 基 `address_num` 偏移。
+///
+/// 只接受 5 位纯数字且后四位为 0001..=9999；首位区号不参与数值换算
+/// （实际寻址由 `address_num + function_code` 决定，调用方可用
+/// [`modbus_display_address`] 重建与功能码自洽的展示串）。非法返回 `None`。
+pub fn parse_modbus_display_address(address: &str) -> Option<u16> {
+    let a = address.trim();
+    if a.len() != 5 || !a.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let one_based: u32 = a[1..].parse().ok()?;
+    if !(1..=9999).contains(&one_based) {
+        return None;
+    }
+    Some((one_based - 1) as u16)
+}
+
 // ===== CT/PT 变比适用范围 =====
 
 /// CT/PT 变比适用范围（按点位单位判定）

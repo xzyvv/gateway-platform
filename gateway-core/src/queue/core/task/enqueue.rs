@@ -92,7 +92,8 @@ pub(super) async fn handle_enqueue(
                 .queue_persist
                 .persist_failed
                 .fetch_add(1, Ordering::Relaxed);
-            if is_disk_full_error(&e) {
+            let disk_full_err = is_disk_full_error(&e);
+            if disk_full_err {
                 disk_full.store(true, Ordering::Relaxed);
                 let retry_at = mono_secs() + DISK_FULL_BACKOFF_SECS;
                 disk_full_retry_at.store(retry_at, Ordering::Relaxed);
@@ -108,20 +109,34 @@ pub(super) async fn handle_enqueue(
             // 待下次 enqueue 成功时由 DataQueue::flush_fallback 重投，
             // 不再静默丢点。缓冲已满时按优先级淘汰最低者。
             //
-            // Bug 183 (N01): 反弹轮次由 push_into_fallback 内部维护：
-            //   - 达到 FALLBACK_MAX_RETRIES 时本批被强制丢弃，记 dropped 指标
-            //   - 磁盘满路径使用哨兵计数 0（与上层 DataQueue::enqueue 行为一致）
-            //     但 task 侧无法识别"磁盘满 vs 其他错误"，因此非磁盘满错误
-            //     会真的消耗反弹计数。
-            let mut cnt = fallback_retry_count.lock();
-            let (retained, dropped) = {
+            // A3：磁盘满属于系统级降级事件，与上层 DataQueue::enqueue 同口径——
+            // 使用哨兵计数 0，不消耗 fallback 反弹预算；否则磁盘持续满时反弹
+            // 计数耗尽会把仍能容纳的数据整批丢弃，降级保护反而造成数据丢失。
+            // 非磁盘满的 DB 错误才消耗预算，防止病态错误无限反弹。
+            let (retained, dropped, bounce_triggered, bounce_count) = if disk_full_err {
+                let mut no_bounce = 0u32;
                 let mut buf = fallback.lock();
-                crate::queue::push_into_fallback(
+                let (retained, dropped) = crate::queue::push_into_fallback(
                     &mut buf,
                     crate::queue::FALLBACK_CAPACITY,
                     pts,
-                    &mut cnt,
-                )
+                    &mut no_bounce,
+                );
+                (retained, dropped, false, no_bounce)
+            } else {
+                let mut cnt = fallback_retry_count.lock();
+                let (retained, dropped) = {
+                    let mut buf = fallback.lock();
+                    crate::queue::push_into_fallback(
+                        &mut buf,
+                        crate::queue::FALLBACK_CAPACITY,
+                        pts,
+                        &mut cnt,
+                    )
+                };
+                // Bug 183 (N01): 若反弹到上限后被丢弃，标记一次反弹事件。
+                let bounce_triggered = dropped > 0 && *cnt == 0;
+                (retained, dropped, bounce_triggered, *cnt)
             };
             if dropped > 0 {
                 metrics
@@ -129,8 +144,7 @@ pub(super) async fn handle_enqueue(
                     .queue_persist
                     .persist_dropped
                     .fetch_add(dropped as u64, Ordering::Relaxed);
-                // Bug 183 (N01): 若反弹到上限后被丢弃，标记一次反弹事件。
-                if *cnt == 0 {
+                if bounce_triggered {
                     metrics
                         .lock()
                         .queue_persist
@@ -142,14 +156,14 @@ pub(super) async fn handle_enqueue(
                     n_points,
                     retained,
                     dropped,
-                    *cnt
+                    bounce_count
                 );
             } else {
                 tracing::info!(
                     "enqueue failed: {} points reclaimed into fallback (retained={}, bounce={})",
                     n_points,
                     retained,
-                    *cnt
+                    bounce_count
                 );
             }
             // DD-17: 回退后缓冲非空 = 数据只在内存里，降级态必须可见。

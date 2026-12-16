@@ -65,7 +65,13 @@ async fn do_save_uplink_config(
     // 取 `gateway.mqtt()` 的**实时**值：热重载可能替换/移除 MQTT 客户端，
     // `state.north.mqtt` 是启动期快照，重载后会指向已被替换的旧客户端。
     if let Some(mqtt) = state.north.gateway.mqtt() {
-        let points: Vec<PointConfig> = new_cfg.points.clone();
+        // A5：与启动/热重载同口径注入「模板展开后且启用」的点位全集；
+        // 旧实现只写入 cfg.points 原始列表，模板设备展开出的点位在模板里
+        // 仍查不到 point_name/unit，且停用点位也被塞进元数据表。
+        let points: Vec<PointConfig> = crate::web::config_apply::expand_points(state, &new_cfg)
+            .into_iter()
+            .filter(|p| p.enabled)
+            .collect();
         mqtt.set_point_configs(points);
     }
 

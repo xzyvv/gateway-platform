@@ -448,6 +448,18 @@ impl MqttClient {
         if points.is_empty() {
             return true;
         }
+        // DataPoint → QueuedItem（id=0，仅用于 build_payload 序列化）
+        let items: Vec<QueuedItem> = points.iter().map(QueuedItem::from_datapoint).collect();
+        let payload_bytes = self.build_payload(&items);
+        self.publish_payload_bypass_queue(&payload_bytes).await
+    }
+
+    /// B8：绕队列直发**已构建好的原始 payload**（未加压缩标志）。
+    ///
+    /// 用于 `/api/uplink/test` 按请求模板渲染出的内容——实际发布字节必须与
+    /// 返回给用户的预览同源，不能偷偷改用已保存的 `payload_template`。
+    /// 与 `publish_bypass_queue` 共用断路器/信号量/pending_ack 槽位/压缩/指标。
+    pub async fn publish_payload_bypass_queue(&self, payload: &[u8]) -> bool {
         // 断路器打开或未连接时直接丢弃（透传模式下不缓存，接受丢失）
         if self.is_circuit_open() || !self.is_connected() {
             self.metrics.inc_mqtt_publish(false);
@@ -482,10 +494,7 @@ impl MqttClient {
             tx,
         });
 
-        // DataPoint → QueuedItem（id=0，仅用于 build_payload 序列化）
-        let items: Vec<QueuedItem> = points.iter().map(QueuedItem::from_datapoint).collect();
-        let payload_bytes = self.build_payload(&items);
-        let payload_bytes = self.maybe_compress(&payload_bytes);
+        let payload_bytes = self.maybe_compress(payload);
 
         match self
             .client
@@ -494,8 +503,8 @@ impl MqttClient {
         {
             Ok(_) => {
                 tracing::debug!(
-                    "passthrough published {} points to {}",
-                    points.len(),
+                    "passthrough published {} payload byte(s) to {}",
+                    payload.len(),
                     self.config.topic
                 );
                 self.metrics.inc_mqtt_publish(true);

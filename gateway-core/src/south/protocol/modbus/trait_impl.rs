@@ -15,10 +15,11 @@ use crate::south::protocol::ResultSlots;
 use super::merge::WriteItem;
 use super::{
     build_read_request, build_write_multi_coils, build_write_multi_registers,
-    clone_collector_error, convert_value, encode_register_values, merge_write_batches,
-    parse_point_value, parse_read_response, read_register_count, reverse_convert, write_kind_of,
-    Collector, CollectorError, CollectorResult, ModbusCollector, ModbusExceptionCode, WriteKind,
-    MAX_WRITE_COILS, MAX_WRITE_REGISTERS,
+    clone_collector_error, convert_value, encode_register_values, encoded_register_count,
+    merge_write_batches, parse_point_value, parse_read_response, read_function_code,
+    read_register_count, reverse_convert, write_kind_of, Collector, CollectorError,
+    CollectorResult, ModbusCollector, ModbusExceptionCode, WriteKind, MAX_WRITE_COILS,
+    MAX_WRITE_REGISTERS,
 };
 
 impl ModbusCollector {
@@ -108,7 +109,9 @@ impl Collector for ModbusCollector {
         point: &'a PointConfig,
     ) -> Pin<Box<dyn Future<Output = CollectorResult<DataPoint>> + Send + 'a>> {
         Box::pin(async move {
-            let fc = point.function_code.unwrap_or(3);
+            // 读路径只认读功能码：可写功能码（5/6/15/16）在轮询时必须归一化，
+            // 否则 FC06 会被当读请求下发成写单寄存器帧。
+            let fc = read_function_code(point);
             if fc == 1 || fc == 2 {
                 // Bug 186 (N16): single-point read uses _with_retry variant.
                 let slave = point.slave_id.unwrap_or(1);
@@ -140,7 +143,7 @@ impl Collector for ModbusCollector {
             // `parse_point_value` 判定越界 → 单点读静默返回 Bad，而批量采集正常。
             let reg_count = read_register_count(point);
             let slave = point.slave_id.unwrap_or(1);
-            let fc = point.function_code.unwrap_or(3);
+            let fc = read_function_code(point);
             let addr = point.address_num.unwrap_or(0);
             // Bug 186 (N16): single-point read uses _with_retry variant.
             let regs = self
@@ -336,12 +339,12 @@ impl Collector for ModbusCollector {
                         let units = if kind == WriteKind::Coil {
                             1
                         } else {
-                            // ROI-11：寄存器宽度必须与**实际写值编码**同源。
-                            // `encode_register_values` 只按 `data_type` 取宽度，这里若优先用
-                            // 手填的 `register_count`，两者矛盾时（如 data_type=f32 却填
-                            // register_count=1）合并出的起始地址会按 1 个寄存器错位，
-                            // 整帧把值写进错误的寄存器。统一复用读侧同一函数。
-                            read_register_count(point)
+                            // ROI-11 + B12：寄存器宽度必须与**实际写值编码**同源。
+                            // encode_register_values 只按 data_type 取宽度（无 data_type
+                            // 恒为 U16=1 个寄存器）；旧实现复用 read_register_count，
+                            // 在「无 data_type + register_count>1」时合并步长与编码
+                            // 长度不一致，FC16 帧里后续点位会写到错误寄存器。
+                            encoded_register_count(point)
                         };
                         groups
                             .entry((slave, kind))

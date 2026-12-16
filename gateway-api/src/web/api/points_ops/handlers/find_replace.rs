@@ -8,6 +8,7 @@ use axum::{extract::State, Json};
 use serde::{Deserialize, Serialize};
 
 use crate::web::types::{ApiError, ApiResponse, AppState};
+use gateway_core::config::{modbus_display_address, parse_modbus_display_address};
 
 #[derive(Deserialize)]
 pub(crate) struct SearchRequest {
@@ -108,7 +109,23 @@ pub(crate) async fn find_replace_apply(
             }
             "address" => {
                 if p.address.contains(req.from.as_str()) {
-                    p.address = p.address.replace(&req.from, &req.to);
+                    let replaced = p.address.replace(&req.from, &req.to);
+                    if p.protocol.eq_ignore_ascii_case("modbus") {
+                        // B9：Modbus 采集只认 address_num，address 是派生的 5 位展示串。
+                        // 必须把替换后的展示地址解析成 address_num 并写回，同时用功能码
+                        // 重建规范展示串，否则接口报成功但实际仍读旧寄存器。
+                        let Some(addr_num) = parse_modbus_display_address(&replaced) else {
+                            return Err(ApiError::bad_request(format!(
+                                "点位 {} 替换后的 Modbus 地址 \"{}\" 不是合法的 5 位展示地址（如 30001），未修改配置",
+                                p.id, replaced
+                            )));
+                        };
+                        p.address_num = Some(addr_num);
+                        p.address = modbus_display_address(p.function_code, Some(addr_num))
+                            .unwrap_or_else(|| addr_num.to_string());
+                    } else {
+                        p.address = replaced;
+                    }
                     count += 1;
                 }
             }

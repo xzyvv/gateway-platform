@@ -92,7 +92,7 @@ fn start_north_dispatcher(
 /// 以与拆分方案的依赖传递结构一致；以 `_` 前缀避免 unused 警告。
 pub(crate) async fn init_north_and_processing(
     config: &GatewayConfig,
-    _chain: &CollectionChain,
+    chain: &CollectionChain,
     metrics: Arc<gateway_core::engine::metrics::Metrics>,
 ) -> Result<NorthProcessing> {
     // ===== Step 8: SQLite 队列 =====
@@ -139,6 +139,10 @@ pub(crate) async fn init_north_and_processing(
         ) {
             Ok(c) => {
                 let arc = Arc::new(c);
+                // A5：启动即注入点位元数据（point_name/unit/device_name），否则自定义
+                // payload_template 引用的这些变量恒渲染为空串。chain.expanded_points
+                // 已是展开且启用（enabled=true）的点位全集。
+                arc.set_point_configs(chain.expanded_points.clone());
                 arc.start();
                 info!("mqtt client connected to broker");
                 Some(arc)

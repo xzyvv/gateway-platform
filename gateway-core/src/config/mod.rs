@@ -50,7 +50,8 @@ pub use mqtt::MqttConfig;
 pub use ntp::NtpConfig;
 pub use opcua::{OpcuaConfig, OpcuaUserConfig};
 pub use point::{
-    allowed_function_codes, AggregationConfig, DeviceConfig, PointConfig, PointTrashEntry,
+    allowed_function_codes, modbus_display_address, parse_modbus_display_address,
+    AggregationConfig, DeviceConfig, PointConfig, PointTrashEntry,
 };
 pub use queue::QueueConfig;
 pub use reload_scope::{reload_scope, ReloadScope};

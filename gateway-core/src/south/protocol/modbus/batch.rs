@@ -23,6 +23,23 @@ pub(crate) fn read_register_count(p: &PointConfig) -> u16 {
         .unwrap_or(1)
 }
 
+/// 把点位配置的功能码归一化为**读**功能码。
+///
+/// 配置校验允许可写功能码（5/6/15/16）用于需要远程写的点位，但轮询读路径
+/// 必须只发读请求：FC05/FC15 是写线圈/多线圈，归一化为 FC01；FC06/FC16 是
+/// 写单/多寄存器，归一化为 FC03。否则配置成 FC06 的点位每轮采集都会把
+/// `count` 当作写入值写进设备寄存器（轮询即改写现场设定值）。
+/// 未知功能码同样回退到 FC03，避免把任意字节当读请求下发。
+pub(crate) fn read_function_code(p: &PointConfig) -> u8 {
+    match p.function_code.unwrap_or(3) {
+        1 | 5 | 15 => 1,
+        2 => 2,
+        4 => 4,
+        3 | 6 | 16 => 3,
+        _ => 3,
+    }
+}
+
 pub(crate) struct Batch<'a> {
     pub(crate) start_addr: u16,
     pub(crate) count: u16,
@@ -89,11 +106,7 @@ pub fn merge_plan(points: &[&PointConfig], gap_threshold: u16) -> Vec<MergeGroup
     let mut groups: std::collections::HashMap<(u8, u8, Option<u64>), Vec<&PointConfig>> =
         std::collections::HashMap::new();
     for p in points {
-        let key = (
-            p.slave_id.unwrap_or(1),
-            p.function_code.unwrap_or(3),
-            p.timeout_ms,
-        );
+        let key = (p.slave_id.unwrap_or(1), read_function_code(p), p.timeout_ms);
         groups.entry(key).or_default().push(*p);
     }
 
@@ -274,6 +287,19 @@ pub(crate) fn merge_write_batches(items: &[(u16, u16)], max_units: u16) -> Vec<W
 /// 3. 两两拼成寄存器（大端）。
 ///
 /// 单寄存器类型（U16/I16，仅 2 字节）跳过 `reorder_bytes`，避免其 `len < 4` 告警刷屏。
+/// 写值编码实际占用的寄存器数（与 [`encode_register_values`] 同源）。
+///
+/// 写路径只按 `data_type` 决定编码宽度（缺省 U16=1 个寄存器）；历史点位若只填了
+/// `register_count` 而没填 `data_type`，编码仍只输出 1 个寄存器。FC16 合并的
+/// 地址步长必须用本函数而不是 `read_register_count`，否则按 `register_count`
+/// 合并出的帧单元数与实际寄存器列表长度不一致，后续点位会被写到错误寄存器。
+pub(crate) fn encoded_register_count(point: &PointConfig) -> u16 {
+    point
+        .data_type_enum()
+        .map(|d| d.register_count())
+        .unwrap_or(1)
+}
+
 pub(crate) fn encode_register_values(point: &PointConfig, raw: f64) -> Vec<u16> {
     let dt = point.data_type_enum().unwrap_or(PointDataType::U16);
     let be: Vec<u8> = match dt {

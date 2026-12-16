@@ -122,24 +122,7 @@ fn default_template_version() -> u32 {
     1
 }
 
-/// 由功能码 + 0 基寄存器偏移生成 Modbus 5 位展示地址。
-///
-/// 与前端 `modbusAddressOf` 同一套区段规则：线圈 0xxxx / 离散输入 1xxxx /
-/// 输入寄存器 4xxxx / 保持寄存器 3xxxx，后四位是 1 基地址。
-/// 偏移超过 9998 时返回 `None`（5 位串装不下），由调用方兜底，避免编造错地址。
-fn modbus_display_address(function_code: Option<u8>, address_num: Option<u16>) -> Option<String> {
-    let offset = u32::from(address_num?) + 1;
-    if offset > 9999 {
-        return None;
-    }
-    let head = match function_code {
-        Some(1) | Some(5) | Some(15) => '0',
-        Some(2) => '1',
-        Some(4) => '4',
-        _ => '3',
-    };
-    Some(format!("{}{:04}", head, offset))
-}
+use crate::config::modbus_display_address;
 
 /// 把历史模板里的数据类型别名（`uint16` / `float` / `double` …）统一成规范名。
 ///

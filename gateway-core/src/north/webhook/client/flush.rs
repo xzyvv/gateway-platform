@@ -82,7 +82,7 @@ impl WebhookClient {
         // - 可重试(网络错误 / 408 / 425 / 429 / 5xx)：保留在 outbox，按指数退避延后重发；
         // - 永久失败(其余 4xx)：重发也不会成功，显式记 error 后从 outbox 移除，避免无限重发。
         // 原实现把「非 2xx」一律视为可重试——端点持续 4xx 时无限重发（MQTT 关闭时更无全局上限）。
-        for (outbox_id, msg) in msgs.iter() {
+        for (idx, (outbox_id, msg)) in msgs.iter().enumerate() {
             let outbox_id = *outbox_id;
             let now = Instant::now();
             // 退避闸门：若该消息尚未到下次可重试时刻，跳过本轮（避免每轮间隔都轰炸故障端点）。
@@ -98,11 +98,15 @@ impl WebhookClient {
                     }
                 }
             }
-            // r59-WH1：进入 send_once 即视为「本轮处理过」。
-            processed.push(true);
+            // A2：先占位 false，只有进入终态（成功/放弃/永久失败）才置 true。
+            // 原实现在 send_once 之前就置 true，Retriable 失败行也被算作「本轮处理过」，
+            // 游标随即推进过它；只要持续有新数据到达，该 pending 行就再也不会被
+            // replay_pending_batch（WHERE id > cursor）查到，最终被 outbox 上限淘汰丢数。
+            processed.push(false);
 
             match self.send_once(msg).await {
                 SendOutcome::Ack => {
+                    processed[idx] = true;
                     // Bug P0-B2 (fix)：成功路径用 remove 物理删除，避免 mark_acked
                     // 保留行到 cleanup_acked 触发（默认 1 小时）。
                     // r80-WH5：删除失败不再静默——残留行会被下一轮 flush 再次 POST，
@@ -152,6 +156,9 @@ impl WebhookClient {
                     })
                     .await;
                     if attempts >= self.config.max_retries {
+                        // 达到尝试上限后本行在本进程内进入终态（转死信或抑制），
+                        // 不再需要后续轮次重试，允许游标越过它。
+                        processed[idx] = true;
                         // 达到尝试上限仍失败：移入**死信表**并删除 outbox 行，
                         // 避免永久重试占满带宽。
                         //
@@ -212,6 +219,7 @@ impl WebhookClient {
                     }
                 }
                 SendOutcome::Permanent(reason) => {
+                    processed[idx] = true;
                     // 4xx 永久失败：**移入死信表**而不是物理删除。
                     //
                     // 现场最常见的成因不是"数据无效"，而是接收端配置错误

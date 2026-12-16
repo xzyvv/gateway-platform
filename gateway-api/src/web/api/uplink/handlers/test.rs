@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::web::services::render_template;
-use gateway_core::engine::model::DataPoint;
 
 /// clamp 历史查询 limit，防止前端传超大值拖垮 SQLite
 pub(crate) fn clamp_history_limit(input: usize) -> usize {
@@ -57,27 +56,11 @@ pub async fn test_uplink(
         }
     };
 
-    let dp = DataPoint::good(
-        req.vars
-            .get("point_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("test_point"),
-        req.vars
-            .get("device_id")
-            .and_then(|v| v.as_str())
-            .unwrap_or("test_device"),
-        req.vars
-            .get("value")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0),
-        req.vars
-            .get("value")
-            .and_then(|v| v.as_f64())
-            .unwrap_or(0.0),
-        "f64",
-    );
+    // B8：实际发送的必须是上面按请求模板渲染出的同一份内容。
+    // 旧实现走 publish_bypass_queue(&[dp])，内部重新 build_payload，用的是已保存的
+    // payload_template（未保存则退回默认 JSON），与返回的 rendered 预览不一致。
     let started = std::time::Instant::now();
-    let published = mqtt.publish_bypass_queue(&[dp]).await;
+    let published = mqtt.publish_payload_bypass_queue(rendered.as_bytes()).await;
     let latency = started.elapsed().as_millis() as u64;
 
     let publish = PublishResult {

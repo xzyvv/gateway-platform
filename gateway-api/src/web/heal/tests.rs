@@ -487,6 +487,26 @@ fn reset_serial_target_must_be_configured_serial_bus() {
     assert!(serial_bus_target(&buses, "bus:/dev/ttyS9").is_err());
 }
 
+/// A4：自愈重建串口总线时，停用点位（enabled=false）不得重新进入采集。
+#[test]
+fn reset_serial_enabled_only_filters_disabled_points() {
+    use gateway_core::config::PointConfig;
+
+    let on = PointConfig {
+        id: "p-on".into(),
+        enabled: true,
+        ..Default::default()
+    };
+    let off = PointConfig {
+        id: "p-off".into(),
+        enabled: false,
+        ..Default::default()
+    };
+    let filtered = super::actions::enabled_only(vec![on, off]);
+    assert_eq!(filtered.len(), 1, "停用点位必须被过滤掉");
+    assert_eq!(filtered[0].id, "p-on");
+}
+
 #[test]
 fn settings_from_config_maps_fields() {
     let c = gateway_core::config::SelfHealConfig {
