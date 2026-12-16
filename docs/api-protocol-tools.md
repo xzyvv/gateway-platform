@@ -2,7 +2,6 @@
 
 > 覆盖「协议工具」域：真实发帧调试、抓包、回放、通讯参数探测、从站扫描、寄存器扫描、
 > 从站模拟、协议转换规则、协议能力清单。这些端点服务于**现场调试**，
-> 按 license v2.0 全部免费（调试分析能力不受产能配额约束）。
 >
 > 路由注册：[`gateway-api/src/web/api/protocol_tools/routes.rs`](../gateway-api/src/web/api/protocol_tools/routes.rs)
 > handler：[`gateway-api/src/web/api/protocol_tools/handlers/`](../gateway-api/src/web/api/protocol_tools/handlers/)

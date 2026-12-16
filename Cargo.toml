@@ -1,5 +1,5 @@
 [workspace]
-members = ["gateway-core", "gateway-api", "gatewayd", "gateway-desktop/src-tauri", "tools/license-issuer"]
+members = ["gateway-core", "gateway-api", "gatewayd", "gateway-desktop/src-tauri"]
 resolver = "2"
 # cargo-fuzz 工程自带 [workspace]，不并入主工作区（避免 nightly/libFuzzer 依赖污染常规构建）
 exclude = ["fuzz"]
@@ -13,7 +13,6 @@ default-members = [
   "gateway-core",
   "gateway-api",
   "gatewayd",
-  "tools/license-issuer",
 ]
 
 # 统一包元信息，子 crate 用 version.workspace = true / edition.workspace = true 引用

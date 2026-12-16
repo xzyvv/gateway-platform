@@ -45,7 +45,7 @@
 
 ## 三、纯元数据（保存即完成，无运行时行为，不提示）
 
-`schema_version`（内部迁移标记）、`point_trash`（回收站）、`license`（授权文件路径/配额）、
+`schema_version`（内部迁移标记）、`point_trash`（回收站）、
 
 ## 四、持久化语义
 

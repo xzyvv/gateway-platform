@@ -112,7 +112,7 @@ Prometheus 暴露（`gateway_core::engine::metrics::sim_consumer`）：
 | 备份一致性（SQLite 在线备份 API + 临时文件原子 rename） | 跨 WAL 一致快照，自动纳入 `-wal` 中已提交未 checkpoint 的行；避免旧「checkpoint 在锁内、copy 在锁外」的撕裂与非原子覆盖 | `queue/storage/sqlite/wal.rs::backup_db_online`（定时备份与启动备份共用） |
 | `disk_full` 标志 + 退避 | 磁盘满时退避，避免 CPU 空转 | 队列写入路径 |
 | 看门狗超时前冲刷 | 重启时未持久化数据 | `platform/watchdog_flush.rs` |
-| FIFO 按 `storage_days` 截断 | 超出保留期的数据按最旧优先丢弃 | 队列保留策略（配额见 `domain/license.rs` 的 `Quota.storage_days`） |
+| FIFO 按固定 30 天截断 | 超出保留期的数据按最旧优先丢弃 | 队列保留策略（固定 30 天，与授权无关） |
 
 > **关键区分**：备份文件 `data_queue.db.bak` 与主库**位于同一块盘**。
 > 它能救回「SQLite 文件逻辑损坏」，救不回「磁盘物理损坏」或「整机丢失」。

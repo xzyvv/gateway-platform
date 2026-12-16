@@ -54,9 +54,9 @@
   const CODE_MESSAGES = {
     4000:'请求参数不合法', 4001:'总线不存在', 4002:'参数校验失败', 4003:'配置应用失败',
     4004:'资源不存在', 4009:'标识已存在', 4010:'当前状态不允许该操作', 4011:'写入值越界',
-    4021:'授权配额不足', 4090:'总线忙', 4150:'不支持的请求格式', 4220:'报文结构不合法',
+    4090:'总线忙', 4150:'不支持的请求格式', 4220:'报文结构不合法',
     4290:'操作过于频繁，请稍后再试', 4503:'设备离线', 5101:'写入失败', 5102:'写入结果未知，请核实设备状态',
-    7001:'未导入授权文件', 7003:'授权已失效', 8000:'未登录或登录已过期', 9999:'服务器内部错误'
+    8000:'未登录或登录已过期', 9999:'服务器内部错误'
   };
   /* 后端常见英文错误 → 中文 */
   const MESSAGE_ZH = {
@@ -335,6 +335,18 @@
     stopSimulator(){ return this.request('POST', '/protocol-tools/simulator/stop'); },
     updateSimulatorRegister(addr, value){ return this.request('PUT', '/protocol-tools/simulator/registers/' + encodeURIComponent(addr), { value: Number(value) }); },
     readIec104Ioas(payload){ return this.request('POST', '/protocol-tools/iec104/ioa-read', payload); },
+    /* 数据质量规则（全局规则，命中后降级质量码并热重装处理管道） */
+    getQualityRules(){ return this.request('GET', '/quality/rules'); },
+    createQualityRule(rule){ return this.request('POST', '/quality/rules', rule); },
+    updateQualityRule(id, patch){ return this.request('PUT', '/quality/rules/' + encodeURIComponent(id), patch); },
+    deleteQualityRule(id){ return this.request('DELETE', '/quality/rules/' + encodeURIComponent(id)); },
+    /* 访问控制：限流规则 / 访问日志 / 统计 */
+    getRateRules(){ return this.request('GET', '/access/rate-rules'); },
+    createRateRule(rule){ return this.request('POST', '/access/rate-rules', rule); },
+    updateRateRule(id, rule){ return this.request('PUT', '/access/rate-rules/' + encodeURIComponent(id), rule); },
+    deleteRateRule(id){ return this.request('DELETE', '/access/rate-rules/' + encodeURIComponent(id)); },
+    getRateStats(){ return this.request('GET', '/access/rate-stats'); },
+    getRateLogs(limit){ return this.request('GET', '/access/rate-logs' + query({ limit: limit || 100 })); },
     /* 日志：当前/归档 tail 下载（文本）与本机日志归档列表 */
     getLogTail(lines, date){
       return this.requestText('GET', '/diagnostics/logs/download' + query({ lines: lines || 500, date: date || '' }));

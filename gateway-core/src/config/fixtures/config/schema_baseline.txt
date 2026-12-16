@@ -89,7 +89,6 @@ GatewayConfig.buses = array
 GatewayConfig.cellular = CellularConfig
 GatewayConfig.convert_rules = array|null
 GatewayConfig.devices = array|null
-GatewayConfig.license = LicenseConfig
 GatewayConfig.modbus_passthrough = ModbusPassthroughConfig
 GatewayConfig.modbus_server = ModbusServerConfig
 GatewayConfig.mqtt = MqttConfig
@@ -105,9 +104,6 @@ GatewayConfig.telemetry = TelemetryConfig
 GatewayConfig.virtual_points = array|null
 GatewayConfig.web = WebConfig
 GatewayConfig.webhook = WebhookConfig
-LicenseConfig.absent_quota = Quota
-LicenseConfig.path = null|string
-LicenseConfig.tier_quotas = array|null
 ModbusPassthroughConfig#required enabled
 ModbusPassthroughConfig#required listen_addr
 ModbusPassthroughConfig#required target_bus
@@ -202,10 +198,6 @@ PointTrashEntry#required point
 PointTrashEntry.deleted_at_ms = integer
 PointTrashEntry.point = PointConfig
 QueueConfig.max_rows = integer
-Quota.max_points = integer|null
-Quota.max_protocols = integer|null
-Quota.northbound_channels = integer|null
-Quota.storage_days = integer|null
 ReconnectBackoffConfig.jitter_ratio = number
 ReconnectBackoffConfig.seconds = array
 SelfHealConfig.check_interval_secs = integer
@@ -224,10 +216,6 @@ TelemetryConfig.metrics_interval_secs = integer
 TelemetryConfig.otlp_endpoint = string
 TelemetryConfig.sample_ratio = number
 TelemetryConfig.service_name = string
-TierQuotaEntry#required quota
-TierQuotaEntry#required tier
-TierQuotaEntry.quota = Quota
-TierQuotaEntry.tier = Tier
 VirtualPoint#required created_at
 VirtualPoint#required formula
 VirtualPoint#required id

@@ -38,7 +38,6 @@ mod config;
 mod devices;
 mod diagnostics;
 mod history;
-mod license;
 mod points;
 mod points_ops;
 mod protocol_tools;
@@ -52,7 +51,6 @@ pub(crate) use audit::*;
 pub(crate) use auth::*;
 pub(crate) use config::*;
 pub(crate) use devices::*;
-pub(crate) use license::*;
 // 以下四个子域只在 `web` 顶层装配其路由构建函数，handler 仅供各自 routes.rs 内部使用，
 // 故精确重导出 `*_routes`（而非 `*` 全量），避免 handler 在祖父级产生 unused_imports。
 pub(crate) use diagnostics::diagnostics_routes;

@@ -63,6 +63,8 @@
     <div class="rail-item" data-page="alarm"><svg class="icon"><use href="#i-bell"/></svg><span>报警配置</span></div>
     <div class="rail-item" data-page="history"><svg class="icon"><use href="#i-history"/></svg><span>历史数据</span></div>
     <div class="rail-item" data-page="toolbox"><svg class="icon"><use href="#i-toolbox"/></svg><span>工具箱</span></div>
+    <div class="rail-item" data-page="quality" data-live-only="1" hidden><svg class="icon"><use href="#i-grid"/></svg><span>质量规则</span></div>
+    <div class="rail-item" data-page="access" data-live-only="1" hidden><svg class="icon"><use href="#i-lock"/></svg><span>访问控制</span></div>
     <div class="rail-bottom">
       <div class="rail-sep"></div>
       <div class="rail-item" data-page="system"><svg class="icon"><use href="#i-settings"/></svg><span>系统配置</span><i class="rail-dirty" id="sysRailDirty" title="系统配置有未保存修改" hidden></i></div>
@@ -895,6 +897,14 @@
   </section>
 
   <!-- ===== 功能页：系统配置（独立设计） ===== -->
+  <section class="fp" data-fp="quality">
+    <div class="fp-wrap"></div>
+  </section>
+
+  <section class="fp" data-fp="access">
+    <div class="fp-wrap"></div>
+  </section>
+
   <section class="fp" data-fp="system">
     <div class="fp-wrap">
       <div class="fp-head">
@@ -1576,6 +1586,7 @@
 <script src="js/44-alarm-page.js"></script>
 <script src="js/45-history.js"></script>
 <script src="js/46-system.js"></script>
+<script src="js/48-governance.js"></script>
 <script src="js/47-tpl.js"></script>
 <script src="js/42b-fw-frames.js"></script>
 <script src="js/06-live-bridge.js"></script>

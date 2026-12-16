@@ -85,11 +85,8 @@ pub(super) async fn restart_service(state: &Arc<AppState>, target: &str) -> Resu
 }
 
 /// 统一的「重启内部服务」实现：持有 `config_reload_lock` → 重载磁盘配置 →
-/// [`crate::web::config_apply::persist_then_apply_skip_quota`]（E 批起为落盘前置：
+/// [`crate::web::config_apply::persist_then_apply`]（E 批起为落盘前置：
 /// save → reload → store → notify）。
-///
-/// 走 skip_quota 入口是刻意的：license 降级/失效时这一路径最需要生效，而它只是
-/// 重新应用已在磁盘上的配置，不引入新的点位规模。普通配置写端点仍受配额校验约束。
 ///
 /// 手动重启端点（`/api/watchdog/services/:name/restart`）与自愈执行器的 `RestartService`
 /// 动作共用此函数，确保恢复路径唯一、不新增旁路。返回 `Err` 时运行时未产生半更新。
@@ -105,13 +102,12 @@ pub(crate) async fn reload_services(
         .config_loader
         .reload()
         .map_err(|e| ApiError::internal(format!("reload failed: {}", e)))?;
-    // 新配置来自磁盘重载而非用户提交，不改变点位规模；license 失效时仍须能重建运行态。
-    let _ = crate::web::config_apply::persist_then_apply_skip_quota(state, &old, &new).await?;
+    let _ = crate::web::config_apply::persist_then_apply(state, &old, &new).await?;
     state
         .platform
         .audit
         .log("config.reload", "gateway", audit_detail, audit_actor);
-    // 热重载指标由 `persist_then_apply_skip_quota` 内部的 `record_reload_attempt`
+    // 热重载指标由 `persist_then_apply` 内部的 `record_reload_attempt`
     // 统一计数（与 succeeded / rejected 配套），此处不再重复 `inc_config_reload()`。
     Ok(())
 }

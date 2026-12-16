@@ -13,9 +13,8 @@
 | SKU 型号 / 设备序列号（**原件填写，入库前脱敏**） | ＿＿＿＿＿＿ |
 | 交付包 sha（包内 `BUILD-INFO.txt` 的 `git_sha` 前 7 位） | ＿＿＿＿＿＿ |
 | 现场工程师 / 客户签字人 | ＿＿＿＿＿＿ |
-| license 状态（已导入 / 现场签发） | ＿＿＿＿＿＿ |
 
-**出发前门禁**（准备清单 K 组）：☐ `verify-deploy.sh --package-only` 全部通过 ☐ sha 与 CI 一致 ☐ `password_hash` 已设 ☐ license 就绪
+**出发前门禁**（准备清单 K 组）：☐ `verify-deploy.sh --package-only` 全部通过 ☐ sha 与 CI 一致 ☐ `password_hash` 已设
 
 ---
 

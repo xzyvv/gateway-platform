@@ -31,7 +31,6 @@
 | `audit_routes` | 读层 | 审计日志查询 |
 | `history_routes` | 读层 | 历史数据查询与 CSV 导出（带截断标记响应头） |
 | `realtime_routes` | 读层 | 实时数据 WebSocket |
-| `license_routes` | 分层 | 授权状态只读 + 导入/激活写入 |
 | `devices_routes` | 分层 | **`/api/devices*` 唯一注册点**：设备 CRUD（原 `config`）+ 设备模板（原 device_ops 已下线） |
 | `points_routes` | 分层 | **`/api/points*` 唯一注册点**：点位 CRUD / 回收站（原 `config`）+ 即时读写 + 虚拟点位 / 批量工具（原 `points_ops`） |
 | `config_routes` | 分层 | **`/api/config*` 唯一注册点** + `/api/buses/*`（热重载 / 校验） |

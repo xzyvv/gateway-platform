@@ -819,58 +819,6 @@ fn factory_template_in_package_is_loadable() {
          若同时禁掉默认凭据，bootstrap 会因「无密码可用」拒绝启动"
     );
 
-    // license 段：四档配额齐全（v2.1 口径：配额只管点位，四档仅 max_points 不同）
-    let license = cfg.license.as_ref().expect("出厂模板必须包含 license 段");
-    let quotas = license
-        .tier_quotas
-        .as_ref()
-        .expect("出厂模板必须带 tier_quotas（否则 license 未带 quota 时查不到档位）");
-    // 档位名用序列化后的字符串比对：配置里写的就是 "core"/"standard"/"pro"/"ultra"，
-    // 只有序列化形态一致，模板里的 tier 字符串才能被正确识别成对应档位。
-    let tiers: Vec<String> = quotas
-        .iter()
-        .map(|q| {
-            serde_json::to_value(q.tier)
-                .expect("tier 应可序列化")
-                .as_str()
-                .expect("tier 应序列化为字符串")
-                .to_string()
-        })
-        .collect();
-    assert_eq!(
-        tiers,
-        vec!["core", "standard", "pro", "ultra"],
-        "tier_quotas 必须覆盖四个档位且按 core→ultra 排列，实际: {:?}",
-        tiers
-    );
-    // 四档的 max_points 必须严格递增，否则「升级档位」在配额上没有任何意义
-    let points: Vec<u32> = quotas
-        .iter()
-        .map(|q| q.quota.max_points.unwrap_or(u32::MAX))
-        .collect();
-    assert!(
-        points.windows(2).all(|w| w[0] < w[1]),
-        "四档 max_points 必须严格递增，实际: {:?}",
-        points
-    );
-
-    // 模板里写死的四档数值必须与代码内置默认表一致。
-    // config 里的值**优先于**内置表，模板抄错一个数字就等于悄悄改了档位容量，
-    // 而现场只表现为「点数超限」——本仓库的 config.json.example 就与内置表
-    // 漂移过（pro 档），所以这里把两者钉在一起。
-    for entry in quotas {
-        let builtin = crate::config::DEFAULT_TIER_QUOTAS
-            .iter()
-            .find(|(t, _)| *t == entry.tier)
-            .map(|(_, q)| q)
-            .expect("模板里的档位必须存在于代码内置默认表");
-        assert_eq!(
-            &entry.quota, builtin,
-            "模板里 {:?} 档的配额与内置默认表不一致（模板值优先，等于悄悄改容量）",
-            entry.tier
-        );
-    }
-
     // ★ 模板的「照注释操作」路径也必须合法：模板注释让用户接好 broker 后把
     // `mqtt.enabled` 改 true，而 `validate_cycle_conflict` 要求点位采集周期
     // **严格小于** `publish_interval`。两者相等（历史模板 5s / 5s）时，用户照做

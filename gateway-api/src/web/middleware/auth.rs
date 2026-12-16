@@ -197,7 +197,6 @@ pub(crate) fn allow_anon_read(state: &Arc<AppState>) -> bool {
 /// - `/api/config*`：整份配置树（含 token、webhook 头、协议凭据，虽已脱敏但仍暴露拓扑）
 /// - `/api/audit*`：审计日志（谁在什么时候改了什么，可被用于反查运维行为）
 /// - `/api/access*`：访问限流规则 / 日志（凭据与访问行为）
-/// - `/api/license*`：授权信息
 /// - `/api/certificates*`：证书清单
 /// - `/api/devices/health*`：设备健康度（可推断产线停机情况）
 /// - `/api/north/dead-letters*`：死信队列（含失败报文原文与可能的凭据）
@@ -215,7 +214,6 @@ fn is_sensitive_read_path(path: &str) -> bool {
         || p.starts_with("/api/config/")
         || p.starts_with("/api/audit")
         || p.starts_with("/api/access")
-        || p.starts_with("/api/license")
         || p.starts_with("/api/certificates")
         || p == "/api/devices/health"
         || p.starts_with("/api/devices/health/")

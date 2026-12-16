@@ -6,7 +6,7 @@
 
 **数据来源**：`gateway-api/src/web/mod.rs`（health 探针）+ `gateway-api/src/web/api/*/routes.rs`（各业务子域）。
 
-**统计**：15 个路由组 / 97 条唯一路径 / 119 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
+**统计**：14 个路由组 / 95 条唯一路径 / 117 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
 
 **鉴权说明**：`token` = 始终需要 `Authorization: Bearer <token>`；`token（allow_anon_read=true 时可匿名）` = 匿名只读开关打开时可不带 token；
 `无` = 公开端点。
@@ -102,15 +102,6 @@
 |---|---|---|---|
 | GET | `/api/history` | token（`allow_anon_read=true` 时可匿名） | `history` |
 | GET | `/api/history/export` | token（`allow_anon_read=true` 时可匿名） | `history_export_csv` |
-
-## `license` — 授权
-
-入口函数：`license_routes`；端点数：2
-
-| 方法 | 路径 | 鉴权 | 处理器 |
-|---|---|---|---|
-| GET | `/api/license` | token（`allow_anon_read=true` 时可匿名） | `get_license` |
-| POST | `/api/license/import` | token | `import_license` |
 
 ## `points` — 点位域（CRUD / 回收站 / 即时读写 / 虚拟点位 / 批量）
 

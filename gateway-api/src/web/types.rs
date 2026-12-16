@@ -148,7 +148,7 @@ impl ConfigRefs {
     }
 }
 
-/// 平台基础设施依赖聚合：NTP/蜂窝/诊断/指标/磁盘历史/审计/license
+/// 平台基础设施依赖聚合：NTP/蜂窝/诊断/指标/磁盘历史/审计
 #[derive(Clone)]
 pub struct PlatformRefs {
     pub ntp: Arc<NtpManager>,
@@ -158,9 +158,6 @@ pub struct PlatformRefs {
     pub disk_history: Arc<gateway_core::engine::monitor::health::DiskHistoryStore>,
     /// 自愈事件存储（真实执行记录，供 /api/watchdog/events 读取）
     pub heal_events: Arc<crate::web::heal::HealEventStore>,
-    /// License 校验器（启动期创建，挂在平台 refs 而非 config refs，
-    /// 因为它的存在与配置节独立——未配置 license 节时也照常构造）。
-    pub license: Arc<gateway_core::license::LicenseManager>,
     /// 审计日志（跨域横切：config/devices/history/uplink/system 等域均写入，
     /// 故归平台基础设施 refs，而非任一功能域 refs）。
     pub audit: Arc<gateway_core::engine::audit::AuditLog>,

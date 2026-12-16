@@ -148,7 +148,6 @@
   "modbus_passthrough": null,
   "virtual_points": null,
   "telemetry": null,
-  "license": null,
   "self_heal": null,
   "queue": {
     "max_rows": 1000000

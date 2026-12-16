@@ -22,21 +22,19 @@
 
 ## 0. 协议族与构建门控
 
-| 协议 | 代码目录 | Cargo feature | 是否在默认发行集 `all-protocols` | 写能力 | 许可证配额 |
+| 协议 | 代码目录 | Cargo feature | 是否在默认发行集 `all-protocols` | 写能力 | 说明 |
 |---|---|---|---|---|---|
-| MC（三菱 QnA 3E/4E/1E） | `gateway-core/src/south/protocol/mc` | `mc` | 是 | 读 + 写 | 仅受全局 `max_protocols` 数量上限约束，无按协议单独门控 |
-| FINS（欧姆龙） | `gateway-core/src/south/protocol/fins` | `fins` | 否（退役观察，仅 `--features fins`） | 读 + 写（含 CPU RUN/STOP） | 同上 |
-| S7Comm（西门子） | `gateway-core/src/south/protocol/s7comm` | `s7comm` | 是 | 读 + 写 | 同上 |
-| OPC UA Client | `gateway-core/src/south/protocol/opcua` | `opcua-client`（`opcua` 为 client+server 别名） | 是 | **仅读**（未覆写 `write`） | 同上 |
-| BACnet MS/TP | `gateway-core/src/south/protocol/bacnet_mstp` | `bacnet-mstp`（依赖 `bacnet`） | 否（退役观察） | **仅读**（未覆写 `write`） | 同上 |
-| IEC 60870-5-101 | `gateway-core/src/south/protocol/iec101` | `iec101` | 是 | **仅读**（未覆写 `write`） | 同上 |
+| MC（三菱 QnA 3E/4E/1E） | `gateway-core/src/south/protocol/mc` | `mc` | 是 | 读 + 写 | 无单独门控 |
+| FINS（欧姆龙） | `gateway-core/src/south/protocol/fins` | `fins` | 否（退役观察，仅 `--features fins`） | 读 + 写（含 CPU RUN/STOP） | 无单独门控 |
+| S7Comm（西门子） | `gateway-core/src/south/protocol/s7comm` | `s7comm` | 是 | 读 + 写 | 无单独门控 |
+| OPC UA Client | `gateway-core/src/south/protocol/opcua` | `opcua-client`（`opcua` 为 client+server 别名） | 是 | **仅读**（未覆写 `write`） | 无单独门控 |
+| BACnet MS/TP | `gateway-core/src/south/protocol/bacnet_mstp` | `bacnet-mstp`（依赖 `bacnet`） | 否（退役观察） | **仅读**（未覆写 `write`） | 无单独门控 |
+| IEC 60870-5-101 | `gateway-core/src/south/protocol/iec101` | `iec101` | 是 | **仅读**（未覆写 `write`） | 无单独门控 |
 
 依据：`gateway-core/Cargo.toml:87`（default）、`:118`（all-protocols 不含 fins / bacnet-mstp）、
 `:130`（opcua-client）、`:134`（s7comm）、`:136`（bacnet-mstp）、`:138`（mc）、`:140`（fins）、`:142`（iec101）；
 模块门控见 `gateway-core/src/south/protocol/mod.rs:14 / :21 / :46 / :50 / :54 / :57`。
 
-许可证只校验「已启用协议实例数」这一全局计数（`gateway-core/src/domain/license.rs:69`、`:132`），
-**6 个协议族都没有各自的授权开关**；因此本列只说明「会被计入配额」，不构成优先级依据。
 
 读能力说明：MC / S7 / FINS 用自建 socket（无总线层重试）；
 MSTP / IEC101 走 `BusManager::transaction`，读事务可按全局 `retry_count` 重发；

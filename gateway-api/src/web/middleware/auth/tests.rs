@@ -199,7 +199,6 @@ fn sensitive_read_audit_and_access_paths() {
     assert!(is_sensitive_read_path("/api/audit/logs"));
     assert!(is_sensitive_read_path("/api/access/rate-rules"));
     assert!(is_sensitive_read_path("/api/access/rate-logs"));
-    assert!(is_sensitive_read_path("/api/license"));
     assert!(is_sensitive_read_path("/api/certificates"));
 }
 

@@ -76,7 +76,6 @@ pub const STATE_CONFLICT: i32 = 4010;
 /// 现场表现为「我明明写了却没生效」，比明确报错更难排查。
 pub const WRITE_OUT_OF_RANGE: i32 = 4011;
 /// 授权有效但档位配额不足
-pub const QUOTA_EXCEEDED: i32 = 4021;
 /// 总线忙（协议工具会话租约冲突；HTTP 200 + 业务码）
 pub const BUS_BUSY: i32 = 4090;
 /// 请求 Content-Type 不受支持（由 envelope 从 HTTP 415 归一）
@@ -105,10 +104,6 @@ pub const WRITE_UNCERTAIN: i32 = 5102;
 
 // ===== 7xxx / 8xxx =====
 
-/// License 未导入
-pub const LICENSE_REQUIRED: i32 = 7001;
-/// License 失效（过期 / 设备码不符 / 篡改 / 验签失败）
-pub const LICENSE_INVALID: i32 = 7003;
 /// 未认证 / token 失效
 pub const UNAUTHORIZED: i32 = 8000;
 /// 越权访问他人资源（如回放会话归属不符）
@@ -141,7 +136,6 @@ pub const ALL_CODES: &[(i32, &str)] = &[
     (DUPLICATE_ID, "id 已存在"),
     (STATE_CONFLICT, "资源状态冲突"),
     (WRITE_OUT_OF_RANGE, "写入值超出允许范围"),
-    (QUOTA_EXCEEDED, "授权配额不足"),
     (BUS_BUSY, "总线忙"),
     (UNSUPPORTED_MEDIA_TYPE, "Content-Type 不受支持"),
     (UNPROCESSABLE, "请求体结构不合法"),
@@ -153,8 +147,6 @@ pub const ALL_CODES: &[(i32, &str)] = &[
     (SERVICE_UNAVAILABLE, "依赖能力暂不可用"),
     (WRITE_FAILED, "点位写入失败（可安全重试）"),
     (WRITE_UNCERTAIN, "点位写入结果未知（先读回核实）"),
-    (LICENSE_REQUIRED, "尚未导入授权"),
-    (LICENSE_INVALID, "授权已失效"),
     (UNAUTHORIZED, "未认证或登录已失效"),
     (API_KEY_SCOPE, "越权访问他人资源"),
     (SENSITIVE_FIELD_DENIED, "敏感字段拒绝修改"),
@@ -271,10 +263,6 @@ mod tests {
         assert_eq!(http_status(CONFIG_OR_JSON), StatusCode::BAD_REQUEST);
         // 限流必须是 429
         assert_eq!(http_status(RATE_LIMITED), StatusCode::TOO_MANY_REQUESTS);
-        // 授权：统一 403，避免走 ApiResponse 时被误映射成 500
-        for code in [LICENSE_REQUIRED, LICENSE_INVALID] {
-            assert_eq!(http_status(code), StatusCode::FORBIDDEN, "code={code}");
-        }
         // 鉴权：未认证 401，权限不足 403
         assert_eq!(http_status(UNAUTHORIZED), StatusCode::UNAUTHORIZED);
         for code in [API_KEY_SCOPE, SENSITIVE_FIELD_DENIED] {
@@ -359,7 +347,6 @@ mod tests {
         assert!(!retryable(NOT_FOUND));
         assert!(!retryable(INVALID_PARAM));
         assert!(!retryable(UNAUTHORIZED));
-        assert!(!retryable(LICENSE_REQUIRED));
         // 9999 不能因为落在 9xxx 被归到 auth
         assert_eq!(category(INTERNAL), "server");
     }

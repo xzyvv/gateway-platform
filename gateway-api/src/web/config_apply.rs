@@ -124,130 +124,6 @@ fn record_reload_rejected(state: &Arc<AppState>, bucket: RejectBucket) {
     counter.fetch_add(1, Ordering::Relaxed);
 }
 
-/// v2.1 license 配额校验：**只有采集点数是硬约束**，超限即拒绝保存配置。
-///
-/// 口径变更（v2.0 → v2.1）：协议种类数与北向通道数从「拒绝保存」降级为「告警」。
-/// 这两项反映的是部署形态而非产能规模，按它们拦保存会在交付现场反复咬人
-/// （买的是高档位，配置里多挂一个协议就被拒），且四档默认表里本就是「不限」。
-/// 保留告警是为了让显式配置了上限的部署仍能看见「已超出本项目约定」。
-///
-/// 设计依据 `docs/design/license-v2-quota.md` §5.2/§6：任何**新增/修改配置**操作
-/// 超出**点位**上限时须拒绝。
-/// 拒绝的错误码按**授权状态**翻译（见 [`ApiError::license_denied`]）：
-/// 授权有效但档位配额不够 → 4021；从未导入 → 7001；授权已失效 → 7003。
-/// storage_days 不属授权（v2.1）：历史保留固定 30 天，由队列 maintenance 按 FIFO
-/// 截断执行，与配置保存无关，此处不查。
-pub(crate) fn check_config_quota(
-    state: &Arc<AppState>,
-    cfg: &GatewayConfig,
-) -> Result<(), ApiError> {
-    let license = state.platform.license.as_ref();
-
-    // 硬约束：仅采集点数
-    license
-        .check_quota(
-            gateway_core::license::QuotaKind::Points,
-            count_points(state, cfg),
-        )
-        .map_err(|e| {
-            // 按**授权状态**翻译错误码：失效 → 7003 / 未导入 → 7001 / 有效但档位不够 → 4021。
-            // 一律 4021 会把「授权过期」误导成「配额不足」，把「没导入」误导成「升级档位」。
-            ApiError::license_denied(&license.current(), e.to_string())
-        })?;
-
-    // 软约束：协议种类数 / 北向通道数仅告警，不阻断保存
-    let quota = license.current().quota.clone();
-    let usage = gateway_core::license::QuotaUsage {
-        points: count_points(state, cfg),
-        protocols: count_protocols(state, cfg),
-        storage_days: 0,
-        northbound_channels: count_northbound_channels(cfg),
-    };
-    for kind in quota.warned_kinds(&usage) {
-        let limit = kind.value_in(&quota).unwrap_or_default();
-        let actual = match kind {
-            gateway_core::license::QuotaKind::Protocols => usage.protocols,
-            gateway_core::license::QuotaKind::NorthboundChannels => usage.northbound_channels,
-            gateway_core::license::QuotaKind::Points => usage.points,
-            gateway_core::license::QuotaKind::StorageDays => usage.storage_days,
-        };
-        tracing::warn!(
-            "配置超出本项目约定的{}上限（约定 {}，实际 {}）——v2.1 起该项只告警、不阻断保存",
-            kind.label_zh(),
-            limit,
-            actual
-        );
-    }
-
-    Ok(())
-}
-
-/// 计算 GatewayConfig 中点位总数（与运行时口径一致：devices 模板展开后的真实点位）。
-///
-/// C21: 旧实现直接累加 `devices.len()`（每个 device 记 1 点），当模板每设备展开为
-/// 多点时会严重**低估**点数 → 可保存超出 license 许可的点位，配额形同虚设。
-/// 改为复用运行时同一套 [`expand_points`] 展开结果，保证「配额计数 = 实际运行点数」。
-pub(crate) fn count_points(state: &Arc<AppState>, cfg: &GatewayConfig) -> u32 {
-    expand_points(state, cfg).len() as u32
-}
-
-/// 计算已配置的协议数（去重：相同 protocol 字段算 1）
-///
-/// #12: 必须与点位计数同口径——按 devices 模板**展开后**的点位统计。
-/// 旧实现只遍历 `cfg.points`，而模板化配置下 `points` 常为空 → 协议数恒为 0，
-/// 「协议种类」配额形同虚设（可保存任意多协议）。改传 state 以复用 expand_points。
-pub(crate) fn count_protocols(state: &Arc<AppState>, cfg: &GatewayConfig) -> u32 {
-    use std::collections::HashSet;
-    let mut seen = HashSet::new();
-    for p in expand_points(state, cfg) {
-        seen.insert(p.protocol.clone());
-    }
-    seen.len() as u32
-}
-
-/// 计算已启用的北向通道数（mqtt / webhook / cellular / opcua /
-/// modbus_server / modbus_passthrough / telemetry 各自 enabled 才算）。
-///
-/// B-1 修复：旧实现只覆盖 mqtt / webhook / cellular 4 类，遗漏
-/// `opcua` / `modbus_server` / `modbus_passthrough` / `telemetry` —— 后 4
-/// 类的配置项全部 `enabled=true` 后仍判定为 0 条占用，配额形同虚设。
-/// 现统一为「全部通道只要 enabled 即占 1 个配额」，与前端展示 / 概览
-/// 口径完全一致（n+1 必须等于运行时实际启用的北向消费者数量）。
-///
-/// 维护说明：新增北向通道时**必须**同时：
-/// 1. 在本函数追加一行 `is_some_and(|c| c.enabled)` 计数；
-/// 2. 在 `tests/license_quota_checks.rs` 加 `test_northbound_quota_counts_all_sinks`
-///    等覆盖，避免再次漏算。
-pub(crate) fn count_northbound_channels(cfg: &GatewayConfig) -> u32 {
-    let mut n = 0;
-    if cfg.mqtt.enabled {
-        n += 1;
-    }
-    if cfg.webhook.as_ref().is_some_and(|w| w.enabled) {
-        n += 1;
-    }
-    if cfg.cellular.as_ref().is_some_and(|c| c.enabled) {
-        n += 1;
-    }
-    // 北向 OPC UA Server 未编入当前发行版时，即使配置里 enabled=true 也不会启动
-    // （见 north::server::registry 的告警分支），因此不能占授权配额：
-    // 否则现场会看到「北向通道超限」，而实际运行的通道数是 0。
-    #[cfg(feature = "opcua-server")]
-    if cfg.opcua.as_ref().is_some_and(|o| o.enabled) {
-        n += 1;
-    }
-    if cfg.modbus_server.as_ref().is_some_and(|m| m.enabled) {
-        n += 1;
-    }
-    if cfg.modbus_passthrough.as_ref().is_some_and(|m| m.enabled) {
-        n += 1;
-    }
-    if cfg.telemetry.as_ref().is_some_and(|t| t.enabled) {
-        n += 1;
-    }
-    n
-}
-
 /// 展开设备模板为最终点位列表（无 devices 或为空时回退 `cfg.points`）。
 ///
 /// 收敛原 post_config / rollback / apply_reload / reload_points / batch_* 中
@@ -605,15 +481,13 @@ pub(crate) fn ensure_system_secrets_allowed(
 /// 前端可能原样回传 `GET /api/config` 的 `"********"` 占位值，若拿入参做快照
 /// 会把占位串当作凭据落库（回滚时读到错误凭据），也会因占位值 != 旧值而误报「已变更」。
 ///
-/// D-06：本函数是**唯一**的用户配置写回路径（整份替换 / 增量编辑 / 元数据变更共用），
-/// 在此集中做 license 配额前置校验（V-8），避免各端点各自校验导致覆盖不全。
-/// 唯一例外是 [`persist_then_apply_skip_quota`]，仅供自愈重建运行态使用。
+/// D-06：本函数是**唯一**的用户配置写回路径（整份替换 / 增量编辑 / 元数据变更共用）。
 pub(crate) async fn persist_then_apply(
     state: &Arc<AppState>,
     old: &GatewayConfig,
     new: &GatewayConfig,
 ) -> Result<(ReloadOutcome, GatewayConfig), ApiError> {
-    persist_then_apply_inner(state, old, new, false, true).await
+    persist_then_apply_inner(state, old, new, true).await
 }
 
 /// 从磁盘重新加载配置：跳过“新增 DI 重复”门禁。
@@ -626,30 +500,13 @@ pub(crate) async fn persist_then_apply_disk_reload(
     old: &GatewayConfig,
     new: &GatewayConfig,
 ) -> Result<(ReloadOutcome, GatewayConfig), ApiError> {
-    persist_then_apply_inner(state, old, new, false, false).await
-}
-
-/// 自愈 / 看门狗重启专用入口：重新应用**磁盘上已经保存的**配置，跳过 license 配额校验。
-///
-/// 为什么不校验：这里的 `new` 来自 `config_loader.reload()`，不是用户新提交的规模变更，
-/// 重建运行态不会让点位变多。license 失效或降级时恰恰最需要让采集恢复，若仍按当前
-/// 档位拒绝，就把「授权问题」升级成「服务永久停摆」——`system::handlers::config`
-/// 的回滚注释也明确要求自愈路径豁免此校验。
-///
-/// 普通配置写端点必须继续走 [`persist_then_apply`]，配额校验不得被绕过。
-pub(crate) async fn persist_then_apply_skip_quota(
-    state: &Arc<AppState>,
-    old: &GatewayConfig,
-    new: &GatewayConfig,
-) -> Result<(ReloadOutcome, GatewayConfig), ApiError> {
-    persist_then_apply_inner(state, old, new, true, false).await
+    persist_then_apply_inner(state, old, new, false).await
 }
 
 async fn persist_then_apply_inner(
     state: &Arc<AppState>,
     old: &GatewayConfig,
     new: &GatewayConfig,
-    skip_quota: bool,
     check_data_id_conflicts: bool,
 ) -> Result<(ReloadOutcome, GatewayConfig), ApiError> {
     // P0-2：先还原脱敏占位值，校验/热重载/落盘看到的都是真实值。
@@ -666,12 +523,6 @@ async fn persist_then_apply_inner(
     if let Err(e) = validate_template_expansion(state, &new) {
         record_reload_rejected(state, RejectBucket::Include);
         return Err(e);
-    }
-    if !skip_quota {
-        if let Err(e) = check_config_quota(state, &new) {
-            record_reload_rejected(state, RejectBucket::Other);
-            return Err(e);
-        }
     }
     // 契约层如实上报：本次变更哪些分节可在线生效、哪些需重启（基于还原后的真实配置比较）
     let scope = reload_scope(old, &new);

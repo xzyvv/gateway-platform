@@ -56,7 +56,7 @@
 | `shard.rs` | 配置分片：`include` 机制多文件加载合并 |
 | `reload_scope.rs` | 分节热更能力判定（`applied` / `restart_required` / 纯元数据） |
 | `convert.rs` | 协议转换规则配置（raw / linear / enum 三档模板） |
-| `bus.rs` / `point.rs` / `virtual_point.rs` / `mqtt.rs` / `web.rs` / `opcua.rs` / `webhook.rs` / `modbus_server.rs` / `modbus_passthrough.rs` / `cellular.rs` / `ntp.rs` / `telemetry.rs` / `backoff.rs` / `license.rs` / `self_heal.rs` / `groups_assets.rs` | 各配置结构体（Serde 反序列化；cellular 归属 config 层避免反向依赖） |
+| `bus.rs` / `point.rs` / `virtual_point.rs` / `mqtt.rs` / `web.rs` / `opcua.rs` / `webhook.rs` / `modbus_server.rs` / `modbus_passthrough.rs` / `cellular.rs` / `ntp.rs` / `telemetry.rs` / `backoff.rs` / `self_heal.rs` | 各配置结构体（Serde 反序列化；cellular 归属 config 层避免反向依赖） |
 | `template.rs` | `TemplateManager`：内置+自定义设备模板 |
 | `store/uplink_test_history.rs` | 上送测试历史记录（SQLite 落盘） |
 | `store/rate_rules.rs` | API 限流规则 + 访问日志（SQLite） |

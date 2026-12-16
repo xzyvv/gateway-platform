@@ -1084,7 +1084,6 @@ function renderSystem(){
           <div class="fld"><label>固件版本</label><input value="v2.1.4 (build 20261120)" readonly /></div>
           <div class="fld"><label>硬件版本</label><input value="Rev.C" readonly /></div>
           <div class="fld"><label>运行时间</label><input id="sysUptime" value="${sysUptimeText()}" readonly /></div>
-          <div class="fld"><label>授权模块</label><input value="采集 / 转发 / 工具箱（正式授权）" readonly /></div>
         </div>
         <div class="fp-sep"></div>
         <div class="fp-hint">运行时间与顶部状态栏同源，按网关上电时刻累计。</div>

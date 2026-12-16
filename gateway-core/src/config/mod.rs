@@ -31,7 +31,6 @@ mod validate;
 mod web;
 mod webhook;
 
-mod license;
 mod queue;
 mod virtual_point;
 
@@ -44,7 +43,6 @@ pub use backoff::ReconnectBackoffConfig;
 pub use bus::{BusConfig, OpcUaClientConfig};
 pub use cellular::CellularConfig;
 pub use convert::{ConvertEnumItemConfig, ConvertRuleConfig};
-pub use license::{default_quota_for_tier, LicenseConfig, TierQuotaEntry, DEFAULT_TIER_QUOTAS};
 pub use loader::{sanitize_legacy_consumer_exclusivity, ConfigLoader};
 pub use modbus_passthrough::ModbusPassthroughConfig;
 pub use modbus_server::ModbusServerConfig;
@@ -267,10 +265,6 @@ pub struct GatewayConfig {
     #[serde(default)]
     pub telemetry: Option<TelemetryConfig>,
 
-    /// License 校验配置（默认不启用：未导入 license 时一切照常，tier=core）
-    #[serde(default)]
-    pub license: Option<LicenseConfig>,
-
     /// 自愈执行器配置（默认不启用：opt-in，存量部署零影响）
     #[serde(default)]
     #[validate(nested)]
@@ -308,7 +302,6 @@ impl Default for GatewayConfig {
             webhook: None,
             virtual_points: None,
             telemetry: None,
-            license: None,
             self_heal: None,
             queue: QueueConfig::default(),
         }

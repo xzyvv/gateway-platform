@@ -192,16 +192,6 @@ fn south_protocol_must_not_depend_on_pipeline() {
     );
 }
 
-/// config（配置层）不得引用 license（授权层）
-///
-/// 二者曾经互指：`config::license` 需要 `Tier` / `Quota`，而 `LicenseManager`
-/// 需要 `LicenseConfig`，形成 `config ↔ license` 双向循环。授权领域模型已下沉至
-/// 中立层 `crate::domain::license`，配置层现在只引用中立层。
-#[test]
-fn config_must_not_depend_on_license() {
-    assert_no_forbidden(&src_dir().join("config"), &["crate::license::"]);
-}
-
 /// domain（中立层）不得依赖任何业务层
 ///
 /// 中立层是"上提/下沉共享类型"的落点：一旦它反向依赖 config / license /
@@ -212,7 +202,6 @@ fn domain_must_be_layer_neutral() {
         &[src_dir().join("domain.rs"), src_dir().join("domain")],
         &[
             "crate::config::",
-            "crate::license::",
             "crate::south::",
             "crate::north::",
             "crate::pipeline::",

@@ -74,6 +74,8 @@ const PAGE_INFO = {
   alarm:    {title:'报警配置', icon:'i-bell',       desc:'按测点配置越限与状态报警规则，决定告警级别与触发动作。'},
   history:  {title:'历史数据', icon:'i-history',    desc:'按测点查询历史采样值、统计极值并导出数据。'},
   toolbox:  {title:'工具箱',   icon:'i-toolbox',   desc:'报文调试、串口助手、端口扫描等运维辅助工具集合。'},
+  quality:  {title:'质量规则', icon:'i-grid',      desc:'实时模式下配置数据质量降级规则（range / rate / nan）。'},
+  access:   {title:'访问控制', icon:'i-lock',      desc:'实时模式下配置 API 限流规则并查看访问日志与统计。'},
   system:   {title:'系统配置', icon:'i-settings',  desc:'用户权限、设备网络、时间与日志等系统级参数配置。'}
 };
 /* 当前功能页 key：'workbench' 表示工作台，其余为 PAGE_INFO 中的键 */
@@ -118,6 +120,8 @@ function switchPage(key){
   if(curPage === 'toolbox')   renderToolbox();
   if(curPage === 'alarm')     renderAlarm();
   if(curPage === 'history')   renderHistory();
+  if(curPage === 'quality')   renderQualityRules();
+  if(curPage === 'access')    renderAccessControl();
   if(curPage === 'system')    renderSystem();
   if(curPage === 'template')  renderTemplates();
   return true;

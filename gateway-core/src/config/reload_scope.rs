@@ -11,8 +11,6 @@
 //! - 新增顶层配置分节时，必须在 [`reload_scope`] 中显式归类（热更 / 需重启 / 纯元数据），
 //!   并补齐本文件底部单测，避免出现「保存成功但既不生效也无提示」的静默分节。
 //!
-//! 纯元数据分节（`license`）没有运行时消费者，
-//! 不进入任一列表。
 //!
 //! 注意：`virtual_points` **不是**纯元数据——它由 core 的虚拟点位引擎消费，
 //! 公式改动可在运行中热重载（引擎内 `ArcSwap` 原子替换规则集），故归入 `applied`。
@@ -131,7 +129,7 @@ pub fn reload_scope(old: &GatewayConfig, new: &GatewayConfig) -> ReloadScope {
         scope.restart_required.push("queue");
     }
 
-    // 纯元数据：license / schema_version
+    // 内部字段：schema_version
     // 无运行时消费者，不列入任一列表（落盘即完成）。
     scope
 }
@@ -289,7 +287,6 @@ mod tests {
             ("modbus_passthrough", "restart"),
             ("virtual_points", "applied"),
             ("telemetry", "restart"),
-            ("license", "silent"),
             ("self_heal", "restart"),
             ("queue", "restart"),
         ];

@@ -6,7 +6,6 @@
 //! - 本文件：AppState 组装、Step 12-13 装配主流程
 //! - `deps`：AppState 重依赖（诊断 / 磁盘历史）与死信门面
 //! - `web`：WebConfig 准备与 Web Server 启动
-//! - `license`：License 加载与重校验 / NTP 对账任务
 //! - `services`：报警引擎与透传模式启动
 
 use std::sync::Arc;
@@ -23,15 +22,10 @@ use gateway_core::south::bus::SerialManager;
 use gateway_core::south::scheduler::Scheduler;
 
 mod deps;
-mod license;
 mod services;
 mod web;
 
 pub(crate) use deps::{build_app_state_dependencies, AppDeps};
-#[allow(unused_imports)] // 部分入口供 bootstrap 其它模块按原路径引用
-pub(crate) use license::{
-    init_license, spawn_license_ntp_resync_watch, spawn_license_refresh_loop, LicenseInit,
-};
 pub(crate) use services::{start_alarm_engine, start_passthrough_mode};
 #[allow(unused_imports)] // 部分入口供 bootstrap 其它模块按原路径引用
 pub(crate) use web::{
@@ -60,7 +54,6 @@ pub(crate) struct AppStateInputs<'a> {
     pub(crate) gateway: &'a Arc<GatewayRuntime>,
     pub(crate) passthrough_manager: &'a Option<Arc<MqttPacketPassthrough>>,
     pub(crate) north_servers: Vec<Arc<dyn NorthServer>>,
-    pub(crate) license: Arc<gateway_core::license::LicenseManager>,
     pub(crate) cellular: Option<Arc<gateway_core::platform::cellular::CellularManager>>,
     /// 审计日志实例（由 bootstrap 提前创建，同时注入北向 Server 与 AppState）
     pub(crate) audit: Arc<gateway_core::engine::audit::AuditLog>,
@@ -80,7 +73,6 @@ pub(crate) fn build_app_state(inputs: AppStateInputs<'_>) -> Arc<AppState> {
         gateway,
         passthrough_manager,
         north_servers,
-        license,
         cellular,
         audit,
     } = inputs;
@@ -120,7 +112,6 @@ pub(crate) fn build_app_state(inputs: AppStateInputs<'_>) -> Arc<AppState> {
             metrics: deps.metrics.clone(),
             disk_history: deps.disk_history.clone(),
             heal_events: Arc::new(gateway_api::web::heal::HealEventStore::new()),
-            license,
             // S2: 跨平台审计日志路径（与北向 Server 写回共用同一实例）
             audit,
             rate_rules: deps.rate_rules.clone(),
@@ -212,9 +203,6 @@ pub(crate) async fn assemble_and_start_services(
         None
     };
 
-    // License 初始化（§12 路径解析 + §7 启动校验 + load）
-    let license = init_license(config);
-
     // ===== Step 13f: 蜂窝模块（仅配置 enabled 时构造并启动）=====
     // 此前 PlatformRefs.cellular 硬编码 None：cellular 配置可写、可校验、可计费，
     // 但运行时从不实例化，`/api/cellular/status` 永远为空。此处按 enabled 构造并启动
@@ -255,17 +243,9 @@ pub(crate) async fn assemble_and_start_services(
         gateway: &gateway,
         passthrough_manager: &passthrough_manager,
         north_servers: north_servers.clone(),
-        license: license.manager.clone(),
         cellular: cellular.clone(),
         audit: audit.clone(),
     });
-
-    // 启动 license 每日重校验后台任务（§7 refresh_loop）
-    spawn_license_refresh_loop(license.manager.clone());
-    // 启动 NTP 校时 → 时钟基准对账任务（§9：断电恢复场景自动洗白，无需重启）
-    spawn_license_ntp_resync_watch(license.manager.clone(), chain.ntp.clone());
-    // 历史保留天数与 license 无关（v2.1：配额只管采集点数），队列启动即固定 30 天，
-    // 由 maintenance 周期按 FIFO 截断执行；如需调整走运维配置，不再随 license 变化。
 
     // ===== Step 13a: 启动 Web Server =====
     // r74-SD1：捕获 ShutdownSignal + run 句柄，透传到停机序（停机最前触发）。

@@ -145,13 +145,6 @@ impl_path_resolver!(
     "/var/log/gateway/audit.log",
     "./audit.log"
 );
-// License 时钟回拨防护与文件路径（§9 / §12）
-impl_path_resolver!(
-    default_license_clock_db,
-    "GATEWAY_LICENSE_CLOCK_DB",
-    "/var/lib/gateway/license_clock.db",
-    "./license_clock.db"
-);
 // P4：看门狗 abort 前落盘的状态快照（重启后审计「上次是卡死还是正常退出」）
 impl_path_resolver!(
     default_watchdog_state,

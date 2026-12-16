@@ -819,6 +819,37 @@ async function runTests(baseUrl, fixedToken) {
       `start=${simStart.status} port=${st1.port} value=${r0 && r0.value} stop=${simStop.status}`);
   }
 
+  /* ---------- 13c. P3 治理页面接口（质量规则 / 访问控制） ---------- */
+  {
+    const qlist = await api('GET', '/api/quality/rules');
+    check('GET /api/quality/rules 返回数组', qlist.status === 200 && Array.isArray(dataOf(qlist)), `status=${qlist.status}`);
+    const qname = '回归质量规则-' + Date.now();
+    const qc = await api('POST', '/api/quality/rules', { name: qname, condition: 'range', min: 0, max: 100, resultQuality: 'bad', enabled: true });
+    const qid = (dataOf(qc) || {}).id || '';
+    const qup = qid ? await api('PUT', '/api/quality/rules/' + encodeURIComponent(qid), { enabled: false }) : { status: 0 };
+    const qdel = qid ? await api('DELETE', '/api/quality/rules/' + encodeURIComponent(qid)) : { status: 0 };
+    check('质量规则 创建/停用/删除 闭环',
+      qc.status === 200 && !!qid && qup.status === 200 && (qdel.status === 200 || qdel.status === 204),
+      `create=${qc.status} id=${qid} update=${qup.status} delete=${qdel.status}`);
+
+    const rlist = await api('GET', '/api/access/rate-rules');
+    check('GET /api/access/rate-rules 返回数组', rlist.status === 200 && Array.isArray(dataOf(rlist)), `status=${rlist.status}`);
+    const rc = await api('POST', '/api/access/rate-rules', { name: '回归限流规则', path: '/api/history', method: 'GET', limitPerMinute: 60, limitPerHour: 1000, burst: 0, enabled: true });
+    const rid = (dataOf(rc) || {}).id || '';
+    const rup = rid ? await api('PUT', '/api/access/rate-rules/' + encodeURIComponent(rid), { name: '回归限流规则改', path: '/api/history', method: 'GET', limitPerMinute: 30, limitPerHour: 1000, burst: 5, enabled: true }) : { status: 0 };
+    const rdel = rid ? await api('DELETE', '/api/access/rate-rules/' + encodeURIComponent(rid)) : { status: 0 };
+    check('限流规则 创建/更新/删除 闭环',
+      rc.status === 200 && !!rid && rup.status === 200 && rdel.status === 200,
+      `create=${rc.status} id=${rid} update=${rup.status} delete=${rdel.status}`);
+    const rstats = await api('GET', '/api/access/rate-stats');
+    const rstatsData = dataOf(rstats) || {};
+    check('GET /api/access/rate-stats 返回统计结构',
+      rstats.status === 200 && typeof rstatsData.totalRequests === 'number' && typeof rstatsData.limitedRequests === 'number' && typeof rstatsData.avgLatencyMs === 'number',
+      `status=${rstats.status} total=${rstatsData.totalRequests}`);
+    const rlogs = await api('GET', '/api/access/rate-logs?limit=20');
+    check('GET /api/access/rate-logs 返回访问日志数组', rlogs.status === 200 && Array.isArray(dataOf(rlogs)), `status=${rlogs.status}`);
+  }
+
   /* ---------- 13b. P3 删除端点回归（A 组 + Tier 1 + Tier 2，确认已下线） ---------- */
   {
     const removed = [
@@ -862,7 +893,10 @@ async function runTests(baseUrl, fixedToken) {
       ['PUT', '/api/access/scheduled-tasks/x', {}],
       ['DELETE', '/api/access/scheduled-tasks/x', undefined],
       ['POST', '/api/access/scheduled-tasks/x/run', undefined],
-      ['POST', '/api/diagnostics/task-diag/smoke.reg0', {}]
+      ['POST', '/api/diagnostics/task-diag/smoke.reg0', {}],
+      /* License 功能整体删除 */
+      ['GET', '/api/license', undefined],
+      ['POST', '/api/license/import', {}]
     ];
     let okN = 0;
     const bad = [];

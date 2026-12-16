@@ -25,7 +25,6 @@ use gateway_core::engine::model::DataPoint;
 use gateway_core::engine::monitor::health::DiskHistoryStore;
 use gateway_core::engine::write::{PointWriteResult, WriteContext, WriteMode, WriteRequest};
 use gateway_core::engine::Diagnostics;
-use gateway_core::license::LicenseManager;
 use gateway_core::north::mqtt::MqttClient;
 use gateway_core::north::sim_consumer::SimConsumer;
 use gateway_core::pipeline::RealtimeBus;
@@ -33,10 +32,7 @@ use gateway_core::platform::NtpManager;
 use gateway_core::south::protocol::{Collector, CollectorError, CollectorResult};
 use gateway_core::south::scheduler::DeviceStatus;
 use parking_lot::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering};
-
-/// 每次调用 mock_app_state 自增，保证并行测试用不同的 SQLite / log 路径
-static MOCK_INSTANCE: AtomicU64 = AtomicU64::new(0);
+use std::sync::atomic::Ordering;
 
 // ===== Mock 实现 =====
 
@@ -584,7 +580,6 @@ fn build_mock_state_with_devices(
     devices: Vec<DeviceStatus>,
     north_feed: Option<gateway_core::north::NorthSender>,
 ) -> Arc<AppState> {
-    let instance = MOCK_INSTANCE.fetch_add(1, Ordering::SeqCst);
     // 每个实例一个独立临时目录：tempfile 生成的名字跨进程唯一。原实现用 `instance`
     // 拼接，而 `instance` 只在本测试二进制内自增，多个测试二进制并行时首个实例
     // 都叫 0，会互相踩同一个 SQLite 库。
@@ -729,7 +724,6 @@ fn build_mock_state_with_devices(
             metrics: Arc::new(Metrics::new()),
             disk_history,
             heal_events: Arc::new(gateway_api::web::heal::HealEventStore::new()),
-            license: Arc::new(mock_license_manager(instance)),
             audit: Arc::new(AuditLog::new(audit_log_path)),
             rate_rules,
             quality_rule_store,
@@ -743,44 +737,6 @@ fn build_mock_state_with_devices(
         web,
         rate_limiter: Arc::new(gateway_api::web::middleware::RateLimiter::default()),
     })
-}
-
-/// 构造一个空白 LicenseManager（present=false, tier=core, status=Ok）
-pub fn mock_license_manager(instance: u64) -> LicenseManager {
-    // 独立临时目录承载 clock 库，理由同 `build_mock_state_with_devices`。
-    let dir = tempfile::Builder::new()
-        .prefix(&format!("gateway_mock_license_{instance}_"))
-        .tempdir()
-        .expect("create temp dir")
-        .keep();
-    LicenseManager::new(dir.join("clock.db").as_path())
-}
-
-/// 构造一个带预设 license 状态的 AppState（替换 platform.license 而非尝试写内部）
-pub fn mock_app_state_with_license(s: gateway_core::license::LicenseState) -> Arc<AppState> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    static INSTANCE: AtomicU64 = AtomicU64::new(0);
-    let id = INSTANCE.fetch_add(1, Ordering::SeqCst);
-    let mut state = mock_app_state();
-    let mgr = Arc::new(mock_license_manager(id));
-    mgr.replace_state_for_test(s);
-    Arc::get_mut(&mut state)
-        .expect("mock_app_state just created; no other Arc holders yet")
-        .platform
-        .license = mgr;
-    state
-}
-
-/// 构造指定 LicenseManager 的 AppState（import 签发链路测试用：需测试钥对公钥自洽）
-pub fn mock_app_state_with_license_manager(
-    mgr: Arc<gateway_core::license::LicenseManager>,
-) -> Arc<AppState> {
-    let mut state = mock_app_state();
-    Arc::get_mut(&mut state)
-        .expect("mock_app_state just created; no other Arc holders yet")
-        .platform
-        .license = mgr;
-    state
 }
 
 /// 构造 AppState 并把 scheduler 替换为携带指定 collector 的 mock。

@@ -220,7 +220,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .merge(api::history_routes(state.clone()))
         .merge(api::points_routes(state.clone()))
         .merge(api::realtime_routes(state.clone()))
-        .merge(api::license_routes(state.clone()))
         .merge(api::devices_routes(state.clone()))
         .merge(config_routes)
         .merge(api::uplink_routes(state.clone()))

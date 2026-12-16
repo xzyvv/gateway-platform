@@ -2112,6 +2112,8 @@
   function applyLiveUiState(){
     if(typeof document === 'undefined') return;
     const rail = document.querySelector('.menu-rail');
+    /* P3：质量规则 / 访问控制页仅 live 模式可用（mock 保持隐藏，不展示无法落盘的操作） */
+    if(rail) rail.querySelectorAll('.rail-item[data-live-only]').forEach(x => { x.hidden = !isLive(); });
     /* P2-A/P2-B：报警页与北向页已在 live 下切换为真实后端能力视图（阈值告警 / 单目标北向配置），不再禁用入口 */
     const guards = {};
     Object.keys(guards).forEach(page => {

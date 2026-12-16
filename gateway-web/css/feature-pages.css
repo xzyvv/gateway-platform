@@ -6,7 +6,9 @@
   .app[data-fp="system"]   .fp[data-fp="system"],
   .app[data-fp="template"] .fp[data-fp="template"],
   .app[data-fp="alarm"]    .fp[data-fp="alarm"],
-  .app[data-fp="history"]  .fp[data-fp="history"]{display:flex}
+  .app[data-fp="history"]  .fp[data-fp="history"],
+  .app[data-fp="quality"]  .fp[data-fp="quality"],
+  .app[data-fp="access"]   .fp[data-fp="access"]{display:flex}
   .fp-wrap{flex:1;display:flex;flex-direction:column;gap:13px;padding:16px 20px 22px;min-width:0;min-height:0}
   .fp-head{display:flex;align-items:flex-start;gap:12px;padding-bottom:11px;border-bottom:1px solid var(--line)}
   .fp-crumb{font-size:11px;color:#94A3B8}

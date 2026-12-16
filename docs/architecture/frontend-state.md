@@ -33,7 +33,6 @@
 | `notifications` | 全局通知队列 | ✅ |
 | `requestLog` | 全局请求日志（拦截器写入 + RequestMonitor 面板读取） | ✅ |
 | `theme` | 主题偏好（明暗），localStorage 持久化 | ✅ |
-| `tier` | license 档位与配额用量 | ✅ |
 | `websocket` | WebSocket 连接状态 | ✅ |
 
 > ⚠️ **设备列表与网关配置当前不在 store**：设备列表由 `useDevices` 持有（仅 `DeviceList.vue` 消费），网关配置由 `stores/gateway.ts` 持有地址与版本而非完整配置体。完整配置的读写走 `api/config.ts` + `composables/config/useConfigActions.ts`。归属判定见本文「核心原则」与「判断规则」两节（本文是 Store vs Composable 边界的**唯一真源**）。

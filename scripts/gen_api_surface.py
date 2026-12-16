@@ -59,7 +59,6 @@ GROUP_LABELS = {
     "history": "历史数据",
     "points": "点位域（CRUD / 回收站 / 即时读写 / 虚拟点位 / 批量）",
     "realtime": "实时数据 / WebSocket",
-    "license": "授权",
     "devices": "设备域（CRUD / 模板）",
     "config": "配置域（config / project / buses）",
     "uplink": "上行配置与上送测试",

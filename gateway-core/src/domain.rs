@@ -8,17 +8,6 @@
 //! - 协议白名单 [`VALID_PROTOCOLS`]：它原先定义在南向 `south::protocol::registry`，
 //!   导致 `config::validate` 需要反向依赖 `south`。下沉到本模块后，`config` 与 `south`
 //!   引用同一份常量，反向依赖被消除。
-//! - 授权档位与配额模型 [`license`]（[`Tier`] / [`Quota`] 等）：它们原先定义在
-//!   `license` 模块，但配置层 `config::license`（`LicenseConfig` / `TierQuotaEntry`）
-//!   同样需要引用，于是形成 `config → license → config` 的双向循环。下沉到本模块后，
-//!   `config` 与 `license` 共同引用同一份定义，反向依赖被消除。
-
-pub mod license;
-pub mod sku;
-
-pub use license::{Quota, QuotaAvailable, QuotaKind, QuotaUsage, Tier};
-pub use sku::Sku;
-
 /// 合法协议名白名单（配置校验与 API 校验的唯一来源）
 ///
 /// 包含所有在配置中合法的协议字符串。其中 gpio 为点位级数字 IO，

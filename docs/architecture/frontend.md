@@ -70,10 +70,10 @@
 - **虚拟点位（D3=A）**：`buildModel` 拉取 `GET /api/point-tools/virtual` 追加为 `devicePoints` 中 `virt` 行（`device_id` 空挂未绑定/首台设备，不产生假设备分组）；抽屉保存/新增/删除走专用接口；公式转换 `{point_id}` ↔ `Rk` + 源寄存器绝对地址（`0/1/3/4` 区号 + `address_num+1`），保存时源寄存器必须匹配当前设备已有测点；整包序列化跳过虚拟点位。
 - **总线暂停/恢复**：「停止调试」暂停全部总线，「开始调试」恢复被暂停总线；「连接/断开」无后端对应接口，live 下禁用并说明原因。
 - **日志**：登录后清空演示事件 → `GET /api/diagnostics/logs/download?lines=300` 首屏 → WS `/api/diagnostics/logs` 实时追加；live 隐藏「仅当前设备/仅当前测点」筛选。
-- **历史数据**：`GET /api/history` 单点位查询（`step` 分钟 → `downsample` 秒），错误按 400/401/授权/5xx/网络细分中文原因、空数据单独提示；live 导出优先 `GET /api/history/export`（fetch + Bearer 下载 blob 并读取 `X-History-*` 提示），失败保留本地 CSV 兜底。
+- **历史数据**：`GET /api/history` 单点位查询（`step` 分钟 → `downsample` 秒），错误按 400/401/权限/5xx/网络细分中文原因、空数据单独提示；live 导出优先 `GET /api/history/export`（fetch + Bearer 下载 blob 并读取 `X-History-*` 提示），失败保留本地 CSV 兜底。
 - **系统信息与运维**：系统配置页分组接入真实数据与写操作——改密（`POST /api/auth/password`，自动切换轮换 token）、NTP 子集编辑（`GET /api/config` → validate → `POST /api/config`，二次确认热重载）、证书列表/上传/续期、日志归档带 token 下载、审计日志查询弹窗（`GET /api/audit/logs`）、看门狗服务/事件与内部服务重启（主进程禁用并说明）、健康报告与磁盘历史；`POST /api/ntp/sync` 立即校时保留。
 
-### 3.4 页面收敛与 P2 功能化（Step 6 → P2）
+### 3.4 页面收敛与 P2/P3 功能化（Step 6 → P2/P3）
 
 - 侧边栏「北向配置 / 报警配置」原在 live 下禁用；P2 起改为真实后端能力视图，入口恢复可点；
 - 概览 KPI 使用 `/api/status` 真实字段，趋势区改用 `/api/diagnostics/stats` 真实汇总/错误分布/设备统计，通道负载优先 `/api/diagnostics/bus-load` 的 utilization，健康问题来自 `/api/health/report` 并入体检与待关注；隐藏「模拟数据」徽标；
@@ -82,6 +82,10 @@
 - **P2-B 北向单目标**：`renderForward` 在 live 转发到 `renderForwardLive`，展示 `/api/north/status`、MQTT/Webhook 表单（GET config → validate → 确认 → POST config，认证凭据脱敏占位留空保持原值）、`/api/webhook/test` 真实测试、死信列表/重投/清空、上行模板保存/预览/发送测试/导入导出/历史；多目标/规则/预设仅 mock 保留；
 - **P2-C 工具箱后端化**：live 下 `tbTools` 追加 7 个「后端真实」工具卡（报文发送+协议诊断+字段字典、自动识别、从站扫描、寄存器扫描、抓包与回放、从站模拟器、IEC104 IOA），复用 `/api/protocol-tools/*`；自动识别/寄存器扫描采用 start→轮询；总线占用类工具提示并支持暂停/恢复总线；串口调试助手仍为本地模拟；
 - 系统配置页不再展示 `SYS_DEFAULT` 演示值，字段全部来自后端。
+- **P3 质量规则 / 访问控制**：`48-governance.js` 提供两个 live 专属页面（侧边栏 `data-live-only` 入口由 bridge 按模式显示/隐藏）：
+  - 质量规则：`/api/quality/rules` 列表/统计/新建/编辑/启停/删除，条件切换 range(min/max)/rate(maxRate)/nan，保存后热重装管道并刷新；提示全局规则与 stale 已拒绝；
+  - 访问控制：`/api/access/rate-rules` CRUD + `/api/access/rate-stats` 统计卡 + `/api/access/rate-logs` 日志页签（limit/关键字/仅看 429），规则写后最长 3 秒生效与防自锁错误直显后端文案。
+- **License 移除**：后端 `/api/license*`、LicenseManager/配额校验/配置 license 段及前端相关错误映射与「授权模块」展示全部删除。
 
 ---
 
@@ -111,7 +115,7 @@ cargo test --lib                              # 后端核心库单测
 cargo test -p gateway-api --lib               # Web API 单测
 ```
 
-- `regression.mjs` 自动用临时目录 + 临时配置启动 `gatewayd`（清理 `GATEWAY_*` 环境变量，复制内置模板到临时目录，动态端口），覆盖：静态入口与缓存头、匿名读 401/登录/坏 token/whoami、配置与模板读取、设备/点位/模板 CRUD、点位 `description`/`enabled` 落库与停用点不进入调度、整包地址互换校验/保存、config validate、写点位回执、历史查询、总线暂停/恢复、version/ntp/diagnostics/stats/logs/metrics、日志 tail、realtime 与 logs 的 WS 子协议握手；P1 新增立即读取、回收站 list/restore/purge/清空、虚拟点位 CRUD/recalc、查找替换/地址偏移/克隆、证书/看门狗/健康报告/磁盘历史/总线负载/审计过滤、历史导出响应头、NTP 安全子集整包落盘、改密与 token 轮换；P2 新增点位阈值 `alarm_high/alarm_low` 落库与清空、北向状态/死信/Webhook 测试、上行配置/变量/预览/模板保存/历史、协议清单/字段字典/预置帧/抓包/暂停总线后真实下发回执/从站扫描缺参拒绝/寄存器扫描列表/IEC104 空 IOA 拒绝/模拟器启动-改寄存器-停止；P3 删除新增 40 个已下线端点回归（返回 404/405）（共 102 项断言）；不触碰仓库配置与数据文件。
+- `regression.mjs` 自动用临时目录 + 临时配置启动 `gatewayd`（清理 `GATEWAY_*` 环境变量，复制内置模板到临时目录，动态端口），覆盖：静态入口与缓存头、匿名读 401/登录/坏 token/whoami、配置与模板读取、设备/点位/模板 CRUD、点位 `description`/`enabled` 落库与停用点不进入调度、整包地址互换校验/保存、config validate、写点位回执、历史查询、总线暂停/恢复、version/ntp/diagnostics/stats/logs/metrics、日志 tail、realtime 与 logs 的 WS 子协议握手；P1 新增立即读取、回收站 list/restore/purge/清空、虚拟点位 CRUD/recalc、查找替换/地址偏移/克隆、证书/看门狗/健康报告/磁盘历史/总线负载/审计过滤、历史导出响应头、NTP 安全子集整包落盘、改密与 token 轮换；P2 新增点位阈值 `alarm_high/alarm_low` 落库与清空、北向状态/死信/Webhook 测试、上行配置/变量/预览/模板保存/历史、协议清单/字段字典/预置帧/抓包/暂停总线后真实下发回执/从站扫描缺参拒绝/寄存器扫描列表/IEC104 空 IOA 拒绝/模拟器启动-改寄存器-停止；P3 删除新增 42 个已下线端点回归（返回 404/405），并新增质量规则/访问控制页面接口回归（共 108 项断言）；不触碰仓库配置与数据文件。
 - 也可用 `--base-url` + `--token` 复用已有实例（此时匿名读/登录断言按实例配置跳过或仍验证）。
 
 ### 6.2 浏览器手工回归口径
@@ -120,7 +124,7 @@ cargo test -p gateway-api --lib               # Web API 单测
 |---|---|
 | live 登录 | `?api=live` 显示登录层；错密码中文报错；admin/admin 登录后工作台加载、徽标「实时 · 已连接」、刷新保持登录、退出回登录层 |
 | live 概览 | 趋势区展示近 24h 采集统计卡片/错误分布/设备统计；通道负载为后端 utilization（无采样「—」）；健康问题并入体检与待关注；KPI 为后端真实值；无「模拟数据」徽标；控制台零错误 |
-| live 历史 | 选择测点自动查询，标注「网关后端历史库」，有/无数据/参数非法/授权/网络错误均明确展示；导出走带 Bearer 的后端 CSV 并读取 X-History-* 提示；无模拟采样 |
+| live 历史 | 选择测点自动查询，标注「网关后端历史库」，有/无数据/参数非法/权限/网络错误均明确展示；导出走带 Bearer 的后端 CSV 并读取 X-History-* 提示；无模拟采样 |
 | live 日志 | 首屏出现真实网关日志；操作（保存/暂停等）产生的新日志实时追加；系统页可按日期下载归档、打开审计日志查询弹窗 |
 | live 运行操作 | 停止调试 → 徽标暂停 n/m 且状态「调试已停止」；开始调试 → 恢复；连接按钮禁用并有说明 |
 | live 写值 | 只读点点击「写入值」提示只读；可写点打开统一弹窗显示点位信息/可写范围，输入数值确认后展示逐条回执（含 5102 禁止盲目重试说明）与读回核实；批量写入对勾选点生效 |
@@ -129,6 +133,7 @@ cargo test -p gateway-api --lib               # Web API 单测
 | live 系统页 | 各分组真实数据渲染：时间/NTP 可保存 NTP 配置、用户分组可改密、日志分组下载归档与审计查询、硬件分组健康报告/看门狗/磁盘趋势、关于分组证书列表/上传/续期；只读字段与禁用按钮有原因说明 |
 | live 阈值告警 | 侧边栏「报警配置」可进入；点位阈值列表显示高限/低限/当前值/越限；保存/清空阈值成功提示且刷新后保持；批量设置对勾选点位生效并汇总失败；最近报警日志区可渲染 |
 | live 北向单目标 | 侧边栏「北向配置」可进入；北向状态表显示 mqtt/webhook 通道；MQTT/Webhook 表单可保存（二次确认+热重载）；Webhook 测试返回结构化结果；死信列表/重投/清空可用；上行模板预览/保存/测试发送/导入导出/历史可用 |
+| live 治理页面 | 侧边栏「质量规则」「访问控制」仅 live 显示；质量规则可新建/编辑/启停/删除（range/rate/nan）并提示全局生效；访问控制可维护限流规则、查看统计卡片与访问日志（筛选/limit/仅 429）；mock 下两入口隐藏 |
 | live 后端工具箱 | 工具箱出现 7 个「后端真实」工具卡；报文发送可暂停/恢复总线并输出请求/响应/错误；自动识别与寄存器扫描可轮询显示进度并中止；从站扫描输出在线地址表；抓包刷新/清空与回放输出逐帧比对；从站模拟器可启动/改寄存器/停止；IEC104 按 IOA 返回命中/未命中 null/全站快照 |
 | mock 回归 | `?api=mock` 无登录层、保留模拟徽标/趋势与模拟历史、系统可编辑、北向/报警仍为离线演示视图、工具箱仅 6 个本地工具（不含后端真实卡）、日志有演示事件；live 专属菜单项（写入值/批量写入/回收站/批量工具/抽屉读值）隐藏且无 JS 错误 |
 
@@ -137,5 +142,5 @@ cargo test -p gateway-api --lib               # Web API 单测
 ## 7. 遗留与边界
 
 - `gateway-web/contracts/` 为冻结的 v1.0 **目标设计契约**（`/api/v1`、camelCase、If-Match、cookie/CSRF、alarm-rules/forward-targets 等），当前实现不按该契约访问，详见 [`docs/frontend-integration.md`](../frontend-integration.md) §7。
-- 后端缺失能力（系统配置写接口、报警规则 CRUD、北向多目标/规则 CRUD、概览趋势统计等）在 live 模式已降级为只读/禁用/说明；后端独有能力（protocol-tools、access、quality、license、device-ops 等）未建 UI。
+- 后端缺失能力（系统配置写接口、报警规则 CRUD、北向多目标/规则 CRUD、概览趋势统计等）在 live 模式已降级为只读/禁用/说明；质量规则与访问控制已建 live 页面（`48-governance.js`），其余后端未接能力（protocol-tools 高级项等）逐步收敛。
 - 旧 Vue 前端的构建/测试命令（`npm run build/test/e2e`）已不适用于当前 `gateway-web/`。

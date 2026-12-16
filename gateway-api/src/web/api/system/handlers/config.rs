@@ -141,11 +141,6 @@ pub(crate) async fn post_config(
     headers: axum::http::HeaderMap,
     Json(new_config): Json<GatewayConfig>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, ApiError> {
-    // 1.5 v2.0 license 配额校验（点位/协议/北向）—— 在变更前拦截超限保存
-    // 统一走 config_apply::check_config_quota，与其余写端点（persist_then_apply）共用同一实现。
-    // 结构完整性校验（D1）已收敛到 config_apply::persist_then_apply 内部统一执行。
-    crate::web::config_apply::check_config_quota(&state, &new_config)?;
-
     // A5: 串行化整个热重载流程，防止并发配置更新交错产生半旧状态
     let _reload_guard = state.config.config_reload_lock.lock().await;
     let old = state.config.load_full();

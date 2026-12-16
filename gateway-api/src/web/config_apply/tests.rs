@@ -64,52 +64,6 @@ fn sample_config() -> GatewayConfig {
     cfg
 }
 
-/// B-1 回归：北向通道计数必须覆盖全部 7 类 sink
-/// （mqtt / webhook / cellular / opcua / modbus_server /
-/// modbus_passthrough / telemetry）。
-///
-/// 旧实现只覆盖前 4 类，把启用了 opcua / modbus_server /
-/// modbus_passthrough / telemetry 的配置错误地算成"少占"，
-/// 配额形同虚设。v2.1 起北向通道数不再阻断保存，本测试直接断言计数函数，
-/// 不再依赖「超限 → 4021」反推。
-#[test]
-fn count_northbound_channels_covers_all_sinks() {
-    let mut cfg = GatewayConfig::default();
-    // 默认全关
-    assert_eq!(count_northbound_channels(&cfg), 0);
-
-    cfg.mqtt.enabled = true;
-    assert_eq!(count_northbound_channels(&cfg), 1);
-
-    cfg.webhook = Some(WebhookConfig {
-        enabled: true,
-        ..Default::default()
-    });
-    cfg.cellular = Some(CellularConfig {
-        enabled: true,
-        ..Default::default()
-    });
-    cfg.opcua = Some(gateway_core::config::OpcuaConfig {
-        enabled: true,
-        ..Default::default()
-    });
-    cfg.modbus_server = Some(gateway_core::config::ModbusServerConfig {
-        enabled: true,
-        ..Default::default()
-    });
-    cfg.modbus_passthrough = Some(gateway_core::config::ModbusPassthroughConfig {
-        enabled: true,
-        ..Default::default()
-    });
-    cfg.telemetry = Some(gateway_core::config::TelemetryConfig {
-        enabled: true,
-        ..Default::default()
-    });
-
-    // 7 类全部启用
-    assert_eq!(count_northbound_channels(&cfg), 7);
-}
-
 /// 样本 JSON 中所有真实凭据值（静态路径 + webhook.headers 逐键）。
 fn secret_values(original: &serde_json::Value) -> Vec<String> {
     let mut values: Vec<String> = sensitive_field_paths()
@@ -428,28 +382,6 @@ fn expanded_point_ids_must_be_unique_across_sources() {
     assert!(
         ensure_unique_expanded_point_ids(&distinct).is_ok(),
         "不同 id 应通过"
-    );
-}
-
-/// 自愈 / 看门狗重启必须走跳过配额的入口：license 失效时恰恰最需要重建运行态，
-/// 而它只是重新应用磁盘上已有的配置，不引入新的点位规模。
-///
-/// 用文本契约而非构造完整 AppState：本模块其余测试都是纯函数级，而这条约束的
-/// 失效方式是「调用点被改回普通入口」，一次断言即可守住注释里的豁免承诺。
-#[test]
-fn self_heal_reload_uses_quota_exempt_entry() {
-    let heal = include_str!("../heal/actions.rs");
-    assert!(
-        heal.contains("config_apply::persist_then_apply_skip_quota(state, &old, &new)"),
-        "自愈重载必须调用 persist_then_apply_skip_quota，否则 license 降级后无法恢复采集"
-    );
-
-    let start = heal
-        .find("pub(crate) async fn reload_services")
-        .expect("reload_services 必须存在");
-    assert!(
-        !heal[start..].contains("persist_then_apply(state, &old, &new)"),
-        "自愈重载不得回到受配额校验的普通入口"
     );
 }
 

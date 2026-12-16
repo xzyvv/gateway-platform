@@ -376,7 +376,6 @@ fn read_windows_machine_guid() -> Option<String> {
 /// 注意：**这是首次部署引入**——已有密文是用旧 `derive_machine_key`（无 purpose）
 /// 派生的，仍可解密（保留旧入口作为 fallback）。新写入的密文用新入口。
 const KDF_PURPOSE_CONFIG: &[u8] = b"config-encryption-v1";
-const KDF_PURPOSE_LICENSE_HMAC: &[u8] = b"license-clock-hmac-v1";
 
 /// 由本机指纹 + 用途标签派生 256 位密钥：SHA256 迭代 1000 次
 ///
@@ -422,14 +421,6 @@ fn try_decrypt_with_purpose(
 /// 用途标签 = KDF_PURPOSE_CONFIG，与 license HMAC 完全隔离。
 fn derive_machine_key() -> Result<[u8; 32], String> {
     derive_machine_key_with_purpose(KDF_PURPOSE_CONFIG)
-}
-
-/// 暴露机器绑定密钥派生函数（仅 crate 内）——供 license/clock 副本 HMAC 复用同源密钥。
-///
-/// 与 `derive_machine_key` 共享 machine_fingerprint，但用不同 purpose 标签，
-/// **确保两个用途派生出完全独立的 32 字节**（P0-CR1 fix）。
-pub(crate) fn derive_machine_hmac_key() -> Result<[u8; 32], String> {
-    derive_machine_key_with_purpose(KDF_PURPOSE_LICENSE_HMAC)
 }
 
 /// XOR 流式加解密（同一函数双向可用）

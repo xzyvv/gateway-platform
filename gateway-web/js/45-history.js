@@ -858,8 +858,6 @@ function hsLiveQuery(dev, pt, hours, step, custom, from, to){
       const code = err && err.code;
       let why = (err && err.message) || '未知错误';
       if(code === 4000 || st === 400) why = '请求参数不合法（请检查时间范围 / 测点 ID / 降采样间隔）';
-      else if(code === 4021) why = '授权配额不足（4021），历史查询被拒绝';
-      else if(code === 7003) why = '授权已失效（7003），无法查询历史数据';
       else if(st === 401 || code === 401 || code === 8000) why = '未登录或登录已过期，请重新登录后再试';
       else if(code === 9999 || st >= 500) why = '网关内部错误（' + (code || st) + '）：' + why;
       else if(st === 0 || code === 'E_NETWORK') why = '网关不可达，请检查网络连接';

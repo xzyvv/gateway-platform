@@ -80,7 +80,6 @@ gateway-core/src/      # 引擎库（lib）
 │   ├── codec/       # crc.rs 校验 + encoding.rs 二进制编解码
 │   ├── formula.rs   # 点位级工程量换算公式（evalexpr；原在 pipeline::formula，上提至中立 engine 层）
 │   └── model.rs     # 公共领域模型（DataPoint 等）
-├── license/         # Ed25519 离线验签 + 机器指纹（授权许可）
 ├── north/           # 北向：MQTT / webhook/（HTTP 回调，已拆目录）/ dispatch.rs（RealtimeBus 分发）/ server/（被动服务端）/ server_adapters/（数据推送适配器）
 ├── pipeline/        # 处理管道：边缘过滤 → ConvertEngine(raw/linear/enum) → 质量规则/虚拟点位 → 入队 → 实时广播
 │                    # 注：工程量换算（CT/PT/scale+offset）在南向 decode.rs，不在此层
