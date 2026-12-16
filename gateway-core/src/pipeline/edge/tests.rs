@@ -34,6 +34,8 @@ fn make_point(id: &str, deadband: f64, on_change: bool) -> PointConfig {
         writable: false,
         write_min: None,
         write_max: None,
+        description: None,
+        enabled: true,
     }
 }
 

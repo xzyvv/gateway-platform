@@ -1,0 +1,898 @@
+/* ===== 网关 API / repository / realtime 适配层（v1.0 契约，默认 mock） =====
+   目标：页面迁移前先把唯一网络 / 持久化出入口抽出来；mock 不发起网络请求，live 按 contracts/openapi.v1.json
+   与 contracts/ws-protocol.v1.schema.json 访问 Rust。当前页面仍可直接读旧全局模型，后续逐页迁移到 GwRepo。
+   这份文件不依赖构建、不依赖 ES Module，保持 file:// 双击可运行。 */
+(function(){
+  'use strict';
+  const API_BASE = String(window.GW_API_BASE || '/api').replace(/\/+$/, '');
+  const MODE_KEY = 'gwApiMode';
+  const TOKEN_KEY = 'gateway_api_token';
+  const state = { mode: resolveMode(), revision: 0, mockRevision: 0 };
+
+  function resolveMode(){
+    try{
+      const q = new URLSearchParams(location.search).get('api');
+      if(q === 'live' || q === 'mock') return q;
+      const saved = localStorage.getItem(MODE_KEY);
+      if(saved === 'live' || saved === 'mock') return saved;
+    }catch(e){}
+    return 'mock';
+  }
+  function clone(v){ return v == null ? v : JSON.parse(JSON.stringify(v)); }
+  function asText(v){ return v == null ? '' : String(v); }
+  function asInt(v, fallback){
+    const text = v == null ? '' : String(v).trim();
+    if(text === '') return fallback == null ? 0 : fallback;
+    const n = Number(text);
+    return Number.isFinite(n) ? Math.round(n) : (fallback == null ? 0 : fallback);
+  }
+  function isOn(v){
+    return v === true || v === 1 || v === '1' || v === '启用' || v === '是';
+  }
+  /* 后端鉴权是 Bearer token（POST /api/auth/login 返回裸 {token}），无 cookie 会话 / CSRF */
+  function readToken(){
+    try{ return localStorage.getItem(TOKEN_KEY) || ''; }catch(e){ return ''; }
+  }
+  function writeToken(token){
+    try{
+      if(token) localStorage.setItem(TOKEN_KEY, token);
+      else localStorage.removeItem(TOKEN_KEY);
+    }catch(e){}
+  }
+  function query(params){
+    if(!params) return '';
+    const p = new URLSearchParams();
+    Object.keys(params).forEach(k => {
+      const v = params[k];
+      if(v !== undefined && v !== null && v !== '') p.append(k, String(v));
+    });
+    const s = p.toString();
+    return s ? '?' + s : '';
+  }
+
+  /* 后端业务码（gateway-api/src/web/error_codes.rs）→ 中文兜底文案 */
+  const CODE_MESSAGES = {
+    4000:'请求参数不合法', 4001:'总线不存在', 4002:'参数校验失败', 4003:'配置应用失败',
+    4004:'资源不存在', 4009:'标识已存在', 4010:'当前状态不允许该操作', 4011:'写入值越界',
+    4021:'授权配额不足', 4090:'总线忙', 4150:'不支持的请求格式', 4220:'报文结构不合法',
+    4290:'操作过于频繁，请稍后再试', 4503:'设备离线', 5101:'写入失败', 5102:'写入结果未知，请核实设备状态',
+    7001:'未导入授权文件', 7003:'授权已失效', 8000:'未登录或登录已过期', 9999:'服务器内部错误'
+  };
+  /* 后端常见英文错误 → 中文 */
+  const MESSAGE_ZH = {
+    'invalid credentials':'用户名或密码错误',
+    'default credentials disabled':'已禁用默认账号密码登录',
+    'missing api token (use Authorization: Bearer <token> or X-API-Token)':'未登录或登录凭证缺失',
+    'invalid api token':'登录凭证无效，请重新登录',
+    'device not found':'设备不存在'
+  };
+  function translateMessage(msg){
+    if(!msg) return '';
+    if(MESSAGE_ZH[msg]) return MESSAGE_ZH[msg];
+    if(/^too many login failures/i.test(msg)) return '登录失败次数过多，请稍后再试';
+    return msg;
+  }
+
+  class GwApiError extends Error {
+    constructor(status, body){
+      body = body && typeof body === 'object' ? body : {};
+      const numCode = typeof body.code === 'number' ? body.code : null;
+      const raw = body.message || body.error || '';
+      super(translateMessage(raw) || (numCode != null ? (CODE_MESSAGES[numCode] || '') : '') || '请求失败');
+      this.name = 'GwApiError';
+      this.status = status || 0;
+      this.code = body.code != null ? body.code : 'E_NETWORK';
+      this.field = body.field || (body.details && body.details.field) || '';
+      this.detail = body.detail || body.details || null;
+      this.body = body;
+    }
+  }
+
+  /* 后端统一信封：成功 {code:0,message:'success',data:<原 body>}；错误 {code:<数字>,message,error}。
+     登录端点豁免信封，返回裸 {token}。 */
+  function isEnvelope(body){
+    return body && typeof body === 'object' && !Array.isArray(body)
+      && typeof body.code === 'number' && typeof body.message === 'string';
+  }
+  function unwrapEnvelope(body){
+    if(!isEnvelope(body)) return { envelope:false, ok:true, value:body };
+    return { envelope:true, ok:body.code === 0, value:body.data };
+  }
+
+  const GwApi = {
+    get mode(){ return state.mode; },
+    get base(){ return API_BASE; },
+    get revision(){ return state.revision; },
+    get errorClass(){ return GwApiError; },
+    setMode(mode){
+      if(mode !== 'mock' && mode !== 'live') throw new Error('api mode must be mock or live');
+      state.mode = mode;
+      try{ localStorage.setItem(MODE_KEY, mode); }catch(e){}
+    },
+    async request(method, path, body, options){
+      options = options || {};
+      const headers = { 'Accept': 'application/json' };
+      if(body !== undefined && body !== null) headers['Content-Type'] = 'application/json';
+      const token = readToken();
+      if(token) headers['Authorization'] = 'Bearer ' + token;
+      if(options.revision !== undefined && options.revision !== null) headers['If-Match'] = String(options.revision);
+      if(options.headers) Object.assign(headers, options.headers);
+      let res;
+      try{
+        res = await fetch(API_BASE + path, {
+          method: method,
+          headers: headers,
+          credentials: 'same-origin',
+          body: body === undefined ? undefined : JSON.stringify(body)
+        });
+      }catch(err){
+        throw new GwApiError(0, { code:'E_NETWORK', message:'后端不可达：' + (err && err.message ? err.message : '网络错误') });
+      }
+      let raw = null;
+      if(res.status !== 204){
+        raw = await res.json().catch(() => null);
+      }
+      const env = unwrapEnvelope(raw);
+      const unauthorized = res.status === 401 || (env.envelope && raw && raw.code === 8000);
+      if(unauthorized){
+        // 登录接口的 401 是「用户名或密码错误」，由登录表单自行展示，不触发会话过期提示
+        if(path !== '/auth/login'){
+          window.dispatchEvent(new CustomEvent('gw:unauthorized', { detail:{ path:path, body:raw } }));
+        }
+        throw new GwApiError(401, raw || { code:8000, message:'未登录或登录已过期' });
+      }
+      if(!res.ok) throw new GwApiError(res.status, raw || { code:'E_NETWORK' });
+      // 部分 handler 返回 HTTP 200 + 非 0 code（ApiResponse::err），同样按错误抛出
+      if(env.envelope && !env.ok) throw new GwApiError(res.status, raw);
+      const data = env.envelope ? env.value : raw;
+      if(data && typeof data === 'object' && typeof data.revision === 'number') state.revision = data.revision;
+      return data;
+    },
+    get token(){ return readToken(); },
+    setToken(token){ writeToken(token); },
+    clearToken(){ writeToken(''); },
+    async login(username, password){
+      const data = await this.request('POST', '/auth/login', { username: username, password: password });
+      if(!data || !data.token) throw new GwApiError(500, { code:9999, message:'登录响应缺少 token' });
+      writeToken(data.token);
+      return data;
+    },
+    async logout(){ writeToken(''); return { ok:true }; },
+    whoami(){ return this.request('GET', '/auth/whoami'); },
+    getConfig(){ return this.request('GET', '/config'); },
+    /* 后端真实写配置接口：POST /api/config/validate（只校验）与 POST /api/config（整包替换 + 热重载） */
+    validateConfig(config, templates){
+      return this.request('POST', '/config/validate', { config: config, templates: templates || [] });
+    },
+    saveConfig(config){ return this.request('POST', '/config', config); },
+    /* 资源级 CRUD（Step 4b）：设备 / 点位 / 模板 */
+    createDevice(device){ return this.request('POST', '/devices', device); },
+    updateDevice(id, device){ return this.request('PUT', '/devices/' + encodeURIComponent(id), device); },
+    deleteDevice(id){ return this.request('DELETE', '/devices/' + encodeURIComponent(id)); },
+    createPoint(devId, point){ return this.request('POST', '/devices/' + encodeURIComponent(devId) + '/points', point); },
+    updatePoint(id, point){ return this.request('PUT', '/points/' + encodeURIComponent(id), point); },
+    deletePoint(id){ return this.request('DELETE', '/points/' + encodeURIComponent(id)); },
+    saveTemplate(template){ return this.request('POST', '/templates', template); },
+    deleteTemplate(name){ return this.request('DELETE', '/templates/' + encodeURIComponent(name)); },
+    getStatus(){ return this.request('GET', '/status'); },
+    getDevices(){ return this.request('GET', '/devices'); },
+    getPoints(devId){ return this.request('GET', '/devices/' + encodeURIComponent(devId) + '/points'); },
+    getTemplates(){ return this.request('GET', '/templates'); },
+    /* 历史数据：后端单点位查询 GET /api/history?point_id=&start=&end=&limit=&downsample= */
+    getHistory(params){ return this.request('GET', '/history' + query(params)); },
+    /* 写点位：后端唯一写入口 POST /api/point-tools/write
+       请求体 {writes:[{id,value}], operator?, idempotency_key?}；
+       单写失败返回非 2xx + 业务码（5101 明确失败 / 5102 结果未知 / 4011 越界），由 request() 抛 GwApiError；
+       成功返回 {status,total,succeeded,failed,results:[...]}。 */
+    writePoints(writes, operator, idempotencyKey){
+      const body = { writes: (writes || []).map(w => ({ id: asText(w.id || w.point_id), value: Number(w.value) })) };
+      if(operator) body.operator = String(operator);
+      if(idempotencyKey) body.idempotency_key = String(idempotencyKey);
+      return this.request('POST', '/point-tools/write', body);
+    },
+    writePoint(pointId, value, operator){
+      return this.writePoints([{ id: pointId, value: value }], operator);
+    },
+    /* 总线采集暂停 / 恢复（后端无全局 connect/collect，仅总线级 pause/resume） */
+    getPausedBuses(){ return this.request('GET', '/buses/paused'); },
+    pauseBus(name){ return this.request('POST', '/buses/' + encodeURIComponent(name) + '/pause'); },
+    resumeBus(name){ return this.request('POST', '/buses/' + encodeURIComponent(name) + '/resume'); },
+    /* 系统信息 / 校时 / 诊断（只读 + NTP 校时） */
+    getVersion(){ return this.request('GET', '/version'); },
+    getNtpStatus(){ return this.request('GET', '/ntp/status'); },
+    syncNtp(){ return this.request('POST', '/ntp/sync'); },
+    getHealthReport(){ return this.request('GET', '/health/report'); },
+    getDiagnosticsGateway(){ return this.request('GET', '/diagnostics/gateway'); },
+    getStats(period){ return this.request('GET', '/diagnostics/stats' + query({ period: period || 'day' })); },
+    /* 纯文本端点（metrics / 日志下载）：后端豁免信封与 JSON 解析 */
+    async requestText(method, path){
+      const headers = { 'Accept': 'text/plain, */*' };
+      const token = readToken();
+      if(token) headers['Authorization'] = 'Bearer ' + token;
+      let res;
+      try{
+        res = await fetch(API_BASE + path, { method: method, headers: headers, credentials: 'same-origin' });
+      }catch(err){
+        throw new GwApiError(0, { code:'E_NETWORK', message:'后端不可达：' + (err && err.message ? err.message : '网络错误') });
+      }
+      const text = await res.text().catch(() => '');
+      if(res.status === 401){
+        window.dispatchEvent(new CustomEvent('gw:unauthorized', { detail:{ path:path } }));
+        throw new GwApiError(401, { code:8000, message:'未登录或登录已过期' });
+      }
+      if(!res.ok){
+        let body = null;
+        try{ body = JSON.parse(text); }catch(e){ body = { message: text || ('HTTP ' + res.status) }; }
+        throw new GwApiError(res.status, body);
+      }
+      return text;
+    },
+    /* 二进制 / 带响应头的下载（历史 CSV、日志归档）：必须带 Bearer，不能用裸 <a href> 泄露 token */
+    async requestBlob(method, path){
+      const headers = { 'Accept': '*/*' };
+      const token = readToken();
+      if(token) headers['Authorization'] = 'Bearer ' + token;
+      let res;
+      try{
+        res = await fetch(API_BASE + path, { method: method, headers: headers, credentials: 'same-origin' });
+      }catch(err){
+        throw new GwApiError(0, { code:'E_NETWORK', message:'后端不可达：' + (err && err.message ? err.message : '网络错误') });
+      }
+      if(res.status === 401){
+        window.dispatchEvent(new CustomEvent('gw:unauthorized', { detail:{ path:path } }));
+        throw new GwApiError(401, { code:8000, message:'未登录或登录已过期' });
+      }
+      if(!res.ok){
+        let raw = null;
+        try{ raw = await res.json(); }catch(e){ raw = { message:'HTTP ' + res.status }; }
+        throw new GwApiError(res.status, raw);
+      }
+      const blob = await res.blob();
+      const outHeaders = {};
+      res.headers.forEach((v, k) => { outHeaders[String(k).toLowerCase()] = v; });
+      let filename = '';
+      const cd = outHeaders['content-disposition'] || '';
+      const m = cd.match(/filename\*?=(?:UTF-8'')?["']?([^"';]+)/i);
+      if(m) { try{ filename = decodeURIComponent(m[1]); }catch(e){ filename = m[1]; } }
+      return { blob: blob, headers: outHeaders, filename: filename };
+    },
+    getMetricsText(){ return this.requestText('GET', '/metrics'); },
+    /* P1-A：点位立即读取 / 回收站 / 批量工具 / 虚拟点位 */
+    readPoint(id){ return this.request('GET', '/points/' + encodeURIComponent(id) + '/read'); },
+    getPointTrash(){ return this.request('GET', '/point-trash'); },
+    restorePoint(id){ return this.request('POST', '/points/' + encodeURIComponent(id) + '/restore'); },
+    purgeTrashPoint(id){ return this.request('DELETE', '/point-trash/' + encodeURIComponent(id)); },
+    purgeAllTrash(){ return this.request('DELETE', '/point-trash'); },
+    getVirtualPoints(){ return this.request('GET', '/point-tools/virtual'); },
+    createVirtualPoint(payload){ return this.request('POST', '/point-tools/virtual', payload); },
+    updateVirtualPoint(id, payload){ return this.request('PUT', '/point-tools/virtual/' + encodeURIComponent(id), payload); },
+    deleteVirtualPoint(id){ return this.request('DELETE', '/point-tools/virtual/' + encodeURIComponent(id)); },
+    recalcVirtualPoint(id){ return this.request('POST', '/point-tools/virtual/' + encodeURIComponent(id) + '/recalc'); },
+    exportPointsBackend(){ return this.request('GET', '/point-tools/export'); },
+    findReplaceSearch(keyword, scope){ return this.request('POST', '/point-tools/find-replace/search', { keyword: keyword, scope: scope || 'all' }); },
+    findReplaceApply(ids, field, from, to){ return this.request('POST', '/point-tools/find-replace/apply', { ids: ids || [], field: field, from: from, to: to }); },
+    getOffsetPoints(){ return this.request('GET', '/point-tools/offset'); },
+    applyOffset(ids, offset){ return this.request('POST', '/point-tools/offset/apply', { ids: ids || [], offset: Number(offset) || 0 }); },
+    getCloneDevices(){ return this.request('GET', '/point-tools/clone/devices'); },
+    applyClone(sourceDeviceId, targetDeviceIds, nameSuffix){
+      return this.request('POST', '/point-tools/clone/apply', {
+        source_device_id: sourceDeviceId, target_device_ids: targetDeviceIds || [], name_suffix: nameSuffix || ''
+      });
+    },
+    /* P1-B：认证 / 证书 / 看门狗 / 健康 / 审计 / 历史导出 */
+    async changePassword(oldPassword, newPassword){
+      const data = await this.request('POST', '/auth/password', { old_password: oldPassword, new_password: newPassword });
+      /* 改密成功后后端轮换 api_token，旧 token 立即失效：前端必须立刻换上返回的新 token */
+      if(data && data.token) writeToken(data.token);
+      return data;
+    },
+    getCertificates(){ return this.request('GET', '/certificates'); },
+    uploadCertificate(payload){ return this.request('POST', '/certificates/upload', payload); },
+    renewCertificate(){ return this.request('POST', '/certificates/renew'); },
+    getWatchdogServices(){ return this.request('GET', '/watchdog/services'); },
+    getWatchdogEvents(){ return this.request('GET', '/watchdog/events'); },
+    restartWatchdogService(name){ return this.request('POST', '/watchdog/services/' + encodeURIComponent(name) + '/restart'); },
+    getDiskHistory(){ return this.request('GET', '/health/disk/history'); },
+    getBusLoad(){ return this.request('GET', '/diagnostics/bus-load'); },
+    exportHistoryCsv(params){
+      return this.requestBlob('GET', '/history/export' + query(params || {}));
+    },
+    /* 日志：当前/归档 tail 下载（文本）与本机日志归档列表 */
+    getLogTail(lines, date){
+      return this.requestText('GET', '/diagnostics/logs/download' + query({ lines: lines || 500, date: date || '' }));
+    },
+    getLogArchives(){ return this.request('GET', '/diagnostics/logs/archives'); },
+    getAuditLogs(params){ return this.request('GET', '/audit/logs' + query(params || {})); },
+    /* 诊断日志实时流 WS /api/diagnostics/logs（bearer.<token> 子协议，服务端主动推送日志行） */
+    connectLogStream(handlers){
+      handlers = handlers || {};
+      const controller = { closed: false, ws: null, timer: 0, attempts: 0 };
+      function urlOf(){
+        const u = new URL(API_BASE, location.href);
+        u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+        u.pathname = u.pathname.replace(/\/+$/, '') + '/diagnostics/logs';
+        u.search = '';
+        return u.toString();
+      }
+      function open(){
+        if(controller.closed) return;
+        const token = readToken();
+        if(!token){ if(typeof handlers.onError === 'function') handlers.onError(new GwApiError(401, { code:8000, message:'未登录，无法连接日志流' })); return; }
+        let ws;
+        try{ ws = new WebSocket(urlOf(), ['bearer.' + token]); }catch(e){ schedule(); return; }
+        controller.ws = ws;
+        ws.onopen = () => { controller.attempts = 0; if(typeof handlers.onStatus === 'function') handlers.onStatus('open'); };
+        ws.onmessage = ev => { if(typeof handlers.onLine === 'function' && typeof ev.data === 'string') handlers.onLine(ev.data); };
+        ws.onerror = () => {};
+        ws.onclose = () => {
+          controller.ws = null;
+          if(typeof handlers.onStatus === 'function') handlers.onStatus('closed');
+          if(!controller.closed) schedule();
+        };
+      }
+      function schedule(){
+        if(controller.closed || controller.timer) return;
+        const delay = Math.min(15000, 1000 * Math.pow(2, controller.attempts++));
+        if(typeof handlers.onStatus === 'function') handlers.onStatus('reconnecting', delay);
+        controller.timer = setTimeout(() => { controller.timer = 0; open(); }, delay);
+      }
+      controller.close = () => {
+        controller.closed = true;
+        if(controller.timer){ clearTimeout(controller.timer); controller.timer = 0; }
+        if(controller.ws){ try{ controller.ws.close(1000, 'client close'); }catch(e){} controller.ws = null; }
+      };
+      open();
+      return controller;
+    }
+    /* 说明：以下 v1.0 目标契约方法（/api/v1、alarm-rules、forward-targets、/runtime/*、/export、/import 等）
+       已从 live 客户端移除；当前后端不存在这些路径，避免误调用。目标设计见 gateway-web/contracts/README.md。 */
+  };
+
+  /* ---------- 现有前端全局模型 → v1 领域模型（mock 读映射） ---------- */
+  const PARITY = { '无(None)': 'none', '无': 'none', '奇(Odd)': 'odd', '偶(Even)': 'even', '标记(Mark)': 'mark', '空格(Space)': 'space' };
+  const FLOW = { '无': 'none', '硬件 (RTS/CTS)': 'rtscts', '软件 (XON/XOFF)': 'xonxoff' };
+  const BYTE_ORDER = { '大端': 'big', '小端': 'little' };
+  const WORD_ORDER = { '高字在前': 'highFirst', '低字在前': 'lowFirst' };
+  const REG_TYPE = { '线圈(0xxxx)': 'coil', '离散输入(1xxxx)': 'discreteInput', '输入寄存器(3xxxx)': 'inputRegister', '保持寄存器(4xxxx)': 'holdingRegister' };
+  const TLS = { '不加密': 'none', 'TLS 单向': 'tls', 'TLS 双向': 'mtls', 'HTTP（不加密）': 'none', 'HTTPS（校验证书）': 'tls', 'HTTPS（自定义 CA）': 'tls', 'HTTPS（双向认证）': 'mtls', 'HTTPS（跳过校验）': 'none' };
+  const LOG_LEVEL = { '调试 Debug': 'debug', '信息 Info': 'info', '警告 Warn': 'warn' };
+  const LOG_ROLL = { '按天': 'daily', '按大小': 'size', '不滚动': 'never' };
+  const LOG_CACHE = { '断网缓存，上线补传': 'offline', '仅实时转发': 'realtime' };
+
+  function pointPid(devId, nameOrPid){
+    const list = (typeof devicePoints !== 'undefined' && devicePoints[devId]) || [];
+    const p = list.find(x => x.name === nameOrPid || x.pid === nameOrPid);
+    return p ? (p.pid || nameOrPid) : '';
+  }
+  function mapPoint(p, index){
+    const q = {};
+    q.pid = p.pid || ('P' + String(index + 1).padStart(2, '0'));
+    q.name = asText(p.name);
+    q.unit = asText(p.unit);
+    q.dataType = p.type || 'Float';
+    q.scale = asText(p.scale || '1');
+    q.perm = p.perm || 'r';
+    q.desc = asText(p.desc);
+    q.enabled = p.en !== false;
+    if(p.addr && p.addr !== '—') q.addr = String(p.addr);
+    if(p.di && p.di !== '—') q.di = String(p.di);
+    if(BYTE_ORDER[p.byte]) q.byteOrder = BYTE_ORDER[p.byte];
+    if(WORD_ORDER[p.word]) q.wordOrder = WORD_ORDER[p.word];
+    if(REG_TYPE[p.reg]) q.regType = REG_TYPE[p.reg];
+    if(p.cmd && p.cmd !== '—') q.cmd = String(p.cmd);
+    if(p.virt){ q.virt = true; q.expr = asText(p.expr); q.srcs = Array.isArray(p.srcs) ? p.srcs.slice() : []; }
+    return q;
+  }
+  function mapSerial(s){
+    if(!s) return null;
+    return {
+      port: asText(s.port), baud: asInt(s.baud, 9600),
+      dataBits: asInt(s.data, 8), parity: PARITY[s.parity] || 'none',
+      stopBits: asInt(s.stop, 1), flow: FLOW[s.flow] || 'none'
+    };
+  }
+  function mapNetwork(n){
+    if(!n) return null;
+    const r = { ip: asText(n.ip), port: asInt(n.port, 502), timeoutMs: asInt(n.timeout, 1000) };
+    if(n.redIp) r.redundancy = { ip: asText(n.redIp), port: asInt(n.redPort, 502) };
+    return r;
+  }
+  function mapAlarm(r){
+    const dev = asText(r.dev);
+    const pid = (r.cond === 'offline' && !r.pt) ? '' : pointPid(dev, r.pt);
+    return {
+      id: asText(r.id), name: asText(r.name), level: r.level || 'warn',
+      devId: dev, pid: pid, cond: r.cond || 'gt', hi: asText(r.hi), lo: asText(r.lo),
+      hold: asInt(r.hold, 0), action: r.action === 'log+ui' ? 'log+ui' : 'log',
+      enabled: r.en !== '0' && r.en !== 0 && r.en !== false
+    };
+  }
+  function mapOptFields(v, fallback){
+    const base = fallback || { devName:true, latest:true, sendTs:true, pointName:true, unit:true, sampleTs:true, quality:true };
+    const q = {};
+    Object.keys(base).forEach(k => { q[k] = v && typeof v[k] === 'boolean' ? v[k] : !!base[k]; });
+    return q;
+  }
+  function mapMqtt(o){
+    o = o || {};
+    return {
+      clientId: asText(o.clientId), topic: asText(o.topic), alarmTopic: asText(o.alarmTopic),
+      qos: asInt(o.qos, 1), mqttVersion: asText(o.mqttVersion || o.mqttVer || '3.1.1'),
+      cleanSession: o.cleanSession === undefined ? true : isOn(o.cleanSession),
+      tls: TLS[o.tls] || 'none',
+      auth: o.auth === '匿名' || o.auth === 'anonymous' ? 'anonymous' : 'password',
+      user: asText(o.user), pass: null,
+      caCert: asText(o.caCert), clientCert: asText(o.clientCert), clientKey: asText(o.clientKey),
+      keepSec: asInt(o.keep, 30), reconnectSec: asInt(o.reconnect, 5),
+      will: asText(o.will), willPayload: asText(o.willPayload),
+      resume: isOn(o.resume),
+      resumeStore: asText(o.resumeStore), resumeMax: asInt(o.resumeMax, 0),
+      resumePolicy: asText(o.resumePolicy), resumeRate: asInt(o.resumeRate, 1),
+      resumeTopic: asText(o.resumeTopic),
+      optFields: mapOptFields(o.optFields, null)
+    };
+  }
+  function mapWebhook(o){
+    o = o || {};
+    return {
+      path: asText(o.path), alarmPath: asText(o.alarmPath),
+      method: o.method === 'PUT' ? 'PUT' : 'POST',
+      contentType: asText(o.ct || 'application/json'),
+      auth: o.auth === '匿名' || o.auth === 'anonymous' ? 'anonymous' : 'token',
+      token: null, header: asText(o.header),
+      tls: TLS[o.tls] || 'none',
+      caCert: asText(o.caCert), clientCert: asText(o.clientCert), clientKey: asText(o.clientKey),
+      okCode: asText(o.okCode), okBody: asText(o.okBody),
+      retryOnFailure: o.okRetry !== '不重试',
+      optFields: mapOptFields(o.optFields, null)
+    };
+  }
+  function mapSend(s){
+    s = s || {};
+    const ptChange = s.ptChange === '是';
+    return {
+      timeoutMs: asInt(s.timeout, 5000), retry: asInt(s.retry, 3), retryGapMs: asInt(s.retryGap, 500),
+      maxPts: asInt(s.maxPts, 100), maxBytes: asInt(s.maxBytes, 65536),
+      ptCycleSec: asInt(s.ptCycle, 5), ptChange: ptChange,
+      ptTrig: s.ptTrig === '变化立即上报' ? 'changeImmediate' : 'cycleAggregate',
+      ptDead: asText(s.ptDead),
+      ptFallback: s.ptFallback === '' || s.ptFallback === undefined ? null : asInt(s.ptFallback, 0) || null
+    };
+  }
+  function mapFwRule(r, index){
+    if(r && r.kind === 'alarm'){
+      const devs = Array.isArray(r.devSel) ? r.devSel.slice() : [];
+      const firstDev = devs[0];
+      const pts = (Array.isArray(r.ptSel) ? r.ptSel : []).map(n => pointPid(firstDev, n)).filter(Boolean);
+      const out = { kind:'alarm', levels: Array.isArray(r.levels) ? r.levels.slice() : [], clear: !!r.clear, enabled: r.on !== false };
+      out.devSel = devs;
+      out.ptSel = pts;
+      return out;
+    }
+    const dev = r && (r.devId || '');
+    const pid = pointPid(dev, r && r.pt);
+    return {
+      kind: 'point', devId: dev, pid: pid || asText(r && r.pt),
+      cycleSec: asInt(String(r && r.cycle || '5').replace(/[^0-9.]/g, ''), 5),
+      change: !!(r && r.change), dead: asText(r && r.dead), enabled: !r || r.on !== false,
+      trig: r && r.trig === '变化立即上报' ? 'changeImmediate' : 'cycleAggregate',
+      fallback: r && r.fallback ? asInt(r.fallback, 0) || null : null
+    };
+  }
+  function mapForwardTarget(t, index){
+    const proto = t.proto === 'Webhook' ? 'Webhook' : 'MQTT';
+    const opts = t.opts || {};
+    const out = {
+      id: t.id || ('forward-' + (index + 1)), name: asText(t.name), proto: proto,
+      host: asText(t.host), port: asInt(t.port, proto === 'MQTT' ? 1883 : 80),
+      enabled: t.on === true, send: mapSend(t.send), rules: (t.rules || []).map((r, i) => mapFwRule(r, i))
+    };
+    if(opts.MQTT) out.mqtt = mapMqtt(opts.MQTT);
+    if(opts.Webhook) out.webhook = mapWebhook(opts.Webhook);
+    if(out.mqtt === undefined) out.mqtt = null;
+    if(out.webhook === undefined) out.webhook = null;
+    return out;
+  }
+  function mapPreset(p, index){
+    const proto = p.proto === 'Webhook' ? 'Webhook' : 'MQTT';
+    const opts = p.opts || {};
+    const out = {
+      id: p.id || ('preset-' + (index + 1)), name: asText(p.name), builtin: !!p.builtin,
+      proto: proto, host: asText(p.host), port: asInt(p.port, proto === 'MQTT' ? 1883 : 80),
+      note: asText(p.note), send: mapSend(p.send)
+    };
+    if(opts.MQTT) out.mqtt = mapMqtt(opts.MQTT);
+    if(opts.Webhook) out.webhook = mapWebhook(opts.Webhook);
+    if(out.mqtt === undefined) out.mqtt = null;
+    if(out.webhook === undefined) out.webhook = null;
+    return out;
+  }
+  function mapSystem(s){
+    s = s || {};
+    const net = s.net || {}, time = s.time || {}, log = s.log || {};
+    return {
+      net: {
+        ip: asText(net.ip), mask: asText(net.mask), gw: asText(net.gw), dns: asText(net.dns),
+        webPort: asInt(net.webPort, 8080), modbusPort: asInt(net.modbusPort, 502),
+        sshPort: asInt(net.sshPort, 22), ntpPort: asInt(net.ntpPort, 123)
+      },
+      time: {
+        tz: asText(time.tz), ntp1: asText(time.ntp1), ntp2: asText(time.ntp2),
+        periodMin: asInt(time.period, 60), priority: asInt(time.prio, 1)
+      },
+      log: {
+        level: LOG_LEVEL[log.level] || 'debug', keepDays: asInt(log.keepDays, 30),
+        fileSizeMb: asInt(log.fileSize, 64), roll: LOG_ROLL[log.roll] || 'daily',
+        storageMb: asInt(log.storage, 64), cache: LOG_CACHE[log.cache] || 'offline'
+      }
+    };
+  }
+  function mapTemplate(t){
+    return {
+      id: asText(t.id), name: asText(t.name), vendor: asText(t.vendor), model: asText(t.model),
+      proto: ['modbus', 'cjt188', 'dlt645'].indexOf(t.proto) >= 0 ? t.proto : 'modbus',
+      meterType: ['电表', '水表', '热量表', '气表', '其它'].indexOf(t.meterType) >= 0 ? t.meterType : '其它',
+      pt: asText(t.pt || '1'), ct: asText(t.ct || '1'), note: asText(t.note),
+      points: (t.points || []).map(p => ({
+        name: asText(p.name), addr: asText(p.addr), reg: asText(p.reg), type: p.type || 'Float',
+        scale: asText(p.scale || '1'), unit: asText(p.unit), desc: asText(p.desc)
+      }))
+    };
+  }
+  function mapConfig(){
+    const drivers = (typeof driverConfigs !== 'undefined' ? driverConfigs : {});
+    const channels = (typeof channelConfigs !== 'undefined' ? channelConfigs : {});
+    const devices = (typeof deviceMeta !== 'undefined' ? deviceMeta : {});
+    const points = (typeof devicePoints !== 'undefined' ? devicePoints : {});
+    const alarms = (typeof alarmRules !== 'undefined' ? alarmRules : []);
+    const targets = (typeof fwTargets !== 'undefined' ? fwTargets : []);
+    const presets = (typeof fwPresets !== 'undefined' ? fwPresets.filter(p => !p.builtin) : []);
+    const templates = (typeof pointTemplates !== 'undefined' ? pointTemplates : []);
+    const system = (typeof sysState !== 'undefined' ? sysState : {});
+    return {
+      revision: state.mockRevision,
+      drivers: Object.keys(drivers).map(id => {
+        const d = drivers[id] || {};
+        const acq = (typeof drvAcq === 'function' ? drvAcq(d) : (d.acq || {}));
+        return { id: id, name: asText(d.name || id), proto: asText(d.proto || id), enabled: isOn(d.enabled === undefined ? '启用' : d.enabled),
+          acq: { cycleMs: asInt(acq.cycle, 1000), timeoutMs: asInt(acq.timeout, 3000), retry: asInt(acq.retry, 3), gapMs: asInt(acq.gap, 1000) } };
+      }),
+      channels: Object.keys(channels).map(id => {
+        const c = channels[id] || {};
+        return { id: id, label: asText(c.label), name: asText(c.name || c.label || id), proto: asText(c.proto),
+          mode: c.mode === 'network' ? 'network' : 'serial', enabled: isOn(c.enabled === undefined ? '启用' : c.enabled),
+          serial: mapSerial(c.serial), network: mapNetwork(c.network) };
+      }),
+      devices: Object.keys(devices).map(id => {
+        const m = devices[id] || {};
+        return { id: id, devId: asText(m.devId || id), name: asText(m.name || id), chId: asText(m.chId),
+          drvId: asText(m.drv || m.drvId), addr: asText(m.addr), meterType: m.meterType || '其它',
+          pt: asText(m.pt || '1'), ct: asText(m.ct || '1'), enabled: isOn(m.enabled === undefined ? '启用' : m.enabled) };
+      }),
+      points: Object.keys(points).reduce((out, dev) => { out[dev] = (points[dev] || []).map(mapPoint); return out; }, {}),
+      alarmRules: alarms.map(mapAlarm),
+      forwardTargets: targets.map(mapForwardTarget),
+      system: mapSystem(system),
+      templates: templates.map(mapTemplate),
+      forwardPresets: presets.map(mapPreset),
+      tplSavedAtMs: (typeof tplSavedAt !== 'undefined' && tplSavedAt) ? new Date(tplSavedAt).getTime() : null
+    };
+  }
+
+  /* ---------- 反向：v1 写操作 → 旧全局模型（mock 写入；逐页迁移时替代直接改模型） ---------- */
+  function byteLabel(v){ return v === 'little' ? '小端' : '大端'; }
+  function wordLabel(v){ return v === 'lowFirst' ? '低字在前' : '高字在前'; }
+  function regLabel(v){
+    return { coil:'线圈(0xxxx)', discreteInput:'离散输入(1xxxx)', inputRegister:'输入寄存器(3xxxx)', holdingRegister:'保持寄存器(4xxxx)' }[v] || '';
+  }
+  function fromContractPoint(cp, existing){
+    const opts = {
+      pid: cp.pid, addr: cp.addr || '—', di: cp.di || '—',
+      byte: byteLabel(cp.byteOrder), word: wordLabel(cp.wordOrder), cmd: cp.cmd || '—',
+      en: cp.enabled !== false
+    };
+    if(cp.virt){ opts.virt = true; opts.expr = asText(cp.expr); opts.srcs = Array.isArray(cp.srcs) ? cp.srcs.slice() : []; }
+    const p = (typeof P === 'function')
+      ? P(asText(cp.name), existing ? existing.val : '—', asText(cp.unit), cp.dataType || 'Float', asText(cp.scale || '1'), cp.perm || 'r', asText(cp.desc), opts)
+      : { pid: cp.pid, name: cp.name, unit: cp.unit, type: cp.dataType, scale: cp.scale, perm: cp.perm, desc: cp.desc, en: cp.enabled !== false, addr: cp.addr || '—', di: cp.di || '—', byte: byteLabel(cp.byteOrder), word: wordLabel(cp.wordOrder), q: 'GOOD', qr: '' };
+    p.pid = cp.pid || p.pid;
+    p.reg = regLabel(cp.regType) || (typeof regTypeOf === 'function' ? regTypeOf(p.type, p.perm) : p.reg);
+    if(cp.virt){
+      p.virt = true; p.expr = asText(cp.expr);
+      p.srcs = Array.isArray(cp.srcs) ? cp.srcs.slice() : [];
+    }
+    if(existing){
+      p.val = existing.val; p.q = existing.q; p.qr = existing.qr;
+    }
+    return p;
+  }
+  function applySystemPatch(patch){
+    const sys = (typeof sysState !== 'undefined' && sysState) ? sysState : { net:{}, time:{}, log:{} };
+    patch = patch || {};
+    if(patch.net){
+      const n = patch.net;
+      ['ip','mask','gw','dns'].forEach(k => { if(n[k] !== undefined) sys.net[k] = asText(n[k]); });
+      ['webPort','modbusPort','sshPort','ntpPort'].forEach(k => { if(n[k] !== undefined) sys.net[k] = String(asInt(n[k], asInt(sys.net[k], 0))); });
+    }
+    if(patch.time){
+      const t = patch.time;
+      if(t.tz !== undefined) sys.time.tz = asText(t.tz);
+      if(t.ntp1 !== undefined) sys.time.ntp1 = asText(t.ntp1);
+      if(t.ntp2 !== undefined) sys.time.ntp2 = asText(t.ntp2);
+      if(t.periodMin !== undefined) sys.time.period = String(asInt(t.periodMin, asInt(sys.time.period, 60)));
+      if(t.priority !== undefined) sys.time.prio = String(asInt(t.priority, asInt(sys.time.prio, 1)));
+    }
+    if(patch.log){
+      const l = patch.log;
+      const revLevel = { debug:'调试 Debug', info:'信息 Info', warn:'警告 Warn' };
+      const revRoll = { daily:'按天', size:'按大小', never:'不滚动' };
+      const revCache = { offline:'断网缓存，上线补传', realtime:'仅实时转发' };
+      if(l.level !== undefined) sys.log.level = revLevel[l.level] || asText(l.level);
+      if(l.keepDays !== undefined) sys.log.keepDays = String(asInt(l.keepDays, asInt(sys.log.keepDays, 30)));
+      if(l.fileSizeMb !== undefined) sys.log.fileSize = String(asInt(l.fileSizeMb, asInt(sys.log.fileSize, 64)));
+      if(l.roll !== undefined) sys.log.roll = revRoll[l.roll] || asText(l.roll);
+      if(l.storageMb !== undefined) sys.log.storage = String(asInt(l.storageMb, asInt(sys.log.storage, 64)));
+      if(l.cache !== undefined) sys.log.cache = revCache[l.cache] || asText(l.cache);
+    }
+    if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+  }
+
+  function mockSnapshot(){
+    const out = { channels: [], devices: [], values: [] };
+    const channels = (typeof channelConfigs !== 'undefined' ? channelConfigs : {});
+    const devices = (typeof deviceMeta !== 'undefined' ? deviceMeta : {});
+    const points = (typeof devicePoints !== 'undefined' ? devicePoints : {});
+    Object.keys(channels).forEach(id => out.channels.push({ id: id, connected: !!(typeof runtime !== 'undefined' && runtime.conn) }));
+    Object.keys(devices).forEach(id => out.devices.push({ id: id, online: !devices[id].offline }));
+    Object.keys(points).forEach(dev => (points[dev] || []).forEach(p => {
+      const q = String(p.q || 'GOOD').toLowerCase();
+      out.values.push({ devId: dev, pid: p.pid || '', value: p.val === '—' ? null : p.val, quality: q === 'bad' ? 'bad' : (q === 'uncertain' ? 'uncertain' : 'good'), reason: p.qr || undefined, sampleTsMs: Date.now() });
+    }));
+    return out;
+  }
+  function mockStatus(){
+    const channels = Object.keys(typeof channelConfigs !== 'undefined' ? channelConfigs : {});
+    const devices = Object.keys(typeof deviceMeta !== 'undefined' ? deviceMeta : {});
+    const points = (typeof devicePoints !== 'undefined' ? devicePoints : {});
+    let totalPts = 0, enabledPts = 0, good = 0, uncertain = 0, bad = 0;
+    Object.keys(points).forEach(dev => (points[dev] || []).forEach(p => {
+      totalPts++;
+      if(p.en !== false) enabledPts++;
+      if(p.q === 'BAD') bad++; else if(p.q === 'UNCERTAIN') uncertain++; else good++;
+    }));
+    let active = [];
+    try{ active = typeof alarmTrigMap === 'function' ? Object.keys(alarmTrigMap() || {}) : []; }catch(e){ active = []; }
+    const levels = { error:0, warn:0, info:0 };
+    active.forEach(id => { const r = (typeof alarmRules !== 'undefined' ? alarmRules : []).find(x => x.id === id); if(r && levels[r.level] !== undefined) levels[r.level]++; });
+    const targets = (typeof fwTargets !== 'undefined' ? fwTargets : []);
+    return {
+      revision: state.mockRevision, serverTimeMs: Date.now(),
+      channels: { total: channels.length, online: channels.length }, devices: { total: devices.length, online: devices.filter(id => !deviceMeta[id].offline).length },
+      points: { total: totalPts, enabled: enabledPts, quality: { good: good, uncertain: uncertain, bad: bad } },
+      alarms: { active: active.length, error: levels.error, warn: levels.warn, info: levels.info },
+      forward: { targets: targets.length, connected: targets.filter(t => t.state === '已连接').length, successRate: 100, queue: 0, retries: 0 },
+      channelLoads: channels.map(id => ({ id: id, loadPct: 0 }))
+    };
+  }
+  function fromSystemPatch(patch){ applySystemPatch(patch); return mapSystem(typeof sysState !== 'undefined' ? sysState : {}); }
+
+  const MockRepository = {
+    getConfig(){ return Promise.resolve(mapConfig()); },
+    getSystem(){ return Promise.resolve(mapSystem(typeof sysState !== 'undefined' ? sysState : {})); },
+    patchSystem(patch){ const out = fromSystemPatch(patch); state.mockRevision++; return Promise.resolve(out); },
+    getStatus(){ return Promise.resolve(mockStatus()); },
+    getDevices(){ return Promise.resolve(mapConfig().devices); },
+    getPoints(devId){ return Promise.resolve((mapConfig().points[devId] || []).map(p => p)); },
+    putPoints(devId, points){
+      const existing = (typeof devicePoints !== 'undefined' && devicePoints[devId]) || [];
+      const byPid = new Map(existing.map(p => [p.pid, p]));
+      const next = (points || []).map(cp => fromContractPoint(cp, byPid.get(cp.pid)));
+      if(typeof devicePoints !== 'undefined') devicePoints[devId] = next;
+      state.mockRevision++;
+      if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+      return Promise.resolve(next.map((p, i) => mapPoint(p, i)));
+    },
+    getAlarmRules(){ return Promise.resolve(mapConfig().alarmRules); },
+    getForwardTargets(){ return Promise.resolve(mapConfig().forwardTargets); },
+    getTemplates(){ return Promise.resolve(mapConfig().templates); },
+    async writePoint(devId, pid, value){
+      const list = (typeof devicePoints !== 'undefined' && devicePoints[devId]) || [];
+      const p = list.find(x => x.pid === pid);
+      if(!p) return { requestId:'mock-' + Date.now(), devId:devId, pid:pid, ok:false, error:'E_NOT_FOUND', atMs:Date.now() };
+      p.val = value == null ? '—' : String(value);
+      p.q = 'GOOD'; p.qr = '';
+      if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+      return { requestId:'mock-' + Date.now(), devId:devId, pid:pid, ok:true, atMs:Date.now(), pointValue:{ devId:devId, pid:pid, value:value, quality:'good', sampleTsMs:Date.now() } };
+    },
+    getSystemInfo(){
+      const hw = typeof hwSnapshot === 'function' ? hwSnapshot() : {};
+      return Promise.resolve({
+        model:'GW-Demo', serial:'DEMO-W10', firmware:'v2.1.0', uptimeSec:22,
+        memory:{ totalMb:hw.memTotal || 2048, usedMb:hw.memUsed || 1183 },
+        cpu:{ percent:hw.cpuPct || 23, cores:hw.cpuCores || 4, freqGhz:hw.cpuFreqGHz || 1.8, temperatureC:hw.cpuTempC || 46 },
+        disk:{ totalMb:hw.diskTotal || 65536, usedMb:hw.diskUsed || 12740 },
+        sampledAtMs:Date.now()
+      });
+    },
+    getLogs(){
+      const ev = (typeof logs !== 'undefined' && logs.events) ? logs.events : [];
+      const out = ev.map((e, i) => ({ id:'mock-' + i, tsMs:Date.now(), level:e.lv || 'info', direction:e.dir || 'sys', source:e.src || 'gw', devId:e.dev || '', pid:e.pt || '', message:e.msg || '', frame:e.frame || '', categories:Array.isArray(e.cats) ? e.cats.slice() : ['log'] }));
+      return Promise.resolve({ events: out, nextCursor: null });
+    },
+    notReady(method){ return Promise.reject(new GwApiError(501, { code:'E_NOT_IMPLEMENTED', message:'mock 尚未实现 ' + method + '()' })); }
+  };
+
+  /* ---------- 实时：live WebSocket + mock 事件桥 ---------- */
+  const mockConnections = new Set();
+  let mockSeq = 0;
+  function mockEmit(conn, type, data){
+    const frame = { v:1, seq:++mockSeq, ts:Date.now(), type:type, data:data };
+    try{
+      if(typeof conn.handlers.onFrame === 'function') conn.handlers.onFrame(frame);
+      const cb = conn.handlers['on' + type.charAt(0).toUpperCase() + type.slice(1)];
+      if(typeof cb === 'function') cb(data, frame);
+    }catch(err){ if(typeof conn.handlers.onError === 'function') conn.handlers.onError(err); }
+  }
+  function mockConnect(handlers, options){
+    handlers = handlers || {}; options = options || {};
+    const topics = new Set(options.topics || ['point','device','channel','alarm','forward','config','time','writeResult']);
+    const conn = { handlers: handlers, topics: topics, closed: false,
+      send(frame){
+        if(!frame || !frame.type) return;
+        if(frame.type === 'sub' && frame.data) frame.data.topics.forEach(t => topics.add(t));
+        else if(frame.type === 'unsub' && frame.data) frame.data.topics.forEach(t => topics.delete(t));
+        else if(frame.type === 'resync') mockEmit(conn, 'snapshot', mockSnapshot());
+        else if(frame.type === 'ping') mockEmit(conn, 'heartbeat', { serverTimeMs: Date.now() });
+      },
+      subscribe(list){ (list || []).forEach(t => topics.add(t)); },
+      unsubscribe(list){ (list || []).forEach(t => topics.delete(t)); },
+      resync(){ mockEmit(conn, 'snapshot', mockSnapshot()); },
+      close(){ conn.closed = true; mockConnections.delete(conn); if(typeof handlers.onClose === 'function') handlers.onClose({ code:1000, reason:'mock close' }); },
+      get connected(){ return !conn.closed; }, mode:'mock'
+    };
+    mockConnections.add(conn);
+    Promise.resolve().then(() => {
+      if(conn.closed) return;
+      mockEmit(conn, 'hello', { serverTimeMs: Date.now(), revision: state.mockRevision, heartbeatSec: 20 });
+      mockEmit(conn, 'snapshot', mockSnapshot());
+    });
+    return conn;
+  }
+  function liveWsUrl(){
+    if(window.GW_WS_URL) return String(window.GW_WS_URL);
+    const u = new URL(API_BASE, location.href);
+    u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
+    u.pathname = u.pathname.replace(/\/+$/, '') + '/realtime';
+    u.search = '';
+    return u.toString();
+  }
+  function connectLive(handlers, options){
+    handlers = handlers || {}; options = options || {};
+    const topics = new Set(options.topics || ['point','device','channel','alarm','forward','config','time','writeResult']);
+    let ws = null, closed = false, attempts = 0, lastSeq = -1, heartbeatSec = 20, lastSeen = Date.now();
+    let pingTimer = null, reconnectTimer = null;
+    const controller = {
+      send(frame){ if(ws && ws.readyState === 1) ws.send(JSON.stringify(frame)); },
+      subscribe(list){ (list || []).forEach(t => topics.add(t)); this.send({ type:'sub', data:{ topics:Array.from(topics) } }); },
+      unsubscribe(list){ (list || []).forEach(t => topics.delete(t)); this.send({ type:'unsub', data:{ topics:Array.from(topics) } }); },
+      resync(sinceSeq){ this.send({ type:'resync', data:{ sinceSeq: sinceSeq == null ? Math.max(0, lastSeq) : sinceSeq } }); },
+      close(){
+        closed = true;
+        if(reconnectTimer) clearTimeout(reconnectTimer);
+        if(pingTimer) clearInterval(pingTimer);
+        if(ws) try{ ws.close(1000, 'client close'); }catch(e){}
+        if(typeof handlers.onClose === 'function') handlers.onClose({ code:1000, reason:'client close' });
+      },
+      get connected(){ return !!(ws && ws.readyState === 1); }, mode:'live'
+    };
+    function scheduleReconnect(){
+      if(closed) return;
+      const delay = Math.min(30000, 1000 * Math.pow(2, attempts++));
+      if(typeof handlers.onStatus === 'function') handlers.onStatus('reconnecting', delay);
+      reconnectTimer = setTimeout(open, delay);
+    }
+    function open(){
+      if(closed) return;
+      let url;
+      if(location.protocol !== 'http:' && location.protocol !== 'https:' && !window.GW_WS_URL){
+        if(typeof handlers.onError === 'function') handlers.onError(new Error('live WebSocket 需要 http(s) 部署'));
+        return;
+      }
+      // 浏览器 WebSocket 不能自定义 Header：按后端约定用 Sec-WebSocket-Protocol 子协议携带 token
+      const wsToken = readToken();
+      if(!wsToken){
+        if(typeof handlers.onError === 'function') handlers.onError(new GwApiError(401, { code:8000, message:'未登录，无法建立实时连接' }));
+        return;
+      }
+      try{ url = liveWsUrl(); }catch(err){ if(typeof handlers.onError === 'function') handlers.onError(err); return; }
+      if(typeof handlers.onStatus === 'function') handlers.onStatus('connecting');
+      try{ ws = new WebSocket(url, ['bearer.' + wsToken]); }catch(err){ scheduleReconnect(); return; }
+      ws.onopen = () => {
+        attempts = 0; lastSeen = Date.now();
+        if(typeof handlers.onStatus === 'function') handlers.onStatus('open');
+        controller.send({ type:'sub', data:{ topics:Array.from(topics) } });
+      };
+      ws.onmessage = ev => {
+        lastSeen = Date.now();
+        let frame = null;
+        try{ frame = JSON.parse(ev.data); }catch(err){ return; }
+        // 后端 /api/realtime 直接推 DataPoint[] 原始批次（无 v1 帧信封）
+        if(Array.isArray(frame)){
+          if(typeof handlers.onBatch === 'function') handlers.onBatch(frame);
+          else if(typeof handlers.onFrame === 'function') handlers.onFrame({ v:0, type:'data', data:frame });
+          return;
+        }
+        if(!frame || frame.v !== 1 || typeof frame.type !== 'string') return;
+        if(typeof frame.seq === 'number' && frame.type !== 'heartbeat' && frame.seq > lastSeq + 1 && lastSeq >= 0){
+          controller.resync(lastSeq);
+        }
+        if(typeof frame.seq === 'number') lastSeq = Math.max(lastSeq, frame.seq);
+        if(frame.type === 'hello' && frame.data && frame.data.heartbeatSec) heartbeatSec = frame.data.heartbeatSec;
+        if(typeof handlers.onFrame === 'function') handlers.onFrame(frame);
+        const cb = handlers['on' + frame.type.charAt(0).toUpperCase() + frame.type.slice(1)];
+        if(typeof cb === 'function') cb(frame.data, frame);
+      };
+      ws.onerror = () => { if(typeof handlers.onError === 'function') handlers.onError(new Error('WebSocket error')); };
+      ws.onclose = () => {
+        if(pingTimer){ clearInterval(pingTimer); pingTimer = null; }
+        if(typeof handlers.onStatus === 'function') handlers.onStatus('closed');
+        if(!closed) scheduleReconnect();
+      };
+    }
+    if(pingTimer) clearInterval(pingTimer);
+    pingTimer = setInterval(() => {
+      if(closed) return;
+      if(Date.now() - lastSeen > heartbeatSec * 2000){ if(ws) try{ ws.close(); }catch(e){} return; }
+      controller.send({ type:'ping', data:{} });
+    }, Math.max(1000, heartbeatSec * 1000));
+    open();
+    return controller;
+  }
+  const GwRealtime = {
+    get mode(){ return state.mode; },
+    connect(handlers, options){ return state.mode === 'live' ? connectLive(handlers, options) : mockConnect(handlers, options); },
+    publish(type, data){ if(state.mode === 'mock') mockConnections.forEach(conn => { if(conn.topics.has(type)) mockEmit(conn, type, data); }); },
+    get connectionCount(){ return mockConnections.size; },
+    get snapshot(){ return mockSnapshot(); }
+  };
+
+  /* ---------- repository：页面唯一业务出入口 ---------- */
+  function liveOnly(name){ return Promise.reject(new GwApiError(501, { code:'E_NOT_IMPLEMENTED', message:'mock 尚未实现 ' + name + '()' })); }
+  const GwRepo = {
+    get mode(){ return state.mode; },
+    get revision(){ return state.mode === 'live' ? state.revision : state.mockRevision; },
+    get api(){ return GwApi; },
+    get realtime(){ return GwRealtime; },
+    setMode(mode){ GwApi.setMode(mode); },
+    async bootstrap(){
+      if(typeof document !== 'undefined') document.documentElement.dataset.apiMode = state.mode;
+      return { mode: state.mode, revision: this.revision };
+    },
+    getConfig(){ return state.mode === 'live' ? GwApi.getConfig() : MockRepository.getConfig(); },
+    putConfig(config){ return state.mode === 'live' ? GwApi.saveConfig(config) : liveOnly('putConfig'); },
+    getStatus(){ return state.mode === 'live' ? GwApi.getStatus() : MockRepository.getStatus(); },
+    getSystem(){ return state.mode === 'live' ? Promise.reject(new GwApiError(501, { code:'E_NOT_IMPLEMENTED', message:'live 模式无 /system 读写接口，请使用 GwApi.getVersion/getNtpStatus/getDiagnosticsGateway 等只读接口' })) : MockRepository.getSystem(); },
+    patchSystem(patch){ return state.mode === 'live' ? Promise.reject(new GwApiError(501, { code:'E_NOT_IMPLEMENTED', message:'live 模式无 /system 写接口，系统配置页仅只读' })) : MockRepository.patchSystem(patch); },
+    getDevices(){ return state.mode === 'live' ? GwApi.getDevices() : MockRepository.getDevices(); },
+    getPoints(devId){ return state.mode === 'live' ? GwApi.getPoints(devId) : MockRepository.getPoints(devId); },
+    putPoints(devId, points){ return state.mode === 'live' ? Promise.reject(new GwApiError(501, { code:'E_NOT_IMPLEMENTED', message:'live 模式无批量 PUT 点位接口，请使用 GwApi.createPoint/updatePoint/deletePoint' })) : MockRepository.putPoints(devId, points); },
+    getAlarmRules(){ return state.mode === 'live' ? Promise.reject(new GwApiError(501, { code:'E_NOT_IMPLEMENTED', message:'live 模式后端无 alarm-rules CRUD 接口' })) : MockRepository.getAlarmRules(); },
+    getForwardTargets(){ return state.mode === 'live' ? Promise.reject(new GwApiError(501, { code:'E_NOT_IMPLEMENTED', message:'live 模式后端无 forward-targets CRUD 接口' })) : MockRepository.getForwardTargets(); },
+    getTemplates(){ return state.mode === 'live' ? GwApi.getTemplates() : MockRepository.getTemplates(); },
+    getHistory(params){ return state.mode === 'live' ? GwApi.getHistory(params) : liveOnly('getHistory'); },
+    getLogs(params){ return state.mode === 'live' ? GwApi.getLogTail(params && params.lines) : MockRepository.getLogs(); },
+    getSystemInfo(){ return state.mode === 'live' ? GwApi.getDiagnosticsGateway() : MockRepository.getSystemInfo(); },
+    writePoint(devId, pid, value, operator){ return state.mode === 'live' ? GwApi.writePoint(pid, value, operator) : MockRepository.writePoint(devId, pid, value); },
+    setConnected(connected){ return state.mode === 'live' ? Promise.reject(new GwApiError(501, { code:'E_NOT_IMPLEMENTED', message:'live 模式无全局连接开关，请使用总线暂停/恢复（GwApi.pauseBus/resumeBus）' })) : Promise.resolve({ connected: !!connected, collecting: !!(typeof runtime !== 'undefined' && runtime.collect) }); },
+    setCollecting(collecting){ return state.mode === 'live' ? Promise.reject(new GwApiError(501, { code:'E_NOT_IMPLEMENTED', message:'live 模式无全局采集开关，请使用总线暂停/恢复（GwApi.pauseBus/resumeBus）' })) : Promise.resolve({ connected: !!(typeof runtime !== 'undefined' && runtime.conn), collecting: !!collecting }); },
+    connectStream(handlers, options){ return GwRealtime.connect(handlers, options); },
+    publish(type, data){ return GwRealtime.publish(type, data); },
+    notReady(method){ return liveOnly(method); },
+    mock: MockRepository
+  };
+
+  window.GwApi = GwApi;
+  window.GwRepo = GwRepo;
+  window.GwRealtime = GwRealtime;
+  window.GwApiError = GwApiError;
+})();

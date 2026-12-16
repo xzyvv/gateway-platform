@@ -1,0 +1,728 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Industrial Gateway Web API",
+    "version": "1.0.0",
+    "description": "Frozen v1.0 contract for the Rust backend. Domain entities live in ./domain-model.v1.schema.json. All write operations require If-Match and CSRF; daily saves use resource-level PATCH, while PUT /config is reserved for import/restore."
+  },
+  "servers": [
+    { "url": "/api/v1", "description": "Same-origin deployment served by Rust" }
+  ],
+  "security": [
+    { "sidCookie": [] }
+  ],
+  "tags": [
+    { "name": "config", "description": "Configuration aggregate and import/export" },
+    { "name": "topology", "description": "Drivers, channels, devices, points" },
+    { "name": "alarms", "description": "Alarm rules" },
+    { "name": "forward", "description": "Northbound targets and presets" },
+    { "name": "system", "description": "System configuration and hardware info" },
+    { "name": "runtime", "description": "Runtime status and commands" },
+    { "name": "history", "description": "Historical samples and event logs" },
+    { "name": "auth", "description": "Session authentication" }
+  ],
+  "paths": {
+    "/config": {
+      "get": {
+        "tags": ["config"],
+        "operationId": "getConfig",
+        "summary": "Get the complete configuration aggregate",
+        "responses": {
+          "200": {
+            "description": "Configuration with revision",
+            "headers": {
+              "ETag": { "description": "Current revision", "schema": { "type": "integer" } }
+            },
+            "content": {
+              "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/GatewayConfig" } }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      },
+      "put": {
+        "tags": ["config"],
+        "operationId": "replaceConfig",
+        "summary": "Replace the whole configuration (import / restore only)",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/GatewayConfig" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "New configuration",
+            "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/GatewayConfig" } } }
+          },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/drivers": {
+      "get": {
+        "tags": ["topology"],
+        "operationId": "listDrivers",
+        "responses": {
+          "200": {
+            "description": "Drivers",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "./domain-model.v1.schema.json#/$defs/Driver" } } } }
+          }
+        }
+      },
+      "post": {
+        "tags": ["topology"],
+        "operationId": "createDriver",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/Driver" } } }
+        },
+        "responses": {
+          "201": { "description": "Created driver", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/Driver" } } } },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/drivers/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "patch": {
+        "tags": ["topology"],
+        "operationId": "patchDriver",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "additionalProperties": true, "description": "Partial Driver; fields follow Driver schema" } } }
+        },
+        "responses": {
+          "200": { "description": "Updated driver", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/Driver" } } } },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      },
+      "delete": {
+        "tags": ["topology"],
+        "operationId": "deleteDriver",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "responses": { "204": { "description": "Deleted" }, "409": { "$ref": "#/components/responses/Conflict" } }
+      }
+    },
+    "/channels": {
+      "get": {
+        "tags": ["topology"],
+        "operationId": "listChannels",
+        "responses": {
+          "200": {
+            "description": "Channels",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "./domain-model.v1.schema.json#/$defs/Channel" } } } }
+          }
+        }
+      },
+      "post": {
+        "tags": ["topology"],
+        "operationId": "createChannel",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/Channel" } } } },
+        "responses": {
+          "201": { "description": "Created channel", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/Channel" } } } },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/channels/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "patch": {
+        "tags": ["topology"],
+        "operationId": "patchChannel",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": true, "description": "Partial Channel; fields follow Channel schema" } } } },
+        "responses": {
+          "200": { "description": "Updated channel", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/Channel" } } } },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      },
+      "delete": {
+        "tags": ["topology"],
+        "operationId": "deleteChannel",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "responses": {
+          "204": { "description": "Deleted" },
+          "409": {
+            "description": "Channel not empty or revision conflict",
+            "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/Error" } } }
+          }
+        }
+      }
+    },
+    "/devices": {
+      "get": {
+        "tags": ["topology"],
+        "operationId": "listDevices",
+        "responses": {
+          "200": {
+            "description": "Devices",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "./domain-model.v1.schema.json#/$defs/Device" } } } }
+          }
+        }
+      },
+      "post": {
+        "tags": ["topology"],
+        "operationId": "createDevice",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/Device" } } } },
+        "responses": {
+          "201": { "description": "Created device", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/Device" } } } },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/devices/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "patch": {
+        "tags": ["topology"],
+        "operationId": "patchDevice",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": true, "description": "Partial Device; fields follow Device schema" } } } },
+        "responses": {
+          "200": { "description": "Updated device", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/Device" } } } },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      },
+      "delete": {
+        "tags": ["topology"],
+        "operationId": "deleteDevice",
+        "parameters": [
+          { "$ref": "#/components/parameters/IfMatch" },
+          { "name": "force", "in": "query", "schema": { "type": "boolean", "default": false }, "description": "Cascade points and rules" }
+        ],
+        "responses": { "204": { "description": "Deleted" }, "409": { "$ref": "#/components/responses/Conflict" } }
+      }
+    },
+    "/devices/{id}/points": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["topology"],
+        "operationId": "listPoints",
+        "responses": {
+          "200": {
+            "description": "Points of the device",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "./domain-model.v1.schema.json#/$defs/Point" } } } }
+          }
+        }
+      },
+      "put": {
+        "tags": ["topology"],
+        "operationId": "replacePoints",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "./domain-model.v1.schema.json#/$defs/Point" } } } } },
+        "responses": {
+          "200": { "description": "Replaced points", "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "./domain-model.v1.schema.json#/$defs/Point" } } } } },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      },
+      "post": {
+        "tags": ["topology"],
+        "operationId": "createPoint",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/Point" } } } },
+        "responses": {
+          "201": { "description": "Created point", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/Point" } } } },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/devices/{id}/points/{pid}": {
+      "parameters": [
+        { "$ref": "#/components/parameters/Id" },
+        { "name": "pid", "in": "path", "required": true, "schema": { "type": "string" } }
+      ],
+      "patch": {
+        "tags": ["topology"],
+        "operationId": "patchPoint",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": true, "description": "Partial Point; fields follow Point schema" } } } },
+        "responses": {
+          "200": { "description": "Updated point", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/Point" } } } },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      },
+      "delete": {
+        "tags": ["topology"],
+        "operationId": "deletePoint",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "responses": { "204": { "description": "Deleted" }, "409": { "$ref": "#/components/responses/Conflict" } }
+      }
+    },
+    "/alarm-rules": {
+      "get": {
+        "tags": ["alarms"],
+        "operationId": "listAlarmRules",
+        "responses": {
+          "200": {
+            "description": "Alarm rules",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "./domain-model.v1.schema.json#/$defs/AlarmRule" } } } }
+          }
+        }
+      },
+      "post": {
+        "tags": ["alarms"],
+        "operationId": "createAlarmRule",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/AlarmRule" } } } },
+        "responses": {
+          "201": { "description": "Created rule", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/AlarmRule" } } } },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/alarm-rules/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "get": {
+        "tags": ["alarms"],
+        "operationId": "getAlarmRule",
+        "responses": {
+          "200": { "description": "Alarm rule", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/AlarmRule" } } } },
+          "404": { "description": "Not found", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/Error" } } } }
+        }
+      },
+      "patch": {
+        "tags": ["alarms"],
+        "operationId": "patchAlarmRule",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": true, "description": "Partial AlarmRule; fields follow AlarmRule schema" } } } },
+        "responses": {
+          "200": { "description": "Updated rule", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/AlarmRule" } } } },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      },
+      "delete": {
+        "tags": ["alarms"],
+        "operationId": "deleteAlarmRule",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "responses": { "204": { "description": "Deleted" }, "409": { "$ref": "#/components/responses/Conflict" } }
+      }
+    },
+    "/forward-targets": {
+      "get": {
+        "tags": ["forward"],
+        "operationId": "listForwardTargets",
+        "responses": {
+          "200": {
+            "description": "Northbound targets (secrets redacted)",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "./domain-model.v1.schema.json#/$defs/ForwardTarget" } } } }
+          }
+        }
+      },
+      "post": {
+        "tags": ["forward"],
+        "operationId": "createForwardTarget",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/ForwardTarget" } } } },
+        "responses": {
+          "201": { "description": "Created target", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/ForwardTarget" } } } },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/forward-targets/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "patch": {
+        "tags": ["forward"],
+        "operationId": "patchForwardTarget",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": true, "description": "Partial ForwardTarget; fields follow ForwardTarget schema" } } } },
+        "responses": {
+          "200": { "description": "Updated target", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/ForwardTarget" } } } },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      },
+      "delete": {
+        "tags": ["forward"],
+        "operationId": "deleteForwardTarget",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "responses": { "204": { "description": "Deleted" }, "409": { "$ref": "#/components/responses/Conflict" } }
+      }
+    },
+    "/system": {
+      "get": {
+        "tags": ["system"],
+        "operationId": "getSystem",
+        "responses": {
+          "200": {
+            "description": "System configuration",
+            "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/SystemConfig" } } }
+          }
+        }
+      },
+      "patch": {
+        "tags": ["system"],
+        "operationId": "patchSystem",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SystemConfigPatch" } } } },
+        "responses": {
+          "200": { "description": "Updated system configuration", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/SystemConfig" } } } },
+          "409": { "$ref": "#/components/responses/Conflict" },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/templates": {
+      "get": {
+        "tags": ["topology"],
+        "operationId": "listTemplates",
+        "responses": {
+          "200": {
+            "description": "Point templates",
+            "content": { "application/json": { "schema": { "type": "array", "items": { "$ref": "./domain-model.v1.schema.json#/$defs/PointTemplate" } } } }
+          }
+        }
+      },
+      "post": {
+        "tags": ["topology"],
+        "operationId": "createTemplate",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/PointTemplate" } } } },
+        "responses": {
+          "201": { "description": "Created template", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/PointTemplate" } } } },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/templates/{id}": {
+      "parameters": [{ "$ref": "#/components/parameters/Id" }],
+      "patch": {
+        "tags": ["topology"],
+        "operationId": "patchTemplate",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "additionalProperties": true, "description": "Partial PointTemplate; fields follow PointTemplate schema" } } } },
+        "responses": {
+          "200": { "description": "Updated template", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/PointTemplate" } } } },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      },
+      "delete": {
+        "tags": ["topology"],
+        "operationId": "deleteTemplate",
+        "parameters": [{ "$ref": "#/components/parameters/IfMatch" }],
+        "responses": { "204": { "description": "Deleted" }, "409": { "$ref": "#/components/responses/Conflict" } }
+      }
+    },
+    "/status": {
+      "get": {
+        "tags": ["runtime"],
+        "operationId": "getStatus",
+        "responses": {
+          "200": {
+            "description": "Aggregated runtime status",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/GatewayStatus" } } }
+          }
+        }
+      }
+    },
+    "/runtime/connect": {
+      "post": {
+        "tags": ["runtime"],
+        "operationId": "setConnected",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["connected"], "properties": { "connected": { "type": "boolean" } } } } } },
+        "responses": {
+          "200": { "description": "Runtime state", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/RuntimeState" } } } }
+        }
+      }
+    },
+    "/runtime/collect": {
+      "post": {
+        "tags": ["runtime"],
+        "operationId": "setCollecting",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["collecting"], "properties": { "collecting": { "type": "boolean" } } } } } },
+        "responses": {
+          "200": { "description": "Runtime state", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/RuntimeState" } } } }
+        }
+      }
+    },
+    "/points/{devId}/{pid}/write": {
+      "post": {
+        "tags": ["runtime"],
+        "operationId": "writePoint",
+        "parameters": [
+          { "name": "devId", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "pid", "in": "path", "required": true, "schema": { "type": "string" } },
+          { "name": "waitMs", "in": "query", "schema": { "type": "integer", "minimum": 0, "maximum": 5000 } }
+        ],
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "type": "object", "required": ["value"], "properties": { "value": { "type": ["number", "string", "boolean"] } } } } } },
+        "responses": {
+          "202": {
+            "description": "Async write accepted; result is also delivered on the WebSocket as writeResult",
+            "content": { "application/json": { "schema": { "type": "object", "required": ["requestId"], "properties": { "requestId": { "type": "string" } } } } }
+          },
+          "200": { "description": "Write completed within waitMs", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/WriteResult" } } } },
+          "409": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/history/points": {
+      "get": {
+        "tags": ["history"],
+        "operationId": "getHistory",
+        "parameters": [
+          { "name": "ids", "in": "query", "required": true, "schema": { "type": "string" }, "description": "Comma-separated devId:pid pairs" },
+          { "name": "from", "in": "query", "required": true, "schema": { "type": "integer" }, "description": "Inclusive start timestamp in ms" },
+          { "name": "to", "in": "query", "required": true, "schema": { "type": "integer" }, "description": "Inclusive end timestamp in ms" },
+          { "name": "step", "in": "query", "schema": { "type": "integer", "minimum": 1 }, "description": "Requested bucket size in ms; backend may increase it and reports actual step" }
+        ],
+        "responses": {
+          "200": {
+            "description": "Downsampled series",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/HistoryResponse" } } }
+          },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/logs": {
+      "get": {
+        "tags": ["history"],
+        "operationId": "listLogs",
+        "parameters": [
+          { "name": "level", "in": "query", "schema": { "type": "string", "enum": ["debug", "info", "warn", "error"] } },
+          { "name": "from", "in": "query", "schema": { "type": "integer" } },
+          { "name": "to", "in": "query", "schema": { "type": "integer" } },
+          { "name": "cursor", "in": "query", "schema": { "type": "string" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Cursor-paginated log events",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/LogPage" } } }
+          }
+        }
+      }
+    },
+    "/system/info": {
+      "get": {
+        "tags": ["system"],
+        "operationId": "getSystemInfo",
+        "responses": {
+          "200": {
+            "description": "Hardware and runtime info",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/SystemInfo" } } }
+          }
+        }
+      }
+    },
+    "/system/time/sync": {
+      "post": {
+        "tags": ["system"],
+        "operationId": "syncTime",
+        "responses": {
+          "200": {
+            "description": "NTP sync result",
+            "content": { "application/json": { "schema": { "$ref": "#/components/schemas/TimeSyncResult" } } }
+          },
+          "429": { "$ref": "#/components/responses/Conflict" }
+        }
+      }
+    },
+    "/export": {
+      "get": {
+        "tags": ["config"],
+        "operationId": "exportConfig",
+        "responses": {
+          "200": {
+            "description": "Portable config document (no revision)",
+            "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/GatewayConfig" } } }
+          }
+        }
+      }
+    },
+    "/import": {
+      "post": {
+        "tags": ["config"],
+        "operationId": "importConfig",
+        "requestBody": { "required": true, "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/GatewayConfig" } } } },
+        "responses": {
+          "200": { "description": "Imported config", "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/GatewayConfig" } } } },
+          "422": { "$ref": "#/components/responses/ValidationError" }
+        }
+      }
+    },
+    "/auth/login": {
+      "post": {
+        "tags": ["auth"],
+        "operationId": "login",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": { "application/json": { "schema": { "type": "object", "required": ["username", "password"], "properties": { "username": { "type": "string" }, "password": { "type": "string" } } } } }
+        },
+        "responses": {
+          "204": { "description": "Session cookie issued" },
+          "401": { "$ref": "#/components/responses/Unauthorized" }
+        }
+      }
+    },
+    "/auth/logout": {
+      "post": {
+        "tags": ["auth"],
+        "operationId": "logout",
+        "responses": { "204": { "description": "Logged out" } }
+      }
+    },
+    "/auth/ws-ticket": {
+      "get": {
+        "tags": ["auth"],
+        "operationId": "getWsTicket",
+        "responses": {
+          "200": {
+            "description": "One-time WebSocket ticket",
+            "content": { "application/json": { "schema": { "type": "object", "required": ["ticket", "expiresAtMs"], "properties": { "ticket": { "type": "string" }, "expiresAtMs": { "type": "integer" } } } } }
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "sidCookie": { "type": "apiKey", "in": "cookie", "name": "sid" }
+    },
+    "parameters": {
+      "IfMatch": {
+        "name": "If-Match",
+        "in": "header",
+        "required": true,
+        "schema": { "type": "string" },
+        "description": "Optimistic-lock revision (the numeric revision from GET /config)"
+      },
+      "Id": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": { "type": "string" }
+      }
+    },
+    "responses": {
+      "Unauthorized": {
+        "description": "Not logged in or session expired",
+        "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/Error" } } }
+      },
+      "Conflict": {
+        "description": "Revision conflict or state conflict",
+        "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/Error" } } }
+      },
+      "ValidationError": {
+        "description": "Field validation failed",
+        "content": { "application/json": { "schema": { "$ref": "./domain-model.v1.schema.json#/$defs/Error" } } }
+      }
+    },
+    "schemas": {
+      "SystemConfigPatch": {
+        "type": "object",
+        "additionalProperties": true,
+        "description": "Partial SystemConfig. Any provided net/time/log group is merged field-by-field."
+      },
+      "GatewayStatus": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["revision", "serverTimeMs", "channels", "devices", "points", "alarms", "forward"],
+        "properties": {
+          "revision": { "type": "integer", "minimum": 0 },
+          "serverTimeMs": { "type": "integer", "minimum": 0 },
+          "channels": { "type": "object", "required": ["total", "online"], "properties": { "total": { "type": "integer" }, "online": { "type": "integer" } } },
+          "devices": { "type": "object", "required": ["total", "online"], "properties": { "total": { "type": "integer" }, "online": { "type": "integer" } } },
+          "points": {
+            "type": "object",
+            "required": ["total", "enabled", "quality"],
+            "properties": {
+              "total": { "type": "integer" },
+              "enabled": { "type": "integer" },
+              "quality": { "type": "object", "required": ["good", "uncertain", "bad"], "properties": { "good": { "type": "integer" }, "uncertain": { "type": "integer" }, "bad": { "type": "integer" } } }
+            }
+          },
+          "alarms": { "type": "object", "required": ["active", "error", "warn", "info"], "properties": { "active": { "type": "integer" }, "error": { "type": "integer" }, "warn": { "type": "integer" }, "info": { "type": "integer" } } },
+          "forward": { "type": "object", "required": ["targets", "connected", "successRate", "queue", "retries"], "properties": { "targets": { "type": "integer" }, "connected": { "type": "integer" }, "successRate": { "type": "number" }, "queue": { "type": "integer" }, "retries": { "type": "integer" } } },
+          "channelLoads": { "type": "array", "items": { "type": "object", "required": ["id", "loadPct"], "properties": { "id": { "type": "string" }, "loadPct": { "type": "number" } } } }
+        }
+      },
+      "HistoryResponse": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["step", "series"],
+        "properties": {
+          "step": { "type": "integer", "minimum": 1 },
+          "series": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["devId", "pid", "points", "gaps"],
+              "properties": {
+                "devId": { "type": "string" },
+                "pid": { "type": "string" },
+                "points": { "type": "array", "items": { "type": "array", "minItems": 3, "maxItems": 3, "prefixItems": [{ "type": "integer" }, { "type": ["number", "string", "null"] }, { "type": "string", "enum": ["good", "uncertain", "bad"] }] } },
+                "gaps": { "type": "array", "items": { "type": "array", "minItems": 2, "maxItems": 2, "prefixItems": [{ "type": "integer" }, { "type": "integer" }] } }
+              }
+            }
+          }
+        }
+      },
+      "LogEvent": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "tsMs", "level", "direction", "source", "message", "categories"],
+        "properties": {
+          "id": { "type": "string" },
+          "tsMs": { "type": "integer" },
+          "level": { "type": "string", "enum": ["debug", "info", "warn", "error"] },
+          "direction": { "type": "string", "enum": ["tx", "rx", "sys"] },
+          "source": { "type": "string", "enum": ["gw", "dev", "sys", "forward"] },
+          "devId": { "type": "string" },
+          "pid": { "type": "string" },
+          "message": { "type": "string" },
+          "frame": { "type": "string" },
+          "categories": { "type": "array", "items": { "type": "string", "enum": ["log", "collect", "forward", "alarm"] } }
+        }
+      },
+      "LogPage": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["events", "nextCursor"],
+        "properties": {
+          "events": { "type": "array", "items": { "$ref": "#/components/schemas/LogEvent" } },
+          "nextCursor": { "type": ["string", "null"] }
+        }
+      },
+      "SystemInfo": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["model", "serial", "firmware", "uptimeSec", "memory", "cpu", "disk", "sampledAtMs"],
+        "properties": {
+          "model": { "type": "string" },
+          "serial": { "type": "string" },
+          "firmware": { "type": "string" },
+          "uptimeSec": { "type": "integer" },
+          "memory": { "type": "object", "required": ["totalMb", "usedMb"], "properties": { "totalMb": { "type": "number" }, "usedMb": { "type": "number" } } },
+          "cpu": { "type": "object", "required": ["percent", "cores", "freqGhz", "temperatureC"], "properties": { "percent": { "type": "number" }, "cores": { "type": "integer" }, "freqGhz": { "type": "number" }, "temperatureC": { "type": "number" } } },
+          "disk": { "type": "object", "required": ["totalMb", "usedMb"], "properties": { "totalMb": { "type": "number" }, "usedMb": { "type": "number" } } },
+          "sampledAtMs": { "type": "integer" }
+        }
+      },
+      "TimeSyncResult": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ok", "offsetMs", "source", "atMs"],
+        "properties": {
+          "ok": { "type": "boolean" },
+          "offsetMs": { "type": "integer" },
+          "source": { "type": "string" },
+          "atMs": { "type": "integer" },
+          "error": { "type": "string" }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,1584 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>工业通信网关 · 调试工作台 UI（最终布局）</title>
+<link rel="stylesheet" href="css/base.css">
+<link rel="stylesheet" href="css/workbench.css">
+<link rel="stylesheet" href="css/feature-pages.css">
+<link rel="stylesheet" href="css/login.css">
+</head>
+<body>
+<svg style="display:none">
+  <symbol id="i-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="i-topo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="5" rx="1.5"/><rect x="2.5" y="16" width="6" height="5" rx="1.5"/><rect x="15.5" y="16" width="6" height="5" rx="1.5"/><path d="M12 8v3.5M5.5 16v-4.5h13V16"/></symbol>
+  <symbol id="i-save" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><path d="M17 21v-8H7v8M7 3v5h8"/></symbol>
+  <symbol id="i-plug" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3v5M15 3v5M7 8h10v3a5 5 0 0 1-10 0zM12 16v5"/></symbol>
+  <symbol id="i-driver" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="6.5" y="6.5" width="11" height="11" rx="2"/><rect x="10.4" y="10.4" width="3.2" height="3.2" rx=".8"/><path d="M10 3v3.5M14 3v3.5M10 17.5V21M14 17.5V21M3 10h3.5M3 14h3.5M17.5 10H21M17.5 14H21"/></symbol>
+  <symbol id="i-channel" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="6.5" width="17" height="11" rx="2.5"/><circle cx="8" cy="12" r="1.05" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.05" fill="currentColor" stroke="none"/><circle cx="16" cy="12" r="1.05" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-device" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="3.5" width="16" height="17" rx="2.5"/><rect x="7.6" y="7" width="8.8" height="5.4" rx="1"/><circle cx="12" cy="16.6" r="1.5"/></symbol>
+  <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h3"/></symbol>
+  <symbol id="i-edit" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M4 20h4l11-11a2.5 2.5 0 0 0-3.5-3.5L4 16.5z"/><path d="M13.5 6.5l3.5 3.5"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24" fill="currentColor"><path d="M7 4l13 8-13 8z"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24" fill="currentColor"><path d="M6 4h4v16H6zM14 4h4v16h-4z"/></symbol>
+  <symbol id="i-step" viewBox="0 0 24 24" fill="currentColor"><path d="M5 4l11 8-11 8zM18 4h2v16h-2z"/></symbol>
+  <symbol id="i-stop" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="6" width="12" height="12" rx="1.5"/></symbol>
+  <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5L21 21"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14M10 11v6M14 11v6"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 16V4M7 9l5-5 5 5M4 17v3h16v-3"/></symbol>
+  <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v12M7 11l5 5 5-5M4 17v3h16v-3"/></symbol>
+  <symbol id="i-activity" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M2 12h5l3-8 4 16 3-8h5"/></symbol>
+  <symbol id="i-terminal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9l3 3-3 3M13 15h4"/></symbol>
+  <symbol id="i-settings" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.87l.06.06-2.83 2.83-.06-.06a1.7 1.7 0 0 0-1.87-.34 1.7 1.7 0 0 0-1.04 1.56V21h-4v-.08A1.7 1.7 0 0 0 8.96 19.4a1.7 1.7 0 0 0-1.87.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-1.56-1.04H3v-4h.08A1.7 1.7 0 0 0 4.6 8.96a1.7 1.7 0 0 0-.34-1.87l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 8.96 4.6 1.7 1.7 0 0 0 10 3.04V3h4v.08a1.7 1.7 0 0 0 1.04 1.56 1.7 1.7 0 0 0 1.87-.34l.06-.06 2.83 2.83-.06.06a1.7 1.7 0 0 0-.34 1.87V9a1.7 1.7 0 0 0 1.56 1.04H21v4h-.08A1.7 1.7 0 0 0 19.4 15z"/></symbol>
+  <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></symbol>
+  <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><rect x="5" y="10" width="14" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 6l6 6-6 6"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></symbol>
+  <symbol id="i-toolbox" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="8" width="18" height="13" rx="2"/><path d="M9 8V5a2 2 0 0 1 2-2h2a2 2 0 0 1 2 2v3M3 13h18M10 12v3h4v-3"/></symbol>
+  <symbol id="i-menu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h16M4 12h16M4 18h16"/></symbol>
+  <symbol id="i-columns" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></symbol>
+  <symbol id="i-lines" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M9 6h12M9 12h12M9 18h12M4 6h.01M4 12h.01M4 18h.01"/></symbol>
+  <!-- 公式：Σ 形状，用于「虚拟点位」入口 -->
+  <symbol id="i-fx" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 5H7l6 7-6 7h11"/></symbol>
+  <!-- 视图显隐：窗口布局示意，实心高亮块 = 该按钮控制的面板区域 -->
+  <symbol id="i-view-rail" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="2"/><rect x="3.5" y="5" width="3.6" height="14" rx="1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-view-ch" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M7.4 4v16"/><rect x="8.4" y="5" width="6" height="14" rx="1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-bell" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.7 21a2 2 0 0 1-3.4 0"/></symbol>
+  <symbol id="i-history" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="i-view-log" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"><rect x="2.5" y="4" width="19" height="16" rx="2"/><path d="M2.5 15h19"/><rect x="3.5" y="16" width="17" height="3" rx="1" fill="currentColor" stroke="none"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></symbol>
+</svg>
+
+<div class="app">
+  <!-- 菜单栏：最左侧竖排 -->
+  <nav class="menu-rail">
+    <div class="rail-logo">GW</div>
+    <div class="rail-item" data-page="overview"><svg class="icon"><use href="#i-grid"/></svg><span>概览</span></div>
+    <div class="rail-item on" data-page="workbench"><svg class="icon"><use href="#i-activity"/></svg><span>南向配置</span></div>
+    <div class="rail-item" data-page="template"><svg class="icon"><use href="#i-file"/></svg><span>点位模板</span></div>
+    <div class="rail-item" data-page="forward"><svg class="icon"><use href="#i-terminal"/></svg><span>北向配置</span></div>
+    <div class="rail-item" data-page="alarm"><svg class="icon"><use href="#i-bell"/></svg><span>报警配置</span></div>
+    <div class="rail-item" data-page="history"><svg class="icon"><use href="#i-history"/></svg><span>历史数据</span></div>
+    <div class="rail-item" data-page="toolbox"><svg class="icon"><use href="#i-toolbox"/></svg><span>工具箱</span></div>
+    <div class="rail-bottom">
+      <div class="rail-sep"></div>
+      <div class="rail-item" data-page="system"><svg class="icon"><use href="#i-settings"/></svg><span>系统配置</span><i class="rail-dirty" id="sysRailDirty" title="系统配置有未保存修改" hidden></i></div>
+      <button class="rail-fold" id="railFold" title="收起菜单栏（Ctrl+B）">‹ 收起</button>
+    </div>
+  </nav>
+
+  <!-- ===== 功能页：概览（独立设计，不复用工作台的拓扑树 / 点位表 / 消息日志 / 弹窗） ===== -->
+  <section class="fp" data-fp="overview">
+    <div class="fp-wrap">
+      <div class="fp-head">
+        <div>
+          <div class="fp-crumb">网关 / 概览</div>
+          <h1>运行概览</h1>
+          <div class="fp-sub">汇总网关运行状态、通道在线率、采集规模与当前告警</div>
+        </div>
+        <div class="fp-actions">
+          <span class="ov-demo" id="ovDemoBadge" title="趋势、今日采集量、转发成功率与告警触发为本地模拟；通道、设备、测点与规则取自当前配置">模拟数据</span>
+          <span class="fp-stamp" id="ovStamp">—</span>
+          <button class="btn-light" id="ovRefresh" title="重新采样运行数据并刷新概览"><svg class="icon"><use href="#i-activity"/></svg>刷新</button>
+        </div>
+      </div>
+
+      <div class="ov-attn" id="ovAttn" aria-label="待关注事项" hidden></div>
+      <div class="fp-kpis" id="ovKpis"></div>
+      <div class="ov-metrics" id="ovMetrics" aria-label="运行指标"></div>
+
+      <div class="fp-grid2 ov-row-top">
+        <div class="fp-card">
+          <div class="fp-card-head">
+            <h3>采集量趋势</h3>
+            <div class="sp">
+              <div class="ov-range" id="ovTrendRange" role="group" aria-label="趋势时间范围">
+                <button type="button" data-h="6" aria-pressed="false">6h</button>
+                <button type="button" data-h="12" aria-pressed="true" class="on">12h</button>
+                <button type="button" data-h="24" aria-pressed="false">24h</button>
+              </div>
+              <span class="hint" id="ovTrendHint">最近 12 小时 · 测点/分钟</span>
+              <button type="button" class="ov-link-btn" id="ovTrendMore" title="打开历史数据页">查看历史</button>
+            </div>
+          </div>
+          <div class="ov-trend-stats" id="ovTrendStats"></div>
+          <div class="fp-chart" id="ovTrend" role="img" aria-label="采集量趋势"></div>
+          <div class="fp-legend">
+            <span><i style="background:#2563EB"></i>成功采集</span>
+            <span><i style="background:#F59E0B"></i>失败重试（右轴）</span>
+          </div>
+        </div>
+        <div class="fp-card ov-proto-card">
+          <div class="fp-card-head">
+            <h3>协议分布</h3>
+            <div class="sp"><span class="hint">按配置测点数</span></div>
+          </div>
+          <div class="fp-bars" id="ovProtoBars"></div>
+          <div class="ov-proto-foot" id="ovProtoFoot"></div>
+        </div>
+      </div>
+
+      <div class="fp-grid2">
+        <div class="fp-card">
+          <div class="fp-card-head">
+            <h3>通道状态</h3>
+            <div class="sp"><span class="hint" id="ovChHint">—</span></div>
+          </div>
+          <div class="fp-tbl-scroll">
+            <table class="fp-table">
+              <thead><tr><th>通道</th><th>协议</th><th>设备在线</th><th>测点</th><th>轮询负载</th><th>状态</th></tr></thead>
+              <tbody id="ovChRows"></tbody>
+            </table>
+          </div>
+        </div>
+        <div class="fp-card">
+          <div class="fp-card-head">
+            <h3>当前告警</h3>
+            <div class="sp">
+              <span class="hint" id="ovAlarmsHint">按报警规则判定</span>
+              <button type="button" class="ov-link-btn" id="ovAlarmMore" title="在报警配置中查看触发中的规则" hidden>查看全部</button>
+            </div>
+          </div>
+          <div class="fp-list" id="ovAlarms"></div>
+          <div class="ov-more-note" id="ovAlarmsNote" hidden></div>
+        </div>
+      </div>
+
+      <div class="fp-card">
+        <div class="fp-card-head">
+          <h3>配置体检</h3>
+          <div class="sp"><span class="hint" id="ovChkHint">—</span></div>
+        </div>
+        <div class="fp-kpis" id="ovChecks"></div>
+        <div class="ov-chk-detail" id="ovChkDetail" hidden></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 功能页：转发配置（独立设计） ===== -->
+  <section class="fp" data-fp="forward">
+    <div class="fp-wrap">
+      <div class="fp-head">
+        <div>
+          <div class="fp-crumb">网关 / 北向配置</div>
+          <h1>数据上送</h1>
+          <div class="fp-sub">先在「目标与参数」配好通道和上送节奏，再到「上送规则」选要发的测点</div>
+        </div>
+        <div class="fp-actions">
+          <button class="btn-light" id="fwPresetOpen" title="场景预设：查看参数并一键创建目标，也可重命名 / 删除 / 导出导入"><svg class="icon"><use href="#i-file"/></svg>场景预设</button>
+          <button class="btn-light pri" id="fwNew"><svg class="icon"><use href="#i-plus"/></svg>新建目标</button>
+        </div>
+      </div>
+
+      <div class="fp-split s-320 fw-split">
+        <div class="fp-card">
+          <div class="fp-card-head"><h3>上送目标</h3><div class="sp"><span class="hint" id="fwHint">—</span></div></div>
+          <div class="fp-tgts" id="fwTgts"></div>
+        </div>
+
+        <div class="fw-right">
+          <div class="fw-tabs" id="fwTabs">
+            <button class="on" data-fwtab="cfg">目标与参数</button>
+            <button data-fwtab="rules">上送规则<span class="fw-tab-n" id="fwTabN">0</span></button>
+          </div>
+          <!-- 规则草稿条：在抽屉里点「修改」去改上送节奏时出现，改完可一键回到规则继续编辑 -->
+          <div class="fw-draft-bar" id="fwPolicyDraft" role="status" hidden>
+            <span class="fw-draft-txt"><b>规则草稿已保留</b>：改完上送节奏并保存后，点右侧按钮回来继续，已填内容不会丢</span>
+            <button class="btn-light" id="fwPolicyDraftBack" type="button">返回规则编辑</button>
+            <button class="btn-light" id="fwPolicyDraftDrop" type="button" title="丢弃规则草稿，不保留已填内容">丢弃</button>
+          </div>
+          <div class="fp-card fw-pane on" id="fwPaneCfg">
+            <div class="fp-card-head">
+              <h3>目标与参数</h3>
+              <div class="sp">
+                <span class="hint" id="fwTgtName">—</span>
+                <span class="fw-dirty" id="fwDirty" hidden>未保存</span>
+                <button class="btn-light" id="fwSavePreset" title="把当前目标参数存为场景预设（不含上送规则）"><svg class="icon"><use href="#i-file"/></svg>存为预设</button>
+                <button class="btn-light" id="fwTest" title="只校验当前表单字段与格式，不发起真实连接"><svg class="icon"><use href="#i-plug"/></svg>检查表单</button>
+                <button class="btn-light" id="fwPing" title="测试当前目标主机与端口的连通性（静态演示为模拟结果）"><svg class="icon"><use href="#i-activity"/></svg>连通测试</button>
+                <button class="btn-light pri" id="fwSave"><svg class="icon"><use href="#i-save"/></svg>保存</button>
+                <span class="act-sep"></span>
+                <button class="btn-light danger" id="fwDel" title="删除当前上送目标及其上送规则"><svg class="icon"><use href="#i-trash"/></svg>删除目标</button>
+              </div>
+            </div>
+            <div class="fw-testbar" id="fwTestBar" hidden></div>
+            <div class="fw-testbar err" id="fwFormErr" role="alert" hidden></div>
+            <div class="fp-form">
+              <div class="fp-frow fw-basic-row">
+                <div class="fld"><label>目标名称</label><input id="fwName" value="主控平台" /></div>
+                <div class="fld"><label>转发协议</label>
+                  <select id="fwProto"><option>MQTT</option><option>Webhook</option></select>
+                </div>
+              </div>
+              <div class="fp-frow fw-basic-row">
+                <div class="fld"><label>主机地址</label><input id="fwHost" value="192.168.1.200" /></div>
+                <div class="fld"><label>端口</label><input id="fwPort" value="1883" placeholder="1883 / 8883 / 80 / 443" /></div>
+              </div>
+              <div class="fp-fsec">发送参数<span class="tag">目标级 · 超时 / 重试 · MQTT / Webhook 通用</span></div>
+              <div class="fp-frow">
+                <div class="fld"><label>发送超时 (ms)<span class="hint">含 Webhook 单次请求 · 1 ~ 60000</span></label><input id="fwSendTimeout" value="5000" inputmode="numeric" /></div>
+                <div class="fld"><label>重试次数<span class="hint">0 ~ 10</span></label><input id="fwSendRetry" value="3" inputmode="numeric" /></div>
+                <div class="fld"><label>重试间隔 (ms)</label><input id="fwSendRetryGap" value="500" inputmode="numeric" /></div>
+                <div class="fw-send-est" id="fwSendEst"></div>
+              </div>
+              <div class="fp-fsec">发送参数 · 高级设置<span class="tag">单报文上限 · 超限自动拆分</span></div>
+              <div class="fp-frow fw-limit-row">
+                <div class="fld"><label>单报文最大测点数<span class="hint">1 ~ 1000</span></label><input id="fwSendMaxPts" value="100" inputmode="numeric" /></div>
+                <div class="fld"><label>单报文最大字节数<span class="hint">256 ~ 1048576</span></label><input id="fwSendMaxBytes" value="65536" inputmode="numeric" /></div>
+                <div class="fw-send-est" id="fwFmtLimitEst"></div>
+              </div>
+              <div class="fp-fsec">测点上送节奏<span class="tag">数据点批量上送用；报警事件出现即发，不走这个周期</span></div>
+              <div class="fp-frow">
+                <div class="fld full"><div class="d-hint fw-scope-hint" id="fwScopeHint">本组只管<strong>数据点报文</strong>：按下面的批量周期与变化触发方式上送。<strong>报警事件不走这里</strong>——出现即发，不受这里的周期 / 变化上报 / 死区 / 保底影响。</div></div>
+              </div>
+              <div class="fp-frow">
+                <div class="fld"><label>批量上送周期 (s)<span class="hint" id="fwPtCycleLabelHint">到点把这段时间的测点值合成一个报文</span></label><input id="fwPtCycle" value="5" inputmode="numeric" /></div>
+                <div class="fld"><label>变化上报<span class="hint">开启 = 仅变化才发</span></label>
+                  <div class="fw-switch-row">
+                    <button type="button" class="fw-switch" id="fwPtChangeSw" role="switch" aria-checked="false" aria-label="变化上报"><i></i><span id="fwPtChangeTxt">否</span></button>
+                    <input type="hidden" id="fwPtChange" value="否" />
+                  </div>
+                </div>
+                <div class="fld"><label>变化触发方式<span class="hint">仅变化上报 = 是时生效</span></label><select id="fwPtTrig"><option>周期聚合</option><option>变化立即上报</option></select>
+                  <div class="d-hint" id="fwPtTrigHint">周期内变化攒到点合成一条报文</div>
+                </div>
+                <div class="fld"><label>死区<span class="hint">选填 · 仅变化上报生效</span></label><input id="fwPtDead" value="" placeholder="如 0.02，留空表示不配死区" />
+                  <div class="d-hint">按测点工程量单位（如 ℃）；变化幅度小于该值不上报，留空 = 每次都报</div>
+                </div>
+                <div class="fld"><label>无变化保底上送周期 (s)<span class="hint">选填 · 仅变化上报=是时生效</span></label><input id="fwPtFallback" value="" placeholder="如 300，留空 = 无保底" inputmode="numeric" />
+                  <div class="d-hint" id="fwPtFallbackHint">当前：变化上报为「否」，按周期全量上送</div>
+                </div>
+              </div>
+              <div class="fp-pgroup" data-proto="MQTT">
+                <div class="fp-fsec">MQTT · 连接与发布<span class="tag">客户端 ID / 认证 / 主题 / QoS · 常用项</span></div>
+                <div class="fp-frow">
+                  <div class="fld"><label>客户端 ID</label><input id="fwMqttClientId" value="gw_demo_w10" /></div>
+                  <div class="fld"><label>认证方式</label><select id="fwMqttAuth"><option>匿名</option><option>用户名 / 密码</option></select></div>
+                  <div class="fld off" id="fldMqttUser"><label>用户名</label><input id="fwMqttUser" value="demo" /></div>
+                  <div class="fld off" id="fldMqttPass"><label>密码</label><input id="fwMqttPass" type="password" value="demo" /></div>
+                </div>
+                <div class="fp-frow">
+                  <div class="fld wide"><label>发布主题 (Topic)</label><input id="fwMqttTopic" value="/gateway/DEMO_W10/data" /></div>
+                  <div class="fld"><label>QoS</label><select id="fwMqttQos"><option value="0">0 · 最多一次</option><option value="1">1 · 至少一次</option><option value="2">2 · 仅一次</option></select></div>
+                </div>
+                <div class="fp-fsec">MQTT · 高级设置<span class="tag">协议版本 / 会话保活 / 加密证书 / 报警与遗嘱 · 点击展开</span></div>
+                <div class="fp-frow">
+                  <div class="fld"><label>协议版本</label><select id="fwMqttVer"><option value="3.1.1">MQTT 3.1.1</option><option value="5.0">MQTT 5.0</option></select></div>
+                  <div class="fld"><label>Clean Session<span class="hint">启用 = 每次重置会话</span></label>
+                    <div class="fw-switch-row">
+                      <button type="button" class="fw-switch" id="fwMqttCleanSw" role="switch" aria-checked="true" aria-label="Clean Session"><i></i><span id="fwMqttCleanTxt">启用</span></button>
+                      <input type="hidden" id="fwMqttClean" value="启用" />
+                    </div>
+                  </div>
+                  <div class="fld"><label>心跳周期 (s)</label><input id="fwMqttKeep" value="30" /></div>
+                  <div class="fld"><label>重连间隔 (s)<span class="hint">1 ~ 3600</span></label><input id="fwMqttReconnect" value="5" inputmode="numeric" /></div>
+                </div>
+                <!-- 按依赖链排：传输加密 → 证书；认证方式已在上方「连接与发布」 -->
+                <div class="fp-frow fw-pair-row">
+                  <div class="fld"><label>传输加密</label><select id="fwMqttTls"><option>不加密</option><option>TLS 单向</option><option>TLS 双向</option></select>
+                    <div class="d-hint" id="fwMqttTlsHint">明文连接，默认端口 1883</div>
+                  </div>
+                  <div class="fld off" id="fldMqttCaCert"><label>CA 证书<span class="hint">选填 · 网关设备上的路径</span></label><input id="fwMqttCaCert" value="" placeholder="网关设备路径，如 /etc/gateway/ca.pem" /></div>
+                </div>
+                <div class="fp-frow fw-pair-row off" id="fldMqttCertRow">
+                  <div class="fld"><label>客户端证书<span class="hint">双向 TLS 必填 · 网关设备上的路径</span></label><input id="fwMqttClientCert" value="" placeholder="网关设备路径，如 /etc/gateway/client.pem" /></div>
+                  <div class="fld"><label>客户端私钥<span class="hint">双向 TLS 必填 · 网关设备上的路径</span></label><input id="fwMqttClientKey" value="" placeholder="网关设备路径，如 /etc/gateway/client.key" /></div>
+                </div>
+                <div class="fp-frow">
+                  <div class="fld"><label>报警主题<span class="hint">选填</span></label><input id="fwMqttAlarmTopic" value="" placeholder="留空 = /gateway/{gwId}/alarm" /></div>
+                  <div class="fld"><label>遗嘱主题<span class="hint">选填</span></label><input id="fwMqttWill" value="" placeholder="如 /gateway/DEMO_W10/offline，留空不启用" />
+                    <div class="d-hint">异常掉线时由 Broker 代发；正常断开不触发</div>
+                  </div>
+                  <div class="fld"><label>遗嘱内容 (Payload)<span class="hint">选填</span></label><input id="fwMqttWillPayload" value="" placeholder="如 {&quot;online&quot;:false}，留空按空消息下发" />
+                    <div class="d-hint">随遗嘱主题下发；先填遗嘱主题才生效</div>
+                  </div>
+                </div>
+                <div class="fp-fsec">断点续传<span class="tag">断线缓存 · 恢复后补传</span></div>
+                <div class="fp-frow">
+                  <div class="fld"><label>断点续传</label>
+                    <div class="fw-switch-row">
+                      <button type="button" class="fw-switch" id="fwMqttResumeSw" role="switch" aria-checked="false" aria-label="断点续传"><i></i><span id="fwMqttResumeTxt">停用</span></button>
+                      <input type="hidden" id="fwMqttResume" value="停用" />
+                    </div>
+                    <div class="d-hint" id="fwMqttResumeHint">断线期间数据先写缓存，恢复连接后按补传速率重发，补传报文 latest=false</div>
+                  </div>
+                  <div class="fld"><label>缓存位置</label><select id="fwMqttResumeStore"><option>本地文件（断电保持）</option><option>内存</option></select></div>
+                  <div class="fld"><label>缓存上限 (条)</label><input id="fwMqttResumeMax" value="10000" inputmode="numeric" /></div>
+                  <div class="fld"><label>溢出策略</label><select id="fwMqttResumePolicy"><option>覆盖最旧</option><option>拒绝新数据</option></select></div>
+                  <div class="fld"><label>补传速率 (条 / 秒)</label><input id="fwMqttResumeRate" value="50" inputmode="numeric" /></div>
+                  <div class="fld full"><label>补传主题 (Topic)</label><input id="fwMqttResumeTopic" value="/gateway/DEMO_W10/replay" placeholder="留空则与发布主题相同（只靠 latest 区分）" />
+                    <div class="d-hint">补传数据发到这个主题，实时数据仍走上面的「发布主题」；留空则与实时共用主题、靠 latest 区分。</div>
+                  </div>
+                </div>
+                <div class="fw-resume-check" id="fwResumeCheck" role="status">
+                  <span class="fw-resume-txt" id="fwResumeCheckText"></span>
+                  <button class="btn-light" id="fwResumeSuggest" type="button" hidden>按当前规则建议</button>
+                </div>
+              </div>
+              <div class="fp-pgroup" data-proto="Webhook">
+                <div class="fp-fsec">Webhook · 请求与认证<span class="tag">回调路径 / 方法 / 鉴权 · 常用项</span></div>
+                <div class="fp-frow">
+                  <div class="fld full"><label>回调路径 (Path)</label><input id="fwHookPath" value="/api/energy" /></div>
+                  <div class="fld"><label>请求方法</label><select id="fwHookMethod"><option>POST</option><option>PUT</option></select></div>
+                  <div class="fld"><label>认证方式</label><select id="fwHookAuth"><option>匿名</option><option>Token</option><option>Basic</option></select></div>
+                  <div class="fld full off" id="fldHookToken"><label id="fwHookTokenLabel">Token</label><input id="fwHookToken" value="" placeholder="Bearer Token，可留空" /></div>
+                </div>
+                <div class="fp-fsec">Webhook · 高级设置<span class="tag">报警路径 / 请求头 / 加密证书 / 成功判定 · 点击展开</span></div>
+                <div class="fp-frow">
+                  <div class="fld full"><label>报警回调路径<span class="hint">选填；留空表示与数据共用上面的路径</span></label><input id="fwHookAlarmPath" value="" placeholder="如 /api/energy/alarm，留空则靠 msgType=alarm 区分" /></div>
+                  <div class="fld"><label>Content-Type</label><select id="fwHookCt"><option>application/json</option><option>text/plain</option></select></div>
+                  <div class="fld full"><label>自定义请求头</label><textarea id="fwHookHeader" rows="2" placeholder="每行一条，形如 Key: Value">X-Source: gateway</textarea></div>
+                </div>
+                <div class="fp-frow fw-pair-row">
+                  <div class="fld"><label>连接加密</label><select id="fwHookTls">
+                      <option>HTTP（不加密）</option>
+                      <option>HTTPS · 校验证书</option>
+                      <option>HTTPS · 自定义 CA</option>
+                      <option>HTTPS · 双向认证</option>
+                      <option>HTTPS · 跳过校验</option>
+                    </select>
+                    <div class="d-hint" id="fwHookTlsHint">明文 HTTP，默认端口 80；切换 HTTPS 且端口未手改时自动切到 443</div>
+                  </div>
+                  <div class="fld off" id="fldHookCaCert"><label>CA 证书<span class="hint">网关设备上的路径</span></label><input id="fwHookCaCert" value="" placeholder="网关设备路径，如 /etc/gateway/ca.pem" /></div>
+                </div>
+                <div class="fp-frow fw-pair-row off" id="fldHookCertRow">
+                  <div class="fld"><label>客户端证书<span class="hint">双向必填 · 网关设备上的路径</span></label><input id="fwHookClientCert" value="" placeholder="网关设备路径，如 /etc/gateway/client.pem" /></div>
+                  <div class="fld"><label>客户端私钥<span class="hint">双向必填 · 网关设备上的路径</span></label><input id="fwHookClientKey" value="" placeholder="网关设备路径，如 /etc/gateway/client.key" /></div>
+                </div>
+                <div class="fp-frow">
+                  <div class="fld"><label>期望状态码</label><select id="fwHookOkCode"><option value="2xx">2xx（任意成功码）</option><option value="200">仅 200</option></select></div>
+                  <div class="fld"><label>非成功时重试</label>
+                    <div class="fw-switch-row">
+                      <button type="button" class="fw-switch" id="fwHookRetrySw" role="switch" aria-checked="true" aria-label="非成功时重试"><i></i><span id="fwHookRetryTxt">重试</span></button>
+                      <input type="hidden" id="fwHookRetry" value="重试" />
+                    </div>
+                    <div class="d-hint">停用后非成功只记失败，不再按发送参数重发</div>
+                  </div>
+                  <div class="fld"><label>响应体判定<span class="hint">选填</span></label><input id="fwHookOkBody" value="" placeholder="如 code==0，留空只看状态码" />
+                    <div class="d-hint">写成「字段==值」，仅 JSON 响应生效</div>
+                  </div>
+                </div>
+              </div>
+              <!-- 数据格式：MQTT 与 Webhook 共用同一份 JSON 报文，只是外层封装不同（Topic / HTTP 请求），
+                   所以放在协议组之外，两种协议都显示 -->
+              <div class="fp-pgroup" data-proto="MQTT Webhook">
+                <div class="fp-fsec fw-fmt-head off" id="fwFmtHead" role="button" tabindex="0" title="点击收起 / 展开数据格式预览">
+                  数据格式<span class="tag">按设备批量 · 每参数带采集状态点 · latest + seq</span>
+                  <span class="sp"></span>
+                  <button class="fw-fmt-btn" id="fwFmtBtn" type="button">展开 ⌄</button>
+                </div>
+                <div class="fw-fmt off" id="fwFmtBody">
+                <div class="fw-fmt-tabs">
+                  <button class="fw-fmt-tab on" type="button" data-fmt="data">数据报文</button>
+                  <button class="fw-fmt-tab" type="button" data-fmt="alarm">报警报文</button>
+                  <span class="hint" id="fwFmtTabHint">示例按当前设备与测点生成，仅说明字段口径 · 设备 ID / 测点 ID 取南向配置里的配置，每个测点一条记录，测点值与采集状态合并（1 成功 / 2 存疑 / 0 失败）</span>
+                </div>
+                <div class="fw-fmt-fields" id="fwFmtFieldsData">
+                  <span class="fw-fld-grp">必需参数</span>
+                  <span class="fw-fld-chip req" title="始终输出，不可取消">pointId</span>
+                  <span class="fw-fld-chip req" title="始终输出，不可取消">pointValue</span>
+                  <span class="fw-fld-chip req" title="始终输出，不可取消">pointStatus</span>
+                  <span class="fw-fld-chip req" title="始终输出，不可取消">sampleTsMs</span>
+                  <span class="fw-fld-grp">可选参数<span class="fw-fld-tip">勾选后写入报文</span></span>
+                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfDevName" checked><span>devName</span></label>
+                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfLatest" checked><span>latest</span></label>
+                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfSendTs" checked><span>sendTs</span></label>
+                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfPointName" checked><span>pointName</span></label>
+                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfUnit" checked><span>unit</span></label>
+                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfSampleTs" checked><span>sampleTs</span></label>
+                  <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfQuality" checked><span>quality</span></label>
+                </div>
+                <!-- 报警报文字段：全部由网关固定输出，没有可选项，所以只做字段说明不带勾选 -->
+                <div class="fw-fmt-fields" id="fwFmtFieldsAlarm" style="display:none">
+                  <span class="fw-fld-grp">报警事件字段</span>
+                  <span class="fw-fld-chip req">gwId</span>
+                  <span class="fw-fld-chip req">devId</span>
+                  <span class="fw-fld-chip req">msgType</span>
+                  <span class="fw-fld-chip req">seq</span>
+                  <span class="fw-fld-chip req">event</span>
+                  <span class="fw-fld-chip req">ruleId</span>
+                  <span class="fw-fld-chip req">level</span>
+                  <span class="fw-fld-chip req">pid</span>
+                  <span class="fw-fld-chip req">value</span>
+                  <span class="fw-fld-chip req">atMs</span>
+                  <span class="fw-fld-grp">补充<span class="fw-fld-tip">随事件带出，便于平台直接展示</span></span>
+                  <span class="fw-fld-chip ctx">devName</span>
+                  <span class="fw-fld-chip ctx">ruleName</span>
+                  <span class="fw-fld-chip ctx">pointName</span>
+                  <span class="fw-fld-chip ctx">unit</span>
+                  <span class="fw-fld-chip ctx">threshold</span>
+                  <span class="fw-fld-chip ctx">hold</span>
+                  <span class="fw-fld-chip ctx">firstAtMs</span>
+                  <span class="fw-fld-chip ctx">hits</span>
+                </div>
+                <pre class="fw-fmt-code" id="fwFmtCode"></pre>
+                  <div class="fw-fmt-note">
+                    <div><b id="fwFmtRouteLabel">Topic</b> <span id="fwFmtRoute"></span></div>
+                    <div class="fwFmtDataNote"><b>必需</b>：pointId（测点 ID）、pointValue（测点值）、pointStatus（采集状态 1 成功 / 2 存疑 / 0 失败）、sampleTsMs（毫秒采集时间戳）—— 始终输出；<b>可选</b>：devName（顶层设备名）、latest（顶层实时 / 补传标记）、sendTs（顶层可读发送时间）、pointName（测点名）、unit（单位）、sampleTs（可读采集时间）、quality（质量戳 + 原因码 qualityReason）—— 按上方勾选决定是否输出，取消勾选后该字段从示例中省略；毫秒值 sendTsMs 恒输出，且放在 points 之前，平台解析时先拿到发送时间再看测点。</div>
+                    <div class="fwFmtDataNote">每个测点一条记录、值与状态合并：P00 为设备在线状态点（pointValue 1 在线 / 0 离线，pointStatus 恒 1），其余测点 pointStatus 1=采集成功 / 2=采到但不可信 / 0=采集失败，BAD 测点 pointValue 输出 null（没采到值，不拿旧值冒充）；质量戳原文见可选的 quality 字段（同组输出 qualityReason 原因码：stale 沿用上次值 / overRange 超量程 / timeout 超时 / offline 掉线 / noRegister 点位不存在），不再单独发状态点；<b>latest</b> true = 实时值，false = 补传 / 重发（可选）；<b>seq</b> 单调递增；<b>sendTs</b> 可读发送时间（可选）；<b>quality</b> 非 GOOD 时不更新平台当前值（可选）<span id="fwFmtProtoNote"></span></div>
+                    <div class="fwFmtAlarmNote" style="display:none"><b>报警事件</b>：msgType=alarm；event=raise（触发）/ clear（恢复），同一事件持续触发只发一次 raise；ruleId / ruleName / level 标明是哪条规则、什么级别；pid / pointName / value / unit 是被监控测点的 ID、名称、越限值与单位；threshold 是规则阈值（如 &gt; 45 ℃）、hold 是持续秒数、firstAtMs 是持续起点、atMs 是本次事件时间、hits 是累计命中次数；value 在离线类事件里为 null。</div>
+                    <div class="fwFmtAlarmNote" style="display:none">报警事件与数据共用同一份发送参数（超时 / 重试），但走独立入口：MQTT 默认发到 /gateway/{gwId}/alarm，可在 MQTT 参数里改「报警主题」；Webhook 发到「报警回调路径」，未配置时沿用数据回调路径<span id="fwFmtAlarmProtoNote"></span></div>
+                    <div class="fwFmtLimitNote" id="fwFmtLimitNote"></div>
+                  </div>
+                </div>
+              </div>
+              <div class="fp-hint"><span id="fwProtoHint"></span> 南向配置负责采集，北向配置负责发送；协议、地址与发送参数只影响上送通道，与南向采集通道互不通用。</div>
+            </div>
+          </div>
+
+          <div class="fp-card fw-pane" id="fwPaneRules">
+            <div class="fp-card-head">
+              <h3>上送规则</h3>
+              <div class="sp">
+                <span class="hint" id="fwRuleHint">—</span>
+                <button class="btn-light" id="fwRuleAdd"><svg class="icon"><use href="#i-plus"/></svg>新增规则</button>
+              </div>
+            </div>
+            <div class="al-fwnote warn" id="fwAlarmCtx" role="status" hidden>
+              <span class="al-fwnote-t" id="fwAlarmCtxText"></span>
+              <button class="btn-light" id="fwAlarmCtxNew" type="button">新增匹配规则</button>
+              <button class="btn-light" id="fwAlarmCtxClear" type="button">清除来源</button>
+            </div>
+            <div class="fw-rule-bar">
+              <div class="fw-rule-kinds" id="fwRuleKindTabs" role="group" aria-label="按规则类型筛选">
+                <button type="button" class="on" data-kind="" aria-pressed="true">全部</button>
+                <button type="button" data-kind="point" aria-pressed="false">数据点</button>
+                <button type="button" data-kind="alarm" aria-pressed="false">报警事件</button>
+              </div>
+              <input id="fwRuleSearch" placeholder="搜索测点 / 设备 / 通道 / 驱动" aria-label="搜索上送规则" />
+              <div class="fw-rule-filter" id="fwRuleFilter">
+                <button class="btn-light" id="fwRuleFilterBtn" type="button" aria-expanded="false" aria-controls="fwRuleFilterPanel" title="按驱动 / 通道 / 设备筛选规则">筛选<span class="fw-rule-fcount" id="fwRuleFilterCount" hidden>0</span></button>
+                <div class="fw-rule-fpop" id="fwRuleFilterPanel" role="group" aria-label="按拓扑筛选上送规则" hidden>
+                  <label>驱动<select id="fwRuleDrvFilter" title="按驱动筛选"><option value="">全部驱动</option></select></label>
+                  <label>通道<select id="fwRuleChFilter" title="按通道筛选"><option value="">全部通道</option></select></label>
+                  <label>设备<select id="fwRuleDevFilter" title="按设备筛选"><option value="">全部设备</option></select></label>
+                  <div class="fw-rule-fpop-foot">
+                    <span class="hint" id="fwRuleFilterHint">逐级收窄：驱动 › 通道 › 设备</span>
+                    <button class="btn-light" id="fwRuleFilterClear" type="button">清空筛选</button>
+                  </div>
+                </div>
+              </div>
+              <div class="fw-rule-pager">
+                <span class="hint" id="fwRulePageInfo"></span>
+                <button class="btn-light" id="fwRulePrev">上一页</button>
+                <button class="btn-light" id="fwRuleNext">下一页</button>
+              </div>
+            </div>
+            <div class="fw-rule-scroll">
+              <table class="fp-table">
+                <thead><tr><th>类型</th><th>对象</th><th>驱动 › 通道</th><th>设备</th><th>上送口径</th><th>启用</th><th>操作</th></tr></thead>
+                <tbody id="fwRules"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 上送规则抽屉：新增 / 编辑不再常驻列表上方，默认只展示规则列表 -->
+    <div class="fr-drawer-mask" id="frDrawerMask" hidden></div>
+    <aside class="fr-drawer" id="fwRuleForm" role="dialog" aria-modal="true" aria-labelledby="frDrawerTitle" aria-hidden="true">
+      <div class="fr-drawer-head">
+        <div class="fr-drawer-head-main">
+          <div class="fr-drawer-crumb">上送规则 · 目标 <span id="frDrawerTarget">—</span></div>
+          <h2 id="frDrawerTitle">新增上送规则</h2>
+        </div>
+        <span class="fw-dirty" id="frDirty" hidden>未保存</span>
+        <button type="button" class="fr-drawer-x" id="frDrawerClose" title="关闭（Esc）" aria-label="关闭规则编辑">×</button>
+      </div>
+      <div class="fr-drawer-body">
+        <div class="fr-form-grid">
+          <!-- 分三段引导：类型 → 范围 → 发送方式；新手按 ①②③ 顺序填即可，不用先理解术语 -->
+          <div class="fr-sec"><b>① 规则类型</b><span class="hint">先选这条规则上报什么</span></div>
+          <div class="fld full">
+            <div class="fr-kind-cards" id="frKindCards" role="radiogroup" aria-label="规则类型">
+              <label class="fr-kind-card"><input type="radio" name="frKindPick" value="point" checked><span class="fr-kind-dot" aria-hidden="true"></span><span class="fr-kind-txt"><b>数据点</b><em>按目标节奏上报测点值，每个测点 1 条规则</em></span></label>
+              <label class="fr-kind-card"><input type="radio" name="frKindPick" value="alarm"><span class="fr-kind-dot" aria-hidden="true"></span><span class="fr-kind-txt"><b>报警事件</b><em>只上报报警触发 / 恢复，可按级别与范围收窄</em></span></label>
+            </div>
+            <input type="hidden" id="frKind" value="point">
+          </div>
+
+          <div class="fr-sec"><b>② 发哪些测点</b><span class="hint">先定范围，再选设备或具体测点</span></div>
+          <div class="fld full" id="frScopeFld"><label>测点范围</label>
+            <div class="fr-scope">
+              <label class="fr-radio"><input type="radio" name="frScope" value="all" checked><span id="frScopeAllText">全部可读测点</span></label>
+              <label class="fr-radio"><input type="radio" name="frScope" value="pick"><span id="frScopePickText">手动挑选测点</span></label>
+            </div>
+            <div class="fr-scope-tip" id="frScopeHint">只写测点会自动跳过</div>
+          </div>
+          <div class="fld full" id="frDevFld"><label>设备范围<span class="hint" id="frDevHint">可多选；报警事件不勾 = 全部设备</span></label>
+            <div class="fr-dev-bar">
+              <select id="frDevDrv" title="按驱动筛选设备"><option value="">全部驱动</option></select>
+              <select id="frDevCh" title="按通道筛选设备"><option value="">全部通道</option></select>
+              <input id="frDevSearch" placeholder="搜索设备名 / 设备 ID" />
+              <input id="frDevPtKw" placeholder="测点关键字（如 相电压）" title="只列出含有匹配测点的设备，便于跨设备圈同类测点" />
+              <button class="btn-light" id="frDevAll" type="button">全选</button>
+              <button class="btn-light" id="frDevNone" type="button">清空</button>
+              <span class="fr-dev-count" id="frDevCount">已选 0 / 0 台</span>
+            </div>
+            <div class="fr-pts" id="frDevChips"></div>
+            <div class="d-hint" id="frDevAlarmHint" style="display:none">不勾选设备 = 全部设备；需要精确到某个测点时，把上方范围切到「指定测点」</div>
+          </div>
+          <div class="fld full" id="frPickBox" style="display:none">
+            <label for="frDev">选择设备<span class="hint">只挑这一台设备下的测点</span></label>
+            <select id="frDev" class="fr-pick-dev"></select>
+            <div class="fr-pick-head">
+              <b>勾选测点</b>
+              <label class="fr-pt-all"><input type="checkbox" id="frPtAll">全选可读测点</label>
+              <button class="btn-light" id="frPtNone" type="button">清空</button>
+              <span class="hint" id="frPtCount"></span>
+            </div>
+            <div class="fr-pts" id="frPts"></div>
+          </div>
+
+          <div class="fr-sec" id="frSec3"><b>③ 怎么发</b><span class="hint">周期 / 变化 / 死区在「目标与参数」里统一配置</span></div>
+          <!-- 数据点规则不再单独配周期：只读展示目标级上送节奏，改参数去「目标与参数」 -->
+          <div class="fld full" id="frPolicyNote">
+            <label>上送节奏<span class="hint" id="frPolicyHint">只读 · 继承自目标「—」的发送参数</span></label>
+            <div class="fr-policy">
+              <span class="fr-policy-tag">继承</span>
+              <span class="fr-policy-text" id="frPolicyText">每 5 秒上送 · 变化上报：否 · 死区：不设</span>
+              <button class="btn-light" id="frPolicyGo" type="button" title="去「目标与参数」修改上送节奏；当前规则草稿会保留，改完可返回继续">修改</button>
+            </div>
+            <div class="fr-scope-tip">数据点规则不单独配周期：保存目标参数时会同步到该目标下全部数据点规则</div>
+          </div>
+          <!-- 报警事件专用：按级别过滤 + 设备/测点范围 + 是否补发恢复事件，不设周期 / 死区 -->
+          <div class="fld full" id="frAlarmBox" style="display:none">
+            <label>级别过滤<span class="hint">只有勾选级别的事件会上送，至少选一个</span></label>
+            <div class="fr-scope" id="frLevels">
+              <label class="fr-radio"><input type="checkbox" value="error" checked><span>错误</span></label>
+              <label class="fr-radio"><input type="checkbox" value="warn" checked><span>警告</span></label>
+              <label class="fr-radio"><input type="checkbox" value="info" checked><span>提示</span></label>
+            </div>
+            <div class="fr-scope-tip">同一事件持续触发只发一次触发报文；恢复正常时按下方的「发送恢复事件」决定是否补发</div>
+            <div class="fr-impact" id="frAlarmImpact">—</div>
+          </div>
+          <div class="fld" id="frClearFld" style="display:none"><label>发送恢复事件</label>
+            <select id="frClear"><option>是</option><option>否</option></select>
+          </div>
+          <div class="fld" id="frCycleFld" style="display:none"><label>上送周期 (s)<b class="fr-req">*</b></label><input id="frCycle" value="10" /></div>
+          <div class="fld" id="frChangeFld" style="display:none"><label>变化上报<span class="hint">是 = 只发变化值</span></label><select id="frChange"><option>否</option><option>是</option></select></div>
+          <div class="fld" id="frDeadFld" style="display:none"><label>死区<span class="hint">选填</span></label><input id="frDead" placeholder="如 0.1，留空表示不配死区" /></div>
+        </div>
+      </div>
+      <div class="fp-rform-act fr-drawer-foot">
+        <div class="fr-est" id="frEst">请选择设备或测点</div>
+        <div class="fr-foot-row">
+          <button type="button" class="fr-on-toggle" id="frOnToggle" role="switch" aria-checked="true" title="切换保存后是否启用该规则"><i></i><span id="frOnLabel">保存后启用</span></button>
+          <input type="hidden" id="frOn" value="启用">
+          <div class="fr-foot-btns">
+            <button class="btn-light" id="frCancel" type="button">取消</button>
+            <button class="btn-light" id="frApply" type="button" title="保存并留在抽屉里，方便接着加下一条">保存并继续</button>
+            <button class="btn-light pri" id="frSave" type="button" title="保存并关闭抽屉">保存并关闭</button>
+          </div>
+        </div>
+      </div>
+    </aside>
+  </section>
+
+
+  <!-- ===== 功能页：工具箱（独立设计） ===== -->
+  <section class="fp" data-fp="toolbox">
+    <div class="fp-wrap">
+      <div class="fp-head">
+        <div>
+          <div class="fp-crumb">网关 / 工具箱</div>
+          <h1>运维工具</h1>
+          <div class="fp-sub">串口调试、报文解析、寄存器计算等辅助工具集合</div>
+        </div>
+        <div class="fp-actions"><span class="fp-stamp">独立工具面板，不影响采集配置</span></div>
+      </div>
+
+      <div class="fp-card">
+        <div class="fp-card-head"><h3>工具列表</h3><div class="sp"><span class="hint">点击卡片打开工具</span></div></div>
+        <div class="fp-tools" id="tbTools"></div>
+      </div>
+
+        <div class="fp-panel" id="tbPanel" tabindex="-1">
+        <div class="pn-head">
+          <svg class="icon" id="tbIcon"><use href="#i-terminal"/></svg>
+          <h3 id="tbTitle">选择一个工具</h3>
+          <div class="sp"><span class="hint" id="tbHint">—</span><button class="btn-light" id="tbCollapse" title="收起工具面板，回到工具列表">收起</button></div>
+        </div>
+        <div id="tbBody"></div>
+      </div>
+    </div>
+  </section>
+
+
+  <!-- ===== 功能页：报警配置（独立设计） ===== -->
+  <section class="fp" data-fp="alarm">
+    <div class="fp-wrap">
+      <div class="fp-head">
+        <div>
+          <div class="fp-crumb">网关 / 报警配置</div>
+          <h1>报警规则</h1>
+          <div class="fp-sub">按测点配置越限与状态报警规则，决定告警级别与触发动作</div>
+        </div>
+        <div class="fp-actions">
+          <span class="fp-stamp" id="alHint">—</span>
+          <button class="btn-light danger" id="alReset" title="把报警规则恢复为出厂内置规则（会覆盖全部规则）"><svg class="icon"><use href="#i-history"/></svg>恢复默认</button>
+          <span class="fp-act-sep"></span>
+          <button class="btn-light" id="alBatchNew" title="按条件模板一次生成多条规则（不同设备的同类测点）"><svg class="icon"><use href="#i-plus"/></svg>批量新建</button>
+          <button class="btn-light pri" id="alNew" title="新增一条报警规则"><svg class="icon"><use href="#i-plus"/></svg>新建规则</button>
+        </div>
+      </div>
+
+      <div class="fp-split s-320">
+        <div class="fp-card">
+          <div class="fp-card-head"><h3>规则列表</h3><div class="sp"><span class="hint" id="alCount">—</span></div></div>
+          <div class="al-rule-bar">
+            <input id="alSearch" placeholder="搜索规则 / 设备 / 测点" />
+            <select id="alLvFilter" title="按级别筛选">
+              <option value="">全部级别</option>
+              <option value="error">错误</option>
+              <option value="warn">警告</option>
+              <option value="info">提示</option>
+            </select>
+            <select id="alStFilter" title="按状态筛选">
+              <option value="">全部状态</option>
+              <option value="on">已启用</option>
+              <option value="off">已停用</option>
+              <option value="trig">触发中</option>
+              <option value="dead">目标已删除</option>
+              <option value="send">会上送</option>
+              <option value="nosend">不会上送</option>
+            </select>
+          </div>
+          <div class="al-filter-note" id="alFilterNote" hidden>
+            <span id="alFilterNoteText"></span>
+            <button class="btn-light" id="alClearFilter" type="button">清除筛选</button>
+          </div>
+          <div class="fp-nav" id="alList"></div>
+          <div class="al-pager">
+            <span class="hint" id="alPageInfo">—</span>
+            <button class="btn-light" id="alPrev" type="button">上一页</button>
+            <button class="btn-light" id="alNext" type="button">下一页</button>
+          </div>
+        </div>
+
+        <div class="fp-card">
+          <div class="fp-card-head">
+            <h3 id="alTitle">规则详情</h3>
+            <div class="sp">
+              <span class="hint" id="alSelHint">—</span>
+              <button class="btn-light" id="alHistory" title="查看当前监控测点的历史数据"><svg class="icon"><use href="#i-history"/></svg>历史</button>
+              <button class="btn-light" id="alTest" title="用当前条件在最近 24 小时模拟数据上试算，不保存"><svg class="icon"><use href="#i-activity"/></svg>测试</button>
+              <button class="btn-light" id="alCopy" title="把当前表单复制为新规则草稿"><svg class="icon"><use href="#i-copy"/></svg>复制规则</button>
+              <button class="btn-light pri" id="alSave" title="把当前配置保存到这条规则"><svg class="icon"><use href="#i-save"/></svg>保存规则</button>
+              <span class="act-sep"></span>
+              <button class="btn-light danger" id="alDel" title="删除当前规则"><svg class="icon"><use href="#i-trash"/></svg>删除</button>
+            </div>
+          </div>
+          <div class="fp-form" id="alDetail">
+            <div class="al-fwnote" id="alFwNote" style="display:none">
+              <span class="al-fwnote-t" id="alFwNoteText"></span>
+              <button class="btn-light" id="alFwGo" type="button">去配置上送规则</button>
+            </div>
+            <div class="fp-fsec">规则信息</div>
+            <div class="fp-frow">
+              <div class="fld span2"><label>规则名称</label><input id="alName" value="出口温度高限" /></div>
+              <div class="fld"><label>告警级别</label>
+                <select id="alLevel"><option value="error">错误</option><option value="warn">警告</option><option value="info">提示</option></select>
+              </div>
+            </div>
+            <div class="fp-sep"></div>
+            <div class="fp-fsec">监控对象</div>
+            <div class="fp-frow">
+              <div class="fld span2"><label>设备</label><select id="alDev"></select></div>
+              <div class="fld"><label>测点</label><select id="alPoint"></select></div>
+            </div>
+            <div class="fp-sep"></div>
+            <div class="fp-fsec">触发条件</div>
+            <div class="fp-frow">
+              <div class="fld full"><label>条件类型</label>
+                <select id="alCond">
+                  <option value="gt">大于上限</option>
+                  <option value="lt">小于下限</option>
+                  <option value="out">超出区间</option>
+                  <option value="change">变化率超限</option>
+                  <option value="offline">设备离线</option>
+                </select>
+              </div>
+              <div class="fld"><label>上限</label><input id="alHi" value="45" /></div>
+              <div class="fld"><label>下限</label><input id="alLo" value="-10" /></div>
+              <div class="fld"><label>持续时间 (s)</label><input id="alHold" value="3" /></div>
+            </div>
+            <div class="al-cond-preview" id="alCondPreview">—</div>
+            <div class="fp-sep"></div>
+            <div class="fp-fsec">触发动作</div>
+            <div class="fp-frow">
+              <div class="fld span2"><label>动作</label>
+                <select id="alAction">
+                  <option value="log">记录日志</option>
+                  <option value="log+ui">记录日志 + 界面告警</option>
+                </select>
+                <div class="d-hint">是否上送不在这里控制：由北向配置里「报警事件」上送规则的级别过滤决定</div>
+              </div>
+              <div class="fld"><label>是否启用</label><select id="alEnabled"><option value="1">启用</option><option value="0">停用</option></select></div>
+            </div>
+            <div class="fp-sep"></div>
+            <div class="fp-err" id="alErr"></div>
+            <div class="fp-hint" id="alRuleNote">—</div>
+          </div>
+
+          <!-- 批量新建：同一条件模板套到多台设备的同类测点（按测点关键字匹配） -->
+          <div class="fp-form" id="alBatch" style="display:none">
+            <div class="fp-fsec">批量条件（应用到每个命中的测点）</div>
+            <div class="fp-frow">
+              <div class="fld full"><label>常用条件<span class="hint">轻量模板：只预填条件区（类型 / 级别 / 上下限 / 持续时间 / 动作）；阈值、名称前缀与匹配范围请按需核对</span></label>
+                <select id="alBPreset">
+                  <option value="">不套用（手动填写）</option>
+                  <option value="vlimit">电压越限 198~242 V</option>
+                  <option value="tmphigh">温度高限</option>
+                  <option value="overload">过载</option>
+                  <option value="rate">变化率突变</option>
+                  <option value="offline">设备离线</option>
+                </select>
+              </div>
+            </div>
+            <div class="fp-frow">
+              <div class="fld span2"><label>规则名称前缀</label><input id="alBName" value="相电压高限" /></div>
+              <div class="fld"><label>告警级别</label>
+                <select id="alBLevel"><option value="error">错误</option><option value="warn">警告</option><option value="info">提示</option></select>
+              </div>
+            </div>
+            <div class="fp-frow">
+              <div class="fld"><label>条件类型</label>
+                <select id="alBCond">
+                  <option value="gt">大于上限</option>
+                  <option value="lt">小于下限</option>
+                  <option value="out">超出区间</option>
+                  <option value="change">变化率超限</option>
+                  <option value="offline">设备离线</option>
+                </select>
+              </div>
+              <div class="fld"><label>上限</label><input id="alBHi" value="250" /></div>
+              <div class="fld"><label>下限</label><input id="alBLo" value="180" /></div>
+              <div class="fld"><label>持续时间 (s)</label><input id="alBHold" value="3" /></div>
+            </div>
+            <div class="fp-frow">
+              <div class="fld span2"><label>动作</label>
+                <select id="alBAction">
+                  <option value="log">记录日志</option>
+                  <option value="log+ui">记录日志 + 界面告警</option>
+                </select>
+                <div class="d-hint">是否上送同样只看北向「报警事件」上送规则，批量生成后可在每条规则详情里核对</div>
+              </div>
+            </div>
+            <div class="fp-sep"></div>
+            <div class="fp-fsec">匹配范围</div>
+            <div class="fp-frow">
+              <div class="fld full" id="alBKwFld"><label>测点关键字<span class="hint">逗号分隔，匹配测点名（如：相电压）</span></label><input id="alBKw" value="相电压" /></div>
+            </div>
+            <div class="fld full"><label>设备<span class="hint">只在选中的设备里匹配；一台都不选 = 全部设备</span></label>
+              <div class="fr-dev-bar">
+                <select id="alBDrv" title="按驱动筛选设备"><option value="">全部驱动</option></select>
+                <input id="alBDevSearch" placeholder="搜索设备名 / 设备 ID" />
+                <button class="btn-light" id="alBDevAll" type="button">全选</button>
+                <button class="btn-light" id="alBDevNone" type="button">清空</button>
+                <span class="fr-dev-count" id="alBDevCount">全部设备</span>
+              </div>
+              <div class="fr-pts" id="alBDevChips"></div>
+            </div>
+            <div class="fp-sep"></div>
+            <div class="fp-fsec">命中预览</div>
+            <div class="al-b-preview" id="alBPreview"></div>
+            <div class="fp-err" id="alBErr"></div>
+            <div class="al-b-actions">
+              <button class="btn-light" id="alBCancel" type="button">取消</button>
+              <button class="btn-light pri" id="alBGen" type="button" disabled>生成规则</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 功能页：历史数据（独立设计） ===== -->
+  <section class="fp" data-fp="history">
+    <div class="fp-wrap">
+      <div class="fp-head">
+        <div>
+          <div class="fp-crumb">网关 / 历史数据</div>
+          <h1>历史曲线</h1>
+          <div class="fp-sub">按测点查询历史采样值、统计极值并导出数据</div>
+        </div>
+        <div class="fp-actions">
+          <span class="fp-stamp" id="hsStamp">—</span>
+          <button class="btn-light pri" id="hsExport" title="导出当前查询的全部采样（不受分页影响）"><svg class="icon"><use href="#i-download"/></svg>导出全部 CSV</button>
+        </div>
+      </div>
+
+      <div class="fp-card hs-cond-card" id="hsCondCard">
+        <div class="fp-card-head">
+          <h3>查询条件</h3>
+          <div class="sp">
+            <span class="hint" id="hsCondHint">条件变更后自动查询</span>
+            <button class="btn-light" id="hsCondToggle" type="button" aria-expanded="true" aria-controls="hsCondBody" title="收起 / 展开查询条件">收起</button>
+            <button class="btn-light pri" id="hsQuery" title="设备 / 测点 / 范围 / 间隔变更会自动查询；点击可重新采集一次"><svg class="icon"><use href="#i-search"/></svg>重新查询</button>
+          </div>
+        </div>
+        <div class="fp-frow hs-cond" id="hsCondBody" style="align-items:end">
+          <div class="fld"><label>驱动</label><select id="hsDrv"></select></div>
+          <div class="fld"><label>通道</label><select id="hsCh"></select></div>
+          <div class="fld"><label>设备</label><select id="hsDev"></select></div>
+          <div class="fld"><label>测点</label><select id="hsPoint"></select></div>
+          <div class="fld"><label>时间范围</label>
+            <select id="hsRange">
+              <option value="6">最近 6 小时</option>
+              <option value="12">最近 12 小时</option>
+              <option value="24">最近 24 小时</option>
+              <option value="72">最近 3 天</option>
+              <option value="custom">自定义区间</option>
+            </select>
+          </div>
+          <div class="fld"><label>采样间隔 (min)</label>
+            <select id="hsStep"><option value="5">5</option><option value="10">10</option><option value="30">30</option><option value="60">60</option></select>
+          </div>
+          <div class="hs-custom-range" id="hsCustomRange" hidden>
+            <div class="fld"><label>开始时间</label><input id="hsFrom" type="datetime-local" step="60" title="自定义区间开始时间（最长 31 天）"></div>
+            <div class="fld"><label>结束时间</label><input id="hsTo" type="datetime-local" step="60" title="自定义区间结束时间（不能晚于当前时间）"></div>
+            <span class="hs-range-err" id="hsRangeErr" role="alert" hidden></span>
+          </div>
+        </div>
+      </div>
+
+      <div class="fp-kpis" id="hsKpis"></div>
+      <div class="hs-kpi-note" id="hsKpiNote" hidden></div>
+
+      <div class="fp-card">
+        <div class="fp-card-head"><h3>历史曲线</h3><div class="sp"><span class="hint" id="hsChartHint">—</span></div></div>
+        <div class="hs-chart-wrap">
+          <div class="fp-chart" id="hsChart"></div>
+          <div class="hs-cross" id="hsCross" aria-hidden="true" hidden></div>
+          <div class="hs-dot" id="hsDot" aria-hidden="true" hidden></div>
+          <div class="hs-readout" id="hsReadout" hidden></div>
+        </div>
+        <div class="fp-legend">
+          <span><i style="background:#2563EB"></i>采样值</span>
+          <span id="hsLimitLegend" hidden></span>
+          <span id="hsChangeLegend" hidden></span>
+          <span class="hs-gap-legend"><i></i>无数据区间</span>
+        </div>
+      </div>
+
+      <div class="fp-card hs-detail-card" id="hsDetailCard">
+          <div class="fp-card-head"><h3>采样明细</h3><div class="sp"><span class="hint" id="hsTableHint">—</span><button type="button" class="hs-sort-btn" id="hsSort" aria-pressed="false" title="切换采样明细的时间顺序；默认从早到晚" hidden>最新在前</button></div></div>
+        <div class="hs-row-filter" id="hsRowFilter" role="group" aria-label="按状态筛选采样明细" hidden></div>
+        <div class="hs-pager" id="hsPager">
+          <span class="hs-pg-info" id="hsPgInfo" aria-live="polite">—</span>
+          <span class="hs-pg-jump">
+            <span>跳至</span>
+            <input id="hsPgJump" type="number" min="1" step="1" inputmode="numeric" placeholder="页码" aria-label="跳转页码" title="输入页码后回车，或点跳转">
+            <span>页</span>
+            <button class="hs-pg-btn hs-pg-go" id="hsPgGo" type="button" title="跳转到输入页码" aria-label="跳转到输入页码">跳转</button>
+          </span>
+          <span class="sp"></span>
+          <button class="hs-pg-btn" id="hsPgFirst" title="第一页" aria-label="第一页">«</button>
+          <button class="hs-pg-btn" id="hsPgPrev" title="上一页" aria-label="上一页">‹</button>
+          <span class="hs-pg-num" id="hsPgNum">1 / 1</span>
+          <button class="hs-pg-btn" id="hsPgNext" title="下一页" aria-label="下一页">›</button>
+          <button class="hs-pg-btn" id="hsPgLast" title="最后一页" aria-label="最后一页">»</button>
+        </div>
+        <div class="hs-tbl-wrap">
+          <table class="fp-table" id="hsTable">
+            <thead><tr><th>时间</th><th id="hsValHead">数值</th><th>状态 / 质量原因</th></tr></thead>
+            <tbody id="hsRows"></tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ===== 功能页：系统配置（独立设计） ===== -->
+  <section class="fp" data-fp="system">
+    <div class="fp-wrap">
+      <div class="fp-head">
+        <div>
+          <div class="fp-crumb">网关 / 系统配置</div>
+          <h1>系统参数</h1>
+          <div class="fp-sub">网络、时间、权限、日志、存储与硬件资源等网关级配置</div>
+        </div>
+        <div class="fp-actions">
+          <span class="fp-stamp" id="sysStamp">尚未修改</span>
+          <button class="btn-light danger" id="sysReset" title="把全部系统参数恢复为出厂默认值，会覆盖已保存的配置"><svg class="icon"><use href="#i-history"/></svg>恢复默认</button>
+          <span class="fp-act-sep" aria-hidden="true"></span>
+          <button class="btn-light" id="sysDiscard" title="丢弃全部未保存的修改，恢复为上次保存的系统配置" hidden>放弃修改</button>
+          <button class="btn-light pri" id="sysSave" title="提交全部 6 个分组中所有未保存的修改（不是只保存当前分组）"><svg class="icon"><use href="#i-save"/></svg><span id="sysSaveLabel">保存配置</span></button>
+        </div>
+      </div>
+
+      <div class="fp-split s-260">
+        <div class="fp-card">
+          <div class="fp-card-head"><h3>配置分组</h3></div>
+          <div class="fp-nav" id="sysNav"></div>
+        </div>
+
+        <div class="fp-syscol" id="sysCol">
+          <div class="fp-card">
+            <div class="fp-card-head">
+              <h3 id="sysTitle">网络</h3>
+              <div class="sp"><span class="sys-tag sys-ro" id="sysRoTag" hidden></span><span class="sys-tag sys-dirty" id="sysGroupDirty" role="status" hidden>未保存</span><span class="hint" id="sysHint">—</span></div>
+            </div>
+            <div id="sysBody"></div>
+            <div class="fp-err" id="sysErr" role="alert"></div>
+          </div>
+          <div class="fp-card">
+            <div class="fp-card-head">
+              <h3 id="sysAuxTitle">—</h3>
+              <div class="sp"><span class="hint" id="sysAuxHint">—</span></div>
+            </div>
+            <div id="sysAuxBody"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+
+  <!-- 点位模板：品牌型号的寄存器映射存成模板，工作台右键设备即可批量铺点 -->
+  <section class="fp" data-fp="template">
+    <div class="fp-wrap">
+      <div class="fp-head">
+        <div>
+          <div class="fp-crumb">网关 / 点位模板</div>
+          <h1>点位模板</h1>
+          <div class="fp-sub">南向配置右键设备「保存为点位模板」可整表存为模板；右键「从模板导入」按模板批量铺点（追加、冲突跳过）</div>
+        </div>
+        <div class="fp-actions">
+          <span class="fp-stamp" id="tplStamp">—</span>
+          <button class="btn-light pri" id="tplNew" title="新建一个空模板，再手动补充点位"><svg class="icon"><use href="#i-plus"/></svg>新建模板</button>
+          <div class="tpl-import-wrap">
+            <button class="btn-light" id="tplImportMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="tplImportMenuList" title="导入模板：从设备复制，或导入 JSON 文件"><svg class="icon"><use href="#i-upload"/></svg>导入<span class="tpl-caret" aria-hidden="true">▾</span></button>
+            <div class="tpl-import-menu" id="tplImportMenuList" role="menu" hidden>
+              <button type="button" id="tplFromDev" role="menuitem" title="选择一台已有设备，把它的点位配置整表保存为模板"><svg class="icon"><use href="#i-device"/></svg><span>从设备生成模板</span></button>
+              <button type="button" id="tplImportFile" role="menuitem" title="导入 JSON 模板文件（追加合并，同名自动加序号）"><svg class="icon"><use href="#i-upload"/></svg><span>导入 JSON 文件</span></button>
+              <div class="tpl-import-note">导入会追加合并，同名模板自动加序号，不覆盖现有模板。</div>
+            </div>
+          </div>
+          <button class="btn-light" id="tplExport" title="导出全部模板（JSON）"><svg class="icon"><use href="#i-download"/></svg>导出全部模板</button>
+        </div>
+      </div>
+
+      <div class="fp-split s-320">
+        <div class="fp-card">
+          <div class="fp-card-head"><h3>模板列表</h3><div class="sp"><span class="hint" id="tplCount">—</span></div></div>
+          <div class="tpl-list-tools">
+            <input id="tplSearch" type="search" placeholder="搜索模板 / 厂商 / 型号" aria-label="搜索模板" title="搜索模板名称 / 厂商 / 型号 / 协议 / 计量类型">
+            <select id="tplProtoFilter" title="按协议筛选模板" aria-label="按协议筛选模板">
+              <option value="">全部协议</option>
+              <option value="modbus">Modbus</option>
+              <option value="cjt188">CJ/T 188</option>
+              <option value="dlt645">DL/T 645</option>
+            </select>
+          </div>
+          <div class="fp-nav" id="tplList"></div>
+        </div>
+
+        <div class="fp-card">
+          <div class="fp-card-head">
+            <h3 id="tplTitle">模板详情</h3>
+            <div class="sp">
+              <span class="tpl-dirty" id="tplDirtyTag" role="status" hidden></span>
+              <span class="hint" id="tplHint">—</span>
+              <button class="btn-light pri" id="tplSave" type="button" hidden title="保存模板信息（名称 / 厂商 / 型号 / 协议 / 说明 / 计量与变比）"><svg class="icon"><use href="#i-save"/></svg>保存模板信息</button>
+            </div>
+          </div>
+          <div id="tplBody"></div>
+          <div class="fp-err" id="tplErr"></div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+
+  <!-- 快捷键栏 -->
+  <nav class="toolbar">
+    <div class="tool-group">
+      <button class="tool on" id="btnConnect" title="连接全部启用通道" aria-pressed="true"><svg class="icon"><use href="#i-plug"/></svg><span id="btnConnectText">断开</span></button>
+      <button class="tool" id="btnCollect" title="正在调试" disabled><svg class="icon"><use href="#i-play"/></svg>开始调试</button>
+      <button class="tool" id="btnStop" title="停止调试"><svg class="icon"><use href="#i-stop"/></svg>停止调试</button>
+    </div>
+    <div class="tool-group">
+      <button class="tool" id="btnCfgImport" title="导入整份网关配置文件（驱动 / 通道 / 设备 / 全部点位 / 点位模板）"><svg class="icon"><use href="#i-upload"/></svg>导入配置</button>
+      <button class="tool" id="btnCfgExport" title="导出整份网关配置文件（驱动 / 通道 / 设备 / 全部点位 / 点位模板）"><svg class="icon"><use href="#i-download"/></svg>导出配置</button>
+    </div>
+  </nav>
+
+  <!-- 通道配置栏 -->
+  <aside class="channels">
+    <div class="panel-head">
+      <span class="panel-ttl" title="按驱动 → 通道 → 设备 层级组织南向采集"><svg class="icon"><use href="#i-topo"/></svg>驱动与设备</span>
+      <span class="panel-cnt" id="treeCnt" title="在线设备 / 设备总数"></span>
+      <div class="sp">
+        <div class="panel-new">
+          <button class="btn-labeled" id="btnNewDrv" title="新建驱动"><svg class="icon"><use href="#i-plus"/></svg><span class="lbl">新建驱动</span></button>
+          <div class="tree-new-wrap">
+            <button class="btn-labeled sq" id="treeNew" title="新建通道 / 设备 / 测点" aria-haspopup="true" aria-expanded="false"><svg class="icon rot90"><use href="#i-chev"/></svg></button>
+            <div class="tree-new-menu" id="treeNewMenu">
+              <div class="ctx-item" data-tnew="ch"><svg class="icon"><use href="#i-plus"/></svg>新建通道</div>
+              <div class="ctx-item" data-tnew="dev"><svg class="icon"><use href="#i-plus"/></svg>新建设备</div>
+              <div class="ctx-item" data-tnew="pt"><svg class="icon"><use href="#i-plus"/></svg>新建测点</div>
+            </div>
+          </div>
+        </div>
+        <button class="panel-fold" id="chFold" title="收起驱动与设备栏（Ctrl+Shift+B，或双击右侧分隔条）">‹</button>
+      </div>
+    </div>
+    <div class="tree-filter" id="treeFilter">
+      <svg class="icon"><use href="#i-search"/></svg>
+      <input id="treeSearch" type="search" placeholder="查找驱动 / 通道 / 设备" title="按名称或地址过滤拓扑树；命中的节点连同上层级一起显示" autocomplete="off">
+      <span class="tf-hit" id="treeHitCnt" title="搜索命中的节点数" hidden></span>
+      <button class="tf-clear" id="treeSearchClear" type="button" title="清空查找" aria-label="清空查找">×</button>
+      <button class="tf-info" id="treeLegendBtn" type="button" title="圆点状态说明" aria-expanded="false"><svg class="icon"><use href="#i-info"/></svg></button>
+    </div>
+    <div class="tree-quick" id="treeQuick">
+      <button class="tq-btn on" data-tq="all" type="button" title="显示全部节点">全部</button>
+      <button class="tq-btn" data-tq="online" type="button" title="只看在线采集中的设备">在线</button>
+      <button class="tq-btn" data-tq="alarm" type="button" title="只看当前有报警的设备">报警</button>
+      <button class="tq-fold" id="treeFoldAll" type="button" title="全部折叠 / 全部展开">全部折叠</button>
+    </div>
+    <div class="tree-legend" id="treeLegend">
+      <span><i class="dot ok"></i>在线采集中</span>
+      <span><i class="dot warn"></i>已连接 · 调试停止</span>
+      <span><i class="dot"></i>离线 / 停用 / 未连接</span>
+    </div>
+      <div class="tree" id="tree"></div>
+    </aside>
+
+  <!-- 点位配置栏 -->
+  <section class="points">
+    <div class="points-head">
+      <div>
+        <div class="crumb" id="crumb">南向配置</div>
+        <h1>点位配置</h1>
+      </div>
+      <div class="points-actions">
+        <div class="pa-group pa-find">
+          <span id="pointCount">—</span>
+          <input class="point-search need-dev" id="pointSearch" type="search" placeholder="查找测点" title="按名称 / 测点 ID / 描述过滤当前设备的测点；清空即恢复全部" disabled>
+          <span class="point-filter-cnt" id="pointFilterCnt">0 / 0</span>
+          <span class="point-status-switch" id="pointStatusSwitch" title="按启用状态筛选测点，可与查找叠加"><button data-st="all" class="on" type="button">全部</button><button data-st="on" type="button">启用</button><button data-st="off" type="button">停用</button><button data-st="virt" type="button" title="只看虚拟点位">虚拟</button></span>
+        </div>
+        <!-- 视图与列设置：地址进制 / 列密度 / 最大化收进一个下拉，工具栏不再铺一排开关 -->
+        <div class="pa-view-wrap">
+          <button class="btn-light pa-view-btn" id="btnViewSet" type="button" title="列设置：地址进制、列密度、最大化表格" aria-haspopup="true" aria-expanded="false"><svg class="icon"><use href="#i-columns"/></svg></button>
+          <div class="pa-view-menu" id="viewSetMenu" role="menu">
+            <div class="pa-view-title">显示设置</div>
+            <label class="radix-box" id="addrRadixBox" title="仅 Modbus 协议的「寄存器地址」列适用" style="display:none">
+              <span>地址进制</span>
+              <select id="addrRadix"><option value="hex">十六进制 HEX</option><option value="dec">十进制 DEC</option></select>
+            </label>
+            <div class="pa-view-row">
+              <span>列密度</span>
+              <span class="density-switch" id="densitySwitch" title="表格列密度：自动按可用宽度切换；手动选择后固定"><button data-density="auto" type="button" class="on" title="自动：宽屏显示标准列，窄屏切换紧凑列">自动</button><button data-density="compact" type="button" title="紧凑：保留质量戳，只留核心列">紧凑</button><button data-density="standard" type="button" title="标准：协议默认全部列">标准</button><button data-density="full" type="button" title="全字段：全部列并加宽描述">全字段</button></span>
+            </div>
+            <button class="pa-more-item table-max-btn" id="btnTableMax" type="button" title="最大化表格（再点还原，Esc 亦可）" aria-pressed="false"><svg class="icon"><use href="#i-expand"/></svg><span id="btnTableMaxLbl">最大化表格</span></button>
+          </div>
+        </div>
+        <div class="pa-more-wrap">
+          <button class="btn-light more-trigger" id="btnPointMore" type="button" title="更多点位操作" aria-haspopup="true" aria-expanded="false">更多<svg class="icon rot90"><use href="#i-chev"/></svg></button>
+          <div class="pa-more-menu" id="pointMoreMenu">
+            <button class="pa-more-item need-dev" id="addVirtPoint" disabled title="用多个寄存器的值按公式计算出一个工程量（如 32 位电量：高字 × 65536 + 低字）"><svg class="icon"><use href="#i-fx"/></svg>虚拟点位</button>
+            <button class="pa-more-item need-dev" id="drawerToggle" disabled title="显示 / 隐藏点位属性面板"><svg class="icon"><use href="#i-settings"/></svg>点位属性</button>
+            <button class="pa-more-item need-dev" id="pointHistoryItem" disabled title="查看当前选中测点的历史曲线"><svg class="icon"><use href="#i-history"/></svg>查看测点历史</button>
+            <button class="pa-more-item need-dev" id="pointWriteItem" type="button" hidden disabled title="向网关写入当前选中点位的值（仅实时模式可用）"><svg class="icon"><use href="#i-upload"/></svg>写入值</button>
+            <button class="pa-more-item need-dev" id="batchWriteItem" type="button" hidden disabled title="批量写入勾选的可写点位（仅实时模式可用）"><svg class="icon"><use href="#i-upload"/></svg>批量写入</button>
+            <button class="pa-more-item" id="pointTrashItem" type="button" hidden title="查看已删除点位回收站并恢复"><svg class="icon"><use href="#i-trash"/></svg>点位回收站</button>
+            <button class="pa-more-item" id="batchToolsItem" type="button" hidden title="批量查找替换 / 地址偏移 / 克隆设备点位（仅实时模式可用）"><svg class="icon"><use href="#i-edit"/></svg>批量工具</button>
+            <button class="pa-more-item" id="resetWbLayout" type="button" title="恢复通道栏宽度、日志栏高度、面板折叠与表格最大化到默认状态"><svg class="icon"><use href="#i-columns"/></svg>恢复默认布局</button>
+          </div>
+        </div>
+        <button class="btn-light need-dev danger pa-del" id="delPointBtn" disabled title="删除当前选中的测点"><svg class="icon"><use href="#i-trash"/></svg>删除点位</button>
+        <!-- 主操作放在最右：蓝色新增按钮权重最高，导入 / 导出紧随其后 -->
+        <div class="pa-group pa-primary">
+          <button class="btn-light pri need-dev add-point" disabled title="在当前设备下新增一个测点"><svg class="icon"><use href="#i-plus"/></svg>新增点位</button>
+          <button class="btn-light need-dev" id="btnCsvImport" disabled title="把 CSV 点表导入到当前设备的测点表"><svg class="icon"><use href="#i-upload"/></svg>点表导入</button>
+          <button class="btn-light need-dev" id="btnBatchExport" disabled title="把当前设备的测点表导出为 CSV"><svg class="icon"><use href="#i-download"/></svg>点表导出</button>
+        </div>
+      </div>
+      </div>
+      <div class="point-context" id="pointContext" hidden>
+        <span class="pc-label">当前设备</span>
+        <span class="pc-name" id="pcDevName">—</span>
+        <span class="tag" id="pcDevProto">—</span>
+        <span class="tag" id="pcDevChannel">—</span>
+        <span class="pc-status"><i class="dot" id="pcDevDot"></i><span id="pcDevStatus">—</span></span>
+        <span class="pc-count" id="pcDevCount">—</span>
+        <span class="pc-sel" id="pcSelInfo" hidden><span id="pcSelCount">已选 0 个</span><button class="pc-sel-clear" id="pcSelClear" type="button" title="清除测点多选">清除</button></span>
+        <button class="btn-light pc-obj" id="pcObjBtn" type="button" title="打开当前设备的参数表单"><svg class="icon"><use href="#i-settings"/></svg>设备参数</button>
+      </div>
+      <div class="notice" id="cfgNotice">
+      <button class="notice-toggle" id="cfgNoticeToggle" type="button" aria-expanded="false" title="展开 / 收起配置说明"><svg class="icon"><use href="#i-info"/></svg><span>配置说明</span></button>
+      <span class="notice-body" id="cfgNoticeText">“数值”“质量戳”为运行读数，不可配置；其余列均可配置。</span>
+    </div>
+    <div class="body-zone">
+    <div class="point-body">
+      <div class="table-wrap">
+        <table class="point-table">
+          <thead><tr id="pointHead">
+            <th style="width:130px">名称</th><th class="col-val" style="width:100px">数值</th>
+            <th style="width:64px">单位</th>
+            <th style="width:98px">数据类型</th><th style="width:132px">寄存器类型</th><th style="width:92px">寄存器地址<small class="radix-tag" id="addrRadixTag">HEX</small></th><th style="width:78px">字节序</th>
+            <th style="width:78px">字序</th><th style="width:64px">倍率</th><th style="width:96px">读写权限</th><th style="width:200px">描述</th>
+          </tr></thead>
+          <tbody id="pointRows"></tbody>
+        </table>
+        <div class="dev-empty" id="devEmpty">
+          <div class="de-card">
+            <div class="de-head">
+              <span class="de-ico"><svg class="icon"><use href="#i-device"/></svg></span>
+              <div class="de-title">
+                <p id="devEmptyTitle">尚未选择设备</p>
+                <span id="devEmptyHint">按下面三步开始，或直接从左侧「驱动与设备」点一台设备</span>
+              </div>
+            </div>
+            <ol class="de-steps">
+              <li><b>1</b><div><strong>选设备</strong><em>在左侧「驱动与设备」点一台设备，右侧就会显示它的测点表</em></div></li>
+              <li><b>2</b><div><strong>配测点</strong><em>核对或新增测点，需要批量带入时用「点表导入」上传 CSV</em></div></li>
+              <li><b>3</b><div><strong>启动调试</strong><em>点顶部「开始调试」采数，报文与告警在下方日志里查看</em></div></li>
+            </ol>
+            <div class="de-acts">
+              <button class="empty-act" id="devEmptyAct" type="button" style="display:none"></button>
+              <button class="de-recent" id="devEmptyRecent" type="button" hidden></button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <aside class="drawer">
+        <div class="drawer-head"><h2 id="dTitle">点位属性 · 风机启停</h2><span class="drawer-dirty" id="drawerDirtyTag" role="status" hidden>未保存</span><button class="drawer-hist" id="drawerRead" type="button" title="立即向网关读取当前选中点位的实时值" hidden><svg class="icon"><use href="#i-activity"/></svg>读取</button><button class="drawer-hist" id="drawerWrite" type="button" title="向网关写入当前选中点位的值" hidden><svg class="icon"><use href="#i-upload"/></svg>写值</button><button class="drawer-hist" id="drawerHistory" type="button" title="查看当前测点的历史曲线"><svg class="icon"><use href="#i-history"/></svg>历史</button><button class="drawer-x" id="drawerX" title="收起点位属性">×</button></div>
+        <div class="sub" id="drawerSub">设备 3 · 仿真从站 / 可配置参数</div>
+        <div class="d-sec d-sec-first">基本参数</div>
+        <div class="d-fld"><label>名称</label><input id="dName" value="风机启停"></div>
+        <div class="d-fld"><label>测点 ID</label><input id="dPid" value="" placeholder="如 P01；转发出站报文里的 pointId"></div>
+        <div class="d-fld"><label>单位</label><input id="dUnit" value="—"></div>
+        <div class="d-fld"><label>描述</label><input id="dDesc" value="" placeholder="可选，如 1=启动，0=停止"></div>
+        <div class="d-fld virt-hide"><label>数据类型</label><select id="dType"><option>Boolean</option><option>Short</option><option>Word</option><option>Float</option></select></div>
+        <div class="d-fld proto-modbus virt-hide"><label>寄存器类型</label><select id="dReg"><option>线圈(0xxxx)</option><option>离散输入(1xxxx)</option><option>输入寄存器(3xxxx)</option><option>保持寄存器(4xxxx)</option></select></div>
+        <div class="d-fld proto-modbus virt-hide"><label id="dAddrLabel">寄存器地址 (HEX)</label><input id="dAddr" value="0000H" placeholder="如 000A 或 000AH，H 可省略"><div class="d-hint" id="dAddrHint">十六进制，H 后缀可省略；同一设备的同类型寄存器地址不可重复</div></div>
+        <div class="d-fld proto-meter virt-hide"><label>数据标识 (DI)</label><input id="dDi" value="00010000H"></div>
+        <div class="d-fld virt-hide"><label>偏移（固定）</label><input id="dScale" value="1"><div class="d-hint" id="dEffScale">有效倍率 = 变比（设备 PT×CT）× 偏移</div></div>
+        <div class="d-fld virt-hide"><label>读写权限</label><select id="dPerm"><option>读写</option><option>只读</option><option>只写</option></select></div>
+        <div class="d-fld"><label>是否启用</label><select id="dEnabled"><option value="1">启用</option><option value="0">停用</option></select></div>
+        <div class="d-fld proto-modbus virt-hide"><label>字节序</label><select id="dByte"><option>大端</option><option>小端</option></select></div>
+        <div class="d-fld proto-modbus virt-hide"><label>字序</label><select id="dWord"><option>高字在前</option><option>低字在前</option></select></div>
+        <!-- 虚拟点位：不读单个寄存器，而是把多个源寄存器的值按公式算成一个工程量（仅虚拟点位显示） -->
+        <div id="dVirt" style="display:none">
+          <div class="d-sec">源寄存器 · 计算公式</div>
+          <div class="d-fld">
+            <label>源寄存器（按顺序可用 R1、R2… 引用）</label>
+            <div id="dVirtSrcs"></div>
+            <button class="btn-light" id="dVirtAddSrc" style="margin-top:6px"><svg class="icon"><use href="#i-plus"/></svg>添加源寄存器</button>
+            <div class="d-hint">填说明书上的绝对地址（5 位，首位表示寄存器区）：如 30064 为输入寄存器(3xxxx)、40001 为保持寄存器(4xxxx)</div>
+          </div>
+          <div class="d-fld">
+            <label>计算公式</label>
+            <input id="dVirtExpr" value="" placeholder="如 (R1*65536+R2)/1000">
+            <div class="d-hint">支持 + - * / 与括号，R1/R2 对应上面的第 1/2 个源寄存器；不执行任意脚本</div>
+          </div>
+          <div class="d-fld">
+            <label>取值测试（仅预览，不保存）</label>
+            <div id="dVirtVals"></div>
+            <div class="virt-result">计算结果 <b id="dVirtResult">—</b></div>
+            <div class="d-hint">填一组寄存器原始值验证公式，例如 R1=5、R2=31706 → (5×65536+31706)/1000 = 359.386</div>
+          </div>
+          <div class="d-err" id="dVirtErr" style="display:none"></div>
+        </div>
+        <div class="drawer-actions">
+          <button class="btn-light pri" id="drawerSave">保存</button>
+          <button class="btn-light" id="drawerCancel">取消</button>
+        </div>
+      </aside>
+    </div>
+
+    <!-- 对象参数面板：双击树中的设备 / 通道 / 驱动，就地替换测点表配置参数（原双击弹窗） -->
+    <div class="obj-body" id="objBody">
+      <!-- 通道参数（原 chModal） -->
+      <div class="obj-form" id="chForm" data-obj="ch" style="display:none">
+        <div class="obj-form-head"><h2 id="chFormTitle">通道参数</h2><span class="tag obj-kind">通道</span><span class="obj-dirty" role="status" hidden>未保存</span><button class="obj-back" type="button" title="返回测点表（无未保存修改时 Esc 也可返回）"><svg class="icon"><use href="#i-chev"/></svg>返回测点表</button></div>
+        <p class="modal-note" id="mProtoNote"></p>
+        <div class="modal-sec">
+          <h3>通道信息</h3>
+          <div class="modal-grid">
+            <div class="fld"><label>通道名称</label><input id="mChName" value="C1"></div>
+            <div class="fld"><label>所属驱动</label><input id="mChDrv" value="—" readonly></div>
+          </div>
+        </div>
+        <div class="modal-sec" id="mSerialSec">
+          <h3>通信参数</h3>
+          <div class="modal-grid">
+            <div class="fld"><label>串口</label><select id="mPort"><option>COM1</option><option>COM2</option><option>COM3</option><option>COM4</option><option>COM5</option><option>COM6</option><option>COM7</option><option>COM8</option><option>COM9</option><option>COM10</option></select></div>
+            <div class="fld"><label>波特率</label><select id="mBaud"><option>1200</option><option>2400</option><option>4800</option><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option><option>230400</option><option>460800</option><option>921600</option></select></div>
+            <div class="fld"><label>数据位</label><select id="mData"><option>8</option><option>7</option></select></div>
+            <div class="fld"><label>停止位</label><select id="mStop"><option>1</option><option>2</option></select></div>
+            <div class="fld"><label>校验位</label><select id="mParity"><option>无(None)</option><option>奇(Odd)</option><option>偶(Even)</option><option>标记(Mark)</option><option>空格(Space)</option></select></div>
+            <div class="fld"><label>流控制</label><select id="mFlow"><option>无</option><option>硬件 (RTS/CTS)</option><option>软件 (XON/XOFF)</option></select></div>
+          </div>
+        </div>
+        <div class="modal-sec" id="mNetSec" style="display:none">
+          <h3>通讯参数</h3>
+          <div class="modal-grid" style="grid-template-columns:1.5fr 1fr">
+            <div class="fld"><label>IP 地址</label><input id="mIp" value="127.0.0.1"></div>
+            <div class="fld"><label>端口号</label><input id="mPortNo" value="502"></div>
+            <div class="fld"><label>网络超时时间</label><div class="unit-fld"><input id="mNetTimeout" value="1000"><span>毫秒</span></div></div>
+          </div>
+        </div>
+        <div class="modal-sec" id="mRedundantSec" style="display:none">
+          <h3>冗余参数</h3>
+          <div class="modal-grid" style="grid-template-columns:1.5fr 1fr">
+            <div class="fld"><label>IP 地址</label><input id="mRedIp" value="127.0.0.1" readonly></div>
+            <div class="fld"><label>端口号</label><input id="mRedPort" value="502" readonly></div>
+          </div>
+        </div>
+        <div class="modal-sec">
+          <h3>运行选项</h3>
+          <div class="modal-grid">
+            <div class="fld full"><label>通道状态</label><select id="chEnabled"><option>启用</option><option>停用</option></select></div>
+          </div>
+        </div>
+        <div class="obj-form-foot"><button class="btn pri" id="modalSave">保存</button><button class="btn" id="modalCancel">取消</button></div>
+      </div>
+
+      <!-- 设备参数（原 devModal） -->
+      <div class="obj-form" id="devForm" data-obj="dev" style="display:none">
+        <div class="obj-form-head"><h2 id="devFormTitle">设备参数</h2><span class="tag obj-kind">设备</span><span class="obj-dirty" role="status" hidden>未保存</span><button class="obj-back" type="button" title="返回测点表（无未保存修改时 Esc 也可返回）"><svg class="icon"><use href="#i-chev"/></svg>返回测点表</button></div>
+        <p class="modal-note" id="devNote"></p>
+        <div class="modal-sec">
+          <h3>设备信息</h3>
+          <div class="modal-grid">
+            <div class="fld"><label>设备名称</label><input id="devName" value="新设备"></div>
+            <div class="fld"><label id="devAddrLabel">从站地址</label><input id="devAddr" value="1"></div>
+            <div class="fld"><label>协议</label><input id="devProto" value="Modbus RTU" readonly></div>
+            <div class="fld"><label>所属通道</label><input id="devCh" value="—" readonly></div>
+            <div class="fld full"><label>设备 ID</label><input id="devId" value="" placeholder="如 D001；转发出站报文里的 devId，留空自动编号" /></div>
+            <div class="fld full"><label>计量类型</label><select id="devMeter"></select>
+              <div class="d-hint" id="devMeterHint">只有「电表」按互感器变比换算；水表 / 热量表 / 气表等只乘点位偏移</div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-sec">
+          <h3>计量参数</h3>
+          <div class="modal-grid">
+            <div class="fld"><label>PT 变比（电压互感器）</label><input id="devPt" value="1" inputmode="decimal" /></div>
+            <div class="fld"><label>CT 变比（电流互感器）</label><input id="devCt" value="1" inputmode="decimal" /></div>
+            <div class="fld full"><label>综合变比</label><input id="devRatio" value="1" readonly />
+              <div class="d-hint" id="devRatioHint">电压类只乘 PT、电流类只乘 CT、功率 / 电能类乘 PT×CT，功率因数等不乘变比；无互感器的设备两项保持 1</div>
+            </div>
+          </div>
+        </div>
+        <div class="modal-sec">
+          <h3>运行选项</h3>
+          <div class="modal-grid">
+            <div class="fld full"><label>设备状态</label><select id="devEnabled"><option>启用</option><option>停用</option></select></div>
+          </div>
+        </div>
+        <div class="obj-form-foot"><button class="btn pri" id="devSave">保存</button><button class="btn" id="devCancel">取消</button></div>
+      </div>
+
+      <!-- 驱动参数（原 drvModal） -->
+      <div class="obj-form" id="drvForm" data-obj="drv" style="display:none">
+        <div class="obj-form-head"><h2 id="drvFormTitle">驱动参数</h2><span class="tag obj-kind">驱动</span><span class="obj-dirty" role="status" hidden>未保存</span><button class="obj-back" type="button" title="返回测点表（无未保存修改时 Esc 也可返回）"><svg class="icon"><use href="#i-chev"/></svg>返回测点表</button></div>
+        <p class="modal-note" id="drvNote"></p>
+        <div class="modal-sec">
+          <h3>驱动信息</h3>
+          <div class="modal-grid">
+            <div class="fld"><label>驱动名称</label><input id="drvName" value="Modbus RTU"></div>
+            <div class="fld"><label>协议类型</label><select id="drvProto"></select></div>
+            <div class="fld full"><label>下挂规模</label><input id="drvScale" value="通道 1 · 设备 1" readonly></div>
+          </div>
+        </div>
+        <div class="modal-sec">
+          <h3>南向采集参数</h3>
+          <div class="modal-grid">
+            <div class="fld"><label>采集周期 (ms)</label><input id="drvCycle" value="1000" inputmode="numeric"><div class="d-hint">同一设备两次轮询之间的间隔</div></div>
+            <div class="fld"><label>响应超时 (ms)</label><input id="drvTimeout" value="3000" inputmode="numeric"><div class="d-hint">等待设备应答的最长时间</div></div>
+            <div class="fld"><label>重试次数</label><input id="drvRetry" value="3" inputmode="numeric"><div class="d-hint">0 表示不重试</div></div>
+            <div class="fld"><label>帧间隔 (ms)</label><input id="drvGap" value="1000" inputmode="numeric"><div class="d-hint" id="drvGapHint">串口相邻帧之间的最小等待；网口通道不适用</div></div>
+          </div>
+        </div>
+        <div class="modal-sec">
+          <h3>运行选项</h3>
+          <div class="modal-grid">
+            <div class="fld full"><label>驱动状态</label><select id="drvEnabled"><option>启用</option><option>停用</option></select></div>
+          </div>
+        </div>
+        <div class="obj-form-foot"><button class="btn pri" id="drvSave">保存</button><button class="btn" id="drvCancel">取消</button></div>
+      </div>
+    </div>
+    </div>
+  </section>
+
+  <!-- 消息日志栏 -->
+  <section class="logs">
+    <div class="logs-head">
+      <button class="log-tab on" data-log="log" title="全部运行日志、报警事件与南 / 北向报文">全部事件<span class="badge tab-count" data-count-for="log" title="当前过滤条件下的条数">0</span></button>
+      <button class="log-tab" data-log="alarm" title="仅查看报警类事件">报警事件<span class="badge alarm-badge" id="alarmBadge" title="报警事件总数（含暂停期间暂存）">0</span></button>
+      <button class="log-tab" data-log="tx" title="南向现场设备的采集与透传协议报文">南向采集报文<span class="badge tab-count" data-count-for="tx" title="当前过滤条件下的条数">0</span></button>
+      <button class="log-tab" data-log="rx" title="北向实际发送的 MQTT / Webhook / 报警 JSON 内容">北向发送报文<span class="badge tab-count" data-count-for="rx" title="当前过滤条件下的条数">0</span></button>
+      <div class="log-tools">
+        <input id="logSearch" placeholder="过滤日志内容">
+        <select id="logLevel" title="按日志级别过滤">
+          <option value="">全部级别</option>
+          <option value="debug">调试</option>
+          <option value="info">信息</option>
+          <option value="warn">警告</option>
+          <option value="error">错误</option>
+        </select>
+        <button class="log-dev-only" id="btnLogDevOnly" type="button" title="仅看当前设备：先在左侧拓扑选中设备，再点击开启" aria-pressed="false"><svg class="icon"><use href="#i-device"/></svg><span id="logDevOnlyLabel">仅当前设备</span></button>
+        <button class="log-dev-only" id="btnLogPtOnly" type="button" title="仅看当前测点：先在点位表选中一个测点，再点击开启" aria-pressed="false"><svg class="icon"><use href="#i-activity"/></svg><span id="logPtOnlyLabel">仅当前测点</span></button>
+        <button class="log-icon-btn" id="btnLogPause" title="暂停自动滚动与新日志追加" aria-pressed="false" aria-label="暂停日志"><svg class="icon"><use href="#i-pause"/></svg></button>
+        <span class="log-pause-state" id="logPauseState" hidden></span>
+        <button class="log-icon-btn" id="btnLogClear" title="清空当前页签的日志内容" aria-label="清空日志"><svg class="icon"><use href="#i-trash"/></svg></button>
+        <button class="log-icon-btn" id="btnLogExport" title="导出当前页签 / 当前过滤结果为 CSV 或 TXT" aria-label="导出日志"><svg class="icon"><use href="#i-download"/></svg></button>
+        <button class="log-fold" id="logFold" title="收起消息日志栏（Ctrl+`，或双击上方分隔条）">⌄</button>
+      </div>
+    </div>
+    <div class="log-body">
+      <table class="log-table">
+        <thead><tr><th style="width:110px">时间</th><th style="width:64px">级别</th><th style="width:196px">来源</th><th>事件 / 内容</th><th style="width:340px" id="logFrameHead">数据帧 (HEX)</th></tr></thead>
+        <tbody id="logRows"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <footer class="status">
+    <span><span class="s-dot"></span><span id="statusText">就绪 · 调试中</span></span>
+    <span>工程：Demo_W10</span>
+    <span><span class="s-dot" style="background:#34D399"></span><span id="stOnline">设备在线 —</span></span>
+    <span id="stScale">通道 — · 设备 — · 测点 —</span>
+    <span id="stCycle">采集间隔 —</span>
+    <span class="right"><button class="login-out" id="btnLogout" type="button" title="退出登录" hidden>退出</button><span id="stUptime">运行时间 00:00:00</span><span class="sep">|</span><span>Gateway Platform v2.1</span></span>
+  </footer>
+  <div class="resizer col-resizer" id="colResizer" title="拖拽调整通道配置栏宽度，双击收起 / 展开"></div>
+  <div class="resizer row-resizer" id="rowResizer" title="拖拽调整消息日志栏高度，双击收起 / 展开"></div>
+  <!-- 面板收起后的恢复入口：竖向把手贴在原面板边缘，只在对应面板收起时出现 -->
+  <button class="wb-restore rail" id="railRestore" title="展开菜单栏（Ctrl+B）">菜单</button>
+  <button class="wb-restore ch" id="chRestore" title="展开驱动与设备栏（Ctrl+Shift+B）">驱动与设备</button>
+  <button class="wb-restore log" id="logRestore" title="展开消息日志栏（Ctrl+`）">日志</button>
+</div>
+
+<div class="ctx-menu" id="ctxMenu"></div>
+<div class="ctx-menu" id="logCtxMenu"></div>
+
+<!-- 从设备导入：选一台已有设备，把它的点表存成模板 -->
+<div class="modal-mask" id="devPickModal" aria-hidden="true">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="devPickTitle">
+    <div class="modal-head"><h2 id="devPickTitle">从设备导入为模板</h2><button class="modal-x" id="devPickX" title="关闭">×</button></div>
+    <div class="modal-body">
+      <p class="modal-note" id="devPickNote"></p>
+      <div class="tpl-pick-tools">
+        <input id="devPickSearch" type="search" placeholder="搜索设备 / 驱动 / 通道 / 协议" aria-label="搜索设备" title="搜索设备名称 / 驱动 / 通道 / 协议">
+      </div>
+      <div class="tpl-pick-list" id="devPickList"></div>
+      <div class="tpl-pick-preview" id="devPickPreview" hidden></div>
+    </div>
+    <div class="modal-foot"><button class="btn pri" id="devPickApply">保存为模板</button><button class="btn" id="devPickCancel">取消</button></div>
+  </div>
+</div>
+
+<!-- 模板导入弹窗：工作台右键设备 →「从模板导入」 -->
+<div class="modal-mask" id="tplPickModal" aria-hidden="true">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="tplPickTitle">
+    <div class="modal-head"><h2 id="tplPickTitle">从模板导入点位</h2><button class="modal-x" id="tplPickX" title="关闭">×</button></div>
+    <div class="modal-body">
+      <p class="modal-note" id="tplPickNote"></p>
+      <div class="tpl-pick-tools">
+        <input id="tplPickSearch" type="search" placeholder="搜索模板 / 厂商 / 型号" aria-label="搜索模板" title="搜索模板名称 / 厂商 / 型号 / 协议 / 计量类型">
+        <select id="tplPickProtoFilter" title="按协议筛选模板" aria-label="按协议筛选模板">
+          <option value="">全部协议</option>
+          <option value="modbus">Modbus</option>
+          <option value="cjt188">CJ/T 188</option>
+          <option value="dlt645">DL/T 645</option>
+        </select>
+      </div>
+      <div class="tpl-pick-list" id="tplPickList"></div>
+      <div class="tpl-pick-preview" id="tplPickPreview" hidden></div>
+    </div>
+    <div class="modal-foot"><button class="btn pri" id="tplPickApply">导入到当前设备</button><button class="btn" id="tplPickCancel">取消</button></div>
+  </div>
+</div>
+
+<!-- 场景预设弹窗：统一入口——查看参数并创建目标，管理（重命名/删除/导出导入/恢复默认）也在同一弹窗 -->
+<div class="modal-mask" id="fwPresetModal" aria-hidden="true">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="fwPresetTitle">
+    <div class="modal-head"><h2 id="fwPresetTitle">场景预设</h2><button class="modal-x" id="fwPresetX" title="关闭">×</button></div>
+    <div class="modal-body">
+      <p class="modal-note" id="fwPresetNote">预设保存协议、地址与全部参数（不含上送规则）；内置预设随版本更新，自定义预设可重命名 / 删除。</p>
+      <div class="fw-preset-tools">
+        <input id="fwPresetSearch" type="search" placeholder="搜索预设名称 / 说明" aria-label="搜索预设" title="搜索预设名称与说明">
+        <button class="btn-light" id="fwPresetExport" type="button" title="把自定义预设导出为 JSON">导出</button>
+        <button class="btn-light" id="fwPresetImport" type="button" title="从 JSON 导入自定义预设">导入</button>
+        <button class="btn-light" id="fwPresetReset" type="button" title="删除全部自定义预设，恢复内置预设">恢复默认</button>
+      </div>
+      <div class="fw-preset-list" id="fwPresetList"></div>
+      <div class="fw-preset-preview" id="fwPresetPreview" aria-live="polite"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn pri" id="fwPresetApply" type="button">用此预设创建目标</button>
+      <button class="btn" id="fwPresetCancel" type="button">关闭</button>
+    </div>
+  </div>
+</div>
+<input type="file" id="fwPresetFile" accept="application/json,.json" hidden />
+<!-- P1-A 写点位统一弹窗（单写 / 批写、操作人、回读核实、逐条结果） -->
+<div class="modal-mask" id="ptWriteModal" aria-hidden="true">
+  <div class="modal pt-modal-wide" role="dialog" aria-modal="true" aria-labelledby="ptWriteTitle">
+    <div class="modal-head"><h2 id="ptWriteTitle">写入点位</h2><button class="modal-x" id="ptWriteX" type="button" title="关闭">×</button></div>
+    <div class="modal-body">
+      <p class="modal-note" id="ptWriteNote">向网关下发真实写入（POST /api/point-tools/write）；写值受后端可写白名单与 write_min / write_max 范围约束。</p>
+      <div class="pt-write-list" id="ptWriteList"></div>
+      <div class="modal-grid" style="margin-top:10px">
+        <div class="fld"><label>操作人（写入审计）</label><input id="ptWriteOperator" value="web-ui" maxlength="32" placeholder="如 运维张工" /></div>
+        <div class="fld"><label>写入后读回核实</label><select id="ptWriteReadback"><option value="1">是（逐点读取回填）</option><option value="0">否</option></select></div>
+      </div>
+      <div class="pt-write-result" id="ptWriteResult"></div>
+    </div>
+    <div class="modal-foot"><button class="btn pri" id="ptWriteSubmit" type="button">确认写入</button><button class="btn" id="ptWriteClose" type="button">关闭</button></div>
+  </div>
+</div>
+<!-- P1-A 点位回收站 -->
+<div class="modal-mask" id="ptTrashModal" aria-hidden="true">
+  <div class="modal pt-modal-wide" role="dialog" aria-modal="true" aria-labelledby="ptTrashTitle">
+    <div class="modal-head"><h2 id="ptTrashTitle">点位回收站</h2><button class="modal-x" id="ptTrashX" type="button" title="关闭">×</button></div>
+    <div class="modal-body">
+      <p class="modal-note">删除点位后后端会软删除进回收站（GET /api/point-trash）；可在此恢复或彻底删除，恢复/彻底删除都会触发热重载。</p>
+      <div id="ptTrashList"></div>
+    </div>
+    <div class="modal-foot">
+      <button class="btn danger" id="ptTrashPurgeAll" type="button" title="彻底删除回收站内的全部点位">清空回收站</button>
+      <button class="btn" id="ptTrashRefresh" type="button">刷新</button>
+      <button class="btn" id="ptTrashClose" type="button">关闭</button>
+    </div>
+  </div>
+</div>
+<!-- P1-A 批量工具：查找替换 / 地址偏移 / 克隆设备 -->
+<div class="modal-mask" id="ptToolsModal" aria-hidden="true">
+  <div class="modal pt-modal-wide" role="dialog" aria-modal="true" aria-labelledby="ptToolsTitle">
+    <div class="modal-head"><h2 id="ptToolsTitle">点位批量工具</h2><button class="modal-x" id="ptToolsX" type="button" title="关闭">×</button></div>
+    <div class="modal-body">
+      <p class="modal-note">批量工具直接写入网关并热重载（已保存的表格修改会先按当前状态保留）；请先核对勾选范围再执行。</p>
+      <div class="modal-sec">
+        <h3>查找替换（名称 / 地址 / 单位）</h3>
+        <div class="pt-tools-row">
+          <input id="ptFrKeyword" type="search" placeholder="查找关键字，如 温度 / 40001 / kWh" />
+          <select id="ptFrScope"><option value="all">全部字段</option><option value="name">名称</option><option value="address">地址</option><option value="unit">单位</option></select>
+          <button class="btn-light" id="ptFrSearch" type="button">搜索</button>
+        </div>
+        <div id="ptFrResults" class="pt-tools-results"></div>
+        <div class="pt-tools-row" style="margin-top:8px">
+          <input id="ptFrFrom" placeholder="查找文本 from" />
+          <input id="ptFrTo" placeholder="替换为 to（可留空）" />
+          <button class="btn-light pri" id="ptFrApply" type="button">对勾选结果执行替换</button>
+        </div>
+      </div>
+      <div class="modal-sec">
+        <h3>地址偏移（address_num）</h3>
+        <div class="pt-tools-row">
+          <input id="ptOffDelta" inputmode="numeric" placeholder="偏移量，如 +10 或 -5" />
+          <button class="btn-light" id="ptOffApply" type="button">对勾选点位应用偏移</button>
+        </div>
+        <div class="fp-hint">作用范围：上方搜索结果中勾选的点位 + 点位表中勾选的直配点位；偏移后越界会被后端整批拒绝。</div>
+      </div>
+      <div class="modal-sec">
+        <h3>克隆设备点位</h3>
+        <div class="pt-tools-row">
+          <select id="ptCloneSrc" title="源设备"></select>
+          <input id="ptCloneSuffix" placeholder="点位名后缀，如 _copy（可留空）" />
+        </div>
+        <div id="ptCloneTargets" class="pt-clone-targets"></div>
+        <div class="pt-tools-row" style="margin-top:8px">
+          <button class="btn-light pri" id="ptCloneApply" type="button">克隆到勾选的目标设备</button>
+        </div>
+      </div>
+    </div>
+    <div class="modal-foot"><button class="btn" id="ptToolsClose" type="button">关闭</button></div>
+  </div>
+</div>
+<!-- P1-C 审计日志查询 -->
+<div class="modal-mask" id="auditModal" aria-hidden="true">
+  <div class="modal pt-modal-wide" role="dialog" aria-modal="true" aria-labelledby="auditTitle">
+    <div class="modal-head"><h2 id="auditTitle">审计日志</h2><button class="modal-x" id="auditX" type="button" title="关闭">×</button></div>
+    <div class="modal-body">
+      <p class="modal-note">查询网关后端 GET /api/audit/logs（action / target / source 子串过滤，limit 上限 1000）。</p>
+      <div class="pt-tools-row">
+        <input id="auditAction" placeholder="操作类型，如 config.update" />
+        <input id="auditTarget" placeholder="操作对象，如 gateway" />
+        <input id="auditSource" placeholder="来源，如 api / system" />
+        <input id="auditLimit" inputmode="numeric" value="200" style="max-width:90px" title="条数上限（1~1000）" />
+        <button class="btn-light pri" id="auditSearch" type="button">查询</button>
+      </div>
+      <div id="auditList" class="pt-tools-results"></div>
+      <div class="fp-hint" id="auditHint"></div>
+    </div>
+    <div class="modal-foot"><button class="btn" id="auditClose" type="button">关闭</button></div>
+  </div>
+</div>
+<!-- P1-B 证书上传 -->
+<div class="modal-mask" id="certModal" aria-hidden="true">
+  <div class="modal pt-modal-wide" role="dialog" aria-modal="true" aria-labelledby="certTitle">
+    <div class="modal-head"><h2 id="certTitle">上传替换网关证书</h2><button class="modal-x" id="certX" type="button" title="关闭">×</button></div>
+    <div class="modal-body">
+      <p class="modal-note">后端 POST /api/certificates/upload 接收 PEM 文本（JSON 字段 name / cert_pem / key_pem），先校验配对再原子替换。</p>
+      <div class="fld"><label>证书名称</label><input id="certName" value="gateway" maxlength="64" /></div>
+      <div class="fld"><label>证书文件（.crt / .pem）</label><input id="certFile" type="file" accept=".crt,.pem,.cer,text/plain" /><textarea id="certPem" rows="4" placeholder="或直接粘贴 CERTIFICATE PEM 文本"></textarea></div>
+      <div class="fld"><label>私钥文件（.key / .pem）</label><input id="certKeyFile" type="file" accept=".key,.pem,text/plain" /><textarea id="certKeyPem" rows="4" placeholder="或直接粘贴 PRIVATE KEY PEM 文本"></textarea></div>
+      <div class="fp-err" id="certErr"></div>
+    </div>
+    <div class="modal-foot"><button class="btn pri" id="certSubmit" type="button">上传并安装</button><button class="btn" id="certCancel" type="button">取消</button></div>
+  </div>
+</div>
+<!-- 登录层：仅 live 模式（?api=live）显示；mock 模式保持隐藏 -->
+<div class="login-mask" id="loginMask" hidden aria-hidden="true">
+  <form class="login-card" id="loginForm" autocomplete="off">
+    <div class="login-head">
+      <h1>工业通信网关 · 调试工作台</h1>
+      <p class="login-sub" id="loginSub">请登录后操作网关</p>
+    </div>
+    <label class="login-fld">用户名
+      <input id="loginUser" name="username" autocomplete="username" value="admin" required />
+    </label>
+    <label class="login-fld">密码
+      <input id="loginPass" name="password" type="password" autocomplete="current-password" required />
+    </label>
+    <p class="login-err" id="loginErr" role="alert" hidden></p>
+    <button class="login-btn" id="loginBtn" type="submit">登录</button>
+    <p class="login-hint">凭据以网关 config.json 的 web 配置为准（默认 admin / admin）</p>
+  </form>
+</div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<input type="file" id="cfgFileInput" accept=".json,application/json" style="display:none" />
+<input type="file" id="csvFileInput" accept=".csv,text/csv" style="display:none" />
+<input type="file" id="tplFileInput" accept=".json,application/json" style="display:none" />
+
+<script src="js/00-core.js"></script>
+<script src="js/05-api-client.js"></script>
+<script src="js/01-login.js"></script>
+<script src="js/10-model.js"></script>
+<script src="js/20-runtime-log.js"></script>
+<script src="js/30-workbench.js"></script>
+<script src="js/36-config-io.js"></script>
+<script src="js/31-tree-ux.js"></script>
+<script src="js/33-tree-alerts.js"></script>
+<script src="js/37-point-drawer.js"></script>
+<script src="js/32-order-ux.js"></script>
+<script src="js/38-point-view.js"></script>
+<script src="js/20-log-rest.js"></script>
+<script src="js/40-chart.js"></script>
+<script src="js/41-overview.js"></script>
+<script src="js/42a-fw-json.js"></script>
+<script src="js/42-forward.js"></script>
+<script src="js/43-toolbox.js"></script>
+<script src="js/44-alarm-data.js"></script>
+<script src="js/44-alarm-page.js"></script>
+<script src="js/45-history.js"></script>
+<script src="js/46-system.js"></script>
+<script src="js/47-tpl.js"></script>
+<script src="js/42b-fw-frames.js"></script>
+<script src="js/06-live-bridge.js"></script>
+<script src="js/99-boot.js"></script>
+</body>
+</html>

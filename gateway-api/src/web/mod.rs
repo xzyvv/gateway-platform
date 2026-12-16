@@ -88,6 +88,36 @@ fn embedded_html_response() -> axum::response::Response {
 
 use api::{health_live, health_ready};
 
+/// 解析前端静态资源目录。
+///
+/// 优先级：`GATEWAY_WEB_DIR`（非空）→ 依次探测 `./ui-dist`、`./gateway-web`、
+/// `../gateway-web` → 都找不到时回退 `./ui-dist`（随后走嵌入式兜底页）。
+/// 兼容两种启动 cwd：仓库根（`cargo run -p gatewayd`）与 `gateway-core/`。
+fn resolve_static_dir() -> String {
+    if let Ok(dir) = std::env::var("GATEWAY_WEB_DIR") {
+        if !dir.is_empty() {
+            return dir;
+        }
+    }
+    for candidate in ["./ui-dist", "./gateway-web", "../gateway-web"] {
+        if std::path::Path::new(candidate).is_dir() {
+            return candidate.to_string();
+        }
+    }
+    "./ui-dist".to_string()
+}
+
+/// 在静态目录中查找入口 HTML：优先 `index.html`，其次原生工作台 `workbench-ui.html`。
+fn find_ui_index(dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    for name in ["index.html", "workbench-ui.html"] {
+        let p = dir.join(name);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    None
+}
+
 /// 构造 Web 路由（含所有路由组、中间件、CORS、限速、CatchPanic）
 ///
 /// 提取自 `start`，便于集成测试用 mock AppState 构造路由后用 `app.oneshot()` 发请求。
@@ -105,17 +135,18 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .route("/health/live", get(health_live))
         .route("/health/ready", get(health_ready));
 
-    // 静态资源服务：优先托管 gateway-web/dist/（完整 Vue 应用），
-    // 文件不存在时 fallback 到编译进二进制的嵌入式调试控制台（单文件 HTML）。
-    // SPA fallback：非 /api、非 /health 的路径返回 index.html，支持 History 路由。
-    // 生产部署将 dist/ 拷贝到 ./ui-dist 或设置 GATEWAY_WEB_DIR 环境变量。
-    let static_dir = std::env::var("GATEWAY_WEB_DIR").unwrap_or_else(|_| "./ui-dist".to_string());
-    // SPA fallback：未命中静态文件时返回 index.html
-    // - dist/index.html 存在 → 服务完整 Vue 应用
-    // - 不存在 → 回退到编译进二进制的嵌入式调试控制台
-    let index_path = std::path::Path::new(&static_dir).join("index.html");
-    let has_dist_index = index_path.exists();
-    let index_path_clone = index_path.clone();
+    // 静态资源服务：优先托管仓库内置的调试工作台（gateway-web/，纯静态零构建），
+    // 兼容旧部署目录 ./ui-dist，可用 GATEWAY_WEB_DIR 环境变量显式覆盖。
+    // SPA fallback：非 /api、非 /health 的路径返回入口 HTML（index.html 优先，
+    // 其次原生工作台入口 workbench-ui.html），支持前端路由。
+    // 目录或入口文件都不存在时回退到编译进二进制的嵌入式调试控制台（单文件 HTML）。
+    let static_dir = resolve_static_dir();
+    // SPA fallback：未命中静态文件时返回入口 HTML
+    // - 找到入口文件 → 服务调试工作台
+    // - 找不到 → 回退到编译进二进制的嵌入式调试控制台
+    let index_path = find_ui_index(std::path::Path::new(&static_dir));
+    let has_dist_index = index_path.is_some();
+    let index_path_clone = index_path.map(|p| p.to_path_buf());
     let fallback = tower::service_fn(move |req: axum::http::Request<axum::body::Body>| {
         let index_path = index_path_clone.clone();
         async move {
@@ -133,8 +164,12 @@ pub fn build_router(state: Arc<AppState>) -> Router {
                 );
             }
             // 直接异步读取，省去原每请求一次同步 `Path::exists()`（stat）系统调用；
-            // 文件缺失或读取失败统一回退到嵌入式控制台，语义与原先 exists() 分支一致。
-            match tokio::fs::read(&index_path).await {
+            // 入口文件缺失或读取失败统一回退到嵌入式控制台，语义与原先 exists() 分支一致。
+            let read = match index_path.as_ref() {
+                Some(p) => tokio::fs::read(p).await,
+                None => Err(std::io::Error::from(std::io::ErrorKind::NotFound)),
+            };
+            match read {
                 Ok(bytes) => Ok::<_, std::convert::Infallible>(
                     // B1: body() 仅在 HeaderValue 非法时返回 Err；text/html 是合法常量，
                     // 理论上不会失败。但 unwrap() 在极端情况下（如 bytes 含非法字节触发
@@ -150,11 +185,20 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         }
     });
     let static_service = ServeDir::new(&static_dir).fallback(fallback);
+    // 前端为无构建的源文件（文件名不带内容 hash），统一要求浏览器协商缓存，
+    // 避免升级/联调后仍执行旧的 js/css（浏览器启发式缓存不一定会回源校验）。
+    let static_service = tower::Layer::layer(
+        &tower_http::set_header::SetResponseHeaderLayer::overriding(
+            axum::http::header::CACHE_CONTROL,
+            axum::http::HeaderValue::from_static("no-cache"),
+        ),
+        static_service,
+    );
     tracing::info!(
         "web static dir: {} (mode: {})",
         static_dir,
         if has_dist_index {
-            "serving gateway-web dist"
+            "serving gateway-web UI"
         } else {
             "embedded UI fallback"
         }

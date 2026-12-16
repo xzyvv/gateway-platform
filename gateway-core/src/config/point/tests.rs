@@ -246,3 +246,28 @@ fn write_range_rejects_non_finite() {
     assert!(p.write_range_error(f64::INFINITY).is_some());
     assert!(p.write_range_error(f64::NEG_INFINITY).is_some());
 }
+
+/// P0：description / enabled 为新增可选字段——旧 JSON 缺省时 enabled=true、description=None；
+/// 启用状态与未设置描述不落盘（存量配置输出零变化），显式停用/描述可往返保存。
+#[test]
+fn description_and_enabled_serde_roundtrip() {
+    let mut p: PointConfig =
+        serde_json::from_str(MINIMAL_JSON).expect("最小点位 JSON 应可反序列化");
+    assert!(p.enabled, "缺省 enabled 必须为 true");
+    assert_eq!(p.description, None);
+    let v = serde_json::to_value(&p).expect("序列化应成功");
+    assert!(
+        v.get("enabled").is_none(),
+        "启用状态（true）不应落盘，保持存量配置零变化"
+    );
+    assert!(v.get("description").is_none(), "未设置描述不应落盘");
+
+    p.description = Some("现场备注".into());
+    p.enabled = false;
+    let v = serde_json::to_value(&p).expect("序列化应成功");
+    assert_eq!(v["enabled"], serde_json::json!(false));
+    assert_eq!(v["description"], serde_json::json!("现场备注"));
+    let back: PointConfig = serde_json::from_value(v).expect("反序列化应成功");
+    assert!(!back.enabled);
+    assert_eq!(back.description.as_deref(), Some("现场备注"));
+}

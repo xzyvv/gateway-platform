@@ -15,12 +15,13 @@ Gateway Platform 仓库所有文档的统一入口。按主题分类，便于快
 
 | 主题 | 文档 | 内容 |
 |---|---|---|
-| 前端技术栈 | [`architecture/frontend.md`](architecture/frontend.md) | Vue 3 + Vite + Element Plus + Pinia 技术栈与目录结构 |
-| 前端状态管理 | [`architecture/frontend-state.md`](architecture/frontend-state.md) | Pinia store 设计、composable 职责边界与测试策略 |
-| 前端命名规范 | [`architecture/frontend-naming.md`](architecture/frontend-naming.md) | 组件 / 文件 / Hub 页签 / 侧栏搜索索引命名与路由约定 |
-| 前端配置数据流 | [`architecture/frontend-config-dataflow.md`](architecture/frontend-config-dataflow.md) | 总线→设备→点位三条写入口、唯一事实源表（ID 派生 / 默认值 / 校验 / 错误码 / 脏守卫）、仍存在的分叉与改动检查清单 |
-| 前端协议名与能力 | [`architecture/frontend-protocol-names.md`](architecture/frontend-protocol-names.md) | 设备域 vs 协议工具域两套词汇与映射表、协议元数据与能力门控的唯一来源 |
-| 前端 URL 参数契约 | [`architecture/frontend-url-params.md`](architecture/frontend-url-params.md) | 全量查询键归属表（导航 / 会话 / 筛选 / 表格 / 动作）、同名冲突清单与命名规则 |
+| 前端架构（现行） | [`architecture/frontend.md`](architecture/frontend.md) | 原生 HTML/CSS/JS 工作台结构、mock/live 双模式、live 适配桥与回归口径 |
+| 前后端合并集成 | [`frontend-integration.md`](frontend-integration.md) | 字段映射表、写链路、页面能力矩阵、部署（GATEWAY_WEB_DIR）、mock 回退与回归脚本 |
+| 前端状态管理（旧 Vue 设计参考） | [`architecture/frontend-state.md`](architecture/frontend-state.md) | Pinia store 设计、composable 职责边界与测试策略 |
+| 前端命名规范（旧 Vue 设计参考） | [`architecture/frontend-naming.md`](architecture/frontend-naming.md) | 组件 / 文件 / Hub 页签 / 侧栏搜索索引命名与路由约定 |
+| 前端配置数据流（旧 Vue 设计参考） | [`architecture/frontend-config-dataflow.md`](architecture/frontend-config-dataflow.md) | 总线→设备→点位三条写入口、唯一事实源表（ID 派生 / 默认值 / 校验 / 错误码 / 脏守卫）、仍存在的分叉与改动检查清单 |
+| 前端协议名与能力（旧 Vue 设计参考） | [`architecture/frontend-protocol-names.md`](architecture/frontend-protocol-names.md) | 设备域 vs 协议工具域两套词汇与映射表、协议元数据与能力门控的唯一来源 |
+| 前端 URL 参数契约（旧 Vue 设计参考） | [`architecture/frontend-url-params.md`](architecture/frontend-url-params.md) | 全量查询键归属表（导航 / 会话 / 筛选 / 表格 / 动作）、同名冲突清单与命名规则 |
 | 后端技术栈 | [`architecture/backend.md`](architecture/backend.md) | Rust + Tokio + Axum + rusqlite + 北向上报技术栈与目录结构 |
 | 通信协议 | [`architecture/protocols.md`](architecture/protocols.md) | REST/WS 前后端通信 + 南向采集协议 + 北向上报通道 |
 | 核心模块说明 | [`architecture/modules.md`](architecture/modules.md) | 启动流程 / config / south / pipeline / queue / north / Web API / platform / engine / 目录约定 |
@@ -132,14 +133,16 @@ Gateway Platform 仓库所有文档的统一入口。按主题分类，便于快
 | [`gateway-core/scripts/README.md`](../gateway-core/scripts/README.md) | CI 脚本、性能基线脚本说明 |
 | [`gateway-core/tests/chaos/README.md`](../gateway-core/tests/chaos/README.md) | 混沌测试说明 |
 
-## 旧前端（gateway-web，已删除）
+## 前端（gateway-web，原生 HTML/CSS/JS）
 
-> 前端源码已整体删除（准备从零重构），旧实现留档于 tag `frontend-legacy-final`。
+> `gateway-web/` 已并入仓库并由 `gatewayd` 同源静态托管（零构建）；旧 Vue 3 前端已删除，仅留档于 tag `frontend-legacy-final` 与 `docs/legacy-frontend/`。
 
 | 文档 | 说明 |
 |---|---|
-| [`legacy-frontend/VISUAL_SPEC.md`](legacy-frontend/VISUAL_SPEC.md) | 旧前端视觉规范、设计系统（重写时的交互/视觉参考） |
-| [`legacy-frontend/README.md`](legacy-frontend/README.md) | 旧前端结构与命令说明 |
+| [`../gateway-web/README.md`](../gateway-web/README.md) | 工作台交接说明、页面规格与运行方式 |
+| [`frontend-integration.md`](frontend-integration.md) | 前后端合并集成说明（字段映射 / 写链路 / 能力矩阵 / 部署 / mock 回退 / 回归） |
+| [`legacy-frontend/VISUAL_SPEC.md`](legacy-frontend/VISUAL_SPEC.md) | 旧 Vue 前端视觉规范（历史参考） |
+| [`legacy-frontend/README.md`](legacy-frontend/README.md) | 旧 Vue 前端结构与命令说明（历史参考） |
 
 ## 桌面端（gateway-desktop）
 
@@ -155,7 +158,7 @@ Gateway Platform 仓库所有文档的统一入口。按主题分类，便于快
 
 | 路径 | 含义 | 是否进 git |
 |---|---|---|
-| `gateway-web/` | Vue 前端**源码**（已整体删除，旧实现见 tag `frontend-legacy-final`） | 否（已删） |
+| `gateway-web/` | 原生 HTML/CSS/JS 调试工作台（现行前端，零构建，由 gatewayd 静态托管） | 是 |
 | `gateway-api/src/web/` | Rust Web API **源码模块** | 是 |
-| `gateway-api/src/web/builtin_ui.html` | 编译进二进制的**兜底 UI**（前端重构期的唯一页面） | 是 |
-| `gateway-core/ui-dist/` | 前端 dist **部署目录**（gatewayd 默认 `./ui-dist`，可用 `GATEWAY_WEB_DIR` 覆盖；前端删除后发布包不再产出） | 否（gitignore） |
+| `gateway-api/src/web/builtin_ui.html` | 编译进二进制的**兜底 UI**（静态目录缺失时的兜底页） | 是 |
+| `gateway-core/ui-dist/` | 前端发布部署目录约定（gatewayd 默认 `./ui-dist`，可用 `GATEWAY_WEB_DIR` 覆盖为 `./gateway-web`）；二选一 | 否（gitignore） |

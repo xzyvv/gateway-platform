@@ -118,6 +118,10 @@ pub(crate) struct PointPayload {
     pub(crate) write_min: Option<f64>,
     /// ROI-06: 写入上限（含），None=不限制
     pub(crate) write_max: Option<f64>,
+    /// 点位描述 / 备注（可选）
+    pub(crate) description: Option<String>,
+    /// 是否启用采集；缺省 true。旧客户端省略该字段时更新保留原值，创建按 true 处理
+    pub(crate) enabled: Option<bool>,
 }
 
 /// 热重载请求

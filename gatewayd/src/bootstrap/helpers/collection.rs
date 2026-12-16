@@ -99,7 +99,11 @@ pub(crate) fn init_collectors(
         default_template_builtin(),
         default_template_custom(),
     ));
-    let expanded_points = expand_config_points(config, &templates)?;
+    // 停用点位（enabled=false）保留在配置里，但不参与采集调度/collector 创建
+    let expanded_points: Vec<PointConfig> = expand_config_points(config, &templates)?
+        .into_iter()
+        .filter(|p| p.enabled)
+        .collect();
 
     for point in &expanded_points {
         // GPIO 协议不需要 BusManager（直接通过 /dev/gpiochip0 读取），

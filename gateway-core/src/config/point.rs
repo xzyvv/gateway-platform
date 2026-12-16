@@ -222,6 +222,23 @@ pub struct PointConfig {
     #[serde(default)]
     #[ts(optional)]
     pub write_max: Option<f64>,
+
+    /// 点位描述 / 备注（界面展示与点表备注用；可选，旧配置缺省 None）。
+    ///
+    /// `skip_serializing_if`：缺省时不落盘，存量配置与既有导出文件不会凭空多出该键。
+    #[serde(default)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    #[ts(type = "string | null")]
+    pub description: Option<String>,
+
+    /// 是否启用采集（缺省 true = 启用；false = 停用：保留在配置/点表中，但不进入采集调度与入队）。
+    ///
+    /// `skip_serializing_if = "is_true"`：启用状态不落盘，保持旧配置输出与原行为完全一致；
+    /// 仅停用点位显式写 `"enabled": false`。
+    #[serde(default = "default_enabled", skip_serializing_if = "is_true")]
+    #[ts(type = "boolean")]
+    pub enabled: bool,
 }
 
 impl PointConfig {
@@ -325,6 +342,8 @@ impl Default for PointConfig {
             writable: false,
             write_min: None,
             write_max: None,
+            description: None,
+            enabled: true,
         }
     }
 }
@@ -457,6 +476,12 @@ fn default_offset() -> f64 {
 }
 fn default_deadband() -> f64 {
     0.0
+}
+fn default_enabled() -> bool {
+    true
+}
+fn is_true(v: &bool) -> bool {
+    *v
 }
 
 #[cfg(test)]

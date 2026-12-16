@@ -1,0 +1,119 @@
+  :root{
+    --rail:#1E293B; --rail-d:#0F172A; --rail-t:#94A3B8;
+    --panel:#F8FAFC; --panel-2:#fff; --head:#F1F5F9;
+    --line:#E2E8F0; --line-2:#CBD5E1;
+    --ink:#1E293B; --muted:#64748B;
+    --accent:#2563EB; --accent-soft:#EFF6FF; --row-sel:#DBEAFE;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;font-family:"Microsoft YaHei","Segoe UI",Arial,sans-serif;color:var(--ink);background:#F1F5F9}
+  button,input,select{font-family:inherit;font-size:inherit}
+  button{cursor:pointer}
+  .icon{width:16px;height:16px;flex:none;vertical-align:-3px}
+
+  /* 最终布局：左侧竖排菜单栏 + 通道配置栏；右侧自上而下 快捷键栏 / 点位配置栏 / 消息日志栏 */
+  /* --ch-w / --log-h 由 --ch-w-user / --log-h-user 派生：拖拽写 user 变量，
+     窄屏断点直接改派生变量 —— 内联 user 值不会压过断点（16:12 前直接写 --ch-w，
+     内联样式优先级高于 @media，用户拖过一次后窄屏断点永久失效） */
+  .app{--rail-w:72px;--ch-w-user:306px;--log-h-user:210px;--ch-w:var(--ch-w-user);--log-h:var(--log-h-user);position:relative;min-width:1180px;height:100vh;display:grid;grid-template-columns:var(--rail-w) var(--ch-w) minmax(0,1fr);grid-template-rows:48px minmax(0,1fr) var(--log-h) 26px;overflow:hidden;box-shadow:0 0 24px rgba(15,42,70,.10)}
+  .app.rail-hidden{--rail-w:0px}
+  .app.rail-hidden .menu-rail{opacity:0;pointer-events:none}
+  .app.ch-hidden{--ch-w:0px}
+  .app.ch-hidden .channels{opacity:0;pointer-events:none;border-right:0}
+  .app.ch-hidden .col-resizer{display:none}
+  .app.log-hidden{--log-h:0px}
+  .app.log-hidden .logs{opacity:0;pointer-events:none;border-top:0}
+  .app.log-hidden .row-resizer{display:none}
+
+  /* 拖拽分隔条 */
+  .resizer{position:absolute;z-index:12;background:transparent}
+  .resizer:hover,.resizer.drag{background:rgba(37,99,235,.22)}
+  .resizer::after{content:"";position:absolute;background:#94A3B8;border-radius:4px;opacity:.75}
+  .resizer:hover::after,.resizer.drag::after{background:var(--accent);opacity:1}
+  .col-resizer{left:calc(var(--rail-w) + var(--ch-w) - 3px);top:0;bottom:0;width:6px;cursor:col-resize}
+  .col-resizer::after{left:2px;top:50%;width:2px;height:34px;transform:translateY(-50%)}
+  .row-resizer{left:var(--rail-w);right:0;top:calc(100vh - var(--log-h) - 26px - 3px);height:6px;cursor:row-resize}
+  .row-resizer::after{top:2px;left:50%;height:2px;width:36px;transform:translateX(-50%)}
+  .menu-rail{grid-column:1;grid-row:1 / 5}
+  .channels{grid-column:2;grid-row:1 / 5}
+  .toolbar{grid-column:3;grid-row:1}
+  .points{grid-column:3;grid-row:2}
+  .logs{grid-column:3;grid-row:3}
+  .status{grid-column:3;grid-row:4}
+
+  /* 页面归属：「工作台」为完整功能页；概览 / 转发配置 / 工具箱 / 系统配置各自独立设计，互不复用工作台组件 */
+  .app.page-other .channels,.app.page-other .toolbar,.app.page-other .points,.app.page-other .logs,.app.page-other .status,.app.page-other .resizer{display:none}
+  /* 功能页进入时收掉通道栏那一列（列定义整体切换，避免留下 306px 空白） */
+  .app.page-other{grid-template-columns:var(--rail-w) minmax(0,1fr)}
+
+  /* ===== 响应式适配 ==========================================================
+     ≥1440px 与既有布局完全一致；1360 / 1180 / 960 / 760 四个断点逐级收窄。
+     - 功能页：KPI 6→3→2→1 列，双栏卡片→单栏，工具卡 3→2→1，左右分栏→上下堆叠
+     - 工作台：≤1180 取消整页 min-width，测点表 / 日志表在各自容器内横向滚动
+     - 菜单栏：<960 只留图标（导航结构不变），点位属性抽屉改为浮层，避免挤压表格 */
+  @media (max-width:1360px){
+    .fp-kpis{grid-template-columns:repeat(3,minmax(0,1fr))}
+    .fp-grid2{grid-template-columns:1fr}
+    .fp-tools{grid-template-columns:repeat(2,1fr)}
+    .fp-split.s-320{grid-template-columns:260px minmax(0,1fr)}
+    .fp-split.s-260{grid-template-columns:220px minmax(0,1fr)}
+    .fp-frow{grid-template-columns:1fr}
+    .fp-frow .fld.full{grid-column:auto}
+  }
+  @media (max-width:1180px){
+    .app{min-width:0}
+    /* 直接改派生变量：优先级高于 .app 的 var() 声明（同等特异性、后出现），
+       且不影响 .app.ch-hidden{--ch-w:0px}（其特异性更高，依然生效） */
+    .app{--ch-w:240px;--log-h:180px}
+    .fp-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .status{gap:12px;font-size:10.5px;overflow-x:auto;white-space:nowrap}
+    .status>span{flex:none}
+    /* 窄栏下头部按钮退化为纯图标，避免挤压标题 */
+    .btn-labeled .lbl{display:none}
+    .btn-labeled{padding:0 7px}
+    /* 通道 / 设备行在窄栏内优雅截断：标签与行尾副信息各自省略号收尾 */
+    .tree-row .ch-label,.tree-row .drv-label{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    .tree-row .tail{min-width:0}
+    .tree-row .tail .t-text{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+    /* 抽屉改为浮层，表格保持全宽 */
+    .point-body{position:relative}
+    .point-body.with-drawer{grid-template-columns:minmax(0,1fr)}
+    .point-body.with-drawer .drawer{position:absolute;right:0;top:0;bottom:0;width:min(292px,80vw);z-index:5;box-shadow:-8px 0 24px rgba(15,23,42,.12)}
+  }
+  @media (max-width:960px){
+    .app{--rail-w:58px;--ch-w:210px;--log-h:150px}
+    .rail-item{height:54px}
+    .rail-item span{display:none}
+    .fp-split.s-320,.fp-split.s-260{grid-template-columns:1fr}
+    .fp-head{flex-wrap:wrap}
+    .fp-actions{margin-left:0}
+    .points{grid-template-rows:auto auto minmax(0,1fr)}
+    .points-head{flex-wrap:wrap;min-height:48px;padding:6px 12px}
+    .points-actions{margin-left:0;flex-wrap:wrap}
+    .notice{white-space:normal;line-height:1.5;padding:5px 12px}
+    .toolbar{padding:0 8px}
+    .status{overflow-x:auto}
+  }
+  @media (max-width:760px){
+    .app{--ch-w:180px;--log-h:130px}
+    .fp-kpis{grid-template-columns:1fr}
+    .fp-tools{grid-template-columns:1fr}
+    .modal-grid{grid-template-columns:1fr}
+    .modal-grid .fld.full{grid-column:auto}
+    .fp-fsec{flex-wrap:wrap}
+    .log-tools input{width:110px}
+  }
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-thumb{background:#CBD5E1;border-radius:6px;border:2px solid transparent;background-clip:content-box}
+  ::-webkit-scrollbar-track{background:transparent}
+/* 数值等宽：表格、KPI、日志时间在刷新时列宽不跳动，小数点对齐 */
+body{font-variant-numeric:tabular-nums}
+/* 尊重系统「减少动态效果」：关闭弹窗、抽屉与面板的过渡/动画 */
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{
+    animation-duration:.001ms !important;
+    animation-iteration-count:1 !important;
+    transition-duration:.001ms !important;
+    scroll-behavior:auto !important;
+  }
+}

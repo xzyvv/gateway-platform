@@ -1,0 +1,1572 @@
+/* 面包屑：驱动 / 通道 / 设备改名后立即刷新，保证与左侧树里的名字一致 */
+function updateCrumb(devId){
+  /* 对象参数视图：面包屑跟着当前对象走，不再顶着测点表的设备路径 */
+  if($('.points').classList.contains('obj-editing')){
+    $('#crumb').textContent = crumbOfRow($('#tree .tree-row.sel'));
+    if(typeof syncPointContext === 'function') syncPointContext();
+    return;
+  }
+  const sel = $('#tree .tree-row.dev.sel');
+  const id = devId || (sel && sel.dataset.dev);
+  const meta = id && deviceMeta[id];
+  if(!meta){ $('#crumb').textContent = '南向配置'; if(typeof syncPointContext === 'function') syncPointContext(); return; }
+  const chName = chNameOf(meta.chId) || meta.ch;
+  $('#crumb').textContent = `南向配置 / ${drvNameOf(meta.drv)} / ${chName} / ${meta.name}`;
+  if(typeof syncPointContext === 'function') syncPointContext(id);
+}
+/* 树行 → 面包屑路径：对象参数视图下按驱动 / 通道 / 设备各自的层级拼 */
+function crumbOfRow(row){
+  if(row && row.classList.contains('dev')){
+    const m = deviceMeta[row.dataset.dev];
+    if(m) return `南向配置 / ${drvNameOf(m.drv)} / ${chNameOf(m.chId) || m.ch} / ${m.name}`;
+  }
+  if(row && row.classList.contains('ch')){
+    const c = channelConfigs[row.dataset.ch] || {};
+    return `南向配置 / ${drvNameOf(c.drv || c.proto)} / ${c.name || c.label || row.dataset.ch}`;
+  }
+  if(row && row.classList.contains('drv')){
+    return `南向配置 / ${drvNameOf(row.dataset.drv || row.dataset.name)}`;
+  }
+  return '南向配置';
+}
+/* 记忆上次查看的设备：下次打开工作台自动回到它；没有记录则落到树里第一台设备 */
+const LAST_DEV_KEY = 'gw.lastDev.v1';
+function lastDevId(){
+  try{ return localStorage.getItem(LAST_DEV_KEY) || ''; }catch(e){ return ''; }
+}
+function rememberDevSel(id){
+  if(!id) return;
+  try{ localStorage.setItem(LAST_DEV_KEY, id); }catch(e){}
+}
+/* 未选中设备：清空测点、显示引导空态，并禁用依赖设备的操作 */
+function clearPoints(){
+  /* 清空前丢弃未保存的新增草稿，避免草稿残留到下一个设备 */
+  pendingPoint = null;
+  /* 查找框随设备一起清空：没有测点时留着上个设备的关键字只会误导 */
+  pointFilter = '';
+  $('#pointSearch').value = '';
+  $('#pointFilterCnt').classList.remove('on');
+  pointSelDev = '';
+  pointSelSet = new Set();
+  $('#pointRows').innerHTML = '';
+  $('#crumb').textContent = '南向配置';
+  $('#pointCount').textContent = '—';
+  $('#cfgNoticeText').textContent = '请先在左侧「驱动与设备」中选中一个设备，即可查看并配置该设备的测点信息。';
+  $('.points').classList.add('no-device');
+  $$('.need-dev').forEach(b => b.disabled = true);
+  $('#addrRadixBox').style.display = 'none';
+  closeDrawer(true);
+  syncPointSelectionUI('');
+  syncDevEmptyAction();
+  syncStatus();
+  if(typeof syncLogAuto === 'function') syncLogAuto();
+}
+/* 无设备空态的行动入口：通道栏收起时先展开拓扑；没有设备时先新建驱动；否则直接选第一台设备。
+   同时刷新「继续上次」快捷入口与空态标题：有历史设备时一点即可回到上次看的设备 */
+function syncDevEmptyAction(){
+  const b = $('#devEmptyAct'); if(!b) return;
+  const rb = $('#devEmptyRecent');
+  if(rb){
+    const saved = lastDevId();
+    const row = saved ? $$('#tree .tree-row.dev').find(x => x.dataset.dev === saved) : null;
+    rb.hidden = !row;
+    if(row){
+      rb.textContent = '继续上次：' + ((deviceMeta[saved] || {}).name || saved);
+      rb.title = '回到上次查看的设备并打开它的测点表';
+    }
+  }
+  const noDrv = !Object.keys(driverConfigs).length;
+  const ttl = $('#devEmptyTitle'), hint = $('#devEmptyHint');
+  if(ttl) ttl.textContent = noDrv ? '还没有采集链路' : '尚未选择设备';
+  if(hint) hint.textContent = noDrv
+    ? '先新建驱动 → 通道 → 设备 → 测点，配好后即可开始调试'
+    : '按下面三步开始，或直接从左侧「驱动与设备」点一台设备';
+  if(!$('.points').classList.contains('no-device')){ b.style.display = 'none'; return; }
+  if(wbLayout && wbLayout.chHidden){
+    b.textContent = '展开驱动与设备';
+    b.dataset.act = 'show-ch';
+    b.title = '展开左侧「驱动与设备」栏，选择一个设备';
+    b.style.display = '';
+    return;
+  }
+  if(!Object.keys(deviceMeta).length){
+    b.textContent = '新建驱动';
+    b.dataset.act = 'new-drv';
+    b.title = '先新建一个驱动，再添加通道与设备';
+    b.style.display = '';
+    return;
+  }
+  b.textContent = '选择第一个设备';
+  b.dataset.act = 'pick-dev';
+  b.title = '选中拓扑中的第一台设备并打开点位表';
+  b.style.display = '';
+}
+/* 展开某设备上方已折叠的驱动 / 通道，让它在拓扑里可见 */
+function expandTreeTo(devRow){
+  if(!devRow) return;
+  let sib = devRow.previousElementSibling, chRow = null, drvRow = null;
+  while(sib){
+    if(!chRow && sib.classList.contains('ch')) chRow = sib;
+    if(sib.classList.contains('drv')){ drvRow = sib; break; }
+    sib = sib.previousElementSibling;
+  }
+  [drvRow, chRow].forEach(r => {
+    if(r && r.classList.contains('collapsed')){
+      const c = r.querySelector('.caret');
+      if(c){
+        /* .caret 是 SVGElement：部分浏览器 SVGElement 没有 .click()，统一派发冒泡点击事件 */
+        if(typeof c.click === 'function') c.click();
+        else c.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, view: window }));
+      }
+    }
+  });
+}
+/* 左栏标题计数：在线采集中设备数 / 设备总数（与树内圆点同口径，让标题自己说明规模） */
+function syncTreeCnt(){
+  const el = $('#treeCnt'); if(!el) return;
+  const ids = Object.keys(deviceMeta);
+  if(!ids.length){ el.textContent = '无设备'; el.title = '还没有配置任何设备'; return; }
+  const online = ids.filter(id => {
+    const m = deviceMeta[id];
+    return runtime.conn && runtime.collect && m.enabled !== '停用' && m.offline !== true;
+  }).length;
+  el.textContent = `在线 ${online}/${ids.length}`;
+  el.title = `在线采集中 ${online} 台 / 共 ${ids.length} 台设备`;
+}
+function revealFirstDevice(){
+  const rows = $$('#tree .tree-row.dev');
+  if(!rows.length) return null;
+  const devRow = rows.find(r => r.offsetParent !== null) || rows[0];
+  expandTreeTo(devRow);
+  return devRow;
+}
+/* 首屏默认选中：优先恢复上次查看的设备，没有记录就选树里第一台设备，打开就能看到测点表；
+   完全没有设备时保持空态，由三步引导说明怎么开始 */
+function initPointHome(){
+  if(!$('#tree') || $('.points').classList.contains('obj-editing')) return;
+  if($('#tree .tree-row.dev.sel')) return;
+  const devRows = $$('#tree .tree-row.dev');
+  const saved = lastDevId();
+  const row = (saved && devRows.find(x => x.dataset.dev === saved)) || devRows[0];
+  if(!row) return;
+  expandTreeTo(row);
+  row.click();
+}
+$('#devEmptyAct').addEventListener('click', () => {
+  const act = $('#devEmptyAct').dataset.act || '';
+  if(act === 'show-ch'){ setPanel('ch', false); syncDevEmptyAction(); return; }
+  if(act === 'new-drv'){ $('#btnNewDrv').click(); return; }
+  if(act === 'pick-dev'){
+    const row = revealFirstDevice();
+    if(row){ row.click(); return; }
+    toast('当前没有设备，可先新建驱动');
+  }
+});
+/* 「继续上次」：回到记忆里的设备；设备已被删除时退回常规入口 */
+const devEmptyRecentBtn = $('#devEmptyRecent');
+if(devEmptyRecentBtn) devEmptyRecentBtn.addEventListener('click', () => {
+  const saved = lastDevId();
+  const row = $$('#tree .tree-row.dev').find(x => x.dataset.dev === saved);
+  if(!row){ syncDevEmptyAction(); return; }
+  expandTreeTo(row);
+  row.click();
+});
+/* 表格排序：只调整 DOM 顺序、不改数据模型。data-i 始终是 devicePoints 的原下标，
+   因此选中、保存、删除、实时刷新与地址进制切换都不受影响；非法地址（—）永远排在最后。
+   可排序列：名称 / 数值 / 质量戳 / 单位 / 数据类型 / 寄存器类型 / 地址 / DI / 描述 / 倍率 / 权限。
+   枚举配置列的「表头」同时是就地菜单入口（32-order-ux.js），故这些列只在单元格排序之外不抢表头点击；
+   这里仅对「纯数据列」挂 data-sort，避免与就地菜单争抢同一次点击。 */
+let pointSort = {key:'', dir:1};
+/* 列 → 排序取值器。数值类按数值比（— / 非数字排最后），文本类用 localeCompare（中文拼音序） */
+const SORT_LABEL = {name:'名称', val:'数值', q:'质量戳', unit:'单位', type:'数据类型', reg:'寄存器类型',
+  addr:'寄存器地址', di:'数据标识', desc:'描述', scale:'有效倍率', perm:'读写权限', en:'启用状态'};
+const SORT_NUMERIC = {addr:1, val:1, scale:1};
+function sortValueOf(pt, key, devId){
+  if(!pt) return null;
+  if(key === 'addr') return addrNum(pt.addr);                       /* 非法地址（—）→ null，排最后 */
+  if(key === 'val'){
+    /* 与用户所见一致：BAD 质量戳显示「—」、未采到值、非数字，都排最后 */
+    const q = String(pt.q || '').toUpperCase(), s = String(pt.val || ''), n = parseFloat(s);
+    return (q === 'BAD' || s === '—' || !isFinite(n)) ? null : n;
+  }
+  if(key === 'scale') return effScale(devId, pt);                    /* 有效倍率：设备变比 × 偏移 */
+  if(key === 'en') return pt.en === false ? 0 : 1;
+  if(key === 'q')  return ({GOOD:0, UNCERTAIN:1, BAD:2})[String(pt.q || '').toUpperCase()] ?? 99;
+  const v = pt[key];
+  return (v === undefined || v === null || v === '' || v === '—') ? null : String(v);
+}
+function applyPointSort(){
+  const rows = $$('#pointRows tr[data-dev]');
+  if(rows.length < 2 || !pointSort.key) return;
+  const val = r => {
+    const pt = devicePoints[r.dataset.dev] && devicePoints[r.dataset.dev][+r.dataset.i];
+    return sortValueOf(pt, pointSort.key, r.dataset.dev);
+  };
+  const numeric = !!SORT_NUMERIC[pointSort.key];
+  rows.sort((a, b) => {
+    const va = val(a), vb = val(b);
+    if(va === null || vb === null){
+      if(va === null && vb === null) return +a.dataset.i - +b.dataset.i;
+      return va === null ? 1 : -1;
+    }
+    const d = numeric ? (va - vb) : String(va).localeCompare(String(vb), 'zh');
+    return d !== 0 ? d * pointSort.dir : (+a.dataset.i - +b.dataset.i);
+  });
+  const tbody = $('#pointRows');
+  rows.forEach(r => tbody.appendChild(r));
+  /* 「没有匹配的测点 / 状态筛选无结果」提示行始终留在末尾，排序不要把它顶到数据行前面 */
+  const tip = $('#pointFilterEmpty');
+  if(tip) tbody.appendChild(tip);
+}
+function paintSortMarks(){
+  $$('#pointHead th[data-sort]').forEach(th => {
+    const m = th.querySelector('.sort-mark');
+    if(m) m.textContent = th.dataset.sort === pointSort.key ? (pointSort.dir > 0 ? '▲' : '▼') : '';
+  });
+}
+$('#pointHead').addEventListener('click', e => {
+  if(e.target.closest('.radix-tag')) return;      /* 点 HEX / DEC 角标不触发排序 */
+  if(e.target.closest('.ord-caret')) return;      /* 点就地菜单小箭头不触发排序（32-order-ux.js） */
+  const th = e.target.closest('th[data-sort]'); if(!th) return;
+  if(th.dataset.ord !== undefined) return;        /* 枚举配置列表头是就地菜单入口，不排序 */
+  const key = th.dataset.sort;
+  if(pointSort.key === key) pointSort.dir = -pointSort.dir;
+  else { pointSort.key = key; pointSort.dir = 1; }
+  paintSortMarks();
+  applyPointSort();
+  toast('已按' + (SORT_LABEL[key] || key) + (pointSort.dir > 0 ? '升序' : '降序'));
+});
+/* 测点查找 + 状态筛选：只切行级显隐，不重建表格 —— 选中行、抽屉草稿、排序结果都不会被打断。
+   两个维度叠加生效：关键字命中 且 状态匹配 才显示。 */
+let pointFilter = '';
+let pointStatus = 'all';   /* all / on / off / virt */
+function pointStatusMatch(p){
+  if(!p) return true;
+  if(pointStatus === 'on')  return p.en !== false;
+  if(pointStatus === 'off') return p.en === false;
+  if(pointStatus === 'virt') return !!p.virt;
+  return true;
+}
+function applyPointFilter(){
+  const tbody = $('#pointRows'), cnt = $('#pointFilterCnt');
+  if(!tbody) return;
+  const q = pointFilter.trim().toLowerCase();
+  const filtering = !!q || pointStatus !== 'all';
+  const rows = $$('#pointRows tr[data-dev]');
+  let hit = 0;
+  rows.forEach(tr => {
+    const p = (devicePoints[tr.dataset.dev] || [])[+tr.dataset.i];
+    if(!filtering || !p){ tr.style.display = ''; hit++; return; }
+    const hay = [p.name, p.pid, p.desc, p.unit].join(' ').toLowerCase();
+    const on = pointStatusMatch(p) && (!q || hay.indexOf(q) >= 0);
+    tr.style.display = on ? '' : 'none';
+    if(on) hit++;
+  });
+  if(cnt){
+    cnt.classList.toggle('on', filtering);
+    if(filtering) cnt.textContent = `${hit} / ${rows.length}`;
+  }
+  /* 全部被过滤掉时给一行提示；区分「状态筛选导致」与「关键字导致」，避免误导成没数据 */
+  let tip = $('#pointFilterEmpty');
+  if(filtering && rows.length && !hit){
+    const qOnly = !!q, stOnly = pointStatus !== 'all';
+    const title = qOnly && stOnly ? '没有同时满足查找与状态的测点'
+      : stOnly ? ('没有「' + ({on:'启用', off:'停用', virt:'虚拟'}[pointStatus] || pointStatus) + '」状态的测点')
+      : '没有匹配的测点';
+    const sub = '清空筛选显示全部 ' + rows.length + ' 个测点';
+    if(!tip){
+      const cols = $$('#pointHead th').length || 1;
+      tbody.insertAdjacentHTML('beforeend', `<tr id="pointFilterEmpty"><td colspan="${cols}" class="points-empty"><p>${title}</p><span>${sub}</span></td></tr>`);
+    }else{
+      const pEl = tip.querySelector('p'); if(pEl) pEl.textContent = title;
+      const sEl = tip.querySelector('span'); if(sEl) sEl.textContent = sub;
+    }
+  }else if(tip) tip.remove();
+  /* 被过滤掉的漫游行不能再当 Tab 站点：焦点锚点回到选中行（或首个可见行） */
+  roveTabIndex(rows, $('#pointRows tr.sel'));
+}
+/* 状态筛选段选：与关键字叠加；切换设备时保留筛选偏好 */
+function syncStatusSwitch(){
+  $$('#pointStatusSwitch button').forEach(b => b.classList.toggle('on', b.dataset.st === pointStatus));
+}
+$$('#pointStatusSwitch button').forEach(b => b.addEventListener('click', () => {
+  pointStatus = b.dataset.st;
+  syncStatusSwitch();
+  applyPointFilter();
+  toast('已按「' + b.textContent + '」筛选测点' + (pointFilter.trim() ? '（与查找叠加）' : ''));
+}));
+/* 冻结列偏移：列宽随协议 / 窗口宽度变化，实测表头前三列宽度后写进 --fz* 变量 */
+function applyFreezeOffsets(){
+  const wrap = $('.table-wrap'), head = $('#pointHead');
+  if(!wrap || !head) return;
+  let left = 0;
+  $$('#pointHead th').slice(0, 3).forEach((th, i) => {
+    wrap.style.setProperty('--fz' + i, left + 'px');
+    left += th.getBoundingClientRect().width;
+  });
+}
+let pointSearchTimer = 0;
+$('#pointSearch').addEventListener('input', e => {
+  pointFilter = e.target.value;
+  clearTimeout(pointSearchTimer);
+  pointSearchTimer = setTimeout(() => {
+    pointSearchTimer = 0;
+    applyPointFilter();
+  }, 120);
+});
+/* Esc 清空查找：不必手动删字符回到全量 */
+$('#pointSearch').addEventListener('keydown', e => {
+  if(e.key !== 'Escape' || !e.target.value) return;
+  e.target.value = ''; pointFilter = ''; applyPointFilter();
+});
+/* 窗口宽度变化会重新分配列宽（表格 100% 拉伸），冻结偏移跟着重算 */
+window.addEventListener('resize', applyFreezeOffsets);
+/* 漫游 tabindex：一组行里只留一个 Tab 站点，其余用方向键移动。
+   几百行全设 tabIndex=0 时，键盘用户要按几百次 Tab 才能越过表格 */
+function roveTabIndex(rows, prefer){
+  const visible = rows.filter(r => r.style.display !== 'none');
+  const cur = (prefer && visible.indexOf(prefer) >= 0)
+    ? prefer
+    : (visible.find(r => r.tabIndex === 0) || visible[0]);
+  rows.forEach(r => { r.tabIndex = -1; });
+  if(cur) cur.tabIndex = 0;
+}
+/* 方向键在可见行之间移动焦点，与漫游 tabindex 配套 */
+function moveRowFocus(rows, cur, delta){
+  const visible = rows.filter(r => r.style.display !== 'none');
+  const at = visible.indexOf(cur);
+  const next = visible[Math.min(visible.length - 1, Math.max(0, (at < 0 ? 0 : at) + delta))];
+  if(!next) return;
+  rows.forEach(r => { r.tabIndex = -1; });
+  next.tabIndex = 0;
+  next.focus();
+}
+/* 点位多选：按对象引用记录，排序 / 过滤后仍指向同一测点；换设备或点表被整体替换时自动失效。
+   只影响批量删除 / 导出 / 批量设置的范围，不改变当前行（tr.sel）与抽屉的单点上下文。 */
+let pointSelDev = '';
+let pointSelSet = new Set();
+function pointSelectionFor(devId){
+  if(pointSelDev !== devId){ pointSelDev = devId; pointSelSet = new Set(); }
+  return pointSelSet;
+}
+function pointSelectedObjects(devId){
+  if(pointSelDev !== devId) return [];
+  const list = devicePoints[devId] || [];
+  Array.from(pointSelSet).forEach(p => { if(list.indexOf(p) < 0) pointSelSet.delete(p); });
+  return list.filter(p => pointSelSet.has(p));
+}
+function pointIsSelected(devId, p){
+  return pointSelDev === devId && pointSelSet.has(p);
+}
+function pointSelectionSize(devId){
+  return pointSelectedObjects(devId).length;
+}
+function pointBatchTargets(devId){
+  const sel = pointSelectedObjects(devId);
+  return sel.length ? sel : (devicePoints[devId] || []);
+}
+function clearPointSelection(devId){
+  if(devId && pointSelDev && pointSelDev !== devId) return;
+  pointSelSet.clear();
+  $$('#pointRows .pt-check').forEach(cb => { cb.checked = false; });
+  syncPointSelectionUI(devId || pointSelDev);
+}
+function syncPointSelectionUI(devId){
+  const id = devId || pointSelDev;
+  const n = id ? pointSelectionSize(id) : 0;
+  const info = $('#pcSelInfo'), cnt = $('#pcSelCount');
+  if(info) info.hidden = !n;
+  if(cnt) cnt.textContent = `已选 ${n} 个`;
+  const del = $('#delPointBtn'), exp = $('#btnBatchExport');
+  if(del) del.title = n ? `删除勾选的 ${n} 个测点` : '删除当前选中的测点';
+  if(exp) exp.title = n ? `把勾选的 ${n} 个测点导出为 CSV` : '把当前设备的测点表导出为 CSV';
+}
+/* 单行 HTML：整表渲染与「保存单个测点后只重绘这一行」共用，避免两处拼串口径漂移 */
+function pointRowHtml(devId, p, i, cols){
+  const pick = `<input type="checkbox" class="pt-check"${pointIsSelected(devId, p) ? ' checked' : ''} title="勾选后参与批量删除 / 导出 / 设置" aria-label="选择该测点">`;
+  const tds = cols.map(c => {
+    if(c.en) return `<td><span class="tag ${p.en===false?'en-off':'en-on'}">${p.en===false?'停用':'启用'}</span></td>`;
+    if(c.val) return `<td class="val-cell">${valCellInner(p)}</td>`;
+    if(c.q) return `<td class="q-cell">${qCellInner(p)}</td>`;
+    if(c.perm) return `<td>${tagP(p.perm)}</td>`;
+    /* 虚拟点位：名称前加标签，描述列展示公式（虚拟点没有寄存器地址，公式就是它的「地址」） */
+    if(p.virt && c.k === 'name'){
+      const pidTag = `<span class="pid-tag" title="测点 ID（上送报文里的 pointId）">${escHtml(p.pid || '—')}</span>`;
+      return `<td class="editable" title="${escHtml((p.pid ? p.pid + ' · ' : '') + p.name)}">${pick}${pidTag}<span class="tag rw">虚拟</span>${escHtml(p.name)}</td>`;
+    }
+    if(!p.virt && c.k === 'name'){
+      const pidTag = `<span class="pid-tag" title="测点 ID（上送报文里的 pointId）">${escHtml(p.pid || '—')}</span>`;
+      const roTag = p._backendExpanded ? '<span class="tag" title="由设备模板展开，实时模式下只读；请到「点位模板」页修改">模板</span>' : '';
+      return `<td class="editable" title="${escHtml((p.pid ? p.pid + ' · ' : '') + p.name)}">${pick}${pidTag}${roTag}${escHtml(p.name)}</td>`;
+    }
+    if(p.virt && c.k === 'desc') return `<td class="editable" title="${escHtml((p.desc ? p.desc + ' · ' : '') + '公式 ' + p.expr)}">${escHtml('公式 ' + p.expr)}</td>`;
+    /* 倍率列显示有效倍率（变比 × 偏移），偏移本身只读，改值请进点位属性 */
+    if(c.k === 'scale'){
+      const eff = fmtScale(effScale(devId, p));
+      const off = p.scale || '1';
+      /* 非电表整台设备不乘变比，提示要说清原因（此时按单位推断的类别不适用） */
+      const tip = !isElecMeter(devId)
+        ? ` title="有效倍率 ${eff} = 偏移 ${off}（设备计量类型「${meterTypeOf(devId)}」不乘变比）；偏移在点位属性里改"`
+        : ratioCatOf(p)
+          ? ` title="有效倍率 ${eff} = ${ratioNote(devId, p)} × 偏移 ${off}；偏移在点位属性里改"`
+          : ` title="有效倍率 ${eff}（该参数不乘变比）= 偏移 ${off}；偏移在点位属性里改"`;
+      return `<td${tip}>${escHtml(eff)}</td>`;
+    }
+    const txt = (curProto === 'modbus' && c.k === 'addr') ? showAddr(p.addr) : p[c.k];
+    /* 名称 / 描述列宽固定，长文本会被截断：补 title 便于悬停看全（不新增列宽） */
+    const tip = (c.k === 'name' || c.k === 'desc') ? ` title="${escHtml(txt ?? '')}"` : '';
+    return `<td${c.ed?' class="editable"':''}${tip}>${escHtml(txt)}</td>`;
+  }).join('');
+  return `<tr class="${[i===0?'sel':'', p.en===false?'off':''].filter(Boolean).join(' ')}" data-name="${escHtml(p.name)}" data-dev="${escHtml(devId)}" data-i="${i}">${tds}</tr>`;
+}
+/* 点位计数：整表渲染与单行更新共用，保存启停状态后不会停留在旧数字 */
+function updatePointCount(devId){
+  const list = devicePoints[devId] || [];
+  $('#pointCount').textContent = `共 ${list.length} 个点位 · ${list.filter(p=>p.en!==false).length} 个已启用`;
+  if(typeof syncPointContext === 'function') syncPointContext(devId);
+}
+/* 当前设备上下文条：点位栏被缩到很窄或通道栏收起时，仍能看清“在配哪台设备” */
+function pointContextStatus(m){
+  if(m && (m.offline === true || m.enabled === '停用')) return {cls:'dot', text:'离线 / 停用'};
+  if(!runtime || !runtime.conn) return {cls:'dot', text:'未连接'};
+  return runtime.collect ? {cls:'dot ok', text:'在线采集中'} : {cls:'dot warn', text:'已连接 · 调试停止'};
+}
+function syncPointContext(devId){
+  const box = $('#pointContext');
+  if(!box) return;
+  const sel = $('#tree .tree-row.dev.sel');
+  const id = devId || (sel && sel.dataset.dev);
+  const m = id && deviceMeta[id];
+  if(!m || $('.points').classList.contains('obj-editing')){ box.hidden = true; return; }
+  const pts = devicePoints[id] || [];
+  const st = pointContextStatus(m);
+  box.hidden = false;
+  const setText = (sel, text, title) => {
+    const el = $(sel);
+    if(!el) return;
+    el.textContent = text;
+    if(title !== undefined) el.title = title;
+  };
+  setText('#pcDevName', m.name || '—', m.name || '');
+  setText('#pcDevProto', m.drv || m.protoName || m.proto || '—', m.drv || m.protoName || '');
+  setText('#pcDevChannel', (typeof chNameOf === 'function' && chNameOf(m.chId)) || m.ch || '—');
+  setText('#pcDevStatus', st.text);
+  const dot = $('#pcDevDot'); if(dot) dot.className = st.cls;
+  setText('#pcDevCount', `${pts.length} 个点位 · ${pts.filter(p => p.en !== false).length} 个启用`);
+  syncPointSelectionUI(id);
+}
+/* 配置说明条：按协议与虚拟点位情况生成对应口径，不再对所有协议写死同一句 */
+const NOTICE_BY_PROTO = {
+  modbus: '寄存器地址默认十六进制，可在「地址进制」切换 HEX/DEC；字节序 / 字序按设备说明书填写。',
+  cjt188: 'CJ/T 188 以「数据标识 (DI)」定位测点，无寄存器地址。',
+  dlt645: 'DL/T 645 以「数据标识 (DI)」定位测点，无寄存器地址。'
+};
+function updatePointNotice(devId, cols){
+  const list = devicePoints[devId] || [];
+  const cfgNames = cols.filter(c => !c.val && !c.q).map(c => c.th).join('、');
+  const hasVirt = list.some(p => p.virt);
+  const proto = (deviceMeta[devId] || {}).proto || curProto;
+  const notice = $('#cfgNoticeText');
+  notice.textContent = '“数值”“质量戳”为运行读数，不可配置；其余列均可配置，“有效倍率” = 设备变比 × 偏移（偏移在点位属性里改，变比由设备计量类型决定）。'
+    + (NOTICE_BY_PROTO[proto] || '')
+    + (hasVirt ? ' 虚拟点位由「源寄存器 + 公式」计算，公式显示在描述列。' : '');
+  notice.title = '可配置列：' + cfgNames + (hasVirt ? '（虚拟点位没有寄存器地址）' : '');
+}
+/* 单个测点保存 / 新增后只重绘对应行：整表重建会连带推倒搜索过滤、排序与其它行的状态 */
+function refreshPointRow(devId, i){
+  const list = devicePoints[devId] || [], p = list[i], cols = visiblePointCols(curProto);
+  const tbody = $('#pointRows');
+  if(!p || !cols || !tbody || tbody.querySelector('.points-empty')) return false;
+  const html = pointRowHtml(devId, p, i, cols);
+  const old = tbody.querySelector(`tr[data-i="${i}"]`);
+  if(old){
+    const wasSel = old.classList.contains('sel');
+    const tmp = document.createElement('tbody');
+    tmp.innerHTML = html;
+    const neo = tmp.firstElementChild;
+    old.replaceWith(neo);
+    if(!wasSel) neo.classList.remove('sel');
+  }else if(tbody.querySelectorAll('tr[data-dev]').length === list.length - 1){
+    tbody.insertAdjacentHTML('beforeend', html);   /* 新增测点：原本没有这一行，补在末尾 */
+  }else return false;
+  updatePointCount(devId);
+  updatePointNotice(devId, cols);
+  applyPointFilter();                     /* 关键字过滤的显隐与计数跟着新内容走 */
+  if(pointSort.key) applyPointSort();     /* 名称 / 地址改了就重排到新位置 */
+  applyFreezeOffsets();
+  return true;
+}
+function renderPoints(devId){
+  const list = devicePoints[devId] || [], meta = deviceMeta[devId];
+  if(!meta){ clearPoints(); return; }
+  pointSelectionFor(devId);
+  pointSelectedObjects(devId);
+  /* 重建前记住当前选中的测点：保存通道 / 设备参数、导入配置后回到原行，而不是跳回第一条 */
+  const prevRow = $('#pointRows tr.sel');
+  const keepI = prevRow && prevRow.dataset.dev === devId ? prevRow.dataset.i : '';
+  curProto = meta.proto;
+  $('.points').classList.remove('no-device');
+  $$('.need-dev').forEach(b => b.disabled = false);
+  const cols = visiblePointCols(curProto);
+  /* 协议 code 异常（如导入文件被手改成未知值）时安全退出，不让表格渲染抛错 */
+  if(!cols){ clearPoints(); return; }
+  /* 排序只对当前协议真实存在的列有效：切到没有该列的协议（如 Modbus → DL/T 645）时重置，
+     否则表头没有 ▲▼、排序静默失效，看起来像点了没反应 */
+  if(pointSort.key && !cols.some(c => c.k === pointSort.key)) pointSort = {key:'', dir:1};
+  updateCrumb(devId);
+  updatePointCount(devId);
+  $('#drawerSub').textContent = `${meta.name} / 可配置参数`;
+  /* 表头按协议生成。数据列可点击排序；枚举配置列（en/type/byte/word/scale/perm）是就地菜单入口，
+     由 32-order-ux.js 打 data-ord 并接管点击，这里先挂 data-sort，点击时按 data-ord 让位。 */
+  const MENU_COLS = {en:1, type:1, byte:1, word:1, scale:1, perm:1};
+  $('#pointHead').innerHTML = cols.map(c => {
+    const sortable = !!SORT_LABEL[c.k] && !MENU_COLS[c.k];
+    const cls = [c.val ? 'col-val' : (c.q ? 'col-q' : ''), sortable ? 'sortable' : ''].filter(Boolean).join(' ');
+    const mark = sortable ? '<span class="sort-mark"></span>' : '';
+    const radix = (curProto === 'modbus' && c.k === 'addr') ? `<small class="radix-tag" id="addrRadixTag">${addrRadix.toUpperCase()}</small>` : '';
+    return `<th style="width:${c.w}px"${cls ? ` class="${cls}"` : ''}${sortable ? ` data-sort="${c.k}"` : ''}>${c.th}${mark}${radix}</th>`;
+  }).join('');
+  paintSortMarks();
+  /* 数据行按协议生成，data-dev 记录所属设备供取值 */
+  $('#pointRows').innerHTML = list.map((p,i) => pointRowHtml(devId, p, i, cols)).join('');
+  /* 设备没有测点：给出表内空态与下一步入口，避免只剩一行表头 */
+  if(!list.length){
+    $('#pointRows').innerHTML = `<tr><td colspan="${cols.length}" class="points-empty">
+      <p>该设备还没有测点</p>
+      <span>用上方「新增点位」手动添加，或用「点表导入」导入 CSV 点表</span></td></tr>`;
+  }
+  /* 点位行可聚焦：整表只留一个 Tab 站点，其余用 ↑ / ↓ 移动（见 roveTabIndex） */
+  roveTabIndex($$('#pointRows tr[data-dev]'), $('#pointRows tr.sel'));
+  /* 属性抽屉按协议切换字段组 */
+  applyProtoFields(curProto);
+  /* 配置说明：只留口径说明，可配置列的清单放 title —— 长清单塞进提示条会折成残行 */
+  updatePointNotice(devId, cols);
+  /* 按当前排序偏好重排（默认保持模型顺序），再选中原选中行（原行已不存在时回落到首行） */
+  applyPointSort();
+  applyPointFilter();     /* 重渲染后沿用查找关键字：显隐与「X / N」计数不能丢 */
+  applyFreezeOffsets();   /* 行内容定下后再量列宽，冻结列偏移才准 */
+  if(list.length){
+    const same = keepI !== '' ? $(`#pointRows tr[data-i="${keepI}"]`) : null;
+    selectPoint(same || $('#pointRows tr'));
+  }
+  else if(typeof closeDrawer === 'function') closeDrawer(true);
+  /* 保留用户上次的抽屉开关状态：双击行 / 点「属性」打开后，切换设备或保存不再被强制收起 */
+  applyAddrRadix();
+  syncStatus();
+}
+
+/* 通道配置数据：双击树中的通道节点编辑，保存后同步左侧通道参数表单 */
+const channelConfigs = {
+  com1: {proto:'CJ/T 188-2018',   mode:'serial',  name:'C1',         label:'C1',         devices:2,
+    serial:{port:'COM1', baud:'9600', data:'8', parity:'无(None)', stop:'1', flow:'无'},
+    network:{ip:'127.0.0.1', port:'502', timeout:'1000', redIp:'127.0.0.1', redPort:'502'}},
+  com2: {proto:'Modbus RTU', mode:'serial',  name:'C2',         label:'C2',         devices:1,
+    serial:{port:'COM2', baud:'9600', data:'8', parity:'无(None)', stop:'1', flow:'无'},
+    network:{ip:'127.0.0.1', port:'502', timeout:'1000', redIp:'127.0.0.1', redPort:'502'}},
+  com3: {proto:'DL/T 645-2007',   mode:'serial',  name:'C3',         label:'C3',         devices:1,
+    serial:{port:'COM3', baud:'9600', data:'8', parity:'无(None)', stop:'1', flow:'无'},
+    network:{ip:'127.0.0.1', port:'502', timeout:'1000', redIp:'127.0.0.1', redPort:'502'}},
+  eth0: {proto:'Modbus TCP', mode:'network', name:'Channel_1',  label:'Channel_1',  devices:1,
+    serial:{port:'COM4', baud:'9600', data:'8', parity:'无(None)', stop:'1', flow:'无'},
+    network:{ip:'192.168.1.100', port:'502', timeout:'1000', redIp:'192.168.1.101', redPort:'502'}}
+};
+const setVal = (sel,val) => { const el = $(sel); if(el) el.value = val; };
+/* 通道 / 设备弹窗的字段校验：弹窗输入是外部边界，先校验再写模型 */
+const isIpv4Text = s => {
+  const a = String(s).trim().split('.');
+  return a.length === 4 && a.every(x => /^\d{1,3}$/.test(x) && Number(x) <= 255);
+};
+const isPortText = s => /^\d{1,5}$/.test(String(s).trim()) && Number(s) >= 1 && Number(s) <= 65535;
+function validateChForm(net){
+  if(!$('#mChName').value.trim()) return '通道名称不能为空';
+  if(!net) return null;
+  if(!isIpv4Text($('#mIp').value)) return 'IP 地址必须是合法的 IPv4 地址，如 192.168.1.100';
+  if(!isPortText($('#mPortNo').value)) return '端口号必须是 1 ~ 65535 的整数';
+  const to = $('#mNetTimeout').value.trim();
+  if(!/^\d+$/.test(to) || Number(to) <= 0) return '网络超时时间必须是正整数（毫秒）';
+  return null;
+}
+function applyChForm(id){
+  const c = channelConfigs[id]; if(!c) return;
+  curChProto = c.proto;
+}
+let curChId = null, chCreateDrv = null;   /* curChId === '__new__' 表示新建通道 */
+
+/* 视图切换：对象参数表单与测点表二选一（方案 C）。kind = ch / dev / drv；调用方负责填字段。
+   外层显隐交给 `.points.obj-editing`（见 workbench.css），内部只切换当前 kind 的表单。 */
+function showObjForm(kind){
+  /* 这里会强制收起抽屉，未保存的点位编辑之后无处恢复：所有进入对象参数的入口统一拦一道 */
+  if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('切换到对象参数')) return false;
+  $('.points').classList.add('obj-editing');
+  $$('#objBody .obj-form').forEach(f => f.style.display = f.dataset.obj === kind ? '' : 'none');
+  /* 标题栏改成对象路径：否则在配设备参数时还顶着「点位配置」 */
+  updateCrumb();
+  /* 就地表单不再需要抽屉，收起以免挤占空间 */
+  if(typeof closeDrawer === 'function') closeDrawer(true);
+}
+function showPointView(){
+  $('.points').classList.remove('obj-editing');
+  const sel = $('#tree .tree-row.dev.sel');
+  if(sel && deviceMeta[sel.dataset.dev]) renderPoints(sel.dataset.dev); else clearPoints();
+  if(typeof syncLogAuto === 'function') syncLogAuto();
+}
+
+function wbIsLive(){
+  return typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive();
+}
+/* 实时模式通道/驱动弹窗字段收敛：后端 BusConfig 没有的字段禁用并说明，避免「改了不落盘」 */
+function applyChLiveFieldGuards(isNew){
+  const live = wbIsLive();
+  const setDis = (sel, dis, tip) => {
+    const el = $(sel); if(!el) return;
+    el.disabled = !!dis;
+    if(tip) el.title = tip;
+  };
+  ['#chEnabled', '#mFlow', '#mRedIp', '#mRedPort'].forEach(sel => setDis(sel, live, '实时模式：后端总线配置无对应字段，暂不支持修改'));
+  if(!isNew) setDis('#mChName', live, '实时模式：通道名即后端总线 port_name，暂不支持改名；可新建通道替代');
+  else setDis('#mChName', false, live ? '实时模式：将作为后端总线 port_name（全局唯一）' : '');
+  if(live){
+    const note = $('#mProtoNote');
+    if(note) note.textContent = protoNote(channelConfigs[curChId]?.proto || drvProtoOf(chCreateDrv), channelConfigs[curChId]?.mode || (netOfCreate() ? 'network' : 'serial'))
+      + (isNew ? ' 实时模式：通道名将作为后端总线 port_name（全局唯一，保存后不可改名）；停用/流控/冗余地址后端未提供对应字段，已禁用。' : ' 实时模式：通道名（bus port_name）、停用、流控、冗余地址后端未提供写映射，已禁用。');
+  }
+}
+function netOfCreate(){
+  const p = drvProtoOf(chCreateDrv);
+  return !!(PROTO_ADAPTER[p] && PROTO_ADAPTER[p].network);
+}
+function openChModal(row, createDrv){
+  if(createDrv){
+    /* 新建通道：复用同一就地表单，按驱动协议的原生通道类型给默认值 */
+    curChId = '__new__'; chCreateDrv = createDrv;
+    const drvProto = drvProtoOf(createDrv);
+    const net = !!PROTO_ADAPTER[drvProto].network, n = $$('#tree .tree-row.ch').length + 1;
+    $('#chFormTitle').textContent = '新建通道';
+    $('#mProtoNote').textContent = protoNote(drvProto, net ? 'network' : 'serial');
+    setVal('#mChDrv', drvNameOf(createDrv));
+    setVal('#mChName', net ? `ETH${n}` : `COM${n}`);
+    setVal('#chEnabled', '启用');
+    setVal('#mPort', `COM${n}`); setVal('#mBaud', '9600'); setVal('#mData', '8');
+    setVal('#mStop', '1'); setVal('#mParity', '无(None)'); setVal('#mFlow', '无');
+    setVal('#mIp', `192.168.1.${n}`); setVal('#mPortNo', '502'); setVal('#mNetTimeout', '1000');
+    setVal('#mRedIp', '127.0.0.1'); setVal('#mRedPort', '502');
+    $('#mSerialSec').style.display = net ? 'none' : '';
+    $('#mNetSec').style.display = net ? '' : 'none';
+    $('#mRedundantSec').style.display = net ? '' : 'none';
+    applyChLiveFieldGuards(true);
+    showObjForm('ch');
+    if(!$('#mChName').disabled) setTimeout(() => $('#mChName').focus(), 0);
+    return;
+  }
+  const id = row.dataset.ch, c = channelConfigs[id]; if(!c) return;
+  curChId = id; chCreateDrv = null;
+  const net = c.mode === 'network';
+  $('#chFormTitle').textContent = net ? '网口通信参数' : '串口通信参数';
+  $('#mProtoNote').textContent = protoNote(c.proto, c.mode);
+  /* 所属驱动：新建通道写入 c.drv，初始通道仅有 proto；两者都是驱动 key，统一取显示名 */
+  setVal('#mChDrv', drvNameOf(c.drv || c.proto));
+  setVal('#mChName', c.name);
+  setVal('#chEnabled', c.enabled || '启用');
+  if(net){
+    setVal('#mIp', c.network.ip); setVal('#mPortNo', c.network.port); setVal('#mNetTimeout', c.network.timeout);
+    setVal('#mRedIp', c.network.redIp); setVal('#mRedPort', c.network.redPort);
+  }else{
+    setVal('#mPort', c.serial.port); setVal('#mBaud', c.serial.baud); setVal('#mData', c.serial.data);
+    setVal('#mStop', c.serial.stop); setVal('#mParity', c.serial.parity); setVal('#mFlow', c.serial.flow);
+  }
+  $('#mSerialSec').style.display = net ? 'none' : '';
+  $('#mNetSec').style.display = net ? '' : 'none';
+  $('#mRedundantSec').style.display = net ? '' : 'none';
+  applyChLiveFieldGuards(false);
+  showObjForm('ch');
+  if(!$('#mChName').disabled) setTimeout(() => $('#mChName').focus(), 0);
+}
+function closeChModal(){ curChId = null; chCreateDrv = null; showPointView(); }
+$('#modalCancel').addEventListener('click', closeChModal);
+document.addEventListener('keydown', e => {
+  if(e.key !== 'Escape') return;
+  if(curChId || chCreateDrv) closeChModal();
+  else if(drvCreating || curDrvId) closeDrvModal();
+  else if(devEditId || devTargetCh) closeDevModal();
+});
+/* 读取弹窗中的通道参数 */
+function readChModal(c){
+  c.name = $('#mChName').value.trim() || c.name;
+  c.enabled = $('#chEnabled').value;
+  if(c.mode === 'network'){
+    c.network.ip = $('#mIp').value.trim(); c.network.port = $('#mPortNo').value.trim();
+    c.network.timeout = $('#mNetTimeout').value.trim();
+    c.network.redIp = $('#mRedIp').value; c.network.redPort = $('#mRedPort').value;
+  }else{
+    c.serial.port = $('#mPort').value; c.serial.baud = $('#mBaud').value;
+    c.serial.data = $('#mData').value; c.serial.stop = $('#mStop').value;
+    c.serial.parity = $('#mParity').value; c.serial.flow = $('#mFlow').value;
+  }
+}
+/* 渲染 / 更新一个通道树节点 */
+function syncChRow(id, c){
+  let row = $(`#tree .tree-row.ch[data-ch="${id}"]`);
+  const net = c.mode === 'network';
+  if(!row){
+    row = document.createElement('div');
+    row.className = 'tree-row ch';
+    row.dataset.ch = id;
+    row.innerHTML = `<svg class="icon caret"><use href="#i-chev"/></svg><svg class="icon node-ico"><use href="#i-channel"/></svg><span class="ch-label"></span><span class="tail"><span class="dot ok"></span></span><button class="tree-more" type="button" title="更多操作" aria-label="更多操作">…</button>`;
+    const drvRow = $$('#tree .tree-row.drv').find(d => (d.dataset.drv || d.dataset.name.replace(/^驱动\s*/, '')) === (c.drv || c.proto));
+    let anchor = null;
+    if(drvRow){
+      const chs = subtreeUntil(drvRow, '.tree-row.drv').filter(x => x.classList.contains('ch'));
+      if(chs.length){
+        const lastCh = chs[chs.length - 1];
+        const lastKid = subtreeUntil(lastCh, '.tree-row.ch, .tree-row.drv').pop();
+        anchor = lastKid || lastCh;   /* 插到该驱动最后一个通道的子树之后，避免插在通道与设备之间 */
+      }else anchor = subtreeUntil(drvRow, '.tree-row.drv').pop() || drvRow;
+    }
+    if(anchor) anchor.after(row); else if(drvRow) drvRow.after(row); else $('#tree').appendChild(row);
+  }
+  const tail = row.querySelector('.tail'), label = row.querySelector('.ch-label');
+  const phys = net ? `${c.network.ip}:${c.network.port}` : `${c.serial.port} · ${c.serial.baud}`;
+  /* 圆点同时考虑「通道停用」与运行态连接状态，避免断开连接后改个名就显示成已连接 */
+  const dotCls = (c.enabled === '停用' || !runtime.conn) ? 'dot' : 'dot ok';
+  if(label) label.textContent = c.name || (net ? '网络通道' : '串口通道');
+  /* 名称过长时树上是省略号，悬停给出完整名称与物理参数 */
+  row.title = `${c.name || (net ? '网络通道' : '串口通道')} · ${phys}`;
+  /* IP / 端口来自弹窗自由输入，必须转义后再拼 innerHTML */
+  if(tail) tail.innerHTML = `<span class="${dotCls}"></span><span class="t-text">${escHtml(phys)}</span>`;
+  row.classList.toggle('disabled', c.enabled === '停用');
+  row.dataset.name = `通道 ${id} ${c.name} ${net ? c.network.ip : c.serial.port}`;
+}
+$('#modalSave').addEventListener('click', () => {
+  if(!curChId) return;
+  if(curChId === '__new__'){
+    const drvProto = drvProtoOf(chCreateDrv);
+    const net = !!PROTO_ADAPTER[drvProto].network;
+    const bad = validateChForm(net);
+    if(bad){ toast(bad); return; }
+    let id = 'ch' + Date.now();
+    const c = {
+      proto: drvProto, drv: chCreateDrv, mode: net ? 'network' : 'serial', devices: 0,
+      name: $('#mChName').value.trim() || (net ? 'ETH' : 'COM'),
+      enabled: '启用',
+      serial:{port:'COM1', baud:'9600', data:'8', parity:'无(None)', stop:'1', flow:'无'},
+      network:{ip:'127.0.0.1', port:'502', timeout:'1000', redIp:'127.0.0.1', redPort:'502'}
+    };
+    readChModal(c);
+    c.label = c.name;
+    /* 实时模式：通道 key 必须等于后端总线 port_name，否则整包保存时新总线名是随机 ch<时间戳> 且与设备 bus 引用错位 */
+    if(wbIsLive()){
+      const busName = String(c.name || '').trim();
+      if(!/^[A-Za-z0-9_.-]{1,48}$/.test(busName)){
+        toast('实时模式：通道名将作为后端总线 port_name，只能包含字母、数字、点、下划线、短横线（1~48 位）');
+        return;
+      }
+      if(channelConfigs[busName]){
+        toast('已存在同名通道（总线）「' + busName + '」');
+        return;
+      }
+      id = busName;
+      c.name = busName;
+      c.label = busName;
+    }
+    channelConfigs[id] = c;
+    if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+    syncChRow(id, c);
+    refreshTreeLines();
+    syncStatus();
+    closeChModal();
+    toast(`通道「${c.name}」已创建` + (wbIsLive() ? '（实时模式：已映射为网关总线）' : ''));
+    return;
+  }
+  const id = curChId, c = channelConfigs[id];
+  /* 先校验再写模型：非法 IP / 端口不能落库 */
+  const bad = validateChForm(c.mode === 'network');
+  if(bad){ toast(bad); return; }
+  readChModal(c);
+  c.label = c.name;
+  if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+  syncChRow(id, c);
+  updateCrumb();   /* 通道改名后，面包屑要跟着变 */
+  const selDev = $('#tree .tree-row.dev.sel');
+  if(selDev && deviceMeta[selDev.dataset.dev]?.chId === id) renderPoints(selDev.dataset.dev);
+  applyChForm(id);
+  closeChModal();
+  toast(`通道「${c.name}」参数已保存`);
+});
+
+/* 折叠 / 展开：驱动收起其下全部通道与设备；通道收起其下设备 */
+function toggleFold(caret){
+  /* 折叠状态以行上的 .collapsed 类为唯一数据源（不再用 inline style.transform 判断） */
+  const row = caret.closest('.tree-row');
+  const collapsed = row.classList.toggle('collapsed');
+  const kids = row.classList.contains('drv')
+    ? subtreeUntil(row, '.tree-row.drv')
+    : subtreeUntil(row, '.tree-row.ch, .tree-row.drv');
+  kids.forEach(k => k.style.display = collapsed ? 'none' : '');
+  refreshTreeLines();
+}
+/* 三层树节点（事件委托，动态新增节点同样生效）
+   左键单击：只选中节点（设备同时显示测点表）；左键双击：在点位配置栏就地显示该对象参数表单（替换测点表，方案 C）；
+   折叠只由点击 caret 触发。 */
+function selectTreeNode(r){
+  if(!r) return false;
+  const prev = $('#tree .tree-row.sel');
+  /* 切到其它节点会丢掉抽屉里未保存的编辑：先确认，取消则保持原选中 */
+  if(r !== prev){
+    if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('切换节点')) return false;
+    /* 用户已同意丢弃：真正收起抽屉，后续 openTreeNodeForm 不会再重复弹一次确认 */
+    if(typeof closeDrawer === 'function') closeDrawer(true);
+  }
+  $$('#tree .tree-row').forEach(x => x.classList.remove('sel'));
+  r.classList.add('sel');
+  if(r !== prev && typeof resetLogAutoPause === 'function') resetLogAutoPause();
+  if(r.classList.contains('dev')) rememberDevSel(r.dataset.dev);
+  return true;
+}
+function openTreeNodeForm(r){
+  if(!r) return;
+  if(r.classList.contains('dev')){
+    const meta = deviceMeta[r.dataset.dev];
+    if(meta) setChMode(meta.chMode, meta.protoName || meta.drv);
+    openDevModal(null, r.dataset.dev);   /* 就地显示设备参数 */
+  }else if(r.classList.contains('ch')){
+    applyChForm(r.dataset.ch);
+    openChModal(r);                      /* 就地显示串口 / 网口参数 */
+  }else if(r.classList.contains('drv')){
+    openDrvModal(r);                     /* 就地显示驱动参数 */
+  }
+}
+$('#tree').addEventListener('click', e => {
+  const moreBtn = e.target.closest('.tree-more');
+  if(moreBtn){
+    e.stopPropagation();
+    const row = moreBtn.closest('.tree-row'); if(!row) return;
+    const r = moreBtn.getBoundingClientRect();
+    showCtxMenu({clientX: r.left, clientY: r.bottom + 2, preventDefault(){}}, row);
+    return;
+  }
+  const caret = e.target.closest('.caret');
+  if(caret){ toggleFold(caret); return; }
+  const r = e.target.closest('.tree-row');
+  if(!r || !selectTreeNode(r)) return;
+  if(r.classList.contains('dev')){
+    const meta = deviceMeta[r.dataset.dev];
+    if(meta) setChMode(meta.chMode, meta.protoName || meta.drv);
+  }
+  /* 单击只回填测点表；对象参数表单由双击进入 */
+  showPointView();
+});
+$('#tree').addEventListener('dblclick', e => {
+  if(e.target.closest('.caret') || e.target.closest('.tree-more')) return;
+  const r = e.target.closest('.tree-row');
+  if(!r || !selectTreeNode(r)) return;
+  openTreeNodeForm(r);
+});
+const pcObjBtn = $('#pcObjBtn');
+if(pcObjBtn) pcObjBtn.addEventListener('click', () => {
+  const row = $('#tree .tree-row.dev.sel');
+  if(!row || !deviceMeta[row.dataset.dev]){ toast('请先选择一个设备'); return; }
+  openTreeNodeForm(row);
+});
+const pcSelClearBtn = $('#pcSelClear');
+if(pcSelClearBtn) pcSelClearBtn.addEventListener('click', () => clearPointSelection());
+/* 就地表单内回车 = 保存（沿用原弹窗的提交逻辑） */
+bindEnterSubmit('chForm', 'modalSave');
+bindEnterSubmit('drvForm', 'drvSave');
+bindEnterSubmit('devForm', 'devSave');
+/* 树行键盘操作：Space 选中（等价单击），Enter 打开对象参数（等价双击） */
+$('#tree').addEventListener('keydown', e => {
+  const r = e.target.closest('.tree-row'); if(!r) return;
+  /* ↑ / ↓ 在可见行之间移动焦点：整棵树只占一个 Tab 站点，不逐行设 tabIndex */
+  if(e.key === 'ArrowDown' || e.key === 'ArrowUp'){
+    e.preventDefault();
+    moveRowFocus($$('#tree .tree-row'), r, e.key === 'ArrowDown' ? 1 : -1);
+    return;
+  }
+  if(e.key !== 'Enter' && e.key !== ' ') return;
+  if(e.target.closest('.tree-more')) return;
+  e.preventDefault();
+  if(e.key === ' ') r.click();
+  else r.dispatchEvent(new MouseEvent('dblclick', {bubbles:true}));
+});
+
+/* 树面板头「新建」下拉：把右键菜单里已有的新建通道 / 设备 / 测点显式露出来（不新增能力）。
+   通道 / 设备按当前选中节点推断归属；没有选中时回落到第一个驱动 / 通道。 */
+(function initTreeNewMenu(){
+  const btn = $('#treeNew'), menu = $('#treeNewMenu');
+  if(!btn || !menu) return;
+  const setOpen = on => {
+    menu.classList.toggle('open', on);
+    btn.setAttribute('aria-expanded', on ? 'true' : 'false');
+  };
+  btn.addEventListener('click', e => {
+    e.stopPropagation();
+    setOpen(!menu.classList.contains('open'));
+  });
+  document.addEventListener('click', e => {
+    if(menu.classList.contains('open') && !menu.contains(e.target) && !btn.contains(e.target)) setOpen(false);
+  });
+  menu.addEventListener('click', e => {
+    const item = e.target.closest('[data-tnew]'); if(!item) return;
+    setOpen(false);
+    const selCh = $('#tree .tree-row.ch.sel');
+    const selDev = $('#tree .tree-row.dev.sel');
+    const devId = selDev ? selDev.dataset.dev : '';
+    const chId = selCh ? selCh.dataset.ch : (devId && deviceMeta[devId] ? deviceMeta[devId].chId : '');
+    if(item.dataset.tnew === 'ch'){
+      const drvKey = (chId && typeof chOwnerId === 'function' ? chOwnerId(chId) : '') || Object.keys(driverConfigs)[0] || '';
+      if(!drvKey){ toast('暂无驱动，请先新建驱动'); return; }
+      openChModal(null, drvKey);
+    }else if(item.dataset.tnew === 'dev'){
+      const cid = chId || Object.keys(channelConfigs)[0] || '';
+      if(!cid){ toast('暂无通道，请先新建通道'); return; }
+      openDevModal(cid);
+    }else if(item.dataset.tnew === 'pt'){
+      if(!devId || !deviceMeta[devId]){ toast('请先在左侧选中一个设备'); return; }
+      addPoint(devId);
+    }
+  });
+})();
+
+/* 点位操作「更多」下拉：与树新建菜单互斥，点菜单项后即收起；不改变原有按钮的绑定 */
+(function initPointMoreMenu(){
+  const btn = $('#btnPointMore'), menu = $('#pointMoreMenu');
+  if(!btn || !menu) return;
+  const treeBtn = $('#treeNew'), treeMenu = $('#treeNewMenu');
+  const viewBtn = $('#btnViewSet'), viewMenu = $('#viewSetMenu');
+  const setOpen = on => {
+    menu.classList.toggle('open', on);
+    btn.setAttribute('aria-expanded', on ? 'true' : 'false');
+    if(on){
+      const r = btn.getBoundingClientRect();
+      const w = menu.getBoundingClientRect().width || 132;
+      menu.style.left = Math.max(4, r.right - w) + 'px';
+      menu.style.top = (r.bottom + 4) + 'px';
+      if(treeMenu && treeBtn){ treeMenu.classList.remove('open'); treeBtn.setAttribute('aria-expanded','false'); }
+      if(viewMenu && viewBtn){ viewMenu.classList.remove('open'); viewBtn.setAttribute('aria-expanded','false'); }
+    }
+  };
+  btn.addEventListener('click', e => { e.stopPropagation(); setOpen(!menu.classList.contains('open')); });
+  menu.addEventListener('click', e => { if(e.target.closest('.pa-more-item')) setOpen(false); });
+  document.addEventListener('click', e => {
+    if(menu.classList.contains('open') && !menu.contains(e.target) && !btn.contains(e.target)) setOpen(false);
+  });
+  document.addEventListener('keydown', e => {
+    if(e.key === 'Escape' && menu.classList.contains('open')){ setOpen(false); btn.focus(); }
+  });
+})();
+
+/* 视图与列设置下拉：地址进制 / 列密度 / 最大化表格收进一个图标入口；与「更多」下拉互斥。
+   面板内点选项不收起（方便连续调密度与进制），点「最大化」后自动收起。 */
+(function initViewSetMenu(){
+  const btn = $('#btnViewSet'), menu = $('#viewSetMenu');
+  if(!btn || !menu) return;
+  const moreBtn = $('#btnPointMore'), moreMenu = $('#pointMoreMenu');
+  const setOpen = on => {
+    menu.classList.toggle('open', on);
+    btn.setAttribute('aria-expanded', on ? 'true' : 'false');
+    if(on){
+      const r = btn.getBoundingClientRect();
+      const w = menu.offsetWidth || 256;
+      menu.style.left = Math.max(4, r.right - w) + 'px';
+      menu.style.top = (r.bottom + 4) + 'px';
+      if(moreMenu && moreBtn){ moreMenu.classList.remove('open'); moreBtn.setAttribute('aria-expanded','false'); }
+    }
+  };
+  btn.addEventListener('click', e => { e.stopPropagation(); setOpen(!menu.classList.contains('open')); });
+  menu.addEventListener('click', e => { if(e.target.closest('.table-max-btn')) setOpen(false); });
+  document.addEventListener('click', e => {
+    if(menu.classList.contains('open') && !menu.contains(e.target) && !btn.contains(e.target)) setOpen(false);
+  });
+  document.addEventListener('keydown', e => {
+    if(e.key === 'Escape' && menu.classList.contains('open')){ setOpen(false); btn.focus(); }
+  });
+})();
+
+/* 配置说明收起 / 展开：默认收起，状态写入 localStorage；文案由 updatePointNotice 按协议生成 */
+(function initPointNoticeToggle(){
+  const box = $('#cfgNotice'), btn = $('#cfgNoticeToggle');
+  if(!box || !btn) return;
+  const KEY = 'gw.pointNoticeExpanded';
+  let expanded = false;
+  try{ expanded = localStorage.getItem(KEY) === '1'; }catch(e){}
+  const apply = () => {
+    box.classList.toggle('collapsed', !expanded);
+    btn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+    btn.querySelector('span').textContent = expanded ? '收起说明' : '配置说明';
+  };
+  apply();
+  btn.addEventListener('click', () => {
+    expanded = !expanded;
+    try{ localStorage.setItem(KEY, expanded ? '1' : '0'); }catch(e){}
+    apply();
+  });
+})();
+
+/* 表格最大化：只隐藏日志与说明条给点表让位；不改变日志自身的折叠/拖拽状态 */
+(function initTableMax(){
+  const btn = $('#btnTableMax');
+  if(!btn) return;
+  const apply = (on, silent) => {
+    on = !!on;
+    app.classList.toggle('table-max', on);
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.title = on ? '还原表格（Esc 亦可）' : '最大化表格（再点还原，Esc 亦可）';
+    const lbl = btn.querySelector('span');
+    if(lbl) lbl.textContent = on ? '还原表格' : '最大化表格';
+    if(!silent && typeof saveWbLayout === 'function') saveWbLayout({tableMax:on});
+  };
+  apply(!!(typeof wbLayout !== 'undefined' && wbLayout.tableMax), true);
+  btn.addEventListener('click', () => {
+    const on = !app.classList.contains('table-max');
+    apply(on);
+    toast(on ? '表格已最大化，日志与说明条已收起' : '已还原表格视图');
+  });
+  document.addEventListener('keydown', e => {
+    if(e.key === 'Escape' && app.classList.contains('table-max')) apply(false);
+  });
+})();
+
+/* ===== 右键上下文菜单：驱动 / 通道 / 设备 ===== */
+const ctxMenu = $('#ctxMenu');
+let ctxRow = null;
+function closeCtxMenu(){ ctxMenu.classList.remove('open'); ctxRow = null; }
+function copyText(text, label){
+  const done = () => toast(`已复制${label ? '：' + label : ''}`);
+  if(navigator.clipboard && navigator.clipboard.writeText){
+    navigator.clipboard.writeText(text).then(done, () => fallbackCopy(text, done));
+  }else fallbackCopy(text, done);
+}
+function fallbackCopy(text, done){
+  const ta = document.createElement('textarea');
+  ta.value = text; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try{ document.execCommand('copy'); done(); }catch(err){ toast('复制失败，请手动复制'); }
+  document.body.removeChild(ta);
+}
+function showCtxMenu(e, row){
+  e.preventDefault();
+  ctxRow = row;
+  let html = '';
+  if(row.classList.contains('drv')){
+    html = `<div class="ctx-item" data-act="new-ch"><svg class="icon"><use href="#i-plus"/></svg>新建通道</div>
+      <div class="ctx-item" data-act="copy-drv"><svg class="icon"><use href="#i-copy"/></svg>复制驱动名称</div>
+      <div class="ctx-sep"></div>
+      <div class="ctx-item danger" data-act="del-ch-one"><svg class="icon"><use href="#i-trash"/></svg>删除通道</div>
+      <div class="ctx-item danger" data-act="del-chs"><svg class="icon"><use href="#i-trash"/></svg>删除该驱动下通道</div>`;
+  }else if(row.classList.contains('ch')){
+    html = `<div class="ctx-item" data-act="new-dev"><svg class="icon"><use href="#i-plus"/></svg>新建设备</div>
+      <div class="ctx-item" data-act="cfg-ch"><svg class="icon"><use href="#i-edit"/></svg>配置通道</div>
+      <div class="ctx-item" data-act="copy-devs"><svg class="icon"><use href="#i-copy"/></svg>复制设备名称</div>
+      <div class="ctx-sep"></div>
+      <div class="ctx-item danger" data-act="del-devs"><svg class="icon"><use href="#i-trash"/></svg>删除该通道下设备</div>
+      <div class="ctx-item danger" data-act="del-ch"><svg class="icon"><use href="#i-trash"/></svg>删除通道</div>`;
+  }else if(row.classList.contains('dev')){
+    html = `<div class="ctx-item" data-act="new-point"><svg class="icon"><use href="#i-plus"/></svg>新建测点</div>
+      <div class="ctx-item" data-act="tpl-import"><svg class="icon"><use href="#i-file"/></svg>从模板导入</div>
+      <div class="ctx-item" data-act="tpl-save"><svg class="icon"><use href="#i-save"/></svg>保存为点位模板</div>
+      <div class="ctx-item" data-act="copy-dev"><svg class="icon"><use href="#i-copy"/></svg>复制设备名称</div>
+      <div class="ctx-sep"></div>
+      <div class="ctx-item danger" data-act="del-dev"><svg class="icon"><use href="#i-trash"/></svg>删除设备</div>`;
+  }
+  if(!html) return;
+  ctxMenu.innerHTML = html;
+  ctxMenu.classList.add('open');
+  const w = ctxMenu.offsetWidth, h = ctxMenu.offsetHeight;
+  ctxMenu.style.left = Math.min(e.clientX, window.innerWidth - w - 8) + 'px';
+  ctxMenu.style.top = Math.min(e.clientY, window.innerHeight - h - 8) + 'px';
+}
+$('#tree').addEventListener('contextmenu', e => {
+  const row = e.target.closest('.tree-row'); if(!row) return;
+  showCtxMenu(e, row);
+});
+document.addEventListener('click', e => { if(!ctxMenu.contains(e.target)) closeCtxMenu(); });
+document.addEventListener('keydown', e => { if(e.key === 'Escape') closeCtxMenu(); });
+window.addEventListener('scroll', closeCtxMenu, true);
+
+/* 删除设备 / 通道：同步清理树节点与数据模型 */
+function removeDevRows(rows){
+  let dropped = 0;
+  rows.forEach(r => {
+    const id = r.dataset.dev;
+    let sib = r.previousElementSibling;
+    while(sib && !sib.classList.contains('ch')) sib = sib.previousElementSibling;
+    if(sib && channelConfigs[sib.dataset.ch])
+      channelConfigs[sib.dataset.ch].devices = Math.max(0, (channelConfigs[sib.dataset.ch].devices || 1) - 1);
+    delete deviceMeta[id]; delete devicePoints[id];
+    /* 级联：指向该设备的报警规则与上送规则一并移除，避免孤儿规则与静默改指 */
+    dropped += dropAlarmRulesOfDev(id);
+    if(typeof dropFwRulesOfDev === 'function') dropFwRulesOfDev(id);
+    r.remove();
+  });
+  return dropped;
+}
+function afterDelete(){
+  if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+  const sel = $('#tree .tree-row.dev.sel');
+  if(sel && deviceMeta[sel.dataset.dev]) renderPoints(sel.dataset.dev);
+  else{
+    $$('#tree .tree-row').forEach(x => x.classList.remove('sel'));
+    clearPoints();
+    /* 删掉的正是当前设备：自动落到下一台 / 上次设备，避免停在空态 */
+    if(typeof initPointHome === 'function') initPointHome();
+  }
+  refreshTreeLines();
+  syncStatus();
+}
+ctxMenu.addEventListener('click', e => {
+  const item = e.target.closest('.ctx-item'); if(!item || !ctxRow) return;
+  const act = item.dataset.act, row = ctxRow;
+  const chId = row.dataset.ch, devId = row.dataset.dev;
+  const drvName = row.dataset.drv || row.dataset.name.replace(/^驱动\s*/, '');
+  const drvLabel = (driverConfigs[drvName] && driverConfigs[drvName].name) || drvName;
+  const childDevs = () => subtreeUntil(row, '.tree-row.ch, .tree-row.drv').filter(x => x.classList.contains('dev'));
+  closeCtxMenu();
+  switch(act){
+    case 'new-ch': openChModal(null, drvName); break;
+    case 'copy-drv': copyText(drvLabel, '驱动名称'); break;
+    case 'del-chs':
+      if(!confirm('确定删除「' + drvLabel + '」下的所有通道及其设备？')) return;
+      let droppedChs = 0;
+      subtreeUntil(row, '.tree-row.drv').forEach(r => {
+        if(r.classList.contains('dev')){
+          delete deviceMeta[r.dataset.dev]; delete devicePoints[r.dataset.dev];
+          droppedChs += dropAlarmRulesOfDev(r.dataset.dev);
+          if(typeof dropFwRulesOfDev === 'function') dropFwRulesOfDev(r.dataset.dev);
+        }
+        if(r.classList.contains('ch')) delete channelConfigs[r.dataset.ch];
+        r.remove();
+      });
+      afterDelete();
+      toast('已删除该驱动下所有通道' + alarmDropNote(droppedChs));
+      break;
+    case 'del-ch-one': {
+      /* 驱动右键 → 删除通道：删该驱动下的单个通道（第一个）及其设备；批量删除仍用 del-chs */
+      const chs = subtreeUntil(row, '.tree-row.drv').filter(x => x.classList.contains('ch'));
+      if(!chs.length){ toast('该驱动下暂无通道'); break; }
+      const target = chs[0];
+      const cname = target.querySelector('.ch-label')?.textContent || target.dataset.name;
+      if(!confirm('确定删除通道「' + cname + '」及其下所有设备？')) break;
+      const kids = subtreeUntil(target, '.tree-row.ch, .tree-row.drv').filter(x => x.classList.contains('dev'));
+      const droppedOne = removeDevRows(kids);
+      delete channelConfigs[target.dataset.ch];
+      target.remove(); afterDelete(); toast('通道已删除' + alarmDropNote(droppedOne)); break;
+    }
+    case 'new-dev': openDevModal(chId); break;
+    case 'cfg-ch': openChModal(row); break;
+    case 'copy-devs': copyText(childDevs().map(r => deviceMeta[r.dataset.dev]?.name || r.dataset.name).join('\n'), '设备名称'); break;
+    case 'del-devs':
+      if(!confirm('确定删除该通道下的所有设备？')) return;
+      const droppedDevs = removeDevRows(childDevs()); afterDelete();
+      toast('已删除该通道下所有设备' + alarmDropNote(droppedDevs)); break;
+    case 'del-ch':
+      if(!confirm('确定删除通道及其下所有设备？')) return;
+      const droppedCh = removeDevRows(childDevs());
+      delete channelConfigs[chId]; row.remove(); afterDelete(); toast('通道已删除' + alarmDropNote(droppedCh)); break;
+    case 'new-point': addPoint(devId); break;
+    case 'tpl-import':
+      if(typeof openTplPicker === 'function') openTplPicker(devId);
+      break;
+    case 'tpl-save':
+      if(typeof tplSaveFromDevice === 'function') tplSaveFromDevice(devId);
+      break;
+    case 'copy-dev': copyText(deviceMeta[devId]?.name || row.dataset.name, '设备名称'); break;
+    case 'del-dev':
+      if(!confirm('确定删除设备「' + (deviceMeta[devId]?.name || '') + '」？')) return;
+      const droppedDev = removeDevRows([row]); afterDelete();
+      toast('设备已删除' + alarmDropNote(droppedDev)); break;
+  }
+});
+
+/* ===== 驱动参数弹窗：双击驱动节点打开（协议级参数） ===== */
+let curDrvId = null, curDrvRow = null, drvCreating = false;
+function drvStats(row){
+  const kids = subtreeUntil(row, '.tree-row.drv');
+  return {
+    chs: kids.filter(x => x.classList.contains('ch')).length,
+    devs: kids.filter(x => x.classList.contains('dev')).length
+  };
+}
+function syncDrvRow(row, cfg){
+  const proto = row.dataset.drv;
+  const label = cfg.name || proto || '驱动';
+  /* 驱动显示名：优先写入 .drv-label 文本节点，回退到首个非空文本节点（不再用 childNodes[2] 硬索引） */
+  const lbl = row.querySelector('.drv-label');
+  if(lbl){ lbl.textContent = label; }
+  else{
+    const txt = [...row.childNodes].find(n => n.nodeType === 3 && n.textContent.trim());
+    if(txt) txt.textContent = label;
+    else row.insertBefore(document.createTextNode(label), row.querySelector('.dot'));
+  }
+  row.dataset.name = '驱动 ' + label;
+  const dot = row.querySelector('.dot');
+  if(dot) dot.className = cfg.enabled === '停用' ? 'dot' : 'dot ok';
+}
+/* 实时模式驱动弹窗字段收敛：
+   - 驱动名/启用状态不持久化（驱动是按协议派生的视图）→ 禁用；
+   - 采集周期由点位 interval 决定 → 禁用；
+   - 响应超时 / 重试次数 / 重试间隔映射到后端 bus.timeout_ms / retry_count / retry_delay_ms → 可用 */
+function applyDrvLiveFieldGuards(){
+  const live = wbIsLive();
+  ['#drvName', '#drvCycle', '#drvEnabled'].forEach(sel => {
+    const el = $(sel); if(!el) return;
+    el.disabled = live;
+    el.title = live ? '实时模式：该字段不持久化到网关（驱动为协议派生视图 / 采集周期由点位 interval 决定）' : '';
+  });
+  const note = $('#drvNote');
+  if(live && note) note.textContent = (note.textContent || '') + ' 实时模式：驱动名称/启用状态/采集周期不持久化，已禁用；超时、重试次数与重试间隔会映射到后端总线参数。';
+}
+function openDrvModal(row){
+  const id = row.dataset.drv || row.dataset.name.replace(/^驱动\s*/, '');
+  const cfg = driverConfigs[id]; if(!cfg){ toast('未找到该驱动的配置'); return; }
+  const proto = cfg.proto || id;
+  const a = PROTO_ADAPTER[proto] || {};
+  const netOnly = a.network && !a.serial;
+  const st = drvStats(row);
+  curDrvId = id; curDrvRow = row; drvCreating = false;
+  $('#drvFormTitle').textContent = '驱动参数';
+  $('#drvNote').textContent = protoNote(proto, netOnly ? 'network' : 'serial')
+    + ' 协议类型由拓扑决定、不可修改；驱动名称可自定义，仅影响显示。';
+  applyDrvLiveFieldGuards();
+  setVal('#drvName', cfg.name || proto);
+  drvProtoOptions($('#drvProto'));
+  setVal('#drvProto', proto);
+  $('#drvProto').disabled = true;
+  setVal('#drvScale', `通道 ${st.chs} · 设备 ${st.devs}`);
+  /* 南向采集参数：每个驱动实例独立存储，缺字段时回落默认值 */
+  const acq = drvAcq(cfg);
+  setVal('#drvCycle', acq.cycle); setVal('#drvTimeout', acq.timeout);
+  setVal('#drvRetry', acq.retry); setVal('#drvGap', acq.gap);
+  applyDrvGapState(netOnly);
+  setVal('#drvEnabled', cfg.enabled);
+  showObjForm('drv');
+}
+/* 网口驱动不需要帧间隔：禁用并说明原因，避免填了却不生效（沿用早期弹窗口径） */
+function applyDrvGapState(netOnly){
+  const el = $('#drvGap'); if(!el) return;
+  el.disabled = !!netOnly;
+  $('#drvGapHint').textContent = netOnly ? '网口通道为 TCP 流式传输，帧间隔不适用' : '串口相邻帧之间的最小等待；网口通道不适用';
+}
+function closeDrvModal(){
+  curDrvId = null; curDrvRow = null; drvCreating = false;
+  showPointView();
+}
+$('#drvCancel').addEventListener('click', closeDrvModal);
+/* ===== 新建驱动：面板头部「新建驱动」按钮 =====
+   与点位草稿同一语义：点击只打开弹窗填表（草稿态），点「确定」才真正建出驱动节点；
+   点「取消 / ×」则丢弃，树与数据模型都不变。 */
+function openNewDrvModal(){
+  drvCreating = true; curDrvId = null; curDrvRow = null;
+  $('#drvFormTitle').textContent = '新建驱动';
+  $('#drvNote').textContent = '选择协议类型并填写驱动名称；名称用于左侧树与面包屑显示，创建后可在该驱动上右键新建通道。';
+  setVal('#drvName', '');
+  const sel = $('#drvProto');
+  drvProtoOptions(sel);
+  sel.value = 'Modbus RTU';
+  sel.disabled = false;
+  setVal('#drvScale', '—');
+  const acq = DRV_ACQ_DEFAULT;
+  setVal('#drvCycle', acq.cycle); setVal('#drvTimeout', acq.timeout);
+  setVal('#drvRetry', acq.retry); setVal('#drvGap', acq.gap);
+  applyDrvGapState(false);
+  setVal('#drvEnabled', '启用');
+  applyDrvLiveFieldGuards();
+  showObjForm('drv');
+  if(!$('#drvName').disabled) setTimeout(() => $('#drvName').focus(), 0);
+}
+function createDriverFromModal(){
+  const proto = $('#drvProto').value;
+  const name = $('#drvName').value.trim() || proto;
+  if(Object.values(driverConfigs).some(c => c.name === name)){
+    toast('已存在同名驱动「' + name + '」，请换一个名称');
+    return;
+  }
+  let id = 'D' + Date.now();
+  while(driverConfigs[id]) id = 'D' + (Date.now() + Object.keys(driverConfigs).length);
+
+  driverConfigs[id] = {name, enabled: $('#drvEnabled').value || '启用', proto, acq: readDrvAcq(proto)};
+  if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+  const row = document.createElement('div');
+  row.className = 'tree-row drv';
+  row.dataset.drv = id;
+  row.innerHTML = '<svg class="icon caret"><use href="#i-chev"/></svg><svg class="icon node-ico"><use href="#i-driver"/></svg><span class="drv-label"></span><span class="tail"><span class="dot ok"></span><span class="drv-tag">驱动</span></span><button class="tree-more" type="button" title="更多操作" aria-label="更多操作">…</button>';
+  $('#tree').appendChild(row);
+  syncDrvRow(row, driverConfigs[id]);
+  refreshTreeLines();
+  drvCreating = false;
+  closeDrvModal();
+  toast('驱动「' + name + '」已创建');
+}
+$('#btnNewDrv').addEventListener('click', openNewDrvModal);
+/* 新建驱动时切协议：网口协议即时禁用帧间隔（与编辑既有驱动同一口径） */
+$('#drvProto').addEventListener('change', () => {
+  const a = PROTO_ADAPTER[$('#drvProto').value] || {};
+  applyDrvGapState(!!(a.network && !a.serial));
+});
+/* 读取并校验南向采集参数：周期 / 超时 / 帧间隔要求正整数毫秒，重试次数允许 0；
+   网口驱动的帧间隔不参与校验（字段已禁用），写回时沿用默认值。 */
+function readDrvAcq(proto){
+  const a = PROTO_ADAPTER[proto || $('#drvProto').value] || {};
+  const netOnly = !!(a.network && !a.serial);
+  return {
+    cycle: $('#drvCycle').value.trim(), timeout: $('#drvTimeout').value.trim(),
+    retry: $('#drvRetry').value.trim(), gap: netOnly ? drvAcq(null).gap : $('#drvGap').value.trim()
+  };
+}
+function validateDrvAcq(proto){
+  const acq = readDrvAcq(proto);
+  if(!/^\d+$/.test(acq.cycle) || Number(acq.cycle) < 1) return '采集周期必须是正整数毫秒';
+  if(!/^\d+$/.test(acq.timeout) || Number(acq.timeout) < 1) return '响应超时必须是正整数毫秒';
+  if(!/^\d+$/.test(acq.retry)) return '重试次数必须是非负整数';
+  if(!$('#drvGap').disabled && (!/^\d+$/.test(acq.gap) || Number(acq.gap) < 1)) return '帧间隔必须是正整数毫秒';
+  return '';
+}
+$('#drvSave').addEventListener('click', () => {
+  const bad = validateDrvAcq(drvCreating ? $('#drvProto').value
+    : (curDrvId && driverConfigs[curDrvId] && driverConfigs[curDrvId].proto));
+  if(bad){ toast(bad); return; }
+  if(drvCreating){ createDriverFromModal(); return; }
+  if(!curDrvId) return;
+  const cfg = driverConfigs[curDrvId];
+  cfg.enabled = $('#drvEnabled').value;
+  cfg.name = $('#drvName').value.trim() || curDrvId;
+  cfg.acq = readDrvAcq(cfg.proto);
+  if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+  if(curDrvRow) syncDrvRow(curDrvRow, cfg);
+  updateCrumb();   /* 驱动改名后，面包屑要跟着变 */
+  const name = cfg.name;
+  closeDrvModal();
+  toast(`驱动「${name}」参数已保存`);
+});
+
+/* ===== 设备参数弹窗：新建设备 / 双击设备编辑共用 ===== */
+let devTargetCh = null, devEditId = null;
+
+/* 按数据模型刷新设备树行（名称 + 行尾地址），保留原有状态圆点 */
+function syncDevRow(id, row){
+  const m = deviceMeta[id]; if(!m) return;
+  row = row || $(`#tree .tree-row.dev[data-dev="${id}"]`);
+  if(!row) return;
+  const dot = row.querySelector('.dot');
+  /* 圆点只表达在线 / 离线；「停用」由行级 .disabled 样式表达（淡出 + 圆点转灰） */
+  const off = m.offline === true;
+  const dotCls = off ? 'dot' : (dot ? dot.className : 'dot ok');
+  const tail = off ? '离线' : (m.chMode === 'network' ? `端口 ${m.addr}` : `从站 ${m.addr}`);
+  row.dataset.name = m.name;
+  /* 名称过长时树上是省略号，悬停给出完整设备名、设备 ID（转发出站报文用）与计量类型 */
+  row.title = m.name + '（' + [m.devId ? `设备 ID：${m.devId}` : '', meterTypeOf(id)].filter(Boolean).join(' · ') + '）';
+  /* m.addr 来自弹窗自由输入，整段 tail 转义后再拼 innerHTML */
+  row.innerHTML = `<svg class="icon node-ico"><use href="#i-device"/></svg><span class="dev-name">${escHtml(m.name)}</span><span class="tail"><span class="${dotCls}"></span><span class="t-text">${escHtml(tail)}</span></span><button class="tree-more" type="button" title="更多操作" aria-label="更多操作">…</button>`;
+  row.classList.toggle('disabled', m.enabled === '停用');
+}
+
+/* 该通道已占用的设备地址集合（串口看从站地址，网络看端口） */
+function usedAddrs(chId){
+  const set = new Set();
+  Object.entries(deviceMeta).forEach(([id, m]) => {
+    if(m.chId === chId && m.addr !== undefined && m.addr !== ''){ set.add(String(m.addr).trim()); }
+  });
+  return set;
+}
+/* 为新设备挑选空闲地址：串口从 1 起递增找空闲从站号；网络从 502 起找空闲端口 */
+function nextFreeAddr(chId, isNet){
+  const used = usedAddrs(chId);
+  const start = isNet ? 502 : 1;
+  const max = isNet ? 65000 : 247;   /* Modbus 从站地址合法范围 1–247 */
+  for(let n = start; n <= max; n++){
+    if(!used.has(String(n))) return String(n);
+  }
+  return '';   /* 地址池耗尽，由调用方提示 */
+}
+/* 设备 ID：上报用的稳定编号（默认 D001、D002…），跳过已占用的号 */
+function nextDevId(){
+  const used = new Set(Object.values(deviceMeta).map(m => m.devId).filter(Boolean));
+  let n = 1;
+  while(used.has('D' + String(n).padStart(3, '0'))) n++;
+  return 'D' + String(n).padStart(3, '0');
+}
+function checkDevId(val, selfId){
+  if(!val) return '';
+  /* live 模式沿用后端设备 ID（可能含点号/中文等），未改动时不做前端字符白名单校验 */
+  const liveKeep = (typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive())
+    && selfId && deviceMeta[selfId] && String(deviceMeta[selfId].devId || '') === val;
+  if(!liveKeep && !/^[A-Za-z0-9_-]{1,32}$/.test(val)) return '设备 ID 只能包含字母、数字、下划线、短横线（1~32 位）';
+  const dup = Object.entries(deviceMeta).some(([id, m]) => id !== selfId && String(m.devId || '') === val);
+  if(dup) return `设备 ID「${val}」已被其它设备占用`;
+  return '';
+}
+/* 计量类型下拉的唯一来源：METER_TYPES（见 10-model.js） */
+$('#devMeter').innerHTML = METER_TYPES.map(t => `<option>${t}</option>`).join('');
+/* 综合变比 = PT × CT：表单里实时回显，点位表格的「有效倍率」按它计算。
+   PT / CT 始终可配置保存（用户可能先录变比、后切电表口径）；但换算口径仍由计量类型决定：
+   只有电表乘变比，非电表(水/热/气表等)即便填了 PT / CT 也不参与倍率计算。 */
+function updateDevRatio(){
+  const ok = v => { const n = Number(v); return isFinite(n) && n > 0 ? n : 1; };
+  const elec = $('#devMeter').value === '电表';
+  $('#devRatio').value = fmtScale(ok($('#devPt').value) * ok($('#devCt').value));
+  $('#devRatioHint').textContent = elec
+    ? '电压类只乘 PT、电流类只乘 CT、功率 / 电能类乘 PT×CT，功率因数等不乘变比；无互感器的设备两项保持 1'
+    : `当前计量类型为「${$('#devMeter').value}」：PT / CT 可填并保存，但只有「电表」参与倍率换算；切回「电表」后按 PT×CT 生效`;
+}
+$('#devPt').addEventListener('input', updateDevRatio);
+$('#devCt').addEventListener('input', updateDevRatio);
+$('#devMeter').addEventListener('change', updateDevRatio);
+function openDevModal(chId, editId){
+  devTargetCh = chId || null;
+  devEditId = editId || null;
+  if(devEditId){
+    const m = deviceMeta[editId]; if(!m){ closeDevModal(); return; }
+    const c = channelConfigs[m.chId] || {};
+    $('#devFormTitle').textContent = '设备参数';
+    $('#devNote').textContent = `所属驱动：${drvNameOf(m.drv)} · 通道：${chNameOf(m.chId) || c.name || m.ch}；协议与通道由拓扑决定，不可在此修改。`;
+    setVal('#devName', m.name);
+    setVal('#devAddr', m.addr || '1');
+    setVal('#devProto', m.protoName || m.drv);
+    setVal('#devCh', chNameOf(m.chId) || c.name || m.ch);
+    setVal('#devEnabled', m.enabled || '启用');
+    setVal('#devId', m.devId || '');
+    setVal('#devMeter', meterTypeOf(editId));
+    setVal('#devPt', m.pt || '1');
+    setVal('#devCt', m.ct || '1');
+    updateDevRatio();
+    $('#devAddrLabel').textContent = m.chMode === 'network' ? '端口号' : '从站地址';
+  }else{
+    const c = channelConfigs[chId] || {};
+    const proto = c.proto || 'Modbus RTU';
+    const net = c.mode === 'network';
+    const chName = c.name || c.label || (net ? '网络通道' : '串口通道');
+    $('#devFormTitle').textContent = '新建设备';
+    $('#devNote').textContent = `将添加到「${chName}」，协议由通道决定：${proto}。`;
+    setVal('#devName', `设备 ${$$('#tree .tree-row.dev').length + 1} · 新设备`);
+    /* 地址取该通道内的空闲号，避免与已有设备重复（此前按设备总数 +1 / 直接复用端口号） */
+    const freeAddr = nextFreeAddr(chId, net);
+    setVal('#devAddr', freeAddr);
+    $('#devAddrLabel').textContent = net ? '端口号' : '从站地址';
+    setVal('#devProto', proto);
+    setVal('#devCh', chName);
+    setVal('#devEnabled', '启用');
+    setVal('#devId', nextDevId());
+    /* 计量类型按协议预填：DL/T 645 → 电表，其余 → 其它（Modbus 上既有电表也有水表，猜不得） */
+    setVal('#devMeter', defaultMeterType(protoCodeOf(proto)));
+    setVal('#devPt', '1');
+    setVal('#devCt', '1');
+    updateDevRatio();
+  }
+  showObjForm('dev');
+  setTimeout(() => $('#devName').focus(), 0);
+}
+function closeDevModal(){
+  devTargetCh = null; devEditId = null;
+  showPointView();
+}
+$('#devCancel').addEventListener('click', closeDevModal);
+
+$('#devSave').addEventListener('click', () => {
+  /* 打开设备弹窗意味着离开当前抽屉，草稿作废 */
+  pendingPoint = null;
+  const name = $('#devName').value.trim() || '新设备';
+  const addr = $('#devAddr').value.trim() || '1';
+  /* 设备 ID：留空自动编号；跨设备唯一，避免上报到平台时混号 */
+  const devCode = $('#devId').value.trim() || nextDevId();
+  const devErr = checkDevId(devCode, devEditId);
+  if(devErr){ $('#devId').classList.add('bad'); toast(devErr); return; }
+  $('#devId').classList.remove('bad');
+  /* 计量类型：非电表不乘变比，白名单外的值不入库（导入文件同理） */
+  const meterType = $('#devMeter').value;
+  if(METER_TYPES.indexOf(meterType) < 0){ toast('计量类型不在支持范围内'); return; }
+  /* 变比：> 0 的数字，留空按 1 处理（无互感器）；任何计量类型都可填并保存，是否参与换算由 meterType 决定 */
+  const ptVal = $('#devPt').value.trim() || '1';
+  const ctVal = $('#devCt').value.trim() || '1';
+  const isRatio = v => /^\d+(\.\d+)?$/.test(v) && Number(v) > 0;
+  if(!isRatio(ptVal) || !isRatio(ctVal)){ toast('PT / CT 变比必须是大于 0 的数字'); return; }
+  /* 地址必须是数字且在合法区间：串口从站 1~247，网络端口 1~65535 */
+  const isNetCh = devEditId
+    ? deviceMeta[devEditId]?.chMode === 'network'
+    : (channelConfigs[devTargetCh] || {}).mode === 'network';
+  const addrValue = Number(addr);
+  if(!/^\d+$/.test(addr)){ toast('地址必须是整数'); return; }
+  if(isNetCh ? !(addrValue >= 1 && addrValue <= 65535) : !(addrValue >= 1 && addrValue <= 247)){
+    toast(isNetCh ? '端口号必须在 1 ~ 65535 之间' : 'Modbus 从站地址必须在 1 ~ 247 之间');
+    return;
+  }
+  /* 同通道内地址唯一性校验：Modbus 从站地址重复会导致采集串台 */
+  const dupKey = devEditId ? devEditId : '__new__';
+  const dup = Object.entries(deviceMeta).find(([id, m]) =>
+    id !== dupKey && m.chId === (devEditId ? deviceMeta[devEditId].chId : devTargetCh)
+    && String(m.addr).trim() === addr);
+  if(dup){
+    const chLabel = channelConfigs[dup[1].chId]?.name || '该通道';
+    toast(`地址「${addr}」已被「${dup[1].name}」占用（通道 ${chLabel}），请换一个`);
+    return;
+  }
+  if(devEditId){
+    const m = deviceMeta[devEditId]; if(!m){ closeDevModal(); return; }
+    m.name = name; m.addr = addr; m.enabled = $('#devEnabled').value; m.devId = devCode;
+    m.meterType = meterType; m.pt = ptVal; m.ct = ctVal;
+    if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+    syncDevRow(devEditId);
+    updateCrumb();   /* 设备改名后，面包屑要跟着变 */
+    /* 变比变化会改变表格里的「有效倍率」列，正在看这台设备就立刻重绘 */
+    const shownRow = $('#pointRows tr[data-dev]');
+    if(shownRow && shownRow.dataset.dev === devEditId) renderPoints(devEditId);
+    closeDevModal();
+    toast(`设备「${name}」参数已保存`);
+    return;
+  }
+  if(!devTargetCh) return;
+  const chRow = $(`#tree .tree-row.ch[data-ch="${devTargetCh}"]`);
+  const c = channelConfigs[devTargetCh] || {};
+  const protoCode = protoCodeOf(c.proto);
+  const id = 'dev' + Date.now();
+  deviceMeta[id] = { devId: devCode, meterType, pt: ptVal, ct: ctVal, drv: c.drv || c.proto, protoName: c.proto, chId: devTargetCh, ch: c.label || c.name || '通道', chMode: c.mode, name, proto: protoCode, addr, enabled: $('#devEnabled').value };
+  devicePoints[id] = protoCode === 'modbus'
+    ? [P('读取测试','1','—','Boolean','1','r','新建设备默认点位',{addr:'0000H'})]
+    : [P('读取测试','1','—','Boolean','1','r','新建设备默认点位',{di:'00000001H'})];
+  const row = document.createElement('div');
+  row.className = 'tree-row dev';
+  row.dataset.dev = id;
+  syncDevRow(id, row);
+  const kids = subtreeUntil(chRow, '.tree-row.ch, .tree-row.drv').filter(x => x.classList.contains('dev'));
+  if(kids.length) kids[kids.length - 1].after(row); else chRow.after(row);
+  c.devices = (c.devices || 0) + 1;
+  if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+  closeDevModal();
+  $$('#tree .tree-row').forEach(x => x.classList.remove('sel'));
+  row.classList.add('sel');
+  renderPoints(id);
+  refreshTreeLines();
+  toast(`设备「${name}」已创建`);
+});
+
+/* 层级线收尾：每组最后一个可见子节点截短竖线，避免线拖到空白处 */
+function refreshTreeLines(){
+  const rows = $$('#tree .tree-row');
+  /* 树行可聚焦：只给当前选中（或首个可见）行留一个 Tab 站点，其余用 ↑ / ↓ 移动 */
+  roveTabIndex(rows, $('#tree .tree-row.sel'));
+  rows.forEach(r => r.classList.remove('last'));
+  rows.forEach((r, i) => {
+    if(r.style.display === 'none') return;
+    if(r.classList.contains('ch')){
+      let j = i + 1, last = null;
+      while(j < rows.length && !rows[j].classList.contains('ch') && !rows[j].classList.contains('drv')){
+        if(rows[j].classList.contains('dev') && rows[j].style.display !== 'none') last = rows[j];
+        j++;
+      }
+      if(last) last.classList.add('last');
+    }
+    if(r.classList.contains('drv')){
+      let j = i + 1, last = null;
+      while(j < rows.length && !rows[j].classList.contains('drv')){
+        if(rows[j].classList.contains('ch') && rows[j].style.display !== 'none') last = rows[j];
+        j++;
+      }
+      if(last) last.classList.add('last');
+    }
+  });
+}
+/* 收集某节点下方直到 stop 选择器为止的兄弟节点 */
+function subtreeUntil(row, stop){
+  const out = [];
+  let sib = row.nextElementSibling;
+  while(sib && !sib.matches(stop)){ out.push(sib); sib = sib.nextElementSibling; }
+  return out;
+}

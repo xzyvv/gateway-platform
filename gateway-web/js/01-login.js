@@ -1,0 +1,87 @@
+/* 登录层（仅 live 模式）：对接后端 POST /api/auth/login（裸 {token}）与 GET /api/auth/whoami。
+   mock 模式不显示、不发起任何网络请求；帮助「双击 workbench-ui.html」保持原样可用。 */
+(function(){
+  'use strict';
+  const mask = document.getElementById('loginMask');
+  const form = document.getElementById('loginForm');
+  const userEl = document.getElementById('loginUser');
+  const passEl = document.getElementById('loginPass');
+  const errEl = document.getElementById('loginErr');
+  const btn = document.getElementById('loginBtn');
+  const subEl = document.getElementById('loginSub');
+  const outBtn = document.getElementById('btnLogout');
+
+  if(!mask || !form) return;
+
+  function isLive(){ return typeof GwApi !== 'undefined' && GwApi.mode === 'live'; }
+  function setErr(msg){ if(!errEl) return; errEl.textContent = msg || ''; errEl.hidden = !msg; }
+
+  function show(reason){
+    if(!isLive()) return;
+    if(outBtn) outBtn.hidden = true;
+    if(subEl) subEl.textContent = reason || '请登录后操作网关';
+    mask.hidden = false;
+    mask.setAttribute('aria-hidden', 'false');
+    setErr('');
+    setTimeout(() => {
+      try{ if(userEl && !userEl.value) userEl.focus(); else if(passEl) passEl.focus(); }catch(e){}
+    }, 0);
+  }
+
+  function hide(){
+    mask.hidden = true;
+    mask.setAttribute('aria-hidden', 'true');
+    if(outBtn) outBtn.hidden = false;
+    if(passEl) passEl.value = '';
+    setErr('');
+  }
+
+  async function submit(e){
+    e.preventDefault();
+    const u = String(userEl && userEl.value || '').trim();
+    const p = String(passEl && passEl.value || '');
+    if(!u){ setErr('请输入用户名'); if(userEl) userEl.focus(); return; }
+    if(!p){ setErr('请输入密码'); if(passEl) passEl.focus(); return; }
+    btn.disabled = true;
+    btn.textContent = '登录中…';
+    setErr('');
+    try{
+      await GwApi.login(u, p);
+      hide();
+      // Step 3 的 live-bridge 监听该事件后拉取配置/状态；当前先广播，便于扩展与验收
+      window.dispatchEvent(new CustomEvent('gw:login', { detail:{ username: u } }));
+    }catch(err){
+      setErr((err && err.message) || '登录失败');
+      try{ if(passEl) passEl.focus(); }catch(e2){}
+    }finally{
+      btn.disabled = false;
+      btn.textContent = '登录';
+    }
+  }
+
+  async function logout(){
+    try{ await GwApi.logout(); }catch(e){}
+    show('已退出登录，请重新登录');
+  }
+
+  form.addEventListener('submit', submit);
+  if(outBtn) outBtn.addEventListener('click', logout);
+  window.addEventListener('gw:unauthorized', () => {
+    if(isLive() && mask.hidden) show('登录已过期或凭证无效，请重新登录');
+  });
+
+  async function boot(){
+    if(!isLive()) return;
+    if(!GwApi.token){ show('请登录后操作网关'); return; }
+    try{
+      await GwApi.whoami();
+      if(outBtn) outBtn.hidden = false;
+      window.dispatchEvent(new CustomEvent('gw:login', { detail:{ username:'' } }));
+    }catch(err){
+      show('登录已过期，请重新登录');
+    }
+  }
+
+  window.GwAuth = { show: show, hide: hide, logout: logout };
+  boot();
+})();

@@ -423,6 +423,9 @@ impl TemplateManager {
                 // ROI-06：模板展开不预设写入范围，由现场按需补充
                 write_min: None,
                 write_max: None,
+                // 模板展开点位默认启用；描述在 P1 接入模板点位 desc 后再填充
+                description: None,
+                enabled: true,
             };
             points.push(point);
         }

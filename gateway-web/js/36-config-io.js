@@ -1,0 +1,898 @@
+/* ===== 配置文件导入 / 导出：驱动 → 通道 → 设备 → 全部点位 =====
+   顶部工具栏的「导入 / 导出」此前是 data-toast 空壳（且被 need-dev 禁用，必须先选中设备），
+   而用户要的是**整份采集配置**：从驱动到通道到设备以及对应所有点位的配置信息。
+   因此：
+     导出 → 生成一份嵌套 JSON（驱动 → 通道 → 设备 → 点位）并下载；
+     导入 → 读取该 JSON，校验后写回 driverConfigs / channelConfigs / deviceMeta / devicePoints，
+             并用 renderTree() 从数据模型重建左侧拓扑树（树此前只有静态 HTML，无法反映导入结果）。 */
+const CFG_SCHEMA = 'gateway-config';
+const CFG_VERSION = 1;
+/* 文件名时间戳：网关配置_20261212-143022.json */
+function cfgStamp(){
+  const d = new Date(), p = n => String(n).padStart(2,'0');
+  return d.getFullYear() + p(d.getMonth()+1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+}
+/* 通道归属的驱动实例：优先 c.drv（驱动实例 id），否则按协议找第一个匹配的驱动 */
+function chOwnerId(cid){
+  const c = channelConfigs[cid]; if(!c) return '';
+  if(c.drv && driverConfigs[c.drv]) return c.drv;
+  const hit = Object.keys(driverConfigs).find(k => (driverConfigs[k].proto || k) === c.proto);
+  return hit || c.proto || '';
+}
+/* 协议名 → 测点表列结构 key；兼容旧配置里不带版本号的写法。
+   Modbus ASCII 与 RTU/TCP 共用寄存器测点结构，只有帧编码与校验不同。 */
+function protoCodeOf(proto){
+  const p = String(proto || '');
+  if(/^DL\/T\s*645/.test(p)) return 'dlt645';
+  if(/^CJ\/T\s*188/.test(p)) return 'cjt188';
+  return 'modbus';   /* Modbus RTU / Modbus ASCII / Modbus TCP */
+}
+/* 协议名归一化：旧配置里不带版本号的「DL/T 645」「CJ/T 188」自动补版本，保证历史配置可导入 */
+function canonProto(proto){
+  const p = String(proto || '').trim();
+  if(/^DL\/T\s*645(?!-)/.test(p)) return 'DL/T 645-2007';
+  if(/^CJ\/T\s*188(?!-)/.test(p)) return 'CJ/T 188-2018';
+  return p;
+}
+/* 导出：把整份采集配置组织成嵌套 JSON */
+function buildConfig(){
+  const drivers = Object.keys(driverConfigs).map(did=>{
+    const d = driverConfigs[did];
+    const chs = Object.keys(channelConfigs).filter(cid=>chOwnerId(cid) === did);
+    return {
+      id: did,
+      proto: d.proto || did,
+      name: d.name || did,
+      enabled: d.enabled || '启用',
+      /* 南向采集参数随驱动导出；老配置缺字段时补默认值 */
+      acq: drvAcq(d),
+      channels: chs.map(cid=>{
+        const c = channelConfigs[cid];
+        const devs = Object.keys(deviceMeta).filter(dvid=>deviceMeta[dvid].chId === cid);
+        return {
+          id: cid,
+          proto: c.proto,
+          mode: c.mode,
+          name: c.name || '',
+          label: c.label || c.name || '',
+          enabled: c.enabled || '启用',
+          serial: Object.assign({}, c.serial),
+          network: Object.assign({}, c.network),
+          devices: devs.map(dvid=>{
+            const m = deviceMeta[dvid];
+            return {
+              id: dvid,
+              devId: m.devId || '',
+              /* 计量类型：决定要不要乘 PT / CT，导出时必须带上，否则换机后热量表会被当成电表 */
+              meterType: meterTypeOf(dvid),
+              pt: m.pt || '1',
+              ct: m.ct || '1',
+              name: m.name,
+              addr: m.addr,
+              chMode: m.chMode,
+              proto: m.proto,
+              protoName: m.protoName || m.drv || '',
+              enabled: m.enabled || '启用',
+              offline: m.offline === true,
+              points: (devicePoints[dvid] || []).map(p=>({
+                pid:p.pid || '',
+                name:p.name, val:p.val, unit:p.unit, type:p.type, scale:p.scale, perm:p.perm,
+                desc:p.desc, cmd:p.cmd, addr:p.addr, byte:p.byte, word:p.word, di:p.di,
+                q:p.q, qr:p.qr || '', en:p.en !== false, reg:p.reg,
+                /* 虚拟点位：公式与源寄存器必须随配置一起导出，否则备份换机后只剩一个空壳点位 */
+                ...(p.virt ? {virt:true, expr:p.expr, srcs:(p.srcs || []).slice()} : {})
+              }))
+            };
+          })
+        };
+      })
+    };
+  });
+  return {
+    app: '工业通信网关 · 调试工作台',
+    schema: CFG_SCHEMA,
+    version: CFG_VERSION,
+    exportedAt: new Date().toISOString(),
+    drivers: drivers,
+    alarms: alarmRules.map(r => ({id:r.id, name:r.name, level:r.level, dev:r.dev, pt:r.pt, cond:r.cond, hi:r.hi, lo:r.lo, hold:r.hold, action:r.action, en:r.en})),
+    /* 转发目标与规则一并导出（含凭据）：否则备份换机后这部分配置无处恢复 */
+    forward: (typeof fwTargets !== 'undefined' ? fwTargets : []).map(t => ({
+      name: t.name, proto: t.proto, host: t.host, port: t.port, on: !!t.on,
+      opts: JSON.parse(JSON.stringify(t.opts || {})),
+      send: typeof normFwSend === 'function' ? normFwSend(t.send) : undefined,
+      /* 两类规则分开导出：报警事件只带级别过滤与恢复开关，不带测点 / 周期 / 死区 */
+      rules: (t.rules || []).map(r => {
+        const kind = typeof frKindOf === 'function' ? frKindOf(r) : (r.kind === 'alarm' ? 'alarm' : 'point');
+        if(kind === 'alarm'){
+          return {kind:'alarm',
+            levels: typeof frLevelsOf === 'function' ? frLevelsOf(r) : (r.levels || []),
+            clear: !!r.clear, on: !!r.on,
+            devSel: typeof frAlarmDevs === 'function' ? frAlarmDevs(r).slice() : (Array.isArray(r.devSel) ? r.devSel.slice() : []),
+            ptSel: typeof frAlarmPts === 'function' ? frAlarmPts(r).slice() : (Array.isArray(r.ptSel) ? r.ptSel.slice() : [])};
+        }
+        return {
+          kind: 'point',
+          devId: (typeof fwRuleDevId === 'function' ? fwRuleDevId(r) : (r.devId || '')) || '',
+          pt: r.pt, cycle: r.cycle, change: !!r.change, dead: r.dead, on: !!r.on,
+          trig: r.trig === '变化立即上报' ? '变化立即上报' : '周期聚合',
+          fallback: r.fallback || ''
+        };
+      })
+    })),
+    /* 场景预设只导出用户自定义的：内置预设随代码版本走，避免旧文件把内置项固化成过期快照 */
+    fwPresets: (typeof fwPresets !== 'undefined' ? fwPresets.filter(p => !p.builtin) : []).map(p => JSON.parse(JSON.stringify(p))),
+    /* 点位模板是工作台第三层之后的配置：随整份配置一起备份 / 迁移，包含内置模板与用户自定义模板 */
+    templates: typeof pointTemplates !== 'undefined' ? cfgClone(pointTemplates) : [],
+    tplSavedAt: typeof tplSavedAt !== 'undefined' && tplSavedAt ? tplSavedAt.getTime() : null
+  };
+}
+function cfgPointCount(cfg){
+  return cfg.drivers.reduce((n,d)=> n + d.channels.reduce((m,c)=> m + c.devices.reduce((k,v)=> k + v.points.length, 0), 0), 0);
+}
+/* 恢复 / 导入场景预设：内置预设永不重复；旧快照可能留下同名自定义预设或与内置冲突的 id，这里统一去重后再挂回 */
+function fwRestoreLoadedPresets(customs){
+  if(typeof fwPresets === 'undefined') return;
+  fwPresets.length = 0;
+  FW_PRESET_BUILTIN.forEach(p => fwPresets.push(normFwPreset(p)));
+  const used = new Set(fwPresets.map(p => p.id));
+  (customs || []).forEach(p => {
+    if(!p) return;
+    if(typeof fwPresetUniqueId === 'function') p.id = fwPresetUniqueId(p.id, used);
+    if(typeof fwPresetUniqueName === 'function') p.name = fwPresetUniqueName(p.name);
+    fwPresets.push(p);
+  });
+}
+function exportConfig(){
+  /* live 模式导出后端整份配置（脱敏占位，导入时后端还原凭据） */
+  if(typeof GwApi !== 'undefined' && GwApi.mode === 'live' && typeof GwLiveBridge !== 'undefined' && GwLiveBridge.exportConfig){
+    GwLiveBridge.exportConfig();
+    return;
+  }
+  const cfg = buildConfig();
+  const blob = new Blob([JSON.stringify(cfg, null, 2)], {type:'application/json'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = '网关配置_' + cfgStamp() + '.json';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url), 1000);
+  const fwCount = (typeof fwTargets !== 'undefined') ? fwTargets.length : 0;
+  toast(`已导出配置：${cfg.drivers.length} 个驱动 · ${cfgPointCount(cfg)} 个测点 · ${fwCount} 个上送目标（含转发凭据，请妥善保管）`);
+}
+/* 导入：把 JSON 里的点位还原成完整点位对象（补齐派生字段 wr / reg，缺失字段取默认值） */
+function normPoint(p){
+  const perm = p.perm || 'r';
+  const type = p.type || 'Word';
+  /* 地址按「恒存 4 位十六进制」的模型约定归一化；无法解析的值回落 '—'，
+     避免手改过的配置文件把脏地址直接带进点表（查重与显示都会被绕过）。 */
+  const addrN = addrNum(p.addr);
+  const base = {
+    pid: String(p.pid ?? ''),
+    name: String(p.name ?? ''),
+    val: p.val ?? '—',
+    unit: p.unit ?? '—',
+    type: type,
+    scale: p.scale ?? '1',
+    perm: perm,
+    desc: p.desc ?? '',
+    cmd: p.cmd ?? '—',
+    wr: perm === 'r' ? 'r' : 'w',
+    addr: addrN === null ? '—' : hex4(addrN),
+    byte: p.byte ?? '大端',
+    word: p.word ?? '高字在前',
+    di: p.di ?? '—',
+    q: (p.q === 'UNCERTAIN' || p.q === 'BAD') ? p.q : 'GOOD',
+    qr: String(p.qr ?? ''),
+    en: p.en !== false,
+    /* 寄存器类型：文件里带且是已知值就保留（旧英文格式会被白名单挡掉并回落到推导值） */
+    reg: REG_TYPES.indexOf(p.reg) >= 0 ? p.reg : regTypeOf(type, perm)
+  };
+  /* 虚拟点位：必须有公式才认，源寄存器只保留合法绝对地址；地址/字节序等不适用字段统一置 — */
+  if(p.virt === true && typeof p.expr === 'string' && p.expr.trim()){
+    const srcs = (Array.isArray(p.srcs) ? p.srcs : [])
+      .map(s => String(s).trim())
+      .filter(s => /^[0134]\d{4}$/.test(s));
+    return Object.assign(base, {
+      virt: true, expr: p.expr.trim(), srcs: srcs,
+      reg: '虚拟（公式）', addr: '—', type: 'Float', perm: 'r', wr: 'r',
+      byte: '—', word: '—', di: '—'
+    });
+  }
+  return base;
+}
+/* 导入：校验后写回四个数据模型，并重建拓扑树 */
+/* 变比值是否合法（> 0 的数字），导入时用于回落 */
+const isRatioVal = v => /^\d+(\.\d+)?$/.test(String(v ?? '')) && Number(v) > 0;
+/* 南向采集参数导入归一化：周期 / 超时 / 帧间隔必须正整数毫秒，重试次数允许 0；
+   非法或缺失字段逐个回落默认值，不让脏配置进模型。 */
+function normDrvAcq(v){
+  const d = drvAcq(null);
+  if(!v || typeof v !== 'object') return d;
+  const ok = (key, allowZero) => {
+    const s = String(v[key] ?? '').trim();
+    return /^\d+$/.test(s) && (allowZero || Number(s) > 0) ? s : d[key];
+  };
+  return {cycle:ok('cycle',false), timeout:ok('timeout',false), retry:ok('retry',true), gap:ok('gap',false)};
+}
+function applyConfig(cfg){
+  if(!cfg || cfg.schema !== CFG_SCHEMA || !Array.isArray(cfg.drivers))
+    return {ok:false, msg:'文件不是本网关的配置文件'};
+  const nDrivers = {}, nChs = {}, nDevs = {}, nPts = {};
+  let nP = 0;
+  for(const d of cfg.drivers){
+    if(!d || !d.id) return {ok:false, msg:'配置里有驱动缺少 id，无法导入'};
+    const dp = canonProto(d.proto);
+    if(!PROTO_ADAPTER[dp]) return {ok:false, msg:'未知协议「' + (d.proto || '') + '」，无法导入'};
+    nDrivers[d.id] = {name: d.name || d.id, enabled: d.enabled || '启用', proto: dp, acq: normDrvAcq(d.acq)};
+    for(const c of (d.channels || [])){
+      if(!c || !c.id) return {ok:false, msg:'配置里有通道缺少 id，无法导入'};
+      const cp = canonProto(c.proto || dp);
+      nChs[c.id] = {
+        proto: cp, drv: d.id, mode: c.mode === 'network' ? 'network' : 'serial',
+        name: c.name || c.id, label: c.label || c.name || c.id, enabled: c.enabled || '启用', devices: 0,
+        serial: Object.assign({port:'COM1', baud:'9600', data:'8', parity:'无(None)', stop:'1', flow:'无'}, c.serial || {}),
+        network: Object.assign({ip:'127.0.0.1', port:'502', timeout:'1000', redIp:'127.0.0.1', redPort:'502'}, c.network || {})
+      };
+      for(const v of (c.devices || [])){
+        if(!v || !v.id) return {ok:false, msg:'配置里有设备缺少 id，无法导入'};
+        if(!v.name || !String(v.name).trim()) return {ok:false, msg:'配置里有设备缺少名称，无法导入'};
+        /* 测点表列结构必须是三个已知 code 之一；文件里写了未知值就回落到按通道协议推导 */
+        const devProto = v.proto || protoCodeOf(cp);
+        nDevs[v.id] = {
+          devId: String(v.devId || ''),
+          /* 计量类型：白名单外回落按协议预填（旧配置文件没有这个字段） */
+          meterType: METER_TYPES.indexOf(String(v.meterType || '')) >= 0
+            ? String(v.meterType) : defaultMeterType(PROTO_COLS[devProto] ? devProto : protoCodeOf(cp)),
+          /* 变比：非法或缺失统一回落 1（旧配置文件没有这两个字段） */
+          pt: isRatioVal(v.pt) ? String(v.pt) : '1',
+          ct: isRatioVal(v.ct) ? String(v.ct) : '1',
+          drv: d.id, protoName: cp, chId: c.id, ch: c.label || c.name || c.id,
+          chMode: c.mode === 'network' ? 'network' : 'serial',
+          name: v.name || v.id, proto: PROTO_COLS[devProto] ? devProto : protoCodeOf(cp),
+          addr: v.addr || '1', enabled: v.enabled || '启用', offline: v.offline === true
+        };
+        nPts[v.id] = (v.points || []).map(normPoint);
+        /* 查重：同一设备的同寄存器类型地址不能重复（导入即整体替换，不与导入前的数据比较） */
+        const dup = findDupInList(nPts[v.id], protoCodeOf(cp) === 'modbus');
+        if(dup) return {ok:false, msg:'设备「' + (v.name || v.id) + '」' + dup};
+        nP += nPts[v.id].length;
+        nChs[c.id].devices++;
+      }
+    }
+  }
+  /* 全部校验通过再写模型，避免半路失败留下脏数据 */
+  Object.keys(driverConfigs).forEach(k=>delete driverConfigs[k]);
+  Object.assign(driverConfigs, nDrivers);
+  Object.keys(channelConfigs).forEach(k=>delete channelConfigs[k]);
+  Object.assign(channelConfigs, nChs);
+  Object.keys(deviceMeta).forEach(k=>delete deviceMeta[k]);
+  Object.assign(deviceMeta, nDevs);
+  Object.keys(devicePoints).forEach(k=>delete devicePoints[k]);
+  Object.assign(devicePoints, nPts);
+  /* 测点 ID：旧配置没有 pid、手改过的配置可能有重复，统一补齐去重 */
+  Object.keys(devicePoints).forEach(devId => ensurePids(devId));
+  /* 设备 ID：同样补齐去重（跨设备唯一，空值按 D001、D002… 编） */
+  const usedDevIds = new Set();
+  Object.keys(deviceMeta).forEach(k => {
+    const m = deviceMeta[k];
+    const devId = String(m.devId || '');
+    if(devId && !usedDevIds.has(devId)){ usedDevIds.add(devId); return; }
+    let n = 1, cand;
+    do { cand = 'D' + String(n).padStart(3, '0'); n++; } while(usedDevIds.has(cand));
+    m.devId = cand;
+    usedDevIds.add(cand);
+  });
+  /* 报警规则：随配置一起替换。只保留白名单合法、且设备/测点仍存在的规则；
+     设备被删除后其规则自动失效（白名单外的枚举视为不导入） */
+  let alarmMode = 'imported';       /* imported：按文件替换；kept：配置无 alarms 段，保留当前规则 */
+  let alarmDropped = 0;             /* 因目标失效被剔除的规则数 */
+  if(Array.isArray(cfg.alarms)){
+    const keep = [];
+    cfg.alarms.forEach(a => {
+      if(!a || !a.id || !a.name) return;
+      if(!ALARM_LEVELS[a.level] || !ALARM_CONDS[a.cond]) return;
+      /* 动作先归一：旧的 log+forward / all 映射成不含上送的等价动作（上送由北向报警事件规则决定） */
+      const action = typeof normAlarmAction === 'function' ? normAlarmAction(a.action) : a.action;
+      if(!ALARM_ACTIONS[action]) return;
+      const isOffline = a.cond === 'offline';
+      if(!nDevs[a.dev]) return;
+      /* 设备离线是设备级规则：只要求设备存在，不要求测点 */
+      if(!isOffline && !(nPts[a.dev] || []).some(p => p.name === a.pt)) return;
+      const hold = String(a.hold ?? '3');
+      if(!/^\d+$/.test(hold)) return;
+      const hi = String(a.hi ?? ''), lo = String(a.lo ?? '');
+      if(a.cond === 'gt' || a.cond === 'out' || a.cond === 'change'){ if(!/^-?\d+(\.\d+)?$/.test(hi)) return; }
+      if(a.cond === 'lt' || a.cond === 'out'){ if(!/^-?\d+(\.\d+)?$/.test(lo)) return; }
+      keep.push({id:String(a.id), name:String(a.name), level:a.level, dev:a.dev, pt:isOffline ? '' : a.pt, cond:a.cond, hi:hi, lo:lo, hold:hold, action:action, en:a.en === '0' ? '0' : '1'});
+    });
+    alarmRules = keep;
+  }
+  /* 配置里没有 alarms 段（老文件 / 外部文件）时：保留当前规则，不凭空生成也不清空。
+     原因：预置规则 ALARM_PRESET 写死了 sim / meter 设备 key，导入其它配置时一条都匹配不上，
+     「回落预置」实际等于「静默清空用户规则」；而配置文件里没有规则信息，也不该替用户做决定。
+     这里只剔除导入后已不存在目标（设备 / 测点被替换掉）的孤儿规则。 */
+  else{
+    alarmMode = 'kept';
+  }
+  /* 统一剔除孤儿规则：无论规则来自文件还是保留自当前，都不能指向已不存在的设备 / 测点 */
+  {
+    const before = alarmRules.length;
+    alarmRules = alarmRules.filter(r => deviceMeta[r.dev] && (r.cond === 'offline'
+      || (devicePoints[r.dev] || []).some(p => p.name === r.pt)));
+    alarmDropped = before - alarmRules.length;
+  }
+  /* 整份导入后转发配置：文件带 forward 段就整体替换（与报警规则同一语义），
+     规则只保留设备 / 测点仍存在的条目；老文件没有该段时保留现有目标，仅剔除失效引用 */
+  let fwMode = 'kept', fwDropped = 0;
+  if(typeof fwTargets !== 'undefined' && Array.isArray(cfg.forward)){
+    const next = [];
+    cfg.forward.forEach((t, ti) => {
+      if(!t || typeof t !== 'object') return;
+      const proto = ['MQTT', 'Webhook'].indexOf(t.proto) >= 0 ? t.proto : 'MQTT';
+      const host = String(t.host || '').trim();
+      const port = String(t.port || '').trim();
+      if(!host || !/^\d{1,5}$/.test(port) || Number(port) < 1 || Number(port) > 65535) return;
+      const opts = (t.opts && typeof t.opts === 'object') ? JSON.parse(JSON.stringify(t.opts)) : {};
+      const rules = [];
+      (Array.isArray(t.rules) ? t.rules : []).forEach(r => {
+        if(!r) return;
+        /* 报警事件规则不引用测点：只校验级别是否合法，不参与设备 / 测点剔除 */
+        if(r.kind === 'alarm'){
+          const levels = (Array.isArray(r.levels) ? r.levels : []).filter(k => ['error', 'warn', 'info'].indexOf(k) >= 0);
+          if(!levels.length){ fwDropped++; return; }
+          const devSel = Array.isArray(r.devSel)
+            ? r.devSel.filter(id => typeof id === 'string' && !!nDevs[id]) : [];
+          const ptSel = Array.isArray(r.ptSel)
+            ? r.ptSel.filter(name => typeof name === 'string') : [];
+          rules.push({kind:'alarm', levels:levels, clear:!!r.clear, on:!!r.on,
+            devSel:devSel, ptSel:ptSel});
+          return;
+        }
+        if(!r.pt) return;
+        const key = String(r.devId || '');
+        const id = nDevs[key] ? key : Object.keys(nDevs).find(k => nDevs[k].name === key);
+        const pt = (nPts[id] || []).find(p => p.name === r.pt);
+        /* 只写测点采集不到值，引用它的规则一并剔除（与工作台里的规则校验同一口径） */
+        if(!pt || pt.perm === 'w'){ fwDropped++; return; }
+        const trig = r.trig === '变化立即上报' ? '变化立即上报' : '周期聚合';
+        const fallback = /^\d+$/.test(String(r.fallback || '')) && Number(r.fallback) >= 1 && Number(r.fallback) <= 86400
+          ? String(r.fallback) : '';
+        rules.push({kind:'point', devId:id, pt:r.pt, cycle:r.cycle || '10 s', change:!!r.change, dead:r.dead || '—', on:!!r.on,
+          trig:trig, fallback:fallback});
+      });
+      next.push({name:String(t.name || ('导入目标 ' + (ti + 1))), proto:proto, host:host, port:port,
+        on:!!t.on, state:'待连接', opts:opts,
+        send: typeof normFwSend === 'function' ? normFwSend(t.send) : undefined,
+        rules:rules});
+    });
+    /* 全部条目都非法时保守保留现有目标，避免一份坏文件把转发配置清空 */
+    if(cfg.forward.length && !next.length){
+      fwMode = 'kept';
+    }else{
+      fwTargets.length = 0;
+      next.forEach(t => fwTargets.push(t));
+      fwMode = 'imported';
+    }
+  }
+  /* 场景预设：整份导入时若带 fwPresets 段，用自定义预设替换现有自定义预设（内置预设保留代码版本） */
+  if(typeof fwPresets !== 'undefined' && Array.isArray(cfg.fwPresets)){
+    const customs = cfg.fwPresets.filter(p => p && typeof p === 'object' && !p.builtin)
+      .map(p => typeof normFwPreset === 'function' ? normFwPreset(Object.assign({}, p, {builtin:false})) : p)
+      .filter(Boolean);
+    fwRestoreLoadedPresets(customs);
+  }
+  /* 点位模板：随整份配置替换；文件缺该段或整段无效时保留当前模板 */
+  let tplMode = 'kept';
+  if(Array.isArray(cfg.templates) && typeof tplRestoreFromConfig === 'function'){
+    const n = tplRestoreFromConfig(cfg.templates, cfg.tplSavedAt);
+    if(n !== null) tplMode = 'imported';
+  }
+  if(fwMode === 'kept' && typeof fwTargets !== 'undefined' && typeof fwRuleDevId === 'function'){
+    fwTargets.forEach(t => {
+      const before = (t.rules || []).length;
+      t.rules = (t.rules || []).filter(r => {
+        /* 报警事件规则按设备 / 测点范围引用：设备或测点被删时收窄范围，而不是整条丢弃 */
+        if(typeof frKindOf === 'function' && frKindOf(r) === 'alarm'){
+          if(typeof frAlarmDevs === 'function'){
+            const devs = frAlarmDevs(r).filter(id => !!deviceMeta[id]);
+            r.devSel = devs;
+            if(!devs.length){
+              /* 原范围里的设备全没了：规则失去意义，一并移除 */
+              if(typeof frAlarmPts === 'function' && frAlarmPts(r).length) return false;
+            }else if(typeof frAlarmPts === 'function' && frAlarmPts(r).length){
+              const names = (devicePoints[devs[0]] || []).map(p => p.name);
+              r.ptSel = frAlarmPts(r).filter(n => names.indexOf(n) >= 0);
+            }
+          }
+          return true;
+        }
+        const id = fwRuleDevId(r);
+        const pt = deviceMeta[id] ? (devicePoints[id] || []).find(p => p.name === r.pt) : null;
+        return !!pt && pt.perm !== 'w';
+      });
+      fwDropped += before - t.rules.length;
+    });
+  }
+  /* 转发页是按数据模型渲染的，导入后必须重建，否则仍显示旧目标 */
+  if(typeof refreshForwardAfterImport === 'function') refreshForwardAfterImport();
+  /* 树从数据模型重建，随后刷新所有依赖视图 */
+  renderTree();
+  clearPoints();
+  syncStatus();
+  applyRuntimeState();
+  if(curPage === 'overview') renderOverview();
+  if(curPage === 'alarm') renderAlarm();
+  if(curPage === 'template') renderTemplates();
+  /* 导入后自动落到树里第一台设备，直接看到测点表而不是空态 */
+  if(typeof initPointHome === 'function') initPointHome();
+  if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+  return {ok:true, counts:{drivers:Object.keys(nDrivers).length, channels:Object.keys(nChs).length,
+    devices:Object.keys(nDevs).length, points:nP},
+    alarms:{mode:alarmMode, total:alarmRules.length, dropped:alarmDropped},
+    forward:{mode:fwMode, total:(typeof fwTargets !== 'undefined' ? fwTargets.length : 0), dropped:fwDropped},
+    templates:{mode:tplMode, total:(typeof pointTemplates !== 'undefined' ? pointTemplates.length : 0)}};
+}
+/* 左侧拓扑树：完全由数据模型渲染（导入配置后树才能反映新的驱动 / 通道 / 设备） */
+function renderTree(){
+  const tree = $('#tree');
+  let html = '';
+  Object.keys(driverConfigs).forEach(did=>{
+    const d = driverConfigs[did];
+    const proto = d.proto || did;
+    const label = d.name || proto;
+    const dOff = d.enabled === '停用';
+    html += `<div class="tree-row drv" data-drv="${escHtml(did)}" data-name="驱动 ${escHtml(label)}"><svg class="icon caret"><use href="#i-chev"/></svg><svg class="icon node-ico"><use href="#i-driver"/></svg><span class="drv-label">${escHtml(label)}</span><span class="tail"><span class="dot ${dOff ? '' : 'ok'}"></span><span class="drv-tag">驱动</span></span><button class="tree-more" type="button" title="更多操作" aria-label="更多操作">…</button></div>`;
+    Object.keys(channelConfigs).forEach(cid=>{
+      if(chOwnerId(cid) !== did) return;
+      const c = channelConfigs[cid];
+      const net = c.mode === 'network';
+      const cOff = c.enabled === '停用';
+      const phys = net ? `${c.network.ip}:${c.network.port}` : `${c.serial.port} · ${c.serial.baud}`;
+      html += `<div class="tree-row ch${cOff ? ' disabled' : ''}" data-ch="${escHtml(cid)}" data-name="通道 ${escHtml(cid)} ${escHtml(c.name || '')} ${escHtml(net ? c.network.ip : c.serial.port)}"><svg class="icon caret"><use href="#i-chev"/></svg><svg class="icon node-ico"><use href="#i-channel"/></svg><span class="ch-label">${escHtml(c.name || cid)}</span><span class="tail"><span class="dot ${cOff ? '' : 'ok'}"></span><span class="t-text">${escHtml(phys)}</span></span><button class="tree-more" type="button" title="更多操作" aria-label="更多操作">…</button></div>`;
+      Object.keys(deviceMeta).forEach(dvid=>{
+        const m = deviceMeta[dvid];
+        if(m.chId !== cid) return;
+        const off = m.offline === true;
+        const tail = off ? '离线' : (m.chMode === 'network' ? `端口 ${m.addr}` : `从站 ${m.addr}`);
+        html += `<div class="tree-row dev${m.enabled === '停用' ? ' disabled' : ''}" data-dev="${escHtml(dvid)}" data-name="${escHtml(m.name)}"><svg class="icon node-ico"><use href="#i-device"/></svg><span class="dev-name">${escHtml(m.name)}</span><span class="tail"><span class="dot ${off ? '' : 'ok'}"></span><span class="t-text">${escHtml(tail)}</span></span><button class="tree-more" type="button" title="更多操作" aria-label="更多操作">…</button></div>`;
+      });
+    });
+  });
+  tree.innerHTML = html;
+  refreshTreeLines();
+  if(typeof syncTreeCnt === 'function') syncTreeCnt();
+  if(typeof syncDevEmptyAction === 'function') syncDevEmptyAction();
+}
+/* 初始渲染：拓扑树由数据模型生成 */
+renderTree();
+
+/* ===== 本地快照：刷新后配置不丢 =====
+   原型没有后端，配置（驱动 / 通道 / 设备 / 测点 / 报警规则 / 转发目标）原本只存在内存里，
+   刷新就回到演示数据 —— 在南向配置里新建的测点会「凭空消失」。
+   这里把这几块模型序列化进 localStorage：改动后 800ms 内自动落盘，离开页面再兜一次，
+   启动时由 99-boot.js 调 cfgLoad() 恢复。运行态（连接状态、日志）不持久化。 */
+const CFG_KEY = 'gwcfg.v1';
+const cfgClone = o => JSON.parse(JSON.stringify(o));
+function cfgSnapshot(){
+  return {
+    v: 1,
+    drivers: cfgClone(driverConfigs),
+    channels: cfgClone(channelConfigs),
+    devices: cfgClone(deviceMeta),
+    points: cfgClone(devicePoints),
+    alarms: cfgClone(alarmRules || []),
+    fwTargets: typeof fwTargets !== 'undefined' ? cfgClone(fwTargets) : [],
+    /* 系统配置也是配置：不存的话「保存配置」后刷新一样回到默认值 */
+    sys: typeof sysState !== 'undefined' ? cfgClone(sysState) : null,
+    sysSavedAt: typeof sysSavedAt !== 'undefined' && sysSavedAt ? sysSavedAt.getTime() : null,
+    /* 点位模板同样是用户配置：新建 / 从设备存 / 导入文件的模板刷新后不能凭空消失 */
+    templates: typeof pointTemplates !== 'undefined' ? cfgClone(pointTemplates) : [],
+    tplSavedAt: typeof tplSavedAt !== 'undefined' && tplSavedAt ? tplSavedAt.getTime() : null,
+    /* 北向场景预设：用户「存为预设」的自定义预设刷新后不丢；内置预设随代码版本走，不写进快照 */
+    fwPresets: typeof fwPresets !== 'undefined'
+      ? fwPresets.filter(p => !p.builtin).map(p => cfgClone(p)) : []
+  };
+}
+/* 自动保存改为「模型写入时标记 dirty」：只在真正改配置后防抖落盘，
+   不再每 800ms 全量遍历测点 / 模板拼签名。写盘调度放到浏览器空闲时段，避免卡交互。 */
+let cfgDirty = false;
+let cfgSaveTimer = 0;
+let cfgIdleHandle = 0;
+function cfgMarkDirty(){
+  if(cfgOff) return;
+  cfgDirty = true;
+  if(typeof window.invalidatePointValidation === 'function') window.invalidatePointValidation();
+  if(typeof window.invalidatePointIndex === 'function') window.invalidatePointIndex();
+  if(typeof window.invalidateFwAlarmRoute === 'function') window.invalidateFwAlarmRoute();
+  if(typeof window.invalidateHistoryCaches === 'function') window.invalidateHistoryCaches();
+  if(typeof window.invalidateAlarmTrigCache === 'function') window.invalidateAlarmTrigCache();
+  /* live 模式：模型改动直接交给 live-bridge 防抖推送到后端，不再等 requestIdleCallback 调度本地快照 */
+  if(typeof GwApi !== 'undefined' && GwApi.mode === 'live'){
+    if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.schedulePush) GwLiveBridge.schedulePush();
+    return;
+  }
+  if(cfgSaveTimer) clearTimeout(cfgSaveTimer);
+  cfgSaveTimer = setTimeout(() => {
+    cfgSaveTimer = 0;
+    if(!cfgDirty) return;
+    if(typeof requestIdleCallback === 'function'){
+      if(cfgIdleHandle) cancelIdleCallback(cfgIdleHandle);
+      cfgIdleHandle = requestIdleCallback(() => { cfgIdleHandle = 0; cfgSave(); }, {timeout: 600});
+    }else{
+      cfgSave();
+    }
+  }, 300);
+}
+/* 重置流程里要禁止再写盘：清掉快照后 location.replace 会触发 beforeunload，
+   不加这个开关的话刚清掉的快照会被立刻写回去 */
+let cfgOff = false;
+function cfgSave(force){
+  if(cfgOff) return;
+  /* live 模式配置真源在 Rust 后端，不写本地快照；模型改动走 live-bridge 的整包保存（4a） */
+  if(typeof GwApi !== 'undefined' && GwApi.mode === 'live'){
+    /* force=true 来自 beforeunload / 页面隐藏：来不及等异步保存，不触发推送 */
+    if(!force && typeof GwLiveBridge !== 'undefined' && GwLiveBridge.schedulePush) GwLiveBridge.schedulePush();
+    return;
+  }
+  if(!cfgDirty && !force) return;
+  if(cfgSaveTimer){ clearTimeout(cfgSaveTimer); cfgSaveTimer = 0; }
+  if(cfgIdleHandle){ cancelIdleCallback(cfgIdleHandle); cfgIdleHandle = 0; }
+  try{
+    const s = JSON.stringify(cfgSnapshot());
+    localStorage.setItem(CFG_KEY, s);
+    cfgDirty = false;
+  }catch(e){ /* 隐私模式 / 配额满：静默降级为「不持久化」，不影响使用 */ }
+}
+function cfgClear(){
+  cfgOff = true;
+  cfgDirty = false;
+  if(cfgSaveTimer){ clearTimeout(cfgSaveTimer); cfgSaveTimer = 0; }
+  if(cfgIdleHandle){ cancelIdleCallback(cfgIdleHandle); cfgIdleHandle = 0; }
+  try{ localStorage.removeItem(CFG_KEY); }catch(e){}
+}
+/* 恢复：整体替换模型（就地赋值，保持各模块持有的对象引用不变） */
+function cfgLoad(){
+  /* live 模式不以浏览器快照作为业务配置真源，由 live-bridge 从后端拉取 */
+  if(typeof GwApi !== 'undefined' && GwApi.mode === 'live') return false;
+  let raw = null;
+  try{ raw = localStorage.getItem(CFG_KEY); }catch(e){ return false; }
+  if(!raw) return false;
+  let o = null;
+  try{ o = JSON.parse(raw); }catch(e){ return false; }
+  if(!o || o.v !== 1 || !o.points || !o.devices) return false;
+  const swap = (target, src) => {
+    if(!src || typeof src !== 'object') return;
+    Object.keys(target).forEach(k => delete target[k]);
+    Object.assign(target, src);
+  };
+  swap(driverConfigs, o.drivers);
+  swap(channelConfigs, o.channels);
+  swap(deviceMeta, o.devices);
+  swap(devicePoints, o.points);
+  if(Array.isArray(o.alarms)){
+    /* 快照里可能是旧版本的动作枚举，恢复时统一归一，避免下拉框对不上值 */
+    alarmRules = o.alarms.map(r => Object.assign({}, r, {
+      action: typeof normAlarmAction === 'function' ? normAlarmAction(r.action) : r.action
+    }));
+  }
+  /* 系统配置：恢复已保存值，未保存的草稿一律丢弃（快照里只有「已保存」的配置） */
+  if(o.sys && typeof sysState !== 'undefined'){
+    swap(sysState, o.sys);
+    sysDraft = null;
+    sysSavedAt = o.sysSavedAt ? new Date(o.sysSavedAt) : null;
+    /* 日志级别是日志面板的显示下限：恢复后立刻按新级别重排 */
+    if(typeof applySysEffects === 'function') applySysEffects();
+  }
+  /* fwTargets 是 const 数组，只能就地替换内容，不能整体重新赋值 */
+  if(typeof fwTargets !== 'undefined' && Array.isArray(o.fwTargets)){
+    fwTargets.length = 0;
+    o.fwTargets.forEach(t => fwTargets.push(t));
+  }
+  /* 点位模板：就地替换，保持页面模块头顶层变量指向同一数组 */
+  if(typeof pointTemplates !== 'undefined' && Array.isArray(o.templates)){
+    pointTemplates.length = 0;
+    o.templates.forEach(t => pointTemplates.push(t));
+    if(o.tplSavedAt) tplSavedAt = new Date(o.tplSavedAt);
+  }
+  /* 场景预设：内置预设保留代码里的版本，快照里的自定义预设归一化后追加，避免带入过期字段 */
+  if(typeof fwPresets !== 'undefined'){
+    const customs = Array.isArray(o.fwPresets) ? o.fwPresets.map(p =>
+      typeof normFwPreset === 'function' ? normFwPreset(Object.assign({}, p, {builtin:false})) : p) : [];
+    fwRestoreLoadedPresets(customs);
+  }
+  return true;
+}
+/* 恢复完成后重建界面：拓扑树 + 工作台点位 + 当前功能页 */
+function cfgReRender(){
+  if(typeof renderTree === 'function') renderTree();
+  /* 自动回到上次 / 第一台设备：initPointHome 内部会完成树行选中与测点表渲染 */
+  if(typeof initPointHome === 'function') initPointHome();
+  else if(typeof renderPoints === 'function'){
+    const dev = Object.keys(deviceMeta)[0];
+    if(dev) renderPoints(dev);
+  }
+  if(typeof syncRuntimeStatus === 'function') syncRuntimeStatus();
+  if(typeof switchPage === 'function' && typeof curPage !== 'undefined') switchPage(curPage || 'workbench');
+}
+window.addEventListener('beforeunload', () => cfgSave(true));
+document.addEventListener('visibilitychange', () => { if(document.hidden) cfgSave(true); });
+
+$('#btnCfgExport').addEventListener('click', exportConfig);
+$('#btnCfgImport').addEventListener('click', ()=>{ $('#cfgFileInput').click(); });
+$('#cfgFileInput').addEventListener('change', e=>{
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';   /* 允许连续导入同一个文件 */
+  if(!f) return;
+  /* 导入会整体重建树与点位表，先确认抽屉里的未保存编辑，避免静默丢弃 */
+  if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('导入配置')) return;
+  const fr = new FileReader();
+  fr.onload = ()=>{ importConfigText(fr.result); };
+  fr.onerror = ()=>{ toast('读取配置文件失败'); };
+  fr.readAsText(f);
+});
+/* 导入配置的文本入口：解析 → 确认 → 写回模型（文件读取与配置应用分离，便于测试与复用） */
+function importConfigText(text){
+  /* live 模式走后端校验 + 整包替换，导入后重新拉取模型 */
+  if(typeof GwApi !== 'undefined' && GwApi.mode === 'live' && typeof GwLiveBridge !== 'undefined' && GwLiveBridge.importConfigText){
+    return GwLiveBridge.importConfigText(text);
+  }
+  let cfg = null;
+  try{ cfg = JSON.parse(text); }
+  catch(err){ toast('配置文件不是合法的 JSON，无法导入'); return {ok:false}; }
+  /* 确认文案必须如实说明报警规则会怎样处理 —— 规则也在导入范围内，
+     只字不提会让用户以为规则不受影响（导入确认只写了驱动 / 通道 / 设备 / 点位） */
+  const hasAlarms = Array.isArray(cfg.alarms);
+  const alarmTip = hasAlarms
+    ? '当前报警规则将被文件中的规则替换'
+    : '该配置不含报警规则，将保留当前规则（仅剔除目标已失效的规则）';
+  const hasFw = Array.isArray(cfg.forward);
+  const fwTip = hasFw
+    ? '当前转发目标与规则将被文件中的配置替换'
+    : '该配置不含北向配置，将保留现有上送目标';
+  const hasTpl = Array.isArray(cfg.templates);
+  const tplTip = hasTpl
+    ? '当前点位模板将被文件中的模板替换'
+    : '该配置不含点位模板，将保留当前模板';
+  if(!confirm('导入将覆盖当前的驱动 / 通道 / 设备 / 点位配置，' + alarmTip + '，' + fwTip + '，' + tplTip + '，确定继续？')){
+    toast('已取消导入'); return {ok:false, msg:'已取消'};
+  }
+  const r = applyConfig(cfg);
+  if(!r.ok){ toast(r.msg); return r; }
+  const c = r.counts;
+  const al = r.alarms || {mode:'imported', total:alarmRules.length, dropped:0};
+  const alTxt = al.mode === 'kept'
+    ? '保留 ' + al.total + ' 条报警规则'
+    : '导入 ' + al.total + ' 条报警规则';
+  const dropTxt = al.dropped > 0 ? ('（剔除 ' + al.dropped + ' 条目标已失效的规则）') : '';
+  const fw = r.forward || {mode:'kept', total:0, dropped:0};
+  const fwTxt = fw.mode === 'imported' ? ('导入 ' + fw.total + ' 个上送目标') : ('保留 ' + fw.total + ' 个上送目标');
+  const fwDropTxt = fw.dropped > 0 ? ('（剔除 ' + fw.dropped + ' 条失效上送规则）') : '';
+  const tpl = r.templates || {mode:'kept', total:0};
+  const tplTxt = tpl.mode === 'imported' ? ('导入 ' + tpl.total + ' 个点位模板') : ('保留 ' + tpl.total + ' 个点位模板');
+  toast('已导入配置：' + c.drivers + ' 个驱动 · ' + c.channels + ' 个通道 · ' + c.devices + ' 个设备 · ' + c.points + ' 个测点 · ' + alTxt + dropTxt + ' · ' + fwTxt + fwDropTxt + ' · ' + tplTxt + '；点位地址按十六进制解析');
+  return r;
+}
+/* ===== 点表批量导入（CSV → 当前设备的测点表）=====
+   与「批量导出」成对：导出的 CSV 表头即 PROTO_COLS 的列定义，导入时按表头反查字段。
+   导入是整体替换当前设备的测点表，属破坏性操作，先确认再落库。 */
+function parseCsv(text){
+  const rows = [];
+  let row = [], cell = '', q = false;
+  const src = text.replace(/^\uFEFF/, '');
+  for(let i = 0; i < src.length; i++){
+    const ch = src[i];
+    if(q){
+      if(ch === '"'){ if(src[i+1] === '"'){ cell += '"'; i++; } else q = false; }
+      else cell += ch;
+      continue;
+    }
+    if(ch === '"'){ q = true; continue; }
+    if(ch === ','){ row.push(cell); cell = ''; continue; }
+    if(ch === '\r'){ continue; }
+    if(ch === '\n'){ row.push(cell); rows.push(row); row = []; cell = ''; continue; }
+    cell += ch;
+  }
+  if(cell !== '' || row.length){ row.push(cell); rows.push(row); }
+  return rows.filter(r => r.some(c => String(c).trim() !== ''));
+}
+/* CSV 表头（中文列名）→ 点位字段 key */
+function pointColsOf(devId){
+  const proto = deviceMeta[devId]?.proto;
+  return (PROTO_COLS[proto] || []).filter(c => !c.val && !c.q);
+}
+/* 一批点位内部的地址查重：同设备同寄存器类型的地址不能重复 */
+function findDupInList(list, isModbus){
+  if(!isModbus) return null;
+  const seen = new Map();
+  for(const p of list){
+    const reg = REG_TYPES.indexOf(p.reg) >= 0 ? p.reg : regTypeOf(p.type || 'Word', p.perm || 'r');
+    const key = regAddrKey(reg, p.addr);
+    if(key === null) continue;
+    if(seen.has(key)){
+      return `地址 ${showAddr(parseAddr(p.addr))} 重复：测点「${seen.get(key)}」与「${p.name}」在同一设备的${reg}地址相同`;
+    }
+    seen.set(key, p.name);
+  }
+  return null;
+}
+/* CSV 行 → 点位：按表头反查字段，缺列的字段留默认值（表头存在但该行没值 → 用默认值） */
+function csvRowToPoint(row, headerMap){
+  const p = {};
+  headerMap.forEach((k, i)=>{
+    const raw = String(row[i] ?? '').trim();
+    if(k === 'perm'){ p.perm = raw === '读写' ? 'rw' : (raw === '只写' ? 'w' : 'r'); return; }
+    if(k === 'en'){ p.en = raw !== '停用'; return; }
+    if(k === 'reg'){ if(REG_TYPES.indexOf(raw) >= 0) p.reg = raw; return; }   /* 合法才保留，否则由类型+权限推导 */
+    if(!raw) return;
+    if(k === 'addr'){ p.addr = /^[0-9A-Fa-f]{1,4}H?$/i.test(raw) ? raw.toUpperCase().replace(/H?$/,'H') : raw; return; }
+    p[k] = raw;
+  });
+  return p;
+}
+function importPointsCsv(devId, text){
+  const rows = parseCsv(text);
+  if(rows.length < 2) return {ok:false, msg:'CSV 里没有数据行（至少需要表头 + 1 行）'};
+  const cols = pointColsOf(devId);
+  const head = rows[0].map(h => String(h).trim());
+  /* 表头 → 字段 key 的映射；缺的列不参与解析（其余列用默认值） */
+  const headerMap = [];
+  cols.forEach(c=>{
+    const i = head.indexOf(c.th);
+    if(i >= 0) headerMap[i] = c.k;
+  });
+  /* 必填列：名称 + 该协议的地址列（寄存器地址 / 数据标识），缺一不可 */
+  const need = ['name', cols.some(c=>c.k==='addr') ? 'addr' : (cols.some(c=>c.k==='di') ? 'di' : null)].filter(Boolean);
+  const missing = need.filter(k => !headerMap.includes(k));
+  if(missing.length){
+    const label = {name:'名称', addr:'寄存器地址', di:'数据标识 (DI)'};
+    return {ok:false, msg:'CSV 缺少必填列：' + missing.map(k=>label[k]||k).join('、')};
+  }
+  const list = rows.slice(1).map(r => csvRowToPoint(r, headerMap)).filter(p => p.name);
+  if(!list.length) return {ok:false, msg:'CSV 里没有可导入的测点（缺少名称列）'};
+  /* 查重：CSV 内部同设备同寄存器类型的地址不能重复（导入是整体替换，不与现有测点比较） */
+  const dup = findDupInList(list, deviceMeta[devId]?.proto === 'modbus');
+  if(dup) return {ok:false, msg:dup};
+  /* 只解析，不落库：确认之后才写入模型 */
+  return {ok:true, n:list.length, replaced:(devicePoints[devId] || []).length, list:list.map(p => normPoint(p))};
+}
+$('#btnCsvImport').addEventListener('click', ()=>{ $('#csvFileInput').click(); });
+$('#csvFileInput').addEventListener('change', e=>{
+  const f = e.target.files && e.target.files[0];
+  e.target.value = '';
+  if(!f) return;
+  const devId = $('#tree .tree-row.dev.sel')?.dataset.dev;
+  if(!devId){ toast('请先在左侧选中一个设备，再导入点表'); return; }
+  const fr = new FileReader();
+  fr.onload = ()=>{ importCsvText(devId, fr.result); };
+  fr.onerror = ()=>{ toast('读取 CSV 文件失败'); };
+  fr.readAsText(f);
+});
+/* 导入点表的文本入口：解析 → 确认 → 写回当前设备测点表 */
+function importCsvText(devId, text){
+  const r = importPointsCsv(devId, text);
+  if(!r.ok){ toast(r.msg); return r; }
+  const meta = deviceMeta[devId];
+  /* 确认之后才落库：取消则模型完全不动 */
+  if(r.replaced && !confirm(`当前设备「${meta.name}」原有 ${r.replaced} 个测点，将被这 ${r.n} 个测点整体替换，确定继续？`)){
+    toast('已取消导入');
+    return {ok:false, msg:'已取消'};
+  }
+  devicePoints[devId] = r.list;
+  if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+  /* CSV 没有测点 ID 列：按 P01、P02… 补齐，保证上送报文有稳定编号 */
+  ensurePids(devId);
+  /* 级联：被替换掉的测点所对应的报警规则一并移除，避免规则静默改指 */
+  const droppedCsv = dropAlarmRulesOfMissingPoints(devId);
+  /* 上送规则同样按「已不存在于新点表 / 已变为只写」剔除（整体替换后的孤儿与不可上送规则） */
+  let droppedCsvFw = 0;
+  if(typeof fwTargets !== 'undefined' && typeof fwRuleDevId === 'function'){
+    fwTargets.forEach(t => {
+      const before = (t.rules || []).length;
+      t.rules = (t.rules || []).filter(r => {
+        if(fwRuleDevId(r) !== devId) return true;
+        const pt = (devicePoints[devId] || []).find(p => p.name === r.pt);
+        return !!pt && pt.perm !== 'w';
+      });
+      droppedCsvFw += before - t.rules.length;
+    });
+  }
+  renderPoints(devId);
+  syncStatus();
+  toast(`已导入 ${r.n} 个测点到「${meta.name}」，地址按十六进制解析` + alarmDropNote(droppedCsv)
+    + (droppedCsvFw ? `（同时移除 ${droppedCsvFw} 条上送规则）` : ''));
+  return r;
+}
+/* 按协议切换抽屉字段组：Modbus 显寄存器字段，仪表协议显数据标识 (DI) */
+function applyProtoFields(proto){
+  const isModbus = proto === 'modbus';
+  $$('.proto-modbus').forEach(el => el.style.display = isModbus ? '' : 'none');
+  $$('.proto-meter').forEach(el => el.style.display = isModbus ? 'none' : '');
+}
+/* 点位属性面板：按需显示，保存 / 取消 / 关闭均可收起 */
+const pointBody = $('.point-body');
+/* 抽屉字段顺序：表单值与模型值按同一顺序拼接后比较，判断是否有未保存修改 */
+const DRAWER_FIELDS = ['dName','dUnit','dDesc','dType','dReg','dAddr','dByte','dWord','dDi','dScale','dEnabled','dPerm'];
+function drawerFormValues(){
+  const base = DRAWER_FIELDS.map(id => { const el = $('#' + id); return el ? el.value : ''; }).join('\u0001');
+  return base + '\u0002' + virtFormSig();
+}
+/* 虚拟点位的「源寄存器 + 公式」不在 DRAWER_FIELDS 里，单独拼进比较串；
+   虚拟区隐藏时返回空串，普通点位的脏检查不受影响 */
+function virtFormSig(){
+  const box = $('#dVirt');
+  if(!box || box.style.display === 'none') return '';
+  return $('#dVirtExpr').value.trim() + '|' + $$('#dVirtSrcs .vir-src').map(e => e.value.trim()).join(',');
+}
+/* 与 fillDrawer 的回填规则保持一致（含寄存器类型回落、只读态默认值），避免误报 */
+function drawerModelValues(p){
+  const reg = REG_TYPES.indexOf(p.reg) >= 0 ? p.reg : regTypeOf(p.type, p.perm);
+  const base = [
+    p.name, p.unit, p.desc ?? '', p.type, reg, showAddr(p.addr),
+    p.byte, p.word, p.di, p.scale,
+    p.en === false ? '0' : '1',
+    p.perm === 'rw' ? '读写' : (p.perm === 'w' ? '只写' : '只读')
+  ].join('\u0001');
+  return base + '\u0002' + (p.virt ? String(p.expr || '').trim() + '|' + (p.srcs || []).join(',') : '');
+}
+/* 只看「表单是否与数据模型不一致」：切换 HEX/DEC 只是显示变化，不会误报为未保存 */
+function drawerDirty(){
+  if(!pointBody.classList.contains('with-drawer')) return false;
+  if(pendingPoint) return drawerFormValues() !== drawerModelValues(pendingPoint);
+  const tr = $('#pointRows tr.sel');
+  const p = tr && devicePoints[tr.dataset.dev] && devicePoints[tr.dataset.dev][+tr.dataset.i];
+  return !!p && drawerFormValues() !== drawerModelValues(p);
+}
+/* 切换页面 / 节点 / 测点，或收起面板前统一调用；返回 false 表示用户选择留下继续编辑 */
+function confirmDiscardDrawer(action){
+  if(!drawerDirty()) return true;
+  return confirm(`点位属性有未保存的修改，${action}后本次编辑会丢失，确定继续？`);
+}
+function openDrawer(){
+  pointBody.classList.add('with-drawer');
+  if(typeof syncDrawerDirtyTag === 'function') syncDrawerDirtyTag();
+}
+/* force=true 用于内部场景（保存后收起、切通道清空表格），调用方已确认过才可跳过询问 */
+function closeDrawer(force){
+  if(!force && !confirmDiscardDrawer('关闭面板')) return false;
+  pointBody.classList.remove('with-drawer');
+  const dirtyTag = $('#drawerDirtyTag'); if(dirtyTag) dirtyTag.hidden = true;
+  return true;
+}
+$('#drawerToggle').addEventListener('click', () => {
+  if(pointBody.classList.contains('with-drawer')){
+    if(!closeDrawer()) return;
+    toast('点位属性面板已隐藏');
+    return;
+  }
+  /* 没有选中测点时（含设备无点位的空态）不打开，避免展示上一台设备的残留表单 */
+  const tr = $('#pointRows tr.sel');
+  if(!tr || !tr.dataset.dev){ toast('当前设备还没有测点，请先新增或导入'); return; }
+  openDrawer();
+  selectPoint(tr);
+  toast('点位属性面板已显示');
+});
+/* 关闭抽屉：有未保存修改先确认，确认后再丢弃新增草稿 */
+$('#drawerX').addEventListener('click', () => {
+  if(!closeDrawer()) return;
+  const wasPending = discardPendingPoint();
+  if(!wasPending) toast('已取消修改');
+});
+/* 抽屉内回车 = 保存：只在输入框里生效，避免抢掉按钮 / 下拉的原生行为 */
+pointBody.addEventListener('keydown', e => {
+  if(e.key === 'Enter' && e.target.tagName === 'INPUT' && !e.isComposing){
+    e.preventDefault();
+    saveDrawer();
+  }
+  /* Esc 与 × 一致：有未保存修改先确认，再丢弃新增草稿 */
+  if(e.key === 'Escape'){
+    if(!closeDrawer()) return;
+    const wasPending = discardPendingPoint();
+    if(!wasPending) toast('已取消修改');
+  }
+});
+/* 新增测点的草稿态：点「新增点位」只打开抽屉填表，**不写入数据模型**；
+   点「保存」才真正新增，点「取消 / ×」则丢弃草稿、模型不变。
+   pendingPoint 非空表示当前抽屉正在编辑一个尚未落库的新测点。 */
+let pendingPoint = null;

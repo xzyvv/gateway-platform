@@ -1,0 +1,8 @@
+{"v":1,"seq":1,"ts":1797407034349,"type":"hello","data":{"serverTimeMs":1797407034349,"revision":42,"heartbeatSec":20}}
+{"v":1,"seq":2,"ts":1797407034350,"type":"snapshot","data":{"channels":[{"id":"com1","connected":true,"loadPct":45}],"devices":[{"id":"sim","online":true}],"values":[{"devId":"sim","pid":"P05","value":"36.5","quality":"good","sampleTsMs":1797407034349}]}}
+{"v":1,"seq":3,"ts":1797407034351,"type":"point","data":{"devId":"sim","values":[{"pid":"P05","value":"36.8","quality":"good","sampleTsMs":1797407034351}]}}
+{"v":1,"seq":4,"ts":1797407034352,"type":"alarm","data":{"ruleId":"ar1","active":true,"level":"error","hits":3,"atMs":1797407034352}}
+{"v":1,"seq":5,"ts":1797407034353,"type":"writeResult","data":{"requestId":"w-8821","devId":"sim","pid":"P01","ok":true,"atMs":1797407034353}}
+{"v":1,"seq":6,"ts":1797407034354,"type":"heartbeat","data":{"serverTimeMs":1797407034354}}
+{"type":"sub","data":{"topics":["point","alarm","forward"]}}
+{"type":"resync","data":{"sinceSeq":6}}

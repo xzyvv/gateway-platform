@@ -50,7 +50,7 @@ tracing-subscriber = { version = "0.3", features = ["json", "env-filter", "fmt"]
 tracing-appender = "0.2"
 axum = { version = "0.7", features = ["ws", "macros"] }
 tower = { version = "0.4", features = ["limit", "util"] }
-tower-http = { version = "0.5", features = ["compression-gzip", "catch-panic", "cors", "fs", "trace"] }
+tower-http = { version = "0.5", features = ["compression-gzip", "catch-panic", "cors", "fs", "set-header", "trace"] }
 once_cell = "1"
 rumqttc = { version = "0.25", features = ["use-rustls", "websocket"] }
 ring = "0.17"

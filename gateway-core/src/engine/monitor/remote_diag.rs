@@ -14,7 +14,7 @@ mod shell;
 
 pub use log_archive::LogArchiveInfo;
 
-use log_archive::{archive_path, list_log_archives_blocking};
+use log_archive::{archive_path, list_log_archives_blocking, newest_log_file};
 use tail::{read_tail, tail_consumable, tail_lines_blocking, tail_resume_offset};
 
 #[cfg(feature = "remote-shell")]
@@ -128,11 +128,28 @@ impl Diagnostics {
         use std::io::{Read, Seek, SeekFrom};
 
         let mut last_pos: u64 = 0;
+        let mut last_path = String::new();
 
         loop {
             tokio::time::sleep(Duration::from_millis(500)).await;
 
-            let mut file = match File::open(&self.log_path) {
+            // 与 tail_lines_blocking 同一口径：配置路径不存在时回退到日志目录里最新的按日归档文件
+            // （tracing_appender 按天滚动后磁盘上只有 gateway.log.YYYY-MM-DD，没有无后缀文件）。
+            let direct = std::path::Path::new(&self.log_path);
+            let target = if direct.is_file() {
+                self.log_path.clone()
+            } else {
+                match newest_log_file(&self.log_path) {
+                    Some(p) => p.to_string_lossy().to_string(),
+                    None => continue,
+                }
+            };
+            if target != last_path {
+                last_path = target.clone();
+                last_pos = 0;
+            }
+
+            let mut file = match File::open(&target) {
                 Ok(f) => f,
                 Err(_) => continue, // 文件不存在时跳过
             };

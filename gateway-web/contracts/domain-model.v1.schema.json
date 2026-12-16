@@ -1,0 +1,526 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gateway.local/contracts/domain-model.v1.schema.json",
+  "title": "Gateway Domain Model v1.0",
+  "description": "Frozen frontend/backend domain contract. Rust is the source of truth for persisted config; current browser globals are mapped by js/05-api-client.js in mock mode.",
+  "type": "object",
+  "$ref": "#/$defs/GatewayConfig",
+  "$defs": {
+    "Revision": {
+      "type": "integer",
+      "minimum": 0,
+      "description": "Monotonic optimistic-lock revision. Returned by GET /config and echoed in If-Match for writes."
+    },
+    "Perm": {
+      "type": "string",
+      "enum": ["r", "rw", "w"]
+    },
+    "Quality": {
+      "type": "string",
+      "enum": ["good", "uncertain", "bad"],
+      "description": "Wire quality. Mapped to pointStatus GOOD/UNCERTAIN/BAD and northbound numbers 1/2/0."
+    },
+    "QReason": {
+      "type": "string",
+      "enum": ["ok", "stale", "retry", "overRange", "substituted", "simulated", "initial", "timeout", "crc", "offline", "noRegister"]
+    },
+    "DataType": {
+      "type": "string",
+      "enum": ["Boolean", "Short", "Word", "Float", "String"]
+    },
+    "AlarmLevel": {
+      "type": "string",
+      "enum": ["error", "warn", "info"]
+    },
+    "AlarmCondition": {
+      "type": "string",
+      "enum": ["gt", "lt", "out", "change", "offline"]
+    },
+    "AlarmAction": {
+      "type": "string",
+      "enum": ["log", "log+ui"],
+      "description": "Local alarm handling only. Whether an alarm is forwarded is decided exclusively by ForwardTarget.rules[].kind=alarm."
+    },
+    "ChannelMode": {
+      "type": "string",
+      "enum": ["serial", "network"]
+    },
+    "Parity": {
+      "type": "string",
+      "enum": ["none", "even", "odd", "mark", "space"]
+    },
+    "FlowControl": {
+      "type": "string",
+      "enum": ["none", "rtscts", "xonxoff"]
+    },
+    "MeterType": {
+      "type": "string",
+      "enum": ["电表", "水表", "热量表", "气表", "其它"]
+    },
+    "TemplateProto": {
+      "type": "string",
+      "enum": ["modbus", "cjt188", "dlt645"]
+    },
+    "ForwardProto": {
+      "type": "string",
+      "enum": ["MQTT", "Webhook"]
+    },
+    "ForwardRuleKind": {
+      "type": "string",
+      "enum": ["point", "alarm"]
+    },
+    "ByteOrder": {
+      "type": "string",
+      "enum": ["big", "little"]
+    },
+    "WordOrder": {
+      "type": "string",
+      "enum": ["highFirst", "lowFirst"]
+    },
+    "RegType": {
+      "type": "string",
+      "enum": ["coil", "discreteInput", "inputRegister", "holdingRegister"]
+    },
+    "TraceableId": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 80,
+      "pattern": "^[A-Za-z0-9_-]+$"
+    },
+    "AcqParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cycleMs", "timeoutMs", "retry", "gapMs"],
+      "properties": {
+        "cycleMs": { "type": "integer", "minimum": 50 },
+        "timeoutMs": { "type": "integer", "minimum": 1 },
+        "retry": { "type": "integer", "minimum": 0 },
+        "gapMs": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "Driver": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "proto", "enabled", "acq"],
+      "properties": {
+        "id": { "$ref": "#/$defs/TraceableId" },
+        "name": { "type": "string", "minLength": 1 },
+        "proto": { "type": "string", "minLength": 1 },
+        "enabled": { "type": "boolean" },
+        "acq": { "$ref": "#/$defs/AcqParams" }
+      }
+    },
+    "SerialParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["port", "baud", "dataBits", "parity", "stopBits", "flow"],
+      "properties": {
+        "port": { "type": "string", "minLength": 1 },
+        "baud": { "type": "integer", "minimum": 1200 },
+        "dataBits": { "type": "integer", "enum": [5, 6, 7, 8] },
+        "parity": { "$ref": "#/$defs/Parity" },
+        "stopBits": { "type": "integer", "enum": [1, 2] },
+        "flow": { "$ref": "#/$defs/FlowControl" }
+      }
+    },
+    "NetworkRedundancy": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ip", "port"],
+      "properties": {
+        "ip": { "type": "string", "minLength": 1 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
+    "NetworkParams": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ip", "port", "timeoutMs"],
+      "properties": {
+        "ip": { "type": "string", "minLength": 1 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "timeoutMs": { "type": "integer", "minimum": 1 },
+        "redundancy": { "$ref": "#/$defs/NetworkRedundancy" }
+      }
+    },
+    "Channel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "proto", "mode", "enabled"],
+      "properties": {
+        "id": { "$ref": "#/$defs/TraceableId" },
+        "label": { "type": "string" },
+        "name": { "type": "string", "minLength": 1 },
+        "proto": { "type": "string", "minLength": 1 },
+        "mode": { "$ref": "#/$defs/ChannelMode" },
+        "enabled": { "type": "boolean" },
+        "serial": { "oneOf": [{ "$ref": "#/$defs/SerialParams" }, { "type": "null" }] },
+        "network": { "oneOf": [{ "$ref": "#/$defs/NetworkParams" }, { "type": "null" }] }
+      }
+    },
+    "Device": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "devId", "name", "chId", "drvId", "addr", "meterType", "pt", "ct", "enabled"],
+      "properties": {
+        "id": { "$ref": "#/$defs/TraceableId" },
+        "devId": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "chId": { "$ref": "#/$defs/TraceableId" },
+        "drvId": { "$ref": "#/$defs/TraceableId" },
+        "addr": { "type": "string" },
+        "meterType": { "$ref": "#/$defs/MeterType" },
+        "pt": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$" },
+        "ct": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$" },
+        "enabled": { "type": "boolean" }
+      }
+    },
+    "Point": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pid", "name", "unit", "dataType", "scale", "perm", "desc", "enabled"],
+      "properties": {
+        "pid": { "$ref": "#/$defs/TraceableId" },
+        "name": { "type": "string", "minLength": 1 },
+        "unit": { "type": "string" },
+        "dataType": { "$ref": "#/$defs/DataType" },
+        "scale": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$" },
+        "perm": { "$ref": "#/$defs/Perm" },
+        "desc": { "type": "string" },
+        "enabled": { "type": "boolean" },
+        "addr": { "type": "string" },
+        "di": { "type": "string" },
+        "byteOrder": { "$ref": "#/$defs/ByteOrder" },
+        "wordOrder": { "$ref": "#/$defs/WordOrder" },
+        "regType": { "$ref": "#/$defs/RegType" },
+        "cmd": { "type": "string" },
+        "virt": { "type": "boolean" },
+        "expr": { "type": "string" },
+        "srcs": { "type": "array", "items": { "type": "string" }, "uniqueItems": true }
+      }
+    },
+    "PointList": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/Point" }
+    },
+    "AlarmRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "level", "devId", "pid", "cond", "hi", "lo", "hold", "action", "enabled"],
+      "properties": {
+        "id": { "$ref": "#/$defs/TraceableId" },
+        "name": { "type": "string", "minLength": 1 },
+        "level": { "$ref": "#/$defs/AlarmLevel" },
+        "devId": { "$ref": "#/$defs/TraceableId" },
+        "pid": { "type": "string" },
+        "cond": { "$ref": "#/$defs/AlarmCondition" },
+        "hi": { "type": "string" },
+        "lo": { "type": "string" },
+        "hold": { "type": "integer", "minimum": 0 },
+        "action": { "$ref": "#/$defs/AlarmAction" },
+        "enabled": { "type": "boolean" }
+      }
+    },
+    "OptFields": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["devName", "latest", "sendTs", "pointName", "unit", "sampleTs", "quality"],
+      "properties": {
+        "devName": { "type": "boolean" },
+        "latest": { "type": "boolean" },
+        "sendTs": { "type": "boolean" },
+        "pointName": { "type": "boolean" },
+        "unit": { "type": "boolean" },
+        "sampleTs": { "type": "boolean" },
+        "quality": { "type": "boolean" }
+      }
+    },
+    "ForwardSend": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["timeoutMs", "retry", "retryGapMs", "maxPts", "maxBytes", "ptCycleSec", "ptChange", "ptTrig", "ptDead", "ptFallback"],
+      "properties": {
+        "timeoutMs": { "type": "integer", "minimum": 1 },
+        "retry": { "type": "integer", "minimum": 0 },
+        "retryGapMs": { "type": "integer", "minimum": 0 },
+        "maxPts": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "maxBytes": { "type": "integer", "minimum": 256, "maximum": 1048576 },
+        "ptCycleSec": { "type": "integer", "minimum": 1 },
+        "ptChange": { "type": "boolean" },
+        "ptTrig": { "type": "string", "enum": ["cycleAggregate", "changeImmediate"] },
+        "ptDead": { "type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$|^$" },
+        "ptFallback": { "type": ["integer", "null"], "minimum": 1, "maximum": 86400 }
+      }
+    },
+    "MqttOpts": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Protocol options are write-optimized: never return secrets in GET. `pass` is write-only and returns null/omitted.",
+      "properties": {
+        "clientId": { "type": "string" },
+        "topic": { "type": "string" },
+        "alarmTopic": { "type": "string" },
+        "qos": { "type": "integer", "enum": [0, 1, 2] },
+        "mqttVersion": { "type": "string" },
+        "cleanSession": { "type": "boolean" },
+        "tls": { "type": "string", "enum": ["none", "tls", "mtls"] },
+        "auth": { "type": "string", "enum": ["anonymous", "password"] },
+        "user": { "type": "string" },
+        "pass": { "type": ["string", "null"] },
+        "caCert": { "type": "string" },
+        "clientCert": { "type": "string" },
+        "clientKey": { "type": "string" },
+        "keepSec": { "type": "integer", "minimum": 1 },
+        "reconnectSec": { "type": "integer", "minimum": 0 },
+        "will": { "type": "string" },
+        "willPayload": { "type": "string" },
+        "resume": { "type": "boolean" },
+        "resumeStore": { "type": "string" },
+        "resumeMax": { "type": "integer", "minimum": 0 },
+        "resumePolicy": { "type": "string" },
+        "resumeRate": { "type": "integer", "minimum": 1 },
+        "resumeTopic": { "type": "string" },
+        "optFields": { "$ref": "#/$defs/OptFields" }
+      }
+    },
+    "WebhookOpts": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "path": { "type": "string" },
+        "alarmPath": { "type": "string" },
+        "method": { "type": "string", "enum": ["POST", "PUT"] },
+        "contentType": { "type": "string" },
+        "auth": { "type": "string", "enum": ["anonymous", "token"] },
+        "token": { "type": ["string", "null"] },
+        "header": { "type": "string" },
+        "tls": { "type": "string", "enum": ["none", "tls", "mtls"] },
+        "caCert": { "type": "string" },
+        "clientCert": { "type": "string" },
+        "clientKey": { "type": "string" },
+        "okCode": { "type": "string" },
+        "okBody": { "type": "string" },
+        "retryOnFailure": { "type": "boolean" },
+        "optFields": { "$ref": "#/$defs/OptFields" }
+      }
+    },
+    "ForwardRulePoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "devId", "pid", "cycleSec", "change", "dead", "enabled", "trig", "fallback"],
+      "properties": {
+        "kind": { "const": "point" },
+        "devId": { "$ref": "#/$defs/TraceableId" },
+        "pid": { "$ref": "#/$defs/TraceableId" },
+        "cycleSec": { "type": "integer", "minimum": 1 },
+        "change": { "type": "boolean" },
+        "dead": { "type": "string", "pattern": "^-?[0-9]+(\\.[0-9]+)?$|^$" },
+        "enabled": { "type": "boolean" },
+        "trig": { "type": "string", "enum": ["cycleAggregate", "changeImmediate"] },
+        "fallback": { "type": ["integer", "null"], "minimum": 1, "maximum": 86400 }
+      }
+    },
+    "ForwardRuleAlarm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "levels", "clear", "enabled", "devSel", "ptSel"],
+      "properties": {
+        "kind": { "const": "alarm" },
+        "levels": { "type": "array", "items": { "$ref": "#/$defs/AlarmLevel" }, "uniqueItems": true },
+        "clear": { "type": "boolean" },
+        "enabled": { "type": "boolean" },
+        "devSel": { "type": "array", "items": { "$ref": "#/$defs/TraceableId" }, "uniqueItems": true },
+        "ptSel": { "type": "array", "items": { "$ref": "#/$defs/TraceableId" }, "uniqueItems": true }
+      }
+    },
+    "ForwardRule": {
+      "oneOf": [
+        { "$ref": "#/$defs/ForwardRulePoint" },
+        { "$ref": "#/$defs/ForwardRuleAlarm" }
+      ]
+    },
+    "ForwardTarget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "proto", "host", "port", "enabled", "send", "rules"],
+      "properties": {
+        "id": { "$ref": "#/$defs/TraceableId" },
+        "name": { "type": "string", "minLength": 1 },
+        "proto": { "$ref": "#/$defs/ForwardProto" },
+        "host": { "type": "string", "minLength": 1 },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "enabled": { "type": "boolean" },
+        "mqtt": { "oneOf": [{ "$ref": "#/$defs/MqttOpts" }, { "type": "null" }] },
+        "webhook": { "oneOf": [{ "$ref": "#/$defs/WebhookOpts" }, { "type": "null" }] },
+        "send": { "$ref": "#/$defs/ForwardSend" },
+        "rules": { "type": "array", "items": { "$ref": "#/$defs/ForwardRule" } }
+      }
+    },
+    "ForwardPreset": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "builtin", "proto", "host", "port", "note", "send"],
+      "properties": {
+        "id": { "$ref": "#/$defs/TraceableId" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "builtin": { "type": "boolean" },
+        "proto": { "$ref": "#/$defs/ForwardProto" },
+        "host": { "type": "string" },
+        "port": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "note": { "type": "string", "maxLength": 200 },
+        "mqtt": { "oneOf": [{ "$ref": "#/$defs/MqttOpts" }, { "type": "null" }] },
+        "webhook": { "oneOf": [{ "$ref": "#/$defs/WebhookOpts" }, { "type": "null" }] },
+        "send": { "$ref": "#/$defs/ForwardSend" }
+      }
+    },
+    "NetConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ip", "mask", "gw", "dns", "webPort", "modbusPort", "sshPort", "ntpPort"],
+      "properties": {
+        "ip": { "type": "string" },
+        "mask": { "type": "string" },
+        "gw": { "type": "string" },
+        "dns": { "type": "string" },
+        "webPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "modbusPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "sshPort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+        "ntpPort": { "type": "integer", "minimum": 1, "maximum": 65535 }
+      }
+    },
+    "TimeConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["tz", "ntp1", "ntp2", "periodMin", "priority"],
+      "properties": {
+        "tz": { "type": "string" },
+        "ntp1": { "type": "string" },
+        "ntp2": { "type": "string" },
+        "periodMin": { "type": "integer", "minimum": 1 },
+        "priority": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "LogConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["level", "keepDays", "fileSizeMb", "roll", "storageMb", "cache"],
+      "properties": {
+        "level": { "type": "string", "enum": ["debug", "info", "warn"] },
+        "keepDays": { "type": "integer", "minimum": 1 },
+        "fileSizeMb": { "type": "integer", "minimum": 1 },
+        "roll": { "type": "string", "enum": ["daily", "size", "never"] },
+        "storageMb": { "type": "integer", "minimum": 1 },
+        "cache": { "type": "string", "enum": ["offline", "realtime"] }
+      }
+    },
+    "SystemConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["net", "time", "log"],
+      "properties": {
+        "net": { "$ref": "#/$defs/NetConfig" },
+        "time": { "$ref": "#/$defs/TimeConfig" },
+        "log": { "$ref": "#/$defs/LogConfig" }
+      }
+    },
+    "TemplatePoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "addr", "reg", "type", "scale", "unit", "desc"],
+      "properties": {
+        "name": { "type": "string", "minLength": 1 },
+        "addr": { "type": "string" },
+        "reg": { "type": "string" },
+        "type": { "$ref": "#/$defs/DataType" },
+        "scale": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$" },
+        "unit": { "type": "string" },
+        "desc": { "type": "string" }
+      }
+    },
+    "PointTemplate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "vendor", "model", "proto", "meterType", "pt", "ct", "note", "points"],
+      "properties": {
+        "id": { "$ref": "#/$defs/TraceableId" },
+        "name": { "type": "string", "minLength": 1 },
+        "vendor": { "type": "string" },
+        "model": { "type": "string" },
+        "proto": { "$ref": "#/$defs/TemplateProto" },
+        "meterType": { "$ref": "#/$defs/MeterType" },
+        "pt": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$" },
+        "ct": { "type": "string", "pattern": "^[0-9]+(\\.[0-9]+)?$" },
+        "note": { "type": "string" },
+        "points": { "type": "array", "items": { "$ref": "#/$defs/TemplatePoint" } }
+      }
+    },
+    "GatewayConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision", "drivers", "channels", "devices", "points", "alarmRules", "forwardTargets", "system", "templates", "forwardPresets"],
+      "properties": {
+        "revision": { "$ref": "#/$defs/Revision" },
+        "drivers": { "type": "array", "items": { "$ref": "#/$defs/Driver" } },
+        "channels": { "type": "array", "items": { "$ref": "#/$defs/Channel" } },
+        "devices": { "type": "array", "items": { "$ref": "#/$defs/Device" } },
+        "points": {
+          "type": "object",
+          "additionalProperties": { "$ref": "#/$defs/PointList" }
+        },
+        "alarmRules": { "type": "array", "items": { "$ref": "#/$defs/AlarmRule" } },
+        "forwardTargets": { "type": "array", "items": { "$ref": "#/$defs/ForwardTarget" } },
+        "system": { "$ref": "#/$defs/SystemConfig" },
+        "templates": { "type": "array", "items": { "$ref": "#/$defs/PointTemplate" } },
+        "forwardPresets": { "type": "array", "items": { "$ref": "#/$defs/ForwardPreset" }, "description": "Custom forward presets only; built-ins are code-owned." },
+        "tplSavedAtMs": { "type": ["integer", "null"], "minimum": 0 }
+      }
+    },
+    "PointValue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["devId", "pid", "value", "quality", "sampleTsMs"],
+      "properties": {
+        "devId": { "$ref": "#/$defs/TraceableId" },
+        "pid": { "$ref": "#/$defs/TraceableId" },
+        "value": { "type": ["number", "string", "null"] },
+        "quality": { "$ref": "#/$defs/Quality" },
+        "reason": { "$ref": "#/$defs/QReason" },
+        "sampleTsMs": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "RuntimeState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["connected", "collecting"],
+      "properties": {
+        "connected": { "type": "boolean" },
+        "collecting": { "type": "boolean" }
+      }
+    },
+    "WriteResult": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["requestId", "devId", "pid", "ok", "atMs"],
+      "properties": {
+        "requestId": { "type": "string" },
+        "devId": { "$ref": "#/$defs/TraceableId" },
+        "pid": { "$ref": "#/$defs/TraceableId" },
+        "ok": { "type": "boolean" },
+        "error": { "type": "string" },
+        "pointValue": { "$ref": "#/$defs/PointValue" },
+        "atMs": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "Error": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["code", "message"],
+      "properties": {
+        "code": { "type": "string" },
+        "message": { "type": "string" },
+        "field": { "type": "string" },
+        "detail": { "type": "object" }
+      }
+    }
+  }
+}

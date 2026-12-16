@@ -144,6 +144,8 @@ fn make_point_for_convert(
         writable: false,
         write_min: None,
         write_max: None,
+        description: None,
+        enabled: true,
     }
 }
 

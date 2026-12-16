@@ -1,10 +1,10 @@
 # Gateway Platform
 
-工业协议网关统一仓库 — Vue 3 调试前端 + Rust 核心引擎，同仓库 / 分目录协作。
+工业协议网关统一仓库 — 原生 HTML/CSS/JS 调试工作台 + Rust 核心引擎，同仓库 / 分目录协作。
 
 ```
 gateway-platform/
-├── gateway-web/       Vue 3 + Element Plus 调试前端（源码）
+├── gateway-web/       原生 HTML/CSS/JS 调试工作台（零构建；由 gatewayd 静态托管）
 ├── gateway-core/      Rust 工业网关核心引擎（lib：配置/采集/北向/队列）
 ├── gateway-api/       Web 调试面（axum + tower，HTTP/WS handler，拆自 gateway-core）
 ├── gatewayd/          网关守护进程（bin：启动编排 + main 入口）
@@ -31,44 +31,41 @@ cargo run --release -p gatewayd   # 默认监听 127.0.0.1:8080
 `web.listen_addr` 默认 `127.0.0.1:8080`（仅本机可访问）；改成 `0.0.0.0:8080` 开放 LAN 时
 **必须同时设置 `web.password_hash`**，否则触发 fail-closed，网关直接拒绝启动。
 
-### 2. 启动前端（开发模式）
+### 2. 打开前端（由 gatewayd 同源托管）
 
-```bash
-cd gateway-web
-npm install
-npm run dev                  # 默认 5173 端口，自动代理 /api 到 8080
-```
+前端为纯静态文件（`gateway-web/`，零构建），无需 npm / Vite：
 
-打开 http://localhost:5173 ，登录用后端 config.json 里的 username/password。
-
-### 3. 一键联调（PowerShell）
-
-```powershell
-.\scripts\dev-all.ps1
-```
-
-同时启动 Rust daemon + Vite dev server，Ctrl+C 同步停掉。
+- gatewayd 静态目录解析顺序：`GATEWAY_WEB_DIR` 环境变量 → `./ui-dist` → `./gateway-web` → `../gateway-web`；
+  找不到入口（`index.html` 或 `workbench-ui.html`）时回退到内置兜底页 `builtin_ui.html`。
+- 启动 gatewayd 后打开 `http://<web.listen_addr>/`（默认 `http://127.0.0.1:8080/`，以 config.json 为准）。
+- 默认 `?api=mock` 模式为本地演示（不发起网络请求，可双击 `gateway-web/workbench-ui.html` 离线打开）；
+  URL 加 `?api=live`（或 `localStorage.gwApiMode='live'`）进入真实后端模式，用 config.json 的 `web.username/password`
+  登录（默认 admin/admin），登录 token 存于 `localStorage.gateway_api_token`，请求带 `Authorization: Bearer <token>`。
+- live 模式已接通：登录 / whoami / 登出（前端清 token）、统一信封解包与错误码中文化、WebSocket 子协议鉴权；
+  配置/设备/点位/模板 CRUD、写点位、总线暂停/恢复、历史查询、实时日志、系统只读信息与未接通页面收敛（详见
+  [`docs/frontend-integration.md`](docs/frontend-integration.md) 与 [`docs/architecture/frontend.md`](docs/architecture/frontend.md)）。
 
 ## 测试
 
 ```bash
-# 前端（gateway-web/ 下）
-npm run test          # Vitest 单元测试
-npm run type-check    # vue-tsc 类型检查
-npm run lint          # ESLint
-npm run e2e           # Playwright E2E 冒烟（自动拉起空配置 gatewayd + vite :5199）
+# 前端契约静态检查（Node 18+）
+node gateway-web/scripts/contract-check.mjs
+
+# 前后端合并回归（Node 22，无额外依赖；自动用临时目录/配置拉起隔离 gatewayd）
+node gateway-web/scripts/regression.mjs
 
 # 后端（workspace 根）
 cargo test --lib
+cargo test -p gateway-api --lib
 ```
 
-E2E 为 6 条只读冒烟链路（栈健康 / 登录 / 路由巡游 / 暗色 / 404 / 登出），CI 中为**强制门禁**（见 `.github/workflows/ci.yml` 的 `e2e` job），失败即阻塞合并，报告见 Actions artifact `e2e-playwright-report`。约定细节见 [`docs/architecture/frontend.md`](docs/architecture/frontend.md)。
+前端为原生 HTML/CSS/JS 零构建、无 npm 依赖；旧的 Vue/Vitest/Playwright 命令已不适用。回归脚本覆盖静态托管与缓存头、401/登录/whoami、配置与模板读取、设备/点位/模板 CRUD、配置校验、写点位回执、历史查询、总线暂停/恢复、系统/诊断只读接口、日志 tail 与实时/日志 WS 握手，细节见 [`docs/frontend-integration.md`](docs/frontend-integration.md) §9。
 
 ## 仓库约定
 
 | 子项目 | 语言 | 构建 | 产物 |
 |---|---|---|---|
-| gateway-web | TypeScript / Vue 3 | `npm run build` | `gateway-web/dist/` |
+| gateway-web | 原生 HTML / CSS / JS（零构建） | 无需构建 | `gateway-web/`（由 gatewayd 静态托管） |
 | gateway-core | Rust 2021 | `cargo build --release -p gateway-core` | `target/release/libgateway_core.rlib`（引擎库） |
 | gateway-api | Rust 2021 | `cargo build --release -p gateway-api` | `target/release/libgateway_api.rlib`（Web 面库） |
 | gatewayd | Rust 2021 | `cargo build --release -p gatewayd` | `target/release/gatewayd`（可执行） |
@@ -85,7 +82,7 @@ E2E 为 6 条只读冒烟链路（栈健康 / 登录 / 路由巡游 / 暗色 / 4
 
 ## API 鉴权
 
-前端 axios 自动附加 `Authorization: Bearer <token>`，token 存于 `localStorage.gateway_api_token`。
+前端 `GwApi` 自动附加 `Authorization: Bearer <token>`，token 存于 `localStorage.gateway_api_token`；WebSocket 使用 `Sec-WebSocket-Protocol: bearer.<token>` 子协议鉴权。
 
 ## 文档
 
@@ -93,7 +90,9 @@ E2E 为 6 条只读冒烟链路（栈健康 / 登录 / 路由巡游 / 暗色 / 4
 - [`docs/architecture.md`](docs/architecture.md) — 架构图 + 数据流
 - [`gateway-core/README.md`](gateway-core/README.md) — Rust 引擎细节
 - [`gateway-core/scripts/README.md`](gateway-core/scripts/README.md) — CI / 性能脚本说明
-- [`gateway-web/VISUAL_SPEC.md`](gateway-web/VISUAL_SPEC.md) — 前端视觉规范
+- [`docs/frontend-integration.md`](docs/frontend-integration.md) — 前后端合并集成说明（字段映射 / 能力矩阵 / 部署 / mock 回退）
+- [`docs/architecture/frontend.md`](docs/architecture/frontend.md) — 当前前端架构与回归口径（旧 Vue 版留档见 `docs/legacy-frontend/`）
+- [`gateway-web/README.md`](gateway-web/README.md) — 工作台交接说明与页面规格
 - [`gateway-desktop/README.md`](gateway-desktop/README.md) — Tauri 桌面端说明
 
 ## 开源许可

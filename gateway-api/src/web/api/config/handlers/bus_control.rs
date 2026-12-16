@@ -29,8 +29,11 @@ pub(crate) async fn pause_bus_collect(
             "总线 {name} 不在当前配置中，无法暂停采集"
         )));
     }
-    // 点位集合必须与采集调度同一口径（含设备模板展开出的点位）
-    let points = crate::web::config_apply::expand_points(&state, &cfg);
+    // 点位集合必须与采集调度同一口径（含设备模板展开出的点位，且排除停用点位）
+    let points: Vec<_> = crate::web::config_apply::expand_points(&state, &cfg)
+        .into_iter()
+        .filter(|p| p.enabled)
+        .collect();
     state
         .south
         .scheduler
@@ -61,7 +64,10 @@ pub(crate) async fn resume_bus_collect(
             "总线 {name} 不在当前配置中，无法恢复采集"
         )));
     }
-    let points = crate::web::config_apply::expand_points(&state, &cfg);
+    let points: Vec<_> = crate::web::config_apply::expand_points(&state, &cfg)
+        .into_iter()
+        .filter(|p| p.enabled)
+        .collect();
     state
         .south
         .scheduler

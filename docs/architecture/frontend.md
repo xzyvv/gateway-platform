@@ -1,146 +1,137 @@
-# 前端技术栈（gateway-web/，已删除）
+# 前端架构（gateway-web/，原生 HTML/CSS/JS）
 
-> **状态**：前端源码 `gateway-web/` 已整体删除（准备从零重构）。
-> 旧实现完整留档于 tag `frontend-legacy-final`；视觉规范与旧 README 已复制到
-> `docs/legacy-frontend/`。本页保留旧技术栈与约定，作为重写时的参考输入。
-
-> Gateway Platform 文档子页：原 [architecture.md](../architecture.md) 第 3 节独立成页，便于按主题检索与维护。
+> 状态（2026-12-16）：`gateway-web/` 已并入仓库并由 `gatewayd` 同源静态托管。
+> 本页描述当前实际实现；旧的 Vue 3 + Vite 前端已从仓库删除，其技术栈与视觉规范留档于
+> [`docs/legacy-frontend/`](../legacy-frontend/)，仅作历史参考，不再代表现状。
+> 字段映射、能力矩阵与部署细节见 [`docs/frontend-integration.md`](../frontend-integration.md)。
 
 ---
 
-## 3. 前端技术栈（gateway-web/）
+## 1. 技术栈与目录
 
-### 3.1 核心框架
+- **零构建、零 npm 依赖**：原生 HTML + CSS + 传统 `<script>`（非 ES Module），支持双击 `file://` 离线运行。
+- 入口：[`gateway-web/workbench-ui.html`](../../gateway-web/workbench-ui.html)（含登录层 DOM、全部页面骨架与顺序脚本引入）。
+- 样式：`gateway-web/css/`（`base.css` / `workbench.css` / `feature-pages.css` / `login.css`）。
+- 脚本（按顺序加载，全部挂全局）：
 
-| 技术 | 版本 | 用途 |
-|---|---|---|
-| **Vue 3** | (由 `@vitejs/plugin-vue` 引入) | UI 框架，所有页面为 `.vue` 单文件组件，Composition API + `<script setup>` |
-| **TypeScript** | ~6.0.2 | 全量类型约束，`tsc && vite build` 构建前类型检查 |
-| **Vite** | ^8.3.0 | 构建工具 + 开发服务器（5173 端口），`vite.config.ts` 配置 `/api`、`/health` 代理到后端 8080 |
-| **Element Plus** | ^2.14.6 | UI 组件库，`vite.config.ts` 经 unplugin 按需自动引入（见 3.2），中文语言包 zh-cn 由 `app/App.vue` 的 `el-config-provider` 提供 |
-| **@element-plus/icons-vue** | ^2.3.2 | Element Plus 图标集 |
-| **Pinia** | ^4.0.3 | 状态管理，如 `stores/auth.ts` 管理登录 token 与登录态 |
-| **Vue Router** | ^5.3.1 | 路由，`router/index.ts` 定义页面路由与登录鉴权守卫 |
-| **Axios** | ^1.20.0 | HTTP 客户端，传输层在 `api/http/`（`instance.ts` / `request` / `responseInterceptor.ts`：自动 Bearer token、统一解包 `{code,message,data}`、401 跳登录、请求日志）；`api/index.ts` 只做业务模块聚合 |
-| **ECharts** | ^6.1.0 | 图表渲染，`utils/chart/echarts.ts` 按需引入（LineChart/CanvasRenderer），用于磁盘健康、指标大盘等 |
-
-### 3.2 工程化
-
-| 技术 | 用途 |
+| 文件 | 职责 |
 |---|---|
-| **Vitest** ^5.0.3 | 单元测试（`npm run test`） |
-| **@vue/test-utils** ^2.5.1 | Vue 组件测试工具 |
-| **jsdom** ^29.1.1 | 测试环境（DOM 模拟） |
-| **@playwright/test** ^1.64.0 | E2E 冒烟（`npm run e2e`，仅 chromium；用例在 `e2e/`，详见 3.5） |
-| **unplugin-auto-import** | Vue/Element Plus API 自动导入 |
-| **unplugin-vue-components** | Element Plus 组件自动按需导入 |
+| `js/00-core.js` | `$ / $$ / escHtml / toast`、页面路由 `switchPage`、面板布局与拖拽 |
+| `js/05-api-client.js` | `GwApi`（请求/信封/错误/认证/WS）、`GwRepo`、`GwRealtime`、mock 数据映射 |
+| `js/01-login.js` | live 模式登录层（`POST /api/auth/login` → token → `gw:login` / `gw:unauthorized`） |
+| `js/10-model.js` | 工作台全局数据模型（驱动/通道/设备/点位）与协议/地址工具 |
+| `js/20-runtime-log.js` | 运行态（连接/采集按钮、状态栏、日志追加/暂停/角标） |
+| `js/30-workbench.js` ~ `js/38-point-view.js` | 工作台树、点位表、点位抽屉、配置校验、排序/选中交互 |
+| `js/36-config-io.js` | 本地快照 / 导入导出钩子（live 下委托桥接层） |
+| `js/20-log-rest.js` | 日志面板渲染、页签/过滤/导出/右键菜单 |
+| `js/40-chart.js` ~ `js/47-tpl.js` | 概览、转发、工具箱、报警、历史、系统、模板功能页 |
+| `js/06-live-bridge.js` | **live 模式适配桥**：拉取映射、实时值、状态轮询、写链路、模板同步、运行操作、日志流、系统只读数据、页面收敛 |
+| `js/99-boot.js` | 本地快照恢复（mock）、首屏默认选中、预览参数、适配层 bootstrap |
 
-### 3.3 前端目录结构
-
-```
-gateway-web/src/
-├── api/                # REST 接口封装（40+ 模块，按业务域分组）
-│   ├── acquisition/    # 采集域：devices/points/protocols/buses/topology...
-│   ├── runtime/        # 运行环境：env/gatewayConfig/inflight/token
-│   ├── system/         # 系统域：auth/auditLog/certificates/license/network/ota...
-│   ├── uplink/         # 上联域：uplink/webhook/config
-│   ├── generated/      # ts-rs 从 Rust struct 自动生成的 TS 类型（勿手改，cargo test export_ts_types 重新生成）
-│   ├── http/           # 传输层：instance/request/响应拦截器/日志脱敏/登出门（barrel 出口 index.ts）
-│   └── protocolTools/  # 协议工具按业务域分组的接口模块
-├── assets/             # 静态资源（全局样式等）
-├── components/         # 通用展示组件（DataTable/StatCard/SectionHeader/ErrorBoundary...）
-│   ├── dataTable/      # 表格子组件（普通表 / 虚拟滚动 / 分页器 / 错误条），DataTable.vue 为组合入口
-│   └── industrial/     # 工业场景控件（波特率/校验位/Modbus 地址输入等）
-├── composables/        # 组合式函数（80+ 个，按域分 10 个子目录：core/acquisition/auth/config/
-│                       #   dashboard/data/devices/layout/system/uplink；
-│                       #   详见 composables/README.md 分类与边界约定）
-├── mock/               # 仅放「模拟后端」模块（现仅 1 个：用户权限演示数据，dev 模式下按需
-│                       #   动态加载、生产构建被整链消除）；mocks.spec.ts 做孤儿检测，
-│                       #   页面接入真实 API 后强制删除对应 mock
-├── router/             # 路由配置（index.ts 装配 + routes/index.ts 页面路由，按业务域登记）
-├── stores/             # Pinia 状态（auth/gateway/healthReport/notifications/requestLog/
-│                       #   sessions/theme/tier/websocket 共 9 个 store；仅放跨页面共享状态，
-│                       #   页面内数据由 composables 持有，见 composables/README.md 边界约定）
-├── test/               # 测试 setup（vitest，测试文件 .spec.ts 与源码 co-locate）
-├── types/              # 全局类型（角色、RouteMeta 增强）
-├── utils/              # 工具函数（顶层留 12 个通用模块，其余按主题分 10 个子目录）
-│   ├── chart/          # echarts 封装/主题/图表样式/降采样
-│   ├── health/         # 健康状态/判级/北向健康/诊断报告
-│   ├── csv/            # 导入导出 CSV/ZIP
-│   ├── hex/            # 字节编解码/十六进制帧与转储
-│   ├── error/          # 错误码/全局错误处理/表单字段错误/诊断提示
-│   ├── time/           # 时间格式化（通用/实时/日期）
-│   ├── storage/        # 网关上下文/本地存储/安全存储/脏标记
-│   ├── ui/             # 确认框/剪贴板/状态取色/质量标签/表格高亮/行键/导航/图标
-│   ├── config/         # 配置默认值/片段/退避预设/点位默认值/容量规划/并发
-│   ├── device/         # 设备地址换算/复制/通信状态/证据/点位字段/公式引擎
-│   └── websocket/      # WebSocket 客户端（连接/心跳/重连/分发/订阅/连接池），index.ts 为出口
-├── views/              # 业务页面（140+ .vue：页面 + 同域子组件，一级目录 = 业务域：
-│                       #   overview/devices/points/acquisition/data/uplink/ops/system/auth 等）
-│   └── layout/         # 框架外壳（Sidebar/Topbar 及其组合式函数）
-│       └── menu/       # 侧边菜单分组与侧栏搜索索引数据源
-├── app/                # 应用装配层（入口与根组件）
-│   ├── App.vue         # 根组件
-│   └── main.ts         # 入口（Pinia/Router/ElementPlus 注册）
-```
-
-**大文件拆分约定（W2-#15/#16）**：单文件超过 ~800 行即视为「巨型文件」，必须按职责拆为
-同域子目录 + barrel 出口（`index.ts` 原样再导出全部对外符号），调用方 import 路径不变；
-组件拆分为「主组件（状态与编排）+ 子组件（渲染）」，composable 拆分为「index 组合根 +
-按职责分模块」。拆分只改结构不改行为，既有 spec 必须原地继续通过。
-
-**约定已 lint 化（O-8）**：`eslint.config.js` 的 `max-lines`（800 行）把它变成机器断言。
-未登记文件超限即 warning——CI 用 `--max-warnings 0` 跑 lint，所以等于阻断。
-存量超限文件登记在**冻结账本**
-[`scripts/line_budget_frozen.txt`](../../scripts/line_budget_frozen.txt)（与后端共用同一份，
-前端条目写 `gateway-web/src/...`，格式同为 `路径<TAB>行数上限`），
-账本里的条目带**单文件硬上限**，超出即 lint error——存量不能悄悄长回去；
-拆到 800 行以内后请把对应行从账本删掉。测试文件（`*.spec.ts` / `*.test.ts`）与
-自动生成物（`src/api/generated/`、`src/utils/ui/ep-icons-compact.ts`）不纳入。
-仓库级门禁 `scripts/deploy_lint.ps1` 的 C24 段现在**同时扫描前端**
-（`gateway-web/src`）与三个后端 crate（`gateway-core` / `gateway-api` / `gatewayd`），
-同一份账本、同一套规则：未登记的新文件 > 800 行、或已登记文件超过其上限，都直接判 FAIL。
-
-**为什么是 800 而不是 500**：500 行的阈值把「正常但偏大」的模块也逼成巨型文件，
-于是每次加功能都要先拆文件，拆分本身又制造新文件与新 PR —— 门禁从「防失控」
-退化成「无限拆分」。800 行是可读性与不失控之间的平衡点；确需更宽的口径，
-唯一办法是在同一个 PR 里显式改基线文件（账本改动会进 review，不会被静默绕过）。
-
-### 3.4 路由 meta 与命名约定
-
-- 命名分层：**目录 = 业务域（名词）**，**页面 = 对象 + 视图能力**（`DeviceTopology` / `PointHub` / `DataPipelineHub`），Hub 容器统一 `*Hub.vue`；
-- 路径语义 = `/<业务域>[/<视图能力>]`（如 `/devices/topology`、`/system/config`），Hub 内 tab 一律用 `?tab=<name>` 表达；**已下线/已合并的页面，其旧 path 保留 redirect 别名**（兼容旧书签与外部链接），不为仍在线的 tab 另建别名；
-- 路由 `name` 与页面组件名一致，便于从路由反查文件；页面路由统一在 [routes/index.ts](../../gateway-web/src/router/routes/index.ts) 维护，`title` / `requireAdmin` 直接写在记录的 `meta` 中；
-- v2.0 起路由不再携带 `tier`：调试/分析/批量功能对所有档位（含失效态）免费，`tier` 不参与访问控制（历史 tier 守卫与 `promoteMeta` 提升逻辑已移除）；
-- 消费方（面包屑 `Layout.vue`、`document.title` 的 `main.ts` afterEach、admin 守卫）一律从 `meta` 读取。
-
-### 3.5 Hub 检查器、会话目标与表计寻址边界
-
-**检查器只服务 HubShell。** 断点唯一事实源是 `composables/core/useInspector.ts`：Hub 根节点上报自身壳层宽度（含页签导航列），`<960` 为 `dialog`，`960–979` 为 `drawer`，`≥980` 为 `inline`；同一份宽度还驱动页签导航形态（`≤1240` 改顶部横条，写到 `data-nav-mode`），把 132px 让给内容区，使 1366×768 + 125% 缩放（壳层约 997px）也能常驻第三栏。`HubShell` 将三态写到 `data-inspector-mode`，CSS 不再另写像素断点，也不用视口媒体查询（否则 1241 视口 + 宽侧栏会同时出现「竖导航 + 内联检查器」）。检查器默认宽 340px（`useInspectorResize.ts`，可拖 320–560）。非 Hub 页、未知宽度和脱离壳层的测试环境一律为 `dialog`，使用原有 `el-dialog`；`SideInspector` 找不到 `#hub-inspector-target` 时不渲染。**非 Hub 页明确不接第三栏检查器，也不要通过视口媒体查询绕过该边界。**
-
-**会话条只承载单对象操作目标。** 显隐与字段由 `views/layout/sessionVisibility.ts` 按路由/tab/sub 判断：点位读写、采集诊断等“设备/点位是动作必要输入”的页面可接入 `useObjectSession`；总线扫描只显示总线。设备/点位/日志/历史/质量/抓包等页面的同名字段是**列表筛选条件**，空值表示“全部”，不得共用“默认第一台设备/第一个点位”的会话初始化逻辑，也不得把空筛选改写成默认第一项。批量命令是多目标选择，同样不显示单目标会话条。
-
-**DLT645/CJT188 分开保存通信地址与数据标识。** 设备 `address` 是表计通信地址；点位 `data_id` 是 DI。向导和批量新增会把设备通信地址带入点位 `address`，DI 单独编辑，不得把 DI 填进设备或点位的 `address`。DLT645 DI 固定 8 位 HEX；CJT188-2004/2018 为 4 位 HEX，Vendor7 为 14 位 HEX。已知总线 `variant` 时按方言校验；普通点位表单没有总线上下文时接受 CJT188 的 4/14 位两种合法长度。其它非 Modbus 协议继续使用各自的原始点位地址，不套用表计规则。
-
-**通知与运行异常共用顶栏抽屉。** 铃铛打开“通知”页签，健康主体打开“运行异常”页签；后者复用 `useLayoutClock` 的同一份轮询数据，完整异常清单仍跳转 `/system?tab=logs&sub=attention`。断连重连、备用网关与中止在飞请求仍由健康徽章旁的处置菜单提供；安全风险、License 提醒和开发期请求日志不并入该抽屉。
-
-### 3.6 E2E 冒烟（Playwright）
-
-- 运行：`npm run e2e` 一条命令，webServer 自动编排**空配置 gatewayd**（`scripts/e2e/start-gateway.mjs`：临时目录写配置 + /health/live 轮询 + 退出清理）与 **vite dev server :5199**，测试结束自动回收；
-- 范围（DOC-F1 修订，2026-11-23；2026-12-05 更新）：仅 chromium、串行（workers=1）、retries=0；核心 spec 为 `smoke` / `routes-deep` / `write-flows` / `debug-paths` / `hub-tabs`，覆盖只读冒烟（栈健康 / 登录 / 路由巡游 / 登出）+ 写链路（配置保存 / 点位增删 / 点位读写 / 采集调试能力门控）。另有 `inspector-session-acceptance.spec.ts`，用前端接口夹具验证全局会话条、宽窄屏第三栏切换、草稿保留和脏表单关闭，不保存业务数据。暗色持久化与 404/降级路由已由 vitest 覆盖；真实后端 e2e 只保留「真实浏览器 + 真实后端」才能验证的链路。写操作均针对 E2E 隔离网关，不碰真实串口 / MQTT / OTA。精确用例数见 `e2e/*.spec.ts` 现场统计；
-- 用例约定：禁止固定 sleep，只用 web-first 断言；定位优先 role / placeholder / 可见文本；浏览器形态下登录页不再触发局域网扫描（`isTauri()` 为 false 时直接跳过 discovery），`e2e/helpers.ts::stubLanDiscovery` 仍拦截 `/health/live` 作为兜底；
-- CI：`.github/workflows/ci.yml` 的 `e2e` job（ubuntu）为**强制门禁**——用例失败即阻塞合并；失败报告 / trace 见 Actions artifact `e2e-playwright-report`（`if: always()` 上传，失败时也能取到现场）。
-
-### 3.7 运行形态：桌面端 vs 浏览器直连
-
-`api/runtime/env.ts::isTauri()` 区分两种运行形态，决定登录页字段与网络地址来源：
-
-| 形态 | 登录页 | API / WS 地址来源 |
-|---|---|---|
-| 桌面端（Tauri，`gateway-desktop/`） | 网关地址输入 + 局域网发现扫描 | 用户填写 / 发现结果写入 `stores/gateway` |
-| 浏览器直连（网关 `ui-dist` 自托管） | 只填用户名 / 密码，顶部展示当前直连主机 | 同源：API `baseURL: '/'`，WS `ws(s)://<window.location.host>/ws/...` |
-
-浏览器直连是现场「笔记本网线直连网关」的主用形态；网关侧需开启 `listen_addr`、设置 `password_hash`
-并部署 `ui-dist`，详见 [deployment.md §8.3](deployment.md)。
+- 资源：`gateway-web/contracts/`（v1.0 目标设计契约，见 §7）、`gateway-web/docs/`、`gateway-web/scripts/`、`gateway-web/迭代记录/`、`gateway-web/设计依据/`。
 
 ---
+
+## 2. 双运行模式
+
+| 模式 | 触发 | 行为 |
+|---|---|---|
+| `mock`（默认） | 无 `?api=` 且 `localStorage.gwApiMode` 未设置；双击 `workbench-ui.html` | 不发起网络请求；页面读写全局模型；`cfgSave/cfgLoad` 读写 `localStorage['gwcfg.v1']`；登录层隐藏；保留全部离线演示能力 |
+| `live` | `?api=live` 或 `localStorage.gwApiMode='live'` | 后端为唯一事实源；不读写 `gwcfg.v1` 业务配置；显示登录层；所有写操作走真实后端 API；缺失能力只读/禁用/隐藏并说明 |
+
+- `localStorage` 在 live 模式仅保存：`gateway_api_token`、`gwApiMode`、布局/密度/上次设备等 UI 偏好。
+- 登录：token 存 `localStorage['gateway_api_token']`，请求带 `Authorization: Bearer <token>`；WS 通过 `Sec-WebSocket-Protocol: bearer.<token>` 鉴权；401/业务码 8000 派发 `gw:unauthorized` 弹出登录层。
+- 响应：统一解包 `{code:0,message,data}`（登录端点豁免信封返回裸 `{token}`）；错误码与常见英文错误在 `05-api-client.js` 映射为中文提示。
+
+---
+
+## 3. live 适配桥（`06-live-bridge.js`）
+
+### 3.1 只读拉取与实时更新
+
+- 收到 `gw:login` 后并行拉取 `GET /api/config`、`GET /api/templates`、`GET /api/status`、`GET /api/buses/paused`；
+- 把后端 `buses` 映射为前端通道、驱动按协议派生、`devices` 映射为设备、`GET /api/devices/:id/points`（回退 `config.points`）映射为点位；模板映射为 `pointTemplates`（id 前缀 `be:`）；
+- 实时值走 `/api/realtime` 原始 `DataPoint[]` 批次，按 `point_id` 更新前端点位并局部刷新；10 秒轮询 `/api/status` 校准数值/质量/离线态/暂停总线；
+- 状态栏插入 `#liveBadge` 徽标：`实时 · 已连接` / `实时 · 已连接 · 暂停 n/m 条总线` / `连接中` / `重连中` / `保存失败 · 未写入`。
+
+### 3.2 写链路
+
+- **资源级 CRUD（Step 4b）**：`planModelOps()` 对比远端配置与目标序列化结果，按依赖顺序调用设备/点位/模板 CRUD；仅提交白名单字段；多条操作遇瞬时冲突（如批量地址互换）自动回退整包 `validate → POST /api/config`；操作失败刷新远端底稿并提示，不做假保存。
+- **字段口径（P0）**：点位 `desc` / `en` 已映射后端 `PointConfig.description` / `enabled`（停用点不进入采集调度）；模板展开点位在 live 下只读（抽屉禁用 + 行标「模板」+ 就地编辑/删除拦截并提示去点位模板页）；模板虚拟点仍禁止保存；驱动/通道弹窗仅保留可映射字段（超时/重试/重试间隔→bus，新建通道名作为 port_name），其余禁用并说明。
+- **整包回退（Step 4a）**：总线变更、未绑定设备的新点位等走 `POST /api/config/validate` → `POST /api/config`；请求体以最近一次 `GET /api/config` 为底合并保留未映射节与脱敏占位。
+- **导出/导入**：导出 `GET /api/config` 脱敏 JSON；导入仅接受后端 GatewayConfig 格式，校验后整包替换并重新拉取。
+- **模板同步**：`POST /api/templates` / `DELETE /api/templates/:name`，以原始模板为底保留未映射字段；重命名先存新名再删旧名。
+
+### 3.3 运行操作（Step 5）
+
+- **写点位**：抽屉「写值」/点表「更多 → 写入值/批量写入」→ 统一弹窗 `#ptWriteModal`（点位 ID/地址/类型/当前值/`write_min~write_max`/可写范围、操作人、幂等键、回读开关）→ `POST /api/point-tools/write`；结果表逐条 status/outcome/quality/原因，5102 结果未知突出提示禁止盲目重试，4011 越界单独说明；只读点前端拦截，后端白名单二次校验。
+- **立即读取**：抽屉「读取」→ `GET /api/points/:id/read`（真实发起现场采集），成功回填数值/质量，失败提示后端原因。
+- **回收站 / 批量工具**：点位「更多 → 点位回收站」列表/恢复/彻底删除/清空（`/api/point-trash`、`/api/points/:id/restore`）；「批量工具」查找替换、地址偏移、克隆设备（`/api/point-tools/*`），执行前确认并热重载刷新模型。
+- **虚拟点位（D3=A）**：`buildModel` 拉取 `GET /api/point-tools/virtual` 追加为 `devicePoints` 中 `virt` 行（`device_id` 空挂未绑定/首台设备，不产生假设备分组）；抽屉保存/新增/删除走专用接口；公式转换 `{point_id}` ↔ `Rk` + 源寄存器绝对地址（`0/1/3/4` 区号 + `address_num+1`），保存时源寄存器必须匹配当前设备已有测点；整包序列化跳过虚拟点位。
+- **总线暂停/恢复**：「停止调试」暂停全部总线，「开始调试」恢复被暂停总线；「连接/断开」无后端对应接口，live 下禁用并说明原因。
+- **日志**：登录后清空演示事件 → `GET /api/diagnostics/logs/download?lines=300` 首屏 → WS `/api/diagnostics/logs` 实时追加；live 隐藏「仅当前设备/仅当前测点」筛选。
+- **历史数据**：`GET /api/history` 单点位查询（`step` 分钟 → `downsample` 秒），错误按 400/401/授权/5xx/网络细分中文原因、空数据单独提示；live 导出优先 `GET /api/history/export`（fetch + Bearer 下载 blob 并读取 `X-History-*` 提示），失败保留本地 CSV 兜底。
+- **系统信息与运维**：系统配置页分组接入真实数据与写操作——改密（`POST /api/auth/password`，自动切换轮换 token）、NTP 子集编辑（`GET /api/config` → validate → `POST /api/config`，二次确认热重载）、证书列表/上传/续期、日志归档带 token 下载、审计日志查询弹窗（`GET /api/audit/logs`）、看门狗服务/事件与内部服务重启（主进程禁用并说明）、健康报告与磁盘历史；`POST /api/ntp/sync` 立即校时保留。
+
+### 3.4 页面收敛（Step 6）
+
+- 侧边栏「北向配置 / 报警配置」在 live 下禁用，点击 toast 说明原因；
+- 直接通过 URL 进入时在页面顶部注入实时模式横幅并禁用相关写按钮；
+- 概览 KPI 使用 `/api/status` 真实字段，趋势区改用 `/api/diagnostics/stats` 真实汇总/错误分布/设备统计，通道负载优先 `/api/diagnostics/bus-load` 的 utilization，健康问题来自 `/api/health/report` 并入体检与待关注；隐藏「模拟数据」徽标；
+- 报警判定 `alarmTriggerList/alarmSyncEvents` 在 live 返回空，禁止用模拟采样伪造告警与日志；
+- 系统配置页不再展示 `SYS_DEFAULT` 演示值，字段全部只读来自后端。
+
+---
+
+## 4. 静态托管与缓存
+
+- `gateway-api/src/web/mod.rs`：静态目录解析 `GATEWAY_WEB_DIR` → `./ui-dist` → `./gateway-web` → `../gateway-web`；入口优先 `index.html`，其次 `workbench-ui.html`，缺失时回退内置 `builtin_ui.html`；
+- `/api/*` 未命中不落入 SPA，返回 404 JSON；
+- 静态资源响应统一 `Cache-Control: no-cache`（前端无内容 hash）；`/` 与 `/workbench-ui.html` 以及相对路径 `css/*`、`js/*` 均可用。
+
+---
+
+## 5. 配置与数据存放（live）
+
+- 后端是唯一配置真源：`config.json`（由 `GATEWAY_CONFIG_PATH` 或默认路径指定）、SQLite 队列/版本库、日志目录 `./logs`（`GATEWAY_LOG_DIR`）、诊断日志路径 `GATEWAY_DIAG_LOG`（默认 `./logs/gateway.log`）。
+- 前端不保存业务配置；`gwcfg.v1` 仅在 mock 模式使用。
+
+---
+
+## 6. 回归与验证
+
+### 6.1 自动化
+
+```bash
+node gateway-web/scripts/contract-check.mjs   # 契约样例与文档引用一致性
+node gateway-web/scripts/regression.mjs       # 隔离 gatewayd 全链路 API/静态/WS 回归
+cargo test --lib                              # 后端核心库单测
+cargo test -p gateway-api --lib               # Web API 单测
+```
+
+- `regression.mjs` 自动用临时目录 + 临时配置启动 `gatewayd`（清理 `GATEWAY_*` 环境变量，复制内置模板到临时目录，动态端口），覆盖：静态入口与缓存头、匿名读 401/登录/坏 token/whoami、配置与模板读取、设备/点位/模板 CRUD、点位 `description`/`enabled` 落库与停用点不进入调度、整包地址互换校验/保存、config validate、写点位回执、历史查询、总线暂停/恢复、version/ntp/diagnostics/stats/logs/metrics、日志 tail、realtime 与 logs 的 WS 子协议握手；P1 新增立即读取、回收站 list/restore/purge/清空、虚拟点位 CRUD/recalc、查找替换/地址偏移/克隆/导出、证书/看门狗/健康报告/磁盘历史/总线负载/审计过滤、历史导出响应头、NTP 安全子集整包落盘、改密与 token 轮换（共 83 项断言）；不触碰仓库配置与数据文件。
+- 也可用 `--base-url` + `--token` 复用已有实例（此时匿名读/登录断言按实例配置跳过或仍验证）。
+
+### 6.2 浏览器手工回归口径
+
+| 场景 | 验收点 |
+|---|---|
+| live 登录 | `?api=live` 显示登录层；错密码中文报错；admin/admin 登录后工作台加载、徽标「实时 · 已连接」、刷新保持登录、退出回登录层 |
+| live 概览 | 趋势区展示近 24h 采集统计卡片/错误分布/设备统计；通道负载为后端 utilization（无采样「—」）；健康问题并入体检与待关注；KPI 为后端真实值；无「模拟数据」徽标；控制台零错误 |
+| live 历史 | 选择测点自动查询，标注「网关后端历史库」，有/无数据/参数非法/授权/网络错误均明确展示；导出走带 Bearer 的后端 CSV 并读取 X-History-* 提示；无模拟采样 |
+| live 日志 | 首屏出现真实网关日志；操作（保存/暂停等）产生的新日志实时追加；系统页可按日期下载归档、打开审计日志查询弹窗 |
+| live 运行操作 | 停止调试 → 徽标暂停 n/m 且状态「调试已停止」；开始调试 → 恢复；连接按钮禁用并有说明 |
+| live 写值 | 只读点点击「写入值」提示只读；可写点打开统一弹窗显示点位信息/可写范围，输入数值确认后展示逐条回执（含 5102 禁止盲目重试说明）与读回核实；批量写入对勾选点生效 |
+| live 点位工具 | 「读取」回填或中文失败提示；「点位回收站」可列表/恢复/彻底删除/清空；「批量工具」查找替换/地址偏移/克隆设备可用并热重载刷新 |
+| live 虚拟点位 | 新增虚拟点位源寄存器需匹配当前设备已有测点，保存后出现在同设备点表且描述显示公式；编辑/删除走 /api/point-tools/virtual |
+| live 系统页 | 各分组真实数据渲染：时间/NTP 可保存 NTP 配置、用户分组可改密、日志分组下载归档与审计查询、硬件分组健康报告/看门狗/磁盘趋势、关于分组证书列表/上传/续期；只读字段与禁用按钮有原因说明 |
+| live 禁用页 | 点击北向/报警入口提示原因且不切页；直接 `?page=forward|alarm` 显示实时模式横幅 |
+| mock 回归 | `?api=mock` 无登录层、保留模拟徽标/趋势与模拟历史、系统可编辑、北向/报警正常切换、日志有演示事件；live 专属菜单项（写入值/批量写入/回收站/批量工具/抽屉读值）隐藏且无 JS 错误 |
+
+---
+
+## 7. 遗留与边界
+
+- `gateway-web/contracts/` 为冻结的 v1.0 **目标设计契约**（`/api/v1`、camelCase、If-Match、cookie/CSRF、alarm-rules/forward-targets 等），当前实现不按该契约访问，详见 [`docs/frontend-integration.md`](../frontend-integration.md) §7。
+- 后端缺失能力（系统配置写接口、报警规则 CRUD、北向多目标/规则 CRUD、概览趋势统计等）在 live 模式已降级为只读/禁用/说明；后端独有能力（protocol-tools、access、quality、license、device-ops 等）未建 UI。
+- 旧 Vue 前端的构建/测试命令（`npm run build/test/e2e`）已不适用于当前 `gateway-web/`。

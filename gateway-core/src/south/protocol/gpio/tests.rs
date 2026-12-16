@@ -33,6 +33,8 @@ fn make_point(id: &str, address: &str, data_type: Option<&str>) -> PointConfig {
         writable: false,
         write_min: None,
         write_max: None,
+        description: None,
+        enabled: true,
     }
 }
 

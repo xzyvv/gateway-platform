@@ -1,0 +1,274 @@
+const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
+/* HTML 转义：所有进入 innerHTML 的动态值（点位名 / 设备名 / 通道名等用户输入）都必须经过它 */
+const escHtml = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+/* 提示条排队：连续操作时后一条不再顶掉前一条，队列最多 3 条，相邻重复自动去重 */
+const toastQueue = [];
+let toastBusy = false;
+function toast(msg){
+  if(msg === undefined || msg === null || msg === '') return;
+  msg = String(msg);
+  if(msg === toastQueue[toastQueue.length - 1]) return;
+  if(toastQueue.length >= 3) toastQueue.shift();
+  toastQueue.push(msg);
+  if(!toastBusy) nextToast();
+}
+function nextToast(){
+  const t = $('#toast');
+  const msg = toastQueue.shift();
+  if(msg === undefined){ toastBusy = false; return; }
+  toastBusy = true;
+  t.textContent = msg;
+  t.classList.add('show');
+  /* 时长随文案长度伸缩：短提示保持轻快，长错误（地址重复等）留足阅读时间，上限 5 秒 */
+  setTimeout(() => {
+    t.classList.remove('show');
+    setTimeout(nextToast, 180);   /* 等淡出结束再显示下一条 */
+  }, Math.min(5000, 1800 + msg.length * 40));
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-toast]');
+  if(b) toast(b.dataset.toast);
+});
+
+/* 弹窗内回车 = 点「确定」：输入框里敲回车直接提交，不必移鼠标。
+   textarea / 按钮上的回车保留原生行为，避免抢掉换行或按钮激活。 */
+function bindEnterSubmit(rootId, saveId){
+  const root = $('#' + rootId); if(!root) return;
+  root.addEventListener('keydown', e => {
+    if(e.key !== 'Enter' || e.isComposing) return;
+    /* 按钮 / 下拉 / 多行文本保留原生键盘行为，避免误触发保存 */
+    if(['TEXTAREA', 'BUTTON', 'SELECT'].indexOf(e.target.tagName) >= 0) return;
+    e.preventDefault();
+    const btn = $('#' + saveId);
+    if(btn && !btn.disabled) btn.click();
+  });
+}
+/* 弹窗焦点陷阱：Tab / Shift+Tab 只在弹窗内部循环，不会跑到背后的页面 */
+function trapModalFocus(mask){
+  mask.addEventListener('keydown', e => {
+    if(e.key !== 'Tab') return;
+    const items = [...mask.querySelectorAll(
+      'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
+    )].filter(el => el.offsetParent !== null);   /* 跳过被隐藏的控件 */
+    if(!items.length) return;
+    const first = items[0], last = items[items.length - 1];
+    if(e.shiftKey && document.activeElement === first){ e.preventDefault(); last.focus(); }
+    else if(!e.shiftKey && document.activeElement === last){ e.preventDefault(); first.focus(); }
+  });
+}
+$$('.modal-mask').forEach(trapModalFocus);
+/* 弹窗关闭后把焦点还给触发元素，键盘用户不必重新 Tab 一圈 */
+let modalFocusFrom = null;
+function rememberModalFocus(){ modalFocusFrom = document.activeElement; }
+function restoreModalFocus(){
+  const el = modalFocusFrom; modalFocusFrom = null;
+  if(el && document.contains(el) && typeof el.focus === 'function') el.focus();
+}
+/* 页面路由：工作台 + 4 张独立功能页（概览 / 转发配置 / 工具箱 / 系统配置）
+   —— 功能页各自独立设计，不复用工作台的拓扑树、点位表、消息日志、工具栏、右键菜单与弹窗 */
+const app = $('.app');
+const PAGE_INFO = {
+  overview: {title:'概览',     icon:'i-grid',      desc:'网关运行状态、通道在线率、采集点数与告警统计的总览页面。'},
+  template: {title:'点位模板', icon:'i-file',      desc:'品牌型号寄存器映射模板的维护页面，供南向配置按模板批量铺点。'},
+  forward:  {title:'北向配置', icon:'i-terminal',  desc:'数据上送目标的通道参数与上送规则配置页面。'},
+  alarm:    {title:'报警配置', icon:'i-bell',       desc:'按测点配置越限与状态报警规则，决定告警级别与触发动作。'},
+  history:  {title:'历史数据', icon:'i-history',    desc:'按测点查询历史采样值、统计极值并导出数据。'},
+  toolbox:  {title:'工具箱',   icon:'i-toolbox',   desc:'报文调试、串口助手、端口扫描等运维辅助工具集合。'},
+  system:   {title:'系统配置', icon:'i-settings',  desc:'用户权限、设备网络、时间与日志等系统级参数配置。'}
+};
+/* 当前功能页 key：'workbench' 表示工作台，其余为 PAGE_INFO 中的键 */
+let curPage = 'workbench';
+function switchPage(key){
+  const fromPage = curPage;
+  const work = key === 'workbench' || !PAGE_INFO[key];
+  /* 离开工作台前：抽屉里有未保存修改先确认，取消则中止本次切页 */
+  if(!work && curPage === 'workbench' && typeof confirmDiscardDrawer === 'function'
+     && !confirmDiscardDrawer('切换页面')) return false;
+  /* 离开北向配置页前：目标表单 / 规则抽屉 / 规则草稿有未保存修改先确认 */
+  if(curPage === 'forward' && key !== 'forward'){
+    if(typeof fwLeaveGuard === 'function' && !fwLeaveGuard()) return false;
+    if(typeof fwLeaveCleanup === 'function') fwLeaveCleanup();
+  }
+  /* 离开北向页时清掉「从报警跳转而来」的临时上下文，避免下次回来看到过期来源 */
+  if(curPage === 'forward' && key !== 'forward' && typeof fwClearAlarmCtx === 'function') fwClearAlarmCtx(false);
+  /* 离开报警配置页前：当前规则有未保存修改先确认 */
+  if(curPage === 'alarm' && key !== 'alarm' && typeof alarmLeaveGuard === 'function'
+     && !alarmLeaveGuard()) return false;
+  /* 离开系统配置页前把当前分组的输入收进草稿，否则未保存的编辑会丢 */
+  if(curPage === 'system' && key !== 'system' && typeof sysWriteForm === 'function') sysWriteForm();
+  /* 离开点位模板页前：模板信息有未保存修改时先确认 */
+  if(curPage === 'template' && key !== 'template' && typeof tplLeaveGuard === 'function'
+     && !tplLeaveGuard()) return false;
+  curPage = work ? 'workbench' : key;
+  if(fromPage === 'history' && curPage !== 'history' && typeof hsLeaveHistoryUrl === 'function') hsLeaveHistoryUrl(curPage);
+  app.classList.toggle('page-other', !work);
+  app.setAttribute('data-fp', curPage);
+  $$('.menu-rail .rail-item').forEach(x => x.classList.toggle('on', x.dataset.page === curPage));
+  if(!work){
+    /* 离开工作台时收起浮层，避免弹窗遮罩 / 抽屉 / 右键菜单悬浮在功能页上 */
+    if(typeof closeChModal === 'function') closeChModal();
+    if(typeof closeDevModal === 'function') closeDevModal();
+    if(typeof closeDrvModal === 'function') closeDrvModal();
+    if(typeof closeCtxMenu === 'function') closeCtxMenu();
+    if(typeof closeDrawer === 'function') closeDrawer(true);
+  }
+  /* 功能页首次进入时渲染对应内容 */
+  if(curPage === 'overview')  renderOverview();
+  if(curPage === 'forward')   renderForward();
+  if(curPage === 'toolbox')   renderToolbox();
+  if(curPage === 'alarm')     renderAlarm();
+  if(curPage === 'history')   renderHistory();
+  if(curPage === 'system')    renderSystem();
+  if(curPage === 'template')  renderTemplates();
+  return true;
+}
+$$('.menu-rail .rail-item').forEach(i => i.addEventListener('click', () => {
+  /* 点当前页不应重绘表单：重绘会清掉未保存的输入 */
+  if(i.dataset.page === curPage) return;
+  switchPage(i.dataset.page);
+}));
+/* 关闭 / 刷新页面时同样保护未保存输入；浏览器只允许弹通用的离开确认，无法自定义按钮文案 */
+window.addEventListener('beforeunload', e => {
+  const dirty = (curPage === 'forward' && (
+      (typeof fwFormDirty === 'function' && fwFormDirty())
+      || (typeof fwRuleFormDirty === 'function' && fwRuleFormDirty())))
+    || (curPage === 'alarm' && typeof alarmDirty === 'function' && alarmDirty())
+    || (curPage === 'template' && typeof tplHasPendingChanges === 'function' && tplHasPendingChanges())
+    /* 系统配置草稿跨页保留；即使用户已切到别的功能页，刷新 / 关闭仍会丢，所以不限当前页 */
+    || (typeof sysDirty === 'function' && sysDirty());
+  if(!dirty) return;
+  e.preventDefault();
+  e.returnValue = '';
+});
+
+/* 菜单栏 / 通道配置栏 / 消息日志栏 显示 / 隐藏：
+   入口收进面板自身（头部折叠键）、分隔条双击、快捷键，顶栏只留业务动作 */
+const PANELS = {
+  rail: {cls:'rail-hidden', name:'菜单栏', fold:'railFold', restore:'railRestore', hotkey:'Ctrl+B'},
+  ch:   {cls:'ch-hidden',   name:'通道配置栏', fold:'chFold',   restore:'chRestore',   hotkey:'Ctrl+Shift+B'},
+  log:  {cls:'log-hidden',  name:'消息日志栏', fold:'logFold',  restore:'logRestore',  hotkey:'Ctrl+`'}
+};
+/* 工作台面板布局：宽度 / 高度 / 折叠状态 / 表格最大化状态统一持久化。
+   首次窄屏进入默认收起日志栏，把高度让给点位表；用户手动展开后会记住。 */
+const WB_LAYOUT_KEY = 'gw.wbLayoutV1';
+const WB_LAYOUT_DEFAULT = {chW:306, logH:210, railHidden:false, chHidden:false, logHidden:false, tableMax:false};
+let wbLayout = Object.assign({}, WB_LAYOUT_DEFAULT);
+(function loadWbLayout(){
+  let saved = null;
+  try{ saved = JSON.parse(localStorage.getItem(WB_LAYOUT_KEY) || 'null'); }catch(e){}
+  if(saved && typeof saved === 'object'){
+    const num = (v, min, max, def) => {
+      const n = Number(v);
+      return isFinite(n) ? Math.max(min, Math.min(max, Math.round(n))) : def;
+    };
+    wbLayout.chW = num(saved.chW, 220, 480, WB_LAYOUT_DEFAULT.chW);
+    wbLayout.logH = num(saved.logH, 110, 460, WB_LAYOUT_DEFAULT.logH);
+    wbLayout.railHidden = !!saved.railHidden;
+    wbLayout.chHidden = !!saved.chHidden;
+    wbLayout.logHidden = !!saved.logHidden;
+    wbLayout.tableMax = !!saved.tableMax;
+  }else if(window.innerWidth <= 1180){
+    wbLayout.logHidden = true;
+  }
+})();
+function saveWbLayout(patch){
+  if(patch) Object.assign(wbLayout, patch);
+  try{ localStorage.setItem(WB_LAYOUT_KEY, JSON.stringify(wbLayout)); }catch(e){}
+}
+function applyWbLayout(){
+  app.style.setProperty('--ch-w-user', wbLayout.chW + 'px');
+  app.style.setProperty('--log-h-user', wbLayout.logH + 'px');
+  ['rail','ch','log'].forEach(k => app.classList.toggle(PANELS[k].cls, !!wbLayout[k + 'Hidden']));
+  app.classList.toggle('table-max', !!wbLayout.tableMax);
+  const btn = $('#btnTableMax');
+  if(btn){
+    btn.setAttribute('aria-pressed', wbLayout.tableMax ? 'true' : 'false');
+    btn.title = wbLayout.tableMax ? '还原表格（Esc 亦可）' : '最大化表格（再点还原，Esc 亦可）';
+    const lbl = btn.querySelector('span');
+    if(lbl) lbl.textContent = wbLayout.tableMax ? '还原表格' : '最大化表格';
+  }
+}
+function resetWorkbenchLayout(){
+  Object.assign(wbLayout, WB_LAYOUT_DEFAULT);
+  app.classList.remove('table-max');
+  ['rail','ch','log'].forEach(k => app.classList.remove(PANELS[k].cls));
+  app.style.setProperty('--ch-w-user', wbLayout.chW + 'px');
+  app.style.setProperty('--log-h-user', wbLayout.logH + 'px');
+  const btn = $('#btnTableMax');
+  if(btn){
+    btn.setAttribute('aria-pressed', 'false');
+    btn.title = '最大化表格（Esc 亦可）';
+    const lbl = btn.querySelector('span');
+    if(lbl) lbl.textContent = '最大化表格';
+  }
+  saveWbLayout();
+  if(typeof syncLogAuto === 'function') syncLogAuto();
+  toast('已恢复默认布局');
+}
+applyWbLayout();
+function panelHidden(key){ return app.classList.contains(PANELS[key].cls); }
+function setPanel(key, hidden){
+  const p = PANELS[key];
+  app.classList.toggle(p.cls, hidden);
+  saveWbLayout({[key + 'Hidden']: !!hidden});
+  if(key === 'log' && typeof markLogManual === 'function') markLogManual();
+  if(typeof syncDevEmptyAction === 'function') syncDevEmptyAction();
+  toast(`${p.name}已${hidden ? '收起' : '展开'}（${p.hotkey} 可切换）`);
+}
+function togglePanel(key){ setPanel(key, !panelHidden(key)); }
+Object.keys(PANELS).forEach(key => {
+  const p = PANELS[key];
+  const fold = $('#' + p.fold), rest = $('#' + p.restore);
+  if(fold) fold.addEventListener('click', () => togglePanel(key));
+  if(rest) rest.addEventListener('click', () => togglePanel(key));
+});
+/* 分隔条双击收起 / 展开：拖拽调宽调高照旧 */
+['colResizer', 'rowResizer'].forEach(id => {
+  const el = $('#' + id);
+  if(el) el.addEventListener('dblclick', () => togglePanel(id === 'colResizer' ? 'ch' : 'log'));
+});
+/* 快捷键：Ctrl+B 菜单栏、Ctrl+Shift+B 通道栏、Ctrl+` 日志 */
+document.addEventListener('keydown', e => {
+  if(!e.ctrlKey || e.altKey || e.metaKey) return;
+  const k = (e.key || '').toLowerCase();
+  if(k === 'b'){ e.preventDefault(); togglePanel(e.shiftKey ? 'ch' : 'rail'); }
+  else if(e.key === '`'){ e.preventDefault(); togglePanel('log'); }
+});
+
+/* 拖拽调整栏宽 / 栏高 */
+function bindResize(handle, axis){
+  if(!handle) return;
+  handle.addEventListener('mousedown', e => {
+    e.preventDefault();
+    handle.classList.add('drag');
+    document.body.style.cursor = axis === 'x' ? 'col-resize' : 'row-resize';
+    document.body.style.userSelect = 'none';
+    const r = app.getBoundingClientRect();
+    const railW = parseFloat(getComputedStyle(app).getPropertyValue('--rail-w')) || 0;
+    let pending = null;
+    const move = ev => {
+      if(axis === 'x'){
+        const w = Math.max(220, Math.min(480, ev.clientX - r.left - railW));
+        app.style.setProperty('--ch-w-user', w + 'px');
+        pending = {chW: Math.round(w)};
+      }else{
+        const h = Math.max(110, Math.min(460, r.bottom - ev.clientY - 26));
+        app.style.setProperty('--log-h-user', h + 'px');
+        pending = {logH: Math.round(h)};
+      }
+    };
+    const up = () => {
+      handle.classList.remove('drag');
+      document.body.style.cursor = '';
+      document.body.style.userSelect = '';
+      document.removeEventListener('mousemove', move);
+      if(pending) saveWbLayout(pending);
+    };
+    document.addEventListener('mousemove', move);
+    document.addEventListener('mouseup', up, {once:true});
+  });
+}
+bindResize($('#colResizer'), 'x');
+bindResize($('#rowResizer'), 'y');
+const resetLayoutBtn = $('#resetWbLayout');
+if(resetLayoutBtn) resetLayoutBtn.addEventListener('click', resetWorkbenchLayout);

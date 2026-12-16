@@ -1,0 +1,1184 @@
+{
+  "revision": 0,
+  "drivers": [
+    {
+      "id": "CJ/T 188-2018",
+      "name": "CJ/T 188-2018",
+      "proto": "CJ/T 188-2018",
+      "enabled": true,
+      "acq": {
+        "cycleMs": 1000,
+        "timeoutMs": 3000,
+        "retry": 3,
+        "gapMs": 1000
+      }
+    },
+    {
+      "id": "Modbus RTU",
+      "name": "Modbus RTU",
+      "proto": "Modbus RTU",
+      "enabled": true,
+      "acq": {
+        "cycleMs": 1000,
+        "timeoutMs": 3000,
+        "retry": 3,
+        "gapMs": 1000
+      }
+    },
+    {
+      "id": "Modbus ASCII",
+      "name": "Modbus ASCII",
+      "proto": "Modbus ASCII",
+      "enabled": true,
+      "acq": {
+        "cycleMs": 1000,
+        "timeoutMs": 3000,
+        "retry": 3,
+        "gapMs": 1000
+      }
+    },
+    {
+      "id": "Modbus TCP",
+      "name": "Modbus TCP",
+      "proto": "Modbus TCP",
+      "enabled": true,
+      "acq": {
+        "cycleMs": 1000,
+        "timeoutMs": 3000,
+        "retry": 3,
+        "gapMs": 1000
+      }
+    },
+    {
+      "id": "DL/T 645-2007",
+      "name": "DL/T 645-2007",
+      "proto": "DL/T 645-2007",
+      "enabled": true,
+      "acq": {
+        "cycleMs": 1000,
+        "timeoutMs": 3000,
+        "retry": 3,
+        "gapMs": 1000
+      }
+    }
+  ],
+  "channels": [
+    {
+      "id": "com1",
+      "label": "C1",
+      "name": "C1",
+      "proto": "CJ/T 188-2018",
+      "mode": "serial",
+      "enabled": true,
+      "serial": {
+        "port": "COM1",
+        "baud": 9600,
+        "dataBits": 8,
+        "parity": "none",
+        "stopBits": 1,
+        "flow": "none"
+      },
+      "network": {
+        "ip": "127.0.0.1",
+        "port": 502,
+        "timeoutMs": 1000,
+        "redundancy": {
+          "ip": "127.0.0.1",
+          "port": 502
+        }
+      }
+    },
+    {
+      "id": "com2",
+      "label": "C2",
+      "name": "C2",
+      "proto": "Modbus RTU",
+      "mode": "serial",
+      "enabled": true,
+      "serial": {
+        "port": "COM2",
+        "baud": 9600,
+        "dataBits": 8,
+        "parity": "none",
+        "stopBits": 1,
+        "flow": "none"
+      },
+      "network": {
+        "ip": "127.0.0.1",
+        "port": 502,
+        "timeoutMs": 1000,
+        "redundancy": {
+          "ip": "127.0.0.1",
+          "port": 502
+        }
+      }
+    },
+    {
+      "id": "com3",
+      "label": "C3",
+      "name": "C3",
+      "proto": "DL/T 645-2007",
+      "mode": "serial",
+      "enabled": true,
+      "serial": {
+        "port": "COM3",
+        "baud": 9600,
+        "dataBits": 8,
+        "parity": "none",
+        "stopBits": 1,
+        "flow": "none"
+      },
+      "network": {
+        "ip": "127.0.0.1",
+        "port": 502,
+        "timeoutMs": 1000,
+        "redundancy": {
+          "ip": "127.0.0.1",
+          "port": 502
+        }
+      }
+    },
+    {
+      "id": "eth0",
+      "label": "Channel_1",
+      "name": "Channel_1",
+      "proto": "Modbus TCP",
+      "mode": "network",
+      "enabled": true,
+      "serial": {
+        "port": "COM4",
+        "baud": 9600,
+        "dataBits": 8,
+        "parity": "none",
+        "stopBits": 1,
+        "flow": "none"
+      },
+      "network": {
+        "ip": "192.168.1.100",
+        "port": 502,
+        "timeoutMs": 1000,
+        "redundancy": {
+          "ip": "192.168.1.101",
+          "port": 502
+        }
+      }
+    }
+  ],
+  "devices": [
+    {
+      "id": "heat",
+      "devId": "D001",
+      "name": "设备 001 · 热量表",
+      "chId": "com1",
+      "drvId": "CJ/T 188-2018",
+      "addr": "1",
+      "meterType": "热量表",
+      "pt": "1",
+      "ct": "1",
+      "enabled": true
+    },
+    {
+      "id": "terminal",
+      "devId": "D002",
+      "name": "设备 002 · 采集终端",
+      "chId": "com1",
+      "drvId": "CJ/T 188-2018",
+      "addr": "2",
+      "meterType": "其它",
+      "pt": "1",
+      "ct": "1",
+      "enabled": true
+    },
+    {
+      "id": "sim",
+      "devId": "D003",
+      "name": "设备 3 · 仿真从站",
+      "chId": "com2",
+      "drvId": "Modbus RTU",
+      "addr": "3",
+      "meterType": "其它",
+      "pt": "1",
+      "ct": "1",
+      "enabled": true
+    },
+    {
+      "id": "meter",
+      "devId": "D004",
+      "name": "设备 4 · 电能表",
+      "chId": "com3",
+      "drvId": "DL/T 645-2007",
+      "addr": "4",
+      "meterType": "电表",
+      "pt": "100",
+      "ct": "20",
+      "enabled": true
+    },
+    {
+      "id": "tcpslave",
+      "devId": "D005",
+      "name": "设备 5 · TCP 从站",
+      "chId": "eth0",
+      "drvId": "Modbus TCP",
+      "addr": "502",
+      "meterType": "其它",
+      "pt": "1",
+      "ct": "1",
+      "enabled": true
+    }
+  ],
+  "points": {
+    "sim": [
+      {
+        "pid": "P01",
+        "name": "风机启停",
+        "unit": "—",
+        "dataType": "Boolean",
+        "scale": "1",
+        "perm": "rw",
+        "desc": "1=启动，0=停止",
+        "enabled": true,
+        "addr": "0000H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "coil",
+        "cmd": "启停控制"
+      },
+      {
+        "pid": "P02",
+        "name": "频率给定",
+        "unit": "Hz",
+        "dataType": "Float",
+        "scale": "0.01",
+        "perm": "rw",
+        "desc": "变频器目标频率",
+        "enabled": true,
+        "addr": "0002H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "holdingRegister",
+        "cmd": "设定频率"
+      },
+      {
+        "pid": "P03",
+        "name": "运行状态",
+        "unit": "—",
+        "dataType": "Boolean",
+        "scale": "1",
+        "perm": "r",
+        "desc": "1=运行，0=停止",
+        "enabled": true,
+        "addr": "0004H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "discreteInput"
+      },
+      {
+        "pid": "P04",
+        "name": "三相电流 A",
+        "unit": "A",
+        "dataType": "Short",
+        "scale": "0.1",
+        "perm": "r",
+        "desc": "U 相实时电流",
+        "enabled": true,
+        "addr": "0006H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P05",
+        "name": "出口温度",
+        "unit": "℃",
+        "dataType": "Float",
+        "scale": "0.1",
+        "perm": "r",
+        "desc": "送风出口温度",
+        "enabled": true,
+        "addr": "0008H",
+        "byteOrder": "little",
+        "wordOrder": "lowFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P06",
+        "name": "累计流量",
+        "unit": "m³",
+        "dataType": "Word",
+        "scale": "0.1",
+        "perm": "r",
+        "desc": "累计介质流量",
+        "enabled": true,
+        "addr": "000AH",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P07",
+        "name": "故障代码",
+        "unit": "—",
+        "dataType": "Short",
+        "scale": "1",
+        "perm": "r",
+        "desc": "0=无故障",
+        "enabled": true,
+        "addr": "000CH",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P08",
+        "name": "复位命令",
+        "unit": "—",
+        "dataType": "Boolean",
+        "scale": "1",
+        "perm": "w",
+        "desc": "写入 1 触发复位",
+        "enabled": true,
+        "addr": "000EH",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "coil",
+        "cmd": "故障复位"
+      }
+    ],
+    "heat": [
+      {
+        "pid": "P01",
+        "name": "累计热量",
+        "unit": "kWh",
+        "dataType": "Float",
+        "scale": "0.1",
+        "perm": "r",
+        "desc": "累计供热量",
+        "enabled": true,
+        "di": "00001000H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P02",
+        "name": "瞬时热量",
+        "unit": "kW",
+        "dataType": "Float",
+        "scale": "0.01",
+        "perm": "r",
+        "desc": "当前瞬时热功率",
+        "enabled": true,
+        "di": "00001001H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P03",
+        "name": "累计流量",
+        "unit": "m³",
+        "dataType": "Word",
+        "scale": "0.1",
+        "perm": "r",
+        "desc": "累计介质流量",
+        "enabled": true,
+        "di": "00001002H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P04",
+        "name": "瞬时流量",
+        "unit": "m³/h",
+        "dataType": "Float",
+        "scale": "0.01",
+        "perm": "r",
+        "desc": "当前流量",
+        "enabled": true,
+        "di": "00001003H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P05",
+        "name": "供水温度",
+        "unit": "℃",
+        "dataType": "Float",
+        "scale": "0.1",
+        "perm": "r",
+        "desc": "进水温度",
+        "enabled": true,
+        "di": "00001004H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P06",
+        "name": "回水温度",
+        "unit": "℃",
+        "dataType": "Float",
+        "scale": "0.1",
+        "perm": "r",
+        "desc": "出水温度",
+        "enabled": true,
+        "di": "00001005H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P07",
+        "name": "供回水温差",
+        "unit": "℃",
+        "dataType": "Float",
+        "scale": "0.1",
+        "perm": "r",
+        "desc": "供回水温差",
+        "enabled": true,
+        "di": "00001006H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P08",
+        "name": "运行状态",
+        "unit": "—",
+        "dataType": "Boolean",
+        "scale": "1",
+        "perm": "r",
+        "desc": "1=正常，0=故障",
+        "enabled": true,
+        "di": "00001007H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "discreteInput"
+      }
+    ],
+    "terminal": [
+      {
+        "pid": "P01",
+        "name": "在线状态",
+        "unit": "—",
+        "dataType": "Boolean",
+        "scale": "1",
+        "perm": "r",
+        "desc": "0=离线，1=在线",
+        "enabled": true,
+        "di": "00100001H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "discreteInput"
+      },
+      {
+        "pid": "P02",
+        "name": "供电电压",
+        "unit": "V",
+        "dataType": "Float",
+        "scale": "0.1",
+        "perm": "r",
+        "desc": "终端供电电压",
+        "enabled": true,
+        "di": "00100002H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P03",
+        "name": "信号强度",
+        "unit": "%",
+        "dataType": "Short",
+        "scale": "1",
+        "perm": "r",
+        "desc": "4G 信号强度",
+        "enabled": true,
+        "di": "00100003H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P04",
+        "name": "采集周期",
+        "unit": "ms",
+        "dataType": "Word",
+        "scale": "1",
+        "perm": "rw",
+        "desc": "数据上报周期",
+        "enabled": true,
+        "di": "00100004H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "holdingRegister",
+        "cmd": "设置周期"
+      },
+      {
+        "pid": "P05",
+        "name": "存储容量",
+        "unit": "MB",
+        "dataType": "Word",
+        "scale": "1",
+        "perm": "r",
+        "desc": "本地存储总容量",
+        "enabled": true,
+        "di": "00100005H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P06",
+        "name": "已用容量",
+        "unit": "MB",
+        "dataType": "Float",
+        "scale": "0.1",
+        "perm": "r",
+        "desc": "本地已用存储",
+        "enabled": true,
+        "di": "00100006H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P07",
+        "name": "重启命令",
+        "unit": "—",
+        "dataType": "Boolean",
+        "scale": "1",
+        "perm": "w",
+        "desc": "写入 1 触发重启",
+        "enabled": true,
+        "di": "00100007H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "coil",
+        "cmd": "远程重启"
+      },
+      {
+        "pid": "P08",
+        "name": "时钟同步",
+        "unit": "—",
+        "dataType": "Boolean",
+        "scale": "1",
+        "perm": "rw",
+        "desc": "写入 1 同步系统时钟",
+        "enabled": true,
+        "di": "00100008H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "coil",
+        "cmd": "校时"
+      }
+    ],
+    "meter": [
+      {
+        "pid": "P01",
+        "name": "当前总电能",
+        "unit": "kWh",
+        "dataType": "Float",
+        "scale": "1",
+        "perm": "r",
+        "desc": "当前组合有功总电能",
+        "enabled": true,
+        "di": "00010000H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P02",
+        "name": "正向有功总电能",
+        "unit": "kWh",
+        "dataType": "Float",
+        "scale": "1",
+        "perm": "r",
+        "desc": "正向有功总电能",
+        "enabled": true,
+        "di": "00020000H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P03",
+        "name": "反向有功总电能",
+        "unit": "kWh",
+        "dataType": "Float",
+        "scale": "1",
+        "perm": "r",
+        "desc": "反向有功总电能",
+        "enabled": true,
+        "di": "00030000H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P04",
+        "name": "A 相电压",
+        "unit": "V",
+        "dataType": "Float",
+        "scale": "0.1",
+        "perm": "r",
+        "desc": "A 相实时电压",
+        "enabled": true,
+        "di": "02010100H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P05",
+        "name": "B 相电压",
+        "unit": "V",
+        "dataType": "Float",
+        "scale": "0.1",
+        "perm": "r",
+        "desc": "B 相实时电压",
+        "enabled": true,
+        "di": "02010200H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P06",
+        "name": "C 相电压",
+        "unit": "V",
+        "dataType": "Float",
+        "scale": "0.1",
+        "perm": "r",
+        "desc": "C 相实时电压",
+        "enabled": true,
+        "di": "02010300H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P07",
+        "name": "A 相电流",
+        "unit": "A",
+        "dataType": "Float",
+        "scale": "0.001",
+        "perm": "r",
+        "desc": "A 相实时电流",
+        "enabled": true,
+        "di": "02020100H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P08",
+        "name": "总功率因数",
+        "unit": "—",
+        "dataType": "Float",
+        "scale": "0.001",
+        "perm": "r",
+        "desc": "总功率因数",
+        "enabled": true,
+        "di": "02030000H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P09",
+        "name": "电表清零",
+        "unit": "—",
+        "dataType": "Boolean",
+        "scale": "1",
+        "perm": "w",
+        "desc": "写入 1 触发清零",
+        "enabled": true,
+        "di": "00000000H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "coil",
+        "cmd": "清零命令"
+      },
+      {
+        "pid": "P10",
+        "name": "抄表日",
+        "unit": "日",
+        "dataType": "Word",
+        "scale": "1",
+        "perm": "rw",
+        "desc": "每月自动抄表日",
+        "enabled": true,
+        "di": "04010001H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "holdingRegister"
+      }
+    ],
+    "tcpslave": [
+      {
+        "pid": "P01",
+        "name": "连接状态",
+        "unit": "—",
+        "dataType": "Boolean",
+        "scale": "1",
+        "perm": "r",
+        "desc": "1=已连接，0=断开",
+        "enabled": true,
+        "addr": "0000H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "discreteInput"
+      },
+      {
+        "pid": "P02",
+        "name": "A 相电压",
+        "unit": "V",
+        "dataType": "Float",
+        "scale": "0.1",
+        "perm": "r",
+        "desc": "保持寄存器 40001",
+        "enabled": true,
+        "addr": "0000H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P03",
+        "name": "A 相电流",
+        "unit": "A",
+        "dataType": "Float",
+        "scale": "0.001",
+        "perm": "r",
+        "desc": "保持寄存器 40002",
+        "enabled": true,
+        "addr": "0002H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P04",
+        "name": "有功功率",
+        "unit": "kW",
+        "dataType": "Float",
+        "scale": "0.01",
+        "perm": "r",
+        "desc": "保持寄存器 40004",
+        "enabled": true,
+        "addr": "0004H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      },
+      {
+        "pid": "P05",
+        "name": "远端启停",
+        "unit": "—",
+        "dataType": "Boolean",
+        "scale": "1",
+        "perm": "rw",
+        "desc": "线圈 00001，1=启动",
+        "enabled": true,
+        "addr": "0000H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "coil",
+        "cmd": "启停控制"
+      },
+      {
+        "pid": "P06",
+        "name": "设备标识",
+        "unit": "—",
+        "dataType": "String",
+        "scale": "1",
+        "perm": "r",
+        "desc": "设备序列号",
+        "enabled": true,
+        "addr": "0010H",
+        "byteOrder": "big",
+        "wordOrder": "highFirst",
+        "regType": "inputRegister"
+      }
+    ]
+  },
+  "alarmRules": [
+    {
+      "id": "ar1",
+      "name": "出口温度高限",
+      "level": "error",
+      "devId": "sim",
+      "pid": "P05",
+      "cond": "gt",
+      "hi": "45",
+      "lo": "-10",
+      "hold": 3,
+      "action": "log+ui",
+      "enabled": true
+    },
+    {
+      "id": "ar2",
+      "name": "变频器频率下限",
+      "level": "warn",
+      "devId": "sim",
+      "pid": "P02",
+      "cond": "lt",
+      "hi": "120",
+      "lo": "20",
+      "hold": 5,
+      "action": "log",
+      "enabled": true
+    },
+    {
+      "id": "ar3",
+      "name": "电能表电压越限",
+      "level": "warn",
+      "devId": "meter",
+      "pid": "P04",
+      "cond": "out",
+      "hi": "242",
+      "lo": "198",
+      "hold": 2,
+      "action": "log+ui",
+      "enabled": true
+    },
+    {
+      "id": "ar4",
+      "name": "累计流量突变",
+      "level": "info",
+      "devId": "sim",
+      "pid": "P06",
+      "cond": "change",
+      "hi": "50",
+      "lo": "0",
+      "hold": 0,
+      "action": "log",
+      "enabled": false
+    }
+  ],
+  "forwardTargets": [
+    {
+      "id": "forward-1",
+      "name": "主控平台",
+      "proto": "MQTT",
+      "host": "192.168.1.200",
+      "port": 1883,
+      "enabled": true,
+      "send": {
+        "timeoutMs": 5000,
+        "retry": 3,
+        "retryGapMs": 500,
+        "maxPts": 100,
+        "maxBytes": 65536,
+        "ptCycleSec": 5,
+        "ptChange": true,
+        "ptTrig": "cycleAggregate",
+        "ptDead": "0.02",
+        "ptFallback": null
+      },
+      "rules": [
+        {
+          "kind": "point",
+          "devId": "sim",
+          "pid": "P06",
+          "cycleSec": 5,
+          "change": true,
+          "dead": "0.02",
+          "enabled": true,
+          "trig": "cycleAggregate",
+          "fallback": null
+        },
+        {
+          "kind": "point",
+          "devId": "sim",
+          "pid": "P05",
+          "cycleSec": 5,
+          "change": true,
+          "dead": "0.02",
+          "enabled": true,
+          "trig": "cycleAggregate",
+          "fallback": null
+        },
+        {
+          "kind": "point",
+          "devId": "meter",
+          "pid": "P01",
+          "cycleSec": 5,
+          "change": true,
+          "dead": "0.02",
+          "enabled": true,
+          "trig": "cycleAggregate",
+          "fallback": null
+        },
+        {
+          "kind": "alarm",
+          "levels": [
+            "error",
+            "warn"
+          ],
+          "clear": true,
+          "enabled": true,
+          "devSel": [],
+          "ptSel": []
+        }
+      ],
+      "mqtt": {
+        "clientId": "gw_demo_w10",
+        "topic": "/gateway/DEMO_W10/data",
+        "alarmTopic": "",
+        "qos": 1,
+        "mqttVersion": "3.1.1",
+        "cleanSession": true,
+        "tls": "none",
+        "auth": "password",
+        "user": "demo",
+        "pass": null,
+        "caCert": "",
+        "clientCert": "",
+        "clientKey": "",
+        "keepSec": 30,
+        "reconnectSec": 5,
+        "will": "",
+        "willPayload": "",
+        "resume": false,
+        "resumeStore": "",
+        "resumeMax": 0,
+        "resumePolicy": "",
+        "resumeRate": 1,
+        "resumeTopic": "",
+        "optFields": {
+          "devName": true,
+          "latest": true,
+          "sendTs": true,
+          "pointName": true,
+          "unit": true,
+          "sampleTs": true,
+          "quality": true
+        }
+      },
+      "webhook": null
+    },
+    {
+      "id": "forward-2",
+      "name": "能耗分析库",
+      "proto": "Webhook",
+      "host": "10.10.0.8",
+      "port": 8080,
+      "enabled": true,
+      "send": {
+        "timeoutMs": 5000,
+        "retry": 2,
+        "retryGapMs": 1000,
+        "maxPts": 100,
+        "maxBytes": 65536,
+        "ptCycleSec": 60,
+        "ptChange": true,
+        "ptTrig": "cycleAggregate",
+        "ptDead": "0.5",
+        "ptFallback": null
+      },
+      "rules": [
+        {
+          "kind": "point",
+          "devId": "meter",
+          "pid": "P04",
+          "cycleSec": 60,
+          "change": true,
+          "dead": "0.5",
+          "enabled": true,
+          "trig": "cycleAggregate",
+          "fallback": null
+        },
+        {
+          "kind": "point",
+          "devId": "meter",
+          "pid": "P08",
+          "cycleSec": 60,
+          "change": true,
+          "dead": "0.5",
+          "enabled": false,
+          "trig": "cycleAggregate",
+          "fallback": null
+        }
+      ],
+      "webhook": {
+        "path": "/api/energy",
+        "alarmPath": "",
+        "method": "POST",
+        "contentType": "application/json",
+        "auth": "anonymous",
+        "token": null,
+        "header": "X-Source: gateway",
+        "tls": "none",
+        "caCert": "",
+        "clientCert": "",
+        "clientKey": "",
+        "okCode": "",
+        "okBody": "",
+        "retryOnFailure": true,
+        "optFields": {
+          "devName": true,
+          "latest": true,
+          "sendTs": true,
+          "pointName": true,
+          "unit": true,
+          "sampleTs": true,
+          "quality": true
+        }
+      },
+      "mqtt": null
+    },
+    {
+      "id": "forward-3",
+      "name": "边缘采集器",
+      "proto": "MQTT",
+      "host": "172.16.4.21",
+      "port": 1883,
+      "enabled": false,
+      "send": {
+        "timeoutMs": 8000,
+        "retry": 5,
+        "retryGapMs": 2000,
+        "maxPts": 100,
+        "maxBytes": 65536,
+        "ptCycleSec": 300,
+        "ptChange": false,
+        "ptTrig": "cycleAggregate",
+        "ptDead": "",
+        "ptFallback": null
+      },
+      "rules": [
+        {
+          "kind": "point",
+          "devId": "heat",
+          "pid": "P01",
+          "cycleSec": 300,
+          "change": false,
+          "dead": "",
+          "enabled": true,
+          "trig": "cycleAggregate",
+          "fallback": null
+        }
+      ],
+      "mqtt": {
+        "clientId": "edge_gw01",
+        "topic": "/edge/gw01",
+        "alarmTopic": "",
+        "qos": 0,
+        "mqttVersion": "3.1.1",
+        "cleanSession": true,
+        "tls": "mtls",
+        "auth": "anonymous",
+        "user": "",
+        "pass": null,
+        "caCert": "/etc/gateway/ca.pem",
+        "clientCert": "/etc/gateway/client.pem",
+        "clientKey": "/etc/gateway/client.key",
+        "keepSec": 120,
+        "reconnectSec": 5,
+        "will": "",
+        "willPayload": "",
+        "resume": false,
+        "resumeStore": "",
+        "resumeMax": 0,
+        "resumePolicy": "",
+        "resumeRate": 1,
+        "resumeTopic": "",
+        "optFields": {
+          "devName": true,
+          "latest": true,
+          "sendTs": true,
+          "pointName": true,
+          "unit": true,
+          "sampleTs": true,
+          "quality": true
+        }
+      },
+      "webhook": null
+    }
+  ],
+  "system": {
+    "net": {
+      "ip": "192.168.1.100",
+      "mask": "255.255.255.0",
+      "gw": "192.168.1.1",
+      "dns": "192.168.1.1",
+      "webPort": 8080,
+      "modbusPort": 502,
+      "sshPort": 22,
+      "ntpPort": 123
+    },
+    "time": {
+      "tz": "(UTC+08:00) 北京",
+      "ntp1": "ntp.aliyun.com",
+      "ntp2": "cn.pool.ntp.org",
+      "periodMin": 60,
+      "priority": 1
+    },
+    "log": {
+      "level": "debug",
+      "keepDays": 30,
+      "fileSizeMb": 64,
+      "roll": "daily",
+      "storageMb": 64,
+      "cache": "offline"
+    }
+  },
+  "templates": [
+    {
+      "id": "tpl-acrel-dtsd1352",
+      "name": "安科瑞 DTSD1352 三相电表",
+      "vendor": "安科瑞",
+      "model": "DTSD1352",
+      "proto": "modbus",
+      "meterType": "电表",
+      "pt": "100",
+      "ct": "20",
+      "note": "示例模板：寄存器地址取自厂家说明书；PT/CT 为建议变比，套用到默认值（1）的电表设备时会自动沿用",
+      "points": [
+        {
+          "name": "A 相电压",
+          "addr": "0000H",
+          "reg": "输入寄存器(3xxxx)",
+          "type": "Float",
+          "scale": "0.1",
+          "unit": "V",
+          "desc": "二次侧电压"
+        },
+        {
+          "name": "A 相电流",
+          "addr": "0002H",
+          "reg": "输入寄存器(3xxxx)",
+          "type": "Float",
+          "scale": "0.001",
+          "unit": "A",
+          "desc": "二次侧电流"
+        },
+        {
+          "name": "A 相有功功率",
+          "addr": "0004H",
+          "reg": "输入寄存器(3xxxx)",
+          "type": "Float",
+          "scale": "0.01",
+          "unit": "kW",
+          "desc": "单相有功功率"
+        },
+        {
+          "name": "吸收有功电能二次侧",
+          "addr": "",
+          "reg": "",
+          "type": "Float",
+          "scale": "1",
+          "unit": "kWh",
+          "desc": "高字 × 65536 + 低字，再除 1000"
+        }
+      ]
+    }
+  ],
+  "forwardPresets": [],
+  "tplSavedAtMs": null
+}

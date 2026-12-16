@@ -1,0 +1,180 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://gateway.local/contracts/ws-protocol.v1.schema.json",
+  "title": "Gateway WebSocket Protocol v1.0",
+  "description": "Single WebSocket at GET /api/v1/stream. Server frames carry monotonic seq; clients detect gaps and send resync. Heartbeat is server-driven; clients may also send ping.",
+  "$defs": {
+    "Envelope": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["v", "seq", "ts", "type", "data"],
+      "properties": {
+        "v": { "const": 1 },
+        "seq": { "type": "integer", "minimum": 0 },
+        "ts": { "type": "integer", "minimum": 0, "description": "Server timestamp in Unix milliseconds" },
+        "type": { "type": "string" },
+        "data": {}
+      }
+    },
+    "ServerHello": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["serverTimeMs", "revision", "heartbeatSec"],
+      "properties": {
+        "serverTimeMs": { "type": "integer", "minimum": 0 },
+        "revision": { "type": "integer", "minimum": 0 },
+        "heartbeatSec": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "ServerSnapshot": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["channels", "devices", "values"],
+      "properties": {
+        "channels": { "type": "array", "items": { "$ref": "#/$defs/ChannelState" } },
+        "devices": { "type": "array", "items": { "$ref": "#/$defs/DeviceState" } },
+        "values": { "type": "array", "items": { "$ref": "#/$defs/PointValue" } }
+      }
+    },
+    "ChannelState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "connected"],
+      "properties": {
+        "id": { "type": "string" },
+        "connected": { "type": "boolean" },
+        "loadPct": { "type": "number" }
+      }
+    },
+    "DeviceState": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "online"],
+      "properties": {
+        "id": { "type": "string" },
+        "online": { "type": "boolean" }
+      }
+    },
+    "PointValue": {
+      "$ref": "./domain-model.v1.schema.json#/$defs/PointValue"
+    },
+    "ServerPoint": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["devId", "values"],
+      "properties": {
+        "devId": { "type": "string" },
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["pid", "value", "quality", "sampleTsMs"],
+            "properties": {
+              "pid": { "type": "string" },
+              "value": { "type": ["number", "string", "null"] },
+              "quality": { "type": "string", "enum": ["good", "uncertain", "bad"] },
+              "reason": { "type": "string" },
+              "sampleTsMs": { "type": "integer", "minimum": 0 }
+            }
+          }
+        }
+      }
+    },
+    "ServerDevice": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "online"],
+      "properties": { "id": { "type": "string" }, "online": { "type": "boolean" } }
+    },
+    "ServerChannel": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "connected"],
+      "properties": { "id": { "type": "string" }, "connected": { "type": "boolean" } }
+    },
+    "ServerAlarm": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["ruleId", "active", "level", "hits", "atMs"],
+      "properties": {
+        "ruleId": { "type": "string" },
+        "active": { "type": "boolean" },
+        "level": { "type": "string", "enum": ["error", "warn", "info"] },
+        "hits": { "type": "integer", "minimum": 0 },
+        "atMs": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ServerForward": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["targetId", "state"],
+      "properties": {
+        "targetId": { "type": "string" },
+        "state": { "type": "string" },
+        "successRate": { "type": "number" },
+        "queue": { "type": "integer", "minimum": 0 },
+        "retries": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "ServerConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["revision"],
+      "properties": { "revision": { "type": "integer", "minimum": 0 } }
+    },
+    "ServerTime": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["timeTrusted", "lastSyncAtMs", "lastSyncOffsetMs", "lastSyncSource"],
+      "properties": {
+        "timeTrusted": { "type": "boolean" },
+        "lastSyncAtMs": { "type": ["integer", "null"] },
+        "lastSyncOffsetMs": { "type": ["integer", "null"] },
+        "lastSyncSource": { "type": "string" }
+      }
+    },
+    "ServerHeartbeat": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["serverTimeMs"],
+      "properties": { "serverTimeMs": { "type": "integer", "minimum": 0 } }
+    },
+    "ClientSubscribe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["topics"],
+      "properties": { "topics": { "type": "array", "items": { "type": "string", "enum": ["point", "device", "channel", "alarm", "forward", "config", "time", "writeResult"] }, "uniqueItems": true } }
+    },
+    "ClientUnsubscribe": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["topics"],
+      "properties": { "topics": { "type": "array", "items": { "type": "string" }, "uniqueItems": true } }
+    },
+    "ClientResync": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sinceSeq"],
+      "properties": { "sinceSeq": { "type": "integer", "minimum": 0 } }
+    },
+    "ClientPing": { "type": "object", "additionalProperties": false }
+  },
+  "oneOf": [
+    { "allOf": [{ "$ref": "#/$defs/Envelope" }, { "properties": { "type": { "const": "hello" }, "data": { "$ref": "#/$defs/ServerHello" } } }] },
+    { "allOf": [{ "$ref": "#/$defs/Envelope" }, { "properties": { "type": { "const": "snapshot" }, "data": { "$ref": "#/$defs/ServerSnapshot" } } }] },
+    { "allOf": [{ "$ref": "#/$defs/Envelope" }, { "properties": { "type": { "const": "point" }, "data": { "$ref": "#/$defs/ServerPoint" } } }] },
+    { "allOf": [{ "$ref": "#/$defs/Envelope" }, { "properties": { "type": { "const": "device" }, "data": { "$ref": "#/$defs/ServerDevice" } } }] },
+    { "allOf": [{ "$ref": "#/$defs/Envelope" }, { "properties": { "type": { "const": "channel" }, "data": { "$ref": "#/$defs/ServerChannel" } } }] },
+    { "allOf": [{ "$ref": "#/$defs/Envelope" }, { "properties": { "type": { "const": "alarm" }, "data": { "$ref": "#/$defs/ServerAlarm" } } }] },
+    { "allOf": [{ "$ref": "#/$defs/Envelope" }, { "properties": { "type": { "const": "forward" }, "data": { "$ref": "#/$defs/ServerForward" } } }] },
+    { "allOf": [{ "$ref": "#/$defs/Envelope" }, { "properties": { "type": { "const": "config" }, "data": { "$ref": "#/$defs/ServerConfig" } } }] },
+    { "allOf": [{ "$ref": "#/$defs/Envelope" }, { "properties": { "type": { "const": "time" }, "data": { "$ref": "#/$defs/ServerTime" } } }] },
+    { "allOf": [{ "$ref": "#/$defs/Envelope" }, { "properties": { "type": { "const": "writeResult" }, "data": { "$ref": "./domain-model.v1.schema.json#/$defs/WriteResult" } } }] },
+    { "allOf": [{ "$ref": "#/$defs/Envelope" }, { "properties": { "type": { "const": "heartbeat" }, "data": { "$ref": "#/$defs/ServerHeartbeat" } } }] },
+    { "type": "object", "additionalProperties": false, "required": ["type", "data"], "properties": { "type": { "const": "sub" }, "data": { "$ref": "#/$defs/ClientSubscribe" } } },
+    { "type": "object", "additionalProperties": false, "required": ["type", "data"], "properties": { "type": { "const": "unsub" }, "data": { "$ref": "#/$defs/ClientUnsubscribe" } } },
+    { "type": "object", "additionalProperties": false, "required": ["type", "data"], "properties": { "type": { "const": "resync" }, "data": { "$ref": "#/$defs/ClientResync" } } },
+    { "type": "object", "additionalProperties": false, "required": ["type", "data"], "properties": { "type": { "const": "ping" }, "data": { "$ref": "#/$defs/ClientPing" } } }
+  ]
+}

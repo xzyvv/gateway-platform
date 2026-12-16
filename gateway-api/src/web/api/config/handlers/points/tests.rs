@@ -32,6 +32,8 @@ fn payload_with_scale(scale: Option<f64>) -> PointPayload {
         writable: None,
         write_min: None,
         write_max: None,
+        description: None,
+        enabled: None,
     }
 }
 

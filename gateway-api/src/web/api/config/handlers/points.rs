@@ -258,6 +258,8 @@ pub async fn create_point(
         // ROI-06: 写入上下限，None=不限制
         write_min: payload.write_min,
         write_max: payload.write_max,
+        description: payload.description,
+        enabled: payload.enabled.unwrap_or(true),
     };
     let expanded = crate::web::config_apply::expand_points(&state, &cfg);
     if let Some(conflict) = gateway_core::config::find_data_id_conflict(&expanded, &point, None) {
@@ -380,6 +382,12 @@ pub async fn update_point(
         // ROI-06: PUT 为整行覆盖语义，未传即清除限制（与 alarm_high/low 一致）
         p.write_min = payload.write_min;
         p.write_max = payload.write_max;
+        // 描述同为单位/报警阈值口径：PUT 整行覆盖，传 null/省略即清空
+        p.description = payload.description.clone();
+        // 启用状态：缺键保留原值（兼容旧客户端精简提交体），显式 false/true 才覆盖
+        if let Some(en) = payload.enabled {
+            p.enabled = en;
+        }
     });
     if found.is_none() {
         return Ok(ApiResponse::err(codes::NOT_FOUND, "point not found"));

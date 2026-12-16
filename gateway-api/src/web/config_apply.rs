@@ -688,8 +688,11 @@ async fn persist_then_apply_inner(
             return Err(e);
         }
     }
-    // 活跃点位集在 reload 前按配置口径算好（expanded 随后会被 move 进 reload_config）。
-    let active_points = build_active_points(&expanded, &new);
+    // 停用点位（enabled=false）保留在配置与点表中，但不进入采集调度与北向活跃点集。
+    let collect_points: Vec<PointConfig> = expanded.iter().filter(|p| p.enabled).cloned().collect();
+    // 活跃点位集在 reload 前按配置口径算好（collect_points 随后会被 move 进 reload_config）。
+    let active_points = build_active_points(&collect_points, &new);
+    let expanded = collect_points;
 
     // ① 抓一份磁盘原始字节：仅 commit 阶段（串口交接）失败时才需要字节级回滚。
     // 不能只靠 `save(old)` 回写：save 会重新序列化并重新加密 secrets，

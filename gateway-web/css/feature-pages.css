@@ -1,0 +1,1051 @@
+  /* ===== 功能页公共骨架（.fp-* 系列，四页共用排版语言，但不共用业务组件） ===== */
+  .fp{display:none;grid-column:2 / -1;grid-row:1 / 5;background:var(--panel);border-left:1px solid var(--line);overflow:auto}
+  .app[data-fp="overview"] .fp[data-fp="overview"],
+  .app[data-fp="forward"]  .fp[data-fp="forward"],
+  .app[data-fp="toolbox"]  .fp[data-fp="toolbox"],
+  .app[data-fp="system"]   .fp[data-fp="system"],
+  .app[data-fp="template"] .fp[data-fp="template"],
+  .app[data-fp="alarm"]    .fp[data-fp="alarm"],
+  .app[data-fp="history"]  .fp[data-fp="history"]{display:flex}
+  .fp-wrap{flex:1;display:flex;flex-direction:column;gap:13px;padding:16px 20px 22px;min-width:0;min-height:0}
+  .fp-head{display:flex;align-items:flex-start;gap:12px;padding-bottom:11px;border-bottom:1px solid var(--line)}
+  .fp-crumb{font-size:11px;color:#94A3B8}
+  .fp-head h1{font-size:17px;margin:2px 0 0;color:var(--ink)}
+  .fp-sub{font-size:11.5px;color:var(--muted);margin-top:4px}
+  .fp-actions{margin-left:auto;display:flex;align-items:center;gap:8px;flex:0 0 auto}
+  .fp-stamp{font-size:11px;color:#94A3B8}
+  .fp-card{background:#fff;border:1px solid var(--line);border-radius:8px;padding:13px 15px 15px;min-width:0}
+  .fp-card-head{display:flex;align-items:center;gap:10px;margin-bottom:11px}
+  .fp-card-head h3{font-size:13px;margin:0;color:var(--ink)}
+  .fp-card-head .sp{margin-left:auto;display:flex;align-items:center;gap:8px}
+  .fp-card-head .hint{font-size:11px;color:#94A3B8}
+  /* 两栏网格与 6 列 KPI 只在宽屏生效：base.css 里 ≤1360 改单栏 / 3 列、≤960 改 2 列、
+     ≤760 改 1 列，但那几条与本条同特异性且本文件后加载 —— 直接写死会让整套断点失效，
+     结果就是 936px 窗口下 KPI 仍挤 6 列、两栏卡片仍并排，通道状态表的「状态」列被裁掉 */
+  .fp-grid2{display:grid;gap:13px}
+  @media (min-width:1361px){ .fp-grid2{grid-template-columns:1fr 1fr} }
+  /* 通道状态表在 1361~1440 这段窗口仍可能比卡片宽，给个横滚兜底，别把「状态」列裁掉 */
+  .fp-tbl-scroll{overflow-x:auto}
+  .fp-grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:13px}
+  .fp-split{display:grid;gap:13px}
+  /* 320px 只在宽屏写死：base.css 里 ≤1360 收窄到 260px、≤960 改上下堆叠，
+     但那两条与本条同特异性、且本文件后加载 —— 直接写死会让两个断点整体失效 */
+  @media (min-width:1361px){ .fp-split.s-320{grid-template-columns:320px minmax(0,1fr)} }
+  /* 北向配置左列表与报警配置对齐到同一档宽度（≥1361 取 340~380px），切页时左右栏比例不再跳；
+     窄屏依次收窄，≤960 与其他分栏页一致改为上下堆叠 */
+  @media (min-width:1361px){ .fp-split.fw-split{grid-template-columns:minmax(340px,380px) minmax(0,1fr)} }
+  @media (max-width:1360px){ .fp-split.fw-split{grid-template-columns:300px minmax(0,1fr)} }
+  @media (max-width:1180px){ .fp-split.fw-split{grid-template-columns:256px minmax(0,1fr)} }
+  @media (max-width:960px){ .fp-split.fw-split{grid-template-columns:1fr} }
+  .fp-split.s-260{grid-template-columns:260px minmax(0,1fr)}
+  #alList .fp-nav-item:focus-visible{outline:2px solid #2563EB;outline-offset:-2px}
+  /* 报警配置：规则列表限高内滚，左右两卡都按内容贴顶。
+     之前列表不设限，规则一多就把整页拉长（实测 20 条时两卡都被拉到 1095px，
+     详情区实际内容只有 560px），滚到列表底部再选中一条，详情卡已经跑到视口上方看不见了 */
+  .fp[data-fp="alarm"] .fp-split>.fp-card{align-self:start}
+  /* 左栏加宽：320px 时规则名与「设备 › 测点 · 条件」常被截半句，400px 起能读全；
+     右栏详情相应收窄，表单不再拉满整屏 */
+  @media (min-width:1361px){
+    .fp[data-fp="alarm"] .fp-split.s-320{grid-template-columns:minmax(380px,420px) minmax(0,1fr)}
+  }
+  @media (min-width:961px) and (max-width:1360px){
+    .fp[data-fp="alarm"] .fp-split.s-320{grid-template-columns:320px minmax(0,1fr)}
+  }
+  /* 详情表单铺满右栏：之前封顶 860px 会在宽屏右侧留出一条空白带（窗口越宽越明显），
+     去掉上限后详情卡片与列表同高对齐；字段密度靠三列栅格控制，不会无限拉宽单个输入框 */
+  .fp[data-fp="alarm"] #alDetail,
+  .fp[data-fp="alarm"] #alBatch{width:100%}
+  /* 详情头部按钮多：窄栏下标题保持单行，操作组整体换行；按钮文字不再被压成两行 */
+  .fp[data-fp="alarm"] .fp-card-head{flex-wrap:wrap}
+  .fp[data-fp="alarm"] .fp-card-head h3{flex:none;white-space:nowrap}
+  .fp[data-fp="alarm"] .fp-card-head .sp{flex-wrap:wrap;justify-content:flex-end;min-width:0}
+  .fp[data-fp="alarm"] .fp-card-head .btn-light{flex:none;white-space:nowrap}
+  .fp[data-fp="alarm"] #alList{max-height:calc(100vh - 268px);overflow:auto}
+  /* 上下堆叠时列表独占上半屏会挡住详情，收得更矮一些 */
+  @media (max-width:960px){ .fp[data-fp="alarm"] #alList{max-height:320px} }
+  /* 报警详情表单改三列：970px 宽下原来每格 463px，而值只有「45」「3」，大片留白；
+     长字段（规则名称 / 设备 / 动作）占两列，其余一格，信息密度更合适 */
+  .fp[data-fp="alarm"] .fp-form .fp-frow{grid-template-columns:repeat(3,minmax(0,1fr))}
+  .fp[data-fp="alarm"] .fp-form .fld.span2{grid-column:span 2}
+  /* 级别只做文字着色，彩色标签位留给「触发中 / 停用」——
+     原来级别与状态都是红底标签，挨在一起扫读时分不清哪个是状态 */
+  .fp-nav-item .al-lv{flex:none;font-size:10.5px;font-weight:700}
+  .fp-nav-item .al-lv.lv-error{color:#B91C1C}
+  .fp-nav-item .al-lv.lv-warn{color:#B45309}
+  .fp-nav-item .al-lv.lv-info{color:#94A3B8}
+  /* 副标题允许两行：设备 › 测点 · 条件 常被截成半句，两行能读全。
+     必须带上 [data-fp]，否则会被下文 .fp-nav-item .al-sub 的 nowrap 覆盖 */
+  .fp[data-fp="alarm"] .fp-nav-item .al-sub{white-space:normal;line-height:1.35;
+    display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  /* 规则说明拆成「判定 / 动作 / 24 小时结果」三段：原来是一整行 10.5px 长句，
+     末尾的判定结果最有用却最不显眼 */
+  .fp[data-fp="alarm"] #alRuleNote{display:flex;flex-wrap:wrap;gap:2px 18px;font-size:11px;color:#64748B;line-height:1.6}
+  #alRuleNote .al-note b{font-weight:600;color:#94A3B8;margin-right:6px}
+  #alRuleNote .al-note.warn,#alRuleNote .al-note.warn b{color:#B45309}
+  /* 上送状态行：会发时中性灰，不会发时琥珀色，避免正常状态也抢注意力 */
+  #alFwNote{margin-top:2px}
+  #alFwNote.warn{color:#B45309}
+  #sysNav .fp-nav-item:focus-visible{outline:2px solid #2563EB;outline-offset:-2px}
+/* 分组导航的「未保存」圆点：跨分组编辑时一眼看出哪组还没保存（有改动才显示，靠 .dirty 切换） */
+/* 报警详情顶部：把「会不会上送」这个结论提到最显眼处，并给出去改上送规则的入口 */
+.al-fwnote{display:flex;align-items:center;gap:10px;margin:0 0 12px;padding:8px 10px;border-radius:6px;
+  background:#F0FDF4;border:1px solid #BBF7D0;color:#15803D;font-size:11.5px;line-height:1.5}
+.al-fwnote.warn{background:#FFFBEB;border-color:#FDE68A;color:#B45309}
+.al-fwnote-t{flex:1 1 auto;min-width:0}
+.al-fwnote .btn-light{flex:0 0 auto;height:24px;padding:0 9px;font-size:11px}
+/* .btn-light 自带 display:inline-flex，会盖掉 hidden 的 display:none，这里显式还原 */
+.al-fwnote .btn-light[hidden]{display:none}
+/* .al-fwnote 本身是 flex，hidden 属性需要显式还原 */
+#fwAlarmCtx[hidden]{display:none}
+/* 报警事件上送规则会命中多少条报警规则：配完当场能看到影响面 */
+.fr-impact{margin-top:6px;padding:6px 9px;border:1px solid #BFDBFE;border-radius:6px;background:#EFF6FF;color:#1D4ED8;font-size:11.5px;line-height:1.5}
+/* 列表项里的上送状态：不挤占右侧标签位，跟在条件文案后面，一眼能扫到 */
+.fp-nav-item .al-nosend{font-style:normal;color:#B45309;font-weight:600}
+/* 条件预览：把当前条件翻成一句人话，字段变多时也能确认自己配的是什么 */
+.al-cond-preview{margin:8px 0 2px;padding:7px 9px;border-radius:6px;background:#F8FAFC;
+  border:1px dashed var(--line-2);font-size:11.5px;color:#475569}
+/* 按条件类型隐藏不适用的阈值字段（.fld 自带 display，需显式还原 hidden） */
+.fp-form .fld[hidden]{display:none}
+.fp-nav-item .sys-dot{display:none;width:6px;height:6px;border-radius:50%;background:#F59E0B;flex:0 0 auto;margin-left:auto}
+.fp-nav-item.dirty .sys-dot{display:block}
+.fp[data-fp="alarm"] .fp-nav-item .sys-dot{margin-left:0}
+/* 报警规则列表行内启停：用紧凑开关，给 320px 左栏留出名称宽度 */
+.fp[data-fp="alarm"] .fp-nav-item .al-sw{height:18px;padding:2px 5px;gap:4px}
+.fp[data-fp="alarm"] .fp-nav-item .al-sw i{width:18px;height:10px}
+.fp[data-fp="alarm"] .fp-nav-item .al-sw i::after{width:6px;height:6px;top:2px;left:2px}
+.fp[data-fp="alarm"] .fp-nav-item .al-sw.on i::after{left:10px}
+/* 当前规则被筛选隐藏时的提示：不改变右侧详情，只给出解释与一键清除 */
+.al-filter-note{display:flex;align-items:center;gap:8px;margin:0 12px 8px;padding:7px 9px;border:1px solid #FDE68A;border-radius:6px;background:#FFFBEB;color:#B45309;font-size:11px;line-height:1.5}
+.al-filter-note[hidden]{display:none}
+.al-filter-note span{flex:1 1 auto;min-width:0}
+.al-filter-note .btn-light{height:24px;padding:0 9px;font-size:11px;flex:0 0 auto}
+/* 危险操作（如恢复默认）：保留次级按钮形态，仅用红色描边提示不可逆 */
+.fp-actions .btn-light.danger{color:#B91C1C;border-color:#FECACA}
+.fp-actions .btn-light.danger:hover{background:#FEF2F2;border-color:#FCA5A5}
+/* 动作组整排发灰的问题：次操作加深边框与字色，主操作才是蓝底，层级一眼可辨 */
+.fp-actions .btn-light:not(.pri):not(.danger){border-color:#CBD5E1;color:#334155}
+.fp-actions .btn-light:not(.pri):not(.danger):hover{background:#F1F5F9;border-color:#94A3B8;color:#0F172A}
+/* 卡片头里的删除类操作：低调红字 + 与主操作之间加细分隔线，避免和「保存」抢视线 */
+.fp-card-head .btn-light.danger{color:#B91C1C;border-color:#FECACA}
+.fp-card-head .btn-light.danger:hover:not(:disabled){background:#FEF2F2;border-color:#FCA5A5}
+.act-sep{width:1px;height:18px;background:var(--line-2);margin:0 2px;flex:0 0 auto}
+/* 不可逆操作与常用操作之间加一道竖线，拉开「恢复默认 / 保存配置」的点击距离，降低手滑点错 */
+.fp-actions .fp-act-sep{width:1px;height:18px;background:var(--line);flex:0 0 auto;margin:0 2px}
+/* 点位模板：模板详情里的点位表 + 工作台「从模板导入」弹窗列表 */
+.tpl-tblwrap{border:1px solid var(--line);border-radius:6px}
+.tpl-table{min-width:820px}
+.tpl-table td{vertical-align:middle}
+.tpl-table .tpl-mono{font-family:Consolas,monospace;font-size:11.5px;color:#334155}
+/* 说明并入名称单元格第二行：宽屏不再单独占一列，窄屏也不需要隐藏可编辑字段 */
+.tpl-desc-sub{font-size:11px;color:#94A3B8;line-height:1.35;margin-top:2px;overflow-wrap:anywhere}
+/* 行内编辑：单元格里的小输入框 / 上下两行（寄存器类型 + 地址、源寄存器 + 公式） */
+.tpl-table .tpl-in{width:100%;min-width:0;height:24px;padding:0 6px;font-size:11.5px;color:var(--ink);border:1px solid var(--line-2);border-radius:4px;background:#fff}
+.tpl-table .tpl-in:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px rgba(37,99,235,.12)}
+.tpl-table .tpl-edit-sub{margin-top:4px}
+.tpl-table .tpl-estack{display:flex;flex-direction:column;gap:4px}
+.tpl-table .tpl-erow-act{white-space:nowrap}
+.tpl-table .tpl-erow-act .fp-lnk + .fp-lnk{margin-left:8px}
+.tpl-table tr.tpl-virt td{background:#FFFBEB}
+.tpl-table tr.tpl-virt:hover td{background:#FEF3C7}
+.tpl-actions{display:flex;align-items:center;gap:8px;margin-top:12px}
+.tpl-actions .btn-light.danger{color:#B91C1C;border-color:#FECACA}
+.tpl-actions .btn-light.danger:hover{background:#FEF2F2;border-color:#FCA5A5}
+.tpl-actions .hint{font-size:11px;color:#94A3B8}
+/* 详情卡头的未保存标记与保存按钮：保存不再藏在点位表下方 */
+.tpl-dirty{display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:600;line-height:1.4;color:#B45309;background:#FFFBEB;border:1px solid #FDE68A}
+.tpl-dirty[hidden]{display:none}
+#tplSave[hidden]{display:none}
+/* 页头「导入」下拉：从设备生成 / 导入 JSON 收进一个入口，避免两个导入按钮重复 */
+.tpl-import-wrap{position:relative;flex:none}
+.tpl-import-wrap>button .tpl-caret{font-size:9px;margin-left:1px;opacity:.65}
+.tpl-import-menu{position:absolute;right:0;top:calc(100% + 6px);z-index:20;min-width:246px;padding:5px;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(15,23,42,.12)}
+.tpl-import-menu[hidden]{display:none}
+.tpl-import-menu>button{display:flex;align-items:center;gap:7px;width:100%;padding:8px 9px;border:0;border-radius:5px;background:transparent;font:inherit;font-size:11.5px;line-height:1.4;color:var(--ink);text-align:left;cursor:pointer}
+.tpl-import-menu>button:hover,.tpl-import-menu>button:focus-visible{background:var(--head);outline:none}
+.tpl-import-menu>button .icon{width:14px;height:14px;color:#64748B;flex:none}
+.tpl-import-note{margin-top:4px;padding:5px 9px 4px;border-top:1px solid var(--line);font-size:10.5px;line-height:1.45;color:#94A3B8}
+.tpl-pick-list{max-height:300px;overflow:auto;border:1px solid var(--line);border-radius:7px;padding:4px}
+.tpl-pick{cursor:pointer}
+.tpl-pick.is-empty{opacity:.55}
+/* 两个导入弹窗：更宽一点，加搜索 / 筛选与选中影响预览 */
+#devPickModal .modal,#tplPickModal .modal{width:min(560px,100%)}
+.tpl-pick-tools{display:flex;align-items:center;gap:6px;margin:0 0 8px}
+.tpl-pick-tools input{flex:1 1 auto;min-width:0;height:28px;padding:0 9px;border:1px solid var(--line-2);border-radius:6px;background:#fff;font-size:11.5px;color:var(--ink)}
+.tpl-pick-tools input:focus,.tpl-pick-tools select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px rgba(37,99,235,.12)}
+.tpl-pick-tools select{flex:0 0 auto;max-width:104px;height:28px;padding:0 4px;border:1px solid var(--line-2);border-radius:6px;background:#fff;font-size:11px;color:var(--ink)}
+.tpl-pick-preview{margin-top:8px;padding:8px 9px;border:1px solid var(--line);border-radius:6px;background:#F8FAFC;font-size:11px;line-height:1.55;color:#475569}
+.tpl-pick-preview[hidden]{display:none}
+.tpl-pick-preview strong{font-weight:600;color:var(--ink)}
+.tpl-pick-warn{color:#B45309}
+#tplPickList .al-sub{display:flex;align-items:center;flex-wrap:wrap;gap:4px;white-space:normal;line-height:1.35}
+/* 模板列表限高内滚 + 两卡按内容贴顶：模板一多（导入十几条）左卡会把整行拉高，
+   右卡下方留大片空白（与报警配置页同一处理） */
+.fp[data-fp="template"] .fp-split>.fp-card{align-self:start}
+.fp[data-fp="template"] #tplList{max-height:calc(100vh - 268px);overflow:auto}
+@media (max-width:960px){ .fp[data-fp="template"] #tplList{max-height:320px} }
+@media (min-width:961px) and (max-width:1360px){ .fp[data-fp="template"] .fp-split.s-320{grid-template-columns:300px minmax(0,1fr)} }
+.fp[data-fp="template"] .fp-card-head{flex-wrap:wrap;row-gap:6px}
+.fp[data-fp="template"] .fp-card-head .sp{flex-wrap:wrap;justify-content:flex-end;min-width:0}
+.fp[data-fp="template"] .fp-card-head .btn-light{flex:none;white-space:nowrap}
+/* 模板信息表单：名称 / 厂商 / 型号 / 协议 四个短字段在宽屏被拉到 463px，
+   改成按可用宽度自适应列数（窄屏自动回落） */
+.fp[data-fp="template"] .fp-form .fp-frow{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+/* 模板列表搜索 / 协议筛选与识别标签 */
+.tpl-list-tools{display:flex;align-items:center;gap:6px;padding:0 12px 8px}
+.tpl-list-tools input{flex:1 1 auto;min-width:0;height:27px;padding:0 8px;border:1px solid var(--line-2);border-radius:6px;background:#fff;font-size:11.5px;color:var(--ink)}
+.tpl-list-tools input:focus,.tpl-list-tools select:focus{outline:none;border-color:var(--accent);box-shadow:0 0 0 2px rgba(37,99,235,.12)}
+.tpl-list-tools select{flex:0 0 auto;max-width:98px;height:27px;padding:0 4px;border:1px solid var(--line-2);border-radius:6px;background:#fff;font-size:11px;color:var(--ink)}
+.fp[data-fp="template"] .fp-nav-item .al-name{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;white-space:normal;line-height:1.3}
+.fp[data-fp="template"] .fp-nav-item .al-sub{display:flex;align-items:center;flex-wrap:wrap;gap:4px;white-space:normal;line-height:1.35}
+.tpl-sub-txt{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:100%}
+.tpl-proto-badge,.tpl-type-badge{flex:none;padding:1px 5px;border-radius:4px;font-size:9.5px;line-height:1.45;font-weight:600;white-space:nowrap}
+.tpl-proto-badge{color:#1D4ED8;background:#EFF6FF;border:1px solid #BFDBFE}
+.tpl-type-badge{color:#475569;background:#F1F5F9;border:1px solid #E2E8F0}
+/* 计量与变比段：只在窄屏显示折叠按钮，宽屏保持原展开布局 */
+.tpl-meter-toggle{display:none}
+@media (max-width:1180px){
+  .tpl-meter-toggle{display:flex;align-items:center;gap:8px;width:100%;margin:0;padding:7px 0;border:0;border-top:1px solid var(--line-2);border-bottom:1px solid var(--line-2);background:none;font:inherit;font-size:11.5px;color:var(--ink);text-align:left;cursor:pointer}
+  .tpl-meter-title{flex:none;font-weight:600}
+  .tpl-meter-summary{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#64748B;font-size:11px;font-weight:400}
+  .tpl-meter-caret{flex:none;color:#94A3B8;font-size:10px;transition:transform .15s}
+  .tpl-meter-sec:not(.collapsed) .tpl-meter-caret{transform:rotate(180deg)}
+  .tpl-meter-sec.collapsed #tplMeterBody{display:none}
+  .tpl-meter-sec #tplMeterBody{margin-top:9px}
+}
+/* 单层滚动：取消表格内滚，只滚整页；表头吸在页面滚动容器顶部，长表后半段仍能对上列名 */
+.tpl-table thead th{position:sticky;top:0;z-index:1;background:#fff}
+/* 说明已并入名称单元格，窄屏不再隐藏任何列；6 列按比例固定，避免横向滚动 */
+@media (max-width:1360px){
+  .tpl-table{min-width:0;width:100%;table-layout:fixed}
+  .tpl-table th:nth-child(1){width:24%}
+  .tpl-table th:nth-child(2){width:28%}
+  .tpl-table th:nth-child(3){width:11%}
+  .tpl-table th:nth-child(4){width:15%}
+  .tpl-table th:nth-child(5){width:8%}
+  .tpl-table th:nth-child(6){width:14%}
+  .tpl-table td{white-space:normal;word-break:break-word}
+  /* 地址 / 公式列：`(R1*65536+R2)/1000` 这类没有空格的串需要任意位置断行，
+     否则固定列宽下会压到「类型」列上 */
+  .tpl-table td:nth-child(2){overflow-wrap:anywhere}
+}
+/* 「添加点位」展开时按钮要有按下态：原来只切了 .on 类，但没有任何对应样式，看不出已展开 */
+.fp-fsec .btn-light.on{background:#EFF6FF;border-color:#BFDBFE;color:#1D4ED8}
+/* 键盘走到列表时给个可见轮廓（模板列表与两个导入弹窗都是 .fp-nav-item） */
+#tplList .fp-nav-item:focus-visible,
+#tplPickList .fp-nav-item:focus-visible,
+#devPickList .fp-nav-item:focus-visible{outline:2px solid #2563EB;outline-offset:-2px}
+/* 行内编辑行的出错态：与 .fp-form 里的 .bad 保持同一视觉 */
+.tpl-table .tpl-in.bad{border-color:#DC2626;background:#FEF2F2}
+/* 模板页「点位列表」分组标题右侧的添加按钮：压缩到与标题同一行高 */
+.fp-fsec .btn-light{height:24px;padding:0 9px;font-size:11.5px;gap:4px}
+.fp-fsec .btn-light .icon{width:12px;height:12px}
+/* 概览可跳转项：整项 / 整行可点，键盘可聚焦 */
+#ovAlarms .fp-item.link{cursor:pointer}
+#ovAlarms .fp-item.link:hover{background:#F8FAFC}
+#ovChRows tr[data-ch]{cursor:pointer}
+#ovChRows tr[data-ch]:hover td{background:#F8FAFC}
+#ovAlarms .fp-item.link:focus-visible,#ovChRows tr[data-ch]:focus-visible{outline:2px solid #2563EB;outline-offset:-2px}
+  /* 概览第二行两卡按内容贴顶；告警列表限高内滚 ——
+     之前不设限，规则多时（实测 38 条）两张卡都被拉到 1919px、整页 2380px，
+     通道卡下方两千像素空白，告警还得整页滚动才能看全 */
+  .fp[data-fp="overview"] .fp-grid2>.fp-card{align-self:start}
+  /* 第一行两张卡（趋势 / 协议分布）互相等高：协议多时卡片会长过图表，图表卡跟着长 20px 才不会在下面露缝 */
+  .fp[data-fp="overview"] .fp-grid2.ov-row-top>.fp-card{align-self:stretch}
+  /* 协议分布：一台网关通常只跑 1~2 个协议，行数少时贴顶会空出一大片。
+     这里让它跟行高对齐、行间均分，并把协议 / 设备 / 测点的汇总压在卡片底部 */
+  .fp[data-fp="overview"] .fp-grid2>.ov-proto-card{align-self:stretch;display:flex;flex-direction:column}
+  .fp[data-fp="overview"] .ov-proto-card .fp-bars{flex:1;justify-content:space-evenly;gap:12px}
+  .ov-proto-row{grid-template-columns:104px minmax(0,1fr) 52px;align-items:start;gap:10px}
+  .ov-proto-main{min-width:0}
+  .ov-proto-meta{font-size:11px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ov-proto-foot{margin-top:11px;padding-top:9px;border-top:1px solid var(--line);font-size:11px;color:var(--muted);
+    display:flex;flex-wrap:wrap;gap:12px}
+  .fp[data-fp="overview"] #ovAlarms{max-height:clamp(180px,calc(100vh - 620px),420px);overflow:auto}
+  /* 概览页卡片头部可能同时放时间范围、按钮和说明文字：窄宽下允许整体换行 */
+  .fp[data-fp="overview"] .fp-card-head{flex-wrap:wrap;row-gap:6px}
+  .fp[data-fp="overview"] .fp-card-head h3{flex:none;white-space:nowrap}
+  .fp[data-fp="overview"] .fp-card-head .sp{flex-wrap:wrap;justify-content:flex-end;min-width:0}
+  .ov-demo{display:inline-flex;align-items:center;height:23px;padding:0 8px;border:1px dashed #CBD5E1;border-radius:999px;background:#F8FAFC;color:#64748B;font-size:11px;white-space:nowrap}
+  /* 概览顶部待关注摘要：把离线设备、触发告警和配置问题提前 */
+  .ov-attn{display:flex;align-items:center;flex-wrap:wrap;gap:8px;padding:8px 11px;border:1px solid #FDE68A;border-radius:8px;background:#FFFBEB;color:#92400E;font-size:11.5px}
+  .ov-attn[hidden]{display:none}
+  .ov-attn-title{display:inline-flex;align-items:center;gap:6px;font-weight:600;white-space:nowrap}
+  .ov-attn-title .icon{width:13px;height:13px}
+  .ov-attn-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid #FCD34D;border-radius:999px;background:#fff;color:#92400E;padding:2px 9px;font:inherit;font-size:11px;cursor:pointer;white-space:nowrap}
+  .ov-attn-chip:hover{border-color:#F59E0B;color:#78350F}
+  .ov-attn-chip:focus-visible{outline:2px solid #F59E0B;outline-offset:1px}
+  /* 主指标下方的次级运行指标：比 KPI 更矮，保留全部数值与脚注 */
+  .ov-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:-5px}
+  .ov-metric{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:2px 8px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;min-width:0}
+  .ov-metric .m-label{display:flex;align-items:center;gap:5px;min-width:0;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ov-metric .m-label .icon{width:12px;height:12px;color:#94A3B8;flex:none}
+  .ov-metric .m-value{font-size:16px;font-weight:700;color:var(--ink);white-space:nowrap;line-height:1.1}
+  .ov-metric .m-value small{font-size:10.5px;font-weight:400;color:var(--muted);margin-left:2px}
+  .ov-metric .m-foot{grid-column:1 / -1;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ov-metric.good .m-value{color:#047857}
+  .ov-metric.warn .m-value{color:#B45309}
+  .ov-metric.bad .m-value{color:#B91C1C}
+  /* 趋势时间范围切换 */
+  .ov-range{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--line-2);border-radius:6px;background:#F1F5F9}
+  .ov-range button{height:22px;padding:0 8px;border:1px solid transparent;border-radius:4px;background:transparent;color:#64748B;font-family:inherit;font-size:11px;cursor:pointer}
+  .ov-range button:hover{color:#1D4ED8}
+  .ov-range button.on{background:#fff;border-color:rgba(29,78,216,.4);color:#1D4ED8;font-weight:600;box-shadow:0 1px 2px rgba(15,23,42,.1)}
+  .ov-range button:focus-visible{outline:2px solid #BFDBFE;outline-offset:1px}
+  .ov-link-btn{display:inline-flex;align-items:center;gap:3px;border:0;border-radius:4px;background:transparent;padding:1px 2px;color:var(--accent);font-family:inherit;font-size:11px;cursor:pointer;white-space:nowrap}
+  .ov-link-btn:hover{text-decoration:underline}
+  .ov-link-btn:focus-visible{outline:2px solid #BFDBFE;outline-offset:2px}
+  .ov-link-btn[hidden]{display:none}
+  .ov-trend-stats{display:flex;align-items:baseline;flex-wrap:wrap;gap:12px;margin:0 0 2px;font-size:11px;color:var(--muted)}
+  .ov-trend-stats b{color:var(--ink);font-size:13px;font-weight:700;margin-right:2px}
+  .ov-trend-stats span{display:inline-flex;align-items:baseline;white-space:nowrap}
+  .ov-more-note{margin-top:8px;padding-top:7px;border-top:1px dashed var(--line);font-size:11px;color:var(--muted)}
+  .ov-more-note[hidden]{display:none}
+  /* 配置体检单项明细：数量大于 1 时从卡片展开，避免只带一个 key 丢失其余问题 */
+  .ov-chk-detail{margin-top:9px;padding:9px 11px;border:1px solid var(--line);border-radius:7px;background:#F8FAFC}
+  .ov-chk-detail[hidden]{display:none}
+  .ov-chk-detail-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;color:#475569;font-size:11px}
+  .ov-chk-detail-list{display:flex;flex-wrap:wrap;gap:6px}
+  .ov-chk-item{border:1px solid var(--line-2);border-radius:6px;background:#fff;padding:4px 8px;font-family:inherit;font-size:11px;color:var(--ink);cursor:pointer}
+  .ov-chk-item:hover{border-color:var(--accent);color:var(--accent)}
+  .ov-chk-item:focus-visible{outline:2px solid #BFDBFE;outline-offset:1px}
+  .fp-chart .fp-empty{height:100%;display:flex;align-items:center;justify-content:center;padding:0}
+  .fp[data-fp="overview"] .fp-kpi .k-foot,
+  .fp[data-fp="overview"] .fp-item .t-sub,
+  .fp[data-fp="overview"] .fp-item .t-time{font-size:11px}
+  .fp[data-fp="overview"] .fp-kpi .k-foot{display:block;line-height:1.45;text-overflow:ellipsis}
+  .fp[data-fp="overview"] .fp-chart .ax{font-size:10.5px}
+  .fp[data-fp="overview"] .fp-chart .gp{font-size:9.5px}
+  #ovAttn[hidden],#ovAlarmsNote[hidden],#ovChkDetail[hidden],#ovAlarmMore[hidden]{display:none}
+.fp-empty{padding:26px;text-align:center;color:#94A3B8;font-size:12px}
+  /* KPI 卡片 */
+  .fp-kpis{display:grid;gap:12px}
+  /* 6 列只在宽屏写死，窄屏交回 base.css 的 3 / 2 / 1 列断点，否则每个卡片只剩 145px 宽 */
+  @media (min-width:1361px){ .fp-kpis{grid-template-columns:repeat(6,minmax(0,1fr))} }
+  /* 概览：4 项主健康指标与配置体检都用 4/2/1 列；次级指标见 .ov-metrics */
+  #ovKpis,#ovChecks{grid-template-columns:repeat(4,minmax(0,1fr))}
+  @media (max-width:1180px){
+    #ovKpis,#ovChecks{grid-template-columns:repeat(2,minmax(0,1fr))}
+    .ov-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  }
+  @media (max-width:760px){
+    #ovKpis,#ovChecks{grid-template-columns:1fr}
+    .ov-metrics{grid-template-columns:1fr}
+  }
+  /* 「配置体检」沿用 KPI 卡外观，但可以点进对应页面处理 */
+  .fp-kpi.link{cursor:pointer;text-align:left;transition:border-color .12s,box-shadow .12s}
+  .fp-kpi.link:hover{border-color:#BFDBFE;box-shadow:0 1px 5px rgba(37,99,235,.14)}
+  .fp-kpi.link:focus-visible{outline:2px solid #2563EB;outline-offset:2px}
+  .fp[data-fp="overview"] .fp-kpi.link{position:relative}
+  .fp[data-fp="overview"] .fp-kpi.link::after{content:'›';position:absolute;top:9px;right:11px;color:#94A3B8;font-size:15px;line-height:1;pointer-events:none}
+  .fp[data-fp="overview"] .fp-kpi.link:hover::after{color:var(--accent)}
+  /* 历史页 6 张 KPI 卡：窄屏先降到 3 列再降到 2 列，避免 22px 数值 + 单位被挤到溢出 */
+  @media (max-width:1280px){ #hsKpis{grid-template-columns:repeat(3,minmax(0,1fr))} }
+  @media (max-width:980px){ #hsKpis{grid-template-columns:repeat(2,minmax(0,1fr))} }
+  .fp-kpi{background:#fff;border:1px solid var(--line);border-radius:8px;padding:11px 13px 12px;min-width:0}
+  .fp-kpi .k-label{font-size:11px;color:var(--muted);display:flex;align-items:center;gap:5px}
+  .fp-kpi .k-label .icon{width:13px;height:13px;color:#94A3B8}
+  .fp-kpi .k-value{font-size:22px;font-weight:700;color:var(--ink);margin-top:6px;line-height:1.05;white-space:nowrap}
+  .fp-kpi .k-value small{font-size:11.5px;font-weight:400;color:#94A3B8;margin-left:2px}
+  .fp-kpi .k-foot{font-size:10.5px;color:#94A3B8;margin-top:6px;display:flex;align-items:center;gap:5px;white-space:nowrap;overflow:hidden}
+  .fp-kpi.good .k-value{color:#047857}
+  .fp-kpi.warn .k-value{color:#B45309}
+  .fp-kpi.bad .k-value{color:#B91C1C}
+  /* 图表（纯 SVG，无外部依赖） */
+  .fp-chart{height:168px}
+  .fp-chart svg{width:100%;height:100%;display:block}
+  .fp-chart .gl{stroke:var(--line);stroke-width:1}
+  /* 折线与面积的颜色由 fpLineChart() 写入 inline fill/stroke；此处若硬编码颜色会覆盖 inline 值 */
+  .fp-chart .al{stroke-width:1.5;fill:none;stroke-linejoin:round;stroke-linecap:round}
+  .fp-chart .ar{opacity:.10}
+  .fp-chart .ax{font-size:9.5px;fill:#94A3B8}
+  /* 缺数据色带与时间戳：空白段落不再是纯白，一眼能看出「这一段没采到」 */
+  .fp-chart .gap{fill:#CBD5E1;opacity:.5}
+  .fp-chart .gp{font-size:8.5px;fill:#64748B;font-variant-numeric:tabular-nums;paint-order:stroke;stroke:#fff;stroke-width:2.5px;stroke-linejoin:round}
+  .fp-legend{display:flex;gap:14px;flex-wrap:wrap;font-size:11px;color:var(--muted);margin-top:6px}
+  .fp-legend i{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:5px;vertical-align:-1px}
+  /* 横向条形占比 */
+  .fp-bars{display:flex;flex-direction:column;gap:9px}
+  .fp-bar-row{display:grid;grid-template-columns:96px minmax(0,1fr) 46px;align-items:center;gap:10px;font-size:11.5px}
+  .fp-bar-track{height:16px;background:var(--head);border-radius:3px;overflow:hidden}
+  .fp-bar-fill{height:100%;border-radius:3px;background:var(--accent)}
+  .fp-bar-row .num{text-align:right;color:var(--muted);font-family:Consolas,monospace;font-size:11px}
+  /* 功能页表格 */
+  .fp-table{font-size:12px}
+  .fp-table th{background:var(--head);padding:7px 10px;font-size:11.5px;color:#475569}
+  .fp-table td{padding:6px 10px;background:#fff}
+  .fp-table tbody tr:hover td{background:var(--panel)}
+  .fp-table td.num{font-family:Consolas,monospace;color:#475569}
+  /* 告警 / 事件条目 */
+  .fp-list{display:flex;flex-direction:column}
+  .fp-item{display:flex;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px dashed var(--line);font-size:12px}
+  .fp-item:last-child{border-bottom:0}
+  .fp-item .lvl{width:4px;align-self:stretch;border-radius:2px;background:#94A3B8;flex:none}
+  .fp-item.lv-error .lvl{background:#DC2626}
+  .fp-item.lv-warn .lvl{background:#F59E0B}
+  .fp-item.lv-info .lvl{background:#0EA5E9}
+  .fp-item .t-main{flex:1;min-width:0}
+  .fp-item .t-title{color:var(--ink);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fp-item .t-sub{font-size:10.5px;color:#94A3B8;margin-top:2px}
+  .fp-item .t-time{font-size:10.5px;color:#94A3B8;font-family:Consolas,monospace;flex:none}
+  /* 转发配置：目标条目 */
+  .fp-tgts{display:flex;flex-direction:column;gap:8px}
+  .fp-tgt{border:1px solid var(--line);border-radius:7px;padding:10px 12px;cursor:pointer;background:#fff;transition:.12s}
+  .fp-tgt:hover{border-color:var(--line-2);background:var(--panel)}
+  .fp-tgt.sel{border-color:var(--accent);background:var(--accent-soft);box-shadow:0 0 0 2px rgba(37,99,235,.10)}
+  .fp-tgt:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .fp-sw:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+  .fp-tgt .tg-top{display:flex;align-items:center;gap:8px}
+  .fp-tgt .tg-top .sp{flex:1 1 auto}
+  /* 目标卡片快捷删除：默认隐藏，悬停 / 选中 / 键盘聚焦时显现，避免误点与视觉噪音 */
+  .fp-tgt .tg-del{width:22px;height:22px;padding:0;border:1px solid transparent;border-radius:6px;background:transparent;color:#94A3B8;display:inline-flex;align-items:center;justify-content:center;cursor:pointer;opacity:0;transition:.12s;flex:none}
+  .fp-tgt:hover .tg-del,.fp-tgt.sel .tg-del,.fp-tgt .tg-del:focus-visible{opacity:1}
+  .fp-tgt .tg-del:hover{color:#B91C1C;border-color:#FCA5A5;background:#FEF2F2}
+  .fp-tgt .tg-del .icon{width:13px;height:13px}
+  .fp-tgt .tg-name{flex:0 1 auto;min-width:0;font-size:12.5px;font-weight:700;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fp-tgt .tg-addr{font-size:11px;color:var(--muted);margin-top:4px;font-family:Consolas,monospace;overflow-wrap:anywhere}
+  .fp-tgt .tg-foot{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;margin-top:6px;font-size:10.5px;color:#94A3B8}
+  .fp-tgt .tg-foot .tag{flex:none;font-weight:600}
+  .fp-tgt .tg-foot .sp{margin-left:auto}
+  /* 迷你开关：功能页自有样式，不复用工作台工具栏的 .switch（避免样式优先级耦合） */
+  .fp-sw{height:22px;padding:3px 8px;border-radius:11px;background:var(--head);border:1px solid var(--line-2);color:#64748B;display:inline-flex;align-items:center;gap:6px;font-size:10.5px;cursor:pointer;flex:none;user-select:none;line-height:1}
+  .fp-sw i{width:22px;height:12px;border-radius:20px;background:var(--line-2);position:relative;transition:.2s;flex:none}
+  .fp-sw i::after{content:"";position:absolute;top:2px;left:2px;width:8px;height:8px;border-radius:50%;background:#fff;transition:.2s}
+  .fp-sw.on{background:var(--accent-soft);border-color:#BFDBFE;color:#1D4ED8}
+  .fp-sw.on i{background:var(--accent)}
+  .fp-sw.on i::after{left:12px}
+  /* 表单（功能页内分组表单） */
+  .fp-form{display:flex;flex-direction:column;gap:11px}
+  .fp-form .fld label{font-size:11px}
+  /* 标签后的补充说明：与字段名拉开一点，避免「队列周期 (ms)批量发送的调度间隔」粘在一起 */
+  .fp-form .fld label .hint{margin-left:6px;color:#94A3B8}
+  .fp-form .fld input,.fp-form .fld select{height:29px}
+  .fp-form .fld textarea{width:100%;min-height:56px;resize:vertical;border:1px solid var(--line-2);border-radius:6px;background:#fff;color:var(--ink);padding:6px 8px;font-size:12px;font-family:inherit;outline:none}
+  .fp-form .fld input:focus,.fp-form .fld select:focus,.fp-form .fld textarea:focus{border-color:var(--accent);box-shadow:0 0 0 2px rgba(37,99,235,.12)}
+  .fp-form .fld input[readonly]{color:#94A3B8;background:var(--panel)}
+/* 数字输入框：保留 number 的键盘与步进语义，但隐藏两端小箭头 —— 表单里只有 29px 高，箭头会压住数值 */
+.fp-form .fld input[type="number"]{-moz-appearance:textfield;appearance:textfield}
+.fp-form .fld input[type="number"]::-webkit-outer-spin-button,
+.fp-form .fld input[type="number"]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
+  .fp-frow{display:grid;grid-template-columns:1fr 1fr;gap:11px 12px}
+  .fp-frow .fld.full{grid-column:1 / -1}
+  .fp-hint{font-size:10.5px;color:#94A3B8;margin-top:-4px}
+  .fp-sep{height:1px;background:var(--line);margin:2px 0}
+
+  /* 转发配置：按协议分组的参数区（MQTT / 透传 / Webhook 各自一套字段） */
+  .fp-pgroup{display:none}
+  .fp-pgroup.on{display:block}
+  .fp-pgroup .fp-fsec{margin:1px 0 9px}
+  .fp-pgroup .fp-frow{margin-top:0}
+  .fp-form .fld.off{display:none}
+  /* 整行按条件显隐（MQTT 账号 / 证书、组合行等）：隐藏时不留空行和间距 */
+  .fp-form .fp-frow.off{display:none}
+  /* 转发配置：新增规则的内嵌表单 */
+  .fp-rform{display:none;border:1px solid var(--line);border-radius:7px;background:var(--panel);padding:11px 12px 12px;margin-bottom:11px}
+  .fp-rform.on{display:block}
+  .fp-rform-act{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
+  /* 转发配置：MQTT 数据格式示例 */
+  .fw-fmt{border:1px solid var(--line);border-radius:7px;background:var(--panel);padding:10px 12px 9px;margin-top:2px}
+  .fw-fmt-tabs{display:flex;align-items:center;gap:8px}
+  /* 数据格式预览的报文类型页签：数据报文 / 报警报文，只切预览内容不改发送配置 */
+  .fw-fmt-tab{flex:none;white-space:nowrap;height:24px;padding:0 11px;border:1px solid var(--line-2);border-radius:12px;background:#fff;color:#475569;font-family:inherit;font-size:11.5px;font-weight:700;line-height:1;cursor:pointer}
+  .fw-fmt-tab:hover{border-color:#93C5FD;color:#1D4ED8}
+  .fw-fmt-tab.on{background:var(--accent-soft);border-color:#93C5FD;color:#1D4ED8}
+  /* 报警报文字段里「随事件带出」的补充项：不带勾选，只作为字段说明 */
+  .fw-fld-chip.ctx{background:#fff;color:#334155;border:1px solid var(--line-2)}
+  /* 数据格式预览的区块标题可点击收起 / 展开 */
+  .fw-fmt-head{cursor:pointer;user-select:none}
+  .fw-fmt-head .sp{margin-left:auto}
+  .fw-fmt-head:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:4px}
+  /* 收起键做成浅蓝底 + 文字的胶囊按钮，比裸箭头显眼；收起后变实心蓝，一眼能找到展开入口 */
+  .fw-fmt-btn{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 11px;border:1px solid #BFDBFE;border-radius:12px;background:#EFF6FF;color:#1D4ED8;font-size:11.5px;line-height:1;font-weight:700;font-family:inherit;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+  .fw-fmt-btn:hover,.fw-fmt-head:hover .fw-fmt-btn{background:#2563EB;border-color:#2563EB;color:#fff}
+  .fw-fmt-head.off .fw-fmt-btn{background:#2563EB;border-color:#2563EB;color:#fff}
+  .fw-fmt-head.off .fw-fmt-btn:hover{background:#1D4ED8;border-color:#1D4ED8}
+  .fw-fmt.off{display:none}
+  /* JSON 字段必需/可选勾选区 */
+  .fw-fmt-fields{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin-top:8px;font-size:11px}
+  .fw-fld-grp{display:inline-flex;align-items:center;gap:5px;color:var(--ink);font-weight:700;margin-right:1px}
+  .fw-fld-grp:not(:first-child){margin-left:8px}
+  .fw-fld-tip{font-weight:400;color:var(--muted)}
+  .fw-fld-chip{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:4px;font-family:Consolas,Menlo,monospace;font-size:10.5px;line-height:1.5}
+  .fw-fld-chip.req{background:#ECFDF5;color:#047857;border:1px solid #A7F3D0}
+  .fw-fld-chip.opt{background:#fff;color:#334155;border:1px solid var(--line-2);cursor:pointer;user-select:none}
+  .fw-fld-chip.opt input{width:12px;height:12px;margin:0;accent-color:var(--accent);cursor:pointer}
+  .fw-fld-chip.opt:has(input:checked){background:var(--accent-soft);border-color:#93C5FD;color:#1D4ED8}
+  .fw-fmt-code{margin:8px 0 6px;padding:10px 12px;max-height:300px;overflow:auto;background:#0F172A;color:#E2E8F0;border-radius:6px;font-family:Consolas,Menlo,monospace;font-size:11.5px;line-height:1.55;white-space:pre}
+  .fw-fmt-note{font-size:10.5px;color:#64748B;line-height:1.6;display:flex;flex-direction:column;gap:2px}
+  .fw-fmt-note b{color:var(--ink);font-weight:600}
+  /* 表格内的文字按钮 */
+  .fp-lnk{background:none;border:none;padding:0;font:inherit;font-size:11.5px;color:var(--accent);cursor:pointer;text-decoration:underline}
+  .fp-lnk:hover{color:#1D4ED8}
+  /* 历史明细分页条：吸顶在表格上方，长范围翻页不必先滚到底 */
+  .hs-pager{position:sticky;top:0;z-index:6;display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:0 0 9px;padding:6px 0 5px;background:#fff;border-bottom:1px solid var(--line-2);font-size:11.5px;color:var(--muted)}
+  .hs-pager .sp{flex:1}
+  .hs-pg-info{color:var(--muted)}
+  .hs-pg-jump{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+  .hs-pg-jump input{width:48px;height:24px;border:1px solid var(--line-2);border-radius:5px;padding:0 5px;font:inherit;font-size:11px;text-align:center;color:var(--ink);outline:none}
+  .hs-pg-jump input:focus{border-color:var(--accent);box-shadow:0 0 0 2px rgba(37,99,235,.12)}
+  .hs-pg-jump input:disabled{opacity:.4;background:var(--panel);cursor:default}
+  .hs-pg-btn.hs-pg-go{width:auto;padding:0 9px;font-size:11px;font-weight:600;color:var(--accent)}
+  .hs-pg-btn.hs-pg-go:disabled{color:var(--muted)}
+  .hs-pg-btn{width:24px;height:24px;border:1px solid var(--line-2);background:#fff;border-radius:5px;cursor:pointer;font-size:15px;line-height:1;color:var(--ink)}
+  .hs-pg-btn:hover:not(:disabled){border-color:#BFDBFE;background:var(--accent-soft);color:var(--accent)}
+  .hs-pg-btn:disabled{opacity:.4;cursor:default}
+  .hs-pg-num{min-width:56px;text-align:center;font-variant-numeric:tabular-nums;color:var(--ink)}
+  .fp-fsec{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:var(--ink)}
+  .fp-fsec .tag{font-weight:400}
+  /* 工具箱：卡片网格 + 工具面板 */
+  .fp-tools{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
+  .fp-tool{position:relative;border:1px solid var(--line);border-radius:8px;background:#fff;padding:13px 14px;cursor:pointer;text-align:left;transition:.12s;display:block;width:100%;font:inherit;color:inherit}
+  .fp-tool:hover{border-color:#BFDBFE;background:var(--accent-soft)}
+  .fp-tool.on{border-color:var(--accent);background:var(--accent-soft);box-shadow:0 0 0 2px rgba(37,99,235,.10)}
+  .fp-tool .tl-badge{position:absolute;top:10px;right:10px;padding:1px 6px;border-radius:999px;background:#FFFBEB;border:1px solid #FDE68A;color:#92400E;font-size:9.5px;line-height:1.5}
+  .fp-tool .tl-ico{width:32px;height:32px;border-radius:8px;background:var(--head);color:var(--accent);display:grid;place-items:center;margin-bottom:9px}
+  .fp-tool.on .tl-ico{background:#DBEAFE}
+  .fp-tool .tl-ico .icon{width:18px;height:18px}
+  .fp-tool .tl-name{display:block;font-size:12.5px;font-weight:700;color:var(--ink)}
+  .fp-tool .tl-desc{display:block;font-size:10.5px;color:var(--muted);margin-top:4px;line-height:1.6}
+  .fp-panel{background:#fff;border:1px solid var(--line);border-radius:8px;padding:14px 16px 16px;flex:1 1 auto;min-height:210px}
+  /* 收起工具面板时只保留标题栏，不再留一块 210px 的空白面板 */
+  .fp-panel.collapsed{flex:0 0 auto;min-height:0;padding-bottom:14px}
+  .fp-panel.collapsed .pn-head{margin-bottom:0}
+  .fp-panel.collapsed #tbBody{display:none}
+  .fp-panel .pn-head{display:flex;align-items:center;gap:9px;margin-bottom:12px}
+  .fp-panel .pn-head h3{font-size:13.5px;margin:0}
+  .fp-panel .pn-head .sp{margin-left:auto}
+  /* 面板头提示按单行截断：提示写长一点时（操作说明）不再把「收起」按钮挤到第二行 */
+  .fp-panel .pn-head .sp{display:flex;align-items:center;gap:9px;min-width:0}
+  .fp-panel .pn-head .sp .hint{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .fp-io{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .fp-io textarea{width:100%;height:104px;resize:vertical;border:1px solid var(--line-2);border-radius:5px;padding:8px 9px;font-family:Consolas,monospace;font-size:11.5px;outline:none;color:var(--ink);background:#fff}
+  .fp-io textarea:focus{border-color:var(--accent);box-shadow:0 0 0 2px rgba(37,99,235,.12)}
+  .fp-out{margin-top:11px;border:1px solid var(--line);border-radius:6px;background:var(--panel);padding:10px 12px;font-family:Consolas,monospace;font-size:11.5px;color:#334155;white-space:pre-wrap;line-height:1.7;min-height:56px}
+  .fp-out .k{color:#0369A1}
+  .tb-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+  .tb-bar input{height:28px;width:260px;max-width:100%;border:1px solid var(--line-2);border-radius:5px;background:#fff;color:var(--ink);padding:0 9px;font-size:11.5px;outline:none}
+  .tb-bar input:focus{border-color:var(--accent);box-shadow:0 0 0 2px rgba(37,99,235,.12)}
+  .tb-bar .hint{font-size:11px;color:var(--muted)}
+  .tb-bar .btn-light{flex:none}
+  /* 系统配置：左侧分组导航 */
+  .fp-nav{display:flex;flex-direction:column;gap:3px}
+  .fp-nav-item{display:flex;align-items:center;gap:8px;padding:9px 11px;border-radius:6px;font-size:12.5px;color:#475569;cursor:pointer}
+  .fp-nav-item:hover{background:var(--head)}
+  .fp-nav-item.on{background:var(--accent-soft);color:#1D4ED8;font-weight:600}
+  .fp-nav-item .icon{width:15px;height:15px;color:#94A3B8}
+  .fp-nav-item.on .icon{color:var(--accent)}
+  /* 系统配置表单：默认两列会把每个字段拉到近 500px 宽，8 个字段排成 4 行。
+     按可用宽度自适应列数（宽屏约 4 列），窄屏自动回落，无需额外断点 */
+  .fp[data-fp="system"] .fp-form .fp-frow{grid-template-columns:repeat(auto-fit,minmax(200px,1fr))}
+  /* 系统配置右栏拆成上下两张卡：原先整页只有一张百来像素高的卡片，下面 2/3 屏全是空白。
+     次要分组（服务端口 / NTP 校时 / 本地存储…）移到下卡，两张卡按内容比例撑满剩余高度；
+     .fp-split 不设 min-height:0，内容超出视口时仍按内容撑开、交给 .fp 滚动，不会被裁 */
+  .fp[data-fp="system"] .fp-split{flex:1;align-items:start}
+  /* 系统配置保存 / 放弃等操作常驻页头：窄屏 / 长内容滚动时不会把保存入口带走 */
+  .fp[data-fp="system"] .fp-head{position:sticky;top:0;z-index:4;background:var(--panel)}
+  .fp[data-fp="system"] .fp-syscol{display:flex;flex-direction:column;gap:13px;min-width:0}
+  .fp[data-fp="system"] .fp-syscol>.fp-card{flex:0 0 auto}
+  /* 窄屏上下堆叠时不撑高：分组导航与表单是两行，撑满会把导航拉成半屏、表单挤成一条 */
+  @media (max-width:960px){
+    .fp[data-fp="system"] .fp-split{flex:0 0 auto}
+    .fp[data-fp="system"] .fp-syscol>.fp-card{flex:0 0 auto}
+  }
+  /* 寄存器计算最多列 64 行地址，结果区限高内滚，避免把工具面板越推越长 */
+  .fp[data-fp="toolbox"] #cOut{max-height:232px;overflow:auto}
+  #sysDiscard[hidden]{display:none}
+  .sys-tag{flex:none;display:inline-flex;align-items:center;padding:2px 7px;border-radius:999px;font-size:10.5px;font-weight:600;line-height:1.4}
+  .sys-tag[hidden]{display:none}
+  .sys-tag.sys-ro{color:#64748B;background:#F1F5F9;border:1px solid var(--line-2)}
+  .sys-tag.sys-dirty{color:#B45309;background:#FFFBEB;border:1px solid #FDE68A}
+  #sysErr{white-space:pre-line}
+  /* 报警配置：规则列表主副标题 */
+  .fp-nav-item .al-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+  .fp-nav-item .al-name{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .fp-nav-item .al-sub{font-size:10.5px;color:#94A3B8;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 次要信息对比度：小字此前用 #94A3B8（白底约 2.6:1），统一提到 --muted；
+   图标、只读态与占位符保持原有层级，避免看起来可编辑 */
+.fp-crumb,.fp-stamp,.fp-card-head .hint,.fp-empty,.fp-kpi .k-foot,.fp-kpi .k-value small,
+.fp-item .t-sub,.fp-item .t-time,.fp-tgt .tg-foot,.fp-hint,.fp-nav-item .al-sub{color:var(--muted)}
+.fp-chart .ax{fill:var(--muted)}
+  .fp-nav-item.on .al-sub{color:#3B82F6}
+  /* 表单就地报错（红框 + 红字） */
+  .fp-err{color:#DC2626;font-size:10.5px;line-height:1.5;margin-top:2px}
+  .fp-form .fld input.bad,.fp-form .fld select.bad,.fp-form .fld textarea.bad{border-color:#DC2626;background:#FEF2F2}
+  .fp-form .fld input.bad:focus,.fp-form .fld select.bad:focus,.fp-form .fld textarea.bad:focus{border-color:#DC2626;box-shadow:0 0 0 2px rgba(220,38,38,.12)}
+  .fp-usr{display:flex;align-items:center;gap:11px;padding:10px 2px;border-bottom:1px dashed var(--line);font-size:12px}
+  .fp-usr:last-child{border-bottom:0}
+  .fp-usr .ava{width:30px;height:30px;border-radius:8px;background:var(--head);color:#475569;font-weight:700;display:grid;place-items:center;font-size:13px;flex:none}
+  .fp-usr .ava.r-admin{background:#DBEAFE;color:#1D4ED8}
+  .fp-usr .ava.r-eng{background:#DCFCE7;color:#15803D}
+  .fp-usr .ava.r-view{background:#F1F5F9;color:#64748B}
+  .fp-usr .u-main{flex:1;min-width:0}
+  .fp-usr .u-top{display:flex;align-items:baseline;gap:8px;flex-wrap:wrap}
+  .fp-usr .u-name{color:var(--ink);font-weight:700}
+  .fp-usr .u-role-tag{font-size:10px;color:#475569;background:var(--head);border:1px solid var(--line-2);border-radius:4px;padding:1px 6px;line-height:1.5}
+  .fp-usr .u-perm{font-size:10.5px;color:#94A3B8;margin-top:3px;line-height:1.5}
+  .fp-meter{height:6px;background:var(--head);border-radius:3px;overflow:hidden;margin-top:8px}
+  .fp-meter i{display:block;height:100%;background:var(--accent);border-radius:3px}
+  .fp-meter i.warn{background:#D97706}
+  .fp-meter i.crit{background:#DC2626}
+
+/* 转发配置右侧：目标参数 / 转发规则两个页签；规则多时整块区域给表格滚动。
+   宽度铺满右栏，不再封顶留下右侧空白带（与报警详情同宽、同对齐方式） */
+.fw-right{display:flex;flex-direction:column;min-height:0;width:100%}
+.fw-tabs{flex:0 0 auto;display:flex;gap:6px;margin-bottom:10px}
+.fw-tabs button{height:30px;padding:0 14px;border:1px solid var(--line-2);background:#fff;border-radius:6px;color:#475569;font-size:12px;cursor:pointer}
+.fw-tabs button:hover{border-color:var(--accent);color:var(--accent)}
+.fw-tabs button.on{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
+.fw-tab-n{display:inline-block;margin-left:6px;padding:0 5px;border-radius:9px;background:rgba(255,255,255,.28);font-size:10.5px;line-height:15px}
+.fw-tabs button:not(.on) .fw-tab-n{background:#E2E8F0;color:#475569}
+/* 规则草稿条：点「修改」去改上送节奏后保留规则草稿，可一键返回继续 */
+.fw-draft-bar{flex:0 0 auto;display:flex;align-items:center;gap:8px;margin-bottom:10px;padding:7px 10px;border:1px solid #BFDBFE;border-radius:6px;background:#EFF6FF;color:#1E3A8A;font-size:11.5px;line-height:1.5}
+.fw-draft-bar[hidden]{display:none}
+.fw-draft-txt{flex:1 1 auto;min-width:0}
+.fw-draft-txt b{margin-right:4px}
+.fw-draft-bar .btn-light{flex:0 0 auto;height:26px;padding:0 9px;font-size:11px}
+.fw-pane{display:none;min-height:0;flex-direction:column;overflow:hidden;flex:1 1 auto}
+.fw-pane.on{display:flex}
+/* 目标参数可能比可视区高：不再让卡片自己形成滚动区，改为交给外层 .fp 滚动，
+   这样卡片头 position:sticky 才能相对 .fp 吸顶（原先自身 overflow:auto + 高度=内容，吸顶失效） */
+#fwPaneCfg{overflow:visible}
+/* 长表单：标题与保存 / 测试 / 删除操作吸顶，滚到断点续传也够得着 */
+#fwPaneCfg .fp-card-head{position:sticky;top:0;z-index:6;background:#fff}
+/* 保存按钮旁的「未保存」标记：表单与模型不一致时才出现 */
+.fw-dirty{flex:0 0 auto;height:20px;padding:0 7px;border-radius:10px;background:#FEF3C7;color:#B45309;
+  font-size:11px;line-height:20px;font-weight:600}
+/* 检查表单 / 连通测试结果条：替代一闪而过的 toast，失败时直接指向出问题的字段 */
+.fw-testbar{margin:8px 0 0;padding:8px 10px;border-radius:6px;border:1px solid var(--line-2);
+  font-size:11.5px;line-height:1.6;color:#334155;background:#F8FAFC}
+.fw-testbar.ok{border-color:#BBF7D0;background:#F0FDF4;color:#15803D}
+.fw-testbar.err{border-color:#FECACA;background:#FEF2F2;color:#B91C1C}
+.fw-testbar.busy{border-color:#BFDBFE;background:#EFF6FF;color:#1D4ED8}
+#fwPing:disabled{opacity:.6;cursor:wait}
+/* 校验错误文本跟字段走：顶部的提示条在长表单滚动后可能看不见 */
+.fw-fld-err{color:#DC2626;font-size:10.5px;line-height:1.5;margin-top:4px}
+/* 表单内布尔项统一为开关：隐藏 input 承载原下拉的 value 口径，开关只做展示与点击 */
+.fw-switch-row{display:flex;align-items:center;min-height:29px}
+.fw-switch{display:inline-flex;align-items:center;gap:7px;padding:0;border:0;background:transparent;color:#64748B;font-family:inherit;font-size:11.5px;cursor:pointer}
+.fw-switch i{position:relative;flex:0 0 auto;width:32px;height:18px;border-radius:99px;background:#CBD5E1;transition:background .15s}
+.fw-switch i::after{content:'';position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(15,23,42,.25);transition:transform .15s}
+.fw-switch[aria-checked="true"]{color:#1D4ED8;font-weight:600}
+.fw-switch[aria-checked="true"] i{background:var(--accent)}
+.fw-switch[aria-checked="true"] i::after{transform:translateX(14px)}
+.fw-switch:focus-visible{outline:2px solid #BFDBFE;outline-offset:3px;border-radius:4px}
+/* 发送参数最坏耗时估算：跟着输入实时更新，占满整行并与字段拉开一点距离 */
+#fwPaneCfg .fw-send-est{grid-column:1/-1;margin-top:-7px;color:#64748B;font-size:10.5px;line-height:1.5}
+#fwPaneCfg .fw-send-est.warn{color:#B45309;font-weight:600}
+/* 分段标题可折叠：做成浅底分组条，与字段标签拉开层次；断点续传这类低频配置默认收起 */
+.fp-fsec.fw-fold{cursor:pointer;user-select:none}
+.fp-fsec .fw-fold-ic{color:#94A3B8;font-size:11px;transition:transform .15s}
+.fp-fsec.closed .fw-fold-ic{transform:rotate(-90deg)}
+#fwPaneCfg .fp-fsec.fw-fold{gap:8px;padding:6px 9px;border:1px solid var(--line);border-radius:6px;background:#F8FAFC;transition:background .12s,border-color .12s}
+#fwPaneCfg .fp-fsec.fw-fold:hover{background:#F1F5F9;border-color:#CBD5E1}
+#fwPaneCfg .fp-fsec.fw-fold:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#fwPaneCfg .fp-fsec.fw-fold.closed{background:#fff}
+#fwPaneCfg .fp-fsec.fw-fold .fw-fold-ic{margin-left:auto;color:#64748B;font-size:12px}
+/* 目标与参数：字段值多为短值（地址 / 端口 / 秒数），三列排布把输入框宽度收住，
+   不再让单个框拉成一整行；主机地址跨两列，避免「端口」单独掉到下一行 */
+#fwPaneCfg .fp-frow{grid-template-columns:repeat(3,minmax(0,1fr))}
+#fwPaneCfg .fld.wide{grid-column:span 2}
+#fwPaneCfg .fld.full{grid-column:1/-1}
+#fwPaneCfg .fld.full input{max-width:520px}
+/* MQTT 账号 / 证书按条件成行出现：两列排满不落单，CA / Token 独处时整行 */
+#fwPaneCfg .fp-frow.fw-pair-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+#fwPaneCfg .fp-frow.fw-pair-row .fld.wide{grid-column:1/-1}
+/* 基本信息两行按内容长度分列：目标名称 / 主机地址宽，转发协议 / 端口收窄（端口不再占整列 331px） */
+#fwPaneCfg .fp-frow.fw-basic-row{grid-template-columns:minmax(0,2.4fr) minmax(0,.6fr)}
+/* 上送规则表：周期 / 变化 / 死区合并成一列，用弱化文字，避免抢过对象与设备 */
+.fw-rule-scroll .fw-policy{font-size:11px;color:#475569;white-space:nowrap}
+@media (max-width:1180px){
+  #fwPaneCfg .fp-frow{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #fwPaneCfg .fld.wide{grid-column:auto}
+}
+@media (max-width:820px){
+  #fwPaneCfg .fp-frow{grid-template-columns:1fr}
+  #fwPaneCfg .fp-frow.fw-basic-row{grid-template-columns:1fr}
+  #fwPaneCfg .fp-frow.fw-pair-row{grid-template-columns:1fr}
+  #fwPaneCfg .fp-frow.fw-pair-row .fld.wide{grid-column:auto}
+  #fwPaneCfg .fld.full input{max-width:none}
+  /* 极窄屏：卡片头标题与操作区分行、按钮可换行，避免「删除目标」顶出卡片产生横向滚动 */
+  #fwPaneCfg .fp-card-head{flex-wrap:wrap;row-gap:6px}
+  #fwPaneCfg .fp-card-head .sp{flex-wrap:wrap;justify-content:flex-end;min-width:0}
+}
+.fw-rule-bar{display:flex;align-items:center;gap:6px;row-gap:6px;flex-wrap:wrap;padding:8px 12px;border-bottom:1px solid var(--line)}
+/* 规则类型页签：替代原来的下拉框，类型一眼可见；窄屏时整条筛选栏一起换行 */
+.fw-rule-kinds{display:inline-flex;gap:2px;padding:2px;border:1px solid var(--line-2);border-radius:7px;background:#F1F5F9;flex:0 0 auto}
+.fw-rule-kinds button{height:24px;padding:0 8px;border:1px solid transparent;border-radius:5px;background:transparent;color:#475569;font-family:inherit;font-size:11px;cursor:pointer}
+.fw-rule-kinds button:hover{color:#1D4ED8}
+.fw-rule-kinds button.on{background:#fff;border-color:rgba(29,78,216,.4);color:#1D4ED8;font-weight:600;box-shadow:0 1px 2px rgba(15,23,42,.1)}
+.fw-rule-kinds button:focus-visible{outline:2px solid #BFDBFE;outline-offset:1px}
+/* 筛选项、搜索框、翻页按钮同一套控件样式：等高、同圆角、同字号 */
+.fw-rule-bar select,.fw-rule-bar input,.fw-rule-bar .btn-light{height:28px;line-height:26px;border:1px solid var(--line-2);border-radius:6px;background:#fff;font-size:11.5px;color:var(--ink);padding:0 9px;outline:none}
+.fw-rule-bar select{max-width:150px;flex:0 1 auto}
+.fw-rule-bar input{flex:1 1 140px;min-width:110px}
+.fw-rule-bar input:focus,.fw-rule-bar select:focus{border-color:var(--accent)}
+.fw-rule-pager{display:flex;align-items:center;gap:6px;margin-left:auto;flex:0 0 auto}
+.fw-rule-bar .hint{white-space:nowrap;font-size:11.5px;color:#64748B}
+/* 分页按钮不许被压成两行：窄窗口下由搜索框让出宽度 */
+.fw-rule-bar .btn-light{flex:none;white-space:nowrap}
+.fw-rule-bar .btn-light:hover:not(:disabled){border-color:var(--accent);color:var(--accent)}
+.fw-rule-bar .btn-light:disabled{color:#B6BFCC;background:#F8FAFC;cursor:not-allowed}
+/* 工具栏瘦身：驱动 / 通道 / 设备收进「筛选」浮层，按钮上只显示已启用的筛选数 */
+.fw-rule-filter{position:relative;flex:0 0 auto}
+.fw-rule-bar .btn-light.on{border-color:var(--accent);color:var(--accent);background:#EFF6FF}
+.fw-rule-fcount{display:inline-flex;align-items:center;justify-content:center;min-width:15px;height:15px;margin-left:1px;padding:0 4px;border-radius:9px;background:var(--accent);color:#fff;font-size:10px;line-height:1}
+.fw-rule-fcount[hidden]{display:none}
+.fw-rule-fpop{position:absolute;top:calc(100% + 6px);right:0;z-index:20;width:252px;padding:10px;border:1px solid var(--line-2);border-radius:8px;background:#fff;box-shadow:0 12px 28px rgba(15,23,42,.16)}
+.fw-rule-fpop[hidden]{display:none}
+.fw-rule-fpop label{display:grid;grid-template-columns:36px minmax(0,1fr);align-items:center;gap:8px;margin-bottom:7px;font-size:11.5px;color:#64748B}
+.fw-rule-bar .fw-rule-fpop select{width:100%;max-width:none;flex:none}
+.fw-rule-fpop-foot{display:flex;align-items:center;gap:8px;margin-top:9px;padding-top:8px;border-top:1px solid var(--line)}
+.fw-rule-fpop-foot .hint{flex:1 1 auto;min-width:0;white-space:normal;line-height:1.4;color:#94A3B8;font-size:10.5px}
+.fw-rule-bar .fw-rule-fpop .btn-light{height:24px;padding:0 8px;font-size:10.5px;flex:0 0 auto}
+.fw-rule-scroll{flex:1;min-height:0;overflow:auto}
+.fw-rule-scroll .fp-table thead th{position:sticky;top:0;z-index:1;background:#F8FAFC}
+/* 规则表单：设备多选（搜索 + 全选 + 标签墙）、测点范围、规则预估 */
+.fr-dev-bar{display:flex;align-items:center;flex-wrap:wrap;gap:7px;margin-bottom:6px}
+.fr-dev-bar select,.fr-dev-bar input{height:28px;border:1px solid var(--line-2);border-radius:4px;background:#fff;font-size:11.5px;color:var(--ink);padding:0 8px;outline:none}
+.fr-dev-bar select{max-width:150px}
+.fr-dev-bar input{flex:1 1 auto;min-width:0}
+/* 「全部设备」快捷勾选：与设备胶囊同风格 */
+/* 「全部设备」跟设备勾选项同风格、放在列表最前面，虚线边框表示「全选开关」而不是某台设备 */
+.fr-pt-all{background:#F8FAFC;border-style:dashed;color:#334155}
+.fr-pt-all:has(input:checked){border-style:solid;border-color:var(--accent);background:#EFF6FF;color:#1D4ED8;font-weight:600}
+/* 选中计数靠右、弱化成说明文字，不再和按钮 / 勾选框挤在一行中间 */
+.fr-dev-count{margin-left:auto;font-size:11px;color:#94A3B8;white-space:nowrap;flex:0 0 auto}
+.fr-dev-bar .btn-light{height:28px;padding:0 9px;font-size:11px;flex:0 0 auto}
+.fr-scope{display:flex;align-items:center;flex-wrap:wrap;gap:4px 14px}
+.fr-radio{display:inline-flex !important;align-items:center;gap:5px;margin:0 !important;font-size:11.5px;color:#334155;cursor:pointer}
+.fr-radio input{margin:0;width:13px;height:13px;accent-color:var(--accent)}
+.fr-est{font-size:11px;color:#475569;background:#F8FAFC;border:1px dashed var(--line-2);border-radius:4px;padding:6px 9px;line-height:1.5}
+.fr-pt-head{display:flex;align-items:center;gap:10px;margin:2px 0 5px}
+/* 覆盖 .fld label 的 block 布局：标签墙必须是横向胶囊，不能折成上下两行 */
+.fld .fr-pt-all{display:inline-flex;align-items:center;gap:5px;margin:0;font-size:11.5px;color:#475569;cursor:pointer}
+.fr-pt-all input{margin:0;width:13px;height:13px;accent-color:var(--accent)}
+.fr-pts{display:flex;flex-wrap:wrap;gap:6px;max-height:126px;overflow:auto;padding:8px;border:1px solid var(--line-2);border-radius:6px;background:#FBFCFE}
+.fld .fr-pt{display:inline-flex;flex-direction:row;align-items:center;gap:5px;margin:0;font-size:11.5px;color:#334155;
+  padding:3px 9px 3px 7px;border:1px solid #E2E8F0;border-radius:13px;background:#fff;cursor:pointer;white-space:nowrap}
+.fld .fr-pt:hover{border-color:#93C5FD}
+.fr-pt input{margin:0;width:13px;height:13px;accent-color:var(--accent);flex:0 0 auto}
+.fr-pt:has(input:checked){border-color:var(--accent);background:#EFF6FF;color:#1D4ED8;font-weight:600}
+.fld .fr-pt.off{color:#94A3B8;background:#F1F5F9;border-color:#E2E8F0;cursor:not-allowed}
+.fr-pt em{font-style:normal;font-size:10px;color:#94A3B8;font-weight:400}
+/* 规则编辑抽屉：默认只展示规则列表，新增 / 编辑从右侧滑出，目标名固定在抽屉头 */
+.fr-drawer-mask{position:fixed;inset:0;z-index:80;background:rgba(15,23,42,.38)}
+.fr-drawer-mask[hidden]{display:none}
+.fr-drawer{position:fixed;top:0;right:0;bottom:0;z-index:81;display:none;flex-direction:column;width:min(640px,100vw);max-width:100vw;background:#fff;box-shadow:-20px 0 48px rgba(15,23,42,.22)}
+.fr-drawer.on{display:flex;animation:frDrawerIn .16s ease-out}
+@keyframes frDrawerIn{from{transform:translateX(24px);opacity:.65}to{transform:none;opacity:1}}
+@media (prefers-reduced-motion:reduce){.fr-drawer.on{animation:none}}
+.fr-drawer-head{flex:0 0 auto;display:flex;align-items:flex-start;gap:10px;padding:16px 20px 13px;border-bottom:1px solid var(--line);background:#fff}
+.fr-drawer-head-main{flex:1 1 auto;min-width:0}
+.fr-drawer-crumb{font-size:11px;line-height:1.5;color:#64748B}
+.fr-drawer-crumb span{display:inline-block;max-width:300px;margin-left:2px;padding:1px 8px;border-radius:10px;background:#EFF6FF;color:#1D4ED8;font-weight:600;vertical-align:bottom;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.fr-drawer-head h2{margin:3px 0 0;font-size:17px;line-height:1.35;color:var(--ink)}
+.fr-drawer-head .fw-dirty{align-self:center}
+.fr-drawer-x{flex:0 0 auto;width:28px;height:28px;padding:0;border:1px solid transparent;border-radius:6px;background:transparent;color:#64748B;font-size:20px;line-height:1;cursor:pointer}
+.fr-drawer-x:hover{background:#F1F5F9;color:var(--ink)}
+.fr-drawer-x:focus-visible{outline:2px solid #BFDBFE;outline-offset:1px}
+.fr-drawer-body{flex:1 1 auto;min-height:0;overflow:auto;overscroll-behavior:contain;padding:16px 20px 22px;background:#fff}
+.fr-drawer-body .fr-form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 16px;align-items:start}
+@media (max-width:520px){.fr-drawer-body .fr-form-grid{grid-template-columns:1fr}}
+.fr-drawer-body .fr-form-grid>.fld.full,.fr-drawer-body .fr-form-grid>.fr-sec{grid-column:1/-1}
+.fr-form-grid .fld.full{grid-column:1/-1}
+.fr-form-grid .fld.span2{grid-column:span 2}
+@media (max-width:820px){.fr-form-grid .fld.span2{grid-column:1/-1}}
+.fr-form-grid .fld>label{font-size:11px;color:#64748B;margin-bottom:5px}
+.fr-form-grid .fld>label .hint{margin-left:6px;color:#94A3B8}
+/* 规则类型双卡片：两步选择一眼可见，避免整行下拉要展开才知道差异 */
+.fr-kind-cards{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+@media (max-width:520px){.fr-kind-cards{grid-template-columns:1fr}}
+.fr-kind-card{position:relative;display:flex!important;align-items:flex-start;gap:9px;margin:0!important;padding:11px 12px;border:1px solid var(--line-2);border-radius:8px;background:#fff;cursor:pointer;transition:border-color .15s,background .15s,box-shadow .15s}
+.fr-kind-card:hover{border-color:#93C5FD;background:#FBFDFF}
+.fr-kind-card input{position:absolute;width:1px;height:1px;margin:0;opacity:0}
+.fr-kind-dot{flex:0 0 auto;width:15px;height:15px;margin-top:1px;border:1.5px solid #94A3B8;border-radius:50%;background:#fff;box-shadow:inset 0 0 0 3px #fff;box-sizing:border-box}
+.fr-kind-card:has(input:checked){border-color:rgba(29,78,216,.55);background:#EFF6FF;box-shadow:0 0 0 2px rgba(37,99,235,.09)}
+.fr-kind-card:has(input:checked) .fr-kind-dot{border-color:var(--accent);background:var(--accent)}
+.fr-kind-card:has(input:focus-visible){outline:2px solid #BFDBFE;outline-offset:2px}
+.fr-kind-txt{display:flex;flex-direction:column;gap:2px;min-width:0}
+.fr-kind-txt b{font-size:12.5px;line-height:1.35;color:var(--ink)}
+.fr-kind-txt em{font-style:normal;font-size:10.5px;line-height:1.45;color:#64748B}
+.fr-kind-card:has(input:checked) .fr-kind-txt b{color:#1D4ED8}
+/* 自动模式设备筛选：控件多，两个输入框平分剩余宽度，计数永远贴右 */
+#fwRuleForm .fr-dev-bar input{flex:1 1 150px;min-width:132px}
+#fwRuleForm .fr-dev-bar .fr-dev-count{margin-left:auto}
+#fwRuleForm .fr-dev-bar .hint{white-space:nowrap;flex:0 0 auto}
+.fr-scope-tip{font-size:11px;color:#94A3B8;margin-top:5px;line-height:1.5}
+/* 测点范围 / 报警级别分段选择（胶囊按钮） */
+#fwRuleForm .fr-scope{gap:4px;padding:3px;background:#F1F5F9;border:1px solid var(--line-2);border-radius:8px;width:fit-content}
+#fwRuleForm .fr-scope .fr-radio{position:relative;height:26px;padding:0 12px;border:1px solid transparent;border-radius:6px;color:#475569;transition:background .15s,color .15s}
+#fwRuleForm .fr-scope .fr-radio input{position:absolute;width:1px;height:1px;opacity:0;margin:0}
+#fwRuleForm .fr-scope .fr-radio:has(input:checked){background:#fff;border-color:rgba(29,78,216,.4);color:#1D4ED8;font-weight:600;box-shadow:0 1px 2px rgba(15,23,42,.1)}
+#fwRuleForm .fr-scope .fr-radio:has(input:focus-visible){outline:2px solid #BFDBFE;outline-offset:1px}
+/* 只读的上送节奏：规则里不再重复配周期，展示一行并给「去配置」入口 */
+.fr-policy{display:flex;align-items:center;gap:10px;min-height:34px;padding:0 10px;border:1px solid var(--line-2);border-radius:6px;background:#F8FAFC}
+.fr-policy-text{flex:1 1 auto;min-width:0;font-size:11.5px;color:#475569;line-height:1.45}
+.fr-policy-tag{flex:0 0 auto;padding:1px 6px;border-radius:4px;background:#DBEAFE;color:#1D4ED8;font-size:10.5px;font-weight:600;line-height:16px}
+.fr-policy .btn-light{height:24px;padding:0 9px;font-size:11px;flex:0 0 auto}
+/* 手动选点：只保留一个设备下拉 + 测点清单，不再和上方设备多选同时出现 */
+.fr-pick-dev{max-width:380px}
+.fr-pick-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:11px 0 6px}
+.fr-pick-head>b{font-size:11px;font-weight:600;color:#64748B}
+.fr-pick-head .btn-light{height:26px;padding:0 9px;font-size:11px}
+.fr-pick-head .hint{margin-left:auto;color:#64748B;font-size:11px}
+/* 抽屉底栏：影响预估 + 启用开关 + 主要操作始终可见 */
+#fwRuleForm .fp-rform-act.fr-drawer-foot{flex:0 0 auto;display:flex;flex-direction:column;align-items:stretch;gap:9px;margin:0;padding:11px 20px 14px;border-top:1px solid var(--line);background:#fff;box-shadow:0 -8px 24px rgba(15,23,42,.05)}
+#fwRuleForm .fp-rform-act .fr-est{flex:none;width:auto;margin:0;align-self:stretch;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:#F8FAFC;color:#475569;font-size:11.5px;line-height:1.55}
+.fr-foot-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.fr-foot-btns{display:flex;align-items:center;gap:8px;margin-left:auto;flex:0 0 auto}
+.fr-foot-btns .btn-light{min-width:74px;flex:0 0 auto;justify-content:center;height:30px}
+.fr-on-toggle{display:inline-flex;align-items:center;gap:7px;flex:0 0 auto;padding:0;border:0;background:transparent;color:#64748B;font-family:inherit;font-size:11.5px;cursor:pointer}
+.fr-on-toggle i{position:relative;flex:0 0 auto;width:32px;height:18px;border-radius:99px;background:#CBD5E1;transition:background .15s}
+.fr-on-toggle i::after{content:'';position:absolute;top:2px;left:2px;width:14px;height:14px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(15,23,42,.25);transition:transform .15s}
+.fr-on-toggle[aria-checked="true"]{color:#1D4ED8;font-weight:600}
+.fr-on-toggle[aria-checked="true"] i{background:var(--accent)}
+.fr-on-toggle[aria-checked="true"] i::after{transform:translateX(14px)}
+.fr-on-toggle:focus-visible{outline:2px solid #BFDBFE;outline-offset:3px;border-radius:4px}
+/* 必填星号：只标上送周期 / 变化上报 / 启用，死区是选填 */
+.fr-req{color:#DC2626;font-weight:400;margin-left:2px}
+/* 历史数据查询条件：驱动 / 通道 / 设备 / 测点 / 范围 / 间隔 一行排布 */
+.hs-cond{grid-template-columns:repeat(6,minmax(110px,1fr))}
+@media (max-width:1400px){
+  .hs-cond{grid-template-columns:repeat(3,minmax(120px,1fr))}
+}
+.hs-custom-range{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px}
+.hs-custom-range[hidden]{display:none}
+.hs-custom-range .fld{flex:0 1 230px;margin:0}
+.hs-range-err{flex:1 1 220px;align-self:center;color:#B91C1C;font-size:11px;line-height:1.45}
+.hs-range-err[hidden]{display:none}
+.fld input.hs-input-bad{border-color:#DC2626;background:#FEF2F2}
+/* 查询卡：动作收进卡片头；窄屏首访自动收起条件，先让曲线 / 明细进入首屏 */
+.hs-cond-card .fp-card-head{flex-wrap:wrap;row-gap:6px}
+.hs-cond-card .fp-card-head .sp{flex-wrap:wrap;justify-content:flex-end;min-width:0}
+.hs-cond-card .fp-card-head .btn-light{height:26px;padding:0 9px;font-size:11px;flex:none;white-space:nowrap}
+.hs-cond-card .fp-card-head .btn-light .icon{width:12px;height:12px}
+.hs-cond-card.collapsed{padding-bottom:12px}
+.hs-cond-card.collapsed .fp-card-head{margin-bottom:0}
+.hs-cond-card.collapsed .hs-cond{display:none}
+/* 历史页卡片头允许日期范围 / 跨页提示较长时换行 */
+.fp[data-fp="history"] .fp-card-head{flex-wrap:wrap;row-gap:6px}
+.fp[data-fp="history"] .fp-card-head h3{flex:none;white-space:nowrap}
+.fp[data-fp="history"] .fp-card-head .sp{flex-wrap:wrap;justify-content:flex-end;min-width:0}
+@media (max-width:1180px){
+  /* 1024 档：压缩历史页卡片间距与收起态的上下留白，让明细首行进入首屏 */
+  .fp[data-fp="history"] .fp-wrap{gap:10px}
+  .fp[data-fp="history"] .hs-cond-card.collapsed{padding-top:10px;padding-bottom:10px}
+}
+/* 采样明细：取消内层滚动，统一由页面滚动承载；分页条吸顶，表头按分页条高度吸顶 */
+.hs-tbl-wrap{overflow:visible;border-top:1px solid var(--line-2)}
+.hs-tbl-wrap table{margin:0}
+/* 固定列宽：时间 / 数值给足基线，单位并入数值表头，质量 / 状态 / 原因合并到最后一列；
+   这样单测点查询不再重复单位列与同义的质量列，同时避免翻页列宽抖动 */
+.hs-tbl-wrap .fp-table{table-layout:fixed}
+.hs-tbl-wrap .fp-table th:nth-child(1){width:190px}
+.hs-tbl-wrap .fp-table th:nth-child(2){width:140px}
+.hs-st-reason{display:inline-block;margin-left:8px;color:var(--muted);font-size:11px;line-height:1.45;vertical-align:middle}
+/* 存疑值：保留数字但灰斜体 + 问号，与 GOOD 的实值区分；BAD 直接显示「—」 */
+.hs-tbl-wrap td.q-unc{color:#94A3B8;font-style:italic}
+.hs-tbl-wrap td.q-unc .q-ask{margin-left:2px;font-style:normal;color:#B45309;font-weight:700}
+.hs-tbl-wrap #hsTable thead th{position:sticky;top:var(--hs-pager-h,36px);background:#F8FAFC;z-index:4;box-shadow:inset 0 -1px 0 var(--line-2)}
+/* 历史曲线悬停读数：十字线 + 最近采样点 + 小读数卡 */
+.hs-chart-wrap{position:relative}
+.hs-chart-wrap .fp-chart{cursor:crosshair}
+.hs-cross{position:absolute;width:1px;background:rgba(37,99,235,.38);pointer-events:none;z-index:2}
+.hs-dot{position:absolute;width:7px;height:7px;margin:-3.5px 0 0 -3.5px;border:2px solid #fff;border-radius:50%;background:#2563EB;box-shadow:0 0 0 1px rgba(37,99,235,.45);pointer-events:none;z-index:3}
+.hs-dot.over{background:#DC2626;box-shadow:0 0 0 1px rgba(220,38,38,.45)}
+.hs-readout{position:absolute;top:6px;left:0;z-index:4;min-width:150px;max-width:260px;padding:6px 8px;border:1px solid #CBD5E1;border-radius:6px;background:#fff;box-shadow:0 4px 14px rgba(15,23,42,.14);font-size:11px;line-height:1.45;color:var(--ink);pointer-events:none;white-space:nowrap}
+.hs-readout[hidden],.hs-cross[hidden],.hs-dot[hidden]{display:none}
+.hs-ro-top{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.hs-ro-time{font-size:10.5px;color:var(--muted);font-family:Consolas,monospace}
+.hs-ro-st{font-size:10.5px;font-weight:700}
+.hs-ro-st.ok{color:#047857}
+.hs-ro-st.over{color:#B91C1C}
+.hs-ro-st.unc{color:#B45309}
+.hs-ro-st.bad{color:#64748B}
+.hs-ro-val{font-size:14px;font-weight:700;line-height:1.3}
+.hs-ro-val small{font-size:10.5px;font-weight:400;color:var(--muted);margin-left:2px}
+.hs-ro-meta{font-size:10.5px;color:var(--muted)}
+/* 历史图例：阈值值 / 变化率 / 无数据区间 */
+.hs-gap-legend i{background:#CBD5E1;opacity:.8}
+/* 历史 KPI 口径说明 */
+.hs-kpi-note{margin-top:-6px;font-size:11px;line-height:1.5;color:var(--muted)}
+.hs-kpi-note[hidden]{display:none}
+/* 明细状态筛选 */
+.hs-row-filter{display:flex;flex-wrap:wrap;gap:6px;margin:0 0 9px}
+.hs-row-filter[hidden]{display:none}
+.hs-row-filter button{display:inline-flex;align-items:center;gap:4px;height:24px;padding:0 9px;border:1px solid var(--line-2);border-radius:999px;background:#fff;color:#475569;font-family:inherit;font-size:11px;cursor:pointer}
+.hs-row-filter button:hover{border-color:#BFDBFE;color:var(--accent)}
+.hs-row-filter button.on{background:#EFF6FF;border-color:#BFDBFE;color:#1D4ED8;font-weight:600}
+.hs-row-filter button b{color:#0F172A;font-weight:600;font-variant-numeric:tabular-nums}
+.hs-row-filter button.on b{color:#1D4ED8}
+.hs-row-filter button:focus-visible{outline:2px solid #BFDBFE;outline-offset:1px}
+/* 明细排序开关 */
+.hs-sort-btn{height:24px;padding:0 8px;border:1px solid var(--line-2);border-radius:6px;background:#fff;color:#475569;font-family:inherit;font-size:11px;cursor:pointer;flex:none}
+.hs-sort-btn:hover{border-color:#BFDBFE;color:var(--accent)}
+.hs-sort-btn.on{background:#EFF6FF;border-color:#BFDBFE;color:#1D4ED8;font-weight:600}
+.hs-sort-btn:focus-visible{outline:2px solid #BFDBFE;outline-offset:1px}
+.hs-sort-btn[hidden]{display:none}
+#fwRuleForm .fr-pts{background:#fff}
+.fld .fr-pt{padding:3px 10px 3px 8px;border-color:#CBD5E1;color:#475569}
+.fr-est{border:0;background:transparent;padding:0;color:#64748B}
+/* 没有可应用的改动时「应用」置灰 */
+#frApply:disabled{background:#F1F5F9;border-color:#E2E8F0;color:#B6BFCC;cursor:not-allowed}
+/* 规则表单分三段：全宽小标题 + 细分隔线，新手按 ①②③ 顺序填，不用先懂术语 */
+.fr-form-grid>.fr-sec{grid-column:1 / -1;display:flex;align-items:baseline;gap:8px;flex-wrap:wrap;padding:13px 0 0;margin-top:5px;border-top:1px dashed var(--line-2)}
+.fr-form-grid>.fr-sec:first-child{padding-top:0;margin-top:0;border-top:0}
+.fr-sec b{font-size:12px;font-weight:600;color:var(--ink);white-space:nowrap}
+.fr-sec .hint{font-size:11px;color:#94A3B8}
+
+
+/* ---------- 报警规则列表：检索 / 筛选 / 分页（规则上百条时靠滚动找不到） ---------- */
+.al-rule-bar{display:flex;align-items:center;gap:8px;padding:0 12px 8px}
+.al-rule-bar input{flex:1 1 auto;min-width:0;height:28px;padding:0 9px;border:1px solid var(--line-2);border-radius:6px;font-size:11.5px;color:var(--ink);background:#fff}
+.al-rule-bar select{height:28px;border:1px solid var(--line-2);border-radius:6px;font-size:11.5px;background:#fff;color:var(--ink);padding:0 4px;flex:0 0 auto}
+.al-pager{display:flex;align-items:center;gap:6px;padding:8px 12px 10px}
+.al-pager .hint{margin-right:auto;color:#94A3B8;font-size:11px}
+/* ---------- 批量新建：命中预览 ---------- */
+.al-b-preview{border:1px solid var(--line-2);border-radius:8px;background:#FAFBFC;padding:8px 10px;max-height:180px;overflow:auto;font-size:11.5px;color:#475569}
+.al-b-sum{margin-bottom:6px;color:#334155}
+.al-b-sum b{color:#1D4ED8}
+.al-b-list{margin:0;padding-left:16px;display:grid;gap:3px}
+.al-b-list li{line-height:1.6}
+.al-b-list em{font-style:normal;color:#94A3B8;margin-left:6px}
+.al-b-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
+
+/* 北向 / 报警两页的辅助文字统一提到 11px 下限（其余页面保持原密度） */
+.fp[data-fp="forward"] .fp-hint,
+.fp[data-fp="forward"] .fw-fmt-note,
+.fp[data-fp="forward"] .fw-fld-chip,
+.fp[data-fp="forward"] .fw-fld-err,
+.fp[data-fp="forward"] .fp-tgt .tg-foot,
+.fp[data-fp="alarm"] .fp-nav-item .al-sub,
+.fp[data-fp="alarm"] .fp-nav-item .al-lv{font-size:11px}
+
+/* 窄屏首屏压缩：系统分组改为横向可滚动标签条，工具箱卡片保持两列到更窄再单列 */
+@media (max-width:960px){
+  .fp[data-fp="system"] .fp-split.s-260{grid-template-columns:1fr}
+  .fp[data-fp="system"] #sysNav{flex-direction:row;overflow-x:auto;gap:6px;padding-bottom:2px}
+  .fp[data-fp="system"] #sysNav .fp-nav-item{flex:0 0 auto;white-space:nowrap;padding:7px 10px}
+}
+@media (max-width:760px){
+  .fp[data-fp="toolbox"] .fp-tools{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@media (max-width:520px){
+  .fp[data-fp="toolbox"] .fp-tools{grid-template-columns:1fr}
+}
+
+/* ---------- 北向配置 P1 增强：单报文上限 / 补传自检 / Webhook 安全与成功判定 / 证书路径选择 ---------- */
+/* 单报文上限两列：测点数与字节数并排，估算行占满整行 */
+#fwPaneCfg .fp-frow.fw-limit-row{grid-template-columns:repeat(2,minmax(0,1fr))}
+/* 变化上报保底提示与 HTTPS 提示沿用 d-hint，告警态用琥珀色区分「只是提醒」与「保存拦截」 */
+#fwPaneCfg .d-hint.warn{color:#B45309}
+/* MQTT / Webhook 子块分组：首个标题贴顶，后续子块拉开层次（block 之间仍有 fp-form 间距） */
+#fwPaneCfg .fp-pgroup > .fp-fsec.fw-fold{margin-top:12px}
+#fwPaneCfg .fp-pgroup > .fp-fsec.fw-fold:first-child{margin-top:1px}
+/* 补传自检条：按当前规则估算产生速率并与补传速率对比，超速时高亮并可一键采用建议值 */
+.fw-resume-check{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:#F8FAFC;font-size:11px;line-height:1.55;color:#475569}
+.fw-resume-txt{flex:1 1 260px;min-width:0}
+.fw-resume-check.warn{border-color:#FDE68A;background:#FFFBEB}
+.fw-resume-check.warn .fw-resume-txt{color:#B45309;font-weight:600}
+.fw-resume-check .btn-light{flex:0 0 auto;height:24px;padding:0 9px;font-size:11px;white-space:nowrap}
+.fw-resume-check .btn-light[hidden]{display:none}
+/* 数据格式预览里的单报文上限说明：超出上限时高亮 */
+.fwFmtLimitNote{margin-top:2px;padding-top:4px;border-top:1px dashed var(--line);color:#64748B}
+.fwFmtLimitNote.warn{color:#B45309;font-weight:600}
+/* 证书路径选择：输入框 + 「选择…」按钮，菜单给出网关设备常用路径与口径说明 */
+.fw-cert-wrap{position:relative;display:flex;align-items:center;gap:4px;width:100%}
+.fw-cert-wrap input{flex:1 1 auto;min-width:0;width:auto}
+.fw-cert-pick{flex:0 0 auto;height:29px;padding:0 8px;border:1px solid var(--line-2);border-radius:4px;background:#fff;color:#475569;font-family:inherit;font-size:11px;cursor:pointer;white-space:nowrap}
+.fw-cert-pick:hover{border-color:var(--accent);color:var(--accent)}
+.fw-cert-pick:focus-visible{outline:2px solid #BFDBFE;outline-offset:1px}
+.fw-cert-menu{position:absolute;top:calc(100% + 4px);left:0;right:0;z-index:30;padding:5px;border:1px solid var(--line-2);border-radius:6px;background:#fff;box-shadow:0 10px 24px rgba(15,23,42,.16)}
+.fw-cert-menu[hidden]{display:none}
+.fw-cert-opt{display:block;width:100%;padding:5px 7px;border:0;border-radius:4px;background:transparent;color:var(--ink);font-family:Consolas,Menlo,monospace;font-size:11px;line-height:1.5;text-align:left;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fw-cert-opt:hover,.fw-cert-opt:focus-visible{background:#EFF6FF;color:#1D4ED8;outline:none}
+.fw-cert-tip{margin-top:4px;padding:5px 7px 2px;border-top:1px dashed var(--line);color:#94A3B8;font-size:10px;line-height:1.5}
+/* 测点上送节奏作用域说明：占满整行，明确只管数据点报文、报警事件不走这个节奏 */
+#fwPaneCfg .fw-scope-hint{margin:0;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:#F8FAFC;color:#475569;font-size:10.5px;line-height:1.6}
+#fwPaneCfg .fw-scope-hint strong{color:#334155;font-weight:600}
+@media (max-width:820px){
+  #fwPaneCfg .fp-frow.fw-limit-row{grid-template-columns:1fr}
+}
+/* 场景预设弹窗：工具栏 + 预设列表（选择 / 管理两用），复用全局 .modal-mask / .modal */
+.fw-preset-tools{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-bottom:10px}
+.fw-preset-tools input[type=search]{flex:1 1 200px;min-width:140px;height:28px;padding:0 9px;border:1px solid var(--line-2);border-radius:4px;background:#fff;color:var(--ink);font-family:inherit;font-size:12px}
+.fw-preset-tools .btn-light{flex:0 0 auto;height:28px;padding:0 9px;font-size:11px;white-space:nowrap}
+.fw-preset-list{display:flex;flex-direction:column;gap:7px;max-height:min(54vh,440px);overflow:auto;padding-right:2px}
+.fw-preset-item{display:flex;align-items:flex-start;gap:10px;padding:9px 11px;border:1px solid var(--line);border-radius:7px;background:#fff;cursor:pointer;transition:border-color .12s,background .12s}
+.fw-preset-item:hover{border-color:var(--accent);background:#F8FAFC}
+.fw-preset-item.sel{border-color:var(--accent);background:#EFF6FF}
+.fw-preset-main{flex:1 1 auto;min-width:0}
+.fw-preset-name{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:600;color:var(--ink);line-height:1.4}
+.fw-preset-badge{flex:0 0 auto;padding:0 5px;border:1px solid var(--line-2);border-radius:3px;background:#F1F5F9;color:#64748B;font-size:10px;font-weight:400}
+.fw-preset-meta{margin-top:2px;color:#64748B;font-size:11px;line-height:1.5}
+.fw-preset-note{margin-top:3px;color:#94A3B8;font-size:10.5px;line-height:1.5}
+.fw-preset-acts{display:flex;flex:0 0 auto;gap:4px}
+.fw-preset-acts button{height:24px;padding:0 7px;border:1px solid var(--line-2);border-radius:4px;background:#fff;color:#475569;font-family:inherit;font-size:10.5px;cursor:pointer;white-space:nowrap}
+.fw-preset-acts button:hover{border-color:var(--accent);color:var(--accent)}
+.fw-preset-empty{padding:26px 12px;text-align:center;color:#94A3B8;font-size:12px}
+@media (max-width:640px){
+  .fw-preset-item{flex-wrap:wrap}
+  .fw-preset-acts{width:100%;justify-content:flex-end}
+}
+/* 预设参数预览：选中预设后展示完整参数（连接 / 发送 / 节奏 / 协议 opts），改弹窗宽度容两列 */
+#fwPresetModal .modal{width:min(620px,100%)}
+.fw-preset-preview{margin-top:10px;border:1px solid var(--line);border-radius:7px;background:#F8FAFC;max-height:min(34vh,300px);overflow:auto;padding:9px 11px}
+.fw-preset-pv-empty{padding:12px 4px;text-align:center;color:#94A3B8;font-size:11px}
+.fw-preset-pv-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px;margin-bottom:4px}
+.fw-preset-pv-head b{font-size:12px;color:var(--ink)}
+.fw-preset-pv-head span{font-size:10.5px;color:#64748B}
+.fw-preset-pv-sec{margin-top:8px}
+.fw-preset-pv-sec:first-of-type{margin-top:0}
+.fw-preset-pv-title{padding-bottom:3px;border-bottom:1px dashed var(--line-2);color:#475569;font-size:10.5px;font-weight:600;letter-spacing:.02em}
+.fw-preset-pv-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px 12px;margin-top:5px}
+.fw-preset-pv-kv{display:flex;align-items:baseline;gap:6px;min-width:0;font-size:10.5px;line-height:1.5}
+.fw-preset-pv-kv span{flex:0 0 auto;color:#94A3B8}
+.fw-preset-pv-kv b{flex:1 1 auto;min-width:0;color:#334155;font-weight:500;word-break:break-all;white-space:pre-wrap}
+.fw-preset-pv-kv b.muted{color:#94A3B8;font-weight:400}
+@media (max-width:640px){
+  .fw-preset-pv-grid{grid-template-columns:1fr}
+}
+.fw-preset-pv-foot{margin-top:8px;padding-top:6px;border-top:1px dashed var(--line-2);color:#94A3B8;font-size:10px;line-height:1.5}
+/* ===== P1：写点位 / 回收站 / 批量工具 / 审计 / 证书弹窗 ===== */
+/* .pa-more-item / .drawer-hist 自带 display，会覆盖浏览器默认的 [hidden]{display:none}；
+   live 专属入口在 mock 模式必须真的不可见（live 下由 setupLiveWrite 移除 hidden 属性） */
+.pa-more-item[hidden],.drawer-hist[hidden]{display:none}
+.modal.pt-modal-wide{width:min(760px,100%)}
+.pt-write-list{display:flex;flex-direction:column;gap:8px}
+.pt-write-row{border:1px solid var(--line);border-radius:6px;padding:9px 11px;background:#fff}
+.pt-write-meta{display:flex;flex-wrap:wrap;gap:6px 14px;font-size:11.5px;color:#475569;margin-bottom:6px}
+.pt-write-meta b{color:var(--ink)}
+.pt-write-row .fld{margin:0}
+.pt-write-row .fld input{height:28px}
+.pt-write-result{margin-top:10px}
+.pt-table{width:100%;border-collapse:collapse;font-size:11.5px}
+.pt-table th{background:var(--head);color:#475569;text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);font-weight:600;white-space:nowrap}
+.pt-table td{padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+.pt-table td.num{font-family:Consolas,monospace}
+.pt-table-wrap{max-height:240px;overflow:auto;border:1px solid var(--line);border-radius:6px}
+.pt-res-ok{color:#047857;font-weight:600}
+.pt-res-err{color:#B91C1C;font-weight:600}
+.pt-res-warn{color:#B45309;font-weight:600}
+.pt-tools-row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.pt-tools-row input,.pt-tools-row select{height:28px;border:1px solid var(--line-2);border-radius:6px;padding:0 8px;font-size:11.5px;background:#fff;min-width:120px;flex:1 1 140px;outline:none}
+.pt-tools-results{margin-top:8px;max-height:190px;overflow:auto;border:1px dashed var(--line-2);border-radius:6px;padding:4px 6px;font-size:11.5px}
+.pt-tools-results:empty{display:none}
+.pt-fr-item{display:flex;align-items:center;gap:8px;padding:3px 2px;border-bottom:1px solid var(--line)}
+.pt-fr-item:last-child{border-bottom:0}
+.pt-fr-item .pt-fr-main{flex:1 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pt-clone-targets{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:8px;padding:6px 8px;border:1px dashed var(--line-2);border-radius:6px;font-size:11.5px;max-height:120px;overflow:auto}
+.pt-clone-targets label{display:inline-flex;align-items:center;gap:4px}
+.pt-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:8px}
+.pt-card{border:1px solid var(--line);border-radius:6px;padding:7px 9px;background:#fff}
+.pt-card .pc-k{font-size:10.5px;color:#64748B;margin-bottom:2px}
+.pt-card .pc-v{font-size:15px;font-weight:700;color:var(--ink)}
+.pt-card .pc-v small{font-size:10.5px;color:#64748B;font-weight:400;margin-left:2px}
+.ov-live-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;width:100%}
+.ov-live-block{padding:10px 4px;width:100%}
+.ov-live-block h4{margin:0 0 6px;font-size:12px;color:var(--ink)}
+.ov-live-errbar{display:flex;align-items:center;gap:8px;font-size:11.5px;margin-top:4px}
+.ov-live-errbar .bar{flex:1 1 auto;height:8px;border-radius:4px;background:#E2E8F0;overflow:hidden}
+.ov-live-errbar .bar i{display:block;height:100%;background:#F59E0B}
+.fp-hint.pt-warn{color:#B45309}

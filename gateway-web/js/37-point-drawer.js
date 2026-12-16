@@ -1,0 +1,838 @@
+/* ---------- 寄存器地址查重 ----------
+/* 同一设备内，**同一寄存器类型**下的寄存器地址不能重复。
+   判据：设备相同 + 寄存器类型（reg）相同 + 归一化后的地址相同。
+   跨寄存器类型允许同址（0xxxx 线圈 / 1xxxx 离散输入 / 3xxxx 输入寄存器 / 4xxxx 保持寄存器
+   是四个互不重叠的地址区，同一个数值在不同区里指向不同的点）。
+   excludeName：正在编辑的测点自身要排除，否则改一个测点会跟自己冲突。 */
+function regAddrKey(reg, addr){
+  const n = addrNum(addr);
+  if(n === null) return null;
+  return reg + '|' + n;
+}
+/* 找出与 (reg, addr) 冲突的测点；无冲突返回 null */
+function findRegAddrConflict(devId, reg, addr, excludeName){
+  const key = regAddrKey(reg, addr);
+  if(key === null) return null;
+  const list = devicePoints[devId] || [];
+  for(const p of list){
+    if(excludeName && p.name === excludeName) continue;
+    if(regAddrKey(p.reg, p.addr) === key) return p;
+  }
+  return null;
+}
+/* 保存前的统一校验：地址格式 + 同设备同类型不重复。返回 null 表示通过，否则返回错误文案 */
+function checkRegAddr(devId, reg, addr, excludeName){
+  if(!addrValid(addr)){
+    return addrRadix === 'dec'
+      ? `寄存器地址「${addr}」不是合法的十进制数（应为 0 ~ 65535）`
+      : `寄存器地址「${addr}」不是合法的十六进制数（应为 1 ~ 4 位十六进制数字，H 后缀可省略）`;
+  }
+  /* 查重键必须先归一化：十进制模式下输入的是十进制数，而 regAddrKey 里的 addrNum 按十六进制解析，
+     直接用原始输入会把「10」当成 0x10=16，从而绕过与地址 10 的重复检查。 */
+  const norm = parseAddr(addr);
+  const hit = findRegAddrConflict(devId, reg, norm, excludeName);
+  if(hit){
+    return `寄存器地址 ${showAddr(norm)} 与测点「${hit.name}」重复：同一设备的${reg}地址不能重复`;
+  }
+  return null;
+}
+/* ---------- 虚拟点位（公式点位） ----------
+   有些工程量不在单个寄存器里：例如安科瑞电表的「吸收有功电能二次侧」由 30064/30065
+   两个 16 位寄存器拼成 32 位无符号数，工程量 = (高字 × 65536 + 低字) / 1000。
+   这里把「源寄存器 + 公式」存成一个虚拟点位：它不占用寄存器地址，读数由公式算出。
+   公式只支持 数字 / R1..Rn / + - * / 与括号，由本文件自己解析求值，**不使用 eval**。 */
+const VIRT_REGIONS = {'0':'线圈(0xxxx)', '1':'离散输入(1xxxx)', '3':'输入寄存器(3xxxx)', '4':'保持寄存器(4xxxx)'};
+const virtRegionText = addr => VIRT_REGIONS[String(addr || '')[0]] || '地址区号未识别';
+/* 结果展示：最多 6 位小数，去掉浮点噪声（0.1+0.2 这类） */
+const virtNum = v => String(Math.round(v * 1e6) / 1e6);
+/* 公式求值：vals[i] 对应 Ri+1。返回 {ok:true,val,refs} 或 {ok:false,msg} */
+function virtEval(expr, vals){
+  const src = String(expr == null ? '' : expr)
+    .replace(/（/g, '(').replace(/）/g, ')')
+    .replace(/[×＊]/g, '*').replace(/[÷／]/g, '/')
+    .replace(/＋/g, '+').replace(/[－—]/g, '-').replace(/\u3000/g, ' ');
+  const list = Array.isArray(vals) ? vals : [];
+  let i = 0;
+  const refs = [];
+  const fail = msg => { throw new Error(msg); };
+  function ws(){ while(i < src.length && /\s/.test(src[i])) i++; }
+  function primary(){
+    ws();
+    if(i >= src.length) fail('公式不完整');
+    const c = src[i];
+    if(c === '('){
+      i++;
+      const v = expression();
+      ws();
+      if(src[i] !== ')') fail('括号不匹配');
+      i++;
+      return v;
+    }
+    if(c === '-'){ i++; return -primary(); }
+    if(c === '+'){ i++; return primary(); }
+    const m = /^R(\d+)/i.exec(src.slice(i));
+    if(m){
+      i += m[0].length;
+      const k = Number(m[1]);
+      if(k < 1) fail('引用从 R1 开始，没有 R0');
+      if(k > list.length) fail('公式引用了 R' + k + '，但只配置了 ' + list.length + ' 个源寄存器');
+      refs.push(k);
+      return Number(list[k - 1]);
+    }
+    const st = i;
+    while(i < src.length && /[0-9.]/.test(src[i])) i++;
+    if(st === i) fail('无法识别「' + c + '」');
+    const n = Number(src.slice(st, i));
+    if(!isFinite(n)) fail('「' + src.slice(st, i) + '」不是合法数字');
+    return n;
+  }
+  function term(){
+    let v = primary();
+    for(;;){
+      ws();
+      const c = src[i];
+      if(c !== '*' && c !== '/') return v;
+      i++;
+      const r = primary();
+      if(c === '/' && r === 0) fail('除数不能为 0');
+      v = c === '*' ? v * r : v / r;
+    }
+  }
+  function expression(){
+    let v = term();
+    for(;;){
+      ws();
+      const c = src[i];
+      if(c !== '+' && c !== '-') return v;
+      i++;
+      const r = term();
+      v = c === '+' ? v + r : v - r;
+    }
+  }
+  try {
+    if(!src.trim()) return {ok:false, msg:'公式不能为空'};
+    const val = expression();
+    ws();
+    if(i < src.length) fail('第 ' + (i + 1) + ' 个字符「' + src[i] + '」无法识别');
+    if(!isFinite(val)) return {ok:false, msg:'计算结果不是有效数字'};
+    return {ok:true, val:val, refs:refs};
+  } catch(err){
+    return {ok:false, msg:err.message};
+  }
+}
+/* 虚拟点位模型：与普通点位同构，额外带 virt / expr / srcs，地址与字节序等置为 — */
+function virtPoint(name, opt){
+  const o = opt || {};
+  return {
+    name: name, val: '—', unit: '—', type: 'Float', scale: '1', perm: 'r',
+    desc: o.desc || '', cmd: '—', wr: 'r',
+    addr: '—', byte: '—', word: '—', di: '—', q: 'GOOD', en: o.en !== false,
+    reg: '虚拟（公式）',
+    virt: true, expr: o.expr || '', srcs: (o.srcs || []).slice()
+  };
+}
+/* 抽屉里的虚拟配置：读值并校验（源寄存器地址格式 + 公式语法 + 引用序号） */
+function virtCollect(){
+  const srcs = $$('#dVirtSrcs .vir-src').map(e => e.value.trim()).filter(v => v !== '');
+  if(!srcs.length) return {ok:false, msg:'至少需要 1 个源寄存器'};
+  const bad = srcs.find(s => !/^[0134]\d{4}$/.test(s));
+  if(bad) return {ok:false, msg:'源寄存器地址「' + bad + '」不合法：请填 5 位绝对地址，如 30064 / 40001'};
+  const expr = $('#dVirtExpr').value.trim();
+  if(!expr) return {ok:false, msg:'计算公式不能为空'};
+  /* 用全 1 的占位值只做语法与引用序号校验，不受测试值影响 */
+  const r = virtEval(expr, srcs.map(() => 1));
+  if(!r.ok) return {ok:false, msg:'公式有误：' + r.msg};
+  return {ok:true, expr:expr, srcs:srcs};
+}
+function markVirtError(msg){
+  const box = $('#dVirtErr'); if(!box) return;
+  box.textContent = msg || '';
+  box.style.display = msg ? '' : 'none';
+}
+/* 虚拟点位与普通点位的字段组切换：虚拟时隐藏数据类型 / 寄存器地址 / 倍率 / 权限 */
+function applyVirtFields(on){
+  const box = $('#dVirt'); if(!box) return;
+  box.style.display = on ? '' : 'none';
+  $$('.virt-hide').forEach(el => { el.style.display = on ? 'none' : ''; });
+  if(!on) applyProtoFields(curProto);   /* 还原 Modbus / 仪表字段各自的原生显隐 */
+}
+/* 源寄存器行：一行一个 16 位寄存器，按顺序即 R1、R2… */
+function renderVirtSrcs(srcs){
+  const box = $('#dVirtSrcs'); if(!box) return;
+  const list = (srcs && srcs.length) ? srcs : [''];
+  box.innerHTML = list.map((s, i) => `
+    <div class="d-vsrc">
+      <span class="d-vsrc-no">R${i + 1}</span>
+      <input class="vir-src" value="${escHtml(s || '')}" placeholder="如 30064" inputmode="numeric" maxlength="5" title="${escHtml(s ? virtRegionText(s) : '')}" />
+      <button class="d-vsrc-del" data-vi="${i}" title="删除该源寄存器">×</button>
+    </div>`).join('');
+  refreshVirtVals();
+  syncDrawerDirtyTag();
+}
+/* 取值测试输入：数量跟随源寄存器，重新渲染时保留已填的值 */
+function refreshVirtVals(){
+  const box = $('#dVirtVals'); if(!box) return;
+  const prev = $$('#dVirtVals .vir-test').map(e => e.value);
+  const n = Math.max(1, $$('#dVirtSrcs .vir-src').length);
+  box.innerHTML = Array.from({length:n}, (_, i) => `
+    <div class="d-vsrc">
+      <span class="d-vsrc-no">R${i + 1}</span>
+      <input class="vir-test" value="${escHtml(prev[i] || '')}" placeholder="寄存器原始值" inputmode="decimal" />
+    </div>`).join('');
+  virtPreview();
+}
+function virtPreview(){
+  const out = $('#dVirtResult'); if(!out) return;
+  const vals = $$('#dVirtVals .vir-test').map(e => {
+    const t = e.value.trim();
+    return t === '' ? 0 : Number(t);
+  });
+  const r = virtEval($('#dVirtExpr').value, vals);
+  out.textContent = r.ok ? virtNum(r.val) : '—';
+  out.title = r.ok ? '' : (r.msg || '');
+}
+/* P0：模板展开点位（后端 config.points 之外，由设备模板展开生成）在 live 模式下只读；
+   虚拟点位 live 写链路尚未接入后端 /api/point-tools/virtual，先禁用入口。 */
+function isBackendRoPoint(p){
+  if(!p) return false;
+  if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isPointReadonly && GwLiveBridge.isPointReadonly(p)) return true;
+  return p._backendExpanded === true;
+}
+function applyDrawerReadonly(on){
+  const dr = $('.drawer'); if(!dr) return;
+  $$('.drawer input, .drawer select, .drawer textarea').forEach(el => {
+    if(on){
+      if(el.disabled && el.dataset.liveRo !== '1') return;
+      if(!el.disabled){ el.disabled = true; el.dataset.liveRo = '1'; }
+    }else if(el.dataset.liveRo === '1'){
+      el.disabled = false;
+      delete el.dataset.liveRo;
+    }
+  });
+  const saveBtn = $('#drawerSave');
+  if(saveBtn){
+    if(on){ saveBtn.disabled = true; saveBtn.dataset.liveRo = '1'; }
+    else if(saveBtn.dataset.liveRo === '1'){ saveBtn.disabled = false; delete saveBtn.dataset.liveRo; }
+  }
+}
+/* 新增虚拟点位：与「新增点位」同一套草稿机制，只是抽屉切到虚拟字段组 */
+function addVirtPoint(devId){
+  const id = devId || $('#tree .tree-row.dev.sel')?.dataset.dev;
+  const m = id && deviceMeta[id];
+  if(!m){ toast('请先选中一个设备'); return; }
+  const row = $('#tree .tree-row.dev[data-dev="' + id + '"]');
+  if(row){
+    $$('#tree .tree-row').forEach(x => x.classList.remove('sel'));
+    row.classList.add('sel');
+  }
+  const list = devicePoints[id] || (devicePoints[id] = []);
+  const name = '虚拟点位 ' + (list.length + 1);
+  const draft = virtPoint(name, {expr:'(R1*65536+R2)/1000', srcs:['', '']});
+  pendingPoint = {devId:id, name:name, desc:'', virt:true, expr:draft.expr, srcs:draft.srcs.slice(), pid: nextPid(id)};
+  curProto = m.proto;
+  applyProtoFields(m.proto);
+  $('#dTitle').textContent = '新增虚拟点位 · ' + name;
+  draft.pid = pendingPoint.pid;
+  fillDrawer(draft);
+  $('#drawerSub').textContent = m.name + ' / 虚拟点位（保存后生效）';
+  openDrawer();
+  toast('配置源寄存器与公式，点「保存」生效');
+}
+/* 有效倍率提示：按参数类别取 PT / CT / PT×CT（电压只乘 PT、电流只乘 CT、功率类乘两者），再乘偏移 */
+let drawerDevId = '', drawerUnit = '';
+function renderEffScale(devId, unit, scale){
+  drawerDevId = devId || drawerDevId;
+  drawerUnit = unit === undefined ? drawerUnit : unit;
+  const el = $('#dEffScale'); if(!el) return;
+  const off = Number(scale);
+  if(!isFinite(off) || off === 0){ el.textContent = '偏移必须是数字（不能为 0）'; return; }
+  const probe = { unit: drawerUnit, scale: off };
+  const eff = fmtScale(effScale(drawerDevId, probe));
+  el.textContent = !isElecMeter(drawerDevId)
+    ? `有效倍率 ${fmtScale(off)}（设备计量类型「${meterTypeOf(drawerDevId)}」不乘变比，只乘偏移）`
+    : ratioCatOf(probe)
+      ? `有效倍率 ${eff} = ${ratioNote(drawerDevId, probe)} × 偏移 ${fmtScale(off)}`
+      : `有效倍率 ${fmtScale(off)}（功率因数、温度等参数不乘变比）`;
+}
+$('#dScale').addEventListener('input', () => renderEffScale(drawerDevId, undefined, $('#dScale').value.trim()));
+$('#dUnit').addEventListener('input', () => renderEffScale(drawerDevId, $('#dUnit').value.trim(), $('#dScale').value.trim()));
+/* 测点 ID 校验：设备内唯一、不允许 _S 结尾（该后缀留给自动生成的采集状态点） */
+function checkPid(devId, val, self){
+  if(!val) return '';
+  /* live 模式下点位 ID 来自网关后端（如 smoke.reg0 / 模板展开的「设备_参数」），
+     未改动时不套用前端新建 ID 的字符白名单，避免存量 ID 无法保存 */
+  const liveKeep = (typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()) && self && val === self.pid;
+  if(!liveKeep && !/^[A-Za-z0-9_-]{1,32}$/.test(val)) return '测点 ID 只能包含字母、数字、下划线、短横线（1~32 位）';
+  if(!liveKeep && /_S$/.test(val)) return '测点 ID 不能以 _S 结尾（该后缀用于采集状态点 Pxx_S）';
+  const dup = (devicePoints[devId] || []).some(p => p !== self && p.pid === val);
+  if(dup) return `测点 ID「${val}」与已有测点重复`;
+  return '';
+}
+function markPidError(on, msg){
+  const inp = $('#dPid'); if(!inp) return;
+  inp.classList.toggle('bad', !!on);
+  let tip = $('#dPidTip');
+  if(!tip){
+    tip = document.createElement('div');
+    tip.id = 'dPidTip';
+    tip.className = 'd-err';
+    inp.parentNode.appendChild(tip);
+  }
+  tip.textContent = on ? (msg || '测点 ID 不合法') : '';
+}
+/* 虚拟点位保存：只改 名称 / 单位 / 描述 / 启用 + 源寄存器 / 公式 */
+function saveVirtDrawer(p, devId, i){
+  if(isBackendRoPoint(p)){ toast('该测点由设备模板展开，实时模式下只读；请到「点位模板」页修改'); return; }
+  const c = virtCollect();
+  if(!c.ok){ toast(c.msg); markVirtError(c.msg); return; }
+  markVirtError('');
+  /* 测点 ID 与虚拟区校验相互独立：先拦 ID 错误，避免公式合法但编号重复时半写入 */
+  const vPid = $('#dPid').value.trim() || p.pid || nextPid(devId);
+  const vPidErr = checkPid(devId, vPid, p);
+  if(vPidErr){ markPidError(true, vPidErr); toast(vPidErr); return; }
+  markPidError(false);
+  const oldName = p.name;
+  const origPid = (p._vp && p._vp.id) ? p._vp.id : (p.pid || vPid);
+  /* P1：live 下虚拟点位走专用接口 /api/point-tools/virtual（不入 config.points） */
+  if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive() && GwLiveBridge.saveVirtualPoint){
+    if(p._vp && vPid !== origPid){ toast('虚拟点位创建后不支持修改点位 ID，请删除后重建'); return; }
+    const payload = {
+      pid: origPid,
+      name: $('#dName').value.trim() || p.name,
+      unit: $('#dUnit').value.trim() || '—',
+      desc: $('#dDesc').value.trim(),
+      en: $('#dEnabled').value !== '0',
+      expr: c.expr,
+      srcs: c.srcs.slice()
+    };
+    GwLiveBridge.saveVirtualPoint(devId, payload, false).catch(err => {
+      toast('保存虚拟点位失败：' + ((err && err.message) || '未知错误'));
+    });
+    return;
+  }
+  p.pid = vPid;
+  p.name = $('#dName').value.trim() || p.name;
+  p.unit = $('#dUnit').value.trim() || '—';
+  p.desc = $('#dDesc').value.trim();
+  p.en = $('#dEnabled').value !== '0';
+  p.expr = c.expr;
+  p.srcs = c.srcs.slice();
+  if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+  /* 只重绘这一行；行已不在（被过滤 / 排序后重建）时回退整表 */
+  if(!refreshPointRow(devId, i)) renderPoints(devId);
+  const again = $('#pointRows tr[data-i="' + i + '"]');
+  if(again){ selectPoint(again); flashSavedRow(again); }
+  const renamed = oldName !== p.name ? renameAlarmRulesPoint(devId, oldName, p.name) : 0;
+  const fwRenamed = oldName !== p.name && typeof renameFwRulesPoint === 'function'
+    ? renameFwRulesPoint(devId, oldName, p.name) : 0;
+  toast('虚拟点位「' + p.name + '」配置已保存'
+    + (renamed ? '，' + renamed + ' 条报警规则已同步改名' : '')
+    + (fwRenamed ? '，' + fwRenamed + ' 条上送规则已同步改名' : ''));
+}
+/* 抽屉保存：把表单值写回数据模型并重渲染（保存后按规则隐藏抽屉） */
+function saveDrawer(){
+  if(pendingPoint){ commitPendingPoint(); return; }
+  const tr = $('#pointRows tr.sel');
+  const p = tr && devicePoints[tr.dataset.dev]?.[+tr.dataset.i];
+  if(!p){ closeDrawer(true); return; }
+  if(isBackendRoPoint(p)){ toast('该测点由设备模板展开，实时模式下只读；请到「点位模板」页修改'); return; }
+  /* 虚拟点位没有寄存器地址，走独立分支：校验源寄存器与公式，不参与地址查重 */
+  if(p.virt){ saveVirtDrawer(p, tr.dataset.dev, +tr.dataset.i); return; }
+  const permMap = {'读写':'rw','只读':'r','只写':'w'};
+  const devId = tr.dataset.dev, i = +tr.dataset.i;
+  const reg = $('#dReg').value, addr = $('#dAddr').value;
+  /* 先校验再落库：地址格式 + 同设备同寄存器类型不重复（排除测点自身） */
+  if(curProto === 'modbus'){
+    const err = checkRegAddr(devId, reg, addr, p.name);
+    if(err){ toast(err); markAddrError(true, err); return; }
+  }
+  markAddrError(false);
+  /* 测点 ID 同样先校验：重复 / 非法编号会让上送报文出现两个同号测点 */
+  const pidVal = $('#dPid').value.trim() || p.pid || nextPid(devId);
+  const pidErr = checkPid(devId, pidVal, p);
+  if(pidErr){ markPidError(true, pidErr); toast(pidErr); return; }
+  markPidError(false);
+  /* 全部校验通过后一次性写回；改名先记旧名，报警 / 上送规则稍后跟随改名（约束 35） */
+  const oldName = p.name;
+  const next = {
+    pid: pidVal,
+    name: $('#dName').value.trim() || p.name,
+    unit: $('#dUnit').value.trim() || p.unit,
+    /* 描述是纯可选字段：留空就存空字符串，不保留旧值、不回退占位文案 */
+    desc: $('#dDesc').value.trim(),
+    type: $('#dType').value,
+    reg: reg,
+    addr: parseAddr(addr),
+    byte: $('#dByte').value,
+    word: $('#dWord').value,
+    di: $('#dDi').value.trim(),
+    scale: $('#dScale').value.trim(),
+    en: $('#dEnabled').value === '0' ? false : true,
+    perm: permMap[$('#dPerm').value] || p.perm
+  };
+  next.wr = next.perm === 'r' ? 'r' : 'w';
+  Object.assign(p, next);
+  if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+  /* 只重绘这一行：整表重建会把其它行的状态与搜索定位一起推倒 */
+  if(!refreshPointRow(devId, i)) renderPoints(devId);
+  const again = $(`#pointRows tr[data-i="${i}"]`);
+  if(again){ selectPoint(again); flashSavedRow(again); }
+  const renamed = oldName !== p.name ? renameAlarmRulesPoint(devId, oldName, p.name) : 0;
+  /* 级联：测点改名后上送规则同步跟随（与报警规则同一对象引用） */
+  const fwRenamed = oldName !== p.name && typeof renameFwRulesPoint === 'function'
+    ? renameFwRulesPoint(devId, oldName, p.name) : 0;
+  /* 改成只写后采集不到值：提示有多少条上送规则会因此发不出数据（规则保留，由转发页标出） */
+  const fwBlocked = p.perm === 'w' && typeof countFwRulesOfPoint === 'function'
+    ? countFwRulesOfPoint(devId, p.name) : 0;
+  toast(`测点「${p.name}」配置已保存`
+    + (renamed ? `，${renamed} 条报警规则已同步改名` : '')
+    + (fwRenamed ? `，${fwRenamed} 条上送规则已同步改名` : '')
+    + (fwBlocked ? `，${fwBlocked} 条上送规则将无法上送（该测点已设为只写）` : ''));
+}
+/* 保存成功的行级确认：toast 会消失，行短暂高亮留一个看得见的落点 */
+function flashSavedRow(tr){
+  if(!tr) return;
+  tr.classList.add('saved');
+  setTimeout(() => tr.classList.remove('saved'), 1400);
+}
+/* 地址输入框的错误态：红边框 + 下方一行提示（重复/非法时标出，用户不用看 toast 才知道哪里错） */
+function markAddrError(on, msg){
+  const inp = $('#dAddr'); if(!inp) return;
+  inp.classList.toggle('bad', !!on);
+  let tip = $('#dAddrTip');
+  if(!tip){
+    tip = document.createElement('div');
+    tip.id = 'dAddrTip';
+    tip.className = 'd-err';
+    inp.parentNode.appendChild(tip);
+  }
+  tip.textContent = on ? (msg || '寄存器地址不合法或与已有测点重复') : '';
+}
+/* 提交草稿测点：把表单值转成正式测点并写入数据模型 */
+function commitPendingPoint(){
+  const pp = pendingPoint;
+  if(!pp) return;
+  const list = devicePoints[pp.devId] || (devicePoints[pp.devId] = []);
+  /* 虚拟草稿：只落 源寄存器 + 公式（不校验寄存器地址查重，虚拟点不占用真实地址） */
+  if(pp.virt){
+    const c = virtCollect();
+    if(!c.ok){ toast(c.msg); markVirtError(c.msg); return; }
+    markVirtError('');
+    const vp = virtPoint($('#dName').value.trim() || pp.name, {expr:c.expr, srcs:c.srcs});
+    /* 测点 ID：留空则自动取未占用编号，虚拟点位与普通点位共用同一套编号空间 */
+    const vPid = $('#dPid').value.trim() || nextPid(pp.devId);
+    const vPidErr = checkPid(pp.devId, vPid, null);
+    if(vPidErr){ markPidError(true, vPidErr); toast(vPidErr); return; }
+    markPidError(false);
+    vp.pid = vPid;
+    vp.unit = $('#dUnit').value.trim() || '—';
+    vp.desc = $('#dDesc').value.trim();
+    vp.en = $('#dEnabled').value !== '0';
+    if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive() && GwLiveBridge.saveVirtualPoint){
+      GwLiveBridge.saveVirtualPoint(pp.devId, {
+        pid: vPid, name: vp.name, unit: vp.unit, desc: vp.desc, en: vp.en, expr: c.expr, srcs: c.srcs.slice()
+      }, true).then(() => {
+        if(pendingPoint === pp) pendingPoint = null;
+        closeDrawer(true);
+      }).catch(err => {
+        toast('新增虚拟点位失败：' + ((err && err.message) || '未知错误'));
+      });
+      return;
+    }
+    list.push(vp);
+    if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+    pendingPoint = null;
+    /* 新增测点：补一行即可，不必重建整表 */
+    if(!refreshPointRow(pp.devId, list.length - 1)) renderPoints(pp.devId);
+    const trv = $('#pointRows tr[data-i="' + (list.length - 1) + '"]');
+    if(trv) selectPoint(trv);
+    toast('已新增虚拟点位「' + vp.name + '」');
+    return;
+  }
+  const permMap = {'读写':'rw','只读':'r','只写':'w'};
+  /* 先校验再落库：同设备同寄存器类型的地址不能重复（草稿未落库，所以不排除任何已有测点） */
+  if(deviceMeta[pp.devId]?.proto === 'modbus'){
+    const err = checkRegAddr(pp.devId, $('#dReg').value, $('#dAddr').value, null);
+    if(err){ toast(err); markAddrError(true, err); return; }
+  }
+  markAddrError(false);
+  const p = P(
+    $('#dName').value.trim() || pp.name,
+    '—',
+    $('#dUnit').value.trim() || '—',
+    $('#dType').value,
+    $('#dScale').value.trim() || '1',
+    permMap[$('#dPerm').value] || 'r',
+    $('#dDesc').value.trim(),
+    { addr: parseAddr($('#dAddr').value), di: $('#dDi').value.trim(),
+      byte: $('#dByte').value, word: $('#dWord').value }
+  );
+  p.reg = $('#dReg').value;
+  p.en  = $('#dEnabled').value === '0' ? false : true;
+  /* 测点 ID：留空自动编号；与地址校验分开，便于精确定位是哪一项有问题 */
+  const nPid = $('#dPid').value.trim() || nextPid(pp.devId);
+  const nPidErr = checkPid(pp.devId, nPid, null);
+  if(nPidErr){ markPidError(true, nPidErr); toast(nPidErr); return; }
+  markPidError(false);
+  p.pid = nPid;
+  list.push(p);
+  if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+  pendingPoint = null;
+  /* 新增测点：补一行即可，不必重建整表 */
+  if(!refreshPointRow(pp.devId, list.length - 1)) renderPoints(pp.devId);
+  const tr = $(`#pointRows tr[data-i="${list.length - 1}"]`);
+  if(tr) selectPoint(tr);
+  toast(`已新增测点「${p.name}」`);
+}
+/* 丢弃草稿：不写入数据模型，模型与表格均保持原样 */
+function discardPendingPoint(){
+  if(!pendingPoint) return false;
+  const name = pendingPoint.name;
+  pendingPoint = null;
+  toast(`已取消新增测点「${name}」`);
+  return true;
+}
+$('#drawerSave').addEventListener('click', saveDrawer);
+/* 地址进制切换：仅影响 Modbus 寄存器地址的显示与输入，数据模型恒存十六进制 */
+$('#addrRadix').addEventListener('change', e => {
+  addrRadix = e.target.value === 'dec' ? 'dec' : 'hex';
+  applyAddrRadix();
+  toast(addrRadix === 'hex' ? '寄存器地址已切换为十六进制 (HEX)' : '寄存器地址已切换为十进制 (DEC)');
+});
+
+/* 为 Modbus 新测点自动分配下一个空闲寄存器地址（跳过已占用） */
+function nextModbusAddr(list){
+  const used = new Set();
+  let max = -1;
+  (list || []).forEach(p => {
+    const h = String(p.addr || '').trim().replace(/H$/i, '').toUpperCase();
+    if(!/^[0-9A-F]{1,4}$/.test(h)) return;
+    used.add(h);
+    const n = parseInt(h, 16);
+    if(n > max) max = n;
+  });
+  for(let i = max + 1; i <= 0xFFFF; i++){
+    const h = i.toString(16).toUpperCase().padStart(4, '0');
+    if(!used.has(h)) return h + 'H';
+  }
+  return '—';
+}
+/* 为仪表协议新测点自动分配数据标识 (DI)。两种仪表的 DI 结构不同，必须分别处理：
+     - CJ/T 188-2018：末 2 位是「序号」，前 6 位是厂家 + 数据类型 → 递增末 2 位序号是安全做法
+     - DL/T 645-2007：末位是「数据标识」语义位（00=当前值，01=累计量），不能参与递增；
+       递增高位会跨语义，因此保留末位、只递增高位部分。
+   两种协议都跳过已被占用的完整 DI。 */
+function nextDI(list, proto){
+  const items = (list || []).map(p => {
+    const h = String(p.di || '').trim().replace(/H$/i, '').toUpperCase();
+    return /^[0-9A-F]{1,8}$/.test(h) ? parseInt(h, 16) : null;
+  }).filter(n => n !== null);
+  const used = new Set(items);
+  const hex8 = n => n.toString(16).toUpperCase().padStart(8, '0') + 'H';
+  if(!items.length) return proto === 'dlt645' ? '00000000H' : '00000001H';
+  if(proto === 'dlt645'){
+    /* 末位语义位：沿用该设备上最常见的一个（00=当前值 / 01=累计量） */
+    const tails = items.map(n => n & 0xFF);
+    const tail = tails.sort((a,b) => tails.filter(x=>x===b).length - tails.filter(x=>x===a).length)[0];
+    const altTail = tail === 0 ? 1 : 0;
+    /* 高位是 DI 的前 3 字节（24 位），不是 16 位 */
+    const heads = items.map(n => Math.floor(n / 256));
+    const maxHead = Math.max(...heads);
+    for(let head = maxHead; head <= 0xFFFFFF; head++){
+      const base = head * 256;
+      const cand = base + tail;
+      if(!used.has(cand)) return hex8(cand);
+      /* 该高位下的另一种语义位也没被占用则用之 */
+      const alt = base + altTail;
+      if(!used.has(alt)) return hex8(alt);
+    }
+    return '—';
+  }
+  /* CJ/T 188-2018：末 2 位为序号，沿用最常见的前缀（高 16 位），递增序号找空闲 */
+  const prefixes = items.map(n => Math.floor(n / 65536));
+  const prefix = prefixes.sort((a,b) => prefixes.filter(x=>x===b).length - prefixes.filter(x=>x===a).length)[0];
+  const maxSeq = Math.max(...items.map(n => n % 65536));
+  for(let seq = maxSeq + 1; seq <= 0xFFFF; seq++){
+    const cand = prefix * 65536 + seq;
+    if(!used.has(cand)) return hex8(cand);
+  }
+  return '—';
+}
+/* 新建测点：右键设备 / 顶部与点位栏「新增点位」共用；未选中设备时自动选中 */
+function addPoint(devId){
+  const id = devId || $('#tree .tree-row.dev.sel')?.dataset.dev;
+  const m = id && deviceMeta[id];
+  if(!m){ toast('请先选中一个设备'); return; }
+  const row = $(`#tree .tree-row.dev[data-dev="${id}"]`);
+  if(row){
+    $$('#tree .tree-row').forEach(x => x.classList.remove('sel'));
+    row.classList.add('sel');
+  }
+  const list = devicePoints[id] || (devicePoints[id] = []);
+  const n = list.length + 1;
+  /* 自动分配地址 / 数据标识，避免新测点是一行全是 '—' 的空壳 */
+  const opt = m.proto === 'modbus'
+    ? {addr: nextModbusAddr(list)}
+    : {di: nextDI(list, m.proto)};
+  /* 草稿态：先只填表单，**不写入数据模型**；点「保存」才真正新增，取消则丢弃 */
+  const name = `新建测点 ${n}`;
+  const draft = P(name,'—','—','Word','1','r','',opt);
+  /* 草稿先给一个建议 ID（未占用），用户可在抽屉里改 */
+  draft.pid = nextPid(id);
+  pendingPoint = {devId:id, name, desc:draft.desc, pid:draft.pid};
+  /* 抽屉字段按该设备协议切换，并回填草稿值 */
+  curProto = m.proto;
+  applyProtoFields(m.proto);
+  $('#dTitle').textContent = `新增测点 · ${name}`;
+  fillDrawer(draft);
+  renderEffScale(id, draft.unit, draft.scale);
+  $('#drawerSub').textContent = `${m.name} / 新增测点（保存后生效）`;
+  openDrawer();
+  toast(`请在右侧配置测点属性，点「保存」生效`);
+}
+/* 删除选中的测点：从数据模型移除该行，再重渲染表格并同步统计 */
+function delSelectedPoint(){
+  const selDev = $('#tree .tree-row.dev.sel')?.dataset.dev;
+  const picked = selDev ? pointSelectedObjects(selDev) : [];
+  const liveMode = typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive();
+  if(picked.length){
+    /* P1：live 下虚拟点位走 /api/point-tools/virtual 删除 */
+    if(liveMode && picked.some(p => p.virt)){
+      const vps = picked.filter(p => p.virt);
+      if(vps.length !== picked.length){ toast('请分开删除虚拟点位与普通点位'); return; }
+      if(!confirm('确定删除勾选的 ' + vps.length + ' 个虚拟点位？')) return;
+      GwLiveBridge.deleteVirtualPoints(vps.map(p => p.pid).filter(Boolean)).catch(err => {
+        toast('删除虚拟点位失败：' + ((err && err.message) || '未知错误'));
+      });
+      return;
+    }
+    const blocked = picked.filter(isBackendRoPoint);
+    if(blocked.length){
+      toast('所选测点包含 ' + blocked.length + ' 个模板展开点位（只读），请到「点位模板」页修改或取消勾选后再删除');
+      return;
+    }
+    const meta = deviceMeta[selDev];
+    const names = picked.map(p => p.name);
+    const preview = names.slice(0, 3).join('、') + (names.length > 3 ? ` 等 ${names.length} 个` : '');
+    if(!confirm(`确定删除勾选的 ${picked.length} 个测点？\n${preview}`)) return;
+    const gone = new Set(picked);
+    devicePoints[selDev] = (devicePoints[selDev] || []).filter(p => !gone.has(p));
+    if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+    let dropped = 0, droppedFw = 0;
+    picked.forEach(p => {
+      dropped += dropAlarmRulesOfPoint(selDev, p.name);
+      droppedFw += typeof dropFwRulesOfPoint === 'function' ? dropFwRulesOfPoint(selDev, p.name) : 0;
+    });
+    clearPointSelection(selDev);
+    renderPoints(selDev);
+    toast(`已删除 ${picked.length} 个勾选测点（${meta ? meta.name : selDev}）` + alarmDropNote(dropped)
+      + (droppedFw ? `（同时移除 ${droppedFw} 条上送规则）` : ''));
+    return;
+  }
+  const tr = $('#pointRows tr.sel');
+  if(!tr){ toast('请先选中一个测点'); return; }
+  const devId = tr.dataset.dev, i = +tr.dataset.i;
+  const list = devicePoints[devId];
+  if(!list || !list[i]){ toast('未找到选中的测点'); return; }
+  const p = list[i];
+  const meta = deviceMeta[devId];
+  if(isBackendRoPoint(p)){
+    toast('该测点由设备模板展开，实时模式下只读；请到「点位模板」页修改');
+    return;
+  }
+  if(liveMode && p.virt){
+    if(!confirm('确定删除虚拟点位「' + p.name + '」？')) return;
+    GwLiveBridge.deleteVirtualPoints([p.pid]).catch(err => {
+      toast('删除虚拟点位失败：' + ((err && err.message) || '未知错误'));
+    });
+    return;
+  }
+  if(!confirm(`确定删除测点「${p.name}」？`)) return;
+  list.splice(i, 1);
+  if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+  /* 级联：指向该测点的报警规则与上送规则一并移除，避免规则静默改指到别的测点 */
+  const dropped = dropAlarmRulesOfPoint(devId, p.name);
+  const droppedFw = typeof dropFwRulesOfPoint === 'function' ? dropFwRulesOfPoint(devId, p.name) : 0;
+  renderPoints(devId);
+  /* 删除后把选中态落到相邻行（否则表格无选中行，删除按钮会再次失效） */
+  const rows = $$('#pointRows tr[data-dev]');
+  if(rows.length){
+    const next = rows[Math.min(i, rows.length - 1)];
+    selectPoint(next);
+  }
+  toast(`已删除测点「${p.name}」（${meta ? meta.name : devId}）` + alarmDropNote(dropped)
+    + (droppedFw ? `（同时移除 ${droppedFw} 条上送规则）` : ''));
+}
+$('#delPointBtn').addEventListener('click', delSelectedPoint);
+/* 点表导出：默认整个设备；有勾选时只导出勾选测点（纯前端生成，无需后端） */
+function buildPointCsv(devId, picked){
+  const list = picked || devicePoints[devId] || [];
+  const cols = (PROTO_COLS[deviceMeta[devId]?.proto] || []).filter(c => !c.val && !c.q);
+  const val = (p, c) => {
+    if(c.en) return p.en === false ? '停用' : '启用';
+    if(c.perm) return p.perm === 'rw' ? '读写' : (p.perm === 'w' ? '只写' : '只读');
+    /* 虚拟点位没有寄存器地址：公式写进描述列，避免导出的点表丢掉公式 */
+    if(c.k === 'desc' && p.virt) return (p.desc ? p.desc + ' ' : '') + '虚拟公式：' + p.expr;
+    return p[c.k] ?? '';
+  };
+  const cell = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const lines = [cols.map(c=>c.th), ...list.map(p=>cols.map(c=>val(p,c)))];
+  return '\uFEFF' + lines.map(r=>r.map(cell).join(',')).join('\r\n');
+}
+function exportPointsCsv(devId, picked){
+  const meta = deviceMeta[devId];
+  if(!meta) return;
+  const list = picked || devicePoints[devId] || [];
+  const blob = new Blob([buildPointCsv(devId, list)], {type:'text/csv;charset=utf-8'});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = '点位表_' + String(meta.name).replace(/[\\/:*?"<>|]/g,'_') + '.csv';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(()=>URL.revokeObjectURL(url), 1000);
+  toast(`已导出「${meta.name}」的 ${list.length} 个${picked ? '勾选' : ''}测点`);
+}
+$('#btnBatchExport').addEventListener('click', ()=>{
+  const id = $('#tree .tree-row.dev.sel')?.dataset.dev;
+  if(!id){ toast('请先选中一个设备'); return; }
+  const picked = pointSelectedObjects(id);
+  exportPointsCsv(id, picked.length ? picked : null);
+});
+$$('.add-point').forEach(b => b.addEventListener('click', () => addPoint()));
+/* 取消新增：丢弃草稿，不写入数据模型；取消已有测点修改则只收起抽屉（用户已明确放弃，不再二次确认） */
+$('#drawerCancel').addEventListener('click', () => {
+  const wasPending = discardPendingPoint();
+  closeDrawer(true);
+  if(!wasPending) toast('已取消修改');
+});
+
+/* 点位行选中（事件委托，兼容动态重建的行） */
+function selectPoint(tr){
+  if(!tr) return;
+  $$('#pointRows tr').forEach(x => x.classList.remove('sel'));
+  tr.classList.add('sel');
+  /* 漫游 tabindex 跟随选中行：整张表始终只占一个 Tab 站点 */
+  roveTabIndex($$('#pointRows tr[data-dev]'), tr);
+  /* 直接从数据对象取值，避免协议列不同导致索引错位；行缺 data-dev/data-i 时安全退出，不抛错 */
+  const p = (devicePoints[tr.dataset.dev] || [])[+tr.dataset.i];
+  if(!p) return;
+  $('#dTitle').textContent = `点位属性 · ${p.name}`;
+  fillDrawer(p);
+  const ro = isBackendRoPoint(p);
+  applyDrawerReadonly(ro);
+  const meta = deviceMeta[tr.dataset.dev];
+  $('#drawerSub').textContent = (meta ? meta.name : tr.dataset.dev)
+    + (ro ? ' / 模板展开点位（只读，请到「点位模板」页修改）' : ' / 可配置参数');
+  renderEffScale(tr.dataset.dev, p.unit, p.scale);
+  if(typeof refreshLogForPointChange === 'function') refreshLogForPointChange();
+}
+/* 用一个点位对象填充抽屉表单（选中已有测点 / 新建草稿共用） */
+function fillDrawer(p){
+  applyDrawerReadonly(false);
+  markAddrError(false);
+  $('#dName').value = p.name;
+  $('#dPid').value = p.pid || '';
+  markPidError(false);
+  $('#dUnit').value = p.unit;
+  $('#dDesc').value = p.desc ?? '';
+  $('#dType').value = p.type;
+  /* 寄存器类型：白名单外的旧值（英文格式等）回落到按类型+权限推导，避免下拉显示空白 */
+  const regSel = $('#dReg');
+  regSel.value = REG_TYPES.indexOf(p.reg) >= 0 ? p.reg : regTypeOf(p.type, p.perm);
+  $('#dAddr').value = showAddr(p.addr);
+  $('#dByte').value = p.byte;
+  $('#dWord').value = p.word;
+  $('#dDi').value = p.di;
+  $('#dScale').value = p.scale;
+  $('#dEnabled').value = p.en === false ? '0' : '1';
+  $('#dPerm').value = p.perm === 'rw' ? '读写' : (p.perm === 'w' ? '只写' : '只读');
+  /* 虚拟点位：切字段组并回填 源寄存器 / 公式（普通点位则收起虚拟区、还原协议字段） */
+  applyVirtFields(!!p.virt);
+  if(p.virt){
+    markVirtError('');
+    $('#dVirtExpr').value = p.expr || '';
+    renderVirtSrcs(p.srcs || []);
+  }
+  syncDrawerDirtyTag();
+}
+/* 抽屉头部未保存标记：与切换 / 关闭时的 drawerDirty() 同一口径，只做可见化 */
+function syncDrawerDirtyTag(){
+  const tag = $('#drawerDirtyTag');
+  if(!tag) return;
+  tag.hidden = !drawerDirty();
+}
+$('#pointRows').addEventListener('change', e => {
+  const cb = e.target.closest('.pt-check'); if(!cb) return;
+  const tr = cb.closest('tr'); if(!tr || !tr.dataset.dev) return;
+  const devId = tr.dataset.dev, i = +tr.dataset.i;
+  const p = (devicePoints[devId] || [])[i]; if(!p) return;
+  const set = pointSelectionFor(devId);
+  if(cb.checked) set.add(p); else set.delete(p);
+  pointSelectedObjects(devId);
+  syncPointSelectionUI(devId);
+});
+$('#pointRows').addEventListener('click', e => {
+  if(e.target.closest('.pt-check')) return;       /* 勾选只改批量范围，不切换当前测点 */
+  const tr = e.target.closest('tr'); if(!tr) return;
+  if(!tr.dataset.dev) return;                      /* 空态占位行不是测点，不能选中 */
+  /* 切到其它测点前：抽屉里的未保存修改先确认，取消则保持原选中 */
+  if(tr === $('#pointRows tr.sel')){
+    if(drawerDirty()) return;                      /* 同一行重复点击不覆盖未保存编辑 */
+  }else if(!confirmDiscardDrawer('切换测点')) return;
+  /* 点其它行时放弃未保存的新增草稿（草稿从未落库，直接丢弃即可） */
+  pendingPoint = null;
+  selectPoint(tr);
+});
+/* 点击点位表空白处（表格内非数据行的区域）：收起点位属性面板 */
+$('.table-wrap').addEventListener('click', e => {
+  if(e.target.closest('tr')) return;              /* 点行 / 点表头由行处理逻辑接管 */
+  if(!closeDrawer()) return;                      /* 有未保存修改时先确认，取消则保留 */
+  if(pendingPoint) discardPendingPoint();         /* 草稿从未落库，关闭面板即丢弃 */
+});
+$('#pointRows').addEventListener('dblclick', e => {
+  const tr = e.target.closest('tr'); if(tr && tr.dataset.dev) openDrawer();
+});
+/* 键盘操作：Tab 到点位行后 Enter / Space 等价「选中并打开属性面板」 */
+$('#pointRows').addEventListener('keydown', e => {
+  if(e.target.closest('.pt-check')) return;      /* 让复选框保留原生 Space 切换 */
+  const tr = e.target.closest('tr'); if(!tr || !tr.dataset.dev) return;
+  /* ↑ / ↓ 在可见（未被查找过滤掉）行之间移动焦点 */
+  if(e.key === 'ArrowDown' || e.key === 'ArrowUp'){
+    e.preventDefault();
+    moveRowFocus($$('#pointRows tr[data-dev]'), tr, e.key === 'ArrowDown' ? 1 : -1);
+    return;
+  }
+  if(e.key !== 'Enter' && e.key !== ' ') return;
+  e.preventDefault();
+  if(tr !== $('#pointRows tr.sel') && !confirmDiscardDrawer('切换测点')) return;
+  pendingPoint = null;
+  selectPoint(tr);
+  openDrawer();
+});
+/* 虚拟点位：入口 + 源寄存器增删 + 公式 / 测试值实时预览 */
+$('#addVirtPoint').addEventListener('click', () => addVirtPoint());
+$('#dVirtAddSrc').addEventListener('click', () => {
+  const cur = $$('#dVirtSrcs .vir-src').map(e => e.value.trim());
+  if(cur.length >= 8){ toast('最多支持 8 个源寄存器'); return; }
+  renderVirtSrcs(cur.concat(''));
+});
+$('#dVirtSrcs').addEventListener('click', e => {
+  const b = e.target.closest('.d-vsrc-del'); if(!b) return;
+  const cur = $$('#dVirtSrcs .vir-src').map(x => x.value.trim());
+  if(cur.length <= 1){ toast('至少保留 1 个源寄存器'); return; }
+  cur.splice(+b.dataset.vi, 1);
+  renderVirtSrcs(cur);
+});
+$('#dVirtSrcs').addEventListener('input', e => {
+  if(e.target.classList.contains('vir-src')) e.target.title = virtRegionText(e.target.value);
+  virtPreview();
+});
+$('#dVirtVals').addEventListener('input', virtPreview);
+$('#dVirtExpr').addEventListener('input', virtPreview);
+const drawerEl = $('.drawer');
+if(drawerEl){
+  drawerEl.addEventListener('input', syncDrawerDirtyTag);
+  drawerEl.addEventListener('change', syncDrawerDirtyTag);
+}

@@ -118,7 +118,7 @@ impl_path_resolver!(
     default_diag_log,
     "GATEWAY_DIAG_LOG",
     "/var/log/gateway/gateway.log",
-    "./gateway.log"
+    "./logs/gateway.log"
 );
 impl_path_resolver!(
     default_log_dir,

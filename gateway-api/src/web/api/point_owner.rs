@@ -250,6 +250,8 @@ mod tests {
             writable: false,
             write_min: None,
             write_max: None,
+            description: None,
+            enabled: true,
         }
     }
 

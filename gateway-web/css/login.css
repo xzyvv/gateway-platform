@@ -1,0 +1,23 @@
+  /* 登录层（仅 live 模式显示）：与工作台中性色系一致，不依赖任何外部资源 */
+  .login-mask{position:fixed;inset:0;z-index:5000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(15,23,42,.72)}
+  .login-mask[hidden]{display:none}
+  .login-card{width:100%;max-width:360px;background:var(--panel-2,#fff);border-radius:10px;padding:28px 28px 22px;box-shadow:0 18px 48px rgba(2,6,23,.35);display:flex;flex-direction:column;gap:14px}
+  .login-head{display:flex;flex-direction:column;gap:6px}
+  .login-head h1{margin:0;font-size:17px;font-weight:600;color:var(--ink,#1E293B);letter-spacing:.02em}
+  .login-sub{margin:0;font-size:12px;color:var(--muted,#64748B)}
+  .login-fld{display:flex;flex-direction:column;gap:6px;font-size:12px;color:var(--muted,#64748B)}
+  .login-fld input{height:34px;padding:0 10px;border:1px solid var(--line-2,#CBD5E1);border-radius:6px;font-size:13px;color:var(--ink,#1E293B);background:#fff;outline:none}
+  .login-fld input:focus{border-color:var(--accent,#2563EB);box-shadow:0 0 0 2px rgba(37,99,235,.15)}
+  .login-err{margin:0;font-size:12px;color:#DC2626;line-height:1.5}
+  .login-err[hidden]{display:none}
+  .login-btn{height:36px;border:0;border-radius:6px;background:var(--accent,#2563EB);color:#fff;font-size:13px;font-weight:600}
+  .login-btn:hover{filter:brightness(1.06)}
+  .login-btn:disabled{opacity:.6;cursor:not-allowed}
+  .login-hint{margin:0;font-size:11px;color:#94A3B8;line-height:1.5;text-align:center}
+  .login-out{height:20px;padding:0 8px;border:1px solid rgba(148,163,184,.45);border-radius:4px;background:transparent;color:inherit;font-size:10.5px;line-height:1;cursor:pointer}
+  .login-out:hover{border-color:var(--accent,#2563EB);color:#93C5FD}
+  .login-out[hidden]{display:none}
+  /* 状态栏 live 实时连接徽标（仅 06-live-bridge 在 live 模式插入） */
+  .live-badge{display:inline-flex;align-items:center;gap:4px;padding:1px 6px;border-radius:4px;font-size:10.5px;line-height:1.4;background:rgba(52,211,153,.16);color:#34D399;white-space:nowrap}
+  .live-badge.off{background:rgba(148,163,184,.18);color:#94A3B8}
+  .live-badge.warn{background:rgba(245,158,11,.18);color:#FBBF24}

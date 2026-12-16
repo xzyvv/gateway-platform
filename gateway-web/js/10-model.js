@@ -1,0 +1,372 @@
+/* 当前通道协议：由树节点点击 / 弹窗保存时同步，供弹窗适配提示使用 */
+let curChProto = 'Modbus RTU';
+function setChMode(mode, proto){
+  if(proto) curChProto = proto;
+}
+
+/* 协议—通道适配表：只允许原生适配的通道类型，网口侧不支持的协议只能经透传 / 网关转换 */
+const PROTO_ADAPTER = {
+  'Modbus RTU': {serial:true,  network:false, media:'RS485 / 232',   net:'RTU over TCP 透传'},
+  'Modbus ASCII':{serial:true,  network:false, media:'RS485 / 232',   net:'ASCII over TCP 透传'},
+  'Modbus TCP': {serial:false, network:true,  media:'—',             net:'MBAP 头 + PDU'},
+  'DL/T 645-2007':   {serial:true,  network:false, media:'RS485 / 红外',  net:'透传 / 网关转换'},
+  'CJ/T 188-2018':   {serial:true,  network:false, media:'RS485 / M-Bus', net:'透传 / 网关转换'}
+};
+/* 驱动级参数：按协议 key 存储；name 为可自定义显示名（不改 data-drv 协议 key） */
+/* 南向采集参数默认值（驱动级）：采集周期 / 响应超时 / 重试次数 / 帧间隔，单位 ms / ms / 次 / ms。
+   每个驱动实例独立一份，不能共享同一对象引用，改一个驱动不能影响其它驱动。 */
+const DRV_ACQ_DEFAULT = {cycle:'1000', timeout:'3000', retry:'3', gap:'1000'};
+function drvAcq(d){ return Object.assign({}, DRV_ACQ_DEFAULT, (d && d.acq) || {}); }
+/* 驱动 / 通道的显示名：统一入口 —— 左侧树、点位面包屑、弹窗说明都从这里取，
+   避免同一个对象在两处出现两种名字（改名后面包屑仍是旧名）。 */
+const drvNameOf = proto => (driverConfigs[proto] && driverConfigs[proto].name) || proto || '驱动';
+const chNameOf  = chId => (channelConfigs[chId] && (channelConfigs[chId].name || channelConfigs[chId].label)) || '';
+const driverConfigs = {
+  'CJ/T 188-2018':   {name:'CJ/T 188-2018',   enabled:'启用', proto:'CJ/T 188-2018', acq:Object.assign({}, DRV_ACQ_DEFAULT)},
+  'Modbus RTU': {name:'Modbus RTU', enabled:'启用', proto:'Modbus RTU', acq:Object.assign({}, DRV_ACQ_DEFAULT)},
+  'Modbus ASCII':{name:'Modbus ASCII',enabled:'启用', proto:'Modbus ASCII', acq:Object.assign({}, DRV_ACQ_DEFAULT)},
+  'Modbus TCP': {name:'Modbus TCP', enabled:'启用', proto:'Modbus TCP', acq:Object.assign({}, DRV_ACQ_DEFAULT)},
+  'DL/T 645-2007':   {name:'DL/T 645-2007',   enabled:'启用', proto:'DL/T 645-2007', acq:Object.assign({}, DRV_ACQ_DEFAULT)}
+};
+/* 驱动实例 id → 协议：driverConfigs 的 key 是驱动实例 id，proto 字段是它实际使用的协议；
+   同一协议允许有多个驱动实例（新建驱动），所以协议名不能直接当实例 id 用 */
+const drvProtoOf = key => (driverConfigs[key] && driverConfigs[key].proto) || key;
+/* 协议下拉的唯一来源：PROTO_ADAPTER */
+function drvProtoOptions(sel){
+  sel.innerHTML = Object.keys(PROTO_ADAPTER).map(p => '<option>' + p + '</option>').join('');
+}
+function protoNote(proto, mode){
+  const a = PROTO_ADAPTER[proto]; if(!a) return '';
+  return mode === 'serial'
+    ? `${proto} 适配原生串口（${a.media}）；原生网口不可用，可经 ${a.net} 扩展。`
+    : `${proto} 适配原生网口（${a.net}）；原生串口不可用。`;
+}
+/* 各设备的点位数据（proto: modbus / cjt188 / dlt645，决定测点列结构） */
+const deviceMeta = {
+  heat:     { devId:'D001', pt:'1', ct:'1', meterType:'热量表', drv:'CJ/T 188-2018',   chId:'com1', ch:'C1',         chMode:'serial',  name:'设备 001 · 热量表',  proto:'cjt188', addr:'1' },
+  terminal: { devId:'D002', pt:'1', ct:'1', meterType:'其它', drv:'CJ/T 188-2018',   chId:'com1', ch:'C1',         chMode:'serial',  name:'设备 002 · 采集终端',proto:'cjt188', addr:'2', offline:true },
+  sim:      { devId:'D003', pt:'1', ct:'1', meterType:'其它', drv:'Modbus RTU', chId:'com2', ch:'C2',         chMode:'serial',  name:'设备 3 · 仿真从站', proto:'modbus',  addr:'3' },
+  meter:    { devId:'D004', pt:'100', ct:'20', meterType:'电表', drv:'DL/T 645-2007',   chId:'com3', ch:'C3',         chMode:'serial',  name:'设备 4 · 电能表',   proto:'dlt645', addr:'4' },
+  tcpslave: { devId:'D005', pt:'1', ct:'1', meterType:'其它', drv:'Modbus TCP', chId:'eth0', ch:'Channel_1',  chMode:'network', name:'设备 5 · TCP 从站', proto:'modbus',  addr:'502' }
+
+};
+/* Modbus 寄存器类型：只读 Boolean=离散输入，可写 Boolean=线圈，只读数值=输入寄存器，可写数值=保持寄存器。
+   文案统一为「中文 + Modbus 标准地址区号」，不带英文：
+     0xxxx 线圈 / 1xxxx 离散输入 / 3xxxx 输入寄存器 / 4xxxx 保持寄存器。
+   REG_TYPES 是下拉与导入校验的唯一白名单来源。 */
+const REG_TYPES = ['线圈(0xxxx)','离散输入(1xxxx)','输入寄存器(3xxxx)','保持寄存器(4xxxx)'];
+const regTypeOf = (type,perm) => perm === 'r'
+  ? (type === 'Boolean' ? '离散输入(1xxxx)' : '输入寄存器(3xxxx)')
+  : (type === 'Boolean' ? '线圈(0xxxx)' : '保持寄存器(4xxxx)');
+/* 通用点位构造：addr=寄存器/数据标识原始码，di=仪表数据标识，q=采集质量戳（GOOD/UNCERTAIN/BAD） */
+const P = (name,val,unit,type,scale,perm,desc,opt={}) => ({
+  name,val,unit,type,scale,perm,desc:desc||'',
+  cmd:opt.cmd||'—', wr:perm==='r'?'r':'w',
+  addr:opt.addr||'—', byte:opt.byte||'大端', word:opt.word||'高字在前',
+  di:opt.di||'—', q:opt.q||'GOOD', qr:opt.qr||'', en:opt.en!==false,
+  reg:regTypeOf(type,perm),
+  /* 测点 ID：上报用的稳定编号，P01、P02…，可在点位属性里改（见 nextPid / ensurePids） */
+  pid:opt.pid||''
+});
+const devicePoints = {
+  sim: [
+    P('风机启停','1','—','Boolean','1','rw','1=启动，0=停止',{cmd:'启停控制',addr:'0000H'}),
+    P('频率给定','50.00','Hz','Float','0.01','rw','变频器目标频率',{cmd:'设定频率',addr:'0002H'}),
+    P('运行状态','1','—','Boolean','1','r','1=运行，0=停止',{addr:'0004H'}),
+    P('三相电流 A','12.8','A','Short','0.1','r','U 相实时电流',{addr:'0006H'}),
+    P('出口温度','36.5','℃','Float','0.1','r','送风出口温度',{addr:'0008H',byte:'小端',word:'低字在前',q:'UNCERTAIN',qr:'stale'}),
+    P('累计流量','1842.6','m³','Word','0.1','r','累计介质流量',{addr:'000AH'}),
+    P('故障代码','0','—','Short','1','r','0=无故障',{addr:'000CH',q:'BAD',qr:'timeout'}),
+    P('复位命令','—','—','Boolean','1','w','写入 1 触发复位',{cmd:'故障复位',addr:'000EH'})
+  ],
+  heat: [
+    P('累计热量','12568.4','kWh','Float','0.1','r','累计供热量',{di:'00001000H'}),
+    P('瞬时热量','86.3','kW','Float','0.01','r','当前瞬时热功率',{di:'00001001H'}),
+    P('累计流量','1842.6','m³','Word','0.1','r','累计介质流量',{di:'00001002H'}),
+    P('瞬时流量','2.35','m³/h','Float','0.01','r','当前流量',{di:'00001003H'}),
+    P('供水温度','65.2','℃','Float','0.1','r','进水温度',{di:'00001004H'}),
+    P('回水温度','45.8','℃','Float','0.1','r','出水温度',{di:'00001005H'}),
+    P('供回水温差','19.4','℃','Float','0.1','r','供回水温差',{di:'00001006H'}),
+    P('运行状态','1','—','Boolean','1','r','1=正常，0=故障',{di:'00001007H'})
+  ],
+  terminal: [
+    P('在线状态','0','—','Boolean','1','r','0=离线，1=在线',{di:'00100001H'}),
+    P('供电电压','220.5','V','Float','0.1','r','终端供电电压',{di:'00100002H'}),
+    P('信号强度','0','%','Short','1','r','4G 信号强度',{di:'00100003H'}),
+    P('采集周期','1000','ms','Word','1','rw','数据上报周期',{di:'00100004H',cmd:'设置周期'}),
+    P('存储容量','64','MB','Word','1','r','本地存储总容量',{di:'00100005H'}),
+    P('已用容量','12.4','MB','Float','0.1','r','本地已用存储',{di:'00100006H'}),
+    P('重启命令','—','—','Boolean','1','w','写入 1 触发重启',{di:'00100007H',cmd:'远程重启'}),
+    P('时钟同步','1','—','Boolean','1','rw','写入 1 同步系统时钟',{di:'00100008H',cmd:'校时'})
+  ],
+  meter: [
+    P('当前总电能','12568.40','kWh','Float','1','r','当前组合有功总电能',{di:'00010000H'}),
+    P('正向有功总电能','11820.15','kWh','Float','1','r','正向有功总电能',{di:'00020000H'}),
+    P('反向有功总电能','42.36','kWh','Float','1','r','反向有功总电能',{di:'00030000H'}),
+    P('A 相电压','220.5','V','Float','0.1','r','A 相实时电压',{di:'02010100H'}),
+    P('B 相电压','219.8','V','Float','0.1','r','B 相实时电压',{di:'02010200H'}),
+    P('C 相电压','221.2','V','Float','0.1','r','C 相实时电压',{di:'02010300H'}),
+    P('A 相电流','3.28','A','Float','0.001','r','A 相实时电流',{di:'02020100H'}),
+    P('总功率因数','0.98','—','Float','0.001','r','总功率因数',{di:'02030000H',q:'UNCERTAIN',qr:'overRange'}),
+    P('电表清零','—','—','Boolean','1','w','写入 1 触发清零',{di:'00000000H',cmd:'清零命令',q:'BAD',qr:'noRegister'}),
+    P('抄表日','16','日','Word','1','rw','每月自动抄表日',{di:'04010001H'})
+  ],
+  tcpslave: [
+    P('连接状态','1','—','Boolean','1','r','1=已连接，0=断开',{addr:'0000H'}),
+    P('A 相电压','220.5','V','Float','0.1','r','保持寄存器 40001',{addr:'0000H'}),
+    P('A 相电流','3.28','A','Float','0.001','r','保持寄存器 40002',{addr:'0002H'}),
+    P('有功功率','1.42','kW','Float','0.01','r','保持寄存器 40004',{addr:'0004H'}),
+    P('远端启停','1','—','Boolean','1','rw','线圈 00001，1=启动',{cmd:'启停控制',addr:'0000H'}),
+    P('设备标识','TCP-SLAVE-01','—','String','1','r','设备序列号',{addr:'0010H'})
+  ]
+};
+/* 测点 ID 分配：设备内唯一、单调递增；删除测点后不回收旧号，避免上报历史数据与新点位撞号 */
+function nextPid(devId){
+  const used = new Set((devicePoints[devId] || []).map(p => p.pid).filter(Boolean));
+  let n = 1;
+  while(used.has('P' + String(n).padStart(2, '0'))) n++;
+  return 'P' + String(n).padStart(2, '0');
+}
+/* 补齐 / 去重测点 ID：导入配置或套用模板后调用，空值与重复值都换成未占用的自动号 */
+function ensurePids(devId){
+  const list = devicePoints[devId] || [];
+  const seen = new Set();
+  list.forEach(p => {
+    if(p.pid && !seen.has(p.pid)){ seen.add(p.pid); return; }
+    let n = 1, id;
+    do { id = 'P' + String(n).padStart(2, '0'); n++; } while(seen.has(id));
+    p.pid = id;
+    seen.add(id);
+  });
+}
+/* 初始化：演示数据按点位顺序补上 P01、P02… */
+Object.keys(devicePoints).forEach(devId => ensurePids(devId));
+/* 倍率口径：倍率 = 变比(PT×CT) × 偏移（点位级）。
+   变比随现场互感器变化，配置在设备上；偏移是协议规定的固定值，配置在点位上。
+   两者都缺省为 1。 */
+const numOr1 = v => { const n = Number(v); return isFinite(n) && n > 0 ? n : 1; };
+/* 计量类型：决定这台设备要不要按互感器变比换算。
+   只有「电表」乘 PT / CT；水表、热量表、气表等不接互感器，只乘点位偏移。
+   单看单位推断不可靠（热量表也常用 kWh），所以由设备明确声明，单位只回答「乘哪一类」。 */
+const METER_TYPES = ['电表','水表','热量表','气表','其它'];
+/* 新设备的默认计量类型：DL/T 645 只接电表，其余协议（含 Modbus）可能是任意表种，
+   不能按协议猜成电表（安科瑞电表也走 Modbus），一律回落到「其它」由用户手选 */
+const defaultMeterType = proto => (proto === 'dlt645' ? '电表' : '其它');
+function meterTypeOf(devId){
+  const m = deviceMeta[devId] || {};
+  const t = String(m.meterType || '').trim();
+  return METER_TYPES.indexOf(t) >= 0 ? t : defaultMeterType(m.proto);
+}
+const isElecMeter = devId => meterTypeOf(devId) === '电表';
+function devRatio(devId){
+  const m = deviceMeta[devId] || {};
+  return numOr1(m.pt) * numOr1(m.ct);
+}
+/* 变比只对电量类参数有意义，按单位归类：电压只乘 PT、电流只乘 CT、功率/电能乘 PT×CT，
+   功率因数 / 温度 / 流量等不参与变比 */
+const UNIT_CAT = {
+  v:'V', kv:'V', mv:'V',
+  a:'A', ma:'A', ka:'A',
+  w:'P', kw:'P', mw:'P', va:'P', kva:'P', mva:'P',
+  var:'P', kvar:'P', mvar:'P',
+  wh:'P', kwh:'P', mwh:'P', kvarh:'P', mvarh:'P'
+};
+const ratioCatOf = p => UNIT_CAT[String((p && p.unit) || '').trim().toLowerCase()] || '';
+/* 该测点适用的变比系数：电表按 电压=PT、电流=CT、功率/电能=PT×CT；非电表一律 1 */
+function devFactor(devId, p){
+  const m = deviceMeta[devId] || {};
+  if(!isElecMeter(devId)) return 1;
+  const cat = ratioCatOf(p);
+  if(cat === 'V') return numOr1(m.pt);
+  if(cat === 'A') return numOr1(m.ct);
+  if(cat === 'P') return numOr1(m.pt) * numOr1(m.ct);
+  return 1;
+}
+/* 变比口径文案（表格悬停 / 抽屉提示共用） */
+function ratioNote(devId, p){
+  const m = deviceMeta[devId] || {};
+  if(!isElecMeter(devId)) return '非电表不乘变比';
+  const cat = ratioCatOf(p);
+  if(cat === 'V') return 'PT ' + fmtScale(numOr1(m.pt));
+  if(cat === 'A') return 'CT ' + fmtScale(numOr1(m.ct));
+  if(cat === 'P') return 'PT×CT ' + fmtScale(numOr1(m.pt) * numOr1(m.ct));
+  return '不乘变比';
+}
+function effScale(devId, p){
+  const off = Number(p && p.scale);
+  return devFactor(devId, p) * (isFinite(off) && off !== 0 ? off : 1);
+}
+/* 数字显示：2000 显示 2000，0.001 显示 0.001，浮点误差抹掉 */
+const fmtScale = n => String(Math.round(n * 1e6) / 1e6);
+const tagW = v => v === 'w' ? '<span class="tag w">写</span>' : '<span class="tag r">读</span>';
+const tagP = v => ({rw:'<span class="tag rw">读写</span>', r:'<span class="tag r">只读</span>', w:'<span class="tag w">只写</span>'})[v];
+/* 采集质量戳：GOOD / UNCERTAIN / BAD（只读状态，不是可配置参数） */
+const Q_TXT = {GOOD:'GOOD',UNCERTAIN:'UNCERTAIN',BAD:'BAD'};
+const qText = v => Q_TXT[String(v||'GOOD').toUpperCase()] || 'GOOD';
+const qCls  = v => ({GOOD:'good',UNCERTAIN:'uncertain',BAD:'bad'}[String(v||'GOOD').toUpperCase()] || 'good');
+/* 质量戳原因码：三档类别只回答「能不能用」，为什么不能用看原因码。
+   UNCERTAIN 一律「有值但不可信」（stale 的值就是上次的测量值，时间戳已旧）；
+   BAD 一律「没有值」。stale 连续超过 3 个采集周期会降级成 BAD(offline) —— 见 hsSamples */
+const Q_REASON = {
+  ok:'采集正常',
+  stale:'超时，沿用上次值',
+  retry:'重传后成功',
+  overRange:'超出量程',
+  substituted:'替代值 / 人工置值',
+  simulated:'仿真数据',
+  initial:'首采未完成',
+  timeout:'请求超时',
+  crc:'校验错',
+  offline:'通道断开 / 设备离线',
+  noRegister:'点位不存在'
+};
+/* 原因码可能写成 camelCase（overRange）也可能全小写，两种都认 */
+const qReason = v => Q_REASON[v] || Q_REASON[String(v || '').toLowerCase()] || '';
+/* 按质量戳给一个默认原因码，模型里没写 qr 的旧点位也能显示 */
+const qReasonOf = p => p.qr || ({GOOD:'ok', UNCERTAIN:'stale', BAD:'timeout'}[String(p.q || 'GOOD').toUpperCase()] || 'ok');
+const qReasonText = p => qReason(qReasonOf(p));
+/* 三种协议各自的测点列：th=表头，key=数据字段，w=宽度 */
+const PROTO_COLS = {
+  modbus: [
+    {th:'名称',k:'name',w:160,ed:1},{th:'是否启用',k:'en',w:88,en:1},{th:'数值',k:'val',w:100,val:1},{th:'质量戳',k:'q',w:88,q:1},
+    {th:'单位',k:'unit',w:64,ed:1},{th:'数据类型',k:'type',w:98},
+    {th:'寄存器类型',k:'reg',w:132},{th:'寄存器地址',k:'addr',w:92,ed:1},
+    {th:'字节序',k:'byte',w:78},{th:'字序',k:'word',w:78},
+    {th:'有效倍率',k:'scale',w:78},{th:'读写权限',k:'perm',w:96,perm:1},
+    {th:'描述',k:'desc',w:160,ed:1}
+  ],
+  cjt188: [
+    {th:'名称',k:'name',w:160,ed:1},{th:'是否启用',k:'en',w:88,en:1},{th:'数值',k:'val',w:100,val:1},{th:'质量戳',k:'q',w:88,q:1},
+    {th:'单位',k:'unit',w:64,ed:1},{th:'数据标识 (DI)',k:'di',w:130,ed:1},
+    {th:'数据类型',k:'type',w:98},{th:'有效倍率',k:'scale',w:78},
+    {th:'读写权限',k:'perm',w:96,perm:1},{th:'描述',k:'desc',w:160,ed:1}
+  ],
+  dlt645: [
+    {th:'名称',k:'name',w:160,ed:1},{th:'是否启用',k:'en',w:88,en:1},{th:'数值',k:'val',w:100,val:1},{th:'质量戳',k:'q',w:88,q:1},
+    {th:'单位',k:'unit',w:64,ed:1},{th:'数据标识 (DI)',k:'di',w:130,ed:1},
+    {th:'数据类型',k:'type',w:98},
+    {th:'有效倍率',k:'scale',w:78},{th:'读写权限',k:'perm',w:96,perm:1},
+    {th:'描述',k:'desc',w:160,ed:1}
+  ]
+};
+let curProto = 'modbus';
+/* 点表密度：auto 按点位区可用宽度自动切换，compact 保留质量戳的核心列，standard 全部，full 全部并加宽描述。
+   只影响表格显示列集，不改数据模型 / 抽屉字段 / 导入导出列 —— 那三处始终用可配置列全集。 */
+const POINT_DENSITY = {
+  compact:  ['name','en','val','q','addr','di','desc'],
+  standard: null,   /* null = 协议默认全部列 */
+  full:     null
+};
+const POINT_DENSITY_MODES = ['auto','compact','standard','full'];
+let pointDensity = 'auto';
+/* 窄屏自动紧凑、宽屏自动标准；手动选择后由用户偏好接管（见 38-point-view） */
+function pointPanelWidth(){
+  const el = document.querySelector('.points');
+  const w = el ? el.clientWidth : 0;
+  return w || window.innerWidth;
+}
+function effectivePointDensity(){
+  if(pointDensity !== 'auto') return pointDensity;
+  return pointPanelWidth() >= 1120 ? 'standard' : 'compact';
+}
+function visiblePointCols(proto){
+  const all = PROTO_COLS[proto] || [];
+  const d = effectivePointDensity();
+  /* full：全部列，并把描述列加宽（复制一份，不改 PROTO_COLS 原型） */
+  if(d === 'full') return all.map(c => c.k === 'desc' ? {...c, w:340} : c);
+  const keep = POINT_DENSITY[d];
+  if(!keep) return all;
+  return all.filter(c => keep.indexOf(c.k) >= 0)
+    .map(c => d === 'compact' && c.k === 'desc' ? {...c, w:120} : c);
+}
+/* 地址进制：数据模型 p.addr 恒存十六进制字符串（如 000AH），切换只影响表格/抽屉的显示与输入解析 */
+let addrRadix = 'hex';
+const hex4 = n => n.toString(16).toUpperCase().padStart(4, '0') + 'H';
+const addrNum = s => {
+  const h = String(s).trim().replace(/^0x/i, '').replace(/H$/i, '');
+  return /^[0-9A-Fa-f]{1,4}$/.test(h) ? parseInt(h, 16) : null;
+};
+/* 数据模型 → 显示（十六进制 000AH / 十进制 10） */
+function showAddr(addr){
+  if(!addr || addr === '—') return addr;
+  const n = addrNum(addr);
+  return n === null ? addr : (addrRadix === 'dec' ? String(n) : hex4(n));
+}
+/* 输入 → 数据模型（十进制输入转成十六进制存储；非法值原样保留）
+   十六进制下 H 后缀**可选**：000A / 000AH / 0x000A 都识别为 0x000A，统一存成 000AH。 */
+function parseAddr(input){
+  const t = String(input).trim();
+  if(!t || t === '—') return t || '—';
+  if(addrRadix === 'dec'){
+    if(!/^\d{1,5}$/.test(t)) return t;
+    const n = Number(t);
+    return n >= 0 && n <= 65535 ? hex4(n) : t;
+  }
+  const n = addrNum(t);
+  return n === null ? t : hex4(n);
+}
+/* 地址输入是否合法（HEX 模式：1~4 位十六进制数字，H 后缀可选；DEC 模式：0~65535 的十进制） */
+function addrValid(input){
+  const t = String(input).trim();
+  if(!t || t === '—') return true;
+  if(addrRadix === 'dec'){
+    if(!/^\d{1,5}$/.test(t)) return false;
+    const n = Number(t);
+    return n >= 0 && n <= 65535;
+  }
+  return addrNum(t) !== null;
+}
+/* 应用进制：控件显隐 / 表头角标 / 抽屉标签 / 表格地址单元格 / 抽屉输入框 */
+function applyAddrRadix(){
+  const isModbus = curProto === 'modbus';
+  const hasDev = !$('.points').classList.contains('no-device');
+  $('#addrRadixBox').style.display = (isModbus && hasDev) ? '' : 'none';
+  $('#dAddrLabel').textContent = `寄存器地址 (${addrRadix.toUpperCase()})`;
+  /* 输入提示与占位随进制切换：DEC 模式下仍显示 HEX 示例最容易把地址输错 */
+  const addrHint = $('#dAddrHint');
+  if(addrHint) addrHint.textContent = addrRadix === 'dec'
+    ? '十进制 0–65535；同一设备的同类型寄存器地址不可重复'
+    : '十六进制，H 后缀可省略；同一设备的同类型寄存器地址不可重复';
+  const addrInput = $('#dAddr');
+  if(addrInput) addrInput.placeholder = addrRadix === 'dec' ? '如 10' : '如 000A 或 000AH，H 可省略';
+  const tag = $('#addrRadixTag'); if(tag) tag.textContent = addrRadix.toUpperCase();
+  const cols = PROTO_COLS[curProto] || [];
+  const idx = cols.findIndex(c => c.k === 'addr');
+  if(isModbus && idx >= 0){
+    $$('#pointRows tr').forEach(tr => {
+      const pt = devicePoints[tr.dataset.dev]?.[+tr.dataset.i];
+      const td = tr.children[idx];
+      if(pt && td) td.textContent = showAddr(pt.addr);
+    });
+  }
+  const tr = $('#pointRows tr.sel');
+  const pt = tr && devicePoints[tr.dataset.dev]?.[+tr.dataset.i];
+  if(pt) $('#dAddr').value = showAddr(pt.addr);
+}
+/* 状态栏统计：与概览页同源（通道 / 设备 / 测点 / 在线数），避免硬编码与真实数据不一致 */
+function syncStatus(){
+  const devTotal = Object.keys(deviceMeta).length;
+  /* 在线数直接由数据模型统计：此前读树行的 dot 类和「离线」文案，改一处文案就会算错 */
+  const online = Object.values(deviceMeta).filter(m => m.offline !== true).length;
+  /* 主语写明「设备」，与概览页 KPI「通道已连接」区分，避免两个不同口径的数字并列时误读 */
+  const on = $('#stOnline'); if(on) on.textContent = '设备在线 ' + online + ' / ' + devTotal;
+  const sc = $('#stScale');
+  if(sc) sc.textContent = '通道 ' + $$('#tree .tree-row.ch').length + ' · 设备 ' + devTotal
+    + ' · 测点 ' + Object.keys(devicePoints).reduce((n,d)=>n+(devicePoints[d]||[]).length,0);
+  /* 状态栏采集间隔取驱动级「南向采集参数」的采集周期范围：
+     点位属性抽屉已不再配置通信参数，采集周期统一由驱动表单维护，避免两处口径打架。 */
+  const gaps = [];
+  Object.keys(driverConfigs).forEach(id => {
+    const n = Number(drvAcq(driverConfigs[id]).cycle);
+    if(Number.isFinite(n) && n > 0) gaps.push(n);
+  });
+  const cyc = $('#stCycle');
+  if(cyc){
+    if(!gaps.length) cyc.textContent = '采集间隔 —';
+    else{
+      const mn = Math.min.apply(null, gaps), mx = Math.max.apply(null, gaps);
+      cyc.textContent = mn === mx ? ('采集间隔 ' + mn + ' ms') : ('采集间隔 ' + mn + '–' + mx + ' ms');
+    }
+  }
+  if(typeof syncPointContext === 'function') syncPointContext();
+}
