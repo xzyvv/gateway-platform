@@ -21,7 +21,6 @@ pub(crate) struct AppDeps {
     pub(crate) uplink_test_history: Arc<UplinkTestHistoryStore>,
     pub(crate) rate_rules: Arc<gateway_core::config::RateRuleStore>,
     pub(crate) quality_rule_store: Arc<gateway_core::config::QualityRuleStore>,
-    pub(crate) sched_tasks: Arc<gateway_core::config::ScheduledTaskStore>,
     pub(crate) diagnostics: Arc<Diagnostics>,
     pub(crate) metrics: Arc<Metrics>,
     pub(crate) disk_history: Arc<gateway_core::engine::monitor::health::DiskHistoryStore>,
@@ -33,7 +32,7 @@ pub(crate) fn build_app_state_dependencies(metrics: Arc<Metrics>) -> Result<AppD
         UplinkTestHistoryStore::new(default_version_db())
             .with_context(|| format!("打开上行测试历史库失败: {}", default_version_db()))?,
     );
-    // 访问控制域存储（限流规则 / 计划任务）：共用同一 SQLite 文件
+    // 访问控制域存储（限流规则）：共用同一 SQLite 文件
     let rate_rules = Arc::new(
         gateway_core::config::RateRuleStore::new(default_version_db())
             .with_context(|| format!("打开限流规则库失败: {}", default_version_db()))?,
@@ -44,10 +43,6 @@ pub(crate) fn build_app_state_dependencies(metrics: Arc<Metrics>) -> Result<AppD
     let quality_rule_store = Arc::new(
         gateway_core::config::QualityRuleStore::new(default_version_db())
             .with_context(|| format!("打开质量规则库失败: {}", default_version_db()))?,
-    );
-    let sched_tasks = Arc::new(
-        gateway_core::config::ScheduledTaskStore::new(default_version_db())
-            .with_context(|| format!("打开计划任务库失败: {}", default_version_db()))?,
     );
     // Bug 216: 原实现此处新建独立 Metrics 实例，导致 Web /api/metrics 暴露的实例
     // 与调度器/处理链实际写入的实例不是同一个（所有运行期指标恒为 0）。
@@ -60,7 +55,6 @@ pub(crate) fn build_app_state_dependencies(metrics: Arc<Metrics>) -> Result<AppD
         uplink_test_history,
         rate_rules,
         quality_rule_store,
-        sched_tasks,
         diagnostics,
         metrics,
         disk_history,

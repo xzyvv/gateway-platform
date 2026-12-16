@@ -652,10 +652,6 @@ fn build_mock_state_with_devices(
         gateway_core::config::QualityRuleStore::new(db_path.to_str().expect("utf8 path"))
             .expect("QualityRuleStore::new"),
     );
-    let sched_tasks = Arc::new(
-        gateway_core::config::ScheduledTaskStore::new(db_path.to_str().expect("utf8 path"))
-            .expect("ScheduledTaskStore::new"),
-    );
 
     let audit_log_path = tmp_dir.join("audit.log");
     // N-14：配置落盘路径改为按实例隔离的临时文件。原实现固定 `dummy_config.json`，
@@ -740,7 +736,6 @@ fn build_mock_state_with_devices(
             quality_rule_installer: Arc::new(
                 gateway_core::pipeline::quality_rules::QualityRuleRuntime::default(),
             ),
-            sched_tasks,
             write_idempotency: Arc::new(
                 gateway_api::web::write_idempotency::WriteIdempotencyStore::new(),
             ),

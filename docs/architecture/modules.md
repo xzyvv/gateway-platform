@@ -23,7 +23,7 @@
 10. **边缘处理 + 管道 + 实时总线** — `EdgeProcessor` / `ProcessingPipeline` / `RealtimeBus`，并装配 `NorthDispatcher`（注册 MQTT / Webhook connector，见 §6.6）
 11. **北向 Server** — OPC UA / Modbus Server 由 `NorthServerRegistry` 按配置装配（被动暴露点位，见 §6.6）
 12. **调度器** — `Scheduler` 按协议 + 总线分组启动定时任务
-13. **Web Server** — axum 监听 `web.listen_addr`（默认 `127.0.0.1:8080`；设为 `0.0.0.0:8080` 时须先设置 `password_hash`，否则 fail-closed 拒绝启动）；同一阶段还启动报警引擎、MQTT 透传、蜂窝模块与计划任务执行器
+13. **Web Server** — axum 监听 `web.listen_addr`（默认 `127.0.0.1:8080`；设为 `0.0.0.0:8080` 时须先设置 `password_hash`，否则 fail-closed 拒绝启动）；同一阶段还启动报警引擎、MQTT 透传与蜂窝模块
 
 停机：捕获 SIGTERM/SIGINT → 进入 `graceful_shutdown`（`gatewayd/src/bootstrap/helpers/shutdown.rs`）。
 顺序与启动相反且更细，**控制面先静默、看门狗最后解除**，全程由外层 `tokio::time::timeout(80s)`
@@ -60,7 +60,6 @@
 | `template.rs` | `TemplateManager`：内置+自定义设备模板 |
 | `store/uplink_test_history.rs` | 上送测试历史记录（SQLite 落盘） |
 | `store/rate_rules.rs` | API 限流规则 + 访问日志（SQLite） |
-| `store/scheduled_tasks.rs` | 计划任务（cron）存储与调度（SQLite） |
 
 > `template.rs`（模板定义 + 展开）属配置域逻辑，留在 `config/` 顶层；落盘持久化（上行测试历史等）统一收在 `config/store/`，与纯配置模型区分。
 

@@ -516,7 +516,6 @@ function sysLiveBodies(cache){
         </div>
         <div class="fp-frow">
           ${sysLiveField('系统时钟', clockTrust)}
-          ${sysLiveField('调度任务', ntp.scheduled_tasks_paused === true ? '已暂停' : (ntp.scheduled_tasks_paused === false ? '正常运行' : '—'))}
           ${sysLiveField('不可信原因', ntp.clock_untrust_reason || '')}
         </div>
         <div class="fp-sep"></div>

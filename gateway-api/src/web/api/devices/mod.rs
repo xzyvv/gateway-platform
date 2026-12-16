@@ -7,5 +7,3 @@ mod routes;
 
 pub(crate) use handlers::*;
 pub(crate) use routes::devices_routes;
-
-mod model;

@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | 目录（一级） | 业务领域（名词，单数） | `devices/` `points/` `acquisition/` |
 | 文件（页面） | 对象 + 视图能力 | `DeviceTopology.vue` `PointHub.vue` |
-| 路由 | `/<域>[/<能力>]` | `/devices/topology`、`/system/config` |
+| 路由 | `/<域>[/<能力>]` | `/system/config`、`/access/rate-rules` |
 
 一句话：**目录回答「哪个业务」，文件名回答「哪种视图」，路由是两者的拼接**。
 

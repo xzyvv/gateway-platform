@@ -111,7 +111,7 @@ cargo test --lib                              # 后端核心库单测
 cargo test -p gateway-api --lib               # Web API 单测
 ```
 
-- `regression.mjs` 自动用临时目录 + 临时配置启动 `gatewayd`（清理 `GATEWAY_*` 环境变量，复制内置模板到临时目录，动态端口），覆盖：静态入口与缓存头、匿名读 401/登录/坏 token/whoami、配置与模板读取、设备/点位/模板 CRUD、点位 `description`/`enabled` 落库与停用点不进入调度、整包地址互换校验/保存、config validate、写点位回执、历史查询、总线暂停/恢复、version/ntp/diagnostics/stats/logs/metrics、日志 tail、realtime 与 logs 的 WS 子协议握手；P1 新增立即读取、回收站 list/restore/purge/清空、虚拟点位 CRUD/recalc、查找替换/地址偏移/克隆/导出、证书/看门狗/健康报告/磁盘历史/总线负载/审计过滤、历史导出响应头、NTP 安全子集整包落盘、改密与 token 轮换；P2 新增点位阈值 `alarm_high/alarm_low` 落库与清空、北向状态/死信/Webhook 测试、上行配置/变量/预览/模板保存/历史、协议清单/字段字典/预置帧/抓包/暂停总线后真实下发回执/从站扫描缺参拒绝/寄存器扫描列表/IEC104 空 IOA 拒绝/模拟器启动-改寄存器-停止；P3 删除新增 13 个已下线端点回归（返回 404/405）（共 103 项断言）；不触碰仓库配置与数据文件。
+- `regression.mjs` 自动用临时目录 + 临时配置启动 `gatewayd`（清理 `GATEWAY_*` 环境变量，复制内置模板到临时目录，动态端口），覆盖：静态入口与缓存头、匿名读 401/登录/坏 token/whoami、配置与模板读取、设备/点位/模板 CRUD、点位 `description`/`enabled` 落库与停用点不进入调度、整包地址互换校验/保存、config validate、写点位回执、历史查询、总线暂停/恢复、version/ntp/diagnostics/stats/logs/metrics、日志 tail、realtime 与 logs 的 WS 子协议握手；P1 新增立即读取、回收站 list/restore/purge/清空、虚拟点位 CRUD/recalc、查找替换/地址偏移/克隆、证书/看门狗/健康报告/磁盘历史/总线负载/审计过滤、历史导出响应头、NTP 安全子集整包落盘、改密与 token 轮换；P2 新增点位阈值 `alarm_high/alarm_low` 落库与清空、北向状态/死信/Webhook 测试、上行配置/变量/预览/模板保存/历史、协议清单/字段字典/预置帧/抓包/暂停总线后真实下发回执/从站扫描缺参拒绝/寄存器扫描列表/IEC104 空 IOA 拒绝/模拟器启动-改寄存器-停止；P3 删除新增 40 个已下线端点回归（返回 404/405）（共 102 项断言）；不触碰仓库配置与数据文件。
 - 也可用 `--base-url` + `--token` 复用已有实例（此时匿名读/登录断言按实例配置跳过或仍验证）。
 
 ### 6.2 浏览器手工回归口径

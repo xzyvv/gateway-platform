@@ -1,10 +1,9 @@
-//! 访问控制域（限流规则 / 计划任务）集成测试
+//! 访问控制域（限流规则）集成测试
 //!
 //! 覆盖范围：
 //! - 读接口匿名可访问、写接口必须带主 token（鉴权分层）
 //! - 限流规则 CRUD、入参校验（含防自锁）、规则真实生效（429 + Retry-After）
 //! - 访问日志/统计落库（异步旁路写，故用轮询等待）
-//! - 计划任务 CRUD、nextRunAt 计算、run-now 结果回写
 
 mod common;
 
@@ -89,7 +88,6 @@ async fn read_endpoints_require_token_under_sensitive_path() {
         "/api/access/rate-rules",
         "/api/access/rate-stats",
         "/api/access/rate-logs",
-        "/api/access/scheduled-tasks",
     ] {
         let (status, body) = call_auth(&app, "GET", uri, None).await;
         assert_eq!(status, StatusCode::OK, "{} 带 token 读应放行", uri);
@@ -262,103 +260,6 @@ async fn rate_rule_actually_limits_and_logs() {
     );
     let stats = state.platform.rate_rules.stats().expect("stats");
     assert!(stats.limited_requests >= 1, "限流计数应增加: {:?}", stats);
-}
-
-#[tokio::test]
-async fn sched_task_crud_and_run_now() {
-    let state = mock_app_state();
-    let app = gateway_api::web::build_router(state);
-
-    // 创建：读点位任务，nextRunAt 应为未来时刻
-    let (status, body) = call_auth(
-        &app,
-        "POST",
-        "/api/access/scheduled-tasks",
-        Some(serde_json::json!({
-            "name": "五分钟读点",
-            "type": "read_point",
-            "target": "missing-point",
-            "cron": "*/5 * * * *",
-            "enabled": true,
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "创建失败: {}", body);
-    let id = body["data"]["id"].as_str().expect("id").to_string();
-    assert_eq!(body["data"]["type"], "read_point");
-    let next = body["data"]["nextRunAt"].as_i64().expect("nextRunAt");
-    assert!(next > chrono::Utc::now().timestamp_millis());
-
-    // 停用 → nextRunAt 清空
-    let uri = format!("/api/access/scheduled-tasks/{}", id);
-    let (status, updated) = call_auth(
-        &app,
-        "PUT",
-        &uri,
-        Some(serde_json::json!({
-            "name": "五分钟读点",
-            "type": "read_point",
-            "target": "missing-point",
-            "cron": "*/5 * * * *",
-            "enabled": false,
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    assert!(updated["data"]["nextRunAt"].is_null(), "停用任务不排程");
-
-    // run-now：目标点位不存在 → 执行失败必须返回错误码（ROI-67），任务记录仍回写
-    let (status, run) = call_auth(&app, "POST", &format!("{}/run", uri), None).await;
-    assert_eq!(
-        status,
-        StatusCode::INTERNAL_SERVER_ERROR,
-        "执行失败不应再返回 200: {}",
-        run
-    );
-    assert_eq!(run["code"], 9999, "失败应带业务错误码: {}", run);
-    assert!(
-        run["message"]
-            .as_str()
-            .unwrap_or("")
-            .contains("missing-point"),
-        "失败原因应点名目标点位: {}",
-        run
-    );
-
-    let (_, list) = call_auth(&app, "GET", "/api/access/scheduled-tasks", None).await;
-    let task = &list["data"][0];
-    assert_eq!(task["lastStatus"], "error");
-    assert_eq!(task["runCount"], 1);
-    assert!(task["lastRunAt"].is_number());
-
-    // 删除
-    let (status, _) = call_auth(&app, "DELETE", &uri, None).await;
-    assert_eq!(status, StatusCode::OK);
-    let (status, _) = call_auth(&app, "DELETE", &uri, None).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
-}
-
-#[tokio::test]
-async fn sched_task_rejects_bad_input() {
-    let state = mock_app_state();
-    let app = gateway_api::web::build_router(state);
-
-    let cases = [
-        serde_json::json!({ "name": "x", "type": "read_point", "target": "p1", "cron": "not-a-cron" }),
-        serde_json::json!({ "name": "x", "type": "read_point", "target": "", "cron": "*/5 * * * *" }),
-        serde_json::json!({ "name": "x", "type": "restart_gateway", "cron": "*/5 * * * *" }),
-        serde_json::json!({ "name": "", "type": "sync_ntp", "cron": "*/5 * * * *" }),
-    ];
-    for case in cases {
-        let (status, body) = call_auth(
-            &app,
-            "POST",
-            "/api/access/scheduled-tasks",
-            Some(case.clone()),
-        )
-        .await;
-        assert_eq!(status, StatusCode::BAD_REQUEST, "{} 应被拒: {}", case, body);
-    }
 }
 
 // ===== 辅助：等待异步访问日志落库 =====

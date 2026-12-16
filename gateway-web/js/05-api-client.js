@@ -268,7 +268,6 @@
     updateVirtualPoint(id, payload){ return this.request('PUT', '/point-tools/virtual/' + encodeURIComponent(id), payload); },
     deleteVirtualPoint(id){ return this.request('DELETE', '/point-tools/virtual/' + encodeURIComponent(id)); },
     recalcVirtualPoint(id){ return this.request('POST', '/point-tools/virtual/' + encodeURIComponent(id) + '/recalc'); },
-    exportPointsBackend(){ return this.request('GET', '/point-tools/export'); },
     findReplaceSearch(keyword, scope){ return this.request('POST', '/point-tools/find-replace/search', { keyword: keyword, scope: scope || 'all' }); },
     findReplaceApply(ids, field, from, to){ return this.request('POST', '/point-tools/find-replace/apply', { ids: ids || [], field: field, from: from, to: to }); },
     getOffsetPoints(){ return this.request('GET', '/point-tools/offset'); },

@@ -1,4 +1,4 @@
-//! 诊断运维 API（bus-load / stats / task-diag / gateway）
+//! 诊断运维 API（bus-load / stats / gateway）
 //!
 //! 与既有 `system::diagnostics_logs_ws` 路由共存：
 //! - 既有：`/api/diagnostics/log`（WebSocket tail）
@@ -7,7 +7,6 @@
 //! 数据来源：
 //! - 总线负载：采集引擎真实计数器（ScopedCollectMetrics）
 //! - 统计：按总线点位日桶真实累计（stats.rs）
-//! - 任务诊断：scheduler 快照 + collector 运行态真实派生（task_diag.rs）
 //! - 网关自诊：真实主机指标（gateway_diag.rs）
 //! - 总线嗅探：真实帧（capture.rs ← frame_log 环形日志，采集/调试事务单点记录）
 //! - Modbus 异常码：静态知识库（异常码速查，设计如此）

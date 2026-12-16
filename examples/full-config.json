@@ -146,8 +146,6 @@
   "opcua": null,
   "modbus_server": null,
   "modbus_passthrough": null,
-  "device_groups": null,
-  "device_assets": null,
   "virtual_points": null,
   "telemetry": null,
   "license": null,

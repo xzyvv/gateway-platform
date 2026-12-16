@@ -6,7 +6,7 @@
 
 **数据来源**：`gateway-api/src/web/mod.rs`（health 探针）+ `gateway-api/src/web/api/*/routes.rs`（各业务子域）。
 
-**统计**：15 个路由组 / 119 条唯一路径 / 146 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
+**统计**：15 个路由组 / 97 条唯一路径 / 119 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
 
 **鉴权说明**：`token` = 始终需要 `Authorization: Bearer <token>`；`token（allow_anon_read=true 时可匿名）` = 匿名只读开关打开时可不带 token；
 `无` = 公开端点。
@@ -20,23 +20,18 @@
 | GET | `/health/live` | 无 | `health_live` |
 | GET | `/health/ready` | 无 | `health_ready` |
 
-## `access` — 访问控制（限流 / 计划任务）
+## `access` — 访问控制（限流 / 访问日志）
 
-入口函数：`access_routes`；端点数：11
+入口函数：`access_routes`；端点数：6
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
 | GET | `/api/access/rate-rules` | token（`allow_anon_read=true` 时可匿名） | `list_rate_rules` |
 | GET | `/api/access/rate-stats` | token（`allow_anon_read=true` 时可匿名） | `rate_stats` |
 | GET | `/api/access/rate-logs` | token（`allow_anon_read=true` 时可匿名） | `rate_logs` |
-| GET | `/api/access/scheduled-tasks` | token（`allow_anon_read=true` 时可匿名） | `list_sched_tasks` |
 | POST | `/api/access/rate-rules` | token | `create_rate_rule` |
 | PUT | `/api/access/rate-rules/:id` | token | `update_rate_rule` |
 | DELETE | `/api/access/rate-rules/:id` | token | `delete_rate_rule` |
-| POST | `/api/access/scheduled-tasks` | token | `create_sched_task` |
-| PUT | `/api/access/scheduled-tasks/:id` | token | `update_sched_task` |
-| DELETE | `/api/access/scheduled-tasks/:id` | token | `delete_sched_task` |
-| POST | `/api/access/scheduled-tasks/:id/run` | token | `run_sched_task_now` |
 
 ## `audit` — 审计日志
 
@@ -70,9 +65,9 @@
 | GET | `/api/config` | token（`allow_anon_read=true` 时可匿名） | `get_config` |
 | POST | `/api/config` | token | `post_config` |
 
-## `devices` — 设备域（CRUD / 运维 / IO / 模板）
+## `devices` — 设备域（CRUD / 模板）
 
-入口函数：`devices_routes`；端点数：26
+入口函数：`devices_routes`；端点数：9
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
@@ -82,40 +77,20 @@
 | PUT | `/api/devices/:id` | token | `update_device` |
 | DELETE | `/api/devices/:id` | token | `delete_device` |
 | POST | `/api/devices/:id/points` | token | `create_point` |
-| GET | `/api/device-groups` | token（`allow_anon_read=true` 时可匿名） | `list_groups` |
-| GET | `/api/devices/assets` | token（`allow_anon_read=true` 时可匿名） | `list_assets` |
-| GET | `/api/devices/:id/asset` | token（`allow_anon_read=true` 时可匿名） | `get_asset` |
-| GET | `/api/devices/health` | token（`allow_anon_read=true` 时可匿名） | `list_health` |
-| GET | `/api/devices/shadows` | token（`allow_anon_read=true` 时可匿名） | `list_shadows` |
-| GET | `/api/devices/control/writable` | token（`allow_anon_read=true` 时可匿名） | `list_writable_points` |
-| GET | `/api/devices/control/commands` | token（`allow_anon_read=true` 时可匿名） | `list_commands` |
-| GET | `/api/devices/topology` | token（`allow_anon_read=true` 时可匿名） | `device_topology` |
-| GET | `/api/devices/point-quality` | token（`allow_anon_read=true` 时可匿名） | `list_point_quality` |
-| GET | `/api/devices/point-quality/stats` | token（`allow_anon_read=true` 时可匿名） | `point_quality_stats` |
-| GET | `/api/devices/backoff` | token（`allow_anon_read=true` 时可匿名） | `list_point_backoff` |
-| POST | `/api/device-groups` | token | `create_group` |
-| PUT | `/api/device-groups/:id` | token | `update_group` |
-| DELETE | `/api/device-groups/:id` | token | `delete_group` |
-| POST | `/api/device-groups/:id/devices` | token | `add_device_to_group` |
-| DELETE | `/api/device-groups/:id/devices/:did` | token | `remove_device_from_group` |
-| PUT | `/api/devices/:id/asset` | token | `update_asset` |
 | GET | `/api/templates` | token（`allow_anon_read=true` 时可匿名） | `list_templates` |
 | POST | `/api/templates` | token | `save_template` |
 | DELETE | `/api/templates/:name` | token | `delete_template` |
 
-## `diagnostics` — 诊断（含日志流 / exec）
+## `diagnostics` — 诊断（bus-load / stats / gateway / 日志流）
 
-入口函数：`diagnostics_routes`；端点数：9
+入口函数：`diagnostics_routes`；端点数：6
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
 | GET | `/api/diagnostics/bus-load` | token（`allow_anon_read=true` 时可匿名） | `list_bus_loads` |
 | GET | `/api/diagnostics/stats` | token（`allow_anon_read=true` 时可匿名） | `get_stats_report` |
-| GET | `/api/diagnostics/schedule-optimize` | token（`allow_anon_read=true` 时可匿名） | `get_schedule_optimize` |
-| GET | `/api/diagnostics/schedule-timeline` | token（`allow_anon_read=true` 时可匿名） | `get_schedule_timeline` |
 | GET | `/api/diagnostics/logs/download` | token（`allow_anon_read=true` 时可匿名） | `download_logs` |
 | GET | `/api/diagnostics/logs/archives` | token（`allow_anon_read=true` 时可匿名） | `list_log_archives` |
-| POST | `/api/diagnostics/task-diag/:point_id` | token | `diagnose_point` |
 | GET | `/api/diagnostics/gateway` | token（`allow_anon_read=true` 时可匿名） | `get_gateway_diag` |
 | GET | `/api/diagnostics/logs` | token（`allow_anon_read=true` 时可匿名） | `diagnostics_logs_ws` |
 
@@ -139,7 +114,7 @@
 
 ## `points` — 点位域（CRUD / 回收站 / 即时读写 / 虚拟点位 / 批量）
 
-入口函数：`points_routes`；端点数：21
+入口函数：`points_routes`；端点数：19
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
@@ -156,8 +131,6 @@
 | POST | `/api/point-tools/virtual/:id/recalc` | token | `recalc_virtual_point` |
 | PUT | `/api/point-tools/virtual/:id` | token | `update_virtual_point` |
 | DELETE | `/api/point-tools/virtual/:id` | token | `delete_virtual_point` |
-| GET | `/api/point-tools/export` | token（`allow_anon_read=true` 时可匿名） | `export_points` |
-| GET | `/api/point-tools/template-expanded` | token（`allow_anon_read=true` 时可匿名） | `template_expanded_count` |
 | GET | `/api/point-tools/offset` | token（`allow_anon_read=true` 时可匿名） | `offset_list` |
 | GET | `/api/point-tools/clone/devices` | token（`allow_anon_read=true` 时可匿名） | `clone_devices` |
 | POST | `/api/point-tools/find-replace/search` | token | `find_replace_search` |

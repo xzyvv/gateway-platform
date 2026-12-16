@@ -67,16 +67,6 @@ ConvertRuleConfig.source_proto = string
 ConvertRuleConfig.target_proto = string
 ConvertRuleConfig.target_tag = string
 ConvertRuleConfig.transform = string
-DeviceAsset#required device_id
-DeviceAsset.asset_no = string
-DeviceAsset.calibrated_at = string
-DeviceAsset.device_id = string
-DeviceAsset.location = string
-DeviceAsset.model = string
-DeviceAsset.owner = string
-DeviceAsset.purchased_at = string
-DeviceAsset.tags = array
-DeviceAsset.vendor = string
 DeviceConfig#required address
 DeviceConfig#required bus
 DeviceConfig#required name
@@ -85,29 +75,19 @@ DeviceConfig#required template
 DeviceConfig.address = string
 DeviceConfig.address_map = null|object
 DeviceConfig.bus = string
+DeviceConfig.byte_order = null|string
 DeviceConfig.id = string
 DeviceConfig.interval = integer|null
 DeviceConfig.name = string
 DeviceConfig.protocol = string
 DeviceConfig.slave_id = integer|null
 DeviceConfig.template = string
-DeviceGroup#required created_at
-DeviceGroup#required id
-DeviceGroup#required name
-DeviceGroup.color = string
-DeviceGroup.created_at = integer
-DeviceGroup.description = string
-DeviceGroup.device_ids = array
-DeviceGroup.id = string
-DeviceGroup.name = string
 GatewayConfig#required buses
 GatewayConfig#required mqtt
 GatewayConfig#required points
 GatewayConfig.buses = array
 GatewayConfig.cellular = CellularConfig
 GatewayConfig.convert_rules = array|null
-GatewayConfig.device_assets = array|null
-GatewayConfig.device_groups = array|null
 GatewayConfig.devices = array|null
 GatewayConfig.license = LicenseConfig
 GatewayConfig.modbus_passthrough = ModbusPassthroughConfig
@@ -196,7 +176,9 @@ PointConfig.ct_ratio = null|number
 PointConfig.data_id = null|string
 PointConfig.data_type = null|string
 PointConfig.deadband = number
+PointConfig.description = null|string
 PointConfig.device_id = null|string
+PointConfig.enabled = boolean
 PointConfig.formula = null|string
 PointConfig.function_code = integer|null
 PointConfig.id = string

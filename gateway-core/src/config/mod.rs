@@ -31,7 +31,6 @@ mod validate;
 mod web;
 mod webhook;
 
-mod groups_assets;
 mod license;
 mod queue;
 mod virtual_point;
@@ -45,7 +44,6 @@ pub use backoff::ReconnectBackoffConfig;
 pub use bus::{BusConfig, OpcUaClientConfig};
 pub use cellular::CellularConfig;
 pub use convert::{ConvertEnumItemConfig, ConvertRuleConfig};
-pub use groups_assets::{DeviceAsset, DeviceGroup};
 pub use license::{default_quota_for_tier, LicenseConfig, TierQuotaEntry, DEFAULT_TIER_QUOTAS};
 pub use loader::{sanitize_legacy_consumer_exclusivity, ConfigLoader};
 pub use modbus_passthrough::ModbusPassthroughConfig;
@@ -63,7 +61,6 @@ pub use shard::expand_includes;
 pub use sim_consumer::SimConsumerConfig;
 pub use store::{
     ApiAccessLog, QualityRule, QualityRuleStore, RateLimitStats, RateRule, RateRuleStore,
-    ScheduledTask, ScheduledTaskStore, TaskRunStatus, TaskType,
 };
 pub use telemetry::TelemetryConfig;
 pub use template::{DeviceTemplate, TemplateManager};
@@ -262,14 +259,6 @@ pub struct GatewayConfig {
     /// Modbus TCP↔RTU 透传配置（默认不启用）
     #[serde(default)]
     pub modbus_passthrough: Option<ModbusPassthroughConfig>,
-    /// 设备分组列表（持久化，用户配置）
-    #[serde(default)]
-    pub device_groups: Option<Vec<DeviceGroup>>,
-
-    /// 设备资产标签列表（持久化，资产生命周期）
-    #[serde(default)]
-    pub device_assets: Option<Vec<DeviceAsset>>,
-
     /// 虚拟点位列表（持久化，公式派生）
     #[serde(default)]
     pub virtual_points: Option<Vec<VirtualPoint>>,
@@ -317,8 +306,6 @@ impl Default for GatewayConfig {
             modbus_server: None,
             modbus_passthrough: None,
             webhook: None,
-            device_groups: None,
-            device_assets: None,
             virtual_points: None,
             telemetry: None,
             license: None,

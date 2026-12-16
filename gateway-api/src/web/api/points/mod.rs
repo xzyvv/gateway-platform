@@ -5,48 +5,10 @@ use std::sync::Arc;
 use axum::extract::{Json, Path, State};
 
 use axum::response::IntoResponse;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::web::types::{ApiError, ApiResponse, AppState};
 use gateway_core::engine::write::WriteOutcome;
-
-/// 点位导出响应体（`GET /api/point-tools/export`）
-#[derive(Debug, Serialize)]
-pub struct PointsExportResp {
-    /// 导出的配置点位总数
-    pub total: usize,
-
-    /// 配置点位快照（**不含**模板设备展开出来的点位）
-    pub points: Vec<gateway_core::config::PointConfig>,
-}
-
-/// 模板展开点位数量查询参数（`GET /api/point-tools/template-expanded`）
-#[derive(Debug, Deserialize)]
-pub struct TemplateExpandedQuery {
-    /// 目标设备 id（旧配置缺 id 时可传设备名，按 name 兜底匹配）
-    pub device_id: String,
-}
-
-/// 模板展开点位数量响应（`GET /api/point-tools/template-expanded`）。
-///
-/// 只读计算字段，**不进** `GET /api/config` 的持久化结构，避免前端回写污染配置。
-#[derive(Debug, Serialize)]
-pub struct TemplateExpandedResp {
-    /// 请求的设备 id
-    pub device_id: String,
-
-    /// 该设备引用的模板名
-    pub template: String,
-
-    /// 该设备模板展开出来的点位数量（不含 `cfg.points` 里的显式点位）
-    pub total: usize,
-
-    /// 模板是否成功展开；`false` 时 `total` 无意义，调用方须保守处理
-    pub expanded: bool,
-
-    /// 展开失败原因（`expanded=false` 时给出）
-    pub error: Option<String>,
-}
 
 /// 点位写入请求体（唯一写入口 `POST /api/point-tools/write`）
 ///

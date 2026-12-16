@@ -103,12 +103,8 @@ pub const WRITE_FAILED: i32 = 5101;
 /// 点位写入**结果未知**（设备可能已执行，禁止自动重试，先读回核实）
 pub const WRITE_UNCERTAIN: i32 = 5102;
 
-// ===== 6xxx / 7xxx / 8xxx =====
+// ===== 7xxx / 8xxx =====
 
-/// 设备分组名称非法或重复
-pub const GROUP_INVALID: i32 = 6001;
-/// 设备分组不存在
-pub const GROUP_NOT_FOUND: i32 = 6002;
 /// License 未导入
 pub const LICENSE_REQUIRED: i32 = 7001;
 /// License 失效（过期 / 设备码不符 / 篡改 / 验签失败）
@@ -157,8 +153,6 @@ pub const ALL_CODES: &[(i32, &str)] = &[
     (SERVICE_UNAVAILABLE, "依赖能力暂不可用"),
     (WRITE_FAILED, "点位写入失败（可安全重试）"),
     (WRITE_UNCERTAIN, "点位写入结果未知（先读回核实）"),
-    (GROUP_INVALID, "设备分组名称不合法"),
-    (GROUP_NOT_FOUND, "设备分组不存在"),
     (LICENSE_REQUIRED, "尚未导入授权"),
     (LICENSE_INVALID, "授权已失效"),
     (UNAUTHORIZED, "未认证或登录已失效"),
@@ -263,7 +257,6 @@ mod tests {
             BAD_REQUEST,
             BUS_BUSY,
             UNSUPPORTED_MEDIA_TYPE,
-            GROUP_NOT_FOUND,
             FORMULA_INVALID,
         ] {
             assert_eq!(http_status(code), StatusCode::BAD_REQUEST, "code={code}");

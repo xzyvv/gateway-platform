@@ -11,7 +11,7 @@
 //! - 新增顶层配置分节时，必须在 [`reload_scope`] 中显式归类（热更 / 需重启 / 纯元数据），
 //!   并补齐本文件底部单测，避免出现「保存成功但既不生效也无提示」的静默分节。
 //!
-//! 纯元数据分节（`device_groups` / `device_assets` / `license`）没有运行时消费者，
+//! 纯元数据分节（`license`）没有运行时消费者，
 //! 不进入任一列表。
 //!
 //! 注意：`virtual_points` **不是**纯元数据——它由 core 的虚拟点位引擎消费，
@@ -131,7 +131,7 @@ pub fn reload_scope(old: &GatewayConfig, new: &GatewayConfig) -> ReloadScope {
         scope.restart_required.push("queue");
     }
 
-    // 纯元数据：device_groups / device_assets / license / schema_version
+    // 纯元数据：license / schema_version
     // 无运行时消费者，不列入任一列表（落盘即完成）。
     scope
 }
@@ -242,16 +242,6 @@ mod tests {
     }
 
     #[test]
-    fn metadata_only_sections_are_silent() {
-        let old = base();
-        let mut new = old.clone();
-        new.device_groups = Some(Vec::new());
-        new.device_assets = Some(Vec::new());
-        let scope = reload_scope(&old, &new);
-        assert!(scope.is_empty());
-    }
-
-    #[test]
     fn virtual_points_change_is_applied_online() {
         // 虚拟点位由 core 引擎在线消费（公式改动即时生效），不是纯元数据
         let old = base();
@@ -297,8 +287,6 @@ mod tests {
             ("opcua", "restart"),
             ("modbus_server", "restart"),
             ("modbus_passthrough", "restart"),
-            ("device_groups", "silent"),
-            ("device_assets", "silent"),
             ("virtual_points", "applied"),
             ("telemetry", "restart"),
             ("license", "silent"),

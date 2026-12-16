@@ -497,12 +497,6 @@ async function runTests(baseUrl, fixedToken) {
       check('POST /api/point-tools/offset/apply 地址偏移落盘',
         offApply.status === 200 && (dataOf(offApply) || {}).updated === 1 && moved.address_num === 305,
         `status=${offApply.status} addrNum=${moved.address_num}`);
-      /* 导出点位快照 */
-      const exp = await api('GET', '/api/point-tools/export');
-      const expData = dataOf(exp) || {};
-      check('GET /api/point-tools/export 返回点位快照',
-        exp.status === 200 && typeof expData.total === 'number' && Array.isArray(expData.points), `total=${expData.total}`);
-
       /* 克隆设备：源设备（含 1 个点位）→ 目标设备 */
       const targetId = 'reg.p1.clone.' + Date.now();
       const mkTarget = await api('POST', '/api/devices', {
@@ -825,7 +819,7 @@ async function runTests(baseUrl, fixedToken) {
       `start=${simStart.status} port=${st1.port} value=${r0 && r0.value} stop=${simStop.status}`);
   }
 
-  /* ---------- 13b. P3 删除端点回归（第一批 + A11-A14，确认已下线） ---------- */
+  /* ---------- 13b. P3 删除端点回归（A 组 + Tier 1 + Tier 2，确认已下线） ---------- */
   {
     const removed = [
       ['POST', '/api/diagnostics/exec', {}],
@@ -840,7 +834,35 @@ async function runTests(baseUrl, fixedToken) {
       ['GET', '/api/cellular/status', undefined],
       ['GET', '/api/passthrough/sessions', undefined],
       ['GET', '/api/diagnostics/bus-load/smoke-bus', undefined],
-      ['GET', '/api/diagnostics/modbus-errors', undefined]
+      ['GET', '/api/diagnostics/modbus-errors', undefined],
+      ['GET', '/api/devices/control/writable', undefined],
+      ['GET', '/api/devices/control/commands', undefined],
+      ['GET', '/api/devices/point-quality', undefined],
+      ['GET', '/api/devices/point-quality/stats', undefined],
+      ['GET', '/api/devices/shadows', undefined],
+      ['GET', '/api/devices/topology', undefined],
+      ['GET', '/api/devices/backoff', undefined],
+      ['GET', '/api/diagnostics/schedule-optimize', undefined],
+      ['GET', '/api/diagnostics/schedule-timeline', undefined],
+      ['GET', '/api/point-tools/export', undefined],
+      ['GET', '/api/point-tools/template-expanded?device_id=smoke-bus', undefined],
+      /* Tier 2: 设备分组 / 资产 / 健康 / 计划任务 / 单点诊断 */
+      ['GET', '/api/device-groups', undefined],
+      ['POST', '/api/device-groups', {}],
+      ['PUT', '/api/device-groups/x', {}],
+      ['DELETE', '/api/device-groups/x', undefined],
+      ['POST', '/api/device-groups/x/devices', {}],
+      ['DELETE', '/api/device-groups/x/devices/y', undefined],
+      ['GET', '/api/devices/assets', undefined],
+      ['GET', '/api/devices/x/asset', undefined],
+      ['PUT', '/api/devices/x/asset', {}],
+      ['GET', '/api/devices/health', undefined],
+      ['GET', '/api/access/scheduled-tasks', undefined],
+      ['POST', '/api/access/scheduled-tasks', {}],
+      ['PUT', '/api/access/scheduled-tasks/x', {}],
+      ['DELETE', '/api/access/scheduled-tasks/x', undefined],
+      ['POST', '/api/access/scheduled-tasks/x/run', undefined],
+      ['POST', '/api/diagnostics/task-diag/smoke.reg0', {}]
     ];
     let okN = 0;
     const bad = [];

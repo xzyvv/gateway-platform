@@ -16,7 +16,7 @@
 /var/lib/gateway/
   data_queue.db            # 数据队列（SQLite WAL）
   mqtt_outbox.db           # MQTT 离线 outbox
-  config_versions.db       # 配置域共享库（限流/访问日志/计划任务/上行测试历史等）
+  config_versions.db       # 配置域共享库（限流/访问日志/上行测试历史等）
   certs/                   # TLS 证书（自动生成）
 /var/log/gateway/
   gateway.log              # 主日志（按天滚动，保留 7 天）
@@ -90,10 +90,9 @@ ssh gateway@<target> 'cd /tmp/gw-out && sudo bash deliver.sh'
 - `deliver.sh` 编排三段：安装失败时**仍继续验证**，把失败项写进检查单；最终退出码非 0 一律不得交付
 - 完整 `config.json` 不随包分发：现场按需提供 `/etc/gateway/config.json`（`web.listen_addr` / `api_token` / `password_hash`）；缺失时 gatewayd 以安全默认值启动（仅回环 + 自动生成 token）
 
-### 8.4 时区与计划任务
+### 8.4 时区与时间戳
 
-计划任务（系统中心 → 计划任务）的 cron 表达式按**网关设备本地时区**计算：
-「每天 02:00」指设备本地凌晨 2 点，不是 UTC 2 点，也不是浏览器所在时区的 2 点。
+> 原内置计划任务（cron）子系统已整体下线；设备时区仍影响日志时间、历史数据展示与排障时的墙钟对齐。
 
 设备时区按以下优先级解析：
 
@@ -104,17 +103,17 @@ ssh gateway@<target> 'cd /tmp/gw-out && sudo bash deliver.sh'
 | 3 | 操作系统 | `/etc/localtime` | 是 | 是 |
 | 4 | 兜底 | UTC（启动日志打告警） | — | — |
 
-- `GATEWAY_TZ` 是**运维可控的显式项**：固定偏移不依赖时区数据库，工业现场常用的精简镜像（无 `tzdata`）也能正确执行「每天凌晨 2 点」
+- `GATEWAY_TZ` 是**运维可控的显式项**：固定偏移不依赖时区数据库，精简镜像也能得到预期时区
 - `TZ` 走 IANA 时区名，含夏令时切换；`TZ` 指向的时区文件缺失时日志会告警（否则会静默退化成 UTC）
 - 兜底到 UTC 的场景：既没有 `GATEWAY_TZ`，也没有 `TZ`，且系统既无 `/etc/localtime` 也无 zoneinfo 目录 —— 这种情况**一定会在日志里出现告警**，不允许静默
-- 生效时区在启动日志里打印，运维可据此核对「每天 02:00」到底是哪儿的 02:00：
+- 生效时区在启动日志里打印，运维可据此核对现场时间口径：
 
 ```text
 device timezone: Asia/Shanghai (UTC+08:00)
 device timezone: 固定偏移 UTC+08:00（来源 GATEWAY_TZ）
 ```
 
-- **容器/Docker 部署必须显式设置时区**（镜像默认多为 UTC），否则计划任务整体偏移：
+- **容器/Docker 部署建议显式设置时区**（镜像默认多为 UTC），避免日志/时间戳与现场差 8 小时：
 
 ```bash
 # docker
@@ -131,7 +130,6 @@ Environment=GATEWAY_TZ=+08:00
 
 - `install.sh` 会自动把时区写进 systemd 单元（`GATEWAY_TZ` > `TZ` > 探测系统时区），探测不到时打印告警并提示修复命令
 - 验证：设备上执行 `date`，确认输出的时区缩写/偏移符合预期；再查 `journalctl -u gateway | grep "device timezone"` 确认网关实际采用的时区
-- 前端「下次执行时间」显示的是同一时刻在**浏览器时区**下的墙钟读数；设备与浏览器时区不一致时读数不同属正常现象，实际触发时刻不变
 
 ### 8.5 二进制兼容性（glibc 与静态链接）
 
@@ -161,28 +159,21 @@ gnu 动态链接的产物会把**构建机的 glibc 版本**变成隐藏的运�
 
 CI 中的 `static musl (*)` 作业会为三个架构实际构建静态包，并**启动产物探 `/health/live`**（ARM 走 QEMU user-mode），确保「静态能编出来」和「静态能运行」都被验证。
 
-### 8.6 无 RTC / 时钟未同步时的计划任务保护
+### 8.6 无 RTC / 时钟未同步时的时钟状态
 
-cron 是**墙钟**语义：除了时区（见 8.4），还依赖系统时间本身正确。无电池 RTC 的板子断电后时间常回落到 1970 或厂商默认时刻；OS 校时也会让时间突然跳变。此时若直接拿 `Utc::now()` 判到期，会出现两种故障：**时间回退**时任务静默停摆（一直不到期），**时间前跳**时一批任务在同一瞬间集中补跑。
+无电池 RTC 的板子断电后时间常回落到 1970 或厂商默认时刻；OS 校时也会让时间突然跳变。计划任务子系统已下线，但时钟可信度仍通过 `/api/ntp/status` 暴露，供运维与交付自检判断：
 
-调度器的处理（`gateway-api/src/web/api/access/executor.rs`）：
+- `gateway-core::shared::clock::evaluate_clock` 给出判据：系统时间早于 **2020-01-01**（视为无 RTC 断电回退），或与**最近一次成功的 NTP 校时**相差超过 **5 分钟**；
+- `GET /api/ntp/status` 在原 NTP 字段上附带 `clock_trusted` 与 `clock_untrust_reason`；可信时后者为 `null`。
 
-- 每 15s 判定一次时钟可信度，判据有二：系统时间早于 **2020-01-01**（视为无 RTC 断电回退）；或与**最近一次成功的 NTP 校时**相差超过 **5 分钟**
-- 不可信期间**不触发任何定时任务**（只告警一次，日志关键字 `system clock not trustworthy`）；手动「立即执行」不受影响
-- 恢复可信、或检测到墙钟跳变超过 5 分钟时，按当前时刻**重算全部启用任务**的下次执行时间（日志 `scheduled tasks re-anchored`）；**漏掉的窗口不补跑**，避免校时瞬间集中执行
-- 没有 NTP 的离线现场，只要系统时间合理就照常调度，不会被误暂停
+注意：网关自身的 NTP **只记录偏差、不修改系统时钟**，所以它救不回 1970 的时间。要让这类设备时间正确，必须在 OS 层校时（`systemd-timesyncd` / `chrony`）或写入 RTC。
 
-注意：网关自身的 NTP **只记录偏差、不修改系统时钟**，所以它救不回 1970 的时间。要让这类设备真正可用，必须在 OS 层校时（`systemd-timesyncd` / `chrony`）或写入 RTC。
-
-设备侧 `verify-deploy.sh` 会把这件事变成检查单上看得见的结论：`[1d] 时钟有效性` 直接读设备时间（早于 2020-01-01 判 **未通过**），`[4b] 网关校时状态` 读 `/api/ntp/status`（未同步或偏差 > 5 分钟判 **提醒**，并提示计划任务处于暂停状态）。
-
-`/api/ntp/status` 在原响应上**新增**三个字段（旧字段与位置不变，向后兼容）：
+设备侧 `verify-deploy.sh` 会把这件事变成检查单上看得见的结论：`[1d] 时钟有效性` 直接读设备时间（早于 2020-01-01 判 **未通过**），`[4b] 网关校时状态` 读 `/api/ntp/status`（未同步或偏差 > 5 分钟判 **提醒**）。
 
 | 字段 | 含义 |
 |---|---|
-| `clock_trusted` | 系统时钟是否可信；`false` 时计划任务已暂停 |
+| `clock_trusted` | 系统时钟是否可信 |
 | `clock_untrust_reason` | 不可信原因（可信时为 `null`） |
-| `scheduled_tasks_paused` | 计划任务当前是否暂停 |
 
 前端「交付自检」的时钟项会优先展示该结论（不可信直接判 **未通过**），现场不必翻日志。
 

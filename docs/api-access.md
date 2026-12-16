@@ -1,8 +1,8 @@
 # 访问控制 API 契约（/api/access/*）
 
-覆盖限流规则、计划任务、访问日志与统计四组接口。本文档字段名与
+覆盖限流规则、访问日志与统计三组接口。本文档字段名与
 `gateway-api/src/web/api/access/`（handlers / routes / executor）、
-`gateway-core/src/config/store/`（rate_rules / scheduled_tasks）一致，
+`gateway-core/src/config/store/`（rate_rules）一致，
 请求/响应示例取自 `gateway-api/tests/access_api.rs`。
 
 所有 JSON 字段均为 **camelCase**。时间戳除特别说明外均为 **epoch 毫秒**。
@@ -147,94 +147,7 @@ curl -X DELETE http://127.0.0.1:8080/api/access/rate-rules/rr_18f3c2a1b0001 \
   -H "Authorization: Bearer <token>"
 ```
 
-## 3. 计划任务
-
-- `cron` 为 5 段标准 cron 表达式（分 时 日 月 周），按**网关设备本地时区**解释，详见
-  [部署架构 §8.4](architecture/deployment.md#84-时区与计划任务)；
-- `nextRunAt` 为 epoch 毫秒；`enabled=false` 时恒为 null（停用任务不排程），任务的
-  增删改会立即按 cron 重算；
-- 后台调度循环每 15s 扫描一次到期任务并串行执行，单任务超时 60s；每次执行后回写
-  `lastRunAt / runCount / lastStatus / lastError` 并重算 `nextRunAt`。
-
-任务类型（`type`）：
-
-| 值 | 含义 | target |
-|---|---|---|
-| read_point | 读取单个点位 | 必填，点位 ID |
-| read_device | 读取设备全部点位 | 必填，设备 ID（回退按总线名匹配） |
-| sync_ntp | 立即同步 NTP 时间 | 不需要 |
-
-### 3.1 任务对象（ScheduledTask）
-
-| 字段 | 类型 | 说明 |
-|---|---|---|
-| id | string | 任务 ID，`st_` 前缀 |
-| name | string | 名称 |
-| type | string | 任务类型（见上表） |
-| target | string \| null | 目标 ID |
-| cron | string | 5 段 cron 表达式 |
-| enabled | bool | 是否启用 |
-| lastRunAt | i64 \| null | 上次执行时间（毫秒） |
-| nextRunAt | i64 \| null | 下次执行时间（毫秒）；停用时为 null |
-| runCount | u64 | 累计执行次数 |
-| lastStatus | string \| null | `success` / `error` |
-| lastError | string \| null | 上次失败原因 |
-| createdAt | i64 | 创建时间（毫秒） |
-
-### 3.2 GET /api/access/scheduled-tasks（读）
-
-返回全部任务（按创建时间升序）。
-
-### 3.3 POST /api/access/scheduled-tasks（写）
-
-请求体：
-
-| 字段 | 类型 | 必填 | 说明 |
-|---|---|---|---|
-| name | string | 是 | 非空且 ≤ 64 字符 |
-| type | string | 是 | 任务类型，未知值返回 400 `未知任务类型: <type>` |
-| target | string | 条件必填 | `read_point` / `read_device` 必填，否则 400 `读取类任务必须填写目标 ID` |
-| cron | string | 是 | 非法表达式返回 400 `cron 表达式无效: <cron>` |
-| enabled | bool | 否 | 默认 true |
-
-响应 `data` 为创建后的任务对象（启用时已算好 `nextRunAt`）。
-
-```bash
-curl -X POST http://127.0.0.1:8080/api/access/scheduled-tasks \
-  -H "Authorization: Bearer <token>" \
-  -H "Content-Type: application/json" \
-  -d '{"name":"五分钟读点","type":"read_point","target":"point_1","cron":"*/5 * * * *","enabled":true}'
-```
-
-### 3.4 PUT /api/access/scheduled-tasks/{id}（写）
-
-请求体同 3.3（全量更新）；`enabled` 缺省时保持原值。任务不存在返回 404/4004。
-响应 `data` 为更新后的任务对象。
-
-### 3.5 DELETE /api/access/scheduled-tasks/{id}（写）
-
-响应 `data: true`；任务不存在返回 404/4004。
-
-### 3.6 POST /api/access/scheduled-tasks/{id}/run（写，立即执行）
-
-手动触发一次任务，**同步等待执行结果**（最长 60s），与后台调度共用同一执行路径，
-执行结果同样回写任务记录（`runCount`、`lastStatus`、`lastRunAt`、`nextRunAt`）。
-任务不存在返回 404/4004。
-
-响应（HTTP 200 仅代表执行流程完成，业务成败看 `data.status`）：
-
-```json
-{ "code": 0, "message": "success", "data": { "status": "error", "error": "点位 missing-point 不存在" } }
-```
-
-成功时 `data` 为 `{ "status": "success", "error": null }`。
-
-```bash
-curl -X POST http://127.0.0.1:8080/api/access/scheduled-tasks/st_18f3c2a1b0001/run \
-  -H "Authorization: Bearer <token>"
-```
-
-## 4. 访问日志
+## 3. 访问日志
 
 ### GET /api/access/rate-logs（读）
 
@@ -284,7 +197,7 @@ curl "http://127.0.0.1:8080/api/access/rate-logs?limit=50" \
   -H "Authorization: Bearer <token>"
 ```
 
-## 5. 统计
+## 4. 统计
 
 ### GET /api/access/rate-stats（读）
 

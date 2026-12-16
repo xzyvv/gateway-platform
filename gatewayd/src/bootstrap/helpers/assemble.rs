@@ -17,7 +17,6 @@ use tracing::info;
 use gateway_api::web::AppState;
 use gateway_core::config::{ConfigLoader, GatewayConfig, WebConfig};
 use gateway_core::engine::metrics::Metrics;
-use gateway_core::engine::supervision::spawn_supervised;
 use gateway_core::north::server::{MqttPacketPassthrough, NorthServer};
 use gateway_core::runtime::{GatewayComponents, GatewayRuntime};
 use gateway_core::south::bus::SerialManager;
@@ -128,7 +127,6 @@ pub(crate) fn build_app_state(inputs: AppStateInputs<'_>) -> Arc<AppState> {
             quality_rule_store: deps.quality_rule_store.clone(),
             // DD-14：与 pipeline 共享同一质量规则运行时，写接口经此重装规则。
             quality_rule_installer: north.quality_rules.clone(),
-            sched_tasks: deps.sched_tasks.clone(),
             write_idempotency: Arc::new(
                 gateway_api::web::write_idempotency::WriteIdempotencyStore::new(),
             ),
@@ -268,20 +266,6 @@ pub(crate) async fn assemble_and_start_services(
     spawn_license_ntp_resync_watch(license.manager.clone(), chain.ntp.clone());
     // 历史保留天数与 license 无关（v2.1：配额只管采集点数），队列启动即固定 30 天，
     // 由 maintenance 周期按 FIFO 截断执行；如需调整走运维配置，不再随 license 变化。
-
-    // ===== Step 13i: 计划任务调度执行器 =====
-    // 轮询 scheduled_tasks 表的到期任务并执行（读点位/NTP 校时）。
-    // panic 由 spawn_supervised 按退避重启，任务执行失败只回写记录不影响循环。
-    {
-        let st = app_state.clone();
-        spawn_supervised("scheduled_tasks", move || {
-            let st = st.clone();
-            async move {
-                gateway_api::web::api::access::executor::run_loop(st).await;
-            }
-        });
-        info!("scheduled task executor started");
-    }
 
     // ===== Step 13a: 启动 Web Server =====
     // r74-SD1：捕获 ShutdownSignal + run 句柄，透传到停机序（停机最前触发）。

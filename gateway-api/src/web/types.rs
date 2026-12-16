@@ -26,7 +26,6 @@ pub(crate) use super::middleware::{require_auth, require_auth_if_anon_disabled};
 // F-11：调度时序响应体定义在 core 采集层，但 `web/api` handler 层只允许引用
 // 白名单模块（见 `gateway-api/tests/arch_deps.rs`），故在 web 契约层统一透出，
 // handler 不必直引 `gateway_core::south`。
-pub(crate) use gateway_core::south::scheduler::ScheduleTimeline;
 // 点位运行态快照（强类型）同 F-11 处理：定义在 core 采集层，此处统一透出，
 // `web/api` handler 层不必直引 `gateway_core::south`。
 pub(crate) use gateway_core::south::scheduler::DeviceStatus;
@@ -174,8 +173,6 @@ pub struct PlatformRefs {
     /// `web/api` 无需引用 `gateway_core::pipeline`。
     pub quality_rule_installer:
         Arc<dyn gateway_core::engine::quality_rule_port::QualityRuleInstaller>,
-    /// 计划任务（SQLite；调度执行器轮询到期任务并回写执行结果）
-    pub sched_tasks: Arc<gateway_core::config::ScheduledTaskStore>,
     /// ROI-09：写请求幂等键缓存（同一 key 的重复提交返回首次结果）。
     pub write_idempotency: Arc<crate::web::write_idempotency::WriteIdempotencyStore>,
 }
@@ -467,8 +464,6 @@ mod export_ts {
         gateway_core::south::protocol::registry::ProtocolCapabilities::export_all_to(out)
             .expect("ProtocolCapabilities");
         // F-11：调度时序端点响应体（含嵌套 TimelineGroup/Sample/Overlap）
-        gateway_core::south::scheduler::ScheduleTimeline::export_all_to(out)
-            .expect("ScheduleTimeline");
         println!("TS types exported to {:?}", out);
     }
 

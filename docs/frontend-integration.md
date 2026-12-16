@@ -101,7 +101,7 @@
 | 写点位值 | `POST /api/point-tools/write` | 统一弹窗（`#ptWriteModal`）：展示地址/类型/当前值/`write_min~write_max`/可写范围，支持单写与勾选批写、操作人、幂等键、写入后逐点读回核实（`GET /api/points/:id/read`）；结果表逐条展示 status/outcome/quality/原因；5102 结果未知突出提示禁止盲目重试；只读点前端先拦截，后端仍二次校验白名单 |
 | 立即读取点位 | `GET /api/points/:id/read` | 抽屉「读取」按钮：真实发起一次现场采集，回填数值/质量，失败提示后端原因 |
 | 点位回收站 | `GET /api/point-trash`、`POST /api/points/:id/restore`、`DELETE /api/point-trash/:id`、`DELETE /api/point-trash` | 点位「更多 → 点位回收站」弹窗：列表/恢复/彻底删除/清空；恢复或删除后重新拉取模型 |
-| 批量点位工具 | `POST /api/point-tools/find-replace/search|apply`、`GET /api/point-tools/offset`、`POST /api/point-tools/offset/apply`、`GET /api/point-tools/clone/devices`、`POST /api/point-tools/clone/apply`、`GET /api/point-tools/export` | 点位「更多 → 批量工具」弹窗：查找替换（按字段分组应用）、地址偏移（搜索结果 + 点位表勾选）、克隆设备点位；执行前二次确认，成功/失败后整包刷新模型 |
+| 批量点位工具 | `POST /api/point-tools/find-replace/search|apply`、`GET /api/point-tools/offset`、`POST /api/point-tools/offset/apply`、`GET /api/point-tools/clone/devices`、`POST /api/point-tools/clone/apply` | 点位「更多 → 批量工具」弹窗：查找替换（按字段分组应用）、地址偏移（搜索结果 + 点位表勾选）、克隆设备点位；执行前二次确认，成功/失败后整包刷新模型 |
 | 虚拟点位 CRUD | `GET/POST /api/point-tools/virtual`、`PUT/DELETE /api/point-tools/virtual/:id`、`POST /api/point-tools/virtual/:id/recalc` | live 下抽屉保存/删除虚拟点位走专用接口（不触发整包 config 写入）；保存成功重新拉取模型；公式引用需匹配已有测点 ID |
 | 停止调试 / 开始调试 | `POST /api/buses/:name/pause` / `resume`，`GET /api/buses/paused` | 「暂停全部总线 / 恢复被暂停总线」；状态栏徽标显示 `实时 · 已连接 · 暂停 n/m 条总线` |
 | 连接 / 断开按钮 | 无对应接口 | live 下禁用并提示「通道连接由网关采集引擎自动管理」 |
@@ -144,7 +144,6 @@
 - `protocol-tools` 剩余高级端点：`convert/rules` CRUD、`packet-replay/sessions` 保存、SSE 流式扫描/回放事件（当前使用阻塞 JSON 模式）等（P2-C 已接：预置帧/下发、自动识别、从站/寄存器扫描、抓包/回放执行、从站模拟器、IEC104 IOA、协议/字段字典/协议诊断）
 - `diagnostics`（Modbus 错误、调度优化/时间线、任务诊断、exec 等；总线负载与采集统计已在 P1 概览使用）
 - `access` / `quality`（访问控制、质量规则存储）、`license`（授权文件管理）
-- `device-ops`（`device-groups/assets/shadows/health/backoff/topology` 等）
 - 多端并发版本控制（`If-Match` / `revision` 乐观锁）、多用户/角色管理、报警规则 CRUD、北向多目标/规则 CRUD、系统配置 PATCH、概览时间桶趋势接口（均需后端扩展，见 `next-plan.md` P4）
 
 ---
@@ -188,7 +187,7 @@ node gateway-web/scripts/contract-check.mjs
 #      历史导出响应头、NTP 安全子集整包落盘、改密与 token 轮换；
 #      P2：点位阈值落库/清空、北向状态/死信/Webhook 测试、上行配置/变量/预览/保存/历史、
 #      协议清单/字段字典/预置帧/抓包/下发回执/扫描校验/模拟器启停；
-#      P3 删除：13 个已下线端点返回 404/405（共 103 项断言）
+#      P3 删除：40 个已下线端点返回 404/405（共 102 项断言）
 node gateway-web/scripts/regression.mjs
 # 复用已启动实例：node gateway-web/scripts/regression.mjs --base-url http://127.0.0.1:18090 --token <token>
 

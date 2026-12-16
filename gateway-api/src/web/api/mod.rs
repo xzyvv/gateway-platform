@@ -16,32 +16,29 @@
 //!
 //! | 前缀 | 唯一注册点（`web/api/<子域>/routes.rs`） | handler 分布 |
 //! |---|---|---|
-//! | `/api/devices*` | `devices` | `devices`(IO/拓扑/质量)、`device_ops`(健康/影子/资产/分组)、`config`(设备 CRUD) |
+//! | `/api/devices*` | `devices` | `devices`(模板)、`config`(设备 CRUD)；原 device_ops 已下线 |
 //! | `/api/points*`、`/api/point-tools*`、`/api/point-trash*` | `points` | `points`(即时读写)、`points_ops`(虚拟/偏移/克隆/替换)、`config`(点位 CRUD/回收站) |
 //! | `/api/config*` | `config` | `config`(重载/校验/备份/版本)、`system`(整份读写的 handler) |
-//! | `/api/diagnostics*` | `diagnostics` | `diagnostics`、`realtime`(日志流/exec) |
+//! | `/api/diagnostics*` | `diagnostics` | `diagnostics`、`realtime`(日志流) |
 //! | `/api/templates` | `devices` | `devices` |
 //! | `/api/buses/*` | `config` | `config` |
 //! | 其余单前缀 | 同名子域 | 同子域 |
 //!
 //! 新增端点：挂到**该前缀**的注册点（不是实现所在子域），并在该 `routes.rs` 顶部
-//! 路由清单里登记。`device_ops` / `points_ops` 已无 `routes.rs`，只是 handler 库。
+//! 路由清单里登记。`points_ops` 已无 `routes.rs`，只是 handler 库。
 //!
 //! 鉴权**不在本层统一注入**：各注册点内部按子 Router 各自 `route_layer`
 //! （写类 `require_auth` / 读类 `require_auth_if_anon_disabled`）。同一前缀的不同段
 //! 可能落在不同策略，新增路由必须显式挑选一个，不要假设前缀已有统一保护。
 
-pub mod access;
+mod access;
 mod audit;
 mod auth;
 mod config;
-mod device_ops;
 mod devices;
 mod diagnostics;
 mod history;
 mod license;
-/// 点位归属索引（按设备反查点位，替代 O(D×P) 线性扫描）
-pub(crate) mod point_owner;
 mod points;
 mod points_ops;
 mod protocol_tools;
@@ -54,7 +51,6 @@ pub(crate) use access::*;
 pub(crate) use audit::*;
 pub(crate) use auth::*;
 pub(crate) use config::*;
-pub(crate) use device_ops::*;
 pub(crate) use devices::*;
 pub(crate) use license::*;
 // 以下四个子域只在 `web` 顶层装配其路由构建函数，handler 仅供各自 routes.rs 内部使用，
@@ -62,8 +58,7 @@ pub(crate) use license::*;
 pub(crate) use diagnostics::diagnostics_routes;
 pub(crate) use history::*;
 pub(crate) use points::*;
-// `device_ops` / `points_ops` 只提供 handler（无 routes.rs），路由入口在
-// `devices` / `points`，故只需全量重导出 handler。
+// `points_ops` 只提供 handler（无 routes.rs），路由入口在 `points`，故只需全量重导出 handler。
 pub(crate) use points_ops::*;
 pub(crate) use protocol_tools::protocol_tools_routes;
 pub(crate) use quality::quality_routes;

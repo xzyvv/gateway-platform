@@ -1,11 +1,11 @@
 //! 读接口覆盖补齐（API 测试覆盖率 38 个 GET 端点）
 //!
 //! 覆盖 `docs/api-surface.md` 中此前无测试的只读端点，按域分组：
-//! - devices：health / shadows / control / topology / point-quality / backoff / :id/points
-//! - diagnostics：bus-load / stats / schedule-timeline / logs
+//! - devices：:id/points
+//! - diagnostics：bus-load / stats / logs
 //! - points：offset / clone/devices / :id/read
 //! - protocol-tools：presets / convert rules / simulator / register-scan / auto-detect / diag
-//! - system：cellular / north / passthrough / disk history
+//! - system：north / disk history
 //!   / watchdog events / uplink / health.live / health.ready
 //!
 //! 约定：只读接口大多返回 `{code,message,data}` 信封（`/health/*` 为裸 JSON）；
@@ -159,82 +159,6 @@ async fn state_with_collector() -> (Arc<AppState>, axum::Router) {
 // ============================================================
 
 #[tokio::test]
-async fn devices_health_and_shadows() {
-    let (_state, app) = state_with_device().await;
-
-    let body = call(&app, "GET", "/api/devices/health", None).await;
-    assert_eq!(body["code"], 0, "{body}");
-    let list = body["data"].as_array().expect("health data 应为数组");
-    assert_eq!(list.len(), 1, "夹具只有 dev1: {body}");
-    assert_eq!(list[0]["device_id"], "dev1");
-    // 窗口内无采集：分数为 null、等级 unknown（不编造 100 分）
-    assert!(list[0]["score"].is_null(), "{body}");
-    assert_eq!(list[0]["level"], "unknown");
-
-    let body = call(&app, "GET", "/api/devices/shadows", None).await;
-    assert_eq!(body["code"], 0, "{body}");
-    let list = body["data"].as_array().expect("shadows data 应为数组");
-    assert_eq!(list.len(), 1, "{body}");
-    assert_eq!(list[0]["device_id"], "dev1");
-    assert_eq!(list[0]["protocol"], "modbus");
-    // 无运行时快照 → uncertain + 0（前端显示「—」）
-    assert_eq!(list[0]["last_quality"], "uncertain");
-    assert_eq!(list[0]["last_update_at"], 0);
-}
-
-#[tokio::test]
-async fn devices_control_lists() {
-    let (_state, app) = state_with_device().await;
-
-    // 写入白名单只返回显式 writable=true 的点位
-    let body = call(&app, "GET", "/api/devices/control/writable", None).await;
-    assert_eq!(body["code"], 0, "{body}");
-    let list = body["data"].as_array().expect("writable data 应为数组");
-    assert_eq!(list.len(), 1, "{body}");
-    assert_eq!(list[0]["id"], "p1");
-    assert_eq!(list[0]["device_id"], "dev1");
-
-    // 命令历史来自审计库（可能有既存记录，故只校验形状与状态取值）
-    let body = call(&app, "GET", "/api/devices/control/commands", None).await;
-    assert_eq!(body["code"], 0, "{body}");
-    let commands = body["data"].as_array().expect("commands data 应为数组");
-    for c in commands {
-        assert!(c["point_id"].is_string(), "缺 point_id: {body}");
-        assert!(
-            c["status"] == "success" || c["status"] == "failed",
-            "状态取值非法: {body}"
-        );
-    }
-}
-
-#[tokio::test]
-async fn devices_topology_point_quality_and_backoff() {
-    let (_state, app) = state_with_device().await;
-
-    let body = call(&app, "GET", "/api/devices/topology", None).await;
-    assert_eq!(body["code"], 0, "{body}");
-    assert_eq!(body["data"]["stats"]["bus_count"], 1, "{body}");
-    assert_eq!(body["data"]["stats"]["device_count"], 1, "{body}");
-    assert!(!body["data"]["nodes"].as_array().expect("nodes").is_empty());
-    assert!(!body["data"]["links"].as_array().expect("links").is_empty());
-
-    // 无运行时状态：质量列表为空，统计全 0（空态如实表达）
-    let body = call(&app, "GET", "/api/devices/point-quality", None).await;
-    assert_eq!(body["code"], 0, "{body}");
-    assert!(body["data"].as_array().expect("point-quality").is_empty());
-
-    let body = call(&app, "GET", "/api/devices/point-quality/stats", None).await;
-    assert_eq!(body["code"], 0, "{body}");
-    assert_eq!(body["data"]["total"], 0, "{body}");
-    assert_eq!(body["data"]["good"], 0);
-    assert_eq!(body["data"]["bad"], 0);
-
-    let body = call(&app, "GET", "/api/devices/backoff", None).await;
-    assert_eq!(body["code"], 0, "{body}");
-    assert!(body["data"].as_array().expect("backoff").is_empty());
-}
-
-#[tokio::test]
 async fn device_points_by_device() {
     let (_state, app) = state_with_device().await;
 
@@ -291,58 +215,6 @@ async fn diagnostics_stats_report() {
     assert!(body["data"]["end_at_ms"].is_i64());
     assert!(body["data"]["summary"].is_object());
     assert!(body["data"]["bus_stats"].is_array());
-}
-
-#[tokio::test]
-async fn diagnostics_schedule_timeline() {
-    let (_state, app) = state_with_device().await;
-
-    let body = call(&app, "GET", "/api/diagnostics/schedule-timeline", None).await;
-    assert_eq!(body["code"], 0, "{body}");
-    // 缺省窗口 10s（handler 钳制 1s~60s）
-    assert_eq!(body["data"]["window_ms"], 10_000, "{body}");
-    // mock scheduler 未运行 → running=false + 空分组，不伪造甘特图
-    assert_eq!(body["data"]["running"], false);
-    assert!(body["data"]["groups"]
-        .as_array()
-        .expect("groups")
-        .is_empty());
-}
-
-#[tokio::test]
-async fn diagnostics_schedule_optimize_reports_backend_merge_plan() {
-    let (_state, app) = state_with_device().await;
-
-    let body = call(&app, "GET", "/api/diagnostics/schedule-optimize", None).await;
-    assert_eq!(body["code"], 0, "{body}");
-    let devices = body["data"]["devices"]
-        .as_array()
-        .expect("devices 应为数组");
-    assert_eq!(devices.len(), 1, "{body}");
-    let dev = &devices[0];
-    assert_eq!(dev["device_id"], "dev1");
-    assert_eq!(dev["protocol"], "modbus");
-    // 合并计划由后端算（DD-11），前端不再自行估算
-    assert_eq!(dev["merge_supported"], true);
-    assert!(dev["gap_threshold"].as_i64().unwrap() > 0);
-    // 合并前帧数 = 点位数（夹具里 dev1 同时有显式点位与模板展开点位）
-    let point_count = dev["point_count"].as_i64().unwrap();
-    assert!(point_count > 0, "{body}");
-    assert_eq!(dev["original_reads"].as_i64().unwrap(), point_count);
-    // 合并后帧数不会多于合并前，且分组数与之相等
-    let merged = dev["merged_reads"].as_i64().unwrap();
-    assert!(merged <= point_count, "{body}");
-    assert_eq!(
-        dev["groups"].as_array().expect("groups").len() as i64,
-        merged
-    );
-    // 总览字段与设备明细自洽
-    assert_eq!(body["data"]["total_points"].as_i64().unwrap(), point_count);
-    assert_eq!(
-        body["data"]["total_original_reads"].as_i64().unwrap(),
-        point_count
-    );
-    assert_eq!(body["data"]["total_merged_reads"].as_i64().unwrap(), merged);
 }
 
 #[tokio::test]
@@ -571,12 +443,12 @@ async fn anon_read_disabled_requires_token() {
     .await;
     assert_eq!(body["code"], 0, "夹具配置 reload 失败: {body}");
 
-    let (status, body) = call_anon(&app, "GET", "/api/devices/health").await;
+    let (status, body) = call_anon(&app, "GET", "/api/devices").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED.as_u16(), "{body}");
     assert_eq!(body["code"], 8000, "{body}");
 
     // 带 token 同样可读
-    let body = call(&app, "GET", "/api/devices/health", None).await;
+    let body = call(&app, "GET", "/api/devices", None).await;
     assert_eq!(body["code"], 0, "{body}");
 
     // 探针不受 allow_anon_read 影响

@@ -211,7 +211,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
     //
     // 路由按「URL 前缀唯一注册点」组织（见 `api/mod.rs` 的命名空间地图）：
     // `/api/devices*` 只在 `api::devices_routes`、`/api/points*` 只在
-    // `api::points_routes`。`device_ops` / `points_ops` 已无独立路由组。
+    // `api::points_routes`。`points_ops` 无独立路由组。
     let app = Router::new()
         .merge(health_routes)
         .merge(api::auth_routes(state.clone()))

@@ -46,14 +46,13 @@
 ## 三、纯元数据（保存即完成，无运行时行为，不提示）
 
 `schema_version`（内部迁移标记）、`point_trash`（回收站）、`license`（授权文件路径/配额）、
-`device_groups`、`device_assets`（分组与资产，由各自页面维护）。
 
 ## 四、持久化语义
 
 | 项 | 说明 |
 |---|---|
 | 配置文件 | `GATEWAY_CONFIG_PATH`（Linux 默认 `/etc/gateway/config.json`），整份原子替换 |
-| 配置域共享库 | `GATEWAY_VERSION_DB`（默认 `config/versions.db`）；承载限流规则、访问日志、计划任务、上行测试历史等表 |
+| 配置域共享库 | `GATEWAY_VERSION_DB`（默认 `config/versions.db`）；承载限流规则、访问日志、上行测试历史等表 |
 | 落盘失败 | 返回 500，磁盘、内存与运行态都保持旧配置（prepare 已成功但尚未 commit，预建资源自动释放） |
 | 载入老配置 | 磁盘加载路径遇到 `mqtt.enabled` 与 `sim_consumer.enabled` 同时为真（两个消费者分流同一批队列数据导致静默丢数）时，按存量策略**关掉模拟消费者后落盘**，不把老版本配置挡在门外；Web 交互式保存仍严格拒绝该组合，不让新配置继续写非法值 |
 | 热重启 | 不做进程自重启（主进程无法通过 API 重启），只热更新可分节 |

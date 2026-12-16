@@ -44,8 +44,8 @@ Gateway Platform 仓库所有文档的统一入口。按主题分类，便于快
 | 文档 | 说明 |
 |---|---|
 | [`docs/api-surface.md`](api-surface.md) | **全量端点清单**（REST + WebSocket，含鉴权层级与 handler）：由 `scripts/gen_api_surface.py` 从 `gateway-api/src/web/**/routes.rs` 生成，CI `--check` 校验，禁止手改 |
-| [`docs/api-access.md`](api-access.md) | 访问控制域（`/api/access/*`）REST 契约：限流规则 / 计划任务 / 访问日志 / 统计 |
-| [`docs/api-devices.md`](api-devices.md) | 设备运维域（`/api/devices/*`、`/api/device-groups/*`）REST 契约：通信质量 / 退避 / 健康分 / 影子 / 拓扑 / 资产 / 控制 / 分组，含已知偏差清单（原 `/api/discover` 已下线，等价能力见协议工具域 `POST /api/protocol-tools/slave-scan`） |
+| [`docs/api-access.md`](api-access.md) | 访问控制域（`/api/access/*`）REST 契约：限流规则 / 访问日志 / 统计 |
+| [`docs/api-devices.md`](api-devices.md) | 设备域通用响应约定与已下线运维端点说明（设备运维/分组/资产/健康/影子/拓扑均已删除） |
 | [`docs/api-protocol-tools.md`](api-protocol-tools.md) | 协议工具域（`/api/protocol-tools/*`、`/api/protocols/*`）REST 契约：发帧 / 抓包 / 回放 / 探测 / 扫描 / 从站模拟 / 转换规则；**§3 明确 4 处进程内临时态及留证据方式** |
 
 ## 现场运维

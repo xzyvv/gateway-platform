@@ -33,8 +33,7 @@ pub(crate) async fn ntp_sync(
 
 /// `/api/ntp/status` 响应：NTP 字段保持原结构（flatten），额外附上时钟可信度。
 ///
-/// 时钟不可信期间调度器会暂停全部计划任务；现场需要能直接看到原因，
-/// 而不是去翻日志。
+/// 现场需要能直接看到时钟是否可信与不可信原因，而不是去翻日志。
 ///
 /// NTP 原有字段以 JSON 值整体展开，不在此处声明其 Rust 类型：
 /// `web/api` 层只允许引用 gateway-core 的白名单模块（见 tests/arch_deps.rs）。
@@ -43,12 +42,10 @@ struct NtpStatusResponse {
     /// NTP 原有字段（整体展开，保持与旧契约一致）
     #[serde(flatten)]
     ntp: serde_json::Value,
-    /// 系统时钟是否可信（不可信时计划任务暂停）
+    /// 系统时钟是否可信
     clock_trusted: bool,
     /// 不可信原因；可信时为 null
     clock_untrust_reason: Option<String>,
-    /// 计划任务当前是否处于暂停
-    scheduled_tasks_paused: bool,
 }
 
 /// GET /api/ntp/status — NTP 状态与时钟可信度
@@ -67,7 +64,6 @@ pub(crate) async fn ntp_status(State(state): State<Arc<AppState>>) -> impl IntoR
 
     Json(NtpStatusResponse {
         clock_trusted: reason.is_none(),
-        scheduled_tasks_paused: reason.is_some(),
         clock_untrust_reason: reason,
         ntp: serde_json::to_value(ntp).unwrap_or(serde_json::Value::Null),
     })
@@ -89,14 +85,12 @@ mod tests {
             }),
             clock_trusted: false,
             clock_untrust_reason: Some("系统时间与 NTP 偏差 3600 秒".to_string()),
-            scheduled_tasks_paused: true,
         };
         let v = serde_json::to_value(resp).unwrap();
         assert_eq!(v["status"], "synced");
         assert_eq!(v["source"], "NTP");
         assert_eq!(v["offset_ms"], 3_600_000);
         assert_eq!(v["clock_trusted"], false);
-        assert_eq!(v["scheduled_tasks_paused"], true);
         assert!(v["clock_untrust_reason"].as_str().unwrap().contains("NTP"));
     }
 }
