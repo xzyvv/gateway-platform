@@ -141,7 +141,7 @@ function fwFmtPayloads(opt){
 /* ---------- 报警事件报文 ----------
    报警事件与数据共用同一条北向通道，靠 msgType 区分：msgType=alarm。
    event：raise 触发 / clear 恢复，同一事件持续触发只发一次 raise，恢复时按需补发 clear。
-   报文口径与 docs/api-contract.md 的告警事件一致：{gwId,devId,devName,msgType,seq,event,
+   报文口径与后端告警事件保持同源：{gwId,devId,devName,msgType,seq,event,
    ruleId,ruleName,level,pid,pointName,value,unit,threshold,hold,firstAtMs,atMs,hits}。 */
 function fwAlarmThreshold(r, unit){
   const u = unit ? ' ' + unit : '';

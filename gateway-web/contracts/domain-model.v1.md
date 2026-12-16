@@ -68,7 +68,7 @@
 
 ## 4. 错误与版本
 
-统一错误体 `Error`：`{ code, message, field?, detail? }`。详见 [openapi.v1.json](openapi.v1.json) 和 [docs/api-contract.md](../docs/api-contract.md)。
+统一错误体 `Error`：`{ code, message, field?, detail? }`。详见 [openapi.v1.json](openapi.v1.json) 和 [`docs/frontend-integration.md`](../../docs/frontend-integration.md)。
 
 - `revision` 单调递增；写操作带 `If-Match`。
 - 409 冲突响应返回当前 revision；前端保留草稿，提供重新加载 / 强制覆盖。

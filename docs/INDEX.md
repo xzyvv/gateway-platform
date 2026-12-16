@@ -136,7 +136,7 @@ Gateway Platform 仓库所有文档的统一入口。按主题分类，便于快
 
 | 文档 | 说明 |
 |---|---|
-| [`../gateway-web/README.md`](../gateway-web/README.md) | 工作台交接说明、页面规格与运行方式 |
+| [`../gateway-web/README.md`](../gateway-web/README.md) | 前端工作台运行模式、目录结构与校验命令 |
 | [`frontend-integration.md`](frontend-integration.md) | 前后端合并集成说明（字段映射 / 写链路 / 能力矩阵 / 部署 / mock 回退 / 回归） |
 | [`legacy-frontend/VISUAL_SPEC.md`](legacy-frontend/VISUAL_SPEC.md) | 旧 Vue 前端视觉规范（历史参考） |
 | [`legacy-frontend/README.md`](legacy-frontend/README.md) | 旧 Vue 前端结构与命令说明（历史参考） |

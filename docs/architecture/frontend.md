@@ -28,7 +28,7 @@
 | `js/06-live-bridge.js` | **live 模式适配桥**：拉取映射、实时值、状态轮询、写链路、模板同步、运行操作、日志流、系统只读数据、页面收敛 |
 | `js/99-boot.js` | 本地快照恢复（mock）、首屏默认选中、预览参数、适配层 bootstrap |
 
-- 资源：`gateway-web/contracts/`（v1.0 目标设计契约，见 §7）、`gateway-web/docs/`、`gateway-web/scripts/`、`gateway-web/迭代记录/`、`gateway-web/设计依据/`。
+- 资源：`gateway-web/contracts/`（v1.0 目标设计契约，见 §7）、`gateway-web/scripts/`（契约与回归脚本）、`gateway-web/README.md`。
 
 ---
 

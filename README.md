@@ -92,7 +92,7 @@ cargo test -p gateway-api --lib
 - [`gateway-core/scripts/README.md`](gateway-core/scripts/README.md) — CI / 性能脚本说明
 - [`docs/frontend-integration.md`](docs/frontend-integration.md) — 前后端合并集成说明（字段映射 / 能力矩阵 / 部署 / mock 回退）
 - [`docs/architecture/frontend.md`](docs/architecture/frontend.md) — 当前前端架构与回归口径（旧 Vue 版留档见 `docs/legacy-frontend/`）
-- [`gateway-web/README.md`](gateway-web/README.md) — 工作台交接说明与页面规格
+- [`gateway-web/README.md`](gateway-web/README.md) — 前端工作台运行模式、目录结构与校验命令
 - [`gateway-desktop/README.md`](gateway-desktop/README.md) — Tauri 桌面端说明
 
 ## 开源许可
