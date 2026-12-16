@@ -12,8 +12,8 @@ use axum::{
 };
 
 use super::{
-    clear_test_history, export_template, get_uplink_config, import_template, list_template_vars,
-    list_test_history, save_uplink_config, test_uplink,
+    clear_test_history, get_uplink_config, import_template, list_template_vars, list_test_history,
+    save_uplink_config, test_uplink,
 };
 use crate::web::types::{require_auth, require_auth_if_anon_disabled, AppState};
 
@@ -23,7 +23,6 @@ pub fn uplink_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     let read = Router::new()
         .route("/api/uplink/config", get(get_uplink_config))
         .route("/api/uplink/vars", get(list_template_vars))
-        .route("/api/uplink/template/export", get(export_template))
         .route("/api/uplink/test/history", get(list_test_history))
         .route_layer(from_fn_with_state(
             state.clone(),

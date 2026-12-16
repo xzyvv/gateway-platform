@@ -182,74 +182,6 @@ async fn create_and_update_reject_duplicate_di_with_structured_details() {
 }
 
 #[tokio::test]
-async fn batch_edit_rejects_only_conflicting_item_and_keeps_other_changes() {
-    let (state, app) = setup().await;
-    for (id, di) in [("p1", "00010000"), ("p2", "00020000")] {
-        let (_, body) = call(
-            &app,
-            "POST",
-            "/api/devices/dev1/points",
-            Some(payload(&point(id, di))),
-        )
-        .await;
-        assert_eq!(body["code"], 0, "创建夹具失败: {body}");
-    }
-
-    let (_, body) = call(
-        &app,
-        "POST",
-        "/api/point-tools/batch",
-        Some(json!({
-            "action": "edit",
-            "add": [payload(&point("p3", "00010000")), payload(&point("p4", "00040000"))],
-            "update": [],
-            "delete": []
-        })),
-    )
-    .await;
-    let data = &body["data"];
-    assert_eq!(data["status"], "partial", "批量结果: {body}");
-    assert_eq!(data["accepted"], 1);
-    assert_eq!(data["errors"], 1);
-    let results = data["results"].as_array().unwrap();
-    let p3 = results.iter().find(|r| r["id"] == "p3").unwrap();
-    let p4 = results.iter().find(|r| r["id"] == "p4").unwrap();
-    assert_eq!(p3["status"], "error");
-    assert_eq!(p3["reason_code"], "point_data_id_dup");
-    assert_eq!(p3["conflict_with"], "p1");
-    assert_eq!(p4["status"], "accepted");
-    assert_eq!(stored_ids(&state), vec!["p1", "p2", "p4"]);
-}
-
-#[tokio::test]
-async fn upsert_import_is_atomic_when_any_new_di_conflicts() {
-    let (state, app) = setup().await;
-    let (_, body) = call(
-        &app,
-        "POST",
-        "/api/devices/dev1/points",
-        Some(payload(&point("p1", "00010000"))),
-    )
-    .await;
-    assert_eq!(body["code"], 0);
-
-    let (status, body) = call(
-        &app,
-        "POST",
-        "/api/point-tools/batch",
-        Some(json!({
-            "action": "upsert",
-            "points": [payload(&point("p2", "00020000")), payload(&point("p3", "00010000"))]
-        })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["details"]["reason_code"], "point_data_id_dup");
-    assert_eq!(body["details"]["conflicts"][0]["point_id"], "p3");
-    assert_eq!(stored_ids(&state), vec!["p1"], "整批导入必须原子回滚");
-}
-
-#[tokio::test]
 async fn unused_template_rejects_internal_duplicate_di_before_save() {
     let (state, app) = setup().await;
     let template = json!({
@@ -315,41 +247,6 @@ async fn referenced_template_checks_expanded_conflict_and_unchanged_resave_is_al
             .points
             .is_empty(),
         "冲突模板必须在写入前拒绝"
-    );
-}
-
-#[tokio::test]
-async fn batch_update_rejects_conflicting_di_and_preserves_original_row() {
-    let (state, app) = setup().await;
-    for (id, di) in [("p1", "00010000"), ("p2", "00020000")] {
-        let (_, body) = call(
-            &app,
-            "POST",
-            "/api/devices/dev1/points",
-            Some(payload(&point(id, di))),
-        )
-        .await;
-        assert_eq!(body["code"], 0);
-    }
-    let mut changed = point("p2", "00010000");
-    changed.name = Some("批量改成冲突 DI".into());
-    let (_, body) = call(
-        &app,
-        "POST",
-        "/api/point-tools/batch",
-        Some(json!({"action": "edit", "add": [], "update": [payload(&changed)], "delete": []})),
-    )
-    .await;
-    let data = &body["data"];
-    assert_eq!(data["errors"], 1, "批量 update: {body}");
-    assert_eq!(data["results"][0]["reason_code"], "point_data_id_dup");
-    let stored = state.config.load_full();
-    let p2 = stored.points.iter().find(|p| p.id == "p2").unwrap();
-    assert_eq!(p2.data_id.as_deref(), Some("00020000"));
-    assert_eq!(
-        p2.name.as_deref(),
-        Some("p2"),
-        "整行必须恢复，不能只回滚 DI"
     );
 }
 

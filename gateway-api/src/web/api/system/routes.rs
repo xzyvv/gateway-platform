@@ -28,10 +28,10 @@ use axum::{
 };
 
 use crate::web::api::{
-    cellular_status, disk_health_history, get_health_report, get_metrics, get_status, get_version,
+    disk_health_history, get_health_report, get_metrics, get_status, get_version,
     list_certificates, list_dead_letters, list_heal_events, list_services, north_status,
-    ntp_status, ntp_sync, passthrough_sessions, purge_dead_letters, renew_certificate,
-    replay_dead_letter, restart_service, test_webhook, upload_certificate,
+    ntp_status, ntp_sync, purge_dead_letters, renew_certificate, replay_dead_letter,
+    restart_service, test_webhook, upload_certificate,
 };
 use crate::web::types::{require_auth, require_auth_if_anon_disabled, AppState};
 
@@ -49,8 +49,6 @@ pub fn system_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/health/report", get(get_health_report))
         .route("/api/ntp/status", get(ntp_status))
         .route("/api/metrics", get(get_metrics))
-        .route("/api/cellular/status", get(cellular_status))
-        .route("/api/passthrough/sessions", get(passthrough_sessions))
         .route("/api/north/status", get(north_status))
         .route("/api/north/dead-letters", get(list_dead_letters))
         .route("/api/health/disk/history", get(disk_health_history))

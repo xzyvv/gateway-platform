@@ -94,22 +94,6 @@ pub async fn save_uplink_config(
     do_save_uplink_config(&state, req, "uplink template update").await
 }
 
-// ===== 模板导入/导出 =====
-
-/// 导出当前模板（细粒度：只返回模板字符串与 enabled 状态，不带其他配置）
-pub async fn export_template(State(state): State<Arc<AppState>>) -> Resp {
-    let cfg = state.config.load();
-    let template = cfg.mqtt.payload_template.clone().unwrap_or_default();
-    let enabled = !template.trim().is_empty();
-    ok(serde_json::json!({
-        "template": template,
-        "enabled": enabled,
-        "encoding": "json_lines",
-        "max_bytes": 4096,
-        "exported_at": Utc::now().to_rfc3339(),
-    }))
-}
-
 /// 导入模板：编译校验 + 写盘 + 热重载（复用 save 逻辑）
 pub async fn import_template(
     State(state): State<Arc<AppState>>,

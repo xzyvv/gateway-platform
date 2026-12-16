@@ -36,7 +36,7 @@
 | `points_routes` | 分层 | **`/api/points*` 唯一注册点**：点位 CRUD / 回收站（原 `config`）+ 即时读写 + 虚拟点位 / 批量工具（原 `points_ops`） |
 | `config_routes` | 分层 | **`/api/config*` 唯一注册点** + `/api/buses/*`（热重载 / 校验 / 差异计算） |
 | `uplink_routes` | 分层 | 上送通道配置 + 上送测试 |
-| `diagnostics_routes` | 分层 | **`/api/diagnostics*` 唯一注册点**：诊断聚合 / 日志 tail 与归档 / 只读 Shell（受 `remote-shell` 门控） |
+| `diagnostics_routes` | 分层 | **`/api/diagnostics*` 唯一注册点**：诊断聚合 / 日志 tail 与归档（只读 Shell 的 HTTP 入口已删除） |
 | `access_routes` | 分层 | 限流规则与计划任务 |
 | `protocol_tools_routes` | 分层 | 协议工具（报文解析/组帧/连通性测试等） |
 | `fallback_service` | — | 静态托管 `GATEWAY_WEB_DIR`（默认 `./ui-dist`）+ SPA fallback；`index.html` 缺失时回退编译进二进制的 `builtin_ui.html`（`/api`、`/health` 未命中回 404 JSON） |
@@ -52,7 +52,6 @@
 | POST | `/api/auth/password` | 修改密码 |
 | GET | `/api/config` | 获取完整配置 |
 | POST | `/api/config` | 保存配置（热加载） |
-| POST | `/api/config/diff` | 配置差异计算 |
 | GET | `/api/status` | 网关运行状态 |
 | GET | `/api/metrics` | Prometheus 风格指标 |
 | GET | `/api/realtime` | **WebSocket** 实时数据推送 |
@@ -60,7 +59,6 @@
 | GET | `/api/history` | 历史数据查询 |
 | GET | `/api/history/export` | 历史数据 CSV 导出 |
 | GET | `/api/points/{id}/read` | 立即读取单个点位 |
-| POST | `/api/point-tools/batch` | 点位批量导入 |
 | GET | `/api/point-tools/export` | 配置点位批量导出（CSV/JSON 的前端另存数据源） |
 | POST | `/api/point-tools/write` | 点位统一写入口 |
 | POST | `/api/discover` | 设备发现 |
@@ -68,9 +66,7 @@
 | GET | `/api/audit/logs` | 审计日志 |
 | GET/POST/DELETE | `/api/templates` | 设备模板管理 |
 | GET | `/api/north/status` | 北向服务统一状态 |
-| GET | `/api/cellular/status` | 蜂窝网络状态 |
 | GET | `/api/certificates` | X.509 证书信息（列表项含 `days_remaining` / `cert_path`） |
-| GET | `/api/passthrough/sessions` | 透传会话列表 |
 | GET | `/api/health/disk/history` | 磁盘健康历史 |
 
 #### 测点批量导出 / 导入的往返语义
@@ -137,7 +133,7 @@
 | **OPC UA Server** | async-opcua | 北向暴露点位给 OPC UA Client |
 | **Modbus Server** | 自研 | 北向暴露点位给 Modbus 主站 |
 | **透传 (Passthrough)** | MQTT | 跳过边缘聚合+队列，低延迟直发 |
-| **模拟消费者 (SimConsumer)** | 内置 | 无 MQTT 时的兜底消费者：按批 `dequeue → 处理 → ack` 消费队列但不外发数据，用于消除 `has_consumer=false` 的告警歧义（配置项 `sim_consumer`，默认关闭，与 MQTT 互斥）；**运行时可启停**（`POST /api/sim_consumer/start|stop`，状态见 `GET /api/sim_consumer/status`），指标 `gateway_sim_consumer_consumed_total` / `gateway_sim_consumer_batches_total` / `gateway_sim_consumer_running` |
+| **模拟消费者 (SimConsumer)** | 内置 | 无 MQTT 时的兜底消费者：按批 `dequeue → 处理 → ack` 消费队列但不外发数据，用于消除 `has_consumer=false` 的告警歧义（配置项 `sim_consumer`，默认关闭，与 MQTT 互斥）；仅随启动配置启用（原 HTTP 启停端点已删除），指标 `gateway_sim_consumer_consumed_total` / `gateway_sim_consumer_batches_total` / `gateway_sim_consumer_running` |
 
 `NorthDispatcher` 消费北向专用无损队列 `NorthFeed`，将采集数据分发给所有已注册的 `NorthConnector`。
 

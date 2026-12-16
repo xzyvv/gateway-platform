@@ -10,7 +10,6 @@
 //! - POST   /api/devices                          -> create_device（config）
 //! - PUT    /api/devices/{id}                     -> update_device（config）
 //! - DELETE /api/devices/{id}                     -> delete_device（config）
-//! - GET    /api/devices/points                   -> list_points_batch（config，ids 逗号分隔）
 //! - GET    /api/devices/{id}/points              -> list_points（config）
 //! - POST   /api/devices/{id}/points              -> create_point（config）
 //! - GET    /api/devices/assets                   -> list_assets
@@ -66,8 +65,8 @@ use super::{
 // 由 `web::api` 的扁平重导出统一暴露（见 `web/api/mod.rs`）。
 use crate::web::api::{
     add_device_to_group, create_device, create_group, create_point, delete_device, delete_group,
-    get_asset, list_assets, list_devices, list_groups, list_health, list_points, list_points_batch,
-    list_shadows, remove_device_from_group, update_asset, update_device, update_group,
+    get_asset, list_assets, list_devices, list_groups, list_health, list_points, list_shadows,
+    remove_device_from_group, update_asset, update_device, update_group,
 };
 use crate::web::types::{require_auth, require_auth_if_anon_disabled, AppState};
 
@@ -76,7 +75,6 @@ pub fn devices_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     // === 设备 CRUD（原 config 路由组，保留 ConfigEntry 分类标记）===
     let crud_read = Router::new()
         .route("/api/devices", get(list_devices))
-        .route("/api/devices/points", get(list_points_batch))
         .route("/api/devices/:id/points", get(list_points))
         .route_layer(from_fn_with_state(
             state.clone(),

@@ -3,7 +3,7 @@
 //! 模块划分（C24 行数预算，行为不变）：
 //! - 本文件：探活 / 就绪、运行总览状态、Prometheus 指标
 //! - `components`：组件健康快照采集（`/health/ready` 与 `/api/health/report` 共用）
-//! - `north`：蜂窝状态 / 透传会话 / 北向统一状态 / 磁盘健康历史
+//! - `north`：北向统一状态 / 磁盘健康历史
 //! - `report`：健康聚合报告与问题清单推导（`/api/health/report`）
 use super::*;
 use crate::web::services::{capacity_pressure_rows, BACKLOG_WARN_ROWS, BACKPRESSURE_ROWS};
@@ -15,7 +15,7 @@ mod north;
 mod report;
 
 pub(crate) use components::collect_components;
-pub(crate) use north::{cellular_status, disk_health_history, north_status, passthrough_sessions};
+pub(crate) use north::{disk_health_history, north_status};
 pub(crate) use report::get_health_report;
 
 // 以下仅测试模块经 `use super::*` 消费，lib 构建中无直接使用方。

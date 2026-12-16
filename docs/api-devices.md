@@ -82,7 +82,6 @@
 | GET | `/api/devices/shadows` | `list_shadows` | 读 |
 | GET | `/api/devices/topology` | `device_topology` | 读 |
 | GET | `/api/devices/assets` | `list_assets` | 读 |
-| GET | `/api/devices/points?ids=...&ids=...` | `list_points_batch` | 读 |
 | GET | `/api/devices/{id}/points` | `list_points` | 读 |
 | POST | `/api/devices/{id}/points` | `create_point` | 写 |
 | GET | `/api/devices/{id}/asset` | `get_asset` | 读 |

@@ -2112,10 +2112,8 @@
   function applyLiveUiState(){
     if(typeof document === 'undefined') return;
     const rail = document.querySelector('.menu-rail');
-    const guards = {
-      forward: '实时模式：后端仅有全局 mqtt / webhook 配置节，未提供北向目标与规则 CRUD，本页仅离线演示可用',
-      alarm: '实时模式：后端仅支持点位级 alarm_high / alarm_low，未提供报警规则 CRUD，本页仅离线演示可用'
-    };
+    /* P2-A/P2-B：报警页与北向页已在 live 下切换为真实后端能力视图（阈值告警 / 单目标北向配置），不再禁用入口 */
+    const guards = {};
     Object.keys(guards).forEach(page => {
       const item = rail && rail.querySelector('.rail-item[data-page="' + page + '"]');
       if(!item) return;
@@ -2173,9 +2171,7 @@
   function wrapLivePageRenderers(){
     if(typeof window === 'undefined') return;
     const specs = [
-      ['renderAlarm', 'alarm', '实时模式：后端仅支持点位级报警上下限（alarm_high / alarm_low），未提供报警规则 CRUD 与告警事件接口；本页编辑入口已禁用（仅离线演示可用）。', ['alNew','alReset','alBatchNew','alSave','alDel','alTest','alCopy','alHistory']],
-      ['renderForward', 'forward', '实时模式：后端仅有全局 mqtt / webhook 配置节，未提供北向目标 / 规则 / 场景预设 CRUD；保存操作会被拦截（仅离线演示可用）。', ['fwSave','fwApply','fwNew','fwAddRule','fwSavePreset']],
-      ['renderToolbox', 'toolbox', '实时模式：报文解析 / 寄存器计算 / 时间戳转换 / 点表导出为本地工具可正常使用；串口调试为本地模拟（不下发网关真实串口），端口扫描仅读取已配置通道（不探测硬件）。', []]
+      ['renderToolbox', 'toolbox', '实时模式：本地工具（报文解析 / 寄存器计算 / 时间戳转换 / 点表导出）与「后端调试」工具（报文发送 / 自动识别 / 从站与寄存器扫描 / 抓包回放 / 从站模拟器 / IEC104 IOA）均已接入；串口调试助手仍为本地模拟。', []]
     ];
     specs.forEach(([fn, page, text, disableIds]) => {
       const orig = window[fn];
@@ -2315,6 +2311,15 @@
     getSystemCache: function(){ return state.sysCache; },
     loadOverviewLive: loadOverviewLive,
     getOverviewCache: function(){ return state.overviewCache; },
+    getRemoteConfig: function(){ return state.remoteCfg; },
+    reloadRemoteCfg: async function(){
+      const fresh = await GwApi.getConfig().catch(() => null);
+      if(fresh){
+        state.remoteCfg = fresh;
+        state.remotePointIds = new Set((fresh.points || []).map(p => asText(p && p.id)).filter(Boolean));
+      }
+      return fresh;
+    },
     openAuditModal: openAuditModal,
     saveVirtualPoint: saveVirtualPoint,
     deleteVirtualPoints: deleteVirtualPoints,

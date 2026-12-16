@@ -12,9 +12,7 @@
 //!
 //! 点位工具（批量写 / 导出 / 虚拟点位 / 批量偏移 / 克隆 / 查找替换）：
 //! - POST   /api/point-tools/write                    -> points_write_unified（唯一写入口）
-//! - POST   /api/point-tools/batch                    -> points_batch
 //! - GET    /api/point-tools/export                   -> export_points
-//! - GET    /api/point-tools/address-index            -> points_address_index（轻量寻址索引，含模板展开）
 //! - GET    /api/point-tools/template-expanded         -> template_expanded_count（指定设备的模板展开点位数量）
 //! - GET    /api/point-tools/virtual                  -> list_virtual_points
 //! - POST   /api/point-tools/virtual                  -> create_virtual_point
@@ -74,10 +72,7 @@ use axum::{
     Router,
 };
 
-use super::{
-    export_points, point_read_now, points_address_index, points_batch, points_write_unified,
-    template_expanded_count,
-};
+use super::{export_points, point_read_now, points_write_unified, template_expanded_count};
 // CRUD handler 来自 `config`，批量/虚拟点位 handler 来自 `points_ops`，
 // 均由 `web::api` 扁平重导出（见 `web/api/mod.rs`）。
 use crate::web::api::{
@@ -118,7 +113,6 @@ pub fn points_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     let live = Router::new()
         .route("/api/points/:id/read", get(point_read_now))
         .route("/api/point-tools/write", post(points_write_unified))
-        .route("/api/point-tools/batch", post(points_batch))
         .route_layer(from_fn_with_state(state.clone(), require_auth));
 
     // === 虚拟点位（基础能力：公式派生）===
@@ -148,7 +142,6 @@ pub fn points_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/point-tools/export", get(export_points))
         // 轻量只读寻址索引：只含 id/device/protocol/data_id/address/bus/name，
         // 但覆盖模板展开后的运行期点位，供前端做 ID / DI 冲突预检。
-        .route("/api/point-tools/address-index", get(points_address_index))
         // 指定设备的模板展开点位数量：只读计算字段，不进 GET /api/config 的持久化结构，
         // 供「设备级字节序整批统一」预览影响范围使用。
         .route(

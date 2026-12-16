@@ -228,7 +228,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .merge(api::access_routes(state.clone()))
         .merge(api::protocol_tools_routes(state.clone()))
         .merge(api::quality_routes(state.clone()))
-        .merge(api::sim_consumer_routes(state.clone()))
         .fallback_service(static_service)
         // P1-1：统一响应信封兜底。必须挂在 CompressionLayer **内层**（先包装后压缩），
         // 否则要在解压后的 body 上识别信封。豁免路径见 middleware::is_envelope_exempt。

@@ -55,7 +55,7 @@ server → `async-opcua-server`、`async-opcua-nodes`、`async-opcua-core-namesp
 | `encryption` | SQLite 加密（SQLCipher） | `gateway-core` | 落盘数据库不加密 |
 | `tracing` | 数据管道 `#[instrument]` / `info_span!` 埋点 | `gateway-core` | 不展开埋点宏 |
 | `tracing-otlp` | OTLP 远程 trace 导出（→ Jaeger/Tempo/Grafana），隐含 `tracing` | `gateway-core` | 不编译 opentelemetry 栈 |
-| `remote-shell` | 远程诊断只读 Shell（`/api/diagnostics/exec`） | `gateway-core` → `gateway-api` → `gatewayd` 链式转发 | 路由与鉴权保留，返回 400 `remote shell is disabled in this build (rebuild with --features remote-shell)` |
+| `remote-shell` | 远端诊断只读 Shell（core 能力；原 `/api/diagnostics/exec` HTTP 入口已删除） | `gateway-core` → `gateway-api` → `gatewayd` 链式转发 | core 不编译 shell 白名单/执行模块，Web 无对应路由 |
 | `test-support` | 测试签发辅助：`license::issuer_support`（一次性 Ed25519 钥对生成，内含 clippy 豁免的 `unwrap`） | `gateway-core`（`gateway-api` 的 dev-dependencies 已自动启用） | 模块不编译；`gatewayd` / `gateway-desktop` 等发行二进制不含该代码，panic 面不出现在生产构建 |
 
 `remote-shell` 的特殊之处：它跨越三个 crate，通过 Cargo feature 依赖链逐层转发，

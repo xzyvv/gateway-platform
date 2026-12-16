@@ -1,7 +1,6 @@
 //! 配置写接口集成测试（决策清单 P1-4 补差集）
 //!
-//! 覆盖 `docs/api-surface.md` 中此前无测试的 2 个写端点：
-//! - POST /api/config/diff        字段级差异
+//! 覆盖写端点：
 //! - POST /api/config/reload      热重载（磁盘配置缺失 / 正常两条路径）
 
 mod common;
@@ -47,53 +46,6 @@ fn payload(v: serde_json::Value) -> serde_json::Value {
 
 fn current_config(state: &Arc<gateway_api::web::AppState>) -> GatewayConfig {
     state.config.load_full().as_ref().clone()
-}
-
-#[tokio::test]
-async fn config_diff_reports_only_changed_sections() {
-    let state = common::mock_state::mock_app_state();
-    let app = gateway_api::web::build_router(state.clone());
-    let cfg = current_config(&state);
-
-    // 1) 原样回传 → 无变化
-    let resp = app
-        .clone()
-        .oneshot(req(
-            "POST",
-            "/api/config/diff",
-            Some(serde_json::to_value(&cfg).unwrap()),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let body = payload(json_body(resp).await);
-    assert_eq!(body["has_changes"], false);
-    assert_eq!(body["changed_fields"], serde_json::json!([]));
-
-    // 2) 只改 points → 差异只报 points，不夹带其它分节
-    let mut changed = cfg.clone();
-    changed.points = vec![gateway_core::config::PointConfig {
-        id: "diff-p1".into(),
-        bus: "bus0".into(),
-        protocol: "modbus".into(),
-        address: "1".into(),
-        address_num: Some(1),
-        slave_id: Some(1),
-        interval: 10,
-        ..Default::default()
-    }];
-    let resp = app
-        .oneshot(req(
-            "POST",
-            "/api/config/diff",
-            Some(serde_json::to_value(&changed).unwrap()),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::OK);
-    let body = payload(json_body(resp).await);
-    assert_eq!(body["has_changes"], true);
-    assert_eq!(body["changed_fields"], serde_json::json!(["points"]));
 }
 
 #[tokio::test]

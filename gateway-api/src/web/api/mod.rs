@@ -47,7 +47,6 @@ mod points_ops;
 mod protocol_tools;
 mod quality;
 mod realtime;
-mod sim_consumer;
 mod system;
 mod uplink;
 
@@ -69,6 +68,5 @@ pub(crate) use points_ops::*;
 pub(crate) use protocol_tools::protocol_tools_routes;
 pub(crate) use quality::quality_routes;
 pub(crate) use realtime::*;
-pub(crate) use sim_consumer::sim_consumer_routes;
 pub(crate) use system::*;
 pub(crate) use uplink::uplink_routes;

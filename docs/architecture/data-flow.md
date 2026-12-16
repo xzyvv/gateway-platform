@@ -66,31 +66,9 @@ Web「按设备统计通信质量 / 最后成功采集」），而不是退化�
   会被消费掉却不上报（静默丢数）。故 MQTT 已启用时只告警、不自动启动模拟消费者。
 - 停机：走北向统一停机序（先发停止信号，再 await run 循环退出），不留孤儿 task。
 
-#### 7.2.1 运行时可控
+#### 7.2.1 启停方式
 
-`sim_consumer` 是**运行时可启停**的组件，配置与运行期开关是两件事：
-
-- 配置里的 `enabled` 只表示「**启动时是否自动拉起**」，不表示「当前是否在跑」；
-- 运行期的开关由 API 控制，状态接口同时下发二者（`enabled` = 配置意图，
-  `running` = 实际运行态），缺一不可：只看 `enabled` 无法区分「配置开了但被
-  MQTT 互斥挡住」与「根本没配」，只看 `running` 又无法解释「为什么没跑」。
-
-| 端点 | 方法 | 说明 |
-|------|------|------|
-| `/api/sim_consumer/status` | GET | 状态快照（`running` / `enabled` / `consumed` / `batches` / `queue_len` / `last_consumed_at_ms` / `started_at_ms` / `uptime_ms` / `batch_size` / `interval_ms` / `log_every` / `blocked_reason`） |
-| `/api/sim_consumer/start` | POST | 启动；body 可选 `{ batch_size?, interval_ms?, log_every? }` |
-| `/api/sim_consumer/stop` | POST | 停止 |
-
-语义约定：
-
-- `start` 幂等：已在运行时返回 **409**（`code=4010`）；MQTT 已启用时同样 409，
-  状态接口的 `blocked_reason` 给出可读原因 `mqtt_enabled`。
-- `stop` 幂等：未在运行时返回 **409**；返回前会**等到 run 循环真正退出**
-  （上限 5s），故接口返回后队列不会再被消费。
-- 运行参数（`batch_size` / `interval_ms` / `log_every`）**运行中不可改**：
-  `update_params` 返回错误（`config error: sim consumer 正在运行：…`），
-  需先 `stop` 再改再 `start`。
-- 读接口匿名可读（跟随 `web.allow_anon_read`），写接口需主 token。
+> 原 `/api/sim_consumer/status|start|stop` HTTP 端点已作为低风险冗余接口删除；模拟消费者仅由配置 `sim_consumer.enabled` 在启动时自动拉起（与 MQTT 互斥），运行状态可通过指标观察。
 
 #### 7.2.2 指标
 

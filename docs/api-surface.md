@@ -6,7 +6,7 @@
 
 **数据来源**：`gateway-api/src/web/mod.rs`（health 探针）+ `gateway-api/src/web/api/*/routes.rs`（各业务子域）。
 
-**统计**：16 个路由组 / 134 条唯一路径 / 161 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
+**统计**：15 个路由组 / 119 条唯一路径 / 146 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
 
 **鉴权说明**：`token` = 始终需要 `Authorization: Bearer <token>`；`token（allow_anon_read=true 时可匿名）` = 匿名只读开关打开时可不带 token；
 `无` = 公开端点。
@@ -58,7 +58,7 @@
 
 ## `config` — 配置域（config / project / buses）
 
-入口函数：`config_routes`；端点数：8
+入口函数：`config_routes`；端点数：7
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
@@ -69,16 +69,14 @@
 | POST | `/api/config/validate` | token | `validate_config_report` |
 | GET | `/api/config` | token（`allow_anon_read=true` 时可匿名） | `get_config` |
 | POST | `/api/config` | token | `post_config` |
-| POST | `/api/config/diff` | token | `config_diff` |
 
 ## `devices` — 设备域（CRUD / 运维 / IO / 模板）
 
-入口函数：`devices_routes`；端点数：27
+入口函数：`devices_routes`；端点数：26
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
 | GET | `/api/devices` | token（`allow_anon_read=true` 时可匿名） | `list_devices` |
-| GET | `/api/devices/points` | token（`allow_anon_read=true` 时可匿名） | `list_points_batch` |
 | GET | `/api/devices/:id/points` | token（`allow_anon_read=true` 时可匿名） | `list_points` |
 | POST | `/api/devices` | token | `create_device` |
 | PUT | `/api/devices/:id` | token | `update_device` |
@@ -107,24 +105,19 @@
 
 ## `diagnostics` — 诊断（含日志流 / exec）
 
-入口函数：`diagnostics_routes`；端点数：14
+入口函数：`diagnostics_routes`；端点数：9
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
 | GET | `/api/diagnostics/bus-load` | token（`allow_anon_read=true` 时可匿名） | `list_bus_loads` |
-| GET | `/api/diagnostics/bus-load/:bus` | token（`allow_anon_read=true` 时可匿名） | `get_bus_load` |
-| GET | `/api/diagnostics/modbus-errors` | token（`allow_anon_read=true` 时可匿名） | `list_modbus_errors` |
-| GET | `/api/diagnostics/modbus-errors/issues` | token（`allow_anon_read=true` 时可匿名） | `list_common_issues` |
 | GET | `/api/diagnostics/stats` | token（`allow_anon_read=true` 时可匿名） | `get_stats_report` |
 | GET | `/api/diagnostics/schedule-optimize` | token（`allow_anon_read=true` 时可匿名） | `get_schedule_optimize` |
 | GET | `/api/diagnostics/schedule-timeline` | token（`allow_anon_read=true` 时可匿名） | `get_schedule_timeline` |
 | GET | `/api/diagnostics/logs/download` | token（`allow_anon_read=true` 时可匿名） | `download_logs` |
 | GET | `/api/diagnostics/logs/archives` | token（`allow_anon_read=true` 时可匿名） | `list_log_archives` |
-| POST | `/api/diagnostics/bus-load/refresh` | token | `refresh_bus_loads` |
 | POST | `/api/diagnostics/task-diag/:point_id` | token | `diagnose_point` |
 | GET | `/api/diagnostics/gateway` | token（`allow_anon_read=true` 时可匿名） | `get_gateway_diag` |
 | GET | `/api/diagnostics/logs` | token（`allow_anon_read=true` 时可匿名） | `diagnostics_logs_ws` |
-| POST | `/api/diagnostics/exec` | token | `diagnostics_exec` |
 
 ## `history` — 历史数据
 
@@ -146,7 +139,7 @@
 
 ## `points` — 点位域（CRUD / 回收站 / 即时读写 / 虚拟点位 / 批量）
 
-入口函数：`points_routes`；端点数：23
+入口函数：`points_routes`；端点数：21
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
@@ -158,14 +151,12 @@
 | POST | `/api/points/:id/restore` | token | `restore_point` |
 | GET | `/api/points/:id/read` | token | `point_read_now` |
 | POST | `/api/point-tools/write` | token | `points_write_unified` |
-| POST | `/api/point-tools/batch` | token | `points_batch` |
 | GET | `/api/point-tools/virtual` | token（`allow_anon_read=true` 时可匿名） | `list_virtual_points` |
 | POST | `/api/point-tools/virtual` | token | `create_virtual_point` |
 | POST | `/api/point-tools/virtual/:id/recalc` | token | `recalc_virtual_point` |
 | PUT | `/api/point-tools/virtual/:id` | token | `update_virtual_point` |
 | DELETE | `/api/point-tools/virtual/:id` | token | `delete_virtual_point` |
 | GET | `/api/point-tools/export` | token（`allow_anon_read=true` 时可匿名） | `export_points` |
-| GET | `/api/point-tools/address-index` | token（`allow_anon_read=true` 时可匿名） | `points_address_index` |
 | GET | `/api/point-tools/template-expanded` | token（`allow_anon_read=true` 时可匿名） | `template_expanded_count` |
 | GET | `/api/point-tools/offset` | token（`allow_anon_read=true` 时可匿名） | `offset_list` |
 | GET | `/api/point-tools/clone/devices` | token（`allow_anon_read=true` 时可匿名） | `clone_devices` |
@@ -232,19 +223,9 @@
 |---|---|---|---|
 | GET | `/api/realtime` | token（`allow_anon_read=true` 时可匿名） | `realtime_ws` |
 
-## `sim_consumer` — 内置模拟消费者
-
-入口函数：`sim_consumer_routes`；端点数：3
-
-| 方法 | 路径 | 鉴权 | 处理器 |
-|---|---|---|---|
-| GET | `/api/sim_consumer/status` | token（`allow_anon_read=true` 时可匿名） | `get_sim_consumer_status` |
-| POST | `/api/sim_consumer/start` | token | `start_sim_consumer` |
-| POST | `/api/sim_consumer/stop` | token | `stop_sim_consumer` |
-
 ## `system` — 系统（状态 / NTP / 指标 / 证书 / 看门狗 / 上行）
 
-入口函数：`system_routes`；端点数：20
+入口函数：`system_routes`；端点数：18
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
@@ -253,8 +234,6 @@
 | GET | `/api/health/report` | token（`allow_anon_read=true` 时可匿名） | `get_health_report` |
 | GET | `/api/ntp/status` | token（`allow_anon_read=true` 时可匿名） | `ntp_status` |
 | GET | `/api/metrics` | token（`allow_anon_read=true` 时可匿名） | `get_metrics` |
-| GET | `/api/cellular/status` | token（`allow_anon_read=true` 时可匿名） | `cellular_status` |
-| GET | `/api/passthrough/sessions` | token（`allow_anon_read=true` 时可匿名） | `passthrough_sessions` |
 | GET | `/api/north/status` | token（`allow_anon_read=true` 时可匿名） | `north_status` |
 | GET | `/api/north/dead-letters` | token（`allow_anon_read=true` 时可匿名） | `list_dead_letters` |
 | GET | `/api/health/disk/history` | token（`allow_anon_read=true` 时可匿名） | `disk_health_history` |
@@ -271,13 +250,12 @@
 
 ## `uplink` — 上行配置与上送测试
 
-入口函数：`uplink_routes`；端点数：8
+入口函数：`uplink_routes`；端点数：7
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
 | GET | `/api/uplink/config` | token（`allow_anon_read=true` 时可匿名） | `get_uplink_config` |
 | GET | `/api/uplink/vars` | token（`allow_anon_read=true` 时可匿名） | `list_template_vars` |
-| GET | `/api/uplink/template/export` | token（`allow_anon_read=true` 时可匿名） | `export_template` |
 | GET | `/api/uplink/test/history` | token（`allow_anon_read=true` 时可匿名） | `list_test_history` |
 | POST | `/api/uplink/config` | token | `save_uplink_config` |
 | POST | `/api/uplink/test` | token | `test_uplink` |

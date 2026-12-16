@@ -3,8 +3,8 @@
 //! 路由清单：
 //! - GET  /api/realtime -> realtime_ws
 //!
-//! `/api/diagnostics/logs`（WS tail）与 `/api/diagnostics/exec`（白名单 shell）已迁到
-//! `api/diagnostics/routes.rs` —— `/api/diagnostics*` 前缀只能有一个注册点。
+//! `/api/diagnostics/logs`（WS tail）已迁到 `api/diagnostics/routes.rs`；原
+//! `/api/diagnostics/exec`（白名单 shell）路由已删除。
 //!
 //! 鉴权策略：`allow_anon_read=false` 时要求 token。
 

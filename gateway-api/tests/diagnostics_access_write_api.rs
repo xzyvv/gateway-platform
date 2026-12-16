@@ -4,9 +4,7 @@
 //! - DELETE /api/access/rate-rules/:id
 //! - DELETE /api/access/scheduled-tasks/:id
 //! - POST   /api/access/scheduled-tasks/:id/run
-//! - POST   /api/diagnostics/bus-load/refresh
 //! - POST   /api/diagnostics/task-diag/:point_id
-//! - POST   /api/diagnostics/exec（默认构建下 remote-shell 关闭）
 
 mod common;
 
@@ -234,27 +232,6 @@ async fn scheduled_task_run_now_read_point_then_delete() {
 }
 
 #[tokio::test]
-async fn diagnostics_bus_load_refresh_returns_configured_bus() {
-    let app = state_with_point().await;
-
-    let body = call(&app, "POST", "/api/diagnostics/bus-load/refresh", None).await;
-    assert_eq!(body["code"], 0, "刷新总线负载失败: {body}");
-    let loads = body["data"].as_array().unwrap();
-    assert_eq!(loads.len(), 1, "配置里有 1 条总线: {body}");
-    assert_eq!(loads[0]["bus"], "bus0");
-    assert_eq!(loads[0]["bus_type"], "modbus");
-    // 首帧无基线：速率为 null 而不是伪造 0
-    assert_eq!(loads[0]["tx_rate"], serde_json::Value::Null);
-    assert_eq!(loads[0]["rx_rate"], serde_json::Value::Null);
-    assert!(loads[0]["history"].as_array().unwrap().is_empty());
-
-    // 再次刷新：不产生重复总线条目
-    let body = call(&app, "POST", "/api/diagnostics/bus-load/refresh", None).await;
-    assert_eq!(body["code"], 0);
-    assert_eq!(body["data"].as_array().unwrap().len(), 1);
-}
-
-#[tokio::test]
 async fn diagnostics_task_diag_reports_unknown_point_as_offline() {
     let app = state_with_point().await;
 
@@ -284,29 +261,4 @@ async fn diagnostics_task_diag_reports_unknown_point_as_offline() {
     assert_eq!(body["data"]["status"], "offline");
     assert!(!body["data"]["suggestion"].as_str().unwrap().is_empty());
     assert!(body["data"]["last_check_at_ms"].as_i64().unwrap() > 0);
-}
-
-// 仅在未启用 remote-shell 的构建里成立：全特性矩阵会打开该 feature，
-// 此时 exec 是执行分支而不是拒绝分支。
-#[cfg(not(feature = "remote-shell"))]
-#[tokio::test]
-async fn diagnostics_exec_is_disabled_without_remote_shell_feature() {
-    let state = common::mock_state::mock_app_state();
-    let app = gateway_api::web::build_router(state);
-
-    let body = call(
-        &app,
-        "POST",
-        "/api/diagnostics/exec",
-        Some(json!({ "command": "uname -a" })),
-    )
-    .await;
-    assert_eq!(body["code"], 4000);
-    assert!(
-        body["message"]
-            .as_str()
-            .unwrap()
-            .contains("remote shell is disabled"),
-        "默认构建必须明确拒绝而不是静默执行: {body}"
-    );
 }

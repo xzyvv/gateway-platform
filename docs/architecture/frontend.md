@@ -73,13 +73,15 @@
 - **历史数据**：`GET /api/history` 单点位查询（`step` 分钟 → `downsample` 秒），错误按 400/401/授权/5xx/网络细分中文原因、空数据单独提示；live 导出优先 `GET /api/history/export`（fetch + Bearer 下载 blob 并读取 `X-History-*` 提示），失败保留本地 CSV 兜底。
 - **系统信息与运维**：系统配置页分组接入真实数据与写操作——改密（`POST /api/auth/password`，自动切换轮换 token）、NTP 子集编辑（`GET /api/config` → validate → `POST /api/config`，二次确认热重载）、证书列表/上传/续期、日志归档带 token 下载、审计日志查询弹窗（`GET /api/audit/logs`）、看门狗服务/事件与内部服务重启（主进程禁用并说明）、健康报告与磁盘历史；`POST /api/ntp/sync` 立即校时保留。
 
-### 3.4 页面收敛（Step 6）
+### 3.4 页面收敛与 P2 功能化（Step 6 → P2）
 
-- 侧边栏「北向配置 / 报警配置」在 live 下禁用，点击 toast 说明原因；
-- 直接通过 URL 进入时在页面顶部注入实时模式横幅并禁用相关写按钮；
+- 侧边栏「北向配置 / 报警配置」原在 live 下禁用；P2 起改为真实后端能力视图，入口恢复可点；
 - 概览 KPI 使用 `/api/status` 真实字段，趋势区改用 `/api/diagnostics/stats` 真实汇总/错误分布/设备统计，通道负载优先 `/api/diagnostics/bus-load` 的 utilization，健康问题来自 `/api/health/report` 并入体检与待关注；隐藏「模拟数据」徽标；
 - 报警判定 `alarmTriggerList/alarmSyncEvents` 在 live 返回空，禁止用模拟采样伪造告警与日志；
-- 系统配置页不再展示 `SYS_DEFAULT` 演示值，字段全部只读来自后端。
+- **P2-A 阈值告警**：`renderAlarm` 在 live 转发到 `renderAlarmLive`，从 `config.points` 派生 `alarm_high/alarm_low` 列表，单点/批量通过 `PUT /api/points/:id` 写回并热重载；今日告警取 `/api/status.today_alerts`，最近报警日志取实时日志流；批量逐条提交并汇总失败原因；
+- **P2-B 北向单目标**：`renderForward` 在 live 转发到 `renderForwardLive`，展示 `/api/north/status`、MQTT/Webhook 表单（GET config → validate → 确认 → POST config，认证凭据脱敏占位留空保持原值）、`/api/webhook/test` 真实测试、死信列表/重投/清空、上行模板保存/预览/发送测试/导入导出/历史；多目标/规则/预设仅 mock 保留；
+- **P2-C 工具箱后端化**：live 下 `tbTools` 追加 7 个「后端真实」工具卡（报文发送+协议诊断+字段字典、自动识别、从站扫描、寄存器扫描、抓包与回放、从站模拟器、IEC104 IOA），复用 `/api/protocol-tools/*`；自动识别/寄存器扫描采用 start→轮询；总线占用类工具提示并支持暂停/恢复总线；串口调试助手仍为本地模拟；
+- 系统配置页不再展示 `SYS_DEFAULT` 演示值，字段全部来自后端。
 
 ---
 
@@ -109,7 +111,7 @@ cargo test --lib                              # 后端核心库单测
 cargo test -p gateway-api --lib               # Web API 单测
 ```
 
-- `regression.mjs` 自动用临时目录 + 临时配置启动 `gatewayd`（清理 `GATEWAY_*` 环境变量，复制内置模板到临时目录，动态端口），覆盖：静态入口与缓存头、匿名读 401/登录/坏 token/whoami、配置与模板读取、设备/点位/模板 CRUD、点位 `description`/`enabled` 落库与停用点不进入调度、整包地址互换校验/保存、config validate、写点位回执、历史查询、总线暂停/恢复、version/ntp/diagnostics/stats/logs/metrics、日志 tail、realtime 与 logs 的 WS 子协议握手；P1 新增立即读取、回收站 list/restore/purge/清空、虚拟点位 CRUD/recalc、查找替换/地址偏移/克隆/导出、证书/看门狗/健康报告/磁盘历史/总线负载/审计过滤、历史导出响应头、NTP 安全子集整包落盘、改密与 token 轮换（共 83 项断言）；不触碰仓库配置与数据文件。
+- `regression.mjs` 自动用临时目录 + 临时配置启动 `gatewayd`（清理 `GATEWAY_*` 环境变量，复制内置模板到临时目录，动态端口），覆盖：静态入口与缓存头、匿名读 401/登录/坏 token/whoami、配置与模板读取、设备/点位/模板 CRUD、点位 `description`/`enabled` 落库与停用点不进入调度、整包地址互换校验/保存、config validate、写点位回执、历史查询、总线暂停/恢复、version/ntp/diagnostics/stats/logs/metrics、日志 tail、realtime 与 logs 的 WS 子协议握手；P1 新增立即读取、回收站 list/restore/purge/清空、虚拟点位 CRUD/recalc、查找替换/地址偏移/克隆/导出、证书/看门狗/健康报告/磁盘历史/总线负载/审计过滤、历史导出响应头、NTP 安全子集整包落盘、改密与 token 轮换；P2 新增点位阈值 `alarm_high/alarm_low` 落库与清空、北向状态/死信/Webhook 测试、上行配置/变量/预览/模板保存/历史、协议清单/字段字典/预置帧/抓包/暂停总线后真实下发回执/从站扫描缺参拒绝/寄存器扫描列表/IEC104 空 IOA 拒绝/模拟器启动-改寄存器-停止；P3 删除新增 13 个已下线端点回归（返回 404/405）（共 103 项断言）；不触碰仓库配置与数据文件。
 - 也可用 `--base-url` + `--token` 复用已有实例（此时匿名读/登录断言按实例配置跳过或仍验证）。
 
 ### 6.2 浏览器手工回归口径
@@ -125,8 +127,10 @@ cargo test -p gateway-api --lib               # Web API 单测
 | live 点位工具 | 「读取」回填或中文失败提示；「点位回收站」可列表/恢复/彻底删除/清空；「批量工具」查找替换/地址偏移/克隆设备可用并热重载刷新 |
 | live 虚拟点位 | 新增虚拟点位源寄存器需匹配当前设备已有测点，保存后出现在同设备点表且描述显示公式；编辑/删除走 /api/point-tools/virtual |
 | live 系统页 | 各分组真实数据渲染：时间/NTP 可保存 NTP 配置、用户分组可改密、日志分组下载归档与审计查询、硬件分组健康报告/看门狗/磁盘趋势、关于分组证书列表/上传/续期；只读字段与禁用按钮有原因说明 |
-| live 禁用页 | 点击北向/报警入口提示原因且不切页；直接 `?page=forward|alarm` 显示实时模式横幅 |
-| mock 回归 | `?api=mock` 无登录层、保留模拟徽标/趋势与模拟历史、系统可编辑、北向/报警正常切换、日志有演示事件；live 专属菜单项（写入值/批量写入/回收站/批量工具/抽屉读值）隐藏且无 JS 错误 |
+| live 阈值告警 | 侧边栏「报警配置」可进入；点位阈值列表显示高限/低限/当前值/越限；保存/清空阈值成功提示且刷新后保持；批量设置对勾选点位生效并汇总失败；最近报警日志区可渲染 |
+| live 北向单目标 | 侧边栏「北向配置」可进入；北向状态表显示 mqtt/webhook 通道；MQTT/Webhook 表单可保存（二次确认+热重载）；Webhook 测试返回结构化结果；死信列表/重投/清空可用；上行模板预览/保存/测试发送/导入导出/历史可用 |
+| live 后端工具箱 | 工具箱出现 7 个「后端真实」工具卡；报文发送可暂停/恢复总线并输出请求/响应/错误；自动识别与寄存器扫描可轮询显示进度并中止；从站扫描输出在线地址表；抓包刷新/清空与回放输出逐帧比对；从站模拟器可启动/改寄存器/停止；IEC104 按 IOA 返回命中/未命中 null/全站快照 |
+| mock 回归 | `?api=mock` 无登录层、保留模拟徽标/趋势与模拟历史、系统可编辑、北向/报警仍为离线演示视图、工具箱仅 6 个本地工具（不含后端真实卡）、日志有演示事件；live 专属菜单项（写入值/批量写入/回收站/批量工具/抽屉读值）隐藏且无 JS 错误 |
 
 ---
 

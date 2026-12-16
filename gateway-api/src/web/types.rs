@@ -280,44 +280,6 @@ pub(crate) struct RunStatus {
     pub(crate) point_rows: Vec<DeviceStatus>,
 }
 
-/// 内置模拟消费者（SimConsumer）状态快照
-///
-/// 字段口径：
-///
-/// - `enabled` = **配置意图**（`[sim_consumer].enabled`，启动时是否自动拉起）；
-/// - `running` = **实际运行态**（run 循环是否在跑）。
-///
-/// 两者必须同时下发：只看 `enabled` 无法区分「配置开了但被 MQTT 互斥挡住」
-/// 与「根本没配」，只看 `running` 又无法解释「为什么没跑」。
-#[derive(Serialize, ts_rs::TS)]
-#[ts(export)]
-pub(crate) struct SimConsumerStatus {
-    /// 是否正在运行（实际运行态）。
-    pub(crate) running: bool,
-    /// 配置意图：启动时是否自动拉起。
-    pub(crate) enabled: bool,
-    /// 累计成功消费（ack）的数据条数。
-    pub(crate) consumed: u64,
-    /// 累计成功消费的批次数。
-    pub(crate) batches: u64,
-    /// 当前队列积压条数（实时读取队列长度）。
-    pub(crate) queue_len: usize,
-    /// 最近一次消费成功时刻（epoch 毫秒）；尚未消费过时为 null。
-    pub(crate) last_consumed_at_ms: Option<u64>,
-    /// 本次运行启动时刻（epoch 毫秒）；未运行时为 null。
-    pub(crate) started_at_ms: Option<u64>,
-    /// 本次运行已持续时长（毫秒）；未运行时为 null。
-    pub(crate) uptime_ms: Option<u64>,
-    /// 单批出队条数。
-    pub(crate) batch_size: usize,
-    /// 队列为空时的轮询间隔（毫秒）。
-    pub(crate) interval_ms: u64,
-    /// 每消费满多少条打一条 INFO 摘要日志（0 = 不打）。
-    pub(crate) log_every: usize,
-    /// 无法启动的可读原因（如 `mqtt_enabled`）；无阻塞时为 null。
-    pub(crate) blocked_reason: Option<String>,
-}
-
 /// 历史查询参数
 #[derive(Deserialize)]
 pub(crate) struct HistoryQuery {
@@ -500,9 +462,7 @@ mod export_ts {
         DeviceConfig::export_all_to(out).expect("DeviceConfig");
         crate::web::types::VersionInfo::export_all_to(out).expect("VersionInfo");
         crate::web::types::QueueThresholds::export_all_to(out).expect("QueueThresholds");
-        crate::web::types::RunStatus::export_all_to(out).expect("RunStatus");
-        crate::web::types::SimConsumerStatus::export_all_to(out).expect("SimConsumerStatus");
-        // D3：死信 DTO（列表响应里嵌 `DeadLetterDto[]`）
+        crate::web::types::RunStatus::export_all_to(out).expect("RunStatus"); // D3：死信 DTO（列表响应里嵌 `DeadLetterDto[]`）
         crate::web::traits::DeadLetterDto::export_all_to(out).expect("DeadLetterDto");
         gateway_core::south::protocol::registry::ProtocolCapabilities::export_all_to(out)
             .expect("ProtocolCapabilities");

@@ -2,10 +2,6 @@
 //!
 //! 路由：
 //! - GET  /api/diagnostics/bus-load                -> list_bus_loads
-//! - GET  /api/diagnostics/bus-load/{bus}          -> get_bus_load
-//! - POST /api/diagnostics/bus-load/refresh         -> refresh_bus_loads
-//! - GET  /api/diagnostics/modbus-errors           -> list_modbus_errors
-//! - GET  /api/diagnostics/modbus-errors/issues     -> list_common_issues
 //! - GET  /api/diagnostics/stats                   -> get_stats_report
 //! - GET  /api/diagnostics/schedule-timeline       -> get_schedule_timeline
 //! - POST /api/diagnostics/task-diag/{point_id}     -> diagnose_point
@@ -19,7 +15,6 @@
 pub mod bus_load;
 pub mod gateway_diag;
 pub mod log_download;
-pub mod modbus_errors;
 pub mod schedule_optimize;
 pub mod schedule_timeline;
 pub mod stats;
@@ -28,7 +23,6 @@ pub mod task_diag;
 pub(crate) use bus_load::*;
 pub(crate) use gateway_diag::*;
 pub(crate) use log_download::*;
-pub(crate) use modbus_errors::*;
 pub(crate) use schedule_optimize::*;
 pub(crate) use schedule_timeline::*;
 pub(crate) use stats::*;

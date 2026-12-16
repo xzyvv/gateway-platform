@@ -14,7 +14,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, OnceLock};
 
-use axum::extract::{Path, State};
+use axum::extract::State;
 use axum::Json;
 use parking_lot::Mutex;
 use serde::Serialize;
@@ -188,37 +188,4 @@ pub(crate) async fn list_bus_loads(
         })
         .collect();
     Ok(Json(ApiResponse::ok(list)))
-}
-
-pub(crate) async fn get_bus_load(
-    State(state): State<Arc<AppState>>,
-    Path(bus): Path<String>,
-) -> Result<Json<ApiResponse<BusLoad>>, ApiError> {
-    let cfg = state.config.load_full();
-    let b = cfg
-        .buses
-        .iter()
-        .find(|x| x.port_name == bus)
-        .ok_or_else(|| ApiError::not_found(format!("bus not found: {}", bus)))?;
-    let stats = state
-        .platform
-        .metrics
-        .scoped
-        .bus_snapshot(0)
-        .get(&b.port_name)
-        .copied()
-        .unwrap_or_default();
-    Ok(Json(ApiResponse::ok(build_bus_load(
-        &b.port_name,
-        &b.protocol,
-        &stats,
-        now_ms(),
-    ))))
-}
-
-pub(crate) async fn refresh_bus_loads(
-    State(state): State<Arc<AppState>>,
-) -> Result<Json<ApiResponse<Vec<BusLoad>>>, ApiError> {
-    // 与 list_bus_loads 一致：每次请求都会与上次累计值求差，调用即刷新
-    list_bus_loads(State(state)).await
 }

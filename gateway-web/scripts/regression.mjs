@@ -705,6 +705,153 @@ async function runTests(baseUrl, fixedToken) {
     log('当前 Node 运行时无全局 WebSocket，跳过 WS 握手断言');
   }
 
+  /* ---------- 13. P2：阈值告警 / 北向单目标 / 上行模板 / 协议工具 ---------- */
+  {
+    const cfg0 = dataOf(await api('GET', '/api/config')) || {};
+    const p0 = (cfg0.points || []).find((p) => p && p.id === 'smoke.reg0');
+    if (p0) {
+      const base = {
+        id: p0.id, device_id: p0.device_id ?? null, name: p0.name ?? null, bus: p0.bus || 'smoke-bus',
+        protocol: p0.protocol || 'modbus', address: p0.address || '30001', slave_id: p0.slave_id ?? null,
+        address_num: p0.address_num ?? null, data_id: p0.data_id ?? null, function_code: p0.function_code ?? null,
+        data_type: p0.data_type ?? null, byte_order: p0.byte_order ?? null, register_count: p0.register_count ?? null,
+        interval: p0.interval ?? 1, timeout_ms: p0.timeout_ms ?? null, scale: p0.scale ?? 1, offset: p0.offset ?? 0,
+        formula: p0.formula ?? null, ct_ratio: p0.ct_ratio ?? null, pt_ratio: p0.pt_ratio ?? null,
+        deadband: p0.deadband ?? 0, on_change: p0.on_change ?? false, unit: p0.unit ?? null,
+        alarm_high: 50, alarm_low: -10, aggregation: p0.aggregation ?? null, modbus_register: p0.modbus_register ?? null,
+        writable: p0.writable ?? false, write_min: p0.write_min ?? null, write_max: p0.write_max ?? null,
+        description: p0.description ?? null, enabled: p0.enabled !== false
+      };
+      const up = await api('PUT', '/api/points/smoke.reg0', base);
+      const cfgNow = dataOf(await api('GET', '/api/config')) || {};
+      const got = (cfgNow.points || []).find((p) => p && p.id === 'smoke.reg0') || {};
+      check('P2-A 点位 alarm_high / alarm_low 经 PUT 落库',
+        up.status === 200 && got.alarm_high === 50 && got.alarm_low === -10,
+        `status=${up.status} high=${got.alarm_high} low=${got.alarm_low}`);
+      const cleared = await api('PUT', '/api/points/smoke.reg0', Object.assign({}, base, { alarm_high: null, alarm_low: null }));
+      const cfgBack = dataOf(await api('GET', '/api/config')) || {};
+      const got2 = (cfgBack.points || []).find((p) => p && p.id === 'smoke.reg0') || {};
+      check('P2-A 点位阈值可清空', cleared.status === 200 && (got2.alarm_high === null || got2.alarm_high === undefined) && (got2.alarm_low === null || got2.alarm_low === undefined),
+        `status=${cleared.status} high=${got2.alarm_high} low=${got2.alarm_low}`);
+    } else {
+      check('P2-A 找到 smoke.reg0 点位配置', false, 'not found');
+    }
+  }
+  {
+    const ns = await api('GET', '/api/north/status');
+    const nsd = dataOf(ns) || {};
+    check('P2-B GET /api/north/status 返回通道与汇总',
+      ns.status === 200 && Array.isArray(nsd.channels) && nsd.channels.some((c) => c && c.name === 'mqtt') && nsd.aggregated && typeof nsd.healthy === 'boolean',
+      `status=${ns.status} channels=${(nsd.channels || []).length} healthy=${nsd.healthy}`);
+    const dl = await api('GET', '/api/north/dead-letters?protocol=http&limit=5');
+    const dld = dataOf(dl) || {};
+    check('P2-B GET /api/north/dead-letters 返回分页结构',
+      dl.status === 200 && Array.isArray(dld.items) && typeof dld.total === 'number' && dld.protocol === 'http',
+      `status=${dl.status} total=${dld.total} items=${(dld.items || []).length}`);
+    const wt = await api('POST', '/api/webhook/test', { url: 'http://127.0.0.1:1/hook', method: 'POST', headers: {}, body: '{}' });
+    const wtd = dataOf(wt) || {};
+    check('P2-B POST /api/webhook/test 返回测试结果结构',
+      wt.status === 200 && typeof wtd.ok === 'boolean' && typeof wtd.latency === 'number' && typeof wtd.status === 'number',
+      `status=${wt.status} ok=${wtd.ok} latency=${wtd.latency}`);
+  }
+  {
+    const uc = await api('GET', '/api/uplink/config');
+    const ucd = dataOf(uc) || {};
+    check('P2-B GET /api/uplink/config 返回 enabled/template',
+      uc.status === 200 && typeof ucd.enabled === 'boolean' && typeof ucd.template === 'string',
+      `enabled=${ucd.enabled} len=${(ucd.template || '').length}`);
+    const uv = await api('GET', '/api/uplink/vars');
+    const uvd = dataOf(uv) || [];
+    check('P2-B GET /api/uplink/vars 返回变量清单', uv.status === 200 && Array.isArray(uvd) && uvd.length >= 5 && uvd.every((v) => v && v.name),
+      `status=${uv.status} count=${uvd.length}`);
+    const ut = await api('POST', '/api/uplink/test', { template: '{"value":${value}}', vars: { value: 42 }, send: false });
+    const utd = dataOf(ut) || {};
+    check('P2-B POST /api/uplink/test send=false 渲染预览',
+      ut.status === 200 && utd.ok === true && utd.rendered === '{"value":42}' && !utd.publish,
+      `status=${ut.status} ok=${utd.ok} rendered=${utd.rendered}`);
+    const origTpl = ucd.template || '';
+    const saveUp = await api('POST', '/api/uplink/config', { enabled: true, template: '{"v":${value}}' });
+    const saveUpd = dataOf(saveUp) || {};
+    check('P2-B POST /api/uplink/config 保存模板并热重载',
+      saveUp.status === 200 && saveUpd.enabled === true && saveUpd.template === '{"v":${value}}',
+      `status=${saveUp.status} enabled=${saveUpd.enabled}`);
+    await api('POST', '/api/uplink/config', { enabled: !!ucd.enabled, template: origTpl });
+    const uh = await api('GET', '/api/uplink/test/history?limit=5');
+    check('P2-B GET /api/uplink/test/history 返回数组', uh.status === 200 && Array.isArray(dataOf(uh)), `status=${uh.status}`);
+  }
+  {
+    const protos = await api('GET', '/api/protocols');
+    const pd = dataOf(protos) || [];
+    check('P2-C GET /api/protocols 返回协议能力清单',
+      protos.status === 200 && Array.isArray(pd) && pd.length > 0 && typeof pd[0].name === 'string',
+      `status=${protos.status} count=${pd.length}`);
+    const pf = await api('GET', '/api/point-fields');
+    const pfd = dataOf(pf) || {};
+    check('P2-C GET /api/point-fields 返回字段字典',
+      pf.status === 200 && Array.isArray(pfd.data_types) && Array.isArray(pfd.byte_orders) && Array.isArray(pfd.units),
+      `status=${pf.status} types=${(pfd.data_types || []).length}`);
+    const presets = await api('GET', '/api/protocol-tools/packet-editor/presets');
+    const pre = dataOf(presets) || [];
+    check('P2-C GET /api/protocol-tools/packet-editor/presets 返回预置帧',
+      presets.status === 200 && Array.isArray(pre) && pre.length > 0 && typeof pre[0].hex === 'string',
+      `status=${presets.status} count=${pre.length}`);
+    const pk = await api('GET', '/api/protocol-tools/packet-capture/packets?limit=5');
+    check('P2-C GET packet-capture/packets 返回帧数组', pk.status === 200 && Array.isArray(dataOf(pk)), `status=${pk.status}`);
+    /* 暂停总线后真实下发（目标设备不存在 → 结构化超时/离线回执，不崩溃） */
+    await api('POST', '/api/buses/smoke-bus/pause');
+    const send = await api('POST', '/api/protocol-tools/packet-editor/send', { hex: '01 03 00 00 00 02', bus: 'smoke-bus', timeout_ms: 300 });
+    const sendOk = send.status === 200 && send.json && ((send.json.code === 0 && dataOf(send) && dataOf(send).request_hex) || (typeof send.json.code === 'number' && send.json.code !== 0));
+    check('P2-C POST packet-editor/send 返回结构化回执（真实下发/明确失败）', sendOk,
+      `status=${send.status} code=${send.json && send.json.code} err=${send.json && (send.json.error || send.json.message || '')}`.slice(0, 160));
+    await api('POST', '/api/buses/smoke-bus/resume');
+    const badScan = await api('POST', '/api/protocol-tools/slave-scan', { range_start: 1, range_end: 2 });
+    check('P2-C 从站扫描缺 bus 返回明确错误', badScan.status >= 400 && badScan.json && typeof badScan.json.code === 'number', `status=${badScan.status} code=${badScan.json && badScan.json.code}`);
+    const regList = await api('GET', '/api/protocol-tools/register-scan');
+    check('P2-C GET register-scan 返回数组', regList.status === 200 && Array.isArray(dataOf(regList)), `status=${regList.status}`);
+    const iecBad = await api('POST', '/api/protocol-tools/iec104/ioa-read', { bus: 'smoke-bus', ioas: [] });
+    check('P2-C IEC104 IOA 读取空列表被拒绝', iecBad.status >= 400 || (iecBad.json && iecBad.json.code !== 0 && iecBad.json.code !== undefined), `status=${iecBad.status} code=${iecBad.json && iecBad.json.code}`);
+    /* 从站模拟器：启动（系统分配端口）→ 改寄存器 → 停止 */
+    const st0 = await api('GET', '/api/protocol-tools/simulator/status');
+    const simStart = await api('POST', '/api/protocol-tools/simulator/start', { slave_id: 1, port: 0, listen_host: '127.0.0.1' });
+    const st1 = dataOf(await api('GET', '/api/protocol-tools/simulator/status')) || {};
+    const simUpd = await api('PUT', '/api/protocol-tools/simulator/registers/0', { value: 123 });
+    const regs = dataOf(await api('GET', '/api/protocol-tools/simulator/registers')) || [];
+    const r0 = regs.find((r) => r && r.addr === 0);
+    const simStop = await api('POST', '/api/protocol-tools/simulator/stop');
+    const st2 = dataOf(await api('GET', '/api/protocol-tools/simulator/status')) || {};
+    check('P2-C 从站模拟器 启动/改寄存器/停止',
+      st0.status === 200 && simStart.status === 200 && st1.running === true && st1.port > 0 &&
+      simUpd.status === 200 && r0 && r0.value === 123 && simStop.status === 200 && st2.running === false,
+      `start=${simStart.status} port=${st1.port} value=${r0 && r0.value} stop=${simStop.status}`);
+  }
+
+  /* ---------- 13b. P3 删除端点回归（第一批 + A11-A14，确认已下线） ---------- */
+  {
+    const removed = [
+      ['POST', '/api/diagnostics/exec', {}],
+      ['GET', '/api/sim_consumer/status', undefined],
+      ['POST', '/api/point-tools/batch', []],
+      ['GET', '/api/point-tools/address-index', undefined],
+      ['GET', '/api/devices/points?ids=smoke.reg0', undefined],
+      ['GET', '/api/uplink/template/export', undefined],
+      ['POST', '/api/config/diff', {}],
+      ['POST', '/api/diagnostics/bus-load/refresh', undefined],
+      ['GET', '/api/diagnostics/modbus-errors/issues', undefined],
+      ['GET', '/api/cellular/status', undefined],
+      ['GET', '/api/passthrough/sessions', undefined],
+      ['GET', '/api/diagnostics/bus-load/smoke-bus', undefined],
+      ['GET', '/api/diagnostics/modbus-errors', undefined]
+    ];
+    let okN = 0;
+    const bad = [];
+    for (const [method, p, body] of removed) {
+      const r = await api(method, p, body);
+      /* GET 删除后由 SPA 兜底返回 404；POST 删除后落到只接受 GET/HEAD 的静态兜底返回 405，均表示端点不存在 */
+      if (r.status === 404 || r.status === 405) okN++; else bad.push(method + ' ' + p + ' -> ' + r.status);
+    }
+    check('P3 已删除端点全部返回 404/405', okN === removed.length, bad.length ? bad.join('; ') : okN + '/' + removed.length + ' 已下线');
+  }
+
   /* ---------- 12. P1-B：修改密码与会话凭证轮换（置于最后，改回原密码） ---------- */
   if (!fixedToken && token) {
     const oldTok = token;

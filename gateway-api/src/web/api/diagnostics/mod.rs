@@ -1,7 +1,7 @@
-//! 诊断运维 API（bus-load / capture / modbus-errors / stats / task-diag / gateway）
+//! 诊断运维 API（bus-load / stats / task-diag / gateway）
 //!
-//! 与既有 `system::diagnostics_logs_ws` / `diagnostics_exec` 路由共存：
-//! - 既有：`/api/diagnostics/log`（WebSocket tail）、`/api/diagnostics/exec`（白名单 shell）
+//! 与既有 `system::diagnostics_logs_ws` 路由共存：
+//! - 既有：`/api/diagnostics/log`（WebSocket tail）
 //! - 本模块：`/api/diagnostics/<sub>` 子路径，无命名冲突
 //!
 //! 数据来源：

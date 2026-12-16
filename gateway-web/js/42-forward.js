@@ -1143,6 +1143,7 @@ function closeFrDrawer(){
   }
 }
 function renderForward(){
+  if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()){ renderForwardLive(); return; }
   const keepFocus = captureFwFocus();
   $('#fwHint').textContent = fwTargets.length + ' 个目标 · ' + fwTargets.filter(t => t.on).length + ' 启用';
   $('#fwTgts').innerHTML = fwTargets.map((t, i) => {
@@ -3111,3 +3112,567 @@ $$('#fwPaneCfg .fp-fsec').forEach(sec => {
     if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); toggle(); }
   });
 });
+
+/* ===== P2-B：live 北向单目标视图（mqtt / webhook 配置 + 状态 + 死信 + 上行模板） =====
+   后端实时模式只有全局 mqtt / webhook 单目标配置与 /api/uplink/* 模板能力；
+   多目标 / 规则 / 场景预设仅离线演示保留。所有保存走 GET /api/config → 校验 → POST /api/config。 */
+const fwLive = {
+  config: null, status: null, dead: null, uplink: null, vars: null, history: null,
+  at: 0, loading: null, loadError: '',
+  deadProtocol: 'http',
+  whTest: null, whResult: null,
+  upEnabled: null, upTemplate: null, upVarsText: '', upResult: null,
+  upHist: null
+};
+function fwLiveEsc(v){
+  if(typeof escHtml === 'function') return escHtml(v == null ? '' : String(v));
+  return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+}
+function fwLiveFmtTs(ms){
+  if(!ms || !isFinite(Number(ms))) return '—';
+  const d = new Date(Number(ms)), p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+function fwLiveDefaultVars(){
+  const now = Date.now();
+  return JSON.stringify({
+    timestamp_ms: now, timestamp_iso: new Date(now).toISOString(), source_ts: now,
+    device_id: 'dev_demo', device_name: '演示设备', device_group: 'line1',
+    point_id: 'p1', point_name: '电压', unit: 'V', value: 220.5, raw_value: 2205,
+    quality_code: 0, quality_text: 'good', quality_reason: '', stale_count: 0
+  }, null, 2);
+}
+function fwLiveEnsureLoaded(force){
+  if(!(typeof GwApi !== 'undefined' && GwApi.mode === 'live')) return Promise.resolve();
+  const now = Date.now();
+  if(!force && fwLive.at && (now - fwLive.at) < 5000) return Promise.resolve();
+  if(fwLive.loading) return fwLive.loading;
+  fwLive.loadError = '';
+  fwLive.loading = (async () => {
+    try{
+      const [config, status, dead, uplink, vars, history] = await Promise.all([
+        GwApi.getConfig().catch(() => null),
+        GwApi.getNorthStatus().catch(() => null),
+        GwApi.getDeadLetters({ protocol: fwLive.deadProtocol, limit: 50 }).catch(() => null),
+        GwApi.getUplinkConfig().catch(() => null),
+        GwApi.getUplinkVars().catch(() => null),
+        GwApi.getUplinkHistory(20).catch(() => null)
+      ]);
+      if(config) fwLive.config = config;
+      fwLive.status = status;
+      fwLive.dead = dead;
+      if(uplink){
+        fwLive.uplink = uplink;
+        if(fwLive.upTemplate === null) fwLive.upTemplate = uplink.template || '';
+        if(fwLive.upEnabled === null) fwLive.upEnabled = !!uplink.enabled;
+      }
+      fwLive.vars = vars;
+      fwLive.history = history;
+      fwLive.at = Date.now();
+    }catch(err){
+      fwLive.loadError = (err && err.message) || '加载失败';
+      fwLive.at = Date.now();
+    }finally{
+      fwLive.loading = null;
+    }
+  })();
+  return fwLive.loading;
+}
+function fwLiveHeaderLines(headers){
+  return Object.keys(headers || {}).map(k => k + ': ' + headers[k]).join('\n');
+}
+function fwLiveParseHeaderLines(text){
+  const out = {};
+  String(text || '').split(/\r?\n/).forEach(line => {
+    const t = line.trim();
+    if(!t) return;
+    const i = t.indexOf(':');
+    if(i <= 0) throw new Error('请求头格式应为 Key: Value，当前行：' + t);
+    const k = t.slice(0, i).trim(), v = t.slice(i + 1).trim();
+    if(!k) throw new Error('请求头名称不能为空');
+    out[k] = v;
+  });
+  return out;
+}
+function fwLiveConfigBase(cfg){
+  return JSON.parse(JSON.stringify(cfg || {}));
+}
+async function fwLiveValidateAndSave(next, okMsg){
+  const tpls = await GwApi.getTemplates().catch(() => []);
+  const names = (Array.isArray(tpls) ? tpls : []).map(t => t && t.name).filter(Boolean);
+  const vr = await GwApi.validateConfig(next, names);
+  if(vr && vr.valid === false){
+    const issue = (vr.issues || []).filter(i => i && i.level === 'error')[0];
+    throw new Error(issue ? (issue.message || issue.code || '校验失败') : '配置校验未通过');
+  }
+  await GwApi.saveConfig(next);
+  if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.reloadRemoteCfg) await GwLiveBridge.reloadRemoteCfg();
+  if(typeof toast === 'function') toast(okMsg || '已保存并热重载');
+}
+async function fwLiveSaveMqtt(){
+  const sec = document.querySelector('.fp[data-fp="forward"]');
+  if(!sec || fwLiveBusy) return;
+  const val = id => String((sec.querySelector('#' + id) || {}).value || '').trim();
+  const enabled = val('fwlMqttEnabled') === '1';
+  const broker = val('fwlMqttBroker');
+  const topic = val('fwlMqttTopic');
+  if(enabled && !broker){ toast('启用 MQTT 时必须填写 broker 地址'); return; }
+  if(!broker){ toast('broker 地址不能为空'); return; }
+  if(!topic){ toast('发布主题 Topic 不能为空'); return; }
+  const interval = Number(val('fwlMqttInterval'));
+  if(!isFinite(interval) || interval < 1){ toast('批量上送周期必须是 >=1 的整数秒'); return; }
+  const qos = Number(val('fwlMqttQos'));
+  if(qos !== 1){ toast('后端上行固定 QoS1（配置 0/2 会被校验拒绝），请选择 QoS 1'); return; }
+  const kaRaw = val('fwlMqttKeep');
+  const keepAlive = kaRaw === '' ? null : Number(kaRaw);
+  if(keepAlive !== null && (!isFinite(keepAlive) || keepAlive < 1)){ toast('心跳周期必须是正整数秒或留空'); return; }
+  fwLiveBusy = true;
+  const btn = sec.querySelector('#fwlMqttSave'); if(btn){ btn.disabled = true; btn.textContent = '保存中…'; }
+  try{
+    const cfg = await GwApi.getConfig();
+    const next = fwLiveConfigBase(cfg);
+    next.mqtt = Object.assign({}, next.mqtt || {});
+    next.mqtt.enabled = enabled;
+    next.mqtt.broker = broker;
+    next.mqtt.topic = topic;
+    next.mqtt.publish_interval = Math.round(interval);
+    next.mqtt.qos = qos;
+    next.mqtt.keep_alive = keepAlive;
+    const user = val('fwlMqttUser');
+    next.mqtt.username = user === '' ? null : user;
+    const pass = val('fwlMqttPass');
+    if(pass !== '') next.mqtt.password = pass;   /* 留空保留后端原值/脱敏占位（由后端还原） */
+    if(!confirm('保存 MQTT 配置将整包写回并触发热重载，确定继续？')) return;
+    await fwLiveValidateAndSave(next, 'MQTT 配置已保存并热重载');
+    fwLive.upResult = null;
+    await fwLiveEnsureLoaded(true);
+    renderForwardLive();
+  }catch(err){
+    toast('保存 MQTT 配置失败：' + ((err && err.message) || '未知错误'));
+    if(btn){ btn.disabled = false; btn.textContent = '保存 MQTT 配置'; }
+  }finally{
+    fwLiveBusy = false;
+    if(btn && document.body.contains(btn)){ btn.disabled = false; btn.textContent = '保存 MQTT 配置'; }
+  }
+}
+async function fwLiveSaveWebhook(){
+  const sec = document.querySelector('.fp[data-fp="forward"]');
+  if(!sec || fwLiveBusy) return;
+  const val = id => String((sec.querySelector('#' + id) || {}).value || '').trim();
+  const enabled = val('fwlWhEnabled') === '1';
+  const url = val('fwlWhUrl');
+  if(enabled && !/^https?:\/\//i.test(url)){ toast('启用 Webhook 时 URL 必须以 http:// 或 https:// 开头'); return; }
+  if(url && !/^https?:\/\//i.test(url)){ toast('Webhook URL 必须以 http:// 或 https:// 开头'); return; }
+  const timeout = Number(val('fwlWhTimeout'));
+  const batch = Number(val('fwlWhBatch'));
+  const interval = Number(val('fwlWhInterval'));
+  const retries = Number(val('fwlWhRetries'));
+  if(!isFinite(timeout) || timeout < 1) { toast('请求超时必须 >=1 秒'); return; }
+  if(!isFinite(batch) || batch < 1) { toast('单批条数必须 >=1'); return; }
+  if(!isFinite(interval) || interval < 1) { toast('上报间隔必须 >=1 毫秒'); return; }
+  if(!isFinite(retries) || retries < 0) { toast('重试次数必须 >=0'); return; }
+  let headers;
+  try{ headers = fwLiveParseHeaderLines((sec.querySelector('#fwlWhHeaders') || {}).value || ''); }
+  catch(e){ toast(e.message); return; }
+  fwLiveBusy = true;
+  const btn = sec.querySelector('#fwlWhSave'); if(btn){ btn.disabled = true; btn.textContent = '保存中…'; }
+  try{
+    const cfg = await GwApi.getConfig();
+    const next = fwLiveConfigBase(cfg);
+    next.webhook = Object.assign({}, next.webhook || {}, {
+      enabled: enabled, url: url, headers: headers,
+      timeout_secs: Math.round(timeout), batch_size: Math.round(batch),
+      interval_ms: Math.round(interval), max_retries: Math.round(retries)
+    });
+    if(!confirm('保存 Webhook 配置将整包写回并触发热重载，确定继续？')) return;
+    await fwLiveValidateAndSave(next, 'Webhook 配置已保存并热重载');
+    await fwLiveEnsureLoaded(true);
+    renderForwardLive();
+  }catch(err){
+    toast('保存 Webhook 配置失败：' + ((err && err.message) || '未知错误'));
+    if(btn){ btn.disabled = false; btn.textContent = '保存 Webhook 配置'; }
+  }finally{
+    fwLiveBusy = false;
+    if(btn && document.body.contains(btn)){ btn.disabled = false; btn.textContent = '保存 Webhook 配置'; }
+  }
+}
+async function fwLiveTestWebhook(){
+  const sec = document.querySelector('.fp[data-fp="forward"]');
+  if(!sec || fwLiveBusy) return;
+  const val = id => String((sec.querySelector('#' + id) || {}).value || '');
+  const url = val('fwlWhTestUrl').trim();
+  const method = val('fwlWhTestMethod') || 'POST';
+  const body = val('fwlWhTestBody');
+  if(!/^https?:\/\//i.test(url)){ toast('测试 URL 必须以 http:// 或 https:// 开头'); return; }
+  let headers;
+  try{ headers = fwLiveParseHeaderLines(val('fwlWhTestHeaders')); }
+  catch(e){ toast(e.message); return; }
+  fwLive.whTest = { url: url, method: method, headers: val('fwlWhTestHeaders'), body: body };
+  const box = sec.querySelector('#fwlWhTestResult');
+  if(box) box.innerHTML = '<div class="fp-hint">正在发送 Webhook 测试请求…</div>';
+  try{
+    const res = await GwApi.testWebhook({ url: url, method: method, headers: headers, body: body });
+    fwLive.whResult = res;
+    if(box) box.innerHTML = fwLiveWhResultHtml(res);
+    toast(res && res.ok ? 'Webhook 测试成功：HTTP ' + res.status + '（' + res.latency + ' ms）' : 'Webhook 测试失败：' + ((res && res.error) || ('HTTP ' + (res && res.status))));
+  }catch(err){
+    if(box) box.innerHTML = '<div class="fp-empty">Webhook 测试请求失败：' + fwLiveEsc((err && err.message) || '未知错误') + '</div>';
+    toast('Webhook 测试失败：' + ((err && err.message) || '未知错误'));
+  }
+}
+function fwLiveWhResultHtml(res){
+  if(!res) return '';
+  const ok = !!res.ok;
+  const body = String(res.response_body || '').slice(0, 2000);
+  const hs = res.response_headers ? Object.keys(res.response_headers).map(k => k + ': ' + res.response_headers[k]).join('\n') : '';
+  return `<div class="fp-hint ${ok ? '' : 'pt-warn'}" style="margin-top:8px">HTTP ${fwLiveEsc(res.status)} ${fwLiveEsc(res.status_text || '')} · ${fwLiveEsc(res.latency || 0)} ms${res.error ? ' · ' + fwLiveEsc(res.error) : ''}</div>`
+    + (body ? `<pre style="max-height:120px;overflow:auto;background:#F8FAFC;border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:11px;white-space:pre-wrap;word-break:break-all">${fwLiveEsc(body)}</pre>` : '')
+    + (hs ? `<details style="font-size:11px;margin-top:4px"><summary>响应头</summary><pre style="white-space:pre-wrap">${fwLiveEsc(hs)}</pre></details>` : '');
+}
+function fwLiveStatusHtml(){
+  const st = fwLive.status;
+  if(!st) return '<div class="fp-empty">未获取到北向状态（/api/north/status 不可用）</div>';
+  const agg = st.aggregated || {};
+  const chs = Array.isArray(st.channels) ? st.channels : [];
+  const rows = chs.map(c => {
+    const ex = c.extra || {};
+    const extra = c.name === 'mqtt'
+      ? ('broker ' + (ex.broker || '—') + (ex.circuit_open ? ' · 断路器开启' : ''))
+      : ('url ' + (ex.url || '—') + ' · 成功 ' + (ex.success_count || 0) + ' / 失败 ' + (ex.failed_count || 0));
+    const cc = c.connected === true ? 'pt-res-ok' : (c.enabled ? 'pt-res-warn' : '');
+    return `<tr><td>${fwLiveEsc(c.name)}</td><td>${fwLiveEsc(c.type || '—')}</td><td>${c.enabled ? '启用' : '停用'}</td>`
+      + `<td class="${cc}">${c.enabled ? (c.connected === true ? '已连接' : (c.connected === false ? '未连接' : '—')) : '未启用'}</td>`
+      + `<td class="num">${fwLiveEsc(String(c.queue_length === undefined ? '—' : c.queue_length))}</td>`
+      + `<td title="${fwLiveEsc(extra + (ex.last_error ? ' · 错误：' + ex.last_error : ''))}">${fwLiveEsc(extra)}${ex.last_error ? ' · ' + fwLiveEsc(String(ex.last_error).slice(0, 40)) : ''}</td></tr>`;
+  }).join('') || '<tr><td colspan="6"><div class="fp-empty">后端未返回北向通道</div></td></tr>';
+  const healthy = st.healthy === true;
+  return `<div class="pt-cards" style="margin-bottom:8px">
+      <div class="pt-card"><div class="pc-k">整体健康</div><div class="pc-v ${healthy ? 'pt-res-ok' : 'pt-res-warn'}">${healthy ? '正常' : '需关注'}</div></div>
+      <div class="pt-card"><div class="pc-k">已启用通道</div><div class="pc-v">${(agg.mqtt || 0) + (agg.http || 0)}<small>个</small></div></div>
+      <div class="pt-card"><div class="pc-k">待发消息</div><div class="pc-v">${fwLiveEsc(String(agg.pending_messages === undefined ? '—' : agg.pending_messages))}<small>条</small></div></div>
+      <div class="pt-card"><div class="pc-k">数据队列深度</div><div class="pc-v">${fwLiveEsc(String(agg.data_queue_length === undefined ? '—' : agg.data_queue_length))}<small>条</small></div></div>
+      <div class="pt-card"><div class="pc-k">累计上行成功</div><div class="pc-v">${fwLiveEsc(String(agg.total_messages_sent === undefined ? '—' : agg.total_messages_sent))}<small>条</small></div></div>
+    </div>
+    <div class="pt-table-wrap"><table class="pt-table"><thead><tr><th>通道</th><th>类型</th><th>启用</th><th>连接</th><th>待发</th><th>详情</th></tr></thead><tbody>${rows}</tbody></table></div>`;
+}
+function fwLiveDeadHtml(){
+  const d = fwLive.dead;
+  if(!d) return '<div class="fp-empty">死信库不可用或尚未加载（outbox 数据库打开失败时后端返回 503，不会用空列表掩盖）</div>';
+  const items = Array.isArray(d.items) ? d.items : [];
+  const rows = items.map(it => `<tr>
+      <td class="num">${fwLiveEsc(String(it.id))}</td><td>${fwLiveEsc(it.protocol || '—')}</td>
+      <td style="word-break:break-all;max-width:220px">${fwLiveEsc(String(it.topic || '') || ('data#' + it.data_id))}</td>
+      <td class="num">${fwLiveEsc(String(it.payload_len))}</td>
+      <td title="${fwLiveEsc(it.reason || '')}">${fwLiveEsc(String(it.reason || '').slice(0, 48))}</td>
+      <td style="white-space:nowrap">${fwLiveFmtTs(it.failed_at)}</td>
+      <td>${it.replayed_at ? ('已重投 ' + fwLiveFmtTs(it.replayed_at)) : '<button class="btn-light" type="button" data-fwl-replay="' + fwLiveEsc(String(it.id)) + '">重投</button>'}</td>
+    </tr>`).join('');
+  return `<div class="fp-hint">协议 ${fwLiveEsc(d.protocol || fwLive.deadProtocol)} · 共 ${fwLiveEsc(String(d.total === undefined ? items.length : d.total))} 条`
+    + (d.trimmed_total ? ` · 累计自动裁剪 ${fwLiveEsc(String(d.trimmed_total))} 条` : '')
+    + ' · 死信仅表示未送达，数据仍保留在 outbox/死信库中，可修复接收端后重投。</div>'
+    + `<div class="pt-table-wrap" style="max-height:220px;margin-top:6px"><table class="pt-table"><thead><tr><th>ID</th><th>协议</th><th>主题 / 目标</th><th>字节</th><th>原因</th><th>失败时间</th><th>操作</th></tr></thead><tbody>`
+    + (rows || '<tr><td colspan="7"><div class="fp-empty">当前协议没有死信记录</div></td></tr>')
+    + '</tbody></table></div>';
+}
+function fwLiveUplinkHtml(){
+  const vars = Array.isArray(fwLive.vars) ? fwLive.vars : [];
+  const hist = Array.isArray(fwLive.history) ? fwLive.history : (Array.isArray(fwLive.upHist) ? fwLive.upHist : []);
+  const enabled = fwLive.upEnabled !== null ? fwLive.upEnabled : !!(fwLive.uplink && fwLive.uplink.enabled);
+  const tpl = fwLive.upTemplate !== null ? fwLive.upTemplate : ((fwLive.uplink && fwLive.uplink.template) || '');
+  if(!fwLive.upVarsText) fwLive.upVarsText = fwLiveDefaultVars();
+  const varsHtml = vars.length
+    ? vars.slice(0, 24).map(v => `<span class="tag" title="${fwLiveEsc(v.description || '')}">${fwLiveEsc(v.name)}${v.optional ? '?' : ''}</span>`).join(' ')
+    : '<span class="hint">未获取到模板变量清单</span>';
+  const histRows = hist.map(h => `<tr><td style="white-space:nowrap">${fwLiveFmtTs(h.timestamp)}</td><td>${h.send ? (h.delivered ? '<span class="pt-res-ok">已送达</span>' : '<span class="pt-res-err">发送失败</span>') : '仅预览'}</td><td class="num">${fwLiveEsc(String(h.bytes !== undefined ? h.bytes : String(h.rendered || '').length))}</td><td>${fwLiveEsc(String(h.latency_ms || 0))} ms</td><td style="word-break:break-all;max-width:260px">${fwLiveEsc(String(h.rendered || '').slice(0, 160))}</td></tr>`).join('')
+    || '<tr><td colspan="5"><div class="fp-empty">暂无发送测试历史（仅真实发送 send=true 会记录）</div></td></tr>';
+  return `<div class="fp-frow">
+      <div class="fld"><label>启用自定义上行模板</label><select id="fwlUpEnabled"><option value="1"${enabled ? ' selected' : ''}>启用（按模板逐点渲染 JSON Lines）</option><option value="0"${enabled ? '' : ' selected'}>停用（使用默认 JSON 格式）</option></select></div>
+      <div class="fld"><label>当前后端模板状态</label><input value="${fwLiveEsc(fwLive.uplink ? (fwLive.uplink.enabled ? '已启用' : '未启用') : '—')}" readonly /></div>
+    </div>
+    <div class="fld"><label>模板变量清单（可在模板中用 \${变量名} 引用，带 ? 为可选）</label><div style="display:flex;flex-wrap:wrap;gap:4px;line-height:1.8">${varsHtml}</div></div>
+    <div class="fp-sep"></div>
+    <div class="fp-fsec">模板内容<span class="tag">POST /api/uplink/config</span></div>
+    <div class="fld"><textarea id="fwlUpTemplate" rows="5" spellcheck="false" placeholder="如 {&quot;device&quot;:&quot;\${device_id}&quot;,&quot;point&quot;:&quot;\${point_id}&quot;,&quot;value&quot;:\${value}}">${fwLiveEsc(tpl)}</textarea></div>
+    <div class="fp-fsec">测试变量（JSON，仅预览 / 测试发送使用）</div>
+    <div class="fld"><textarea id="fwlUpVars" rows="5" spellcheck="false">${fwLiveEsc(fwLive.upVarsText)}</textarea></div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+      <button class="btn-light pri" id="fwlUpSave" type="button" title="保存模板到网关并热重载（POST /api/uplink/config）">保存模板</button>
+      <button class="btn-light" id="fwlUpPreview" type="button" title="仅渲染预览，不发送（POST /api/uplink/test send=false）">渲染预览</button>
+      <button class="btn-light" id="fwlUpSend" type="button" title="真实发布一条测试消息到 MQTT（POST /api/uplink/test send=true，需 MQTT 已启用且连接）">测试发送</button>
+      <button class="btn-light" id="fwlUpExport" type="button" title="导出当前后端模板为 JSON">导出模板</button>
+      <button class="btn-light" id="fwlUpImport" type="button" title="从 JSON 导入并热重载模板">导入模板</button>
+      <input type="file" id="fwlUpFile" accept=".json,application/json" hidden />
+    </div>
+    <div id="fwlUpResult" style="margin-top:8px">${fwLiveUpResultHtml(fwLive.upResult)}</div>
+    <div class="fp-sep"></div>
+    <div class="fp-fsec">发送测试历史<span class="tag">GET /api/uplink/test/history</span>
+      <button class="btn-light" id="fwlUpHistRefresh" type="button" style="margin-left:auto">刷新</button>
+      <button class="btn-light danger" id="fwlUpHistClear" type="button">清空历史</button>
+    </div>
+    <div class="pt-table-wrap" style="max-height:180px"><table class="pt-table"><thead><tr><th>时间</th><th>方式</th><th>字节</th><th>耗时</th><th>渲染结果</th></tr></thead><tbody>${histRows}</tbody></table></div>`;
+}
+function fwLiveUpResultHtml(res){
+  if(!res) return '';
+  const ok = !!res.ok;
+  const pub = res.publish ? `<div class="fp-hint">发布：topic ${fwLiveEsc(res.publish.topic)} · QoS ${fwLiveEsc(String(res.publish.qos))} · delivered ${res.publish.delivered ? '是' : '否'} · ${fwLiveEsc(String(res.publish.latency_ms || 0))} ms</div>` : '';
+  return `<div class="fp-hint ${ok ? '' : 'pt-warn'}">${res.error ? ('错误：' + fwLiveEsc(res.error)) : (ok ? '测试成功' : '测试失败')} · ${fwLiveEsc(String(res.bytes || 0))} 字节</div>${pub}`
+    + (res.rendered !== undefined && res.rendered !== '' ? `<pre style="max-height:140px;overflow:auto;background:#F8FAFC;border:1px solid var(--line);border-radius:6px;padding:6px 8px;font-size:11px;white-space:pre-wrap;word-break:break-all">${fwLiveEsc(res.rendered)}</pre>` : '');
+}
+let fwLiveBusy = false;
+function renderForwardLive(){
+  const sec = document.querySelector('.fp[data-fp="forward"]');
+  if(!sec) return;
+  const wrap = sec.querySelector('.fp-wrap');
+  if(!wrap) return;
+  if(!fwLive.at && !fwLive.loading){
+    wrap.innerHTML = `<div class="fp-head"><div><div class="fp-crumb">网关 / 北向配置</div><h1>北向配置（单目标）</h1><div class="fp-sub">正在加载北向配置与状态…</div></div></div><div class="fp-empty">正在加载 /api/config、/api/north/status、/api/uplink/* …</div>`;
+    fwLiveEnsureLoaded(true).then(() => { if(typeof curPage !== 'undefined' && curPage === 'forward') renderForwardLive(); });
+    return;
+  }
+  const cfg = fwLive.config || {};
+  const m = cfg.mqtt || {};
+  const wh = cfg.webhook || {};
+  const mqttEnabled = m.enabled === true;
+  const whEnabled = wh.enabled === true;
+  const mqttPassSet = !!(m.password && String(m.password).trim());
+  const mqttUser = (m.username && String(m.username) !== '********') ? String(m.username) : '';
+  const whHeadersText = fwLiveHeaderLines(wh.headers || {});
+  const whTest = fwLive.whTest || { url: wh.url || '', method: 'POST', headers: '', body: '{\n  "msgType": "test",\n  "source": "gateway-web"\n}' };
+  wrap.innerHTML = `
+    <div class="fp-head">
+      <div>
+        <div class="fp-crumb">网关 / 北向配置</div>
+        <h1>北向配置（单目标）</h1>
+        <div class="fp-sub">实时模式：后端仅支持全局 MQTT / Webhook 单目标配置与上行模板；保存走整包配置校验后热重载。多目标 / 上送规则 / 场景预设仅离线演示保留。</div>
+      </div>
+      <div class="fp-actions">
+        <span class="fp-stamp">${fwLive.loadError ? ('加载异常：' + fwLiveEsc(fwLive.loadError)) : ('数据截至 ' + fwLiveFmtTs(fwLive.at))}</span>
+        <button class="btn-light" id="fwlRefresh" type="button" title="重新读取配置、北向状态、死信、模板与历史"><svg class="icon"><use href="#i-activity"/></svg>刷新</button>
+      </div>
+    </div>
+    <div class="fp-card" style="margin-bottom:12px">
+      <div class="fp-card-head"><h3>北向状态</h3><div class="sp"><span class="hint">GET /api/north/status · ${fwLiveEsc((fwLive.status && fwLive.status.generated_at ? '' : ''))}</span></div></div>
+      <div class="fp-form" id="fwlStatusBox">${fwLiveStatusHtml()}</div>
+    </div>
+    <div class="fp-grid2" style="gap:12px;align-items:start">
+      <div class="fp-card">
+        <div class="fp-card-head"><h3>MQTT 配置</h3><div class="sp"><span class="hint">config.mqtt</span></div></div>
+        <div class="fp-form">
+          <div class="fp-frow">
+            <div class="fld"><label>启用 MQTT</label><select id="fwlMqttEnabled"><option value="1"${mqttEnabled ? ' selected' : ''}>启用</option><option value="0"${mqttEnabled ? '' : ' selected'}>停用</option></select></div>
+            <div class="fld"><label>Broker 地址</label><input id="fwlMqttBroker" value="${fwLiveEsc(m.broker || '')}" placeholder="tcp://host:1883 / ssl://host:8883 / mqtt://..." /></div>
+          </div>
+          <div class="fp-frow">
+            <div class="fld"><label>发布主题 Topic</label><input id="fwlMqttTopic" value="${fwLiveEsc(m.topic || '')}" /></div>
+            <div class="fld"><label>批量上送周期 (s)</label><input id="fwlMqttInterval" inputmode="numeric" value="${fwLiveEsc(String(m.publish_interval === undefined ? 5 : m.publish_interval))}" /></div>
+            <div class="fld"><label>QoS（后端仅支持 1）</label><select id="fwlMqttQos"><option value="1"${Number(m.qos) === 1 || m.qos === undefined ? ' selected' : ''}>1 · 至少一次</option><option value="0"${Number(m.qos) === 0 ? ' selected' : ''}>0（校验会拒绝）</option><option value="2"${Number(m.qos) === 2 ? ' selected' : ''}>2（校验会拒绝）</option></select></div>
+            <div class="fld"><label>心跳周期 (s，留空=默认)</label><input id="fwlMqttKeep" inputmode="numeric" value="${fwLiveEsc(m.keep_alive === null || m.keep_alive === undefined ? '' : String(m.keep_alive))}" /></div>
+          </div>
+          <div class="fp-frow">
+            <div class="fld"><label>用户名（留空=匿名）</label><input id="fwlMqttUser" value="${fwLiveEsc(mqttUser)}" /></div>
+            <div class="fld"><label>密码${mqttPassSet ? '（已设置，留空保持原值）' : '（未设置）'}</label><input id="fwlMqttPass" type="password" autocomplete="new-password" value="" placeholder="${mqttPassSet ? '留空 = 保持当前密码不变' : '输入新密码'}" /></div>
+          </div>
+          <div class="fp-hint">只暴露常用字段；TLS / 重连退避 / 断点续传等高级配置保持原值不变（可用配置导出编辑）。GET 返回的凭据为脱敏占位，保存时由后端按键还原。</div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn-light pri" id="fwlMqttSave" type="button">保存 MQTT 配置</button></div>
+        </div>
+      </div>
+      <div class="fp-card">
+        <div class="fp-card-head"><h3>Webhook 配置</h3><div class="sp"><span class="hint">config.webhook</span></div></div>
+        <div class="fp-form">
+          <div class="fp-frow">
+            <div class="fld"><label>启用 Webhook</label><select id="fwlWhEnabled"><option value="1"${whEnabled ? ' selected' : ''}>启用</option><option value="0"${whEnabled ? '' : ' selected'}>停用</option></select></div>
+            <div class="fld" style="flex:2"><label>上报 URL</label><input id="fwlWhUrl" value="${fwLiveEsc(wh.url || '')}" placeholder="http://host/path 或 https://..." /></div>
+          </div>
+          <div class="fp-frow">
+            <div class="fld"><label>请求超时 (s)</label><input id="fwlWhTimeout" inputmode="numeric" value="${fwLiveEsc(String(wh.timeout_secs === undefined ? 10 : wh.timeout_secs))}" /></div>
+            <div class="fld"><label>单批条数</label><input id="fwlWhBatch" inputmode="numeric" value="${fwLiveEsc(String(wh.batch_size === undefined ? 100 : wh.batch_size))}" /></div>
+            <div class="fld"><label>上报间隔 (ms)</label><input id="fwlWhInterval" inputmode="numeric" value="${fwLiveEsc(String(wh.interval_ms === undefined ? 1000 : wh.interval_ms))}" /></div>
+            <div class="fld"><label>最大重试次数</label><input id="fwlWhRetries" inputmode="numeric" value="${fwLiveEsc(String(wh.max_retries === undefined ? 8 : wh.max_retries))}" /></div>
+          </div>
+          <div class="fld"><label>自定义请求头（每行 Key: Value；凭据值脱敏为 ******** 时保持原样即还原）</label><textarea id="fwlWhHeaders" rows="3" spellcheck="false">${fwLiveEsc(whHeadersText)}</textarea></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn-light pri" id="fwlWhSave" type="button">保存 Webhook 配置</button></div>
+          <div class="fp-sep"></div>
+          <div class="fp-fsec">连通性测试<span class="tag">POST /api/webhook/test</span></div>
+          <div class="fp-frow">
+            <div class="fld" style="flex:2"><label>测试 URL</label><input id="fwlWhTestUrl" value="${fwLiveEsc(whTest.url)}" placeholder="http://127.0.0.1:9000/hook" /></div>
+            <div class="fld"><label>方法</label><select id="fwlWhTestMethod"><option${whTest.method === 'GET' ? ' selected' : ''}>GET</option><option${whTest.method === 'PUT' ? ' selected' : ''}>PUT</option><option${whTest.method !== 'GET' && whTest.method !== 'PUT' ? ' selected' : ''}>POST</option></select></div>
+          </div>
+          <div class="fld"><label>测试请求头（每行 Key: Value，可留空）</label><textarea id="fwlWhTestHeaders" rows="2" spellcheck="false">${fwLiveEsc(whTest.headers || '')}</textarea></div>
+          <div class="fld"><label>测试请求体（GET 忽略）</label><textarea id="fwlWhTestBody" rows="3" spellcheck="false">${fwLiveEsc(whTest.body || '')}</textarea></div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px"><button class="btn-light" id="fwlWhTest" type="button" title="真实向目标 URL 发送一次 HTTP 请求（落审计）">发送测试请求</button></div>
+          <div id="fwlWhTestResult">${fwLiveWhResultHtml(fwLive.whResult)}</div>
+        </div>
+      </div>
+    </div>
+    <div class="fp-card" style="margin-top:12px">
+      <div class="fp-card-head"><h3>死信队列</h3><div class="sp"><span class="hint">GET/POST/DELETE /api/north/dead-letters</span></div></div>
+      <div class="fp-form">
+        <div class="pt-tools-row">
+          <select id="fwlDeadProto" style="max-width:180px"><option value="http"${fwLive.deadProtocol === 'http' ? ' selected' : ''}>协议 http（Webhook）</option><option value="mqtt"${fwLive.deadProtocol === 'mqtt' ? ' selected' : ''}>协议 mqtt</option></select>
+          <button class="btn-light" id="fwlDeadLoad" type="button">加载死信</button>
+          <button class="btn-light danger" id="fwlDeadPurge" type="button" title="确认丢弃后才清理当前协议全部死信">清空当前协议死信</button>
+        </div>
+        <div id="fwlDeadBox" style="margin-top:8px">${fwLiveDeadHtml()}</div>
+      </div>
+    </div>
+    <div class="fp-card" style="margin-top:12px">
+      <div class="fp-card-head"><h3>上行模板与测试</h3><div class="sp"><span class="hint">/api/uplink/config · vars · test · history</span></div></div>
+      <div class="fp-form" id="fwlUplinkBox">${fwLiveUplinkHtml()}</div>
+    </div>`;
+  fwLiveBind();
+}
+function fwLiveBind(){
+  const sec = document.querySelector('.fp[data-fp="forward"]');
+  if(!sec) return;
+  const on = (sel, ev, fn) => { const el = sec.querySelector(sel); if(el) el.addEventListener(ev, fn); };
+  on('#fwlRefresh', 'click', async () => {
+    await fwLiveEnsureLoaded(true);
+    renderForwardLive();
+    toast(fwLive.loadError ? ('刷新失败：' + fwLive.loadError) : '已刷新北向配置与状态');
+  });
+  on('#fwlMqttSave', 'click', fwLiveSaveMqtt);
+  on('#fwlWhSave', 'click', fwLiveSaveWebhook);
+  on('#fwlWhTest', 'click', fwLiveTestWebhook);
+  /* 死信协议切换：仅切换并重新加载 */
+  const dp = sec.querySelector('#fwlDeadProto');
+  if(dp) dp.addEventListener('change', async () => {
+    fwLive.deadProtocol = dp.value === 'mqtt' ? 'mqtt' : 'http';
+    fwLive.dead = null;
+    await fwLiveEnsureLoaded(true);
+    renderForwardLive();
+  });
+  on('#fwlDeadLoad', 'click', async () => { fwLive.dead = null; await fwLiveEnsureLoaded(true); renderForwardLive(); });
+  on('#fwlDeadPurge', 'click', async () => {
+    if(fwLiveBusy) return;
+    if(!confirm('确定清空协议「' + fwLive.deadProtocol + '」的全部死信？死信是这批数据唯一副本，清空后不可恢复。')) return;
+    fwLiveBusy = true;
+    try{
+      const res = await GwApi.purgeDeadLetters({ protocol: fwLive.deadProtocol });
+      toast('已清空死信：' + ((res && res.deleted) !== undefined ? res.deleted : 0) + ' 条');
+      fwLive.dead = null;
+      await fwLiveEnsureLoaded(true);
+      renderForwardLive();
+    }catch(err){
+      toast('清空死信失败：' + ((err && err.message) || '未知错误'));
+    }finally{ fwLiveBusy = false; }
+  });
+  const deadBox = sec.querySelector('#fwlDeadBox');
+  if(deadBox) deadBox.addEventListener('click', async e => {
+    const b = e.target.closest('[data-fwl-replay]');
+    if(!b || fwLiveBusy) return;
+    const id = b.dataset.fwlReplay;
+    if(!confirm('确定重投死信 #' + id + '？将把该批数据重新交给北向通道发送并落审计。')) return;
+    fwLiveBusy = true; b.disabled = true;
+    try{
+      const res = await GwApi.replayDeadLetter(id);
+      toast('死信重投已入队：' + ((res && res.outbox_id) ? ('outbox #' + res.outbox_id) : '已提交'));
+      fwLive.dead = null;
+      await fwLiveEnsureLoaded(true);
+      renderForwardLive();
+    }catch(err){
+      toast('重投死信失败：' + ((err && err.message) || '未知错误'));
+      b.disabled = false;
+    }finally{ fwLiveBusy = false; }
+  });
+  /* 上行模板：保存 / 预览 / 发送 / 导出 / 导入 / 历史 */
+  const syncUpInputs = () => {
+    const en = sec.querySelector('#fwlUpEnabled');
+    if(en) fwLive.upEnabled = en.value === '1';
+    const tp = sec.querySelector('#fwlUpTemplate');
+    if(tp) fwLive.upTemplate = tp.value;
+    const va = sec.querySelector('#fwlUpVars');
+    if(va) fwLive.upVarsText = va.value;
+  };
+  on('#fwlUpSave', 'click', async () => {
+    if(fwLiveBusy) return;
+    syncUpInputs();
+    const enabled = !!fwLive.upEnabled;
+    const template = String(fwLive.upTemplate || '');
+    if(enabled && !template.trim()){ toast('启用自定义模板时必须填写模板内容'); return; }
+    if(!confirm('保存上行模板将写入 config.mqtt.payload_template 并热重载，确定继续？')) return;
+    fwLiveBusy = true;
+    const btn = sec.querySelector('#fwlUpSave'); if(btn){ btn.disabled = true; btn.textContent = '保存中…'; }
+    try{
+      const res = await GwApi.saveUplinkConfig({ enabled: enabled, template: template });
+      fwLive.uplink = res || { enabled: enabled, template: template };
+      fwLive.upTemplate = template; fwLive.upEnabled = enabled;
+      if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.reloadRemoteCfg) await GwLiveBridge.reloadRemoteCfg();
+      toast('上行模板已保存并热重载');
+      await fwLiveEnsureLoaded(true);
+      renderForwardLive();
+    }catch(err){
+      toast('保存上行模板失败：' + ((err && err.message) || '未知错误'));
+      if(btn){ btn.disabled = false; btn.textContent = '保存模板'; }
+    }finally{ fwLiveBusy = false; }
+  });
+  const runUplinkTest = async (send) => {
+    if(fwLiveBusy) return;
+    syncUpInputs();
+    const template = String(fwLive.upTemplate || '');
+    if(!template.trim()){ toast('请先填写模板内容'); return; }
+    let vars;
+    try{ vars = JSON.parse(String(fwLive.upVarsText || '{}')); }
+    catch(e){ toast('测试变量不是合法 JSON：' + e.message); return; }
+    if(!vars || typeof vars !== 'object' || Array.isArray(vars)){ toast('测试变量必须是 JSON 对象'); return; }
+    if(send && !confirm('确定向网关 MQTT 真实发布一条测试消息？（需 MQTT 已启用且已连接，会落审计与测试历史）')) return;
+    const box = sec.querySelector('#fwlUpResult');
+    if(box) box.innerHTML = '<div class="fp-hint">正在' + (send ? '发布测试消息' : '渲染预览') + '…</div>';
+    fwLiveBusy = true;
+    try{
+      const res = await GwApi.testUplink({ template: template, vars: vars, send: !!send });
+      fwLive.upResult = res;
+      if(box) box.innerHTML = fwLiveUpResultHtml(res);
+      if(send){ fwLive.history = null; await fwLiveEnsureLoaded(true); }
+      toast(res && res.ok ? (send ? '测试消息已发送' : '模板渲染成功') : ('测试失败：' + ((res && res.error) || '未知错误')));
+    }catch(err){
+      if(box) box.innerHTML = '<div class="fp-empty">上行测试失败：' + fwLiveEsc((err && err.message) || '未知错误') + '</div>';
+      toast('上行测试失败：' + ((err && err.message) || '未知错误'));
+    }finally{ fwLiveBusy = false; }
+  };
+  on('#fwlUpPreview', 'click', () => runUplinkTest(false));
+  on('#fwlUpSend', 'click', () => runUplinkTest(true));
+  on('#fwlUpExport', 'click', async () => {
+    const u = fwLive.uplink || {};
+    const payload = { template: fwLive.upTemplate !== null ? fwLive.upTemplate : (u.template || ''), enabled: fwLive.upEnabled !== null ? fwLive.upEnabled : !!u.enabled };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url; a.download = '上行模板_' + fwLiveFmtTs(Date.now()).replace(/[-: ]/g, '') + '.json';
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    toast('已导出上行模板 JSON');
+  });
+  on('#fwlUpImport', 'click', () => { const f = sec.querySelector('#fwlUpFile'); if(f) f.click(); });
+  const fileEl = sec.querySelector('#fwlUpFile');
+  if(fileEl) fileEl.addEventListener('change', async () => {
+    const file = fileEl.files && fileEl.files[0];
+    fileEl.value = '';
+    if(!file) return;
+    let obj = null;
+    try{ obj = JSON.parse(await file.text()); }
+    catch(e){ toast('模板文件不是合法 JSON'); return; }
+    if(!obj || typeof obj.template !== 'string'){ toast('模板 JSON 需包含 template 字符串字段'); return; }
+    if(!confirm('导入模板将写入网关并热重载，确定继续？')) return;
+    try{
+      const res = await GwApi.importUplinkTemplate({ template: obj.template, enabled: obj.enabled !== false });
+      fwLive.uplink = res || null;
+      fwLive.upTemplate = obj.template;
+      fwLive.upEnabled = obj.enabled !== false;
+      if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.reloadRemoteCfg) await GwLiveBridge.reloadRemoteCfg();
+      toast('上行模板已导入并热重载');
+      await fwLiveEnsureLoaded(true);
+      renderForwardLive();
+    }catch(err){
+      toast('导入模板失败：' + ((err && err.message) || '未知错误'));
+    }
+  });
+  on('#fwlUpHistRefresh', 'click', async () => { await fwLiveEnsureLoaded(true); renderForwardLive(); });
+  on('#fwlUpHistClear', 'click', async () => {
+    if(fwLiveBusy) return;
+    if(!confirm('确定清空全部发送测试历史？')) return;
+    fwLiveBusy = true;
+    try{ await GwApi.clearUplinkHistory(); toast('已清空测试历史'); fwLive.history = null; await fwLiveEnsureLoaded(true); renderForwardLive(); }
+    catch(err){ toast('清空测试历史失败：' + ((err && err.message) || '未知错误')); }
+    finally{ fwLiveBusy = false; }
+  });
+}

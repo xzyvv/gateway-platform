@@ -5,8 +5,6 @@ mod limit;
 use super::*;
 use crate::web::error_codes as codes;
 use crate::web::types::BusConsumerKind;
-#[cfg(feature = "remote-shell")]
-use axum::response::IntoResponse;
 use limit::{realtime_max_subscribers, LogWsSlot, WsSlot};
 
 /// 第 2 层：单连接发送缓冲上限（批）。满载时丢弃当前批（最新值优先），
@@ -205,60 +203,6 @@ pub(crate) async fn diagnostics_logs_ws(
         let _ = writer.await;
     })
     .into_response()
-}
-
-#[cfg(feature = "remote-shell")]
-pub(crate) async fn diagnostics_exec(
-    State(state): State<Arc<AppState>>,
-    Json(req): Json<ExecRequest>,
-) -> Result<impl IntoResponse, ApiError> {
-    let diagnostics = state.platform.diagnostics.clone();
-    let cmd = req.command.clone();
-    // Bug 99: 命令字符串长度上限 4 KB。
-    const MAX_CMD_LEN: usize = 4096;
-    if cmd.len() > MAX_CMD_LEN {
-        return Err(ApiError::bad_request(format!(
-            "command too long ({} > {})",
-            cmd.len(),
-            MAX_CMD_LEN
-        )));
-    }
-    let result = diagnostics.exec_command(&cmd).await;
-
-    // 审计：命令执行属于高权限操作，成功/失败都留痕（detail 截断到 200 字符，
-    // 避免超长命令把审计文件撑大；完整命令仍可从网关日志追溯）。
-    let detail: String = cmd.chars().take(200).collect();
-    state.platform.audit.log(
-        "diagnostics.exec",
-        "gateway",
-        &format!(
-            "cmd={} status={}",
-            detail,
-            if result.is_ok() { "ok" } else { "failed" }
-        ),
-        "api",
-    );
-
-    match result {
-        Ok(output) => Ok(Json(serde_json::json!({
-            "status": "ok",
-            "output": output,
-        }))),
-        Err(e) => Err(ApiError::bad_request(e.message())),
-    }
-}
-
-/// 默认构建（未开启 `remote-shell`）下的降级实现：保留路由与鉴权，直接返回明确的未启用错误。
-#[cfg(not(feature = "remote-shell"))]
-pub(crate) async fn diagnostics_exec(
-    State(_state): State<Arc<AppState>>,
-    Json(req): Json<ExecRequest>,
-) -> Result<axum::http::StatusCode, ApiError> {
-    // 显式消费请求体：字段只为保持 JSON 契约，本构建不执行命令。
-    drop(req.command);
-    Err(ApiError::bad_request(
-        "remote shell is disabled in this build (rebuild with --features remote-shell)".to_string(),
-    ))
 }
 
 pub(crate) async fn realtime_ws(

@@ -516,64 +516,6 @@ async fn test_post_config_unlimited_quota_accepts_any_size() {
     }
 }
 
-// ===== C3：增量端点（批量导入）统一走 persist_then_apply 配额前置校验 =====
-
-/// 批量导入点位超限 → 4021（证明增量端点也受配额约束，不再只有 POST /api/config 校验）。
-#[tokio::test]
-async fn test_batch_import_points_over_quota_returns_4021() {
-    let mgr = manager_with_quota(
-        gateway_core::license::Tier::Standard,
-        Quota {
-            max_points: Some(1500),
-            ..Quota::default()
-        },
-    );
-    let state = state_with_license(mgr);
-    let app = gateway_api::web::build_router(state);
-    let points = config_with_n_points(2000).points;
-    let resp = app
-        .oneshot(req_with_token(
-            "POST",
-            "/api/point-tools/batch",
-            serde_json::to_value(&points).unwrap(),
-        ))
-        .await
-        .unwrap();
-    assert_eq!(resp.status(), StatusCode::BAD_REQUEST);
-    let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
-    let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
-    assert_eq!(v["code"], serde_json::json!(4021));
-    assert!(v["message"].as_str().unwrap().contains("采集点数"));
-}
-
-/// 批量导入点位未超限 → 不应返回 4021（配额校验不得误拒）。
-#[tokio::test]
-async fn test_batch_import_points_under_quota_not_rejected() {
-    let mgr = manager_with_quota(
-        gateway_core::license::Tier::Standard,
-        Quota {
-            max_points: Some(1500),
-            ..Quota::default()
-        },
-    );
-    let state = state_with_license(mgr);
-    let app = gateway_api::web::build_router(state);
-    let points = config_with_n_points(100).points;
-    let resp = app
-        .oneshot(req_with_token(
-            "POST",
-            "/api/point-tools/batch",
-            serde_json::to_value(&points).unwrap(),
-        ))
-        .await
-        .unwrap();
-    if resp.status() == StatusCode::BAD_REQUEST {
-        let body = axum::body::to_bytes(resp.into_body(), 4096).await.unwrap();
-        let v: serde_json::Value = serde_json::from_slice(&body).unwrap();
-        assert_ne!(v["code"], serde_json::json!(4021), "未超限不应触发配额限制");
-    }
-}
-
 // 避免 unused warning
 #[allow(dead_code)]
 fn _unused() {

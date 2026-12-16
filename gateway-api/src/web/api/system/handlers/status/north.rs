@@ -1,48 +1,8 @@
-//! B 组调试增强端点：蜂窝状态、透传会话、北向统一状态、磁盘健康历史。
+//! 北向统一状态与磁盘健康历史端点。
 //!
 //! 从 `status.rs` 拆出（C24 行数预算），行为不变。
 
 use super::super::*;
-
-/// B3: 蜂窝网络状态
-/// CellularManager 未注入时返回 enabled=false 占位
-pub(crate) async fn cellular_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    // 4G 拨号依赖 pppd，仅 Linux 支持；非 Linux 只运行 monitor/failover。
-    // 显式回传该能力，避免前端把「配置已启用」误当作「可拨号上网」。
-    let dial_supported = cfg!(target_os = "linux");
-    let platform = std::env::consts::OS;
-    match &state.platform.cellular {
-        Some(m) => Json(serde_json::json!({
-            "enabled": true,
-            "dial_supported": dial_supported,
-            "platform": platform,
-            "status": m.status(),
-            "link_state": m.link_state(),
-        })),
-        None => Json(serde_json::json!({
-            "enabled": false,
-            "dial_supported": dial_supported,
-            "platform": platform,
-            "status": serde_json::Value::Null,
-            "link_state": serde_json::Value::Null,
-        })),
-    }
-}
-
-/// B11: 透传会话查看
-/// 返回 MqttPacketPassthrough 的活跃会话快照
-pub(crate) async fn passthrough_sessions(State(state): State<Arc<AppState>>) -> impl IntoResponse {
-    match &state.south.passthrough {
-        Some(m) => Json(serde_json::json!({
-            "enabled": true,
-            "sessions": m.list_sessions(),
-        })),
-        None => Json(serde_json::json!({
-            "enabled": false,
-            "sessions": Vec::<serde_json::Value>::new(),
-        })),
-    }
-}
 
 /// C1: 北向服务统一状态页
 /// 聚合所有上行通道（MQTT/Webhook）的启用状态、连接状态、队列积压，

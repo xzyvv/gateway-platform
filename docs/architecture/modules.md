@@ -209,7 +209,7 @@ Rust 侧（`vformula/tests.rs`）与前端侧（`formulaEngine.spec.ts`）读同
 | `health.rs` | 健康监控（磁盘/内存/CPU，更新 disk_full 标志；单测在同目录 `health/tests.rs`） |
 | `host.rs` + `host/` | 主机信息采集（OS / CPU 核数 / 主机名 / 内存等，供状态接口与页面展示）；按平台拆分，见下表 |
 | `heartbeat.rs` | 采集器心跳监控（超时置 disconnect） |
-| `remote_diag.rs` + `remote_diag/` | 远程诊断通道（日志实时 tail 始终可用；只读白名单 shell 受 feature=`remote-shell` 门控，默认关闭，`POST /api/diagnostics/exec` 返回「功能未启用」）；按关注点拆分，见下表 |
+| `remote_diag.rs` + `remote_diag/` | 远程诊断通道（日志实时 tail 始终可用；只读白名单 shell 受 feature=`remote-shell` 门控，默认关闭；原 `POST /api/diagnostics/exec` HTTP 入口已删除）；按关注点拆分，见下表 |
 | `otel.rs` | OTel metrics 桥接（OTLP 周期性导出，feature=`tracing-otlp`） |
 
 `engine/monitor/host/`（O-6 拆分，原 `host.rs` 单文件 902 行）：

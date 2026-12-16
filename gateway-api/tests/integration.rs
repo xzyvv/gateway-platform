@@ -133,7 +133,7 @@ mod ts_bindings_e2e {
 // ============================================================
 // 通过 mock_state 构造 AppState（4 个关键字段注入 mock），
 // 调用 web::build_router 构造路由，用 tower::ServiceExt::oneshot 发请求。
-// 验证：写入路由（POST /api/point-tools/batch）未携带 token 时返回 401。
+// 验证：写入路由（POST /api/point-tools/write）未携带 token 时返回 401。
 
 mod auth_integration {
     use super::common::mock_state::mock_app_state;
@@ -149,7 +149,7 @@ mod auth_integration {
         let app = build_router(state);
         let req = Request::builder()
             .method("POST")
-            .uri("/api/point-tools/batch")
+            .uri("/api/point-tools/write")
             .body(Body::empty())
             .unwrap();
         let res = app.oneshot(req).await.unwrap();
@@ -164,7 +164,7 @@ mod auth_integration {
         let app = build_router(state.clone());
         let req = Request::builder()
             .method("POST")
-            .uri("/api/point-tools/batch")
+            .uri("/api/point-tools/write")
             .header("authorization", "Bearer test-token-0123456789abcdef")
             .body(Body::empty())
             .unwrap();
@@ -183,7 +183,7 @@ mod auth_integration {
         let app = build_router(state);
         let req = Request::builder()
             .method("POST")
-            .uri("/api/point-tools/batch")
+            .uri("/api/point-tools/write")
             .header("authorization", "Bearer wrong-token-xxxxxxxxxxxx")
             .body(Body::empty())
             .unwrap();
@@ -543,49 +543,6 @@ mod config_redaction_integration {
 }
 
 // ============================================================
-// D1: 配置结构校验覆盖 —— 增量端点也必须 fail-fast
-// ============================================================
-// 回归：仅 POST /api/config 校验不够，批量导入等增量保存路径也必须在
-// 落盘前拒绝非法配置（否则坏配置进入调度器，运行期才暴露）。
-
-mod validation_integration {
-    use super::common::mock_state::mock_app_state;
-    use axum::body::Body;
-    use axum::http::{Request, StatusCode};
-    use gateway_api::web::build_router;
-    use tower::ServiceExt;
-
-    /// 批量导入一个 protocol 为空的非法点位 → 结构校验拦截，返回 400（不得 2xx 落盘）
-    #[tokio::test]
-    async fn batch_import_rejects_invalid_point_with_400() {
-        let state = mock_app_state();
-        let app = build_router(state);
-        // protocol 为空 → validate_protocol 拒绝；其余为 PointConfig 必填字段
-        let body = serde_json::json!([{
-            "id": "bad_point",
-            "name": "bad_point",
-            "bus": "bus0",
-            "protocol": "",
-            "address": "0",
-            "interval": 10
-        }]);
-        let req = Request::builder()
-            .method("POST")
-            .uri("/api/point-tools/batch")
-            .header("authorization", "Bearer test-token-0123456789abcdef")
-            .header("content-type", "application/json")
-            .body(Body::from(body.to_string()))
-            .unwrap();
-        let res = app.oneshot(req).await.unwrap();
-        assert_eq!(
-            res.status(),
-            StatusCode::BAD_REQUEST,
-            "非法配置应被结构校验 fail-fast 拒绝"
-        );
-    }
-}
-
-// ============================================================
 // D2: 点位批量导出 —— 只导配置点位，且是只读端点
 // ============================================================
 // 导出用于「Excel 改完 → 批量导入」的回灌闭环，所以导出的集合必须与
@@ -613,9 +570,9 @@ mod points_export_integration {
 
     #[tokio::test]
     async fn export_returns_config_points_only() {
-        let app = build_router(mock_app_state());
-
-        let body = serde_json::json!([
+        let state = mock_app_state();
+        let mut cfg = state.config.load_full().as_ref().clone();
+        cfg.points = serde_json::from_value(serde_json::json!([
             {
                 "id": "p1", "name": "电压", "device_id": "d1", "bus": "bus1",
                 "protocol": "modbus", "address": "40001", "address_num": 0,
@@ -626,17 +583,10 @@ mod points_export_integration {
                 "protocol": "modbus", "address": "40002", "address_num": 1,
                 "slave_id": 1, "interval": 10
             }
-        ])
-        .to_string();
-        let res = app
-            .clone()
-            .oneshot(authed("POST", "/api/point-tools/batch", Some(body)))
-            .await
-            .unwrap();
-        let status = res.status();
-        let bytes = axum::body::to_bytes(res.into_body(), 65536).await.unwrap();
-        let text = String::from_utf8_lossy(&bytes).into_owned();
-        assert_eq!(status, StatusCode::OK, "批量导入应成功：{text}");
+        ]))
+        .expect("点位夹具应可反序列化");
+        state.config.store(std::sync::Arc::new(cfg));
+        let app = build_router(state);
 
         let res = app
             .oneshot(authed("GET", "/api/point-tools/export", None))
@@ -678,101 +628,6 @@ mod points_export_integration {
             .await
             .unwrap();
         assert_eq!(res.status(), StatusCode::OK, "持 token 的只读导出必须放行");
-    }
-}
-
-// ============================================================
-// FE-N8: 轻量寻址索引 —— 只读、字段最小、覆盖模板展开点位
-// ============================================================
-
-mod points_address_index_integration {
-    use super::common::mock_state::mock_app_state;
-    use axum::body::Body;
-    use axum::http::{Request, StatusCode};
-    use gateway_api::web::build_router;
-    use tower::ServiceExt;
-
-    fn authed(method: &str, uri: &str, body: Option<String>) -> Request<Body> {
-        let mut builder = Request::builder()
-            .method(method)
-            .uri(uri)
-            .header("authorization", "Bearer test-token-0123456789abcdef");
-        if body.is_some() {
-            builder = builder.header("content-type", "application/json");
-        }
-        builder
-            .body(body.map_or_else(Body::empty, Body::from))
-            .expect("构建请求")
-    }
-
-    #[tokio::test]
-    async fn address_index_returns_minimal_fields_and_marks_config_source() {
-        let app = build_router(mock_app_state());
-
-        let body = serde_json::json!([
-            {
-                "id": "p1", "name": "电压", "device_id": "d1", "bus": "bus1",
-                "protocol": "modbus", "address": "40001", "address_num": 0,
-                "slave_id": 1, "interval": 10
-            },
-            {
-                "id": "p2", "name": "电量", "device_id": "d1", "bus": "bus1",
-                "protocol": "modbus", "address": "40002", "address_num": 1,
-                "slave_id": 1, "interval": 10
-            }
-        ])
-        .to_string();
-        let res = app
-            .clone()
-            .oneshot(authed("POST", "/api/point-tools/batch", Some(body)))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK, "批量导入应成功");
-
-        let res = app
-            .oneshot(authed("GET", "/api/point-tools/address-index", None))
-            .await
-            .unwrap();
-        assert_eq!(res.status(), StatusCode::OK);
-        let bytes = axum::body::to_bytes(res.into_body(), 65536).await.unwrap();
-        let v: serde_json::Value = serde_json::from_slice(&bytes).expect("索引响应应为 JSON");
-        let data = &v["data"];
-
-        assert_eq!(data["total"], 2);
-        assert_eq!(data["explicit_total"], 2);
-        assert_eq!(data["template_total"], 0);
-        assert_eq!(data["template_expanded"], true);
-
-        let first = &data["points"][0];
-        assert_eq!(first["id"], "p1");
-        assert_eq!(first["device_id"], "d1");
-        assert_eq!(first["protocol"], "modbus");
-        assert_eq!(first["address"], "40001");
-        assert_eq!(first["bus"], "bus1");
-        assert_eq!(first["name"], "电压");
-        assert_eq!(first["source"], "config");
-        // 属于完整配置、但不属于“寻址核对必要字段”的项不能出现在响应里。
-        assert!(
-            first.get("interval").is_none(),
-            "轻量索引不应暴露完整点位配置"
-        );
-        assert!(
-            first.get("data_type").is_none(),
-            "轻量索引不应暴露完整点位配置"
-        );
-    }
-
-    /// 索引是只读端点：mock 夹具开了 allow_anon_read，匿名请求也应放行。
-    #[tokio::test]
-    async fn address_index_is_read_only_and_anon_readable() {
-        let app = build_router(mock_app_state());
-        let req = Request::builder()
-            .method("GET")
-            .uri("/api/point-tools/address-index")
-            .body(Body::empty())
-            .expect("构建请求");
-        let res = app.oneshot(req).await.unwrap();
-        assert_eq!(res.status(), StatusCode::OK, "只读索引不该被写权限拦下");
     }
 }
 
@@ -1863,157 +1718,6 @@ mod point_trash_integration {
             .unwrap();
         assert_eq!(body_json(res).await["code"], 0);
         assert!(state.config.load_full().as_ref().point_trash.is_none());
-    }
-
-    /// 批量编辑 delete 分支同样进入回收站（deleted 计数语义不变）
-    #[tokio::test]
-    async fn batch_edit_delete_moves_points_to_trash() {
-        let state = mock_app_state();
-        store_points(&state, vec![test_point("p1"), test_point("p2")]);
-        let app = build_router(state.clone());
-
-        let res = app
-            .oneshot(req(
-                "POST",
-                "/api/point-tools/batch",
-                Some(TOKEN),
-                Some(r#"{"action":"edit","delete":["p1"]}"#),
-            ))
-            .await
-            .unwrap();
-        let v = body_json(res).await;
-        // R3：/api/point-tools/batch 已合并 batch/edit，edit 分支仍走统一 ApiResponse 信封
-        assert_eq!(v["data"]["deleted"], 1, "deleted 计数语义不变, got {v}");
-
-        let cfg = state.config.load_full().as_ref().clone();
-        assert_eq!(cfg.points.len(), 1);
-        assert_eq!(cfg.points[0].id, "p2");
-        let trash = cfg.point_trash.as_ref().expect("批量删除也须进回收站");
-        assert_eq!(trash.len(), 1);
-        assert_eq!(trash[0].point.id, "p1");
-    }
-
-    /// 批量编辑对缺失目标返回逐项 skipped，而不是静默忽略
-    #[tokio::test]
-    async fn batch_edit_reports_per_item_skipped() {
-        let state = mock_app_state();
-        store_points(&state, vec![test_point("p1")]);
-        let app = build_router(state.clone());
-
-        let mut missing = test_point("missing");
-        missing.name = Some("不存在".to_string());
-        let body = serde_json::json!({
-            "action": "edit",
-            "update": [missing],
-            "add": [test_point("p1")],
-            "delete": []
-        })
-        .to_string();
-
-        let res = app
-            .oneshot(req(
-                "POST",
-                "/api/point-tools/batch",
-                Some(TOKEN),
-                Some(&body),
-            ))
-            .await
-            .unwrap();
-        let v = body_json(res).await;
-        let data = &v["data"];
-        assert_eq!(data["status"], "skipped", "got {v}");
-        assert_eq!(data["accepted"], 0);
-        assert_eq!(data["skipped"], 2);
-        assert_eq!(data["errors"], 0);
-        assert_eq!(data["atomic"], true);
-        assert_eq!(data["saved"], false);
-
-        let results = data["results"].as_array().expect("逐项结果必须是数组");
-        assert_eq!(results.len(), 2);
-        assert_eq!(results[0]["action"], "update");
-        assert_eq!(results[0]["id"], "missing");
-        assert_eq!(results[0]["status"], "skipped");
-        assert_eq!(results[0]["reason_code"], "not_found");
-        assert_eq!(results[1]["action"], "add");
-        assert_eq!(results[1]["id"], "p1");
-        assert_eq!(results[1]["status"], "skipped");
-        assert_eq!(results[1]["reason_code"], "already_exists");
-
-        // 没有任何 accepted 条目时不得改动配置。
-        let cfg = state.config.load_full();
-        assert_eq!(cfg.points.len(), 1);
-        assert_eq!(cfg.points[0].name.as_deref(), Some("p1"));
-    }
-
-    /// 同一批内的重复更新必须逐项报错，而不是后写覆盖先写
-    #[tokio::test]
-    async fn batch_edit_reports_in_batch_conflicts() {
-        let state = mock_app_state();
-        store_points(&state, vec![test_point("p1")]);
-        let app = build_router(state.clone());
-
-        let mut update = test_point("p1");
-        update.name = Some("改名".to_string());
-        let body = serde_json::json!({
-            "action": "edit",
-            "update": [update.clone(), update],
-            "add": [],
-            "delete": []
-        })
-        .to_string();
-
-        let res = app
-            .clone()
-            .oneshot(req(
-                "POST",
-                "/api/point-tools/batch",
-                Some(TOKEN),
-                Some(&body),
-            ))
-            .await
-            .unwrap();
-        let v = body_json(res).await;
-        let data = &v["data"];
-        assert_eq!(data["status"], "partial", "got {v}");
-        assert_eq!(data["accepted"], 1);
-        assert_eq!(data["errors"], 1);
-        assert_eq!(data["updated"], 1);
-
-        let results = data["results"].as_array().expect("逐项结果必须是数组");
-        assert_eq!(results[0]["status"], "accepted");
-        assert_eq!(results[1]["status"], "error");
-        assert_eq!(results[1]["reason_code"], "duplicate_in_batch");
-
-        let cfg = state.config.load_full();
-        assert_eq!(cfg.points.len(), 1);
-        assert_eq!(cfg.points[0].name.as_deref(), Some("改名"));
-
-        // 同一 id 同时新增和更新无法确定目标状态：两条都拒绝，且不写入。
-        let conflict_body = serde_json::json!({
-            "action": "edit",
-            "update": [test_point("p2")],
-            "add": [test_point("p2")],
-            "delete": []
-        })
-        .to_string();
-        let res = app
-            .oneshot(req(
-                "POST",
-                "/api/point-tools/batch",
-                Some(TOKEN),
-                Some(&conflict_body),
-            ))
-            .await
-            .unwrap();
-        let v = body_json(res).await;
-        let data = &v["data"];
-        assert_eq!(data["status"], "error", "got {v}");
-        assert_eq!(data["accepted"], 0);
-        assert_eq!(data["errors"], 2);
-        let results = data["results"].as_array().expect("逐项结果必须是数组");
-        assert_eq!(results[0]["reason_code"], "conflict_with_add");
-        assert_eq!(results[1]["reason_code"], "conflict_with_update");
-        assert!(!state.config.load_full().points.iter().any(|p| p.id == "p2"));
     }
 
     /// 回收站列表按删除时间倒序
