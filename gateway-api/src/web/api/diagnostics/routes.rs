@@ -10,8 +10,7 @@
 //!
 //! 抓包不再提供诊断侧入口：`/api/protocol-tools/packet-capture/*` 是唯一实现。
 //!
-//! 鉴权策略：GET 类在 `allow_anon_read=false` 时要求 token。
-//! License gate（v2.0）：诊断/性能监控功能全部免费，不挂中间件。
+//! 鉴权策略：GET 类在 `allow_anon_read=false` 时要求 token；诊断/性能监控功能不挂额外授权/配额中间件。
 
 use std::sync::Arc;
 

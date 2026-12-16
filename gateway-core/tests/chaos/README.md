@@ -160,7 +160,7 @@ index 由服务端动态分配并经 `address()` 暴露，避免硬编码 ns。
 | `scenario_dlt645_batch_read_single_di_per_point` | read_batch 逐点单 DI 事务（Bug 223 回归） | Dlt645Collector::read_batch |
 | `scenario_cjt188_batch_read_single_di_per_point` | read_batch 逐点单 DI 事务（Bug 224 回归） | Cjt188Collector::read_batch |
 
-### 现场六类故障（6，C1.3）
+### 现场五类故障（5，C1.3）
 
 每个场景按「故障 → 现象 → 自愈 → 恢复后数据完整性」组织，处置步骤见
 [docs/故障处置卡.md](../../../docs/故障处置卡.md)。
@@ -168,7 +168,6 @@ index 由服务端动态分配并经 `address()` 暴露，避免硬编码 ns。
 | 场景 | 验证点 | 触达代码 |
 |------|--------|---------|
 | `scenario_certificate_expired_is_flagged_and_renewal_restores` | 过期证书判 `Expired`（不冒充正常），换发后回 `Ok`，降级期间数据照常入队 | CertManager::check_expiry_days、CertExpiryScan |
-| `scenario_license_expiry_degrades_then_renewal_recovers` | 过期 license `load` 明确返回 Err 且状态降级（present=false），续期后恢复 Ok | LicenseManager::load/current、签名校验 |
 | `scenario_ntp_drift_rollback_then_resync_recovers` | 时钟回拨超 48h 判 `Tampered`，NTP resync 后回 `Ok`，失步窗口数据不丢 | ClockGuard::check_and_update/resync |
 | `scenario_watchdog_stall_detected_then_restart_recovers` | 循环卡死超宽限期 → `stale_loops` 报出 + 超时计数边沿触发 1 次；恢复 kick 后清零 | Watchdog::register/run/stale_loops |
 | `scenario_network_switch_reconnects_and_resumes` | 承载网络中断 → 读取如实失败（不返回旧值）；恢复后自动重连继续采集 | TransactionPool、Modbus TCP 重连 |

@@ -12,6 +12,7 @@ mod sessions;
 #[cfg(test)]
 mod tests;
 
+use crate::web::clock::now_ms;
 use crate::web::middleware::AuthedMainToken;
 use crate::web::types::{ApiResponse, AppState};
 use axum::extract::{Extension, Path, State};
@@ -78,13 +79,6 @@ pub struct ReplaySession {
     #[ts(optional)]
     pub owner: Option<String>,
     pub packets: Vec<ReplayPacket>,
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 /// 调用者身份（DD-26）：回放会话必须归属到具体调用者，互相不可见、不可删。

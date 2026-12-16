@@ -35,54 +35,56 @@ pub async fn create_device(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<DevicePayload>,
 ) -> Result<ApiResponse<DeviceConfig>, ApiError> {
-    // D2: 串行化「读→改→写」，防止并发配置变更丢更新
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old = state.config.load_full();
-    let mut cfg = old.as_ref().clone();
-    if let Err(e) = validate_device(&payload, &cfg) {
-        return Ok(ApiResponse::err(codes::INVALID_PARAM, e.message()));
-    }
-    // S2: 设备 ID 唯一性校验。原实现直接 `devices.push(device)`，同 ID 可并存；
-    // 而 delete_device 按 id 全量 retain，删一台会连带删掉同 ID 的另一台及其全部点位。
-    if cfg
-        .devices
-        .as_ref()
-        .is_some_and(|ds| ds.iter().any(|d| d.id == payload.id))
-    {
-        return Ok(ApiResponse::err(
-            codes::DUPLICATE_ID,
-            format!("device id '{}' 已存在，请换一个设备名重试", payload.id),
-        ));
-    }
-    // S1: 模板存在性校验。此前填任意字符串都能创建成功，直到展开阶段静默失效成 0 点位。
-    if let Err(msg) = validate_template_exists(&state, &payload.template) {
-        return Ok(ApiResponse::err(codes::NOT_FOUND, msg));
-    }
-    // N1: 总线存在性校验。此前总线填错也能创建成功，采集器按 bus 建不起来
-    // （仅日志 warn "no collector for bus"），设备永远采不到数据且界面无任何提示。
-    if let Err(msg) = validate_bus_exists(&cfg, &payload.bus) {
-        return Ok(ApiResponse::err(codes::BUS_MISSING, msg));
-    }
-    // N2: 设备协议必须与模板协议一致。模板展开点位时用的是 device.protocol，
-    // 选 DLT645 模板却填 modbus 会按 modbus 去读 DLT645 地址，必然全部失败。
-    if let Err(msg) = validate_template_protocol(&state, &payload.template, &payload.protocol) {
-        return Ok(ApiResponse::err(codes::INVALID_PARAM, msg));
-    }
-    let device = DeviceConfig {
-        id: payload.id,
-        name: payload.name,
-        template: payload.template,
-        bus: payload.bus,
-        protocol: payload.protocol,
-        address: payload.address,
-        slave_id: payload.slave_id,
-        address_map: None,
-        interval: payload.interval,
-        // 新建设备不预置设备级字节序覆盖（唯一可写入口是接入工作台的「整批统一」）
-        byte_order: None,
+    // D2/R3: 统一配置写事务（加锁 → 快照克隆 → 校验修改 → commit 落盘热应用）
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    let device = {
+        let cfg = tx.new_cfg();
+        if let Err(e) = validate_device(&payload, cfg) {
+            return Ok(ApiResponse::err(codes::INVALID_PARAM, e.message()));
+        }
+        // S2: 设备 ID 唯一性校验。原实现直接 `devices.push(device)`，同 ID 可并存；
+        // 而 delete_device 按 id 全量 retain，删一台会连带删掉同 ID 的另一台及其全部点位。
+        if cfg
+            .devices
+            .as_ref()
+            .is_some_and(|ds| ds.iter().any(|d| d.id == payload.id))
+        {
+            return Ok(ApiResponse::err(
+                codes::DUPLICATE_ID,
+                format!("device id '{}' 已存在，请换一个设备名重试", payload.id),
+            ));
+        }
+        // S1: 模板存在性校验。此前填任意字符串都能创建成功，直到展开阶段静默失效成 0 点位。
+        if let Err(msg) = validate_template_exists(&state, &payload.template) {
+            return Ok(ApiResponse::err(codes::NOT_FOUND, msg));
+        }
+        // N1: 总线存在性校验。此前总线填错也能创建成功，采集器按 bus 建不起来
+        // （仅日志 warn "no collector for bus"），设备永远采不到数据且界面无任何提示。
+        if let Err(msg) = validate_bus_exists(cfg, &payload.bus) {
+            return Ok(ApiResponse::err(codes::BUS_MISSING, msg));
+        }
+        // N2: 设备协议必须与模板协议一致。模板展开点位时用的是 device.protocol，
+        // 选 DLT645 模板却填 modbus 会按 modbus 去读 DLT645 地址，必然全部失败。
+        if let Err(msg) = validate_template_protocol(&state, &payload.template, &payload.protocol) {
+            return Ok(ApiResponse::err(codes::INVALID_PARAM, msg));
+        }
+        let device = DeviceConfig {
+            id: payload.id,
+            name: payload.name,
+            template: payload.template,
+            bus: payload.bus,
+            protocol: payload.protocol,
+            address: payload.address,
+            slave_id: payload.slave_id,
+            address_map: None,
+            interval: payload.interval,
+            // 新建设备不预置设备级字节序覆盖（唯一可写入口是接入工作台的「整批统一」）
+            byte_order: None,
+        };
+        with_devices_mut(cfg, |devices| devices.push(device.clone()));
+        device
     };
-    with_devices_mut(&mut cfg, |devices| devices.push(device.clone()));
-    apply_reload(&state, &old, cfg).await?;
+    tx.commit(&state).await?;
     // 设备新增改变采集拓扑，补一条带设备名的专用审计（通用 config.update 不足以定位）
     state.platform.audit.log(
         "device.create",
@@ -102,65 +104,66 @@ pub async fn update_device(
     Path(id): Path<String>,
     Json(payload): Json<DevicePayload>,
 ) -> Result<ApiResponse<()>, ApiError> {
-    // D2: 串行化「读→改→写」
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old = state.config.load_full();
-    let mut cfg = old.as_ref().clone();
-    // Bug 38: validate payload fields (skip uniqueness check, ID unchanged)
-    if payload.name.is_empty() {
-        return Ok(ApiResponse::err(
-            codes::INVALID_PARAM,
-            "device name 不能为空",
-        ));
+    // D2/R3: 统一配置写事务
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    {
+        let cfg = tx.new_cfg();
+        // Bug 38: validate payload fields (skip uniqueness check, ID unchanged)
+        if payload.name.is_empty() {
+            return Ok(ApiResponse::err(
+                codes::INVALID_PARAM,
+                "device name 不能为空",
+            ));
+        }
+        if payload.protocol.is_empty() {
+            return Ok(ApiResponse::err(codes::INVALID_PARAM, "protocol 不能为空"));
+        }
+        if payload.bus.is_empty() {
+            return Ok(ApiResponse::err(codes::BUS_MISSING, "bus 不能为空"));
+        }
+        if payload.template.is_empty() {
+            return Ok(ApiResponse::err(codes::INVALID_PARAM, "template 不能为空"));
+        }
+        // Bug 109: 复用 VALID_PROTOCOLS 常量，与 update_point 保持一致。
+        if !VALID_PROTOCOLS.contains(&payload.protocol.as_str()) {
+            return Ok(ApiResponse::err(
+                codes::INVALID_PARAM,
+                format!("不支持的协议: {}", payload.protocol),
+            ));
+        }
+        // S1: 编辑时同样校验模板存在性（模板名可在弹窗里被改错）。
+        if let Err(msg) = validate_template_exists(&state, &payload.template) {
+            return Ok(ApiResponse::err(codes::NOT_FOUND, msg));
+        }
+        // N1/N2: 编辑时同样校验总线存在性与模板协议一致性，否则改一次设备就把
+        // 原本合法的配置改坏，且同样是静默失效。
+        if let Err(msg) = validate_bus_exists(cfg, &payload.bus) {
+            return Ok(ApiResponse::err(codes::BUS_MISSING, msg));
+        }
+        if let Err(msg) = validate_template_protocol(&state, &payload.template, &payload.protocol) {
+            return Ok(ApiResponse::err(codes::INVALID_PARAM, msg));
+        }
+        let found = with_devices_mut(cfg, |devices| {
+            devices.iter_mut().find(|d| d.id == id).map(|d| {
+                d.name = payload.name.clone();
+                d.template = payload.template.clone();
+                d.bus = payload.bus.clone();
+                d.protocol = payload.protocol.clone();
+                d.address = payload.address.clone();
+                d.slave_id = payload.slave_id;
+                d.interval = payload.interval;
+                // 设备级字节序：请求体缺键（`None`）时保留原值，
+                // 避免「设备清单」的行内编辑 / 精简提交体把它顺手清掉。
+                if let Some(byte_order) = payload.byte_order.clone() {
+                    d.byte_order = byte_order;
+                }
+            })
+        });
+        if found.is_none() {
+            return Ok(ApiResponse::err(codes::NOT_FOUND, "device not found"));
+        }
     }
-    if payload.protocol.is_empty() {
-        return Ok(ApiResponse::err(codes::INVALID_PARAM, "protocol 不能为空"));
-    }
-    if payload.bus.is_empty() {
-        return Ok(ApiResponse::err(codes::BUS_MISSING, "bus 不能为空"));
-    }
-    if payload.template.is_empty() {
-        return Ok(ApiResponse::err(codes::INVALID_PARAM, "template 不能为空"));
-    }
-    // Bug 109: 复用 VALID_PROTOCOLS 常量，与 update_point 保持一致。
-    if !VALID_PROTOCOLS.contains(&payload.protocol.as_str()) {
-        return Ok(ApiResponse::err(
-            codes::INVALID_PARAM,
-            format!("不支持的协议: {}", payload.protocol),
-        ));
-    }
-    // S1: 编辑时同样校验模板存在性（模板名可在弹窗里被改错）。
-    if let Err(msg) = validate_template_exists(&state, &payload.template) {
-        return Ok(ApiResponse::err(codes::NOT_FOUND, msg));
-    }
-    // N1/N2: 编辑时同样校验总线存在性与模板协议一致性，否则改一次设备就把
-    // 原本合法的配置改坏，且同样是静默失效。
-    if let Err(msg) = validate_bus_exists(&cfg, &payload.bus) {
-        return Ok(ApiResponse::err(codes::BUS_MISSING, msg));
-    }
-    if let Err(msg) = validate_template_protocol(&state, &payload.template, &payload.protocol) {
-        return Ok(ApiResponse::err(codes::INVALID_PARAM, msg));
-    }
-    let found = with_devices_mut(&mut cfg, |devices| {
-        devices.iter_mut().find(|d| d.id == id).map(|d| {
-            d.name = payload.name.clone();
-            d.template = payload.template.clone();
-            d.bus = payload.bus.clone();
-            d.protocol = payload.protocol.clone();
-            d.address = payload.address.clone();
-            d.slave_id = payload.slave_id;
-            d.interval = payload.interval;
-            // 设备级字节序：请求体缺键（`None`）时保留原值，
-            // 避免「设备清单」的行内编辑 / 精简提交体把它顺手清掉。
-            if let Some(byte_order) = payload.byte_order.clone() {
-                d.byte_order = byte_order;
-            }
-        })
-    });
-    if found.is_none() {
-        return Ok(ApiResponse::err(codes::NOT_FOUND, "device not found"));
-    }
-    apply_reload(&state, &old, cfg).await?;
+    tx.commit(&state).await?;
     state.platform.audit.log(
         "device.update",
         &format!("device:{}", id),
@@ -178,37 +181,39 @@ pub async fn delete_device(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<ApiResponse<()>, ApiError> {
-    // D2: 串行化「读→改→写」
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old = state.config.load_full();
-    let mut cfg = old.as_ref().clone();
-    let mut removed = false;
-    if let Some(devices) = cfg.devices.as_mut() {
-        let before = devices.len();
-        devices.retain(|d| d.id != id);
-        removed = devices.len() != before;
-    }
-    if !removed {
-        return Ok(ApiResponse::err(codes::NOT_FOUND, "device not found"));
-    }
-    // 级联删除该设备下所有测点（依赖 PointConfig.device_id 字段）。
-    // 走 cascade_points_of_device 而非直接 retain：点位先进回收站，
-    // 误删设备后仍可按 id 逐个恢复。原实现直接丢弃，配置永久消失，
-    // 而 delete_point / edit_points 是软删，两条删除路径保护级别不一致。
-    let cascade_count = cascade_points_of_device(&mut cfg, &id);
-    if cascade_count > 0 {
-        tracing::warn!(
-            "device '{}' deleted with cascade: {} point(s) moved to trash",
-            id,
-            cascade_count
-        );
-    }
-    apply_reload(&state, &old, cfg).await?;
+    // D2/R3: 统一配置写事务
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    let cascade_count = {
+        let cfg = tx.new_cfg();
+        let mut removed = false;
+        if let Some(devices) = cfg.devices.as_mut() {
+            let before = devices.len();
+            devices.retain(|d| d.id != id);
+            removed = devices.len() != before;
+        }
+        if !removed {
+            return Ok(ApiResponse::err(codes::NOT_FOUND, "device not found"));
+        }
+        // 级联删除该设备下所有测点（依赖 PointConfig.device_id 字段）。
+        // 走 cascade_points_of_device 而非直接 retain：点位先进回收站，
+        // 误删设备后仍可按 id 逐个恢复。原实现直接丢弃，配置永久消失，
+        // 而 delete_point / edit_points 是软删，两条删除路径保护级别不一致。
+        let cascade_count = cascade_points_of_device(cfg, &id);
+        if cascade_count > 0 {
+            tracing::warn!(
+                "device '{}' deleted with cascade: {} point(s) moved to trash",
+                id,
+                cascade_count
+            );
+        }
+        cascade_count
+    };
+    tx.commit(&state).await?;
     // E1: 级联删除测点是破坏性操作，须落审计——原实现只打 tracing::warn，
     // 审计日志中无任何删除记录。与 D3 的 config.rollback 单独审计一致：
     // 在统一入口已落的通用 config.update 之外，再补一条带设备与级联数量的
     // 专用记录，便于事后追溯「删了哪台设备、连带删了多少测点」。
-    // 放在 apply_reload 成功之后：保存/热重载失败时删除并未生效，不应留审计。
+    // 放在 commit 成功之后：保存/热重载失败时删除并未生效，不应留审计。
     state.platform.audit.log(
         "config.delete",
         &format!("device:{}", id),

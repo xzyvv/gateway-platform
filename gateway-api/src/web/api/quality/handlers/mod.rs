@@ -187,9 +187,15 @@ fn merge_patch(mut rule: QualityRule, patch: &QualityRulePatch) -> QualityRule {
 pub(crate) async fn list_quality_rules(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<ApiResponse<Vec<QualityRule>>>, ApiError> {
-    Ok(Json(ApiResponse::ok(
-        state.platform.quality_rule_store.list_rules()?,
-    )))
+    // R4：质量规则 store 是同步 SQLite（长驻连接 + parking_lot 互斥 + WAL
+    // busy_timeout=5000），库被锁或慢盘时最长可阻塞 5s；直接在 async handler 里
+    // 执行会占住 tokio worker，影响同 worker 上的采集与上行。放 spawn_blocking，
+    // 把阻塞隔离到专用线程池（口径同 access / audit 域）。
+    let store = state.platform.quality_rule_store.clone();
+    let rules = tokio::task::spawn_blocking(move || store.list_rules())
+        .await
+        .map_err(|e| ApiError::internal(format!("quality rules list join failed: {}", e)))??;
+    Ok(Json(ApiResponse::ok(rules)))
 }
 
 /// POST /api/quality/rules — 新建规则
@@ -199,7 +205,11 @@ pub(crate) async fn create_quality_rule(
 ) -> Result<Json<ApiResponse<QualityRule>>, ApiError> {
     let rule = req.into_rule();
     validate_rule(&rule)?;
-    let created = state.platform.quality_rule_store.create_rule(rule)?;
+    // R4：同步 SQLite 写入放阻塞线程池（原因同 list_quality_rules）。
+    let store = state.platform.quality_rule_store.clone();
+    let created = tokio::task::spawn_blocking(move || store.create_rule(rule))
+        .await
+        .map_err(|e| ApiError::internal(format!("quality rule create join failed: {}", e)))??;
     state.platform.audit.log(
         "quality_rule.create",
         &format!("quality_rule:{}", created.id),
@@ -209,7 +219,7 @@ pub(crate) async fn create_quality_rule(
         ),
         "web",
     );
-    install_quality_rules(&state.platform).map_err(|e| {
+    install_quality_rules(&state.platform).await.map_err(|e| {
         ApiError::internal(format!("规则已保存，但安装到采集管道失败，当前未生效: {e}"))
     })?;
     Ok(Json(ApiResponse::ok(created)))
@@ -221,17 +231,20 @@ pub(crate) async fn update_quality_rule(
     Path(id): Path<String>,
     Json(patch): Json<QualityRulePatch>,
 ) -> Result<Json<ApiResponse<QualityRule>>, ApiError> {
-    let existing = state
-        .platform
-        .quality_rule_store
-        .get_rule(&id)?
+    // R4：同步 SQLite 读写放阻塞线程池（原因同 list_quality_rules）。
+    let store = state.platform.quality_rule_store.clone();
+    let id_for_get = id.clone();
+    let existing = tokio::task::spawn_blocking(move || store.get_rule(&id_for_get))
+        .await
+        .map_err(|e| ApiError::internal(format!("quality rule get join failed: {}", e)))??
         .ok_or_else(|| ApiError::not_found(format!("规则 {} 不存在", id)))?;
     let merged = merge_patch(existing, &patch);
     validate_rule(&merged)?;
-    let updated = state
-        .platform
-        .quality_rule_store
-        .update_rule(&id, &merged)?
+    let store = state.platform.quality_rule_store.clone();
+    let id_for_update = id.clone();
+    let updated = tokio::task::spawn_blocking(move || store.update_rule(&id_for_update, &merged))
+        .await
+        .map_err(|e| ApiError::internal(format!("quality rule update join failed: {}", e)))??
         .ok_or_else(|| ApiError::not_found(format!("规则 {} 不存在", id)))?;
     state.platform.audit.log(
         "quality_rule.update",
@@ -242,7 +255,7 @@ pub(crate) async fn update_quality_rule(
         ),
         "web",
     );
-    install_quality_rules(&state.platform).map_err(|e| {
+    install_quality_rules(&state.platform).await.map_err(|e| {
         ApiError::internal(format!("规则已保存，但安装到采集管道失败，当前未生效: {e}"))
     })?;
     Ok(Json(ApiResponse::ok(updated)))
@@ -253,7 +266,13 @@ pub(crate) async fn delete_quality_rule(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Json<ApiResponse<bool>>, ApiError> {
-    if !state.platform.quality_rule_store.delete_rule(&id)? {
+    // R4：同步 SQLite 写入放阻塞线程池（原因同 list_quality_rules）。
+    let store = state.platform.quality_rule_store.clone();
+    let id_for_store = id.clone();
+    let deleted = tokio::task::spawn_blocking(move || store.delete_rule(&id_for_store))
+        .await
+        .map_err(|e| ApiError::internal(format!("quality rule delete join failed: {}", e)))??;
+    if !deleted {
         return Err(ApiError::not_found(format!("规则 {} 不存在", id)));
     }
     state.platform.audit.log(
@@ -262,7 +281,7 @@ pub(crate) async fn delete_quality_rule(
         "",
         "web",
     );
-    install_quality_rules(&state.platform).map_err(|e| {
+    install_quality_rules(&state.platform).await.map_err(|e| {
         ApiError::internal(format!(
             "规则已删除，但重装采集管道失败，旧规则可能仍在生效: {e}"
         ))

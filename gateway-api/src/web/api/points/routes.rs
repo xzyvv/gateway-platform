@@ -59,8 +59,7 @@
 //! - 虚拟点位 / 偏移 / 克隆 / 查找替换：读 `require_auth_if_anon_disabled`、
 //!   写 `require_auth`，无分类标记。
 //!
-//! License gate（v2.0）：批量与虚拟点位功能全部免费，不挂中间件。配额校验
-//! （max_points 等）不在此层，而由 `web::config_apply::persist_then_apply` 统一前置校验。
+//! 说明：批量与虚拟点位功能不挂额外授权/配额中间件，写操作统一受 `require_auth` 保护。
 
 use std::sync::Arc;
 

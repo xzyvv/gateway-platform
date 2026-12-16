@@ -19,7 +19,7 @@
 //! 不应答（多从站共用端口时避免抢答，由主站自行超时重试；广播地址同样不应答）。
 
 use std::sync::Arc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use axum::extract::{Path, State};
 use axum::Json;
@@ -31,6 +31,7 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 use ts_rs::TS;
 
+use crate::web::clock::now_ms_u64;
 use crate::web::types::{ApiError, ApiResponse, AppState};
 
 /// 默认监听端口（前端表单默认值同此）
@@ -162,13 +163,6 @@ static SIM: Lazy<Mutex<SimState>> = Lazy::new(|| {
     })
 });
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 /// 状态快照（handler 与测试共用；持锁时间仅限拷贝字段）
 fn status_snapshot() -> SimulatorStatus {
     let s = SIM.lock();
@@ -280,7 +274,7 @@ async fn start_impl(
     s.listen_addr = Some(listen_addr);
     s.requests = 0;
     s.errors = 0;
-    s.started_at_ms = Some(now_ms());
+    s.started_at_ms = Some(now_ms_u64());
     s.task = Some(task);
     Ok(actual_port)
 }

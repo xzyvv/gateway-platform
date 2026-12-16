@@ -90,67 +90,68 @@ pub(crate) async fn find_replace_apply(
     if req.from.is_empty() {
         return Err(ApiError::bad_request("from 不能为空"));
     }
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old = state.config.load_full();
-    let mut new_cfg = old.as_ref().clone();
+    // D2/R3: 统一配置写事务（加锁 → 快照克隆 → 修改 → commit 落盘热应用）
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
     let mut count = 0usize;
-    for p in &mut new_cfg.points {
-        if !req.ids.contains(&p.id) {
-            continue;
-        }
-        match req.field.as_str() {
-            "name" => {
-                if let Some(n) = &mut p.name {
-                    if n.contains(req.from.as_str()) {
-                        *n = n.replace(&req.from, &req.to);
+    {
+        let new_cfg = tx.new_cfg();
+        for p in &mut new_cfg.points {
+            if !req.ids.contains(&p.id) {
+                continue;
+            }
+            match req.field.as_str() {
+                "name" => {
+                    if let Some(n) = &mut p.name {
+                        if n.contains(req.from.as_str()) {
+                            *n = n.replace(&req.from, &req.to);
+                            count += 1;
+                        }
+                    }
+                }
+                "address" => {
+                    if p.address.contains(req.from.as_str()) {
+                        let replaced = p.address.replace(&req.from, &req.to);
+                        if p.protocol.eq_ignore_ascii_case("modbus") {
+                            // B9：Modbus 采集只认 address_num，address 是派生的 5 位展示串。
+                            // 必须把替换后的展示地址解析成 address_num 并写回，同时用功能码
+                            // 重建规范展示串，否则接口报成功但实际仍读旧寄存器。
+                            let Some(addr_num) = parse_modbus_display_address(&replaced) else {
+                                return Err(ApiError::bad_request(format!(
+                                    "点位 {} 替换后的 Modbus 地址 \"{}\" 不是合法的 5 位展示地址（如 30001），未修改配置",
+                                    p.id, replaced
+                                )));
+                            };
+                            p.address_num = Some(addr_num);
+                            p.address = modbus_display_address(p.function_code, Some(addr_num))
+                                .unwrap_or_else(|| addr_num.to_string());
+                        } else {
+                            p.address = replaced;
+                        }
                         count += 1;
                     }
                 }
-            }
-            "address" => {
-                if p.address.contains(req.from.as_str()) {
-                    let replaced = p.address.replace(&req.from, &req.to);
-                    if p.protocol.eq_ignore_ascii_case("modbus") {
-                        // B9：Modbus 采集只认 address_num，address 是派生的 5 位展示串。
-                        // 必须把替换后的展示地址解析成 address_num 并写回，同时用功能码
-                        // 重建规范展示串，否则接口报成功但实际仍读旧寄存器。
-                        let Some(addr_num) = parse_modbus_display_address(&replaced) else {
-                            return Err(ApiError::bad_request(format!(
-                                "点位 {} 替换后的 Modbus 地址 \"{}\" 不是合法的 5 位展示地址（如 30001），未修改配置",
-                                p.id, replaced
-                            )));
-                        };
-                        p.address_num = Some(addr_num);
-                        p.address = modbus_display_address(p.function_code, Some(addr_num))
-                            .unwrap_or_else(|| addr_num.to_string());
-                    } else {
-                        p.address = replaced;
-                    }
-                    count += 1;
-                }
-            }
-            "unit" => {
-                if let Some(u) = &mut p.unit {
-                    if u.contains(req.from.as_str()) {
-                        *u = u.replace(&req.from, &req.to);
-                        count += 1;
+                "unit" => {
+                    if let Some(u) = &mut p.unit {
+                        if u.contains(req.from.as_str()) {
+                            *u = u.replace(&req.from, &req.to);
+                            count += 1;
+                        }
                     }
                 }
-            }
-            _ => {
-                return Err(ApiError::bad_request(format!(
-                    "unknown field: {}",
-                    req.field
-                )))
+                _ => {
+                    return Err(ApiError::bad_request(format!(
+                        "unknown field: {}",
+                        req.field
+                    )))
+                }
             }
         }
     }
     // 修复（批量替换假成功）：原实现 `let _ = reload_points(...)` 吞掉错误，
-    // 即便保存/校验/license 配额任一步失败（磁盘满、只读 rootfs、配额超限），
+    // 即便保存/校验任一步失败（磁盘满、只读 rootfs 等），
     // 接口仍返回 `updated: N` 的成功响应——前端提示「已替换 N 处」，而磁盘与运行时
-    // 配置其实一处都没改。与同目录 offset.rs / clone.rs 保持一致：错误上抛，
-    // 由 `ApiError` 映射为真实失败状态码。
-    reload_points(&state, &old, &new_cfg).await?;
+    // 配置其实一处都没改。commit 会把错误上抛，由 `ApiError` 映射为真实失败状态码。
+    tx.commit(&state).await?;
     state.platform.audit.log(
         "point.replace",
         &req.field,
@@ -160,16 +161,4 @@ pub(crate) async fn find_replace_apply(
     Ok(Json(ApiResponse::ok(
         serde_json::json!({ "updated": count }),
     )))
-}
-
-/// 共享：保存 + 热重载（virtual_points / offset / clone 共用）
-pub(crate) async fn reload_points(
-    state: &Arc<AppState>,
-    old: &gateway_core::config::GatewayConfig,
-    new_cfg: &gateway_core::config::GatewayConfig,
-) -> Result<(), ApiError> {
-    // 统一走 config_apply（expand → reload → store → save）
-    crate::web::config_apply::persist_then_apply(state, old, new_cfg)
-        .await
-        .map(|_| ())
 }

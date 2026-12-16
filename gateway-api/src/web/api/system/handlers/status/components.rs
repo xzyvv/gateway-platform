@@ -71,7 +71,7 @@ pub(crate) async fn collect_components(state: &Arc<AppState>) -> ComponentSnapsh
     //
     // 队列同时充当本地历史库：只有北向消费者（MQTT publish 循环 / 内置模拟消费者）
     // 会在处理成功后 ack 标记 delivered，历史行再由 retention / 容量回收删除。
-    // 没有任何消费者时长度只受历史保留天数（固定 30 天，与 license 无关）约束，
+    // 没有任何消费者时长度只受历史保留天数（固定 30 天）约束，
     // 增长属于历史的正常存量而非积压；但「逼近硬上限」与消费者无关，
     // 必须降级。
     // 旧实现在本文件里硬编码 `queue_len < 100_000`，与 watchdog.rs / 告警任务各写

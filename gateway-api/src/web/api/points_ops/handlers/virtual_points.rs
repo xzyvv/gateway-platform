@@ -110,33 +110,36 @@ pub(crate) async fn create_virtual_point(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<VirtualPointPayload>,
 ) -> Result<Json<ApiResponse<VirtualPointView>>, ApiError> {
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old = state.config.load_full();
-    let mut new_cfg = old.as_ref().clone();
-    let vps = new_cfg.virtual_points.get_or_insert_with(Vec::new);
-    let id = payload
-        .id
-        .unwrap_or_else(|| format!("vp_{}", chrono::Utc::now().timestamp_millis()));
-    if vps.iter().any(|x| x.id == id) {
-        return Err(ApiError::bad_request(format!(
-            "virtual point {} already exists",
-            id
-        )));
-    }
-    let now = chrono::Utc::now().timestamp_millis();
-    let vp = VirtualPoint {
-        id: id.clone(),
-        name: payload.name,
-        device_id: payload.device_id,
-        formula: payload.formula,
-        unit: payload.unit,
-        decimals: payload.decimals,
-        enabled: payload.enabled,
-        created_at: now,
+    // D2/R3: 统一配置写事务（加锁 → 快照克隆 → 修改 → commit 落盘热应用）
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    let vp = {
+        let new_cfg = tx.new_cfg();
+        let vps = new_cfg.virtual_points.get_or_insert_with(Vec::new);
+        let id = payload
+            .id
+            .unwrap_or_else(|| format!("vp_{}", chrono::Utc::now().timestamp_millis()));
+        if vps.iter().any(|x| x.id == id) {
+            return Err(ApiError::bad_request(format!(
+                "virtual point {} already exists",
+                id
+            )));
+        }
+        let now = chrono::Utc::now().timestamp_millis();
+        let vp = VirtualPoint {
+            id: id.clone(),
+            name: payload.name,
+            device_id: payload.device_id,
+            formula: payload.formula,
+            unit: payload.unit,
+            decimals: payload.decimals,
+            enabled: payload.enabled,
+            created_at: now,
+        };
+        vps.push(vp.clone());
+        vp
     };
-    vps.push(vp.clone());
     // 热重载：规则集变更后立即生效（core 引擎 ArcSwap 原子替换）
-    let _ = crate::web::config_apply::persist_then_apply(&state, &old, &new_cfg).await?;
+    tx.commit(&state).await?;
     state.platform.audit.log(
         "virtual_point.create",
         &vp.id,
@@ -156,27 +159,29 @@ pub(crate) async fn update_virtual_point(
     Path(id): Path<String>,
     Json(payload): Json<VirtualPointPayload>,
 ) -> Result<Json<ApiResponse<VirtualPointView>>, ApiError> {
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old = state.config.load_full();
-    let mut new_cfg = old.as_ref().clone();
-    let vps = new_cfg.virtual_points.get_or_insert_with(Vec::new);
-    let pos = vps
-        .iter()
-        .position(|x| x.id == id)
-        .ok_or_else(|| ApiError::not_found(format!("virtual point {} not found", id)))?;
-    vps[pos] = VirtualPoint {
-        id: id.clone(),
-        name: payload.name,
-        device_id: payload.device_id,
-        formula: payload.formula,
-        unit: payload.unit,
-        decimals: payload.decimals,
-        enabled: payload.enabled,
-        created_at: vps[pos].created_at,
+    // D2/R3: 统一配置写事务
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    let vp = {
+        let new_cfg = tx.new_cfg();
+        let vps = new_cfg.virtual_points.get_or_insert_with(Vec::new);
+        let pos = vps
+            .iter()
+            .position(|x| x.id == id)
+            .ok_or_else(|| ApiError::not_found(format!("virtual point {} not found", id)))?;
+        vps[pos] = VirtualPoint {
+            id: id.clone(),
+            name: payload.name,
+            device_id: payload.device_id,
+            formula: payload.formula,
+            unit: payload.unit,
+            decimals: payload.decimals,
+            enabled: payload.enabled,
+            created_at: vps[pos].created_at,
+        };
+        vps[pos].clone()
     };
-    let vp = vps[pos].clone();
     // 热重载：公式改动立即生效
-    let _ = crate::web::config_apply::persist_then_apply(&state, &old, &new_cfg).await?;
+    tx.commit(&state).await?;
     state.platform.audit.log(
         "virtual_point.update",
         &vp.id,
@@ -195,17 +200,19 @@ pub(crate) async fn delete_virtual_point(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Json<ApiResponse<()>>, ApiError> {
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old = state.config.load_full();
-    let mut new_cfg = old.as_ref().clone();
-    let vps = new_cfg.virtual_points.get_or_insert_with(Vec::new);
-    let pos = vps
-        .iter()
-        .position(|x| x.id == id)
-        .ok_or_else(|| ApiError::not_found(format!("virtual point {} not found", id)))?;
-    vps.remove(pos);
+    // D2/R3: 统一配置写事务
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    {
+        let new_cfg = tx.new_cfg();
+        let vps = new_cfg.virtual_points.get_or_insert_with(Vec::new);
+        let pos = vps
+            .iter()
+            .position(|x| x.id == id)
+            .ok_or_else(|| ApiError::not_found(format!("virtual point {} not found", id)))?;
+        vps.remove(pos);
+    }
     // 热重载：删除后引擎内规则同步移除
-    let _ = crate::web::config_apply::persist_then_apply(&state, &old, &new_cfg).await?;
+    tx.commit(&state).await?;
     state
         .platform
         .audit

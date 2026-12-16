@@ -149,41 +149,44 @@ pub(crate) async fn change_password(
         return Err(ApiError::bad_request("password too long (max 64 chars)"));
     }
 
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old = state.config.load_full();
-    let mut cfg = old.as_ref().clone();
+    // D2/R3: 统一配置写事务（加锁 → 快照克隆 → 校验修改 → commit 落盘热应用）
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    let new_token = {
+        let cfg = tx.new_cfg();
 
-    // #11: 服务端校验当前密码。此前仅由前端"再登录一次"在客户端代偿，服务端只要
-    // 拿到有效 token 就能直接改密——一旦 token 泄漏（无需知道原密码）攻击者即可永久
-    // 接管账号。这里必须服务端验证 old_password。
-    {
-        let web = cfg
-            .web
-            .as_ref()
-            .ok_or_else(|| ApiError::internal("web config not set"))?;
-        let old_ok = if web.password_hash.is_empty() {
-            // 仍是默认密码：仅在允许默认凭据时才认 admin
-            web.allow_default_token && constant_time_eq(req.old_password.as_bytes(), b"admin")
-        } else {
-            gateway_core::crypto::verify_password(&req.old_password, &web.password_hash)
-        };
-        if !old_ok {
-            tracing::warn!("web password change rejected: current password mismatch");
-            return Err(ApiError::unauthorized("current password incorrect"));
+        // #11: 服务端校验当前密码。此前仅由前端"再登录一次"在客户端代偿，服务端只要
+        // 拿到有效 token 就能直接改密——一旦 token 泄漏（无需知道原密码）攻击者即可永久
+        // 接管账号。这里必须服务端验证 old_password。
+        {
+            let web = cfg
+                .web
+                .as_ref()
+                .ok_or_else(|| ApiError::internal("web config not set"))?;
+            let old_ok = if web.password_hash.is_empty() {
+                // 仍是默认密码：仅在允许默认凭据时才认 admin
+                web.allow_default_token && constant_time_eq(req.old_password.as_bytes(), b"admin")
+            } else {
+                gateway_core::crypto::verify_password(&req.old_password, &web.password_hash)
+            };
+            if !old_ok {
+                tracing::warn!("web password change rejected: current password mismatch");
+                return Err(ApiError::unauthorized("current password incorrect"));
+            }
         }
-    }
 
-    let hash = gateway_core::crypto::hash_password(&req.new_password);
-    // #11: 改密成功后轮换 api_token——旧 token 立即失效，避免长期静态凭证泄漏后
-    // 仍可继续使用，使"改密"这个止损动作失去意义。
-    let new_token = gateway_core::crypto::generate_api_token();
-    if let Some(web) = cfg.web.as_mut() {
-        web.password_hash = hash;
-        web.api_token = new_token.clone();
-    } else {
-        return Err(ApiError::internal("web config not set"));
-    }
-    let _ = crate::web::config_apply::persist_then_apply(&state, &old, &cfg).await?;
+        let hash = gateway_core::crypto::hash_password(&req.new_password);
+        // #11: 改密成功后轮换 api_token——旧 token 立即失效，避免长期静态凭证泄漏后
+        // 仍可继续使用，使"改密"这个止损动作失去意义。
+        let new_token = gateway_core::crypto::generate_api_token();
+        if let Some(web) = cfg.web.as_mut() {
+            web.password_hash = hash;
+            web.api_token = new_token.clone();
+        } else {
+            return Err(ApiError::internal("web config not set"));
+        }
+        new_token
+    };
+    tx.commit(&state).await?;
     // 改密会轮换 api_token（旧凭证即刻失效），属账号安全事件，必须留痕
     state.platform.audit.log(
         "auth.password_change",

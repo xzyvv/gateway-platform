@@ -10,7 +10,6 @@ use axum::{extract::State, Json};
 use gateway_core::config::{modbus_display_address, PointConfig};
 use serde::{Deserialize, Serialize};
 
-use super::find_replace::reload_points;
 use crate::web::error_codes as codes;
 use crate::web::types::{ApiError, ApiResponse, AppState};
 
@@ -102,25 +101,28 @@ pub(crate) async fn offset_apply(
     State(state): State<Arc<AppState>>,
     Json(req): Json<ApplyOffsetRequest>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, ApiError> {
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old = state.config.load_full();
-    let mut new_cfg = old.as_ref().clone();
-    validate_offset_targets(&new_cfg.points, &req.ids, req.offset)?;
-    let mut count = 0usize;
-    for p in &mut new_cfg.points {
-        if !req.ids.contains(&p.id) {
-            continue;
+    // D2/R3: 统一配置写事务（加锁 → 快照克隆 → 修改 → commit 落盘热应用）
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    let count = {
+        let new_cfg = tx.new_cfg();
+        validate_offset_targets(&new_cfg.points, &req.ids, req.offset)?;
+        let mut count = 0usize;
+        for p in &mut new_cfg.points {
+            if !req.ids.contains(&p.id) {
+                continue;
+            }
+            let next = (p.address_num.unwrap_or(0) as i128 + req.offset as i128) as u16;
+            if p.address_num != Some(next) {
+                p.address_num = Some(next);
+                // B11：同步重建 Modbus 展示地址，避免界面仍显示偏移前地址。
+                p.address = modbus_display_address(p.function_code, Some(next))
+                    .unwrap_or_else(|| next.to_string());
+                count += 1;
+            }
         }
-        let next = (p.address_num.unwrap_or(0) as i128 + req.offset as i128) as u16;
-        if p.address_num != Some(next) {
-            p.address_num = Some(next);
-            // B11：同步重建 Modbus 展示地址，避免界面仍显示偏移前地址。
-            p.address = modbus_display_address(p.function_code, Some(next))
-                .unwrap_or_else(|| next.to_string());
-            count += 1;
-        }
-    }
-    reload_points(&state, &old, &new_cfg).await?;
+        count
+    };
+    tx.commit(&state).await?;
     state.platform.audit.log(
         "point.offset",
         &format!("{} 个点位", req.ids.len()),

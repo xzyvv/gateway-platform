@@ -1,6 +1,7 @@
 //! 历史 API 处理函数
 
 use super::*;
+use crate::web::clock::now_ms;
 
 /// 历史查询/导出共用的 limit 上限：防止 `limit=999999999` 造成 OOM 与超大响应。
 const MAX_HISTORY_LIMIT: usize = 10000;
@@ -108,10 +109,6 @@ pub(crate) async fn history_export_csv(
 /// 直连调试常用 `curl /api/history?point_id=xxx` 快速验证链路，早期实现把
 /// `start`/`end` 声明为必填，缺参直接 400，排查时反而多一步。
 const DEFAULT_HISTORY_WINDOW_MS: i64 = 24 * 3600 * 1000;
-
-fn now_ms() -> i64 {
-    chrono::Utc::now().timestamp_millis()
-}
 
 pub(crate) async fn history(
     State(state): State<Arc<AppState>>,

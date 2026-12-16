@@ -252,12 +252,16 @@ pub(crate) fn render_template(template: &str, vars: &TemplateVars) -> Result<Str
 /// DD-41：返回真实安装结果。旧实现把读取/安装失败吞成一条 error 日志，
 /// 写接口照样返回 200——现场看到「保存成功」，实际规则根本没生效。
 /// 现在调用方拿到 Err 后返回 5xx，并明确告知「已保存但未生效」。
-pub(crate) fn install_quality_rules(
+/// R4：`install_from_store` 内部读 `QualityRuleStore`（同步 SQLite），同样放
+/// `spawn_blocking` 执行，避免在 async handler 内阻塞 tokio worker。
+pub(crate) async fn install_quality_rules(
     state: &crate::web::types::PlatformRefs,
 ) -> Result<usize, String> {
-    state
-        .quality_rule_installer
-        .install_from_store(&state.quality_rule_store)
+    let installer = state.quality_rule_installer.clone();
+    let store = state.quality_rule_store.clone();
+    tokio::task::spawn_blocking(move || installer.install_from_store(&store))
+        .await
+        .map_err(|e| format!("安装质量规则 join failed: {e}"))?
 }
 
 /// 协议描述符（已序列化为 API 响应形状），供 GET /api/protocols 使用。

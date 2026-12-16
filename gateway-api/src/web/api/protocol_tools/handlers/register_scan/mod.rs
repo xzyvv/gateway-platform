@@ -24,7 +24,7 @@ mod scan;
 mod tests;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use crate::web::services::protocol_capabilities_of as protocol_capabilities;
@@ -37,6 +37,7 @@ use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
 use crate::web::api::protocol_tools::{acquire_bus, audit_send, error_response};
+use crate::web::clock::{next_session_id, now_ms};
 use crate::web::debug_bus::{clamp_scan_interval_ms, clamp_scan_timeout_ms, BusErrorKind};
 use crate::web::types::{ApiError, ApiResponse, AppState};
 
@@ -127,13 +128,6 @@ fn insert_entry(results: &mut HashMap<String, ScanEntry>, id: String, entry: Sca
     results.insert(id, entry);
 }
 
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
-
 pub(crate) async fn start_register_scan(
     State(state): State<Arc<AppState>>,
     Json(body): Json<ScanBody>,
@@ -219,15 +213,9 @@ pub(crate) async fn start_register_scan(
     }
 
     // ── 建结果条目 + spawn 后台任务
-    // P1-16：毫秒时间戳 + 进程内自增序号，避免同毫秒并发扫描撞 id 覆盖条目。
-    let id = {
-        static SCAN_ID_SEQ: AtomicU64 = AtomicU64::new(1);
-        format!(
-            "scan_{}_{}",
-            now_ms(),
-            SCAN_ID_SEQ.fetch_add(1, Ordering::Relaxed)
-        )
-    };
+    // P1-16/R2：统一走公共会话 ID 生成（毫秒时间戳 + 进程内自增序号），
+    // 避免同毫秒并发扫描撞 id 覆盖条目。
+    let id = next_session_id("scan");
     let total = span as i32;
     let result = ScanResult {
         id: id.clone(),

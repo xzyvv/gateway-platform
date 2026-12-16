@@ -6,9 +6,8 @@
 //! - GET 类：allow_anon_read=false 时要求 token
 //! - POST/PUT/DELETE 类：始终要求 token
 //!
-//! License gate（v2.0）：所有协议工具（packet-capture / step-debug / slave-sim /
-//! protocol-scan / packet-editor / protocol-convert）全部免费，不挂中间件。
-//! 调试能力永远不被授权状态阻断——这是 v2.0 模型的核心承诺。
+//! 说明：所有协议工具（packet-capture / step-debug / slave-sim / protocol-scan /
+//! packet-editor / protocol-convert）均受统一鉴权保护，不挂额外授权/配额中间件。
 
 use std::sync::Arc;
 

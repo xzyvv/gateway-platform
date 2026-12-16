@@ -122,7 +122,7 @@ pub(crate) fn build_health_problems(input: &HealthProblemInput<'_>) -> Vec<serde
                 "队列容量上限已淘汰 {} 行数据（其中 {} 行从未上传），这些数据**不可恢复**",
                 input.queue_evicted_rows, input.queue_evicted_undelivered_rows
             ),
-            "立即确认上行通道（MQTT/Webhook）是否长期不通；如需降低本地留存，请降低采集频率，并尽快通过 GET /api/history/export 做外部归档（历史保留固定 30 天，与 license 无关）",
+            "立即确认上行通道（MQTT/Webhook）是否长期不通；如需降低本地留存，请降低采集频率，并尽快通过 GET /api/history/export 做外部归档（历史保留固定 30 天）",
         ));
     }
 
@@ -203,7 +203,7 @@ pub(crate) fn build_health_problems(input: &HealthProblemInput<'_>) -> Vec<serde
                     "队列存量 {} 条（≥ {} 预警阈值）：当前无运行中的北向消费者",
                     input.queue_len, BACKLOG_WARN_ROWS
                 ),
-                "队列作为本地历史库按 30 天保留（与 license 无关），无需处置；逼近硬上限后会自动淘汰最旧数据",
+                "队列作为本地历史库按 30 天保留，无需处置；逼近硬上限后会自动淘汰最旧数据",
             ));
         }
         QueueHealth::Ok => {}

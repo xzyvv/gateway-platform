@@ -15,7 +15,7 @@ use std::sync::Arc;
 /// 死信队列门面（Webhook 不可投递批次）。
 ///
 /// 为什么需要这一层：`web/api/**` 的架构约束只允许引用
-/// `gateway_core::{config, engine, crypto, license, shared}`，
+/// `gateway_core::{config, engine, crypto, shared}`，
 /// 而 outbox 存储位于 `gateway_core::north::mqtt::outbox`。
 /// 因此把对 outbox 的访问收在这个 trait 后面，handler 只见 DTO；
 /// 具体实现放在本模块（非 `web/api/**`，不受白名单约束）。

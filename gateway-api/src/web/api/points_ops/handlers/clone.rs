@@ -11,7 +11,6 @@ use std::sync::Arc;
 use axum::{extract::State, Json};
 use serde::{Deserialize, Serialize};
 
-use super::find_replace::reload_points;
 use crate::web::types::{ApiError, ApiResponse, AppState};
 use gateway_core::config::{DeviceConfig, PointConfig};
 
@@ -58,68 +57,71 @@ pub(crate) async fn clone_apply(
     State(state): State<Arc<AppState>>,
     Json(req): Json<CloneApplyRequest>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, ApiError> {
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old = state.config.load_full();
-    let mut new_cfg = old.as_ref().clone();
+    // D2/R3: 统一配置写事务（加锁 → 快照克隆 → 修改 → commit 落盘热应用）
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    let total = {
+        let new_cfg = tx.new_cfg();
 
-    // 1. 取源设备所有点位（克隆定义）
-    let src_points: Vec<gateway_core::config::PointConfig> = new_cfg
-        .points
-        .iter()
-        .filter(|p| p.device_id.as_deref() == Some(req.source_device_id.as_str()))
-        .cloned()
-        .collect();
-    if src_points.is_empty() {
-        return Err(ApiError::not_found(format!(
-            "no points on device {}",
-            req.source_device_id
-        )));
-    }
-
-    // 2. 校验目标设备存在
-    let devices = new_cfg.devices.clone().unwrap_or_default();
-    for tid in &req.target_device_ids {
-        if !devices.iter().any(|d| &d.id == tid) {
+        // 1. 取源设备所有点位（克隆定义）
+        let src_points: Vec<gateway_core::config::PointConfig> = new_cfg
+            .points
+            .iter()
+            .filter(|p| p.device_id.as_deref() == Some(req.source_device_id.as_str()))
+            .cloned()
+            .collect();
+        if src_points.is_empty() {
             return Err(ApiError::not_found(format!(
-                "target device {} not found",
-                tid
+                "no points on device {}",
+                req.source_device_id
             )));
         }
-    }
 
-    // 3. 对每个目标设备，克隆源点位（重命名 + 调整 id）
-    let mut total = 0usize;
-    let suffix = if req.name_suffix.is_empty() {
-        String::new()
-    } else {
-        req.name_suffix
-    };
-    for tid in &req.target_device_ids {
-        let target = devices
-            .iter()
-            .find(|d| &d.id == tid)
-            .ok_or_else(|| ApiError::not_found(format!("target device {} not found", tid)))?;
-        for src in &src_points {
-            let mut new_p = src.clone();
-            // id = 源 id + "_" + 目标设备 id（保证唯一）
-            new_p.id = format!("{}_{}", src.id, tid);
-            if let Some(n) = &mut new_p.name {
-                *n = format!("{}{}", n, suffix);
+        // 2. 校验目标设备存在
+        let devices = new_cfg.devices.clone().unwrap_or_default();
+        for tid in &req.target_device_ids {
+            if !devices.iter().any(|d| &d.id == tid) {
+                return Err(ApiError::not_found(format!(
+                    "target device {} not found",
+                    tid
+                )));
             }
-            new_p.device_id = Some(tid.clone());
-            // B10：改绑到目标设备的寻址上下文（总线/从站/设备级地址），
-            // 否则克隆点仍从源总线/源从站轮询，目标设备永远拿不到数据。
-            rebind_cloned_point(&mut new_p, target)?;
-            // 跳过已存在
-            if new_cfg.points.iter().any(|p| p.id == new_p.id) {
-                continue;
-            }
-            new_cfg.points.push(new_p);
-            total += 1;
         }
-    }
 
-    reload_points(&state, &old, &new_cfg).await?;
+        // 3. 对每个目标设备，克隆源点位（重命名 + 调整 id）
+        let mut total = 0usize;
+        let suffix = if req.name_suffix.is_empty() {
+            String::new()
+        } else {
+            req.name_suffix
+        };
+        for tid in &req.target_device_ids {
+            let target = devices
+                .iter()
+                .find(|d| &d.id == tid)
+                .ok_or_else(|| ApiError::not_found(format!("target device {} not found", tid)))?;
+            for src in &src_points {
+                let mut new_p = src.clone();
+                // id = 源 id + "_" + 目标设备 id（保证唯一）
+                new_p.id = format!("{}_{}", src.id, tid);
+                if let Some(n) = &mut new_p.name {
+                    *n = format!("{}{}", n, suffix);
+                }
+                new_p.device_id = Some(tid.clone());
+                // B10：改绑到目标设备的寻址上下文（总线/从站/设备级地址），
+                // 否则克隆点仍从源总线/源从站轮询，目标设备永远拿不到数据。
+                rebind_cloned_point(&mut new_p, target)?;
+                // 跳过已存在
+                if new_cfg.points.iter().any(|p| p.id == new_p.id) {
+                    continue;
+                }
+                new_cfg.points.push(new_p);
+                total += 1;
+            }
+        }
+        total
+    };
+
+    tx.commit(&state).await?;
     state.platform.audit.log(
         "point.clone",
         &req.source_device_id,

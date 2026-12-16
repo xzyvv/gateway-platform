@@ -1,7 +1,6 @@
 //! 上行模板配置保存/导入/导出 handler
 
 use super::*;
-use crate::web::config_apply::persist_then_apply;
 use crate::web::services::validate_template;
 use gateway_core::config::PointConfig;
 
@@ -40,19 +39,25 @@ async fn do_save_uplink_config(
         None
     };
 
-    let _guard = state.config.config_reload_lock.lock().await;
-
-    let old_cfg = state.config.load();
-    let new_cfg = {
-        let mut cfg = (*old_cfg).clone();
+    // D2/R3: 统一配置写事务（加锁 → 快照克隆 → 修改 → commit 落盘热应用）
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(state).await;
+    let (payload_template_after, points) = {
+        let cfg = tx.new_cfg();
         cfg.mqtt.payload_template = payload_template;
-        cfg
+        // A5：与启动/热重载同口径注入「模板展开后且启用」的点位全集；
+        // 旧实现只写入 cfg.points 原始列表，模板设备展开出的点位在模板里
+        // 仍查不到 point_name/unit，且停用点位也被塞进元数据表。
+        let points: Vec<PointConfig> = crate::web::config_apply::expand_points(state, cfg)
+            .into_iter()
+            .filter(|p| p.enabled)
+            .collect();
+        (cfg.mqtt.payload_template.clone(), points)
     };
 
-    // V-8：统一走 persist_then_apply —— 结构校验 + 模板展开校验 + license 配额 + 热重载 + 落盘 +
-    // 更新内存。任一步失败即中止，不再绕过配额与校验规则；
+    // V-8：统一走 ConfigWrite::commit（persist_then_apply）—— 结构校验 + 模板展开校验 +
+    // 热重载 + 落盘 + 更新内存。任一步失败即中止，不再绕过校验规则；
     // reload_config 失败会作为 ApiError 返回，不会出现「配置已落盘但运行态未更新却提示成功」。
-    let (outcome, _effective) = match persist_then_apply(state, &old_cfg, &new_cfg).await {
+    let outcome = match tx.commit(state).await {
         Ok(o) => o,
         Err(e) => return err(e.status, e.code, e.message),
     };
@@ -65,13 +70,6 @@ async fn do_save_uplink_config(
     // 取 `gateway.mqtt()` 的**实时**值：热重载可能替换/移除 MQTT 客户端，
     // `state.north.mqtt` 是启动期快照，重载后会指向已被替换的旧客户端。
     if let Some(mqtt) = state.north.gateway.mqtt() {
-        // A5：与启动/热重载同口径注入「模板展开后且启用」的点位全集；
-        // 旧实现只写入 cfg.points 原始列表，模板设备展开出的点位在模板里
-        // 仍查不到 point_name/unit，且停用点位也被塞进元数据表。
-        let points: Vec<PointConfig> = crate::web::config_apply::expand_points(state, &new_cfg)
-            .into_iter()
-            .filter(|p| p.enabled)
-            .collect();
         mqtt.set_point_configs(points);
     }
 
@@ -86,8 +84,8 @@ async fn do_save_uplink_config(
     );
 
     let dto = UplinkConfigDto {
-        enabled: new_cfg.mqtt.payload_template.is_some(),
-        template: new_cfg.mqtt.payload_template.clone().unwrap_or_default(),
+        enabled: payload_template_after.is_some(),
+        template: payload_template_after.unwrap_or_default(),
         updated_at: Some(Utc::now().to_rfc3339()),
     };
     ok(dto)

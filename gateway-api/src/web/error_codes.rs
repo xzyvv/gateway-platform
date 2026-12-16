@@ -21,7 +21,7 @@
 //! | `4xxx` | 客户端可纠正 | 400；4004 → 404；4010 → 409；4290 → 429 |
 //! | `5xxx` | 服务端执行失败 | 500；5003 → 503 |
 //! | `6xxx` | 业务校验（设备分组） | 400 |
-//! | `7xxx` | 授权 | 403 |
+//! | `7xxx` | 保留（原授权段，已废弃，不下发新码） | 403 |
 //! | `8xxx` | 鉴权 | 8000-8002 → 401；8003-8099 → 403 |
 //! | `9999` | 内部错误 | 500 |
 //!
@@ -75,7 +75,6 @@ pub const STATE_CONFLICT: i32 = 4010;
 /// 越界写入会被**直接拒绝、不下发到设备**：限幅会悄悄改写用户意图，
 /// 现场表现为「我明明写了却没生效」，比明确报错更难排查。
 pub const WRITE_OUT_OF_RANGE: i32 = 4011;
-/// 授权有效但档位配额不足
 /// 总线忙（协议工具会话租约冲突；HTTP 200 + 业务码）
 pub const BUS_BUSY: i32 = 4090;
 /// 请求 Content-Type 不受支持（由 envelope 从 HTTP 415 归一）
@@ -193,7 +192,7 @@ pub fn http_status(code: i32) -> StatusCode {
 ///
 /// - `client`：改请求参数 / 换名字 / 先处理冲突资源
 /// - `device`：查总线与现场设备（接线、从站地址、采集是否在跑）
-/// - `auth`：换凭证、导入或更新授权
+/// - `auth`：换凭证、重新登录或补充权限
 /// - `server`：记日志联系维护方
 /// - `ok`：成功
 pub fn category(code: i32) -> &'static str {
@@ -205,8 +204,9 @@ pub fn category(code: i32) -> &'static str {
         2000..=2999 => "server",
         3000..=3999 => "device",
         4000..=4999 | 6000..=6999 => "client",
-        // 9999 落在 9xxx 段，不能被「授权」兜底吞掉
+        // 9999 落在 9xxx 段，不能被 auth 区间兜底吞掉
         5000..=5999 | INTERNAL => "server",
+        // 7000..=7999 为原授权保留段（不再下发新码），与 8xxx 同归 auth 分类
         7000..=8999 => "auth",
         _ => "server",
     }
@@ -224,7 +224,7 @@ pub fn retryable(code: i32) -> bool {
         // 「4xxx 一律不可重试」判断（4090、4503、4290 都是这种情况）
         NO_REPLY | PROTOCOL | BUS_BUSY | BUS_OFFLINE | IO | MQTT | QUEUE_ERROR
         | SERVICE_UNAVAILABLE | WRITE_FAILED | REALTIME_LIMIT | INTERNAL | RATE_LIMITED => true,
-        // 客户端可纠正错误、鉴权、授权：重发同样请求结果不会变
+        // 客户端可纠正错误、鉴权、权限：重发同样请求结果不会变
         4000..=4999 | 6000..=6999 | 7000..=8999 => false,
         _ => false,
     }
@@ -343,7 +343,7 @@ mod tests {
         assert!(retryable(BUS_BUSY), "busy 应可重试");
         assert!(retryable(BUS_OFFLINE), "offline 应可重试");
         assert!(retryable(RATE_LIMITED), "限流应可重试");
-        // 客户端可纠正 / 鉴权 / 授权：重发无意义
+        // 客户端可纠正 / 鉴权 / 权限：重发无意义
         assert!(!retryable(NOT_FOUND));
         assert!(!retryable(INVALID_PARAM));
         assert!(!retryable(UNAUTHORIZED));

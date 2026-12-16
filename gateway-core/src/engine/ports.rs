@@ -13,8 +13,8 @@
 //! queue  ──→ engine (队列存 engine 的 DataPoint)
 //! ```
 //!
-//! 与 `domain/license.rs` 消除 `config ↔ license` 循环的做法一致：**把双方都需要的
-//! 契约抽到中立层，由依赖方实现**。本模块就是这个中立层——`engine` 定义 trait
+//! 遵循「**把双方都需要的契约抽到中立层，由依赖方实现**」的依赖倒置原则。
+//! 本模块就是这个中立层——`engine` 定义 trait
 //! （依赖倒置），`north` / `queue` 提供实现。改造后 `engine` 不再依赖 `north` / `queue`。
 //!
 //! # 约定

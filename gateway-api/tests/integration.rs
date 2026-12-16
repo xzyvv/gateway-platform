@@ -205,9 +205,9 @@ mod find_replace_failure {
     use std::sync::Arc;
     use tower::ServiceExt;
 
-    /// 回归缺陷维度：handler 内 `let _ = reload_points(...)` 吞掉错误——保存/校验/license
-    /// 配额任一步失败时，接口仍返回 200 + `updated: N`，前端提示「已替换 N 处」，而
-    /// 磁盘与运行时配置一处未改（磁盘满、只读 rootfs、配额超限时都会命中）。
+    /// 回归缺陷维度：handler 内 `let _ = reload_points(...)` 吞掉错误——保存/校验
+    /// 任一步失败时，接口仍返回 200 + `updated: N`，前端提示「已替换 N 处」，而
+    /// 磁盘与运行时配置一处未改（磁盘满、只读 rootfs 时都会命中）。
     ///
     /// 复现方式：把配置落地路径指向一个非法路径（父目录是普通文件），使
     /// `ConfigLoader::save` 必定失败，断言接口返回 500 而非「替换成功」。

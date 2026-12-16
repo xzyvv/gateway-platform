@@ -422,13 +422,11 @@ mod status_mapping_tests {
         assert!(ok.get("category").is_none());
     }
 
-    /// R1：业务码走 `ApiResponse` 时，授权/鉴权/限流/依赖不可用必须得到
+    /// R1：业务码走 `ApiResponse` 时，历史保留段/鉴权/限流/依赖不可用必须得到
     /// 与 `ApiError` 路径一致的 HTTP 语义，而不是一律 500。
     #[test]
     fn privileged_codes_keep_their_http_semantics() {
-        // 授权
-        assert_eq!(err_status(7001), StatusCode::FORBIDDEN);
-        assert_eq!(err_status(7003), StatusCode::FORBIDDEN);
+        // 历史保留段（原授权段，已废弃，不下发新码）：保持 403 兼容映射
         assert_eq!(err_status(7000), StatusCode::FORBIDDEN);
         // 鉴权：未认证 401，权限不足 403
         assert_eq!(err_status(8000), StatusCode::UNAUTHORIZED);

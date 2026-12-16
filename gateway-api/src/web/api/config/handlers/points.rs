@@ -10,9 +10,8 @@
 //! - DELETE /api/point-trash/:id   -> purge_point
 //! - POST   /api/points/:id/restore -> restore_point
 
-use std::time::{SystemTime, UNIX_EPOCH};
-
 use super::*;
+use crate::web::clock::now_ms;
 use crate::web::error_codes as codes;
 use gateway_core::config::allowed_function_codes;
 use gateway_core::engine::error::{GatewayError, GatewayResult};
@@ -22,14 +21,6 @@ pub(crate) const POINT_TRASH_MAX: usize = 200;
 
 /// 回收站保留时长：30 天（毫秒），超期条目在写入时顺带清理
 pub(crate) const POINT_TRASH_TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000;
-
-/// 当前 Unix 毫秒（软删除时间戳）
-pub(crate) fn now_ms() -> i64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
 
 /// 把某设备下的全部点位移入回收站，返回移入数量（其余点位原样保留）。
 ///
@@ -105,86 +96,89 @@ pub async fn create_point(
     Path(device_id): Path<String>,
     Json(payload): Json<PointPayload>,
 ) -> Result<ApiResponse<PointConfig>, ApiError> {
-    // D2: 串行化「读→改→写」，防止并发配置变更丢更新（与 users/groups 等一致）
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old = state.config.load_full();
-    let mut cfg = old.as_ref().clone();
-    // Q17: 校验 device_id 存在性
-    let device_exists = cfg
-        .devices
-        .as_ref()
-        .map(|ds| ds.iter().any(|d| d.id == device_id))
-        .unwrap_or(false);
-    if !device_exists {
-        return Ok(ApiResponse::err(codes::NOT_FOUND, "device not found"));
-    }
-    // Bug 108: 校验 ID 唯一性——避免覆盖已有测点（用户常常没意识到 id 已存在）。
-    // BUG-H 同源：模板展开出来的点位虽然不在 cfg.points 里，但同样占用 id 空间，
-    // 只查 cfg.points 会让用户建出「与模板点位同 id」的手动点位，展开合并后重复采集。
-    if cfg.points.iter().any(|p| p.id == payload.id)
-        || crate::web::config_apply::expand_points(&state, &cfg)
-            .iter()
-            .any(|p| p.id == payload.id)
-    {
-        return Ok(ApiResponse::err(
-            codes::INVALID_PARAM,
-            format!("point id '{}' 已存在", payload.id),
-        ));
-    }
-    if let Err(e) = validate_point(&payload, &cfg) {
-        return Ok(ApiResponse::err(codes::INVALID_PARAM, e.message()));
-    }
-    // N3: 总线/协议必须继承所属设备
-    if let Err(msg) =
-        validate_point_inherits_device(&cfg, &device_id, &payload.bus, &payload.protocol)
-    {
-        return Ok(ApiResponse::err(codes::INVALID_PARAM, msg));
-    }
-    let point = PointConfig {
-        id: payload.id,
-        device_id: Some(device_id),
-        name: payload.name,
-        bus: payload.bus,
-        protocol: payload.protocol,
-        address: payload.address,
-        slave_id: payload.slave_id,
-        address_num: payload.address_num,
-        data_id: payload.data_id,
-        function_code: payload.function_code,
-        data_type: payload.data_type,
-        byte_order: payload.byte_order,
-        register_count: payload.register_count,
-        interval: payload.interval,
-        // ROI-11: 点位级读超时，None = 沿用总线
-        timeout_ms: payload.timeout_ms,
-        scale: payload.scale.unwrap_or(1.0),
-        offset: payload.offset.unwrap_or(0.0),
-        formula: payload.formula,
-        ct_ratio: payload.ct_ratio,
-        pt_ratio: payload.pt_ratio,
-        deadband: payload.deadband.unwrap_or(0.0),
-        on_change: payload.on_change.unwrap_or(false),
-        unit: payload.unit,
-        aggregation: payload.aggregation.map(|a| a.into_config()),
-        alarm_high: payload.alarm_high,
-        alarm_low: payload.alarm_low,
-        modbus_register: payload.modbus_register,
-        // S11: 写入白名单默认拒绝，需显式开启
-        writable: payload.writable.unwrap_or(false),
-        // ROI-06: 写入上下限，None=不限制
-        write_min: payload.write_min,
-        write_max: payload.write_max,
-        description: payload.description,
-        enabled: payload.enabled.unwrap_or(true),
+    // D2/R3: 统一配置写事务（加锁 → 快照克隆 → 校验修改 → commit 落盘热应用）
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    let point = {
+        let cfg = tx.new_cfg();
+        // Q17: 校验 device_id 存在性
+        let device_exists = cfg
+            .devices
+            .as_ref()
+            .map(|ds| ds.iter().any(|d| d.id == device_id))
+            .unwrap_or(false);
+        if !device_exists {
+            return Ok(ApiResponse::err(codes::NOT_FOUND, "device not found"));
+        }
+        // Bug 108: 校验 ID 唯一性——避免覆盖已有测点（用户常常没意识到 id 已存在）。
+        // BUG-H 同源：模板展开出来的点位虽然不在 cfg.points 里，但同样占用 id 空间，
+        // 只查 cfg.points 会让用户建出「与模板点位同 id」的手动点位，展开合并后重复采集。
+        if cfg.points.iter().any(|p| p.id == payload.id)
+            || crate::web::config_apply::expand_points(&state, cfg)
+                .iter()
+                .any(|p| p.id == payload.id)
+        {
+            return Ok(ApiResponse::err(
+                codes::INVALID_PARAM,
+                format!("point id '{}' 已存在", payload.id),
+            ));
+        }
+        if let Err(e) = validate_point(&payload, cfg) {
+            return Ok(ApiResponse::err(codes::INVALID_PARAM, e.message()));
+        }
+        // N3: 总线/协议必须继承所属设备
+        if let Err(msg) =
+            validate_point_inherits_device(cfg, &device_id, &payload.bus, &payload.protocol)
+        {
+            return Ok(ApiResponse::err(codes::INVALID_PARAM, msg));
+        }
+        let point = PointConfig {
+            id: payload.id,
+            device_id: Some(device_id),
+            name: payload.name,
+            bus: payload.bus,
+            protocol: payload.protocol,
+            address: payload.address,
+            slave_id: payload.slave_id,
+            address_num: payload.address_num,
+            data_id: payload.data_id,
+            function_code: payload.function_code,
+            data_type: payload.data_type,
+            byte_order: payload.byte_order,
+            register_count: payload.register_count,
+            interval: payload.interval,
+            // ROI-11: 点位级读超时，None = 沿用总线
+            timeout_ms: payload.timeout_ms,
+            scale: payload.scale.unwrap_or(1.0),
+            offset: payload.offset.unwrap_or(0.0),
+            formula: payload.formula,
+            ct_ratio: payload.ct_ratio,
+            pt_ratio: payload.pt_ratio,
+            deadband: payload.deadband.unwrap_or(0.0),
+            on_change: payload.on_change.unwrap_or(false),
+            unit: payload.unit,
+            aggregation: payload.aggregation.map(|a| a.into_config()),
+            alarm_high: payload.alarm_high,
+            alarm_low: payload.alarm_low,
+            modbus_register: payload.modbus_register,
+            // S11: 写入白名单默认拒绝，需显式开启
+            writable: payload.writable.unwrap_or(false),
+            // ROI-06: 写入上下限，None=不限制
+            write_min: payload.write_min,
+            write_max: payload.write_max,
+            description: payload.description,
+            enabled: payload.enabled.unwrap_or(true),
+        };
+        let expanded = crate::web::config_apply::expand_points(&state, cfg);
+        if let Some(conflict) = gateway_core::config::find_data_id_conflict(&expanded, &point, None)
+        {
+            return Err(crate::web::config_apply::data_id_conflict_error(&[
+                conflict,
+            ]));
+        }
+        cfg.points.push(point.clone());
+        point
     };
-    let expanded = crate::web::config_apply::expand_points(&state, &cfg);
-    if let Some(conflict) = gateway_core::config::find_data_id_conflict(&expanded, &point, None) {
-        return Err(crate::web::config_apply::data_id_conflict_error(&[
-            conflict,
-        ]));
-    }
-    cfg.points.push(point.clone());
-    apply_reload(&state, &old, cfg).await?;
+    tx.commit(&state).await?;
     state.platform.audit.log(
         "point.create",
         &point.id,
@@ -204,126 +198,128 @@ pub async fn update_point(
     Path(id): Path<String>,
     Json(payload): Json<PointPayload>,
 ) -> Result<ApiResponse<()>, ApiError> {
-    // D2: 串行化「读→改→写」
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old = state.config.load_full();
-    let mut cfg = old.as_ref().clone();
-    // 字段级校验与创建同源（protocol/interval/scale/变比/功能码/周期冲突），
-    // 只保留一份实现：此前这里内联复制了 7 条规则，改一边忘另一边就会
-    // 出现「新增能过、改成同样值被拒」。
-    if let Err(e) = validate_point(&payload, &cfg) {
-        return Ok(ApiResponse::err(codes::INVALID_PARAM, e.message()));
-    }
-    // Bug 39: validate device_id existence if specified
-    if let Some(did) = &payload.device_id {
-        let exists = cfg
-            .devices
-            .as_ref()
-            .map(|ds| ds.iter().any(|d| &d.id == did))
-            .unwrap_or(false);
-        if !exists {
-            return Ok(ApiResponse::err(
-                codes::NOT_FOUND,
-                format!("device id '{}' 不存在", did),
-            ));
+    // D2/R3: 统一配置写事务
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    {
+        let (old, cfg) = tx.split();
+        // 字段级校验与创建同源（protocol/interval/scale/变比/功能码/周期冲突），
+        // 只保留一份实现：此前这里内联复制了 7 条规则，改一边忘另一边就会
+        // 出现「新增能过、改成同样值被拒」。
+        if let Err(e) = validate_point(&payload, cfg) {
+            return Ok(ApiResponse::err(codes::INVALID_PARAM, e.message()));
         }
-    }
-    // N3: 总线/协议必须继承所属设备。payload 带了 device_id 就用它，
-    // 否则回退到该点位原属设备（编辑表单只改地址等字段时也要校验）。
-    let owner_device_id = match payload.device_id.as_deref() {
-        Some(did) => Some(did.to_string()),
-        None => cfg
-            .points
-            .iter()
-            .find(|p| p.id == id)
-            .and_then(|p| p.device_id.clone()),
-    };
-    if let Some(did) = owner_device_id {
-        if let Err(msg) =
-            validate_point_inherits_device(&cfg, &did, &payload.bus, &payload.protocol)
-        {
-            return Ok(ApiResponse::err(codes::INVALID_PARAM, msg));
-        }
-    }
-    let found = cfg.points.iter_mut().find(|p| p.id == id).map(|p| {
-        // Bug 39: only update device_id if payload provides one; keep existing otherwise
+        // Bug 39: validate device_id existence if specified
         if let Some(did) = &payload.device_id {
-            p.device_id = Some(did.clone());
+            let exists = cfg
+                .devices
+                .as_ref()
+                .map(|ds| ds.iter().any(|d| &d.id == did))
+                .unwrap_or(false);
+            if !exists {
+                return Ok(ApiResponse::err(
+                    codes::NOT_FOUND,
+                    format!("device id '{}' 不存在", did),
+                ));
+            }
         }
-        if let Some(n) = payload.name.clone() {
-            p.name = Some(n);
-        }
-        p.bus = payload.bus.clone();
-        p.protocol = payload.protocol.clone();
-        p.address = payload.address.clone();
-        p.slave_id = payload.slave_id;
-        p.address_num = payload.address_num;
-        p.data_id = payload.data_id.clone();
-        p.function_code = payload.function_code;
-        p.data_type = payload.data_type.clone();
-        p.byte_order = payload.byte_order.clone();
-        p.register_count = payload.register_count;
-        p.interval = payload.interval;
-        // ROI-11: PUT 整行覆盖，未传即回退为沿用总线超时
-        p.timeout_ms = payload.timeout_ms;
-        if let Some(s) = payload.scale {
-            p.scale = s;
-        }
-        if let Some(o) = payload.offset {
-            p.offset = o;
-        }
-        // BUG-B 收尾：unit 必须是「整行覆盖」语义。前端清空单位时传 undefined（JSON 里
-        // 直接省略 → None），若沿用「有值才写」就再也无法清除已存的单位。所有调用方
-        // （点位表单 / 行内编辑 / 批量编辑）都回传整行 PointConfig，改成无条件赋值安全。
-        p.unit = payload.unit.clone();
-        // BUG-B：以下字段此前完全没有落盘路径（结构体本身缺字段），
-        // 编辑表单改了不生效。现按「有值即覆盖」语义写入。
-        p.formula = payload.formula.clone();
-        p.ct_ratio = payload.ct_ratio;
-        p.pt_ratio = payload.pt_ratio;
-        if let Some(d) = payload.deadband {
-            p.deadband = d;
-        }
-        if let Some(oc) = payload.on_change {
-            p.on_change = oc;
-        }
-        p.aggregation = payload.aggregation.clone().map(|a| a.into_config());
-        p.alarm_high = payload.alarm_high;
-        p.alarm_low = payload.alarm_low;
-        p.modbus_register = payload.modbus_register;
-        // S11: 可显式开关写入白名单
-        if let Some(w) = payload.writable {
-            p.writable = w;
-        }
-        // ROI-06: PUT 为整行覆盖语义，未传即清除限制（与 alarm_high/low 一致）
-        p.write_min = payload.write_min;
-        p.write_max = payload.write_max;
-        // 描述同为单位/报警阈值口径：PUT 整行覆盖，传 null/省略即清空
-        p.description = payload.description.clone();
-        // 启用状态：缺键保留原值（兼容旧客户端精简提交体），显式 false/true 才覆盖
-        if let Some(en) = payload.enabled {
-            p.enabled = en;
-        }
-    });
-    if found.is_none() {
-        return Ok(ApiResponse::err(codes::NOT_FOUND, "point not found"));
-    }
-    let expanded = crate::web::config_apply::expand_points(&state, &cfg);
-    if let Some(updated) = cfg.points.iter().find(|p| p.id == id) {
-        let original = old.points.iter().find(|p| p.id == id);
-        let addressing_changed = original
-            .is_none_or(|before| gateway_core::config::meter_addressing_changed(before, updated));
-        if addressing_changed {
-            if let Some(conflict) =
-                gateway_core::config::find_data_id_conflict(&expanded, updated, Some(&id))
+        // N3: 总线/协议必须继承所属设备。payload 带了 device_id 就用它，
+        // 否则回退到该点位原属设备（编辑表单只改地址等字段时也要校验）。
+        let owner_device_id = match payload.device_id.as_deref() {
+            Some(did) => Some(did.to_string()),
+            None => cfg
+                .points
+                .iter()
+                .find(|p| p.id == id)
+                .and_then(|p| p.device_id.clone()),
+        };
+        if let Some(did) = owner_device_id {
+            if let Err(msg) =
+                validate_point_inherits_device(cfg, &did, &payload.bus, &payload.protocol)
             {
-                return Err(crate::web::config_apply::data_id_conflict_error(&[
-                    conflict,
-                ]));
+                return Ok(ApiResponse::err(codes::INVALID_PARAM, msg));
+            }
+        }
+        let found = cfg.points.iter_mut().find(|p| p.id == id).map(|p| {
+            // Bug 39: only update device_id if payload provides one; keep existing otherwise
+            if let Some(did) = &payload.device_id {
+                p.device_id = Some(did.clone());
+            }
+            if let Some(n) = payload.name.clone() {
+                p.name = Some(n);
+            }
+            p.bus = payload.bus.clone();
+            p.protocol = payload.protocol.clone();
+            p.address = payload.address.clone();
+            p.slave_id = payload.slave_id;
+            p.address_num = payload.address_num;
+            p.data_id = payload.data_id.clone();
+            p.function_code = payload.function_code;
+            p.data_type = payload.data_type.clone();
+            p.byte_order = payload.byte_order.clone();
+            p.register_count = payload.register_count;
+            p.interval = payload.interval;
+            // ROI-11: PUT 整行覆盖，未传即回退为沿用总线超时
+            p.timeout_ms = payload.timeout_ms;
+            if let Some(s) = payload.scale {
+                p.scale = s;
+            }
+            if let Some(o) = payload.offset {
+                p.offset = o;
+            }
+            // BUG-B 收尾：unit 必须是「整行覆盖」语义。前端清空单位时传 undefined（JSON 里
+            // 直接省略 → None），若沿用「有值才写」就再也无法清除已存的单位。所有调用方
+            // （点位表单 / 行内编辑 / 批量编辑）都回传整行 PointConfig，改成无条件赋值安全。
+            p.unit = payload.unit.clone();
+            // BUG-B：以下字段此前完全没有落盘路径（结构体本身缺字段），
+            // 编辑表单改了不生效。现按「有值即覆盖」语义写入。
+            p.formula = payload.formula.clone();
+            p.ct_ratio = payload.ct_ratio;
+            p.pt_ratio = payload.pt_ratio;
+            if let Some(d) = payload.deadband {
+                p.deadband = d;
+            }
+            if let Some(oc) = payload.on_change {
+                p.on_change = oc;
+            }
+            p.aggregation = payload.aggregation.clone().map(|a| a.into_config());
+            p.alarm_high = payload.alarm_high;
+            p.alarm_low = payload.alarm_low;
+            p.modbus_register = payload.modbus_register;
+            // S11: 可显式开关写入白名单
+            if let Some(w) = payload.writable {
+                p.writable = w;
+            }
+            // ROI-06: PUT 为整行覆盖语义，未传即清除限制（与 alarm_high/low 一致）
+            p.write_min = payload.write_min;
+            p.write_max = payload.write_max;
+            // 描述同为单位/报警阈值口径：PUT 整行覆盖，传 null/省略即清空
+            p.description = payload.description.clone();
+            // 启用状态：缺键保留原值（兼容旧客户端精简提交体），显式 false/true 才覆盖
+            if let Some(en) = payload.enabled {
+                p.enabled = en;
+            }
+        });
+        if found.is_none() {
+            return Ok(ApiResponse::err(codes::NOT_FOUND, "point not found"));
+        }
+        let expanded = crate::web::config_apply::expand_points(&state, cfg);
+        if let Some(updated) = cfg.points.iter().find(|p| p.id == id) {
+            let original = old.points.iter().find(|p| p.id == id);
+            let addressing_changed = original.is_none_or(|before| {
+                gateway_core::config::meter_addressing_changed(before, updated)
+            });
+            if addressing_changed {
+                if let Some(conflict) =
+                    gateway_core::config::find_data_id_conflict(&expanded, updated, Some(&id))
+                {
+                    return Err(crate::web::config_apply::data_id_conflict_error(&[
+                        conflict,
+                    ]));
+                }
             }
         }
     }
-    apply_reload(&state, &old, cfg).await?;
+    tx.commit(&state).await?;
     state
         .platform
         .audit
@@ -336,22 +332,23 @@ pub async fn delete_point(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<ApiResponse<()>, ApiError> {
-    // D2: 串行化「读→改→写」
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old = state.config.load_full();
-    let mut cfg = old.as_ref().clone();
-    let Some(pos) = cfg.points.iter().position(|p| p.id == id) else {
-        return Ok(ApiResponse::err(codes::NOT_FOUND, "point not found"));
-    };
-    let point = cfg.points.remove(pos);
-    push_trash(
-        &mut cfg,
-        PointTrashEntry {
-            point,
-            deleted_at_ms: now_ms(),
-        },
-    );
-    apply_reload(&state, &old, cfg).await?;
+    // D2/R3: 统一配置写事务
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    {
+        let cfg = tx.new_cfg();
+        let Some(pos) = cfg.points.iter().position(|p| p.id == id) else {
+            return Ok(ApiResponse::err(codes::NOT_FOUND, "point not found"));
+        };
+        let point = cfg.points.remove(pos);
+        push_trash(
+            cfg,
+            PointTrashEntry {
+                point,
+                deleted_at_ms: now_ms(),
+            },
+        );
+    }
+    tx.commit(&state).await?;
     state
         .platform
         .audit
@@ -364,61 +361,63 @@ pub async fn restore_point(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<ApiResponse<PointConfig>, ApiError> {
-    // D2: 串行化「读→改→写」
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old = state.config.load_full();
-    let mut cfg = old.as_ref().clone();
-    let Some(pos) = cfg
-        .point_trash
-        .as_ref()
-        .and_then(|t| t.iter().position(|e| e.point.id == id))
-    else {
-        return Ok(ApiResponse::err(codes::NOT_FOUND, "point not found"));
-    };
-    // BUG-H 同源：模板展开出来的点位虽然不在 cfg.points 里，但同样占用 id 空间。
-    // 恢复路径原先只查 cfg.points，会把「与模板点位同 id」的手动点位恢复回来，
-    // 展开合并后同一地址重复采集（创建路径已拦，恢复路径漏了）。
-    if cfg.points.iter().any(|p| p.id == id)
-        || crate::web::config_apply::expand_points(&state, &cfg)
-            .iter()
-            .any(|p| p.id == id)
-    {
-        return Ok(ApiResponse::err(
-            codes::DUPLICATE_ID,
-            "点位 id 已存在（含模板展开点位），无法恢复",
-        ));
-    }
-    // 恢复前校验所属设备仍在：否则会产出 device_id 指向不存在设备的孤儿点位，
-    // 采集端找不到设备、表单里设备下拉为空，用户很难看出根因。
-    // 创建路径有 validate_point_inherits_device 拦这种组合，恢复路径原先绕过了它。
-    // 拒绝而非自动补建设备：补建出的设备没有总线/协议，仍是错配置。
-    let owner_device = cfg
-        .point_trash
-        .as_ref()
-        .and_then(|t| t.get(pos))
-        .and_then(|e| e.point.device_id.clone());
-    if let Some(did) = owner_device {
-        let exists = cfg
-            .devices
+    // D2/R3: 统一配置写事务
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    let point = {
+        let cfg = tx.new_cfg();
+        let Some(pos) = cfg
+            .point_trash
             .as_ref()
-            .is_some_and(|ds| ds.iter().any(|d| d.id == did));
-        if !exists {
+            .and_then(|t| t.iter().position(|e| e.point.id == id))
+        else {
+            return Ok(ApiResponse::err(codes::NOT_FOUND, "point not found"));
+        };
+        // BUG-H 同源：模板展开出来的点位虽然不在 cfg.points 里，但同样占用 id 空间。
+        // 恢复路径原先只查 cfg.points，会把「与模板点位同 id」的手动点位恢复回来，
+        // 展开合并后同一地址重复采集（创建路径已拦，恢复路径漏了）。
+        if cfg.points.iter().any(|p| p.id == id)
+            || crate::web::config_apply::expand_points(&state, cfg)
+                .iter()
+                .any(|p| p.id == id)
+        {
             return Ok(ApiResponse::err(
-                codes::NOT_FOUND,
-                format!("所属设备 '{}' 已删除，请先重新创建该设备再恢复点位", did),
+                codes::DUPLICATE_ID,
+                "点位 id 已存在（含模板展开点位），无法恢复",
             ));
         }
-    }
-    let entry = match cfg.point_trash.as_mut() {
-        Some(t) if pos < t.len() => t.remove(pos),
-        _ => return Ok(ApiResponse::err(codes::NOT_FOUND, "point not found")),
+        // 恢复前校验所属设备仍在：否则会产出 device_id 指向不存在设备的孤儿点位，
+        // 采集端找不到设备、表单里设备下拉为空，用户很难看出根因。
+        // 创建路径有 validate_point_inherits_device 拦这种组合，恢复路径原先绕过了它。
+        // 拒绝而非自动补建设备：补建出的设备没有总线/协议，仍是错配置。
+        let owner_device = cfg
+            .point_trash
+            .as_ref()
+            .and_then(|t| t.get(pos))
+            .and_then(|e| e.point.device_id.clone());
+        if let Some(did) = owner_device {
+            let exists = cfg
+                .devices
+                .as_ref()
+                .is_some_and(|ds| ds.iter().any(|d| d.id == did));
+            if !exists {
+                return Ok(ApiResponse::err(
+                    codes::NOT_FOUND,
+                    format!("所属设备 '{}' 已删除，请先重新创建该设备再恢复点位", did),
+                ));
+            }
+        }
+        let entry = match cfg.point_trash.as_mut() {
+            Some(t) if pos < t.len() => t.remove(pos),
+            _ => return Ok(ApiResponse::err(codes::NOT_FOUND, "point not found")),
+        };
+        if cfg.point_trash.as_ref().is_some_and(|t| t.is_empty()) {
+            cfg.point_trash = None;
+        }
+        let point = entry.point;
+        cfg.points.push(point.clone());
+        point
     };
-    if cfg.point_trash.as_ref().is_some_and(|t| t.is_empty()) {
-        cfg.point_trash = None;
-    }
-    let point = entry.point;
-    cfg.points.push(point.clone());
-    apply_reload(&state, &old, cfg).await?;
+    tx.commit(&state).await?;
     state
         .platform
         .audit
@@ -441,25 +440,26 @@ pub async fn purge_point(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<ApiResponse<()>, ApiError> {
-    // D2: 串行化「读→改→写」
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old = state.config.load_full();
-    let mut cfg = old.as_ref().clone();
-    let removed = match cfg.point_trash.as_mut() {
-        Some(trash) => {
-            let before = trash.len();
-            trash.retain(|e| e.point.id != id);
-            before - trash.len()
+    // D2/R3: 统一配置写事务
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    {
+        let cfg = tx.new_cfg();
+        let removed = match cfg.point_trash.as_mut() {
+            Some(trash) => {
+                let before = trash.len();
+                trash.retain(|e| e.point.id != id);
+                before - trash.len()
+            }
+            None => 0,
+        };
+        if removed == 0 {
+            return Ok(ApiResponse::err(codes::NOT_FOUND, "point not found"));
         }
-        None => 0,
-    };
-    if removed == 0 {
-        return Ok(ApiResponse::err(codes::NOT_FOUND, "point not found"));
+        if cfg.point_trash.as_ref().is_some_and(|t| t.is_empty()) {
+            cfg.point_trash = None;
+        }
     }
-    if cfg.point_trash.as_ref().is_some_and(|t| t.is_empty()) {
-        cfg.point_trash = None;
-    }
-    apply_reload(&state, &old, cfg).await?;
+    tx.commit(&state).await?;
     state
         .platform
         .audit
@@ -471,12 +471,10 @@ pub async fn purge_point(
 pub async fn purge_all_point_trash(
     State(state): State<Arc<AppState>>,
 ) -> Result<ApiResponse<()>, ApiError> {
-    // D2: 串行化「读→改→写」
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old = state.config.load_full();
-    let mut cfg = old.as_ref().clone();
-    cfg.point_trash = None;
-    apply_reload(&state, &old, cfg).await?;
+    // D2/R3: 统一配置写事务
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    tx.new_cfg().point_trash = None;
+    tx.commit(&state).await?;
     state
         .platform
         .audit

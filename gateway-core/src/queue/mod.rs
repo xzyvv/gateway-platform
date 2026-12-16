@@ -281,8 +281,8 @@ impl DataQueue {
         Self::with_storage(storage)
     }
 
-    /// 设置历史数据保留天数（None = 不限）。v2.1 起不由 license 驱动：
-    /// 启动固定 30 天，此接口仅保留给运维/测试调整。
+    /// 设置历史数据保留天数（None = 不限）。默认固定 30 天：
+    /// 此接口仅保留给运维/测试调整。
     ///
     /// 发送命令给队列 actor 更新存储后端的保留天数槽位，实际 FIFO 截断由
     /// maintenance 周期执行。内存后端为 no-op。
@@ -751,8 +751,7 @@ impl DataQueue {
 
     /// 最旧一条持久化数据的时间戳（unix 毫秒）；None = 队列无历史数据。
     ///
-    /// 用于历史保留跨度统计——实际跨度 = now - oldest_ts，
-    /// 仅供观测/展示（v2.1 起不再作为 license 配额用量）。
+    /// 用于历史保留跨度统计——实际跨度 = now - oldest_ts，仅供观测/展示。
     pub async fn oldest_data_timestamp(&self) -> Option<i64> {
         let (reply, rx) = oneshot::channel();
         if self.tx.send(QueueCommand::OldestTs(reply)).await.is_err() {

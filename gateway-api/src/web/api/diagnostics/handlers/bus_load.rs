@@ -22,6 +22,7 @@ use ts_rs::TS;
 
 use gateway_core::engine::metrics::ScopeStats;
 
+use crate::web::clock::now_ms;
 use crate::web::types::{ApiError, ApiResponse, AppState};
 
 /// 总线负载历史采样点（折线图用）
@@ -142,13 +143,6 @@ fn sample(key: &str, stats: &ScopeStats, now_ms: i64) -> (Interval, Vec<BusLoadH
     sampler.last = Some((now_ms, cur));
 
     (interval, sampler.history.iter().cloned().collect())
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 fn build_bus_load(port_name: &str, bus_type: &str, stats: &ScopeStats, now: i64) -> BusLoad {

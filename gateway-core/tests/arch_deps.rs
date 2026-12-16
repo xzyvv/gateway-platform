@@ -8,8 +8,7 @@
 //! | queue | `crate::south::`、`crate::north::`（中立存储层，只依赖 engine） |
 //! | south | `crate::north::`（采集层不知道上送层） |
 //! | south/protocol | `crate::pipeline::`（协议解码层不认识处理管道） |
-//! | config | `crate::license::`（配置层不反向依赖授权层） |
-//! | domain | `crate::config::`、`crate::license::`、`crate::south::`、`crate::north::`、`crate::pipeline::`（中立层不依赖任何业务层） |
+//! | domain | `crate::config::`、`crate::south::`、`crate::north::`、`crate::pipeline::`（中立层不依赖任何业务层） |
 //!
 //! Web 面（web/api 不得引用 gateway_core 的 north/south）随 Web 拆至 gateway-api，
 //! 其断言见 `gateway-api/tests/arch_deps.rs`。
@@ -19,11 +18,9 @@
 //!
 //! 背景：2026-10 梯队三重构将 DataPoint 上提至 `crate::engine::model`、
 //! crc16 上提至 `crate::engine::codec::crc`，消除了 north→south 的全部反向依赖。
-//! 后续两次下沉同样遵循"上提到中立层"的手法：
+//! 后续一次下沉同样遵循"上提到中立层"的手法：
 //! - 点位级换算公式 `apply_formula` 由 `pipeline::formula` 上提至
-//!   `crate::engine::formula`（解除 south/protocol → pipeline 越层）；
-//! - 授权档位与配额模型 `Tier` / `Quota` 由 `license` 下沉至
-//!   `crate::domain::license`（解除 config ↔ license 双向循环）。
+//!   `crate::engine::formula`（解除 south/protocol → pipeline 越层）。
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -194,12 +191,13 @@ fn south_protocol_must_not_depend_on_pipeline() {
 
 /// domain（中立层）不得依赖任何业务层
 ///
-/// 中立层是"上提/下沉共享类型"的落点：一旦它反向依赖 config / license /
+/// 中立层是"上提/下沉共享类型"的落点：一旦它反向依赖 config /
 /// south / north / pipeline，下沉就失去意义——依赖环只是被搬了个位置。
 #[test]
 fn domain_must_be_layer_neutral() {
+    // domain 模块已随授权功能删除，仅剩共享常量文件 domain.rs
     assert_no_forbidden_at(
-        &[src_dir().join("domain.rs"), src_dir().join("domain")],
+        &[src_dir().join("domain.rs")],
         &[
             "crate::config::",
             "crate::south::",

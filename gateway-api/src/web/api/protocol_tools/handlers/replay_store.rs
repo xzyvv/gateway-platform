@@ -16,6 +16,7 @@ use once_cell::sync::Lazy;
 use parking_lot::Once;
 
 use crate::web::api::protocol_tools::handlers::packet_replay::ReplaySession;
+use crate::web::clock::now_ms;
 
 fn sessions_path(config_dir: &Path) -> PathBuf {
     config_dir.join("replay_sessions.json")
@@ -26,13 +27,6 @@ fn sessions_path(config_dir: &Path) -> PathBuf {
 /// 会话只是调试辅助数据，长期堆积既占磁盘也让列表越来越难找。过期采用
 /// 「读/写时惰性清理」而非后台定时器：TTL 精度要求天级，没必要为它常驻任务。
 pub const REPLAY_SESSION_TTL_MS: i64 = 30 * 24 * 60 * 60 * 1000;
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
 
 /// 移除超过保留期的会话，返回是否真的有删除（供调用方决定是否落盘）。
 fn purge_expired(lock: &mut Vec<ReplaySession>, now: i64) -> bool {

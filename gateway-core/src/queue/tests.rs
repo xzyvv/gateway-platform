@@ -538,7 +538,7 @@ async fn test_max_rows_set_get_and_clamp() {
 /// P0-2 回归：`storage_days` 配额必须对**未送达**行同样生效。
 ///
 /// 旧实现要求 `delivered = 1`，直连调试（没有北向消费者，delivered 恒为 0）时
-/// 配额到期一条也删不掉 → license 商业约束空转、队列表无界增长。
+/// 配额到期一条也删不掉，导致旧数据滞留、队列表无界增长。
 /// 新契约：超期且**不在途**的行（无论是否已送达）到期即回收。
 #[test]
 fn test_storage_retention_prunes_unsent_old_records() {

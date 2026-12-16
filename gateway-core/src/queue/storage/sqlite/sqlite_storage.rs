@@ -53,7 +53,7 @@ pub struct SqliteStorage {
     wal_path: PathBuf,
     /// 维护 tick 计数器（每次 maintenance() 自增）
     maintenance_tick: AtomicU32,
-    /// 历史数据保留天数（None = 不限）。v2.1 起与 license 无关，启动即固定 30 天；
+    /// 历史数据保留天数（None = 不限）。默认固定 30 天；
     /// 实际 FIFO 截断由 maintenance 周期按该值执行。
     storage_retention_days: Arc<parking_lot::Mutex<Option<u32>>>,
     /// 1.2: 注入的指标实例（替代全局 metrics::get()）

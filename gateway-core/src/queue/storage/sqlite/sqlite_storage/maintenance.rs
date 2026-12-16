@@ -50,7 +50,7 @@ impl SqliteStorage {
         }
 
         // 4. 每 120 ticks (1 小时): retention cleanup
-        //    - 保留天数固定 30 天（v2.1 起与 license 无关）；
+        //    - 保留天数固定 30 天（属运维策略）；
         //    - 磁盘水位联动：Warn 收紧天数/上限，Critical 起清空聚合历史；
         //    - 行数上界按库所在分区容量自适应（小 eMMC 不再套用固定 500 万行）。
         if new_tick.is_multiple_of(120) {

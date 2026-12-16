@@ -5,7 +5,8 @@
 //! - points.rs：测点 CRUD
 //! - config.rs：配置热重载 / 校验 / 手动备份
 //!
-//! 共享辅助（apply_reload / with_devices_mut）放本文件，
+//! 共享辅助（with_devices_mut / ensure_primary_token）放本文件，
+//! 配置写事务统一走 `crate::web::config_apply::ConfigWrite`，
 //! 子模块通过 `use super::*;` 拿到共享 import 与辅助函数。
 
 // 重新导出父模块（config）的 import，供子 handler 通过 use super::* 引用
@@ -26,17 +27,6 @@ pub(crate) use points::*;
 pub(crate) use types::*;
 
 // ===== 内部辅助 =====
-
-pub(crate) async fn apply_reload(
-    state: &Arc<AppState>,
-    old: &GatewayConfig,
-    new: GatewayConfig,
-) -> Result<crate::web::config_apply::ReloadOutcome, ApiError> {
-    // D-06：统一走 config_apply 的唯一写回路径（expand → reload → store → save）
-    let (outcome, _effective) =
-        crate::web::config_apply::persist_then_apply(state, old, &new).await?;
-    Ok(outcome)
-}
 
 /// 在 devices 字段（Option<Vec<_>>）上执行 mutate，自动初始化 None 为空 Vec。
 pub(crate) fn with_devices_mut<F, R>(cfg: &mut GatewayConfig, f: F) -> R

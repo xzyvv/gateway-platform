@@ -98,8 +98,8 @@ pub fn encrypt(plaintext: &str) -> String {
 ///
 /// Bug P0-CR1 (fix) 兼容性：旧密文用「无 purpose」key 派生（P0-CR1 之前），新密文用
 /// KDF_PURPOSE_CONFIG 派生。decrypt 先用新 key 试，失败回退到 legacy 入口（无 purpose）。
-/// legacy 入口与 CR-1 前完全等价 → 旧密文可解，跨域攻击阻断效果不变（新 key 不再
-/// 与 license HMAC 共享）。
+/// legacy 入口与 CR-1 前完全等价 → 旧密文仍可解；新 key 使用独立 purpose 派生，
+/// 不再与其他用途共享密钥，跨域攻击阻断效果不变。
 pub fn decrypt(input: &str) -> Option<String> {
     if !is_encrypted(input) {
         return None;
@@ -379,9 +379,9 @@ fn read_windows_machine_guid() -> Option<String> {
 
 /// KDF 派生时混入的用途标签（Bug P0-CR1 fix：阻断跨域攻击）。
 ///
-/// 旧实现 `derive_machine_key` 与 `derive_machine_hmac_key` 输出**完全相同**的 32 字节，
-/// 攻击者在 root 失守场景下拿到 config.json + license 副本 HMAC 后可离线做 KDF
-/// 暴力（1000 次 SHA256，GPU 数小时可破），恢复机器指纹后**所有 config 字段**
+/// 旧实现不同用途共用同一派生密钥，攻击者在 root 失守场景下拿到其它用途的
+/// HMAC/密文样本后可复用同一密钥材料，从而对 config.json 做离线 KDF 暴力
+/// （1000 次 SHA256，GPU 数小时可破），恢复机器指纹后**所有 config 字段**
 /// （api_token / mqtt.password / cellular.pin）可批量还原。
 ///
 /// 修复：每个用途用不同标签混入 KDF 输入，派生独立密钥。同一指纹 + 不同
@@ -396,8 +396,8 @@ const KDF_PURPOSE_CONFIG: &[u8] = b"config-encryption-v1";
 /// C-2 修复：指纹获取失败返回 `Err`，让上层（`encrypt` / `decrypt`）决定
 /// 是 panic（encrypt 路径，确保写出的密文仍可在本机解）还是返回 None（decrypt 路径）。
 ///
-/// P0-CR1 (fix)：原实现忽略 purpose，license HMAC 与 config 加密用同一密钥，
-/// 攻击者可跨域攻击。新实现混入 purpose 标签阻断跨域。
+/// P0-CR1 (fix)：原实现忽略 purpose，不同用途共用同一密钥，攻击者可跨域攻击。
+/// 新实现混入 purpose 标签阻断跨域。
 fn derive_machine_key_with_purpose(purpose: &[u8]) -> Result<[u8; 32], String> {
     let fp = machine_fingerprint()?;
     // 首次 sha256 输入 = fingerprint || purpose，确保不同 purpose 派生不同初始 state
@@ -432,7 +432,7 @@ fn try_decrypt_with_purpose(
 }
 
 /// 配置加密用的机器绑定密钥（config.json 中的 api_token / mqtt.password 等）。
-/// 用途标签 = KDF_PURPOSE_CONFIG，与 license HMAC 完全隔离。
+/// 用途标签 = KDF_PURPOSE_CONFIG，与其它 KDF 用途完全隔离。
 fn derive_machine_key() -> Result<[u8; 32], String> {
     derive_machine_key_with_purpose(KDF_PURPOSE_CONFIG)
 }

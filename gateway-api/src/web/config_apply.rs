@@ -66,6 +66,55 @@ impl ReloadOutcome {
     }
 }
 
+/// R3：配置写事务。
+///
+/// 统一封装各配置写 handler 重复的机械步骤：
+/// 1. 获取 `config_reload_lock`，串行化「读→改→写」，防止并发配置变更丢更新；
+/// 2. 读取当前生效配置快照，克隆一份可写副本 [`ConfigWrite::new_cfg`]；
+/// 3. 业务代码只在副本上做校验与修改；
+/// 4. 需要落盘时调用 [`ConfigWrite::commit`]，内部走唯一写回路径 [`persist_then_apply`]；
+/// 5. 校验失败/业务拒绝时直接返回，事务 drop 后锁自动释放，不触碰磁盘与运行态。
+///
+/// 生命周期：`begin` 持有配置写锁直到事务被消费或 drop，调用方不得再自行加锁。
+pub(crate) struct ConfigWrite<'a> {
+    _guard: tokio::sync::MutexGuard<'a, ()>,
+    old: Arc<GatewayConfig>,
+    new_cfg: GatewayConfig,
+}
+
+impl<'a> ConfigWrite<'a> {
+    /// 获取配置写锁并准备可写副本。
+    pub(crate) async fn begin(state: &'a Arc<AppState>) -> Self {
+        let guard = state.config.config_reload_lock.lock().await;
+        let old = state.config.load_full();
+        let new_cfg = old.as_ref().clone();
+        Self {
+            _guard: guard,
+            old,
+            new_cfg,
+        }
+    }
+
+    /// 待写入的新配置副本（可写）。
+    pub(crate) fn new_cfg(&mut self) -> &mut GatewayConfig {
+        &mut self.new_cfg
+    }
+
+    /// 同时访问旧配置与可写副本（需要按旧值计算差异时使用）。
+    pub(crate) fn split(&mut self) -> (&GatewayConfig, &mut GatewayConfig) {
+        (&self.old, &mut self.new_cfg)
+    }
+
+    /// 落盘并热应用当前副本，返回本次热更结果。
+    ///
+    /// 走 [`persist_then_apply`]：结构校验 + 模板展开校验 + DI 冲突校验 +
+    /// 落盘 + 热重载 + 更新内存 + 审计，任一步失败都保留旧配置。
+    pub(crate) async fn commit(self, state: &Arc<AppState>) -> Result<ReloadOutcome, ApiError> {
+        let (outcome, _effective) = persist_then_apply(state, &self.old, &self.new_cfg).await?;
+        Ok(outcome)
+    }
+}
+
 /// F-04：配置热更指标写入（total / succeeded / rejected + 细分原因）。
 ///
 /// 历史上这 6 个 counter 的唯一写入点在
@@ -96,7 +145,7 @@ fn record_reload_success(state: &Arc<AppState>) {
 /// 旧实现按 `err.message` 是否含 "schema" / "decrypt" / "validate" / "include"
 /// 猜分桶，但能走到 `record_reload_rejected` 的只有 Persist / Prepare / Commit
 /// 三类错误（消息形如 `save config failed: …` / `internal server error`），四个
-/// 细分桶恒为 0；现场最常见的校验 / 配额 / DI 冲突拒绝又在计数点之前就 `?` 返回，
+/// 细分桶恒为 0；现场最常见的校验 / DI 冲突拒绝又在计数点之前就 `?` 返回，
 /// 连 total 都不计。改为按阶段分桶后各 counter 才与实际拒绝原因对应。
 #[derive(Clone, Copy)]
 enum RejectBucket {
@@ -106,7 +155,7 @@ enum RejectBucket {
     Include,
     /// 语义校验失败（展开后点位 id 唯一性 / 新增 DI 冲突）
     Validate,
-    /// 其余（license 配额 / 落盘 / prepare / commit）
+    /// 其余（落盘 / prepare / commit）
     Other,
 }
 

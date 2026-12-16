@@ -9,7 +9,7 @@
 //! 因此本函数先分别对 read/write 子 Router 应用 route_layer，再 merge 进外层 Router。
 //!
 //! 说明：各业务子域的路由已下沉到各自 `<子域>/routes.rs`（audit / auth / history /
-//! points / realtime / license / devices），由 `build_router` 直接 merge，本函数只保留
+//! points / realtime / devices），由 `build_router` 直接 merge，本函数只保留
 //! 系统域自身的路由。健康检查（live/ready）与登录端点保留在 `build_router` 中。
 //! `/api/config*` 归 `api/config/routes.rs`（`config` 子域是该前缀的唯一注册点），
 //! 本文件不再出现 `/api/config` 路径。

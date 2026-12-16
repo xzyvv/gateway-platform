@@ -13,8 +13,8 @@
 // 生产代码禁用 unwrap/expect：非测试构建下将 clippy::unwrap_used / clippy::expect_used
 // 提升为 deny，防止新增的「不可能失败」假设悄悄引入 panic 路径。
 // 经审计确认安全的不变量点使用定向 #[allow(...)] 并附说明（见 serial_task.rs、
-// config/schema.rs）。license/mod.rs::issuer_support 的豁免点已于 W2-#18
-// 用 `test-support` feature 移出生产构建（仅测试目标编译）。
+// config/schema.rs）。测试专用豁免通过 `test-support` feature 移出生产构建
+// （仅测试目标编译）。
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::expect_used))]
 
 // test_support 模块内的测试桩统一用 `gateway_core::...` 绝对路径书写（与它此前

@@ -22,6 +22,7 @@ use ts_rs::TS;
 use gateway_core::config::{DeviceConfig, GatewayConfig, PointConfig};
 use gateway_core::engine::metrics::{Metrics, ScopeStats};
 
+use crate::web::clock::now_ms;
 use crate::web::types::{ApiError, ApiResponse, AppState};
 
 /// 单设备统计
@@ -133,13 +134,6 @@ fn days_for(period: &str) -> i64 {
         "month" => 30,
         _ => 1,
     }
-}
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
 }
 
 fn clamp_i32(v: u64) -> i32 {

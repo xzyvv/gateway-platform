@@ -2,13 +2,13 @@
 //!
 //! 规则持久化进 `config.json` 的 `convert_rules` 节，写操作遵循统一范式：
 //! mutate load_full → `ConvertRuleConfig::validate_rule`（fail-closed）→
-//! [`persist_then_apply`]（结构校验 + 模板展开校验 + license 配额 + 落盘
-//! + 热重载，引擎热 swap）。
+//! [`persist_then_apply`]（结构校验 + 模板展开校验 + 落盘 + 热重载，引擎热 swap）。
 //!
 //! 运行时执行由 `gateway_core::pipeline::convert::ConvertEngine` 承担
 //! （广播/入队之前）；list 时把引擎命中记账合并进 DTO 的
 //! `last_value` / `last_converted_at_ms`。
 
+use crate::web::clock::now_ms;
 use crate::web::types::{ApiError, ApiResponse, AppState};
 use axum::extract::{Path, State};
 use axum::Json;
@@ -53,13 +53,6 @@ pub struct ConvertRule {
 
 /// 规则条数上限（防已认证客户端无限追加导致配置无界增长；正常使用为手动逐条创建）。
 const MAX_CONVERT_RULES: usize = 200;
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
 
 /// Web DTO → 持久化配置（丢弃 last_* 记账字段）
 fn to_config(r: &ConvertRule) -> ConvertRuleConfig {
@@ -134,20 +127,6 @@ fn validate_dto(r: &ConvertRule) -> Result<(), ApiError> {
     }
 }
 
-/// 写操作统一收尾：校验 → 配额 → 落盘 → store → 展开点位 → 热重载
-/// （调用方须已持有 config_reload_lock）。
-///
-/// V-8：改用 [`persist_then_apply`] 统一入口，与其它配置写端点共享
-/// 「结构校验 + 模板展开校验 + license 配额」链路，不再直连 `config_loader.save`。
-async fn persist_and_reload(
-    state: &Arc<AppState>,
-    old_cfg: &gateway_core::config::GatewayConfig,
-    new_cfg: gateway_core::config::GatewayConfig,
-) -> Result<(), ApiError> {
-    let _ = crate::web::config_apply::persist_then_apply(state, old_cfg, &new_cfg).await?;
-    Ok(())
-}
-
 pub(crate) async fn list_convert_rules(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<ApiResponse<Vec<ConvertRule>>>, ApiError> {
@@ -177,22 +156,24 @@ pub(crate) async fn create_convert_rule(
     }
     validate_dto(&r)?;
 
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old_cfg = state.config.load();
-    let mut cfg = (*old_cfg).clone();
-    let rules = cfg.convert_rules.get_or_insert_with(Vec::new);
-    // 客户端可自带 id：拒绝重复，避免 update 只改首条 / delete 删全部的语义不一致
-    if rules.iter().any(|x| x.id == r.id) {
-        return Err(ApiError::bad_request(format!("规则 id 已存在: {}", r.id)));
+    // D2/R3: 统一配置写事务（加锁 → 快照克隆 → 修改 → commit 落盘热应用）
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    {
+        let cfg = tx.new_cfg();
+        let rules = cfg.convert_rules.get_or_insert_with(Vec::new);
+        // 客户端可自带 id：拒绝重复，避免 update 只改首条 / delete 删全部的语义不一致
+        if rules.iter().any(|x| x.id == r.id) {
+            return Err(ApiError::bad_request(format!("规则 id 已存在: {}", r.id)));
+        }
+        if rules.len() >= MAX_CONVERT_RULES {
+            return Err(ApiError::bad_request(format!(
+                "规则条数已达上限 {}，请先删除不再使用的规则",
+                MAX_CONVERT_RULES
+            )));
+        }
+        rules.push(to_config(&r));
     }
-    if rules.len() >= MAX_CONVERT_RULES {
-        return Err(ApiError::bad_request(format!(
-            "规则条数已达上限 {}，请先删除不再使用的规则",
-            MAX_CONVERT_RULES
-        )));
-    }
-    rules.push(to_config(&r));
-    persist_and_reload(&state, &old_cfg, cfg).await?;
+    tx.commit(&state).await?;
     // 保存成功后按运行时实际编译结果回填，避免把请求里携带的 error 原样回显。
     r.error = state.north.gateway.convert_issues().get(&r.id).cloned();
     Ok(Json(ApiResponse::ok(r)))
@@ -203,21 +184,23 @@ pub(crate) async fn update_convert_rule(
     Path(id): Path<String>,
     Json(patch): Json<ConvertRule>,
 ) -> Result<Json<ApiResponse<()>>, ApiError> {
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old_cfg = state.config.load();
-    let mut cfg = (*old_cfg).clone();
-    let rules = cfg.convert_rules.get_or_insert_with(Vec::new);
-    let Some(existing) = rules.iter().find(|r| r.id == id) else {
-        return Err(ApiError::not_found(format!("rule not found: {}", id)));
-    };
-    let mut new = patch;
-    new.id = id.clone();
-    new.created_at_ms = existing.created_at_ms;
-    validate_dto(&new)?;
-    if let Some(slot) = rules.iter_mut().find(|r| r.id == id) {
-        *slot = to_config(&new);
+    // D2/R3: 统一配置写事务
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    {
+        let cfg = tx.new_cfg();
+        let rules = cfg.convert_rules.get_or_insert_with(Vec::new);
+        let Some(existing) = rules.iter().find(|r| r.id == id) else {
+            return Err(ApiError::not_found(format!("rule not found: {}", id)));
+        };
+        let mut new = patch;
+        new.id = id.clone();
+        new.created_at_ms = existing.created_at_ms;
+        validate_dto(&new)?;
+        if let Some(slot) = rules.iter_mut().find(|r| r.id == id) {
+            *slot = to_config(&new);
+        }
     }
-    persist_and_reload(&state, &old_cfg, cfg).await?;
+    tx.commit(&state).await?;
     Ok(Json(ApiResponse::ok(())))
 }
 
@@ -225,16 +208,18 @@ pub(crate) async fn delete_convert_rule(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Json<ApiResponse<()>>, ApiError> {
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old_cfg = state.config.load();
-    let mut cfg = (*old_cfg).clone();
-    let rules = cfg.convert_rules.get_or_insert_with(Vec::new);
-    let before = rules.len();
-    rules.retain(|r| r.id != id);
-    if rules.len() == before {
-        return Err(ApiError::not_found(format!("rule not found: {}", id)));
+    // D2/R3: 统一配置写事务
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    {
+        let cfg = tx.new_cfg();
+        let rules = cfg.convert_rules.get_or_insert_with(Vec::new);
+        let before = rules.len();
+        rules.retain(|r| r.id != id);
+        if rules.len() == before {
+            return Err(ApiError::not_found(format!("rule not found: {}", id)));
+        }
     }
-    persist_and_reload(&state, &old_cfg, cfg).await?;
+    tx.commit(&state).await?;
     Ok(Json(ApiResponse::ok(())))
 }
 
@@ -242,15 +227,17 @@ pub(crate) async fn toggle_convert_rule(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
 ) -> Result<Json<ApiResponse<bool>>, ApiError> {
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old_cfg = state.config.load();
-    let mut cfg = (*old_cfg).clone();
-    let rules = cfg.convert_rules.get_or_insert_with(Vec::new);
-    let Some(r) = rules.iter_mut().find(|r| r.id == id) else {
-        return Err(ApiError::not_found(format!("rule not found: {}", id)));
+    // D2/R3: 统一配置写事务
+    let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
+    let res = {
+        let cfg = tx.new_cfg();
+        let rules = cfg.convert_rules.get_or_insert_with(Vec::new);
+        let Some(r) = rules.iter_mut().find(|r| r.id == id) else {
+            return Err(ApiError::not_found(format!("rule not found: {}", id)));
+        };
+        r.enabled = !r.enabled;
+        r.enabled
     };
-    r.enabled = !r.enabled;
-    let res = r.enabled;
-    persist_and_reload(&state, &old_cfg, cfg).await?;
+    tx.commit(&state).await?;
     Ok(Json(ApiResponse::ok(res)))
 }

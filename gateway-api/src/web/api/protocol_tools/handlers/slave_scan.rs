@@ -19,6 +19,7 @@
 use crate::web::api::protocol_tools::{
     accepts_sse, acquire_bus, audit_send, error_response, sse_response, DebugLease, IntoSseEvent,
 };
+use crate::web::clock::now_ms;
 use crate::web::debug_bus::{
     clamp_scan_interval_ms, clamp_scan_timeout_ms, sleep_with_cancel, verify_modbus_rtu,
     BusErrorKind, FrameCheck, MAX_SCAN_DURATION,
@@ -87,13 +88,6 @@ pub(crate) const MODBUS_SLAVE_MAX: i32 = 247;
 /// B-P1 修复：单次从站扫描的最大范围（纵深防御；1..=247 已更严）。
 /// 不设上限时可构造约 43 亿次迭代的循环（远程 DoS）。
 pub(crate) const MAX_SLAVE_SCAN_SPAN: i64 = 1024;
-
-fn now_ms() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as i64)
-        .unwrap_or(0)
-}
 
 /// 探测帧：`{id} 03 00 00 00 01 + CRC16`（FC03 读 1 保持寄存器，只探活不读数）
 ///
