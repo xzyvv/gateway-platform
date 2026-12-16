@@ -248,6 +248,8 @@ pub struct MockGateway {
     /// 配置热更新的原子性测试需要「core 侧拒绝热重载」这条真实失败路径：
     /// 真实实现会在重建总线/采集器时返回 `GatewayError`，此处用一次性注入模拟。
     reload_error: Arc<Mutex<Option<String>>>,
+    /// `reload_expanded_points`（模板保存后刷新运行态点位）调用次数。
+    template_reload_calls: Arc<AtomicUsize>,
 }
 
 /// 一次 `reset_serial_buses` 调用的入参快照。
@@ -275,7 +277,13 @@ impl MockGateway {
             reload_scopes: Arc::new(Mutex::new(Vec::new())),
             virtual_point_ids: Arc::new(Mutex::new(std::collections::HashSet::new())),
             reload_error: Arc::new(Mutex::new(None)),
+            template_reload_calls: Arc::new(AtomicUsize::new(0)),
         }
+    }
+
+    /// `reload_expanded_points` 调用次数（模板保存触发运行态热更新的回归断言用）。
+    pub fn template_reload_calls(&self) -> usize {
+        self.template_reload_calls.load(Ordering::SeqCst)
     }
 
     /// 让下一次 [`GatewayRuntimeTrait::reload_config`] 返回 `GatewayError::Config(msg)`。
@@ -404,6 +412,19 @@ impl GatewayRuntimeTrait for MockGateway {
                 updated_at_ms: 0,
             },
         ))
+    }
+    fn reload_expanded_points<'a>(
+        &'a self,
+        _points: Vec<PointConfig>,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = Result<Vec<String>, gateway_core::engine::error::GatewayError>>
+                + Send
+                + 'a,
+        >,
+    > {
+        self.template_reload_calls.fetch_add(1, Ordering::SeqCst);
+        Box::pin(async { Ok(Vec::new()) })
     }
     fn execute_point_writes<'a>(
         &'a self,

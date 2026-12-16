@@ -350,6 +350,104 @@ async fn replay_session_save_list_delete() {
         .any(|s| s["id"] == "sess_it1"));
 }
 
+/// P1-7：回放会话元数据由服务端覆盖/重算，防止伪造未来时间绕过 TTL 或伪造计数；
+/// 并校验预置 id 占用与单会话配额。
+#[tokio::test]
+async fn replay_session_save_normalizes_metadata_and_enforces_limits() {
+    let (_state, app) = app_with_bus().await;
+    let before = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    let future = 9_999_999_999_999_i64;
+    let session = json!({
+        "id": "sess_meta",
+        "name": "伪造元数据",
+        "device_name": "1号表",
+        "duration_ms": 999_999,
+        "packet_count": 999,
+        "created_at_ms": future,
+        "packets": [
+            {"id":"pk1","time_ms":100,"direction":"request","hex":"0103","parsed":""},
+            {"id":"pk2","time_ms":350,"direction":"response","hex":"010304","parsed":""}
+        ]
+    });
+    let body = call(
+        &app,
+        "POST",
+        "/api/protocol-tools/packet-replay/sessions",
+        Some(session),
+    )
+    .await;
+    assert_eq!(body["code"], 0, "保存回放会话失败: {body}");
+    let saved = &body["data"];
+    assert_eq!(saved["packet_count"], 2, "packet_count 必须按 packets 重算");
+    assert_eq!(saved["duration_ms"], 250, "duration_ms 必须按报文时间重算");
+    let created = saved["created_at_ms"].as_i64().expect("created_at_ms");
+    assert!(
+        created >= before && created < future,
+        "created_at_ms 必须由服务端写入当前时间，不得采信客户端未来值: {created}"
+    );
+    let _ = call(
+        &app,
+        "DELETE",
+        "/api/protocol-tools/packet-replay/sessions/sess_meta",
+        None,
+    )
+    .await;
+
+    // 占用预置会话 id（s1/s2）一律拒绝
+    let builtin = json!({
+        "id": "s1",
+        "name": "占用预置",
+        "device_name": "x",
+        "duration_ms": 0,
+        "packet_count": 0,
+        "created_at_ms": 0,
+        "packets": []
+    });
+    let body = call(
+        &app,
+        "POST",
+        "/api/protocol-tools/packet-replay/sessions",
+        Some(builtin),
+    )
+    .await;
+    assert_eq!(body["code"], 4000, "占用预置 id 应被拒绝: {body}");
+    assert!(body["message"].as_str().unwrap().contains("预置回放会话"));
+
+    // 单会话报文条数超限 → 4000 拒绝（防止大文件把会话存储/磁盘打满）
+    let packets: Vec<Value> = (0..2001)
+        .map(|i| {
+            json!({
+                "id": format!("pk{i}"),
+                "time_ms": i as i64,
+                "direction": "request",
+                "hex": "01",
+                "parsed": ""
+            })
+        })
+        .collect();
+    let too_many = json!({
+        "id": "sess_big",
+        "name": "超限",
+        "device_name": "x",
+        "duration_ms": 0,
+        "packet_count": 0,
+        "created_at_ms": 0,
+        "packets": packets
+    });
+    let body = call(
+        &app,
+        "POST",
+        "/api/protocol-tools/packet-replay/sessions",
+        Some(too_many),
+    )
+    .await;
+    assert_eq!(body["code"], 4000, "超限会话应被拒绝: {body}");
+    assert!(body["message"].as_str().unwrap().contains("最多"));
+}
+
 #[tokio::test]
 async fn register_scan_delete_and_suggestions_guard() {
     let (_state, app) = app_with_bus().await;

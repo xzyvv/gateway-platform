@@ -112,10 +112,11 @@ pub(crate) async fn reload_services(
 ) -> Result<(), ApiError> {
     let _guard = state.config.config_reload_lock.lock().await;
     let old = state.config.load_full();
-    let new = state
-        .config
-        .config_loader
-        .reload()
+    // P1-5：同步读盘放阻塞线程池，避免自愈动作占住 tokio worker。
+    let loader = state.config.config_loader.clone();
+    let new = tokio::task::spawn_blocking(move || loader.reload())
+        .await
+        .map_err(|e| ApiError::internal(format!("reload config task failed: {}", e)))?
         .map_err(|e| ApiError::internal(format!("reload failed: {}", e)))?;
     let (outcome, _effective) =
         crate::web::config_apply::persist_then_apply(state, &old, &new).await?;

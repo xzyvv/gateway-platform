@@ -21,6 +21,6 @@ pub(crate) use category::{
     tag_config_entry, tag_config_management, tag_diagnostic, tag_protocol_tool,
 };
 pub(crate) use envelope::envelope;
-pub(crate) use rate_limit::rate_limit;
+pub(crate) use rate_limit::{client_ip, rate_limit};
 pub(crate) use request_id::request_id;
 pub use request_id::{next_request_id, sanitize_incoming_request_id, RequestId, REQUEST_ID_HEADER};

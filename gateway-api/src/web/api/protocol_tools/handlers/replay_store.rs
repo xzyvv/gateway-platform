@@ -133,15 +133,53 @@ fn purge_and_collect(config_dir: &Path) -> Vec<ReplaySession> {
     snapshot
 }
 
+/// P1-7：持久化回放会话总量配额。超出后淘汰最旧会话，防止磁盘被会话文件写满。
+const MAX_REPLAY_SESSIONS: usize = 200;
+const MAX_REPLAY_TOTAL_BYTES: usize = 8 * 1024 * 1024;
+
+fn session_bytes(session: &ReplaySession) -> usize {
+    serde_json::to_vec(session).map(|v| v.len()).unwrap_or(0)
+}
+
+/// 按条数与总字节上限淘汰最旧会话（保留当前写入的 `keep_id`）。
+fn enforce_caps(sessions: &mut Vec<ReplaySession>, keep_id: &str) {
+    let evict_oldest = |sessions: &mut Vec<ReplaySession>| -> bool {
+        let Some((idx, _)) = sessions
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.id != keep_id)
+            .min_by_key(|(_, s)| s.created_at_ms)
+        else {
+            return false;
+        };
+        sessions.remove(idx);
+        true
+    };
+    while sessions.len() > MAX_REPLAY_SESSIONS {
+        if !evict_oldest(sessions) {
+            break;
+        }
+    }
+    while sessions.len() > 1
+        && sessions.iter().map(session_bytes).sum::<usize>() > MAX_REPLAY_TOTAL_BYTES
+    {
+        if !evict_oldest(sessions) {
+            break;
+        }
+    }
+}
+
 /// 保存或更新（id 已存在则替换）
 pub fn upsert(config_dir: &Path, session: ReplaySession) {
+    let id = session.id.clone();
     let mut lock = lock_store();
     purge_expired(&mut lock, now_ms());
-    if let Some(existing) = lock.iter_mut().find(|s| s.id == session.id) {
+    if let Some(existing) = lock.iter_mut().find(|s| s.id == id) {
         *existing = session;
     } else {
         lock.push(session);
     }
+    enforce_caps(&mut lock, &id);
     // 持锁落盘：保证磁盘上的内容与内存态一致，不会被并发的旧快照覆盖。
     persist_locked(config_dir, &lock);
 }
@@ -193,5 +231,39 @@ mod tests {
         let mut list = vec![session("a", now), session("b", now - 10)];
         assert!(!purge_expired(&mut list, now), "无删除不得触发落盘");
         assert_eq!(list.len(), 2);
+    }
+
+    /// P1-7：会话条数超过上限时淘汰最旧会话，当前写入的会话必须保留。
+    #[test]
+    fn 会话条数上限_淘汰最旧保留当前() {
+        let mut list: Vec<ReplaySession> = (0..(MAX_REPLAY_SESSIONS + 5))
+            .map(|i| session(&format!("s{i}"), i as i64))
+            .collect();
+        let keep = format!("s{}", MAX_REPLAY_SESSIONS + 4);
+        enforce_caps(&mut list, &keep);
+        assert_eq!(list.len(), MAX_REPLAY_SESSIONS);
+        assert!(!list.iter().any(|s| s.id == "s0"), "最旧会话应被淘汰");
+        assert!(list.iter().any(|s| s.id == keep), "当前写入的会话必须保留");
+    }
+
+    /// P1-7：总字节超限时同样按最旧淘汰，落盘总量回到预算内。
+    #[test]
+    fn 会话总字节上限_淘汰最旧回到预算内() {
+        let mut list: Vec<ReplaySession> = (0..30)
+            .map(|i| {
+                let mut s = session(&format!("big{i}"), i as i64);
+                s.name = "x".repeat(300 * 1024);
+                s
+            })
+            .collect();
+        let keep = "big29".to_string();
+        enforce_caps(&mut list, &keep);
+        let total: usize = list.iter().map(session_bytes).sum();
+        assert!(
+            total <= MAX_REPLAY_TOTAL_BYTES,
+            "淘汰后总字节应在预算内: {total}"
+        );
+        assert!(list.iter().any(|s| s.id == keep));
+        assert!(!list.iter().any(|s| s.id == "big0"));
     }
 }

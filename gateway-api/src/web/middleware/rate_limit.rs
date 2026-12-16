@@ -149,7 +149,10 @@ pub(crate) async fn rate_limit(
 /// 为什么不无条件信任 XFF：直连部署下任何客户端都能伪造该头，
 /// 绕过按 IP 分桶的限流并污染访问日志。回环对端意味着流量来自本机反代，
 /// 该反代受同一台机器的运维控制，可信。
-fn client_ip(peer: Option<std::net::SocketAddr>, xff: Option<&str>) -> Option<std::net::IpAddr> {
+pub(crate) fn client_ip(
+    peer: Option<std::net::SocketAddr>,
+    xff: Option<&str>,
+) -> Option<std::net::IpAddr> {
     let peer = peer?;
     if peer.ip().is_loopback() {
         if let Some(first) = xff.and_then(|v| v.split(',').next()) {

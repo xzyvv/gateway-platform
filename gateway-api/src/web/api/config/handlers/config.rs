@@ -21,10 +21,11 @@ pub async fn reload_config(
     // 从磁盘重新加载最新内容（避免内存与文件不一致）。
     // 使用 Q18 新增的 reload() 而非 load()：文件缺失时返回错误，
     // 而非静默生成默认配置——对显式 reload 端点更合理。
-    let new = state
-        .config
-        .config_loader
-        .reload()
+    // P1-5：读盘 + JSON 解析是同步磁盘 IO，放阻塞线程池避免占住 tokio worker。
+    let loader = state.config.config_loader.clone();
+    let new = tokio::task::spawn_blocking(move || loader.reload())
+        .await
+        .map_err(|e| ApiError::internal(format!("reload config task failed: {}", e)))?
         .map_err(|e| ApiError::internal(format!("reload failed: {}", e)))?;
     let (outcome, _effective) =
         crate::web::config_apply::persist_then_apply_disk_reload(&state, &old, &new).await?;

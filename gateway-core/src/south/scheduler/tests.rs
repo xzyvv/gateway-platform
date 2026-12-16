@@ -9,7 +9,7 @@ use crate::queue::{DataQueue, MemoryStorage, QueueStorage};
 use crate::south::bus::{BusDeps, BusManager};
 use crate::south::protocol::skeleton::SkeletonCollector;
 use crate::south::protocol::{CollectorError, CollectorResult, ResultSlots};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -518,6 +518,62 @@ async fn pause_and_resume_bus_remove_and_restore_only_target_bus() {
         scheduler.group_stops.lock().contains_key("skeleton:b1"),
         "恢复后 b1 采集组必须重建"
     );
+
+    scheduler.stop().await;
+}
+
+/// P1：配置保存 / 模板刷新触发的全量点位重载不得解除已暂停总线，
+/// 且总线被删除后过期的暂停标记应被清理（避免 /api/buses/paused 永久残留）。
+#[tokio::test]
+async fn reload_points_preserves_paused_bus_and_prunes_deleted_bus() {
+    let metrics = Arc::new(Metrics::new());
+    let collectors: HashMap<String, Arc<dyn Collector>> = ["b1", "b2"]
+        .iter()
+        .map(|b| (b.to_string(), test_collector(b)))
+        .collect();
+    let pts = vec![point("p_b1", "b1", "1"), point("p_b2", "b2", "1")];
+
+    let scheduler = Arc::new(Scheduler::new(
+        collectors,
+        pts.clone(),
+        test_pipeline(metrics.clone()),
+        metrics.clone(),
+    ));
+    scheduler.start();
+
+    scheduler
+        .pause_bus("b1", pts.clone())
+        .await
+        .expect("暂停 b1 应成功");
+    assert!(scheduler.is_bus_paused("b1"));
+
+    // 模拟配置保存 / 模板保存触发的全量点位重载（传入含 b1 的完整点位集）
+    scheduler
+        .reload_points_incremental(pts.clone(), &HashSet::new())
+        .await
+        .expect("全量点位重载应成功");
+    assert!(scheduler.is_bus_paused("b1"), "重载后 b1 必须仍处于暂停态");
+    assert!(
+        !scheduler.points.lock().iter().any(|p| p.bus == "b1"),
+        "重载不得把暂停总线点位重新加入调度"
+    );
+    assert!(
+        !scheduler.group_stops.lock().contains_key("skeleton:b1"),
+        "重载不得重新拉起暂停总线的采集组"
+    );
+    assert!(
+        scheduler.points.lock().iter().any(|p| p.bus == "b2"),
+        "未暂停总线不受影响"
+    );
+
+    // 总线被删除：collector 已不存在 → 重载应清理 b1 的过期暂停标记
+    scheduler.collectors_lock().remove("b1");
+    let remaining: Vec<_> = pts.iter().filter(|p| p.bus != "b1").cloned().collect();
+    scheduler
+        .reload_points_incremental(remaining, &HashSet::new())
+        .await
+        .expect("删除总线后的重载应成功");
+    assert!(!scheduler.is_bus_paused("b1"), "已删除总线的暂停标记应清理");
 
     scheduler.stop().await;
 }

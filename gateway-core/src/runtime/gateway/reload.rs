@@ -32,6 +32,30 @@ impl GatewayRuntime {
         self.commit_reload(plan).await
     }
 
+    /// 模板等“配置外展开源”变更后，按重新展开的启用点位刷新采集调度与 MQTT 点位元数据。
+    ///
+    /// 不写盘 `config.json`（模板文件由模板管理器单独保存）。与配置热重载共用
+    /// `reload_lock`，保证与并发配置保存串行。
+    pub async fn reload_expanded_points(
+        &self,
+        expanded_points: Vec<PointConfig>,
+    ) -> GatewayResult<Vec<String>> {
+        let _lock = self.reload_lock.clone().lock_owned().await;
+        let available: HashSet<String> = self.scheduler.collectors().keys().cloned().collect();
+        let plan = self
+            .scheduler
+            .prepare_points_reload(expanded_points.clone(), &HashSet::new(), &available)
+            .await
+            .map_err(GatewayError::Config)?;
+        self.scheduler.commit_points_reload(plan).await;
+        if let Some(client) = self.mqtt.lock().as_ref() {
+            let enabled: Vec<PointConfig> =
+                expanded_points.into_iter().filter(|p| p.enabled).collect();
+            client.set_point_configs(enabled);
+        }
+        Ok(vec!["points reloaded online (template change)".to_string()])
+    }
+
     /// ROI-12：事务式热更新——`prepare`（可失败，零副作用）→ `persist`（落盘）
     /// → `commit`（内存交换；串口交接失败会自愈回滚）。
     ///

@@ -163,6 +163,11 @@ static SIM: Lazy<Mutex<SimState>> = Lazy::new(|| {
     })
 });
 
+/// 启停生命周期互斥（P2-9）：`start_impl` 需要在检查 `running` 后 `await bind`，
+/// 仅靠 `SIM` 互斥锁无法覆盖 await 区间；旧实现下两个并发 start 都能通过检查，
+/// 各自 bind/spawn 后互相覆盖 `task` 句柄，先启动的监听任务泄漏且无法被 stop。
+static LIFECYCLE_LOCK: Lazy<tokio::sync::Mutex<()>> = Lazy::new(|| tokio::sync::Mutex::new(()));
+
 /// 状态快照（handler 与测试共用；持锁时间仅限拷贝字段）
 fn status_snapshot() -> SimulatorStatus {
     let s = SIM.lock();
@@ -244,6 +249,8 @@ async fn start_impl(
     port: Option<u16>,
     listen_host: Option<String>,
 ) -> Result<u16, ApiError> {
+    // 串行化 start/stop 整个生命周期（含 await bind），消除并发启动竞态。
+    let _lifecycle = LIFECYCLE_LOCK.lock().await;
     if SIM.lock().running {
         return Err(ApiError::bad_request(
             "从站模拟器已在运行，请先停止后再启动",
@@ -281,6 +288,7 @@ async fn start_impl(
 
 /// 停止监听：先置标记再 abort 并等待后台任务退出，保证端口立即释放。
 async fn stop_impl() {
+    let _lifecycle = LIFECYCLE_LOCK.lock().await;
     let task = {
         let mut s = SIM.lock();
         s.running = false;
@@ -654,6 +662,27 @@ mod tests {
         assert_eq!(status_snapshot().errors, 1);
 
         stop_impl().await;
+    }
+
+    /// P2-9：并发 start 只能有一个成功，避免两个监听任务并存/句柄泄漏。
+    #[tokio::test]
+    async fn concurrent_start_only_one_succeeds() {
+        let _guard = TEST_GUARD.lock().await;
+        reset().await;
+
+        let (a, b) = tokio::join!(start_impl(1, Some(0), None), start_impl(2, Some(0), None));
+        let ok_count = usize::from(a.is_ok()) + usize::from(b.is_ok());
+        assert_eq!(ok_count, 1, "并发 start 只能成功一个：成功数={ok_count}");
+        assert!(status_snapshot().running, "成功后应处于运行态");
+        let err = a.err().or_else(|| b.err()).expect("必有一个失败");
+        assert!(
+            err.message.contains("已在运行"),
+            "失败原因应为已在运行: {}",
+            err.message
+        );
+
+        stop_impl().await;
+        assert!(!status_snapshot().running);
     }
 
     #[tokio::test]

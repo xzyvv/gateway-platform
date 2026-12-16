@@ -5,20 +5,35 @@ use crate::web::error_codes as codes;
 
 /// POST /api/auth/login — 校验用户名密码，返回 api_token
 ///
-/// S7: 按 username 维度做失败计数 + 指数锁定（5 次失败后锁定 60 秒），
+/// S7: 按 username 维度做失败计数 + 锁定（5 次失败后锁定 60 秒），
 /// 防止暴力破解默认 admin/admin 凭据。
+///
+/// P1：登录失败额外按来源 IP + 全局滑窗限流，并把 PBKDF2 校验移出 tokio worker：
+/// 攻击者轮换随机 username 既可规避按用户名锁定，也能放大 PBKDF2 CPU 开销。
 pub(crate) async fn login(
     State(state): State<Arc<AppState>>,
+    headers: axum::http::HeaderMap,
+    peer: Option<axum::extract::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     Json(req): Json<LoginRequest>,
 ) -> Result<Json<LoginResponse>, ApiError> {
+    let client_ip = crate::web::middleware::client_ip(
+        peer.map(|axum::extract::Extension(ci)| ci.0),
+        headers.get("x-forwarded-for").and_then(|v| v.to_str().ok()),
+    );
     // S7: 失败计数检查（先于密码校验，避免浪费 CPU 在被锁定的账号上）
-    check_login_rate_limit(&req.username)?;
+    check_login_rate_limit(&req.username, client_ip)?;
 
     let cfg = state.config.load_full();
     let web = cfg.web.as_ref();
 
-    let stored_hash = web.map(|w| w.password_hash.as_str()).unwrap_or("");
-    let cfg_username = web.map(|w| w.username.as_str()).unwrap_or("admin");
+    let stored_hash = web.map(|w| w.password_hash.clone()).unwrap_or_default();
+    let cfg_username = web.map(|w| w.username.clone()).unwrap_or_default();
+    let configured_username = if cfg_username.is_empty() {
+        "admin".to_string()
+    } else {
+        cfg_username.clone()
+    };
+    let cfg_username = configured_username.clone();
     // Bug fix: api_token 缺失时 prepare_web_config 会自动生成并存入 AppState.web，
     // 但运行时 config.web 里仍是空串，login 直接读会 500 "api_token not configured"。
     // 这里回退到启动时生成的 token；热重载若写入了新 token（非空）仍优先使用。
@@ -28,20 +43,31 @@ pub(crate) async fn login(
     }
 
     let allow_default = web.map(|w| w.allow_default_token).unwrap_or(true);
-    let pw_ok = if stored_hash.is_empty() {
-        if !allow_default {
-            tracing::warn!("web login rejected: password_hash empty and allow_default_token=false");
-            return Err(ApiError::unauthorized("default credentials disabled"));
-        }
-        constant_time_eq(req.password.as_bytes(), b"admin")
-    } else {
-        gateway_core::crypto::verify_password(&req.password, stored_hash)
-    };
-
-    let user_ok = constant_time_eq(req.username.as_bytes(), cfg_username.as_bytes());
+    let password = req.password.clone();
+    let username_for_check = req.username.clone();
+    // PBKDF2-HMAC 100k 迭代是 CPU 密集同步运算，必须在阻塞线程池执行，
+    // 否则并发登录请求会占满 tokio worker，拖住采集/上行任务。
+    let (pw_ok, user_ok) =
+        tokio::task::spawn_blocking(move || -> Result<(bool, bool), ApiError> {
+            let pw_ok = if stored_hash.is_empty() {
+                if !allow_default {
+                    tracing::warn!(
+                        "web login rejected: password_hash empty and allow_default_token=false"
+                    );
+                    return Err(ApiError::unauthorized("default credentials disabled"));
+                }
+                constant_time_eq(password.as_bytes(), b"admin")
+            } else {
+                gateway_core::crypto::verify_password(&password, &stored_hash)
+            };
+            let user_ok = constant_time_eq(username_for_check.as_bytes(), cfg_username.as_bytes());
+            Ok((pw_ok, user_ok))
+        })
+        .await
+        .map_err(|e| ApiError::internal(format!("login verification task failed: {e}")))??;
 
     if !user_ok || !pw_ok {
-        record_login_failure(&req.username);
+        record_login_failure(&req.username, &configured_username, client_ip);
         tracing::warn!("web login failed: user={}", req.username);
         return Err(ApiError::unauthorized("invalid credentials"));
     }
@@ -62,39 +88,117 @@ const MAX_LOGIN_FAILURES: u32 = 5;
 const LOGIN_LOCKOUT_SECS: u64 = 60;
 // #11: 限速表按"客户端任意提供的 username"建键。原先不设上限，攻击者可用随机
 // 用户名把 HashMap 无限撑大（内存耗尽）。限制单 key 长度与表总量，超出时先清理
-// 锁定期已过的条目，仍满则放弃记录（限速是尽力而为，绝不能拖垮网关）。
+// 锁定期已过的条目，仍满则淘汰最旧的非受保护桶。
 const MAX_USERNAME_LEN: usize = 64;
 const MAX_RATE_BUCKETS: usize = 1024;
 
-fn check_login_rate_limit(username: &str) -> Result<(), ApiError> {
-    if username.len() > MAX_USERNAME_LEN {
-        return Err(ApiError::bad_request("username too long"));
-    }
-    let guard = LOGIN_FAILURES.lock();
-    if let Some(&(count, first_at)) = guard.get(username) {
-        if count >= MAX_LOGIN_FAILURES {
-            let elapsed = first_at.elapsed().as_secs();
-            if elapsed < LOGIN_LOCKOUT_SECS {
+/// 登录失败滑窗限流：同时限制单来源 IP 与全局失败次数。
+///
+/// 与按 username 的锁定叠加：即使攻击者每次换随机 username（绕过用户名锁定），
+/// 单 IP 超过 [`MAX_LOGIN_FAILS_PER_IP`] 或全局超过 [`MAX_LOGIN_FAILS_GLOBAL`]
+/// 后，后续登录请求在进入 PBKDF2 之前即被 429 拒绝（同时避免无界 CPU 消耗）。
+const LOGIN_FAIL_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+const MAX_LOGIN_FAILS_PER_IP: u32 = 10;
+const MAX_LOGIN_FAILS_GLOBAL: u32 = 60;
+
+#[derive(Default)]
+struct LoginFailureWindows {
+    per_ip: std::collections::HashMap<Option<std::net::IpAddr>, (u32, std::time::Instant)>,
+    global: Option<(u32, std::time::Instant)>,
+}
+
+impl LoginFailureWindows {
+    fn check(&self, ip: Option<std::net::IpAddr>) -> Result<(), ApiError> {
+        let now = std::time::Instant::now();
+        let retry_after = |started: &std::time::Instant| -> u64 {
+            let elapsed = now.duration_since(*started).as_secs();
+            LOGIN_FAIL_WINDOW.as_secs().saturating_sub(elapsed).max(1)
+        };
+        if let Some((count, started)) = &self.global {
+            if now.duration_since(*started) < LOGIN_FAIL_WINDOW && *count >= MAX_LOGIN_FAILS_GLOBAL
+            {
                 return Err(ApiError::with_code(
                     codes::RATE_LIMITED,
                     format!(
                         "too many login failures, try again in {}s",
-                        LOGIN_LOCKOUT_SECS - elapsed
+                        retry_after(started)
                     ),
                 ));
             }
         }
+        if let Some((count, started)) = self.per_ip.get(&ip) {
+            if now.duration_since(*started) < LOGIN_FAIL_WINDOW && *count >= MAX_LOGIN_FAILS_PER_IP
+            {
+                return Err(ApiError::with_code(
+                    codes::RATE_LIMITED,
+                    format!(
+                        "too many login failures from this client, try again in {}s",
+                        retry_after(started)
+                    ),
+                ));
+            }
+        }
+        Ok(())
     }
-    Ok(())
+
+    fn record(&mut self, ip: Option<std::net::IpAddr>) {
+        let now = std::time::Instant::now();
+        match &mut self.global {
+            Some((count, started)) if now.duration_since(*started) < LOGIN_FAIL_WINDOW => {
+                *count = count.saturating_add(1);
+            }
+            slot => *slot = Some((1, now)),
+        }
+        if self.per_ip.len() > MAX_RATE_BUCKETS {
+            self.per_ip
+                .retain(|_, (_, started)| now.duration_since(*started) < LOGIN_FAIL_WINDOW);
+        }
+        let entry = self.per_ip.entry(ip).or_insert((0, now));
+        if now.duration_since(entry.1) >= LOGIN_FAIL_WINDOW {
+            *entry = (1, now);
+        } else {
+            entry.0 = entry.0.saturating_add(1);
+        }
+    }
 }
 
-/// 为当前用户名腾出计数桶：表满时先清过期，仍满则淘汰最旧桶。
+static LOGIN_FAILURE_WINDOWS: once_cell::sync::Lazy<parking_lot::Mutex<LoginFailureWindows>> =
+    once_cell::sync::Lazy::new(|| parking_lot::Mutex::new(LoginFailureWindows::default()));
+
+fn check_login_rate_limit(username: &str, ip: Option<std::net::IpAddr>) -> Result<(), ApiError> {
+    if username.len() > MAX_USERNAME_LEN {
+        return Err(ApiError::bad_request("username too long"));
+    }
+    {
+        let guard = LOGIN_FAILURES.lock();
+        if let Some(&(count, first_at)) = guard.get(username) {
+            if count >= MAX_LOGIN_FAILURES {
+                let elapsed = first_at.elapsed().as_secs();
+                if elapsed < LOGIN_LOCKOUT_SECS {
+                    return Err(ApiError::with_code(
+                        codes::RATE_LIMITED,
+                        format!(
+                            "too many login failures, try again in {}s",
+                            LOGIN_LOCKOUT_SECS - elapsed
+                        ),
+                    ));
+                }
+            }
+        }
+    }
+    LOGIN_FAILURE_WINDOWS.lock().check(ip)
+}
+
+/// 为当前用户名腾出计数桶：表满时先清过期，仍满则淘汰最旧的非受保护桶。
 ///
 /// 旧实现表满后直接 `return` 丢弃本次失败记录：攻击者用随机用户名把 1024 个桶
 /// 填满后，目标用户名（如 admin）的失败永远不会被计数，5 次锁定可被完全绕过。
+/// 进一步：表满时按最旧淘汰会允许攻击者继续用随机名把已累计失败次数的配置账号
+/// 桶挤掉从而重置锁定——因此 `protected`（当前配置账号）永不参与淘汰。
 fn make_room_for_failure(
     guard: &mut std::collections::HashMap<String, (u32, std::time::Instant)>,
     username: &str,
+    protected: &str,
 ) {
     if guard.len() < MAX_RATE_BUCKETS || guard.contains_key(username) {
         return;
@@ -105,6 +209,7 @@ fn make_room_for_failure(
     }
     if let Some(oldest_key) = guard
         .iter()
+        .filter(|(k, _)| k.as_str() != username && k.as_str() != protected)
         .min_by_key(|(_, (_, first_at))| *first_at)
         .map(|(k, _)| k.clone())
     {
@@ -112,24 +217,28 @@ fn make_room_for_failure(
     }
 }
 
-fn record_login_failure(username: &str) {
+fn record_login_failure(username: &str, protected: &str, ip: Option<std::net::IpAddr>) {
     if username.len() > MAX_USERNAME_LEN {
+        LOGIN_FAILURE_WINDOWS.lock().record(ip);
         return;
     }
-    let mut guard = LOGIN_FAILURES.lock();
-    // #11: 有界内存优先，但不能丢弃当前用户名的失败计数——否则表满即绕过锁定。
-    make_room_for_failure(&mut guard, username);
-    let entry = guard
-        .entry(username.to_string())
-        .or_insert((0, std::time::Instant::now()));
-    if entry.0 == 0 {
-        entry.1 = std::time::Instant::now();
+    {
+        let mut guard = LOGIN_FAILURES.lock();
+        // #11: 有界内存优先，但不能丢弃当前用户名的失败计数——否则表满即绕过锁定。
+        make_room_for_failure(&mut guard, username, protected);
+        let entry = guard
+            .entry(username.to_string())
+            .or_insert((0, std::time::Instant::now()));
+        if entry.0 == 0 {
+            entry.1 = std::time::Instant::now();
+        }
+        entry.0 = entry.0.saturating_add(1);
+        // 锁定期满后自动重置
+        if entry.0 > MAX_LOGIN_FAILURES && entry.1.elapsed().as_secs() > LOGIN_LOCKOUT_SECS {
+            guard.remove(username);
+        }
     }
-    entry.0 = entry.0.saturating_add(1);
-    // 锁定期满后自动重置
-    if entry.0 > MAX_LOGIN_FAILURES && entry.1.elapsed().as_secs() > LOGIN_LOCKOUT_SECS {
-        guard.remove(username);
-    }
+    LOGIN_FAILURE_WINDOWS.lock().record(ip);
 }
 
 fn clear_login_failures(username: &str) {
@@ -157,24 +266,34 @@ pub(crate) async fn change_password(
         // #11: 服务端校验当前密码。此前仅由前端"再登录一次"在客户端代偿，服务端只要
         // 拿到有效 token 就能直接改密——一旦 token 泄漏（无需知道原密码）攻击者即可永久
         // 接管账号。这里必须服务端验证 old_password。
-        {
+        let (stored_hash, allow_default) = {
             let web = cfg
                 .web
                 .as_ref()
                 .ok_or_else(|| ApiError::internal("web config not set"))?;
-            let old_ok = if web.password_hash.is_empty() {
+            (web.password_hash.clone(), web.allow_default_token)
+        };
+        let old_password = req.old_password.clone();
+        let old_ok = tokio::task::spawn_blocking(move || {
+            if stored_hash.is_empty() {
                 // 仍是默认密码：仅在允许默认凭据时才认 admin
-                web.allow_default_token && constant_time_eq(req.old_password.as_bytes(), b"admin")
+                allow_default && constant_time_eq(old_password.as_bytes(), b"admin")
             } else {
-                gateway_core::crypto::verify_password(&req.old_password, &web.password_hash)
-            };
-            if !old_ok {
-                tracing::warn!("web password change rejected: current password mismatch");
-                return Err(ApiError::unauthorized("current password incorrect"));
+                gateway_core::crypto::verify_password(&old_password, &stored_hash)
             }
+        })
+        .await
+        .map_err(|e| ApiError::internal(format!("password verification task failed: {e}")))?;
+        if !old_ok {
+            tracing::warn!("web password change rejected: current password mismatch");
+            return Err(ApiError::unauthorized("current password incorrect"));
         }
 
-        let hash = gateway_core::crypto::hash_password(&req.new_password);
+        let new_password = req.new_password.clone();
+        let hash =
+            tokio::task::spawn_blocking(move || gateway_core::crypto::hash_password(&new_password))
+                .await
+                .map_err(|e| ApiError::internal(format!("password hash task failed: {e}")))?;
         // #11: 改密成功后轮换 api_token——旧 token 立即失效，避免长期静态凭证泄漏后
         // 仍可继续使用，使"改密"这个止损动作失去意义。
         let new_token = gateway_core::crypto::generate_api_token();
@@ -283,7 +402,7 @@ mod tests {
     #[test]
     fn full_failure_table_evicts_oldest_for_new_username() {
         let mut guard = full_buckets();
-        make_room_for_failure(&mut guard, "admin");
+        make_room_for_failure(&mut guard, "admin", "admin");
         assert_eq!(guard.len(), MAX_RATE_BUCKETS - 1);
         assert!(!guard.contains_key("u0"), "应淘汰最旧桶");
         assert!(!guard.contains_key("admin"), "新用户名尚未计数，只腾位置");
@@ -305,12 +424,70 @@ mod tests {
         for i in 0..MAX_RATE_BUCKETS - 1 {
             guard.insert(format!("u{i}"), (1u32, now));
         }
-        make_room_for_failure(&mut guard, "admin");
+        make_room_for_failure(&mut guard, "admin", "admin");
         assert_eq!(guard.len(), MAX_RATE_BUCKETS, "不得删除已有桶");
         assert_eq!(
             guard.get("admin").map(|(c, _)| *c),
             Some(3),
             "已有用户名的失败计数必须保留"
+        );
+    }
+
+    /// P1：随机用户名灌满计数表时，配置账号（admin）的已有失败桶不得被淘汰，
+    /// 否则攻击者可借此重置 admin 的 5 次失败锁定。
+    #[test]
+    fn full_failure_table_never_evicts_configured_account() {
+        let now = Instant::now();
+        let mut guard = HashMap::new();
+        // admin 是最旧条目，但属于受保护账号
+        guard.insert("admin".to_string(), (4u32, now - Duration::from_secs(30)));
+        for i in 0..MAX_RATE_BUCKETS - 1 {
+            guard.insert(format!("random{i}"), (1u32, now - Duration::from_secs(1)));
+        }
+        for i in 0..10 {
+            let attacker = format!("attacker-{i}");
+            make_room_for_failure(&mut guard, &attacker, "admin");
+            let _ = guard.entry(attacker).or_insert((0, Instant::now()));
+        }
+        assert_eq!(
+            guard.get("admin").map(|(c, _)| *c),
+            Some(4),
+            "配置账号的失败桶必须保留，锁定不得被随机用户名冲刷重置"
+        );
+        assert!(guard.len() <= MAX_RATE_BUCKETS, "计数表仍应有界");
+    }
+
+    /// P1：按来源 IP 与全局的失败滑窗必须挡住“轮换随机 username”绕过。
+    #[test]
+    fn login_failure_windows_block_ip_and_global_rotation() {
+        use std::net::IpAddr;
+        let mut w = LoginFailureWindows::default();
+        let ip1: IpAddr = "10.0.0.1".parse().expect("ip");
+        // 单 IP 连续失败达到上限后，该 IP 的后续尝试被拒绝
+        for _ in 0..MAX_LOGIN_FAILS_PER_IP {
+            assert!(w.check(Some(ip1)).is_ok());
+            w.record(Some(ip1));
+        }
+        assert!(
+            w.check(Some(ip1)).is_err(),
+            "同一 IP 失败达上限后必须被限流（即使每次换 username）"
+        );
+        // 换 IP 可在全局预算内继续，直到全局上限
+        let mut total = MAX_LOGIN_FAILS_PER_IP;
+        for i in 2..=MAX_LOGIN_FAILS_GLOBAL + 10 {
+            if total >= MAX_LOGIN_FAILS_GLOBAL {
+                break;
+            }
+            let ip = IpAddr::from([10, 1, 0, i as u8]);
+            assert!(w.check(Some(ip)).is_ok());
+            w.record(Some(ip));
+            total += 1;
+        }
+        assert_eq!(total, MAX_LOGIN_FAILS_GLOBAL, "全局预算应按配置次数耗尽");
+        let fresh: IpAddr = "192.168.1.1".parse().expect("ip");
+        assert!(
+            w.check(Some(fresh)).is_err(),
+            "全局失败达上限后新来源也必须被限流"
         );
     }
 }

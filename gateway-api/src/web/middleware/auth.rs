@@ -215,8 +215,25 @@ fn is_sensitive_read_path(path: &str) -> bool {
         || p.starts_with("/api/audit")
         || p.starts_with("/api/access")
         || p.starts_with("/api/certificates")
-        || p == "/api/devices/health"
-        || p.starts_with("/api/devices/health/")
+        || p == "/api/devices"
+        || p.starts_with("/api/devices/")
+        || p == "/api/templates"
+        || p.starts_with("/api/templates/")
+        || p.starts_with("/api/quality")
+        || p == "/api/protocol-tools/convert"
+        || p.starts_with("/api/protocol-tools/convert/")
+        || p == "/api/protocol-tools/simulator"
+        || p.starts_with("/api/protocol-tools/simulator/")
+        || p == "/api/protocol-tools/register-scan"
+        || p.starts_with("/api/protocol-tools/register-scan/")
+        || p == "/api/protocol-tools/auto-detect"
+        || p.starts_with("/api/protocol-tools/auto-detect/")
+        || p == "/api/point-tools/virtual"
+        || p.starts_with("/api/point-tools/virtual/")
+        || p == "/api/point-tools/offset"
+        || p.starts_with("/api/point-tools/offset/")
+        || p == "/api/point-tools/clone"
+        || p.starts_with("/api/point-tools/clone/")
         || p == "/api/north/dead-letters"
         || p.starts_with("/api/north/dead-letters/")
         || p == "/api/north/status"

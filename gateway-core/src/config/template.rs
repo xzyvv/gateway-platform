@@ -156,6 +156,9 @@ fn normalize_data_types(t: &mut DeviceTemplate) -> usize {
 /// 模板管理器
 pub struct TemplateManager {
     templates: Mutex<HashMap<String, DeviceTemplate>>,
+    /// 从内置模板目录加载的模板名：用于禁止删除内置模板（内存里的条目删掉后
+    /// 无法从 custom 目录恢复，运行期会表现为模板突然消失）。
+    builtin_names: Mutex<HashSet<String>>,
     builtin_dir: PathBuf,
     custom_dir: PathBuf,
 }
@@ -170,6 +173,7 @@ impl TemplateManager {
     pub fn new(builtin_dir: &str, custom_dir: &str) -> Self {
         let mgr = Self {
             templates: Mutex::new(HashMap::new()),
+            builtin_names: Mutex::new(HashSet::new()),
             builtin_dir: PathBuf::from(builtin_dir),
             custom_dir: PathBuf::from(custom_dir),
         };
@@ -207,12 +211,12 @@ impl TemplateManager {
 
     /// 加载所有模板
     fn load_all(&self) -> GatewayResult<()> {
-        self.load_dir(&self.builtin_dir.clone())?;
-        self.load_dir(&self.custom_dir.clone())?;
+        self.load_dir(&self.builtin_dir.clone(), true)?;
+        self.load_dir(&self.custom_dir.clone(), false)?;
         Ok(())
     }
 
-    fn load_dir(&self, dir: &Path) -> GatewayResult<()> {
+    fn load_dir(&self, dir: &Path, is_builtin: bool) -> GatewayResult<()> {
         if !dir.exists() {
             // S1：目录不存在此前静默跳过，是「模板全丢却毫无提示」的根源之一。
             tracing::debug!(dir = %dir.display(), "template dir not found, skipped");
@@ -226,6 +230,9 @@ impl TemplateManager {
             if path.extension().and_then(|e| e.to_str()) == Some("json") {
                 match self.load_template(&path) {
                     Ok(t) => {
+                        if is_builtin {
+                            self.builtin_names.lock().insert(t.name.clone());
+                        }
                         self.templates.lock().insert(t.name.clone(), t);
                     }
                     Err(e) => {
@@ -265,9 +272,69 @@ impl TemplateManager {
         validate_template(t)
     }
 
+    /// 是否为内置模板
+    pub fn is_builtin(&self, name: &str) -> bool {
+        self.builtin_names.lock().contains(name)
+    }
+
     /// 获取模板
     pub fn get(&self, name: &str) -> Option<DeviceTemplate> {
         self.templates.lock().get(name).cloned()
+    }
+
+    /// 删除自定义模板（同时删除磁盘文件和内存缓存）。
+    ///
+    /// 内置模板不可删除：内置目录不在 `custom_dir` 下，旧实现会只删内存条目，
+    /// 运行期表现为模板突然消失、引用它的设备全部展开失败，重启后才“复活”。
+    pub fn delete(&self, name: &str) -> GatewayResult<()> {
+        if self.is_builtin(name) {
+            return Err(GatewayError::Config(format!(
+                "内置模板 '{}' 不可删除",
+                name
+            )));
+        }
+        // 清理新编码文件；旧 sanitize 命名的遗留文件只有在「内容确实属于当前模板」时
+        // 才删除——否则 A/B 的 legacy 路径 A_B.json 可能是另一个模板 A_B 的真实文件。
+        let new_path = self.template_file_path(name);
+        if new_path.exists() {
+            fs::remove_file(&new_path)
+                .map_err(|e| GatewayError::Io(format!("delete template failed: {}", e)))?;
+        }
+        let legacy_path = self.legacy_template_file_path(name);
+        if legacy_path != new_path && self.legacy_file_is(&legacy_path, name) {
+            if let Err(e) = fs::remove_file(&legacy_path) {
+                tracing::warn!(
+                    "remove legacy template file {:?} failed: {}",
+                    legacy_path,
+                    e
+                );
+            }
+        }
+        self.templates.lock().remove(name);
+        Ok(())
+    }
+
+    /// 模板文件路径（P2-11：无碰撞编码，不同 name 不会映射到同一文件）。
+    fn template_file_path(&self, name: &str) -> PathBuf {
+        self.custom_dir
+            .join(format!("{}.json", encode_template_filename(name)))
+    }
+
+    /// 旧版本按 `sanitize_filename` 落盘的路径（仅用于删除/清理历史遗留文件）。
+    fn legacy_template_file_path(&self, name: &str) -> PathBuf {
+        self.custom_dir
+            .join(format!("{}.json", sanitize_filename(name)))
+    }
+
+    /// 判断旧命名文件内容是否确实属于 `name`（避免清理时误删同 legacy 路径的其它模板）。
+    fn legacy_file_is(&self, path: &Path, name: &str) -> bool {
+        let Ok(content) = fs::read_to_string(path) else {
+            return false;
+        };
+        let content = content.strip_prefix('\u{feff}').unwrap_or(&content);
+        serde_json::from_str::<DeviceTemplate>(content)
+            .map(|t| t.name == name)
+            .unwrap_or(false)
     }
 
     /// 列出所有模板（带元信息）
@@ -288,32 +355,27 @@ impl TemplateManager {
                 self.custom_dir, e
             ))
         })?;
-        let path = self
-            .custom_dir
-            .join(format!("{}.json", sanitize_filename(&template.name)));
+        let path = self.template_file_path(&template.name);
         let json = serde_json::to_string_pretty(&template)
             .map_err(|e| GatewayError::Config(format!("serialize template failed: {}", e)))?;
         fs::write(&path, json)
             .map_err(|e| GatewayError::Io(format!("write template failed: {}", e)))?;
+        // 迁移清理：若旧命名文件（sanitize_filename）与新编码路径不同且内容确属当前模板，
+        // 删除旧文件，避免重启加载同一模板的两份文件（且不得误删 legacy 路径可能撞名的
+        // 其它模板，例如 A/B 的 legacy 路径与模板 A_B 的文件同为 A_B.json）。
+        let legacy_path = self.legacy_template_file_path(&template.name);
+        if legacy_path != path && self.legacy_file_is(&legacy_path, &template.name) {
+            if let Err(e) = fs::remove_file(&legacy_path) {
+                tracing::warn!(
+                    "remove legacy template file {:?} failed: {}",
+                    legacy_path,
+                    e
+                );
+            }
+        }
         self.templates
             .lock()
             .insert(template.name.clone(), template);
-        Ok(())
-    }
-
-    /// 将设备配置展开为点位列表（§3.5）
-    ///
-    /// 设备名作为点 ID 前缀，地址参数覆盖模板默认值。
-    /// D5: 删除自定义模板（同时删除磁盘文件和内存缓存）
-    pub fn delete(&self, name: &str) -> GatewayResult<()> {
-        let path = self
-            .custom_dir
-            .join(format!("{}.json", sanitize_filename(name)));
-        if path.exists() {
-            fs::remove_file(&path)
-                .map_err(|e| GatewayError::Io(format!("delete template failed: {}", e)))?;
-        }
-        self.templates.lock().remove(name);
         Ok(())
     }
 
@@ -465,6 +527,26 @@ fn sanitize_filename(name: &str) -> String {
             }
         })
         .collect()
+}
+
+/// P2-11：模板文件名无碰撞编码。
+///
+/// `sanitize_filename` 把一切非法字符都替换成 `_`，因此 `A/B` 与 `A_B` 会映射到
+/// 同一文件：后保存的覆盖前者的磁盘内容，重启后丢失一份。这里改为百分号编码
+/// （保留 ASCII 字母数字/`_`/`-`，其余 UTF-8 字节编码为 `%XX`），映射是单射，
+/// 且合法名称与旧文件名保持一致（无需数据迁移；旧非安全名称文件由 delete/save 清理）。
+fn encode_template_filename(name: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(name.len());
+    for &b in name.as_bytes() {
+        let c = b as char;
+        if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
+            out.push(c);
+        } else {
+            let _ = write!(out, "%{:02X}", b);
+        }
+    }
+    out
 }
 
 /// F-7/F-8: 统一模板验证

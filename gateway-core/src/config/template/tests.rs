@@ -458,3 +458,40 @@ fn config_validate_all_rejects_invalid_device_byte_order() {
         "错误应指向 byte_order，实际：{errs:?}"
     );
 }
+
+/// P2-11：`sanitize_filename` 会把 `A/B` 与 `A_B` 映射到同一文件名导致互相覆盖；
+/// 改为无碰撞编码后，两个模板保存/重启加载/删除均应互不影响。
+#[test]
+fn template_filenames_do_not_collide_after_reload() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let builtin = dir.path().join("builtin");
+    let custom = dir.path().join("custom");
+    std::fs::create_dir_all(&builtin).expect("create builtin dir");
+    std::fs::create_dir_all(&custom).expect("create custom dir");
+
+    let mgr = TemplateManager::new(builtin.to_str().unwrap(), custom.to_str().unwrap());
+    let mut a = build_template();
+    a.name = "A/B".into();
+    let mut b = build_template();
+    b.name = "A_B".into();
+    mgr.save_custom(a).expect("save A/B");
+    mgr.save_custom(b).expect("save A_B");
+    assert!(mgr.get("A/B").is_some());
+    assert!(mgr.get("A_B").is_some());
+
+    // 模拟进程重启：两个不同名称的模板都必须能从磁盘恢复，不得互相覆盖
+    let reloaded = TemplateManager::new(builtin.to_str().unwrap(), custom.to_str().unwrap());
+    assert_eq!(
+        reloaded.list().len(),
+        2,
+        "不同名称模板不得因文件名碰撞而丢一份"
+    );
+    assert!(reloaded.get("A/B").is_some());
+    assert!(reloaded.get("A_B").is_some());
+
+    // 删除其一不得误删另一个的磁盘文件
+    reloaded.delete("A/B").expect("delete A/B");
+    let again = TemplateManager::new(builtin.to_str().unwrap(), custom.to_str().unwrap());
+    assert!(again.get("A_B").is_some(), "删除 A/B 不得连带删除 A_B");
+    assert!(again.get("A/B").is_none());
+}

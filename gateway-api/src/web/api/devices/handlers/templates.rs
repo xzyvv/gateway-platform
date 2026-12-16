@@ -114,11 +114,29 @@ pub(crate) async fn save_template(
     let name = template.name.clone();
     let point_count = template.points.len();
     validate_template_data_id_conflicts(&state, &template)?;
-    state
-        .config
-        .templates
-        .save_custom(template)
+    // P1-5：模板文件写入是同步磁盘 IO，放阻塞线程池避免占住 tokio worker。
+    let templates = state.config.templates.clone();
+    tokio::task::spawn_blocking(move || templates.save_custom(template))
+        .await
+        .map_err(|e| ApiError::internal(format!("save template task failed: {e}")))?
         .map_err(ApiError::from)?;
+    // 模板是设备点位的展开来源：保存后立即按新模板重展开并刷新运行中采集点位，
+    // 否则覆盖保存后运行态仍使用旧模板展开结果，直到下一次配置保存/重启。
+    let cfg = state.config.load_full();
+    let expanded: Vec<PointConfig> = crate::web::config_apply::expand_points(&state, &cfg)
+        .into_iter()
+        .filter(|p| p.enabled)
+        .collect();
+    state
+        .north
+        .gateway
+        .reload_expanded_points(expanded)
+        .await
+        .map_err(|e| {
+            ApiError::internal(format!(
+                "模板已保存，但热更新采集点位失败，当前运行态可能仍使用旧模板: {e}"
+            ))
+        })?;
     // 模板是设备点位的展开来源，覆盖保存会影响引用它的全部设备，必须留痕
     state.platform.audit.log(
         "template.save",
@@ -134,10 +152,42 @@ pub(crate) async fn delete_template(
     State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
 ) -> Result<impl IntoResponse, ApiError> {
-    state
-        .config
-        .templates
-        .delete(&name)
+    // 与设备/点位配置写路径串行化：避免校验引用后、删除前有设备新增对该模板的引用。
+    let _guard = state.config.config_reload_lock.lock().await;
+    let cfg = state.config.load_full();
+    // 被设备引用的模板不可删除：删除后设备展开失败，且下一次配置保存会因
+    // validate_template_expansion 报模板缺失而被阻塞，必须由用户先处理设备。
+    let referencing: Vec<String> = cfg
+        .devices
+        .as_deref()
+        .unwrap_or(&[])
+        .iter()
+        .filter(|d| d.template == name)
+        .map(|d| {
+            if d.name.trim().is_empty() {
+                d.id.clone()
+            } else {
+                d.name.clone()
+            }
+        })
+        .collect();
+    if !referencing.is_empty() {
+        return Err(ApiError::bad_request(format!(
+            "模板 '{}' 正被 {} 台设备引用（{}），请先修改或删除这些设备后再删除模板",
+            name,
+            referencing.len(),
+            referencing.join("、")
+        )));
+    }
+    if state.config.templates.get(&name).is_none() {
+        return Err(ApiError::not_found(format!("模板 '{}' 不存在", name)));
+    }
+    // P1-5：模板文件删除是同步磁盘 IO，放阻塞线程池。
+    let templates = state.config.templates.clone();
+    let name_for_delete = name.clone();
+    tokio::task::spawn_blocking(move || templates.delete(&name_for_delete))
+        .await
+        .map_err(|e| ApiError::internal(format!("delete template task failed: {e}")))?
         .map_err(ApiError::from)?;
     state.platform.audit.log(
         "template.delete",

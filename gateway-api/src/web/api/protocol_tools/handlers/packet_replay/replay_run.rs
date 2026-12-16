@@ -219,12 +219,20 @@ pub(crate) async fn execute_replay(
         .parent()
         .unwrap_or_else(|| std::path::Path::new("."))
         .to_path_buf();
-    super::super::replay_store::ensure_loaded(&cfg_dir);
+    // P1-5：同步读盘/落盘放阻塞线程池（与 list/get/save/delete 端点同口径）。
+    let store_dir = cfg_dir.clone();
+    let store_id = id.clone();
+    let persisted = tokio::task::spawn_blocking(move || {
+        super::super::replay_store::ensure_loaded(&store_dir);
+        super::super::replay_store::get(&store_dir, &store_id)
+    })
+    .await
+    .map_err(|e| crate::web::types::ApiError::internal(format!("replay store join failed: {e}")))?;
 
     // 先查持久化，找不到回预置（仅 demo 开关开启时才命中预置）。
     // DD-26：别人的会话按不存在处理，避免越权回放与存在性泄露。
     let caller = super::caller_of(main);
-    let session = super::super::replay_store::get(&cfg_dir, &id)
+    let session = persisted
         .filter(|s| caller.can_view(s))
         .or_else(|| {
             super::builtin_sessions(&state)

@@ -184,6 +184,18 @@ pub trait GatewayRuntimeTrait: Send + Sync {
                 + 'a,
         >,
     >;
+    /// 模板等“配置外展开源”变更后，按重新展开的启用点位刷新采集调度与 MQTT 元数据。
+    /// 不写盘 `config.json`（模板文件由模板管理器单独保存）。
+    fn reload_expanded_points<'a>(
+        &'a self,
+        points: Vec<PointConfig>,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = Result<Vec<String>, gateway_core::engine::error::GatewayError>>
+                + Send
+                + 'a,
+        >,
+    >;
     /// 强制重建串口总线（自愈 `ResetSerial` 动作），返回重建的串口数量；
     /// `only` 为 `Some(port_name)` 时只重建该总线（定向恢复），`None` 重建全部串口总线；
     /// 采集组重建失败时返回 `Err`
@@ -372,6 +384,18 @@ impl GatewayRuntimeTrait for GatewayRuntime {
         Box::pin(GatewayRuntime::reset_serial_buses(
             self, buses, points, only,
         ))
+    }
+    fn reload_expanded_points<'a>(
+        &'a self,
+        points: Vec<PointConfig>,
+    ) -> Pin<
+        Box<
+            dyn Future<Output = Result<Vec<String>, gateway_core::engine::error::GatewayError>>
+                + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(GatewayRuntime::reload_expanded_points(self, points))
     }
     fn mqtt(&self) -> Option<Arc<MqttClient>> {
         GatewayRuntime::mqtt(self)

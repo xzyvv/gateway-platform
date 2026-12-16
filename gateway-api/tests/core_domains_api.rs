@@ -8,10 +8,12 @@
 
 mod common;
 
+use std::sync::Arc;
+
 use axum::body::Body;
 use axum::http::{header, HeaderMap, Request, StatusCode};
 use axum::Router;
-use common::mock_state::mock_app_state;
+use common::mock_state::{mock_app_state, mock_app_state_with_gateway};
 use tower::ServiceExt;
 
 const TOKEN: &str = "test-token-0123456789abcdef";
@@ -236,6 +238,34 @@ async fn history_query_and_csv_export() {
         "CSV 表头列顺序被外部脚本依赖，不得随意改动: {}",
         text
     );
+    // P2-8：缺省导出窗口与查询一致（最近 24h），响应头显式给出实际查询窗口
+    let w_start: i64 = headers
+        .get("x-history-window-start")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse().ok())
+        .expect("X-History-Window-Start 必须存在");
+    let w_end: i64 = headers
+        .get("x-history-window-end")
+        .and_then(|v| v.to_str().ok())
+        .and_then(|s| s.parse().ok())
+        .expect("X-History-Window-End 必须存在");
+    assert_eq!(
+        w_end.saturating_sub(w_start),
+        24 * 3600 * 1000,
+        "缺省导出窗口应为最近 24h，与 /api/history 一致: [{w_start}, {w_end}]"
+    );
+    // 极端 end 值不得触发时间减法溢出 panic（旧实现 `end - 24h` 会溢出）
+    let (status, body) = call(
+        &app,
+        req(
+            "GET",
+            "/api/history?point_id=p1&end=-9223372036854775808",
+            None,
+            None,
+        ),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "极端 end 不应 panic: {body}");
 }
 
 #[tokio::test]
@@ -243,8 +273,11 @@ async fn templates_read_write_delete() {
     let state = mock_app_state();
     let app = gateway_api::web::build_router(state);
 
-    // 匿名可读：mock 模板库预置 t1
-    let (status, body) = call(&app, req("GET", "/api/templates", None, None)).await;
+    // P1-6：模板列表属敏感读，匿名只读模式下也必须带 token
+    let (status, _) = call(&app, req("GET", "/api/templates", None, None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    // 带 token 可读：mock 模板库预置 t1
+    let (status, body) = call_auth(&app, "GET", "/api/templates", None).await;
     assert_eq!(status, StatusCode::OK);
     assert!(
         body["data"]
@@ -277,7 +310,7 @@ async fn templates_read_write_delete() {
     assert_eq!(status, StatusCode::OK, "{}", body);
     assert_eq!(body["data"]["status"], "saved");
 
-    let (_, list) = call(&app, req("GET", "/api/templates", None, None)).await;
+    let (_, list) = call_auth(&app, "GET", "/api/templates", None).await;
     assert!(
         list["data"]
             .as_array()
@@ -293,7 +326,7 @@ async fn templates_read_write_delete() {
     assert_eq!(status, StatusCode::OK, "{}", body);
     assert_eq!(body["data"]["status"], "deleted");
 
-    let (_, list) = call(&app, req("GET", "/api/templates", None, None)).await;
+    let (_, list) = call_auth(&app, "GET", "/api/templates", None).await;
     assert!(
         !list["data"]
             .as_array()
@@ -302,5 +335,91 @@ async fn templates_read_write_delete() {
             .any(|t| t["name"] == "custom1"),
         "删除后不应再出现在列表: {}",
         list
+    );
+}
+
+/// P1：模板保存后必须立即触发运行态点位重展开/热更新，覆盖保存不能只在
+/// 下一次配置保存或重启后才生效。
+#[tokio::test]
+async fn template_save_triggers_runtime_point_reload() {
+    let (state, gateway) = mock_app_state_with_gateway();
+    let app = gateway_api::web::build_router(state);
+    let tpl = serde_json::json!({
+        "name": "custom-reload",
+        "vendor": "test",
+        "model": "custom-reload",
+        "protocol": "modbus",
+        "default_interval": 5,
+        "points": [{
+            "name": "p1", "unit": "", "data_type": "u16",
+            "default_address": 2, "function_code": 3, "register_count": 1,
+            "scale": 1, "offset": 0, "deadband": 0,
+        }],
+    });
+    assert_eq!(gateway.template_reload_calls(), 0);
+    let (status, body) = call_auth(&app, "POST", "/api/templates", Some(tpl)).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        gateway.template_reload_calls(),
+        1,
+        "保存模板后必须调用运行态热更新（否则运行中点位仍用旧模板展开结果）"
+    );
+}
+
+/// P1：内置模板不可删除；被设备引用的模板也不可删除（否则设备展开失败且
+/// 后续所有配置保存会因模板缺失被阻塞）。
+#[tokio::test]
+async fn template_delete_rejects_builtin_and_referenced() {
+    // 1) 未被引用的内置模板：拒绝删除且列表仍存在
+    let state = mock_app_state();
+    let app = gateway_api::web::build_router(state.clone());
+    let (status, body) = call_auth(&app, "DELETE", "/api/templates/t1", None).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "内置模板删除应拒绝: {body}"
+    );
+    assert!(
+        body.to_string().contains("内置模板"),
+        "应明确说明内置模板不可删除: {body}"
+    );
+    let (_, list) = call_auth(&app, "GET", "/api/templates", None).await;
+    assert!(
+        list["data"]
+            .as_array()
+            .expect("array")
+            .iter()
+            .any(|t| t["name"] == "t1"),
+        "内置模板不得从模板列表消失: {list}"
+    );
+
+    // 2) 被设备引用的自定义模板：拒绝删除并指出引用设备
+    let state2 = mock_app_state();
+    let mut cfg = state2.config.load_full().as_ref().clone();
+    cfg.devices = Some(
+        serde_json::from_value(serde_json::json!([{
+            "id": "dev1",
+            "name": "1号电表",
+            "template": "t1",
+            "bus": "bus0",
+            "protocol": "modbus",
+            "address": "1",
+            "slave_id": 1,
+            "interval": 5
+        }]))
+        .expect("构造引用设备"),
+    );
+    state2.config.store(Arc::new(cfg));
+    let app2 = gateway_api::web::build_router(state2);
+    let (status, body) = call_auth(&app2, "DELETE", "/api/templates/t1", None).await;
+    assert_eq!(
+        status,
+        StatusCode::BAD_REQUEST,
+        "被引用模板删除应拒绝: {body}"
+    );
+    let text = body.to_string();
+    assert!(
+        text.contains("引用") && text.contains("1号电表"),
+        "拒绝原因应指出引用模板的设备: {body}"
     );
 }

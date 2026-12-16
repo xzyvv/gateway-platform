@@ -570,6 +570,19 @@ fn counting_collector() -> (Arc<MockCollector>, HashMap<String, Arc<dyn Collecto
     (c, map)
 }
 
+fn counting_collector_with_outcome(
+    outcome: MockWriteOutcome,
+) -> (Arc<MockCollector>, HashMap<String, Arc<dyn Collector>>) {
+    let c = Arc::new(
+        MockCollector::new("bus0")
+            .with_write_outcome(outcome)
+            .with_read_failure(),
+    );
+    let mut map: HashMap<String, Arc<dyn Collector>> = HashMap::new();
+    map.insert("bus0".to_string(), c.clone());
+    (c, map)
+}
+
 /// ROI-09：批量写响应显式声明 `atomic=false`，并按「是否所有条目明确失败」
 /// 给出 `retryable`——上游不必猜「整批重发安不安全」。
 #[tokio::test]
@@ -638,6 +651,45 @@ async fn unified_write_idempotency_key_does_not_dispatch_twice() {
         "命中幂等键不得再次下发（否则累加/脉冲类点位会重复动作）"
     );
     assert_eq!(v1["data"], v2["data"], "重复提交应返回首次结果");
+}
+
+/// P1：单写结果未知（5102）也必须受幂等键保护——同一 key 重试重放首次响应，
+/// 不得再次下发写帧（累加/脉冲点位重复动作），且状态码/业务码保持一致。
+#[tokio::test]
+async fn unified_write_single_uncertain_idempotency_key_does_not_dispatch_twice() {
+    let (collector, map) = counting_collector_with_outcome(MockWriteOutcome::Uncertain);
+    let state = mock_app_state_with_collectors(map);
+    store(&state, point("p1", "bus0"));
+    let app = build_router(state);
+    let body = r#"{"writes":[{"id":"p1","value":1.0}],"idempotency_key":"single-uncertain-1"}"#;
+
+    let first = app
+        .clone()
+        .oneshot(write_req(body, Some(TOKEN)))
+        .await
+        .unwrap();
+    assert_eq!(
+        first.status(),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "首次 5102 应返回 500"
+    );
+    let v1 = body_json(first).await;
+    assert_eq!(v1["code"], 5102);
+    assert_eq!(collector.write_calls(), 1, "首次请求应下发一次写帧");
+
+    let second = app.oneshot(write_req(body, Some(TOKEN))).await.unwrap();
+    assert_eq!(
+        second.status(),
+        StatusCode::INTERNAL_SERVER_ERROR,
+        "幂等命中重放时也必须保留首次的 500 状态码"
+    );
+    let v2 = body_json(second).await;
+    assert_eq!(
+        collector.write_calls(),
+        1,
+        "结果未知的写帧禁止因同 key 重试而重复下发"
+    );
+    assert_eq!(v1, v2, "重复提交应返回首次响应体");
 }
 
 /// DD-33：被拒（白名单外）的写此前完全不留痕；现在必须落审计且标记失败。

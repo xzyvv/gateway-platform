@@ -9,6 +9,7 @@ use futures::StreamExt;
 use super::engine::{spawn_replay, ReplayAudit, ReplayEvent};
 use super::replay_run::{judge_frame, pair_requests};
 use super::{builtin_sessions_for, caller_of, Caller, ReplayPacket, ReplaySession};
+use super::{is_builtin_replay_id, replay_duration_ms};
 use crate::web::api::protocol_tools::DebugLease;
 use crate::web::debug_bus::{BusErrorKind, DebugBusTrait, ExchangeOutcome};
 use crate::web::middleware::AuthedMainToken;
@@ -63,6 +64,28 @@ fn 预置演示会话_默认关闭时为空_开启时才返回模板() {
         2,
         "demo 模式应返回 s1/s2 两个预置模板"
     );
+}
+
+/// P1-7：预置 id 保护不依赖 demo 开关（关闭 demo 时同样禁止占用/覆盖/删除）。
+#[test]
+fn 预置会话id始终保留_不随demo开关失效() {
+    assert!(is_builtin_replay_id("s1"));
+    assert!(is_builtin_replay_id("s2"));
+    assert!(!is_builtin_replay_id("s3"));
+    assert!(!is_builtin_replay_id(""));
+}
+
+/// P1-7：会话时长按报文时间重算，不采信客户端提交值。
+#[test]
+fn 会话时长由报文时间重算() {
+    let pkts = vec![
+        packet("p1", 100, "request", "AA"),
+        packet("p2", 350, "response", "BB"),
+        packet("p3", 50, "request", "CC"),
+    ];
+    assert_eq!(replay_duration_ms(&pkts), 300);
+    assert_eq!(replay_duration_ms(&[]), 0);
+    assert_eq!(replay_duration_ms(&[packet("p1", 42, "request", "AA")]), 0);
 }
 
 fn packet(id: &str, time_ms: i64, direction: &str, hex: &str) -> ReplayPacket {

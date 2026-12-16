@@ -168,6 +168,33 @@ async fn watchdog_restart_without_config_change_reports_not_restarted() {
     );
 }
 
+/// P2-10：未知服务名 / 主进程不得静默执行一次配置重载并报成功。
+#[tokio::test]
+async fn watchdog_restart_rejects_unknown_service() {
+    let state = common::mock_state::mock_app_state();
+    let app = gateway_api::web::build_router(state.clone());
+
+    let body = call(
+        &app,
+        "POST",
+        "/api/watchdog/services/no-such-service/restart",
+        None,
+    )
+    .await;
+    assert_eq!(body["code"], 4000, "未知服务名应返回 400: {body}");
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap_or("")
+            .contains("不支持重启"),
+        "应明确说明不支持该重启目标: {body}"
+    );
+    assert!(
+        state.platform.heal_events.recent(10).is_empty(),
+        "被拒绝的无效目标不应记录重启事件"
+    );
+}
+
 #[tokio::test]
 async fn webhook_test_rejects_bad_scheme_and_private_target_without_network() {
     let state = common::mock_state::mock_app_state();

@@ -62,12 +62,20 @@ fn range_body(name: &str) -> serde_json::Value {
     })
 }
 
+/// P1-6：质量规则属敏感读数据（与 /api/config 同源），匿名只读模式下也必须鉴权。
 #[tokio::test]
-async fn read_allows_anonymous_and_starts_empty() {
+async fn read_requires_token_under_anon_mode() {
     let state = mock_app_state();
     let app = gateway_api::web::build_router(state);
 
-    let (status, body) = call(&app, req("GET", "/api/quality/rules", None, None)).await;
+    let (status, _) = call(&app, req("GET", "/api/quality/rules", None, None)).await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "匿名只读模式下质量规则列表也必须带 token"
+    );
+
+    let (status, body) = call_auth(&app, "GET", "/api/quality/rules", None).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["code"], 0);
     assert!(body["data"].is_array());

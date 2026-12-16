@@ -80,7 +80,7 @@ pub async fn points_write_unified(
         .filter(|k| !k.is_empty());
     if let Some(key) = idempotency_key {
         if let Some(cached) = state.platform.write_idempotency.get(key) {
-            return Ok(Json(cached).into_response());
+            return Ok((cached.status, Json(cached.body)).into_response());
         }
     }
 
@@ -91,13 +91,23 @@ pub async fn points_write_unified(
     // 5102 结果未知（设备可能已执行，禁止自动重试）。
     if mode == WriteMode::Single {
         if let Some(err) = &items[0].error {
-            // R1：不要用 `Json(..)` 包裹——`Json` 会强制 HTTP 200。
-            // 直接用 `ApiResponse` 的 IntoResponse，由 error_codes::http_status 统一映射。
-            return Ok(ApiResponse::<serde_json::Value>::err(
-                write_failure_code(err.outcome),
-                write_failure_message(err),
-            )
-            .into_response());
+            // R1：这里直接返回非 2xx，由 error_codes::http_status 统一映射。
+            let code = write_failure_code(err.outcome);
+            let message = write_failure_message(err);
+            let status = crate::web::error_codes::http_status(code);
+            let body = serde_json::to_value(ApiResponse::<serde_json::Value>::err(code, message))
+                .unwrap_or(serde_json::Value::Null);
+            // P1：结果未知（uncertain）禁止自动重试——同一幂等键重放首次响应，
+            // 不得再次下发写帧；明确失败（failed）可安全重试，不缓存。
+            if err.outcome.is_uncertain() {
+                if let Some(key) = idempotency_key {
+                    state
+                        .platform
+                        .write_idempotency
+                        .put(key, status, body.clone());
+                }
+            }
+            return Ok((status, Json(body)).into_response());
         }
     }
     let body = write_summary_json(&items);
@@ -108,7 +118,10 @@ pub async fn points_write_unified(
     let cacheable = body.get("retryable").and_then(|v| v.as_bool()) != Some(true);
     if let Some(key) = idempotency_key {
         if cacheable {
-            state.platform.write_idempotency.put(key, body.clone());
+            state
+                .platform
+                .write_idempotency
+                .put(key, axum::http::StatusCode::OK, body.clone());
         }
     }
     Ok(Json(body).into_response())

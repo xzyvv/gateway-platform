@@ -26,6 +26,69 @@ use sessions::build_sessions;
 
 pub(crate) use replay_run::execute_replay;
 
+/// 预置演示会话 id。无论 `web.demo_replay_sessions` 是否开启都必须保留：
+/// 旧实现只在 demo 开启时用 `builtin_sessions()` 生成保护名单，关闭时用户可写入
+/// 同 id 的持久化会话，开启 demo 后列表出现重复 id，语义混乱。
+const BUILTIN_REPLAY_IDS: &[&str] = &["s1", "s2"];
+
+fn is_builtin_replay_id(id: &str) -> bool {
+    BUILTIN_REPLAY_IDS.contains(&id)
+}
+
+/// P1-7：单会话配额。防止认证用户反复保存大会话打满配置分区磁盘
+/// （与配置/队列共享磁盘，磁盘水位满后会触发丢点）。
+const MAX_REPLAY_PACKETS: usize = 2000;
+const MAX_REPLAY_SESSION_BYTES: usize = 512 * 1024;
+const MAX_REPLAY_ID_LEN: usize = 128;
+const MAX_REPLAY_PACKET_HEX_LEN: usize = 4096;
+
+/// 按 `packets` 重算会话时长（最后一条与第一条的毫秒差），避免采信客户端伪造值。
+fn replay_duration_ms(packets: &[ReplayPacket]) -> i32 {
+    let (Some(min), Some(max)) = (
+        packets.iter().map(|p| p.time_ms).min(),
+        packets.iter().map(|p| p.time_ms).max(),
+    ) else {
+        return 0;
+    };
+    max.saturating_sub(min).clamp(0, i32::MAX as i64) as i32
+}
+
+/// 校验客户端提交的回放会话（id/名称长度、报文条数、单会话字节上限）。
+fn validate_replay_session(session: &ReplaySession) -> Result<(), crate::web::types::ApiError> {
+    if session.id.trim().is_empty() || session.id.len() > MAX_REPLAY_ID_LEN {
+        return Err(crate::web::types::ApiError::bad_request(format!(
+            "会话 id 不能为空且不超过 {MAX_REPLAY_ID_LEN} 字符"
+        )));
+    }
+    if session.name.chars().count() > 128 || session.device_name.chars().count() > 128 {
+        return Err(crate::web::types::ApiError::bad_request(
+            "会话名称/设备名不能超过 128 字符",
+        ));
+    }
+    if session.packets.len() > MAX_REPLAY_PACKETS {
+        return Err(crate::web::types::ApiError::bad_request(format!(
+            "单个回放会话最多 {MAX_REPLAY_PACKETS} 条报文（当前 {}）",
+            session.packets.len()
+        )));
+    }
+    for p in &session.packets {
+        if p.hex.len() > MAX_REPLAY_PACKET_HEX_LEN {
+            return Err(crate::web::types::ApiError::bad_request(format!(
+                "单条报文 hex 过长（上限 {MAX_REPLAY_PACKET_HEX_LEN} 字节）"
+            )));
+        }
+    }
+    let bytes = serde_json::to_vec(session).map(|v| v.len()).unwrap_or(0);
+    if bytes > MAX_REPLAY_SESSION_BYTES {
+        return Err(crate::web::types::ApiError::bad_request(format!(
+            "单个回放会话大小不能超过 {}KB（当前 {}KB）",
+            MAX_REPLAY_SESSION_BYTES / 1024,
+            bytes / 1024
+        )));
+    }
+    Ok(())
+}
+
 /// 预置演示会话是否启用（`web.demo_replay_sessions`，默认 false）
 fn demo_sessions(state: &AppState) -> bool {
     state
@@ -211,23 +274,30 @@ pub(crate) async fn save_replay_session(
     .map_err(|e| crate::web::types::ApiError::internal(format!("replay store join failed: {e}")))?;
 
     let caller = caller_of(main);
-    // 预置会话（demo 开关开启时的 s1/s2）不允许覆盖——id 匹配则返回 400
-    let builtin: Vec<ReplaySession> = builtin_sessions(&state);
-    let builtin_ids: Vec<&str> = builtin.iter().map(|s| s.id.as_str()).collect();
-    if builtin_ids.contains(&session.id.as_str()) {
+    // 预置会话 id（s1/s2）无论 demo 开关是否开启都不允许占用/覆盖
+    if is_builtin_replay_id(&session.id) {
         return Err(crate::web::types::ApiError::bad_request(
-            "预置回放会话不可覆盖（请换一个 id 或先删预置后保存新的）",
+            "预置回放会话 id 不可占用（请换一个 id）",
         ));
     }
     // DD-26：不能覆盖别人的会话
-    if let Some(existing) = existing {
-        if !caller.can_view(&existing) {
+    if let Some(existing) = &existing {
+        if !caller.can_view(existing) {
             return Err(forbidden_owner());
         }
     }
 
     let mut session = session;
     session.owner = Some(caller.owner.clone());
+    // P1-7：服务端覆盖时间戳并按 packets 重算计数/时长，不采信客户端元数据
+    // （否则可伪造未来 created_at_ms 使会话永不 TTL 过期，或伪造计数误导界面）。
+    session.created_at_ms = existing
+        .as_ref()
+        .map(|e| e.created_at_ms)
+        .unwrap_or_else(now_ms);
+    session.packet_count = session.packets.len().min(i32::MAX as usize) as i32;
+    session.duration_ms = replay_duration_ms(&session.packets);
+    validate_replay_session(&session)?;
     let upsert_session = session.clone();
     tokio::task::spawn_blocking(move || replay_store::upsert(&cfg_dir, upsert_session))
         .await
@@ -260,9 +330,7 @@ pub(crate) async fn delete_replay_session(
     .await
     .map_err(|e| crate::web::types::ApiError::internal(format!("replay store join failed: {e}")))?;
 
-    let builtin: Vec<ReplaySession> = builtin_sessions(&state);
-    let builtin_ids: Vec<&str> = builtin.iter().map(|s| s.id.as_str()).collect();
-    if builtin_ids.contains(&id.as_str()) {
+    if is_builtin_replay_id(&id) {
         return Err(crate::web::types::ApiError::bad_request(
             "预置回放会话不可删除",
         ));

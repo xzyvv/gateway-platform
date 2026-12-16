@@ -76,6 +76,24 @@ impl Scheduler {
             return Err(err);
         }
 
+        // E1/P1：暂停总线保持暂停——任何点位重载（配置保存、模板刷新、自愈重建）
+        // 都不得把 paused_buses 中的总线重新拉起，否则会与占用总线的调试会话抢总线，
+        // 且 paused_buses 仍显示“已暂停”，运行态与 API 状态分叉。
+        // 同时清理已不在可用总线集合中的过期暂停标记（如总线已从配置删除）。
+        let paused_snapshot = {
+            let mut paused = self.paused_buses.lock();
+            paused.retain(|bus| available_buses.contains(bus));
+            paused.clone()
+        };
+        let new_points: Vec<PointConfig> = if paused_snapshot.is_empty() {
+            new_points
+        } else {
+            new_points
+                .into_iter()
+                .filter(|p| !paused_snapshot.contains(&p.bus))
+                .collect()
+        };
+
         let started_at = std::time::Instant::now();
         let old_points = self.points.lock().clone();
         tracing::info!(

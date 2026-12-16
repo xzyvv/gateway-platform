@@ -181,6 +181,37 @@ pub(crate) async fn list_heal_events(
     Ok(Json(ApiResponse::ok(state.platform.heal_events.recent(50))))
 }
 
+/// 手动重启接口支持的服务名白名单（P2-10）。
+///
+/// `/api/watchdog/services` 返回的展示名由前端原样回传（URL 编码），同时兼容
+/// 旧英文别名；主进程本身不可通过 API 重启（需外部 systemd / 看门狗进程）。
+const RESTARTABLE_SERVICES: &[&str] = &[
+    "gateway",
+    "mqtt",
+    "collector",
+    "queue",
+    "MQTT 上行",
+    "采集调度",
+    "数据队列",
+];
+
+/// 校验手动重启目标：未知服务名 / 主进程必须明确拒绝，不得静默执行一次配置重载。
+fn validate_restart_target(name: &str) -> Result<(), ApiError> {
+    if name.contains("主进程") {
+        return Err(ApiError::bad_request(
+            "主进程无法通过 API 重启（需外部 systemd / 看门狗进程）",
+        ));
+    }
+    if !RESTARTABLE_SERVICES.contains(&name) {
+        return Err(ApiError::bad_request(format!(
+            "不支持重启的服务 '{}'（可选：{}）",
+            name,
+            RESTARTABLE_SERVICES.join(" / ")
+        )));
+    }
+    Ok(())
+}
+
 /// POST /api/watchdog/services/:name/restart — 手动重启服务
 ///
 /// 通过统一配置重载入口（`config_reload_lock` + `persist_then_apply`）触发一次热重载。
@@ -190,6 +221,7 @@ pub(crate) async fn restart_service(
     State(state): State<Arc<AppState>>,
     Path(name): Path<String>,
 ) -> Result<Json<ApiResponse<()>>, ApiError> {
+    validate_restart_target(&name)?;
     let detail = format!("restart service: {}", name);
     match crate::web::heal::reload_services(&state, "api", &detail).await {
         Ok(()) => {
@@ -215,4 +247,32 @@ fn record_heal_event(state: &AppState, target: &str, result: &str, detail: Optio
         result: result.to_string(),
         detail,
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_restart_target;
+
+    #[test]
+    fn restart_target_whitelist_rejects_unknown_and_main_process() {
+        for ok in [
+            "gateway",
+            "mqtt",
+            "collector",
+            "queue",
+            "MQTT 上行",
+            "采集调度",
+            "数据队列",
+        ] {
+            assert!(validate_restart_target(ok).is_ok(), "{ok} 应允许重启");
+        }
+        for bad in ["gatewayd 主进程", "no-such-service", "", "gateway2"] {
+            assert!(
+                validate_restart_target(bad).is_err(),
+                "{bad} 应被拒绝（不得静默执行一次配置重载）"
+            );
+        }
+        let err = validate_restart_target("gatewayd 主进程").expect_err("主进程应拒绝");
+        assert!(err.message.contains("主进程"));
+    }
 }

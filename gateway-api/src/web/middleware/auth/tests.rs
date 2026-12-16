@@ -205,11 +205,29 @@ fn sensitive_read_audit_and_access_paths() {
 #[test]
 fn sensitive_read_device_health_paths() {
     assert!(is_sensitive_read_path("/api/devices/health"));
-    // 设备列表 / 点位列表等常规读数据不受影响（可匿名）
-    assert!(!is_sensitive_read_path("/api/devices"));
-    assert!(!is_sensitive_read_path("/api/devices/dev-01/points"));
-    assert!(!is_sensitive_read_path("/api/devices/assets"));
-    assert!(!is_sensitive_read_path("/api/devices/healthx"));
+    // P1-6：设备/点位配置表、模板与质量/协议工具配置属于与 /api/config、
+    // /api/point-tools/export 同源的敏感读数据，匿名只读模式下同样强制鉴权。
+    assert!(is_sensitive_read_path("/api/devices"));
+    assert!(is_sensitive_read_path("/api/devices/dev-01/points"));
+    assert!(is_sensitive_read_path("/api/devices/assets"));
+    assert!(is_sensitive_read_path("/api/devices/healthx"));
+    assert!(is_sensitive_read_path("/api/templates"));
+    assert!(is_sensitive_read_path("/api/templates/t1"));
+    assert!(is_sensitive_read_path("/api/quality/rules"));
+    assert!(is_sensitive_read_path("/api/protocol-tools/convert/rules"));
+    assert!(is_sensitive_read_path(
+        "/api/protocol-tools/simulator/registers"
+    ));
+    assert!(is_sensitive_read_path("/api/protocol-tools/register-scan"));
+    assert!(is_sensitive_read_path(
+        "/api/protocol-tools/register-scan/scan_1"
+    ));
+    assert!(is_sensitive_read_path(
+        "/api/protocol-tools/auto-detect/run/detect_1"
+    ));
+    assert!(is_sensitive_read_path("/api/point-tools/virtual"));
+    assert!(is_sensitive_read_path("/api/point-tools/offset"));
+    assert!(is_sensitive_read_path("/api/point-tools/clone/devices"));
 }
 
 /// P0-10：上行模板/测试历史与协议诊断（有总线副作用）匿名读模式下也必须鉴权。

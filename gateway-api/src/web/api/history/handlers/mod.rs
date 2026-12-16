@@ -38,14 +38,9 @@ pub(crate) async fn history_export_csv(
     Query(params): Query<std::collections::HashMap<String, String>>,
 ) -> Result<impl IntoResponse, ApiError> {
     let point_id = params.get("point_id").cloned().unwrap_or_default();
-    let start: i64 = params
-        .get("start")
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(0);
-    let end: i64 = params
-        .get("end")
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(i64::MAX);
+    let start: Option<i64> = params.get("start").and_then(|s| s.parse().ok());
+    let end: Option<i64> = params.get("end").and_then(|s| s.parse().ok());
+    let (start, end) = resolve_history_window(start, end, now_ms());
     let limit: usize = clamp_history_limit(
         params
             .get("limit")
@@ -100,6 +95,8 @@ pub(crate) async fn history_export_csv(
             "X-History-Truncated".to_string(),
             result.truncated.to_string(),
         ),
+        ("X-History-Window-Start".to_string(), start.to_string()),
+        ("X-History-Window-End".to_string(), end.to_string()),
     ];
     Ok((header, csv))
 }
@@ -110,6 +107,20 @@ pub(crate) async fn history_export_csv(
 /// `start`/`end` 声明为必填，缺参直接 400，排查时反而多一步。
 const DEFAULT_HISTORY_WINDOW_MS: i64 = 24 * 3600 * 1000;
 
+/// 解析查询 / 导出共用的时间窗（P2-8）。
+///
+/// - 缺省 `end` = 当前时间，缺省 `start` = `end - 24h`（导出与查询同一口径，
+///   避免导出默认 `[0, i64::MAX]` 全表扫描与语义不一致）；
+/// - `end` 为极小值时用 `saturating_sub` 防溢出 panic；
+/// - `start` 晚于 `end` 时收敛为 `[end, end]` 空窗口（与既有语义一致）。
+fn resolve_history_window(start: Option<i64>, end: Option<i64>, now: i64) -> (i64, i64) {
+    let end = end.unwrap_or(now);
+    let start = start
+        .unwrap_or_else(|| end.saturating_sub(DEFAULT_HISTORY_WINDOW_MS))
+        .min(end);
+    (start, end)
+}
+
 pub(crate) async fn history(
     State(state): State<Arc<AppState>>,
     Query(q): Query<HistoryQuery>,
@@ -117,8 +128,7 @@ pub(crate) async fn history(
     // 与导出接口共用同一上限，防止恶意请求 limit=999999999 导致 OOM
     let limit = clamp_history_limit(q.limit);
     // 缺省的窗口参数补成「最近 24 小时」；start/end 传反时按空区间处理
-    let end = q.end.unwrap_or_else(now_ms);
-    let start = q.start.unwrap_or(end - DEFAULT_HISTORY_WINDOW_MS).min(end);
+    let (start, end) = resolve_history_window(q.start, q.end, now_ms());
     let result = state
         .south
         .queue
@@ -151,5 +161,45 @@ mod tests {
             .find("let limit: usize = clamp_history_limit(")
             .expect("导出接口必须使用统一钳制");
         assert!(clamp > export_fn, "钳制必须出现在导出 handler 内部");
+    }
+
+    /// P2-8：缺省窗口统一为最近 24h，且极端 end 值不得溢出 panic。
+    #[test]
+    fn history_window_defaults_and_extreme_values() {
+        let now = 1_700_000_000_000_i64;
+        let (start, end) = resolve_history_window(None, None, now);
+        assert_eq!(end, now);
+        assert_eq!(start, now - DEFAULT_HISTORY_WINDOW_MS);
+
+        // 旧实现 `end - DEFAULT_HISTORY_WINDOW_MS` 在 i64::MIN 时溢出
+        let (start, end) = resolve_history_window(None, Some(i64::MIN), now);
+        assert_eq!(end, i64::MIN);
+        assert_eq!(start, i64::MIN, "start 应收敛到 end（空窗口）");
+
+        let (start, end) = resolve_history_window(Some(0), Some(100), now);
+        assert_eq!((start, end), (0, 100));
+        let (start, end) = resolve_history_window(Some(200), Some(100), now);
+        assert_eq!((start, end), (100, 100), "start > end 收敛为空窗口");
+    }
+
+    /// 文本契约：导出接口必须与查询使用同一窗口解析（不得再默认全时段）。
+    #[test]
+    fn export_endpoint_uses_shared_window_resolver() {
+        let src = include_str!("mod.rs");
+        let export_fn = src
+            .find("pub(crate) async fn history_export_csv")
+            .expect("导出 handler 必须存在");
+        let call = src
+            .find("let (start, end) = resolve_history_window(")
+            .expect("导出接口必须使用统一窗口解析");
+        assert!(call > export_fn, "窗口解析必须出现在导出 handler 内部");
+        let export_end = src
+            .find("/// 未指定时间窗时的默认回看长度")
+            .expect("导出函数后的分界注释必须存在");
+        let export_src = &src[export_fn..export_end];
+        assert!(
+            !export_src.contains("unwrap_or(i64::MAX)"),
+            "导出不得再默认 end=i64::MAX 全时段扫描"
+        );
     }
 }
