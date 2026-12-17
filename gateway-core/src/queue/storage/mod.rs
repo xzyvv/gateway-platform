@@ -62,6 +62,24 @@ impl HistorySample {
     }
 }
 
+/// 采集量趋势时间桶（`/api/diagnostics/trend`）。
+///
+/// 以队列落库样本为口径按固定桶宽聚合：`total` 为桶内样本数，`good` /
+/// `uncertain` / `bad` 分别为对应质量计数，供概览页绘制真实采集趋势。
+#[derive(Debug, Clone, Serialize)]
+pub struct TrendBucket {
+    /// 桶起点（unix 毫秒，按桶宽向下对齐）
+    pub timestamp: i64,
+    /// 桶内样本总数
+    pub total: i64,
+    /// 质量 good 的样本数
+    pub good: i64,
+    /// 质量 uncertain 的样本数
+    pub uncertain: i64,
+    /// 质量 bad 的样本数
+    pub bad: i64,
+}
+
 /// 历史查询结果（含分页/截断元信息，供 `/api/history` 直接序列化）。
 ///
 /// 语义约定：查询始终保留窗口内**最新**的 `limit` 条，因此
@@ -219,6 +237,18 @@ pub trait QueueStorage: Send + Sync {
         let total = items.len() as i64;
         let samples = items.into_iter().map(HistorySample::from_raw).collect();
         Ok(HistoryQueryResult::new(samples, total, "raw"))
+    }
+
+    /// 采集量趋势：按 `bucket_ms` 时间桶统计 `[start, end]` 内各质量样本数。
+    ///
+    /// 默认返回空表（内存后端无长期历史）；SQLite 后端按 `data_queue` 聚合。
+    fn collect_trend(
+        &self,
+        _start: i64,
+        _end: i64,
+        _bucket_ms: i64,
+    ) -> GatewayResult<Vec<TrendBucket>> {
+        Ok(Vec::new())
     }
 
     /// 定期维护（retention cleanup + WAL checkpoint + aggregation + backup）。

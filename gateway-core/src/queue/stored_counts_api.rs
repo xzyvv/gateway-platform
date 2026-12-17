@@ -31,4 +31,31 @@ impl DataQueue {
         rx.await
             .unwrap_or_else(|_| Err(GatewayError::Queue("stored_counts reply dropped".into())))
     }
+
+    /// 采集量趋势：按 `bucket_ms` 时间桶统计 `[start, end]` 内各质量样本数。
+    pub async fn collect_trend(
+        &self,
+        start: i64,
+        end: i64,
+        bucket_ms: i64,
+    ) -> GatewayResult<Vec<crate::queue::storage::TrendBucket>> {
+        let (reply, rx) = oneshot::channel();
+        if self
+            .tx
+            .send(QueueCommand::CollectTrend {
+                start,
+                end,
+                bucket_ms,
+                reply,
+            })
+            .await
+            .is_err()
+        {
+            return Err(GatewayError::Queue(
+                "queue task closed before collect_trend".into(),
+            ));
+        }
+        rx.await
+            .unwrap_or_else(|_| Err(GatewayError::Queue("collect_trend reply dropped".into())))
+    }
 }

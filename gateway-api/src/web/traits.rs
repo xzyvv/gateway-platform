@@ -152,6 +152,31 @@ pub trait DataQueueTrait: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = StoredCountsResult> + Send + 'a>> {
         Box::pin(async { Ok(HashMap::new()) })
     }
+    /// 采集量趋势：按时间桶统计各质量样本数（概览页趋势图）。
+    fn collect_trend<'a>(
+        &'a self,
+        _start: i64,
+        _end: i64,
+        _bucket_ms: i64,
+    ) -> Pin<
+        Box<
+            dyn Future<
+                    Output = gateway_core::engine::error::GatewayResult<
+                        Vec<gateway_core::queue::TrendBucket>,
+                    >,
+                > + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(async { Ok(Vec::new()) })
+    }
+    /// 运行期更新历史数据保留天数（配置热更路径调用）。
+    fn set_storage_retention_days<'a>(
+        &'a self,
+        _days: Option<u32>,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async {})
+    }
     /// 累计因队列容量上限被物理删除的行数：(总行数, 其中未送达行数)。
     ///
     /// 淘汰是**不可恢复的数据丢失**，单机网关没有异地副本兜底。此前只写
@@ -349,6 +374,29 @@ impl DataQueueTrait for DataQueue {
         end: i64,
     ) -> Pin<Box<dyn Future<Output = StoredCountsResult> + Send + 'a>> {
         Box::pin(DataQueue::stored_counts(self, start, end))
+    }
+    fn collect_trend<'a>(
+        &'a self,
+        start: i64,
+        end: i64,
+        bucket_ms: i64,
+    ) -> Pin<
+        Box<
+            dyn Future<
+                    Output = gateway_core::engine::error::GatewayResult<
+                        Vec<gateway_core::queue::TrendBucket>,
+                    >,
+                > + Send
+                + 'a,
+        >,
+    > {
+        Box::pin(DataQueue::collect_trend(self, start, end, bucket_ms))
+    }
+    fn set_storage_retention_days<'a>(
+        &'a self,
+        days: Option<u32>,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(DataQueue::set_storage_retention_days(self, days))
     }
 }
 

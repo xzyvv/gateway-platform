@@ -309,8 +309,9 @@ pub(crate) async fn get_health_report(State(state): State<Arc<AppState>>) -> imp
         if bus.is_empty() {
             continue;
         }
-        // P0-7：与 /api/status 共用 device_key——纯点位配置无 device_id 时
-        // 退化为 point:{point_id}，不能直接跳过（否则设备数恒 0、掉线告警失效）。
+        // P0-7：与 /api/status 共用 device_key——未绑定设备的直配点位按总线
+        // 聚合成一台「未绑定设备」（unbound:{bus}），不能直接跳过
+        // （否则设备数恒 0、掉线告警失效），且与前端工作台口径一致。
         let dev = super::device_key(row);
         device_bus
             .entry(dev.clone())

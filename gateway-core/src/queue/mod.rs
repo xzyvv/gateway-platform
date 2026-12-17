@@ -30,7 +30,7 @@ pub use self::storage::SqliteStorage;
 use self::helpers::backlog_alarm_edge;
 pub(crate) use self::helpers::push_into_fallback;
 /// P2-1：历史查询结果类型（含降采样样本与分页元信息），供 web 层直接序列化。
-pub use self::storage::{HistoryQueryResult, HistorySample};
+pub use self::storage::{HistoryQueryResult, HistorySample, TrendBucket};
 
 use self::core::{queue_task, QueueCommand};
 

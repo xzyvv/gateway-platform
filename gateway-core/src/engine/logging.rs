@@ -58,6 +58,32 @@ use std::time::SystemTime;
 pub(super) static LOG_GUARD: Lazy<Mutex<Option<tracing_appender::non_blocking::WorkerGuard>>> =
     Lazy::new(|| Mutex::new(None));
 
+/// 运行期日志级别热重载句柄（初始化 subscriber 成功后写入）。
+///
+/// 用类型擦除的闭包保存，避免在静态类型上暴露 `reload::Handle` 的完整泛型
+/// （subscriber 类型由层组合推导）。`set_log_level` 只通过该闭包重载 EnvFilter。
+type LogReloadFn = Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>;
+
+static LOG_RELOAD: Lazy<Mutex<Option<LogReloadFn>>> = Lazy::new(|| Mutex::new(None));
+
+/// 在线修改运行日志级别（`trace` / `debug` / `info` / `warn` / `error`）。
+///
+/// 成功时立即重建 EnvFilter 并热替换（无需重启）；未初始化 subscriber 或级别非法
+/// 返回可读错误。配置热更路径（`config_apply`）在 `logging.level` 变化后调用。
+pub fn set_log_level(level: &str) -> Result<(), String> {
+    let directive = level.trim().to_ascii_lowercase();
+    if directive.is_empty() {
+        return Err("日志级别不能为空".to_string());
+    }
+    let guard = LOG_RELOAD
+        .lock()
+        .map_err(|_| "日志重载句柄锁已损坏".to_string())?;
+    let Some(reload) = guard.as_ref() else {
+        return Err("日志系统尚未初始化，无法在线调整级别".to_string());
+    };
+    reload(&directive)
+}
+
 /// OP-5：OTLP provider 句柄（仅 `tracing-otlp` feature）。
 ///
 /// `SdkTracerProvider` 是 `Arc` 包装的 Clone 句柄，`global::set_tracer_provider`
@@ -372,11 +398,23 @@ pub fn init_logging(telemetry: Option<&crate::config::TelemetryConfig>) {
     }
 
     // 全局安装：Registry 阶段叠加所有层，EnvFilter 置于最外层对所有层统一生效。
-    // 注意 `let _ =` —— 进程内只允许安装一次 subscriber，重复调用（如测试）静默失败。
-    let _ = tracing_subscriber::registry()
+    // 使用 reload::Layer 包一层，初始化成功后保存重载句柄供 `set_log_level` 热替换。
+    let (filter_layer, filter_handle) = tracing_subscriber::reload::Layer::new(filter);
+    let init_result = tracing_subscriber::registry()
         .with(layers)
-        .with(filter)
+        .with(filter_layer)
         .try_init();
+    if init_result.is_ok() {
+        if let Ok(mut slot) = LOG_RELOAD.lock() {
+            *slot = Some(Box::new(move |directive: &str| {
+                let next = EnvFilter::try_new(directive)
+                    .map_err(|e| format!("非法日志级别指令 \"{directive}\": {e}"))?;
+                filter_handle
+                    .reload(next)
+                    .map_err(|e| format!("日志级别热重载失败: {e}"))
+            }));
+        }
+    }
     spawn_log_rotation();
 }
 

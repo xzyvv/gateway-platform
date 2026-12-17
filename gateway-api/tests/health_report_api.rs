@@ -326,6 +326,59 @@ async fn health_report_exposes_per_bus_key_metrics() {
     assert_eq!(bus["reconnect_count"], 1, "{body}");
 }
 
+/// 未绑定设备的直配点位（devices: []）：同一总线多个直配点按 1 台「未绑定设备」
+/// 聚合，`/api/status` 与 `/api/health/report` 与前端工作台口径一致。
+#[tokio::test]
+async fn unbound_direct_points_count_as_one_device_per_bus() {
+    let devices = vec![
+        DeviceStatus {
+            point_id: "p1".to_string(),
+            bus: "COM_HEALTH".to_string(),
+            device_id: String::new(),
+            consecutive_failures: 2,
+            ..Default::default()
+        },
+        DeviceStatus {
+            point_id: "p2".to_string(),
+            bus: "COM_HEALTH".to_string(),
+            device_id: String::new(),
+            consecutive_failures: 2,
+            ..Default::default()
+        },
+    ];
+    let (state, _gw) = common::mock_state::mock_app_state_for_self_heal(Vec::new(), devices);
+    let mut cfg = state.config.load_full().as_ref().clone();
+    cfg.devices = Some(vec![]);
+    let mut p1 = point("p1", "", "COM_HEALTH");
+    p1.device_id = None;
+    let mut p2 = point("p2", "", "COM_HEALTH");
+    p2.device_id = None;
+    cfg.points = vec![p1, p2];
+    cfg.buses = vec![BusConfig {
+        port_name: "COM_HEALTH".to_string(),
+        ..BusConfig::default()
+    }];
+    state.config.config.store(Arc::new(cfg));
+
+    let (status, _headers, bytes) = get_raw(state.clone(), "/api/status").await;
+    assert_eq!(status, StatusCode::OK);
+    let s: serde_json::Value = serde_json::from_slice(&bytes).expect("status json");
+    assert_eq!(
+        s["data"]["total_devices"], 1,
+        "两个同总线直配点应聚合成 1 台未绑定设备: {s}"
+    );
+    assert_eq!(s["data"]["online_devices"], 0, "{s}");
+
+    let (status, _headers, bytes) = get_raw(state, "/api/health/report").await;
+    assert_eq!(status, StatusCode::OK);
+    let h: serde_json::Value = serde_json::from_slice(&bytes).expect("health json");
+    assert_eq!(
+        h["data"]["buses"][0]["total_devices"], 1,
+        "健康报告与 /api/status 必须同口径: {h}"
+    );
+    assert_eq!(h["data"]["buses"][0]["online_devices"], 0, "{h}");
+}
+
 /// 无采集时四指标不得伪造数值（null / 0）。
 #[tokio::test]
 async fn health_report_key_metrics_are_empty_without_collection() {

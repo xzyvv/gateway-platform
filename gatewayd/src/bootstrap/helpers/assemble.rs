@@ -253,8 +253,13 @@ pub(crate) async fn assemble_and_start_services(
 
     // ===== Step 13d: 报警引擎（限值报警 + MQTT 上报）=====
     // r73-SD1：捕获 AlarmEngine + run 句柄，透传到停机序。
-    let (alarm_engine, alarm_engine_run) =
-        start_alarm_engine(chain, north, &config.mqtt.topic, gateway_metrics.clone());
+    let (alarm_engine, alarm_engine_run) = start_alarm_engine(
+        chain,
+        north,
+        config,
+        &config.mqtt.topic,
+        gateway_metrics.clone(),
+    );
 
     // ===== Step 13e: 透传模式（透明传输）=====
     // r73-SD1：捕获 MqttPacketPassthrough + run 句柄，透传到停机序。

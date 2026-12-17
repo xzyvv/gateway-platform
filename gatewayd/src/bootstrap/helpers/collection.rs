@@ -293,6 +293,9 @@ pub(crate) async fn init_collection_chain(
 ) -> Result<CollectionChain> {
     // ===== Step 2: 日志 =====
     gateway_core::engine::logging::init_logging(config.telemetry.as_ref());
+    if let Err(e) = gateway_core::engine::logging::set_log_level(&config.logging.level) {
+        tracing::warn!("apply configured logging.level failed: {}", e);
+    }
 
     // 生效时区必须在日志里可见：计划任务按**墙钟**解释 cron 表达式，
     // 设备时区与客户预期差 8 小时会导致「每天 02:00」整体偏移，且无任何报错。

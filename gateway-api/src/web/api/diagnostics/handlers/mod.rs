@@ -15,8 +15,10 @@ pub mod bus_load;
 pub mod gateway_diag;
 pub mod log_download;
 pub mod stats;
+pub mod trend;
 
 pub(crate) use bus_load::*;
 pub(crate) use gateway_diag::*;
 pub(crate) use log_download::*;
 pub(crate) use stats::*;
+pub(crate) use trend::*;

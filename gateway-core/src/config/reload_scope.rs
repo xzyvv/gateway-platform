@@ -92,6 +92,19 @@ pub fn reload_scope(old: &GatewayConfig, new: &GatewayConfig) -> ReloadScope {
     if old.convert_rules != new.convert_rules {
         scope.applied.push("convert_rules");
     }
+    // 日志级别：由配置热更路径调用 logging::set_log_level 在线重载 EnvFilter
+    if old.logging != new.logging {
+        scope.applied.push("logging");
+    }
+    // 报警规则：由配置热更路径重新编译并注入规则引擎（无需重启）
+    if old.alarm_rules != new.alarm_rules {
+        scope.applied.push("alarm_rules");
+    }
+    // 北向多目标：落盘并映射到 mqtt / webhook 运行配置；实际在线生效范围仍由
+    // 下方 mqtt（热更）/ webhook（需重启）分节如实反映，这里登记为已应用配置项。
+    if old.north_targets != new.north_targets {
+        scope.applied.push("north_targets");
+    }
 
     // ===== 仅落盘，需重启进程 =====
     // 这些分节在 bootstrap 阶段一次性 spawn（见 gatewayd/bootstrap），运行中没有重载路径。
@@ -289,6 +302,10 @@ mod tests {
             ("telemetry", "restart"),
             ("self_heal", "restart"),
             ("queue", "restart"),
+            ("logging", "applied"),
+            ("alarm_rules", "applied"),
+            ("north_targets", "applied"),
+            ("north_presets", "silent"),
         ];
 
         let json = serde_json::to_value(base()).expect("配置应可序列化");

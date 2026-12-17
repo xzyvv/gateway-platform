@@ -592,6 +592,8 @@ async fn persist_then_apply_inner(
     let collect_points: Vec<PointConfig> = expanded.iter().filter(|p| p.enabled).cloned().collect();
     // 活跃点位集在 reload 前按配置口径算好（collect_points 随后会被 move 进 reload_config）。
     let active_points = build_active_points(&collect_points, &new);
+    let compiled_alarm_rules =
+        gateway_core::engine::alarm_rules::compile_rules(&new.alarm_rules, &collect_points, &new);
     let expanded = collect_points;
 
     // P1-19：critical section（落盘 + 热重载提交 + 内存快照 store + 北向通知 + 审计）
@@ -663,6 +665,22 @@ async fn persist_then_apply_inner(
 
         // ③ 落盘与热重载都已成功，才让内存快照与新运行态对外可见。
         state.config.store(Arc::new(new.clone()));
+        // 运行期副作用：日志级别热重载 / 历史保留天数注入存储层（失败不阻断保存结果）
+        if old.logging != new.logging {
+            if let Err(e) = gateway_core::engine::logging::set_log_level(&new.logging.level) {
+                tracing::warn!("apply logging.level failed ({}): {}", new.logging.level, e);
+            }
+        }
+        if old.queue.retention_days != new.queue.retention_days {
+            state
+                .south
+                .queue
+                .set_storage_retention_days(Some(new.queue.retention_days))
+                .await;
+        }
+        if old.alarm_rules != new.alarm_rules {
+            gateway_core::engine::alarm_rules::set_compiled_rules(compiled_alarm_rules);
+        }
         // 北向节点集同步：按配置口径裁剪地址空间（清理删除/改名的点位节点）并刷新写权限。
         // 放在 store 之后：此刻运行态配置已是新值，通知逻辑与配置口径一致。
         notify_north_points_changed(state, &active_points);

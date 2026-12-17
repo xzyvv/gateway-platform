@@ -1,11 +1,74 @@
 /* ===== P3：数据质量规则 + 访问控制（限流规则 / 访问日志 / 统计） =====
-   仅 live 模式可见（侧边栏 data-live-only 由 06-live-bridge 显示）；
-   所有写操作真实调用后端并反馈结果，失败不伪造成功。 */
+   两种模式均显示入口：
+   - live：所有读写操作真实调用后端并反馈结果，失败不伪造成功；
+   - mock：不落盘、不伪造规则，展示能力说明与「切换到实时模式」引导。 */
 (function(){
   'use strict';
 
   function qrIsLive(){ return typeof GwApi !== 'undefined' && GwApi.mode === 'live'; }
   function govEsc(v){ return escHtml(v == null ? '' : String(v)); }
+  /* mock 模式占位视图共用：说明为何需要实时模式 + 切换引导（不提供假保存表单） */
+  function govMockNoticeHtml(kind){
+    const q = kind === 'quality';
+    const meta = q ? {
+      crumb: '网关 / 数据质量',
+      title: '质量规则',
+      sub: '在数据进入处理管道出口前判定质量：命中后降级为指定质量码并写入 quality_reason；保存后立即热重装规则快照（无需重启）。',
+      why: '质量规则由网关后端的处理管道实时执行（GET/POST/PUT/DELETE /api/quality/rules），规则保存后立即热重装到处理管道，因此必须有真实后端才能配置与验证。',
+      items: [
+        'range：数值超出 [min, max] 时降级为指定质量码',
+        'rate：与同点位上次采样相比变化量超过 maxRate 时降级',
+        'nan：非有限值（NaN / ±Inf）降级',
+        '支持启用 / 停用 / 编辑 / 删除，变更即时生效并落审计'
+      ],
+      hint: '当前为离线演示（mock）模式，不连接网关，也没有处理管道可执行规则，因此此处不提供可编辑表单（避免假保存）。'
+    } : {
+      crumb: '网关 / 访问控制',
+      title: '访问控制',
+      sub: '按路径 + 方法配置 API 限流规则，查看限流统计与 HTTP 访问日志（中间件真实生效，规则写操作落审计）。',
+      why: '限流规则由网关 HTTP 中间件在所有 /api 请求上实时执行并记录访问日志（/api/access/rate-rules、rate-stats、rate-logs），统计来自真实访问日志聚合，必须有真实后端才能生效。',
+      items: [
+        '限流规则：路径精确匹配或 * 前缀匹配，按 HTTP 方法配置分钟/小时限额与突发余量',
+        '防自锁保护：拒绝覆盖 /api/access/* 的规则，避免把自己锁在管理接口外',
+        '统计卡片：总请求数 / 被限流请求 / 平均耗时 / 规则数',
+        '访问日志：按方法、路径、状态、IP、仅看 429 过滤查询'
+      ],
+      hint: '当前为离线演示（mock）模式，不连接网关，也没有 HTTP 中间件与访问日志，因此此处不提供可编辑表单（避免假保存）。'
+    };
+    return `
+      <div class="fp-head">
+        <div>
+          <div class="fp-crumb">${meta.crumb}</div>
+          <h1>${meta.title}</h1>
+          <div class="fp-sub">${meta.sub}</div>
+        </div>
+        <div class="fp-actions"><span class="fp-stamp">当前：mock 离线演示 · 需连接网关</span></div>
+      </div>
+      <div class="fp-card">
+        <div class="fp-card-head"><h3>需切换到实时模式（live）使用</h3><div class="sp"><span class="hint">gatewayd 后端能力</span></div></div>
+        <div style="padding:14px 16px;line-height:1.75;font-size:13px">
+          <p style="margin:0 0 8px">${meta.why}</p>
+          <ul style="margin:0 0 10px 18px;padding:0">
+            ${meta.items.map(it => `<li>${it}</li>`).join('')}
+          </ul>
+          <p style="margin:0 0 10px;color:#64748b">${meta.hint}</p>
+          <p style="margin:0 0 12px;color:#64748b">提示：实时模式需由 <code>gatewayd</code> 托管打开（如 <code>http://127.0.0.1:8080/workbench-ui.html?api=live</code>），直接双击本地 HTML 无法连接后端。</p>
+          <button class="btn-light pri" type="button" data-gov-go-live="1"><svg class="icon"><use href="#i-activity"/></svg>切换到实时模式并登录</button>
+        </div>
+      </div>`;
+  }
+  function bindGovGoLive(sec){
+    const btn = sec.querySelector('[data-gov-go-live]');
+    if(!btn) return;
+    btn.addEventListener('click', () => {
+      try{ localStorage.setItem('gwApiMode', 'live'); }catch(e){}
+      try{
+        const url = new URL(location.href);
+        url.searchParams.set('api', 'live');
+        location.href = url.toString();
+      }catch(e){ location.href = '?api=live'; }
+    });
+  }
   function govFmtTs(ms){
     if(!ms || !isFinite(Number(ms))) return '—';
     const d = new Date(Number(ms)), p = n => String(n).padStart(2, '0');
@@ -60,6 +123,11 @@
     if(!sec) return;
     const wrap = sec.querySelector('.fp-wrap');
     if(!wrap) return;
+    if(!qrIsLive()){
+      wrap.innerHTML = govMockNoticeHtml('quality');
+      bindGovGoLive(sec);
+      return;
+    }
     if(!qrState.loaded && !qrState.loading){
       wrap.innerHTML = '<div class="fp-head"><div><div class="fp-crumb">网关 / 数据质量</div><h1>质量规则</h1><div class="fp-sub">正在加载质量规则…</div></div></div><div class="fp-empty">正在读取 /api/quality/rules …</div>';
       qrLoad().then(() => { if(typeof curPage !== 'undefined' && curPage === 'quality') renderQualityRules(); });
@@ -342,6 +410,11 @@
     if(!sec) return;
     const wrap = sec.querySelector('.fp-wrap');
     if(!wrap) return;
+    if(!qrIsLive()){
+      wrap.innerHTML = govMockNoticeHtml('access');
+      bindGovGoLive(sec);
+      return;
+    }
     if(!accState.loaded && !accState.loading){
       wrap.innerHTML = '<div class="fp-head"><div><div class="fp-crumb">网关 / 访问控制</div><h1>访问控制</h1><div class="fp-sub">正在加载限流规则、访问统计与访问日志…</div></div></div><div class="fp-empty">正在读取 /api/access/rate-rules、rate-stats、rate-logs …</div>';
       accLoad(true).then(() => { if(typeof curPage !== 'undefined' && curPage === 'access') renderAccessControl(); });

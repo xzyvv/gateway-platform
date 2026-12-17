@@ -32,6 +32,7 @@
 //! 可能落在不同策略，新增路由必须显式挑选一个，不要假设前缀已有统一保护。
 
 mod access;
+mod alarm;
 mod audit;
 mod auth;
 mod config;
@@ -47,6 +48,7 @@ mod system;
 mod uplink;
 
 pub(crate) use access::*;
+pub(crate) use alarm::alarm_routes;
 pub(crate) use audit::*;
 pub(crate) use auth::*;
 pub(crate) use config::*;

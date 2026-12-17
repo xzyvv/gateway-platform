@@ -23,6 +23,28 @@ pub(super) async fn oldest_ts(storage: Arc<dyn QueueStorage>, reply: oneshot::Se
     let _ = reply.send(ts);
 }
 
+/// 采集量趋势查询；SQL 错误原样回传。
+pub(super) async fn collect_trend(
+    storage: Arc<dyn QueueStorage>,
+    start: i64,
+    end: i64,
+    bucket_ms: i64,
+    reply: oneshot::Sender<GatewayResult<Vec<crate::queue::storage::TrendBucket>>>,
+) {
+    let storage_clone = storage.clone();
+    let result =
+        tokio::task::spawn_blocking(move || storage_clone.collect_trend(start, end, bucket_ms))
+            .await;
+    let result = match result {
+        Ok(v) => v,
+        Err(e) => Err(GatewayError::Queue(format!(
+            "collect_trend spawn_blocking failed: {}",
+            e
+        ))),
+    };
+    let _ = reply.send(result);
+}
+
 /// 按点位统计窗口内实际落库样本数；SQL 错误原样回传。
 pub(super) async fn stored_counts(
     storage: Arc<dyn QueueStorage>,

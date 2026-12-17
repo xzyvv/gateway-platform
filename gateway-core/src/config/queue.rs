@@ -19,6 +19,16 @@ pub fn default_max_rows() -> usize {
     crate::queue::DEFAULT_MAX_QUEUE_ROWS as usize
 }
 
+/// 历史数据默认保留天数（与配置化前存储层硬编码的 30 天一致）。
+pub const DEFAULT_RETENTION_DAYS: u32 = 30;
+/// 保留天数允许范围（含端点）。
+pub const MIN_RETENTION_DAYS: u32 = 1;
+pub const MAX_RETENTION_DAYS: u32 = 3650;
+
+pub fn default_retention_days() -> u32 {
+    DEFAULT_RETENTION_DAYS
+}
+
 /// 队列容量分节。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
 #[ts(export)]
@@ -26,12 +36,18 @@ pub struct QueueConfig {
     /// 队列表行数硬上限：超过后按 FIFO 淘汰最旧的非在途记录
     #[serde(default = "default_max_rows")]
     pub max_rows: usize,
+
+    /// 历史样本保留天数（1~3650，默认 30）：超过后按时间清理原始表与聚合表。
+    /// 运行期修改后由配置热更路径注入存储层立即生效。
+    #[serde(default = "default_retention_days")]
+    pub retention_days: u32,
 }
 
 impl Default for QueueConfig {
     fn default() -> Self {
         Self {
             max_rows: default_max_rows(),
+            retention_days: default_retention_days(),
         }
     }
 }
@@ -40,6 +56,13 @@ impl QueueConfig {
     /// 语义校验：范围 + 与既有水位阈值的顺序（实现见
     /// [`crate::queue::max_rows_errors`]，阈值定义集中在队列内核）。
     pub fn semantic_errors(&self) -> Vec<String> {
-        crate::queue::max_rows_errors(self.max_rows as i64)
+        let mut errs = crate::queue::max_rows_errors(self.max_rows as i64);
+        if !(MIN_RETENTION_DAYS..=MAX_RETENTION_DAYS).contains(&self.retention_days) {
+            errs.push(format!(
+                "queue.retention_days 必须在 {}..={} 之间，当前 {}",
+                MIN_RETENTION_DAYS, MAX_RETENTION_DAYS, self.retention_days
+            ));
+        }
+        errs
     }
 }

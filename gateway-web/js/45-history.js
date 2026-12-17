@@ -38,9 +38,12 @@ function hsCacheSample(key, rows){
   hsSampleCache.set(key, rows.map(r => Object.assign({}, r)));
   hsSampleCacheRows += rows.length;
 }
-let hsQuery = {drv:'', ch:'', dev:'sim', pt:'出口温度', mode:'preset', hours:6, from:null, to:null, step:5, rows:[], limits:[], page:1, filter:'all', sort:'asc'};
+let hsQuery = {drv:'', ch:'', dev:'sim', pt:'出口温度', compare:[], mode:'preset', hours:6, from:null, to:null, step:5, rows:[], series:null, limits:[], page:1, filter:'all', sort:'asc'};
+/* 叠加曲线配色：第 0 项固定主测点蓝色，其余按顺序取色 */
+const HS_SERIES_COLORS = ['#2563EB', '#16A34A', '#D97706', '#7C3AED', '#DB2777'];
+const HS_COMPARE_MAX = 4;
 /* 四个筛选下拉当前已渲染内容的指纹：不变就跳过重建（见 renderHistory） */
-let hsFilterSig = '', hsPointSig = '';
+let hsFilterSig = '', hsPointSig = '', hsCompareSig = '';
 /* 上次查询条件的指纹（含采样桶）：相同就复用上次结果，见 hsRun */
 let hsRunSig = '';
 /* 历史曲线的绘制几何：供自绘十字线 / 最近采样读数做坐标映射 */
@@ -138,7 +141,7 @@ function hsOpenHistoryFor(dev, pt, opts){
     toast('该测点已不存在，无法查看历史');
     return false;
   }
-  const prev = {drv:hsQuery.drv, ch:hsQuery.ch, dev:hsQuery.dev, pt:hsQuery.pt,
+  const prev = {drv:hsQuery.drv, ch:hsQuery.ch, dev:hsQuery.dev, pt:hsQuery.pt, compare:hsQuery.compare,
     mode:hsQuery.mode, hours:hsQuery.hours, from:hsQuery.from, to:hsQuery.to,
     step:hsQuery.step, filter:hsQuery.filter, sort:hsQuery.sort, page:hsQuery.page,
     sig:hsRunSig, urlApplied:hsUrlStateApplied};
@@ -146,6 +149,7 @@ function hsOpenHistoryFor(dev, pt, opts){
   hsQuery.ch = '';
   hsQuery.dev = dev;
   hsQuery.pt = pt;
+  hsQuery.compare = [];
   hsQuery.filter = 'all';
   hsQuery.sort = 'asc';
   hsQuery.page = 1;
@@ -466,14 +470,16 @@ function renderHistory(){
   const all = Object.keys(deviceMeta).filter(k => (devicePoints[k] || []).length);
   /* 没有任何测点：直接渲染空态，不进 hsRun，避免每次切到本页都弹「请先选择设备与测点」 */
   if(!all.length){
-    hsQuery.drv = ''; hsQuery.ch = ''; hsQuery.dev = ''; hsQuery.pt = ''; hsQuery.rows = []; hsQuery.limits = []; hsQuery.page = 1;
+    hsQuery.drv = ''; hsQuery.ch = ''; hsQuery.dev = ''; hsQuery.pt = ''; hsQuery.compare = []; hsQuery.rows = []; hsQuery.series = null; hsQuery.limits = []; hsQuery.page = 1;
     hsQuery.filter = 'all'; hsQuery.sort = 'asc'; hsChartGeom = null;
     $('#hsDrv').innerHTML = '<option value="">全部驱动</option>';
     $('#hsCh').innerHTML = '<option value="">全部通道</option>';
     devSel.innerHTML = '';
     $('#hsPoint').innerHTML = '';
+    const cmpEl = $('#hsCompare'); if(cmpEl) cmpEl.innerHTML = '';
     hsFilterSig = '';   /* 空态手写了 options，恢复数据后必须重建一次 */
     hsPointSig = '';
+    hsCompareSig = '';
     $('#hsKpis').innerHTML = '';
     const kpiNote = $('#hsKpiNote');
     if(kpiNote){ kpiNote.hidden = true; kpiNote.textContent = ''; }
@@ -548,6 +554,18 @@ function renderHistory(){
   if(pSig !== hsPointSig){
     $('#hsPoint').innerHTML = pts.map(n => `<option value="${escHtml(n)}">${escHtml(n)}</option>`).join('');
     hsPointSig = pSig;
+  }
+  /* 叠加测点：同一设备下除主测点外的其余测点可选（最多 HS_COMPARE_MAX 个） */
+  hsQuery.compare = (hsQuery.compare || []).filter(n => n !== hsQuery.pt && pts.includes(n)).slice(0, HS_COMPARE_MAX);
+  const cmpPts = pts.filter(n => n !== hsQuery.pt);
+  const cSig = hsQuery.dev + '|' + hsQuery.pt + '|' + cmpPts.join('|');
+  const cmpSel = $('#hsCompare');
+  if(cmpSel && cSig !== hsCompareSig){
+    cmpSel.innerHTML = cmpPts.map(n => `<option value="${escHtml(n)}">${escHtml(n)}</option>`).join('');
+    hsCompareSig = cSig;
+  }
+  if(cmpSel){
+    Array.from(cmpSel.options).forEach(o => { o.selected = hsQuery.compare.includes(o.value); });
   }
   $('#hsDrv').value = hsQuery.drv;
   $('#hsCh').value = hsQuery.ch;
@@ -693,14 +711,35 @@ function hsRedrawChart(){
   /* BAD 采样没有值，曲线在这里断开（null 段），不能把两侧的点直接连起来 */
   const vals = rows.map(r => hsHasValue(r) ? r.v : null);
   const chartW = Math.max(360, Math.round($('#hsChart').clientWidth || 640));
-  const vals2 = vals.filter(v => v !== null);
+  const multi = Array.isArray(hsQuery.series) && hsQuery.series.length > 1;
+  const vals2 = [];
+  if(multi){
+    hsQuery.series.forEach(s => s.rows.forEach(r => { if(!r.missing && hsHasValue(r) && isFinite(r.v)) vals2.push(r.v); }));
+  }else{
+    vals.filter(v => v !== null).forEach(v => vals2.push(v));
+  }
   hsQuery.limits.forEach(l => vals2.push(l.v));
   let mn = Math.min.apply(null, vals2), mx = Math.max.apply(null, vals2);
   if(!isFinite(mn) || !isFinite(mx)){ mn = 0; mx = 1; }   /* 整段都无数据时给个兜底量程 */
   if(mn === mx){ mx = mn + 1; }
   const padv = (mx - mn) * 0.12;
   mn -= padv; mx += padv;
-  const series = [{data: vals, color:'#2563EB'}];
+  const series = multi
+    ? hsQuery.series.map((s, idx) => ({
+        data: s.rows.map(r => r.missing ? null : (hsHasValue(r) ? r.v : null)),
+        color: s.color || HS_SERIES_COLORS[idx % HS_SERIES_COLORS.length],
+        name: s.name,
+        noArea: idx > 0
+      }))
+    : [{data: vals, color:'#2563EB'}];
+  /* 图例同步：多测点叠加时逐条列出配色与测点名 */
+  const valLeg = $('#hsValLegend'), serLeg = $('#hsSeriesLegend');
+  if(valLeg) valLeg.innerHTML = '<i style="background:#2563EB"></i>' + (multi ? '主测点 ' + escHtml(hsQuery.series[0].name) : '采样值');
+  if(serLeg){
+    serLeg.innerHTML = multi
+      ? hsQuery.series.slice(1).map((s, i) => `<span><i style="background:${s.color || HS_SERIES_COLORS[(i + 1) % HS_SERIES_COLORS.length]}"></i>${escHtml(s.name)}</span>`).join('')
+      : '';
+  }
   /* 阈值线是常量：只给一个值 + flat，由 fpLineChart 画成首尾两点的水平线，
      不再为每条阈值铺 n 个相同点（72h/5min 时能省下数百个坐标计算与字符） */
   hsQuery.limits.forEach(l => series.push({data:[l.v], flat:true, color:'#DC2626', noArea:true, dash:'5 4'}));
@@ -799,6 +838,24 @@ let hsLiveSeq = 0;
 function hsIsLive(){
   return typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive();
 }
+/* 后端历史项 → 前端行模型（原始行 / 聚合桶共用同形状） */
+function hsRowsFromHistory(items){
+  return (Array.isArray(items) ? items : []).map(it => {
+    const qs = String(it.quality || '').toLowerCase();
+    const q = qs === 'bad' ? 'BAD' : (qs === 'uncertain' ? 'UNCERTAIN' : 'GOOD');
+    const rawV = Number(it.value);
+    const row = {
+      t: new Date(Number(it.timestamp)),
+      v: isFinite(rawV) ? rawV : null,
+      q: q,
+      qr: q === 'BAD' ? '' : (q === 'UNCERTAIN' ? 'stale' : ''),
+      over: false,
+      st: ''
+    };
+    row.st = hsStateOf(row, false);
+    return row;
+  });
+}
 function hsLiveQuery(dev, pt, hours, step, custom, from, to){
   const pObj = pointIndexFor(dev).get(pt);
   const pid = pObj && pObj.pid;
@@ -806,42 +863,63 @@ function hsLiveQuery(dev, pt, hours, step, custom, from, to){
   if(!pid){
     const msg = '该测点没有后端点位 ID，无法查询历史数据';
     if(hint){ hint.textContent = msg; hint.title = msg; }
-    hsQuery.rows = []; hsQuery.limits = [];
+    hsQuery.rows = []; hsQuery.series = null; hsQuery.limits = [];
     $('#hsKpis').innerHTML = '';
     $('#hsChart').innerHTML = '';
     $('#hsRows').innerHTML = `<tr><td colspan="3"><div class="fp-empty">${escHtml(msg)}</div></td></tr>`;
     hsRenderRowFilters(); hsSetSortUI(); renderHsPage();
     return;
   }
+  /* 叠加测点：同一设备下选中的对比测点（需有后端点位 ID），组成多点请求 */
+  const pairs = [{name: pt, pid: pid}];
+  (hsQuery.compare || []).forEach(n => {
+    const o = pointIndexFor(dev).get(n);
+    if(o && o.pid && o.pid !== pid && !pairs.some(x => x.pid === o.pid)) pairs.push({name: n, pid: o.pid});
+  });
+  const multi = pairs.length > 1;
   const seq = ++hsLiveSeq;
-  if(hint){ hint.textContent = '正在查询网关历史数据（' + pid + '）…'; hint.title = ''; }
+  if(hint){ hint.textContent = '正在查询网关历史数据（' + pairs.map(x => x.pid).join(', ') + '）…'; hint.title = ''; }
   const end = custom ? to : Date.now();
   const start = custom ? from : (end - hours * 3600000);
   /* 前端采样间隔单位是分钟，后端 downsample 单位是秒 */
   const downsample = Math.max(60, Math.round(step * 60));
-  GwApi.getHistory({ point_id: pid, start: Math.round(start), end: Math.round(end), limit: 5000, downsample: downsample })
-    .then(res => {
+  const baseParams = { start: Math.round(start), end: Math.round(end), limit: 5000, downsample: downsample };
+  const req = multi
+    ? GwApi.getHistoryMulti(Object.assign({ point_ids: pairs.map(x => x.pid).join(',') }, baseParams))
+    : GwApi.getHistory(Object.assign({ point_id: pid }, baseParams));
+  req.then(res => {
       if(seq !== hsLiveSeq) return;
-      const items = (res && Array.isArray(res.items)) ? res.items : [];
-      const rows = items.map(it => {
-        const qs = String(it.quality || '').toLowerCase();
-        const q = qs === 'bad' ? 'BAD' : (qs === 'uncertain' ? 'UNCERTAIN' : 'GOOD');
-        const rawV = Number(it.value);
-        const row = {
-          t: new Date(Number(it.timestamp)),
-          v: isFinite(rawV) ? rawV : null,
-          q: q,
-          qr: q === 'BAD' ? '' : (q === 'UNCERTAIN' ? 'stale' : ''),
-          over: false,
-          st: ''
-        };
-        row.st = hsStateOf(row, false);
-        return row;
-      });
+      let rows, primaryMeta = res;
+      if(multi){
+        const list = (res && Array.isArray(res.series)) ? res.series : [];
+        const byPid = new Map(list.map(s => [String(s && s.point_id), s || {}]));
+        const parsed = pairs.map(p => {
+          const sr = byPid.get(String(p.pid)) || {};
+          return {name: p.name, pid: p.pid, rows: hsRowsFromHistory(sr.items), meta: sr};
+        });
+        /* 按所有序列时间戳并集对齐：某测点缺采样处补 missing 行（图上断开、明细标无数据） */
+        const tsSet = new Set();
+        parsed.forEach(s => s.rows.forEach(r => { const t = r.t.getTime(); if(isFinite(t)) tsSet.add(t); }));
+        const union = Array.from(tsSet).sort((a, b) => a - b);
+        const aligned = parsed.map((s, idx) => {
+          const m = new Map(s.rows.map(r => [r.t.getTime(), r]));
+          const alignedRows = union.map(ts => m.get(ts) || ({
+            t: new Date(ts), v: null, q: 'BAD', qr: '', over: false, st: '无数据', missing: true
+          }));
+          return {name: s.name, color: HS_SERIES_COLORS[idx % HS_SERIES_COLORS.length], rows: alignedRows, meta: s.meta};
+        });
+        hsQuery.series = aligned;
+        rows = aligned[0].rows;
+        primaryMeta = aligned[0].meta || {};
+      }else{
+        hsQuery.series = null;
+        rows = hsRowsFromHistory(res && res.items);
+      }
       hsQuery.rows = rows;
       hsQuery.limits = hsLimitsOf(dev, pt);
       hsMarkOver(rows, dev, pt, step);
-      hsPresent(dev, pt, step, hours, custom, from, to, rows, '网关后端历史库', res);
+      const srcLabel = multi ? '网关后端历史库 · 叠加 ' + (pairs.length - 1) + ' 点' : '网关后端历史库';
+      hsPresent(dev, pt, step, hours, custom, from, to, rows, srcLabel, primaryMeta);
       if(!rows.length){
         const emptyMsg = '查询区间内没有历史采样：网关历史库按 24h 聚合表返回，可能该测点尚未产生数据、已停用，或时间范围超出保留窗口';
         const h = $('#hsChartHint');
@@ -853,7 +931,7 @@ function hsLiveQuery(dev, pt, hours, step, custom, from, to){
     })
     .catch(err => {
       if(seq !== hsLiveSeq) return;
-      hsQuery.rows = []; hsQuery.limits = [];
+      hsQuery.rows = []; hsQuery.series = null; hsQuery.limits = [];
       const st = err && err.status;
       const code = err && err.code;
       let why = (err && err.message) || '未知错误';
@@ -916,6 +994,7 @@ function hsPresent(dev, pt, step, hours, custom, from, to, rows, sourceLabel, re
     kpiNote.hidden = !rows.length;
     kpiNote.textContent = rows.length
       ? '统计口径：最新值为区间最后一个采样；均值 / 极值仅统计 GOOD 点；越限点数仅统计 GOOD 越限点；数据有效率 = GOOD ÷ 总采样。'
+        + ((hsQuery.series && hsQuery.series.length > 1) ? '叠加曲线仅作对比，KPI 与明细基于主测点。' : '')
       : '';
   }
   const limitLegend = $('#hsLimitLegend');
@@ -973,6 +1052,13 @@ function hsRun(force){
     }
   }
   hsSetRangeError('');
+  /* 叠加测点：以当前下拉选中项为准（最多 HS_COMPARE_MAX 个，不含主测点） */
+  const cmpSel = $('#hsCompare');
+  if(cmpSel){
+    hsQuery.compare = Array.from(cmpSel.selectedOptions).map(o => o.value)
+      .filter(n => n && n !== pt).slice(0, HS_COMPARE_MAX);
+  }
+  const compare = (hsQuery.compare || []).filter(n => n !== pt);
   /* 指纹除了查询条件，还要带上「影响结果的模型」：该测点当前值 / 单位与生效规则。
      否则在报警配置里改完阈值、或改了点位值 / 单位，切回本页会沿用旧的阈值线与越限结论 */
   const pMeta = pointIndexFor(dev).get(pt) || {};
@@ -981,8 +1067,8 @@ function hsRun(force){
   const ruleSig = alarmRules.filter(r => r.dev === dev && r.pt === pt)
     .map(r => r.id + r.cond + r.hi + r.lo + r.en).join(',');
   const sig = custom
-    ? ['custom', dev, pt, from, to, step, ptVal, unit, ruleSig].join('|')
-    : ['preset', dev, pt, hours, step, ptVal, unit, ruleSig, Math.floor(Date.now() / (step * 60000))].join('|');
+    ? ['custom', dev, pt, from, to, step, ptVal, unit, ruleSig, compare.join(',')].join('|')
+    : ['preset', dev, pt, hours, step, ptVal, unit, ruleSig, compare.join(','), Math.floor(Date.now() / (step * 60000))].join('|');
   if(!force && sig === hsRunSig && (hsQuery.rows || []).length) return true;
   hsRunSig = sig;
   hsQuery.dev = dev; hsQuery.pt = pt; hsQuery.step = step;
@@ -998,7 +1084,23 @@ function hsRun(force){
   hsMarkOver(rows, dev, pt, step);
   hsQuery.rows = rows;
   hsQuery.limits = hsLimitsOf(dev, pt);
-  hsPresent(dev, pt, step, hours, custom, from, to, rows, '模拟采样', null);
+  if(compare.length){
+    const series = [{name: pt, color: HS_SERIES_COLORS[0], rows: rows}];
+    compare.forEach((n, i) => {
+      const r2 = hsSamples(dev, n, hours, step, custom ? {from:from, to:to} : null);
+      hsMarkOver(r2, dev, n, step);
+      const m = new Map(r2.map(r => [r.t.getTime(), r]));
+      const aligned = rows.map(r => m.get(r.t.getTime()) || ({
+        t: r.t, v: null, q: 'BAD', qr: '', over: false, st: '无数据', missing: true
+      }));
+      series.push({name: n, color: HS_SERIES_COLORS[(i + 1) % HS_SERIES_COLORS.length], rows: aligned});
+    });
+    hsQuery.series = series;
+  }else{
+    hsQuery.series = null;
+  }
+  hsPresent(dev, pt, step, hours, custom, from, to, rows,
+    '模拟采样' + (compare.length ? ' · 叠加 +' + compare.length + ' 点' : ''), null);
   hsSyncUrl();
   return true;
 }
@@ -1275,9 +1377,20 @@ $('#hsDev').addEventListener('change', () => {
 });
 $('#hsPoint').addEventListener('change', () => {
   hsQuery.pt = $('#hsPoint').value;
+  hsQuery.compare = (hsQuery.compare || []).filter(n => n !== hsQuery.pt);
   /* 若自定义区间正在编辑且尚未通过校验，换测点时先退回上一次有效区间再查，避免新测点挂着旧测点的结果 */
   hsSyncRangeUI();
-  hsRun();
+  renderHistory();
+});
+$('#hsCompare').addEventListener('change', () => {
+  const sel = $('#hsCompare');
+  const picked = sel ? Array.from(sel.selectedOptions).map(o => o.value) : [];
+  if(picked.length > HS_COMPARE_MAX){
+    toast('最多叠加对比 ' + HS_COMPARE_MAX + ' 个测点');
+    Array.from(sel.options).forEach(o => { o.selected = picked.slice(0, HS_COMPARE_MAX).includes(o.value); });
+  }
+  hsQuery.compare = Array.from(sel ? sel.selectedOptions : []).map(o => o.value).slice(0, HS_COMPARE_MAX);
+  hsScheduleQuery();
 });
 /* 查询范围与采样间隔也是查询条件：change 后稍作防抖再重查——
    连点下拉（方向上键逐项切）时不会每跳一档就重算整条序列与 KPI */

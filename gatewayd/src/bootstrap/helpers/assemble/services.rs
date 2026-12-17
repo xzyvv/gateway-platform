@@ -22,6 +22,7 @@ use super::super::super::{CollectionChain, NorthProcessing};
 pub(crate) fn start_alarm_engine(
     chain: &CollectionChain,
     north: &NorthProcessing,
+    config: &gateway_core::config::GatewayConfig,
     mqtt_topic: &str,
     metrics: Arc<Metrics>,
 ) -> (
@@ -29,6 +30,13 @@ pub(crate) fn start_alarm_engine(
     Option<tokio::task::JoinHandle<()>>,
 ) {
     use gateway_core::engine::alarm::AlarmEngine;
+    // 可配置报警规则（alarm_rules）：把规则编译为后端 point_id 映射并注入全局规则引擎
+    let compiled = gateway_core::engine::alarm_rules::compile_rules(
+        &config.alarm_rules,
+        &chain.expanded_points,
+        config,
+    );
+    gateway_core::engine::alarm_rules::set_compiled_rules(compiled);
     let alarm_points: Vec<_> = chain
         .expanded_points
         .iter()
@@ -36,7 +44,11 @@ pub(crate) fn start_alarm_engine(
         .cloned()
         .collect();
     let alarm_count = alarm_points.len();
-    if alarm_count > 0 {
+    let rule_count = config.alarm_rules.len();
+    // 即使当前没有点级阈值/规则也启动引擎：配置通过 API 热更后新增的规则需要引擎已在
+    // 消费 RealtimeBus 才能立即生效（避免「保存成功但规则不评估」）。
+    let _ = (alarm_count, rule_count);
+    {
         // 依赖倒置：报警引擎只认 `AlarmPublisher` 契约，MQTT 是它当前的实现方。
         // 这里是唯一的"实现 → 契约"装配点，引擎侧不感知 MQTT。
         let alarm_publisher: Option<
@@ -61,13 +73,10 @@ pub(crate) fn start_alarm_engine(
             }
         });
         info!(
-            "alarm engine started with {} configured point(s)",
-            alarm_count
+            "alarm engine started: {} threshold point(s), {} configured rule(s)",
+            alarm_count, rule_count
         );
         (Some(alarm_engine), Some(handle))
-    } else {
-        info!("alarm engine skipped: no point has alarm_high/alarm_low configured");
-        (None, None)
     }
 }
 

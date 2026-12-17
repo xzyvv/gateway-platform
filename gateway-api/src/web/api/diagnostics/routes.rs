@@ -1,8 +1,9 @@
 //! 诊断运维路由组
 //!
-//! 路由清单（共 6 条，全部 GET）：
+//! 路由清单（共 7 条，全部 GET）：
 //! - GET  /api/diagnostics/bus-load              -> list_bus_loads
 //! - GET  /api/diagnostics/stats                  -> get_stats_report
+//! - GET  /api/diagnostics/trend                  -> get_collect_trend
 //! - GET  /api/diagnostics/gateway                -> get_gateway_diag
 //! - GET  /api/diagnostics/logs/archives          -> list_log_archives
 //! - GET  /api/diagnostics/logs/download          -> download_logs
@@ -20,7 +21,10 @@ use axum::{
     Router,
 };
 
-use super::{download_logs, get_gateway_diag, get_stats_report, list_bus_loads, list_log_archives};
+use super::{
+    download_logs, get_collect_trend, get_gateway_diag, get_stats_report, list_bus_loads,
+    list_log_archives,
+};
 // 日志流 handler 原属 `realtime` 子域，经 `web::api` 扁平重导出取用。
 use crate::web::api::diagnostics_logs_ws;
 use crate::web::types::{require_auth_if_anon_disabled, AppState};
@@ -31,6 +35,7 @@ pub fn diagnostics_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     let perf_read = Router::new()
         .route("/api/diagnostics/bus-load", get(list_bus_loads))
         .route("/api/diagnostics/stats", get(get_stats_report))
+        .route("/api/diagnostics/trend", get(get_collect_trend))
         .route("/api/diagnostics/logs/download", get(download_logs))
         .route("/api/diagnostics/logs/archives", get(list_log_archives))
         .route_layer(from_fn_with_state(

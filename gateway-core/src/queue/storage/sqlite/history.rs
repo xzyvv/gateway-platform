@@ -300,6 +300,36 @@ fn count_aggregated_buckets(
     )
 }
 
+/// 采集量趋势：按 `bucket_ms` 分桶统计 `[start_ms, end_ms]` 内各质量样本数。
+///
+/// 桶宽钳制在 1 分钟 ~ 1 天；空桶不返回（由调用方按时间轴补零）。
+pub fn query_collect_trend(
+    conn: &Connection,
+    start_ms: i64,
+    end_ms: i64,
+    bucket_ms: i64,
+) -> rusqlite::Result<Vec<super::super::TrendBucket>> {
+    let bucket_ms = bucket_ms.clamp(MINUTE_MS, MAX_BUCKET_MS);
+    let mut stmt = conn.prepare_cached(
+        "SELECT (timestamp / ?1) * ?1 AS w, COUNT(*), \
+                SUM(CASE WHEN lower(quality) = 'good' THEN 1 ELSE 0 END), \
+                SUM(CASE WHEN lower(quality) = 'uncertain' THEN 1 ELSE 0 END), \
+                SUM(CASE WHEN lower(quality) = 'bad' THEN 1 ELSE 0 END) \
+         FROM data_queue WHERE timestamp >= ?2 AND timestamp <= ?3 \
+         GROUP BY w ORDER BY w ASC",
+    )?;
+    let rows = stmt.query_map(params![bucket_ms, start_ms, end_ms], |row| {
+        Ok(super::super::TrendBucket {
+            timestamp: row.get(0)?,
+            total: row.get(1)?,
+            good: row.get::<_, Option<i64>>(2)?.unwrap_or(0),
+            uncertain: row.get::<_, Option<i64>>(3)?.unwrap_or(0),
+            bad: row.get::<_, Option<i64>>(4)?.unwrap_or(0),
+        })
+    })?;
+    rows.collect()
+}
+
 /// 按分钟窗口聚合历史数据（P2-3）。
 ///
 /// 把 `timestamp < now - 24h` 的原始行压成分钟桶（avg/min/max/count）写入

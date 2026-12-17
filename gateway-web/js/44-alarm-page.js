@@ -23,9 +23,18 @@ window.invalidateAlarmTrigCache = function(){
   alarmTrigCache = {sig:'', list:null};
 };
 function alarmTriggerList(){
-  /* 实时模式：后端仅提供点位级 alarm_high/alarm_low，无报警规则引擎与触发事件接口；
-     不能用前端模拟采样生成假告警，直接返回空列表 */
-  if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()) return [];
+  /* 实时模式：后端规则引擎维护活动报警，直接消费 /api/alarm-events 快照，不用前端模拟采样 */
+  if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()){
+    const snap = (GwLiveBridge.getAlarmSnapshot ? GwLiveBridge.getAlarmSnapshot() : null) || {};
+    const active = Array.isArray(snap.active) ? snap.active : [];
+    return active.map(a => {
+      const r = alarmRules.find(x => x.id === a.rule_id) || {
+        id: a.rule_id, name: a.name, level: a.level, dev: a.dev, pt: a.pt,
+        cond: a.cond, action: a.action || 'log', en: '1'
+      };
+      return {r: r, hits: a.hits || 1, value: a.value, unit: a.unit || ''};
+    });
+  }
   const bucket = Math.floor(Date.now() / (ALARM_EVAL.step * 60000));
   const sig = bucket + '|' + alarmRules.map(r =>
     [r.id, r.dev, r.pt, r.cond, r.hi, r.lo, r.hold, r.action, r.en,
@@ -115,6 +124,22 @@ function alarmSyncEvents(){
   return emitted;
 }
 
+/* live 模式：规则表写回网关 PUT /api/alarm-rules（整表替换，后端校验并热更新规则引擎） */
+function alarmLivePersist(){
+  if(typeof GwLiveBridge === 'undefined' || !GwLiveBridge.isLive || !GwLiveBridge.isLive()) return;
+  if(typeof GwApi === 'undefined' || !GwApi.saveAlarmRules) return;
+  const snapshot = JSON.parse(JSON.stringify(alarmRules));
+  GwApi.saveAlarmRules(snapshot).then(() => {
+    if(typeof GwLiveBridge.refreshAlarmSnapshot === 'function') return GwLiveBridge.refreshAlarmSnapshot();
+    return null;
+  }).then(() => {
+    if(typeof GwLiveBridge.getAlarmSnapshot === 'function' && typeof invalidateAlarmTrigCache === 'function') invalidateAlarmTrigCache();
+    if(typeof curPage !== 'undefined' && curPage === 'alarm') renderAlarm();
+  }).catch(err => {
+    toast('保存报警规则失败：' + ((err && err.message) || '未知错误'));
+    if(typeof GwLiveBridge.pull === 'function') GwLiveBridge.pull().catch(() => null);
+  });
+}
 function alarmDevOptions(sel, includeEmpty){
   const opts = Object.keys(deviceMeta).filter(k => includeEmpty || (devicePoints[k] || []).length).map(k =>
     `<option value="${escHtml(k)}"${k === sel ? ' selected' : ''}>${escHtml(deviceMeta[k].name)}</option>`).join('');
@@ -153,8 +178,6 @@ function alarmFormValues(){
   };
 }
 function alarmDirty(){
-  /* live 模式已切换为「阈值告警」视图（DOM 不同），不再走离线的规则草稿脏检查 */
-  if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()) return false;
   const r = alCurrentRule();
   if(!r) return false;
   const f = alarmFormValues();
@@ -364,6 +387,7 @@ function toggleAlarmEnabled(id){
   }
   r.en = r.en === '0' ? '1' : '0';
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+  alarmLivePersist();
   const trig = alarmTrigMap();
   if(isCur){
     renderAlarm();
@@ -476,7 +500,6 @@ $('#alList').addEventListener('keydown', e => {
 });
 
 function renderAlarm(){
-  if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()){ renderAlarmLive(); return; }
   const list = $('#alList');
   if(!list) return;
   const items = alItems();
@@ -712,10 +735,6 @@ function clearAlarmError(){
 }
 /* 保存规则：先校验再落库（草稿保存后才进入 alarmRules） */
 function saveAlarmRule(){
-  if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()){
-    toast('live 模式暂不支持保存报警规则（后端仅提供点位级上下限，无规则 CRUD）');
-    return;
-  }
   const r = readAlarmForm();
   if(r.err){ showAlarmError(r.err, r.field); return; }
   clearAlarmError();
@@ -726,6 +745,7 @@ function saveAlarmRule(){
     alDraft = null;
     alCur = id;
     renderAlarm();
+    alarmLivePersist();
     toast(`报警规则「${r.ok.name}」已新增`);
     return;
   }
@@ -734,6 +754,7 @@ function saveAlarmRule(){
   alarmRules[i] = {...alarmRules[i], ...r.ok};
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   renderAlarm();
+  alarmLivePersist();
   toast(`报警规则「${r.ok.name}」已保存`);
 }
 /* 「测试规则」：用当前表单值在最近 24 小时模拟序列上试算，不保存、不改模型。
@@ -786,10 +807,6 @@ function copyAlarmRule(){
 }
 /* 删除规则：草稿直接丢弃，已保存规则确认后删除 */
 function delAlarmRule(){
-  if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()){
-    toast('live 模式暂不支持删除报警规则');
-    return;
-  }
   if(alCur === AL_DRAFT){
     alDraft = null;
     alCur = alarmRules.length ? alarmRules[0].id : null;
@@ -804,14 +821,11 @@ function delAlarmRule(){
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   alCur = alarmRules.length ? alarmRules[0].id : null;
   renderAlarm();
+  alarmLivePersist();
   toast(`报警规则「${on.name}」已删除`);
 }
 /* 恢复默认规则：确认后整表替换为预置规则 */
 function resetAlarmRules(){
-  if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()){
-    toast('live 模式暂不支持恢复默认报警规则');
-    return;
-  }
   if(!confirm('恢复默认会覆盖当前全部报警规则，确定继续？')){ toast('已取消恢复'); return; }
   if(alBatchOpen) closeAlarmBatch();
   /* 预置规则只在对应设备 / 测点仍存在时才回填，避免恢复出孤儿规则 */
@@ -821,6 +835,7 @@ function resetAlarmRules(){
   alDraft = null;
   alCur = alarmRules.length ? alarmRules[0].id : null;
   renderAlarm();
+  alarmLivePersist();
   toast('已恢复默认报警规则');
 }
 
@@ -915,10 +930,6 @@ function readAlarmBatch(){
   return {ok:{name:name, level:level, cond:cond, hi:hi, lo:lo, hold:hold, action:action}};
 }
 function generateAlarmBatch(){
-  if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()){
-    toast('live 模式暂不支持批量生成报警规则');
-    return;
-  }
   const r = readAlarmBatch();
   if(r.err){ $('#alBErr').textContent = r.err; return; }
   const pts = alarmBatchTargets();
@@ -943,6 +954,7 @@ function generateAlarmBatch(){
   if(added) alCur = alarmRules[alarmRules.length - 1].id;
   if(added && typeof cfgMarkDirty === 'function') cfgMarkDirty();
   closeAlarmBatch();
+  if(added) alarmLivePersist();
   toast(`已生成 ${added} 条报警规则` + (skipped ? `，跳过 ${skipped} 条重复规则` : ''));
 }
 function openAlarmBatch(){
@@ -980,387 +992,4 @@ function closeAlarmBatch(){
   ['alTest', 'alSave', 'alCopy', 'alDel', 'alHistory'].forEach(id => { const e = $('#' + id); if(e) e.style.display = ''; });
   alPage = 0;
   renderAlarm();
-}
-
-/* ===== P2-A：live 阈值告警视图（后端仅支持点位 alarm_high / alarm_low） =====
-   数据来源：GET /api/config（cfg.points 的 alarm_high / alarm_low）+ 前端实时模型（当前值/单位/质量）。
-   编辑：PUT /api/points/:id（整行 PointPayload，保留原字段）。批量设置逐条串行提交，失败逐条计数。 */
-let alLiveSel = '';
-let alLiveFilter = 'all';
-let alLiveQuery = '';
-const alLiveChecked = new Set();
-let alLiveBusy = false;
-
-function alLiveEsc(v){
-  if(typeof escHtml === 'function') return escHtml(v == null ? '' : String(v));
-  return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-}
-function alLiveFrontOf(pid){
-  try{
-    const idx = (typeof GwLiveBridge !== 'undefined' && GwLiveBridge.pointIndex) ? GwLiveBridge.pointIndex : null;
-    const loc = idx && idx.get(pid);
-    if(loc){
-      const p = (devicePoints[loc.devKey] || [])[loc.i];
-      if(p) return { p: p, devKey: loc.devKey };
-    }
-  }catch(e){}
-  let hit = null;
-  Object.keys(devicePoints).forEach(d => {
-    if(hit) return;
-    (devicePoints[d] || []).forEach(p => { if(!hit && p && p.pid === pid) hit = { p: p, devKey: d }; });
-  });
-  return hit;
-}
-function alLiveRows(){
-  const cfg = (typeof GwLiveBridge !== 'undefined' && GwLiveBridge.getRemoteConfig) ? GwLiveBridge.getRemoteConfig() : null;
-  const pts = (cfg && Array.isArray(cfg.points)) ? cfg.points : [];
-  const out = pts.map(raw => {
-    const id = String(raw && raw.id || '');
-    const front = alLiveFrontOf(id);
-    const p = front ? front.p : null;
-    const devKey = front ? front.devKey : (raw.device_id || '');
-    const devName = raw.device_id
-      ? ((deviceMeta[raw.device_id] && deviceMeta[raw.device_id].name) || raw.device_id)
-      : ('未绑定 · ' + (raw.bus || '—'));
-    const high = (raw.alarm_high === undefined || raw.alarm_high === null || raw.alarm_high === '') ? null : Number(raw.alarm_high);
-    const low = (raw.alarm_low === undefined || raw.alarm_low === null || raw.alarm_low === '') ? null : Number(raw.alarm_low);
-    const valTxt = p ? String(p.val === undefined ? '—' : p.val) : '—';
-    const valNum = (p && p.q !== 'BAD' && valTxt !== '—' && valTxt !== '') ? Number(valTxt) : NaN;
-    let trig = '';
-    if(isFinite(valNum)){
-      if(high !== null && isFinite(high) && valNum > high) trig = 'high';
-      else if(low !== null && isFinite(low) && valNum < low) trig = 'low';
-    }
-    const unit = raw.unit || (p && p.unit && p.unit !== '—' ? p.unit : '');
-    return {
-      id: id, raw: raw, name: raw.name || id, deviceId: raw.device_id || '', deviceName: devName, devKey: devKey,
-      bus: raw.bus || '', address: raw.address || '—', unit: unit, high: high, low: low,
-      val: valTxt, valNum: isFinite(valNum) ? valNum : null, q: p ? p.q : '', qr: p ? p.qr : '',
-      trig: trig, configured: high !== null || low !== null
-    };
-  });
-  out.sort((a, b) => {
-    if(!!a.trig !== !!b.trig) return a.trig ? -1 : 1;
-    if(a.configured !== b.configured) return a.configured ? -1 : 1;
-    return (a.deviceName + a.name).localeCompare(b.deviceName + b.name, 'zh-CN');
-  });
-  return out;
-}
-function alLiveNumParse(v){
-  const t = String(v == null ? '' : v).trim();
-  if(t === '') return { ok: true, val: null };
-  const n = Number(t);
-  if(!isFinite(n)) return { ok: false, msg: '必须是数字（可留空表示清除阈值）' };
-  return { ok: true, val: n };
-}
-function alLiveBuildPayload(raw, patch){
-  const pick = k => (raw && raw[k] !== undefined ? raw[k] : null);
-  return {
-    id: String(raw.id), device_id: pick('device_id'), name: pick('name'), bus: String(raw.bus || ''),
-    protocol: String(raw.protocol || ''), address: String(raw.address || ''), slave_id: pick('slave_id'),
-    address_num: pick('address_num'), data_id: pick('data_id'), function_code: pick('function_code'),
-    data_type: pick('data_type'), byte_order: pick('byte_order'), register_count: pick('register_count'),
-    interval: Number(raw.interval) >= 1 ? Number(raw.interval) : 1, timeout_ms: pick('timeout_ms'),
-    scale: pick('scale'), offset: pick('offset'), formula: pick('formula'), ct_ratio: pick('ct_ratio'),
-    pt_ratio: pick('pt_ratio'), deadband: pick('deadband'), on_change: pick('on_change'), unit: pick('unit'),
-    alarm_high: Object.prototype.hasOwnProperty.call(patch, 'alarm_high') ? patch.alarm_high : pick('alarm_high'),
-    alarm_low: Object.prototype.hasOwnProperty.call(patch, 'alarm_low') ? patch.alarm_low : pick('alarm_low'),
-    aggregation: pick('aggregation'), modbus_register: pick('modbus_register'), writable: pick('writable'),
-    write_min: pick('write_min'), write_max: pick('write_max'), description: pick('description'),
-    enabled: raw.enabled !== false
-  };
-}
-function alLiveRowById(id){
-  const cfg = (typeof GwLiveBridge !== 'undefined' && GwLiveBridge.getRemoteConfig) ? GwLiveBridge.getRemoteConfig() : null;
-  const pts = (cfg && Array.isArray(cfg.points)) ? cfg.points : [];
-  return pts.find(p => p && String(p.id) === String(id)) || null;
-}
-function alLiveVisible(rows){
-  const q = alLiveQuery.trim().toLowerCase();
-  return rows.filter(r => {
-    if(alLiveFilter === 'configured' && !r.configured) return false;
-    if(alLiveFilter === 'triggered' && !r.trig) return false;
-    if(alLiveFilter === 'unconfigured' && r.configured) return false;
-    if(!q) return true;
-    return (r.name + ' ' + r.id + ' ' + r.deviceName + ' ' + r.bus).toLowerCase().indexOf(q) >= 0;
-  });
-}
-function alLiveRecentAlarms(){
-  const evs = (typeof logs !== 'undefined' && logs && Array.isArray(logs.events)) ? logs.events : [];
-  return evs.filter(e => e && ((Array.isArray(e.cats) && e.cats.indexOf('alarm') >= 0) || /alarm|报警|越限|阈值|alarm_high|alarm_low/i.test(String(e.msg || ''))))
-    .slice(-20).reverse();
-}
-function alLiveStatusText(r){
-  if(!r.configured) return '未配置阈值';
-  if(r.q === 'BAD') return '当前质量 BAD，无法判定越限';
-  if(r.valNum === null) return '暂无运行值';
-  if(r.trig === 'high') return '当前值 ' + r.val + (r.unit ? ' ' + r.unit : '') + ' 超过高限 ' + r.high;
-  if(r.trig === 'low') return '当前值 ' + r.val + (r.unit ? ' ' + r.unit : '') + ' 低于低限 ' + r.low;
-  return '正常（当前值 ' + r.val + (r.unit ? ' ' + r.unit : '') + '）';
-}
-function renderAlarmLive(){
-  const sec = document.querySelector('.fp[data-fp="alarm"]');
-  if(!sec) return;
-  const wrap = sec.querySelector('.fp-wrap');
-  if(!wrap) return;
-  const rows = alLiveRows();
-  if(alLiveSel && !rows.some(r => r.id === alLiveSel)) alLiveSel = rows.length ? rows[0].id : '';
-  if(!alLiveSel && rows.length) alLiveSel = rows[0].id;
-  const sel = rows.find(r => r.id === alLiveSel) || null;
-  const vis = alLiveVisible(rows);
-  const cfgN = rows.filter(r => r.configured).length;
-  const trigN = rows.filter(r => r.trig).length;
-  const highN = rows.filter(r => r.high !== null).length;
-  const lowN = rows.filter(r => r.low !== null).length;
-  const st = (typeof GwLiveBridge !== 'undefined' && GwLiveBridge.getStatus) ? (GwLiveBridge.getStatus() || {}) : {};
-  const todayAlerts = (st && st.today_alerts !== undefined && st.today_alerts !== null) ? st.today_alerts : null;
-  const recent = alLiveRecentAlarms();
-
-  const listHtml = vis.length ? vis.map(r => {
-    const on = r.id === alLiveSel;
-    const chk = alLiveChecked.has(r.id) ? 'checked' : '';
-    const trigTag = r.trig === 'high' ? '<span class="tag rw">超上限</span>' : (r.trig === 'low' ? '<span class="tag rw">超下限</span>' : '');
-    const thTxt = r.configured
-      ? ('高限 ' + (r.high === null ? '—' : r.high) + ' / 低限 ' + (r.low === null ? '—' : r.low))
-      : '未配置阈值';
-    return `<div class="fp-nav-item ${on ? 'on' : ''}" data-alid="${alLiveEsc(r.id)}" role="button" tabindex="0">
-      <input type="checkbox" class="al-live-chk" data-alid="${alLiveEsc(r.id)}" ${chk} title="勾选用于批量设置阈值" style="flex:none;margin:0 2px 0 0" />
-      <div style="flex:1;min-width:0">
-        <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${alLiveEsc(r.name)} <span class="tag" style="margin-left:4px">${alLiveEsc(r.id)}</span> ${trigTag}</div>
-        <div class="hint" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${alLiveEsc(r.deviceName)} · 当前 ${alLiveEsc(r.val)}${r.unit ? ' ' + alLiveEsc(r.unit) : ''} · ${alLiveEsc(thTxt)}</div>
-      </div>
-    </div>`;
-  }).join('') : '<div class="fp-empty">没有匹配的点位</div>';
-
-  const detailHtml = !sel
-    ? '<div class="fp-empty">请在左侧选择一个点位配置报警上下限</div>'
-    : `
-      <div class="fp-fsec">点位信息<span class="tag">PUT /api/points/:id</span></div>
-      <div class="fp-frow">
-        <div class="fld"><label>点位名称</label><input value="${alLiveEsc(sel.name)}" readonly /></div>
-        <div class="fld"><label>点位 ID</label><input value="${alLiveEsc(sel.id)}" readonly /></div>
-        <div class="fld"><label>所属设备</label><input value="${alLiveEsc(sel.deviceName)}" readonly /></div>
-        <div class="fld"><label>总线 / 地址</label><input value="${alLiveEsc(sel.bus + ' / ' + sel.address)}" readonly /></div>
-      </div>
-      <div class="fp-frow">
-        <div class="fld"><label>当前值</label><input value="${alLiveEsc(sel.val)}${sel.unit ? ' ' + alLiveEsc(sel.unit) : ''}" readonly /></div>
-        <div class="fld"><label>质量</label><input value="${alLiveEsc(sel.q || '—')}${sel.qr ? ' · ' + alLiveEsc(sel.qr) : ''}" readonly /></div>
-        <div class="fld"><label>当前状态</label><input value="${alLiveEsc(alLiveStatusText(sel))}" readonly /></div>
-      </div>
-      <div class="fp-sep"></div>
-      <div class="fp-fsec">阈值告警（alarm_high / alarm_low）</div>
-      <div class="fp-frow">
-        <div class="fld"><label>高限 alarm_high（留空 = 不启用高限）</label><input id="alLiveHigh" value="${sel.high === null ? '' : alLiveEsc(sel.high)}" placeholder="如 45" inputmode="decimal" /></div>
-        <div class="fld"><label>低限 alarm_low（留空 = 不启用低限）</label><input id="alLiveLow" value="${sel.low === null ? '' : alLiveEsc(sel.low)}" placeholder="如 -10" inputmode="decimal" /></div>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
-        <button class="btn-light pri" id="alLiveSave" type="button" title="保存当前点位的高限/低限（PUT /api/points/:id）">保存阈值</button>
-        <button class="btn-light" id="alLiveClear" type="button" title="把当前点位的高限和低限清空">清空阈值</button>
-      </div>
-      <div class="fp-hint" style="margin-top:8px">高限 / 低限由网关报警引擎按点位判定；保存会整行提交点位配置并热重载，未列出的其它字段原样保留。模板展开点位不支持点位级阈值，因此不在上方列表。</div>`;
-  const eventRows = recent.length
-    ? recent.map(e => `<tr><td class="mono" style="white-space:nowrap">${alLiveEsc(e.t)}</td><td><span class="lv ${alLiveEsc(e.lv)}">${alLiveEsc(e.lv)}</span></td><td>${alLiveEsc(e.msg)}</td></tr>`).join('')
-    : '<tr><td colspan="3"><div class="fp-empty">暂未在日志流中发现报警相关记录（新触发会实时出现在日志面板与这里）</div></td></tr>';
-
-  wrap.innerHTML = `
-    <div class="fp-head">
-      <div>
-        <div class="fp-crumb">网关 / 报警配置</div>
-        <h1>阈值告警</h1>
-        <div class="fp-sub">实时模式：后端仅支持点位级 alarm_high / alarm_low，本页按点位维护上下限并查看当前越限与今日告警（不提供报警规则 CRUD）。</div>
-      </div>
-      <div class="fp-actions">
-        <span class="fp-stamp">${rows.length} 个直配点位 · 已配阈值 ${cfgN} · 当前越限 ${trigN}</span>
-        <button class="btn-light" id="alLiveRefresh" type="button" title="重新读取网关配置与运行值"><svg class="icon"><use href="#i-activity"/></svg>刷新</button>
-      </div>
-    </div>
-    <div class="fp-split s-320">
-      <div class="fp-card">
-        <div class="fp-card-head"><h3>点位阈值列表</h3><div class="sp"><span class="hint" id="alLiveCount">显示 ${vis.length} / ${rows.length} 个点位</span></div></div>
-        <div class="al-rule-bar">
-          <input id="alLiveSearch" type="search" placeholder="搜索 名称 / 点位ID / 设备" value="${alLiveEsc(alLiveQuery)}" />
-          <select id="alLiveFilter" title="按阈值配置/越限状态筛选">
-            <option value="all"${alLiveFilter === 'all' ? ' selected' : ''}>全部点位</option>
-            <option value="configured"${alLiveFilter === 'configured' ? ' selected' : ''}>已配阈值</option>
-            <option value="triggered"${alLiveFilter === 'triggered' ? ' selected' : ''}>当前越限</option>
-            <option value="unconfigured"${alLiveFilter === 'unconfigured' ? ' selected' : ''}>未配阈值</option>
-          </select>
-        </div>
-        <div class="fp-nav" id="alLiveList">${listHtml}</div>
-        <div class="fp-hint" style="padding:0 12px 10px">高限 ${highN} 个 · 低限 ${lowN} 个 · 今日告警 ${todayAlerts === null ? '—' : todayAlerts} 次（/api/status）</div>
-      </div>
-      <div class="fp-card">
-        <div class="fp-card-head">
-          <h3>阈值详情</h3>
-          <div class="sp"><span class="hint">${sel ? alLiveEsc(sel.deviceName + ' · ' + sel.name) : '—'}</span></div>
-        </div>
-        <div class="fp-form" id="alLiveDetail">${detailHtml}</div>
-        <div class="fp-sep"></div>
-        <div class="fp-form">
-          <div class="fp-fsec">批量设置<span class="tag">对左侧勾选点位</span></div>
-          <div class="fp-frow">
-            <div class="fld"><label><input type="checkbox" id="alLiveUseHigh" checked style="width:auto;margin-right:6px" />设置高限</label><input id="alLiveBatHigh" placeholder="留空 = 清除高限，填数字 = 设置" inputmode="decimal" /></div>
-            <div class="fld"><label><input type="checkbox" id="alLiveUseLow" checked style="width:auto;margin-right:6px" />设置低限</label><input id="alLiveBatLow" placeholder="留空 = 清除低限，填数字 = 设置" inputmode="decimal" /></div>
-          </div>
-          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;align-items:center">
-            <button class="btn-light pri" id="alLiveBatApply" type="button" title="对左侧勾选点位逐个提交 PUT /api/points/:id">应用到勾选点位（已选 ${alLiveChecked.size} 个）</button>
-            <button class="btn-light" id="alLiveBatClearSel" type="button">清除勾选</button>
-          </div>
-          <div class="fp-hint" style="margin-top:8px">批量设置逐条提交并热重载；只要勾选了「设置高限/低限」，对应输入框留空即把该阈值清空为 null。单条失败不影响其它点位，完成后汇总成功 / 失败数量。</div>
-        </div>
-        <div class="fp-sep"></div>
-        <div class="fp-form">
-          <div class="fp-fsec">最近报警日志<span class="tag">来自实时日志流（含报警关键词/告警级别）</span></div>
-          <div class="pt-table-wrap" style="max-height:180px"><table class="pt-table"><thead><tr><th>时间</th><th>级别</th><th>内容</th></tr></thead><tbody>${eventRows}</tbody></table></div>
-        </div>
-      </div>
-    </div>`;
-  alLiveBind();
-}
-function alLiveRerenderList(){
-  const rows = alLiveRows();
-  const vis = alLiveVisible(rows);
-  const box = $('#alLiveList');
-  if(!box) return;
-  box.innerHTML = vis.length ? vis.map(r => {
-    const on = r.id === alLiveSel;
-    const chk = alLiveChecked.has(r.id) ? 'checked' : '';
-    const trigTag = r.trig === 'high' ? '<span class="tag rw">超上限</span>' : (r.trig === 'low' ? '<span class="tag rw">超下限</span>' : '');
-    const thTxt = r.configured
-      ? ('高限 ' + (r.high === null ? '—' : r.high) + ' / 低限 ' + (r.low === null ? '—' : r.low))
-      : '未配置阈值';
-    return `<div class="fp-nav-item ${on ? 'on' : ''}" data-alid="${alLiveEsc(r.id)}" role="button" tabindex="0">
-      <input type="checkbox" class="al-live-chk" data-alid="${alLiveEsc(r.id)}" ${chk} title="勾选用于批量设置阈值" style="flex:none;margin:0 2px 0 0" />
-      <div style="flex:1;min-width:0">
-        <div style="font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${alLiveEsc(r.name)} <span class="tag" style="margin-left:4px">${alLiveEsc(r.id)}</span> ${trigTag}</div>
-        <div class="hint" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${alLiveEsc(r.deviceName)} · 当前 ${alLiveEsc(r.val)}${r.unit ? ' ' + alLiveEsc(r.unit) : ''} · ${alLiveEsc(thTxt)}</div>
-      </div>
-    </div>`;
-  }).join('') : '<div class="fp-empty">没有匹配的点位</div>';
-  const cnt = $('#alLiveCount');
-  if(cnt) cnt.textContent = '显示 ' + vis.length + ' / ' + rows.length + ' 个点位';
-  const btn = $('#alLiveBatApply');
-  if(btn) btn.textContent = '应用到勾选点位（已选 ' + alLiveChecked.size + ' 个）';
-}
-function alLiveBind(){
-  const sec = document.querySelector('.fp[data-fp="alarm"]');
-  if(!sec) return;
-  const on = (sel, ev, fn) => { const el = sec.querySelector(sel); if(el) el.addEventListener(ev, fn); };
-  on('#alLiveRefresh', 'click', async () => {
-    if(alLiveBusy) return;
-    try{
-      if(typeof GwLiveBridge.reloadRemoteCfg === 'function') await GwLiveBridge.reloadRemoteCfg();
-      if(typeof GwLiveBridge.refreshStatus === 'function') await GwLiveBridge.refreshStatus();
-      renderAlarmLive();
-      toast('已刷新点位阈值与运行值');
-    }catch(e){ toast('刷新失败：' + ((e && e.message) || '未知错误')); }
-  });
-  on('#alLiveSearch', 'input', e => { alLiveQuery = e.target.value || ''; alLiveRerenderList(); });
-  const fsel = sec.querySelector('#alLiveFilter');
-  if(fsel) fsel.addEventListener('change', () => { alLiveFilter = fsel.value || 'all'; alLiveRerenderList(); });
-  const list = sec.querySelector('#alLiveList');
-  if(list){
-    list.addEventListener('click', e => {
-      const chk = e.target.closest('.al-live-chk');
-      if(chk){
-        e.stopPropagation();
-        const id = chk.dataset.alid || '';
-        if(!id) return;
-        if(chk.checked) alLiveChecked.add(id); else alLiveChecked.delete(id);
-        const btn = sec.querySelector('#alLiveBatApply');
-        if(btn) btn.textContent = '应用到勾选点位（已选 ' + alLiveChecked.size + ' 个）';
-        return;
-      }
-      const item = e.target.closest('[data-alid]');
-      if(!item) return;
-      const id = item.dataset.alid || '';
-      if(id && id !== alLiveSel){ alLiveSel = id; renderAlarmLive(); }
-    });
-    list.addEventListener('keydown', e => {
-      if(e.target.closest('.al-live-chk')) return;
-      if(e.key !== 'Enter' && e.key !== ' ') return;
-      const item = e.target.closest('[data-alid]');
-      if(!item) return;
-      e.preventDefault();
-      alLiveSel = item.dataset.alid || '';
-      renderAlarmLive();
-    });
-  }
-  const saveBtn = sec.querySelector('#alLiveSave');
-  if(saveBtn) saveBtn.addEventListener('click', async () => {
-    if(alLiveBusy) return;
-    const id = alLiveSel;
-    const raw = alLiveRowById(id);
-    if(!raw){ toast('点位不存在，请点刷新'); return; }
-    const hi = alLiveNumParse((sec.querySelector('#alLiveHigh') || {}).value);
-    const lo = alLiveNumParse((sec.querySelector('#alLiveLow') || {}).value);
-    if(!hi.ok || !lo.ok){ toast('阈值必须是数字（留空表示不启用）'); return; }
-    if(hi.val !== null && lo.val !== null && hi.val <= lo.val){ toast('高限必须大于低限'); return; }
-    alLiveBusy = true; saveBtn.disabled = true; saveBtn.textContent = '保存中…';
-    try{
-      await GwApi.updatePoint(id, alLiveBuildPayload(raw, { alarm_high: hi.val, alarm_low: lo.val }));
-      if(typeof GwLiveBridge.reloadRemoteCfg === 'function') await GwLiveBridge.reloadRemoteCfg();
-      toast('已保存「' + (raw.name || id) + '」阈值：高限 ' + (hi.val === null ? '未启用' : hi.val) + ' / 低限 ' + (lo.val === null ? '未启用' : lo.val));
-      renderAlarmLive();
-    }catch(err){
-      toast('保存阈值失败：' + ((err && err.message) || '未知错误'));
-      saveBtn.disabled = false; saveBtn.textContent = '保存阈值';
-    }finally{ alLiveBusy = false; }
-  });
-  const clearBtn = sec.querySelector('#alLiveClear');
-  if(clearBtn) clearBtn.addEventListener('click', async () => {
-    if(alLiveBusy) return;
-    const id = alLiveSel;
-    const raw = alLiveRowById(id);
-    if(!raw){ toast('点位不存在，请点刷新'); return; }
-    if(!confirm('确定清空点位「' + (raw.name || id) + '」的高限与低限？')) return;
-    alLiveBusy = true; clearBtn.disabled = true;
-    try{
-      await GwApi.updatePoint(id, alLiveBuildPayload(raw, { alarm_high: null, alarm_low: null }));
-      if(typeof GwLiveBridge.reloadRemoteCfg === 'function') await GwLiveBridge.reloadRemoteCfg();
-      toast('已清空「' + (raw.name || id) + '」的阈值');
-      renderAlarmLive();
-    }catch(err){
-      toast('清空阈值失败：' + ((err && err.message) || '未知错误'));
-      clearBtn.disabled = false;
-    }finally{ alLiveBusy = false; }
-  });
-  const batBtn = sec.querySelector('#alLiveBatApply');
-  if(batBtn) batBtn.addEventListener('click', async () => {
-    if(alLiveBusy) return;
-    const ids = Array.from(alLiveChecked);
-    if(!ids.length){ toast('请先在左侧勾选要批量设置的点位'); return; }
-    const useHigh = !!(sec.querySelector('#alLiveUseHigh') || {}).checked;
-    const useLow = !!(sec.querySelector('#alLiveUseLow') || {}).checked;
-    if(!useHigh && !useLow){ toast('请至少勾选「设置高限」或「设置低限」'); return; }
-    const hi = useHigh ? alLiveNumParse((sec.querySelector('#alLiveBatHigh') || {}).value) : { ok: true, val: null };
-    const lo = useLow ? alLiveNumParse((sec.querySelector('#alLiveBatLow') || {}).value) : { ok: true, val: null };
-    if(!hi.ok || !lo.ok){ toast('批量阈值必须是数字（留空表示清除该阈值）'); return; }
-    if(useHigh && useLow && hi.val !== null && lo.val !== null && hi.val <= lo.val){ toast('高限必须大于低限'); return; }
-    if(!confirm('将对勾选的 ' + ids.length + ' 个点位批量' + (useHigh ? ('设置高限=' + (hi.val === null ? '清空' : hi.val)) : '') + (useHigh && useLow ? '，' : '') + (useLow ? ('设置低限=' + (lo.val === null ? '清空' : lo.val)) : '') + '，逐个提交并热重载，确定继续？')) return;
-    alLiveBusy = true; batBtn.disabled = true; batBtn.textContent = '批量提交中…';
-    let okN = 0; const fails = [];
-    for(const id of ids){
-      const raw = alLiveRowById(id);
-      if(!raw){ fails.push(id + ': 点位不存在'); continue; }
-      const patch = {};
-      if(useHigh) patch.alarm_high = hi.val;
-      if(useLow) patch.alarm_low = lo.val;
-      const curHi = !useHigh && raw.alarm_high !== undefined && raw.alarm_high !== null ? Number(raw.alarm_high) : patch.alarm_high;
-      const curLo = !useLow && raw.alarm_low !== undefined && raw.alarm_low !== null ? Number(raw.alarm_low) : patch.alarm_low;
-      if(curHi !== null && curLo !== null && curHi !== undefined && curLo !== undefined && curHi <= curLo){ fails.push((raw.name || id) + ': 高限不大于低限'); continue; }
-      try{
-        await GwApi.updatePoint(id, alLiveBuildPayload(raw, patch));
-        okN++;
-      }catch(err){
-        fails.push((raw.name || id) + ': ' + ((err && err.message) || '未知错误'));
-      }
-    }
-    if(typeof GwLiveBridge.reloadRemoteCfg === 'function') await GwLiveBridge.reloadRemoteCfg();
-    alLiveBusy = false;
-    toast('批量阈值完成：成功 ' + okN + ' 个' + (fails.length ? ('，失败 ' + fails.length + ' 个（' + fails.slice(0, 2).join('；') + (fails.length > 2 ? '…' : '') + '）') : ''));
-    renderAlarmLive();
-  });
-  const clearSel = sec.querySelector('#alLiveBatClearSel');
-  if(clearSel) clearSel.addEventListener('click', () => { alLiveChecked.clear(); alLiveRerenderList(); });
 }

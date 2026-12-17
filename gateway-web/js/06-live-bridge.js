@@ -580,10 +580,42 @@
     applyStatus(status, false);
 
     applyTemplates(tpls);
-    /* 报警规则 / 北向多目标后端暂无对应 CRUD（仅点位阈值、全局 mqtt/webhook）：
-       live 模式先清空演示数据，避免界面展示假配置；Step 6 做只读/隐藏收敛 */
-    alarmRules = [];
-    if(typeof fwTargets !== 'undefined') fwTargets.length = 0;
+    /* 报警规则：以网关配置 alarm_rules 为唯一事实源（未配置时为空表，不保留演示规则） */
+    if(Array.isArray(cfg.alarm_rules)){
+      alarmRules = cfg.alarm_rules.map(r => ({
+        id: asText(r && r.id), name: asText(r && r.name),
+        level: asText(r && r.level) || 'warn', dev: asText(r && r.dev), pt: asText(r && r.pt),
+        cond: asText(r && r.cond) || 'gt', hi: asText(r && r.hi), lo: asText(r && r.lo),
+        hold: asText(r && r.hold) || '0', action: asText(r && r.action) || 'log',
+        en: asText(r && r.en) || '1'
+      }));
+      if(typeof invalidateAlarmTrigCache === 'function') invalidateAlarmTrigCache();
+    }
+    /* 北向目标与自定义场景预设：以配置 north_targets / north_presets 为事实源 */
+    if(typeof fwTargets !== 'undefined' && Array.isArray(cfg.north_targets)){
+      fwTargets.length = 0;
+      cfg.north_targets.forEach(t => {
+        if(!t) return;
+        const on = t.on === true;
+        fwTargets.push({
+          name: asText(t.name), proto: t.proto === 'Webhook' ? 'Webhook' : 'MQTT',
+          host: asText(t.host), port: asText(t.port), on: on,
+          state: on ? '待连接' : '未启用',
+          opts: (t.opts && typeof t.opts === 'object') ? t.opts : {},
+          send: (t.send && typeof t.send === 'object') ? t.send : {},
+          rules: Array.isArray(t.rules) ? t.rules : []
+        });
+      });
+      if(typeof window.fwSyncLiveBaseline === 'function') window.fwSyncLiveBaseline();
+    }
+    if(typeof fwPresets !== 'undefined' && Array.isArray(cfg.north_presets) && typeof normFwPreset === 'function'){
+      const builtins = (typeof FW_PRESET_BUILTIN !== 'undefined')
+        ? FW_PRESET_BUILTIN.map(p => normFwPreset(JSON.parse(JSON.stringify(p)))).filter(Boolean)
+        : [];
+      const custom = cfg.north_presets.map(p => normFwPreset(Object.assign({}, p, { builtin: false }))).filter(Boolean);
+      fwPresets = builtins.concat(custom);
+      if(typeof window.fwSyncPresetLiveBaseline === 'function') window.fwSyncPresetLiveBaseline();
+    }
     applySystem(cfg);
   }
 
@@ -699,12 +731,21 @@
     if(!isLive() || !GwApi.token) return;
     if(document && document.visibilityState === 'hidden') return;
     try{
-      const [s, paused] = await Promise.all([
+      const [s, paused, alarmSnap] = await Promise.all([
         GwApi.getStatus(),
-        GwApi.getPausedBuses().catch(() => null)
+        GwApi.getPausedBuses().catch(() => null),
+        GwApi.getAlarmEvents(100).catch(() => null)
       ]);
       if(!isLive()) return;
       state.status = s || {};
+      if(alarmSnap){
+        state.alarmCache = {
+          active: Array.isArray(alarmSnap.active) ? alarmSnap.active : [],
+          events: Array.isArray(alarmSnap.events) ? alarmSnap.events : [],
+          serverTimeMs: alarmSnap.server_time_ms,
+          at: Date.now()
+        };
+      }
       if(paused && Array.isArray(paused.paused_buses)) applyPausedBuses(paused.paused_buses);
       const offlineChanged = applyStatus(state.status, true);
       if(offlineChanged && typeof renderTree === 'function'){
@@ -721,6 +762,10 @@
       if(typeof syncStatus === 'function') syncStatus();
       if(typeof curPage !== 'undefined' && curPage === 'overview' && typeof renderOverview === 'function'){
         loadOverviewLive(true).then(() => { if(isLive() && curPage === 'overview') renderOverview(); }).catch(() => null);
+      }
+      if(typeof curPage !== 'undefined' && curPage === 'alarm' && typeof renderAlarm === 'function'
+        && typeof alarmDirty === 'function' && !alarmDirty() && !(typeof alDraft !== 'undefined' && alDraft)){
+        renderAlarm();
       }
     }catch(err){
       /* 401 由登录层接管；其它网络抖动保持上一份数据，不打断界面 */
@@ -2112,9 +2157,9 @@
   function applyLiveUiState(){
     if(typeof document === 'undefined') return;
     const rail = document.querySelector('.menu-rail');
-    /* P3：质量规则 / 访问控制页仅 live 模式可用（mock 保持隐藏，不展示无法落盘的操作） */
-    if(rail) rail.querySelectorAll('.rail-item[data-live-only]').forEach(x => { x.hidden = !isLive(); });
-    /* P2-A/P2-B：报警页与北向页已在 live 下切换为真实后端能力视图（阈值告警 / 单目标北向配置），不再禁用入口 */
+    /* 质量规则 / 访问控制入口两种模式常显：live 下真实读写后端；
+       mock 下由 48-governance 渲染「需实时模式」说明与切换引导，不做假保存。 */
+    /* 报警页 / 北向页均已恢复原页面：由 wrapLivePageRenderers 注入「仅离线演示」横幅并禁用写操作入口 */
     const guards = {};
     Object.keys(guards).forEach(page => {
       const item = rail && rail.querySelector('.rail-item[data-page="' + page + '"]');
@@ -2225,6 +2270,24 @@
     return cache;
   }
 
+  /* 报警规则实时状态：GET /api/alarm-events（当前触发中 + 最近事件） */
+  async function loadAlarmLive(force){
+    if(!isLive() || !GwApi.token) return state.alarmCache || { active:[], events:[] };
+    state.alarmCache = state.alarmCache || { active:[], events:[], at:0 };
+    const now = Date.now();
+    if(!force && state.alarmCache.at && (now - state.alarmCache.at) < 3000) return state.alarmCache;
+    try{
+      const res = await GwApi.getAlarmEvents(100);
+      state.alarmCache = {
+        active: (res && Array.isArray(res.active)) ? res.active : [],
+        events: (res && Array.isArray(res.events)) ? res.events : [],
+        serverTimeMs: res && res.server_time_ms,
+        at: Date.now()
+      };
+    }catch(e){ state.alarmCache.at = Date.now(); }
+    return state.alarmCache;
+  }
+
   /* P1-D：概览真实化数据（/api/diagnostics/stats?period=day、/api/diagnostics/bus-load、/api/health/report） */
   async function loadOverviewLive(force){
     if(!isLive() || !GwApi.token) return state.overviewCache;
@@ -2233,12 +2296,13 @@
     if(state.overviewLoading) return state.overviewLoading;
     state.overviewLoading = (async () => {
       try{
-        const [stats, busLoad, health] = await Promise.all([
+        const [stats, busLoad, health, trend] = await Promise.all([
           GwApi.getStats('day').catch(() => null),
           GwApi.getBusLoad().catch(() => null),
-          GwApi.getHealthReport().catch(() => null)
+          GwApi.getHealthReport().catch(() => null),
+          GwApi.getCollectTrend(12).catch(() => null)
         ]);
-        state.overviewCache = { stats: stats, busLoad: busLoad, health: health, at: Date.now() };
+        state.overviewCache = { stats: stats, busLoad: busLoad, health: health, trend: trend, at: Date.now() };
       }finally{
         state.overviewLoading = null;
       }
@@ -2275,6 +2339,7 @@
         setupAuditModal();
         applyLiveUiState();
         setupLiveLogs();
+        loadAlarmLive(true).catch(() => null);
         loadOverviewLive(true).catch(() => null);
         if(typeof toast === 'function') toast('已连接到网关，配置已加载');
       }catch(err){
@@ -2313,6 +2378,9 @@
     getSystemCache: function(){ return state.sysCache; },
     loadOverviewLive: loadOverviewLive,
     getOverviewCache: function(){ return state.overviewCache; },
+    loadAlarmLive: loadAlarmLive,
+    getAlarmSnapshot: function(){ return state.alarmCache || { active:[], events:[] }; },
+    refreshAlarmSnapshot: function(){ return loadAlarmLive(true); },
     getRemoteConfig: function(){ return state.remoteCfg; },
     reloadRemoteCfg: async function(){
       const fresh = await GwApi.getConfig().catch(() => null);

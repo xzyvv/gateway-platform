@@ -65,6 +65,7 @@ GROUP_LABELS = {
     "users": "用户管理",
     "diagnostics": "诊断（bus-load / stats / gateway / 日志流）",
     "access": "访问控制（限流 / 访问日志）",
+    "alarm": "报警规则与事件",
     "protocol_tools": "协议工具",
     "quality": "数据质量规则",
 }

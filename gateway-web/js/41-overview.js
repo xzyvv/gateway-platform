@@ -10,7 +10,7 @@ function fpLineChart(series, w, h, pad, opts){
   const minL = hasRange ? opts.min : Math.min(0, ...allL);
   let maxL = hasRange ? opts.max : (Math.max(...allL) * 1.15 || 1);
   if(maxL <= minL) maxL = minL + 1;
-  const maxR = Rs.length ? Math.max(...Rs.flatMap(s => s.data)) * 1.5 : 0;
+  const maxR = Rs.length ? Math.max(1, ...Rs.flatMap(s => s.data.map(v => (v === null || v === undefined || !isFinite(v)) ? 0 : v))) * 1.5 : 0;
   const n = series[0].data.length;
   const x = i => L + (iw * i) / Math.max(1, n - 1);
   const yL = v => T + ih - (ih * (v - minL)) / (maxL - minL);
@@ -200,6 +200,45 @@ function renderOvTrend(){
       ovTrendSig = wsig;
       el.innerHTML = '<div class="fp-empty">正在加载后端采集统计（/api/diagnostics/stats）…</div>';
       if(statsEl) statsEl.innerHTML = '';
+      if(more) more.hidden = false;
+      return;
+    }
+    /* 真实采集趋势图：GET /api/diagnostics/trend?hours=12（按 30 分钟桶聚合落库样本） */
+    const trend = cache.trend;
+    const tBuckets = (trend && Array.isArray(trend.buckets)) ? trend.buckets : [];
+    if(tBuckets.length){
+      const chartW = Math.max(360, Math.round(el.clientWidth || 560));
+      const good = tBuckets.map(b => Number(b.good) || 0);
+      const bad = tBuckets.map(b => Math.max(0, (Number(b.total) || 0) - (Number(b.good) || 0)));
+      const labels = tBuckets.map(b => {
+        const d = new Date(Number(b.timestamp));
+        const p = n => String(n).padStart(2, '0');
+        return p(d.getHours()) + ':' + p(d.getMinutes());
+      });
+      const totalSamples = tBuckets.reduce((a, b) => a + (Number(b.total) || 0), 0);
+      const goodSamples = tBuckets.reduce((a, b) => a + (Number(b.good) || 0), 0);
+      const badSamples = totalSamples - goodSamples;
+      const lastGood = good[good.length - 1] || 0;
+      const peakGood = Math.max(1, ...good);
+      const sig = 'live-trend|' + chartW + '|' + JSON.stringify([tBuckets.length, totalSamples, goodSamples, good[tBuckets.length - 1], peakGood]);
+      if(ovTrendSig === sig) return;
+      ovTrendSig = sig;
+      const bucketMin = Math.max(1, Math.round(Number(trend.bucket_secs || 0) / 60));
+      if(hint) hint.textContent = '近 12 小时采集量趋势（每 ' + bucketMin + ' 分钟桶，/api/diagnostics/trend）';
+      el.innerHTML = `<div class="ov-live-block">`
+        + `<div class="fp-chart" id="ovTrendLiveChart">` + fpLineChart([
+            {data: good, color:'#2563EB', name:'正常样本'},
+            {data: bad, color:'#F59E0B', axis:'right', name:'异常样本'}
+          ], chartW, 168, {l:34, r:26, t:10, b:20}, {xlab: labels}) + `</div>`
+        + `<div class="pt-cards" style="margin-top:10px">`
+        + `<div class="pt-card"><div class="pc-k">正常样本</div><div class="pc-v">${escHtml(String(goodSamples))}<small>条</small></div></div>`
+        + `<div class="pt-card"><div class="pc-k">异常样本</div><div class="pc-v">${escHtml(String(badSamples))}<small>条</small></div></div>`
+        + `<div class="pt-card"><div class="pc-k">当前桶正常量</div><div class="pc-v">${escHtml(String(lastGood))}<small>条</small></div></div>`
+        + `<div class="pt-card"><div class="pc-k">桶峰值</div><div class="pc-v">${escHtml(String(peakGood))}<small>条</small></div></div>`
+        + `</div></div>`;
+      el.setAttribute('aria-label', '采集量趋势：近 12 小时正常样本 ' + goodSamples + ' 条，异常样本 ' + badSamples + ' 条');
+      if(statsEl) statsEl.innerHTML =
+        `<span><b>${goodSamples}</b>正常样本</span><span><b>${badSamples}</b>异常样本</span><span><b>${tBuckets.length}</b>时间桶</span><span>数据来自 /api/diagnostics/trend</span>`;
       if(more) more.hidden = false;
       return;
     }

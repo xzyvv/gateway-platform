@@ -6,15 +6,18 @@
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
+mod alarm;
 mod backoff;
 mod bus;
 mod cellular;
 mod convert;
 mod loader;
+mod logging;
 mod migrate;
 mod modbus_passthrough;
 mod modbus_server;
 mod mqtt;
+mod north_targets;
 mod ntp;
 mod opcua;
 pub(crate) mod point;
@@ -38,22 +41,28 @@ mod virtual_point;
 #[cfg(test)]
 mod compat;
 
+pub use alarm::{validate_alarm_rules, AlarmRuleConfig, ALARM_ACTIONS, ALARM_CONDS, ALARM_LEVELS};
 pub(crate) use backoff::next_reconnect_backoff;
 pub use backoff::ReconnectBackoffConfig;
 pub use bus::{BusConfig, OpcUaClientConfig};
 pub use cellular::CellularConfig;
 pub use convert::{ConvertEnumItemConfig, ConvertRuleConfig};
 pub use loader::{sanitize_legacy_consumer_exclusivity, ConfigLoader};
+pub use logging::{LoggingConfig, VALID_LOG_LEVELS};
 pub use modbus_passthrough::ModbusPassthroughConfig;
 pub use modbus_server::ModbusServerConfig;
 pub use mqtt::MqttConfig;
+pub use north_targets::{
+    apply_effective_north_targets, validate_north_presets, validate_north_targets,
+    NorthPresetConfig, NorthTargetConfig, MAX_NORTH_PRESETS, MAX_NORTH_TARGETS,
+};
 pub use ntp::NtpConfig;
 pub use opcua::{OpcuaConfig, OpcuaUserConfig};
 pub use point::{
     allowed_function_codes, modbus_display_address, parse_modbus_display_address,
     AggregationConfig, DeviceConfig, PointConfig, PointTrashEntry,
 };
-pub use queue::QueueConfig;
+pub use queue::{QueueConfig, DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, MIN_RETENTION_DAYS};
 pub use reload_scope::{reload_scope, ReloadScope};
 pub use self_heal::SelfHealConfig;
 pub use shard::expand_includes;
@@ -274,6 +283,22 @@ pub struct GatewayConfig {
     /// 队列容量配置（缺省即默认上限；`#[serde(default)]` 保证旧配置零迁移）
     #[serde(default)]
     pub queue: QueueConfig,
+
+    /// 运行日志配置（级别可在线调整；缺省 info）
+    #[serde(default)]
+    pub logging: LoggingConfig,
+
+    /// 报警规则表（`/api/alarm-rules` 与报警规则引擎共用）
+    #[serde(default)]
+    pub alarm_rules: Vec<AlarmRuleConfig>,
+
+    /// 北向多目标配置（`/api/north/targets`；运行时按「单 MQTT + 单 Webhook」生效）
+    #[serde(default)]
+    pub north_targets: Vec<NorthTargetConfig>,
+
+    /// 北向场景预设（自定义项持久化，`/api/north/presets`）
+    #[serde(default)]
+    pub north_presets: Vec<NorthPresetConfig>,
 }
 
 impl GatewayConfig {
@@ -305,6 +330,10 @@ impl Default for GatewayConfig {
             telemetry: None,
             self_heal: None,
             queue: QueueConfig::default(),
+            logging: LoggingConfig::default(),
+            alarm_rules: Vec::new(),
+            north_targets: Vec::new(),
+            north_presets: Vec::new(),
         }
     }
 }

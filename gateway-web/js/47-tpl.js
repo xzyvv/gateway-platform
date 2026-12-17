@@ -328,8 +328,10 @@ function tplEditRow(p, i, t){
   return `
     <tr class="${p.virt ? 'tpl-virt' : ''}" data-erow="${i}">
       <td>
-        <input class="tpl-in" data-ek="name" value="${escHtml(p.name)}" placeholder="点位名称" />
-        <input class="tpl-in tpl-edit-sub" data-ek="desc" value="${escHtml(p.desc || '')}" placeholder="说明（可选）" />
+        <div class="tpl-estack">
+          <input class="tpl-in" data-ek="name" value="${escHtml(p.name)}" placeholder="点位名称" />
+          <input class="tpl-in" data-ek="desc" value="${escHtml(p.desc || '')}" placeholder="说明（可选）" />
+        </div>
       </td>
       <td>${addrCell}</td>
       <td>${p.virt ? '<span class="tpl-mono">Float</span>'

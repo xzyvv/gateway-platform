@@ -178,8 +178,19 @@
     getDevices(){ return this.request('GET', '/devices'); },
     getPoints(devId){ return this.request('GET', '/devices/' + encodeURIComponent(devId) + '/points'); },
     getTemplates(){ return this.request('GET', '/templates'); },
+    /* 报警规则 / 事件：后端 CRUD + 当前触发与最近事件查询 */
+    getAlarmRules(){ return this.request('GET', '/alarm-rules'); },
+    saveAlarmRules(rules){ return this.request('PUT', '/alarm-rules', { rules: rules || [] }); },
+    getAlarmEvents(limit){ return this.request('GET', '/alarm-events' + query({ limit: limit || 100 })); },
+    /* 北向多目标 / 场景预设持久化（先落盘 + 单 MQTT / 单 Webhook 生效） */
+    getNorthTargets(){ return this.request('GET', '/north/targets'); },
+    saveNorthTargets(targets){ return this.request('PUT', '/north/targets', { targets: targets || [] }); },
+    getNorthPresets(){ return this.request('GET', '/north/presets'); },
+    saveNorthPresets(presets){ return this.request('PUT', '/north/presets', { presets: presets || [] }); },
     /* 历史数据：后端单点位查询 GET /api/history?point_id=&start=&end=&limit=&downsample= */
     getHistory(params){ return this.request('GET', '/history' + query(params)); },
+    /* 多点历史叠加：GET /api/history/multi?point_ids=a,b&start=&end=&limit=&downsample= */
+    getHistoryMulti(params){ return this.request('GET', '/history/multi' + query(params)); },
     /* 写点位：后端唯一写入口 POST /api/point-tools/write
        请求体 {writes:[{id,value}], operator?, idempotency_key?}；
        单写失败返回非 2xx + 业务码（5101 明确失败 / 5102 结果未知 / 4011 越界），由 request() 抛 GwApiError；
@@ -201,9 +212,17 @@
     getVersion(){ return this.request('GET', '/version'); },
     getNtpStatus(){ return this.request('GET', '/ntp/status'); },
     syncNtp(){ return this.request('POST', '/ntp/sync'); },
+    /* 系统配置安全子集（日志级别 / 保留策略 / 队列上限 / NTP / Web 站点配置） */
+    saveSystemSettings(patch){ return this.request('POST', '/system/settings', patch); },
     getHealthReport(){ return this.request('GET', '/health/report'); },
     getDiagnosticsGateway(){ return this.request('GET', '/diagnostics/gateway'); },
     getStats(period){ return this.request('GET', '/diagnostics/stats' + query({ period: period || 'day' })); },
+    /* 采集量趋势时间桶：GET /api/diagnostics/trend?hours=12&bucket_secs=... */
+    getCollectTrend(hours, bucketSecs){
+      const p = { hours: hours || 12 };
+      if(bucketSecs) p.bucket_secs = bucketSecs;
+      return this.request('GET', '/diagnostics/trend' + query(p));
+    },
     /* 纯文本端点（metrics / 日志下载）：后端豁免信封与 JSON 解析 */
     async requestText(method, path){
       const headers = { 'Accept': 'text/plain, */*' };
@@ -296,19 +315,6 @@
     exportHistoryCsv(params){
       return this.requestBlob('GET', '/history/export' + query(params || {}));
     },
-    /* P2-B：北向单目标配置 / 状态 / 死信 / Webhook 测试 / 上行模板 */
-    getNorthStatus(){ return this.request('GET', '/north/status'); },
-    getDeadLetters(params){ return this.request('GET', '/north/dead-letters' + query(params || {})); },
-    replayDeadLetter(id){ return this.request('POST', '/north/dead-letters/' + encodeURIComponent(id) + '/replay'); },
-    purgeDeadLetters(params){ return this.request('DELETE', '/north/dead-letters' + query(params || {})); },
-    testWebhook(payload){ return this.request('POST', '/webhook/test', payload); },
-    getUplinkConfig(){ return this.request('GET', '/uplink/config'); },
-    saveUplinkConfig(payload){ return this.request('POST', '/uplink/config', payload); },
-    getUplinkVars(){ return this.request('GET', '/uplink/vars'); },
-    testUplink(payload){ return this.request('POST', '/uplink/test', payload); },
-    getUplinkHistory(limit){ return this.request('GET', '/uplink/test/history' + query({ limit: limit || 50 })); },
-    clearUplinkHistory(){ return this.request('DELETE', '/uplink/test/history'); },
-    importUplinkTemplate(payload){ return this.request('POST', '/uplink/template/import', payload); },
     /* P2-C：protocol-tools 后端调试工具 */
     getProtocolPresets(){ return this.request('GET', '/protocol-tools/packet-editor/presets'); },
     sendProtocolFrame(payload){ return this.request('POST', '/protocol-tools/packet-editor/send', payload); },

@@ -100,6 +100,13 @@ pub(crate) enum QueueCommand {
         end: i64,
         reply: oneshot::Sender<GatewayResult<std::collections::HashMap<String, i64>>>,
     },
+    /// 采集量趋势：按时间桶统计各质量样本数（概览页趋势图）。
+    CollectTrend {
+        start: i64,
+        end: i64,
+        bucket_ms: i64,
+        reply: oneshot::Sender<GatewayResult<Vec<crate::queue::storage::TrendBucket>>>,
+    },
 }
 
 /// 队列处理 task
@@ -390,6 +397,21 @@ pub(crate) async fn queue_task(
                         }
                         QueueCommand::StoredCounts { start, end, reply } => {
                             diag_handlers::stored_counts(storage.clone(), start, end, reply).await;
+                        }
+                        QueueCommand::CollectTrend {
+                            start,
+                            end,
+                            bucket_ms,
+                            reply,
+                        } => {
+                            diag_handlers::collect_trend(
+                                storage.clone(),
+                                start,
+                                end,
+                                bucket_ms,
+                                reply,
+                            )
+                            .await;
                         }
                     }
                 })

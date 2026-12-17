@@ -158,6 +158,10 @@ impl GatewayConfig {
         errors.extend(self.validate_units());
         // 队列行数上限：范围 + 与背压/容量压力阈值的顺序（阈值定义在队列内核）
         errors.extend(self.queue.semantic_errors());
+        errors.extend(self.logging.semantic_errors());
+        errors.extend(crate::config::validate_alarm_rules(&self.alarm_rules));
+        errors.extend(crate::config::validate_north_targets(&self.north_targets));
+        errors.extend(crate::config::validate_north_presets(&self.north_presets));
         // `web` 是可省略分节，validator 0.18 无法对 `Option<T>` 做嵌套校验
         if let Some(web) = &self.web {
             errors.extend(web.config_errors());

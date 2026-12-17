@@ -71,18 +71,18 @@
 - **总线暂停/恢复**：「停止调试」暂停全部总线，「开始调试」恢复被暂停总线；「连接/断开」无后端对应接口，live 下禁用并说明原因。
 - **日志**：登录后清空演示事件 → `GET /api/diagnostics/logs/download?lines=300` 首屏 → WS `/api/diagnostics/logs` 实时追加；live 隐藏「仅当前设备/仅当前测点」筛选。
 - **历史数据**：`GET /api/history` 单点位查询（`step` 分钟 → `downsample` 秒），错误按 400/401/权限/5xx/网络细分中文原因、空数据单独提示；live 导出优先 `GET /api/history/export`（fetch + Bearer 下载 blob 并读取 `X-History-*` 提示），失败保留本地 CSV 兜底。
-- **系统信息与运维**：系统配置页分组接入真实数据与写操作——改密（`POST /api/auth/password`，自动切换轮换 token）、NTP 子集编辑（`GET /api/config` → validate → `POST /api/config`，二次确认热重载）、证书列表/上传/续期、日志归档带 token 下载、审计日志查询弹窗（`GET /api/audit/logs`）、看门狗服务/事件与内部服务重启（主进程禁用并说明）、健康报告与磁盘历史；`POST /api/ntp/sync` 立即校时保留。
+- **系统信息与运维**：系统配置页分组接入真实数据与写操作——改密（`POST /api/auth/password`，自动切换轮换 token）、NTP 子集编辑（`GET /api/config` → validate → `POST /api/config`，二次确认热重载）、安全配置子集（`POST /api/system/settings`：日志级别/保留天数/队列上限/NTP/Web 站点配置，不含 OS 网络）、证书列表/上传/续期、日志归档带 token 下载、审计日志查询弹窗（`GET /api/audit/logs`）、看门狗服务/事件与内部服务重启（主进程禁用并说明）、健康报告与磁盘历史；`POST /api/ntp/sync` 立即校时保留。
 
 ### 3.4 页面收敛与 P2/P3 功能化（Step 6 → P2/P3）
 
-- 侧边栏「北向配置 / 报警配置」原在 live 下禁用；P2 起改为真实后端能力视图，入口恢复可点；
-- 概览 KPI 使用 `/api/status` 真实字段，趋势区改用 `/api/diagnostics/stats` 真实汇总/错误分布/设备统计，通道负载优先 `/api/diagnostics/bus-load` 的 utilization，健康问题来自 `/api/health/report` 并入体检与待关注；隐藏「模拟数据」徽标；
+- 侧边栏「北向配置 / 报警配置」live 下可用：原「数据上送」/「报警规则」页面完整读写后端（`/api/north/targets|presets`、`/api/alarm-rules`、`/api/alarm-events`），不再注入仅离线演示黄条；
+- 概览 KPI 使用 `/api/status` 真实字段，趋势图读取 `/api/diagnostics/trend` 真实采集时间桶（空桶补零/无桶回退 `/api/diagnostics/stats` 汇总），通道负载优先 `/api/diagnostics/bus-load` 的 utilization，健康问题来自 `/api/health/report` 并入体检与待关注；告警列表消费 `/api/alarm-events` 活动报警；隐藏「模拟数据」徽标；
 - 报警判定 `alarmTriggerList/alarmSyncEvents` 在 live 返回空，禁止用模拟采样伪造告警与日志；
-- **P2-A 阈值告警**：`renderAlarm` 在 live 转发到 `renderAlarmLive`，从 `config.points` 派生 `alarm_high/alarm_low` 列表，单点/批量通过 `PUT /api/points/:id` 写回并热重载；今日告警取 `/api/status.today_alerts`，最近报警日志取实时日志流；批量逐条提交并汇总失败原因；
-- **P2-B 北向单目标**：`renderForward` 在 live 转发到 `renderForwardLive`，展示 `/api/north/status`、MQTT/Webhook 表单（GET config → validate → 确认 → POST config，认证凭据脱敏占位留空保持原值）、`/api/webhook/test` 真实测试、死信列表/重投/清空、上行模板保存/预览/发送测试/导入导出/历史；多目标/规则/预设仅 mock 保留；
+- **报警配置页（原 P2-A 阈值告警视图已删除）**：`renderAlarm` 两种模式统一渲染原「报警规则」页面（规则列表 / 规则详情 / 触发与上送判定 / 批量新建）；live 下规则表由配置 `alarm_rules` 驱动，增删改/启停/批量/恢复默认统一 `PUT /api/alarm-rules` 持久化并热更新规则引擎，触发中标记来自 `/api/alarm-events` 活动报警；`alarmSyncEvents` 在 live 返回 0 不产生前端假告警；
+- **北向配置页（原 P2-B 单目标视图已删除）**：`renderForward` 两种模式统一渲染原「数据上送」页面（上送目标 / 目标与参数 / 上送规则 / 场景预设 / 数据格式预览）；live 下目标与自定义预设分别持久化到 `north_targets / north_presets`（页面写入通过指纹对比统一 `PUT`），仅首条启用的 MQTT 与 Webhook 目标映射运行配置并如实提示需重启项；
 - **P2-C 工具箱后端化**：live 下 `tbTools` 追加 7 个「后端真实」工具卡（报文发送+协议诊断+字段字典、自动识别、从站扫描、寄存器扫描、抓包与回放、从站模拟器、IEC104 IOA），复用 `/api/protocol-tools/*`；自动识别/寄存器扫描采用 start→轮询；总线占用类工具提示并支持暂停/恢复总线；串口调试助手仍为本地模拟；
 - 系统配置页不再展示 `SYS_DEFAULT` 演示值，字段全部来自后端。
-- **P3 质量规则 / 访问控制**：`48-governance.js` 提供两个 live 专属页面（侧边栏 `data-live-only` 入口由 bridge 按模式显示/隐藏）：
+- **P3 质量规则 / 访问控制**：`48-governance.js` 提供两个后端治理页面（侧边栏入口两种模式常显；mock 下渲染「需实时模式」说明与切换引导，不提供假保存）：
   - 质量规则：`/api/quality/rules` 列表/统计/新建/编辑/启停/删除，条件切换 range(min/max)/rate(maxRate)/nan，保存后热重装管道并刷新；提示全局规则与 stale 已拒绝；
   - 访问控制：`/api/access/rate-rules` CRUD + `/api/access/rate-stats` 统计卡 + `/api/access/rate-logs` 日志页签（limit/关键字/仅看 429），规则写后最长 3 秒生效与防自锁错误直显后端文案。
 - **License 移除**：后端 `/api/license*`、LicenseManager/配额校验/配置 license 段及前端相关错误映射与「授权模块」展示全部删除。
@@ -131,9 +131,9 @@ cargo test -p gateway-api --lib               # Web API 单测
 | live 点位工具 | 「读取」回填或中文失败提示；「点位回收站」可列表/恢复/彻底删除/清空；「批量工具」查找替换/地址偏移/克隆设备可用并热重载刷新 |
 | live 虚拟点位 | 新增虚拟点位源寄存器需匹配当前设备已有测点，保存后出现在同设备点表且描述显示公式；编辑/删除走 /api/point-tools/virtual |
 | live 系统页 | 各分组真实数据渲染：时间/NTP 可保存 NTP 配置、用户分组可改密、日志分组下载归档与审计查询、硬件分组健康报告/看门狗/磁盘趋势、关于分组证书列表/上传/续期；只读字段与禁用按钮有原因说明 |
-| live 阈值告警 | 侧边栏「报警配置」可进入；点位阈值列表显示高限/低限/当前值/越限；保存/清空阈值成功提示且刷新后保持；批量设置对勾选点位生效并汇总失败；最近报警日志区可渲染 |
-| live 北向单目标 | 侧边栏「北向配置」可进入；北向状态表显示 mqtt/webhook 通道；MQTT/Webhook 表单可保存（二次确认+热重载）；Webhook 测试返回结构化结果；死信列表/重投/清空可用；上行模板预览/保存/测试发送/导入导出/历史可用 |
-| live 治理页面 | 侧边栏「质量规则」「访问控制」仅 live 显示；质量规则可新建/编辑/启停/删除（range/rate/nan）并提示全局生效；访问控制可维护限流规则、查看统计卡片与访问日志（筛选/limit/仅 429）；mock 下两入口隐藏 |
+| live 报警配置 | 侧边栏「报警配置」可进入；原「报警规则」布局完整可用：规则 CRUD/启停/复制/批量/恢复默认持久化到 `alarm_rules` 并热更新引擎，触发状态来自后端活动报警，不伪造事件 |
+| live 北向配置 | 侧边栏「北向配置」可进入；原「数据上送」布局完整可用：目标（含规则）/自定义预设持久化到 `north_targets / north_presets`，仅首条启用 MQTT 与 Webhook 目标驱动运行时并提示需重启项 |
+| 治理页面 | 侧边栏「质量规则」「访问控制」两种模式常显；live 下质量规则可新建/编辑/启停/删除（range/rate/nan）并提示全局生效，访问控制可维护限流规则、查看统计卡片与访问日志（筛选/limit/仅 429）；mock 下展示「需实时模式」说明与「切换到实时模式并登录」按钮，不提供假保存 |
 | live 后端工具箱 | 工具箱出现 7 个「后端真实」工具卡；报文发送可暂停/恢复总线并输出请求/响应/错误；自动识别与寄存器扫描可轮询显示进度并中止；从站扫描输出在线地址表；抓包刷新/清空与回放输出逐帧比对；从站模拟器可启动/改寄存器/停止；IEC104 按 IOA 返回命中/未命中 null/全站快照 |
 | mock 回归 | `?api=mock` 无登录层、保留模拟徽标/趋势与模拟历史、系统可编辑、北向/报警仍为离线演示视图、工具箱仅 6 个本地工具（不含后端真实卡）、日志有演示事件；live 专属菜单项（写入值/批量写入/回收站/批量工具/抽屉读值）隐藏且无 JS 错误 |
 
@@ -142,5 +142,5 @@ cargo test -p gateway-api --lib               # Web API 单测
 ## 7. 遗留与边界
 
 - `gateway-web/contracts/` 为冻结的 v1.0 **目标设计契约**（`/api/v1`、camelCase、If-Match、cookie/CSRF、alarm-rules/forward-targets 等），当前实现不按该契约访问，详见 [`docs/frontend-integration.md`](../frontend-integration.md) §7。
-- 后端缺失能力（系统配置写接口、报警规则 CRUD、北向多目标/规则 CRUD、概览趋势统计等）在 live 模式已降级为只读/禁用/说明；质量规则与访问控制已建 live 页面（`48-governance.js`），其余后端未接能力（protocol-tools 高级项等）逐步收敛。
+- 系统配置安全子集、报警规则 CRUD/事件、北向多目标（单目标生效）/预设、概览采集趋势、历史多点叠加均已接通 live；OS 网络配置写接口、多目标并行运行时等后端未提供能力仍明确说明 / 禁用；质量规则与访问控制已建 live 页面（`48-governance.js`）。
 - 旧 Vue 前端的构建/测试命令（`npm run build/test/e2e`）已不适用于当前 `gateway-web/`。

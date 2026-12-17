@@ -15,7 +15,9 @@ use crate::engine::metrics::Metrics;
 use crate::{engine::model::DataPoint, shared::sqlite_maintenance::run_incremental_vacuum};
 
 use super::db_init::init_queue_db;
-use super::history::{aggregate_minute_windows, query_history_ex, query_raw_rows, MINUTE_MS};
+use super::history::{
+    aggregate_minute_windows, query_collect_trend, query_history_ex, query_raw_rows, MINUTE_MS,
+};
 use super::read_pool::ReadPool;
 use super::retention::run_retention_cleanup;
 use super::wal::{backup_db_online, check_wal_size, run_wal_checkpoint, wal_path_for};
@@ -503,6 +505,24 @@ impl QueueStorage for SqliteStorage {
                 now,
             )?)
         }
+    }
+
+    fn collect_trend(
+        &self,
+        start: i64,
+        end: i64,
+        bucket_ms: i64,
+    ) -> GatewayResult<Vec<super::super::TrendBucket>> {
+        let run = |conn: &Connection| query_collect_trend(conn, start, end, bucket_ms);
+        let res = if let Some(rc) = self.read_pool.get() {
+            let out = run(&rc);
+            self.read_pool.release(rc);
+            out
+        } else {
+            let guard = self.conn.lock();
+            run(&guard)
+        };
+        res.map_err(|e| GatewayError::Queue(format!("collect_trend query failed: {}", e)))
     }
 
     fn maintenance(&self) -> GatewayResult<()> {

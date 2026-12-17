@@ -89,13 +89,20 @@ fn mem_usage_pct() -> f32 {
 
 /// P0-7：点位运行态行 → 设备聚合键。
 ///
-/// 模板展开点位带 `device_id`；旧式纯 `cfg.points` 配置的 `device_id` 为空，
-/// 退化为「一点位 = 一设备」(`point:{point_id}`)。`/api/status` 与
-/// `/api/health/report` 必须共用本函数，否则后者会把纯点位配置统计成 0 设备，
-/// 导致 `BUS_ALL_OFFLINE` 等掉线告警永不触发。
+/// 模板展开点位带 `device_id`，按设备聚合；旧式纯 `cfg.points` 配置的
+/// `device_id` 为空，按**总线**聚合成一台「未绑定设备 · `<bus>`」
+/// (`unbound:{bus}`)——与前端工作台把同总线直配点位合并为一个
+/// `__unbound__<bus>` 伪设备的口径一致（此前退化为一一点位 `point:{point_id}`，
+/// 会把同总线 2 个直配点算成 2 台设备，导致概览 `0/2台` 与工作台 `0/1` 不一致）。
+/// `/api/status` 与 `/api/health/report` 必须共用本函数，否则两者设备数会分叉。
 pub(super) fn device_key(row: &DeviceStatus) -> String {
     if row.device_id.is_empty() {
-        format!("point:{}", row.point_id)
+        let bus = if row.bus.is_empty() {
+            "unknown"
+        } else {
+            row.bus.as_str()
+        };
+        format!("unbound:{}", bus)
     } else {
         row.device_id.clone()
     }
@@ -106,7 +113,7 @@ pub(super) fn device_key(row: &DeviceStatus) -> String {
 /// `device_status()` 每行是**一个点位**的运行态（模板展开点位也在此列），
 /// 直接 `count()` 会把「1 台设备 4 个点位」算成「4 台在线设备」。
 /// 在线设备 = 名下任一点位最近一次采集成功的设备数（与 /api/health/report 同口径）；
-/// 旧配置的点位可能没标 device_id，此时退化为「一点位 = 一设备」保持原语义。
+/// 未绑定设备的直配点位按总线聚合成一台（见 [`device_key`]）。
 fn summarize_devices(rows: &[DeviceStatus]) -> (usize, usize) {
     use std::collections::HashSet;
     let mut all: HashSet<String> = HashSet::new();

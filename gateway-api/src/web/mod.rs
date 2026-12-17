@@ -226,6 +226,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .merge(api::uplink_routes(state.clone()))
         .merge(api::diagnostics_routes(state.clone()))
         .merge(api::access_routes(state.clone()))
+        .merge(api::alarm_routes(state.clone()))
         .merge(api::protocol_tools_routes(state.clone()))
         .merge(api::quality_routes(state.clone()))
         .fallback_service(static_service)

@@ -157,6 +157,8 @@ impl AlarmEngine {
             };
             for p in points.iter() {
                 self.evaluate(p);
+                // 可配置报警规则（alarm_rules）：与点位级阈值并行评估，状态由全局规则引擎维护
+                crate::engine::alarm_rules::evaluate_datapoint(p);
             }
         }
     }

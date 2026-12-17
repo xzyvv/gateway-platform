@@ -63,8 +63,8 @@
     <div class="rail-item" data-page="alarm"><svg class="icon"><use href="#i-bell"/></svg><span>报警配置</span></div>
     <div class="rail-item" data-page="history"><svg class="icon"><use href="#i-history"/></svg><span>历史数据</span></div>
     <div class="rail-item" data-page="toolbox"><svg class="icon"><use href="#i-toolbox"/></svg><span>工具箱</span></div>
-    <div class="rail-item" data-page="quality" data-live-only="1" hidden><svg class="icon"><use href="#i-grid"/></svg><span>质量规则</span></div>
-    <div class="rail-item" data-page="access" data-live-only="1" hidden><svg class="icon"><use href="#i-lock"/></svg><span>访问控制</span></div>
+    <div class="rail-item" data-page="quality"><svg class="icon"><use href="#i-grid"/></svg><span>质量规则</span></div>
+    <div class="rail-item" data-page="access"><svg class="icon"><use href="#i-lock"/></svg><span>访问控制</span></div>
     <div class="rail-bottom">
       <div class="rail-sep"></div>
       <div class="rail-item" data-page="system"><svg class="icon"><use href="#i-settings"/></svg><span>系统配置</span><i class="rail-dirty" id="sysRailDirty" title="系统配置有未保存修改" hidden></i></div>
@@ -829,6 +829,7 @@
           <div class="fld"><label>通道</label><select id="hsCh"></select></div>
           <div class="fld"><label>设备</label><select id="hsDev"></select></div>
           <div class="fld"><label>测点</label><select id="hsPoint"></select></div>
+          <div class="fld"><label>叠加测点</label><select id="hsCompare" multiple size="2" title="按住 Ctrl / Shift 可多选（最多 4 个），曲线按时间戳对齐叠加对比"></select></div>
           <div class="fld"><label>时间范围</label>
             <select id="hsRange">
               <option value="6">最近 6 小时</option>
@@ -861,7 +862,8 @@
           <div class="hs-readout" id="hsReadout" hidden></div>
         </div>
         <div class="fp-legend">
-          <span><i style="background:#2563EB"></i>采样值</span>
+          <span id="hsValLegend"><i style="background:#2563EB"></i>采样值</span>
+          <span id="hsSeriesLegend"></span>
           <span id="hsLimitLegend" hidden></span>
           <span id="hsChangeLegend" hidden></span>
           <span class="hs-gap-legend"><i></i>无数据区间</span>

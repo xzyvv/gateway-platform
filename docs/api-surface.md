@@ -6,7 +6,7 @@
 
 **数据来源**：`gateway-api/src/web/mod.rs`（health 探针）+ `gateway-api/src/web/api/*/routes.rs`（各业务子域）。
 
-**统计**：14 个路由组 / 95 条唯一路径 / 117 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
+**统计**：15 个路由组 / 103 条唯一路径 / 130 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
 
 **鉴权说明**：`token` = 始终需要 `Authorization: Bearer <token>`；`token（allow_anon_read=true 时可匿名）` = 匿名只读开关打开时可不带 token；
 `无` = 公开端点。
@@ -32,6 +32,19 @@
 | POST | `/api/access/rate-rules` | token | `create_rate_rule` |
 | PUT | `/api/access/rate-rules/:id` | token | `update_rate_rule` |
 | DELETE | `/api/access/rate-rules/:id` | token | `delete_rate_rule` |
+
+## `alarm` — 报警规则与事件
+
+入口函数：`alarm_routes`；端点数：6
+
+| 方法 | 路径 | 鉴权 | 处理器 |
+|---|---|---|---|
+| GET | `/api/alarm-rules` | token（`allow_anon_read=true` 时可匿名） | `list_alarm_rules` |
+| GET | `/api/alarm-events` | token（`allow_anon_read=true` 时可匿名） | `get_alarm_events` |
+| PUT | `/api/alarm-rules` | token | `replace_alarm_rules` |
+| POST | `/api/alarm-rules` | token | `create_alarm_rule` |
+| PUT | `/api/alarm-rules/:id` | token | `update_alarm_rule` |
+| DELETE | `/api/alarm-rules/:id` | token | `delete_alarm_rule` |
 
 ## `audit` — 审计日志
 
@@ -83,12 +96,13 @@
 
 ## `diagnostics` — 诊断（bus-load / stats / gateway / 日志流）
 
-入口函数：`diagnostics_routes`；端点数：6
+入口函数：`diagnostics_routes`；端点数：7
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
 | GET | `/api/diagnostics/bus-load` | token（`allow_anon_read=true` 时可匿名） | `list_bus_loads` |
 | GET | `/api/diagnostics/stats` | token（`allow_anon_read=true` 时可匿名） | `get_stats_report` |
+| GET | `/api/diagnostics/trend` | token（`allow_anon_read=true` 时可匿名） | `get_collect_trend` |
 | GET | `/api/diagnostics/logs/download` | token（`allow_anon_read=true` 时可匿名） | `download_logs` |
 | GET | `/api/diagnostics/logs/archives` | token（`allow_anon_read=true` 时可匿名） | `list_log_archives` |
 | GET | `/api/diagnostics/gateway` | token（`allow_anon_read=true` 时可匿名） | `get_gateway_diag` |
@@ -96,11 +110,12 @@
 
 ## `history` — 历史数据
 
-入口函数：`history_routes`；端点数：2
+入口函数：`history_routes`；端点数：3
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
 | GET | `/api/history` | token（`allow_anon_read=true` 时可匿名） | `history` |
+| GET | `/api/history/multi` | token（`allow_anon_read=true` 时可匿名） | `history_multi` |
 | GET | `/api/history/export` | token（`allow_anon_read=true` 时可匿名） | `history_export_csv` |
 
 ## `points` — 点位域（CRUD / 回收站 / 即时读写 / 虚拟点位 / 批量）
@@ -189,7 +204,7 @@
 
 ## `system` — 系统（状态 / NTP / 指标 / 证书 / 看门狗 / 上行）
 
-入口函数：`system_routes`；端点数：18
+入口函数：`system_routes`；端点数：23
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
@@ -199,6 +214,8 @@
 | GET | `/api/ntp/status` | token（`allow_anon_read=true` 时可匿名） | `ntp_status` |
 | GET | `/api/metrics` | token（`allow_anon_read=true` 时可匿名） | `get_metrics` |
 | GET | `/api/north/status` | token（`allow_anon_read=true` 时可匿名） | `north_status` |
+| GET | `/api/north/targets` | token（`allow_anon_read=true` 时可匿名） | `get_north_targets` |
+| GET | `/api/north/presets` | token（`allow_anon_read=true` 时可匿名） | `get_north_presets` |
 | GET | `/api/north/dead-letters` | token（`allow_anon_read=true` 时可匿名） | `list_dead_letters` |
 | GET | `/api/health/disk/history` | token（`allow_anon_read=true` 时可匿名） | `disk_health_history` |
 | GET | `/api/watchdog/services` | token（`allow_anon_read=true` 时可匿名） | `list_services` |
@@ -209,6 +226,9 @@
 | POST | `/api/certificates/upload` | token | `upload_certificate` |
 | POST | `/api/certificates/renew` | token | `renew_certificate` |
 | POST | `/api/webhook/test` | token | `test_webhook` |
+| POST | `/api/system/settings` | token | `update_system_settings` |
+| PUT | `/api/north/targets` | token | `replace_north_targets` |
+| PUT | `/api/north/presets` | token | `replace_north_presets` |
 | POST | `/api/north/dead-letters/:id/replay` | token | `replay_dead_letter` |
 | DELETE | `/api/north/dead-letters` | token | `purge_dead_letters` |
 

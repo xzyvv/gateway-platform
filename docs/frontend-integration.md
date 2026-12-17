@@ -110,13 +110,13 @@
 | 证书管理 | `GET /api/certificates`、`POST /api/certificates/upload`（PEM JSON）、`POST /api/certificates/renew` | 关于分组展示证书主题/到期/剩余天数/绑定用途；「上传替换证书」弹窗支持选择文件或粘贴 PEM（前后端均校验）；续期需二次确认 |
 | 看门狗 / 健康 / 磁盘趋势 | `GET /api/watchdog/services|events`、`POST /api/watchdog/services/:name/restart`、`GET /api/health/report`、`GET /api/health/disk/history` | 硬件资源分组展示健康状态/汇总/问题清单、服务列表（主进程重启按钮禁用并说明）、自愈事件、磁盘剩余空间采样；重启内部服务需确认 |
 | 日志归档下载 / 审计日志 | `GET /api/diagnostics/logs/download?date=&lines=`、`GET /api/audit/logs?action=&target=&source=&limit=` | 日志分组按日期下载归档（fetch + Bearer 转 blob，不把 token 放进 URL）；「查询审计日志」弹窗支持 action/target/source 子串过滤与 limit 提示（服务端上限 1000） |
-| 阈值告警 | `PUT /api/points/:id`（整行 PointPayload 更新 `alarm_high/alarm_low`） | live 报警页「阈值告警」：单点保存/清空、批量设置（逐条提交，留空=清空，汇总成功/失败计数）、当前越限推导、今日告警与最近报警日志；模板展开点位不参与点位级阈值 |
-| 北向单目标 | `GET/POST /api/config`（`mqtt`/`webhook` 节）、`/api/north/*`、`/api/webhook/test`、`/api/uplink/*` | live 北向页：状态/死信/重投/清空、MQTT 与 Webhook 表单保存（validate → 确认 → save 热重载，认证凭据留空保持原值）、Webhook 真实测试、上行模板保存/预览/发送测试/导入导出/历史清空 |
+| 报警配置 | `GET/PUT /api/alarm-rules`、`POST /api/alarm-rules`、`PUT/DELETE /api/alarm-rules/:id`、`GET /api/alarm-events?limit=` | 规则持久化在 `GatewayConfig.alarm_rules`；前端保存/删除/启停/复制/批量/恢复默认统一 `PUT /api/alarm-rules` 整表替换，后端校验并热更新规则引擎（gt/lt/out/change/offline + hold，阈值/变化率/离线）；live 触发状态与事件来自 `/api/alarm-events`（含 `/api/status` 轮询刷新），不再用前端模拟采样；点位级 `alarm_high/alarm_low` 继续由 `PUT /api/points/:id` 维护 |
+| 北向配置 | `GET/PUT /api/north/targets`、`GET/PUT /api/north/presets` | 目标（含协议参数/发送参数/上送规则）与自定义场景预设持久化在 `north_targets / north_presets`；遵循「先落盘 + 单目标生效」：仅第一条启用的 MQTT 与第一条启用的 Webhook 目标映射到 `mqtt / webhook` 运行配置（MQTT 在线热重载，Webhook 需重启建立连接），其余目标仅保存不运行并在保存回执中说明；live 下页面读写全部可用 |
 | 后端调试工具 | `/api/protocol-tools/packet-editor/*`、`auto-detect/*`、`slave-scan`、`register-scan*`、`packet-capture/*`、`packet-replay/sessions*`、`simulator/*`、`iec104/ioa-read`、`/api/protocols`、`/api/point-fields`、`/api/protocols/:name/diag` | live 工具箱 7 个后端工具卡；总线占用类操作提示先暂停总线（报文发送内置暂停/恢复按钮），自动识别/寄存器扫描 start→轮询进度可中止，模拟器默认仅监听回环且可改寄存器，IEC104 未命中返回 null 不伪造 0 |
-| 历史查询 / 导出 | `GET /api/history`；`GET /api/history/export` | 单点位查询（`step` 分钟 → `downsample` 秒）；live 导出优先下载后端 CSV（fetch + Bearer，读取 `X-History-Total/Returned/Truncated` 提示），失败时保留本地 CSV 兜底并明确说明；错误按 400/401/权限/5xx/网络细分中文原因，空数据单独提示 |
-| 概览诊断统计 | `GET /api/diagnostics/stats?period=day`、`GET /api/diagnostics/bus-load`、`GET /api/health/report` | 概览趋势区改为展示近 24h 汇总（总读取/成功率/平均延迟/采集点/落库样本）、错误类型分布、设备统计；通道负载优先显示后端 `utilization`（无采样显示「—」）；健康问题并入配置体检与待关注 |
-| 质量规则（P3） | `GET/POST /api/quality/rules`、`PUT/DELETE /api/quality/rules/:id` | 侧边栏「质量规则」（仅 live 显示）：统计卡片 + 规则表（启用/停用/编辑/删除）+ 新建/编辑表单（range/rate/nan 条件、min/max 或 maxRate、resultQuality、enabled）；保存后立即热重装处理管道并刷新列表 |
-| 访问控制（P3） | `GET/POST/PUT/DELETE /api/access/rate-rules`、`GET /api/access/rate-stats`、`GET /api/access/rate-logs?limit=` | 侧边栏「访问控制」（仅 live 显示）：统计卡片（总请求/限流/平均耗时/规则数）+ 限流规则表与表单（路径/方法/分钟小时限额/burst/启停）+ 访问日志页签（limit 100~500、关键字筛选、仅看 429）；规则写后最长 3 秒生效，防自锁错误展示后端文案 |
+| 历史查询 / 导出 | `GET /api/history`；`GET /api/history/multi`；`GET /api/history/export` | 单点位查询（`step` 分钟 → `downsample` 秒）；「叠加测点」多选（最多 4 个）走 `/api/history/multi` 并按时间戳并集对齐叠加曲线（主测点做 KPI/明细，缺采样处断线）；live 导出优先下载后端 CSV（fetch + Bearer，读取 `X-History-Total/Returned/Truncated` 提示），失败时保留本地 CSV 兜底并明确说明；错误按 400/401/权限/5xx/网络细分中文原因，空数据单独提示 |
+| 概览诊断统计 | `GET /api/diagnostics/trend?hours=`、`GET /api/diagnostics/stats?period=day`、`GET /api/diagnostics/bus-load`、`GET /api/health/report` | 概览趋势图读取真实采集量时间桶（`/api/diagnostics/trend`，近 12h 按约 24 桶统计正常/异常落库样本，空桶补零），趋势区同时保留近 24h 汇总、错误类型分布、设备统计；通道负载优先显示后端 `utilization`（无采样显示「—」）；健康问题并入配置体检与待关注 |
+| 质量规则（P3） | `GET/POST /api/quality/rules`、`PUT/DELETE /api/quality/rules/:id` | 侧边栏「质量规则」（两模式常显）：live 下为统计卡片 + 规则表（启用/停用/编辑/删除）+ 新建/编辑表单（range/rate/nan 条件、min/max 或 maxRate、resultQuality、enabled），保存后立即热重装处理管道并刷新列表；mock 下展示能力说明与「切换到实时模式」引导，不提供假保存 |
+| 访问控制（P3） | `GET/POST/PUT/DELETE /api/access/rate-rules`、`GET /api/access/rate-stats`、`GET /api/access/rate-logs?limit=` | 侧边栏「访问控制」（两模式常显）：live 下为统计卡片（总请求/限流/平均耗时/规则数）+ 限流规则表与表单（路径/方法/分钟小时限额/burst/启停）+ 访问日志页签（limit 100~500、关键字筛选、仅看 429），规则写后最长 3 秒生效，防自锁错误展示后端文案；mock 下展示能力说明与「切换到实时模式」引导，不提供假保存 |
 | 日志首屏 | `GET /api/diagnostics/logs/download?lines=300` | 纯文本 JSON 行，解析 `timestamp/level/target/fields.message` |
 | 日志实时流 | WS `/api/diagnostics/logs` | 子协议 `bearer.<token>`，实时追加；按 target/message 启发式归类页签 |
 | 系统信息 | `/api/version`、`/api/ntp/status`、`/api/diagnostics/gateway`、`/api/status`、`/api/diagnostics/logs/archives`、`/api/auth/whoami`、`/api/diagnostics/stats?period=day`、`/api/certificates`、`/api/watchdog/*`、`/api/health/report`、`/api/health/disk/history` | 系统配置页真实数据展示与写操作，同时作为概览 KPI/统计/健康数据源（缓存 5 秒） |
@@ -127,16 +127,16 @@
 
 | 页面 | 后端可用能力 | live 模式处置 |
 |---|---|---|
-| 概览 | `/api/status`、`/api/realtime`、`/api/diagnostics/stats`、`/api/diagnostics/bus-load`、`/api/health/report` | KPI 用真实字段；趋势区展示后端近 24h 采集统计（成功率/延迟/错误分布/设备统计）与空数据说明；通道负载使用后端 utilization；健康问题并入体检；告警列表说明无规则/事件接口；隐藏「模拟数据」徽标 |
+| 概览 | `/api/status`、`/api/realtime`、`/api/diagnostics/trend`、`/api/diagnostics/stats`、`/api/diagnostics/bus-load`、`/api/health/report`、`/api/alarm-events` | KPI 用真实字段；趋势区绘制 `/api/diagnostics/trend` 真实采集时间桶（无桶时回退近 24h 统计汇总）；通道负载使用后端 utilization；健康问题并入体检；告警列表消费 `/api/alarm-events` 活动报警（无规则时显示空态）；隐藏「模拟数据」徽标 |
 | 南向配置（工作台） | buses/points/devices/templates CRUD、config validate/save、realtime、status、point-tools、point-trash、virtual、find-replace/offset/clone、points/:id/read | 核心链路完整可用：树/点位表/模板/保存；统一写值弹窗（单写/批写/操作人/回读/逐条回执）、立即读取、点位回收站、批量工具、虚拟点位 CRUD 均已接通；总线字段变更走整包保存 |
 | 点位模板 | `/api/templates` | 可用（保存/删除/改名同步后端）；虚拟点位模板 live 禁止保存并说明 |
-| 北向配置 | `/api/config` 的 `mqtt` / `webhook` 单目标配置、`/api/north/status`、`/api/north/dead-letters*`、`/api/webhook/test`、`/api/uplink/config|vars|test|test/history|template/*` | live 下切换为「北向单目标」视图：展示北向状态与通道表，MQTT / Webhook 表单读写（整包 validate → save 热重载，凭据脱敏占位保留原值）、Webhook 连通性测试、死信列表/重投/清空、上行模板编辑/预览/测试发送/导入导出与测试历史；多目标/规则/场景预设仅离线演示保留 |
-| 报警配置 | 点位 `alarm_high/alarm_low`（`PUT /api/points/:id`）+ `/api/status.today_alerts` + 实时日志中的报警行 | live 下切换为「阈值告警」视图：从 `config.points` 派生点位阈值列表（当前值/质量/高限/低限/越限状态），单点保存/清空阈值、勾选批量设置（留空=清空），汇总今日告警与最近报警日志；不提供规则 CRUD / 事件清单（已说明） |
-| 历史数据 | `/api/history`（单点位 + downsample）+ `/api/history/export` | 可用：真实历史库查询/曲线/明细/统计；live 导出走带 Bearer 的后端 CSV 并提示截断，失败回退本地 CSV；错误细分（400/401/权限/5xx/网络）；不支持多点聚合与规则越限判定（已说明） |
+| 北向配置 | `GET/PUT /api/north/targets`、`GET/PUT /api/north/presets` | 原「数据上送」页面完整可用：目标/发送参数/上送规则/场景预设读写均落到后端；仅首条启用的 MQTT 与 Webhook 目标映射运行时，保存回执展示实际生效目标与需重启说明 |
+| 报警配置 | `GET/PUT /api/alarm-rules`、`POST/PUT/DELETE /api/alarm-rules/:id`、`GET /api/alarm-events` | 原「报警规则」页面完整可用：规则增删改/启停/复制/批量/恢复默认持久化并热更新规则引擎；触发中标记来自后端活动报警；不伪造告警 |
+| 历史数据 | `/api/history`（单点位 + downsample）+ `/api/history/multi` + `/api/history/export` | 可用：真实历史库查询/曲线/明细/统计；叠加测点走多点接口对齐绘制（主测点做 KPI 与明细）；live 导出走带 Bearer 的后端 CSV 并提示截断，失败回退本地 CSV；错误细分（400/401/权限/5xx/网络）；越限仍不做前端规则判定（后端报警规则另在报警配置页维护） |
 | 工具箱 | 本地工具（报文解析/寄存器计算/时间戳转换/点表导出，串口调试本地模拟）+ `/api/protocol-tools/*`、`/api/protocols`、`/api/point-fields`、`/api/protocols/:name/diag` | live 下追加 7 个「后端真实」工具卡：报文发送（预置帧/真实下发/暂停恢复总线/协议诊断/字段字典）、参数自动识别（start→轮询/中止）、从站扫描、寄存器扫描（轮询 + 点位建议）、抓包与回放（帧快照/清空/会话列表/真实回放/删除）、从站模拟器（启动/停止/改寄存器/状态）、IEC104 IOA 读取；本地工具与串口本地模拟保留 |
-| 系统配置 | 只读接口 + `POST /api/ntp/sync` + `POST /api/auth/password` + 证书/看门狗/健康/归档下载/审计/整包 NTP 修改 | 网络/日志等仍无写接口字段不展示演示默认值；NTP 可编辑并整包保存；改密、证书上传/续期、日志归档下载、看门狗内部服务重启、健康报告、审计查询均真实调用后端；导出系统信息导出后端只读快照 |
-| 质量规则（live 新页） | `/api/quality/rules*` | 列表/统计/启用停用/新建编辑删除（range/rate/nan）；mock 下入口隐藏 |
-| 访问控制（live 新页） | `/api/access/rate-rules*`、`rate-stats`、`rate-logs` | 限流规则 CRUD + 统计 + 访问日志筛选；mock 下入口隐藏 |
+| 系统配置 | 只读接口 + `POST /api/system/settings`（日志级别/保留天数/队列上限/NTP/Web 站点配置子集）+ `POST /api/ntp/sync` + `POST /api/auth/password` + 证书/看门狗/健康/归档下载/审计/整包 NTP 修改 | 不改 OS 网络；日志分组新增「系统参数（安全配置子集）」可编辑并保存（日志级别热重载、保留天数立即注入存储层、`web.allow_anon_read` 需主 token），队列上限与实时广播缓冲标注需重启；NTP 仍支持独立保存；改密、证书上传/续期、日志归档下载、看门狗内部服务重启、健康报告、审计查询均真实调用后端；导出系统信息导出后端只读快照 |
+| 质量规则 | `/api/quality/rules*` | live：列表/统计/启用停用/新建编辑删除（range/rate/nan）；mock：入口常显，页面展示能力说明与「切换到实时模式」引导，不提供假保存 |
+| 访问控制 | `/api/access/rate-rules*`、`rate-stats`、`rate-logs` | live：限流规则 CRUD + 统计 + 访问日志筛选；mock：入口常显，页面展示能力说明与「切换到实时模式」引导，不提供假保存 |
 | 用户权限（系统页分组） | `/api/auth/whoami` 单账号 + `/api/auth/password` | 展示当前登录身份与安全提示；提供修改密码表单（成功后自动切换轮换 token）；多用户/角色管理仍禁用并说明 |
 
 ---
@@ -147,7 +147,8 @@
 
 - `protocol-tools` 剩余高级端点：`convert/rules` CRUD、`packet-replay/sessions` 保存、SSE 流式扫描/回放事件（当前使用阻塞 JSON 模式）等（P2-C 已接：预置帧/下发、自动识别、从站/寄存器扫描、抓包/回放执行、从站模拟器、IEC104 IOA、协议/字段字典/协议诊断）
 - 质量规则与访问控制已提供 live 页面（`48-governance.js`）；原授权（License）功能已整体删除（`/api/license*` 下线，配置 `license` 段与配额校验移除）
-- 多端并发版本控制（`If-Match` / `revision` 乐观锁）、多用户/角色管理、报警规则 CRUD、北向多目标/规则 CRUD、系统配置 PATCH、概览时间桶趋势接口（均需后端扩展，见 `next-plan.md` P4）
+- 多端并发版本控制（`If-Match` / `revision` 乐观锁）、多用户/角色管理、OS 网络配置写接口（均需后端扩展，见 `next-plan.md` P4）
+- 北向多目标运行时仅「单 MQTT + 单 Webhook」生效；多目标并行投递与上送规则级运行时过滤尚未实现（规则先持久化，页面联动判定保持可用）
 
 ---
 

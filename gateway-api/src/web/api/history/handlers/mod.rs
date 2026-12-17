@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::web::clock::now_ms;
+use serde::Serialize;
 
 /// 历史查询/导出共用的 limit 上限：防止 `limit=999999999` 造成 OOM 与超大响应。
 const MAX_HISTORY_LIMIT: usize = 10000;
@@ -99,6 +100,71 @@ pub(crate) async fn history_export_csv(
         ("X-History-Window-End".to_string(), end.to_string()),
     ];
     Ok((header, csv))
+}
+
+/// 多点叠加查询上限：防止一次请求拼接过多点位导致查询放大。
+const MAX_MULTI_POINTS: usize = 8;
+
+/// 多点历史查询响应
+#[derive(Debug, Serialize)]
+pub(crate) struct MultiHistoryResponse {
+    pub series: Vec<MultiHistorySeries>,
+}
+
+/// 单点位叠加序列
+#[derive(Debug, Serialize)]
+pub(crate) struct MultiHistorySeries {
+    pub point_id: String,
+    #[serde(flatten)]
+    pub result: gateway_core::engine::HistoryQueryResult,
+}
+
+/// 多点历史查询（`GET /api/history/multi`）：同一时间窗 / 桶宽 / limit 下
+/// 并行查询多个点位，供历史数据页叠加对比曲线使用。单点查询 `GET /api/history`
+/// 语义保持不变。
+pub(crate) async fn history_multi(
+    State(state): State<Arc<AppState>>,
+    Query(params): Query<std::collections::HashMap<String, String>>,
+) -> Result<impl IntoResponse, ApiError> {
+    let raw_ids = params.get("point_ids").cloned().unwrap_or_default();
+    let mut ids: Vec<String> = Vec::new();
+    for id in raw_ids.split([',', '|']) {
+        let id = id.trim();
+        if !id.is_empty() && !ids.iter().any(|x| x == id) {
+            ids.push(id.to_string());
+        }
+    }
+    if ids.is_empty() {
+        return Err(ApiError::bad_request("point_ids 不能为空"));
+    }
+    if ids.len() > MAX_MULTI_POINTS {
+        return Err(ApiError::bad_request(format!(
+            "一次最多同时查询 {MAX_MULTI_POINTS} 个点位"
+        )));
+    }
+    let start: Option<i64> = params.get("start").and_then(|s| s.parse().ok());
+    let end: Option<i64> = params.get("end").and_then(|s| s.parse().ok());
+    let (start, end) = resolve_history_window(start, end, now_ms());
+    let limit: usize = clamp_history_limit(
+        params
+            .get("limit")
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(MAX_HISTORY_LIMIT),
+    );
+    let downsample: Option<u32> = params.get("downsample").and_then(|s| s.parse().ok());
+    let mut series = Vec::with_capacity(ids.len());
+    for point_id in ids {
+        let result = state
+            .south
+            .queue
+            .history_ex(&point_id, start, end, limit, downsample)
+            .await
+            .map_err(ApiError::from)?;
+        series.push(MultiHistorySeries { point_id, result });
+    }
+    Ok(Json(crate::web::types::ApiResponse::ok(
+        MultiHistoryResponse { series },
+    )))
 }
 
 /// 未指定时间窗时的默认回看长度：24 小时。

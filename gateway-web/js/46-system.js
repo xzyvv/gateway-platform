@@ -559,13 +559,39 @@ function sysLiveBodies(cache){
     log: {
       main: `
       <div class="fp-form">
+        <div class="fp-fsec">系统参数（安全配置子集）<span class="tag">POST /api/system/settings</span></div>
+        <div class="fp-frow">
+          <div class="fld"><label>日志级别</label>
+            <select id="sysSetLogLevel">
+              ${[['debug','调试 Debug'],['info','信息 Info'],['warn','警告 Warn'],['error','错误 Error']].map(o =>
+                `<option value="${o[0]}"${String((cache.config && cache.config.logging && cache.config.logging.level) || 'info').toLowerCase() === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}
+            </select>
+          </div>
+          <div class="fld"><label>历史保留天数 (1~3650)</label><input id="sysSetRetention" type="number" min="1" max="3650" step="1" value="${escHtml(String((cache.config && cache.config.queue && cache.config.queue.retention_days) || 30))}" /></div>
+          <div class="fld"><label>队列行数上限</label><input id="sysSetMaxRows" type="number" min="200000" max="50000000" step="1000" value="${escHtml(String((cache.config && cache.config.queue && cache.config.queue.max_rows) || 1000000))}" /></div>
+        </div>
+        <div class="fp-frow">
+          <div class="fld"><label>匿名只读</label>
+            <select id="sysSetAnon">
+              <option value="0"${(cache.config && cache.config.web && cache.config.web.allow_anon_read) ? '' : ' selected'}>禁止（推荐）</option>
+              <option value="1"${(cache.config && cache.config.web && cache.config.web.allow_anon_read) ? ' selected' : ''}>允许</option>
+            </select>
+          </div>
+          <div class="fld"><label>实时广播缓冲（需重启）</label><input id="sysSetRtBuffer" type="number" min="64" max="1048576" step="64" value="${escHtml(String((cache.config && cache.config.web && cache.config.web.realtime_buffer) || 1024))}" /></div>
+          <div class="fld"><label>实时并发连接上限</label><input id="sysSetMaxSubs" type="number" min="1" max="1024" step="1" value="${escHtml(String((cache.config && cache.config.web && cache.config.web.realtime_max_subscribers) || 64))}" /></div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
+          <button class="btn-light pri" id="sysSettingsSave" type="button" title="提交日志级别 / 保留策略 / 队列上限 / Web 站点配置子集（POST /api/system/settings），写回配置并热重载">保存系统参数</button>
+          <span class="fp-hint" style="margin:0">仅写安全子集（不改 OS 网络 / 监听地址）；日志级别与保留天数在线生效，队列上限与实时缓冲需重启。</span>
+        </div>
+        <div class="fp-sep"></div>
         <div class="fp-fsec">日志归档<span class="tag">GET /api/diagnostics/logs/archives</span></div>
         ${archRows}
         <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
           <button class="btn-light" id="sysLogDownloadCurrent" type="button" title="带 token 下载当前运行日志尾部（GET /api/diagnostics/logs/download?lines=5000）">下载当前日志</button>
         </div>
         <div class="fp-sep"></div>
-        <div class="fp-hint">日志级别 / 保留天数 / 容量等参数后端未提供配置读写接口，实时模式不再展示演示默认值；日志内容与实时流见工作台下方「消息日志栏」。</div>
+        <div class="fp-hint">日志内容与实时流见工作台下方「消息日志栏」；NTP 参数在「时间 / NTP」分组保存。</div>
       </div>`,
       auxTitle:'日志与存储', auxHint:'只读 + 审计',
       aux: `
@@ -655,13 +681,13 @@ function renderSystemLive(){
   $('#sysTitle').textContent = g.name;
   $('#sysHint').textContent = g.hint;
   const roTag = $('#sysRoTag');
-  if(roTag){ roTag.textContent = '实时模式 · 只读'; roTag.hidden = false; }
+  if(roTag){ roTag.textContent = '实时模式 · 安全子集可写'; roTag.hidden = false; }
   const save = $('#sysSave'), reset = $('#sysReset'), discard = $('#sysDiscard');
-  if(save){ save.disabled = true; save.title = '实时模式：后端未提供系统配置写接口，本页仅只读展示'; const sp = save.querySelector('span'); if(sp) sp.textContent = '只读'; }
-  if(reset){ reset.disabled = true; reset.title = '实时模式：后端未提供恢复默认系统配置接口'; }
+  if(save){ save.disabled = true; save.title = '实时模式请使用各分组内的专用保存按钮（NTP / 系统参数）'; const sp = save.querySelector('span'); if(sp) sp.textContent = '分组保存'; }
+  if(reset){ reset.disabled = true; reset.title = '实时模式：不支持恢复默认系统配置'; }
   if(discard) discard.hidden = true;
   const stamp = $('#sysStamp');
-  if(stamp) stamp.textContent = '实时模式 · 只读（后端未提供系统配置写接口）';
+  if(stamp) stamp.textContent = '实时模式 · 安全子集可写（部分项需重启生效）';
   const railDirty = $('#sysRailDirty'); if(railDirty) railDirty.hidden = true;
   const groupDirty = $('#sysGroupDirty'); if(groupDirty) groupDirty.hidden = true;
   const cache = (typeof GwLiveBridge !== 'undefined' && GwLiveBridge.getSystemCache) ? GwLiveBridge.getSystemCache() : { at: 0 };
@@ -695,6 +721,8 @@ function renderSystemLive(){
   /* P1-B：NTP 配置保存 / 改密 / 日志下载 / 审计 / 证书 / 看门狗重启 */
   const ntpSave = $('#sysNtpSave');
   if(ntpSave) ntpSave.addEventListener('click', sysLiveSaveNtp);
+  const setSave = $('#sysSettingsSave');
+  if(setSave) setSave.addEventListener('click', sysLiveSaveSettings);
   const pwBtn = $('#sysPwSubmit');
   if(pwBtn) pwBtn.addEventListener('click', sysLiveChangePassword);
   const auditBtn = $('#sysAuditOpen');
@@ -769,6 +797,42 @@ async function sysLiveSaveNtp(){
     if(typeof GwLiveBridge.pull === 'function') GwLiveBridge.pull().catch(() => null);
   }catch(err){
     toast('保存 NTP 配置失败：' + ((err && err.message) || '未知错误'));
+  }finally{
+    if(btn) btn.disabled = false;
+  }
+}
+async function sysLiveSaveSettings(){
+  const btn = $('#sysSettingsSave');
+  if(btn && btn.disabled) return;
+  const logLevel = (($('#sysSetLogLevel') || {}).value || 'info').trim();
+  const retention = Number((($('#sysSetRetention') || {}).value || '').trim());
+  const maxRows = Number((($('#sysSetMaxRows') || {}).value || '').trim());
+  const anon = (($('#sysSetAnon') || {}).value || '0') === '1';
+  const rtBuf = Number((($('#sysSetRtBuffer') || {}).value || '').trim());
+  const maxSubs = Number((($('#sysSetMaxSubs') || {}).value || '').trim());
+  if(!['trace','debug','info','warn','error'].includes(logLevel)){ toast('日志级别不合法'); return; }
+  if(!Number.isInteger(retention) || retention < 1 || retention > 3650){ toast('历史保留天数必须是 1 ~ 3650 的整数'); return; }
+  if(!Number.isInteger(maxRows) || maxRows < 200000 || maxRows > 50000000){ toast('队列行数上限必须在 200000 ~ 50000000 之间'); return; }
+  if(!Number.isInteger(rtBuf) || rtBuf < 64 || rtBuf > 1048576){ toast('实时广播缓冲必须在 64 ~ 1048576 之间'); return; }
+  if(!Number.isInteger(maxSubs) || maxSubs < 1 || maxSubs > 1024){ toast('实时并发连接上限必须在 1 ~ 1024 之间'); return; }
+  if(!confirm('保存系统参数将写回网关配置并触发热重载（采集 / 北向会短暂重载），确定继续？')) return;
+  if(btn) btn.disabled = true;
+  try{
+    const res = await GwApi.saveSystemSettings({
+      log_level: logLevel,
+      retention_days: retention,
+      queue_max_rows: maxRows,
+      allow_anon_read: anon,
+      realtime_buffer: rtBuf,
+      realtime_max_subscribers: maxSubs
+    });
+    const upd = (res && Array.isArray(res.updated)) ? res.updated : [];
+    const notes = (res && Array.isArray(res.notes)) ? res.notes : [];
+    toast('系统参数已保存' + (upd.length ? '：' + upd.join('、') : '（无变更）') + (notes.length ? ' · ' + notes[0] : ''));
+    await sysLiveRefresh(true);
+    if(typeof GwLiveBridge.pull === 'function') GwLiveBridge.pull().catch(() => null);
+  }catch(err){
+    toast('保存系统参数失败：' + ((err && err.message) || '未知错误'));
   }finally{
     if(btn) btn.disabled = false;
   }

@@ -166,6 +166,9 @@ async function spawnGateway() {
   cfg.points[1].writable = true;
   cfg.web.listen_addr = `127.0.0.1:${port}`;
   cfg.web.allow_anon_read = false;
+  /* 仓库根 config.json 为本地演示启用了内置 Modbus Server（127.0.0.1:1502），
+     回归用例使用动态端口与临时目录，关闭它避免与宿主正在运行的 gatewayd 抢 1502 */
+  cfg.modbus_server = null;
   fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), 'utf8');
 
   const builtinDir = path.join(workDir, 'templates', 'builtin');
@@ -848,6 +851,58 @@ async function runTests(baseUrl, fixedToken) {
       `status=${rstats.status} total=${rstatsData.totalRequests}`);
     const rlogs = await api('GET', '/api/access/rate-logs?limit=20');
     check('GET /api/access/rate-logs 返回访问日志数组', rlogs.status === 200 && Array.isArray(dataOf(rlogs)), `status=${rlogs.status}`);
+  }
+
+  /* ---------- 13d. 功能页补齐接口（概览趋势 / 历史多点 / 安全配置 / 报警规则 / 北向目标） ---------- */
+  {
+    const trend = await api('GET', '/api/diagnostics/trend?hours=1');
+    const trendData = dataOf(trend) || {};
+    check('GET /api/diagnostics/trend 返回时间桶',
+      trend.status === 200 && Array.isArray(trendData.buckets) && trendData.buckets.length > 0 && typeof trendData.bucket_secs === 'number',
+      `status=${trend.status} buckets=${(trendData.buckets || []).length}`);
+
+    const cfgSnap = dataOf(await api('GET', '/api/config')) || {};
+    const ptId = ((cfgSnap.points || [])[0] || {}).id || 'smoke.reg0';
+    const multi = await api('GET', '/api/history/multi?point_ids=' + encodeURIComponent(ptId));
+    const multiData = dataOf(multi) || {};
+    check('GET /api/history/multi 返回多点序列',
+      multi.status === 200 && Array.isArray(multiData.series) && multiData.series.length === 1 && multiData.series[0].point_id === ptId,
+      `status=${multi.status} series=${(multiData.series || []).length}`);
+
+    const set1 = await api('POST', '/api/system/settings', { log_level: 'debug' });
+    const set1Data = dataOf(set1) || {};
+    check('POST /api/system/settings 安全子集写入',
+      set1.status === 200 && Array.isArray(set1Data.updated) && set1Data.updated.includes('log_level'),
+      `status=${set1.status} updated=${JSON.stringify(set1Data.updated || [])}`);
+    await api('POST', '/api/system/settings', { log_level: 'info' });
+
+    const rule = { id: 'ar_reg', name: '回归报警规则', level: 'warn', dev: 'dev', pt: 'p', cond: 'gt', hi: '50', lo: '', hold: '0', action: 'log', en: '1' };
+    const arPut = await api('PUT', '/api/alarm-rules', { rules: [rule] });
+    const arGet = await api('GET', '/api/alarm-rules');
+    const arList = dataOf(arGet) || [];
+    check('报警规则 PUT/GET 持久化闭环',
+      arPut.status === 200 && arGet.status === 200 && arList.length === 1 && arList[0].id === 'ar_reg',
+      `put=${arPut.status} get=${arGet.status} count=${arList.length}`);
+    await api('PUT', '/api/alarm-rules', { rules: [] });
+    const ev = await api('GET', '/api/alarm-events?limit=5');
+    const evData = dataOf(ev) || {};
+    check('GET /api/alarm-events 返回活动与事件结构',
+      ev.status === 200 && Array.isArray(evData.active) && Array.isArray(evData.events),
+      `status=${ev.status}`);
+
+    const tgt = { name: '回归草稿目标', proto: 'MQTT', host: '', port: '1883', on: false, opts: { MQTT: { topic: '', pass: 'secret' } }, send: {}, rules: [] };
+    const ntPut = await api('PUT', '/api/north/targets', { targets: [tgt] });
+    const ntData = dataOf(ntPut) || {};
+    check('北向目标 PUT 持久化（凭据脱敏）',
+      ntPut.status === 200 && Array.isArray(ntData.targets) && ntData.targets.length === 1 && ntData.targets[0].opts.MQTT.pass === '********' && ntData.effective && ntData.effective.mqtt_target === null,
+      `status=${ntPut.status} effective=${JSON.stringify(ntData.effective || {})}`);
+    const npPut = await api('PUT', '/api/north/presets', { presets: [{ id: 'fp-reg', name: '回归预设', proto: 'MQTT', host: '', port: '1883', builtin: false, note: '', opts: {}, send: {} }] });
+    const npData = dataOf(npPut) || {};
+    check('北向预设 PUT 持久化',
+      npPut.status === 200 && Array.isArray(npData.presets) && npData.presets.length === 1,
+      `status=${npPut.status} count=${(npData.presets || []).length}`);
+    // 清理回归写入，恢复隔离配置快照
+    await api('POST', '/api/config', cfgSnap);
   }
 
   /* ---------- 13b. P3 删除端点回归（A 组 + Tier 1 + Tier 2，确认已下线） ---------- */

@@ -6,6 +6,63 @@
 
 use super::*;
 
+fn status_row(point_id: &str, bus: &str, device_id: &str, failures: u32) -> DeviceStatus {
+    DeviceStatus {
+        point_id: point_id.to_string(),
+        bus: bus.to_string(),
+        device_id: device_id.to_string(),
+        consecutive_failures: failures,
+        ..Default::default()
+    }
+}
+
+/// 未绑定设备的直配点位必须按总线聚合成一台「未绑定设备」，与前端工作台
+/// `__unbound__<bus>` 分组一致；同总线任一点位在线即整组在线。
+#[test]
+fn unbound_direct_points_group_by_bus() {
+    let rows = vec![
+        status_row("p1", "bus-a", "", 1),
+        status_row("p2", "bus-a", "", 2),
+    ];
+    assert_eq!(
+        summarize_devices(&rows),
+        (1, 0),
+        "同总线上 2 个未绑定点位只能算 1 台设备"
+    );
+
+    let rows = vec![
+        status_row("p1", "bus-a", "", 0),
+        status_row("p2", "bus-a", "", 3),
+    ];
+    assert_eq!(
+        summarize_devices(&rows),
+        (1, 1),
+        "同总线未绑定组任一点位成功即该组在线"
+    );
+
+    let rows = vec![
+        status_row("p1", "bus-a", "", 3),
+        status_row("p2", "bus-a", "", 3),
+        status_row("p3", "bus-b", "", 3),
+    ];
+    assert_eq!(
+        summarize_devices(&rows),
+        (2, 0),
+        "不同总线各自算一台未绑定设备"
+    );
+
+    let rows = vec![
+        status_row("d1_p1", "bus-a", "d1", 0),
+        status_row("d1_p2", "bus-a", "d1", 5),
+        status_row("p3", "bus-a", "", 5),
+    ];
+    assert_eq!(
+        summarize_devices(&rows),
+        (2, 1),
+        "正常设备按 device_id 聚合，未绑定组与其互不合并"
+    );
+}
+
 fn bus(name: &str, total: usize, online: usize, reads: u64, rate: Option<f64>) -> BusHealth {
     BusHealth {
         bus: name.to_string(),
