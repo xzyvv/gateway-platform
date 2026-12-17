@@ -6,7 +6,7 @@
 
 **数据来源**：`gateway-api/src/web/mod.rs`（health 探针）+ `gateway-api/src/web/api/*/routes.rs`（各业务子域）。
 
-**统计**：15 个路由组 / 103 条唯一路径 / 130 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
+**统计**：15 个路由组 / 104 条唯一路径 / 131 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
 
 **鉴权说明**：`token` = 始终需要 `Authorization: Bearer <token>`；`token（allow_anon_read=true 时可匿名）` = 匿名只读开关打开时可不带 token；
 `无` = 公开端点。
@@ -35,12 +35,13 @@
 
 ## `alarm` — 报警规则与事件
 
-入口函数：`alarm_routes`；端点数：6
+入口函数：`alarm_routes`；端点数：7
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
 | GET | `/api/alarm-rules` | token（`allow_anon_read=true` 时可匿名） | `list_alarm_rules` |
 | GET | `/api/alarm-events` | token（`allow_anon_read=true` 时可匿名） | `get_alarm_events` |
+| GET | `/api/alarm-events/active` | token（`allow_anon_read=true` 时可匿名） | `get_active_alarms` |
 | PUT | `/api/alarm-rules` | token | `replace_alarm_rules` |
 | POST | `/api/alarm-rules` | token | `create_alarm_rule` |
 | PUT | `/api/alarm-rules/:id` | token | `update_alarm_rule` |

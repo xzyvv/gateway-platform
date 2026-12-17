@@ -188,7 +188,7 @@ function renderOvTrend(){
     if(rangeBox) rangeBox.style.display = 'none';
     const cache = (GwLiveBridge.getOverviewCache ? GwLiveBridge.getOverviewCache() : {}) || {};
     const stats = cache.stats;
-    if(!stats){
+    if(!stats && !(cache.trend && Array.isArray(cache.trend.buckets) && cache.trend.buckets.length)){
       if(typeof GwLiveBridge.loadOverviewLive === 'function'){
         GwLiveBridge.loadOverviewLive(true).then(() => {
           if(typeof curPage !== 'undefined' && curPage === 'overview') renderOverview();
@@ -198,14 +198,15 @@ function renderOvTrend(){
       const wsig = 'live-wait|' + el.clientWidth;
       if(ovTrendSig === wsig) return;
       ovTrendSig = wsig;
-      el.innerHTML = '<div class="fp-empty">正在加载后端采集统计（/api/diagnostics/stats）…</div>';
+      el.innerHTML = '<div class="fp-empty">正在加载后端采集统计…</div>';
       if(statsEl) statsEl.innerHTML = '';
       if(more) more.hidden = false;
       return;
     }
-    /* 真实采集趋势图：GET /api/diagnostics/trend?hours=12（按 30 分钟桶聚合落库样本） */
+    /* 真实采集趋势图：GET /api/diagnostics/trend?hours=12（按固定时间桶聚合落库样本） */
     const trend = cache.trend;
     const tBuckets = (trend && Array.isArray(trend.buckets)) ? trend.buckets : [];
+    const legendEl = $('#ovTrendLegend');
     if(tBuckets.length){
       const chartW = Math.max(360, Math.round(el.clientWidth || 560));
       const good = tBuckets.map(b => Number(b.good) || 0);
@@ -218,31 +219,31 @@ function renderOvTrend(){
       const totalSamples = tBuckets.reduce((a, b) => a + (Number(b.total) || 0), 0);
       const goodSamples = tBuckets.reduce((a, b) => a + (Number(b.good) || 0), 0);
       const badSamples = totalSamples - goodSamples;
-      const lastGood = good[good.length - 1] || 0;
       const peakGood = Math.max(1, ...good);
       const sig = 'live-trend|' + chartW + '|' + JSON.stringify([tBuckets.length, totalSamples, goodSamples, good[tBuckets.length - 1], peakGood]);
       if(ovTrendSig === sig) return;
       ovTrendSig = sig;
       const bucketMin = Math.max(1, Math.round(Number(trend.bucket_secs || 0) / 60));
-      if(hint) hint.textContent = '近 12 小时采集量趋势（每 ' + bucketMin + ' 分钟桶，/api/diagnostics/trend）';
-      el.innerHTML = `<div class="ov-live-block">`
-        + `<div class="fp-chart" id="ovTrendLiveChart">` + fpLineChart([
-            {data: good, color:'#2563EB', name:'正常样本'},
-            {data: bad, color:'#F59E0B', axis:'right', name:'异常样本'}
-          ], chartW, 168, {l:34, r:26, t:10, b:20}, {xlab: labels}) + `</div>`
-        + `<div class="pt-cards" style="margin-top:10px">`
-        + `<div class="pt-card"><div class="pc-k">正常样本</div><div class="pc-v">${escHtml(String(goodSamples))}<small>条</small></div></div>`
-        + `<div class="pt-card"><div class="pc-k">异常样本</div><div class="pc-v">${escHtml(String(badSamples))}<small>条</small></div></div>`
-        + `<div class="pt-card"><div class="pc-k">当前桶正常量</div><div class="pc-v">${escHtml(String(lastGood))}<small>条</small></div></div>`
-        + `<div class="pt-card"><div class="pc-k">桶峰值</div><div class="pc-v">${escHtml(String(peakGood))}<small>条</small></div></div>`
-        + `</div></div>`;
+      if(hint){ hint.textContent = '近 12 小时 · 每 ' + bucketMin + ' 分钟桶'; hint.title = '数据来自 GET /api/diagnostics/trend'; }
+      const l1 = $('#ovTrendLeg1'), l2 = $('#ovTrendLeg2');
+      if(l1) l1.textContent = '正常样本';
+      if(l2) l2.textContent = '异常样本（右轴）';
+      if(legendEl) legendEl.hidden = false;
+      el.innerHTML = fpLineChart([
+        {data: good, color:'#2563EB', name:'正常样本'},
+        {data: bad, color:'#F59E0B', axis:'right', name:'异常样本'}
+      ], chartW, 168, {l:34, r:26, t:10, b:20}, {xlab: labels});
       el.setAttribute('aria-label', '采集量趋势：近 12 小时正常样本 ' + goodSamples + ' 条，异常样本 ' + badSamples + ' 条');
       if(statsEl) statsEl.innerHTML =
-        `<span><b>${goodSamples}</b>正常样本</span><span><b>${badSamples}</b>异常样本</span><span><b>${tBuckets.length}</b>时间桶</span><span>数据来自 /api/diagnostics/trend</span>`;
+        `<span><b>${goodSamples}</b>正常样本</span>` +
+        `<span><b>${badSamples}</b>异常样本</span>` +
+        `<span><b>${peakGood}</b>单桶峰值</span>` +
+        `<span><b>${tBuckets.length}</b>时间桶</span>`;
       if(more) more.hidden = false;
       return;
     }
-    if(hint) hint.textContent = '近 24 小时采集统计（/api/diagnostics/stats?period=day）';
+    if(legendEl) legendEl.hidden = true;
+    if(hint){ hint.textContent = '近 24 小时采集统计'; hint.title = '数据来自 GET /api/diagnostics/stats?period=day'; }
     const s = stats.summary || {};
     const errors = Array.isArray(stats.error_dist) ? stats.error_dist : [];
     const devices = Array.isArray(stats.device_stats) ? stats.device_stats : [];
@@ -286,7 +287,12 @@ function renderOvTrend(){
     return;
   }
   if(rangeBox) rangeBox.style.display = '';
-  if(hint) hint.textContent = '最近 ' + ovTrendRange + ' 小时 · 测点/分钟';
+  const mockLegend = $('#ovTrendLegend');
+  if(mockLegend) mockLegend.hidden = false;
+  const ml1 = $('#ovTrendLeg1'), ml2 = $('#ovTrendLeg2');
+  if(ml1) ml1.textContent = '成功采集';
+  if(ml2) ml2.textContent = '失败重试（右轴）';
+  if(hint){ hint.textContent = '最近 ' + ovTrendRange + ' 小时 · 测点/分钟'; hint.title = ''; }
   /* 没有启用测点时不再画模拟曲线：空态会同时让「查看历史」不可用 */
   if(!ovHasEnabledPoints()){
     const sig = 'empty|' + ovTrendRange + '|' + el.clientWidth;
@@ -334,6 +340,7 @@ function renderOverview(){
   const lvStatus = (live && GwLiveBridge.getStatus) ? (GwLiveBridge.getStatus() || {}) : {};
   const hasLvStatus = live && typeof lvStatus.online_devices === 'number';
   const ovCache = (live && GwLiveBridge.getOverviewCache) ? (GwLiveBridge.getOverviewCache() || {}) : {};
+  const alarmSnap = (live && GwLiveBridge.getAlarmSnapshot) ? (GwLiveBridge.getAlarmSnapshot() || {}) : null;
   if(live && typeof GwLiveBridge.loadOverviewLive === 'function' && !ovCache.at){
     GwLiveBridge.loadOverviewLive(true).then(() => {
       if(typeof curPage !== 'undefined' && curPage === 'overview') renderOverview();
@@ -430,9 +437,23 @@ function renderOverview(){
      只记日志的规则仍计入 KPI（与报警页「触发中」数一致），并在脚注里分开写清楚 */
   const uiTrig = trig.filter(t => t.r.action === 'log+ui');
   const quietN = trig.length - uiTrig.length;
-  const uiSorted = ovSortTriggers(uiTrig);
-  const uiShown = uiSorted.slice(0, 5);
-  const uiRest = uiTrig.length - uiShown.length;
+  /* live：优先使用 /api/alarm-events/active 的当前告警（含规则条件与展示名）；无缓存时回退活动快照 */
+  const liveCurrent = live && alarmSnap && alarmSnap.at && Array.isArray(alarmSnap.current)
+    ? alarmSnap.current.map(c => ({
+        r: { id:c.rule_id, name:c.name, level:c.level, dev:c.dev, pt:c.pt, cond:c.cond, hi:c.hi, lo:c.lo, action:c.action, en:'1' },
+        hits: c.hits || 1, value: c.value, unit: c.unit || '', triggered_at: c.triggered_at
+      }))
+    : null;
+  const liveActiveCount = liveCurrent
+    ? (alarmSnap && typeof alarmSnap.currentTotal === 'number' ? alarmSnap.currentTotal : liveCurrent.length)
+    : trig.length;
+  const alarmSorted = live
+    ? (liveCurrent || trig).slice().sort((a, b) =>
+        (OV_LEVEL_RANK[a.r.level] ?? 9) - (OV_LEVEL_RANK[b.r.level] ?? 9)
+        || (b.triggered_at || 0) - (a.triggered_at || 0) || (b.hits || 0) - (a.hits || 0))
+    : ovSortTriggers(uiTrig);
+  const alarmShown = alarmSorted.slice(0, 5);
+  const alarmRest = alarmSorted.length - alarmShown.length;
   const hasCollect = qOn > 0;
   /* 配置体检：交付前最容易漏的四类；每类保留完整的目标清单，数量 > 1 时展开明细 */
   const emptyChs = chs.filter(r => !(devByCh[r.dataset.ch] || []).length);
@@ -669,26 +690,47 @@ function renderOverview(){
     : (!enabledChs.length ? chs.length + ' 个通道 · 全部停用'
       : chs.length + ' 个通道' + (disabledChN ? ' · ' + disabledChN + ' 个停用' : '')
         + ' · ' + onlineCh + '/' + enabledChs.length + ' 已连接 · 点击行查看');
-  $('#ovAlarms').innerHTML = live
-    ? '<div class="fp-empty">实时模式：后端未提供报警规则 / 告警事件接口，告警列表不可用（点位级上下限可在点位属性中维护）</div>'
-    : (uiShown.length ? uiShown.map(t => `
-    <div class="fp-item lv-${t.r.level === 'error' ? 'error' : (t.r.level === 'warn' ? 'warn' : 'info')} link"${t.r.id ? ` data-rule="${escHtml(t.r.id)}"` : ''} tabindex="0" role="link" title="点击查看该条报警规则">
+  const alarmTime = t => {
+    if(!live) return '24 小时内 ' + (t.hits || 0) + ' 次';
+    const ts = Number(t.triggered_at || 0);
+    if(!(ts > 0)) return '触发中';
+    const d = new Date(ts), p = n => String(n).padStart(2, '0');
+    return '触发于 ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  };
+  const alarmVal = t => {
+    if(t.r.cond === 'offline') return '离线';
+    if(t.value === null || t.value === undefined || !isFinite(Number(t.value))) return '';
+    return String(t.value) + (t.unit ? ' ' + t.unit : '');
+  };
+  const emptyAlarm = live
+    ? (alarmRules.length
+        ? '<div class="fp-empty ov-alarm-empty"><b>当前没有触发中的告警</b><span>已启用 ' + alarmRules.filter(r => r.en !== '0').length + ' 条规则，监控对象均在正常范围</span></div>'
+        : '<div class="fp-empty ov-alarm-empty"><b>当前没有触发中的告警</b><span>尚未配置报警规则，可前往「报警配置」新增</span></div>')
+    : '<div class="fp-empty">当前没有界面告警' + (quietN ? '（另有 ' + quietN + ' 条规则仅记录日志）' : '') + '</div>';
+  $('#ovAlarms').innerHTML = alarmShown.length ? alarmShown.map(t => {
+    const lv = t.r.level === 'error' ? 'error' : (t.r.level === 'warn' ? 'warn' : 'info');
+    const valTxt = alarmVal(t);
+    return `
+    <div class="fp-item lv-${lv} link"${t.r.id ? ` data-rule="${escHtml(t.r.id)}"` : ''} tabindex="0" role="link" title="点击查看该条报警规则">
       <span class="lvl"></span>
       <div class="t-main">
-        <div class="t-title">${escHtml(t.r.name)}</div>
-        <div class="t-sub">${escHtml(alarmRuleText(t.r))}</div>
+        <div class="t-title">${escHtml(t.r.name)}${valTxt ? `<span class="ov-alarm-val">${escHtml(valTxt)}</span>` : ''}</div>
+        <div class="t-sub">${escHtml(typeof alarmRuleText === 'function' ? alarmRuleText(t.r) : '')}</div>
       </div>
-      <span class="t-time">24 小时内 ${t.hits} 次</span>
-    </div>`).join('') : '<div class="fp-empty">当前没有界面告警' + (quietN ? '（另有 ' + quietN + ' 条规则仅记录日志）' : '') + '</div>');
-  $('#ovAlarmsHint').textContent = live ? '实时模式 · 未接入报警规则' : ('界面告警 ' + uiTrig.length + ' 条' + (quietN ? ' · 仅记录日志 ' + quietN + ' 条' : '') + ' · 模拟采样');
+      <span class="t-time">${escHtml(alarmTime(t))}</span>
+    </div>`;
+  }).join('') : emptyAlarm;
+  $('#ovAlarmsHint').textContent = live
+    ? ('实时判定 · 当前触发 ' + liveActiveCount + ' 条')
+    : ('界面告警 ' + uiTrig.length + ' 条' + (quietN ? ' · 仅记录日志 ' + quietN + ' 条' : '') + ' · 模拟采样');
   const note = $('#ovAlarmsNote');
-  note.hidden = live || uiRest <= 0;
-  note.textContent = (!live && uiRest > 0)
-    ? '仅显示前 5 条，另有 ' + uiRest + ' 条界面告警；点「查看全部」可到报警配置筛选触发中的规则'
+  note.hidden = alarmRest <= 0;
+  note.textContent = alarmRest > 0
+    ? '仅显示前 5 条，另有 ' + alarmRest + ' 条' + (live ? '当前告警' : '界面告警') + '；点「查看全部」可到报警配置筛选触发中的规则'
     : '';
   const more = $('#ovAlarmMore');
-  more.hidden = live || !trig.length;
-  more.title = '在报警配置中查看 ' + trig.length + ' 条触发中的规则';
+  more.hidden = !alarmSorted.length;
+  more.title = '在报警配置中查看 ' + alarmSorted.length + ' 条' + (live ? '当前触发' : '触发中') + '的规则';
   more.textContent = '查看全部';
   /* 配置体检：0 项不再渲染成链接；数量 > 1 时点击展开全部目标 */
   $('#ovChecks').innerHTML = checks.map((c, i) => {

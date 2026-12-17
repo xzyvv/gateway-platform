@@ -182,6 +182,12 @@
     getAlarmRules(){ return this.request('GET', '/alarm-rules'); },
     saveAlarmRules(rules){ return this.request('PUT', '/alarm-rules', { rules: rules || [] }); },
     getAlarmEvents(limit){ return this.request('GET', '/alarm-events' + query({ limit: limit || 100 })); },
+    /* 当前告警（概览「当前告警」卡片）：GET /api/alarm-events/active?limit=&level= */
+    getActiveAlarms(limit, level){
+      const p = { limit: limit || 50 };
+      if(level) p.level = level;
+      return this.request('GET', '/alarm-events/active' + query(p));
+    },
     /* 北向多目标 / 场景预设持久化（先落盘 + 单 MQTT / 单 Webhook 生效） */
     getNorthTargets(){ return this.request('GET', '/north/targets'); },
     saveNorthTargets(targets){ return this.request('PUT', '/north/targets', { targets: targets || [] }); },

@@ -889,6 +889,12 @@ async function runTests(baseUrl, fixedToken) {
     check('GET /api/alarm-events 返回活动与事件结构',
       ev.status === 200 && Array.isArray(evData.active) && Array.isArray(evData.events),
       `status=${ev.status}`);
+    const act = await api('GET', '/api/alarm-events/active?limit=10');
+    const actData = dataOf(act) || {};
+    check('GET /api/alarm-events/active 返回当前告警结构',
+      act.status === 200 && typeof actData.total === 'number' && Array.isArray(actData.items)
+        && actData.by_level && typeof actData.by_level.error === 'number',
+      `status=${act.status} total=${actData.total}`);
 
     const tgt = { name: '回归草稿目标', proto: 'MQTT', host: '', port: '1883', on: false, opts: { MQTT: { topic: '', pass: 'secret' } }, send: {}, rules: [] };
     const ntPut = await api('PUT', '/api/north/targets', { targets: [tgt] });

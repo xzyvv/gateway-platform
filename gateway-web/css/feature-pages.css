@@ -253,16 +253,25 @@
   .fp[data-fp="overview"] .fp-grid2>.fp-card{align-self:start}
   /* 第一行两张卡（趋势 / 协议分布）互相等高：协议多时卡片会长过图表，图表卡跟着长 20px 才不会在下面露缝 */
   .fp[data-fp="overview"] .fp-grid2.ov-row-top>.fp-card{align-self:stretch}
+  /* 第二行两卡（通道状态 / 当前告警）同样等高：告警为空时不留半截卡片，内容多时列表内部滚动 */
+  .fp[data-fp="overview"] .fp-grid2.ov-row-main>.fp-card{align-self:stretch;display:flex;flex-direction:column;min-height:0}
+  .fp[data-fp="overview"] .fp-grid2.ov-row-main>.fp-card>.fp-tbl-scroll{flex:1;min-height:0}
+  .fp[data-fp="overview"] .fp-grid2.ov-row-main #ovAlarms{flex:1;max-height:340px;min-height:128px;overflow:auto}
+  /* 告警空态：居中说明原因，避免卡片被一行灰字拉塌 */
+  .fp[data-fp="overview"] .ov-alarm-empty{height:100%;min-height:128px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;padding:16px}
+  .fp[data-fp="overview"] .ov-alarm-empty b{font-weight:600;color:#64748B;font-size:12.5px}
+  .fp[data-fp="overview"] .ov-alarm-empty span{font-size:11px;color:#94A3B8}
+  /* 当前告警条目里的触发值徽标 */
+  .ov-alarm-val{display:inline-flex;margin-left:8px;padding:1px 6px;border-radius:4px;background:#FEF3C7;color:#92400E;font-size:10.5px;font-weight:600;font-family:Consolas,monospace;vertical-align:1px;white-space:nowrap}
   /* 协议分布：一台网关通常只跑 1~2 个协议，行数少时贴顶会空出一大片。
      这里让它跟行高对齐、行间均分，并把协议 / 设备 / 测点的汇总压在卡片底部 */
   .fp[data-fp="overview"] .fp-grid2>.ov-proto-card{align-self:stretch;display:flex;flex-direction:column}
-  .fp[data-fp="overview"] .ov-proto-card .fp-bars{flex:1;justify-content:space-evenly;gap:12px}
+  .fp[data-fp="overview"] .ov-proto-card .fp-bars{flex:1;justify-content:space-evenly;gap:10px;padding-top:2px}
   .ov-proto-row{grid-template-columns:104px minmax(0,1fr) 52px;align-items:start;gap:10px}
   .ov-proto-main{min-width:0}
   .ov-proto-meta{font-size:11px;color:var(--muted);margin-top:4px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .ov-proto-foot{margin-top:11px;padding-top:9px;border-top:1px solid var(--line);font-size:11px;color:var(--muted);
     display:flex;flex-wrap:wrap;gap:12px}
-  .fp[data-fp="overview"] #ovAlarms{max-height:clamp(180px,calc(100vh - 620px),420px);overflow:auto}
   /* 概览页卡片头部可能同时放时间范围、按钮和说明文字：窄宽下允许整体换行 */
   .fp[data-fp="overview"] .fp-card-head{flex-wrap:wrap;row-gap:6px}
   .fp[data-fp="overview"] .fp-card-head h3{flex:none;white-space:nowrap}
@@ -276,8 +285,8 @@
   .ov-attn-chip{display:inline-flex;align-items:center;gap:5px;border:1px solid #FCD34D;border-radius:999px;background:#fff;color:#92400E;padding:2px 9px;font:inherit;font-size:11px;cursor:pointer;white-space:nowrap}
   .ov-attn-chip:hover{border-color:#F59E0B;color:#78350F}
   .ov-attn-chip:focus-visible{outline:2px solid #F59E0B;outline-offset:1px}
-  /* 主指标下方的次级运行指标：比 KPI 更矮，保留全部数值与脚注 */
-  .ov-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin-top:-5px}
+  /* 主指标下方的次级运行指标：比 KPI 更矮，列宽与间距同主 KPI 网格对齐 */
+  .ov-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:-5px}
   .ov-metric{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:baseline;gap:2px 8px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;min-width:0}
   .ov-metric .m-label{display:flex;align-items:center;gap:5px;min-width:0;font-size:11px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .ov-metric .m-label .icon{width:12px;height:12px;color:#94A3B8;flex:none}
@@ -297,9 +306,11 @@
   .ov-link-btn:hover{text-decoration:underline}
   .ov-link-btn:focus-visible{outline:2px solid #BFDBFE;outline-offset:2px}
   .ov-link-btn[hidden]{display:none}
-  .ov-trend-stats{display:flex;align-items:baseline;flex-wrap:wrap;gap:12px;margin:0 0 2px;font-size:11px;color:var(--muted)}
+  .ov-trend-stats{display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 14px;margin:0 0 8px;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:#F8FAFC;font-size:11px;color:var(--muted)}
   .ov-trend-stats b{color:var(--ink);font-size:13px;font-weight:700;margin-right:2px}
   .ov-trend-stats span{display:inline-flex;align-items:baseline;white-space:nowrap}
+  .ov-trend-stats:empty{display:none}
+  .fp-legend[hidden]{display:none}
   .ov-more-note{margin-top:8px;padding-top:7px;border-top:1px dashed var(--line);font-size:11px;color:var(--muted)}
   .ov-more-note[hidden]{display:none}
   /* 配置体检单项明细：数量大于 1 时从卡片展开，避免只带一个 key 丢失其余问题 */
@@ -323,10 +334,12 @@
   .fp-kpis{display:grid;gap:12px}
   /* 6 列只在宽屏写死，窄屏交回 base.css 的 3 / 2 / 1 列断点，否则每个卡片只剩 145px 宽 */
   @media (min-width:1361px){ .fp-kpis{grid-template-columns:repeat(6,minmax(0,1fr))} }
-  /* 概览：4 项主健康指标与配置体检都用 4/2/1 列；次级指标见 .ov-metrics */
-  #ovKpis,#ovChecks{grid-template-columns:repeat(4,minmax(0,1fr))}
+  /* 概览：4 项主健康指标固定 4 列；配置体检项数会随 live（4 项 + 健康问题 = 5 项）变化，
+     用 auto-fit 自适应列数，宽屏 5 项一行、窄屏自动折行，避免最后一项落单 */
+  #ovKpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+  #ovChecks{grid-template-columns:repeat(auto-fit,minmax(150px,1fr))}
   @media (max-width:1180px){
-    #ovKpis,#ovChecks{grid-template-columns:repeat(2,minmax(0,1fr))}
+    #ovKpis{grid-template-columns:repeat(2,minmax(0,1fr))}
     .ov-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
   }
   @media (max-width:760px){
@@ -1045,7 +1058,7 @@
 .pt-card .pc-v{font-size:15px;font-weight:700;color:var(--ink)}
 .pt-card .pc-v small{font-size:10.5px;color:#64748B;font-weight:400;margin-left:2px}
 .ov-live-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px;width:100%}
-.ov-live-block{padding:10px 4px;width:100%}
+.ov-live-block{padding:2px 0;width:100%}
 .ov-live-block h4{margin:0 0 6px;font-size:12px;color:var(--ink)}
 .ov-live-errbar{display:flex;align-items:center;gap:8px;font-size:11.5px;margin-top:4px}
 .ov-live-errbar .bar{flex:1 1 auto;height:8px;border-radius:4px;background:#E2E8F0;overflow:hidden}

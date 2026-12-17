@@ -731,20 +731,17 @@
     if(!isLive() || !GwApi.token) return;
     if(document && document.visibilityState === 'hidden') return;
     try{
-      const [s, paused, alarmSnap] = await Promise.all([
+      const [s, paused, alarmSnap, currentSnap] = await Promise.all([
         GwApi.getStatus(),
         GwApi.getPausedBuses().catch(() => null),
-        GwApi.getAlarmEvents(100).catch(() => null)
+        GwApi.getAlarmEvents(100).catch(() => null),
+        GwApi.getActiveAlarms(50).catch(() => null)
       ]);
       if(!isLive()) return;
       state.status = s || {};
-      if(alarmSnap){
-        state.alarmCache = {
-          active: Array.isArray(alarmSnap.active) ? alarmSnap.active : [],
-          events: Array.isArray(alarmSnap.events) ? alarmSnap.events : [],
-          serverTimeMs: alarmSnap.server_time_ms,
-          at: Date.now()
-        };
+      if(alarmSnap || currentSnap){
+        state.alarmCache = mergeAlarmSnap(state.alarmCache, alarmSnap, currentSnap);
+        if(typeof invalidateAlarmTrigCache === 'function') invalidateAlarmTrigCache();
       }
       if(paused && Array.isArray(paused.paused_buses)) applyPausedBuses(paused.paused_buses);
       const offlineChanged = applyStatus(state.status, true);
@@ -2270,21 +2267,37 @@
     return cache;
   }
 
-  /* 报警规则实时状态：GET /api/alarm-events（当前触发中 + 最近事件） */
+  /* 报警规则实时状态：GET /api/alarm-events（当前触发中 + 最近事件）
+     与 GET /api/alarm-events/active（概览专用当前告警：含展示名与条件） */
+  function mergeAlarmSnap(snap, eventsRes, currentRes){
+    return {
+      active: (eventsRes && Array.isArray(eventsRes.active)) ? eventsRes.active : [],
+      events: (eventsRes && Array.isArray(eventsRes.events)) ? eventsRes.events : [],
+      current: (currentRes && Array.isArray(currentRes.items)) ? currentRes.items : [],
+      currentTotal: currentRes && typeof currentRes.total === 'number' ? currentRes.total : 0,
+      currentByLevel: (currentRes && currentRes.by_level) ? currentRes.by_level : { error:0, warn:0, info:0 },
+      serverTimeMs: (eventsRes && eventsRes.server_time_ms) || (currentRes && currentRes.server_time_ms),
+      at: Date.now()
+    };
+  }
   async function loadAlarmLive(force){
-    if(!isLive() || !GwApi.token) return state.alarmCache || { active:[], events:[] };
-    state.alarmCache = state.alarmCache || { active:[], events:[], at:0 };
+    if(!isLive() || !GwApi.token) return state.alarmCache || { active:[], events:[], current:[] };
+    state.alarmCache = state.alarmCache || { active:[], events:[], current:[], at:0 };
     const now = Date.now();
     if(!force && state.alarmCache.at && (now - state.alarmCache.at) < 3000) return state.alarmCache;
     try{
-      const res = await GwApi.getAlarmEvents(100);
-      state.alarmCache = {
-        active: (res && Array.isArray(res.active)) ? res.active : [],
-        events: (res && Array.isArray(res.events)) ? res.events : [],
-        serverTimeMs: res && res.server_time_ms,
-        at: Date.now()
-      };
+      const [eventsRes, currentRes] = await Promise.all([
+        GwApi.getAlarmEvents(100),
+        GwApi.getActiveAlarms(50).catch(() => null)
+      ]);
+      state.alarmCache = mergeAlarmSnap(state.alarmCache, eventsRes, currentRes);
     }catch(e){ state.alarmCache.at = Date.now(); }
+    if(typeof invalidateAlarmTrigCache === 'function') invalidateAlarmTrigCache();
+    if(typeof curPage !== 'undefined'){
+      if(curPage === 'overview' && typeof renderOverview === 'function') renderOverview();
+      else if(curPage === 'alarm' && typeof renderAlarm === 'function'
+        && typeof alarmDirty === 'function' && !alarmDirty() && !(typeof alDraft !== 'undefined' && alDraft)) renderAlarm();
+    }
     return state.alarmCache;
   }
 
@@ -2379,7 +2392,7 @@
     loadOverviewLive: loadOverviewLive,
     getOverviewCache: function(){ return state.overviewCache; },
     loadAlarmLive: loadAlarmLive,
-    getAlarmSnapshot: function(){ return state.alarmCache || { active:[], events:[] }; },
+    getAlarmSnapshot: function(){ return state.alarmCache || { active:[], events:[], current:[] }; },
     refreshAlarmSnapshot: function(){ return loadAlarmLive(true); },
     getRemoteConfig: function(){ return state.remoteCfg; },
     reloadRemoteCfg: async function(){

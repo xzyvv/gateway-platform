@@ -108,9 +108,9 @@
           </div>
           <div class="ov-trend-stats" id="ovTrendStats"></div>
           <div class="fp-chart" id="ovTrend" role="img" aria-label="采集量趋势"></div>
-          <div class="fp-legend">
-            <span><i style="background:#2563EB"></i>成功采集</span>
-            <span><i style="background:#F59E0B"></i>失败重试（右轴）</span>
+          <div class="fp-legend" id="ovTrendLegend">
+            <span><i style="background:#2563EB"></i><span id="ovTrendLeg1">成功采集</span></span>
+            <span><i style="background:#F59E0B"></i><span id="ovTrendLeg2">失败重试（右轴）</span></span>
           </div>
         </div>
         <div class="fp-card ov-proto-card">
@@ -123,7 +123,7 @@
         </div>
       </div>
 
-      <div class="fp-grid2">
+      <div class="fp-grid2 ov-row-main">
         <div class="fp-card">
           <div class="fp-card-head">
             <h3>通道状态</h3>
