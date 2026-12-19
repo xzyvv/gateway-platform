@@ -848,7 +848,7 @@ if [ -n "$TOKEN" ]; then
 import json,sys
 d = json.load(sys.stdin)
 rows = d.get('data', d) if isinstance(d, dict) else d
-print(','.join(sorted(r['name'].replace('-','_') for r in rows if r.get('name') and r['name'] != 'gpio')))
+print(','.join(sorted(r['name'].replace('-','_') for r in rows if r.get('name'))))
 " 2>/dev/null || true)
     if [ -z "$EXPECTED" ] || [ -z "$ACTUAL" ]; then
       warn "无法解析协议清单（BUILD-INFO: '${EXPECTED}' / API: '${ACTUAL}'），跳过一致性检查"
@@ -1103,7 +1103,7 @@ else
       if device_allowed "$GPIO_CHIP"; then
         ok "GPIO $GPIO_CHIP 已被 DeviceAllow 放行"
       else
-        fail "GPIO $GPIO_CHIP 存在但未被 DeviceAllow 放行 —— DI 采集 / DO 输出 / RS485 DE 方向控制会全部静默失效"
+        fail "GPIO $GPIO_CHIP 存在但未被 DeviceAllow 放行 —— RS485 DE/RE 方向控制会静默失效"
         echo "    处置: 在 $SVC_UNIT 的 DeviceAllow 里加上 $GPIO_CHIP rw 后 sudo systemctl daemon-reload && sudo systemctl restart gateway"
       fi
     fi

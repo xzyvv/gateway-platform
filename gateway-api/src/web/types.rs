@@ -16,8 +16,6 @@ use serde::{Deserialize, Serialize};
 use gateway_core::config::TemplateManager;
 use gateway_core::config::{ConfigLoader, GatewayConfig, WebConfig};
 use gateway_core::engine::Diagnostics;
-use gateway_core::north::server::NorthServer;
-use gateway_core::north::sim_consumer::SimConsumer;
 use gateway_core::platform::NtpManager;
 
 // 兼容 re-export：原有 `crate::web::types::ApiError` / `require_auth` 引用无需改动
@@ -77,15 +75,9 @@ impl Clone for ConfigRefs {
 pub struct NorthRefs {
     pub cert_manager: Arc<gateway_core::crypto::cert::CertManager>,
     pub gateway: Arc<dyn crate::web::traits::GatewayRuntimeTrait>,
-    pub north_servers: Vec<Arc<dyn NorthServer>>,
     /// N-7：北向 fan-out 管理器——状态页从这里读各 connector 的真实
     /// `health()` 与实时广播丢帧计数，而不是按配置猜连通性。
     pub north_dispatcher: Arc<gateway_core::north::NorthDispatcher>,
-    /// 内置模拟消费者（SimConsumer）：无 MQTT 通道时的兜底消费者。
-    ///
-    /// **恒为 Some**（即便配置未启用）——它是一个可运行时启停的组件，
-    /// 「是否存在消费者」以 `is_running()` 的实际运行态为准，而不是配置意图。
-    pub sim_consumer: Arc<SimConsumer>,
     /// 北向专用队列发送端（第 5 层）：`/apin` 从这里读积压/背压计数。
     ///
     /// `None` 仅出现在测试或降级装配（无处理管道）场景，此时不输出相关指标。
@@ -104,26 +96,23 @@ impl NorthRefs {
     /// 否则同一队列长度会在 `/health/ready`、`/api/health/report`、
     /// `/api/watchdog/services` 与后台积压告警监控之间给出互斥结论。
     ///
-    /// 两个消费者，都会真的 dequeue → 处理 → ack：
-    /// - MQTT publish 循环：取 `gateway.mqtt()` 的**实时**值（热重载替换客户端后
-    ///   立即跟随变化），任何 handler 需要 MQTT 客户端时也必须走这条路径；
-    /// - 内置模拟消费者：取 `is_running()` 的**实际运行态**（可运行时启停）。
+    /// 唯一消费者为 MQTT publish 循环：取 `gateway.mqtt()` 的**实时**值（热重载替换
+    /// 客户端后立即跟随变化），任何 handler 需要 MQTT 客户端时也必须走这条路径。
     ///
     /// 注：MQTT 客户端「存在但未连接」也算有消费者——publish 循环仍在运行，
     /// 只是暂时无法送达；这属于「上行故障」，由 `MQTT_DISCONNECTED` 单独告警，
     /// 不应在这里被误判成「无消费者」。
     pub fn has_north_consumer(&self) -> bool {
-        self.gateway.mqtt().is_some() || self.sim_consumer.is_running()
+        self.gateway.mqtt().is_some()
     }
 }
 
-/// 南向依赖聚合：调度器、队列、实时总线、透传
+/// 南向依赖聚合：调度器、队列、实时总线
 #[derive(Clone)]
 pub struct SouthRefs {
     pub scheduler: Arc<dyn crate::web::traits::SchedulerTrait>,
     pub queue: Arc<dyn crate::web::traits::DataQueueTrait>,
     pub realtime_bus: Arc<gateway_core::pipeline::RealtimeBus>,
-    pub passthrough: Option<Arc<gateway_core::north::server::MqttPacketPassthrough>>,
 }
 
 impl ConfigRefs {
@@ -145,11 +134,10 @@ impl ConfigRefs {
     }
 }
 
-/// 平台基础设施依赖聚合：NTP/蜂窝/诊断/指标/磁盘历史/审计
+/// 平台基础设施依赖聚合：NTP/诊断/指标/磁盘历史/审计
 #[derive(Clone)]
 pub struct PlatformRefs {
     pub ntp: Arc<NtpManager>,
-    pub cellular: Option<Arc<gateway_core::platform::cellular::CellularManager>>,
     pub diagnostics: Arc<Diagnostics>,
     pub metrics: Arc<gateway_core::engine::metrics::Metrics>,
     pub disk_history: Arc<gateway_core::engine::monitor::health::DiskHistoryStore>,
@@ -464,30 +452,25 @@ mod export_ts {
     /// 默认值今后只在 `gateway-core/src/config/*.rs` 维护一份。
     #[test]
     fn export_ts_types_web_defaults() {
-        use gateway_core::config::{
-            BusConfig, MqttConfig, QueueConfig, SimConsumerConfig, WebConfig,
-        };
+        use gateway_core::config::{BusConfig, MqttConfig, QueueConfig, WebConfig};
 
         let out = std::path::Path::new("../target/ts-types");
         std::fs::create_dir_all(out).expect("create generated dir");
         let empty = serde_json::json!({});
         let web: WebConfig = serde_json::from_value(empty.clone()).expect("web defaults");
-        let mqtt: MqttConfig = serde_json::from_value(empty.clone()).expect("mqtt defaults");
-        let sim: SimConsumerConfig = serde_json::from_value(empty).expect("sim_consumer defaults");
+        let mqtt: MqttConfig = serde_json::from_value(empty).expect("mqtt defaults");
         let queue = QueueConfig::default();
         let bus = BusConfig::default().reconnect_backoff;
 
         let body = format!(
             "// 本文件由 `cargo test export_ts_types_web_defaults` 生成，请勿手改。\n\
-             import type {{ MqttConfig, SimConsumerConfig, WebConfig }} from '../types'\n\n\
+             import type {{ MqttConfig, WebConfig }} from '../types'\n\n\
              export const DEFAULT_WEB = {web} as unknown as WebConfig;\n\
              export const DEFAULT_MQTT = {mqtt} as unknown as MqttConfig;\n\
-             export const DEFAULT_SIM_CONSUMER = {sim} as unknown as SimConsumerConfig;\n\
              export const DEFAULT_QUEUE: {{ max_rows: number }} = {queue};\n\
              export const DEFAULT_BUS_RECONNECT_BACKOFF: {{ seconds: number[]; jitter_ratio: number }} = {bus};\n",
             web = serde_json::to_string_pretty(&web).expect("serialize web"),
             mqtt = serde_json::to_string_pretty(&mqtt).expect("serialize mqtt"),
-            sim = serde_json::to_string_pretty(&sim).expect("serialize sim"),
             queue = serde_json::to_string_pretty(&queue).expect("serialize queue"),
             bus = serde_json::to_string_pretty(&bus).expect("serialize bus"),
         );

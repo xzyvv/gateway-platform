@@ -21,13 +21,12 @@ pub struct QueuedItem {
     pub timestamp: i64,
     pub source_ts: i64,
     pub stale_count: u32,
-    /// 批次 C：枚举转换的文本标签（如 "运行"/"停机"），随数据落库。
+    /// 可选文本标签（如 "运行"/"停机"），随数据落库。
     ///
     /// 契约：
-    /// - `None`（落库为 NULL）表示「该点无枚举标签」或「该行写入时尚未支持标签」。
-    /// - 标签在**入队时**由 pipeline 的转换引擎写入（见 `DataPoint.value_text`），
-    ///   此处只做原样透传，查询期**不做规则回查**——保证历史数据口径不随
-    ///   enum 映射演化而漂移。
+    /// - `None`（落库为 NULL）表示「该点无文本标签」。
+    /// - 标签随 `DataPoint.value_text` 在入队时固化，查询期**不做规则回查**——
+    ///   保证历史数据口径不随外部规则演化而漂移。
     /// - 序列化风格与 DataPoint 一致：`None` 时省略该键，API 响应结构语义不变。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value_text: Option<String>,
@@ -77,7 +76,6 @@ impl QueuedItem {
             timestamp: dp.timestamp,
             source_ts: dp.source_ts,
             stale_count: dp.stale_count,
-            // 批次 C：透传枚举标签（pipeline 转换阶段已写入 DataPoint.value_text）
             value_text: dp.value_text.clone(),
         }
     }

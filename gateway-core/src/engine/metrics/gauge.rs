@@ -30,13 +30,6 @@ impl Metrics {
         self.process_rss_bytes.store(bytes, Ordering::Relaxed);
     }
 
-    /// 设置内置模拟消费者的运行状态（1 = 运行中，0 = 未运行）。
-    pub fn set_sim_consumer_running(&self, running: bool) {
-        self.sim_consumer
-            .running
-            .store(if running { 1 } else { 0 }, Ordering::Relaxed);
-    }
-
     /// P9：设置磁盘压力标志（1 = 剩余空间低于阈值、入队被阻断；0 = 正常）。
     ///
     /// 磁盘满时网关会阻断入队、低优先级点被丢弃——这是真实的生产影响，

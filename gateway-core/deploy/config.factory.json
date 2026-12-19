@@ -1,5 +1,5 @@
 {
-  "_comment": "出厂完整配置模板（P3-1b）。与 gateway-core/config.json.example 的区别：那份是「配置片段示例」，缺 buses/points/mqtt 等必填段，网关加载会失败；本文件是一份**完整可加载**的 config.json，可直接作为 /etc/gateway/config.json 的初值。install.sh 在包内找不到 config.json 且存在本文件时会自动用它落盘（web.api_token 留空 → 启动时随机生成并打印到 journalctl）。",
+  "_comment": "出厂完整配置模板（P3-1b）。本文件是一份**完整可加载**的 config.json，可直接作为 /etc/gateway/config.json 的初值。install.sh 在包内找不到 config.json 且存在本文件时会自动用它落盘（web.api_token 留空 → 启动时随机生成并打印到 journalctl）。",
   "_comment_how_to_use": "1) 复制为 config.json；2) 按现场改 buses[].port_name（建议用 serial-rules.sh 生成的 /dev/gateway-serialN）、points、mqtt.broker；3) 需要固定 API token 时填 web.api_token（留空则由程序在启动时随机生成并打印到 journalctl）；4) 需要 LAN 访问时按 web 段注释里的顺序先改密再放开监听地址。",
   "_comment_license": "license 段随包给出四档配额（v2.1 口径：配额只管点位，四档仅 max_points 不同）。license 文件未带 quota 时按此处 tier 查表；license 文件不存在时用 absent_quota（开源版体验）。",
   "schema_version": 1,
@@ -58,14 +58,6 @@
     "username": null,
     "password": null,
     "resume_rate_limit": null
-  },
-
-  "sim_consumer": {
-    "_comment": "内置模拟消费者：无北向通道时用它走完「出队 → 处理 → ack」，消除「有积压却无消费者」的告警歧义。与 mqtt.enabled 互斥（同时开会分流同一批数据导致丢数）。",
-    "enabled": false,
-    "batch_size": 100,
-    "interval_ms": 1000,
-    "log_every": 100
   },
 
   "queue": {

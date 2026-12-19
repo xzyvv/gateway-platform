@@ -268,7 +268,7 @@ pub fn build_router(state: Arc<AppState>) -> Router {
 ///
 /// 为什么需要它：`start()` 生成的 `spawn_supervised("web_server")` 句柄此前被丢弃
 /// 且无关闭原语——整个停机窗口（最坏 80s）内 HTTP 仍接受写请求，与
-/// `queue.drain_and_wait()` 及陆续退出的子系统（mqtt / north_servers）并发，
+/// `queue.drain_and_wait()` 及陆续退出的子系统（mqtt 等北向通道）并发，
 /// 可能出现「drain 期间下发新配置 / 控制指令打到正在退出的子系统」。
 #[derive(Clone, Default)]
 pub struct ShutdownSignal {

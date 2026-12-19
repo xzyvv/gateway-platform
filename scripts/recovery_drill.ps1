@@ -134,13 +134,8 @@ try {
     $cfg.points = @()
     $cfg.devices = $null
     $cfg.mqtt.enabled = $false
-    $cfg.sim_consumer.enabled = $false
     $cfg.ntp = [pscustomobject]@{ server = "127.0.0.1"; sync_interval = 3600 }
     $cfg.webhook = $null
-    $cfg.cellular = $null
-    $cfg.opcua = $null
-    $cfg.modbus_server = $null
-    $cfg.modbus_passthrough = $null
     $cfg.telemetry = $null
     $cfg.license = $null
     $cfg.self_heal = $null
@@ -154,7 +149,6 @@ try {
         allow_default_token = $true
         realtime_buffer = 1024
         cors_origins = @()
-        demo_replay_sessions = $false
     }
     $json = $cfg | ConvertTo-Json -Depth 20
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)

@@ -23,8 +23,7 @@ use gateway_core::engine::model::DataPoint;
 use gateway_core::north::{NorthDispatcher, NorthFeed};
 use gateway_core::pipeline::quality_rules::QualityRuleRuntime;
 use gateway_core::pipeline::{
-    CollectedBatch, ConvertEngine, EdgeProcessor, PipelineSpawnInputs, ProcessingPipeline,
-    VirtualPointEngine,
+    CollectedBatch, EdgeProcessor, PipelineSpawnInputs, ProcessingPipeline, VirtualPointEngine,
 };
 use gateway_core::queue::DataQueue;
 
@@ -211,7 +210,6 @@ async fn feed_full_flushes_local_enqueue_before_blocking_and_recovers() {
     let feed_probe = north_tx.clone();
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
-        convert: ConvertEngine::empty(),
         virtual_points: VirtualPointEngine::empty(),
         quality_rules: Arc::new(QualityRuleRuntime::default()),
         queue: queue.clone(),
@@ -310,7 +308,6 @@ async fn feed_full_shutdown_drains_pending_batch_before_exit() {
     let feed_probe = north_tx.clone();
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
-        convert: ConvertEngine::empty(),
         virtual_points: VirtualPointEngine::empty(),
         quality_rules: Arc::new(QualityRuleRuntime::default()),
         queue: queue.clone(),

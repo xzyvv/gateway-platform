@@ -6,9 +6,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::engine::metrics::Metrics;
-use crate::pipeline::{
-    ConvertEngine, EdgeProcessor, PipelineSpawnInputs, ProcessingPipeline, VirtualPointEngine,
-};
+use crate::pipeline::{EdgeProcessor, PipelineSpawnInputs, ProcessingPipeline, VirtualPointEngine};
 use crate::queue::DataQueue;
 use crate::queue::{MemoryStorage, QueueStorage};
 use crate::south::bus::SerialManager;
@@ -41,7 +39,6 @@ pub fn gateway_runtime_with_serial_mgr_for_test(serial_mgr: SerialManager) -> Ar
     );
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
-        convert: ConvertEngine::empty(),
         virtual_points: VirtualPointEngine::empty(),
         quality_rules: Arc::new(crate::pipeline::quality_rules::QualityRuleRuntime::default()),
         queue: queue.clone(),
@@ -65,7 +62,6 @@ pub fn gateway_runtime_with_serial_mgr_for_test(serial_mgr: SerialManager) -> Ar
         serial_mgr,
         metrics,
         disk_status: Arc::new(DiskStatus::new()),
-        convert: ConvertEngine::empty(),
         virtual_points: VirtualPointEngine::empty(),
     }))
 }
@@ -128,7 +124,6 @@ pub fn gateway_runtime_with_fake_bus_for_test(write_ok: bool) -> Arc<GatewayRunt
     );
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
-        convert: ConvertEngine::empty(),
         virtual_points: VirtualPointEngine::empty(),
         quality_rules: Arc::new(crate::pipeline::quality_rules::QualityRuleRuntime::default()),
         queue: queue.clone(),
@@ -168,7 +163,6 @@ pub fn gateway_runtime_with_fake_bus_for_test(write_ok: bool) -> Arc<GatewayRunt
         serial_mgr: SerialManager::new(),
         metrics,
         disk_status: Arc::new(DiskStatus::new()),
-        convert: ConvertEngine::empty(),
         virtual_points: VirtualPointEngine::empty(),
     }))
 }

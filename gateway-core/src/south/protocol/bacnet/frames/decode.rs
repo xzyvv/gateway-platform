@@ -78,7 +78,7 @@ pub(crate) fn apdu_invoke_id(apdu: &[u8]) -> Option<u8> {
 
 /// 解码应用标签值（从偏移 0 开始），返回 `(值, 消耗到的偏移)`。
 ///
-/// 生产路径不直接调用，测试与 MS/TP 复用同一套取值逻辑。
+/// 生产路径不直接调用，供测试复用同一套取值逻辑。
 #[cfg(test)]
 pub(crate) fn parse_app_value(bytes: &[u8]) -> CollectorResult<(f64, usize)> {
     let (value, _quality, next) = parse_app_value_from(bytes, 0)?;

@@ -380,20 +380,6 @@ impl Metrics {
         }
     }
 
-    /// 记录内置模拟消费者成功消费的条数（`SimConsumer` 记账时调用）。
-    pub fn inc_sim_consumer_consumed(&self, n: u64) {
-        self.sim_consumer
-            .consumed_total
-            .fetch_add(n, Ordering::Relaxed);
-    }
-
-    /// 记录内置模拟消费者成功消费的批次数（`SimConsumer` 记账时调用）。
-    pub fn inc_sim_consumer_batches(&self, n: u64) {
-        self.sim_consumer
-            .batches_total
-            .fetch_add(n, Ordering::Relaxed);
-    }
-
     /// 若 UTC 日期已变化，则把「当日」计数器清零
     ///
     /// 采用「写入前惰性滚动」而非独立后台任务：跨日到首条采集/告警到达之间，

@@ -19,7 +19,7 @@ use std::sync::Arc;
 
 use tokio::sync::Mutex as AsyncMutex;
 
-use crate::config::{BusConfig, PointConfig};
+use crate::config::BusConfig;
 use crate::north::mqtt::MqttClient;
 use crate::platform::NtpManager;
 use crate::queue::DataQueue;
@@ -56,8 +56,6 @@ pub struct GatewayRuntime {
     pub metrics: Arc<crate::engine::metrics::Metrics>,
     /// 1.1: 磁盘降采样状态（替代全局 DOWNSAMPLE_TRIGGERED）
     pub disk_status: Arc<crate::engine::monitor::health::DiskStatus>,
-    /// C1: 协议转换模板引擎（与 pipeline 共享实例；reload 时 swap 规则集）
-    convert: Arc<crate::pipeline::ConvertEngine>,
     /// 虚拟点位引擎（与 pipeline 共享实例；reload 时 swap 规则集）
     virtual_points: Arc<crate::pipeline::VirtualPointEngine>,
 }
@@ -73,8 +71,6 @@ pub struct GatewayComponents {
     pub serial_mgr: SerialManager,
     pub metrics: Arc<crate::engine::metrics::Metrics>,
     pub disk_status: Arc<crate::engine::monitor::health::DiskStatus>,
-    /// C1: 协议转换模板引擎（与 pipeline 共享实例；reload 时 swap 规则集）
-    pub convert: Arc<crate::pipeline::ConvertEngine>,
     /// 虚拟点位引擎（与 pipeline 共享实例；reload 时 swap 规则集）
     pub virtual_points: Arc<crate::pipeline::VirtualPointEngine>,
 }
@@ -108,7 +104,6 @@ impl GatewayRuntime {
             serial_mgr,
             metrics,
             disk_status,
-            convert,
             virtual_points,
         } = parts;
         Self {
@@ -122,22 +117,8 @@ impl GatewayRuntime {
             reload_lock: Arc::new(AsyncMutex::new(())),
             metrics,
             disk_status,
-            convert,
             virtual_points,
         }
-    }
-
-    /// C1: 协议转换命中记账快照（rule_id → 最近一次转换），供 Web 契约层透出
-    pub fn convert_hits(
-        &self,
-    ) -> std::collections::HashMap<String, crate::pipeline::convert::ConvertHit> {
-        self.convert.hits_snapshot()
-    }
-
-    /// DD-15：运行期未生效（编译失败被跳过）的转换规则（rule_id → 原因）。
-    /// 规则仍保留在配置与界面中，仅标注「不生效」，与虚拟点位的错误口径一致。
-    pub fn convert_issues(&self) -> std::collections::HashMap<String, String> {
-        self.convert.compile_issues()
     }
 
     /// 虚拟点位最近求值状态快照（point_id → 状态），供 Web 契约层透出
@@ -145,14 +126,6 @@ impl GatewayRuntime {
         &self,
     ) -> std::collections::HashMap<String, crate::pipeline::virtual_point::VirtualPointState> {
         self.virtual_points.states()
-    }
-
-    /// 立即重算单个虚拟点位，返回最新状态（点不存在时 `None`）
-    pub fn recalc_virtual_point(
-        &self,
-        id: &str,
-    ) -> Option<crate::pipeline::virtual_point::VirtualPointState> {
-        self.virtual_points.recalc(id)
     }
 
     /// 获取当前 MQTT 客户端引用（用于优雅退出时 publish_now / stop）
@@ -168,54 +141,6 @@ impl GatewayRuntime {
     /// 列出所有已注册总线端口名（供 Web API 展示可扫描总线）
     pub fn bus_names(&self) -> Vec<String> {
         self.bus_managers.lock().keys().cloned().collect()
-    }
-
-    /// 按点位 id 查询当前生效的点位配置（供北向 Server 判定可写性）
-    pub fn point_config(&self, id: &str) -> Option<PointConfig> {
-        self.scheduler.point_by_id(id)
-    }
-
-    /// 北向写回入口（ROI-35）：与 Web 写入口共用同一套统一写服务。
-    ///
-    /// 白名单、`write_min/write_max` 范围校验、写结果三态、`Uncertain` 读回核实、
-    /// 审计与写指标全部在 [`super::write_service::execute_writes`] 内完成。此前这里
-    /// 自己实现了一遍并把三态压成 `GatewayError`（DD-34），OPC UA 因此既没有范围
-    /// 校验也没有读回核实。
-    pub async fn write_point_checked(
-        &self,
-        id: &str,
-        value: f64,
-        ctx: &crate::engine::write::WriteContext,
-        audit: &crate::engine::audit::AuditLog,
-    ) -> crate::engine::write::PointWriteResult {
-        use crate::engine::write::{PointWriteResult, RejectReason, WriteMode, WriteRequest};
-        let points = self.scheduler.points();
-        let collectors = self.scheduler.collectors();
-        let writes = [WriteRequest {
-            id: id.to_string(),
-            value,
-        }];
-        let mut results = super::write_service::execute_writes(
-            &points,
-            &collectors,
-            &self.metrics,
-            audit,
-            &writes,
-            WriteMode::Single,
-            ctx,
-        )
-        .await;
-        results.pop().unwrap_or_else(|| {
-            PointWriteResult::rejected(
-                id,
-                None,
-                None,
-                String::new(),
-                value,
-                RejectReason::NotFound,
-                format!("point {id} not found"),
-            )
-        })
     }
 }
 

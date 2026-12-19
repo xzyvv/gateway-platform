@@ -28,8 +28,7 @@ use gateway_core::engine::model::DataPoint;
 use gateway_core::north::mqtt::MqttClient;
 use gateway_core::north::{ConnectorHealth, NorthConnector, NorthDispatcher};
 use gateway_core::pipeline::{
-    CollectedBatch, ConvertEngine, EdgeProcessor, PipelineSpawnInputs, ProcessingPipeline,
-    RealtimeBus,
+    CollectedBatch, EdgeProcessor, PipelineSpawnInputs, ProcessingPipeline, RealtimeBus,
 };
 use gateway_core::queue::DataQueue;
 
@@ -151,7 +150,6 @@ async fn n1_one_collected_batch_is_delivered_exactly_once() {
     // 采集侧：pipeline 与 MQTT 共用同一队列（与 bootstrap 装配一致）
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
-        convert: ConvertEngine::empty(),
         virtual_points: gateway_core::pipeline::VirtualPointEngine::empty(),
         quality_rules: Arc::new(
             gateway_core::pipeline::quality_rules::QualityRuleRuntime::default(),
@@ -211,7 +209,6 @@ async fn n1_history_survives_when_mqtt_disabled() {
     // 不注册任何 connector —— 模拟「MQTT 未启用」的现场
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
-        convert: ConvertEngine::empty(),
         virtual_points: gateway_core::pipeline::VirtualPointEngine::empty(),
         quality_rules: Arc::new(
             gateway_core::pipeline::quality_rules::QualityRuleRuntime::default(),

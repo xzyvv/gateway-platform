@@ -5,9 +5,6 @@
 
 use super::*;
 
-/// 入站下行报文发送端槽位：Some = 订阅者已挂接可投递，None = 尚未挂接
-pub(super) type IncomingTxSlot = Option<mpsc::Sender<(String, Vec<u8>)>>;
-
 /// `run_event_loop` 的入参集合：所有共享状态通过 Arc 传入，装配点唯一，
 /// 用结构体承载以避免超长参数列表（clippy::too_many_arguments）。
 pub(super) struct EventLoopInputs {
@@ -16,9 +13,6 @@ pub(super) struct EventLoopInputs {
     /// r48-MQTT1：关停标志（与 shutdown 配合，见 mod.rs::wait_shutdown）
     pub(super) stopping: Arc<std::sync::atomic::AtomicBool>,
     pub(super) pending_ack: PendingAckQueue,
-    pub(super) incoming_tx: Arc<parking_lot::Mutex<IncomingTxSlot>>,
-    /// f5: 期望订阅表，ConnAck 成功后据此重新订阅（clean_session=true 会清空订阅）
-    pub(super) desired_subscriptions: Arc<parking_lot::Mutex<Vec<String>>>,
     pub(super) connected: Arc<std::sync::atomic::AtomicBool>,
     pub(super) outbox: Option<Arc<AsyncMutex<OutboxStore>>>,
     pub(super) replay_in_progress: Arc<std::sync::atomic::AtomicBool>,

@@ -1,6 +1,6 @@
 /* 北向配置 · 运行状态页签（真实数据来自 GET /api/north/status）
    目标：把「配置」和「运行」分开，运行状态不挤占目标参数表单；
-   只读展示通道连接 / 待发积压 / 累计发送 / 最近错误 / 实时广播丢帧 / 北向 Server。
+   只读展示通道连接 / 待发积压 / 累计发送 / 最近错误 / 实时广播丢帧。
    实时模式下进入页签立即刷新并按 5 秒轮询，页面隐藏或离开页签/页面时停止。 */
 const FW_ST_REFRESH_MS = 5000;
 let fwStTimer = 0;
@@ -109,7 +109,6 @@ function fwStRenderContent(data){
   const agg = (data && data.aggregated) || {};
   const channels = Array.isArray(data && data.channels) ? data.channels : [];
   const sinks = Array.isArray(data && data.sinks) ? data.sinks : [];
-  const servers = Array.isArray(data && data.servers) ? data.servers : [];
   const mqtt = channels.find(c => c && (c.type === 'mqtt' || c.name === 'mqtt')) || null;
   const wh = channels.find(c => c && (c.type === 'http' || c.name === 'webhook')) || null;
   const mqttPending = fwStNum(mqtt && mqtt.queue_length);
@@ -187,20 +186,15 @@ function fwStRenderContent(data){
     sinkTable +
     '</div>';
 
-  const serverChips = servers.length
-    ? '<div class="fw-st-chips">' + servers.map(s => '<span class="fw-st-chip">' +
-        fwStBadge(s.running ? 'ok' : 'bad', s.running ? '运行中' : '未运行') + fwStEsc(s.name) + '</span>').join('') + '</div>'
-    : '<div class="fw-st-sub">未配置北向 Server</div>';
-  const serverPanel = '<div class="fw-st-panel">' +
-    '<h4>北向 Server<span class="hint">OPC UA / Modbus 等对外服务</span></h4>' +
-    serverChips +
-    '<div class="fw-st-line" style="margin-top:8px"><span>通道健康判定</span>' +
+  const healthPanel = '<div class="fw-st-panel">' +
+    '<h4>通道健康判定<span class="hint">MQTT / Webhook</span></h4>' +
+    '<div class="fw-st-line"><span>健康状态</span>' +
       fwStBadge(data && data.healthy ? 'ok' : 'bad', data && data.healthy ? '健康' : '存在异常通道') + '</div>' +
     '<div class="fw-st-sub" style="margin-top:6px">数据来源 GET /api/north/status · 每 5 秒自动刷新（页面隐藏时暂停）</div>' +
     '</div>';
 
   return kpis + channelPanel +
-    '<div class="fw-st-cols">' + sinkPanel + serverPanel + '</div>';
+    '<div class="fw-st-cols">' + sinkPanel + healthPanel + '</div>';
 }
 function fwStRender(data, err){
   const body = document.getElementById('fwStBody');

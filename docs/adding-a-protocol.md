@@ -13,15 +13,13 @@
 | `src/south/protocol/registry.rs` | 协议注册表（`PROTOCOL_ENTRIES` 单一来源 + `VALID_PROTOCOLS`） |
 | `src/south/bus/mod.rs` | `BusManager`（串口/TCP 总线抽象，`transaction()` 收发） |
 | `src/south/bus/frame_buffer.rs` | 串口帧缓冲区（串行协议用） |
-| `src/south/protocol/skeleton/mod.rs` | 最小可运行骨架（复制改名即用） |
 
 ### 协议分类
 
-- **串行总线（RS485）**：`modbus` / `dlt645` / `cjt188` / `bacnet_mstp`
+- **串行总线（RS485）**：`modbus` / `dlt645` / `cjt188` / `iec101`
   - 需注册 `FrameExtractor`，从 `FrameBuffer` 提取完整帧
 - **TCP/UDP**：`opcua` / `iec104` / `bacnet` / `s7comm`
   - 用 `bus.tcp_addr` 作为连接端点，**不注册**帧提取器
-- **点位级特殊**：`gpio`（不走 Collector 注册，仅在 `VALID_PROTOCOLS` 登记）
 
 ### Feature Gate（编译期开关）
 
@@ -35,7 +33,7 @@
 ### 步骤 1：创建协议模块
 
 在 `src/south/protocol/` 下新建目录 `your_protocol/`，至少包含 `mod.rs`
-（有帧提取器时再加 `frames.rs`）。**直接复制 `skeleton/` 目录**是最快的起点。
+（有帧提取器时再加 `frames.rs`）。可参考现有协议目录（如 `modbus/`、`s7comm/`）按模板改写。
 
 ### 步骤 2：实现 Collector trait
 
@@ -79,7 +77,7 @@ pub trait Collector: Send + Sync {
 
 ## 三、可复制模板
 
-> 把 `your_protocol` 替换为你的协议名（全小写 + 下划线，如 `s7comm` / `bacnet_mstp`）。
+> 把 `your_protocol` 替换为你的协议名（全小写 + 下划线，如 `s7comm` / `mc`）。
 
 ### 模板 A：`your_protocol/mod.rs`
 
@@ -180,7 +178,6 @@ ProtocolEntry {
 | `serial_bcd_meter_writable()` | dlt645 / cjt188 | ✗ | ✓ | ✓ | ✗ |
 | `tcp_batch_write()` | opcua / iec104 / s7comm | ✓ | ✗ | ✓ | ✗ |
 | `bacnet_ip()` | BACnet/IP | ✓ | ✗ | ✓ | ✓ |
-| `bacnet_mstp()` | BACnet MS/TP | ✗ | ✓ | ✗ | ✓ |
 
 ```rust
 // 3) 底部加工厂函数（签名固定为 fn(port_name, bus, metrics) -> Arc<dyn Collector>）
@@ -203,7 +200,7 @@ pub mod your_protocol;
 
 ```toml
 [features]
-your_protocol = []   # 若依赖其它协议（如 bacnet-mstp = ["bacnet"]）在此声明
+your_protocol = []   # 若依赖其它协议在此声明
 ```
 
 ### 模板 E：自检清单

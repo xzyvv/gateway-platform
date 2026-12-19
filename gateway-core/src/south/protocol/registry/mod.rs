@@ -3,29 +3,11 @@
 //! 将「协议名 → Collector 构造函数」和「协议名 → 帧提取器」的映射集中管理。
 //! 新增协议只需在 [`PROTOCOL_ENTRIES`] 表追加一行，无需额外调用 register。
 //!
-//! # 快速开始：复制 `skeleton` 模板
-//!
-//! `src/south/protocol/skeleton/` 目录是最小可运行示例（RS485 串行协议骨架；
-//! 注意它只在测试构建下编译，见 `south/protocol/mod.rs` 的 `#[cfg(test)]`），
-//! 包含 `SkeletonCollector`、`extract_skeleton_frame` 和单元测试。
-//! 新增协议推荐流程：
-//!
-//! 1. `cp -r src/south/protocol/skeleton src/south/protocol/<your_protocol>`
-//! 2. 重命名 `SkeletonCollector` -> `YourProtocolCollector`，更新 `name()` 返回值
-//! 3. 在 `gateway-core/Cargo.toml` 的 `[features]` 新增 `your_protocol = []`，并加入 `all-protocols`
-//! 4. 在 [`super`]（`src/south/protocol/mod.rs`）追加
-//!    `#[cfg(feature = "your_protocol")] pub mod your_protocol;`
-//! 5. 在本文件 [`PROTOCOL_ENTRIES`] 追加注册项（见下方"最小示例"），同样用 `#[cfg(feature = "...")]` 门控
-//! 6. 在 `src/domain.rs` 的 [`VALID_PROTOCOLS`] 数组追加协议名并加 `#[cfg(feature = "...")]`
-//!    （本文件只是 re-export，该数组需手工维护，不会自动同步）
-//! 7. 运行 `cargo test -p gateway-core protocol::registry` 验证
-//!    `test_valid_protocols_match_entries` 与 `test_protocol_three_way_sync` 仍通过
-//!
 //! # 新增协议完整 checklist
 //!
 //! ## 代码
 //! - [ ] 在 `src/south/protocol/<protocol>/` 下创建 `mod.rs`，实现 `Collector` trait
-//! - [ ] 串行协议：在 `frames.rs` 实现 `extract_<protocol>_frame`（可参考 skeleton 模板中的 `extract_skeleton_frame`）
+//! - [ ] 串行协议：在 `frames.rs` 实现 `extract_<protocol>_frame`
 //! - [ ] TCP/UDP 协议：使用 `bus.tcp_addr` 作为连接端点，无需帧提取器
 //! - [ ] 在 `gateway-core/Cargo.toml` 的 `[features]` 新增 `<protocol> = []`，并加入 `all-protocols`
 //! - [ ] 在 `src/south/protocol/mod.rs` 追加 `#[cfg(feature = "<protocol>")] pub mod <protocol>;`
@@ -37,8 +19,6 @@
 //! - [ ] 在 `src/domain.rs` 的 [`VALID_PROTOCOLS`] 追加协议名并加 `#[cfg(feature = "<protocol>")]`
 //!   （该数组由 domain.rs 手工维护，本文件仅 re-export，**不会自动同步**；
 //!   `PROTOCOL_ENTRIES` 有项而数组漏加时，`test_valid_protocols_match_entries` 会失败）
-//! - [ ] 点位级协议（如 `gpio`）：不进 `PROTOCOL_ENTRIES`，仅在 [`VALID_PROTOCOLS`] 手动追加，
-//!   且 `gpio` 始终合法、不加 feature 门控
 //!
 //! ## 测试
 //! - [ ] 在 `<protocol>/tests.rs` 或 `mod.rs` 内 `#[cfg(test)] mod tests` 补充单元测试
@@ -47,7 +27,7 @@
 //!
 //! ## 命名约定
 //! - 协议名（`ProtocolEntry.name` 与 `VALID_PROTOCOLS`）：全小写 + 下划线
-//!   - 示例：`bacnet_mstp` / `iec104` / `dlt645`
+//!   - 示例：`iec104` / `dlt645`
 //! - 工厂函数：`create_<protocol>(port_name, bus) -> Arc<dyn Collector>`
 //! - 帧提取器：`extract_<protocol>_frame(buf, expected_len) -> Option<Vec<u8>>`
 //! - 模块目录：`src/south/protocol/<protocol>/{mod.rs, frames.rs, tests.rs}`
@@ -72,12 +52,10 @@
 //!
 //! # 协议分类
 //!
-//! - **串行总线**（RS485）：modbus / dlt645 / cjt188 / bacnet_mstp
+//! - **串行总线**（RS485）：modbus / dlt645 / cjt188 / iec101
 //!   - 需要 `FrameExtractor` 从 `FrameBuffer` 提取完整帧
 //! - **TCP/UDP**：opcua / iec104 / bacnet / s7comm
 //!   - 用 `bus.tcp_addr` 作为连接端点，不注册帧提取器
-//! - **GPIO 点位级**：gpio（不在 `PROTOCOL_ENTRIES` 中，单独处理）
-//!   - 但 `gpio` 必须出现在 `VALID_PROTOCOLS` 中，以便配置校验通过
 //!
 //! # 新协议接入深度指南
 //!
@@ -115,7 +93,7 @@
 //!
 //! ## 串行 vs TCP 数据流
 //!
-//! **串行协议**（modbus/dlt645/cjt188/bacnet_mstp）：
+//! **串行协议**（modbus/dlt645/cjt188/iec101）：
 //! 1. `BusManager` 从串口读字节到 `FrameBuffer`
 //! 2. 帧提取器从 `FrameBuffer` 提取完整帧
 //! 3. `Collector::read` 构造请求帧 → 通过 bus 发送 → 等待帧提取器返回响应
@@ -134,7 +112,6 @@
 //! ```
 //! - `protocol` 字段值必须与 `ProtocolEntry.name` / `VALID_PROTOCOLS` 一致
 //! - 配置校验由 `GatewayConfig::validate_all` 调用，非法 protocol 返回错误
-//! - 点位级协议（gpio）在 `points` 数组配置，不走 `devices`
 //!
 //! ## 错误处理
 //!
@@ -175,9 +152,7 @@ mod entries;
     feature = "iec104",
     feature = "bacnet",
     feature = "s7comm",
-    feature = "bacnet-mstp",
     feature = "mc",
-    feature = "fins",
     feature = "iec101"
 ))]
 mod factories;

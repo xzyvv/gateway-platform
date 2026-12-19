@@ -18,8 +18,8 @@ use gateway_core::engine::metrics::Metrics;
 use gateway_core::engine::model::DataPoint;
 use gateway_core::north::{ConnectorHealth, NorthConnector, NorthDispatcher};
 use gateway_core::pipeline::{
-    CollectedBatch, ConvertEngine, EdgeProcessor, PipelineSpawnInputs, ProcessingPipeline,
-    RealtimeBus, VirtualPointEngine,
+    CollectedBatch, EdgeProcessor, PipelineSpawnInputs, ProcessingPipeline, RealtimeBus,
+    VirtualPointEngine,
 };
 use gateway_core::queue::DataQueue;
 
@@ -130,7 +130,6 @@ async fn derived_virtual_point_reaches_queue_and_northbound() {
     let engine = VirtualPointEngine::new(vec![virtual_point("vp_power", "{u} * {i}")]);
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
-        convert: ConvertEngine::empty(),
         virtual_points: engine.clone(),
         quality_rules: Arc::new(
             gateway_core::pipeline::quality_rules::QualityRuleRuntime::default(),
@@ -204,7 +203,6 @@ async fn virtual_point_source_ts_equals_timestamp() {
     let engine = VirtualPointEngine::new(vec![virtual_point("vp_power", "{u} * {i}")]);
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
-        convert: ConvertEngine::empty(),
         virtual_points: engine.clone(),
         quality_rules: Arc::new(
             gateway_core::pipeline::quality_rules::QualityRuleRuntime::default(),
@@ -256,7 +254,6 @@ async fn derived_value_is_not_re_emitted_when_input_unchanged() {
     let engine = VirtualPointEngine::new(vec![virtual_point("vp_power", "{u} * {i}")]);
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
-        convert: ConvertEngine::empty(),
         virtual_points: engine.clone(),
         quality_rules: Arc::new(
             gateway_core::pipeline::quality_rules::QualityRuleRuntime::default(),

@@ -401,8 +401,8 @@
                   <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfUnit" checked><span>unit</span></label>
                   <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfSampleTs" checked><span>sampleTs</span></label>
                   <label class="fw-fld-chip opt"><input type="checkbox" id="fwJfQuality" checked><span>quality</span></label>
-                  <span class="fw-fld-grp">扩展<span class="fw-fld-tip">枚举转换命中时才输出，不受勾选控制</span></span>
-                  <span class="fw-fld-chip ctx" title="测点配置了枚举转换并命中时，附带文本标签 valueText">valueText</span>
+                  <span class="fw-fld-grp">扩展<span class="fw-fld-tip">测点带文本标签时输出，不受勾选控制</span></span>
+                  <span class="fw-fld-chip ctx" title="测点带文本标签时附带 valueText（历史兼容字段）">valueText</span>
                 </div>
                 <!-- 报警报文字段：全部由网关固定输出，没有可选项，所以只做字段说明不带勾选 -->
                 <div class="fw-fmt-fields" id="fwFmtFieldsAlarm" style="display:none">
@@ -431,7 +431,7 @@
                   <div class="fw-fmt-note">
                     <div><b id="fwFmtRouteLabel">Topic</b> <span id="fwFmtRoute"></span></div>
                     <div class="fwFmtDataNote"><b>报文体</b>：按设备分组的 JSON 数组（每台设备一条报文）；<b>必需</b>：pointId（测点 ID）、pointValue（测点值）、pointStatus（采集状态 1 成功 / 2 存疑 / 0 失败）、sampleTsMs（毫秒采集时间戳）—— 始终输出；<b>可选</b>：devName（顶层设备名）、latest（顶层实时 / 补传标记）、sendTs（顶层可读发送时间）、pointName（测点名）、unit（单位）、sampleTs（可读采集时间）、quality（质量戳 + 原因码 qualityReason）—— 按上方勾选决定是否输出，取消勾选后该字段从示例中省略；毫秒值 sendTsMs 恒输出，且放在 points 之前，平台解析时先拿到发送时间再看测点。</div>
-                    <div class="fwFmtDataNote">每个测点一条记录、值与状态合并：每条设备报文固定以 P00 设备在线状态点开头（本批有数据即在线：pointValue=1、pointStatus=1、quality=GOOD、sampleTsMs=发送时刻；若采集点里已有 P00 则不重复合成），其余测点 pointStatus 1=采集成功 / 2=采到但不可信 / 0=采集失败，BAD 测点 pointValue 输出 null（没采到值，不拿旧值冒充）；质量戳原文见可选的 quality 字段，qualityReason 仅非空时输出且格式为「场景:稳定码」（如 collect_failed:TIMEOUT、value:NON_FINITE、convert:NON_FINITE），GOOD 不输出原因码，不再单独发状态点；<b>latest</b> true = 实时批次，false = outbox 重放补传（可选）；<b>seq</b> 单调递增；<b>sendTs</b> 可读发送时间（可选）；<b>quality</b> 非 GOOD 时不更新平台当前值（可选）；枚举转换命中时测点额外带 <b>valueText</b> 文本标签（不受勾选控制）<span id="fwFmtProtoNote"></span></div>
+                    <div class="fwFmtDataNote">每个测点一条记录、值与状态合并：每条设备报文固定以 P00 设备在线状态点开头（本批有数据即在线：pointValue=1、pointStatus=1、quality=GOOD、sampleTsMs=发送时刻；若采集点里已有 P00 则不重复合成），其余测点 pointStatus 1=采集成功 / 2=采到但不可信 / 0=采集失败，BAD 测点 pointValue 输出 null（没采到值，不拿旧值冒充）；质量戳原文见可选的 quality 字段，qualityReason 仅非空时输出且格式为「场景:稳定码」（如 collect_failed:TIMEOUT、value:NON_FINITE），GOOD 不输出原因码，不再单独发状态点；<b>latest</b> true = 实时批次，false = outbox 重放补传（可选）；<b>seq</b> 单调递增；<b>sendTs</b> 可读发送时间（可选）；<b>quality</b> 非 GOOD 时不更新平台当前值（可选）；测点带文本标签时额外带 <b>valueText</b>（历史兼容字段，不受勾选控制）<span id="fwFmtProtoNote"></span></div>
                     <div class="fwFmtAlarmNote" style="display:none"><b>报警事件</b>：msgType=alarm；event=raise（触发）/ clear（恢复），同一事件持续触发只发一次 raise；ruleId / ruleName / level 标明是哪条规则、什么级别；pid / pointName / value / unit 是被监控测点的 ID、名称、越限值与单位；threshold 是规则阈值（如 &gt; 45 ℃）、hold 是持续秒数、firstAtMs 是持续起点、atMs 是本次事件时间、hits 是累计命中次数；value 在离线类事件里为 null。</div>
                     <div class="fwFmtAlarmNote" style="display:none">报警事件与数据共用同一份发送参数（超时 / 重试），但走独立入口：MQTT 默认发到 /gateway/{gwId}/alarm，可在 MQTT 参数里改「报警主题」；Webhook 发到「报警回调路径」，未配置时沿用数据回调路径<span id="fwFmtAlarmProtoNote"></span></div>
                     <div class="fwFmtLimitNote" id="fwFmtLimitNote"></div>
@@ -617,7 +617,7 @@
         <div>
           <div class="fp-crumb">网关 / 工具箱</div>
           <h1>运维工具</h1>
-          <div class="fp-sub">设备探测、报文解析、抓包回放等运维辅助工具集合</div>
+          <div class="fp-sub">设备探测、报文解析、抓包等运维辅助工具集合</div>
         </div>
         <div class="fp-actions"><span class="fp-stamp">独立工具面板，不影响采集配置</span></div>
       </div>

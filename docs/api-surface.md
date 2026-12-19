@@ -6,7 +6,7 @@
 
 **数据来源**：`gateway-api/src/web/mod.rs`（health 探针）+ `gateway-api/src/web/api/*/routes.rs`（各业务子域）。
 
-**统计**：14 个路由组 / 98 条唯一路径 / 122 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
+**统计**：14 个路由组 / 88 条唯一路径 / 100 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
 
 **鉴权说明**：`token` = 始终需要 `Authorization: Bearer <token>`；`token（allow_anon_read=true 时可匿名）` = 匿名只读开关打开时可不带 token；
 `无` = 公开端点。
@@ -35,17 +35,13 @@
 
 ## `alarm` — 报警规则与事件
 
-入口函数：`alarm_routes`；端点数：7
+入口函数：`alarm_routes`；端点数：3
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
-| GET | `/api/alarm-rules` | token（`allow_anon_read=true` 时可匿名） | `list_alarm_rules` |
 | GET | `/api/alarm-events` | token（`allow_anon_read=true` 时可匿名） | `get_alarm_events` |
 | GET | `/api/alarm-events/active` | token（`allow_anon_read=true` 时可匿名） | `get_active_alarms` |
 | PUT | `/api/alarm-rules` | token | `replace_alarm_rules` |
-| POST | `/api/alarm-rules` | token | `create_alarm_rule` |
-| PUT | `/api/alarm-rules/:id` | token | `update_alarm_rule` |
-| DELETE | `/api/alarm-rules/:id` | token | `delete_alarm_rule` |
 
 ## `audit` — 审计日志
 
@@ -81,11 +77,10 @@
 
 ## `devices` — 设备域（CRUD / 模板）
 
-入口函数：`devices_routes`；端点数：9
+入口函数：`devices_routes`；端点数：8
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
-| GET | `/api/devices` | token（`allow_anon_read=true` 时可匿名） | `list_devices` |
 | GET | `/api/devices/:id/points` | token（`allow_anon_read=true` 时可匿名） | `list_points` |
 | POST | `/api/devices` | token | `create_device` |
 | PUT | `/api/devices/:id` | token | `update_device` |
@@ -121,7 +116,7 @@
 
 ## `points` — 点位域（CRUD / 回收站 / 即时读写 / 虚拟点位 / 批量）
 
-入口函数：`points_routes`；端点数：19
+入口函数：`points_routes`；端点数：17
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
@@ -135,10 +130,8 @@
 | POST | `/api/point-tools/write` | token | `points_write_unified` |
 | GET | `/api/point-tools/virtual` | token（`allow_anon_read=true` 时可匿名） | `list_virtual_points` |
 | POST | `/api/point-tools/virtual` | token | `create_virtual_point` |
-| POST | `/api/point-tools/virtual/:id/recalc` | token | `recalc_virtual_point` |
 | PUT | `/api/point-tools/virtual/:id` | token | `update_virtual_point` |
 | DELETE | `/api/point-tools/virtual/:id` | token | `delete_virtual_point` |
-| GET | `/api/point-tools/offset` | token（`allow_anon_read=true` 时可匿名） | `offset_list` |
 | GET | `/api/point-tools/clone/devices` | token（`allow_anon_read=true` 时可匿名） | `clone_devices` |
 | POST | `/api/point-tools/find-replace/search` | token | `find_replace_search` |
 | POST | `/api/point-tools/find-replace/apply` | token | `find_replace_apply` |
@@ -147,32 +140,20 @@
 
 ## `protocol_tools` — 协议工具
 
-入口函数：`protocol_tools_routes`；端点数：32
+入口函数：`protocol_tools_routes`；端点数：20
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
 | GET | `/api/protocol-tools/auto-detect/run/:id` | token（`allow_anon_read=true` 时可匿名） | `get_auto_detect_result` |
-| GET | `/api/protocol-tools/register-scan` | token（`allow_anon_read=true` 时可匿名） | `list_register_scan_results` |
 | GET | `/api/protocol-tools/register-scan/:id` | token（`allow_anon_read=true` 时可匿名） | `get_register_scan_result` |
 | POST | `/api/protocol-tools/auto-detect/run` | token | `start_auto_detect` |
 | POST | `/api/protocol-tools/auto-detect/run/:id/stop` | token | `stop_auto_detect` |
 | POST | `/api/protocol-tools/register-scan` | token | `start_register_scan` |
-| DELETE | `/api/protocol-tools/register-scan/:id` | token | `delete_register_scan_result` |
 | POST | `/api/protocol-tools/register-scan/:id/suggestions` | token | `generate_register_suggestions` |
 | GET | `/api/protocol-tools/packet-capture/packets` | token（`allow_anon_read=true` 时可匿名） | `list_packets` |
-| GET | `/api/protocol-tools/packet-replay/sessions` | token（`allow_anon_read=true` 时可匿名） | `list_replay_sessions` |
-| GET | `/api/protocol-tools/packet-replay/sessions/:id` | token（`allow_anon_read=true` 时可匿名） | `get_replay_session` |
 | POST | `/api/protocol-tools/packet-capture/clear` | token | `clear_packets` |
-| POST | `/api/protocol-tools/packet-replay/sessions` | token | `save_replay_session` |
-| DELETE | `/api/protocol-tools/packet-replay/sessions/:id` | token | `delete_replay_session` |
-| POST | `/api/protocol-tools/packet-replay/sessions/:id/execute` | token | `execute_replay` |
 | GET | `/api/protocol-tools/packet-editor/presets` | token（`allow_anon_read=true` 时可匿名） | `list_presets` |
 | POST | `/api/protocol-tools/packet-editor/send` | token | `send_frame` |
-| GET | `/api/protocol-tools/convert/rules` | token（`allow_anon_read=true` 时可匿名） | `list_convert_rules` |
-| POST | `/api/protocol-tools/convert/rules` | token | `create_convert_rule` |
-| PUT | `/api/protocol-tools/convert/rules/:id` | token | `update_convert_rule` |
-| DELETE | `/api/protocol-tools/convert/rules/:id` | token | `delete_convert_rule` |
-| POST | `/api/protocol-tools/convert/rules/:id/toggle` | token | `toggle_convert_rule` |
 | GET | `/api/protocol-tools/simulator/registers` | token（`allow_anon_read=true` 时可匿名） | `list_sim_registers` |
 | GET | `/api/protocol-tools/simulator/status` | token（`allow_anon_read=true` 时可匿名） | `get_simulator_status` |
 | PUT | `/api/protocol-tools/simulator/registers/:addr` | token | `update_sim_register` |
@@ -205,7 +186,7 @@
 
 ## `system` — 系统（状态 / NTP / 指标 / 证书 / 看门狗 / 上行）
 
-入口函数：`system_routes`；端点数：21
+入口函数：`system_routes`；端点数：18
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
@@ -215,8 +196,6 @@
 | GET | `/api/ntp/status` | token（`allow_anon_read=true` 时可匿名） | `ntp_status` |
 | GET | `/api/metrics` | token（`allow_anon_read=true` 时可匿名） | `get_metrics` |
 | GET | `/api/north/status` | token（`allow_anon_read=true` 时可匿名） | `north_status` |
-| GET | `/api/north/targets` | token（`allow_anon_read=true` 时可匿名） | `get_north_targets` |
-| GET | `/api/north/presets` | token（`allow_anon_read=true` 时可匿名） | `get_north_presets` |
 | GET | `/api/health/disk/history` | token（`allow_anon_read=true` 时可匿名） | `disk_health_history` |
 | GET | `/api/watchdog/services` | token（`allow_anon_read=true` 时可匿名） | `list_services` |
 | GET | `/api/watchdog/events` | token（`allow_anon_read=true` 时可匿名） | `list_heal_events` |
@@ -225,7 +204,6 @@
 | POST | `/api/watchdog/services/:name/restart` | token | `restart_service` |
 | POST | `/api/certificates/upload` | token | `upload_certificate` |
 | POST | `/api/certificates/renew` | token | `renew_certificate` |
-| POST | `/api/webhook/test` | token | `test_webhook` |
 | POST | `/api/system/settings` | token | `update_system_settings` |
 | PUT | `/api/north/targets` | token | `replace_north_targets` |
 | PUT | `/api/north/presets` | token | `replace_north_presets` |

@@ -91,10 +91,6 @@ pub(crate) fn prepare_web_config(config: &GatewayConfig) -> Result<WebConfig> {
             cors_origins: None,
             allow_default_token: true,
             users: Vec::new(),
-            webhook_test_allow_hosts: Vec::new(),
-            webhook_test_block_private: false,
-            // P0/R1：预置演示会话默认关闭，只有演示 / 培训环境显式配置才注入。
-            demo_replay_sessions: false,
         }
     });
     if web_cfg.api_token.is_empty() {

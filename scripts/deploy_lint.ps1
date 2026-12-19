@@ -315,7 +315,7 @@ else {
             #  1) south/protocol/mod.rs 里 gate 住的协议模块（新增协议模块必然在这里出现）
             #  2) all-protocols / sku-* 的成员（发行集口径）
             # 不能用「所有非聚合 feature」——那会把 default / tracing /
-            # remote-shell / test-support 也算进来。
+            # test-support 也算进来。
             $protoSet = New-Object System.Collections.Generic.HashSet[string]
             $protoModText = ReadText "gateway-core/src/south/protocol/mod.rs"
             if ($null -ne $protoModText) {
@@ -1217,7 +1217,7 @@ Write-Host ""
 #
 # 1) **映射表不能漂移**。build-release.sh 的 PROTO_NAME_MAP 把 cargo feature
 #    映射成南向协议**注册名**（entries.rs 的 ProtocolEntry.name）。
-#    两者不是一一对应（opcua-client → opcua；bacnet-mstp → bacnet_mstp）。
+#    两者不是一一对应（opcua-client → opcua）。
 #    BUILD-INFO.protocols 写的是注册名 —— 写错的话 verify-deploy.sh 的
 #    「协议裁剪一致性」会拿它跟线上 /api/protocols 比对，必然失败。
 #    映射表与 entries.rs 是两份来源，靠这里逐条锁死。
@@ -1564,8 +1564,7 @@ Write-Host ""
 # ══════════════════════════════════════════════════════════
 # C20  出厂完整配置模板（P3-1b）
 #
-# 背景：gateway-core/config.json.example 是「配置片段示例」——缺 buses/points/mqtt
-# 等必填段，文件自身也写明不会被网关加载；交付方若拿它当整份配置，网关必然起不来。
+# 背景：缺 buses/points/mqtt 等必填段的配置片段直接当整份配置用，网关必然起不来。
 # 现场需要的是一份**开箱可加载**的初值，于是随包提供
 # gateway-core/deploy/config.factory.json。
 #
@@ -2085,7 +2084,7 @@ foreach ($t in $splitTargets) {
 # 所以这里逐个核对子模块文件在位。
 $splitSubmodules = @(
     @{ Main = "gateway-core/src/engine/metrics/scoped.rs";      Subs = @("scoped/tests.rs") },
-    @{ Main = "gateway-core/src/engine/monitor/remote_diag.rs"; Subs = @("remote_diag/log_archive.rs", "remote_diag/tail.rs", "remote_diag/shell.rs", "remote_diag/tests.rs") },
+    @{ Main = "gateway-core/src/engine/monitor/remote_diag.rs"; Subs = @("remote_diag/log_archive.rs", "remote_diag/tail.rs", "remote_diag/tests.rs") },
     @{ Main = "gateway-core/src/engine/monitor/host.rs";        Subs = @("host/parsers.rs", "host/linux.rs", "host/windows.rs", "host/other.rs", "host/tests.rs") }
 )
 foreach ($s in $splitSubmodules) {
@@ -2107,7 +2106,7 @@ foreach ($s in $splitSubmodules) {
 # （Rust 会因未使用的 mod 报警，但若有人把它塞进别的模块，孤儿就静默了）。
 $splitModDecls = @(
     @{ Main = "gateway-core/src/engine/metrics/scoped.rs";      Mods = @("tests") },
-    @{ Main = "gateway-core/src/engine/monitor/remote_diag.rs"; Mods = @("log_archive", "tail", "shell", "tests") },
+    @{ Main = "gateway-core/src/engine/monitor/remote_diag.rs"; Mods = @("log_archive", "tail", "tests") },
     @{ Main = "gateway-core/src/engine/monitor/host.rs";        Mods = @("parsers", "linux", "windows", "other", "tests") }
 )
 foreach ($m in $splitModDecls) {

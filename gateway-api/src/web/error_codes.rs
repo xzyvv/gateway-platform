@@ -105,7 +105,7 @@ pub const WRITE_UNCERTAIN: i32 = 5102;
 
 /// 未认证 / token 失效
 pub const UNAUTHORIZED: i32 = 8000;
-/// 越权访问他人资源（如回放会话归属不符）
+/// 越权访问他人资源（资源归属不符）
 pub const API_KEY_SCOPE: i32 = 8004;
 /// 拒绝通过普通配置写修改 web 凭据等敏感字段
 pub const SENSITIVE_FIELD_DENIED: i32 = 8005;

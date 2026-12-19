@@ -5,7 +5,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use super::{GatewayConfig, OpcuaConfig};
+use super::GatewayConfig;
 use crate::engine::error::{GatewayError, GatewayResult};
 
 /// Bug T13: 同进程内 tmp 文件名唯一性计数器。
@@ -135,8 +135,6 @@ impl ConfigLoader {
             .map_err(|e| GatewayError::Config(format!("decrypt config secrets failed: {}", e)))?;
         sanitize_legacy_ratios(&mut cfg);
         sanitize_legacy_snapshot_aggregation(&mut cfg);
-        let _ = sanitize_legacy_consumer_exclusivity(&mut cfg);
-        let _ = sanitize_legacy_opcua_anonymous(&mut cfg);
         cfg.validate_all().map_err(|errs| {
             GatewayError::Config(format!("validate config failed: {}", errs.join("; ")))
         })?;
@@ -245,8 +243,6 @@ impl ConfigLoader {
         })?;
         sanitize_legacy_ratios(&mut cfg);
         sanitize_legacy_snapshot_aggregation(&mut cfg);
-        let _ = sanitize_legacy_consumer_exclusivity(&mut cfg);
-        let _ = sanitize_legacy_opcua_anonymous(&mut cfg);
         cfg.validate_all().map_err(|errs| {
             GatewayError::Config(format!(
                 "reload validate config failed: {}",
@@ -312,65 +308,6 @@ fn sanitize_legacy_snapshot_aggregation(cfg: &mut GatewayConfig) {
             }
         }
     }
-}
-
-/// 存量配置的「双消费者」兜底：`mqtt.enabled` 与 `sim_consumer.enabled` 同时为真时
-/// 关掉模拟消费者。
-///
-/// 两者都是队列的 ack 消费者，同时开启会把同一批数据分流给两个消费者，表现为
-/// 「部分点位数据静默消失」。新增 [`GatewayConfig::validate_consumer_exclusivity`]
-/// 的 fail-fast 校验后，存量配置若同时打开两者会在 `validate_all()` 处阻断加载 ——
-/// 现场表现为**升级后网关起不来**。
-///
-/// 与 [`sanitize_legacy_ratios`] 同一策略：加载/热重载路径降级并留痕（保留 MQTT，
-/// 关掉仅用于排障的模拟消费者），Web 保存路径仍严格拒绝，避免新配置继续写入非法组合。
-///
-/// 返回 `true` 表示发生了降级（调用方需向用户/接口响应说明这次被改了）。
-/// 导出给配置导入路径复用——导入老版本备份同样属于「把存量配置拿回来继续用」，
-/// 应当与加载路径一致地降级，而不是把用户的恢复流程卡在 400 上。
-pub fn sanitize_legacy_consumer_exclusivity(cfg: &mut GatewayConfig) -> bool {
-    if cfg.mqtt.enabled && cfg.sim_consumer.enabled {
-        tracing::warn!(
-            "mqtt.enabled 与 sim_consumer.enabled 同时为真（两个消费者会分流同一批队列数据导致静默丢数），已按「关闭模拟消费者」加载；磁盘配置文件未改动，请在 Web 侧保存一次以固化（如需使用模拟消费者请先停用 MQTT）"
-        );
-        cfg.sim_consumer.enabled = false;
-        return true;
-    }
-    false
-}
-
-/// 存量 OPC UA 配置的匿名登录兜底：启用但既无用户、又未显式 `allow_anonymous` 时放行匿名。
-///
-/// 收紧后的 [`OpcuaConfig::semantic_error`] 会拒绝这种组合；而历史配置依赖
-/// 「`users` 为空即隐式匿名」的旧行为（旧 `user_token_ids` 在用户列表为空时
-/// 无条件注册匿名 token）。若直接在加载处阻断，现场表现为**升级后网关起不来**：
-/// 配置加载是启动第 1 步，Web Server 尚未监听，连改配置的界面都没有。
-///
-/// 与 [`sanitize_legacy_ratios`] 同一策略：加载/热重载路径降级并留痕（写日志、
-/// 不改磁盘文件），Web 保存路径仍由 `validate_all()` 严格拒绝，避免新配置继续
-/// 写入「启用但不可登录」的组合。
-///
-/// 返回 `true` 表示发生了降级（调用方需向用户/接口响应说明这次被改了）。
-fn sanitize_legacy_opcua_anonymous(cfg: &mut GatewayConfig) -> bool {
-    // 只处理顶层 OPC UA Server 配置：`buses[*].opcua` 是南向客户端
-    // （`OpcUaClientConfig`），没有匿名登录概念，不在此兜底。
-    match cfg.opcua.as_mut() {
-        Some(opcua) => sanitize_one_opcua_anonymous(opcua),
-        None => false,
-    }
-}
-
-fn sanitize_one_opcua_anonymous(opcua: &mut OpcuaConfig) -> bool {
-    if !opcua.enabled || opcua.allow_anonymous || !opcua.users.is_empty() {
-        return false;
-    }
-    tracing::warn!(
-        "opcua: 已启用 OPC UA 但未配置用户且未显式放行匿名（旧版本按「用户列表为空即匿名」处理），\
-         为保证升级后网关能启动，本次加载已放行匿名；磁盘配置未改动，请在 Web 侧保存一次以固化，\
-         并建议先配置用户名/密码用户后再关闭匿名"
-    );
-    opcua.allow_anonymous = true;
-    true
 }
 
 /// 原子写入：tmp + fsync + rename，失败清理。

@@ -188,15 +188,12 @@ fn p0_3_opcua_bus_credentials_encrypt_roundtrip() {
 //   3) 加解密往返还原明文（保证重启 load 后凭据仍可用）
 #[test]
 fn c5_encrypt_config_secrets_roundtrip_and_idempotent() {
-    use crate::config::{CellularConfig, GatewayConfig, WebConfig};
+    use crate::config::{GatewayConfig, WebConfig};
 
     const PLAIN_WEB_TOKEN: &str = "web-token-plain";
     const PLAIN_WEB_PWHASH: &str = "pbkdf2$1000$salt$hash-plain";
     const PLAIN_MQTT_USER: &str = "mqtt-user-plain";
     const PLAIN_MQTT_PASS: &str = "mqtt-pass-plain";
-    const PLAIN_CELL_USER: &str = "cell-user-plain";
-    const PLAIN_CELL_PASS: &str = "cell-pass-plain";
-    const PLAIN_CELL_PIN: &str = "1234";
 
     // 构造一份「内存中已是明文」的配置（等价于 load() 解密后的状态）
     let mut cfg = GatewayConfig::default();
@@ -211,14 +208,6 @@ fn c5_encrypt_config_secrets_roundtrip_and_idempotent() {
     cfg.mqtt.username = Some(PLAIN_MQTT_USER.to_string());
     cfg.mqtt.password = Some(PLAIN_MQTT_PASS.to_string());
 
-    let cell = CellularConfig {
-        username: PLAIN_CELL_USER.to_string(),
-        password: PLAIN_CELL_PASS.to_string(),
-        pin: Some(PLAIN_CELL_PIN.to_string()),
-        ..Default::default()
-    };
-    cfg.cellular = Some(cell);
-
     // 1) 加密：所有覆盖字段都必须带 enc: 前缀
     encrypt_config_secrets(&mut cfg).expect("encrypt must succeed on a normal host");
     let web = cfg.web.as_ref().unwrap();
@@ -232,14 +221,6 @@ fn c5_encrypt_config_secrets_roundtrip_and_idempotent() {
         is_encrypted(cfg.mqtt.password.as_deref().unwrap()),
         "mqtt.password 未加密"
     );
-    let cell = cfg.cellular.as_ref().unwrap();
-    assert!(is_encrypted(&cell.username), "cellular.username 未加密");
-    assert!(is_encrypted(&cell.password), "cellular.password 未加密");
-    assert!(
-        is_encrypted(cell.pin.as_deref().unwrap()),
-        "cellular.pin 未加密"
-    );
-
     // 2) 幂等：对已加密字段再次加密必须保持不变（否则会双重加密成 enc:enc:...）
     let token_after_first = cfg.web.as_ref().unwrap().api_token.clone();
     encrypt_config_secrets(&mut cfg).expect("second encrypt must be a no-op");
@@ -256,10 +237,6 @@ fn c5_encrypt_config_secrets_roundtrip_and_idempotent() {
     assert_eq!(web.password_hash, PLAIN_WEB_PWHASH);
     assert_eq!(cfg.mqtt.username.as_deref(), Some(PLAIN_MQTT_USER));
     assert_eq!(cfg.mqtt.password.as_deref(), Some(PLAIN_MQTT_PASS));
-    let cell = cfg.cellular.as_ref().unwrap();
-    assert_eq!(cell.username, PLAIN_CELL_USER);
-    assert_eq!(cell.password, PLAIN_CELL_PASS);
-    assert_eq!(cell.pin.as_deref(), Some(PLAIN_CELL_PIN));
 }
 
 /// P0-9：webhook.headers 中的 Authorization 等凭据必须加密落盘，往返还原，空值跳过。

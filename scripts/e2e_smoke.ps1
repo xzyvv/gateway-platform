@@ -105,13 +105,8 @@ try {
     $cfg.points = @()
     $cfg.devices = $null
     $cfg.mqtt.enabled = $false
-    $cfg.sim_consumer.enabled = $false
     $cfg.ntp = [pscustomobject]@{ server = "127.0.0.1"; sync_interval = 3600 }
     $cfg.webhook = $null
-    $cfg.cellular = $null
-    $cfg.opcua = $null
-    $cfg.modbus_server = $null
-    $cfg.modbus_passthrough = $null
     $cfg.telemetry = $null
     $cfg.license = $null
     $cfg.self_heal = $null
@@ -125,7 +120,6 @@ try {
         allow_default_token = $true
         realtime_buffer = 1024
         cors_origins = @()
-        demo_replay_sessions = $false
     }
     $json = $cfg | ConvertTo-Json -Depth 20
     $utf8NoBom = New-Object System.Text.UTF8Encoding($false)
@@ -176,13 +170,7 @@ try {
     Assert-True (@($validated.data.issues).Count -ge 0) "/api/config/validate 缺少 issues 数组"
     Write-Host "[ok] 4-5/8 配置读取/校验通过"
 
-    # ---- 6. R1 回归：生产默认不得注入预置演示会话 ----
-    $replay = Invoke-Api "GET" "/api/protocol-tools/packet-replay/sessions" $auth
-    Assert-True ($replay.code -eq 0) "回放会话列表 code=$($replay.code)"
-    Assert-True (@($replay.data).Count -eq 0) "默认配置下回放会话应为空，实际 $(@($replay.data).Count) 条（web.demo_replay_sessions 未关闭？）"
-    Write-Host "[ok] 6/8 回放会话未被演示数据污染"
-
-    # ---- 7. 协议注册表 + 诊断 + 健康报告 ----
+    # ---- 6-8. 协议注册表 + 诊断 + 健康报告 ----
     $protocols = Invoke-Api "GET" "/api/protocols" $auth
     Assert-True ($protocols.code -eq 0) "/api/protocols code=$($protocols.code)"
     Assert-True (@($protocols.data).Count -ge 1) "/api/protocols 未返回任何协议"
@@ -191,7 +179,7 @@ try {
     $health = Invoke-Api "GET" "/api/health/report" $auth
     Assert-True ($health.code -eq 0) "/api/health/report code=$($health.code)"
     Assert-True ($null -ne $health.data) "/api/health/report 返回空 data"
-    Write-Host "[ok] 7-8/8 协议/诊断/健康报告通过"
+    Write-Host "[ok] 6-8/8 协议/诊断/健康报告通过"
 
     Write-Host "[smoke] PASS 真实进程端到端冒烟通过"
 }

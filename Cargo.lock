@@ -1927,7 +1927,6 @@ dependencies = [
  "thiserror 1.0.69",
  "tokio",
  "tokio-serial",
- "tokio-util",
  "tracing",
  "tracing-appender",
  "tracing-opentelemetry",

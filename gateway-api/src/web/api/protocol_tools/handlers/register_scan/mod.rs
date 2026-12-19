@@ -24,7 +24,7 @@ mod scan;
 mod tests;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use crate::web::services::protocol_capabilities_of as protocol_capabilities;
@@ -104,11 +104,9 @@ pub struct ScanBody {
 /// 单次寄存器扫描最大地址跨度（纵深防御，沿用 V1）
 const MAX_REGISTER_SCAN_RANGE: i64 = 65_536;
 
-/// 扫描任务在注册表中的条目：结果可被后台任务增量写、GET 增量读；
-/// `cancel` 由 DELETE `/register-scan/:id` 置位（删除即先中止再移除，P3-4 移除了独立 /stop 路由）。
+/// 扫描任务在注册表中的条目：结果可被后台任务增量写、GET 增量读。
 struct ScanEntry {
     result: Arc<Mutex<ScanResult>>,
-    cancel: Arc<AtomicBool>,
 }
 
 /// 进程内扫描结果注册表（**临时态**：不入库、不落盘，重启即失，
@@ -202,8 +200,8 @@ pub(crate) async fn start_register_scan(
         }
     }
 
-    // ── 按协议分叉的合法域校验：mc（站号/软元件地址）与 fins（节点号/地址）
-    //    的宽度与 Modbus 不同，必须在拿到总线配置（协议名）之后才能判定。
+    // ── 按协议分叉的合法域校验：mc（站号/软元件地址）的宽度与 Modbus 不同，
+    //    必须在拿到总线配置（协议名）之后才能判定。
     let protocol = lease.bus.protocol.to_ascii_lowercase();
     if let Err(msg) =
         judge::validate_params(&protocol, body.slave_id, body.start_addr, body.end_addr)
@@ -241,7 +239,6 @@ pub(crate) async fn start_register_scan(
             id.clone(),
             ScanEntry {
                 result: entry.clone(),
-                cancel: cancel.clone(),
             },
         );
     }
@@ -270,35 +267,6 @@ pub(crate) async fn get_register_scan_result(
 ) -> Result<Json<ApiResponse<Option<ScanResult>>>, ApiError> {
     let r = RESULTS.lock().get(&id).map(|e| e.result.lock().clone());
     Ok(Json(ApiResponse::ok(r)))
-}
-
-pub(crate) async fn list_register_scan_results(
-    State(_state): State<Arc<AppState>>,
-) -> Result<Json<ApiResponse<Vec<ScanResult>>>, ApiError> {
-    let map = RESULTS.lock();
-    let mut list: Vec<(i64, ScanResult)> = map
-        .values()
-        .map(|e| {
-            let r = e.result.lock().clone();
-            (r.created_at_ms, r)
-        })
-        .collect();
-    list.sort_by_key(|a| std::cmp::Reverse(a.0));
-    Ok(Json(ApiResponse::ok(
-        list.into_iter().take(10).map(|(_, r)| r).collect(),
-    )))
-}
-
-pub(crate) async fn delete_register_scan_result(
-    State(_state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> Result<Json<ApiResponse<()>>, ApiError> {
-    // 删除前先尝试中止（若仍在运行），避免后台任务继续写已删除条目
-    if let Some(e) = RESULTS.lock().get(&id) {
-        e.cancel.store(true, Ordering::Relaxed);
-    }
-    RESULTS.lock().remove(&id);
-    Ok(Json(ApiResponse::ok(())))
 }
 
 pub(crate) async fn generate_register_suggestions(

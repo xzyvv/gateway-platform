@@ -12,7 +12,7 @@ const TB_LOCAL_TOOLS = [
 const TB_LIVE_TOOLS = [
   {id:'detect',  name:'设备探测',          desc:'从站扫描、参数确认、寄存器扫描一站式完成', badge:'后端真实', hint:'① 从站扫描 · ② 参数确认 · ③ 寄存器扫描与点位建议；探测会独占总线，请先暂停目标总线采集', icon:'i-search', live:true},
   {id:'pktsend', name:'报文发送',          desc:'向目标总线真实下发 HEX 帧，支持预置帧、协议诊断与字段字典', badge:'后端真实', hint:'真实占用总线发送：先暂停总线采集再下发；支持预置帧、超时设置、协议诊断与点位字段字典', icon:'i-upload', live:true},
-  {id:'capture', name:'抓包与回放',        desc:'查看实时帧快照，并用录制会话对目标总线做真实回放比对', badge:'后端真实', hint:'抓包来自真实总线帧快照；回放逐帧重发请求并与录制响应比对（需先暂停总线采集）', icon:'i-file', live:true},
+  {id:'capture', name:'抓包',              desc:'查看实时总线帧快照与抓包缓存管理', badge:'后端真实', hint:'抓包来自真实总线帧快照，可设置条数上限、刷新列表或清空缓存', icon:'i-file', live:true},
   {id:'sim',     name:'从站模拟器',        desc:'启动 Modbus TCP 从站模拟器，在线改寄存器值供外部主站读取', badge:'后端真实', hint:'仅 Modbus TCP（MBAP），默认只监听 127.0.0.1；寄存器为内存态，进程重启恢复默认', icon:'i-device', live:true},
   {id:'iec104',  name:'IEC104 IOA 读取',   desc:'未建点位也可按 IOA 直接总召唤读取从站实时值', badge:'后端真实', hint:'POST /api/protocol-tools/iec104/ioa-read：给总线 + IOA 列表返回命中值与全站快照', icon:'i-activity', live:true}
 ];
@@ -606,22 +606,7 @@ function tbLiveBody(id){
           <button class="btn-light danger" id="tbLvCapClear" type="button">清空抓包缓存</button>
         </div>
       </div>
-      <div class="fp-out" id="tbLvCapOut" style="max-height:180px;overflow:auto">点击刷新抓包：读取真实总线帧快照（/api/protocol-tools/packet-capture/packets）。</div>
-      <div class="fp-sep"></div>
-      <div class="fp-fsec">回放会话<span class="tag">POST /sessions/:id/execute</span></div>
-      <div class="fp-frow">
-        <div class="fld"><label>回放会话</label><select id="tbLvReplaySess"><option value="">加载中…</option></select></div>
-        <div class="fld"><label>目标总线</label><select id="tbLvReplayBus">${tbLvBusOpts()}</select></div>
-        <div class="fld"><label>帧超时 (ms)</label><input id="tbLvReplayTimeout" value="1500" inputmode="numeric" /></div>
-        <div class="fld"><label>帧间隔 (ms)</label><input id="tbLvReplayGap" value="200" inputmode="numeric" /></div>
-      </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
-        <label class="tb-check"><input type="checkbox" id="tbLvReplayStop" />首个不匹配/错误即停止</label>
-        <button class="btn-light pri" id="tbLvReplayGo" type="button">执行回放</button>
-        <button class="btn-light" id="tbLvReplayLoad" type="button">刷新会话</button>
-        <button class="btn-light danger" id="tbLvReplayDel" type="button">删除所选会话</button>
-      </div>
-      <div class="fp-out" id="tbLvReplayOut">选择会话与目标总线后执行回放：逐帧下发并对比录制响应（阻塞执行，可能耗时数秒）。</div>`;
+      <div class="fp-out" id="tbLvCapOut" style="max-height:280px;overflow:auto">点击刷新抓包：读取真实总线帧快照（/api/protocol-tools/packet-capture/packets）。</div>`;
   }
   if(id === 'sim'){
     return `
@@ -685,8 +670,8 @@ function tbBindLive(id){
       const sel = $('#tbLvDiagProto');
       if(!sel) return;
       const arr = Array.isArray(list) ? list : [];
-      sel.innerHTML = arr.map(p => `<option value="${tbLvEsc(p.name || '')}">${tbLvEsc((p.label || p.name || '') + ' (' + (p.name || '') + ')')}</option>`).join('') || '<option value="s7comm">s7comm</option><option value="bacnet">bacnet</option><option value="gpio">gpio</option>';
-    }).catch(() => { const sel = $('#tbLvDiagProto'); if(sel) sel.innerHTML = '<option value="s7comm">s7comm</option><option value="bacnet">bacnet</option><option value="gpio">gpio</option>'; });
+      sel.innerHTML = arr.map(p => `<option value="${tbLvEsc(p.name || '')}">${tbLvEsc((p.label || p.name || '') + ' (' + (p.name || '') + ')')}</option>`).join('') || '<option value="s7comm">s7comm</option><option value="bacnet">bacnet</option>';
+    }).catch(() => { const sel = $('#tbLvDiagProto'); if(sel) sel.innerHTML = '<option value="s7comm">s7comm</option><option value="bacnet">bacnet</option>'; });
     const out = () => $('#tbLvPktOut');
     const send = $('#tbLvPktSend');
     if(send) send.addEventListener('click', () => tbLvReq(send, async () => {
@@ -877,46 +862,6 @@ function tbBindLive(id){
       await GwApi.clearProtocolPackets();
       toast('抓包缓存已清空');
       await loadCap();
-    }));
-    const sessSel = $('#tbLvReplaySess');
-    let sessions = [];
-    const loadSessions = async () => {
-      if(!sessSel) return;
-      const list = await GwApi.getReplaySessions();
-      sessions = Array.isArray(list) ? list : [];
-      sessSel.innerHTML = sessions.length
-        ? sessions.map(s => `<option value="${tbLvEsc(s.id || '')}">${tbLvEsc((s.name || s.id || '') + ' · ' + (s.device_name || '') + ' · ' + (s.packet_count || (s.packets || []).length) + ' 帧')}</option>`).join('')
-        : '<option value="">暂无回放会话（web.demo_replay_sessions 默认关闭）</option>';
-    };
-    tbLvReq(null, loadSessions).catch(() => {});
-    const rLoad = $('#tbLvReplayLoad');
-    if(rLoad) rLoad.addEventListener('click', () => tbLvReq(rLoad, loadSessions));
-    const rGo = $('#tbLvReplayGo');
-    if(rGo) rGo.addEventListener('click', () => tbLvReq(rGo, async () => {
-      const id = (sessSel || {}).value || '';
-      const bus = ($('#tbLvReplayBus') || {}).value || '';
-      const timeout = Number(($('#tbLvReplayTimeout') || {}).value || 1500);
-      const gap = Number(($('#tbLvReplayGap') || {}).value || 200);
-      const stopOn = !!($('#tbLvReplayStop') || {}).checked;
-      if(!id){ toast('请选择回放会话'); return; }
-      if(!bus){ toast('请选择目标总线'); return; }
-      if(!confirm('确定向总线「' + bus + '」真实回放会话「' + id + '」？会逐帧下发请求并对比响应，请先暂停该总线采集。')) return;
-      const box = $('#tbLvReplayOut'); if(box) box.innerHTML = '<span class="k">正在回放 ' + tbLvEsc(id) + ' 到 ' + tbLvEsc(bus) + '…</span>';
-      const r = await GwApi.executeReplaySession(id, { bus: bus, timeout_ms: isFinite(timeout) ? timeout : 1500, interval_ms: isFinite(gap) ? gap : 200, stop_on_mismatch: stopOn });
-      const rs = (r && Array.isArray(r.results)) ? r.results : [];
-      if(box) box.innerHTML = `<span class="k">终态</span> ${tbLvEsc(r.terminal || '')} · 计划 ${tbLvEsc(String(r.planned || 0))} 帧 · 实际 ${tbLvEsc(String(r.total || rs.length))} 帧 · 一致 <span class="pt-res-ok">${tbLvEsc(String(r.match || 0))}</span> · 不一致 <span class="pt-res-warn">${tbLvEsc(String(r.mismatch || 0))}</span> · 失败 <span class="pt-res-err">${tbLvEsc(String(r.failed || 0))}</span>\n`
-        + (rs.length ? '<table class="fp-table" style="margin-top:6px"><thead><tr><th>帧</th><th>请求</th><th>期望响应</th><th>实际响应</th><th>状态</th><th>耗时</th></tr></thead><tbody>'
-          + rs.map(x => `<tr><td>${tbLvEsc(x.packet_id || '')}</td><td class="mono">${tbLvEsc(String(x.request_hex || '').slice(0, 60))}</td><td class="mono">${tbLvEsc(String(x.expected_response_hex || '').slice(0, 60))}</td><td class="mono">${tbLvEsc(String(x.actual_response_hex || '').slice(0, 60))}</td><td>${tbLvEsc(x.status || '')}${x.error ? ' · ' + tbLvEsc(x.error) : ''}</td><td>${tbLvEsc(String(x.latency_ms === undefined ? '—' : x.latency_ms))} ms</td></tr>`).join('')
-          + '</tbody></table>' : '');
-    }));
-    const rDel = $('#tbLvReplayDel');
-    if(rDel) rDel.addEventListener('click', () => tbLvReq(rDel, async () => {
-      const id = (sessSel || {}).value || '';
-      if(!id){ toast('请选择要删除的会话'); return; }
-      if(!confirm('确定删除回放会话「' + id + '」？')) return;
-      await GwApi.deleteReplaySession(id);
-      toast('已删除回放会话');
-      await loadSessions();
     }));
   }
   if(id === 'sim'){

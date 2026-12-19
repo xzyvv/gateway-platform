@@ -141,7 +141,7 @@ use crate::config::modbus_display_address;
 
 /// 把历史模板里的数据类型别名（`uint16` / `float` / `double` …）统一成规范名。
 ///
-/// 只处理统一数值解码族（modbus / mc / fins / dlt645 / cjt188）：`parse_data_type`
+/// 只处理统一数值解码族（modbus / mc / dlt645 / cjt188）：`parse_data_type`
 /// 本来就接受这些别名，采集结果不受影响，统一是为了让模板列表/表单与新下拉一致
 /// （否则下拉里没有该值，用户以为配错了）。
 /// IEC104 的 `float` / `single` / `normalized`、S7 的 `word` / `real` 是该协议自己的

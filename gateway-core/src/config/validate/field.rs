@@ -183,10 +183,8 @@ pub(crate) fn validate_byte_order(b: &str) -> Result<(), ValidationError> {
 /// 该字段直接交给 TCP/UDP 连接器解析，格式错误（缺端口、端口非数字）只会在建连时
 /// 表现为「连不上」，与设备离线无法区分，故在配置阶段 fail-fast。
 ///
-/// 部分协议在端点之后追加查询串表达协议参数，或整串就是参数：
+/// 部分协议在端点之后追加查询串表达协议参数：
 /// - S7comm：`host:102?rack=0&slot=2`
-/// - FINS UDP：`host:9600?node=NN`
-/// - BACnet MSTP：`master=0&max_master=127`（无 host:port，纯参数串）
 ///
 /// 因此先剥离 `?` 之后的查询串；若剩下一段不含 `:`，按「纯 `key=value` 参数串」放行，
 /// 否则按 `host:port` 校验。
@@ -196,7 +194,7 @@ pub(crate) fn validate_tcp_addr(addr: &str) -> Result<(), ValidationError> {
         Some((e, q)) => (e, q),
         None => (trimmed, ""),
     };
-    // BACnet MSTP 的 tcp_addr 是主站参数串，没有 host:port。
+    // 部分协议端点可能仅为 key=value 参数串（没有 host:port）。
     if !endpoint.contains(':') && query.is_empty() && is_key_value_pairs(endpoint) {
         return Ok(());
     }
@@ -363,7 +361,7 @@ pub(crate) fn validate_protocol(p: &str) -> Result<(), validator::ValidationErro
 pub(crate) fn uses_numeric_decode(protocol: &str) -> bool {
     matches!(
         protocol.to_ascii_lowercase().as_str(),
-        "modbus" | "mc" | "fins" | "dlt645" | "cjt188"
+        "modbus" | "mc" | "dlt645" | "cjt188"
     )
 }
 
@@ -382,15 +380,9 @@ mod tcp_addr_tests {
         assert!(validate_tcp_addr("192.168.1.10:102?rack=0&slot=2").is_ok());
     }
 
-    /// FINS UDP 在端点后携带节点号查询串，配置层不应拒绝。
+    /// 纯 key=value 参数串（没有 host:port）不能被当作缺端口拒绝。
     #[test]
-    fn fins_udp_query_string_is_valid() {
-        assert!(validate_tcp_addr("192.168.1.10:9600?node=3").is_ok());
-    }
-
-    /// BACnet MSTP 的 tcp_addr 是主站参数串，没有 host:port，不能被当作缺端口拒绝。
-    #[test]
-    fn bacnet_mstp_param_string_is_valid() {
+    fn param_string_is_valid() {
         assert!(validate_tcp_addr("master=0&max_master=127").is_ok());
         assert!(validate_tcp_addr("master=5").is_ok());
     }

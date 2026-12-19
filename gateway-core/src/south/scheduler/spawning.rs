@@ -72,7 +72,7 @@ fn breaker_key(group: &str, p: &PointConfig) -> String {
 }
 
 impl Scheduler {
-    /// 统一采集任务孵化（所有协议：modbus/dlt645/cjt188/gpio/opcua/iec104/bacnet/s7comm/...）
+    /// 统一采集任务孵化（所有已注册的南向协议）
     ///
     /// 通过 `Collector::read_batch_with_slots` 统一读取（共享进度槽，超时不丢已完成点）：
     /// - Modbus 在 read_batch_with_slots 内部按 (slave_id, fc) 批量合并并逐结果写槽

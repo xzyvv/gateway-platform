@@ -3,7 +3,7 @@
 //! 引擎能力（配置/采集/北向/队列等，Web API 已拆至 gateway-api）；完整启动流程（13 步）已迁至
 //! `gatewayd` 二进制 crate，本库仅保留启动期共享支撑 [`support`]：
 //! 1. 加载配置  2. 日志  3. Watchdog  4. NTP
-//! 5. GPIO  6. BusManager  7. Collector  8. DataQueue
+//! 5. BusManager  6. Collector  7. DataQueue
 //! 9. MQTT  10. Lua  11. EdgeProcessor+Pipeline
 //! 12. Scheduler  13. Web Server + HA
 

@@ -1,4 +1,4 @@
-//! 调试总线访问层（P0-1：真实帧下发 / 报文回放）
+//! 调试总线访问层（真实帧下发 / 报文编辑器 / 从站扫描）
 //!
 //! 位置说明：本模块放在 `web/` 而非 `web/api/`。`arch_deps` 只约束 `web/api`
 //! 不得直接触摸 `gateway_core::south`；这里正是把 core 的总线能力收敛成
@@ -25,18 +25,14 @@ pub const MAX_FRAME_BYTES: usize = 512;
 pub const DEFAULT_TIMEOUT_MS: u64 = 1500;
 /// 单帧等待超时上限（ms）：超过则截断，避免一个调试请求把总线吊死
 pub const MAX_TIMEOUT_MS: u64 = 10_000;
-/// 相邻回放帧间隔默认值（ms）
-pub const DEFAULT_INTERVAL_MS: u64 = 200;
-/// 相邻回放帧间隔下限（ms）：保护 RTU 半双工总线，避免连发导致从站丢帧
+/// 相邻探测间隔下限（ms）：保护 RTU 半双工总线，避免连发导致从站丢帧
 pub const MIN_INTERVAL_MS: u64 = 20;
-/// 单次回放执行总时长硬上限
-pub const MAX_REPLAY_DURATION: Duration = Duration::from_secs(300);
 /// 从站扫描单地址探测超时默认值（ms）：扫描是批量探测，默认比单帧下发短，
 /// 避免 247 地址全超时的极端场次拖满时长上限（契约 p0-2 §2）
 pub const DEFAULT_SCAN_TIMEOUT_MS: u64 = 500;
 /// 从站扫描相邻探测间隔默认值（ms）
 pub const DEFAULT_SCAN_INTERVAL_MS: u64 = 50;
-/// 单次从站扫描总时长硬上限（与回放同值但语义独立，契约 p0-2 §6.2）
+/// 单次从站扫描总时长硬上限（契约 p0-2 §6.2）
 pub const MAX_SCAN_DURATION: Duration = Duration::from_secs(300);
 
 // ===== 抓包帧日志门面（A 档：本网关收发帧） =====
@@ -265,22 +261,9 @@ pub fn to_hex(bytes: &[u8]) -> String {
         .join(" ")
 }
 
-/// HEX 归一化（去空白、统一大写），供回放逐帧对比使用（契约 §4 比较规则 2）
-pub fn normalize_hex(hex: &str) -> String {
-    hex.split_whitespace()
-        .collect::<String>()
-        .to_ascii_uppercase()
-}
-
 /// 把调用方传入的超时截断到 `[1, MAX_TIMEOUT_MS]`；缺省用 [`DEFAULT_TIMEOUT_MS`]
 pub fn clamp_timeout_ms(v: Option<u64>) -> u64 {
     v.unwrap_or(DEFAULT_TIMEOUT_MS).clamp(1, MAX_TIMEOUT_MS)
-}
-
-/// 把调用方传入的回放间隔截断到 `[MIN_INTERVAL_MS, MAX_TIMEOUT_MS]`；缺省用默认值
-pub fn clamp_interval_ms(v: Option<u64>) -> u64 {
-    v.unwrap_or(DEFAULT_INTERVAL_MS)
-        .clamp(MIN_INTERVAL_MS, MAX_TIMEOUT_MS)
 }
 
 /// 可取消的间隔等待：每 50ms 检查一次取消条件，避免配置了长间隔（现已钳制上限）
@@ -340,22 +323,10 @@ mod tests {
     }
 
     #[test]
-    fn normalize_hex_去空白并大写() {
-        assert_eq!(normalize_hex(" 01 03  ab CD "), "0103ABCD");
-    }
-
-    #[test]
     fn clamp_timeout_截断到上限且保留缺省() {
         assert_eq!(clamp_timeout_ms(None), DEFAULT_TIMEOUT_MS);
         assert_eq!(clamp_timeout_ms(Some(0)), 1);
         assert_eq!(clamp_timeout_ms(Some(99_999)), MAX_TIMEOUT_MS);
-    }
-
-    #[test]
-    fn clamp_interval_不低于下限() {
-        assert_eq!(clamp_interval_ms(None), DEFAULT_INTERVAL_MS);
-        assert_eq!(clamp_interval_ms(Some(0)), MIN_INTERVAL_MS);
-        assert_eq!(clamp_interval_ms(Some(u64::MAX)), MAX_TIMEOUT_MS);
     }
 
     #[test]

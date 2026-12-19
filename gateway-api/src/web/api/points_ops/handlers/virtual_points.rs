@@ -1,10 +1,9 @@
-//! 虚拟点位 CRUD + 重算
+//! 虚拟点位 CRUD
 //!
 //! 持久化到 GatewayConfig.virtual_points
 //!
 //! `last_value` / `error` 来自 core 的虚拟点位引擎（真实求值结果）：
 //! 公式在处理管道中按采集周期求值，派生量参与广播/入队/北向上报。
-//! 「重算」端点触发一次同步求值，立即返回最新结果。
 //!
 //! 写操作一律走 `persist_then_apply`（而非纯元数据路径）：虚拟点位规则集
 //! 由 core 引擎的 `ArcSwap` 承载，配置落盘后必须热重载才能让新公式生效，
@@ -218,29 +217,4 @@ pub(crate) async fn delete_virtual_point(
         .audit
         .log("virtual_point.delete", &id, "删除虚拟点位", "api");
     Ok(Json(ApiResponse::ok(())))
-}
-
-/// 重算虚拟点位（触发一次**同步真实求值**）
-///
-/// 求值由 core 的虚拟点位引擎执行：以点位实时值缓存为输入，按虚拟点位
-/// 的 `decimals` 舍入后返回。点不存在返回 404。
-pub(crate) async fn recalc_virtual_point(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> Result<Json<ApiResponse<VirtualPointView>>, ApiError> {
-    let cfg = state.config.load_full();
-    let vps = cfg.virtual_points.clone().unwrap_or_default();
-    let vp = vps
-        .iter()
-        .find(|x| x.id == id)
-        .ok_or_else(|| ApiError::not_found(format!("virtual point {} not found", id)))?;
-    let st = state
-        .north
-        .gateway
-        .recalc_virtual_point(&id)
-        .ok_or_else(|| ApiError::not_found(format!("virtual point {} not found", id)))?;
-    Ok(Json(ApiResponse::ok(VirtualPointView::build(
-        vp,
-        Some(&st),
-    ))))
 }

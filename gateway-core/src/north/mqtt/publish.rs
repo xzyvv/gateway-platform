@@ -14,9 +14,6 @@ use flate2::Compression;
 use rumqttc::QoS;
 use tokio::sync::oneshot;
 
-use crate::engine::model::DataPoint;
-use crate::queue::QueuedItem;
-
 use super::{
     next_ack_id, remove_slot_and_count_orphan, remove_slot_by_ack_id, MqttClient, OutboxCmd,
     OutgoingMsg, PendingAckSlot, CIRCUIT_COOLDOWN_SECS,
@@ -425,121 +422,6 @@ impl MqttClient {
             })
             .await;
         }
-    }
-
-    /// #16: 绕队列直发（bypass_queue）——直接把 DataPoint 转发到 MQTT，不经过 SQLite 队列。
-    ///
-    /// 命名说明：原方法名 `publish_direct` 与「透传」混淆——这里既不是 MQTT 报文透传，
-    /// 也不是 Modbus 网关桥接，只是**跳过队列**的直发通道，故改名 `publish_bypass_queue`。
-    ///
-    /// 用于透传模式（GatewayMode::Passthrough 或点位配置 passthrough=true）：
-    /// 采集到的数据不进入边缘聚合窗口、不落 SQLite 队列，直接构建 payload 发布。
-    /// 优势：端到端延迟最低（无 dequeue/ack 往返）；代价：断网期间数据丢失（无队列补传）。
-    ///
-    /// 复用 build_payload（DataPoint → QueuedItem 临时转换，id=0 表示非队列来源），
-    /// 保证透传与批量上报的 payload schema 一致，Go+Vue 调试软件无需区分两种格式。
-    ///
-    /// QoS1 下 rumqttc event loop 会内部重传未确认消息，但本方法不等待
-    /// PubAck（槽位 sender 无接收者，PubAck 到达时 send 失败忽略即可）。
-    /// P1-4：透传发布**必须**登记 pending_ack 槽位——否则本消息先于
-    /// 后续 publish_batch 的 publish 发出，其 PubAck 到达时会被事件循环
-    /// pop_front 偷走，误 signal 后续批次的槽位，导致数据未送达却被
-    /// ack 删除（数据丢失）。断连重连后由 event loop 尽力重发，不保证不丢。
-    ///
-    /// C-7 修复：透传也走 `publish_semaphore`（permit=1 等价同步等待）。
-    /// 原因：`client.publish` 与 `publish_batch` 共享同一个 rumqttc 内部
-    /// 通道。若透传绕过 semaphore，`client.publish` 调用顺序由 tokio 调度
-    /// 决定（不保证），broker 端收到的 publish 顺序就可能与 `pending_ack`
-    /// 的 push_back 顺序错位——event_loop pop_front 拿到的 sender 不是同
-    /// 一个批次，触发 C-6 描述的"重复上报/丢数据"。所有 publish 路径
-    /// 共享 semaphore 才能保证 broker 端严格保序。
-    ///
-    /// C-7 一致性修复：成功路径也调用 `reset_circuit_failures`（之前只失败路径
-    /// 累加失败计数，成功路径不重置——导致连续成功透传永远不能恢复断路器）。
-    /// 失败路径保留 `record_circuit_failure` 行为不变。
-    ///
-    /// tracing: 透传发布 span（n=points.len()），tracing feature off 时 cfg_attr 剥离为零成本。
-    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, points), fields(n = points.len()), level = "debug"))]
-    pub async fn publish_bypass_queue(&self, points: &[DataPoint]) -> bool {
-        if points.is_empty() {
-            return true;
-        }
-        // DataPoint → QueuedItem（id=0，仅用于 build_payload 序列化）
-        let items: Vec<QueuedItem> = points.iter().map(QueuedItem::from_datapoint).collect();
-        let payload_bytes = self.build_payload(&items);
-        self.publish_payload_bypass_queue(&payload_bytes).await
-    }
-
-    /// B8：绕队列直发**已构建好的原始 payload**（未加压缩标志）。
-    /// 与 `publish_bypass_queue` 共用断路器/信号量/pending_ack 槽位/压缩/指标。
-    pub async fn publish_payload_bypass_queue(&self, payload: &[u8]) -> bool {
-        // 断路器打开或未连接时直接丢弃（透传模式下不缓存，接受丢失）
-        if self.is_circuit_open() || !self.is_connected() {
-            self.metrics.inc_mqtt_publish(false);
-            tracing::debug!(
-                "passthrough publish skipped: circuit_open={} connected={}",
-                self.is_circuit_open(),
-                self.is_connected()
-            );
-            return false;
-        }
-
-        // C-7 修复：透传也走 publish_semaphore。所有 publish 路径串行才能保证
-        // broker 端 publish 接收顺序与 pending_ack push_back 顺序一致。
-        // 不用 `.expect`（crate 级 `deny(clippy::expect_used)`）：信号量只在停机时
-        // 才会被 close，Err 理论不可达；真出现时按「本次透传跳过」处理，而不是 panic。
-        let _permit = match self.publish_semaphore.acquire().await {
-            Ok(permit) => permit,
-            Err(_) => {
-                tracing::warn!("publish_semaphore closed; skipping passthrough publish");
-                self.metrics.inc_mqtt_publish(false);
-                return false;
-            }
-        };
-
-        let topics = self.config.data_topics();
-        if topics.is_empty() {
-            tracing::warn!("passthrough publish skipped: no publish topic configured");
-            self.metrics.inc_mqtt_publish(false);
-            return false;
-        }
-        let payload_bytes = self.maybe_compress(payload);
-
-        // 透传也支持同 Broker 多主题扇出：逐主题串行发布，每个主题各自登记槽位保序。
-        for topic in &topics {
-            // P1-4 修复：先登记槽位再 publish（data_id=0 表示非队列来源，rx
-            // 丢弃——透传不等待 ack，但槽位必须存在以维持 FIFO 对齐）。
-            let ack_id = next_ack_id(&self.ack_id_gen);
-            let (tx, _rx) = oneshot::channel();
-            self.pending_ack.lock().push_back(PendingAckSlot {
-                ack_id,
-                data_id: 0,
-                tx,
-            });
-            if let Err(e) = self
-                .client
-                .publish(topic, QoS::AtLeastOnce, false, payload_bytes.clone())
-                .await
-            {
-                // P1-4：publish 调用本身失败，消息未入 rumqttc 队列，
-                // 不会有 PubAck 到达——只移除槽位，不递增孤儿计数。
-                remove_slot_by_ack_id(&self.pending_ack, ack_id);
-                tracing::warn!(topic = %topic, "passthrough publish failed: {}", e);
-                self.metrics.inc_mqtt_publish(false);
-                self.record_circuit_failure();
-                return false;
-            }
-        }
-        tracing::debug!(
-            "passthrough published {} payload byte(s) to {} topic(s): {}",
-            payload.len(),
-            topics.len(),
-            topics.join(", ")
-        );
-        self.metrics.inc_mqtt_publish(true);
-        // C-7 一致性：成功路径重置断路器失败计数，与 publish_batch 行为一致
-        self.reset_circuit_failures();
-        true
     }
 
     /// 对负载进行可选的 gzip 压缩

@@ -10,13 +10,6 @@ use axum::{
 use crate::web::error::ApiError;
 use crate::web::types::AppState;
 
-/// 已认证的主 token（鉴权中间件写入 request extensions）。
-///
-/// 用本标记把「主 token」与「匿名读」区分开：主 token 等同管理员
-/// （可管理全部回放会话），匿名读不行。
-#[derive(Debug, Clone, Copy)]
-pub(crate) struct AuthedMainToken;
-
 /// 从请求头中提取 token：支持 `Authorization: Bearer <token>` 或 `X-API-Token: <token>`
 pub(crate) fn extract_token_from_headers(headers: &axum::http::HeaderMap) -> Option<String> {
     if let Some(auth) = headers.get(header::AUTHORIZATION) {
@@ -141,15 +134,12 @@ pub(crate) fn token_matches(provided: &str, expected: &str) -> bool {
 
 pub(crate) async fn require_auth(
     axum::extract::State(state): axum::extract::State<Arc<AppState>>,
-    mut req: axum::extract::Request,
+    req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
     let headers = req.headers();
     match extract_token_from_headers(headers) {
-        Some(token) if token_matches(&token, &api_token(&state)) => {
-            req.extensions_mut().insert(AuthedMainToken);
-            next.run(req).await
-        }
+        Some(token) if token_matches(&token, &api_token(&state)) => next.run(req).await,
         Some(_) => ApiError::unauthorized("invalid api token").into_response(),
         None => ApiError::unauthorized(
             "missing api token (use Authorization: Bearer <token> or X-API-Token)",
@@ -219,8 +209,6 @@ fn is_sensitive_read_path(path: &str) -> bool {
         || p == "/api/templates"
         || p.starts_with("/api/templates/")
         || p.starts_with("/api/quality")
-        || p == "/api/protocol-tools/convert"
-        || p.starts_with("/api/protocol-tools/convert/")
         || p == "/api/protocol-tools/simulator"
         || p.starts_with("/api/protocol-tools/simulator/")
         || p == "/api/protocol-tools/register-scan"
@@ -245,7 +233,7 @@ fn is_sensitive_read_path(path: &str) -> bool {
 
 pub(crate) async fn require_auth_if_anon_disabled(
     axum::extract::State(state): axum::extract::State<Arc<AppState>>,
-    mut req: axum::extract::Request,
+    req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
     let path = req.uri().path().to_string();
@@ -258,11 +246,8 @@ pub(crate) async fn require_auth_if_anon_disabled(
     // 子协议校验永远执行不到。
     let provided =
         extract_token_from_headers(headers).or_else(|| extract_token_from_ws_protocol(headers));
-    // DD-26：匿名读模式不能直接放行——带了 token 的请求仍要写入身份标记，
-    // 否则回放会话等「按用户隔离」的读接口会把管理员当成匿名用户。
     if let Some(token) = provided {
         if token_matches(&token, &api_token(&state)) {
-            req.extensions_mut().insert(AuthedMainToken);
             return next.run(req).await;
         }
         // 匿名读模式下坏的 token 不阻断看板（与旧行为一致）；严格模式直接拒

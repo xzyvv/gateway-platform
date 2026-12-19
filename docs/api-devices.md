@@ -34,6 +34,7 @@
 
 | 已下线端点 | 替代数据源 |
 |---|---|
+| `GET /api/devices` | `GET /api/config` 的 `devices`（设备展开点位走 `GET /api/devices/{id}/points`） |
 | `GET /api/devices/control/writable` | `GET /api/config` 点位 `writable` 字段 |
 | `GET /api/devices/control/commands` | `GET /api/audit/logs?action=point.write` |
 | `GET /api/devices/point-quality`、`/point-quality/stats` | `GET /api/diagnostics/stats`、`/api/health/report`、实时点位质量 |

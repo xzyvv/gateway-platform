@@ -1,6 +1,6 @@
 //! MqttClient 连接初始化与生命周期（从 client.rs 拆出）
 //!
-//! 包含：构造函数 new、订阅、incoming handler 注入、启动后台 task、停止。
+//! 包含：构造函数 new、启动后台 task、停止。
 //! 事件循环主体见 `event_loop::run_event_loop`。
 
 use super::*;
@@ -142,10 +142,6 @@ impl MqttClient {
         let pending_ack: PendingAckQueue = Arc::new(parking_lot::Mutex::new(VecDeque::new()));
         let orphan_acks = Arc::new(std::sync::atomic::AtomicU64::new(0));
         let ack_id_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
-        let incoming_tx: IncomingTxChannel = Arc::new(parking_lot::Mutex::new(None));
-        // f5: 期望订阅表，供事件循环重连后重新订阅（clean_session=true 会清空订阅）
-        let desired_subscriptions: Arc<parking_lot::Mutex<Vec<String>>> =
-            Arc::new(parking_lot::Mutex::new(Vec::new()));
         // Bug 54: connected 用于在事件循环中维护连接状态
         let connected = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
@@ -185,8 +181,6 @@ impl MqttClient {
                 shutdown: shutdown.clone(),
                 stopping: stopping.clone(),
                 pending_ack: pending_ack.clone(),
-                incoming_tx: incoming_tx.clone(),
-                desired_subscriptions: desired_subscriptions.clone(),
                 connected: connected.clone(),
                 outbox: outbox.clone(),
                 replay_in_progress: replay_in_progress.clone(),
@@ -226,10 +220,6 @@ impl MqttClient {
             publish_semaphore,
             outbox_cmd_tx: arc_swap::ArcSwapOption::new(None),
             outbox_writer_handle: parking_lot::Mutex::new(None),
-            incoming_tx,
-            desired_subscriptions,
-            // 批次 B：转换引擎由 bootstrap 在 ConvertEngine 创建后经 set_convert_engine 注入
-            convert_engine: arc_swap::ArcSwapOption::new(None),
             payload_meta: parking_lot::RwLock::new(payload_meta),
             // seq 从 1 开始递增
             payload_seq: std::sync::atomic::AtomicU64::new(1),
@@ -245,53 +235,6 @@ impl MqttClient {
     /// 仅刷新测点名与单位（模板展开点位变更等场景，保留当前报文格式开关）。
     pub fn refresh_payload_points(&self, expanded_points: &[crate::config::PointConfig]) {
         self.payload_meta.write().refresh_points(expanded_points);
-    }
-
-    /// 注入协议转换引擎（批次 B：enum 标签兜底回查）。
-    ///
-    /// payload 构建期优先读 `QueuedItem.value_text`（入队时落库的标签，与历史同源）；
-    /// 该字段为空时才用本引擎按**当前**规则集回查（`enum_label_for(point_id, value)`）
-    /// 补回 value_text。引擎为共享 Arc，热重载后读当前规则集。
-    pub fn set_convert_engine(&self, engine: Arc<crate::pipeline::ConvertEngine>) {
-        self.convert_engine.store(Some(engine));
-    }
-
-    /// 订阅一个 MQTT topic（用于透传模式接收下行指令）
-    pub async fn subscribe(&self, topic: &str) -> GatewayResult<()> {
-        // f5: 记录期望订阅，供事件循环在重连（ConnAck 成功）后重新订阅
-        {
-            let mut subs = self.desired_subscriptions.lock();
-            if !subs.iter().any(|t| t == topic) {
-                subs.push(topic.to_string());
-            }
-        }
-        self.client
-            .subscribe(topic, QoS::AtLeastOnce)
-            .await
-            .map_err(|e| {
-                crate::engine::error::GatewayError::Mqtt(format!(
-                    "mqtt subscribe {} failed: {}",
-                    topic, e
-                ))
-            })
-    }
-
-    /// 设置订阅消息处理器：收到 Publish 消息时通过此通道转发
-    ///
-    /// r30c-PS6 (修复)：旧实现无任何提示地覆盖前一个 handler。`MqttClient` 同一
-    /// 时刻只允许一个 incoming handler，最后设置的胜出——如果 passthrough 与其他
-    /// 模块（如 south 反向）先后调用，前者收消息的能力被静默废弃且无任何告警。
-    /// 现版本：覆盖前先 `tracing::warn!` 记录前一个 handler 被替换的事实。
-    pub fn set_incoming_handler(&self, tx: mpsc::Sender<(String, Vec<u8>)>) {
-        let mut slot = self.incoming_tx.lock();
-        if slot.is_some() {
-            tracing::warn!(
-                "MqttClient::set_incoming_handler: replacing an existing incoming handler. \
-                 The previous subscriber (e.g. passthrough) will silently stop receiving \
-                 inbound messages. Ensure only one consumer is registered per MqttClient."
-            );
-        }
-        *slot = Some(tx);
     }
 
     /// 启动上传循环

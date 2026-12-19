@@ -4,8 +4,7 @@ use super::*;
 ///
 /// 防止新增协议时只改一处而漏改另一处：
 /// - PROTOCOL_ENTRIES 中所有协议必须在 VALID_PROTOCOLS 中
-/// - VALID_PROTOCOLS 中除 gpio 外的协议必须在 PROTOCOL_ENTRIES 中
-///   （gpio 是点位级协议，不进注册表）
+/// - VALID_PROTOCOLS 中所有协议必须在 PROTOCOL_ENTRIES 中
 #[test]
 fn test_valid_protocols_match_entries() {
     for entry in PROTOCOL_ENTRIES {
@@ -17,9 +16,6 @@ fn test_valid_protocols_match_entries() {
     }
     let registered: Vec<&str> = PROTOCOL_ENTRIES.iter().map(|e| e.name).collect();
     for &p in VALID_PROTOCOLS {
-        if p == "gpio" {
-            continue;
-        }
         assert!(
             registered.contains(&p),
             "VALID_PROTOCOLS 协议 '{}' 不在 PROTOCOL_ENTRIES 中",
@@ -84,7 +80,7 @@ fn test_protocols_returns_builtin() {
 ///
 /// 新增协议时若只改一处而漏改另一处，此测试立即失败。
 /// 三维度校验：
-/// 1. VALID_PROTOCOLS ⊇ PROTOCOL_ENTRIES 协议名（gpio 除外）
+/// 1. VALID_PROTOCOLS ⊇ PROTOCOL_ENTRIES 协议名
 /// 2. PROTOCOL_ENTRIES 中所有协议名在 VALID_PROTOCOLS 中
 /// 3. PROTOCOL_ENTRIES.frame_extractor 标记与 ProtocolRegistry 查找结果一致
 #[test]
@@ -99,9 +95,6 @@ fn test_protocol_three_way_sync() {
     }
     let entry_names: Vec<&str> = PROTOCOL_ENTRIES.iter().map(|e| e.name).collect();
     for &p in VALID_PROTOCOLS {
-        if p == "gpio" {
-            continue; // gpio 是点位级协议，不进注册表
-        }
         assert!(
             entry_names.contains(&p),
             "三向同步失败: VALID_PROTOCOLS 协议 '{}' 不在 PROTOCOL_ENTRIES",
@@ -147,29 +140,9 @@ fn test_protocol_three_way_sync() {
     }
 }
 
-/// 校验 gpio 能力元数据：点位级协议不进 PROTOCOL_ENTRIES，但应出现在
-/// `all_protocol_capabilities()` 且声明 supports_write=true，
-/// 以便 Web `GET /api/protocols` 正确门控 GPIO 写入入口。
-#[test]
-fn test_gpio_capability_present_and_writable() {
-    assert!(!PROTOCOL_ENTRIES.iter().any(|e| e.name == "gpio"));
-    assert!(VALID_PROTOCOLS.contains(&"gpio"));
-
-    let caps = all_protocol_capabilities();
-    let gpio = caps
-        .iter()
-        .find(|(name, _)| *name == "gpio")
-        .map(|(_, c)| *c)
-        .expect("all_protocol_capabilities 应包含 gpio");
-    assert!(gpio.supports_write, "gpio 应声明 supports_write=true");
-    assert!(!gpio.supports_frame_extract, "gpio 无需帧提取器");
-    assert!(!gpio.supports_batch_read, "gpio 无批量读");
-    assert!(!gpio.supports_scan_slaves, "gpio 无扫描从站");
-}
-
 /// P5：标签色由注册表单一来源下发，前端不再按协议名硬编码配色。
 ///
-/// 反证：若某个 `PROTOCOL_ENTRIES` 项或 gpio 描述符填了非法 tag_color，
+/// 反证：若某个 `PROTOCOL_ENTRIES` 项填了非法 tag_color，
 /// 前端 `el-tag` 会静默回退到默认色（视觉不一致且无报错），故在此锁定白名单。
 #[test]
 fn test_protocol_tag_color_is_valid() {
@@ -213,7 +186,7 @@ fn test_protocol_tag_color_not_empty() {
 #[test]
 fn test_scan_slaves_only_modbus() {
     for entry in PROTOCOL_ENTRIES {
-        if entry.name == "bacnet" || entry.name == "bacnet_mstp" {
+        if entry.name == "bacnet" {
             assert!(
                 !entry.capabilities.supports_scan_slaves,
                 "协议 '{}' 未实现 scan_slaves，能力位必须为 false（否则前端显示可扫描但请求必失败）",
@@ -243,8 +216,7 @@ fn test_tcp_protocols_have_endpoint_hint() {
 #[test]
 fn test_variant_protocols_declare_options() {
     for entry in PROTOCOL_ENTRIES {
-        let should_have_variants =
-            matches!(entry.name, "modbus" | "dlt645" | "cjt188" | "fins" | "mc");
+        let should_have_variants = matches!(entry.name, "modbus" | "dlt645" | "cjt188" | "mc");
         assert_eq!(
             should_have_variants,
             !entry.variants.is_empty(),
@@ -264,25 +236,14 @@ fn test_variant_protocols_declare_options() {
 /// N-8 回归钉子：`supports_diag` 必须与「是否覆写 `diag`」一致。
 ///
 /// 假 "ok" 会让运维把「未实现诊断」读成「设备正常」，故未覆写 `diag` 的协议
-/// 一律声明 false；当前实现：s7comm（SZL）、bacnet（Who-Is）、bacnet_mstp（Who-Is 广播探针）、
-/// iec104（STARTDT + 总召唤）、gpio（芯片信息）、opcua（ServerStatus）、
-/// iec101（链路复位 + 总召唤）、dlt645/cjt188（广播读通信地址）、mc/fins（读一个字元件）、
+/// 一律声明 false；当前实现：s7comm（SZL）、bacnet（Who-Is）、
+/// iec104（STARTDT + 总召唤）、opcua（ServerStatus）、
+/// iec101（链路复位 + 总召唤）、dlt645/cjt188（广播读通信地址）、mc（读一个字元件）、
 /// modbus（FC03 实读）。
 #[test]
 fn test_supports_diag_only_for_implemented_protocols() {
     const DIAG_PROTOCOLS: &[&str] = &[
-        "s7comm",
-        "bacnet",
-        "bacnet_mstp",
-        "iec104",
-        "gpio",
-        "opcua",
-        "iec101",
-        "dlt645",
-        "cjt188",
-        "mc",
-        "fins",
-        "modbus",
+        "s7comm", "bacnet", "iec104", "opcua", "iec101", "dlt645", "cjt188", "mc", "modbus",
     ];
     for entry in PROTOCOL_ENTRIES {
         let expected = DIAG_PROTOCOLS.contains(&entry.name);
@@ -292,12 +253,6 @@ fn test_supports_diag_only_for_implemented_protocols() {
             entry.name, expected
         );
     }
-    let gpio = all_protocol_capabilities()
-        .into_iter()
-        .find(|(name, _)| *name == "gpio")
-        .map(|(_, c)| c)
-        .expect("all_protocol_capabilities 应包含 gpio");
-    assert!(gpio.supports_diag, "gpio 覆写了 diag，能力位必须为 true");
 }
 
 /// B3 回归钉子：调试工具按能力位路由，不再按协议名硬编码。
@@ -306,9 +261,8 @@ fn test_supports_diag_only_for_implemented_protocols() {
 /// `supports_register_scan` / `supports_auto_detect`，工具端即可用；
 /// 未声明或协议未注册时由调用方给出区别化提示。
 ///
-/// 断言按协议 feature 门控：协议裁剪构建（`--no-default-features`）与
-/// 「退役观察」协议（fins / bacnet-mstp 已移出默认发行集）下该协议根本未注册，
-/// 能力位无从谈起，故不参与本钉子。
+/// 断言按协议 feature 门控：协议裁剪构建（`--no-default-features`）下该协议
+/// 根本未注册，能力位无从谈起，故不参与本钉子。
 #[test]
 fn test_debug_scan_capabilities_are_registry_driven() {
     #[cfg(feature = "modbus")]
@@ -319,7 +273,7 @@ fn test_debug_scan_capabilities_are_registry_driven() {
         assert!(modbus.supports_auto_detect);
     }
 
-    // mc / fins 声明 supports_register_scan 后，handler 才按软元件地址逐点探测；
+    // mc 声明 supports_register_scan 后，handler 才按软元件地址逐点探测；
     // 能力位与 handler 实现集合必须一致，否则前端显示入口但请求必被拒。
     #[cfg(feature = "mc")]
     {
@@ -333,19 +287,6 @@ fn test_debug_scan_capabilities_are_registry_driven() {
             "协议 'mc' 未实现从站扫描，不得声明支持"
         );
     }
-    #[cfg(feature = "fins")]
-    {
-        let caps = protocol_capabilities("fins").expect("fins 应已注册");
-        assert!(
-            caps.supports_register_scan,
-            "协议 'fins' 已实现按软元件地址探测，必须声明 supports_register_scan"
-        );
-        assert!(
-            !caps.supports_scan_slaves,
-            "协议 'fins' 未实现从站扫描，不得声明支持"
-        );
-    }
-
     #[cfg(feature = "dlt645")]
     {
         let dlt = protocol_capabilities("dlt645").expect("dlt645 应已注册");
@@ -356,12 +297,6 @@ fn test_debug_scan_capabilities_are_registry_driven() {
         assert!(!dlt.supports_register_scan);
         assert!(!dlt.supports_auto_detect);
         assert!(dlt.supports_diag, "dlt645 已实现诊断（读通信地址）");
-    }
-
-    #[cfg(feature = "bacnet-mstp")]
-    {
-        let mstp = protocol_capabilities("bacnet_mstp").expect("bacnet_mstp 应已注册");
-        assert!(mstp.supports_diag, "bacnet_mstp 已实现 Who-Is 广播探针诊断");
     }
 
     assert!(protocol_capabilities("no-such-protocol").is_none());
@@ -381,12 +316,11 @@ fn test_debug_scan_capabilities_are_registry_driven() {
 /// 新增协议若覆写了 `write` 却未同步此集合，测试立即失败并指出该协议名。
 ///
 /// 覆写 `fn write` 的协议（逐文件核对）：
-/// modbus / dlt645 / cjt188 / iec104 / mc / fins / bacnet / s7comm。
-/// gpio 是点位级协议、不在 `PROTOCOL_ENTRIES` 中，单独断言。
+/// modbus / dlt645 / cjt188 / iec104 / mc / bacnet / s7comm。
 #[test]
 fn test_supports_write_matches_implementation() {
     const WRITE_PROTOCOLS: &[&str] = &[
-        "modbus", "dlt645", "cjt188", "iec104", "mc", "fins", "bacnet", "s7comm",
+        "modbus", "dlt645", "cjt188", "iec104", "mc", "bacnet", "s7comm",
     ];
     for entry in PROTOCOL_ENTRIES {
         let expected = WRITE_PROTOCOLS.contains(&entry.name);
@@ -396,13 +330,6 @@ fn test_supports_write_matches_implementation() {
             entry.name, expected
         );
     }
-    // gpio：覆写了 `fn write`（gpio/mod.rs），能力位必须为 true
-    let gpio = all_protocol_capabilities()
-        .into_iter()
-        .find(|(name, _)| *name == "gpio")
-        .map(|(_, c)| c)
-        .expect("all_protocol_capabilities 应包含 gpio");
-    assert!(gpio.supports_write, "gpio 覆写了 write，能力位必须为 true");
 }
 
 /// 回归钉子：`supports_batch_read` 必须与「`read_batch` 是否带来超出逐点降化的
@@ -411,8 +338,7 @@ fn test_supports_write_matches_implementation() {
 /// # 判据说明（为何不是简单的「覆写了 read_batch」）
 /// - **真正的批量读**：modbus（多寄存器一次帧）、opcua（多节点一次请求）、
 ///   iec104 / iec101（一次总召唤刷全站）、mc（按软元件分组合并帧）、
-///   bacnet（ReadPropertyMultiple）、s7comm（按协商 PDU 分块）、
-///   fins（整批共享一次建链，避免 N 倍连接超时）。
+///   bacnet（ReadPropertyMultiple）、s7comm（按协商 PDU 分块）。
 /// - **逐点退化，声明 false 属实**：dlt645 / cjt188 虽覆写了 `read_batch`，
 ///   但其实现被刻意改回「每点一个标准单 DI 事务」（见各自 Bug 223 / 224 注释：
 ///   多 DI 拼接属厂家方言非标扩展，响应切分靠帧内搜 DI 字节模式，
@@ -424,7 +350,7 @@ fn test_supports_write_matches_implementation() {
 #[test]
 fn test_supports_batch_read_matches_implementation() {
     const BATCH_READ_PROTOCOLS: &[&str] = &[
-        "modbus", "opcua", "iec104", "iec101", "mc", "fins", "bacnet", "s7comm",
+        "modbus", "opcua", "iec104", "iec101", "mc", "bacnet", "s7comm",
     ];
     for entry in PROTOCOL_ENTRIES {
         let expected = BATCH_READ_PROTOCOLS.contains(&entry.name);
@@ -434,16 +360,6 @@ fn test_supports_batch_read_matches_implementation() {
             entry.name, expected
         );
     }
-    // gpio：无批量读收益
-    let gpio = all_protocol_capabilities()
-        .into_iter()
-        .find(|(name, _)| *name == "gpio")
-        .map(|(_, c)| c)
-        .expect("all_protocol_capabilities 应包含 gpio");
-    assert!(
-        !gpio.supports_batch_read,
-        "gpio 无批量读收益，能力位必须为 false"
-    );
 }
 
 /// N-8 回归钉子：`supports_write_multi` 只在真正覆写 `write_multi`
@@ -459,15 +375,6 @@ fn test_supports_write_multi_only_native() {
             entry.name, expected
         );
     }
-    assert!(
-        !all_protocol_capabilities()
-            .into_iter()
-            .find(|(name, _)| *name == "gpio")
-            .map(|(_, c)| c)
-            .expect("gpio")
-            .supports_write_multi,
-        "gpio 未覆写 write_multi，能力位必须为 false"
-    );
 }
 
 /// `opcua-client` 必须真的编译出南向采集器，而不只是把 async-opcua 拉进依赖树。

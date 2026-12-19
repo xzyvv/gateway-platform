@@ -1,4 +1,4 @@
-//! 自愈动作实现：重启服务 / 重置蜂窝网络 / 重建串口总线。
+//! 自愈动作实现：重启服务 / 重建串口总线。
 //!
 //! 从 `heal.rs` 拆出（C24 行数预算），行为不变。
 
@@ -75,17 +75,6 @@ pub(crate) fn serial_bus_target(buses: &[BusConfig], target: &str) -> Result<Str
         ));
     }
     Ok(name.to_string())
-}
-
-/// `ResetNetwork`：重启蜂窝模块（`CellularManager::restart` = stop → 换新取消令牌 → start）。
-pub(super) async fn reset_network(state: &Arc<AppState>) -> Result<(), String> {
-    let cellular = state
-        .platform
-        .cellular
-        .clone()
-        .ok_or_else(|| "cellular not configured/instantiated".to_string())?;
-    cellular.restart().await;
-    Ok(())
 }
 
 /// `RestartService`：经统一配置重载入口重启内部服务（与手动重启端点同路径）。

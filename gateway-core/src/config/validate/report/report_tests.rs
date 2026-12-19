@@ -12,25 +12,24 @@ fn point(id: &str, bus: &str, addr: &str) -> PointConfig {
     PointConfig {
         id: id.to_string(),
         bus: bus.to_string(),
-        protocol: "gpio".to_string(),
+        protocol: "modbus".to_string(),
         address: addr.to_string(),
+        address_num: Some(1),
         slave_id: Some(1),
         interval: 10,
         ..Default::default()
     }
 }
 
-/// 协议取 `gpio`：它在任何协议裁剪构建里都合法（见 `domain::VALID_PROTOCOLS`），
-/// 而 `modbus` 只在 `--features modbus` 时存在。点位协议会被 `validate_protocol`
-/// 校验，报告规则（重复地址 / 悬空引用 / 重复端口）本身与协议无关，
-/// 不应因裁剪构建而失去回归。
+/// 协议取默认 all-protocols 构建中合法且稳定的 `modbus`。点位协议会被
+/// `validate_protocol` 校验；报告规则（重复地址 / 悬空引用 / 重复端口）本身与协议无关。
 fn device(id: &str, name: &str, bus: &str) -> DeviceConfig {
     serde_json::from_value(serde_json::json!({
         "id": id,
         "name": name,
         "template": "",
         "bus": bus,
-        "protocol": "gpio",
+        "protocol": "modbus",
         "address": "1",
     }))
     .expect("device json")
@@ -42,7 +41,7 @@ fn base() -> GatewayConfig {
     let mut p = point("p1", "/dev/ttyS1", "40001");
     p.device_id = Some("d1".to_string());
     GatewayConfig {
-        buses: vec![bus("/dev/ttyS1", "gpio")],
+        buses: vec![bus("/dev/ttyS1", "modbus")],
         devices: Some(vec![device("d1", "设备A", "/dev/ttyS1")]),
         points: vec![p],
         ..Default::default()
@@ -57,7 +56,7 @@ fn clean_config_has_no_issues() {
 #[test]
 fn duplicate_bus_port_is_error() {
     let mut cfg = base();
-    cfg.buses.push(bus("/dev/ttyS1", "gpio"));
+    cfg.buses.push(bus("/dev/ttyS1", "modbus"));
     let report = cfg.validate_report();
     assert!(
         report
@@ -287,38 +286,6 @@ fn timeout_and_integrity_are_non_blocking() {
         .iter()
         .any(|i| i.level == "info" && i.code == "cfg_no_device"));
     assert!(empty.iter().all(|i| i.level != "error"));
-}
-
-/// 启用 OPC UA 写回时，总线超时告警要说明「写回调持锁等待」的影响与建议；
-/// 未启用写回时保持原提示，不引入无关信息。
-#[test]
-fn bus_timeout_warns_about_opcua_write_lock() {
-    let mut cfg = base();
-    cfg.buses[0].timeout_ms = 1500;
-    cfg.opcua = Some(crate::config::OpcuaConfig {
-        enabled: true,
-        write_enabled: true,
-        allow_anonymous: true,
-        ..Default::default()
-    });
-    let report = cfg.validate_report();
-    let msg = report
-        .iter()
-        .find(|i| i.code == "bus_timeout")
-        .map(|i| i.message.clone())
-        .unwrap_or_default();
-    assert!(msg.contains("OPC UA 写回"), "report: {report:?}");
-    assert!(msg.contains("串行写"), "report: {report:?}");
-
-    let mut no_write = base();
-    no_write.buses[0].timeout_ms = 1500;
-    let msg = no_write
-        .validate_report()
-        .iter()
-        .find(|i| i.code == "bus_timeout")
-        .map(|i| i.message.clone())
-        .unwrap_or_default();
-    assert!(!msg.contains("OPC UA"), "report: {msg:?}");
 }
 
 /// 「总线直挂点位」是历史兼容形态：运行时可正常采集，但 Web 点位管理按设备分组、

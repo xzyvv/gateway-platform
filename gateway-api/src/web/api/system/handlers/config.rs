@@ -17,7 +17,7 @@ pub(crate) fn redact_config_secrets(value: &mut serde_json::Value) {
 /// Map，按 [`gateway_core::config::SENSITIVE_SECRET_HEADERS_PATH`] 单独处理。
 ///
 /// 在 `prefix` 下按清单脱敏；`prefix` 形如 `"/northbound"`（把 mqtt /
-/// webhook / cellular 挂在 `/northbound` 下的嵌套布局复用同一清单）。
+/// webhook 挂在 `/northbound` 下的嵌套布局复用同一清单）。
 pub(crate) fn redact_secrets_at(value: &mut serde_json::Value, prefix: &str) {
     use crate::web::config_apply::REDACTED_SECRET;
     for rel in gateway_core::config::sensitive_field_paths() {
@@ -53,30 +53,6 @@ pub(crate) fn redact_secrets_at(value: &mut serde_json::Value, prefix: &str) {
     redact_buses_secrets(value, &format!("{}/buses", prefix));
     if !prefix.is_empty() {
         redact_buses_secrets(value, "/buses");
-    }
-    // OPC UA Server 用户名/密码用户列表同理是动态数组：脱敏 `password`，
-    // 保存时由 `config_apply::restore_redacted_secrets` 按 username 匹配还原。
-    // 与 buses 相同，带前缀的布局把 opcua 挂在 `/northbound` 下，完整配置在根层级。
-    redact_opcua_users_secrets(value, &format!("{}/opcua/users", prefix));
-    if !prefix.is_empty() {
-        redact_opcua_users_secrets(value, "/opcua/users");
-    }
-}
-
-/// 对指定 `opcua.users` 数组路径逐项脱敏 `password`（见 [`redact_secrets_at`]）。
-///
-/// `username` 不是凭据（同时是 OPC UA user token id），保留明文以便前端回显与
-/// 保存时按用户名匹配还原密码。
-fn redact_opcua_users_secrets(value: &mut serde_json::Value, users_path: &str) {
-    use crate::web::config_apply::REDACTED_SECRET;
-    if let Some(serde_json::Value::Array(users)) = value.pointer_mut(users_path) {
-        for user in users.iter_mut() {
-            if let Some(v) = user.get_mut("password") {
-                if v.is_string() {
-                    *v = serde_json::Value::String(REDACTED_SECRET.to_string());
-                }
-            }
-        }
     }
 }
 

@@ -166,9 +166,6 @@ async function spawnGateway() {
   cfg.points[1].writable = true;
   cfg.web.listen_addr = `127.0.0.1:${port}`;
   cfg.web.allow_anon_read = false;
-  /* 仓库根 config.json 为本地演示启用了内置 Modbus Server（127.0.0.1:1502），
-     回归用例使用动态端口与临时目录，关闭它避免与宿主正在运行的 gatewayd 抢 1502 */
-  cfg.modbus_server = null;
   fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), 'utf8');
 
   const builtinDir = path.join(workDir, 'templates', 'builtin');
@@ -489,11 +486,6 @@ async function runTests(baseUrl, fixedToken) {
           rep.status === 200 && (dataOf(rep) || {}).updated === 1 && changed.name === '回收站-已改名',
           `status=${rep.status} name=${changed.name}`);
       }
-      const off = await api('GET', '/api/point-tools/offset');
-      const offList = dataOf(off) || [];
-      check('GET /api/point-tools/offset 返回点位地址清单',
-        off.status === 200 && Array.isArray(offList) && offList.some((o) => o && o.id === ptId && o.old_addr === 300),
-        `count=${offList.length}`);
       const offApply = await api('POST', '/api/point-tools/offset/apply', { ids: [ptId], offset: 5 });
       const cfgOff = dataOf(await api('GET', '/api/config')) || {};
       const moved = (cfgOff.points || []).find((p) => p.id === ptId) || {};
@@ -544,9 +536,6 @@ async function runTests(baseUrl, fixedToken) {
     });
     const ud = dataOf(upd) || {};
     check('PUT /api/point-tools/virtual/:id 更新虚拟点位', upd.status === 200 && ud.name === '回归虚拟点-改' && ud.decimals === 1, `status=${upd.status} name=${ud.name}`);
-    const recalc = await api('POST', `/api/point-tools/virtual/${encodeURIComponent(vpId)}/recalc`);
-    const rd = dataOf(recalc) || {};
-    check('POST /api/point-tools/virtual/:id/recalc 返回求值状态', recalc.status === 200 && rd.id === vpId && ('last_value' in rd) && ('error' in rd), `status=${recalc.status} value=${rd.last_value} err=${rd.error}`);
     const del = await api('DELETE', `/api/point-tools/virtual/${encodeURIComponent(vpId)}`);
     const list2 = dataOf(await api('GET', '/api/point-tools/virtual')) || [];
     check('DELETE /api/point-tools/virtual/:id 删除虚拟点位', del.status === 200 && !list2.some((v) => v && v.id === vpId), `status=${del.status}`);
@@ -745,11 +734,6 @@ async function runTests(baseUrl, fixedToken) {
     check('P2-B POST /api/north/connectivity-test 返回探测结果结构',
       ct.status === 200 && typeof ctd.ok === 'boolean' && Array.isArray(ctd.resolved_addresses) && typeof ctd.latency_ms === 'number',
       `status=${ct.status} ok=${ctd.ok} latency=${ctd.latency_ms}`);
-    const wt = await api('POST', '/api/webhook/test', { url: 'http://127.0.0.1:1/hook', method: 'POST', headers: {}, body: '{}' });
-    const wtd = dataOf(wt) || {};
-    check('P2-B POST /api/webhook/test 返回测试结果结构',
-      wt.status === 200 && typeof wtd.ok === 'boolean' && typeof wtd.latency === 'number' && typeof wtd.status === 'number',
-      `status=${wt.status} ok=${wtd.ok} latency=${wtd.latency}`);
   }
   {
     const protos = await api('GET', '/api/protocols');
@@ -778,8 +762,6 @@ async function runTests(baseUrl, fixedToken) {
     await api('POST', '/api/buses/smoke-bus/resume');
     const badScan = await api('POST', '/api/protocol-tools/slave-scan', { range_start: 1, range_end: 2 });
     check('P2-C 从站扫描缺 bus 返回明确错误', badScan.status >= 400 && badScan.json && typeof badScan.json.code === 'number', `status=${badScan.status} code=${badScan.json && badScan.json.code}`);
-    const regList = await api('GET', '/api/protocol-tools/register-scan');
-    check('P2-C GET register-scan 返回数组', regList.status === 200 && Array.isArray(dataOf(regList)), `status=${regList.status}`);
     const iecBad = await api('POST', '/api/protocol-tools/iec104/ioa-read', { bus: 'smoke-bus', ioas: [] });
     check('P2-C IEC104 IOA 读取空列表被拒绝', iecBad.status >= 400 || (iecBad.json && iecBad.json.code !== 0 && iecBad.json.code !== undefined), `status=${iecBad.status} code=${iecBad.json && iecBad.json.code}`);
     /* 从站模拟器：启动（系统分配端口）→ 改寄存器 → 停止 */
@@ -853,11 +835,11 @@ async function runTests(baseUrl, fixedToken) {
 
     const rule = { id: 'ar_reg', name: '回归报警规则', level: 'warn', dev: 'dev', pt: 'p', cond: 'gt', hi: '50', lo: '', hold: '0', action: 'log', en: '1' };
     const arPut = await api('PUT', '/api/alarm-rules', { rules: [rule] });
-    const arGet = await api('GET', '/api/alarm-rules');
-    const arList = dataOf(arGet) || [];
-    check('报警规则 PUT/GET 持久化闭环',
-      arPut.status === 200 && arGet.status === 200 && arList.length === 1 && arList[0].id === 'ar_reg',
-      `put=${arPut.status} get=${arGet.status} count=${arList.length}`);
+    const arCfg = dataOf(await api('GET', '/api/config')) || {};
+    const arList = Array.isArray(arCfg.alarm_rules) ? arCfg.alarm_rules : [];
+    check('报警规则 PUT 持久化（经 /api/config 回读）',
+      arPut.status === 200 && arList.length === 1 && arList[0].id === 'ar_reg',
+      `put=${arPut.status} count=${arList.length}`);
     await api('PUT', '/api/alarm-rules', { rules: [] });
     const ev = await api('GET', '/api/alarm-events?limit=5');
     const evData = dataOf(ev) || {};
@@ -931,7 +913,16 @@ async function runTests(baseUrl, fixedToken) {
       ['POST', '/api/diagnostics/task-diag/smoke.reg0', {}],
       /* License 功能整体删除 */
       ['GET', '/api/license', undefined],
-      ['POST', '/api/license/import', {}]
+      ['POST', '/api/license/import', {}],
+      /* 本轮精简：无前端入口的只读/冗余端点 */
+      ['GET', '/api/alarm-rules', undefined],
+      ['GET', '/api/devices', undefined],
+      ['GET', '/api/north/targets', undefined],
+      ['GET', '/api/north/presets', undefined],
+      ['GET', '/api/point-tools/offset', undefined],
+      ['GET', '/api/protocol-tools/register-scan', undefined],
+      ['DELETE', '/api/protocol-tools/register-scan/scan_ghost', undefined],
+      ['POST', '/api/point-tools/virtual/vp_missing/recalc', undefined]
     ];
     let okN = 0;
     const bad = [];

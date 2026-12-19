@@ -58,7 +58,7 @@
 | GET | `/api/history/export` | 历史数据 CSV 导出 |
 | GET | `/api/points/{id}/read` | 立即读取单个点位 |
 | POST | `/api/point-tools/write` | 点位统一写入口 |
-| POST | `/api/discover` | 设备发现 |
+| POST | `/api/protocol-tools/slave-scan` | 设备发现（从站扫描） |
 | GET/POST | `/api/ntp/status`、`/api/ntp/sync` | NTP 状态 / 同步 |
 | GET | `/api/audit/logs` | 审计日志 |
 | GET/POST/DELETE | `/api/templates` | 设备模板管理 |
@@ -68,7 +68,7 @@
 
 #### 测点批量导出 / 导入的往返语义
 
-测点的导出与导入共用同一套列名与转换规则（见前端 `src/utils/pointFields.ts`），保证「导出 → 改 → 导回」不丢字段。
+测点的导出与导入共用同一套列名与转换规则（见前端配置导入导出实现与 `docs/点位配置与换算.md`），保证「导出 → 改 → 导回」不丢字段。
 
 | 环节 | 档位 | 说明 |
 |---|---|---|
@@ -87,10 +87,10 @@
 
 单位是上行数据的量纲标识，同义写法（`℃` / `C`、`kWh` / `KWH`、`m3` / `m³`）会让上行分组与统计出现重复维度。
 
-- **表单控件**：点位表单、虚拟点位、设备模板三处统一为纯下拉，禁止自由输入，清单见前端 `src/composables/devices/useUnits.ts`。清单必须覆盖内置模板里实际出现的单位，否则模板建出来的点位在下拉里显示空白。
+- **表单控件**：点位表单、虚拟点位、设备模板三处统一为纯下拉，禁止自由输入（清单见前端 `gateway-web/js` 与后端单位定义）。清单必须覆盖内置模板里实际出现的单位，否则模板建出来的点位在下拉里显示空白。
 - **存量兼容**：早期版本允许自由输入，配置里可能存在清单外的值。下拉会把当前值补进选项（`unitChoices`），保证老点位看得见、改得动、不被静默改写。
 - **CSV 导入**：unit 列仍接受任意文本——「导出 → 改 → 导回」的无损往返是硬约束，若导入侧按白名单拒绝，存量点位导回会被打回。
-- **变比适用范围**：单位同时决定 CT/PT 是否参与计算（`V`/`kV`/`mV` 只吃 PT，`A`/`kA`/`mA` 只吃 CT，`PF`/`cosφ` 都不吃，其余按 CT × PT）。前端 `useRatio.ts` 与后端 `config/point.rs::ratio_scope` 是同一套判定，改动需同步。
+- **变比适用范围**：单位同时决定 CT/PT 是否参与计算（`V`/`kV`/`mV` 只吃 PT，`A`/`kA`/`mA` 只吃 CT，`PF`/`cosφ` 都不吃，其余按 CT × PT）。前端判定与后端 `config/point.rs::ratio_scope` 保持同一套口径。
 
 #### WebSocket
 
@@ -101,7 +101,7 @@
 
 ### 5.2 南向协议（设备采集）
 
-通过 `ProtocolRegistry` 插件化注册，新增协议只需 `register()`，无需改调度器/总线。
+当前网关默认发行集支持 9 种协议，通过 `ProtocolRegistry` 插件化注册；新增协议只需 `register()`，无需改调度器/总线。
 
 | 协议 | 传输 | 采集器 | 说明 |
 |---|---|---|---|
@@ -111,15 +111,13 @@
 | **IEC104** | TCP | `Iec104Collector` | 远动规约（IEC 60870-5-104） |
 | **IEC101** | 串口 | `Iec101Collector` | 远动规约串行链路（FT1.2 帧格式） |
 | **BACnet** | UDP/IP | `BacnetCollector` | 楼宇自控（BACnet/IP） |
-| **BACnet MSTP** | 串口 | `BacnetMstpCollector` | BACnet 主从令牌传递（RS485） |
 | **S7Comm** | TCP | `S7CommCollector` | 西门子 PLC |
 | **OPC UA** | TCP | `OpcUaCollector` | OPC UA Client 采集 |
 | **三菱 MC** | TCP | `McCollector` | QnA 3E 二进制帧 |
-| **欧姆龙 FINS** | TCP | `FinsCollector` | FINS/TCP |
-| **GPIO** | 本地 | `GpioCollector` | 点位级协议（DI/DO），不经总线、始终编译 |
 
-> 上表 12 个协议中，除 `gpio` 外的 11 个均受 Cargo feature gate 控制（编译期剥离），
-> feature 名与裁剪方式见仓库根目录 `PROTOCOL_FEATURE_GATES.md`。
+> 上表 9 个协议均受 Cargo feature gate 控制（编译期剥离）；feature 名、行业 SKU 与裁剪方式见仓库根目录 `PROTOCOL_FEATURE_GATES.md`。
+> **能力边界**：欧姆龙 FINS、BACnet MS/TP 已下线并删除，不计入本清单与架构图。
+> GPIO 点位协议采集器、协议转换规则、Cellular 4G 蜂窝已下线（RS485 DE/RE 方向控制保留），内置模拟消费者已下线。
 
 ### 5.3 北向协议（数据上报）
 
@@ -127,17 +125,11 @@
 |---|---|---|
 | **MQTT** | rumqttc | QoS1 ACK 确认 + SQLite outbox 离线续传，支持 TLS/WS |
 | **Webhook** | reqwest (HTTP POST) | JSON 回调，rustls TLS |
-| **OPC UA Server** | async-opcua | 北向暴露点位给 OPC UA Client |
-| **Modbus Server** | 自研 | 北向暴露点位给 Modbus 主站 |
-| **透传 (Passthrough)** | MQTT | 跳过边缘聚合+队列，低延迟直发 |
-| **模拟消费者 (SimConsumer)** | 内置 | 无 MQTT 时的兜底消费者：按批 `dequeue → 处理 → ack` 消费队列但不外发数据，用于消除 `has_consumer=false` 的告警歧义（配置项 `sim_consumer`，默认关闭，与 MQTT 互斥）；仅随启动配置启用（原 HTTP 启停端点已删除），指标 `gateway_sim_consumer_consumed_total` / `gateway_sim_consumer_batches_total` / `gateway_sim_consumer_running` |
 
 `NorthDispatcher` 消费北向专用无损队列 `NorthFeed`，将采集数据分发给所有已注册的 `NorthConnector`。
 
-> **写回与总线超时的关系**：OPC UA Server 的写回调会同步等待真实写结果（下限 3s，
-> 按 `3×buses[].timeout_ms+500ms` 推导，5s 封顶）。等待期间 async-opcua 持有地址空间
-> 写锁，该 Server 的读与订阅通知都会被阻塞。因此参与 OPC UA 写回的总线建议
-> `timeout_ms ≤ 1000`；写频繁的站点请让客户端串行写，避免多个写请求在锁上排队、
-> 把阻塞时长按倍数叠加。
+> **能力边界**：嵌入式北向 Server（OPC UA Server / Modbus Server）已下线，网关不再被动暴露点位；
+> MQTT 报文透传（`mqtt_packet_passthrough`）与 Modbus TCP↔RTU 网关桥接（`modbus_gateway_bridge`）已下线，
+> 不计入本清单与架构图。
 
 ---

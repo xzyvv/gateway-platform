@@ -1,7 +1,7 @@
-//! 北向（上报层）：MQTT / Webhook / Server（OPC UA + Modbus）
+//! 北向（上报层）：MQTT / Webhook
 //!
 //! NorthConnector + NorthDispatcher 把北向专用队列（`feed`，第 5 层无损通道）
-//! 分发给 Webhook / Server Adapter；NorthStatusSource 另行聚合 MQTT 等独立
+//! 分发给 Webhook；NorthStatusSource 另行聚合 MQTT 等独立
 //! 数据通道的真实健康状态，不经过可丢帧的广播总线。
 
 pub mod dispatch;
@@ -9,19 +9,12 @@ pub mod feed;
 pub mod mqtt;
 pub mod outbox_monitor;
 pub mod payload;
-pub mod server;
-pub mod server_adapters;
-pub mod sim_consumer;
 pub mod webhook;
 
 pub use dispatch::NorthDispatcher;
 pub use feed::{
     NorthFeed, NorthFeedStatsSnapshot, NorthReceiver, NorthSender, DEFAULT_NORTH_FEED_CAPACITY,
 };
-pub use server_adapters::ModbusServerAdapter;
-#[cfg(feature = "opcua-server")]
-pub use server_adapters::OpcUaServerAdapter;
-pub use sim_consumer::{SimConsumer, SimConsumerStats};
 
 use crate::engine::error::GatewayResult;
 use crate::engine::model::DataPoint;

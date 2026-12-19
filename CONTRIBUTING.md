@@ -3,7 +3,7 @@
 感谢你愿意为这个工业网关项目出力。
 
 这个仓库是**边缘数据采集网关**：向下对接现场仪表 / PLC / 空调等设备（Modbus RTU、DLT645、IEC104、OPC UA、BACnet、S7 等 12 个协议族），
-向上把数据送到 MQTT / Webhook / OPC UA Server / Modbus Server。
+北向通过 MQTT / Webhook 主动上报（嵌入式 OPC UA Server / Modbus Server 已下线）。
 
 所以贡献的第一原则是：**改动不能只在"功能跑通"这一层成立，必须在"现场能诊断"这一层也成立。**
 
@@ -136,7 +136,7 @@ GitHub Actions 直接调用它（不在 `ci.yml` 里内联同一串命令），�
 
 - ESLint + Prettier，配置见 `gateway-web/eslint.config.js`（已随目录删除）。
 - 组件用 `<script setup lang="ts">`。
-- 业务逻辑放 `src/composables/`，页面组件只做编排。
+- 前端为原生 HTML/CSS/JS（`gateway-web/js/`），业务逻辑集中在桥接层与页面脚本；后端为 Rust workspace（gateway-core / gateway-api / gatewayd）。
 - API 调用统一走 `src/api/`，不要在组件里直接 fetch。
 
 ### 通用
@@ -265,7 +265,7 @@ PR 描述请覆盖这几项：
 
 | 分类 | 用于 |
 |---|---|
-| 现场部署与运维 | Linux 部署、交叉编译、OTA 升级、许可证、蜂窝回传相关的问题与经验 |
+| 现场部署与运维 | Linux 部署、交叉编译、许可证、网络与北向上报相关的问题与经验 |
 | 协议适配 | Modbus RTU/TCP、DLT645、CJT188、OPC UA、IEC104、BACnet、S7 等南向协议的接入与调试 |
 | 故障排查 | 现场排障求助（数据不上报、设备无响应、通讯中断等）的定位过程与结论 |
 | 使用问答 | 配置方法、API 用法、脚本与门禁工具的使用问题（可标记最佳答案） |

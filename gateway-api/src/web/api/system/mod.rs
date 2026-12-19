@@ -50,16 +50,6 @@ pub(crate) struct NorthStatusParams {
     pub lagged_dropped_batches: u64,
     /// RealtimeBus 按消费端类别拆分的累计丢批次（north / websocket / alarm）
     pub lagged_by_consumer: LaggedCounts,
-    /// 北向 Server 存活列表（原独立端点 `/api/north/servers` 的内容，
-    /// 第 1 期冗余收口并入本响应）
-    pub servers: Vec<NorthServerInfo>,
-}
-
-/// 北向 Server 存活信息
-#[derive(Debug, Clone)]
-pub(crate) struct NorthServerInfo {
-    pub name: String,
-    pub running: bool,
 }
 
 /// Build the north status JSON from primitive inputs (testable without AppState).
@@ -160,23 +150,11 @@ pub(crate) fn build_north_status_json(
         })
         .collect();
 
-    let servers: Vec<serde_json::Value> = p
-        .servers
-        .iter()
-        .map(|s| {
-            serde_json::json!({
-                "name": s.name,
-                "running": s.running,
-            })
-        })
-        .collect();
-
     serde_json::json!({
         "healthy": healthy,
         "channels": channels,
         "sinks": sinks,
         "aggregated": aggregated,
-        "servers": servers,
     })
 }
 
@@ -185,7 +163,7 @@ pub(crate) use routes::system_routes;
 
 #[cfg(test)]
 mod north_tests {
-    use super::{build_north_status_json, LaggedCounts, NorthServerInfo, NorthStatusParams};
+    use super::{build_north_status_json, LaggedCounts, NorthStatusParams};
 
     fn default_args() -> NorthStatusParams {
         NorthStatusParams {
@@ -207,22 +185,7 @@ mod north_tests {
             mqtt_success: 100,
             lagged_dropped_batches: 0,
             lagged_by_consumer: LaggedCounts::default(),
-            servers: vec![NorthServerInfo {
-                name: "opcua".into(),
-                running: true,
-            }],
         }
-    }
-
-    /// 第 1 期冗余收口：原 `/api/north/servers` 的内容并入本响应。
-    #[test]
-    fn test_servers_included() {
-        let p = default_args();
-        let v = build_north_status_json(&p, &gateway_core::engine::metrics::Metrics::new());
-        let servers = v["servers"].as_array().unwrap();
-        assert_eq!(servers.len(), 1);
-        assert_eq!(servers[0]["name"].as_str().unwrap(), "opcua");
-        assert!(servers[0]["running"].as_bool().unwrap());
     }
 
     #[test]
@@ -356,7 +319,6 @@ mod north_tests {
                 mqtt_success: 0,
                 lagged_dropped_batches: 0,
                 lagged_by_consumer: LaggedCounts::default(),
-                servers: Vec::new(),
             },
             &gateway_core::engine::metrics::Metrics::new(),
         );
@@ -385,7 +347,6 @@ mod north_tests {
                 mqtt_success: 50,
                 lagged_dropped_batches: 0,
                 lagged_by_consumer: LaggedCounts::default(),
-                servers: Vec::new(),
             },
             &gateway_core::engine::metrics::Metrics::new(),
         );
@@ -417,7 +378,6 @@ mod north_tests {
                 mqtt_success: 0,
                 lagged_dropped_batches: 0,
                 lagged_by_consumer: LaggedCounts::default(),
-                servers: Vec::new(),
             },
             &gateway_core::engine::metrics::Metrics::new(),
         );

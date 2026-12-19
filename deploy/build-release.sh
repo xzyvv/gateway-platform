@@ -36,13 +36,12 @@ set -euo pipefail
 # BUILD-INFO.txt，作为发布检查项（verify-deploy.sh 会据此核对线上协议表）。
 #
 # BUILD-INFO.txt 的两个协议字段口径不同，别混：
-#   protocols=        线上 /api/protocols 返回的**协议注册名**（opcua、bacnet_mstp）
-#   protocol_features=构建用的 **cargo feature 名**（opcua-client、bacnet-mstp）
+#   protocols=        线上 /api/protocols 返回的**协议注册名**（opcua、s7comm）
+#   protocol_features=构建用的 **cargo feature 名**（opcua-client、s7comm）
 # 两者不是一一对应（opcua-client 注册名是 opcua），所以必须分两个字段写。
 #
 # P0-1 SKU 分级：发行包默认使用 --sku standard；各行业 SKU 按南向协议互斥切片，
-# 不再以标准版为底座叠加。FINS 与 BACnet MS/TP 已移出默认集合并进入「退役观察」，
-# 只能通过 --protocols 显式指定构建（不再出现在任何 SKU 中）。
+# 不再以标准版为底座叠加。
 # ────────────────────────────────────────────────────────────
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -70,8 +69,7 @@ while [[ $# -gt 0 ]]; do
 done
 
 # 协议名白名单：拼错会让 cargo 直接失败，但错误信息不可读；这里提前给出可用清单。
-# bacnet-mstp / fins 属「退役观察」，仅允许通过 --protocols 显式构建。
-ALL_PROTOCOLS="modbus dlt645 cjt188 opcua iec104 bacnet s7comm bacnet-mstp mc fins iec101"
+ALL_PROTOCOLS="modbus dlt645 cjt188 opcua iec104 bacnet s7comm mc iec101"
 
 # SKU → 实际协议 feature 清单（用于白名单校验与 BUILD-INFO.protocols；
 # 构建时仍使用聚合 feature `sku-<name>`）。
@@ -364,8 +362,7 @@ cp -r "$ROOT/templates" "$OUT/"
 
 # 出厂完整配置模板（P3-1b）随包分发。
 #
-# gateway-core/config.json.example 只是「配置片段示例」：缺 buses/points/mqtt 等
-# 必填段，文件自身也写明不会被网关加载 —— 交付方若拿它当整份配置，必然起不来。
+# 缺 buses/points/mqtt 等必填段的配置片段当整份配置用必然起不来。
 # config.factory.json 是一份**完整可加载**的 config.json 初值，含一条示例总线、
 # 一个示例点位、web 段与 license 四档配额；由
 #   - 单测 config::loader::tests::factory_template_in_package_is_loadable（真加载）
@@ -378,18 +375,17 @@ cp "$ROOT/gateway-core/deploy/config.factory.json" "$OUT/"
 # cargo feature 名 ≠ 南向协议注册名（south/protocol/registry/entries.rs 的
 # ProtocolEntry.name），两处不一致：
 #   opcua-client  注册名是 opcua
-#   bacnet-mstp   注册名是 bacnet_mstp，且它会连带启用 bacnet（两个都注册）
 # BUILD-INFO.protocols 必须写**注册名**，否则 verify-deploy.sh 的「协议裁剪
 # 一致性」必然失败（线上 /api/protocols 返回的是注册名）。
 #
 # 下面的映射表与 entries.rs 是两份来源，靠 scripts/deploy_lint.ps1 的 C16 断言
 # 逐条比对锁死：新增/改名协议必须同步改这里，否则 lint 报错。
-PROTO_NAME_MAP="modbus=modbus dlt645=dlt645 cjt188=cjt188 opcua-client=opcua iec104=iec104 iec101=iec101 mc=mc fins=fins bacnet=bacnet s7comm=s7comm bacnet-mstp=bacnet_mstp"
+PROTO_NAME_MAP="modbus=modbus dlt645=dlt645 cjt188=cjt188 opcua-client=opcua iec104=iec104 iec101=iec101 mc=mc bacnet=bacnet s7comm=s7comm"
 
 # 展开 root feature（沿 gateway-core/Cargo.toml 的 [features] 递归展开），
 # 输出两行：① 已注册的南向协议名（排序，逗号分隔）② 对应的 cargo feature 名（排序，逗号分隔）。
 # 只统计「有注册项」的 feature —— opcua 是别名（展开为 opcua-client/opcua-server）、
-# opcua-server 是北向能力，都不进南向注册表。
+# opcua-server 仅保留测试桩依赖，都不进南向注册表。
 proto_registry_names() {
   awk -v map="$PROTO_NAME_MAP" -v roots="$1" '
   function store(line,   key,val) {
@@ -475,7 +471,7 @@ fi
 # A4：写出厂元信息，作为发布检查依据（verify-deploy.sh 据此核对线上协议表）。
 # protocols 是**南向协议注册名**（线上 /api/protocols 的返回口径）；
 # protocol_features 是构建用的 **cargo feature 名**，两者不是一一对应，别混。
-# gpio 是点位级协议，不随 feature 裁剪、不进注册表，不参与比对。
+# 协议名映射见上方 PROTO_NAME_MAP；未注册的协议不参与比对。
 if [ "$PROTOCOLS" = "all" ]; then
   FEATURE_DESC="--features all-protocols（未裁剪）"
 elif [ "$SKU" != "custom" ]; then

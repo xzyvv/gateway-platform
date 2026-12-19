@@ -22,9 +22,8 @@
 | `points` / `devices` | 点位全字段（地址、类型、字节序、公式、变比、量程等）、设备参数 | 增量重载点位与设备；分组差异在 prepare 阶段算好 | 引用不存在总线/设备的点位会在 prepare 阶段被拒（整组不会静默消失）。字段语义与换算顺序见 [`点位配置与换算.md`](点位配置与换算.md) |
 | `mqtt` | broker / topic / qos / 凭据 / 心跳 / 压缩 / 续传限速 / `tls.ca_cert_path` / payload 模板 | 重建 MQTT 客户端（prepare 阶段完成 ConnAck，commit 阶段原子替换） | 新客户端连不上时**整次保存被拒**，旧客户端与磁盘配置都保持不变 |
 | `ntp` | `server`、`sync_interval` | 下一轮同步循环读取新值 | — |
-| `web`（动态项） | `api_token`、`allow_anon_read`、`realtime_max_subscribers`、`webhook_test_*` | 鉴权中间件 / WS 升级流程每次请求现读 | 超并发上限的新连接直接 503 |
+| `web`（动态项） | `api_token`、`allow_anon_read`、`realtime_max_subscribers` | 鉴权中间件 / WS 升级流程每次请求现读 | 超并发上限的新连接直接 503 |
 | `virtual_points` | 公式、单位、小数位、启用开关 | 原子替换虚拟点位规则集 | 公式非法会在保存校验时被拒 |
-| `convert_rules` | 协议转换规则全字段 | 原子替换规则集 | 同上 |
 
 ## 二、保存成功但**必须重启网关**
 
@@ -32,14 +31,9 @@
 |---|---|---|
 | `web`（启动期） | `listen_addr`、`cors_origins`、`rate_limit_per_sec`、`realtime_buffer` | 监听 socket、CORS 中间件、限流器、WS 环形缓冲均在启动时构造 |
 | `webhook` | 开关、URL、超时、批大小、重试、headers | 转发器在启动时一次性 spawn |
-| `opcua` | server 开关、endpoint、证书、用户表、写开关 | OPC UA Server 端点只能绑定一次 |
-| `modbus_server` | 开关、绑定地址、基址、模式 | 同上（监听端口） |
-| `modbus_passthrough` | 开关、监听地址、目标总线、超时 | 同上（监听端口） |
-| `cellular` | 全部字段（APN、拨号、心跳、failover） | 蜂窝管理器启动期初始化 |
 | `telemetry` | OTLP endpoint、采样率、上报间隔 | OTel provider 只能初始化一次 |
 | `self_heal` | 看门狗 7 项参数 | 看门狗线程启动期固定 |
 | `queue` | `max_rows` | 淘汰线在存储层构造时固定（水位判定会按新值重算） |
-| `sim_consumer` | 开关、批量、间隔、日志频率 | 启动期一次性 spawn 的通道 |
 
 > 前端在保存成功后会弹出「需重启网关」提示，并给出 `sudo systemctl restart gateway`（容器部署重启对应容器）。
 
@@ -54,7 +48,6 @@
 | 配置文件 | `GATEWAY_CONFIG_PATH`（Linux 默认 `/etc/gateway/config.json`），整份原子替换 |
 | 配置域共享库 | `GATEWAY_VERSION_DB`（默认 `config/versions.db`）；承载限流规则、访问日志、上行测试历史等表 |
 | 落盘失败 | 返回 500，磁盘、内存与运行态都保持旧配置（prepare 已成功但尚未 commit，预建资源自动释放） |
-| 载入老配置 | 磁盘加载路径遇到 `mqtt.enabled` 与 `sim_consumer.enabled` 同时为真（两个消费者分流同一批队列数据导致静默丢数）时，按存量策略**关掉模拟消费者后落盘**，不把老版本配置挡在门外；Web 交互式保存仍严格拒绝该组合，不让新配置继续写非法值 |
 | 热重启 | 不做进程自重启（主进程无法通过 API 重启），只热更新可分节 |
 
 ## 五、新增分节时怎么做

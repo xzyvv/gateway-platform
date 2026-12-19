@@ -109,7 +109,7 @@ impl Scheduler {
             by_bus.entry(p.bus.clone()).or_default().push(p.clone());
         }
         for (bus_name, bus_points) in &by_bus {
-            // 统一按 protocol 分组，GPIO 不再特殊处理
+            // 统一按 protocol 分组
             let mut by_proto: HashMap<String, Vec<PointConfig>> = HashMap::new();
             for p in bus_points {
                 by_proto
@@ -315,7 +315,7 @@ impl Scheduler {
             started_at.elapsed().as_millis()
         );
         for (key, bus_name, pts) in to_rebuild {
-            // 所有协议（含 GPIO）统一走 spawn_collector_task；组键由计划显式传入，
+            // 所有协议统一走 spawn_collector_task；组键由计划显式传入，
             // 不再让 spawn 按 points.first() 重新推导（DD-08）。
             self.spawn_collector_task(&key, &bus_name, pts);
         }

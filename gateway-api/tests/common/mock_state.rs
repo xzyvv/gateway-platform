@@ -25,7 +25,6 @@ use gateway_core::engine::monitor::health::DiskHistoryStore;
 use gateway_core::engine::write::{PointWriteResult, WriteContext, WriteMode, WriteRequest};
 use gateway_core::engine::Diagnostics;
 use gateway_core::north::mqtt::MqttClient;
-use gateway_core::north::sim_consumer::SimConsumer;
 use gateway_core::pipeline::RealtimeBus;
 use gateway_core::platform::NtpManager;
 use gateway_core::south::protocol::{Collector, CollectorError, CollectorResult};
@@ -236,12 +235,6 @@ pub struct MockGateway {
     virtual_point_states: Arc<Mutex<HashMap<String, VirtualPointStateView>>>,
     /// 历次热重载的分节范围（可回读，验证「写路径确实触发了在线热重载」）。
     reload_scopes: Arc<Mutex<Vec<gateway_core::config::ReloadScope>>>,
-    /// 已知存在的虚拟点位 id 集合（随配置热重载更新）。
-    ///
-    /// 真实实现里规则集由 core 的虚拟点位引擎承载（`ArcSwap`），
-    /// 「点不存在」等价于「不在规则集里」。mock 在 `reload_config` 时按新配置
-    /// 同步该集合，使 `recalc_virtual_point` 的 404 语义与真实实现一致。
-    virtual_point_ids: Arc<Mutex<std::collections::HashSet<String>>>,
     /// 下一次 `reload_config` 的失败注入（取走即清空，只生效一次）。
     ///
     /// 配置热更新的原子性测试需要「core 侧拒绝热重载」这条真实失败路径：
@@ -274,7 +267,6 @@ impl MockGateway {
             disk_status: Arc::new(gateway_core::engine::monitor::health::DiskStatus::new()),
             virtual_point_states: Arc::new(Mutex::new(HashMap::new())),
             reload_scopes: Arc::new(Mutex::new(Vec::new())),
-            virtual_point_ids: Arc::new(Mutex::new(std::collections::HashSet::new())),
             reload_error: Arc::new(Mutex::new(None)),
             template_reload_calls: Arc::new(AtomicUsize::new(0)),
         }
@@ -337,15 +329,8 @@ impl GatewayRuntimeTrait for MockGateway {
         let injected = self.reload_error.lock().take();
         // 记录本次热重载的分节范围，供测试断言「写路径确实触发了在线热重载」
         let scope = gateway_core::config::reload_scope(old, new);
-        // 真实实现里规则集随配置热重载（core 虚拟点位引擎 ArcSwap 替换）
-        let ids: std::collections::HashSet<String> = new
-            .virtual_points
-            .as_ref()
-            .map(|vps| vps.iter().map(|v| v.id.clone()).collect())
-            .unwrap_or_default();
         if injected.is_none() {
             self.reload_scopes.lock().push(scope);
-            *self.virtual_point_ids.lock() = ids;
         }
         Box::pin(async move {
             if let Some(msg) = injected {
@@ -382,35 +367,10 @@ impl GatewayRuntimeTrait for MockGateway {
     ) -> Option<Arc<dyn gateway_api::web::debug_bus::DebugBusTrait>> {
         self.debug_bus.lock().clone()
     }
-    fn convert_hits(
-        &self,
-    ) -> std::collections::HashMap<String, gateway_api::web::traits::ConvertHitView> {
-        std::collections::HashMap::new()
-    }
-    fn convert_issues(&self) -> std::collections::HashMap<String, String> {
-        std::collections::HashMap::new()
-    }
     fn virtual_point_states(
         &self,
     ) -> std::collections::HashMap<String, gateway_api::web::traits::VirtualPointStateView> {
         self.virtual_point_states.lock().clone()
-    }
-    fn recalc_virtual_point(
-        &self,
-        id: &str,
-    ) -> Option<gateway_api::web::traits::VirtualPointStateView> {
-        // 规则集里没有该点 → None（对应真实实现的 `rules.iter().find(...)` 失败）
-        if !self.virtual_point_ids.lock().contains(id) {
-            return None;
-        }
-        // 规则集里有该点：返回注入的状态；未注入时按「尚未求值」如实返回
-        Some(self.virtual_point_states.lock().get(id).cloned().unwrap_or(
-            gateway_api::web::traits::VirtualPointStateView {
-                value: None,
-                error: Some("尚未求值（等待采集数据）".into()),
-                updated_at_ms: 0,
-            },
-        ))
     }
     fn reload_expanded_points<'a>(
         &'a self,
@@ -475,7 +435,7 @@ fn build_memory_queue() -> Arc<gateway_core::queue::DataQueue> {
 /// - 其余字段用真实构造器（dummy 路径 / SQLite 临时库）
 /// - `web.api_token` 设为测试 token，鉴权中间件可正常工作
 pub fn mock_app_state() -> Arc<AppState> {
-    mock_app_state_with_cellular(None)
+    build_mock_state(Vec::new(), Arc::new(MockGateway::new()), HashMap::new())
 }
 
 /// 同 [`mock_app_state`]，但预置若干条总线配置。
@@ -483,22 +443,7 @@ pub fn mock_app_state() -> Arc<AppState> {
 /// 设备创建类测试用：N1 起 create_device 会校验总线存在性，device 的 bus
 /// 必须是配置里真实存在的 port_name。
 pub fn mock_app_state_with_buses(buses: Vec<BusConfig>) -> Arc<AppState> {
-    build_mock_state(None, buses, Arc::new(MockGateway::new()), HashMap::new())
-}
-
-/// 同 [`mock_app_state`]，但允许注入一个蜂窝模块实例。
-///
-/// 自愈执行器的 `ResetNetwork` 动作需要 `platform.cellular`，此类测试用
-/// 该变体注入一个真实（可禁用 enabled=false 以避免真实拨号）的 CellularManager。
-pub fn mock_app_state_with_cellular(
-    cellular: Option<Arc<gateway_core::platform::cellular::CellularManager>>,
-) -> Arc<AppState> {
-    build_mock_state(
-        cellular,
-        Vec::new(),
-        Arc::new(MockGateway::new()),
-        HashMap::new(),
-    )
+    build_mock_state(buses, Arc::new(MockGateway::new()), HashMap::new())
 }
 
 /// 同 [`mock_app_state`]，但装配北向专用队列发送端，供 `/api/metrics` 的
@@ -516,7 +461,6 @@ pub fn mock_app_state_with_north_feed(
     let (tx, rx) = gateway_core::north::NorthFeed::channel(capacity);
     let gateway = Arc::new(MockGateway::new());
     let state = build_mock_state_with_devices(
-        None,
         Vec::new(),
         gateway,
         HashMap::new(),
@@ -531,7 +475,7 @@ pub fn mock_app_state_with_north_feed(
 /// 需要向 gateway 侧注入可变状态（如磁盘压力信号）的测试用该变体。
 pub fn mock_app_state_with_gateway() -> (Arc<AppState>, Arc<MockGateway>) {
     let gateway = Arc::new(MockGateway::new());
-    let state = build_mock_state(None, Vec::new(), gateway.clone(), HashMap::new());
+    let state = build_mock_state(Vec::new(), gateway.clone(), HashMap::new());
     (state, gateway)
 }
 
@@ -545,7 +489,7 @@ pub fn mock_app_state_with_debug_bus(
 ) -> Arc<AppState> {
     let gateway = Arc::new(MockGateway::new());
     gateway.set_debug_bus(debug_bus);
-    build_mock_state(None, buses, gateway, HashMap::new())
+    build_mock_state(buses, gateway, HashMap::new())
 }
 
 /// 同 [`mock_app_state_with_debug_bus`]，但额外注入已在跑采集的 collector。
@@ -559,7 +503,7 @@ pub fn mock_app_state_with_debug_bus_and_collectors(
 ) -> Arc<AppState> {
     let gateway = Arc::new(MockGateway::new());
     gateway.set_debug_bus(debug_bus);
-    build_mock_state(None, buses, gateway, collectors)
+    build_mock_state(buses, gateway, collectors)
 }
 
 /// 构造「带设备运行态 + 可记录 `reset_serial_buses` 调用」的 AppState（自愈定向重建用）。
@@ -572,7 +516,6 @@ pub fn mock_app_state_for_self_heal(
 ) -> (Arc<AppState>, Arc<MockGateway>) {
     let gateway = Arc::new(MockGateway::new());
     let state = build_mock_state_with_devices(
-        None,
         buses,
         gateway.clone() as Arc<dyn GatewayRuntimeTrait>,
         HashMap::new(),
@@ -583,17 +526,15 @@ pub fn mock_app_state_for_self_heal(
 }
 
 fn build_mock_state(
-    cellular: Option<Arc<gateway_core::platform::cellular::CellularManager>>,
     buses: Vec<BusConfig>,
     gateway: Arc<dyn GatewayRuntimeTrait>,
     collectors: HashMap<String, Arc<dyn Collector>>,
 ) -> Arc<AppState> {
-    build_mock_state_with_devices(cellular, buses, gateway, collectors, Vec::new(), None)
+    build_mock_state_with_devices(buses, gateway, collectors, Vec::new(), None)
 }
 
 /// 同 [`build_mock_state`]，但可注入设备运行态（自愈健康快照用）与北向队列发送端。
 fn build_mock_state_with_devices(
-    cellular: Option<Arc<gateway_core::platform::cellular::CellularManager>>,
     buses: Vec<BusConfig>,
     gateway: Arc<dyn GatewayRuntimeTrait>,
     collectors: HashMap<String, Arc<dyn Collector>>,
@@ -636,11 +577,6 @@ fn build_mock_state_with_devices(
         rate_limit_per_sec: None,
         cors_origins: None,
         users: Vec::new(),
-        webhook_test_allow_hosts: Vec::new(),
-        webhook_test_block_private: false,
-        // 测试夹具开启演示会话：回放集成测试依赖预置会话 s1/s2 的已知帧序。
-        // 生产默认 false，由 `packet_replay` 单测覆盖「关闭时不返回」分支。
-        demo_replay_sessions: true,
     };
     // 注意：鉴权中间件读取的是 state.config.web（动态配置），不是 state.web。
     // 因此 GatewayConfig 必须也设置 web 字段，与 state.web 保持一致。
@@ -694,7 +630,6 @@ fn build_mock_state_with_devices(
                 tmp_dir.join("key.pem"),
             )),
             gateway,
-            north_servers: Vec::new(),
             // N-7：测试态无 connector，状态接口按「无可用连接器」如实返回。
             // 第 5 层：NorthDispatcher 消费北向专用队列（此处不启动 run）。
             north_dispatcher: {
@@ -704,19 +639,6 @@ fn build_mock_state_with_devices(
             // 默认不装配处理管道，`/api/metrics` 不输出北向队列指标；
             // 需要断言该组指标的用例走 `mock_app_state_with_north_feed`。
             north_feed,
-            // 模拟消费者：mock 态给一个**未启动**的实例（运行态由 API 控制）。
-            // enabled=true 表示「配置意图为启用」，与 running=false 的实际
-            // 运行态并存——状态接口须同时体现二者。
-            sim_consumer: SimConsumer::new(
-                build_memory_queue(),
-                gateway_core::config::SimConsumerConfig {
-                    enabled: true,
-                    batch_size: 10,
-                    interval_ms: 50,
-                    log_every: 100,
-                },
-                Some(Arc::new(Metrics::new())),
-            ),
             // 测试态不接真实 outbox 库：待发统计降级为 0，不影响其它状态展示。
             outbox: Arc::new(gateway_api::web::traits::NoopOutboxStats),
         },
@@ -730,11 +652,9 @@ fn build_mock_state_with_devices(
             },
             queue: Arc::new(MockQueue),
             realtime_bus: RealtimeBus::new(1024),
-            passthrough: None,
         },
         platform: PlatformRefs {
             ntp: Arc::new(NtpManager::new(NtpConfig::default())),
-            cellular,
             diagnostics: Diagnostics::new(tmp_dir.join("diag.log").to_str().expect("utf8 path")),
             metrics: Arc::new(Metrics::new()),
             disk_history,

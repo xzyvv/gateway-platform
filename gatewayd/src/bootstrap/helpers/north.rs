@@ -1,4 +1,4 @@
-//! 北向服务辅助函数（Step 8-11：队列/证书/MQTT/Pipeline + 北向 Server 启动）
+//! 北向服务辅助函数（Step 8-11：队列/证书/MQTT/Pipeline + 北向分发启动）
 //!
 //! 对应 bootstrap 三段拆分中的 NorthProcessing 阶段，以及 Step 13 中的北向服务启动。
 
@@ -13,8 +13,6 @@ use gateway_core::config::{GatewayConfig, PointConfig};
 use gateway_core::crypto::cert::{CertManager, CertPair};
 use gateway_core::engine::supervision::{spawn_catch_unwind, spawn_supervised};
 use gateway_core::north::mqtt::MqttClient;
-use gateway_core::north::server::NorthServer;
-use gateway_core::north::sim_consumer::SimConsumer;
 use gateway_core::pipeline::{EdgeProcessor, PipelineSpawnInputs, ProcessingPipeline, RealtimeBus};
 use gateway_core::queue::DataQueue;
 use gateway_core::runtime::GatewayRuntime;
@@ -26,45 +24,23 @@ use gateway_core::shared::{
 use super::super::{CollectionChain, NorthProcessing};
 use super::NorthChannel;
 
-/// 启动所有北向从站（OPC UA / Modbus / 透传）并返回句柄列表供优雅停机。
-///
-/// NorthServer 启动通过 [`gateway_core::north::server::NorthServerRegistry`] 插件化管理，
-/// 新增北向通道只需在 registry 中注册，无需修改本函数。
+/// 启动北向分发循环并返回其 run 循环句柄供优雅停机。
 ///
 /// r66-SD1：同步返回 `NorthDispatcher` 的 run 循环 JoinHandle。
 /// 旧实现 `start_north_dispatcher` 调 `spawn_supervised` 但丢弃了返回值——
 /// 停机序只调 `north_dispatcher.shutdown_token().shutdown()`，不知其 fan-out
 /// task 是否真退出（与 r64 webhook 同型问题）。把句柄透传给停机序
 /// 让其在 `shutdown()` 之后 `await` 其真正退出。
-pub(crate) fn start_north_servers(
-    config: &GatewayConfig,
+pub(crate) fn start_north_runtime(
+    _config: &GatewayConfig,
     north_dispatcher: &Arc<gateway_core::north::NorthDispatcher>,
-    cert_pair: &Option<CertPair>,
-    cert_manager: &CertManager,
-    gateway: &Arc<GatewayRuntime>,
-    audit: &Arc<gateway_core::engine::audit::AuditLog>,
-    expanded_points: &[PointConfig],
-) -> (Vec<Arc<dyn NorthServer>>, tokio::task::JoinHandle<()>) {
-    use gateway_core::north::server::{NorthServerContext, NorthServerRegistry};
-
-    let ctx = NorthServerContext {
-        config,
-        north_dispatcher,
-        cert_pair,
-        cert_manager,
-        gateway,
-        audit,
-        expanded_points,
-    };
-
-    // 插件化启动所有已注册的 Server
-    let registry = NorthServerRegistry::new();
-    let north_servers = registry.start_all(&ctx);
-
-    // Modbus Passthrough 已通过 NorthServerRegistry 注册并启动
-    let north_dispatcher_run = start_north_dispatcher(north_dispatcher);
-
-    (north_servers, north_dispatcher_run)
+    _cert_pair: &Option<CertPair>,
+    _cert_manager: &CertManager,
+    _gateway: &Arc<GatewayRuntime>,
+    _audit: &Arc<gateway_core::engine::audit::AuditLog>,
+    _expanded_points: &[PointConfig],
+) -> tokio::task::JoinHandle<()> {
+    start_north_dispatcher(north_dispatcher)
 }
 
 /// 启动转换层分发循环。
@@ -162,37 +138,6 @@ pub(crate) async fn init_north_and_processing(
         None
     };
 
-    // ===== Step 9b: 内置模拟消费者（无 MQTT 时的兜底消费者）=====
-    //
-    // 用途：现场/开发环境没有可用 MQTT 时，队列数据仍走完「出队 → 处理 → ack」
-    // 完整链路，消除「队列有积压却没有消费者」的告警歧义（has_consumer=false）。
-    //
-    // 与 MQTT 互斥：两者都是队列的消费者，同时开会分流同一批数据——
-    // 被 MQTT 分走的那部分正常上报，被模拟消费者分走的那部分则被「消费掉但不上报」，
-    // 现场表现为静默丢数。故 MQTT 已启用时只告警、不启动模拟消费者。
-    //
-    // **恒创建实例**：配置里的 `enabled` 只表示「启动时是否自动拉起」，
-    // 运行期开关由 API 控制（POST /api/sim_consumer/start|stop），
-    // 故实例必须始终存在，状态接口也才有东西可报。
-    let sim_consumer = SimConsumer::new(
-        queue.clone(),
-        config.sim_consumer.clone(),
-        Some(metrics.clone()),
-    );
-    if config.sim_consumer.enabled {
-        if mqtt.is_some() {
-            warn!(
-                "sim_consumer.enabled=true 但 mqtt 已启用：两个消费者会分流同一批数据导致静默丢数，未自动启动 sim_consumer（可通过 API 在停用 MQTT 后手动启动）"
-            );
-        } else {
-            sim_consumer.start();
-            info!(
-                "sim consumer started (batch={}, interval={}ms)",
-                config.sim_consumer.batch_size, config.sim_consumer.interval_ms
-            );
-        }
-    }
-
     // ===== Step 10: EdgeProcessor + ProcessingPipeline =====
     let edge = Arc::new(EdgeProcessor::new());
     let realtime_bus = RealtimeBus::new(
@@ -278,8 +223,6 @@ pub(crate) async fn init_north_and_processing(
         );
     }
 
-    // Server Sinks (OPC UA / Modbus) 由 start_north_servers() 通过 NorthServerRegistry 注册。
-
     // Bug 216: 原实现此处新建独立 Metrics 实例，与启动期注入的共享实例不是同一个，
     // 导致处理链/OTel 写入的指标经 /api/metrics（读 AppState 侧实例）永远读不到、恒为 0。
     // 改为复用上游注入的共享实例，保证采集/处理/导出全链路指标口径一致。
@@ -289,24 +232,6 @@ pub(crate) async fn init_north_and_processing(
     #[cfg(feature = "tracing-otlp")]
     if let Some(telemetry) = config.telemetry.as_ref().filter(|t| t.enabled) {
         gateway_core::engine::monitor::otel::init_otel_metrics(pipeline_metrics.clone(), telemetry);
-    }
-
-    // C1: 协议转换模板引擎——从配置编译规则集（空配置 = 空引擎，apply 早退零开销）。
-    // 热重载由 GatewayRuntime::reload_config 检测 convert_rules 差异后 swap，无需重建 pipeline。
-    let convert = gateway_core::pipeline::ConvertEngine::new(
-        config.convert_rules.clone().unwrap_or_default(),
-    );
-    if convert.rule_count() > 0 {
-        info!(
-            "convert engine started with {} rule(s)",
-            convert.rule_count()
-        );
-    }
-
-    // 批次 B：把转换引擎注入 MQTT 客户端——payload 构建期回查 enum 规则补回
-    // 枚举文本；共享 Arc，热重载即生效。
-    if let Some(mqtt_client) = &mqtt {
-        mqtt_client.set_convert_engine(convert.clone());
     }
 
     // 虚拟点位引擎（公式派生量）——从配置编译规则集（空配置 = 空引擎，求值零开销）。
@@ -328,7 +253,6 @@ pub(crate) async fn init_north_and_processing(
 
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: edge.clone(),
-        convert: convert.clone(),
         virtual_points: virtual_points.clone(),
         quality_rules: quality_rules.clone(),
         queue: queue.clone(),
@@ -344,24 +268,13 @@ pub(crate) async fn init_north_and_processing(
     if let Some(ch) = NorthChannel::new("webhook", webhook_client, webhook_run) {
         channels.push(ch);
     }
-    // 模拟消费者装入统一北向通道表：停机序按表顺序「先发停止信号、再 await 退出」，
-    // 与 MQTT 走同一条停机通路，不会留下孤儿 task。
-    //
-    // run 句柄传 None：run 循环的 JoinHandle 由 SimConsumer 内部持有，
-    // 其 `stop()` 本身就会等待 run 循环真正退出（上限 5s），停机序无需再
-    // 额外 await 句柄（否则会等同一个句柄两次）。
-    if let Some(ch) = NorthChannel::new("sim consumer", Some(sim_consumer.clone()), None) {
-        channels.push(ch);
-    }
 
     Ok(NorthProcessing {
         queue,
         cert_manager,
         cert_pair,
         mqtt,
-        sim_consumer,
         pipeline,
-        convert,
         virtual_points,
         quality_rules,
         realtime_bus,

@@ -91,34 +91,6 @@ pub fn dlt645_extract_frame(
     crate::south::protocol::dlt645::frames::extract_dlt645_frame(fb, expected_count)
 }
 
-#[cfg(feature = "bacnet-mstp")]
-pub fn mstp_parse_frame(
-    frame: &[u8],
-    metrics: &crate::engine::metrics::Metrics,
-) -> Result<(u8, u8, u8, Vec<u8>), String> {
-    crate::south::protocol::bacnet_mstp::frames::parse_mstp_frame(frame, metrics)
-        .map_err(|e| e.to_string())
-}
-
-#[cfg(feature = "bacnet-mstp")]
-pub fn mstp_build_frame(frame_type: u8, dest: u8, src: u8, data: &[u8]) -> Vec<u8> {
-    crate::south::protocol::bacnet_mstp::frames::build_mstp_frame(frame_type, dest, src, data)
-}
-
-/// 单帧数据区上限：超过该长度的帧解析侧会拒绝，round-trip 需要提前截断。
-#[cfg(feature = "bacnet-mstp")]
-pub fn mstp_max_data_len() -> usize {
-    crate::south::protocol::bacnet_mstp::frames::MAX_DATA_LEN
-}
-
-#[cfg(feature = "bacnet-mstp")]
-pub fn mstp_extract_frame(
-    fb: &mut crate::south::bus::FrameBuffer,
-    expected_count: Option<u16>,
-) -> Option<Vec<u8>> {
-    crate::south::protocol::bacnet_mstp::frames::extract_mstp_frame(fb, expected_count)
-}
-
 // ===== S7comm =====
 
 #[cfg(feature = "s7comm")]
@@ -190,8 +162,8 @@ pub fn s7_parse_write_response(frame: &[u8]) -> Result<(), String> {
 
 // ===== 三菱 MC =====
 
-/// 按索引轮转 `PointDataType`（MC / FINS 的字节解码共用；两者都按规范大端字序列）。
-#[cfg(any(feature = "mc", feature = "fins"))]
+/// 按索引轮转 `PointDataType`（MC 字节解码使用；按规范大端字序列）。
+#[cfg(feature = "mc")]
 fn point_data_type(index: u8) -> crate::engine::model::PointDataType {
     use crate::engine::model::PointDataType;
     match index % 8 {
@@ -258,42 +230,4 @@ pub fn mc_decode_bit(data: &[u8], index: usize) -> Option<f64> {
 #[cfg(feature = "mc")]
 pub fn mc_check_end_code(code: u16) -> Result<(), String> {
     crate::south::protocol::mc::frames::check_end_code(code).map_err(|e| e.to_string())
-}
-
-// ===== 欧姆龙 FINS =====
-
-#[cfg(feature = "fins")]
-pub fn fins_parse_read_response(
-    frame: &[u8],
-    expect_mrc: u8,
-    expect_src: u8,
-) -> Result<Vec<u8>, String> {
-    crate::south::protocol::fins::frames::parse_read_response(frame, expect_mrc, expect_src)
-        .map_err(|e| e.to_string())
-}
-
-#[cfg(feature = "fins")]
-pub fn fins_parse_write_response(
-    frame: &[u8],
-    expect_mrc: u8,
-    expect_src: u8,
-) -> Result<(), String> {
-    crate::south::protocol::fins::frames::parse_write_response(frame, expect_mrc, expect_src)
-        .map_err(|e| e.to_string())
-}
-
-#[cfg(feature = "fins")]
-pub fn fins_parse_read_end_code(frame: &[u8]) -> Result<u16, String> {
-    crate::south::protocol::fins::frames::parse_read_end_code(frame).map_err(|e| e.to_string())
-}
-
-#[cfg(feature = "fins")]
-pub fn fins_parse_node_addr_response(payload: &[u8]) -> Result<u8, String> {
-    crate::south::protocol::fins::frames::parse_node_addr_response(payload)
-        .map_err(|e| e.to_string())
-}
-
-#[cfg(feature = "fins")]
-pub fn fins_decode_words(data: &[u8], data_type_index: u8) -> Option<f64> {
-    crate::south::protocol::fins::frames::decode_words(data, point_data_type(data_type_index))
 }

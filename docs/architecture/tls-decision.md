@@ -3,7 +3,7 @@
 > 部署前逐项确认，一页内得出结论。**先看三条结论**：
 >
 > 1. 网关内置 Web 是**明文 HTTP**，本身不提供 HTTPS；要对浏览器加密必须前置反向代理终止 TLS，证书由反代管理，**不是**网关的设备证书。
-> 2. 设备自签证书 [`gateway.pem` / `gateway_key.pem`] 只服务于 **OPC UA Server** 和 **MQTT 客户端**（mTLS）。缺证书时默认自动生成，自签能通的前提是**对端按指纹信任或不做 CA 链校验**。
+> 2. 设备自签证书 [`gateway.pem` / `gateway_key.pem`] 只服务于 **MQTT 客户端**（mTLS）与南向 OPC UA 客户端。缺证书时默认自动生成，自签能通的前提是**对端按指纹信任或不做 CA 链校验**。
 > 3. `GATEWAY_REQUIRE_EXTERNAL_CERT=1` 禁止自签，**且证书初始化失败会阻断启动**（退出码 1）——配错时的表现是「无法启动」，而不是「没有证书继续运行」。
 
 ---
@@ -15,8 +15,7 @@
 | Web / REST / WebSocket | 否（明文 HTTP） | 无（靠前置反代） | `web.listen_addr` | `gateway-core/src/config/web.rs:11` |
 | MQTT 北向（`tls://` / `mqtts://`） | 是 | `mqtt.tls.ca_cert_path` 自定义 CA + 系统 CA 合并；客户端证书用全局设备证书 | `mqtt.broker` 前缀、`mqtt.tls` | `north/mqtt/connection.rs:30-80` |
 | MQTT 北向（`wss://`） | 是 | 同上；只有「既无自定义 CA 也无客户端证书」时才退回系统默认信任池 | `mqtt.broker` 前缀、`mqtt.tls` | `north/mqtt/connection.rs:42-71` |
-| OPC UA Server | 有证书→`Basic256Sha256/SignAndEncrypt`；无证书→临时自签 + 明文 `None` 端点 | `opcua.cert_path/key_path` 优先，否则全局设备证书；都没有则运行时生成临时证书 | `opcua.*` | `north/server/registry.rs:117-137`、`north/server/opcua_server.rs:417-495` |
-| 南向采集（Modbus / DL/T645 / CJT188 / IEC101 / FINS / BACnet） | 否 | 工业协议本身无 TLS | — | — |
+| 南向采集（Modbus / DL/T645 / CJT188 / IEC101 / BACnet） | 否 | 工业协议本身无 TLS | — | — |
 
 设备证书文件位置与开关：
 

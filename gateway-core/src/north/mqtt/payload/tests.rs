@@ -27,11 +27,7 @@ fn meta_with(opt: crate::config::PayloadOptFields) -> PayloadMeta {
     m
 }
 
-fn build_with_meta(
-    items: &[QueuedItem],
-    meta: &PayloadMeta,
-    convert: Option<&ConvertEngine>,
-) -> Vec<u8> {
+fn build_with_meta(items: &[QueuedItem], meta: &PayloadMeta) -> Vec<u8> {
     let inputs: Vec<crate::north::payload::PayloadInput<'_>> = items
         .iter()
         .map(|item| crate::north::payload::PayloadInput {
@@ -42,7 +38,7 @@ fn build_with_meta(
             quality_reason: item.quality_reason.as_str(),
             source_ts: item.source_ts,
             timestamp: item.timestamp,
-            value_text: resolve_value_text(item, convert),
+            value_text: resolve_value_text(item),
         })
         .collect();
     let seq = std::sync::atomic::AtomicU64::new(1);
@@ -54,7 +50,7 @@ fn build_with_meta(
 fn test_build_payload_default_groups_by_device() {
     let items = vec![make_item("dev1", "p1", 1.0), make_item("dev1", "p2", 2.0)];
     let meta = meta_with(crate::config::PayloadOptFields::default());
-    let bytes = build_with_meta(&items, &meta, None);
+    let bytes = build_with_meta(&items, &meta);
     let v: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let reports = v.as_array().unwrap();
     assert_eq!(reports.len(), 1);
@@ -89,8 +85,7 @@ fn test_optional_fields_control_mqtt_payload() {
         sample_ts: false,
         quality: false,
     });
-    let v: serde_json::Value =
-        serde_json::from_slice(&build_with_meta(&items, &meta, None)).unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&build_with_meta(&items, &meta)).unwrap();
     let r = &v[0];
     assert!(r.get("devName").is_none());
     assert!(r.get("latest").is_none());
@@ -126,7 +121,7 @@ fn test_bad_quality_and_quality_toggle() {
     item.quality_reason = "collect_failed:TIMEOUT".into();
     let meta = meta_with(crate::config::PayloadOptFields::default());
     let v: serde_json::Value =
-        serde_json::from_slice(&build_with_meta(&[item.clone()], &meta, None)).unwrap();
+        serde_json::from_slice(&build_with_meta(&[item.clone()], &meta)).unwrap();
     let p = &v[0]["points"][1];
     assert!(p["pointValue"].is_null());
     assert_eq!(p["pointStatus"], 0);
@@ -139,7 +134,7 @@ fn test_bad_quality_and_quality_toggle() {
     };
     let meta_off = meta_with(off);
     let v: serde_json::Value =
-        serde_json::from_slice(&build_with_meta(&[item], &meta_off, None)).unwrap();
+        serde_json::from_slice(&build_with_meta(&[item], &meta_off)).unwrap();
     let p = &v[0]["points"][1];
     assert!(p.get("quality").is_none());
     assert!(p.get("qualityReason").is_none());
@@ -149,159 +144,28 @@ fn test_bad_quality_and_quality_toggle() {
 }
 
 // ============================================================================
-// 批次 B：enum 标签（value_text）在 payload 构建期回查补回
-// ============================================================================
-
-/// 构造含一条 enum 规则的转换引擎：p1 的 0→停机 / 1→运行
-fn make_enum_engine() -> std::sync::Arc<crate::pipeline::ConvertEngine> {
-    use crate::config::{ConvertEnumItemConfig, ConvertRuleConfig};
-    let rule = ConvertRuleConfig {
-        id: "cv-enum".into(),
-        name: "cv-enum".into(),
-        source_proto: "modbus-tcp".into(),
-        source_point_id: "p1".into(),
-        source_point_name: String::new(),
-        target_proto: "mqtt".into(),
-        target_tag: String::new(),
-        transform: "enum".into(),
-        scale: None,
-        offset: None,
-        enum_map: Some(vec![
-            ConvertEnumItemConfig {
-                key: "0".into(),
-                label: "停机".into(),
-            },
-            ConvertEnumItemConfig {
-                key: "1".into(),
-                label: "运行".into(),
-            },
-        ]),
-        enabled: true,
-        created_at_ms: 0,
-    };
-    crate::pipeline::ConvertEngine::new(vec![rule])
-}
-
-/// 默认 JSON：raw_value 命中 enum 映射时 payload 必须带 value_text
-#[test]
-fn test_default_payload_includes_value_text_on_enum_hit() {
-    let engine = make_enum_engine();
-    let meta = meta_with(crate::config::PayloadOptFields::default());
-    let items = vec![make_item("dev1", "p1", 1.0)];
-    let v: serde_json::Value =
-        serde_json::from_slice(&build_with_meta(&items, &meta, Some(&engine))).unwrap();
-    assert_eq!(v[0]["points"][1]["valueText"], "运行");
-}
-
-/// 默认 JSON：未命中映射 / 未注入引擎时 value_text 键不得出现（schema 不变）
-#[test]
-fn test_default_payload_omits_value_text_when_no_match_or_no_engine() {
-    let engine = make_enum_engine();
-    let meta = meta_with(crate::config::PayloadOptFields::default());
-
-    let items = vec![make_item("dev1", "p1", 9.0)];
-    let v: serde_json::Value =
-        serde_json::from_slice(&build_with_meta(&items, &meta, Some(&engine))).unwrap();
-    assert!(v[0]["points"][1].get("valueText").is_none());
-
-    let items = vec![make_item("dev1", "p_other", 1.0)];
-    let v: serde_json::Value =
-        serde_json::from_slice(&build_with_meta(&items, &meta, Some(&engine))).unwrap();
-    assert!(v[0]["points"][1].get("valueText").is_none());
-
-    let items = vec![make_item("dev1", "p1", 1.0)];
-    let v: serde_json::Value =
-        serde_json::from_slice(&build_with_meta(&items, &meta, None)).unwrap();
-    assert!(v[0]["points"][1].get("valueText").is_none());
-}
-
-// ============================================================================
-// Bug 169：北向枚举标签口径与 pipeline 转换结果对齐
+// value_text：直接沿用入队时落库的标签
 // ============================================================================
 
 #[test]
-fn test_default_payload_prefers_persisted_value_text() {
-    let engine = make_enum_engine();
+fn test_default_payload_includes_persisted_value_text() {
     let meta = meta_with(crate::config::PayloadOptFields::default());
     let mut item = make_item("dev1", "p1", 1.0);
-    item.value_text = Some("运转".into());
-
-    let v: serde_json::Value =
-        serde_json::from_slice(&build_with_meta(&[item], &meta, Some(&engine))).unwrap();
-    assert_eq!(
-        v[0]["points"][1]["valueText"], "运转",
-        "报文应沿用入队时落库的标签，不得按当前规则重算"
-    );
+    item.value_text = Some("运行".into());
+    let v: serde_json::Value = serde_json::from_slice(&build_with_meta(&[item], &meta)).unwrap();
+    assert_eq!(v[0]["points"][1]["valueText"], "运行");
 }
 
 #[test]
-fn test_default_payload_falls_back_to_live_lookup_when_value_text_absent() {
-    let engine = make_enum_engine();
+fn test_default_payload_omits_value_text_when_absent_or_blank() {
     let meta = meta_with(crate::config::PayloadOptFields::default());
     let item = make_item("dev1", "p1", 1.0);
-    let v: serde_json::Value =
-        serde_json::from_slice(&build_with_meta(&[item], &meta, Some(&engine))).unwrap();
-    assert_eq!(v[0]["points"][1]["valueText"], "运行");
+    let v: serde_json::Value = serde_json::from_slice(&build_with_meta(&[item], &meta)).unwrap();
+    assert!(v[0]["points"][1].get("valueText").is_none());
 
     let mut blank = make_item("dev1", "p1", 1.0);
     blank.value_text = Some(String::new());
-    let v: serde_json::Value =
-        serde_json::from_slice(&build_with_meta(&[blank], &meta, Some(&engine))).unwrap();
-    assert_eq!(v[0]["points"][1]["valueText"], "运行");
-}
-
-#[test]
-fn test_payload_label_matches_convert_apply_output() {
-    use crate::config::{ConvertEnumItemConfig, ConvertRuleConfig};
-    use crate::engine::model::DataPoint;
-    use crate::queue::QueuedItem;
-
-    let linear_then_enum = vec![
-        ConvertRuleConfig {
-            id: "cv-linear".into(),
-            name: "cv-linear".into(),
-            source_proto: "modbus-tcp".into(),
-            source_point_id: "p1".into(),
-            source_point_name: String::new(),
-            target_proto: "mqtt".into(),
-            target_tag: String::new(),
-            transform: "linear".into(),
-            scale: Some(10.0),
-            offset: Some(0.0),
-            enum_map: None,
-            enabled: true,
-            created_at_ms: 0,
-        },
-        ConvertRuleConfig {
-            id: "cv-enum".into(),
-            name: "cv-enum".into(),
-            source_proto: "modbus-tcp".into(),
-            source_point_id: "p1".into(),
-            source_point_name: String::new(),
-            target_proto: "mqtt".into(),
-            target_tag: String::new(),
-            transform: "enum".into(),
-            scale: None,
-            offset: None,
-            enum_map: Some(vec![ConvertEnumItemConfig {
-                key: "1".into(),
-                label: "运行".into(),
-            }]),
-            enabled: true,
-            created_at_ms: 0,
-        },
-    ];
-    let engine = crate::pipeline::ConvertEngine::new(linear_then_enum);
-
-    let mut dp = DataPoint::good("p1", "dev1", 1.0, 1.0, "u16");
-    engine.apply(std::slice::from_mut(&mut dp));
-    assert_eq!(dp.value, 10.0);
-    assert!(dp.value_text.is_none());
-
-    let item = QueuedItem::from_datapoint(&dp);
-    let meta = meta_with(crate::config::PayloadOptFields::default());
-    let v: serde_json::Value =
-        serde_json::from_slice(&build_with_meta(&[item], &meta, Some(&engine))).unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&build_with_meta(&[blank], &meta)).unwrap();
     assert!(v[0]["points"][1].get("valueText").is_none());
 }
 
@@ -317,7 +181,7 @@ fn payload_groups_keep_dequeue_order() {
         items.push(make_item("dev1", &point_id, i as f64));
     }
     let meta = meta_with(crate::config::PayloadOptFields::default());
-    let bytes = build_with_meta(&items, &meta, None);
+    let bytes = build_with_meta(&items, &meta);
     let v: serde_json::Value = serde_json::from_slice(&bytes).expect("valid JSON");
     let reports = v.as_array().expect("顶层必须是设备报文数组");
     assert_eq!(reports.len(), 1);
@@ -344,8 +208,7 @@ fn payload_top_level_ts_is_build_time_not_sample_time() {
     let meta = meta_with(crate::config::PayloadOptFields::default());
 
     let build_started_at = DataPoint::now();
-    let v: serde_json::Value =
-        serde_json::from_slice(&build_with_meta(&[item], &meta, None)).unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&build_with_meta(&[item], &meta)).unwrap();
 
     let top_ts = v[0]["sendTsMs"].as_i64().expect("sendTsMs 必须是整数");
     assert!(top_ts >= build_started_at, "sendTsMs 必须是构建时刻");

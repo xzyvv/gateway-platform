@@ -3,14 +3,13 @@ use super::*;
 /// 最小合法点位 JSON：name/slave_id/address_num/function_code/register_count/
 /// formula/unit/aggregation 无 serde 缺省值（必填，可为 null），其余字段可省略。
 ///
-/// 协议取 `gpio`：它在任何协议裁剪构建里都合法（见 `domain::VALID_PROTOCOLS`），
-/// 而 `modbus` 只在 `--features modbus` 时存在。倍率缺省、scale=0 拒绝这些
-/// 与协议无关的不变式，不应因裁剪构建而失效。
+/// 协议取默认 all-protocols 构建中合法且稳定的 `modbus`。倍率缺省、scale=0 拒绝这些
+/// 与协议无关的不变式。
 const MINIMAL_JSON: &str = r#"{
     "id": "p1",
     "name": null,
     "bus": "b1",
-    "protocol": "gpio",
+    "protocol": "modbus",
     "address": "1",
     "slave_id": null,
     "address_num": null,

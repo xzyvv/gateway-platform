@@ -138,9 +138,7 @@ pub fn decrypt(input: &str) -> Option<String> {
 /// 覆盖字段（须与 [`encrypt_config_secrets`] 完全一致，保证加解密往返）：
 /// - web.api_token / web.password_hash
 /// - mqtt.username / mqtt.password
-/// - cellular.username / cellular.password / cellular.pin
 /// - buses[].opcua.username / buses[].opcua.password（P0-3，按数组下标逐项处理）
-/// - opcua.users[].password（OPC UA Server 用户名认证，按数组下标逐项处理）
 /// - webhook.headers.*（P0-9，逐项加密请求头值）
 pub fn decrypt_config_secrets(config: &mut GatewayConfig) -> Result<(), String> {
     if let Some(web) = config.web.as_mut() {
@@ -153,13 +151,6 @@ pub fn decrypt_config_secrets(config: &mut GatewayConfig) -> Result<(), String> 
     if let Some(p) = config.mqtt.password.as_mut() {
         decrypt_field(p, "mqtt.password")?;
     }
-    if let Some(cell) = config.cellular.as_mut() {
-        decrypt_field(&mut cell.username, "cellular.username")?;
-        decrypt_field(&mut cell.password, "cellular.password")?;
-        if let Some(pin) = cell.pin.as_mut() {
-            decrypt_field(pin, "cellular.pin")?;
-        }
-    }
     // P0-3: OPC UA Client 凭据。数组下标无法用静态 JSON Pointer 表达，
     // 与其他动态字段一样在此逐项处理（API 侧脱敏/还原按 port_name 匹配）。
     for (i, bus) in config.buses.iter_mut().enumerate() {
@@ -171,13 +162,6 @@ pub fn decrypt_config_secrets(config: &mut GatewayConfig) -> Result<(), String> 
             if let Some(p) = opcua.password.as_mut() {
                 decrypt_field(p, &format!("{}.password", prefix))?;
             }
-        }
-    }
-    // OPC UA Server 用户名/密码。用户名可读，密码属于凭据必须加密；
-    // 数组下标无法表达为静态 JSON Pointer，在此逐项处理（API 侧按 username 匹配还原）。
-    if let Some(opcua) = config.opcua.as_mut() {
-        for (i, u) in opcua.users.iter_mut().enumerate() {
-            decrypt_field(&mut u.password, &format!("opcua.users[{}].password", i))?;
         }
     }
     // P0-9：webhook.headers 常含 Authorization / X-Api-Key 等凭据，
@@ -210,13 +194,6 @@ pub fn encrypt_config_secrets(config: &mut GatewayConfig) -> Result<(), String> 
     if let Some(p) = config.mqtt.password.as_mut() {
         encrypt_field(p, "mqtt.password")?;
     }
-    if let Some(cell) = config.cellular.as_mut() {
-        encrypt_field(&mut cell.username, "cellular.username")?;
-        encrypt_field(&mut cell.password, "cellular.password")?;
-        if let Some(pin) = cell.pin.as_mut() {
-            encrypt_field(pin, "cellular.pin")?;
-        }
-    }
     // P0-3: OPC UA Client 凭据（与 decrypt_config_secrets 覆盖范围严格一致）
     for (i, bus) in config.buses.iter_mut().enumerate() {
         if let Some(opcua) = bus.opcua.as_mut() {
@@ -227,12 +204,6 @@ pub fn encrypt_config_secrets(config: &mut GatewayConfig) -> Result<(), String> 
             if let Some(p) = opcua.password.as_mut() {
                 encrypt_field(p, &format!("{}.password", prefix))?;
             }
-        }
-    }
-    // OPC UA Server 用户名/密码（与 decrypt_config_secrets 覆盖范围严格一致）
-    if let Some(opcua) = config.opcua.as_mut() {
-        for (i, u) in opcua.users.iter_mut().enumerate() {
-            encrypt_field(&mut u.password, &format!("opcua.users[{}].password", i))?;
         }
     }
     // P0-9：webhook.headers 逐项加密，与 decrypt_config_secrets 覆盖范围严格一致。
@@ -382,7 +353,7 @@ fn read_windows_machine_guid() -> Option<String> {
 /// 旧实现不同用途共用同一派生密钥，攻击者在 root 失守场景下拿到其它用途的
 /// HMAC/密文样本后可复用同一密钥材料，从而对 config.json 做离线 KDF 暴力
 /// （1000 次 SHA256，GPU 数小时可破），恢复机器指纹后**所有 config 字段**
-/// （api_token / mqtt.password / cellular.pin）可批量还原。
+/// （api_token / mqtt.password / opcua 凭据等）可批量还原。
 ///
 /// 修复：每个用途用不同标签混入 KDF 输入，派生独立密钥。同一指纹 + 不同
 /// purpose → 不同密钥，跨域攻击失效。

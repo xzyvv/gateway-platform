@@ -1,4 +1,4 @@
-//! 系统级路由组（版本 / 状态 / 配置管理 / NTP / 指标 / 证书 / 看门狗 / webhook）
+//! 系统级路由组（版本 / 状态 / 配置管理 / NTP / 指标 / 证书 / 看门狗）
 //!
 //! 鉴权策略：
 //! - read_routes：`allow_anon_read=false` 时要求 token（require_auth_if_anon_disabled）
@@ -28,11 +28,10 @@ use axum::{
 };
 
 use crate::web::api::{
-    disk_health_history, get_health_report, get_metrics, get_north_presets, get_north_targets,
-    get_status, get_version, list_certificates, list_heal_events, list_services, north_status,
-    ntp_status, ntp_sync, renew_certificate, replace_north_presets, replace_north_targets,
-    restart_service, test_north_connectivity, test_webhook, update_system_settings,
-    upload_certificate,
+    disk_health_history, get_health_report, get_metrics, get_status, get_version,
+    list_certificates, list_heal_events, list_services, north_status, ntp_status, ntp_sync,
+    renew_certificate, replace_north_presets, replace_north_targets, restart_service,
+    test_north_connectivity, update_system_settings, upload_certificate,
 };
 use crate::web::types::{require_auth, require_auth_if_anon_disabled, AppState};
 
@@ -51,8 +50,6 @@ pub fn system_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/ntp/status", get(ntp_status))
         .route("/api/metrics", get(get_metrics))
         .route("/api/north/status", get(north_status))
-        .route("/api/north/targets", get(get_north_targets))
-        .route("/api/north/presets", get(get_north_presets))
         .route("/api/health/disk/history", get(disk_health_history))
         .route("/api/watchdog/services", get(list_services))
         .route("/api/watchdog/events", get(list_heal_events))
@@ -71,7 +68,6 @@ pub fn system_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         )
         .route("/api/certificates/upload", post(upload_certificate))
         .route("/api/certificates/renew", post(renew_certificate))
-        .route("/api/webhook/test", post(test_webhook))
         // 系统配置安全子集写接口（日志级别 / 保留策略 / NTP / Web 站点配置）
         .route("/api/system/settings", post(update_system_settings))
         // 北向多目标 / 场景预设持久化

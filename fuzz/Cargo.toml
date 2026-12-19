@@ -21,10 +21,8 @@ default-features = false
 features = [
   "modbus",
   "dlt645",
-  "bacnet-mstp",
   "s7comm",
   "mc",
-  "fins",
   "fuzz",
 ]
 
@@ -43,13 +41,6 @@ doc = false
 bench = false
 
 [[bin]]
-name = "bacnet_mstp_decode"
-path = "fuzz_targets/bacnet_mstp_decode.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
 name = "s7comm_decode"
 path = "fuzz_targets/s7comm_decode.rs"
 test = false
@@ -59,13 +50,6 @@ bench = false
 [[bin]]
 name = "mc_decode"
 path = "fuzz_targets/mc_decode.rs"
-test = false
-doc = false
-bench = false
-
-[[bin]]
-name = "fins_decode"
-path = "fuzz_targets/fins_decode.rs"
 test = false
 doc = false
 bench = false

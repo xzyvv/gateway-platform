@@ -4,7 +4,6 @@
 //! 原 device_ops（分组/资产/健康）及派生只读接口（拓扑/影子/质量/退避/控制列表）已下线。
 //!
 //! 路由清单：
-//! - GET    /api/devices                          -> list_devices（config）
 //! - POST   /api/devices                          -> create_device（config）
 //! - PUT    /api/devices/{id}                     -> update_device（config）
 //! - DELETE /api/devices/{id}                     -> delete_device（config）
@@ -23,16 +22,13 @@ use axum::{
 };
 
 use super::{delete_template, list_templates, save_template};
-use crate::web::api::{
-    create_device, create_point, delete_device, list_devices, list_points, update_device,
-};
+use crate::web::api::{create_device, create_point, delete_device, list_points, update_device};
 use crate::web::types::{require_auth, require_auth_if_anon_disabled, AppState};
 
 /// 构建设备域路由组
 pub fn devices_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     // === 设备 CRUD（原 config 路由组，保留 ConfigEntry 分类标记）===
     let crud_read = Router::new()
-        .route("/api/devices", get(list_devices))
         .route("/api/devices/:id/points", get(list_points))
         .route_layer(from_fn_with_state(
             state.clone(),

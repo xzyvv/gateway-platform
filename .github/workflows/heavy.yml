@@ -44,7 +44,7 @@ jobs:
   # 全特性矩阵：所有 feature 同时打开，真跑整个 workspace 的测试。
   #
   # 快门禁按「单 feature / 单 SKU」逐个 check，只能证明每种裁剪各自能编译；
-  # feature 之间的组合（encryption × tracing-otlp × remote-shell × 全部协议）
+  # feature 之间的组合（encryption × tracing-otlp × 全部协议）
   # 拼在同一构建里会激活另一套 cfg 视图，这部分代码路径从未被执行过。
   # bundled-sqlcipher 需要 OpenSSL 头文件与 perl，故先装依赖。
   # gateway-desktop 已冻结（Tauri 依赖需要 Linux sysroot），显式排除。
@@ -364,18 +364,8 @@ jobs:
             --skip north::mqtt::tests::r48_stop_before_waiter_registers_still_exits \
             --skip north::mqtt::tests::r48_wait_shutdown_not_lost_when_notify_precedes_wait \
             --skip north::mqtt::tests::r48_wait_shutdown_wakes_after_registration \
-            --skip north::server::mqtt_packet_passthrough::r73_tests::r73_passthrough_run_exits_after_stop \
-            --skip north::server::tests::passthrough_partial_frame_is_closed_after_read_timeout \
-            --skip north::server::tests::r60_wait_shutdown_notify_blocks_then_wakes_on_notify \
-            --skip north::server::tests::r60_wait_shutdown_notify_recovers_from_set_before_register_window \
-            --skip north::server::tests::r60_wait_shutdown_notify_returns_immediately_when_stopping_already_set \
-            --skip north::server_adapters::tests::test_modbus_adapter_overflow_drops_without_blocking \
-            --skip north::server_adapters::tests::test_opcua_adapter_overflow_drops_without_blocking \
             --skip north::webhook::tests::r64_webhook_run_exits_after_stop \
             --skip north::webhook::tests::r65_last_flush_slot_is_drained_after_run_exit \
-            --skip platform::cellular::modem::tests::bringup_fails_early_when_process_exits \
-            --skip platform::cellular::modem::tests::bringup_returns_up_when_ip_appears \
-            --skip platform::cellular::tests::stop_cancels_background_tasks_promptly \
             --skip south::bus::serial_task::tests::write_hang_hits_short_write_timeout_and_releases_de \
             --skip south::bus::serial_task::tests::write_timeout_scales_with_frame_len_and_baud \
             --skip south::bus::tcp_task::tests::stale_disconnect_does_not_clear_new_pool \
@@ -407,7 +397,6 @@ jobs:
             --test license_api \
             --test license_quota_checks \
             --test virtual_points_api \
-            --test sim_consumer_api \
             --test gateway_diag_api
         env:
           # 测试代码里的 warning 不该阻断"在 ARM 上能不能跑"这个判定；

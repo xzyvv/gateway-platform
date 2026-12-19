@@ -2,10 +2,9 @@
 //!
 //! ## 为什么需要这个端点
 //!
-//! `gateway-core` 里 `Collector::diag` 已有 3 个**真实实现**：
+//! `gateway-core` 里 `Collector::diag` 已有 2 个**真实实现**：
 //! - `s7comm`：读 SZL 0x0011 / 0x001C（模块标识与订货号）
 //! - `bacnet`：发 Who-Is 广播收 I-Am（设备号 / 厂商 / 最大 APDU）
-//! - `gpio`：上报芯片节点路径
 //!
 //! 但此前**生产代码零调用**——能力位 `supports_diag` 下发到了前端却没有任何
 //! 入口能触发它，现场遇到「连不上 / 读不到」时只能靠抓包猜。本 handler 把这

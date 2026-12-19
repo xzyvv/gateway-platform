@@ -6,7 +6,7 @@
      unit         单位（P00 为空串）
      quality      质量戳（可选），非 GOOD 时不更新平台当前值
      qualityReason 原因码（可选，仅随 quality 且非空时输出，口径为「场景:稳定码」如 collect_failed:TIMEOUT）
-     valueText    枚举转换命中时才出现的扩展字段（不受勾选控制，与历史查询文本标签同源）
+     valueText    测点带文本标签时才出现的扩展字段（历史兼容，不受勾选控制，与历史查询文本标签同源）
    不再单独发 Pxx_S 状态点，也没有 pointType / refPoint / statusText / reason。
    latest 布尔 + seq 递增区分「实时值 / 补传」：实时批次 latest=true，outbox 重放补传置为 false。
    示例用当前设备与测点实时拼出，只说明字段口径，不代表真实发送内容。

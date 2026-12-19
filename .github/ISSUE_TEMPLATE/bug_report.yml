@@ -18,7 +18,7 @@ body:
       label: 协议族与总线 ★
       description: 涉及的协议族 + 总线类型。12 个协议族的帧格式、校验、超时策略完全不同，这一栏直接决定从哪里查起。
       placeholder: |
-        协议族：modbus / dlt645 / cjt188 / opcua / iec104 / bacnet / bacnet_mstp / s7comm / mc / iec101 / fins / gpio
+        协议族：modbus / dlt645 / cjt188 / opcua / iec104 / bacnet / s7comm / mc / iec101
         总线：RS485 / RS232 / TCP / 其它
         从站或设备型号（可选）：
     validations:

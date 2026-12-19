@@ -35,13 +35,11 @@ pub mod gauge;
 pub mod histogram;
 pub mod lifecycle;
 pub mod mqtt;
-pub mod opcua_write;
 pub mod pipeline;
 pub mod prometheus;
 pub mod protocol_exception;
 pub mod queue_persist;
 pub mod scoped;
-pub mod sim_consumer;
 pub mod sink;
 pub mod transaction;
 pub mod webhook;
@@ -54,7 +52,6 @@ pub use collect::CollectMetrics;
 pub use histogram::{Histogram, BUCKETS_LEN};
 pub use lifecycle::LifecycleMetrics;
 pub use mqtt::MqttMetrics;
-pub use opcua_write::OpcUaWriteMetrics;
 pub use pipeline::PipelineMetrics;
 pub use protocol_exception::ProtocolExceptionMetrics;
 pub use queue_persist::QueuePersistMetrics;
@@ -62,7 +59,6 @@ pub use scoped::{
     CollectErrorCode, CollectSample, ReasonCounters, ScopeStats, ScopedCollectMetrics,
     REASON_LABELS,
 };
-pub use sim_consumer::SimConsumerMetrics;
 pub use sink::{SinkId, SinkMetrics};
 pub use transaction::TransactionMetrics;
 pub use webhook::WebhookMetrics;
@@ -150,7 +146,7 @@ pub struct Metrics {
     /// Prom 命名：`gateway_aggregated_rows`。
     pub aggregated_rows: AtomicI64,
 
-    /// 点位写入总次数（Web/API 下行写入：单点写、批量写、远程控制、GPIO DO 输出）。
+    /// 点位写入总次数（Web/API 下行写入：单点写、批量写、远程控制）。
     /// Prom 命名：`gateway_point_write_total`。
     pub point_write_total: AtomicU64,
     /// 点位写入失败次数（与 `point_write_total` 同口径）。
@@ -203,13 +199,6 @@ pub struct Metrics {
     /// 同时导出 Prometheus 的 `gateway_collect_failures_scoped` /
     /// `gateway_collect_scoped_points_failing`）。
     pub scoped: ScopedCollectMetrics,
-    /// 内置模拟消费者（SimConsumer）指标。Prom 命名：`gateway_sim_consumer_*`。
-    ///
-    /// 未注入 metrics 的部署不写这些计数（恒 0），不影响其它子系统。
-    pub sim_consumer: SimConsumerMetrics,
-    /// OPC UA Server 写回调持锁等待指标。Prom 命名：`gateway_opcua_write_*`。
-    /// 未启用 OPC UA Server 时恒为 0。
-    pub opcua_write: OpcUaWriteMetrics,
 
     // ===== sink fan-out（通用机制，独立于子结构语义）=====
     /// 每个内置 sink 的 send / dropped / channel depth 固定槽位。

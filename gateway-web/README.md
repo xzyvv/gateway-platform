@@ -11,7 +11,7 @@
 gateway-web/
 ├── workbench-ui.html          页面骨架 + 样式/脚本引入入口
 ├── css/                       4 个样式表（base / workbench / feature-pages / login）
-├── js/                        27 个按序加载的脚本（路由、API 客户端、桥接层、各功能页）
+├── js/                        28 个按序加载的脚本（路由、API 客户端、桥接层、各功能页）
 ├── scripts/contract-check.mjs 契约文件与 $ref 校验
 ├── scripts/regression.mjs     后端 API 回归脚本（需要已构建 gatewayd）
 └── contracts/                 v1.0 目标设计契约（JSON Schema / OpenAPI / 示例数据，冻结参考）

@@ -11,7 +11,6 @@ pub mod ota_ntp;
 pub mod settings;
 pub mod status;
 pub mod watchdog;
-pub mod webhook;
 
 // 将 config/status 子模块的 handler 函数提升到 handlers 命名空间
 pub(crate) use certificates::*;
@@ -22,4 +21,3 @@ pub(crate) use ota_ntp::*;
 pub(crate) use settings::*;
 pub(crate) use status::*;
 pub(crate) use watchdog::*;
-pub(crate) use webhook::*;

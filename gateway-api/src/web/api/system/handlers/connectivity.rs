@@ -3,8 +3,8 @@
 //! 与 Webhook 业务测试的区别：本接口只验证「目标主机 + 端口」的 TCP 可达性，
 //! 不发送任何业务载荷，适用于 MQTT Broker / Webhook 端点的网络层排查。
 //! 它不是 ICMP Ping：做一次 DNS 解析 + TCP 三次握手，成功即说明网络路由、
-//! 端口监听与防火墙放行；认证、TLS、HTTP 路径/状态码等业务层问题仍由
-//! `POST /api/webhook/test` 或实际运行状态检测。
+//! 端口监听与防火墙放行；认证、TLS、HTTP 路径/状态码等业务层问题仍需结合
+//! 北向运行状态与实际上送结果排查。
 //!
 //! 路由：
 //! - POST /api/north/connectivity-test -> test_north_connectivity

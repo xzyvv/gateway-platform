@@ -1,4 +1,4 @@
-//! 报警引擎与 MQTT 透传模式的启动（含停机句柄透传）。
+//! 报警引擎的启动（含停机句柄透传）。
 //!
 //! 从 `assemble.rs` 拆出（C24 行数预算），行为不变。
 
@@ -8,7 +8,6 @@ use tracing::info;
 
 use gateway_core::engine::metrics::Metrics;
 use gateway_core::engine::supervision::spawn_supervised;
-use gateway_core::north::server::MqttPacketPassthrough;
 
 use super::super::super::{CollectionChain, NorthProcessing};
 
@@ -77,35 +76,5 @@ pub(crate) fn start_alarm_engine(
             alarm_count, rule_count
         );
         (Some(alarm_engine), Some(handle))
-    }
-}
-
-/// 启动 MQTT 透传模式（Step 13e）：服务器通过 MQTT 下发原始报文，网关转发到设备并回传响应。
-///
-/// r73-SD1：返回 (MqttPacketPassthrough, run 循环 JoinHandle)，供 graceful_shutdown
-/// 先 stop 再 await。
-pub(crate) fn start_passthrough_mode(
-    passthrough_manager: &Option<Arc<MqttPacketPassthrough>>,
-    mqtt_topic: &str,
-) -> (
-    Option<Arc<MqttPacketPassthrough>>,
-    Option<tokio::task::JoinHandle<()>>,
-) {
-    if let Some(passthrough) = passthrough_manager.clone() {
-        let pt_for_run = passthrough.clone();
-        let handle = spawn_supervised("passthrough_manager", move || {
-            let pt = pt_for_run.clone();
-            async move {
-                pt.run().await;
-            }
-        });
-        info!(
-            "passthrough mode enabled (in={}/passthrough/in, out={}/passthrough/out)",
-            mqtt_topic, mqtt_topic
-        );
-        (Some(passthrough), Some(handle))
-    } else {
-        info!("passthrough mode skipped: mqtt disabled");
-        (None, None)
     }
 }

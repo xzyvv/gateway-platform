@@ -56,7 +56,7 @@ pub fn view_quality_code(raw: Option<&str>, consecutive_failures: u32) -> &'stat
     }
 }
 
-/// 点位数据类型（Modbus / FINS / MC / S7 等协议共用）
+/// 点位数据类型（Modbus / MC / S7 等协议共用）
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "lowercase")]
 pub enum PointDataType {
@@ -167,12 +167,12 @@ pub struct DataPoint {
     /// 连续重发次数（采集失败时复用 last_good 值，stale_count+=1）
     #[serde(default)]
     pub stale_count: u32,
-    /// 枚举转换文本（C1 协议转换 enum 模板命中时写入，如 "运行"/"故障"）。
+    /// 可选文本标签（如枚举文本 "运行"/"故障"，历史与外部兼容字段）。
     ///
     /// 追加式字段：None 时序列化省略该键，MQTT/RealtimeBus/前端契约零影响；
-    /// 数值 `value` 始终保留（枚举文本是附加视图，不替代工程量）。
-    /// 批次 C 起随数据落库（`data_queue.value_text` 列），使 /api/history 能返回
-    /// 枚举标签；落库为 NULL 表示「该点无枚举标签」。
+    /// 数值 `value` 始终保留（文本是附加视图，不替代工程量）。
+    /// 随数据落库（`data_queue.value_text` 列），使 /api/history 能返回文本标签；
+    /// 落库为 NULL 表示「该点无文本标签」。
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
     pub value_text: Option<String>,
@@ -201,7 +201,7 @@ impl DataPoint {
     ///     把整条记录静默跳过
     ///
     /// 注：`convert_value()`（r24-DEC1）已在出口层兜底，此处为防御深度，
-    ///     覆盖未走 convert_value 的协议（gpio/skeleton 等）。
+    ///     覆盖未走 convert_value 的协议（如测试桩）。
     pub fn good(
         point_id: &str,
         device_id: &str,
@@ -522,10 +522,6 @@ mod tests {
 
         // 各阶段直接赋值的字面量必须带场景前缀
         const SOURCES: &[(&str, &str)] = &[
-            (
-                "pipeline/convert.rs",
-                include_str!("../pipeline/convert.rs"),
-            ),
             (
                 "pipeline/virtual_point.rs",
                 include_str!("../pipeline/virtual_point.rs"),

@@ -1,7 +1,7 @@
 //! 优雅停机辅助函数（从 assemble.rs 拆出）
 //!
 //! 提供 `graceful_shutdown`：按序停 scheduler -> pipeline -> 北向 fan-out
-//! -> cellular -> health monitors -> drain queue -> north servers -> mqtt。
+//! -> health monitors -> drain queue -> mqtt。
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -11,7 +11,6 @@ use tracing::info;
 
 use gateway_core::engine::metrics::Metrics;
 use gateway_core::north::mqtt::MqttClient;
-use gateway_core::north::server::NorthServer;
 use gateway_core::north::NorthDispatcher;
 use gateway_core::queue::DataQueue;
 use gateway_core::south::scheduler::Scheduler;
@@ -74,7 +73,7 @@ pub(crate) async fn await_join_with_log(
 /// 北向通道统一的停机信号抽象（P3）。
 ///
 /// 各北向客户端都提供 `async fn stop(&self)`，但类型互不相同（webhook /
-/// HA / 报警 / 透传）。用本 trait 擦除类型后，停机序不再为每个通道手写一段
+/// HA / 报警）。用本 trait 擦除类型后，停机序不再为每个通道手写一段
 /// 「stop + await + 三态日志」。新增北向通道时只需：
 /// 1. 启动处构造一个 [`NorthChannel`] 并 push 进通道表；
 /// 2. 若该客户端尚无 `stop()`，在下方补一个 3 行 impl。
@@ -89,23 +88,6 @@ impl ChannelStopSignal for gateway_core::north::webhook::WebhookClient {
 }
 
 impl ChannelStopSignal for gateway_core::engine::alarm::AlarmEngine {
-    fn signal_stop(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-        Box::pin(self.stop())
-    }
-}
-
-impl ChannelStopSignal for gateway_core::north::server::MqttPacketPassthrough {
-    fn signal_stop(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
-        Box::pin(self.stop())
-    }
-}
-
-/// 内置模拟消费者的停机信号。
-///
-/// 与 webhook 的差别：模拟消费者的 `stop()` 内部**已经**等待 run 循环
-/// 真正退出（上限 5s，超时仅告警），故 NorthChannel 侧的 run 句柄传 None，
-/// 不再重复 await 同一个句柄——「发信号 + 等退出」在这一条通道上是一次完成的。
-impl ChannelStopSignal for gateway_core::north::sim_consumer::SimConsumer {
     fn signal_stop(&self) -> Pin<Box<dyn Future<Output = ()> + Send + '_>> {
         Box::pin(self.stop())
     }
@@ -161,7 +143,7 @@ impl NorthChannel {
 
 /// 自愈执行器的停机信号与句柄（仅 `[self_heal]` opt-in 启用时 Some）。
 ///
-/// 停机时先 `cancel` 再 `await` 句柄：确保在飞的自愈动作（如配置重载 / 蜂窝重启）
+/// 停机时先 `cancel` 再 `await` 句柄：确保在飞的自愈动作（如配置重载 / 串口重建）
 /// 完成后才继续拆解运行时，避免动作被打断造成半写，也避免停机途中被自愈动作抢跑。
 pub(crate) struct SelfHealShutdown {
     pub(crate) cancel: tokio_util::sync::CancellationToken,
@@ -176,15 +158,13 @@ pub(crate) struct ShutdownInputs {
     pub(crate) north_dispatcher: Arc<NorthDispatcher>,
     pub(crate) mqtt: Option<Arc<MqttClient>>,
     pub(crate) queue: Arc<DataQueue>,
-    pub(crate) cellular: Option<Arc<gateway_core::platform::cellular::CellularManager>>,
     pub(crate) health_handles: Vec<tokio::task::JoinHandle<()>>,
-    pub(crate) north_servers: Vec<Arc<dyn NorthServer>>,
     /// 自愈执行器停机句柄（默认关闭时为 None）。
     pub(crate) self_heal: Option<SelfHealShutdown>,
     /// r66-SD1：NorthDispatcher run 循环 JoinHandle。
     /// `shutdown_token().shutdown()` 之后 await 其真正退出。
     pub(crate) north_dispatcher_run: Option<tokio::task::JoinHandle<()>>,
-    /// P3：北向 run 循环通道表（webhook / HA / 报警 / 透传）。
+    /// P3：北向 run 循环通道表（webhook / HA / 报警）。
     ///
     /// 每项自带「停机信号 + run 句柄 + 等待上限」，停机序按表顺序统一执行；
     /// 新增北向通道只需在启动处 push 一项，无需再改本结构体与停机分支。
@@ -220,31 +200,14 @@ impl Drop for WatchdogDisarmGuard {
     }
 }
 
-/// GPIO DO 安全态守卫：Drop 时把 4 路 DO 输出全部拉低。
-///
-/// 与 [`WatchdogDisarmGuard`] 同理放在**外层**：只有外层能覆盖「外层 timeout
-/// 命中（inner future 被 drop）」与「inner panic 栈展开」两种 inner 末尾不可达的
-/// 路径。DO 一旦被置高，停机后继电器 / 指示灯会保持吸合直到外部复位，故必须在
-/// 任何停机结局下都收敛到安全态。
-///
-/// 时序：守卫在 inner 返回（或被 drop）之后执行，此时 `scheduler.stop()` 已完成，
-/// 不会再有采集器把 DO 重新拉高。
-struct GpioFailsafeGuard;
-
-impl Drop for GpioFailsafeGuard {
-    fn drop(&mut self) {
-        gateway_core::platform::gpio::failsafe_do();
-    }
-}
-
 /// 优雅停机：先停采集 -> drain queue -> 停 MQTT -> 释放资源。
 ///
 /// #10: 完整停机序列——stop scheduler -> drain pipeline -> stop 北向 fan-out
-///        -> stop ntp/health/cellular -> drain queue -> stop mqtt -> 关闭资源
+///        -> stop ntp/health -> drain queue -> stop mqtt -> 关闭资源
 /// S04: 优雅停机总宽限（默认 80s，留 10s 给 systemd TimeoutStopSec=90s 余量）。
 ///
 /// 整体 wrap `tokio::time::timeout`——任一子阶段（self-heal / scheduler / pipeline /
-/// fan-out / cellular / health / queue drain / north servers / mqtt）累计超过 80s，
+/// fan-out / health / queue drain / mqtt）累计超过 80s，
 /// 立即放弃剩余步骤，+1 `shutdown_forced_total`，避免 systemd SIGKILL 造成 SQLite 写不
 /// 完整 / MQTT 通道残留未发布消息。各子阶段的 inner timeout（3s/5s/30s/35s）保留——
 /// 它们是单步硬上限，总宽限是"所有步骤累计软上限"，互不冲突。
@@ -255,9 +218,7 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
         north_dispatcher,
         mqtt,
         queue,
-        cellular,
         health_handles,
-        north_servers,
         self_heal,
         // r66-SD1：NorthDispatcher run 循环 JoinHandle，shutdown_token() 之后 await。
         north_dispatcher_run,
@@ -275,7 +236,7 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
     //
     // 为什么最前：旧实现 web_server 的 `spawn_supervised` 句柄被丢弃且无关闭原语，
     // 整个停机窗口（最多 80s）内 HTTP 仍接受写请求，与后续的 scheduler.stop、
-    // `queue.drain_and_wait()`、mqtt/north_servers 退出并发——可能出现
+    // `queue.drain_and_wait()`、mqtt 退出并发——可能出现
     // 「drain 期间下发新配置 / 控制指令打到正在退出的子系统」。
     // 先触发 with_graceful_shutdown（停止接受新连接，等待在飞请求结束），
     // 再 await run 句柄，确保控制面在采集/北向拆解之前已静默。
@@ -319,7 +280,7 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
     // 必须在 drain queue 之前触发：确保 pipeline 最后一批数据已 fan-out 到
     // MQTT connector（入队）等下游，避免 drain 完成后还有迟到数据入队。
     // 触发后各 sink task 会自行把通道内积压数据写完再退出，后续 queue drain /
-    // north servers stop / mqtt stop 的时间即为它们收尾的天然宽限期。
+    // mqtt stop 的时间即为它们收尾的天然宽限期。
     north_dispatcher.shutdown_token().shutdown();
     tracing::info!(
         "graceful_shutdown: north fan-out signalled ({} connector(s))",
@@ -336,11 +297,6 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
         await_join_with_log("north dispatcher", h, RUN_EXIT_TIMEOUT).await;
     }
 
-    if let Some(cell) = cellular {
-        cell.stop().await;
-        tracing::info!("graceful_shutdown: cellular stopped");
-    }
-
     for h in health_handles {
         h.abort();
     }
@@ -353,13 +309,13 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
     //      多浪费最多 ~10s（30s 内多次 200ms 间隔叠加）；
     //   2) 30s 硬上限与外层 `TOTAL_DEADLINE=80s` 失配——若 30s 不到队列空但
     //      80s 仍有余量，drain 会假超时退出，约 50s 完全浪费。
-    //   3) 30s 到时仅 warn 但不强行推进——后续 mqtt/north_servers 继续跑，
+    //   3) 30s 到时仅 warn 但不强行推进——后续 mqtt 等北向通道继续跑，
     //      实际并未"放弃 drain"，造成日志"queue 30s timeout"与真实 drain
     //      完成时间不一致，误导运维定位。
     //
     // 修复策略：用 drain_and_wait（queue 自带语义化接口）取代 len() 轮询。
     // 并用 `tokio::time::timeout` 统一节流为 30s（保留与原实现的预算一致）。
-    // 后续 mqtt/north_servers 仍按原序执行，timeout 命中时仅 warn，不强行
+    // 后续 mqtt/mqtt 仍按原序执行，timeout 命中时仅 warn，不强行
     // 推进 shutdown——未排空的数据落 SQLite 下次启动自动 replay。
     //
     // r15-SD2 (fix)：drain_and_wait 只看 SQLite/actor 队列，**看不见 fallback
@@ -406,52 +362,12 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
 
     // P3：北向 run 循环统一停机——按通道表顺序逐个「发信号 -> await 退出」。
     //
-    // 时机保持不变：queue.drain_and_wait 之后、north_servers stop 之前。
-    // 表内顺序即停机序（webhook -> HA -> 报警 -> 透传），其中报警/透传
+    // 时机保持不变：queue.drain_and_wait 之后、mqtt.stop 之前。
+    // 表内顺序即停机序（webhook -> HA -> 报警），其中报警
     // 必须在末尾 `mqtt.stop()` 之前停干净——否则停机窗口内仍会评估报警 / 处理
-    // 下行透传指令并向已停的 MQTT 上报，pending 只能等下次启动 replay。
+    // 在停机期仍需向已停的 MQTT 上报，pending 只能等下次启动 replay。
     for ch in north_channels {
         ch.shutdown().await;
-    }
-
-    // r60-SD1：north_servers 停机并行化。
-    //
-    // 旧实现 `for srv in &north_servers { tokio::time::timeout(3s, srv.stop()).await }`
-    // 串行 stop：N 个 server 累计最多 N×3s。在 N=3（opcua + modbus + modbus_passthrough）
-    // 时最多 9s 才能从 server 阶段退出，与外层 `TOTAL_DEADLINE=80s` 失配——
-    // 9s 浪费在 server 阶段，而后续 mqtt.stop(5s) 又串行 5s。
-    // 改为 spawn 任务并行 stop + tokio::join! 等价（gatewayd 不直接依赖 futures crate），
-    // 3s 超时对**整组**生效（与 connection.rs 的 join3 风格一致），最多 3s 完成
-    // server 阶段；后续 mqtt.stop 仍有 5s。server 内部 listen socket drop +
-    // in-flight 连接 drain 是独立任务，互相不共享 fd，join 不会产生新的数据
-    // 竞争——仅节省串行等待时间。
-    if !north_servers.is_empty() {
-        let stop_handles: Vec<tokio::task::JoinHandle<&'static str>> = north_servers
-            .iter()
-            .map(|srv| {
-                let srv = srv.clone();
-                tokio::spawn(async move {
-                    let name = srv.name();
-                    let _ = tokio::time::timeout(Duration::from_secs(3), srv.stop()).await;
-                    name
-                })
-            })
-            .collect();
-        let mut names: Vec<&'static str> = Vec::with_capacity(stop_handles.len());
-        for h in stop_handles {
-            match h.await {
-                Ok(name) => names.push(name),
-                Err(e) => tracing::warn!(
-                    "graceful_shutdown: north_server stop task join failed: {}",
-                    e
-                ),
-            }
-        }
-        tracing::info!(
-            "graceful_shutdown: {} north server(s) stopped (parallel): {:?}",
-            names.len(),
-            names
-        );
     }
 
     if let Some(mqtt_client) = mqtt {
@@ -479,7 +395,6 @@ pub(crate) async fn graceful_shutdown(inputs: ShutdownInputs) {
     // r15-SD3 (fix): 守卫必须在**外层**——只有它能覆盖「外层 timeout 命中」
     // 与「inner panic 栈展开」两种 inner 最后一行不可达的路径。
     let _watchdog_disarm = WatchdogDisarmGuard;
-    let _gpio_failsafe = GpioFailsafeGuard;
     let inputs_for_outer = inputs;
     let timed_out = tokio::time::timeout(
         TOTAL_DEADLINE,

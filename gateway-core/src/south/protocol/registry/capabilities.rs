@@ -68,7 +68,7 @@ impl ProtocolCapabilities {
         }
     }
 
-    /// TCP 批量读写协议（mc / fins）：批量读 + 写 + 寄存器扫描 + 真实诊断
+    /// TCP 批量读写协议（mc）：批量读 + 写 + 寄存器扫描 + 真实诊断
     /// （诊断 = 读一个字元件，验证链路与软元件地址是否可读）。
     pub const fn tcp_batch_write() -> Self {
         Self {
@@ -88,7 +88,7 @@ impl ProtocolCapabilities {
     ///
     /// 与 [`Self::tcp_batch_write`] 的能力差异只有 `supports_register_scan`：
     /// iec104 没有「按地址段探测可读寄存器」这回事（取数只能靠总召唤），故为 false。
-    /// 诊断能力两者同为 true —— mc / fins 的诊断是「读一个字元件」，iec104 的诊断是
+    /// 诊断能力两者同为 true —— mc 的诊断是「读一个字元件」，iec104 的诊断是
     /// 「建链 + STARTDT + 总召唤」，两者都已实现（见 `registry/tests.rs` 的
     /// `test_supports_diag_only_for_implemented_protocols`）。
     pub const fn telecontrol_tcp_write() -> Self {
@@ -153,39 +153,12 @@ impl ProtocolCapabilities {
         }
     }
 
-    /// BACnet MS/TP：帧提取 + 真实诊断（Who-Is 广播探针收 I-Am）。不支持从站扫描。
-    pub const fn bacnet_mstp() -> Self {
-        Self {
-            supports_batch_read: false,
-            supports_frame_extract: true,
-            supports_write: false,
-            supports_scan_slaves: false,
-            supports_register_scan: false,
-            supports_auto_detect: false,
-            supports_write_multi: false,
-            supports_diag: true,
-        }
-    }
-
     /// 串行远动协议（iec101）：帧提取 + 总召唤批量读 + 真实诊断（链路复位 + 总召唤）
     pub const fn serial_telecontrol() -> Self {
         Self {
             supports_batch_read: true,
             supports_frame_extract: true,
             supports_write: false,
-            supports_scan_slaves: false,
-            supports_register_scan: false,
-            supports_auto_detect: false,
-            supports_write_multi: false,
-            supports_diag: true,
-        }
-    }
-    /// GPIO（点位级协议）：读 DI + 写 DO + 芯片信息诊断，无帧提取、无批量读
-    pub const fn gpio() -> Self {
-        Self {
-            supports_batch_read: false,
-            supports_frame_extract: false,
-            supports_write: true,
             supports_scan_slaves: false,
             supports_register_scan: false,
             supports_auto_detect: false,

@@ -9,24 +9,18 @@ use validator::Validate;
 mod alarm;
 mod backoff;
 mod bus;
-mod cellular;
-mod convert;
 mod loader;
 mod logging;
 mod migrate;
-mod modbus_passthrough;
-mod modbus_server;
 mod mqtt;
 mod north_targets;
 mod ntp;
-mod opcua;
 mod payload_format;
 pub(crate) mod point;
 mod reload_scope;
 mod schema;
 mod self_heal;
 mod shard;
-mod sim_consumer;
 mod store;
 mod telemetry;
 mod template;
@@ -46,19 +40,14 @@ pub use alarm::{validate_alarm_rules, AlarmRuleConfig, ALARM_ACTIONS, ALARM_COND
 pub(crate) use backoff::next_reconnect_backoff;
 pub use backoff::ReconnectBackoffConfig;
 pub use bus::{BusConfig, OpcUaClientConfig};
-pub use cellular::CellularConfig;
-pub use convert::{ConvertEnumItemConfig, ConvertRuleConfig};
-pub use loader::{sanitize_legacy_consumer_exclusivity, ConfigLoader};
+pub use loader::ConfigLoader;
 pub use logging::{LoggingConfig, VALID_LOG_LEVELS};
-pub use modbus_passthrough::ModbusPassthroughConfig;
-pub use modbus_server::ModbusServerConfig;
 pub use mqtt::{MqttConfig, MAX_MQTT_EXTRA_TOPICS};
 pub use north_targets::{
     apply_effective_north_targets, validate_north_presets, validate_north_targets,
     NorthPresetConfig, NorthTargetConfig, MAX_NORTH_PRESETS, MAX_NORTH_TARGETS,
 };
 pub use ntp::NtpConfig;
-pub use opcua::{OpcuaConfig, OpcuaUserConfig};
 pub use payload_format::PayloadOptFields;
 pub use point::{
     allowed_function_codes, apply_device_ratio_defaults, modbus_display_address,
@@ -68,7 +57,6 @@ pub use queue::{QueueConfig, DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, MIN_RET
 pub use reload_scope::{reload_scope, ReloadScope};
 pub use self_heal::SelfHealConfig;
 pub use shard::expand_includes;
-pub use sim_consumer::SimConsumerConfig;
 pub use store::{
     ApiAccessLog, QualityRule, QualityRuleStore, RateLimitStats, RateRule, RateRuleStore,
 };
@@ -109,9 +97,6 @@ pub fn sensitive_field_paths() -> &'static [&'static str] {
         "/web/password_hash",
         "/mqtt/username",
         "/mqtt/password",
-        "/cellular/username",
-        "/cellular/password",
-        "/cellular/pin",
     ]
 }
 
@@ -159,7 +144,7 @@ fn redact_debug_value(value: &mut serde_json::Value) {
                         | "pin"
                         | "secret"
                         | "token"
-                        // 与 `sensitive_field_paths()` 保持一致：mqtt/cellular 的
+                        // 与 `sensitive_field_paths()` 保持一致：mqtt 的
                         // username 常是账号/邮箱，Debug 里一并隐去（宁多勿漏）。
                         | "username"
                 );
@@ -219,13 +204,6 @@ pub struct GatewayConfig {
     #[ts(optional)]
     pub point_trash: Option<Vec<PointTrashEntry>>,
 
-    /// 协议转换规则列表（C1 通用值变换模板：raw/linear/enum）。
-    /// 为空时不落盘，存量配置零影响；运行时由 pipeline::convert::ConvertEngine 执行。
-    #[serde(default)]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    #[ts(optional)]
-    pub convert_rules: Option<Vec<ConvertRuleConfig>>,
-
     /// 模板模式设备列表（与 points 二选一）
     #[serde(default)]
     pub devices: Option<Vec<DeviceConfig>>,
@@ -233,14 +211,6 @@ pub struct GatewayConfig {
     /// MQTT 上传配置（嵌套校验：topic/qos/publish_interval）
     #[validate(nested)]
     pub mqtt: MqttConfig,
-
-    /// 内置模拟消费者配置（默认不启用）。
-    ///
-    /// 没有真实北向通道（MQTT）时打开它：队列数据仍会按批「出队 → 处理 → ack」，
-    /// 走完完整链路，消除「有队列积压却没有消费者」的告警歧义。
-    /// 与 MQTT 同时开启会导致两个消费者分流同一批数据，故二者互斥使用。
-    #[serde(default)]
-    pub sim_consumer: SimConsumerConfig,
 
     /// NTP 配置，None=用默认值
     #[serde(default = "ntp::default_ntp")]
@@ -254,21 +224,6 @@ pub struct GatewayConfig {
     #[serde(default)]
     pub webhook: Option<WebhookConfig>,
 
-    /// 4G 蜂窝网络配置（默认不启用）
-    #[serde(default)]
-    pub cellular: Option<CellularConfig>,
-
-    /// OPC UA Server 配置（默认不启用，F2）
-    #[serde(default)]
-    pub opcua: Option<OpcuaConfig>,
-
-    /// Modbus Server（北向）配置（默认不启用）
-    #[serde(default)]
-    pub modbus_server: Option<ModbusServerConfig>,
-
-    /// Modbus TCP↔RTU 透传配置（默认不启用）
-    #[serde(default)]
-    pub modbus_passthrough: Option<ModbusPassthroughConfig>,
     /// 虚拟点位列表（持久化，公式派生）
     #[serde(default)]
     pub virtual_points: Option<Vec<VirtualPoint>>,
@@ -317,16 +272,10 @@ impl Default for GatewayConfig {
             buses: Vec::new(),
             points: Vec::new(),
             point_trash: None,
-            convert_rules: None,
             devices: None,
             mqtt: MqttConfig::default(),
-            sim_consumer: SimConsumerConfig::default(),
             ntp: Some(NtpConfig::default()),
             web: None,
-            cellular: None,
-            opcua: None,
-            modbus_server: None,
-            modbus_passthrough: None,
             webhook: None,
             virtual_points: None,
             telemetry: None,
@@ -354,9 +303,6 @@ impl Default for WebConfig {
             cors_origins: None,
             allow_default_token: web::default_allow_default_token(),
             users: Vec::new(),
-            webhook_test_allow_hosts: Vec::new(),
-            webhook_test_block_private: false,
-            demo_replay_sessions: false,
         }
     }
 }
@@ -386,9 +332,6 @@ mod debug_redaction_tests {
             "HASH-PLAINTEXT-456",
             "MQTT-USER-PLAINTEXT",
             "MQTT-PASS-PLAINTEXT",
-            "CELL-PASS-PLAINTEXT",
-            "CELL-PIN-9876",
-            "OPCUA-PASS-PLAINTEXT",
             "WEBHOOK-AUTH-PLAINTEXT",
         ];
 
@@ -404,18 +347,6 @@ mod debug_redaction_tests {
                 password: Some("MQTT-PASS-PLAINTEXT".into()),
                 ..Default::default()
             },
-            cellular: Some(CellularConfig {
-                password: "CELL-PASS-PLAINTEXT".into(),
-                pin: Some("CELL-PIN-9876".into()),
-                ..Default::default()
-            }),
-            opcua: Some(OpcuaConfig {
-                users: vec![opcua::OpcuaUserConfig {
-                    username: "operator".into(),
-                    password: "OPCUA-PASS-PLAINTEXT".into(),
-                }],
-                ..Default::default()
-            }),
             webhook: Some(WebhookConfig {
                 url: "https://example.invalid/hook".into(),
                 headers: [(
@@ -434,7 +365,6 @@ mod debug_redaction_tests {
         // 单拎叶子结构体打印也必须安全
         assert_redacted(&format!("{:?}", cfg.web.as_ref().unwrap()), SECRETS);
         assert_redacted(&format!("{:?}", cfg.mqtt), SECRETS);
-        assert_redacted(&format!("{:?}", cfg.cellular.as_ref().unwrap()), SECRETS);
         assert_redacted(&format!("{:?}", cfg.webhook.as_ref().unwrap()), SECRETS);
     }
 }

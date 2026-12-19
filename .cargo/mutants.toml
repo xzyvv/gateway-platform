@@ -27,13 +27,11 @@ examine_globs = [
   "gateway-core/src/south/protocol/common/frame_extract.rs",
   "gateway-core/src/south/protocol/modbus/frames.rs",
   "gateway-core/src/south/protocol/dlt645/frames.rs",
-  "gateway-core/src/south/protocol/bacnet_mstp/frames.rs",
   # 协议层（E 批扩面）：此前只有 fuzz 没有变异测试，帧级边界条件（长度域、
-  # 结束码、块数校验、字节序）全靠人工读代码。三个协议都是「对端字节不可信」
+  # 结束码、块数校验、字节序）全靠人工读代码。两个协议都是「对端字节不可信」
   # 的解析器，边界断言缺失的代价是现场错帧被当成有效值。
   "gateway-core/src/south/protocol/s7comm/frames/**",
   "gateway-core/src/south/protocol/mc/frames.rs",
-  "gateway-core/src/south/protocol/fins/frames.rs",
 ]
 
 # 测试代码本身不参与变异（mutants 也会跳过 #[cfg(test)]，这里显式排除目录级测试）
@@ -138,17 +136,12 @@ exclude_re = [
   "frames\\.rs:241:30: replace < with <=",       # modbus：上一行已保证 buf.len()>=5，这里的长度检查是死代码
   "frames\\.rs:241:30: replace < with ==",
   "frames\\.rs:286:45: replace \\| with \\^",    # modbus：CRC 高/低字节位域不重叠
-  "frames\\.rs:132:39: replace \\| with \\^",    # bacnet parse_mstp_frame：CRC 位域不重叠
-  "frames\\.rs:199:43: replace \\| with \\^",    # bacnet extract_mstp_frame：CRC 位域不重叠
 ]
 
 # 每个变异体只跑「能覆盖这些模块」的测试目标：
 #   --lib                                 队列/公式/解码的单元测试都在这里
 #   --test power_loss                     队列断电一致性（崩溃恢复路径）
 #   --test virtual_point_pipeline         虚拟点公式链路
-#   --features bacnet-mstp                MSTP 不在默认 all-protocols 集合里，
-#                                          不开这个 feature 时 bacnet_mstp 根本不编译，
-#                                          该文件的变异体会全部「假存活」
 # 刻意不跑 chaos / load / soak / north_*：逐变异体执行会把 CI 时长拉爆，
 # 且它们覆盖的代码不在本配置的变异范围内。
 #
@@ -168,8 +161,6 @@ additional_cargo_test_args = [
   "power_loss",
   "--test",
   "virtual_point_pipeline",
-  "--features",
-  "bacnet-mstp",
 ]
 timeout_multiplier = 3.0
 # 单位：秒（此字段要求数值，不接受 "60s" 这类字符串）

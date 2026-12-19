@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::web::types::AppState;
 
-use super::actions::{record_execution, reset_network, reset_serial, restart_service};
+use super::actions::{record_execution, reset_serial, restart_service};
 use super::{now_sec, HealAction, HealDecision, HealPolicy, HealthSnapshot, SelfHealSettings};
 
 /// 单个自愈动作的执行超时：超时计为失败，避免动作自身卡死拖垮执行器循环。
@@ -136,16 +136,6 @@ async fn execute_action(
     in_flight: &mut InFlightAction,
 ) -> Result<(), String> {
     match decision.action {
-        HealAction::ResetNetwork => {
-            let st = state.clone();
-            run_action_with_timeout(
-                ACTION_TIMEOUT,
-                "reset network",
-                async move { reset_network(&st).await },
-                in_flight,
-            )
-            .await
-        }
         HealAction::RestartService => {
             let st = state.clone();
             let target = decision.target.clone();

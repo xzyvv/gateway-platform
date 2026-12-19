@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Query, State};
 use axum::Json;
 use serde::{Deserialize, Serialize};
 
@@ -106,69 +106,12 @@ async fn write_rules(
     Ok(rules)
 }
 
-/// GET /api/alarm-rules
-pub(crate) async fn list_alarm_rules(
-    State(state): State<Arc<AppState>>,
-) -> Json<ApiResponse<Vec<AlarmRuleConfig>>> {
-    let cfg = state.config.load_full();
-    Json(ApiResponse::ok(cfg.alarm_rules.clone()))
-}
-
 /// PUT /api/alarm-rules —— 整表替换（前端保存 / 删除 / 复制 / 批量 / 恢复默认统一入口）
 pub(crate) async fn replace_alarm_rules(
     State(state): State<Arc<AppState>>,
     Json(body): Json<AlarmRulesBody>,
 ) -> Result<Json<ApiResponse<Vec<AlarmRuleConfig>>>, ApiError> {
     let rules = write_rules(&state, body.rules).await?;
-    Ok(Json(ApiResponse::ok(rules)))
-}
-
-/// POST /api/alarm-rules —— 新增/按 id 覆盖单条规则
-pub(crate) async fn create_alarm_rule(
-    State(state): State<Arc<AppState>>,
-    Json(rule): Json<AlarmRuleConfig>,
-) -> Result<Json<ApiResponse<Vec<AlarmRuleConfig>>>, ApiError> {
-    let current = state.config.load_full();
-    let mut rules = current.alarm_rules.clone();
-    if let Some(existing) = rules.iter_mut().find(|r| r.id == rule.id) {
-        *existing = rule;
-    } else {
-        rules.push(rule);
-    }
-    let rules = write_rules(&state, rules).await?;
-    Ok(Json(ApiResponse::ok(rules)))
-}
-
-/// PUT /api/alarm-rules/:id —— 更新指定规则
-pub(crate) async fn update_alarm_rule(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-    Json(mut rule): Json<AlarmRuleConfig>,
-) -> Result<Json<ApiResponse<Vec<AlarmRuleConfig>>>, ApiError> {
-    let current = state.config.load_full();
-    let mut rules = current.alarm_rules.clone();
-    let Some(existing) = rules.iter_mut().find(|r| r.id == id) else {
-        return Err(ApiError::not_found(format!("报警规则不存在: {id}")));
-    };
-    rule.id = id;
-    *existing = rule;
-    let rules = write_rules(&state, rules).await?;
-    Ok(Json(ApiResponse::ok(rules)))
-}
-
-/// DELETE /api/alarm-rules/:id —— 删除指定规则
-pub(crate) async fn delete_alarm_rule(
-    State(state): State<Arc<AppState>>,
-    Path(id): Path<String>,
-) -> Result<Json<ApiResponse<Vec<AlarmRuleConfig>>>, ApiError> {
-    let current = state.config.load_full();
-    let mut rules = current.alarm_rules.clone();
-    let before = rules.len();
-    rules.retain(|r| r.id != id);
-    if rules.len() == before {
-        return Err(ApiError::not_found(format!("报警规则不存在: {id}")));
-    }
-    let rules = write_rules(&state, rules).await?;
     Ok(Json(ApiResponse::ok(rules)))
 }
 

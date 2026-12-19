@@ -15,7 +15,6 @@ use super::CollectorError;
 /// 纯映射：结果未知类错误全部转 `WriteUncertain`。
 #[cfg(any(
     feature = "s7comm",
-    feature = "fins",
     feature = "mc",
     feature = "iec104",
     feature = "bacnet"
@@ -42,7 +41,6 @@ fn uncertain_errors_become_write_uncertain() {
 /// 纯映射：明确失败类错误原样保留（可安全重试）。
 #[cfg(any(
     feature = "s7comm",
-    feature = "fins",
     feature = "mc",
     feature = "iec104",
     feature = "bacnet"
@@ -74,7 +72,6 @@ fn definite_failures_keep_their_variant() {
 /// `WriteUncertain` 自映射幂等：已是结果未知的不应被二次包装。
 #[cfg(any(
     feature = "s7comm",
-    feature = "fins",
     feature = "mc",
     feature = "iec104",
     feature = "bacnet"
@@ -136,13 +133,12 @@ async fn counted_variant_increments_metric_only_on_uncertain() {
     assert_eq!(after2, after, "明确失败不得计入写结果未知");
 }
 
-/// G-08: 自研协议（s7comm/fins/mc/iec104/bacnet）注入 metrics 后必须计数。
+/// G-08: 自研协议（s7comm/mc/iec104/bacnet）注入 metrics 后必须计数。
 ///
-/// 此前这五种协议走 `mark_write_uncertain`（不计数），`gateway_bus_write_uncertain_total`
+/// 此前这些协议走 `mark_write_uncertain`（不计数），`gateway_bus_write_uncertain_total`
 /// 只覆盖走 BusManager 的三种协议，运维看到的写不确定远小于实际发生量。
 #[cfg(any(
     feature = "s7comm",
-    feature = "fins",
     feature = "mc",
     feature = "iec104",
     feature = "bacnet"
@@ -282,7 +278,6 @@ fn write_outcome_maps_definite_failures() {
 /// 被标为 `WriteUncertain` 的错误，三态上一定是 `Uncertain`。
 #[cfg(any(
     feature = "s7comm",
-    feature = "fins",
     feature = "mc",
     feature = "iec104",
     feature = "bacnet"

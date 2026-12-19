@@ -111,7 +111,7 @@ pub struct Scheduler {
     ///
     /// 只在运行期有效（`start()` 会清空）：暂停不修改配置、不改 collectors，
     /// 只把该总线的点位从调度中摘除并停掉对应采集组；恢复时按传入的完整点位重建。
-    /// 调试工具（协议会话 / 报文回放）需要独占总线时先调用，避免「采集占用」死路。
+    /// 调试工具（协议会话 / 报文编辑 / 从站扫描）需要独占总线时先调用，避免「采集占用」死路。
     paused_buses: parking_lot::Mutex<std::collections::HashSet<String>>,
     /// 1.1: 指标实例（替代全局 metrics::get()）
     pub metrics: Arc<crate::engine::metrics::Metrics>,
@@ -208,8 +208,7 @@ impl Scheduler {
         }
 
         for (key, group_points) in &by_group {
-            // 所有协议（含 GPIO）走统一 spawn_collector_task 路径
-            // GPIO 通过 GpioCollector 实现 Collector trait，行为与其他协议一致
+            // 所有协议走统一 spawn_collector_task 路径
             let Some(first) = group_points.first() else {
                 continue;
             };
@@ -223,13 +222,6 @@ impl Scheduler {
     /// 启动 Modbus 批量任务（按 slave_id + fc 分组）
     pub fn collectors(&self) -> HashMap<String, Arc<dyn Collector>> {
         self.collectors.lock().clone()
-    }
-
-    /// 按点位 id 查找当前生效的点位配置（不存在返回 `None`）。
-    ///
-    /// 供北向写回入口（如 OPC UA Server）校验 `writable` 白名单与定位 collector。
-    pub fn point_by_id(&self, id: &str) -> Option<PointConfig> {
-        self.points.lock().iter().find(|p| p.id == id).cloned()
     }
 
     /// 当前生效的点位快照（热重载回滚时按原配置重建采集组）。
@@ -392,7 +384,7 @@ impl Scheduler {
     /// 增量热重载点位配置（细粒度）
     ///
     /// 仅停止/重建受点位变更影响的采集组，未变更的组保持运行不中断。
-    /// 组键规则与 start() 一致：modbus:{bus}:{slave}:{fc}、single:{bus}:{interval}、gpio:{id}。
+    /// 组键规则与 start() 一致：modbus:{bus}:{slave}:{fc}、{protocol}:{bus}。
     /// 适用于仅少量点位增删改的场景，保证其他点位采集连续性。
     /// 增量热重载（collectors + points）
     ///
@@ -481,8 +473,7 @@ pub(crate) fn group_key(protocol: &str, bus: &str) -> String {
 ///
 /// 供本模块与 `reload.rs`（通过 `super::`）共用。
 fn group_key_for_point(p: &PointConfig) -> String {
-    // 统一组键：所有协议（含 GPIO）按 protocol:bus 分组
-    // GPIO 在同 bus 下的多个点位合并为一个采集组（与 spawn_collector_task 一致）
+    // 统一组键：所有协议按 protocol:bus 分组（与 spawn_collector_task 一致）
     group_key(&p.protocol, &p.bus)
 }
 

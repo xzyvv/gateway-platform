@@ -187,7 +187,7 @@ pub(crate) async fn bus_task_tcp(
         // P0-1 调试直发：走一条独立短连接，原样收发。
         //
         // 为什么不复用下方 pool：pool 只接受「RTU → ModbusRequest → MBAP」转换后的
-        // 请求，任意原始帧（回放录制的 MBAP 帧、DL/T645 帧等）无法承载；
+        // 请求，任意原始帧（报文编辑器下发的 MBAP 帧、DL/T645 帧等）无法承载；
         // 且调试会话按契约独占该总线（采集占用时上层直接返回 bus_busy），
         // 因此额外开一条短连接不会与采集争用同一 socket 的事务号空间。
         if tx.raw {

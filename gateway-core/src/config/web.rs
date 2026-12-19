@@ -71,28 +71,6 @@ pub struct WebConfig {
     /// 该字段保留供后续多用户版本使用。用户管理页已就此显著标注。
     #[serde(default)]
     pub users: Vec<WebUser>,
-
-    /// Webhook 连通性测试（`POST /api/webhook/test`）允许访问的目标主机白名单。
-    ///
-    /// 支持 `host` 或 `host:port`（大小写不敏感，如 `["10.1.2.3", "erp.local:8080"]`）。
-    /// 空列表 = 不限制目标（保持厂区内网自测的既有用法）；非空时只放行清单内的主机，
-    /// 把该接口的 SSRF 面收敛到运维显式登记的目标。
-    #[serde(default)]
-    pub webhook_test_allow_hosts: Vec<String>,
-
-    /// Webhook 连通性测试是否禁止私网 / 回环 / 链路本地目标（默认 false）。
-    ///
-    /// 该接口的正当用途是打厂区内网 webhook，故默认不封私网；生产环境若只允许测试
-    /// 公网目标，可置 true（此时回环、RFC1918 私网、CGNAT、IPv6 ULA 一律拒绝）。
-    #[serde(default)]
-    pub webhook_test_block_private: bool,
-
-    /// 是否在协议工具（报文回放）中注入预置演示会话（默认 false）
-    ///
-    /// 预置会话 `s1`/`s2` 是演示数据，不是真实回放记录；混进生产列表会让现场
-    /// 误以为存在历史会话。仅演示 / 培训环境显式置 true。
-    #[serde(default)]
-    pub demo_replay_sessions: bool,
 }
 
 /// `api_token` / `password_hash` 不得随 `{:?}` 进入日志。

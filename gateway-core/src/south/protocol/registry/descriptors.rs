@@ -30,10 +30,10 @@ pub struct ProtocolDescriptor {
 
 /// S3: 返回所有协议描述符（注册表是 Web UI 协议清单的单一来源）。
 ///
-/// 包含展示名、链路形态、默认超时、地址提示与能力元数据；`gpio` 是点位级协议，
-/// 不在 [`PROTOCOL_ENTRIES`] 中，单独追加，使前端能正确门控 GPIO 写入入口。
+/// 包含展示名、链路形态、默认超时、地址提示与能力元数据，全部来自
+/// [`PROTOCOL_ENTRIES`] 单一来源。
 pub fn all_protocol_descriptors() -> Vec<ProtocolDescriptor> {
-    let mut list: Vec<ProtocolDescriptor> = PROTOCOL_ENTRIES
+    PROTOCOL_ENTRIES
         .iter()
         .map(|e| ProtocolDescriptor {
             name: e.name,
@@ -47,20 +47,7 @@ pub fn all_protocol_descriptors() -> Vec<ProtocolDescriptor> {
             capabilities: e.capabilities,
             numeric_decode: crate::config::uses_numeric_decode(e.name),
         })
-        .collect();
-    list.push(ProtocolDescriptor {
-        name: "gpio",
-        label: "GPIO",
-        transport: "local",
-        default_timeout_ms: 1000,
-        address_hint: "如: 17（GPIO 编号）",
-        endpoint_hint: "",
-        variants: &[],
-        tag_color: "info",
-        capabilities: ProtocolCapabilities::gpio(),
-        numeric_decode: false,
-    });
-    list
+        .collect()
 }
 
 /// 按协议名查询能力位（调试工具按能力路由的唯一入口）。
@@ -68,9 +55,6 @@ pub fn all_protocol_descriptors() -> Vec<ProtocolDescriptor> {
 /// 未注册协议返回 `None`：调用方应报「协议未注册」而不是「不支持该操作」，
 /// 两者对现场的含义不同（配置写错 vs 协议本身不提供该能力）。
 pub fn protocol_capabilities(name: &str) -> Option<ProtocolCapabilities> {
-    if name == "gpio" {
-        return Some(ProtocolCapabilities::gpio());
-    }
     PROTOCOL_ENTRIES
         .iter()
         .find(|e| e.name == name)

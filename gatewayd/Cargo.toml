@@ -30,7 +30,7 @@ arc-swap = { workspace = true }
 default = ["all-protocols"]
 ## ===== 协议插件化 feature：必须双转发 core + api =====
 ## 只转发 core 会漏掉 gateway-api 侧的路由/handler 切换，导致两 crate 编译视图不一致。
-## FINS 与 BACnet MS/TP 已移出默认集合并进入「退役观察」，仅保留 feature 供显式启用。
+## FINS 与 BACnet MS/TP 已退役并删除模块、feature 与测试。
 all-protocols = [
     "gateway-core/all-protocols",
     "gateway-api/all-protocols",
@@ -38,19 +38,15 @@ all-protocols = [
 modbus = ["gateway-core/modbus", "gateway-api/modbus"]
 dlt645 = ["gateway-core/dlt645", "gateway-api/dlt645"]
 cjt188 = ["gateway-core/cjt188", "gateway-api/cjt188"]
-## OPC UA 两向拆分：client = 南向采集外部服务端，server = 北向暴露给 SCADA。
-## `opcua` 为合并别名，保持既有构建命令与 SKU 定义不变。
+## OPC UA feature：client = 南向采集外部服务端；server 仅保留测试桩依赖能力
+## （北向内嵌 Server 已下线）。`opcua` 为合并别名，保持既有构建命令与 SKU 定义不变。
 opcua = ["opcua-client", "opcua-server"]
 opcua-client = ["gateway-core/opcua-client", "gateway-api/opcua-client"]
 opcua-server = ["gateway-core/opcua-server", "gateway-api/opcua-server"]
 iec104 = ["gateway-core/iec104", "gateway-api/iec104"]
 bacnet = ["gateway-core/bacnet", "gateway-api/bacnet"]
 s7comm = ["gateway-core/s7comm", "gateway-api/s7comm"]
-## 退役观察：BACnet MS/TP
-bacnet-mstp = ["gateway-core/bacnet-mstp", "gateway-api/bacnet-mstp"]
 mc = ["gateway-core/mc", "gateway-api/mc"]
-## 退役观察：欧姆龙 FINS
-fins = ["gateway-core/fins", "gateway-api/fins"]
 iec101 = ["gateway-core/iec101", "gateway-api/iec101"]
 
 ## ===== 行业 SKU 聚合 feature：发行构建直接选用 =====
@@ -65,8 +61,6 @@ sku-minimal = ["gateway-core/sku-minimal", "gateway-api/sku-minimal"]
 encryption = ["gateway-core/encryption", "gateway-api/encryption"]
 ## OTLP 远程 trace 导出：转发至 gateway-core（启动编排引用该 cfg）+ gateway-api
 tracing-otlp = ["gateway-core/tracing-otlp", "gateway-api/tracing-otlp"]
-## 远程诊断只读 Shell（默认关闭）：转发至 gateway-core / gateway-api
-remote-shell = ["gateway-core/remote-shell", "gateway-api/remote-shell"]
 
 [dev-dependencies]
 # 单元测试：临时数据库目录（bootstrap::helpers::assemble 基线版本回归）

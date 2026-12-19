@@ -11,7 +11,7 @@ use crate::south::bus::{BusDeps, BusManager};
 use crate::south::protocol::cjt188::Cjt188Collector;
 #[cfg(all(feature = "dlt645", feature = "cjt188"))]
 use crate::south::protocol::dlt645::Dlt645Collector;
-use crate::south::protocol::skeleton::SkeletonCollector;
+use crate::south::protocol::test_stub::StubCollector;
 use std::sync::Arc;
 
 /// 挂在不存在的串口上的总线（仅用于取 io_timeout / 构造协议实例）。
@@ -34,10 +34,10 @@ fn test_bus(port: &str, timeout_ms: u64) -> Arc<BusManager> {
 /// 假 "ok" 会被运维读成「设备正常」，与真实链路状态无关，属误导性输出。
 #[tokio::test]
 async fn default_diag_reports_not_implemented() {
-    let c = SkeletonCollector::new("n8_diag", test_bus("n8_diag", 500));
+    let c = StubCollector::new("n8_diag", test_bus("n8_diag", 500));
     assert!(
         !c.diag_supported(),
-        "skeleton 未覆写 diag，能力位必须为 false"
+        "StubCollector 未覆写 diag，能力位必须为 false"
     );
     let d = c.diag().await;
     assert!(!d.contains(": ok"), "默认 diag 不得返回假 ok，实际: {d}");
@@ -47,10 +47,10 @@ async fn default_diag_reports_not_implemented() {
     );
 }
 
-/// 默认实现（未覆写的协议，如 skeleton）：单点 1s 线性估算，钳制 [5s, 60s]。
+/// 默认实现（未覆写的协议，如 StubCollector）：单点 1s 线性估算，钳制 [5s, 60s]。
 #[tokio::test]
 async fn default_batch_timeout_budget_scales_and_clamps() {
-    let c = SkeletonCollector::new("b2_def", test_bus("b2_def", 500));
+    let c = StubCollector::new("b2_def", test_bus("b2_def", 500));
     assert_eq!(c.batch_timeout_budget(1), Duration::from_secs(5), "下限 5s");
     assert_eq!(
         c.batch_timeout_budget(10),
@@ -71,7 +71,7 @@ async fn default_batch_timeout_budget_scales_and_clamps() {
 /// ROI-11：没有任何点位配置超时时，带点位预算必须与旧公式完全一致。
 #[tokio::test]
 async fn roi11_budget_without_point_timeout_matches_legacy() {
-    let c = SkeletonCollector::new("roi11_legacy", test_bus("roi11_legacy", 500));
+    let c = StubCollector::new("roi11_legacy", test_bus("roi11_legacy", 500));
     let points: Vec<PointConfig> = (0..12)
         .map(|i| PointConfig {
             id: format!("p{i}"),
@@ -88,7 +88,7 @@ async fn roi11_budget_without_point_timeout_matches_legacy() {
 /// ROI-11：配置了超时后按点位累加 `max(1000, timeout×3)`，并受 [5s, 60s] 钳制。
 #[tokio::test]
 async fn roi11_budget_sums_configured_point_timeouts() {
-    let c = SkeletonCollector::new("roi11_sum", test_bus("roi11_sum", 500));
+    let c = StubCollector::new("roi11_sum", test_bus("roi11_sum", 500));
     let points = vec![
         PointConfig {
             id: "slow".into(),

@@ -231,31 +231,21 @@ pub trait GatewayRuntimeTrait: Send + Sync {
     fn mqtt(&self) -> Option<Arc<MqttClient>>;
     /// 1.1: 磁盘降采样状态（供 health_monitor spawn_disk_monitor 使用）
     fn disk_status(&self) -> Arc<gateway_core::engine::monitor::health::DiskStatus>;
-    /// 按 `port_name` 获取调试总线句柄（P0-1 真实帧下发 / 报文回放）。
+    /// 按 `port_name` 获取调试总线句柄（真实帧下发 / 报文编辑器 / 从站扫描）。
     ///
     /// 返回 `None` 表示该总线未在网关中注册（端口未打开 / 已下线），
     /// handler 据此报 `bus_offline`。返回值是契约视图（[`crate::web::debug_bus::DebugBusTrait`]），
     /// 不泄漏 core 的总线内部状态，便于测试注入假总线。
     fn debug_bus(&self, name: &str) -> Option<Arc<dyn crate::web::debug_bus::DebugBusTrait>>;
-    /// C1: 协议转换命中记账快照（rule_id → 最近一次转换）。
-    ///
-    /// 返回 Web 契约视图而不暴露 core 的 `pipeline::convert` 模块，
-    /// 使 `web/api` handler 满足 arch_deps 白名单（pipeline 为禁引模块）。
-    fn convert_hits(&self) -> HashMap<String, ConvertHitView>;
-    /// DD-15：运行期未生效的转换规则（rule_id → 原因），供界面标注「不生效」。
-    fn convert_issues(&self) -> HashMap<String, String>;
     /// 虚拟点位最近求值状态快照（point_id → 状态）。
     ///
     /// 返回 Web 契约视图而不暴露 core 的 `pipeline::virtual_point` 模块，
     /// 使 `web/api` handler 满足 arch_deps 白名单（pipeline 为禁引模块）。
     fn virtual_point_states(&self) -> HashMap<String, VirtualPointStateView>;
-    /// 立即重算单个虚拟点位，返回最新状态（点不存在时 `None`）。
-    fn recalc_virtual_point(&self, id: &str) -> Option<VirtualPointStateView>;
-
-    /// ROI-35：统一写执行器——Web 单写/批写与 OPC UA 写回共用同一实现。
+    /// 统一写执行器：Web 单写/批写共用同一实现。
     ///
     /// 返回与 `writes` 等长且逐位对应的结果；结果里带三态、拒绝原因、
-    /// 读回值，调用方据此映射 HTTP / OPC UA 语义。
+    /// 读回值，调用方据此映射 HTTP 语义。
     fn execute_point_writes<'a>(
         &'a self,
         env: WriteEnv<'a>,
@@ -263,15 +253,6 @@ pub trait GatewayRuntimeTrait: Send + Sync {
         mode: WriteMode,
         ctx: WriteContext,
     ) -> Pin<Box<dyn Future<Output = Vec<PointWriteResult>> + Send + 'a>>;
-}
-
-/// C1: 协议转换命中记账的 Web 契约视图（与 core 的 `ConvertHit` 字段对齐）
-#[derive(Debug, Clone)]
-pub struct ConvertHitView {
-    /// 转换后的展示值（linear=换算后数值；enum=映射文本；raw=原值）
-    pub last_value: String,
-    /// 命中时刻（UTC 毫秒）
-    pub last_converted_at_ms: i64,
 }
 
 /// 虚拟点位求值状态的 Web 契约视图（与 core 的 `VirtualPointState` 字段对齐）
@@ -454,23 +435,6 @@ impl GatewayRuntimeTrait for GatewayRuntime {
         GatewayRuntime::bus_manager(self, name)
             .map(|m| m as Arc<dyn crate::web::debug_bus::DebugBusTrait>)
     }
-    fn convert_hits(&self) -> HashMap<String, ConvertHitView> {
-        GatewayRuntime::convert_hits(self)
-            .into_iter()
-            .map(|(k, h)| {
-                (
-                    k,
-                    ConvertHitView {
-                        last_value: h.last_value,
-                        last_converted_at_ms: h.last_converted_at_ms,
-                    },
-                )
-            })
-            .collect()
-    }
-    fn convert_issues(&self) -> HashMap<String, String> {
-        GatewayRuntime::convert_issues(self)
-    }
     fn virtual_point_states(&self) -> HashMap<String, VirtualPointStateView> {
         GatewayRuntime::virtual_point_states(self)
             .into_iter()
@@ -485,13 +449,6 @@ impl GatewayRuntimeTrait for GatewayRuntime {
                 )
             })
             .collect()
-    }
-    fn recalc_virtual_point(&self, id: &str) -> Option<VirtualPointStateView> {
-        GatewayRuntime::recalc_virtual_point(self, id).map(|s| VirtualPointStateView {
-            value: s.value,
-            error: s.error,
-            updated_at_ms: s.updated_at_ms,
-        })
     }
     fn execute_point_writes<'a>(
         &'a self,

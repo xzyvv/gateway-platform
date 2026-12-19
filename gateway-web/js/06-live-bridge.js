@@ -2478,7 +2478,7 @@
   function wrapLivePageRenderers(){
     if(typeof window === 'undefined') return;
     const specs = [
-      ['renderToolbox', 'toolbox', '实时模式：已精简为 7 个入口——设备探测（从站扫描 / 参数确认 / 寄存器扫描）、报文发送、报文解析（含寄存器计算）、抓包与回放、从站模拟器、IEC104 IOA 读取、协议辅助（时间戳转换），均已接入真实后端。', []]
+      ['renderToolbox', 'toolbox', '实时模式：已精简为 7 个入口——设备探测（从站扫描 / 参数确认 / 寄存器扫描）、报文发送、报文解析（含寄存器计算）、抓包、从站模拟器、IEC104 IOA 读取、协议辅助（时间戳转换），均已接入真实后端。', []]
     ];
     specs.forEach(([fn, page, text, disableIds]) => {
       const orig = window[fn];

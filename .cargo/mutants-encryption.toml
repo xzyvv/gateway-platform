@@ -58,7 +58,6 @@ exclude_globs = [
 
 # 只跑 --lib：key.rs 的单测都在单元测试里，且带 encryption 编译时
 # sqlite 的一致性/迁移用例整体不参与编译，多跑集成测试没有收益。
-# --features bacnet-mstp 与主配置保持一致，避免 feature 组合不同导致行为漂移。
 #
 # 注意：加进 examine_globs 的 db_init.rs 只贡献 1 条变异体（342:8），
 # 其余 db_init.rs 变异体由 examine_re 过滤掉——它们的可观察性与构建配置无关，
@@ -68,7 +67,7 @@ additional_cargo_test_args = [
   "gateway-core",
   "--lib",
   "--features",
-  "bacnet-mstp,encryption",
+  "encryption",
 ]
 timeout_multiplier = 3.0
 # 单位：秒（此字段要求数值，不接受 "60s" 这类字符串）

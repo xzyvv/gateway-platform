@@ -1,13 +1,12 @@
 use super::*;
 
-fn snap(stale: &[&str], cellular: Option<CellularHealth>) -> HealthSnapshot {
+fn snap(stale: &[&str]) -> HealthSnapshot {
     HealthSnapshot {
         ts: 0,
         devices: Vec::new(),
         mqtt_connected: true,
         mqtt_circuit_open: false,
         queue_len: 0,
-        cellular,
         stale_loops: stale.iter().map(|s| s.to_string()).collect(),
     }
 }
@@ -23,7 +22,7 @@ fn enabled_policy() -> HealPolicy {
 fn disabled_policy_never_acts() {
     // 默认配置 enabled=false：无论异常持续多久都不动作
     let mut p = HealPolicy::new(SelfHealSettings::default());
-    let s = snap(&["collect"], None);
+    let s = snap(&["collect"]);
     for t in 0..10 {
         assert!(p.evaluate(&s, t).is_none());
     }
@@ -33,7 +32,7 @@ fn disabled_policy_never_acts() {
 fn debounce_requires_k_consecutive_bad() {
     // debounce_k 默认 3：前两次不动手，第三次触发
     let mut p = enabled_policy();
-    let s = snap(&["collect"], None);
+    let s = snap(&["collect"]);
     assert!(p.evaluate(&s, 0).is_none());
     assert!(p.evaluate(&s, 1).is_none());
     let d = p.evaluate(&s, 2).expect("第三次连续异常应触发");
@@ -45,8 +44,8 @@ fn debounce_requires_k_consecutive_bad() {
 fn transient_blip_does_not_trigger() {
     // 坏→好→坏→坏：计数被中间恢复清零，不应触发
     let mut p = enabled_policy();
-    let bad = snap(&["collect"], None);
-    let good = snap(&[], None);
+    let bad = snap(&["collect"]);
+    let good = snap(&[]);
     assert!(p.evaluate(&bad, 0).is_none());
     assert!(p.evaluate(&good, 1).is_none());
     assert!(p.evaluate(&bad, 2).is_none());
@@ -56,7 +55,7 @@ fn transient_blip_does_not_trigger() {
 #[test]
 fn cooldown_suppresses_repeat_action() {
     let mut p = enabled_policy(); // debounce_k=3, cooldown=300s
-    let s = snap(&["collect"], None);
+    let s = snap(&["collect"]);
     assert!(p.evaluate(&s, 0).is_none(), "第 1 次异常：未达防抖阈值");
     assert!(p.evaluate(&s, 1).is_none(), "第 2 次异常：未达防抖阈值");
     assert!(p.evaluate(&s, 2).is_some(), "第 3 次异常触发首次动作");
@@ -73,7 +72,7 @@ fn window_rate_limit_caps_actions() {
         max_actions_per_window: 2,
         ..Default::default()
     });
-    let s = snap(&["collect"], None);
+    let s = snap(&["collect"]);
     assert!(p.evaluate(&s, 0).is_some());
     assert!(p.evaluate(&s, 1).is_some());
     assert!(p.evaluate(&s, 2).is_none(), "窗口内已达上限");
@@ -89,7 +88,7 @@ fn fuse_after_repeated_failures() {
         fail_streak_to_fuse: 3,
         ..Default::default()
     });
-    let s = snap(&["collect"], None);
+    let s = snap(&["collect"]);
     let target = "loop:collect";
     for t in 0..3 {
         assert!(p.evaluate(&s, t).is_some());
@@ -109,8 +108,8 @@ fn recovery_clears_fuse() {
         fail_streak_to_fuse: 1,
         ..Default::default()
     });
-    let bad = snap(&["collect"], None);
-    let good = snap(&[], None);
+    let bad = snap(&["collect"]);
+    let good = snap(&[]);
     assert!(p.evaluate(&bad, 0).is_some());
     p.record_outcome("loop:collect", false);
     assert!(p.is_fused("loop:collect"));
@@ -119,44 +118,6 @@ fn recovery_clears_fuse() {
     assert!(!p.is_fused("loop:collect"));
     // 再次异常可重新触发
     assert!(p.evaluate(&bad, 2).is_some());
-}
-
-#[test]
-fn cellular_signal_maps_to_reset_network() {
-    let mut p = HealPolicy::new(SelfHealSettings {
-        enabled: true,
-        debounce_k: 1,
-        ..Default::default()
-    });
-    let s = snap(
-        &[],
-        Some(CellularHealth {
-            dial_failed: true,
-            link_down: true,
-        }),
-    );
-    let d = p.evaluate(&s, 0).expect("蜂窝掉线应触发");
-    assert_eq!(d.action, HealAction::ResetNetwork);
-    assert_eq!(d.target, "cellular");
-}
-
-#[test]
-fn priority_prefers_loop_over_cellular() {
-    let mut p = HealPolicy::new(SelfHealSettings {
-        enabled: true,
-        debounce_k: 1,
-        ..Default::default()
-    });
-    let s = snap(
-        &["collect"],
-        Some(CellularHealth {
-            dial_failed: true,
-            link_down: true,
-        }),
-    );
-    let d = p.evaluate(&s, 0).expect("应触发");
-    assert_eq!(d.action, HealAction::RestartService);
-    assert_eq!(d.target, "loop:collect");
 }
 
 // ===== P3: ResetSerial =====
@@ -179,7 +140,7 @@ fn serial_bus_failures_map_to_reset_serial() {
         debounce_k: 1,
         ..Default::default()
     });
-    let mut s = snap(&[], None);
+    let mut s = snap(&[]);
     s.devices = vec![
         dev("p1", 3, "/dev/ttyS1", true),
         dev("p2", 5, "/dev/ttyS1", true),
@@ -197,7 +158,7 @@ fn tcp_bus_failures_do_not_trigger_reset_serial() {
         debounce_k: 1,
         ..Default::default()
     });
-    let mut s = snap(&[], None);
+    let mut s = snap(&[]);
     s.devices = vec![dev("p1", 10, "tcp://10.0.0.2:502", false)];
     assert!(p.evaluate(&s, 0).is_none());
 }
@@ -210,29 +171,9 @@ fn serial_failures_below_threshold_do_not_trigger() {
         debounce_k: 1,
         ..Default::default()
     });
-    let mut s = snap(&[], None);
+    let mut s = snap(&[]);
     s.devices = vec![dev("p1", 2, "/dev/ttyS1", true)];
     assert!(p.evaluate(&s, 0).is_none());
-}
-
-#[test]
-fn priority_prefers_cellular_over_serial() {
-    // 蜂窝掉线与串口总线异常并存时，本周期先处理蜂窝（保持既有优先级序）
-    let mut p = HealPolicy::new(SelfHealSettings {
-        enabled: true,
-        debounce_k: 1,
-        ..Default::default()
-    });
-    let mut s = snap(
-        &[],
-        Some(CellularHealth {
-            dial_failed: true,
-            link_down: true,
-        }),
-    );
-    s.devices = vec![dev("p1", 5, "/dev/ttyS1", true)];
-    let d = p.evaluate(&s, 0).expect("应触发");
-    assert_eq!(d.action, HealAction::ResetNetwork);
 }
 
 // ===== r40: 熔断有效性 / 事件 id 唯一性 =====
@@ -252,7 +193,7 @@ fn persistent_anomaly_after_successful_action_fuses() {
         fail_streak_to_fuse: 3,
         ..Default::default()
     });
-    let s = snap(&["collect"], None);
+    let s = snap(&["collect"]);
     let target = "loop:collect";
     // 首次动作：此前无动作历史，不计恢复失败
     assert!(p.evaluate(&s, 0).is_some());
@@ -281,8 +222,8 @@ fn recovery_after_action_clears_pending_failures() {
         fail_streak_to_fuse: 2,
         ..Default::default()
     });
-    let bad = snap(&["collect"], None);
-    let good = snap(&[], None);
+    let bad = snap(&["collect"]);
+    let good = snap(&[]);
     let target = "loop:collect";
     assert!(p.evaluate(&bad, 0).is_some());
     p.record_outcome(target, true);
@@ -542,7 +483,7 @@ fn reset_serial_decision_targets_one_bus_only() {
         debounce_k: 1,
         ..Default::default()
     });
-    let mut s = snap(&[], None);
+    let mut s = snap(&[]);
     // 同一条串口总线上的 3 台设备全部进入退避
     s.devices = vec![
         dev("p1", 3, "/dev/ttyS1", true),
@@ -567,7 +508,7 @@ fn reset_serial_decision_targets_one_bus_each_cycle() {
         cooldown_secs: 0,
         ..Default::default()
     });
-    let mut s = snap(&[], None);
+    let mut s = snap(&[]);
     s.devices = vec![
         dev("p1", 3, "/dev/ttyS1", true),
         dev("p2", 3, "/dev/ttyS2", true),
@@ -590,7 +531,7 @@ fn reset_serial_decision_targets_one_bus_each_cycle() {
 /// 挂在 TCP 总线上的设备不进入 `bad_serial_buses`（不触发串口重建）。
 #[test]
 fn tcp_bus_devices_are_not_bad_serial_buses() {
-    let mut s = snap(&[], None);
+    let mut s = snap(&[]);
     s.devices = vec![dev("p1", 9, "tcp://10.0.0.2:502", false)];
     assert!(
         bad_serial_buses(&s).is_empty(),
@@ -601,7 +542,7 @@ fn tcp_bus_devices_are_not_bad_serial_buses() {
 /// 未进入退避阈值的设备不算异常总线。
 #[test]
 fn devices_below_backoff_threshold_are_not_bad_serial_buses() {
-    let mut s = snap(&[], None);
+    let mut s = snap(&[]);
     s.devices = vec![dev("p1", SERIAL_FAIL_THRESHOLD - 1, "/dev/ttyS1", true)];
     assert!(bad_serial_buses(&s).is_empty());
 }
@@ -741,8 +682,8 @@ fn transient_recovery_does_not_clear_fuse() {
         fail_streak_to_fuse: 1,
         ..Default::default()
     });
-    let bad = snap(&["collect"], None);
-    let good = snap(&[], None);
+    let bad = snap(&["collect"]);
+    let good = snap(&[]);
     let target = "loop:collect";
 
     // 连续 3 帧异常才触发，恢复失败立即熔断

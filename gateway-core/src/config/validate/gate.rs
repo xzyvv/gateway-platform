@@ -130,13 +130,6 @@ impl GatewayConfig {
                 }
             }
         }
-        // OPC UA Server：`Option<OpcuaConfig>` 无法用 `#[validate(nested)]`，
-        // 需手动调用语义校验（证书成对、用户唯一、endpoint 非空）。
-        if let Some(opcua) = &self.opcua {
-            if let Some(msg) = opcua.semantic_error() {
-                errors.push(format!("opcua: {}", msg));
-            }
-        }
         if let Err(e) = self.validate_slave_ids() {
             errors.push(e.to_string());
         }
@@ -146,13 +139,9 @@ impl GatewayConfig {
         if let Err(msgs) = self.validate_snapshot_aggregation() {
             errors.extend(msgs);
         }
-        if let Err(msgs) = self.validate_consumer_exclusivity() {
-            errors.extend(msgs);
-        }
         if let Err(msgs) = self.validate_extended() {
             errors.extend(msgs);
         }
-        errors.extend(self.validate_convert_rules());
         errors.extend(self.validate_point_id_uniqueness());
         // 单位格式：只挡超长 / 控制字符 / 首尾空白，不做白名单（存量历史写法不能被拒）。
         errors.extend(self.validate_units());
@@ -207,25 +196,6 @@ impl GatewayConfig {
                         p.name.as_deref().unwrap_or("<未命名>")
                     ));
                 }
-            }
-        }
-        errs
-    }
-
-    /// C1：协议转换规则 fail-closed 校验（规则体校验见 `ConvertRuleConfig::validate_rule`）。
-    ///
-    /// 这里补充「多条之间」的约束：id 全局唯一（HashMap 运行时按 id 记账，重复会串账）。
-    /// 单条规则的 transform/scale/offset/enum_map 语义校验在规则自身完成。
-    fn validate_convert_rules(&self) -> Vec<String> {
-        let mut errs = Vec::new();
-        let rules = self.convert_rules.as_deref().unwrap_or(&[]);
-        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
-        for (i, r) in rules.iter().enumerate() {
-            for e in r.validate_rule() {
-                errs.push(format!("convert_rules[{i}].{}", e));
-            }
-            if !r.id.trim().is_empty() && !seen.insert(r.id.as_str()) {
-                errs.push(format!("convert_rules[{i}].id \"{}\" 重复", r.id));
             }
         }
         errs
@@ -368,7 +338,7 @@ impl GatewayConfig {
                     }
                 }
             }
-            // V-4：数值解码族（modbus/mc/fins/dlt645/cjt188）的 data_type/byte_order
+            // V-4：数值解码族（modbus/mc/dlt645/cjt188）的 data_type/byte_order
             // 必须能被解析器识别。旧实现非法值静默落进 None / Abcd —— data_type 走
             // `unwrap_or(U16)`、byte_order 走默认 ABCD，采集值「有数但全错」，且与设备
             // 离线难以区分。其它协议（iec104/s7comm/…）的 data_type 自带语义，不在此校验。
@@ -444,7 +414,6 @@ impl GatewayConfig {
                     "modbus" => &["rtu", "ascii"],
                     "dlt645" => &["1997", "2007"],
                     "cjt188" => &["2004", "2018"],
-                    "fins" => &["tcp", "udp"],
                     "mc" => &["3e", "4e", "1e"],
                     _ => &[],
                 };
@@ -549,26 +518,6 @@ impl GatewayConfig {
         } else {
             Err(conflicts)
         }
-    }
-
-    /// 校验「模拟消费者」与「MQTT 发布」两个上行消费者互斥。
-    ///
-    /// 两者都是队列的 ack 消费者：同时启用会把同一批队列数据分流给两个消费者，
-    /// 表现为「部分点位数据静默消失」，且没有任何错误日志——现场极难定位。
-    ///
-    /// 运行期已有两道防线（bootstrap 启动时只 warn 不启动 sim_consumer、
-    /// `POST /api/sim_consumer/start` 返回 409），但配置校验层此前是缺口：
-    /// Web 保存路径可以写出一份「两个消费者都开」的配置，直到下次重启才暴露。
-    /// 这里把该组合前移到配置期 fail-fast。
-    pub fn validate_consumer_exclusivity(&self) -> Result<(), Vec<String>> {
-        if self.mqtt.enabled && self.sim_consumer.enabled {
-            return Err(vec![concat!(
-                "sim_consumer.enabled: 与 mqtt.enabled 互斥",
-                "（两个消费者会分流同一批队列数据导致静默丢数），请关闭其中之一"
-            )
-            .to_string()]);
-        }
-        Ok(())
     }
 }
 

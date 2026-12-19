@@ -1,9 +1,6 @@
 //! 自愈执行器集成测试（F4 第二层 / P2）
 //!
 //! 端到端验证执行器闭环：采样坏状态 → 决策 → 执行动作 → `HealEvent` 落库。
-//! 用真实的 `CellularManager`（enabled=false，避免真实拨号）注入
-//! `platform.cellular`：其初始 `link_state = Down` 使健康快照恒为「蜂窝链路不可用」，
-//! 触发 `ResetNetwork` 动作；动作走 `CellularManager::restart` 真实路径并返回成功。
 //!
 //! 独立成单独的测试二进制（独立进程），避免与其它测试共享全局心跳看门狗状态。
 
@@ -12,56 +9,8 @@ mod common;
 use std::time::Duration;
 
 use gateway_api::web::heal::{HealAction, SelfHealSettings};
-use gateway_core::config::{BusConfig, CellularConfig};
-use gateway_core::platform::cellular::CellularManager;
+use gateway_core::config::BusConfig;
 use gateway_core::south::scheduler::DeviceStatus;
-
-/// 坏状态 + enabled=true → 执行器应执行 ResetNetwork 并落库一条 success 事件。
-#[tokio::test]
-async fn executor_acts_on_cellular_link_down_and_records_event() {
-    // enabled=false：实例化但不真正拨号（CI/Windows 无 pppd）。初始 link_state=Down。
-    let cellular = CellularManager::new(CellularConfig {
-        enabled: false,
-        heartbeat_secs: 3600,
-        ..CellularConfig::default()
-    });
-    let state = common::mock_state::mock_app_state_with_cellular(Some(cellular));
-
-    let (cancel, handle) = gateway_api::web::heal::spawn_executor(
-        state.clone(),
-        SelfHealSettings {
-            enabled: true,
-            check_interval_secs: 1,
-            debounce_k: 1,
-            cooldown_secs: 0,
-            ..Default::default()
-        },
-    );
-
-    // 首个 tick 立即触发；轮询等待事件落库（最多 5s）
-    let mut found = None;
-    for _ in 0..50 {
-        if let Some(ev) = state
-            .platform
-            .heal_events
-            .recent(10)
-            .into_iter()
-            .find(|e| e.action == HealAction::ResetNetwork)
-        {
-            found = Some(ev);
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
-    }
-
-    cancel.cancel();
-    let _ = tokio::time::timeout(Duration::from_secs(5), handle).await;
-
-    let ev = found.expect("蜂窝链路 Down 时执行器应产出 ResetNetwork 事件");
-    assert_eq!(ev.action, HealAction::ResetNetwork);
-    assert_eq!(ev.target, "cellular");
-    assert_eq!(ev.result, "success", "CellularManager::restart 应成功");
-}
 
 /// 默认配置（enabled=false）→ 执行器即使运行也不产出任何自愈动作（存量零影响）。
 #[tokio::test]

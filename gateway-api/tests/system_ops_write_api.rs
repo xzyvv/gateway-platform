@@ -1,11 +1,10 @@
 //! 系统运维写接口集成测试（决策清单 P1-4 收尾）
 //!
-//! 覆盖 `docs/api-surface.md` 中最后 5 个无测试写端点：
+//! 覆盖 `docs/api-surface.md` 中最后 4 个无测试写端点：
 //! - POST /api/certificates/upload
 //! - POST /api/certificates/renew
 //! - POST /api/ntp/sync
 //! - POST /api/watchdog/services/:name/restart
-//! - POST /api/webhook/test
 
 mod common;
 
@@ -192,44 +191,5 @@ async fn watchdog_restart_rejects_unknown_service() {
     assert!(
         state.platform.heal_events.recent(10).is_empty(),
         "被拒绝的无效目标不应记录重启事件"
-    );
-}
-
-#[tokio::test]
-async fn webhook_test_rejects_bad_scheme_and_private_target_without_network() {
-    let state = common::mock_state::mock_app_state();
-    let app = gateway_api::web::build_router(state);
-
-    // 非 http(s) → 拒绝，但不抛出错误（前端拿到可读原因）
-    let body = call(
-        &app,
-        "POST",
-        "/api/webhook/test",
-        Some(json!({ "url": "ftp://example.com/hook", "method": "POST" })),
-    )
-    .await;
-    assert_eq!(body["code"], 0);
-    assert_eq!(body["data"]["ok"], false);
-    assert_eq!(body["data"]["status_text"], "Invalid URL");
-
-    // 链路本地地址（云元数据端点）→ 无论 block_private 开关如何都拦截，
-    // 且不发起任何网络请求（默认策略允许环回/私网，故这里必须选恒拒目标）
-    let body = call(
-        &app,
-        "POST",
-        "/api/webhook/test",
-        Some(json!({
-            "url": "http://169.254.169.254/latest/meta-data",
-            "method": "POST"
-        })),
-    )
-    .await;
-    assert_eq!(body["code"], 0);
-    assert_eq!(body["data"]["ok"], false);
-    assert_eq!(body["data"]["status_text"], "Blocked Target");
-    assert_eq!(body["data"]["status"], 0);
-    assert!(
-        body["data"]["response_body"].as_str().unwrap().is_empty(),
-        "被拦截的目标不应有响应体: {body}"
     );
 }

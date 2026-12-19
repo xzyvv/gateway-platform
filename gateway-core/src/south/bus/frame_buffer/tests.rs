@@ -152,12 +152,12 @@ fn c10_invariant_holds_under_repeated_push() {
     }
 }
 
-/// C-10：连续多帧头（0x55 BACnet MS/TP 前导码）也被识别为帧头。
+/// C-10：连续多帧头（0x55 前导码）也被识别为帧头。
 #[test]
 fn c10_bacnet_ms_tp_preamble_recognized() {
     let mut fb = FrameBuffer::with_capacity(30);
     let mut data = vec![0xAA; 40]; // 无帧头填充
-    data.push(0x55); // BACnet MS/TP 前导码
+    data.push(0x55); // 典型前导码
     data.extend(vec![0xBB; 20]);
     fb.push(&data);
     // 帧头 0x55 在 index 40；保留 0x55 + 20 = 21 字节 < 30

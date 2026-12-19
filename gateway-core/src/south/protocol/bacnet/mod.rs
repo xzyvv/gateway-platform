@@ -7,7 +7,6 @@
 //! COV 使用独立的订阅 socket 与后台监听任务，避免与请求/响应共用同一条 UDP
 //! 接收队列而互相抢包；订阅失败或过期时自动退回主动轮询。
 //!
-//! 应用层（APDU/NPDU）编解码函数标记为 pub(crate)，供 BACnet MS/TP 串行链路层复用。
 //!
 //! 配置：
 //! - bus.tcp_addr: BACnet 设备 IP:端口，如 "192.168.1.100:47808"
@@ -198,8 +197,7 @@ impl BacnetCollector {
 
     /// 构建 ReadProperty 请求的 APDU 部分（不含 BVLC/NPDU）
     ///
-    /// 供 BACnet MS/TP 串行链路层复用：MS/TP 帧自带数据链路层寻址，
-    /// NPDU 头与 APDU 由本函数拼装后作为 MS/TP Data 域负载。
+    /// 供 BACnet 报文编解码与测试复用：NPDU 头与 APDU 由本函数拼装。
     pub(crate) fn build_read_property_apdu(obj_type: u16, instance: u32, invoke_id: u8) -> Vec<u8> {
         // Confirmed-Request PDU: 0x00; Max segments=0 (unspecified); Max APDU length=2 (1024 octets);
         // Invoke ID; Service choice: ReadProperty (12)
@@ -485,13 +483,6 @@ impl BacnetCollector {
         }
     }
 }
-
-/// 仅 MS/TP 链路需要复用 BACnet/IP 的取值解析（`bacnet-mstp` 依赖 `bacnet`）。
-///
-/// 只编 `bacnet`（不含 `bacnet-mstp`）时无调用方，re-export 会触发
-/// `unused_imports` 告警（`RUSTFLAGS=-D warnings` 下即构建失败）。
-#[cfg(feature = "bacnet-mstp")]
-pub(crate) use frames::parse_value_from_apdu;
 
 /// 非阻塞清空 UDP 接收缓冲区中的残留数据报。
 ///

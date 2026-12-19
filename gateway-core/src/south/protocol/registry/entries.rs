@@ -4,8 +4,6 @@ use super::capabilities::ProtocolCapabilities;
 use super::{CollectorFactory, FrameExtractor};
 
 // 工厂与帧提取器：feature gate 控制，关闭时编译期剥离
-#[cfg(feature = "bacnet-mstp")]
-use super::super::bacnet_mstp::extract_mstp_frame;
 #[cfg(feature = "cjt188")]
 use super::super::cjt188::extract_cjt188_frame;
 #[cfg(feature = "dlt645")]
@@ -16,14 +14,10 @@ use super::super::iec101::extract_iec101_frame;
 use super::super::modbus::extract_modbus_frame;
 #[cfg(feature = "bacnet")]
 use super::factories::create_bacnet;
-#[cfg(feature = "bacnet-mstp")]
-use super::factories::create_bacnet_mstp;
 #[cfg(feature = "cjt188")]
 use super::factories::create_cjt188;
 #[cfg(feature = "dlt645")]
 use super::factories::create_dlt645;
-#[cfg(feature = "fins")]
-use super::factories::create_fins;
 #[cfg(feature = "iec101")]
 use super::factories::create_iec101;
 #[cfg(feature = "iec104")]
@@ -46,7 +40,7 @@ pub(crate) struct ProtocolEntry {
     pub(super) name: &'static str,
     /// Web UI 展示名（下拉框 / 标签），避免前端硬编码协议清单
     pub(super) label: &'static str,
-    /// 物理链路形态：`serial`（串行总线）/ `tcp`（网络）/ `local`（本机 GPIO 等）
+    /// 物理链路形态：`serial`（串行总线）/ `tcp`（网络）
     pub(super) transport: &'static str,
     /// 新建总线/设备时的默认超时（毫秒），供 Web 表单预填
     pub(super) default_timeout_ms: u64,
@@ -68,7 +62,7 @@ pub(crate) struct ProtocolEntry {
 /// 协议注册表（单一来源）
 ///
 /// 新增协议只需在此追加一项，[`super::ProtocolRegistry::new`] 会自动注册 factory 和 frame_extractor。
-/// [`super::VALID_PROTOCOLS`] 应与此表保持一致（gpio 除外，gpio 是点位级协议，不进注册表）。
+/// [`super::VALID_PROTOCOLS`] 应与此表保持一致。
 pub(crate) const PROTOCOL_ENTRIES: &[ProtocolEntry] = &[
     #[cfg(feature = "modbus")]
     ProtocolEntry {
@@ -179,22 +173,6 @@ pub(crate) const PROTOCOL_ENTRIES: &[ProtocolEntry] = &[
         frame_extractor: None,
         capabilities: ProtocolCapabilities::tcp_batch_write(),
     },
-    // 退役观察：FINS 已移出默认发行集，仅保留 feature 供存量项目/回归测试显式启用。
-    // 连续两个版本无项目需求后删除本注册项、协议模块、测试与文档。
-    #[cfg(feature = "fins")]
-    ProtocolEntry {
-        name: "fins",
-        label: "欧姆龙 FINS",
-        transport: "tcp",
-        default_timeout_ms: 3000,
-        address_hint: "如: D100 / W200（存储区地址）",
-        endpoint_hint: "如: 192.168.1.10:9600（UDP 可追加 ?node=NN）",
-        variants: &[("tcp", "TCP（默认）"), ("udp", "UDP")],
-        tag_color: "info",
-        factory: create_fins,
-        frame_extractor: None,
-        capabilities: ProtocolCapabilities::tcp_batch_write(),
-    },
     #[cfg(feature = "bacnet")]
     ProtocolEntry {
         name: "bacnet",
@@ -222,22 +200,5 @@ pub(crate) const PROTOCOL_ENTRIES: &[ProtocolEntry] = &[
         factory: create_s7comm,
         frame_extractor: None,
         capabilities: ProtocolCapabilities::s7comm(),
-    },
-    // 退役观察：BACnet MS/TP 已移出默认发行集（楼宇版只交付 BACnet/IP + BBMD），
-    // 仅保留 feature 供存量项目/回归测试显式启用。
-    // 连续两个版本无项目需求后删除本注册项、协议模块、测试与文档。
-    #[cfg(feature = "bacnet-mstp")]
-    ProtocolEntry {
-        name: "bacnet_mstp",
-        label: "BACnet MS/TP",
-        transport: "serial",
-        default_timeout_ms: 1000,
-        address_hint: "如: analog-input:1（对象类型:实例号）",
-        endpoint_hint: "可选: master=0&max_master=127",
-        variants: &[],
-        tag_color: "warning",
-        factory: create_bacnet_mstp,
-        frame_extractor: Some(extract_mstp_frame),
-        capabilities: ProtocolCapabilities::bacnet_mstp(),
     },
 ];

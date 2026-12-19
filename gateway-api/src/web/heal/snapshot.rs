@@ -18,15 +18,6 @@ pub struct DeviceHealth {
     pub serial: bool,
 }
 
-/// 蜂窝链路健康快照（仅当配置并实例化了 cellular 模块时存在）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct CellularHealth {
-    /// 拨号失败（pppd 拨号未成功）
-    pub dial_failed: bool,
-    /// 链路不可用（以太网/4G 均 Down）
-    pub link_down: bool,
-}
-
 /// 周期性健康快照：自愈决策层的唯一输入。只读采集，无任何副作用。
 #[derive(Debug, Clone)]
 pub struct HealthSnapshot {
@@ -35,7 +26,6 @@ pub struct HealthSnapshot {
     pub mqtt_connected: bool,
     pub mqtt_circuit_open: bool,
     pub queue_len: usize,
-    pub cellular: Option<CellularHealth>,
     /// 心跳超时的任务循环名（来源：`engine::monitor::heartbeat`）
     pub stale_loops: Vec<String>,
 }
@@ -77,17 +67,6 @@ impl HealthSnapshot {
 
         let queue_len = state.south.queue.len().await;
 
-        let cellular = state.platform.cellular.as_ref().map(|c| CellularHealth {
-            dial_failed: matches!(
-                c.status().state,
-                gateway_core::platform::cellular::CellularState::DialFailed
-            ),
-            link_down: matches!(
-                c.link_state(),
-                gateway_core::platform::cellular::LinkState::Down
-            ),
-        });
-
         let stale_loops = gateway_core::engine::monitor::heartbeat::get()
             .stale_loops()
             .await
@@ -101,7 +80,6 @@ impl HealthSnapshot {
             mqtt_connected,
             mqtt_circuit_open,
             queue_len,
-            cellular,
             stale_loops,
         }
     }

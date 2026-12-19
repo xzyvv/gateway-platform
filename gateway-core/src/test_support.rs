@@ -716,9 +716,7 @@ pub async fn real_scheduler(
     Arc<gateway_core::south::scheduler::Scheduler>,
     Arc<DataQueue>,
 ) {
-    use gateway_core::pipeline::{
-        ConvertEngine, EdgeProcessor, PipelineSpawnInputs, ProcessingPipeline,
-    };
+    use gateway_core::pipeline::{EdgeProcessor, PipelineSpawnInputs, ProcessingPipeline};
     use gateway_core::south::protocol::Collector;
     use gateway_core::south::scheduler::Scheduler;
     use std::collections::HashMap;
@@ -726,7 +724,6 @@ pub async fn real_scheduler(
     let queue = real_memory_queue().await;
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
-        convert: ConvertEngine::empty(),
         virtual_points: gateway_core::pipeline::VirtualPointEngine::empty(),
         quality_rules: Arc::new(
             gateway_core::pipeline::quality_rules::QualityRuleRuntime::default(),
@@ -1893,79 +1890,6 @@ pub fn bacnet_ip_rpm_ack(objects: &[u32], value: f32, invoke_id: u8) -> Vec<u8> 
 }
 
 // ============================================================
-// BACnet MS/TP 响应帧构造（独立于生产 frames.rs 的 oracle）
-// ============================================================
-
-/// MS/TP 头 CRC-8（多项式 0x99，初值 0xFF）。
-fn mstp_crc8(data: &[u8]) -> u8 {
-    let mut crc: u8 = 0xFF;
-    for &byte in data {
-        crc ^= byte;
-        for _ in 0..8 {
-            if crc & 0x80 != 0 {
-                crc = (crc << 1) ^ 0x99;
-            } else {
-                crc <<= 1;
-            }
-        }
-    }
-    crc
-}
-
-/// MS/TP 数据 CRC-16（多项式 0xA001，初值 0xFFFF，结果取反）。
-fn mstp_crc16(data: &[u8]) -> u16 {
-    let mut crc: u16 = 0xFFFF;
-    for &byte in data {
-        crc ^= byte as u16;
-        for _ in 0..8 {
-            if crc & 1 != 0 {
-                crc = (crc >> 1) ^ 0xA001;
-            } else {
-                crc >>= 1;
-            }
-        }
-    }
-    !crc
-}
-
-/// 手工构建 MS/TP 帧（前导码 + 头 + 头CRC + 数据 + 数据CRC）。
-/// 当 `corrupt_crc=true` 时数据 CRC 故意写错，用于验证帧提取器拒绝坏帧。
-pub fn mstp_frame(
-    frame_type: u8,
-    dest_addr: u8,
-    src_addr: u8,
-    data: &[u8],
-    corrupt_crc: bool,
-) -> Vec<u8> {
-    let mut frame = vec![0x55, 0xFF, frame_type, dest_addr, src_addr];
-    frame.extend_from_slice(&(data.len() as u16).to_be_bytes());
-    let header_crc = mstp_crc8(&frame[2..7]);
-    frame.push(header_crc);
-    if !data.is_empty() {
-        frame.extend_from_slice(data);
-        let mut crc = mstp_crc16(data);
-        if corrupt_crc {
-            crc ^= 0xFFFF;
-        }
-        frame.push((crc & 0xFF) as u8);
-        frame.push((crc >> 8) as u8);
-    }
-    frame
-}
-
-/// 构造 MS/TP 从站读取响应帧（DataNotExpectingReply=0x06，负载 NPDU + ComplexACK REAL）。
-pub fn mstp_read_property_ack(
-    value: f32,
-    master_addr: u8,
-    slave_addr: u8,
-    corrupt_crc: bool,
-) -> Vec<u8> {
-    let mut data = vec![0x01u8, 0x00]; // NPDU
-    data.extend_from_slice(&bacnet_complex_ack_real(value, 1));
-    mstp_frame(0x06, master_addr, slave_addr, &data, corrupt_crc)
-}
-
-// ============================================================
 // OPC UA Server 桩（基于 async-opcua，讲真 OPC UA 二进制协议）
 // ============================================================
 //
@@ -2123,68 +2047,5 @@ impl Drop for OpcUaTestServer {
         if let Some(t) = self._task.lock().take() {
             t.abort();
         }
-    }
-}
-
-/// BACnet MS/TP 从站桩：回显请求帧里的 invoke ID（真从站行为）。
-///
-/// `parse_value_from_apdu` 按 invoke ID 归位校验（BACnet/IP 走 UDP 须防乱序），
-/// 而采集器每发一笔请求 invoke ID 递增，固定字节的 `CannedSlave` 应答只在第一笔
-/// 匹配、其后每笔都因 ID 不匹配被判 `InvalidFrame`。真从站会把请求的 invoke ID
-/// 原样回填，故本桩从请求帧解析 ID 写入 ComplexACK。
-pub struct MstpEchoSlave {
-    value: f32,
-    /// 前 `corrupt_attempts` 次应答损坏数据 CRC（验证坏帧被拒）
-    corrupt_attempts: usize,
-    /// true = 永不回复（模拟设备静默）
-    silent: bool,
-    calls: std::sync::atomic::AtomicUsize,
-}
-
-impl MstpEchoSlave {
-    /// 前 `corrupt_attempts` 次应答损坏数据 CRC，其后正常（回显 invoke ID）。
-    pub fn corrupting(value: f32, corrupt_attempts: usize) -> Self {
-        Self {
-            value,
-            corrupt_attempts,
-            silent: false,
-            calls: std::sync::atomic::AtomicUsize::new(0),
-        }
-    }
-
-    /// 始终静默（不回任何字节）——读超时判 NoReply。
-    pub fn silent() -> Self {
-        Self {
-            value: 0.0,
-            corrupt_attempts: 0,
-            silent: true,
-            calls: std::sync::atomic::AtomicUsize::new(0),
-        }
-    }
-}
-
-impl MockBehavior for MstpEchoSlave {
-    fn reply(&self, request: &[u8], _tx_index: usize) -> MockReply {
-        let call_index = self
-            .calls
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        if self.silent {
-            return MockReply::silent();
-        }
-        // MS/TP 帧：前导码(2)+type(1)+dest(1)+src(1)+len(2)+头CRC(1)=8 字节头，
-        // 其后 NPDU(2)+APDU；APDU[2] 为 invoke ID → 帧偏移 8+2+2=12。
-        let invoke_id = request.get(12).copied().unwrap_or(1);
-        // 回帧方向对调：dest = 原请求 src(主站)，src = 原请求 dest(从站)。
-        let dest = request.get(4).copied().unwrap_or(0);
-        let src = request.get(3).copied().unwrap_or(0);
-        let mut data = vec![0x01u8, 0x00]; // NPDU
-        data.extend_from_slice(&bacnet_complex_ack_real(self.value, invoke_id));
-        MockReply::whole(mstp_frame(
-            0x06,
-            dest,
-            src,
-            &data,
-            call_index < self.corrupt_attempts,
-        ))
     }
 }

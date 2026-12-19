@@ -144,7 +144,7 @@ fn judge_probe(
 
 // ===== P0-2：流式扫描（SSE，契约 §4） =====
 
-/// 扫描审计回调：(action, bus, detail)，语义同回放（注入以便单元测试独立驱动引擎）
+/// 扫描审计回调：(action, bus, detail)（注入以便单元测试独立驱动引擎）
 pub(crate) type ScanAudit = Arc<dyn Fn(&'static str, &str, &str) + Send + Sync>;
 
 /// 扫描引擎产出的事件：阻塞模式收集为结果数组；流式模式逐条转 SSE（契约 §4）
@@ -267,7 +267,7 @@ pub(crate) fn spawn_scan(
         }
 
         // 整场扫描持有一份租约：避免逐地址抢锁，也保证扫描期间没有第二个
-        // 调试者插入（与回放同一理由，契约 v1 §6.1）
+        // 调试者插入（契约 v1 §6.1）
         let mut results: Vec<SlaveScanResult> = Vec::with_capacity(planned as usize);
         let mut found: i32 = 0;
         let mut noise: i32 = 0;

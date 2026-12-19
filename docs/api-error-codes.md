@@ -2,7 +2,7 @@
 
 本文是网关 HTTP API 业务码的唯一对外文档。代码侧唯一来源是
 `gateway-api/src/web/error_codes.rs`（常量 + `ALL_CODES`）。
-原前端文案表 `gateway-web/src/utils/error/errorCodes.ts` 及其跨语言守卫
+前端 `gateway-web/js/05-api-client.js` 的文案映射表与后端错误码的对应关系
 `errorCodes.spec.ts` 已随前端整体删除（准备从零重构）；前端重写时须重新建立
 「后端常量 ↔ 前端文案 ↔ 本文件 §3 码表」的同步守卫，不要在任何一侧手工「补一个码」。
 
@@ -71,7 +71,7 @@
 | 5101 | WRITE_FAILED | 点位写入明确失败（能证明未生效，**可安全重试**） | 500 |
 | 5102 | WRITE_UNCERTAIN | 点位写入结果未知（设备可能已执行，**禁止自动重试**，先读回） | 500 |
 | 8000 | UNAUTHORIZED | 未认证 / token 失效 | 401 |
-| 8004 | API_KEY_SCOPE | 越权访问他人资源（如回放会话归属不符） | 403 |
+| 8004 | API_KEY_SCOPE | 越权访问他人资源（资源归属不符） | 403 |
 | 8005 | SENSITIVE_FIELD_DENIED | 拒绝通过普通配置写修改 web 凭据等敏感字段 | 403 |
 | 8101 | REALTIME_LIMIT | 实时 WebSocket 连接数超限 | 503 |
 | 9999 | INTERNAL | 网关内部错误 | 500 |

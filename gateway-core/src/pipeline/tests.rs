@@ -3,7 +3,7 @@
 //! 从 `mod.rs` 拆出（C24 行数预算），测试内容与断言不变。
 
 use super::*;
-use crate::config::{ConvertRuleConfig, QualityRule, VirtualPoint};
+use crate::config::{QualityRule, VirtualPoint};
 use crate::engine::metrics::Metrics;
 use crate::engine::model::Quality;
 use crate::north::NorthFeed;
@@ -49,7 +49,7 @@ fn every_enqueue_path_is_checked() {
 /// 成功入队不得递增；只有 `enqueue` 返回 Err 才计一次。
 #[tokio::test]
 async fn successful_enqueue_does_not_increment_persist_failed() {
-    let (pipeline, _queue, _rx) = spawn_pipeline(vec![], vec![]);
+    let (pipeline, _queue, _rx) = spawn_pipeline(vec![]);
     let metrics = Arc::clone(&pipeline.metrics);
 
     pipeline
@@ -74,24 +74,6 @@ fn point(id: &str, deadband: f64) -> PointConfig {
     }
 }
 
-fn linear_rule(point_id: &str) -> ConvertRuleConfig {
-    ConvertRuleConfig {
-        id: "cv".into(),
-        name: "cv".into(),
-        source_proto: "modbus".into(),
-        source_point_id: point_id.into(),
-        source_point_name: String::new(),
-        target_proto: "mqtt".into(),
-        target_tag: String::new(),
-        transform: "linear".into(),
-        scale: Some(10.0),
-        offset: Some(0.0),
-        enum_map: None,
-        enabled: true,
-        created_at_ms: 0,
-    }
-}
-
 fn virtual_point(id: &str, formula: &str) -> VirtualPoint {
     VirtualPoint {
         id: id.to_string(),
@@ -107,7 +89,6 @@ fn virtual_point(id: &str, formula: &str) -> VirtualPoint {
 
 /// 装配一条真实处理管道，返回管道、队列与北向接收端。
 fn spawn_pipeline(
-    convert: Vec<ConvertRuleConfig>,
     vps: Vec<VirtualPoint>,
 ) -> (
     Arc<ProcessingPipeline>,
@@ -116,7 +97,6 @@ fn spawn_pipeline(
 ) {
     spawn_pipeline_with_edge(
         EdgeProcessor::new(),
-        convert,
         vps,
         Arc::new(quality_rules::QualityRuleRuntime::default()),
     )
@@ -126,7 +106,6 @@ fn spawn_pipeline(
 /// 与质量规则运行时（用于验证阶段顺序）。
 fn spawn_pipeline_with_edge(
     edge: EdgeProcessor,
-    convert: Vec<ConvertRuleConfig>,
     vps: Vec<VirtualPoint>,
     qr: Arc<quality_rules::QualityRuleRuntime>,
 ) -> (
@@ -138,7 +117,6 @@ fn spawn_pipeline_with_edge(
     let (north_tx, north_rx) = NorthFeed::channel(16);
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(edge),
-        convert: ConvertEngine::new(convert),
         virtual_points: VirtualPointEngine::new(vps),
         quality_rules: qr,
         queue: queue.clone(),
@@ -161,18 +139,13 @@ type PipelineWithBus = (
 
 /// 装配一条**带真实 RealtimeBus** 的管道：
 /// 返回管道、队列、广播订阅端与北向接收端（I-44 用）。
-fn spawn_pipeline_with_bus(
-    edge: EdgeProcessor,
-    convert: Vec<ConvertRuleConfig>,
-    vps: Vec<VirtualPoint>,
-) -> PipelineWithBus {
+fn spawn_pipeline_with_bus(edge: EdgeProcessor, vps: Vec<VirtualPoint>) -> PipelineWithBus {
     let queue = Arc::new(DataQueue::new_memory().expect("memory queue"));
     let bus = RealtimeBus::new(64);
     let bus_rx = bus.subscribe();
     let (north_tx, north_rx) = NorthFeed::channel(16);
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(edge),
-        convert: ConvertEngine::new(convert),
         virtual_points: VirtualPointEngine::new(vps),
         quality_rules: Arc::new(quality_rules::QualityRuleRuntime::default()),
         queue: queue.clone(),
@@ -209,18 +182,15 @@ async fn spin_queue_len(queue: &Arc<DataQueue>, expected: usize) -> usize {
     queue.len().await
 }
 
-/// I-52：处理顺序必须是「边缘过滤 → 协议转换 → 虚拟点」。
+/// I-52：处理顺序必须是「边缘过滤 → 虚拟点」。
 ///
-/// 用死区 0.5 + 线性 ×10 构造顺序敏感场景：
-/// - 正确顺序：原始差 0.2 被死区过滤 → 只上送 1 个点，值为 100；
-/// - 反过来先换算再过滤：差变成 2.0，两个点都会上送。
-/// 同时虚拟点 `{p1} + 1` 必须看到换算后的 100（得到 101），证明转换先于虚拟点。
+/// 用死区 0.5 构造顺序敏感场景：
+/// - 正确顺序：原始差 0.2 被死区过滤 → 只上送 1 个物理点；
+/// - 反过来先派生再过滤：虚拟点也会被重复求值/上送。
+/// 虚拟点 `{p1} + 1` 必须看到通过死区后的 10（得到 11），证明虚拟点晚于边缘阶段。
 #[tokio::test]
-async fn stage_order_is_edge_then_convert_then_virtual() {
-    let (pipeline, queue, mut north_rx) = spawn_pipeline(
-        vec![linear_rule("p1")],
-        vec![virtual_point("p2", "{p1} + 1")],
-    );
+async fn stage_order_is_edge_then_virtual() {
+    let (pipeline, queue, mut north_rx) = spawn_pipeline(vec![virtual_point("p2", "{p1} + 1")]);
 
     let items = vec![
         (
@@ -246,14 +216,14 @@ async fn stage_order_is_edge_then_convert_then_virtual() {
 
     let p1 = batch.iter().find(|d| d.point_id == "p1").expect("缺 p1");
     assert!(
-        (p1.value - 100.0).abs() < 1e-9,
-        "p1 必须已线性换算为 100，实际 {}",
+        (p1.value - 10.0).abs() < 1e-9,
+        "p1 必须为通过死区的原始值 10，实际 {}",
         p1.value
     );
     let p2 = batch.iter().find(|d| d.point_id == "p2").expect("缺 p2");
     assert!(
-        (p2.value - 101.0).abs() < 1e-9,
-        "虚拟点必须基于换算后的值求值（101），实际 {}",
+        (p2.value - 11.0).abs() < 1e-9,
+        "虚拟点必须基于通过边缘阶段的值求值（11），实际 {}",
         p2.value
     );
 
@@ -271,7 +241,7 @@ async fn stage_order_is_edge_then_convert_then_virtual() {
 /// 不能因为质量不为 Good 被边缘层过滤掉。
 #[tokio::test]
 async fn failed_points_reach_queue() {
-    let (pipeline, queue, _north_rx) = spawn_pipeline(Vec::new(), Vec::new());
+    let (pipeline, queue, _north_rx) = spawn_pipeline(Vec::new());
     let failed = DataPoint::failed(
         "p1",
         "dev",
@@ -315,21 +285,17 @@ fn range_max_rule(max: f64) -> QualityRule {
     }
 }
 
-/// I-52：完整阶段顺序必须是「convert → 质量规则 → 虚拟点」。
+/// I-52：完整阶段顺序必须是「质量规则 → 虚拟点」。
 ///
-/// 构造顺序敏感场景：p1 原始值 1.0，线性 ×10 换算为 10.0，质量规则上限 5。
-/// - 若质量规则跑在转换之后：看到 10.0 > 5 → 降级 Bad；
-/// - 若跑在转换之前：看到原始 1.0 ≤ 5 → 不命中，点位仍是 Good。
+/// p1 原始值 10.0，质量规则上限 5 → 降级 Bad；
 /// 再由虚拟点 `{p1} + 1` 验证：p1 已被降级 → 不进实时值缓存 → 虚拟点必须报错。
-/// 一次断言同时锁住「转换先于质量规则」和「质量规则先于虚拟点」。
 #[tokio::test]
-async fn stage_order_convert_then_quality_rules_then_virtual() {
+async fn stage_order_quality_rules_then_virtual() {
     let qr = Arc::new(quality_rules::QualityRuleRuntime::new(vec![
         range_max_rule(5.0),
     ]));
     let (pipeline, _queue, mut north_rx) = spawn_pipeline_with_edge(
         EdgeProcessor::new(),
-        vec![linear_rule("p1")],
         vec![virtual_point("vp1", "{p1} + 1")],
         qr,
     );
@@ -337,7 +303,7 @@ async fn stage_order_convert_then_quality_rules_then_virtual() {
     pipeline
         .submit(CollectedBatch::new(vec![(
             point("p1", 0.0),
-            DataPoint::good("p1", "dev", 1.0, 1.0, "f32"),
+            DataPoint::good("p1", "dev", 10.0, 10.0, "f32"),
         )]))
         .await;
 
@@ -347,15 +313,10 @@ async fn stage_order_convert_then_quality_rules_then_virtual() {
         .expect("北向通道不应关闭");
 
     let p1 = batch.iter().find(|d| d.point_id == "p1").expect("缺 p1");
-    assert!(
-        (p1.value - 10.0).abs() < 1e-9,
-        "转换必须先于质量规则，p1 值应为 10，实际 {}",
-        p1.value
-    );
     assert_eq!(
         p1.quality,
         Quality::Bad,
-        "质量规则必须看到换算后的 10（>5）并降级，实际 {:?}",
+        "质量规则必须看到 10（>5）并降级，实际 {:?}",
         p1.quality
     );
     assert_eq!(p1.quality_reason, "quality_rule:map-range");
@@ -401,7 +362,6 @@ async fn derived_point_bypasses_edge_stage() {
     let (north_tx, mut north_rx) = NorthFeed::channel(16);
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::with_nodes(vec![Box::new(DropVirtualNode)])),
-        convert: ConvertEngine::empty(),
         virtual_points: VirtualPointEngine::new(vec![virtual_point("vp1", "{p1} + 1")]),
         quality_rules: Arc::new(quality_rules::QualityRuleRuntime::default()),
         queue: queue.clone(),
@@ -447,7 +407,7 @@ async fn derived_point_bypasses_edge_stage() {
 /// （≥10ms）才入队，下界断言会失败。
 #[tokio::test]
 async fn micro_batch_flushes_at_500_points() {
-    let (pipeline, queue, _north_rx) = spawn_pipeline(Vec::new(), Vec::new());
+    let (pipeline, queue, _north_rx) = spawn_pipeline(Vec::new());
 
     let items: Vec<(PointConfig, DataPoint)> = (0..500)
         .map(|i| {
@@ -487,7 +447,7 @@ async fn micro_batch_flushes_at_500_points() {
 /// I-43：退出信号必须把 accum 里残留的（<500 点）数据 flush 再退出，不得丢数。
 #[tokio::test]
 async fn shutdown_flushes_pending_micro_batch() {
-    let (pipeline, queue, mut north_rx) = spawn_pipeline(Vec::new(), Vec::new());
+    let (pipeline, queue, mut north_rx) = spawn_pipeline(Vec::new());
 
     let items: Vec<(PointConfig, DataPoint)> = (0..3)
         .map(|i| {
@@ -522,7 +482,7 @@ async fn shutdown_flushes_pending_micro_batch() {
 #[tokio::test]
 async fn pipeline_publishes_bus_before_feed() {
     let (pipeline, _queue, mut bus_rx, mut north_rx) =
-        spawn_pipeline_with_bus(EdgeProcessor::new(), Vec::new(), Vec::new());
+        spawn_pipeline_with_bus(EdgeProcessor::new(), Vec::new());
 
     pipeline
         .submit(CollectedBatch::new(vec![(
@@ -549,7 +509,7 @@ async fn pipeline_publishes_bus_before_feed() {
 #[tokio::test]
 async fn pipeline_shares_same_arc_between_bus_and_feed() {
     let (pipeline, _queue, mut bus_rx, mut north_rx) =
-        spawn_pipeline_with_bus(EdgeProcessor::new(), Vec::new(), Vec::new());
+        spawn_pipeline_with_bus(EdgeProcessor::new(), Vec::new());
 
     pipeline
         .submit(CollectedBatch::new(vec![
@@ -584,7 +544,7 @@ async fn pipeline_shares_same_arc_between_bus_and_feed() {
 /// I-45：NorthFeed 接收端掉线后，管道只记 warn 并丢弃该批，不得 panic / 卡死。
 #[tokio::test]
 async fn pipeline_drops_batch_with_warn_when_feed_closed() {
-    let (pipeline, queue, north_rx) = spawn_pipeline(Vec::new(), Vec::new());
+    let (pipeline, queue, north_rx) = spawn_pipeline(Vec::new());
     // 模拟 NorthDispatcher 已退出：接收端在管道投递前被 drop
     drop(north_rx);
 

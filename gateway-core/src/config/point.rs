@@ -147,7 +147,7 @@ pub struct PointConfig {
     #[validate(custom(function = "validate_protocol"))]
     pub protocol: String,
 
-    /// 地址（Modbus=slave_id字符串 / DLT645=BCD地址 / GPIO=GPIO编号）
+    /// 地址（Modbus=slave_id字符串 / DLT645=BCD地址 / 其他协议见协议地址约定）
     pub address: String,
 
     /// Modbus 从站地址 1~247

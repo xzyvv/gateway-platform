@@ -1,13 +1,13 @@
-# 次要协议族不变量清单（MC / FINS / S7Comm / OPC UA / MSTP / IEC101）
+# 次要协议族不变量清单（MC / S7Comm / OPC UA / IEC101）
 
-> 用途：对应 ROI-16。给 6 个次要协议族各定一张「什么必须成立」的验收表，改代码、接现场、排故障时逐条对照。
+> 用途：对应 ROI-16。给 4 个次要协议族各定一张「什么必须成立」的验收表，改代码、接现场、排故障时逐条对照。
 > 与 [`read-write-invariants.md`](read-write-invariants.md) 的分工：那份文档管**总线层**与**跨协议写语义**
 > （B-01 ~ B-14、W-01 ~ W-16），本文只记**各协议族自己的帧、地址、超时、错误映射**，不重复其结论。
 >
 > 核对方式：2026-11-21 对 `gateway-core/src/south/protocol/**` 做静态阅读，**未连真机**。
 > 文中所有「代码依据」都是当前源码的行号；标「待确认」的条目表示代码里读不到证据，不得据此推断设备行为。
 >
-> **2026-12-05 现状提示**：本文表格中的「无 / 不成立」、各协议覆盖小结和 §7「25 条缺口」是 2026-11 初的历史基线，不能直接当作当前仍未实现。后续 G-T2a/G-T2b/P1/P2 已补测试并修复其中的原缺陷；旧 25 条的逐条分类见 [08-守护缺口总表 §8.3](../audit-2026-11/08-守护缺口总表.md#83-协议族旧汇总25-条缺口)。当前只需保留 FINS SID 兼容性、S7 PDU 区间等现场/协议确认，不应整批重启缺陷修复。
+> **2026-12-05 现状提示**：本文表格中的「无 / 不成立」、各协议覆盖小结和 §7「25 条缺口」是 2026-11 初的历史基线，不能直接当作当前仍未实现。后续 G-T2a/G-T2b/P1/P2 已补测试并修复其中的原缺陷；旧 25 条的逐条分类见 [08-守护缺口总表 §8.3](../audit-2026-11/08-守护缺口总表.md#83-协议族旧汇总25-条缺口)。当前只需保留 S7 PDU 区间等现场/协议确认，不应整批重启缺陷修复。
 
 **「测试守护」取值**
 
@@ -25,19 +25,16 @@
 | 协议 | 代码目录 | Cargo feature | 是否在默认发行集 `all-protocols` | 写能力 | 说明 |
 |---|---|---|---|---|---|
 | MC（三菱 QnA 3E/4E/1E） | `gateway-core/src/south/protocol/mc` | `mc` | 是 | 读 + 写 | 无单独门控 |
-| FINS（欧姆龙） | `gateway-core/src/south/protocol/fins` | `fins` | 否（退役观察，仅 `--features fins`） | 读 + 写（含 CPU RUN/STOP） | 无单独门控 |
 | S7Comm（西门子） | `gateway-core/src/south/protocol/s7comm` | `s7comm` | 是 | 读 + 写 | 无单独门控 |
-| OPC UA Client | `gateway-core/src/south/protocol/opcua` | `opcua-client`（`opcua` 为 client+server 别名） | 是 | **仅读**（未覆写 `write`） | 无单独门控 |
-| BACnet MS/TP | `gateway-core/src/south/protocol/bacnet_mstp` | `bacnet-mstp`（依赖 `bacnet`） | 否（退役观察） | **仅读**（未覆写 `write`） | 无单独门控 |
+| OPC UA Client | `gateway-core/src/south/protocol/opcua` | `opcua-client`（`opcua` 为合并别名） | 是 | **仅读**（未覆写 `write`） | 北向内嵌 Server 已下线，`opcua-server` 仅保留测试桩依赖 |
 | IEC 60870-5-101 | `gateway-core/src/south/protocol/iec101` | `iec101` | 是 | **仅读**（未覆写 `write`） | 无单独门控 |
 
-依据：`gateway-core/Cargo.toml:87`（default）、`:118`（all-protocols 不含 fins / bacnet-mstp）、
-`:130`（opcua-client）、`:134`（s7comm）、`:136`（bacnet-mstp）、`:138`（mc）、`:140`（fins）、`:142`（iec101）；
-模块门控见 `gateway-core/src/south/protocol/mod.rs:14 / :21 / :46 / :50 / :54 / :57`。
+依据：`gateway-core/Cargo.toml` 的 `default` / `all-protocols` / `opcua-client` / `s7comm` / `mc` / `iec101` 定义；
+模块门控见 `gateway-core/src/south/protocol/mod.rs`。
 
 
-读能力说明：MC / S7 / FINS 用自建 socket（无总线层重试）；
-MSTP / IEC101 走 `BusManager::transaction`，读事务可按全局 `retry_count` 重发；
+读能力说明：MC / S7 用自建 socket（无总线层重试）；
+IEC101 走 `BusManager::transaction`，读事务可按全局 `retry_count` 重发；
 OPC UA 由 async-opcua 会话栈负责重连，协议层无原始帧重试。
 
 ---
@@ -77,36 +74,9 @@ OPC UA 由 async-opcua 会话栈负责重连，协议层无原始帧重试。
 
 ---
 
-## 2. FINS（欧姆龙 / 目录 `fins`）
+## 2. FINS（已删除）
 
-拓扑：TCP 模式先做节点地址握手（`FINS` 报头 + `0x0000_0000`），拿到 `server_node` 后再发 FINS 帧
-（`fins/mod.rs:133-172`）；UDP 模式由地址查询串 `?node=NN` 或 IPv4 末位推导目标节点
-（`fins/frames.rs:75-100`）。读为逐点 `read`，批量读只共享一次建链（`fins/collector.rs:157-179`）。
-
-| 编号 | 不变量 | 代码依据（文件:行） | 测试守护（有/无 + 位置） | 违反后的现场表现 |
-|---|---|---|---|---|
-| FINS-R1 | 地址前缀映射字/位存储区码，编号为 `u16`；非法配置返回 `InvalidConfig` | `fins/frames.rs:56-67`、`:103-130` | 有（`fins/tests.rs:21`、`:37`） | 配错区名整点位不采集，不发无效帧 |
-| FINS-R2 | FINS/TCP 报头必须以 `FINS` 开头，长度必须在 8..=2048 内，再按长度读满 | `fins/frames.rs:27`、`:275-305` | 无（`tests.rs:731` 只测载荷截断） | 对端长度字段异常时读阻塞到超时，或按异常长度分配 |
-| FINS-R3 | 读响应长度 ≥14，且 MRC/SRC 必须与请求一致 | `fins/frames.rs:320-338` | 有（`fins/tests.rs:78`） | 迟到/串包响应被当成本次数据，值错位 |
-| FINS-R4 | 读响应 MRES/SRES 非 0 → `InvalidFrame`（读路径，落 `DECODE`） | `fins/frames.rs:339-343` | 有（`fins/tests.rs:78`、`:301`） | 「地址不存在」显示为帧错误，排障被误导到链路 |
-| FINS-R5 | 节点地址握手必须校验 `command == 0x0000_0002` 且 `tcp_error == 0`，并取 4 字节载荷低字节作为服务端节点 | `fins/mod.rs:151-161`、`fins/frames.rs:308-315` | 无（`tests.rs:44` 只测请求布局） | 握手被拒仍按 `server_node=0` 发帧，全部点位 `NoReply` |
-| FINS-R6 | 单次发送/接收超时取 `bus.timeout_ms`；超时 → `NoReply` 且丢弃连接 | `fins/mod.rs:217-243`、`:262-282` | 有（`fins/tests.rs:331`，仅写路径） | 半开连接不复位时，整批点位依次超时 |
-| FINS-R7 | 批量读整批共享一次建链；建链失败整批同因返回，不逐点重复建链 | `fins/collector.rs:157-179`、`fins/mod.rs:316` | 有（`fins/tests.rs:364`、`:384`） | 设备离线时刷新耗时被点位数放大 N 倍 |
-| FINS-R8 | UDP 应答必须能区分「本次请求的应答」与「上一次的迟到应答」 | **不成立**：`fins/mod.rs:262-272` 直接取首个数据报，不校验源地址、SID 或回显 | 无（`tests.rs:552`、`:570` 只覆盖正常收发） | 网络抖动下取到上一帧应答，值滞后一拍；排查极难 |
-| FINS-W1 | CPU 单元控制：地址 `RUN` / `STOP` / `CPU:RUN` / `CPU:STOP` 决定动作（忽略 value），走 `0401/0402` | `fins/collector.rs:199-213`、`fins/frames.rs:206-223` | 有（`fins/tests.rs:414`、`:444`、`:453`） | 误把 STOP 当普通写值点位下发，设备停机 |
-| FINS-W2 | 写响应 MRES/SRES 非 0 → `DeviceRejected`（明确失败） | `fins/frames.rs:369-396` | 有（`fins/tests.rs:315`） | 设备拒绝被报成未知，操作员被迫人工确认 |
-| FINS-W3 | 写传输失败 → `WriteUncertain`，不自动重发 | `fins/collector.rs:242-247` | 有（`fins/tests.rs:331`） | 自动重试会让脉冲/累加点位重复执行 |
-| FINS-W4 | 写数值必须做类型范围校验 | **不成立**：`fins/frames.rs:405-417` 用 `as` 强转 | 无 | 与 MC-W3 同：界面写成功、设备值是截断后的错值 |
-| FINS-W5 | 写后是否读回：协议层不读回；仅 API 层 uncertain 读回 | `fins/collector.rs:242-248` | 无 | 同 MC-W4 |
-| FINS-E1 | FINS/TCP 报头错误码（`tcp_error != 0`）应映射为「设备拒绝」而不是帧损坏 | **不成立**：`fins/mod.rs:244-249` 返回 `InvalidFrame` | 无 | 命令不支持/节点错等被显示为 `DECODE`，现场误判为噪声 |
-| FINS-E2 | 读结束码**暂不分类**（决议 A）：0x01/0x02/0x40 等一律 `InvalidFrame`；原始码值经 `parse_read_end_code` 可观测。结束码分类表到位后升 B（地址类 → `InvalidConfig`、命令类 → `DeviceRejected`/`Unsupported`） | `fins/frames.rs:339-343`、`:352` | 有（`fins/tests.rs` `read_end_code_variants_all_map_to_invalid_frame`：三类结束码均 `InvalidFrame` 且文本带码值，`parse_read_end_code` 返回 `MRES<<8\|SRES`） | 地址越界与未定义命令在页面上暂无法区分；码值可在调试面查看 |
-
-**测试覆盖**：15 条中 8 条有守护，7 条是缺口。缺的是**TCP 长度边界、握手失败分支、UDP 串包、写值范围、错误码归类**。
-
-**风险与建议优先级**
-
-1. **FINS-R8（UDP 无应答匹配）** —— UDP 模式下一次迟到应答就会被当成本次结果，且没有任何日志能看出来。现场表现为「偶发某个点值落后一拍/跳变」，几乎无法复现。优先补「源地址 + SID/帧头回显」校验，或在文档里明确 UDP 仅适用于低速轮询（**设备是否回显 SID 待确认**）。
-2. **FINS-W4（写值截断）** —— 与 MC 同源问题，PLC 类项目写设定值频率高，错值直接进设备。
+欧姆龙 FINS 协议（模块、feature `fins`、注册项、测试、fuzz target 与文档）已下线并从仓库删除。
 
 ---
 
@@ -126,7 +96,7 @@ OPC UA 由 async-opcua 会话栈负责重连，协议层无原始帧重试。
 | S7-R7 | 惰性建链；IO 失败清空连接，下次调用自动重连 | `s7comm/collector/read.rs:18-20`、`:47-76` | 有（`s7comm/tests/e2e.rs:17`、`:64`） | 断链后不重连，整站永久离线 |
 | S7-R8 | 应答的 PDU reference 必须与请求一致（防串包），读写路径同口径 | `s7comm/frames/read.rs:58-69`；`collector/read.rs:79`、`collector/mod.rs:264`、`collector/write.rs:92`、`:211` | 有（`s7comm/tests/codec.rs:371`、`:387`） | 高并发或设备缓冲异常时取到上一请求的应答，值串台 |
 | S7-R9 | 协商得到的 PDU 大小必须落在合理区间 | **不成立**：`s7comm/collector/mod.rs:109-114` 只挡 `pdu == 0`，超大值直接采用 | 无 | 设备回报异常大 PDU 时按超大值切分，实际超帧被设备拒绝，整批读失败 |
-| S7-W1 | 写值范围校验在上线前完成：越界 → `InvalidConfig`（明确失败） | `s7comm/frames/decode.rs:5-40`、`collector/write.rs:39-49` | 有（`s7comm/tests/write_codec.rs:62`、`:94`） | 越界写被静默截断（与 MC/FINS 相反，S7 已守住） |
+| S7-W1 | 写值范围校验在上线前完成：越界 → `InvalidConfig`（明确失败） | `s7comm/frames/decode.rs:5-40`、`collector/write.rs:39-49` | 有（`s7comm/tests/write_codec.rs:62`、`:94`） | 越界写被静默截断（与 MC 相反，S7 已守住） |
 | S7-W2 | 写响应设备错误 class/code 与多 item 逐项 return code 非 0 → `DeviceRejected` | `s7comm/frames/write.rs:80-130`、`:200-260` | 有（`s7comm/tests/write_codec.rs:114`、`:129`；`e2e.rs:188`） | 设备拒绝被报成未知，无法安全重试 |
 | S7-W3 | 发送/读响应失败 → `WriteUncertain`，不自动重发 | `s7comm/collector/write.rs:51-92` | 有（`s7comm/tests/e2e.rs:206`） | 自动重试会让写操作重复执行 |
 | S7-W4 | 多写必须与入参等长且逐位对应，按 item 值长度分片（不套用读的 12B/item 预算） | `s7comm/collector/write.rs:109-210` | 有（`multi_write.rs:99`、`:121`、`:148`、`:171`；`e2e.rs:162`） | 批写结果与点位错位，写错设备 |
@@ -137,7 +107,7 @@ OPC UA 由 async-opcua 会话栈负责重连，协议层无原始帧重试。
 
 **风险与建议优先级**
 
-1. **S7-R2（TPKT 无上限）** —— 一个畸形/错位的长度字段就能让采集任务阻塞到超时并反复重连，且只在现场网络异常时出现。应加与 MC `body_len_checked`、FINS `8..=2048` 同等口径的上限。
+1. **S7-R2（TPKT 无上限）** —— 一个畸形/错位的长度字段就能让采集任务阻塞到超时并反复重连，且只在现场网络异常时出现。应加与 MC `body_len_checked` 同等口径的上限。
 
 ---
 
@@ -171,33 +141,9 @@ OPC UA 由 async-opcua 会话栈负责重连，协议层无原始帧重试。
 
 ---
 
-## 5. BACnet MS/TP（目录 `bacnet_mstp`）
+## 5. BACnet MS/TP（已删除）
 
-拓扑：串行 MS/TP，经 `BusManager::transaction` 发送**单点**请求（无批量读覆写），
-接收后校验 CRC、帧类型，再交给 BACnet APDU 解析（`bacnet_mstp/mod.rs:168-275`）。
-诊断走 Who-Is 广播探针（`bacnet_mstp/mod.rs:118-166`）。
-
-| 编号 | 不变量 | 代码依据（文件:行） | 测试守护（有/无 + 位置） | 违反后的现场表现 |
-|---|---|---|---|---|
-| MSTP-R1 | 帧必须以 `0x55 0xFF` 开头，`data_len ≤ 512`，头 CRC8 与数据 CRC16 必须正确 | `bacnet_mstp/frames.rs:6-7`、`:75-145` | 有（`tests.rs:142`、`:148`、`:155`、`:164`） | 噪声帧被当成数据，解析出随机值 |
-| MSTP-R2 | 帧提取器必须在前导噪声、伪前导（数据中出现 `0x55 0xFF`）下逐字节重同步，且不得 panic | `bacnet_mstp/frames.rs:149-207` | 有（`tests.rs:224`、`:234`、`:249`、`:269`、`:293`、`:440`） | 一次串口噪声后整条总线永久错帧，只能重启进程 |
-| MSTP-R3 | 只接受 DataExpectingReply / DataNotExpectingReply / ReplyPostponed；其它帧类型按无应答处理 | `bacnet_mstp/mod.rs:237-245` | 无 | 令牌帧被当数据解析 → 点位随机错值 |
-| MSTP-R4 | 目标站号与主站号必须 ≤127，否则 `InvalidConfig` | `bacnet_mstp/mod.rs:178-191` | 无（`tests.rs:195`、`:201` 只测 `parse_master_addr`） | 站号配错时发不出合法帧，全部点位超时 |
-| MSTP-R5 | 应答 APDU 的 `invoke_id` 必须与请求一致 | `bacnet/frames/decode.rs:169-174`（`bacnet_mstp/mod.rs:257` 调用） | 有（`bacnet/tests/golden.rs:141` `test_parse_value_from_apdu_rejects_invoke_id_mismatch`；`:170` `read_ignores_stale_response_with_mismatched_invoke_id`） | 串包时把别的请求结果当本次值 |
-| MSTP-R6 | 应答源地址必须与目标站一致（防他站应答） | **不成立**：`bacnet_mstp/mod.rs:234` 解出 `_resp_src` 后丢弃，不比较 | 无 | 多主站/重复地址现场：值来自别的设备，且无任何告警 |
-| MSTP-R7 | 单点一次事务，超时取 `bus.io_timeout()`；超时 → `NoReply` | `bacnet_mstp/mod.rs:228-231` | 无（无读路径 e2e） | 从站掉线时每个点都要等满超时，轮询周期被点位数放大 |
-| MSTP-R8 | BACnet Error / Reject / Abort PDU 必须映射为「设备明确拒绝」 | **不成立**：`bacnet/frames/decode.rs:163-167` 只认 ComplexACK，其它一律 `InvalidFrame` | 无 | 设备拒绝读写属性时显示为 `DECODE`，现场去查 CRC/接线 |
-| MSTP-W1 | 该协议不支持写，写必须返回 `Unsupported` | `bacnet_mstp/mod.rs` 无 `fn write`；`protocol/mod.rs:502-511` | 有（`registry/tests.rs:387`） | 前端误开放写入口（已被能力位测试挡住） |
-| MSTP-E1 | CRC 错 → `ChecksumError`；结构/长度错 → `InvalidFrame`；无数据帧 → `NoReply` | `bacnet_mstp/frames.rs:106-113`、`:129-138`；`mod.rs:240-250` | 有（`tests.rs:148`、`:155`，仅 CRC 分支） | 统计里 CRC 与「设备不回」混在一起，无法判断是接线还是从站故障 |
-| MSTP-E2 | 诊断必须如实反映「Who-Is 无应答」，不得伪造成功 | `bacnet_mstp/mod.rs:118-166` | 有（`tests.rs:407`、`:425`） | 诊断显示正常但实际离线，运维被误导 |
-
-**测试覆盖**：11 条中 5 条有守护，6 条是缺口。帧层（CRC/重同步）覆盖很好；
-**采集路径（帧类型过滤、源地址、invoke_id、超时、Error PDU）没有任何 e2e 用例**。
-
-**风险与建议优先级**
-
-1. **MSTP-R6（不校验应答源地址）** —— MS/TP 是多点共享总线，重复站号或第三方主站应答时会把别的设备数据写进本设备点位，且只能靠上游数据异常发现。这是本协议族最该补的一条。
-2. **MSTP-R3 + MSTP-R8** —— 令牌帧/错误 PDU 被当数据或帧错误，现场表现为「偶发单点跳变」，很难复现。
+BACnet MS/TP 协议（模块、feature `bacnet-mstp`、注册项、测试、fuzz target 与文档）已下线并从仓库删除；BACnet/IP 采集保留。
 
 ---
 
@@ -233,17 +179,15 @@ OPC UA 由 async-opcua 会话栈负责重连，协议层无原始帧重试。
 
 ## 7. 汇总与优先补测建议
 
-> **2026-12-05 状态**：下表是 2026-11 初历史基线，不是当前待修列表。旧 25 条已逐条分诊：9 条原实现缺陷均已修复，其余为已确认行为/测试加固；只需保留 FINS 结束码表、FINS SID 兼容性与 S7 PDU 区间等外部输入。见 [08 §8.3](../audit-2026-11/08-守护缺口总表.md#83-协议族旧汇总25-条缺口)。
+> **2026-12-05 状态**：下表是 2026-11 初历史基线，不是当前待修列表。旧 25 条已逐条分诊：9 条原实现缺陷均已修复，其余为已确认行为/测试加固；只需保留 S7 PDU 区间等外部输入。见 [08 §8.3](../audit-2026-11/08-守护缺口总表.md#83-协议族旧汇总25-条缺口)。
 
 | 协议 | 表格行数 | 有测试守护 | 缺口（历史） |
 |---|---|---|---|
 | MC | 18 | 11 | 7 |
-| FINS | 15 | 8 | 7 |
 | S7Comm | 15 | 12 | 3 |
 | OPC UA | 11 | 10 | 1 |
-| BACnet MS/TP | 11 | 5 | 6 |
 | IEC101 | 13 | 12 | 1 |
-| 合计 | 83 | 58 | 25 |
+| 合计 | 57 | 45 | 12 |
 
 **先补哪两个**
 
@@ -252,7 +196,7 @@ OPC UA 由 async-opcua 会话栈负责重连，协议层无原始帧重试。
 
 **跨协议共性缺口（值得一次性处理）**
 
-- **写值范围校验**：MC-W3、FINS-W4 都缺，S7-W1 已有——同一类问题在不同协议实现不一致。
-- **应答归属**：MC 3E/4E 固定头回显（网络号/PC 号/模块 I/O/站号）与 S7 PDU reference 已由 ROI-26 补齐并在读写路径统一校验；IEC101 已在 ROI-22 校验链路地址/公共地址。OPC UA 由协议栈按 RequestId 配对，应用层无额外可比标识；批量结果按原下标回填且不足逐点报错（UA-R3）。仅 FINS（UDP 无匹配）与 MSTP（不校验源地址）因退役观察未覆盖。
-- **错误码粒度**：设备明确拒绝被归入 `InvalidFrame`/`DECODE` 的现象在 FINS TCP（`tcp_error`）与 MSTP（Error/Reject/Abort PDU）仍存在（两族列入退役观察，暂不修改）。MC 读结束码、S7 读 PDU/逐项返回码、OPC UA Bad/Uncertain 无值已在 ROI-25 统一为 `DeviceRejected`（`608418f`）；IEC101 已在 ROI-22 把 COT 否定确认映射为 `DeviceRejected`、类型不支持映射为 `Unsupported`。`read-write-invariants.md` 的 W-03c（明确错误码必须用 `DeviceRejected`）现在读写路径口径一致。
+- **写值范围校验**：MC-W3 缺口，S7-W1 已有——同一类问题在不同协议实现不一致。
+- **应答归属**：MC 3E/4E 固定头回显（网络号/PC 号/模块 I/O/站号）与 S7 PDU reference 已由 ROI-26 补齐并在读写路径统一校验；IEC101 已在 ROI-22 校验链路地址/公共地址。OPC UA 由协议栈按 RequestId 配对，应用层无额外可比标识；批量结果按原下标回填且不足逐点报错（UA-R3）。
+- **错误码粒度**：MC 读结束码、S7 读 PDU/逐项返回码、OPC UA Bad/Uncertain 无值已在 ROI-25 统一为 `DeviceRejected`（`608418f`）；IEC101 已在 ROI-22 把 COT 否定确认映射为 `DeviceRejected`、类型不支持映射为 `Unsupported`。`read-write-invariants.md` 的 W-03c（明确错误码必须用 `DeviceRejected`）现在读写路径口径一致。
 

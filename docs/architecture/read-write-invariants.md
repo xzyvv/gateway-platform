@@ -65,7 +65,7 @@
 | W-10 | Modbus 写异常响应必须保留 `ModbusException` 语义 | ✅ | `trait_impl.rs` 先判 5 字节异常帧；测试 `write_exception_frame_maps_to_modbus_exception` |
 | W-11 | 写响应按**语义字段**校验（slave/fc/addr/值），不得整帧比对 | ✅ | `verify_write_echo`（CRC 由定帧层负责）；测试 `write_echo_compares_semantic_fields_only`（`south/protocol/modbus/tests.rs`） |
 | W-11b | 写回显**不匹配** → 应答无法解析 → 结果未知（写很可能已执行），不得报成普通失败 | ✅ | Modbus `verify_write_echo` 失败 → `mark_write_uncertain`；测试 `write_echo_mismatch_is_write_uncertain` |
-| W-12 | 自研客户端协议（s7comm / fins / mc / iec104 / bacnet）的写路径必须套用同一套定级 | ✅ | 各协议写路径 `mark_write_uncertain`；测试 `s7comm/mc/fins/iec104/bacnet` 写语义用例 |
+| W-12 | 自研客户端协议（s7comm / mc / iec104 / bacnet）的写路径必须套用同一套定级 | ✅ | 各协议写路径 `mark_write_uncertain`；测试 `s7comm/mc/iec104/bacnet` 写语义用例 |
 | W-13 | **未下发**的失败（地址解析失败、参数非法、建链失败、`BusBusy`、不可写功能码）不得算「结果未知」 | ✅ | 这些路径不套 `mark_write_uncertain`；不可写 FC → `Unsupported`；测试 `write_unsupported_function_code_is_not_uncertain` |
 | W-14 | 同一协议的**读**路径不得因写语义改造而改变错误口径 | ✅ | mc 读路径保留 `check_end_code`、写路径另用 `check_write_end_code`；ROI-25 后两者均返回 `DeviceRejected`，由测试 `test_check_end_code_is_device_rejected` 锁定读写同口径 |
 | W-15 | 本地 IO 写（GPIO）不参与本分级（写生效与否确定） | 🟡 | `gpio/mod.rs` 把硬件失败 `map_err` 为 `CollectorError::IoError`；现有用例只有 `test_gpio_write_rejects_di_pin`、`test_gpio_write_rejects_invalid_address`（均为 `InvalidConfig`），无 `IoError` 断言 |
@@ -124,7 +124,7 @@
 | G-05 | TCP 单设备拖垮总线（无 per-slave 观测/熔断） | ~~M~L~~ 已关闭 | 中高 → 不做 | 决议 A（2026-11-26）：不建模 per-slave 限流/熔断，沿用总线级退避；由 TCP-09 的用例与文档标注守护（ROI-14 保留为现场实测后升级项） |
 | G-06 | RTU ASCII 缓冲溢出整段丢弃 | — | — | **已关闭**：`ASCII_BUF_LIMIT` + 收缩保留末段 + `inc_ascii_frame_dropped()`（`ab44c3d`） |
 | G-07 | 写路径错误分级分散在各协议（无统一入口） | — | — | **已关闭**：统一走 `mark_write_uncertain` / `mark_write_uncertain_counted` |
-| G-08 | 自研协议（s7comm / fins / mc / iec104 / bacnet）写结果未知**不计数** | — | — | **已关闭**：`mark_write_uncertain_with(metrics, e)`，5 个 collector 均注入 `Option<Arc<Metrics>>`（`9748c60`）；Prom 名 `gateway_bus_write_uncertain_total` |
+| G-08 | 自研协议（s7comm / mc / iec104 / bacnet）写结果未知**不计数** | — | — | **已关闭**：`mark_write_uncertain_with(metrics, e)`，各 collector 均注入 `Option<Arc<Metrics>>`（`9748c60`）；Prom 名 `gateway_bus_write_uncertain_total` |
 
 ## 7. 变更检查清单
 

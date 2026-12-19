@@ -106,18 +106,6 @@ pub(crate) fn init_collectors(
         .collect();
 
     for point in &expanded_points {
-        // GPIO 协议不需要 BusManager（直接通过 /dev/gpiochip0 读取），
-        // 单独构造 GpioCollector 注册，不经过 protocol_registry.create
-        if point.protocol == "gpio" {
-            let key = point.bus.clone();
-            if let std::collections::hash_map::Entry::Vacant(e) = collectors.entry(key) {
-                let collector: Arc<dyn Collector> = Arc::new(
-                    gateway_core::south::protocol::gpio::GpioCollector::new(&point.bus),
-                );
-                e.insert(collector);
-            }
-            continue;
-        }
         if let Some(bus) = bus_managers.get(&point.bus) {
             let key = point.bus.clone();
             if let std::collections::hash_map::Entry::Vacant(e) = collectors.entry(key) {
@@ -144,7 +132,7 @@ pub(crate) fn init_collectors(
     Ok((collectors, expanded_points, templates))
 }
 
-/// 找出「所属总线没有可用 BusManager」的点位（gpio 除外：它不依赖总线管理器）。
+/// 找出「所属总线没有可用 BusManager」的点位。
 ///
 /// 这类点位在 `init_collectors` 里会被跳过，导致配置加载成功、界面正常，
 /// 但这几个点位**永远采不到数据**。必须显式告警，否则现场只能靠逐点试错定位。
@@ -154,7 +142,6 @@ fn points_with_unavailable_bus<'a>(
 ) -> Vec<(&'a str, &'a str)> {
     points
         .iter()
-        .filter(|p| p.protocol != "gpio")
         .filter(|p| !bus_managers.contains_key(&p.bus))
         .map(|p| (p.bus.as_str(), p.id.as_str()))
         .collect()
@@ -414,21 +401,19 @@ mod tests {
         }
     }
 
-    /// 回归：总线未配置/打开失败时点位会被跳过，必须能被识别出来用于告警；
-    /// gpio 不依赖 BusManager，不应误报。
+    /// 回归：总线未配置/打开失败时点位会被跳过，必须能被识别出来用于告警。
     #[test]
-    fn reports_points_on_missing_bus_and_exempts_gpio() {
+    fn reports_points_on_missing_bus() {
         let points = vec![
             point("p_missing", "ghost", "modbus"),
             point("p_other_bus", "bus0", "dlt645"),
-            point("gpio_point", "gpio-bus", "gpio"),
         ];
         let buses: HashMap<String, Arc<BusManager>> = HashMap::new();
         let missing = points_with_unavailable_bus(&points, &buses);
         assert_eq!(
             missing,
             vec![("ghost", "p_missing"), ("bus0", "p_other_bus")],
-            "非 gpio 的缺失总线点位都要告警"
+            "缺失总线点位都要告警"
         );
     }
 

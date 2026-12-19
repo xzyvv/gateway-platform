@@ -1,8 +1,8 @@
 //! 配置分节的热更新能力判定。
 //!
 //! 用途：Web 契约层在保存/重载配置后如实告知调用方「哪些分节已在线生效、哪些只落盘、
-//! 必须重启网关才生效」。此前只有一个 `Vec<String>` 说明列表，未覆盖的分节（webhook /
-//! opcua / modbus_server / ...）保存成功却没有任何提示，现场容易误判为已生效。
+//! 必须重启网关才生效」。此前只有一个 `Vec<String>` 说明列表，未覆盖的分节（如 webhook /
+//! telemetry / ...）保存成功却没有任何提示，现场容易误判为已生效。
 //!
 //! # 维护约定
 //!
@@ -88,10 +88,6 @@ pub fn reload_scope(old: &GatewayConfig, new: &GatewayConfig) -> ReloadScope {
     if old.virtual_points != new.virtual_points {
         scope.applied.push("virtual_points");
     }
-    // 协议转换规则：与虚拟点位同一机制，由 GatewayRuntime::reload_config 在线替换规则集
-    if old.convert_rules != new.convert_rules {
-        scope.applied.push("convert_rules");
-    }
     // 日志级别：由配置热更路径调用 logging::set_log_level 在线重载 EnvFilter
     if old.logging != new.logging {
         scope.applied.push("logging");
@@ -111,29 +107,11 @@ pub fn reload_scope(old: &GatewayConfig, new: &GatewayConfig) -> ReloadScope {
     if old.webhook != new.webhook {
         scope.restart_required.push("webhook");
     }
-    if old.opcua != new.opcua {
-        scope.restart_required.push("opcua");
-    }
-    if old.modbus_server != new.modbus_server {
-        scope.restart_required.push("modbus_server");
-    }
-    if old.modbus_passthrough != new.modbus_passthrough {
-        scope.restart_required.push("modbus_passthrough");
-    }
-    if old.cellular != new.cellular {
-        scope.restart_required.push("cellular");
-    }
     if old.telemetry != new.telemetry {
         scope.restart_required.push("telemetry");
     }
     if old.self_heal != new.self_heal {
         scope.restart_required.push("self_heal");
-    }
-    // 模拟消费者：配置文件的改动没有热重载路径——`enabled` 只在 bootstrap 阶段
-    // 决定「是否自动拉起」，运行参数只在「下次 start」时读取，故配置改动仍需重启。
-    // （运行期的启停与参数修改走 API，不经配置文件热重载，故不受此归类影响。）
-    if old.sim_consumer != new.sim_consumer {
-        scope.restart_required.push("sim_consumer");
     }
     // 队列行数上限：健康判定每次请求现取配置（立即生效），但存储层淘汰线在
     // 构造时固定，完整生效需要重启。按「任一消费者未生效即需重启」归入此处，
@@ -150,10 +128,7 @@ pub fn reload_scope(old: &GatewayConfig, new: &GatewayConfig) -> ReloadScope {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{
-        CellularConfig, ModbusPassthroughConfig, ModbusServerConfig, OpcuaConfig, SelfHealConfig,
-        TelemetryConfig, WebhookConfig,
-    };
+    use crate::config::{SelfHealConfig, TelemetryConfig, WebhookConfig};
 
     fn base() -> GatewayConfig {
         GatewayConfig::default()
@@ -174,10 +149,6 @@ mod tests {
         let old = base();
         let mut new = old.clone();
         new.webhook = Some(WebhookConfig::default());
-        new.opcua = Some(OpcuaConfig::default());
-        new.modbus_server = Some(ModbusServerConfig::default());
-        new.modbus_passthrough = Some(ModbusPassthroughConfig::default());
-        new.cellular = Some(CellularConfig::default());
         new.telemetry = Some(TelemetryConfig::default());
         new.self_heal = Some(SelfHealConfig::default());
 
@@ -185,28 +156,8 @@ mod tests {
         assert!(scope.applied.is_empty());
         assert_eq!(
             scope.restart_required,
-            vec![
-                "webhook",
-                "opcua",
-                "modbus_server",
-                "modbus_passthrough",
-                "cellular",
-                "telemetry",
-                "self_heal",
-            ]
+            vec!["webhook", "telemetry", "self_heal"]
         );
-    }
-
-    /// 模拟消费者是启动期一次性 spawn 的通道：改了必须重启，故归入 restart_required。
-    #[test]
-    fn sim_consumer_change_requires_restart() {
-        let old = base();
-        let mut new = old.clone();
-        new.sim_consumer.enabled = true;
-
-        let scope = reload_scope(&old, &new);
-        assert!(scope.applied.is_empty());
-        assert_eq!(scope.restart_required, vec!["sim_consumer"]);
     }
 
     /// 队列行数上限：淘汰线在存储层构造时固定，改配置要重启才完整生效。
@@ -263,20 +214,7 @@ mod tests {
         assert!(scope.restart_required.is_empty());
     }
 
-    #[test]
-    fn convert_rules_change_is_applied_online() {
-        // 协议转换规则与虚拟点位同机制，由 reload_config 在线替换规则集
-        let old = base();
-        let mut new = old.clone();
-        new.convert_rules = Some(Vec::new());
-        let scope = reload_scope(&old, &new);
-        assert_eq!(scope.applied, vec!["convert_rules"]);
-        assert!(scope.restart_required.is_empty());
-    }
-
     /// 守护测试：配置里的每个顶层分节都必须显式归类。
-    ///
-    /// 之前 convert_rules 漏了归类，出现「实际已热更，但接口既不报 applied 也不报重启」的静默生效。
     /// 这里以 serde 序列化后的顶层键为基准比对归类清单：新增分节若不同步登记，本用例直接失败。
     #[test]
     fn every_config_section_is_classified_in_reload_scope() {
@@ -287,17 +225,11 @@ mod tests {
             ("buses", "applied"),
             ("points", "applied"),
             ("point_trash", "silent"),
-            ("convert_rules", "applied"),
             ("devices", "applied"),
             ("mqtt", "applied"),
-            ("sim_consumer", "restart"),
             ("ntp", "applied"),
             ("web", "applied/restart"),
             ("webhook", "restart"),
-            ("cellular", "restart"),
-            ("opcua", "restart"),
-            ("modbus_server", "restart"),
-            ("modbus_passthrough", "restart"),
             ("virtual_points", "applied"),
             ("telemetry", "restart"),
             ("self_heal", "restart"),
@@ -311,7 +243,7 @@ mod tests {
         let json = serde_json::to_value(base()).expect("配置应可序列化");
         let obj = json.as_object().expect("配置顶层应为对象");
 
-        // 注意：Option 分节在 None 时不会出现在序列化结果里（如未启用的 webhook、convert_rules），
+        // 注意：Option 分节在 None 时不会出现在序列化结果里（如未启用的 webhook），
         // 因此这里只保证「已出现的分节都有归类」；清单中残留已删除分节需人工清理。
         for key in obj.keys() {
             assert!(

@@ -3,9 +3,8 @@ use tempfile::TempDir;
 
 /// 构造最小可工作的 DeviceTemplate（含一个 point "temp"）用于 expand_device 测试。
 ///
-/// 协议取 `gpio`：它在任何协议裁剪构建里都合法，而 `modbus` 只在
-/// `--features modbus` 时存在——模板加载（`validate_template`）会校验协议，
-/// 用固定可用的协议才能让展开逻辑在所有裁剪组合下都被回归到。
+/// 协议取默认 all-protocols 构建中合法且稳定的 `modbus`（模板加载
+/// `validate_template` 会校验协议）。
 fn build_template() -> DeviceTemplate {
     DeviceTemplate {
         version: 1,
@@ -13,7 +12,7 @@ fn build_template() -> DeviceTemplate {
         vendor: "v".into(),
         model: "m".into(),
         description: None,
-        protocol: "gpio".into(),
+        protocol: "modbus".into(),
         default_interval: 1,
         default_byte_order: None,
         meter_type: None,
@@ -42,14 +41,14 @@ fn build_template() -> DeviceTemplate {
 
 /// 构造最小可工作的 DeviceConfig（用上面的模板）。
 ///
-/// 协议与模板保持一致（`gpio`），展开出的点位协议同样在任何裁剪组合下合法。
+/// 协议与模板保持一致（`modbus`）。
 fn build_device(name: &str, address: &str) -> DeviceConfig {
     DeviceConfig {
         id: String::new(),
         name: name.into(),
         template: "tpl".into(),
         bus: "b1".into(),
-        protocol: "gpio".into(),
+        protocol: "modbus".into(),
         address: address.into(),
         slave_id: Some(1),
         address_map: None,
@@ -246,7 +245,7 @@ fn normalize_data_types_rewrites_modbus_aliases() {
 /// 历史别名也要归一，否则前端规范名下拉里找不到该值、模板点位显示空白。
 #[test]
 fn normalize_data_types_rewrites_numeric_decode_family() {
-    for protocol in ["dlt645", "cjt188", "fins", "mc"] {
+    for protocol in ["dlt645", "cjt188", "mc"] {
         let mut tpl = build_template();
         tpl.protocol = protocol.into();
         tpl.points[0].data_type = Some("float".into());
@@ -259,7 +258,7 @@ fn normalize_data_types_rewrites_numeric_decode_family() {
 /// IEC104 的 float/single 是协议语义，不能被当成 Modbus 别名改写。
 #[test]
 fn normalize_data_types_leaves_other_protocols_alone() {
-    for protocol in ["iec104", "s7comm", "gpio"] {
+    for protocol in ["iec104", "s7comm", "opcua"] {
         let mut tpl = build_template();
         tpl.protocol = protocol.into();
         tpl.points[0].data_type = Some("single".into());
@@ -453,7 +452,7 @@ fn legacy_device_json_without_byte_order_round_trips_unchanged() {
         "name": "电表",
         "template": "tpl",
         "bus": "COM1",
-        "protocol": "gpio",
+        "protocol": "modbus",
         "address": "1",
         "slave_id": 1,
         "address_map": null,

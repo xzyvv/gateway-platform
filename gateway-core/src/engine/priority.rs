@@ -2,15 +2,9 @@
 //!
 //! # 为什么放在 engine
 //!
-//! `BusPriority` 同时被南向总线（`south::bus`：决定走普通通道还是控制通道）
-//! 与北向 Modbus 网关桥接（`north::server::modbus_gateway_bridge`：按功能码
-//! 判定外部主站的写指令）使用。若类型留在 `south`，north 就必须写
-//! `use crate::south::bus::BusPriority`，直接违反 `arch_deps` 的分层门禁
-//! （north 不得依赖 south）。
-//!
-//! 与 `engine::ports`（消除 engine ↔ north 循环）、`engine::bus`
-//! （消除 engine ↔ pipeline 循环）的做法一致：**把双方都需要的契约放到中立层，
-//! 由依赖方引用**。此处不引入任何业务逻辑，仅承载一个跨层枚举。
+//! `BusPriority` 由南向总线（`south::bus`：决定走普通通道还是控制通道）
+//! 与写路径/调试直发事务使用；放在 `engine` 中立层便于各层引用而不产生反向依赖。
+//! 此处不引入任何业务逻辑，仅承载一个跨层枚举。
 
 /// 总线事务优先级。
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

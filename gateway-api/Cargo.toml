@@ -54,8 +54,6 @@ default = ["all-protocols"]
 encryption = ["gateway-core/encryption"]
 ## OTLP 远程 trace 导出
 tracing-otlp = ["gateway-core/tracing-otlp"]
-## 远程诊断只读 Shell（默认关闭）：转发至 gateway-core
-remote-shell = ["gateway-core/remote-shell"]
 
 ## ===== 协议插件化 feature（与 gateway-core 同口径转发）=====
 ## 默认发行集 = 本 crate 的每个协议 feature（各自再转发 gateway-core）。
@@ -63,8 +61,7 @@ remote-shell = ["gateway-core/remote-shell"]
 ## 本 crate 代码里的 `#[cfg(feature = "modbus")]` 仍为 false，形成「core 有协议、
 ## api 编译视图里没有」的分裂，正是协议裁剪断链的根因。
 ##
-## FINS 与 BACnet MS/TP 已移出默认集合并进入「退役观察」，仅保留 feature 供存量
-## 项目/回归测试显式启用。
+## FINS 与 BACnet MS/TP 已退役并删除模块、feature 与测试。
 all-protocols = [
     "modbus",
     "dlt645",
@@ -79,7 +76,8 @@ all-protocols = [
 modbus = ["gateway-core/modbus"]
 dlt645 = ["gateway-core/dlt645"]
 cjt188 = ["gateway-core/cjt188"]
-## OPC UA 两向拆分（与 gateway-core 同口径）：client = 南向采集，server = 北向暴露。
+## OPC UA feature（与 gateway-core 同口径）：client = 南向采集；
+## server 仅保留测试桩依赖能力（北向内嵌 Server 已下线）。
 ## `opcua` 为合并别名，保持既有构建命令不变。
 opcua = ["opcua-client", "opcua-server"]
 opcua-client = ["gateway-core/opcua-client"]
@@ -87,11 +85,7 @@ opcua-server = ["gateway-core/opcua-server"]
 iec104 = ["gateway-core/iec104"]
 bacnet = ["gateway-core/bacnet"]
 s7comm = ["gateway-core/s7comm"]
-## 退役观察：BACnet MS/TP
-bacnet-mstp = ["gateway-core/bacnet-mstp"]
 mc = ["gateway-core/mc"]
-## 退役观察：欧姆龙 FINS
-fins = ["gateway-core/fins"]
 iec101 = ["gateway-core/iec101"]
 
 ## ===== 行业 SKU 聚合 feature（与 gateway-core 同口径转发）=====

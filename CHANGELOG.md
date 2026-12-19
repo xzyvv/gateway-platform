@@ -72,8 +72,7 @@
 ### 移除
 
 - **前端源码整体删除（准备从零重构）**：`gateway-web/`（1006 个文件）已从仓库移除，
-  旧实现完整留档于 tag `frontend-legacy-final`，视觉规范与旧 README 复制到
-  `docs/legacy-frontend/`。配套调整：
+  旧实现完整留档于 tag `frontend-legacy-final`（旧前端文档已随 2026-12 文档精简移除）。配套调整：
   - ts-rs 类型导出目录由 `gateway-web/src/api/generated/` 迁到 `target/ts-types/`（构建产物，不再入库）；
   - `api_contract` 契约测试在前端目录不存在时显式跳过（不再空集恒通过）；
   - **发布包不再带 `ui-dist`**：`build-release.sh` 去掉前端构建与拷贝，

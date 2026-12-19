@@ -15,7 +15,7 @@ pub(super) const PREV_FLUSH_WAIT: Duration = Duration::from_secs(10);
 
 /// r65-SD1：run 循环退出前（停机序 break 时）等待最后一次 in-flight flush 的
 /// 最长时间。比 PREV_FLUSH_WAIT 略短——停机序总宽限 80s，要留余量给后续
-/// north_servers / mqtt.stop；超时不 abort（可能撕裂 SQLite 写），仅告警继续。
+/// mqtt.stop 等北向停机步骤；超时不 abort（可能撕裂 SQLite 写），仅告警继续。
 pub(super) const FINAL_FLUSH_WAIT: Duration = Duration::from_secs(5);
 
 /// 单条消息的最大重试次数**默认值**（r15-WH2）。

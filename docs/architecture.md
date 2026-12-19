@@ -1,6 +1,6 @@
 # Gateway Platform 技术架构文档
 
-> 工业协议网关统一仓库 —— Rust 核心引擎 + Web API；前端调试控制台已整体删除、正在从零重构（旧实现留档于 tag `frontend-legacy-final`）。
+> 工业协议网关统一仓库 —— Rust 核心引擎 + Web API + 零构建 Web 调试工作台（`gateway-web/`）。
 
 ## 1. 项目概述
 
@@ -19,9 +19,9 @@ Gateway Platform 是面向工厂环境（表计、PLC、空调等）的工业数
 
 ```
                         ┌──────────────────────────────────────┐
-                        │   前端控制台（已删除，重构中）        │
-                        │   旧实现见 tag frontend-legacy-final  │
-                        │   当前 / 返回内置兜底页 builtin_ui    │
+                        │   Web 调试工作台 gateway-web/         │
+                        │   原生 HTML/CSS/JS（mock/live 双模式） │
+                        │   由 gatewayd 同源静态托管            │
                         └──────────────┬───────────────────────┘
                                        │  REST + WS (8080)
                         ┌──────────────▼───────────────────────┐
@@ -37,23 +37,24 @@ Gateway Platform 是面向工厂环境（表计、PLC、空调等）的工业数
                         │  └────┬─────────────────┬──────────┘ │
                         │       │                 │            │
                         │  ┌────▼─────┐    ┌──────▼─────────┐  │
-                        │  │ DataQueue│    │ ConversionMgr  │  │
+                        │  │ DataQueue│    │ NorthDispatcher│  │
                         │  │ (SQLite) │    │ (北向分发)      │  │
                         │  └────┬─────┘    └──────┬─────────┘  │
                         │       │                 │            │
                         │  ┌────▼──────────────────▼─────────┐ │
-                        │  │ Northbound: MQTT / Webhook /    │ │
-                        │  │ OPC UA Server / Modbus          │ │
+                        │  │ Northbound: MQTT / Webhook      │ │
                         │  └──────────────────────────────────┘ │
                         │                                      │
                         │  ┌──────────────────────────────────┐ │
                         │  │ South: Scheduler → Collector     │ │
                         │  │ (Modbus/DLT645/CJT188/IEC104/    │ │
-                        │  │  IEC101/BACnet/BACnet-MSTP/      │ │
-                        │  │  S7Comm/OPC UA/MC/FINS/GPIO)     │ │
+                        │  │  IEC101/BACnet/S7Comm/OPC UA/MC) │ │
                         │  └──────────────────────────────────┘ │
                         └──────────────────────────────────────┘
 ```
+
+> **能力边界**：欧姆龙 FINS 与 BACnet MS/TP 已下线并删除；嵌入式北向 Server（OPC UA Server / Modbus Server）、协议转换规则、Cellular 4G 蜂窝、远程只读 Shell、抓包回放会话与 GPIO 点位协议、MQTT 报文透传、Modbus TCP↔RTU 桥接、内置模拟消费者均已下线（RS485 DE/RE 方向控制保留）。
+> 默认发行集为 9 个南向协议；北向仅保留 MQTT / Webhook 主动上报。
 
 ---
 
@@ -63,7 +64,7 @@ Gateway Platform 是面向工厂环境（表计、PLC、空调等）的工业数
 
 | 主题 | 文档 |
 |---|---|
-| 旧前端技术栈（已删除，重写参考） | [architecture/frontend.md](architecture/frontend.md) |
+| 前端架构（现行） | [architecture/frontend.md](architecture/frontend.md) |
 | 后端技术栈（gateway-core / gateway-api / gatewayd） | [architecture/backend.md](architecture/backend.md) |
 | 通信协议（REST/WS + 南向北向） | [architecture/protocols.md](architecture/protocols.md) |
 | 核心模块说明（启动流程/config/south/pipeline/queue/north/web api/platform/engine/目录约定） | [architecture/modules.md](architecture/modules.md) |

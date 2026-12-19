@@ -19,13 +19,11 @@ Collector 协议解析 → DataPoint
     ▼  (mpsc 通道，背压)
 ProcessingPipeline
     ├─→ EdgeProcessor (死区/变化/聚合)
-    ├─→ ConvertEngine (raw/linear/enum 模板，非工程量换算)
     ├─→ quality_rules (range/rate/nan) + 虚拟点位求值
     │
     ├─→ DataQueue (SQLite WAL) ──MQTT QoS1 ACK──> broker
     ├─→ RealtimeBus (broadcast) ──WS──> 前端实时页
-    └─→ NorthDispatcher ──┬──> Webhook (HTTP)
-                            └─→ OPC UA Server / Modbus Server（经 server adapter 喂数）
+    └─→ NorthDispatcher ──> Webhook (HTTP)
 
 MQTT 仅作为 `NorthStatusSource` 注册健康状态，不参与 NorthFeed fan-out；
 其数据面始终由 DataQueue 的 publish_loop 独立驱动。
@@ -33,8 +31,7 @@ MQTT 仅作为 `NorthStatusSource` 注册健康状态，不参与 NorthFeed fan-
 
 > **工程量换算在采集侧，不在管道**：`convert_value()`（`south/protocol/common/decode.rs`）在协议解码时完成
 > `raw →(公式或 scale/offset)→ 工程量 →(×CT×PT，按单位门控)→ 一次侧`，公式求值复用 `engine/formula.rs` 的 evalexpr。
-> pipeline 里的 `ConvertEngine` 是另一套 `raw`/`linear`/`enum` 通用模板（按 `convert_rules` 命中），两者刻意分离——
-> 旧图把「公式计算 (scale/offset/CT/PT)」画在 pipeline 内是错的。
+> 协议转换模板（原 `ConvertEngine` / `convert_rules`）与嵌入式北向 Server 已下线。
 > 顺序、单位门控表与写路径反算规则见 [`../点位配置与换算.md`](../点位配置与换算.md)。
 
 ### 7.1 点位归属（`DataPoint.device_id`）
@@ -49,39 +46,10 @@ Web「按设备统计通信质量 / 最后成功采集」），而不是退化�
 - **真值源**：`Scheduler::device_status()` 的快照包含展开点位及其 `device_id`；`cfg.points`
   只有直配点位，**不能**用来反查模板化配置的点位归属（Web API 一律优先读快照，配置仅作兜底）。
 
-### 7.2 内置模拟消费者（`sim_consumer`）
+### 7.2 内置模拟消费者（已下线）
 
-现场/开发环境常常没有可用的 MQTT 通道。此时队列只会「进不出」：数据不断堆积，
-而「队列积压」告警因 `has_consumer=false` 只能降级为存量提醒，运维无法区分
-「还没上报」与「没人消费」。
-
-打开 `sim_consumer` 开关（`gateway-core/src/north/sim_consumer.rs`）即可启用一个
-**内置兜底消费者**：它与 MQTT 发布循环同型，按批 `dequeue → 处理 → ack`，
-让数据真正走完队列链路，从而消除 `has_consumer=false` 的歧义。
-
-- 配置项：`enabled`（默认 `false`）、`batch_size`（默认 100）、`interval_ms`（默认 1000）、
-  `log_every`（默认 100，每消费满该条数打一条 INFO 摘要）。
-- **不外发任何数据**：模拟处理恒视为成功，只消费、不上报、不写 outbox。
-- **与 MQTT 互斥**：两者都是队列的消费者，同时开会分流同一批数据，被分流的那部分
-  会被消费掉却不上报（静默丢数）。故 MQTT 已启用时只告警、不自动启动模拟消费者。
-- 停机：走北向统一停机序（先发停止信号，再 await run 循环退出），不留孤儿 task。
-
-#### 7.2.1 启停方式
-
-> 原 `/api/sim_consumer/status|start|stop` HTTP 端点已作为低风险冗余接口删除；模拟消费者仅由配置 `sim_consumer.enabled` 在启动时自动拉起（与 MQTT 互斥），运行状态可通过指标观察。
-
-#### 7.2.2 指标
-
-Prometheus 暴露（`gateway_core::engine::metrics::sim_consumer`）：
-
-| 指标名 | 类型 | 含义 |
-|--------|------|------|
-| `gateway_sim_consumer_consumed_total` | counter | 累计成功消费（ack）的数据条数 |
-| `gateway_sim_consumer_batches_total` | counter | 累计成功消费的批次数 |
-| `gateway_sim_consumer_running` | gauge | 运行状态（1 = 在跑，0 = 已停） |
-
-未接入 `Metrics` 的部署（单测 / 轻量场景）不写这些指标，但功能完全正常——
-指标写入是可选旁路，不影响消费链路。
+原 `sim_consumer` 内置模拟消费者（配置节、指标与 `gateway-core/src/north/sim_consumer.rs`）已下线；
+无 MQTT 时队列仅作为本地历史库按留存策略工作，消费者判定收敛为仅 MQTT。
 
 ---
 
@@ -123,7 +91,7 @@ Prometheus 暴露（`gateway_core::engine::metrics::sim_consumer`）：
 客户合同若含数据留存 SLA / 审计要求，**正确的做法是定期导出**，而不是指望本地冗余：
 
 - 导出入口：`GET /api/history/export`（见 `gateway-api/src/web/api/history/routes.rs`，
-  handler 为 `history_export_csv`），前端对应 `gateway-web/src/utils/csv/exportCsv.ts` 与 `utils/csv/zip.ts`。
+  handler 为 `history_export_csv`），前端对应 `gateway-web/js/45-history.js` 的导出实现。
 - 导出结果应落到**网关之外**的介质（客户侧 NAS / 人工归档），
   落回本机不构成任何冗余。
 - 长周期查询走降采样表 `data_queue_aggregated`（分钟桶 avg/min/max），

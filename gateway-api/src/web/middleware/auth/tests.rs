@@ -214,7 +214,6 @@ fn sensitive_read_device_health_paths() {
     assert!(is_sensitive_read_path("/api/templates"));
     assert!(is_sensitive_read_path("/api/templates/t1"));
     assert!(is_sensitive_read_path("/api/quality/rules"));
-    assert!(is_sensitive_read_path("/api/protocol-tools/convert/rules"));
     assert!(is_sensitive_read_path(
         "/api/protocol-tools/simulator/registers"
     ));

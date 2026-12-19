@@ -1,25 +1,20 @@
 //! Collector trait 与采集错误（§3.8 + §3.10）
 //!
-//! 所有协议采集器（Modbus/DLT645/CJT188/GPIO）均实现此 trait。
+//! 所有南向协议采集器均实现此 trait。
 //!
 //! Q13: DataPoint 扩展 device_id / quality_reason / source_ts / stale_count，
 //! good/failed 已统一为新签名（含 device_id 等参数）；不保留旧签名 alias，
 //! 各协议采集器（modbus/dlt645/cjt188）均直接调用新签名。
 
 // 协议模块：feature gate 控制，关闭时编译期完全剥离
-// common / gpio / registry 始终编译（基座/点位级/注册表）
-// skeleton 仅为「复制即用」的协议模板，只在测试构建下编译（D3：移出生产二进制）
+// common / registry 始终编译（基座/注册表）
 #[cfg(feature = "bacnet")]
 pub mod bacnet;
-#[cfg(feature = "bacnet-mstp")]
-pub mod bacnet_mstp;
 #[cfg(feature = "cjt188")]
 pub mod cjt188;
 pub mod common;
 #[cfg(feature = "dlt645")]
 pub mod dlt645;
-#[cfg(feature = "fins")]
-pub mod fins;
 /// Golden 报文回归库（决策表 #10）：仅在测试构建下编译。
 ///
 /// 见 golden 模块文档：样本落在 `tests/fixtures/golden/<protocol>/*.hex`，
@@ -31,10 +26,8 @@ pub mod fins;
 #[cfg(test)]
 #[cfg(any(
     feature = "bacnet",
-    feature = "bacnet-mstp",
     feature = "cjt188",
     feature = "dlt645",
-    feature = "fins",
     feature = "iec101",
     feature = "iec104",
     feature = "mc",
@@ -42,7 +35,6 @@ pub mod fins;
     feature = "s7comm"
 ))]
 pub(crate) mod golden;
-pub mod gpio;
 #[cfg(feature = "iec101")]
 pub mod iec101;
 #[cfg(feature = "iec104")]
@@ -56,13 +48,9 @@ pub mod opcua;
 pub mod registry;
 #[cfg(feature = "s7comm")]
 pub mod s7comm;
-/// 协议骨架模板（参考用，不注册到 ProtocolRegistry）
-///
-/// D3：本模块只服务于「复制新协议时的示例」以及几个复用它的单元测试，
-/// 生产构建不包含它（减少二进制体积与无用代码面）。新增真实协议请复制本目录
-/// 源码后自行实现，不受此 cfg 影响。
+/// 测试用占位采集器（仅测试构建，不注册到 ProtocolRegistry）。
 #[cfg(test)]
-pub mod skeleton;
+pub(crate) mod test_stub;
 
 /// 协议帧性质测试用的确定性伪随机源（仅测试构建）。
 ///
@@ -98,7 +86,7 @@ use thiserror::Error;
 /// 采集结果类型
 pub type CollectorResult<T> = Result<T, CollectorError>;
 
-/// 直连型采集器（fins / iec104 / mc / s7comm）的 TCP 建链超时上限，
+/// 直连型采集器（iec104 / mc / s7comm）的 TCP 建链超时上限，
 /// 与 `bus::tcp_task` 的 10s 上限同口径。
 ///
 /// 不加超时时，SYN 被丢弃（设备掉电 / 黑洞路由 / 防火墙 DROP）会让
@@ -107,12 +95,7 @@ pub type CollectorResult<T> = Result<T, CollectorError>;
 /// 诊断 / 写回等直连 `connect()` 的路径则完全没有兜底。
 // 协议裁剪构建（四个直连协议都未启用）下无调用方，显式放行 dead_code。
 #[cfg_attr(
-    not(any(
-        feature = "fins",
-        feature = "iec104",
-        feature = "mc",
-        feature = "s7comm"
-    )),
+    not(any(feature = "iec104", feature = "mc", feature = "s7comm")),
     allow(dead_code)
 )]
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -147,8 +130,8 @@ pub enum CollectorError {
     /// （可能是噪声、错帧、截断），设备有没有执行**无法判断**；
     /// 本变体是「设备回话了，而且明确说不成功」——写**确定未生效**。
     ///
-    /// 举例：S7Comm 的 Error class/code、FINS 的 MRES/SRES、
-    /// 三菱 MC 的 end code、BACnet 的 BVLC-Result 错误码。
+    /// 举例：S7Comm 的 Error class/code、三菱 MC 的 end code、
+    /// BACnet 的 BVLC-Result 错误码。
     ///
     /// 写语义价值：设备拒绝属于「明确失败」，调用方可以安全重试；
     /// 而响应解析失败属于「结果未知」，重试可能造成重复写。
@@ -338,7 +321,6 @@ pub(crate) fn clone_collector_error(e: &CollectorError) -> CollectorError {
     test,
     any(
         feature = "s7comm",
-        feature = "fins",
         feature = "mc",
         feature = "iec104",
         feature = "bacnet"
@@ -355,7 +337,6 @@ pub(crate) fn mark_write_uncertain(e: CollectorError) -> CollectorError {
 /// `None` 表示未注入（单元测试 / 独立构造），只做映射不计数。
 #[cfg(any(
     feature = "s7comm",
-    feature = "fins",
     feature = "mc",
     feature = "iec104",
     feature = "bacnet"
@@ -377,7 +358,6 @@ pub(crate) fn mark_write_uncertain_with(
     feature = "dlt645",
     feature = "cjt188",
     feature = "s7comm",
-    feature = "fins",
     feature = "mc",
     feature = "iec104",
     feature = "bacnet"
@@ -402,13 +382,13 @@ fn classify_write_uncertain(
     e
 }
 
-/// 写入值范围校验（MC / FINS 写路径共用）。
+/// 写入值范围校验（MC 写路径使用）。
 ///
-/// 两个协议都按点位数据类型用 `as` 把 f64 落到位宽——越界会被静默截断/饱和
+/// 按点位数据类型用 `as` 把 f64 落到位宽——越界会被静默截断/饱和
 /// （如 70000 写 u16 变成 4464），现场很难发现。这里在**组帧之前**拒绝，
 /// 返回 [`CollectorError::InvalidConfig`]：请求本身不合法，写确定未下发，
 /// 属明确失败（`WriteOutcome::Failed`），调用方可安全重试。
-#[cfg(any(feature = "mc", feature = "fins"))]
+#[cfg(feature = "mc")]
 pub(crate) fn validate_write_value(
     value: f64,
     dt: crate::engine::model::PointDataType,

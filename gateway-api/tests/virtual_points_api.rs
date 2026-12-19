@@ -3,7 +3,6 @@
 //! 覆盖虚拟点位的真实求值语义（不再「只存公式不求值」）：
 //! - 创建：落盘 + 热重载，响应如实反映「尚未求值」
 //! - 列表：合并 core 引擎的求值状态（`last_value` / `error`）
-//! - 重算：返回引擎求值结果；点不存在 → 404
 //! - 写路径触发**在线热重载**（`reload_scope.applied` 含 `virtual_points`）
 //! - 更新 / 删除：幂等与 404 语义
 
@@ -156,57 +155,6 @@ async fn list_reports_engine_error_for_broken_formula() {
     let vp = &body["data"][0];
     assert_eq!(vp["last_value"], serde_json::Value::Null);
     assert_eq!(vp["error"], "引用点位无值: current");
-}
-
-#[tokio::test]
-async fn recalc_returns_engine_evaluation() {
-    let (state, gw) = mock_app_state_with_gateway();
-    let app = gateway_api::web::build_router(state);
-
-    let (status, _body) = call(
-        &app,
-        req(
-            "POST",
-            "/api/point-tools/virtual",
-            Some(vp_payload("{voltage} * {current}")),
-        ),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-
-    let mut states = HashMap::new();
-    states.insert(
-        "vp_power".to_string(),
-        VirtualPointStateView {
-            value: Some(1980.0),
-            error: None,
-            updated_at_ms: 1_700_000_000_000,
-        },
-    );
-    gw.set_virtual_point_states(states);
-
-    let (status, body) = call(
-        &app,
-        req("POST", "/api/point-tools/virtual/vp_power/recalc", None),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "重算应成功: {}", body);
-    assert_eq!(body["data"]["last_value"], 1980.0);
-    assert_eq!(body["data"]["error"], serde_json::Value::Null);
-}
-
-#[tokio::test]
-async fn recalc_unknown_id_returns_404() {
-    let (state, _gw) = mock_app_state_with_gateway();
-    let app = gateway_api::web::build_router(state);
-
-    let (status, body) = call(
-        &app,
-        req("POST", "/api/point-tools/virtual/vp_missing/recalc", None),
-    )
-    .await;
-    assert_eq!(status, StatusCode::NOT_FOUND, "未知点应 404: {}", body);
-    assert_eq!(body["code"], 4004);
 }
 
 #[tokio::test]

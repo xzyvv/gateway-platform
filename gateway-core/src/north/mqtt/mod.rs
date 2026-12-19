@@ -107,11 +107,6 @@ fn mono_start() -> std::time::Instant {
 /// 切换到 mqttv5 类型化 PubAck），可恢复并发并改用 HashMap 映射。
 const MAX_CONCURRENT_PUBLISH: usize = 1;
 
-/// 订阅消息转发通道（透传模式等需要接收下行指令时设置）。
-/// 外层 `Arc<Mutex<..>>` 支持运行期挂接/替换订阅者，`None` 表示尚未挂接。
-pub(crate) type IncomingTxChannel =
-    Arc<parking_lot::Mutex<Option<mpsc::Sender<(String, Vec<u8>)>>>>;
-
 /// MQTT 上传客户端
 pub struct MqttClient {
     client: AsyncClient,
@@ -169,24 +164,8 @@ pub struct MqttClient {
     /// P3: outbox 写入器 task 句柄
     outbox_writer_handle: parking_lot::Mutex<Option<JoinHandle<()>>>,
 
-    /// 订阅消息转发通道（透传模式等需要接收下行指令时设置）
-    incoming_tx: IncomingTxChannel,
-
-    /// f5: 已建立的订阅 topic 列表。`clean_session=true` 会在每次重连后清空 broker
-    /// 侧的订阅关系（且 rumqttc 不会自动重订阅），事件循环在 ConnAck 成功后据此
-    /// 重新订阅，否则透传等下行通道断线一次后永久静默失效。
-    desired_subscriptions: Arc<parking_lot::Mutex<Vec<String>>>,
-
     /// 1.2: 注入的指标实例（替代全局 metrics::get()）
     metrics: Arc<crate::engine::metrics::Metrics>,
-
-    /// 协议转换引擎（批次 B：enum 标签兜底回查）。批次 C 起 QueuedItem 已带
-    /// value_text 字段（入队时落库的标签，与历史表同源），payload 构建期**优先
-    /// 直接读该字段**；仅当其为空（批次 C 之前落库的历史行）时才用本引擎按当前
-    /// 规则集调 `ConvertEngine::enum_label_for` 回查补回枚举文本。
-    /// 存 Arc 共享引擎本体：规则热重载（update_rules 原地 swap）后读到当前规则，
-    /// 不是配置快照。未注入（None）时行为与旧版一致——不报 value_text。
-    convert_engine: arc_swap::ArcSwapOption<crate::pipeline::ConvertEngine>,
 
     /// 北向 JSON 报文元数据快照：网关标识、可选字段开关、设备/测点名与单位。
     /// 启动/热重载配置或模板点位展开变化时由 `set_payload_meta` / `refresh_payload_points` 更新。

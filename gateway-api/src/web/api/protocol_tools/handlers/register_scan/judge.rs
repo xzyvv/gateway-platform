@@ -30,28 +30,21 @@ const MODBUS_SLAVE_MAX: i32 = 247;
 const MODBUS_REG_ADDR_MIN: i32 = 0;
 const MODBUS_REG_ADDR_MAX: i32 = 65535;
 
-/// 四个 `reg_type` 取值在 mc / fins 上复用为「软元件区」。
+/// 四个 `reg_type` 取值在 mc 上复用为「软元件区」。
 ///
 /// JSON 契约（`ScanBody`/`ScanCell`）不变，故不能再按 Modbus 语义理解 `reg_type`：
 /// - mc：`holding`→D、`input`→W、`coils`→M、`discrete`→X（三菱常用四区）
-/// - fins：`holding`→D、`input`→W、`coils`→CIO、`discrete`→A
-///   FINS **没有 M 区**（M 是三菱软元件，欧姆龙位软元件为 CIO/AR），
-///   故 `coils` 落到最常用的 CIO 位区，`discrete` 用 AR 辅助区以便与 `coils` 区分。
 pub(super) fn area_for(protocol: &str, reg_type: &str) -> Option<&'static str> {
     match (protocol, reg_type) {
         ("mc", "holding") => Some("D"),
         ("mc", "input") => Some("W"),
         ("mc", "coils") => Some("M"),
         ("mc", "discrete") => Some("X"),
-        ("fins", "holding") => Some("D"),
-        ("fins", "input") => Some("W"),
-        ("fins", "coils") => Some("CIO"),
-        ("fins", "discrete") => Some("A"),
         _ => None,
     }
 }
 
-/// 按协议分叉的参数校验（各协议的站号/节点号与地址域宽度不同，不能用 Modbus 域套用）。
+/// 按协议分叉的参数校验（各协议的站号与地址域宽度不同，不能用 Modbus 域套用）。
 pub(super) fn validate_params(
     protocol: &str,
     slave_id: i32,
@@ -68,18 +61,6 @@ pub(super) fn validate_params(
             if !(0..=32767).contains(&start_addr) || !(0..=32767).contains(&end_addr) {
                 return Err(format!(
                     "MC 软元件地址必须在 0..=32767 范围内（D 软元件 16 位地址上限），当前 {start_addr}..={end_addr}"
-                ));
-            }
-        }
-        "fins" => {
-            if !(0..=254).contains(&slave_id) {
-                return Err(format!(
-                    "slave_id（FINS 节点号）必须在 0..=254 范围内（节点号 0 保留给网络中继），当前 {slave_id}"
-                ));
-            }
-            if !(0..=65535).contains(&start_addr) || !(0..=65535).contains(&end_addr) {
-                return Err(format!(
-                    "FINS 软元件地址必须在 0..=65535 范围内（D 区 16 位地址上限），当前 {start_addr}..={end_addr}"
                 ));
             }
         }
@@ -103,7 +84,7 @@ pub(super) fn validate_params(
     Ok(())
 }
 
-/// mc / fins 单地址判定：结束码正常才算 responded，异常码与链路失败都如实写原因。
+/// mc 单地址判定：结束码正常才算 responded，异常码与链路失败都如实写原因。
 pub(super) fn judge_word_probe(
     protocol: &str,
     addr: i32,
@@ -122,7 +103,7 @@ pub(super) fn judge_word_probe(
                 address: addr,
                 responded: true,
                 value: Some(value),
-                // mc 结束码正常为 0，按「填结束码」口径保留；fins 无功能码语义填 null
+                // mc 结束码正常为 0，按「填结束码」口径保留
                 func_code: if protocol == "mc" {
                     Some(code as i32)
                 } else {

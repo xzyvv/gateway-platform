@@ -38,7 +38,7 @@ pub(super) fn spawn_register_scan(
     tokio::spawn(async move {
         // 租约整体使用：`session` 字段内已绑定互斥守卫，捕获它即连守卫一起进任务
         let protocol = lease.bus.protocol.to_ascii_lowercase();
-        // mc/fins 自建 TCP 连接，不走总线裸帧 exchange；其余协议沿用 Modbus RTU 帧探测
+        // mc 自建 TCP 连接，不走总线裸帧 exchange；其余协议沿用 Modbus RTU 帧探测
         let area = area_for(&protocol, &reg_type);
         let probe = area.map(|_| WordProbe::new(&lease.bus, timeout_ms));
         let started = std::time::Instant::now();

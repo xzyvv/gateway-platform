@@ -277,39 +277,6 @@ fn queue_problem_uses_single_health_verdict() {
     assert!(got.contains(&"QUEUE_BACKPRESSURE".to_string()));
 }
 
-/// 语义拆分回归：内置模拟消费者**没有 MQTT 客户端**，但它照样 dequeue → ack
-/// 队列。因此队列等级判定必须看 `has_north_consumer`，不能看 `mqtt_configured`
-/// ——否则「有消费者在消费」会被误判成「本地历史存量」。
-#[test]
-fn sim_consumer_without_mqtt_still_counts_as_consumer() {
-    let input = HealthProblemInput {
-        mqtt_configured: false,
-        mqtt_connected: false,
-        // 模拟消费者在跑，但没配 MQTT
-        has_north_consumer: true,
-        max_queue_rows: 1_000_000,
-        queue_len: 149_668,
-        buses: &[],
-        disk_level: DiskLevel::Ok,
-        disk_free_pct: Some(50.0),
-        queue_evicted_rows: 0,
-        queue_evicted_undelivered_rows: 0,
-    };
-    let got = codes(&input);
-    assert!(
-        got.contains(&"QUEUE_BACKPRESSURE".to_string()),
-        "有消费者时必须是背压: {:?}",
-        got
-    );
-    assert!(
-        !got.contains(&"QUEUE_LOCAL_HISTORY".to_string()),
-        "有消费者时不得报本地历史存量: {:?}",
-        got
-    );
-    // 没配 MQTT 就不该报 MQTT 断开
-    assert!(!got.contains(&"MQTT_DISCONNECTED".to_string()));
-}
-
 /// 反向回归：MQTT 客户端存在但队列无消费者时（MQTT publish 循环尚未起，
 /// 或已被停用），存量仍是本地历史语义——两个语义各自独立生效。
 #[test]

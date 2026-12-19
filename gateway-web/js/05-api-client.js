@@ -226,11 +226,9 @@
     saveTemplate(template){ return this.request('POST', '/templates', template); },
     deleteTemplate(name){ return this.request('DELETE', '/templates/' + encodeURIComponent(name)); },
     getStatus(){ return this.request('GET', '/status'); },
-    getDevices(){ return this.request('GET', '/devices'); },
     getPoints(devId){ return this.request('GET', '/devices/' + encodeURIComponent(devId) + '/points'); },
     getTemplates(){ return this.request('GET', '/templates'); },
     /* 报警规则 / 事件：后端 CRUD + 当前触发与最近事件查询 */
-    getAlarmRules(){ return this.request('GET', '/alarm-rules'); },
     saveAlarmRules(rules){ return this.request('PUT', '/alarm-rules', { rules: rules || [] }); },
     getAlarmEvents(limit){ return this.request('GET', '/alarm-events' + query({ limit: limit || 100 })); },
     /* 当前告警（概览「当前告警」卡片）：GET /api/alarm-events/active?limit=&level= */
@@ -241,13 +239,11 @@
     },
     /* 北向多目标 / 场景预设持久化（先落盘 + 单 MQTT / 单 Webhook 生效） */
     getNorthStatus(){ return this.request('GET', '/north/status'); },
-    getNorthTargets(){ return this.request('GET', '/north/targets'); },
     saveNorthTargets(targets){ return this.request('PUT', '/north/targets', { targets: targets || [] }); },
     /* 北向目标网络连通检测：后端真实 DNS 解析 + TCP 连接（非 ICMP Ping，不发业务载荷） */
     testNorthConnectivity(host, port){
       return this.request('POST', '/north/connectivity-test', { host: String(host || '').trim(), port: Number(port) });
     },
-    getNorthPresets(){ return this.request('GET', '/north/presets'); },
     saveNorthPresets(presets){ return this.request('PUT', '/north/presets', { presets: presets || [] }); },
     /* 历史数据：后端单点位查询 GET /api/history?point_id=&start=&end=&limit=&downsample= */
     getHistory(params){ return this.request('GET', '/history' + query(params)); },
@@ -337,7 +333,6 @@
       if(m) { try{ filename = decodeURIComponent(m[1]); }catch(e){ filename = m[1]; } }
       return { blob: blob, headers: outHeaders, filename: filename };
     },
-    getMetricsText(){ return this.requestText('GET', '/metrics'); },
     /* P1-A：点位立即读取 / 回收站 / 批量工具 / 虚拟点位 */
     readPoint(id){ return this.request('GET', '/points/' + encodeURIComponent(id) + '/read'); },
     getPointTrash(){ return this.request('GET', '/point-trash'); },
@@ -348,10 +343,8 @@
     createVirtualPoint(payload){ return this.request('POST', '/point-tools/virtual', payload); },
     updateVirtualPoint(id, payload){ return this.request('PUT', '/point-tools/virtual/' + encodeURIComponent(id), payload); },
     deleteVirtualPoint(id){ return this.request('DELETE', '/point-tools/virtual/' + encodeURIComponent(id)); },
-    recalcVirtualPoint(id){ return this.request('POST', '/point-tools/virtual/' + encodeURIComponent(id) + '/recalc'); },
     findReplaceSearch(keyword, scope){ return this.request('POST', '/point-tools/find-replace/search', { keyword: keyword, scope: scope || 'all' }); },
     findReplaceApply(ids, field, from, to){ return this.request('POST', '/point-tools/find-replace/apply', { ids: ids || [], field: field, from: from, to: to }); },
-    getOffsetPoints(){ return this.request('GET', '/point-tools/offset'); },
     applyOffset(ids, offset){ return this.request('POST', '/point-tools/offset/apply', { ids: ids || [], offset: Number(offset) || 0 }); },
     getCloneDevices(){ return this.request('GET', '/point-tools/clone/devices'); },
     applyClone(sourceDeviceId, targetDeviceIds, nameSuffix){
@@ -387,16 +380,11 @@
     getAutoDetectResult(id){ return this.request('GET', '/protocol-tools/auto-detect/run/' + encodeURIComponent(id)); },
     stopAutoDetect(id){ return this.request('POST', '/protocol-tools/auto-detect/run/' + encodeURIComponent(id) + '/stop'); },
     scanSlaves(payload){ return this.request('POST', '/protocol-tools/slave-scan', payload); },
-    getRegisterScans(){ return this.request('GET', '/protocol-tools/register-scan'); },
     startRegisterScan(payload){ return this.request('POST', '/protocol-tools/register-scan', payload); },
     getRegisterScan(id){ return this.request('GET', '/protocol-tools/register-scan/' + encodeURIComponent(id)); },
-    deleteRegisterScan(id){ return this.request('DELETE', '/protocol-tools/register-scan/' + encodeURIComponent(id)); },
     generateRegisterSuggestions(id){ return this.request('POST', '/protocol-tools/register-scan/' + encodeURIComponent(id) + '/suggestions'); },
     getProtocolPackets(params){ return this.request('GET', '/protocol-tools/packet-capture/packets' + query(params || {})); },
     clearProtocolPackets(){ return this.request('POST', '/protocol-tools/packet-capture/clear'); },
-    getReplaySessions(){ return this.request('GET', '/protocol-tools/packet-replay/sessions'); },
-    executeReplaySession(id, payload){ return this.request('POST', '/protocol-tools/packet-replay/sessions/' + encodeURIComponent(id) + '/execute', payload); },
-    deleteReplaySession(id){ return this.request('DELETE', '/protocol-tools/packet-replay/sessions/' + encodeURIComponent(id)); },
     getSimulatorStatus(){ return this.request('GET', '/protocol-tools/simulator/status'); },
     getSimulatorRegisters(){ return this.request('GET', '/protocol-tools/simulator/registers'); },
     startSimulator(payload){ return this.request('POST', '/protocol-tools/simulator/start', payload); },
@@ -991,10 +979,8 @@
     getStatus(){ return state.mode === 'live' ? GwApi.getStatus() : MockRepository.getStatus(); },
     getSystem(){ return state.mode === 'live' ? Promise.reject(new GwApiError(501, { code:'E_NOT_IMPLEMENTED', message:'live 模式无 /system 读写接口，请使用 GwApi.getVersion/getNtpStatus/getDiagnosticsGateway 等只读接口' })) : MockRepository.getSystem(); },
     patchSystem(patch){ return state.mode === 'live' ? Promise.reject(new GwApiError(501, { code:'E_NOT_IMPLEMENTED', message:'live 模式无 /system 写接口，系统配置页仅只读' })) : MockRepository.patchSystem(patch); },
-    getDevices(){ return state.mode === 'live' ? GwApi.getDevices() : MockRepository.getDevices(); },
     getPoints(devId){ return state.mode === 'live' ? GwApi.getPoints(devId) : MockRepository.getPoints(devId); },
     putPoints(devId, points){ return state.mode === 'live' ? Promise.reject(new GwApiError(501, { code:'E_NOT_IMPLEMENTED', message:'live 模式无批量 PUT 点位接口，请使用 GwApi.createPoint/updatePoint/deletePoint' })) : MockRepository.putPoints(devId, points); },
-    getAlarmRules(){ return state.mode === 'live' ? Promise.reject(new GwApiError(501, { code:'E_NOT_IMPLEMENTED', message:'live 模式后端无 alarm-rules CRUD 接口' })) : MockRepository.getAlarmRules(); },
     getForwardTargets(){ return state.mode === 'live' ? Promise.reject(new GwApiError(501, { code:'E_NOT_IMPLEMENTED', message:'live 模式后端无 forward-targets CRUD 接口' })) : MockRepository.getForwardTargets(); },
     getTemplates(){ return state.mode === 'live' ? GwApi.getTemplates() : MockRepository.getTemplates(); },
     getHistory(params){ return state.mode === 'live' ? GwApi.getHistory(params) : liveOnly('getHistory'); },

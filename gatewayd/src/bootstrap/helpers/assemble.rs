@@ -1,4 +1,4 @@
-//! 装配阶段辅助函数（Step 12-13：Scheduler/GatewayRuntime/AppState/Web/北向/报警/透传 + 优雅停机）
+//! 装配阶段辅助函数（Step 12-13：Scheduler/GatewayRuntime/AppState/Web/北向/报警 + 优雅停机）
 //!
 //! 对应 bootstrap 三段拆分中的 GatewayHandles 阶段，以及停机序列。
 //!
@@ -6,7 +6,7 @@
 //! - 本文件：AppState 组装、Step 12-13 装配主流程
 //! - `deps`：AppState 重依赖（诊断 / 磁盘历史）与 Outbox 待发统计门面
 //! - `web`：WebConfig 准备与 Web Server 启动
-//! - `services`：报警引擎与透传模式启动
+//! - `services`：报警引擎启动
 
 use std::sync::Arc;
 
@@ -16,7 +16,6 @@ use tracing::info;
 use gateway_api::web::AppState;
 use gateway_core::config::{ConfigLoader, GatewayConfig, WebConfig};
 use gateway_core::engine::metrics::Metrics;
-use gateway_core::north::server::{MqttPacketPassthrough, NorthServer};
 use gateway_core::runtime::{GatewayComponents, GatewayRuntime};
 use gateway_core::south::bus::SerialManager;
 use gateway_core::south::scheduler::Scheduler;
@@ -26,7 +25,7 @@ mod services;
 mod web;
 
 pub(crate) use deps::{build_app_state_dependencies, AppDeps};
-pub(crate) use services::{start_alarm_engine, start_passthrough_mode};
+pub(crate) use services::start_alarm_engine;
 #[allow(unused_imports)] // 部分入口供 bootstrap 其它模块按原路径引用
 pub(crate) use web::{
     config_loader_arc, generate_default_web_token, prepare_web_config, start_web_server,
@@ -52,14 +51,11 @@ pub(crate) struct AppStateInputs<'a> {
     pub(crate) deps: AppDeps,
     pub(crate) web_cfg: &'a WebConfig,
     pub(crate) gateway: &'a Arc<GatewayRuntime>,
-    pub(crate) passthrough_manager: &'a Option<Arc<MqttPacketPassthrough>>,
-    pub(crate) north_servers: Vec<Arc<dyn NorthServer>>,
-    pub(crate) cellular: Option<Arc<gateway_core::platform::cellular::CellularManager>>,
-    /// 审计日志实例（由 bootstrap 提前创建，同时注入北向 Server 与 AppState）
+    /// 审计日志实例（由 bootstrap 提前创建并注入 AppState）
     pub(crate) audit: Arc<gateway_core::engine::audit::AuditLog>,
 }
 
-/// 构造 AppState：把 chain / north / deps / web_cfg / gateway / passthrough 聚合到
+/// 构造 AppState：把 chain / north / deps / web_cfg / gateway 聚合到
 /// 单一共享状态中。
 pub(crate) fn build_app_state(inputs: AppStateInputs<'_>) -> Arc<AppState> {
     let AppStateInputs {
@@ -71,9 +67,6 @@ pub(crate) fn build_app_state(inputs: AppStateInputs<'_>) -> Arc<AppState> {
         deps,
         web_cfg,
         gateway,
-        passthrough_manager,
-        north_servers,
-        cellular,
         audit,
     } = inputs;
     use gateway_api::web::types::{ConfigRefs, NorthRefs, PlatformRefs, SouthRefs};
@@ -88,10 +81,7 @@ pub(crate) fn build_app_state(inputs: AppStateInputs<'_>) -> Arc<AppState> {
         north: NorthRefs {
             cert_manager: Arc::new(north.cert_manager.clone()),
             gateway: gateway.clone(),
-            north_servers: north_servers.clone(),
             north_dispatcher: north.north_dispatcher.clone(),
-            // 模拟消费者实例（恒存在）：Web 侧的状态接口与启停接口操作的就是它。
-            sim_consumer: north.sim_consumer.clone(),
             // 北向队列观测句柄：/apin 从这里读积压/背压，不新增后台采样任务。
             north_feed: north.pipeline.north_sender(),
             // Outbox 待发统计门面：独立打开 outbox 库（同文件第二连接，WAL 下安全）。
@@ -102,16 +92,14 @@ pub(crate) fn build_app_state(inputs: AppStateInputs<'_>) -> Arc<AppState> {
             scheduler: scheduler.clone(),
             queue: north.queue.clone(),
             realtime_bus: north.realtime_bus.clone(),
-            passthrough: passthrough_manager.clone(),
         },
         platform: PlatformRefs {
             ntp: chain.ntp.clone(),
-            cellular,
             diagnostics: deps.diagnostics.clone(),
             metrics: deps.metrics.clone(),
             disk_history: deps.disk_history.clone(),
             heal_events: Arc::new(gateway_api::web::heal::HealEventStore::new()),
-            // S2: 跨平台审计日志路径（与北向 Server 写回共用同一实例）
+            // S2: 跨平台审计日志路径
             audit,
             rate_rules: deps.rate_rules.clone(),
             quality_rule_store: deps.quality_rule_store.clone(),
@@ -167,7 +155,6 @@ pub(crate) async fn assemble_and_start_services(
         serial_mgr: SerialManager::new(),
         metrics: gateway_metrics.clone(),
         disk_status: disk_status.clone(),
-        convert: north.convert.clone(),
         virtual_points: north.virtual_points.clone(),
     }));
 
@@ -194,34 +181,13 @@ pub(crate) async fn assemble_and_start_services(
 
     let web_cfg = prepare_web_config(config)?;
 
-    let passthrough_manager: Option<Arc<MqttPacketPassthrough>> = if config.mqtt.enabled {
-        north.mqtt.clone().map(|mqtt_client| {
-            MqttPacketPassthrough::new(mqtt_client, gateway.clone(), &config.mqtt.topic)
-        })
-    } else {
-        None
-    };
-
-    // ===== Step 13f: 蜂窝模块（仅配置 enabled 时构造并启动）=====
-    // 此前 PlatformRefs.cellular 硬编码 None：cellular 配置可写、可校验、可计费，
-    // 但运行时从不实例化，`/api/cellular/status` 永远为空。此处按 enabled 构造并启动
-    // （非 Linux 平台只跑 monitor/failover），实例交由 graceful_shutdown 统一停机。
-    let cellular: Option<Arc<gateway_core::platform::cellular::CellularManager>> =
-        config.cellular.clone().filter(|c| c.enabled).map(|cfg| {
-            let mgr = gateway_core::platform::cellular::CellularManager::new(cfg);
-            mgr.clone().start();
-            info!("cellular manager started");
-            mgr
-        });
-
-    // ===== Step 13c: 协议转换层（南向采集 -> 北向服务）=====
+    // ===== Step 13c: 北向服务启动 =====
     //
-    // 审计实例提前到北向 Server 启动之前：OPC UA 写回需要与 AppState 共用
-    // 同一个 AuditLog（同一个写线程/文件句柄），避免两个实例并发写同一文件。
+    // 审计实例在 Web / 北向服务装配前创建，供 AppState 与自治组件共用同一 AuditLog。
     let audit = Arc::new(gateway_core::engine::audit::AuditLog::new(
         std::path::PathBuf::from(default_audit_log()),
     ));
-    let (north_servers, north_dispatcher_run) = start_north_servers(
+    let north_dispatcher_run = start_north_runtime(
         config,
         &north.north_dispatcher,
         &north.cert_pair,
@@ -240,9 +206,6 @@ pub(crate) async fn assemble_and_start_services(
         deps,
         web_cfg: &web_cfg,
         gateway: &gateway,
-        passthrough_manager: &passthrough_manager,
-        north_servers: north_servers.clone(),
-        cellular: cellular.clone(),
         audit: audit.clone(),
     });
 
@@ -259,11 +222,6 @@ pub(crate) async fn assemble_and_start_services(
         &config.mqtt.topic,
         gateway_metrics.clone(),
     );
-
-    // ===== Step 13e: 透传模式（透明传输）=====
-    // r73-SD1：捕获 MqttPacketPassthrough + run 句柄，透传到停机序。
-    let (passthrough, passthrough_run) =
-        start_passthrough_mode(&passthrough_manager, &config.mqtt.topic);
 
     // ===== 后台监控任务 =====
     // Bug 85: spawn_disk_monitor 内部使用 spawn_supervised（self-recovery），
@@ -289,26 +247,19 @@ pub(crate) async fn assemble_and_start_services(
     };
 
     // P3：统一北向通道表——顺序即停机序：webhook（NorthProcessing 已装入，
-    // mem::take 保持原顺序）-> 报警引擎 -> 透传管理器。
+    // mem::take 保持原顺序）-> 报警引擎。
     let mut north_channels = std::mem::take(&mut north.channels);
     north_channels.extend(NorthChannel::new(
         "alarm engine",
         alarm_engine,
         alarm_engine_run,
     ));
-    north_channels.extend(NorthChannel::new(
-        "passthrough",
-        passthrough,
-        passthrough_run,
-    ));
 
     Ok((
         app_state,
         GatewayHandles {
             scheduler,
-            north_servers,
             health_handles,
-            cellular,
             self_heal,
             // r66-SD1：NorthDispatcher run 循环 JoinHandle（fan-out 退出等待）。
             north_dispatcher_run: Some(north_dispatcher_run),

@@ -73,7 +73,7 @@ pub struct DebugLease {
 #[cfg(test)]
 impl DebugLease {
     /// 单元测试用租约：guard 为独立互斥锁（不占进程级总线锁表）。
-    /// 回放循环只用 handle；bus 字段填最小占位配置。
+    /// 调试发送循环只用 handle；bus 字段填最小占位配置。
     pub(crate) fn for_test(handle: Arc<dyn DebugBusTrait>) -> Self {
         let guard = Arc::new(Mutex::new(()))
             .try_lock_owned()

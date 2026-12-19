@@ -1,8 +1,7 @@
 # 前端架构（gateway-web/，原生 HTML/CSS/JS）
 
-> 状态（2026-12-16）：`gateway-web/` 已并入仓库并由 `gatewayd` 同源静态托管。
-> 本页描述当前实际实现；旧的 Vue 3 + Vite 前端已从仓库删除，其技术栈与视觉规范留档于
-> [`docs/legacy-frontend/`](../legacy-frontend/)，仅作历史参考，不再代表现状。
+> 状态（2026-12-19）：`gateway-web/` 已并入仓库并由 `gatewayd` 同源静态托管。
+> 本页描述当前实际实现；旧的 Vue 3 + Vite 前端已从仓库删除（历史版本见 git tag `frontend-legacy-final`）。
 > 字段映射、能力矩阵与部署细节见 [`docs/frontend-integration.md`](../frontend-integration.md)。
 
 ---
@@ -80,7 +79,7 @@
 - 报警判定 `alarmTriggerList/alarmSyncEvents` 在 live 返回空，禁止用模拟采样伪造告警与日志；
 - **报警配置页（原 P2-A 阈值告警视图已删除）**：`renderAlarm` 两种模式统一渲染原「报警规则」页面（规则列表 / 规则详情 / 触发与上送判定 / 批量新建）；live 下规则表由配置 `alarm_rules` 驱动，增删改/启停/批量/恢复默认统一 `PUT /api/alarm-rules` 持久化并热更新规则引擎，触发中标记来自 `/api/alarm-events` 活动报警；`alarmSyncEvents` 在 live 返回 0 不产生前端假告警；
 - **北向配置页（原 P2-B 单目标视图已删除）**：`renderForward` 两种模式统一渲染原「数据上送」页面（上送目标 / 目标与参数 / 上送规则 / 场景预设 / 数据格式预览）；live 下目标与自定义预设分别持久化到 `north_targets / north_presets`（页面写入通过指纹对比统一 `PUT`），仅首条启用的 MQTT 与 Webhook 目标映射运行配置并如实提示需重启项；
-- **工具箱精简（7 个入口）**：删除低价值/重复的串口调试助手（本地模拟）、端口扫描（仅读配置）、点表导出（点位页已支持 CSV 导出），并同步删除后端诊断接口中未使用的总线端点探测 `serial_ports`；探测类合并为「设备探测」（子页签：从站扫描 / 参数确认 / 寄存器扫描+点位建议），复用 `/api/protocol-tools/*` 与 start→轮询；「报文解析」内合并寄存器计算，「协议辅助」保留时间戳转换；保留核心入口：设备探测、报文发送、报文解析、抓包与回放、从站模拟器、IEC104 IOA 读取、协议辅助（mock 下仅本地 2 项）；
+- **工具箱精简（7 个入口）**：删除低价值/重复的串口调试助手（本地模拟）、端口扫描（仅读配置）、点表导出（点位页已支持 CSV 导出），并同步删除后端诊断接口中未使用的总线端点探测 `serial_ports`；探测类合并为「设备探测」（子页签：从站扫描 / 参数确认 / 寄存器扫描+点位建议），复用 `/api/protocol-tools/*` 与 start→轮询；「报文解析」内合并寄存器计算，「协议辅助」保留时间戳转换；保留核心入口：设备探测、报文发送、报文解析、抓包、从站模拟器、IEC104 IOA 读取、协议辅助（mock 下仅本地 2 项）；
 - 系统配置页不再展示 `SYS_DEFAULT` 演示值，字段全部来自后端。
 - **P3 质量规则 / 访问控制**：`48-governance.js` 提供两个后端治理页面（侧边栏入口两种模式常显；mock 下渲染「需实时模式」说明与切换引导，不提供假保存）：
   - 质量规则：`/api/quality/rules` 列表/统计/新建/编辑/启停/删除，条件切换 range(min/max)/rate(maxRate)/nan，保存后热重装管道并刷新；提示全局规则与 stale 已拒绝；
@@ -115,7 +114,7 @@ cargo test --lib                              # 后端核心库单测
 cargo test -p gateway-api --lib               # Web API 单测
 ```
 
-- `regression.mjs` 自动用临时目录 + 临时配置启动 `gatewayd`（清理 `GATEWAY_*` 环境变量，复制内置模板到临时目录，动态端口），覆盖：静态入口与缓存头、匿名读 401/登录/坏 token/whoami、配置与模板读取、设备/点位/模板 CRUD、点位 `description`/`enabled` 落库与停用点不进入调度、整包地址互换校验/保存、config validate、写点位回执、历史查询、总线暂停/恢复、version/ntp/diagnostics/stats/logs/metrics、日志 tail、realtime 与 logs 的 WS 子协议握手；P1 新增立即读取、回收站 list/restore/purge/清空、虚拟点位 CRUD/recalc、查找替换/地址偏移/克隆、证书/看门狗/健康报告/磁盘历史/总线负载/审计过滤、历史导出响应头、NTP 安全子集整包落盘、改密与 token 轮换；P2 新增点位阈值 `alarm_high/alarm_low` 落库与清空、北向状态/连通检测/Webhook 测试、协议清单/字段字典/预置帧/抓包/暂停总线后真实下发回执/从站扫描缺参拒绝/寄存器扫描列表/IEC104 空 IOA 拒绝/模拟器启动-改寄存器-停止；P3 删除新增 42 个已下线端点回归（返回 404/405），并新增质量规则/访问控制页面接口回归（共 108 项断言）；不触碰仓库配置与数据文件。
+- `regression.mjs` 自动用临时目录 + 临时配置启动 `gatewayd`（清理 `GATEWAY_*` 环境变量，复制内置模板到临时目录，动态端口），覆盖：静态入口与缓存头、匿名读 401/登录/坏 token/whoami、配置与模板读取、设备/点位/模板 CRUD、点位 `description`/`enabled` 落库与停用点不进入调度、整包地址互换校验/保存、config validate、写点位回执、历史查询、总线暂停/恢复、version/ntp/diagnostics/stats/logs/metrics、日志 tail、realtime 与 logs 的 WS 子协议握手；P1 新增立即读取、回收站 list/restore/purge/清空、虚拟点位 CRUD、查找替换/地址偏移/克隆、证书/看门狗/健康报告/磁盘历史/总线负载/审计过滤、历史导出响应头、NTP 安全子集整包落盘、改密与 token 轮换；P2 新增点位阈值 `alarm_high/alarm_low` 落库与清空、北向状态/连通检测、协议清单/字段字典/预置帧/抓包/暂停总线后真实下发回执/从站扫描缺参拒绝/IEC104 空 IOA 拒绝/模拟器启动-改寄存器-停止；P3 删除新增 42 个已下线端点回归（返回 404/405），并新增质量规则/访问控制页面接口回归（全部断言通过）；不触碰仓库配置与数据文件。
 - 也可用 `--base-url` + `--token` 复用已有实例（此时匿名读/登录断言按实例配置跳过或仍验证）。
 
 ### 6.2 浏览器手工回归口径
@@ -134,7 +133,7 @@ cargo test -p gateway-api --lib               # Web API 单测
 | live 报警配置 | 侧边栏「报警配置」可进入；原「报警规则」布局完整可用：规则 CRUD/启停/复制/批量/恢复默认持久化到 `alarm_rules` 并热更新引擎，触发状态来自后端活动报警，不伪造事件 |
 | live 北向配置 | 侧边栏「北向配置」可进入；原「数据上送」布局完整可用：目标（含规则）/自定义预设持久化到 `north_targets / north_presets`，仅首条启用 MQTT 与 Webhook 目标驱动运行时并提示需重启项 |
 | 治理页面 | 侧边栏「质量规则」「访问控制」两种模式常显；live 下质量规则可新建/编辑/启停/删除（range/rate/nan）并提示全局生效，访问控制可维护限流规则、查看统计卡片与访问日志（筛选/limit/仅 429）；mock 下展示「需实时模式」说明与「切换到实时模式并登录」按钮，不提供假保存 |
-| live 后端工具箱 | 工具箱出现 7 个「后端真实」工具卡；报文发送可暂停/恢复总线并输出请求/响应/错误；自动识别与寄存器扫描可轮询显示进度并中止；从站扫描输出在线地址表；抓包刷新/清空与回放输出逐帧比对；从站模拟器可启动/改寄存器/停止；IEC104 按 IOA 返回命中/未命中 null/全站快照 |
+| live 后端工具箱 | 工具箱出现 7 个「后端真实」工具卡；报文发送可暂停/恢复总线并输出请求/响应/错误；自动识别与寄存器扫描可轮询显示进度并中止；从站扫描输出在线地址表；抓包刷新/清空输出实时帧快照；从站模拟器可启动/改寄存器/停止；IEC104 按 IOA 返回命中/未命中 null/全站快照 |
 | mock 回归 | `?api=mock` 无登录层、保留模拟徽标/趋势与模拟历史、系统可编辑、北向/报警仍为离线演示视图、工具箱仅 6 个本地工具（不含后端真实卡）、日志有演示事件；live 专属菜单项（写入值/批量写入/回收站/批量工具/抽屉读值）隐藏且无 JS 错误 |
 
 ---
@@ -143,4 +142,4 @@ cargo test -p gateway-api --lib               # Web API 单测
 
 - `gateway-web/contracts/` 为冻结的 v1.0 **目标设计契约**（`/api/v1`、camelCase、If-Match、cookie/CSRF、alarm-rules/forward-targets 等），当前实现不按该契约访问，详见 [`docs/frontend-integration.md`](../frontend-integration.md) §7。
 - 系统配置安全子集、报警规则 CRUD/事件、北向多目标（单目标生效）/预设、概览采集趋势、历史多点叠加均已接通 live；OS 网络配置写接口、多目标并行运行时等后端未提供能力仍明确说明 / 禁用；质量规则与访问控制已建 live 页面（`48-governance.js`）。
-- 旧 Vue 前端的构建/测试命令（`npm run build/test/e2e`）已不适用于当前 `gateway-web/`。
+- 旧 Vue 前端及其构建/测试命令已不适用于当前 `gateway-web/`。

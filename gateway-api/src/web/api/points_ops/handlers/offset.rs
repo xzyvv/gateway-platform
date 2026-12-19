@@ -8,48 +8,16 @@ use std::sync::Arc;
 
 use axum::{extract::State, Json};
 use gateway_core::config::{modbus_display_address, PointConfig};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::web::error_codes as codes;
 use crate::web::types::{ApiError, ApiResponse, AppState};
-
-#[derive(Serialize, ts_rs::TS)]
-#[ts(export)]
-pub struct OffsetPointView {
-    pub id: String,
-    pub name: String,
-    pub old_addr: u16,
-    pub new_addr: u16,
-    pub data_type: String,
-    pub selected: bool,
-}
 
 #[derive(Deserialize)]
 pub(crate) struct ApplyOffsetRequest {
     pub ids: Vec<String>,
     /// 地址偏移量，可正可负
     pub offset: i64,
-}
-
-pub(crate) async fn offset_list(
-    State(state): State<Arc<AppState>>,
-) -> Result<Json<ApiResponse<Vec<OffsetPointView>>>, ApiError> {
-    let cfg = state.config.load_full();
-    let views: Vec<OffsetPointView> = cfg
-        .points
-        .iter()
-        // B11：仅 Modbus 点位支持 address_num 偏移；列出不支持偏移的点位会诱导误选。
-        .filter(|p| offset_supported(p))
-        .map(|p| OffsetPointView {
-            id: p.id.clone(),
-            name: p.name.clone().unwrap_or_else(|| p.id.clone()),
-            old_addr: p.address_num.unwrap_or(0),
-            new_addr: p.address_num.unwrap_or(0),
-            data_type: p.data_type.clone().unwrap_or_else(|| "f32".into()),
-            selected: false,
-        })
-        .collect();
-    Ok(Json(ApiResponse::ok(views)))
 }
 
 /// 该点位是否支持按 `address_num` 做数值偏移（仅 Modbus）。

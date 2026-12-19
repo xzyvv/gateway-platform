@@ -21,7 +21,6 @@ use std::path::PathBuf;
 /// - `v0_minimal`：无 `schema_version` 的历史最小配置（走 v0→v1 迁移）
 /// - `v1_mqtt_ntp`：带 MQTT + NTP 的常见配置
 /// - `bus_reconnect_backoff`：显式 `reconnect_backoff` + 默认退避的混合总线 + 一个完整点位
-/// - `cellular_legacy`：**早于** 6 个阶段超时字段存在的 4G 配置（验证默认值补齐）
 /// - `unknown_legacy_fields`：带未知字段（模拟跨版本写入）——必须被容忍
 const FIXTURES: &[(&str, &str)] = &[
     (
@@ -35,10 +34,6 @@ const FIXTURES: &[(&str, &str)] = &[
     (
         "bus_reconnect_backoff",
         include_str!("fixtures/config/bus_reconnect_backoff.json"),
-    ),
-    (
-        "cellular_legacy",
-        include_str!("fixtures/config/cellular_legacy.json"),
     ),
     (
         "unknown_legacy_fields",

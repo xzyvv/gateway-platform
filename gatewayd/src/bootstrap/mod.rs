@@ -80,15 +80,7 @@ pub(crate) struct NorthProcessing {
     pub(crate) cert_manager: gateway_core::crypto::cert::CertManager,
     pub(crate) cert_pair: Option<gateway_core::crypto::cert::CertPair>,
     pub(crate) mqtt: Option<Arc<gateway_core::north::mqtt::MqttClient>>,
-    /// 内置模拟消费者（**恒为 Some**）。
-    ///
-    /// 配置里的 `enabled` 只表示「启动时是否自动拉起」，运行期开关由 API
-    /// 控制，故实例始终存在。「队列是否有消费者」以 `is_running()` 的实际
-    /// 运行态判定——启动时未拉起（配置未启用 / MQTT 已启用）就不算消费者。
-    pub(crate) sim_consumer: Arc<gateway_core::north::sim_consumer::SimConsumer>,
     pub(crate) pipeline: Arc<gateway_core::pipeline::ProcessingPipeline>,
-    /// C1: 协议转换模板引擎（与 pipeline 共享同一实例；GatewayRuntime 持有用于热重载 swap）
-    pub(crate) convert: Arc<gateway_core::pipeline::ConvertEngine>,
     /// 虚拟点位引擎（与 pipeline 共享同一实例；GatewayRuntime 持有用于热重载 swap 与 API 查询）
     pub(crate) virtual_points: Arc<gateway_core::pipeline::VirtualPointEngine>,
     /// 数据质量规则运行时（与 pipeline 共享同一实例；PlatformRefs 把它作为
@@ -97,23 +89,20 @@ pub(crate) struct NorthProcessing {
     pub(crate) realtime_bus: Arc<gateway_core::pipeline::RealtimeBus>,
     pub(crate) north_dispatcher: Arc<gateway_core::north::NorthDispatcher>,
     /// P3：北向 run 循环通道表（webhook 等，非 Clone 的 JoinHandle）；
-    /// 装配阶段补充报警/透传后交给 graceful_shutdown 统一停机。
+    /// 装配阶段补充报警引擎后交给 graceful_shutdown 统一停机。
     pub(crate) channels: Vec<NorthChannel>,
 }
 
 /// 网关服务句柄（Step 12-13 产物）：主函数等待退出与优雅停机时使用。
 pub(crate) struct GatewayHandles {
     pub(crate) scheduler: Arc<gateway_core::south::scheduler::Scheduler>,
-    pub(crate) north_servers: Vec<Arc<dyn gateway_core::north::server::NorthServer>>,
     pub(crate) health_handles: Vec<tokio::task::JoinHandle<()>>,
-    /// 蜂窝模块实例（仅配置 enabled 时 Some），停机时交给 graceful_shutdown。
-    pub(crate) cellular: Option<Arc<gateway_core::platform::cellular::CellularManager>>,
     /// 自愈执行器停机句柄（仅 [self_heal] opt-in 启用时 Some），停机时交给 graceful_shutdown。
     pub(crate) self_heal: Option<SelfHealShutdown>,
     /// r66-SD1：NorthDispatcher run 循环 JoinHandle，停机时在 shutdown_token
     /// 触发后 await 其退出——确保 fan-out task 真正停掉再推进停机序。
     pub(crate) north_dispatcher_run: Option<tokio::task::JoinHandle<()>>,
-    /// P3：北向 run 循环通道表（webhook / 报警 / 透传），
+    /// P3：北向 run 循环通道表（webhook / 报警），
     /// 停机序按表顺序统一 stop + await。
     pub(crate) north_channels: Vec<NorthChannel>,
     /// r74-SD1：Web 优雅停机信号（step 13a 必 Some），停机序**最前**触发，
@@ -171,7 +160,7 @@ pub async fn run_with_config_path(config_path: &str) -> Result<()> {
     // （非 Clone，只能 move 给 ShutdownInputs）。
     let mut north = init_north_and_processing(&config, &chain, metrics.clone()).await?;
 
-    // ===== Step 12-13: 组装并启动服务（Scheduler/GatewayRuntime/AppState/Web/北向/报警/透传）=====
+    // ===== Step 12-13: 组装并启动服务（Scheduler/GatewayRuntime/AppState/Web/北向/报警）=====
     let (app_state, handles) =
         assemble_and_start_services(&config, &chain, &mut north, &config_loader, metrics.clone())
             .await?;
@@ -258,9 +247,7 @@ pub async fn run_with_config_path(config_path: &str) -> Result<()> {
     // ===== 优雅停机 =====
     let GatewayHandles {
         scheduler,
-        north_servers,
         health_handles,
-        cellular,
         self_heal,
         // r66-SD1：NorthDispatcher run 循环 JoinHandle（始终 Some）。
         north_dispatcher_run,
@@ -276,14 +263,12 @@ pub async fn run_with_config_path(config_path: &str) -> Result<()> {
         north_dispatcher: north.north_dispatcher.clone(),
         mqtt: north.mqtt.clone(),
         queue: north.queue.clone(),
-        cellular,
         health_handles,
-        north_servers,
         self_heal,
         // r66-SD1：NorthDispatcher run 循环 JoinHandle，
         // graceful_shutdown 在 north_dispatcher.shutdown_token() 后 await。
         north_dispatcher_run,
-        // P3：北向 run 循环通道表（webhook / 报警 / 透传）。
+        // P3：北向 run 循环通道表（webhook / 报警）。
         north_channels,
         // r74-SD1：Web 停机信号 + run 句柄——停机序最前触发优雅停机。
         web_shutdown,

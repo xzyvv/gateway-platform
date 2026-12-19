@@ -1,13 +1,12 @@
 //! 协议工具写接口集成测试（决策清单 P1-4 补差集）
 //!
-//! 覆盖 `docs/api-surface.md` 中此前无测试的 14 个写端点：
-//! - 转换规则：POST / PUT / DELETE / POST toggle
+//! 覆盖 `docs/api-surface.md` 中协议工具写端点：
 //! - 抓包：POST /api/protocol-tools/packet-capture/clear
 //! - 报文编辑器：POST /api/protocol-tools/packet-editor/send
-//! - 回放会话：POST /api/protocol-tools/packet-replay/sessions、DELETE .../:id
 //! - 自动探测：POST /api/protocol-tools/auto-detect/run/:id/stop
-//! - 寄存器扫描：DELETE /api/protocol-tools/register-scan/:id、POST .../:id/suggestions
+//! - 寄存器扫描：POST .../:id/suggestions（坏扫描 id → 404）
 //! - 从站模拟器：POST start / stop、PUT /simulator/registers/:addr
+//! - IEC104 按 IOA 直读：POST /api/protocol-tools/iec104/ioa-read
 
 mod common;
 
@@ -69,26 +68,6 @@ fn current_config(state: &Arc<gateway_api::web::AppState>) -> GatewayConfig {
     state.config.load_full().as_ref().clone()
 }
 
-fn rule_json(id: &str, name: &str, transform: &str) -> Value {
-    json!({
-        "id": id,
-        "name": name,
-        "source_proto": "modbus",
-        "source_point_id": "p1",
-        "source_point_name": "电压",
-        "target_proto": "mqtt",
-        "target_tag": "voltage",
-        "transform": transform,
-        "scale": null,
-        "offset": null,
-        "enum_map": null,
-        "enabled": true,
-        "last_converted_at_ms": null,
-        "last_value": null,
-        "created_at_ms": 0
-    })
-}
-
 /// 夹具：bus0（modbus），用于报文下发/寄存器扫描等需要真实总线的分支。
 async fn app_with_bus() -> (Arc<gateway_api::web::AppState>, axum::Router) {
     let state = common::mock_state::mock_app_state();
@@ -107,109 +86,6 @@ async fn app_with_bus() -> (Arc<gateway_api::web::AppState>, axum::Router) {
     .await;
     assert_eq!(body["code"], 0, "夹具配置 reload 失败: {body}");
     (state, app)
-}
-
-#[tokio::test]
-async fn convert_rules_crud_validation_toggle() {
-    let (state, app) = app_with_bus().await;
-
-    // 创建（transform=raw 无需 scale/offset）
-    let body = call(
-        &app,
-        "POST",
-        "/api/protocol-tools/convert/rules",
-        Some(rule_json("cv_it1", "电压转发", "raw")),
-    )
-    .await;
-    assert_eq!(body["code"], 0, "创建转换规则失败: {body}");
-    assert_eq!(body["data"]["id"], "cv_it1");
-    assert_eq!(current_config(&state).convert_rules.unwrap().len(), 1);
-
-    // 同 id 再建 → 4000
-    let body = call(
-        &app,
-        "POST",
-        "/api/protocol-tools/convert/rules",
-        Some(rule_json("cv_it1", "重复", "raw")),
-    )
-    .await;
-    assert_eq!(body["code"], 4000);
-    assert!(body["message"].as_str().unwrap().contains("id 已存在"));
-
-    // linear 缺 scale/offset → 4000，且不落盘
-    let mut bad = rule_json("cv_it2", "线性", "linear");
-    bad["source_point_id"] = json!("p2");
-    let body = call(&app, "POST", "/api/protocol-tools/convert/rules", Some(bad)).await;
-    assert_eq!(body["code"], 4000);
-    assert!(body["message"].as_str().unwrap().contains("scale 必填"));
-    assert_eq!(current_config(&state).convert_rules.unwrap().len(), 1);
-
-    // 更新
-    let mut upd = rule_json("cv_it1", "电压转发(改)", "raw");
-    upd["target_tag"] = json!("voltage2");
-    let body = call(
-        &app,
-        "PUT",
-        "/api/protocol-tools/convert/rules/cv_it1",
-        Some(upd),
-    )
-    .await;
-    assert_eq!(body["code"], 0, "更新转换规则失败: {body}");
-    let cfg = current_config(&state);
-    assert_eq!(cfg.convert_rules.as_ref().unwrap()[0].name, "电压转发(改)");
-    assert_eq!(
-        cfg.convert_rules.as_ref().unwrap()[0].target_tag,
-        "voltage2"
-    );
-
-    // 更新不存在的规则 → 4004
-    let body = call(
-        &app,
-        "PUT",
-        "/api/protocol-tools/convert/rules/cv_ghost",
-        Some(rule_json("cv_ghost", "x", "raw")),
-    )
-    .await;
-    assert_eq!(body["code"], 4004);
-
-    // 切换启用状态：true → false
-    let body = call(
-        &app,
-        "POST",
-        "/api/protocol-tools/convert/rules/cv_it1/toggle",
-        None,
-    )
-    .await;
-    assert_eq!(body["code"], 0);
-    assert_eq!(body["data"], json!(false));
-    let body = call(
-        &app,
-        "POST",
-        "/api/protocol-tools/convert/rules/cv_it1/toggle",
-        None,
-    )
-    .await;
-    assert_eq!(body["data"], json!(true));
-
-    // 删除；再删 → 4004
-    let body = call(
-        &app,
-        "DELETE",
-        "/api/protocol-tools/convert/rules/cv_it1",
-        None,
-    )
-    .await;
-    assert_eq!(body["code"], 0, "删除转换规则失败: {body}");
-    assert!(current_config(&state).convert_rules.unwrap().is_empty());
-    let body = call(
-        &app,
-        "DELETE",
-        "/api/protocol-tools/convert/rules/cv_it1",
-        None,
-    )
-    .await;
-    assert_eq!(body["code"], 4004);
-    assert!(body["message"].as_str().unwrap().contains("rule not found"));
 }
 
 #[tokio::test]
@@ -278,178 +154,7 @@ async fn packet_capture_clear_is_idempotent() {
 }
 
 #[tokio::test]
-async fn replay_session_save_list_delete() {
-    let (_state, app) = app_with_bus().await;
-
-    // DD-26：TTL 以 created_at_ms 起算，夹具必须用「当前时间」，否则会被 30 天保留期清掉
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64;
-    let session = json!({
-        "id": "sess_it1",
-        "name": "现场回放",
-        "device_name": "1号表",
-        "duration_ms": 120,
-        "packet_count": 1,
-        "created_at_ms": now_ms,
-        "packets": [{
-            "id": "pk1",
-            "time_ms": 0,
-            "direction": "tx",
-            "hex": "010300000001",
-            "parsed": "读寄存器"
-        }]
-    });
-    let body = call(
-        &app,
-        "POST",
-        "/api/protocol-tools/packet-replay/sessions",
-        Some(session),
-    )
-    .await;
-    assert_eq!(body["code"], 0, "保存回放会话失败: {body}");
-    assert_eq!(body["data"]["id"], "sess_it1");
-
-    let body = call(
-        &app,
-        "GET",
-        "/api/protocol-tools/packet-replay/sessions",
-        None,
-    )
-    .await;
-    assert_eq!(body["code"], 0);
-    let saved = body["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|s| s["id"] == "sess_it1")
-        .expect("保存的回放会话应出现在列表中");
-    // DD-26：归属由服务端盖章（主 token = admin），不采信请求体
-    assert_eq!(saved["owner"], "admin");
-
-    let body = call(
-        &app,
-        "DELETE",
-        "/api/protocol-tools/packet-replay/sessions/sess_it1",
-        None,
-    )
-    .await;
-    assert_eq!(body["code"], 0, "删除回放会话失败: {body}");
-    let body = call(
-        &app,
-        "GET",
-        "/api/protocol-tools/packet-replay/sessions",
-        None,
-    )
-    .await;
-    assert!(!body["data"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|s| s["id"] == "sess_it1"));
-}
-
-/// P1-7：回放会话元数据由服务端覆盖/重算，防止伪造未来时间绕过 TTL 或伪造计数；
-/// 并校验预置 id 占用与单会话配额。
-#[tokio::test]
-async fn replay_session_save_normalizes_metadata_and_enforces_limits() {
-    let (_state, app) = app_with_bus().await;
-    let before = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap()
-        .as_millis() as i64;
-    let future = 9_999_999_999_999_i64;
-    let session = json!({
-        "id": "sess_meta",
-        "name": "伪造元数据",
-        "device_name": "1号表",
-        "duration_ms": 999_999,
-        "packet_count": 999,
-        "created_at_ms": future,
-        "packets": [
-            {"id":"pk1","time_ms":100,"direction":"request","hex":"0103","parsed":""},
-            {"id":"pk2","time_ms":350,"direction":"response","hex":"010304","parsed":""}
-        ]
-    });
-    let body = call(
-        &app,
-        "POST",
-        "/api/protocol-tools/packet-replay/sessions",
-        Some(session),
-    )
-    .await;
-    assert_eq!(body["code"], 0, "保存回放会话失败: {body}");
-    let saved = &body["data"];
-    assert_eq!(saved["packet_count"], 2, "packet_count 必须按 packets 重算");
-    assert_eq!(saved["duration_ms"], 250, "duration_ms 必须按报文时间重算");
-    let created = saved["created_at_ms"].as_i64().expect("created_at_ms");
-    assert!(
-        created >= before && created < future,
-        "created_at_ms 必须由服务端写入当前时间，不得采信客户端未来值: {created}"
-    );
-    let _ = call(
-        &app,
-        "DELETE",
-        "/api/protocol-tools/packet-replay/sessions/sess_meta",
-        None,
-    )
-    .await;
-
-    // 占用预置会话 id（s1/s2）一律拒绝
-    let builtin = json!({
-        "id": "s1",
-        "name": "占用预置",
-        "device_name": "x",
-        "duration_ms": 0,
-        "packet_count": 0,
-        "created_at_ms": 0,
-        "packets": []
-    });
-    let body = call(
-        &app,
-        "POST",
-        "/api/protocol-tools/packet-replay/sessions",
-        Some(builtin),
-    )
-    .await;
-    assert_eq!(body["code"], 4000, "占用预置 id 应被拒绝: {body}");
-    assert!(body["message"].as_str().unwrap().contains("预置回放会话"));
-
-    // 单会话报文条数超限 → 4000 拒绝（防止大文件把会话存储/磁盘打满）
-    let packets: Vec<Value> = (0..2001)
-        .map(|i| {
-            json!({
-                "id": format!("pk{i}"),
-                "time_ms": i as i64,
-                "direction": "request",
-                "hex": "01",
-                "parsed": ""
-            })
-        })
-        .collect();
-    let too_many = json!({
-        "id": "sess_big",
-        "name": "超限",
-        "device_name": "x",
-        "duration_ms": 0,
-        "packet_count": 0,
-        "created_at_ms": 0,
-        "packets": packets
-    });
-    let body = call(
-        &app,
-        "POST",
-        "/api/protocol-tools/packet-replay/sessions",
-        Some(too_many),
-    )
-    .await;
-    assert_eq!(body["code"], 4000, "超限会话应被拒绝: {body}");
-    assert!(body["message"].as_str().unwrap().contains("最多"));
-}
-
-#[tokio::test]
-async fn register_scan_delete_and_suggestions_guard() {
+async fn register_scan_suggestions_guard() {
     let (_state, app) = app_with_bus().await;
 
     // 总线端口不可用 → 扫描拒绝启动（4503），不得登记一个永远「运行中」的空任务
@@ -481,16 +186,6 @@ async fn register_scan_delete_and_suggestions_guard() {
     .await;
     assert_eq!(body["code"], 4004);
     assert!(body["message"].as_str().unwrap().contains("scan not found"));
-
-    // 删除未知 id 是幂等的（DELETE 语义：目标不存在也算达成）
-    let body = call(
-        &app,
-        "DELETE",
-        "/api/protocol-tools/register-scan/scan_ghost",
-        None,
-    )
-    .await;
-    assert_eq!(body["code"], 0, "body={body}");
 }
 
 #[tokio::test]

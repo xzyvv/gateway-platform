@@ -16,8 +16,6 @@
 //! - POST   /api/point-tools/virtual                  -> create_virtual_point
 //! - PUT    /api/point-tools/virtual/{id}             -> update_virtual_point
 //! - DELETE /api/point-tools/virtual/{id}             -> delete_virtual_point
-//! - POST   /api/point-tools/virtual/{id}/recalc       -> recalc_virtual_point
-//! - GET    /api/point-tools/offset                    -> offset_list
 //! - POST   /api/point-tools/offset/apply              -> offset_apply
 //! - GET    /api/point-tools/clone/devices             -> clone_devices
 //! - POST   /api/point-tools/clone/apply               -> clone_apply
@@ -75,8 +73,7 @@ use super::{point_read_now, points_write_unified};
 use crate::web::api::{
     clone_apply, clone_devices, create_virtual_point, delete_point, delete_virtual_point,
     find_replace_apply, find_replace_search, list_point_trash, list_virtual_points, offset_apply,
-    offset_list, purge_all_point_trash, purge_point, recalc_virtual_point, restore_point,
-    update_point, update_virtual_point,
+    purge_all_point_trash, purge_point, restore_point, update_point, update_virtual_point,
 };
 use crate::web::types::{require_auth, require_auth_if_anon_disabled, AppState};
 
@@ -122,12 +119,6 @@ pub fn points_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 
     let virtual_write = Router::new()
         .route("/api/point-tools/virtual", post(create_virtual_point))
-        // F-13：recalc 是 POST 且有副作用（同步求值并回写派生点位），
-        // 原先误放在读层（allow_anon_read=true 时匿名即可触发），现归入写层。
-        .route(
-            "/api/point-tools/virtual/:id/recalc",
-            post(recalc_virtual_point),
-        )
         .route(
             "/api/point-tools/virtual/:id",
             put(update_virtual_point).delete(delete_virtual_point),
@@ -140,7 +131,6 @@ pub fn points_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         // 但覆盖模板展开后的运行期点位，供前端做 ID / DI 冲突预检。
         // 指定设备的模板展开点位数量：只读计算字段，不进 GET /api/config 的持久化结构，
         // 供「设备级字节序整批统一」预览影响范围使用。
-        .route("/api/point-tools/offset", get(offset_list))
         .route("/api/point-tools/clone/devices", get(clone_devices))
         .route_layer(from_fn_with_state(
             state.clone(),

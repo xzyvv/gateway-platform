@@ -431,29 +431,3 @@ fn snapshot_aggregation_window_must_cover_publish_interval() {
     cfg.validate_snapshot_aggregation()
         .expect("stream 模式无需限制聚合窗口");
 }
-
-/// MQTT 与模拟消费者都是队列的 ack 消费者，同时启用会分流数据导致静默丢数，
-/// 必须在配置期拒绝（此前只有 bootstrap 的 warn 与 API 的 409 两道运行期防线）。
-#[test]
-fn consumer_exclusivity_is_rejected_at_config_time() {
-    let mut cfg = GatewayConfig::default();
-    cfg.mqtt.enabled = true;
-    cfg.sim_consumer.enabled = true;
-
-    let errs = cfg
-        .validate_all()
-        .expect_err("mqtt 与 sim_consumer 同时启用必须被拒");
-    assert!(
-        errs.iter().any(|e| e.contains("sim_consumer.enabled")),
-        "错误信息应指明具体字段: {:?}",
-        errs
-    );
-
-    // 两者只开一个都必须放行
-    cfg.sim_consumer.enabled = false;
-    cfg.validate_all().expect("只开 mqtt 应通过校验");
-
-    cfg.mqtt.enabled = false;
-    cfg.sim_consumer.enabled = true;
-    cfg.validate_all().expect("只开 sim_consumer 应通过校验");
-}

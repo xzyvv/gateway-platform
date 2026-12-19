@@ -1,9 +1,10 @@
 //! 北向多目标 / 场景预设持久化接口
 //!
-//! - `GET  /api/north/targets`：返回持久化目标（凭据脱敏）与场景预设
-//! - `PUT  /api/north/targets`：整表保存，并映射第一条启用的 MQTT / Webhook 目标
+//! - `PUT /api/north/targets`：整表保存，并映射第一条启用的 MQTT / Webhook 目标
 //!   到现有 `mqtt` / `webhook` 运行配置节（先落盘 + 单目标生效）
-//! - `GET  /api/north/presets` / `PUT /api/north/presets`：自定义场景预设持久化
+//! - `PUT /api/north/presets`：自定义场景预设持久化
+//!
+//! 读取统一走 `GET /api/config` 的 `north_targets` / `north_presets` 快照。
 
 use super::*;
 use crate::web::config_apply::{ConfigWrite, REDACTED_SECRET};
@@ -70,21 +71,6 @@ fn effective_summary(targets: &[NorthTargetConfig]) -> Value {
     })
 }
 
-pub(crate) async fn get_north_targets(
-    State(state): State<Arc<AppState>>,
-) -> Json<ApiResponse<Value>> {
-    let cfg = state.config.load_full();
-    let mut targets = cfg.north_targets.clone();
-    for t in &mut targets {
-        redact_target_secrets(t);
-    }
-    Json(ApiResponse::ok(serde_json::json!({
-        "targets": targets,
-        "presets": cfg.north_presets,
-        "effective": effective_summary(&cfg.north_targets),
-    })))
-}
-
 pub(crate) async fn replace_north_targets(
     State(state): State<Arc<AppState>>,
     Json(body): Json<NorthTargetsBody>,
@@ -136,15 +122,6 @@ pub(crate) async fn replace_north_targets(
     });
     outcome.apply_to(&mut resp);
     Ok(Json(ApiResponse::ok(resp)))
-}
-
-pub(crate) async fn get_north_presets(
-    State(state): State<Arc<AppState>>,
-) -> Json<ApiResponse<Value>> {
-    let cfg = state.config.load_full();
-    Json(ApiResponse::ok(serde_json::json!({
-        "presets": cfg.north_presets,
-    })))
 }
 
 pub(crate) async fn replace_north_presets(

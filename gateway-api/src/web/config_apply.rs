@@ -34,7 +34,6 @@ use crate::web::error::ApiError;
 use crate::web::error_codes as codes;
 use crate::web::types::AppState;
 use gateway_core::config::{reload_scope, GatewayConfig, PointConfig, ReloadScope};
-use gateway_core::north::server::ActivePointSet;
 use gateway_core::runtime::ConfigApplyError;
 
 /// 一次配置变更的热更新结果。
@@ -338,36 +337,6 @@ fn ensure_no_increased_data_id_conflicts(
 pub(crate) fn validate_config(cfg: &GatewayConfig) -> Result<(), ApiError> {
     gateway_core::config::validate_collection_config(cfg)
         .map_err(|e| ApiError::bad_request(format!("invalid config: {}", e.join("; "))))?;
-    reject_unbuilt_capabilities(cfg)?;
-    Ok(())
-}
-
-/// 拒绝启用「当前二进制未编入」的北向通道。
-///
-/// 南向协议由 `domain::VALID_PROTOCOLS` 按 feature 裁剪，配置里写未编译的协议
-/// 会立刻报错；而北向通道的能力位只来自配置字段（如 `opcua.enabled`），
-/// 裁剪后配置依然"合法"，表现为**保存成功、端口不开、只在启动日志里一行 warn**，
-/// 现场会去查网络 / 防火墙。因此在保存路径上直接拒绝，并给出可操作原因。
-fn reject_unbuilt_capabilities(cfg: &GatewayConfig) -> Result<(), ApiError> {
-    // 能力位由构建期决定；`cfg!` 让本函数在两种构建下都有同一份可测实现。
-    reject_unbuilt_with(cfg, cfg!(feature = "opcua-server"))
-}
-
-/// `reject_unbuilt_capabilities` 的纯函数内核：能力是否编入由参数传入。
-///
-/// 这样两条分支都能被单测覆盖 —— 若直接按 `cfg(feature)` 分叉实现，
-/// 默认构建下永远 `Ok`、裁剪构建又跑不到单测，等于两条分支都没人守。
-fn reject_unbuilt_with(cfg: &GatewayConfig, opcua_server_built: bool) -> Result<(), ApiError> {
-    if opcua_server_built {
-        return Ok(());
-    }
-    if cfg.opcua.as_ref().is_some_and(|o| o.enabled) {
-        return Err(ApiError::bad_request(
-            "config 启用了北向 OPC UA Server（opcua.enabled=true），但当前发行版未编入该能力\
-             （feature 'opcua-server'）。请关闭该项，或改用包含 opcua-server 的发行包 / SKU。"
-                .to_string(),
-        ));
-    }
     Ok(())
 }
 
@@ -405,15 +374,6 @@ pub(crate) fn restore_redacted_secrets(old: &GatewayConfig, new: &mut GatewayCon
     }
     restore_secret_opt(&old.mqtt.username, &mut new.mqtt.username);
     restore_secret_opt(&old.mqtt.password, &mut new.mqtt.password);
-    if let (Some(o), Some(n)) = (&old.cellular, &mut new.cellular) {
-        if is_redacted_secret(&n.username) {
-            n.username = o.username.clone();
-        }
-        if is_redacted_secret(&n.password) {
-            n.password = o.password.clone();
-        }
-        restore_secret_opt(&o.pin, &mut n.pin);
-    }
     // Bug: webhook.headers 逐项脱敏（见 system::handlers::config::redact_config_secrets），
     // 保存时按键还原：键名保留，值为占位符即回填旧值；旧配置无此键则保持前端原样输入。
     if let (Some(o), Some(n)) = (&old.webhook, &mut new.webhook) {
@@ -443,19 +403,6 @@ pub(crate) fn restore_redacted_secrets(old: &GatewayConfig, new: &mut GatewayCon
         };
         restore_secret_opt(&old_opcua.username, &mut new_opcua.username);
         restore_secret_opt(&old_opcua.password, &mut new_opcua.password);
-    }
-    // OPC UA Server 用户名/密码用户列表：按 **username** 匹配还原占位密码
-    // （用户名即 user token id，唯一性由 `OpcuaConfig::semantic_error` 保证）。
-    // 旧配置无同名用户（新增用户却回传占位符）时不还原，交由校验/用户修正。
-    if let (Some(o), Some(n)) = (&old.opcua, &mut new.opcua) {
-        for user in n.users.iter_mut() {
-            if !is_redacted_secret(&user.password) {
-                continue;
-            }
-            if let Some(orig) = o.users.iter().find(|u| u.username == user.username) {
-                user.password = orig.password.clone();
-            }
-        }
     }
 }
 
@@ -594,8 +541,6 @@ async fn persist_then_apply_inner(
     }
     // 停用点位（enabled=false）保留在配置与点表中，但不进入采集调度与北向活跃点集。
     let collect_points: Vec<PointConfig> = expanded.iter().filter(|p| p.enabled).cloned().collect();
-    // 活跃点位集在 reload 前按配置口径算好（collect_points 随后会被 move 进 reload_config）。
-    let active_points = build_active_points(&collect_points, &new);
     let compiled_alarm_rules =
         gateway_core::engine::alarm_rules::compile_rules(&new.alarm_rules, &collect_points, &new);
     let expanded = collect_points;
@@ -685,9 +630,6 @@ async fn persist_then_apply_inner(
         if old.alarm_rules != new.alarm_rules {
             gateway_core::engine::alarm_rules::set_compiled_rules(compiled_alarm_rules);
         }
-        // 北向节点集同步：按配置口径裁剪地址空间（清理删除/改名的点位节点）并刷新写权限。
-        // 放在 store 之后：此刻运行态配置已是新值，通知逻辑与配置口径一致。
-        notify_north_points_changed(state, &active_points);
         // D3: 所有配置变更（含用户/密码/分组/资产等元数据）统一落审计。
         state
             .platform
@@ -748,31 +690,5 @@ fn rollback_saved_config(
 
 /// 组装配置口径的活跃点位集（纯函数，不依赖运行态）。
 ///
-/// 口径：设备模板展开后的全部点位（`expanded`）∪ 启用中的虚拟点位——虚拟点位经
-/// 处理管道派生后同样进入北向、建立节点，不纳入清理口径就会变成僵尸节点。
-/// 写权限只取普通点位的 `writable`（虚拟点位由公式派生，不接受外部写入）。
-fn build_active_points(expanded: &[PointConfig], cfg: &GatewayConfig) -> ActivePointSet {
-    let mut active = ActivePointSet::default();
-    for p in expanded {
-        active.ids.insert(p.id.clone());
-        if p.writable {
-            active.writable_ids.insert(p.id.clone());
-        }
-    }
-    if let Some(virtual_points) = &cfg.virtual_points {
-        for vp in virtual_points.iter().filter(|v| v.enabled) {
-            active.ids.insert(vp.id.clone());
-        }
-    }
-    active
-}
-
-/// 把活跃点位集下发给各北向从站：裁剪已下线节点、刷新节点写权限。
-fn notify_north_points_changed(state: &Arc<AppState>, active: &ActivePointSet) {
-    for server in &state.north.north_servers {
-        server.on_points_changed(active);
-    }
-}
-
 #[cfg(test)]
 mod tests;

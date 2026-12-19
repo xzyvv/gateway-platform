@@ -127,7 +127,7 @@ impl HealPolicy {
     /// 评估一次快照，返回至多一条待执行决策（`None` 表示本次不动手）。
     ///
     /// 施加顺序：异常累计（防抖）→ 熔断 → 冷却 → 窗口限速。
-    /// 多异常并存时只返回优先级最高者（心跳僵死 > 蜂窝掉线），
+    /// 多异常并存时只返回优先级最高者（心跳僵死 > 串口总线），
     /// 避免同一周期并发多个恢复动作叠加风险。
     pub fn evaluate(&mut self, snap: &HealthSnapshot, now: u64) -> Option<HealDecision> {
         if !self.settings.enabled {
@@ -208,11 +208,6 @@ impl HealPolicy {
         for name in &snap.stale_loops {
             present.insert(format!("loop:{name}"));
         }
-        if let Some(c) = &snap.cellular {
-            if c.link_down || c.dial_failed {
-                present.insert("cellular".to_string());
-            }
-        }
         // 串口总线异常：任一设备进入退避（连续失败达阈值）即视为该总线异常。
         present.extend(bad_serial_buses(snap));
         for t in &present {
@@ -266,9 +261,9 @@ impl HealPolicy {
 
     /// 按优先级派生候选决策。
     ///
-    /// 当前覆盖：心跳僵死 → `RestartService`、蜂窝掉线 → `ResetNetwork`、
+    /// 当前覆盖：心跳僵死 → `RestartService`、
     /// 串口总线设备持续采集失败 → `ResetSerial`。多异常并存时只返回优先级最高者
-    /// （心跳僵死 > 蜂窝掉线 > 串口总线），避免同一周期并发多个恢复动作叠加风险。
+    /// （心跳僵死 > 串口总线），避免同一周期并发多个恢复动作叠加风险。
     pub(crate) fn candidates(&self, snap: &HealthSnapshot) -> Vec<HealDecision> {
         let mut out = Vec::new();
         for name in &snap.stale_loops {
@@ -277,15 +272,6 @@ impl HealPolicy {
                 target: format!("loop:{name}"),
                 reason: format!("task loop '{name}' heartbeat stale"),
             });
-        }
-        if let Some(c) = &snap.cellular {
-            if c.link_down || c.dial_failed {
-                out.push(HealDecision {
-                    action: HealAction::ResetNetwork,
-                    target: "cellular".to_string(),
-                    reason: "cellular link down / dial failed".to_string(),
-                });
-            }
         }
         // 每条异常串口总线一条候选（按总线名去重，避免同总线多设备重复触发）。
         let mut buses: Vec<String> = bad_serial_buses(snap).into_iter().collect();

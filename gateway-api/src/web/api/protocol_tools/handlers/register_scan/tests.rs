@@ -39,7 +39,7 @@ fn read_frame_四种寄存器类型的功能码与crc正确() {
 }
 
 #[test]
-fn 软元件区映射_mc与fins复用的四个reg_type() {
+fn 软元件区映射_mc复用的四个reg_type() {
     // mc：holding/input/coils/discrete → D/W/M/X
     for (rt, area) in [
         ("holding", "D"),
@@ -48,15 +48,6 @@ fn 软元件区映射_mc与fins复用的四个reg_type() {
         ("discrete", "X"),
     ] {
         assert_eq!(area_for("mc", rt), Some(area), "mc {rt}");
-    }
-    // fins 无 M 区：coils → CIO，discrete → A（注释中已写明依据）
-    for (rt, area) in [
-        ("holding", "D"),
-        ("input", "W"),
-        ("coils", "CIO"),
-        ("discrete", "A"),
-    ] {
-        assert_eq!(area_for("fins", rt), Some(area), "fins {rt}");
     }
     // 其它协议（含 modbus）不走软元件区映射
     assert_eq!(area_for("modbus", "holding"), None);
@@ -76,12 +67,6 @@ fn 参数校验_按协议分叉的合法域() {
     assert!(validate_params("mc", 256, 0, 0).is_err());
     let err = validate_params("mc", 0, 0, 32768).unwrap_err();
     assert!(err.contains("MC"), "错误文案应点名协议，实际: {err}");
-
-    // fins：节点号 0..=254，地址 0..=65535
-    assert!(validate_params("fins", 254, 0, 65535).is_ok());
-    assert!(validate_params("fins", 255, 0, 0).is_err());
-    let err = validate_params("fins", 300, 0, 0).unwrap_err();
-    assert!(err.contains("FINS"), "错误文案应点名协议，实际: {err}");
 }
 
 #[test]
@@ -93,10 +78,6 @@ fn 探测判定_异常结束码如实标失败且正常码才算responded() {
     let (c, _) = judge_word_probe("mc", 0, Ok((0x1001, None)));
     assert!(!c.responded, "异常结束码不得算 responded");
     assert_eq!(c.error.as_deref(), Some("结束代码 0x1001"));
-
-    let (c, _) = judge_word_probe("fins", 0, Ok((0x1101, None)));
-    assert!(!c.responded);
-    assert_eq!(c.error.as_deref(), Some("响应码 0x1101"));
 
     let (c, _) = judge_word_probe("mc", 0, Err("connect refused".into()));
     assert!(!c.responded);
@@ -301,7 +282,6 @@ fn scan_entry(id: &str, status: &str, created_at_ms: i64) -> ScanEntry {
             status: status.into(),
             progress: 0,
         })),
-        cancel: Arc::new(AtomicBool::new(false)),
     }
 }
 

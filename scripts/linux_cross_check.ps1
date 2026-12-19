@@ -20,7 +20,7 @@
     要验证的 crate 列表。默认 gateway-core / gateway-api / gatewayd。
 
 .PARAMETER Features
-    传给 cargo 的 features。默认 fins（与本地其它门禁口径一致）。
+    传给 cargo 的 features。默认 all-protocols（与本地其它门禁口径一致）。
 
 .PARAMETER Probe
     只做能力探测，不执行编译。退出码 0 = 就绪，3 = 不可用（并打印原因）。
@@ -31,7 +31,7 @@
 #>
 param(
     [string[]]$Crates = @("gateway-core", "gateway-api", "gatewayd"),
-    [string]$Features = "fins",
+    [string]$Features = "all-protocols",
     [switch]$Strict,
     [switch]$Probe
 )

@@ -14,7 +14,6 @@ path = "src/lib.rs"
 [dependencies]
 tokio = { workspace = true }
 # A6: cellular 模块使用 CancellationToken
-tokio-util = { version = "0.7", features = ["rt"] }
 serde = { workspace = true }
 serde_json = { workspace = true }
 parking_lot = { workspace = true }
@@ -92,10 +91,6 @@ tracing = []
 ## OTLP 远程 trace 导出（→ Jaeger/Tempo/Grafana）。隐含 tracing。
 ## 配置走 OTEL_* 环境变量，无需改 config 文件。
 tracing-otlp = ["tracing", "dep:opentelemetry", "dep:opentelemetry-otlp", "dep:opentelemetry_sdk", "dep:tracing-opentelemetry"]
-## 远程诊断只读 Shell（默认关闭）：发行版只保留日志 tail / 归档下载，
-## 需要在现场实时跑 df/free/top 等只读命令时显式启用。
-## cargo build --features remote-shell
-remote-shell = []
 ## 测试签发辅助（license::issuer_support）：仅集成测试启用，发行二进制不编译。
 ## W2-#18：该模块内含 4 处 `unwrap`（一次性随机 Ed25519 钥对生成），
 ## 是 license 路径上唯一被 clippy 豁免的生产可编译 panic 点；
@@ -116,41 +111,31 @@ fuzz = []
 ## 单协议测试：cargo test --no-default-features --features modbus
 ## 关闭时协议模块、注册项、工厂函数在编译期完全剥离，零运行时成本。
 ##
-## 注意：FINS 与 BACnet MS/TP 已移出默认集合并进入「退役观察」——feature 仍保留，
-## 仅用于存量项目/回归测试显式启用（`--features fins` / `--features bacnet-mstp`），
-## 连续两个版本无项目需求后删除模块、注册项、测试与文档。
+## 注意：FINS 与 BACnet MS/TP 已退役并删除模块、feature、注册项、测试与文档。
 all-protocols = ["modbus", "dlt645", "cjt188", "opcua", "iec104", "bacnet", "s7comm", "mc", "iec101"]
 modbus = []
 dlt645 = []
 cjt188 = []
-## ===== OPC UA 双向拆分（体积杠杆）=====
-## 南向 Client（south/protocol/opcua，采集外部 OPC UA 服务端）与
-## 北向 Server（north/server/opcua_server，把点位暴露给 SCADA）客户群几乎不重叠：
-## 现场多数只要「采集 + MQTT 上送」。两者各自只拉 async-opcua 的对应子 crate
-## （client → async-opcua-client；server → async-opcua-server + nodes + core-namespace），
-## 因此只装 client 的 SKU 能真正省下服务端那部分依赖。
-## `opcua` 是两个方向的合并别名，保持既有构建命令与 CI 矩阵不变。
+## ===== OPC UA feature 拆分 =====
+## 南向 Client（south/protocol/opcua，采集外部 OPC UA 服务端）只拉 async-opcua/client。
+## 北向内嵌 OPC UA Server 已下线；`opcua-server` 仅保留 async-opcua/server 依赖能力，
+## 供南向 OPC UA 单元测试与 chaos 测试用 ServerBuilder 起桩服务端。
+## `opcua` 为合并别名，保持既有构建命令与 CI 矩阵不变。
 opcua = ["opcua-client", "opcua-server"]
 opcua-client = ["async-opcua/client"]
 opcua-server = ["async-opcua/server"]
 iec104 = []
 bacnet = []
 s7comm = []
-## 退役观察：BACnet MS/TP（依赖 BACnet/IP 的 BacnetCollector，仅显式启用）
-bacnet-mstp = ["bacnet"]
 ## 三菱 MC（Melsec 通信协议，QnA 3E 二进制帧，TCP）
 mc = []
-## 退役观察：欧姆龙 FINS（FINS/TCP，仅显式启用）
-fins = []
 ## IEC 60870-5-101（串行链路 FT1.2，复用 iec104 ASDU 结构）
 iec101 = []
 
 ## ===== 行业 SKU 聚合 feature（发行构建入口）=====
 ## 各 SKU 按南向协议互斥切片：只装本行业需要的协议，不再以标准版为底座叠加。
-## 标准版（默认发行）：通用计量 + IEC104 远动 + OPC UA Client；GPIO 始终可用。
-## 按 opcua-client 切片（注释口径本就是「Client」）：不链接 async-opcua-server/nodes，
-## 标准版体积因此真正下降。需要给 SCADA 暴露 UA 服务端的项目追加 `opcua-server`：
-##   cargo build --no-default-features --features sku-standard,opcua-server
+## 标准版（默认发行）：通用计量 + IEC104 远动 + OPC UA Client。
+## 按 opcua-client 切片：不链接 async-opcua-server/nodes。
 sku-standard = ["modbus", "dlt645", "cjt188", "iec104", "opcua-client"]
 ## 楼宇版：BACnet/IP 楼控 + 现场计量 + OPC UA 集成（不含 BACnet MS/TP）。
 sku-building = ["modbus", "bacnet", "cjt188", "opcua"]
@@ -159,9 +144,8 @@ sku-power = ["modbus", "dlt645", "iec104", "iec101", "opcua"]
 ## PLC 版：主流 PLC 私有协议（西门子 S7comm + 三菱 MC）+ Modbus 兼容接入。
 sku-plc = ["modbus", "s7comm", "mc", "opcua"]
 ## 精简版：仅计量三件套（Modbus / DL/T 645 / CJ/T 188）。
-## 不含 OPC UA：自 opcua-client / opcua-server 拆分后，本 SKU 不再链接
-## async-opcua 依赖树（此前北向 OPC UA Server 无条件编译，精简版也带着它）。
-## 若某项目需要「精简采集 + 给 SCADA 看数」，按需追加 `opcua-client` 或 `opcua-server`。
+## 不含 OPC UA：本 SKU 不链接 async-opcua 依赖树。
+## 若某项目需要 OPC UA 采集，按需追加 `opcua-client`。
 sku-minimal = ["modbus", "dlt645", "cjt188"]
 
 [dev-dependencies]

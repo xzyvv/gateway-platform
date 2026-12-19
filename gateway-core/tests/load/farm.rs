@@ -11,9 +11,7 @@ use std::sync::Arc;
 use gateway_core::config::{BusConfig, PointConfig};
 use gateway_core::engine::metrics::Metrics;
 use gateway_core::north::{NorthReceiver, NorthSender};
-use gateway_core::pipeline::{
-    ConvertEngine, EdgeProcessor, PipelineSpawnInputs, ProcessingPipeline, RealtimeBus,
-};
+use gateway_core::pipeline::{EdgeProcessor, PipelineSpawnInputs, ProcessingPipeline, RealtimeBus};
 use gateway_core::queue::DataQueue;
 use gateway_core::south::bus::{BusDeps, BusManager, SerialHandle};
 use gateway_core::south::protocol::{Collector, ProtocolRegistry};
@@ -91,7 +89,6 @@ impl Farm {
         let north_tx_probe = north_tx.clone();
         let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
             edge: Arc::new(EdgeProcessor::new()),
-            convert: ConvertEngine::empty(),
             virtual_points: gateway_core::pipeline::VirtualPointEngine::empty(),
             quality_rules: Arc::new(
                 gateway_core::pipeline::quality_rules::QualityRuleRuntime::default(),

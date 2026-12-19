@@ -4,8 +4,8 @@
 
 gateway-core 支持编译期按需选择协议，关闭的协议在编译期完全剥离，零运行时成本。
 默认启用标准发行集（`default = ["all-protocols"]`，9 个协议），不破坏现有 `cargo build` 行为。
-FINS 与 BACnet MS/TP 已移出默认集合并进入「退役观察」：feature 仍保留，仅用于存量
-项目或回归测试显式启用，连续两个版本无项目需求后删除。
+
+FINS、BACnet MS/TP 与 GPIO 点位协议已从仓库彻底删除（模块、feature、注册项、测试与文档一并移除）。
 
 ## 可用协议 Feature
 
@@ -14,37 +14,24 @@ FINS 与 BACnet MS/TP 已移出默认集合并进入「退役观察」：feature
 | `modbus` | Modbus RTU/TCP | 串行 + TCP | — | 默认 / 全部 SKU |
 | `dlt645` | DL/T 645 电力仪表 | 串行 (RS485) | — | 默认 / 标准版 / 电力版 / 精简版 |
 | `cjt188` | CJ/T 188 水气热仪表 | 串行 (RS485) | — | 默认 / 标准版 / 楼宇版 / 精简版 |
-| `opcua` | OPC UA **双向合并别名**（= `opcua-client` + `opcua-server`） | TCP | — | 默认 / 楼宇版 / 电力版 / PLC 版 |
+| `opcua` | OPC UA 合并别名（= `opcua-client` + `opcua-server`） | TCP | — | 默认 / 楼宇版 / 电力版 / PLC 版 |
 | `opcua-client` | OPC UA **南向客户端**（采集外部 OPC UA 服务端） | TCP | — | 标准版 / 需要采集 UA 设备时 |
-| `opcua-server` | OPC UA **北向服务端**（把点位暴露给 SCADA） | TCP | — | 需要给 SCADA/组态看数时（标准版需显式追加） |
+| `opcua-server` | async-opcua 服务端依赖能力（仅南向 OPC UA 测试桩与 chaos 测试使用，无北向 Server 功能） | TCP | — | 需要运行 OPC UA 相关测试时 |
 | `iec104` | IEC 60870-5-104 | TCP | — | 默认 / 标准版 / 电力版 |
 | `bacnet` | BACnet/IP | UDP | — | 楼宇版 |
 | `s7comm` | S7comm 西门子 PLC | TCP | — | PLC 版 |
 | `mc` | 三菱 MC（Melsec，QnA 3E 二进制帧） | TCP | — | PLC 版 |
 | `iec101` | IEC 60870-5-101（串行链路 FT1.2） | 串行 | — | 电力版 |
-| `fins` | 欧姆龙 FINS（FINS/TCP） | TCP | — | **退役观察** |
-| `bacnet-mstp` | BACnet MS/TP | 串行 (RS485) | `bacnet` | **退役观察** |
-| `all-protocols` | 聚合：默认发行集 9 个协议 | — | 上述除退役项 | 默认 |
-| `sku-standard` | 行业 SKU：标准版 | — | modbus/dlt645/cjt188/iec104/opcua | 发行默认 |
+| `all-protocols` | 聚合：默认发行集 9 个协议 | — | 上述协议 | 默认 |
+| `sku-standard` | 行业 SKU：标准版 | — | modbus/dlt645/cjt188/iec104/opcua-client | 发行默认 |
 | `sku-building` | 行业 SKU：楼宇版 | — | modbus/bacnet/cjt188/opcua | 行业发行 |
 | `sku-power` | 行业 SKU：电力版 | — | modbus/dlt645/iec104/iec101/opcua | 行业发行 |
 | `sku-plc` | 行业 SKU：PLC 版 | — | modbus/s7comm/mc/opcua | 行业发行 |
 | `sku-minimal` | 行业 SKU：精简版 | — | modbus/dlt645/cjt188 | 行业发行 |
 
-> `gpio` 是点位级协议，不走 Collector 注册流程，始终编译，不受 feature gate 控制，随所有 SKU 交付。
-
-**OPC UA 为什么拆两向**：南向 Client（`south/protocol/opcua`）与北向 Server
-（`north/server/opcua_server` + `north/server_adapters/opcua_sink`）客户群几乎不重叠，
-且分别只拉 `async-opcua` 的不同子 crate（client → `async-opcua-client`；
-server → `async-opcua-server`、`async-opcua-nodes`、`async-opcua-core-namespace`）。
-此前 `async-opcua` 是非 optional 硬依赖、北向 Server 又无 `cfg` 门控，
-导致 5 个 SKU 依赖树完全相同（335 crate）、体积只差 ≤11 KB；
-拆分后（CI `sku size matrix` 实测，Linux x86_64 release，commit `4e02b47`）：
-`sku-minimal` 291 crate / 15.7 MiB（-39%，不再链接任何 OPC UA 代码），
-`sku-standard` 328 crate / 18.6 MiB（-30%，只带 client 侧）。
-
-> 未编译 `opcua-server` 的构建若在配置里启用了北向 OPC UA Server，启动时会打
-> `warn`（而不是静默不启动）——现场据此判断「是二进制没带能力」还是「网络问题」。
+> 嵌入式北向 Server（OPC UA Server / Modbus Server）已下线：网关不再被动暴露点位，
+> 北向仅保留 MQTT / Webhook 主动上报与 NorthDispatcher 分发。
+> 南向 OPC UA Client 采集能力不受影响；`opcua-server` feature 只保留测试桩所需依赖。
 
 ## 非协议 Feature
 
@@ -55,12 +42,9 @@ server → `async-opcua-server`、`async-opcua-nodes`、`async-opcua-core-namesp
 | `encryption` | SQLite 加密（SQLCipher） | `gateway-core` | 落盘数据库不加密 |
 | `tracing` | 数据管道 `#[instrument]` / `info_span!` 埋点 | `gateway-core` | 不展开埋点宏 |
 | `tracing-otlp` | OTLP 远程 trace 导出（→ Jaeger/Tempo/Grafana），隐含 `tracing` | `gateway-core` | 不编译 opentelemetry 栈 |
-| `remote-shell` | 远端诊断只读 Shell（core 能力；原 `/api/diagnostics/exec` HTTP 入口已删除） | `gateway-core` → `gateway-api` → `gatewayd` 链式转发 | core 不编译 shell 白名单/执行模块，Web 无对应路由 |
 | `test-support` | 测试签发辅助：`license::issuer_support`（一次性 Ed25519 钥对生成，内含 clippy 豁免的 `unwrap`） | `gateway-core`（`gateway-api` 的 dev-dependencies 已自动启用） | 模块不编译；`gatewayd` / `gateway-desktop` 等发行二进制不含该代码，panic 面不出现在生产构建 |
-
-`remote-shell` 的特殊之处：它跨越三个 crate，通过 Cargo feature 依赖链逐层转发，
-关闭时**整条 Shell 执行链路（含白名单校验、输出截断等加固代码）在编译期完全剥离**，
-但日志 tail / 归档下载等诊断能力不受影响。
+| `test-harness` | 集成测试共享 harness（`src/test_support.rs`） | `gateway-core` | chaos / load / soak 不编译 harness |
+| `fuzz` | fuzz harness 转发层（`fuzz/` crate 使用） | `gateway-core` | 不暴露解码器给 fuzz crate |
 
 ## 常用构建命令
 
@@ -76,10 +60,10 @@ cargo test -p gateway-core
 各 SKU 按南向协议互斥切片，只装本行业需要的协议：
 
 ```bash
-# 标准版（发行默认）：modbus/dlt645/cjt188/iec104/opcua
+# 标准版（发行默认）：modbus/dlt645/cjt188/iec104/opcua-client
 cargo build -p gatewayd --no-default-features --features sku-standard
 
-# 楼宇版：modbus/bacnet/cjt188/opcua（不含 MS/TP）
+# 楼宇版：modbus/bacnet/cjt188/opcua
 cargo build -p gatewayd --no-default-features --features sku-building
 
 # 电力版：modbus/dlt645/iec104/iec101/opcua
@@ -101,9 +85,6 @@ cargo build -p gateway-core --no-default-features --features modbus,cjt188
 # 变电站场景：DL/T 645 + IEC 104
 cargo build -p gateway-core --no-default-features --features dlt645,iec104
 
-# 存量楼宇总线（退役观察，仅显式启用）：BACnet MS/TP（自动带入 bacnet）
-cargo build -p gateway-core --no-default-features --features bacnet-mstp
-
 # 西门子产线：S7comm + Modbus
 cargo build -p gateway-core --no-default-features --features s7comm,modbus
 ```
@@ -116,7 +97,7 @@ cargo test -p gateway-core --no-default-features --features modbus
 
 ### 与其他 feature 组合
 
-协议 feature 可与 `tracing`、`encryption`、`remote-shell` 等自由组合：
+协议 feature 可与 `tracing`、`encryption` 等自由组合：
 
 ```bash
 # 最小体积 + 链路追踪
@@ -124,9 +105,6 @@ cargo build -p gateway-core --no-default-features --features modbus,tracing
 
 # 全量协议 + SQLite 加密
 cargo build -p gateway-core --features encryption
-
-# 现场排障需要执行只读 Shell 命令时（跨三个 crate 链式启用）
-cargo build -p gatewayd --features remote-shell
 ```
 
 ## 配置校验
@@ -135,11 +113,11 @@ cargo build -p gatewayd --features remote-shell
 若 config.json 引用了未启用的协议，启动时区分两种错误：
 
 - 协议拼错：`unknown protocol '<name>', valid protocols in this build: [...]`
-- 协议存在但被当前 SKU 裁剪 / 处于退役观察：
+- 协议存在但被当前 SKU 裁剪：
 
 ```
-协议 'fins' 未包含在当前发行版（已按 SKU 裁剪或处于退役观察）。
-本版可用协议: ["modbus", ...]；如确需该协议，请重新构建并启用 feature 'fins'，
+协议 'bacnet' 未包含在当前发行版（已按 SKU 裁剪）。
+本版可用协议: ["modbus", ...]；如确需该协议，请重新构建并启用 feature 'bacnet'，
 或改用包含它的发行包。
 ```
 
@@ -158,15 +136,14 @@ cargo build -p gatewayd --features remote-shell
 4. **`domain.rs`** — `VALID_PROTOCOLS` 数组追加协议名并加 `#[cfg]`
    - 该数组定义在 `gateway-core/src/domain.rs`（供 `config` 与 `south` 共用，避免反向依赖），
      `registry.rs` 只是 `pub use crate::domain::VALID_PROTOCOLS;`，**不会自动同步**
-   - 例外：`gpio` 为点位级协议，始终合法、不加 feature 门控
 
 一致性由 `south::protocol::registry` 的单元测试自动校验：
 `test_valid_protocols_match_entries` 与 `test_protocol_three_way_sync`
 （前者校验 `VALID_PROTOCOLS` ↔ `PROTOCOL_ENTRIES` 映射，后者额外校验
 `frame_extractor` 标记与 `ProtocolRegistry` 查找结果一致）。
 
-> `skeleton` 协议模板只在测试构建下编译（`protocol/mod.rs` 内为 `#[cfg(test)] pub mod skeleton;`），
-> 生产构建不包含它；复制模板新增真实协议时，记得把 `#[cfg(test)]` 换成真实 feature 门控。
+> 测试专用占位采集器在 `protocol/test_stub.rs`（`#[cfg(test)]`），仅用于验证
+> `Collector` 默认实现与调度器行为，不注册到生产协议表。
 
 ## 设计原理
 
@@ -175,7 +152,6 @@ cargo build -p gatewayd --features remote-shell
 - **默认发行集**：`default = ["all-protocols"]`（9 协议）保证现有工作流不受影响；
   行业发行由 `sku-*` 聚合 feature 显式裁剪
 - **跨模块依赖处理**：
-  - `bacnet-mstp` 依赖 `bacnet`（Cargo feature 依赖声明）
   - `bus/tcp_task.rs` 依赖 `modbus`（Modbus TCP 总线任务，feature gate 控制）
   - `CollectorError::ModbusException` 变体在 modbus 关闭时消失
 
@@ -223,21 +199,18 @@ sudo bash deploy/verify-deploy.sh --token <api_token>
 sudo bash deploy/verify-deploy.sh --token <api_token> --build-info /tmp/gw-out/BUILD-INFO.txt
 ```
 
-校验逻辑：取 `BUILD-INFO.txt` 的 `protocols=` 与 `GET /api/protocols` 返回的协议名比对
-（`bacnet-mstp` → `bacnet_mstp` 归一化，`gpio` 始终编译、不参与比对）。
+校验逻辑：取 `BUILD-INFO.txt` 的 `protocols=` 与 `GET /api/protocols` 返回的协议名比对。
 **不一致即 FAIL**：多为发错包（用了全量构建或旧产物），也可能是清单与 `Cargo.toml` feature 名不同步。
 若线上拿不到 API 或文件缺失，脚本降级为 WARN 跳过，不阻断其它检查。
 
 | 部署场景 | 推荐构建参数 | 包含协议 |
 |----------|-------------|---------|
-| 标准版（默认） | `./deploy/build-release.sh` 或 `--sku standard` | modbus/dlt645/cjt188/iec104/opcua + gpio |
-| 楼宇版 | `--sku building` | modbus/bacnet/cjt188/opcua + gpio |
-| 电力版 | `--sku power` | modbus/dlt645/iec104/iec101/opcua + gpio |
-| PLC 版 | `--sku plc` | modbus/s7comm/mc/opcua + gpio |
-| 精简版 | `--sku minimal` | modbus/dlt645/cjt188 + gpio |
+| 标准版（默认） | `./deploy/build-release.sh` 或 `--sku standard` | modbus/dlt645/cjt188/iec104/opcua-client |
+| 楼宇版 | `--sku building` | modbus/bacnet/cjt188/opcua |
+| 电力版 | `--sku power` | modbus/dlt645/iec104/iec101/opcua |
+| PLC 版 | `--sku plc` | modbus/s7comm/mc/opcua |
+| 精简版 | `--sku minimal` | modbus/dlt645/cjt188 |
 | 水务/计量项目子集 | `--protocols modbus,cjt188,dlt645` | 按清单 |
-| 存量 FINS 项目（退役观察） | `--protocols modbus,dlt645,cjt188,iec104,s7comm,mc,opcua,fins` | 显式清单 |
-| 存量 MS/TP 项目（退役观察） | `--protocols bacnet-mstp` | BACnet/IP + MS/TP |
 | 体积基准 | `--protocols all` | 默认发行集 9 协议 |
 
 > 瘦身收益必须显式指定 SKU 或协议清单才能拿到：默认 `cargo build` 会启用 `all-protocols`，出厂镜像若直接使用默认构建则体积为默认发行集基准，不产生行业裁剪收益。

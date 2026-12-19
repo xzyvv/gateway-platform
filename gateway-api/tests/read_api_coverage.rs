@@ -3,8 +3,8 @@
 //! 覆盖 `docs/api-surface.md` 中此前无测试的只读端点，按域分组：
 //! - devices：:id/points
 //! - diagnostics：bus-load / stats / logs
-//! - points：offset / clone/devices / :id/read
-//! - protocol-tools：presets / convert rules / simulator / register-scan / auto-detect / diag
+//! - points：clone/devices / :id/read
+//! - protocol-tools：presets / simulator / auto-detect / diag
 //! - system：north / disk history
 //!   / watchdog events / health.live / health.ready
 //!
@@ -244,16 +244,8 @@ async fn diagnostics_logs_ws_rejects_plain_get() {
 // ============================================================
 
 #[tokio::test]
-async fn points_offset_and_clone_devices() {
+async fn points_clone_devices() {
     let (_state, app) = state_with_device().await;
-
-    let body = call(&app, "GET", "/api/point-tools/offset", None).await;
-    assert_eq!(body["code"], 0, "{body}");
-    let list = body["data"].as_array().expect("offset 应为数组");
-    assert_eq!(list.len(), 1, "{body}");
-    assert_eq!(list[0]["id"], "p1");
-    assert_eq!(list[0]["old_addr"], 10);
-    assert_eq!(list[0]["new_addr"], 10);
 
     let body = call(&app, "GET", "/api/point-tools/clone/devices", None).await;
     assert_eq!(body["code"], 0, "{body}");
@@ -281,7 +273,7 @@ async fn point_read_now_uses_injected_collector() {
 // ============================================================
 
 #[tokio::test]
-async fn protocol_tools_presets_and_convert_rules() {
+async fn protocol_tools_presets() {
     let (_state, app) = state_with_device().await;
 
     let body = call(
@@ -296,11 +288,6 @@ async fn protocol_tools_presets_and_convert_rules() {
     assert!(!list.is_empty(), "内置帧预设不应为空: {body}");
     assert!(list[0]["name"].is_string());
     assert!(list[0]["hex"].is_string());
-
-    // 未配置转换规则 → 空列表
-    let body = call(&app, "GET", "/api/protocol-tools/convert/rules", None).await;
-    assert_eq!(body["code"], 0, "{body}");
-    assert!(body["data"].as_array().expect("rules").is_empty());
 }
 
 #[tokio::test]
@@ -315,14 +302,8 @@ async fn protocol_tools_simulator_registers() {
 }
 
 #[tokio::test]
-async fn protocol_tools_scan_results_and_auto_detect() {
+async fn protocol_tools_auto_detect_unknown_is_null() {
     let (_state, app) = state_with_device().await;
-
-    // 未发起扫描 → 空结果列表。真实扫描成功路径需要串口/总线硬件，
-    // 这里只覆盖离线可得的「查询态」语义（不得伪造扫描结果）。
-    let body = call(&app, "GET", "/api/protocol-tools/register-scan", None).await;
-    assert_eq!(body["code"], 0, "{body}");
-    assert!(body["data"].as_array().expect("register-scan").is_empty());
 
     // 未启动过的探测任务 → data=null（真实探测需真实发帧，离线不做）
     let uri = format!("/api/protocol-tools/auto-detect/run/{}", "no-such-run");
@@ -427,12 +408,12 @@ async fn anon_read_disabled_requires_token() {
     .await;
     assert_eq!(body["code"], 0, "夹具配置 reload 失败: {body}");
 
-    let (status, body) = call_anon(&app, "GET", "/api/devices").await;
+    let (status, body) = call_anon(&app, "GET", "/api/status").await;
     assert_eq!(status, StatusCode::UNAUTHORIZED.as_u16(), "{body}");
     assert_eq!(body["code"], 8000, "{body}");
 
     // 带 token 同样可读
-    let body = call(&app, "GET", "/api/devices", None).await;
+    let body = call(&app, "GET", "/api/status", None).await;
     assert_eq!(body["code"], 0, "{body}");
 
     // 探针不受 allow_anon_read 影响

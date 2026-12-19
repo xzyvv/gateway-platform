@@ -1,7 +1,7 @@
 //! 虚拟点位（公式派生）配置
 //!
 //! 虚拟点位由 `core::pipeline::VirtualPointEngine` **真实求值**：公式在处理管道中
-//! （协议转换之后、实时广播/入队之前）按采集周期求值，派生出的 `DataPoint`
+//! （质量规则之后、实时广播/入队之前）按采集周期求值，派生出的 `DataPoint`
 //! 与普通点位一同广播、入队并北向上报。公式语义由 `core::pipeline::vformula`
 //! 定义（唯一权威实现），前端 `utils/formulaEngine.ts` 只是浏览器端预演。
 //!

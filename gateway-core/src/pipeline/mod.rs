@@ -1,6 +1,6 @@
 //! 处理管道（采集与处理解耦）
 //!
-//! 将采集循环中的后处理步骤（边缘过滤 → 协议转换 → 质量规则 → 虚拟点 → 实时广播 → 入队）
+//! 将采集循环中的后处理步骤（边缘过滤 → 质量规则 → 虚拟点 → 实时广播 → 入队）
 //! 剥离到独立的异步任务中，通过 mpsc 通道接收采集到的原始数据点。
 //!
 //! 优势：
@@ -10,7 +10,6 @@
 //!
 //! 测试随代码迁移到 `pipeline::tests`（C24 行数预算），断言不变。
 
-pub mod convert;
 pub mod edge;
 pub mod nodes;
 pub mod point_cache;
@@ -18,7 +17,6 @@ pub mod quality_rules;
 pub mod vformula;
 pub mod virtual_point;
 
-pub use convert::ConvertEngine;
 pub use edge::EdgeProcessor;
 pub use virtual_point::VirtualPointEngine;
 
@@ -107,11 +105,10 @@ impl Drop for PipelineDoneGuard {
 ///
 /// 消费 `CollectedBatch`，依次执行：
 /// 1. EdgeProcessor 过滤（死区/变化上传/聚合）
-/// 2. 协议转换模板
-/// 3. 数据质量规则
-/// 4. 虚拟点位求值
-/// 5. 实时数据 WebSocket 广播（并投递北向无损队列）
-/// 6. 入队 DataQueue（由 `run()` 的 micro-batching 合并后落库）
+/// 2. 数据质量规则
+/// 3. 虚拟点位求值
+/// 4. 实时数据 WebSocket 广播（并投递北向无损队列）
+/// 5. 入队 DataQueue（由 `run()` 的 micro-batching 合并后落库）
 ///
 /// 注意 5 / 6 的先后：**先广播、后入队**。广播在 `process_batch` 内逐批发出
 /// （订阅者只服务可容忍丢帧的下游），入队在 `run()` 里攒批后统一落库；
@@ -121,9 +118,7 @@ impl Drop for PipelineDoneGuard {
 /// 从北向专用队列（第 5 层无损通道）接收数据，不再由 Pipeline 直接持有。
 pub struct ProcessingPipeline {
     edge: Arc<EdgeProcessor>,
-    /// C1: 协议转换模板引擎（广播/入队之前执行 raw/linear/enum）
-    convert: Arc<ConvertEngine>,
-    /// 虚拟点位引擎（协议转换之后、广播/入队之前求值公式派生量）
+    /// 虚拟点位引擎（质量规则之后、广播/入队之前求值公式派生量）
     virtual_points: Arc<VirtualPointEngine>,
     /// 数据质量规则运行时（与 Web 写接口共享同一实例，规则变更即时生效）
     quality_rules: Arc<quality_rules::QualityRuleRuntime>,
@@ -147,8 +142,6 @@ pub struct ProcessingPipeline {
 /// 用结构体承载以避免超长参数列表（clippy::too_many_arguments）。
 pub struct PipelineSpawnInputs {
     pub edge: Arc<EdgeProcessor>,
-    /// C1: 协议转换模板引擎（无配置时传 `ConvertEngine::empty()`）
-    pub convert: Arc<ConvertEngine>,
     /// 虚拟点位引擎（无配置时传 `VirtualPointEngine::empty()`）
     pub virtual_points: Arc<VirtualPointEngine>,
     /// 数据质量规则运行时（无规则时传 `Arc::new(QualityRuleRuntime::default())`）
@@ -169,7 +162,6 @@ impl ProcessingPipeline {
     pub fn spawn(inputs: PipelineSpawnInputs) -> Arc<Self> {
         let PipelineSpawnInputs {
             edge,
-            convert,
             virtual_points,
             quality_rules,
             queue,
@@ -183,7 +175,6 @@ impl ProcessingPipeline {
         let (done_tx, _) = watch::channel(false);
         let pipeline = Arc::new(Self {
             edge,
-            convert,
             virtual_points,
             quality_rules,
             queue,
@@ -387,11 +378,7 @@ impl ProcessingPipeline {
             }
         }
 
-        // 2. C1: 协议转换模板（raw 直通记账 / linear 线性换算 / enum 枚举文本）。
-        //    必须在广播与入队之前执行——转换后的值才是上送/落库值。
-        self.convert.apply(&mut to_upload);
-
-        // 2.1 数据质量规则（range / rate / nan）。
+        // 2. 数据质量规则（range / rate / nan）。
         //     运行时实例由装配点创建，与 Web 写接口共享；写规则即装到本实例。
         //     `stale` 由调度器的连续失败/超时机制负责，此处不重复判定。
         //     无规则时 `apply` 直接返回，不改变现有行为。

@@ -154,16 +154,10 @@ impl GatewayRuntime {
             None
         };
 
-        // 3. NTP / 转换规则 / 虚拟点位：纯规则替换，准备阶段只取快照。
+        // 3. NTP / 虚拟点位：纯规则替换，准备阶段只取快照。
         let ntp = if ntp_changed {
             notes.push("ntp config updated online".to_string());
             Some(new.ntp.clone().unwrap_or_default())
-        } else {
-            None
-        };
-        let convert = if old.convert_rules != new.convert_rules {
-            notes.push("convert rules reloaded online".to_string());
-            Some(new.convert_rules.clone().unwrap_or_default())
         } else {
             None
         };
@@ -181,7 +175,6 @@ impl GatewayRuntime {
             points,
             mqtt,
             ntp,
-            convert,
             virtual_points,
             payload_meta,
         })
@@ -199,7 +192,6 @@ impl GatewayRuntime {
             points,
             mqtt,
             ntp,
-            convert,
             virtual_points,
             payload_meta,
         } = plan;
@@ -238,9 +230,6 @@ impl GatewayRuntime {
         }
         if let Some(config) = ntp {
             self.ntp.update_config(config);
-        }
-        if let Some(rules) = convert {
-            self.convert.update_rules(rules);
         }
         if let Some(rules) = virtual_points {
             self.virtual_points.update_rules(rules);
@@ -645,7 +634,6 @@ impl GatewayRuntime {
         let new_client = Arc::new(new_client);
         // 批次 B：MQTT 热重载重建客户端后必须重新注入转换引擎，
         // 否则新客户端 payload 丢失 enum 标签（value_text）。
-        new_client.set_convert_engine(self.convert.clone());
         // 注入最新报文元数据（网关标识 / 可选字段开关 / 名称与单位）
         if let Some(meta) = payload_meta {
             new_client.set_payload_meta(meta);

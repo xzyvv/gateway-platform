@@ -4,132 +4,9 @@
 use super::log_archive::{
     archive_path, is_date_suffix, list_log_archives_blocking, newest_log_file,
 };
-#[cfg(feature = "remote-shell")]
-use super::shell::{
-    parse_command, truncate_command_output, validate_whitelist, MAX_CMD_OUTPUT_BYTES,
-};
 use super::tail::{tail_consumable, tail_resume_offset};
 use super::TAIL_MAX_LOOKBACK;
 use tempfile::TempDir;
-
-#[cfg(feature = "remote-shell")]
-fn args(list: &[&str]) -> Vec<String> {
-    list.iter().map(|s| s.to_string()).collect()
-}
-
-// ===== 白名单绕过修复：systemctl 首参语义 =====
-
-/// 漏洞复现：旧实现“任一参数 == status 即放行”，`systemctl restart nginx status`
-/// 会通过校验，而 systemctl 实际执行的是首参 restart
-#[cfg(feature = "remote-shell")]
-#[test]
-fn whitelist_rejects_systemctl_restart_with_status_arg() {
-    assert!(
-        validate_whitelist("systemctl", &args(&["restart", "nginx", "status"])).is_err(),
-        "must reject systemctl restart even if a later arg is 'status'"
-    );
-}
-
-#[cfg(feature = "remote-shell")]
-#[test]
-fn whitelist_allows_systemctl_readonly_verbs() {
-    assert!(validate_whitelist("systemctl", &args(&["status", "nginx"])).is_ok());
-    assert!(validate_whitelist("systemctl", &args(&["is-enabled", "nginx"])).is_ok());
-    assert!(validate_whitelist("systemctl", &args(&["list-units"])).is_ok());
-    // 选项在动词之前也要正确识别“第一个非选项参数”
-    assert!(validate_whitelist("systemctl", &args(&["--no-pager", "status", "nginx"])).is_ok());
-}
-
-#[cfg(feature = "remote-shell")]
-#[test]
-fn whitelist_rejects_systemctl_without_readonly_verb_first() {
-    assert!(validate_whitelist("systemctl", &args(&[])).is_err());
-    assert!(validate_whitelist("systemctl", &args(&["restart", "nginx"])).is_err());
-    assert!(validate_whitelist("systemctl", &args(&["enable", "nginx"])).is_err());
-    assert!(validate_whitelist("systemctl", &args(&["nginx", "status"])).is_err());
-}
-
-// ===== 白名单绕过修复：ip 只读约束 =====
-
-#[cfg(feature = "remote-shell")]
-#[test]
-fn whitelist_allows_ip_readonly() {
-    assert!(validate_whitelist("ip", &args(&["addr", "show"])).is_ok());
-    assert!(validate_whitelist("ip", &args(&["-br", "a"])).is_ok());
-    assert!(validate_whitelist("ip", &args(&["route"])).is_ok());
-    assert!(validate_whitelist("ip", &args(&["neigh", "show"])).is_ok());
-}
-
-#[cfg(feature = "remote-shell")]
-#[test]
-fn whitelist_rejects_ip_write_operations() {
-    assert!(validate_whitelist("ip", &args(&["link", "set", "eth0", "up"])).is_err());
-    assert!(
-        validate_whitelist("ip", &args(&["addr", "add", "10.0.0.1/24", "dev", "eth0"])).is_err()
-    );
-    assert!(validate_whitelist("ip", &args(&["route", "del", "10.0.0.0/24"])).is_err());
-    assert!(validate_whitelist("ip", &args(&["link", "down", "eth0"])).is_err());
-}
-
-// ===== 白名单绕过修复：通用读文件 / 挂载命令已移除 =====
-
-#[cfg(feature = "remote-shell")]
-#[test]
-fn whitelist_rejects_arbitrary_file_read_and_mount() {
-    assert!(validate_whitelist("cat", &args(&["/etc/shadow"])).is_err());
-    assert!(validate_whitelist("ls", &args(&["/root"])).is_err());
-    assert!(validate_whitelist("mount", &args(&["/dev/sda1", "/mnt"])).is_err());
-    assert!(validate_whitelist("rm", &args(&["-rf", "/"])).is_err());
-}
-
-// ===== Bug 150: 白名单绕过——basename 通过但执行完整路径 =====
-
-/// "/tmp/evil/df" 的 basename 是白名单内的 "df"，旧实现会放行并执行该路径；
-/// 现要求可执行文件必须位于可信目录内（此处 /tmp 与不存在路径均被拒绝）。
-#[cfg(feature = "remote-shell")]
-#[test]
-fn whitelist_rejects_full_path_outside_allowed_dirs() {
-    assert!(validate_whitelist("/tmp/evil/df", &args(&[])).is_err());
-    assert!(validate_whitelist("/usr/bin/../tmp/evil/df", &args(&[])).is_err());
-    // 相对路径同样不能逃逸可信目录
-    assert!(validate_whitelist("./evil/df", &args(&[])).is_err());
-}
-
-// ===== 同类写选项加固：date / dmesg =====
-
-#[cfg(feature = "remote-shell")]
-#[test]
-fn whitelist_rejects_date_set_and_dmesg_clear() {
-    assert!(validate_whitelist("date", &args(&["-s", "2020-01-01"])).is_err());
-    assert!(validate_whitelist("date", &args(&["--set=2020-01-01"])).is_err());
-    assert!(validate_whitelist("date", &args(&["+%Y-%m-%d"])).is_ok());
-
-    assert!(validate_whitelist("dmesg", &args(&["-c"])).is_err());
-    assert!(validate_whitelist("dmesg", &args(&["--clear"])).is_err());
-    assert!(validate_whitelist("dmesg", &args(&["--follow"])).is_err());
-    assert!(validate_whitelist("dmesg", &args(&["-T"])).is_ok());
-}
-
-// ===== 危险字符仍被拦截 =====
-
-#[cfg(feature = "remote-shell")]
-#[test]
-fn whitelist_rejects_shell_metacharacters() {
-    assert!(validate_whitelist("df", &args(&["|", "sh"])).is_err());
-    assert!(validate_whitelist("df", &args(&[";", "rm"])).is_err());
-    assert!(validate_whitelist("df", &args(&["$(id)"])).is_err());
-}
-
-// ===== parse_command 基础行为 =====
-
-#[cfg(feature = "remote-shell")]
-#[test]
-fn parse_command_splits_program_and_args() {
-    let (p, a) = parse_command("df -h").unwrap();
-    assert_eq!(p, "df");
-    assert_eq!(a, vec!["-h".to_string()]);
-    assert!(parse_command("   ").is_err());
-}
 
 // ===== r37-DIAG1：日志 tail 游标推进 =====
 
@@ -160,34 +37,6 @@ fn tail_resume_offset_caps_initial_lookback() {
     // 首次读取小文件：从头读
     assert_eq!(tail_resume_offset(0, 1024), 0);
     assert_eq!(tail_resume_offset(0, TAIL_MAX_LOOKBACK), 0);
-}
-
-// ===== r37-DIAG2：命令输出上限 =====
-
-/// 契约：超长输出被截断到上限并追加提示；短输出原样返回
-#[cfg(feature = "remote-shell")]
-#[test]
-fn command_output_is_bounded() {
-    let short = "df output".to_string();
-    assert_eq!(truncate_command_output(short.clone()), short);
-
-    let big = "x".repeat(MAX_CMD_OUTPUT_BYTES + 5_000);
-    let out = truncate_command_output(big);
-    assert!(out.len() < MAX_CMD_OUTPUT_BYTES + 200, "截断后应有界");
-    assert!(out.starts_with(&"x".repeat(16)));
-    assert!(out.contains("output truncated"), "应追加截断提示");
-}
-
-/// 契约：多字节 UTF-8 下按字符边界截断，不得产生非法 UTF-8（此处仅要求不 panic 且可解码）
-#[cfg(feature = "remote-shell")]
-#[test]
-fn command_output_truncation_is_utf8_safe() {
-    // 构造恰好跨上限的中文字符串（每字 3 字节），确保截断点落在字符中间
-    let unit = "中".repeat((MAX_CMD_OUTPUT_BYTES / 3) + 10);
-    let out = truncate_command_output(unit);
-    assert!(out.contains("output truncated"));
-    // 上界内的部分必须仍是合法 UTF-8（String 保证，这里验证前缀未截断出乱码）
-    assert!(out.starts_with("中中中"));
 }
 
 // ===== 日志归档：日期后缀校验与目录扫描 =====

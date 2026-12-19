@@ -153,17 +153,15 @@ pub(crate) fn modbus_read_request_frame(slave: u8, fc: u8, addr: u16, count: u16
     frame
 }
 
-/// 直连型协议的单点探测后端（mc / fins 寄存器扫描）。
+/// 直连型协议的单点探测后端（mc 寄存器扫描）。
 ///
-/// 这两个协议自建 TCP 连接、不经过总线 task，`DebugBusTrait::exchange` 的裸帧
+/// 该协议自建 TCP 连接、不经过总线 task，`DebugBusTrait::exchange` 的裸帧
 /// 语义无法复用，故直接构造采集器调用其 `probe_word`（与采集路径同一套
 /// 建帧/应答判定）。本枚举仍放在门面层，避免 `web/api` 直接引用
 /// `gateway_core::south`（分层规则）。
 pub(crate) enum WordProbe {
     #[cfg(feature = "mc")]
     Mc(gateway_core::south::protocol::mc::McCollector),
-    #[cfg(feature = "fins")]
-    Fins(gateway_core::south::protocol::fins::FinsCollector),
     /// 当前构建未启用该协议 feature（注册表也不会暴露该协议，正常不可达）
     Unsupported,
 }
@@ -171,9 +169,7 @@ pub(crate) enum WordProbe {
 impl WordProbe {
     /// 按总线配置选择探测后端；`timeout_ms` 为单地址读超时（扫描参数）。
     pub(crate) fn new(bus: &BusConfig, timeout_ms: u64) -> Self {
-        // mc/fins 均未启用时，唯一使用 timeout 的分支会被 cfg 剔除，
-        // 此时该局部变量在 `-D warnings` 下会触发 unused variable。
-        #[cfg_attr(not(any(feature = "mc", feature = "fins")), allow(unused_variables))]
+        #[cfg_attr(not(feature = "mc"), allow(unused_variables))]
         let timeout = Duration::from_millis(timeout_ms);
         match bus.protocol.as_str() {
             #[cfg(feature = "mc")]
@@ -186,23 +182,13 @@ impl WordProbe {
                 timeout,
                 bus.effective_variant(),
             )),
-            #[cfg(feature = "fins")]
-            "fins" => Self::Fins(gateway_core::south::protocol::fins::FinsCollector::new(
-                bus.tcp_addr
-                    .clone()
-                    .unwrap_or_else(|| "localhost:9600".into()),
-                bus.port_name.clone(),
-                timeout,
-                bus.effective_variant(),
-            )),
             _ => Self::Unsupported,
         }
     }
 
     /// 探测一个字；`Some(Ok((结束码, 值)))` 表示拿到应答（值 None=结束码非 0）。
     /// `Some(Err(说明))` 表示链路/帧级失败；`None` 表示该构建不支持此协议。
-    // 同 `new`：mc/fins 均未启用时三个入参只服务于被 cfg 剔除的分支。
-    #[cfg_attr(not(any(feature = "mc", feature = "fins")), allow(unused_variables))]
+    #[cfg_attr(not(feature = "mc"), allow(unused_variables))]
     pub(crate) async fn probe(
         &self,
         station: i32,
@@ -212,12 +198,6 @@ impl WordProbe {
         match self {
             #[cfg(feature = "mc")]
             Self::Mc(c) => Some(
-                c.probe_word(station as u8, area, addr as u32)
-                    .await
-                    .map_err(|e| e.to_string()),
-            ),
-            #[cfg(feature = "fins")]
-            Self::Fins(c) => Some(
                 c.probe_word(station as u8, area, addr as u32)
                     .await
                     .map_err(|e| e.to_string()),

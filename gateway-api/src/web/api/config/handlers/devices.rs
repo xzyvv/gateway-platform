@@ -1,7 +1,6 @@
 //! 设备 CRUD handler（从原 handlers.rs 拆分）
 //!
 //! 路由：
-//! - GET    /api/devices       -> list_devices
 //! - POST   /api/devices       -> create_device
 //! - PUT    /api/devices/:id   -> update_device
 //! - DELETE /api/devices/:id   -> delete_device
@@ -11,15 +10,6 @@ use super::*;
 use crate::web::error_codes as codes;
 use gateway_core::engine::error::{GatewayError, GatewayResult};
 // ===== 设备 CRUD =====
-
-/// GET /api/devices — 列出所有设备
-pub async fn list_devices(
-    State(state): State<Arc<AppState>>,
-) -> Result<Json<ApiResponse<Vec<DeviceConfig>>>, ApiError> {
-    let cfg = state.config.load_full();
-    let devices = cfg.devices.clone().unwrap_or_default();
-    Ok(Json(ApiResponse::ok(devices)))
-}
 
 // Bug 106 / C2: 错误码体系（统一取自 `web::error_codes`，不要再写裸数字）——
 //   BUS_MISSING(4001): 未指定总线 / 总线不存在
@@ -279,7 +269,7 @@ fn validate_device(payload: &DevicePayload, _cfg: &GatewayConfig) -> GatewayResu
     if payload.template.is_empty() {
         return Err(GatewayError::Config("template 不能为空".into()));
     }
-    // 协议合法性（含 gpio），白名单统一来源见 registry.rs
+    // 协议合法性，白名单统一来源见 domain::VALID_PROTOCOLS
     if !VALID_PROTOCOLS.contains(&payload.protocol.as_str()) {
         return Err(GatewayError::Config(format!(
             "不支持的协议: {}",

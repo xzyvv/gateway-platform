@@ -51,7 +51,7 @@
     纳入本地门禁。
 
 .PARAMETER Features
-    传给 cargo 的 features。默认 fins（与本地其它门禁口径一致）。
+    传给 cargo 的 features。默认 all-protocols（与本地其它门禁口径一致）。
 
 .PARAMETER Targets
     要验证的 target 列表。默认两个 ARM target。
@@ -71,7 +71,7 @@
 #>
 param(
     [string[]]$Crates = @("gateway-core", "gateway-api", "gatewayd"),
-    [string]$Features = "fins",
+    [string]$Features = "all-protocols",
     [string[]]$Targets = @("aarch64-unknown-linux-gnu", "armv7-unknown-linux-gnueabihf"),
     [switch]$MuslOnly,
     [switch]$Release,

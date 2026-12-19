@@ -487,7 +487,7 @@ fn validate_point(payload: &PointPayload, cfg: &GatewayConfig) -> GatewayResult<
     if payload.protocol.is_empty() {
         return Err(GatewayError::Config("protocol 不能为空".into()));
     }
-    // 协议合法性（含 gpio 点位级协议），白名单统一来源见 registry.rs
+    // 协议合法性，白名单统一来源见 domain::VALID_PROTOCOLS
     if !VALID_PROTOCOLS.contains(&payload.protocol.as_str()) {
         return Err(GatewayError::Config(format!(
             "不支持的协议: {}",

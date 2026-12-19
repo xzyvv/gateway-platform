@@ -267,8 +267,8 @@ fi
 # 5. 拷贝配置和模板
 echo "[5/7] 安装配置和模板..."
 # 升级不覆盖：/etc/gateway/config.json 已存在则保留
-# 只接受完整的 config.json：仓库里的 config.json.example 是「配置片段示例」，
-# 文件本身明确写着不会被网关加载，装成 config.json 反而会得到一份没有 web 段的配置。
+# 只接受完整的 config.json：缺 buses/points/mqtt/web 等必填段的片段装成 config.json
+# 会直接加载失败，因此这里只认完整配置或出厂完整模板。
 if [ ! -f "$CONFIG_DIR/config.json" ]; then
     if [ -f "$SCRIPT_DIR/config.json" ]; then
         cp "$SCRIPT_DIR/config.json" "$CONFIG_DIR/config.json"

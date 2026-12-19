@@ -7,24 +7,21 @@
 //! - POST/PUT/DELETE 类：始终要求 token
 //!
 //! 说明：所有协议工具（packet-capture / step-debug / slave-sim / protocol-scan /
-//! packet-editor / protocol-convert）均受统一鉴权保护，不挂额外授权/配额中间件。
+//! packet-editor）均受统一鉴权保护，不挂额外授权/配额中间件。
 
 use std::sync::Arc;
 
 use axum::{
     middleware::{from_fn, from_fn_with_state},
-    routing::{delete, get, post, put},
+    routing::{get, post, put},
     Router,
 };
 
 use super::{
-    clear_packets, create_convert_rule, delete_convert_rule, delete_register_scan_result,
-    delete_replay_session, execute_replay, generate_register_suggestions, get_auto_detect_result,
-    get_point_fields, get_protocol_diag, get_register_scan_result, get_replay_session,
-    get_simulator_status, list_convert_rules, list_packets, list_presets, list_protocols,
-    list_register_scan_results, list_replay_sessions, list_sim_registers, read_iec104_ioas,
-    save_replay_session, scan_slaves, send_frame, start_auto_detect, start_register_scan,
-    start_simulator, stop_auto_detect, stop_simulator, toggle_convert_rule, update_convert_rule,
+    clear_packets, generate_register_suggestions, get_auto_detect_result, get_point_fields,
+    get_protocol_diag, get_register_scan_result, get_simulator_status, list_packets, list_presets,
+    list_protocols, list_sim_registers, read_iec104_ioas, scan_slaves, send_frame,
+    start_auto_detect, start_register_scan, start_simulator, stop_auto_detect, stop_simulator,
     update_sim_register,
 };
 use crate::web::types::{require_auth, require_auth_if_anon_disabled, AppState};
@@ -37,10 +34,6 @@ pub fn protocol_tools_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(
             "/api/protocol-tools/auto-detect/run/:id",
             get(get_auto_detect_result),
-        )
-        .route(
-            "/api/protocol-tools/register-scan",
-            get(list_register_scan_results),
         )
         .route(
             "/api/protocol-tools/register-scan/:id",
@@ -62,33 +55,19 @@ pub fn protocol_tools_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/api/protocol-tools/register-scan",
             post(start_register_scan),
         )
-        // P3-4：register-scan/:id 的 DELETE 已内含「先中止再移除」语义，
-        // 单独的 /:id/stop 无调用方，删除避免同一能力两条路由
-        .route(
-            "/api/protocol-tools/register-scan/:id",
-            delete(delete_register_scan_result),
-        )
         .route(
             "/api/protocol-tools/register-scan/:id/suggestions",
             post(generate_register_suggestions),
         )
         .route_layer(from_fn_with_state(state.clone(), require_auth));
 
-    // ===== packet-capture + packet-replay（v2.0 全部免费）=====
+    // ===== packet-capture（v2.0 全部免费）=====
     // P3-4：原 /packet-capture/buses 无调用方（前端总线列表统一走 useDebugTargets
     // → GET /api/config，抓包筛选值必须与帧记录口径同源），已删除
     let packet_capture_read = Router::new()
         .route(
             "/api/protocol-tools/packet-capture/packets",
             get(list_packets),
-        )
-        .route(
-            "/api/protocol-tools/packet-replay/sessions",
-            get(list_replay_sessions),
-        )
-        .route(
-            "/api/protocol-tools/packet-replay/sessions/:id",
-            get(get_replay_session),
         )
         .route_layer(from_fn_with_state(
             state.clone(),
@@ -99,20 +78,6 @@ pub fn protocol_tools_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route(
             "/api/protocol-tools/packet-capture/clear",
             post(clear_packets),
-        )
-        // 回放会话 CRUD（持久化到 sessions.json，预置会话不可删/不可覆盖）
-        .route(
-            "/api/protocol-tools/packet-replay/sessions",
-            post(save_replay_session),
-        )
-        .route(
-            "/api/protocol-tools/packet-replay/sessions/:id",
-            delete(delete_replay_session),
-        )
-        // P0-1：会话真实回放（逐帧重发录制请求并对比真实响应）
-        .route(
-            "/api/protocol-tools/packet-replay/sessions/:id/execute",
-            post(execute_replay),
         )
         .route_layer(from_fn_with_state(state.clone(), require_auth));
 
@@ -129,29 +94,6 @@ pub fn protocol_tools_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
 
     let packet_editor_write = Router::new()
         .route("/api/protocol-tools/packet-editor/send", post(send_frame))
-        .route_layer(from_fn_with_state(state.clone(), require_auth));
-
-    // ===== protocol-convert（v2.0 全部免费）=====
-    let convert_read = Router::new()
-        .route("/api/protocol-tools/convert/rules", get(list_convert_rules))
-        .route_layer(from_fn_with_state(
-            state.clone(),
-            require_auth_if_anon_disabled,
-        ));
-
-    let convert_write = Router::new()
-        .route(
-            "/api/protocol-tools/convert/rules",
-            post(create_convert_rule),
-        )
-        .route(
-            "/api/protocol-tools/convert/rules/:id",
-            put(update_convert_rule).delete(delete_convert_rule),
-        )
-        .route(
-            "/api/protocol-tools/convert/rules/:id/toggle",
-            post(toggle_convert_rule),
-        )
         .route_layer(from_fn_with_state(state.clone(), require_auth));
 
     // step-debug 后端已删除：前端单步调试（StepDebug.vue）改为每步直调
@@ -198,7 +140,7 @@ pub fn protocol_tools_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route_layer(from_fn_with_state(state.clone(), require_auth));
 
     // ===== 公开 tier 列表（core 即可，列已注册协议清单）=====
-    // P1：协议诊断（s7comm SZL / bacnet Who-Is / gpio 芯片信息）此前无任何生产
+    // P1：协议诊断（s7comm SZL / bacnet Who-Is 等）此前无任何生产
     // 调用方，能力位 supports_diag 下发却没入口 —— 这里与协议清单同组暴露，同样免费。
     let public_read = Router::new()
         .route("/api/protocols", get(list_protocols))
@@ -217,8 +159,6 @@ pub fn protocol_tools_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .merge(packet_capture_write)
         .merge(packet_editor_read)
         .merge(packet_editor_write)
-        .merge(convert_read)
-        .merge(convert_write)
         .merge(slave_sim_read)
         .merge(slave_sim_write)
         .merge(iec104_ioa_read)

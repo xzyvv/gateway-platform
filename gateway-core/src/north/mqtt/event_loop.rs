@@ -55,7 +55,7 @@ fn report_pending_limit_outcome(
 
 pub(super) use super::event_loop_inputs::EventLoopInputs;
 
-/// 运行 MQTT 事件循环（ConnAck / PubAck / Disconnect / Publish / 错误重连）
+/// 运行 MQTT 事件循环（ConnAck / PubAck / Disconnect / 错误重连）
 ///
 /// 在 `MqttClient::new` 中由 `spawn_catch_unwind("mqtt_eventloop", ...)` 启动。
 /// 所有共享状态通过 Arc 传入，与 publish 路径 / 健康检查共享同一份原子。
@@ -65,8 +65,6 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
         shutdown,
         stopping,
         pending_ack,
-        incoming_tx,
-        desired_subscriptions,
         connected,
         outbox,
         replay_in_progress,
@@ -157,24 +155,6 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                                 tracing::warn!("mqtt publish online status to {} timed out", status)
                             }
                         }
-                        // f5 修复：clean_session=true 时 broker 在每次重连后清空该
-                        // client 的订阅关系，rumqttc 也不会自动重订阅。若不在此重新
-                        // 订阅，透传等下行通道会一次断线后永久静默失效（表现为
-                        // "手命令下发没有任何反应"）。先取出快照再逐条订阅，避免跨
-                        // await 持锁。
-                        let resub: Vec<String> = desired_subscriptions.lock().clone();
-                        for topic in resub {
-                            match client.subscribe(&topic, QoS::AtLeastOnce).await {
-                                Ok(()) => {
-                                    tracing::info!("mqtt re-subscribed {} after reconnect", topic)
-                                }
-                                Err(e) => tracing::warn!(
-                                    "mqtt re-subscribe {} after reconnect failed: {}",
-                                    topic,
-                                    e
-                                ),
-                            }
-                        }
                         if let Some(o) = outbox.clone() {
                             let pa = pending_ack.clone();
                             let rp = replay_in_progress.clone();
@@ -216,7 +196,7 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                     }
                     Ok(Event::Incoming(Incoming::Disconnect)) => {
                         // Bug 54: 断连时立即更新 connected 状态，
-                        // 防止 publish_raw / publish_bypass_queue 在重连窗口期内误判。
+                        // 防止 publish_raw 在重连窗口期内误判。
                         // P0-2: clean_session=true 下断线时 rumqttc 丢弃 inflight，
                         // broker 端 PubAck 不再到达；清空 pending_ack 防僵尸槽位
                         // 无界增长 + FIFO 头错位导致重连后重复投递。真实未送达
@@ -232,18 +212,6 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                             );
                         } else {
                             tracing::warn!("mqtt disconnected");
-                        }
-                    }
-                    Ok(Event::Incoming(Incoming::Publish(p))) => {
-                        // 透传模式：把订阅到的下行指令转发给 incoming handler
-                        // 先 clone 出 tx，避免 MutexGuard 跨 await 持有
-                        let tx_opt = incoming_tx.lock().clone();
-                        if let Some(tx) = tx_opt {
-                            let topic = p.topic.clone();
-                            let payload = p.payload.to_vec();
-                            if tx.send((topic, payload)).await.is_err() {
-                                tracing::debug!("mqtt incoming handler closed");
-                            }
                         }
                     }
                     Ok(_) => {}
@@ -510,15 +478,14 @@ impl MqttClient {
                 // r50-MQTT1 修复：原实现注释承诺"递增失败计数（由 eventloop 统计）"
                 // 但代码只打 warn、未调 record_circuit_failure / inc_mqtt_publish(false)。
                 // 这会导致：
-                //   1) publish_raw 连续失败永不触发断路器——故障 broker 下报警/透传
+                //   1) publish_raw 连续失败永不触发断路器——故障 broker 下报警
                 //      流量绕开发布冷却保护，反复对故障端点施压；
                 //   2) mqtt_publish{ok=false} 指标对 publish_raw 路径全盲，
                 //      运维告警 / 仪表盘失真。
                 // 修复：与 publish_batch 失败路径（publish.rs:234 / 220）一致，
                 // 失败时调 record_circuit_failure + inc_mqtt_publish(false)。
                 // 注：reset_circuit_failures 由 publish_batch 半开成功路径管理，
-                // 本路径不重置——避免透传侧频繁成功/失败掩盖 publish_batch 失败
-                // 累计，与 publish_bypass_queue（publish.rs:396-398）行为一致。
+                // 本路径不重置——避免报警等旁路流量频繁成功/失败掩盖 publish_batch 失败累计。
                 tracing::warn!("mqtt publish_raw to {} failed: {}", topic, e);
                 self.metrics.inc_mqtt_publish(false);
                 self.record_circuit_failure();

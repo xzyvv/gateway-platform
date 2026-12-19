@@ -7,7 +7,7 @@ use crate::engine::model::{DataPoint, Quality};
 use crate::pipeline::{EdgeProcessor, PipelineSpawnInputs, ProcessingPipeline};
 use crate::queue::{DataQueue, MemoryStorage, QueueStorage};
 use crate::south::bus::{BusDeps, BusManager};
-use crate::south::protocol::skeleton::SkeletonCollector;
+use crate::south::protocol::test_stub::StubCollector;
 use crate::south::protocol::{CollectorError, CollectorResult, ResultSlots};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -31,14 +31,14 @@ fn test_bus(port: &str) -> Arc<BusManager> {
 }
 
 fn test_collector(bus: &str) -> Arc<dyn Collector> {
-    Arc::new(SkeletonCollector::new(bus, test_bus(bus)))
+    Arc::new(StubCollector::new(bus, test_bus(bus)))
 }
 
 fn point(id: &str, bus: &str, address: &str) -> PointConfig {
     PointConfig {
         id: id.to_string(),
         bus: bus.to_string(),
-        protocol: "skeleton".to_string(),
+        protocol: "stub".to_string(),
         address: address.to_string(),
         slave_id: Some(1),
         interval: 1,
@@ -120,7 +120,6 @@ fn test_pipeline(metrics: Arc<Metrics>) -> Arc<ProcessingPipeline> {
     );
     ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
-        convert: crate::pipeline::ConvertEngine::empty(),
         virtual_points: crate::pipeline::VirtualPointEngine::empty(),
         quality_rules: Arc::new(crate::pipeline::quality_rules::QualityRuleRuntime::default()),
         queue,
@@ -451,7 +450,7 @@ async fn n2_non_empty_points_start_does_not_increment_metric() {
     scheduler.stop().await;
 }
 
-/// E1：暂停/恢复总线的**成功语义**（离线可验证：SkeletonCollector 不发起真实 IO）。
+/// E1：暂停/恢复总线的**成功语义**（离线可验证：StubCollector 不发起真实 IO）。
 ///
 /// 语义要求（API `POST /api/buses/:name/pause|resume` 依赖）：
 /// - 暂停只摘除该总线的点位与采集组，其它总线不受影响；
@@ -499,8 +498,8 @@ async fn pause_and_resume_bus_remove_and_restore_only_target_bus() {
     // 用块作用域确保锁在下一个 .await 之前释放（parking_lot 锁不得跨 await 持有）
     {
         let stops = scheduler.group_stops.lock();
-        assert!(!stops.contains_key("skeleton:b1"), "b1 采集组必须停掉");
-        assert!(stops.contains_key("skeleton:b2"), "b2 采集组必须保留");
+        assert!(!stops.contains_key("stub:b1"), "b1 采集组必须停掉");
+        assert!(stops.contains_key("stub:b2"), "b2 采集组必须保留");
     }
 
     scheduler
@@ -515,7 +514,7 @@ async fn pause_and_resume_bus_remove_and_restore_only_target_bus() {
         "恢复后点位必须回到调度"
     );
     assert!(
-        scheduler.group_stops.lock().contains_key("skeleton:b1"),
+        scheduler.group_stops.lock().contains_key("stub:b1"),
         "恢复后 b1 采集组必须重建"
     );
 
@@ -558,7 +557,7 @@ async fn reload_points_preserves_paused_bus_and_prunes_deleted_bus() {
         "重载不得把暂停总线点位重新加入调度"
     );
     assert!(
-        !scheduler.group_stops.lock().contains_key("skeleton:b1"),
+        !scheduler.group_stops.lock().contains_key("stub:b1"),
         "重载不得重新拉起暂停总线的采集组"
     );
     assert!(
@@ -1045,7 +1044,6 @@ async fn roi19_handle_results_unifies_ok_bad_before_pipeline() {
     );
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
-        convert: crate::pipeline::ConvertEngine::empty(),
         virtual_points: crate::pipeline::VirtualPointEngine::empty(),
         quality_rules: Arc::new(crate::pipeline::quality_rules::QualityRuleRuntime::default()),
         queue: queue.clone(),
@@ -1115,7 +1113,6 @@ async fn err_path_failure_point_uses_last_good_source_ts() {
     );
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
-        convert: crate::pipeline::ConvertEngine::empty(),
         virtual_points: crate::pipeline::VirtualPointEngine::empty(),
         quality_rules: Arc::new(crate::pipeline::quality_rules::QualityRuleRuntime::default()),
         queue: queue.clone(),

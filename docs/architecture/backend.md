@@ -41,7 +41,7 @@
 |---|---|---|
 | **rumqttc** | ^0.24 | MQTT 客户端（rustls TLS + WebSocket），QoS1 ACK 确认 + 离线 outbox |
 | **reqwest** | ^0.12 | Webhook HTTP 上报（rustls TLS，`default-features = false`） |
-| **async-opcua** | ^0.19 | OPC UA Server（北向暴露点位）+ Client（南向采集） |
+| **async-opcua** | ^0.19 | OPC UA Client（南向采集）；server 组件仅用于测试桩（北向 Server 已下线） |
 
 ### 4.5 数据处理
 
@@ -53,8 +53,8 @@
 
 | 技术 | 版本 | 用途 |
 |---|---|---|
-| **tokio-serial** | ^5 | 串口通信，Modbus RTU / DLT645 / CJT188 / IEC101 / BACnet MSTP 总线 |
-| 自研协议栈 | — | Modbus RTU/TCP/ASCII、DLT645、CJT188、IEC 101/104、BACnet/IP、BACnet MSTP、S7comm、三菱 MC、欧姆龙 FINS |
+| **tokio-serial** | ^5 | 串口通信，Modbus RTU / DLT645 / CJT188 / IEC101 总线 |
+| 自研协议栈 | — | Modbus RTU/TCP/ASCII、DLT645、CJT188、IEC 101/104、BACnet/IP、S7comm、三菱 MC（默认发行集 9 协议） |
 
 ### 4.7 安全与平台
 
@@ -65,7 +65,7 @@
 | **validator** | ^0.18 | 配置合法性校验 |
 | **arc-swap** | ^1 | 配置热加载的原子无锁替换 |
 | **rsntp** | ^3 | NTP 时间同步 |
-| **gpiod** | ^0.2 (Linux only) | Linux GPIO 控制 |
+| **gpiod** | ^0.2 (Linux only) | Linux GPIO 底层访问（仅用于 RS485 DE/RE 方向控制） |
 | **flate2** | ^1.0 | 数据压缩 |
 
 ### 4.8 后端目录结构
@@ -73,21 +73,20 @@
 ```
 gateway-core/src/      # 引擎库（lib）
 ├── config/          # 配置模型 + 加载/校验/迁移 + 模板；SQLite 运行时存储见 config/store/
-│   └── cellular.rs  # 北向配置归属 config 层，避免反向依赖
 ├── crypto/          # 证书 / 密码 / 密钥 / base64 / sha256
 ├── domain/          # 中立领域常量（VALID_PROTOCOLS）
 ├── engine/          # 引擎基础设施：日志/指标/事件总线/健康监控/告警/审计/优雅停机
 │   ├── codec/       # crc.rs 校验 + encoding.rs 二进制编解码
 │   ├── formula.rs   # 点位级工程量换算公式（evalexpr；原在 pipeline::formula，上提至中立 engine 层）
 │   └── model.rs     # 公共领域模型（DataPoint 等）
-├── north/           # 北向：MQTT / webhook/（HTTP 回调，已拆目录）/ dispatch.rs（RealtimeBus 分发）/ server/（被动服务端）/ server_adapters/（数据推送适配器）
-├── pipeline/        # 处理管道：边缘过滤 → ConvertEngine(raw/linear/enum) → 质量规则/虚拟点位 → 入队 → 实时广播
+├── north/           # 北向：MQTT / webhook/（HTTP 回调，已拆目录）/ dispatch.rs（NorthFeed 分发）/ payload（报文构建）
+├── pipeline/        # 处理管道：边缘过滤 → 质量规则/虚拟点位 → 入队 → 实时广播
 │                    # 注：工程量换算（CT/PT/scale+offset）在南向 decode.rs，不在此层
-├── platform/        # 平台/系统集成层：NTP 客户端 / GPIO / 蜂窝 / 看门狗（含 watchdog_flush.rs 队列落盘冲刷）
+├── platform/        # 平台/系统集成层：NTP 客户端 / GPIO（RS485 DE/RE）/ 看门狗（含 watchdog_flush.rs 队列落盘冲刷）
 ├── queue/           # 断点续传队列（SQLite WAL）
 ├── south/           # 南向：总线管理 / 协议栈 / 调度器
 │   ├── bus/         # 串口/TCP 总线 + 帧缓冲（frame_extract.rs 仅做分发，实现归各协议 frames.rs）
-│   ├── protocol/    # 各协议采集器（modbus/dlt645/cjt188/iec101/iec104/bacnet/bacnet_mstp/s7comm/mc/fins/opcua/gpio）
+│   ├── protocol/    # 默认协议采集器（modbus/dlt645/cjt188/iec101/iec104/bacnet/s7comm/mc/opcua）
 │   │   └── common/  # 协议通用工具（codec/decode/model/frame_extract）
 │   └── scheduler/   # 按协议+总线分组的定时调度
 ├── runtime/         # 运行时组件聚合（GatewayRuntime 热更新入口）
@@ -97,9 +96,9 @@ gateway-api/src/web/   # Web API 面（axum + tower，原 gateway-core/src/web�
 gatewayd/src/          # bin：main.rs 入口（#[tokio::main]）+ bootstrap/ 13 步启动流程
 ```
 
-协议目录表示**代码能力**，不代表所有固件默认启用。默认 `all-protocols` 含 9 个协议；
-FINS 与 BACnet MS/TP 需显式启用 feature，GPIO 始终编译。权威清单见
-[协议 Feature Gate 使用说明](../../PROTOCOL_FEATURE_GATES.md) 与
+当前网关默认发行集含 9 个协议（Modbus / DLT645 / CJT188 / IEC101 / IEC104 / BACnet/IP / S7comm / 三菱 MC / OPC UA Client）。
+**能力边界**：FINS 与 BACnet MS/TP 已下线删除；嵌入式北向 Server、协议转换规则、Cellular 4G、远程只读 Shell、GPIO 点位协议、北向透传/桥接与内置模拟消费者已下线。
+构建期 feature 与裁剪方式见 [协议 Feature Gate 使用说明](../../PROTOCOL_FEATURE_GATES.md) 与
 [协议族构建门控](protocol-family-invariants.md#0-协议族与构建门控)。
 
 ---

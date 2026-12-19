@@ -128,7 +128,7 @@ pub struct BusTransaction {
     /// 与采集事务的关键差异——**不做协议分帧、不做 CRC 校验、不重试**：
     /// 调试工位需要看到设备真实回了什么（含 CRC 错帧、异常帧、半截帧），
     /// 而分帧器会静默丢弃校验失败的字节使上层只能看到「无应答」，
-    /// 重试则会重发请求、破坏报文回放的逐帧对比。仅在 [`BusManager::raw_transaction`]
+    /// 重试则会重发请求、破坏调试直发的请求/响应配对。仅在 [`BusManager::raw_transaction`]
     /// 中置 true；采集路径恒为 false，行为与历史完全一致。
     pub raw: bool,
     /// 调试直发模式的单帧等待超时（ms）；`None` 时沿用 `BusConfig.timeout_ms`
@@ -167,7 +167,7 @@ pub struct BusManager {
     pub tcp_addr: Option<String>,
     /// 单次请求超时（ms），源自 `BusConfig.timeout_ms`。
     ///
-    /// 供**直连型采集器**（fins/mc/s7comm/bacnet/iec104 等不经总线 task 自建连接的协议）
+    /// 供**直连型采集器**（mc/s7comm/bacnet/iec104 等不经总线 task 自建连接的协议）
     /// 统一取值，与串口/TCP 总线 task 的超时口径一致，避免各协议各自硬编码。
     pub timeout_ms: u64,
     /// 应答等待预算：≥ 总线 task 的重试最坏耗时（见 [`bus_retry_budget`]）。
@@ -509,12 +509,12 @@ impl BusManager {
         &self.metrics
     }
 
-    /// 调试直发事务（P0-1 报文编辑器 / 报文回放）：原样写帧、原样收回字节。
+    /// 调试直发事务（报文编辑器 / 从站扫描）：原样写帧、原样收回字节。
     ///
     /// 与 [`BusManager::transaction`] 的差异（均为调试语义必需）：
     /// 1. **不分帧、不校验**：返回设备本次真实回的全部字节。分帧器会把 CRC 错帧
     ///    逐字节丢弃，上层只能看到「无应答」，无法区分「设备没回」与「回了个坏帧」。
-    /// 2. **不重试**：回放要逐帧对比请求/响应，自动重试会重发请求打乱配对。
+    /// 2. **不重试**：调试要逐帧观察真实请求/响应，自动重试会重发请求打乱配对。
     /// 3. **不计入采集指标**：调试流量不应污染生产侧事务延迟/成功率观测。
     ///
     /// 超时口径：`timeout_ms` 为单帧等待超时（调用方已按上限截断）；
@@ -531,7 +531,7 @@ impl BusManager {
             .map(std::time::Duration::from_millis)
             .unwrap_or_else(|| self.io_timeout());
         let (resp_tx, resp_rx) = oneshot::channel();
-        // 抓包 A 档：调试直发同样记录（报文编辑器/回放发的帧应出现在抓包列表）；
+        // 抓包 A 档：调试直发同样记录（报文编辑器发出的帧应出现在抓包列表）；
         // 必须在 request move 进 BusTransaction 之前记录
         crate::south::frame_log::record(&self.name, true, &request, None);
         let msg = BusTransaction {
@@ -544,7 +544,7 @@ impl BusManager {
             // 调试直发刻意走低优先级：它是运维排查手段，不得抢占控制（写）指令，
             // 也不应排到采集轮询前面影响实时性。
             priority: BusPriority::Normal,
-            // 调试直发不重发：报文回放要求逐帧对比，重发会破坏回放序列。
+            // 调试直发不重发：重发会破坏调试请求/响应配对。
             retry_allowed: false,
             frame_sent: Arc::new(AtomicBool::new(false)),
         };
@@ -603,7 +603,7 @@ impl BusManager {
 
     /// 直连型采集器的 IO 超时：与总线 `timeout_ms` 同源（`BusConfig.timeout_ms`）。
     ///
-    /// 用于 fins/mc/s7comm/bacnet/iec104 等**不经总线 task、自建连接**的协议，
+    /// 用于 mc/s7comm/bacnet/iec104 等**不经总线 task、自建连接**的协议，
     /// 使「单次请求等待应答」的超时与串口/TCP 总线口径统一，现场可在配置中调整。
     pub fn io_timeout(&self) -> std::time::Duration {
         std::time::Duration::from_millis(self.timeout_ms)

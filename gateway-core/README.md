@@ -11,7 +11,7 @@
 - **断网续传**：SQLite WAL 持久化队列，MQTT QoS1 ACK 确认
 - **工程量换算**：公式/scale+offset 两层换算 + CT/PT 变比独立分层
 - **安全**：HTTPS、配置敏感字段加密、Bearer Token 鉴权
-- **运维**：Web UI（Vue 3 前端，按设备 / 点位 / 采集 / 数据 / 上行 / 运维 / 系统业务域分组，共同构成 70+ 功能页签；协议调试台统一扫描、报文与从站模拟）、Prometheus 指标、JSON 结构化日志、配置版本回滚
+- **运维**：Web 调试工作台（`gateway-web/` 原生 HTML/CSS/JS 零构建，概览/模板/北向/报警/历史/工具箱/质量规则/访问控制/系统配置等页面）、Prometheus 指标、JSON 结构化日志、配置版本回滚
 - **可靠性**：软件+硬件看门狗、supervision 自动重启
 
 ## 编译
@@ -243,7 +243,7 @@ gateway-core/src/     # 引擎库（lib）
   pipeline/         # 边缘处理管道（过滤/公式/入队）
   queue/            # SQLite WAL 队列
   north/            # 北向上报（MQTT/Webhook/Server）
-  platform/         # NTP / GPIO / 蜂窝 / 看门狗
+  platform/         # NTP / GPIO（RS485 DE/RE）/ 看门狗（蜂窝拨号已下线）
   engine/           # 日志 / 指标 / 事件总线 / 健康监控
   crypto/ license/  # 加密与 license 校验
 

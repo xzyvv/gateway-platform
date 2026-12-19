@@ -131,7 +131,7 @@ pub async fn points_write_unified(
 ///
 /// 执行全部委托给 `GatewayRuntime::execute_point_writes`（core 的
 /// `runtime::write_service`）：白名单 / 范围校验 / 三态 / 读回核实 / 审计 /
-/// 指标只有一份实现，OPC UA 写回与 Web 写入口走同一条路。
+/// 指标只有一份实现，Web 单写与批写走同一条路。
 ///
 /// 本函数只做 Web 层适配：
 /// - `WriteMode::Single`：被拒（点位不存在 / 不可写 / 越界 / 无 collector）

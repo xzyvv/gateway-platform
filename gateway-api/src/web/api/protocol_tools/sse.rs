@@ -1,4 +1,4 @@
-//! SSE 流式响应共享件（p0-1b 回放 / p0-2 从站扫描 共用）
+//! SSE 流式响应共享件（从站扫描等流式工具使用）
 //!
 //! 内容协商与响应组装同一套语义：
 //! - `Accept` 含 `text/event-stream` → 流式；否则调用方走阻塞 JSON（契约 p0-1b §2 / p0-2 §2）；
@@ -22,7 +22,7 @@ pub fn sse_channel<T>() -> (mpsc::Sender<T>, mpsc::Receiver<T>) {
     mpsc::channel(SSE_CHANNEL_CAPACITY)
 }
 
-/// 可转为 SSE 事件的事件流元素（回放 `ReplayEvent` / 扫描 `ScanEvent` 各自实现）。
+/// 可转为 SSE 事件的事件流元素（如扫描 `ScanEvent`）。
 /// `Send` 约束：Sse 响应要求流本身可跨线程（axum 0.7 `IntoResponse` 的隐含边界）。
 pub trait IntoSseEvent: Send + 'static {
     fn into_sse(self) -> Event;

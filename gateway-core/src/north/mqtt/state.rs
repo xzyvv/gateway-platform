@@ -35,21 +35,6 @@ impl MqttClient {
         }
     }
 
-    /// C-7 修复：重置断路器失败计数（在 publish 成功后调用）。
-    ///
-    /// 旧实现仅在 `publish_batch` 成功路径重置失败计数，透传 `publish_bypass_queue`
-    /// 成功路径不重置——意味着连续成功透传永远不能帮断路器"恢复"，因为
-    /// 累计的失败计数不会因为成功而清零。
-    /// 现在两条 publish 路径的成功分支都调本方法，行为一致。
-    ///
-    /// 注意：仅清失败计数，**不**强制关闭已开断路器——`circuit_open` 的关闭
-    /// 仍由 `publish_batch` 的冷却期检查（`now - opened_at >= CIRCUIT_COOLDOWN_SECS`）
-    /// 统一管理。半开 → 关闭的成功路径由 `publish_batch` 一处处理。
-    pub(crate) fn reset_circuit_failures(&self) {
-        self.circuit_failures
-            .store(0, std::sync::atomic::Ordering::Relaxed);
-    }
-
     /// 断路器是否处于断开状态（供健康检查使用）
     pub fn is_circuit_open(&self) -> bool {
         self.circuit_open.load(std::sync::atomic::Ordering::Relaxed)

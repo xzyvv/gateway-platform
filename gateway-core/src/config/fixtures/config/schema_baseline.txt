@@ -35,50 +35,6 @@ BusConfig.tcp_addr = null|string
 BusConfig.tcp_concurrent = integer|null
 BusConfig.timeout_ms = integer
 BusConfig.variant = null|string
-CellularConfig.apn = string
-CellularConfig.at_cmd_timeout_secs = integer
-CellularConfig.at_port = string
-CellularConfig.baud_rate = integer
-CellularConfig.connect_cmd_timeout_secs = integer
-CellularConfig.data_port = string
-CellularConfig.dial_timeout_secs = integer
-CellularConfig.enabled = boolean
-CellularConfig.eth_iface = string
-CellularConfig.failover_enabled = boolean
-CellularConfig.heartbeat_secs = integer
-CellularConfig.password = string
-CellularConfig.pin = null|string
-CellularConfig.ppp_bringup_timeout_secs = integer
-CellularConfig.ppp_iface = string
-CellularConfig.ppp_stop_timeout_secs = integer
-CellularConfig.register_timeout_secs = integer
-CellularConfig.retry_backoff_secs = integer
-CellularConfig.username = string
-ConvertEnumItemConfig#required key
-ConvertEnumItemConfig#required label
-ConvertEnumItemConfig.key = string
-ConvertEnumItemConfig.label = string
-ConvertRuleConfig#required created_at_ms
-ConvertRuleConfig#required enabled
-ConvertRuleConfig#required id
-ConvertRuleConfig#required name
-ConvertRuleConfig#required source_point_id
-ConvertRuleConfig#required source_proto
-ConvertRuleConfig#required target_proto
-ConvertRuleConfig#required transform
-ConvertRuleConfig.created_at_ms = integer
-ConvertRuleConfig.enabled = boolean
-ConvertRuleConfig.enum_map = array|null
-ConvertRuleConfig.id = string
-ConvertRuleConfig.name = string
-ConvertRuleConfig.offset = null|number
-ConvertRuleConfig.scale = null|number
-ConvertRuleConfig.source_point_id = string
-ConvertRuleConfig.source_point_name = string
-ConvertRuleConfig.source_proto = string
-ConvertRuleConfig.target_proto = string
-ConvertRuleConfig.target_tag = string
-ConvertRuleConfig.transform = string
 DeviceConfig#required address
 DeviceConfig#required bus
 DeviceConfig#required name
@@ -102,40 +58,22 @@ GatewayConfig#required mqtt
 GatewayConfig#required points
 GatewayConfig.alarm_rules = array
 GatewayConfig.buses = array
-GatewayConfig.cellular = CellularConfig
-GatewayConfig.convert_rules = array|null
 GatewayConfig.devices = array|null
 GatewayConfig.logging = LoggingConfig
-GatewayConfig.modbus_passthrough = ModbusPassthroughConfig
-GatewayConfig.modbus_server = ModbusServerConfig
 GatewayConfig.mqtt = MqttConfig
 GatewayConfig.north_presets = array
 GatewayConfig.north_targets = array
 GatewayConfig.ntp = NtpConfig
-GatewayConfig.opcua = OpcuaConfig
 GatewayConfig.point_trash = array|null
 GatewayConfig.points = array
 GatewayConfig.queue = QueueConfig
 GatewayConfig.schema_version = integer
 GatewayConfig.self_heal = SelfHealConfig
-GatewayConfig.sim_consumer = SimConsumerConfig
 GatewayConfig.telemetry = TelemetryConfig
 GatewayConfig.virtual_points = array|null
 GatewayConfig.web = WebConfig
 GatewayConfig.webhook = WebhookConfig
 LoggingConfig.level = string
-ModbusPassthroughConfig#required enabled
-ModbusPassthroughConfig#required listen_addr
-ModbusPassthroughConfig#required target_bus
-ModbusPassthroughConfig.enabled = boolean
-ModbusPassthroughConfig.listen_addr = string
-ModbusPassthroughConfig.target_bus = string
-ModbusPassthroughConfig.timeout_ms = integer
-ModbusServerConfig.base_register = integer
-ModbusServerConfig.enabled = boolean
-ModbusServerConfig.endpoint = string
-ModbusServerConfig.mode = string
-ModbusServerConfig.write_enabled = boolean
 MqttConfig.ack_timeout_secs = integer|null
 MqttConfig.broker = string
 MqttConfig.compression = null|string
@@ -184,18 +122,6 @@ OpcUaClientConfig.security_mode = string
 OpcUaClientConfig.security_policy = string
 OpcUaClientConfig.trust_server_certs = boolean
 OpcUaClientConfig.username = null|string
-OpcuaConfig.allow_anonymous = boolean
-OpcuaConfig.cert_path = null|string
-OpcuaConfig.enabled = boolean
-OpcuaConfig.endpoint = string
-OpcuaConfig.key_path = null|string
-OpcuaConfig.trust_client_certs = boolean
-OpcuaConfig.users = array
-OpcuaConfig.write_enabled = boolean
-OpcuaUserConfig#required password
-OpcuaUserConfig#required username
-OpcuaUserConfig.password = string
-OpcuaUserConfig.username = string
 PayloadOptFields.dev_name = boolean
 PayloadOptFields.latest = boolean
 PayloadOptFields.point_name = boolean
@@ -255,10 +181,6 @@ SelfHealConfig.enabled = boolean
 SelfHealConfig.fail_streak_to_fuse = integer
 SelfHealConfig.max_actions_per_window = integer
 SelfHealConfig.window_secs = integer
-SimConsumerConfig.batch_size = integer
-SimConsumerConfig.enabled = boolean
-SimConsumerConfig.interval_ms = integer
-SimConsumerConfig.log_every = integer
 TelemetryConfig.enabled = boolean
 TelemetryConfig.metrics_interval_secs = integer
 TelemetryConfig.otlp_endpoint = string
@@ -280,7 +202,6 @@ WebConfig.allow_anon_read = boolean
 WebConfig.allow_default_token = boolean
 WebConfig.api_token = string
 WebConfig.cors_origins = array|null
-WebConfig.demo_replay_sessions = boolean
 WebConfig.listen_addr = string
 WebConfig.password_hash = string
 WebConfig.rate_limit_per_sec = integer|null
@@ -288,8 +209,6 @@ WebConfig.realtime_buffer = integer
 WebConfig.realtime_max_subscribers = integer
 WebConfig.username = string
 WebConfig.users = array
-WebConfig.webhook_test_allow_hosts = array
-WebConfig.webhook_test_block_private = boolean
 WebUser#required created_at
 WebUser#required display_name
 WebUser#required id

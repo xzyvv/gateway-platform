@@ -147,13 +147,9 @@ jobs:
       #   1) --no-default-features：仅零依赖，剥离所有协议
       #   2) --features modbus,dlt645：常见数据链路最小组合
       #   3) --features opcua / opcua-client / opcua-server：OPC UA 已按南向
-      #      Client 与北向 Server 拆分（两者拉 async-opcua 的不同子 crate），
+      #      Client 与测试桩 Server 拆分（两者拉 async-opcua 的不同子 crate），
       #      三个组合各自验证——`opcua` 是合并别名，client / server 单独路径
-      #      最容易漏挂 cfg（北向 server 模块、opcua_sink、chaos 的测试服务端）。
-      #   4) --features bacnet,bacnet-mstp：BACnet IP+MSTP 双栈（含依赖关系）
-      #   5) --features fins：FINS（退役观察）单独路径——它已移出默认发行集，
-      #      注册表条目按 #[cfg(feature = "fins")] 门控；不带该 feature 的组合
-      #      编译不到这条路径，门控一旦写错只有显式开启时才暴露。
+      #      最容易漏挂 cfg（opcua_sink、chaos 的测试服务端）。
       # 仅 `cargo check`，不重复 `cargo test --lib`，控制 CI 时长。
       #
       # RUSTFLAGS="-D dead_code"：裁剪构建最容易遗留死代码——只被 dlt645/cjt188
@@ -179,8 +175,6 @@ jobs:
           cargo check -p gateway-core --all-targets --no-default-features --features opcua --quiet
           cargo check -p gateway-core --all-targets --no-default-features --features opcua-client --quiet
           cargo check -p gateway-core --all-targets --no-default-features --features opcua-server --quiet
-          cargo check -p gateway-core --all-targets --no-default-features --features bacnet,bacnet-mstp --quiet
-          cargo check -p gateway-core --all-targets --no-default-features --features fins --quiet
         env:
           RUSTFLAGS: "-D dead_code"
 
@@ -421,7 +415,7 @@ jobs:
       # gateway-desktop 已冻结，其 Tauri 依赖的 libdbus-sys 需要 Linux sysroot，不纳入。
       - name: check linux-only code paths
         run: |
-          cargo check --target x86_64-unknown-linux-gnu --all-targets --features fins \
+          cargo check --target x86_64-unknown-linux-gnu --all-targets \
             -p gateway-core -p gateway-api -p gatewayd
         env:
           RUSTFLAGS: ""

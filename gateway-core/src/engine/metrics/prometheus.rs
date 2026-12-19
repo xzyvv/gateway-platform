@@ -37,7 +37,6 @@ impl Metrics {
         self.pipeline.render(&mut out);
 
         // 内置模拟消费者：消费条数 / 批次数 / 运行状态。
-        self.sim_consumer.render(&mut out);
 
         // ===== 顶层 Gauge / 状态量 =====
         out.push_str("# HELP gateway_queue_depth Current data queue depth\n");
@@ -137,7 +136,7 @@ impl Metrics {
 
         // 下行写入指标：成功/失败分开计数，供 Dashboard 展示真实写入错误数
         // （此前前端 write_error 恒 0，写失败在运行指标上不可见）。
-        out.push_str("# HELP gateway_point_write_total Total point write attempts (single / batch / remote control / GPIO DO)\n");
+        out.push_str("# HELP gateway_point_write_total Total point write attempts (single / batch / remote control)\n");
         out.push_str("# TYPE gateway_point_write_total counter\n");
         out.push_str(&format!(
             "gateway_point_write_total {}\n",
@@ -225,10 +224,6 @@ impl Metrics {
 
         // ===== 单事务往返延迟（counter + histogram）=====
         self.transaction.render(&mut out);
-
-        // ===== OPC UA 写回调持锁等待（histogram + counter）=====
-        // 指标名不含协议名缩写（opcua 是服务名非南向协议族），不受 r31-PM1 约束。
-        self.opcua_write.render(&mut out);
 
         // ===== 按点位的采集失败分布（scoped 日桶）=====
         // 指标名不含协议名，不受 r31-PM1 的「协议名指标须在 sink 之后」约束，

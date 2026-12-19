@@ -1,7 +1,7 @@
 # 协议工具 API 契约（`/api/protocol-tools`）
 
-> 覆盖「协议工具」域：真实发帧调试、抓包、回放、通讯参数探测、从站扫描、寄存器扫描、
-> 从站模拟、协议转换规则、协议能力清单。这些端点服务于**现场调试**，
+> 覆盖「协议工具」域：真实发帧调试、抓包、通讯参数探测、从站扫描、寄存器扫描、
+> 从站模拟、协议能力清单。这些端点服务于**现场调试**。
 >
 > 路由注册：[`gateway-api/src/web/api/protocol_tools/routes.rs`](../gateway-api/src/web/api/protocol_tools/routes.rs)
 > handler：[`gateway-api/src/web/api/protocol_tools/handlers/`](../gateway-api/src/web/api/protocol_tools/handlers/)
@@ -15,7 +15,7 @@
 |---|---|
 | GET | `allow_anon_read=true` 时可匿名，否则要求 token |
 | POST / PUT / DELETE | 始终要求 token |
-| 真实发帧 / 占用总线的写操作（`packet-editor/send`、`register-scan`、`auto-detect/run`、`packet-replay/*/execute`） | **仅主 token**（与系统域同级） |
+| 真实发帧 / 占用总线的写操作（`packet-editor/send`、`register-scan`、`auto-detect/run`） | **仅主 token**（与系统域同级） |
 
 总线占用约定（[`session.rs`](../gateway-api/src/web/api/protocol_tools/session.rs)）：
 
@@ -48,14 +48,12 @@
 
 | 分组 | 端点 | 说明 |
 |---|---|---|
-| 协议清单 | `GET /api/protocols`、`GET /api/protocols/:name/diag` | 已注册协议能力元数据；协议诊断（s7comm SZL / bacnet Who-Is / gpio 芯片信息） |
+| 协议清单 | `GET /api/protocols`、`GET /api/protocols/:name/diag` | 已注册协议能力元数据；协议诊断（s7comm SZL / bacnet Who-Is） |
 | 参数探测 | `POST /api/protocol-tools/auto-detect/run`、`POST …/run/:id/stop`、`GET …/run/:id` | 真实发只读帧，逐项判定连通性 / 从站地址 / 功能码 / 耗时 / 字节序；start 返回 id 后轮询 |
 | 从站扫描 | `POST /api/protocol-tools/slave-scan` | 逐地址探测从站是否存在，请求内同步返回结果 |
-| 寄存器扫描 | `POST /api/protocol-tools/register-scan`、`GET /api/protocol-tools/register-scan`、`GET …/:id`、`DELETE …/:id`、`POST …/:id/suggestions` | 逐地址读寄存器/线圈；DELETE 内含「先中止再移除」语义 |
+| 寄存器扫描 | `POST /api/protocol-tools/register-scan`、`GET …/:id`、`POST …/:id/suggestions` | 逐地址读寄存器/线圈；结果仅进程内保留（容量 64 条，超限淘汰已结束的旧条目） |
 | 抓包 | `GET /api/protocol-tools/packet-capture/packets`、`POST …/packet-capture/clear` | 读取/清空 frame_log 环形日志；`parsed` 由后端统一解读（见下） |
-| 回放 | `GET …/packet-replay/sessions`、`GET …/sessions/:id`、`POST …/sessions`、`DELETE …/sessions/:id`、`POST …/sessions/:id/execute` | 会话 CRUD 落盘（见 §5）；预置会话仅在 `web.demo_replay_sessions=true` 时存在且不可覆盖/删除；execute 为真实逐帧重发 |
 | 报文编辑 | `GET …/packet-editor/presets`、`POST …/packet-editor/send` | 预置帧模板 + 真实下发单帧；`parsed` 与抓包同一解读 |
-| 协议转换 | `GET/POST …/convert/rules`、`PUT/DELETE …/convert/rules/:id`、`POST …/convert/rules/:id/toggle` | 值变换规则，落配置并热加载 |
 | 从站模拟 | `GET …/simulator/registers`、`GET …/simulator/status`、`PUT …/simulator/registers/:addr`、`POST …/simulator/start`、`POST …/simulator/stop` | **真实 Modbus TCP 从站**：启动后在网关本机监听 TCP 端口，外部主站可连接读写寄存器；寄存器为内存态（见 §3） |
 | IEC104 直读 | `POST /api/protocol-tools/iec104/ioa-read` | **未建点位也能按 IOA 读到实时值**：一次总召唤取全站快照，返回命中 IOA 与全量快照（见 §4） |
 
@@ -65,8 +63,9 @@ modbus（TCP/RTU）、dlt645（含 1997/2007 地址字节序）、cjt188；其�
 「本协议暂无解析器」，不会输出可能误导的猜测。
 
 已下线的能力（**不再有路由，勿按旧文档调用**）：`packet-capture/buses`（总线列表统一走
-`GET /api/config`）、`register-scan/:id/stop`（DELETE 已含中止语义）、`step-debug`
-（前端每步直调 `packet-editor/send`）、`protocol-test`（协议一致性自测，结论现场无法处置）。
+`GET /api/config`）、`register-scan` 列表与 `DELETE register-scan/:id`、`step-debug`
+（前端每步直调 `packet-editor/send`）、`protocol-test`（协议一致性自测，结论现场无法处置）、
+`packet-replay/*`（回放会话保存/查询/删除/执行整体下线）、`convert/rules*`（协议转换规则整体下线）。
 
 ---
 
@@ -127,7 +126,7 @@ modbus（TCP/RTU）、dlt645（含 1997/2007 地址字节序）、cjt188；其�
 | 存储 | 位置 | 内容 | 生命周期与上限 |
 |---|---|---|---|
 | 探测结果表 | [`auto_detect/mod.rs`](../gateway-api/src/web/api/protocol_tools/handlers/auto_detect/mod.rs) `RESULTS` | `id → { steps, progress, status }` | 进程内；容量 64 条，超限只淘汰**已结束**的最旧条目 |
-| 扫描结果表 | [`register_scan/mod.rs`](../gateway-api/src/web/api/protocol_tools/handlers/register_scan/mod.rs) `RESULTS` | `id → { cells, responded, progress }` | 进程内；容量 64 条（同上口径）；DELETE 立即移除 |
+| 扫描结果表 | [`register_scan/mod.rs`](../gateway-api/src/web/api/protocol_tools/handlers/register_scan/mod.rs) `RESULTS` | `id → { cells, responded, progress }` | 进程内；容量 64 条（同上口径）；超限淘汰已结束旧条目 |
 | 总线调试互斥表 | [`session.rs`](../gateway-api/src/web/api/protocol_tools/session.rs) `LOCKS` | `port_name → tokio::Mutex` | 随会话 `Drop` 释放；重启清空 |
 
 （模拟寄存器表同属进程内 static，见 §3.4。）
@@ -147,7 +146,7 @@ modbus（TCP/RTU）、dlt645（含 1997/2007 地址字节序）、cjt188；其�
 | 诉求 | 留存方式 | 跨重启 |
 |---|---|---|
 | 这次扫描/探测**做过什么、结论如何** | 审计日志（每次收尾必写一条） | 是 |
-| 具体**帧内容**（HEX / 时序 / 响应） | 先 `packet-capture` 抓包，再把关键会话 `POST /packet-replay/sessions` 保存为回放会话 | 是（会话落盘） |
+| 具体**帧内容**（HEX / 时序 / 响应） | 先 `packet-capture` 抓包，把关键帧 HEX/时序记录到审计或现场归档 | 否（抓包缓存为内存态） |
 | 模拟寄存器的取值配置 | 无持久化；需要长期保留请记录到点位/设备配置 | — |
 
 审计 action 取值（字段：`action | target | detail | source=api`）：
@@ -216,20 +215,8 @@ ASDU 100）一次返回全站快照。因此「按 IOA 直读」= 一次总召�
 
 ## 5. 已落盘状态
 
-| 文件 | 位置 | 写入方式 |
-|---|---|---|
-| `replay_sessions.json` | 网关配置目录（`config.json` 同目录） | 保存/删除时原子写（`tmp` + `rename`，跨盘失败回退直接覆盖）；启动后首次访问懒加载，文件缺失/损坏按空列表处理 |
-
-会话归属与保留期（DD-26）：
-
-- 每条会话带 `owner`：主 token 保存为 `"admin"`；**归属由服务端按调用者盖章**，请求体里的 `owner` 会被忽略。
-- 主 token 为管理员，可看到/覆盖/删除全部会话；匿名读看不到任何持久化会话，越权返回 HTTP 403 + 错误码 8004。
-- 升级前没有 `owner` 的历史会话只对管理员可见，避免跨用户暴露。
-- 保留期 30 天（`REPLAY_SESSION_TTL_MS`）：读/写时惰性清理过期会话并落盘，无后台定时任务。
-
-预置回放会话（`s1`/`s2`）由 handler 内置返回，不写盘，因此不可覆盖、不可删除。
-**仅在 `web.demo_replay_sessions=true` 时注入**；默认 false，生产环境的会话列表只含真实落盘会话，
-避免演示数据被误认为历史回放记录。
+协议工具域不落盘任何额外文件：抓包缓存、探测/扫描结果、从站模拟器寄存器均为进程内内存态，
+重启即清空；需要留证的帧/结论走审计日志或客户侧归档。
 
 ---
 
@@ -237,7 +224,6 @@ ASDU 100）一次返回全站快照。因此「按 IOA 直读」= 一次总召�
 
 | 位置 | 说明 |
 |---|---|
-| 协议转换页「本地试跑」 | 浏览器内换算预览，**不写回网关**；真正生效走 `convert/rules` 保存 |
 | 单步调试执行日志 | 页面内存，刷新即失；下发本身走 `packet-editor/send` 真实发帧 |
 
 ---

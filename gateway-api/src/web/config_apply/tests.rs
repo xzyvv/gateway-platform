@@ -1,7 +1,7 @@
 use super::*;
 use crate::web::api::redact_config_secrets;
 use gateway_core::config::{
-    sensitive_field_paths, BusConfig, CellularConfig, OpcUaClientConfig, WebConfig, WebhookConfig,
+    sensitive_field_paths, BusConfig, OpcUaClientConfig, WebConfig, WebhookConfig,
     SENSITIVE_SECRET_HEADERS_PATH,
 };
 use std::collections::HashMap;
@@ -19,14 +19,6 @@ fn sample_config() -> GatewayConfig {
 
     cfg.mqtt.username = Some("real-mqtt-username".to_string());
     cfg.mqtt.password = Some("real-mqtt-password".to_string());
-
-    let cellular = CellularConfig {
-        username: "real-cellular-username".to_string(),
-        password: "real-cellular-password".to_string(),
-        pin: Some("real-cellular-pin".to_string()),
-        ..Default::default()
-    };
-    cfg.cellular = Some(cellular);
 
     let webhook = WebhookConfig {
         headers: HashMap::from([(
@@ -49,17 +41,6 @@ fn sample_config() -> GatewayConfig {
         }),
         ..Default::default()
     }];
-
-    // OPC UA Server 用户名/密码用户（数组内字段，脱敏/还原单独处理）。
-    cfg.opcua = Some(gateway_core::config::OpcuaConfig {
-        enabled: true,
-        endpoint: "opc.tcp://0.0.0.0:4840".to_string(),
-        users: vec![gateway_core::config::OpcuaUserConfig {
-            username: "real-opcua-server-user".to_string(),
-            password: "real-opcua-server-password".to_string(),
-        }],
-        ..Default::default()
-    });
 
     cfg
 }
@@ -97,47 +78,7 @@ fn secret_values(original: &serde_json::Value) -> Vec<String> {
             }
         }
     }
-    // OPC UA Server 用户密码（数组路径，非静态清单）。
-    if let Some(users) = original
-        .get("opcua")
-        .and_then(|v| v.get("users"))
-        .and_then(|v| v.as_array())
-    {
-        values.extend(users.iter().filter_map(|u| {
-            u.get("password")
-                .and_then(|v| v.as_str())
-                .map(str::to_string)
-        }));
-    }
     values
-}
-
-/// 未编入 `opcua-server` 的发行版：配置启用北向 UA Server 必须在保存时拒绝。
-///
-/// 否则现场是「保存成功、UA 端口不开、只在启动日志一行 warn」，运维会去查网络。
-/// 同时验证编入该能力的构建不得误拒 —— 否则楼宇/电力/PLC 版一保存就报错。
-#[test]
-fn unbuilt_opcua_server_is_rejected_and_built_one_is_allowed() {
-    let cfg = sample_config();
-    assert!(
-        reject_unbuilt_with(&cfg, false).is_err(),
-        "未编入 opcua-server 时必须拒绝启用北向 UA Server"
-    );
-    assert!(
-        reject_unbuilt_with(&cfg, true).is_ok(),
-        "已编入 opcua-server 时不得误拒"
-    );
-}
-
-/// 关闭状态不拒绝：字段存在但 `enabled=false` 是合法配置。
-#[test]
-fn disabled_opcua_server_passes_in_trimmed_build() {
-    let mut cfg = sample_config();
-    if let Some(o) = cfg.opcua.as_mut() {
-        o.enabled = false;
-    }
-    assert!(reject_unbuilt_with(&cfg, false).is_ok());
-    assert!(reject_unbuilt_with(&cfg, true).is_ok());
 }
 
 /// 清单快照：这是脱敏与还原的唯一来源，任何增删都必须同步更新本测试与
@@ -149,9 +90,6 @@ fn sensitive_field_paths_are_single_source_snapshot() {
         "/web/password_hash",
         "/mqtt/username",
         "/mqtt/password",
-        "/cellular/username",
-        "/cellular/password",
-        "/cellular/pin",
     ];
     assert_eq!(sensitive_field_paths(), expected);
 }
@@ -172,30 +110,6 @@ fn project_prefix_redaction_covers_root_buses() {
             "工程导出（/northbound 前缀）未脱敏 buses[].opcua.{key}"
         );
     }
-    // 完整配置 JSON 中 opcua 位于根层级；带前缀布局里才挂在 `/northbound` 下。
-    assert_eq!(
-        value
-            .pointer("/opcua/users/0/password")
-            .and_then(|v| v.as_str()),
-        Some(REDACTED_SECRET),
-        "完整配置未脱敏 opcua.users[].password"
-    );
-    // 带前缀布局：opcua 挂在 `/northbound` 下，同样必须脱敏。
-    let mut project = serde_json::json!({
-        "northbound": {
-            "opcua": {
-                "users": [{ "username": "project-user", "password": "project-pass" }]
-            }
-        }
-    });
-    crate::web::api::redact_secrets_at(&mut project, "/northbound");
-    assert_eq!(
-        project
-            .pointer("/northbound/opcua/users/0/password")
-            .and_then(|v| v.as_str()),
-        Some(REDACTED_SECRET),
-        "带 /northbound 前缀的载荷未脱敏 northbound.opcua.users[].password"
-    );
 }
 
 /// round-trip 不变性：脱敏 → 原样回传 → 还原后，所有敏感字段恢复原值，
@@ -239,14 +153,6 @@ fn redact_then_restore_round_trip_keeps_all_sensitive_fields() {
             "buses[].opcua.{key} 未被脱敏"
         );
     }
-    assert_eq!(
-        redacted
-            .pointer("/opcua/users/0/password")
-            .and_then(|v| v.as_str()),
-        Some(REDACTED_SECRET),
-        "opcua.users[].password 未被脱敏"
-    );
-
     // 2) 脱敏后的 JSON 不得再出现任何原始凭据明文
     let redacted_text = redacted.to_string();
     for value in secret_values(&original) {
@@ -281,70 +187,11 @@ fn redact_then_restore_round_trip_keeps_all_sensitive_fields() {
             "buses[].opcua.{key} 往返后未恢复原值"
         );
     }
-    assert_eq!(
-        restored.pointer("/opcua/users/0/password"),
-        original.pointer("/opcua/users/0/password"),
-        "opcua.users[].password 往返后未恢复原值"
-    );
     // 非敏感字段不受脱敏/还原影响
     assert_eq!(
         restored.pointer("/web/username"),
         original.pointer("/web/username")
     );
-}
-
-/// 契约：活跃点位集口径 = 展开点位 ∪ **启用中**的虚拟点位；
-/// 写权限只来自普通点位的 `writable`（虚拟点位由公式派生，不接受外部写入）。
-#[test]
-fn active_points_include_only_enabled_virtual_points() {
-    use gateway_core::config::VirtualPoint;
-
-    let writable = PointConfig {
-        id: "p_w".into(),
-        writable: true,
-        ..Default::default()
-    };
-    let readonly = PointConfig {
-        id: "p_r".into(),
-        ..Default::default()
-    };
-    let cfg = GatewayConfig {
-        virtual_points: Some(vec![
-            VirtualPoint {
-                id: "v_on".into(),
-                name: "v_on".into(),
-                device_id: None,
-                formula: "1".into(),
-                unit: String::new(),
-                decimals: 2,
-                enabled: true,
-                created_at: 0,
-            },
-            VirtualPoint {
-                id: "v_off".into(),
-                name: "v_off".into(),
-                device_id: None,
-                formula: "1".into(),
-                unit: String::new(),
-                decimals: 2,
-                enabled: false,
-                created_at: 0,
-            },
-        ]),
-        ..Default::default()
-    };
-
-    let active = build_active_points(&[writable, readonly], &cfg);
-    assert!(active.ids.contains("p_w"));
-    assert!(active.ids.contains("p_r"));
-    assert!(
-        active.ids.contains("v_on"),
-        "启用中的虚拟点位必须纳入清理口径"
-    );
-    assert!(!active.ids.contains("v_off"), "停用的虚拟点位不应保留节点");
-    assert!(active.writable_ids.contains("p_w"));
-    assert!(!active.writable_ids.contains("p_r"));
-    assert!(!active.writable_ids.contains("v_on"));
 }
 
 /// `validate_all` 看不到模板库，手工点位与 devices 展开出的点位可能撞名。

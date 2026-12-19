@@ -242,7 +242,7 @@ function applySysEffects(){
 /* ---------- 保存 / 恢复默认 ---------- */
 function sysSaveConfig(){
   if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()){
-    toast('live 模式暂不支持在页面修改系统配置（后端未提供对应写接口）');
+    toast('实时模式请使用各分组内的专用保存按钮（NTP / 系统参数）');
     return;
   }
   sysWriteForm();
@@ -263,7 +263,7 @@ function sysSaveConfig(){
 }
 function sysResetConfig(){
   if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()){
-    toast('live 模式暂不支持恢复默认系统配置');
+    toast('实时模式不支持恢复默认系统配置');
     return;
   }
   if(!confirm('恢复默认会覆盖当前已保存的系统配置，并丢弃未保存的修改，确定继续？')){ toast('已取消恢复'); return; }
@@ -321,11 +321,12 @@ function exportSystemInfo(){
   setTimeout(() => URL.revokeObjectURL(url), 1000);
   toast(dirty ? '已导出系统信息（不含未保存的修改）' : '已导出系统信息');
 }
-/* ---------- 实时模式（live）：系统页只读展示后端真实信息 ----------
-   后端只提供读接口（/api/version、/api/ntp/status、/api/diagnostics/gateway、/api/status、
-   /api/diagnostics/logs/archives、/api/auth/whoami）与一个写动作 POST /api/ntp/sync；
-   没有系统配置写接口，因此 live 模式下禁用「保存配置 / 恢复默认」，字段全部只读，
-   不再展示前端 SYS_DEFAULT 里的演示值（网络/日志等）。 */
+/* ---------- 实时模式（live）：系统页展示后端真实信息 + 安全子集写操作 ----------
+   读接口：/api/version、/api/ntp/status、/api/diagnostics/gateway、/api/status、
+   /api/diagnostics/logs/archives、/api/auth/whoami、/api/health/*、/api/watchdog/* 等；
+   写操作：POST /api/system/settings（日志/保留/队列/Web 子集）、POST /api/ntp/sync、
+   POST /api/auth/password、证书上传/续期、看门狗内部服务重启。
+   旧版整页 sysState 表单在 live 下禁用，不再展示 SYS_DEFAULT 演示值。 */
 function sysIsLive(){
   return typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive();
 }

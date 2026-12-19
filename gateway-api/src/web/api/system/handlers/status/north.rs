@@ -91,16 +91,6 @@ pub(crate) async fn north_status(State(state): State<Arc<AppState>>) -> impl Int
             // N-7：把实时广播丢帧接入状态响应，Ops 可在页面/接口直接看到背压缺口。
             lagged_dropped_batches: lagged.north,
             lagged_by_consumer: lagged,
-            // 第 1 期冗余收口：原独立端点 `/api/north/servers` 并入本响应。
-            servers: state
-                .north
-                .north_servers
-                .iter()
-                .map(|srv| NorthServerInfo {
-                    name: srv.name().to_string(),
-                    running: srv.is_running(),
-                })
-                .collect(),
         },
         &state.platform.metrics,
     ))

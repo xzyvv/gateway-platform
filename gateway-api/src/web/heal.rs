@@ -9,7 +9,7 @@
 //! - `snapshot`：健康快照采集（只读）
 //! - `policy`：自愈决策纯逻辑（防抖 / 冷却 / 限速 / 熔断）
 //! - `executor`：执行器循环与带超时的动作执行
-//! - `actions`：重启服务 / 重置蜂窝 / 重建串口总线的具体实现
+//! - `actions`：重启服务 / 重建串口总线的具体实现
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -23,7 +23,7 @@ mod snapshot;
 
 pub use executor::spawn_executor;
 pub use policy::{HealDecision, HealPolicy, SelfHealSettings};
-pub use snapshot::{CellularHealth, DeviceHealth, HealthSnapshot};
+pub use snapshot::{DeviceHealth, HealthSnapshot};
 
 pub(crate) use actions::reload_services;
 
@@ -38,16 +38,15 @@ pub(crate) use policy::{bad_serial_buses, SERIAL_FAIL_THRESHOLD};
 #[cfg(test)]
 use std::time::Duration;
 
-/// 自愈动作类型（前端 API 契约：`gateway-web/src/api/watchdog.ts` 的 `ACTION_LABEL` 覆盖全部变体）。
+/// 自愈动作类型（前端 API 契约）。
 ///
-/// `RestartService`（手动重启入口 / 自愈执行器）、`ResetNetwork`（自愈执行器）与
-/// `ResetSerial`（自愈执行器 P3）均已真实产出。
+/// `RestartService`（手动重启入口 / 自愈执行器）与 `ResetSerial`（自愈执行器 P3）
+/// 均已真实产出。
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, ts_rs::TS)]
 #[ts(export)]
 pub enum HealAction {
     RestartService,
     ResetSerial,
-    ResetNetwork,
 }
 
 /// 自愈事件记录（`result` 为真实执行结果：`"success"` / `"failed"`）
