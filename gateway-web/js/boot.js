@@ -1,7 +1,7 @@
 
 /* 本地快照恢复：先把上次的配置装回模型，再重建界面。
    必须放在所有模块初次渲染之后（本文件最后加载），否则界面还是演示数据。
-   live 模式不恢复本地业务快照，改由 06-live-bridge.js 从网关后端拉取真实配置。 */
+   live 模式不恢复本地业务快照，改由 live-bridge.js 从网关后端拉取真实配置。 */
 const __gwLive = (typeof GwApi !== 'undefined' && GwApi.mode === 'live');
 if(!__gwLive && typeof cfgLoad === 'function' && cfgLoad()) cfgReRender();
 /* 首屏默认选中上次 / 第一台设备：打开工作台就能看到测点表，不落在空态 */

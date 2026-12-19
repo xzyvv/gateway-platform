@@ -62,7 +62,7 @@ function fwJsonOptsFromDom(){
   });
   return opt;
 }
-/* 勾选变化不再即时写回模型：只重绘预览并亮「未保存」，随表单保存由 commitFwForm 统一写 opts（见 42-forward.js） */
+/* 勾选变化不再即时写回模型：只重绘预览并亮「未保存」，随表单保存由 commitFwForm 统一写 opts（见 forward.js） */
 
 /* 本地时间 + 时区偏移的 ISO8601（避免 toISOString 把时间显示成 UTC 造成误读） */
 function fwIso(ms){

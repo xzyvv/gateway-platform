@@ -1,4 +1,4 @@
-/* 字节序 / 字序就地切换（独立文件，避免继续撑大 30-workbench.js）：
+/* 字节序 / 字序就地切换（独立文件，避免继续撑大 workbench.js）：
    1) 单点：点击点位行的「字节序 / 字序」单元格 → 弹出选项，选择后该行数值按新排列重算
    2) 批量：点击表头「字节序 / 字序」→ 弹出选项，选择后当前设备全部点位一起重算
    数值口径：显示值先还原成「标准字节」（大端 + 高字在前），再按新 byte/word 重排解码，
@@ -91,7 +91,7 @@
   }
 
   /* 读写权限：rw / r / w（对应 读写 / 只读 / 只写）。改权限要联动寄存器类型与 wr，
-     口径与抽屉保存（37-point-drawer.js）和导入（36-config-io.js）一致。
+     口径与抽屉保存（point-drawer.js）和导入（config-io.js）一致。
      注意：改为「只写」后该点不再上送可读值，若已配转发规则，由用户在转发页自行核对。 */
   const PERM_LABEL = {rw:'读写', r:'只读', w:'只写'};
   function applyPermToPoint(p, perm){
@@ -111,7 +111,7 @@
     return true;
   }
 
-  /* ===== 渲染后给各就地配置列的表头与单元格打标记（不改 30-workbench.js 的模板） ===== */
+  /* ===== 渲染后给各就地配置列的表头与单元格打标记（不改 workbench.js 的模板） ===== */
   const KIND_LABEL = {byte:'字节序', word:'字序', type:'数据类型', en:'启用状态', perm:'读写权限', scale:'偏移倍率'};
   function markHead(th, kind){
     if(!th || th.dataset.ord !== undefined) return;

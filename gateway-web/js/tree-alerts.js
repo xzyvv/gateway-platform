@@ -1,5 +1,5 @@
 /* 设备拓扑树增强 ②：报警角标 + 搜索命中高亮/计数 + 快捷筛选 + 全折叠
-   加载顺序：36-config-io.js（renderTree）→ 31-tree-ux.js（树搜索 / 三态 / 折叠持久化）→ 本文件。
+   加载顺序：config-io.js（renderTree）→ tree-ux.js（树搜索 / 三态 / 折叠持久化）→ 本文件。
    本文件只做二次增强，不改 31 的搜索/折叠逻辑：事件监听按注册顺序，31 先跑完显隐，
    这里再叠加高亮、角标与快捷筛选，两套 display 通过「visibility 维度标记」协调，互不覆盖。 */
 (function(){
@@ -155,7 +155,7 @@
   if(typeof _renderTree === 'function') window.renderTree = function(){ const r = _renderTree.apply(this, arguments); refreshAll(); return r; };
   const _applyChannelConn = window.applyChannelConn;
   if(typeof _applyChannelConn === 'function') window.applyChannelConn = function(){ const r = _applyChannelConn.apply(this, arguments); refreshAll(); return r; };
-  /* 报警状态翻转后刷新角标：alarmSyncEvents 定义在 44-alarm-page.js（晚于本文件），
+  /* 报警状态翻转后刷新角标：alarmSyncEvents 定义在 alarm-page.js（晚于本文件），
      包装不到；改为定时刷新（与 99-boot 的 5s 状态机同节奏），只动角标、开销极小。 */
   setInterval(() => {
     if(document.visibilityState !== 'visible') return;
@@ -191,7 +191,7 @@
   });
 
   /* 初次刷新：renderTree 已在 36 跑过，31 也补过过滤。
-     角标依赖的 alarmTriggerList 在 44-alarm-page.js（晚于本文件），load 后再补刷一次。 */
+     角标依赖的 alarmTriggerList 在 alarm-page.js（晚于本文件），load 后再补刷一次。 */
   refreshAll();
   window.addEventListener('load', () => setTimeout(refreshAlarmFlags, 0));
 })();

@@ -192,7 +192,7 @@ function virtPreview(){
   out.title = r.ok ? '' : (r.msg || '');
 }
 /* P0：模板展开点位（后端 config.points 之外，由设备模板展开生成）在 live 模式下只读；
-   虚拟点位 live 写链路已接入 /api/point-tools/virtual（见 06-live-bridge.js saveVirtualPoint）。 */
+   虚拟点位 live 写链路已接入 /api/point-tools/virtual（见 live-bridge.js saveVirtualPoint）。 */
 function isBackendRoPoint(p){
   if(!p) return false;
   if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isPointReadonly && GwLiveBridge.isPointReadonly(p)) return true;

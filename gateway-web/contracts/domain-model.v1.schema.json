@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://gateway.local/contracts/domain-model.v1.schema.json",
   "title": "Gateway Domain Model v1.0",
-  "description": "Frozen frontend/backend domain contract. Rust is the source of truth for persisted config; current browser globals are mapped by js/05-api-client.js in mock mode.",
+  "description": "Frozen frontend/backend domain contract. Rust is the source of truth for persisted config; current browser globals are mapped by js/api-client.js in mock mode.",
   "type": "object",
   "$ref": "#/$defs/GatewayConfig",
   "$defs": {

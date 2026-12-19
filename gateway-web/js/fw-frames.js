@@ -1,6 +1,6 @@
 /* 北向发送报文 = 北向配置实际发送的应用层报文。
-   与 20-log-rest.js 的分工：那边只放南向采集 / 透传事件，forward 类别由本文件生成。
-   报文字段口径复用 42a-fw-json.js 的「数据点报文 / 报警事件报文」，
+   与 log-rest.js 的分工：那边只放南向采集 / 透传事件，forward 类别由本文件生成。
+   报文字段口径复用 fw-json.js 的「数据点报文 / 报警事件报文」，
    但这里从 fwTargets 模型取值（不读表单 DOM）——未保存的表单改动不该出现在已发送日志里。 */
 (function(){
   'use strict';
@@ -8,7 +8,7 @@
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s);
 
-  /* 固定演示时间：与 20-log-rest.js 的 09:12:xx 日志同一轮采集，便于对照 */
+  /* 固定演示时间：与 log-rest.js 的 09:12:xx 日志同一轮采集，便于对照 */
   const base = new Date();
   base.setHours(9, 12, 38, 20);
   const T = base.getTime();
@@ -233,7 +233,7 @@
     };
   }
   sync(true);
-  /* 首屏：20-log-rest.js 先于本文件渲染过一次，这里补一次让「日志」页签也带上北向事件 */
+  /* 首屏：log-rest.js 先于本文件渲染过一次，这里补一次让「日志」页签也带上北向事件 */
   if(typeof window.renderLog === 'function'){
     const tab = $('.log-tab.on');
     if(tab) window.renderLog(tab.dataset.log);

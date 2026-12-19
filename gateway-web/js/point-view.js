@@ -1,4 +1,4 @@
-/* 点表增强：①密度切换（列显隐，逻辑在 10-model.js 的 visiblePointCols）+ ③配置校验内联提示
+/* 点表增强：①密度切换（列显隐，逻辑在 model.js 的 visiblePointCols）+ ③配置校验内联提示
    加载顺序：10-model（visiblePointCols）→ 30-workbench（renderPoints / refreshPointRow）→
    31-tree-ux（包装 renderPoints）→ 32-order-ux（就地菜单）→ 本文件。
    本文件在最外层包装渲染函数，保证校验标记覆盖所有渲染路径（整表 / 单行 / 就地改类型）。 */

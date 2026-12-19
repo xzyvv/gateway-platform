@@ -485,7 +485,7 @@ renderTree();
    原型没有后端，配置（驱动 / 通道 / 设备 / 测点 / 报警规则 / 转发目标）原本只存在内存里，
    刷新就回到演示数据 —— 在南向配置里新建的测点会「凭空消失」。
    这里把这几块模型序列化进 localStorage：改动后 800ms 内自动落盘，离开页面再兜一次，
-   启动时由 99-boot.js 调 cfgLoad() 恢复。运行态（连接状态、日志）不持久化。 */
+   启动时由 boot.js 调 cfgLoad() 恢复。运行态（连接状态、日志）不持久化。 */
 const CFG_KEY = 'gwcfg.v1';
 const cfgClone = o => JSON.parse(JSON.stringify(o));
 function cfgSnapshot(){

@@ -4,8 +4,8 @@
    一条事件可同时属于多个类别（如「上送失败」既是一条北向报文，也是报警）——
    「全部事件」页签包含全部信息，其余三个页签各取自己的类别，互不串味。
    ★ forward 专指北向配置发送的数据：MQTT PUBLISH（数据 / 报警 JSON）、
-     Webhook HTTP 请求与应答，报文体是 42a-fw-json.js 的应用层 JSON，不是 Modbus 帧。
-     Modbus TCP→RTU 透传是南向链路，归 collect，不能混进 forward（由 42b-fw-frames.js 生成）。
+     Webhook HTTP 请求与应答，报文体是 fw-json.js 的应用层 JSON，不是 Modbus 帧。
+     Modbus TCP→RTU 透传是南向链路，归 collect，不能混进 forward（由 fw-frames.js 生成）。
    dir = 报文方向：tx 网关发出（请求 / 写命令 / 上送）/ rx 设备或平台发出（响应 / 异常帧）。
    src = 发起方来源：gw 网关 / dev 现场设备 / sys 系统内部 / cloud 北向平台。
    dev / pt = 具体设备与测点，用于「来源」列的详情说明。 */
@@ -126,7 +126,7 @@ function logHay(e){
 }
 const LOG_LV_TEXT = {info:'信息', warn:'警告', error:'错误', debug:'调试'};
 /* 系统配置里的「日志级别」是日志面板的显示下限：选「警告 Warn」后调试 / 信息级记录不再显示。
-   级别来自 46-system.js 的 sysState，未加载时按最低级别处理（全部显示）；保存后即时重排。
+   级别来自 system.js 的 sysState，未加载时按最低级别处理（全部显示）；保存后即时重排。
    报警事件例外：它属于「事件流」而不是运行日志，不受级别过滤 ——
    否则把级别调高会把恢复事件（信息级）一起藏掉，看到触发却看不到恢复，角标也会和列表对不上。 */
 const LOG_LV_RANK = {debug:0, info:1, warn:2, error:3};
@@ -334,7 +334,7 @@ $('#btnLogPtOnly').addEventListener('click', () => {
   if(logPtOnly) followLog();
 });
 /* 设备选中态变化后跟随新设备：点树、重绘点表、清空点表都会刷新日志。
-   只包装现成的全局函数，不改 30-workbench.js 的模板与事件绑定。 */
+   只包装现成的全局函数，不改 workbench.js 的模板与事件绑定。 */
 function refreshLogForDevChange(){
   if(!logDevOnly && !logPtOnly) return;
   applyLogDevOnlyUI();   /* 设备名也要跟着换，不然按钮还写着上一台设备 */

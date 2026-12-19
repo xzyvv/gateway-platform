@@ -526,7 +526,7 @@
   .modal-foot .btn{min-width:84px}
 
 
-  /* 字节序 / 字序就地切换：表头批量、单元格单点（js/32-order-ux.js） */
+  /* 字节序 / 字序就地切换：表头批量、单元格单点（js/order-ux.js） */
   #pointHead th.ord-head{cursor:pointer;user-select:none}
   #pointHead th.ord-head:hover{color:var(--accent);background:var(--head)}
   #pointHead .ord-caret{margin-left:3px;font-size:9px;color:var(--accent)}

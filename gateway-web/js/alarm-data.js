@@ -88,7 +88,7 @@ const ALARM_CONDS = {gt:'大于上限', lt:'小于下限', out:'超出区间', c
 const ALARM_LEVELS = {error:'错误', warn:'警告', info:'提示'};
 /* 动作只描述「本地怎么处理」：记日志 / 界面告警。
    是否上送不在这里判定 —— 统一由北向配置里的「报警事件」上送规则决定（唯一判定点见
-   42-forward.js 的 fwAlarmRoute），避免「规则说上送、北向没配」「北向配了、规则说不上送」两套开关打架。
+   forward.js 的 fwAlarmRoute），避免「规则说上送、北向没配」「北向配了、规则说不上送」两套开关打架。
    旧的 log+forward / all 是历史配置，读取时按下面的映射退化成不含上送的等价动作。 */
 const ALARM_ACTIONS = {log:'记录日志', 'log+ui':'记录日志 + 界面告警'};
 const ALARM_ACTION_LEGACY = {'log+forward':'log', all:'log+ui'};

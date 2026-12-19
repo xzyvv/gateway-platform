@@ -10,7 +10,7 @@
 
 - **前端零构建、随仓库交付**：`gateway-web/` 下 `workbench-ui.html`、`css/*`、`js/*` 为静态资源，由 `gatewayd` 同源托管。
 - **页面不重写**：页面继续读写原有全局模型（`driverConfigs / channelConfigs / deviceMeta / devicePoints / alarmRules / fwTargets / sysState / pointTemplates`）。
-- **桥接层**：`gateway-web/js/06-live-bridge.js` 负责「后端 DTO ↔ 全局模型」双向映射；`js/05-api-client.js` 负责请求通道（Bearer、信封解包、错误中文化、WS 子协议）。
+- **桥接层**：`gateway-web/js/live-bridge.js` 负责「后端 DTO ↔ 全局模型」双向映射；`js/api-client.js` 负责请求通道（Bearer、信封解包、错误中文化、WS 子协议）。
 - **双模式**：
   - `mock`（默认，双击 `workbench-ui.html` 或 `file://` 可用）：不发起任何网络请求，保留离线演示能力；
   - `live`：`?api=live` 或 `localStorage.gwApiMode='live'`，以后端为唯一事实源，业务配置不落 `localStorage['gwcfg.v1']`。
@@ -146,7 +146,7 @@
 已下线并删除的端点：`convert/rules` CRUD（协议转换规则）、`packet-replay/*`（回放会话保存/执行）、`webhook/test`、报警规则单条 CRUD，以及无前端入口的只读冗余端点 `GET /api/alarm-rules`、`GET /api/devices`、`GET /api/north/targets`、`GET /api/north/presets`、`GET /api/point-tools/offset`、`GET /api/protocol-tools/register-scan`、`DELETE /api/protocol-tools/register-scan/:id`、`POST /api/point-tools/virtual/:id/recalc`；`protocol-tools` 的预置帧/下发、自动识别、从站/寄存器扫描、抓包、从站模拟器、IEC104 IOA、协议/字段字典/协议诊断均已接入前端。
 
 以下后端能力保持可用（API 契约未变），但前端未新增页面/按钮，登记为后续可选增强：
-- 质量规则与访问控制已提供 live 页面（`48-governance.js`）；原授权（License）功能已整体删除（`/api/license*` 下线，配置 `license` 段与配额校验移除）
+- 质量规则与访问控制已提供 live 页面（`governance.js`）；原授权（License）功能已整体删除（`/api/license*` 下线，配置 `license` 段与配额校验移除）
 - 多端并发版本控制（`If-Match` / `revision` 乐观锁）、多用户/角色管理、OS 网络配置写接口（均需后端扩展，见 `next-plan.md` P4）
 - 北向多目标运行时仅「单 MQTT + 单 Webhook」生效；多目标并行投递与上送规则级运行时过滤尚未实现（规则先持久化，页面联动判定保持可用）
 

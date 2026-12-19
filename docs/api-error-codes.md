@@ -2,7 +2,7 @@
 
 本文是网关 HTTP API 业务码的唯一对外文档。代码侧唯一来源是
 `gateway-api/src/web/error_codes.rs`（常量 + `ALL_CODES`）。
-前端 `gateway-web/js/05-api-client.js` 的文案映射表与后端错误码的对应关系
+前端 `gateway-web/js/api-client.js` 的文案映射表与后端错误码的对应关系
 `errorCodes.spec.ts` 已随前端整体删除（准备从零重构）；前端重写时须重新建立
 「后端常量 ↔ 前端文案 ↔ 本文件 §3 码表」的同步守卫，不要在任何一侧手工「补一个码」。
 

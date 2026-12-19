@@ -154,7 +154,7 @@
     return '';
   }
 
-  /* 后端 PointConfig → 前端测点对象（字段对齐 js/10-model.js 的 P(...) 结构） */
+  /* 后端 PointConfig → 前端测点对象（字段对齐 js/model.js 的 P(...) 结构） */
   function mapPoint(p, row){
     const writable = p.writable === true;
     const perm = writable ? 'rw' : 'r';

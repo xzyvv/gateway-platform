@@ -174,7 +174,7 @@ if(devEmptyRecentBtn) devEmptyRecentBtn.addEventListener('click', () => {
 /* 表格排序：只调整 DOM 顺序、不改数据模型。data-i 始终是 devicePoints 的原下标，
    因此选中、保存、删除、实时刷新与地址进制切换都不受影响；非法地址（—）永远排在最后。
    可排序列：名称 / 数值 / 质量戳 / 单位 / 数据类型 / 寄存器类型 / 地址 / DI / 描述 / 倍率 / 权限。
-   枚举配置列的「表头」同时是就地菜单入口（32-order-ux.js），故这些列只在单元格排序之外不抢表头点击；
+   枚举配置列的「表头」同时是就地菜单入口（order-ux.js），故这些列只在单元格排序之外不抢表头点击；
    这里仅对「纯数据列」挂 data-sort，避免与就地菜单争抢同一次点击。 */
 let pointSort = {key:'', dir:1};
 /* 列 → 排序取值器。数值类按数值比（— / 非数字排最后），文本类用 localeCompare（中文拼音序） */
@@ -226,7 +226,7 @@ function paintSortMarks(){
 }
 $('#pointHead').addEventListener('click', e => {
   if(e.target.closest('.radix-tag')) return;      /* 点 HEX / DEC 角标不触发排序 */
-  if(e.target.closest('.ord-caret')) return;      /* 点就地菜单小箭头不触发排序（32-order-ux.js） */
+  if(e.target.closest('.ord-caret')) return;      /* 点就地菜单小箭头不触发排序（order-ux.js） */
   const th = e.target.closest('th[data-sort]'); if(!th) return;
   if(th.dataset.ord !== undefined) return;        /* 枚举配置列表头是就地菜单入口，不排序 */
   const key = th.dataset.sort;
@@ -517,7 +517,7 @@ function renderPoints(devId){
   updatePointCount(devId);
   $('#drawerSub').textContent = `${meta.name} / 可配置参数`;
   /* 表头按协议生成。数据列可点击排序；枚举配置列（en/type/byte/word/scale/perm）是就地菜单入口，
-     由 32-order-ux.js 打 data-ord 并接管点击，这里先挂 data-sort，点击时按 data-ord 让位。 */
+     由 order-ux.js 打 data-ord 并接管点击，这里先挂 data-sort，点击时按 data-ord 让位。 */
   const MENU_COLS = {en:1, type:1, byte:1, word:1, scale:1, perm:1};
   $('#pointHead').innerHTML = cols.map(c => {
     const sortable = !!SORT_LABEL[c.k] && !MENU_COLS[c.k];
@@ -1454,7 +1454,7 @@ function checkDevId(val, selfId){
   if(dup) return `设备 ID「${val}」已被其它设备占用`;
   return '';
 }
-/* 计量类型下拉的唯一来源：METER_TYPES（见 10-model.js） */
+/* 计量类型下拉的唯一来源：METER_TYPES（见 model.js） */
 $('#devMeter').innerHTML = METER_TYPES.map(t => `<option>${t}</option>`).join('');
 /* 综合变比 = PT × CT：表单里实时回显，点位表格的「有效倍率」按它计算。
    PT / CT 始终可配置保存（用户可能先录变比、后切电表口径）；但换算口径仍由计量类型决定：

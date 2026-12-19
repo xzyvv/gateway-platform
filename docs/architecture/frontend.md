@@ -15,17 +15,23 @@
 
 | 文件 | 职责 |
 |---|---|
-| `js/00-core.js` | `$ / $$ / escHtml / toast`、页面路由 `switchPage`、面板布局与拖拽 |
-| `js/05-api-client.js` | `GwApi`（请求/信封/错误/认证/WS）、`GwRepo`、`GwRealtime`、mock 数据映射 |
-| `js/01-login.js` | live 模式登录层（`POST /api/auth/login` → token → `gw:login` / `gw:unauthorized`） |
-| `js/10-model.js` | 工作台全局数据模型（驱动/通道/设备/点位）与协议/地址工具 |
-| `js/20-runtime-log.js` | 运行态（连接/采集按钮、状态栏、日志追加/暂停/角标） |
-| `js/30-workbench.js` ~ `js/38-point-view.js` | 工作台树、点位表、点位抽屉、配置校验、排序/选中交互 |
-| `js/36-config-io.js` | 本地快照 / 导入导出钩子（live 下委托桥接层） |
-| `js/20-log-rest.js` | 日志面板渲染、页签/过滤/导出/右键菜单 |
-| `js/40-chart.js` ~ `js/47-tpl.js` | 概览、转发、工具箱、报警、历史、系统、模板功能页 |
-| `js/06-live-bridge.js` | **live 模式适配桥**：拉取映射、实时值、状态轮询、写链路、模板同步、运行操作、日志流、系统只读数据、页面收敛 |
-| `js/99-boot.js` | 本地快照恢复（mock）、首屏默认选中、预览参数、适配层 bootstrap |
+| `js/core.js` | `$ / $$ / escHtml / toast`、页面路由 `switchPage`、面板布局与拖拽 |
+| `js/api-client.js` | `GwApi`（请求/信封/错误/认证/WS）、`GwRepo`、`GwRealtime`、mock 数据映射 |
+| `js/login.js` | live 模式登录层（`POST /api/auth/login` → token → `gw:login` / `gw:unauthorized`） |
+| `js/model.js` | 工作台全局数据模型（驱动/通道/设备/点位）与协议/地址工具 |
+| `js/runtime-log.js` | 运行态（连接/采集按钮、状态栏、日志追加/暂停/角标） |
+| `js/workbench.js`、`js/tree-ux.js`、`js/tree-alerts.js`、`js/order-ux.js` | 工作台树、点位表、配置校验、排序 / 选中与树级告警交互 |
+| `js/config-io.js` | 本地快照 / 导入导出钩子（live 下委托桥接层） |
+| `js/point-drawer.js`、`js/point-view.js` | 点位抽屉、点位只读视图与虚拟点位表单 |
+| `js/log-rest.js` | 日志面板渲染、页签/过滤/导出/右键菜单 |
+| `js/chart.js`、`js/overview.js` | 图表基础与概览页 |
+| `js/fw-json.js`、`js/fw-frames.js`、`js/fw-status.js`、`js/forward.js` | 北向配置：数据格式示例、报文帧预览、运行状态与目标/预设配置 |
+| `js/toolbox.js`、`js/alarm-data.js`、`js/alarm-page.js`、`js/history.js`、`js/tpl.js` | 工具箱、报警规则/页面、历史数据、点位模板 |
+| `js/system.js`、`js/governance.js` | 系统配置页、质量规则与访问控制页 |
+| `js/live-bridge.js` | **live 模式适配桥**：拉取映射、实时值、状态轮询、写链路、模板同步、运行操作、日志流、系统只读数据、页面收敛 |
+| `js/boot.js` | 本地快照恢复（mock）、首屏默认选中、预览参数、适配层 bootstrap |
+
+> 脚本加载顺序以 `workbench-ui.html` 中 `<script>` 标签顺序为准（文件名不再带序号前缀）。
 
 - 资源：`gateway-web/contracts/`（v1.0 目标设计契约，见 §7）、`gateway-web/scripts/`（契约与回归脚本）、`gateway-web/README.md`。
 
@@ -40,11 +46,11 @@
 
 - `localStorage` 在 live 模式仅保存：`gateway_api_token`、`gwApiMode`、布局/密度/上次设备等 UI 偏好。
 - 登录：token 存 `localStorage['gateway_api_token']`，请求带 `Authorization: Bearer <token>`；WS 通过 `Sec-WebSocket-Protocol: bearer.<token>` 鉴权；401/业务码 8000 派发 `gw:unauthorized` 弹出登录层。
-- 响应：统一解包 `{code:0,message,data}`（登录端点豁免信封返回裸 `{token}`）；错误码与常见英文错误在 `05-api-client.js` 映射为中文提示。
+- 响应：统一解包 `{code:0,message,data}`（登录端点豁免信封返回裸 `{token}`）；错误码与常见英文错误在 `api-client.js` 映射为中文提示。
 
 ---
 
-## 3. live 适配桥（`06-live-bridge.js`）
+## 3. live 适配桥（`live-bridge.js`）
 
 ### 3.1 只读拉取与实时更新
 
@@ -81,7 +87,7 @@
 - **北向配置页（原 P2-B 单目标视图已删除）**：`renderForward` 两种模式统一渲染原「数据上送」页面（上送目标 / 目标与参数 / 上送规则 / 场景预设 / 数据格式预览）；live 下目标与自定义预设分别持久化到 `north_targets / north_presets`（页面写入通过指纹对比统一 `PUT`），仅首条启用的 MQTT 与 Webhook 目标映射运行配置并如实提示需重启项；
 - **工具箱精简（7 个入口）**：删除低价值/重复的串口调试助手（本地模拟）、端口扫描（仅读配置）、点表导出（点位页已支持 CSV 导出），并同步删除后端诊断接口中未使用的总线端点探测 `serial_ports`；探测类合并为「设备探测」（子页签：从站扫描 / 参数确认 / 寄存器扫描+点位建议），复用 `/api/protocol-tools/*` 与 start→轮询；「报文解析」内合并寄存器计算，「协议辅助」保留时间戳转换；保留核心入口：设备探测、报文发送、报文解析、抓包、从站模拟器、IEC104 IOA 读取、协议辅助（mock 下仅本地 2 项）；
 - 系统配置页不再展示 `SYS_DEFAULT` 演示值，字段全部来自后端。
-- **P3 质量规则 / 访问控制**：`48-governance.js` 提供两个后端治理页面（侧边栏入口两种模式常显；mock 下渲染「需实时模式」说明与切换引导，不提供假保存）：
+- **P3 质量规则 / 访问控制**：`governance.js` 提供两个后端治理页面（侧边栏入口两种模式常显；mock 下渲染「需实时模式」说明与切换引导，不提供假保存）：
   - 质量规则：`/api/quality/rules` 列表/统计/新建/编辑/启停/删除，条件切换 range(min/max)/rate(maxRate)/nan，保存后热重装管道并刷新；提示全局规则与 stale 已拒绝；
   - 访问控制：`/api/access/rate-rules` CRUD + `/api/access/rate-stats` 统计卡 + `/api/access/rate-logs` 日志页签（limit/关键字/仅看 429），规则写后最长 3 秒生效与防自锁错误直显后端文案。
 - **License 移除**：后端 `/api/license*`、LicenseManager/配额校验/配置 license 段及前端相关错误映射与「授权模块」展示全部删除。
@@ -141,5 +147,5 @@ cargo test -p gateway-api --lib               # Web API 单测
 ## 7. 遗留与边界
 
 - `gateway-web/contracts/` 为冻结的 v1.0 **目标设计契约**（`/api/v1`、camelCase、If-Match、cookie/CSRF、alarm-rules/forward-targets 等），当前实现不按该契约访问，详见 [`docs/frontend-integration.md`](../frontend-integration.md) §7。
-- 系统配置安全子集、报警规则 CRUD/事件、北向多目标（单目标生效）/预设、概览采集趋势、历史多点叠加均已接通 live；OS 网络配置写接口、多目标并行运行时等后端未提供能力仍明确说明 / 禁用；质量规则与访问控制已建 live 页面（`48-governance.js`）。
+- 系统配置安全子集、报警规则 CRUD/事件、北向多目标（单目标生效）/预设、概览采集趋势、历史多点叠加均已接通 live；OS 网络配置写接口、多目标并行运行时等后端未提供能力仍明确说明 / 禁用；质量规则与访问控制已建 live 页面（`governance.js`）。
 - 旧 Vue 前端及其构建/测试命令已不适用于当前 `gateway-web/`。

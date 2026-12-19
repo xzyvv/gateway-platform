@@ -260,11 +260,11 @@ async function runTests(baseUrl, fixedToken) {
   /* ---------- 1. 静态托管与缓存头 ---------- */
   {
     const r = await api('GET', '/');
-    check('静态入口 / 返回 200 且为工作台 HTML', r.status === 200 && r.text.includes('工业通信网关') && r.text.includes('js/05-api-client.js'), `status=${r.status}`);
+    check('静态入口 / 返回 200 且为工作台 HTML', r.status === 200 && r.text.includes('工业通信网关') && r.text.includes('js/api-client.js'), `status=${r.status}`);
     const cc = r.headers.get('cache-control') || '';
     check('静态入口 Cache-Control: no-cache', /no-cache/i.test(cc), `header=${cc}`);
-    const js = await api('GET', '/js/06-live-bridge.js');
-    check('live 桥脚本 /js/06-live-bridge.js 可访问', js.status === 200 && js.text.includes('GwLiveBridge'), `status=${js.status}`);
+    const js = await api('GET', '/js/live-bridge.js');
+    check('live 桥脚本 /js/live-bridge.js 可访问', js.status === 200 && js.text.includes('GwLiveBridge'), `status=${js.status}`);
     const nf = await api('GET', '/api/__not_exists__');
     check('未知 /api/* 返回 404 JSON（不落入 SPA）', nf.status === 404 && nf.json && typeof nf.json === 'object', `status=${nf.status} body=${nf.text.slice(0, 80)}`);
   }

@@ -19,7 +19,7 @@ setInterval(() => {
   const el = document.getElementById('sysGwTime');
   if(el) el.value = gwNowText();
 }, 1000);
-/* 关于分组「运行时间」：与状态栏 #stUptime 同源（20-runtime-log.js 的 bootAt），不再写死 12 天 04:37:22 */
+/* 关于分组「运行时间」：与状态栏 #stUptime 同源（runtime-log.js 的 bootAt），不再写死 12 天 04:37:22 */
 function sysUptimeText(){
   const s = Math.max(0, Math.floor((Date.now() - bootAt) / 1000));
   const p = n => String(n).padStart(2, '0');

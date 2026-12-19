@@ -1,4 +1,4 @@
-/* 设备拓扑树与测点区的体验增强（独立文件，避免继续撑大 30-workbench.js）：
+/* 设备拓扑树与测点区的体验增强（独立文件，避免继续撑大 workbench.js）：
    1) 树内查找：命中节点连祖先链保留，清空恢复折叠态
    2) 圆点三态：绿=在线采集中 / 黄=已连接但调试停止 / 灰=离线·停用·未连接，并配图例
    3) 对象参数视图：面包屑追加「对象参数」、表单头返回按钮、Esc / 点空白返回（脏检查拦截）
@@ -98,7 +98,7 @@
   /* 树由数据模型重建后：恢复折叠 → 刷新圆点 → 重跑过滤 */
   const _renderTree = renderTree;
   window.renderTree = function(){ _renderTree(); applyTreeFilter(); applyTreeDots(); };
-  /* 暴露给 33-tree-alerts.js：快捷筛选切回「全部」时用它恢复搜索/折叠基线（避免两套 display 打架） */
+  /* 暴露给 tree-alerts.js：快捷筛选切回「全部」时用它恢复搜索/折叠基线（避免两套 display 打架） */
   window.applyTreeFilter = applyTreeFilter;
 
   /* ===== 对象参数视图：面包屑标识 + 返回入口 ===== */
@@ -214,7 +214,7 @@
     if(e.target === objBody) tryReturnToPoints();
   });
 
-  /* 初始刷新：36-config-io.js 加载时已 renderTree 过一次，这里补上过滤与圆点 */
+  /* 初始刷新：config-io.js 加载时已 renderTree 过一次，这里补上过滤与圆点 */
   applyTreeFilter();
   applyTreeDots();
 })();

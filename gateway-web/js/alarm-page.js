@@ -269,7 +269,7 @@ function alFillPointSelect(dev, sel){
   }
   $('#alPoint').value = sel || '';
 }
-/* 是否上送只看北向配置（判定点唯一：42-forward.js 的 fwAlarmRoute），动作只管本地记日志 / 界面告警。
+/* 是否上送只看北向配置（判定点唯一：forward.js 的 fwAlarmRoute），动作只管本地记日志 / 界面告警。
    这里把判定结果翻成一句人话就地展示，不拦保存 —— 允许先配规则、稍后再补北向。
    停用 / 无启用目标 / 无报警事件规则 / 级别未覆盖 分别给出原因，避免「配了以为会发」。 */
 function alFwNoteText(){
