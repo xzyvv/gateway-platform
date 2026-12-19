@@ -8,13 +8,64 @@
   const MODE_KEY = 'gwApiMode';
   const TOKEN_KEY = 'gateway_api_token';
   const state = { mode: resolveMode(), revision: 0, mockRevision: 0 };
+  /* live 模式启动遮罩：在真实配置拉取完成前隐藏演示模型首屏，避免刷新时闪出另一套演示拓扑 */
+  (function initLiveBootGate(){
+    try{
+      const root = document.documentElement;
+      if(root){
+        root.dataset.apiMode = state.mode;
+        root.classList.toggle('gw-live-pending', state.mode === 'live');
+      }
+      const overlay = document.getElementById('gwBootOverlay');
+      if(overlay) overlay.hidden = state.mode !== 'live';
+      const retry = document.getElementById('gwBootRetry');
+      if(retry && !retry.__gwBound){
+        retry.__gwBound = true;
+        retry.addEventListener('click', () => location.reload());
+      }
+    }catch(e){}
+  })();
+  window.GwLiveBoot = {
+    finish(){
+      try{
+        const root = document.documentElement;
+        if(root) root.classList.remove('gw-live-pending');
+        const overlay = document.getElementById('gwBootOverlay');
+        if(overlay) overlay.hidden = true;
+      }catch(e){}
+    },
+    fail(msg){
+      try{
+        const overlay = document.getElementById('gwBootOverlay');
+        if(!overlay) return;
+        overlay.hidden = false;
+        const title = overlay.querySelector('.gw-boot-title');
+        if(title) title.textContent = '连接网关失败';
+        const sub = document.getElementById('gwBootSub');
+        if(sub) sub.textContent = msg || '请确认 gatewayd 正常运行后重试';
+        const spin = overlay.querySelector('.gw-boot-spin');
+        if(spin) spin.style.display = 'none';
+        const retry = document.getElementById('gwBootRetry');
+        if(retry) retry.hidden = false;
+      }catch(e){}
+    }
+  };
 
   function resolveMode(){
+    let q = '';
+    try{ q = new URLSearchParams(location.search).get('api') || ''; }catch(e){}
+    if(q === 'live' || q === 'mock'){
+      /* 显式带 ?api=live/mock：记到 localStorage，刷新或访问根路径时保持同一模式，不再来回跳演示页 */
+      try{ localStorage.setItem(MODE_KEY, q); }catch(e){}
+      return q;
+    }
     try{
-      const q = new URLSearchParams(location.search).get('api');
-      if(q === 'live' || q === 'mock') return q;
       const saved = localStorage.getItem(MODE_KEY);
       if(saved === 'live' || saved === 'mock') return saved;
+    }catch(e){}
+    /* 由 gatewayd 通过 http(s) 托管时默认实时模式；直接双击本地文件（file:）仍保持离线演示 */
+    try{
+      if(location.protocol === 'http:' || location.protocol === 'https:') return 'live';
     }catch(e){}
     return 'mock';
   }
@@ -189,8 +240,13 @@
       return this.request('GET', '/alarm-events/active' + query(p));
     },
     /* 北向多目标 / 场景预设持久化（先落盘 + 单 MQTT / 单 Webhook 生效） */
+    getNorthStatus(){ return this.request('GET', '/north/status'); },
     getNorthTargets(){ return this.request('GET', '/north/targets'); },
     saveNorthTargets(targets){ return this.request('PUT', '/north/targets', { targets: targets || [] }); },
+    /* 北向目标网络连通检测：后端真实 DNS 解析 + TCP 连接（非 ICMP Ping，不发业务载荷） */
+    testNorthConnectivity(host, port){
+      return this.request('POST', '/north/connectivity-test', { host: String(host || '').trim(), port: Number(port) });
+    },
     getNorthPresets(){ return this.request('GET', '/north/presets'); },
     saveNorthPresets(presets){ return this.request('PUT', '/north/presets', { presets: presets || [] }); },
     /* 历史数据：后端单点位查询 GET /api/history?point_id=&start=&end=&limit=&downsample= */

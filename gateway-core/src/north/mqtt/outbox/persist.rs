@@ -150,4 +150,25 @@ impl OutboxStore {
             .map_err(|e| GatewayError::Queue(format!("outbox record_attempt: {}", e)))?;
         Ok(())
     }
+
+    /// 物理删除指定协议下 `attempt_count >= max_attempts` 的 pending 行。
+    ///
+    /// 进程重启后 in-memory 重试状态丢失，但 DB 列 `attempt_count` 仍保留累计值；
+    /// 启动首轮调用本方法清理已用尽重试的 pending 行，避免故障端点下同一行
+    /// 被无限重试。返回实际删除的行数。
+    pub fn drop_exhausted_pending(
+        &mut self,
+        protocol: &str,
+        max_attempts: u32,
+    ) -> GatewayResult<usize> {
+        let dropped = self
+            .conn
+            .execute(
+                "DELETE FROM mqtt_outbox
+                 WHERE protocol = ?1 AND status = 0 AND attempt_count >= ?2",
+                params![protocol, max_attempts as i64],
+            )
+            .map_err(|e| GatewayError::Queue(format!("outbox drop_exhausted_pending: {}", e)))?;
+        Ok(dropped)
+    }
 }

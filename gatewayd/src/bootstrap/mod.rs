@@ -156,7 +156,7 @@ pub async fn run_with_config_path(config_path: &str) -> Result<()> {
     gateway_core::engine::supervision::init(metrics.clone());
 
     // 配置域共享库（config_versions.db）承载 api_access_logs /
-    // disk_history / uplink_test_history 三张表，都有行数 retention，但 SQLite
+    // disk_history 等表均有行数 retention，但 SQLite
     // 默认不会把 DELETE 释放的页还给文件系统 → 文件只增不减。
     // 在创建任何 Store 长驻连接之前做一次性 auto_vacuum 转换
     // （已有库需要跑一次 VACUUM），之后由 storage_maintenance 周期回收。

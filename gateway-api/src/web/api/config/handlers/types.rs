@@ -27,6 +27,15 @@ pub(crate) struct DevicePayload {
     /// - `"CDAB"` → `Some(Some(_))`：写入设备级覆盖。
     #[serde(default, deserialize_with = "deserialize_double_option")]
     pub(crate) byte_order: Option<Option<String>>,
+    /// 计量类型（电表 / 水表 / 热量表 / 气表 / 其它）
+    #[serde(default)]
+    pub(crate) meter_type: Option<String>,
+    /// 设备级 PT 变比默认值
+    #[serde(default)]
+    pub(crate) pt_ratio: Option<f64>,
+    /// 设备级 CT 变比默认值
+    #[serde(default)]
+    pub(crate) ct_ratio: Option<f64>,
 }
 
 /// 把「键缺失」与「键为 null」区分开（`Option<Option<T>>`）。

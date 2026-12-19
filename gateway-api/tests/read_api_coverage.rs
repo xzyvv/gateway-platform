@@ -6,7 +6,7 @@
 //! - points：offset / clone/devices / :id/read
 //! - protocol-tools：presets / convert rules / simulator / register-scan / auto-detect / diag
 //! - system：north / disk history
-//!   / watchdog events / uplink / health.live / health.ready
+//!   / watchdog events / health.live / health.ready
 //!
 //! 约定：只读接口大多返回 `{code,message,data}` 信封（`/health/*` 为裸 JSON）；
 //! 需要配置数据的场景统一走「写配置到磁盘 → POST /api/config/reload」夹具。
@@ -385,22 +385,6 @@ async fn health_disk_history_and_watchdog_events() {
     let body = call(&app, "GET", "/api/watchdog/events", None).await;
     assert_eq!(body["code"], 0, "{body}");
     assert!(body["data"].as_array().expect("watchdog events").is_empty());
-}
-
-#[tokio::test]
-async fn uplink_read_endpoints() {
-    let (_state, app) = state_with_device().await;
-
-    let body = call(&app, "GET", "/api/uplink/vars", None).await;
-    assert_eq!(body["code"], 0, "{body}");
-    let vars = body["data"].as_array().expect("vars 应为数组");
-    assert!(!vars.is_empty(), "模板变量清单不应为空: {body}");
-    assert_eq!(vars[0]["name"], "timestamp_ms");
-
-    // 未做过上行测试 → 空历史
-    let body = call(&app, "GET", "/api/uplink/test/history", None).await;
-    assert_eq!(body["code"], 0, "{body}");
-    assert!(body["data"].as_array().expect("test history").is_empty());
 }
 
 #[tokio::test]

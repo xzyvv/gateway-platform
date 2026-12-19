@@ -3,14 +3,13 @@
 //! 与 `tests.rs`（纯函数级：游标推进 / data_id 唯一）不同，本文件跑真实链路：
 //! 真实 SQLite outbox + 本机 TCP 桩端点 + 真实 reqwest 请求。
 //!
-//! 为什么必须补这一层：D1（4xx / 重试耗尽进死信表）与 D2（死信可观测性）的修复点
-//! 都在 `flush_pending` 的分支里。outbox 单测只能证明 `move_to_dead_letter` 这个
-//! SQL 操作本身正确，**无法证明收到 404 时 `flush_pending` 真的会调用它**——
+//! 为什么必须补这一层：4xx 永久失败 / 重试用尽时的终态清理逻辑都在
+//! `flush_pending` 的分支里。outbox 单测只能证明 `remove` / `drop_exhausted_pending`
+//! 这些 SQL 操作本身正确，**无法证明收到 404 时 `flush_pending` 真的会调用它**——
 //! 若某次重构改错分支（例如把 Permanent 误当 Retriable），outbox 单测全绿，而现场
-//! 实际行为退化为「无限重发后静默丢弃」。本文件覆盖三条最关键路径：
-//!   1. 永久失败 4xx → outbox 行消失、死信表出现一行且 payload 完整保留
-//!   2. 持续 5xx → 重试到上限 → 死信 reason=retry_exhausted、attempt_count=8
-//!   3. 死信重投 → 端点修好后投递成功 → 死信与 pending 同时清空
+//! 实际行为退化为「无限重发后静默丢弃」。本文件覆盖两条最关键路径：
+//!   1. 永久失败 4xx → outbox 行删除、data_lost 计数递增
+//!   2. 持续 5xx → 重试到上限 → outbox 行删除、giveup/data_lost 计数递增
 //!
 //! 桩服务是几十行 TCP + 手写 HTTP/1.1 应答，不引第三方 mock crate
 //! （本 crate 的 dev-dependencies 只有 tempfile / rand）。
@@ -143,6 +142,7 @@ fn new_client(
         batch_size: 100,
         interval_ms,
         max_retries: 3,
+        ..WebhookConfig::default()
     };
     let metrics = Arc::new(crate::engine::metrics::Metrics::new());
     (
@@ -169,16 +169,12 @@ fn seed_pending(client: &WebhookClient, payload: &[u8]) {
     assert!(id > 0, "pending 行必须真的写入 outbox，实际 rowid={id}");
 }
 
-/// 4xx 永久失败：outbox 行消失 + 死信表出现一行（payload 完整保留）。
-///
-/// 这是 D1 的核心回归点——修复前该分支是 `remove()` 物理删除，
-/// 数据在接收端配置修好之后也**没有任何入口**能捞回来。
+/// 4xx 永久失败：outbox 行删除，并计一次 data_lost。
 #[tokio::test]
-async fn permanent_4xx_moves_pending_into_dead_letter() {
+async fn permanent_4xx_drops_outbox_row_and_counts_data_lost() {
     let (url, _status, hits) = spawn_stub(404).await;
     let (client, metrics, _dir) = new_client(&url, 1_000);
-    let payload = b"[{\"p\":1}]";
-    seed_pending(&client, payload);
+    seed_pending(&client, b"[{\"p\":1}]");
 
     client.flush_pending().await;
 
@@ -186,34 +182,12 @@ async fn permanent_4xx_moves_pending_into_dead_letter() {
     assert_eq!(
         client.outbox.lock().pending_count(Some("http")).unwrap(),
         0,
-        "4xx 之后 pending 行必须搬走，否则会无限重发"
-    );
-    let dead = client
-        .outbox
-        .lock()
-        .list_dead_letters("http", 10, 0)
-        .unwrap();
-    assert_eq!(dead.len(), 1, "4xx 必须进死信表，而不是物理删除");
-    assert!(
-        dead[0].reason.contains("404"),
-        "reason 应能直接看出是哪类错误，实际={}",
-        dead[0].reason
+        "4xx 之后 pending 行必须删除，否则会无限重发"
     );
     assert_eq!(
-        dead[0].payload_len,
-        payload.len() as i64,
-        "死信必须保留完整 payload，否则重投没有意义"
-    );
-    assert_eq!(dead[0].attempt_count, 0, "永久失败不应消耗重试次数");
-
-    // D2：搬入计数必须递增，否则 Grafana 上「死信」永远是 0，告警不响。
-    assert_eq!(
-        metrics
-            .alarm
-            .dead_letter_moved_total
-            .load(Ordering::Relaxed),
+        metrics.webhook.data_lost.load(Ordering::Relaxed),
         1,
-        "死信搬入计数必须递增"
+        "4xx 永久失败必须计入 data_lost"
     );
 }
 
@@ -267,122 +241,41 @@ async fn retriable_rows_are_not_skipped_by_cursor_after_endpoint_recovers() {
     );
 }
 
-/// 持续 5xx（可重试）→ 重试到 `MAX_WEBHOOK_ATTEMPTS` → 死信 reason=retry_exhausted。
+/// 持续 5xx（可重试）→ 重试到 `max_retries` → outbox 行删除 + 指标递增。
 ///
 /// `interval_ms = 0` 让指数退避恒为 0，用例无需真等 1s/2s/4s…；
 /// 退避闸门 `now < next_at` 在 `next_at == now` 时放行，所以每轮都能立即重试。
 #[tokio::test]
-async fn retriable_5xx_exhausts_attempts_then_dead_letters() {
+async fn retriable_5xx_exhausts_attempts_then_drops_row() {
     let (url, _status, hits) = spawn_stub(503).await;
-    // r15-WH2：new_client 把 max_retries 设为 3（旧实现硬编码 8），
-    // 这里断言 3 才能证明配置真正生效。
     let max_retries = 3u32;
     let (client, metrics, _dir) = new_client(&url, 0);
     seed_pending(&client, b"payload");
 
-    // 每次重试需要两轮 flush：第一轮处理该行并把游标推进到它，第二轮查询为空
-    // 后游标回退到 0，第三次才能再次取到同一行——因此上限给到 2N 的冗余。
     let mut flushes = 0;
-    while client
-        .outbox
-        .lock()
-        .count_dead_letters(Some("http"))
-        .unwrap()
-        == 0
-    {
+    while client.outbox.lock().pending_count(Some("http")).unwrap() > 0 {
         client.flush_pending().await;
         flushes += 1;
         assert!(
             flushes < 64,
-            "5xx 重试 {flushes} 轮后仍未进死信表，尝试上限失效（会无限重发）"
+            "5xx 重试 {flushes} 轮后 pending 行仍未清理，尝试上限失效（会无限重发）"
         );
     }
 
-    let dead = client
-        .outbox
-        .lock()
-        .list_dead_letters("http", 10, 0)
-        .unwrap();
-    assert_eq!(dead.len(), 1);
-    assert_eq!(
-        dead[0].reason, "retry_exhausted",
-        "重试用尽与 4xx 必须能区分，运维处置方式不同"
-    );
-    assert_eq!(
-        dead[0].attempt_count, max_retries as i32,
-        "死信应记录实际尝试次数，便于排查是「端点一直挂着」还是「刚失败一次」"
-    );
     assert_eq!(
         hits.load(Ordering::SeqCst),
         max_retries as usize,
         "实际请求次数应等于尝试上限"
     );
-    assert_eq!(client.outbox.lock().pending_count(Some("http")).unwrap(), 0);
     assert_eq!(
-        metrics
-            .alarm
-            .dead_letter_moved_total
-            .load(Ordering::Relaxed),
-        1
-    );
-}
-
-/// 死信重投：接收端修好后重投 → 投递成功 → 死信与 pending 同时清空。
-///
-/// 这是「进死信 ≠ 数据已丢」这一设计承诺的可执行证据：只要端点恢复，
-/// 原件能重新回到上报链路并真正送达。
-#[tokio::test]
-async fn replayed_dead_letter_is_delivered_and_removed() {
-    let (url, status, hits) = spawn_stub(404).await;
-    let (client, _metrics, _dir) = new_client(&url, 1_000);
-    seed_pending(&client, b"payload");
-
-    client.flush_pending().await;
-    assert_eq!(
-        client
-            .outbox
-            .lock()
-            .count_dead_letters(Some("http"))
-            .unwrap(),
+        metrics.webhook.giveup.load(Ordering::Relaxed),
         1,
-        "前置条件：第一次投递必须失败并进死信"
-    );
-
-    // 现场把接收端修好（路径 / 鉴权 / 白名单）后重投。
-    status.store(200, Ordering::SeqCst);
-    let dead_id = client
-        .outbox
-        .lock()
-        .list_dead_letters("http", 10, 0)
-        .unwrap()[0]
-        .id;
-    let requeued = client
-        .outbox
-        .lock()
-        .replay_dead_letter(dead_id)
-        .expect("replay dead letter");
-    assert!(requeued > 0, "重投应生成新的 outbox pending 行");
-
-    client.flush_pending().await;
-
-    assert_eq!(
-        client
-            .outbox
-            .lock()
-            .count_dead_letters(Some("http"))
-            .unwrap(),
-        0,
-        "投递成功后死信行应被删除"
+        "重试用尽必须计入 giveup"
     );
     assert_eq!(
-        client.outbox.lock().pending_count(Some("http")).unwrap(),
-        0,
-        "投递成功后 pending 行应被 ack 删除"
-    );
-    assert_eq!(
-        hits.load(Ordering::SeqCst),
-        2,
-        "重投后必须真的再发一次请求（1 次失败 + 1 次成功）"
+        metrics.webhook.data_lost.load(Ordering::Relaxed),
+        1,
+        "重试用尽丢弃批次必须计入 data_lost"
     );
 }
 
@@ -390,7 +283,7 @@ async fn replayed_dead_letter_is_delivered_and_removed() {
 ///
 /// 旧实现把原因写进共享槽 `last_error`（`health()` 也读它），再由
 /// `flush_pending` 在分类后回读——正确性依赖「发送完立刻读」的隐式时序，
-/// 一旦同批次或并发路径插入另一次发送，先失败那条的死信 reason 就会指向别人。
+/// 一旦同批次或并发路径插入另一次发送，先失败那条的失败原因就会指向别人。
 ///
 /// 这里把该槽预置成无关字符串，再让同一个客户端先后收到 404 与 422：
 /// 两次的 reason 必须各自对应，且都不能是预置值。

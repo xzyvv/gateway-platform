@@ -73,7 +73,7 @@ const PAGE_INFO = {
   forward:  {title:'北向配置', icon:'i-terminal',  desc:'数据上送目标的通道参数与上送规则配置页面。'},
   alarm:    {title:'报警配置', icon:'i-bell',       desc:'按测点配置越限与状态报警规则，决定告警级别与触发动作。'},
   history:  {title:'历史数据', icon:'i-history',    desc:'按测点查询历史采样值、统计极值并导出数据。'},
-  toolbox:  {title:'工具箱',   icon:'i-toolbox',   desc:'报文调试、串口助手、端口扫描等运维辅助工具集合。'},
+  toolbox:  {title:'工具箱',   icon:'i-toolbox',   desc:'设备探测、报文调试、抓包回放等运维辅助工具集合。'},
   quality:  {title:'质量规则', icon:'i-grid',      desc:'配置数据质量降级规则（range / rate / nan；规则读写与生效需实时模式）。'},
   access:   {title:'访问控制', icon:'i-lock',      desc:'配置 API 限流规则并查看访问日志与统计（规则读写与生效需实时模式）。'},
   system:   {title:'系统配置', icon:'i-settings',  desc:'用户权限、设备网络、时间与日志等系统级参数配置。'}

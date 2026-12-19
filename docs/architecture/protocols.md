@@ -27,14 +27,13 @@
 |---|---|---|
 | `health_routes`（内联） | 无 | `/health/live`、`/health/ready`，供 K8s / 负载均衡探测 |
 | `auth_routes` | 分层 | `POST /api/auth/login` 无鉴权；`whoami` / 改密始终需 token |
-| `system_routes` | 分层 | 读：`allow_anon_read=false` 时需 token；写：始终需 token（状态 / 版本 / 指标 / 健康报告 / NTP / 服务与证书 / 上行与死信） |
+| `system_routes` | 分层 | 读：`allow_anon_read=false` 时需 token；写：始终需 token（状态 / 版本 / 指标 / 健康报告 / NTP / 服务与证书 / 连通检测） |
 | `audit_routes` | 读层 | 审计日志查询 |
 | `history_routes` | 读层 | 历史数据查询与 CSV 导出（带截断标记响应头） |
 | `realtime_routes` | 读层 | 实时数据 WebSocket |
 | `devices_routes` | 分层 | **`/api/devices*` 唯一注册点**：设备 CRUD（原 `config`）+ 设备模板（原 device_ops 已下线） |
 | `points_routes` | 分层 | **`/api/points*` 唯一注册点**：点位 CRUD / 回收站（原 `config`）+ 即时读写 + 虚拟点位 / 批量工具（原 `points_ops`） |
 | `config_routes` | 分层 | **`/api/config*` 唯一注册点** + `/api/buses/*`（热重载 / 校验） |
-| `uplink_routes` | 分层 | 上送通道配置 + 上送测试 |
 | `diagnostics_routes` | 分层 | **`/api/diagnostics*` 唯一注册点**：诊断聚合 / 日志 tail 与归档（只读 Shell 的 HTTP 入口已删除） |
 | `access_routes` | 分层 | 限流规则与访问日志/统计 |
 | `protocol_tools_routes` | 分层 | 协议工具（报文解析/组帧/连通性测试等） |

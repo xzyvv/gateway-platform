@@ -69,20 +69,6 @@ impl Metrics {
         self.mqtt.outbox_dropped.fetch_add(n, Ordering::Relaxed);
     }
 
-    /// DD-23：一条上行记录渲染时命中了「查不到值」的模板变量（内容是错的）。
-    pub fn inc_mqtt_template_missing_vars(&self) {
-        self.mqtt
-            .template_missing_vars
-            .fetch_add(1, Ordering::Relaxed);
-    }
-
-    /// DD-23：一条上行记录因模板渲染为空串被丢弃（从未到达平台）。
-    pub fn inc_mqtt_payload_empty_line_dropped(&self) {
-        self.mqtt
-            .payload_empty_lines_dropped
-            .fetch_add(1, Ordering::Relaxed);
-    }
-
     /// DD-62：诊断日志 WS 丢行（广播 Lagged 或发送队列满）。
     pub fn add_log_ws_dropped(&self, n: u64) {
         self.log_ws_dropped.fetch_add(n, Ordering::Relaxed);
@@ -103,8 +89,8 @@ impl Metrics {
 
     /// r79-OBX1：webhook 数据进入不可自动恢复路径（批次数，单位不是点）。
     ///
-    /// 包括 4xx 死信、重试用尽、序列化失败、内存缓冲淘汰、停机残留。
-    /// 4xx 进死信表仍可人工重投，因此不能直接解读为"物理丢弃"。
+    /// 包括 4xx 永久失败、重试用尽、序列化失败、内存缓冲淘汰、停机残留。
+    /// 这些批次的 outbox 行已被删除，属于永久丢失。
     pub fn inc_webhook_data_lost(&self) {
         self.webhook.data_lost.fetch_add(1, Ordering::Relaxed);
     }
@@ -392,89 +378,6 @@ impl Metrics {
                 .snapshot_superseded_rows
                 .fetch_add(rows as u64, Ordering::Relaxed);
         }
-    }
-
-    /// 刷新死信表当前行数（gauge）。由 webhook 维护循环周期调用。
-    pub fn set_dead_letter_rows(&self, rows: i64) {
-        self.alarm
-            .dead_letter_rows
-            .store(rows.max(0) as u64, Ordering::Relaxed);
-    }
-
-    /// 记录搬入死信表的行数（`move_to_dead_letter` / 批量搬移成功后调用）。
-    pub fn add_dead_letter_moved(&self, rows: i64) {
-        if rows > 0 {
-            self.alarm
-                .dead_letter_moved_total
-                .fetch_add(rows as u64, Ordering::Relaxed);
-        }
-    }
-
-    /// 记录因行数上限被永久裁剪的死信行数。
-    pub fn add_dead_letter_trimmed(&self, rows: i64) {
-        if rows > 0 {
-            self.alarm
-                .dead_letter_trimmed_total
-                .fetch_add(rows as u64, Ordering::Relaxed);
-        }
-    }
-
-    /// 记录一次自动裁剪：累计条数 + 「上次裁剪时间/条数」快照。
-    ///
-    /// 裁剪是后台自动行为、没有操作人，审计只能靠「何时丢了、丢了多少」这两个
-    /// 事实回溯；累计值回答不了"上次是什么时候"，因此单独存一份快照。
-    pub fn record_dead_letter_trim(&self, rows: i64) {
-        if rows <= 0 {
-            return;
-        }
-        self.add_dead_letter_trimmed(rows);
-        let now_ms = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_millis() as u64)
-            .unwrap_or(0);
-        self.alarm
-            .dead_letter_last_trim_ms
-            .store(now_ms, Ordering::Relaxed);
-        self.alarm
-            .dead_letter_last_trim_rows
-            .store(rows as u64, Ordering::Relaxed);
-    }
-
-    /// 人工重投成功一次。
-    pub fn inc_dead_letter_replay(&self) {
-        self.alarm
-            .dead_letter_replay_total
-            .fetch_add(1, Ordering::Relaxed);
-    }
-
-    /// 重投未生效（API 409）一次。
-    pub fn inc_dead_letter_replay_conflict(&self) {
-        self.alarm
-            .dead_letter_replay_conflict_total
-            .fetch_add(1, Ordering::Relaxed);
-    }
-
-    /// 人工清理删除的死信条数。
-    pub fn add_dead_letter_purged(&self, rows: u64) {
-        if rows > 0 {
-            self.alarm
-                .dead_letter_purged_total
-                .fetch_add(rows, Ordering::Relaxed);
-        }
-    }
-
-    /// 自动裁剪的累计条数、上次裁剪时间（ms）、上次裁剪条数。
-    ///
-    /// 供死信查询接口随列表一起返回，让界面能提示"表已被自动裁剪过"——
-    /// 否则运维只看到一张"正常"的表，不知道更早的数据已经没了。
-    pub fn dead_letter_trim_stats(&self) -> (u64, u64, u64) {
-        (
-            self.alarm.dead_letter_trimmed_total.load(Ordering::Relaxed),
-            self.alarm.dead_letter_last_trim_ms.load(Ordering::Relaxed),
-            self.alarm
-                .dead_letter_last_trim_rows
-                .load(Ordering::Relaxed),
-        )
     }
 
     /// 记录内置模拟消费者成功消费的条数（`SimConsumer` 记账时调用）。

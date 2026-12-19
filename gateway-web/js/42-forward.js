@@ -69,12 +69,24 @@ const FW_PROTO_GROUPS = {
     hint:'Webhook：向目标地址发起 HTTP 回调，路径形如 /api/<数据集>；报警回调路径选填，留空则报警事件与数据共用同一路径，靠 msgType=alarm 区分；连接加密支持 HTTP / HTTPS（校验证书 / 自定义 CA / 双向认证 / 跳过校验，证书路径指网关设备上的本地文件路径）；请求方法支持 POST / PUT；成功判定按状态码 + 可选响应体字段，非成功可配置是否按发送参数重试。'
   }
 };
+/* 附加发布主题：模型存字符串数组（opts.MQTT.extraTopics），表单 textarea 每行/逗号/分号分隔。
+   解析只负责 trim / 去空，保留重复项交给校验阶段提示；保存前由校验保证合法。 */
+function fwParseExtraTopics(v){
+  const raw = Array.isArray(v) ? v : (typeof v === 'string' ? [v] : []);
+  const out = [];
+  raw.forEach(item => String(item == null ? '' : item).split(/[\n,;]+/).forEach(t => {
+    t = t.trim();
+    if(t) out.push(t);
+  }));
+  return out;
+}
 const FW_PROTO_DEFAULTS = {
   'MQTT':    {clientId:'gw_demo_w10', topic:'/gateway/DEMO_W10/data', alarmTopic:'', qos:'1',
               mqttVer:'3.1.1', cleanSession:'启用', tls:'不加密', auth:'匿名', user:'demo', pass:'demo',
               caCert:'', clientCert:'', clientKey:'', keep:'30', reconnect:'5', will:'', willPayload:'',
               resume:'启用', resumeStore:'本地文件（断电保持）', resumeMax:'10000', resumePolicy:'覆盖最旧', resumeRate:'50',
               resumeTopic:'/gateway/DEMO_W10/replay',
+              extraTopics:[],
               optFields:Object.assign({}, FW_JSON_OPT_DEFAULT)},
   'Webhook': {path:'/api/energy', alarmPath:'', method:'POST', ct:'application/json', auth:'匿名', token:'', header:'X-Source: gateway',
               tls:'HTTP（不加密）', caCert:'', clientCert:'', clientKey:'',
@@ -103,6 +115,7 @@ function normFwProtoOpts(proto, o){
     if(o.cleanSession !== '启用' && o.cleanSession !== '停用') o.cleanSession = '启用';
     if(o.reconnect === undefined) o.reconnect = '5';
     if(o.willPayload === undefined) o.willPayload = '';
+    o.extraTopics = fwParseExtraTopics(o.extraTopics);
   }
   if(proto === 'Webhook'){
     if(o.method !== 'POST' && o.method !== 'PUT') o.method = 'POST';
@@ -122,6 +135,7 @@ function blankProtoOpts(proto){
   /* 新目标默认不开启断点续传：写盘缓存对首次使用者侵入太强，需要时再手动启用 */
   if(proto === 'MQTT') o.resume = '停用';
   if(o.optFields) o.optFields = Object.assign({}, o.optFields);
+  if(Array.isArray(o.extraTopics)) o.extraTopics = o.extraTopics.slice();
   return normFwProtoOpts(proto, o);
 }
 /* ===== 场景预设（轻量）=====
@@ -206,6 +220,7 @@ function normFwPreset(p){
        归一化在保存、导入、快照恢复、套用统一入口生效，老数据也会被洗干净 */
     FW_PRESET_STRIP.forEach(key => { if(key in merged) merged[key] = ''; });
     if(merged.optFields) merged.optFields = Object.assign({}, merged.optFields);
+    if(Array.isArray(merged.extraTopics)) merged.extraTopics = merged.extraTopics.slice();
     opts[k] = normFwProtoOpts(k, merged);
   });
   return {id: fwSafePresetId(p.id),
@@ -227,13 +242,16 @@ function targetOpts(t, proto){
     t.opts[proto] = Object.assign({}, FW_PROTO_DEFAULTS[proto]);
     if(t.opts[proto].optFields)
       t.opts[proto].optFields = Object.assign({}, t.opts[proto].optFields);
+    if(Array.isArray(t.opts[proto].extraTopics))
+      t.opts[proto].extraTopics = t.opts[proto].extraTopics.slice();
   }else{
     /* 旧配置 / 旧模板缺字段时按默认值补齐（新增字段后，老文件也能正常回填） */
     const o = t.opts[proto], base = FW_PROTO_DEFAULTS[proto];
     Object.keys(base).forEach(k => {
       if(o[k] !== undefined) return;
-      /* optFields 是嵌套对象：必须单独拷贝，否则多个目标共享同一份勾选状态 */
-      o[k] = (k === 'optFields') ? Object.assign({}, base.optFields) : base[k];
+      /* optFields / extraTopics 是引用类型：必须单独拷贝，否则多个目标共享同一份配置 */
+      o[k] = (k === 'optFields') ? Object.assign({}, base.optFields)
+        : (k === 'extraTopics' ? base.extraTopics.slice() : base[k]);
     });
   }
   return normFwProtoOpts(proto, t.opts[proto]);
@@ -482,15 +500,8 @@ function isFwHostText(v){
   if(/^\d+(\.\d+){3}$/.test(v)) return typeof isIpv4Text === 'function' ? isIpv4Text(v) : true;
   return /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$/.test(v);
 }
-/* 连通测试的模拟往返时延：同一 host:port 每次得到同样的值，避免演示时数值乱跳。
-   静态原型不发包，真实连通性必须由网关后端探测后返回。 */
-function fwPingLatency(host, port){
-  const s = String(host || '') + ':' + String(port || '');
-  let h = 0;
-  for(let i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 100000;
-  return 8 + (h % 73);
-}
-let fwPingSeq = 0;
+/* 网络连通检测的请求序号：切换目标 / 修改表单时自增，丢弃过期的异步回调 */
+let fwConnSeq = 0;
 /* 北向发送参数：表单 → 模型对象（只读取，校验通过后才写回） */
 function readFwSend(){
   const out = {};
@@ -699,7 +710,8 @@ function readFwForm(){
   });
   return {
     name: $('#fwName').value.trim(), host: $('#fwHost').value.trim(),
-    port: $('#fwPort').value.trim(), proto: proto, send: readFwSend(), vals: vals
+    port: $('#fwPort').value.trim(), proto: proto, send: readFwSend(), vals: vals,
+    extraTopics: proto === 'MQTT' ? fwParseExtraTopics($('#fwMqttExtraTopics') ? $('#fwMqttExtraTopics').value : '') : []
   };
 }
 /* 从模型取一个目标的已保存值：给「开启未选中的目标」做校验，不依赖当前表单 */
@@ -718,7 +730,8 @@ function fwModelForm(t){
   send.ptDead = String(s.ptDead == null ? '' : s.ptDead).trim();
   send.ptFallback = String(s.ptFallback == null ? '' : s.ptFallback).trim();
   return {name:String(t.name || '').trim(), host:String(t.host || '').trim(),
-    port:String(t.port == null ? '' : t.port).trim(), proto:proto, send:send, vals:vals};
+    port:String(t.port == null ? '' : t.port).trim(), proto:proto, send:send, vals:vals,
+    extraTopics: proto === 'MQTT' ? fwParseExtraTopics(o.extraTopics) : []};
 }
 /* 校验一份待校验值；返回里带 field（出错的 DOM id），保存 / 启停 / 检查表单定位都用它。
    同名目标会在卡片、规则归属里无法区分，保存前直接拦掉。 */
@@ -776,6 +789,26 @@ function fwCheckTarget(t, f, selfIdx){
     return {ok:false, msg:'发布主题只能用英文、数字和符号，不能包含中文', field:fid('topic')};
   if(proto === 'MQTT' && vals.topic && /[#+]/.test(vals.topic))
     return {ok:false, msg:'发布主题不能包含 # 或 +（发布主题不支持通配符）', field:fid('topic')};
+  let extraTopics = [];
+  if(proto === 'MQTT'){
+    extraTopics = fwParseExtraTopics(f.extraTopics);
+    if(extraTopics.length > 8)
+      return {ok:false, msg:'MQTT 附加发布主题最多 8 个，当前 ' + extraTopics.length + ' 个', field:'fwMqttExtraTopics'};
+    const seenTopics = new Set();
+    if(vals.topic) seenTopics.add(vals.topic);
+    for(let i = 0; i < extraTopics.length; i++){
+      const ex = extraTopics[i], label = '附加发布主题第 ' + (i + 1) + ' 行';
+      if(/\s/.test(ex))
+        return {ok:false, msg:label + '不能包含空格', field:'fwMqttExtraTopics'};
+      if(/[^\x00-\x7F]/.test(ex))
+        return {ok:false, msg:label + '只能用英文、数字和符号，不能包含中文', field:'fwMqttExtraTopics'};
+      if(/[#+]/.test(ex))
+        return {ok:false, msg:label + '不能包含 # 或 +（发布主题不支持通配符）', field:'fwMqttExtraTopics'};
+      if(seenTopics.has(ex))
+        return {ok:false, msg: ex === vals.topic ? label + '不能与主发布主题相同' : label + '重复：' + ex, field:'fwMqttExtraTopics'};
+      seenTopics.add(ex);
+    }
+  }
   if(proto === 'MQTT' && !/^\d+$/.test(vals.keep))
     return {ok:false, msg:'MQTT 的心跳周期必须是整数秒', field:fid('keep')};
   if(proto === 'MQTT' && (!/^\d+$/.test(vals.reconnect) || Number(vals.reconnect) < 1 || Number(vals.reconnect) > 3600))
@@ -855,7 +888,7 @@ function fwCheckTarget(t, f, selfIdx){
     return {ok:false, msg: vals.auth === 'Basic' ? 'Basic 认证需填写「用户名:密码」' : 'Token 认证需填写 Token', field:fid('token')};
   if(proto === 'Webhook' && vals.auth === 'Basic' && vals.token.indexOf(':') <= 0)
     return {ok:false, msg:'Basic 认证的凭据格式为「用户名:密码」', field:fid('token')};
-  return {ok:true, t, name, host, port, proto, vals, send};
+  return {ok:true, t, name, host, port, proto, vals, send, extraTopics};
 }
 function validateFwForm(){
   const t = fwTargets[fwCur];
@@ -876,6 +909,8 @@ function commitFwForm(silent){
   r.t.port = r.port;
   r.t.proto = r.proto;
   r.t.send = Object.assign({}, r.send);
+  /* 附加发布主题是数组，不放进 vals 的字符串循环里；随保存写回当前协议 */
+  if(r.proto === 'MQTT') o.extraTopics = Array.isArray(r.extraTopics) ? r.extraTopics.slice() : [];
   /* 数据格式可选字段随「保存」统一写回当前协议，勾选不再绕过保存即时落盘 */
   if(typeof fwJsonOptsFromDom === 'function') o.optFields = fwJsonOptsFromDom();
   /* 测点上送节奏是目标级参数：保存后同步到该目标下已有的数据点规则，
@@ -980,6 +1015,10 @@ function fwFormDirty(){
     const optDom = fwJsonOptsFromDom(), optSaved = fwOptFields(t, fwProtoNow);
     if(FW_JSON_OPTIONAL.some(k => !!optDom[k] !== !!optSaved[k])) return true;
   }
+  if(fwProtoNow === 'MQTT'){
+    const exEl = $('#fwMqttExtraTopics');
+    if(exEl && fwParseExtraTopics(exEl.value).join('\n') !== fwParseExtraTopics(o.extraTopics).join('\n')) return true;
+  }
   return false;
 }
 /* 同步「未保存」标记：任何输入变化都重算一次，避免用户不知道改动还没落盘 */
@@ -1003,6 +1042,7 @@ function fwLeaveCleanup(){
     closeFrDrawer();
     syncFrDirty();
   }
+  if(typeof fwStatusStop === 'function') fwStatusStop();
 }
 /* 校验错误就地定位：先展开字段所在的折叠段，再标红 / 滚动 / 聚焦。
    折叠段默认「高级设置」与断点续传收起，但用户也可能手动收起核心段，不能假设字段一定可见 */
@@ -1046,6 +1086,8 @@ function showFwFormError(msg, field){
 function fillFwProtoFields(t, proto){
   const g = FW_PROTO_GROUPS[proto], o = targetOpts(t, proto);
   g.fields.forEach((id, i) => { const el = $('#' + id); if(el) el.value = o[g.keys[i]]; });
+  const exEl = $('#fwMqttExtraTopics');
+  if(exEl) exEl.value = proto === 'MQTT' ? fwParseExtraTopics(o.extraTopics).join('\n') : '';
   fillFwJsonOpts(t, proto);
   syncFwSwitches();
 }
@@ -1060,6 +1102,10 @@ function stashFwProtoFields(t, proto){
     const el = $('#' + id);
     if(el) o[g.keys[i]] = String(el.value || '').trim();
   });
+  if(proto === 'MQTT'){
+    const exEl = $('#fwMqttExtraTopics');
+    o.extraTopics = fwParseExtraTopics(exEl ? exEl.value : '');
+  }
   if(typeof fwJsonOptsFromDom === 'function') o.optFields = fwJsonOptsFromDom();
 }
 function setFwActionsEnabled(on){
@@ -1176,6 +1222,11 @@ function fwLiveSyncTargets(){
     }
     const notes = (res && Array.isArray(res.notes)) ? res.notes : [];
     if(notes.length && typeof toast === 'function') setTimeout(() => toast(notes[0]), 1800);
+    /* 刷新整包配置底稿（含写回后的 mqtt/webhook 映射），避免后续整包保存旧快照覆盖新目标 */
+    if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.reloadRemoteCfg === 'function'){
+      return GwLiveBridge.reloadRemoteCfg().catch(() => null);
+    }
+    return null;
   }).catch(err => {
     if(typeof toast === 'function') toast('保存北向目标失败：' + ((err && err.message) || '未知错误'));
     if(typeof GwLiveBridge.pull === 'function') GwLiveBridge.pull().catch(() => null);
@@ -1188,8 +1239,14 @@ function fwLiveSyncPresets(){
   fwPresetLiveSig = sig;
   let list = [];
   try{ list = JSON.parse(sig); }catch(e){ list = []; }
-  GwApi.saveNorthPresets(list).catch(err => {
+  GwApi.saveNorthPresets(list).then(() => {
+    if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.reloadRemoteCfg === 'function'){
+      return GwLiveBridge.reloadRemoteCfg().catch(() => null);
+    }
+    return null;
+  }).catch(err => {
     if(typeof toast === 'function') toast('保存场景预设失败：' + ((err && err.message) || '未知错误'));
+    if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.pull === 'function') GwLiveBridge.pull().catch(() => null);
   });
 }
 function renderForward(){
@@ -1284,6 +1341,8 @@ function renderForward(){
   /* 目标被删光：清空右侧表单与规则，避免残留上一个目标的内容 */
   if(!cur){
     $('#fwTgtName').textContent = '—';
+    $('#fwTgtName').classList.add('empty');
+    $('#fwTgtName').title = '当前未选中上送目标';
     $('#fwName').value = ''; $('#fwHost').value = ''; $('#fwPort').value = '';
     fwPortTouched = false;
     FW_SEND_FIELDS.forEach(f => { const el = $('#' + f.id); if(el) el.value = FW_SEND_DEFAULT[f.key]; });
@@ -1304,10 +1363,13 @@ function renderForward(){
     refreshFwDirty();
     syncFrDirty();
     restoreFwFocus(keepFocus);
+    if(typeof fwStatusOnForwardRender === 'function') fwStatusOnForwardRender();
     return;
   }
   fwProtoNow = cur.proto;
   $('#fwTgtName').textContent = cur.name;
+  $('#fwTgtName').classList.remove('empty');
+  $('#fwTgtName').title = '当前选中的上送目标：' + cur.name;
   $('#fwName').value = cur.name;
   $('#fwProto').value = cur.proto;
   $('#fwHost').value = cur.host;
@@ -1327,6 +1389,7 @@ function renderForward(){
   syncFrDirty();
   syncFrDraftBar();
   restoreFwFocus(keepFocus);
+  if(typeof fwStatusOnForwardRender === 'function') fwStatusOnForwardRender();
 }
 /* 规则表：设备筛选 + 搜索 + 分页。400 条规则时不必靠长滚动找点，
    只重绘表格本身，不重绘目标与参数表单，搜索/翻页不会丢未保存的编辑 */
@@ -2188,13 +2251,23 @@ $('#fwPolicyDraftDrop').addEventListener('click', () => {
   syncFrDraftBar();
   toast('已丢弃规则草稿');
 });
-/* 右侧页签：目标与参数 / 上送规则。规则多时整栏都给表格用，不再挤在参数下方滚动 */
+/* 右侧页签：目标与参数 / 上送规则 / 运行状态。规则多时整栏都给表格用，不再挤在参数下方滚动；
+   运行状态单开一个页签，只读展示通道连接、待发积压、最近错误等运行时数据 */
+let fwTabNow = 'cfg';
 function switchFwTab(name){
-  $$('#fwTabs button').forEach(b => b.classList.toggle('on', b.dataset.fwtab === name));
+  fwTabNow = name;
+  $$('#fwTabs button').forEach(b => {
+    const on = b.dataset.fwtab === name;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
+  });
   $('#fwPaneCfg').classList.toggle('on', name === 'cfg');
   $('#fwPaneRules').classList.toggle('on', name === 'rules');
+  const st = $('#fwPaneStatus');
+  if(st) st.classList.toggle('on', name === 'status');
   if(name !== 'rules' && typeof setFwRuleFilterOpen === 'function') setFwRuleFilterOpen(false);
   if(name === 'rules') renderRuleRows();
+  if(typeof fwStatusTabChange === 'function') fwStatusTabChange(name);
 }
 $$('#fwTabs button').forEach(b => b.addEventListener('click', () => switchFwTab(b.dataset.fwtab)));
 /* 工具栏「筛选」浮层：类型 + 搜索常显，驱动 / 通道 / 设备收进浮层，按钮上只显示已启用筛选数 */
@@ -2480,7 +2553,7 @@ const FW_PRESET_KEY_LABELS = {
     cleanSession:'Clean Session', tls:'传输加密', auth:'认证方式', user:'用户名', pass:'密码',
     caCert:'CA 证书', clientCert:'客户端证书', clientKey:'客户端私钥', keep:'心跳周期', reconnect:'重连间隔',
     will:'遗嘱主题', willPayload:'遗嘱内容', resume:'断点续传', resumeStore:'缓存存储', resumeMax:'缓存上限',
-    resumePolicy:'缓存策略', resumeRate:'补传速率', resumeTopic:'补传主题'},
+    resumePolicy:'缓存策略', resumeRate:'补传速率', resumeTopic:'补传主题', extraTopics:'附加发布主题'},
   Webhook: {path:'回调路径', alarmPath:'报警回调路径', method:'请求方法', ct:'Content-Type', auth:'认证方式',
     token:'Token', header:'自定义请求头', tls:'连接加密', caCert:'CA 证书', clientCert:'客户端证书',
     clientKey:'客户端私钥', okCode:'期望状态码', okBody:'响应体判定', okRetry:'非成功重试'}
@@ -2524,6 +2597,10 @@ function fwPresetPreviewHtml(p){
     if((key === 'pass' || key === 'token') && String(v || '').trim()) v = '••••（已配置）';
     return cell(labels[key] || key, v);
   });
+  if(proto === 'MQTT'){
+    const extras = fwParseExtraTopics(o.extraTopics);
+    if(extras.length) protoCells.push(cell('附加发布主题', extras.join('、')));
+  }
   const jsonOpt = Object.assign({}, FW_JSON_OPT_DEFAULT, o.optFields || {});
   const jsonCells = FW_JSON_OPTIONAL.map(k => cell(FW_PRESET_JSON_LABELS[k] || k, jsonOpt[k] === false ? '不输出' : '输出'));
   return '<div class="fw-preset-pv-head"><b>' + escHtml(p.name) + '</b>'
@@ -2674,6 +2751,7 @@ function fwSaveAsPreset(){
     if(k === form.proto){
       /* 当前协议读未保存表单；数据格式勾选不在 FW_PROTO_GROUPS.keys 里，单独收进来 */
       const cur = Object.assign({}, form.vals);
+      if(k === 'MQTT') cur.extraTopics = (form.extraTopics || []).slice();
       if(typeof fwJsonOptsFromDom === 'function') cur.optFields = fwJsonOptsFromDom();
       opts[k] = cur;
     }else{
@@ -2860,6 +2938,7 @@ function renderFwFmtSoon(){
 /* MQTT 数据格式示例：客户端 ID 变化时同步 gwId 与 Topic；改报警主题时预览的报警 Topic 也要跟着变 */
 $('#fwMqttClientId').addEventListener('input', renderFwFmtSoon);
 $('#fwMqttAlarmTopic').addEventListener('input', renderFwFmtSoon);
+$('#fwMqttExtraTopics').addEventListener('input', renderFwFmtSoon);
 /* Webhook 请求预览：路径 / 方法 / 类型 / 认证 / 请求头 / 成功判定 / 主机端口改动即时刷新（不必先保存） */
 ['fwHookPath', 'fwHookAlarmPath', 'fwHookMethod', 'fwHookCt', 'fwHookAuth', 'fwHookToken', 'fwHookHeader',
  'fwHookOkCode', 'fwHookOkBody', 'fwHookRetry', 'fwHost', 'fwPort'].forEach(id => {
@@ -2994,7 +3073,7 @@ $('#fwSave').addEventListener('click', () => {
   toast(`目标「${r.t.name}」参数已保存`);
 });
 /* 检查表单：只做本地字段校验，不写模型、不改连接状态。
-   真实连通性必须由网关后端返回，否则按钮名会让人误以为已经连上。
+   网络可达性由「网络连通检测」调用网关后端真实探测，避免按钮名让人误以为已经连上。
    结果写进表单顶部结果条并保留，失败时滚到并聚焦出问题的字段，不用靠 3 秒就消失的 toast。 */
 $('#fwTest').addEventListener('click', () => {
   const bar = $('#fwTestBar');
@@ -3008,13 +3087,14 @@ $('#fwTest').addEventListener('click', () => {
     return;
   }
   bar.className = 'fw-testbar ok';
-  bar.textContent = `「${r.name}」表单检查通过：${r.proto} ${r.host}:${r.port}。未发起真实连接，连通性以网关后端返回为准。`;
+  bar.textContent = `「${r.name}」表单检查通过：${r.proto} ${r.host}:${r.port}。此项只校验表单，网络可达性请点「网络连通检测」。`;
   bar.hidden = false;
 });
-/* 连通测试：只校验主机与端口，再做一次带等待反馈的模拟探测。
-   静态页面发不了 ICMP / TCP，结果明确标注「模拟」；
-   真实连通性由网关后端探测后返回，避免按钮名让人误以为已经连上。 */
-$('#fwPing').addEventListener('click', () => {
+/* 网络连通检测：调用网关后端对当前表单的 host:port 做真实 TCP 连接探测
+   （DNS 解析 + TCP 三次握手，非 ICMP Ping，不发送业务载荷）。
+   演示模式没有后端，只提示切换实时模式，不伪造连通结果；修改表单/切换目标时
+   通过 fwConnSeq 丢弃过期回调。 */
+$('#fwPing').addEventListener('click', async () => {
   const bar = $('#fwTestBar'), btn = $('#fwPing');
   if(!bar || !btn || btn.disabled) return;
   const host = $('#fwHost').value.trim();
@@ -3031,25 +3111,47 @@ $('#fwPing').addEventListener('click', () => {
     fwMarkField(field, msg);
     return;
   }
-  const seq = ++fwPingSeq;
+  if(typeof GwApi === 'undefined' || GwApi.mode !== 'live'){
+    bar.className = 'fw-testbar';
+    bar.textContent = `演示模式未连接网关后端，无法对 ${host}:${port} 发起真实 TCP 检测。切换到实时模式后再试。`;
+    bar.hidden = false;
+    return;
+  }
+  const seq = ++fwConnSeq;
   btn.disabled = true;
   bar.className = 'fw-testbar busy';
-  bar.textContent = `正在测试 ${host}:${port} 连通性…（模拟）`;
+  bar.textContent = `正在检测 ${host}:${port} 网络连通性（DNS 解析 + TCP 连接）…`;
   bar.hidden = false;
-  setTimeout(() => {
+  let res;
+  try{
+    res = await GwApi.testNorthConnectivity(host, Number(port));
+  }catch(err){
+    if(seq !== fwConnSeq) return;
     btn.disabled = false;
-    if(seq !== fwPingSeq) return;
-    if(host !== $('#fwHost').value.trim() || port !== $('#fwPort').value.trim()) return;
-    const t = fwTargets[fwCur];
-    if(!t || t.on === false){
-      bar.className = 'fw-testbar err';
-      bar.textContent = `「${t ? t.name : '当前目标'}」已停用，未发起连通测试（模拟）。启用后再测试；实际连通性以网关后端返回为准。`;
-      return;
-    }
-    const ms = fwPingLatency(host, port);
+    bar.className = 'fw-testbar err';
+    bar.textContent = `网络连通检测未完成：${(err && err.message) || '请求失败'}。请确认网关后端在线并已登录。`;
+    return;
+  }
+  if(seq !== fwConnSeq) return;
+  btn.disabled = false;
+  if(host !== $('#fwHost').value.trim() || port !== $('#fwPort').value.trim()) return;
+  if(!res || typeof res !== 'object'){
+    bar.className = 'fw-testbar err';
+    bar.textContent = '网络连通检测返回了无法识别的结果。';
+    return;
+  }
+  const resolved = Array.isArray(res.resolved_addresses) ? res.resolved_addresses.join('、') : '';
+  const latency = Number.isFinite(Number(res.latency_ms)) ? Number(res.latency_ms) : 0;
+  if(res.ok){
+    const connected = res.connected_address || `${host}:${port}`;
     bar.className = 'fw-testbar ok';
-    bar.textContent = `连通测试通过（模拟）· ${host}:${port} · 往返 ${ms} ms，端口可连接。静态原型不发送 ICMP / TCP 包，真实结果由网关后端返回。`;
-  }, 650);
+    bar.textContent = `网络连通 · ${host}:${port} · 实际连接 ${connected} · 耗时 ${latency} ms`
+      + (resolved ? ` · 解析地址 ${resolved}` : '') + '。仅验证 TCP 可达性，不包含登录认证与业务校验。';
+  }else{
+    bar.className = 'fw-testbar err';
+    bar.textContent = `无法连接 ${host}:${port}：${res.error || '目标不可达'}（耗时 ${latency} ms）`
+      + (resolved ? ` · 已解析到 ${resolved}` : '') + '。';
+  }
 });
 /* 证书路径字段：注明路径在网关设备上，并挂「选择…」快捷入口。
    静态原型不读设备文件系统，但可一键填入网关常见路径，仍允许手动输入；菜单同时展示路径口径说明 */
@@ -3118,10 +3220,10 @@ const FW_CERT_PATHS = {
 /* 表单任何输入都重算「未保存」标记；上一次的错误 / 校验结果在修改后已过期，一并收起 */
 ['input', 'change'].forEach(evt => {
   $('#fwPaneCfg').addEventListener(evt, () => {
-    /* 修改地址 / 端口后，正在进行的 Ping 结果已过期：丢弃回调并复位按钮 */
-    fwPingSeq++;
-    const pingBtn = $('#fwPing');
-    if(pingBtn) pingBtn.disabled = false;
+    /* 修改地址 / 端口后，正在进行的连通检测结果已过期：丢弃回调并复位按钮 */
+    fwConnSeq++;
+    const connBtn = $('#fwPing');
+    if(connBtn) connBtn.disabled = false;
     refreshFwDirty();
     clearFwFormError();
     const bar = $('#fwTestBar');

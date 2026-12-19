@@ -64,7 +64,7 @@ pub const ROLE_INVALID: i32 = 4007;
 pub const FORMULA_INVALID: i32 = 4008;
 /// id 冲突（恢复点位时目标 id 已存在）
 pub const DUPLICATE_ID: i32 = 4009;
-/// 资源状态冲突（HTTP 409）：消费者已在运行、MQTT 已启用、死信仍待处理等。
+/// 资源状态冲突（HTTP 409）：消费者已在运行、MQTT 已启用、写入冲突等。
 ///
 /// 与 [`DUPLICATE_ID`] 区分：那是「同一个 id 再来一次」，这是「当前状态不允许
 /// 该操作」。此前 `ApiError::conflict` 复用 4009，导致同一码在

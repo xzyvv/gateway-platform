@@ -16,8 +16,12 @@ fn build_template() -> DeviceTemplate {
         protocol: "gpio".into(),
         default_interval: 1,
         default_byte_order: None,
+        meter_type: None,
+        pt_ratio: None,
+        ct_ratio: None,
         points: vec![PointTemplate {
             name: "temp".into(),
+            description: None,
             unit: String::new(),
             data_type: None,
             default_address: Some(0),
@@ -51,6 +55,9 @@ fn build_device(name: &str, address: &str) -> DeviceConfig {
         address_map: None,
         interval: Some(1),
         byte_order: None,
+        meter_type: None,
+        pt_ratio: None,
+        ct_ratio: None,
     }
 }
 
@@ -64,6 +71,49 @@ fn build_mgr() -> (TempDir, TemplateManager) {
     .expect("write template");
     let mgr = TemplateManager::new(dir.path().to_str().unwrap(), "");
     (dir, mgr)
+}
+
+/// 模板级计量类型 / 变比与点位说明必须落盘并在展开时生效：
+/// 设备为「电表」时继承模板或设备变比；非电表不继承；点位描述带入 PointConfig.description。
+#[test]
+fn expand_device_applies_template_metadata_and_description() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let mut tpl = build_template();
+    tpl.meter_type = Some("电表".into());
+    tpl.pt_ratio = Some(100.0);
+    tpl.ct_ratio = Some(20.0);
+    tpl.points[0].description = Some("出口温度".into());
+    std::fs::write(
+        dir.path().join("tpl.json"),
+        serde_json::to_string(&tpl).expect("serialize template"),
+    )
+    .expect("write template");
+    let mgr = TemplateManager::new(dir.path().to_str().unwrap(), "");
+
+    let mut meter_dev = build_device("meter", "1");
+    meter_dev.meter_type = Some("电表".into());
+    let pts = mgr.expand_devices(&[meter_dev]).expect("expand meter");
+    assert_eq!(pts[0].ct_ratio, Some(20.0));
+    assert_eq!(pts[0].pt_ratio, Some(100.0));
+    assert_eq!(pts[0].description.as_deref(), Some("出口温度"));
+
+    // 设备级变比优先于模板级建议
+    let mut dev_override = build_device("meter2", "1");
+    dev_override.meter_type = Some("电表".into());
+    dev_override.ct_ratio = Some(30.0);
+    let pts = mgr
+        .expand_devices(&[dev_override])
+        .expect("expand override");
+    assert_eq!(pts[0].ct_ratio, Some(30.0));
+    assert_eq!(pts[0].pt_ratio, Some(100.0));
+
+    // 非电表不继承变比，但说明仍展开
+    let pts = mgr
+        .expand_devices(&[build_device("other", "1")])
+        .expect("expand other");
+    assert_eq!(pts[0].ct_ratio, None);
+    assert_eq!(pts[0].pt_ratio, None);
+    assert_eq!(pts[0].description.as_deref(), Some("出口温度"));
 }
 
 /// r26-TPL1：两个 device.name 不同时，expand_devices 应正常返回。
@@ -494,4 +544,37 @@ fn template_filenames_do_not_collide_after_reload() {
     let again = TemplateManager::new(builtin.to_str().unwrap(), custom.to_str().unwrap());
     assert!(again.get("A_B").is_some(), "删除 A/B 不得连带删除 A_B");
     assert!(again.get("A/B").is_none());
+}
+
+/// 内置模板删除必须写入持久化墓碑：重建管理器（模拟重启 / 刷新）后不得复活；
+/// 再次创建同名自定义模板时应撤销墓碑并正常落盘恢复。
+#[test]
+fn builtin_template_delete_persists_across_restart() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let builtin = dir.path().join("builtin");
+    let custom = dir.path().join("custom");
+    std::fs::create_dir_all(&builtin).expect("create builtin dir");
+    std::fs::write(
+        builtin.join("tpl.json"),
+        serde_json::to_string(&build_template()).expect("serialize template"),
+    )
+    .expect("write builtin template");
+
+    let mgr = TemplateManager::new(builtin.to_str().unwrap(), custom.to_str().unwrap());
+    assert!(mgr.get("tpl").is_some(), "内置模板应初始加载");
+    mgr.delete("tpl").expect("delete builtin template");
+    assert!(mgr.get("tpl").is_none());
+
+    let reloaded = TemplateManager::new(builtin.to_str().unwrap(), custom.to_str().unwrap());
+    assert!(
+        reloaded.get("tpl").is_none(),
+        "已删除的内置模板重启后不得恢复"
+    );
+
+    // 重新创建同名模板：撤销墓碑并持久化
+    let mut rebuilt = build_template();
+    rebuilt.description = Some("重新创建".into());
+    reloaded.save_custom(rebuilt).expect("recreate template");
+    let again = TemplateManager::new(builtin.to_str().unwrap(), custom.to_str().unwrap());
+    assert!(again.get("tpl").is_some(), "重新创建的同名模板应持久保留");
 }

@@ -192,7 +192,11 @@ fn refresh_offline_alarms(
             }
         }
     }
-    gateway_core::engine::alarm_rules::evaluate_offline(&offline_map, now);
+    gateway_core::engine::alarm_rules::evaluate_offline_with_metrics(
+        &offline_map,
+        now,
+        Some(&state.platform.metrics),
+    );
 }
 
 fn cond_text(rule: Option<&AlarmRuleConfig>, alarm: &ActiveAlarm) -> String {

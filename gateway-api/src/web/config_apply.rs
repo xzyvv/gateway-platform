@@ -205,6 +205,10 @@ pub(crate) fn expand_points(state: &Arc<AppState>, cfg: &GatewayConfig) -> Vec<P
             }
         }
     }
+    /* 直配点位继承设备级 PT / CT 变比默认值（仅电表计量类型生效），与模板展开口径一致 */
+    if let Some(devices) = cfg.devices.as_deref() {
+        gateway_core::config::apply_device_ratio_defaults(&mut all, devices);
+    }
     all
 }
 

@@ -14,7 +14,6 @@ use serde_json::Value;
 
 use gateway_core::config::BusConfig;
 use gateway_core::engine::model::AddressReadResult;
-use gateway_core::north::template::TemplateEngine;
 
 use crate::web::debug_bus::{classify_bus_error, BusErrorKind};
 
@@ -112,8 +111,6 @@ pub(crate) async fn iec104_read_standalone(
     })
 }
 
-/// 模板变量表（handler 构造渲染参数用）
-pub(crate) use gateway_core::north::template::{ExtraValue, TemplateVars};
 /// 协议能力位查询（注册表驱动的调试工具门控：从站扫描 / 寄存器扫描 / 参数探测）。
 /// 与下方返回全部描述符的 [`protocol_capabilities`] 区分：本函数按协议名取能力位。
 pub(crate) use gateway_core::south::protocol::registry::protocol_capabilities as protocol_capabilities_of;
@@ -228,19 +225,6 @@ impl WordProbe {
             Self::Unsupported => None,
         }
     }
-}
-
-/// 校验模板能否编译，失败返回错误消息
-pub(crate) fn validate_template(template: &str) -> Result<(), String> {
-    TemplateEngine::new(template)
-        .map(|_| ())
-        .map_err(|e| e.to_string())
-}
-
-/// 渲染模板，失败返回错误消息
-pub(crate) fn render_template(template: &str, vars: &TemplateVars) -> Result<String, String> {
-    let engine = TemplateEngine::new(template).map_err(|e| e.to_string())?;
-    Ok(engine.render(vars))
 }
 
 /// 安装已启用的数据质量规则到处理管道运行时（range / rate / nan 的真实执行入口）。

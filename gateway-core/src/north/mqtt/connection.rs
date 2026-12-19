@@ -200,6 +200,10 @@ impl MqttClient {
             }),
         );
 
+        let payload_meta = crate::north::payload::PayloadMeta::new(
+            config.gateway_id.clone(),
+            config.opt_fields.clone(),
+        );
         Ok(Self {
             client,
             queue,
@@ -224,15 +228,23 @@ impl MqttClient {
             outbox_writer_handle: parking_lot::Mutex::new(None),
             incoming_tx,
             desired_subscriptions,
-            // 模板编译：延迟到首次使用（payload_template 是 Option<String>，可能运行时热更新）
-            payload_template_engine: once_cell::sync::OnceCell::new(),
-            point_configs: Arc::new(parking_lot::RwLock::new(std::collections::HashMap::new())),
-            // R3: 模板未解析变量只在首次渲染时告警一次，避免每个发布周期刷屏
-            unresolved_template_warned: std::sync::atomic::AtomicBool::new(false),
             // 批次 B：转换引擎由 bootstrap 在 ConvertEngine 创建后经 set_convert_engine 注入
             convert_engine: arc_swap::ArcSwapOption::new(None),
+            payload_meta: parking_lot::RwLock::new(payload_meta),
+            // seq 从 1 开始递增
+            payload_seq: std::sync::atomic::AtomicU64::new(1),
             metrics,
         })
+    }
+
+    /// 注入北向报文元数据快照（网关标识 / 可选字段开关 / 名称与单位）。
+    pub fn set_payload_meta(&self, meta: crate::north::payload::PayloadMeta) {
+        *self.payload_meta.write() = meta;
+    }
+
+    /// 仅刷新测点名与单位（模板展开点位变更等场景，保留当前报文格式开关）。
+    pub fn refresh_payload_points(&self, expanded_points: &[crate::config::PointConfig]) {
+        self.payload_meta.write().refresh_points(expanded_points);
     }
 
     /// 注入协议转换引擎（批次 B：enum 标签兜底回查）。

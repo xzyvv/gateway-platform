@@ -130,7 +130,14 @@ function alarmLivePersist(){
   if(typeof GwApi === 'undefined' || !GwApi.saveAlarmRules) return;
   const snapshot = JSON.parse(JSON.stringify(alarmRules));
   GwApi.saveAlarmRules(snapshot).then(() => {
-    if(typeof GwLiveBridge.refreshAlarmSnapshot === 'function') return GwLiveBridge.refreshAlarmSnapshot();
+    /* 报警规则走独立接口落盘：立刻刷新整包配置底稿，避免之后南向整包保存用旧快照覆盖新规则 */
+    if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.reloadRemoteCfg === 'function'){
+      return GwLiveBridge.reloadRemoteCfg().then(() => {
+        if(typeof GwLiveBridge.refreshAlarmSnapshot === 'function') return GwLiveBridge.refreshAlarmSnapshot();
+        return null;
+      });
+    }
+    if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.refreshAlarmSnapshot === 'function') return GwLiveBridge.refreshAlarmSnapshot();
     return null;
   }).then(() => {
     if(typeof GwLiveBridge.getAlarmSnapshot === 'function' && typeof invalidateAlarmTrigCache === 'function') invalidateAlarmTrigCache();

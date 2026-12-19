@@ -349,8 +349,27 @@ fn apply_state(
     out
 }
 
+fn record_triggers(events: &[AlarmEventRecord], metrics: Option<&crate::engine::metrics::Metrics>) {
+    if let Some(m) = metrics {
+        for ev in events {
+            if ev.event == "trigger" {
+                // 计入「今日告警」统一指标（点位级阈值 + 可配置规则共用同一口径）
+                m.inc_alarm_trigger();
+            }
+        }
+    }
+}
+
 /// 评估一个实时数据点（由报警引擎在 RealtimeBus 循环中调用）。
 pub fn evaluate_datapoint(p: &DataPoint) -> Vec<AlarmEventRecord> {
+    evaluate_datapoint_with_metrics(p, None)
+}
+
+/// 同 [`evaluate_datapoint`]，并把新触发的告警计入 Metrics（`today_alerts`）。
+pub fn evaluate_datapoint_with_metrics(
+    p: &DataPoint,
+    metrics: Option<&crate::engine::metrics::Metrics>,
+) -> Vec<AlarmEventRecord> {
     if p.quality != Quality::Good || !p.value.is_finite() {
         return Vec::new();
     }
@@ -391,6 +410,8 @@ pub fn evaluate_datapoint(p: &DataPoint) -> Vec<AlarmEventRecord> {
         };
         events.extend(apply_state(&mut store, rule, &c.unit, hit, Some(value), ts));
     }
+    drop(store);
+    record_triggers(&events, metrics);
     events
 }
 
@@ -399,6 +420,15 @@ pub fn evaluate_datapoint(p: &DataPoint) -> Vec<AlarmEventRecord> {
 /// 由 `/api/alarm-events` 在每次查询前根据调度器状态调用，实现离线规则的
 /// 状态推进（无需额外后台定时器）。
 pub fn evaluate_offline(offline_map: &HashMap<String, bool>, ts: i64) -> Vec<AlarmEventRecord> {
+    evaluate_offline_with_metrics(offline_map, ts, None)
+}
+
+/// 同 [`evaluate_offline`]，并把新触发的离线告警计入 Metrics。
+pub fn evaluate_offline_with_metrics(
+    offline_map: &HashMap<String, bool>,
+    ts: i64,
+    metrics: Option<&crate::engine::metrics::Metrics>,
+) -> Vec<AlarmEventRecord> {
     let mut store = match STORE.lock() {
         Ok(g) => g,
         Err(e) => e.into_inner(),
@@ -417,6 +447,8 @@ pub fn evaluate_offline(offline_map: &HashMap<String, bool>, ts: i64) -> Vec<Ala
             .any(|id| offline_map.get(id).copied().unwrap_or(false));
         events.extend(apply_state(&mut store, &c.rule, &None, offline, None, ts));
     }
+    drop(store);
+    record_triggers(&events, metrics);
     events
 }
 
@@ -442,6 +474,9 @@ pub fn snapshot(limit: usize) -> AlarmSnapshot {
 mod tests {
     use super::*;
     use crate::config::PointConfig;
+
+    /// 规则引擎使用进程内全局状态，测试之间需串行执行避免相互清空
+    static TEST_LOCK: Mutex<()> = Mutex::new(());
 
     fn rule(id: &str, cond: &str, hi: &str, lo: &str) -> AlarmRuleConfig {
         AlarmRuleConfig {
@@ -487,6 +522,7 @@ mod tests {
 
     #[test]
     fn compile_maps_device_point_to_point_id_and_evaluates_trigger_recover() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let rules = vec![rule("r1", "gt", "50", "")];
         let expanded = vec![point("p1", "温度")];
         let cfg = GatewayConfig::default();
@@ -513,6 +549,7 @@ mod tests {
 
     #[test]
     fn hold_defers_trigger_until_sustained() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let rules = vec![AlarmRuleConfig {
             hold: "10".into(),
             ..rule("r2", "gt", "50", "")
@@ -529,6 +566,7 @@ mod tests {
 
     #[test]
     fn offline_rule_triggers_and_recovers() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let rules = vec![AlarmRuleConfig {
             pt: String::new(),
             ..rule("r3", "offline", "", "")
@@ -548,7 +586,27 @@ mod tests {
     }
 
     #[test]
+    fn rule_trigger_increments_today_alert_metric() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        use std::sync::atomic::Ordering;
+        let rules = vec![rule("r5", "gt", "50", "")];
+        let cfg = GatewayConfig::default();
+        clear_runtime();
+        set_compiled_rules(compile_rules(&rules, &[point("p1", "温度")], &cfg));
+        let metrics = crate::engine::metrics::Metrics::default();
+        let before = metrics.daily_alerts.load(Ordering::Relaxed);
+        let ev = evaluate_datapoint_with_metrics(&dp("p1", 60.0, 1000), Some(&metrics));
+        assert_eq!(ev.len(), 1);
+        assert_eq!(ev[0].event, "trigger");
+        assert_eq!(metrics.daily_alerts.load(Ordering::Relaxed), before + 1);
+        // 持续超限不重复累加
+        evaluate_datapoint_with_metrics(&dp("p1", 61.0, 2000), Some(&metrics));
+        assert_eq!(metrics.daily_alerts.load(Ordering::Relaxed), before + 1);
+    }
+
+    #[test]
     fn change_rule_uses_actual_sample_interval() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let rules = vec![rule("r4", "change", "10", "")];
         let cfg = GatewayConfig::default();
         clear_runtime();

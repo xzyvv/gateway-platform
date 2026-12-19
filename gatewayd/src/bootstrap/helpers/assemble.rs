@@ -4,7 +4,7 @@
 //!
 //! 模块划分（C24 行数预算，行为不变）：
 //! - 本文件：AppState 组装、Step 12-13 装配主流程
-//! - `deps`：AppState 重依赖（诊断 / 磁盘历史）与死信门面
+//! - `deps`：AppState 重依赖（诊断 / 磁盘历史）与 Outbox 待发统计门面
 //! - `web`：WebConfig 准备与 Web Server 启动
 //! - `services`：报警引擎与透传模式启动
 
@@ -34,7 +34,7 @@ pub(crate) use web::{
 
 use super::super::{CollectionChain, GatewayHandles, NorthProcessing};
 use super::*;
-use deps::open_dead_letter;
+use deps::open_outbox_stats;
 use gateway_core::shared::default_audit_log;
 
 // ============================================================================
@@ -83,7 +83,6 @@ pub(crate) fn build_app_state(inputs: AppStateInputs<'_>) -> Arc<AppState> {
             config_loader: config_loader_arc(config_loader),
             config_reload_lock: Arc::new(tokio::sync::Mutex::new(())),
             templates: chain.templates.clone(),
-            uplink_test_history: deps.uplink_test_history.clone(),
             generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         },
         north: NorthRefs {
@@ -95,9 +94,9 @@ pub(crate) fn build_app_state(inputs: AppStateInputs<'_>) -> Arc<AppState> {
             sim_consumer: north.sim_consumer.clone(),
             // 北向队列观测句柄：/apin 从这里读积压/背压，不新增后台采样任务。
             north_feed: north.pipeline.north_sender(),
-            // 死信查询/重投门面：独立打开 outbox 库（同文件第二连接，WAL 下安全）。
-            // 打不开时降级为 Noop——死信是运维辅助能力，不该阻断网关启动。
-            dead_letter: open_dead_letter(),
+            // Outbox 待发统计门面：独立打开 outbox 库（同文件第二连接，WAL 下安全）。
+            // 打不开时降级为 Noop，只影响状态页待发量展示，不阻断网关启动。
+            outbox: open_outbox_stats(),
         },
         south: SouthRefs {
             scheduler: scheduler.clone(),

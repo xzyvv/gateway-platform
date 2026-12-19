@@ -4,6 +4,8 @@ const HS_HOURS = {6:'最近 6 小时', 12:'最近 12 小时', 24:'最近 24 小�
 /* 每页明细行数：每页只把 20 行写进 DOM；明细不再内滚，分页条吸顶后页面统一滚动 */
 const HS_PAGE_SIZE = 20;
 const HS_CUSTOM_MAX_MS = 31 * 24 * 60 * 60 * 1000;
+/* 测点未配置单位时模型里常是占位符「—」：展示口径按「无单位」处理，避免出现「0 ——」「数值 (—)」 */
+function hsUnit(v){ const s = String(v == null ? '' : v).trim(); return (!s || s === '—' || s === '-') ? '' : s; }
 const HS_ROW_FILTERS = [
   {key:'all', label:'全部'},
   {key:'over', label:'越限'},
@@ -599,13 +601,13 @@ function renderHsPage(){
   const start = (hsQuery.page - 1) * HS_PAGE_SIZE;
   const page = rows.slice(start, start + HS_PAGE_SIZE);
   const ptObj = pointIndexFor(hsQuery.dev).get(hsQuery.pt);
-  const unit = ptObj ? ptObj.unit : '';
+  const unit = hsUnit(ptObj ? ptObj.unit : '');
   const valHead = $('#hsValHead');
   if(valHead) valHead.textContent = '数值' + (unit ? ' (' + unit + ')' : '');
   const filterLabel = (HS_ROW_FILTERS.find(f => f.key === hsQuery.filter) || {}).label || '全部';
   const emptyMsg = allRows.length
     ? '当前筛选「' + escHtml(filterLabel) + '」没有匹配的采样' + (hsQuery.filter !== 'all' ? '，点「全部」查看全部' : '')
-    : '暂无采样';
+    : (hsQuery.emptyReason || '暂无采样');
   $('#hsRows').innerHTML = page.length ? page.map(r => {
     /* 存疑值：保留数字但标灰斜体并加问号；BAD 没有值，只显示「—」 */
     const valCls = r.q === 'UNCERTAIN' ? 'num q-unc' : 'num';
@@ -707,7 +709,12 @@ function hsAxisTicks(rows, chartW){
 /* 仅重绘曲线（不动查询结果与分页）：供 ResizeObserver 在容器宽度变化时调用 */
 function hsRedrawChart(){
   const rows = hsQuery.rows || [];
-  if(!rows.length){ hsChartGeom = null; hsHideHover(); $('#hsChart').innerHTML = ''; return; }
+  if(!rows.length){
+    hsChartGeom = null; hsHideHover(); $('#hsChart').innerHTML = '';
+    const valLeg = $('#hsValLegend'); if(valLeg) valLeg.innerHTML = '<i style="background:#2563EB"></i>采样值';
+    const serLeg = $('#hsSeriesLegend'); if(serLeg) serLeg.innerHTML = '';
+    return;
+  }
   /* BAD 采样没有值，曲线在这里断开（null 段），不能把两侧的点直接连起来 */
   const vals = rows.map(r => hsHasValue(r) ? r.v : null);
   const chartW = Math.max(360, Math.round($('#hsChart').clientWidth || 640));
@@ -721,9 +728,14 @@ function hsRedrawChart(){
   hsQuery.limits.forEach(l => vals2.push(l.v));
   let mn = Math.min.apply(null, vals2), mx = Math.max.apply(null, vals2);
   if(!isFinite(mn) || !isFinite(mx)){ mn = 0; mx = 1; }   /* 整段都无数据时给个兜底量程 */
-  if(mn === mx){ mx = mn + 1; }
-  const padv = (mx - mn) * 0.12;
-  mn -= padv; mx += padv;
+  if(mn === mx){
+    /* 常量序列：全 0 用 0~1，避免把 0 刻度压到负半轴；非 0 按 ±10% 展开 */
+    if(mn === 0){ mn = 0; mx = 1; }
+    else { const pad = Math.abs(mn) * 0.1 || 1; mn -= pad; mx += pad; }
+  }else{
+    const padv = (mx - mn) * 0.12;
+    mn -= padv; mx += padv;
+  }
   const series = multi
     ? hsQuery.series.map((s, idx) => ({
         data: s.rows.map(r => r.missing ? null : (hsHasValue(r) ? r.v : null)),
@@ -752,11 +764,11 @@ function hsRedrawChart(){
   const ptObj = pointIndexFor(hsQuery.dev).get(hsQuery.pt);
   const xlab = rows.map(r => hsShortTime(r.t));
   const xticks = hsAxisTicks(rows, chartW);
-  $('#hsChart').innerHTML = fpLineChart(series, chartW, 168, {l:40, r:16, t:10, b:20}, {
+  $('#hsChart').innerHTML = fpLineChart(series, chartW, 196, {l:40, r:16, t:10, b:20}, {
     min:mn, max:mx, xlab:xlab, xticks:xticks, dots:dots, noTips:true
   });
-  hsChartGeom = {rows:rows, chartW:chartW, min:mn, max:mx, unit: ptObj ? ptObj.unit : '',
-    h:168, left:40, right:16, top:10, bottom:20};
+  hsChartGeom = {rows:rows, chartW:chartW, min:mn, max:mx, unit: hsUnit(ptObj ? ptObj.unit : ''),
+    h:196, left:40, right:16, top:10, bottom:20};
   hsHideHover();
 }
 function hsHideHover(){
@@ -856,17 +868,30 @@ function hsRowsFromHistory(items){
     return row;
   });
 }
+/* 清空结果区并记录空态原因：避免切换测点失败 / 后端报错后残留上一次的 KPI、阈值图例与提示 */
+function hsClearResult(msg){
+  hsQuery.rows = []; hsQuery.series = null; hsQuery.limits = [];
+  hsQuery.emptyReason = msg || '';
+  hsChartGeom = null;
+  hsHideHover();
+  const kpis = $('#hsKpis'); if(kpis) kpis.innerHTML = '';
+  const chart = $('#hsChart'); if(chart) chart.innerHTML = '';
+  const kpiNote = $('#hsKpiNote'); if(kpiNote){ kpiNote.hidden = true; kpiNote.textContent = ''; }
+  const limitLegend = $('#hsLimitLegend'); if(limitLegend){ limitLegend.hidden = true; limitLegend.innerHTML = ''; }
+  const changeLegend = $('#hsChangeLegend'); if(changeLegend){ changeLegend.hidden = true; changeLegend.textContent = ''; changeLegend.title = ''; }
+  const valLeg = $('#hsValLegend'); if(valLeg) valLeg.innerHTML = '<i style="background:#2563EB"></i>采样值';
+  const serLeg = $('#hsSeriesLegend'); if(serLeg) serLeg.innerHTML = '';
+  const hint = $('#hsChartHint'); if(hint){ hint.textContent = msg || '—'; hint.title = msg || ''; }
+  const th = $('#hsTableHint'); if(th) th.textContent = msg || '';
+}
 function hsLiveQuery(dev, pt, hours, step, custom, from, to){
   const pObj = pointIndexFor(dev).get(pt);
   const pid = pObj && pObj.pid;
   const hint = $('#hsChartHint');
   if(!pid){
+    hsLiveSeq++;   /* 取消可能仍在途的旧查询，避免回来后把错误空态覆盖掉 */
     const msg = '该测点没有后端点位 ID，无法查询历史数据';
-    if(hint){ hint.textContent = msg; hint.title = msg; }
-    hsQuery.rows = []; hsQuery.series = null; hsQuery.limits = [];
-    $('#hsKpis').innerHTML = '';
-    $('#hsChart').innerHTML = '';
-    $('#hsRows').innerHTML = `<tr><td colspan="3"><div class="fp-empty">${escHtml(msg)}</div></td></tr>`;
+    hsClearResult(msg);
     hsRenderRowFilters(); hsSetSortUI(); renderHsPage();
     return;
   }
@@ -922,10 +947,12 @@ function hsLiveQuery(dev, pt, hours, step, custom, from, to){
       hsPresent(dev, pt, step, hours, custom, from, to, rows, srcLabel, primaryMeta);
       if(!rows.length){
         const emptyMsg = '查询区间内没有历史采样：网关历史库按 24h 聚合表返回，可能该测点尚未产生数据、已停用，或时间范围超出保留窗口';
+        hsQuery.emptyReason = emptyMsg;
         const h = $('#hsChartHint');
         if(h){ h.textContent = emptyMsg; h.title = emptyMsg; }
         const th = $('#hsTableHint');
         if(th) th.textContent = emptyMsg;
+        renderHsPage();
       }
       hsSyncUrl();
     })
@@ -940,24 +967,22 @@ function hsLiveQuery(dev, pt, hours, step, custom, from, to){
       else if(code === 9999 || st >= 500) why = '网关内部错误（' + (code || st) + '）：' + why;
       else if(st === 0 || code === 'E_NETWORK') why = '网关不可达，请检查网络连接';
       const msg = '查询网关历史数据失败：' + why;
-      if(hint){ hint.textContent = msg; hint.title = msg; }
-      $('#hsKpis').innerHTML = '';
-      $('#hsChart').innerHTML = '';
-      $('#hsTableHint').textContent = msg;
-      $('#hsRows').innerHTML = `<tr><td colspan="3"><div class="fp-empty">${escHtml(msg)}</div></td></tr>`;
+      hsClearResult(msg);
       hsRenderRowFilters(); hsSetSortUI(); renderHsPage();
     });
 }
 /* 渲染查询结果（KPI / 曲线 / 明细 / 图例）：mock 与 live 共用同一套展示口径 */
 function hsPresent(dev, pt, step, hours, custom, from, to, rows, sourceLabel, resMeta){
+  hsQuery.emptyReason = '';
   const pMeta = pointIndexFor(dev).get(pt) || {};
-  const unit = pMeta.unit || '';
+  const unit = hsUnit(pMeta.unit);
   /* 变化率规则没有固定阈值：单独标记，避免图上没有阈值线被误读成「规则没生效」 */
   const hasChangeRule = alarmRules.some(r => r.dev === dev && r.pt === pt && r.en !== '0' && r.cond === 'change');
   const limitTxt = hsLimitText(hsQuery.limits, unit);
   /* 统计只用 GOOD 点：BAD 根本没采到值、UNCERTAIN 的值不可信 */
   const goodRows = rows.filter(r => r.q === 'GOOD');
-  const vals = goodRows.map(r => r.v);
+  /* GOOD 但数值缺失（后端解析失败给 null）的点不能按 0 参与均值/极值，先过滤掉 */
+  const vals = goodRows.map(r => r.v).filter(v => v !== null && v !== undefined && isFinite(v));
   const sum = vals.reduce((a, b) => a + b, 0);
   /* 越限口径：只有 GOOD 点参与判定，BAD / UNCERTAIN 都不算越限（与图上红点一致） */
   const over = goodRows.filter(r => r.over).length;
@@ -999,7 +1024,7 @@ function hsPresent(dev, pt, step, hours, custom, from, to, rows, sourceLabel, re
   }
   const limitLegend = $('#hsLimitLegend');
   if(limitLegend){
-    if(limitTxt || over > 0){
+    if(rows.length && (limitTxt || over > 0)){
       limitLegend.hidden = false;
       limitLegend.innerHTML = '<i style="background:#DC2626"></i>'
         + escHtml(limitTxt ? '报警阈值 / 越限点：' + limitTxt : '越限点');
@@ -1046,8 +1071,7 @@ function hsRun(force){
     const err = hsValidateCustomRange(from, to, step);
     if(err){
       hsSetRangeError(err);
-      const hint = $('#hsChartHint');
-      if(hint){ hint.textContent = '时间范围无效：' + err; hint.title = err; }
+      /* 输入框下方已有红字提示；保留上一次有效结果与其说明，避免旧曲线配着「时间范围无效」的错位提示 */
       return false;
     }
   }
@@ -1063,7 +1087,7 @@ function hsRun(force){
      否则在报警配置里改完阈值、或改了点位值 / 单位，切回本页会沿用旧的阈值线与越限结论 */
   const pMeta = pointIndexFor(dev).get(pt) || {};
   const ptVal = pMeta.val;
-  const unit = pMeta.unit || '';
+  const unit = hsUnit(pMeta.unit);
   const ruleSig = alarmRules.filter(r => r.dev === dev && r.pt === pt)
     .map(r => r.id + r.cond + r.hi + r.lo + r.en).join(',');
   const sig = custom

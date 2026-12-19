@@ -74,6 +74,14 @@
     if(p === 'cjt188') return 'cjt188';
     return 'modbus';
   }
+  /* 字节序长写法（模板历史取值 big-endian / little-endian 等）→ 前端四字码 */
+  function canonByteOrder(v){
+    const s = String(v || '').trim().toLowerCase();
+    if(s === 'dcba' || s === 'little-endian') return 'DCBA';
+    if(s === 'cdab' || s === 'big-endian-byte-swapped') return 'CDAB';
+    if(s === 'badc' || s === 'little-endian-byte-swapped') return 'BADC';
+    return 'ABCD';
+  }
   function fallbackLabel(proto){
     const p = String(proto || '').toLowerCase();
     if(p === 'modbus') return 'Modbus RTU';
@@ -178,7 +186,20 @@
       qr: qr,
       en: p.enabled !== false,
       reg: regOf(p.function_code, type, perm),
-      pid: asText(p.id)
+      pid: asText(p.id),
+      /* 后端 PointConfig 的采集 / 换算 / 报警 / 写入参数：回填到前端模型，抽屉可编辑并落盘 */
+      interval: String(Number(p.interval) >= 1 ? Number(p.interval) : 1),
+      timeout: (p.timeout_ms === null || p.timeout_ms === undefined) ? '' : String(p.timeout_ms),
+      offset: String(p.offset === null || p.offset === undefined ? 0 : p.offset),
+      deadband: String(p.deadband === null || p.deadband === undefined ? 0 : p.deadband),
+      ct: (p.ct_ratio === null || p.ct_ratio === undefined) ? '' : String(p.ct_ratio),
+      pt: (p.pt_ratio === null || p.pt_ratio === undefined) ? '' : String(p.pt_ratio),
+      formula: asText(p.formula || ''),
+      onChange: p.on_change === true,
+      alarmHi: (p.alarm_high === null || p.alarm_high === undefined) ? '' : String(p.alarm_high),
+      alarmLo: (p.alarm_low === null || p.alarm_low === undefined) ? '' : String(p.alarm_low),
+      writeMin: (p.write_min === null || p.write_min === undefined) ? '' : String(p.write_min),
+      writeMax: (p.write_max === null || p.write_max === undefined) ? '' : String(p.write_max)
     };
   }
 
@@ -328,16 +349,25 @@
       const protoCodeVal = protocolCode(t.protocol);
       const tplId = 'be:' + asText(t.name || ('tpl-' + (ti + 1)));
       state.templateRawById.set(tplId, t);
+      const mtRaw = asText(t.meter_type || '');
+      const meterTypeVal = (typeof METER_TYPES !== 'undefined' && METER_TYPES.indexOf(mtRaw) >= 0) ? mtRaw : '其它';
+      const tplPt = Number(t.pt_ratio);
+      const tplCt = Number(t.ct_ratio);
       pointTemplates.push({
         id: tplId,
         name: asText(t.name || ('模板 ' + (ti + 1))),
         vendor: asText(t.vendor), model: asText(t.model),
         proto: protoCodeVal,
-        meterType: '其它', pt: '1', ct: '1',
+        meterType: meterTypeVal,
+        pt: String(isFinite(tplPt) && tplPt > 0 ? tplPt : '1'),
+        ct: String(isFinite(tplCt) && tplCt > 0 ? tplCt : '1'),
+        defaultInterval: String(Number(t.default_interval) >= 1 ? Number(t.default_interval) : 5),
+        defaultByteOrder: canonByteOrder(t.default_byte_order),
         note: asText(t.description || ''),
         points: (Array.isArray(t.points) ? t.points : []).map(pt => {
           const type = mapType(pt.data_type);
           const hasAddr = pt.default_address !== null && pt.default_address !== undefined && isFinite(Number(pt.default_address));
+          const descRaw = asText(pt.description || '');
           return {
             name: asText(pt.name),
             addr: hasAddr ? (typeof hex4 === 'function' ? hex4(Number(pt.default_address)) : (String(pt.default_address) + 'H')) : '—',
@@ -346,7 +376,12 @@
             type: type,
             scale: String(pt.scale === undefined || pt.scale === null ? 1 : pt.scale),
             unit: asText(pt.unit),
-            desc: pt.formula ? ('公式: ' + pt.formula) : ''
+            desc: descRaw || (pt.formula ? ('公式: ' + pt.formula) : ''),
+            offset: String(pt.offset === undefined || pt.offset === null ? 0 : pt.offset),
+            deadband: String(pt.deadband === undefined || pt.deadband === null ? 0 : pt.deadband),
+            ct: (pt.ct_ratio === null || pt.ct_ratio === undefined) ? '' : String(pt.ct_ratio),
+            pt: (pt.pt_ratio === null || pt.pt_ratio === undefined) ? '' : String(pt.pt_ratio),
+            formula: asText(pt.formula || '')
           };
         })
       });
@@ -540,9 +575,12 @@
       const pts = (expanded[idx] && Array.isArray(expanded[idx]))
         ? expanded[idx]
         : allPoints.filter(p => asText(p.device_id) === asText(d.id));
+      const mt = asText(d.meter_type || '');
       registerDevice(devKey, {
         devId: asText(d.id || d.name || devKey),
-        pt: '1', ct: '1', meterType: '其它',
+        pt: String(d.pt_ratio !== null && d.pt_ratio !== undefined && Number(d.pt_ratio) > 0 ? d.pt_ratio : '1'),
+        ct: String(d.ct_ratio !== null && d.ct_ratio !== undefined && Number(d.ct_ratio) > 0 ? d.ct_ratio : '1'),
+        meterType: mt || '其它',
         drv: label, chId: busKey, ch: ch.name || busKey, chMode: ch.mode,
         name: asText(d.name || d.id || devKey),
         proto: protocolCode(d.protocol), protoName: label,
@@ -931,6 +969,13 @@
           else if(rdev) dev.slave_id = (rdev.slave_id === undefined ? null : rdev.slave_id);
           else dev.slave_id = null;
         }
+        /* 设备级计量类型 / 变比默认值：落盘到 DeviceConfig，电表设备展开点位时生效 */
+        const mt = String(meta.meterType || '').trim();
+        dev.meter_type = mt || '其它';
+        const ptR = Number(meta.pt);
+        const ctR = Number(meta.ct);
+        dev.pt_ratio = (isFinite(ptR) && ptR > 0) ? ptR : null;
+        dev.ct_ratio = (isFinite(ctR) && ctR > 0) ? ctR : null;
         if(!rdev){
           dev.template = emptyTemplateName(bproto);
           dev.address_map = null;
@@ -986,7 +1031,34 @@
         pt.enabled = p.en !== false;
         const sc = Number(p.scale);
         pt.scale = isFinite(sc) ? sc : (rp ? rp.scale : 1);
-        pt.interval = (rp && Number(rp.interval) >= 1) ? Number(rp.interval) : 1;
+        /* 采集 / 换算 / 报警 / 写入参数：前端模型有值即写回后端；旧模型缺字段时保留后端原值 */
+        const optNum = (v, fallback) => {
+          if(v === undefined) return fallback === undefined ? null : fallback;
+          const t = String(v == null ? '' : v).trim();
+          if(t === '') return null;
+          const n = Number(t);
+          return isFinite(n) ? n : (fallback === undefined ? null : fallback);
+        };
+        const numOr = (v, fallback) => {
+          if(v === undefined) return fallback === undefined ? 0 : fallback;
+          const t = String(v == null ? '' : v).trim();
+          if(t === '') return fallback === undefined ? 0 : fallback;
+          const n = Number(t);
+          return isFinite(n) ? n : (fallback === undefined ? 0 : fallback);
+        };
+        const ivNum = Number(p.interval);
+        pt.interval = Number.isInteger(ivNum) && ivNum >= 1 ? ivNum : ((rp && Number(rp.interval) >= 1) ? Number(rp.interval) : 1);
+        pt.timeout_ms = optNum(p.timeout, rp ? rp.timeout_ms : null);
+        pt.offset = numOr(p.offset, rp ? rp.offset : 0);
+        pt.deadband = numOr(p.deadband, rp ? rp.deadband : 0);
+        pt.on_change = p.onChange === undefined ? !!(rp && rp.on_change) : p.onChange === true;
+        pt.ct_ratio = p.ct === undefined ? (rp ? rp.ct_ratio : null) : optNum(p.ct, null);
+        pt.pt_ratio = p.pt === undefined ? (rp ? rp.pt_ratio : null) : optNum(p.pt, null);
+        pt.formula = p.formula === undefined ? (rp ? rp.formula : null) : (asText(p.formula).trim() || null);
+        pt.alarm_high = p.alarmHi === undefined ? (rp ? rp.alarm_high : null) : optNum(p.alarmHi, null);
+        pt.alarm_low = p.alarmLo === undefined ? (rp ? rp.alarm_low : null) : optNum(p.alarmLo, null);
+        pt.write_min = p.writeMin === undefined ? (rp ? rp.write_min : null) : optNum(p.writeMin, null);
+        pt.write_max = p.writeMax === undefined ? (rp ? rp.write_max : null) : optNum(p.writeMax, null);
         pt.data_type = backendDataTypeOf(p.type, rp && rp.data_type);
         pt.byte_order = backendByteOrderOf(p.byte, p.word, rp && rp.byte_order);
         if(bproto === 'modbus'){
@@ -1034,19 +1106,8 @@
             pt.slave_id = null;
           }
           pt.register_count = p.type === 'Float' ? 2 : 1;
-          pt.offset = 0;
-          pt.formula = null;
-          pt.ct_ratio = null;
-          pt.pt_ratio = null;
-          pt.deadband = 0;
-          pt.on_change = false;
-          pt.alarm_high = null;
-          pt.alarm_low = null;
           pt.aggregation = null;
           pt.modbus_register = null;
-          pt.timeout_ms = null;
-          pt.write_min = null;
-          pt.write_max = null;
         }
         outPoints.push(pt);
       });
@@ -1088,7 +1149,10 @@
       address: asText(dev.address),
       slave_id: (dev.slave_id === undefined ? null : dev.slave_id),
       interval: (dev.interval === undefined ? null : dev.interval),
-      byte_order: (dev.byte_order === undefined ? null : dev.byte_order)
+      byte_order: (dev.byte_order === undefined ? null : dev.byte_order),
+      meter_type: (dev.meter_type === undefined ? null : dev.meter_type),
+      pt_ratio: (dev.pt_ratio === undefined ? null : dev.pt_ratio),
+      ct_ratio: (dev.ct_ratio === undefined ? null : dev.ct_ratio)
     };
   }
   /* 提交 PointPayload 字段（PUT /api/points/:id 为整行覆盖语义，必须带齐所有可编辑字段） */
@@ -1144,6 +1208,23 @@
     const hasAddr = (typeof addrNum === 'function') ? addrNum(p.addr) : null;
     const out = Object.assign({}, rawPt || {});
     out.name = asText(p.name);
+    /* 点位说明 ↔ 后端 description：未改动的公式兜底展示不写回，避免污染模板 */
+    const rawDesc = (rawPt && rawPt.description) ? String(rawPt.description) : '';
+    const rawFallback = (rawPt && rawPt.formula) ? ('公式: ' + rawPt.formula) : '';
+    const frontDesc = asText(p.desc);
+    if(rawPt){
+      if(frontDesc === rawDesc){
+        if(rawPt.description === undefined) delete out.description;
+        else out.description = rawPt.description;
+      }else if(rawDesc === '' && frontDesc === rawFallback){
+        if(rawPt.description === undefined) delete out.description;
+        else out.description = null;
+      }else{
+        out.description = frontDesc === '' ? null : frontDesc;
+      }
+    }else{
+      out.description = frontDesc === '' ? null : frontDesc;
+    }
     out.unit = (p.unit === '—' || p.unit === undefined) ? '' : asText(p.unit);
     if(rawPt && (rawPt.data_type === null || rawPt.data_type === undefined) && type === 'Word'){
       out.data_type = rawPt.data_type;
@@ -1164,8 +1245,33 @@
     }
     const sc = Number(p.scale);
     out.scale = isFinite(sc) ? sc : (rawPt && rawPt.scale !== undefined ? rawPt.scale : 1);
-    if(out.offset === undefined) out.offset = 0;
-    if(out.deadband === undefined) out.deadband = 0;
+    const numField = (val, rawVal, fallback) => {
+      if(val === undefined) return (rawVal === undefined ? fallback : rawVal);
+      const t = String(val == null ? '' : val).trim();
+      if(t === '') return fallback;
+      const n = Number(t);
+      return isFinite(n) ? n : (rawVal === undefined ? fallback : rawVal);
+    };
+    out.offset = numField(p.offset, rawPt && rawPt.offset, 0);
+    /* 模板 deadband 是 Option：后端原值为 null 且前端仍为默认 0 时保持 null，避免误判变更 */
+    if(p.deadband !== undefined && rawPt && rawPt.deadband === null && Number(p.deadband) === 0){
+      out.deadband = null;
+    }else{
+      out.deadband = numField(p.deadband, rawPt && rawPt.deadband, 0);
+    }
+    if(p.ct !== undefined){
+      const t = String(p.ct == null ? '' : p.ct).trim();
+      const n = Number(t);
+      if(t === '') out.ct_ratio = null;
+      else if(isFinite(n) && n > 0) out.ct_ratio = n;
+    }
+    if(p.pt !== undefined){
+      const t = String(p.pt == null ? '' : p.pt).trim();
+      const n = Number(t);
+      if(t === '') out.pt_ratio = null;
+      else if(isFinite(n) && n > 0) out.pt_ratio = n;
+    }
+    if(p.formula !== undefined) out.formula = asText(p.formula).trim() || null;
     return out;
   }
   function buildDesiredTemplate(t, raw){
@@ -1185,8 +1291,48 @@
     /* 前端只支持 3 种协议展示；未改动协议时保留后端原值（如 iec104），避免误覆盖 */
     if(raw && frontProto === protocolCode(raw.protocol)) out.protocol = raw.protocol;
     else out.protocol = frontProto;
-    out.default_interval = (raw && Number(raw.default_interval) >= 1) ? Number(raw.default_interval) : 5;
-    out.default_byte_order = raw ? raw.default_byte_order : 'ABCD';
+    const diVal = Number(t.defaultInterval);
+    out.default_interval = (Number.isInteger(diVal) && diVal >= 1) ? diVal
+      : ((raw && Number(raw.default_interval) >= 1) ? Number(raw.default_interval) : 5);
+    const boVal = asText(t.defaultByteOrder || '');
+    const boClean = ['ABCD','BADC','CDAB','DCBA'].indexOf(boVal) >= 0 ? boVal : '';
+    if(raw && raw.default_byte_order && canonByteOrder(raw.default_byte_order) === boClean){
+      /* 前端四字码与后端原值（含 big-endian 长写法）等价：保留后端原样，避免误判变更 */
+      out.default_byte_order = raw.default_byte_order;
+    }else if(raw && (raw.default_byte_order === null || raw.default_byte_order === undefined) && (boClean === '' || boClean === 'ABCD')){
+      if(!('default_byte_order' in raw)) delete out.default_byte_order;
+      else out.default_byte_order = raw.default_byte_order;
+    }else{
+      out.default_byte_order = boClean || ((raw && raw.default_byte_order) ? raw.default_byte_order : 'ABCD');
+    }
+    /* 模板级计量类型与建议变比（落盘到 DeviceTemplate，套用设备时作为默认值）；
+       未改动且后端原本缺省时保持缺省，避免每次前端派生都把模板误判为变更反复回写 */
+    const mtVal = ['电表','水表','热量表','气表','其它'].indexOf(asText(t.meterType || '')) >= 0 ? asText(t.meterType || '') : '其它';
+    const rawMt = (raw && raw.meter_type) ? String(raw.meter_type) : '';
+    if(raw && rawMt === '' && mtVal === '其它'){
+      if(!('meter_type' in raw)) delete out.meter_type;
+      else out.meter_type = raw.meter_type;
+    }else{
+      out.meter_type = mtVal;
+    }
+    const ptVal = Number(t.pt);
+    const ctVal = Number(t.ct);
+    const ptClean = (isFinite(ptVal) && ptVal > 0) ? ptVal : 1;
+    const ctClean = (isFinite(ctVal) && ctVal > 0) ? ctVal : 1;
+    const rawPt = (raw && Number(raw.pt_ratio) > 0) ? Number(raw.pt_ratio) : null;
+    const rawCt = (raw && Number(raw.ct_ratio) > 0) ? Number(raw.ct_ratio) : null;
+    if(raw && rawPt === null && ptClean === 1){
+      if(!('pt_ratio' in raw)) delete out.pt_ratio;
+      else out.pt_ratio = raw.pt_ratio;
+    }else{
+      out.pt_ratio = ptClean;
+    }
+    if(raw && rawCt === null && ctClean === 1){
+      if(!('ct_ratio' in raw)) delete out.ct_ratio;
+      else out.ct_ratio = raw.ct_ratio;
+    }else{
+      out.ct_ratio = ctClean;
+    }
     const rawPtsByName = new Map(((raw && Array.isArray(raw.points)) ? raw.points : []).map(p => [asText(p && p.name), p]));
     out.points = (Array.isArray(t.points) ? t.points : []).map(p => backendTemplatePoint(p, rawPtsByName.get(asText(p && p.name)) || null));
     return out;
@@ -1289,11 +1435,12 @@
     if(!isLive() || !GwApi.token || !state.ready) return { ok: false, msg: '未连接' };
     if(state.pushing){ state.pushQueued = true; return state.pushing; }
     state.pushing = (async () => {
+      let tplOps = [];
       try{
         const desired = serializeConfig();
         const remote = state.remoteCfg || {};
         const plan = planModelOps(remote, desired);
-        const tplOps = planTemplateOps();
+        tplOps = planTemplateOps();
         const tplErr = tplOps.find(o => o.type === 'error');
         if(tplErr) throw new Error(tplErr.msg);
 
@@ -1334,16 +1481,23 @@
         const changed = plan.ops.length + tplOps.length;
         state.pushFailed = false;
         syncLiveBadge();
-        if(typeof toast === 'function'){
-          if(changed) toast('已保存到网关');
-          else toast('没有需要写入网关的变更');
-        }
+        /* 无差异时静默（仅前端派生/只读调整），避免出现「已保存」后又提示「没有需要写入的变更」的误导 */
+        if(typeof toast === 'function' && changed) toast('已保存到网关');
         return { ok: true, changed: changed };
       }catch(err){
         state.pushFailed = true;
         setBadge('保存失败 · 未写入', 'warn');
         /* 部分操作可能已成功：刷新远端底稿，供下次推送基于最新状态重试剩余差异 */
         await refreshRemoteModelBaseline();
+        /* 模板保存 / 删除被后端拒绝（如模板被设备引用）：立即按后端真实列表回滚前端模型，
+           避免界面看似删除成功、刷新后才恢复 */
+        if(tplOps.length){
+          const fresh = await GwApi.getTemplates().catch(() => null);
+          if(Array.isArray(fresh)){
+            applyTemplates(fresh);
+            if(typeof curPage !== 'undefined' && curPage === 'template' && typeof renderTemplates === 'function') renderTemplates();
+          }
+        }
         const msg = (err && err.message) || '未知错误';
         if(typeof toast === 'function'){
           toast(/^保存未通过网关校验/.test(msg) ? msg : ('保存到网关失败：' + msg));
@@ -2066,6 +2220,107 @@
     if(s === 'debug' || s === 'trace') return 'debug';
     return 'info';
   }
+  /* ---------- 日志可读化与降噪 ----------
+     后端诊断日志流包含大量内部实现日志（点位热重载分组重建、定时落盘 SQLite、
+     审计原始键值对等），在界面日志栏里既刷屏又难懂：
+       - 低价值内部 info/debug 日志直接过滤（告警 / 错误始终保留）；
+       - 审计日志翻译成中文操作说明并解析目标对象名；
+       - 其余系统日志归为「系统」来源，不再一律显示成「网关发出」。 */
+  const AUDIT_ACTION_LABELS = {
+    'config.update':'配置已保存并生效', 'config.reload':'配置已重新加载', 'config.delete':'删除配置项',
+    'config.rollback':'配置已回滚', 'config.plaintext':'导出明文配置',
+    'point.create':'新增测点', 'point.update':'测点配置已更新', 'point.delete':'删除测点（移入回收站）',
+    'point.restore':'恢复测点', 'point.offset':'批量调整点位偏移', 'point.clone':'克隆设备点位',
+    'point.replace':'批量查找替换点位', 'point.write':'写入点位值',
+    'device.create':'新增设备', 'device.update':'设备配置已更新', 'device.delete':'删除设备',
+    'template.save':'保存点位模板', 'template.delete':'删除点位模板',
+    'bus.pause':'暂停总线采集', 'bus.resume':'恢复总线采集',
+    'auth.login':'用户登录', 'auth.logout':'用户退出', 'auth.password':'修改密码',
+    'system.settings':'系统参数已保存', 'system.ntp_sync':'NTP 校时'
+  };
+  function logFriendlyTarget(action, target){
+    let id = asText(target).trim();
+    if(!id || id === 'gateway' || id === 'config') return '';
+    if(/^point\./.test(action)){
+      let name = '';
+      Object.keys(devicePoints || {}).forEach(d => {
+        if(name) return;
+        (devicePoints[d] || []).forEach(p => {
+          if(!name && p && asText(p.pid) === id) name = asText(p.name);
+        });
+      });
+      return name && name !== id ? (name + '（' + id + '）') : id;
+    }
+    if(/^device\./.test(action) || id.indexOf('device:') === 0){
+      const did = id.replace(/^device:/, '');
+      const meta = (typeof deviceMeta !== 'undefined' && deviceMeta[did]) || null;
+      return meta && meta.name ? (meta.name + '（' + did + '）') : did;
+    }
+    if(id.indexOf('template:') === 0) return id.slice('template:'.length);
+    return id;
+  }
+  function readableAuditLog(message){
+    const m = /^AUDIT\s+action=(\S+)\s+target=(.*?)\s+source=(\S+)\s+detail=(.*)$/.exec(asText(message).trim());
+    if(!m) return null;
+    const action = m[1];
+    /* 通用 config.update（config update via api）没有说明具体改了什么，且通常紧跟一条具体业务审计：
+       界面日志不重复展示，完整审计仍可在「系统配置 → 查询审计日志」查看 */
+    if(action === 'config.update' && m[2].trim() === 'gateway' && /^config update via api$/i.test(m[4].trim())) return '';
+    const label = AUDIT_ACTION_LABELS[action] || ('操作 ' + action.replace(/\./g, ' · '));
+    const tgt = logFriendlyTarget(action, m[2]);
+    let detail = asText(m[4]).trim();
+    if(/^config update via api$/i.test(detail) || /^更新点位配置$/.test(detail) || detail === label) detail = '';
+    let text = tgt ? (label + '：' + tgt) : label;
+    if(detail && detail.indexOf('（') < 0) text += '（' + detail + '）';
+    else if(detail) text += ' ' + detail;
+    return text;
+  }
+  function isNoisyInternalLog(target, msg, lv){
+    const t = asText(target);
+    const m = asText(msg);
+    /* 日志流自身的发送队列告警会自我放大，界面不展示（原始日志仍可从系统页下载） */
+    if(/diagnostics logs ws send queue full/.test(m)) return true;
+    if(lv === 'warn' || lv === 'error') return false;
+    /* 启动自检 / 内部装配日志：属于一次性启动细节，不占用运行事件列表（安全告警等 warn 仍保留） */
+    if(t.indexOf('gatewayd::bootstrap') === 0) return true;
+    if(t.indexOf('gateway_core::north::server') === 0) return true;
+    if(t.indexOf('gateway_core::config::template') === 0) return true;
+    if(t.indexOf('gateway_core::platform::ntp') === 0) return true;
+    if(t.indexOf('gateway_core::queue::storage::sqlite') === 0) return true;
+    if(t.indexOf('gateway_api::web') === 0 && t.indexOf('gateway_api::web::api::') !== 0) return true;
+    if(/^(alarm engine started|queue health alarm monitor started|scheduler started|processing pipeline started)/.test(m)) return true;
+    /* 周期性队列落盘 / 内存补写 SQLite / WAL 检查点：属于存储内部节拍，不是业务事件 */
+    if(/^fallback flush by tick:/.test(m)) return true;
+    if(/^flushing \d+ points from fallback to SQLite/.test(m)) return true;
+    if(t.indexOf('gateway_core::queue::storage::sqlite::wal') === 0) return true;
+    /* 点位热重载的分组准备 / 提交 / 旧采集任务停止 / 总线重载过程日志 */
+    if(t.indexOf('gateway_core::south::scheduler::reload') === 0) return true;
+    if(t.indexOf('gateway_core::south::scheduler::task') === 0 && /stopping \(group reload\)/.test(m)) return true;
+    if(t.indexOf('gateway_core::runtime::gateway::reload') === 0) return true;
+    if(/^(prepare_points_reload|commit_points_reload|reload_points|commit_reload)/.test(m)) return true;
+    if(/groups?, stop(ped)? \d+ groups/.test(m)) return true;
+    if(/rebuilding \d+ groups/.test(m)) return true;
+    return false;
+  }
+  /* 常见后台运行日志翻译成中文；未命中的保留原文，避免信息丢失 */
+  function translateSystemLog(msg){
+    const s = asText(msg).trim();
+    let m;
+    if((m = /^web login success:\s*user=(.+)$/i.exec(s))) return '用户登录成功：' + m[1].trim();
+    if((m = /^modbus tcp connected to (.+)$/i.exec(s))) return 'Modbus TCP 已连接：' + m[1].trim();
+    if((m = /^modbus reader_loop: read timeout after (\d+)s, aborting connect/i.exec(s))) return 'Modbus 读取超时（' + m[1] + ' 秒），已中止连接';
+    if((m = /^modbus reader_loop: aborted (\d+) in-flight transaction/i.exec(s))) return 'Modbus 已中止 ' + m[1] + ' 个等待中的请求';
+    if((m = /^queue health degraded:\s*level=(\w+)\s+len=(\d+)\s+has_consumer=(\w+)/i.exec(s))){
+      return '队列积压提醒：待处理 ' + m[2] + ' 条' + (/^false$/i.test(m[3]) ? '（消费端未就绪）' : '');
+    }
+    if((m = /^queue fallback active\s*\((.*?)\):\s*(\d+)\s+points buffered/i.exec(s))){
+      return '采集队列已转入回退缓存：暂存 ' + m[2] + ' 个点位（数据未丢失）';
+    }
+    if((m = /^maintenance:\s*unsent overflow detected,\s*total=(\d+)\s+unsent=(\d+)/i.exec(s))){
+      return '队列积压严重：待发送 ' + m[2] + ' / ' + m[1] + ' 条，请检查北向连接或消费者';
+    }
+    return s;
+  }
   function parseLogLine(raw){
     const text = asText(raw).trim();
     if(!text) return null;
@@ -2080,12 +2335,19 @@
       const extra = Object.keys(fields).filter(k => k !== 'message').map(k => k + '=' + String(fields[k]));
       if(extra.length) msg += (msg ? ' ' : '') + extra.join(' ');
       if(!msg) msg = text;
-      const hay = (msg + ' ' + target).toLowerCase();
+      const auditText = readableAuditLog(msg);
+      if(auditText !== null){
+        if(!auditText) return null;
+        return { t: logClock(ts), lv: lv, dir:'sys', src:'gw', dev:'', pt:'—', msg: auditText, frame:'', cats:['log'] };
+      }
+      if(isNoisyInternalLog(target, msg, lv)) return null;
+      const readable = translateSystemLog(msg);
+      const hay = (readable + ' ' + target).toLowerCase();
       const cats = ['log'];
       if(lv === 'error' || lv === 'warn' || /alarm|报警/.test(hay)) cats.push('alarm');
       if(/south|scheduler|collector|modbus|dlt645|cjt188|bus|采集|read/.test(hay)) cats.push('collect');
-      if(/north|mqtt|webhook|forward|uplink|publish|北向/.test(hay)) cats.push('forward');
-      return { t: logClock(ts), lv: lv, dir:'tx', src:'gw', dev:'', pt:'—', msg: msg, frame:'', cats: cats };
+      if(/north|mqtt|webhook|forward|publish|北向/.test(hay)) cats.push('forward');
+      return { t: logClock(ts), lv: lv, dir:'sys', src:'gw', dev:'', pt:'—', msg: readable, frame:'', cats: cats };
     }
     /* 纯文本行兜底：尝试取出行首 ISO 时间与级别词 */
     let ts = Date.now(), rest = text, lv = 'info';
@@ -2095,7 +2357,8 @@
       lv = mapLogLevel(m[2]);
       rest = m[3];
     }
-    return { t: logClock(ts), lv: lv, dir:'tx', src:'gw', dev:'', pt:'—', msg: rest, frame:'', cats: lv === 'warn' || lv === 'error' ? ['log','alarm'] : ['log'] };
+    if(isNoisyInternalLog('', rest, lv)) return null;
+    return { t: logClock(ts), lv: lv, dir:'sys', src:'gw', dev:'', pt:'—', msg: rest, frame:'', cats: lv === 'warn' || lv === 'error' ? ['log','alarm'] : ['log'] };
   }
   function liveLogTab(){
     const tab = document.querySelector('.log-tab.on');
@@ -2114,7 +2377,7 @@
     if(typeof renderLog === 'function') renderLog(liveLogTab(), true);
     (async () => {
       try{
-        const text = await GwApi.getLogTail(300);
+        const text = await GwApi.getLogTail(200);
         let events = String(text || '').split(/\r?\n/).filter(l => l.trim()).map(parseLogLine).filter(Boolean).slice(-1000);
         if(!isLive()) return;
         state.logTailLoading = false;
@@ -2215,7 +2478,7 @@
   function wrapLivePageRenderers(){
     if(typeof window === 'undefined') return;
     const specs = [
-      ['renderToolbox', 'toolbox', '实时模式：本地工具（报文解析 / 寄存器计算 / 时间戳转换 / 点表导出）与「后端调试」工具（报文发送 / 自动识别 / 从站与寄存器扫描 / 抓包回放 / 从站模拟器 / IEC104 IOA）均已接入；串口调试助手仍为本地模拟。', []]
+      ['renderToolbox', 'toolbox', '实时模式：已精简为 7 个入口——设备探测（从站扫描 / 参数确认 / 寄存器扫描）、报文发送、报文解析（含寄存器计算）、抓包与回放、从站模拟器、IEC104 IOA 读取、协议辅助（时间戳转换），均已接入真实后端。', []]
     ];
     specs.forEach(([fn, page, text, disableIds]) => {
       const orig = window[fn];
@@ -2354,11 +2617,15 @@
         setupLiveLogs();
         loadAlarmLive(true).catch(() => null);
         loadOverviewLive(true).catch(() => null);
+        /* 真实模型与页面重建完成后再揭开首屏，避免先闪出 mock 演示数据 */
+        if(window.GwLiveBoot && window.GwLiveBoot.finish) window.GwLiveBoot.finish();
         if(typeof toast === 'function') toast('已连接到网关，配置已加载');
       }catch(err){
         if(err && err.status === 401) return;   /* 登录层会弹回登录遮罩 */
         setBadge('实时 · 离线', 'off');
-        if(typeof toast === 'function') toast('加载网关数据失败：' + ((err && err.message) || '未知错误'));
+        const msg = (err && err.message) || '未知错误';
+        if(window.GwLiveBoot && window.GwLiveBoot.fail) window.GwLiveBoot.fail('加载网关数据失败：' + msg);
+        if(typeof toast === 'function') toast('加载网关数据失败：' + msg);
       }finally{
         state.pulling = null;
       }

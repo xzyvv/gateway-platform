@@ -1,6 +1,16 @@
   /* 登录层（仅 live 模式显示）：与工作台中性色系一致，不依赖任何外部资源 */
   .login-mask{position:fixed;inset:0;z-index:5000;display:flex;align-items:center;justify-content:center;padding:24px;background:rgba(15,23,42,.72)}
   .login-mask[hidden]{display:none}
+  /* live 启动等待：隐藏演示首屏，真实配置就绪后再展示 */
+  html.gw-live-pending .app{visibility:hidden}
+  .gw-boot-overlay{position:fixed;inset:0;z-index:4000;display:flex;align-items:center;justify-content:center;background:#F8FAFC}
+  .gw-boot-overlay[hidden]{display:none}
+  .gw-boot-card{display:flex;flex-direction:column;align-items:center;gap:10px;padding:26px 34px;border:1px solid var(--line);border-radius:12px;background:#fff;box-shadow:0 8px 28px rgba(15,42,70,.10);font-size:13px;color:#475569}
+  .gw-boot-spin{width:26px;height:26px;border:3px solid #DBEAFE;border-top-color:#2563EB;border-radius:50%;animation:gwBootSpin .8s linear infinite}
+  @keyframes gwBootSpin{to{transform:rotate(360deg)}}
+  .gw-boot-title{font-size:14px;font-weight:600;color:var(--ink)}
+  .gw-boot-sub{font-size:12px;color:#64748B;text-align:center;max-width:360px;line-height:1.6}
+  .gw-boot-card .btn-light{margin-top:4px}
   .login-card{width:100%;max-width:360px;background:var(--panel-2,#fff);border-radius:10px;padding:28px 28px 22px;box-shadow:0 18px 48px rgba(2,6,23,.35);display:flex;flex-direction:column;gap:14px}
   .login-head{display:flex;flex-direction:column;gap:6px}
   .login-head h1{margin:0;font-size:17px;font-weight:600;color:var(--ink,#1E293B);letter-spacing:.02em}

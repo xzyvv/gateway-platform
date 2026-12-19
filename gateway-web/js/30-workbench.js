@@ -570,7 +570,11 @@ const channelConfigs = {
     serial:{port:'COM4', baud:'9600', data:'8', parity:'无(None)', stop:'1', flow:'无'},
     network:{ip:'192.168.1.100', port:'502', timeout:'1000', redIp:'192.168.1.101', redPort:'502'}}
 };
-const setVal = (sel,val) => { const el = $(sel); if(el) el.value = val; };
+const setVal = (sel,val) => {
+  const el = $(sel); if(!el) return;
+  if(el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') el.value = val;
+  else el.textContent = val;
+};
 /* 通道 / 设备弹窗的字段校验：弹窗输入是外部边界，先校验再写模型 */
 const isIpv4Text = s => {
   const a = String(s).trim().split('.');
@@ -614,21 +618,30 @@ function showPointView(){
 function wbIsLive(){
   return typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive();
 }
-/* 实时模式通道/驱动弹窗字段收敛：后端 BusConfig 没有的字段禁用并说明，避免「改了不落盘」 */
+/* 实时模式通道表单收敛：后端 BusConfig 没有的字段直接隐藏（不摆灰掉的输入框），
+   可见字段均可编辑并真实落库；已有通道改名会级联更新设备 / 测点引用。 */
 function applyChLiveFieldGuards(isNew){
   const live = wbIsLive();
-  const setDis = (sel, dis, tip) => {
-    const el = $(sel); if(!el) return;
-    el.disabled = !!dis;
-    if(tip) el.title = tip;
-  };
-  ['#chEnabled', '#mFlow', '#mRedIp', '#mRedPort'].forEach(sel => setDis(sel, live, '实时模式：后端总线配置无对应字段，暂不支持修改'));
-  if(!isNew) setDis('#mChName', live, '实时模式：通道名即后端总线 port_name，暂不支持改名；可新建通道替代');
-  else setDis('#mChName', false, live ? '实时模式：将作为后端总线 port_name（全局唯一）' : '');
+  const hide = (sel, h) => { const el = $(sel); if(el) el.hidden = !!h; };
+  hide('#chRunSec', live);       /* 后端总线的启用/停用无配置字段：由采集引擎管理（可用顶部暂停/恢复） */
+  hide('#mFlowFld', live);       /* 流控 / 冗余字段后端无对应配置 */
+  hide('#mRedundantSec', true);
+  hide('#mPortFld', live);       /* 串口设备路径即 bus port_name，与通道名称统一由上方维护 */
+  const nameEl = $('#mChName');
+  if(nameEl){
+    nameEl.disabled = false;
+    nameEl.title = live
+      ? (isNew ? '实时模式：将作为后端总线 port_name（唯一）' : '实时模式：改名会同步更新引用该总线的设备 / 测点（bus port_name）')
+      : '';
+  }
   if(live){
     const note = $('#mProtoNote');
-    if(note) note.textContent = protoNote(channelConfigs[curChId]?.proto || drvProtoOf(chCreateDrv), channelConfigs[curChId]?.mode || (netOfCreate() ? 'network' : 'serial'))
-      + (isNew ? ' 实时模式：通道名将作为后端总线 port_name（全局唯一，保存后不可改名）；停用/流控/冗余地址后端未提供对应字段，已禁用。' : ' 实时模式：通道名（bus port_name）、停用、流控、冗余地址后端未提供写映射，已禁用。');
+    if(note){
+      note.textContent = protoNote(channelConfigs[curChId]?.proto || drvProtoOf(chCreateDrv), channelConfigs[curChId]?.mode || (netOfCreate() ? 'network' : 'serial'))
+        + (isNew
+          ? ' 实时模式：通道名将作为后端总线标识（唯一），保存后仍可改名并自动同步引用。'
+          : ' 实时模式：通道名称可改（自动同步设备 / 测点引用）；总线启停由采集引擎管理，流控与冗余参数后端未提供，已隐藏。');
+    }
   }
 }
 function netOfCreate(){
@@ -774,23 +787,50 @@ $('#modalSave').addEventListener('click', () => {
     refreshTreeLines();
     syncStatus();
     closeChModal();
-    toast(`通道「${c.name}」已创建` + (wbIsLive() ? '（实时模式：已映射为网关总线）' : ''));
+    toast(wbIsLive() ? `通道「${c.name}」已创建，正在写入网关总线…` : `通道「${c.name}」已创建`);
     return;
   }
   const id = curChId, c = channelConfigs[id];
   /* 先校验再写模型：非法 IP / 端口不能落库 */
   const bad = validateChForm(c.mode === 'network');
   if(bad){ toast(bad); return; }
+  const wantedName = ($('#mChName').value || '').trim();
   readChModal(c);
+  let targetId = id;
+  if(wbIsLive()){
+    const busName = String(c.name || '').trim();
+    if(!/^[A-Za-z0-9_.-]{1,48}$/.test(busName)){
+      toast('实时模式：通道名称作为后端总线标识，只能包含字母、数字、点、下划线、短横线（1~48 位）');
+      return;
+    }
+    if(busName !== id){
+      if(channelConfigs[busName]){
+        toast('已存在同名通道（总线）「' + busName + '」');
+        return;
+      }
+      /* 通道改名 = 后端 bus port_name 变化：同步迁移通道 key 及设备 / 测点引用 */
+      channelConfigs[busName] = c;
+      delete channelConfigs[id];
+      c.name = busName; c.label = busName;
+      if(c.mode !== 'network') c.serial.port = busName;
+      Object.values(deviceMeta).forEach(m => {
+        if(m && m.chId === id){ m.chId = busName; m.ch = busName; }
+      });
+      const oldRow = $(`#tree .tree-row.ch[data-ch="${id}"]`);
+      if(oldRow) oldRow.dataset.ch = busName;
+      targetId = busName;
+      curChId = busName;
+    }
+  }
   c.label = c.name;
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
-  syncChRow(id, c);
+  syncChRow(targetId, c);
   updateCrumb();   /* 通道改名后，面包屑要跟着变 */
   const selDev = $('#tree .tree-row.dev.sel');
-  if(selDev && deviceMeta[selDev.dataset.dev]?.chId === id) renderPoints(selDev.dataset.dev);
-  applyChForm(id);
+  if(selDev && deviceMeta[selDev.dataset.dev]?.chId === targetId) renderPoints(selDev.dataset.dev);
+  applyChForm(targetId);
   closeChModal();
-  toast(`通道「${c.name}」参数已保存`);
+  toast(wbIsLive() ? `通道「${c.name}」参数已更新，正在写入网关…` : `通道「${c.name}」参数已保存`);
 });
 
 /* 折叠 / 展开：驱动收起其下全部通道与设备；通道收起其下设备 */
@@ -1201,19 +1241,38 @@ function syncDrvRow(row, cfg){
   const dot = row.querySelector('.dot');
   if(dot) dot.className = cfg.enabled === '停用' ? 'dot' : 'dot ok';
 }
-/* 实时模式驱动弹窗字段收敛：
-   - 驱动名/启用状态不持久化（驱动是按协议派生的视图）→ 禁用；
-   - 采集周期由点位 interval 决定 → 禁用；
-   - 响应超时 / 重试次数 / 重试间隔映射到后端 bus.timeout_ms / retry_count / retry_delay_ms → 可用 */
+/* 实时模式驱动表单收敛：
+   - 已有驱动的名称/协议/下挂规模是拓扑派生信息，不做成灰输入框，改为只读信息条；
+   - 采集周期由点位 interval 决定、驱动启停无后端字段、网口无帧间隔 → 隐藏这些不落盘字段；
+   - 响应超时 / 重试次数 / 串口帧间隔映射到后端 bus.timeout_ms / retry_count / retry_delay_ms 可编辑保存。 */
 function applyDrvLiveFieldGuards(){
   const live = wbIsLive();
-  ['#drvName', '#drvCycle', '#drvEnabled'].forEach(sel => {
-    const el = $(sel); if(!el) return;
-    el.disabled = live;
-    el.title = live ? '实时模式：该字段不持久化到网关（驱动为协议派生视图 / 采集周期由点位 interval 决定）' : '';
-  });
-  const note = $('#drvNote');
-  if(live && note) note.textContent = (note.textContent || '') + ' 实时模式：驱动名称/启用状态/采集周期不持久化，已禁用；超时、重试次数与重试间隔会映射到后端总线参数。';
+  const existingLive = live && !drvCreating;
+  const info = $('#drvLiveInfo'), grid = $('#drvInfoGrid');
+  if(info) info.hidden = !existingLive;
+  if(grid) grid.hidden = existingLive;
+  if(existingLive && info){
+    const protoText = drvNameOf(curDrvId) || ($('#drvName') && $('#drvName').value) || '—';
+    const scaleText = ($('#drvScale') && $('#drvScale').value) || '—';
+    info.innerHTML = '<span>驱动类型：<b>' + escHtml(protoText) + '</b>（由协议自动派生）</span>'
+      + '<span>下挂规模：<b>' + escHtml(scaleText) + '</b></span>'
+      + '<span>采集周期：由点位表各测点采集周期决定</span>';
+  }
+  const hide = (sel, h) => { const el = $(sel); if(el) el.hidden = !!h; };
+  hide('#drvCycleFld', live);
+  hide('#drvRunSec', live);
+  if(live && $('#drvName')){ $('#drvName').disabled = false; $('#drvName').title = drvCreating ? '新建驱动名称仅作为本地分组显示；保存通道后由后端协议派生' : ''; }
+  if(live && $('#drvProto')) $('#drvProto').disabled = !drvCreating;
+  if(live){
+    const note = $('#drvNote');
+    if(note){
+      const base = note.textContent.split(' 实时模式：')[0];
+      const extra = drvCreating
+        ? ' 实时模式：新建驱动先作为本地分组；创建通道并保存后，将按协议派生到网关总线。'
+        : ' 实时模式：响应超时、重试次数与（串口）帧间隔会映射到后端总线并热重载；驱动名称/状态与采集周期由拓扑和点位表决定，不在此修改。';
+      note.textContent = base + extra;
+    }
+  }
 }
 function openDrvModal(row){
   const id = row.dataset.drv || row.dataset.name.replace(/^驱动\s*/, '');
@@ -1226,7 +1285,6 @@ function openDrvModal(row){
   $('#drvFormTitle').textContent = '驱动参数';
   $('#drvNote').textContent = protoNote(proto, netOnly ? 'network' : 'serial')
     + ' 协议类型由拓扑决定、不可修改；驱动名称可自定义，仅影响显示。';
-  applyDrvLiveFieldGuards();
   setVal('#drvName', cfg.name || proto);
   drvProtoOptions($('#drvProto'));
   setVal('#drvProto', proto);
@@ -1238,12 +1296,14 @@ function openDrvModal(row){
   setVal('#drvRetry', acq.retry); setVal('#drvGap', acq.gap);
   applyDrvGapState(netOnly);
   setVal('#drvEnabled', cfg.enabled);
+  applyDrvLiveFieldGuards();
   showObjForm('drv');
 }
 /* 网口驱动不需要帧间隔：禁用并说明原因，避免填了却不生效（沿用早期弹窗口径） */
 function applyDrvGapState(netOnly){
   const el = $('#drvGap'); if(!el) return;
   el.disabled = !!netOnly;
+  const fld = $('#drvGapFld'); if(fld) fld.hidden = !!netOnly;
   $('#drvGapHint').textContent = netOnly ? '网口通道为 TCP 流式传输，帧间隔不适用' : '串口相邻帧之间的最小等待；网口通道不适用';
 }
 function closeDrvModal(){
@@ -1335,7 +1395,7 @@ $('#drvSave').addEventListener('click', () => {
   updateCrumb();   /* 驱动改名后，面包屑要跟着变 */
   const name = cfg.name;
   closeDrvModal();
-  toast(`驱动「${name}」参数已保存`);
+  toast(wbIsLive() ? `驱动「${name}」采集参数已更新，正在写入网关…` : `驱动「${name}」参数已保存`);
 });
 
 /* ===== 设备参数弹窗：新建设备 / 双击设备编辑共用 ===== */
@@ -1402,7 +1462,9 @@ $('#devMeter').innerHTML = METER_TYPES.map(t => `<option>${t}</option>`).join(''
 function updateDevRatio(){
   const ok = v => { const n = Number(v); return isFinite(n) && n > 0 ? n : 1; };
   const elec = $('#devMeter').value === '电表';
-  $('#devRatio').value = fmtScale(ok($('#devPt').value) * ok($('#devCt').value));
+  const ratioEl = $('#devRatio');
+  const ratioText = fmtScale(ok($('#devPt').value) * ok($('#devCt').value));
+  if(ratioEl){ if(ratioEl.tagName === 'INPUT') ratioEl.value = ratioText; else ratioEl.textContent = ratioText; }
   $('#devRatioHint').textContent = elec
     ? '电压类只乘 PT、电流类只乘 CT、功率 / 电能类乘 PT×CT，功率因数等不乘变比；无互感器的设备两项保持 1'
     : `当前计量类型为「${$('#devMeter').value}」：PT / CT 可填并保存，但只有「电表」参与倍率换算；切回「电表」后按 PT×CT 生效`;
@@ -1429,6 +1491,7 @@ function openDevModal(chId, editId){
     setVal('#devCt', m.ct || '1');
     updateDevRatio();
     $('#devAddrLabel').textContent = m.chMode === 'network' ? '端口号' : '从站地址';
+    applyDevFormLiveState(editId);
   }else{
     const c = channelConfigs[chId] || {};
     const proto = c.proto || 'Modbus RTU';
@@ -1450,9 +1513,47 @@ function openDevModal(chId, editId){
     setVal('#devPt', '1');
     setVal('#devCt', '1');
     updateDevRatio();
+    applyDevFormLiveState(null);
   }
   showObjForm('dev');
   setTimeout(() => $('#devName').focus(), 0);
+}
+
+/* 实时模式设备参数收敛：后端 DeviceConfig 无计量类型 / PT/CT / 启停字段，隐藏避免假保存；
+   未绑定设备是直配点位聚合分组，无后端设备记录，整表只读并明确提示。 */
+function applyDevFormLiveState(editId){
+  const live = wbIsLive();
+  const form = $('#devForm');
+  if(!form) return;
+  const hide = (sel, h) => { const el = $(sel); if(el) el.hidden = !!h; };
+  hide('#devIdFld', live);
+  /* 计量类型 / PT / CT 已落盘到 DeviceConfig：live 下可见可改，电表设备按变比换算点位 */
+  hide('#devMeterFld', false);
+  hide('#devRatioSec', false);
+  hide('#devRunSec', live);
+  const unbound = !!(live && editId && String(editId).indexOf('__unbound__') === 0);
+  const note = $('#devNote');
+  const save = $('#devSave'), cancel = $('#devCancel');
+  if(unbound){
+    if(note){
+      note.classList.add('obj-note-warn');
+      note.textContent = '「未绑定设备」是未填写所属设备（device_id 为空）的直配点位聚合分组，不是网关里的真实设备记录：无法在此改名或保存设备参数。请在点位表中直接编辑这些测点，或新建通道下的设备并绑定测点。';
+    }
+    $$('#devForm input, #devForm select').forEach(el => { el.disabled = true; });
+    if(save){ save.hidden = true; save.disabled = true; }
+    if(cancel) cancel.textContent = '返回';
+    return;
+  }
+  if(note) note.classList.remove('obj-note-warn');
+  $$('#devForm input, #devForm select').forEach(el => { el.disabled = false; });
+  if(save){ save.hidden = false; save.disabled = false; }
+  if(cancel) cancel.textContent = '取消';
+  if(live && note){
+    const base = note.textContent.split(' 实时模式：')[0];
+    note.textContent = base + (editId
+      ? ' 实时模式：设备名称、地址、计量类型与 PT / CT 会写回网关设备记录；协议与通道由拓扑决定；计量类型为「电表」时变比按点位单位生效。'
+      : ' 实时模式：新建设备将写入网关（自动套用空模板）；设备标识由网关生成，计量类型与 PT / CT 会随设备落盘。');
+  }
 }
 function closeDevModal(){
   devTargetCh = null; devEditId = null;
@@ -1461,6 +1562,10 @@ function closeDevModal(){
 $('#devCancel').addEventListener('click', closeDevModal);
 
 $('#devSave').addEventListener('click', () => {
+  if(wbIsLive() && devEditId && String(devEditId).indexOf('__unbound__') === 0){
+    toast('「未绑定设备」是直配点位聚合分组，不是网关设备记录，无法在此保存；请在点位表中编辑测点');
+    return;
+  }
   /* 打开设备弹窗意味着离开当前抽屉，草稿作废 */
   pendingPoint = null;
   const name = $('#devName').value.trim() || '新设备';
@@ -1509,7 +1614,7 @@ $('#devSave').addEventListener('click', () => {
     const shownRow = $('#pointRows tr[data-dev]');
     if(shownRow && shownRow.dataset.dev === devEditId) renderPoints(devEditId);
     closeDevModal();
-    toast(`设备「${name}」参数已保存`);
+    toast(wbIsLive() ? `设备「${name}」参数已更新，正在写入网关…` : `设备「${name}」参数已保存`);
     return;
   }
   if(!devTargetCh) return;
@@ -1534,7 +1639,7 @@ $('#devSave').addEventListener('click', () => {
   row.classList.add('sel');
   renderPoints(id);
   refreshTreeLines();
-  toast(`设备「${name}」已创建`);
+  toast(wbIsLive() ? `设备「${name}」已创建，正在写入网关…` : `设备「${name}」已创建`);
 });
 
 /* 层级线收尾：每组最后一个可见子节点截短竖线，避免线拖到空白处 */

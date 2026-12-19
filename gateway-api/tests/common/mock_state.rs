@@ -15,8 +15,7 @@ use gateway_api::web::traits::{VirtualPointStateView, WriteEnv};
 use gateway_api::web::{AppState, DataQueueTrait, GatewayRuntimeTrait, SchedulerTrait};
 use gateway_core::config::PointConfig;
 use gateway_core::config::{
-    BusConfig, ConfigLoader, GatewayConfig, NtpConfig, TemplateManager, UplinkTestHistoryStore,
-    WebConfig,
+    BusConfig, ConfigLoader, GatewayConfig, NtpConfig, TemplateManager, WebConfig,
 };
 use gateway_core::crypto::cert::CertManager;
 use gateway_core::engine::audit::AuditLog;
@@ -651,10 +650,6 @@ fn build_mock_state_with_devices(
         ..Default::default()
     };
     let config = Arc::new(config_inner);
-    let uplink_test_history = Arc::new(
-        UplinkTestHistoryStore::new(db_path.to_str().expect("utf8 path"))
-            .expect("UplinkTestHistoryStore::new"),
-    );
     let disk_history = Arc::new(
         DiskHistoryStore::new(1440, db_path.to_str().expect("utf8 path"))
             .expect("DiskHistoryStore::new"),
@@ -687,7 +682,6 @@ fn build_mock_state_with_devices(
             config_loader: ConfigLoader::new(config_path.to_str().expect("utf8 path")),
             config_reload_lock: Arc::new(tokio::sync::Mutex::new(())),
             templates: Arc::new(TemplateManager::new(&tpl_dir_str, &tpl_dir_str)),
-            uplink_test_history,
             generation: Arc::new(std::sync::atomic::AtomicU64::new(0)),
         },
         north: NorthRefs {
@@ -723,8 +717,8 @@ fn build_mock_state_with_devices(
                 },
                 Some(Arc::new(Metrics::new())),
             ),
-            // 测试态不接真实 outbox 库：死信接口按「不可用」返回，验证 503 分支。
-            dead_letter: Arc::new(gateway_api::web::traits::NoopDeadLetter),
+            // 测试态不接真实 outbox 库：待发统计降级为 0，不影响其它状态展示。
+            outbox: Arc::new(gateway_api::web::traits::NoopOutboxStats),
         },
         south: SouthRefs {
             scheduler: if !devices.is_empty() {

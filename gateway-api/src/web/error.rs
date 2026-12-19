@@ -81,11 +81,10 @@ impl ApiError {
             details: None,
         }
     }
-    /// 依赖能力当前不可用（如 outbox 库未打开 → 死信队列无法查询）。
+    /// 依赖能力当前不可用（如底层存储/外部依赖暂时未就绪）。
     ///
     /// 与 `internal` 的区别：503 表达「服务暂时不具备该能力，重试/排查依赖后
-    /// 可能恢复」，而不是「服务端逻辑出错」。**必须与「查询结果为空」区分开**：
-    /// 对死信这类端点，返回空列表会让运维误判为「没有丢过数据」。
+    /// 可能恢复」，而不是「服务端逻辑出错」。
     pub fn service_unavailable(msg: impl Into<String>) -> Self {
         Self {
             status: StatusCode::SERVICE_UNAVAILABLE,

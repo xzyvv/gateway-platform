@@ -1,13 +1,15 @@
 /* ---------- 转发配置 · MQTT JSON 示例与字段口径 ----------
-   约定：按设备批量上报；每个测点一条记录，把「测点值」与「采集状态」合并在一起：
-     pointId      测点 ID（P00 为设备在线状态点，其余取工作台测点 ID）
-     pointValue   测点值（P00 为 1 在线 / 0 离线）
+   约定：按设备批量上报，顶层是设备报文数组；每个测点一条记录，把「测点值」与「采集状态」合并在一起：
+     pointId      测点 ID（每条设备报文固定首条为 P00 设备在线状态点，其余取工作台测点 ID）
+     pointValue   测点值（P00 为 1 在线；本批有数据上报即在线，离线由设备离线/遗嘱机制体现）
      pointStatus  采集状态 1 成功 / 2 存疑 / 0 失败（P00 恒 1，设备状态自身无采集失败概念）
      unit         单位（P00 为空串）
      quality      质量戳（可选），非 GOOD 时不更新平台当前值
+     qualityReason 原因码（可选，仅随 quality 且非空时输出，口径为「场景:稳定码」如 collect_failed:TIMEOUT）
+     valueText    枚举转换命中时才出现的扩展字段（不受勾选控制，与历史查询文本标签同源）
    不再单独发 Pxx_S 状态点，也没有 pointType / refPoint / statusText / reason。
-   latest 布尔 + seq 递增区分「实时值 / 补传」。示例用当前设备与测点实时拼出，
-   只说明字段口径，不代表真实发送内容。
+   latest 布尔 + seq 递增区分「实时值 / 补传」：实时批次 latest=true，outbox 重放补传置为 false。
+   示例用当前设备与测点实时拼出，只说明字段口径，不代表真实发送内容。
 
    字段分必需 / 可选两类：
    必需 pointId / pointValue / pointStatus / sampleTsMs —— 始终输出，界面锁定不可取消；
@@ -71,10 +73,38 @@ function fwIso(ms){
     + '.' + pad(d.getMilliseconds(), 3)
     + (off >= 0 ? '+' : '-') + pad(Math.floor(Math.abs(off) / 60)) + ':' + pad(Math.abs(off) % 60);
 }
+/* 网关标识取运行配置口径：MQTT 取客户端 ID；Webhook 取显式 Webhook.clientId，
+   否则沿用第一条启用 MQTT 目标的客户端 ID；都为空时回落后端默认值 gateway。 */
+function fwEffectiveGwId(){
+  const proto = (typeof fwProtoNow !== 'undefined' && fwProtoNow)
+    || (($('#fwProto') && $('#fwProto').value) || 'MQTT');
+  if(proto === 'Webhook'){
+    const cur = (typeof fwTargets !== 'undefined' && typeof fwCur !== 'undefined') ? fwTargets[fwCur] : null;
+    const own = cur && cur.opts && cur.opts.Webhook ? String(cur.opts.Webhook.clientId || '').trim() : '';
+    if(own) return own;
+    const m = (typeof fwTargets !== 'undefined')
+      ? fwTargets.find(t => t && t.on && t.proto === 'MQTT') : null;
+    const mid = m && m.opts && m.opts.MQTT ? String(m.opts.MQTT.clientId || '').trim() : '';
+    return mid || 'gateway';
+  }
+  const el = $('#fwMqttClientId');
+  return String((el && el.value) || '').trim() || 'gateway';
+}
+/* 质量原因码示例按后端真实口径「场景:稳定码」展示；GOOD 或原因为空时省略
+   （后端只在 quality_reason 非空时输出该键）。前端演示用短码映射到采集失败场景。 */
+function fwQualityReason(p, q, rawOpt){
+  if(q === 'GOOD') return '';
+  const raw = String((rawOpt !== undefined ? rawOpt : (p && p.qr)) || '').trim();
+  if(!raw) return '';
+  if(raw.indexOf(':') > 0) return raw;
+  const map = {timeout:'collect_failed:TIMEOUT', offline:'collect_failed:NO_REPLY',
+    noRegister:'collect_failed:NO_REGISTER', stale:'value:NON_FINITE', overRange:'value:NON_FINITE'};
+  return map[raw] || ('collect_failed:' + raw.toUpperCase());
+}
 /* opt = 可选字段开关；未传时从勾选框实时读取。必需字段恒输出，不做条件判断。 */
 function fwFmtPayloads(opt){
   const inc = opt || fwJsonOptsFromDom();
-  const gwId = ($('#fwMqttClientId')?.value || '').trim() || 'GW-DEMO-W10';
+  const gwId = fwEffectiveGwId();
   const devKey = Object.keys(deviceMeta).find(id => (devicePoints[id] || []).length) || '';
   const meta = (devKey && deviceMeta[devKey]) || {name:'—', addr:'1', offline:false};
   const devNo = String(meta.addr || '').replace(/\D/g, '') || '1';
@@ -110,6 +140,7 @@ function fwFmtPayloads(opt){
   const points = [deviceStatus];
   sel.forEach(x => {
     const p = x.p, num = Number(p.val), q = String(p.q || 'GOOD').toUpperCase();
+    const qr = inc.quality ? fwQualityReason(p, q) : '';
     /* 测点值与采集状态合并为一条：pointValue = 工程量，pointStatus 三态见 fwPointStatus；
        BAD 表示根本没采到值，pointValue 输出 null，不拿旧值或 0 冒充真实采集值 */
     points.push({
@@ -119,8 +150,8 @@ function fwFmtPayloads(opt){
       pointValue: q === 'BAD' ? null : (p.virt ? 359.386 : (isFinite(num) && p.val !== '' ? num : null)),
       pointStatus: fwPointStatus(q),
       ...(inc.unit ? {unit: p.unit} : {}),
-      /* 质量原因码：与 quality 同进同出，类别只说能不能用，原因码说明为什么 */
-      ...(inc.quality ? {quality: q, qualityReason: qReasonOf(p)} : {}),
+      /* 质量原因码：与 quality 同进同出；GOOD / 空原因时不输出，与后端一致 */
+      ...(inc.quality ? {quality: q, ...(qr ? {qualityReason: qr} : {})} : {}),
       ...sampleFields
     });
   });
@@ -136,7 +167,8 @@ function fwFmtPayloads(opt){
     points: points
   };
   const base = '/gateway/' + gwId + '/' + devId;
-  return {data: data, topics: base + '/data'};
+  /* 后端按设备分组后以 JSON 数组发送，预览同样展示数组，避免单对象/数组口径不一致 */
+  return {data: [data], topics: base + '/data'};
 }
 /* ---------- 报警事件报文 ----------
    报警事件与数据共用同一条北向通道，靠 msgType 区分：msgType=alarm。
@@ -153,7 +185,7 @@ function fwAlarmThreshold(r, unit){
 }
 /* 示例优先取当前正在触发的规则（值就是越限值），没有触发时取第一条启用的规则，值按阈值给出 */
 function fwAlarmPayload(){
-  const gwId = ($('#fwMqttClientId')?.value || '').trim() || 'GW-DEMO-W10';
+  const gwId = fwEffectiveGwId();
   const rules = (typeof alarmRules !== 'undefined' ? alarmRules : [])
     .filter(r => r.en !== '0' && (typeof alarmRuleAlive !== 'function' || alarmRuleAlive(r)));
   const trig = (typeof alarmTriggerList === 'function') ? alarmTriggerList() : [];
@@ -238,11 +270,16 @@ function renderFwFmt(){
   const note = $('#fwFmtProtoNote');
   if(label) label.textContent = hook ? '请求' : '发布主题 (Topic)';
   if(route) route.textContent = hook ? fwHookUrl() : fwMqttRoute(p.topics);
+  const extraTopics = (typeof fwParseExtraTopics === 'function')
+    ? fwParseExtraTopics(fwVal('#fwMqttExtraTopics')) : [];
   if(note) note.textContent = hook
     ? '；Webhook 成功判定：' + fwHookJudgeText()
       + '；请求体是同一份 JSON，Content-Type 可选 application/json / text/plain，连接加密：' + fwHookTlsLabel()
       + fwPtFallbackNote()
     : '；发布主题形如 /gateway/{gwId}/{devId}/data，gwId 取客户端 ID'
+      + (extraTopics.length
+          ? '；附加主题（同 Broker 多主题扇出，同一份报文 / 同一个 seq / QoS1 同时发往）：' + extraTopics.join('、')
+          : '')
       + '；连接：MQTT ' + (fwVal('#fwMqttVer') || '3.1.1') + ' · ' + (fwVal('#fwMqttTls') || '不加密') + ' · Clean Session ' + (fwVal('#fwMqttClean') || '启用')
       + (fwVal('#fwMqttResume') === '停用'
           ? '；断点续传已停用：断线期间的数据直接丢弃，恢复后只发最新值'
@@ -263,7 +300,9 @@ function fwFmtLimitInfo(payload, isAlarm){
   const maxBytes = Number(fwVal('#fwSendMaxBytes')) || 65536;
   const json = JSON.stringify(payload);
   const bytes = (typeof TextEncoder === 'function') ? new TextEncoder().encode(json).length : json.length;
-  const pts = isAlarm ? 1 : (Array.isArray(payload.points) ? payload.points.length : 0);
+  /* 数据报文为设备报文数组：按所有设备报文的测点数合计；报警事件单对象按 1 条 */
+  const reports = Array.isArray(payload) ? payload : [payload];
+  const pts = isAlarm ? 1 : reports.reduce((n, r) => n + (r && Array.isArray(r.points) ? r.points.length : 0), 0);
   const over = pts > maxPts || bytes > maxBytes;
   if(est){
     est.textContent = `当前示例：${pts} 个测点 ≈ ${bytes} 字节（上限 ${maxPts} 测点 / ${maxBytes} 字节${over ? ' · 已超出上限' : ''}；超出按测点拆分多条报文）`;

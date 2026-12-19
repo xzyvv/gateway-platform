@@ -61,7 +61,6 @@ GROUP_LABELS = {
     "realtime": "实时数据 / WebSocket",
     "devices": "设备域（CRUD / 模板）",
     "config": "配置域（config / project / buses）",
-    "uplink": "上行配置与上送测试",
     "users": "用户管理",
     "diagnostics": "诊断（bus-load / stats / gateway / 日志流）",
     "access": "访问控制（限流 / 访问日志）",

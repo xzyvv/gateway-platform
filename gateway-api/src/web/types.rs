@@ -44,7 +44,6 @@ pub struct ConfigRefs {
     pub config_loader: ConfigLoader,
     pub config_reload_lock: Arc<tokio::sync::Mutex<()>>,
     pub templates: Arc<TemplateManager>,
-    pub uplink_test_history: Arc<gateway_core::config::UplinkTestHistoryStore>,
     /// U-4：配置代次。每次成功 `store` 新配置后自增。
     ///
     /// 写路径把它记入审计 detail，用于追溯「这次写是在哪一代配置下发起的」——
@@ -61,7 +60,6 @@ impl Clone for ConfigRefs {
             config_loader: self.config_loader.clone(),
             config_reload_lock: self.config_reload_lock.clone(),
             templates: self.templates.clone(),
-            uplink_test_history: self.uplink_test_history.clone(),
             generation: self.generation.clone(),
         }
     }
@@ -92,12 +90,11 @@ pub struct NorthRefs {
     ///
     /// `None` 仅出现在测试或降级装配（无处理管道）场景，此时不输出相关指标。
     pub north_feed: Option<gateway_core::north::NorthSender>,
-    /// 死信队列（Webhook 不可投递批次）。
+    /// Outbox 待发统计门面（北向状态页展示真实未发送积压）。
     ///
-    /// 打不开 outbox 库时用 [`crate::web::traits::NoopDeadLetter`] 占位，
-    /// 让北向故障不至于把整个 Web 面拖挂——死信查询是运维辅助功能，
-    /// 不该成为网关启动的硬依赖。
-    pub dead_letter: Arc<dyn crate::web::traits::DeadLetterTrait>,
+    /// 打不开 outbox 库时用 [`crate::web::traits::NoopOutboxStats`] 占位，
+    /// 只影响状态页积压展示，不阻断 Web/北向主流程。
+    pub outbox: Arc<dyn crate::web::traits::OutboxStatsTrait>,
 }
 
 impl NorthRefs {
@@ -158,7 +155,7 @@ pub struct PlatformRefs {
     pub disk_history: Arc<gateway_core::engine::monitor::health::DiskHistoryStore>,
     /// 自愈事件存储（真实执行记录，供 /api/watchdog/events 读取）
     pub heal_events: Arc<crate::web::heal::HealEventStore>,
-    /// 审计日志（跨域横切：config/devices/history/uplink/system 等域均写入，
+    /// 审计日志（跨域横切：config/devices/history/system 等域均写入，
     /// 故归平台基础设施 refs，而非任一功能域 refs）。
     pub audit: Arc<gateway_core::engine::audit::AuditLog>,
     /// API 限流规则 + 访问日志（SQLite 持久化，中间件在请求路径上执行规则）
@@ -454,8 +451,7 @@ mod export_ts {
         DeviceConfig::export_all_to(out).expect("DeviceConfig");
         crate::web::types::VersionInfo::export_all_to(out).expect("VersionInfo");
         crate::web::types::QueueThresholds::export_all_to(out).expect("QueueThresholds");
-        crate::web::types::RunStatus::export_all_to(out).expect("RunStatus"); // D3：死信 DTO（列表响应里嵌 `DeadLetterDto[]`）
-        crate::web::traits::DeadLetterDto::export_all_to(out).expect("DeadLetterDto");
+        crate::web::types::RunStatus::export_all_to(out).expect("RunStatus");
         gateway_core::south::protocol::registry::ProtocolCapabilities::export_all_to(out)
             .expect("ProtocolCapabilities");
         // F-11：调度时序端点响应体（含嵌套 TimelineGroup/Sample/Overlap）

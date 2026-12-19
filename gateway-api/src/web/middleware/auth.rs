@@ -199,7 +199,6 @@ pub(crate) fn allow_anon_read(state: &Arc<AppState>) -> bool {
 /// - `/api/access*`：访问限流规则 / 日志（凭据与访问行为）
 /// - `/api/certificates*`：证书清单
 /// - `/api/devices/health*`：设备健康度（可推断产线停机情况）
-/// - `/api/north/dead-letters*`：死信队列（含失败报文原文与可能的凭据）
 /// - `/api/north/status`：北向通道连接态与 server 存活列表（暴露现场拓扑）
 /// - `/api/protocol-tools/packet-capture/packets`：现场总线原始报文（设备地址、
 ///   寄存器布局，以及可能的明文凭据帧）——与已脱敏却强制鉴权的 `/api/config`
@@ -234,14 +233,9 @@ fn is_sensitive_read_path(path: &str) -> bool {
         || p.starts_with("/api/point-tools/offset/")
         || p == "/api/point-tools/clone"
         || p.starts_with("/api/point-tools/clone/")
-        || p == "/api/north/dead-letters"
-        || p.starts_with("/api/north/dead-letters/")
         || p == "/api/north/status"
         || p == "/api/point-tools/export"
         || p == "/api/protocol-tools/packet-capture/packets"
-        || p == "/api/uplink/config"
-        || p == "/api/uplink/test/history"
-        || p.starts_with("/api/uplink/test/history/")
         || (p.starts_with("/api/protocols/") && p.ends_with("/diag"))
         || p == "/api/diagnostics/logs"
         || p.starts_with("/api/diagnostics/logs/")

@@ -230,15 +230,12 @@ fn sensitive_read_device_health_paths() {
     assert!(is_sensitive_read_path("/api/point-tools/clone/devices"));
 }
 
-/// P0-10：上行模板/测试历史与协议诊断（有总线副作用）匿名读模式下也必须鉴权。
+/// P0-10：协议诊断（有总线副作用）匿名读模式下也必须鉴权。
 #[test]
-fn sensitive_read_covers_uplink_and_protocol_diag() {
-    assert!(is_sensitive_read_path("/api/uplink/config"));
-    assert!(is_sensitive_read_path("/api/uplink/test/history"));
+fn sensitive_read_covers_protocol_diag() {
     assert!(is_sensitive_read_path("/api/protocols/s7/diag"));
     assert!(is_sensitive_read_path("/api/protocols/modbus-rtu/diag"));
     // 相邻路径不得误伤
-    assert!(!is_sensitive_read_path("/api/uplink/vars"));
     assert!(!is_sensitive_read_path("/api/protocols"));
     assert!(!is_sensitive_read_path("/api/protocols/s7/diagx"));
 }
@@ -252,18 +249,16 @@ fn non_sensitive_read_paths_stay_anonymous() {
     assert!(!is_sensitive_read_path("/health/live"));
 }
 
-/// 死信 / 日志 / 看门狗三类读端点此前漏登记，匿名读模式下可直接拉到失败报文
-/// 与故障拓扑，必须补齐强制鉴权。
+/// 日志 / 看门狗等读端点此前漏登记，匿名读模式下可能暴露敏感信息与故障拓扑，
+/// 必须补齐强制鉴权。
 #[test]
-fn sensitive_read_covers_dead_letters_logs_watchdog() {
-    assert!(is_sensitive_read_path("/api/north/dead-letters"));
-    assert!(is_sensitive_read_path("/api/north/dead-letters/dl-1"));
+fn sensitive_read_covers_logs_watchdog() {
     assert!(is_sensitive_read_path("/api/diagnostics/logs"));
     assert!(is_sensitive_read_path("/api/diagnostics/logs/download"));
     assert!(is_sensitive_read_path("/api/watchdog"));
     assert!(is_sensitive_read_path("/api/watchdog/events"));
     assert!(is_sensitive_read_path("/api/watchdog/services"));
     // 相邻非敏感路径不得误伤
-    assert!(!is_sensitive_read_path("/api/north/dead-letter"));
+    assert!(!is_sensitive_read_path("/api/north/targets"));
     assert!(!is_sensitive_read_path("/api/watchdogx"));
 }

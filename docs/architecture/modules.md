@@ -58,10 +58,9 @@
 | `convert.rs` | 协议转换规则配置（raw / linear / enum 三档模板） |
 | `bus.rs` / `point.rs` / `virtual_point.rs` / `mqtt.rs` / `web.rs` / `opcua.rs` / `webhook.rs` / `modbus_server.rs` / `modbus_passthrough.rs` / `cellular.rs` / `ntp.rs` / `telemetry.rs` / `backoff.rs` / `self_heal.rs` | 各配置结构体（Serde 反序列化；cellular 归属 config 层避免反向依赖） |
 | `template.rs` | `TemplateManager`：内置+自定义设备模板 |
-| `store/uplink_test_history.rs` | 上送测试历史记录（SQLite 落盘） |
 | `store/rate_rules.rs` | API 限流规则 + 访问日志（SQLite） |
 
-> `template.rs`（模板定义 + 展开）属配置域逻辑，留在 `config/` 顶层；落盘持久化（上行测试历史等）统一收在 `config/store/`，与纯配置模型区分。
+> `template.rs`（模板定义 + 展开）属配置域逻辑，留在 `config/` 顶层；落盘持久化统一收在 `config/store/`，与纯配置模型区分。
 
 配置热加载：`arc-swap` 原子替换，读取无锁；`Scheduler::reload` 动态增删采集任务。
 
@@ -133,7 +132,6 @@ Rust 侧（`vformula/tests.rs`）与前端侧（`formulaEngine.spec.ts`）读同
 | `server/mqtt_packet_passthrough.rs` | MQTT 报文透传会话管理 |
 | `server/modbus_gateway_bridge.rs` | Modbus 网关桥接（TCP↔RTU）：收 Modbus TCP 请求 → 去 MBAP 加 CRC 转 RTU → 经 BusManager 发串口 → 响应反向还原。只做帧格式转换、不做协议解析，配置键沿用 `modbus_passthrough` |
 | `server_adapters/` | 数据推送适配器：`NorthDispatcher` 分发数据后主动喂给 server/ 下各服务端（区别于 server/ 的被动监听）；基类在 `base.rs` |
-| `template/` | 上送 payload 模板渲染（解析 / 渲染 / 模板注册表） |
 
 **三处 Modbus「服务端」能力的分工（勿误删）**：
 

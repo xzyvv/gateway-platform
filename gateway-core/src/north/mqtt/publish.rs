@@ -2,9 +2,9 @@
 //!
 //! 批量发布、压缩、令牌桶限速和 JSON 负载构建。
 //!
-//! Q10/Q11: build_payload 改为按 device_id 分组嵌套输出，
-//! 单条 publish 仍发到 self.config.topic，payload 为设备报文数组。
-//! 后续可拆分为多 topic（gateway/{gw_id}/device/{device_id}）。
+//! Q10/Q11: build_payload 改为按 device_id 分组嵌套输出，payload 为设备报文数组。
+//! 默认只发主主题 `config.topic`；配置附加主题时启用同 Broker 多主题扇出：
+//! 同一份 payload / 同一个 seq 依次发往主主题与附加主题，每主题独立 PubAck 槽位与 outbox 行。
 
 use std::io::Write;
 use std::time::Duration;
@@ -131,6 +131,12 @@ impl MqttClient {
         // 不变（replay 失败 / 中断的 outbox 行仍在 DB 等下轮 replay），FIFO 严格
         // 保持（perm=1 + broker 保序不变）。
 
+        let topics = self.config.data_topics();
+        if topics.is_empty() {
+            tracing::warn!("mqtt publish skipped: no publish topic configured");
+            return BatchOutcome::Failed;
+        }
+
         // P0-2：单批条数按待发量自适应。
         // `pending` 是队列中尚未 ack 的条数（含 in_flight），clamp 到
         // [MIN_BATCH_SIZE, MAX_BATCH_SIZE]：积压大时用大包摊薄 MQTT 往返
@@ -185,118 +191,95 @@ impl MqttClient {
         let payload_bytes = self.build_payload(&batch);
         let payload_bytes = self.maybe_compress(&payload_bytes);
 
-        let (tx, rx) = oneshot::channel();
-        // P1-4 修复：槽位携带唯一 ack_id，先登记后 publish（顺序颠倒会让
-        // 先到的 PubAck 被 FIFO 中其它批次槽位吃掉）。publish_semaphore
-        // permit=1 + 登记先于 publish 保证 push_back 顺序 == broker 收到
-        // publish 顺序，pop_front 拿到的就是本次 sender。data_id 携带是
-        // 为防御性目的：FIFO 错位时日志可定位是哪个批次。
         let ids: Vec<i64> = batch.iter().map(|i| i.id).collect();
         let data_id_for_ack = ids.first().copied().unwrap_or(0);
-        let ack_id = next_ack_id(&self.ack_id_gen);
-        self.pending_ack.lock().push_back(PendingAckSlot {
-            ack_id,
-            data_id: data_id_for_ack,
-            tx,
-        });
 
-        // P3: 异步持久化到 outbox（通过 channel 解耦，不阻塞 publish 路径）
-        let data_id = ids.first().copied().unwrap_or(0);
-        let msg = OutgoingMsg {
-            data_id,
-            data_ids: ids.clone(),
-            topic: self.config.topic.clone(),
-            payload: payload_bytes.clone(),
-            qos: 1,
-            protocol: "mqtt".into(),
-        };
-        let mut sync_msg: Option<OutgoingMsg> = None;
+        // P3: 异步持久化到 outbox（同 Broker 多主题扇出时每主题一行，共享 data_id / payload）。
+        // 写入器与 Ack/Remove 都按 (protocol, data_id) 批量生效，整批成功才确认、失败整批清理。
+        let data_id = data_id_for_ack;
+        let mut queued: Vec<OutgoingMsg> = topics
+            .iter()
+            .map(|topic| OutgoingMsg {
+                data_id,
+                data_ids: ids.clone(),
+                topic: topic.clone(),
+                payload: payload_bytes.clone(),
+                qos: 1,
+                protocol: "mqtt".into(),
+            })
+            .collect();
+        let mut sync_msgs: Vec<OutgoingMsg> = Vec::new();
         let outbox_tx = self.outbox_cmd_tx.load_full();
         if let Some(tx) = &outbox_tx {
-            if let Err(tokio::sync::mpsc::error::TrySendError::Full(OutboxCmd::Persist(m))) =
-                tx.try_send(OutboxCmd::Persist(msg))
-            {
-                // X2: 退化到同步落盘——背压超额时不让采集侧阻塞，但必须
-                // 量化"退化频率"，否则运维侧只能看 logs。计数与日志顺序：
-                // 先 inc 后 warn，避免 warn 已发出但计数还未更新导致告警
-                // 数值短期滞后于实际退化次数。
-                self.metrics.inc_mqtt_outbox_sync_fallback();
-                tracing::warn!("outbox channel full, degrading to sync persist");
-                sync_msg = Some(m);
+            for msg in queued.drain(..) {
+                match tx.try_send(OutboxCmd::Persist(msg)) {
+                    Ok(()) => {}
+                    Err(tokio::sync::mpsc::error::TrySendError::Full(OutboxCmd::Persist(m))) => {
+                        // X2: 退化到同步落盘——背压超额时不让采集侧阻塞，但必须量化退化频率。
+                        self.metrics.inc_mqtt_outbox_sync_fallback();
+                        tracing::warn!("outbox channel full, degrading to sync persist");
+                        sync_msgs.push(m);
+                    }
+                    Err(tokio::sync::mpsc::error::TrySendError::Closed(OutboxCmd::Persist(m))) => {
+                        sync_msgs.push(m);
+                    }
+                    Err(_) => {}
+                }
             }
         } else {
-            sync_msg = Some(msg);
+            sync_msgs = queued;
         }
-        if let Some(m) = sync_msg {
+        if !sync_msgs.is_empty() {
             if let Some(outbox) = &self.outbox {
                 // A3: persist 放到 spawn_blocking，避免 SQLite INSERT 阻塞 tokio runtime
                 let outbox_clone = outbox.clone();
-                match tokio::task::spawn_blocking(move || outbox_clone.blocking_lock().persist(&m))
-                    .await
-                {
-                    Ok(Ok(_)) => {}
-                    Ok(Err(e)) => {
-                        tracing::warn!("outbox sync persist failed (data_id={}): {}", data_id, e)
+                match tokio::task::spawn_blocking(move || {
+                    let mut store = outbox_clone.blocking_lock();
+                    for m in sync_msgs {
+                        if let Err(e) = store.persist(&m) {
+                            tracing::warn!(
+                                "outbox sync persist failed (data_id={}, topic={}): {}",
+                                m.data_id,
+                                m.topic,
+                                e
+                            );
+                        }
                     }
+                })
+                .await
+                {
+                    Ok(()) => {}
                     Err(e) => tracing::error!("outbox persist spawn_blocking join failed: {}", e),
                 }
             }
         }
 
-        match self
-            .client
-            .publish(&self.config.topic, QoS::AtLeastOnce, false, payload_bytes)
-            .await
-        {
-            Ok(_) => {
-                let ack_timeout = Duration::from_secs(self.config.ack_timeout_secs.unwrap_or(10));
-                match tokio::time::timeout(ack_timeout, rx).await {
-                    Ok(Ok(())) => {
-                        // #4 修复（双重上报计费口径）：原实现先 outbox_ack 再
-                        // queue.ack，queue.ack 失败时行回到 in_flight=0（未送达），
-                        // 下次 dequeue 选回重发 + outbox 已被删——结果"看似只重发一次"。
-                        // 但反过来（outbox_ack 失败 + queue.ack 成功）：行标 delivered=1
-                        // 等 retention 删，outbox 保留 data_id → 重连后
-                        // replay_pending_outbox 再发一次，**与本次发送重复**。
-                        // 改为：先 queue.ack（先关掉"队列重新 dequeue"这条路），
-                        // 再 outbox_ack（关掉"outbox replay"这条路）。任一失败，
-                        // 都按"失败路径"统一 cleanup outbox——保证「队列 ↔ outbox」
-                        // 只有一个保留重发入口，杜绝重复上报计费口径。
-                        let queue_ack_ok = match self.queue.ack(ids).await {
-                            Ok(()) => true,
-                            Err(e) => {
-                                tracing::warn!("queue.ack failed: {}", e);
-                                false
-                            }
-                        };
-                        if !queue_ack_ok {
-                            // queue.ack 失败：行已 release（in_flight=0, delivered=0），
-                            // 下次 dequeue 选回重发。**必须**删 outbox，否则重连
-                            // 后还会通过 replay 重发同一批 → 双重上报。
-                            self.cleanup_outbox_on_failure(data_id).await;
-                        } else {
-                            // queue.ack 成功：关掉队列重发路径。outbox 清理失败
-                            // 允许 at-least-once 短暂重复（QoS1 允许，由业务去重）。
-                            self.outbox_ack(data_id).await;
-                        }
-                        tracing::debug!(
-                            "published {} points to {}",
-                            batch.len(),
-                            self.config.topic
-                        );
-                        self.metrics.inc_mqtt_publish(true);
-                        // 断路器：成功则重置失败计数
-                        self.circuit_failures
-                            .store(0, std::sync::atomic::Ordering::Relaxed);
-                        // P0-3：按**实际发送条数**扣减令牌（令牌单位=条）。
-                        // 仅在限速生效时扣；不限速（None）时不消耗任何额度。
-                        if rate_limit.is_some() {
-                            self.rate_consume(batch.len());
-                        }
-                        BatchOutcome::Sent(batch.len())
-                    }
+        // 逐主题串行发布并等待各自 PubAck：
+        // - 同一份压缩后的 payload、同一个 seq 发往主主题与所有附加主题；
+        // - 每个主题分别登记 pending_ack 槽位（必须严格按 publish 顺序），避免 PubAck 错位；
+        // - 任一主题失败即整批按失败处理：释放队列 ids 并清理全部 outbox 行，由队列重新全量发送
+        //   （已成功主题可能收到重复报文，QoS1 at-least-once 由下游按 seq 幂等）。
+        let ack_timeout = Duration::from_secs(self.config.ack_timeout_secs.unwrap_or(10));
+        for topic in &topics {
+            let (tx, rx) = oneshot::channel();
+            let ack_id = next_ack_id(&self.ack_id_gen);
+            self.pending_ack.lock().push_back(PendingAckSlot {
+                ack_id,
+                data_id: data_id_for_ack,
+                tx,
+            });
+            match self
+                .client
+                .publish(topic, QoS::AtLeastOnce, false, payload_bytes.clone())
+                .await
+            {
+                Ok(_) => match tokio::time::timeout(ack_timeout, rx).await {
+                    Ok(Ok(())) => {}
                     Ok(Err(_)) => {
-                        tracing::warn!("mqtt ack channel closed, releasing in_flight for retry");
+                        tracing::warn!(
+                            topic = %topic,
+                            "mqtt ack channel closed, releasing in_flight for retry"
+                        );
                         self.metrics.inc_mqtt_publish(false);
                         // P1-4/P1-14：按 ack_id 原子移除自有槽位并 orphan++（同一队列锁内），
                         // 对账迟到的 PubAck，避免与事件循环 pop_front 竞态。
@@ -305,10 +288,13 @@ impl MqttClient {
                         // #9: 统一清理 outbox——避免重连后 replay 与 queue 重新 dequeue 重复上报
                         self.cleanup_outbox_on_failure(data_id).await;
                         self.record_circuit_failure();
-                        BatchOutcome::Failed
+                        return BatchOutcome::Failed;
                     }
                     Err(_) => {
-                        tracing::warn!("mqtt PubAck timeout, releasing in_flight for retry");
+                        tracing::warn!(
+                            topic = %topic,
+                            "mqtt PubAck timeout, releasing in_flight for retry"
+                        );
                         self.metrics.inc_mqtt_publish(false);
                         // P1-4/P1-14：同上——同一队列锁内原子移除槽位并 orphan++。
                         remove_slot_and_count_orphan(&self.pending_ack, &self.orphan_acks, ack_id);
@@ -316,30 +302,61 @@ impl MqttClient {
                         // #9: 同上，超时也要清理 outbox
                         self.cleanup_outbox_on_failure(data_id).await;
                         self.record_circuit_failure();
-                        BatchOutcome::Failed
+                        return BatchOutcome::Failed;
                     }
+                },
+                Err(e) => {
+                    // P1-4：publish 调用本身失败，消息未进入 rumqttc 发送队列，
+                    // 不会有 PubAck 到达——只移除槽位，不递增孤儿计数。
+                    remove_slot_by_ack_id(&self.pending_ack, ack_id);
+                    self.queue.release(ids).await;
+                    tracing::warn!(topic = %topic, "mqtt publish failed: {}", e);
+                    if self.config.is_snapshot() {
+                        // 现场排障提示：snapshot 语义下被更新样本取代的旧行不会重发，
+                        // 只有每点位最新一行会在下个周期重试——不要按 stream 的"全量补发"预期排查。
+                        tracing::warn!(
+                            "snapshot 模式：已释放的旧样本不会重发（将被更新值折叠），仅每点位最新值于下周期重试"
+                        );
+                    }
+                    self.metrics.inc_mqtt_publish(false);
+                    // #9: publish 调用本身失败同样清理 outbox
+                    self.cleanup_outbox_on_failure(data_id).await;
+                    self.record_circuit_failure();
+                    return BatchOutcome::Failed;
                 }
-            }
-            Err(e) => {
-                // P1-4：publish 调用本身失败，消息未进入 rumqttc 发送队列，
-                // 不会有 PubAck 到达——只移除槽位，不递增孤儿计数。
-                remove_slot_by_ack_id(&self.pending_ack, ack_id);
-                self.queue.release(ids).await;
-                tracing::warn!("mqtt publish failed: {}", e);
-                if self.config.is_snapshot() {
-                    // 现场排障提示：snapshot 语义下被更新样本取代的旧行不会重发，
-                    // 只有每点位最新一行会在下个周期重试——不要按 stream 的"全量补发"预期排查。
-                    tracing::warn!(
-                        "snapshot 模式：已释放的旧样本不会重发（将被更新值折叠），仅每点位最新值于下周期重试"
-                    );
-                }
-                self.metrics.inc_mqtt_publish(false);
-                // #9: publish 调用本身失败同样清理 outbox
-                self.cleanup_outbox_on_failure(data_id).await;
-                self.record_circuit_failure();
-                BatchOutcome::Failed
             }
         }
+
+        // 所有主题均收到 PubAck 后才确认整批：
+        // #4 修复（双重上报计费口径）：先 queue.ack 再 outbox_ack；任一失败统一 cleanup outbox，
+        // 保证「队列 ↔ outbox」只有一个保留重发入口，杜绝重复上报。
+        let queue_ack_ok = match self.queue.ack(ids).await {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!("queue.ack failed: {}", e);
+                false
+            }
+        };
+        if !queue_ack_ok {
+            self.cleanup_outbox_on_failure(data_id).await;
+        } else {
+            self.outbox_ack(data_id).await;
+        }
+        tracing::debug!(
+            "published {} points to {} topic(s): {}",
+            batch.len(),
+            topics.len(),
+            topics.join(", ")
+        );
+        self.metrics.inc_mqtt_publish(true);
+        // 断路器：成功则重置失败计数
+        self.circuit_failures
+            .store(0, std::sync::atomic::Ordering::Relaxed);
+        // P0-3：按**实际发送条数**扣减令牌（令牌单位=条，按点数计费，不按主题倍数放大）。
+        if rate_limit.is_some() {
+            self.rate_consume(batch.len());
+        }
+        BatchOutcome::Sent(batch.len())
     }
 
     /// #9: publish 失败时统一清理 outbox 记录。
@@ -454,9 +471,6 @@ impl MqttClient {
     }
 
     /// B8：绕队列直发**已构建好的原始 payload**（未加压缩标志）。
-    ///
-    /// 用于 `/api/uplink/test` 按请求模板渲染出的内容——实际发布字节必须与
-    /// 返回给用户的预览同源，不能偷偷改用已保存的 `payload_template`。
     /// 与 `publish_bypass_queue` 共用断路器/信号量/pending_ack 槽位/压缩/指标。
     pub async fn publish_payload_bypass_queue(&self, payload: &[u8]) -> bool {
         // 断路器打开或未连接时直接丢弃（透传模式下不缓存，接受丢失）
@@ -483,44 +497,49 @@ impl MqttClient {
             }
         };
 
-        // P1-4 修复：先登记槽位再 publish（data_id=0 表示非队列来源，rx
-        // 丢弃——透传不等待 ack，但槽位必须存在以维持 FIFO 对齐）。
-        let ack_id = next_ack_id(&self.ack_id_gen);
-        let (tx, _rx) = oneshot::channel();
-        self.pending_ack.lock().push_back(PendingAckSlot {
-            ack_id,
-            data_id: 0,
-            tx,
-        });
-
+        let topics = self.config.data_topics();
+        if topics.is_empty() {
+            tracing::warn!("passthrough publish skipped: no publish topic configured");
+            self.metrics.inc_mqtt_publish(false);
+            return false;
+        }
         let payload_bytes = self.maybe_compress(payload);
 
-        match self
-            .client
-            .publish(&self.config.topic, QoS::AtLeastOnce, false, payload_bytes)
-            .await
-        {
-            Ok(_) => {
-                tracing::debug!(
-                    "passthrough published {} payload byte(s) to {}",
-                    payload.len(),
-                    self.config.topic
-                );
-                self.metrics.inc_mqtt_publish(true);
-                // C-7 一致性：成功路径重置断路器失败计数，与 publish_batch 行为一致
-                self.reset_circuit_failures();
-                true
-            }
-            Err(e) => {
+        // 透传也支持同 Broker 多主题扇出：逐主题串行发布，每个主题各自登记槽位保序。
+        for topic in &topics {
+            // P1-4 修复：先登记槽位再 publish（data_id=0 表示非队列来源，rx
+            // 丢弃——透传不等待 ack，但槽位必须存在以维持 FIFO 对齐）。
+            let ack_id = next_ack_id(&self.ack_id_gen);
+            let (tx, _rx) = oneshot::channel();
+            self.pending_ack.lock().push_back(PendingAckSlot {
+                ack_id,
+                data_id: 0,
+                tx,
+            });
+            if let Err(e) = self
+                .client
+                .publish(topic, QoS::AtLeastOnce, false, payload_bytes.clone())
+                .await
+            {
                 // P1-4：publish 调用本身失败，消息未入 rumqttc 队列，
                 // 不会有 PubAck 到达——只移除槽位，不递增孤儿计数。
                 remove_slot_by_ack_id(&self.pending_ack, ack_id);
-                tracing::warn!("passthrough publish failed: {}", e);
+                tracing::warn!(topic = %topic, "passthrough publish failed: {}", e);
                 self.metrics.inc_mqtt_publish(false);
                 self.record_circuit_failure();
-                false
+                return false;
             }
         }
+        tracing::debug!(
+            "passthrough published {} payload byte(s) to {} topic(s): {}",
+            payload.len(),
+            topics.len(),
+            topics.join(", ")
+        );
+        self.metrics.inc_mqtt_publish(true);
+        // C-7 一致性：成功路径重置断路器失败计数，与 publish_batch 行为一致
+        self.reset_circuit_failures();
+        true
     }
 
     /// 对负载进行可选的 gzip 压缩

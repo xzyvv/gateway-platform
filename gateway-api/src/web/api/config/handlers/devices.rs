@@ -80,6 +80,9 @@ pub async fn create_device(
             interval: payload.interval,
             // 新建设备不预置设备级字节序覆盖（唯一可写入口是接入工作台的「整批统一」）
             byte_order: None,
+            meter_type: payload.meter_type.clone(),
+            pt_ratio: payload.pt_ratio,
+            ct_ratio: payload.ct_ratio,
         };
         with_devices_mut(cfg, |devices| devices.push(device.clone()));
         device
@@ -157,6 +160,12 @@ pub async fn update_device(
                 if let Some(byte_order) = payload.byte_order.clone() {
                     d.byte_order = byte_order;
                 }
+                // 计量类型 / 变比：与字节序不同，请求体总带当前值（前端整表单提交）
+                if payload.meter_type.is_some() {
+                    d.meter_type = payload.meter_type.clone();
+                }
+                d.pt_ratio = payload.pt_ratio;
+                d.ct_ratio = payload.ct_ratio;
             })
         });
         if found.is_none() {

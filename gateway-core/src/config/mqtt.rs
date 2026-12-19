@@ -4,7 +4,8 @@ use serde::{Deserialize, Serialize};
 use validator::Validate;
 
 use super::{
-    validate_mqtt_topic, validate_non_zero_interval, validate_qos, ReconnectBackoffConfig,
+    validate_mqtt_topic, validate_non_zero_interval, validate_qos, PayloadOptFields,
+    ReconnectBackoffConfig,
 };
 
 /// MQTT 配置（§3.3）
@@ -60,6 +61,12 @@ pub struct MqttConfig {
     #[validate(custom(function = "validate_mqtt_topic"))]
     pub topic: String,
 
+    /// 同一 Broker 上的附加发布主题（同 Broker 多主题扇出）：同一批数据、同一个 seq 同时发往
+    /// 主主题与这些附加主题。最多 `MAX_MQTT_EXTRA_TOPICS` 个，去重且忽略空串 / 与主主题重复项；
+    /// 持久化与校验在 `north_targets` 中按前端「附加发布主题」列表完成。
+    #[serde(default)]
+    pub extra_topics: Vec<String>,
+
     /// 批量上传周期（秒，>=1）
     #[serde(default = "default_publish_interval")]
     #[validate(custom(function = "validate_non_zero_interval"))]
@@ -111,14 +118,6 @@ pub struct MqttConfig {
     #[serde(default)]
     pub resume_rate_limit: Option<usize>,
 
-    /// 自定义上行 payload 模板（可选）：含 ${var} 占位符的 JSON 模板。
-    /// - None / 空 = 使用默认 JSON 格式（按设备分组嵌套，与历史 schema 兼容）
-    /// - Some("...") = 按点位循环渲染模板，每点输出一行（JSON Lines 风格）
-    ///
-    /// 模板语法见 `north::template`。
-    #[serde(default)]
-    pub payload_template: Option<String>,
-
     /// TLS 客户端配置（企业内网自建 broker 需配置 ca_cert_path 指向自签/私有 CA 证书）
     #[serde(default)]
     pub tls: Option<MqttTlsConfig>,
@@ -135,12 +134,47 @@ pub struct MqttConfig {
     #[serde(default)]
     #[ts(type = "\"stream\" | \"snapshot\"")]
     pub report_mode: ReportMode,
+
+    /// 上送报文的网关标识（`gwId`），来自北向目标页「客户端 ID」；为空时回落 `gateway`。
+    #[serde(default)]
+    pub gateway_id: String,
+
+    /// JSON 报文可选字段开关（数据格式页勾选，默认全部输出）。
+    #[serde(default)]
+    pub opt_fields: PayloadOptFields,
 }
+
+/// 同 Broker 多主题扇出允许的最大附加主题数（主主题另算）。
+pub const MAX_MQTT_EXTRA_TOPICS: usize = 8;
 
 impl MqttConfig {
     /// 是否为快照上报模式（供队列出队与周期校验分派）。
     pub fn is_snapshot(&self) -> bool {
         self.report_mode == ReportMode::Snapshot
+    }
+
+    /// 实际发布主题列表：主主题在前，附加主题去重、去空并按上限截断。
+    ///
+    /// 仅在配置了附加主题时返回多条；旧配置 / 未配置时恒为单元素 `[topic]`，保持原行为。
+    pub fn data_topics(&self) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        let main = self.topic.trim();
+        if !main.is_empty() {
+            out.push(main.to_string());
+        }
+        let mut extra_count = 0usize;
+        for t in &self.extra_topics {
+            let t = t.trim();
+            if t.is_empty() || out.iter().any(|x| x == t) {
+                continue;
+            }
+            if extra_count >= MAX_MQTT_EXTRA_TOPICS {
+                break;
+            }
+            out.push(t.to_string());
+            extra_count += 1;
+        }
+        out
     }
 }
 
@@ -157,6 +191,7 @@ impl Default for MqttConfig {
             enabled: false,
             broker: "tcp://localhost:1883".to_string(),
             topic: "factory/line1".to_string(),
+            extra_topics: Vec::new(),
             publish_interval: 5,
             qos: 1,
             keep_alive: Some(30),
@@ -166,10 +201,11 @@ impl Default for MqttConfig {
             compression: None,
             compression_threshold: None,
             resume_rate_limit: None,
-            payload_template: None,
             tls: None,
             reconnect_backoff: default_reconnect_backoff(),
             report_mode: ReportMode::Stream,
+            gateway_id: String::new(),
+            opt_fields: PayloadOptFields::default(),
         }
     }
 }
@@ -337,5 +373,32 @@ mod tests {
         );
         cfg.qos = 1;
         assert!(cfg.validate().is_ok(), "qos=1 是唯一合法值");
+    }
+    #[test]
+    fn data_topics_dedupes_and_caps_extra_topics() {
+        let mut cfg = MqttConfig {
+            topic: " main/data ".into(),
+            extra_topics: vec![
+                "".into(),
+                "main/data".into(),
+                " extra/one ".into(),
+                "extra/one".into(),
+                "extra/two".into(),
+            ],
+            ..Default::default()
+        };
+        assert_eq!(
+            cfg.data_topics(),
+            vec!["main/data", "extra/one", "extra/two"]
+        );
+
+        cfg.topic = String::new();
+        cfg.extra_topics = Vec::new();
+        assert!(cfg.data_topics().is_empty(), "无任何主题时返回空列表");
+
+        cfg.topic = "main".into();
+        cfg.extra_topics = (0..12).map(|i| format!("extra/{i}")).collect();
+        let topics = cfg.data_topics();
+        assert_eq!(topics.len(), 1 + MAX_MQTT_EXTRA_TOPICS);
     }
 }

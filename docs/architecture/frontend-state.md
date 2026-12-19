@@ -66,7 +66,7 @@ ESLint 规则会 warn 新增的模块级 ref，防止无意中引入新的全局
 | `useFavorites` | `favorites` | 收藏列表跨页面共享（Realtime + 列表页），localStorage 持久化 |
 | `useDashboardLayout` | `sections` | 仪表盘布局用户偏好，跨组件共享，localStorage 持久化 |
 | `useStepSequences` | 序列与当前选择 | 跨 tab 切换保持，且避免多实例各自挂 watch 重复写盘（同 `useFavorites` 约定） |
-| `useWebhook` | `webhookUrl`, `notifyRetryQueue` | Webhook 配置跨页面共享（设置页 + 通知触发），localStorage 持久化；队列仅限本机浏览器通知，非设备端死信 |
+| `useWebhook` | `webhookUrl`, `notifyRetryQueue` | Webhook 配置跨页面共享（设置页 + 通知触发），localStorage 持久化；队列仅限本机浏览器通知，与网关侧队列无关 |
 
 > **全局请求日志不在此表**：它已迁为 Pinia store `src/stores/requestLog.ts`（内部用 `shallowRef` + `triggerRef` 管理），没有对应的 `useRequestLog` composable。
 >

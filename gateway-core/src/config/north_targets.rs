@@ -175,6 +175,35 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                 } else if topic.contains('#') || topic.contains('+') {
                     errors.push(format!("{tag} 的 MQTT 发布主题不能包含通配符 # 或 +"));
                 }
+                let extras = extra_topics_from_target(t);
+                if extras.len() > super::MAX_MQTT_EXTRA_TOPICS {
+                    errors.push(format!(
+                        "{tag} 的 MQTT 附加发布主题最多 {} 个，当前 {}",
+                        super::MAX_MQTT_EXTRA_TOPICS,
+                        extras.len()
+                    ));
+                }
+                let mut seen_topics = std::collections::HashSet::new();
+                let main_topic = topic.trim();
+                if !main_topic.is_empty() {
+                    seen_topics.insert(main_topic);
+                }
+                for (j, extra) in extras.iter().enumerate() {
+                    let label = format!("{tag} 的 MQTT 附加主题[{}]", j + 1);
+                    if extra.chars().any(char::is_whitespace) {
+                        errors.push(format!("{label} 不能包含空格"));
+                    } else if !extra.is_ascii() {
+                        errors.push(format!("{label} 只能用英文、数字和符号，不能包含中文"));
+                    } else if extra.contains('#') || extra.contains('+') {
+                        errors.push(format!("{label} 不能包含通配符 # 或 +"));
+                    } else if !seen_topics.insert(extra.as_str()) {
+                        if extra == main_topic {
+                            errors.push(format!("{label} 不能与主发布主题相同"));
+                        } else {
+                            errors.push(format!("{label} 重复：{extra}"));
+                        }
+                    }
+                }
             } else {
                 let path = t
                     .opts
@@ -258,6 +287,34 @@ fn opt_str<'a>(t: &'a NorthTargetConfig, proto: &str, key: &str) -> &'a str {
         .unwrap_or("")
 }
 
+/// 读取目标 `opts.MQTT.extraTopics`（前端附加发布主题列表）：数组为主，兼容换行 / 逗号分隔字符串。
+/// 返回去首尾空白后的原始条目（保留重复项，供校验阶段报错；运行时映射再统一去重截断）。
+fn extra_topics_from_target(t: &NorthTargetConfig) -> Vec<String> {
+    let raw = t.opts.get("MQTT").and_then(|o| o.get("extraTopics"));
+    match raw {
+        Some(Value::Array(items)) => items
+            .iter()
+            .filter_map(Value::as_str)
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(ToString::to_string)
+            .collect(),
+        Some(Value::String(s)) => s
+            .split(['\n', ',', ';'])
+            .map(str::trim)
+            .filter(|x| !x.is_empty())
+            .map(ToString::to_string)
+            .collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// 读取目标 `opts[proto].optFields`（前端「数据格式」可选字段勾选）；
+/// 旧配置缺失时返回全开默认值。
+fn opt_fields(t: &NorthTargetConfig, proto: &str) -> super::PayloadOptFields {
+    super::PayloadOptFields::from_target_value(t.opts.get(proto).and_then(|o| o.get("optFields")))
+}
+
 /// 把北向多目标映射到现有「单 MQTT + 单 Webhook」运行配置节。
 ///
 /// 只映射第一条启用目标；没有启用的对应协议目标时停用该运行通道。
@@ -280,6 +337,14 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
             if !topic.is_empty() {
                 cfg.mqtt.topic = topic.to_string();
             }
+            // 同 Broker 多主题扇出：主主题之外再发往附加主题（去空、去重、按上限截断；
+            // 数据格式与 seq 完全一致，共用同一 MQTT 连接与 QoS1）
+            let mut extra: Vec<String> = extra_topics_from_target(t);
+            extra.retain(|x| x != topic);
+            let mut seen_extra = std::collections::HashSet::new();
+            extra.retain(|x| seen_extra.insert(x.clone()));
+            extra.truncate(super::MAX_MQTT_EXTRA_TOPICS);
+            cfg.mqtt.extra_topics = extra;
             // 后端仅支持 QoS1（validate_qos 强制 1），与目标页 QoS 选择保持兼容
             cfg.mqtt.qos = 1;
             cfg.mqtt.keep_alive = opt_str(t, "MQTT", "keep")
@@ -306,9 +371,13 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
             } else {
                 cfg.mqtt.tls = None;
             }
+            // 客户端 ID 作为上送报文 gwId；可选字段开关控制 JSON 报文裁剪
+            cfg.mqtt.gateway_id = opt_str(t, "MQTT", "clientId").trim().to_string();
+            cfg.mqtt.opt_fields = opt_fields(t, "MQTT");
         }
         None => {
             cfg.mqtt.enabled = false;
+            cfg.mqtt.extra_topics.clear();
         }
     }
 
@@ -370,6 +439,14 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
                 })
                 .unwrap_or(8);
             let old = cfg.webhook.clone().unwrap_or_default();
+            // Webhook 目标没有客户端 ID 字段：网关标识沿用启用的 MQTT 目标（客户端 ID），
+            // 保证两条上送通道的 gwId 一致；可选字段开关按 Webhook 自己的勾选独立生效。
+            let explicit_gw = opt_str(t, "Webhook", "clientId").trim();
+            let gateway_id = if !explicit_gw.is_empty() {
+                explicit_gw.to_string()
+            } else {
+                cfg.mqtt.gateway_id.clone()
+            };
             cfg.webhook = Some(crate::config::WebhookConfig {
                 enabled: true,
                 url,
@@ -378,6 +455,8 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
                 batch_size: old.batch_size.max(1),
                 interval_ms: old.interval_ms.max(1),
                 max_retries: retries,
+                gateway_id,
+                opt_fields: opt_fields(t, "Webhook"),
             });
         }
         None => {
@@ -454,6 +533,54 @@ mod tests {
         );
         assert_eq!(wh.timeout_secs, 5);
         assert_eq!(wh.max_retries, 2);
+        // 未配置 optFields 时默认全开（保持全量字段）
+        assert_eq!(
+            cfg.mqtt.opt_fields,
+            crate::config::PayloadOptFields::default()
+        );
+        assert_eq!(wh.opt_fields, crate::config::PayloadOptFields::default());
+    }
+
+    #[test]
+    fn opt_fields_and_client_id_are_mapped_from_targets() {
+        let mut mqtt = target("mqtt", "MQTT", true);
+        mqtt.opts["MQTT"]["clientId"] = serde_json::json!("gw_line1");
+        mqtt.opts["MQTT"]["optFields"] = serde_json::json!({
+            "devName": false,
+            "latest": false,
+            "sendTs": false,
+            "pointName": false,
+            "unit": false,
+            "sampleTs": false,
+            "quality": false
+        });
+        let mut hook = target("hook", "Webhook", true);
+        hook.opts["Webhook"]["optFields"] = serde_json::json!({"unit": false, "quality": false});
+        let mut cfg = GatewayConfig {
+            north_targets: vec![mqtt, hook],
+            ..Default::default()
+        };
+        apply_effective_north_targets(&mut cfg);
+        assert_eq!(cfg.mqtt.gateway_id, "gw_line1");
+        assert_eq!(
+            cfg.mqtt.opt_fields,
+            crate::config::PayloadOptFields {
+                dev_name: false,
+                latest: false,
+                send_ts: false,
+                point_name: false,
+                unit: false,
+                sample_ts: false,
+                quality: false,
+            }
+        );
+        let wh = cfg.webhook.as_ref().expect("webhook mapped");
+        // Webhook 网关标识沿用 MQTT 目标客户端 ID
+        assert_eq!(wh.gateway_id, "gw_line1");
+        // Webhook 勾选独立生效，未选中的项保持默认 true
+        assert!(!wh.opt_fields.unit);
+        assert!(!wh.opt_fields.quality);
+        assert!(wh.opt_fields.dev_name && wh.opt_fields.point_name);
     }
 
     #[test]
@@ -469,5 +596,58 @@ mod tests {
         apply_effective_north_targets(&mut cfg);
         assert!(!cfg.mqtt.enabled);
         assert!(!cfg.webhook.as_ref().unwrap().enabled);
+    }
+    #[test]
+    fn extra_topics_are_validated_and_mapped_to_runtime() {
+        let mut t = target("fanout", "MQTT", true);
+        t.opts = serde_json::json!({"MQTT": {
+            "topic": "factory/data",
+            "extraTopics": ["factory/data", "backup/data", "backup/data", "warehouse/data", ""]
+        }});
+        // 主主题重复 / 列表内重复必须被校验拦截
+        let errs = validate_north_targets(std::slice::from_ref(&t));
+        assert!(!errs.is_empty(), "重复的附加主题应被拒绝: {errs:?}");
+
+        // 合法配置映射到运行时 MqttConfig（允许旧字符串格式并按换行拆分）
+        let mut ok = target("fanout-ok", "MQTT", true);
+        ok.opts = serde_json::json!({"MQTT": {
+            "topic": "factory/data",
+            "extraTopics": ["backup/data", "warehouse/data", "backup/data"]
+        }});
+        // 上面带一个重复项，校验仍应失败；改成无重复后再验证通过并映射
+        assert!(!validate_north_targets(std::slice::from_ref(&ok)).is_empty());
+        ok.opts = serde_json::json!({"MQTT": {
+            "topic": "factory/data",
+            "extraTopics": [" main", "backup/data", "warehouse/data"]
+        }});
+        ok.opts["MQTT"]["extraTopics"] = serde_json::json!(["backup/data", "warehouse/data"]);
+        assert!(validate_north_targets(std::slice::from_ref(&ok)).is_empty());
+        let mut cfg = GatewayConfig {
+            north_targets: vec![ok],
+            ..Default::default()
+        };
+        apply_effective_north_targets(&mut cfg);
+        assert_eq!(
+            cfg.mqtt.extra_topics,
+            vec!["backup/data".to_string(), "warehouse/data".to_string()]
+        );
+
+        // 通配符 / 中文 / 超过上限应被拒绝
+        let mut bad = target("bad", "MQTT", true);
+        bad.opts = serde_json::json!({"MQTT": {"topic": "t/1", "extraTopics": ["t/#"]}});
+        assert!(!validate_north_targets(&[bad]).is_empty());
+        let mut legacy_str = target("str", "MQTT", true);
+        legacy_str.opts = serde_json::json!({"MQTT": {"topic": "t/1", "extraTopics": "t/2
+t/3"}});
+        assert!(validate_north_targets(&[legacy_str.clone()]).is_empty());
+        let mut cfg = GatewayConfig {
+            north_targets: vec![legacy_str],
+            ..Default::default()
+        };
+        apply_effective_north_targets(&mut cfg);
+        assert_eq!(
+            cfg.mqtt.extra_topics,
+            vec!["t/2".to_string(), "t/3".to_string()]
+        );
     }
 }

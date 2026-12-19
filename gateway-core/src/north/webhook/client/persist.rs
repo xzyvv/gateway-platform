@@ -203,19 +203,35 @@ impl WebhookClient {
             return Ok(());
         }
         let timer = self.outbox_persist_timing.start();
-        let payload = match serde_json::to_vec(chunk) {
-            Ok(v) => v,
-            Err(e) => {
-                timer.finish(true);
-                tracing::error!(
-                    "webhook serialize failed, {} points dropped: {}",
-                    chunk.len(),
-                    e
-                );
-                return Err(ChunkPersistError::Fatal(GatewayError::Message(format!(
-                    "webhook serialize failed: {}",
-                    e
-                ))));
+        let inputs: Vec<crate::north::payload::PayloadInput<'_>> = chunk
+            .iter()
+            .map(|dp| crate::north::payload::PayloadInput {
+                device_id: dp.device_id.as_str(),
+                point_id: dp.point_id.as_str(),
+                value: dp.value,
+                quality: dp.quality.as_str(),
+                quality_reason: dp.quality_reason.as_str(),
+                source_ts: dp.source_ts,
+                timestamp: dp.timestamp,
+                value_text: dp.value_text.clone().filter(|s| !s.is_empty()),
+            })
+            .collect();
+        let payload = {
+            let meta = self.payload_meta.read();
+            match crate::north::payload::build_payload(&inputs, &meta, &self.payload_seq) {
+                Ok(v) => v,
+                Err(e) => {
+                    timer.finish(true);
+                    tracing::error!(
+                        "webhook serialize failed, {} points dropped: {}",
+                        chunk.len(),
+                        e
+                    );
+                    return Err(ChunkPersistError::Fatal(GatewayError::Message(format!(
+                        "webhook serialize failed: {}",
+                        e
+                    ))));
+                }
             }
         };
         // Bug C17: 不能用裸 timestamp_millis()（同毫秒两批会撞唯一索引被丢弃）。

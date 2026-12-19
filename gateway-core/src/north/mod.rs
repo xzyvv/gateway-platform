@@ -8,10 +8,10 @@ pub mod dispatch;
 pub mod feed;
 pub mod mqtt;
 pub mod outbox_monitor;
+pub mod payload;
 pub mod server;
 pub mod server_adapters;
 pub mod sim_consumer;
-pub mod template;
 pub mod webhook;
 
 pub use dispatch::NorthDispatcher;

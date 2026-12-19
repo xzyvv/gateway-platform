@@ -35,6 +35,9 @@ fn device(id: &str, bus: &str) -> DeviceConfig {
         address_map: None,
         interval: None,
         byte_order: None,
+        meter_type: None,
+        pt_ratio: None,
+        ct_ratio: None,
     }
 }
 

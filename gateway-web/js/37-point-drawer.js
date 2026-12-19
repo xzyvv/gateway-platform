@@ -352,6 +352,8 @@ function saveDrawer(){
   const pidErr = checkPid(devId, pidVal, p);
   if(pidErr){ markPidError(true, pidErr); toast(pidErr); return; }
   markPidError(false);
+  const adv = readPointAdvanced();
+  if(!adv.ok){ toast(adv.msg); if(adv.sel && $(adv.sel)){ $(adv.sel).classList.add('bad'); $(adv.sel).focus(); } return; }
   /* 全部校验通过后一次性写回；改名先记旧名，报警 / 上送规则稍后跟随改名（约束 35） */
   const oldName = p.name;
   const next = {
@@ -372,6 +374,7 @@ function saveDrawer(){
   };
   next.wr = next.perm === 'r' ? 'r' : 'w';
   Object.assign(p, next);
+  applyPointAdvanced(p, adv.fields);
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   /* 只重绘这一行：整表重建会把其它行的状态与搜索定位一起推倒 */
   if(!refreshPointRow(devId, i)) renderPoints(devId);
@@ -474,7 +477,10 @@ function commitPendingPoint(){
   const nPidErr = checkPid(pp.devId, nPid, null);
   if(nPidErr){ markPidError(true, nPidErr); toast(nPidErr); return; }
   markPidError(false);
+  const nAdv = readPointAdvanced();
+  if(!nAdv.ok){ toast(nAdv.msg); if(nAdv.sel && $(nAdv.sel)){ $(nAdv.sel).classList.add('bad'); $(nAdv.sel).focus(); } return; }
   p.pid = nPid;
+  applyPointAdvanced(p, nAdv.fields);
   list.push(p);
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   pendingPoint = null;
@@ -728,6 +734,60 @@ function selectPoint(tr){
   renderEffScale(tr.dataset.dev, p.unit, p.scale);
   if(typeof refreshLogForPointChange === 'function') refreshLogForPointChange();
 }
+/* 采集 / 换算 / 报警 / 写入扩展字段：读表单并校验，返回 {ok, fields} 或 {ok:false, msg, sel}。
+   这些字段后端 PointConfig 全部支持，保存时由 live bridge 写回并落盘。 */
+function readPointAdvanced(){
+  const val = id => { const el = $('#' + id); return el ? String(el.value == null ? '' : el.value).trim() : ''; };
+  const num = (id, label, opt) => {
+    const s = val(id);
+    if(s === '') return opt && opt.optional ? { empty:true, ok:true } : { ok:false, msg: label + '不能为空', sel:'#' + id };
+    if(!/^-?\d+(\.\d+)?$/.test(s) && !/^\.\d+$/.test(s)) return { ok:false, msg: label + '必须是数字', sel:'#' + id };
+    const n = Number(s);
+    if(!isFinite(n)) return { ok:false, msg: label + '不是有效数字', sel:'#' + id };
+    if(opt && opt.int && !Number.isInteger(n)) return { ok:false, msg: label + '必须是整数', sel:'#' + id };
+    if(opt && opt.min != null && n < opt.min) return { ok:false, msg: label + '必须 ≥ ' + opt.min, sel:'#' + id };
+    if(opt && opt.max != null && n > opt.max) return { ok:false, msg: label + '必须 ≤ ' + opt.max, sel:'#' + id };
+    if(opt && opt.gt0 && !(n > 0)) return { ok:false, msg: label + '必须大于 0', sel:'#' + id };
+    return { ok:true, n: n, text: s };
+  };
+  const iv = num('dInterval', '采集周期', { int:true, min:1, max:86400 });
+  if(!iv.ok) return { ok:false, msg: iv.msg, sel: iv.sel };
+  const to = num('dTimeout', '单点超时', { int:true, min:1, max:600000, optional:true });
+  if(!to.ok) return { ok:false, msg: to.msg, sel: to.sel };
+  const off = num('dOffset', '偏移量', {});
+  if(!off.ok) return { ok:false, msg: off.msg, sel: off.sel };
+  const db = num('dDeadband', '死区', { min:0 });
+  if(!db.ok) return { ok:false, msg: db.msg, sel: db.sel };
+  const ct = num('dCt', 'CT 变比', { gt0:true, optional:true });
+  if(!ct.ok) return { ok:false, msg: ct.msg, sel: ct.sel };
+  const pt = num('dPt', 'PT 变比', { gt0:true, optional:true });
+  if(!pt.ok) return { ok:false, msg: pt.msg, sel: pt.sel };
+  const hi = num('dAlarmHi', '报警高限', { optional:true });
+  if(!hi.ok) return { ok:false, msg: hi.msg, sel: hi.sel };
+  const lo = num('dAlarmLo', '报警低限', { optional:true });
+  if(!lo.ok) return { ok:false, msg: lo.msg, sel: lo.sel };
+  const wmin = num('dWriteMin', '写入下限', { optional:true });
+  if(!wmin.ok) return { ok:false, msg: wmin.msg, sel: wmin.sel };
+  const wmax = num('dWriteMax', '写入上限', { optional:true });
+  if(!wmax.ok) return { ok:false, msg: wmax.msg, sel: wmax.sel };
+  const formula = val('dFormula');
+  return { ok:true, fields:{
+    interval: String(iv.n), timeout: to.empty ? '' : String(to.n),
+    offset: String(off.n), deadband: String(db.n),
+    ct: ct.empty ? '' : String(ct.n), pt: pt.empty ? '' : String(pt.n),
+    formula: formula,
+    onChange: val('dOnChange') === '1',
+    alarmHi: hi.empty ? '' : String(hi.n), alarmLo: lo.empty ? '' : String(lo.n),
+    writeMin: wmin.empty ? '' : String(wmin.n), writeMax: wmax.empty ? '' : String(wmax.n)
+  } };
+}
+/* 把校验通过的扩展字段写回前端点位模型 */
+function applyPointAdvanced(p, f){
+  if(!p || !f) return;
+  p.interval = f.interval; p.timeout = f.timeout; p.offset = f.offset; p.deadband = f.deadband;
+  p.ct = f.ct; p.pt = f.pt; p.formula = f.formula; p.onChange = f.onChange;
+  p.alarmHi = f.alarmHi; p.alarmLo = f.alarmLo; p.writeMin = f.writeMin; p.writeMax = f.writeMax;
+}
 /* 用一个点位对象填充抽屉表单（选中已有测点 / 新建草稿共用） */
 function fillDrawer(p){
   applyDrawerReadonly(false);
@@ -748,6 +808,20 @@ function fillDrawer(p){
   $('#dScale').value = p.scale;
   $('#dEnabled').value = p.en === false ? '0' : '1';
   $('#dPerm').value = p.perm === 'rw' ? '读写' : (p.perm === 'w' ? '只写' : '只读');
+  /* 采集 / 换算 / 报警 / 写入扩展字段回填：旧模型缺字段时回落默认值 */
+  const txt = v => (v === undefined || v === null) ? '' : String(v);
+  $('#dInterval').value = txt(p.interval) === '' ? '1' : txt(p.interval);
+  $('#dTimeout').value = txt(p.timeout);
+  $('#dOffset').value = txt(p.offset) === '' ? '0' : txt(p.offset);
+  $('#dDeadband').value = txt(p.deadband) === '' ? '0' : txt(p.deadband);
+  $('#dCt').value = txt(p.ct);
+  $('#dPt').value = txt(p.pt);
+  $('#dFormula').value = txt(p.formula);
+  $('#dOnChange').value = p.onChange ? '1' : '0';
+  $('#dAlarmHi').value = txt(p.alarmHi);
+  $('#dAlarmLo').value = txt(p.alarmLo);
+  $('#dWriteMin').value = txt(p.writeMin);
+  $('#dWriteMax').value = txt(p.writeMax);
   /* 虚拟点位：切字段组并回填 源寄存器 / 公式（普通点位则收起虚拟区、还原协议字段） */
   applyVirtFields(!!p.virt);
   if(p.virt){

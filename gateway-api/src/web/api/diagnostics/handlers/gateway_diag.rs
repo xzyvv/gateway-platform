@@ -11,8 +11,6 @@ use std::time::Duration;
 
 use axum::extract::State;
 use axum::Json;
-use futures::future::join_all;
-use gateway_core::config::BusConfig;
 use gateway_core::engine::monitor::host;
 use serde::Serialize;
 use ts_rs::TS;
@@ -33,16 +31,6 @@ pub struct NetInterface {
     /// 发送字节数
     #[ts(type = "number")]
     pub tx: i64,
-}
-
-/// 串口状态
-#[derive(Debug, Clone, Serialize, TS)]
-#[ts(export)]
-pub struct SerialPort {
-    pub name: String,
-    /// 状态：ok / error
-    pub status: String,
-    pub desc: String,
 }
 
 /// 网关自诊断报告
@@ -70,7 +58,6 @@ pub struct GatewayDiag {
     /// gatewayd 进程运行时长（人类可读字符串）
     pub process_uptime_str: String,
     pub net_interfaces: Vec<NetInterface>,
-    pub serial_ports: Vec<SerialPort>,
     /// 系统平均负载（1 分钟；Windows 无此概念）
     pub load_avg: Option<f64>,
     /// 进程数
@@ -78,10 +65,8 @@ pub struct GatewayDiag {
 }
 
 pub(crate) async fn get_gateway_diag(
-    State(state): State<Arc<AppState>>,
+    State(_state): State<Arc<AppState>>,
 ) -> Result<Json<ApiResponse<GatewayDiag>>, ApiError> {
-    let cfg = state.config.load_full();
-
     // CPU 使用率是区间量：首次采样只能建立基线，且 Windows 计数器约 15ms 才推进一次，
     // 并发请求可能落在同一 tick。此时短暂等待后复采，最多 3 轮，避免首屏 CPU 显示「—」。
     let mut metrics = host::collect();
@@ -117,7 +102,6 @@ pub(crate) async fn get_gateway_diag(
         process_uptime_secs: process_uptime,
         process_uptime_str: format_uptime(Some(process_uptime)),
         net_interfaces,
-        serial_ports: collect_serial_ports(&cfg.buses).await,
         load_avg: metrics.load_avg_1m.map(|v| (v * 100.0).round() / 100.0),
         processes: metrics.process_count,
     })))
@@ -147,120 +131,5 @@ fn format_uptime(secs: Option<u64>) -> String {
         format!("{hours}小时 {minutes}分")
     } else {
         format!("{minutes}分")
-    }
-}
-
-/// 总线端点状态：TCP 端点做一次带超时的连接探测，本地串口查设备节点是否存在。
-///
-/// 历史实现按「序号 + 时间片」伪随机给出 ok/error，与设备实际状态无关。
-/// 探测超时 300ms，探测并发进行，总线数量有限（通常 < 10），不构成开销。
-async fn collect_serial_ports(buses: &[BusConfig]) -> Vec<SerialPort> {
-    const PROBE_TIMEOUT: Duration = Duration::from_millis(300);
-
-    let probes = buses.iter().map(|bus| {
-        let tcp_addr = bus
-            .tcp_addr
-            .as_ref()
-            .map(|a| a.trim().to_string())
-            .filter(|a| !a.is_empty());
-        let port_name = bus.port_name.clone();
-        async move {
-            match tcp_addr {
-                Some(addr) => {
-                    let reachable =
-                        tokio::time::timeout(PROBE_TIMEOUT, tokio::net::TcpStream::connect(&addr))
-                            .await
-                            .map(|result| result.is_ok())
-                            .unwrap_or(false);
-                    SerialPort {
-                        name: addr,
-                        status: if reachable { "ok" } else { "error" }.to_string(),
-                        desc: if reachable {
-                            "连接成功"
-                        } else {
-                            "连接失败"
-                        }
-                        .to_string(),
-                    }
-                }
-                None => {
-                    // 本地串口：设备节点存在即认为可用（Linux /dev/ttySx）。
-                    // Windows 的 COMx 需要 `\\.\` 前缀，此处不做特殊处理，如实报不可用。
-                    let exists = std::path::Path::new(&port_name).exists();
-                    SerialPort {
-                        name: port_name,
-                        status: if exists { "ok" } else { "error" }.to_string(),
-                        desc: if exists { "正常" } else { "设备不存在" }.to_string(),
-                    }
-                }
-            }
-        }
-    });
-    join_all(probes).await
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn bus_with_port(port_name: &str) -> BusConfig {
-        BusConfig {
-            port_name: port_name.to_string(),
-            ..BusConfig::default()
-        }
-    }
-
-    fn bus_with_tcp(addr: &str) -> BusConfig {
-        BusConfig {
-            tcp_addr: Some(addr.to_string()),
-            ..BusConfig::default()
-        }
-    }
-
-    #[tokio::test]
-    async fn missing_local_port_is_reported_as_error() {
-        let ports = collect_serial_ports(&[bus_with_port("/dev/definitely-not-a-real-port")]).await;
-
-        assert_eq!(ports.len(), 1);
-        assert_eq!(ports[0].name, "/dev/definitely-not-a-real-port");
-        assert_eq!(ports[0].status, "error");
-        assert_eq!(ports[0].desc, "设备不存在");
-    }
-
-    #[tokio::test]
-    async fn existing_local_path_is_reported_as_ok() {
-        // 用当前目录代表「设备节点存在」的路径，避免依赖平台相关的 /dev
-        let ports = collect_serial_ports(&[bus_with_port(".")]).await;
-
-        assert_eq!(ports.len(), 1);
-        assert_eq!(ports[0].status, "ok");
-        assert_eq!(ports[0].desc, "正常");
-    }
-
-    #[tokio::test]
-    async fn refused_tcp_endpoint_is_reported_as_error() {
-        let ports = collect_serial_ports(&[bus_with_tcp("127.0.0.1:1")]).await;
-
-        assert_eq!(ports.len(), 1);
-        assert_eq!(ports[0].status, "error");
-        assert_eq!(ports[0].desc, "连接失败");
-    }
-
-    #[tokio::test]
-    async fn listening_tcp_endpoint_is_reported_as_ok() {
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let addr = listener.local_addr().unwrap().to_string();
-
-        let ports = collect_serial_ports(&[bus_with_tcp(&addr)]).await;
-
-        assert_eq!(ports.len(), 1);
-        assert_eq!(ports[0].name, addr);
-        assert_eq!(ports[0].status, "ok");
-        assert_eq!(ports[0].desc, "连接成功");
-    }
-
-    #[tokio::test]
-    async fn empty_bus_list_yields_no_ports() {
-        assert!(collect_serial_ports(&[]).await.is_empty());
     }
 }

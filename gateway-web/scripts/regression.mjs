@@ -740,41 +740,16 @@ async function runTests(baseUrl, fixedToken) {
     check('P2-B GET /api/north/status 返回通道与汇总',
       ns.status === 200 && Array.isArray(nsd.channels) && nsd.channels.some((c) => c && c.name === 'mqtt') && nsd.aggregated && typeof nsd.healthy === 'boolean',
       `status=${ns.status} channels=${(nsd.channels || []).length} healthy=${nsd.healthy}`);
-    const dl = await api('GET', '/api/north/dead-letters?protocol=http&limit=5');
-    const dld = dataOf(dl) || {};
-    check('P2-B GET /api/north/dead-letters 返回分页结构',
-      dl.status === 200 && Array.isArray(dld.items) && typeof dld.total === 'number' && dld.protocol === 'http',
-      `status=${dl.status} total=${dld.total} items=${(dld.items || []).length}`);
+    const ct = await api('POST', '/api/north/connectivity-test', { host: '127.0.0.1', port: 1, timeout_ms: 500 });
+    const ctd = dataOf(ct) || {};
+    check('P2-B POST /api/north/connectivity-test 返回探测结果结构',
+      ct.status === 200 && typeof ctd.ok === 'boolean' && Array.isArray(ctd.resolved_addresses) && typeof ctd.latency_ms === 'number',
+      `status=${ct.status} ok=${ctd.ok} latency=${ctd.latency_ms}`);
     const wt = await api('POST', '/api/webhook/test', { url: 'http://127.0.0.1:1/hook', method: 'POST', headers: {}, body: '{}' });
     const wtd = dataOf(wt) || {};
     check('P2-B POST /api/webhook/test 返回测试结果结构',
       wt.status === 200 && typeof wtd.ok === 'boolean' && typeof wtd.latency === 'number' && typeof wtd.status === 'number',
       `status=${wt.status} ok=${wtd.ok} latency=${wtd.latency}`);
-  }
-  {
-    const uc = await api('GET', '/api/uplink/config');
-    const ucd = dataOf(uc) || {};
-    check('P2-B GET /api/uplink/config 返回 enabled/template',
-      uc.status === 200 && typeof ucd.enabled === 'boolean' && typeof ucd.template === 'string',
-      `enabled=${ucd.enabled} len=${(ucd.template || '').length}`);
-    const uv = await api('GET', '/api/uplink/vars');
-    const uvd = dataOf(uv) || [];
-    check('P2-B GET /api/uplink/vars 返回变量清单', uv.status === 200 && Array.isArray(uvd) && uvd.length >= 5 && uvd.every((v) => v && v.name),
-      `status=${uv.status} count=${uvd.length}`);
-    const ut = await api('POST', '/api/uplink/test', { template: '{"value":${value}}', vars: { value: 42 }, send: false });
-    const utd = dataOf(ut) || {};
-    check('P2-B POST /api/uplink/test send=false 渲染预览',
-      ut.status === 200 && utd.ok === true && utd.rendered === '{"value":42}' && !utd.publish,
-      `status=${ut.status} ok=${utd.ok} rendered=${utd.rendered}`);
-    const origTpl = ucd.template || '';
-    const saveUp = await api('POST', '/api/uplink/config', { enabled: true, template: '{"v":${value}}' });
-    const saveUpd = dataOf(saveUp) || {};
-    check('P2-B POST /api/uplink/config 保存模板并热重载',
-      saveUp.status === 200 && saveUpd.enabled === true && saveUpd.template === '{"v":${value}}',
-      `status=${saveUp.status} enabled=${saveUpd.enabled}`);
-    await api('POST', '/api/uplink/config', { enabled: !!ucd.enabled, template: origTpl });
-    const uh = await api('GET', '/api/uplink/test/history?limit=5');
-    check('P2-B GET /api/uplink/test/history 返回数组', uh.status === 200 && Array.isArray(dataOf(uh)), `status=${uh.status}`);
   }
   {
     const protos = await api('GET', '/api/protocols');
@@ -919,7 +894,6 @@ async function runTests(baseUrl, fixedToken) {
       ['POST', '/api/point-tools/batch', []],
       ['GET', '/api/point-tools/address-index', undefined],
       ['GET', '/api/devices/points?ids=smoke.reg0', undefined],
-      ['GET', '/api/uplink/template/export', undefined],
       ['POST', '/api/config/diff', {}],
       ['POST', '/api/diagnostics/bus-load/refresh', undefined],
       ['GET', '/api/diagnostics/modbus-errors/issues', undefined],

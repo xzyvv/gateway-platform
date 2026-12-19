@@ -63,6 +63,50 @@ pub struct DeviceConfig {
     #[ts(optional)]
     #[ts(type = "string | null")]
     pub byte_order: Option<String>,
+
+    /// 计量类型（电表 / 水表 / 热量表 / 气表 / 其它）；缺省视为「其它」。
+    /// 仅「电表」会把设备级 PT / CT 变比作为默认值应用到未单独配置变比的点位。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meter_type: Option<String>,
+
+    /// 设备级 PT 变比默认值（None = 不应用）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[validate(custom(function = "validate_ratio"))]
+    pub pt_ratio: Option<f64>,
+
+    /// 设备级 CT 变比默认值（None = 不应用）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[validate(custom(function = "validate_ratio"))]
+    pub ct_ratio: Option<f64>,
+}
+
+/// 把设备级 PT / CT 变比默认值应用到未单独配置变比的点位（仅「电表」计量类型生效）。
+///
+/// 模板展开点位在 `expand_device` 中已按同一优先级处理；这里补足直配点位
+/// （`cfg.points` 且 `device_id` 指向设备）的变比继承，保证热重载与启动路径同口径。
+pub fn apply_device_ratio_defaults(points: &mut [PointConfig], devices: &[DeviceConfig]) {
+    if devices.is_empty() {
+        return;
+    }
+    let by_id: HashMap<&str, &DeviceConfig> = devices
+        .iter()
+        .filter(|d| !d.id.is_empty())
+        .map(|d| (d.id.as_str(), d))
+        .collect();
+    for p in points.iter_mut() {
+        let Some(dev) = p.device_id.as_deref().and_then(|id| by_id.get(id).copied()) else {
+            continue;
+        };
+        if dev.meter_type.as_deref() != Some("电表") {
+            continue;
+        }
+        if p.ct_ratio.is_none() {
+            p.ct_ratio = dev.ct_ratio;
+        }
+        if p.pt_ratio.is_none() {
+            p.pt_ratio = dev.pt_ratio;
+        }
+    }
 }
 
 /// 聚合配置（§3.6）

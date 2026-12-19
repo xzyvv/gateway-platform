@@ -42,16 +42,16 @@ impl GatewayRuntime {
     ) -> GatewayResult<Vec<String>> {
         let _lock = self.reload_lock.clone().lock_owned().await;
         let available: HashSet<String> = self.scheduler.collectors().keys().cloned().collect();
+        let meta_points = expanded_points.clone();
         let plan = self
             .scheduler
-            .prepare_points_reload(expanded_points.clone(), &HashSet::new(), &available)
+            .prepare_points_reload(expanded_points, &HashSet::new(), &available)
             .await
             .map_err(GatewayError::Config)?;
         self.scheduler.commit_points_reload(plan).await;
+        // 模板点位展开变化后刷新 MQTT 报文的测点名/单位快照
         if let Some(client) = self.mqtt.lock().as_ref() {
-            let enabled: Vec<PointConfig> =
-                expanded_points.into_iter().filter(|p| p.enabled).collect();
-            client.set_point_configs(enabled);
+            client.refresh_payload_points(&meta_points);
         }
         Ok(vec!["points reloaded online (template change)".to_string()])
     }
@@ -105,14 +105,17 @@ impl GatewayRuntime {
         let ntp_changed = old.ntp != new.ntp;
         let points_changed = old.points != new.points;
         let devices_changed = old.devices != new.devices;
-        // A5：MQTT 自定义模板的 point_name/unit 依赖点位元数据。先留一份展开且启用的
-        // 点位快照：MQTT 变更时注入新客户端，点位/设备变更时同步给现有客户端。
-        let mqtt_point_configs: Vec<PointConfig> = expanded_points
-            .iter()
-            .filter(|p| p.enabled)
-            .cloned()
-            .collect();
-        let sync_mqtt_point_configs = mqtt_changed || points_changed || devices_changed;
+
+        // 北向报文元数据（设备名/测点名/单位/可选字段开关）：
+        // MQTT 客户端重建或点位/设备变化时都需要刷新，必须在 expanded_points 被 move 前计算。
+        let payload_meta = if mqtt_changed || points_changed || devices_changed {
+            Some(crate::north::payload::PayloadMeta::from_mqtt_config(
+                new,
+                &expanded_points,
+            ))
+        } else {
+            None
+        };
 
         // 1. 总线与点位：总线变更时先准备新 manager/collector，再按新总线集合校验点位组。
         let (buses, points) = if buses_changed {
@@ -143,7 +146,7 @@ impl GatewayRuntime {
         // 2. MQTT：新客户端必须已连上 broker，否则整次保存失败（不再「静默保留旧客户端」）。
         let mqtt = if mqtt_changed {
             let prepared = self
-                .prepare_mqtt(new.mqtt.clone(), mqtt_point_configs.clone())
+                .prepare_mqtt(new.mqtt.clone(), payload_meta.clone())
                 .await?;
             notes.push("mqtt reloaded online".to_string());
             Some(prepared)
@@ -177,10 +180,10 @@ impl GatewayRuntime {
             buses,
             points,
             mqtt,
-            mqtt_point_configs: sync_mqtt_point_configs.then_some(mqtt_point_configs),
             ntp,
             convert,
             virtual_points,
+            payload_meta,
         })
     }
 
@@ -195,10 +198,10 @@ impl GatewayRuntime {
             buses,
             points,
             mqtt,
-            mqtt_point_configs,
             ntp,
             convert,
             virtual_points,
+            payload_meta,
         } = plan;
 
         let mut points = points;
@@ -226,10 +229,11 @@ impl GatewayRuntime {
                 tracing::info!("mqtt client reloaded (new client verified connected)");
             }
         }
-        if let Some(points) = mqtt_point_configs {
-            // 点位增删改或 MQTT 重载后刷新元数据快照；MQTT 未启用/被禁用时无可更新对象。
+        // 点位/设备/格式变化但 MQTT 客户端未重建（或重建后同批刷新）时，
+        // 把最新报文字段开关与名称/单位快照同步到当前客户端。
+        if let Some(meta) = payload_meta {
             if let Some(client) = self.mqtt.lock().as_ref() {
-                client.set_point_configs(points);
+                client.set_payload_meta(meta);
             }
         }
         if let Some(config) = ntp {
@@ -607,7 +611,7 @@ impl GatewayRuntime {
     async fn prepare_mqtt(
         &self,
         mqtt_config: MqttConfig,
-        point_configs: Vec<PointConfig>,
+        payload_meta: Option<crate::north::payload::PayloadMeta>,
     ) -> GatewayResult<PreparedMqtt> {
         if !mqtt_config.enabled {
             return Ok(PreparedMqtt {
@@ -642,9 +646,10 @@ impl GatewayRuntime {
         // 批次 B：MQTT 热重载重建客户端后必须重新注入转换引擎，
         // 否则新客户端 payload 丢失 enum 标签（value_text）。
         new_client.set_convert_engine(self.convert.clone());
-        // A5：热重载重建客户端后同样重新注入点位元数据，避免新客户端
-        // 模板里的 point_name/unit 重新变成空串。
-        new_client.set_point_configs(point_configs);
+        // 注入最新报文元数据（网关标识 / 可选字段开关 / 名称与单位）
+        if let Some(meta) = payload_meta {
+            new_client.set_payload_meta(meta);
+        }
 
         // 等待新客户端连接成功（最多 10 秒），此期间旧客户端仍在运行，上报不中断
         let connected = new_client

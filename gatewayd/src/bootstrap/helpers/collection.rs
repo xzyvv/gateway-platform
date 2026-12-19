@@ -210,6 +210,9 @@ pub(crate) fn expand_config_points(
             .map_err(|e| anyhow::anyhow!("expand devices failed: {}", e))?;
         all.extend(expanded);
     }
+    if let Some(devices) = &config.devices {
+        gateway_core::config::apply_device_ratio_defaults(&mut all, devices);
+    }
     Ok(all)
 }
 

@@ -1602,6 +1602,9 @@ fn inject_device(state: &Arc<gateway_api::web::AppState>) {
         address_map: None,
         interval: None,
         byte_order: None,
+        meter_type: None,
+        pt_ratio: None,
+        ct_ratio: None,
     }]);
     state.config.config.store(std::sync::Arc::new(cfg));
 }
@@ -1649,6 +1652,9 @@ fn inject_device_with(
         address_map: None,
         interval: None,
         byte_order: None,
+        meter_type: None,
+        pt_ratio: None,
+        ct_ratio: None,
     }]);
     state.config.config.store(std::sync::Arc::new(cfg));
 }

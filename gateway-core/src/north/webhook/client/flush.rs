@@ -1,4 +1,4 @@
-//! Webhook flush：从 outbox 取 pending 并逐条发送，按结果 ack / 退避 / 进死信。
+//! Webhook flush：从 outbox 取 pending 并逐条发送，按结果 ack / 退避 / 丢弃。
 //!
 //! 从 `client.rs` 拆出（C24 行数预算），行为不变。
 
@@ -22,6 +22,7 @@ fn prune_retry_states_for_insert(retries: &mut HashMap<i64, RetryState>, incomin
 }
 use super::*;
 use crate::north::mqtt::outbox::OutgoingMsg;
+use std::time::Instant;
 
 impl WebhookClient {
     /// 从 outbox 取出 pending 的 http 消息并发送。
@@ -106,7 +107,7 @@ impl WebhookClient {
                 let retries = self.retries.lock();
                 if let Some(st) = retries.get(&outbox_id) {
                     // E-5：attempts 已达上限但仍留在 in-memory 表里，说明上次删 outbox 行失败
-                    // （DB 故障）。此时必须**停止重试**：否则本轮及后续会无限重发死信。
+                    // （DB 故障）。此时必须**停止重试**：否则本轮及后续会无限重发已放弃的批次。
                     if st.attempts >= self.config.max_retries || now < st.next_at {
                         processed.push(false);
                         continue;
@@ -174,57 +175,63 @@ impl WebhookClient {
                     })
                     .await;
                     if attempts >= self.config.max_retries {
-                        // 达到尝试上限后本行在本进程内进入终态（转死信或抑制），
+                        // 达到尝试上限后本行在本进程内进入终态（丢弃或抑制），
                         // 不再需要后续轮次重试，允许游标越过它。
                         processed[idx] = true;
-                        // 达到尝试上限仍失败：移入**死信表**并删除 outbox 行，
-                        // 避免永久重试占满带宽。
-                        //
-                        // Bug P0-B2 原实现是直接 remove（物理删除，数据永久消失）。
-                        // 改为死信：这批数据在接收端修好（路径/鉴权/白名单）之后
-                        // 仍然可以人工重投，现场不必接受"丢一批"。
+                        // 达到尝试上限仍失败：直接删除 outbox 行，避免永久重试占满带宽。
                         tracing::error!(
-                            "webhook give up after {} attempts, moving outbox_id={} to dead letter",
+                            "webhook give up after {} attempts, dropping outbox_id={} (data lost)",
                             attempts,
                             outbox_id
                         );
-                        // r79-OBX1：give-up 路径递增 giveup 指标——区分「持续不可达
-                        // 重试用尽」与 4xx 直接拒」，便于告警分流。
+                        // r79-OBX1：give-up 路径递增 giveup/data_lost 指标——区分
+                        // 「持续不可达重试用尽」与「4xx 直接拒绝」，便于告警分流。
                         if let Some(m) = &self.metrics {
                             m.inc_webhook_giveup();
+                            m.inc_webhook_data_lost();
                         }
                         let outbox = self.outbox.clone();
-                        // E-5：只有 outbox 行确实搬走才重置 attempt 计数。搬移失败时保留
-                        // （attempts 已 >= 上限），由退避闸门永久跳过，避免死信无限重发。
-                        let moved = tokio::task::spawn_blocking(move || {
-                            outbox
-                                .lock()
-                                .move_to_dead_letter(outbox_id, "retry_exhausted")
-                        })
-                        .await;
-                        match moved {
-                            Ok(Ok(true)) => {
-                                if let Some(m) = &self.metrics {
-                                    m.add_dead_letter_moved(1);
-                                }
+                        let removed =
+                            tokio::task::spawn_blocking(move || outbox.lock().remove(outbox_id))
+                                .await;
+                        match removed {
+                            Ok(Ok(())) => {
                                 self.retries.lock().remove(&outbox_id);
                             }
-                            Ok(Ok(false)) => {
-                                // outbox 行已被并发 ack/删除，无需计数
-                                self.retries.lock().remove(&outbox_id);
+                            Ok(Err(e)) => {
+                                tracing::error!(
+                                    "webhook give-up: remove outbox_id={} failed: {} \
+                                     (attempt count kept, will not retry until restart)",
+                                    outbox_id,
+                                    e
+                                );
+                                let mut retries = self.retries.lock();
+                                prune_retry_states_for_insert(&mut retries, outbox_id);
+                                retries.insert(
+                                    outbox_id,
+                                    RetryState {
+                                        attempts: self.config.max_retries,
+                                        next_at: now,
+                                    },
+                                );
                             }
-                            Ok(Err(e)) => tracing::error!(
-                                "webhook give-up: move outbox_id={} to dead letter failed: {} \
-                                 (attempt count kept, will not retry until restart)",
-                                outbox_id,
-                                e
-                            ),
-                            Err(e) => tracing::error!(
-                                "webhook give-up: dead-letter join failed for outbox_id={}: {} \
-                                 (attempt count kept, will not retry until restart)",
-                                outbox_id,
-                                e
-                            ),
+                            Err(e) => {
+                                tracing::error!(
+                                    "webhook give-up: remove join failed for outbox_id={}: {} \
+                                     (attempt count kept, will not retry until restart)",
+                                    outbox_id,
+                                    e
+                                );
+                                let mut retries = self.retries.lock();
+                                prune_retry_states_for_insert(&mut retries, outbox_id);
+                                retries.insert(
+                                    outbox_id,
+                                    RetryState {
+                                        attempts: self.config.max_retries,
+                                        next_at: now,
+                                    },
+                                );
+                            }
                         }
                     } else {
                         tracing::warn!(
@@ -238,51 +245,29 @@ impl WebhookClient {
                 }
                 SendOutcome::Permanent(reason) => {
                     processed[idx] = true;
-                    // 4xx 永久失败：**移入死信表**而不是物理删除。
-                    //
-                    // 现场最常见的成因不是"数据无效"，而是接收端配置错误
-                    // （路径改了、Token 过期、IP 白名单变更）。这类问题修好后
-                    // 数据本可正常投递，原实现却直接丢弃，等于把一次配置失误
-                    // 变成一段永久的数据空洞。
-                    //
-                    // D6：原因直接取自本次 `send_once` 的返回值，不再读共享槽
-                    // `last_error`——那个槽是"全局最近一次错误"，同批次里后一条
-                    // 消息的失败会把它覆盖，导致先失败那条的死信 reason 指向别人。
+                    // 4xx 永久失败：重发也不会成功，直接删除 outbox 行，避免无限重发。
+                    // 原因取自本次 `send_once` 的返回值（D6），不读共享 `last_error`。
                     tracing::error!(
-                        "webhook permanent failure ({}), moving outbox_id={} to dead letter",
+                        "webhook permanent failure ({}), dropping outbox_id={} (data lost)",
                         reason,
                         outbox_id
                     );
                     // r79-OBX1：永久失败递增 data_lost 指标。
-                    // 语义已从「数据丢失」变为「数据进入死信（需人工处置）」，
-                    // 指标名保持不变以兼容既有 Grafana 面板。
                     if let Some(m) = &self.metrics {
                         m.inc_webhook_data_lost();
                     }
                     let outbox = self.outbox.clone();
-                    let reason_for_task = reason.clone();
-                    let moved = tokio::task::spawn_blocking(move || {
-                        outbox
-                            .lock()
-                            .move_to_dead_letter(outbox_id, &reason_for_task)
-                    })
-                    .await;
-                    // E-5：搬移成功才清 in-memory 重试状态；失败时保留 attempts 且标记为
-                    // 「已达上限」，退避闸门会永久跳过，避免 4xx 死信无限重发。
-                    match moved {
-                        Ok(Ok(true)) => {
-                            if let Some(m) = &self.metrics {
-                                m.add_dead_letter_moved(1);
-                            }
-                            self.retries.lock().remove(&outbox_id);
-                        }
-                        Ok(Ok(false)) => {
-                            // outbox 行已被并发 ack/删除，无需计数
+                    let removed =
+                        tokio::task::spawn_blocking(move || outbox.lock().remove(outbox_id)).await;
+                    // 删除成功才清 in-memory 重试状态；失败时标记「已达上限」，
+                    // 退避闸门会永久跳过，避免 4xx 行无限重发。
+                    match removed {
+                        Ok(Ok(())) => {
                             self.retries.lock().remove(&outbox_id);
                         }
                         Ok(Err(e)) => {
                             tracing::error!(
-                                "webhook permanent failure: dead-letter outbox_id={} failed: {}",
+                                "webhook permanent failure: remove outbox_id={} failed: {}",
                                 outbox_id,
                                 e
                             );
@@ -298,7 +283,7 @@ impl WebhookClient {
                         }
                         Err(e) => {
                             tracing::error!(
-                                "webhook permanent failure: dead-letter join failed for outbox_id={}: {}",
+                                "webhook permanent failure: remove join failed for outbox_id={}: {}",
                                 outbox_id,
                                 e
                             );
@@ -469,7 +454,7 @@ impl WebhookClient {
 /// `flush_pending` 内联循环对每条消息按退避闸门 / 实际 send_once 判定 `processed[i]`。
 /// 原实现取「所有 true 行的最大 id」，退避行**之后**的已处理行会把游标推过退避行：
 /// 下一轮 `replay_pending_batch` 的 `WHERE id > cursor` 永远查不到这些退避行，
-/// 它们既不计入 attempts 也不进死信，只有窗口排空或重启才重试。
+/// 它们既不计入 attempts 也不会被丢弃，只有窗口排空或重启才重试。
 /// 因此这里遇到第一个 false 即停，保证游标不越过任何未处理行。
 /// 若首行即 false（全部退避）则返回 0，由调用方决定是否前移游标（选择**不前进**）。
 ///

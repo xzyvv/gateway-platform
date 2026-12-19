@@ -11,12 +11,12 @@ pub mod api;
 pub(crate) mod clock;
 pub mod collect_error_map;
 pub(crate) mod config_apply;
-pub mod dead_letter;
 pub mod debug_bus;
 pub mod error;
 pub mod error_codes;
 pub mod heal;
 pub mod middleware;
+pub mod outbox_stats;
 pub(crate) mod services;
 pub mod traits;
 pub mod types;
@@ -223,7 +223,6 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         .merge(api::realtime_routes(state.clone()))
         .merge(api::devices_routes(state.clone()))
         .merge(config_routes)
-        .merge(api::uplink_routes(state.clone()))
         .merge(api::diagnostics_routes(state.clone()))
         .merge(api::access_routes(state.clone()))
         .merge(api::alarm_routes(state.clone()))

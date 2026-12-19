@@ -6,7 +6,7 @@
 
 **数据来源**：`gateway-api/src/web/mod.rs`（health 探针）+ `gateway-api/src/web/api/*/routes.rs`（各业务子域）。
 
-**统计**：15 个路由组 / 104 条唯一路径 / 131 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
+**统计**：14 个路由组 / 98 条唯一路径 / 122 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
 
 **鉴权说明**：`token` = 始终需要 `Authorization: Bearer <token>`；`token（allow_anon_read=true 时可匿名）` = 匿名只读开关打开时可不带 token；
 `无` = 公开端点。
@@ -205,7 +205,7 @@
 
 ## `system` — 系统（状态 / NTP / 指标 / 证书 / 看门狗 / 上行）
 
-入口函数：`system_routes`；端点数：23
+入口函数：`system_routes`；端点数：21
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
@@ -217,7 +217,6 @@
 | GET | `/api/north/status` | token（`allow_anon_read=true` 时可匿名） | `north_status` |
 | GET | `/api/north/targets` | token（`allow_anon_read=true` 时可匿名） | `get_north_targets` |
 | GET | `/api/north/presets` | token（`allow_anon_read=true` 时可匿名） | `get_north_presets` |
-| GET | `/api/north/dead-letters` | token（`allow_anon_read=true` 时可匿名） | `list_dead_letters` |
 | GET | `/api/health/disk/history` | token（`allow_anon_read=true` 时可匿名） | `disk_health_history` |
 | GET | `/api/watchdog/services` | token（`allow_anon_read=true` 时可匿名） | `list_services` |
 | GET | `/api/watchdog/events` | token（`allow_anon_read=true` 时可匿名） | `list_heal_events` |
@@ -230,22 +229,7 @@
 | POST | `/api/system/settings` | token | `update_system_settings` |
 | PUT | `/api/north/targets` | token | `replace_north_targets` |
 | PUT | `/api/north/presets` | token | `replace_north_presets` |
-| POST | `/api/north/dead-letters/:id/replay` | token | `replay_dead_letter` |
-| DELETE | `/api/north/dead-letters` | token | `purge_dead_letters` |
-
-## `uplink` — 上行配置与上送测试
-
-入口函数：`uplink_routes`；端点数：7
-
-| 方法 | 路径 | 鉴权 | 处理器 |
-|---|---|---|---|
-| GET | `/api/uplink/config` | token（`allow_anon_read=true` 时可匿名） | `get_uplink_config` |
-| GET | `/api/uplink/vars` | token（`allow_anon_read=true` 时可匿名） | `list_template_vars` |
-| GET | `/api/uplink/test/history` | token（`allow_anon_read=true` 时可匿名） | `list_test_history` |
-| POST | `/api/uplink/config` | token | `save_uplink_config` |
-| POST | `/api/uplink/test` | token | `test_uplink` |
-| POST | `/api/uplink/template/import` | token | `import_template` |
-| DELETE | `/api/uplink/test/history` | token | `clear_test_history` |
+| POST | `/api/north/connectivity-test` | token | `test_north_connectivity` |
 
 ---
 

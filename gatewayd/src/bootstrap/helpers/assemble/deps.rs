@@ -1,4 +1,4 @@
-//! AppState 重依赖构造：上行测试历史 / 诊断 / 指标 / 磁盘历史 / 死信门面。
+//! AppState 重依赖构造：上行测试历史 / 诊断 / 指标 / 磁盘历史 / Outbox 统计门面。
 //!
 //! 从 `assemble.rs` 拆出（C24 行数预算），行为不变。
 
@@ -7,18 +7,16 @@ use std::sync::Arc;
 use anyhow::{Context, Result};
 use tracing::warn;
 
-use gateway_core::config::UplinkTestHistoryStore;
 use gateway_core::engine::metrics::Metrics;
 use gateway_core::engine::Diagnostics;
 
 use gateway_core::shared::{default_diag_log, default_outbox_db, default_version_db};
 
-/// AppState 依赖聚合：上行测试历史/诊断/指标/磁盘历史。
+/// AppState 依赖聚合：诊断/指标/磁盘历史。
 ///
 /// 这些对象构造较重（打开数据库、打开磁盘历史存储），
 /// 但相互之间无依赖，集中构造便于在 god 函数拆分中作为单一返回值传递。
 pub(crate) struct AppDeps {
-    pub(crate) uplink_test_history: Arc<UplinkTestHistoryStore>,
     pub(crate) rate_rules: Arc<gateway_core::config::RateRuleStore>,
     pub(crate) quality_rule_store: Arc<gateway_core::config::QualityRuleStore>,
     pub(crate) diagnostics: Arc<Diagnostics>,
@@ -26,12 +24,8 @@ pub(crate) struct AppDeps {
     pub(crate) disk_history: Arc<gateway_core::engine::monitor::health::DiskHistoryStore>,
 }
 
-/// 构造 AppState 所需的重依赖：上行测试历史/诊断/指标/磁盘历史。
+/// 构造 AppState 所需的重依赖：诊断/指标/磁盘历史。
 pub(crate) fn build_app_state_dependencies(metrics: Arc<Metrics>) -> Result<AppDeps> {
-    let uplink_test_history = Arc::new(
-        UplinkTestHistoryStore::new(default_version_db())
-            .with_context(|| format!("打开上行测试历史库失败: {}", default_version_db()))?,
-    );
     // 访问控制域存储（限流规则）：共用同一 SQLite 文件
     let rate_rules = Arc::new(
         gateway_core::config::RateRuleStore::new(default_version_db())
@@ -52,7 +46,6 @@ pub(crate) fn build_app_state_dependencies(metrics: Arc<Metrics>) -> Result<AppD
         gateway_core::engine::monitor::health::DiskHistoryStore::new(1440, default_version_db())?,
     );
     Ok(AppDeps {
-        uplink_test_history,
         rate_rules,
         quality_rule_store,
         diagnostics,
@@ -61,22 +54,22 @@ pub(crate) fn build_app_state_dependencies(metrics: Arc<Metrics>) -> Result<AppD
     })
 }
 
-/// 构造死信门面。
+/// 构造 Outbox 待发统计门面。
 ///
 /// 独立打开一次 outbox 库（与 webhook/MQTT 各持一个连接，WAL + busy_timeout
-/// 下写锁冲突可控）。失败时降级为 `NoopDeadLetter`：死信查询/重投是运维辅助
-/// 能力，若因库打不开就让整个 Web 面起不来，属于「辅助功能拖挂主功能」。
-pub(super) fn open_dead_letter() -> Arc<dyn gateway_api::web::traits::DeadLetterTrait> {
+/// 下写锁冲突可控）。失败时降级为 `NoopOutboxStats`：状态页待发量显示 0，
+/// 但不会因库打不开让整个 Web 面起不来。
+pub(super) fn open_outbox_stats() -> Arc<dyn gateway_api::web::traits::OutboxStatsTrait> {
     let path = std::path::Path::new(default_outbox_db());
-    match gateway_api::web::traits::SqliteDeadLetter::open(path) {
-        Ok(dl) => Arc::new(dl),
+    match gateway_api::web::traits::SqliteOutboxStats::open(path) {
+        Ok(store) => Arc::new(store),
         Err(e) => {
             warn!(
                 outbox = %path.display(),
                 error = %e,
-                "死信库打开失败，死信查询/重投接口将返回 503（北向上报不受影响）"
+                "outbox 库打开失败，北向状态页待发积压将显示为 0（北向上报不受影响）"
             );
-            Arc::new(gateway_api::web::traits::NoopDeadLetter)
+            Arc::new(gateway_api::web::traits::NoopOutboxStats)
         }
     }
 }

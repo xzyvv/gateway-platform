@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::collections::VecDeque;
-use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use parking_lot::Mutex;
 
@@ -68,18 +68,22 @@ pub struct WebhookClient {
     /// 端点 4xx/5xx、TLS 失败等情况在状态页完全不可见；此处记录真实错误，
     /// 由 `NorthConnector::health()` 上报给 `/api/north/status`。
     last_error: Arc<parking_lot::RwLock<Option<String>>>,
+    /// 北向 JSON 报文元数据快照：网关标识、可选字段开关、设备/测点名与单位。
+    payload_meta: parking_lot::RwLock<crate::north::payload::PayloadMeta>,
+    /// 设备报文自增序号（`seq` 字段）。
+    payload_seq: AtomicU64,
 }
 
 impl WebhookClient {
     /// 创建 Webhook 客户端。
     ///
-    /// r79-OBX1：增加 `metrics: Arc<Metrics>` 必传参数——webhook give-up / permanent
-    /// 失败路径会把 outbox 行移入死信表（可人工重投），必须递增 `webhook_data_lost_total`
+    /// r79-OBX1：增加 `metrics: Arc<Metrics>` 必传参数——give-up / permanent
+    /// 失败路径丢弃 outbox 行前必须递增 `webhook_data_lost_total`
     /// / `webhook_giveup_total` 指标，运维通过 Grafana 告警可立即发现。
     /// 旧实现仅 `tracing::error!`，无指标 —— 数据丢失静默，只能事后翻日志定位。
     ///
-    /// r80-WH5：`webhook_data_lost_total` 的单位是批次/事件（含死信、序列化失败、
-    /// 内存淘汰、停机残留）；已知点数的场景另记 `webhook_lost_points_total`。
+    /// r80-WH5：`webhook_data_lost_total` 的单位是批次/事件（含 4xx 永久失败、
+    /// 重试用尽、序列化失败、内存淘汰、停机残留）；已知点数的场景另记 `webhook_lost_points_total`。
     pub fn new(
         config: WebhookConfig,
         outbox: OutboxStore,
@@ -106,6 +110,10 @@ impl WebhookClient {
                     .build()
                     .unwrap_or_else(|_| reqwest::Client::new())
             });
+        let payload_meta = crate::north::payload::PayloadMeta::new(
+            config.gateway_id.clone(),
+            config.opt_fields.clone(),
+        );
         Self {
             config,
             client,
@@ -128,7 +136,15 @@ impl WebhookClient {
             persist_retry: Arc::new(Mutex::new(VecDeque::new())),
             // N-7：最近错误初始为空（尚未发送过，也就没有可报告的失败）。
             last_error: Arc::new(parking_lot::RwLock::new(None)),
+            payload_meta: parking_lot::RwLock::new(payload_meta),
+            // seq 从 1 开始递增
+            payload_seq: AtomicU64::new(1),
         }
+    }
+
+    /// 注入北向报文元数据快照（网关标识 / 可选字段开关 / 名称与单位）。
+    pub fn set_payload_meta(&self, meta: crate::north::payload::PayloadMeta) {
+        *self.payload_meta.write() = meta;
     }
 
     /// r61-SD1：触发 webhook run 循环退出（不等待最后一次 flush 收尾——callers
@@ -219,10 +235,6 @@ impl WebhookClient {
         let stopping = client.stopping.clone();
         let stop_notify = client.stop_notify.clone();
         let last_flush = client.last_flush.clone();
-        // 死信维护节流游标：run 循环是单任务，用局部变量即可，无需共享状态。
-        // 初值取 now 而非 now-INTERVAL：启动首轮的 `drop_exhausted_pending` 刚搬完，
-        // 立刻再全表 COUNT 一次没有信息增量。
-        let mut last_dl_maint = Instant::now();
         loop {
             // 立刻检查 stopping——若 stop() 在 enable 之前已置位，立刻退出。
             if stopping.load(Ordering::SeqCst) {
@@ -267,23 +279,6 @@ impl WebhookClient {
                     // r65-SD1：记下新 flush 句柄，下一 tick 顶部再
                     // break 时 await。
                     *last_flush.lock() = Some(handle);
-
-                    // 死信维护：刷新 gauge + 兜底按行数上限裁剪。
-                    // 独立 spawn，避免全表 COUNT/大幅 DELETE 拖慢上报节拍。
-                    // 句柄有意不保存：维护是幂等的，停机时被打断也无副作用
-                    // （裁剪只按行数进行，下次启动会重新收敛）。
-                    if last_dl_maint.elapsed() >= DEAD_LETTER_MAINT_INTERVAL {
-                        last_dl_maint = Instant::now();
-                        let c2 = client.clone();
-                        // `drop(JoinHandle)` 等价于 detach（不取消任务），
-                        // 用它而不是 `let _ =` 是为了显式表达"有意不等待"。
-                        drop(crate::engine::supervision::spawn_catch_unwind(
-                            "webhook_dead_letter_maint",
-                            async move {
-                                c2.maintain_dead_letters().await;
-                            },
-                        ));
-                    }
                 }
             }
         }
@@ -325,83 +320,31 @@ impl WebhookClient {
         tracing::info!("webhook run loop exited");
     }
 
-    /// 死信维护（周期调用）：刷新 `gateway_dead_letter_rows` gauge，并在超出
-    /// `OutboxStore::MAX_DEAD_LETTER_ROWS` 时按最旧优先裁剪。
+    /// r51-WH1：启动首轮清理 http 协议下已超过 `max_retries` 的 pending 行。
     ///
-    /// 为什么裁剪必须在这里做而不是在 `move_to_dead_letter` 里：搬移是异常路径，
-    /// 每次搬移都 COUNT 一次全表代价高；而维护循环天然按周期运行，成本可控。
-    /// 代价是最多 20 万分之一秒级延迟——对"人工处置"场景无影响。
-    async fn maintain_dead_letters(&self) {
-        // 降级（sqlite 打不开、走内存模式）时死信表不存在，直接跳过，
-        // 避免每 60s 刷一条无意义的错误日志。
-        if self.outbox.lock().is_degraded() {
-            return;
-        }
-        let outbox = self.outbox.clone();
-        let res = tokio::task::spawn_blocking(move || {
-            let mut g = outbox.lock();
-            let total = g.count_dead_letters(None)?;
-            let trimmed = if total > OutboxStore::MAX_DEAD_LETTER_ROWS {
-                g.trim_dead_letters(OutboxStore::MAX_DEAD_LETTER_ROWS)?
-            } else {
-                0
-            };
-            Ok::<_, GatewayError>((total, trimmed))
-        })
-        .await;
-
-        match res {
-            Ok(Ok((total, trimmed))) => {
-                let remaining = total - trimmed as i64;
-                if let Some(m) = &self.metrics {
-                    m.set_dead_letter_rows(remaining);
-                    // #6：除累计条数外，再记「上次裁剪的时间/条数」——累计值
-                    // 回答不了"上次丢数据是什么时候"，而那正是现场最先问的问题。
-                    m.record_dead_letter_trim(trimmed as i64);
-                }
-                if trimmed > 0 {
-                    // error 而非 warn：这是**不可恢复**的数据丢弃，且现场大概率
-                    // 没人知道接收端一直拒绝——必须能在日志里被 grep 到。
-                    tracing::error!(
-                        "dead letter overflow: trimmed {} oldest rows (cap {}), {} rows kept — \
-                         these {} batches are permanently lost, check the receiver endpoint",
-                        trimmed,
-                        OutboxStore::MAX_DEAD_LETTER_ROWS,
-                        remaining,
-                        trimmed
-                    );
-                }
-            }
-            Ok(Err(e)) => tracing::warn!("dead letter maintenance: query/trim failed: {}", e),
-            Err(e) => tracing::warn!("dead letter maintenance: blocking join failed: {}", e),
-        }
-    }
-
-    /// r51-WH1：把 http 协议下已超过 `MAX_WEBHOOK_ATTEMPTS` 的 pending 行移入死信表。
-    ///
-    /// 调用 `OutboxStore::move_exhausted_pending_to_dead_letter`：本函数是它在
-    /// webhook 层的薄包装，统一走 spawn_blocking 避免阻塞 tokio 运行时（rusqlite 无异步）。
+    /// 调用 `OutboxStore::drop_exhausted_pending` 物理删除（直接丢弃并计入
+    /// data_lost）：进程重启后 in-memory 计数清零，但 DB 列的 attempt_count
+    /// 仍保留历史累计，必须基于 DB 真实计数清理，避免故障端点下同一行无限重试。
     /// 仅在启动首轮调用一次；周期 `flush_pending` 中的内存 give-up 路径
     /// 仍走 in-memory `RetryState`，无需每次 SQL 检查。
     pub(crate) async fn drop_exhausted_pending(&self) -> GatewayResult<usize> {
         let outbox = self.outbox.clone();
         // r15-WH2：上限来自配置；闭包需要值拷贝（不能借 self）。
         let max_attempts = self.config.max_retries;
-        let moved = tokio::task::spawn_blocking(move || {
+        let dropped = tokio::task::spawn_blocking(move || {
             // parking_lot::Mutex::lock() 永不自毒、无需 unwrap。
             // 在 spawn_blocking 上下文中是同步调用，不阻塞 tokio 调度。
-            outbox.lock().move_exhausted_pending_to_dead_letter(
-                "http",
-                max_attempts,
-                "retry_exhausted",
-            )
+            outbox.lock().drop_exhausted_pending("http", max_attempts)
         })
         .await
         .map_err(|e| GatewayError::Message(format!("join drop_exhausted_pending: {}", e)))??;
-        if let Some(m) = &self.metrics {
-            m.add_dead_letter_moved(moved as i64);
+        if dropped > 0 {
+            if let Some(m) = &self.metrics {
+                m.inc_webhook_data_lost();
+                m.inc_webhook_giveup();
+            }
         }
-        Ok(moved)
+        Ok(dropped)
     }
 }
 
@@ -469,7 +412,7 @@ impl WebhookClient {
 /// 客户端级回归测试（真实 HTTP 桩 + 真实 sqlite outbox）。
 ///
 /// 必须是 `client` 的**子模块**：用例要驱动私有的 `flush_pending`，并直接读
-/// `self.outbox` 断言 outbox / 死信表状态。放在 `webhook/tests.rs` 里够不到这些。
+/// `self.outbox` 断言 outbox 行状态。放在 `webhook/tests.rs` 里够不到这些。
 #[cfg(test)]
 #[path = "client_tests.rs"]
 mod client_tests;

@@ -28,13 +28,14 @@ pub(crate) enum OutboxCmd {
 }
 
 /// data_id 对应的写后确认状态。
+///
+/// 多主题扇出下同一 data_id 会有多条 outbox 行（主主题 + 附加主题），
+/// 因此确认 / 删除统一按 `(protocol, data_id)` 批量作用于该批次全部主题行，
+/// 不再依赖单行 rowid（旧单主题实现的 `oid` 只覆盖最后一行）。
 #[derive(Default, Clone, Copy)]
 struct EntryState {
-    /// persist 返回的 outbox 行 id；None 表示尚未落盘。
-    ///
-    /// `Some(0)` 表示 persist 命中 INSERT OR IGNORE（DB 已有同 data_id 的
-    /// pending 行，本轮未新建行），后续确认/删除必须改按 data_id 定位。
-    oid: Option<i64>,
+    /// 该 data_id 的 Persist 是否已经 flush 落盘。
+    persisted: bool,
     /// persist 落盘前就收到 Ack。
     pre_acked: bool,
     /// persist 落盘前就收到 Remove。
@@ -52,6 +53,11 @@ impl EntryState {
 
     fn has_pending_confirm(&self) -> bool {
         self.pre_acked || self.pre_removed
+    }
+
+    /// 尚未落盘：Ack / Remove 只能先记 pre 标志，等 flush 后统一确认。
+    fn pre_persist(&self) -> bool {
+        !self.persisted
     }
 }
 
@@ -90,7 +96,13 @@ pub(crate) async fn outbox_writer_loop(
                 match cmd {
                     Some(OutboxCmd::Persist(msg)) => {
                         let was_empty = batch.is_empty();
-                        state.entry(msg.data_id).or_default();
+                        // 多主题扇出：同一 data_id 会连续入队多条（每主题一条）。若上一批
+                        // 恰好在同一 data_id 的部分主题处攒满 max_batch 提前 flush，旧
+                        // state 已是 persisted=true；若此处不重置，紧随其后的 Ack/Remove
+                        // 会立刻确认已落盘的部分主题并移除 state，剩余主题随后落盘成孤儿
+                        // pending 行（只能等重启 replay 重复上报）。每收到一条 Persist 都
+                        // 视为该 data_id 仍有行待落盘。
+                        state.entry(msg.data_id).or_default().persisted = false;
                         batch.push(msg);
                         // 批次从空转非空：从"首条待发消息"起算 100ms（避免定时器长时间空转后立即触发）
                         if was_empty {
@@ -106,30 +118,36 @@ pub(crate) async fn outbox_writer_loop(
                         }
                     }
                     Some(OutboxCmd::Ack(data_id)) => {
-                        let oid = state.get(&data_id).and_then(|entry| entry.oid);
-                        if oid.is_none() && state.contains_key(&data_id) {
+                        if state.contains_key(&data_id)
+                            && state.get(&data_id).is_some_and(|e| e.pre_persist())
+                        {
                             // persist 尚未落盘：记录 pre-ack，flush 后统一确认。
                             if let Some(entry) = state.get_mut(&data_id) {
                                 entry.pre_acked = true;
                             }
-                        } else if confirm_ack(&outbox, &metrics, data_id, oid).await {
+                        } else if confirm_ack(&outbox, &metrics, data_id).await {
                             state.remove(&data_id);
                         } else {
                             // 失败不丢弃：保留 pending 标志，由定时 tick 有限重试。
-                            state.entry(data_id).or_default().pre_acked = true;
+                            let entry = state.entry(data_id).or_default();
+                            entry.persisted = true;
+                            entry.pre_acked = true;
                             mark_confirm_failure(&mut state, data_id, "ack");
                         }
                     }
                     Some(OutboxCmd::Remove(data_id)) => {
-                        let oid = state.get(&data_id).and_then(|entry| entry.oid);
-                        if oid.is_none() && state.contains_key(&data_id) {
+                        if state.contains_key(&data_id)
+                            && state.get(&data_id).is_some_and(|e| e.pre_persist())
+                        {
                             if let Some(entry) = state.get_mut(&data_id) {
                                 entry.pre_removed = true;
                             }
-                        } else if confirm_remove(&outbox, &metrics, data_id, oid).await {
+                        } else if confirm_remove(&outbox, &metrics, data_id).await {
                             state.remove(&data_id);
                         } else {
-                            state.entry(data_id).or_default().pre_removed = true;
+                            let entry = state.entry(data_id).or_default();
+                            entry.persisted = true;
+                            entry.pre_removed = true;
                             mark_confirm_failure(&mut state, data_id, "remove");
                         }
                     }
@@ -175,14 +193,11 @@ async fn confirm_ack(
     outbox: &Arc<AsyncMutex<OutboxStore>>,
     metrics: &Metrics,
     data_id: i64,
-    oid: Option<i64>,
 ) -> bool {
-    // oid==0 表示 persist 命中 INSERT OR IGNORE（该 data_id 已有 pending 行），
-    // 没有可用的 rowid，必须改按 data_id 定位；否则会 ack 一条不存在的行。
-    let by_id = oid.filter(|id| *id > 0);
-    let result = outbox_blocking(outbox.clone(), move |store| match by_id {
-        Some(oid) => store.mark_acked(oid),
-        None => store.mark_acked_by_data_id(data_id, "mqtt"),
+    // 多主题扇出：同一 data_id 在 outbox 里可能有主主题 + 多个附加主题多行，
+    // 按 protocol + data_id 统一标记可覆盖整批，避免只确认最后一行导致其它主题行残留 pending。
+    let result = outbox_blocking(outbox.clone(), move |store| {
+        store.mark_acked_by_data_id(data_id, "mqtt")
     })
     .await;
     match result {
@@ -191,7 +206,6 @@ async fn confirm_ack(
             metrics.inc_mqtt_outbox_confirm_failed();
             tracing::warn!(
                 data_id,
-                oid = ?oid,
                 "mqtt outbox mark_acked 失败，将保留状态并重试: {}",
                 e
             );
@@ -201,7 +215,6 @@ async fn confirm_ack(
             metrics.inc_mqtt_outbox_confirm_failed();
             tracing::warn!(
                 data_id,
-                oid = ?oid,
                 "mqtt outbox mark_acked 任务失败（spawn_blocking join），将重试"
             );
             false
@@ -214,32 +227,23 @@ async fn confirm_remove(
     outbox: &Arc<AsyncMutex<OutboxStore>>,
     metrics: &Metrics,
     data_id: i64,
-    oid: Option<i64>,
 ) -> bool {
-    // oid==0 同 confirm_ack：改按 data_id 定位既有 pending 行。
-    let by_id = oid.filter(|id| *id > 0);
-    let result = outbox_blocking(outbox.clone(), move |store| match by_id {
-        Some(oid) => store.remove(oid),
-        None => store.remove_by_data_id(data_id, "mqtt"),
+    // 多主题扇出：失败路径按 protocol + data_id 删除本批全部主题行（队列会重新全量发送）。
+    let result = outbox_blocking(outbox.clone(), move |store| {
+        store.remove_by_data_id(data_id, "mqtt")
     })
     .await;
     match result {
         Some(Ok(())) => true,
         Some(Err(e)) => {
             metrics.inc_mqtt_outbox_confirm_failed();
-            tracing::warn!(
-                data_id,
-                oid = ?oid,
-                "mqtt outbox remove 失败，将保留状态并重试: {}",
-                e
-            );
+            tracing::warn!(data_id, "mqtt outbox remove 失败，将保留状态并重试: {}", e);
             false
         }
         None => {
             metrics.inc_mqtt_outbox_confirm_failed();
             tracing::warn!(
                 data_id,
-                oid = ?oid,
                 "mqtt outbox remove 任务失败（spawn_blocking join），将重试"
             );
             false
@@ -259,7 +263,7 @@ async fn retry_pending_confirms(
         .map(|(data_id, entry)| (*data_id, *entry))
         .collect();
     for (data_id, entry) in pending {
-        if entry.pre_acked && !confirm_ack(outbox, metrics, data_id, entry.oid).await {
+        if entry.pre_acked && !confirm_ack(outbox, metrics, data_id).await {
             // 保持待确认状态，下一 tick 继续重试（次数上限由 mark_confirm_failure 控制）。
             if let Some(cur) = state.get_mut(&data_id) {
                 cur.pre_acked = true;
@@ -268,7 +272,7 @@ async fn retry_pending_confirms(
             mark_confirm_failure(state, data_id, "ack");
             continue;
         }
-        if entry.pre_removed && !confirm_remove(outbox, metrics, data_id, entry.oid).await {
+        if entry.pre_removed && !confirm_remove(outbox, metrics, data_id).await {
             if let Some(cur) = state.get_mut(&data_id) {
                 cur.pre_acked = false;
                 cur.pre_removed = true;
@@ -303,10 +307,10 @@ async fn flush_outbox_batch(
             for msg in batch_taken {
                 let data_id = msg.data_id;
                 match store.persist(&msg) {
-                    Ok(oid) => {
-                        // r38-OBX2：oid==0 表示 INSERT OR IGNORE 命中，后续确认
-                        // 必须按 data_id 定位既有记录（见 confirm_ack/remove）。
-                        state.entry(data_id).or_default().oid = Some(oid);
+                    Ok(_oid) => {
+                        // 多主题扇出：state 只在 flush 完成时标记 persisted，
+                        // 后续 Ack/Remove 统一按 protocol+data_id 批量生效。
+                        state.entry(data_id).or_default().persisted = true;
                     }
                     Err(e) => {
                         tracing::warn!("outbox batch persist failed (data_id={}): {}", data_id, e)

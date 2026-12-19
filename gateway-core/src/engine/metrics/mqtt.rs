@@ -53,18 +53,6 @@ pub struct MqttMetrics {
     /// 与 webhook 的 `outbox_dropped` 同口径：这一路是容量背压导致的物理删除，
     /// 与「重试用尽」不同，但同样不可恢复，必须可告警。
     pub outbox_dropped: AtomicU64,
-
-    /// DD-23: 自定义上报模板渲染时出现「查不到值」变量的记录条数。
-    ///
-    /// 变量名拼错 / 缺少聚合配置时，渲染结果会缺段或为空——该记录仍可能
-    /// 被发出（内容是错的），因此必须让「命中次数」可见，而不是只在日志
-    /// 里告警一次。
-    pub template_missing_vars: AtomicU64,
-    /// DD-23: 模板渲染为空串、导致该点记录被丢弃的条数。
-    ///
-    /// 此前这类记录直接 `continue` 跳过，队列侧看起来「已发送」，实际
-    /// 从未到达平台。持续增长说明模板本身有问题（例如只剩注释）。
-    pub payload_empty_lines_dropped: AtomicU64,
 }
 
 impl MqttMetrics {
@@ -114,17 +102,6 @@ impl MqttMetrics {
             "# HELP gateway_mqtt_outbox_cleanup_failed_total MQTT outbox enforce_pending_limit failed (pending rows not pruned)\n\
              # TYPE gateway_mqtt_outbox_cleanup_failed_total counter\n\
              gateway_mqtt_outbox_cleanup_failed_total {cleanup_failed}"
-        );
-        let missing = self.template_missing_vars.load(Ordering::Relaxed);
-        let empty = self.payload_empty_lines_dropped.load(Ordering::Relaxed);
-        let _ = writeln!(
-            buf,
-            "# HELP gateway_mqtt_template_missing_vars_total Uplink records rendered with unresolved template variables\n\
-             # TYPE gateway_mqtt_template_missing_vars_total counter\n\
-             gateway_mqtt_template_missing_vars_total {missing}\n\
-             # HELP gateway_mqtt_payload_empty_lines_dropped_total Uplink records dropped because the template rendered an empty line\n\
-             # TYPE gateway_mqtt_payload_empty_lines_dropped_total counter\n\
-             gateway_mqtt_payload_empty_lines_dropped_total {empty}"
         );
     }
 }

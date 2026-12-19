@@ -36,17 +36,6 @@ pub(crate) struct ComponentSnapshot {
     pub evicted_rows: i64,
     /// 上述淘汰中未送达（delivered=0）的行数 —— 彻底的数据丢失。
     pub evicted_undelivered_rows: i64,
-    /// 死信表当前行数（Webhook 上报被永久拒绝 / 重试用尽、已保留但未送达的批次）。
-    ///
-    /// 与 `evicted_rows` 的区别：淘汰是**已销毁**，死信是**仍保留、可重投**，
-    /// 因此这里只报 warning，不报 critical；但绝不能不报 —— 静默积压等于换个
-    /// 名字的静默丢数据。
-    pub dead_letter_rows: i64,
-    /// 死信库是否可用（outbox 库打不开时为 false）。
-    ///
-    /// 必须与 `dead_letter_rows == 0` 区分：不可用时行数无意义，
-    /// 报「0 条」会让现场误判成「没有未送达数据」。
-    pub dead_letter_available: bool,
 }
 
 pub(crate) async fn collect_components(state: &Arc<AppState>) -> ComponentSnapshot {
@@ -119,15 +108,6 @@ pub(crate) async fn collect_components(state: &Arc<AppState>) -> ComponentSnapsh
     // 由前端红标与告警规则消费，不参与就绪判定。
     let (evicted_rows, evicted_undelivered_rows) = state.south.queue.evicted_stats();
 
-    // 死信：查询失败不代表 0 条，用 available 区分「没有」与「查不到」。
-    let dead_letter = &state.north.dead_letter;
-    let dead_letter_available = dead_letter.available();
-    let dead_letter_rows = if dead_letter_available {
-        dead_letter.count(None).await.unwrap_or(0).max(0)
-    } else {
-        0
-    };
-
     ComponentSnapshot {
         components,
         queue_len,
@@ -139,7 +119,5 @@ pub(crate) async fn collect_components(state: &Arc<AppState>) -> ComponentSnapsh
         disk_free_pct,
         evicted_rows: evicted_rows.max(0),
         evicted_undelivered_rows: evicted_undelivered_rows.max(0),
-        dead_letter_rows,
-        dead_letter_available,
     }
 }

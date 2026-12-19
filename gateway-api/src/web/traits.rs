@@ -7,9 +7,8 @@
 //! 使用原生 async fn（手写 Pin<Box<dyn Future>>），替代 async_trait 宏，
 //! 保持对象安全（支持 Arc<dyn Trait>）。
 //!
-//! 死信门面（`DeadLetterTrait` / `DeadLetterDto` / `NoopDeadLetter` /
-//! `SqliteDeadLetter`）已拆到 [`crate::web::dead_letter`]，此处仅做再导出，
-//! 以保持既有调用点 `crate::web::traits::DeadLetterTrait` 稳定。
+//! Outbox 待发统计门面（`OutboxStatsTrait` / `NoopOutboxStats` /
+//! `SqliteOutboxStats`）位于 [`crate::web::outbox_stats`]，此处仅做再导出。
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -27,9 +26,7 @@ use gateway_core::runtime::GatewayRuntime;
 use gateway_core::south::protocol::Collector;
 use gateway_core::south::scheduler::{DeviceStatus, ScheduleTimeline, Scheduler};
 
-pub use crate::web::dead_letter::{
-    DeadLetterDto, DeadLetterTrait, NoopDeadLetter, SqliteDeadLetter,
-};
+pub use crate::web::outbox_stats::{NoopOutboxStats, OutboxStatsTrait, SqliteOutboxStats};
 
 /// 统一写执行器的输入环境（ROI-35）。
 ///

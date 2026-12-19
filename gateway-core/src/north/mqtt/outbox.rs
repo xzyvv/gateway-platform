@@ -27,7 +27,6 @@
 //! 模块划分（C24 行数预算，行为不变）：
 //! - 本文件：类型定义、打开 / 建表、时间与 blob 编解码工具
 //! - `persist`：写入、确认、删除、尝试计数
-//! - `dead_letter`：死信留档、查询、重投与清理
 //! - `replay`：待发分页读取、容量回收、replay 游标、待发计数
 
 use std::path::Path;
@@ -63,43 +62,8 @@ pub enum OutboxMode {
     Memory,
 }
 
-/// 死信记录（对外 DTO）。
-///
-/// 只暴露摘要与 payload 预览，不把完整 payload 带出存储层：
-/// 列表接口若一次返回几十条几十 KB 的 payload，现场 4G 链路会直接卡死。
-/// 需要原件时走「重投」（重新进入 outbox 发送），而不是读取。
-#[derive(Debug, Clone, serde::Serialize)]
-pub struct DeadLetterRecord {
-    pub id: i64,
-    pub protocol: String,
-    pub data_id: i64,
-    pub topic: String,
-    /// 原始 payload 字节数
-    pub payload_len: i64,
-    /// payload 前 512 字节的可读预览（文本原样，二进制转 hex），仅供人工判断内容
-    pub payload_preview: String,
-    pub qos: i32,
-    /// 消息最初进入 outbox 的时间
-    pub created_at: i64,
-    /// 判定为死信的时间
-    pub failed_at: i64,
-    /// 失败前已尝试次数
-    pub attempt_count: i32,
-    /// 死信原因（如 `http_404` / `http_401` / `retry_exhausted`）
-    pub reason: String,
-    /// 若曾重投过，记录重投时间
-    pub replayed_at: Option<i64>,
-}
-
-/// D5：死信 payload 预览的渲染规则（`PREVIEW_BYTES` / `payload_preview`）。
-mod preview;
-
-mod dead_letter;
 mod persist;
 mod replay;
-
-#[cfg(test)]
-use preview::payload_preview;
 
 /// Outbox 存储
 pub struct OutboxStore {
@@ -223,8 +187,12 @@ impl OutboxStore {
              -- 迁移：先建新索引再删旧索引。旧索引保证了 data_id 全局唯一，
              -- 因此 (protocol, data_id) 必然也唯一，建新索引不会因存量数据失败；
              -- 先建后删不会出现「两个协议都不受约束」的窗口。
-             CREATE UNIQUE INDEX IF NOT EXISTS idx_outbox_pending_protocol_data_id
-                 ON mqtt_outbox(protocol, data_id) WHERE status = 0;
+             -- 同 Broker 多主题扇出：同一批数据同一 data_id 会按 topic 各写一条 pending，
+             -- 唯一键必须带上 topic；同 data_id + 同 topic 仍保持幂等去重。
+             -- 迁移：旧索引保证 (protocol, data_id) 唯一，新索引必然可建；先建后删避免约束空窗。
+             CREATE UNIQUE INDEX IF NOT EXISTS idx_outbox_pending_protocol_data_topic
+                 ON mqtt_outbox(protocol, data_id, topic) WHERE status = 0;
+             DROP INDEX IF EXISTS idx_outbox_pending_protocol_data_id;
              DROP INDEX IF EXISTS idx_outbox_pending_data_id;
              -- r67-OBX1：replay 游标持久化。
              --
@@ -241,35 +209,7 @@ impl OutboxStore {
              CREATE TABLE IF NOT EXISTS outbox_replay_cursor (
                  protocol TEXT PRIMARY KEY,
                  after_id INTEGER NOT NULL DEFAULT 0
-             );
-             -- 死信表：**不可投递**的待发批次在这里留档，而不是直接物理删除。
-             --
-             -- 原实现（Bug P0-B2 的后果）：4xx 永久失败 / 重试用尽时直接把
-             -- mqtt_outbox 行 remove 掉，只留一行 error 日志与一个指标计数器。
-             -- 现场后果：客户接收端若因路径写错、鉴权过期、网关白名单变更而
-             -- 返回 404/401/403，这批数据就静默消失，且**没有任何入口可以捞回来**；
-             -- 指标要配到 Grafana 才看得见，而单机现场通常没有 Grafana。
-             --
-             -- 现在改为：移入本表（保留完整 payload）→ 可查询 → 可手工重投。
-             -- 重投成功后行被删除；未重投的行按 retention 周期清理。
-             CREATE TABLE IF NOT EXISTS outbox_dead_letter (
-                 id INTEGER PRIMARY KEY AUTOINCREMENT,
-                 protocol TEXT NOT NULL,
-                 data_id INTEGER NOT NULL,
-                 data_ids BLOB,
-                 topic TEXT NOT NULL,
-                 payload BLOB NOT NULL,
-                 qos INTEGER NOT NULL DEFAULT 0,
-                 created_at INTEGER NOT NULL,
-                 failed_at INTEGER NOT NULL,
-                 attempt_count INTEGER NOT NULL DEFAULT 0,
-                 reason TEXT NOT NULL,
-                 replayed_at INTEGER
-             );
-             CREATE INDEX IF NOT EXISTS idx_dead_letter_protocol_failed
-                 ON outbox_dead_letter(protocol, failed_at DESC);
-             CREATE INDEX IF NOT EXISTS idx_dead_letter_failed_at
-                 ON outbox_dead_letter(failed_at);",
+             );",
             )
             .map_err(|e| GatewayError::Io(format!("init outbox schema: {}", e)))?;
         // S13: 兼容旧库——添加 protocol 列。SQLite 在列已存在时返回 "duplicate column name" 错误，

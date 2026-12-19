@@ -5,7 +5,7 @@ pub(crate) use super::*;
 
 pub mod certificates;
 pub mod config;
-pub mod dead_letter;
+pub mod connectivity;
 pub mod north_targets;
 pub mod ota_ntp;
 pub mod settings;
@@ -16,7 +16,7 @@ pub mod webhook;
 // 将 config/status 子模块的 handler 函数提升到 handlers 命名空间
 pub(crate) use certificates::*;
 pub(crate) use config::*;
-pub(crate) use dead_letter::*;
+pub(crate) use connectivity::*;
 pub(crate) use north_targets::*;
 pub(crate) use ota_ntp::*;
 pub(crate) use settings::*;

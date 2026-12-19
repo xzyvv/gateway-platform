@@ -169,8 +169,10 @@ pub(crate) async fn replay_pending_outbox(
             // 显式写，避免依赖控制流细微差别。
             let mut failed = false;
 
+            // 重放补传报文：若报文含 latest 字段则置为 false，与实时批次区分。
+            let replay_payload = crate::north::payload::mark_replay_payload(&msg.payload);
             match client
-                .publish(&msg.topic, QoS::AtLeastOnce, false, msg.payload.clone())
+                .publish(&msg.topic, QoS::AtLeastOnce, false, replay_payload)
                 .await
             {
                 Ok(_) => match tokio::time::timeout(ack_timeout, rx).await {

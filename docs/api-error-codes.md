@@ -57,7 +57,7 @@
 | 4007 | ROLE_INVALID | 角色不合法（保留） | 400 |
 | 4008 | FORMULA_INVALID | 公式求值失败（用户配置的公式非法） | 400 |
 | 4009 | DUPLICATE_ID | id 冲突（新建/恢复时目标 id 已存在） | 400 |
-| 4010 | STATE_CONFLICT | 资源状态冲突（消费者运行中、MQTT 已启用、死信待处理等） | 409 |
+| 4010 | STATE_CONFLICT | 资源状态冲突（消费者运行中、MQTT 已启用等） | 409 |
 | 4011 | WRITE_OUT_OF_RANGE | 写入值超出点位允许范围（`write_min` / `write_max`），**不下发到设备** | 400 |
 | 4090 | BUS_BUSY | 总线忙（协议工具会话租约冲突） | 200※ |
 | 4150 | UNSUPPORTED_MEDIA_TYPE | Content-Type 不受支持 | 400 |

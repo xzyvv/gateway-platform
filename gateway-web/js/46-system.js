@@ -390,9 +390,8 @@ function sysLiveBodies(cache){
         </div>
         <div class="fp-frow">
           ${sysLiveField('队列积压', healthSummary.queue_len)}
-          ${sysLiveField('磁盘水位', (healthSummary.disk_level || '—') + (healthSummary.disk_free_pct !== undefined ? (' · 剩余 ' + healthSummary.disk_free_pct + '%') : ''))}
+          ${sysLiveField('磁盘水位', (healthSummary.disk_level || '—') + (healthSummary.disk_free_pct !== undefined && healthSummary.disk_free_pct !== null && isFinite(Number(healthSummary.disk_free_pct)) ? (' · 剩余 ' + (Math.round(Number(healthSummary.disk_free_pct) * 10) / 10) + '%') : ''))}
           ${sysLiveField('容量淘汰行数', healthSummary.queue_evicted_rows)}
-          ${sysLiveField('死信行数', healthSummary.dead_letter_rows)}
         </div>
         <div class="fp-sep"></div>
         <div class="fp-fsec">问题清单<span class="tag">${healthProblems.length} 项</span></div>
@@ -414,7 +413,7 @@ function sysLiveBodies(cache){
                 const isMain = String(s.name || '').indexOf('主进程') >= 0;
                 const counters = 'panic ' + (s.panic_count || 0) + ' · publish_fail ' + (s.publish_fail_count || 0) + ' · collect_fail ' + (s.collect_fail_count || 0) + ' · stall ' + (s.heartbeat_stall_count || 0);
                 return `<tr><td>${escHtml(s.name || '—')}</td><td class="${s.status === 'Running' ? 'pt-res-ok' : 'pt-res-warn'}">${escHtml(wdStatusText(s.status))}</td>`
-                  + `<td class="num">${escHtml(String(s.pid || 0))}</td><td style="font-size:10.5px">${escHtml(counters)}</td>`
+                  + `<td class="num">${escHtml(String(s.pid || 0))}</td><td>${escHtml(counters)}</td>`
                   + `<td>${isMain ? '<button class="btn-light" type="button" disabled title="主进程无法通过 API 重启（需外部 systemd / 看门狗进程）">重启</button>'
                     : `<button class="btn-light" type="button" data-sys-restart="${escHtml(s.name || '')}" title="通过配置重载重启该内部服务（POST /api/watchdog/services/:name/restart）">重启</button>`}</td></tr>`;
               }).join('')
@@ -563,7 +562,7 @@ function sysLiveBodies(cache){
         <div class="fp-frow">
           <div class="fld"><label>日志级别</label>
             <select id="sysSetLogLevel">
-              ${[['debug','调试 Debug'],['info','信息 Info'],['warn','警告 Warn'],['error','错误 Error']].map(o =>
+              ${[['trace','跟踪 Trace'],['debug','调试 Debug'],['info','信息 Info'],['warn','警告 Warn'],['error','错误 Error']].map(o =>
                 `<option value="${o[0]}"${String((cache.config && cache.config.logging && cache.config.logging.level) || 'info').toLowerCase() === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}
             </select>
           </div>
@@ -793,6 +792,9 @@ async function sysLiveSaveNtp(){
     if(!confirm('保存 NTP 配置将以当前网关配置为底整包写回并触发热重载（采集 / 北向会短暂重载），确定继续？')) return;
     await GwApi.saveConfig(next);
     toast('NTP 配置已保存并应用：' + server + ' / 每 ' + periodMin + ' 分钟');
+    if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.reloadRemoteCfg === 'function'){
+      await GwLiveBridge.reloadRemoteCfg().catch(() => null);
+    }
     await sysLiveRefresh(true);
     if(typeof GwLiveBridge.pull === 'function') GwLiveBridge.pull().catch(() => null);
   }catch(err){
@@ -829,6 +831,9 @@ async function sysLiveSaveSettings(){
     const upd = (res && Array.isArray(res.updated)) ? res.updated : [];
     const notes = (res && Array.isArray(res.notes)) ? res.notes : [];
     toast('系统参数已保存' + (upd.length ? '：' + upd.join('、') : '（无变更）') + (notes.length ? ' · ' + notes[0] : ''));
+    if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.reloadRemoteCfg === 'function'){
+      await GwLiveBridge.reloadRemoteCfg().catch(() => null);
+    }
     await sysLiveRefresh(true);
     if(typeof GwLiveBridge.pull === 'function') GwLiveBridge.pull().catch(() => null);
   }catch(err){

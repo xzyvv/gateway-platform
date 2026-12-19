@@ -101,7 +101,6 @@
     "compression": null,
     "compression_threshold": null,
     "resume_rate_limit": null,
-    "payload_template": null,
     "tls": null,
     "reconnect_backoff": {
       "seconds": [

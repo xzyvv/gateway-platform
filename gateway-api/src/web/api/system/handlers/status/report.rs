@@ -60,10 +60,6 @@ pub(crate) struct HealthProblemInput<'a> {
     pub queue_evicted_rows: i64,
     /// 上述淘汰中未送达的行数。
     pub queue_evicted_undelivered_rows: i64,
-    /// 死信表当前行数（已保留但未送达的批次）。
-    pub dead_letter_rows: i64,
-    /// 死信库是否可用（false = 无法确认是否存在未送达数据）。
-    pub dead_letter_available: bool,
 }
 
 fn health_problem(level: &str, code: &str, message: String, hint: &str) -> serde_json::Value {
@@ -123,29 +119,6 @@ pub(crate) fn build_health_problems(input: &HealthProblemInput<'_>) -> Vec<serde
                 input.queue_evicted_rows, input.queue_evicted_undelivered_rows
             ),
             "立即确认上行通道（MQTT/Webhook）是否长期不通；如需降低本地留存，请降低采集频率，并尽快通过 GET /api/history/export 做外部归档（历史保留固定 30 天）",
-        ));
-    }
-
-    // 死信：数据没送达，但**仍保留可重投** → warning（区别于上面不可恢复的 critical）。
-    //
-    // `available == false` 单独一条问题：此时「0 条」毫无意义，直接说"查不到"，
-    // 否则现场会把查询失败当成"没有未送达数据"。
-    if !input.dead_letter_available {
-        problems.push(health_problem(
-            "warning",
-            "DEAD_LETTER_UNAVAILABLE",
-            "死信库不可用：无法确认是否存在未送达数据".to_string(),
-            "检查 outbox 数据库路径与磁盘状态；北向上报本身不受影响，但异常批次无法查询/重投",
-        ));
-    } else if input.dead_letter_rows > 0 {
-        problems.push(health_problem(
-            "warning",
-            "DEAD_LETTER_PENDING",
-            format!(
-                "有 {} 条数据在死信队列中：Webhook 上报被对端永久拒绝或重试用尽，数据已保留但尚未送达",
-                input.dead_letter_rows
-            ),
-            "确认 webhook 接收端地址/鉴权/白名单是否变更；修好后在「系统总览 › 设备端死信」逐条重投，或调用 POST /api/north/dead-letters/{id}/replay",
         ));
     }
 
@@ -374,8 +347,6 @@ pub(crate) async fn get_health_report(State(state): State<Arc<AppState>>) -> imp
         disk_free_pct: snap.disk_free_pct,
         queue_evicted_rows: snap.evicted_rows,
         queue_evicted_undelivered_rows: snap.evicted_undelivered_rows,
-        dead_letter_rows: snap.dead_letter_rows,
-        dead_letter_available: snap.dead_letter_available,
     });
 
     // 综合状态：critical > degraded > ok。组件非 ok 也算 degraded，
@@ -439,10 +410,6 @@ pub(crate) async fn get_health_report(State(state): State<Arc<AppState>>) -> imp
             "queue_evicted_rows": snap.evicted_rows,
             "queue_evicted_undelivered_rows": snap.evicted_undelivered_rows,
             "queue_data_loss": snap.evicted_rows > 0,
-            // 死信：数据已保留但未送达（可重投）。与上面不可恢复的淘汰分开给，
-            // 前端据此区分「红了但能救」与「红了救不回来」。
-            "dead_letter_rows": snap.dead_letter_rows,
-            "dead_letter_available": snap.dead_letter_available,
             "total_reads": total_reads,
             "success_rate": success_rate,
             // 磁盘水位分级（ok / warn / critical / blocking）+ 实际余量。

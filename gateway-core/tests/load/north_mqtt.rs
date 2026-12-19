@@ -90,7 +90,7 @@ impl MqttNorth {
 /// 解析单条上行 payload 的点位数。
 ///
 /// payload 首字节是压缩标志（本测试 `compression=None`，恒为 0x00），其后为
-/// JSON 数组 `[{ts, device_id, points:[{point_id, ...}]}]`。压缩/解析失败时
+/// JSON 数组 `[{gwId, devId, msgType, seq, sendTsMs, points:[{pointId, ...}]}]`。压缩/解析失败时
 /// 返回 `None`（不计入），避免把坏包算成有效数据。
 fn decode_point_count(payload: &[u8]) -> Option<u64> {
     let body = payload.strip_prefix(&[0x00u8])?;

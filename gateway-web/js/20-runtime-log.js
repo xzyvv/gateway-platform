@@ -60,7 +60,8 @@ function applyRuntimeButtons(){
     bConn.setAttribute('aria-pressed', runtime.conn ? 'true' : 'false');
     const tx = $('#btnConnectText');
     if(tx) tx.textContent = runtime.conn ? '断开' : '连接';
-    /* 实时模式：后端无全局 connect/disconnect，禁用该按钮并给出明确说明 */
+    /* 实时模式：后端无全局 connect/disconnect，直接隐藏该按钮（无法操作就不摆出来） */
+    bConn.hidden = live;
     bConn.disabled = live;
     bConn.title = live
       ? '实时模式：通道连接由网关采集引擎自动管理，不支持手动断开 / 连接'

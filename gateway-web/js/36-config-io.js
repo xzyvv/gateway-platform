@@ -187,7 +187,20 @@ function normPoint(p){
     qr: String(p.qr ?? ''),
     en: p.en !== false,
     /* 寄存器类型：文件里带且是已知值就保留（旧英文格式会被白名单挡掉并回落到推导值） */
-    reg: REG_TYPES.indexOf(p.reg) >= 0 ? p.reg : regTypeOf(type, perm)
+    reg: REG_TYPES.indexOf(p.reg) >= 0 ? p.reg : regTypeOf(type, perm),
+    /* 采集 / 换算 / 报警 / 写入参数：旧文件缺字段时回落默认值 */
+    interval: String(p.interval ?? '1'),
+    timeout: p.timeout == null ? '' : String(p.timeout),
+    offset: String(p.offset ?? '0'),
+    deadband: String(p.deadband ?? '0'),
+    ct: p.ct == null ? '' : String(p.ct),
+    pt: p.pt == null ? '' : String(p.pt),
+    formula: p.formula ? String(p.formula) : '',
+    onChange: p.onChange === true || p.on_change === true,
+    alarmHi: p.alarmHi == null ? '' : String(p.alarmHi),
+    alarmLo: p.alarmLo == null ? '' : String(p.alarmLo),
+    writeMin: p.writeMin == null ? '' : String(p.writeMin),
+    writeMax: p.writeMax == null ? '' : String(p.writeMax)
   };
   /* 虚拟点位：必须有公式才认，源寄存器只保留合法绝对地址；地址/字节序等不适用字段统一置 — */
   if(p.virt === true && typeof p.expr === 'string' && p.expr.trim()){
@@ -813,7 +826,8 @@ function applyProtoFields(proto){
 /* 点位属性面板：按需显示，保存 / 取消 / 关闭均可收起 */
 const pointBody = $('.point-body');
 /* 抽屉字段顺序：表单值与模型值按同一顺序拼接后比较，判断是否有未保存修改 */
-const DRAWER_FIELDS = ['dName','dUnit','dDesc','dType','dReg','dAddr','dByte','dWord','dDi','dScale','dEnabled','dPerm'];
+const DRAWER_FIELDS = ['dName','dUnit','dDesc','dType','dReg','dAddr','dByte','dWord','dDi','dScale','dEnabled','dPerm',
+  'dInterval','dTimeout','dOffset','dDeadband','dCt','dPt','dFormula','dOnChange','dAlarmHi','dAlarmLo','dWriteMin','dWriteMax'];
 function drawerFormValues(){
   const base = DRAWER_FIELDS.map(id => { const el = $('#' + id); return el ? el.value : ''; }).join('\u0001');
   return base + '\u0002' + virtFormSig();
@@ -828,11 +842,21 @@ function virtFormSig(){
 /* 与 fillDrawer 的回填规则保持一致（含寄存器类型回落、只读态默认值），避免误报 */
 function drawerModelValues(p){
   const reg = REG_TYPES.indexOf(p.reg) >= 0 ? p.reg : regTypeOf(p.type, p.perm);
+  const txt = v => (v === undefined || v === null) ? '' : String(v);
+  const adv = [
+    txt(p.interval) === '' ? '1' : txt(p.interval),
+    txt(p.timeout),
+    txt(p.offset) === '' ? '0' : txt(p.offset),
+    txt(p.deadband) === '' ? '0' : txt(p.deadband),
+    txt(p.ct), txt(p.pt), txt(p.formula), p.onChange ? '1' : '0',
+    txt(p.alarmHi), txt(p.alarmLo), txt(p.writeMin), txt(p.writeMax)
+  ];
   const base = [
     p.name, p.unit, p.desc ?? '', p.type, reg, showAddr(p.addr),
     p.byte, p.word, p.di, p.scale,
     p.en === false ? '0' : '1',
-    p.perm === 'rw' ? '读写' : (p.perm === 'w' ? '只写' : '只读')
+    p.perm === 'rw' ? '读写' : (p.perm === 'w' ? '只写' : '只读'),
+    ...adv
   ].join('\u0001');
   return base + '\u0002' + (p.virt ? String(p.expr || '').trim() + '|' + (p.srcs || []).join(',') : '');
 }

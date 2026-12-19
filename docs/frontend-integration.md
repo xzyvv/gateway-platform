@@ -133,7 +133,7 @@
 | 北向配置 | `GET/PUT /api/north/targets`、`GET/PUT /api/north/presets` | 原「数据上送」页面完整可用：目标/发送参数/上送规则/场景预设读写均落到后端；仅首条启用的 MQTT 与 Webhook 目标映射运行时，保存回执展示实际生效目标与需重启说明 |
 | 报警配置 | `GET/PUT /api/alarm-rules`、`POST/PUT/DELETE /api/alarm-rules/:id`、`GET /api/alarm-events` | 原「报警规则」页面完整可用：规则增删改/启停/复制/批量/恢复默认持久化并热更新规则引擎；触发中标记来自后端活动报警；不伪造告警 |
 | 历史数据 | `/api/history`（单点位 + downsample）+ `/api/history/multi` + `/api/history/export` | 可用：真实历史库查询/曲线/明细/统计；叠加测点走多点接口对齐绘制（主测点做 KPI 与明细）；live 导出走带 Bearer 的后端 CSV 并提示截断，失败回退本地 CSV；错误细分（400/401/权限/5xx/网络）；越限仍不做前端规则判定（后端报警规则另在报警配置页维护） |
-| 工具箱 | 本地工具（报文解析/寄存器计算/时间戳转换/点表导出，串口调试本地模拟）+ `/api/protocol-tools/*`、`/api/protocols`、`/api/point-fields`、`/api/protocols/:name/diag` | live 下追加 7 个「后端真实」工具卡：报文发送（预置帧/真实下发/暂停恢复总线/协议诊断/字段字典）、参数自动识别（start→轮询/中止）、从站扫描、寄存器扫描（轮询 + 点位建议）、抓包与回放（帧快照/清空/会话列表/真实回放/删除）、从站模拟器（启动/停止/改寄存器/状态）、IEC104 IOA 读取；本地工具与串口本地模拟保留 |
+| 工具箱 | `/api/protocol-tools/*`、`/api/protocols`、`/api/point-fields`、`/api/protocols/:name/diag` | 已精简为 7 个入口：设备探测（从站扫描 / 参数确认 / 寄存器扫描+点位建议，子页签合并）、报文发送（预置帧/真实下发/暂停恢复总线/协议诊断/字段字典）、报文解析（含寄存器计算）、抓包与回放、从站模拟器、IEC104 IOA 读取、协议辅助（时间戳转换）；已删除串口调试助手、端口扫描、点表导出入口与相关前端/诊断探测代码；mock 下仅保留本地的报文解析与协议辅助 |
 | 系统配置 | 只读接口 + `POST /api/system/settings`（日志级别/保留天数/队列上限/NTP/Web 站点配置子集）+ `POST /api/ntp/sync` + `POST /api/auth/password` + 证书/看门狗/健康/归档下载/审计/整包 NTP 修改 | 不改 OS 网络；日志分组新增「系统参数（安全配置子集）」可编辑并保存（日志级别热重载、保留天数立即注入存储层、`web.allow_anon_read` 需主 token），队列上限与实时广播缓冲标注需重启；NTP 仍支持独立保存；改密、证书上传/续期、日志归档下载、看门狗内部服务重启、健康报告、审计查询均真实调用后端；导出系统信息导出后端只读快照 |
 | 质量规则 | `/api/quality/rules*` | live：列表/统计/启用停用/新建编辑删除（range/rate/nan）；mock：入口常显，页面展示能力说明与「切换到实时模式」引导，不提供假保存 |
 | 访问控制 | `/api/access/rate-rules*`、`rate-stats`、`rate-logs` | live：限流规则 CRUD + 统计 + 访问日志筛选；mock：入口常显，页面展示能力说明与「切换到实时模式」引导，不提供假保存 |
@@ -189,7 +189,7 @@ node gateway-web/scripts/contract-check.mjs
 #      P1：立即读取、回收站 list/restore/purge/清空、虚拟点位 CRUD/recalc、
 #      查找替换/地址偏移/克隆/导出、证书/看门狗/健康报告/磁盘历史/总线负载/审计过滤、
 #      历史导出响应头、NTP 安全子集整包落盘、改密与 token 轮换；
-#      P2：点位阈值落库/清空、北向状态/死信/Webhook 测试、上行配置/变量/预览/保存/历史、
+#      P2：点位阈值落库/清空、北向状态/连通检测/Webhook 测试、
 #      协议清单/字段字典/预置帧/抓包/下发回执/扫描校验/模拟器启停；
 #      P3：质量规则/访问控制页面接口（CRUD 闭环 + stats/logs 结构）、
 #      42 个已下线端点返回 404/405（共 108 项断言）

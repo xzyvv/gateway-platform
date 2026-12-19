@@ -23,16 +23,16 @@ use std::sync::Arc;
 
 use axum::{
     middleware::from_fn_with_state,
-    routing::{delete, get, post, put},
+    routing::{get, post, put},
     Router,
 };
 
 use crate::web::api::{
     disk_health_history, get_health_report, get_metrics, get_north_presets, get_north_targets,
-    get_status, get_version, list_certificates, list_dead_letters, list_heal_events, list_services,
-    north_status, ntp_status, ntp_sync, purge_dead_letters, renew_certificate,
-    replace_north_presets, replace_north_targets, replay_dead_letter, restart_service,
-    test_webhook, update_system_settings, upload_certificate,
+    get_status, get_version, list_certificates, list_heal_events, list_services, north_status,
+    ntp_status, ntp_sync, renew_certificate, replace_north_presets, replace_north_targets,
+    restart_service, test_north_connectivity, test_webhook, update_system_settings,
+    upload_certificate,
 };
 use crate::web::types::{require_auth, require_auth_if_anon_disabled, AppState};
 
@@ -53,7 +53,6 @@ pub fn system_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/north/status", get(north_status))
         .route("/api/north/targets", get(get_north_targets))
         .route("/api/north/presets", get(get_north_presets))
-        .route("/api/north/dead-letters", get(list_dead_letters))
         .route("/api/health/disk/history", get(disk_health_history))
         .route("/api/watchdog/services", get(list_services))
         .route("/api/watchdog/events", get(list_heal_events))
@@ -78,12 +77,11 @@ pub fn system_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         // 北向多目标 / 场景预设持久化
         .route("/api/north/targets", put(replace_north_targets))
         .route("/api/north/presets", put(replace_north_presets))
-        // 死信运维：重投（重新对外发包）与清理（销毁唯一副本）都必须强鉴权
+        // 北向目标网络连通检测（真实 TCP 探测，不发送业务载荷）
         .route(
-            "/api/north/dead-letters/:id/replay",
-            post(replay_dead_letter),
+            "/api/north/connectivity-test",
+            post(test_north_connectivity),
         )
-        .route("/api/north/dead-letters", delete(purge_dead_letters))
         .route_layer(from_fn_with_state(state.clone(), require_auth));
 
     Router::new().merge(read_routes).merge(write_routes)

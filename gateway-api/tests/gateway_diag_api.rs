@@ -12,19 +12,9 @@ use axum::body::Body;
 use axum::http::{header, Request, StatusCode};
 use common::mock_state::mock_app_state;
 use gateway_api::web::AppState;
-use gateway_core::config::BusConfig;
 use tower::ServiceExt;
 
 const TOKEN: &str = "test-token-0123456789abcdef";
-
-/// 用给定总线配置替换 mock 状态里的 `buses`（用于串口探测断言）
-fn state_with_buses(buses: Vec<BusConfig>) -> Arc<AppState> {
-    let state = mock_app_state();
-    let mut cfg = (*state.config.config.load_full()).clone();
-    cfg.buses = buses;
-    state.config.config.store(Arc::new(cfg));
-    state
-}
 
 /// mock 环境下的一次真实采集请求
 async fn fetch_diag(state: Arc<AppState>) -> serde_json::Value {
@@ -90,39 +80,5 @@ async fn gateway_diag_returns_real_host_metrics() {
     // 温度：若平台支持则必须是合理范围（-20~150℃），不应出现伪随机的固定区间值
     if let Some(temp) = data["cpu_temp"].as_f64() {
         assert!((-20.0..=150.0).contains(&temp), "CPU 温度不合理: {temp}");
-    }
-}
-
-#[tokio::test]
-async fn gateway_diag_does_not_fabricate_serial_status() {
-    // 注入两条不可用的总线：本地串口节点不存在、TCP 端点无监听。
-    // 状态必须如实为 error，而不是历史实现的「按序号 + 时间片伪随机 90% 为 ok」。
-    let body = fetch_diag(state_with_buses(vec![
-        BusConfig {
-            port_name: "/dev/definitely-not-a-real-port".to_string(),
-            ..BusConfig::default()
-        },
-        BusConfig {
-            tcp_addr: Some("127.0.0.1:1".to_string()),
-            ..BusConfig::default()
-        },
-    ]))
-    .await;
-
-    let ports = body["data"]["serial_ports"]
-        .as_array()
-        .expect("serial_ports 应为数组");
-    assert_eq!(ports.len(), 2, "两条总线都应出现在诊断结果里: {body}");
-    for port in ports {
-        assert_eq!(
-            port["status"].as_str(),
-            Some("error"),
-            "不可用的端点必须报 error: {port}"
-        );
-        let desc = port["desc"].as_str().unwrap_or_default();
-        assert!(
-            desc == "设备不存在" || desc == "连接失败",
-            "失败原因应明确: {port}"
-        );
     }
 }

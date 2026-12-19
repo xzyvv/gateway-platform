@@ -56,6 +56,18 @@ pub struct DeviceTemplate {
     #[serde(default)]
     #[validate(custom(function = "validate_byte_order"))]
     pub default_byte_order: Option<String>,
+    /// 模板建议计量类型（电表 / 水表 / 热量表 / 气表 / 其它）。
+    ///
+    /// 仅「电表」会把模板级 PT / CT 变比作为默认值应用到展开点位，
+    /// 与前端「非电表不乘变比」口径一致；缺省视为不指定。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub meter_type: Option<String>,
+    /// 模板级建议 PT 变比（None = 不启用）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pt_ratio: Option<f64>,
+    /// 模板级建议 CT 变比（None = 不启用）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ct_ratio: Option<f64>,
     /// 模板点位列表
     pub points: Vec<PointTemplate>,
 }
@@ -66,6 +78,9 @@ pub struct PointTemplate {
     /// 参数名
     #[validate(length(min = 1, message = "point name cannot be empty"))]
     pub name: String,
+    /// 点位说明 / 备注（落盘并随模板展开写入 PointConfig.description）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
     /// 单位
     #[serde(default)]
     pub unit: String,
@@ -156,9 +171,10 @@ fn normalize_data_types(t: &mut DeviceTemplate) -> usize {
 /// 模板管理器
 pub struct TemplateManager {
     templates: Mutex<HashMap<String, DeviceTemplate>>,
-    /// 从内置模板目录加载的模板名：用于禁止删除内置模板（内存里的条目删掉后
-    /// 无法从 custom 目录恢复，运行期会表现为模板突然消失）。
+    /// 从内置模板目录加载的模板名（用于区分内置模板；删除内置模板会写入持久化墓碑）。
     builtin_names: Mutex<HashSet<String>>,
+    /// 已被用户删除的内置模板名（持久化在 custom 目录下，重启后继续跳过加载）。
+    deleted_names: Mutex<HashSet<String>>,
     builtin_dir: PathBuf,
     custom_dir: PathBuf,
 }
@@ -174,6 +190,7 @@ impl TemplateManager {
         let mgr = Self {
             templates: Mutex::new(HashMap::new()),
             builtin_names: Mutex::new(HashSet::new()),
+            deleted_names: Mutex::new(HashSet::new()),
             builtin_dir: PathBuf::from(builtin_dir),
             custom_dir: PathBuf::from(custom_dir),
         };
@@ -211,9 +228,41 @@ impl TemplateManager {
 
     /// 加载所有模板
     fn load_all(&self) -> GatewayResult<()> {
+        /* 先读删除墓碑：用户删除过的内置模板在重启后不再恢复 */
+        *self.deleted_names.lock() = self.read_deleted_names();
         self.load_dir(&self.builtin_dir.clone(), true)?;
         self.load_dir(&self.custom_dir.clone(), false)?;
         Ok(())
+    }
+
+    /// 删除墓碑文件路径：放在 custom 目录下，但不以 `.json` 结尾，避免被模板加载器误当成模板。
+    fn deleted_store_path(&self) -> PathBuf {
+        self.custom_dir.join(".deleted_templates")
+    }
+
+    fn read_deleted_names(&self) -> HashSet<String> {
+        let Ok(raw) = fs::read_to_string(self.deleted_store_path()) else {
+            return HashSet::new();
+        };
+        serde_json::from_str::<Vec<String>>(raw.trim())
+            .map(|list| list.into_iter().filter(|s| !s.trim().is_empty()).collect())
+            .unwrap_or_default()
+    }
+
+    fn persist_deleted_names(&self) -> GatewayResult<()> {
+        fs::create_dir_all(&self.custom_dir).map_err(|e| {
+            GatewayError::Io(format!(
+                "create template dir {:?} failed: {}",
+                self.custom_dir, e
+            ))
+        })?;
+        let mut names: Vec<String> = self.deleted_names.lock().iter().cloned().collect();
+        names.sort();
+        let json = serde_json::to_string_pretty(&names).map_err(|e| {
+            GatewayError::Config(format!("serialize deleted templates failed: {}", e))
+        })?;
+        fs::write(self.deleted_store_path(), json)
+            .map_err(|e| GatewayError::Io(format!("write deleted templates failed: {}", e)))
     }
 
     fn load_dir(&self, dir: &Path, is_builtin: bool) -> GatewayResult<()> {
@@ -230,6 +279,10 @@ impl TemplateManager {
             if path.extension().and_then(|e| e.to_str()) == Some("json") {
                 match self.load_template(&path) {
                     Ok(t) => {
+                        /* 内置目录中被用户删除的模板：跳过加载（自定义同名模板仍可覆盖加载） */
+                        if is_builtin && self.deleted_names.lock().contains(&t.name) {
+                            continue;
+                        }
                         if is_builtin {
                             self.builtin_names.lock().insert(t.name.clone());
                         }
@@ -282,17 +335,12 @@ impl TemplateManager {
         self.templates.lock().get(name).cloned()
     }
 
-    /// 删除自定义模板（同时删除磁盘文件和内存缓存）。
+    /// 删除模板（同时删除磁盘文件 / 内存缓存；内置模板写入持久化删除墓碑，重启后不再恢复）。
     ///
-    /// 内置模板不可删除：内置目录不在 `custom_dir` 下，旧实现会只删内存条目，
-    /// 运行期表现为模板突然消失、引用它的设备全部展开失败，重启后才“复活”。
+    /// 内置目录可能只读、也不归用户直接编辑，因此删除内置模板时不改内置文件，而是把模板名
+    /// 记入 custom 目录下的删除墓碑文件；加载时跳过墓碑里的内置模板，保证删除跨刷新 / 重启生效。
     pub fn delete(&self, name: &str) -> GatewayResult<()> {
-        if self.is_builtin(name) {
-            return Err(GatewayError::Config(format!(
-                "内置模板 '{}' 不可删除",
-                name
-            )));
-        }
+        let was_builtin = self.is_builtin(name);
         // 清理新编码文件；旧 sanitize 命名的遗留文件只有在「内容确实属于当前模板」时
         // 才删除——否则 A/B 的 legacy 路径 A_B.json 可能是另一个模板 A_B 的真实文件。
         let new_path = self.template_file_path(name);
@@ -311,6 +359,11 @@ impl TemplateManager {
             }
         }
         self.templates.lock().remove(name);
+        if was_builtin {
+            self.builtin_names.lock().remove(name);
+            self.deleted_names.lock().insert(name.to_string());
+            self.persist_deleted_names()?;
+        }
         Ok(())
     }
 
@@ -373,6 +426,14 @@ impl TemplateManager {
                 );
             }
         }
+        /* 重新创建同名模板时撤销删除墓碑，保证本次创建能落盘并在重启后保留 */
+        let cleared_tombstone = {
+            let mut deleted = self.deleted_names.lock();
+            deleted.remove(&template.name)
+        };
+        if cleared_tombstone {
+            self.persist_deleted_names()?;
+        }
         self.templates
             .lock()
             .insert(template.name.clone(), template);
@@ -395,6 +456,23 @@ impl TemplateManager {
             .byte_order
             .clone()
             .or_else(|| template.default_byte_order.clone());
+        /* 设备级变比优先于模板级建议；只有电表才应用变比，非电表沿用点位自身值 */
+        let device_is_meter = device.meter_type.as_deref() == Some("电表");
+        let template_is_meter = template.meter_type.as_deref() == Some("电表");
+        let fallback_ct = if device_is_meter {
+            device
+                .ct_ratio
+                .or_else(|| template_is_meter.then_some(template.ct_ratio).flatten())
+        } else {
+            None
+        };
+        let fallback_pt = if device_is_meter {
+            device
+                .pt_ratio
+                .or_else(|| template_is_meter.then_some(template.pt_ratio).flatten())
+        } else {
+            None
+        };
 
         for pt in template.points.iter() {
             let point_id = format!("{}_{}", device.name, pt.name);
@@ -446,8 +524,8 @@ impl TemplateManager {
                 scale: pt.scale,
                 offset: pt.offset,
                 formula: pt.formula.clone(),
-                ct_ratio: pt.ct_ratio,
-                pt_ratio: pt.pt_ratio,
+                ct_ratio: pt.ct_ratio.or(fallback_ct),
+                pt_ratio: pt.pt_ratio.or(fallback_pt),
                 deadband: pt.deadband.unwrap_or(0.0),
                 on_change: false,
                 unit: if pt.unit.is_empty() {
@@ -468,8 +546,8 @@ impl TemplateManager {
                 // ROI-06：模板展开不预设写入范围，由现场按需补充
                 write_min: None,
                 write_max: None,
-                // 模板展开点位默认启用；描述在 P1 接入模板点位 desc 后再填充
-                description: None,
+                // 模板展开点位默认启用；描述来自模板点位 description
+                description: pt.description.clone().filter(|s| !s.is_empty()),
                 enabled: true,
             };
             points.push(point);
@@ -564,6 +642,20 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
                 "template '{}' has duplicate point name '{}'",
                 t.name, pt.name
             )));
+        }
+    }
+
+    // 模板级变比同样必须 > 0（与点位级同一规则）
+    for (label, ratio) in [("ct_ratio", t.ct_ratio), ("pt_ratio", t.pt_ratio)] {
+        if let Some(v) = ratio {
+            validate_ratio(v).map_err(|e| {
+                GatewayError::Config(format!(
+                    "template '{}': {} {}",
+                    t.name,
+                    label,
+                    e.message.unwrap_or(e.code)
+                ))
+            })?;
         }
     }
 

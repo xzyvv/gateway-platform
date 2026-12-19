@@ -101,8 +101,6 @@ fn healthy_gateway_has_no_problems() {
         disk_free_pct: Some(50.0),
         queue_evicted_rows: 0,
         queue_evicted_undelivered_rows: 0,
-        dead_letter_rows: 0,
-        dead_letter_available: true,
     };
     assert!(codes(&input).is_empty());
 }
@@ -120,8 +118,6 @@ fn mqtt_disconnected_is_critical() {
         disk_free_pct: Some(50.0),
         queue_evicted_rows: 0,
         queue_evicted_undelivered_rows: 0,
-        dead_letter_rows: 0,
-        dead_letter_available: true,
     };
     assert!(codes(&input).contains(&"MQTT_DISCONNECTED".to_string()));
 }
@@ -140,8 +136,6 @@ fn all_devices_offline_is_critical() {
         disk_free_pct: Some(50.0),
         queue_evicted_rows: 0,
         queue_evicted_undelivered_rows: 0,
-        dead_letter_rows: 0,
-        dead_letter_available: true,
     };
     assert!(codes(&input).contains(&"BUS_ALL_OFFLINE".to_string()));
 }
@@ -160,8 +154,6 @@ fn partial_offline_is_warning_and_low_rate_skipped_when_sample_small() {
         disk_free_pct: Some(50.0),
         queue_evicted_rows: 0,
         queue_evicted_undelivered_rows: 0,
-        dead_letter_rows: 0,
-        dead_letter_available: true,
     };
     let got = codes(&input);
     assert!(got.contains(&"BUS_PARTIAL_OFFLINE".to_string()));
@@ -184,8 +176,6 @@ fn empty_bus_does_not_report_offline() {
         disk_free_pct: Some(50.0),
         queue_evicted_rows: 0,
         queue_evicted_undelivered_rows: 0,
-        dead_letter_rows: 0,
-        dead_letter_available: true,
     };
     assert!(!codes(&input).contains(&"BUS_ALL_OFFLINE".to_string()));
 }
@@ -211,8 +201,6 @@ fn bus_problems_carry_port_name_for_deep_link() {
         disk_free_pct: Some(50.0),
         queue_evicted_rows: 0,
         queue_evicted_undelivered_rows: 0,
-        dead_letter_rows: 0,
-        dead_letter_available: true,
     };
     let probs = build_health_problems(&input);
     let p = probs
@@ -241,8 +229,6 @@ fn non_bus_problems_have_no_bus_field() {
         disk_free_pct: Some(50.0),
         queue_evicted_rows: 0,
         queue_evicted_undelivered_rows: 0,
-        dead_letter_rows: 0,
-        dead_letter_available: true,
     };
     let probs = build_health_problems(&input);
     let p = probs
@@ -269,8 +255,6 @@ fn queue_problem_uses_single_health_verdict() {
         disk_free_pct: Some(50.0),
         queue_evicted_rows: 0,
         queue_evicted_undelivered_rows: 0,
-        dead_letter_rows: 0,
-        dead_letter_available: true,
     };
     let got = codes(&no_consumer);
     assert!(got.contains(&"QUEUE_LOCAL_HISTORY".to_string()));
@@ -288,8 +272,6 @@ fn queue_problem_uses_single_health_verdict() {
         disk_free_pct: Some(50.0),
         queue_evicted_rows: 0,
         queue_evicted_undelivered_rows: 0,
-        dead_letter_rows: 0,
-        dead_letter_available: true,
     };
     let got = codes(&with_consumer);
     assert!(got.contains(&"QUEUE_BACKPRESSURE".to_string()));
@@ -312,8 +294,6 @@ fn sim_consumer_without_mqtt_still_counts_as_consumer() {
         disk_free_pct: Some(50.0),
         queue_evicted_rows: 0,
         queue_evicted_undelivered_rows: 0,
-        dead_letter_rows: 0,
-        dead_letter_available: true,
     };
     let got = codes(&input);
     assert!(
@@ -345,8 +325,6 @@ fn mqtt_configured_without_consumer_keeps_local_history_semantics() {
         disk_free_pct: Some(50.0),
         queue_evicted_rows: 0,
         queue_evicted_undelivered_rows: 0,
-        dead_letter_rows: 0,
-        dead_letter_available: true,
     };
     let got = codes(&input);
     assert!(got.contains(&"QUEUE_LOCAL_HISTORY".to_string()));
@@ -373,8 +351,6 @@ fn queue_eviction_is_reported_even_when_queue_is_empty() {
         // 但历史上淘汰过 1200 行，其中 800 行从未上传
         queue_evicted_rows: 1200,
         queue_evicted_undelivered_rows: 800,
-        dead_letter_rows: 0,
-        dead_letter_available: true,
     };
     let got = codes(&input);
     assert!(
@@ -401,68 +377,6 @@ fn no_eviction_means_no_data_loss_problem() {
         disk_free_pct: Some(50.0),
         queue_evicted_rows: 0,
         queue_evicted_undelivered_rows: 0,
-        dead_letter_rows: 0,
-        dead_letter_available: true,
     };
     assert!(!codes(&input).contains(&"QUEUE_DATA_EVICTED".to_string()));
-}
-
-fn dl_input(rows: i64, available: bool) -> HealthProblemInput<'static> {
-    HealthProblemInput {
-        mqtt_configured: true,
-        mqtt_connected: true,
-        has_north_consumer: true,
-        max_queue_rows: 1_000_000,
-        queue_len: 10,
-        buses: &[],
-        disk_level: DiskLevel::Ok,
-        disk_free_pct: Some(50.0),
-        queue_evicted_rows: 0,
-        queue_evicted_undelivered_rows: 0,
-        dead_letter_rows: rows,
-        dead_letter_available: available,
-    }
-}
-
-/// 死信非空必须报，但只能是 warning —— 数据还在，可重投。
-///
-/// 若误报 critical，健康报告会长期停在 critical，现场会逐渐无视它，
-/// 和「退役的告警」没区别。
-#[test]
-fn dead_letter_rows_are_reported_as_warning() {
-    let got = codes(&dl_input(37, true));
-    assert!(
-        got.contains(&"DEAD_LETTER_PENDING".to_string()),
-        "死信非空必须报出来: {:?}",
-        got
-    );
-    let probs = build_health_problems(&dl_input(37, true));
-    let p = probs
-        .iter()
-        .find(|p| p["code"] == "DEAD_LETTER_PENDING")
-        .expect("problem 存在");
-    assert_eq!(p["level"], "warning");
-}
-
-/// 死信库不可用时，必须报「查不到」，不能报成「0 条」。
-///
-/// 这是本组最容易写错的一条：`dead_letter_rows` 在不可用时被填成 0，
-/// 如果只按 `rows > 0` 判定，运维会以为"没有未送达数据"。
-#[test]
-fn unavailable_dead_letter_store_is_reported() {
-    let got = codes(&dl_input(0, false));
-    assert!(
-        got.contains(&"DEAD_LETTER_UNAVAILABLE".to_string()),
-        "不可用必须单独报: {:?}",
-        got
-    );
-    assert!(!got.contains(&"DEAD_LETTER_PENDING".to_string()));
-}
-
-/// 正常空死信 + 可用库，不得多报（与其它告警不冲突）。
-#[test]
-fn healthy_dead_letter_store_reports_nothing() {
-    let got = codes(&dl_input(0, true));
-    assert!(!got.contains(&"DEAD_LETTER_PENDING".to_string()));
-    assert!(!got.contains(&"DEAD_LETTER_UNAVAILABLE".to_string()));
 }

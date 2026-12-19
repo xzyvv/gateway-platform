@@ -144,7 +144,7 @@
       const on = r.id === f.id;
       const badge = r.enabled ? '<span class="tag" style="color:#15803d">启用</span>' : '<span class="tag">停用</span>';
       return `<tr data-qrid="${govEsc(r.id)}" class="${on ? 'row-sel' : ''}" style="${on ? 'background:#f0f9ff' : 'cursor:pointer'}">
-        <td><b>${govEsc(r.name)}</b><div class="hint mono" style="font-size:10px">${govEsc(r.id)}</div></td>
+        <td><b>${govEsc(r.name)}</b><div class="hint mono">${govEsc(r.id)}</div></td>
         <td>${badge}</td>
         <td><span class="tag">${govEsc(r.condition)}</span> ${govEsc(qrCondDesc(r))}</td>
         <td>${govEsc(r.resultQuality)}</td>
@@ -393,7 +393,7 @@
     return accState.rules.map(r => {
       const on = accState.form && accState.form.id === r.id;
       return `<tr data-rrid="${govEsc(r.id)}" style="${on ? 'background:#f0f9ff' : 'cursor:pointer'}">
-        <td><b>${govEsc(r.name)}</b><div class="hint mono" style="font-size:10px">${govEsc(r.id)}</div></td>
+        <td><b>${govEsc(r.name)}</b><div class="hint mono">${govEsc(r.id)}</div></td>
         <td>${r.enabled ? '<span class="tag" style="color:#15803d">启用</span>' : '<span class="tag">停用</span>'}</td>
         <td class="mono">${govEsc(r.method)} ${govEsc(r.path)}</td>
         <td class="num">${govEsc(String(r.limitPerMinute))} /min +${govEsc(String(r.burst || 0))}</td>
@@ -472,7 +472,7 @@
               ${[100, 200, 300, 500].map(n => `<option value="${n}"${accState.logLimit === n ? ' selected' : ''}>最近 ${n} 条</option>`).join('')}
             </select>
             <input id="accLogQ" placeholder="筛选方法 / 路径 / 状态 / IP" value="${govEsc(accState.logQ)}" style="max-width:260px" />
-            <label style="font-size:11.5px"><input type="checkbox" id="accLogLimited" style="width:auto;margin-right:4px"${accState.logLimited ? ' checked' : ''}/>仅看已限流 429</label>
+            <label><input type="checkbox" id="accLogLimited"${accState.logLimited ? ' checked' : ''}/>仅看已限流 429</label>
             <button class="btn-light" id="accLogRefresh" type="button">刷新日志与统计</button>
           </div>
         </div>

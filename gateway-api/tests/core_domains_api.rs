@@ -366,31 +366,23 @@ async fn template_save_triggers_runtime_point_reload() {
     );
 }
 
-/// P1：内置模板不可删除；被设备引用的模板也不可删除（否则设备展开失败且
-/// 后续所有配置保存会因模板缺失被阻塞）。
+/// P1：未被引用的内置模板允许删除并持久化记录墓碑；被设备引用的模板仍不可删除
+/// （否则设备展开失败且后续所有配置保存会因模板缺失被阻塞）。
 #[tokio::test]
-async fn template_delete_rejects_builtin_and_referenced() {
-    // 1) 未被引用的内置模板：拒绝删除且列表仍存在
+async fn template_delete_allows_unreferenced_builtin_and_rejects_referenced() {
+    // 1) 未被引用的内置模板：删除成功且从列表消失
     let state = mock_app_state();
     let app = gateway_api::web::build_router(state.clone());
     let (status, body) = call_auth(&app, "DELETE", "/api/templates/t1", None).await;
-    assert_eq!(
-        status,
-        StatusCode::BAD_REQUEST,
-        "内置模板删除应拒绝: {body}"
-    );
-    assert!(
-        body.to_string().contains("内置模板"),
-        "应明确说明内置模板不可删除: {body}"
-    );
+    assert_eq!(status, StatusCode::OK, "内置模板应可删除: {body}");
     let (_, list) = call_auth(&app, "GET", "/api/templates", None).await;
     assert!(
-        list["data"]
+        !list["data"]
             .as_array()
             .expect("array")
             .iter()
             .any(|t| t["name"] == "t1"),
-        "内置模板不得从模板列表消失: {list}"
+        "已删除模板不得继续出现在模板列表: {list}"
     );
 
     // 2) 被设备引用的自定义模板：拒绝删除并指出引用设备

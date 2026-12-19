@@ -149,7 +149,6 @@
 | 地址换算 | `/points?tab=points&tool=addr-calculator` | `tool=addr-calculator` | 无限制 |
 | 地址偏移 | `/points?tab=points&tool=address-offset` | `tool=address-offset` | 无限制 |
 | 已删除点位 | `/points?tab=points&sub=point-trash` | `sub=point-trash` | 无限制 |
-| 上行测试 | `/uplink?tab=forward-config&tool=uplink-tester` | `tool=uplink-tester` | 管理员 |
 | 协议转换 | `/uplink?tab=forward-config&sub=protocol-convert` | `sub=protocol-convert` | 管理员 |
 | 队列排障 | `/uplink?tab=north-status&tool=queue-triage` | `tool=queue-triage` | 无限制 |
 | Modbus 地址映射 | `/acquisition/console?tab=register-scan&sub=modbus-map` | `sub=modbus-map` | 无限制 |

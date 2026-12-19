@@ -362,7 +362,7 @@ async fn publish_uses_single_topic_without_retain() {
         .as_array()
         .expect("顶层应为设备报文数组")
         .iter()
-        .map(|r| r["device_id"].as_str().unwrap_or_default())
+        .map(|r| r["devId"].as_str().unwrap_or_default())
         .collect();
     assert!(
         devices.contains(&"dev1") && devices.contains(&"dev2"),
@@ -443,6 +443,101 @@ async fn publish_always_uses_qos_one() {
     assert_eq!(
         persisted[0].1, 1,
         "I-49：outbox 落库的 qos 必须恒为 1（否则重连重放语义与 QoS1 不一致）"
+    );
+
+    client.stop().await;
+}
+
+/// 同 Broker 多主题扇出：同一批数据只构建一次 payload，按主主题 + 去重后的附加主题
+/// 逐主题发 QoS1（retain=false），并给每个主题写一条同 data_id / 同 payload 的 outbox。
+#[tokio::test]
+async fn publish_fanout_sends_same_payload_to_extra_topics() {
+    let broker = MockBroker::start().await;
+    let main_topic = "gw/fanout/main";
+    let extra_a = "gw/fanout/extra_a";
+    let extra_b = "gw/fanout/extra_b";
+    let mut config = test_config(&broker, main_topic);
+    config.extra_topics = vec![
+        extra_a.to_string(),
+        format!(" {extra_a} "),
+        main_topic.to_string(),
+        extra_b.to_string(),
+    ];
+
+    let queue = Arc::new(DataQueue::new_memory().expect("内存队列初始化失败"));
+    queue
+        .enqueue(vec![DataPoint::good("p1", "dev1", 1.0, 1.0, "u16")])
+        .await
+        .expect("入队失败");
+
+    let client = MqttClient::new(config, queue.clone(), None, None, Arc::new(Metrics::new()))
+        .expect("MqttClient 构造失败");
+    let (outbox_tx, mut outbox_rx) = mpsc::channel::<OutboxCmd>(16);
+    client.outbox_cmd_tx.store(Some(Arc::new(outbox_tx)));
+
+    assert!(
+        client.wait_connected(Duration::from_secs(5)).await,
+        "5s 内应连上 mock broker"
+    );
+    let outcome = client.publish_batch(DataPoint::now()).await;
+    assert_eq!(outcome, crate::north::mqtt::publish::BatchOutcome::Sent(1));
+    for t in [main_topic, extra_a, extra_b] {
+        assert!(
+            broker.wait_for_topic(t, 1, Duration::from_secs(5)).await,
+            "5s 内应收到发往 {t} 的 PUBLISH"
+        );
+    }
+
+    let published = broker.publishes();
+    let data: Vec<&RecordedPublish> = published
+        .iter()
+        .filter(|p| p.topic == main_topic || p.topic == extra_a || p.topic == extra_b)
+        .collect();
+    assert_eq!(data.len(), 3, "主主题 + 2 个去重后的附加主题各发 1 条");
+    for t in [main_topic, extra_a, extra_b] {
+        let hits: Vec<&&RecordedPublish> = data.iter().filter(|p| p.topic == t).collect();
+        assert_eq!(hits.len(), 1, "主题 {t} 不得重复发布（附加主题应去重）");
+        assert!(!hits[0].retain, "数据扇出 retain 必须为 false");
+        assert_eq!(hits[0].qos, 1, "扇出所有主题统一 QoS1");
+    }
+    let payload0 = &data
+        .iter()
+        .find(|p| p.topic == main_topic)
+        .expect("main publish")
+        .payload;
+    for msg in &data {
+        assert_eq!(
+            &msg.payload, payload0,
+            "所有主题必须收到完全相同的报文（同 seq）"
+        );
+    }
+    let seqs: Vec<i64> = data
+        .iter()
+        .map(|p| {
+            let v: serde_json::Value =
+                serde_json::from_slice(&p.payload[1..]).expect("payload JSON");
+            v[0]["seq"].as_i64().expect("seq")
+        })
+        .collect();
+    assert!(
+        seqs.iter().all(|s| *s == seqs[0]),
+        "各主题报文 seq 必须一致"
+    );
+
+    let mut persisted: Vec<(String, Vec<u8>, i64)> = Vec::new();
+    while let Ok(cmd) = outbox_rx.try_recv() {
+        if let OutboxCmd::Persist(msg) = cmd {
+            persisted.push((msg.topic, msg.payload, msg.data_id));
+        }
+    }
+    assert_eq!(persisted.len(), 3, "每主题一条 outbox 记录");
+    let topics: Vec<&str> = persisted.iter().map(|(t, _, _)| t.as_str()).collect();
+    assert_eq!(topics, vec![main_topic, extra_a, extra_b]);
+    assert!(
+        persisted
+            .iter()
+            .all(|(_, p, id)| p == payload0 && *id == persisted[0].2),
+        "outbox 行共享 data_id 与同一份压缩后 payload"
     );
 
     client.stop().await;

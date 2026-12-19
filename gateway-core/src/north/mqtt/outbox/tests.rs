@@ -1,4 +1,3 @@
-use super::preview::PREVIEW_BYTES;
 use super::*;
 use tempfile::TempDir;
 
@@ -347,7 +346,7 @@ fn pending_unique_key_includes_protocol() {
 }
 
 /// 存量库迁移：旧版只有 `(data_id)` 唯一索引，open 后必须升级为
-/// `(protocol, data_id)`，且不能因存量数据失败。
+/// `(protocol, data_id, topic)`，且不能因存量数据失败。
 #[test]
 fn legacy_single_column_pending_index_is_migrated() {
     let (_dir, dir) = tempdir();
@@ -359,7 +358,8 @@ fn legacy_single_column_pending_index_is_migrated() {
         store
             .conn
             .execute_batch(
-                "DROP INDEX IF EXISTS idx_outbox_pending_protocol_data_id;
+                "DROP INDEX IF EXISTS idx_outbox_pending_protocol_data_topic;
+                 DROP INDEX IF EXISTS idx_outbox_pending_protocol_data_id;
                  CREATE UNIQUE INDEX idx_outbox_pending_data_id
                      ON mqtt_outbox(data_id) WHERE status = 0;",
             )
@@ -382,7 +382,7 @@ fn legacy_single_column_pending_index_is_migrated() {
         .conn
         .query_row(
             "SELECT COUNT(*) FROM sqlite_master
-              WHERE type = 'index' AND name = 'idx_outbox_pending_protocol_data_id'",
+              WHERE type = 'index' AND name = 'idx_outbox_pending_protocol_data_topic'",
             [],
             |row| row.get(0),
         )
@@ -396,7 +396,10 @@ fn legacy_single_column_pending_index_is_migrated() {
             |row| row.get(0),
         )
         .expect("query old index");
-    assert_eq!(new_idx, 1, "迁移后必须存在 (protocol, data_id) 唯一索引");
+    assert_eq!(
+        new_idx, 1,
+        "迁移后必须存在 (protocol, data_id, topic) 唯一索引"
+    );
     assert_eq!(old_idx, 0, "旧单列唯一索引必须被删除");
 
     // 存量行仍在，且现在允许跨协议同 id
@@ -413,6 +416,46 @@ fn legacy_single_column_pending_index_is_migrated() {
     assert!(http_id > 0, "迁移后跨协议同 data_id 必须可写入");
     assert_eq!(store.pending_count(Some("mqtt")).expect("count"), 1);
     assert_eq!(store.pending_count(Some("http")).expect("count"), 1);
+}
+
+/// 同 Broker 多主题扇出：同一 data_id 的不同 topic 必须各保留一行 pending，
+/// 同 data_id + 同 topic 仍按幂等忽略；确认 / 删除按 data_id 批量覆盖全部主题行。
+#[test]
+fn fanout_same_data_id_different_topics_keeps_pending_rows() {
+    let (_dir, dir) = tempdir();
+    let path = dir.join("fanout_pending.db");
+    let mut store = OutboxStore::open(&path).expect("init");
+    let msg = |topic: &str| OutgoingMsg {
+        data_id: 9101,
+        data_ids: vec![9101],
+        topic: topic.into(),
+        payload: vec![1, 2, 3],
+        qos: 1,
+        protocol: "mqtt".into(),
+    };
+    assert!(store.persist(&msg("t/main")).expect("persist main") > 0);
+    assert!(
+        store.persist(&msg("t/extra")).expect("persist extra") > 0,
+        "同一 data_id 的附加主题应独立落一行"
+    );
+    assert_eq!(
+        store.persist(&msg("t/main")).expect("persist dup"),
+        0,
+        "同 data_id + 同 topic 仍应幂等忽略"
+    );
+    assert_eq!(store.pending_count(Some("mqtt")).expect("count"), 2);
+
+    // 整批成功：按 data_id 确认应覆盖主主题 + 附加主题两行
+    store
+        .mark_acked_by_data_id(9101, "mqtt")
+        .expect("mark_acked");
+    assert_eq!(store.pending_count(Some("mqtt")).expect("count"), 0);
+
+    // 整批失败：按 data_id 删除同样覆盖全部主题行
+    store.persist(&msg("t/main")).expect("persist main 2");
+    store.persist(&msg("t/extra")).expect("persist extra 2");
+    store.remove_by_data_id(9101, "mqtt").expect("remove");
+    assert_eq!(store.pending_count(Some("mqtt")).expect("count"), 0);
 }
 
 /// r78-OBX1：mark_acked_by_data_id 命中行（mqtt protocol）必须 status=1。
@@ -1182,6 +1225,59 @@ async fn outbox_ack_targets_existing_row_when_duplicate() {
     );
 }
 
+/// 扇出跨 flush 边界回归：同一 data_id 的主/附加主题 Persist 被 max_batch 切到两批时，
+/// 第二批 Persist 必须重置 persisted=false；否则紧随其后的 Ack 只确认已落盘的第一批，
+/// 第二批在 Ack 之后才落盘，成为只能等重启 replay 的孤儿 pending 行。
+#[tokio::test]
+async fn outbox_fanout_ack_across_partial_flush_leaves_no_pending() {
+    use crate::north::mqtt::{outbox_writer_loop, OutboxCmd};
+    use std::sync::Arc;
+    use tokio::sync::Mutex as AsyncMutex;
+
+    let (_dir, dir) = tempdir();
+    let path = dir.join("fanout_partial_flush.db");
+    let outbox = Arc::new(AsyncMutex::new(
+        OutboxStore::open(&path).expect("should succeed"),
+    ));
+    let (tx, rx) = tokio::sync::mpsc::channel(128);
+    let handle = tokio::spawn(outbox_writer_loop(
+        outbox.clone(),
+        rx,
+        Arc::new(crate::engine::metrics::Metrics::new()),
+    ));
+
+    // 49 条无关消息 + data_id=1 的主主题消息 = 50 条，恰好触发 max_batch 提前 flush
+    for i in 0..49 {
+        tx.send(OutboxCmd::Persist(test_msg(2000 + i)))
+            .await
+            .expect("send");
+    }
+    let mut main_topic = test_msg(1);
+    main_topic.topic = "main/topic".into();
+    tx.send(OutboxCmd::Persist(main_topic)).await.expect("send");
+    // 同批次的附加主题落在 flush 之后入队（仍先于 Ack）
+    let mut extra_topic = test_msg(1);
+    extra_topic.topic = "extra/topic".into();
+    tx.send(OutboxCmd::Persist(extra_topic))
+        .await
+        .expect("send");
+    tx.send(OutboxCmd::Ack(1)).await.expect("send");
+
+    drop(tx);
+    handle.await.expect("outbox writer 应正常退出");
+
+    let pending = outbox
+        .lock()
+        .await
+        .replay_pending()
+        .expect("should succeed");
+    assert!(
+        pending.iter().all(|(_, m)| m.data_id != 1),
+        "扇出跨 flush 的 Ack 必须覆盖全部主题行（data_id=1 残留 {} 条 pending）",
+        pending.iter().filter(|(_, m)| m.data_id == 1).count()
+    );
+}
+
 /// r38-OBX1 回归：持续命令流量（间隔 < flush_interval）下定时 flush 仍须生效。
 /// 旧实现每次迭代重建 sleep，recv 频繁就绪使定时器永不满期 → batch 只靠 max_batch 落盘。
 #[tokio::test]
@@ -1314,7 +1410,7 @@ async fn outbox_confirm_failure_is_counted_and_retried() {
 /// r51-OBX1 回归：attempt_count >= max 的 pending 行必须被物理删除。
 /// 关键不变量：进程重启后 in-memory 计数清零，但 DB 列的 attempt_count
 /// 仍然累计；启动首轮 drop_exhausted_pending 必须基于 DB 真实计数
-/// 清理「已用尽重试」的死信，避免故障端点下同一行被无限重试。
+/// 清理「已用尽重试」的 pending 行，避免故障端点下同一行被无限重试。
 #[test]
 fn r51_drop_exhausted_pending_deletes_by_attempt_count() {
     let (_dir, dir) = tempdir();
@@ -1358,7 +1454,7 @@ fn r51_drop_exhausted_pending_deletes_by_attempt_count() {
     );
 }
 
-/// r51-OBX1 回归：按 protocol 隔离——mqtt 的死信行不能影响 http 协议。
+/// r51-OBX1 回归：按 protocol 隔离——mqtt 的待发行不能影响 http 协议。
 /// 防止「drop_exhausted_pending("http", N)」误删 mqtt 协议行（MQTT
 /// 协议当前未使用此 API，但 schema 共享，约束必须成立以备未来扩展）。
 #[test]
@@ -1421,256 +1517,4 @@ fn r51_drop_exhausted_pending_under_limit_no_op() {
     let dropped = store.drop_exhausted_pending("http", 5).expect("drop");
     assert_eq!(dropped, 0, "未达上限的 pending 行不应被删除");
     assert_eq!(store.pending_count(Some("http")).expect("ok"), 1);
-}
-
-// ===== 死信队列（#3：不可投递批次保留 + 查询 + 重投）=====
-
-fn persist_for(store: &mut OutboxStore, data_id: i64, protocol: &str, payload: Vec<u8>) -> i64 {
-    store
-        .persist(&OutgoingMsg {
-            data_id,
-            data_ids: vec![data_id],
-            topic: format!("{protocol}://t/{data_id}"),
-            payload,
-            qos: 1,
-            protocol: protocol.to_string(),
-        })
-        .expect("persist")
-}
-
-/// 移入死信：outbox 行消失、死信表出现完整副本（含 payload 长度与原因）。
-#[test]
-fn dead_letter_move_keeps_payload_copy() {
-    let (_dir, dir) = tempdir();
-    let path = dir.join("test_dl_move.db");
-    let mut store = OutboxStore::open(&path).expect("open");
-    let id = persist_for(&mut store, 7, "http", vec![b'A'; 600]);
-
-    assert!(store.move_to_dead_letter(id, "http_404").expect("move"));
-    assert_eq!(
-        store.pending_count(None).expect("count"),
-        0,
-        "outbox 行应被移除"
-    );
-    assert_eq!(store.count_dead_letters(Some("http")).expect("count"), 1);
-
-    let rows = store.list_dead_letters("http", 10, 0).expect("list");
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].data_id, 7);
-    assert_eq!(rows[0].reason, "http_404");
-    assert_eq!(rows[0].payload_len, 600);
-    // 预览截断到 512 字节，避免列表接口把大 payload 全量吐给前端
-    assert_eq!(rows[0].payload_preview.len(), 512);
-    assert!(rows[0].replayed_at.is_none());
-}
-
-/// 行已被并发 ack/删除时不得凭空造死信。
-#[test]
-fn dead_letter_move_missing_row_is_noop() {
-    let (_dir, dir) = tempdir();
-    let path = dir.join("test_dl_missing.db");
-    let mut store = OutboxStore::open(&path).expect("open");
-    assert!(!store.move_to_dead_letter(9999, "gone").expect("move"));
-    assert_eq!(store.count_dead_letters(None).expect("count"), 0);
-}
-
-/// 重投：回到 outbox 且 attempt_count 归零，死信行被消费掉。
-#[test]
-fn dead_letter_replay_requeues_to_outbox() {
-    let (_dir, dir) = tempdir();
-    let path = dir.join("test_dl_replay.db");
-    let mut store = OutboxStore::open(&path).expect("open");
-    let id = persist_for(&mut store, 11, "http", vec![1, 2, 3]);
-    // 模拟重试用尽的历史（否则"归零"无从验证）
-    store.record_attempt(id).expect("attempt");
-    store.record_attempt(id).expect("attempt");
-    store
-        .move_to_dead_letter(id, "retry_exhausted")
-        .expect("move");
-    let dl_id = store.list_dead_letters("http", 1, 0).expect("list")[0].id;
-    assert_eq!(
-        store.list_dead_letters("http", 1, 0).expect("list")[0].attempt_count,
-        2
-    );
-
-    let new_id = store.replay_dead_letter(dl_id).expect("replay");
-    assert!(new_id > 0);
-    assert_eq!(store.count_dead_letters(Some("http")).expect("count"), 0);
-    // 注意 `replay_pending()` 固定按 mqtt 协议取数，这里必须显式指定 http
-    let pending = store
-        .replay_pending_batch("http", 0, i64::MAX)
-        .expect("pending");
-    assert_eq!(pending.len(), 1);
-    let (_, msg) = &pending[0];
-    assert_eq!(msg.data_id, 11);
-    assert_eq!(msg.payload, vec![1, 2, 3]);
-}
-
-/// 同一 data_id 已有在途 pending 行时，重投必须拒绝且**保留死信**，
-/// 否则会挤掉正在发送的行或造成重复上报。
-#[test]
-fn dead_letter_replay_blocked_by_pending_duplicate() {
-    let (_dir, dir) = tempdir();
-    let path = dir.join("test_dl_dup.db");
-    let mut store = OutboxStore::open(&path).expect("open");
-    let id = persist_for(&mut store, 21, "http", vec![9]);
-    store.move_to_dead_letter(id, "http_400").expect("move");
-    let dl_id = store.list_dead_letters("http", 1, 0).expect("list")[0].id;
-    // 同 data_id 重新入队（模拟运维手工补录/新一轮上报在途）
-    persist_for(&mut store, 21, "http", vec![9]);
-
-    assert_eq!(store.replay_dead_letter(dl_id).expect("replay"), 0);
-    assert_eq!(
-        store.count_dead_letters(Some("http")).expect("count"),
-        1,
-        "死信必须保留，待下次重投"
-    );
-    assert_eq!(store.pending_count(None).expect("count"), 1);
-}
-
-/// 清理：按协议与时间戳两个维度过滤，不得越界删除。
-#[test]
-fn dead_letter_purge_filters_by_protocol_and_age() {
-    let (_dir, dir) = tempdir();
-    let path = dir.join("test_dl_purge.db");
-    let mut store = OutboxStore::open(&path).expect("open");
-    for (data_id, protocol) in [(1, "http"), (2, "http"), (3, "mqtt")] {
-        let id = persist_for(&mut store, data_id, protocol, vec![0]);
-        store.move_to_dead_letter(id, "x").expect("move");
-    }
-    assert_eq!(store.count_dead_letters(None).expect("count"), 3);
-
-    // 仅清 http
-    assert_eq!(
-        store.purge_dead_letters(Some("http"), None).expect("purge"),
-        2
-    );
-    assert_eq!(store.count_dead_letters(Some("mqtt")).expect("count"), 1);
-    // 未来时间戳清全部
-    let future = now_ms() + 60_000;
-    assert_eq!(
-        store.purge_dead_letters(None, Some(future)).expect("purge"),
-        1
-    );
-    assert_eq!(store.count_dead_letters(None).expect("count"), 0);
-}
-
-/// 启动首轮批量搬移：只搬「尝试次数达上限的 pending」，未达上限的留在 outbox。
-#[test]
-fn dead_letter_move_exhausted_pending_batch() {
-    let (_dir, dir) = tempdir();
-    let path = dir.join("test_dl_exhausted.db");
-    let mut store = OutboxStore::open(&path).expect("open");
-    let exhausted = persist_for(&mut store, 31, "http", vec![1]);
-    let alive = persist_for(&mut store, 32, "http", vec![2]);
-    for _ in 0..5 {
-        store.record_attempt(exhausted).expect("attempt");
-    }
-    store.record_attempt(alive).expect("attempt");
-
-    let moved = store
-        .move_exhausted_pending_to_dead_letter("http", 5, "retry_exhausted")
-        .expect("move batch");
-    assert_eq!(moved, 1);
-    assert_eq!(store.pending_count(Some("http")).expect("count"), 1);
-    let rows = store.list_dead_letters("http", 10, 0).expect("list");
-    assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].data_id, 31);
-    assert_eq!(rows[0].attempt_count, 5);
-}
-
-/// 行数上限兜底：按「最旧优先」裁剪，保留最新，未超限时不动。
-#[test]
-fn dead_letter_trim_keeps_newest_rows() {
-    let (_dir, dir) = tempdir();
-    let path = dir.join("test_dl_trim.db");
-    let mut store = OutboxStore::open(&path).expect("open");
-    for data_id in 1..=5 {
-        let id = persist_for(&mut store, data_id, "http", vec![0]);
-        store.move_to_dead_letter(id, "x").expect("move");
-    }
-
-    assert_eq!(store.trim_dead_letters(2).expect("trim"), 3);
-    let rows = store.list_dead_letters("http", 10, 0).expect("list");
-    assert_eq!(rows.len(), 2);
-    assert!(
-        rows.iter().all(|r| r.data_id >= 4),
-        "应保留最新的两条，实际: {:?}",
-        rows.iter().map(|r| r.data_id).collect::<Vec<_>>()
-    );
-
-    assert_eq!(store.trim_dead_letters(10).expect("trim"), 0);
-    assert_eq!(store.trim_dead_letters(0).expect("trim"), 2);
-    assert_eq!(store.count_dead_letters(None).expect("count"), 0);
-}
-
-/// 上限常量必须显著小于主队列上限：死信是异常数据，不该被允许长成第二个队列表。
-///
-/// 用 `const { }` 块让断言在编译期求值——常量边界写错时直接编译失败，
-/// 而不是要等这条测试跑到才暴露（clippy `assertions_on_constants`）。
-#[test]
-fn dead_letter_cap_is_sane() {
-    const {
-        assert!(OutboxStore::MAX_DEAD_LETTER_ROWS > 0);
-        assert!(OutboxStore::MAX_DEAD_LETTER_ROWS <= 100_000);
-    }
-}
-
-// ===== D5：payload 预览不得把二进制渲染成乱码 =====
-
-/// 文本 payload 原样返回（不截断时不做任何加工）。
-#[test]
-fn d5_payload_preview_keeps_text_as_is() {
-    assert_eq!(payload_preview(b"{\"t\":25}"), "{\"t\":25}");
-    assert_eq!(payload_preview(b""), "");
-}
-
-/// 二进制 payload 必须转 hex：旧实现用 `from_utf8_lossy`，现场看到的是一串
-/// `�`——既认不出魔数也看不出类型，等于没有预览。
-#[test]
-fn d5_payload_preview_hexes_binary_instead_of_replacement_chars() {
-    // gzip 魔数 + 大量 0x00：合法 UTF-8 前缀只有 1 字节，整体必须降级为 hex
-    let mut payload = vec![0u8; 302];
-    payload[..4].copy_from_slice(&[0x1f, 0x8b, 0x08, 0x00]);
-    let p = payload_preview(&payload);
-    assert!(
-        p.starts_with("0x1f8b0800"),
-        "二进制预览必须以 hex 呈现: {p}"
-    );
-    assert!(
-        !p.contains('\u{FFFD}'),
-        "二进制预览不得出现替换字符（旧实现的乱码）: {p}"
-    );
-    // 二进制只展示前 128 字节，并标注真实总长
-    assert!(p.contains("302 bytes"), "必须标注真实长度: {p}");
-    assert_eq!(
-        p.len(),
-        2 + 128 * 2 + " (302 bytes, hex)".len(),
-        "hex 部分只取前 128 字节: {p}"
-    );
-}
-
-/// 截断正好落在多字节字符中间属于「边界截断」，不是二进制数据：
-/// 应保留前面可读的文本，而不是把整段降级成 hex。
-#[test]
-fn d5_payload_preview_truncation_mid_char_keeps_readable_prefix() {
-    let mut payload = vec![b'A'; PREVIEW_BYTES - 1];
-    payload.extend_from_slice("中".as_bytes()); // 3 字节，最后一个被截掉
-    assert!(payload.len() > PREVIEW_BYTES);
-    let p = payload_preview(&payload);
-    assert!(
-        p.chars().all(|c| c == 'A'),
-        "截断在字符中间时应保留可读前缀，不得降级为 hex: {p}"
-    );
-    assert_eq!(p.len(), PREVIEW_BYTES - 1);
-}
-
-/// 合法 UTF-8 超长文本：按 512 字节截断，且不得切出半个字符。
-#[test]
-fn d5_payload_preview_truncates_long_text_at_char_boundary() {
-    let text = "中".repeat(PREVIEW_BYTES); // 每字符 3 字节，远超上限
-    let p = payload_preview(text.as_bytes());
-    assert!(p.len() <= PREVIEW_BYTES);
-    assert!(text.starts_with(&p), "截断必须落在字符边界上");
-    assert!(!p.contains('\u{FFFD}'));
 }

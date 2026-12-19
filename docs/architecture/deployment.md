@@ -229,7 +229,7 @@ scrape_configs:
 - 确需调试便利时才开 `web.allow_anon_read=true`——它会让同网段任意主机无需 token
   读取全部 GET 只读接口，生产环境不推荐。
 - 告警规则见 [`deploy/monitoring/prometheus-alerts.yaml`](../../deploy/monitoring/prometheus-alerts.yaml)：
-  6 条，覆盖 outbox 降级内存 / 队列淘汰 / 死信增长 / 持久化丢弃 / 进程失联。
+  覆盖 outbox 降级内存 / 队列淘汰 / 持久化丢弃 / 进程失联。
 - 规则全部按「5 分钟内增量」判定，避免累计值导致告警永不恢复；指标定义见
   `gateway-core/src/engine/metrics/{queue_persist,alarm}.rs`。
 - 北向调用观测：`gateway_north_connector_publish_*` 按 `connector` 标签暴露调用量、

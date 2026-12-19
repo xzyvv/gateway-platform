@@ -45,7 +45,6 @@ mod protocol_tools;
 mod quality;
 mod realtime;
 mod system;
-mod uplink;
 
 pub(crate) use access::*;
 pub(crate) use alarm::alarm_routes;
@@ -64,4 +63,3 @@ pub(crate) use protocol_tools::protocol_tools_routes;
 pub(crate) use quality::quality_routes;
 pub(crate) use realtime::*;
 pub(crate) use system::*;
-pub(crate) use uplink::uplink_routes;

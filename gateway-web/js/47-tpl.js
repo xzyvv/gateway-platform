@@ -213,6 +213,10 @@ function renderTplDetail(){
         </select></div>
       </div>
       <div class="fp-frow">
+        <div class="fld"><label>默认采集周期 (s)</label><input data-tk="defaultInterval" type="number" min="1" step="1" value="${escHtml(String(t.defaultInterval || 5))}" /></div>
+        <div class="fld"><label>默认字节序</label><select data-tk="defaultByteOrder">
+          ${['ABCD','BADC','CDAB','DCBA'].map(v => `<option value="${v}"${v === (t.defaultByteOrder || 'ABCD') ? ' selected' : ''}>${v}</option>`).join('')}
+        </select></div>
         <div class="fld full"><label>说明</label><input data-tk="note" value="${escHtml(t.note || '')}" placeholder="如 寄存器地址取自 XX 版说明书 / 二次侧变比 100/5" /></div>
       </div>
       <div class="tpl-meter-sec${tplMeterOpen ? '' : ' collapsed'}" id="tplMeterSec">
@@ -409,7 +413,8 @@ function tplSaveRow(i){
   }
   /* 保留原点位的运行时字段（由设备保存来的点位带 val / q 等，不因改地址丢掉） */
   const keep = {};
-  ['val','q','en','cmd','perm','byte','word'].forEach(k => {
+  ['val','q','en','cmd','perm','byte','word','offset','deadband','ct','pt','formula','interval','timeout',
+   'alarmHi','alarmLo','writeMin','writeMax','onChange'].forEach(k => {
     if(old[k] !== undefined) keep[k] = old[k];
   });
   t.points[i] = Object.assign(keep, p);
@@ -430,7 +435,8 @@ function tplRefreshPoints(){
   $('#tplHint').textContent = `${tplPointCount(t)} 个点位 · ${tplProtoName(t.proto)}`;
   const item = $('#tplList [data-tpl="' + t.id + '"] .tag');
   if(item) item.textContent = tplPointCount(t);
-  $('#tplCount').textContent = `${pointTemplates.length} 个模板 · ${pointTemplates.reduce((n, x) => n + tplPointCount(x), 0)} 个点位`;
+  /* 复用统一计数口径：存在搜索/协议筛选时保持「命中/总数」，不被点位增删重置成全量计数 */
+  tplUpdateCount();
   /* 行内编辑 / 保存 / 取消也会改变未保存状态；这里统一刷新页头与卡头指示 */
   tplUpdateStamp();
 }
@@ -569,7 +575,9 @@ function tplMetaDirty(){
   const t = tplById(tplCur);
   if(!t) return false;
   const f = tplFormData();
-  return ['name', 'vendor', 'model', 'proto', 'note', 'pt', 'ct', 'meterType'].some(k => String(t[k] || '') !== (f[k] || ''));
+  const cur = k => k === 'defaultInterval' ? String(t.defaultInterval || '5') : (k === 'defaultByteOrder' ? String(t.defaultByteOrder || 'ABCD') : String(t[k] || ''));
+  return ['name', 'vendor', 'model', 'proto', 'note', 'pt', 'ct', 'meterType', 'defaultInterval', 'defaultByteOrder']
+    .some(k => cur(k) !== String(f[k] || ''));
 }
 /* 未保存修改的完整清单：模板信息与行内点位编辑分开提示，便于统一守卫复用 */
 function tplPendingDetails(){
@@ -658,10 +666,18 @@ function tplSaveMeta(){
   const isRatio = v => /^\d+(\.\d+)?$/.test(v) && Number(v) > 0;
   if(!isRatio(f.pt || '1')){ tplShowError('PT 变比必须是大于 0 的数值', $('#tplBody [data-tk="pt"]')); return; }
   if(!isRatio(f.ct || '1')){ tplShowError('CT 变比必须是大于 0 的数值', $('#tplBody [data-tk="ct"]')); return; }
+  if(!/^\d+$/.test(f.defaultInterval || '') || Number(f.defaultInterval) < 1 || Number(f.defaultInterval) > 86400){
+    tplShowError('默认采集周期必须是 1~86400 之间的整数秒', $('#tplBody [data-tk="defaultInterval"]')); return;
+  }
+  if(['ABCD','BADC','CDAB','DCBA'].indexOf(f.defaultByteOrder) < 0){
+    tplShowError('默认字节序不在支持范围内', $('#tplBody [data-tk="defaultByteOrder"]')); return;
+  }
   const protoChanged = t.proto !== f.proto;
   t.name = f.name; t.vendor = f.vendor; t.model = f.model; t.proto = f.proto; t.note = f.note;
   t.meterType = f.meterType;
   t.pt = f.pt || '1'; t.ct = f.ct || '1';
+  t.defaultInterval = String(Number(f.defaultInterval));
+  t.defaultByteOrder = f.defaultByteOrder;
   tplSavedAt = new Date();
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   /* 不整块重建详情：表单里就是用户刚输入的值，重建只会清掉点位表的滚动位置和输入焦点。
@@ -733,7 +749,8 @@ function tplNewBlank(){
   /* 序号取「第一个没被占用的」，删掉中间模板后新建不会再撞名（原来是 length + 1） */
   let n = pointTemplates.length + 1;
   while(pointTemplates.some(t => t.name === '新模板 ' + n)) n++;
-  const t = {id: TPL_ID(), name: '新模板 ' + n, vendor: '', model: '', proto: 'modbus', meterType: '其它', pt: '1', ct: '1', note: '', points: []};
+  const t = {id: TPL_ID(), name: '新模板 ' + n, vendor: '', model: '', proto: 'modbus', meterType: '其它', pt: '1', ct: '1',
+    defaultInterval: '5', defaultByteOrder: 'ABCD', note: '', points: []};
   pointTemplates.push(t);
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   tplCur = t.id;
@@ -743,7 +760,8 @@ function tplNewBlank(){
   toast('已新建空模板：先填模板信息，再在「点位列表」里添加点位');
 }
 /* 模板只保留配置项：val / q / cmd 是运行时读数与写命令、wr 由 perm 推导，都不属于模板内容 */
-const TPL_PT_KEYS = ['pid','name','virt','expr','srcs','unit','desc','addr','reg','di','type','scale','perm','en','byte','word'];
+const TPL_PT_KEYS = ['pid','name','virt','expr','srcs','unit','desc','addr','reg','di','type','scale','perm','en','byte','word',
+  'interval','timeout','offset','deadband','ct','pt','formula','onChange','alarmHi','alarmLo','writeMin','writeMax'];
 function tplExportPoint(p){
   const out = {};
   TPL_PT_KEYS.forEach(k => { if(p[k] !== undefined) out[k] = p[k]; });
@@ -767,6 +785,7 @@ function tplSaveFromDevice(devId){
     /* 计量类型与变比随设备一起存进模板，作为套用时的建议值 */
     meterType: meterTypeOf(id),
     pt: meta.pt || '1', ct: meta.ct || '1',
+    defaultInterval: '5', defaultByteOrder: 'ABCD',
     note: '由设备「' + meta.name + '」的点位配置保存',
     points: pts.map(tplExportPoint)
   };
@@ -848,6 +867,8 @@ function tplImportText(text){
       /* 变比：非法或缺失回落 1（旧模板文件没有这两个字段） */
       pt: /^\d+(\.\d+)?$/.test(String(t.pt ?? '')) && Number(t.pt) > 0 ? String(t.pt) : '1',
       ct: /^\d+(\.\d+)?$/.test(String(t.ct ?? '')) && Number(t.ct) > 0 ? String(t.ct) : '1',
+      defaultInterval: /^\d+$/.test(String(t.defaultInterval ?? '')) && Number(t.defaultInterval) >= 1 ? String(Number(t.defaultInterval)) : '5',
+      defaultByteOrder: ['ABCD','BADC','CDAB','DCBA'].indexOf(String(t.defaultByteOrder || '')) >= 0 ? String(t.defaultByteOrder) : 'ABCD',
       note: String(t.note || ''), points: pts
     });
   });
@@ -898,6 +919,8 @@ function tplNormalizeConfigList(list){
       meterType: METER_TYPES.indexOf(String(t.meterType || '')) >= 0 ? String(t.meterType) : '其它',
       pt: isRatio(t.pt) ? String(t.pt) : '1',
       ct: isRatio(t.ct) ? String(t.ct) : '1',
+      defaultInterval: /^\d+$/.test(String(t.defaultInterval ?? '')) && Number(t.defaultInterval) >= 1 ? String(Number(t.defaultInterval)) : '5',
+      defaultByteOrder: ['ABCD','BADC','CDAB','DCBA'].indexOf(String(t.defaultByteOrder || '')) >= 0 ? String(t.defaultByteOrder) : 'ABCD',
       note: String(t.note || ''), points: pts
     });
   });

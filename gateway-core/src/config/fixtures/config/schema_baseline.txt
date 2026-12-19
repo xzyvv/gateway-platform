@@ -2,6 +2,18 @@ AggregationConfig#required function
 AggregationConfig#required window
 AggregationConfig.function = AggFn
 AggregationConfig.window = integer
+AlarmRuleConfig#required id
+AlarmRuleConfig.action = string
+AlarmRuleConfig.cond = string
+AlarmRuleConfig.dev = string
+AlarmRuleConfig.en = string
+AlarmRuleConfig.hi = string
+AlarmRuleConfig.hold = string
+AlarmRuleConfig.id = string
+AlarmRuleConfig.level = string
+AlarmRuleConfig.lo = string
+AlarmRuleConfig.name = string
+AlarmRuleConfig.pt = string
 BusConfig#required port_name
 BusConfig#required protocol
 BusConfig.asdu_addr_len = integer|null
@@ -76,22 +88,29 @@ DeviceConfig.address = string
 DeviceConfig.address_map = null|object
 DeviceConfig.bus = string
 DeviceConfig.byte_order = null|string
+DeviceConfig.ct_ratio = null|number
 DeviceConfig.id = string
 DeviceConfig.interval = integer|null
+DeviceConfig.meter_type = null|string
 DeviceConfig.name = string
 DeviceConfig.protocol = string
+DeviceConfig.pt_ratio = null|number
 DeviceConfig.slave_id = integer|null
 DeviceConfig.template = string
 GatewayConfig#required buses
 GatewayConfig#required mqtt
 GatewayConfig#required points
+GatewayConfig.alarm_rules = array
 GatewayConfig.buses = array
 GatewayConfig.cellular = CellularConfig
 GatewayConfig.convert_rules = array|null
 GatewayConfig.devices = array|null
+GatewayConfig.logging = LoggingConfig
 GatewayConfig.modbus_passthrough = ModbusPassthroughConfig
 GatewayConfig.modbus_server = ModbusServerConfig
 GatewayConfig.mqtt = MqttConfig
+GatewayConfig.north_presets = array
+GatewayConfig.north_targets = array
 GatewayConfig.ntp = NtpConfig
 GatewayConfig.opcua = OpcuaConfig
 GatewayConfig.point_trash = array|null
@@ -104,6 +123,7 @@ GatewayConfig.telemetry = TelemetryConfig
 GatewayConfig.virtual_points = array|null
 GatewayConfig.web = WebConfig
 GatewayConfig.webhook = WebhookConfig
+LoggingConfig.level = string
 ModbusPassthroughConfig#required enabled
 ModbusPassthroughConfig#required listen_addr
 ModbusPassthroughConfig#required target_bus
@@ -121,9 +141,11 @@ MqttConfig.broker = string
 MqttConfig.compression = null|string
 MqttConfig.compression_threshold = integer|null
 MqttConfig.enabled = boolean
+MqttConfig.extra_topics = array
+MqttConfig.gateway_id = string
 MqttConfig.keep_alive = integer|null
+MqttConfig.opt_fields = PayloadOptFields
 MqttConfig.password = null|string
-MqttConfig.payload_template = null|string
 MqttConfig.publish_interval = integer
 MqttConfig.qos = integer
 MqttConfig.reconnect_backoff = ReconnectBackoffConfig
@@ -134,6 +156,24 @@ MqttConfig.topic = string
 MqttConfig.username = null|string
 MqttTlsConfig.ca_cert_path = null|string
 MqttTlsConfig.insecure_skip_verify = boolean
+NorthPresetConfig.builtin = boolean
+NorthPresetConfig.host = string
+NorthPresetConfig.id = string
+NorthPresetConfig.name = string
+NorthPresetConfig.note = string
+NorthPresetConfig.opts = any
+NorthPresetConfig.port = string
+NorthPresetConfig.proto = string
+NorthPresetConfig.send = any
+NorthTargetConfig.host = string
+NorthTargetConfig.name = string
+NorthTargetConfig.on = boolean
+NorthTargetConfig.opts = any
+NorthTargetConfig.port = string
+NorthTargetConfig.proto = string
+NorthTargetConfig.rules = array
+NorthTargetConfig.send = any
+NorthTargetConfig.state = string
 NtpConfig.server = string
 NtpConfig.sync_interval = integer
 OpcUaClientConfig.auth = string
@@ -156,6 +196,13 @@ OpcuaUserConfig#required password
 OpcuaUserConfig#required username
 OpcuaUserConfig.password = string
 OpcuaUserConfig.username = string
+PayloadOptFields.dev_name = boolean
+PayloadOptFields.latest = boolean
+PayloadOptFields.point_name = boolean
+PayloadOptFields.quality = boolean
+PayloadOptFields.sample_ts = boolean
+PayloadOptFields.send_ts = boolean
+PayloadOptFields.unit = boolean
 PointConfig#required address
 PointConfig#required bus
 PointConfig#required id
@@ -198,6 +245,7 @@ PointTrashEntry#required point
 PointTrashEntry.deleted_at_ms = integer
 PointTrashEntry.point = PointConfig
 QueueConfig.max_rows = integer
+QueueConfig.retention_days = integer
 ReconnectBackoffConfig.jitter_ratio = number
 ReconnectBackoffConfig.seconds = array
 SelfHealConfig.check_interval_secs = integer
@@ -256,8 +304,10 @@ WebUser.username = string
 WebhookConfig#required url
 WebhookConfig.batch_size = integer
 WebhookConfig.enabled = boolean
+WebhookConfig.gateway_id = string
 WebhookConfig.headers = object
 WebhookConfig.interval_ms = integer
 WebhookConfig.max_retries = integer
+WebhookConfig.opt_fields = PayloadOptFields
 WebhookConfig.timeout_secs = integer
 WebhookConfig.url = string

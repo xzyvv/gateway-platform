@@ -13,52 +13,6 @@ impl MqttClient {
         &self.config
     }
 
-    /// 注入点位配置（point_id → PointConfig），用于模板渲染时查找 point_name/unit/device_name 等元数据。
-    /// 每次调用全量替换。可在 Web API 配置更新时调用。
-    pub fn set_point_configs(&self, configs: Vec<crate::config::PointConfig>) {
-        let mut map = self.point_configs.write();
-        map.clear();
-        for p in configs {
-            map.insert(p.id.clone(), p);
-        }
-    }
-
-    /// 获取编译后的自定义模板（若有）。
-    ///
-    /// 使用 OnceCell 做单次编译缓存：模板编译结果在 MqttClient 生命周期内不变。
-    /// - 返回 `Some(&engine)` 表示模板已成功编译，调用方应使用模板渲染
-    /// - 返回 `None` 表示两种情况之一：
-    ///   a) `config.payload_template` 未配置或为空字符串（用户没启用自定义）
-    ///   b) 模板编译失败（启动时记 error 日志，运行时静默降级为默认 JSON）
-    ///   调用方不需区分这两种情况，统一走默认 JSON 格式即可。
-    pub fn payload_template(&self) -> Option<&TemplateEngine> {
-        // 优先检查源 config：空/未配置 → 直接返回 None（不进 OnceCell）
-        let raw = self.config.payload_template.as_deref().unwrap_or("");
-        if raw.trim().is_empty() {
-            return None;
-        }
-        // 编译结果缓存到 OnceCell：仅在编译失败时记录错误日志，避免重复 panic
-        let result = self.payload_template_engine.get_or_init(|| {
-            match TemplateEngine::new(raw) {
-                Ok(engine) => {
-                    tracing::info!(
-                        "mqtt: custom payload_template enabled ({} bytes)",
-                        raw.len()
-                    );
-                    Ok(engine)
-                }
-                Err(e) => {
-                    tracing::error!(
-                        "mqtt: payload_template compile failed ({}), will fall back to default JSON format",
-                        e
-                    );
-                    Err(e)
-                }
-            }
-        });
-        result.as_ref().ok()
-    }
-
     /// 记录断路器失败：连续失败超过阈值则断开
     pub(crate) fn record_circuit_failure(&self) {
         let failures = self

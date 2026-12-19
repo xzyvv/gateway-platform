@@ -83,5 +83,9 @@
   }
 
   window.GwAuth = { show: show, hide: hide, logout: logout };
-  boot();
+  /* 必须等所有脚本（尤其 06-live-bridge.js）执行完再触发登录态检查：
+     否则 whoami 若在后续脚本加载期间返回，gw:login 事件会早于监听器注册而丢失，
+     导致实时模式留在初始演示模型上（刷新后偶发「变成另一个页面」）。 */
+  if(document.readyState === 'complete') boot();
+  else document.addEventListener('DOMContentLoaded', boot, { once: true });
 })();

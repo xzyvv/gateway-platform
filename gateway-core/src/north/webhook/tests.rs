@@ -164,7 +164,7 @@ fn r59_next_processed_max_id_empty_returns_zero() {
 /// r60-WH1：退避行**之后**的已处理行不得把游标推过退避行。
 /// 窗口 [10, 50, 100, 150, 200]，仅 50 处于退避期：游标只能停在 10。
 /// 原实现取「所有 true 行的最大 id」= 200，下一轮 `id > 200` 永远查不到 50，
-/// 采集持续产出时该行永不重试（不计入 attempts、不进死信）。
+/// 采集持续产出时该行永不重试（不计入 attempts、也不会被丢弃）。
 #[test]
 fn r60_next_processed_max_id_stops_at_first_skipped_row() {
     let mk = |id: i64| {
@@ -302,6 +302,82 @@ async fn empty_url_run_exit_reports_disconnected() {
     let h = wh.health();
     assert!(!h.connected);
     assert_eq!(h.last_error.as_deref(), Some("webhook url is empty"));
+}
+
+/// Webhook 上送报文使用与 MQTT 相同的 JSON 口径，且可选字段勾选真实裁剪报文。
+#[tokio::test]
+async fn webhook_payload_uses_shared_schema_and_opt_fields() {
+    use super::super::webhook::WebhookClient;
+    use crate::config::{PayloadOptFields, WebhookConfig};
+    use crate::engine::metrics::Metrics;
+    use crate::engine::model::DataPoint;
+    use crate::north::mqtt::outbox::OutboxStore;
+    use crate::north::payload::PayloadMeta;
+    use crate::north::NorthConnector;
+    use std::sync::Arc;
+
+    let dir = tempfile::tempdir().unwrap();
+    let db_path = dir.path().join("outbox.db");
+    let outbox = OutboxStore::open(&db_path).unwrap();
+    let opt_fields = PayloadOptFields {
+        dev_name: false,
+        latest: true,
+        send_ts: false,
+        point_name: true,
+        unit: false,
+        sample_ts: false,
+        quality: false,
+    };
+    let cfg = WebhookConfig {
+        enabled: true,
+        url: "http://127.0.0.1:9/hook".into(),
+        gateway_id: "gw_wh".into(),
+        opt_fields: opt_fields.clone(),
+        ..WebhookConfig::default()
+    };
+    let client = WebhookClient::new(cfg, outbox, Arc::new(Metrics::new()));
+    let mut meta = PayloadMeta::new("gw_wh", opt_fields);
+    meta.point_names.insert("p1".into(), "有功功率".into());
+    client.set_payload_meta(meta);
+
+    let mut dp = DataPoint::good("p1", "d1", 7.5, 7.5, "u16");
+    dp.quality_reason = "collect_failed:TIMEOUT".into();
+    client.publish_batch(&[dp]).await.unwrap();
+
+    let mut store = OutboxStore::open(&db_path).unwrap();
+    let pending = store
+        .replay_pending_batch("http", 0, i64::MAX)
+        .expect("read pending http rows");
+    assert_eq!(pending.len(), 1, "一条设备报文应写入 1 条 outbox 待发送行");
+    let payload = &pending[0].1.payload;
+    let v: serde_json::Value = serde_json::from_slice(payload).expect("payload 应为合法 JSON");
+    let r = &v[0];
+    assert_eq!(r["gwId"], "gw_wh");
+    assert_eq!(r["devId"], "d1");
+    assert_eq!(r["msgType"], "data");
+    assert!(r["seq"].is_u64());
+    assert!(r["sendTsMs"].is_i64());
+    // 勾选为输出：latest / pointName；未勾选：devName / sendTs / unit / quality / sampleTs
+    assert_eq!(r["latest"], true);
+    assert!(r.get("devName").is_none());
+    assert!(r.get("sendTs").is_none());
+    let p00 = &r["points"][0];
+    assert_eq!(p00["pointId"], "P00");
+    assert_eq!(p00["pointName"], "设备状态");
+    assert_eq!(p00["pointValue"], 1.0);
+    assert_eq!(p00["pointStatus"], 1);
+    // 本用例关闭 quality / unit：P00 同样不得输出这些可选字段
+    assert!(p00.get("quality").is_none());
+    assert!(p00.get("unit").is_none());
+    let p = &r["points"][1];
+    assert_eq!(p["pointId"], "p1");
+    assert_eq!(p["pointName"], "有功功率");
+    assert_eq!(p["pointValue"], 7.5);
+    assert_eq!(p["pointStatus"], 1);
+    assert!(p["sampleTsMs"].is_i64());
+    for key in ["unit", "quality", "qualityReason", "sampleTs"] {
+        assert!(p.get(key).is_none(), "未勾选的可选字段 {key} 不应输出: {p}");
+    }
 }
 
 /// outbox 写入与容量清理必须导出真实调用次数，且不残留 active 阻塞状态。
@@ -537,7 +613,7 @@ fn r80_webhook_metric_units_and_remove_failure_are_exposed() {
     );
     assert!(
         !dump.contains("permanently lost (4xx terminal)"),
-        "r80: 旧 HELP 与“死信可人工重投”的现状矛盾，必须更新"
+        "r80: 旧 HELP 必须更新为新的口径"
     );
 }
 

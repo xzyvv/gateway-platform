@@ -49,7 +49,6 @@ use tokio::task::JoinHandle;
 use crate::config::MqttConfig;
 use crate::crypto::cert::CertPair;
 use crate::engine::error::GatewayResult;
-use crate::north::template::{TemplateEngine, TemplateError};
 use crate::queue::DataQueue;
 
 /// 断路器：连续失败超过此阈值则断开
@@ -178,23 +177,8 @@ pub struct MqttClient {
     /// 重新订阅，否则透传等下行通道断线一次后永久静默失效。
     desired_subscriptions: Arc<parking_lot::Mutex<Vec<String>>>,
 
-    /// 自定义上行 payload 模板（编译后缓存）。
-    /// - None 表示未启用自定义模板（走默认 JSON 分组格式）
-    /// - Some(Err) 表示模板编译失败（启动时记 warn，运行时降级为默认）
-    /// - Some(Ok) 表示已编译成功
-    payload_template_engine: once_cell::sync::OnceCell<Result<TemplateEngine, TemplateError>>,
-
-    /// 点位配置表（point_id → PointConfig），用于模板渲染时查找 point_name/unit/device_name 等元数据。
-    /// 启动时为空（仅 QueuedItem 基础字段可用），运行时可通过 `set_point_configs` 热更新。
-    point_configs:
-        Arc<parking_lot::RwLock<std::collections::HashMap<String, crate::config::PointConfig>>>,
-
     /// 1.2: 注入的指标实例（替代全局 metrics::get()）
     metrics: Arc<crate::engine::metrics::Metrics>,
-
-    /// R3: 模板未解析变量的「已告警」标志。首次渲染发现未解析变量时告警一次，
-    /// 之后静默——避免每个发布周期重复刷日志。
-    unresolved_template_warned: std::sync::atomic::AtomicBool,
 
     /// 协议转换引擎（批次 B：enum 标签兜底回查）。批次 C 起 QueuedItem 已带
     /// value_text 字段（入队时落库的标签，与历史表同源），payload 构建期**优先
@@ -203,6 +187,13 @@ pub struct MqttClient {
     /// 存 Arc 共享引擎本体：规则热重载（update_rules 原地 swap）后读到当前规则，
     /// 不是配置快照。未注入（None）时行为与旧版一致——不报 value_text。
     convert_engine: arc_swap::ArcSwapOption<crate::pipeline::ConvertEngine>,
+
+    /// 北向 JSON 报文元数据快照：网关标识、可选字段开关、设备/测点名与单位。
+    /// 启动/热重载配置或模板点位展开变化时由 `set_payload_meta` / `refresh_payload_points` 更新。
+    payload_meta: parking_lot::RwLock<crate::north::payload::PayloadMeta>,
+
+    /// 设备报文自增序号（`seq` 字段，区分实时值 / 补传）。
+    payload_seq: std::sync::atomic::AtomicU64,
 }
 
 use broker::{parse_broker, BrokerScheme};

@@ -88,8 +88,8 @@ fn start_north_dispatcher(
 
 /// Step 8-11：初始化北向与处理链（队列/证书/MQTT/Pipeline/实时总线/webhook）。
 ///
-/// 当前阶段不直接消费 `chain` 中的资源（仅用 `config`），保留 `chain` 参数
-/// 以与拆分方案的依赖传递结构一致；以 `_` 前缀避免 unused 警告。
+/// `chain.expanded_points` 提供模板展开后的点位集合，用于构建北向报文的
+/// 测点名/单位元数据（`PayloadMeta`）。
 pub(crate) async fn init_north_and_processing(
     config: &GatewayConfig,
     chain: &CollectionChain,
@@ -143,10 +143,11 @@ pub(crate) async fn init_north_and_processing(
         ) {
             Ok(c) => {
                 let arc = Arc::new(c);
-                // A5：启动即注入点位元数据（point_name/unit/device_name），否则自定义
-                // payload_template 引用的这些变量恒渲染为空串。chain.expanded_points
-                // 已是展开且启用（enabled=true）的点位全集。
-                arc.set_point_configs(chain.expanded_points.clone());
+                // 注入报文元数据：网关标识 / 可选字段勾选 / 设备名与测点名、单位
+                arc.set_payload_meta(gateway_core::north::payload::PayloadMeta::from_mqtt_config(
+                    config,
+                    &chain.expanded_points,
+                ));
                 arc.start();
                 info!("mqtt client connected to broker");
                 Some(arc)
@@ -245,6 +246,14 @@ pub(crate) async fn init_north_and_processing(
                     wh_outbox,
                     metrics.clone(),
                 ));
+                // 注入报文元数据：Webhook 的可选字段勾选与 MQTT 独立，按自身配置生效
+                wh.set_payload_meta(
+                    gateway_core::north::payload::PayloadMeta::from_webhook_config(
+                        config,
+                        wh_cfg,
+                        &chain.expanded_points,
+                    ),
+                );
                 let wh_for_run = wh.clone();
                 let handle = spawn_catch_unwind("webhook", async move {
                     wh_for_run.run().await;

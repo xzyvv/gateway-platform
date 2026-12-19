@@ -621,7 +621,6 @@ pub fn make_mqtt_config(broker_addr: &str, topic: &str) -> gateway_core::config:
         compression: None,
         compression_threshold: None,
         resume_rate_limit: None,
-        payload_template: None,
         ..Default::default()
     }
 }
