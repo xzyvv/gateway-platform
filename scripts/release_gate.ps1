@@ -341,7 +341,7 @@ if (-not $SkipBackend) {
 
     # 授权（License）子系统已整体下线，原 license-issuer 单测步骤随之移除。
 
-    Add-Step -Id "test-contract" -Title "集成 / 契约测试（arch_deps / api_contract / license ...）" -Action {
+    Add-Step -Id "test-contract" -Title "集成 / 契约测试（arch_deps / api_contract / self_heal ...）" -Action {
         $ok1 = Run-Native -Exe "cargo" -Arguments @("test", "-p", "gateway-core", "--quiet", "--test", "arch_deps")
         if (-not $ok1) { return $false }
         $ok2 = Run-Native -Exe "cargo" -Arguments @(
@@ -350,9 +350,8 @@ if (-not $SkipBackend) {
             "--test", "api_contract",
             "--test", "arch_deps",
             "--test", "self_heal",
-            "--test", "license_api",
-            "--test", "license_feature_free",
-            "--test", "license_quota_checks"
+            "--test", "metrics_api",
+            "--test", "gateway_stats_api"
         )
         return $ok2
     }

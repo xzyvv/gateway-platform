@@ -814,11 +814,11 @@ if [ -n "$TOKEN" ]; then
   CODE=$(curl -s -o /dev/null -w "%{http_code}" "${AUTH_HEADER[@]}" "$API/api/auth/whoami" 2>/dev/null || echo "000")
   [ "$CODE" = "200" ] && ok "GET /api/auth/whoami → 200" || fail "GET /api/auth/whoami → $CODE"
 
-  CODE=$(curl -s -o /dev/null -w "%{http_code}" "${AUTH_HEADER[@]}" "$API/api/devices" 2>/dev/null || echo "000")
-  [ "$CODE" = "200" ] && ok "GET /api/devices → 200" || fail "GET /api/devices → $CODE"
+  # 设备/点位统一由 /api/config 暴露（原 GET /api/devices 已下线）。
+  CODE=$(curl -s -o /dev/null -w "%{http_code}" "${AUTH_HEADER[@]}" "$API/api/config" 2>/dev/null || echo "000")
+  [ "$CODE" = "200" ] && ok "GET /api/config（鉴权）→ 200" || fail "GET /api/config（鉴权）→ $CODE"
 
-  # 点位：没有全局 GET /api/points（点位按设备挂载：GET /api/devices/:id/points），
-  # 这里用全局可用的回收站列表做契约探针——原来打 /api/points 恒 404，会让每次交付都判 FAIL。
+  # 点位：回收站列表作为点位类只读端点的契约探针。
   CODE=$(curl -s -o /dev/null -w "%{http_code}" "${AUTH_HEADER[@]}" "$API/api/point-trash" 2>/dev/null || echo "000")
   [ "$CODE" = "200" ] && ok "GET /api/point-trash → 200" || fail "GET /api/point-trash → $CODE"
 
@@ -881,12 +881,16 @@ else
 fi
 
 # 找个 .js 资源
-INDEX_BODY=$(curl -s "$API/" 2>/dev/null)
-JS_FILE=$(echo "$INDEX_BODY" | grep -oE 'src="/assets/[^"]+\.js"' | head -1 | sed 's/src="//;s/"$//')
+INDEX_BODY=$(curl -s "$API/" 2>/dev/null || true)
+JS_FILE=$(echo "$INDEX_BODY" | grep -oE 'src="(/assets/|/js/|js/)[^"]+\.js"' | head -1 | sed 's/^src="//;s/"$//' || true)
 if [ -n "$JS_FILE" ]; then
-  CODE=$(http_code "$API$JS_FILE")
-  SIZE=$(curl -sI "$API$JS_FILE" 2>/dev/null | grep -i content-length | awk '{print $2}' | tr -d '\r')
-  [ "$CODE" = "200" ] && ok "GET $JS_FILE → 200 (size ~${SIZE} bytes)" || fail "GET $JS_FILE → $CODE"
+  case "$JS_FILE" in
+    /*) JS_URL="$API$JS_FILE" ;;
+    *) JS_URL="$API/$JS_FILE" ;;
+  esac
+  CODE=$(http_code "$JS_URL")
+  SIZE=$(curl -sI "$JS_URL" 2>/dev/null | grep -i '^content-length:' | awk '{print $2}' | tr -d '\r' || true)
+  [ "$CODE" = "200" ] && ok "GET $JS_FILE → 200 (size ~${SIZE:-?} bytes)" || fail "GET $JS_FILE → $CODE"
 else
   warn "index.html 里没找到 /assets/*.js 引用（可能是 fallback 控制台）"
 fi

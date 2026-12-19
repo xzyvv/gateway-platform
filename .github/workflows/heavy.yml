@@ -382,7 +382,7 @@ jobs:
           run_tests vpp cargo test -p gateway-core --target "$TARGET" --locked \
             --test virtual_point_pipeline
 
-          # ③ gateway-api 集成测试：Web 面（鉴权 / 路由 / 指标 / license / 契约）
+          # ③ gateway-api 集成测试：Web 面（鉴权 / 路由 / 指标 / 契约）
           #    在 ARM 上真跑。此前 QEMU 只覆盖 gateway-core lib 与一条 pipeline，
           #    axum + tower 中间件 + 序列化层在 32/64 位对齐、字节序上的差异没人验过。
           #    只挑无 wall-clock 上限断言的契约类目标：QEMU 比原生慢 3~10 倍，
@@ -394,8 +394,6 @@ jobs:
             --test health_report_api \
             --test core_domains_api \
             --test quality_api \
-            --test license_api \
-            --test license_quota_checks \
             --test virtual_points_api \
             --test gateway_diag_api
         env:
