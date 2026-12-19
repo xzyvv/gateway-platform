@@ -339,9 +339,7 @@ if (-not $SkipBackend) {
         return (Run-Native -Exe "cargo" -Arguments @("test", "--lib", "--quiet"))
     }
 
-    Add-Step -Id "test-license" -Title "license-issuer 单元测试（无 lib target，单独跑）" -Action {
-        return (Run-Native -Exe "cargo" -Arguments @("test", "-p", "license-issuer", "--quiet"))
-    }
+    # 授权（License）子系统已整体下线，原 license-issuer 单测步骤随之移除。
 
     Add-Step -Id "test-contract" -Title "集成 / 契约测试（arch_deps / api_contract / license ...）" -Action {
         $ok1 = Run-Native -Exe "cargo" -Arguments @("test", "-p", "gateway-core", "--quiet", "--test", "arch_deps")

@@ -9,6 +9,7 @@ pub mod bus;
 pub mod codec;
 pub mod error;
 pub mod formula;
+pub mod history;
 pub mod logging;
 pub mod metrics;
 pub mod model;
@@ -24,4 +25,4 @@ pub mod write;
 pub use monitor::remote_diag::Diagnostics;
 
 /// 历史 / 趋势查询的共享数据类型（上提至 engine 中立层，供 web/api 白名单引用）
-pub use crate::queue::{HistoryQueryResult, HistorySample, TrendBucket};
+pub use history::{HistoryQueryResult, HistorySample, TrendBucket};

@@ -30,29 +30,23 @@ warn() { echo -e "${YELLOW}[CI][warn]${NC} $*"; }
 fail() { echo -e "${RED}[CI][FAIL]${NC} $*"; exit 1; }
 
 # 1. fmt check
-log "1/6 cargo fmt --check"
+log "1/5 cargo fmt --check"
 cargo fmt --all -- --check || fail "代码格式不符（运行 cargo fmt 修复）"
 
 # 2. check
-log "2/6 cargo check --all-targets"
+log "2/5 cargo check --all-targets"
 cargo check --all-targets --all-features --locked || fail "编译检查失败"
 
 # 3. clippy (D warnings)
-log "3/6 cargo clippy --all-targets -- -D warnings"
+log "3/5 cargo clippy --all-targets -- -D warnings"
 cargo clippy --all-targets --all-features --locked -- -D warnings || fail "clippy 警告存在"
 
 # 4. unit tests
-log "4/6 cargo test --lib"
+log "4/5 cargo test --lib"
 cargo test --lib --locked --quiet || fail "单元测试失败"
 
-# 4b. license-issuer unit tests（F-08）
-# 该 crate 只有 [[bin]] 没有 lib target，`cargo test --lib` 覆盖不到它的
-# 签发侧单测（签名/哈希/编码），必须显式按包名跑。
-log "5/6 cargo test -p license-issuer"
-cargo test -p license-issuer --locked --quiet || fail "license-issuer 单元测试失败"
-
-# 6. debug build
-log "6/6 cargo build (debug)"
+# 5. debug build
+log "5/5 cargo build (debug)"
 cargo build --locked --quiet || fail "调试构建失败"
 
 log "全部通过 ✅"

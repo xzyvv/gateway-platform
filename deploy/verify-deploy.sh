@@ -807,48 +807,7 @@ else
   fail "GET /api/config → $CFG_CODE（期望 200；服务读不到运行态配置）"
 fi
 
-# ── 4d. 授权状态 ──
-# 授权失效不会让服务报错——程序静默降级到 absent 兜底配额继续跑，现场表现为
-# 「点数上限变小」却没有任何告警。这里把降级原因落成检查单结论。
-# 注意 GET /api/license 返回的是扁平 JSON（不是 ApiResponse 信封），且需要 token。
-echo "${BOLD}[4d] 授权状态${RESET}"
-LIC_JSON=$(curl -fsS --max-time 5 "${AUTH_HEADER[@]}" "$API/api/license" 2>/dev/null || true)
-if [ -z "$LIC_JSON" ]; then
-  warn "未取到 /api/license（需要 api_token），无法确认授权状态"
-else
-  LIC_STATUS=$(printf '%s' "$LIC_JSON" | grep -o '"status":"[^"]*"' | cut -d'"' -f4 || true)
-  LIC_TIER=$(printf '%s' "$LIC_JSON" | grep -o '"tier":"[^"]*"' | cut -d'"' -f4 || true)
-  LIC_SRC=$(printf '%s' "$LIC_JSON" | grep -o '"quota_source":"[^"]*"' | cut -d'"' -f4 || true)
-  LIC_PRESENT=$(printf '%s' "$LIC_JSON" | grep -o '"present":[a-z]*' | cut -d: -f2 || true)
-  LIC_EXP=$(printf '%s' "$LIC_JSON" | grep -o '"expires_at":[0-9]*' | cut -d: -f2 || true)
-  LIC_EXP_TXT=""
-  if [ -n "$LIC_EXP" ]; then
-    LIC_EXP_TXT="，到期 $(date -d "@$LIC_EXP" +%Y-%m-%d 2>/dev/null || echo "$LIC_EXP")"
-  fi
-  case "$LIC_STATUS" in
-    ok)
-      if [ "$LIC_PRESENT" = "false" ]; then
-        ok "未安装授权文件，按 absent 兜底配额运行（tier=${LIC_TIER:-core}）"
-      else
-        ok "授权有效（tier=${LIC_TIER:-?}$LIC_EXP_TXT）"
-      fi
-      ;;
-    expiring)
-      warn "授权即将到期$LIC_EXP_TXT（tier=${LIC_TIER:-?}）：到期后自动降级到 absent 兜底配额" ;;
-    expired|mismatch|tampered|invalid)
-      fail "授权无效（status=$LIC_STATUS$LIC_EXP_TXT）：已降级到 absent 兜底配额，点数与协议数受限"
-      echo "    说明: mismatch=授权与本机设备码不符 / tampered=文件被改动 / invalid=格式或签名无效"
-      echo "    处置: GET /api/license 取 machine.machine_key → 向供应商重新签发 → POST /api/license/import"
-      ;;
-    "")
-      warn "未解析到授权状态字段，请人工查看 GET /api/license" ;;
-    *)
-      warn "授权状态为 $LIC_STATUS（未知取值）" ;;
-  esac
-  if [ "$LIC_SRC" = "tier_missing" ]; then
-    warn "配额来源 tier_missing：档位 ${LIC_TIER:-?} 未在配置 tier_quotas 中定义，配额取自代码内置默认表（如需按现场调整请补齐该档位）"
-  fi
-fi
+# 授权（License）子系统已整体下线，原 [4d] 授权状态检查及 /api/license 探针随之下线。
 
 if [ -n "$TOKEN" ]; then
   # 核心状态端点
@@ -873,9 +832,7 @@ if [ -n "$TOKEN" ]; then
   CODE=$(curl -s -o /dev/null -w "%{http_code}" "${AUTH_HEADER[@]}" "$API/api/templates" 2>/dev/null || echo "000")
   [ "$CODE" = "200" ] && ok "GET /api/templates → 200" || fail "GET /api/templates → $CODE"
 
-  # 计划任务在 access 命名空间下：GET /api/access/scheduled-tasks
-  CODE=$(curl -s -o /dev/null -w "%{http_code}" "${AUTH_HEADER[@]}" "$API/api/access/scheduled-tasks" 2>/dev/null || echo "000")
-  [ "$CODE" = "200" ] && ok "GET /api/access/scheduled-tasks → 200" || fail "GET /api/access/scheduled-tasks → $CODE"
+  # 计划任务子系统已整体下线，原 /api/access/scheduled-tasks 探针随之删除。
 
   # A4：协议裁剪一致性（BUILD-INFO.txt 的 protocols= 与线上 /api/protocols 比对）
   # 出厂镜像按协议清单裁剪后，线上注册的协议应恰好等于构建清单，多/少都说明发布物不对。
