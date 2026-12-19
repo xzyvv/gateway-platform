@@ -449,10 +449,55 @@ mod audit_integration {
     use axum::body::Body;
     use axum::http::{Request, StatusCode};
     use gateway_api::web::build_router;
-    use gateway_core::config::BusConfig;
+    use gateway_core::config::{BusConfig, NtpConfig};
+    use std::sync::Arc;
     use tower::ServiceExt;
 
     const TOKEN: &str = "Bearer test-token-0123456789abcdef";
+
+    /// 本地假 NTP 服务器：让手动校时测试不依赖外网与外部 NTP 可达性。
+    ///
+    /// 仅实现最小 SNTPv4 服务端响应（mode=4 / stratum=1 / 回显 originate /
+    /// 携带当前 transmit 时间戳），满足 rsntp 客户端的校验要求。
+    async fn spawn_fake_ntp_server() -> (String, tokio::task::JoinHandle<()>) {
+        fn ntp_now() -> [u8; 8] {
+            let now = std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .expect("system clock before unix epoch");
+            let secs = now.as_secs() + 2_208_988_800;
+            let frac = ((now.subsec_nanos() as u64) << 32) / 1_000_000_000;
+            let mut out = [0u8; 8];
+            out[..4].copy_from_slice(&(secs as u32).to_be_bytes());
+            out[4..].copy_from_slice(&(frac as u32).to_be_bytes());
+            out
+        }
+
+        let socket = tokio::net::UdpSocket::bind("127.0.0.1:0")
+            .await
+            .expect("bind fake ntp server");
+        let addr = socket.local_addr().expect("fake ntp addr");
+        let task = tokio::spawn(async move {
+            let mut req = [0u8; 48];
+            loop {
+                let Ok((n, peer)) = socket.recv_from(&mut req).await else {
+                    break;
+                };
+                if n < 48 {
+                    continue;
+                }
+                let mut resp = [0u8; 48];
+                resp[0] = 0x24; // LI=0, VN=4, Mode=Server
+                resp[1] = 1; // stratum
+                resp[12..16].copy_from_slice(b"LOCL");
+                resp[16..24].copy_from_slice(&ntp_now());
+                resp[24..32].copy_from_slice(&req[40..48]);
+                resp[32..40].copy_from_slice(&ntp_now());
+                resp[40..48].copy_from_slice(&ntp_now());
+                let _ = socket.send_to(&resp, peer).await;
+            }
+        });
+        (addr.to_string(), task)
+    }
 
     async fn body_json(res: axum::response::Response) -> serde_json::Value {
         let bytes = axum::body::to_bytes(res.into_body(), 65536).await.unwrap();
@@ -462,10 +507,20 @@ mod audit_integration {
     /// NTP 校时成功后，审计查询端点应能读回 action=ntp.sync 的记录
     #[tokio::test]
     async fn ntp_sync_writes_queryable_audit_entry() {
-        let state = mock_app_state();
+        // 使用本地假 NTP 服务端，避免测试依赖公网 NTP 可达性（CI 上可能被拦截）。
+        let (ntp_server, ntp_task) = spawn_fake_ntp_server().await;
+        let mut state = mock_app_state();
+        Arc::get_mut(&mut state)
+            .expect("mock_app_state 为新创建且无其他持有者")
+            .platform
+            .ntp
+            .update_config(NtpConfig {
+                server: ntp_server,
+                ..Default::default()
+            });
         let app = build_router(state);
 
-        // 1) 执行敏感操作：手动校时（NTP 不可达时回落 RTC，接口不报错）
+        // 1) 执行敏感操作：手动校时（成功返回 200）
         let res = tokio::time::timeout(
             std::time::Duration::from_secs(60),
             app.clone().oneshot(
@@ -502,6 +557,7 @@ mod audit_integration {
             logs.iter().any(|e| e["action"] == "ntp.sync"),
             "审计查询应返回 ntp.sync 记录, got {v}"
         );
+        ntp_task.abort();
     }
 
     /// 删除设备（级联删测点）成功后，审计查询端点应能读回 action=config.delete 记录。
