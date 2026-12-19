@@ -35,7 +35,7 @@
 
 | 脚本 | 作用 |
 |------|------|
-| `ci.sh` | CI 6 阶段门禁：`cargo fmt --check` → `cargo check --all-targets --all-features` → `cargo clippy -D warnings` → `cargo test --lib` → `cargo test -p license-issuer` → `cargo build`，任意失败即非 0 退出。ts-rs 导出与仓库一致性门禁由 CI 的 `check` job 单独执行，本地等价物见仓库级 `pre-push`。Windows 请在 Git Bash / WSL 下执行 |
+| `ci.sh` | CI 5 阶段门禁：`cargo fmt --check` → `cargo check --all-targets --all-features` → `cargo clippy -D warnings` → `cargo test --lib` → `cargo build`，任意失败即非 0 退出。ts-rs 导出与仓库一致性门禁由 CI 的 `check` job 单独执行，本地等价物见仓库级 `pre-push`。Windows 请在 Git Bash / WSL 下执行 |
 | `perf_baseline.py` | 性能基线测试（采集延迟、吞吐量等指标） |
 
 **何时用这里：** 只涉及 Rust 后端的 CI、性能、构建相关操作。
