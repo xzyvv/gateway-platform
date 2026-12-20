@@ -198,7 +198,11 @@ pub(crate) fn allow_anon_read(state: &Arc<AppState>) -> bool {
 /// - `/api/point-trash*`：软删除点位回收站（含完整点位定义，与点位导出同源数据）
 /// - `/api/history*`：历史采集数据查询与 CSV 批量导出（含工艺数据/点位值，
 ///   匿名只读模式下不得读取或批量导出）
-/// - `/api/diagnostics/logs*`：运行日志（历史日志行可能含敏感串）
+/// - `/api/health*`：健康报告 / 磁盘健康史（含设备/总线/点位运行态与问题清单，
+///   可推断现场拓扑与故障）
+/// - `/api/diagnostics*`：诊断总览 / 统计 / 趋势 / 网关主机信息 / 运行日志
+///   （可推断拓扑与主机资源，历史日志行可能含敏感串）
+/// - `/api/metrics`：Prometheus 指标（含消费者/连接器与队列标签）
 /// - `/api/watchdog*`：自愈事件与服务状态（可推断故障与拓扑）
 fn is_sensitive_read_path(path: &str) -> bool {
     let p = path.trim_end_matches('/');
@@ -232,8 +236,11 @@ fn is_sensitive_read_path(path: &str) -> bool {
         || p.starts_with("/api/history/")
         || p == "/api/protocol-tools/packet-capture/packets"
         || (p.starts_with("/api/protocols/") && p.ends_with("/diag"))
-        || p == "/api/diagnostics/logs"
-        || p.starts_with("/api/diagnostics/logs/")
+        || p == "/api/health"
+        || p.starts_with("/api/health/")
+        || p == "/api/diagnostics"
+        || p.starts_with("/api/diagnostics/")
+        || p == "/api/metrics"
         || p == "/api/watchdog"
         || p.starts_with("/api/watchdog/")
 }

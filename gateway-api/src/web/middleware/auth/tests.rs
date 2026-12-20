@@ -276,3 +276,25 @@ fn sensitive_read_covers_logs_watchdog() {
     assert!(!is_sensitive_read_path("/api/north/targets"));
     assert!(!is_sensitive_read_path("/api/watchdogx"));
 }
+
+/// 匿名只读开放边界：健康报告 / 诊断统计 / 主机诊断 / 指标等可推断现场拓扑的
+/// 运行态接口，虽为只读也不得匿名访问；`/health/live`（探活）与看板低敏接口保持放行。
+#[test]
+fn sensitive_read_covers_health_and_diagnostics() {
+    assert!(is_sensitive_read_path("/api/health"));
+    assert!(is_sensitive_read_path("/api/health/report"));
+    assert!(is_sensitive_read_path("/api/health/disk/history"));
+    assert!(is_sensitive_read_path("/api/diagnostics"));
+    assert!(is_sensitive_read_path("/api/diagnostics/gateway"));
+    assert!(is_sensitive_read_path("/api/diagnostics/stats"));
+    assert!(is_sensitive_read_path("/api/diagnostics/trend"));
+    assert!(is_sensitive_read_path("/api/diagnostics/bus-load"));
+    assert!(is_sensitive_read_path("/api/metrics"));
+    // 相邻路径不误伤；看板低敏接口仍可匿名
+    assert!(!is_sensitive_read_path("/api/diagnosticsx"));
+    assert!(!is_sensitive_read_path("/api/healthx"));
+    assert!(!is_sensitive_read_path("/api/metricsx"));
+    assert!(!is_sensitive_read_path("/api/status"));
+    assert!(!is_sensitive_read_path("/api/alarm-events/active"));
+    assert!(!is_sensitive_read_path("/api/realtime"));
+}
