@@ -118,15 +118,15 @@ impl ProtocolCapabilities {
         }
     }
 
-    /// TCP 批量读协议（opcua）：仅批量读，无写入实现
+    /// TCP 批量读写协议（opcua）：批量读 + 写（按节点当前类型转换后经 Write 服务下发）
+    /// + 真实诊断（ServerStatus）。
     ///
-    /// Bug 175: 该协议当前未实现 `fn write`，若声明 supports_write=true 会让前端
-    /// 显示写入入口而实际恒返回 Unsupported。声明为 false，如实反映能力。
-    pub const fn tcp_batch_readonly() -> Self {
+    /// 无寄存器扫描（OPC UA 是节点寻址而非地址段）、无原生批量写多点事务。
+    pub const fn tcp_batch_rw() -> Self {
         Self {
             supports_batch_read: true,
             supports_frame_extract: false,
-            supports_write: false,
+            supports_write: true,
             supports_scan_slaves: false,
             supports_register_scan: false,
             supports_auto_detect: false,
@@ -153,12 +153,12 @@ impl ProtocolCapabilities {
         }
     }
 
-    /// 串行远动协议（iec101）：帧提取 + 总召唤批量读 + 真实诊断（链路复位 + 总召唤）
+    /// 串行远动协议（iec101）：帧提取 + 总召唤批量读 + 控制命令写 + 真实诊断（链路复位 + 总召唤）
     pub const fn serial_telecontrol() -> Self {
         Self {
             supports_batch_read: true,
             supports_frame_extract: true,
-            supports_write: false,
+            supports_write: true,
             supports_scan_slaves: false,
             supports_register_scan: false,
             supports_auto_detect: false,

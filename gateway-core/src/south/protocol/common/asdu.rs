@@ -22,11 +22,11 @@ pub(crate) const TYPE_C_IC_NA_1: u8 = 100; // 总召唤命令
 pub(crate) const TYPE_C_CS_NA_1: u8 = 103;
 
 /// 控制方向命令类型（决策表 #18）
-#[cfg(feature = "iec104")]
+#[cfg(any(feature = "iec104", feature = "iec101"))]
 pub(crate) const TYPE_C_SC_NA_1: u8 = 45; // 单点命令
-#[cfg(feature = "iec104")]
+#[cfg(any(feature = "iec104", feature = "iec101"))]
 pub(crate) const TYPE_C_DC_NA_1: u8 = 46; // 双点命令
-#[cfg(feature = "iec104")]
+#[cfg(any(feature = "iec104", feature = "iec101"))]
 pub(crate) const TYPE_C_RC_NA_1: u8 = 50; // 调节步命令
 
 /// 带 CP56Time2a 时标的测量/状态类型（决策表 #17：电力 SOE 必需）
@@ -41,24 +41,24 @@ pub(crate) const QOI_STATION: u8 = 0x14;
 /// 传送原因（COT）：激活终止
 pub(crate) const COT_ACTIVATION_TERMINATION: u16 = 10;
 
-/// 传送原因（COT）：激活——仅 iec104 的控制/对时命令使用
-#[cfg(feature = "iec104")]
+/// 传送原因（COT）：激活——iec104 对时/控制命令与 iec101 控制命令使用
+#[cfg(any(feature = "iec104", feature = "iec101"))]
 pub(crate) const COT_ACTIVATION: u16 = 6;
 
 /// 传送原因（COT）：激活确认（决策表 #18 控制命令的肯定确认）
-#[cfg(feature = "iec104")]
+#[cfg(any(feature = "iec104", feature = "iec101"))]
 pub(crate) const COT_ACTIVATION_CONFIRMATION: u16 = 7;
 
 /// 传送原因（COT）：未知类型标识 / 未知传送原因 / 未知公共地址 / 未知信息对象地址
 ///
 /// 决策表 #18：控制命令被从站拒绝（否定确认/未知原因）时返回这些 COT。
-#[cfg(feature = "iec104")]
+#[cfg(any(feature = "iec104", feature = "iec101"))]
 pub(crate) const COT_UNKNOWN_TYPE_ID: u16 = 44;
-#[cfg(feature = "iec104")]
+#[cfg(any(feature = "iec104", feature = "iec101"))]
 pub(crate) const COT_UNKNOWN_COT: u16 = 45;
-#[cfg(feature = "iec104")]
+#[cfg(any(feature = "iec104", feature = "iec101"))]
 pub(crate) const COT_UNKNOWN_CA: u16 = 46;
-#[cfg(feature = "iec104")]
+#[cfg(any(feature = "iec104", feature = "iec101"))]
 pub(crate) const COT_UNKNOWN_IOA: u16 = 47;
 
 /// CP56Time2a 时标长度（字节）
@@ -206,7 +206,7 @@ pub(crate) fn build_clock_sync_asdu(
 ///
 /// 结构：类型(1) + VSQ(1) + COT+OA(2，COT=激活/OA=0) + 公共地址(1/2) + IOA(3) + 命令值(1)。
 /// `obj` 为单点/双点/调节步命令对象字节（含执行位），由 [`encode_command_object`] 生成。
-#[cfg(feature = "iec104")]
+#[cfg(any(feature = "iec104", feature = "iec101"))]
 pub(crate) fn build_command_asdu(
     type_id: u8,
     asdu_addr: u16,
@@ -230,7 +230,7 @@ pub(crate) fn build_command_asdu(
 /// - 调节步 RCO：bit0-1 = RCS（1=降 / 2=升）
 ///
 /// `value` 语义：`0` → 分/降（DCS/RCS=1），非 `0` → 合/升（=2）。
-#[cfg(feature = "iec104")]
+#[cfg(any(feature = "iec104", feature = "iec101"))]
 pub(crate) fn encode_command_object(type_id: u8, value: f64) -> u8 {
     const SE_EXECUTE: u8 = 0x80;
     match type_id {
@@ -247,9 +247,22 @@ pub(crate) fn encode_command_object(type_id: u8, value: f64) -> u8 {
 }
 
 /// 是否为控制方向命令类型（45/46/50，决策表 #18）
-#[cfg(feature = "iec104")]
+#[cfg(any(feature = "iec104", feature = "iec101"))]
 pub(crate) fn is_command_type(type_id: u8) -> bool {
     matches!(type_id, TYPE_C_SC_NA_1 | TYPE_C_DC_NA_1 | TYPE_C_RC_NA_1)
+}
+
+/// 由点位功能码映射控制命令类型（决策表 #18）
+///
+/// 46 → 双点命令（C_DC_NA_1）；50 → 调节步命令（C_RC_NA_1）；
+/// 其余（含 45 单点命令与未指定）→ 单点命令（C_SC_NA_1）。
+#[cfg(any(feature = "iec104", feature = "iec101"))]
+pub(crate) fn command_type_of(function_code: Option<u8>) -> u8 {
+    match function_code {
+        Some(46) => TYPE_C_DC_NA_1,
+        Some(50) => TYPE_C_RC_NA_1,
+        _ => TYPE_C_SC_NA_1,
+    }
 }
 
 /// 解析控制命令确认报文，返回 `(类型标识, IOA, COT)`
@@ -257,7 +270,7 @@ pub(crate) fn is_command_type(type_id: u8) -> bool {
 /// 从站对命令的肯定确认为 COT=激活确认(7)/激活终止(10)；否定/未知原因为
 /// COT=未知类型(44)/未知传送原因(45)/未知公共地址(46)/未知信息对象地址(47)。
 /// 非命令类型或长度不足返回 `None`。
-#[cfg(feature = "iec104")]
+#[cfg(any(feature = "iec104", feature = "iec101"))]
 pub(crate) fn parse_command_confirmation(asdu: &[u8], addr_len: u8) -> Option<(u8, u32, u16)> {
     // 头部：类型(1) + VSQ(1) + COT(1) + OA(1) = 4 字节，其后为 CA(1/2) + IOA(3) + 命令值(1)
     let ioa_start = 4 + ca_len(addr_len);

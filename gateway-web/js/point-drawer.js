@@ -175,6 +175,16 @@ function checkNativeAddr(devId, proto, raw, excludeName){
   if(hit) return {err:'地址「' + addr + '」与测点「' + hit.name + '」重复'};
   return {ok:true, addr:addr};
 }
+/* P2：读写权限下拉按协议能力门控 —— 协议不支持写入时禁用「读写 / 只写」并回落「只读」 */
+function applyPermOptionsForProto(proto){
+  const sel = $('#dPerm'); if(!sel) return;
+  const canWrite = typeof protoSupportsWrite === 'function' ? protoSupportsWrite(proto) : true;
+  Array.from(sel.options).forEach(o => {
+    if(o.value === '读写' || o.value === '只写') o.disabled = !canWrite;
+  });
+  sel.title = canWrite ? '' : '当前协议不支持写入，读写权限仅可设为「只读」';
+  if(!canWrite) sel.value = '只读';
+}
 /* 虚拟点位与普通点位的字段组切换：虚拟时隐藏数据类型 / 寄存器地址 / 倍率 / 权限 */
 function applyVirtFields(on, currentType){
   const box = $('#dVirt'); if(!box) return;
@@ -403,7 +413,9 @@ function saveDrawer(){
     di: native ? p.di : $('#dDi').value.trim(),
     scale: $('#dScale').value.trim(),
     en: $('#dEnabled').value === '0' ? false : true,
-    perm: permMap[$('#dPerm').value] || p.perm
+    /* P2：协议不支持写入时不允许保存为读写/只写 */
+    perm: (typeof protoSupportsWrite === 'function' && !protoSupportsWrite(protoCode))
+      ? 'r' : (permMap[$('#dPerm').value] || p.perm)
   };
   next.wr = next.perm === 'r' ? 'r' : 'w';
   Object.assign(p, next);
@@ -490,6 +502,8 @@ function commitPendingPoint(){
   }
   const permMap = {'读写':'rw','只读':'r','只写':'w'};
   const draftProto = (deviceMeta[pp.devId] && deviceMeta[pp.devId].proto) || curProto;
+  const draftPerm = (typeof protoSupportsWrite === 'function' && !protoSupportsWrite(draftProto))
+    ? 'r' : (permMap[$('#dPerm').value] || 'r');
   const draftNative = typeof isNativeProto === 'function' && isNativeProto(draftProto);
   let draftNatAddr = '';
   /* 先校验再落库：草稿未落库，所以不排除任何已有测点 */
@@ -508,7 +522,7 @@ function commitPendingPoint(){
     $('#dUnit').value.trim() || '—',
     $('#dType').value,
     $('#dScale').value.trim() || '1',
-    permMap[$('#dPerm').value] || 'r',
+    draftPerm,
     $('#dDesc').value.trim(),
     draftNative
       ? { addr: draftNatAddr, reg: '—' }

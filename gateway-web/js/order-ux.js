@@ -184,10 +184,13 @@
     const p = scope === 'one' ? list[i] : null;
     const targets = scope === 'all' && typeof pointBatchTargets === 'function' ? pointBatchTargets(devId) : list;
     const selN = typeof pointSelectionSize === 'function' ? pointSelectionSize(devId) : 0;
+    /* P2：协议不支持写入时，读写权限入口只保留「只读」 */
+    const canWrite = typeof protoSupportsWrite === 'function'
+      ? protoSupportsWrite((deviceMeta[devId] || {}).proto) : true;
     const opts = kind === 'en' ? ['启用', '停用']
       : kind === 'byte' ? ['大端', '小端']
       : kind === 'word' ? ['高字在前', '低字在前']
-      : kind === 'perm' ? ['读写', '只读', '只写'] : DATA_TYPES;
+      : kind === 'perm' ? (canWrite ? ['读写', '只读', '只写'] : ['只读']) : DATA_TYPES;
     /* 批量菜单不能固定勾第一个选项：设备内点位常常是大端/小端混用，
        固定勾「大端」会让人误以为当前全部是大端。这里按真实分布显示：
        全部一致 → 勾那一项；混合/无可改点位 → 不勾，并在标题里说明。
@@ -235,6 +238,12 @@
     let v = input, perm = null;
     if(kind === 'perm'){
       perm = input === '只读' ? 'r' : (input === '只写' ? 'w' : 'rw');
+      if(perm !== 'r' && typeof protoSupportsWrite === 'function'
+        && !protoSupportsWrite((deviceMeta[devId] || {}).proto)){
+        closeMenu();
+        toast('当前协议不支持写入，读写权限仅可设为「只读」');
+        return;
+      }
       v = input;
     }else if(kind === 'scale'){
       v = String(input).trim();

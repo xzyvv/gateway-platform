@@ -828,3 +828,133 @@ async fn ua_r6_keepalive_threshold_tears_down_and_skips_on_lock_contention() {
         "达阈值拆会话后 session 槽位必须被清空（否则下一次 read 会复用死会话）"
     );
 }
+
+// ============================================================
+// P1-4：OPC UA 写入（按节点当前类型转换 + Write 服务）
+// ============================================================
+
+/// 写入变体必须与节点当前类型一致；整型越界/小数被拒绝（不静默截断）。
+#[test]
+fn opcua_write_variant_matches_node_type_and_validates_range() {
+    let dv = |v: opcua::types::Variant| DataValue {
+        value: Some(v),
+        ..Default::default()
+    };
+
+    match encode_write_variant(&dv(opcua::types::Variant::Double(0.0)), 12.5).unwrap() {
+        opcua::types::Variant::Double(v) => assert_eq!(v, 12.5),
+        other => panic!("Double 节点应写 Double，实际 {other:?}"),
+    }
+    match encode_write_variant(&dv(opcua::types::Variant::Float(0.0)), 2.5).unwrap() {
+        opcua::types::Variant::Float(v) => assert_eq!(v, 2.5),
+        other => panic!("Float 节点应写 Float，实际 {other:?}"),
+    }
+    match encode_write_variant(&dv(opcua::types::Variant::Boolean(false)), 1.0).unwrap() {
+        opcua::types::Variant::Boolean(v) => assert!(v),
+        other => panic!("Boolean 节点应写 Boolean，实际 {other:?}"),
+    }
+    match encode_write_variant(&dv(opcua::types::Variant::Int16(0)), -12.0).unwrap() {
+        opcua::types::Variant::Int16(v) => assert_eq!(v, -12),
+        other => panic!("Int16 节点应写 Int16，实际 {other:?}"),
+    }
+    match encode_write_variant(&dv(opcua::types::Variant::UInt16(0)), 65535.0).unwrap() {
+        opcua::types::Variant::UInt16(v) => assert_eq!(v, 65535),
+        other => panic!("UInt16 节点应写 UInt16，实际 {other:?}"),
+    }
+
+    // 越界 / 小数：必须在组包前拒绝
+    for bad in [40000.0, -40000.0, 3.5] {
+        let err = encode_write_variant(&dv(opcua::types::Variant::Int16(0)), bad)
+            .expect_err("越界/小数必须拒绝");
+        assert!(
+            matches!(err, CollectorError::InvalidConfig(_)),
+            "got {err:?}"
+        );
+    }
+    // 非有限值拒绝
+    let err = encode_write_variant(&dv(opcua::types::Variant::Double(0.0)), f64::NAN)
+        .expect_err("NaN 必须拒绝");
+    assert!(
+        matches!(err, CollectorError::InvalidConfig(_)),
+        "got {err:?}"
+    );
+    // 节点当前无值：无法推断类型 → Unsupported（不猜测类型硬写）
+    let err = encode_write_variant(&DataValue::default(), 1.0).expect_err("无值必须拒绝");
+    assert!(matches!(err, CollectorError::Unsupported(_)), "got {err:?}");
+    // 不支持的 Variant 类型 → Unsupported
+    let err = encode_write_variant(&dv(opcua::types::Variant::Empty), 1.0)
+        .expect_err("空/不支持类型必须拒绝");
+    assert!(matches!(err, CollectorError::Unsupported(_)), "got {err:?}");
+}
+
+/// 服务端非 Good 状态码必须映射为明确失败（设备已回话且拒绝）。
+#[test]
+fn opcua_write_status_error_maps_to_definite_failure() {
+    assert!(matches!(
+        write_status_error(StatusCode::BadNotWritable),
+        CollectorError::DeviceRejected(_)
+    ));
+    assert!(matches!(
+        write_status_error(StatusCode::BadUserAccessDenied),
+        CollectorError::DeviceRejected(_)
+    ));
+    assert!(matches!(
+        write_status_error(StatusCode::BadTypeMismatch),
+        CollectorError::InvalidConfig(_)
+    ));
+    assert!(matches!(
+        write_status_error(StatusCode::BadNodeIdUnknown),
+        CollectorError::InvalidConfig(_)
+    ));
+}
+
+/// P1-4 端到端：真实 OPC UA 服务端上，可写 Double 节点写入后读回一致；
+/// 只读节点写入必须明确失败（DeviceRejected），不得伪装成功。
+#[cfg(feature = "opcua-server")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opcua_write_updates_writable_node_and_rejects_readonly() {
+    let server = crate::test_support::OpcUaTestServer::start()
+        .await
+        .expect("opcua test server start");
+    let collector = OpcUaCollector::new(server.endpoint.clone(), "bus_opcua_write".into());
+    let mk_point = |addr: String| -> PointConfig {
+        serde_json::from_value(serde_json::json!({
+            "id": "ua_write",
+            "bus": "bus_opcua_write",
+            "protocol": "opcua",
+            "address": addr,
+            "interval": 1
+        }))
+        .expect("构造点位配置")
+    };
+    let w_point = mk_point(server.address());
+    let ro_point = mk_point(server.readonly_address());
+
+    tokio::time::timeout(Duration::from_secs(10), collector.write(&w_point, 42.5))
+        .await
+        .expect("write 超时")
+        .expect("写入可写节点必须成功");
+
+    // 经真实 Read 服务读回核实值确实生效（不是仅返回 Ok）
+    let dp = tokio::time::timeout(Duration::from_secs(5), collector.read(&w_point))
+        .await
+        .expect("read 超时")
+        .expect("写入后读回必须成功");
+    assert!(
+        (dp.value - 42.5).abs() < 1e-9,
+        "写入后读回值应为 42.5，实际 {}",
+        dp.value
+    );
+
+    // 只读节点写入：服务端明确拒绝 → DeviceRejected（明确失败）
+    let err = tokio::time::timeout(Duration::from_secs(5), collector.write(&ro_point, 1.0))
+        .await
+        .expect("write 超时")
+        .expect_err("写入只读节点必须失败");
+    assert!(
+        matches!(err, CollectorError::DeviceRejected(_)),
+        "只读节点应报 DeviceRejected，实际 {err:?}"
+    );
+
+    drop(collector);
+}

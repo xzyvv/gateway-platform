@@ -33,6 +33,15 @@ const PROTO_ADAPTER = {
 /* 前端已接入配置表单的原生协议 code（Modbus 之外）：测点使用协议原生地址与数据类型，不再套用 Hex/DI 规则 */
 const NATIVE_PROTO_CODES = ['iec101','iec104','bacnet','s7comm','mc','opcua'];
 const isNativeProto = proto => NATIVE_PROTO_CODES.indexOf(proto) >= 0;
+/* 协议是否支持写入：能力位来自后端 GET /api/protocols 的 capabilities.supports_write
+   （live-bridge 在整体拉取时缓存）。mock 模式或能力未知时返回 true，不凭空禁用既有操作；
+   能力为 false 时，点位读写权限只能设为「只读」，写值入口也应拦截。 */
+function protoSupportsWrite(proto){
+  if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge && typeof GwLiveBridge.protocolSupportsWrite === 'function'){
+    return GwLiveBridge.protocolSupportsWrite(proto);
+  }
+  return true;
+}
 function protoAdapterMeta(proto){
   return PROTO_ADAPTER[proto] || Object.values(PROTO_ADAPTER).find(a => a.backend === proto || a.code === proto) || {};
 }

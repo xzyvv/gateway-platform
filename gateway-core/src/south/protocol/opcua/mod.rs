@@ -77,6 +77,7 @@ mod collector;
 mod frames;
 mod lifecycle;
 mod quality;
+mod write;
 
 #[cfg(test)]
 mod tests;
@@ -103,6 +104,8 @@ pub(crate) use opcua::types::{DataValue, StatusCode};
 pub(crate) use quality::{
     fill_batch_results, quality_from_status, rejected_status, status_quality_reason,
 };
+#[cfg(test)]
+pub(crate) use write::{encode_write_variant, write_status_error};
 
 /// C-11: 连续 read 失败阈值（达到后标记 connected=false 让外层重连）
 pub(crate) const READ_FAILURE_THRESHOLD: u32 = 3;

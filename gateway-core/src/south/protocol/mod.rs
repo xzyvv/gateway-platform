@@ -357,6 +357,7 @@ pub(crate) fn mark_write_uncertain_with(
     feature = "modbus",
     feature = "dlt645",
     feature = "cjt188",
+    feature = "iec101",
     feature = "s7comm",
     feature = "mc",
     feature = "iec104",
@@ -419,8 +420,13 @@ pub(crate) fn validate_write_value(
     }
 }
 
-/// 走总线总线的协议（modbus / dlt645 / cjt188）：metrics 从 `BusManager` 取。
-#[cfg(any(feature = "modbus", feature = "dlt645", feature = "cjt188"))]
+/// 走总线总线的协议（modbus / dlt645 / cjt188 / iec101）：metrics 从 `BusManager` 取。
+#[cfg(any(
+    feature = "modbus",
+    feature = "dlt645",
+    feature = "cjt188",
+    feature = "iec101"
+))]
 pub(crate) fn mark_write_uncertain_counted(
     bus: &crate::south::bus::BusManager,
     e: CollectorError,

@@ -23,6 +23,7 @@
     lastPullAt: 0,
     remoteCfg: null,            /* 最近一次 GET /api/config 的原始配置（保留未映射字段/脱敏占位） */
     remotePointIds: new Set(),  /* 后端 config.points 里存在的点位（直配点位） */
+    protocolCaps: {},           /* 协议 code -> capabilities（来自 GET /api/protocols） */
     expandedIds: new Set(),     /* 模板展开点位（不在 config.points 中，只读） */
     templateNames: [],
     remoteTemplates: [],
@@ -177,9 +178,33 @@
     return '';
   }
 
+  /* 协议标识归一化为后端 code（兼容显示名如 'OPC UA' / 'IEC 101' 与 code 本身） */
+  function protoCodeOf(proto){
+    const raw = asText(proto).trim().toLowerCase();
+    if(!raw) return '';
+    if(typeof PROTO_ADAPTER !== 'undefined'){
+      const a = PROTO_ADAPTER[proto] || Object.values(PROTO_ADAPTER).find(x => x && (String(x.code || '').toLowerCase() === raw || String(x.backend || '').toLowerCase() === raw));
+      if(a && a.code) return String(a.code).toLowerCase();
+    }
+    return raw;
+  }
+  /* 协议能力元数据（未拉取 / 未知协议返回 null） */
+  function protocolCapsOf(proto){
+    const code = protoCodeOf(proto);
+    return code ? (state.protocolCaps[code] || null) : null;
+  }
+  /* 协议是否支持写入（P2：按 /api/protocols 的 capabilities.supports_write 门控） */
+  function protocolSupportsWrite(proto){
+    if(!isLive()) return true;
+    const caps = protocolCapsOf(proto);
+    if(caps && typeof caps.supports_write === 'boolean') return caps.supports_write;
+    return true;
+  }
+
   /* 后端 PointConfig → 前端测点对象（字段对齐 js/model.js 的 P(...) 结构） */
   function mapPoint(p, row, proto){
-    const writable = p.writable === true;
+    /* 协议不支持写入时，点位权限强制回落只读（不让不可写协议的点位显示可写） */
+    const writable = p.writable === true && protocolSupportsWrite(proto);
     const perm = writable ? 'rw' : 'r';
     const native = isNativeProtocolCode(proto);
     const type = native ? asText(p.data_type) : mapType(p.data_type);
@@ -1740,12 +1765,17 @@
   function writeTargetOf(devKey, p){
     const pid = asText(p.pid);
     const raw = ((state.remoteCfg && state.remoteCfg.points) || []).find(x => x && asText(x.id) === pid) || null;
+    const meta = deviceMeta[devKey] || {};
+    const proto = asText(meta.proto || '');
+    const protoWritable = protocolSupportsWrite(proto);
     return {
       pid: pid, devKey: devKey, name: asText(p.name || pid), addr: asText(p.addr || '—'),
       type: asText(p.type || '—'), reg: asText(p.reg || '—'),
       cur: asText(p.val === undefined ? '—' : p.val),
       unit: (p.unit && p.unit !== '—') ? asText(p.unit) : '',
-      writable: p.perm === 'rw' || p.perm === 'w',
+      proto: proto,
+      protoWritable: protoWritable,
+      writable: (p.perm === 'rw' || p.perm === 'w') && protoWritable,
       min: raw && raw.write_min !== null && raw.write_min !== undefined ? raw.write_min : null,
       max: raw && raw.write_max !== null && raw.write_max !== undefined ? raw.write_max : null,
       isVirt: !!p.virt
@@ -1759,12 +1789,24 @@
     const all = (targets || []).filter(t => t && t.pid);
     if(!all.length){ if(typeof toast === 'function') toast('请先在点位表中选中一个可写测点'); return; }
     if(all.length === 1 && !all[0].writable){
-      if(typeof toast === 'function') toast('该测点为只读点位，后端写入白名单不允许写入');
+      if(typeof toast === 'function'){
+        toast(all[0].protoWritable === false
+          ? ('协议 ' + (all[0].proto || '') + ' 不支持写入')
+          : '该测点为只读点位，后端写入白名单不允许写入');
+      }
       return;
     }
+    const protoBlocked = all.filter(t => t.protoWritable === false);
+    if(protoBlocked.length && typeof toast === 'function'){
+      const names = Array.from(new Set(protoBlocked.map(t => t.proto || '未知协议'))).join('、');
+      toast('协议 ' + names + ' 不支持写入，已跳过 ' + protoBlocked.length + ' 个点位');
+    }
     const writable = all.filter(t => t.writable);
-    if(!writable.length){ if(typeof toast === 'function') toast('所选点位均为只读点位（后端写入白名单不允许写入）'); return; }
-    if(writable.length < all.length && typeof toast === 'function') toast('已跳过 ' + (all.length - writable.length) + ' 个只读点位');
+    if(!writable.length){
+      if(typeof toast === 'function' && !protoBlocked.length) toast('所选点位均为只读点位（后端写入白名单不允许写入）');
+      return;
+    }
+    if(writable.length < all.length && !protoBlocked.length && typeof toast === 'function') toast('已跳过 ' + (all.length - writable.length) + ' 个只读点位');
     state.writeTargets = writable;
     document.getElementById('ptWriteTitle').textContent = writable.length > 1 ? ('批量写入点位（' + writable.length + ' 个）') : '写入点位';
     const note = document.getElementById('ptWriteNote');
@@ -2745,13 +2787,18 @@
     if(state.pulling) return state.pulling;
     state.pulling = (async () => {
       try{
-        const [cfg, tpls, status, paused, vps] = await Promise.all([
+        const [cfg, tpls, status, paused, vps, protos] = await Promise.all([
           GwApi.getConfig(),
           GwApi.getTemplates().catch(() => []),
           GwApi.getStatus().catch(() => null),
           GwApi.getPausedBuses().catch(() => null),
-          GwApi.getVirtualPoints ? GwApi.getVirtualPoints().catch(() => []) : Promise.resolve([])
+          GwApi.getVirtualPoints ? GwApi.getVirtualPoints().catch(() => []) : Promise.resolve([]),
+          GwApi.getProtocols ? GwApi.getProtocols().catch(() => []) : Promise.resolve([])
         ]);
+        state.protocolCaps = {};
+        (Array.isArray(protos) ? protos : []).forEach(p => {
+          if(p && p.name) state.protocolCaps[String(p.name).toLowerCase()] = p.capabilities || {};
+        });
         state.status = status || {};
         await buildModel(cfg || {}, tpls || [], state.status, vps || []);
         state.lastPullAt = Date.now();
@@ -2826,6 +2873,8 @@
     deleteVirtualPoints: deleteVirtualPoints,
     openPointWriteModal: openPointWriteModal,
     writeTargetOf: writeTargetOf,
+    protocolSupportsWrite: protocolSupportsWrite,
+    getProtocolCapabilities: protocolCapsOf,
     getStatus: function(){ return state.status || {}; },
     getPausedBuses: function(){ return state.pausedBuses; },
     isPointReadonly: isPointReadonly,

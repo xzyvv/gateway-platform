@@ -2,7 +2,9 @@
 
 use std::time::Duration;
 
-use super::frames::{TYPE_C_DC_NA_1, TYPE_C_RC_NA_1, TYPE_C_SC_NA_1};
+// 决策表 #18：由点位功能码映射控制命令类型已上提到公共 ASDU 层（iec104 / iec101 共用），
+// 此处 re-export 保持既有 `iec104::params::command_type_of` 调用路径不变。
+pub(crate) use crate::south::protocol::common::asdu::command_type_of;
 
 /// C-12: U-frame TESTFR_ACT 控制域（主动探测）
 ///
@@ -35,15 +37,3 @@ pub(crate) const ACK_EVERY_N_FRAMES: u16 = 8;
 
 /// 决策表 #19：对时应答等待上限。响应/无响应均不阻断建链（best-effort）。
 pub(crate) const CLOCK_SYNC_TIMEOUT: Duration = Duration::from_secs(2);
-
-/// 决策表 #18：由点位功能码映射控制命令类型
-///
-/// 46 → 双点命令（C_DC_NA_1）；50 → 调节步命令（C_RC_NA_1）；
-/// 其余（含 45 单点命令与未指定）→ 单点命令（C_SC_NA_1）。
-pub(crate) fn command_type_of(function_code: Option<u8>) -> u8 {
-    match function_code {
-        Some(46) => TYPE_C_DC_NA_1,
-        Some(50) => TYPE_C_RC_NA_1,
-        _ => TYPE_C_SC_NA_1,
-    }
-}

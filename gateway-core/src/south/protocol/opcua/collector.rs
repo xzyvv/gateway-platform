@@ -290,6 +290,15 @@ impl Collector for OpcUaCollector {
         })
     }
 
+    /// 写入单个点位：类型与当前节点值对齐后经 OPC UA Write 服务下发。
+    fn write<'a>(
+        &'a self,
+        point: &'a PointConfig,
+        value: f64,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = CollectorResult<()>> + Send + 'a>> {
+        Box::pin(self.write_point(point, value))
+    }
+
     fn read<'a>(
         &'a self,
         point: &'a PointConfig,

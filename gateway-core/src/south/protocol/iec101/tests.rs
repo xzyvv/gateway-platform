@@ -155,7 +155,15 @@ struct StubState {
     class2_queue: Vec<Vec<u8>>,
     /// 已处理的二级数据请求（功能码 11）次数，用于断言轮询上限
     class2_polls: usize,
-    /// 已处理的主站请求（总召唤 / 二级数据请求）控制域字节（按发送顺序），
+    /// 控制命令可变帧的链路层回复；空 = 回单字符 ACK
+    command_reply: Vec<u8>,
+    /// 依次响应一级数据请求（写命令后的应用层确认）；耗尽后回单字符 ACK
+    class1_queue: Vec<Vec<u8>>,
+    /// 已处理的一级数据请求（功能码 10）次数
+    class1_polls: usize,
+    /// 收到的控制命令 ASDU（按帧顺序），用于断言命令报文内容
+    command_asdus: Vec<Vec<u8>>,
+    /// 已处理的主站请求（总召唤 / 二级数据请求 / 控制命令）控制域字节（按发送顺序），
     /// 用于断言 FCB 逐次翻转
     link_controls: Vec<u8>,
 }
@@ -257,18 +265,40 @@ async fn run_stub(mut dev: tokio::io::DuplexStream, st: Arc<Mutex<StubState>>) {
                 let mut g = st.lock().unwrap();
                 match frame.first().copied() {
                     Some(0x68) => {
-                        // 总召唤（用户数据帧）同样消耗一次 FCB 翻转
+                        // 用户数据帧（总召唤 / 控制命令）同样消耗一次 FCB 翻转
                         g.link_controls.push(frame[4]);
-                        Some(g.interrogation_reply.clone())
+                        let asdu = frame
+                            .get(6..frame.len().saturating_sub(2))
+                            .unwrap_or(&[])
+                            .to_vec();
+                        if asdu.first().copied() == Some(100) {
+                            Some(g.interrogation_reply.clone())
+                        } else {
+                            g.command_asdus.push(asdu);
+                            if g.command_reply.is_empty() {
+                                Some(ack())
+                            } else {
+                                Some(g.command_reply.clone())
+                            }
+                        }
                     }
                     Some(0x10) => {
-                        if frame[1] & 0x0F == 11 {
+                        let fc = frame[1] & 0x0F;
+                        if fc == 11 {
                             g.class2_polls += 1;
                             g.link_controls.push(frame[1]);
                             Some(if g.class2_queue.is_empty() {
                                 ack()
                             } else {
                                 g.class2_queue.remove(0)
+                            })
+                        } else if fc == 10 {
+                            g.class1_polls += 1;
+                            g.link_controls.push(frame[1]);
+                            Some(if g.class1_queue.is_empty() {
+                                ack()
+                            } else {
+                                g.class1_queue.remove(0)
                             })
                         } else {
                             Some(g.reset_reply.clone())
@@ -321,6 +351,10 @@ fn stub_state() -> Arc<Mutex<StubState>> {
         interrogation_reply: ack(),
         class2_queue: Vec::new(),
         class2_polls: 0,
+        command_reply: Vec::new(),
+        class1_queue: Vec::new(),
+        class1_polls: 0,
+        command_asdus: Vec::new(),
         link_controls: Vec::new(),
     }))
 }
@@ -1000,4 +1034,163 @@ async fn truncated_measurement_asdu_reports_invalid_frame() {
         }
         other => panic!("期望 InvalidFrame，实际 {other:?}"),
     }
+}
+
+// ============================================================
+// P1-5：IEC 101 写入（控制方向命令下发 + 应用层确认）
+// ============================================================
+
+/// 构造从站对控制命令的确认 ASDU（2 字节公共地址）：
+/// 类型(1) + VSQ(1) + COT+OA(2) + CA(2) + IOA(3) + 命令值(1)。
+fn command_confirm_asdu(type_id: u8, ioa: u32, cot: u8, ca: u16) -> Vec<u8> {
+    let mut a = vec![type_id, 0x01, cot, 0x00];
+    a.extend_from_slice(&ca.to_le_bytes());
+    a.extend_from_slice(&[ioa as u8, (ioa >> 8) as u8, (ioa >> 16) as u8]);
+    a.push(0x81);
+    a
+}
+
+/// 单点命令（功能码未指定 → 45）：下发后经一级数据轮询取到肯定确认 → Ok，
+/// 且抓到的命令 ASDU 必须是 COT=激活、目标 IOA、执行位|合。
+#[tokio::test]
+async fn test_e2e_write_single_command_confirmed() {
+    let st = stub_state();
+    {
+        let mut g = st.lock().unwrap();
+        g.class1_queue
+            .push(test_var_frame(&command_confirm_asdu(45, 100, 7, 1)));
+    }
+    let bus = spawn_bus(st.clone());
+    let c = Iec101Collector::new("iec101-bus", bus);
+    let p = point("w1", 100);
+
+    c.write(&p, 1.0).await.expect("单点命令应成功");
+    let g = st.lock().unwrap();
+    assert_eq!(g.class1_polls, 1, "命令下发后应轮询一级数据一次");
+    let cmd = g.command_asdus.first().expect("必须实际下发命令帧");
+    assert_eq!(cmd[0], 45, "未指定功能码 → 单点命令 C_SC_NA_1");
+    assert_eq!(cmd[2], 6, "COT 必须为激活(6)");
+    assert_eq!(&cmd[6..9], &[100, 0, 0], "IOA 必须为点位地址 100");
+    assert_eq!(cmd[9], 0x81, "非 0 → 执行位|合");
+}
+
+/// 双点命令（功能码 46）且 value=0 → 分闸对象字节 0x81；确认 COT=10 也视为成功。
+#[tokio::test]
+async fn test_e2e_write_double_command_confirmed_by_termination() {
+    let st = stub_state();
+    {
+        let mut g = st.lock().unwrap();
+        g.class1_queue
+            .push(test_var_frame(&command_confirm_asdu(46, 300, 10, 1)));
+    }
+    let bus = spawn_bus(st.clone());
+    let c = Iec101Collector::new("iec101-bus", bus);
+    let mut p = point("w2", 300);
+    p.function_code = Some(46);
+
+    c.write(&p, 0.0).await.expect("双点命令应成功");
+    let g = st.lock().unwrap();
+    let cmd = g.command_asdus.first().expect("必须实际下发命令帧");
+    assert_eq!(cmd[0], 46, "功能码 46 → 双点命令 C_DC_NA_1");
+    assert_eq!(&cmd[6..9], &[44, 1, 0], "IOA=300 三字节小端");
+    assert_eq!(cmd[9], 0x81, "0 → 执行位|分");
+}
+
+/// 否定确认（未知 IOA / 未知类型等）必须映射为明确失败，不能静默当成功。
+#[tokio::test]
+async fn test_e2e_write_negative_confirmation_rejected() {
+    // COT=45 未知传送原因 → DeviceRejected
+    let st = stub_state();
+    {
+        let mut g = st.lock().unwrap();
+        g.class1_queue
+            .push(test_var_frame(&command_confirm_asdu(45, 100, 45, 1)));
+    }
+    let bus = spawn_bus(st);
+    let c = Iec101Collector::new("iec101-bus", bus);
+    let err = c.write(&point("w", 100), 1.0).await.expect_err("应报拒绝");
+    match err {
+        crate::south::protocol::CollectorError::DeviceRejected(msg) => {
+            assert!(
+                msg.contains("unknown cause of transmission"),
+                "原因需可辨识: {msg}"
+            );
+        }
+        other => panic!("期望 DeviceRejected，实际 {other:?}"),
+    }
+
+    // COT=44 未知类型 → Unsupported（能力不支持，明确失败）
+    let st = stub_state();
+    {
+        let mut g = st.lock().unwrap();
+        g.class1_queue
+            .push(test_var_frame(&command_confirm_asdu(45, 100, 44, 1)));
+    }
+    let bus = spawn_bus(st);
+    let c = Iec101Collector::new("iec101-bus", bus);
+    let err = c
+        .write(&point("w", 100), 1.0)
+        .await
+        .expect_err("应报不支持");
+    assert!(
+        matches!(err, crate::south::protocol::CollectorError::Unsupported(_)),
+        "期望 Unsupported，实际 {err:?}"
+    );
+}
+
+/// 命令帧已下发但轮询耗尽仍无确认 → 结果未知（WriteUncertain），禁止自动重发。
+#[tokio::test]
+async fn test_e2e_write_no_confirmation_is_uncertain() {
+    let st = stub_state();
+    let bus = spawn_bus(st.clone());
+    let c = Iec101Collector::new("iec101-bus", bus);
+
+    let err = c
+        .write(&point("w", 100), 1.0)
+        .await
+        .expect_err("无确认必须报错");
+    assert!(
+        matches!(
+            err,
+            crate::south::protocol::CollectorError::WriteUncertain(_)
+        ),
+        "无确认必须映射为写结果未知，实际 {err:?}"
+    );
+    let g = st.lock().unwrap();
+    assert_eq!(g.command_asdus.len(), 1, "写帧不得自动重发（只发一次）");
+    assert_eq!(
+        g.class1_polls,
+        super::MAX_WRITE_POLLS - 1,
+        "一级数据轮询次数应受限"
+    );
+}
+
+/// 非法配置/非法值必须在组帧下发前拒绝（无任何写帧上线）。
+#[tokio::test]
+async fn test_write_invalid_value_and_ioa_rejected_before_send() {
+    let st = stub_state();
+    let bus = spawn_bus(st.clone());
+    let c = Iec101Collector::new("iec101-bus", bus);
+
+    let err = c
+        .write(&point("w", 100), f64::NAN)
+        .await
+        .expect_err("NaN 必须拒绝");
+    assert!(matches!(
+        err,
+        crate::south::protocol::CollectorError::InvalidConfig(_)
+    ));
+
+    let mut big = point("big", 100);
+    big.address = (0x0100_0000u32).to_string();
+    let err = c.write(&big, 1.0).await.expect_err("超 24 位 IOA 必须拒绝");
+    assert!(matches!(
+        err,
+        crate::south::protocol::CollectorError::InvalidConfig(_)
+    ));
+
+    assert!(
+        st.lock().unwrap().command_asdus.is_empty(),
+        "非法请求不得下发任何写帧"
+    );
 }

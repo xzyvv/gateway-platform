@@ -1914,6 +1914,8 @@ pub struct OpcUaTestServer {
     /// 自定义命名空间 index（服务端动态分配）
     ns: u16,
     node_id: opcua::types::NodeId,
+    /// 只读变量节点（与 Value 同命名空间，access_level 仅 CURRENT_READ）
+    readonly_node_id: opcua::types::NodeId,
     handle: opcua::server::ServerHandle,
     _task: parking_lot::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -1922,7 +1924,7 @@ pub struct OpcUaTestServer {
 impl OpcUaTestServer {
     pub async fn start() -> std::io::Result<Self> {
         use opcua::crypto::SecurityPolicy;
-        use opcua::nodes::Variable;
+        use opcua::nodes::{AccessLevel, Variable};
         use opcua::server::diagnostics::NamespaceMetadata;
         use opcua::server::node_manager::memory::{simple_node_manager, SimpleNodeManager};
         use opcua::server::{ServerBuilder, ANONYMOUS_USER_TOKEN_ID};
@@ -1965,19 +1967,34 @@ impl OpcUaTestServer {
             .get_namespace_index(OPCUA_E2E_NAMESPACE_URI)
             .ok_or_else(|| std::io::Error::other("opcua e2e namespace not found"))?;
 
-        // 预置单变量节点 Value（Double）
+        // 预置变量节点：Value 可读写（CURRENT_READ|CURRENT_WRITE），ReadOnly 仅可读
         let node_id = NodeId::new(ns, "Value");
+        let readonly_node_id = NodeId::new(ns, "ReadOnly");
         if let Some(nm) = handle.node_managers().get_of_type::<SimpleNodeManager>() {
             {
                 let mut aspace = nm.address_space().write();
                 if !aspace.node_exists(&node_id) {
-                    let var = Variable::new(&node_id, "Value", "Value", 0.0f64);
+                    let mut var = Variable::new(&node_id, "Value", "Value", 0.0f64);
+                    var.set_access_level(AccessLevel::CURRENT_READ | AccessLevel::CURRENT_WRITE);
+                    var.set_user_access_level(
+                        AccessLevel::CURRENT_READ | AccessLevel::CURRENT_WRITE,
+                    );
+                    aspace.insert::<_, NodeId>(var, None);
+                }
+                if !aspace.node_exists(&readonly_node_id) {
+                    let var = Variable::new(&readonly_node_id, "ReadOnly", "ReadOnly", 0.0f64);
                     aspace.insert::<_, NodeId>(var, None);
                 }
             }
             let _ = nm.set_value(
                 handle.subscriptions(),
                 &node_id,
+                None,
+                DataValue::new_now(0.0f64),
+            );
+            let _ = nm.set_value(
+                handle.subscriptions(),
+                &readonly_node_id,
                 None,
                 DataValue::new_now(0.0f64),
             );
@@ -2011,6 +2028,7 @@ impl OpcUaTestServer {
             endpoint: format!("opc.tcp://127.0.0.1:{port}"),
             ns,
             node_id,
+            readonly_node_id,
             handle,
             _task: parking_lot::Mutex::new(Some(task)),
         })
@@ -2019,6 +2037,11 @@ impl OpcUaTestServer {
     /// 采集器点位地址（NodeId 字符串，ns 由服务端分配）
     pub fn address(&self) -> String {
         format!("ns={};s=Value", self.ns)
+    }
+
+    /// 只读节点地址（写入必须被服务端拒绝）
+    pub fn readonly_address(&self) -> String {
+        format!("ns={};s=ReadOnly", self.ns)
     }
 
     /// 更新变量值（写入地址空间，供订阅/读取）

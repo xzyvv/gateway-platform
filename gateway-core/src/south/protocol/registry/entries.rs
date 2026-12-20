@@ -125,7 +125,7 @@ pub(crate) const PROTOCOL_ENTRIES: &[ProtocolEntry] = &[
         tag_color: "success",
         factory: create_opcua,
         frame_extractor: None,
-        capabilities: ProtocolCapabilities::tcp_batch_readonly(),
+        capabilities: ProtocolCapabilities::tcp_batch_rw(),
     },
     #[cfg(feature = "iec104")]
     ProtocolEntry {

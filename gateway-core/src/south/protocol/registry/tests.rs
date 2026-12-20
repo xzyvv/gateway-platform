@@ -316,11 +316,11 @@ fn test_debug_scan_capabilities_are_registry_driven() {
 /// 新增协议若覆写了 `write` 却未同步此集合，测试立即失败并指出该协议名。
 ///
 /// 覆写 `fn write` 的协议（逐文件核对）：
-/// modbus / dlt645 / cjt188 / iec104 / mc / bacnet / s7comm。
+/// modbus / dlt645 / cjt188 / iec104 / iec101 / opcua / mc / bacnet / s7comm。
 #[test]
 fn test_supports_write_matches_implementation() {
     const WRITE_PROTOCOLS: &[&str] = &[
-        "modbus", "dlt645", "cjt188", "iec104", "mc", "bacnet", "s7comm",
+        "modbus", "dlt645", "cjt188", "iec104", "iec101", "opcua", "mc", "bacnet", "s7comm",
     ];
     for entry in PROTOCOL_ENTRIES {
         let expected = WRITE_PROTOCOLS.contains(&entry.name);

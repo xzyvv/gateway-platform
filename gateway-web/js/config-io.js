@@ -170,7 +170,8 @@ function exportConfig(){
 }
 /* 导入：把 JSON 里的点位还原成完整点位对象（补齐派生字段 wr / reg，缺失字段取默认值） */
 function normPoint(p, proto){
-  const perm = p.perm || 'r';
+  /* P2：协议不支持写入时，导入/归一化点位权限强制回落只读 */
+  const perm = (typeof protoSupportsWrite === 'function' && !protoSupportsWrite(proto)) ? 'r' : (p.perm || 'r');
   const native = (typeof isNativeProto === 'function') && isNativeProto(proto);
   const type = native ? String(p.type ?? '') : (p.type || 'Word');
   /* 地址按「恒存 4 位十六进制」的模型约定归一化；原生协议（IEC101/104、BACnet、S7、MC、OPC UA）
@@ -882,6 +883,8 @@ function applyProtoFields(proto, currentType){
     if(inp) inp.placeholder = String(a.addrHint || '').replace(/^如\s*/, '');
   }
   setDrawerTypeOptions(proto, currentType);
+  /* P2：按协议 supports_write 门控读写权限入口 */
+  if(typeof applyPermOptionsForProto === 'function') applyPermOptionsForProto(proto);
 }
 /* 点位属性面板：按需显示，保存 / 取消 / 关闭均可收起 */
 const pointBody = $('.point-body');

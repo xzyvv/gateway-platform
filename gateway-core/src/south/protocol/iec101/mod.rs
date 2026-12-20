@@ -43,6 +43,7 @@ use crate::south::protocol::{
 };
 
 mod frames;
+mod write;
 use frames::{interrogation, parse_frame, request_class2, reset_link, Ft12Frame};
 
 pub(crate) use frames::extract_iec101_frame;
@@ -58,6 +59,8 @@ const LINK_ADDR: u8 = 1;
 const ASDU_ADDR: u16 = 1;
 /// 单次刷新最多轮询二级数据的次数（防止设备异常时无限轮询）
 const MAX_POLLS: usize = 8;
+/// 写命令后轮询一级数据（取应用层确认）的最大次数
+const MAX_WRITE_POLLS: usize = 4;
 
 /// IEC 60870-5-101 采集器
 pub struct Iec101Collector {
@@ -369,6 +372,18 @@ impl Collector for Iec101Collector {
             }
             results
         })
+    }
+
+    /// 写入单个点位 = 下发控制方向命令（决策表 #18）
+    ///
+    /// 命令类型由 `point.function_code` 决定：46=双点 / 50=调节步 / 其余=单点；
+    /// 返回 Ok 仅当从站给出肯定确认（COT=激活确认/激活终止），未确认一律报错。
+    fn write<'a>(
+        &'a self,
+        point: &'a PointConfig,
+        value: f64,
+    ) -> Pin<Box<dyn Future<Output = CollectorResult<()>> + Send + 'a>> {
+        Box::pin(self.write_point(point, value))
     }
 
     /// 缺陷 #7：与 `read_batch` 同一套「一次总召唤 + 本批点位复用快照」语义，

@@ -39,6 +39,8 @@ pub(crate) const C_FCB: u8 = 0x20;
 pub(crate) const FUNC_RESET_LINK: u8 = 0;
 /// 主站功能码：用户数据（总召唤等 ASDU 走此功能码）
 pub(crate) const FUNC_USER_DATA: u8 = 3;
+/// 主站功能码：请求一级数据（class 1；写命令后轮询应用层确认）
+pub(crate) const FUNC_REQUEST_CLASS1: u8 = 10;
 /// 主站功能码：请求二级数据（class 2）
 pub(crate) const FUNC_REQUEST_CLASS2: u8 = 11;
 
@@ -110,16 +112,30 @@ pub(crate) fn request_class2(addr: u8, fcb: bool) -> Vec<u8> {
     build_fixed_frame(class2_control(fcb), addr)
 }
 
+/// 请求一级数据（功能码 10，PRM=1，FCV=1，FCB 交替）
+///
+/// IEC 101 主站下发控制命令后，先收到链路层确认（E5），再轮询一级数据
+/// 取回从站的应用层确认 ASDU（COT=激活确认/激活终止/否定确认）。
+pub(crate) fn request_class1(addr: u8, fcb: bool) -> Vec<u8> {
+    build_fixed_frame(class1_control(fcb), addr)
+}
+
+/// 主站用户数据帧（功能码 3，携带 ASDU；总召唤与控制命令共用）
+pub(crate) fn user_data_frame(addr: u8, fcb: bool, asdu: &[u8]) -> Vec<u8> {
+    let control = C_PRM | C_FCV | FUNC_USER_DATA | if fcb { C_FCB } else { 0 };
+    build_variable_frame(control, addr, asdu)
+}
+
 /// 总召唤（用户数据帧，功能码 3，携带总召唤 ASDU）
 ///
 /// `addr_len` 为 ASDU 公共地址字节数（1 或 2，决策表 #28）。
 pub(crate) fn interrogation(addr: u8, asdu_addr: u16, fcb: bool, addr_len: u8) -> Vec<u8> {
-    let control = C_PRM | C_FCV | FUNC_USER_DATA | if fcb { C_FCB } else { 0 };
-    build_variable_frame(
-        control,
-        addr,
-        &build_interrogation_asdu(asdu_addr, addr_len),
-    )
+    user_data_frame(addr, fcb, &build_interrogation_asdu(asdu_addr, addr_len))
+}
+
+/// 请求一级数据的控制域字节
+fn class1_control(fcb: bool) -> u8 {
+    C_PRM | C_FCV | FUNC_REQUEST_CLASS1 | if fcb { C_FCB } else { 0 }
 }
 
 /// 请求二级数据的控制域字节
