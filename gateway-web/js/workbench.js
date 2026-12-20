@@ -1428,17 +1428,20 @@ $('#drvProto').addEventListener('change', () => {
   applyDrvGapState(!!(a.network && !a.serial));
 });
 /* 读取并校验南向采集参数：周期 / 超时 / 帧间隔要求正整数毫秒，重试次数允许 0；
-   网口驱动的帧间隔不参与校验（字段已禁用），写回时沿用默认值。 */
-function readDrvAcq(proto){
+   网口驱动的帧间隔不参与校验（字段已禁用），写回时保留原有值，避免仅打开并保存驱动表单
+   就把网口总线的 retry_delay_ms 改成默认值。 */
+function readDrvAcq(proto, prevAcq){
   const a = PROTO_ADAPTER[proto || $('#drvProto').value] || {};
   const netOnly = !!(a.network && !a.serial);
+  const keepGap = prevAcq && prevAcq.gap !== undefined && prevAcq.gap !== null && String(prevAcq.gap).trim() !== ''
+    ? String(prevAcq.gap) : drvAcq(null).gap;
   return {
     cycle: $('#drvCycle').value.trim(), timeout: $('#drvTimeout').value.trim(),
-    retry: $('#drvRetry').value.trim(), gap: netOnly ? drvAcq(null).gap : $('#drvGap').value.trim()
+    retry: $('#drvRetry').value.trim(), gap: netOnly ? keepGap : $('#drvGap').value.trim()
   };
 }
-function validateDrvAcq(proto){
-  const acq = readDrvAcq(proto);
+function validateDrvAcq(proto, prevAcq){
+  const acq = readDrvAcq(proto, prevAcq);
   if(!/^\d+$/.test(acq.cycle) || Number(acq.cycle) < 1) return '采集周期必须是正整数毫秒';
   if(!/^\d+$/.test(acq.timeout) || Number(acq.timeout) < 1) return '响应超时必须是正整数毫秒';
   if(!/^\d+$/.test(acq.retry)) return '重试次数必须是非负整数';
@@ -1446,15 +1449,16 @@ function validateDrvAcq(proto){
   return '';
 }
 $('#drvSave').addEventListener('click', () => {
+  const editCfg = (!drvCreating && curDrvId) ? driverConfigs[curDrvId] : null;
   const bad = validateDrvAcq(drvCreating ? $('#drvProto').value
-    : (curDrvId && driverConfigs[curDrvId] && driverConfigs[curDrvId].proto));
+    : (editCfg && editCfg.proto), editCfg && editCfg.acq);
   if(bad){ toast(bad); return; }
   if(drvCreating){ createDriverFromModal(); return; }
   if(!curDrvId) return;
   const cfg = driverConfigs[curDrvId];
   cfg.enabled = $('#drvEnabled').value;
   cfg.name = $('#drvName').value.trim() || curDrvId;
-  cfg.acq = readDrvAcq(cfg.proto);
+  cfg.acq = readDrvAcq(cfg.proto, cfg.acq);
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   if(curDrvRow) syncDrvRow(curDrvRow, cfg);
   updateCrumb();   /* 驱动改名后，面包屑要跟着变 */
