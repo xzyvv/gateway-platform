@@ -1927,14 +1927,20 @@
       const code = err && err.code;
       const msg = (err && err.message) || '未知错误';
       const uncertain = code === 5102;
+      const categoryText = (err && err.categoryText) || '';
+      const retryable = !!(err && err.retryable === true);
+      const detailText = (err && err.detailText) || '';
       if(resDiv){
         resDiv.innerHTML = `<div class="modal-note" style="border-left-color:${uncertain ? '#F59E0B' : '#DC2626'};background:${uncertain ? '#FFFBEB' : '#FEF2F2'}">`
           + `<b>写入失败</b>（${escText(code === undefined ? '' : code)}）：${escText(msg)}`
           + (uncertain ? '<br>写入结果未知：设备可能已执行，禁止盲目重复写入，请先「读取」核实当前值。' : '')
           + (code === 4011 ? '<br>写入值超出后端 write_min / write_max 允许范围。' : '')
+          + (categoryText ? '<br>分类：' + escText(categoryText) : '')
+          + (retryable ? '<br>该错误可安全重试。' : ((err && err.retryable === false && !uncertain) ? '<br>请修正后再提交，勿原样重复发送。' : ''))
+          + (detailText ? '<br>细节：' + escText(detailText) : '')
           + '</div>';
       }
-      if(typeof toast === 'function') toast(uncertain ? '写入结果未知（5102），禁止盲目重试，请先读回核实' : ('写入失败：' + msg));
+      if(typeof toast === 'function') toast(uncertain ? '写入结果未知（5102），禁止盲目重试，请先读回核实' : ('写入失败：' + msg + (retryable ? '（可重试）' : '')));
     }
     if(readback && resultItems){
       if(resDiv) resDiv.insertAdjacentHTML('beforeend', '<div class="fp-hint" style="margin-top:8px">正在读回核实（GET /api/points/:id/read）…</div>');
@@ -2823,7 +2829,7 @@
         if(window.GwLiveBoot && window.GwLiveBoot.finish) window.GwLiveBoot.finish();
         if(typeof toast === 'function') toast('已连接到网关，配置已加载');
       }catch(err){
-        if(err && err.status === 401) return;   /* 登录层会弹回登录遮罩 */
+        if(err && err.isAuthError) return;   /* 登录层会弹回登录遮罩 */
         setBadge('实时 · 离线', 'off');
         const msg = (err && err.message) || '未知错误';
         if(window.GwLiveBoot && window.GwLiveBoot.fail) window.GwLiveBoot.fail('加载网关数据失败：' + msg);

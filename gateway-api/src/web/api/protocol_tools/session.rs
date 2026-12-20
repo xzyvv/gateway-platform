@@ -189,33 +189,32 @@ pub fn audit_send(state: &AppState, bus: &str, detail: &str) {
 
 /// 帧级/租约失败的业务码与 HTTP 状态（契约 §5 HTTP 层约定）。
 ///
-/// 两条约束在这里同时满足：
-/// - **HTTP 仍为 200**：设备没回 / 帧坏 / 总线被占用都不是「接口调用失败」，
-///   前端不该按 HTTP 状态弹网络错误；
-/// - **业务码必须非 0**：响应信封里 `code == 0` 是唯一成功码，前端拦截器只在
-///   `code != 0` 时透出 message。此前 timeout/crc/exception 落进 `_ => (200, 0)`
-///   兜底，`data: null` + `code: 0` 会让「设备未应答」被当成成功静默吞掉。
+/// HTTP 与业务码的统一映射集中在 `error_codes::tool_session_http_status`：
+/// - **设备侧失败 HTTP 200 + 非零业务码**：设备没回 / 帧坏 / 总线忙或离线不是
+///   「接口调用失败」，前端按业务码与 `frame_error` 处理，不弹网络错误；
+/// - **业务码必须非 0**：`code == 0` 是唯一成功码，避免设备未应答被静默吞掉；
+/// - 参数/资源错误（invalid_frame / bus_not_found / missing_bus /
+///   unsupported_protocol）仍走通用 `http_status`（400/404）。
 ///
-/// 参数/资源错误（invalid_frame/bus_not_found/missing_bus）仍用 400/404。
 /// 分码口径：timeout 是「对端没回」→ 3001（与 `GatewayError::NoReply` 同码）；
 /// crc / exception 是「回了但帧或异常码不对」→ 3000（协议层）。
 fn error_status_and_code(kind: BusErrorKind) -> (axum::http::StatusCode, i32) {
     use crate::web::error_codes::{
-        BAD_REQUEST, BUS_BUSY, BUS_MISSING, BUS_OFFLINE, INVALID_PARAM, NOT_FOUND, NO_REPLY,
-        PROTOCOL,
+        tool_session_http_status, BAD_REQUEST, BUS_BUSY, BUS_MISSING, BUS_OFFLINE, INVALID_PARAM,
+        NOT_FOUND, NO_REPLY, PROTOCOL,
     };
-    use axum::http::StatusCode;
 
-    match kind {
-        BusErrorKind::InvalidFrame => (StatusCode::BAD_REQUEST, BAD_REQUEST),
-        BusErrorKind::MissingBus => (StatusCode::BAD_REQUEST, BUS_MISSING),
-        BusErrorKind::UnsupportedProtocol => (StatusCode::BAD_REQUEST, INVALID_PARAM),
-        BusErrorKind::BusNotFound => (StatusCode::NOT_FOUND, NOT_FOUND),
-        BusErrorKind::BusBusy => (StatusCode::OK, BUS_BUSY),
-        BusErrorKind::BusOffline => (StatusCode::OK, BUS_OFFLINE),
-        BusErrorKind::Timeout => (StatusCode::OK, NO_REPLY),
-        BusErrorKind::Crc | BusErrorKind::Exception => (StatusCode::OK, PROTOCOL),
-    }
+    let code = match kind {
+        BusErrorKind::InvalidFrame => BAD_REQUEST,
+        BusErrorKind::MissingBus => BUS_MISSING,
+        BusErrorKind::UnsupportedProtocol => INVALID_PARAM,
+        BusErrorKind::BusNotFound => NOT_FOUND,
+        BusErrorKind::BusBusy => BUS_BUSY,
+        BusErrorKind::BusOffline => BUS_OFFLINE,
+        BusErrorKind::Timeout => NO_REPLY,
+        BusErrorKind::Crc | BusErrorKind::Exception => PROTOCOL,
+    };
+    (tool_session_http_status(code), code)
 }
 
 /// 构造带机器码的调试错误响应。
@@ -237,9 +236,13 @@ fn error_body(kind: BusErrorKind, detail: String) -> serde_json::Value {
         "message": detail,
         "data": null,
         "error": kind.as_str(),
-        // 设备/总线侧失败（HTTP 恒 200）：告诉调用方「别改请求参数，去看设备」。
-        // HTTP 与业务码在这类端点上刻意分离，下游仅凭 HTTP 判会误判成成功。
+        // 设备/总线侧失败（协议工具会话 HTTP 200，见 error_codes::tool_session_http_status）：
+        // 告诉调用方「别改请求参数，去看设备」。HTTP 与业务码在这类端点上刻意分离，
+        // 下游仅凭 HTTP 判会误判成成功。
         "frame_error": is_device_side_failure(kind),
+        // 与统一错误信封同口径下发可重试/分类，前端无需按码值硬编码判断
+        "retryable": crate::web::error_codes::retryable(code),
+        "category": crate::web::error_codes::category(code),
     })
 }
 
@@ -327,6 +330,9 @@ mod tests {
             assert_eq!(body["frame_error"], true, "{kind:?} 应标记为设备侧失败");
             assert_eq!(body["code"], code, "响应体码必须与状态映射同源");
             assert_ne!(body["code"], 0, "{kind:?} 不能报成功码");
+            // 与统一信封同口径：设备侧失败均归 device 分类且可重试
+            assert_eq!(body["category"], "device", "{kind:?}");
+            assert_eq!(body["retryable"], true, "{kind:?}");
         }
 
         for kind in [

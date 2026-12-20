@@ -24,20 +24,10 @@ pub struct ApiError {
 
 impl ApiError {
     pub fn bad_request(msg: impl Into<String>) -> Self {
-        Self {
-            status: StatusCode::BAD_REQUEST,
-            code: codes::BAD_REQUEST,
-            message: msg.into(),
-            details: None,
-        }
+        Self::with_code(codes::BAD_REQUEST, msg)
     }
     pub fn not_found(msg: impl Into<String>) -> Self {
-        Self {
-            status: StatusCode::NOT_FOUND,
-            code: codes::NOT_FOUND,
-            message: msg.into(),
-            details: None,
-        }
+        Self::with_code(codes::NOT_FOUND, msg)
     }
     /// 业务码明确、HTTP 状态由码表决定的错误（如 4011 写入越界 → 400）。
     ///
@@ -58,40 +48,20 @@ impl ApiError {
     /// 业务码用专用的 `STATE_CONFLICT(4010)`，不复用「id 已存在」的 4009：
     /// 否则同一码在 `ApiError` 路径是 409、在 `ApiResponse::err` 路径是 400。
     pub fn conflict(msg: impl Into<String>) -> Self {
-        Self {
-            status: StatusCode::CONFLICT,
-            code: codes::STATE_CONFLICT,
-            message: msg.into(),
-            details: None,
-        }
+        Self::with_code(codes::STATE_CONFLICT, msg)
     }
     pub fn unauthorized(msg: impl Into<String>) -> Self {
-        Self {
-            status: StatusCode::UNAUTHORIZED,
-            code: codes::UNAUTHORIZED,
-            message: msg.into(),
-            details: None,
-        }
+        Self::with_code(codes::UNAUTHORIZED, msg)
     }
     pub fn internal(msg: impl Into<String>) -> Self {
-        Self {
-            status: StatusCode::INTERNAL_SERVER_ERROR,
-            code: codes::INTERNAL,
-            message: msg.into(),
-            details: None,
-        }
+        Self::with_code(codes::INTERNAL, msg)
     }
     /// 依赖能力当前不可用（如底层存储/外部依赖暂时未就绪）。
     ///
     /// 与 `internal` 的区别：503 表达「服务暂时不具备该能力，重试/排查依赖后
     /// 可能恢复」，而不是「服务端逻辑出错」。
     pub fn service_unavailable(msg: impl Into<String>) -> Self {
-        Self {
-            status: StatusCode::SERVICE_UNAVAILABLE,
-            code: codes::SERVICE_UNAVAILABLE,
-            message: msg.into(),
-            details: None,
-        }
+        Self::with_code(codes::SERVICE_UNAVAILABLE, msg)
     }
 }
 
@@ -119,25 +89,10 @@ impl From<gateway_core::engine::error::GatewayError> for ApiError {
     fn from(e: gateway_core::engine::error::GatewayError) -> Self {
         // core 层的 `code()` 是 u32（核心不依赖 api 层），码值 ≤ 9999，跨界转换安全
         let code = e.code() as i32;
-        let status = match &e {
-            gateway_core::engine::error::GatewayError::Config(_) => StatusCode::BAD_REQUEST,
-            gateway_core::engine::error::GatewayError::Auth(_) => StatusCode::UNAUTHORIZED,
-            gateway_core::engine::error::GatewayError::NotFound(_) => StatusCode::NOT_FOUND,
-            // 设备无响应 = 上游（现场设备/总线）超时，不是网关自身故障：给 504，
-            // 与 OPC UA 侧的 `NoReply → BadTimeout` 保持同一口径。旧实现归 500，
-            // 现场据此以为是网关崩了，去重启网关而不是查设备/接线。
-            gateway_core::engine::error::GatewayError::NoReply => StatusCode::GATEWAY_TIMEOUT,
-            // 公式来自用户配置（4008 属 4xxx 段），非法公式是客户端可纠正错误：
-            // 给 400 并保留原文，便于用户直接看到「第几列/哪个变量」。
-            gateway_core::engine::error::GatewayError::Formula(_) => StatusCode::BAD_REQUEST,
-            gateway_core::engine::error::GatewayError::Protocol(_)
-            | gateway_core::engine::error::GatewayError::Io(_)
-            | gateway_core::engine::error::GatewayError::Queue(_)
-            | gateway_core::engine::error::GatewayError::Mqtt(_)
-            | gateway_core::engine::error::GatewayError::Message(_) => {
-                StatusCode::INTERNAL_SERVER_ERROR
-            }
-        };
+        // HTTP 状态完全由统一码表推导，不再在此维护第二套映射：
+        // 3001(NoReply) → 504、4008(Formula) → 400、4004(NotFound) → 404、
+        // 8000(Auth) → 401、其余 2xxx/3xxx/5xxx/9999 → 500。
+        let status = codes::http_status(code);
         // P1：500 类错误的 Display 文本常含内部细节（文件路径、SQLite 语句、
         // MQTT broker 地址、设备寄存器调试串），原样回给客户端等于免费的情报收集。
         // 用户可纠正的 4xx/504 保留原文（便于现场排障），内部错误统一泛化 + 日志留痕。

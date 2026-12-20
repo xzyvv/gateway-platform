@@ -101,14 +101,11 @@
     return s ? '?' + s : '';
   }
 
-  /* 后端业务码（gateway-api/src/web/error_codes.rs）→ 中文兜底文案 */
-  const CODE_MESSAGES = {
-    4000:'请求参数不合法', 4001:'总线不存在', 4002:'参数校验失败', 4003:'配置应用失败',
-    4004:'资源不存在', 4009:'标识已存在', 4010:'当前状态不允许该操作', 4011:'写入值越界',
-    4090:'总线忙', 4150:'不支持的请求格式', 4220:'报文结构不合法',
-    4290:'操作过于频繁，请稍后再试', 4503:'设备离线', 5101:'写入失败', 5102:'写入结果未知，请核实设备状态',
-    8000:'未登录或登录已过期', 9999:'服务器内部错误'
-  };
+  /* 后端业务码 → 中文兜底文案：由 gateway-api/src/web/error_codes.rs 自动生成到
+     js/error-codes.js（window.GW_ERROR_CODES），禁止在本文件手抄。
+     后端码表变更后重新生成：
+     cargo test -p gateway-api --lib -- --ignored regen_frontend_error_codes */
+  const CODE_MESSAGES = (typeof window !== 'undefined' && window.GW_ERROR_CODES) || {};
   /* 后端常见英文错误 → 中文 */
   const MESSAGE_ZH = {
     'invalid credentials':'用户名或密码错误',
@@ -123,6 +120,27 @@
     if(/^too many login failures/i.test(msg)) return '登录失败次数过多，请稍后再试';
     return msg;
   }
+  /* 无 body / 非 JSON 的 HTTP 错误响应兜底：按 HTTP 状态归入统一业务码，
+     避免 404/405/代理 502 等空响应被误标成 E_NETWORK（网络不可达）。 */
+  const HTTP_STATUS_CODES = {
+    400:4000, 401:8000, 403:8003, 404:4004, 405:4000, 409:4010,
+    415:4150, 422:4220, 429:4290, 502:5003, 503:5003, 504:3001
+  };
+  function httpStatusFallback(status, raw){
+    const fallbackCode = HTTP_STATUS_CODES[status] || (status >= 500 ? 9999 : 4000);
+    if(raw && typeof raw === 'object'){
+      return Object.assign({}, raw, { code: (typeof raw.code === 'number' ? raw.code : fallbackCode) });
+    }
+    // 非 JSON（如反代 HTML 错误页）不把原始 HTML 塞进 toast，用码表文案兜底
+    return { code: fallbackCode, message: '' };
+  }
+  /* 后端 category → 处置方向中文提示（GwApiError.categoryText 消费） */
+  const CATEGORY_TEXT = {
+    client:'请检查请求参数或配置后重试',
+    device:'请检查现场设备与总线链路',
+    auth:'请重新登录或补充权限',
+    server:'网关服务异常，请查看运行日志'
+  };
 
   class GwApiError extends Error {
     constructor(status, body){
@@ -133,9 +151,30 @@
       this.name = 'GwApiError';
       this.status = status || 0;
       this.code = body.code != null ? body.code : 'E_NETWORK';
-      this.field = body.field || (body.details && body.details.field) || '';
-      this.detail = body.detail || body.details || null;
+      /* 机器可读三元信息（后端信封统一下发）：分类 / 是否可原样重试 / 结构化细节 */
+      this.category = typeof body.category === 'string' ? body.category : '';
+      this.retryable = typeof body.retryable === 'boolean' ? body.retryable : null;
+      this.details = (body.details !== undefined && body.details !== null) ? body.details : null;
+      this.field = body.field || (this.details && this.details.field) || '';
+      this.detail = body.detail || this.details || null;
       this.body = body;
+    }
+    /** 按后端 category 给出的中文排障方向 */
+    get categoryText(){ return CATEGORY_TEXT[this.category] || ''; }
+    /** 是否允许原样重试（以服务端 retryable 为准；前端超时/网络错误视为可重试） */
+    get canRetry(){
+      if(this.retryable !== null) return this.retryable === true;
+      return this.status === 0 || this.status >= 500 || this.code === 'E_TIMEOUT' || this.code === 'E_NETWORK';
+    }
+    /** 是否登录态失效（401/8000-8002；403 权限不足不算，避免误登出） */
+    get isAuthError(){
+      return this.status === 401 || this.code === 8000 || this.code === 8001 || this.code === 8002;
+    }
+    /** details 的文本表示（对象转 JSON） */
+    get detailText(){
+      if(this.details === null || this.details === undefined) return '';
+      if(typeof this.details === 'string') return this.details;
+      try{ return JSON.stringify(this.details); }catch(e){ return ''; }
     }
   }
 
@@ -215,7 +254,7 @@
         guard.clear();
       }
       const env = unwrapEnvelope(raw);
-      const unauthorized = res.status === 401 || (env.envelope && raw && raw.code === 8000);
+      const unauthorized = res.status === 401 || (env.envelope && raw && typeof raw.code === 'number' && [8000, 8001, 8002].indexOf(raw.code) >= 0);
       if(unauthorized){
         // 登录接口的 401 是「用户名或密码错误」，由登录表单自行展示，不触发会话过期提示
         if(path !== '/auth/login'){
@@ -223,7 +262,7 @@
         }
         throw new GwApiError(401, raw || { code:8000, message:'未登录或登录已过期' });
       }
-      if(!res.ok) throw new GwApiError(res.status, raw || { code:'E_NETWORK' });
+      if(!res.ok) throw new GwApiError(res.status, httpStatusFallback(res.status, raw));
       // 部分 handler 返回 HTTP 200 + 非 0 code（ApiResponse::err），同样按错误抛出
       if(env.envelope && !env.ok) throw new GwApiError(res.status, raw);
       const data = env.envelope ? env.value : raw;
@@ -338,8 +377,8 @@
       }
       if(!res.ok){
         let body = null;
-        try{ body = JSON.parse(text); }catch(e){ body = { message: text || ('HTTP ' + res.status) }; }
-        throw new GwApiError(res.status, body);
+        try{ body = JSON.parse(text); }catch(e){ body = null; }
+        throw new GwApiError(res.status, httpStatusFallback(res.status, body));
       }
       return text;
     },
@@ -356,7 +395,7 @@
         if(res.status !== 401 && !res.ok){
           try{ errBody = await res.json(); }catch(err){
             if(isAbortError(err)) throw err;
-            errBody = { message:'HTTP ' + res.status };
+            errBody = null;
           }
         }else if(res.ok){
           blob = await res.blob();
@@ -372,7 +411,7 @@
         throw new GwApiError(401, { code:8000, message:'未登录或登录已过期' });
       }
       if(!res.ok){
-        throw new GwApiError(res.status, errBody || { message:'HTTP ' + res.status });
+        throw new GwApiError(res.status, httpStatusFallback(res.status, errBody));
       }
       const outHeaders = {};
       res.headers.forEach((v, k) => { outHeaders[String(k).toLowerCase()] = v; });

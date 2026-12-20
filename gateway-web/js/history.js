@@ -961,11 +961,14 @@ function hsLiveQuery(dev, pt, hours, step, custom, from, to){
       hsQuery.rows = []; hsQuery.series = null; hsQuery.limits = [];
       const st = err && err.status;
       const code = err && err.code;
+      const cat = err && err.category;
       let why = (err && err.message) || '未知错误';
       if(code === 4000 || st === 400) why = '请求参数不合法（请检查时间范围 / 测点 ID / 降采样间隔）';
-      else if(st === 401 || code === 401 || code === 8000) why = '未登录或登录已过期，请重新登录后再试';
-      else if(code === 9999 || st >= 500) why = '网关内部错误（' + (code || st) + '）：' + why;
+      else if((err && err.isAuthError) || st === 401 || code === 401 || code === 8000) why = '未登录或登录已过期，请重新登录后再试';
+      else if(cat === 'device') why = '设备或总线侧异常（' + why + '），请检查现场链路后重试';
+      else if(cat === 'server' || code === 9999 || st >= 500) why = '网关内部错误（' + (code || st) + '）：' + why;
       else if(st === 0 || code === 'E_NETWORK') why = '网关不可达，请检查网络连接';
+      if(err && err.canRetry === true && cat !== 'device') why += '（可稍后重试）';
       const msg = '查询网关历史数据失败：' + why;
       hsClearResult(msg);
       hsRenderRowFilters(); hsSetSortUI(); renderHsPage();

@@ -6,8 +6,14 @@ use crate::web::error::ApiError;
 
 /// 明确豁免「统一信封」的路径清单（**后端唯一维护点**）。
 ///
-/// 前端 `gateway-web/src/api/http.ts` 的 `BARE_RESPONSE_PATHS` 与之一一对应，
-/// 新增/删除豁免项必须两处同步。
+/// 前端消费方式见 `gateway-web/js/api-client.js`：
+/// - `/api/auth/login` 由 `GwApi.login()` 直接读取裸 `{token}`；
+/// - `/api/metrics`、`/api/history/export`、`/api/diagnostics/logs/download`
+///   分别走 `requestText()` / `requestBlob()` 按文本或文件消费；
+/// - `/health*` 由探针与前端探活直接读取裸 JSON。
+///
+/// 新增/删除豁免项时必须同步前端对应调用方式（不要用按 JSON 信封解包的 `request()`），
+/// 并在前端契约/回归脚本中覆盖。
 ///
 /// 为什么这些端点不能包信封：
 /// - `/health/live`、`/health/ready`：K8s / 负载均衡探针按裸 JSON 读取，
@@ -15,8 +21,7 @@ use crate::web::error::ApiError;
 /// - `/api/metrics`：Prometheus 抓取端点返回 `text/plain` 指标，
 ///   包成 JSON 抓取端会解析失败；
 /// - `/api/history/export`：CSV 文件下载，前端按 blob 消费；
-/// - `/api/auth/login`：前端 token 契约是裸 `{"token": "..."}`（见 `api/auth.ts`），
-///   包信封会破坏登录链路；
+/// - `/api/auth/login`：前端 token 契约是裸 `{"token": "..."}`，包信封会破坏登录链路；
 /// - `/api/diagnostics/logs/download`：日志文本/附件下载。
 fn is_envelope_exempt(path: &str) -> bool {
     if path == "/health" || path.starts_with("/health/") {
@@ -33,11 +38,15 @@ fn is_envelope_exempt(path: &str) -> bool {
 
 /// 统一响应信封中间件（P1-1）。
 ///
-/// 全站 24 个 JSON 端点里原本有 13 个直接返回裸对象，前端只能靠
+/// 重复出现的问题是：部分 JSON 端点直接返回裸对象，前端只能靠
 /// 「猜 body 里有没有 code/data/message」解包，一旦某个 handler 漏改就静默失配。
 /// 这里在 router 层兜底：凡是 **2xx + application/json + 尚未是信封** 的响应，
 /// 统一包成 `{"code":0,"message":"success","data":<原 body>}`，
 /// 新增 handler 忘记写 `ApiResponse` 也不会再破坏契约，无需逐个 handler 改造。
+///
+/// 前端 `api-client.js` 的 `isEnvelope()` 仅对带 `{code:number,message:string}`
+/// 的包体解包，非信封裸响应原样返回；错误包体统一由 `GwApiError` 读取
+/// `code/message/retryable/category/details`。
 ///
 /// 刻意**不**包装的情况：
 /// - 非 2xx：错误响应走 `ApiError` / `ApiResponse::err`，前端错误分支按

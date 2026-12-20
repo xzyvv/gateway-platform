@@ -1,14 +1,18 @@
 //! 统一错误码表（业务码的唯一来源）
 //!
 //! 码值曾在各 handler / 中间件里直接写数字（`ApiResponse::err(4003, ..)`、
-//! `ApiError { code: 8005, .. }`），前端 `errorCodes.ts` 再手工抄一份，
+//! `ApiError { code: 8005, .. }`），前端再手工抄一份，
 //! 结果是「后端加码、前端没登记」「同一语义两个码」反复发生。本模块把
 //! **码值 + 含义 + HTTP 映射**收敛到一处：
 //!
 //! - 后端新增错误码：先在这里加常量并登记到 [`ALL_CODES`]，调用处一律
 //!   `use crate::web::error_codes as codes;` 引用常量，不再写字面量
-//! - 前端照 `ALL_CODES` 补文案（有 `no_literal_codes_outside_code_table`
-//!   测试兜住「handler 里又写死裸数字」的回归）
+//! - 前端文案表 `gateway-web/js/error-codes.js` 由本表自动生成（禁止手改）：
+//!   改完 [`ALL_CODES`] 后运行
+//!   `cargo test -p gateway-api --lib -- --ignored regen_frontend_error_codes`
+//! - 防漂移：`frontend_error_code_table_matches_backend` 校验生成文件与
+//!   [`ALL_CODES`] 完全一致；`no_literal_codes_outside_code_table` 兜住
+//!   「handler 里又写死裸数字」的回归
 //!
 //! ## 分段约定（改段前先想清楚 HTTP 语义）
 //!
@@ -75,7 +79,8 @@ pub const STATE_CONFLICT: i32 = 4010;
 /// 越界写入会被**直接拒绝、不下发到设备**：限幅会悄悄改写用户意图，
 /// 现场表现为「我明明写了却没生效」，比明确报错更难排查。
 pub const WRITE_OUT_OF_RANGE: i32 = 4011;
-/// 总线忙（协议工具会话租约冲突；HTTP 200 + 业务码）
+/// 总线忙（协议工具会话租约冲突；通用路径 HTTP 400，协议工具会话经
+/// [`tool_session_http_status`] 返回 HTTP 200 + 业务码）
 pub const BUS_BUSY: i32 = 4090;
 /// 请求 Content-Type 不受支持（由 envelope 从 HTTP 415 归一）
 pub const UNSUPPORTED_MEDIA_TYPE: i32 = 4150;
@@ -83,7 +88,7 @@ pub const UNSUPPORTED_MEDIA_TYPE: i32 = 4150;
 pub const UNPROCESSABLE: i32 = 4220;
 /// 请求过于频繁（限流中间件；HTTP 429 + `Retry-After`）
 pub const RATE_LIMITED: i32 = 4290;
-/// 总线离线（协议工具会话；HTTP 200 + 业务码）
+/// 总线离线（协议工具会话；通用路径 HTTP 400，协议工具会话返回 HTTP 200 + 业务码）
 pub const BUS_OFFLINE: i32 = 4503;
 
 // ===== 5xxx：服务端执行失败 =====
@@ -116,8 +121,9 @@ pub const INTERNAL: i32 = 9999;
 
 /// 全部已知业务码（不含成功码 0）及其含义。
 ///
-/// 前端 `errorCodes.ts` 与本表保持同步；新增码必须同时登记，否则
-/// `no_literal_codes_outside_code_table` 与前端跨语言守卫都会失败。
+/// 前端 `gateway-web/js/error-codes.js` 由本表生成；新增码必须同时登记，
+/// 否则 `no_literal_codes_outside_code_table` 与 `frontend_error_code_table_matches_backend`
+/// 都会失败。
 pub const ALL_CODES: &[(i32, &str)] = &[
     (CONFIG_OR_JSON, "配置或请求体解析失败"),
     (IO, "本地 IO 失败"),
@@ -185,6 +191,22 @@ pub fn http_status(code: i32) -> StatusCode {
         8000..=8002 => StatusCode::UNAUTHORIZED,
         8003..=8099 => StatusCode::FORBIDDEN,
         _ => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+/// 协议工具会话（直发帧 / 扫描 / 探测等）的 HTTP 状态映射。
+///
+/// 通用路径一律使用 [`http_status`]；唯独协议工具场景需要把「接口调用成功，
+/// 但设备没回 / 帧坏 / 总线忙或离线」与 HTTP 层解耦：HTTP 仍为 200，由非零
+/// 业务码与响应体 `frame_error` 表达设备侧失败，前端/脚本不按 HTTP 状态弹网络错误。
+///
+/// 该例外集中定义在本函数（而不是在 session 层另写一张表），保证：
+/// - 同一业务码在通用路径与协议工具会话的 HTTP 语义都有唯一登记处；
+/// - 低于 200 的设备侧判定不会随 `http_status` 分段调整而漂移（有单测锁定）。
+pub fn tool_session_http_status(code: i32) -> StatusCode {
+    match code {
+        NO_REPLY | PROTOCOL | BUS_BUSY | BUS_OFFLINE => StatusCode::OK,
+        other => http_status(other),
     }
 }
 
@@ -294,6 +316,28 @@ mod tests {
         assert_eq!(http_status(OK), StatusCode::OK);
     }
 
+    /// 设备侧业务码 HTTP 口径：通用路径按 `http_status`，协议工具会话统一由
+    /// `tool_session_http_status` 保留 200（并带非零业务码），两者差异显式锁定。
+    #[test]
+    fn tool_session_http_status_documents_device_side_exception() {
+        for code in [NO_REPLY, PROTOCOL, BUS_BUSY, BUS_OFFLINE] {
+            assert_eq!(
+                tool_session_http_status(code),
+                StatusCode::OK,
+                "协议工具会话设备侧失败应为 HTTP 200，code={code}"
+            );
+            assert_ne!(
+                http_status(code),
+                StatusCode::OK,
+                "通用路径不得把设备侧失败当 HTTP 成功，code={code}"
+            );
+        }
+        // 非设备侧失败直接复用通用映射，不得另立口径
+        for code in [BAD_REQUEST, BUS_MISSING, INVALID_PARAM, NOT_FOUND] {
+            assert_eq!(tool_session_http_status(code), http_status(code));
+        }
+    }
+
     /// 防漂移（强）：`src/web` 下（本文件除外）不允许再出现字面量业务码。
     ///
     /// 早期只校验「字面量必须已登记」，漏洞是：写字面量永远不会报错，于是
@@ -349,6 +393,77 @@ mod tests {
         assert!(!retryable(UNAUTHORIZED));
         // 9999 不能因为落在 9xxx 被归到 auth
         assert_eq!(category(INTERNAL), "server");
+    }
+
+    /// 前端业务码表生成文件（相对 `gateway-api/` 目录）。
+    const FRONTEND_CODE_TABLE_REL: &str = "../gateway-web/js/error-codes.js";
+
+    fn frontend_code_table_path() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join(FRONTEND_CODE_TABLE_REL)
+    }
+
+    /// 按 [`ALL_CODES`] 渲染前端 JS 码表（按码值升序，单引号转义）。
+    fn render_frontend_code_table() -> String {
+        let mut lines = vec![
+            "/* 由后端 gateway-api/src/web/error_codes.rs 自动生成，禁止手改。".to_string(),
+            "   重新生成：cargo test -p gateway-api --lib -- --ignored regen_frontend_error_codes */"
+                .to_string(),
+            "(function(){".to_string(),
+            "  'use strict';".to_string(),
+            "  window.GW_ERROR_CODES = {".to_string(),
+        ];
+        let mut entries: Vec<(i32, &str)> = ALL_CODES.to_vec();
+        entries.sort_by_key(|(code, _)| *code);
+        for (code, label) in entries {
+            let escaped = label.replace('\\', "\\\\").replace('\'', "\\'");
+            lines.push(format!("    {code}: '{escaped}',"));
+        }
+        lines.push("  };".to_string());
+        lines.push("})();".to_string());
+        let mut body = lines.join("\n");
+        body.push('\n');
+        body
+    }
+
+    /// 防漂移（强）：前端码表必须与后端 [`ALL_CODES`] 字节级一致。
+    ///
+    /// 任何新增/修改/删除错误码而没重新生成前端表，本测试立即失败。
+    #[test]
+    fn frontend_error_code_table_matches_backend() {
+        let path = frontend_code_table_path();
+        let expected = render_frontend_code_table();
+        let actual = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+            panic!(
+                "缺少前端错误码表 {}：{e}\n请运行: cargo test -p gateway-api --lib -- --ignored regen_frontend_error_codes",
+                path.display()
+            )
+        });
+        assert_eq!(
+            actual, expected,
+            "前端错误码表与后端 ALL_CODES 不一致；请运行: cargo test -p gateway-api --lib -- --ignored regen_frontend_error_codes"
+        );
+        // 所有后端错误码都必须出现在生成表中（防止生成逻辑漏项）
+        for (code, _) in ALL_CODES {
+            assert!(
+                actual.contains(&format!("    {code}: '")),
+                "生成表缺少业务码 {code}: {}",
+                path.display()
+            );
+        }
+    }
+
+    /// 手动刷新前端码表：仅在合法的错误码变更后运行，并把生成的
+    /// `gateway-web/js/error-codes.js` 随提交一并带上（可审计）。
+    #[test]
+    #[ignore = "仅在错误码表变更后手动运行以刷新前端码表"]
+    fn regen_frontend_error_codes() {
+        let path = frontend_code_table_path();
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).unwrap_or_else(|e| panic!("创建目录失败: {e}"));
+        }
+        std::fs::write(&path, render_frontend_code_table())
+            .unwrap_or_else(|e| panic!("写入前端错误码表失败: {e}"));
+        eprintln!("已写入前端错误码表: {}", path.display());
     }
 
     fn collect_rs(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
