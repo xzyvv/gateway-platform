@@ -254,6 +254,14 @@ pub struct PointConfig {
     #[serde(default)]
     pub writable: bool,
 
+    /// 只写标记（前端「只写」权限语义）：配合 `writable=true` 表示该点位只写不读，
+    /// 不参与可取值的转发 / 报警规则；缺省 `false`（读写/只读由 `writable` 决定）。
+    ///
+    /// `skip_serializing_if = "is_false"`：缺省不落盘，存量配置与导出文件不会凭空
+    /// 多出该键，行为零变化。
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub write_only: bool,
+
     /// ROI-06（W-1）：写入下限（含），None=不限制。
     ///
     /// 仅对 `writable=true` 的点位生效：写入值小于下限时按 `WRITE_OUT_OF_RANGE`
@@ -384,6 +392,7 @@ impl Default for PointConfig {
             aggregation: None,
             modbus_register: None,
             writable: false,
+            write_only: false,
             write_min: None,
             write_max: None,
             description: None,
@@ -568,6 +577,9 @@ fn default_enabled() -> bool {
 }
 fn is_true(v: &bool) -> bool {
     *v
+}
+fn is_false(v: &bool) -> bool {
+    !*v
 }
 
 #[cfg(test)]

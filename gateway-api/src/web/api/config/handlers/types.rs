@@ -123,6 +123,8 @@ pub(crate) struct PointPayload {
     pub(crate) modbus_register: Option<u16>,
     /// S11: 写入白名单标记（缺省 false，可由测点编辑界面 / API 显式开启）
     pub(crate) writable: Option<bool>,
+    /// 只写标记（前端「只写」权限落盘；配合 writable=true）
+    pub(crate) write_only: Option<bool>,
     /// ROI-06: 写入下限（含），None=不限制
     pub(crate) write_min: Option<f64>,
     /// ROI-06: 写入上限（含），None=不限制

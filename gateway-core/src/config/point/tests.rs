@@ -271,6 +271,28 @@ fn description_and_enabled_serde_roundtrip() {
     assert_eq!(back.description.as_deref(), Some("现场备注"));
 }
 
+/// 只写标记（live 模式「只写」权限）：缺省 false 且不落盘（存量配置零变化）；
+/// 显式 true 往返保存，保证刷新后不会退化成「读写」。
+#[test]
+fn write_only_defaults_false_and_roundtrips() {
+    let mut p: PointConfig =
+        serde_json::from_str(MINIMAL_JSON).expect("最小点位 JSON 应可反序列化");
+    assert!(!p.write_only, "缺省 write_only 必须为 false");
+    let v = serde_json::to_value(&p).expect("序列化应成功");
+    assert!(
+        v.get("write_only").is_none(),
+        "write_only=false 不应落盘，保持存量配置零变化"
+    );
+
+    p.writable = true;
+    p.write_only = true;
+    let v = serde_json::to_value(&p).expect("序列化应成功");
+    assert_eq!(v["write_only"], serde_json::json!(true));
+    let back: PointConfig = serde_json::from_value(v).expect("反序列化应成功");
+    assert!(back.writable);
+    assert!(back.write_only, "写后读回必须保持只写标记");
+}
+
 /// B9/B11：Modbus 5 位展示地址解析与生成必须互逆，非法输入返回 None。
 #[test]
 fn modbus_display_address_roundtrip_and_rejects_invalid() {

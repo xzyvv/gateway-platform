@@ -166,6 +166,7 @@ PointConfig.unit = null|string
 PointConfig.writable = boolean
 PointConfig.write_max = null|number
 PointConfig.write_min = null|number
+PointConfig.write_only = boolean
 PointTrashEntry#required deleted_at_ms
 PointTrashEntry#required point
 PointTrashEntry.deleted_at_ms = integer

@@ -162,6 +162,7 @@ pub async fn create_point(
             modbus_register: payload.modbus_register,
             // S11: 写入白名单默认拒绝，需显式开启
             writable: payload.writable.unwrap_or(false),
+            write_only: payload.write_only.unwrap_or(false),
             // ROI-06: 写入上下限，None=不限制
             write_min: payload.write_min,
             write_max: payload.write_max,
@@ -288,6 +289,10 @@ pub async fn update_point(
             // S11: 可显式开关写入白名单
             if let Some(w) = payload.writable {
                 p.writable = w;
+            }
+            // 只写标记：与 writable 同口径，缺键保留原值，显式 true/false 才覆盖
+            if let Some(wo) = payload.write_only {
+                p.write_only = wo;
             }
             // ROI-06: PUT 为整行覆盖语义，未传即清除限制（与 alarm_high/low 一致）
             p.write_min = payload.write_min;

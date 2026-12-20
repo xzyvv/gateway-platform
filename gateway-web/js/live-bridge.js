@@ -203,9 +203,10 @@
 
   /* 后端 PointConfig → 前端测点对象（字段对齐 js/model.js 的 P(...) 结构） */
   function mapPoint(p, row, proto){
-    /* 协议不支持写入时，点位权限强制回落只读（不让不可写协议的点位显示可写） */
+    /* 协议不支持写入时，点位权限强制回落只读（不让不可写协议的点位显示可写）；
+       后端 write_only=true 恢复「只写」权限，避免保存刷新后退化成「读写」 */
     const writable = p.writable === true && protocolSupportsWrite(proto);
-    const perm = writable ? 'rw' : 'r';
+    const perm = writable ? (p.write_only === true ? 'w' : 'rw') : 'r';
     const native = isNativeProtocolCode(proto);
     const type = native ? asText(p.data_type) : mapType(p.data_type);
     const bw = mapByteWord(p.byte_order);
@@ -226,7 +227,7 @@
       perm: perm,
       desc: desc,
       cmd: '—',
-      wr: writable ? 'w' : 'r',
+      wr: perm === 'r' ? 'r' : 'w',
       addr: native ? (asText(p.address) || '—') : addrOf(p),
       byte: bw.byte,
       word: bw.word,
@@ -1259,6 +1260,8 @@
           }
           pt.writable = (p.perm === 'rw' || p.perm === 'w');
         }
+        /* 只写权限持久化：与 writable 配套落盘，读取时由 mapPoint 还原为 perm='w' */
+        pt.write_only = p.perm === 'w';
         if(rp && bproto === 'modbus' && (rp.address_num !== pt.address_num || rp.function_code !== pt.function_code)){
           pt.address = modbusDisplayAddr(pt.function_code, pt.address_num);
         }
@@ -1355,6 +1358,7 @@
       aggregation: (pt.aggregation === undefined ? null : pt.aggregation),
       modbus_register: (pt.modbus_register === undefined ? null : pt.modbus_register),
       writable: (pt.writable === undefined ? null : pt.writable),
+      write_only: pt.write_only === true,
       write_min: (pt.write_min === undefined ? null : pt.write_min),
       write_max: (pt.write_max === undefined ? null : pt.write_max),
       description: (pt.description === undefined || pt.description === '' ? null : pt.description),
