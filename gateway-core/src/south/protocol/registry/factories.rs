@@ -70,18 +70,17 @@ pub(super) fn create_cjt188(
 pub(super) fn create_opcua(
     port_name: &str,
     bus: Arc<BusManager>,
-    _metrics: Arc<Metrics>,
+    metrics: Arc<Metrics>,
 ) -> Arc<dyn Collector> {
     let endpoint = bus
         .tcp_addr
         .clone()
         .unwrap_or_else(|| "opc.tcp://localhost:4840".into());
     // P0-3: 认证/安全配置随总线下发；None 保持历史匿名 + None 明文行为
-    Arc::new(OpcUaCollector::with_auth(
-        endpoint,
-        port_name.to_string(),
-        bus.opcua_config().cloned(),
-    ))
+    Arc::new(
+        OpcUaCollector::with_auth(endpoint, port_name.to_string(), bus.opcua_config().cloned())
+            .with_metrics(metrics),
+    )
 }
 
 /// IEC 60870-5-104 主站采集器（TCP，默认端口 2404）

@@ -28,7 +28,9 @@ const PROTO_ADAPTER = {
     dataTypes:['', 'u16', 'i16', 'u32', 'i32', 'f32', 'u64', 'i64', 'f64'], dataTypeDefault:'u16'},
   'OPC UA': {serial:false, network:true, media:'—', net:'opc.tcp:// 端点（默认 4840）', code:'opcua', backend:'opcua',
     defaultPort:'4840', defaultTimeoutMs:'5000', endpointMode:'endpoint', defaultEndpoint:'opc.tcp://127.0.0.1:4840',
-    addrLabel:'Node ID', addrHint:'如 ns=2;s=Temperature 或 ns=2;i=1001', dataTypes:[''], opcNoAuthForm:true}
+    addrLabel:'Node ID', addrHint:'如 ns=2;s=Temperature 或 ns=2;i=1001',
+    dataTypes:['', 'boolean', 'sbyte', 'byte', 'int16', 'uint16', 'int32', 'uint32', 'int64', 'uint64', 'float', 'double', 'string'],
+    opcNoAuthForm:true}
 };
 /* 前端已接入配置表单的原生协议 code（Modbus 之外）：测点使用协议原生地址与数据类型，不再套用 Hex/DI 规则 */
 const NATIVE_PROTO_CODES = ['iec101','iec104','bacnet','s7comm','mc','opcua'];

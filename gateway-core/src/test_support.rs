@@ -1916,6 +1916,8 @@ pub struct OpcUaTestServer {
     node_id: opcua::types::NodeId,
     /// 只读变量节点（与 Value 同命名空间，access_level 仅 CURRENT_READ）
     readonly_node_id: opcua::types::NodeId,
+    /// 只写变量节点（access_level 仅 CURRENT_WRITE，读 Value/DataType 属性会被拒）
+    writeonly_node_id: opcua::types::NodeId,
     handle: opcua::server::ServerHandle,
     _task: parking_lot::Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
@@ -1967,9 +1969,11 @@ impl OpcUaTestServer {
             .get_namespace_index(OPCUA_E2E_NAMESPACE_URI)
             .ok_or_else(|| std::io::Error::other("opcua e2e namespace not found"))?;
 
-        // 预置变量节点：Value 可读写（CURRENT_READ|CURRENT_WRITE），ReadOnly 仅可读
+        // 预置变量节点：Value 可读写（CURRENT_READ|CURRENT_WRITE），ReadOnly 仅可读，
+        // WriteOnly 仅可写（无 CURRENT_READ，无法预读 Value / DataType 属性）
         let node_id = NodeId::new(ns, "Value");
         let readonly_node_id = NodeId::new(ns, "ReadOnly");
+        let writeonly_node_id = NodeId::new(ns, "WriteOnly");
         if let Some(nm) = handle.node_managers().get_of_type::<SimpleNodeManager>() {
             {
                 let mut aspace = nm.address_space().write();
@@ -1985,6 +1989,13 @@ impl OpcUaTestServer {
                     let var = Variable::new(&readonly_node_id, "ReadOnly", "ReadOnly", 0.0f64);
                     aspace.insert::<_, NodeId>(var, None);
                 }
+                if !aspace.node_exists(&writeonly_node_id) {
+                    let mut var =
+                        Variable::new(&writeonly_node_id, "WriteOnly", "WriteOnly", 0.0f64);
+                    var.set_access_level(AccessLevel::CURRENT_WRITE);
+                    var.set_user_access_level(AccessLevel::CURRENT_WRITE);
+                    aspace.insert::<_, NodeId>(var, None);
+                }
             }
             let _ = nm.set_value(
                 handle.subscriptions(),
@@ -1995,6 +2006,12 @@ impl OpcUaTestServer {
             let _ = nm.set_value(
                 handle.subscriptions(),
                 &readonly_node_id,
+                None,
+                DataValue::new_now(0.0f64),
+            );
+            let _ = nm.set_value(
+                handle.subscriptions(),
+                &writeonly_node_id,
                 None,
                 DataValue::new_now(0.0f64),
             );
@@ -2029,6 +2046,7 @@ impl OpcUaTestServer {
             ns,
             node_id,
             readonly_node_id,
+            writeonly_node_id,
             handle,
             _task: parking_lot::Mutex::new(Some(task)),
         })
@@ -2042,6 +2060,11 @@ impl OpcUaTestServer {
     /// 只读节点地址（写入必须被服务端拒绝）
     pub fn readonly_address(&self) -> String {
         format!("ns={};s=ReadOnly", self.ns)
+    }
+
+    /// 只写节点地址（读 Value 会被拒，写入须依赖点位 data_type 推断类型）
+    pub fn writeonly_address(&self) -> String {
+        format!("ns={};s=WriteOnly", self.ns)
     }
 
     /// 更新变量值（写入地址空间，供订阅/读取）

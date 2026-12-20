@@ -43,6 +43,8 @@ impl Iec101Collector {
 
     /// 下发控制命令并等待应用层确认
     async fn send_command(&self, ioa: u32, type_id: u8, obj: u8) -> CollectorResult<()> {
+        // 与总召唤 / 诊断共用链路的 FCB，整段下发+确认轮询必须互斥执行
+        let _op = self.op_lock.lock().await;
         let addr_len = self.bus.asdu_addr_len();
         let asdu = build_command_asdu(type_id, ASDU_ADDR, addr_len, ioa, obj);
         let fcb = self.toggle_fcb();

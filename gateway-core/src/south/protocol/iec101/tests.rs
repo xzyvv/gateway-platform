@@ -1165,6 +1165,34 @@ async fn test_e2e_write_no_confirmation_is_uncertain() {
     );
 }
 
+/// 链路事务互斥：写命令必须等待在途的总召唤/诊断事务（共用 FCB 与串行链路），
+/// 不得交错下发帧。
+#[tokio::test]
+async fn test_write_waits_for_in_flight_link_transaction() {
+    let st = stub_state();
+    let bus = spawn_bus(st);
+    let c = std::sync::Arc::new(Iec101Collector::new("iec101-bus", bus));
+    // 模拟在途总召唤/诊断事务持有链路锁
+    let guard = c.op_lock.lock().await;
+    let c2 = c.clone();
+    let task = tokio::spawn(async move { c2.write(&point("w", 100), 1.0).await });
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(
+        !task.is_finished(),
+        "写命令在链路锁被占用时必须等待，不能交错下发"
+    );
+    drop(guard);
+    // 锁释放后写命令开始执行（桩无确认 → 结果未知），必须能够结束
+    let res = tokio::time::timeout(std::time::Duration::from_secs(2), task)
+        .await
+        .expect("释放链路锁后写命令必须继续执行")
+        .expect("join");
+    assert!(matches!(
+        res,
+        Err(crate::south::protocol::CollectorError::WriteUncertain(_))
+    ));
+}
+
 /// 非法配置/非法值必须在组帧下发前拒绝（无任何写帧上线）。
 #[tokio::test]
 async fn test_write_invalid_value_and_ioa_rejected_before_send() {

@@ -72,6 +72,9 @@ pub struct Iec101Collector {
     initialized: AtomicBool,
     /// 帧计数位（FCB），每次主站用户数据/请求交替翻转
     fcb: AtomicBool,
+    /// 链路事务互斥：总召唤（多帧轮询）与写命令（下发+确认轮询）共享同一 FCB
+    /// 与同一条串行链路，必须整段串行执行，避免帧交错导致 FCB 错乱 / 应答错配。
+    op_lock: Mutex<()>,
 }
 
 impl Iec101Collector {
@@ -79,6 +82,7 @@ impl Iec101Collector {
         Self {
             bus,
             bus_name: bus_name.to_string(),
+            op_lock: Mutex::new(()),
             data: Arc::new(Mutex::new(HashMap::new())),
             initialized: AtomicBool::new(false),
             fcb: AtomicBool::new(false),
@@ -91,7 +95,15 @@ impl Iec101Collector {
     }
 
     /// 刷新一次：复位链路（首次） + 总召唤 + 轮询二级数据，结果并入缓存
+    ///
+    /// 整段链路事务由 `op_lock` 串行化（与写命令、诊断互斥）。
     async fn refresh(&self) -> CollectorResult<()> {
+        let _op = self.op_lock.lock().await;
+        self.refresh_locked().await
+    }
+
+    /// `refresh` 的加锁内部实现：调用方必须已持有 `op_lock`（避免重入死锁）。
+    async fn refresh_locked(&self) -> CollectorResult<()> {
         // 1. 首次复位远程链路（尽力而为：部分设备不需要显式复位，失败不阻断）
         if !self.initialized.swap(true, Ordering::Relaxed) {
             match self.bus.transaction(reset_link(LINK_ADDR), None).await {
@@ -309,6 +321,8 @@ impl Collector for Iec101Collector {
     /// 总召唤无数据也如实报告，供现场判断是链路问题还是从站无点。
     fn diag<'a>(&'a self) -> Pin<Box<dyn Future<Output = String> + Send + 'a>> {
         Box::pin(async move {
+            // 诊断的复位 + 总召唤必须与采集/写命令互斥，避免与在途事务交错共用 FCB
+            let _op = self.op_lock.lock().await;
             let reset_note = match self.bus.transaction(reset_link(LINK_ADDR), None).await {
                 Ok(resp) => match parse_frame(&resp) {
                     Ok(_) => {
@@ -321,7 +335,7 @@ impl Collector for Iec101Collector {
                 Err(e) => format!("链路复位失败（{e}）"),
             };
 
-            match self.refresh().await {
+            match self.refresh_locked().await {
                 Ok(()) => {
                     let n = self.data.lock().await.len();
                     format!(

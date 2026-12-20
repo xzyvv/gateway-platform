@@ -184,6 +184,7 @@ async fn drop_aborts_both_tasks_and_clears_connected() {
         bus_name: "opcua-drop-bus".to_string(),
         connected: Arc::new(AtomicBool::new(true)),
         consecutive_read_failures: AtomicU32::new(0),
+        metrics: None,
     };
 
     // 等价热重载整体替换采集器：直接 drop（不调用 disconnect）
@@ -906,6 +907,94 @@ fn opcua_write_status_error_maps_to_definite_failure() {
         write_status_error(StatusCode::BadNodeIdUnknown),
         CollectorError::InvalidConfig(_)
     ));
+    // 写结果三态：Good=成功；Uncertain=结果未知（禁止重试）；Bad=明确失败
+    assert!(map_write_status(StatusCode::Good).is_ok());
+    let err = map_write_status(StatusCode::UncertainLastUsableValue)
+        .expect_err("Uncertain 必须判为结果未知");
+    assert!(
+        matches!(err, CollectorError::WriteUncertain(_)),
+        "Uncertain 不得压成明确失败（重试可能造成重复写），实际 {err:?}"
+    );
+    let err = map_write_status(StatusCode::BadNotWritable).expect_err("Bad 必须失败");
+    assert!(matches!(err, CollectorError::DeviceRejected(_)));
+}
+
+/// 写入类型推断：内建 DataType / 节点 DataType 属性 / 点位 data_type 配置三级来源。
+#[test]
+fn opcua_write_type_inference_supports_builtin_and_point_data_type() {
+    use opcua::types::{DataTypeId, NodeId, Variant};
+
+    assert_eq!(
+        write_type_of_data_type_id(DataTypeId::Double as u32),
+        Some(WriteType::Double)
+    );
+    assert_eq!(
+        write_type_of_data_type_id(DataTypeId::Boolean as u32),
+        Some(WriteType::Boolean)
+    );
+    assert_eq!(
+        write_type_of_data_type_id(DataTypeId::String as u32),
+        Some(WriteType::String)
+    );
+    // DateTime 等非标量支持类型不猜测
+    assert_eq!(
+        write_type_of_data_type_id(DataTypeId::DateTime as u32),
+        None
+    );
+
+    // ns=0 的标准 DataType 节点可识别；自定义命名空间/字符串标识不识别
+    let std_nid = NodeId::new(0u16, DataTypeId::Double as u32);
+    assert_eq!(write_type_of_node_id(&std_nid), Some(WriteType::Double));
+    assert_eq!(write_type_of_node_id(&NodeId::new(2u16, 11u32)), None);
+    assert_eq!(write_type_of_node_id(&NodeId::new(0u16, "Double")), None);
+
+    // 点位 data_type 兼容前端缩写与 OPC UA 类型名（大小写不敏感）
+    assert_eq!(
+        write_type_of_point_data_type(" double "),
+        Some(WriteType::Double)
+    );
+    assert_eq!(
+        write_type_of_point_data_type("U16"),
+        Some(WriteType::UInt16)
+    );
+    assert_eq!(
+        write_type_of_point_data_type("boolean"),
+        Some(WriteType::Boolean)
+    );
+    assert_eq!(write_type_of_point_data_type("bogus"), None);
+
+    match encode_write_variant_for_type(WriteType::Int16, -12.0).unwrap() {
+        Variant::Int16(v) => assert_eq!(v, -12),
+        other => panic!("Int16 应编码为 Int16，实际 {other:?}"),
+    }
+    let err = encode_write_variant_for_type(WriteType::UInt16, 70000.0).expect_err("越界必须拒绝");
+    assert!(matches!(err, CollectorError::InvalidConfig(_)));
+}
+
+/// P2：写结果未知（含服务端返回 Uncertain 状态）必须计入
+/// `gateway_bus_write_uncertain_total`；明确失败不计数。
+#[test]
+fn opcua_write_uncertain_increments_bus_metric() {
+    use crate::engine::metrics::Metrics;
+    use std::sync::atomic::Ordering;
+
+    let metrics = Arc::new(Metrics::new());
+    let collector = OpcUaCollector::new("opc.tcp://127.0.0.1:4840".into(), "opcua-m".into())
+        .with_metrics(metrics.clone());
+    let read = || metrics.bus.write_uncertain_total.load(Ordering::Relaxed);
+    assert_eq!(read(), 0);
+
+    let err = collector.mark_uncertain(CollectorError::WriteUncertain("status uncertain".into()));
+    assert!(matches!(err, CollectorError::WriteUncertain(_)));
+    assert_eq!(read(), 1, "WriteUncertain 必须计数");
+
+    let err = collector.mark_uncertain(CollectorError::IoError("timeout".into()));
+    assert!(matches!(err, CollectorError::WriteUncertain(_)));
+    assert_eq!(read(), 2, "传输层失败转换后必须计数");
+
+    let err = collector.mark_uncertain(CollectorError::DeviceRejected("bad".into()));
+    assert!(matches!(err, CollectorError::DeviceRejected(_)));
+    assert_eq!(read(), 2, "明确失败不得计入结果未知");
 }
 
 /// P1-4 端到端：真实 OPC UA 服务端上，可写 Double 节点写入后读回一致；
@@ -955,6 +1044,28 @@ async fn opcua_write_updates_writable_node_and_rejects_readonly() {
         matches!(err, CollectorError::DeviceRejected(_)),
         "只读节点应报 DeviceRejected，实际 {err:?}"
     );
+
+    // 写-only 节点（无 CURRENT_READ，Value/DataType 均不可读）：
+    // 未配置 data_type 时必须明确失败，不得伪装成功
+    let wo_point = mk_point(server.writeonly_address());
+    let err = tokio::time::timeout(Duration::from_secs(5), collector.write(&wo_point, 7.5))
+        .await
+        .expect("write 超时")
+        .expect_err("写-only 节点未配 data_type 必须失败");
+    assert!(
+        matches!(
+            err,
+            CollectorError::DeviceRejected(_) | CollectorError::Unsupported(_)
+        ),
+        "写-only 节点缺类型信息应明确报错，实际 {err:?}"
+    );
+    // 配置 data_type=double 后不依赖预读 Value，写入必须成功
+    let mut wo_typed = mk_point(server.writeonly_address());
+    wo_typed.data_type = Some("double".into());
+    tokio::time::timeout(Duration::from_secs(5), collector.write(&wo_typed, 7.5))
+        .await
+        .expect("write 超时")
+        .expect("写-only 节点配置 data_type 后必须可写");
 
     drop(collector);
 }

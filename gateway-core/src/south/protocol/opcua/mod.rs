@@ -105,7 +105,10 @@ pub(crate) use quality::{
     fill_batch_results, quality_from_status, rejected_status, status_quality_reason,
 };
 #[cfg(test)]
-pub(crate) use write::{encode_write_variant, write_status_error};
+pub(crate) use write::{
+    encode_write_variant, encode_write_variant_for_type, map_write_status, write_status_error,
+    write_type_of_data_type_id, write_type_of_node_id, write_type_of_point_data_type, WriteType,
+};
 
 /// C-11: 连续 read 失败阈值（达到后标记 connected=false 让外层重连）
 pub(crate) const READ_FAILURE_THRESHOLD: u32 = 3;
@@ -165,6 +168,8 @@ pub struct OpcUaCollector {
     connected: Arc<AtomicBool>,
     /// C-11: 连续 read 失败计数（达到阈值 → 标记断连）
     consecutive_read_failures: AtomicU32,
+    /// G-08: 指标句柄（工厂注入；写结果未知统一计入 gateway_bus_write_uncertain_total）
+    metrics: Option<Arc<crate::engine::metrics::Metrics>>,
 }
 
 impl OpcUaCollector {
@@ -184,7 +189,14 @@ impl OpcUaCollector {
             bus_name,
             connected: Arc::new(AtomicBool::new(false)),
             consecutive_read_failures: AtomicU32::new(0),
+            metrics: None,
         }
+    }
+
+    /// 注入指标句柄（生产路径：`registry::factories::create_opcua`）。
+    pub fn with_metrics(mut self, metrics: Arc<crate::engine::metrics::Metrics>) -> Self {
+        self.metrics = Some(metrics);
+        self
     }
 }
 

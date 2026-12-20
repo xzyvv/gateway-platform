@@ -339,7 +339,8 @@ pub(crate) fn mark_write_uncertain(e: CollectorError) -> CollectorError {
     feature = "s7comm",
     feature = "mc",
     feature = "iec104",
-    feature = "bacnet"
+    feature = "bacnet",
+    feature = "opcua-client"
 ))]
 pub(crate) fn mark_write_uncertain_with(
     metrics: Option<&crate::engine::metrics::Metrics>,
@@ -361,7 +362,8 @@ pub(crate) fn mark_write_uncertain_with(
     feature = "s7comm",
     feature = "mc",
     feature = "iec104",
-    feature = "bacnet"
+    feature = "bacnet",
+    feature = "opcua-client"
 ))]
 fn classify_write_uncertain(
     metrics: Option<&crate::engine::metrics::Metrics>,

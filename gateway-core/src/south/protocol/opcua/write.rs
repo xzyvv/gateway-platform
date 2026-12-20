@@ -1,25 +1,193 @@
-//! `OpcUaCollector` 的写入实现：按节点当前值类型构造同类型 Variant，经 Write 服务下发。
+//! `OpcUaCollector` 的写入实现：推断目标标量类型 → 构造同类型 Variant → 经 Write 服务下发。
 //!
 //! OPC UA 服务端按节点 DataType 严格校验写入值，类型不符直接返回 BadTypeMismatch。
-//! 因此写前先读一次节点当前 Value 推断目标类型（与读路径的类型集合一致），
-//! 整型写入先按位宽校验，拒绝越界/小数截断后再下发。
+//! 类型推断按优先级：
+//! 1. 节点当前 Value 可读 → 取其 Variant 类型（常规节点最快路径）；
+//! 2. Value 不可读（如写-only 节点，AccessLevel 无 CURRENT_READ）→ 读 `DataType` 属性；
+//! 3. 仍无法读取 → 回退点位配置的 `data_type`（写-only 节点应显式配置）。
+//!
+//! 写请求已下发后的传输层失败 / Uncertain 状态统一映射为 `WriteUncertain`
+//! （禁止自动重试）并计入 `gateway_bus_write_uncertain_total`。
 
+use opcua::client::Session;
 use opcua::types::{
-    AttributeId, DataValue, NumericRange, QualifiedName, ReadValueId, StatusCode,
-    TimestampsToReturn, Variant, WriteValue,
+    AttributeId, DataTypeId, DataValue, Identifier, NodeId, NumericRange, QualifiedName,
+    ReadValueId, StatusCode, TimestampsToReturn, Variant, WriteValue,
 };
 
 use crate::config::PointConfig;
-use crate::south::protocol::{Collector, CollectorError, CollectorResult};
+use crate::south::protocol::{
+    mark_write_uncertain_with, Collector, CollectorError, CollectorResult,
+};
 
 use super::frames::parse_node_id;
 use super::OpcUaCollector;
+
+/// 写入目标标量类型（由节点当前值、节点 DataType 或点位配置推断得出）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum WriteType {
+    Boolean,
+    SByte,
+    Byte,
+    Int16,
+    UInt16,
+    Int32,
+    UInt32,
+    Int64,
+    UInt64,
+    Float,
+    Double,
+    String,
+}
+
+impl WriteType {
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            WriteType::Boolean => "Boolean",
+            WriteType::SByte => "SByte",
+            WriteType::Byte => "Byte",
+            WriteType::Int16 => "Int16",
+            WriteType::UInt16 => "UInt16",
+            WriteType::Int32 => "Int32",
+            WriteType::UInt32 => "UInt32",
+            WriteType::Int64 => "Int64",
+            WriteType::UInt64 => "UInt64",
+            WriteType::Float => "Float",
+            WriteType::Double => "Double",
+            WriteType::String => "String",
+        }
+    }
+}
+
+/// 由 Variant 推断写入标量类型；不支持的类型返回 None。
+pub(crate) fn write_type_of_variant(v: &Variant) -> Option<WriteType> {
+    match v {
+        Variant::Boolean(_) => Some(WriteType::Boolean),
+        Variant::SByte(_) => Some(WriteType::SByte),
+        Variant::Byte(_) => Some(WriteType::Byte),
+        Variant::Int16(_) => Some(WriteType::Int16),
+        Variant::UInt16(_) => Some(WriteType::UInt16),
+        Variant::Int32(_) => Some(WriteType::Int32),
+        Variant::UInt32(_) => Some(WriteType::UInt32),
+        Variant::Int64(_) => Some(WriteType::Int64),
+        Variant::UInt64(_) => Some(WriteType::UInt64),
+        Variant::Float(_) => Some(WriteType::Float),
+        Variant::Double(_) => Some(WriteType::Double),
+        Variant::String(_) => Some(WriteType::String),
+        _ => None,
+    }
+}
+
+/// 由 OPC UA 内建 DataType 数值 ID 映射标量类型（仅 ns=0 的标准标量类型）。
+pub(crate) fn write_type_of_data_type_id(id: u32) -> Option<WriteType> {
+    match id {
+        x if x == DataTypeId::Boolean as u32 => Some(WriteType::Boolean),
+        x if x == DataTypeId::SByte as u32 => Some(WriteType::SByte),
+        x if x == DataTypeId::Byte as u32 => Some(WriteType::Byte),
+        x if x == DataTypeId::Int16 as u32 => Some(WriteType::Int16),
+        x if x == DataTypeId::UInt16 as u32 => Some(WriteType::UInt16),
+        x if x == DataTypeId::Int32 as u32 => Some(WriteType::Int32),
+        x if x == DataTypeId::UInt32 as u32 => Some(WriteType::UInt32),
+        x if x == DataTypeId::Int64 as u32 => Some(WriteType::Int64),
+        x if x == DataTypeId::UInt64 as u32 => Some(WriteType::UInt64),
+        x if x == DataTypeId::Float as u32 => Some(WriteType::Float),
+        x if x == DataTypeId::Double as u32 => Some(WriteType::Double),
+        x if x == DataTypeId::String as u32 => Some(WriteType::String),
+        _ => None,
+    }
+}
+
+/// 由节点 `DataType` 属性（NodeId）推断标量类型；仅识别命名空间 0 的标准标量类型。
+pub(crate) fn write_type_of_node_id(nid: &NodeId) -> Option<WriteType> {
+    if nid.namespace != 0 {
+        return None;
+    }
+    match nid.identifier {
+        Identifier::Numeric(id) => write_type_of_data_type_id(id),
+        _ => None,
+    }
+}
+
+/// 由点位配置的 `data_type` 字符串推断标量类型（兼容前端缩写与 OPC UA 类型名）。
+pub(crate) fn write_type_of_point_data_type(raw: &str) -> Option<WriteType> {
+    match raw.trim().to_ascii_lowercase().as_str() {
+        "boolean" | "bool" => Some(WriteType::Boolean),
+        "sbyte" | "int8" => Some(WriteType::SByte),
+        "byte" | "uint8" => Some(WriteType::Byte),
+        "int16" | "i16" => Some(WriteType::Int16),
+        "uint16" | "u16" | "word" => Some(WriteType::UInt16),
+        "int32" | "i32" | "dint" => Some(WriteType::Int32),
+        "uint32" | "u32" | "dword" => Some(WriteType::UInt32),
+        "int64" | "i64" => Some(WriteType::Int64),
+        "uint64" | "u64" => Some(WriteType::UInt64),
+        "float" | "f32" | "float32" | "real" => Some(WriteType::Float),
+        "double" | "f64" | "float64" => Some(WriteType::Double),
+        "string" => Some(WriteType::String),
+        _ => None,
+    }
+}
+
+/// 按目标类型把 f64 编码成 Variant；整型越界/小数在组包前拒绝（不静默截断）。
+pub(crate) fn encode_write_variant_for_type(ty: WriteType, value: f64) -> CollectorResult<Variant> {
+    if !value.is_finite() {
+        return Err(CollectorError::InvalidConfig(format!(
+            "OPC UA write value {value} is not finite"
+        )));
+    }
+    let check_int = |min: f64, max: f64, label: &str| -> CollectorResult<()> {
+        if value.fract() != 0.0 || value < min || value > max {
+            return Err(CollectorError::InvalidConfig(format!(
+                "write value {value} out of range for OPC UA {label}"
+            )));
+        }
+        Ok(())
+    };
+    Ok(match ty {
+        WriteType::Boolean => Variant::Boolean(value != 0.0),
+        WriteType::SByte => {
+            check_int(i8::MIN as f64, i8::MAX as f64, ty.label())?;
+            Variant::SByte(value as i8)
+        }
+        WriteType::Byte => {
+            check_int(0.0, u8::MAX as f64, ty.label())?;
+            Variant::Byte(value as u8)
+        }
+        WriteType::Int16 => {
+            check_int(i16::MIN as f64, i16::MAX as f64, ty.label())?;
+            Variant::Int16(value as i16)
+        }
+        WriteType::UInt16 => {
+            check_int(0.0, u16::MAX as f64, ty.label())?;
+            Variant::UInt16(value as u16)
+        }
+        WriteType::Int32 => {
+            check_int(i32::MIN as f64, i32::MAX as f64, ty.label())?;
+            Variant::Int32(value as i32)
+        }
+        WriteType::UInt32 => {
+            check_int(0.0, u32::MAX as f64, ty.label())?;
+            Variant::UInt32(value as u32)
+        }
+        WriteType::Int64 => {
+            check_int(i64::MIN as f64, i64::MAX as f64, ty.label())?;
+            Variant::Int64(value as i64)
+        }
+        WriteType::UInt64 => {
+            check_int(0.0, u64::MAX as f64, ty.label())?;
+            Variant::UInt64(value as u64)
+        }
+        WriteType::Float => Variant::Float(value as f32),
+        WriteType::Double => Variant::Double(value),
+        WriteType::String => Variant::String(opcua::types::UAString::from(value.to_string())),
+    })
+}
 
 /// 把 f64 转换成与节点当前值同类型的 Variant（纯函数，便于单测）。
 ///
 /// - 数值类型按位宽转换，整型要求 `value` 为整数且不越界（拒绝静默截断）；
 /// - Boolean 按 `!= 0` 转换；String 用十进制文本；
-/// - 电流值缺失或类型不在支持列表内返回错误，绝不猜测类型硬写。
+/// - 当前值缺失或类型不在支持列表内返回错误，绝不猜测类型硬写。
+#[cfg(test)]
 pub(crate) fn encode_write_variant(current: &DataValue, value: f64) -> CollectorResult<Variant> {
     if !value.is_finite() {
         return Err(CollectorError::InvalidConfig(format!(
@@ -31,58 +199,13 @@ pub(crate) fn encode_write_variant(current: &DataValue, value: f64) -> Collector
             "cannot determine OPC UA node data type: current value is empty".into(),
         ));
     };
-    let check_int = |min: f64, max: f64, ty: &str| -> CollectorResult<()> {
-        if value.fract() != 0.0 || value < min || value > max {
-            return Err(CollectorError::InvalidConfig(format!(
-                "write value {value} out of range for OPC UA {ty}"
-            )));
-        }
-        Ok(())
-    };
-    Ok(match v {
-        Variant::Boolean(_) => Variant::Boolean(value != 0.0),
-        Variant::SByte(_) => {
-            check_int(i8::MIN as f64, i8::MAX as f64, "SByte")?;
-            Variant::SByte(value as i8)
-        }
-        Variant::Byte(_) => {
-            check_int(0.0, u8::MAX as f64, "Byte")?;
-            Variant::Byte(value as u8)
-        }
-        Variant::Int16(_) => {
-            check_int(i16::MIN as f64, i16::MAX as f64, "Int16")?;
-            Variant::Int16(value as i16)
-        }
-        Variant::UInt16(_) => {
-            check_int(0.0, u16::MAX as f64, "UInt16")?;
-            Variant::UInt16(value as u16)
-        }
-        Variant::Int32(_) => {
-            check_int(i32::MIN as f64, i32::MAX as f64, "Int32")?;
-            Variant::Int32(value as i32)
-        }
-        Variant::UInt32(_) => {
-            check_int(0.0, u32::MAX as f64, "UInt32")?;
-            Variant::UInt32(value as u32)
-        }
-        Variant::Int64(_) => {
-            check_int(i64::MIN as f64, i64::MAX as f64, "Int64")?;
-            Variant::Int64(value as i64)
-        }
-        Variant::UInt64(_) => {
-            check_int(0.0, u64::MAX as f64, "UInt64")?;
-            Variant::UInt64(value as u64)
-        }
-        Variant::Float(_) => Variant::Float(value as f32),
-        Variant::Double(_) => Variant::Double(value),
-        Variant::String(_) => Variant::String(opcua::types::UAString::from(value.to_string())),
-        other => {
-            return Err(CollectorError::Unsupported(format!(
-                "unsupported OPC UA write variant type: {:?}",
-                other.type_id()
-            )))
-        }
-    })
+    let ty = write_type_of_variant(v).ok_or_else(|| {
+        CollectorError::Unsupported(format!(
+            "unsupported OPC UA write variant type: {:?}",
+            v.type_id()
+        ))
+    })?;
+    encode_write_variant_for_type(ty, value)
 }
 
 /// 把 Write 服务返回的非 Good StatusCode 映射为明确失败（设备已回话且拒绝写入）。
@@ -98,11 +221,128 @@ pub(crate) fn write_status_error(code: StatusCode) -> CollectorError {
     }
 }
 
+/// 把 Write 服务返回的节点状态码映射为写结果：
+/// - Good → Ok；
+/// - Uncertain → `WriteUncertain`（设备可能已执行，禁止自动重试）；
+/// - Bad → 明确失败（`DeviceRejected` / `InvalidConfig`）。
+pub(crate) fn map_write_status(code: StatusCode) -> CollectorResult<()> {
+    if code.is_good() {
+        Ok(())
+    } else if code.is_uncertain() {
+        Err(CollectorError::WriteUncertain(format!(
+            "OPC UA write returned uncertain status: {code}"
+        )))
+    } else {
+        Err(write_status_error(code))
+    }
+}
+
+/// 读取单节点指定属性，返回首个 DataValue（无结果返回 None）。
+async fn read_attribute(
+    session: &Session,
+    node_id: &NodeId,
+    attribute_id: AttributeId,
+) -> Result<Option<DataValue>, opcua::types::Error> {
+    let read_id = ReadValueId {
+        node_id: node_id.clone(),
+        attribute_id: attribute_id as u32,
+        index_range: NumericRange::default(),
+        data_encoding: QualifiedName::null(),
+    };
+    let values = session
+        .read(&[read_id], TimestampsToReturn::Neither, 0.0)
+        .await?;
+    Ok(values.into_iter().next())
+}
+
+/// 推断写入目标类型：Value 类型 → DataType 属性 → 点位 `data_type` 配置。
+async fn infer_write_type(
+    session: &Session,
+    node_id: &NodeId,
+    point: &PointConfig,
+) -> CollectorResult<WriteType> {
+    // 1. 当前 Value 可读：直接按 Variant 类型（常规节点）
+    let read_err = match read_attribute(session, node_id, AttributeId::Value).await {
+        Ok(Some(dv)) => {
+            let status_good = dv.status.map_or(true, |c| c.is_good());
+            if status_good {
+                if let Some(v) = dv.value.as_ref() {
+                    if let Some(ty) = write_type_of_variant(v) {
+                        return Ok(ty);
+                    }
+                }
+            }
+            // 记录首轮失败原因，后续若无法推断时如实回报
+            match dv.status {
+                Some(code) if !code.is_good() => Some(CollectorError::DeviceRejected(format!(
+                    "OPC UA node cannot be read before write: {code}"
+                ))),
+                _ => Some(CollectorError::Unsupported(
+                    "cannot determine OPC UA node data type from current value".into(),
+                )),
+            }
+        }
+        Ok(None) => Some(CollectorError::InvalidFrame(
+            "OPC UA write pre-read returned no result".into(),
+        )),
+        // 传输层失败说明会话/链路异常，直接上报（写请求尚未下发）
+        Err(e) => {
+            return Err(CollectorError::IoError(format!(
+                "OPC UA write pre-read failed: {e}"
+            )))
+        }
+    };
+
+    // 2. Value 不可读（典型：写-only 节点）：读节点声明的 DataType 属性
+    if let Ok(Some(dv)) = read_attribute(session, node_id, AttributeId::DataType).await {
+        if dv.status.map_or(true, |c| c.is_good()) {
+            if let Some(Variant::NodeId(nid)) = dv.value.as_ref() {
+                if let Some(ty) = write_type_of_node_id(nid) {
+                    return Ok(ty);
+                }
+            }
+        }
+    }
+
+    // 3. 回退点位配置的 data_type（写-only 节点应显式配置类型）
+    if let Some(ty) = point
+        .data_type
+        .as_deref()
+        .and_then(write_type_of_point_data_type)
+    {
+        return Ok(ty);
+    }
+
+    Err(read_err.unwrap_or_else(|| {
+        CollectorError::Unsupported(
+            "cannot determine OPC UA node data type: set point data_type for write-only nodes"
+                .into(),
+        )
+    }))
+}
+
 impl OpcUaCollector {
-    /// 写入单个点位：惰性建链 → 读当前值推断类型 → Write。
+    /// 写请求已下发后的错误统一转「结果未知」并计数（gateway_bus_write_uncertain_total）。
+    ///
+    /// 传输层/解析类错误由 `mark_write_uncertain_with` 转换并计数；已经是
+    /// `WriteUncertain`（如服务端返回 Uncertain 状态码）时直接由本方法计数，
+    /// 避免 `classify_write_uncertain` 不识别该变体导致漏计。
+    pub(super) fn mark_uncertain(&self, e: CollectorError) -> CollectorError {
+        match e {
+            CollectorError::WriteUncertain(_) => {
+                if let Some(m) = self.metrics.as_deref() {
+                    m.inc_write_uncertain();
+                }
+                e
+            }
+            other => mark_write_uncertain_with(self.metrics.as_deref(), other),
+        }
+    }
+
+    /// 写入单个点位：惰性建链 → 推断目标类型 → Write。
     ///
     /// 返回 Ok 仅当服务端对该节点返回 Good；服务端明确拒绝（非 Good 状态码）
-    /// 属明确失败（`DeviceRejected` / `InvalidConfig`），不会误报“结果未知”。
+    /// 属明确失败（`DeviceRejected` / `InvalidConfig`），Uncertain 属结果未知。
     pub(crate) async fn write_point(&self, point: &PointConfig, value: f64) -> CollectorResult<()> {
         let node_id = parse_node_id(&point.address)?;
         if !value.is_finite() {
@@ -122,28 +362,8 @@ impl OpcUaCollector {
             ));
         };
 
-        let read_id = ReadValueId {
-            node_id: node_id.clone(),
-            attribute_id: AttributeId::Value as u32,
-            index_range: NumericRange::default(),
-            data_encoding: QualifiedName::null(),
-        };
-        let current = session
-            .read(&[read_id], TimestampsToReturn::Neither, 0.0)
-            .await
-            .map_err(|e| CollectorError::IoError(format!("OPC UA write pre-read failed: {e}")))?;
-        let current_dv = current.first().ok_or_else(|| {
-            CollectorError::InvalidFrame("OPC UA write pre-read returned no result".into())
-        })?;
-        if let Some(code) = current_dv.status {
-            if !code.is_good() {
-                return Err(CollectorError::DeviceRejected(format!(
-                    "OPC UA node cannot be read before write: {code}"
-                )));
-            }
-        }
-
-        let variant = encode_write_variant(current_dv, value)?;
+        let ty = infer_write_type(session, &node_id, point).await?;
+        let variant = encode_write_variant_for_type(ty, value)?;
         let write_value = WriteValue {
             node_id,
             attribute_id: AttributeId::Value as u32,
@@ -153,17 +373,16 @@ impl OpcUaCollector {
                 ..Default::default()
             },
         };
-        let statuses = session
-            .write(&[write_value])
-            .await
-            .map_err(|e| CollectorError::IoError(format!("OPC UA write request failed: {e}")))?;
-        let status = statuses.first().copied().ok_or_else(|| {
-            CollectorError::InvalidFrame("OPC UA write returned no status code".into())
+        let statuses = session.write(&[write_value]).await.map_err(|e| {
+            self.mark_uncertain(CollectorError::IoError(format!(
+                "OPC UA write request failed: {e}"
+            )))
         })?;
-        if status.is_good() {
-            Ok(())
-        } else {
-            Err(write_status_error(status))
-        }
+        let status = statuses.first().copied().ok_or_else(|| {
+            self.mark_uncertain(CollectorError::InvalidFrame(
+                "OPC UA write returned no status code".into(),
+            ))
+        })?;
+        map_write_status(status).map_err(|e| self.mark_uncertain(e))
     }
 }
