@@ -11,8 +11,9 @@ const TPL_PROTOS = [
   {code:'cjt188', name:'CJ/T 188-2018（数据标识 DI）'},
   {code:'dlt645', name:'DL/T 645-2007（数据标识 DI）'}
 ];
-const tplProtoName = code => (TPL_PROTOS.find(o => o.code === code) || {}).name || '未指定';
-const tplProtoShort = code => ({modbus:'Modbus', cjt188:'CJ/T 188', dlt645:'DL/T 645'}[code] || '未指定');
+const TPL_NATIVE_PROTO_NAMES = {iec101:'IEC 101', iec104:'IEC 104', bacnet:'BACnet/IP', s7comm:'西门子 S7', mc:'三菱 MC', opcua:'OPC UA'};
+const tplProtoName = code => (TPL_PROTOS.find(o => o.code === code) || {}).name || TPL_NATIVE_PROTO_NAMES[code] || '未指定';
+const tplProtoShort = code => ({modbus:'Modbus', cjt188:'CJ/T 188', dlt645:'DL/T 645', ...TPL_NATIVE_PROTO_NAMES}[code] || '未指定');
 /* 模板点位：普通点存 寄存器类型 + 地址；组合量（如 32 位电度）存 virt + 公式 + 源寄存器 */
 const TPL_BUILTIN = [
   {
@@ -92,6 +93,8 @@ function tplRevealCurrent(){
    虚拟点位始终显示源寄存器与公式。与行内编辑 / 添加表单的 isModbus 口径保持一致 */
 function tplPointAddrText(p, proto){
   if(p.virt) return 'R ' + (p.srcs || []).join(' / ') + ' · ' + (p.expr || '');
+  if(typeof isNativeProto === 'function' && isNativeProto(proto))
+    return (p.addr || '—') + (p.type ? ' · ' + p.type : '');
   if(proto !== 'modbus') return 'DI · ' + (p.di || '—');
   return (p.reg || '—') + ' · ' + showAddr(p.addr);
 }
@@ -209,7 +212,9 @@ function renderTplDetail(){
         ${tplField(t, 'vendor', '厂商', '如 安科瑞')}
         ${tplField(t, 'model', '型号', '如 DTSD1352')}
         <div class="fld"><label>协议</label><select data-tk="proto">
-          ${TPL_PROTOS.map(o => `<option value="${o.code}"${o.code === t.proto ? ' selected' : ''}>${escHtml(o.name)}</option>`).join('')}
+          ${t._readonly
+            ? `<option value="${escHtml(t.proto)}" selected>${escHtml(tplProtoName(t.proto))}（只读）</option>`
+            : TPL_PROTOS.map(o => `<option value="${o.code}"${o.code === t.proto ? ' selected' : ''}>${escHtml(o.name)}</option>`).join('')}
         </select></div>
       </div>
       <div class="fp-frow">
@@ -255,6 +260,24 @@ function renderTplDetail(){
   tplRestoreDraft();
   tplClearError();
   tplUpdateStamp();
+  /* 6 种原生协议模板（IEC101/104、BACnet、S7、MC、OPC UA）暂不支持页面编辑：
+     只读展示并保留后端原配置，防止套用 Modbus/DI 口径改写模板点位。 */
+  if(t._readonly){
+    const form = body.querySelector('.fp-form');
+    if(form){
+      const tip = document.createElement('div');
+      tip.className = 'fp-empty';
+      tip.textContent = '该协议模板来自网关现有配置，当前模板页暂不支持编辑，已只读展示并原样保留（不会修改后端模板）。';
+      form.prepend(tip);
+    }
+    body.querySelectorAll('input, select').forEach(el => { el.disabled = true; });
+    ['#tplAddPoint','#tplCopy','#tplDel','#tplSave'].forEach(sel => { const el = $(sel); if(el) el.disabled = true; });
+    body.querySelectorAll('#tplPtWrap button').forEach(el => { el.disabled = true; });
+  }
+}
+function tplReadonlyBlock(t){
+  if(t && t._readonly){ toast('该协议模板暂不支持页面编辑，已只读保护并原样保留'); return true; }
+  return false;
 }
 /* 模板计量类型联动：PT / CT 始终可填（与设备表单口径一致），综合变比实时显示 PT×CT；
    套用时只有目标设备为「电表」才应用建议变比（见 applyTemplate），非电表仅保留数值 */
@@ -365,6 +388,7 @@ function tplClearError(){
 /* 行内编辑保存：校验口径与「添加点位」一致，查重时排除自身 */
 function tplSaveRow(i){
   const t = tplById(tplCur);
+  if(tplReadonlyBlock(t)) return;
   const tr = $('#tplPtWrap tr[data-erow="' + i + '"]');
   const old = t && t.points[i];
   if(!t || !tr || !old){ tplEditIdx = -1; tplRefreshPoints(); return; }
@@ -509,6 +533,7 @@ function tplPointForm(t){
 function tplAddPointNow(){
   const t = tplById(tplCur);
   if(!t) return;
+  if(tplReadonlyBlock(t)) return;
   const name = $('#tplPtName').value.trim();
   if(!name){ tplShowError('点位名称不能为空', $('#tplPtName')); return; }
   if(t.points.some(p => p.name === name)){
@@ -658,6 +683,7 @@ function tplLeaveGuard(){
 function tplSaveMeta(){
   const t = tplById(tplCur);
   if(!t) return;
+  if(tplReadonlyBlock(t)) return;
   const f = tplFormData();
   if(!f.name){ tplShowError('模板名称不能为空', $('#tplBody [data-tk="name"]')); return; }
   if(!TPL_PROTOS.some(o => o.code === f.proto)){ tplShowError('协议不在支持范围内', $('#tplBody [data-tk="proto"]')); return; }
@@ -695,6 +721,7 @@ function tplSaveMeta(){
 function tplRemovePoint(i){
   const t = tplById(tplCur);
   if(!t || !t.points[i]) return;
+  if(tplReadonlyBlock(t)) return;
   const p = t.points[i];
   /* 正在行内编辑另一行时，整表重绘会把没保存的输入一起冲掉 —— 确认框里先讲清楚 */
   const editing = tplEditIdx >= 0 && tplEditIdx !== i ? t.points[tplEditIdx] : null;
@@ -710,6 +737,7 @@ function tplRemovePoint(i){
 function tplRemove(){
   const t = tplById(tplCur);
   if(!t) return;
+  if(tplReadonlyBlock(t)) return;
   const pending = tplHasPendingChanges() ? '\n\n注意：当前模板还有未保存的修改，删除后这些修改会一并丢失。' : '';
   if(!confirm(`确定删除模板「${t.name}」？已导入到设备的点位不受影响。${pending}`)) return;
   const i = pointTemplates.indexOf(t);
@@ -726,6 +754,7 @@ function tplRemove(){
 function tplCopyCurrent(){
   const src = tplById(tplCur);
   if(!src){ toast('请先选择一个模板'); return; }
+  if(tplReadonlyBlock(src)) return;
   if(tplHasPendingChanges()){
     const details = tplPendingDetails();
     if(!confirm('当前模板有未保存的修改（' + details + '）。复制将基于已保存内容，并放弃这些未保存修改。仍要继续吗？')) return;
@@ -773,6 +802,10 @@ function tplSaveFromDevice(devId){
   const id = devId || $('#tree .tree-row.dev.sel')?.dataset.dev;
   const meta = id && deviceMeta[id];
   if(!meta){ toast('请先选中一个设备'); return; }
+  if(typeof isNativeProto === 'function' && isNativeProto(meta.proto)){
+    toast('IEC101/104、BACnet、S7、MC、OPC UA 设备的点位模板暂不支持页面编辑');
+    return;
+  }
   const pts = devicePoints[id] || [];
   if(!pts.length){ toast('「' + meta.name + '」还没有点位，无法保存为模板'); return; }
   /* 序号按「第一个没被占用的」找：原来数「前缀匹配的个数 + 1」，
@@ -1091,6 +1124,10 @@ function applyTemplateToDevice(tpl, devId){
   const meta = deviceMeta[devId];
   const st = {added:0, dupName:0, dupAddr:0, bad:0, repid:0};
   if(!meta || !tpl) return st;
+  if((typeof isNativeProto === 'function' && isNativeProto(meta.proto)) || tpl._readonly){
+    toast('原生协议设备的点位模板暂不支持在页面应用（仅只读展示）');
+    return st;
+  }
   const list = devicePoints[devId] || (devicePoints[devId] = []);
   (tpl.points || []).forEach(tp => {
     const name = String(tp && tp.name || '').trim();
@@ -1143,6 +1180,11 @@ function tplApplyPicked(){
   const devId = tplPickDev;
   const meta = deviceMeta[devId];
   if(!meta){ toast('目标设备已不存在'); closeTplPicker(); return; }
+  if((typeof isNativeProto === 'function' && isNativeProto(meta.proto)) || tpl._readonly){
+    toast('原生协议设备 / 模板暂不支持在页面应用模板（仅只读展示）');
+    closeTplPicker();
+    return;
+  }
   const st = applyTemplateToDevice(tpl, devId);
   closeTplPicker();
   if(!st.added){ toast('没有可导入的点位' + tplStatNote(st)); return; }

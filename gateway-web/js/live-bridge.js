@@ -65,14 +65,30 @@
     }
     if(p === 'dlt645') return 'DL/T 645-2007';
     if(p === 'cjt188') return 'CJ/T 188-2018';
+    if(p === 'iec101') return 'IEC 101';
+    if(p === 'iec104') return 'IEC 104';
+    if(p === 'bacnet') return 'BACnet/IP';
+    if(p === 's7comm') return '西门子 S7';
+    if(p === 'mc') return '三菱 MC';
+    if(p === 'opcua') return 'OPC UA';
     return (bus && bus.protocol) || '未知协议';
   }
-  /* 后端协议字段（modbus/dlt645/cjt188）→ 前端测点列结构 code */
+  /* 协议 → 前端测点列结构 code（9 种协议各自独立） */
   function protocolCode(proto){
-    const p = String(proto || '').toLowerCase();
+    const p = String(proto || '').trim().toLowerCase();
     if(p === 'dlt645') return 'dlt645';
     if(p === 'cjt188') return 'cjt188';
+    if(p === 'iec101') return 'iec101';
+    if(p === 'iec104') return 'iec104';
+    if(p === 'bacnet') return 'bacnet';
+    if(p === 's7comm') return 's7comm';
+    if(p === 'mc') return 'mc';
+    if(p === 'opcua') return 'opcua';
+    if(typeof PROTO_ADAPTER !== 'undefined' && PROTO_ADAPTER[proto] && PROTO_ADAPTER[proto].code) return PROTO_ADAPTER[proto].code;
     return 'modbus';
+  }
+  function isNativeProtocolCode(p){
+    return ['iec101','iec104','bacnet','s7comm','mc','opcua'].indexOf(String(p || '').toLowerCase()) >= 0;
   }
   /* 字节序长写法（模板历史取值 big-endian / little-endian 等）→ 前端四字码 */
   function canonByteOrder(v){
@@ -83,10 +99,17 @@
     return 'ABCD';
   }
   function fallbackLabel(proto){
-    const p = String(proto || '').toLowerCase();
+    const p = String(proto || '').trim().toLowerCase();
     if(p === 'modbus') return 'Modbus RTU';
     if(p === 'dlt645') return 'DL/T 645-2007';
     if(p === 'cjt188') return 'CJ/T 188-2018';
+    if(p === 'iec101') return 'IEC 101';
+    if(p === 'iec104') return 'IEC 104';
+    if(p === 'bacnet') return 'BACnet/IP';
+    if(p === 's7comm') return '西门子 S7';
+    if(p === 'mc') return '三菱 MC';
+    if(p === 'opcua') return 'OPC UA';
+    if(typeof PROTO_ADAPTER !== 'undefined' && PROTO_ADAPTER[proto]) return proto;
     return proto || '未知协议';
   }
   function parityLabel(v){
@@ -155,10 +178,11 @@
   }
 
   /* 后端 PointConfig → 前端测点对象（字段对齐 js/model.js 的 P(...) 结构） */
-  function mapPoint(p, row){
+  function mapPoint(p, row, proto){
     const writable = p.writable === true;
     const perm = writable ? 'rw' : 'r';
-    const type = mapType(p.data_type);
+    const native = isNativeProtocolCode(proto);
+    const type = native ? asText(p.data_type) : mapType(p.data_type);
     const bw = mapByteWord(p.byte_order);
     const q = row ? mapQuality(row.quality, row.consecutive_failures) : 'GOOD';
     const qr = row && row.consecutive_failures >= 1 ? (row.consecutive_failures >= 3 ? 'timeout' : 'stale') : '';
@@ -178,14 +202,14 @@
       desc: desc,
       cmd: '—',
       wr: writable ? 'w' : 'r',
-      addr: addrOf(p),
+      addr: native ? (asText(p.address) || '—') : addrOf(p),
       byte: bw.byte,
       word: bw.word,
-      di: asText(p.data_id || '—') || '—',
+      di: native ? '—' : (asText(p.data_id || '—') || '—'),
       q: q,
       qr: qr,
       en: p.enabled !== false,
-      reg: regOf(p.function_code, type, perm),
+      reg: native ? '—' : regOf(p.function_code, type, perm),
       pid: asText(p.id),
       /* 后端 PointConfig 的采集 / 换算 / 报警 / 写入参数：回填到前端模型，抽屉可编辑并落盘 */
       interval: String(Number(p.interval) >= 1 ? Number(p.interval) : 1),
@@ -240,15 +264,33 @@
   }
 
   function buildChannels(buses, allPoints){
+    const seenDrvLabels = new Set();
     (buses || []).forEach((bus, idx) => {
       const key = asText(bus.port_name || ('bus-' + (idx + 1)));
       const label = protocolLabel(bus);
       const isTcp = !!bus.tcp_addr;
-      let ip = '', port = '';
+      let ip = '', port = '', endpoint = '', rack = '0', slot = '2';
       if(isTcp){
-        const m = String(bus.tcp_addr).match(/^([^:]+):(\d+)$/);
-        if(m){ ip = m[1]; port = m[2]; }
+        const raw = String(bus.tcp_addr).trim();
+        if(/^opc\.tcp:\/\//i.test(raw)){
+          endpoint = raw;
+          const em = raw.match(/^opc\.tcp:\/\/([^\s/:]+)(?::(\d+))?/i);
+          if(em){ ip = em[1]; port = em[2] || '4840'; }
+        }else{
+          const qi = raw.indexOf('?');
+          const base = qi >= 0 ? raw.slice(0, qi) : raw;
+          const q = qi >= 0 ? raw.slice(qi + 1) : '';
+          const m = base.match(/^([^:]+):(\d+)$/);
+          if(m){ ip = m[1]; port = m[2]; }
+          q.split('&').forEach(kv => {
+            const p = kv.split('=');
+            if(p[0] === 'rack' && p[1] !== undefined) rack = p[1];
+            if(p[0] === 'slot' && p[1] !== undefined) slot = p[1];
+          });
+        }
       }
+      const asduLen = bus.asdu_addr_len === 1 ? '1' : (bus.asdu_addr_len === 2 ? '2' : '');
+      const variant = asText(bus.variant || '');
       channelConfigs[key] = {
         proto: label, mode: isTcp ? 'network' : 'serial',
         name: key, label: key, enabled: '启用', drv: label, devices: 0,
@@ -260,20 +302,28 @@
           stop: String(bus.stop_bits === undefined || bus.stop_bits === null ? 1 : bus.stop_bits),
           flow: '无'
         },
-        network: { ip: ip, port: port, timeout: String(bus.timeout_ms === undefined || bus.timeout_ms === null ? 1000 : bus.timeout_ms), redIp: '', redPort: '' }
+        network: { ip: ip, port: port, endpoint: endpoint, rack: rack, slot: slot,
+          timeout: String(bus.timeout_ms === undefined || bus.timeout_ms === null ? 1000 : bus.timeout_ms), redIp: '', redPort: '' },
+        asduLen: asduLen, variant: variant, _origAsduLen: asduLen, _origVariant: variant
       };
       const cyc = Math.max(1, Math.round(minIntervalSeconds(allPoints, key) * 1000));
-      if(!driverConfigs[label]){
-        driverConfigs[label] = {
-          name: label, enabled: '启用', proto: label,
-          acq: {
-            cycle: String(cyc),
-            timeout: String(bus.timeout_ms === undefined || bus.timeout_ms === null ? 3000 : bus.timeout_ms),
-            retry: String(bus.retry_count === undefined || bus.retry_count === null ? 3 : bus.retry_count),
-            gap: String(bus.retry_delay_ms === undefined || bus.retry_delay_ms === null ? 1000 : bus.retry_delay_ms)
-          }
-        };
-      }else{
+      const drvSeed = {
+        cycle: String(cyc),
+        timeout: String(bus.timeout_ms === undefined || bus.timeout_ms === null ? 3000 : bus.timeout_ms),
+        retry: String(bus.retry_count === undefined || bus.retry_count === null ? 3 : bus.retry_count),
+        gap: String(bus.retry_delay_ms === undefined || bus.retry_delay_ms === null ? 1000 : bus.retry_delay_ms)
+      };
+      /* 首次遇到该协议驱动：始终用后端总线的超时/重试/帧间隔覆盖 JSON 预置默认值，
+         否则保存配置时会把后端真实采集参数改回默认值；同协议后续通道只合并更小采集周期。 */
+      if(!seenDrvLabels.has(label)){
+        seenDrvLabels.add(label);
+        if(!driverConfigs[label]){
+          driverConfigs[label] = { name: label, enabled: '启用', proto: label, acq: drvSeed };
+        }else{
+          driverConfigs[label].acq = drvSeed;
+          if(!driverConfigs[label].proto) driverConfigs[label].proto = label;
+        }
+      }else if(driverConfigs[label]){
         const acq = driverConfigs[label].acq;
         if(!Number(acq.cycle) || cyc < Number(acq.cycle)) acq.cycle = String(cyc);
       }
@@ -284,7 +334,7 @@
     deviceMeta[key] = meta;
     devicePoints[key] = (pts || []).map(p => {
       const pid = p && p.id ? asText(p.id) : '';
-      const pt = mapPoint(p, rowByPoint.get(p && p.id));
+      const pt = mapPoint(p, rowByPoint.get(p && p.id), meta.proto);
       /* 模板展开点位（不在 config.points 中）：live 模式下只读，编辑必须去「点位模板」页 */
       if(pid && !state.remotePointIds.has(pid)){
         state.expandedIds.add(pid);
@@ -347,6 +397,8 @@
     pointTemplates.length = 0;
     list.forEach((t, ti) => {
       const protoCodeVal = protocolCode(t.protocol);
+      const tplEditable = ['modbus','dlt645','cjt188'].indexOf(protoCodeVal) >= 0;
+      const tplNative = isNativeProtocolCode(protoCodeVal);
       const tplId = 'be:' + asText(t.name || ('tpl-' + (ti + 1)));
       state.templateRawById.set(tplId, t);
       const mtRaw = asText(t.meter_type || '');
@@ -358,6 +410,7 @@
         name: asText(t.name || ('模板 ' + (ti + 1))),
         vendor: asText(t.vendor), model: asText(t.model),
         proto: protoCodeVal,
+        _readonly: !tplEditable,
         meterType: meterTypeVal,
         pt: String(isFinite(tplPt) && tplPt > 0 ? tplPt : '1'),
         ct: String(isFinite(tplCt) && tplCt > 0 ? tplCt : '1'),
@@ -365,14 +418,16 @@
         defaultByteOrder: canonByteOrder(t.default_byte_order),
         note: asText(t.description || ''),
         points: (Array.isArray(t.points) ? t.points : []).map(pt => {
-          const type = mapType(pt.data_type);
+          const type = tplNative ? asText(pt.data_type) : mapType(pt.data_type);
           const hasAddr = pt.default_address !== null && pt.default_address !== undefined && isFinite(Number(pt.default_address));
           const descRaw = asText(pt.description || '');
           return {
             name: asText(pt.name),
-            addr: hasAddr ? (typeof hex4 === 'function' ? hex4(Number(pt.default_address)) : (String(pt.default_address) + 'H')) : '—',
-            di: asText(pt.data_id || '—') || '—',
-            reg: regOf(pt.function_code, type, 'r'),
+            addr: tplNative
+              ? (asText(pt.address) || (hasAddr ? String(pt.default_address) : '—'))
+              : (hasAddr ? (typeof hex4 === 'function' ? hex4(Number(pt.default_address)) : (String(pt.default_address) + 'H')) : '—'),
+            di: tplNative ? '—' : (asText(pt.data_id || '—') || '—'),
+            reg: tplNative ? '—' : regOf(pt.function_code, type, 'r'),
             type: type,
             scale: String(pt.scale === undefined || pt.scale === null ? 1 : pt.scale),
             unit: asText(pt.unit),
@@ -818,18 +873,29 @@
     return 'none';
   }
   function backendProtoInfo(label, fallback){
-    const s = String(label || '');
-    if(/^Modbus\s*TCP/i.test(s)) return { protocol: 'modbus', modbus_mode: 'rtu' };
+    const s = String(label || '').trim();
+    if(typeof PROTO_ADAPTER !== 'undefined' && PROTO_ADAPTER[s] && PROTO_ADAPTER[s].code){
+      const a = PROTO_ADAPTER[s];
+      if(a.code === 'modbus') return { protocol: 'modbus', modbus_mode: a.backend === 'modbus' && /ASCII/i.test(s) ? 'ascii' : 'rtu' };
+      return { protocol: a.backend || a.code };
+    }
     if(/^Modbus\s*ASCII/i.test(s)) return { protocol: 'modbus', modbus_mode: 'ascii' };
     if(/^Modbus/i.test(s)) return { protocol: 'modbus', modbus_mode: 'rtu' };
     if(/^DL\/T\s*645/i.test(s)) return { protocol: 'dlt645' };
     if(/^CJ\/T\s*188/i.test(s)) return { protocol: 'cjt188' };
+    if(/^IEC\s*101|^IEC\s*60870-5-101/i.test(s)) return { protocol: 'iec101' };
+    if(/^IEC\s*104|^IEC\s*60870-5-104/i.test(s)) return { protocol: 'iec104' };
+    if(/^BACnet/i.test(s)) return { protocol: 'bacnet' };
+    if(/^西门子|^S7/i.test(s)) return { protocol: 's7comm' };
+    if(/^三菱|^MC/i.test(s)) return { protocol: 'mc' };
+    if(/^OPC\s*UA/i.test(s)) return { protocol: 'opcua' };
     return { protocol: fallback || 'modbus' };
   }
   function emptyTemplateName(proto){
     if(proto === 'cjt188') return '空模板_CJT188';
     if(proto === 'dlt645') return '空模板_DLT645';
-    return '空模板_Modbus';
+    if(proto === 'modbus') return '空模板_Modbus';
+    return '空模板_' + String(proto || '').toUpperCase();
   }
   function backendDataTypeOf(frontType, remoteDt){
     if(remoteDt && mapType(remoteDt) === frontType) return remoteDt;
@@ -886,21 +952,68 @@
       bus.port_name = id;
       const info = backendProtoInfo(c.proto, src.protocol);
       bus.protocol = info.protocol;
-      if(info.protocol === 'modbus'){
+      const proto = info.protocol;
+      const net = c.network || {};
+      /* 前端已适配 9 种协议：按表单写回；未知协议仍原样透传，绝不改写 tcp_addr / 协议专属字段 */
+      const adapted = ['modbus','dlt645','cjt188','iec101','iec104','bacnet','s7comm','mc','opcua'].indexOf(proto) >= 0;
+      if(!adapted && src.port_name){
+        outBuses.push(bus);
+        return;
+      }
+      if(proto === 'modbus'){
         bus.modbus_mode = info.modbus_mode || 'rtu';
         if(src.variant !== undefined && src.variant !== null && src.variant !== '') bus.variant = bus.modbus_mode;
         if(c.mode === 'network'){
-          const n = c.network || {};
-          bus.tcp_addr = (n.ip && n.port) ? (String(n.ip) + ':' + String(n.port)) : (src.tcp_addr || null);
+          bus.tcp_addr = (net.ip && net.port) ? (String(net.ip) + ':' + String(net.port)) : (src.tcp_addr || null);
         }else{
           bus.tcp_addr = null;
         }
-      }else{
+      }else if(proto === 'dlt645' || proto === 'cjt188' || proto === 'iec101'){
         bus.tcp_addr = null;
-        if(info.protocol === 'dlt645' && !bus.dlt645_version) bus.dlt645_version = '2007';
+        if(proto === 'dlt645' && !bus.dlt645_version) bus.dlt645_version = '2007';
+      }else{
+        /* 网络型原生协议：按协议拼装 tcp_addr，并保留各自协议专属字段 */
+        if(proto === 'opcua'){
+          const ep = asText(net.endpoint).trim();
+          bus.tcp_addr = ep || src.tcp_addr || null;
+          /* OPC UA 的 opcua 认证/安全配置未在前端表单暴露：沿用 src 克隆值 */
+        }else{
+          const host = asText(net.ip).trim();
+          const port = asText(net.port).trim();
+          if(host && port){
+            if(proto === 's7comm'){
+              const rack = (net.rack === undefined || net.rack === null || net.rack === '') ? '0' : String(net.rack).trim();
+              const slot = (net.slot === undefined || net.slot === null || net.slot === '') ? '2' : String(net.slot).trim();
+              bus.tcp_addr = host + ':' + port + '?rack=' + rack + '&slot=' + slot;
+            }else{
+              bus.tcp_addr = host + ':' + port;
+            }
+          }else{
+            bus.tcp_addr = src.tcp_addr || null;
+          }
+        }
+        if(proto === 'iec104'){
+          const curAsdu = c.asduLen === undefined ? (c._origAsduLen || '') : String(c.asduLen);
+          const origAsdu = c._origAsduLen || '';
+          if(src.port_name && curAsdu === origAsdu){
+            /* 未改动：保留后端原值（null 表示默认 2 字节） */
+          }else if(curAsdu === '1' || curAsdu === '2'){
+            bus.asdu_addr_len = Number(curAsdu);
+          }else{
+            bus.asdu_addr_len = null;
+          }
+        }
+        if(proto === 'mc'){
+          const curVar = c.variant === undefined ? (c._origVariant || '') : String(c.variant);
+          const origVar = c._origVariant || '';
+          if(src.port_name && curVar === origVar){
+            /* 未改动：保持后端原值 */
+          }else{
+            bus.variant = curVar || '3e';
+          }
+        }
       }
       const ser = c.serial || {};
-      const net = c.network || {};
       bus.baud_rate = Number(ser.baud) || Number(src.baud_rate) || 9600;
       bus.parity = reverseParity(ser.parity);
       bus.data_bits = Number(ser.data) || Number(src.data_bits) || 8;
@@ -1059,7 +1172,14 @@
         pt.alarm_low = p.alarmLo === undefined ? (rp ? rp.alarm_low : null) : optNum(p.alarmLo, null);
         pt.write_min = p.writeMin === undefined ? (rp ? rp.write_min : null) : optNum(p.writeMin, null);
         pt.write_max = p.writeMax === undefined ? (rp ? rp.write_max : null) : optNum(p.writeMax, null);
-        pt.data_type = backendDataTypeOf(p.type, rp && rp.data_type);
+        const nativeP = isNativeProtocolCode(bproto);
+        if(nativeP){
+          /* 原生协议：data_type 直接使用协议原生字符串；空串表示默认（不写 null 之外的猜测值） */
+          if(p.type === undefined) pt.data_type = rp ? (rp.data_type === undefined ? null : rp.data_type) : null;
+          else pt.data_type = String(p.type).trim() === '' ? null : String(p.type).trim();
+        }else{
+          pt.data_type = backendDataTypeOf(p.type, rp && rp.data_type);
+        }
         pt.byte_order = backendByteOrderOf(p.byte, p.word, rp && rp.byte_order);
         if(bproto === 'modbus'){
           const addrN = (typeof addrNum === 'function') ? addrNum(p.addr) : null;
@@ -1080,6 +1200,22 @@
             else pt.function_code = 3;
             pt.writable = permNow === 'rw';
           }
+        }else if(nativeP){
+          /* IEC101/104、BACnet、S7、MC、OPC UA：address 为协议原生地址；data_id / address_num 不参与寻址 */
+          const rawAddr = (p.addr === undefined || p.addr === null) ? '' : asText(p.addr).trim();
+          if(rawAddr && rawAddr !== '—') pt.address = rawAddr;
+          else if(rp) pt.address = (rp.address === undefined ? null : rp.address);
+          else pt.address = '';
+          pt.data_id = rp ? (rp.data_id === undefined ? null : rp.data_id) : null;
+          pt.address_num = (rp && rp.address_num !== undefined) ? rp.address_num : null;
+          pt.function_code = (rp && rp.function_code !== undefined) ? rp.function_code : null;
+          pt.writable = (p.perm === 'rw' || p.perm === 'w');
+          if(!rp){
+            pt.slave_id = null;
+            pt.register_count = null;
+            pt.aggregation = null;
+            pt.modbus_register = null;
+          }
         }else{
           const di = (p.di && p.di !== '—') ? asText(p.di) : (rp && rp.data_id) || null;
           pt.data_id = di;
@@ -1095,16 +1231,18 @@
         if(rp && bproto === 'modbus' && (rp.address_num !== pt.address_num || rp.function_code !== pt.function_code)){
           pt.address = modbusDisplayAddr(pt.function_code, pt.address_num);
         }
-        if(!rp){
+        if(!rp && bproto === 'modbus'){
           const devAddr = (dev && dev.address) || (meta.addr !== '—' ? asText(meta.addr) : '');
-          if(bproto === 'modbus'){
-            const sn = Number((dev && dev.slave_id !== null && dev.slave_id !== undefined) ? dev.slave_id : devAddr);
-            pt.slave_id = (Number.isInteger(sn) && sn >= 1 && sn <= 247) ? sn : 1;
-            pt.address = modbusDisplayAddr(pt.function_code, pt.address_num);
-          }else{
-            pt.address = devAddr || '1';
-            pt.slave_id = null;
-          }
+          const sn = Number((dev && dev.slave_id !== null && dev.slave_id !== undefined) ? dev.slave_id : devAddr);
+          pt.slave_id = (Number.isInteger(sn) && sn >= 1 && sn <= 247) ? sn : 1;
+          pt.address = modbusDisplayAddr(pt.function_code, pt.address_num);
+          pt.register_count = p.type === 'Float' ? 2 : 1;
+          pt.aggregation = null;
+          pt.modbus_register = null;
+        }else if(!rp && !nativeP){
+          const devAddr = (dev && dev.address) || (meta.addr !== '—' ? asText(meta.addr) : '');
+          pt.address = devAddr || '1';
+          pt.slave_id = null;
           pt.register_count = p.type === 'Float' ? 2 : 1;
           pt.aggregation = null;
           pt.modbus_register = null;
@@ -1340,11 +1478,18 @@
   function planTemplateOps(){
     const ops = [];
     const currentIds = new Set(pointTemplates.map(t => t.id));
+    const tplEditable = proto => ['modbus','dlt645','cjt188'].indexOf(protocolCode(proto)) >= 0;
     state.templateRawById.forEach((raw, id) => {
-      if(!currentIds.has(id)) ops.push({ type: 'template.delete', name: asText(raw.name) });
+      if(!currentIds.has(id)){
+        /* 6 种原生协议模板不在页面编辑范围内：前端即使移除也原样保留后端模板 */
+        if(!tplEditable(raw && raw.protocol)) return;
+        ops.push({ type: 'template.delete', name: asText(raw.name) });
+      }
     });
     pointTemplates.forEach(t => {
       const raw = state.templateRawById.get(t.id) || null;
+      /* 已有原生协议模板只读透传：不规划保存/改名，由页面禁用编辑入口 */
+      if(raw && !tplEditable(raw.protocol)) return;
       let desired;
       try{ desired = buildDesiredTemplate(t, raw); }
       catch(err){ ops.push({ type: 'error', msg: err.message }); return; }

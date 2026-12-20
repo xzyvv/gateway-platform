@@ -132,9 +132,12 @@
     const ths = $$('#pointHead th');
     /* 按表头文本定位：静态骨架表头（少「是否启用 / 质量戳」两列）与动态表头列数不同，纯索引会打错列 */
     const idx = txt => ths.findIndex(th => th.textContent.replace(/[▾\s]/g, '') === txt);
+    const native = typeof isNativeProto === 'function' && isNativeProto(curProto);
     const spots = [['是否启用','en'], ['字节序','byte'], ['字序','word'], ['数据类型','type'],
       ['有效倍率','scale'], ['读写权限','perm']]
-      .map(x => ({kind:x[1], i:idx(x[0])})).filter(x => x.i >= 0);
+      .map(x => ({kind:x[1], i:idx(x[0])})).filter(x => x.i >= 0)
+      /* 原生协议的数据类型是协议原生字符串，不能套用 Modbus 四类就地转换；请在右侧属性抽屉修改 */
+      .filter(x => !(native && ['type','byte','word'].indexOf(x.kind) >= 0));
     if(!spots.length) return;
     spots.forEach(x => markHead(ths[x.i], x.kind));
     $$('#pointRows tr[data-dev]').forEach(tr => {

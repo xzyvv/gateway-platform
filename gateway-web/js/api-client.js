@@ -139,6 +139,28 @@
     }
   }
 
+  /* 前端请求统一超时：普通接口 15s，整包配置保存/校验 60s，文本 / 文件下载 60s。
+     超时通过 AbortController 中断 fetch 及响应体读取，避免网关半开连接让界面永久挂起。 */
+  const DEFAULT_TIMEOUT_MS = 15000;
+  const CONFIG_TIMEOUT_MS = 60000;
+  const DOWNLOAD_TIMEOUT_MS = 60000;
+  function isAbortError(err){
+    return !!err && (err.name === 'AbortError' || err.code === 20 || (err.cause && err.cause.name === 'AbortError'));
+  }
+  function timeoutError(ms){
+    const secs = Math.max(1, Math.round(ms / 1000));
+    return new GwApiError(0, { code:'E_TIMEOUT', message:`请求超时（${secs} 秒），请检查网关连接后重试` });
+  }
+  function startTimeout(ms){
+    const ctl = new AbortController();
+    const timer = setTimeout(() => { try{ ctl.abort(); }catch(e){} }, ms);
+    return { signal: ctl.signal, clear(){ clearTimeout(timer); } };
+  }
+  function timeoutOf(options, fallback){
+    const n = options && Number(options.timeoutMs);
+    return Number.isFinite(n) && n > 0 ? n : fallback;
+  }
+
   /* 后端统一信封：成功 {code:0,message:'success',data:<原 body>}；错误 {code:<数字>,message,error}。
      登录端点豁免信封，返回裸 {token}。 */
   function isEnvelope(body){
@@ -168,20 +190,29 @@
       if(token) headers['Authorization'] = 'Bearer ' + token;
       if(options.revision !== undefined && options.revision !== null) headers['If-Match'] = String(options.revision);
       if(options.headers) Object.assign(headers, options.headers);
-      let res;
+      const isConfigWrite = method === 'POST' && (path === '/config' || path === '/config/validate');
+      const timeoutMs = timeoutOf(options, isConfigWrite ? CONFIG_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
+      const guard = startTimeout(timeoutMs);
+      let res, raw = null;
       try{
         res = await fetch(API_BASE + path, {
           method: method,
           headers: headers,
           credentials: 'same-origin',
-          body: body === undefined ? undefined : JSON.stringify(body)
+          body: body === undefined ? undefined : JSON.stringify(body),
+          signal: guard.signal
         });
+        if(res.status !== 204){
+          raw = await res.json().catch(err => {
+            if(isAbortError(err)) throw err;
+            return null;
+          });
+        }
       }catch(err){
+        if(isAbortError(err)) throw timeoutError(timeoutMs);
         throw new GwApiError(0, { code:'E_NETWORK', message:'后端不可达：' + (err && err.message ? err.message : '网络错误') });
-      }
-      let raw = null;
-      if(res.status !== 204){
-        raw = await res.json().catch(() => null);
+      }finally{
+        guard.clear();
       }
       const env = unwrapEnvelope(raw);
       const unauthorized = res.status === 401 || (env.envelope && raw && raw.code === 8000);
@@ -282,17 +313,25 @@
       return this.request('GET', '/diagnostics/trend' + query(p));
     },
     /* 纯文本端点（metrics / 日志下载）：后端豁免信封与 JSON 解析 */
-    async requestText(method, path){
+    async requestText(method, path, options){
       const headers = { 'Accept': 'text/plain, */*' };
       const token = readToken();
       if(token) headers['Authorization'] = 'Bearer ' + token;
-      let res;
+      const timeoutMs = timeoutOf(options, DOWNLOAD_TIMEOUT_MS);
+      const guard = startTimeout(timeoutMs);
+      let res, text = '';
       try{
-        res = await fetch(API_BASE + path, { method: method, headers: headers, credentials: 'same-origin' });
+        res = await fetch(API_BASE + path, { method: method, headers: headers, credentials: 'same-origin', signal: guard.signal });
+        text = await res.text().catch(err => {
+          if(isAbortError(err)) throw err;
+          return '';
+        });
       }catch(err){
+        if(isAbortError(err)) throw timeoutError(timeoutMs);
         throw new GwApiError(0, { code:'E_NETWORK', message:'后端不可达：' + (err && err.message ? err.message : '网络错误') });
+      }finally{
+        guard.clear();
       }
-      const text = await res.text().catch(() => '');
       if(res.status === 401){
         window.dispatchEvent(new CustomEvent('gw:unauthorized', { detail:{ path:path } }));
         throw new GwApiError(401, { code:8000, message:'未登录或登录已过期' });
@@ -305,26 +344,36 @@
       return text;
     },
     /* 二进制 / 带响应头的下载（历史 CSV、日志归档）：必须带 Bearer，不能用裸 <a href> 泄露 token */
-    async requestBlob(method, path){
+    async requestBlob(method, path, options){
       const headers = { 'Accept': '*/*' };
       const token = readToken();
       if(token) headers['Authorization'] = 'Bearer ' + token;
-      let res;
+      const timeoutMs = timeoutOf(options, DOWNLOAD_TIMEOUT_MS);
+      const guard = startTimeout(timeoutMs);
+      let res, blob = null, errBody = null;
       try{
-        res = await fetch(API_BASE + path, { method: method, headers: headers, credentials: 'same-origin' });
+        res = await fetch(API_BASE + path, { method: method, headers: headers, credentials: 'same-origin', signal: guard.signal });
+        if(res.status !== 401 && !res.ok){
+          try{ errBody = await res.json(); }catch(err){
+            if(isAbortError(err)) throw err;
+            errBody = { message:'HTTP ' + res.status };
+          }
+        }else if(res.ok){
+          blob = await res.blob();
+        }
       }catch(err){
+        if(isAbortError(err)) throw timeoutError(timeoutMs);
         throw new GwApiError(0, { code:'E_NETWORK', message:'后端不可达：' + (err && err.message ? err.message : '网络错误') });
+      }finally{
+        guard.clear();
       }
       if(res.status === 401){
         window.dispatchEvent(new CustomEvent('gw:unauthorized', { detail:{ path:path } }));
         throw new GwApiError(401, { code:8000, message:'未登录或登录已过期' });
       }
       if(!res.ok){
-        let raw = null;
-        try{ raw = await res.json(); }catch(e){ raw = { message:'HTTP ' + res.status }; }
-        throw new GwApiError(res.status, raw);
+        throw new GwApiError(res.status, errBody || { message:'HTTP ' + res.status });
       }
-      const blob = await res.blob();
       const outHeaders = {};
       res.headers.forEach((v, k) => { outHeaders[String(k).toLowerCase()] = v; });
       let filename = '';

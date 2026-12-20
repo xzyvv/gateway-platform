@@ -149,12 +149,38 @@ function markVirtError(msg){
   box.textContent = msg || '';
   box.style.display = msg ? '' : 'none';
 }
+/* 6 种原生协议的抽屉地址校验：格式按协议做最小约束，重复按忽略大小写后精确比较 */
+function nativeAddrLabelOf(proto){
+  const a = (typeof protoAdapterMeta === 'function' ? protoAdapterMeta(proto) : {});
+  return a.addrLabel || '协议地址';
+}
+function checkNativeAddr(devId, proto, raw, excludeName){
+  const addr = String(raw == null ? '' : raw).trim();
+  const label = nativeAddrLabelOf(proto);
+  if(!addr || addr === '—') return {err:'请填写' + label};
+  if(proto === 'iec101' || proto === 'iec104'){
+    if(!/^\d+$/.test(addr) || Number(addr) > 16777215) return {err:label + '必须是 0 ~ 16777215 的十进制整数'};
+  }else if(proto === 's7comm'){
+    if(!/^[A-Za-z0-9_.:-]+$/.test(addr)) return {err:'PLC 地址格式示例：DB1.DBD0 / MW10 / I0.0'};
+  }else if(proto === 'bacnet'){
+    if(!/^[A-Za-z0-9_-]+:\d+$/.test(addr)) return {err:'对象地址格式示例：analog-input:1（对象类型:实例号）'};
+  }else if(proto === 'mc'){
+    if(!/^[A-Za-z0-9.]+$/.test(addr)) return {err:'软元件地址示例：D100 / M10 / ZR1000'};
+  }else if(proto === 'opcua'){
+    if(/\s/.test(addr)) return {err:'Node ID 不能包含空白字符，如 ns=2;s=Temperature'};
+  }
+  const key = addr.toLowerCase();
+  const hit = (devicePoints[devId] || []).find(p => !p.virt && p.name !== excludeName
+    && String(p.addr || '').trim().toLowerCase() === key);
+  if(hit) return {err:'地址「' + addr + '」与测点「' + hit.name + '」重复'};
+  return {ok:true, addr:addr};
+}
 /* 虚拟点位与普通点位的字段组切换：虚拟时隐藏数据类型 / 寄存器地址 / 倍率 / 权限 */
-function applyVirtFields(on){
+function applyVirtFields(on, currentType){
   const box = $('#dVirt'); if(!box) return;
   box.style.display = on ? '' : 'none';
   $$('.virt-hide').forEach(el => { el.style.display = on ? 'none' : ''; });
-  if(!on) applyProtoFields(curProto);   /* 还原 Modbus / 仪表字段各自的原生显隐 */
+  if(!on) applyProtoFields(curProto, currentType);   /* 还原 Modbus / 仪表 / 原生协议字段各自的原生显隐 */
 }
 /* 源寄存器行：一行一个 16 位寄存器，按顺序即 R1、R2… */
 function renderVirtSrcs(srcs){
@@ -340,11 +366,18 @@ function saveDrawer(){
   if(p.virt){ saveVirtDrawer(p, tr.dataset.dev, +tr.dataset.i); return; }
   const permMap = {'读写':'rw','只读':'r','只写':'w'};
   const devId = tr.dataset.dev, i = +tr.dataset.i;
+  const protoCode = (deviceMeta[devId] && deviceMeta[devId].proto) || curProto;
+  const native = typeof isNativeProto === 'function' && isNativeProto(protoCode);
   const reg = $('#dReg').value, addr = $('#dAddr').value;
-  /* 先校验再落库：地址格式 + 同设备同寄存器类型不重复（排除测点自身） */
-  if(curProto === 'modbus'){
+  let natAddr = '';
+  /* 先校验再落库：Modbus 查寄存器地址；6 种原生协议查协议原生地址；仪表沿用 DI（不在此校验） */
+  if(protoCode === 'modbus'){
     const err = checkRegAddr(devId, reg, addr, p.name);
     if(err){ toast(err); markAddrError(true, err); return; }
+  }else if(native){
+    const chk = checkNativeAddr(devId, protoCode, $('#dNatAddr').value, p.name);
+    if(chk.err){ toast(chk.err); markAddrError(true, chk.err); return; }
+    natAddr = chk.addr;
   }
   markAddrError(false);
   /* 测点 ID 同样先校验：重复 / 非法编号会让上送报文出现两个同号测点 */
@@ -363,11 +396,11 @@ function saveDrawer(){
     /* 描述是纯可选字段：留空就存空字符串，不保留旧值、不回退占位文案 */
     desc: $('#dDesc').value.trim(),
     type: $('#dType').value,
-    reg: reg,
-    addr: parseAddr(addr),
-    byte: $('#dByte').value,
-    word: $('#dWord').value,
-    di: $('#dDi').value.trim(),
+    reg: native ? p.reg : reg,
+    addr: native ? natAddr : parseAddr(addr),
+    byte: native ? p.byte : $('#dByte').value,
+    word: native ? p.word : $('#dWord').value,
+    di: native ? p.di : $('#dDi').value.trim(),
     scale: $('#dScale').value.trim(),
     en: $('#dEnabled').value === '0' ? false : true,
     perm: permMap[$('#dPerm').value] || p.perm
@@ -400,16 +433,19 @@ function flashSavedRow(tr){
 }
 /* 地址输入框的错误态：红边框 + 下方一行提示（重复/非法时标出，用户不用看 toast 才知道哪里错） */
 function markAddrError(on, msg){
-  const inp = $('#dAddr'); if(!inp) return;
+  const nat = (typeof isNativeProto === 'function') && isNativeProto(curProto);
+  const inp = nat ? $('#dNatAddr') : $('#dAddr'); if(!inp) return;
   inp.classList.toggle('bad', !!on);
+  const other = nat ? $('#dAddr') : $('#dNatAddr');
+  if(other) other.classList.remove('bad');
   let tip = $('#dAddrTip');
   if(!tip){
     tip = document.createElement('div');
     tip.id = 'dAddrTip';
     tip.className = 'd-err';
-    inp.parentNode.appendChild(tip);
   }
-  tip.textContent = on ? (msg || '寄存器地址不合法或与已有测点重复') : '';
+  if(tip.parentNode !== inp.parentNode) inp.parentNode.appendChild(tip);
+  tip.textContent = on ? (msg || (nat ? nativeAddrLabelOf(curProto) + '不合法或与已有测点重复' : '寄存器地址不合法或与已有测点重复')) : '';
 }
 /* 提交草稿测点：把表单值转成正式测点并写入数据模型 */
 function commitPendingPoint(){
@@ -453,10 +489,17 @@ function commitPendingPoint(){
     return;
   }
   const permMap = {'读写':'rw','只读':'r','只写':'w'};
-  /* 先校验再落库：同设备同寄存器类型的地址不能重复（草稿未落库，所以不排除任何已有测点） */
-  if(deviceMeta[pp.devId]?.proto === 'modbus'){
+  const draftProto = (deviceMeta[pp.devId] && deviceMeta[pp.devId].proto) || curProto;
+  const draftNative = typeof isNativeProto === 'function' && isNativeProto(draftProto);
+  let draftNatAddr = '';
+  /* 先校验再落库：草稿未落库，所以不排除任何已有测点 */
+  if(draftProto === 'modbus'){
     const err = checkRegAddr(pp.devId, $('#dReg').value, $('#dAddr').value, null);
     if(err){ toast(err); markAddrError(true, err); return; }
+  }else if(draftNative){
+    const chk = checkNativeAddr(pp.devId, draftProto, $('#dNatAddr').value, null);
+    if(chk.err){ toast(chk.err); markAddrError(true, chk.err); return; }
+    draftNatAddr = chk.addr;
   }
   markAddrError(false);
   const p = P(
@@ -467,10 +510,13 @@ function commitPendingPoint(){
     $('#dScale').value.trim() || '1',
     permMap[$('#dPerm').value] || 'r',
     $('#dDesc').value.trim(),
-    { addr: parseAddr($('#dAddr').value), di: $('#dDi').value.trim(),
-      byte: $('#dByte').value, word: $('#dWord').value }
+    draftNative
+      ? { addr: draftNatAddr, reg: '—' }
+      : { addr: parseAddr($('#dAddr').value), di: $('#dDi').value.trim(),
+          byte: $('#dByte').value, word: $('#dWord').value }
   );
-  p.reg = $('#dReg').value;
+  if(draftNative){ p.reg = '—'; p.di = '—'; p.byte = '大端'; p.word = '高字在前'; }
+  else p.reg = $('#dReg').value;
   p.en  = $('#dEnabled').value === '0' ? false : true;
   /* 测点 ID：留空自动编号；与地址校验分开，便于精确定位是哪一项有问题 */
   const nPid = $('#dPid').value.trim() || nextPid(pp.devId);
@@ -576,13 +622,17 @@ function addPoint(devId){
   }
   const list = devicePoints[id] || (devicePoints[id] = []);
   const n = list.length + 1;
-  /* 自动分配地址 / 数据标识，避免新测点是一行全是 '—' 的空壳 */
+  const native = typeof isNativeProto === 'function' && isNativeProto(m.proto);
+  const a = typeof protoAdapterMeta === 'function' ? protoAdapterMeta(m.proto) : {};
+  /* 自动分配地址 / 数据标识，避免新测点是一行全是 '—' 的空壳；原生协议由用户按协议填写地址 */
   const opt = m.proto === 'modbus'
     ? {addr: nextModbusAddr(list)}
-    : {di: nextDI(list, m.proto)};
+    : (native ? {addr: ''} : {di: nextDI(list, m.proto)});
   /* 草稿态：先只填表单，**不写入数据模型**；点「保存」才真正新增，取消则丢弃 */
   const name = `新建测点 ${n}`;
-  const draft = P(name,'—','—','Word','1','r','',opt);
+  const draftType = native ? (a.dataTypeDefault || '') : 'Word';
+  const draft = P(name,'—','—',draftType,'1','r','',opt);
+  if(native){ draft.reg = '—'; draft.addr = ''; draft.di = '—'; }
   /* 草稿先给一个建议 ID（未占用），用户可在抽屉里改 */
   draft.pid = nextPid(id);
   pendingPoint = {devId:id, name, desc:draft.desc, pid:draft.pid};
@@ -797,11 +847,11 @@ function fillDrawer(p){
   markPidError(false);
   $('#dUnit').value = p.unit;
   $('#dDesc').value = p.desc ?? '';
-  $('#dType').value = p.type;
   /* 寄存器类型：白名单外的旧值（英文格式等）回落到按类型+权限推导，避免下拉显示空白 */
   const regSel = $('#dReg');
   regSel.value = REG_TYPES.indexOf(p.reg) >= 0 ? p.reg : regTypeOf(p.type, p.perm);
   $('#dAddr').value = showAddr(p.addr);
+  $('#dNatAddr').value = (p.addr === '—' ? '' : String(p.addr ?? ''));
   $('#dByte').value = p.byte;
   $('#dWord').value = p.word;
   $('#dDi').value = p.di;
@@ -822,9 +872,11 @@ function fillDrawer(p){
   $('#dAlarmLo').value = txt(p.alarmLo);
   $('#dWriteMin').value = txt(p.writeMin);
   $('#dWriteMax').value = txt(p.writeMax);
-  /* 虚拟点位：切字段组并回填 源寄存器 / 公式（普通点位则收起虚拟区、还原协议字段） */
-  applyVirtFields(!!p.virt);
+  /* 原生协议 / 基础协议的数据类型下拉按协议重建（虚拟点位固定基础类型） */
+  applyVirtFields(!!p.virt, p.type);
   if(p.virt){
+    setDrawerTypeOptions('modbus', p.type);
+    $('#dType').value = p.type;
     markVirtError('');
     $('#dVirtExpr').value = p.expr || '';
     renderVirtSrcs(p.srcs || []);

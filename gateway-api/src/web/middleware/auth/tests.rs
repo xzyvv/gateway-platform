@@ -227,6 +227,12 @@ fn sensitive_read_device_health_paths() {
     assert!(is_sensitive_read_path("/api/point-tools/virtual"));
     assert!(is_sensitive_read_path("/api/point-tools/offset"));
     assert!(is_sensitive_read_path("/api/point-tools/clone/devices"));
+    // 回收站含完整软删除点位定义，与点位导出 / 配置同源，匿名只读模式下必须鉴权
+    assert!(is_sensitive_read_path("/api/point-trash"));
+    assert!(is_sensitive_read_path("/api/point-trash/"));
+    assert!(is_sensitive_read_path("/api/point-trash/pt-01"));
+    // 相邻路径不得误伤
+    assert!(!is_sensitive_read_path("/api/point-trashx"));
 }
 
 /// P0-10：协议诊断（有总线副作用）匿名读模式下也必须鉴权。

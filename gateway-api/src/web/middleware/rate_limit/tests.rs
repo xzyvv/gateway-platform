@@ -66,9 +66,19 @@ fn client_ip_direct_connection_ignores_xff() {
 }
 
 #[test]
-fn client_ip_loopback_peer_adopts_xff_first_hop() {
+fn client_ip_loopback_peer_adopts_xff_rightmost_hop() {
+    // 常见反代用 $proxy_add_x_forwarded_for：客户端伪造值在左，真实客户端 IP 在右
     let ip = client_ip(sock("127.0.0.1"), Some("203.0.113.7, 10.0.0.1")).expect("some");
+    assert_eq!(ip.to_string(), "10.0.0.1");
+}
+
+#[test]
+fn client_ip_loopback_peer_ignores_spoofed_left_hops() {
+    // 客户端在左侧伪造随机 IP 时，只取反代追加的最右一跳，无法轮换 IP 绕过限流
+    let ip = client_ip(sock("127.0.0.1"), Some("198.51.100.66, 203.0.113.7")).expect("some");
     assert_eq!(ip.to_string(), "203.0.113.7");
+    let ip2 = client_ip(sock("127.0.0.1"), Some("1.1.1.1, 2.2.2.2, 203.0.113.7")).expect("some");
+    assert_eq!(ip2.to_string(), "203.0.113.7");
 }
 
 #[test]

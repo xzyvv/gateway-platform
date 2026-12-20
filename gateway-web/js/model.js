@@ -4,14 +4,38 @@ function setChMode(mode, proto){
   if(proto) curChProto = proto;
 }
 
-/* 协议—通道适配表：只允许原生适配的通道类型，网口侧不支持的协议只能经透传 / 网关转换 */
+/* 协议—通道适配表：覆盖后端全部 9 种南向协议。
+   code = 前端测点列 / 校验使用的协议 code；backend = 后端 buses[].protocol 取值。 */
 const PROTO_ADAPTER = {
-  'Modbus RTU': {serial:true,  network:false, media:'RS485 / 232',   net:'RTU over TCP 透传'},
-  'Modbus ASCII':{serial:true,  network:false, media:'RS485 / 232',   net:'ASCII over TCP 透传'},
-  'Modbus TCP': {serial:false, network:true,  media:'—',             net:'MBAP 头 + PDU'},
-  'DL/T 645-2007':   {serial:true,  network:false, media:'RS485 / 红外',  net:'透传 / 网关转换'},
-  'CJ/T 188-2018':   {serial:true,  network:false, media:'RS485 / M-Bus', net:'透传 / 网关转换'}
+  'Modbus RTU': {serial:true,  network:false, media:'RS485 / 232',   net:'RTU over TCP 透传', code:'modbus', backend:'modbus', defaultPort:'502', defaultTimeoutMs:'1000'},
+  'Modbus ASCII':{serial:true,  network:false, media:'RS485 / 232',   net:'ASCII over TCP 透传', code:'modbus', backend:'modbus', defaultPort:'502', defaultTimeoutMs:'1000'},
+  'Modbus TCP': {serial:false, network:true,  media:'—',             net:'MBAP 头 + PDU', code:'modbus', backend:'modbus', defaultPort:'502', defaultTimeoutMs:'1000'},
+  'DL/T 645-2007':   {serial:true,  network:false, media:'RS485 / 红外',  net:'透传 / 网关转换', code:'dlt645', backend:'dlt645', defaultPort:'502', defaultTimeoutMs:'1000'},
+  'CJ/T 188-2018':   {serial:true,  network:false, media:'RS485 / M-Bus', net:'透传 / 网关转换', code:'cjt188', backend:'cjt188', defaultPort:'502', defaultTimeoutMs:'1000'},
+  'IEC 101': {serial:true, network:false, media:'RS485 / RS232', net:'—', code:'iec101', backend:'iec101',
+    defaultPort:'', defaultTimeoutMs:'2000', addrLabel:'信息对象地址 (IOA)', addrHint:'十进制 IOA，如 100', dataTypes:['']},
+  'IEC 104': {serial:false, network:true, media:'—', net:'TCP（默认 2404）', code:'iec104', backend:'iec104',
+    defaultPort:'2404', defaultTimeoutMs:'3000', addrLabel:'信息对象地址 (IOA)', addrHint:'十进制 IOA，如 100',
+    dataTypes:['', 'float', 'normalized', 'scaled', 'single']},
+  'BACnet/IP': {serial:false, network:true, media:'—', net:'UDP（默认 47808）', code:'bacnet', backend:'bacnet',
+    defaultPort:'47808', defaultTimeoutMs:'3000', addrLabel:'对象地址', addrHint:'对象类型:实例号，如 analog-input:1',
+    dataTypes:['']},
+  '西门子 S7': {serial:false, network:true, media:'—', net:'TCP（默认 102，含 rack/slot）', code:'s7comm', backend:'s7comm',
+    defaultPort:'102', defaultTimeoutMs:'3000', addrLabel:'PLC 地址', addrHint:'如 DB1.DBD0 / MW10 / I0.0 / Q0.1',
+    dataTypes:['', 'bit', 'byte', 'word', 'int', 'dword', 'dint', 'real']},
+  '三菱 MC': {serial:false, network:true, media:'—', net:'TCP（默认 5000，3E/4E/1E）', code:'mc', backend:'mc',
+    defaultPort:'5000', defaultTimeoutMs:'3000', addrLabel:'软元件地址', addrHint:'如 D100 / M10 / ZR1000',
+    dataTypes:['', 'u16', 'i16', 'u32', 'i32', 'f32', 'u64', 'i64', 'f64'], dataTypeDefault:'u16'},
+  'OPC UA': {serial:false, network:true, media:'—', net:'opc.tcp:// 端点（默认 4840）', code:'opcua', backend:'opcua',
+    defaultPort:'4840', defaultTimeoutMs:'5000', endpointMode:'endpoint', defaultEndpoint:'opc.tcp://127.0.0.1:4840',
+    addrLabel:'Node ID', addrHint:'如 ns=2;s=Temperature 或 ns=2;i=1001', dataTypes:[''], opcNoAuthForm:true}
 };
+/* 前端已接入配置表单的原生协议 code（Modbus 之外）：测点使用协议原生地址与数据类型，不再套用 Hex/DI 规则 */
+const NATIVE_PROTO_CODES = ['iec101','iec104','bacnet','s7comm','mc','opcua'];
+const isNativeProto = proto => NATIVE_PROTO_CODES.indexOf(proto) >= 0;
+function protoAdapterMeta(proto){
+  return PROTO_ADAPTER[proto] || Object.values(PROTO_ADAPTER).find(a => a.backend === proto || a.code === proto) || {};
+}
 /* 驱动级参数：按协议 key 存储；name 为可自定义显示名（不改 data-drv 协议 key） */
 /* 南向采集参数默认值（驱动级）：采集周期 / 响应超时 / 重试次数 / 帧间隔，单位 ms / ms / 次 / ms。
    每个驱动实例独立一份，不能共享同一对象引用，改一个驱动不能影响其它驱动。 */
@@ -26,7 +50,13 @@ const driverConfigs = {
   'Modbus RTU': {name:'Modbus RTU', enabled:'启用', proto:'Modbus RTU', acq:Object.assign({}, DRV_ACQ_DEFAULT)},
   'Modbus ASCII':{name:'Modbus ASCII',enabled:'启用', proto:'Modbus ASCII', acq:Object.assign({}, DRV_ACQ_DEFAULT)},
   'Modbus TCP': {name:'Modbus TCP', enabled:'启用', proto:'Modbus TCP', acq:Object.assign({}, DRV_ACQ_DEFAULT)},
-  'DL/T 645-2007':   {name:'DL/T 645-2007',   enabled:'启用', proto:'DL/T 645-2007', acq:Object.assign({}, DRV_ACQ_DEFAULT)}
+  'DL/T 645-2007':   {name:'DL/T 645-2007',   enabled:'启用', proto:'DL/T 645-2007', acq:Object.assign({}, DRV_ACQ_DEFAULT)},
+  'IEC 101': {name:'IEC 101', enabled:'启用', proto:'IEC 101', acq:Object.assign({}, DRV_ACQ_DEFAULT, {timeout:'2000'})},
+  'IEC 104': {name:'IEC 104', enabled:'启用', proto:'IEC 104', acq:Object.assign({}, DRV_ACQ_DEFAULT, {gap:'0'})},
+  'BACnet/IP': {name:'BACnet/IP', enabled:'启用', proto:'BACnet/IP', acq:Object.assign({}, DRV_ACQ_DEFAULT, {gap:'0'})},
+  '西门子 S7': {name:'西门子 S7', enabled:'启用', proto:'西门子 S7', acq:Object.assign({}, DRV_ACQ_DEFAULT, {gap:'0'})},
+  '三菱 MC': {name:'三菱 MC', enabled:'启用', proto:'三菱 MC', acq:Object.assign({}, DRV_ACQ_DEFAULT, {gap:'0'})},
+  'OPC UA': {name:'OPC UA', enabled:'启用', proto:'OPC UA', acq:Object.assign({}, DRV_ACQ_DEFAULT, {timeout:'5000', gap:'0'})}
 };
 /* 驱动实例 id → 协议：driverConfigs 的 key 是驱动实例 id，proto 字段是它实际使用的协议；
    同一协议允许有多个驱动实例（新建驱动），所以协议名不能直接当实例 id 用 */
@@ -37,9 +67,11 @@ function drvProtoOptions(sel){
 }
 function protoNote(proto, mode){
   const a = PROTO_ADAPTER[proto]; if(!a) return '';
-  return mode === 'serial'
-    ? `${proto} 适配原生串口（${a.media}）；原生网口不可用，可经 ${a.net} 扩展。`
-    : `${proto} 适配原生网口（${a.net}）；原生串口不可用。`;
+  if(mode === 'serial'){
+    return `${proto} 适配原生串口（${a.media}）`
+      + (a.net && a.net !== '—' ? `；原生网口不可用，可经 ${a.net} 扩展。` : '。');
+  }
+  return `${proto} 适配原生网口（${a.net}）；原生串口不可用。`;
 }
 /* 各设备的点位数据（proto: modbus / cjt188 / dlt645，决定测点列结构） */
 const deviceMeta = {
@@ -225,7 +257,17 @@ const qReason = v => Q_REASON[v] || Q_REASON[String(v || '').toLowerCase()] || '
 /* 按质量戳给一个默认原因码，模型里没写 qr 的旧点位也能显示 */
 const qReasonOf = p => p.qr || ({GOOD:'ok', UNCERTAIN:'stale', BAD:'timeout'}[String(p.q || 'GOOD').toUpperCase()] || 'ok');
 const qReasonText = p => qReason(qReasonOf(p));
-/* 三种协议各自的测点列：th=表头，key=数据字段，w=宽度 */
+/* 原生协议测点列：地址为协议原生字符串，不再使用 Modbus 十六进制地址解析 */
+function nativePointCols(addrTh){
+  return [
+    {th:'名称',k:'name',w:160,ed:1},{th:'是否启用',k:'en',w:88,en:1},{th:'数值',k:'val',w:100,val:1},{th:'质量戳',k:'q',w:88,q:1},
+    {th:'单位',k:'unit',w:64,ed:1},{th:'数据类型',k:'type',w:106},
+    {th:addrTh,k:'addr',w:160,ed:1},
+    {th:'有效倍率',k:'scale',w:78},{th:'读写权限',k:'perm',w:96,perm:1},
+    {th:'描述',k:'desc',w:160,ed:1}
+  ];
+}
+/* 各协议测点列：th=表头，key=数据字段，w=宽度 */
 const PROTO_COLS = {
   modbus: [
     {th:'名称',k:'name',w:160,ed:1},{th:'是否启用',k:'en',w:88,en:1},{th:'数值',k:'val',w:100,val:1},{th:'质量戳',k:'q',w:88,q:1},
@@ -247,7 +289,14 @@ const PROTO_COLS = {
     {th:'数据类型',k:'type',w:98},
     {th:'有效倍率',k:'scale',w:78},{th:'读写权限',k:'perm',w:96,perm:1},
     {th:'描述',k:'desc',w:160,ed:1}
-  ]
+  ],
+  /* 6 种原生协议（IEC101/104、BACnet、S7、MC、OPC UA）：地址为协议原生字符串，类型为协议原生 data_type */
+  iec101: nativePointCols('信息对象地址 (IOA)'),
+  iec104: nativePointCols('信息对象地址 (IOA)'),
+  bacnet: nativePointCols('对象地址'),
+  s7comm: nativePointCols('PLC 地址'),
+  mc: nativePointCols('软元件地址'),
+  opcua: nativePointCols('Node ID')
 };
 let curProto = 'modbus';
 /* 点表密度：auto 按点位区可用宽度自动切换，compact 保留质量戳的核心列，standard 全部，full 全部并加宽描述。

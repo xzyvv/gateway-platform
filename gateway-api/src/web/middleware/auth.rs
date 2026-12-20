@@ -195,6 +195,7 @@ pub(crate) fn allow_anon_read(state: &Arc<AppState>) -> bool {
 ///   相比，原先漏掉本项属保护口径自相矛盾
 /// - `/api/point-tools/export`：完整点位表（含换算/告警/写入限值，与强制鉴权的
 ///   `/api/config` 属同源数据），匿名只读模式下同样必须鉴权
+/// - `/api/point-trash*`：软删除点位回收站（含完整点位定义，与点位导出同源数据）
 /// - `/api/diagnostics/logs*`：运行日志（历史日志行可能含敏感串）
 /// - `/api/watchdog*`：自愈事件与服务状态（可推断故障与拓扑）
 fn is_sensitive_read_path(path: &str) -> bool {
@@ -223,6 +224,8 @@ fn is_sensitive_read_path(path: &str) -> bool {
         || p.starts_with("/api/point-tools/clone/")
         || p == "/api/north/status"
         || p == "/api/point-tools/export"
+        || p == "/api/point-trash"
+        || p.starts_with("/api/point-trash/")
         || p == "/api/protocol-tools/packet-capture/packets"
         || (p.starts_with("/api/protocols/") && p.ends_with("/diag"))
         || p == "/api/diagnostics/logs"

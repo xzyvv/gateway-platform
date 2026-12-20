@@ -46,6 +46,7 @@
     const list = devicePoints[devId] || [];
     const proto = (deviceMeta[devId] || {}).proto || curProto;
     const isModbus = proto === 'modbus';
+    const isNative = typeof isNativeProto === 'function' && isNativeProto(proto);
     const issues = [];   /* {i, k, text} */
     const addrSeen = {};
     const normAddr = v => {
@@ -65,6 +66,14 @@
             const zone = p.reg || '';
             const key = zone + '#' + a;
             if(addrSeen[key] !== undefined) issues.push({i, k:'addr', text:'同区地址与「' + list[addrSeen[key]].name + '」重复'});
+            else addrSeen[key] = i;
+          }
+        }else if(isNative){
+          const addr = String(p.addr || '').trim();
+          if(!addr || addr === '—') issues.push({i, k:'addr', text:(typeof nativeAddrLabelOf === 'function' ? nativeAddrLabelOf(proto) : '协议地址') + '必填'});
+          else{
+            const key = addr.toLowerCase();
+            if(addrSeen[key] !== undefined) issues.push({i, k:'addr', text:'地址与「' + list[addrSeen[key]].name + '」重复'});
             else addrSeen[key] = i;
           }
         }else{

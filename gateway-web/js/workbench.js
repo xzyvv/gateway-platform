@@ -459,7 +459,13 @@ function syncPointContext(devId){
 const NOTICE_BY_PROTO = {
   modbus: '寄存器地址默认十六进制，可在「地址进制」切换 HEX/DEC；字节序 / 字序按设备说明书填写。',
   cjt188: 'CJ/T 188 以「数据标识 (DI)」定位测点，无寄存器地址。',
-  dlt645: 'DL/T 645 以「数据标识 (DI)」定位测点，无寄存器地址。'
+  dlt645: 'DL/T 645 以「数据标识 (DI)」定位测点，无寄存器地址。',
+  iec101: 'IEC 101 以十进制信息对象地址 (IOA) 和协议原生数据类型定义测点。',
+  iec104: 'IEC 104 以十进制信息对象地址 (IOA) 和协议原生数据类型定义测点。',
+  bacnet: 'BACnet/IP 以「对象类型:实例号」（如 analog-input:1）定义测点。',
+  s7comm: '西门子 S7 以 PLC 地址（如 DB1.DBD0 / MW10 / I0.0）定义测点。',
+  mc: '三菱 MC 以软元件地址（如 D100 / M10 / ZR1000）和数值类型定义测点。',
+  opcua: 'OPC UA 以 Node ID（如 ns=2;s=Temperature）定义测点；认证/安全策略暂在配置文件中维护。'
 };
 function updatePointNotice(devId, cols){
   const list = devicePoints[devId] || [];
@@ -581,14 +587,47 @@ const isIpv4Text = s => {
   return a.length === 4 && a.every(x => /^\d{1,3}$/.test(x) && Number(x) <= 255);
 };
 const isPortText = s => /^\d{1,5}$/.test(String(s).trim()) && Number(s) >= 1 && Number(s) <= 65535;
-function validateChForm(net){
+function validateChForm(net, proto){
   if(!$('#mChName').value.trim()) return '通道名称不能为空';
   if(!net) return null;
-  if(!isIpv4Text($('#mIp').value)) return 'IP 地址必须是合法的 IPv4 地址，如 192.168.1.100';
-  if(!isPortText($('#mPortNo').value)) return '端口号必须是 1 ~ 65535 的整数';
+  const a = (typeof protoAdapterMeta === 'function' ? protoAdapterMeta(proto) : {});
+  if(a.endpointMode === 'endpoint'){
+    const ep = $('#mEndpoint').value.trim();
+    if(!/^opc\.tcp:\/\/[^\s/:]+:\d{1,5}(?:\/\S*)?$/i.test(ep)) return 'OPC UA 端点格式应为 opc.tcp://主机:端口，如 opc.tcp://192.168.1.10:4840';
+    const pm = ep.match(/:(\d{1,5})(?:\/|$)/);
+    if(pm && !isPortText(pm[1])) return 'OPC UA 端口号必须是 1 ~ 65535 的整数';
+  }else{
+    const host = $('#mIp').value.trim();
+    const hostOk = isIpv4Text(host) || (a.backend && a.backend !== 'modbus'
+      && /^[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?$/.test(host));
+    if(!hostOk) return (a.backend && a.backend !== 'modbus')
+      ? '主机地址必须是合法的 IP 或主机名，如 192.168.1.100'
+      : 'IP 地址必须是合法的 IPv4 地址，如 192.168.1.100';
+    if(!isPortText($('#mPortNo').value)) return '端口号必须是 1 ~ 65535 的整数';
+    if(a.backend === 's7comm'){
+      const rack = $('#mRack').value.trim(), slot = $('#mSlot').value.trim();
+      if(!/^\d{1,3}$/.test(rack) || Number(rack) > 7) return 'S7 机架号必须是 0 ~ 7 的整数';
+      if(!/^\d{1,3}$/.test(slot) || Number(slot) > 31) return 'S7 槽号必须是 0 ~ 31 的整数';
+    }
+  }
   const to = $('#mNetTimeout').value.trim();
   if(!/^\d+$/.test(to) || Number(to) <= 0) return '网络超时时间必须是正整数（毫秒）';
   return null;
+}
+/* 按协议切换通道表单的协议专属字段：OPC UA 用完整端点，S7 显示机架/槽，IEC104 显示 ASDU 长度，MC 显示帧格式 */
+function applyChProtoFields(proto, mode){
+  const a = (typeof protoAdapterMeta === 'function' ? protoAdapterMeta(proto) : {});
+  const net = mode === 'network';
+  const endpoint = net && a.endpointMode === 'endpoint';
+  const show = (sel, on) => { const el = $(sel); if(el) el.hidden = !on; };
+  show('#mIpFld', net && !endpoint);
+  show('#mPortNoFld', net && !endpoint);
+  show('#mEndpointFld', endpoint);
+  show('#mRackFld', net && a.backend === 's7comm');
+  show('#mSlotFld', net && a.backend === 's7comm');
+  show('#mAsduFld', net && a.backend === 'iec104');
+  show('#mVariantFld', net && a.backend === 'mc');
+  show('#mOpcHint', endpoint && !!a.opcNoAuthForm);
 }
 function applyChForm(id){
   const c = channelConfigs[id]; if(!c) return;
@@ -653,6 +692,7 @@ function openChModal(row, createDrv){
     /* 新建通道：复用同一就地表单，按驱动协议的原生通道类型给默认值 */
     curChId = '__new__'; chCreateDrv = createDrv;
     const drvProto = drvProtoOf(createDrv);
+    const a = typeof protoAdapterMeta === 'function' ? protoAdapterMeta(drvProto) : {};
     const net = !!PROTO_ADAPTER[drvProto].network, n = $$('#tree .tree-row.ch').length + 1;
     $('#chFormTitle').textContent = '新建通道';
     $('#mProtoNote').textContent = protoNote(drvProto, net ? 'network' : 'serial');
@@ -661,11 +701,15 @@ function openChModal(row, createDrv){
     setVal('#chEnabled', '启用');
     setVal('#mPort', `COM${n}`); setVal('#mBaud', '9600'); setVal('#mData', '8');
     setVal('#mStop', '1'); setVal('#mParity', '无(None)'); setVal('#mFlow', '无');
-    setVal('#mIp', `192.168.1.${n}`); setVal('#mPortNo', '502'); setVal('#mNetTimeout', '1000');
+    setVal('#mIp', `192.168.1.${n}`); setVal('#mPortNo', a.defaultPort || '502');
+    setVal('#mNetTimeout', a.defaultTimeoutMs || '1000');
+    setVal('#mEndpoint', a.endpointMode === 'endpoint' ? (a.defaultEndpoint || `opc.tcp://127.0.0.1:${a.defaultPort || '4840'}`) : '');
+    setVal('#mRack', '0'); setVal('#mSlot', '2'); setVal('#mAsduLen', ''); setVal('#mChVariant', '');
     setVal('#mRedIp', '127.0.0.1'); setVal('#mRedPort', '502');
     $('#mSerialSec').style.display = net ? 'none' : '';
     $('#mNetSec').style.display = net ? '' : 'none';
     $('#mRedundantSec').style.display = net ? '' : 'none';
+    applyChProtoFields(drvProto, net ? 'network' : 'serial');
     applyChLiveFieldGuards(true);
     showObjForm('ch');
     if(!$('#mChName').disabled) setTimeout(() => $('#mChName').focus(), 0);
@@ -681,7 +725,12 @@ function openChModal(row, createDrv){
   setVal('#mChName', c.name);
   setVal('#chEnabled', c.enabled || '启用');
   if(net){
+    const a = typeof protoAdapterMeta === 'function' ? protoAdapterMeta(c.proto) : {};
     setVal('#mIp', c.network.ip); setVal('#mPortNo', c.network.port); setVal('#mNetTimeout', c.network.timeout);
+    setVal('#mEndpoint', c.network.endpoint || (a.endpointMode === 'endpoint'
+      ? (c.network.ip ? `opc.tcp://${c.network.ip}:${c.network.port || a.defaultPort || '4840'}` : (a.defaultEndpoint || '')) : ''));
+    setVal('#mRack', c.network.rack || '0'); setVal('#mSlot', c.network.slot || '2');
+    setVal('#mAsduLen', c.asduLen || ''); setVal('#mChVariant', c.variant || '');
     setVal('#mRedIp', c.network.redIp); setVal('#mRedPort', c.network.redPort);
   }else{
     setVal('#mPort', c.serial.port); setVal('#mBaud', c.serial.baud); setVal('#mData', c.serial.data);
@@ -690,6 +739,7 @@ function openChModal(row, createDrv){
   $('#mSerialSec').style.display = net ? 'none' : '';
   $('#mNetSec').style.display = net ? '' : 'none';
   $('#mRedundantSec').style.display = net ? '' : 'none';
+  applyChProtoFields(c.proto, net ? 'network' : 'serial');
   applyChLiveFieldGuards(false);
   showObjForm('ch');
   if(!$('#mChName').disabled) setTimeout(() => $('#mChName').focus(), 0);
@@ -706,10 +756,22 @@ document.addEventListener('keydown', e => {
 function readChModal(c){
   c.name = $('#mChName').value.trim() || c.name;
   c.enabled = $('#chEnabled').value;
+  const a = typeof protoAdapterMeta === 'function' ? protoAdapterMeta(c.proto) : {};
   if(c.mode === 'network'){
-    c.network.ip = $('#mIp').value.trim(); c.network.port = $('#mPortNo').value.trim();
+    if(a.endpointMode === 'endpoint'){
+      c.network.endpoint = $('#mEndpoint').value.trim();
+      const m = c.network.endpoint.match(/^opc\.tcp:\/\/([^\s/:]+)(?::(\d+))?/i);
+      c.network.ip = m ? m[1] : '';
+      c.network.port = (m && m[2]) ? m[2] : (a.defaultPort || '4840');
+    }else{
+      c.network.ip = $('#mIp').value.trim(); c.network.port = $('#mPortNo').value.trim();
+      c.network.endpoint = '';
+    }
     c.network.timeout = $('#mNetTimeout').value.trim();
     c.network.redIp = $('#mRedIp').value; c.network.redPort = $('#mRedPort').value;
+    if(a.backend === 's7comm'){ c.network.rack = $('#mRack').value.trim() || '0'; c.network.slot = $('#mSlot').value.trim() || '2'; }
+    if(a.backend === 'iec104') c.asduLen = $('#mAsduLen').value;
+    if(a.backend === 'mc') c.variant = $('#mChVariant').value;
   }else{
     c.serial.port = $('#mPort').value; c.serial.baud = $('#mBaud').value;
     c.serial.data = $('#mData').value; c.serial.stop = $('#mStop').value;
@@ -738,7 +800,7 @@ function syncChRow(id, c){
     if(anchor) anchor.after(row); else if(drvRow) drvRow.after(row); else $('#tree').appendChild(row);
   }
   const tail = row.querySelector('.tail'), label = row.querySelector('.ch-label');
-  const phys = net ? `${c.network.ip}:${c.network.port}` : `${c.serial.port} · ${c.serial.baud}`;
+  const phys = net ? (c.network.endpoint || `${c.network.ip}:${c.network.port}`) : `${c.serial.port} · ${c.serial.baud}`;
   /* 圆点同时考虑「通道停用」与运行态连接状态，避免断开连接后改个名就显示成已连接 */
   const dotCls = (c.enabled === '停用' || !runtime.conn) ? 'dot' : 'dot ok';
   if(label) label.textContent = c.name || (net ? '网络通道' : '串口通道');
@@ -753,8 +815,9 @@ $('#modalSave').addEventListener('click', () => {
   if(!curChId) return;
   if(curChId === '__new__'){
     const drvProto = drvProtoOf(chCreateDrv);
+    const a = typeof protoAdapterMeta === 'function' ? protoAdapterMeta(drvProto) : {};
     const net = !!PROTO_ADAPTER[drvProto].network;
-    const bad = validateChForm(net);
+    const bad = validateChForm(net, drvProto);
     if(bad){ toast(bad); return; }
     let id = 'ch' + Date.now();
     const c = {
@@ -762,7 +825,9 @@ $('#modalSave').addEventListener('click', () => {
       name: $('#mChName').value.trim() || (net ? 'ETH' : 'COM'),
       enabled: '启用',
       serial:{port:'COM1', baud:'9600', data:'8', parity:'无(None)', stop:'1', flow:'无'},
-      network:{ip:'127.0.0.1', port:'502', timeout:'1000', redIp:'127.0.0.1', redPort:'502'}
+      network:{ip:'127.0.0.1', port: a.defaultPort || '502', timeout: a.defaultTimeoutMs || '1000',
+        redIp:'127.0.0.1', redPort:'502', endpoint:'', rack:'0', slot:'2'},
+      asduLen: '', variant: ''
     };
     readChModal(c);
     c.label = c.name;
@@ -791,8 +856,8 @@ $('#modalSave').addEventListener('click', () => {
     return;
   }
   const id = curChId, c = channelConfigs[id];
-  /* 先校验再写模型：非法 IP / 端口不能落库 */
-  const bad = validateChForm(c.mode === 'network');
+  /* 先校验再写模型：非法 IP / 端口 / 端点 / S7 参数不能落库 */
+  const bad = validateChForm(c.mode === 'network', c.proto);
   if(bad){ toast(bad); return; }
   const wantedName = ($('#mChName').value || '').trim();
   readChModal(c);
@@ -1410,7 +1475,9 @@ function syncDevRow(id, row){
   /* 圆点只表达在线 / 离线；「停用」由行级 .disabled 样式表达（淡出 + 圆点转灰） */
   const off = m.offline === true;
   const dotCls = off ? 'dot' : (dot ? dot.className : 'dot ok');
-  const tail = off ? '离线' : (m.chMode === 'network' ? `端口 ${m.addr}` : `从站 ${m.addr}`);
+  const tail = off ? '离线' : (typeof isNativeProto === 'function' && isNativeProto(m.proto)
+    ? `地址 ${m.addr}`
+    : (m.chMode === 'network' ? `端口 ${m.addr}` : `从站 ${m.addr}`));
   row.dataset.name = m.name;
   /* 名称过长时树上是省略号，悬停给出完整设备名、设备 ID（转发出站报文用）与计量类型 */
   row.title = m.name + '（' + [m.devId ? `设备 ID：${m.devId}` : '', meterTypeOf(id)].filter(Boolean).join(' · ') + '）';
@@ -1490,7 +1557,7 @@ function openDevModal(chId, editId){
     setVal('#devPt', m.pt || '1');
     setVal('#devCt', m.ct || '1');
     updateDevRatio();
-    $('#devAddrLabel').textContent = m.chMode === 'network' ? '端口号' : '从站地址';
+    $('#devAddrLabel').textContent = isNativeProto(m.proto) ? '设备地址' : (m.chMode === 'network' ? '端口号' : '从站地址');
     applyDevFormLiveState(editId);
   }else{
     const c = channelConfigs[chId] || {};
@@ -1503,7 +1570,7 @@ function openDevModal(chId, editId){
     /* 地址取该通道内的空闲号，避免与已有设备重复（此前按设备总数 +1 / 直接复用端口号） */
     const freeAddr = nextFreeAddr(chId, net);
     setVal('#devAddr', freeAddr);
-    $('#devAddrLabel').textContent = net ? '端口号' : '从站地址';
+    $('#devAddrLabel').textContent = isNativeProto(protoCodeOf(proto)) ? '设备地址' : (net ? '端口号' : '从站地址');
     setVal('#devProto', proto);
     setVal('#devCh', chName);
     setVal('#devEnabled', '启用');
@@ -1583,15 +1650,21 @@ $('#devSave').addEventListener('click', () => {
   const ctVal = $('#devCt').value.trim() || '1';
   const isRatio = v => /^\d+(\.\d+)?$/.test(v) && Number(v) > 0;
   if(!isRatio(ptVal) || !isRatio(ctVal)){ toast('PT / CT 变比必须是大于 0 的数字'); return; }
-  /* 地址必须是数字且在合法区间：串口从站 1~247，网络端口 1~65535 */
+  /* 地址校验：Modbus / 仪表沿用数字区间；6 种原生协议的设备地址仅作标识，允许任意短字符串 */
   const isNetCh = devEditId
     ? deviceMeta[devEditId]?.chMode === 'network'
     : (channelConfigs[devTargetCh] || {}).mode === 'network';
-  const addrValue = Number(addr);
-  if(!/^\d+$/.test(addr)){ toast('地址必须是整数'); return; }
-  if(isNetCh ? !(addrValue >= 1 && addrValue <= 65535) : !(addrValue >= 1 && addrValue <= 247)){
-    toast(isNetCh ? '端口号必须在 1 ~ 65535 之间' : 'Modbus 从站地址必须在 1 ~ 247 之间');
-    return;
+  const editProtoCode = devEditId ? (deviceMeta[devEditId]?.proto || '') : protoCodeOf((channelConfigs[devTargetCh] || {}).proto);
+  const nativeDev = isNativeProto(editProtoCode);
+  if(nativeDev){
+    if(!addr || addr.length > 32){ toast('设备地址不能为空且不超过 32 个字符'); return; }
+  }else{
+    const addrValue = Number(addr);
+    if(!/^\d+$/.test(addr)){ toast('地址必须是整数'); return; }
+    if(isNetCh ? !(addrValue >= 1 && addrValue <= 65535) : !(addrValue >= 1 && addrValue <= 247)){
+      toast(isNetCh ? '端口号必须在 1 ~ 65535 之间' : 'Modbus 从站地址必须在 1 ~ 247 之间');
+      return;
+    }
   }
   /* 同通道内地址唯一性校验：Modbus 从站地址重复会导致采集串台 */
   const dupKey = devEditId ? devEditId : '__new__';
@@ -1623,9 +1696,12 @@ $('#devSave').addEventListener('click', () => {
   const protoCode = protoCodeOf(c.proto);
   const id = 'dev' + Date.now();
   deviceMeta[id] = { devId: devCode, meterType, pt: ptVal, ct: ctVal, drv: c.drv || c.proto, protoName: c.proto, chId: devTargetCh, ch: c.label || c.name || '通道', chMode: c.mode, name, proto: protoCode, addr, enabled: $('#devEnabled').value };
-  devicePoints[id] = protoCode === 'modbus'
-    ? [P('读取测试','1','—','Boolean','1','r','新建设备默认点位',{addr:'0000H'})]
-    : [P('读取测试','1','—','Boolean','1','r','新建设备默认点位',{di:'00000001H'})];
+  /* 原生协议点位地址由用户按协议填写，不再预置 Modbus/DI 默认点，避免空地址导致后端校验失败 */
+  devicePoints[id] = isNativeProto(protoCode)
+    ? []
+    : (protoCode === 'modbus'
+      ? [P('读取测试','1','—','Boolean','1','r','新建设备默认点位',{addr:'0000H'})]
+      : [P('读取测试','1','—','Boolean','1','r','新建设备默认点位',{di:'00000001H'})]);
   const row = document.createElement('div');
   row.className = 'tree-row dev';
   row.dataset.dev = id;

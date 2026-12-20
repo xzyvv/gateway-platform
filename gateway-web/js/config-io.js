@@ -22,9 +22,16 @@ function chOwnerId(cid){
 /* 协议名 → 测点表列结构 key；兼容旧配置里不带版本号的写法。
    Modbus ASCII 与 RTU/TCP 共用寄存器测点结构，只有帧编码与校验不同。 */
 function protoCodeOf(proto){
-  const p = String(proto || '');
-  if(/^DL\/T\s*645/.test(p)) return 'dlt645';
-  if(/^CJ\/T\s*188/.test(p)) return 'cjt188';
+  const p = String(proto || '').trim();
+  if(typeof PROTO_ADAPTER !== 'undefined' && PROTO_ADAPTER[p] && PROTO_ADAPTER[p].code) return PROTO_ADAPTER[p].code;
+  if(/^DL\/T\s*645/i.test(p)) return 'dlt645';
+  if(/^CJ\/T\s*188/i.test(p)) return 'cjt188';
+  if(/^IEC\s*101/i.test(p)) return 'iec101';
+  if(/^IEC\s*104/i.test(p)) return 'iec104';
+  if(/^BACnet/i.test(p)) return 'bacnet';
+  if(/^西门子|^S7/i.test(p)) return 's7comm';
+  if(/^三菱|^MC/i.test(p)) return 'mc';
+  if(/^OPC\s*UA/i.test(p)) return 'opcua';
   return 'modbus';   /* Modbus RTU / Modbus ASCII / Modbus TCP */
 }
 /* 协议名归一化：旧配置里不带版本号的「DL/T 645」「CJ/T 188」自动补版本，保证历史配置可导入 */
@@ -162,11 +169,12 @@ function exportConfig(){
   toast(`已导出配置：${cfg.drivers.length} 个驱动 · ${cfgPointCount(cfg)} 个测点 · ${fwCount} 个上送目标（含转发凭据，请妥善保管）`);
 }
 /* 导入：把 JSON 里的点位还原成完整点位对象（补齐派生字段 wr / reg，缺失字段取默认值） */
-function normPoint(p){
+function normPoint(p, proto){
   const perm = p.perm || 'r';
-  const type = p.type || 'Word';
-  /* 地址按「恒存 4 位十六进制」的模型约定归一化；无法解析的值回落 '—'，
-     避免手改过的配置文件把脏地址直接带进点表（查重与显示都会被绕过）。 */
+  const native = (typeof isNativeProto === 'function') && isNativeProto(proto);
+  const type = native ? String(p.type ?? '') : (p.type || 'Word');
+  /* 地址按「恒存 4 位十六进制」的模型约定归一化；原生协议（IEC101/104、BACnet、S7、MC、OPC UA）
+     保留后端地址原文；无法解析的值回落 '—'，避免手改过的配置文件带脏地址。 */
   const addrN = addrNum(p.addr);
   const base = {
     pid: String(p.pid ?? ''),
@@ -179,7 +187,7 @@ function normPoint(p){
     desc: p.desc ?? '',
     cmd: p.cmd ?? '—',
     wr: perm === 'r' ? 'r' : 'w',
-    addr: addrN === null ? '—' : hex4(addrN),
+    addr: native ? (String(p.addr ?? '').trim() || '—') : (addrN === null ? '—' : hex4(addrN)),
     byte: p.byte ?? '大端',
     word: p.word ?? '高字在前',
     di: p.di ?? '—',
@@ -187,7 +195,7 @@ function normPoint(p){
     qr: String(p.qr ?? ''),
     en: p.en !== false,
     /* 寄存器类型：文件里带且是已知值就保留（旧英文格式会被白名单挡掉并回落到推导值） */
-    reg: REG_TYPES.indexOf(p.reg) >= 0 ? p.reg : regTypeOf(type, perm),
+    reg: native ? (p.reg ?? '—') : (REG_TYPES.indexOf(p.reg) >= 0 ? p.reg : regTypeOf(type, perm)),
     /* 采集 / 换算 / 报警 / 写入参数：旧文件缺字段时回落默认值 */
     interval: String(p.interval ?? '1'),
     timeout: p.timeout == null ? '' : String(p.timeout),
@@ -266,9 +274,10 @@ function applyConfig(cfg){
           name: v.name || v.id, proto: PROTO_COLS[devProto] ? devProto : protoCodeOf(cp),
           addr: v.addr || '1', enabled: v.enabled || '启用', offline: v.offline === true
         };
-        nPts[v.id] = (v.points || []).map(normPoint);
+        const pointProto = nDevs[v.id].proto;
+        nPts[v.id] = (v.points || []).map(p => normPoint(p, pointProto));
         /* 查重：同一设备的同寄存器类型地址不能重复（导入即整体替换，不与导入前的数据比较） */
-        const dup = findDupInList(nPts[v.id], protoCodeOf(cp) === 'modbus');
+        const dup = findDupInList(nPts[v.id], pointProto === 'modbus');
         if(dup) return {ok:false, msg:'设备「' + (v.name || v.id) + '」' + dup};
         nP += nPts[v.id].length;
         nChs[c.id].devices++;
@@ -731,7 +740,7 @@ function findDupInList(list, isModbus){
   return null;
 }
 /* CSV 行 → 点位：按表头反查字段，缺列的字段留默认值（表头存在但该行没值 → 用默认值） */
-function csvRowToPoint(row, headerMap){
+function csvRowToPoint(row, headerMap, native){
   const p = {};
   headerMap.forEach((k, i)=>{
     const raw = String(row[i] ?? '').trim();
@@ -739,7 +748,10 @@ function csvRowToPoint(row, headerMap){
     if(k === 'en'){ p.en = raw !== '停用'; return; }
     if(k === 'reg'){ if(REG_TYPES.indexOf(raw) >= 0) p.reg = raw; return; }   /* 合法才保留，否则由类型+权限推导 */
     if(!raw) return;
-    if(k === 'addr'){ p.addr = /^[0-9A-Fa-f]{1,4}H?$/i.test(raw) ? raw.toUpperCase().replace(/H?$/,'H') : raw; return; }
+    if(k === 'addr'){
+      p.addr = native ? raw : (/^[0-9A-Fa-f]{1,4}H?$/i.test(raw) ? raw.toUpperCase().replace(/H?$/,'H') : raw);
+      return;
+    }
     p[k] = raw;
   });
   return p;
@@ -747,6 +759,8 @@ function csvRowToPoint(row, headerMap){
 function importPointsCsv(devId, text){
   const rows = parseCsv(text);
   if(rows.length < 2) return {ok:false, msg:'CSV 里没有数据行（至少需要表头 + 1 行）'};
+  const proto = deviceMeta[devId]?.proto || '';
+  const native = (typeof isNativeProto === 'function') && isNativeProto(proto);
   const cols = pointColsOf(devId);
   const head = rows[0].map(h => String(h).trim());
   /* 表头 → 字段 key 的映射；缺的列不参与解析（其余列用默认值） */
@@ -755,20 +769,35 @@ function importPointsCsv(devId, text){
     const i = head.indexOf(c.th);
     if(i >= 0) headerMap[i] = c.k;
   });
-  /* 必填列：名称 + 该协议的地址列（寄存器地址 / 数据标识），缺一不可 */
+  /* 必填列：名称 + 该协议的地址列（寄存器地址 / 数据标识 / 原生协议地址），缺一不可 */
   const need = ['name', cols.some(c=>c.k==='addr') ? 'addr' : (cols.some(c=>c.k==='di') ? 'di' : null)].filter(Boolean);
   const missing = need.filter(k => !headerMap.includes(k));
   if(missing.length){
     const label = {name:'名称', addr:'寄存器地址', di:'数据标识 (DI)'};
+    const addrTh = (cols.find(c=>c.k==='addr') || {}).th;
+    if(missing.includes('addr') && addrTh) label.addr = addrTh;
     return {ok:false, msg:'CSV 缺少必填列：' + missing.map(k=>label[k]||k).join('、')};
   }
-  const list = rows.slice(1).map(r => csvRowToPoint(r, headerMap)).filter(p => p.name);
-  if(!list.length) return {ok:false, msg:'CSV 里没有可导入的测点（缺少名称列）'};
-  /* 查重：CSV 内部同设备同寄存器类型的地址不能重复（导入是整体替换，不与现有测点比较） */
-  const dup = findDupInList(list, deviceMeta[devId]?.proto === 'modbus');
-  if(dup) return {ok:false, msg:dup};
+  const rawList = rows.slice(1).map(r => csvRowToPoint(r, headerMap, native)).filter(p => p.name);
+  if(!rawList.length) return {ok:false, msg:'CSV 里没有可导入的测点（缺少名称列）'};
+  if(native){
+    const seen = new Map();
+    const bad = rawList.find(p => !String(p.addr || '').trim() || String(p.addr).trim() === '—');
+    if(bad) return {ok:false, msg:'测点「' + bad.name + '」缺少必填的' + ((cols.find(c=>c.k==='addr')||{}).th || '协议地址')};
+    for(const p of rawList){
+      const k = String(p.addr).trim().toLowerCase();
+      if(seen.has(k)) return {ok:false, msg:`地址「${p.addr}」重复：测点「${seen.get(k)}」与「${p.name}」相同`};
+      seen.set(k, p.name);
+    }
+  }
+  const list = rawList.map(p => normPoint(p, proto));
+  if(!native){
+    /* 查重：CSV 内部同设备同寄存器类型的地址不能重复（导入是整体替换，不与现有测点比较） */
+    const dup = findDupInList(list, proto === 'modbus');
+    if(dup) return {ok:false, msg:dup};
+  }
   /* 只解析，不落库：确认之后才写入模型 */
-  return {ok:true, n:list.length, replaced:(devicePoints[devId] || []).length, list:list.map(p => normPoint(p))};
+  return {ok:true, n:list.length, replaced:(devicePoints[devId] || []).length, list:list};
 }
 $('#btnCsvImport').addEventListener('click', ()=>{ $('#csvFileInput').click(); });
 $('#csvFileInput').addEventListener('change', e=>{
@@ -813,20 +842,51 @@ function importCsvText(devId, text){
   }
   renderPoints(devId);
   syncStatus();
-  toast(`已导入 ${r.n} 个测点到「${meta.name}」，地址按十六进制解析` + alarmDropNote(droppedCsv)
+  const addrNote = (typeof isNativeProto === 'function' && isNativeProto(meta.proto)) ? '' : '，地址按十六进制解析';
+  toast(`已导入 ${r.n} 个测点到「${meta.name}」` + addrNote + alarmDropNote(droppedCsv)
     + (droppedCsvFw ? `（同时移除 ${droppedCsvFw} 条上送规则）` : ''));
   return r;
 }
-/* 按协议切换抽屉字段组：Modbus 显寄存器字段，仪表协议显数据标识 (DI) */
-function applyProtoFields(proto){
+/* 抽屉「数据类型」下拉：6 种原生协议使用协议原生 data_type；其余协议沿用四类基础类型 */
+function setDrawerTypeOptions(proto, current){
+  const sel = $('#dType'); if(!sel) return;
+  const a = (typeof protoAdapterMeta === 'function' ? protoAdapterMeta(proto) : {});
+  if(typeof isNativeProto === 'function' && isNativeProto(proto)){
+    const opts = (a.dataTypes || ['']).slice();
+    const cur = current === undefined || current === null ? '' : String(current);
+    if(cur && opts.indexOf(cur) < 0) opts.push(cur);
+    sel.innerHTML = opts.map(v => `<option value="${escHtml(v)}">${escHtml(v === '' ? ('默认（' + (proto === 's7comm' ? '按地址推断' : '协议默认') + '）') : v)}</option>`).join('');
+    /* 已有测点 data_type 为 null 时选「默认」空选项，避免回填成 u16 造成抽屉一打开就显示未保存 */
+    sel.value = cur !== '' ? cur : (opts.indexOf('') >= 0 ? '' : (a.dataTypeDefault || ''));
+  }else{
+    const opts = ['Boolean','Short','Word','Float'];
+    const cur = current === undefined || current === null ? '' : String(current);
+    if(cur && opts.indexOf(cur) < 0) opts.push(cur);
+    sel.innerHTML = opts.map(v => `<option>${v}</option>`).join('');
+    if(cur) sel.value = cur;
+  }
+}
+/* 按协议切换抽屉字段组：Modbus 寄存器字段 / 仪表 DI / 6 种原生协议地址与数据类型 */
+function applyProtoFields(proto, currentType){
   const isModbus = proto === 'modbus';
+  const isMeter = proto === 'dlt645' || proto === 'cjt188';
+  const isNat = (typeof isNativeProto === 'function') && isNativeProto(proto);
   $$('.proto-modbus').forEach(el => el.style.display = isModbus ? '' : 'none');
-  $$('.proto-meter').forEach(el => el.style.display = isModbus ? 'none' : '');
+  $$('.proto-meter').forEach(el => el.style.display = isMeter ? '' : 'none');
+  $$('.proto-native').forEach(el => el.style.display = isNat ? '' : 'none');
+  if(isNat){
+    const a = (typeof protoAdapterMeta === 'function' ? protoAdapterMeta(proto) : {});
+    const lbl = $('#dNatAddrLabel'), hint = $('#dNatAddrHint'), inp = $('#dNatAddr');
+    if(lbl) lbl.textContent = a.addrLabel || '协议地址';
+    if(hint) hint.textContent = a.addrHint || '';
+    if(inp) inp.placeholder = String(a.addrHint || '').replace(/^如\s*/, '');
+  }
+  setDrawerTypeOptions(proto, currentType);
 }
 /* 点位属性面板：按需显示，保存 / 取消 / 关闭均可收起 */
 const pointBody = $('.point-body');
 /* 抽屉字段顺序：表单值与模型值按同一顺序拼接后比较，判断是否有未保存修改 */
-const DRAWER_FIELDS = ['dName','dUnit','dDesc','dType','dReg','dAddr','dByte','dWord','dDi','dScale','dEnabled','dPerm',
+const DRAWER_FIELDS = ['dName','dUnit','dDesc','dType','dReg','dAddr','dNatAddr','dByte','dWord','dDi','dScale','dEnabled','dPerm',
   'dInterval','dTimeout','dOffset','dDeadband','dCt','dPt','dFormula','dOnChange','dAlarmHi','dAlarmLo','dWriteMin','dWriteMax'];
 function drawerFormValues(){
   const base = DRAWER_FIELDS.map(id => { const el = $('#' + id); return el ? el.value : ''; }).join('\u0001');
@@ -852,7 +912,7 @@ function drawerModelValues(p){
     txt(p.alarmHi), txt(p.alarmLo), txt(p.writeMin), txt(p.writeMax)
   ];
   const base = [
-    p.name, p.unit, p.desc ?? '', p.type, reg, showAddr(p.addr),
+    p.name, p.unit, p.desc ?? '', p.type, reg, showAddr(p.addr), (p.addr === '—' ? '' : String(p.addr ?? '')),
     p.byte, p.word, p.di, p.scale,
     p.en === false ? '0' : '1',
     p.perm === 'rw' ? '读写' : (p.perm === 'w' ? '只写' : '只读'),

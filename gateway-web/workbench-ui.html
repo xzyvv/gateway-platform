@@ -1214,6 +1214,7 @@
         <div class="d-fld proto-modbus virt-hide"><label>寄存器类型</label><select id="dReg"><option>线圈(0xxxx)</option><option>离散输入(1xxxx)</option><option>输入寄存器(3xxxx)</option><option>保持寄存器(4xxxx)</option></select></div>
         <div class="d-fld proto-modbus virt-hide"><label id="dAddrLabel">寄存器地址 (HEX)</label><input id="dAddr" value="0000H" placeholder="如 000A 或 000AH，H 可省略"><div class="d-hint" id="dAddrHint">十六进制，H 后缀可省略；同一设备的同类型寄存器地址不可重复</div></div>
         <div class="d-fld proto-meter virt-hide"><label>数据标识 (DI)</label><input id="dDi" value="00010000H"></div>
+        <div class="d-fld proto-native virt-hide"><label id="dNatAddrLabel">协议地址</label><input id="dNatAddr" value="" placeholder=""><div class="d-hint" id="dNatAddrHint"></div></div>
         <div class="d-fld virt-hide"><label>偏移（固定）</label><input id="dScale" value="1"><div class="d-hint" id="dEffScale">有效倍率 = 变比（设备 PT×CT）× 偏移</div></div>
         <div class="d-fld virt-hide"><label>读写权限</label><select id="dPerm"><option>读写</option><option>只读</option><option>只写</option></select></div>
         <div class="d-fld"><label>是否启用</label><select id="dEnabled"><option value="1">启用</option><option value="0">停用</option></select></div>
@@ -1295,9 +1296,15 @@
         <div class="modal-sec" id="mNetSec" style="display:none">
           <h3>通讯参数</h3>
           <div class="modal-grid" style="grid-template-columns:1.5fr 1fr">
-            <div class="fld"><label>IP 地址</label><input id="mIp" value="127.0.0.1"></div>
-            <div class="fld"><label>端口号</label><input id="mPortNo" value="502"></div>
+            <div class="fld" id="mIpFld"><label>IP 地址</label><input id="mIp" value="127.0.0.1"></div>
+            <div class="fld" id="mPortNoFld"><label>端口号</label><input id="mPortNo" value="502"></div>
+            <div class="fld full" id="mEndpointFld" hidden><label>OPC UA 端点</label><input id="mEndpoint" value="" placeholder="opc.tcp://192.168.1.10:4840"></div>
+            <div class="fld" id="mRackFld" hidden><label>机架号 (Rack)</label><input id="mRack" value="0" inputmode="numeric"></div>
+            <div class="fld" id="mSlotFld" hidden><label>槽号 (Slot)</label><input id="mSlot" value="2" inputmode="numeric"></div>
+            <div class="fld" id="mAsduFld" hidden><label>ASDU 地址长度</label><select id="mAsduLen"><option value="">默认（2 字节）</option><option value="1">1 字节</option><option value="2">2 字节</option></select></div>
+            <div class="fld" id="mVariantFld" hidden><label>MC 帧格式</label><select id="mChVariant"><option value="">3E（默认）</option><option value="3e">3E</option><option value="4e">4E</option><option value="1e">1E（FX/A 系列）</option></select></div>
             <div class="fld"><label>网络超时时间</label><div class="unit-fld"><input id="mNetTimeout" value="1000"><span>毫秒</span></div></div>
+            <div class="fld full" id="mOpcHint" hidden><div class="d-hint">OPC UA 认证与安全策略沿用后端原配置，本页暂不编辑（保留匿名 / 用户名 / 证书等已有设置）。</div></div>
           </div>
         </div>
         <div class="modal-sec" id="mRedundantSec" style="display:none">

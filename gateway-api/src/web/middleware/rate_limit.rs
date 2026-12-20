@@ -144,19 +144,23 @@ pub(crate) async fn rate_limit(
 }
 
 /// 提取客户端真实 IP：仅当 TCP 对端为回环地址（反代与网关同机）时采纳
-/// `X-Forwarded-For` 首跳；直连场景一律用对端 IP。
+/// `X-Forwarded-For` 的**最右一跳**（反代追加的真实客户端地址）；直连场景一律用对端 IP。
 ///
 /// 为什么不无条件信任 XFF：直连部署下任何客户端都能伪造该头，
 /// 绕过按 IP 分桶的限流并污染访问日志。回环对端意味着流量来自本机反代，
 /// 该反代受同一台机器的运维控制，可信。
+///
+/// 为什么不取首跳：常见 nginx 配置 `$proxy_add_x_forwarded_for` 会保留客户端
+/// 自带的 XFF 并在末尾追加真实 IP（`伪造值, 真实IP`）。若取首跳，攻击者每次
+/// 伪造随机 IP 即可绕过限流与登录失败锁定；取最右一跳才是反代实际看到的来源。
 pub(crate) fn client_ip(
     peer: Option<std::net::SocketAddr>,
     xff: Option<&str>,
 ) -> Option<std::net::IpAddr> {
     let peer = peer?;
     if peer.ip().is_loopback() {
-        if let Some(first) = xff.and_then(|v| v.split(',').next()) {
-            if let Ok(ip) = first.trim().parse::<std::net::IpAddr>() {
+        if let Some(last) = xff.and_then(|v| v.rsplit(',').next()) {
+            if let Ok(ip) = last.trim().parse::<std::net::IpAddr>() {
                 return Some(ip);
             }
         }
