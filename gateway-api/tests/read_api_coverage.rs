@@ -268,6 +268,34 @@ async fn point_read_now_uses_injected_collector() {
     assert!(body["data"]["value"].is_number());
 }
 
+/// P3：手动读失败保持 HTTP 200 + status=error 兼容字段，同时下发统一错误语义
+/// `code/retryable/category`，前端无需仅靠 status 猜测分类与是否可重试。
+#[tokio::test]
+async fn point_read_now_error_carries_unified_error_metadata() {
+    let mut collectors: HashMap<String, Arc<dyn Collector>> = HashMap::new();
+    collectors.insert(
+        "bus0".to_string(),
+        Arc::new(common::mock_state::MockCollector::new("bus0").with_read_failure()),
+    );
+    let state = common::mock_state::mock_app_state_with_collectors(collectors);
+    let app = gateway_api::web::build_router(state.clone());
+    reload_fixture(&state, &app).await;
+
+    let uri = format!("/api/points/{}/read", "p1");
+    let (status, body) = call_status(&app, "GET", &uri, None).await;
+    assert_eq!(status, 200, "保持既有 HTTP 200 契约: {body}");
+    assert_eq!(body["code"], 0, "统一信封 code=0 表示接口调用完成: {body}");
+    let data = &body["data"];
+    assert_eq!(data["status"], "error", "{body}");
+    assert_eq!(
+        data["code"], 3001,
+        "NoReply 应映射为设备未应答 3001: {body}"
+    );
+    assert_eq!(data["category"], "device", "{body}");
+    assert_eq!(data["retryable"], true, "{body}");
+    assert_eq!(data["quality"], "bad", "{body}");
+}
+
 // ============================================================
 // protocol-tools
 // ============================================================

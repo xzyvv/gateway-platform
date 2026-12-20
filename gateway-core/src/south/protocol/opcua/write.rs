@@ -362,8 +362,30 @@ impl OpcUaCollector {
             ));
         };
 
-        let ty = infer_write_type(session, &node_id, point).await?;
-        let variant = encode_write_variant_for_type(ty, value)?;
+        // 类型缓存：同一节点第二次起写入不再持锁预读 Value/DataType，降低写延迟
+        // 与 session 锁占用；命中缓存直接编码，写失败按类型/节点错误失效重推。
+        let cache_key = point.address.clone();
+        let cached_type = self.write_types.lock().await.get(&cache_key).copied();
+        let ty = match cached_type {
+            Some(ty) => ty,
+            None => {
+                let inferred = infer_write_type(session, &node_id, point).await?;
+                let mut cache = self.write_types.lock().await;
+                if cache.len() >= 1024 {
+                    cache.clear();
+                }
+                cache.insert(cache_key.clone(), inferred);
+                inferred
+            }
+        };
+        let variant = match encode_write_variant_for_type(ty, value) {
+            Ok(variant) => variant,
+            Err(e) => {
+                // 值域/整数校验失败可能源于缓存的类型已过期：失效缓存，下次重新推断
+                self.write_types.lock().await.remove(&cache_key);
+                return Err(e);
+            }
+        };
         let write_value = WriteValue {
             node_id,
             attribute_id: AttributeId::Value as u32,
@@ -383,6 +405,16 @@ impl OpcUaCollector {
                 "OPC UA write returned no status code".into(),
             ))
         })?;
-        map_write_status(status).map_err(|e| self.mark_uncertain(e))
+        match map_write_status(status) {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                // BadTypeMismatch / BadNodeIdUnknown 等类型或节点级拒绝（显式失败、未生效）：
+                // 失效缓存使下次写重新推断，避免陈旧类型持续导致失败。
+                if matches!(e, CollectorError::InvalidConfig(_)) {
+                    self.write_types.lock().await.remove(&cache_key);
+                }
+                Err(self.mark_uncertain(e))
+            }
+        }
     }
 }

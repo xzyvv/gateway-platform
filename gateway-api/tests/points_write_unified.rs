@@ -560,6 +560,157 @@ async fn unified_write_multi_entry_readback_confirms_only_matching_items() {
     );
 }
 
+/// P3：同一批 writes 中重复点位 ID 必须整批拒绝（4000），不得向设备连续写两次。
+#[tokio::test]
+async fn unified_write_duplicate_point_id_is_rejected() {
+    let (collector, map) = counting_collector();
+    let state = mock_app_state_with_collectors(map);
+    store(&state, point("p1", "bus0"));
+    let app = build_router(state);
+    let res = app
+        .oneshot(write_req(
+            r#"{"writes":[{"id":"p1","value":1.0},{"id":"p1","value":2.0}]}"#,
+            Some(TOKEN),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::BAD_REQUEST);
+    let v = body_json(res).await;
+    assert_eq!(v["code"], 4000);
+    assert!(
+        v["message"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("duplicate point id"),
+        "应明确指出重复点位: {v}"
+    );
+    assert_eq!(collector.write_calls(), 0, "重复请求不得下发任何写帧");
+}
+
+/// P2：批量 `write_multi` 返回条数不足时，不得静默丢项；缺失项按结果未知补齐，
+/// 响应 `results` 必须与入参等长且逐位对应。
+#[tokio::test]
+async fn unified_write_multi_short_result_vector_keeps_contract() {
+    struct ShortBatchCollector;
+    impl Collector for ShortBatchCollector {
+        fn name(&self) -> &'static str {
+            "short-batch"
+        }
+        fn bus_name(&self) -> &str {
+            "bus0"
+        }
+        fn read<'a>(
+            &'a self,
+            _point: &'a PointConfig,
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = gateway_core::south::protocol::CollectorResult<
+                            gateway_core::engine::model::DataPoint,
+                        >,
+                    > + Send
+                    + 'a,
+            >,
+        > {
+            Box::pin(async { Err(gateway_core::south::protocol::CollectorError::NoReply) })
+        }
+        fn write_multi<'a>(
+            &'a self,
+            _points: &'a [(&'a PointConfig, f64)],
+        ) -> std::pin::Pin<
+            Box<
+                dyn std::future::Future<
+                        Output = Vec<gateway_core::south::protocol::CollectorResult<()>>,
+                    > + Send
+                    + 'a,
+            >,
+        > {
+            // 故意只返回 1 条结果（入参 2 条），模拟协议实现回归
+            Box::pin(async { vec![Ok(())] })
+        }
+    }
+
+    let mut map: HashMap<String, Arc<dyn Collector>> = HashMap::new();
+    map.insert("bus0".to_string(), Arc::new(ShortBatchCollector));
+    let state = mock_app_state_with_collectors(map);
+    store(&state, point("p1", "bus0"));
+    store(&state, point("p2", "bus0"));
+    let app = build_router(state);
+    let res = app
+        .oneshot(write_req(
+            r#"{"writes":[{"id":"p1","value":1.0},{"id":"p2","value":2.0}]}"#,
+            Some(TOKEN),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK);
+    let v = body_json(res).await;
+    let v = &v["data"];
+    assert_eq!(v["total"], 2, "总条数必须等于入参条数");
+    assert_eq!(v["succeeded"], 1);
+    assert_eq!(v["failed"], 1);
+    assert_eq!(
+        v["uncertain"], 1,
+        "缺失结果无法证明未下发，应保守按 uncertain"
+    );
+    let results = v["results"].as_array().expect("results 数组");
+    assert_eq!(results.len(), 2, "results 必须与入参等长且逐位对应");
+    assert_eq!(results[0]["outcome"], "ok");
+    assert_eq!(results[1]["outcome"], "uncertain");
+    let msg = results[1]["error"].as_str().unwrap_or_default();
+    assert!(
+        msg.contains("returned 1 results for 2"),
+        "缺失项错误信息应暴露协议返回条数异常: {msg}"
+    );
+}
+
+/// P2：读回核实失败与“读回值不一致”在错误信息中必须可区分。
+#[tokio::test]
+async fn unified_write_readback_failure_is_distinguished_from_mismatch() {
+    // 单写：写结果未知 + 读回失败
+    let state =
+        mock_app_state_with_collectors(collectors_bus0_outcome(MockWriteOutcome::Uncertain));
+    store(&state, point("p1", "bus0"));
+    let app = build_router(state);
+    let res = app
+        .oneshot(write_req(
+            r#"{"writes":[{"id":"p1","value":1.0}]}"#,
+            Some(TOKEN),
+        ))
+        .await
+        .unwrap();
+    let v = body_json(res).await;
+    let msg = v["message"].as_str().unwrap_or_default();
+    assert!(
+        msg.contains("读回核实失败"),
+        "读回失败不应伪装成值不一致: {msg}"
+    );
+
+    // 批写：写结果未知 + 读回失败
+    let state =
+        mock_app_state_with_collectors(collectors_bus0_outcome(MockWriteOutcome::Uncertain));
+    store(&state, point("p1", "bus0"));
+    store(&state, point("p2", "bus0"));
+    let app = build_router(state);
+    let res = app
+        .oneshot(write_req(
+            r#"{"writes":[{"id":"p1","value":1.0},{"id":"p2","value":2.0}]}"#,
+            Some(TOKEN),
+        ))
+        .await
+        .unwrap();
+    let v = body_json(res).await;
+    for i in 0..2 {
+        let msg = v["data"]["results"][i]["error"]
+            .as_str()
+            .unwrap_or_default();
+        assert!(
+            msg.contains("读回核实失败"),
+            "批量读回失败应写明原因（下标 {i}）: {msg}"
+        );
+    }
+}
+
 // === ROI-09：批量语义声明 + 幂等键 ===
 
 /// 可观测下发次数的 collector（幂等键用例）
@@ -623,6 +774,97 @@ async fn unified_write_declares_atomic_and_retryable_semantics() {
     assert_eq!(v["uncertain"], 0);
     assert_eq!(v["atomic"], false);
     assert_eq!(v["retryable"], true, "全部明确失败时整批重试是安全的");
+}
+
+/// P1：同一幂等键复用于不同 writes 必须 409 冲突，不得静默回放旧结果（也不下发）。
+#[tokio::test]
+async fn unified_write_idempotency_key_reused_with_different_payload_conflicts() {
+    let (collector, map) = counting_collector();
+    let state = mock_app_state_with_collectors(map);
+    store(&state, point("p1", "bus0"));
+    store(&state, point("p2", "bus0"));
+    let app = build_router(state);
+    let first_body = r#"{"writes":[{"id":"p1","value":1.0},{"id":"p2","value":2.0}],"idempotency_key":"order-43"}"#;
+    let first = app
+        .clone()
+        .oneshot(write_req(first_body, Some(TOKEN)))
+        .await
+        .unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(collector.write_calls(), 2);
+
+    // 同一 key，但 p2 的值不同（不同业务动作误用同一个 key）
+    let conflict_body = r#"{"writes":[{"id":"p1","value":1.0},{"id":"p2","value":9.0}],"idempotency_key":"order-43"}"#;
+    let conflict = app
+        .oneshot(write_req(conflict_body, Some(TOKEN)))
+        .await
+        .unwrap();
+    assert_eq!(
+        conflict.status(),
+        StatusCode::CONFLICT,
+        "同 key 不同请求应返回 409"
+    );
+    let v = body_json(conflict).await;
+    assert_eq!(v["code"], 4010);
+    assert_eq!(collector.write_calls(), 2, "冲突请求不得下发写帧");
+}
+
+/// P1：幂等键指纹包含 operator——不同操作人复用同一 key 也必须冲突。
+#[tokio::test]
+async fn unified_write_idempotency_key_operator_mismatch_conflicts() {
+    let (collector, map) = counting_collector();
+    let state = mock_app_state_with_collectors(map);
+    store(&state, point("p1", "bus0"));
+    let app = build_router(state);
+    let alice = r#"{"writes":[{"id":"p1","value":1.0}],"operator":"alice","idempotency_key":"shared-op-key"}"#;
+    let bob = r#"{"writes":[{"id":"p1","value":1.0}],"operator":"bob","idempotency_key":"shared-op-key"}"#;
+
+    let first = app
+        .clone()
+        .oneshot(write_req(alice, Some(TOKEN)))
+        .await
+        .unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    assert_eq!(collector.write_calls(), 1);
+
+    let conflict = app.oneshot(write_req(bob, Some(TOKEN))).await.unwrap();
+    assert_eq!(
+        conflict.status(),
+        StatusCode::CONFLICT,
+        "不同 operator 复用同 key 不应看到/回放别人的响应"
+    );
+    assert_eq!(collector.write_calls(), 1);
+}
+
+/// P1 单飞：同 key 同指纹并发提交时只有一个请求真正下发，另一个等待并回放首次结果。
+#[tokio::test]
+async fn unified_write_idempotency_key_concurrent_single_flight() {
+    let c =
+        Arc::new(MockCollector::new("bus0").with_write_delay(std::time::Duration::from_millis(80)));
+    let mut map: HashMap<String, Arc<dyn Collector>> = HashMap::new();
+    map.insert("bus0".to_string(), c.clone());
+    let state = mock_app_state_with_collectors(map);
+    store(&state, point("p1", "bus0"));
+    let app = build_router(state);
+    let body =
+        r#"{"writes":[{"id":"p1","value":1.0}],"idempotency_key":"concurrent-single-flight"}"#;
+
+    let (r1, r2) = tokio::join!(
+        app.clone().oneshot(write_req(body, Some(TOKEN))),
+        app.oneshot(write_req(body, Some(TOKEN))),
+    );
+    let r1 = r1.unwrap();
+    let r2 = r2.unwrap();
+    assert_eq!(r1.status(), StatusCode::OK);
+    assert_eq!(r2.status(), StatusCode::OK);
+    let v1 = body_json(r1).await;
+    let v2 = body_json(r2).await;
+    assert_eq!(v1, v2, "等待者应回放首次响应");
+    assert_eq!(
+        c.write_calls(),
+        1,
+        "并发同 key 只能真正下发一次（单飞），否则脉冲/累加点位会重复动作"
+    );
 }
 
 /// ROI-09：同一幂等键重复提交返回首次结果，**不再次下发**。

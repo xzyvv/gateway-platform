@@ -62,6 +62,7 @@
 //!    调用自动重建 session 并重启 supervisor
 //! 6. `disconnect` 先停 supervisor 再拆 session
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
@@ -170,6 +171,9 @@ pub struct OpcUaCollector {
     consecutive_read_failures: AtomicU32,
     /// G-08: 指标句柄（工厂注入；写结果未知统一计入 gateway_bus_write_uncertain_total）
     metrics: Option<Arc<crate::engine::metrics::Metrics>>,
+    /// 写入类型缓存（点位地址 → 推断出的 WriteType）：避免每次写都在 session 锁内
+    /// 预读 Value/DataType；类型不匹配/被拒或断链时失效，下次写重新推断。
+    write_types: Mutex<HashMap<String, write::WriteType>>,
 }
 
 impl OpcUaCollector {
@@ -190,6 +194,7 @@ impl OpcUaCollector {
             connected: Arc::new(AtomicBool::new(false)),
             consecutive_read_failures: AtomicU32::new(0),
             metrics: None,
+            write_types: Mutex::new(HashMap::new()),
         }
     }
 

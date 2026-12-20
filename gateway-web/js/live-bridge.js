@@ -1994,7 +1994,11 @@
         if(typeof toast === 'function') toast('读取成功：' + p.name + ' = ' + fmtVal(res.value) + unit + '（质量 ' + asText(res.quality || 'good') + '）');
       }else{
         updateModelPointFromRead(p.pid, res);
-        if(typeof toast === 'function') toast('读取失败：' + (asText(res && res.error) || '未知错误'));
+        const catHint = (res && res.category === 'device') ? '，请检查设备与总线链路'
+          : ((res && res.category === 'client') ? '，请检查点位配置'
+          : ((res && res.category === 'server') ? '，请查看网关运行日志' : ''));
+        const retryHint = (res && res.retryable === true) ? '（可重试）' : '';
+        if(typeof toast === 'function') toast('读取失败：' + (asText(res && res.error) || '未知错误') + catHint + retryHint);
       }
       if(typeof applyPointRuntime === 'function') applyPointRuntime();
       await refreshStatus();

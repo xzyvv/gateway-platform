@@ -185,6 +185,7 @@ async fn drop_aborts_both_tasks_and_clears_connected() {
         connected: Arc::new(AtomicBool::new(true)),
         consecutive_read_failures: AtomicU32::new(0),
         metrics: None,
+        write_types: Mutex::new(std::collections::HashMap::new()),
     };
 
     // 等价热重载整体替换采集器：直接 drop（不调用 disconnect）
@@ -1034,6 +1035,13 @@ async fn opcua_write_updates_writable_node_and_rejects_readonly() {
         "写入后读回值应为 42.5，实际 {}",
         dp.value
     );
+    assert!(
+        matches!(
+            collector.write_types.lock().await.get(&w_point.address),
+            Some(WriteType::Double)
+        ),
+        "首次写入后应缓存节点推断出的 WriteType，避免后续每次写都预读"
+    );
 
     // 只读节点写入：服务端明确拒绝 → DeviceRejected（明确失败）
     let err = tokio::time::timeout(Duration::from_secs(5), collector.write(&ro_point, 1.0))
@@ -1066,6 +1074,19 @@ async fn opcua_write_updates_writable_node_and_rejects_readonly() {
         .await
         .expect("write 超时")
         .expect("写-only 节点配置 data_type 后必须可写");
+    assert!(
+        matches!(
+            collector.write_types.lock().await.get(&wo_typed.address),
+            Some(WriteType::Double)
+        ),
+        "写-only 节点按 data_type 推断后也应缓存类型"
+    );
+
+    collector.disconnect().await;
+    assert!(
+        collector.write_types.lock().await.is_empty(),
+        "断链后类型缓存必须清空，重连后重新推断"
+    );
 
     drop(collector);
 }

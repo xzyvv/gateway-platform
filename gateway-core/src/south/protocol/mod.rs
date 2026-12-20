@@ -95,7 +95,12 @@ pub type CollectorResult<T> = Result<T, CollectorError>;
 /// 诊断 / 写回等直连 `connect()` 的路径则完全没有兜底。
 // 协议裁剪构建（四个直连协议都未启用）下无调用方，显式放行 dead_code。
 #[cfg_attr(
-    not(any(feature = "iec104", feature = "mc", feature = "s7comm")),
+    not(any(
+        feature = "iec104",
+        feature = "mc",
+        feature = "s7comm",
+        feature = "opcua-client"
+    )),
     allow(dead_code)
 )]
 pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

@@ -91,6 +91,8 @@ pub struct MockCollector {
     read_fails: bool,
     /// 实际下发次数（ROI-09 幂等键用例验证「重复提交不重复下发」）。
     write_calls: Arc<AtomicUsize>,
+    /// write 前的人为延迟（单飞并发用例用，让首个请求保持在途）。
+    write_delay: Option<std::time::Duration>,
 }
 
 impl MockCollector {
@@ -101,7 +103,14 @@ impl MockCollector {
             read_value: 1.0,
             read_fails: false,
             write_calls: Arc::new(AtomicUsize::new(0)),
+            write_delay: None,
         }
+    }
+
+    /// 让 write 延迟返回（并发单飞用例模拟首个请求在途）。
+    pub fn with_write_delay(mut self, delay: std::time::Duration) -> Self {
+        self.write_delay = Some(delay);
+        self
     }
 
     /// 已发生的 write 调用次数。
@@ -168,7 +177,11 @@ impl Collector for MockCollector {
     ) -> Pin<Box<dyn Future<Output = CollectorResult<()>> + Send + 'a>> {
         self.write_calls.fetch_add(1, Ordering::SeqCst);
         let outcome = self.write_outcome;
+        let delay = self.write_delay;
         Box::pin(async move {
+            if let Some(delay) = delay {
+                tokio::time::sleep(delay).await;
+            }
             match outcome {
                 MockWriteOutcome::Ok => Ok(()),
                 MockWriteOutcome::Failed => {

@@ -7,7 +7,9 @@ use std::sync::Arc;
 
 use crate::config::PointConfig;
 use crate::engine::model::DataPoint;
-use crate::south::protocol::{Collector, CollectorError, CollectorResult, ResultSlots};
+use crate::south::protocol::{
+    Collector, CollectorError, CollectorResult, ResultSlots, CONNECT_TIMEOUT,
+};
 use opcua::types::{
     AttributeId, EndpointDescription, NodeId, NumericRange, QualifiedName, ReadValueId,
     TimestampsToReturn,
@@ -179,14 +181,35 @@ impl Collector for OpcUaCollector {
 
             let identity_token = build_identity_token(auth)?;
 
-            let (session, event_loop) = client
-                .connect_to_matching_endpoint(endpoint, identity_token)
-                .await
-                .map_err(|e| CollectorError::IoError(format!("OPC UA connect failed: {}", e)))?;
+            // 建链 + 会话确认总预算：TCP 黑洞/服务端不回时，避免持有 session 锁
+            // 无限等待而阻塞同会话所有读/写/keepalive（与直连协议 CONNECT_TIMEOUT 同口径）。
+            let deadline = tokio::time::Instant::now() + CONNECT_TIMEOUT;
+            let connect_timeout_err = || {
+                CollectorError::IoError(format!(
+                    "OPC UA connect timed out after {:?}",
+                    CONNECT_TIMEOUT
+                ))
+            };
+            let (session, event_loop) = tokio::time::timeout_at(
+                deadline,
+                client.connect_to_matching_endpoint(endpoint, identity_token),
+            )
+            .await
+            .map_err(|_| connect_timeout_err())?
+            .map_err(|e| CollectorError::IoError(format!("OPC UA connect failed: {}", e)))?;
 
             let handle = event_loop.spawn();
 
-            if !session.wait_for_connection().await {
+            let connected =
+                match tokio::time::timeout_at(deadline, session.wait_for_connection()).await {
+                    Ok(connected) => connected,
+                    Err(_) => {
+                        handle.abort();
+                        return Err(connect_timeout_err());
+                    }
+                };
+            if !connected {
+                handle.abort();
                 return Err(CollectorError::IoError(
                     "OPC UA session connection failed".into(),
                 ));
@@ -216,6 +239,8 @@ impl Collector for OpcUaCollector {
                     handle.abort();
                 }
             }
+            // 断链后节点类型缓存可能已过期（服务端配置变更），下次写重新推断
+            self.write_types.lock().await.clear();
             let mut session_guard = self.session.lock().await;
             if let Some(session) = session_guard.take() {
                 let _ = session.disconnect().await;

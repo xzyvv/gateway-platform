@@ -28,7 +28,15 @@ pub async fn point_read_now(
     let collector = collectors
         .get(&bus_name)
         .ok_or_else(|| ApiError::not_found(format!("collector for bus {} not found", bus_name)))?;
-    match collector.read(&point).await {
+    // 手动读必须有外层超时兜底：与调度组预算同口径（点位 timeout_ms × 3，钳制
+    // [5s, 60s]）。避免协议卡死/OPC UA 建链慢时 HTTP 请求无限挂起。
+    let budget = collector.batch_timeout_budget_for(std::slice::from_ref(&point));
+    let read_result = tokio::time::timeout(budget, collector.read(&point))
+        .await
+        .unwrap_or(Err(gateway_core::south::protocol::CollectorError::Timeout(
+            budget,
+        )));
+    match read_result {
         Ok(dp) => Ok(Json(serde_json::json!({
             "status": "ok",
             "point_id": dp.point_id,
@@ -36,12 +44,37 @@ pub async fn point_read_now(
             "raw_value": dp.raw_value,
             "quality": dp.quality,
         }))),
-        Err(e) => Ok(Json(serde_json::json!({
-            "status": "error",
-            "point_id": point_id,
-            "error": e.to_string(),
-            "quality": e.to_quality(),
-        }))),
+        Err(e) => {
+            let code = read_error_code(&e);
+            Ok(Json(serde_json::json!({
+                "status": "error",
+                "point_id": point_id,
+                "error": e.to_string(),
+                "quality": e.to_quality(),
+                // 保持既有 status/error/quality 字段兼容，同时补充统一错误语义，
+                // 让前端/外部调用方不必靠 HTTP 200 + status 猜测错误分类与可重试性。
+                "code": code,
+                "retryable": crate::web::error_codes::retryable(code),
+                "category": crate::web::error_codes::category(code),
+            })))
+        }
+    }
+}
+
+/// 手动读失败 → 统一业务码（仅用于错误元数据，HTTP 仍保持 200 + status=error
+/// 兼容既有契约；映射与 `error_codes` 分类/重试语义对齐）。
+fn read_error_code(e: &gateway_core::south::protocol::CollectorError) -> i32 {
+    use crate::web::error_codes as codes;
+    use gateway_core::south::protocol::CollectorError as CE;
+    match e {
+        CE::Timeout(_) | CE::NoReply => codes::NO_REPLY,
+        CE::BusBusy(_) => codes::BUS_BUSY,
+        CE::BusClosed => codes::BUS_OFFLINE,
+        CE::IoError(_) => codes::IO,
+        CE::InvalidConfig(_) | CE::Unsupported(_) | CE::DeviceRejected(_) => codes::INVALID_PARAM,
+        CE::WriteUncertain(_) => codes::WRITE_UNCERTAIN,
+        // 帧非法 / CRC / BCD / Modbus 异常等协议解码类错误
+        _ => codes::PROTOCOL,
     }
 }
 
@@ -61,6 +94,9 @@ pub async fn point_read_now(
 ///
 /// 成功响应统一为 `{ status, total, succeeded, failed, results }`，
 /// `results` 与入参**等长且逐位对应**（status = ok | partial | error）。
+///
+/// 幂等：携带 `idempotency_key` 时，同 key 且请求指纹（有序 writes + operator）一致
+/// 重放首次结果（并发同 key 单飞，只下发一次）；同 key 不同请求指纹返回 409（4010）。
 pub async fn points_write_unified(
     State(state): State<Arc<AppState>>,
     Json(req): Json<PointsWriteBatchReq>,
@@ -73,14 +109,39 @@ pub async fn points_write_unified(
 
     // ROI-09：幂等键命中直接返回首次结果，不再重复下发。上游「超时后整批重试」
     // 不会把已经成功的点写第二遍（对累加/脉冲类点位是实质重复动作）。
+    // 幂等键与请求指纹（有序 writes + operator）绑定：同 key 不同请求返回 409；
+    // 并发同 key 请求由 store 单飞，只有一个真正下发，其余等待并回放首次结果。
     let idempotency_key = req
         .idempotency_key
         .as_deref()
         .map(str::trim)
         .filter(|k| !k.is_empty());
+    let mut idempotency_guard = None;
     if let Some(key) = idempotency_key {
-        if let Some(cached) = state.platform.write_idempotency.get(key) {
-            return Ok((cached.status, Json(cached.body)).into_response());
+        let pairs: Vec<(&str, f64)> = req
+            .writes
+            .iter()
+            .map(|w| (w.id.as_str(), w.value))
+            .collect();
+        let fingerprint =
+            crate::web::write_idempotency::write_fingerprint(&pairs, req.operator.as_deref());
+        match state
+            .platform
+            .write_idempotency
+            .begin(key, &fingerprint)
+            .await
+        {
+            crate::web::write_idempotency::BeginWrite::Replay(cached) => {
+                return Ok((cached.status, Json(cached.body)).into_response());
+            }
+            crate::web::write_idempotency::BeginWrite::Conflict => {
+                return Err(ApiError::conflict(
+                    "idempotency_key 已被不同的写请求使用（writes 或 operator 不一致）",
+                ));
+            }
+            crate::web::write_idempotency::BeginWrite::Leader(guard) => {
+                idempotency_guard = Some(guard);
+            }
         }
     }
 
@@ -98,13 +159,14 @@ pub async fn points_write_unified(
             let body = serde_json::to_value(ApiResponse::<serde_json::Value>::err(code, message))
                 .unwrap_or(serde_json::Value::Null);
             // P1：结果未知（uncertain）禁止自动重试——同一幂等键重放首次响应，
-            // 不得再次下发写帧；明确失败（failed）可安全重试，不缓存。
+            // 不得再次下发写帧；明确失败（failed）可安全重试，不缓存（guard Drop
+            // 释放在途占位，等待者随后可重试）。
             if err.outcome.is_uncertain() {
-                if let Some(key) = idempotency_key {
-                    state
-                        .platform
-                        .write_idempotency
-                        .put(key, status, body.clone());
+                if let Some(guard) = idempotency_guard.take() {
+                    guard.finish(Some(crate::web::write_idempotency::CachedWriteResponse {
+                        status,
+                        body: body.clone(),
+                    }));
                 }
             }
             return Ok((status, Json(body)).into_response());
@@ -116,12 +178,14 @@ pub async fn points_write_unified(
     // 最需要上游重试的场景，缓存首次失败体会让同一 key 的重试在 TTL(600s) 内
     // 永远命中缓存写不进去。
     let cacheable = body.get("retryable").and_then(|v| v.as_bool()) != Some(true);
-    if let Some(key) = idempotency_key {
+    if let Some(guard) = idempotency_guard.take() {
         if cacheable {
-            state
-                .platform
-                .write_idempotency
-                .put(key, axum::http::StatusCode::OK, body.clone());
+            guard.finish(Some(crate::web::write_idempotency::CachedWriteResponse {
+                status: axum::http::StatusCode::OK,
+                body: body.clone(),
+            }));
+        } else {
+            guard.finish(None);
         }
     }
     Ok(Json(body).into_response())
@@ -150,6 +214,17 @@ pub(crate) async fn write_points_core(
         return Err(ApiError::bad_request(
             "single write requires exactly one entry",
         ));
+    }
+    // 同一批请求内不允许重复点位：写是动作而非幂等赋值，重复 id 会导致同一
+    // 点位被连续下发两次（脉冲/累加类点位造成重复动作），直接整批拒绝。
+    let mut seen_ids = std::collections::HashSet::with_capacity(writes.len());
+    for w in writes {
+        if !seen_ids.insert(w.id.as_str()) {
+            return Err(ApiError::bad_request(format!(
+                "duplicate point id in writes: {}",
+                w.id
+            )));
+        }
     }
 
     let config = state.config.load_full();
