@@ -264,7 +264,7 @@ async fn infer_write_type(
     // 1. 当前 Value 可读：直接按 Variant 类型（常规节点）
     let read_err = match read_attribute(session, node_id, AttributeId::Value).await {
         Ok(Some(dv)) => {
-            let status_good = dv.status.map_or(true, |c| c.is_good());
+            let status_good = dv.status.is_none_or(|c| c.is_good());
             if status_good {
                 if let Some(v) = dv.value.as_ref() {
                     if let Some(ty) = write_type_of_variant(v) {
@@ -295,7 +295,7 @@ async fn infer_write_type(
 
     // 2. Value 不可读（典型：写-only 节点）：读节点声明的 DataType 属性
     if let Ok(Some(dv)) = read_attribute(session, node_id, AttributeId::DataType).await {
-        if dv.status.map_or(true, |c| c.is_good()) {
+        if dv.status.is_none_or(|c| c.is_good()) {
             if let Some(Variant::NodeId(nid)) = dv.value.as_ref() {
                 if let Some(ty) = write_type_of_node_id(nid) {
                     return Ok(ty);
