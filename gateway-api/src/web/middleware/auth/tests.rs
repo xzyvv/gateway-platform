@@ -233,6 +233,14 @@ fn sensitive_read_device_health_paths() {
     assert!(is_sensitive_read_path("/api/point-trash/pt-01"));
     // 相邻路径不得误伤
     assert!(!is_sensitive_read_path("/api/point-trashx"));
+    // 历史数据查询与批量导出含工艺数据/点位值，匿名只读模式下必须鉴权
+    assert!(is_sensitive_read_path("/api/history"));
+    assert!(is_sensitive_read_path("/api/history/"));
+    assert!(is_sensitive_read_path("/api/history/export"));
+    assert!(is_sensitive_read_path("/api/history/multi"));
+    // 相邻路径不得误伤
+    assert!(!is_sensitive_read_path("/api/historyx"));
+    assert!(!is_sensitive_read_path("/api/historyx/export"));
 }
 
 /// P0-10：协议诊断（有总线副作用）匿名读模式下也必须鉴权。
@@ -249,7 +257,8 @@ fn sensitive_read_covers_protocol_diag() {
 fn non_sensitive_read_paths_stay_anonymous() {
     assert!(!is_sensitive_read_path("/api/status"));
     assert!(!is_sensitive_read_path("/api/points"));
-    assert!(!is_sensitive_read_path("/api/history/query"));
+    // 历史数据查询与导出已纳入敏感读路径（见 sensitive_read_device_health_paths）
+    assert!(is_sensitive_read_path("/api/history/query"));
     assert!(!is_sensitive_read_path("/api/realtime/ws"));
     assert!(!is_sensitive_read_path("/health/live"));
 }
