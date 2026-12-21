@@ -339,13 +339,32 @@ pub(crate) fn validate_opcua_security_mode(mode: &str) -> Result<(), ValidationE
     }
 }
 
-/// 校验重连退避档位表：非空、每档 >=1 秒、且非递减。
+/// 校验重连退避档位表：非空、每档 1..=3600 秒、且非递减。
+///
+/// 上限不是"拍脑袋"：`Duration::from_secs_f64` 对超过 `Duration::MAX` 的值会 panic，
+/// 而 `u64::MAX as f64` 舍入后本身就超过 `Duration::MAX`；叠加上抖动乘数后更小的
+/// 超大档位同样会溢出。校验期 + [`crate::config::backoff::ReconnectBackoffConfig::delay_secs`]
+/// 双保险。
 pub(crate) fn validate_backoff_seconds(seconds: &[u64]) -> Result<(), ValidationError> {
     if seconds.is_empty() {
         return Err(ValidationError::new("backoff_seconds_empty"));
     }
     if seconds.iter().any(|&s| s < 1) {
         return Err(ValidationError::new("backoff_seconds_too_small"));
+    }
+    if seconds
+        .iter()
+        .any(|&s| s > crate::config::backoff::MAX_RECONNECT_BACKOFF_SECS)
+    {
+        let mut err = ValidationError::new("backoff_seconds_too_large");
+        err.message = Some(
+            format!(
+                "退避档位不能超过 {} 秒",
+                crate::config::backoff::MAX_RECONNECT_BACKOFF_SECS
+            )
+            .into(),
+        );
+        return Err(err);
     }
     if seconds.windows(2).any(|w| w[1] < w[0]) {
         return Err(ValidationError::new("backoff_seconds_not_ascending"));

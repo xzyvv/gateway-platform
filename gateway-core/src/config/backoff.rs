@@ -8,6 +8,10 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Duration;
 
+/// 重连退避档位/实际延迟上限（秒）。超过该值既无实际运维意义，
+/// 又可能让 `Duration::from_secs_f64` 在极端配置下溢出 panic。
+pub const MAX_RECONNECT_BACKOFF_SECS: u64 = 3600;
+
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
@@ -53,11 +57,12 @@ impl ReconnectBackoffConfig {
         self.seconds[idx] as f64
     }
 
-    /// 实际延迟（秒）：base + base*jitter_ratio*(rand01-0.5)，下界 1.0。
+    /// 实际延迟（秒）：base + base*jitter_ratio*(rand01-0.5)，下界 1.0，上界 3600。
     ///
     /// `rand01` 为 [0,1) 区间的随机数；jitter_ratio=0.0 时结果恒等于 base。
-    /// 即使配置绕过校验（旧配置 / 手工构造）注入非有限抖动，也在这里兜底为
-    /// 有限值——`Duration::from_secs_f64` 对 `inf`/NaN/溢出会 panic。
+    /// 即使配置绕过校验（旧配置 / 手工构造）注入非有限抖动或超大档位，也在这里兜底为
+    /// 有限值——`Duration::from_secs_f64` 对 `inf`/NaN/溢出会 panic（例如
+    /// `seconds: [18446744073709551615]` 转 f64 会舍入到 2^64 超过 `Duration::MAX`）。
     pub fn delay_secs(&self, attempt: u32, rand01: f64) -> f64 {
         let base = self.base_delay_secs(attempt);
         let jitter = if self.jitter_ratio.is_finite() {
@@ -72,7 +77,7 @@ impl ReconnectBackoffConfig {
         };
         let delay = base + base * jitter * (rand01 - 0.5);
         if delay.is_finite() && delay >= 1.0 {
-            delay
+            delay.min(MAX_RECONNECT_BACKOFF_SECS as f64)
         } else {
             1.0
         }

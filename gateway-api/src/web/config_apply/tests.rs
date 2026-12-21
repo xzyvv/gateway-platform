@@ -274,6 +274,9 @@ fn expanded_point_ids_must_be_unique_across_sources() {
         },
         PointConfig {
             id: "template_pt".into(),
+            protocol: "modbus".into(),
+            address_num: Some(0),
+            interval: 5,
             ..Default::default()
         },
     ];

@@ -657,3 +657,138 @@ fn mqtt_ack_timeout_and_keep_alive_are_validated() {
         );
     }
 }
+
+/// 模板展开点位必须执行与手工点位同口径的寻址/解码/公式语义校验。
+#[test]
+fn expanded_points_validate_addressing_decode_and_formula_semantics() {
+    let mqtt = GatewayConfig::default().mqtt;
+
+    let mut missing_addr = tpl_point("p-addr", 5);
+    missing_addr.address_num = None;
+    let errs = crate::config::validate_expanded_points(&[missing_addr], 0, &mqtt);
+    assert!(
+        errs.iter().any(|e| e.contains("address_num")),
+        "Modbus 展开点位缺 address_num 必须报错: {errs:?}"
+    );
+
+    let mut bad_type = tpl_point("p-dt", 5);
+    bad_type.data_type = Some("bogus".into());
+    let errs = crate::config::validate_expanded_points(&[bad_type], 0, &mqtt);
+    assert!(errs.iter().any(|e| e.contains("data_type")), "{errs:?}");
+
+    let mut bad_order = tpl_point("p-bo", 5);
+    bad_order.byte_order = Some("WXYZ".into());
+    let errs = crate::config::validate_expanded_points(&[bad_order], 0, &mqtt);
+    assert!(errs.iter().any(|e| e.contains("byte_order")), "{errs:?}");
+
+    let mut bad_fc = tpl_point("p-fc", 5);
+    bad_fc.function_code = Some(99);
+    let errs = crate::config::validate_expanded_points(&[bad_fc], 0, &mqtt);
+    assert!(errs.iter().any(|e| e.contains("function_code")), "{errs:?}");
+
+    let mut bad_formula = tpl_point("p-f", 5);
+    bad_formula.formula = Some("raw*".into());
+    let errs = crate::config::validate_expanded_points(&[bad_formula], 0, &mqtt);
+    assert!(errs.iter().any(|e| e.contains("formula")), "{errs:?}");
+
+    let mut meter = tpl_point("p-di", 5);
+    meter.protocol = "dlt645".into();
+    meter.data_id = Some("   ".into());
+    let errs = crate::config::validate_expanded_points(&[meter], 0, &mqtt);
+    assert!(errs.iter().any(|e| e.contains("data_id")), "{errs:?}");
+
+    // 合法的模板展开点位不应有误报
+    let ok = tpl_point("p-ok", 5);
+    assert!(crate::config::validate_expanded_points(&[ok], 0, &mqtt).is_empty());
+}
+
+/// 手工点位 formula 语法非法必须在保存/启动校验期拒绝。
+#[test]
+fn point_formula_syntax_is_validated() {
+    let mut cfg = GatewayConfig {
+        points: vec![tpl_point("p1", 5)],
+        ..GatewayConfig::default()
+    };
+    cfg.points[0].formula = Some("raw*0.1+".into());
+    let errs = cfg.validate_all().expect_err("非法公式必须被拒");
+    assert!(errs.iter().any(|e| e.contains("formula")), "{errs:?}");
+
+    cfg.points[0].formula = Some("raw*0.1-50".into());
+    cfg.validate_all().expect("合法公式应通过");
+}
+
+/// 退避档位上限：u64::MAX 秒会让 Duration::from_secs_f64 溢出 panic，必须配置期拒绝。
+#[test]
+fn backoff_seconds_upper_bound_is_validated() {
+    let cfg = GatewayConfig {
+        mqtt: crate::config::MqttConfig {
+            reconnect_backoff: crate::config::ReconnectBackoffConfig {
+                seconds: vec![u64::MAX],
+                jitter_ratio: 0.2,
+            },
+            ..Default::default()
+        },
+        ..GatewayConfig::default()
+    };
+    let errs = cfg.validate_all().expect_err("退避档位超上限必须被拒");
+    assert!(errs.iter().any(|e| e.contains("3600")), "{errs:?}");
+
+    let ok = GatewayConfig {
+        mqtt: crate::config::MqttConfig {
+            reconnect_backoff: crate::config::ReconnectBackoffConfig {
+                seconds: vec![1, 30, 3600],
+                jitter_ratio: 0.2,
+            },
+            ..Default::default()
+        },
+        ..GatewayConfig::default()
+    };
+    ok.validate_all().expect("1..=3600 应放行");
+}
+
+/// 自愈时间字段必须有上限，避免超大 u64 传入定时器/Instant 运算溢出。
+#[test]
+fn self_heal_time_fields_have_upper_bounds() {
+    let cfg = GatewayConfig {
+        self_heal: Some(crate::config::SelfHealConfig {
+            check_interval_secs: u64::MAX,
+            ..Default::default()
+        }),
+        ..GatewayConfig::default()
+    };
+    let errs = cfg.validate_all().expect_err("自愈周期超上限必须被拒");
+    assert!(
+        errs.iter().any(|e| e.contains("check_interval_secs")),
+        "{errs:?}"
+    );
+}
+
+/// 报警规则 hold 上限：防止运行期 hold*1000 溢出。
+#[test]
+fn alarm_rule_hold_has_upper_bound() {
+    let base = crate::config::AlarmRuleConfig {
+        id: "r1".into(),
+        name: "超温".into(),
+        dev: "d1".into(),
+        pt: "温度".into(),
+        cond: "gt".into(),
+        hi: "10".into(),
+        ..Default::default()
+    };
+
+    let mut huge = base.clone();
+    huge.hold = u64::MAX.to_string();
+    let errs = crate::config::validate_alarm_rules(std::slice::from_ref(&huge));
+    assert!(!errs.is_empty(), "超过 30 天上限必须被拒");
+
+    let mut overflow = base.clone();
+    overflow.hold = "99999999999999999999".into();
+    assert!(
+        !crate::config::validate_alarm_rules(&[overflow]).is_empty(),
+        "超出 u64 范围必须被拒"
+    );
+
+    let mut ok = base;
+    ok.hold = "60".into();
+    assert!(crate::config::validate_alarm_rules(&[ok]).is_empty());
+}

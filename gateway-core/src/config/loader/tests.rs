@@ -766,3 +766,78 @@ fn legacy_device_ratio_is_sanitized() {
     assert_eq!(d.ct_ratio, None, "设备级 0 变比应降级为未配置");
     assert_eq!(d.pt_ratio, None, "设备级负变比应降级为未配置");
 }
+
+/// 存量点位 scale=0 / 非法公式：加载兜底后可与新校验共存，不阻断升级。
+#[test]
+fn legacy_zero_scale_and_invalid_formula_are_sanitized() {
+    let mut cfg = GatewayConfig {
+        points: vec![crate::config::PointConfig {
+            id: "p1".to_string(),
+            scale: 0.0,
+            formula: Some("raw*".to_string()),
+            ..Default::default()
+        }],
+        ..GatewayConfig::default()
+    };
+    assert!(cfg.validate_all().is_err(), "未兜底前新校验必须拒绝脏点位");
+
+    sanitize_legacy_point_scale_and_formula(&mut cfg);
+    assert_eq!(cfg.points[0].scale, 1.0, "scale=0 应归一为 1.0");
+    assert_eq!(cfg.points[0].formula, None, "非法公式应清空");
+}
+
+/// 启动/热重载加载配置时，启用中的 north_targets 必须映射到 mqtt/webhook 运行节；
+/// 全为 off 的存量目标列表不得改动既有 mqtt/webhook 配置。
+#[test]
+fn load_maps_enabled_north_target_but_keeps_manual_channels_when_all_off() {
+    let dir = tempdir().expect("temp dir");
+    let path = dir.path().join("config.json");
+    let loader = ConfigLoader::new(&path);
+
+    let mqtt_target = crate::config::NorthTargetConfig {
+        name: "t1".into(),
+        proto: "MQTT".into(),
+        host: "10.0.0.9".into(),
+        port: "1883".into(),
+        on: true,
+        opts: serde_json::json!({"MQTT": {"topic": "factory/data", "auth": "不认证", "tls": "不加密", "keep": "30"}}),
+        ..Default::default()
+    };
+    let cfg = GatewayConfig {
+        north_targets: vec![mqtt_target],
+        ..GatewayConfig::default()
+    };
+    loader.save(&cfg).expect("save");
+    assert!(!cfg.mqtt.enabled);
+    let loaded = loader.load().expect("load should map enabled target");
+    assert!(loaded.mqtt.enabled, "启用中的 MQTT 目标应驱动 mqtt 运行节");
+    assert_eq!(loaded.mqtt.broker, "tcp://10.0.0.9:1883");
+    assert_eq!(loaded.mqtt.topic, "factory/data");
+    assert_eq!(loaded.mqtt.keep_alive, Some(30));
+
+    // 全 off 目标 + 手工 mqtt 配置：加载不得把手工通道关掉
+    let off_target = crate::config::NorthTargetConfig {
+        name: "off".into(),
+        proto: "MQTT".into(),
+        host: "10.0.0.10".into(),
+        port: "1883".into(),
+        on: false,
+        opts: serde_json::json!({"MQTT": {"topic": "other/data"}}),
+        ..Default::default()
+    };
+    let manual = GatewayConfig {
+        mqtt: crate::config::MqttConfig {
+            enabled: true,
+            broker: "mqtt://127.0.0.1:1883".into(),
+            topic: "manual/data".into(),
+            ..Default::default()
+        },
+        north_targets: vec![off_target],
+        ..GatewayConfig::default()
+    };
+    loader.save(&manual).expect("save manual");
+    let reloaded = loader.load().expect("load manual");
+    assert!(reloaded.mqtt.enabled, "全 off 目标不应禁用既有 mqtt");
+    assert_eq!(reloaded.mqtt.broker, "mqtt://127.0.0.1:1883");
+    assert_eq!(reloaded.mqtt.topic, "manual/data");
+}

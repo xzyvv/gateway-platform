@@ -266,7 +266,15 @@ fn apply_state(
 ) -> Vec<AlarmEventRecord> {
     let id = &rule.id;
     let mut out = Vec::new();
-    let hold_ms = rule.hold.trim().parse::<u64>().unwrap_or(0) * 1000;
+    // 配置期已限制 hold <= MAX_ALARM_HOLD_SECS；这里再用饱和乘 + 钳制兜底，
+    // 避免绕过校验的历史配置在 debug 构建溢出 panic / release 回绕成负值。
+    let hold_ms = rule
+        .hold
+        .trim()
+        .parse::<u64>()
+        .unwrap_or(0)
+        .saturating_mul(1000)
+        .min(i64::MAX as u64);
     if hit {
         if !store.active.contains_key(id) {
             if hold_ms > 0 {

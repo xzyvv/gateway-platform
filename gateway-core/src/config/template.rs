@@ -204,6 +204,33 @@ fn sanitize_legacy_template(t: &mut DeviceTemplate) {
                 agg.window = 1;
             }
         }
+        // 存量模板 scale=0 会让 validate_template 拒绝 → 模板被跳过 → 引用它的设备展开失败。
+        // 与变比/聚合窗口同策略：加载时归一为 1.0 并留痕，新输入仍 fail-fast。
+        if !pt.scale.is_finite() || pt.scale == 0.0 {
+            tracing::warn!(
+                "template '{}' point '{}' scale={} 非法（换算系数不能为 0），已按 1.0 加载；请手工修正",
+                tname,
+                pt.name,
+                pt.scale
+            );
+            pt.scale = 1.0;
+        }
+        // 存量模板里若有语法非法的 formula：旧运行期会静默回退 scale*raw+offset，
+        // 这里清空公式（语义完全一致）并留痕，避免升级后模板校验失败导致起不来。
+        let invalid_formula = pt
+            .formula
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_some_and(|f| crate::engine::formula::validate_formula_syntax(f).is_err());
+        if invalid_formula {
+            tracing::warn!(
+                "template '{}' point '{}' formula 语法非法，已按「未配置公式」加载（回退 scale*raw+offset）；请手工修正",
+                tname,
+                pt.name
+            );
+            pt.formula = None;
+        }
     }
 }
 
@@ -508,6 +535,15 @@ impl TemplateManager {
         let template = self.get(&device.template).ok_or_else(|| {
             GatewayError::NotFound(format!("template not found: {}", device.template))
         })?;
+        // 模板展开点位使用 device.protocol，而模板点位的寻址字段（Modbus default_address /
+        // 表计 data_id / data_type）是按 template.protocol 定义的。协议不一致时展开点位会
+        // 缺少本协议必需字段（如 Modbus 的 address_num 为空 → 静默读 0 号寄存器）。
+        if !device.protocol.eq_ignore_ascii_case(&template.protocol) {
+            return Err(GatewayError::Config(format!(
+                "device '{}' protocol '{}' 与模板 '{}' 协议 '{}' 不一致：请重新选择匹配协议的模板",
+                device.name, device.protocol, template.name, template.protocol
+            )));
+        }
 
         let mut points = Vec::new();
         let interval = device.interval.unwrap_or(template.default_interval);
@@ -768,16 +804,43 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
         }
     }
     for pt in &t.points {
+        // 单位格式与点位侧同一条规则（超长/控制字符/首尾空白），模板点位同样可能来自手改 JSON。
+        crate::config::validate_unit(&pt.unit).map_err(|msg| {
+            GatewayError::Config(format!(
+                "template '{}' point '{}': unit {}",
+                t.name, pt.name, msg
+            ))
+        })?;
+        // 模板点位公式同手工点位：语法非法必须在保存/加载阶段拒绝，不能留给运行期静默回退。
+        if let Some(f) = pt
+            .formula
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            crate::engine::formula::validate_formula_syntax(f).map_err(|e| {
+                GatewayError::Config(format!(
+                    "template '{}' point '{}': formula 非法：{}",
+                    t.name, pt.name, e
+                ))
+            })?;
+        }
+        // 空白 data_id 等同缺失，不能当作已配置寻址（否则展开点位会带着空 DI 进运行态）。
+        let has_data_id = pt
+            .data_id
+            .as_deref()
+            .map(str::trim)
+            .is_some_and(|s| !s.is_empty());
         match proto.as_str() {
             "modbus" => {
-                if pt.default_address.is_none() && pt.data_id.is_none() {
+                if pt.default_address.is_none() && !has_data_id {
                     return Err(GatewayError::Config(format!(
                         "template '{}' point '{}': modbus requires default_address",
                         t.name, pt.name
                     )));
                 }
             }
-            "dlt645" | "cjt188" if pt.data_id.is_none() => {
+            "dlt645" | "cjt188" if !has_data_id => {
                 return Err(GatewayError::Config(format!(
                     "template '{}' point '{}': {} requires data_id",
                     t.name, pt.name, proto

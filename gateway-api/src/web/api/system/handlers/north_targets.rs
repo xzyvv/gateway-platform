@@ -29,8 +29,14 @@ fn redact_target_secrets(t: &mut NorthTargetConfig) {
 }
 
 fn restore_target_secrets(old: &[NorthTargetConfig], new: &mut [NorthTargetConfig]) {
-    for t in new.iter_mut() {
-        if let Some(prev) = old.iter().find(|o| o.name == t.name) {
+    // 与 config_apply::restore_redacted_secrets 同口径：按名称匹配，匹配不到（例如
+    // 用户重命名目标后仍回传脱敏占位符）退回同下标旧项，避免占位符被当作真实密码落盘。
+    for (i, t) in new.iter_mut().enumerate() {
+        let prev = old
+            .iter()
+            .find(|o| !t.name.is_empty() && o.name == t.name)
+            .or_else(|| old.get(i));
+        if let Some(prev) = prev {
             let prev_opts = prev.opts.clone();
             crate::web::config_apply::restore_north_opts_secrets(&prev_opts, &mut t.opts);
         }
@@ -42,8 +48,12 @@ fn redact_preset_secrets(p: &mut NorthPresetConfig) {
 }
 
 fn restore_preset_secrets(old: &[NorthPresetConfig], new: &mut [NorthPresetConfig]) {
-    for p in new.iter_mut() {
-        if let Some(prev) = old.iter().find(|o| o.id == p.id) {
+    for (i, p) in new.iter_mut().enumerate() {
+        let prev = old
+            .iter()
+            .find(|o| !p.id.is_empty() && o.id == p.id)
+            .or_else(|| old.get(i));
+        if let Some(prev) = prev {
             let prev_opts = prev.opts.clone();
             crate::web::config_apply::restore_north_opts_secrets(&prev_opts, &mut p.opts);
         }
@@ -178,5 +188,42 @@ mod tests {
         restore_target_secrets(&old, &mut shown);
         assert_eq!(shown[0].opts.pointer("/MQTT/pass").unwrap(), "secret");
         assert_eq!(shown[0].opts.pointer("/Webhook/token").unwrap(), "tok");
+    }
+
+    #[test]
+    fn restore_after_rename_falls_back_to_same_index() {
+        let old = vec![t("old-name")];
+        let mut renamed = vec![t("new-name")];
+        for x in &mut renamed {
+            redact_target_secrets(x);
+        }
+        restore_target_secrets(&old, &mut renamed);
+        assert_eq!(
+            renamed[0].opts.pointer("/MQTT/pass").unwrap(),
+            "secret",
+            "重命名后占位符不得覆盖真实凭据"
+        );
+        assert_eq!(renamed[0].opts.pointer("/Webhook/token").unwrap(), "tok");
+    }
+
+    #[test]
+    fn preset_restore_after_id_change_falls_back_to_same_index() {
+        let mk = |id: &str| NorthPresetConfig {
+            id: id.into(),
+            name: "p".into(),
+            opts: serde_json::json!({"MQTT": {"pass": "psecret"}}),
+            ..Default::default()
+        };
+        let old = vec![mk("p1")];
+        let mut changed = vec![mk("p2")];
+        for p in &mut changed {
+            redact_preset_secrets(p);
+        }
+        restore_preset_secrets(&old, &mut changed);
+        assert_eq!(
+            changed[0].opts.pointer("/MQTT/pass").unwrap(),
+            "psecret",
+            "预设 id 变更后占位符不得覆盖真实凭据"
+        );
     }
 }

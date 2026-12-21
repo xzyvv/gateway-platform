@@ -226,6 +226,30 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                         }
                     }
                 }
+                // keep 映射到 `mqtt.keep_alive`（见 apply_effective_north_targets），
+                // 必须在此按同一范围 [5, 3600] 校验，否则报错会指向用户没编辑过的
+                // `mqtt.keep_alive` 字段。
+                match t.opts.get("MQTT").and_then(|o| o.get("keep")) {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) => {
+                        match s.trim().parse::<u64>() {
+                            Ok(v) if !(5..=3600).contains(&v) => errors
+                                .push(format!("{tag} 的 MQTT keep={} 秒超出范围 [5, 3600]", v)),
+                            Ok(_) => {}
+                            Err(_) => errors
+                                .push(format!("{tag} 的 MQTT keep 必须是整数秒，当前 \"{}\"", s)),
+                        }
+                    }
+                    Some(Value::Number(n)) => match n.as_u64() {
+                        Some(v) if !(5..=3600).contains(&v) => {
+                            errors.push(format!("{tag} 的 MQTT keep={} 秒超出范围 [5, 3600]", v))
+                        }
+                        Some(_) => {}
+                        None => errors.push(format!("{tag} 的 MQTT keep 必须是整数秒")),
+                    },
+                    Some(_) => errors.push(format!("{tag} 的 MQTT keep 必须是整数秒")),
+                }
             } else {
                 let path = t
                     .opts
@@ -235,6 +259,25 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     .unwrap_or("");
                 if !path.starts_with('/') {
                     errors.push(format!("{tag} 启用时 Webhook 回调路径必须以 / 开头"));
+                }
+                // Basic 认证令牌缺冒号时 apply_effective_north_targets 会静默不加
+                // Authorization 头，目标看似启用实际裸奔，必须在这里明确拒绝。
+                let auth = t
+                    .opts
+                    .get("Webhook")
+                    .and_then(|o| o.get("auth"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let token = t
+                    .opts
+                    .get("Webhook")
+                    .and_then(|o| o.get("token"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if auth == "Basic" && !token.contains(':') {
+                    errors.push(format!(
+                        "{tag} 的 Webhook Basic 认证令牌格式应为 用户名:密码（当前缺少冒号）"
+                    ));
                 }
                 // 发送参数映射到 `webhook.timeout_secs` / `webhook.max_retries`
                 // （见 [`apply_effective_north_targets`]），必须在此按同一范围校验：
@@ -584,6 +627,51 @@ mod tests {
         assert!(!validate_north_targets(&[t]).is_empty());
 
         assert!(validate_north_targets(&[target("ok", "MQTT", true)]).is_empty());
+    }
+
+    #[test]
+    fn validation_rejects_out_of_range_keep_and_basic_token_without_colon() {
+        // MQTT keep 映射到 mqtt.keep_alive，必须在目标侧同范围校验
+        for bad in ["4", "3601", "abc", "0"] {
+            let mut t = target("mqtt", "MQTT", true);
+            t.opts = serde_json::json!({"MQTT": {
+                "topic": "factory/data",
+                "auth": "用户名 / 密码",
+                "user": "u",
+                "pass": "p",
+                "tls": "不加密",
+                "keep": bad
+            }});
+            let errs = validate_north_targets(&[t]);
+            assert!(
+                errs.iter().any(|e| e.contains("keep")),
+                "keep={bad} 应被拒: {errs:?}"
+            );
+        }
+        for ok in ["5", "30", "3600"] {
+            let mut t = target("mqtt", "MQTT", true);
+            t.opts = serde_json::json!({"MQTT": {
+                "topic": "factory/data",
+                "auth": "不认证",
+                "tls": "不加密",
+                "keep": ok
+            }});
+            assert!(validate_north_targets(&[t]).is_empty(), "keep={ok} 应放行");
+        }
+
+        // Webhook Basic 令牌缺冒号：apply 会静默不加 Authorization，必须拒绝
+        let mut t = target("hook", "Webhook", true);
+        t.opts =
+            serde_json::json!({"Webhook": {"path": "/hook", "auth": "Basic", "token": "no-colon"}});
+        let errs = validate_north_targets(&[t]);
+        assert!(
+            errs.iter().any(|e| e.contains("Basic")),
+            "Basic 缺冒号应被拒: {errs:?}"
+        );
+
+        let mut ok = target("hook-ok", "Webhook", true);
+        ok.opts = serde_json::json!({"Webhook": {"path": "/hook", "auth": "Basic", "token": "user:pass"}});
+        assert!(validate_north_targets(&[ok]).is_empty());
     }
 
     #[test]

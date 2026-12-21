@@ -261,3 +261,23 @@ fn delay_secs_stays_finite_with_extreme_jitter() {
     };
     assert!(nan_rand.delay_secs(1, f64::NAN).is_finite());
 }
+
+/// 超大档位必须被校验拒绝，且即使绕过校验 delay_secs/next_reconnect_backoff 也不得 panic。
+#[test]
+fn huge_backoff_seconds_are_rejected_and_clamped() {
+    use validator::Validate;
+    let huge = ReconnectBackoffConfig {
+        seconds: vec![u64::MAX],
+        jitter_ratio: 0.4,
+    };
+    assert!(huge.validate().is_err(), "超过 3600 秒上限必须被拒");
+
+    let delay = huge.delay_secs(1, 1.0);
+    assert!(delay.is_finite());
+    assert!(
+        delay <= super::MAX_RECONNECT_BACKOFF_SECS as f64,
+        "绕过校验的配置也必须钳制在上限内: {delay}"
+    );
+    let d = next_reconnect_backoff(&huge, 1, 1.0);
+    assert!(d <= Duration::from_secs(super::MAX_RECONNECT_BACKOFF_SECS));
+}

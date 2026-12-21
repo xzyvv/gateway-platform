@@ -81,14 +81,14 @@ impl GatewayConfig {
         // 设备地址唯一性：同一总线 + 协议下地址重复会命中错误设备。
         let mut dev_seen: std::collections::HashMap<String, &str> =
             std::collections::HashMap::new();
-        for d in devices {
+        for (i, d) in devices.iter().enumerate() {
             let key = format!("{}|{}|{}", d.bus, d.protocol, d.address);
             if let Some(prev) = dev_seen.get(&key) {
                 push_error(
                     &mut issues,
                     &mut seen,
                     "device_addr_dup",
-                    format!("devices[{}].address", d.id),
+                    format!("devices[{i}].address"),
                     format!("设备 {} 与 {prev} 在同一总线+协议下地址重复", d.name),
                 );
             } else {
@@ -163,12 +163,19 @@ impl GatewayConfig {
             }
         }
 
-        // 点位寻址重复：普通协议比较寄存器/点位地址；DLT645/CJT188 的 `address`
-        // 是设备通信地址，同一表计的多个数据项会天然相同，必须改比较 `data_id`。
-        // 空 data_id 的历史行无法证明 DI，既不猜旧 address，也不按通信地址误报。
+        // 点位寻址重复：Modbus 实际按 `address_num` + `function_code` 寻址
+        //（`address` 只是展示串或历史从站地址，同一从站下多个点位可完全相同）；
+        // DLT645/CJT188 的 `address` 是设备通信地址，同一表计的多个数据项会天然相同，
+        // 必须改比较 `data_id`（空 data_id 的历史行无法证明 DI，不猜旧 address）；
+        // 其它协议比较 `address`。
         let mut pt_seen: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
         for p in &self.points {
             let is_meter = super::meter_di::is_meter_protocol(&p.protocol);
+            let is_modbus = p.protocol.eq_ignore_ascii_case("modbus");
+            // 缺少 address_num 的 Modbus 点位已由 validate_all 报错，这里不再按重复地址二次报错。
+            if is_modbus && p.address_num.is_none() {
+                continue;
+            }
             let (code, field, duplicate_value) = if is_meter {
                 let Some(data_id) = crate::config::normalize_meter_data_id(p.data_id.as_deref())
                 else {
@@ -179,6 +186,17 @@ impl GatewayConfig {
                     format!("points[{}].data_id", p.id),
                     data_id,
                 )
+            } else if is_modbus {
+                (
+                    "point_addr_dup",
+                    format!("points[{}].address_num", p.id),
+                    format!(
+                        "addr_num={}",
+                        p.address_num
+                            .map(|v| v.to_string())
+                            .unwrap_or_else(|| "(未配置)".to_string())
+                    ),
+                )
             } else {
                 (
                     "point_addr_dup",
@@ -188,6 +206,18 @@ impl GatewayConfig {
             };
             let key = if is_meter {
                 super::meter_di::meter_data_id_key(p, &duplicate_value)
+            } else if is_modbus {
+                format!(
+                    "{}|{}|{}|{}|{}|{}",
+                    p.device_id.as_deref().unwrap_or(""),
+                    p.bus.trim(),
+                    p.protocol.to_ascii_lowercase(),
+                    p.slave_id.map(|v| v.to_string()).unwrap_or_default(),
+                    p.function_code.map(|v| v.to_string()).unwrap_or_default(),
+                    p.address_num
+                        .map(|v| v.to_string())
+                        .unwrap_or_else(|| "-".to_string())
+                )
             } else {
                 format!(
                     "{}|{}|{}|{}|{}",
@@ -240,13 +270,13 @@ impl GatewayConfig {
                 );
             }
         }
-        for d in devices {
+        for (i, d) in devices.iter().enumerate() {
             if !bus_names.contains(d.bus.trim()) {
                 push_error(
                     &mut issues,
                     &mut seen,
                     "device_bus_missing",
-                    format!("devices[{}].bus", d.id),
+                    format!("devices[{i}].bus"),
                     format!("设备 {} 引用的总线 {} 不存在", d.name, d.bus),
                 );
             }
@@ -260,7 +290,7 @@ impl GatewayConfig {
             .iter()
             .map(|b| (b.port_name.trim(), b.protocol.as_str()))
             .collect();
-        for d in devices {
+        for (i, d) in devices.iter().enumerate() {
             if let Some(bp) = bus_proto.get(d.bus.trim()) {
                 if !bp.is_empty() && !d.protocol.is_empty() && !bp.eq_ignore_ascii_case(&d.protocol)
                 {
@@ -268,7 +298,7 @@ impl GatewayConfig {
                         &mut issues,
                         "warning",
                         "device_protocol_mismatch",
-                        format!("devices[{}].protocol", d.id),
+                        format!("devices[{i}].protocol"),
                         format!(
                             "设备 {} 协议({})与总线 {} 协议({})不一致",
                             d.name, d.protocol, d.bus, bp
@@ -355,10 +385,14 @@ impl GatewayConfig {
         }
 
         // 总线无设备：配了一条总线却没有任何设备，通常意味着接入只做了一半。
+        // 历史「总线直挂点位」配置没有设备但能正常采集，不能误报为空总线。
         let bus_dev_names: std::collections::HashSet<&str> =
             devices.iter().map(|d| d.bus.trim()).collect();
+        let bus_point_names: std::collections::HashSet<&str> =
+            self.points.iter().map(|p| p.bus.trim()).collect();
         for (i, b) in self.buses.iter().enumerate() {
-            if !bus_dev_names.contains(b.port_name.trim()) {
+            let port = b.port_name.trim();
+            if !bus_dev_names.contains(port) && !bus_point_names.contains(port) {
                 push_level(
                     &mut issues,
                     "warning",
@@ -369,7 +403,8 @@ impl GatewayConfig {
             }
         }
 
-        // 空设备：设备没有任何点位（模板展开的点位不在 `points` 里，故只对显式 ID 判定）。
+        // 空设备：设备既没有显式点位也没有模板。模板设备的点位来自模板展开、
+        // 不在 `points` 里，不能按显式点位为空就误报。
         let point_dev_ids: std::collections::HashSet<&str> = self
             .points
             .iter()
@@ -382,7 +417,7 @@ impl GatewayConfig {
             if id.is_empty() {
                 continue;
             }
-            if !point_dev_ids.contains(id) {
+            if d.template.trim().is_empty() && !point_dev_ids.contains(id) {
                 push_level(
                     &mut issues,
                     "warning",
@@ -513,26 +548,109 @@ impl GatewayConfig {
         expanded: &[crate::config::PointConfig],
     ) -> Vec<ConfigValidationIssue> {
         let mut issues = self.validate_report_with(template_names);
-        if expanded.is_empty() {
-            return issues;
-        }
         let mut all = self.points.clone();
         all.extend_from_slice(expanded);
-        let mut seen: std::collections::HashSet<String> = issues
-            .iter()
-            .map(|i| i.field.clone())
-            .filter(|f| !f.is_empty())
-            .collect();
-        for e in crate::config::validate_expanded_points(&all, self.points.len(), &self.mqtt) {
-            push_error(
-                &mut issues,
-                &mut seen,
-                "expanded_point_invalid",
-                field_path_of(&e),
-                e,
-            );
+        if !expanded.is_empty() {
+            let mut seen: std::collections::HashSet<String> = issues
+                .iter()
+                .map(|i| i.field.clone())
+                .filter(|f| !f.is_empty())
+                .collect();
+            for e in crate::config::validate_expanded_points(&all, self.points.len(), &self.mqtt) {
+                push_error(
+                    &mut issues,
+                    &mut seen,
+                    "expanded_point_invalid",
+                    field_path_of(&e),
+                    e,
+                );
+            }
         }
+        self.alarm_reference_issues(&all, &mut issues);
         issues
+    }
+
+    /// 报警规则 `dev` / `pt` 引用存在性：改名/删点后规则仍保留且界面显示启用，
+    /// 但引擎编译后 `point_ids` 为空、永远不会触发——只给 warning 不阻断历史配置。
+    fn alarm_reference_issues(
+        &self,
+        all_points: &[crate::config::PointConfig],
+        issues: &mut Vec<ConfigValidationIssue>,
+    ) {
+        let devices = self.devices.as_deref().unwrap_or(&[]);
+        for (i, r) in self.alarm_rules.iter().enumerate() {
+            if r.dev.trim().is_empty() {
+                continue;
+            }
+            let dev = r.dev.as_str();
+            let mut device_ids: Vec<&str> = vec![dev];
+            let mut dev_found = false;
+            for d in devices {
+                if d.id == dev || d.name == dev {
+                    dev_found = true;
+                    if !d.id.is_empty() {
+                        device_ids.push(d.id.as_str());
+                    }
+                    if !d.name.is_empty() {
+                        device_ids.push(d.name.as_str());
+                    }
+                }
+            }
+            let is_unbound = dev.starts_with("__unbound__");
+            if r.cond.trim() == "offline" {
+                if !dev_found && !is_unbound {
+                    push_level(
+                        issues,
+                        "warning",
+                        "alarm_rule_device_missing",
+                        format!("alarm_rules[{i}].dev"),
+                        format!(
+                            "报警规则「{}」引用的设备 {} 不存在或已改名，离线规则不会触发",
+                            r.name, dev
+                        ),
+                    );
+                }
+                continue;
+            }
+            if r.pt.trim().is_empty() {
+                continue;
+            }
+            let pt = r.pt.as_str();
+            let matched = all_points.iter().any(|p| {
+                if p.name.as_deref() != Some(pt) {
+                    return false;
+                }
+                let by_device = p.device_id.as_deref() == Some(dev)
+                    || p.device_id
+                        .as_deref()
+                        .is_some_and(|id| device_ids.contains(&id));
+                let by_unbound = p.device_id.as_deref().map(str::is_empty).unwrap_or(true)
+                    && dev
+                        .strip_prefix("__unbound__")
+                        .is_some_and(|bus| p.bus == bus);
+                by_device || by_unbound
+            });
+            if !matched {
+                let message = if !dev_found && !is_unbound {
+                    format!(
+                        "报警规则「{}」引用的设备 {} 不存在或已改名，规则不会触发",
+                        r.name, dev
+                    )
+                } else {
+                    format!(
+                        "报警规则「{}」引用的测点 {}（设备 {}）不存在或已改名（模板展开点位已计入），规则不会触发",
+                        r.name, pt, dev
+                    )
+                };
+                push_level(
+                    issues,
+                    "warning",
+                    "alarm_ref_missing",
+                    format!("alarm_rules[{i}].pt"),
+                    message,
+                );
+            }
+        }
     }
 }
 

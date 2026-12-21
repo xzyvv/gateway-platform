@@ -8,6 +8,8 @@ use serde::{Deserialize, Serialize};
 pub const ALARM_LEVELS: &[&str] = &["error", "warn", "info"];
 pub const ALARM_CONDS: &[&str] = &["gt", "lt", "out", "change", "offline"];
 pub const ALARM_ACTIONS: &[&str] = &["log", "log+ui"];
+/// 报警持续时间上限（秒，30 天）：防止 `hold * 1000` 在运行期溢出。
+pub const MAX_ALARM_HOLD_SECS: u64 = 2_592_000;
 
 fn default_level() -> String {
     "warn".to_string()
@@ -136,8 +138,20 @@ pub fn validate_alarm_rules(rules: &[AlarmRuleConfig]) -> Vec<String> {
             errors.push(format!("{tag}.en 必须是 \"0\" 或 \"1\""));
         }
         let hold = r.hold.trim();
-        if !hold.is_empty() && !hold.chars().all(|c| c.is_ascii_digit()) {
-            errors.push(format!("{tag}.hold 必须是非负整数秒"));
+        if !hold.is_empty() {
+            if !hold.chars().all(|c| c.is_ascii_digit()) {
+                errors.push(format!("{tag}.hold 必须是非负整数秒"));
+            } else {
+                match hold.parse::<u64>() {
+                    Ok(v) if v > MAX_ALARM_HOLD_SECS => errors.push(format!(
+                        "{tag}.hold {v} 秒超出上限 {MAX_ALARM_HOLD_SECS} 秒（30 天）"
+                    )),
+                    Ok(_) => {}
+                    Err(_) => errors.push(format!(
+                        "{tag}.hold 数值过大，超出可表示范围（上限 {MAX_ALARM_HOLD_SECS} 秒）"
+                    )),
+                }
+            }
         }
         if r.dev.trim().is_empty() {
             errors.push(format!("{tag}.dev 不能为空"));

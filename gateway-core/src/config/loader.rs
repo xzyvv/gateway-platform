@@ -133,7 +133,14 @@ impl ConfigLoader {
         // 但链路失败且无任何告警。现在解密错误透传到顶层 load() 错误路径。
         crate::crypto::decrypt_config_secrets(&mut cfg)
             .map_err(|e| GatewayError::Config(format!("decrypt config secrets failed: {}", e)))?;
+        // 北向目标与 mqtt/webhook 双源配置：磁盘加载时若存在启用的目标，按与
+        // API 保存同一规则映射到运行配置节，避免手改/恢复 config.json 后不生效。
+        // 全为 off 的存量目标列表不触发映射（保持 mqtt/webhook 分节原状）。
+        if cfg.north_targets.iter().any(|t| t.on) {
+            super::apply_effective_north_targets(&mut cfg);
+        }
         sanitize_legacy_ratios(&mut cfg);
+        sanitize_legacy_point_scale_and_formula(&mut cfg);
         sanitize_legacy_snapshot_aggregation(&mut cfg);
         cfg.validate_all().map_err(|errs| {
             GatewayError::Config(format!("validate config failed: {}", errs.join("; ")))
@@ -241,7 +248,11 @@ impl ConfigLoader {
         crate::crypto::decrypt_config_secrets(&mut cfg).map_err(|e| {
             GatewayError::Config(format!("reload decrypt config secrets failed: {}", e))
         })?;
+        if cfg.north_targets.iter().any(|t| t.on) {
+            super::apply_effective_north_targets(&mut cfg);
+        }
         sanitize_legacy_ratios(&mut cfg);
+        sanitize_legacy_point_scale_and_formula(&mut cfg);
         sanitize_legacy_snapshot_aggregation(&mut cfg);
         cfg.validate_all().map_err(|errs| {
             GatewayError::Config(format!(
@@ -296,6 +307,37 @@ fn sanitize_legacy_ratios(cfg: &mut GatewayConfig) {
                     }
                 }
             }
+        }
+    }
+}
+
+/// 存量配置的点位换算兜底：`scale=0`/非有限值归一为 1.0；语法非法的 `formula` 清空。
+///
+/// 与变比/聚合窗口同策略：旧运行期对非法公式就是静默回退 `scale*raw+offset`，
+/// 加载时清空公式语义完全一致并留痕，避免新校验让存量配置升级后起不来；
+/// 新输入仍在 `validate_all` fail-fast。
+fn sanitize_legacy_point_scale_and_formula(cfg: &mut GatewayConfig) {
+    for p in cfg.points.iter_mut() {
+        if !p.scale.is_finite() || p.scale == 0.0 {
+            tracing::warn!(
+                "point '{}' scale={} 非法（换算系数不能为 0），已按 1.0 加载；请手工修正",
+                p.id,
+                p.scale
+            );
+            p.scale = 1.0;
+        }
+        let invalid_formula = p
+            .formula
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_some_and(|f| crate::engine::formula::validate_formula_syntax(f).is_err());
+        if invalid_formula {
+            tracing::warn!(
+                "point '{}' formula 语法非法，已按「未配置公式」加载（回退 scale*raw+offset）；请手工修正",
+                p.id
+            );
+            p.formula = None;
         }
     }
 }

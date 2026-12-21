@@ -15,7 +15,7 @@
 //! 与虚拟点位公式 [`pipeline::vformula`](crate::pipeline::vformula) 刻意不合并——
 //! 合并会把点位换算的白名单边界撑破。
 
-use evalexpr::{context_map, eval_float_with_context, Value};
+use evalexpr::{build_operator_tree, context_map, eval_float_with_context, Value};
 
 use crate::engine::error::{GatewayError, GatewayResult};
 
@@ -53,6 +53,34 @@ fn is_formula_safe(formula: &str) -> bool {
         }
     }
     true
+}
+
+/// 公式配置期校验：检查白名单与语法，并用两个探针值试算拦住残缺表达式。
+///
+/// 运行期 [`apply_formula`] 失败会静默回退 `scale*raw+offset` 并逐点刷 warn；
+/// 若不在保存/启动阶段拦截，拼错的公式一样能落盘，但上送的是未换算的原始值。
+/// `build_operator_tree` 会放过 `"raw*"` 这类残缺表达式（解析树能构造、求值必失败），
+/// 所以再用非特殊探针值试算；合法公式几乎不可能在两个探针上都恰好无定义。
+pub fn validate_formula_syntax(formula: &str) -> GatewayResult<()> {
+    if !is_formula_safe(formula) {
+        return Err(GatewayError::Formula(format!(
+            "formula rejected by allowlist (only digits and +-*/() with 'raw' are allowed): {}",
+            formula
+        )));
+    }
+    build_operator_tree(formula)
+        .map_err(|e| GatewayError::Formula(format!("formula syntax error ({}): {}", formula, e)))?;
+    const PROBES: [f64; 2] = [1.37, 2.19];
+    if PROBES
+        .iter()
+        .any(|&raw| apply_formula(formula, raw).is_ok())
+    {
+        return Ok(());
+    }
+    Err(GatewayError::Formula(format!(
+        "formula syntax or arithmetic error ({}): 无法完成求值",
+        formula
+    )))
 }
 
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all, level = "debug"))]

@@ -575,6 +575,11 @@ async fn persist_then_apply_inner(
     // P0-2：先还原脱敏占位值，校验/热重载/落盘看到的都是真实值。
     let mut new = new.clone();
     restore_redacted_secrets(old, &mut new);
+    // 整份配置保存同样可能改动 north_targets（非北向页专用接口）：只要目标列表变了，
+    // 就按与专用接口一致的规则重新映射到 mqtt/webhook 分节，避免双源漂移。
+    if old.north_targets != new.north_targets {
+        gateway_core::config::apply_effective_north_targets(&mut new);
+    }
     // 计数点前移到所有校验之前：进入保存流程即算一次尝试，任何阶段的拒绝都要计入
     // rejected（否则最常见的校验 / 配额 / DI 冲突拒绝既不计 total 也不计 rejected，
     // 看板上的成功率与拒绝原因全是假的）。

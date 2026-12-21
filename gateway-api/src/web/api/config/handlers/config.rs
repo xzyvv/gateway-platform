@@ -56,18 +56,35 @@ pub async fn validate_config_report(
 ) -> Json<ApiResponse<serde_json::Value>> {
     // 体检报告与保存路径同口径：保存时 `config_apply` 会用 `validate_expanded_points`
     // 拦截跨源点位撞名 / 模板点位周期与 snapshot 聚合窗口，报告若不先展开模板库
-    // 会出现「体检满分、保存被拒」。模板库展开失败（模板缺失等）时跳过，由模板
-    // 存在性检查另行提示。
+    // 会出现「体检满分、保存被拒」。模板库展开失败（模板缺失/协议不一致等）时
+    // 仍提示模板存在性问题，并把展开失败原因作为 error 返回，避免体检静默满分。
+    let mut expand_error: Option<String> = None;
     let expanded = payload
         .config
         .devices
         .as_deref()
         .filter(|d| !d.is_empty())
-        .and_then(|devices| state.config.templates.expand_devices(devices).ok())
+        .and_then(
+            |devices| match state.config.templates.expand_devices(devices) {
+                Ok(points) => Some(points),
+                Err(e) => {
+                    expand_error = Some(e.to_string());
+                    None
+                }
+            },
+        )
         .unwrap_or_default();
-    let issues = payload
+    let mut issues = payload
         .config
         .validate_report_with_expanded(&payload.templates, &expanded);
+    if let Some(msg) = expand_error {
+        issues.push(gateway_core::config::ConfigValidationIssue {
+            level: "error",
+            code: "template_expand_failed",
+            field: "devices".to_string(),
+            message: format!("设备模板展开失败：{msg}"),
+        });
+    }
     let errors = issues.iter().filter(|i| i.level == "error").count();
     let warnings = issues.iter().filter(|i| i.level == "warning").count();
     let infos = issues.iter().filter(|i| i.level == "info").count();

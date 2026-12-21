@@ -78,8 +78,46 @@ fn duplicate_point_address_is_error() {
     assert!(
         report
             .iter()
-            .any(|i| i.level == "error" && i.field == "points[p2].address"),
+            .any(|i| i.level == "error" && i.field == "points[p2].address_num"),
         "report: {:?}",
+        report
+    );
+}
+
+/// Modbus 实际寻址是 address_num + function_code：历史点位 `address` 字段写的是
+/// 从站地址（同一从站下所有点位都相同），不能据此误报重复。
+#[test]
+fn modbus_points_with_same_slave_address_string_but_different_register_are_not_duplicates() {
+    let mut cfg = base();
+    let mut p2 = point("p2", "/dev/ttyS1", "1");
+    p2.device_id = Some("d1".to_string());
+    p2.address_num = Some(2);
+    cfg.points[0].address = "1".to_string();
+    cfg.points.push(p2);
+    let report = cfg.validate_report();
+    assert!(
+        !report.iter().any(|i| i.code == "point_addr_dup"),
+        "不同寄存器地址不应按 address 字符串误报重复: {:?}",
+        report
+    );
+}
+
+/// 同一 address_num/function_code 即使展示串不同，也指向同一寄存器，必须报重复。
+#[test]
+fn modbus_points_with_same_register_but_different_display_address_are_duplicates() {
+    let mut cfg = base();
+    let mut p2 = point("p2", "/dev/ttyS1", "40001");
+    p2.device_id = Some("d1".to_string());
+    p2.address_num = Some(1);
+    p2.function_code = Some(3);
+    cfg.points[0].function_code = Some(3);
+    cfg.points.push(p2);
+    let report = cfg.validate_report();
+    assert!(
+        report
+            .iter()
+            .any(|i| i.code == "point_addr_dup" && i.level == "error"),
+        "同一寄存器应报重复: {:?}",
         report
     );
 }
@@ -354,5 +392,133 @@ fn report_with_expanded_points_flags_template_issues() {
             .iter()
             .any(|i| i.level == "error" && i.message.contains("采集周期")),
         "报告应包含模板点位周期冲突: {issues:?}"
+    );
+}
+
+/// 模板设备的点位来自模板展开、不在 `points` 中，不得误报 device_empty。
+#[test]
+fn template_device_is_not_reported_as_empty() {
+    let mut d = device("d1", "设备A", "/dev/ttyS1");
+    d.template = "tpl".into();
+    let cfg = GatewayConfig {
+        buses: vec![bus("/dev/ttyS1", "modbus")],
+        devices: Some(vec![d]),
+        points: vec![],
+        ..Default::default()
+    };
+    let report = cfg.validate_report_with(&["tpl".to_string()]);
+    assert!(
+        !report.iter().any(|i| i.code == "device_empty"),
+        "模板设备不应被误报为空设备: {report:?}"
+    );
+
+    // 既无模板也无显式点位的设备仍应提示
+    let mut cfg2 = base();
+    cfg2.points.clear();
+    let report2 = cfg2.validate_report();
+    assert!(
+        report2.iter().any(|i| i.code == "device_empty"),
+        "无模板且无点位的设备应提示: {report2:?}"
+    );
+}
+
+/// 历史「总线直挂点位」配置不是空总线。
+#[test]
+fn bus_with_direct_points_is_not_reported_as_empty() {
+    let mut p = point("p1", "/dev/ttyS1", "40001");
+    p.device_id = None;
+    let cfg = GatewayConfig {
+        buses: vec![bus("/dev/ttyS1", "modbus")],
+        devices: None,
+        points: vec![p],
+        ..Default::default()
+    };
+    let report = cfg.validate_report();
+    assert!(
+        !report.iter().any(|i| i.code == "bus_empty"),
+        "直挂点位的总线不应误报空总线: {report:?}"
+    );
+}
+
+/// 设备类问题的 field 统一使用数组下标（与 devices[i].name 等规则一致），
+/// 前端「定位」才能解析到具体页签条目。
+#[test]
+fn device_issue_fields_use_array_index() {
+    let mut cfg = base();
+    cfg.devices
+        .as_mut()
+        .unwrap()
+        .push(device("d2", "设备B", "/dev/missing"));
+    let report = cfg.validate_report();
+    assert!(
+        report
+            .iter()
+            .any(|i| i.code == "device_bus_missing" && i.field == "devices[1].bus"),
+        "field 应为 devices[1].bus: {report:?}"
+    );
+
+    let mut cfg = base();
+    cfg.devices
+        .as_mut()
+        .unwrap()
+        .push(device("d2", "设备B", "/dev/ttyS1"));
+    let report = cfg.validate_report();
+    assert!(
+        report
+            .iter()
+            .any(|i| i.code == "device_addr_dup" && i.field == "devices[1].address"),
+        "field 应为 devices[1].address: {report:?}"
+    );
+}
+
+/// 报警规则引用的设备/测点不存在（改名/删点后）必须告警，否则规则静默永不触发。
+#[test]
+fn alarm_rules_with_missing_references_warn() {
+    let mut cfg = base();
+    cfg.points[0].name = Some("温度".into());
+    let mut expanded = point("tpl_p", "/dev/ttyS1", "40002");
+    expanded.name = Some("压力".into());
+    expanded.device_id = Some("d1".into());
+
+    let rule = |id: &str, dev: &str, pt: &str, cond: &str| crate::config::AlarmRuleConfig {
+        id: id.into(),
+        name: id.into(),
+        dev: dev.into(),
+        pt: pt.into(),
+        cond: cond.into(),
+        hi: "10".into(),
+        ..Default::default()
+    };
+    cfg.alarm_rules = vec![
+        rule("r-ok", "设备A", "温度", "gt"),
+        rule("r-tpl", "设备A", "压力", "gt"),
+        rule("r-bad-pt", "设备A", "不存在的点", "gt"),
+        rule("r-bad-dev", "ghost-dev", "", "offline"),
+    ];
+
+    let issues = cfg.validate_report_with_expanded(&[], &[expanded]);
+    assert!(
+        !issues
+            .iter()
+            .any(|i| i.code == "alarm_ref_missing" && i.field == "alarm_rules[0].pt"),
+        "有效规则不应告警: {issues:?}"
+    );
+    assert!(
+        !issues
+            .iter()
+            .any(|i| i.code == "alarm_ref_missing" && i.field == "alarm_rules[1].pt"),
+        "模板展开点位匹配的规则不应告警: {issues:?}"
+    );
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.code == "alarm_ref_missing" && i.field == "alarm_rules[2].pt"),
+        "不存在的测点应告警: {issues:?}"
+    );
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.code == "alarm_rule_device_missing" && i.field == "alarm_rules[3].dev"),
+        "不存在的设备应告警: {issues:?}"
     );
 }

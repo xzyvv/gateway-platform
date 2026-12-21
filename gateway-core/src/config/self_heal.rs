@@ -21,31 +21,32 @@ pub struct SelfHealConfig {
     /// 是否启用自愈执行器（默认关闭）
     #[serde(default)]
     pub enabled: bool,
-    /// 快照采集/评估周期（秒），必须 >= 1
+    /// 快照采集/评估周期（秒），必须 1..=86400
     #[serde(default = "default_check_interval")]
-    #[validate(range(min = 1))]
+    #[validate(range(min = 1, max = 86400))]
     #[ts(type = "number")]
     pub check_interval_secs: u64,
     /// 连续异常达到该次数才触发动作（防抖），必须 >= 1
     #[serde(default = "default_debounce_k")]
-    #[validate(range(min = 1))]
+    #[validate(range(min = 1, max = 10000))]
     pub debounce_k: u32,
-    /// 同一 target 两次动作的最小间隔（冷却，秒），允许 0 表示无冷却
+    /// 同一 target 两次动作的最小间隔（冷却，秒），允许 0 表示无冷却，上限 30 天
     #[serde(default = "default_cooldown")]
+    #[validate(range(min = 0, max = 2592000))]
     #[ts(type = "number")]
     pub cooldown_secs: u64,
-    /// 限速滚动窗口长度（秒），必须 >= 1
+    /// 限速滚动窗口长度（秒），必须 1..=2592000（30 天）
     #[serde(default = "default_window")]
-    #[validate(range(min = 1))]
+    #[validate(range(min = 1, max = 2592000))]
     #[ts(type = "number")]
     pub window_secs: u64,
     /// 滚动窗口内允许的最大动作数（限速），必须 >= 1
     #[serde(default = "default_max_actions")]
-    #[validate(range(min = 1))]
+    #[validate(range(min = 1, max = 1000000))]
     pub max_actions_per_window: u32,
     /// 连续恢复失败达到该次数则熔断该 target（停止自动动作），必须 >= 1
     #[serde(default = "default_fuse")]
-    #[validate(range(min = 1))]
+    #[validate(range(min = 1, max = 10000))]
     pub fail_streak_to_fuse: u32,
 }
 

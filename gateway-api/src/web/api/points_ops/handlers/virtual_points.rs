@@ -40,6 +40,16 @@ fn default_enabled() -> bool {
     true
 }
 
+/// 公式配置期校验：编译失败直接拒绝保存，避免落盘后引擎侧才报 Syntax 错误。
+fn validate_virtual_formula(formula: &str) -> Result<(), ApiError> {
+    if formula.trim().is_empty() {
+        return Err(ApiError::bad_request("公式不能为空"));
+    }
+    gateway_core::pipeline::vformula::compile(formula)
+        .map(|_| ())
+        .map_err(|e| ApiError::bad_request(e.to_string()))
+}
+
 #[derive(Serialize, ts_rs::TS)]
 #[ts(export)]
 pub struct VirtualPointView {
@@ -109,6 +119,7 @@ pub(crate) async fn create_virtual_point(
     State(state): State<Arc<AppState>>,
     Json(payload): Json<VirtualPointPayload>,
 ) -> Result<Json<ApiResponse<VirtualPointView>>, ApiError> {
+    validate_virtual_formula(&payload.formula)?;
     // D2/R3: 统一配置写事务（加锁 → 快照克隆 → 修改 → commit 落盘热应用）
     let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
     let vp = {
@@ -158,6 +169,7 @@ pub(crate) async fn update_virtual_point(
     Path(id): Path<String>,
     Json(payload): Json<VirtualPointPayload>,
 ) -> Result<Json<ApiResponse<VirtualPointView>>, ApiError> {
+    validate_virtual_formula(&payload.formula)?;
     // D2/R3: 统一配置写事务
     let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
     let vp = {
@@ -217,4 +229,26 @@ pub(crate) async fn delete_virtual_point(
         .audit
         .log("virtual_point.delete", &id, "删除虚拟点位", "api");
     Ok(Json(ApiResponse::ok(())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::validate_virtual_formula;
+
+    #[test]
+    fn virtual_point_formula_is_validated_before_save() {
+        assert!(validate_virtual_formula("({p1} + {p2}) / 2").is_ok());
+        assert!(validate_virtual_formula("ABS({p1} - {p2})").is_ok());
+
+        assert!(validate_virtual_formula("").is_err(), "空公式必须被拒");
+        assert!(validate_virtual_formula("   ").is_err(), "空白公式必须被拒");
+        assert!(
+            validate_virtual_formula("({p1} + ").is_err(),
+            "语法错误公式必须被拒"
+        );
+        assert!(
+            validate_virtual_formula("UNKNOWN_FN({p1})").is_err(),
+            "未知函数必须被拒"
+        );
+    }
 }

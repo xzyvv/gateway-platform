@@ -722,3 +722,60 @@ fn legacy_template_sanitizer_resets_invalid_ratio_and_zero_window() {
         "兜底后旧模板必须可正常加载"
     );
 }
+
+/// 设备协议必须与模板协议一致：否则展开点位按设备协议寻址、却带模板协议的字段，
+/// 例如 Modbus 设备套 DLT645 模板会缺 address_num 并静默读 0 号寄存器。
+#[test]
+fn expand_device_rejects_protocol_mismatch() {
+    let (_dir, mgr) = build_mgr();
+    let mut dev = build_device("dev1", "1");
+    dev.protocol = "dlt645".into();
+    let err = mgr
+        .expand_device(&dev)
+        .expect_err("设备协议与模板协议不一致必须被拒");
+    let msg = err.to_string();
+    assert!(
+        msg.contains("协议") && msg.contains("不一致"),
+        "错误应明确说明协议不一致: {msg}"
+    );
+
+    // 大小写不同的同一协议仍允许
+    dev.protocol = "MODBUS".into();
+    assert!(mgr.expand_device(&dev).is_ok());
+}
+
+/// 模板表计点位的空白 data_id 等同缺失；模板公式非法必须在保存/加载期拒绝。
+#[test]
+fn template_rejects_blank_data_id_and_invalid_formula() {
+    let mut tpl = build_template();
+    tpl.protocol = "dlt645".into();
+    tpl.points[0].default_address = None;
+    tpl.points[0].data_id = Some("   ".into());
+    let err = super::validate_template(&tpl).expect_err("空白 data_id 必须被拒");
+    assert!(err.to_string().contains("data_id"), "{err}");
+
+    let mut tpl = build_template();
+    tpl.points[0].formula = Some("raw*0.1+".into());
+    let err = super::validate_template(&tpl).expect_err("非法模板公式必须被拒");
+    assert!(err.to_string().contains("formula"), "{err}");
+
+    tpl.points[0].formula = Some("raw*0.1-50".into());
+    assert!(super::validate_template(&tpl).is_ok(), "合法公式应放行");
+}
+
+/// 存量模板 scale=0 / 非法公式：加载兜底后语义与旧运行期一致（scale=1、无公式）。
+#[test]
+fn legacy_template_sanitizer_resets_zero_scale_and_invalid_formula() {
+    let mut tpl = build_template();
+    tpl.points[0].scale = 0.0;
+    tpl.points[0].formula = Some("raw*".into());
+    assert!(super::validate_template(&tpl).is_err());
+
+    super::sanitize_legacy_template(&mut tpl);
+    assert_eq!(tpl.points[0].scale, 1.0, "scale=0 应归一为 1.0");
+    assert_eq!(
+        tpl.points[0].formula, None,
+        "非法公式应清空回退 scale*raw+offset"
+    );
+    assert!(super::validate_template(&tpl).is_ok());
+}
