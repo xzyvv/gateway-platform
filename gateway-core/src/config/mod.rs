@@ -46,6 +46,7 @@ pub use mqtt::{MqttConfig, MAX_MQTT_EXTRA_TOPICS};
 pub use north_targets::{
     apply_effective_north_targets, validate_north_presets, validate_north_targets,
     NorthPresetConfig, NorthTargetConfig, MAX_NORTH_PRESETS, MAX_NORTH_TARGETS,
+    NORTH_OPTS_SECRET_POINTERS,
 };
 pub use ntp::NtpConfig;
 pub use payload_format::PayloadOptFields;
@@ -61,7 +62,7 @@ pub use store::{
     ApiAccessLog, QualityRule, QualityRuleStore, RateLimitStats, RateRule, RateRuleStore,
 };
 pub use telemetry::TelemetryConfig;
-pub use template::{DeviceTemplate, TemplateManager};
+pub use template::{DeviceTemplate, TemplateManager, MAX_TEMPLATE_POINTS};
 pub use unit::{is_recommended as is_recommended_unit, validate_unit, RECOMMENDED_UNITS};
 pub use validate::{
     find_data_id_conflict, find_increased_data_id_conflicts, increased_data_id_keys,
@@ -140,6 +141,7 @@ fn redact_debug_value(value: &mut serde_json::Value) {
                     key_lc.as_str(),
                     "password"
                         | "password_hash"
+                        | "pass"
                         | "api_token"
                         | "pin"
                         | "secret"
@@ -333,6 +335,10 @@ mod debug_redaction_tests {
             "MQTT-USER-PLAINTEXT",
             "MQTT-PASS-PLAINTEXT",
             "WEBHOOK-AUTH-PLAINTEXT",
+            "NORTH-MQTT-PASS-PLAINTEXT",
+            "NORTH-WEBHOOK-TOKEN-PLAINTEXT",
+            "PRESET-MQTT-PASS-PLAINTEXT",
+            "PRESET-WEBHOOK-TOKEN-PLAINTEXT",
         ];
 
         let cfg = GatewayConfig {
@@ -357,6 +363,22 @@ mod debug_redaction_tests {
                 .collect(),
                 ..Default::default()
             }),
+            north_targets: vec![NorthTargetConfig {
+                name: "t1".into(),
+                opts: serde_json::json!({
+                    "MQTT": {"pass": "NORTH-MQTT-PASS-PLAINTEXT"},
+                    "Webhook": {"token": "NORTH-WEBHOOK-TOKEN-PLAINTEXT"}
+                }),
+                ..Default::default()
+            }],
+            north_presets: vec![NorthPresetConfig {
+                id: "preset-1".into(),
+                opts: serde_json::json!({
+                    "MQTT": {"pass": "PRESET-MQTT-PASS-PLAINTEXT"},
+                    "Webhook": {"token": "PRESET-WEBHOOK-TOKEN-PLAINTEXT"}
+                }),
+                ..Default::default()
+            }],
             ..Default::default()
         };
 
@@ -366,5 +388,7 @@ mod debug_redaction_tests {
         assert_redacted(&format!("{:?}", cfg.web.as_ref().unwrap()), SECRETS);
         assert_redacted(&format!("{:?}", cfg.mqtt), SECRETS);
         assert_redacted(&format!("{:?}", cfg.webhook.as_ref().unwrap()), SECRETS);
+        assert_redacted(&format!("{:?}", cfg.north_targets[0]), SECRETS);
+        assert_redacted(&format!("{:?}", cfg.north_presets[0]), SECRETS);
     }
 }

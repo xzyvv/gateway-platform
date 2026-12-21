@@ -7,7 +7,7 @@
 //! 读取统一走 `GET /api/config` 的 `north_targets` / `north_presets` 快照。
 
 use super::*;
-use crate::web::config_apply::{ConfigWrite, REDACTED_SECRET};
+use crate::web::config_apply::ConfigWrite;
 use gateway_core::config::{
     apply_effective_north_targets, validate_north_presets, validate_north_targets,
     NorthPresetConfig, NorthTargetConfig,
@@ -25,32 +25,27 @@ pub(crate) struct NorthPresetsBody {
 }
 
 fn redact_target_secrets(t: &mut NorthTargetConfig) {
-    for key in ["/MQTT/pass", "/Webhook/token"] {
-        if let Some(slot) = t.opts.pointer_mut(key) {
-            if slot.as_str().is_some_and(|s| !s.is_empty()) {
-                *slot = Value::String(REDACTED_SECRET.to_string());
-            }
-        }
-    }
+    crate::web::config_apply::redact_north_opts_secrets(&mut t.opts);
 }
 
 fn restore_target_secrets(old: &[NorthTargetConfig], new: &mut [NorthTargetConfig]) {
     for t in new.iter_mut() {
-        let Some(prev) = old.iter().find(|o| o.name == t.name) else {
-            continue;
-        };
-        for key in ["/MQTT/pass", "/Webhook/token"] {
-            let Some(cur) = t.opts.pointer(key).and_then(Value::as_str) else {
-                continue;
-            };
-            if cur != REDACTED_SECRET {
-                continue;
-            }
-            if let Some(orig) = prev.opts.pointer(key).and_then(Value::as_str) {
-                if let Some(slot) = t.opts.pointer_mut(key) {
-                    *slot = Value::String(orig.to_string());
-                }
-            }
+        if let Some(prev) = old.iter().find(|o| o.name == t.name) {
+            let prev_opts = prev.opts.clone();
+            crate::web::config_apply::restore_north_opts_secrets(&prev_opts, &mut t.opts);
+        }
+    }
+}
+
+fn redact_preset_secrets(p: &mut NorthPresetConfig) {
+    crate::web::config_apply::redact_north_opts_secrets(&mut p.opts);
+}
+
+fn restore_preset_secrets(old: &[NorthPresetConfig], new: &mut [NorthPresetConfig]) {
+    for p in new.iter_mut() {
+        if let Some(prev) = old.iter().find(|o| o.id == p.id) {
+            let prev_opts = prev.opts.clone();
+            crate::web::config_apply::restore_north_opts_secrets(&prev_opts, &mut p.opts);
         }
     }
 }
@@ -136,18 +131,26 @@ pub(crate) async fn replace_north_presets(
             errs.join("; ")
         )));
     }
+    let old_snapshot = state.config.load_full();
     let mut tx = ConfigWrite::begin(&state).await;
+    let mut presets = presets;
+    restore_preset_secrets(&old_snapshot.north_presets, &mut presets);
     tx.new_cfg().north_presets = presets.clone();
     tx.commit(&state).await?;
+    let mut shown = presets;
+    for p in &mut shown {
+        redact_preset_secrets(p);
+    }
     Ok(Json(ApiResponse::ok(serde_json::json!({
         "status": "ok",
-        "presets": presets,
+        "presets": shown,
     }))))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::web::config_apply::REDACTED_SECRET;
 
     fn t(name: &str) -> NorthTargetConfig {
         NorthTargetConfig {

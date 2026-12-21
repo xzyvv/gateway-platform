@@ -51,9 +51,23 @@ pub struct ConfigValidateRequest {
 /// 前端不再维护独立的规则副本；返回 `issues` 带 level/code/field/message，
 /// 前端据 code 映射中文类别与修复建议、据 field 前缀推导配置页签实现「定位」。
 pub async fn validate_config_report(
+    State(state): State<Arc<AppState>>,
     Json(payload): Json<ConfigValidateRequest>,
 ) -> Json<ApiResponse<serde_json::Value>> {
-    let issues = payload.config.validate_report_with(&payload.templates);
+    // 体检报告与保存路径同口径：保存时 `config_apply` 会用 `validate_expanded_points`
+    // 拦截跨源点位撞名 / 模板点位周期与 snapshot 聚合窗口，报告若不先展开模板库
+    // 会出现「体检满分、保存被拒」。模板库展开失败（模板缺失等）时跳过，由模板
+    // 存在性检查另行提示。
+    let expanded = payload
+        .config
+        .devices
+        .as_deref()
+        .filter(|d| !d.is_empty())
+        .and_then(|devices| state.config.templates.expand_devices(devices).ok())
+        .unwrap_or_default();
+    let issues = payload
+        .config
+        .validate_report_with_expanded(&payload.templates, &expanded);
     let errors = issues.iter().filter(|i| i.level == "error").count();
     let warnings = issues.iter().filter(|i| i.level == "warning").count();
     let infos = issues.iter().filter(|i| i.level == "info").count();

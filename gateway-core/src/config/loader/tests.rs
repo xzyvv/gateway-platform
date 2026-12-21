@@ -741,3 +741,28 @@ fn load_cleans_stale_tmp_files_only() {
     assert!(!stale.exists(), "残留临时配置必须被清理");
     assert!(unrelated.exists(), "不得误删同目录其它文件");
 }
+
+/// 设备级变比同样走 validate_ratio：只兜底 points 会让存量设备 0 变比阻断加载（第 4 项）。
+#[test]
+fn legacy_device_ratio_is_sanitized() {
+    let dev: crate::config::DeviceConfig = serde_json::from_value(serde_json::json!({
+        "id": "d1",
+        "name": "dev1",
+        "template": "tpl",
+        "bus": "b1",
+        "protocol": "modbus",
+        "address": "1",
+        "ct_ratio": 0.0,
+        "pt_ratio": -1.0,
+    }))
+    .expect("device json");
+    let mut cfg = GatewayConfig {
+        devices: Some(vec![dev]),
+        ..GatewayConfig::default()
+    };
+
+    sanitize_legacy_ratios(&mut cfg);
+    let d = &cfg.devices.as_ref().expect("devices")[0];
+    assert_eq!(d.ct_ratio, None, "设备级 0 变比应降级为未配置");
+    assert_eq!(d.pt_ratio, None, "设备级负变比应降级为未配置");
+}

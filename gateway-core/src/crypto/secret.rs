@@ -171,6 +171,33 @@ pub fn decrypt_config_secrets(config: &mut GatewayConfig) -> Result<(), String> 
             decrypt_field(value, &format!("webhook.headers.{}", name))?;
         }
     }
+    // 北向目标 / 预设的 `opts` 凭据（MQTT pass / Webhook token）。`apply_effective_north_targets`
+    // 会另存一份到 `mqtt.password`（已加密），但原始 `opts` 若不同步加密，config.json 仍留明文。
+    for (i, t) in config.north_targets.iter_mut().enumerate() {
+        decrypt_opts_secrets(&mut t.opts, &format!("north_targets[{i}].opts"))?;
+    }
+    for (i, p) in config.north_presets.iter_mut().enumerate() {
+        decrypt_opts_secrets(&mut p.opts, &format!("north_presets[{i}].opts"))?;
+    }
+    Ok(())
+}
+
+/// 加解密北向 `opts` 中的凭据字段（路径见 `config::NORTH_OPTS_SECRET_POINTERS`）。
+fn decrypt_opts_secrets(opts: &mut serde_json::Value, label: &str) -> Result<(), String> {
+    for pointer in crate::config::NORTH_OPTS_SECRET_POINTERS {
+        if let Some(serde_json::Value::String(s)) = opts.pointer_mut(pointer) {
+            decrypt_field(s, &format!("{}{}", label, pointer))?;
+        }
+    }
+    Ok(())
+}
+
+fn encrypt_opts_secrets(opts: &mut serde_json::Value, label: &str) -> Result<(), String> {
+    for pointer in crate::config::NORTH_OPTS_SECRET_POINTERS {
+        if let Some(serde_json::Value::String(s)) = opts.pointer_mut(pointer) {
+            encrypt_field(s, &format!("{}{}", label, pointer))?;
+        }
+    }
     Ok(())
 }
 
@@ -211,6 +238,13 @@ pub fn encrypt_config_secrets(config: &mut GatewayConfig) -> Result<(), String> 
         for (name, value) in webhook.headers.iter_mut() {
             encrypt_field(value, &format!("webhook.headers.{}", name))?;
         }
+    }
+    // 与 decrypt_config_secrets 覆盖范围严格一致：北向目标 / 预设 `opts` 凭据。
+    for (i, t) in config.north_targets.iter_mut().enumerate() {
+        encrypt_opts_secrets(&mut t.opts, &format!("north_targets[{i}].opts"))?;
+    }
+    for (i, p) in config.north_presets.iter_mut().enumerate() {
+        encrypt_opts_secrets(&mut p.opts, &format!("north_presets[{i}].opts"))?;
     }
     Ok(())
 }

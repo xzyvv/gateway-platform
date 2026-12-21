@@ -12,7 +12,7 @@ use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
-use super::point::parse_data_type;
+use super::point::{allowed_function_codes, parse_data_type};
 use super::{
     uses_numeric_decode, validate_byte_order, validate_protocol, validate_ratio, AggregationConfig,
     DeviceConfig, PointConfig,
@@ -70,9 +70,16 @@ pub struct DeviceTemplate {
     /// 模板级建议 CT 变比（None = 不启用）
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ct_ratio: Option<f64>,
-    /// 模板点位列表
+    /// 模板点位列表（嵌套校验：每个点位的 name 非空）
+    #[validate(nested)]
     pub points: Vec<PointTemplate>,
 }
+
+/// 单个模板允许的点位上限（Bug 114）。
+///
+/// 防止恶意/误操作模板含数万个点位撑爆前端渲染与调度循环内存；前端 onSave
+/// 也有同样限制，但直接调 API 或手改模板文件必须由核心层兜底。
+pub const MAX_TEMPLATE_POINTS: usize = 500;
 
 /// 模板点位
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, Validate)]
@@ -149,6 +156,57 @@ use crate::config::modbus_display_address;
 /// IEC104 的 `float` / `single` / `normalized`、S7 的 `word` / `real` 是该协议自己的
 /// 语义，不能改名。
 ///
+/// 存量模板字段兜底（仅磁盘加载路径；保存路径仍严格拒绝）。
+///
+/// 与 `config::loader::sanitize_legacy_ratios` 同一政策：历史模板里的 0 / 负变比、
+/// 聚合窗口 0 会让 `validate_template` 拒绝 → 模板被跳过 → 引用它的设备展开失败
+/// → 整机起不来。加载时降级并留痕（运维可从日志定位后手工修正），新输入仍 fail-fast。
+fn sanitize_legacy_template(t: &mut DeviceTemplate) {
+    let tname = t.name.clone();
+    for (label, slot) in [("ct_ratio", &mut t.ct_ratio), ("pt_ratio", &mut t.pt_ratio)] {
+        if let Some(v) = *slot {
+            if !v.is_finite() || v <= 0.0 {
+                tracing::warn!(
+                    "template '{}' {}={} 非法（变比必须 > 0），已按「未配置变比」加载；请留空或填写正确变比",
+                    tname,
+                    label,
+                    v
+                );
+                *slot = None;
+            }
+        }
+    }
+    for pt in t.points.iter_mut() {
+        for (label, slot) in [
+            ("ct_ratio", &mut pt.ct_ratio),
+            ("pt_ratio", &mut pt.pt_ratio),
+        ] {
+            if let Some(v) = *slot {
+                if !v.is_finite() || v <= 0.0 {
+                    tracing::warn!(
+                        "template '{}' point '{}' {}={} 非法（变比必须 > 0），已按「未配置变比」加载；请留空或填写正确变比",
+                        tname,
+                        pt.name,
+                        label,
+                        v
+                    );
+                    *slot = None;
+                }
+            }
+        }
+        if let Some(agg) = pt.aggregation.as_mut() {
+            if agg.window == 0 {
+                tracing::warn!(
+                    "template '{}' point '{}' aggregation.window=0（窗口永不闭合），已按 1s 加载；请手工修正聚合窗口",
+                    tname,
+                    pt.name
+                );
+                agg.window = 1;
+            }
+        }
+    }
+}
+
 /// 返回被改写的点位数（0 表示无需迁移）。
 fn normalize_data_types(t: &mut DeviceTemplate) -> usize {
     if !uses_numeric_decode(&t.protocol) {
@@ -316,6 +374,7 @@ impl TemplateManager {
                 "历史数据类型写法已按规范名加载（如 float→f32），保存该模板后落盘生效"
             );
         }
+        sanitize_legacy_template(&mut t);
         validate_template(&t)?;
         Ok(t)
     }
@@ -633,13 +692,38 @@ fn encode_template_filename(name: &str) -> String {
 /// F-7/F-8: 统一模板验证
 fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
     use validator::Validate;
+    // Bug 114：点位数量上限。此前注释声称有 500 上限但函数内并无判断，
+    // 直接调 API / 手改模板文件可写入数万点位，展开后撑爆调度与前端渲染。
+    if t.points.len() > MAX_TEMPLATE_POINTS {
+        return Err(GatewayError::Config(format!(
+            "template '{}' 点位数 {} 超过上限 {}（单模板最多 {} 个点位）",
+            t.name,
+            t.points.len(),
+            MAX_TEMPLATE_POINTS,
+            MAX_TEMPLATE_POINTS
+        )));
+    }
     // 基础字段校验
     t.validate()
         .map_err(|e| GatewayError::Config(format!("template '{}' invalid: {}", t.name, e)))?;
 
+    // 默认采集周期与点位侧 interval 同范围 [1, 86400]（validator 只有下限）
+    if t.default_interval == 0 || t.default_interval > 86400 {
+        return Err(GatewayError::Config(format!(
+            "template '{}': default_interval {} 超出合理范围 [1, 86400]",
+            t.name, t.default_interval
+        )));
+    }
+
     // 重复点名检测
     let mut seen = HashSet::new();
     for pt in &t.points {
+        if pt.name.trim().is_empty() {
+            return Err(GatewayError::Config(format!(
+                "template '{}': point name 不能为空（也不能全为空白字符）",
+                t.name
+            )));
+        }
         if !seen.insert(&pt.name) {
             return Err(GatewayError::Config(format!(
                 "template '{}' has duplicate point name '{}'",
@@ -739,6 +823,45 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
                     "template '{}' point '{}': aggregation.window 必须 >= 1（0 会导致窗口永不闭合）",
                     t.name, pt.name
                 )));
+            }
+        }
+
+        // 以下为「点位级语义校验」的模板侧镜像：展开点位不会经过 validate_all
+        //（它只遍历 cfg.points），这些规则若不在模板校验里执行，坏模板会一路展开
+        // 进运行态，表现为每轮采集失败 / 静默按 U16 解码。
+        if uses_numeric_decode(&t.protocol) {
+            if let Some(dt) = pt
+                .data_type
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+            {
+                if parse_data_type(dt).is_none() {
+                    return Err(GatewayError::Config(format!(
+                        "template '{}' point '{}': data_type '{}' 非法，应为 u16/i16/u32/i32/u64/i64/f32/f64（兼容 int16/uint16/float/double 等别名）",
+                        t.name, pt.name, dt
+                    )));
+                }
+            }
+        }
+        if let Some(fc) = pt.function_code {
+            if let Some(allowed) = allowed_function_codes(&t.protocol) {
+                if !allowed.contains(&fc) {
+                    return Err(GatewayError::Config(format!(
+                        "template '{}' point '{}': function_code {} 对协议 {} 非法（允许 {:?}）",
+                        t.name, pt.name, fc, t.protocol, allowed
+                    )));
+                }
+            }
+        }
+        if proto == "modbus" {
+            if let Some(count) = pt.register_count {
+                if count == 0 || count > 125 {
+                    return Err(GatewayError::Config(format!(
+                        "template '{}' point '{}': register_count {} 超出 Modbus 单次读取范围 [1, 125]",
+                        t.name, pt.name, count
+                    )));
+                }
             }
         }
     }

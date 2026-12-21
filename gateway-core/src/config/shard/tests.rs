@@ -201,9 +201,13 @@ fn glob_matches_multiple_files() {
 }
 
 /// glob 无匹配 → 不报错（允许空目录）
+///
+/// 目录必须真实存在：目录不存在属于路径写错，`glob_match` 会直接报错，
+/// 避免 `config/pointss/*.json` 这类拼写错误静默丢掉全部分片。
 #[test]
 fn glob_no_match_is_ok() {
     let dir = tempdir().expect("should succeed");
+    fs::create_dir_all(dir.path().join("empty")).expect("create empty dir");
     let main = dir.path().join("config.json");
     fs::write(
         &main,
@@ -213,6 +217,21 @@ fn glob_no_match_is_ok() {
 
     let value = expand_includes(&main).expect("should succeed");
     assert_eq!(value["buses"].as_array().unwrap().len(), 0);
+}
+
+/// 父目录含通配符或 glob 目录不存在必须报错，不得静默空匹配（第 8 项）。
+#[test]
+fn include_glob_parent_wildcard_or_missing_dir_errors() {
+    let dir = tempdir().expect("tempdir");
+    let main = dir.path().join("config.json");
+
+    fs::write(&main, r#"{"include": ["shards/*/points.json"]}"#).expect("write main");
+    let err = expand_includes(&main).expect_err("父目录含通配符必须报错");
+    assert!(err.to_string().contains("父目录"), "{err}");
+
+    fs::write(&main, r#"{"include": ["missing_dir/*.json"]}"#).expect("write main");
+    let err = expand_includes(&main).expect_err("glob 目录不存在必须报错");
+    assert!(err.to_string().contains("无法读取目录"), "{err}");
 }
 
 /// 嵌套 include：A includes B, B includes C

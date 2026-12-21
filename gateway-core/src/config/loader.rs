@@ -279,6 +279,25 @@ fn sanitize_legacy_ratios(cfg: &mut GatewayConfig) {
             }
         }
     }
+    // 设备级变比同样走 `validate_ratio`：只兜底点位会漏掉 devices 上的存量 0，
+    // 导致升级后 validate_all 失败、整机起不来（与点位同策略降级并留痕）。
+    if let Some(devices) = cfg.devices.as_mut() {
+        for d in devices.iter_mut() {
+            for (name, slot) in [("ct_ratio", &mut d.ct_ratio), ("pt_ratio", &mut d.pt_ratio)] {
+                if let Some(v) = *slot {
+                    if !v.is_finite() || v <= 0.0 {
+                        tracing::warn!(
+                            "device '{}' {}={} 非法（变比必须 > 0），已按「未配置变比」加载；请留空或填写正确变比",
+                            d.name,
+                            name,
+                            v
+                        );
+                        *slot = None;
+                    }
+                }
+            }
+        }
+    }
 }
 
 /// 存量配置的聚合窗口兜底：`snapshot` 模式下把 `aggregation.window` 抬到 `publish_interval`。

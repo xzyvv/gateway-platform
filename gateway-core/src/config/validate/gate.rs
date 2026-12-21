@@ -272,6 +272,22 @@ impl GatewayConfig {
                     self.mqtt.publish_interval
                 ));
             }
+            // ack_timeout_secs=0 会让每条 QoS1 消息立刻判定超时（`timeout(0, rx)`），
+            // 上行彻底卡死但配置无任何报错；keep_alive 此前只有运行期兜底。
+            // 与 north/mqtt/connection.rs 的运行期口径对齐，在配置期拦截。
+            if let Some(ack) = self.mqtt.ack_timeout_secs {
+                if ack == 0 || ack > 3600 {
+                    errs.push(format!(
+                        "mqtt.ack_timeout_secs {} 超出合理范围 [1, 3600]（0 会让每条消息立即判定超时）",
+                        ack
+                    ));
+                }
+            }
+            if let Some(keep) = self.mqtt.keep_alive {
+                if !(5..=3600).contains(&keep) {
+                    errs.push(format!("mqtt.keep_alive {} 超出合理范围 [5, 3600]", keep));
+                }
+            }
             // TLS 配置诚实性：`insecure_skip_verify` 未实现（rumqttc 的
             // `TlsConfiguration::Simple` 无法关闭服务器证书校验，旧实现只打
             // 一行 error 日志），若静默接受会让现场误以为「已跳过校验」而实际

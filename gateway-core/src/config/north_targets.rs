@@ -30,8 +30,16 @@ where
     de_stringish(deserializer)
 }
 
+/// 北向目标 / 预设 `opts` 中的凭据路径（JSON Pointer，相对 `opts` 对象）。
+///
+/// **唯一来源**：落盘加密/解密（`crypto::secret`）、GET 响应脱敏
+/// （`redact_config_secrets`）与保存还原（`restore_redacted_secrets`）三处
+/// 必须共用本清单，新增凭据键时只改这里，避免三处漂移导致密文被占位串覆盖
+/// 或明文回传。
+pub const NORTH_OPTS_SECRET_POINTERS: &[&str] = &["/MQTT/pass", "/Webhook/token"];
+
 /// 北向上送目标（字段与前端 fwTargets 对象对齐）
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
 #[ts(export)]
 pub struct NorthTargetConfig {
     #[serde(default)]
@@ -62,6 +70,13 @@ pub struct NorthTargetConfig {
     pub rules: Vec<Value>,
 }
 
+/// `opts` 里的 `pass` / `token` 不得随 `{:?}` 进入日志。
+impl std::fmt::Debug for NorthTargetConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        crate::config::fmt_redacted_debug(self, f)
+    }
+}
+
 impl Default for NorthTargetConfig {
     fn default() -> Self {
         Self {
@@ -79,7 +94,7 @@ impl Default for NorthTargetConfig {
 }
 
 /// 北向场景预设（前端自定义预设持久化；内置预设仍随前端代码版本走）
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
+#[derive(Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
 #[ts(export)]
 pub struct NorthPresetConfig {
     #[serde(default)]
@@ -120,7 +135,14 @@ impl Default for NorthPresetConfig {
     }
 }
 
-/// 北向目标 / 预设数量上限（防御异常大配置拖慢热重载）
+/// 同 [`NorthTargetConfig`]：预设 `opts` 同样可能含凭据。
+impl std::fmt::Debug for NorthPresetConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        crate::config::fmt_redacted_debug(self, f)
+    }
+}
+
+/// 北向目标 / 预设数量上限（防御异常大配置拖慢重载）
 pub const MAX_NORTH_TARGETS: usize = 32;
 pub const MAX_NORTH_PRESETS: usize = 64;
 
@@ -213,6 +235,63 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     .unwrap_or("");
                 if !path.starts_with('/') {
                     errors.push(format!("{tag} 启用时 Webhook 回调路径必须以 / 开头"));
+                }
+                // 发送参数映射到 `webhook.timeout_secs` / `webhook.max_retries`
+                // （见 [`apply_effective_north_targets`]），必须在此按同一范围校验：
+                // 否则保存会在 `validate_all` 的 `webhook.*` 规则处报出与用户编辑位置
+                // 无关的错误，或超大数值被 `as u32` 截断。
+                match t.send.get("timeout") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) => match s.trim().parse::<u64>() {
+                        Ok(0) => errors.push(format!(
+                            "{tag}.send.timeout 必须大于 0 毫秒（0 会让每个请求立即超时）"
+                        )),
+                        Ok(ms) if ms > 300_000 => errors.push(format!(
+                            "{tag}.send.timeout {} 毫秒超出上限 300000 毫秒（300 秒）",
+                            ms
+                        )),
+                        Ok(_) => {}
+                        Err(_) => errors.push(format!(
+                            "{tag}.send.timeout 必须是毫秒数（整数），当前 \"{}\"",
+                            s
+                        )),
+                    },
+                    Some(Value::Number(n)) => match n.as_u64() {
+                        Some(0) => errors.push(format!(
+                            "{tag}.send.timeout 必须大于 0 毫秒（0 会让每个请求立即超时）"
+                        )),
+                        Some(ms) if ms > 300_000 => errors.push(format!(
+                            "{tag}.send.timeout {} 毫秒超出上限 300000 毫秒（300 秒）",
+                            ms
+                        )),
+                        Some(_) => {}
+                        None => errors.push(format!("{tag}.send.timeout 必须是非负整数（毫秒）")),
+                    },
+                    Some(_) => errors.push(format!("{tag}.send.timeout 必须是毫秒数（整数）")),
+                }
+                match t.send.get("retry") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) => match s.trim().parse::<u64>() {
+                        Ok(v) if v > 100 => errors.push(format!(
+                            "{tag}.send.retry {} 超出上限 100（会长期占用重试队列）",
+                            v
+                        )),
+                        Ok(_) => {}
+                        Err(_) => {
+                            errors.push(format!("{tag}.send.retry 必须是非负整数，当前 \"{}\"", s))
+                        }
+                    },
+                    Some(Value::Number(n)) => match n.as_u64() {
+                        Some(v) if v > 100 => errors.push(format!(
+                            "{tag}.send.retry {} 超出上限 100（会长期占用重试队列）",
+                            v
+                        )),
+                        Some(_) => {}
+                        None => errors.push(format!("{tag}.send.retry 必须是非负整数")),
+                    },
+                    Some(_) => errors.push(format!("{tag}.send.retry 必须是非负整数")),
                 }
             }
         }
@@ -648,6 +727,50 @@ t/3"}});
         assert_eq!(
             cfg.mqtt.extra_topics,
             vec!["t/2".to_string(), "t/3".to_string()]
+        );
+    }
+
+    /// send.timeout / send.retry 必须按映射后的 webhook 范围校验（第 6 项）：
+    /// 此前不校验，保存时会在 `validate_all` 的 webhook.* 规则处报出与用户编辑
+    /// 位置无关的错误，或超大数值被 `as u32` 截断。
+    #[test]
+    fn webhook_target_send_timeout_and_retry_are_validated() {
+        for (timeout, retry, should_err) in [
+            (serde_json::json!("0"), serde_json::json!("2"), true),
+            (serde_json::json!("301000"), serde_json::json!("2"), true),
+            (serde_json::json!(5000), serde_json::json!("101"), true),
+            (serde_json::json!("abc"), serde_json::json!("2"), true),
+            (serde_json::json!(5000), serde_json::json!("2"), false),
+        ] {
+            let mut t = target("wh", "Webhook", true);
+            t.send = serde_json::json!({ "timeout": timeout, "retry": retry });
+            let errs = validate_north_targets(std::slice::from_ref(&t));
+            assert_eq!(
+                !errs.is_empty(),
+                should_err,
+                "timeout={timeout} retry={retry} errs={errs:?}"
+            );
+            if should_err {
+                assert!(
+                    errs.iter()
+                        .any(|e| e.contains("send.timeout") || e.contains("send.retry")),
+                    "错误应指向 send.* 字段而非 webhook.*: {errs:?}"
+                );
+            }
+        }
+
+        // 合法值映射到 webhook 运行配置后必须能通过 validate_all（口径一致）
+        let mut ok = target("wh-ok", "Webhook", true);
+        ok.send = serde_json::json!({"timeout": 300000, "retry": "100"});
+        let mut cfg = GatewayConfig {
+            north_targets: vec![ok],
+            ..Default::default()
+        };
+        apply_effective_north_targets(&mut cfg);
+        let errs = cfg.validate_all().err().unwrap_or_default();
+        assert!(
+            !errs.iter().any(|e| e.contains("webhook.")),
+            "边界值经映射后不应被 webhook 规则拒绝: {errs:?}"
         );
     }
 }

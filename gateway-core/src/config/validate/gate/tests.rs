@@ -618,3 +618,42 @@ fn device_byte_order_is_protocol_gated() {
         "非数值协议设备不应校验 byte_order: {errs:?}"
     );
 }
+
+/// ack_timeout_secs=0 会让 QoS1 每条消息立即超时，keep_alive 越界只靠运行期兜底：
+/// 两者必须在配置期拦截（第 3 项）。
+#[test]
+fn mqtt_ack_timeout_and_keep_alive_are_validated() {
+    let base_mqtt = GatewayConfig::default().mqtt;
+
+    for (ack, should_err) in [(Some(0u64), true), (Some(3601), true), (Some(10), false)] {
+        let mut mqtt = base_mqtt.clone();
+        mqtt.enabled = true;
+        mqtt.ack_timeout_secs = ack;
+        let cfg = GatewayConfig {
+            mqtt,
+            ..GatewayConfig::default()
+        };
+        let errs = cfg.validate_all().err().unwrap_or_default();
+        assert_eq!(
+            errs.iter().any(|e| e.contains("ack_timeout_secs")),
+            should_err,
+            "ack_timeout_secs={ack:?} errs={errs:?}"
+        );
+    }
+
+    for (keep, should_err) in [(Some(1u64), true), (Some(30), false)] {
+        let mut mqtt = base_mqtt.clone();
+        mqtt.enabled = true;
+        mqtt.keep_alive = keep;
+        let cfg = GatewayConfig {
+            mqtt,
+            ..GatewayConfig::default()
+        };
+        let errs = cfg.validate_all().err().unwrap_or_default();
+        assert_eq!(
+            errs.iter().any(|e| e.contains("keep_alive")),
+            should_err,
+            "keep_alive={keep:?} errs={errs:?}"
+        );
+    }
+}

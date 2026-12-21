@@ -292,3 +292,77 @@ fn p09_webhook_headers_are_encrypted_and_roundtrip() {
     assert_eq!(headers["X-Api-Key"], "key-123");
     assert_eq!(headers["X-Empty"], "");
 }
+
+// ===== P1 安全修复：北向目标 / 预设 opts 凭据加密落盘 =====
+
+/// 北向目标 / 预设 `opts` 中的 MQTT pass 与 Webhook token 必须加密落盘、
+/// 可往返解密且重复加密幂等；否则 config.json 仍留明文副本（`mqtt.password`
+/// 那份加密了也没用）。
+#[test]
+fn p1_north_target_and_preset_opts_secrets_encrypt_roundtrip() {
+    use crate::config::{NorthPresetConfig, NorthTargetConfig, NORTH_OPTS_SECRET_POINTERS};
+
+    let mut cfg = GatewayConfig::default();
+    cfg.north_targets.push(NorthTargetConfig {
+        name: "t1".into(),
+        opts: serde_json::json!({
+            "MQTT": {"pass": "NORTH-MQTT-SECRET"},
+            "Webhook": {"token": "NORTH-WH-SECRET"}
+        }),
+        ..Default::default()
+    });
+    cfg.north_presets.push(NorthPresetConfig {
+        id: "preset-1".into(),
+        opts: serde_json::json!({
+            "MQTT": {"pass": "PRESET-MQTT-SECRET"},
+            "Webhook": {"token": "PRESET-WH-SECRET"}
+        }),
+        ..Default::default()
+    });
+
+    encrypt_config_secrets(&mut cfg).expect("encrypt must succeed on a normal host");
+    for pointer in NORTH_OPTS_SECRET_POINTERS {
+        for opts in [&cfg.north_targets[0].opts, &cfg.north_presets[0].opts] {
+            let value = opts
+                .pointer(pointer)
+                .and_then(|v| v.as_str())
+                .expect("opts 凭据字段应存在");
+            assert!(
+                is_encrypted(value),
+                "{pointer} 必须以 enc: 密文落盘，实际为明文"
+            );
+        }
+    }
+
+    // 幂等：重复加密不得二次包裹
+    encrypt_config_secrets(&mut cfg).expect("second encrypt must be a no-op");
+    decrypt_config_secrets(&mut cfg).expect("decrypt must round-trip");
+    assert_eq!(
+        cfg.north_targets[0]
+            .opts
+            .pointer("/MQTT/pass")
+            .and_then(|v| v.as_str()),
+        Some("NORTH-MQTT-SECRET")
+    );
+    assert_eq!(
+        cfg.north_targets[0]
+            .opts
+            .pointer("/Webhook/token")
+            .and_then(|v| v.as_str()),
+        Some("NORTH-WH-SECRET")
+    );
+    assert_eq!(
+        cfg.north_presets[0]
+            .opts
+            .pointer("/MQTT/pass")
+            .and_then(|v| v.as_str()),
+        Some("PRESET-MQTT-SECRET")
+    );
+    assert_eq!(
+        cfg.north_presets[0]
+            .opts
+            .pointer("/Webhook/token")
+            .and_then(|v| v.as_str()),
+        Some("PRESET-WH-SECRET")
+    );
+}

@@ -625,3 +625,100 @@ fn template_rejects_zero_aggregation_window() {
     let err = super::validate_template(&tpl).expect_err("window=0 必须被拒");
     assert!(err.to_string().contains("aggregation.window"), "{err}");
 }
+
+// ===== 模板展开点位语义校验 / 点位上限 / 存量模板兜底（第 2/4/5 项） =====
+
+/// Bug 114：单模板点位上限 500 必须真正执行（此前注释声称有检查但代码没有）。
+#[test]
+fn template_rejects_more_than_max_points() {
+    let mut tpl = build_template();
+    let proto = tpl.points[0].clone();
+    tpl.points = (0..=super::MAX_TEMPLATE_POINTS)
+        .map(|i| super::PointTemplate {
+            name: format!("p{i}"),
+            ..proto.clone()
+        })
+        .collect();
+    let err = super::validate_template(&tpl).expect_err("超过 500 点必须被拒");
+    assert!(err.to_string().contains("上限"), "{err}");
+
+    tpl.points.truncate(super::MAX_TEMPLATE_POINTS);
+    assert!(super::validate_template(&tpl).is_ok(), "恰好 500 点应放行");
+}
+
+/// 空白点名 / 空点名必须被拒（`points` 未挂 nested 时 name 的 min=1 从不执行）。
+#[test]
+fn template_rejects_blank_point_name() {
+    let mut tpl = build_template();
+    tpl.points[0].name = "   ".into();
+    let err = super::validate_template(&tpl).expect_err("全空白点名必须被拒");
+    assert!(err.to_string().contains("name"), "{err}");
+
+    tpl.points[0].name = String::new();
+    assert!(super::validate_template(&tpl).is_err(), "空点名必须被拒");
+}
+
+/// 模板点位也必须执行点位级语义校验（data_type / function_code / register_count），
+/// 否则坏模板展开后每轮采集失败或静默按 U16 解码。
+#[test]
+fn template_validates_numeric_point_semantics() {
+    let base = build_template();
+
+    let mut tpl = base.clone();
+    tpl.points[0].data_type = Some("bogus".into());
+    let err = super::validate_template(&tpl).expect_err("非法 data_type 必须被拒");
+    assert!(err.to_string().contains("data_type"), "{err}");
+
+    let mut tpl = base.clone();
+    tpl.points[0].function_code = Some(99);
+    let err = super::validate_template(&tpl).expect_err("Modbus 非法功能码必须被拒");
+    assert!(err.to_string().contains("function_code"), "{err}");
+
+    for bad_count in [0u16, 126] {
+        let mut tpl = base.clone();
+        tpl.points[0].register_count = Some(bad_count);
+        let err = super::validate_template(&tpl).expect_err("register_count 越界必须被拒");
+        assert!(err.to_string().contains("register_count"), "{err}");
+    }
+
+    let mut tpl = base.clone();
+    tpl.default_interval = 86_401;
+    let err = super::validate_template(&tpl).expect_err("default_interval 超上限必须被拒");
+    assert!(err.to_string().contains("default_interval"), "{err}");
+
+    // 合法值放行
+    let mut ok = base;
+    ok.points[0].data_type = Some("f32".into());
+    ok.points[0].function_code = Some(4);
+    ok.points[0].register_count = Some(2);
+    assert!(super::validate_template(&ok).is_ok());
+}
+
+/// 磁盘加载路径的存量模板兜底：坏变比 / 窗口 0 降级并留痕，不阻断升级。
+#[test]
+fn legacy_template_sanitizer_resets_invalid_ratio_and_zero_window() {
+    let mut tpl = build_template();
+    tpl.ct_ratio = Some(0.0);
+    tpl.points[0].pt_ratio = Some(-2.0);
+    tpl.points[0].aggregation = Some(crate::config::AggregationConfig {
+        window: 0,
+        function: crate::engine::model::AggFn::Avg,
+    });
+    assert!(
+        super::validate_template(&tpl).is_err(),
+        "未兜底前旧模板会被拒（升级即起不来）"
+    );
+
+    super::sanitize_legacy_template(&mut tpl);
+    assert_eq!(tpl.ct_ratio, None, "模板级 0 变比应降级为未配置");
+    assert_eq!(tpl.points[0].pt_ratio, None, "点位级负变比应降级");
+    assert_eq!(
+        tpl.points[0].aggregation.as_ref().map(|a| a.window),
+        Some(1),
+        "窗口 0 应降级为 1s"
+    );
+    assert!(
+        super::validate_template(&tpl).is_ok(),
+        "兜底后旧模板必须可正常加载"
+    );
+}

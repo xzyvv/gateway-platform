@@ -205,6 +205,14 @@ fn glob_match(pattern: &Path) -> GatewayResult<Vec<PathBuf>> {
     }
 
     let dir = pattern.parent().unwrap_or(Path::new("."));
+    // 只支持文件名段的 `*`：父目录含通配符时旧实现会按字面量路径 read_dir 失败并
+    // 静默返回空集，`shards/*/points.json` 这类写法会让配置分片整体缺失且无任何错误。
+    if dir.to_string_lossy().contains('*') {
+        return Err(GatewayError::Config(format!(
+            "invalid glob pattern '{}': 只支持文件名中的 *（父目录不能含通配符）",
+            pattern.display()
+        )));
+    }
     let file_pattern = pattern
         .file_name()
         .and_then(|n| n.to_str())
@@ -212,10 +220,14 @@ fn glob_match(pattern: &Path) -> GatewayResult<Vec<PathBuf>> {
             GatewayError::Config(format!("invalid glob pattern: {}", pattern.display()))
         })?;
 
-    let entries = match fs::read_dir(dir) {
-        Ok(e) => e,
-        Err(_) => return Ok(Vec::new()),
-    };
+    let entries = fs::read_dir(dir).map_err(|e| {
+        GatewayError::Config(format!(
+            "config include glob '{}': 无法读取目录 {}: {}",
+            pattern.display(),
+            dir.display(),
+            e
+        ))
+    })?;
     let mut matched = Vec::new();
     for entry in entries {
         let entry = entry

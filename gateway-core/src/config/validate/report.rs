@@ -499,6 +499,41 @@ impl GatewayConfig {
 
         issues
     }
+
+    /// 在 [`Self::validate_report_with`] 基础上补「模板展开后点位」的跨源校验。
+    ///
+    /// `validate_report_with` 只看 `cfg.points` 与模板名清单，看不到展开口径；
+    /// 而保存路径（`config_apply`）会用 `validate_expanded_points` 拒绝跨源撞名、
+    /// 模板周期 >= 北向上报周期、snapshot 聚合窗口 < 上报周期。报告不补这一步会
+    /// 出现「体检满分、保存被拒」。`expanded` 由调用方基于模板库展开 devices 得到
+    ///（空表示无设备或模板库不可用，此时跳过）。
+    pub fn validate_report_with_expanded(
+        &self,
+        template_names: &[String],
+        expanded: &[crate::config::PointConfig],
+    ) -> Vec<ConfigValidationIssue> {
+        let mut issues = self.validate_report_with(template_names);
+        if expanded.is_empty() {
+            return issues;
+        }
+        let mut all = self.points.clone();
+        all.extend_from_slice(expanded);
+        let mut seen: std::collections::HashSet<String> = issues
+            .iter()
+            .map(|i| i.field.clone())
+            .filter(|f| !f.is_empty())
+            .collect();
+        for e in crate::config::validate_expanded_points(&all, self.points.len(), &self.mqtt) {
+            push_error(
+                &mut issues,
+                &mut seen,
+                "expanded_point_invalid",
+                field_path_of(&e),
+                e,
+            );
+        }
+        issues
+    }
 }
 
 #[cfg(test)]

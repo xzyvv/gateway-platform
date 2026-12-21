@@ -1,8 +1,8 @@
 use super::*;
 use crate::web::api::redact_config_secrets;
 use gateway_core::config::{
-    sensitive_field_paths, BusConfig, OpcUaClientConfig, WebConfig, WebhookConfig,
-    SENSITIVE_SECRET_HEADERS_PATH,
+    sensitive_field_paths, BusConfig, NorthPresetConfig, NorthTargetConfig, OpcUaClientConfig,
+    WebConfig, WebhookConfig, NORTH_OPTS_SECRET_POINTERS, SENSITIVE_SECRET_HEADERS_PATH,
 };
 use std::collections::HashMap;
 
@@ -42,6 +42,24 @@ fn sample_config() -> GatewayConfig {
         ..Default::default()
     }];
 
+    // 北向目标 / 预设：凭据藏在 opts.MQTT.pass / opts.Webhook.token 里。
+    cfg.north_targets = vec![NorthTargetConfig {
+        name: "t1".to_string(),
+        opts: serde_json::json!({
+            "MQTT": {"pass": "real-north-mqtt-pass"},
+            "Webhook": {"token": "real-north-webhook-token"}
+        }),
+        ..Default::default()
+    }];
+    cfg.north_presets = vec![NorthPresetConfig {
+        id: "preset-1".to_string(),
+        opts: serde_json::json!({
+            "MQTT": {"pass": "real-preset-mqtt-pass"},
+            "Webhook": {"token": "real-preset-webhook-token"}
+        }),
+        ..Default::default()
+    }];
+
     cfg
 }
 
@@ -75,6 +93,18 @@ fn secret_values(original: &serde_json::Value) -> Vec<String> {
                         .iter()
                         .filter_map(|k| opcua.get(*k).and_then(|v| v.as_str()).map(str::to_string)),
                 );
+            }
+        }
+    }
+    // 北向目标 / 预设 opts 凭据（数组路径，非静态清单）。
+    for array_key in ["north_targets", "north_presets"] {
+        if let Some(items) = original.get(array_key).and_then(|v| v.as_array()) {
+            for item in items {
+                if let Some(opts) = item.get("opts") {
+                    values.extend(NORTH_OPTS_SECRET_POINTERS.iter().filter_map(|p| {
+                        opts.pointer(p).and_then(|v| v.as_str()).map(str::to_string)
+                    }));
+                }
             }
         }
     }
@@ -153,6 +183,17 @@ fn redact_then_restore_round_trip_keeps_all_sensitive_fields() {
             "buses[].opcua.{key} 未被脱敏"
         );
     }
+    for array_path in ["/north_targets/0/opts", "/north_presets/0/opts"] {
+        for pointer in NORTH_OPTS_SECRET_POINTERS {
+            assert_eq!(
+                redacted
+                    .pointer(&format!("{array_path}{pointer}"))
+                    .and_then(|v| v.as_str()),
+                Some(REDACTED_SECRET),
+                "{array_path}{pointer} 未被脱敏"
+            );
+        }
+    }
     // 2) 脱敏后的 JSON 不得再出现任何原始凭据明文
     let redacted_text = redacted.to_string();
     for value in secret_values(&original) {
@@ -186,6 +227,15 @@ fn redact_then_restore_round_trip_keeps_all_sensitive_fields() {
             original.pointer(&format!("/buses/0/opcua/{key}")),
             "buses[].opcua.{key} 往返后未恢复原值"
         );
+    }
+    for array_path in ["/north_targets/0/opts", "/north_presets/0/opts"] {
+        for pointer in NORTH_OPTS_SECRET_POINTERS {
+            assert_eq!(
+                restored.pointer(&format!("{array_path}{pointer}")),
+                original.pointer(&format!("{array_path}{pointer}")),
+                "{array_path}{pointer} 往返后未恢复原值"
+            );
+        }
     }
     // 非敏感字段不受脱敏/还原影响
     assert_eq!(

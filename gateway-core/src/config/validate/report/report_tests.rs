@@ -319,3 +319,40 @@ fn bound_points_have_no_device_warning() {
         "report: {report:?}"
     );
 }
+
+/// 体检报告必须与保存路径同口径：展开点位的跨源撞名 / 模板周期 / snapshot
+/// 聚合窗口要进报告，否则会出现「体检满分、保存被拒」（第 7 项）。
+#[test]
+fn report_with_expanded_points_flags_template_issues() {
+    let mut cfg = base();
+    cfg.mqtt.enabled = true;
+    cfg.mqtt.publish_interval = 20;
+
+    // 与手工点位 p1 同 id 的展开点位 + 采集周期 >= 北向周期的展开点位
+    let mut dup = point("p1", "/dev/ttyS1", "40001");
+    dup.interval = 10;
+    let mut slow = point("tpl_p_slow", "/dev/ttyS1", "40002");
+    slow.interval = 30;
+    let expanded = vec![dup, slow];
+
+    assert!(
+        cfg.validate_report_with_expanded(&[], &[])
+            .iter()
+            .all(|i| i.code != "expanded_point_invalid"),
+        "无展开点位时不应出现展开类错误"
+    );
+
+    let issues = cfg.validate_report_with_expanded(&[], &expanded);
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.level == "error" && i.message.contains("重复")),
+        "报告应包含跨源 id 冲突: {issues:?}"
+    );
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.level == "error" && i.message.contains("采集周期")),
+        "报告应包含模板点位周期冲突: {issues:?}"
+    );
+}

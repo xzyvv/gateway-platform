@@ -54,6 +54,25 @@ pub(crate) fn redact_secrets_at(value: &mut serde_json::Value, prefix: &str) {
     if !prefix.is_empty() {
         redact_buses_secrets(value, "/buses");
     }
+    // 北向目标 / 预设：`opts` 里的 MQTT pass / Webhook token 同样藏在数组项里，
+    // 逐项脱敏；保存时由 `config_apply::restore_redacted_secrets` 按名称还原。
+    for array_path in ["/north_targets", "/north_presets"] {
+        redact_north_array_secrets(value, array_path);
+        if !prefix.is_empty() {
+            redact_north_array_secrets(value, &format!("{}{}", prefix, array_path));
+        }
+    }
+}
+
+/// 对指定 `north_targets` / `north_presets` 数组路径逐项脱敏 `opts` 凭据。
+fn redact_north_array_secrets(value: &mut serde_json::Value, array_path: &str) {
+    if let Some(serde_json::Value::Array(items)) = value.pointer_mut(array_path) {
+        for item in items.iter_mut() {
+            if let Some(opts) = item.get_mut("opts") {
+                crate::web::config_apply::redact_north_opts_secrets(opts);
+            }
+        }
+    }
 }
 
 /// 对指定 `buses` 数组路径逐项脱敏 OPC UA 用户名/密码（见 [`redact_secrets_at`]）。

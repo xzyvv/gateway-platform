@@ -364,6 +364,38 @@ fn restore_secret_opt(old: &Option<String>, new: &mut Option<String>) {
     }
 }
 
+/// 北向目标 / 预设 `opts` 凭据的脱敏（GET /api/config 与专用目标接口共用）。
+///
+/// 路径清单来自 `gateway_core::config::NORTH_OPTS_SECRET_POINTERS`，与落盘加密
+/// （`crypto::secret`）同源；值为非空字符串才替换，空串语义仍是「无凭据」。
+pub(crate) fn redact_north_opts_secrets(opts: &mut serde_json::Value) {
+    for pointer in gateway_core::config::NORTH_OPTS_SECRET_POINTERS {
+        if let Some(slot) = opts.pointer_mut(pointer) {
+            if slot.as_str().is_some_and(|s| !s.is_empty()) {
+                *slot = serde_json::Value::String(REDACTED_SECRET.to_string());
+            }
+        }
+    }
+}
+
+/// [`redact_north_opts_secrets`] 的逆操作：占位符回填旧值，其余原样保留。
+pub(crate) fn restore_north_opts_secrets(old: &serde_json::Value, new: &mut serde_json::Value) {
+    for pointer in gateway_core::config::NORTH_OPTS_SECRET_POINTERS {
+        let is_placeholder = new
+            .pointer(pointer)
+            .and_then(|v| v.as_str())
+            .is_some_and(is_redacted_secret);
+        if !is_placeholder {
+            continue;
+        }
+        if let Some(orig) = old.pointer(pointer).and_then(|v| v.as_str()) {
+            if let Some(slot) = new.pointer_mut(pointer) {
+                *slot = serde_json::Value::String(orig.to_string());
+            }
+        }
+    }
+}
+
 /// 保存前把 new 中被脱敏的敏感字段还原为 old 的实际值。
 ///
 /// 字段集合与 `system::handlers::config::redact_config_secrets` 共用唯一来源
@@ -410,6 +442,30 @@ pub(crate) fn restore_redacted_secrets(old: &GatewayConfig, new: &mut GatewayCon
         };
         restore_secret_opt(&old_opcua.username, &mut new_opcua.username);
         restore_secret_opt(&old_opcua.password, &mut new_opcua.password);
+    }
+    // 北向目标 / 预设：`opts` 凭据按名称匹配还原（数组下标随前端排序不稳定）；
+    // 名称匹配不到时退回同下标旧项，避免仅调整顺序时凭据被占位符覆盖。
+    for (i, t) in new.north_targets.iter_mut().enumerate() {
+        let old_opts = old
+            .north_targets
+            .iter()
+            .find(|o| o.name == t.name)
+            .or_else(|| old.north_targets.get(i))
+            .map(|o| o.opts.clone());
+        if let Some(old_opts) = old_opts {
+            restore_north_opts_secrets(&old_opts, &mut t.opts);
+        }
+    }
+    for (i, p) in new.north_presets.iter_mut().enumerate() {
+        let old_opts = old
+            .north_presets
+            .iter()
+            .find(|o| !p.id.is_empty() && o.id == p.id)
+            .or_else(|| old.north_presets.get(i))
+            .map(|o| o.opts.clone());
+        if let Some(old_opts) = old_opts {
+            restore_north_opts_secrets(&old_opts, &mut p.opts);
+        }
     }
 }
 
