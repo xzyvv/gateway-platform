@@ -67,7 +67,7 @@ fn point_due(
 ///
 /// 带上组键，避免不同总线上的同名 `device_id` 共用熔断状态。
 #[inline]
-fn breaker_key(group: &str, p: &PointConfig) -> String {
+pub(super) fn breaker_key(group: &str, p: &PointConfig) -> String {
     format!("{group}\u{1f}{}", p.device_id.as_deref().unwrap_or(&p.bus))
 }
 
@@ -153,7 +153,13 @@ impl Scheduler {
         let last_attempt: Arc<std::sync::Mutex<HashMap<String, std::time::Instant>>> =
             Arc::new(std::sync::Mutex::new(HashMap::new()));
         let handle = tokio::spawn(async move {
-            supervision_loop(task_name, shutdown, group_stop_rx, interval_fn, move |interval| {
+            supervision_loop(
+                task_name,
+                shutdown,
+                group_stop_rx,
+                group_timeout,
+                interval_fn,
+                move |interval| {
                 let self_arc = self_arc.clone();
                 let collector = collector.clone();
                 let points = points.clone();

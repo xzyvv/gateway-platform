@@ -11,8 +11,10 @@ use crate::pipeline::edge::PipelineNode;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
+/// `persist_failed` 是**丢失点数**指标（与 `persist_dropped` 同口径），
+/// 不是失败次数：一次失败整批 42 点必须记 42，否则丢失量被严重低估。
 #[test]
-fn enqueue_failure_increments_persist_failed_counter() {
+fn enqueue_failure_counts_lost_points_not_attempts() {
     let metrics = Metrics::default();
     assert_eq!(
         metrics.queue_persist.persist_failed.load(Ordering::Relaxed),
@@ -24,7 +26,8 @@ fn enqueue_failure_increments_persist_failed_counter() {
 
     assert_eq!(
         metrics.queue_persist.persist_failed.load(Ordering::Relaxed),
-        2
+        49,
+        "必须按丢失点数累计（42+7），而不是按失败次数记 2"
     );
 }
 

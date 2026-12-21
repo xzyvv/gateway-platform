@@ -1178,3 +1178,104 @@ async fn err_path_failure_point_uses_last_good_source_ts() {
     assert_eq!(new.source_ts, 0, "无成功历史时 source_ts 必须为 0");
     assert_eq!(new.raw_type, "none");
 }
+
+// ===== W2：调度心跳超时随采集间隔与单轮预算动态调整 =====
+
+/// 短周期组保持 30s 下限：interval=1s、预算 5s → 3×1s+5s=8s < 30s。
+#[test]
+fn heartbeat_timeout_keeps_minimum_for_short_intervals() {
+    assert_eq!(
+        super::task::heartbeat_timeout(Duration::from_secs(1), Duration::from_secs(5)),
+        Duration::from_secs(30),
+        "短周期组必须沿用 30s 下限，保持原有僵死检测灵敏度"
+    );
+}
+
+/// 长周期组不再被 30s 固定超时误判：两次 kick 之间的间隔 = interval + 执行耗时。
+#[test]
+fn heartbeat_timeout_tracks_long_intervals() {
+    assert_eq!(
+        super::task::heartbeat_timeout(Duration::from_secs(60), Duration::from_secs(5)),
+        Duration::from_secs(185),
+        "interval=60s 时超时必须覆盖整个周期，不能固定 30s"
+    );
+    assert!(
+        super::task::heartbeat_timeout(Duration::from_secs(600), Duration::from_secs(5))
+            > Duration::from_secs(600),
+        "interval 无上限，心跳超时必须严格大于一个完整周期"
+    );
+}
+
+/// 慢协议大组：单轮预算 60s 必须计入，且按协议层上界封顶。
+#[test]
+fn heartbeat_timeout_includes_round_budget() {
+    assert_eq!(
+        super::task::heartbeat_timeout(Duration::from_secs(1), Duration::from_secs(60)),
+        Duration::from_secs(63),
+        "单轮读预算 60s 必须计入超时（interval=1s 时 3s 会误报）"
+    );
+    assert_eq!(
+        super::task::heartbeat_timeout(Duration::from_secs(1), Duration::from_secs(600)),
+        Duration::from_secs(63),
+        "预算超过协议层上界时按 60s 封顶，避免异常配置彻底关掉看门狗"
+    );
+}
+
+// ===== 熔断表随点位热重载裁剪 =====
+
+/// 设备/总线删除或改名后，`breakers` 里的旧条目必须随热重载淘汰。
+///
+/// 反证闭环：去掉 `commit_points_reload` 中的 `retain` 后，下面
+/// `contains_key(&stale_*)` 断言立即失败。
+#[tokio::test]
+async fn reload_prunes_stale_breaker_entries() {
+    let metrics = Arc::new(Metrics::new());
+    let collectors: HashMap<String, Arc<dyn Collector>> =
+        [("b1".to_string(), test_collector("b1"))]
+            .into_iter()
+            .collect();
+    let scheduler = Arc::new(Scheduler::new(
+        collectors,
+        vec![point("p1", "b1", "1")],
+        test_pipeline(metrics.clone()),
+        metrics.clone(),
+    ));
+    scheduler.start();
+
+    // 活跃组条目（device_id 缺省时取总线名）+ 两个历史遗留条目
+    let active_key = "stub:b1\u{1f}b1".to_string();
+    let stale_device_key = "stub:b1\u{1f}dev_removed".to_string();
+    let stale_group_key = "stub:b_removed\u{1f}dev_removed".to_string();
+    {
+        let mut breakers = scheduler.breakers.lock();
+        breakers.entry(active_key.clone()).or_default();
+        breakers.entry(stale_device_key.clone()).or_default();
+        breakers.entry(stale_group_key.clone()).or_default();
+    }
+
+    // address 变化 → 组重建，触发 commit 中的熔断表裁剪
+    let new_collectors: HashMap<String, Arc<dyn Collector>> =
+        [("b1".to_string(), test_collector("b1"))]
+            .into_iter()
+            .collect();
+    let new_pts = vec![point("p1", "b1", "2")];
+    scheduler.reload(new_collectors, new_pts).await;
+
+    {
+        let breakers = scheduler.breakers.lock();
+        assert!(
+            breakers.contains_key(&active_key),
+            "活跃组/设备的熔断状态不得被误删"
+        );
+        assert!(
+            !breakers.contains_key(&stale_device_key),
+            "设备删除/改名后的熔断条目必须淘汰"
+        );
+        assert!(
+            !breakers.contains_key(&stale_group_key),
+            "总线删除后的熔断条目必须淘汰"
+        );
+    }
+
+    scheduler.stop().await;
+}

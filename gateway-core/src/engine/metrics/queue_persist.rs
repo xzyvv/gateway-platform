@@ -16,7 +16,10 @@ use std::sync::atomic::AtomicU64;
 pub struct QueuePersistMetrics {
     /// Bug 183 (N01): 持久化非磁盘满错误被 fallback 缓冲淘汰的数据点数。
     pub persist_dropped: AtomicU64,
-    /// Bug 183 (N01): 入队持久化失败次数（无论是否被 fallback 吸收）。
+    /// Bug 183 (N01): 持久化失败计数（无论是否被 fallback 吸收）。
+    ///
+    /// 入队路径按**丢失点数**累计（与 `persist_dropped` 同口径，一次整批失败
+    /// 记整批点数而不是 1）；队列内部写失败 / in_flight 释放失败等按事件计。
     pub persist_failed: AtomicU64,
     /// Bug 183 (N01): fallback 缓冲被踢出后仍反复"写失败→回退"的反弹轮次数。
     pub fallback_bounce: AtomicU64,
@@ -86,7 +89,7 @@ impl QueuePersistMetrics {
             "# HELP gateway_queue_persist_dropped_total Persisted data points dropped by fallback\n\
              # TYPE gateway_queue_persist_dropped_total counter\n\
              gateway_queue_persist_dropped_total {dropped}\n\
-             # HELP gateway_queue_persist_failed_total Queue persist failures\n\
+             # HELP gateway_queue_persist_failed_total Queue persist failures (enqueue failures count lost data points)\n\
              # TYPE gateway_queue_persist_failed_total counter\n\
              gateway_queue_persist_failed_total {failed}\n\
              # HELP gateway_queue_fallback_bounce_total Fallback bounce rounds\n\

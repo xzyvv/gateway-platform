@@ -304,6 +304,19 @@ impl Scheduler {
         // 否则点位删除后这些表只增不减，长期运行内存缓慢上升。
         self.pipeline.prune_state(&new_ids);
 
+        // 熔断表按活跃 `breaker_key` 淘汰：设备/总线删除或改名后旧条目原本永久
+        // 驻留内存；更隐蔽的是同名旧熔断状态（如设备改名前的失效冷却）会让
+        // 新配置的首轮采集被直接跳过。此处与 device_states / 管线状态同批裁剪。
+        let active_breakers: HashSet<String> = self
+            .points
+            .lock()
+            .iter()
+            .map(|p| super::spawning::breaker_key(&super::group_key_for_point(p), p))
+            .collect();
+        self.breakers
+            .lock()
+            .retain(|key, _| active_breakers.contains(key));
+
         // 6. 重建变更组
         // 注：`config_reload_total` 的唯一写入点保留在 `config_apply.rs`（与
         // succeeded / rejected 配套）。此处再 +1 会让一次成功保存计 2 次，

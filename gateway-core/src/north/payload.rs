@@ -10,9 +10,12 @@
 //! - 测点可选：`pointName`、`unit`、`quality`（大写）/ `qualityReason`、`sampleTs`
 //! - 扩展字段：枚举转换命中时附带 `valueText`（与历史/报文字段同源，不受勾选控制）
 //!
-//! 每条设备报文固定以 `P00` 设备在线状态点开头（本批有数据即在线 `pointValue=1`、
-//! `pointStatus=1`、`quality=GOOD`，`sampleTsMs` 取报文构建时刻）；若输入里已经
-//! 采集到真实 `P00` 点，则不再重复合成。
+//! 每条设备报文固定以 `P00` 设备在线状态点开头（`sampleTsMs` 取报文构建时刻）；
+//! 若输入里已经采集到真实 `P00` 点，则不再重复合成。合成口径按本批质量取三态：
+//! 含 Good 点 → 在线（`pointValue=1` / `pointStatus=1` / `quality=GOOD`）；
+//! 仅 Uncertain → 在线但存疑（`1` / `2` / `UNCERTAIN`）；
+//! 全部 Bad（设备整批离线/读取失败）→ 离线（`0` / `0` / `BAD`），
+//! 与前端 `fw-json.js` 的「离线 P00=0」口径一致。
 //!
 //! `sampleTsMs` 是采样时刻（毫秒），`sendTsMs` 是构建时刻（毫秒）；两者恒输出，
 //! 对应可读 ISO 时间 `sampleTs` / `sendTs` 各自受勾选控制。
@@ -226,6 +229,38 @@ fn point_status(quality: &str) -> u8 {
     }
 }
 
+/// 由本批点位质量推导合成的 `P00` 设备在线状态：`(pointValue, pointStatus, quality)`。
+///
+/// - 含 Good 点 → 在线 `1` / `1` / `GOOD`；
+/// - 无 Good 但含 Uncertain 点 → 在线但存疑 `1` / `2` / `UNCERTAIN`；
+/// - 全部 Bad（设备整批离线/读取失败）→ 离线 `0` / `0` / `BAD`。
+///
+/// 旧实现恒报在线 `1`，设备整批离线时北向仍显示在线，与前端的
+/// 「离线 P00=0」判定互斥。
+fn device_online_state(group: &[&PayloadInput<'_>]) -> (f64, u8, &'static str) {
+    let mut has_good = false;
+    let mut has_uncertain = false;
+    for input in group {
+        if !input.value.is_finite() {
+            continue;
+        }
+        let quality = input.quality.trim();
+        if quality.eq_ignore_ascii_case("good") {
+            has_good = true;
+        } else if quality.eq_ignore_ascii_case("uncertain") {
+            has_uncertain = true;
+        }
+    }
+    let (value, quality) = if has_good {
+        (1.0, "GOOD")
+    } else if has_uncertain {
+        (1.0, "UNCERTAIN")
+    } else {
+        (0.0, "BAD")
+    };
+    (value, point_status(quality), quality)
+}
+
 /// 本地时区 + 偏移的 ISO8601（与前端 `fwIso` 输出格式一致，避免 UTC 误读）。
 fn local_iso(ms: i64) -> String {
     match Local.timestamp_millis_opt(ms).single() {
@@ -268,13 +303,16 @@ pub(crate) fn build_payload<'a>(
         let mut points = Vec::with_capacity(group.len() + usize::from(!has_p00));
         if !has_p00 {
             // 与前端「数据格式」口径一致：每个设备报文固定带 P00 设备在线状态点。
+            // 在线状态必须跟随本批质量：整批 Bad（设备离线/读取失败）仍报 1 会让
+            // 运维看到「在线」却全是坏值，也与前端「离线 P00=0」的判定冲突。
+            let (online_value, online_status, online_quality) = device_online_state(group);
             points.push(WirePoint {
                 point_id: "P00",
                 point_name: opt.point_name.then_some("设备状态"),
-                point_value: Some(1.0),
-                point_status: 1,
+                point_value: Some(online_value),
+                point_status: online_status,
                 unit: opt.unit.then_some(""),
-                quality: opt.quality.then(|| "GOOD".to_string()),
+                quality: opt.quality.then(|| online_quality.to_string()),
                 quality_reason: None,
                 sample_ts_ms: send_ts_ms,
                 sample_ts: opt.sample_ts.then(|| local_iso(send_ts_ms)),

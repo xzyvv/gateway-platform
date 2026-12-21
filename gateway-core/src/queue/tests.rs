@@ -1761,3 +1761,65 @@ async fn disk_full_path_does_not_consume_retry_budget() {
         "unsent overflow 路径不得丢点"
     );
 }
+
+// ===== 无北向消费者：unsent_overflow 不得触发内存降级 =====
+
+/// 默认配置（MQTT 关闭、无 webhook）下队列没有任何 dequeue/ack 方，
+/// 未送达比例必然单调上升到 100%。此时队列兼作本地历史库，
+/// `unsent_overflow` 不是「上行堵塞」，不得把采集转入内存缓冲——
+/// 否则约 1000 行后历史停止入库并最终丢数。
+#[tokio::test]
+async fn no_consumer_disables_unsent_overflow_fallback() {
+    let (_dir, storage) = temp_sqlite();
+    let now = DataPoint::now();
+    let unsent: Vec<DataPoint> = (0..1000)
+        .map(|i| make_point_at(&format!("u{i}"), 1.0, now - i as i64))
+        .collect();
+    storage.enqueue_batch(&unsent).unwrap();
+    assert!(
+        storage.unsent_overflow(),
+        "测试前提：1000 条未送达（达门槛且比例 100%）必须触发 unsent_overflow"
+    );
+
+    let queue = DataQueue::with_storage(Arc::new(storage)).unwrap();
+    queue.set_north_consumer_probe(Arc::new(|| false));
+
+    queue.enqueue(vec![make_point("keep", 1.0)]).await.unwrap();
+    assert_eq!(
+        queue.fallback_len(),
+        0,
+        "无消费者时不得进入内存降级，数据必须照常落库"
+    );
+    assert_eq!(
+        queue.len().await,
+        1001,
+        "无消费者时新点必须写入队列表（历史可查），而不是滞留内存"
+    );
+}
+
+/// 有消费者时保持既有语义：未送达比例超限仍按「上行堵塞」降级，
+/// 避免 broker 长期不可用把磁盘撑爆。
+#[tokio::test]
+async fn consumer_present_keeps_unsent_overflow_fallback() {
+    let (_dir, storage) = temp_sqlite();
+    let now = DataPoint::now();
+    let unsent: Vec<DataPoint> = (0..1000)
+        .map(|i| make_point_at(&format!("u{i}"), 1.0, now - i as i64))
+        .collect();
+    storage.enqueue_batch(&unsent).unwrap();
+    assert!(storage.unsent_overflow(), "测试前提：同上");
+
+    let queue = DataQueue::with_storage(Arc::new(storage)).unwrap();
+    queue.set_north_consumer_probe(Arc::new(|| true));
+
+    queue
+        .enqueue(vec![make_point("blocked", 1.0)])
+        .await
+        .unwrap();
+    assert_eq!(
+        queue.fallback_len(),
+        1,
+        "有消费者时 unsent overflow 仍须走内存降级"
+    );
+    assert_eq!(queue.len().await, 1000, "降级期间新点不得写入队列表");
+}

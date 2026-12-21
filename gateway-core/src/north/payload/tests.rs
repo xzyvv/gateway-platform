@@ -232,3 +232,51 @@ fn mark_replay_payload_sets_latest_false_without_adding_when_absent() {
     let marked: serde_json::Value = serde_json::from_slice(&mark_replay_payload(&raw)).unwrap();
     assert!(marked[0].get("latest").is_none());
 }
+
+// ===== P00 设备在线状态必须跟随本批质量 =====
+
+/// 设备整批离线（全部 Bad）时，合成的 P00 必须报离线，不能恒为 1。
+#[test]
+fn p00_reports_offline_when_all_points_bad() {
+    let meta = meta_with_lookups();
+    let items = [
+        input("dev1", "p1", f64::NAN, "bad", "collect_failed:TIMEOUT"),
+        input("dev1", "p2", 0.0, "bad", "collect_failed:TIMEOUT"),
+    ];
+    let v = build(&items, &meta);
+    let p00 = &v[0]["points"][0];
+    assert_eq!(p00["pointId"], "P00");
+    assert_eq!(p00["pointValue"], 0.0, "全 Bad 设备 P00 必须为 0（离线）");
+    assert_eq!(p00["pointStatus"], 0, "离线状态码为 0");
+    assert_eq!(p00["quality"], "BAD");
+}
+
+/// 只有 Uncertain 点时设备仍在线，P00 值保持 1，状态/质量为存疑。
+#[test]
+fn p00_reports_uncertain_when_only_uncertain_points() {
+    let meta = meta_with_lookups();
+    let items = [
+        input("dev1", "p1", 12.5, "uncertain", ""),
+        input("dev1", "p2", 3.0, "uncertain", ""),
+    ];
+    let v = build(&items, &meta);
+    let p00 = &v[0]["points"][0];
+    assert_eq!(p00["pointValue"], 1.0, "存疑点说明设备仍在线");
+    assert_eq!(p00["pointStatus"], 2);
+    assert_eq!(p00["quality"], "UNCERTAIN");
+}
+
+/// 混合 Good/Bad 时以 Good 为准：设备在线。
+#[test]
+fn p00_reports_online_when_any_point_good() {
+    let meta = meta_with_lookups();
+    let items = [
+        input("dev1", "p1", 12.5, "good", ""),
+        input("dev1", "p2", f64::NAN, "bad", "collect_failed:TIMEOUT"),
+    ];
+    let v = build(&items, &meta);
+    let p00 = &v[0]["points"][0];
+    assert_eq!(p00["pointValue"], 1.0);
+    assert_eq!(p00["pointStatus"], 1);
+    assert_eq!(p00["quality"], "GOOD");
+}

@@ -454,6 +454,9 @@ pub use crate::engine::bus::{BusConsumerKind, LaggedCounts, RealtimeBus};
 
 /// 记录一次入队失败：错误日志 + Prometheus counter。
 /// 独立成函数便于单测直接验证指标，无需构造完整 Pipeline / actor。
+///
+/// `persist_failed` 是**丢失点数**指标（与 `persist_dropped` 同口径），
+/// 不是失败次数：原实现恒 `+1`，一次整批失败只记 1，丢失量被严重低估。
 fn record_enqueue_failure(
     metrics: &crate::engine::metrics::Metrics,
     count: usize,
@@ -462,7 +465,7 @@ fn record_enqueue_failure(
     metrics
         .queue_persist
         .persist_failed
-        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        .fetch_add(count as u64, std::sync::atomic::Ordering::Relaxed);
     tracing::error!(
         "pipeline enqueue failed: {} data points not persisted: {}",
         count,

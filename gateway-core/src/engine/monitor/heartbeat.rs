@@ -27,7 +27,10 @@ pub struct Heartbeat {
     /// 返 `false`（任务还在启动、第一次循环尚未跑完），否则短 timeout 配置下
     /// 启动期会被误报僵死（r54-WD2 修复）。
     last_kick: AtomicU64,
-    timeout_ms: u64,
+    /// 超时阈值（ms）。用原子而非普通字段：调度心跳的超时必须随采集间隔
+    /// 与单轮协议预算动态调整（见 `south::scheduler::task::heartbeat_timeout`），
+    /// 固定值会在长间隔组上持续误报 stale。
+    timeout_ms: AtomicU64,
     /// r54-WD1：边沿触发标志，记录「当前是否已被判为 stale」。`Watchdog::run`
     /// 在 `is_stale` 返 true 时检查本字段：若为 false 则置 true 并记 metric
     /// （healthy→stale 边沿），后续 tick 同一 stall 期间不再重复计 metric——
@@ -46,7 +49,7 @@ impl Heartbeat {
         Self {
             name: name.into(),
             last_kick: AtomicU64::new(0),
-            timeout_ms,
+            timeout_ms: AtomicU64::new(timeout_ms),
             stale_armed: AtomicU64::new(0),
         }
     }
@@ -54,6 +57,18 @@ impl Heartbeat {
     /// 更新心跳时间
     pub fn kick(&self) {
         self.last_kick.store(now_ms(), Ordering::Relaxed);
+    }
+
+    /// 调整超时阈值（运行期生效）。
+    ///
+    /// 调度组每轮按当前采集间隔与协议预算重算超时，避免「慢周期任务被短超时
+    /// 误判僵死」；`is_stale` 每次读原子值，无需重新注册。
+    pub fn set_timeout_ms(&self, timeout_ms: u64) {
+        self.timeout_ms.store(timeout_ms, Ordering::Relaxed);
+    }
+
+    pub fn timeout_ms(&self) -> u64 {
+        self.timeout_ms.load(Ordering::Relaxed)
     }
 
     /// 是否超时
@@ -69,7 +84,7 @@ impl Heartbeat {
         // Bug 48: 使用 saturating_sub 防止时钟回拨（NTP 校时 / 系统时间被修改）时
         // 下溢导致 elapsed 变成超大值，错误触发 watchdog 超时告警。
         let elapsed = now_ms().saturating_sub(last);
-        elapsed > self.timeout_ms
+        elapsed > self.timeout_ms()
     }
 
     pub fn name(&self) -> &str {
@@ -180,7 +195,7 @@ impl Watchdog {
                         "WATCHDOG: loop '{}' became stale! last heartbeat {}ms ago (timeout {}ms)",
                         hb.name(),
                         hb.elapsed_ms(),
-                        hb.timeout_ms
+                        hb.timeout_ms()
                     );
                     // 更新 metrics，供 Prometheus 告警（边沿触发）
                     self.metrics.inc_watchdog_timeout();
@@ -191,7 +206,7 @@ impl Watchdog {
                         "WATCHDOG: loop '{}' still stale ({}ms / {}ms)",
                         hb.name(),
                         hb.elapsed_ms(),
-                        hb.timeout_ms
+                        hb.timeout_ms()
                     );
                 }
             }

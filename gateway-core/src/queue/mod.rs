@@ -138,6 +138,13 @@ pub struct DataQueue {
     /// 供积压告警按当前水位判定；由 `new_with_limit` / [`Self::set_max_rows`]
     /// 写入。用原子而非普通字段：配置热更新时无需重建队列。
     max_rows: std::sync::atomic::AtomicI64,
+    /// 「是否存在北向消费者」的运行期探针（见 [`NorthConsumerProbe`]）。
+    ///
+    /// 队列兼作本地历史库：没有消费者时未送达行比例只会单调上升，
+    /// 这不是「上行堵塞」，不能据此把采集转入内存缓冲——否则约 1000 行后
+    /// 全部采集进 fallback，历史停止入库并最终丢数。
+    /// 未注入时（测试 / 轻量装配）按「有消费者」处理，保持既有降级语义。
+    consumer_probe: parking_lot::RwLock<Option<NorthConsumerProbe>>,
 }
 
 impl DataQueue {
@@ -225,7 +232,30 @@ impl DataQueue {
             storage: storage_for_self,
             fallback_warned: std::sync::atomic::AtomicBool::new(false),
             max_rows: std::sync::atomic::AtomicI64::new(DEFAULT_MAX_QUEUE_ROWS),
+            consumer_probe: parking_lot::RwLock::new(None),
         })
+    }
+
+    /// 注入「是否存在北向消费者」的运行期探针。
+    ///
+    /// 与 [`Self::spawn_backlog_alarm_monitor`] 共用同一口径：`enqueue` 据此决定
+    /// `unsent_overflow` 是否构成「上行堵塞」从而降级到内存缓冲。探针是运行期
+    /// 求值的（MQTT 热重载、模拟消费者启停都会立即跟随），无需在热更新时重设。
+    pub fn set_north_consumer_probe(&self, probe: NorthConsumerProbe) {
+        *self.consumer_probe.write() = Some(probe);
+    }
+
+    /// 当前是否存在会 dequeue/ack 队列的北向消费者。
+    ///
+    /// 未注入探针时返回 `true`（保持「有消费者」的既有语义，测试与轻量装配
+    /// 不因缺少注入而改变降级行为）。先克隆 `Arc` 再释放读锁，避免持锁调用
+    /// 外部闭包。
+    fn north_consumer_present(&self) -> bool {
+        let probe = self.consumer_probe.read().as_ref().cloned();
+        match probe {
+            Some(probe) => probe(),
+            None => true,
+        }
     }
 
     /// Bug 183 (N01): 注入真实 metrics，使 queue_task 写失败路径与上层 enqueue
@@ -305,8 +335,13 @@ impl DataQueue {
         // #20-2026：unsent_overflow（未送达行比例超限）等价于 disk_ok=false 的
         // 降级路径——P0-3 修复后未送达行被保护，broker 长期不可用时可能撑爆
         // 内存/磁盘。两种降级共用 fallback 缓冲与告警机制，避免策略漂移。
+        //
+        // 但 unsent_overflow 只对「存在消费者」的场景成立：没有北向消费者时
+        // 未送达比例必然单调上升，队列此时兼作本地历史库，若仍按 overflow
+        // 降级，约 1000 行后全部采集转入内存缓冲，历史停止入库并最终丢数。
+        // 消费者探针与积压告警同源，运行期启停/热重载都会立即跟随。
         let disk_ok = self.disk_ok.load(std::sync::atomic::Ordering::Relaxed);
-        let unsent_overflow = self.storage.unsent_overflow();
+        let unsent_overflow = self.north_consumer_present() && self.storage.unsent_overflow();
         if !disk_ok || unsent_overflow {
             let reason = if !disk_ok {
                 "disk full"
@@ -617,6 +652,9 @@ impl DataQueue {
     /// 消费者」探针（见 [`NorthConsumerProbe`]）。每轮采样都重新求值，
     /// 因此运行期启停消费者（模拟消费者）后告警口径立即跟随变化。
     pub fn spawn_backlog_alarm_monitor(self: &Arc<Self>, has_north_consumer: NorthConsumerProbe) {
+        // 与 enqueue 的 unsent_overflow 降级门控共用同一探针：
+        // 同一队列长度/同一消费者状态在「入队降级」与「积压告警」之间口径一致。
+        self.set_north_consumer_probe(has_north_consumer.clone());
         let queue = self.clone();
         crate::engine::supervision::spawn_supervised("queue_backlog_alarm", move || {
             let queue = queue.clone();
