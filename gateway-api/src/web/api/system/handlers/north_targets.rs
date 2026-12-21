@@ -60,6 +60,45 @@ fn restore_preset_secrets(old: &[NorthPresetConfig], new: &mut [NorthPresetConfi
     }
 }
 
+/// 保存前处理北向目标：先按旧值还原脱敏占位，再做校验。
+///
+/// 顺序不能颠倒：`GET` 响应会把 `/Webhook/header` 整体脱敏成 `"********"`，
+/// 若先校验，严格 header 行检查（必须含 `:`）会把占位符判成非法 header，
+/// 导致「带回显配置原样保存」失败；同时旧配置必须来自已加锁的事务快照。
+fn prepare_north_targets(
+    old: &[NorthTargetConfig],
+    incoming: Vec<NorthTargetConfig>,
+) -> Result<Vec<NorthTargetConfig>, ApiError> {
+    let mut targets = incoming;
+    restore_target_secrets(old, &mut targets);
+    let errs = validate_north_targets(&targets);
+    if errs.is_empty() {
+        Ok(targets)
+    } else {
+        Err(ApiError::bad_request(format!(
+            "北向目标校验失败: {}",
+            errs.join("; ")
+        )))
+    }
+}
+
+fn prepare_north_presets(
+    old: &[NorthPresetConfig],
+    incoming: Vec<NorthPresetConfig>,
+) -> Result<Vec<NorthPresetConfig>, ApiError> {
+    let mut presets = incoming;
+    restore_preset_secrets(old, &mut presets);
+    let errs = validate_north_presets(&presets);
+    if errs.is_empty() {
+        Ok(presets)
+    } else {
+        Err(ApiError::bad_request(format!(
+            "场景预设校验失败: {}",
+            errs.join("; ")
+        )))
+    }
+}
+
 fn effective_summary(targets: &[NorthTargetConfig]) -> Value {
     let mqtt = targets
         .iter()
@@ -80,17 +119,8 @@ pub(crate) async fn replace_north_targets(
     State(state): State<Arc<AppState>>,
     Json(body): Json<NorthTargetsBody>,
 ) -> Result<Json<ApiResponse<Value>>, ApiError> {
-    let mut incoming = body.targets;
-    let errs = validate_north_targets(&incoming);
-    if !errs.is_empty() {
-        return Err(ApiError::bad_request(format!(
-            "北向目标校验失败: {}",
-            errs.join("; ")
-        )));
-    }
-    let old_snapshot = state.config.load_full();
     let mut tx = ConfigWrite::begin(&state).await;
-    restore_target_secrets(&old_snapshot.north_targets, &mut incoming);
+    let incoming = prepare_north_targets(&tx.old().north_targets, body.targets)?;
     {
         let cfg = tx.new_cfg();
         cfg.north_targets = incoming.clone();
@@ -133,18 +163,8 @@ pub(crate) async fn replace_north_presets(
     State(state): State<Arc<AppState>>,
     Json(body): Json<NorthPresetsBody>,
 ) -> Result<Json<ApiResponse<Value>>, ApiError> {
-    let presets = body.presets;
-    let errs = validate_north_presets(&presets);
-    if !errs.is_empty() {
-        return Err(ApiError::bad_request(format!(
-            "场景预设校验失败: {}",
-            errs.join("; ")
-        )));
-    }
-    let old_snapshot = state.config.load_full();
     let mut tx = ConfigWrite::begin(&state).await;
-    let mut presets = presets;
-    restore_preset_secrets(&old_snapshot.north_presets, &mut presets);
+    let presets = prepare_north_presets(&tx.old().north_presets, body.presets)?;
     tx.new_cfg().north_presets = presets.clone();
     tx.commit(&state).await?;
     let mut shown = presets;
@@ -204,6 +224,44 @@ mod tests {
             "重命名后占位符不得覆盖真实凭据"
         );
         assert_eq!(renamed[0].opts.pointer("/Webhook/token").unwrap(), "tok");
+    }
+
+    /// 回归：GET 返回脱敏后的 targets（Webhook header 变成 "********"）再原样 PUT，
+    /// 必须先还原旧 header 再校验，否则严格 header 校验会把占位符当非法行拒绝保存。
+    #[test]
+    fn prepare_targets_restores_redacted_header_before_validation() {
+        let mut target = t("t1");
+        target.proto = "Webhook".into();
+        target.on = true;
+        target.host = "10.0.0.5".into();
+        target.port = "8080".into();
+        target.send = serde_json::json!({"timeout": "5000", "retry": "2"});
+        target.opts = serde_json::json!({
+            "Webhook": {
+                "path": "/hook",
+                "auth": "Token",
+                "token": "tok",
+                "header": "X-Src: gw\nY: z"
+            }
+        });
+        let old = vec![target];
+        let mut incoming = old.clone();
+        for x in &mut incoming {
+            redact_target_secrets(x);
+        }
+        assert_eq!(
+            incoming[0].opts.pointer("/Webhook/header").unwrap(),
+            REDACTED_SECRET
+        );
+        let prepared = match prepare_north_targets(&old, incoming) {
+            Ok(v) => v,
+            Err(_) => panic!("还原脱敏 header 后应通过校验"),
+        };
+        assert_eq!(
+            prepared[0].opts.pointer("/Webhook/header").unwrap(),
+            "X-Src: gw\nY: z"
+        );
+        assert_eq!(prepared[0].opts.pointer("/Webhook/token").unwrap(), "tok");
     }
 
     #[test]

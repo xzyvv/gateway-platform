@@ -203,3 +203,13 @@
 | 问题 | 位置 | 处理 |
 |---|---|---|
 | MQTT outbox 重放时 `mark_replay_payload` 直接把带 1 字节压缩标志（0x00/0x01）的载荷当 JSON 解析，必然失败并原样返回，补传报文 `latest` 永远为 true | `north/payload.rs` | 按压缩标志分别解包：0x00 明文、0x01 gzip 解压→改 latest=false→重压，损坏封装原样返回；兼容裸 JSON；回归用例 `mark_replay_payload_handles_compression_flag_envelope` |
+
+### gateway-api 第 1 轮（已完成）
+| 问题 | 位置 | 处理 |
+|---|---|---|
+| `PUT /api/north/targets`、`PUT /api/north/presets` 先校验后还原脱敏占位，且旧配置在加锁前读取：GET 回传的 `Webhook.header="********"` 会被严格 header 校验拒绝保存；并发写时旧凭据回填存在 TOCTOU | `web/api/system/handlers/north_targets.rs`、`web/config_apply.rs` | `ConfigWrite` 暴露持锁旧配置 `old()`；改为在事务锁内先还原脱敏值再校验，抽出 `prepare_north_targets/presets`；回归用例 `prepare_targets_restores_redacted_header_before_validation` |
+
+### gateway-api 第 2 轮（已完成）
+| 问题 | 位置 | 处理 |
+|---|---|---|
+| 历史 CSV 导出的公式注入防护可被前导空白/Tab/CR/LF 绕过（` =1+1`、`\t=cmd`） | `web/api/history/handlers/mod.rs` | `csv_field` 对首字符与 trim 后首字符同时判定公式前缀，并对 Tab/CR/LF 开头字段加 `'` 前缀；回归用例 `export_csv_guards_formula_like_fields_including_leading_whitespace` |

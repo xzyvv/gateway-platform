@@ -20,9 +20,17 @@ fn clamp_history_limit(limit: usize) -> usize {
 ///
 /// 因此按需加引号并转义内部引号，公式前缀前置 `'`。数值列不走本函数（负号必须保留）。
 fn csv_field(s: &str) -> String {
-    let guarded = match s.chars().next() {
-        Some('=' | '+' | '-' | '@') => format!("'{s}"),
-        _ => s.to_string(),
+    let formula_char = |c: char| matches!(c, '=' | '+' | '-' | '@');
+    // 公式前缀可能被前导空白/控制字符（空格、Tab、CR/LF）掩盖：Excel 等表格
+    // 软件会先清理单元格前导空白再按公式解析，故需对首字符与首个非空白字符
+    // 同时判定，并对以 Tab/CR/LF 开头的字段加前缀，避免绕过 CSV 注入防护。
+    let starts_formula = s.chars().next().is_some_and(formula_char)
+        || s.trim_start().chars().next().is_some_and(formula_char)
+        || s.starts_with(['\t', '\r', '\n']);
+    let guarded = if starts_formula {
+        format!("'{s}")
+    } else {
+        s.to_string()
     };
     if guarded
         .chars()
@@ -246,6 +254,21 @@ mod tests {
         assert_eq!((start, end), (0, 100));
         let (start, end) = resolve_history_window(Some(200), Some(100), now);
         assert_eq!((start, end), (100, 100), "start > end 收敛为空窗口");
+    }
+
+    #[test]
+    fn export_csv_guards_formula_like_fields_including_leading_whitespace() {
+        assert_eq!(csv_field("=cmd"), "'=cmd");
+        assert_eq!(csv_field("+1+1"), "'+1+1");
+        assert_eq!(csv_field("@SUM(A1)"), "'@SUM(A1)");
+        // 前导空格/Tab 不能绕过公式注入防护
+        assert_eq!(csv_field(" =1+1"), "' =1+1");
+        assert_eq!(csv_field("\t=1+1"), "'\t=1+1");
+        assert_eq!(csv_field("\r=1+1"), "\"'\r=1+1\"");
+        // 普通字段保持原样；含逗号/引号时按 CSV 规则转义
+        assert_eq!(csv_field("p1"), "p1");
+        assert_eq!(csv_field("a,b"), "\"a,b\"");
+        assert_eq!(csv_field("a\"b"), "\"a\"\"b\"");
     }
 
     /// 文本契约：导出接口必须与查询使用同一窗口解析（不得再默认全时段）。

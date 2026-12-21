@@ -93,6 +93,11 @@ impl<'a> ConfigWrite<'a> {
         }
     }
 
+    /// 当前生效的旧配置快照（事务持锁期间读取，保证与本次写入串行）。
+    pub(crate) fn old(&self) -> &GatewayConfig {
+        &self.old
+    }
+
     /// 待写入的新配置副本（可写）。
     pub(crate) fn new_cfg(&mut self) -> &mut GatewayConfig {
         &mut self.new_cfg
