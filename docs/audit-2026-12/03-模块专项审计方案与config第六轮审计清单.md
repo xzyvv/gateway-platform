@@ -213,3 +213,8 @@
 | 问题 | 位置 | 处理 |
 |---|---|---|
 | 历史 CSV 导出的公式注入防护可被前导空白/Tab/CR/LF 绕过（` =1+1`、`\t=cmd`） | `web/api/history/handlers/mod.rs` | `csv_field` 对首字符与 trim 后首字符同时判定公式前缀，并对 Tab/CR/LF 开头字段加 `'` 前缀；回归用例 `export_csv_guards_formula_like_fields_including_leading_whitespace` |
+
+### gatewayd 第 1 轮（已完成）
+| 问题 | 位置 | 处理 |
+|---|---|---|
+| 优雅停机序列未停止 NTP 后台校时任务（文档声称 stop ntp/health，但 `ShutdownInputs` 未传 NtpManager、也未调用 `stop()`），停机窗口内 NTP 仍可能调系统时钟，干扰 SQLite drain/资源拆解 | `gatewayd/src/bootstrap/helpers/shutdown.rs`、`gatewayd/src/bootstrap/mod.rs` | `ShutdownInputs` 增加 `ntp`，在 health monitors / queue drain 前调用 `ntp.stop()`；回归用例 `shutdown_stops_ntp_before_queue_drain` |

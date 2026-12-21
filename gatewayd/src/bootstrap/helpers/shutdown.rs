@@ -158,6 +158,9 @@ pub(crate) struct ShutdownInputs {
     pub(crate) north_dispatcher: Arc<NorthDispatcher>,
     pub(crate) mqtt: Option<Arc<MqttClient>>,
     pub(crate) queue: Arc<DataQueue>,
+    /// NTP 同步管理器：停机时先停止其后台校时任务，避免在 SQLite drain / 资源
+    /// 拆解窗口内调整系统时钟。
+    pub(crate) ntp: Arc<gateway_core::platform::NtpManager>,
     pub(crate) health_handles: Vec<tokio::task::JoinHandle<()>>,
     /// 自愈执行器停机句柄（默认关闭时为 None）。
     pub(crate) self_heal: Option<SelfHealShutdown>,
@@ -218,6 +221,7 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
         north_dispatcher,
         mqtt,
         queue,
+        ntp,
         health_handles,
         self_heal,
         // r66-SD1：NorthDispatcher run 循环 JoinHandle，shutdown_token() 之后 await。
@@ -296,6 +300,9 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
     if let Some(h) = north_dispatcher_run {
         await_join_with_log("north dispatcher", h, RUN_EXIT_TIMEOUT).await;
     }
+
+    ntp.stop();
+    tracing::info!("graceful_shutdown: ntp stopped");
 
     for h in health_handles {
         h.abort();
@@ -557,6 +564,19 @@ mod tests {
         assert!(!metrics.contains(
             "gateway_north_connector_publish_current_duration_seconds{connector=\"stuck\"} 0.000000"
         ));
+    }
+
+    /// 停机必须显式停止 NTP 后台任务，且早于 queue drain/资源拆解。
+    #[test]
+    fn shutdown_stops_ntp_before_queue_drain() {
+        let src = include_str!("shutdown.rs");
+        let stop = src
+            .find("ntp.stop();")
+            .expect("graceful_shutdown 必须调用 ntp.stop()");
+        let drain = src
+            .find("queue.drain_and_wait()).await")
+            .expect("关机必须 drain 队列");
+        assert!(stop < drain, "ntp.stop() 必须早于 queue drain");
     }
 
     /// r15-SD2 契约：同步冲刷 fallback 必须在 queue drain **之前**——

@@ -263,6 +263,7 @@ pub async fn run_with_config_path(config_path: &str) -> Result<()> {
         north_dispatcher: north.north_dispatcher.clone(),
         mqtt: north.mqtt.clone(),
         queue: north.queue.clone(),
+        ntp: chain.ntp.clone(),
         health_handles,
         self_heal,
         // r66-SD1：NorthDispatcher run 循环 JoinHandle，
