@@ -3,7 +3,7 @@
 //! 覆盖范围（对应 v7 方案 N-14）：
 //! - auth：默认凭据登录、whoami 身份与凭证能力、改密的旧密码校验与 API Token 轮换
 //! - users：写接口鉴权、用户 CRUD、用户名唯一、角色白名单、404 语义
-//! - history：历史查询匿名可读、CSV 导出（表头/截断响应头）、设备模板读写删
+//! - history：历史查询属敏感读（匿名 401，带 token 可读）、CSV 导出（表头/截断响应头）、设备模板读写删
 //! - devices：IO 状态读取、IO 控制（非 Linux 平台如实报不支持）、设备发现参数校验
 
 mod common;
@@ -202,8 +202,19 @@ async fn history_query_and_csv_export() {
     let state = mock_app_state();
     let app = gateway_api::web::build_router(state);
 
-    // 缺省时间窗（不传 start/end）也应可用，返回统一结果结构
+    // 历史查询 / CSV 导出属敏感读：即使 allow_anon_read=true 匿名也必须 401
     let (status, body) = call(&app, req("GET", "/api/history?point_id=p1", None, None)).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED, "{}", body);
+    assert_eq!(body["code"], 8000);
+    let (status, _, _) = call_text(
+        &app,
+        req("GET", "/api/history/export?point_id=p1", None, None),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    // 带 token：缺省时间窗（不传 start/end）也应可用，返回统一结果结构
+    let (status, body) = call_auth(&app, "GET", "/api/history?point_id=p1", None).await;
     assert_eq!(status, StatusCode::OK, "{}", body);
     assert!(
         body["data"]["items"].is_array(),
@@ -215,7 +226,7 @@ async fn history_query_and_csv_export() {
     // CSV 导出：表头列顺序稳定 + 截断元信息放响应头
     let (status, headers, text) = call_text(
         &app,
-        req("GET", "/api/history/export?point_id=p1", None, None),
+        req("GET", "/api/history/export?point_id=p1", None, Some(TOKEN)),
     )
     .await;
     assert_eq!(status, StatusCode::OK);
@@ -255,14 +266,11 @@ async fn history_query_and_csv_export() {
         "缺省导出窗口应为最近 24h，与 /api/history 一致: [{w_start}, {w_end}]"
     );
     // 极端 end 值不得触发时间减法溢出 panic（旧实现 `end - 24h` 会溢出）
-    let (status, body) = call(
+    let (status, body) = call_auth(
         &app,
-        req(
-            "GET",
-            "/api/history?point_id=p1&end=-9223372036854775808",
-            None,
-            None,
-        ),
+        "GET",
+        "/api/history?point_id=p1&end=-9223372036854775808",
+        None,
     )
     .await;
     assert_eq!(status, StatusCode::OK, "极端 end 不应 panic: {body}");

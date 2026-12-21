@@ -576,6 +576,12 @@ fn build_mock_state_with_devices(
         r#"{"name":"t1","vendor":"test","model":"t1","protocol":"modbus","default_interval":5,
             "points":[{"name":"p1","unit":"","data_type":"u16","default_address":1,"function_code":3,"register_count":1,"scale":1,"offset":0,"deadband":0}]}"#,
     );
+    // 空模板：供「直配点位」类测试使用，避免设备模板展开的点位占用寄存器地址，
+    // 与测试手工创建的同地址直配点位触发「地址与已有点位重复」门禁。
+    let _ = std::fs::write(
+        tpl_dir.join("t_empty.json"),
+        r#"{"name":"t_empty","vendor":"test","model":"t_empty","protocol":"modbus","default_interval":5,"points":[]}"#,
+    );
     let tpl_dir_str = tpl_dir.to_str().expect("utf8 path").to_string();
 
     let web = WebConfig {

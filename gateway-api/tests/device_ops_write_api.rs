@@ -144,9 +144,11 @@ async fn create_point_under_device_validates_owner_and_unique_id() {
         "name": "电压",
         "bus": "bus0",
         "protocol": "modbus",
-        "address": "40001",
+        // 设备 dev1 套用模板 t1（展开点位 dev1_p1 占用 40001 / FC03）；
+        // 跨源地址查重门禁要求直配点位使用不同寄存器地址
+        "address": "40002",
         "slave_id": null,
-        "address_num": 1,
+        "address_num": 2,
         "data_id": null,
         "function_code": 3,
         "data_type": "u16",

@@ -94,11 +94,12 @@ async fn state_with_points() -> (Arc<gateway_api::web::AppState>, axum::Router) 
     v["buses"] = json!([{ "port_name": "bus0", "protocol": "modbus" }]);
     v["devices"] = json!([
         {
-            "id": "dev1", "name": "dev1", "template": "t1", "bus": "bus0",
+            // 本夹具测直配点位读写：用空模板避免模板展开点位 dev1_p1 占用地址 40001
+            "id": "dev1", "name": "dev1", "template": "t_empty", "bus": "bus0",
             "protocol": "modbus", "address": "1", "slave_id": 1, "interval": 10
         },
         {
-            "id": "dev2", "name": "dev2", "template": "t1", "bus": "bus0",
+            "id": "dev2", "name": "dev2", "template": "t_empty", "bus": "bus0",
             "protocol": "modbus", "address": "2", "slave_id": 2, "interval": 10
         }
     ]);

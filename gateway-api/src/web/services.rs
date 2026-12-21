@@ -116,6 +116,8 @@ pub(crate) async fn iec104_read_standalone(
 pub(crate) use gateway_core::south::protocol::registry::protocol_capabilities as protocol_capabilities_of;
 /// 采集器契约（`Collector::diag` 等），供协议诊断 handler 调用动态实例
 pub(crate) use gateway_core::south::protocol::Collector;
+/// 采集错误类型（手动读的预算超时兜底、业务码映射用），按分层规则经本门面转出
+pub(crate) use gateway_core::south::protocol::CollectorError;
 /// 协议白名单（来自 south 协议注册表），供设备/测点配置校验使用
 pub(crate) use gateway_core::south::protocol::VALID_PROTOCOLS;
 
@@ -205,6 +207,14 @@ impl WordProbe {
             Self::Unsupported => None,
         }
     }
+}
+
+/// 虚拟点位公式配置期语法校验（`web/api` 分层规则禁止直引 `gateway_core::pipeline`，
+/// 由本门面承接管道公式编译器，保证保存前就能拒绝非法公式）。
+pub(crate) fn validate_virtual_formula_syntax(formula: &str) -> Result<(), String> {
+    gateway_core::pipeline::vformula::compile(formula)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
 }
 
 /// 安装已启用的数据质量规则到处理管道运行时（range / rate / nan 的真实执行入口）。

@@ -45,9 +45,7 @@ fn validate_virtual_formula(formula: &str) -> Result<(), ApiError> {
     if formula.trim().is_empty() {
         return Err(ApiError::bad_request("公式不能为空"));
     }
-    gateway_core::pipeline::vformula::compile(formula)
-        .map(|_| ())
-        .map_err(|e| ApiError::bad_request(e.to_string()))
+    crate::web::services::validate_virtual_formula_syntax(formula).map_err(ApiError::bad_request)
 }
 
 #[derive(Serialize, ts_rs::TS)]

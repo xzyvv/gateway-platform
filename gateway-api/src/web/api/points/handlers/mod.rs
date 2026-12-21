@@ -1,5 +1,6 @@
 //! 点位 API 处理函数
 
+use crate::web::services::CollectorError;
 use gateway_core::engine::write::{PointWriteResult, RejectReason, WriteContext, WriteRequest};
 
 use super::*;
@@ -33,9 +34,7 @@ pub async fn point_read_now(
     let budget = collector.batch_timeout_budget_for(std::slice::from_ref(&point));
     let read_result = tokio::time::timeout(budget, collector.read(&point))
         .await
-        .unwrap_or(Err(gateway_core::south::protocol::CollectorError::Timeout(
-            budget,
-        )));
+        .unwrap_or(Err(CollectorError::Timeout(budget)));
     match read_result {
         Ok(dp) => Ok(Json(serde_json::json!({
             "status": "ok",
@@ -63,9 +62,9 @@ pub async fn point_read_now(
 
 /// 手动读失败 → 统一业务码（仅用于错误元数据，HTTP 仍保持 200 + status=error
 /// 兼容既有契约；映射与 `error_codes` 分类/重试语义对齐）。
-fn read_error_code(e: &gateway_core::south::protocol::CollectorError) -> i32 {
+fn read_error_code(e: &CollectorError) -> i32 {
     use crate::web::error_codes as codes;
-    use gateway_core::south::protocol::CollectorError as CE;
+    use crate::web::services::CollectorError as CE;
     match e {
         CE::Timeout(_) | CE::NoReply => codes::NO_REPLY,
         CE::BusBusy(_) => codes::BUS_BUSY,
