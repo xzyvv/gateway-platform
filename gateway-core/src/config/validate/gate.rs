@@ -553,10 +553,10 @@ impl GatewayConfig {
                     .map(str::trim)
                     .filter(|s| !s.is_empty())
                 {
-                    if crate::config::point::parse_data_type(dt).is_none() {
+                    if !crate::config::point::is_valid_point_data_type(&p.protocol, dt) {
                         errs.push(format!(
-                            "point '{}' data_type '{}' 非法，应为 u16/i16/u32/i32/u64/i64/f32/f64（兼容 int16/uint16/float/double 等别名）",
-                            p.id, dt
+                            "point '{}' data_type '{}' 对协议 {} 非法，应为 u16/i16/u32/i32/u64/i64/f32/f64（CJT188 额外支持 datetime；兼容 int16/uint16/float/double 等别名）",
+                            p.id, dt, p.protocol
                         ));
                     }
                 }
@@ -907,10 +907,10 @@ pub fn validate_expanded_points(
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                if crate::config::point::parse_data_type(dt).is_none() {
+                if !crate::config::point::is_valid_point_data_type(&p.protocol, dt) {
                     errs.push(format!(
-                        "point '{}' data_type '{}' 非法（来自设备模板），应为 u16/i16/u32/i32/u64/i64/f32/f64",
-                        p.id, dt
+                        "point '{}' data_type '{}' 对协议 {} 非法（来自设备模板），应为 u16/i16/u32/i32/u64/i64/f32/f64（CJT188 额外支持 datetime）",
+                        p.id, dt, p.protocol
                     ));
                 }
             }

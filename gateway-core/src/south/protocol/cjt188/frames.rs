@@ -200,7 +200,12 @@ pub(crate) fn decode_cjt_datetime(bytes: &[u8]) -> Option<i64> {
 /// 其余类型与 DLT645 共用 `common::decode::decode_value_by_type`。
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all, level = "trace"))]
 pub(crate) fn decode_cjt_value(point: &PointConfig, bytes: &[u8]) -> (f64, String, Quality) {
-    if point.data_type.as_deref() == Some("datetime") {
+    let is_datetime = point
+        .data_type
+        .as_deref()
+        .map(str::trim)
+        .is_some_and(|d| d.eq_ignore_ascii_case("datetime"));
+    if is_datetime {
         match decode_cjt_datetime(bytes) {
             Some(ts_ms) => return (ts_ms as f64, "datetime".to_string(), Quality::Good),
             None => {

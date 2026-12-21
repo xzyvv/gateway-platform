@@ -237,7 +237,7 @@ fn sanitize_legacy_template(t: &mut DeviceTemplate) {
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .is_some_and(|dt| parse_data_type(dt).is_none());
+                .is_some_and(|dt| !super::point::is_valid_point_data_type(&t.protocol, dt));
             if invalid_dt {
                 tracing::warn!(
                     "template '{}' point '{}' data_type={:?} 非法，已按「未配置数据类型」（默认 U16）加载；请手工修正",
@@ -1120,10 +1120,10 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
             {
-                if parse_data_type(dt).is_none() {
+                if !super::point::is_valid_point_data_type(&t.protocol, dt) {
                     return Err(GatewayError::Config(format!(
-                        "template '{}' point '{}': data_type '{}' 非法，应为 u16/i16/u32/i32/u64/i64/f32/f64（兼容 int16/uint16/float/double 等别名）",
-                        t.name, pt.name, dt
+                        "template '{}' point '{}': data_type '{}' 对协议 {} 非法，应为 u16/i16/u32/i32/u64/i64/f32/f64（CJT188 额外支持 datetime；兼容 int16/uint16/float/double 等别名）",
+                        t.name, pt.name, dt, t.protocol
                     )));
                 }
             }

@@ -2,6 +2,7 @@
 
 > 评审范围：`gateway-core/src/south`、`gateway-core/src/engine|queue|north`、`gateway-api`、`gatewayd`，以及 `gateway-core/src/config` 的收口专项审计。
 > 执行顺序固定为：`config` 收口 → `south` → `engine/queue/north` → `gateway-api` → `gatewayd`。
+> 轮次定额（共 9 轮，不含 `config/` 收口）：`south` 4 轮、`engine/queue/north` 2 轮、`gateway-api` 2 轮、`gatewayd` 1 轮。
 > 硬约束：每项发现必须提供文件/行号、可触发路径、实际影响、ROI 优先级与回归用例；不无限扩大审计范围。
 
 ---
@@ -28,7 +29,17 @@
 
 ## 2. 模块专项审计方案
 
-### 2.1 `south/`（第一站）
+**轮次定额**
+
+| 顺序 | 模块 | 审计轮次 |
+|---|---|---|
+| 1 | `config/` 收口 | 第六轮专项审计（已结束） |
+| 2 | `south/` | **4 轮** |
+| 3 | `engine/queue/north` | **2 轮** |
+| 4 | `gateway-api` | **2 轮** |
+| 5 | `gatewayd` | **1 轮** |
+
+### 2.1 `south/`（第一站，4 轮）
 
 **范围**
 - `south/bus/`：串口与 TCP 任务、帧缓冲/帧提取、重连、超时、半双工方向控制与资源释放；
@@ -46,9 +57,15 @@
 - 静态审计 + 协议向量单测 + 收发回环/虚拟总线 + 故障注入（超时、断链、错帧、部分响应）；
 - 优先检查写路径与异常恢复路径，而非仅正常读路径。
 
+**轮次拆分（共 4 轮）**
+1. **第 1 轮（已完成）**：`south/bus`、`south/scheduler`、`modbus` 与表计共享层（事务取消槽位泄漏、写超时槽位释放、CJT188 `datetime` 配置/运行一致性）。
+2. **第 2 轮**：其余串口协议帧/解码/方言（dlt645、cjt188、mc、bacnet、iec101、s7comm）与 `common` 编解码层。
+3. **第 3 轮**：TCP/直连协议（modbus tcp、iec104、opcua、s7comm、bacnet）建链、重连、并发、写语义与资源释放。
+4. **第 4 轮**：跨模块回归与收口（批量/超时/退避/恢复、写路径不确定语义、虚拟总线/模拟设备/真实设备冒烟、遗留 P2/P3 处理）。
+
 **退出标准**：south 单测、协议回归、模拟/真实设备冒烟通过；写路径无静默错写。
 
-### 2.2 `engine/queue/north`（第二站）
+### 2.2 `engine/queue/north`（第二站，2 轮）
 
 **范围**
 - `engine/`：处理器、聚合、公式、告警、编解码、指标、监控、日志；
@@ -66,7 +83,11 @@
 - SQLite 崩溃/并发写测试、断网重连模拟、outbox 重放、长时间压测、故障注入；
 - 对告警、虚拟点位、公式等“配置错了会静默不生效”的链路做配置↔运行一致性测试。
 
-### 2.3 `gateway-api`（第三站）
+**轮次拆分（共 2 轮）**
+1. **第 1 轮**：`engine/` + `queue/`（处理管道、聚合、公式、告警、编解码、队列/SQLite 持久化、崩溃恢复、淘汰与保留期）。
+2. **第 2 轮**：`north/`（MQTT 发布/outbox/重连/QoS1、Webhook、payload、dispatch）+ engine/queue/north 跨模块数据不丢不重与压测回归收口。
+
+### 2.3 `gateway-api`（第三站，2 轮）
 
 **范围**
 - 中间件与鉴权：auth、限流、CORS、请求 ID、幂等；
@@ -84,7 +105,11 @@
 - 路由清单逐条标注鉴权要求；构造无 token/错误 token/匿名只读矩阵；
 - 写接口正常/非法/失败注入/重复提交测试；保存失败后的磁盘与内存对比。
 
-### 2.4 `gatewayd`（第四站）
+**轮次拆分（共 2 轮）**
+1. **第 1 轮**：鉴权/中间件、配置与设备/总线/点位写接口、事务回滚、脱敏还原、输入边界（上传/导出/路径）、幂等与并发写。
+2. **第 2 轮**：全路由契约回归、实时 WS、历史/导出、证书/设置/自愈接口、鉴权矩阵与失败注入复测收口。
+
+### 2.4 `gatewayd`（第四站，1 轮）
 
 **范围**：`bootstrap/helpers/`、启动编排、采集初始化、北向初始化、Web 启动、自愈/守护、优雅停机。
 
@@ -95,6 +120,8 @@
 4. 配置热重载与启动路径是否使用同一展开/校验逻辑。
 
 **方法**：坏配置/坏端口/断链/信号退出/重启恢复集成测试。
+
+**轮次拆分（共 1 轮）**：单轮覆盖启动顺序/fail-closed、部分初始化失败资源释放、supervisor/退出码、优雅停机、配置热重载与启动校验一致性，并完成集成回归收口。
 
 ---
 
@@ -131,3 +158,22 @@
 
 - 上述 P0/P1/P2/P3 项修复并补充回归用例后，`config/` 专项审计结束；
 - 后续不再安排无边界全量重读，按本方案顺序转入 `south/` 专项审计。
+
+---
+
+## 4. `south/` 专项审计执行记录
+
+### 第 1 轮（已完成）
+| 问题 | 位置 | 处理 |
+|---|---|---|
+| Modbus TCP 事务被调度超时取消后 waiter/槽位泄漏，占满并发池后恒 Busy | `south/protocol/modbus/transaction.rs` | `PendingTxGuard` Drop 回收 waiter 并唤醒槽位；回归用例 `cancelled_submit_releases_waiter_and_slot` |
+| 写超时仅移除自身 waiter 时未释放槽位 | `south/protocol/modbus/transaction.rs` | 移除成功即 `release_slot()` 后再 `abort_all()` |
+| CJT188 独有 `data_type="datetime"` 被配置门禁误拒 / 运行期大小写空白不识别 | `south/protocol/cjt188/frames.rs`、`config/point.rs`、`config/validate/gate.rs`、`config/loader.rs`、`config/template.rs` | 协议感知 `is_valid_point_data_type`；运行期 trim+忽略大小写；回归用例覆盖 |
+
+### 第 2 轮（已完成）
+| 问题 | 位置 | 处理 |
+|---|---|---|
+| 超长 BCD 数据解码 `i64` 溢出：debug panic / release 回绕后仍报 Good | `south/protocol/common/codec.rs` | 改为 `checked_mul/checked_add`，溢出返回 `None` 走解码失败；回归用例 `test_decode_bcd_overflow_returns_none` |
+| 表计/串口协议与 common 编解码层逐项复核 | dlt645、cjt188、mc、bacnet、iec101、s7comm、common/frame_extract、decode | 未发现其它高置信度 P0/P1；遗留低风险项转入后续轮次或记录 |
+
+> 说明：第 3 轮起按方案继续 TCP/直连协议与跨模块回归收口。

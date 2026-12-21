@@ -27,3 +27,22 @@ fn test_ascii_bad_lrc_rejected() {
     ascii[lrc_pos] = if ascii[lrc_pos] == b'0' { b'1' } else { b'0' };
     assert!(ascii_to_rtu(&ascii).is_none(), "bad LRC must be rejected");
 }
+
+/// 超长 BCD（超过 i64 可表示范围）必须返回 None 标记解码失败，不能 panic/静默回绕。
+#[test]
+fn test_decode_bcd_overflow_returns_none() {
+    assert_eq!(decode_bcd_value(&[0x34, 0x12]), Some(1234.0));
+    assert_eq!(
+        decode_bcd_value(&[0x99; 10]),
+        None,
+        "10 字节 BCD 必然超过 i64"
+    );
+    assert_eq!(
+        decode_bcd_value(&[0xFF, 0x00]),
+        None,
+        "非法 BCD nibble 仍应返回 None"
+    );
+    // encode → decode 常规往返仍成立
+    let bytes = encode_bcd_value(123456.0, 4).expect("encode");
+    assert_eq!(decode_bcd_value(&bytes), Some(123456.0));
+}

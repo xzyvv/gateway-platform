@@ -362,7 +362,7 @@ fn sanitize_legacy_strict_fields(cfg: &mut GatewayConfig) {
                 .as_deref()
                 .map(str::trim)
                 .filter(|s| !s.is_empty())
-                .is_some_and(|dt| crate::config::point::parse_data_type(dt).is_none());
+                .is_some_and(|dt| !crate::config::point::is_valid_point_data_type(&p.protocol, dt));
             if invalid_dt {
                 tracing::warn!(
                     "point '{}' data_type={:?} 非法，已按「未配置数据类型」（默认 U16）加载；请手工修正",

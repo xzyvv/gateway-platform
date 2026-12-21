@@ -82,6 +82,39 @@ struct PendingTx {
     slave_id: u8,
 }
 
+/// 在途事务取消清理守卫。
+///
+/// `submit_with_priority` 在等待响应/写锁期间可能被调用方 drop（例如调度组超时
+/// 直接 drop 整批 `read_batch` future）。此前 waiter 会永久留在 `active` 表中：
+/// 槽位不释放、`max_concurrent` 被占满后后续事务恒 Busy，且晚到响应还会写到已取消
+/// 事务的 tx_id 上。这里在 Drop 中异步移除残留 waiter 并唤醒槽位等待者。
+struct PendingTxGuard {
+    active: Arc<Mutex<HashMap<u16, PendingTx>>>,
+    slot_freed: Arc<Notify>,
+    tx_id: u16,
+}
+
+impl Drop for PendingTxGuard {
+    fn drop(&mut self) {
+        let active = self.active.clone();
+        let slot_freed = self.slot_freed.clone();
+        let tx_id = self.tx_id;
+        if let Ok(rt) = tokio::runtime::Handle::try_current() {
+            rt.spawn(async move {
+                if active.lock().await.remove(&tx_id).is_some() {
+                    slot_freed.notify_waiters();
+                    slot_freed.notify_one();
+                }
+            });
+        } else if let Ok(mut active) = active.try_lock() {
+            if active.remove(&tx_id).is_some() {
+                slot_freed.notify_waiters();
+                slot_freed.notify_one();
+            }
+        }
+    }
+}
+
 /// 池满时等待槽位释放的上限。
 ///
 /// 取 50ms：足够消化「上一批响应刚好到达」这类瞬时拥塞（一次往返量级），
@@ -237,6 +270,13 @@ impl TransactionPool {
         let (tx_id, reply_rx) = self
             .acquire_slot(control, wait_budget, request.slave_id)
             .await?;
+        // 取消安全：后续任意 await 点被 drop 时回收 waiter 与槽位；正常路径
+        // 已移除 waiter，Drop 中 remove 返回 None 不会重复释放。
+        let _pending_guard = PendingTxGuard {
+            active: self.active.clone(),
+            slot_freed: self.slot_freed.clone(),
+            tx_id,
+        };
 
         // 2. 构造 MBAP 帧
         // C20: 帧构造可能失败（PDU > 253 字节），原实现用 `?` 直接返回，但此时
@@ -282,7 +322,11 @@ impl TransactionPool {
                     return Err(TransactionError::Io(e));
                 }
                 Err(_) => {
-                    self.active.lock().await.remove(&tx_id);
+                    // 先释放本事务自身槽位（abort_all 只对「其它被作废事务」触发释放；
+                    // 若当前仅此一笔在途 count=0，不先释放会让等待槽位者白等直到超时）。
+                    if self.active.lock().await.remove(&tx_id).is_some() {
+                        self.release_slot();
+                    }
                     // P2-2：写卡住说明对端不再读（掉电但连接未断 / 中间设备半开 /
                     // 内核发送缓冲被填满），只能作废全部在途事务并重连。
                     // 这条日志是现场解释「为什么整条总线闪断一轮采集」的唯一依据，
@@ -451,4 +495,57 @@ impl Drop for TransactionPool {
 /// 给定 deadline + 网络开销，得到总超时
 fn request_modbus_deadline(user_deadline: Duration) -> Duration {
     user_deadline + Duration::from_millis(50)
+}
+
+#[cfg(test)]
+mod cancel_tests {
+    use super::*;
+    use tokio::net::TcpListener;
+
+    /// 调度组超时会 drop 掉整个批量读取 future；被取消的 submit 必须回收 waiter 与槽位，
+    /// 否则 active 表永久占满、TCP 总线后续事务恒 Busy。
+    #[tokio::test]
+    async fn cancelled_submit_releases_waiter_and_slot() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let (_stream, _) = listener.accept().await.expect("accept");
+            std::future::pending::<()>().await;
+        });
+        let stream = TcpStream::connect(addr).await.expect("connect");
+        let pool = TransactionPool::with_stream(1, stream);
+        let req = || ModbusRequest {
+            slave_id: 1,
+            function_code: 3,
+            pdu: vec![0, 0, 0, 1],
+            deadline: Duration::from_secs(5),
+        };
+
+        // 服务端不回包，submit 挂在等响应上，被外层 timeout 取消（等价调度组超时）
+        let cancelled = tokio::time::timeout(Duration::from_millis(50), pool.submit(req())).await;
+        assert!(cancelled.is_err(), "请求应仍等待响应时被取消");
+        for _ in 0..50 {
+            if pool.active_count().await == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(
+            pool.active_count().await,
+            0,
+            "被取消的 submit 必须移除 active waiter 并释放槽位"
+        );
+
+        // 容量已恢复：再次提交应能重新占用槽位（然后同样取消清理）
+        let cancelled2 = tokio::time::timeout(Duration::from_millis(50), pool.submit(req())).await;
+        assert!(cancelled2.is_err());
+        for _ in 0..50 {
+            if pool.active_count().await == 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(pool.active_count().await, 0, "第二次取消后槽位仍应释放");
+        server.abort();
+    }
 }

@@ -1195,6 +1195,34 @@ fn expanded_cjt188_di_length_respects_bus_variant() {
     assert!(errs.is_empty(), "2004 方言应接受 4 位 DI: {errs:?}");
 }
 
+/// CJT188 运行期支持 data_type="datetime" 的 BCD 日期时间解码，配置门禁必须放行；
+/// 其它协议（Modbus）不支持 datetime，仍须拒绝。
+#[test]
+fn cjt188_datetime_data_type_is_accepted_by_gate() {
+    let mut cjt = point_with("cjt188");
+    cjt.address = "12345678901234".into();
+    cjt.data_id = Some("901F0012345678".into());
+    cjt.data_type = Some("datetime".into());
+    let cfg = GatewayConfig {
+        points: vec![cjt],
+        ..Default::default()
+    };
+    cfg.validate_all()
+        .expect("CJT188 datetime 数据标识应通过配置门禁");
+
+    let mut modbus = point_with("modbus");
+    modbus.address_num = Some(0);
+    modbus.data_type = Some("datetime".into());
+    let cfg = GatewayConfig {
+        points: vec![modbus],
+        ..Default::default()
+    };
+    let errs = cfg
+        .validate_all()
+        .expect_err("Modbus 不支持 datetime 数据类型");
+    assert!(errs.iter().any(|e| e.contains("data_type")), "{errs:?}");
+}
+
 /// Telemetry 启用时端点/服务名/导出间隔必须通过语义校验。
 #[test]
 fn telemetry_is_validated_by_gate() {

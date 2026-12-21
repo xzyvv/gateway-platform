@@ -437,6 +437,15 @@ pub(crate) fn parse_data_type(s: &str) -> Option<PointDataType> {
 /// 除了大写四字码，还接受模板字段沿用的长写法（`big-endian` 等）。
 /// 旧实现只认大写四字码，`little-endian` 会落进 `_ => Abcd`——小端设备被按大端解码，
 /// 值恒为错；这里补全长写法，非法值由 `validate_all` 显式报错。
+/// 点位 data_type 是否对指定协议合法。
+///
+/// 统一数值解码族的别名由 [`parse_data_type`] 判定；CJT188 额外支持独有
+/// `"datetime"`（BCD 日期时间解码，见 `south::protocol::cjt188::decode_cjt_value`）。
+pub(crate) fn is_valid_point_data_type(protocol: &str, raw: &str) -> bool {
+    parse_data_type(raw).is_some()
+        || (protocol.eq_ignore_ascii_case("cjt188") && raw.trim().eq_ignore_ascii_case("datetime"))
+}
+
 pub(crate) fn parse_byte_order(s: &str) -> Option<ByteOrder> {
     match s.trim().to_ascii_lowercase().as_str() {
         "abcd" | "big-endian" => Some(ByteOrder::Abcd),

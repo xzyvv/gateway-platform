@@ -134,7 +134,11 @@ pub(crate) fn decode_bcd_value(bytes: &[u8]) -> Option<f64> {
         if hi > 9 || lo > 9 {
             return None;
         }
-        value = value * 100 + (hi as i64) * 10 + (lo as i64);
+        // 长 BCD 数据（如异常帧误入 BCD 路径）会超过 i64：checked 运算返回 None
+        // 标记解码失败，避免 debug 构建 panic / release 回绕成错误数值仍报 Good。
+        value = value
+            .checked_mul(100)?
+            .checked_add((hi as i64) * 10 + lo as i64)?;
     }
     Some(value as f64)
 }

@@ -410,6 +410,18 @@ fn test_encode_decode_roundtrip_all_types_all_orders() {
 ///
 /// 场景：CT=30、PT=100 的功率点，寄存器里存的是二次侧值 2，
 /// 读出来上报一次侧 6000。把 6000 原样写回去，寄存器必须还是 2。
+/// CJT188 独有 datetime 类型：大小写/首尾空白应被规范化识别，避免配置门禁
+/// 放行后在运行期静默走错解码分支。
+#[test]
+fn datetime_data_type_is_trimmed_and_case_insensitive() {
+    let point = point_for_codec(" DateTime ", "ABCD");
+    let bytes = [0x24, 0x12, 0x21, 0x10, 0x30, 0x00];
+    let (value, raw_type, quality) = decode_cjt_value(&point, &bytes);
+    assert_eq!(quality, Quality::Good);
+    assert_eq!(raw_type, "datetime");
+    assert!(value.is_finite() && value > 0.0);
+}
+
 #[test]
 fn write_data_reverses_ratio_to_match_read_path() {
     let mut point = point_for_codec("u16", "ABCD");
