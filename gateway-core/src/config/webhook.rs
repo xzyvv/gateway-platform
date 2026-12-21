@@ -70,6 +70,10 @@ impl WebhookConfig {
         let url = self.url.trim();
         if url.is_empty() {
             errs.push("webhook.url: 启用 Webhook 时不能为空".to_string());
+        } else if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+            errs.push(format!(
+                "webhook.url: 不能包含空白或控制字符，当前 \"{url}\""
+            ));
         } else if !(url.starts_with("http://") || url.starts_with("https://")) {
             errs.push(format!(
                 "webhook.url: 必须以 http:// 或 https:// 开头，当前 \"{url}\""
@@ -138,5 +142,38 @@ impl Default for WebhookConfig {
             gateway_id: String::new(),
             opt_fields: PayloadOptFields::default(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn webhook_url_rejects_whitespace_and_control_chars() {
+        let mut cfg = WebhookConfig {
+            enabled: true,
+            url: "http://example.com/hook".into(),
+            ..Default::default()
+        };
+        assert!(
+            cfg.semantic_errors().is_empty(),
+            "{:?}",
+            cfg.semantic_errors()
+        );
+
+        cfg.url = "http://example.com/a b".into();
+        assert!(
+            cfg.semantic_errors()
+                .iter()
+                .any(|e| e.contains("空白或控制字符")),
+            "{:?}",
+            cfg.semantic_errors()
+        );
+        cfg.url = "http://example.com/a\nb".into();
+        assert!(cfg
+            .semantic_errors()
+            .iter()
+            .any(|e| e.contains("空白或控制字符")));
     }
 }

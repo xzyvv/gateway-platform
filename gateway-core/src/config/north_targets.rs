@@ -186,8 +186,11 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
             continue;
         }
         if t.on {
-            if t.host.trim().is_empty() {
+            let host = t.host.trim();
+            if host.is_empty() {
                 errors.push(format!("{tag}.host 启用时不能为空"));
+            } else if let Err(msg) = validate_target_host(host) {
+                errors.push(format!("{tag}.host {msg}"));
             }
             if !valid_port(&t.port) {
                 errors.push(format!("{tag}.port 启用时必须是 1~65535 的端口号"));
@@ -225,8 +228,8 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                 }
                 for (j, extra) in extras.iter().enumerate() {
                     let label = format!("{tag} 的 MQTT 附加主题[{}]", j + 1);
-                    if extra.chars().any(char::is_whitespace) {
-                        errors.push(format!("{label} 不能包含空格"));
+                    if extra.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                        errors.push(format!("{label} 不能包含空白或控制字符"));
                     } else if !extra.is_ascii() {
                         errors.push(format!("{label} 只能用英文、数字和符号，不能包含中文"));
                     } else if extra.contains('#') || extra.contains('+') {
@@ -265,6 +268,20 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     },
                     Some(_) => errors.push(format!("{tag} 的 MQTT keep 必须是整数秒")),
                 }
+                // tls/auth 是枚举标签：映射阶段按标签判定是否加密/加凭据，
+                // 未知或大小写变体若放行会静默降级为明文连接 / 不认证（fail-open）。
+                let tls_label = opt_str(t, "MQTT", "tls").trim();
+                if !mqtt_tls_label_allowed(tls_label) {
+                    errors.push(format!(
+                        "{tag} 的 MQTT tls 取值非法：\"{tls_label}\"（仅支持 不加密 / TLS 系列标签）"
+                    ));
+                }
+                let auth = opt_str(t, "MQTT", "auth").trim();
+                if !matches!(auth, "" | "不认证" | "匿名" | "用户名 / 密码") {
+                    errors.push(format!(
+                        "{tag} 的 MQTT auth 取值非法：\"{auth}\"（仅支持 不认证/匿名/用户名 / 密码）"
+                    ));
+                }
             } else {
                 let path = t
                     .opts
@@ -293,6 +310,25 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     errors.push(format!(
                         "{tag} 的 Webhook Basic 认证令牌格式应为 用户名:密码（当前缺少冒号）"
                     ));
+                }
+                if !matches!(auth, "" | "匿名" | "无认证" | "不认证" | "Token" | "Basic") {
+                    errors.push(format!(
+                        "{tag} 的 Webhook auth 取值非法：\"{auth}\"（仅支持 匿名/Token/Basic）"
+                    ));
+                }
+                let tls_label = opt_str(t, "Webhook", "tls").trim();
+                if !webhook_tls_label_allowed(tls_label) {
+                    errors.push(format!(
+                        "{tag} 的 Webhook tls 取值非法：\"{tls_label}\"（仅支持 HTTP（不加密） / HTTPS 系列标签）"
+                    ));
+                }
+                for entry in header_entries(opt_str(t, "Webhook", "header")) {
+                    match entry.split_once(':') {
+                        Some((k, v)) if !k.trim().is_empty() && !v.trim().is_empty() => {}
+                        _ => errors.push(format!(
+                            "{tag} 的自定义 header 行格式非法：\"{entry}\"（应为 名称: 值）"
+                        )),
+                    }
                 }
                 // 发送参数映射到 `webhook.timeout_secs` / `webhook.max_retries`
                 // （见 [`apply_effective_north_targets`]），必须在此按同一范围校验：
@@ -424,6 +460,74 @@ fn opt_str<'a>(t: &'a NorthTargetConfig, proto: &str, key: &str) -> &'a str {
         .unwrap_or("")
 }
 
+/// 北向目标 host 基本格式校验：禁止空白/控制字符/URL 分隔符与非法裸 IPv6；
+/// 带方括号的 IPv6 字面量（如 `[::1]`）允许。
+fn validate_target_host(host: &str) -> Result<(), String> {
+    if host.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err("不能包含空白或控制字符".to_string());
+    }
+    if host.contains("://")
+        || host.contains('/')
+        || host.contains('\\')
+        || host.contains('?')
+        || host.contains('#')
+        || host.contains('@')
+    {
+        return Err("不能包含 scheme://、路径或 @ 等字符（只填主机名/IP）".to_string());
+    }
+    if host.contains(':') {
+        let bracket_ok = host.starts_with('[')
+            && host.ends_with(']')
+            && host[1..host.len() - 1]
+                .parse::<std::net::Ipv6Addr>()
+                .is_ok();
+        if !bracket_ok {
+            return Err("不支持在 host 中写端口；IPv6 请用 [地址] 形式，端口填在 port".to_string());
+        }
+    }
+    Ok(())
+}
+
+fn mqtt_tls_label_allowed(label: &str) -> bool {
+    label.is_empty() || label == "不加密" || label == "关闭" || label.starts_with("TLS")
+}
+
+fn webhook_tls_label_allowed(label: &str) -> bool {
+    label.is_empty()
+        || label == "不加密"
+        || label == "关闭"
+        || label == "HTTP"
+        || label.starts_with("HTTP（")
+        || label.starts_with("HTTPS")
+}
+
+/// 自定义 header 条目切分：
+/// - 按行切分（兼容 CRLF）；
+/// - 冒号分号混写的旧格式（`X-A: 1; X-B: 2`）只有当每个分号段都含 `:` 时才按 `;` 展开，
+///   避免把 `Cookie: a=1; b=2`、`Accept: text/html;q=0.9` 等合法头值截断。
+fn header_entries(raw: &str) -> Vec<&str> {
+    let mut out = Vec::new();
+    for line in raw.lines() {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if line.contains(';') {
+            let segs: Vec<&str> = line
+                .split(';')
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .collect();
+            if segs.len() > 1 && segs.iter().all(|s| s.contains(':')) {
+                out.extend(segs);
+                continue;
+            }
+        }
+        out.push(line);
+    }
+    out
+}
+
 /// 读取目标 `opts.MQTT.extraTopics`（前端附加发布主题列表）：数组为主，兼容换行 / 逗号分隔字符串。
 /// 返回去首尾空白后的原始条目（保留重复项，供校验阶段报错；运行时映射再统一去重截断）。
 fn extra_topics_from_target(t: &NorthTargetConfig) -> Vec<String> {
@@ -484,11 +588,14 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
             cfg.mqtt.extra_topics = extra;
             // 后端仅支持 QoS1（validate_qos 强制 1），与目标页 QoS 选择保持兼容
             cfg.mqtt.qos = 1;
-            cfg.mqtt.keep_alive = opt_str(t, "MQTT", "keep")
-                .trim()
-                .parse::<u64>()
-                .ok()
-                .filter(|v| *v > 0);
+            // keep 兼容字符串与数字两种 JSON 形态（校验侧两者都接受，映射不能只读字符串）。
+            let keep_alive = match t.opts.get("MQTT").and_then(|o| o.get("keep")) {
+                Some(Value::String(s)) => s.trim().parse::<u64>().ok(),
+                Some(Value::Number(n)) => n.as_u64(),
+                _ => None,
+            }
+            .filter(|v| *v > 0);
+            cfg.mqtt.keep_alive = keep_alive;
             let auth = opt_str(t, "MQTT", "auth");
             if auth == "用户名 / 密码" {
                 let user = opt_str(t, "MQTT", "user").trim();
@@ -539,11 +646,7 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
                 format!("{scheme}://{}:{port}{}", t.host.trim(), path)
             };
             let mut headers = std::collections::HashMap::new();
-            for line in opt_str(t, "Webhook", "header")
-                .split(['\n', ';'])
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
+            for line in header_entries(opt_str(t, "Webhook", "header")) {
                 if let Some((k, v)) = line.split_once(':') {
                     let k = k.trim();
                     let v = v.trim();
@@ -850,6 +953,10 @@ mod tests {
         let mut bad = target("bad", "MQTT", true);
         bad.opts = serde_json::json!({"MQTT": {"topic": "t/1", "extraTopics": ["t/#"]}});
         assert!(!validate_north_targets(&[bad]).is_empty());
+        let mut ctl = target("ctl", "MQTT", true);
+        ctl.opts = serde_json::json!({"MQTT": {"topic": "t/1", "extraTopics": ["t/\u{1}x"]}});
+        let errs = validate_north_targets(&[ctl]);
+        assert!(errs.iter().any(|e| e.contains("控制字符")), "{errs:?}");
         let mut legacy_str = target("str", "MQTT", true);
         legacy_str.opts = serde_json::json!({"MQTT": {"topic": "t/1", "extraTopics": "t/2
 t/3"}});
@@ -906,6 +1013,135 @@ t/3"}});
         assert!(
             !errs.iter().any(|e| e.contains("webhook.")),
             "边界值经映射后不应被 webhook 规则拒绝: {errs:?}"
+        );
+    }
+
+    /// tls/auth 必须是已知枚举标签、host 不能含空白/URL 分隔符/裸端口，否则映射阶段会
+    /// 静默降级为明文/不认证，属于 fail-open 安全缺口。
+    #[test]
+    fn north_target_tls_auth_and_host_are_fail_closed() {
+        // 大小写变体或未知 tls/auth 必须被拒
+        let mut bad_tls = target("m1", "MQTT", true);
+        bad_tls.opts =
+            serde_json::json!({"MQTT": {"topic": "t/1", "auth": "不认证", "tls": "tls"}});
+        assert!(
+            validate_north_targets(&[bad_tls])
+                .iter()
+                .any(|e| e.contains("tls")),
+            "小写 tls 标签应被拒（映射 contains(\"TLS\") 会静默走明文）"
+        );
+
+        let mut bad_auth = target("m2", "MQTT", true);
+        bad_auth.opts =
+            serde_json::json!({"MQTT": {"topic": "t/1", "auth": "用户名/密码", "tls": "不加密"}});
+        assert!(
+            validate_north_targets(&[bad_auth])
+                .iter()
+                .any(|e| e.contains("auth")),
+            "未知 auth 应被拒"
+        );
+
+        let mut bad_wh_tls = target("w1", "Webhook", true);
+        bad_wh_tls.opts =
+            serde_json::json!({"Webhook": {"path": "/h", "auth": "匿名", "tls": "https"}});
+        assert!(
+            validate_north_targets(&[bad_wh_tls])
+                .iter()
+                .any(|e| e.contains("tls")),
+            "Webhook 小写 https 应被拒"
+        );
+
+        let mut bad_wh_auth = target("w2", "Webhook", true);
+        bad_wh_auth.opts = serde_json::json!({"Webhook": {"path": "/h", "auth": "basic", "tls": "HTTP（不加密）"}});
+        assert!(
+            validate_north_targets(&[bad_wh_auth])
+                .iter()
+                .any(|e| e.contains("auth")),
+            "Webhook 小写 basic 应被拒"
+        );
+
+        for bad_host in ["bad host", "tcp://10.0.0.1", "10.0.0.1:1883", "a/b"] {
+            let mut t = target("mh", "MQTT", true);
+            t.host = bad_host.into();
+            assert!(
+                validate_north_targets(&[t])
+                    .iter()
+                    .any(|e| e.contains("host")),
+                "host={bad_host:?} 应被拒"
+            );
+        }
+        // 合法 IPv6 字面量允许
+        let mut v6 = target("v6", "MQTT", true);
+        v6.host = "[::1]".into();
+        assert!(validate_north_targets(&[v6]).is_empty());
+
+        // 合法枚举标签均可通过
+        let mut ok_wh = target("wok", "Webhook", true);
+        ok_wh.opts = serde_json::json!({"Webhook": {"path": "/h", "auth": "匿名", "tls": "HTTP（不加密）", "header": "X-A: 1"}});
+        assert!(validate_north_targets(&[ok_wh]).is_empty());
+    }
+
+    /// keep 的 JSON 数字形态必须同样映射；header 里的分号头值不能被截断，非法行需校验报错。
+    #[test]
+    fn numeric_keep_is_mapped_and_header_semicolons_are_preserved() {
+        let mut t = target("m", "MQTT", true);
+        t.opts = serde_json::json!({"MQTT": {
+            "topic": "t/1",
+            "auth": "不认证",
+            "tls": "不加密",
+            "keep": 45
+        }});
+        assert!(validate_north_targets(std::slice::from_ref(&t)).is_empty());
+        let mut cfg = GatewayConfig {
+            north_targets: vec![t],
+            ..Default::default()
+        };
+        apply_effective_north_targets(&mut cfg);
+        assert_eq!(cfg.mqtt.keep_alive, Some(45), "数字型 keep 不能静默丢弃");
+
+        let mut wh = target("w", "Webhook", true);
+        wh.opts = serde_json::json!({"Webhook": {
+            "path": "/h",
+            "auth": "匿名",
+            "tls": "HTTPS",
+            "header": "Cookie: a=1; b=2\nAccept: text/html;q=0.9\nX-A: 1; X-B: 2"
+        }});
+        assert!(
+            validate_north_targets(std::slice::from_ref(&wh)).is_empty(),
+            "合法 header 行应通过校验"
+        );
+        let mut cfg = GatewayConfig {
+            north_targets: vec![wh],
+            ..Default::default()
+        };
+        apply_effective_north_targets(&mut cfg);
+        let headers = &cfg.webhook.as_ref().expect("webhook mapped").headers;
+        assert_eq!(
+            headers.get("Cookie").map(String::as_str),
+            Some("a=1; b=2"),
+            "Cookie 值中的分号不能被截断"
+        );
+        assert_eq!(
+            headers.get("Accept").map(String::as_str),
+            Some("text/html;q=0.9"),
+            "Accept 参数中的分号不能被截断"
+        );
+        assert_eq!(headers.get("X-A").map(String::as_str), Some("1"));
+        assert_eq!(headers.get("X-B").map(String::as_str), Some("2"));
+
+        // 缺少冒号的非法 header 行必须被校验拒绝
+        let mut bad = target("wbad", "Webhook", true);
+        bad.opts = serde_json::json!({"Webhook": {
+            "path": "/h",
+            "auth": "匿名",
+            "tls": "HTTP（不加密）",
+            "header": "NoColonLine"
+        }});
+        assert!(
+            validate_north_targets(&[bad])
+                .iter()
+                .any(|e| e.contains("header")),
+            "非法 header 行必须校验报错"
         );
     }
 }

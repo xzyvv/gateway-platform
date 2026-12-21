@@ -36,13 +36,12 @@ pub async fn reload_config(
 
 /// 校验请求体：使用 `{ "config": ... }` 信封。
 ///
-/// `templates` 为模板库中的模板名清单（可选）：给出时后端才能判定「设备引用的模板
-/// 是否存在」；缺省或空表示模板库不可用，跳过模板类检查（旧前端行为）。
+/// 旧前端附带的 `templates` 字段会被 serde 自动忽略（不启用 deny_unknown_fields）；
+/// 模板存在性一律以服务端 `TemplateManager` 的真实模板清单为准，避免旧前端/
+/// 手工请求漏传或传错清单导致体检误报/漏报。
 #[derive(Debug, serde::Deserialize)]
 pub struct ConfigValidateRequest {
     pub config: GatewayConfig,
-    #[serde(default)]
-    pub templates: Vec<String>,
 }
 
 /// POST /api/config/validate — 只校验不落盘。
@@ -80,7 +79,14 @@ pub async fn validate_config_report(
             },
         )
         .unwrap_or_default();
-    let mut issues = cfg.validate_report_with_expanded(&payload.templates, &expanded);
+    let template_names: Vec<String> = state
+        .config
+        .templates
+        .list()
+        .into_iter()
+        .map(|t| t.name)
+        .collect();
+    let mut issues = cfg.validate_report_with_expanded(&template_names, &expanded);
     if let Some(msg) = expand_error {
         issues.push(gateway_core::config::ConfigValidationIssue {
             level: "error",

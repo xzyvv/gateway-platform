@@ -27,7 +27,7 @@ fn device(id: &str, name: &str, bus: &str) -> DeviceConfig {
     serde_json::from_value(serde_json::json!({
         "id": id,
         "name": name,
-        "template": "",
+        "template": "t1",
         "bus": bus,
         "protocol": "modbus",
         "address": "1",
@@ -415,6 +415,7 @@ fn template_device_is_not_reported_as_empty() {
     // 既无模板也无显式点位的设备仍应提示
     let mut cfg2 = base();
     cfg2.points.clear();
+    cfg2.devices.as_mut().unwrap()[0].template.clear();
     let report2 = cfg2.validate_report();
     assert!(
         report2.iter().any(|i| i.code == "device_empty"),
@@ -573,6 +574,21 @@ fn report_detects_duplicate_addressing_on_expanded_points() {
     );
 }
 
+/// 停用点位不参与采集：其与启用点的寻址重复不应在体检报告里报 error。
+#[test]
+fn report_ignores_duplicate_addressing_of_disabled_points() {
+    let mut cfg = base();
+    let mut disabled = point("p2", "/dev/ttyS1", "1");
+    disabled.device_id = Some("d1".to_string());
+    disabled.enabled = false;
+    cfg.points.push(disabled);
+    let report = cfg.validate_report();
+    assert!(
+        !report.iter().any(|i| i.code == "point_addr_dup"),
+        "停用点位不应触发寻址重复错误: {report:?}"
+    );
+}
+
 /// 手工点位协议与所属总线协议不一致需告警；展开点位的变比/单位告警也要覆盖。
 #[test]
 fn report_warns_point_protocol_mismatch_and_expanded_ratio_unit() {
@@ -611,5 +627,24 @@ fn report_warns_point_protocol_mismatch_and_expanded_ratio_unit() {
             .iter()
             .any(|i| i.code == "unit_not_recommended" && i.field == "points[tpl_u].unit"),
         "展开点位非推荐单位应告警: {issues:?}"
+    );
+}
+
+/// 报警规则 dev 带首尾空白时应先 trim 再匹配设备，不能误报设备不存在。
+#[test]
+fn alarm_rule_dev_is_trimmed_before_matching() {
+    let mut cfg = base();
+    cfg.alarm_rules = vec![crate::config::AlarmRuleConfig {
+        id: "r1".into(),
+        name: "r1".into(),
+        dev: "  设备A  ".into(),
+        pt: "".into(),
+        cond: "offline".into(),
+        ..Default::default()
+    }];
+    let issues = cfg.validate_report();
+    assert!(
+        !issues.iter().any(|i| i.code == "alarm_rule_device_missing"),
+        "带空白的 dev 应 trim 后命中设备，不应误报: {issues:?}"
     );
 }

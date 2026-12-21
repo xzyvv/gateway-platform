@@ -764,6 +764,41 @@ fn template_rejects_blank_data_id_and_invalid_formula() {
     assert!(super::validate_template(&tpl).is_ok(), "合法公式应放行");
 }
 
+/// 表计模板 DI 不仅不能为空，还必须符合协议十六进制位数格式。
+#[test]
+fn template_rejects_malformed_meter_data_id() {
+    let mut tpl = build_template();
+    tpl.protocol = "dlt645".into();
+    tpl.points[0].default_address = None;
+    tpl.points[0].data_id = Some("ZZZZZZZZ".into());
+    let err = super::validate_template(&tpl).expect_err("非 hex DI 必须被拒");
+    assert!(err.to_string().contains("data_id"), "{err}");
+
+    tpl.points[0].data_id = Some("0001".into());
+    let err = super::validate_template(&tpl).expect_err("DLT645 DI 位数不符必须被拒");
+    assert!(err.to_string().contains("8 位十六进制"), "{err}");
+
+    tpl.points[0].data_id = Some("00010000".into());
+    assert!(super::validate_template(&tpl).is_ok(), "8 位 hex 应通过");
+
+    let mut cjt = build_template();
+    cjt.protocol = "cjt188".into();
+    cjt.points[0].default_address = None;
+    cjt.points[0].data_id = Some("901F".into());
+    assert!(
+        super::validate_template(&cjt).is_ok(),
+        "CJT188 4 位标准方言 DI 应通过"
+    );
+    cjt.points[0].data_id = Some("901F0012345678".into());
+    assert!(
+        super::validate_template(&cjt).is_ok(),
+        "CJT188 14 位内建方言 DI 应通过"
+    );
+    cjt.points[0].data_id = Some("901F00".into());
+    let err = super::validate_template(&cjt).expect_err("CJT188 非法位数 DI 必须被拒");
+    assert!(err.to_string().contains("data_id"), "{err}");
+}
+
 /// 存量模板 scale=0 / 非法公式：加载兜底后语义与旧运行期一致（scale=1、无公式）。
 #[test]
 fn legacy_template_sanitizer_resets_zero_scale_and_invalid_formula() {
@@ -811,6 +846,38 @@ fn legacy_template_sanitizer_covers_new_strict_fields() {
     assert!(
         super::validate_template(&tpl).is_ok(),
         "兜底后旧模板必须可正常加载"
+    );
+}
+
+/// Modbus 模板点位必须配置 default_address：不能靠 data_id 蒙混过关，
+/// 否则展开后 address_num 为空被展开校验拒绝（模板可保存/加载但挂设备即失败）。
+#[test]
+fn modbus_template_point_requires_default_address() {
+    let mut tpl = build_template();
+    tpl.points[0].default_address = None;
+    tpl.points[0].data_id = Some("00010000".into());
+    let err = super::validate_template(&tpl).expect_err("Modbus 点位缺 default_address 必须被拒");
+    assert!(err.to_string().contains("default_address"), "{err}");
+
+    // 存量模板兜底：无法寻址的旧点位丢弃并留痕，其余点位与模板可正常加载
+    let mut legacy = build_template();
+    let mut bad = legacy.points[0].clone();
+    bad.name = "legacy_no_addr".into();
+    bad.default_address = None;
+    bad.data_id = Some("00010000".into());
+    legacy.points.push(bad);
+    super::sanitize_legacy_template(&mut legacy);
+    assert!(
+        legacy.points.iter().all(|p| p.default_address.is_some()),
+        "缺失 default_address 的 Modbus 点位应被丢弃"
+    );
+    assert!(
+        !legacy.points.iter().any(|p| p.name == "legacy_no_addr"),
+        "坏点位应被移除"
+    );
+    assert!(
+        super::validate_template(&legacy).is_ok(),
+        "兜底后模板应可加载"
     );
 }
 
@@ -888,4 +955,77 @@ fn deleting_custom_override_of_builtin_does_not_tombstone_builtin() {
         None,
         "恢复的应是内置原版而非自定义覆盖版"
     );
+}
+
+/// 模板名仅空白也必须被拒（`length(min=1)` 拦不住）。
+#[test]
+fn template_rejects_blank_name() {
+    let mut tpl = build_template();
+    tpl.name = "   ".into();
+    let err = super::validate_template(&tpl).expect_err("空白模板名必须被拒");
+    assert!(err.to_string().contains("template name"), "{err}");
+}
+
+/// 并发保存同名自定义模板：串行锁 + 原子替换后，磁盘内容必须是完整合法 JSON
+/// 且与管理器内存一致，不残留 tmp 文件。
+#[test]
+fn concurrent_custom_template_saves_stay_consistent() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let builtin = dir.path().join("builtin");
+    let custom = dir.path().join("custom");
+    std::fs::create_dir_all(&builtin).expect("create builtin dir");
+    std::fs::write(
+        builtin.join("tpl.json"),
+        serde_json::to_string(&build_template()).expect("serialize template"),
+    )
+    .expect("write builtin template");
+    let mgr = std::sync::Arc::new(TemplateManager::new(
+        builtin.to_str().unwrap(),
+        custom.to_str().unwrap(),
+    ));
+
+    let base_pt = build_template().points[0].clone();
+    let points: Vec<PointTemplate> = (0..60)
+        .map(|i| PointTemplate {
+            name: format!("p{i}"),
+            default_address: Some(i as u16),
+            ..base_pt.clone()
+        })
+        .collect();
+
+    let mut handles = Vec::new();
+    for tid in 0..8 {
+        let mgr = mgr.clone();
+        let points = points.clone();
+        handles.push(std::thread::spawn(move || {
+            for round in 0..8 {
+                let tpl = DeviceTemplate {
+                    name: "race-tpl".into(),
+                    vendor: format!("v{tid}-{round}"),
+                    points: points.clone(),
+                    ..build_template()
+                };
+                mgr.save_custom(tpl).expect("concurrent save_custom");
+            }
+        }));
+    }
+    for h in handles {
+        h.join().expect("join save thread");
+    }
+
+    let path = custom.join("race-tpl.json");
+    let raw = std::fs::read_to_string(&path).expect("read saved template");
+    let disk: DeviceTemplate = serde_json::from_str(&raw).expect("磁盘模板必须是完整合法 JSON");
+    let mem = mgr.get("race-tpl").expect("manager has template");
+    assert_eq!(disk.vendor, mem.vendor, "磁盘与内存版本必须一致");
+    assert_eq!(disk.points.len(), 60);
+
+    // 不残留原子写临时文件
+    let leftovers: Vec<_> = std::fs::read_dir(&custom)
+        .unwrap()
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().to_string())
+        .filter(|n| n.contains(".tmp."))
+        .collect();
+    assert!(leftovers.is_empty(), "残留临时文件: {leftovers:?}");
 }

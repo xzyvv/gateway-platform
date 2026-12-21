@@ -306,6 +306,25 @@ fn sanitize_legacy_template(t: &mut DeviceTemplate) {
             pt.formula = None;
         }
     }
+    // 存量 Modbus 模板缺失 default_address（历史上曾被 data_id 误放行）：
+    // 展开后 address_num 为空必被 validate_expanded_points 拒绝，导致升级后
+    // 引用它的设备展开失败、整机起不来。丢弃这些无法寻址的点位并留痕。
+    if t.protocol.eq_ignore_ascii_case("modbus") {
+        let bad: Vec<String> = t
+            .points
+            .iter()
+            .filter(|p| p.default_address.is_none())
+            .map(|p| p.name.clone())
+            .collect();
+        if !bad.is_empty() {
+            tracing::warn!(
+                "template '{}' 存在缺少 default_address 的 Modbus 点位 {:?}，已丢弃这些点位加载；请手工补全默认寄存器地址",
+                tname,
+                bad
+            );
+            t.points.retain(|p| p.default_address.is_some());
+        }
+    }
 }
 
 /// 返回被改写的点位数（0 表示无需迁移）。
@@ -338,6 +357,9 @@ pub struct TemplateManager {
     deleted_names: Mutex<HashSet<String>>,
     builtin_dir: PathBuf,
     custom_dir: PathBuf,
+    /// 串行化模板文件写/删操作，保证「磁盘状态 ↔ 内存缓存 / 墓碑」一致，
+    /// 并避免并发写同一模板时旧 fs::write 产生截断/交错内容。
+    io_lock: Mutex<()>,
 }
 
 impl TemplateManager {
@@ -354,6 +376,7 @@ impl TemplateManager {
             deleted_names: Mutex::new(HashSet::new()),
             builtin_dir: PathBuf::from(builtin_dir),
             custom_dir: PathBuf::from(custom_dir),
+            io_lock: Mutex::new(()),
         };
         if let Err(e) = mgr.load_all() {
             tracing::error!(
@@ -422,8 +445,8 @@ impl TemplateManager {
         let json = serde_json::to_string_pretty(&names).map_err(|e| {
             GatewayError::Config(format!("serialize deleted templates failed: {}", e))
         })?;
-        fs::write(self.deleted_store_path(), json)
-            .map_err(|e| GatewayError::Io(format!("write deleted templates failed: {}", e)))
+        // 原子写：避免写到一半断电/崩溃留下截断 JSON，导致墓碑丢失、已删内置模板重启复活。
+        super::loader::atomic_write(&self.deleted_store_path(), json.as_bytes())
     }
 
     fn load_dir(&self, dir: &Path, is_builtin: bool) -> GatewayResult<()> {
@@ -507,6 +530,7 @@ impl TemplateManager {
     /// 内置目录可能只读、也不归用户直接编辑，因此删除内置模板时不改内置文件，而是把模板名
     /// 记入 custom 目录下的删除墓碑文件；加载时跳过墓碑里的内置模板，保证删除跨刷新 / 重启生效。
     pub fn delete(&self, name: &str) -> GatewayResult<()> {
+        let _guard = self.io_lock.lock();
         let was_builtin = self.is_builtin(name);
         // 清理新编码文件；旧 sanitize 命名的遗留文件只有在「内容确实属于当前模板」时
         // 才删除——否则 A/B 的 legacy 路径 A_B.json 可能是另一个模板 A_B 的真实文件。
@@ -567,6 +591,7 @@ impl TemplateManager {
         // 与加载侧同一条规范化：避免别名再次写回磁盘
         normalize_data_types(&mut template);
         validate_template(&template)?;
+        let _guard = self.io_lock.lock();
         // P3: 目录创建失败此前被静默忽略，会让后续 fs::write 报出误导性的
         // "写文件失败"，看不出真因（权限 / 磁盘 / 路径），改为直接上抛。
         fs::create_dir_all(&self.custom_dir).map_err(|e| {
@@ -578,8 +603,8 @@ impl TemplateManager {
         let path = self.template_file_path(&template.name);
         let json = serde_json::to_string_pretty(&template)
             .map_err(|e| GatewayError::Config(format!("serialize template failed: {}", e)))?;
-        fs::write(&path, json)
-            .map_err(|e| GatewayError::Io(format!("write template failed: {}", e)))?;
+        // 原子写（tmp + fsync + rename）：并发保存/中途崩溃不会留下截断模板文件。
+        super::loader::atomic_write(&path, json.as_bytes())?;
         // 迁移清理：若旧命名文件（sanitize_filename）与新编码路径不同且内容确属当前模板，
         // 删除旧文件，避免重启加载同一模板的两份文件（且不得误删 legacy 路径可能撞名的
         // 其它模板，例如 A/B 的 legacy 路径与模板 A_B 的文件同为 A_B.json）。
@@ -810,6 +835,12 @@ fn encode_template_filename(name: &str) -> String {
 /// F-7/F-8: 统一模板验证
 fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
     use validator::Validate;
+    // 空白模板名能绕过 `length(min=1)`，但会映射成空文件名 / 无法被设备引用。
+    if t.name.trim().is_empty() {
+        return Err(GatewayError::Config(
+            "template name 不能为空（也不能全为空白字符）".to_string(),
+        ));
+    }
     // Bug 114：点位数量上限。此前注释声称有 500 上限但函数内并无判断，
     // 直接调 API / 手改模板文件可写入数万点位，展开后撑爆调度与前端渲染。
     if t.points.len() > MAX_TEMPLATE_POINTS {
@@ -952,18 +983,35 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
             .is_some_and(|s| !s.is_empty());
         match proto.as_str() {
             "modbus" => {
-                if pt.default_address.is_none() && !has_data_id {
+                // Modbus 寻址只认 default_address（/ address_map），传 data_id 不能当作
+                // 寄存器地址：否则模板校验通过，但展开点位 address_num 为空会被
+                // validate_expanded_points 拒绝，形成「模板可保存、一挂设备就失败」。
+                if pt.default_address.is_none() {
                     return Err(GatewayError::Config(format!(
                         "template '{}' point '{}': modbus requires default_address",
                         t.name, pt.name
                     )));
                 }
             }
-            "dlt645" | "cjt188" if !has_data_id => {
-                return Err(GatewayError::Config(format!(
-                    "template '{}' point '{}': {} requires data_id",
-                    t.name, pt.name, proto
-                )));
+            "dlt645" | "cjt188" => {
+                if !has_data_id {
+                    return Err(GatewayError::Config(format!(
+                        "template '{}' point '{}': {} requires data_id",
+                        t.name, pt.name, proto
+                    )));
+                }
+                // 表计 DI 格式校验（DLT645 8 位 hex；CJT188 4/14 位 hex），
+                // 否则运行期 parse_data_id 过滤非法字符后读错数据标识。
+                if let Some(msg) = crate::config::meter_data_id_format_error(
+                    &t.protocol,
+                    pt.data_id.as_deref().unwrap_or(""),
+                    None,
+                ) {
+                    return Err(GatewayError::Config(format!(
+                        "template '{}' point '{}': {}",
+                        t.name, pt.name, msg
+                    )));
+                }
             }
             _ => {}
         }

@@ -104,6 +104,37 @@ impl GatewayConfig {
                 if let Err(ve) = d.validate() {
                     collect_validation_errors(&ve, &format!("devices[{i}]"), &mut errors);
                 }
+                // 设备必填标识：展开点位 ID 依赖 name，模板/bus 为空会在展开或调度期
+                // 才报错；表计设备通信地址还需为纯数字 BCD（与手工表计点位同口径）。
+                if d.name.trim().is_empty() {
+                    errors.push(format!("devices[{i}].name 不能为空"));
+                }
+                if d.template.trim().is_empty() {
+                    errors.push(format!("devices[{i}].template 不能为空"));
+                }
+                if d.bus.trim().is_empty() {
+                    errors.push(format!("devices[{i}].bus 不能为空"));
+                }
+                if super::meter_di::is_meter_protocol(&d.protocol) {
+                    let max_addr_digits = if d.protocol.eq_ignore_ascii_case("dlt645") {
+                        12
+                    } else {
+                        14
+                    };
+                    if d.address.is_empty() {
+                        errors.push(format!(
+                            "devices[{i}] ({}) address 不能为空：{} 需要表计通信地址",
+                            d.name, d.protocol
+                        ));
+                    } else if !d.address.chars().all(|c| c.is_ascii_digit())
+                        || d.address.len() > max_addr_digits
+                    {
+                        errors.push(format!(
+                            "devices[{i}] ({}) address '{}' 格式非法：{} 通信地址必须是纯数字 BCD，且不超过 {} 位",
+                            d.name, d.address, d.protocol, max_addr_digits
+                        ));
+                    }
+                }
                 // 设备级 byte_order 覆盖同样只对数值解码族有意义（字段级校验
                 // 拿不到 protocol，故下沉到这里做门控）。
                 if uses_numeric_decode(&d.protocol) {
@@ -313,6 +344,21 @@ impl GatewayConfig {
                 if url.len() > 512 {
                     errs.push(format!("mqtt.broker 长度 {} 超过 512 字符", url.len()));
                 }
+                // broker URL 不能含空白/控制字符（否则会拼出畸形 URL，连接错误难以定位）
+                if url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                    errs.push(format!(
+                        "mqtt.broker 不能包含空白或控制字符，当前 \"{url}\""
+                    ));
+                }
+            }
+            // compression 运行期只识别 "gzip"（前端不压缩发 "不压缩"）：
+            // 白名单拒绝其它值，避免配置看似开启压缩实际静默未压缩。
+            if let Some(comp) = self.mqtt.compression.as_deref() {
+                if !matches!(comp, "" | "不压缩" | "gzip") {
+                    errs.push(format!(
+                        "mqtt.compression 取值非法：\"{comp}\"（仅支持 不压缩 / gzip）"
+                    ));
+                }
             }
             // publish_interval 范围（1..=86400s）
             if self.mqtt.publish_interval == 0 || self.mqtt.publish_interval > 86400 {
@@ -484,6 +530,22 @@ impl GatewayConfig {
                         ));
                     }
                 }
+            }
+            // 表计点位（DLT645/CJT188）DI 与通信地址必须配置完整且格式合法：
+            // 旧实现只在模板展开点位检查非空 DI，手工点位缺 DI / 地址非数字要等到
+            // 运行期建帧才报错，且非法 hex/位数被静默丢弃字符后读错 DI。
+            if super::meter_di::is_meter_protocol(&p.protocol) {
+                let cjt_len = if p.protocol.eq_ignore_ascii_case("cjt188") {
+                    let variant = self
+                        .buses
+                        .iter()
+                        .find(|b| b.port_name.trim() == p.bus.trim())
+                        .and_then(|b| b.variant.as_deref());
+                    Some(super::meter_di::cjt188_di_digits_len(variant))
+                } else {
+                    None
+                };
+                errs.extend(super::meter_di::meter_point_addressing_errors(p, cjt_len));
             }
             // 公式语法必须在配置期校验：非法公式运行时静默回退 scale*raw+offset，
             // 上送值与预期不符且每周期刷 warn。
@@ -744,13 +806,18 @@ pub fn validate_expanded_points(
                 }
             }
         }
-        if matches!(proto_lc.as_str(), "dlt645" | "cjt188")
-            && crate::config::normalize_meter_data_id(p.data_id.as_deref()).is_none()
-        {
-            errs.push(format!(
-                "point '{}' 缺少 data_id（来自设备模板）：{} 需要数据标识寻址",
-                p.id, p.protocol
-            ));
+        if matches!(proto_lc.as_str(), "dlt645" | "cjt188") {
+            let raw = p.data_id.as_deref().unwrap_or("");
+            if crate::config::normalize_meter_data_id(Some(raw)).is_none() {
+                errs.push(format!(
+                    "point '{}' 缺少 data_id（来自设备模板）：{} 需要数据标识寻址",
+                    p.id, p.protocol
+                ));
+            } else if let Some(msg) =
+                super::meter_di::meter_data_id_format_error(&p.protocol, raw, None)
+            {
+                errs.push(format!("point '{}' {}（来自设备模板）", p.id, msg));
+            }
         }
         if uses_numeric_decode(&p.protocol) {
             if let Some(dt) = p

@@ -89,6 +89,10 @@ fn point_dup_hits(points: &[crate::config::PointConfig]) -> Vec<PointDupHit> {
         std::collections::HashMap::new();
     let mut hits = Vec::new();
     for (i, p) in points.iter().enumerate() {
+        // 停用点位不进入采集调度（与周期冲突/快照校验同口径），不参与寻址重复判重。
+        if !p.enabled {
+            continue;
+        }
         let is_meter = super::meter_di::is_meter_protocol(&p.protocol);
         let is_modbus = p.protocol.eq_ignore_ascii_case("modbus");
         // 缺少 address_num 的 Modbus 点位已由 validate_all 报错，这里不再按重复地址二次报错。
@@ -672,7 +676,7 @@ impl GatewayConfig {
             if r.dev.trim().is_empty() {
                 continue;
             }
-            let dev = r.dev.as_str();
+            let dev = r.dev.trim();
             let mut device_ids: Vec<&str> = vec![dev];
             let mut dev_found = false;
             for d in devices {

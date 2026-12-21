@@ -841,3 +841,71 @@ fn load_maps_enabled_north_target_but_keeps_manual_channels_when_all_off() {
     assert_eq!(reloaded.mqtt.broker, "mqtt://127.0.0.1:1883");
     assert_eq!(reloaded.mqtt.topic, "manual/data");
 }
+
+/// 存量 strict 字段（data_type/byte_order/function_code/register_count/聚合窗口上限）
+/// 必须有加载兜底，否则升级后 validate_all 失败导致网关起不来。
+#[test]
+fn legacy_strict_fields_are_sanitized_on_load() {
+    let dev: crate::config::DeviceConfig = serde_json::from_value(serde_json::json!({
+        "id": "d1",
+        "name": "设备A",
+        "template": "tpl",
+        "bus": "/dev/ttyS1",
+        "protocol": "modbus",
+        "address": "1",
+        "byte_order": "BOGUS",
+    }))
+    .expect("device json");
+
+    let mut cfg = GatewayConfig {
+        points: vec![crate::config::PointConfig {
+            id: "p1".to_string(),
+            protocol: "modbus".to_string(),
+            data_type: Some("float128".to_string()),
+            byte_order: Some("BOGUS".to_string()),
+            function_code: Some(99),
+            register_count: Some(999),
+            aggregation: Some(crate::config::AggregationConfig {
+                window: u64::MAX,
+                function: crate::engine::model::AggFn::Avg,
+            }),
+            ..Default::default()
+        }],
+        devices: Some(vec![dev]),
+        ..GatewayConfig::default()
+    };
+
+    sanitize_legacy_strict_fields(&mut cfg);
+
+    let p = &cfg.points[0];
+    assert_eq!(p.data_type, None, "非法 data_type 应清空");
+    assert_eq!(p.byte_order, None, "非法 byte_order 应清空");
+    assert_eq!(p.function_code, None, "非法 function_code 应清空");
+    assert_eq!(p.register_count, None, "越界 register_count 应清空");
+    assert_eq!(
+        p.aggregation.as_ref().map(|a| a.window),
+        Some(crate::config::MAX_AGGREGATION_WINDOW_SECS),
+        "超大聚合窗口应钳到上限"
+    );
+    assert_eq!(
+        cfg.devices.as_ref().unwrap()[0].byte_order,
+        None,
+        "设备级非法 byte_order 应清空"
+    );
+
+    // window=0 同样兜底到 1
+    let mut cfg0 = GatewayConfig {
+        points: vec![crate::config::PointConfig {
+            id: "p0".to_string(),
+            protocol: "modbus".to_string(),
+            aggregation: Some(crate::config::AggregationConfig {
+                window: 0,
+                function: crate::engine::model::AggFn::Avg,
+            }),
+            ..Default::default()
+        }],
+        ..GatewayConfig::default()
+    };
+    sanitize_legacy_strict_fields(&mut cfg0);
+    assert_eq!(cfg0.points[0].aggregation.as_ref().unwrap().window, 1);
+}

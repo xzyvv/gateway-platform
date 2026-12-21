@@ -254,12 +254,82 @@ fn function_code_is_validated_per_protocol() {
     let mut cfg = GatewayConfig::default();
     let mut p = point_with("dlt645");
     p.function_code = Some(3);
+    p.data_id = Some("00010000".into());
     cfg.points.push(p);
     assert!(
         cfg.validate_all().is_ok(),
         "DLT645 未知控制码不应阻断配置加载: {:?}",
         cfg.validate_all().err()
     );
+}
+
+/// 手工表计点位必须配置合法 DI 与纯数字 BCD 通信地址。
+#[test]
+fn meter_point_addressing_is_validated_for_manual_points() {
+    // 缺 data_id 的读点必须被拒
+    let mut cfg = GatewayConfig::default();
+    let p = point_with("dlt645");
+    cfg.points.push(p);
+    let errs = cfg.validate_all().expect_err("DLT645 缺 data_id 必须被拒");
+    assert!(
+        errs.iter().any(|e| e.contains("data_id")),
+        "错误应指明 data_id: {errs:?}"
+    );
+
+    // 非法 DI 格式（非 hex / 位数不符）必须被拒
+    for bad_di in ["ZZZZZZZZ", "0001", "0x0001000000"] {
+        let mut cfg = GatewayConfig::default();
+        let mut p = point_with("dlt645");
+        p.data_id = Some(bad_di.into());
+        cfg.points.push(p);
+        assert!(
+            cfg.validate_all()
+                .err()
+                .is_some_and(|errs| errs.iter().any(|e| e.contains("data_id"))),
+            "DLT645 非法 DI {bad_di:?} 应被拒"
+        );
+    }
+
+    // 非法通信地址（非数字 / 超长）必须被拒
+    for bad_addr in ["", "12A", "1234567890123"] {
+        let mut cfg = GatewayConfig::default();
+        let mut p = point_with("dlt645");
+        p.data_id = Some("00010000".into());
+        p.address = bad_addr.into();
+        cfg.points.push(p);
+        assert!(
+            cfg.validate_all()
+                .err()
+                .is_some_and(|errs| errs.iter().any(|e| e.contains("address"))),
+            "DLT645 非法地址 {bad_addr:?} 应被拒"
+        );
+    }
+
+    // 合法 DLT645 点位通过
+    let mut cfg = GatewayConfig::default();
+    let mut p = point_with("dlt645");
+    p.data_id = Some("0x00010000".into());
+    p.address = "1234567890".into();
+    cfg.points.push(p);
+    cfg.validate_all().expect("合法 DLT645 点位应通过");
+
+    // CJT188 方言决定 DI 位数：默认 14 位，2004 总线 4 位
+    let mut cfg = GatewayConfig::default();
+    cfg.buses.push(crate::config::BusConfig {
+        port_name: "bus1".to_string(),
+        protocol: "cjt188".to_string(),
+        variant: Some("2004".to_string()),
+        ..Default::default()
+    });
+    let mut p = point_with("cjt188");
+    p.address = "12345678901234".into();
+    p.data_id = Some("901F".into());
+    cfg.points.push(p);
+    cfg.validate_all().expect("2004 方言 4 位 DI 应通过");
+
+    cfg.points[0].data_id = Some("901F0012345678".into());
+    let errs = cfg.validate_all().expect_err("2004 方言不接受 14 位 DI");
+    assert!(errs.iter().any(|e| e.contains("data_id")), "{errs:?}");
 }
 
 #[test]
@@ -943,4 +1013,70 @@ fn virtual_point_id_collision_with_expanded_point_is_detected() {
         crate::config::validate_virtual_point_id_collisions(&[vp("dev_vp", "1")], &[expanded]);
     assert_eq!(errs.len(), 1);
     assert!(errs[0].contains("虚拟点位") && errs[0].contains("重复"));
+}
+
+/// MQTT compression 白名单与 broker 空白/控制字符校验。
+#[test]
+fn mqtt_compression_and_broker_chars_are_validated() {
+    for ok in [None, Some(""), Some("不压缩"), Some("gzip")] {
+        let mut cfg = cfg_with_mqtt("tcp://10.0.0.1:1883", None);
+        cfg.mqtt.compression = ok.map(str::to_string);
+        cfg.validate_all()
+            .unwrap_or_else(|e| panic!("compression={ok:?} 应通过: {e:?}"));
+    }
+    let mut cfg = cfg_with_mqtt("tcp://10.0.0.1:1883", None);
+    cfg.mqtt.compression = Some("lz4".into());
+    let errs = cfg.validate_all().expect_err("未知压缩算法必须被拒");
+    assert!(errs.iter().any(|e| e.contains("compression")), "{errs:?}");
+
+    let cfg = cfg_with_mqtt("tcp://bad host:1883", None);
+    let errs = cfg.validate_all().expect_err("broker 含空白必须被拒");
+    assert!(errs.iter().any(|e| e.contains("broker")), "{errs:?}");
+}
+
+/// 设备必填字段（name/template/bus 非空、表计设备 address 合法 BCD）必须在门禁期拦截。
+#[test]
+fn device_required_fields_are_validated() {
+    let dev = |name: &str, template: &str, bus: &str, protocol: &str, address: &str| {
+        crate::config::DeviceConfig {
+            id: "d1".into(),
+            name: name.into(),
+            template: template.into(),
+            bus: bus.into(),
+            protocol: protocol.into(),
+            address: address.into(),
+            slave_id: Some(1),
+            address_map: None,
+            interval: Some(5),
+            byte_order: None,
+            meter_type: None,
+            pt_ratio: None,
+            ct_ratio: None,
+        }
+    };
+    for (name, tpl, bus, proto, addr, needle) in [
+        (" ", "t1", "b1", "modbus", "1", "name"),
+        ("dev", " ", "b1", "modbus", "1", "template"),
+        ("dev", "t1", " ", "modbus", "1", "bus"),
+        ("dev", "t1", "b1", "dlt645", "", "address"),
+        ("dev", "t1", "b1", "dlt645", "12A", "address"),
+    ] {
+        let cfg = GatewayConfig {
+            devices: Some(vec![dev(name, tpl, bus, proto, addr)]),
+            ..Default::default()
+        };
+        let errs = cfg
+            .validate_all()
+            .err()
+            .unwrap_or_else(|| panic!("{needle} 为空/非法必须被拒"));
+        assert!(
+            errs.iter().any(|e| e.contains(needle)),
+            "期望包含 {needle}: {errs:?}"
+        );
+    }
+    let ok = GatewayConfig {
+        devices: Some(vec![dev("dev", "t1", "b1", "dlt645", "123456789012")]),
+        ..Default::default()
+    };
+    ok.validate_all().expect("合法表计设备应通过");
 }

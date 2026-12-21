@@ -98,3 +98,70 @@ async fn config_reload_applies_saved_config_from_disk() {
     assert_eq!(body["applied"], serde_json::json!([]));
     assert_eq!(body["restart_required"], serde_json::json!([]));
 }
+
+/// 体检接口的模板存在性必须以服务端 TemplateManager 真实清单为准：
+/// 请求体里的 templates 仅为旧前端兼容字段，不能伪造/漏传。
+#[tokio::test]
+async fn config_validate_uses_backend_template_manager_names() {
+    let state = common::mock_state::mock_app_state();
+    let app = gateway_api::web::build_router(state.clone());
+
+    let mut cfg = current_config(&state);
+    cfg.buses = serde_json::from_value(serde_json::json!([{
+        "port_name": "bus0",
+        "protocol": "modbus"
+    }]))
+    .unwrap();
+    cfg.devices = Some(
+        serde_json::from_value(serde_json::json!([{
+            "id": "d1",
+            "name": "dev1",
+            "template": "ghost",
+            "bus": "bus0",
+            "protocol": "modbus",
+            "address": "1"
+        }]))
+        .unwrap(),
+    );
+
+    // 即使请求体谎称 ghost 存在，后端仍应报 tpl_missing
+    let resp = app
+        .clone()
+        .oneshot(req(
+            "POST",
+            "/api/config/validate",
+            Some(serde_json::json!({
+                "config": cfg,
+                "templates": ["ghost"]
+            })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = payload(json_body(resp).await);
+    let issues = body["issues"].as_array().expect("issues array");
+    assert!(
+        issues
+            .iter()
+            .any(|i| i["code"] == "tpl_missing" && i["field"] == "devices[0].template"),
+        "后端模板库没有 ghost，应报 tpl_missing: {issues:?}"
+    );
+
+    // 后端真实存在 t1：旧前端不传 templates 也不应误报 tpl_missing
+    cfg.devices.as_mut().unwrap()[0].template = "t1".into();
+    let resp = app
+        .oneshot(req(
+            "POST",
+            "/api/config/validate",
+            Some(serde_json::json!({ "config": cfg, "templates": [] })),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+    let body = payload(json_body(resp).await);
+    let issues = body["issues"].as_array().expect("issues array");
+    assert!(
+        !issues.iter().any(|i| i["code"] == "tpl_missing"),
+        "后端已有 t1，不应误报 tpl_missing: {issues:?}"
+    );
+}

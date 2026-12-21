@@ -351,3 +351,31 @@ fn all_whole_config_entrypoints_call_primary_token_gate() {
         "POST /api/config 必须校验主 token（实际 {gate_count} 处）"
     );
 }
+
+/// 北向目标映射条件：目标列表变化，或存在启用目标时必须重新映射；
+/// 与加载/体检路径同口径，避免启用目标时直接编辑 mqtt 分节造成双源漂移。
+#[test]
+fn north_target_mapping_condition_matches_loader_and_report() {
+    let base = GatewayConfig::default();
+    // 无变化且无启用目标：不映射
+    assert!(!should_apply_north_target_mapping(&base, &base.clone()));
+
+    let off = GatewayConfig {
+        north_targets: vec![NorthTargetConfig::default()],
+        ..Default::default()
+    };
+    assert!(!should_apply_north_target_mapping(&off, &off.clone()));
+
+    // 目标列表变化（即使全 off）：映射以停用对应通道
+    assert!(should_apply_north_target_mapping(&base, &off));
+
+    // 目标列表未变但目标处于启用状态：每轮保存都按目标重映射
+    let on = GatewayConfig {
+        north_targets: vec![NorthTargetConfig {
+            on: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    assert!(should_apply_north_target_mapping(&on, &on.clone()));
+}

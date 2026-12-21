@@ -98,6 +98,26 @@ impl WebConfig {
                 self.realtime_max_subscribers
             ));
         }
+        // 全量配置保存/手改 config.json 必须与 PATCH settings 同范围，否则
+        // 超大值会在重启时传给 broadcast::channel 造成容量溢出/巨量分配。
+        if !(REALTIME_BUFFER_MIN..=REALTIME_BUFFER_MAX).contains(&self.realtime_buffer) {
+            errors.push(format!(
+                "web.realtime_buffer 必须在 {}..={} 之间，当前 {}",
+                REALTIME_BUFFER_MIN, REALTIME_BUFFER_MAX, self.realtime_buffer
+            ));
+        }
+        // 启动时 bootstrap 按 SocketAddr 解析 listen_addr，畸形值会阻断重启，保存前先拦。
+        if self
+            .listen_addr
+            .trim()
+            .parse::<std::net::SocketAddr>()
+            .is_err()
+        {
+            errors.push(format!(
+                "web.listen_addr 必须是合法的 地址:端口（如 127.0.0.1:8080），当前 \"{}\"",
+                self.listen_addr
+            ));
+        }
         errors
     }
 
@@ -141,7 +161,13 @@ impl WebConfig {
     /// 绑定所有网卡意味着同网段任意主机都能访问控制接口；与「默认凭据」组合
     /// 即为必须 fail-closed 的硬性违规（见 [`Self::security_violations`]）。
     pub fn binds_all_interfaces(&self) -> bool {
-        self.listen_addr.starts_with("0.0.0.0") || self.listen_addr.starts_with("[::]")
+        let addr = self.listen_addr.trim();
+        // 先按 SocketAddr 解析判 ip().is_unspecified()，覆盖
+        // `[0:0:0:0:0:0:0:0]:8080` 等非规范全零 IPv6；解析失败时回退前缀判断（保守拦截）。
+        if let Ok(parsed) = addr.parse::<std::net::SocketAddr>() {
+            return parsed.ip().is_unspecified();
+        }
+        addr.starts_with("0.0.0.0") || addr.starts_with("[::]")
     }
 
     /// Bug 172: 汇总**必须阻断启动**的不安全组合（区别于 [`Self::security_warnings`] 的软告警）。
@@ -233,6 +259,10 @@ pub fn default_realtime_buffer() -> usize {
     1024
 }
 
+/// 实时 WS 广播缓冲容量的合法区间（与 PATCH settings 接口一致）。
+pub const REALTIME_BUFFER_MIN: usize = 64;
+pub const REALTIME_BUFFER_MAX: usize = 1_048_576;
+
 /// 实时 WS 并发连接上限的合法区间（含端点）。
 ///
 /// 1024 已经远超单机网关的实际页面数（监控大屏 + 运维几台电脑），再高只会
@@ -256,4 +286,61 @@ pub fn default_allow_default_token() -> bool {
 
 pub fn default_user_enabled() -> bool {
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_errors_bound_realtime_buffer_and_validate_listen_addr() {
+        let mut cfg = WebConfig::default();
+        assert!(cfg.config_errors().is_empty());
+
+        cfg.realtime_buffer = usize::MAX;
+        assert!(
+            cfg.config_errors()
+                .iter()
+                .any(|e| e.contains("realtime_buffer")),
+            "超大 realtime_buffer 必须被拒"
+        );
+
+        cfg.realtime_buffer = 0;
+        assert!(
+            cfg.config_errors()
+                .iter()
+                .any(|e| e.contains("realtime_buffer")),
+            "0 realtime_buffer 必须被拒"
+        );
+
+        cfg.realtime_buffer = 1024;
+        cfg.listen_addr = "not-an-addr".into();
+        assert!(
+            cfg.config_errors()
+                .iter()
+                .any(|e| e.contains("listen_addr")),
+            "畸形 listen_addr 必须被拒"
+        );
+    }
+
+    #[test]
+    fn binds_all_interfaces_handles_non_canonical_ipv6() {
+        let mut cfg = WebConfig::default();
+        assert!(!cfg.binds_all_interfaces(), "默认回环不应视为全网卡");
+        cfg.listen_addr = "0.0.0.0:8080".into();
+        assert!(cfg.binds_all_interfaces());
+        cfg.listen_addr = "[::]:8080".into();
+        assert!(cfg.binds_all_interfaces());
+        cfg.listen_addr = "[0:0:0:0:0:0:0:0]:8080".into();
+        assert!(
+            cfg.binds_all_interfaces(),
+            "非规范全零 IPv6 也必须识别为全网卡（fail-closed）"
+        );
+        assert!(
+            !cfg.security_violations().is_empty(),
+            "全网卡 + 空 password_hash 必须触发启动阻断"
+        );
+        cfg.listen_addr = "127.0.0.1:8080".into();
+        assert!(!cfg.binds_all_interfaces());
+    }
 }

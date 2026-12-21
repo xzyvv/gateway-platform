@@ -375,6 +375,10 @@ mod tests {
         assert!(validate_mqtt_topic("a b").is_err());
         assert!(validate_mqtt_topic("a\0b").is_err());
         assert!(validate_mqtt_topic("a\nb").is_err());
+        // MQTT 规范禁止所有控制字符（\t、\x01、\x7F 等），此前只挡了 \0\r\n
+        assert!(validate_mqtt_topic("a\tb").is_err());
+        assert!(validate_mqtt_topic("a\x01b").is_err());
+        assert!(validate_mqtt_topic("a\x7fb").is_err());
     }
 
     /// ROI-23 / I-49：QoS 只接受 1；0/2 必须在配置校验阶段被拒绝，

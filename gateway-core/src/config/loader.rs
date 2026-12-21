@@ -141,6 +141,7 @@ impl ConfigLoader {
         }
         sanitize_legacy_ratios(&mut cfg);
         sanitize_legacy_point_scale_and_formula(&mut cfg);
+        sanitize_legacy_strict_fields(&mut cfg);
         sanitize_legacy_snapshot_aggregation(&mut cfg);
         cfg.validate_all().map_err(|errs| {
             GatewayError::Config(format!("validate config failed: {}", errs.join("; ")))
@@ -253,6 +254,7 @@ impl ConfigLoader {
         }
         sanitize_legacy_ratios(&mut cfg);
         sanitize_legacy_point_scale_and_formula(&mut cfg);
+        sanitize_legacy_strict_fields(&mut cfg);
         sanitize_legacy_snapshot_aggregation(&mut cfg);
         cfg.validate_all().map_err(|errs| {
             GatewayError::Config(format!(
@@ -342,6 +344,114 @@ fn sanitize_legacy_point_scale_and_formula(cfg: &mut GatewayConfig) {
     }
 }
 
+/// 存量配置的严格字段兜底：`data_type` / `byte_order` / `function_code` /
+/// `register_count` / `aggregation.window`。
+///
+/// 与变比、`scale`、公式同策略：新输入由 `validate_all` fail-fast，磁盘加载/热重载
+/// 路径对历史脏值降级并留痕，避免升级后网关起不来：
+/// - 非法 `data_type` 清空（旧运行期未知类型回退 U16）；
+/// - 非法 `byte_order` 清空（旧运行期回退 ABCD）；
+/// - 非法 `function_code` 清空（旧运行期走默认功能码）；
+/// - Modbus `register_count` 超出 1..=125 清空（旧运行期由数据类型自动推断）；
+/// - `aggregation.window` 为 0 或超过上限时钳到 `[1, MAX_AGGREGATION_WINDOW_SECS]`。
+fn sanitize_legacy_strict_fields(cfg: &mut GatewayConfig) {
+    for p in cfg.points.iter_mut() {
+        if crate::config::uses_numeric_decode(&p.protocol) {
+            let invalid_dt = p
+                .data_type
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_some_and(|dt| crate::config::point::parse_data_type(dt).is_none());
+            if invalid_dt {
+                tracing::warn!(
+                    "point '{}' data_type={:?} 非法，已按「未配置数据类型」（默认 U16）加载；请手工修正",
+                    p.id,
+                    p.data_type
+                );
+                p.data_type = None;
+            }
+            let invalid_bo = p
+                .byte_order
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_some_and(|bo| crate::config::point::parse_byte_order(bo).is_none());
+            if invalid_bo {
+                tracing::warn!(
+                    "point '{}' byte_order={:?} 非法，已按「未配置字节序」（默认 ABCD）加载；请手工修正",
+                    p.id,
+                    p.byte_order
+                );
+                p.byte_order = None;
+            }
+        }
+        if let Some(fc) = p.function_code {
+            if let Some(allowed) = crate::config::allowed_function_codes(&p.protocol) {
+                if !allowed.contains(&fc) {
+                    tracing::warn!(
+                        "point '{}' function_code={} 对协议 {} 非法（允许 {:?}），已按「未配置」加载；请手工修正",
+                        p.id,
+                        fc,
+                        p.protocol,
+                        allowed
+                    );
+                    p.function_code = None;
+                }
+            }
+        }
+        if p.protocol.eq_ignore_ascii_case("modbus") {
+            if let Some(count) = p.register_count {
+                if count == 0 || count > 125 {
+                    tracing::warn!(
+                        "point '{}' register_count={} 超出 Modbus 范围 [1, 125]，已按「自动推断」加载；请手工修正",
+                        p.id,
+                        count
+                    );
+                    p.register_count = None;
+                }
+            }
+        }
+        if let Some(agg) = p.aggregation.as_mut() {
+            if agg.window == 0 {
+                tracing::warn!(
+                    "point '{}' aggregation.window=0（窗口永不闭合），已按 1s 加载；请手工修正聚合窗口",
+                    p.id
+                );
+                agg.window = 1;
+            } else if agg.window > crate::config::MAX_AGGREGATION_WINDOW_SECS {
+                tracing::warn!(
+                    "point '{}' aggregation.window={} 超过上限 {}s（毫秒换算会溢出），已按上限加载；请手工修正",
+                    p.id,
+                    agg.window,
+                    crate::config::MAX_AGGREGATION_WINDOW_SECS
+                );
+                agg.window = crate::config::MAX_AGGREGATION_WINDOW_SECS;
+            }
+        }
+    }
+    if let Some(devices) = cfg.devices.as_mut() {
+        for d in devices.iter_mut() {
+            if crate::config::uses_numeric_decode(&d.protocol) {
+                let invalid_bo = d
+                    .byte_order
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                    .is_some_and(|bo| crate::config::point::parse_byte_order(bo).is_none());
+                if invalid_bo {
+                    tracing::warn!(
+                        "device '{}' byte_order={:?} 非法，已按「未配置字节序」（默认 ABCD）加载；请手工修正",
+                        d.name,
+                        d.byte_order
+                    );
+                    d.byte_order = None;
+                }
+            }
+        }
+    }
+}
+
 /// 存量配置的聚合窗口兜底：`snapshot` 模式下把 `aggregation.window` 抬到 `publish_interval`。
 ///
 /// `snapshot` 每周期每个点位只发最新一条，窗口小于上报周期时同周期的多个聚合结果
@@ -380,7 +490,7 @@ fn sanitize_legacy_snapshot_aggregation(cfg: &mut GatewayConfig) {
 /// - Windows 上目标文件被并发读取 / 杀毒 / 索引器短暂持有句柄时，替换会返回
 ///   `ERROR_ACCESS_DENIED` / `ERROR_SHARING_VIOLATION`；这是瞬时失败，短暂重试即可（见 `rename_replace`）。
 /// - rename 失败时清理 tmp（best-effort，清理失败仅 warn 不影响返回错误）。
-fn atomic_write(target: &Path, data: &[u8]) -> GatewayResult<()> {
+pub(super) fn atomic_write(target: &Path, data: &[u8]) -> GatewayResult<()> {
     use std::time::{SystemTime, UNIX_EPOCH};
 
     let parent = target.parent().ok_or_else(|| {

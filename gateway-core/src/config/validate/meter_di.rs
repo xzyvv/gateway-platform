@@ -53,6 +53,114 @@ pub fn is_meter_protocol(protocol: &str) -> bool {
     protocol.eq_ignore_ascii_case("dlt645") || protocol.eq_ignore_ascii_case("cjt188")
 }
 
+/// CJT188 数据标识位数由总线方言决定：2004/2018 标准方言为 4 位 hex（2 字节 DI），
+/// 内建 Vendor7 方言为 14 位 hex（7 字节 DI）。
+pub fn cjt188_di_digits_len(variant: Option<&str>) -> usize {
+    match variant
+        .map(str::trim)
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "2004" | "2018" => 4,
+        _ => 14,
+    }
+}
+
+/// 表计数据标识格式校验（DLT645 8 位 hex；CJT188 4/14 位 hex，可按总线方言精确限定）。
+/// `cjt_di_len=None` 表示不知道总线方言时接受 4 或 14 位。
+pub fn meter_data_id_format_error(
+    protocol: &str,
+    raw: &str,
+    cjt_di_len: Option<usize>,
+) -> Option<String> {
+    let Some(norm) = normalize_meter_data_id(Some(raw)) else {
+        return Some(format!("data_id '{raw}' 格式非法：不能为空"));
+    };
+    if !norm.chars().all(|c| c.is_ascii_hexdigit()) {
+        return Some(format!(
+            "data_id '{raw}' 格式非法：只能包含十六进制字符 0-9/A-F"
+        ));
+    }
+    match protocol.to_ascii_lowercase().as_str() {
+        "dlt645" => {
+            if norm.len() == 8 {
+                None
+            } else {
+                Some(format!(
+                    "data_id '{raw}' 格式非法：DLT645 数据标识必须为 8 位十六进制（当前 {} 位）",
+                    norm.len()
+                ))
+            }
+        }
+        "cjt188" => {
+            let ok = match cjt_di_len {
+                Some(n) => norm.len() == n,
+                None => norm.len() == 4 || norm.len() == 14,
+            };
+            if ok {
+                None
+            } else {
+                match cjt_di_len {
+                    Some(n) => Some(format!(
+                        "data_id '{raw}' 格式非法：当前总线方言要求 CJT188 数据标识为 {n} 位十六进制（当前 {} 位）",
+                        norm.len()
+                    )),
+                    None => Some(format!(
+                        "data_id '{raw}' 格式非法：CJT188 数据标识必须为 4 位（2004/2018）或 14 位（内建方言）十六进制（当前 {} 位）",
+                        norm.len()
+                    )),
+                }
+            }
+        }
+        _ => None,
+    }
+}
+
+/// 手工/展开表计点位的 DI 与通信地址门禁。
+///
+/// - 通信地址按运行期 `parse_bcd_address` 口径：纯 ASCII 数字，长度不超过
+///   6 字节（DLT645 12 位）/ 7 字节（CJT188 14 位），允许短地址前导补零；
+/// - 读/写数据点必须配置 data_id 且符合协议十六进制格式；写通信地址/密码命令
+///   （DLT645 0x0C/0x0F、CJT188 0x15）不需要 DI，仅校验地址。
+pub fn meter_point_addressing_errors(p: &PointConfig, cjt_di_len: Option<usize>) -> Vec<String> {
+    let proto = p.protocol.to_ascii_lowercase();
+    if !matches!(proto.as_str(), "dlt645" | "cjt188") {
+        return Vec::new();
+    }
+    let mut errs = Vec::new();
+    let max_addr_digits = if proto == "dlt645" { 12 } else { 14 };
+    if p.address.is_empty() {
+        errs.push(format!(
+            "point '{}' address 不能为空：{} 需要表计通信地址",
+            p.id, p.protocol
+        ));
+    } else if !p.address.chars().all(|c| c.is_ascii_digit()) || p.address.len() > max_addr_digits {
+        errs.push(format!(
+            "point '{}' address '{}' 格式非法：{} 通信地址必须是纯数字 BCD，且不超过 {} 位",
+            p.id, p.address, p.protocol, max_addr_digits
+        ));
+    }
+    let di_exempt = match proto.as_str() {
+        "dlt645" => matches!(p.function_code, Some(0x0C) | Some(0x0F)),
+        "cjt188" => matches!(p.function_code, Some(0x15)),
+        _ => false,
+    };
+    if di_exempt {
+        return errs;
+    }
+    let raw = p.data_id.as_deref().unwrap_or("");
+    if normalize_meter_data_id(Some(raw)).is_none() {
+        errs.push(format!(
+            "point '{}' 缺少 data_id：{} 需要数据标识寻址",
+            p.id, p.protocol
+        ));
+    } else if let Some(msg) = meter_data_id_format_error(&p.protocol, raw, cjt_di_len) {
+        errs.push(format!("point '{}' {}", p.id, msg));
+    }
+    errs
+}
+
 /// Modbus 运行期等效读功能码：写功能码/未知值在轮询读路径会归一化
 /// （FC5/15→1、FC6/16→3、未知→3，见 `south::protocol::modbus::batch::read_function_code`）。
 pub fn modbus_read_function_code(fc: Option<u8>) -> u8 {
@@ -116,7 +224,8 @@ pub fn meter_data_id_key(point: &PointConfig, data_id: &str) -> String {
 fn duplicate_counts(points: &[PointConfig]) -> HashMap<String, usize> {
     let mut counts = HashMap::new();
     for point in points {
-        if !is_meter_protocol(&point.protocol) {
+        // 停用点位不进采集调度，不占用 DI；与周期冲突/报告重复校验口径一致。
+        if !point.enabled || !is_meter_protocol(&point.protocol) {
             continue;
         }
         let Some(data_id) = normalize_meter_data_id(point.data_id.as_deref()) else {
@@ -139,7 +248,7 @@ pub fn find_data_id_conflict(
     candidate: &PointConfig,
     ignore_id: Option<&str>,
 ) -> Option<MeterDataIdConflict> {
-    if !is_meter_protocol(&candidate.protocol) {
+    if !candidate.enabled || !is_meter_protocol(&candidate.protocol) {
         return None;
     }
     let data_id = normalize_meter_data_id(candidate.data_id.as_deref())?;
@@ -148,7 +257,7 @@ pub fn find_data_id_conflict(
         .iter()
         .filter(|other| Some(other.id.as_str()) != ignore_id)
         .find(|other| {
-            if !is_meter_protocol(&other.protocol) {
+            if !other.enabled || !is_meter_protocol(&other.protocol) {
                 return false;
             }
             normalize_meter_data_id(other.data_id.as_deref())
@@ -216,7 +325,7 @@ pub fn find_increased_data_id_conflicts(
         before.iter().map(|p| (p.id.as_str(), p)).collect();
     let mut conflicts = Vec::new();
     for point in after {
-        if !is_meter_protocol(&point.protocol) {
+        if !point.enabled || !is_meter_protocol(&point.protocol) {
             continue;
         }
         let Some(data_id) = normalize_meter_data_id(point.data_id.as_deref()) else {
@@ -234,6 +343,7 @@ pub fn find_increased_data_id_conflicts(
         }
         let Some(other) = after.iter().find(|other| {
             other.id != point.id
+                && other.enabled
                 && is_meter_protocol(&other.protocol)
                 && normalize_meter_data_id(other.data_id.as_deref())
                     .is_some_and(|di| meter_data_id_key(other, &di) == key)
@@ -326,5 +436,39 @@ mod tests {
         b.protocol = "dlt645".into();
         b.bus = "bus1".into();
         assert!(find_data_id_conflict(&[a], &b, None).is_none());
+    }
+
+    /// 停用点位不参与采集，不应占用 DI、不应触发新增冲突门禁。
+    #[test]
+    fn disabled_points_do_not_count_for_data_id_conflicts() {
+        let mut disabled = point("old", "d1", Some("0001"));
+        disabled.enabled = false;
+        let active = point("new", "d1", Some("0001"));
+
+        // 先停用旧点再建同 DI 新点：允许保存
+        assert!(
+            find_increased_data_id_conflicts(
+                std::slice::from_ref(&disabled),
+                &[disabled.clone(), active.clone()]
+            )
+            .is_empty(),
+            "停用点不应与新点构成 DI 冲突"
+        );
+        assert!(
+            find_data_id_conflict(std::slice::from_ref(&disabled), &active, None).is_none(),
+            "停用点不应被判为冲突对端"
+        );
+
+        // 两个都启用才拦截
+        let mut enabled = disabled.clone();
+        enabled.enabled = true;
+        assert!(
+            !find_increased_data_id_conflicts(
+                std::slice::from_ref(&enabled),
+                &[enabled.clone(), active]
+            )
+            .is_empty(),
+            "启用点重复 DI 仍须拦截"
+        );
     }
 }

@@ -566,6 +566,12 @@ pub(crate) async fn persist_then_apply_disk_reload(
     persist_then_apply_inner(state, old, new, false).await
 }
 
+/// 北向目标 → mqtt/webhook 映射触发条件（加载/体检/保存统一口径）：
+/// 目标列表有变化，或存在启用中的目标（启用目标才是运行节权威来源）。
+fn should_apply_north_target_mapping(old: &GatewayConfig, new: &GatewayConfig) -> bool {
+    old.north_targets != new.north_targets || new.north_targets.iter().any(|t| t.on)
+}
+
 async fn persist_then_apply_inner(
     state: &Arc<AppState>,
     old: &GatewayConfig,
@@ -575,9 +581,11 @@ async fn persist_then_apply_inner(
     // P0-2：先还原脱敏占位值，校验/热重载/落盘看到的都是真实值。
     let mut new = new.clone();
     restore_redacted_secrets(old, &mut new);
-    // 整份配置保存同样可能改动 north_targets（非北向页专用接口）：只要目标列表变了，
-    // 就按与专用接口一致的规则重新映射到 mqtt/webhook 分节，避免双源漂移。
-    if old.north_targets != new.north_targets {
+    // 整份配置保存同样可能改动 north_targets（非北向页专用接口）：
+    // 目标列表变化，或存在启用中的目标（启用目标才是 mqtt/webhook 运行节的权威来源，
+    // 否则直接编辑 mqtt 分节会与目标页显示不一致）时，按与专用接口/加载/体检
+    // 一致的规则重新映射，避免双源漂移。
+    if should_apply_north_target_mapping(old, &new) {
         gateway_core::config::apply_effective_north_targets(&mut new);
     }
     // 计数点前移到所有校验之前：进入保存流程即算一次尝试，任何阶段的拒绝都要计入

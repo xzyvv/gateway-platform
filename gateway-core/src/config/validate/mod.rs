@@ -19,8 +19,8 @@ pub use gate::{
 };
 pub use meter_di::{
     find_data_id_conflict, find_increased_data_id_conflicts, increased_data_id_keys,
-    meter_addressing_changed, modbus_addressing_key, normalize_meter_data_id, MeterDataIdConflict,
-    POINT_DATA_ID_DUP,
+    meter_addressing_changed, meter_data_id_format_error, modbus_addressing_key,
+    normalize_meter_data_id, MeterDataIdConflict, POINT_DATA_ID_DUP,
 };
 pub use report::ConfigValidationIssue;
 // 字段合法值清单对外公开：Web `GET /api/point-fields` 直接下发，前端不再自维护一份

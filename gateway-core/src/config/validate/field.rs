@@ -30,7 +30,8 @@ fn is_valid_mqtt_topic(topic: &str) -> bool {
     if topic.is_empty() || topic.len() > 65535 {
         return false;
     }
-    if topic.contains([' ', '\0', '\r', '\n']) {
+    // MQTT 规范禁止 topic 含空格与所有 ASCII 控制字符（\t、\x01-\x1F、\x7F 等）。
+    if topic.chars().any(|c| c == ' ' || c.is_control()) {
         return false;
     }
     // 通配符禁止：subscribe-only 字面不应出现在 publish topic。
