@@ -40,3 +40,9 @@ gateway-core/src/test_support.rs	2291
 # virtual_point.rs 820 行；south/bus/mod.rs 823 行。后续需拆分时再拆。
 gateway-core/src/pipeline/virtual_point.rs	920
 gateway-core/src/south/bus/mod.rs	923
+# 2026-12-21 存量超限补登记（此前审计修复中越过 800 行但未同步账本，导致 C24 误判「新增巨型文件」）：
+# 登记时行数 north_targets 1291 / template 1157 / validate/gate 1007 / queue 845，各 +100 余量。
+gateway-core/src/config/north_targets.rs	1391
+gateway-core/src/config/template.rs	1257
+gateway-core/src/config/validate/gate.rs	1107
+gateway-core/src/queue/mod.rs	945

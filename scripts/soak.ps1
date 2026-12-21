@@ -37,6 +37,10 @@ if ([string]::IsNullOrWhiteSpace($OutDir)) {
 }
 $OutDir = [System.IO.Path]::GetFullPath($OutDir)
 New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+# 构建 / 判定两步的 cargo 必须在 gateway-core 下执行，与运行阶段保持一致：
+# 从仓库根执行时包选择与 feature 统一口径不同，会触发整仓重编译，并让
+# 2 分钟 pid.txt 等待窗在冷编译期就超时（实测 12m48s，进程级指标被静默跳过）。
+Push-Location $coreDir
 
 # ---- 环境变量：Rust 侧读取 SOAK_* ----
 $env:SOAK_DURATION_SECS = $DurationSecs
@@ -98,7 +102,12 @@ if (-not $SkipRun) {
     $procFile = Join-Path $OutDir "proc.jsonl"
     Remove-Item $procFile -ErrorAction SilentlyContinue
     $targetPid = 0
-    $deadline = (Get-Date).AddMinutes(2)
+    # cargo test 可能先编译再运行测试二进制（冷编译可达十余分钟），
+    # 原 2 分钟截止会在编译期就放弃等待，导致 proc.jsonl 缺失、RSS/句柄判定被静默跳过。
+    $deadline = (Get-Date).AddMinutes(30)
+    if (-not (Test-Path $pidFile)) {
+        Write-Host "[soak] 等待测试进程写入 pid.txt（首次编译可能耗时数分钟）..."
+    }
     while ($targetPid -eq 0 -and -not $proc.HasExited -and (Get-Date) -lt $deadline) {
         if (Test-Path $pidFile) {
             $raw = (Get-Content $pidFile -Raw).Trim()
@@ -107,7 +116,11 @@ if (-not $SkipRun) {
         if ($targetPid -eq 0) { Start-Sleep -Milliseconds 200 }
     }
     if ($targetPid -eq 0) {
-        Write-Warning "[soak] 未能读取 pid.txt，进程级指标将缺失"
+        if ($proc.HasExited) {
+            Write-Warning "[soak] 测试进程启动前已退出，无法采集进程级指标（见 run.log）"
+        } else {
+            Write-Warning "[soak] 等待 pid.txt 超时（30 分钟），进程级指标将缺失"
+        }
     } else {
         Write-Host "[soak] 被测进程 PID = $targetPid"
     }
