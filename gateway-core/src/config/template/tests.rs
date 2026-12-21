@@ -1029,3 +1029,74 @@ fn concurrent_custom_template_saves_stay_consistent() {
         .collect();
     assert!(leftovers.is_empty(), "残留临时文件: {leftovers:?}");
 }
+
+/// 存量表计模板坏 DI 点位丢弃而非整份模板跳过；剩余合法点位可正常加载。
+#[test]
+fn legacy_template_sanitizer_drops_malformed_meter_di_points() {
+    let mut tpl = build_template();
+    tpl.protocol = "dlt645".into();
+    tpl.points[0].default_address = None;
+    tpl.points[0].data_id = Some("BAD".into());
+    let mut good = tpl.points[0].clone();
+    good.name = "good".into();
+    good.data_id = Some("00010000".into());
+    tpl.points.push(good);
+
+    assert!(super::validate_template(&tpl).is_err());
+    super::sanitize_legacy_template(&mut tpl);
+    assert_eq!(tpl.points.len(), 1);
+    assert_eq!(tpl.points[0].name, "good");
+    super::validate_template(&tpl).expect("丢弃坏点位后模板应可加载");
+}
+
+/// 模板名：保存时 trim；设备引用带首尾空白也能按 trim 后模板名找到。
+#[test]
+fn template_name_is_trimmed_and_device_lookup_is_trim_tolerant() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let builtin = dir.path().join("builtin");
+    let custom = dir.path().join("custom");
+    std::fs::create_dir_all(&builtin).expect("create builtin dir");
+    std::fs::write(
+        builtin.join("tpl.json"),
+        serde_json::to_string(&build_template()).expect("serialize template"),
+    )
+    .expect("write builtin template");
+    let mgr = TemplateManager::new(builtin.to_str().unwrap(), custom.to_str().unwrap());
+
+    let mut dev = build_device("dev1", "1");
+    dev.template = "  tpl  ".into();
+    assert!(
+        mgr.expand_device(&dev).is_ok(),
+        "设备模板名带首尾空白应按 trim 后名称匹配"
+    );
+
+    let mut t = build_template();
+    t.name = "  custom-tpl  ".into();
+    mgr.save_custom(t).expect("save custom");
+    assert!(mgr.get("custom-tpl").is_some(), "保存后的模板名应已 trim");
+}
+
+/// 模板目录加载顺序按文件名排序：同名模板重复文件时结果确定。
+#[test]
+fn template_load_dir_is_deterministic_for_duplicate_names() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let builtin = dir.path().join("builtin");
+    let custom = dir.path().join("custom");
+    std::fs::create_dir_all(&builtin).expect("create builtin dir");
+    for (file, desc) in [("a.json", "A"), ("b.json", "B")] {
+        let mut tpl = build_template();
+        tpl.name = "tpl".into();
+        tpl.description = Some(desc.into());
+        std::fs::write(
+            builtin.join(file),
+            serde_json::to_string(&tpl).expect("serialize template"),
+        )
+        .expect("write template");
+    }
+    let mgr = TemplateManager::new(builtin.to_str().unwrap(), custom.to_str().unwrap());
+    assert_eq!(
+        mgr.get("tpl").and_then(|t| t.description),
+        Some("B".to_string()),
+        "应按文件名升序加载，b.json 覆盖 a.json"
+    );
+}

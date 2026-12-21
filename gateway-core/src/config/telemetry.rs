@@ -77,3 +77,76 @@ impl Default for TelemetryConfig {
         }
     }
 }
+
+impl TelemetryConfig {
+    /// 启停期语义校验（仅启用时生效，避免未启用的历史配置被误拦）。
+    ///
+    /// `metrics_interval_secs` 运行期虽 clamp 到 1..=3600，但配置期也应提示/拒绝
+    /// 明显错误值；端点与 service_name 也需基本合法性，避免启动后 OTel 静默降级。
+    pub fn semantic_errors(&self) -> Vec<String> {
+        if !self.enabled {
+            return Vec::new();
+        }
+        let mut errs = Vec::new();
+        let endpoint = self.otlp_endpoint.trim();
+        if endpoint.is_empty() {
+            errs.push("telemetry.otlp_endpoint 启用时不能为空".to_string());
+        } else if endpoint
+            .chars()
+            .any(|c| c.is_whitespace() || c.is_control())
+        {
+            errs.push(format!(
+                "telemetry.otlp_endpoint 不能包含空白或控制字符，当前 \"{}\"",
+                self.otlp_endpoint
+            ));
+        } else if !(endpoint.starts_with("http://") || endpoint.starts_with("https://")) {
+            errs.push(format!(
+                "telemetry.otlp_endpoint 必须以 http:// 或 https:// 开头，当前 \"{}\"",
+                self.otlp_endpoint
+            ));
+        }
+        if self.service_name.trim().is_empty() {
+            errs.push("telemetry.service_name 启用时不能为空".to_string());
+        }
+        if !(1..=3600).contains(&self.metrics_interval_secs) {
+            errs.push(format!(
+                "telemetry.metrics_interval_secs 必须在 1..=3600 之间，当前 {}",
+                self.metrics_interval_secs
+            ));
+        }
+        errs
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semantic_errors_validate_enabled_telemetry_fields() {
+        let mut cfg = TelemetryConfig {
+            enabled: true,
+            ..Default::default()
+        };
+        assert!(
+            cfg.semantic_errors().is_empty(),
+            "{:?}",
+            cfg.semantic_errors()
+        );
+
+        cfg.otlp_endpoint = "collector:4317".into();
+        cfg.service_name = "   ".into();
+        cfg.metrics_interval_secs = 0;
+        let errs = cfg.semantic_errors();
+        assert!(errs.iter().any(|e| e.contains("otlp_endpoint")), "{errs:?}");
+        assert!(errs.iter().any(|e| e.contains("service_name")), "{errs:?}");
+        assert!(
+            errs.iter().any(|e| e.contains("metrics_interval_secs")),
+            "{errs:?}"
+        );
+
+        // 未启用时不拦历史脏值
+        cfg.enabled = false;
+        assert!(cfg.semantic_errors().is_empty());
+    }
+}

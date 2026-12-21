@@ -74,17 +74,17 @@ fn push_ratio_and_unit_warnings(
 }
 
 /// 单条重复寻址命中（同时记录首次出现项与重复项下标，供展开路径过滤重复上报）。
-struct PointDupHit {
-    code: &'static str,
-    field: String,
-    message: String,
-    first: usize,
-    dup: usize,
+pub(super) struct PointDupHit {
+    pub(super) code: &'static str,
+    pub(super) field: String,
+    pub(super) message: String,
+    pub(super) first: usize,
+    pub(super) dup: usize,
 }
 
 /// 扫描一组点位的寻址重复（Modbus 按运行期等效从站/读功能码/寄存器；表计按归一化 DI；
 /// 其它协议按地址）。`first` / `dup` 为在传入切片中的下标。
-fn point_dup_hits(points: &[crate::config::PointConfig]) -> Vec<PointDupHit> {
+pub(super) fn point_dup_hits(points: &[crate::config::PointConfig]) -> Vec<PointDupHit> {
     let mut seen: std::collections::HashMap<String, (usize, &str)> =
         std::collections::HashMap::new();
     let mut hits = Vec::new();
@@ -311,7 +311,7 @@ impl GatewayConfig {
                 if tpl.is_empty() {
                     continue;
                 }
-                if !template_names.iter().any(|t| t == tpl) {
+                if !template_names.iter().any(|t| t.trim() == tpl) {
                     push_error(
                         &mut issues,
                         &mut seen,
@@ -610,7 +610,12 @@ impl GatewayConfig {
                 .map(|i| i.field.clone())
                 .filter(|f| !f.is_empty())
                 .collect();
-            for e in crate::config::validate_expanded_points(&all, self.points.len(), &self.mqtt) {
+            for e in crate::config::validate_expanded_points(
+                &all,
+                self.points.len(),
+                &self.mqtt,
+                &self.buses,
+            ) {
                 push_error(
                     &mut issues,
                     &mut seen,
@@ -709,7 +714,7 @@ impl GatewayConfig {
             if r.pt.trim().is_empty() {
                 continue;
             }
-            let pt = r.pt.as_str();
+            let pt = r.pt.trim();
             let matched = all_points.iter().any(|p| {
                 if p.name.as_deref() != Some(pt) {
                     return false;

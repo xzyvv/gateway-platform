@@ -5,7 +5,7 @@
 
 use validator::ValidationErrors;
 
-use crate::config::{GatewayConfig, MqttConfig, PointConfig};
+use crate::config::{BusConfig, GatewayConfig, MqttConfig, PointConfig};
 
 use super::field::{uses_numeric_decode, validate_byte_order};
 
@@ -195,6 +195,7 @@ impl GatewayConfig {
             errors.extend(msgs);
         }
         errors.extend(self.validate_point_id_uniqueness());
+        errors.extend(self.validate_global_identity());
         // 单位格式：只挡超长 / 控制字符 / 首尾空白，不做白名单（存量历史写法不能被拒）。
         errors.extend(self.validate_units());
         // 队列行数上限：范围 + 与背压/容量压力阈值的顺序（阈值定义在队列内核）
@@ -211,6 +212,9 @@ impl GatewayConfig {
         // `webhook` 同为可省略分节，且字段无 `#[validate]`：在此做启停期语义校验。
         if let Some(webhook) = &self.webhook {
             errors.extend(webhook.semantic_errors());
+        }
+        if let Some(telemetry) = &self.telemetry {
+            errors.extend(telemetry.semantic_errors());
         }
         // 附加发布主题的元素不参与 validator 嵌套校验，逐个补校验。
         errors.extend(self.mqtt.extra_topic_errors());
@@ -283,6 +287,57 @@ impl GatewayConfig {
                     "points[{i}] id \"{}\" 与 points[{first}] 重复：点位 id 必须全局唯一",
                     p.id
                 ));
+            }
+        }
+        errs
+    }
+
+    /// 全局标识唯一性：总线 port_name / 设备 id / 设备 name。
+    ///
+    /// 运行期总线按 port_name 建 HashMap（重复会被静默覆盖），设备删除按 id 全量匹配，
+    /// 设备名参与模板展开点位 ID。这些是运行期静默覆盖/丢数据来源，必须与体检同口径
+    /// 进入启动/保存门禁（其余历史兼容项仍只在只读体检中提示）。
+    fn validate_global_identity(&self) -> Vec<String> {
+        let mut errs = Vec::new();
+        let mut ports: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for (i, b) in self.buses.iter().enumerate() {
+            let port = b.port_name.trim();
+            if port.is_empty() {
+                continue;
+            }
+            if let Some(&first) = ports.get(port) {
+                errs.push(format!(
+                    "buses[{i}].port_name \"{port}\" 与 buses[{first}] 重复：运行时按 port_name 建表会静默覆盖其中一条"
+                ));
+            } else {
+                ports.insert(port, i);
+            }
+        }
+        if let Some(devices) = &self.devices {
+            let mut ids: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+            let mut names: std::collections::HashMap<&str, usize> =
+                std::collections::HashMap::new();
+            for (i, d) in devices.iter().enumerate() {
+                let id = d.id.trim();
+                if !id.is_empty() {
+                    if let Some(&first) = ids.get(id) {
+                        errs.push(format!(
+                            "devices[{i}].id \"{id}\" 与 devices[{first}] 重复：删除/更新按 id 匹配会误伤另一台设备"
+                        ));
+                    } else {
+                        ids.insert(id, i);
+                    }
+                }
+                let name = d.name.trim();
+                if !name.is_empty() {
+                    if let Some(&first) = names.get(name) {
+                        errs.push(format!(
+                            "devices[{i}].name \"{name}\" 与 devices[{first}] 重复：模板展开的点位 ID 会冲突"
+                        ));
+                    } else {
+                        names.insert(name, i);
+                    }
+                }
             }
         }
         errs
@@ -420,6 +475,17 @@ impl GatewayConfig {
         // NTP 配置校验（self.ntp 为 Option<NtpConfig>）
         if let Some(ntp) = &self.ntp {
             if !ntp.server.is_empty() {
+                if ntp.server.trim().is_empty()
+                    || ntp
+                        .server
+                        .chars()
+                        .any(|c| c.is_whitespace() || c.is_control())
+                {
+                    errs.push(format!(
+                        "ntp.server 不能为纯空白或包含空白/控制字符，当前 \"{}\"",
+                        ntp.server
+                    ));
+                }
                 if ntp.server.len() > 256 {
                     errs.push(format!(
                         "ntp.server 长度 {} 超过 256 字符",
@@ -534,7 +600,9 @@ impl GatewayConfig {
             // 表计点位（DLT645/CJT188）DI 与通信地址必须配置完整且格式合法：
             // 旧实现只在模板展开点位检查非空 DI，手工点位缺 DI / 地址非数字要等到
             // 运行期建帧才报错，且非法 hex/位数被静默丢弃字符后读错 DI。
-            if super::meter_di::is_meter_protocol(&p.protocol) {
+            // 停用点位不参与采集，表计 DI/地址门禁只约束启用点位（存量坏点位
+            // 可先停用保留，不影响网关启动与保存）。
+            if p.enabled && super::meter_di::is_meter_protocol(&p.protocol) {
                 let cjt_len = if p.protocol.eq_ignore_ascii_case("cjt188") {
                     let variant = self
                         .buses
@@ -751,6 +819,7 @@ pub fn validate_expanded_points(
     points: &[PointConfig],
     manual_count: usize,
     mqtt: &MqttConfig,
+    buses: &[BusConfig],
 ) -> Vec<String> {
     let mut errs: Vec<String> = Vec::new();
 
@@ -813,10 +882,22 @@ pub fn validate_expanded_points(
                     "point '{}' 缺少 data_id（来自设备模板）：{} 需要数据标识寻址",
                     p.id, p.protocol
                 ));
-            } else if let Some(msg) =
-                super::meter_di::meter_data_id_format_error(&p.protocol, raw, None)
-            {
-                errs.push(format!("point '{}' {}（来自设备模板）", p.id, msg));
+            } else {
+                let cjt_di_len = if proto_lc == "cjt188" {
+                    buses
+                        .iter()
+                        .find(|b| b.port_name.trim() == p.bus.trim())
+                        .map(|b| {
+                            super::meter_di::cjt188_di_digits_len(b.effective_variant().as_deref())
+                        })
+                } else {
+                    None
+                };
+                if let Some(msg) =
+                    super::meter_di::meter_data_id_format_error(&p.protocol, raw, cjt_di_len)
+                {
+                    errs.push(format!("point '{}' {}（来自设备模板）", p.id, msg));
+                }
             }
         }
         if uses_numeric_decode(&p.protocol) {
@@ -902,6 +983,19 @@ pub fn validate_expanded_points(
     }
 
     errs
+}
+
+/// 展开后点位的跨源重复寻址校验（手工点位 ↔ 模板展开点位 / 展开点位之间）。
+///
+/// 仅检查涉及展开点位（下标 >= `manual_count`）的重复命中；纯手工点位重复仍由配置体检
+/// 报告（其中表计历史重复 DI 按既有策略不阻断启动）。模板资料里的重复默认地址/DI
+/// 已在模板校验拦过一次，但 `device.address_map` 覆盖可制造新的重复，必须在展开后补查。
+pub fn validate_expanded_addressing(points: &[PointConfig], manual_count: usize) -> Vec<String> {
+    super::report::point_dup_hits(points)
+        .into_iter()
+        .filter(|hit| hit.dup >= manual_count)
+        .map(|hit| format!("{}：{}（含设备模板展开）", hit.field, hit.message))
+        .collect()
 }
 
 /// F2：采集配置校验统一入口（合并总线 / 点位 / 校验三处入口）。

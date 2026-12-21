@@ -96,7 +96,20 @@ pub fn compile_rules(
 ) -> Vec<CompiledRule> {
     let devices = cfg.devices.clone().unwrap_or_default();
     let mut out = Vec::with_capacity(rules.len());
-    for r in rules {
+    for raw in rules {
+        // 配置校验侧按 trim 后值判定合法性；运行期同样先规范化，避免带首尾空白的
+        // dev/pt/cond 通过校验却在编译/命中时永远匹配不到配置的设备或测点。
+        let mut r = raw.clone();
+        r.dev = r.dev.trim().to_string();
+        r.pt = r.pt.trim().to_string();
+        r.cond = r.cond.trim().to_string();
+        r.en = r.en.trim().to_string();
+        r.action = r.action.trim().to_string();
+        r.level = r.level.trim().to_string();
+        r.hi = r.hi.trim().to_string();
+        r.lo = r.lo.trim().to_string();
+        r.hold = r.hold.trim().to_string();
+        let r = &r;
         let mut point_ids: Vec<String> = Vec::new();
         let mut device_ids: Vec<String> = vec![r.dev.clone()];
         let mut unit: Option<String> = None;
@@ -120,7 +133,7 @@ pub fn compile_rules(
                 && r.dev
                     .strip_prefix("__unbound__")
                     .is_some_and(|bus| p.bus == bus);
-            if r.cond == "offline" {
+            if r.cond.trim() == "offline" {
                 if by_device {
                     if let Some(id) = p.device_id.as_deref().filter(|s| !s.is_empty()) {
                         if !device_ids.iter().any(|x| x == id) {
@@ -143,7 +156,7 @@ pub fn compile_rules(
         device_ids.sort();
         device_ids.dedup();
         out.push(CompiledRule {
-            rule: r.clone(),
+            rule: r.clone(), // normalized clone above; keeps events/messages clean
             point_ids,
             device_ids,
             unit,
@@ -231,7 +244,7 @@ fn parse_num(s: &str) -> Option<f64> {
 }
 
 fn cond_text(r: &AlarmRuleConfig) -> String {
-    match r.cond.as_str() {
+    match r.cond.trim() {
         "gt" => format!("> {}", r.hi),
         "lt" => format!("< {}", r.lo),
         "out" => format!("超出 [{} , {}]", r.lo, r.hi),
@@ -243,7 +256,7 @@ fn cond_text(r: &AlarmRuleConfig) -> String {
 
 /// 评估单个样本命中结果（不修改状态）
 fn raw_hit(rule: &AlarmRuleConfig, value: f64) -> bool {
-    match rule.cond.as_str() {
+    match rule.cond.trim() {
         "gt" => parse_num(&rule.hi).is_some_and(|hi| value > hi),
         "lt" => parse_num(&rule.lo).is_some_and(|lo| value < lo),
         "out" => {
@@ -302,7 +315,7 @@ fn apply_state(
             let msg = format!(
                 "报警触发：{} · {}{} {}",
                 rule.name,
-                if rule.cond == "offline" {
+                if rule.cond.trim() == "offline" {
                     rule.dev.as_str()
                 } else {
                     rule.pt.as_str()
@@ -392,7 +405,7 @@ pub fn evaluate_datapoint_with_metrics(
         .iter()
         .filter(|c| {
             c.rule.en.trim() != "0"
-                && c.rule.cond != "offline"
+                && c.rule.cond.trim() != "offline"
                 && c.point_ids.iter().any(|id| id == &p.point_id)
         })
         .cloned()
@@ -400,7 +413,7 @@ pub fn evaluate_datapoint_with_metrics(
     let mut events = Vec::new();
     for c in matched {
         let rule = &c.rule;
-        let hit = if rule.cond == "change" {
+        let hit = if rule.cond.trim() == "change" {
             let prev = store.prev_values.insert(rule.id.clone(), (value, ts));
             let thr = parse_num(&rule.hi);
             match (prev, thr) {
@@ -444,7 +457,7 @@ pub fn evaluate_offline_with_metrics(
     let rules: Vec<CompiledRule> = store
         .rules
         .iter()
-        .filter(|c| c.rule.en.trim() != "0" && c.rule.cond == "offline")
+        .filter(|c| c.rule.en.trim() != "0" && c.rule.cond.trim() == "offline")
         .cloned()
         .collect();
     let mut events = Vec::new();
@@ -624,5 +637,34 @@ mod tests {
         let ev = evaluate_datapoint(&dp("p1", 120.0, 60_000));
         assert_eq!(ev.len(), 1);
         assert_eq!(ev[0].event, "trigger");
+    }
+
+    /// 校验侧 trim 放行的带空白字段，运行期必须同口径规范化，否则规则静默永不触发。
+    #[test]
+    fn whitespace_padded_rule_fields_are_normalized_and_trigger() {
+        let _guard = TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+        let mut gt = rule("r-ws", " gt ", "50", "");
+        gt.dev = "  dev1  ".into();
+        gt.pt = "  温度  ".into();
+        gt.en = " 1 ".into();
+        let cfg = GatewayConfig::default();
+        clear_runtime();
+        let compiled = compile_rules(&[gt.clone()], &[point("p1", "温度")], &cfg);
+        assert_eq!(compiled[0].point_ids, vec!["p1".to_string()]);
+        assert_eq!(compiled[0].rule.cond, "gt");
+        set_compiled_rules(compiled);
+        let ev = evaluate_datapoint(&dp("p1", 60.0, 1000));
+        assert_eq!(ev.len(), 1, "带空白的 gt 规则必须能触发");
+
+        // 离线规则同样规范化 dev/cond 后能命中设备
+        let mut offline = rule("r-off", " offline ", "", "");
+        offline.dev = " dev1 ".into();
+        offline.pt = String::new();
+        clear_runtime();
+        set_compiled_rules(compile_rules(&[offline], &[], &cfg));
+        let mut map = HashMap::new();
+        map.insert("dev1".to_string(), true);
+        let ev = evaluate_offline(&map, 1000);
+        assert_eq!(ev.len(), 1, "带空白的 offline 规则必须能触发");
     }
 }

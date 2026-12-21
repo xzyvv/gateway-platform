@@ -430,6 +430,37 @@ fn sanitize_legacy_strict_fields(cfg: &mut GatewayConfig) {
             }
         }
     }
+    // 存量表计手工点位：缺 DI / 地址非数字 / DI 格式非法在新门禁下会阻断整机启动
+    // （旧运行期仅该点位轮询报错，其余点位照常采集）。这里降级为停用并留痕，
+    // 新输入仍由 validate_all 严格拒绝，用户修正后可重新启用。
+    let cjt_variants: std::collections::HashMap<String, Option<String>> = cfg
+        .buses
+        .iter()
+        .map(|b| (b.port_name.trim().to_string(), b.variant.clone()))
+        .collect();
+    for p in cfg.points.iter_mut() {
+        if !p.enabled || !super::validate::is_meter_protocol(&p.protocol) {
+            continue;
+        }
+        let cjt_len = if p.protocol.eq_ignore_ascii_case("cjt188") {
+            Some(super::validate::cjt188_di_digits_len(
+                cjt_variants.get(p.bus.trim()).and_then(|v| v.as_deref()),
+            ))
+        } else {
+            None
+        };
+        if let Some(first) = super::validate::meter_point_addressing_errors(p, cjt_len)
+            .into_iter()
+            .next()
+        {
+            tracing::warn!(
+                "point '{}' 存量表计寻址配置非法（{}），已停用该点位加载；请手工修正后重新启用",
+                p.id,
+                first
+            );
+            p.enabled = false;
+        }
+    }
     if let Some(devices) = cfg.devices.as_mut() {
         for d in devices.iter_mut() {
             if crate::config::uses_numeric_decode(&d.protocol) {

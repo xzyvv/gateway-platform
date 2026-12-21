@@ -222,8 +222,14 @@ fn validate_expanded_point_set(
     points: &[PointConfig],
     manual_count: usize,
     mqtt: &gateway_core::config::MqttConfig,
+    buses: &[gateway_core::config::BusConfig],
 ) -> Result<(), ApiError> {
-    let errs = gateway_core::config::validate_expanded_points(points, manual_count, mqtt);
+    let mut errs =
+        gateway_core::config::validate_expanded_points(points, manual_count, mqtt, buses);
+    errs.extend(gateway_core::config::validate_expanded_addressing(
+        points,
+        manual_count,
+    ));
     let Some(first) = errs.first() else {
         return Ok(());
     };
@@ -605,7 +611,8 @@ async fn persist_then_apply_inner(
     let expanded = expand_points(state, &new);
     // 跨源（手工点位 + 模板展开）撞名与模板点位的周期/聚合规则同样会丢数，
     // validate_all 看不到模板库，须在此补拦。
-    if let Err(e) = validate_expanded_point_set(&expanded, new.points.len(), &new.mqtt) {
+    if let Err(e) = validate_expanded_point_set(&expanded, new.points.len(), &new.mqtt, &new.buses)
+    {
         record_reload_rejected(state, RejectBucket::Validate);
         return Err(e);
     }

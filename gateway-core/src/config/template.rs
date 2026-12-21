@@ -325,6 +325,32 @@ fn sanitize_legacy_template(t: &mut DeviceTemplate) {
             t.points.retain(|p| p.default_address.is_some());
         }
     }
+    // 存量表计模板点位 DI 缺失或格式非法：新校验会让整份模板被跳过、引用它的
+    // 设备展开失败导致整机起不来；按 Modbus 坏点位同策略丢弃并留痕。
+    if matches!(
+        t.protocol.to_ascii_lowercase().as_str(),
+        "dlt645" | "cjt188"
+    ) {
+        let is_valid_di = |p: &PointTemplate| -> bool {
+            let raw = p.data_id.as_deref().unwrap_or("");
+            crate::config::normalize_meter_data_id(Some(raw)).is_some()
+                && crate::config::meter_data_id_format_error(&t.protocol, raw, None).is_none()
+        };
+        let bad: Vec<String> = t
+            .points
+            .iter()
+            .filter(|p| !is_valid_di(p))
+            .map(|p| p.name.clone())
+            .collect();
+        if !bad.is_empty() {
+            tracing::warn!(
+                "template '{}' 存在 data_id 缺失或格式非法的表计点位 {:?}，已丢弃这些点位加载；请手工补全数据标识 DI",
+                tname,
+                bad
+            );
+            t.points.retain(is_valid_di);
+        }
+    }
 }
 
 /// 返回被改写的点位数（0 表示无需迁移）。
@@ -455,10 +481,14 @@ impl TemplateManager {
             tracing::debug!(dir = %dir.display(), "template dir not found, skipped");
             return Ok(());
         }
-        for entry in
-            fs::read_dir(dir).map_err(|e| GatewayError::Io(format!("read dir failed: {}", e)))?
-        {
-            let entry = entry.map_err(|e| GatewayError::Io(format!("read entry failed: {}", e)))?;
+        // 按文件名排序后再加载：同一模板名出现在多个文件时，覆盖顺序确定（后者按排序覆盖），
+        // 不随文件系统 read_dir 返回顺序漂移。
+        let mut entries: Vec<std::fs::DirEntry> = fs::read_dir(dir)
+            .map_err(|e| GatewayError::Io(format!("read dir failed: {}", e)))?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| GatewayError::Io(format!("read entry failed: {}", e)))?;
+        entries.sort_by_key(|e| e.file_name());
+        for entry in entries {
             let path = entry.path();
             if path.extension().and_then(|e| e.to_str()) == Some("json") {
                 match self.load_template(&path) {
@@ -532,12 +562,25 @@ impl TemplateManager {
     pub fn delete(&self, name: &str) -> GatewayResult<()> {
         let _guard = self.io_lock.lock();
         let was_builtin = self.is_builtin(name);
+        // 内置模板先持久化删除墓碑：墓碑写失败时不动文件和内存，保持状态一致。
+        if was_builtin {
+            self.deleted_names.lock().insert(name.to_string());
+            if let Err(e) = self.persist_deleted_names() {
+                self.deleted_names.lock().remove(name);
+                return Err(e);
+            }
+        }
         // 清理新编码文件；旧 sanitize 命名的遗留文件只有在「内容确实属于当前模板」时
         // 才删除——否则 A/B 的 legacy 路径 A_B.json 可能是另一个模板 A_B 的真实文件。
         let new_path = self.template_file_path(name);
         if new_path.exists() {
-            fs::remove_file(&new_path)
-                .map_err(|e| GatewayError::Io(format!("delete template failed: {}", e)))?;
+            if let Err(e) = fs::remove_file(&new_path) {
+                if was_builtin {
+                    self.deleted_names.lock().remove(name);
+                    let _ = self.persist_deleted_names();
+                }
+                return Err(GatewayError::Io(format!("delete template failed: {}", e)));
+            }
         }
         let legacy_path = self.legacy_template_file_path(name);
         if legacy_path != new_path && self.legacy_file_is(&legacy_path, name) {
@@ -552,8 +595,6 @@ impl TemplateManager {
         self.templates.lock().remove(name);
         if was_builtin {
             self.builtin_names.lock().remove(name);
-            self.deleted_names.lock().insert(name.to_string());
-            self.persist_deleted_names()?;
         }
         Ok(())
     }
@@ -588,6 +629,8 @@ impl TemplateManager {
 
     /// 保存自定义模板
     pub fn save_custom(&self, mut template: DeviceTemplate) -> GatewayResult<()> {
+        // 模板名统一 trim：避免保存出带首尾空白、设备引用/体检 trim 后匹配不一致的名字。
+        template.name = template.name.trim().to_string();
         // 与加载侧同一条规范化：避免别名再次写回磁盘
         normalize_data_types(&mut template);
         validate_template(&template)?;
@@ -639,9 +682,14 @@ impl TemplateManager {
     // 但保留 MAX_TEMPLATE_DEPTH 常量供未来 template 引用 template 时使用，
     // 防止恶意构造的循环引用导致栈溢出。
     pub fn expand_device(&self, device: &DeviceConfig) -> GatewayResult<Vec<PointConfig>> {
-        let template = self.get(&device.template).ok_or_else(|| {
-            GatewayError::NotFound(format!("template not found: {}", device.template))
-        })?;
+        // 与体检/保存口径一致：设备模板名允许首尾空白但按 trim 后名称查找；
+        // 兼容存量带空白的模板名时再回退精确匹配。
+        let template = self
+            .get(device.template.trim())
+            .or_else(|| self.get(&device.template))
+            .ok_or_else(|| {
+                GatewayError::NotFound(format!("template not found: {}", device.template))
+            })?;
         // 模板展开点位使用 device.protocol，而模板点位的寻址字段（Modbus default_address /
         // 表计 data_id / data_type）是按 template.protocol 定义的。协议不一致时展开点位会
         // 缺少本协议必需字段（如 Modbus 的 address_num 为空 → 静默读 0 号寄存器）。

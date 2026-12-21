@@ -107,7 +107,13 @@ impl WebConfig {
             ));
         }
         // 启动时 bootstrap 按 SocketAddr 解析 listen_addr，畸形值会阻断重启，保存前先拦。
-        if self
+        // 首尾空白单独拒绝：否则校验 trim 后放行、启动/旧版解析不 trim 导致重启失败。
+        if self.listen_addr != self.listen_addr.trim() {
+            errors.push(format!(
+                "web.listen_addr 不能带首尾空白，当前 \"{}\"",
+                self.listen_addr
+            ));
+        } else if self
             .listen_addr
             .trim()
             .parse::<std::net::SocketAddr>()
@@ -320,6 +326,12 @@ mod tests {
                 .iter()
                 .any(|e| e.contains("listen_addr")),
             "畸形 listen_addr 必须被拒"
+        );
+
+        cfg.listen_addr = " 127.0.0.1:8080 ".into();
+        assert!(
+            cfg.config_errors().iter().any(|e| e.contains("首尾空白")),
+            "带首尾空白的 listen_addr 必须被拒（旧启动解析不会 trim）"
         );
     }
 

@@ -909,3 +909,45 @@ fn legacy_strict_fields_are_sanitized_on_load() {
     sanitize_legacy_strict_fields(&mut cfg0);
     assert_eq!(cfg0.points[0].aggregation.as_ref().unwrap().window, 1);
 }
+
+/// 存量表计手工点位缺 DI / 地址非法：加载兜底为停用并留痕，不能阻断整机升级启动。
+#[test]
+fn legacy_meter_points_with_invalid_addressing_are_disabled_on_load() {
+    let mut cfg = GatewayConfig {
+        points: vec![
+            crate::config::PointConfig {
+                id: "dlt-bad".to_string(),
+                bus: "b1".to_string(),
+                protocol: "dlt645".to_string(),
+                address: "12A".to_string(),
+                interval: 10,
+                ..Default::default()
+            },
+            crate::config::PointConfig {
+                id: "cjt-bad-di".to_string(),
+                bus: "b1".to_string(),
+                protocol: "cjt188".to_string(),
+                address: "12345678901234".to_string(),
+                data_id: Some("0001".to_string()),
+                interval: 10,
+                ..Default::default()
+            },
+            crate::config::PointConfig {
+                id: "dlt-ok".to_string(),
+                bus: "b1".to_string(),
+                protocol: "dlt645".to_string(),
+                address: "123456789012".to_string(),
+                data_id: Some("00010000".to_string()),
+                interval: 10,
+                ..Default::default()
+            },
+        ],
+        ..GatewayConfig::default()
+    };
+    sanitize_legacy_strict_fields(&mut cfg);
+    assert!(!cfg.points[0].enabled, "地址非法存量点应降级停用");
+    assert!(!cfg.points[1].enabled, "DI 长度不符存量点应降级停用");
+    assert!(cfg.points[2].enabled, "合法存量点不得被停用");
+    cfg.validate_all()
+        .expect("兜底停用后存量配置应能通过 validate_all 启动");
+}

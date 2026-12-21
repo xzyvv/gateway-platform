@@ -225,6 +225,15 @@ pub(crate) fn validate_tcp_addr(addr: &str) -> Result<(), ValidationError> {
         }
     };
     let port_ok = port.parse::<u16>().map(|p| p != 0).unwrap_or(false);
+    if endpoint
+        .chars()
+        .any(|c| c.is_whitespace() || c.is_control())
+    {
+        let mut err = ValidationError::new("invalid_tcp_addr");
+        err.message =
+            Some(format!("tcp_addr '{}' 不能包含空白或控制字符，应为 host:port", addr).into());
+        return Err(err);
+    }
     if host.trim().is_empty() || !port_ok {
         let mut err = ValidationError::new("invalid_tcp_addr");
         err.message =
@@ -453,5 +462,11 @@ mod tcp_addr_tests {
     #[test]
     fn empty_host_is_rejected() {
         assert!(validate_tcp_addr(":502").is_err());
+    }
+
+    #[test]
+    fn whitespace_or_control_chars_are_rejected() {
+        assert!(validate_tcp_addr("bad host:502").is_err());
+        assert!(validate_tcp_addr("bad\thost:502").is_err());
     }
 }

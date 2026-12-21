@@ -270,17 +270,33 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                 }
                 // tls/auth 是枚举标签：映射阶段按标签判定是否加密/加凭据，
                 // 未知或大小写变体若放行会静默降级为明文连接 / 不认证（fail-open）。
-                let tls_label = opt_str(t, "MQTT", "tls").trim();
-                if !mqtt_tls_label_allowed(tls_label) {
+                // 校验拒绝首尾空白，映射侧同样 trim，避免双口径。
+                let raw_tls = opt_str(t, "MQTT", "tls");
+                let tls_label = raw_tls.trim();
+                if raw_tls != tls_label {
+                    errors.push(format!("{tag} 的 MQTT tls 不能带首尾空白"));
+                } else if !mqtt_tls_label_allowed(tls_label) {
                     errors.push(format!(
                         "{tag} 的 MQTT tls 取值非法：\"{tls_label}\"（仅支持 不加密 / TLS 系列标签）"
                     ));
                 }
-                let auth = opt_str(t, "MQTT", "auth").trim();
-                if !matches!(auth, "" | "不认证" | "匿名" | "用户名 / 密码") {
+                let raw_auth = opt_str(t, "MQTT", "auth");
+                let auth = raw_auth.trim();
+                if raw_auth != auth {
+                    errors.push(format!("{tag} 的 MQTT auth 不能带首尾空白"));
+                } else if !matches!(auth, "" | "不认证" | "匿名" | "用户名 / 密码") {
                     errors.push(format!(
                         "{tag} 的 MQTT auth 取值非法：\"{auth}\"（仅支持 不认证/匿名/用户名 / 密码）"
                     ));
+                }
+                if auth == "用户名 / 密码" {
+                    let user = opt_str(t, "MQTT", "user");
+                    let pass = opt_str(t, "MQTT", "pass");
+                    if user.trim().is_empty() || pass.trim().is_empty() {
+                        errors.push(format!(
+                            "{tag} 的 MQTT 用户名/密码认证必须同时填写非空的 user 与 pass"
+                        ));
+                    }
                 }
             } else {
                 let path = t
@@ -292,32 +308,44 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                 if !path.starts_with('/') {
                     errors.push(format!("{tag} 启用时 Webhook 回调路径必须以 / 开头"));
                 }
-                // Basic 认证令牌缺冒号时 apply_effective_north_targets 会静默不加
+                // Basic/Token 令牌缺失时 apply_effective_north_targets 会静默不加
                 // Authorization 头，目标看似启用实际裸奔，必须在这里明确拒绝。
-                let auth = t
+                let raw_auth = t
                     .opts
                     .get("Webhook")
                     .and_then(|o| o.get("auth"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
+                let auth = raw_auth.trim();
+                if raw_auth != auth {
+                    errors.push(format!("{tag} 的 Webhook auth 不能带首尾空白"));
+                } else if !matches!(auth, "" | "匿名" | "无认证" | "不认证" | "Token" | "Basic")
+                {
+                    errors.push(format!(
+                        "{tag} 的 Webhook auth 取值非法：\"{auth}\"（仅支持 匿名/Token/Basic）"
+                    ));
+                }
                 let token = t
                     .opts
                     .get("Webhook")
                     .and_then(|o| o.get("token"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                if auth == "Basic" && !token.contains(':') {
-                    errors.push(format!(
-                        "{tag} 的 Webhook Basic 认证令牌格式应为 用户名:密码（当前缺少冒号）"
-                    ));
+                if auth == "Basic" {
+                    match token.split_once(':') {
+                        Some((u, p)) if !u.trim().is_empty() && !p.is_empty() => {}
+                        _ => errors.push(format!(
+                            "{tag} 的 Webhook Basic 认证令牌格式应为 非空的 用户名:密码"
+                        )),
+                    }
+                } else if auth == "Token" && token.trim().is_empty() {
+                    errors.push(format!("{tag} 的 Webhook Token 认证必须填写非空的 token"));
                 }
-                if !matches!(auth, "" | "匿名" | "无认证" | "不认证" | "Token" | "Basic") {
-                    errors.push(format!(
-                        "{tag} 的 Webhook auth 取值非法：\"{auth}\"（仅支持 匿名/Token/Basic）"
-                    ));
-                }
-                let tls_label = opt_str(t, "Webhook", "tls").trim();
-                if !webhook_tls_label_allowed(tls_label) {
+                let raw_tls = opt_str(t, "Webhook", "tls");
+                let tls_label = raw_tls.trim();
+                if raw_tls != tls_label {
+                    errors.push(format!("{tag} 的 Webhook tls 不能带首尾空白"));
+                } else if !webhook_tls_label_allowed(tls_label) {
                     errors.push(format!(
                         "{tag} 的 Webhook tls 取值非法：\"{tls_label}\"（仅支持 HTTP（不加密） / HTTPS 系列标签）"
                     ));
@@ -422,6 +450,21 @@ pub fn validate_north_presets(presets: &[NorthPresetConfig]) -> Vec<String> {
         }
         if p.proto != "MQTT" && p.proto != "Webhook" {
             errors.push(format!("{tag}.proto 必须是 MQTT 或 Webhook"));
+        }
+        if !p.opts.is_object() && !p.opts.is_null() {
+            errors.push(format!("{tag}.opts 必须是 JSON 对象"));
+        }
+        if !p.send.is_object() && !p.send.is_null() {
+            errors.push(format!("{tag}.send 必须是 JSON 对象"));
+        }
+        let host = p.host.trim();
+        if !host.is_empty() {
+            if let Err(msg) = validate_target_host(host) {
+                errors.push(format!("{tag}.host {msg}"));
+            }
+        }
+        if !p.port.trim().is_empty() && !valid_port(&p.port) {
+            errors.push(format!("{tag}.port 必须是 1~65535 的端口号"));
         }
     }
     errors
@@ -568,7 +611,9 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
     // ===== MQTT =====
     match mqtt_target {
         Some(t) => {
-            let tls_label = opt_str(t, "MQTT", "tls");
+            // 映射侧同样 trim：即使调用方绕过校验直接映射，也不会因首尾空白
+            // 把 TLS 降级成明文或把认证方式当成未知而匿名连接。
+            let tls_label = opt_str(t, "MQTT", "tls").trim();
             let tls_on = tls_label.contains("TLS");
             let port = t.port.trim();
             let scheme = if tls_on { "mqtts" } else { "tcp" };
@@ -596,7 +641,7 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
             }
             .filter(|v| *v > 0);
             cfg.mqtt.keep_alive = keep_alive;
-            let auth = opt_str(t, "MQTT", "auth");
+            let auth = opt_str(t, "MQTT", "auth").trim();
             if auth == "用户名 / 密码" {
                 let user = opt_str(t, "MQTT", "user").trim();
                 let pass = opt_str(t, "MQTT", "pass");
@@ -636,7 +681,7 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
                     format!("/{p}")
                 }
             };
-            let tls_label = opt_str(t, "Webhook", "tls");
+            let tls_label = opt_str(t, "Webhook", "tls").trim();
             let https = tls_label.starts_with("HTTPS");
             let scheme = if https { "https" } else { "http" };
             let port = t.port.trim();
@@ -656,7 +701,7 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
                 }
             }
             let token = opt_str(t, "Webhook", "token").trim();
-            let auth = opt_str(t, "Webhook", "auth");
+            let auth = opt_str(t, "Webhook", "auth").trim();
             if auth == "Basic" && token.contains(':') {
                 headers.insert("Authorization".to_string(), format!("Basic {}", b64(token)));
             } else if auth == "Token" && !token.is_empty() {
@@ -1142,6 +1187,105 @@ t/3"}});
                 .iter()
                 .any(|e| e.contains("header")),
             "非法 header 行必须校验报错"
+        );
+    }
+
+    /// 枚举标签带首尾空白：校验必须拒绝；即使绕过校验直接映射，映射侧也按 trim 处理，
+    /// 不能把 HTTPS 降级成 HTTP 或把用户名认证降级成匿名。
+    #[test]
+    fn padded_enum_labels_are_rejected_and_mapping_never_downgrades() {
+        let mut m = target("padded-mqtt", "MQTT", true);
+        m.opts = serde_json::json!({"MQTT": {
+            "topic": "factory/data",
+            "auth": "用户名 / 密码 ",
+            "user": "u",
+            "pass": "p",
+            "tls": "不加密"
+        }});
+        let errs = validate_north_targets(&[m.clone()]);
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("首尾空白") && e.contains("auth")),
+            "带空白的 MQTT auth 必须被拒: {errs:?}"
+        );
+
+        let mut w = target("padded-wh", "Webhook", true);
+        w.opts = serde_json::json!({"Webhook": {
+            "path": "/hook",
+            "auth": "Token",
+            "token": "tok",
+            "tls": " HTTPS "
+        }});
+        let errs = validate_north_targets(&[w.clone()]);
+        assert!(
+            errs.iter()
+                .any(|e| e.contains("首尾空白") && e.contains("tls")),
+            "带空白的 Webhook tls 必须被拒: {errs:?}"
+        );
+
+        // 绕过校验直接映射时（防御层），带空白的标签仍正确识别 TLS/认证
+        m.opts["MQTT"]["tls"] = serde_json::json!(" TLS ");
+        let mut cfg = GatewayConfig {
+            north_targets: vec![m, w],
+            ..Default::default()
+        };
+        apply_effective_north_targets(&mut cfg);
+        assert!(
+            cfg.mqtt.broker.starts_with("mqtts://"),
+            "{}",
+            cfg.mqtt.broker
+        );
+        assert_eq!(cfg.mqtt.username.as_deref(), Some("u"));
+        assert_eq!(cfg.mqtt.password.as_deref(), Some("p"));
+        let webhook = cfg.webhook.as_ref().expect("webhook mapped");
+        assert!(webhook.url.starts_with("https://"), "{}", webhook.url);
+        assert_eq!(
+            webhook.headers.get("Authorization").map(String::as_str),
+            Some("Bearer tok")
+        );
+    }
+
+    /// 选择认证方式但凭据为空/不全时必须配置期拒绝，不能静默匿名连接或裸奔。
+    #[test]
+    fn auth_modes_require_nonempty_credentials() {
+        let mut mqtt = target("m", "MQTT", true);
+        mqtt.opts = serde_json::json!({"MQTT": {
+            "topic": "factory/data",
+            "auth": "用户名 / 密码",
+            "user": "u",
+            "pass": "",
+            "tls": "不加密"
+        }});
+        let errs = validate_north_targets(&[mqtt]);
+        assert!(
+            errs.iter().any(|e| e.contains("user 与 pass")),
+            "MQTT 用户名认证缺密码必须被拒: {errs:?}"
+        );
+
+        let mut token = target("w1", "Webhook", true);
+        token.opts = serde_json::json!({"Webhook": {
+            "path": "/hook",
+            "auth": "Token",
+            "token": "   ",
+            "tls": "HTTP（不加密）"
+        }});
+        let errs = validate_north_targets(&[token]);
+        assert!(
+            errs.iter().any(|e| e.contains("Token")),
+            "Webhook Token 认证空令牌必须被拒: {errs:?}"
+        );
+
+        let mut basic = target("w2", "Webhook", true);
+        basic.opts = serde_json::json!({"Webhook": {
+            "path": "/hook",
+            "auth": "Basic",
+            "token": ":",
+            "tls": "HTTP（不加密）"
+        }});
+        let errs = validate_north_targets(&[basic]);
+        assert!(
+            errs.iter().any(|e| e.contains("Basic")),
+            "Webhook Basic 空用户名/密码必须被拒: {errs:?}"
         );
     }
 }

@@ -15,8 +15,10 @@ mod meter_di;
 mod report;
 
 pub use gate::{
-    validate_collection_config, validate_expanded_points, validate_virtual_point_id_collisions,
+    validate_collection_config, validate_expanded_addressing, validate_expanded_points,
+    validate_virtual_point_id_collisions,
 };
+pub(crate) use meter_di::{cjt188_di_digits_len, is_meter_protocol, meter_point_addressing_errors};
 pub use meter_di::{
     find_data_id_conflict, find_increased_data_id_conflicts, increased_data_id_keys,
     meter_addressing_changed, meter_data_id_format_error, modbus_addressing_key,

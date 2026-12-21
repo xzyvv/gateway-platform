@@ -630,21 +630,35 @@ fn report_warns_point_protocol_mismatch_and_expanded_ratio_unit() {
     );
 }
 
-/// 报警规则 dev 带首尾空白时应先 trim 再匹配设备，不能误报设备不存在。
+/// 报警规则 dev/pt 带首尾空白时应先 trim 再匹配，报告与运行期同口径，不能误报或静默失效。
 #[test]
 fn alarm_rule_dev_is_trimmed_before_matching() {
     let mut cfg = base();
-    cfg.alarm_rules = vec![crate::config::AlarmRuleConfig {
-        id: "r1".into(),
-        name: "r1".into(),
-        dev: "  设备A  ".into(),
-        pt: "".into(),
-        cond: "offline".into(),
-        ..Default::default()
-    }];
+    cfg.points[0].name = Some("温度".into());
+    cfg.alarm_rules = vec![
+        crate::config::AlarmRuleConfig {
+            id: "r1".into(),
+            name: "r1".into(),
+            dev: "  设备A  ".into(),
+            pt: "".into(),
+            cond: "offline".into(),
+            ..Default::default()
+        },
+        crate::config::AlarmRuleConfig {
+            id: "r2".into(),
+            name: "r2".into(),
+            dev: " 设备A ".into(),
+            pt: " 温度 ".into(),
+            cond: " gt ".into(),
+            hi: "10".into(),
+            ..Default::default()
+        },
+    ];
     let issues = cfg.validate_report();
     assert!(
-        !issues.iter().any(|i| i.code == "alarm_rule_device_missing"),
-        "带空白的 dev 应 trim 后命中设备，不应误报: {issues:?}"
+        !issues
+            .iter()
+            .any(|i| i.code == "alarm_rule_device_missing" || i.code == "alarm_ref_missing"),
+        "带空白的 dev/pt 应 trim 后匹配，不应误报: {issues:?}"
     );
 }

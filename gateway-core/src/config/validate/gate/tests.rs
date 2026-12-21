@@ -524,7 +524,7 @@ fn tpl_point(id: &str, interval: u64) -> crate::config::PointConfig {
 fn expanded_points_reject_cross_source_duplicate_ids() {
     let pts = vec![tpl_point("dup", 5), tpl_point("dup", 5)];
     let mqtt = GatewayConfig::default().mqtt;
-    let errs = crate::config::validate_expanded_points(&pts, 1, &mqtt);
+    let errs = crate::config::validate_expanded_points(&pts, 1, &mqtt, &[]);
     assert!(
         errs.iter().any(|e| e.contains("重复") && e.contains("dup")),
         "必须报告跨源重复 id: {errs:?}"
@@ -545,7 +545,7 @@ fn expanded_points_check_template_cycle_and_snapshot_window() {
         window: 5,
         function: crate::engine::model::AggFn::Avg,
     });
-    let errs = crate::config::validate_expanded_points(&[p], 0, &mqtt);
+    let errs = crate::config::validate_expanded_points(&[p], 0, &mqtt, &[]);
     assert!(
         errs.iter().any(|e| e.contains("采集周期")),
         "模板点位周期 >= 北向周期必须报错: {errs:?}"
@@ -563,7 +563,7 @@ fn expanded_points_skip_already_validated_manual_range() {
     mqtt.enabled = true;
     mqtt.publish_interval = 10;
     let pts = vec![tpl_point("manual-ok", 5)];
-    let errs = crate::config::validate_expanded_points(&pts, 1, &mqtt);
+    let errs = crate::config::validate_expanded_points(&pts, 1, &mqtt, &[]);
     assert!(errs.is_empty(), "手工点位不应被重复校验: {errs:?}");
 }
 
@@ -735,7 +735,7 @@ fn expanded_points_validate_addressing_decode_and_formula_semantics() {
 
     let mut missing_addr = tpl_point("p-addr", 5);
     missing_addr.address_num = None;
-    let errs = crate::config::validate_expanded_points(&[missing_addr], 0, &mqtt);
+    let errs = crate::config::validate_expanded_points(&[missing_addr], 0, &mqtt, &[]);
     assert!(
         errs.iter().any(|e| e.contains("address_num")),
         "Modbus 展开点位缺 address_num 必须报错: {errs:?}"
@@ -743,33 +743,33 @@ fn expanded_points_validate_addressing_decode_and_formula_semantics() {
 
     let mut bad_type = tpl_point("p-dt", 5);
     bad_type.data_type = Some("bogus".into());
-    let errs = crate::config::validate_expanded_points(&[bad_type], 0, &mqtt);
+    let errs = crate::config::validate_expanded_points(&[bad_type], 0, &mqtt, &[]);
     assert!(errs.iter().any(|e| e.contains("data_type")), "{errs:?}");
 
     let mut bad_order = tpl_point("p-bo", 5);
     bad_order.byte_order = Some("WXYZ".into());
-    let errs = crate::config::validate_expanded_points(&[bad_order], 0, &mqtt);
+    let errs = crate::config::validate_expanded_points(&[bad_order], 0, &mqtt, &[]);
     assert!(errs.iter().any(|e| e.contains("byte_order")), "{errs:?}");
 
     let mut bad_fc = tpl_point("p-fc", 5);
     bad_fc.function_code = Some(99);
-    let errs = crate::config::validate_expanded_points(&[bad_fc], 0, &mqtt);
+    let errs = crate::config::validate_expanded_points(&[bad_fc], 0, &mqtt, &[]);
     assert!(errs.iter().any(|e| e.contains("function_code")), "{errs:?}");
 
     let mut bad_formula = tpl_point("p-f", 5);
     bad_formula.formula = Some("raw*".into());
-    let errs = crate::config::validate_expanded_points(&[bad_formula], 0, &mqtt);
+    let errs = crate::config::validate_expanded_points(&[bad_formula], 0, &mqtt, &[]);
     assert!(errs.iter().any(|e| e.contains("formula")), "{errs:?}");
 
     let mut meter = tpl_point("p-di", 5);
     meter.protocol = "dlt645".into();
     meter.data_id = Some("   ".into());
-    let errs = crate::config::validate_expanded_points(&[meter], 0, &mqtt);
+    let errs = crate::config::validate_expanded_points(&[meter], 0, &mqtt, &[]);
     assert!(errs.iter().any(|e| e.contains("data_id")), "{errs:?}");
 
     // 合法的模板展开点位不应有误报
     let ok = tpl_point("p-ok", 5);
-    assert!(crate::config::validate_expanded_points(&[ok], 0, &mqtt).is_empty());
+    assert!(crate::config::validate_expanded_points(&[ok], 0, &mqtt, &[]).is_empty());
 }
 
 /// 手工点位 formula 语法非法必须在保存/启动校验期拒绝。
@@ -927,7 +927,7 @@ fn aggregation_window_has_upper_bound() {
         ..Default::default()
     };
     expanded.enabled = true;
-    let errs = crate::config::validate_expanded_points(&[expanded], 0, &Default::default());
+    let errs = crate::config::validate_expanded_points(&[expanded], 0, &Default::default(), &[]);
     assert!(
         errs.iter().any(|e| e.contains("aggregation.window")),
         "展开点位超大聚合窗口必须被拒: {errs:?}"
@@ -1079,4 +1079,136 @@ fn device_required_fields_are_validated() {
         ..Default::default()
     };
     ok.validate_all().expect("合法表计设备应通过");
+}
+
+/// 全局标识唯一性进入共享门禁：重复总线端口（运行期 HashMap 覆盖）/设备 id/name。
+#[test]
+fn gate_rejects_duplicate_bus_ports_and_device_identity() {
+    let cfg = GatewayConfig {
+        buses: vec![
+            crate::config::BusConfig {
+                port_name: "b1".into(),
+                ..Default::default()
+            },
+            crate::config::BusConfig {
+                port_name: " b1 ".into(),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let errs = cfg.validate_all().expect_err("重复总线端口必须被拒");
+    assert!(
+        errs.iter().any(|e| e.contains("buses[1].port_name")),
+        "{errs:?}"
+    );
+
+    let mk_dev = |id: &str, name: &str| crate::config::DeviceConfig {
+        id: id.into(),
+        name: name.into(),
+        template: "t1".into(),
+        bus: "b1".into(),
+        protocol: "modbus".into(),
+        address: "1".into(),
+        slave_id: Some(1),
+        address_map: None,
+        interval: Some(5),
+        byte_order: None,
+        meter_type: None,
+        pt_ratio: None,
+        ct_ratio: None,
+    };
+    let dup_id = GatewayConfig {
+        devices: Some(vec![mk_dev("d1", "a"), mk_dev("d1", "b")]),
+        ..Default::default()
+    };
+    let errs = dup_id.validate_all().expect_err("重复设备 id 必须被拒");
+    assert!(errs.iter().any(|e| e.contains("devices[1].id")), "{errs:?}");
+
+    let dup_name = GatewayConfig {
+        devices: Some(vec![mk_dev("d1", "a"), mk_dev("d2", " a ")]),
+        ..Default::default()
+    };
+    let errs = dup_name.validate_all().expect_err("重复设备名必须被拒");
+    assert!(
+        errs.iter().any(|e| e.contains("devices[1].name")),
+        "{errs:?}"
+    );
+}
+
+/// 展开点位重复寻址（含 device.address_map 造成的覆盖）必须被展开校验拦截。
+#[test]
+fn expanded_points_reject_duplicate_addressing_including_address_map_override() {
+    let mut manual = tpl_point("manual", 5);
+    manual.address_num = Some(7);
+    manual.bus = "b1".into();
+    let mut expanded = tpl_point("tpl_p", 5);
+    expanded.address_num = Some(7);
+    expanded.bus = "b1".into();
+    let errs = crate::config::validate_expanded_addressing(&[manual, expanded], 1);
+    assert!(
+        errs.iter().any(|e| e.contains("重复")),
+        "跨源重复 Modbus 地址必须被拦: {errs:?}"
+    );
+
+    // 纯手工点位重复仍交给只读体检（历史重复策略不变）
+    let mut m1 = tpl_point("m1", 5);
+    m1.address_num = Some(9);
+    let mut m2 = tpl_point("m2", 5);
+    m2.address_num = Some(9);
+    assert!(
+        crate::config::validate_expanded_addressing(&[m1, m2], 2).is_empty(),
+        "纯手工重复不应在展开校验重复上报"
+    );
+}
+
+/// 展开模板的 CJT188 DI 长度按总线方言校验，不能放行到运行期每轮采集失败。
+#[test]
+fn expanded_cjt188_di_length_respects_bus_variant() {
+    let mut p = tpl_point("cjt", 5);
+    p.protocol = "cjt188".into();
+    p.data_id = Some("901F".into());
+    p.address_num = None;
+    p.bus = "b1".into();
+    let mqtt = GatewayConfig::default().mqtt;
+
+    let vendor7_bus = vec![crate::config::BusConfig {
+        port_name: "b1".into(),
+        protocol: "cjt188".into(),
+        ..Default::default()
+    }];
+    let errs =
+        crate::config::validate_expanded_points(std::slice::from_ref(&p), 0, &mqtt, &vendor7_bus);
+    assert!(
+        errs.iter().any(|e| e.contains("data_id")),
+        "内建方言(14 位)不接收 4 位 DI: {errs:?}"
+    );
+
+    let v2004_bus = vec![crate::config::BusConfig {
+        port_name: "b1".into(),
+        protocol: "cjt188".into(),
+        variant: Some("2004".into()),
+        ..Default::default()
+    }];
+    let errs =
+        crate::config::validate_expanded_points(std::slice::from_ref(&p), 0, &mqtt, &v2004_bus);
+    assert!(errs.is_empty(), "2004 方言应接受 4 位 DI: {errs:?}");
+}
+
+/// Telemetry 启用时端点/服务名/导出间隔必须通过语义校验。
+#[test]
+fn telemetry_is_validated_by_gate() {
+    let cfg = GatewayConfig {
+        telemetry: Some(crate::config::TelemetryConfig {
+            enabled: true,
+            otlp_endpoint: "bad-endpoint".into(),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let errs = cfg.validate_all().expect_err("非法 telemetry 端点必须被拒");
+    assert!(
+        errs.iter().any(|e| e.contains("telemetry.otlp_endpoint")),
+        "{errs:?}"
+    );
 }

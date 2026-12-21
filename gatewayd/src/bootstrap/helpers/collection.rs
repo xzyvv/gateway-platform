@@ -223,7 +223,16 @@ pub(crate) fn expand_config_points(
             }
         }
     }
-    let errors = gateway_core::config::validate_expanded_points(&all, manual_count, &config.mqtt);
+    let mut errors = gateway_core::config::validate_expanded_points(
+        &all,
+        manual_count,
+        &config.mqtt,
+        &config.buses,
+    );
+    errors.extend(gateway_core::config::validate_expanded_addressing(
+        &all,
+        manual_count,
+    ));
     if let Some(first) = errors.first() {
         return Err(anyhow::anyhow!(
             "expanded points validation failed: {}{}",

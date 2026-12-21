@@ -103,7 +103,7 @@ pub fn validate_alarm_rules(rules: &[AlarmRuleConfig]) -> Vec<String> {
         };
         if r.id.trim().is_empty() {
             errors.push(format!("{tag}.id 不能为空"));
-        } else if !seen.insert(r.id.as_str()) {
+        } else if !seen.insert(r.id.trim().to_string()) {
             errors.push(format!("{tag}.id 重复：规则 id 必须唯一"));
         }
         if r.name.trim().is_empty() {

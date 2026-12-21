@@ -134,6 +134,7 @@ pub(crate) fn start_web_server(
 )> {
     let web_addr: std::net::SocketAddr = web_cfg
         .listen_addr
+        .trim()
         .parse()
         .with_context(|| format!("invalid web listen_addr: {}", web_cfg.listen_addr))?;
     let state_for_web = app_state.clone();
