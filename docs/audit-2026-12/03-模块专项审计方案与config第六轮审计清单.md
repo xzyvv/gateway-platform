@@ -192,3 +192,14 @@
 | 跨模块回归复核（bus/scheduler/TOCTOU 取消、写语义、批量超时、重连/资源释放） | south 全链路 | 单测/回归全量通过，无新增 P0/P1 |
 
 > 说明：`south/` 4 轮专项审计完成，下一站为 `engine/queue/north` 2 轮。
+
+### engine/queue/north 第 1 轮（已完成）
+| 问题 | 位置 | 处理 |
+|---|---|---|
+| 后台任务退避 jitter 公式错误：实际只落在 `[0.75*base, base]`，永远取不到右侧 +25%；`base=1` 时有 50% 概率返回 0 导致退避失效立即重启 | `engine/supervision.rs` | 抽出纯函数 `jittered_delay_with_nanos`，修正为 `[max(1,0.75*base), base+0.25*base]`；秒/毫秒退避共用；回归用例验证区间边界与 `base=1` 不等于 0 |
+| `DataQueue::enqueue` 在 `flush_fallback` 失败时直接 `?` 返回，当前新批次被静默丢弃 | `queue/mod.rs` | flush 失败时把当前批次保留进 fallback 并同步降级指标；回归用例 `enqueue_retains_new_points_when_flush_fallback_fails` |
+
+### engine/queue/north 第 2 轮（已完成）
+| 问题 | 位置 | 处理 |
+|---|---|---|
+| MQTT outbox 重放时 `mark_replay_payload` 直接把带 1 字节压缩标志（0x00/0x01）的载荷当 JSON 解析，必然失败并原样返回，补传报文 `latest` 永远为 true | `north/payload.rs` | 按压缩标志分别解包：0x00 明文、0x01 gzip 解压→改 latest=false→重压，损坏封装原样返回；兼容裸 JSON；回归用例 `mark_replay_payload_handles_compression_flag_envelope` |

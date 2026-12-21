@@ -408,7 +408,32 @@ impl DataQueue {
         // 已退出 fallback：复位告警沿标记，下次进入时重新 WARN 一次
         self.fallback_warned
             .store(false, std::sync::atomic::Ordering::Relaxed);
-        self.flush_fallback().await?;
+        if let Err(e) = self.flush_fallback().await {
+            // flush 失败时已有旧缓冲被恢复；当前这批新点也必须保留进 fallback，
+            // 否则 `?` 直接返回会把本批数据静默丢弃（actor 退出/通道关闭场景）。
+            let (retained, dropped) = {
+                let mut buf = self.fallback_buffer.lock();
+                let mut no_bounce = 0u32;
+                push_into_fallback(&mut buf, FALLBACK_CAPACITY, points, &mut no_bounce)
+            };
+            if dropped > 0 {
+                self.metrics
+                    .lock()
+                    .queue_persist
+                    .persist_dropped
+                    .fetch_add(dropped as u64, std::sync::atomic::Ordering::Relaxed);
+            }
+            let depth = self.fallback_len();
+            sync_degraded_metrics(&self.metrics, depth, true);
+            tracing::warn!(
+                "enqueue after flush failure: retained {} points in fallback (dropped by priority={}, depth={}): {}",
+                retained,
+                dropped,
+                depth,
+                e
+            );
+            return Err(e);
+        }
         // DD-17：落库路径恢复，降级态归零（flush 成功后缓冲已清空）。
         sync_degraded_metrics(&self.metrics, 0, false);
         self.tx

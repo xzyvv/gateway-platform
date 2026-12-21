@@ -48,17 +48,28 @@ fn is_healthy_uptime(ran_for: Duration) -> bool {
 /// 同时 panic 后同步退避雪崩。jitter 来源 `SystemTime::now().subsec_nanos()`，
 /// 无需外部 rand 依赖。
 pub(crate) fn jittered_backoff_secs(base_secs: u64) -> u64 {
-    if base_secs == 0 {
+    jittered_delay_with_nanos(base_secs, now_nanos())
+}
+
+/// 纯函数：按 ±25% 抖动计算退避时长（秒或毫秒，单位由调用方决定）。
+///
+/// 旧实现把上限算成 `base - lo`，实际只落在 `[0.75*base, base]`，
+/// 且 `base=1` 时有一半概率返回 0（退避失效、立即重启）。这里修正为
+/// `[max(1, 0.75*base), base + 0.25*base]`，并保证 `base > 0` 时结果至少为 1。
+fn jittered_delay_with_nanos(base: u64, nanos: u32) -> u64 {
+    if base == 0 {
         return 0;
     }
-    let lo = base_secs.saturating_mul(3) / 4;
-    let hi = base_secs.saturating_sub(lo);
-    let jitter = std::time::SystemTime::now()
+    let lo = (base.saturating_mul(3) / 4).max(1);
+    let hi = base.saturating_add(base / 4);
+    lo + (nanos as u64) % (hi - lo + 1)
+}
+
+fn now_nanos() -> u32 {
+    std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.subsec_nanos() as u64)
+        .map(|d| d.subsec_nanos())
         .unwrap_or(0)
-        % (hi + 1);
-    lo + jitter
 }
 
 /// 启动一个受监管的后台任务：panic 后自动重启（指数退避 1s→2s→…→30s）。
@@ -279,11 +290,19 @@ mod tests {
             let v = jittered_backoff_secs(4);
             assert!((3..=5).contains(&v), "jitter(4)={} 应在 [3, 5]", v);
         }
-        // base=1 区间 [0..=1]（0..=1 即 floor/ceil）
+        // base=1 时退避不得退化为 0（旧实现有一半概率 sleep 0 秒，退避失效）
         for _ in 0..20 {
             let v = jittered_backoff_secs(1);
-            assert!((0..=1).contains(&v), "jitter(1)={} 应在 [0, 1]", v);
+            assert_eq!(v, 1, "jitter(1) 必须保持至少 1 秒退避");
         }
+        // 确定性验证完整区间边界：旧实现上界只到 base，永远取不到右侧 25%
+        use super::jittered_delay_with_nanos;
+        assert_eq!(jittered_delay_with_nanos(8, 0), 6);
+        assert_eq!(jittered_delay_with_nanos(8, 4), 10);
+        assert_eq!(jittered_delay_with_nanos(4, 0), 3);
+        assert_eq!(jittered_delay_with_nanos(4, 2), 5);
+        assert_eq!(jittered_delay_with_nanos(1, 0), 1);
+        assert_eq!(jittered_delay_with_nanos(0, 123), 0);
     }
 }
 
@@ -340,18 +359,7 @@ where
                 ran_for_ms
             );
             // r34-SV4: 退避加 jitter（毫秒版，与 jittered_backoff_secs 一致）
-            let sleep_ms = if backoff_ms == 0 {
-                0
-            } else {
-                let lo = backoff_ms.saturating_mul(3) / 4;
-                let hi = backoff_ms.saturating_sub(lo);
-                let jitter = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .map(|d| d.subsec_nanos() as u64)
-                    .unwrap_or(0)
-                    % (hi + 1);
-                lo + jitter
-            };
+            let sleep_ms = jittered_delay_with_nanos(backoff_ms, now_nanos());
             tokio::time::sleep(Duration::from_millis(sleep_ms)).await;
             backoff_ms = backoff_ms.saturating_mul(2).min(max_backoff_ms);
         }

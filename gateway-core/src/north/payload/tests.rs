@@ -233,6 +233,41 @@ fn mark_replay_payload_sets_latest_false_without_adding_when_absent() {
     assert!(marked[0].get("latest").is_none());
 }
 
+/// 真实 outbox 里存的是带 1 字节压缩标志的载荷：0x00 明文 / 0x01 gzip。
+/// 重放标记必须兼容这两种封装，否则解析永远失败、latest 保持 true。
+#[test]
+fn mark_replay_payload_handles_compression_flag_envelope() {
+    let meta = meta_with_lookups();
+    let items = [input("dev1", "p1", 1.0, "good", "")];
+    let seq = AtomicU64::new(1);
+    let raw = build_payload(&items, &meta, &seq).unwrap();
+
+    // 0x00 明文
+    let mut plain = vec![0x00u8];
+    plain.extend_from_slice(&raw);
+    let marked = mark_replay_payload(&plain);
+    assert_eq!(marked.first(), Some(&0x00));
+    let v: serde_json::Value = serde_json::from_slice(&marked[1..]).unwrap();
+    assert_eq!(v[0]["latest"], false);
+
+    // 0x01 gzip
+    let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+    encoder.write_all(&raw).unwrap();
+    let compressed = encoder.finish().unwrap();
+    let mut gz = vec![0x01u8];
+    gz.extend_from_slice(&compressed);
+    let marked = mark_replay_payload(&gz);
+    assert_eq!(marked.first(), Some(&0x01));
+    let mut decoder = GzDecoder::new(&marked[1..]);
+    let mut decoded = Vec::new();
+    decoder.read_to_end(&mut decoded).unwrap();
+    let v: serde_json::Value = serde_json::from_slice(&decoded).unwrap();
+    assert_eq!(v[0]["latest"], false);
+
+    // 损坏的封装原样返回，不得 panic
+    assert_eq!(mark_replay_payload(&[0x01, 1, 2, 3]), vec![0x01, 1, 2, 3]);
+}
+
 // ===== P00 设备在线状态必须跟随本批质量 =====
 
 /// 设备整批离线（全部 Bad）时，合成的 P00 必须报离线，不能恒为 1。

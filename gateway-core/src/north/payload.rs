@@ -21,7 +21,12 @@
 //! 对应可读 ISO 时间 `sampleTs` / `sendTs` 各自受勾选控制。
 
 use std::collections::HashMap;
+use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
+
+use flate2::read::GzDecoder;
+use flate2::write::GzEncoder;
+use flate2::Compression;
 
 use chrono::{Local, TimeZone};
 
@@ -387,11 +392,54 @@ pub(crate) fn mark_replay_payload(payload: &[u8]) -> Vec<u8> {
             _ => {}
         }
     }
-    let Ok(mut value) = serde_json::from_slice::<serde_json::Value>(payload) else {
-        return payload.to_vec();
-    };
-    set_latest_false(&mut value);
-    serde_json::to_vec(&value).unwrap_or_else(|_| payload.to_vec())
+    fn update_json(body: &[u8]) -> Option<Vec<u8>> {
+        let mut value = serde_json::from_slice::<serde_json::Value>(body).ok()?;
+        set_latest_false(&mut value);
+        serde_json::to_vec(&value).ok()
+    }
+
+    // MQTT 发布载荷带 1 字节压缩标志：0x00=明文 JSON，0x01=gzip。
+    // outbox 持久化的正是带标志的载荷，旧实现直接把整段（含标志字节）当 JSON
+    // 解析必然失败并原样返回，导致重放报文 latest 永远是 true。
+    if let Some((&flag, body)) = payload.split_first() {
+        match flag {
+            0x00 => {
+                if let Some(updated) = update_json(body) {
+                    let mut out = Vec::with_capacity(updated.len() + 1);
+                    out.push(0x00);
+                    out.extend_from_slice(&updated);
+                    return out;
+                }
+                return payload.to_vec();
+            }
+            0x01 => {
+                let mut decoder = GzDecoder::new(body);
+                let mut json = Vec::new();
+                if decoder.read_to_end(&mut json).is_err() {
+                    return payload.to_vec();
+                }
+                let Some(updated) = update_json(&json) else {
+                    return payload.to_vec();
+                };
+                let mut encoder = GzEncoder::new(Vec::new(), Compression::default());
+                if encoder.write_all(&updated).is_err() {
+                    return payload.to_vec();
+                }
+                match encoder.finish() {
+                    Ok(compressed) => {
+                        let mut out = Vec::with_capacity(compressed.len() + 1);
+                        out.push(0x01);
+                        out.extend_from_slice(&compressed);
+                        return out;
+                    }
+                    Err(_) => return payload.to_vec(),
+                }
+            }
+            _ => {}
+        }
+    }
+    // 兼容未带压缩标志的裸 JSON 载荷（历史数据 / 单元测试直调）。
+    update_json(payload).unwrap_or_else(|| payload.to_vec())
 }
 
 #[cfg(test)]

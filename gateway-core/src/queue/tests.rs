@@ -1182,6 +1182,44 @@ async fn p2_disk_full_recover_flushes_all_points_without_duplication() {
     assert_eq!(queue.len().await, 0, "ack 后不得留下幽灵行");
 }
 
+/// enqueue 在 flush_fallback 失败时不得丢掉当前新批次：
+/// 旧缓冲被恢复，当前点也必须进入 fallback，供后续同步冲刷落盘。
+#[tokio::test]
+async fn enqueue_retains_new_points_when_flush_fallback_fails() {
+    let queue = DataQueue::new_memory().unwrap();
+    queue.set_disk_ok(false);
+    queue.enqueue(vec![make_point("old", 1.0)]).await.unwrap();
+    assert_eq!(queue.fallback_len(), 1);
+    queue.set_disk_ok(true);
+
+    // 中止 queue actor，使 tx 关闭、flush_fallback 的 send 失败
+    queue._handle.abort();
+    for _ in 0..100 {
+        if queue.tx.is_closed() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    assert!(queue.tx.is_closed(), "queue actor 应已中止");
+
+    let res = queue.enqueue(vec![make_point("new", 2.0)]).await;
+    assert!(res.is_err(), "actor 已退出，enqueue 应返回错误");
+    assert_eq!(
+        queue.fallback_len(),
+        2,
+        "flush 失败时旧缓冲 + 当前新批次都必须保留"
+    );
+
+    // 同步冲刷可把两批都落盘，且顺序为旧批次在前
+    let inserted = queue.flush_fallback_sync().unwrap();
+    assert_eq!(inserted, 2);
+    assert_eq!(queue.fallback_len(), 0);
+    let rows = queue.storage.history_query("old", 0, i64::MAX, 10).unwrap();
+    assert_eq!(rows.len(), 1, "旧批次应保留");
+    let rows = queue.storage.history_query("new", 0, i64::MAX, 10).unwrap();
+    assert_eq!(rows.len(), 1, "flush 失败时当前批次不得丢失");
+}
+
 /// fallback 超容量时按优先级淘汰：低优先级（Bad / stale_count 高）先被踢，
 /// 高优先级保留。这里用小容量直接驱动 `push_into_fallback`，
 /// 避免为测 5000 上限而灌 5001 个点。
