@@ -106,9 +106,9 @@ function freePort() {
 }
 
 /** 极简 JSON GET：不依赖全局 fetch，兼容较老的 Node */
-function getJson(url, timeoutMs = 5_000) {
+function getJson(url, timeoutMs = 5_000, headers = {}) {
   return new Promise((resolve, reject) => {
-    const req = http.get(url, { timeout: timeoutMs }, (res) => {
+    const req = http.get(url, { timeout: timeoutMs, headers }, (res) => {
       let body = '';
       res.setEncoding('utf8');
       res.on('data', (chunk) => {
@@ -161,15 +161,19 @@ async function waitForLive(baseUrl, proc, errLog) {
 }
 
 /** 轮询 /api/history 直到断言成立，返回样本；超时返回 null */
-async function waitForSamples(baseUrl, predicate, errLog) {
+async function waitForSamples(baseUrl, token, predicate, errLog) {
   const deadline = Date.now() + COLLECT_TIMEOUT_MS;
   let lastItems = [];
+  let lastStatus = 0;
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
   while (Date.now() < deadline) {
     try {
       const { status, body } = await getJson(
         `${baseUrl}/api/history?point_id=${encodeURIComponent(POINT_ID)}&limit=50`,
         5_000,
+        headers,
       );
+      lastStatus = status;
       if (status === 200) {
         lastItems = extractItems(body);
         if (predicate(lastItems)) return lastItems;
@@ -180,7 +184,7 @@ async function waitForSamples(baseUrl, predicate, errLog) {
     await sleep(500);
   }
   if (lastItems.length === 0) {
-    fail(`${COLLECT_TIMEOUT_MS / 1000}s 内 /api/history 未返回任何样本（采集链路未打通）\n--- 主进程日志 ---\n${tail(errLog)}`);
+    fail(`${COLLECT_TIMEOUT_MS / 1000}s 内 /api/history 未返回任何样本（采集链路未打通，最后 HTTP=${lastStatus}）\n--- 主进程日志 ---\n${tail(errLog)}`);
   }
   return null;
 }
@@ -244,6 +248,9 @@ async function runPass({ label, binary, slave, mutate, predicate, expectText }) 
   for (const name of PATH_ENV_VARS) delete childEnv[name];
   // 配置路径白名单要求配置文件位于子进程 cwd 之下，故 cwd 必须是临时目录
   childEnv.GATEWAY_CONFIG_PATH = configPath;
+  // 模板库显式指向仓库模板目录（临时 cwd 下没有 ./templates，否则启动日志报 ERROR 且无法套模板）
+  childEnv.GATEWAY_TEMPLATE_BUILTIN = path.join(REPO_ROOT, 'templates', 'builtin');
+  childEnv.GATEWAY_TEMPLATE_CUSTOM = path.join(REPO_ROOT, 'templates', 'custom');
 
   const outFd = fs.openSync(outLog, 'a');
   const errFd = fs.openSync(errLog, 'a');
@@ -262,7 +269,8 @@ async function runPass({ label, binary, slave, mutate, predicate, expectText }) 
     await waitForLive(baseUrl, proc, errLog);
     log(`${label}：/health/live 已就绪，等待采集入队`);
 
-    const items = await waitForSamples(baseUrl, predicate, errLog);
+    // 历史接口属敏感读：即使 allow_anon_read=true 也要带 Bearer token
+    const items = await waitForSamples(baseUrl, cfg.web && cfg.web.api_token, predicate, errLog);
     if (items === null) {
       fail(`${label}：${COLLECT_TIMEOUT_MS / 1000}s 内未满足断言「${expectText}」\n--- 主进程日志 ---\n${tail(errLog)}`);
     }

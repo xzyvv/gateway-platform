@@ -108,7 +108,12 @@ try {
     $cfg.ntp = [pscustomobject]@{ server = "127.0.0.1"; sync_interval = 3600 }
     $cfg.webhook = $null
     $cfg.telemetry = $null
-    $cfg.license = $null
+    # license 在部分历史 config.json 中不存在，直接赋值会触发 PS5「找不到属性」异常
+    if ($null -ne $cfg.PSObject.Properties["license"]) {
+        $cfg.license = $null
+    } else {
+        $cfg | Add-Member -NotePropertyName "license" -NotePropertyValue $null -Force
+    }
     $cfg.self_heal = $null
     $token = -join (1..32 | ForEach-Object { "{0:x}" -f (Get-Random -Maximum 16) })
     $cfg.web = [pscustomobject]@{

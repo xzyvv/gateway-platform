@@ -73,6 +73,10 @@ export function startSlave(opts = {}) {
         port,
         address: `${host}:${port}`,
         stats,
+        /* 暴露寄存器数组供验收脚本在运行中改值（如验证报警触发/恢复、写入回读） */
+        holding,
+        input,
+        coils,
         close: () =>
           new Promise((done) => {
             server.close(() => done());
