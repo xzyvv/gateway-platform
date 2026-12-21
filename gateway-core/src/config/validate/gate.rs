@@ -170,6 +170,7 @@ impl GatewayConfig {
         errors.extend(self.queue.semantic_errors());
         errors.extend(self.logging.semantic_errors());
         errors.extend(crate::config::validate_alarm_rules(&self.alarm_rules));
+        errors.extend(self.validate_virtual_points());
         errors.extend(crate::config::validate_north_targets(&self.north_targets));
         errors.extend(crate::config::validate_north_presets(&self.north_presets));
         // `web` 是可省略分节，validator 0.18 无法对 `Option<T>` 做嵌套校验
@@ -188,6 +189,54 @@ impl GatewayConfig {
         } else {
             Err(errors)
         }
+    }
+
+    /// 虚拟点位配置校验：API 写路径已做公式编译，但手工编辑 `config.json`、整份
+    /// `POST /api/config`、版本回滚都会绕过它。这里补齐公式语法、id/name/unit/
+    /// decimals 与 id 唯一性（含与手工点位撞名），避免坏配置静默进入运行态。
+    fn validate_virtual_points(&self) -> Vec<String> {
+        let mut errs: Vec<String> = Vec::new();
+        let Some(vps) = &self.virtual_points else {
+            return errs;
+        };
+        let mut seen: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+        for (i, vp) in vps.iter().enumerate() {
+            if vp.id.trim().is_empty() {
+                errs.push(format!("virtual_points[{i}].id 不能为空"));
+            } else if let Some(first) = seen.insert(vp.id.as_str(), i) {
+                errs.push(format!(
+                    "virtual_points[{i}] id \"{}\" 与 virtual_points[{first}] 重复：虚拟点位 id 必须唯一",
+                    vp.id
+                ));
+            }
+            if vp.name.trim().is_empty() {
+                errs.push(format!("virtual_points[{i}] ({}) name 不能为空", vp.id));
+            }
+            if vp.formula.trim().is_empty() {
+                errs.push(format!("virtual_points[{i}] ({}) formula 不能为空", vp.id));
+            } else if let Err(e) = crate::pipeline::vformula::compile(&vp.formula) {
+                errs.push(format!(
+                    "virtual_points[{i}] ({}) formula '{}' 非法：{}",
+                    vp.id, vp.formula, e
+                ));
+            }
+            if let Err(msg) = crate::config::validate_unit(&vp.unit) {
+                errs.push(format!(
+                    "virtual_points[{i}] ({}) unit '{}' 非法：{}",
+                    vp.id, vp.unit, msg
+                ));
+            }
+            if vp.decimals > crate::config::MAX_VIRTUAL_POINT_DECIMALS {
+                errs.push(format!(
+                    "virtual_points[{i}] ({}) decimals {} 超出上限 {}",
+                    vp.id,
+                    vp.decimals,
+                    crate::config::MAX_VIRTUAL_POINT_DECIMALS
+                ));
+            }
+        }
+        errs.extend(validate_virtual_point_id_collisions(vps, &self.points));
+        errs
     }
 
     /// 点位 id 必须全局唯一：队列去重索引是 `(point_id, timestamp)`（不含 device_id），
@@ -473,7 +522,16 @@ impl GatewayConfig {
                 let v_lc = v.to_ascii_lowercase();
                 let allowed: &[&str] = match b.protocol.to_ascii_lowercase().as_str() {
                     "modbus" => &["rtu", "ascii"],
-                    "dlt645" => &["1997", "2007"],
+                    // 与协议注册表 variants / Dlt645Version::from_config 保持一致，
+                    // 1997 家族含 4 个子变体（地址字节序 × 数据是否 +0x33）。
+                    "dlt645" => &[
+                        "1997",
+                        "2007",
+                        "1997-addr-be-plain",
+                        "1997-addr-le-plain",
+                        "1997-addr-be-cipher",
+                        "1997-addr-le-cipher",
+                    ],
                     "cjt188" => &["2004", "2018"],
                     "mc" => &["3e", "4e", "1e"],
                     _ => &[],
@@ -588,6 +646,29 @@ impl GatewayConfig {
             Err(conflicts)
         }
     }
+}
+
+/// 虚拟点位 id 与物理点位（手工点位 / 模板展开点位）撞名校验。
+///
+/// 虚拟点位派生出的 `DataPoint` 与采集点位共用同一批 `point_id` 键进入队列/实时
+/// 总线/北向上报；撞名会在同批次互相覆盖或产生重复行。`validate_all` 只能比对
+/// `cfg.points`，模板展开点位需由保存/启动路径把展开结果传进来再查一次。
+pub fn validate_virtual_point_id_collisions(
+    virtual_points: &[crate::config::VirtualPoint],
+    physical_points: &[PointConfig],
+) -> Vec<String> {
+    let mut errs = Vec::new();
+    let physical: std::collections::HashSet<&str> =
+        physical_points.iter().map(|p| p.id.as_str()).collect();
+    for (i, vp) in virtual_points.iter().enumerate() {
+        if physical.contains(vp.id.as_str()) {
+            errs.push(format!(
+                "virtual_points[{i}] id \"{}\" 与物理点位 id 重复：虚拟点位与采集点位必须使用不同 id",
+                vp.id
+            ));
+        }
+    }
+    errs
 }
 
 /// 展开后点位的跨源校验：手工点位 + 设备模板展开点位。
@@ -711,6 +792,16 @@ pub fn validate_expanded_points(
                         p.id, fc, p.protocol, allowed
                     ));
                 }
+            }
+        }
+        if let Some(agg) = &p.aggregation {
+            if agg.window == 0 || agg.window > crate::config::MAX_AGGREGATION_WINDOW_SECS {
+                errs.push(format!(
+                    "point '{}' aggregation.window {} 超出范围 [1, {}]（来自设备模板）",
+                    p.id,
+                    agg.window,
+                    crate::config::MAX_AGGREGATION_WINDOW_SECS
+                ));
             }
         }
     }

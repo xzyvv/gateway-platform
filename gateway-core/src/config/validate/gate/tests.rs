@@ -792,3 +792,155 @@ fn alarm_rule_hold_has_upper_bound() {
     ok.hold = "60".into();
     assert!(crate::config::validate_alarm_rules(&[ok]).is_empty());
 }
+
+/// 总线 variant 白名单必须覆盖协议注册表暴露的全部 DLT645 子变体，
+/// 否则前端下拉选中的合法值会在保存时被配置门禁拒掉。
+#[test]
+fn dlt645_variant_accepts_all_registry_subvariants() {
+    for variant in [
+        "2007",
+        "1997",
+        "1997-addr-be-plain",
+        "1997-addr-le-plain",
+        "1997-addr-be-cipher",
+        "1997-addr-le-cipher",
+    ] {
+        let mut cfg = GatewayConfig::default();
+        cfg.buses.push(crate::config::BusConfig {
+            port_name: "bus1".to_string(),
+            protocol: "dlt645".to_string(),
+            variant: Some(variant.to_string()),
+            ..Default::default()
+        });
+        cfg.validate_all()
+            .unwrap_or_else(|e| panic!("DLT645 variant {variant} 应被接受: {e:?}"));
+    }
+
+    let mut cfg = GatewayConfig::default();
+    cfg.buses.push(crate::config::BusConfig {
+        port_name: "bus1".to_string(),
+        protocol: "dlt645".to_string(),
+        variant: Some("1997-addr-xx".to_string()),
+        ..Default::default()
+    });
+    assert!(cfg.validate_all().is_err(), "未注册的子变体仍应被拒绝");
+}
+
+/// 聚合窗口必须有上限：运行期按 window*1000 换算毫秒，超大值会溢出。
+#[test]
+fn aggregation_window_has_upper_bound() {
+    let mut cfg = GatewayConfig::default();
+    let mut p = point_with("modbus");
+    p.address_num = Some(0);
+    p.aggregation = Some(crate::config::AggregationConfig {
+        window: u64::MAX,
+        function: crate::engine::model::AggFn::Avg,
+    });
+    cfg.points.push(p);
+    let errs = cfg.validate_all().expect_err("超大聚合窗口必须被拒");
+    assert!(
+        errs.iter().any(|e| e.contains("aggregation.window")),
+        "错误应指明聚合窗口范围: {errs:?}"
+    );
+
+    // 模板展开点位也不能绕过上限
+    let mut expanded = crate::config::PointConfig {
+        id: "dev_pt".to_string(),
+        bus: "bus1".to_string(),
+        protocol: "modbus".to_string(),
+        address_num: Some(1),
+        interval: 10,
+        aggregation: Some(crate::config::AggregationConfig {
+            window: u64::MAX,
+            function: crate::engine::model::AggFn::Avg,
+        }),
+        ..Default::default()
+    };
+    expanded.enabled = true;
+    let errs = crate::config::validate_expanded_points(&[expanded], 0, &Default::default());
+    assert!(
+        errs.iter().any(|e| e.contains("aggregation.window")),
+        "展开点位超大聚合窗口必须被拒: {errs:?}"
+    );
+}
+
+fn vp(id: &str, formula: &str) -> crate::config::VirtualPoint {
+    crate::config::VirtualPoint {
+        id: id.to_string(),
+        name: format!("vp-{id}"),
+        device_id: None,
+        formula: formula.to_string(),
+        unit: String::new(),
+        decimals: 2,
+        enabled: true,
+        created_at: 0,
+    }
+}
+
+/// 虚拟点位在磁盘加载/整份配置保存路径也必须校验（此前仅 API 写路径 compile）。
+#[test]
+fn virtual_points_are_validated_by_gate() {
+    // 1. 非法公式
+    let cfg = GatewayConfig {
+        virtual_points: Some(vec![vp("vp1", "a + * b")]),
+        ..Default::default()
+    };
+    let errs = cfg.validate_all().expect_err("非法虚拟点位公式必须被拒");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("virtual_points[0]") && e.contains("formula")),
+        "{errs:?}"
+    );
+
+    // 2. id 重复 / 与手工点位撞名
+    let mut cfg = GatewayConfig::default();
+    let mut p = point_with("modbus");
+    p.id = "same".to_string();
+    p.address_num = Some(0);
+    cfg.points.push(p);
+    cfg.virtual_points = Some(vec![vp("vp1", "1"), vp("vp1", "2"), vp("same", "3")]);
+    let errs = cfg.validate_all().expect_err("虚拟点位 id 冲突必须被拒");
+    assert!(
+        errs.iter().any(|e| e.contains("虚拟点位 id 必须唯一")),
+        "{errs:?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("与物理点位 id 重复")),
+        "{errs:?}"
+    );
+
+    // 3. 空 name / 非法 unit / decimals 超限
+    let mut bad = vp("vp-ok", "1");
+    bad.name = "  ".into();
+    bad.unit = " V ".into();
+    bad.decimals = 99;
+    let cfg = GatewayConfig {
+        virtual_points: Some(vec![bad]),
+        ..Default::default()
+    };
+    let errs = cfg
+        .validate_all()
+        .expect_err("name/unit/decimals 非法必须被拒");
+    assert!(errs.iter().any(|e| e.contains("name 不能为空")), "{errs:?}");
+    assert!(errs.iter().any(|e| e.contains("unit")), "{errs:?}");
+    assert!(errs.iter().any(|e| e.contains("decimals")), "{errs:?}");
+
+    // 4. 正例
+    let cfg = GatewayConfig {
+        virtual_points: Some(vec![vp("vp1", "{p1} * 2")]),
+        ..Default::default()
+    };
+    cfg.validate_all().expect("合法虚拟点位应通过");
+}
+
+/// 虚拟点位与模板展开点位撞名需在展开后补查（validate_all 看不到模板库）。
+#[test]
+fn virtual_point_id_collision_with_expanded_point_is_detected() {
+    let mut expanded = point_with("modbus");
+    expanded.id = "dev_vp".to_string();
+    expanded.address_num = Some(0);
+    let errs =
+        crate::config::validate_virtual_point_id_collisions(&[vp("dev_vp", "1")], &[expanded]);
+    assert_eq!(errs.len(), 1);
+    assert!(errs[0].contains("虚拟点位") && errs[0].contains("重复"));
+}

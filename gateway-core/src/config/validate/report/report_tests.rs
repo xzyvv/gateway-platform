@@ -522,3 +522,94 @@ fn alarm_rules_with_missing_references_warn() {
         "不存在的设备应告警: {issues:?}"
     );
 }
+
+/// Modbus 判重必须按运行期等效口径：slave_id 缺省按 1、功能码按读功能码归一化。
+#[test]
+fn modbus_duplicate_uses_effective_slave_and_read_function_code() {
+    // slave_id=None 与 Some(1) 运行期都是从站 1
+    let mut cfg = base();
+    let mut p2 = point("p2", "/dev/ttyS1", "1");
+    p2.device_id = Some("d1".to_string());
+    p2.slave_id = None;
+    p2.function_code = Some(6); // 读路径归一化为 FC03，与 p1(None→3) 相同
+    cfg.points.push(p2);
+    assert!(
+        cfg.validate_report()
+            .iter()
+            .any(|i| i.code == "point_addr_dup" && i.field == "points[p2].address_num"),
+        "slave 缺省=1 且 FC06→03 应判为同一寄存器: {:?}",
+        cfg.validate_report()
+    );
+
+    // 设备层：Modbus 按 slave_id 判重，而非展示用 address
+    let mut cfg = base();
+    let mut d2 = device("d2", "设备B", "/dev/ttyS1");
+    d2.address = "01".to_string(); // 展示串不同
+    d2.slave_id = None; // 与设备A(None→1) 等效从站相同
+    cfg.devices.as_mut().unwrap().push(d2);
+    let report = cfg.validate_report();
+    assert!(
+        report
+            .iter()
+            .any(|i| i.code == "device_addr_dup" && i.field == "devices[1].address"),
+        "同总线同从站设备应判重: {report:?}"
+    );
+}
+
+/// 体检报告必须覆盖模板展开点位的重复寻址（与保存路径同口径）。
+#[test]
+fn report_detects_duplicate_addressing_on_expanded_points() {
+    let mut cfg = base();
+    cfg.points[0].function_code = Some(3);
+    let mut expanded = point("dev_pt", "/dev/ttyS1", "40001");
+    expanded.device_id = Some("d1".to_string());
+    expanded.function_code = Some(3);
+    let issues = cfg.validate_report_with_expanded(&[], &[expanded]);
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.code == "point_addr_dup" && i.field == "points[dev_pt].address_num"),
+        "展开点位与手工点位同寄存器应报重复: {issues:?}"
+    );
+}
+
+/// 手工点位协议与所属总线协议不一致需告警；展开点位的变比/单位告警也要覆盖。
+#[test]
+fn report_warns_point_protocol_mismatch_and_expanded_ratio_unit() {
+    let mut cfg = base();
+    cfg.points[0].protocol = "dlt645".to_string();
+    cfg.points[0].data_id = Some("00010000".to_string());
+    let report = cfg.validate_report();
+    assert!(
+        report
+            .iter()
+            .any(|i| i.code == "point_protocol_mismatch" && i.level == "warning"),
+        "点位协议与总线协议不一致应告警: {report:?}"
+    );
+
+    let mut expanded = point("tpl_p", "/dev/ttyS1", "40002");
+    expanded.device_id = Some("d1".to_string());
+    expanded.address_num = Some(2);
+    expanded.unit = Some("V".to_string());
+    expanded.ct_ratio = Some(10.0); // 电压不吃 CT
+    expanded.protocol = "modbus".to_string();
+    let issues = cfg.validate_report_with_expanded(&[], &[expanded]);
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.code == "ratio_not_applicable" && i.field == "points[tpl_p].ct_ratio"),
+        "展开点位错配变比应告警: {issues:?}"
+    );
+
+    let mut unit_bad = point("tpl_u", "/dev/ttyS1", "40003");
+    unit_bad.device_id = Some("d1".to_string());
+    unit_bad.address_num = Some(3);
+    unit_bad.unit = Some("KWH".to_string());
+    let issues = cfg.validate_report_with_expanded(&[], &[unit_bad]);
+    assert!(
+        issues
+            .iter()
+            .any(|i| i.code == "unit_not_recommended" && i.field == "points[tpl_u].unit"),
+        "展开点位非推荐单位应告警: {issues:?}"
+    );
+}

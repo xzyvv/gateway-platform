@@ -16,6 +16,9 @@
 
 use serde::{Deserialize, Serialize};
 
+/// 虚拟点位保留小数位上限（与前端输入上限一致；超过无意义且易误导）。
+pub const MAX_VIRTUAL_POINT_DECIMALS: u8 = 6;
+
 /// 虚拟点位配置（持久化）
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
 #[ts(export)]

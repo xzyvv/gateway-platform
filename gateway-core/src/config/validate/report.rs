@@ -12,6 +12,148 @@ mod issue;
 pub use issue::ConfigValidationIssue;
 use issue::{field_path_of, push_error, push_level};
 
+/// 变比适用性与单位推荐清单告警（手工点位 / 模板展开点位共用）。
+fn push_ratio_and_unit_warnings(
+    points: &[crate::config::PointConfig],
+    issues: &mut Vec<ConfigValidationIssue>,
+) {
+    for p in points {
+        let scope = p.ratio_scope();
+        let unit = p.unit.as_deref().unwrap_or("(空)");
+        if let Some(ct) = p.ct_ratio {
+            if !matches!(scope, RatioScope::Ct | RatioScope::Both) {
+                push_level(
+                    issues,
+                    "warning",
+                    "ratio_not_applicable",
+                    format!("points[{}].ct_ratio", p.id),
+                    format!(
+                        "点位 {} 单位为 {unit}，不受 CT 变比影响（电压只受 PT 影响、功率因数两者都不受影响），当前 ct_ratio={ct} 不会生效",
+                        p.id
+                    ),
+                );
+            }
+        }
+        if let Some(pt) = p.pt_ratio {
+            if !matches!(scope, RatioScope::Pt | RatioScope::Both) {
+                push_level(
+                    issues,
+                    "warning",
+                    "ratio_not_applicable",
+                    format!("points[{}].pt_ratio", p.id),
+                    format!(
+                        "点位 {} 单位为 {unit}，不受 PT 变比影响（电流只受 CT 影响、功率因数两者都不受影响），当前 pt_ratio={pt} 不会生效",
+                        p.id
+                    ),
+                );
+            }
+        }
+        // 单位不在推荐清单：只告警不阻断。
+        //
+        // 前端下拉已限制为规范写法，但 CSV / JSON / API 仍可能写入历史写法
+        // （kVar / m³ / KWH）。这类值不影响采集，但上行数据的量纲维度会按字面值
+        // 分裂成多份（kVar 与 kvar 被当成两个量纲），看板统计对不上。
+        // 存量配置不能硬拒（见 `config::unit`），所以只在这里提示。
+        let Some(unit) = p.unit.as_deref() else {
+            continue;
+        };
+        if unit.is_empty() || crate::config::is_recommended_unit(unit) {
+            continue;
+        }
+        push_level(
+            issues,
+            "warning",
+            "unit_not_recommended",
+            format!("points[{}].unit", p.id),
+            format!(
+                "点位 {} 的单位为 {unit}，不在推荐清单内：采集不受影响，但上行维度会按字面值分组（如 kVar 与 kvar 会被当成两个量纲），建议改为规范写法",
+                p.id
+            ),
+        );
+    }
+}
+
+/// 单条重复寻址命中（同时记录首次出现项与重复项下标，供展开路径过滤重复上报）。
+struct PointDupHit {
+    code: &'static str,
+    field: String,
+    message: String,
+    first: usize,
+    dup: usize,
+}
+
+/// 扫描一组点位的寻址重复（Modbus 按运行期等效从站/读功能码/寄存器；表计按归一化 DI；
+/// 其它协议按地址）。`first` / `dup` 为在传入切片中的下标。
+fn point_dup_hits(points: &[crate::config::PointConfig]) -> Vec<PointDupHit> {
+    let mut seen: std::collections::HashMap<String, (usize, &str)> =
+        std::collections::HashMap::new();
+    let mut hits = Vec::new();
+    for (i, p) in points.iter().enumerate() {
+        let is_meter = super::meter_di::is_meter_protocol(&p.protocol);
+        let is_modbus = p.protocol.eq_ignore_ascii_case("modbus");
+        // 缺少 address_num 的 Modbus 点位已由 validate_all 报错，这里不再按重复地址二次报错。
+        if is_modbus && p.address_num.is_none() {
+            continue;
+        }
+        let (code, field, key) = if is_meter {
+            let Some(data_id) = crate::config::normalize_meter_data_id(p.data_id.as_deref()) else {
+                continue;
+            };
+            (
+                "point_data_id_dup",
+                format!("points[{}].data_id", p.id),
+                super::meter_di::meter_data_id_key(p, &data_id),
+            )
+        } else if is_modbus {
+            // `is_modbus && address_num.is_none()` 已跳过
+            let addr = p.address_num.unwrap_or(0);
+            (
+                "point_addr_dup",
+                format!("points[{}].address_num", p.id),
+                super::meter_di::modbus_addressing_key(
+                    &p.bus,
+                    &p.protocol,
+                    p.slave_id,
+                    p.function_code,
+                    addr,
+                ),
+            )
+        } else {
+            (
+                "point_addr_dup",
+                format!("points[{}].address", p.id),
+                format!(
+                    "{}|{}|{}|{}|{}",
+                    p.device_id.as_deref().unwrap_or(""),
+                    p.bus.trim(),
+                    p.protocol.to_ascii_lowercase(),
+                    p.slave_id.map(|v| v.to_string()).unwrap_or_default(),
+                    p.address.trim()
+                ),
+            )
+        };
+        if let Some((first, prev)) = seen.get(&key) {
+            let message = if is_meter {
+                format!("点位数据标识 DI 与已有点位 {prev} 重复（同一设备/协议）")
+            } else if is_modbus {
+                format!("点位地址与已有点位 {prev} 重复（同总线/从站/功能码/寄存器）")
+            } else {
+                format!("点位地址与已有点位 {prev} 重复")
+            };
+            hits.push(PointDupHit {
+                code,
+                field,
+                message,
+                first: *first,
+                dup: i,
+            });
+        } else {
+            seen.insert(key, (i, p.id.as_str()));
+        }
+    }
+    hits
+}
+
 impl GatewayConfig {
     /// 生成完整校验报告（Web `POST /api/config/validate` 专用）。
     ///
@@ -79,10 +221,27 @@ impl GatewayConfig {
         let devices = self.devices.as_deref().unwrap_or(&[]);
 
         // 设备地址唯一性：同一总线 + 协议下地址重复会命中错误设备。
+        // Modbus 的运行期寻址字段是 slave_id（缺省按 1）而非展示用 address；
+        // 其它协议按通信地址去重。总线/协议统一 trim + 小写归一，避免仅空白/大小写
+        // 不同就绕过判重。
         let mut dev_seen: std::collections::HashMap<String, &str> =
             std::collections::HashMap::new();
         for (i, d) in devices.iter().enumerate() {
-            let key = format!("{}|{}|{}", d.bus, d.protocol, d.address);
+            let key = if d.protocol.eq_ignore_ascii_case("modbus") {
+                format!(
+                    "modbus|{}|{}|{}",
+                    d.bus.trim(),
+                    d.protocol.to_ascii_lowercase(),
+                    d.slave_id.unwrap_or(1)
+                )
+            } else {
+                format!(
+                    "{}|{}|{}",
+                    d.bus.trim(),
+                    d.protocol.to_ascii_lowercase(),
+                    d.address.trim()
+                )
+            };
             if let Some(prev) = dev_seen.get(&key) {
                 push_error(
                     &mut issues,
@@ -163,81 +322,9 @@ impl GatewayConfig {
             }
         }
 
-        // 点位寻址重复：Modbus 实际按 `address_num` + `function_code` 寻址
-        //（`address` 只是展示串或历史从站地址，同一从站下多个点位可完全相同）；
-        // DLT645/CJT188 的 `address` 是设备通信地址，同一表计的多个数据项会天然相同，
-        // 必须改比较 `data_id`（空 data_id 的历史行无法证明 DI，不猜旧 address）；
-        // 其它协议比较 `address`。
-        let mut pt_seen: std::collections::HashMap<String, &str> = std::collections::HashMap::new();
-        for p in &self.points {
-            let is_meter = super::meter_di::is_meter_protocol(&p.protocol);
-            let is_modbus = p.protocol.eq_ignore_ascii_case("modbus");
-            // 缺少 address_num 的 Modbus 点位已由 validate_all 报错，这里不再按重复地址二次报错。
-            if is_modbus && p.address_num.is_none() {
-                continue;
-            }
-            let (code, field, duplicate_value) = if is_meter {
-                let Some(data_id) = crate::config::normalize_meter_data_id(p.data_id.as_deref())
-                else {
-                    continue;
-                };
-                (
-                    "point_data_id_dup",
-                    format!("points[{}].data_id", p.id),
-                    data_id,
-                )
-            } else if is_modbus {
-                (
-                    "point_addr_dup",
-                    format!("points[{}].address_num", p.id),
-                    format!(
-                        "addr_num={}",
-                        p.address_num
-                            .map(|v| v.to_string())
-                            .unwrap_or_else(|| "(未配置)".to_string())
-                    ),
-                )
-            } else {
-                (
-                    "point_addr_dup",
-                    format!("points[{}].address", p.id),
-                    p.address.clone(),
-                )
-            };
-            let key = if is_meter {
-                super::meter_di::meter_data_id_key(p, &duplicate_value)
-            } else if is_modbus {
-                format!(
-                    "{}|{}|{}|{}|{}|{}",
-                    p.device_id.as_deref().unwrap_or(""),
-                    p.bus.trim(),
-                    p.protocol.to_ascii_lowercase(),
-                    p.slave_id.map(|v| v.to_string()).unwrap_or_default(),
-                    p.function_code.map(|v| v.to_string()).unwrap_or_default(),
-                    p.address_num
-                        .map(|v| v.to_string())
-                        .unwrap_or_else(|| "-".to_string())
-                )
-            } else {
-                format!(
-                    "{}|{}|{}|{}|{}",
-                    p.device_id.as_deref().unwrap_or(""),
-                    p.bus,
-                    p.protocol,
-                    p.slave_id.map(|v| v.to_string()).unwrap_or_default(),
-                    p.address
-                )
-            };
-            if let Some(prev) = pt_seen.get(&key) {
-                let message = if is_meter {
-                    format!("点位数据标识 DI 与已有点位 {prev} 重复（同一设备/协议）")
-                } else {
-                    format!("点位地址与已有点位 {prev} 重复")
-                };
-                push_error(&mut issues, &mut seen, code, field, message);
-            } else {
-                pt_seen.insert(key, p.id.as_str());
-            }
+        // 点位寻址重复（手工点位；模板展开点位在 validate_report_with_expanded 补查）。
+        for hit in point_dup_hits(&self.points) {
+            push_error(&mut issues, &mut seen, hit.code, hit.field, hit.message);
         }
 
         // 引用存在性：悬空引用会让采集器启动期静默跳过该点。
@@ -308,68 +395,31 @@ impl GatewayConfig {
             }
         }
 
-        // CT/PT 变比与单位不匹配：配了也不会生效。
-        //
-        // 变比生效范围由单位决定（电压只吃 PT、电流只吃 CT、功率/电量两者都吃、
-        // 功率因数都不吃），与解码侧共用 `point::ratio_scope`。错配不报错，
-        // 只会让现场「填了变比但读数没放大」，属最典型的静默失效。
+        // 手工点位协议与总线协议不一致（设备协议不一致已在上方告警）。
         for p in &self.points {
-            let scope = p.ratio_scope();
-            let unit = p.unit.as_deref().unwrap_or("(空)");
-            if let Some(ct) = p.ct_ratio {
-                if !matches!(scope, RatioScope::Ct | RatioScope::Both) {
+            if let Some(bp) = bus_proto.get(p.bus.trim()) {
+                if !bp.is_empty() && !p.protocol.is_empty() && !bp.eq_ignore_ascii_case(&p.protocol)
+                {
                     push_level(
                         &mut issues,
                         "warning",
-                        "ratio_not_applicable",
-                        format!("points[{}].ct_ratio", p.id),
+                        "point_protocol_mismatch",
+                        format!("points[{}].protocol", p.id),
                         format!(
-                            "点位 {} 单位为 {unit}，不受 CT 变比影响（电压只受 PT 影响、功率因数两者都不受影响），当前 ct_ratio={ct} 不会生效",
-                            p.id
-                        ),
-                    );
-                }
-            }
-            if let Some(pt) = p.pt_ratio {
-                if !matches!(scope, RatioScope::Pt | RatioScope::Both) {
-                    push_level(
-                        &mut issues,
-                        "warning",
-                        "ratio_not_applicable",
-                        format!("points[{}].pt_ratio", p.id),
-                        format!(
-                            "点位 {} 单位为 {unit}，不受 PT 变比影响（电流只受 CT 影响、功率因数两者都不受影响），当前 pt_ratio={pt} 不会生效",
-                            p.id
+                            "点位 {} 协议({})与总线 {} 协议({})不一致，可能按错误协议采集",
+                            p.id, p.protocol, p.bus, bp
                         ),
                     );
                 }
             }
         }
 
-        // 单位不在推荐清单：只告警不阻断。
+        // CT/PT 变比与单位不匹配：配了也不会生效。
         //
-        // 前端下拉已限制为规范写法，但 CSV / JSON / API 仍可能写入历史写法
-        // （kVar / m³ / KWH）。这类值不影响采集，但上行数据的量纲维度会按字面值
-        // 分裂成多份（kVar 与 kvar 被当成两个量纲），看板统计对不上。
-        // 存量配置不能硬拒（见 `config::unit`），所以只在这里提示。
-        for p in &self.points {
-            let Some(unit) = p.unit.as_deref() else {
-                continue;
-            };
-            if unit.is_empty() || crate::config::is_recommended_unit(unit) {
-                continue;
-            }
-            push_level(
-                &mut issues,
-                "warning",
-                "unit_not_recommended",
-                format!("points[{}].unit", p.id),
-                format!(
-                    "点位 {} 的单位为 {unit}，不在推荐清单内：采集不受影响，但上行维度会按字面值分组（如 kVar 与 kvar 会被当成两个量纲），建议改为规范写法",
-                    p.id
-                ),
-            );
-        }
+        // 变比生效范围由单位决定（电压只吃 PT、电流只吃 CT、功率/电量两者都吃、
+        // 功率因数都不吃），与解码侧共用 `point::ratio_scope`。错配不报错，
+        // 只会让现场「填了变比但读数没放大」，属最典型的静默失效。
+        push_ratio_and_unit_warnings(&self.points, &mut issues);
 
         // 遥测采样率推荐范围（0.0~1.0）。
         if let Some(t) = &self.telemetry {
@@ -564,6 +614,46 @@ impl GatewayConfig {
                     field_path_of(&e),
                     e,
                 );
+            }
+        }
+        // 模板展开点位的重复寻址：与手工点位同口径（Modbus 等效从站/读功能码/寄存器、
+        // 表计归一化 DI、其它协议地址），并覆盖手工↔展开跨源重复。仅手工↔手动的重复
+        // 已在上方 validate_report_with 里报过，这里跳过避免重复。
+        if !expanded.is_empty() {
+            let manual_count = self.points.len();
+            let mut seen: std::collections::HashSet<String> = issues
+                .iter()
+                .map(|i| i.field.clone())
+                .filter(|f| !f.is_empty())
+                .collect();
+            for hit in point_dup_hits(&all) {
+                if hit.first < manual_count && hit.dup < manual_count {
+                    continue;
+                }
+                push_error(&mut issues, &mut seen, hit.code, hit.field, hit.message);
+            }
+        }
+        // 模板展开点位的变比适用范围与单位推荐清单告警（手工点位已在上方覆盖）。
+        if !expanded.is_empty() {
+            push_ratio_and_unit_warnings(expanded, &mut issues);
+        }
+        // 虚拟点位与模板展开点位撞名（手工点位撞名已在 validate_all 里报过）。
+        if let Some(vps) = &self.virtual_points {
+            if !expanded.is_empty() {
+                let mut seen: std::collections::HashSet<String> = issues
+                    .iter()
+                    .map(|i| i.field.clone())
+                    .filter(|f| !f.is_empty())
+                    .collect();
+                for e in crate::config::validate_virtual_point_id_collisions(vps, expanded) {
+                    push_error(
+                        &mut issues,
+                        &mut seen,
+                        "virtual_point_id_dup",
+                        field_path_of(&e),
+                        e,
+                    );
+                }
             }
         }
         self.alarm_reference_issues(&all, &mut issues);

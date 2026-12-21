@@ -59,8 +59,14 @@ pub async fn validate_config_report(
     // 会出现「体检满分、保存被拒」。模板库展开失败（模板缺失/协议不一致等）时
     // 仍提示模板存在性问题，并把展开失败原因作为 error 返回，避免体检静默满分。
     let mut expand_error: Option<String> = None;
-    let expanded = payload
-        .config
+    // 与保存路径同口径：先应用生效北向目标映射（mqtt/webhook 节），再体检；
+    // 否则目标字段的映射结果（topic/keep/timeout 等）在报告里看不到，
+    // 会出现「体检满分、保存被拒」且报错指向 mqtt/webhook 分节。
+    let mut cfg = payload.config;
+    if cfg.north_targets.iter().any(|t| t.on) {
+        gateway_core::config::apply_effective_north_targets(&mut cfg);
+    }
+    let expanded = cfg
         .devices
         .as_deref()
         .filter(|d| !d.is_empty())
@@ -74,9 +80,7 @@ pub async fn validate_config_report(
             },
         )
         .unwrap_or_default();
-    let mut issues = payload
-        .config
-        .validate_report_with_expanded(&payload.templates, &expanded);
+    let mut issues = cfg.validate_report_with_expanded(&payload.templates, &expanded);
     if let Some(msg) = expand_error {
         issues.push(gateway_core::config::ConfigValidationIssue {
             level: "error",

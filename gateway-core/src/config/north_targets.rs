@@ -36,7 +36,14 @@ where
 /// （`redact_config_secrets`）与保存还原（`restore_redacted_secrets`）三处
 /// 必须共用本清单，新增凭据键时只改这里，避免三处漂移导致密文被占位串覆盖
 /// 或明文回传。
-pub const NORTH_OPTS_SECRET_POINTERS: &[&str] = &["/MQTT/pass", "/Webhook/token"];
+/// 除 `pass` / `token` 外，`user` 与自定义 `header`（常含 `Authorization` /
+/// `X-Api-Key`）同样属于凭据，必须与 `webhook.headers` 同口径加密/脱敏。
+pub const NORTH_OPTS_SECRET_POINTERS: &[&str] = &[
+    "/MQTT/pass",
+    "/MQTT/user",
+    "/Webhook/token",
+    "/Webhook/header",
+];
 
 /// 北向上送目标（字段与前端 fwTargets 对象对齐）
 #[derive(Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
@@ -70,7 +77,7 @@ pub struct NorthTargetConfig {
     pub rules: Vec<Value>,
 }
 
-/// `opts` 里的 `pass` / `token` 不得随 `{:?}` 进入日志。
+/// `opts` 里的 `pass` / `token` / `user` / `header` 不得随 `{:?}` 进入日志。
 impl std::fmt::Debug for NorthTargetConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         crate::config::fmt_redacted_debug(self, f)
@@ -192,10 +199,17 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     .and_then(|o| o.get("topic"))
                     .and_then(Value::as_str)
                     .unwrap_or("");
-                if topic.trim().is_empty() {
+                let main_topic = topic.trim();
+                if main_topic.is_empty() {
                     errors.push(format!("{tag} 启用时 MQTT 发布主题不能为空"));
-                } else if topic.contains('#') || topic.contains('+') {
+                } else if main_topic.contains('#') || main_topic.contains('+') {
                     errors.push(format!("{tag} 的 MQTT 发布主题不能包含通配符 # 或 +"));
+                } else if crate::config::validate_mqtt_topic(main_topic).is_err() {
+                    // 与 mqtt.topic 共用同一校验（空格/控制字符/$ 前缀等）：
+                    // 否则这里放行、保存映射后再被 validate_all 以 mqtt.topic 报错。
+                    errors.push(format!(
+                        "{tag} 的 MQTT 发布主题非法：不能含空格或控制字符、不能以 $ 开头"
+                    ));
                 }
                 let extras = extra_topics_from_target(t);
                 if extras.len() > super::MAX_MQTT_EXTRA_TOPICS {
@@ -206,7 +220,6 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     ));
                 }
                 let mut seen_topics = std::collections::HashSet::new();
-                let main_topic = topic.trim();
                 if !main_topic.is_empty() {
                     seen_topics.insert(main_topic);
                 }
@@ -218,6 +231,8 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                         errors.push(format!("{label} 只能用英文、数字和符号，不能包含中文"));
                     } else if extra.contains('#') || extra.contains('+') {
                         errors.push(format!("{label} 不能包含通配符 # 或 +"));
+                    } else if extra.starts_with('$') {
+                        errors.push(format!("{label} 不能以 $ 开头（broker 系统保留前缀）"));
                     } else if !seen_topics.insert(extra.as_str()) {
                         if extra == main_topic {
                             errors.push(format!("{label} 不能与主发布主题相同"));
@@ -627,6 +642,38 @@ mod tests {
         assert!(!validate_north_targets(&[t]).is_empty());
 
         assert!(validate_north_targets(&[target("ok", "MQTT", true)]).is_empty());
+    }
+
+    /// 主主题必须复用 mqtt.topic 的同一规则（空格/控制字符/$ 前缀），
+    /// 附加主题同样拒绝 `$` 前缀，避免体检放行、保存映射后才报 mqtt.topic 错误。
+    #[test]
+    fn validation_rejects_mqtt_topic_that_mqtt_section_would_reject() {
+        for bad in ["factory data", "factory\n/data", "$SYS/factory"] {
+            let mut t = target("mqtt", "MQTT", true);
+            t.opts = serde_json::json!({"MQTT": {
+                "topic": bad,
+                "auth": "不认证",
+                "tls": "不加密"
+            }});
+            let errs = validate_north_targets(&[t]);
+            assert!(
+                errs.iter().any(|e| e.contains("发布主题")),
+                "topic={bad:?} 应被拒: {errs:?}"
+            );
+        }
+
+        let mut t = target("mqtt", "MQTT", true);
+        t.opts = serde_json::json!({"MQTT": {
+            "topic": "factory/data",
+            "auth": "不认证",
+            "tls": "不加密",
+            "extraTopics": "$SYS/factory"
+        }});
+        let errs = validate_north_targets(&[t]);
+        assert!(
+            errs.iter().any(|e| e.contains("$")),
+            "附加主题 $ 前缀应被拒: {errs:?}"
+        );
     }
 
     #[test]

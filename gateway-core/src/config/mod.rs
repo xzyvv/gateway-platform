@@ -53,6 +53,7 @@ pub use payload_format::PayloadOptFields;
 pub use point::{
     allowed_function_codes, apply_device_ratio_defaults, modbus_display_address,
     parse_modbus_display_address, AggregationConfig, DeviceConfig, PointConfig, PointTrashEntry,
+    MAX_AGGREGATION_WINDOW_SECS,
 };
 pub use queue::{QueueConfig, DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, MIN_RETENTION_DAYS};
 pub use reload_scope::{reload_scope, ReloadScope};
@@ -70,7 +71,7 @@ pub use validate::{
     DATA_TYPE_NAMES, POINT_DATA_ID_DUP, VALID_BYTE_ORDERS,
 };
 pub(crate) use validate::{uses_numeric_decode, validate_protocol};
-pub use virtual_point::VirtualPoint;
+pub use virtual_point::{VirtualPoint, MAX_VIRTUAL_POINT_DECIMALS};
 pub use web::{
     default_realtime_max_subscribers, UserRole, WebConfig, WebUser, REALTIME_MAX_SUBSCRIBERS_MAX,
     REALTIME_MAX_SUBSCRIBERS_MIN,
@@ -80,7 +81,9 @@ pub use webhook::WebhookConfig;
 pub use schema::{export_to_file, validate_value};
 pub(crate) use validate::*;
 // exposed for gateway-api (web) pre-submit collection validation
-pub use validate::{validate_collection_config, validate_expanded_points};
+pub use validate::{
+    validate_collection_config, validate_expanded_points, validate_virtual_point_id_collisions,
+};
 
 /// 敏感配置字段相对路径清单（相对配置根，JSON Pointer 形式，含前导 `/`）。
 ///
@@ -146,6 +149,9 @@ fn redact_debug_value(value: &mut serde_json::Value) {
                         | "pin"
                         | "secret"
                         | "token"
+                        // 北向 opts 里的 user / header 常含账号与 Authorization 等凭据
+                        | "user"
+                        | "header"
                         // 与 `sensitive_field_paths()` 保持一致：mqtt 的
                         // username 常是账号/邮箱，Debug 里一并隐去（宁多勿漏）。
                         | "username"
@@ -335,10 +341,14 @@ mod debug_redaction_tests {
             "MQTT-USER-PLAINTEXT",
             "MQTT-PASS-PLAINTEXT",
             "WEBHOOK-AUTH-PLAINTEXT",
+            "NORTH-MQTT-USER-PLAINTEXT",
             "NORTH-MQTT-PASS-PLAINTEXT",
             "NORTH-WEBHOOK-TOKEN-PLAINTEXT",
+            "NORTH-WEBHOOK-HEADER-PLAINTEXT",
+            "PRESET-MQTT-USER-PLAINTEXT",
             "PRESET-MQTT-PASS-PLAINTEXT",
             "PRESET-WEBHOOK-TOKEN-PLAINTEXT",
+            "PRESET-WEBHOOK-HEADER-PLAINTEXT",
         ];
 
         let cfg = GatewayConfig {
@@ -366,16 +376,28 @@ mod debug_redaction_tests {
             north_targets: vec![NorthTargetConfig {
                 name: "t1".into(),
                 opts: serde_json::json!({
-                    "MQTT": {"pass": "NORTH-MQTT-PASS-PLAINTEXT"},
-                    "Webhook": {"token": "NORTH-WEBHOOK-TOKEN-PLAINTEXT"}
+                    "MQTT": {
+                        "user": "NORTH-MQTT-USER-PLAINTEXT",
+                        "pass": "NORTH-MQTT-PASS-PLAINTEXT"
+                    },
+                    "Webhook": {
+                        "token": "NORTH-WEBHOOK-TOKEN-PLAINTEXT",
+                        "header": "Authorization: Bearer NORTH-WEBHOOK-HEADER-PLAINTEXT"
+                    }
                 }),
                 ..Default::default()
             }],
             north_presets: vec![NorthPresetConfig {
                 id: "preset-1".into(),
                 opts: serde_json::json!({
-                    "MQTT": {"pass": "PRESET-MQTT-PASS-PLAINTEXT"},
-                    "Webhook": {"token": "PRESET-WEBHOOK-TOKEN-PLAINTEXT"}
+                    "MQTT": {
+                        "user": "PRESET-MQTT-USER-PLAINTEXT",
+                        "pass": "PRESET-MQTT-PASS-PLAINTEXT"
+                    },
+                    "Webhook": {
+                        "token": "PRESET-WEBHOOK-TOKEN-PLAINTEXT",
+                        "header": "Authorization: Bearer PRESET-WEBHOOK-HEADER-PLAINTEXT"
+                    }
                 }),
                 ..Default::default()
             }],

@@ -601,6 +601,14 @@ async fn persist_then_apply_inner(
         record_reload_rejected(state, RejectBucket::Validate);
         return Err(e);
     }
+    if let Some(vps) = &new.virtual_points {
+        if let Some(first) =
+            gateway_core::config::validate_virtual_point_id_collisions(vps, &expanded).first()
+        {
+            record_reload_rejected(state, RejectBucket::Validate);
+            return Err(ApiError::bad_request(first.clone()));
+        }
+    }
     if check_data_id_conflicts {
         let old_expanded = expand_points(state, old);
         if let Err(e) = ensure_no_increased_data_id_conflicts(old, &new, &old_expanded, &expanded) {

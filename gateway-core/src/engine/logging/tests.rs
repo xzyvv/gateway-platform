@@ -443,3 +443,23 @@ fn read_log_lines(dir: &std::path::Path) -> Vec<String> {
     }
     collected
 }
+
+/// telemetry.sample_ratio 必须真正生效且越界/非有限值被钳制，而不是死配置。
+#[test]
+fn telemetry_sample_ratio_is_clamped_and_consumed() {
+    assert_eq!(clamp_trace_sample_ratio(0.25), 0.25);
+    assert_eq!(clamp_trace_sample_ratio(1.5), 1.0);
+    assert_eq!(clamp_trace_sample_ratio(-0.5), 0.0);
+    assert_eq!(clamp_trace_sample_ratio(f64::NAN), 1.0);
+    assert_eq!(clamp_trace_sample_ratio(f64::INFINITY), 1.0);
+
+    if std::env::var("OTEL_TRACES_SAMPLER_ARG").is_err() {
+        let cfg = crate::config::TelemetryConfig {
+            enabled: true,
+            sample_ratio: 0.1,
+            ..Default::default()
+        };
+        assert_eq!(effective_trace_sample_ratio(Some(&cfg)), 0.1);
+        assert_eq!(effective_trace_sample_ratio(None), 1.0);
+    }
+}

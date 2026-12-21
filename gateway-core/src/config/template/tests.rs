@@ -636,6 +636,7 @@ fn template_rejects_more_than_max_points() {
     tpl.points = (0..=super::MAX_TEMPLATE_POINTS)
         .map(|i| super::PointTemplate {
             name: format!("p{i}"),
+            default_address: Some(i as u16),
             ..proto.clone()
         })
         .collect();
@@ -778,4 +779,113 @@ fn legacy_template_sanitizer_resets_zero_scale_and_invalid_formula() {
         "非法公式应清空回退 scale*raw+offset"
     );
     assert!(super::validate_template(&tpl).is_ok());
+}
+
+/// 存量模板新增严格校验项的加载兜底：非法 data_type / function_code /
+/// register_count / default_byte_order / 超大聚合窗口都要降级，不能升级即起不来。
+#[test]
+fn legacy_template_sanitizer_covers_new_strict_fields() {
+    let mut tpl = build_template();
+    tpl.default_byte_order = Some("BOGUS".into());
+    tpl.points[0].data_type = Some("float128".into());
+    tpl.points[0].function_code = Some(99);
+    tpl.points[0].register_count = Some(999);
+    tpl.points[0].aggregation = Some(crate::config::AggregationConfig {
+        window: u64::MAX,
+        function: crate::engine::model::AggFn::Avg,
+    });
+    assert!(
+        super::validate_template(&tpl).is_err(),
+        "未兜底前旧模板会被拒（升级即起不来）"
+    );
+
+    super::sanitize_legacy_template(&mut tpl);
+    assert_eq!(tpl.default_byte_order, None);
+    assert_eq!(tpl.points[0].data_type, None);
+    assert_eq!(tpl.points[0].function_code, None);
+    assert_eq!(tpl.points[0].register_count, None);
+    assert_eq!(
+        tpl.points[0].aggregation.as_ref().map(|a| a.window),
+        Some(crate::config::MAX_AGGREGATION_WINDOW_SECS)
+    );
+    assert!(
+        super::validate_template(&tpl).is_ok(),
+        "兜底后旧模板必须可正常加载"
+    );
+}
+
+/// 模板内寻址重复（Modbus 默认地址+功能码 / 表计 DI）必须在校验期拦下。
+#[test]
+fn template_rejects_duplicate_addressing_within_template() {
+    let mut tpl = build_template();
+    let mut p2 = tpl.points[0].clone();
+    p2.name = "temp2".into();
+    tpl.points.push(p2);
+    let err = super::validate_template(&tpl).expect_err("同模板重复寄存器必须被拒");
+    assert!(err.to_string().contains("重复"), "{err}");
+
+    // 功能码不同（读功能码不同）则不算重复
+    let mut ok = tpl.clone();
+    ok.points[1].function_code = Some(4);
+    assert!(super::validate_template(&ok).is_ok());
+
+    // 表计模板重复 DI 必须被拒（归一化后比较）
+    let mut meter = build_template();
+    meter.protocol = "dlt645".into();
+    meter.points[0].default_address = None;
+    meter.points[0].data_id = Some("0x00010000".into());
+    let mut m2 = meter.points[0].clone();
+    m2.name = "di2".into();
+    m2.data_id = Some("00010000".into());
+    meter.points.push(m2);
+    let err = super::validate_template(&meter).expect_err("同模板重复 DI 必须被拒");
+    assert!(err.to_string().contains("data_id"), "{err}");
+}
+
+/// 模板聚合窗口超过上限必须被拒。
+#[test]
+fn template_rejects_huge_aggregation_window() {
+    let mut tpl = build_template();
+    tpl.points[0].aggregation = Some(crate::config::AggregationConfig {
+        window: u64::MAX,
+        function: crate::engine::model::AggFn::Avg,
+    });
+    let err = super::validate_template(&tpl).expect_err("超大聚合窗口必须被拒");
+    assert!(err.to_string().contains("aggregation.window"), "{err}");
+}
+
+/// 自定义模板覆盖同名内置模板后删除：不得写内置墓碑，重启后内置版本仍可恢复。
+#[test]
+fn deleting_custom_override_of_builtin_does_not_tombstone_builtin() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let builtin = dir.path().join("builtin");
+    let custom = dir.path().join("custom");
+    std::fs::create_dir_all(&builtin).expect("create builtin dir");
+    std::fs::write(
+        builtin.join("tpl.json"),
+        serde_json::to_string(&build_template()).expect("serialize template"),
+    )
+    .expect("write builtin template");
+
+    let mgr = TemplateManager::new(builtin.to_str().unwrap(), custom.to_str().unwrap());
+    assert!(mgr.is_builtin("tpl"));
+
+    // 用户保存同名自定义覆盖版
+    let mut custom_tpl = build_template();
+    custom_tpl.description = Some("自定义覆盖".into());
+    mgr.save_custom(custom_tpl).expect("save custom override");
+    assert!(!mgr.is_builtin("tpl"), "覆盖后不应再标记为内置");
+
+    // 删除覆盖版：只应删除自定义文件，不写墓碑
+    mgr.delete("tpl").expect("delete override");
+    let reloaded = TemplateManager::new(builtin.to_str().unwrap(), custom.to_str().unwrap());
+    assert!(
+        reloaded.get("tpl").is_some(),
+        "删除自定义覆盖版后，重启应恢复原内置模板"
+    );
+    assert_eq!(
+        reloaded.get("tpl").unwrap().description,
+        None,
+        "恢复的应是内置原版而非自定义覆盖版"
+    );
 }

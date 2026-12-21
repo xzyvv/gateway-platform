@@ -306,16 +306,22 @@ fn p1_north_target_and_preset_opts_secrets_encrypt_roundtrip() {
     cfg.north_targets.push(NorthTargetConfig {
         name: "t1".into(),
         opts: serde_json::json!({
-            "MQTT": {"pass": "NORTH-MQTT-SECRET"},
-            "Webhook": {"token": "NORTH-WH-SECRET"}
+            "MQTT": {"user": "NORTH-MQTT-USER", "pass": "NORTH-MQTT-SECRET"},
+            "Webhook": {
+                "token": "NORTH-WH-SECRET",
+                "header": "Authorization: Bearer NORTH-WH-HEADER"
+            }
         }),
         ..Default::default()
     });
     cfg.north_presets.push(NorthPresetConfig {
         id: "preset-1".into(),
         opts: serde_json::json!({
-            "MQTT": {"pass": "PRESET-MQTT-SECRET"},
-            "Webhook": {"token": "PRESET-WH-SECRET"}
+            "MQTT": {"user": "PRESET-MQTT-USER", "pass": "PRESET-MQTT-SECRET"},
+            "Webhook": {
+                "token": "PRESET-WH-SECRET",
+                "header": "Authorization: Bearer PRESET-WH-HEADER"
+            }
         }),
         ..Default::default()
     });
@@ -364,5 +370,19 @@ fn p1_north_target_and_preset_opts_secrets_encrypt_roundtrip() {
             .pointer("/Webhook/token")
             .and_then(|v| v.as_str()),
         Some("PRESET-WH-SECRET")
+    );
+    assert_eq!(
+        cfg.north_targets[0]
+            .opts
+            .pointer("/MQTT/user")
+            .and_then(|v| v.as_str()),
+        Some("NORTH-MQTT-USER")
+    );
+    assert_eq!(
+        cfg.north_targets[0]
+            .opts
+            .pointer("/Webhook/header")
+            .and_then(|v| v.as_str()),
+        Some("Authorization: Bearer NORTH-WH-HEADER")
     );
 }

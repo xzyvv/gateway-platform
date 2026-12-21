@@ -481,6 +481,27 @@ fn make_json_file_layer_with_span(
     Ok((Box::new(layer) as _, guard))
 }
 
+/// 采样率钳制到 [0, 1]；非有限值回退全量采样（1.0），与配置注释一致。
+#[cfg(any(feature = "tracing-otlp", test))]
+fn clamp_trace_sample_ratio(raw: f64) -> f64 {
+    if raw.is_finite() {
+        raw.clamp(0.0, 1.0)
+    } else {
+        1.0
+    }
+}
+
+/// 生效 trace 采样率：env `OTEL_TRACES_SAMPLER_ARG` > config `telemetry.sample_ratio` > 1.0。
+#[cfg(any(feature = "tracing-otlp", test))]
+fn effective_trace_sample_ratio(telemetry: Option<&crate::config::TelemetryConfig>) -> f64 {
+    let raw = std::env::var("OTEL_TRACES_SAMPLER_ARG")
+        .ok()
+        .and_then(|s| s.trim().parse::<f64>().ok())
+        .or_else(|| telemetry.map(|t| t.sample_ratio))
+        .unwrap_or(1.0);
+    clamp_trace_sample_ratio(raw)
+}
+
 /// 构建 OTLP trace 导出 pipeline（tracing-otlp feature 开启时）。
 ///
 /// 端点/服务名优先级：env (OTEL_*) > config (telemetry) > default。
@@ -506,12 +527,16 @@ fn build_otlp_pipeline(
         .or_else(|| telemetry.map(|t| t.service_name.clone()))
         .unwrap_or_else(|| "gateway-core".into());
 
+    let sample_ratio = effective_trace_sample_ratio(telemetry);
     let provider = opentelemetry_sdk::trace::SdkTracerProvider::builder()
         .with_resource(
             opentelemetry_sdk::Resource::builder()
                 .with_service_name(service_name)
                 .build(),
         )
+        .with_sampler(opentelemetry_sdk::trace::Sampler::TraceIdRatioBased(
+            sample_ratio,
+        ))
         .with_batch_exporter(exporter)
         .build();
     Ok(provider)

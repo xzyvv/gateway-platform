@@ -53,6 +53,41 @@ pub fn is_meter_protocol(protocol: &str) -> bool {
     protocol.eq_ignore_ascii_case("dlt645") || protocol.eq_ignore_ascii_case("cjt188")
 }
 
+/// Modbus 运行期等效读功能码：写功能码/未知值在轮询读路径会归一化
+/// （FC5/15→1、FC6/16→3、未知→3，见 `south::protocol::modbus::batch::read_function_code`）。
+pub fn modbus_read_function_code(fc: Option<u8>) -> u8 {
+    match fc.unwrap_or(3) {
+        1 | 5 | 15 => 1,
+        2 => 2,
+        4 => 4,
+        3 | 6 | 16 => 3,
+        _ => 3,
+    }
+}
+
+/// Modbus 物理寻址身份键：与运行期分组口径一致。
+///
+/// - `slave_id=None` 在运行期按 `1` 处理（`south::protocol::modbus` 采集/合并批次）；
+/// - 功能码按等效读功能码归一化；
+/// - 总线 trim、协议小写；不含 `device_id`（同一总线同从站同功能码同寄存器
+///   无论挂在几台设备下，实际读的都是同一物理寄存器）。
+pub fn modbus_addressing_key(
+    bus: &str,
+    protocol: &str,
+    slave_id: Option<u8>,
+    function_code: Option<u8>,
+    address_num: u16,
+) -> String {
+    format!(
+        "modbus|{}|{}|{}|{}|{}",
+        bus.trim(),
+        protocol.to_ascii_lowercase(),
+        slave_id.unwrap_or(1),
+        modbus_read_function_code(function_code),
+        address_num
+    )
+}
+
 /// 物理设备范围：优先使用稳定的 device_id；未绑定设备的历史点位退回通信地址。
 fn device_scope(point: &PointConfig) -> String {
     point

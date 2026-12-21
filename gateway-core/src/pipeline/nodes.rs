@@ -73,6 +73,11 @@ struct AggBuffer {
 ///
 /// 实现了 `PipelineNode` 的 `flush_aggregated` / `flush_all`，
 /// 可作为标准节点接入 `EdgeProcessor` 的统一节点循环。
+/// 聚合窗口秒 → 毫秒（饱和乘 + 钳到 i64，避免非法存量值乘法溢出/回绕）。
+fn agg_window_ms(agg: &AggregationConfig) -> i64 {
+    agg.window.saturating_mul(1000).min(i64::MAX as u64) as i64
+}
+
 pub struct AggregationNode {
     buffers: Mutex<HashMap<String, AggBuffer>>,
 }
@@ -85,7 +90,7 @@ impl AggregationNode {
     }
 
     fn add_to_buffer(&self, dp: &DataPoint, agg: &AggregationConfig) {
-        let window_ms = (agg.window * 1000) as i64;
+        let window_ms = agg_window_ms(agg);
         let aligned_start = if window_ms > 0 {
             dp.timestamp - (dp.timestamp % window_ms)
         } else {
@@ -185,7 +190,7 @@ impl PipelineNode for AggregationNode {
         for pid in point_ids {
             if let Some(point) = point_map.get(pid.as_str()) {
                 if let Some(agg) = &point.aggregation {
-                    let window_ms = (agg.window * 1000) as i64;
+                    let window_ms = agg_window_ms(agg);
                     if let Some(buffer) = buffers.get_mut(&pid) {
                         // 1. 取出窗口切换时暂存的旧窗口聚合值
                         // Bug 34: NAN values represent Bad empty-window placeholders
@@ -256,7 +261,7 @@ impl PipelineNode for AggregationNode {
         for (pid, buffer) in buffers.iter_mut() {
             if let Some(point) = point_map.get(pid.as_str()) {
                 if let Some(agg) = &point.aggregation {
-                    let window_ms = (agg.window * 1000) as i64;
+                    let window_ms = agg_window_ms(agg);
                     let pending: Vec<(f64, i64)> = std::mem::take(&mut buffer.pending);
                     for (agg_value, old_window_start) in pending {
                         let window_end = old_window_start + window_ms;

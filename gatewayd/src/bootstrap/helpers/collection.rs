@@ -235,6 +235,13 @@ pub(crate) fn expand_config_points(
             }
         ));
     }
+    if let Some(vps) = &config.virtual_points {
+        if let Some(first) =
+            gateway_core::config::validate_virtual_point_id_collisions(vps, &all).first()
+        {
+            return Err(anyhow::anyhow!("virtual point id collision: {}", first));
+        }
+    }
     Ok(all)
 }
 

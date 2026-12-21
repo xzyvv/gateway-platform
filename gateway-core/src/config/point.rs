@@ -108,14 +108,20 @@ pub fn apply_device_ratio_defaults(points: &mut [PointConfig], devices: &[Device
     }
 }
 
+/// 聚合窗口上限（秒，30 天）。
+///
+/// 运行期用 `window * 1000` 换算毫秒并转 `i64`；无上限时超大值会在 debug 构建
+/// 乘法溢出 panic、release 构建回绕成负数，导致聚合窗口对齐/补齐逻辑失效。
+pub const MAX_AGGREGATION_WINDOW_SECS: u64 = 2_592_000;
+
 /// 聚合配置（§3.6）
 #[derive(
     Debug, Clone, PartialEq, Serialize, Deserialize, Validate, schemars::JsonSchema, ts_rs::TS,
 )]
 #[ts(export)]
 pub struct AggregationConfig {
-    /// 聚合窗口（秒，>=1；0 会让窗口永不闭合）
-    #[validate(range(min = 1))]
+    /// 聚合窗口（秒，1~2592000；0 会让窗口永不闭合，过大导致毫秒换算溢出）
+    #[validate(range(min = 1, max = 2592000))]
     #[ts(type = "number")]
     pub window: u64,
 

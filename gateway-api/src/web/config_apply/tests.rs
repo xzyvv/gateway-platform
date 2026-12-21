@@ -46,16 +46,22 @@ fn sample_config() -> GatewayConfig {
     cfg.north_targets = vec![NorthTargetConfig {
         name: "t1".to_string(),
         opts: serde_json::json!({
-            "MQTT": {"pass": "real-north-mqtt-pass"},
-            "Webhook": {"token": "real-north-webhook-token"}
+            "MQTT": {"user": "real-north-mqtt-user", "pass": "real-north-mqtt-pass"},
+            "Webhook": {
+                "token": "real-north-webhook-token",
+                "header": "Authorization: Bearer real-north-webhook-header"
+            }
         }),
         ..Default::default()
     }];
     cfg.north_presets = vec![NorthPresetConfig {
         id: "preset-1".to_string(),
         opts: serde_json::json!({
-            "MQTT": {"pass": "real-preset-mqtt-pass"},
-            "Webhook": {"token": "real-preset-webhook-token"}
+            "MQTT": {"user": "real-preset-mqtt-user", "pass": "real-preset-mqtt-pass"},
+            "Webhook": {
+                "token": "real-preset-webhook-token",
+                "header": "X-Api-Key: real-preset-webhook-header"
+            }
         }),
         ..Default::default()
     }];

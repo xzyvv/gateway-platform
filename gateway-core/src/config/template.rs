@@ -163,6 +163,23 @@ use crate::config::modbus_display_address;
 /// → 整机起不来。加载时降级并留痕（运维可从日志定位后手工修正），新输入仍 fail-fast。
 fn sanitize_legacy_template(t: &mut DeviceTemplate) {
     let tname = t.name.clone();
+    // 模板级 byte_order 兜底：非法值会让 validate_template 拒绝整份模板。
+    if uses_numeric_decode(&t.protocol) {
+        let invalid_bo = t
+            .default_byte_order
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .is_some_and(|bo| validate_byte_order(bo).is_err());
+        if invalid_bo {
+            tracing::warn!(
+                "template '{}' default_byte_order={:?} 非法，已按「未配置字节序」加载（默认 ABCD）；请手工修正",
+                tname,
+                t.default_byte_order
+            );
+            t.default_byte_order = None;
+        }
+    }
     for (label, slot) in [("ct_ratio", &mut t.ct_ratio), ("pt_ratio", &mut t.pt_ratio)] {
         if let Some(v) = *slot {
             if !v.is_finite() || v <= 0.0 {
@@ -202,6 +219,63 @@ fn sanitize_legacy_template(t: &mut DeviceTemplate) {
                     pt.name
                 );
                 agg.window = 1;
+            } else if agg.window > crate::config::MAX_AGGREGATION_WINDOW_SECS {
+                tracing::warn!(
+                    "template '{}' point '{}' aggregation.window={} 超过上限 {}s（毫秒换算会溢出），已按上限加载；请手工修正",
+                    tname,
+                    pt.name,
+                    agg.window,
+                    crate::config::MAX_AGGREGATION_WINDOW_SECS
+                );
+                agg.window = crate::config::MAX_AGGREGATION_WINDOW_SECS;
+            }
+        }
+        // 存量模板 data_type 非法：旧运行期按未知类型回退 U16，这里清空等价语义。
+        if uses_numeric_decode(&t.protocol) {
+            let invalid_dt = pt
+                .data_type
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .is_some_and(|dt| parse_data_type(dt).is_none());
+            if invalid_dt {
+                tracing::warn!(
+                    "template '{}' point '{}' data_type={:?} 非法，已按「未配置数据类型」（默认 U16）加载；请手工修正",
+                    tname,
+                    pt.name,
+                    pt.data_type
+                );
+                pt.data_type = None;
+            }
+        }
+        // 存量模板 function_code 对协议非法：清空回默认功能码。
+        if let Some(fc) = pt.function_code {
+            if let Some(allowed) = allowed_function_codes(&t.protocol) {
+                if !allowed.contains(&fc) {
+                    tracing::warn!(
+                        "template '{}' point '{}' function_code={} 对协议 {} 非法（允许 {:?}），已按「未配置」加载；请手工修正",
+                        tname,
+                        pt.name,
+                        fc,
+                        t.protocol,
+                        allowed
+                    );
+                    pt.function_code = None;
+                }
+            }
+        }
+        // 存量模板 register_count 越界：清空由数据类型自动推断寄存器数。
+        if t.protocol.eq_ignore_ascii_case("modbus") {
+            if let Some(count) = pt.register_count {
+                if count == 0 || count > 125 {
+                    tracing::warn!(
+                        "template '{}' point '{}' register_count={} 超出 Modbus 范围 [1, 125]，已按「自动推断」加载；请手工修正",
+                        tname,
+                        pt.name,
+                        count
+                    );
+                    pt.register_count = None;
+                }
             }
         }
         // 存量模板 scale=0 会让 validate_template 拒绝 → 模板被跳过 → 引用它的设备展开失败。
@@ -372,6 +446,11 @@ impl TemplateManager {
                         }
                         if is_builtin {
                             self.builtin_names.lock().insert(t.name.clone());
+                        } else {
+                            // 同名自定义模板覆盖内置模板后不再算内置：删除它时只删
+                            // 自定义文件，不得给内置模板写删除墓碑（否则重启后内置版
+                            // 本也被永久隐藏）。
+                            self.builtin_names.lock().remove(&t.name);
                         }
                         self.templates.lock().insert(t.name.clone(), t);
                     }
@@ -522,6 +601,9 @@ impl TemplateManager {
         if cleared_tombstone {
             self.persist_deleted_names()?;
         }
+        // 保存的同名自定义模板覆盖内置模板后，该名称不再标记为内置，
+        // 避免后续删除时误写内置墓碑。
+        self.builtin_names.lock().remove(&template.name);
         self.templates
             .lock()
             .insert(template.name.clone(), template);
@@ -768,6 +850,43 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
         }
     }
 
+    // 模板内寻址重复检测：同一模板展开到同一设备后，重复寻址会导致
+    // 重复轮询同一寄存器 / 同一 DI 被两个点位争用（写入路径互相覆盖）。
+    // Modbus 按运行期等效 (slave, 读功能码, 寄存器) 口径；表计按归一化 DI。
+    {
+        let proto_lc = t.protocol.to_ascii_lowercase();
+        let mut modbus_seen: HashMap<String, &str> = HashMap::new();
+        let mut di_seen: HashMap<String, &str> = HashMap::new();
+        for pt in &t.points {
+            if proto_lc == "modbus" {
+                if let Some(addr) = pt.default_address {
+                    let key = crate::config::modbus_addressing_key(
+                        "",
+                        &t.protocol,
+                        None,
+                        pt.function_code,
+                        addr,
+                    );
+                    if let Some(prev) = modbus_seen.insert(key, pt.name.as_str()) {
+                        return Err(GatewayError::Config(format!(
+                            "template '{}' point '{}': default_address/function_code 与 point '{}' 重复（同从站同功能码同寄存器）",
+                            t.name, pt.name, prev
+                        )));
+                    }
+                }
+            } else if proto_lc == "dlt645" || proto_lc == "cjt188" {
+                if let Some(di) = crate::config::normalize_meter_data_id(pt.data_id.as_deref()) {
+                    if let Some(prev) = di_seen.insert(di.clone(), pt.name.as_str()) {
+                        return Err(GatewayError::Config(format!(
+                            "template '{}' point '{}': data_id '{}' 与 point '{}' 重复（同一设备/协议）",
+                            t.name, pt.name, di, prev
+                        )));
+                    }
+                }
+            }
+        }
+    }
+
     // 模板级变比同样必须 > 0（与点位级同一规则）
     for (label, ratio) in [("ct_ratio", t.ct_ratio), ("pt_ratio", t.pt_ratio)] {
         if let Some(v) = ratio {
@@ -885,6 +1004,12 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
                 return Err(GatewayError::Config(format!(
                     "template '{}' point '{}': aggregation.window 必须 >= 1（0 会导致窗口永不闭合）",
                     t.name, pt.name
+                )));
+            }
+            if agg.window > crate::config::MAX_AGGREGATION_WINDOW_SECS {
+                return Err(GatewayError::Config(format!(
+                    "template '{}' point '{}': aggregation.window {} 超过上限 {} 秒（运行期换算毫秒会溢出）",
+                    t.name, pt.name, agg.window, crate::config::MAX_AGGREGATION_WINDOW_SECS
                 )));
             }
         }
