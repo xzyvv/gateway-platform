@@ -75,7 +75,7 @@ impl DeviceState {
             self.offline_episodes = self.offline_episodes.saturating_add(1);
             self.offline_since_ts = chrono::Utc::now().timestamp_millis();
         }
-        self.consecutive_failures += 1;
+        self.consecutive_failures = self.consecutive_failures.saturating_add(1);
         // 修复(C-6)：`Duration * u32` 在溢出时会 panic（"overflow when multiplying
         // duration by scalar"），而这里运行在采集 task 里，panic 会直接把该组采集打挂。
         // base_interval 来自配置（point.interval 秒），配一个极端大值时

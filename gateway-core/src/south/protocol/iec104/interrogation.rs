@@ -154,7 +154,7 @@ impl Iec104Collector {
                         .seq_recv
                         .fetch_add(1, Ordering::Relaxed)
                         .wrapping_add(1);
-                    unacked += 1;
+                    unacked = unacked.saturating_add(1);
                     let asdu_data = &body[4..];
                     let terminated = is_interrogation_termination(asdu_data);
                     parse_asdu(asdu_data, &mut data_map, self.asdu_addr_len);

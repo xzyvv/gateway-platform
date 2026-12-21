@@ -168,7 +168,10 @@ pub struct OpcUaCollector {
     /// C-14: 用 Arc<AtomicBool> 让 supervisor 能独立观测 / 改写连接状态
     connected: Arc<AtomicBool>,
     /// C-11: 连续 read 失败计数（达到阈值 → 标记断连）
-    consecutive_read_failures: AtomicU32,
+    ///
+    /// 用 `Arc` 包装让延迟 teardown 任务在真正拆会话前复核计数——若期间已有 read
+    /// 成功（计数被清零），不得把刚恢复的会话误拆。
+    consecutive_read_failures: Arc<AtomicU32>,
     /// G-08: 指标句柄（工厂注入；写结果未知统一计入 gateway_bus_write_uncertain_total）
     metrics: Option<Arc<crate::engine::metrics::Metrics>>,
     /// 写入类型缓存（点位地址 → 推断出的 WriteType）：避免每次写都在 session 锁内
@@ -192,7 +195,7 @@ impl OpcUaCollector {
             keepalive_handle: Mutex::new(None),
             bus_name,
             connected: Arc::new(AtomicBool::new(false)),
-            consecutive_read_failures: AtomicU32::new(0),
+            consecutive_read_failures: Arc::new(AtomicU32::new(0)),
             metrics: None,
             write_types: Mutex::new(HashMap::new()),
         }

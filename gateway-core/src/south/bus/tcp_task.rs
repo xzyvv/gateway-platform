@@ -353,12 +353,16 @@ pub(crate) async fn bus_task_tcp(
             let is_control = tx.priority == super::BusPriority::Control;
             let mut attempt: u32 = 0;
             loop {
-                // 写帧一旦交给 pool 就可能已经写进 socket：提交前置位，
-                // 任务被 abort 时 `TxnResponder::drop` 才能回「结果未知」。
-                if is_write {
-                    frame_sent.store(true, Ordering::SeqCst);
-                }
-                match pool.submit_with_priority(req.clone(), is_control).await {
+                // frame_sent 由 pool 在即将真正写 socket 前置位：池满等待/构造帧阶段
+                // 被取消时确定未下发，不能被 TxnResponder 误报 WriteUncertain。
+                match pool
+                    .submit_with_priority_and_sent(
+                        req.clone(),
+                        is_control,
+                        is_write.then_some(frame_sent.as_ref()),
+                    )
+                    .await
+                {
                     Ok(pdu_resp) => {
                         // r15-SD4：一次真实事务成功才证明连接有效。
                         had_successful_comm.store(true, Ordering::Relaxed);

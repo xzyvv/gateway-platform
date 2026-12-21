@@ -183,7 +183,7 @@ async fn drop_aborts_both_tasks_and_clears_connected() {
         keepalive_handle: Mutex::new(Some(keepalive_handle)),
         bus_name: "opcua-drop-bus".to_string(),
         connected: Arc::new(AtomicBool::new(true)),
-        consecutive_read_failures: AtomicU32::new(0),
+        consecutive_read_failures: Arc::new(AtomicU32::new(0)),
         metrics: None,
         write_types: Mutex::new(std::collections::HashMap::new()),
     };
@@ -518,6 +518,33 @@ async fn ua_e2_bad_point_does_not_trip_session_teardown() {
             "单点问题不得把整条会话置为断连"
         );
     }
+}
+
+/// 连续失败触发延迟拆会话前，若已有 read 成功清零失败计数，不得误拆刚恢复的会话。
+#[tokio::test]
+async fn recovered_read_before_background_teardown_does_not_disconnect() {
+    let collector = OpcUaCollector::new("opc.tcp://127.0.0.1:4840".into(), "b".into());
+    collector.connected.store(true, Ordering::Relaxed);
+    for _ in 0..READ_FAILURE_THRESHOLD {
+        collector.record_read_failure().await;
+    }
+    // 模拟后台 teardown 任务尚未拿到 session 锁时，另一路 read 已成功恢复
+    collector.record_read_ok();
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        collector.connected.load(Ordering::Relaxed),
+        "已恢复的 read 不应被延迟 teardown 误判断连"
+    );
+
+    // 持续失败（未恢复）仍必须拆会话并置断连
+    for _ in 0..READ_FAILURE_THRESHOLD {
+        collector.record_read_failure().await;
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        !collector.connected.load(Ordering::Relaxed),
+        "连续失败达到阈值且未恢复时必须置断连"
+    );
 }
 
 // ============================================================

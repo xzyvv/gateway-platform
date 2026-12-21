@@ -33,7 +33,7 @@
 //!   现统一由 pool 持有 writer，submit 内部完成"分配→注册→写→等"全流程。
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU16, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU16, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -257,6 +257,22 @@ impl TransactionPool {
         request: ModbusRequest,
         control: bool,
     ) -> Result<Vec<u8>, TransactionError> {
+        self.submit_with_priority_and_sent(request, control, None)
+            .await
+    }
+
+    /// 同 [`Self::submit_with_priority`]，并可选地在真正开始写 socket 前把
+    /// `frame_sent` 置 true。
+    ///
+    /// 写事务用于区分「在池满等待/构造帧阶段被取消（确定未下发）」与
+    /// 「已开始写帧后被取消（结果未知，需 WriteUncertain）」，避免提前置位
+    /// 把确定未发送的写误报为不确定。
+    pub async fn submit_with_priority_and_sent(
+        &self,
+        request: ModbusRequest,
+        control: bool,
+        frame_sent: Option<&AtomicBool>,
+    ) -> Result<Vec<u8>, TransactionError> {
         let writer = self
             .writer
             .as_ref()
@@ -312,6 +328,10 @@ impl TransactionPool {
             // （对端不读时，数百个在途事务会让整条总线停摆数十秒）。
             if !self.active.lock().await.contains_key(&tx_id) {
                 return Err(TransactionError::Disconnected);
+            }
+            if let Some(flag) = frame_sent {
+                // 仅在确认本事务仍有效、即将真正写 socket 时置位。
+                flag.store(true, Ordering::SeqCst);
             }
             match timeout(total, w.write_all(&frame)).await {
                 Ok(Ok(())) => {}
@@ -546,6 +566,58 @@ mod cancel_tests {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
         assert_eq!(pool.active_count().await, 0, "第二次取消后槽位仍应释放");
+        server.abort();
+    }
+
+    /// 池满返回 Busy（未开始写 socket）时 frame_sent 必须保持 false，
+    /// 否则写事务取消时会被误报为 WriteUncertain。
+    #[tokio::test]
+    async fn busy_submit_does_not_mark_frame_sent() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let (_stream, _) = listener.accept().await.expect("accept");
+            std::future::pending::<()>().await;
+        });
+        let stream = TcpStream::connect(addr).await.expect("connect");
+        let pool = TransactionPool::with_stream(1, stream);
+        let req = |deadline| ModbusRequest {
+            slave_id: 1,
+            function_code: 6,
+            pdu: vec![0, 1, 0, 1],
+            deadline,
+        };
+
+        // 占满唯一槽位（服务端不回包）
+        let first_pool = pool.clone();
+        let first = tokio::spawn(async move {
+            first_pool
+                .submit(req(Duration::from_secs(5)))
+                .await
+                .map(|_| ())
+        });
+        for _ in 0..50 {
+            if pool.active_count().await == 1 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(pool.active_count().await, 1);
+
+        let sent = Arc::new(AtomicBool::new(false));
+        let res = pool
+            .submit_with_priority_and_sent(
+                req(Duration::from_millis(20)),
+                true,
+                Some(sent.as_ref()),
+            )
+            .await;
+        assert!(matches!(res, Err(TransactionError::Busy)), "{res:?}");
+        assert!(
+            !sent.load(Ordering::SeqCst),
+            "池满 Busy 未下发写帧，frame_sent 不得置位"
+        );
+        first.abort();
         server.abort();
     }
 }

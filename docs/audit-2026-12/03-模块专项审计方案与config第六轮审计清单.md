@@ -176,4 +176,19 @@
 | 超长 BCD 数据解码 `i64` 溢出：debug panic / release 回绕后仍报 Good | `south/protocol/common/codec.rs` | 改为 `checked_mul/checked_add`，溢出返回 `None` 走解码失败；回归用例 `test_decode_bcd_overflow_returns_none` |
 | 表计/串口协议与 common 编解码层逐项复核 | dlt645、cjt188、mc、bacnet、iec101、s7comm、common/frame_extract、decode | 未发现其它高置信度 P0/P1；遗留低风险项转入后续轮次或记录 |
 
-> 说明：第 3 轮起按方案继续 TCP/直连协议与跨模块回归收口。
+### 第 3 轮（已完成）
+| 问题 | 位置 | 处理 |
+|---|---|---|
+| OPC UA 连续读失败触发的后台 teardown 存在竞态：期间若有读成功清零计数，延迟任务仍会把刚恢复的会话拆掉 | `south/protocol/opcua/lifecycle.rs`、`opcua/mod.rs` | 失败计数改为 `Arc<AtomicU32>`；后台任务拿到 session 锁后复核计数，已恢复则跳过 teardown；回归用例 `recovered_read_before_background_teardown_does_not_disconnect` |
+| IEC104 STARTDT 握手只校验控制域首字节，畸形/残留帧可能被误判为握手成功 | `south/protocol/iec104/collector.rs` | 完整比对 4 字节 `STARTDT_CON`（0B 00 00 00） |
+| IEC104 总召唤窗口内 `unacked` 使用无保护 `+= 1`，超长/异常帧流可溢出 | `south/protocol/iec104/interrogation.rs` | 改为 `saturating_add` |
+| 其余 TCP/直连协议（modbus tcp、s7comm、bacnet）资源释放/写语义/建链路径复核 | `south/bus/tcp_task.rs`、`s7comm`、`bacnet` | 未发现其它高置信度 P0/P1 |
+
+### 第 4 轮（已完成）
+| 问题 | 位置 | 处理 |
+|---|---|---|
+| Modbus TCP 写事务 `frame_sent` 在池满等待/构造帧前就置 true，取消时可能把确定未下发误报为 WriteUncertain | `south/protocol/modbus/transaction.rs`、`south/bus/tcp_task.rs` | 新增 `submit_with_priority_and_sent`，仅在确认事务有效且即将写 socket 时置位；回归用例 `busy_submit_does_not_mark_frame_sent` |
+| `DeviceState.consecutive_failures` 自增未饱和，极端长期失败可溢出 | `south/scheduler/device_state.rs` | 改为 `saturating_add`，回归用例 `test_consecutive_failures_saturating` |
+| 跨模块回归复核（bus/scheduler/TOCTOU 取消、写语义、批量超时、重连/资源释放） | south 全链路 | 单测/回归全量通过，无新增 P0/P1 |
+
+> 说明：`south/` 4 轮专项审计完成，下一站为 `engine/queue/north` 2 轮。

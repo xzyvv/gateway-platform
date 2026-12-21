@@ -278,11 +278,13 @@ impl Collector for Iec104Collector {
             // STARTDT_CON 是建链成功的唯一依据。旧实现只在命中时打 debug、其它应答
             // 一律放行并置 connected=true：从站回残留数据 / 其它 U 帧时建链被误判成功，
             // 后续总召唤与遥控全部无应答，现场表现为整条总线 Timeout 且日志无线索。
-            if resp.len() < 4 || resp[0] != STARTDT_CON[0] {
+            // 必须完整比对 4 字节控制域：STARTDT_CON = 0B 00 00 00；只看首字节会把
+            // 其它首字节碰巧为 0x0B 的畸形/残留帧误判为握手成功。
+            if resp.len() < 4 || resp[..4] != STARTDT_CON {
                 return Err(CollectorError::IoError(format!(
-                    "IEC104 STARTDT not confirmed (control field 0x{:02X}, len {})",
-                    resp.first().copied().unwrap_or(0),
-                    resp.len()
+                    "IEC104 STARTDT not confirmed (expected {:02X?}, got {:02X?})",
+                    STARTDT_CON,
+                    &resp[..resp.len().min(4)]
                 )));
             }
             tracing::debug!("IEC104 STARTDT confirmed");

@@ -149,3 +149,15 @@ fn test_stale_count_saturating() {
     // u32 边界保护，不应溢出
     assert!(s.stale_count >= 1000);
 }
+
+#[test]
+fn test_consecutive_failures_saturating() {
+    let mut s = DeviceState::new(Duration::from_secs(1));
+    s.consecutive_failures = u32::MAX;
+    s.record_failure();
+    assert_eq!(
+        s.consecutive_failures,
+        u32::MAX,
+        "失败计数应饱和到 u32::MAX 不溢出"
+    );
+}

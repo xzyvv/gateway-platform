@@ -57,11 +57,22 @@ impl OpcUaCollector {
             // 若在此直接 lock().await 会因 tokio Mutex 非可重入而自锁死锁
             // （第 3 次连续失败时协程永久挂起、session 永不重建、永不重连）。
             // 改为后台任务 teardown：等调用方释放锁后再 take session（语义不变）。
+            //
+            // 防误拆竞态：失败到后台任务真正拿到锁之间，若另一路 read 已成功并清零
+            // 失败计数，则不应再拆掉刚恢复的会话；任务内复核计数后再执行 teardown。
             let session_slot = self.session.clone();
             let connected = self.connected.clone();
             let bus_name = self.bus_name.clone();
+            let failures = self.consecutive_read_failures.clone();
             tokio::spawn(async move {
                 let mut session_guard = session_slot.lock().await;
+                if failures.load(Ordering::Relaxed) < READ_FAILURE_THRESHOLD {
+                    tracing::debug!(
+                        "opcua bus {}: read recovered before teardown, skip session teardown",
+                        bus_name
+                    );
+                    return;
+                }
                 Self::teardown_session(
                     &mut session_guard,
                     &connected,
