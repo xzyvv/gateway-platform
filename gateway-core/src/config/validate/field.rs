@@ -137,6 +137,23 @@ pub(crate) fn validate_ratio(ratio: f64) -> Result<(), ValidationError> {
     Ok(())
 }
 
+/// 校验重连退避抖动比例：必须为有限值且在 0.0~1.0。
+///
+/// 原字段无任何校验：极端值（如 `1e300`）会让 `delay_secs` 溢出为 `inf`，
+/// 再传给 `Duration::from_secs_f64` 直接 panic（重连任务反复崩溃后进入退避）；
+/// 负数则会让延迟下界反复触发 1s 兜底，抖动失去意义。
+pub(crate) fn validate_jitter_ratio(ratio: f64) -> Result<(), ValidationError> {
+    if !ratio.is_finite() {
+        return Err(ValidationError::new("jitter_ratio_must_be_finite"));
+    }
+    if !(0.0..=1.0).contains(&ratio) {
+        let mut err = ValidationError::new("jitter_ratio_out_of_range");
+        err.message = Some("reconnect.jitter_ratio 必须在 0.0~1.0（0 表示无抖动）".into());
+        return Err(err);
+    }
+    Ok(())
+}
+
 /// 合法字节序（短四字码 + 历史长写法，单一事实来源）。
 ///
 /// 短四字码按 Modbus 约定大写；长写法（`big-endian` 等）是模板字段的历史取值，

@@ -26,7 +26,6 @@
 //! （`AuditLog`，非 tracing 桩），消除原先「仅 `POST /api/config` 有审计、
 //! 增量编辑与元数据端点多无记录」的覆盖不一致。
 
-use std::collections::HashMap;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -211,21 +210,29 @@ pub(crate) fn expand_points(state: &Arc<AppState>, cfg: &GatewayConfig) -> Vec<P
     all
 }
 
-/// 模板展开后的点位 id 也必须唯一。`validate_all` 只检查 `cfg.points` 内部，
-/// 看不到模板库；手工点位和 devices 展开出的点位可能撞名（模板点位 id 形如
-/// `{device.name}_{pt.name}`）。队列去重索引是 `(point_id, timestamp)`，不含 device_id，
-/// 撞名会在同一批次互相覆盖，造成确定性丢数。必须在落盘前拒绝。
-fn ensure_unique_expanded_point_ids(points: &[PointConfig]) -> Result<(), ApiError> {
-    let mut seen: HashMap<&str, usize> = HashMap::new();
-    for (i, p) in points.iter().enumerate() {
-        if let Some(first) = seen.insert(p.id.as_str(), i) {
-            return Err(ApiError::bad_request(format!(
-                "点位 id \"{}\" 重复（第 {first} 与第 {i} 项，含设备模板展开）：点位 id 必须全局唯一",
-                p.id
-            )));
-        }
-    }
-    Ok(())
+/// 模板展开后的点位集合校验（`validate_all` 看不到模板库，必须在此补拦）：
+///
+/// 1. 手工点位与模板展开点位可能撞名（模板点位 id 形如 `{device.name}_{pt.name}`）。
+///    队列去重索引是 `(point_id, timestamp)`，撞名会在同一批次互相覆盖，确定性丢数；
+/// 2. 模板点位的采集周期 / snapshot 聚合窗口完全不经过 `validate_all`，坏模板会让
+///    采集周期落后于北向上报，或让聚合结果在同周期内被折叠丢弃。
+///
+/// 规则实现统一在 `gateway_core::config::validate_expanded_points`，与启动路径共用。
+fn validate_expanded_point_set(
+    points: &[PointConfig],
+    manual_count: usize,
+    mqtt: &gateway_core::config::MqttConfig,
+) -> Result<(), ApiError> {
+    let errs = gateway_core::config::validate_expanded_points(points, manual_count, mqtt);
+    let Some(first) = errs.first() else {
+        return Ok(());
+    };
+    let message = if errs.len() == 1 {
+        first.clone()
+    } else {
+        format!("{}；另有 {} 处展开点位配置错误", first, errs.len() - 1)
+    };
+    Err(ApiError::bad_request(message))
 }
 
 /// 保存前的模板展开校验（fail-fast）。
@@ -527,8 +534,9 @@ async fn persist_then_apply_inner(
     // 契约层如实上报：本次变更哪些分节可在线生效、哪些需重启（基于还原后的真实配置比较）
     let scope = reload_scope(old, &new);
     let expanded = expand_points(state, &new);
-    // 跨源（手工点位 + 模板展开）撞名同样会丢数，validate_all 看不到模板库，须在此补拦。
-    if let Err(e) = ensure_unique_expanded_point_ids(&expanded) {
+    // 跨源（手工点位 + 模板展开）撞名与模板点位的周期/聚合规则同样会丢数，
+    // validate_all 看不到模板库，须在此补拦。
+    if let Err(e) = validate_expanded_point_set(&expanded, new.points.len(), &new.mqtt) {
         record_reload_rejected(state, RejectBucket::Validate);
         return Err(e);
     }

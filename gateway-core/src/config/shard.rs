@@ -231,34 +231,38 @@ fn glob_match(pattern: &Path) -> GatewayResult<Vec<PathBuf>> {
     Ok(matched)
 }
 
-/// 简单通配符匹配：* 匹配任意字符序列，其他字符精确匹配
+/// 简单通配符匹配：`*` 匹配任意字符序列，其他字符精确匹配。
 ///
-/// 递归实现，适用于短文件名（工业网关场景文件名通常 < 100 字符）。
+/// 用经典双指针 + 单星号回溯实现（O(n*m) 最坏、额外空间 O(1)）。
+/// 旧递归实现对「多个 `*` + 长文件名」会指数级回溯，病态 include 模式
+/// （如 `*a*a*a*a*a*`）可显著拖慢启动。
 fn simple_glob_match(pattern: &str, text: &str) -> bool {
     let p: Vec<char> = pattern.chars().collect();
     let t: Vec<char> = text.chars().collect();
-    glob_helper(&p, &t)
-}
-
-fn glob_helper(pattern: &[char], text: &[char]) -> bool {
-    if pattern.is_empty() {
-        return text.is_empty();
-    }
-    if pattern[0] == '*' {
-        // * 匹配零个或多个字符：先尝试跳过 *，再尝试消费一个字符
-        if glob_helper(&pattern[1..], text) {
-            return true;
+    let (mut pi, mut ti) = (0usize, 0usize);
+    // 最近一次 `*` 的位置与其匹配起点：失配时只回退到该星号，不再递归分叉。
+    let mut star: Option<usize> = None;
+    let mut star_ti = 0usize;
+    while ti < t.len() {
+        if pi < p.len() && p[pi] == t[ti] {
+            pi += 1;
+            ti += 1;
+        } else if pi < p.len() && p[pi] == '*' {
+            star = Some(pi);
+            star_ti = ti;
+            pi += 1;
+        } else if let Some(sp) = star {
+            pi = sp + 1;
+            star_ti += 1;
+            ti = star_ti;
+        } else {
+            return false;
         }
-        if !text.is_empty() && glob_helper(pattern, &text[1..]) {
-            return true;
-        }
-        return false;
     }
-    // 精确字符匹配
-    if !text.is_empty() && pattern[0] == text[0] {
-        return glob_helper(&pattern[1..], &text[1..]);
+    while pi < p.len() && p[pi] == '*' {
+        pi += 1;
     }
-    false
+    pi == p.len()
 }
 
 /// 合并两个 JSON Value：base 为基础，overlay 覆盖/扩展 base

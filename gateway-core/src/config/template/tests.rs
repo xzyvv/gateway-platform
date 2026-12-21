@@ -275,15 +275,16 @@ fn normalize_data_types_leaves_other_protocols_alone() {
 }
 
 /// Modbus 展示地址：区段首位由功能码决定，后四位是 1 基地址。
+/// 保持寄存器(FC3) 属 4xxxx，输入寄存器(FC4) 属 3xxxx（与前端 model.js 一致）。
 #[test]
 fn modbus_display_address_maps_function_code_and_offset() {
     assert_eq!(
         modbus_display_address(Some(3), Some(0)).as_deref(),
-        Some("30001")
+        Some("40001")
     );
     assert_eq!(
         modbus_display_address(Some(4), Some(8191)).as_deref(),
-        Some("48192")
+        Some("38192")
     );
     assert_eq!(
         modbus_display_address(Some(1), Some(0)).as_deref(),
@@ -354,7 +355,10 @@ fn expand_modbus_uses_register_offset_as_display_address() {
     let mut dev = build_device("meter", "7");
     dev.protocol = "modbus".into();
     let points = mgr.expand_devices(&[dev]).expect("modbus 模板应能展开");
-    assert_eq!(points[0].address, "30001", "应展示寄存器地址而非从站地址");
+    assert_eq!(
+        points[0].address, "40001",
+        "保持寄存器(FC3) 应展示 4xxxx 区地址，而非从站地址"
+    );
     assert_eq!(points[0].address_num, Some(0), "实际寻址仍用 0 基偏移");
 }
 
@@ -469,21 +473,38 @@ fn legacy_device_json_without_byte_order_round_trips_unchanged() {
 }
 
 /// 设备级 byte_order 非法值必须在配置校验路径被拒（不能静默回退到 ABCD）。
+///
+/// 字段级校验已移除（拿不到 protocol，会误拒非数值协议），改由 `validate_all`
+/// 按协议门控，故此处从设备字段校验改为整份配置校验。
 #[test]
 fn device_byte_order_invalid_value_is_rejected_by_validate() {
-    use validator::Validate;
-
     let mut dev = build_device("meter", "1");
+    dev.protocol = "modbus".into();
     dev.byte_order = Some("XYZW".into());
+    let cfg = crate::config::GatewayConfig {
+        devices: Some(vec![dev.clone()]),
+        ..crate::config::GatewayConfig::default()
+    };
+    let errs = cfg
+        .validate_all()
+        .expect_err("非法设备级 byte_order 必须在校验期报错");
     assert!(
-        dev.validate().is_err(),
-        "非法设备级 byte_order 必须在校验期报错"
+        errs.iter().any(|e| e.contains("byte_order")),
+        "错误应指向 byte_order: {errs:?}"
     );
 
     // 取值规则与点位级一致：大写四字码 + 历史长写法（忽略大小写）
     for ok in ["ABCD", "CDAB", "big-endian", "little-endian"] {
         dev.byte_order = Some(ok.into());
-        assert!(dev.validate().is_ok(), "{ok} 应通过校验");
+        let cfg = crate::config::GatewayConfig {
+            devices: Some(vec![dev.clone()]),
+            ..crate::config::GatewayConfig::default()
+        };
+        let errs = cfg.validate_all().err().unwrap_or_default();
+        assert!(
+            !errs.iter().any(|e| e.contains("byte_order")),
+            "{ok} 应通过校验: {errs:?}"
+        );
     }
 
     dev.byte_order = None;
@@ -576,4 +597,31 @@ fn builtin_template_delete_persists_across_restart() {
     reloaded.save_custom(rebuilt).expect("recreate template");
     let again = TemplateManager::new(builtin.to_str().unwrap(), custom.to_str().unwrap());
     assert!(again.get("tpl").is_some(), "重新创建的同名模板应持久保留");
+}
+
+// ===== 模板点位字段校验盲区（validate_all 看不到模板库） =====
+
+/// scale=0 会让展开点位的读数恒等于 offset（与点位侧 Bug 228 同一类静默错误）。
+#[test]
+fn template_rejects_zero_scale() {
+    let mut tpl = build_template();
+    tpl.protocol = "modbus".into();
+    tpl.points[0].default_address = Some(0);
+    tpl.points[0].scale = 0.0;
+    let err = super::validate_template(&tpl).expect_err("scale=0 必须被拒");
+    assert!(err.to_string().contains("scale"), "{err}");
+}
+
+/// 聚合窗口 0 会让窗口永不闭合，聚合值永不产出。
+#[test]
+fn template_rejects_zero_aggregation_window() {
+    let mut tpl = build_template();
+    tpl.protocol = "modbus".into();
+    tpl.points[0].default_address = Some(0);
+    tpl.points[0].aggregation = Some(crate::config::AggregationConfig {
+        window: 0,
+        function: crate::engine::model::AggFn::Avg,
+    });
+    let err = super::validate_template(&tpl).expect_err("window=0 必须被拒");
+    assert!(err.to_string().contains("aggregation.window"), "{err}");
 }

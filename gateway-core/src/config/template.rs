@@ -53,8 +53,10 @@ pub struct DeviceTemplate {
     #[validate(range(min = 1, message = "default_interval must be >= 1"))]
     pub default_interval: u64,
     /// 默认字节序
+    ///
+    /// 不挂字段级校验：只对数值解码族有意义，字段级拿不到 `protocol` 会把
+    /// iec104/s7comm/opcua 模板的历史遗留值误判为非法。校验见 [`validate_template`]。
     #[serde(default)]
-    #[validate(custom(function = "validate_byte_order"))]
     pub default_byte_order: Option<String>,
     /// 模板建议计量类型（电表 / 水表 / 热量表 / 气表 / 其它）。
     ///
@@ -662,6 +664,25 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
 
     // 协议与字段一致性检查
     let proto = t.protocol.to_ascii_lowercase();
+
+    // default_byte_order 只对数值解码族有意义：非数值协议（iec104/s7comm/opcua）
+    // 的历史遗留值不应阻断模板加载/保存。
+    if uses_numeric_decode(&t.protocol) {
+        if let Some(bo) = t
+            .default_byte_order
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            validate_byte_order(bo).map_err(|e| {
+                GatewayError::Config(format!(
+                    "template '{}': default_byte_order {}",
+                    t.name,
+                    e.message.unwrap_or(e.code)
+                ))
+            })?;
+        }
+    }
     for pt in &t.points {
         match proto.as_str() {
             "modbus" => {
@@ -695,6 +716,29 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
                         e.message.unwrap_or(e.code)
                     ))
                 })?;
+            }
+        }
+
+        // 倍率 0 会让读数恒等于 offset（与点位侧 Bug 228 同一类静默数据错误）。
+        // 模板展开点位不会经过 `validate_all`（它只遍历 cfg.points），必须在
+        // 模板保存/加载阶段拦住。
+        crate::config::validate_scale(pt.scale).map_err(|e| {
+            GatewayError::Config(format!(
+                "template '{}' point '{}': scale {}",
+                t.name,
+                pt.name,
+                e.message.unwrap_or(e.code)
+            ))
+        })?;
+
+        // 聚合窗口 0 会让窗口永不闭合（聚合值永不产出）。`Option<T>` 不参与
+        // validator 嵌套校验，与 scale 同属模板字段的校验盲区。
+        if let Some(agg) = &pt.aggregation {
+            if agg.window == 0 {
+                return Err(GatewayError::Config(format!(
+                    "template '{}' point '{}': aggregation.window 必须 >= 1（0 会导致窗口永不闭合）",
+                    t.name, pt.name
+                )));
             }
         }
     }

@@ -433,3 +433,43 @@ fn include_rejects_absolute_path() {
         "should reject absolute path: {err}"
     );
 }
+
+// ===== 通配符匹配：语义不变 + 无指数回溯 =====
+
+/// `*` 匹配任意字符序列（含空），其他字符精确匹配。
+#[test]
+fn simple_glob_match_keeps_semantics() {
+    for (pattern, text) in [
+        ("*.json", "a.json"),
+        ("conf/*.json", "conf/x.json"),
+        ("*", ""),
+        ("a*b", "ab"),
+        ("a*b", "acccb"),
+        ("data-*.json", "data-1.json"),
+    ] {
+        assert!(simple_glob_match(pattern, text), "{pattern} 应匹配 {text}");
+    }
+    for (pattern, text) in [
+        ("*.json", "a.yaml"),
+        ("a*b", "accc"),
+        ("conf/*.json", "x/conf/x.json"),
+    ] {
+        assert!(
+            !simple_glob_match(pattern, text),
+            "{pattern} 不应匹配 {text}"
+        );
+    }
+}
+
+/// 病态模式（多个 `*` + 长文件名）必须多项式时间返回，而不是指数回溯。
+#[test]
+fn simple_glob_match_handles_pathological_pattern() {
+    let pattern = "*a*a*a*a*a*a*a*a*a*a*a*a*a*a*a*";
+    let text = "a".repeat(60) + "b";
+    let start = std::time::Instant::now();
+    assert!(simple_glob_match(pattern, &text));
+    assert!(
+        start.elapsed() < std::time::Duration::from_secs(1),
+        "病态模式不得指数回溯"
+    );
+}

@@ -14,7 +14,7 @@ mod gate;
 mod meter_di;
 mod report;
 
-pub use gate::validate_collection_config;
+pub use gate::{validate_collection_config, validate_expanded_points};
 pub use meter_di::{
     find_data_id_conflict, find_increased_data_id_conflicts, increased_data_id_keys,
     meter_addressing_changed, normalize_meter_data_id, MeterDataIdConflict, POINT_DATA_ID_DUP,

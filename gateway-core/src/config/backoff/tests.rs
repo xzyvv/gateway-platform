@@ -217,3 +217,47 @@ fn next_reconnect_backoff_zero_jitter_matches_base() {
         assert_eq!(d, Duration::from_secs_f64(cfg.base_delay_secs(attempt)));
     }
 }
+
+/// jitter_ratio 必须有限且在 0.0~1.0：极端值会让 from_secs_f64 溢出 panic。
+#[test]
+fn jitter_ratio_is_validated() {
+    use validator::Validate;
+    for bad in [-0.1, 1.5, f64::INFINITY, f64::NAN] {
+        let cfg = ReconnectBackoffConfig {
+            seconds: vec![1, 2],
+            jitter_ratio: bad,
+        };
+        assert!(cfg.validate().is_err(), "jitter_ratio={bad} 应被拒");
+    }
+    let ok = ReconnectBackoffConfig {
+        seconds: vec![1, 2],
+        jitter_ratio: 0.4,
+    };
+    assert!(ok.validate().is_ok());
+}
+
+/// 即使配置绕过校验（手工构造 / 旧配置），delay_secs 也不得产生 inf/NaN。
+#[test]
+fn delay_secs_stays_finite_with_extreme_jitter() {
+    let inf = ReconnectBackoffConfig {
+        seconds: vec![1, 2],
+        jitter_ratio: f64::INFINITY,
+    };
+    let d = inf.delay_secs(1, 0.5);
+    assert!(d.is_finite() && d >= 1.0, "inf 抖动必须兜底: {d}");
+
+    let huge = ReconnectBackoffConfig {
+        seconds: vec![u64::MAX],
+        jitter_ratio: 1e300,
+    };
+    assert!(
+        huge.delay_secs(1, 1.0).is_finite(),
+        "超大抖动不得溢出为 inf"
+    );
+
+    let nan_rand = ReconnectBackoffConfig {
+        seconds: vec![2],
+        jitter_ratio: 0.4,
+    };
+    assert!(nan_rand.delay_secs(1, f64::NAN).is_finite());
+}

@@ -8,8 +8,8 @@ use validator::Validate;
 use crate::engine::model::{AggFn, ByteOrder, PointDataType};
 
 use super::{
-    validate_byte_order, validate_non_zero_interval, validate_optional_point_timeout,
-    validate_protocol, validate_ratio, validate_scale,
+    validate_non_zero_interval, validate_optional_point_timeout, validate_protocol, validate_ratio,
+    validate_scale,
 };
 
 /// 模板模式设备配置（§3.5）
@@ -59,7 +59,6 @@ pub struct DeviceConfig {
     /// 因此存量配置零迁移、行为完全不变（缺省 = 不覆盖）。
     #[serde(default)]
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[validate(custom(function = "validate_byte_order"))]
     #[ts(optional)]
     #[ts(type = "string | null")]
     pub byte_order: Option<String>,
@@ -175,8 +174,11 @@ pub struct PointConfig {
     pub data_type: Option<String>,
 
     /// 字节序 ABCD/DCBA/CDAB/BADC，默认 ABCD
+    ///
+    /// 不挂字段级校验：`byte_order` 只对数值解码族（modbus/mc/dlt645/cjt188）
+    /// 有意义，字段级校验拿不到 `protocol`，会把 iec104/s7comm/opcua 点位的
+    /// 历史遗留值误判为非法。实际校验见 `validate::gate::validate_extended`。
     #[serde(default)]
-    #[validate(custom(function = "validate_byte_order"))]
     pub byte_order: Option<String>,
 
     /// 占用寄存器数
@@ -476,8 +478,10 @@ pub fn allowed_function_codes(protocol: &str) -> Option<&'static [u8]> {
 
 /// 由功能码 + 0 基寄存器偏移生成 Modbus 5 位展示地址。
 ///
-/// 与前端 `modbusAddressOf` 同一套区段规则：线圈 0xxxx / 离散输入 1xxxx /
-/// 输入寄存器 4xxxx / 保持寄存器 3xxxx，后四位是 1 基地址。
+/// 与前端 `modbusAddressOf`（`gateway-web/js/model.js`）同一套区段规则：
+/// 线圈 0xxxx / 离散输入 1xxxx / 输入寄存器 3xxxx / 保持寄存器 4xxxx，
+/// 后四位是 1 基地址。此前 FC3/FC4 的区号写反，界面会出现
+/// 「保持寄存器(4xxxx) + 地址 30001」这类自相矛盾的展示。
 /// 偏移超过 9998 时返回 `None`（5 位串装不下），由调用方兜底，避免编造错地址。
 ///
 /// 模板展开、点位地址偏移与查找替换共用本函数，避免展示地址与实际
@@ -493,8 +497,10 @@ pub fn modbus_display_address(
     let head = match function_code {
         Some(1) | Some(5) | Some(15) => '0',
         Some(2) => '1',
-        Some(4) => '4',
-        _ => '3',
+        // 输入寄存器（FC4）是 3xxxx 区；保持寄存器（FC3/6/16）是 4xxxx 区。
+        // 未指定功能码时按最常见的保持寄存器处理。
+        Some(4) => '3',
+        _ => '4',
     };
     Some(format!("{}{:04}", head, offset))
 }

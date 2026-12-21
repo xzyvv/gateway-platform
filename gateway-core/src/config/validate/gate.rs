@@ -5,9 +5,9 @@
 
 use validator::ValidationErrors;
 
-use crate::config::GatewayConfig;
+use crate::config::{GatewayConfig, MqttConfig, PointConfig};
 
-use super::field::uses_numeric_decode;
+use super::field::{uses_numeric_decode, validate_byte_order};
 
 /// 递归展开 validator 的错误树（含嵌套结构体 `Struct` 与列表 `List`），
 /// 输出 `路径: 消息` 形式的可读错误列表。
@@ -104,6 +104,27 @@ impl GatewayConfig {
                 if let Err(ve) = d.validate() {
                     collect_validation_errors(&ve, &format!("devices[{i}]"), &mut errors);
                 }
+                // 设备级 byte_order 覆盖同样只对数值解码族有意义（字段级校验
+                // 拿不到 protocol，故下沉到这里做门控）。
+                if uses_numeric_decode(&d.protocol) {
+                    if let Some(bo) = d
+                        .byte_order
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        if let Err(e) = validate_byte_order(bo) {
+                            let detail = e
+                                .message
+                                .map(|m| m.to_string())
+                                .unwrap_or_else(|| "应为 ABCD/DCBA/CDAB/BADC".to_string());
+                            errors.push(format!(
+                                "devices[{i}] ({}) byte_order '{}' 非法：{}",
+                                d.name, bo, detail
+                            ));
+                        }
+                    }
+                }
             }
         }
         for (i, p) in self.points.iter().enumerate() {
@@ -155,6 +176,12 @@ impl GatewayConfig {
         if let Some(web) = &self.web {
             errors.extend(web.config_errors());
         }
+        // `webhook` 同为可省略分节，且字段无 `#[validate]`：在此做启停期语义校验。
+        if let Some(webhook) = &self.webhook {
+            errors.extend(webhook.semantic_errors());
+        }
+        // 附加发布主题的元素不参与 validator 嵌套校验，逐个补校验。
+        errors.extend(self.mqtt.extra_topic_errors());
 
         if errors.is_empty() {
             Ok(())
@@ -356,18 +383,24 @@ impl GatewayConfig {
                         ));
                     }
                 }
-            }
-            if let Some(bo) = p
-                .byte_order
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                if crate::config::point::parse_byte_order(bo).is_none() {
-                    errs.push(format!(
-                        "point '{}' byte_order '{}' 非法，应为 ABCD/DCBA/CDAB/BADC",
-                        p.id, bo
-                    ));
+                // byte_order 只对数值解码族有意义；其它协议（iec104/s7comm/opcua）
+                // 若带历史遗留 byte_order，不应被判非法而拒绝加载。
+                if let Some(bo) = p
+                    .byte_order
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    if let Err(e) = validate_byte_order(bo) {
+                        let detail = e
+                            .message
+                            .map(|m| m.to_string())
+                            .unwrap_or_else(|| "应为 ABCD/DCBA/CDAB/BADC".to_string());
+                        errs.push(format!(
+                            "point '{}' byte_order '{}' 非法：{}",
+                            p.id, bo, detail
+                        ));
+                    }
                 }
             }
             // 功能码必须符合所属协议的语义。
@@ -461,6 +494,10 @@ impl GatewayConfig {
         let north = self.mqtt.publish_interval;
         let mut conflicts: Vec<String> = Vec::new();
         for p in &self.points {
+            // 停用点位不参与采集，不应阻断「先停用、再逐步调整」的运维流程。
+            if !p.enabled {
+                continue;
+            }
             if p.interval >= north {
                 conflicts.push(format!(
                     "point {} (id={}) 采集周期 {}s >= 北向周期 {}s，应 < 北向周期",
@@ -501,6 +538,10 @@ impl GatewayConfig {
         let north = self.mqtt.publish_interval;
         let mut conflicts: Vec<String> = Vec::new();
         for p in &self.points {
+            // 停用点位不参与采集，聚合窗口不会生效。
+            if !p.enabled {
+                continue;
+            }
             if let Some(agg) = &p.aggregation {
                 if agg.window < north {
                     conflicts.push(format!(
@@ -519,6 +560,68 @@ impl GatewayConfig {
             Err(conflicts)
         }
     }
+}
+
+/// 展开后点位的跨源校验：手工点位 + 设备模板展开点位。
+///
+/// `validate_all` 只遍历 `cfg.points`，看不到模板库展开结果；而展开点位会直接
+/// 进入运行态（scheduler / 队列 / 实时总线都以 `point_id` 为键）。保存路径与
+/// 启动路径必须对**展开后的全集**再跑一遍：
+///
+/// 1. `point_id` 全局唯一（跨「手工点位 ↔ 模板点位」；同源内部重复已被
+///    [`GatewayConfig::validate_all`] 拦截）；
+/// 2. 模板点位的采集周期 < 北向上报周期（停用点位不采集，跳过）；
+/// 3. `snapshot` 模式下模板点位的聚合窗口 >= 北向上报周期，否则同周期内多个
+///    聚合结果会被折叠成一条而静默丢失。
+///
+/// `manual_count` 传入 `cfg.points.len()`：`points[..manual_count]` 的周期与
+/// 聚合规则已在 `validate_all` 中校验过，此处只补模板展开部分，避免错误重复。
+pub fn validate_expanded_points(
+    points: &[PointConfig],
+    manual_count: usize,
+    mqtt: &MqttConfig,
+) -> Vec<String> {
+    let mut errs: Vec<String> = Vec::new();
+
+    let mut seen: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
+    for (i, p) in points.iter().enumerate() {
+        if let Some(first) = seen.insert(p.id.as_str(), i) {
+            errs.push(format!(
+                "point id \"{}\" 重复（第 {first} 与第 {i} 项，含设备模板展开）：点位 id 必须全局唯一",
+                p.id
+            ));
+        }
+    }
+
+    if mqtt.enabled {
+        let north = mqtt.publish_interval;
+        for p in points.iter().skip(manual_count).filter(|p| p.enabled) {
+            if p.interval >= north {
+                errs.push(format!(
+                    "point {} (id={}) 采集周期 {}s >= 北向周期 {}s，应 < 北向周期（来自设备模板）",
+                    p.name.as_ref().unwrap_or(&p.id),
+                    p.id,
+                    p.interval,
+                    north
+                ));
+            }
+            if mqtt.is_snapshot() {
+                if let Some(agg) = &p.aggregation {
+                    if agg.window < north {
+                        errs.push(format!(
+                            "point {} (id={}) 聚合窗口 {}s < 北向周期 {}s：snapshot 模式会把同周期内多个聚合窗口折叠成 1 条（来自设备模板）",
+                            p.name.as_ref().unwrap_or(&p.id),
+                            p.id,
+                            agg.window,
+                            north
+                        ));
+                    }
+                }
+            }
+        }
+    }
+
+    errs
 }
 
 /// F2：采集配置校验统一入口（合并总线 / 点位 / 校验三处入口）。

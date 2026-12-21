@@ -186,6 +186,11 @@ fn warn_unavailable_bus_points(
 }
 
 /// 把 devices 展开成 points（template 模式 → point 模式）。
+///
+/// 展开后必须在**全集**上补一次跨源校验：`validate_all` 只遍历 `cfg.points`，
+/// 看不到模板库。手工编辑配置后重启时，手工点位与模板点位撞名（队列键
+/// `(point_id, timestamp)` 会互相覆盖）、或模板点位的周期/聚合规则不合法，
+/// 都会静默进入运行态。API 保存路径走同一套规则（`validate_expanded_points`）。
 pub(crate) fn expand_config_points(
     config: &GatewayConfig,
     templates: &Arc<TemplateManager>,
@@ -199,6 +204,19 @@ pub(crate) fn expand_config_points(
     }
     if let Some(devices) = &config.devices {
         gateway_core::config::apply_device_ratio_defaults(&mut all, devices);
+    }
+    let errors =
+        gateway_core::config::validate_expanded_points(&all, config.points.len(), &config.mqtt);
+    if let Some(first) = errors.first() {
+        return Err(anyhow::anyhow!(
+            "expanded points validation failed: {}{}",
+            first,
+            if errors.len() > 1 {
+                format!("; and {} more", errors.len() - 1)
+            } else {
+                String::new()
+            }
+        ));
     }
     Ok(all)
 }

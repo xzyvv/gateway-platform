@@ -79,7 +79,7 @@ pub use webhook::WebhookConfig;
 pub use schema::{export_to_file, validate_value};
 pub(crate) use validate::*;
 // exposed for gateway-api (web) pre-submit collection validation
-pub use validate::validate_collection_config;
+pub use validate::{validate_collection_config, validate_expanded_points};
 
 /// 敏感配置字段相对路径清单（相对配置根，JSON Pointer 形式，含前导 `/`）。
 ///

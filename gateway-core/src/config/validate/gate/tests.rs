@@ -431,3 +431,190 @@ fn snapshot_aggregation_window_must_cover_publish_interval() {
     cfg.validate_snapshot_aggregation()
         .expect("stream 模式无需限制聚合窗口");
 }
+
+// ===== 展开后点位（模板点位）校验：validate_all 看不到模板库 =====
+
+fn tpl_point(id: &str, interval: u64) -> crate::config::PointConfig {
+    serde_json::from_value(serde_json::json!({
+        "id": id,
+        "bus": "b1",
+        "protocol": "modbus",
+        "address": "40001",
+        "address_num": 0,
+        "slave_id": 1,
+        "interval": interval,
+        "scale": 1.0,
+    }))
+    .expect("PointConfig 必填字段齐全")
+}
+
+/// 跨源撞名（手工点位 ↔ 模板展开点位）必须被拦下：
+/// 队列键 `(point_id, timestamp)` 不含 device_id，同 id 会在同批次互相覆盖。
+#[test]
+fn expanded_points_reject_cross_source_duplicate_ids() {
+    let pts = vec![tpl_point("dup", 5), tpl_point("dup", 5)];
+    let mqtt = GatewayConfig::default().mqtt;
+    let errs = crate::config::validate_expanded_points(&pts, 1, &mqtt);
+    assert!(
+        errs.iter().any(|e| e.contains("重复") && e.contains("dup")),
+        "必须报告跨源重复 id: {errs:?}"
+    );
+}
+
+/// 模板点位不经过 validate_all：周期 >= 北向周期、snapshot 聚合窗口 < 北向周期
+/// 都必须在展开后补拦。
+#[test]
+fn expanded_points_check_template_cycle_and_snapshot_window() {
+    let mut mqtt = GatewayConfig::default().mqtt;
+    mqtt.enabled = true;
+    mqtt.publish_interval = 10;
+    mqtt.report_mode = crate::config::mqtt::ReportMode::Snapshot;
+
+    let mut p = tpl_point("tpl", 10);
+    p.aggregation = Some(crate::config::AggregationConfig {
+        window: 5,
+        function: crate::engine::model::AggFn::Avg,
+    });
+    let errs = crate::config::validate_expanded_points(&[p], 0, &mqtt);
+    assert!(
+        errs.iter().any(|e| e.contains("采集周期")),
+        "模板点位周期 >= 北向周期必须报错: {errs:?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("聚合窗口")),
+        "模板点位 snapshot 聚合窗口 < 北向周期必须报错: {errs:?}"
+    );
+}
+
+/// 手工点位部分已由 validate_all 校验，validate_expanded_points 不得重复报错。
+#[test]
+fn expanded_points_skip_already_validated_manual_range() {
+    let mut mqtt = GatewayConfig::default().mqtt;
+    mqtt.enabled = true;
+    mqtt.publish_interval = 10;
+    let pts = vec![tpl_point("manual-ok", 5)];
+    let errs = crate::config::validate_expanded_points(&pts, 1, &mqtt);
+    assert!(errs.is_empty(), "手工点位不应被重复校验: {errs:?}");
+}
+
+/// 停用点位不参与采集：周期/聚合冲突不得阻断保存（第 5 项）。
+#[test]
+fn disabled_points_skip_cycle_and_aggregation_conflicts() {
+    let mut mqtt = GatewayConfig::default().mqtt;
+    mqtt.enabled = true;
+    mqtt.publish_interval = 10;
+    mqtt.report_mode = crate::config::mqtt::ReportMode::Snapshot;
+    let mut p = tpl_point("off", 30);
+    p.enabled = false;
+    p.aggregation = Some(crate::config::AggregationConfig {
+        window: 1,
+        function: crate::engine::model::AggFn::Avg,
+    });
+    let cfg = GatewayConfig {
+        mqtt,
+        points: vec![p],
+        ..GatewayConfig::default()
+    };
+    cfg.validate_all().expect("停用点位不应因周期/聚合规则被拒");
+}
+
+/// webhook 分节此前完全无校验：坏值必须在保存/启动前给出可读错误（第 6 项）。
+#[test]
+fn webhook_semantic_errors_reject_broken_config() {
+    let cfg = GatewayConfig {
+        webhook: Some(crate::config::WebhookConfig {
+            enabled: true,
+            url: "ftp://example.com/hook".into(),
+            timeout_secs: 0,
+            batch_size: 0,
+            interval_ms: 0,
+            max_retries: 1000,
+            ..Default::default()
+        }),
+        ..GatewayConfig::default()
+    };
+    let errs = cfg.validate_all().expect_err("坏 webhook 必须被拒");
+    for field in [
+        "webhook.url",
+        "webhook.timeout_secs",
+        "webhook.batch_size",
+        "webhook.interval_ms",
+        "webhook.max_retries",
+    ] {
+        assert!(
+            errs.iter().any(|e| e.contains(field)),
+            "应报告 {field}: {errs:?}"
+        );
+    }
+}
+
+/// 附加发布主题的元素不参与 validator 嵌套校验，必须逐个字面校验（第 7 项）。
+#[test]
+fn mqtt_extra_topics_are_validated_element_wise() {
+    let mut mqtt = GatewayConfig::default().mqtt;
+    mqtt.extra_topics = vec!["ok/topic".into(), "bad/#".into()];
+    let cfg = GatewayConfig {
+        mqtt,
+        ..GatewayConfig::default()
+    };
+    let errs = cfg.validate_all().expect_err("通配符主题必须被拒");
+    assert!(
+        errs.iter().any(|e| e.contains("extra_topics[1]")),
+        "错误应定位到具体主题: {errs:?}"
+    );
+}
+
+/// byte_order 只对数值解码族校验：非数值协议的历史遗留值不得阻断加载（第 9 项）。
+#[test]
+fn byte_order_only_validated_for_numeric_protocols() {
+    let mut p = tpl_point("p1", 5);
+    p.protocol = "iec104".into();
+    p.byte_order = Some("ABCD".into());
+    let cfg = GatewayConfig {
+        points: vec![p],
+        ..GatewayConfig::default()
+    };
+    let errs = cfg.validate_all().err().unwrap_or_default();
+    assert!(
+        !errs.iter().any(|e| e.contains("byte_order")),
+        "非数值协议不应校验 byte_order: {errs:?}"
+    );
+
+    let mut bad = tpl_point("p2", 5);
+    bad.byte_order = Some("ZZZZ".into());
+    let cfg = GatewayConfig {
+        points: vec![bad],
+        ..GatewayConfig::default()
+    };
+    let errs = cfg
+        .validate_all()
+        .expect_err("数值协议的非法 byte_order 仍须拒绝");
+    assert!(
+        errs.iter().any(|e| e.contains("byte_order")),
+        "应报告 byte_order: {errs:?}"
+    );
+}
+
+/// 设备级 byte_order 同样按协议门控（第 9 项）。
+#[test]
+fn device_byte_order_is_protocol_gated() {
+    let dev: crate::config::DeviceConfig = serde_json::from_value(serde_json::json!({
+        "id": "d1",
+        "name": "dev1",
+        "template": "t1",
+        "bus": "b1",
+        "protocol": "iec104",
+        "address": "1",
+        "byte_order": "ABCD",
+    }))
+    .expect("DeviceConfig 必填字段齐全");
+    let cfg = GatewayConfig {
+        devices: Some(vec![dev]),
+        ..GatewayConfig::default()
+    };
+    let errs = cfg.validate_all().err().unwrap_or_default();
+    assert!(
+        !errs.iter().any(|e| e.contains("byte_order")),
+        "非数值协议设备不应校验 byte_order: {errs:?}"
+    );
+}

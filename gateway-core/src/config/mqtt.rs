@@ -148,6 +148,33 @@ pub struct MqttConfig {
 pub const MAX_MQTT_EXTRA_TOPICS: usize = 8;
 
 impl MqttConfig {
+    /// 附加发布主题的启停期校验。
+    ///
+    /// 主主题走字段级 `#[validate]`，但 `Vec<String>` 的元素不参与 validator
+    /// 嵌套校验：直接编辑 `config.json` 写入 `a/#`、含空格或 `$` 前缀的主题时，
+    /// 会一路带到运行时发布，broker 按 MQTT 规范会拒绝/断链。此处与
+    /// `north_targets` 的「附加发布主题」入口共用同一套规则。
+    pub fn extra_topic_errors(&self) -> Vec<String> {
+        let mut errs = Vec::new();
+        if self.extra_topics.len() > MAX_MQTT_EXTRA_TOPICS {
+            errs.push(format!(
+                "mqtt.extra_topics: 最多 {} 个，当前 {}（超出的会被静默截断）",
+                MAX_MQTT_EXTRA_TOPICS,
+                self.extra_topics.len()
+            ));
+        }
+        for (i, topic) in self.extra_topics.iter().enumerate() {
+            if let Err(e) = validate_mqtt_topic(topic) {
+                errs.push(format!(
+                    "mqtt.extra_topics[{i}]: {}（\"{}\"）",
+                    e.message.unwrap_or(e.code),
+                    topic
+                ));
+            }
+        }
+        errs
+    }
+
     /// 是否为快照上报模式（供队列出队与周期校验分派）。
     pub fn is_snapshot(&self) -> bool {
         self.report_mode == ReportMode::Snapshot

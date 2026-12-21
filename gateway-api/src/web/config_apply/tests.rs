@@ -207,7 +207,8 @@ fn expanded_point_ids_must_be_unique_across_sources() {
         ..Default::default()
     };
     // ApiError 未 derive Debug，不能用 expect_err（其边界要求 E: Debug）
-    match ensure_unique_expanded_point_ids(&[manual, from_template]) {
+    let mqtt = GatewayConfig::default().mqtt;
+    match validate_expanded_point_set(&[manual, from_template], 1, &mqtt) {
         Err(err) => assert!(
             err.message.contains("重复"),
             "错误应说明重复原因: {}",
@@ -227,7 +228,7 @@ fn expanded_point_ids_must_be_unique_across_sources() {
         },
     ];
     assert!(
-        ensure_unique_expanded_point_ids(&distinct).is_ok(),
+        validate_expanded_point_set(&distinct, 1, &mqtt).is_ok(),
         "不同 id 应通过"
     );
 }

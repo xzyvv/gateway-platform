@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
-use super::validate_backoff_seconds;
+use super::{validate_backoff_seconds, validate_jitter_ratio};
 
 /// Bug P0-B5 (fix): 重连抖动熵源计数器。
 ///
@@ -37,6 +37,7 @@ pub struct ReconnectBackoffConfig {
     pub seconds: Vec<u64>,
     /// 抖动比例（0.0~1.0）：实际延迟 = base*(1 + jitter_ratio*(rand-0.5))；0.0=无抖动
     #[serde(default)]
+    #[validate(custom(function = "validate_jitter_ratio"))]
     pub jitter_ratio: f64,
 }
 
@@ -55,9 +56,26 @@ impl ReconnectBackoffConfig {
     /// 实际延迟（秒）：base + base*jitter_ratio*(rand01-0.5)，下界 1.0。
     ///
     /// `rand01` 为 [0,1) 区间的随机数；jitter_ratio=0.0 时结果恒等于 base。
+    /// 即使配置绕过校验（旧配置 / 手工构造）注入非有限抖动，也在这里兜底为
+    /// 有限值——`Duration::from_secs_f64` 对 `inf`/NaN/溢出会 panic。
     pub fn delay_secs(&self, attempt: u32, rand01: f64) -> f64 {
         let base = self.base_delay_secs(attempt);
-        (base + base * self.jitter_ratio * (rand01 - 0.5)).max(1.0)
+        let jitter = if self.jitter_ratio.is_finite() {
+            self.jitter_ratio.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        let rand01 = if rand01.is_finite() {
+            rand01.clamp(0.0, 1.0)
+        } else {
+            0.5
+        };
+        let delay = base + base * jitter * (rand01 - 0.5);
+        if delay.is_finite() && delay >= 1.0 {
+            delay
+        } else {
+            1.0
+        }
     }
 
     /// 基于 nanos + 进程内计数器的 [0,1) 伪随机数（不引入 rand 依赖）。

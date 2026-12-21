@@ -302,7 +302,8 @@ fn modbus_display_address_roundtrip_and_rejects_invalid() {
     assert_eq!(parse_modbus_display_address("00001"), Some(0));
     assert_eq!(
         modbus_display_address(Some(3), parse_modbus_display_address("30010")).as_deref(),
-        Some("30010")
+        Some("40010"),
+        "保持寄存器(FC3) 的展示区号是 4xxxx"
     );
     // 非法：非 5 位、非数字、1 基偏移为 0
     assert_eq!(parse_modbus_display_address("3001"), None);

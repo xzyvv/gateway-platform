@@ -54,6 +54,57 @@ pub struct WebhookConfig {
     pub opt_fields: PayloadOptFields,
 }
 
+impl WebhookConfig {
+    /// 启停期语义校验（仅 `enabled` 时生效）。
+    ///
+    /// 此前整个分节没有任何校验：`timeout_secs=0` 会让每个请求立即超时、
+    /// 上报全部失败并在重试耗尽后删除 outbox 行（静默丢数）；`batch_size=0`
+    /// 与 `interval_ms=0` 只靠运行时 clamp 兜底，行为与配置不符；`max_retries`
+    /// 无上限则可能让单条消息长期占用重试队列。此处与运行时 clamp 对齐，
+    /// 在落盘/启动前给出可读错误。
+    pub fn semantic_errors(&self) -> Vec<String> {
+        if !self.enabled {
+            return Vec::new();
+        }
+        let mut errs = Vec::new();
+        let url = self.url.trim();
+        if url.is_empty() {
+            errs.push("webhook.url: 启用 Webhook 时不能为空".to_string());
+        } else if !(url.starts_with("http://") || url.starts_with("https://")) {
+            errs.push(format!(
+                "webhook.url: 必须以 http:// 或 https:// 开头，当前 \"{url}\""
+            ));
+        } else if url.len() > 2048 {
+            errs.push("webhook.url: 长度不能超过 2048".to_string());
+        }
+        if !(1..=300).contains(&self.timeout_secs) {
+            errs.push(format!(
+                "webhook.timeout_secs: 必须在 1..=300 秒，当前 {}",
+                self.timeout_secs
+            ));
+        }
+        if !(1..=1000).contains(&self.batch_size) {
+            errs.push(format!(
+                "webhook.batch_size: 必须在 1..=1000，当前 {}",
+                self.batch_size
+            ));
+        }
+        if !(1..=600_000).contains(&self.interval_ms) {
+            errs.push(format!(
+                "webhook.interval_ms: 必须在 1..=600000 毫秒，当前 {}",
+                self.interval_ms
+            ));
+        }
+        if self.max_retries > 100 {
+            errs.push(format!(
+                "webhook.max_retries: 不能超过 100，当前 {}",
+                self.max_retries
+            ));
+        }
+        errs
+    }
+}
+
 fn default_timeout() -> u64 {
     10
 }

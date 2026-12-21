@@ -215,8 +215,8 @@ async fn point_offset_apply_touches_only_selected_and_rejects_out_of_range() {
     let p2 = cfg.points.iter().find(|p| p.id == "p2").unwrap();
     assert_eq!(p1.address_num, Some(11));
     assert_eq!(
-        p1.address, "30012",
-        "Modbus 展示地址必须随 address_num 同步重建（fc3 + 11 → 30012）"
+        p1.address, "40012",
+        "Modbus 展示地址必须随 address_num 同步重建（fc3 + 11 → 40012）"
     );
     assert_eq!(p2.address_num, Some(5), "未选中的点位不得被改动");
 
@@ -318,7 +318,7 @@ async fn point_clone_apply_copies_to_target_and_skips_existing() {
 async fn point_find_replace_address_updates_modbus_address_num() {
     let (state, app) = state_with_points().await;
     let mut payload = point_payload("p3", "功率", 0, 10);
-    payload["address"] = json!("30001");
+    payload["address"] = json!("40001");
     let body = call(&app, "POST", "/api/devices/dev1/points", Some(payload)).await;
     assert_eq!(body["code"], 0, "创建 p3 失败: {body}");
 
@@ -329,8 +329,8 @@ async fn point_find_replace_address_updates_modbus_address_num() {
         Some(json!({
             "ids": ["p3"],
             "field": "address",
-            "from": "30001",
-            "to": "30010"
+            "from": "40001",
+            "to": "40010"
         })),
     )
     .await;
@@ -338,7 +338,7 @@ async fn point_find_replace_address_updates_modbus_address_num() {
     assert_eq!(body["data"]["updated"], 1);
     let cfg = current_config(&state);
     let p3 = cfg.points.iter().find(|p| p.id == "p3").unwrap();
-    assert_eq!(p3.address, "30010", "展示地址应更新");
+    assert_eq!(p3.address, "40010", "展示地址应更新");
     assert_eq!(p3.address_num, Some(9), "address_num 必须同步为 0 基偏移 9");
 
     // 非法替换结果：整批拒绝且落盘配置不变
@@ -349,7 +349,7 @@ async fn point_find_replace_address_updates_modbus_address_num() {
         Some(json!({
             "ids": ["p3"],
             "field": "address",
-            "from": "30010",
+            "from": "40010",
             "to": "XXXXX"
         })),
     )
@@ -357,7 +357,7 @@ async fn point_find_replace_address_updates_modbus_address_num() {
     assert_ne!(body["code"], 0, "非法展示地址必须拒绝: {body}");
     let cfg = current_config(&state);
     let p3 = cfg.points.iter().find(|p| p.id == "p3").unwrap();
-    assert_eq!(p3.address, "30010", "被拒绝的替换不得落盘");
+    assert_eq!(p3.address, "40010", "被拒绝的替换不得落盘");
     assert_eq!(p3.address_num, Some(9), "被拒绝的替换不得改 address_num");
 }
 
