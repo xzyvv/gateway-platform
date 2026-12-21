@@ -163,9 +163,18 @@ const devicePoints = {
     P('设备标识','TCP-SLAVE-01','—','String','1','r','设备序列号',{addr:'0010H'})
   ]
 };
-/* 测点 ID 分配：设备内唯一、单调递增；删除测点后不回收旧号，避免上报历史数据与新点位撞号 */
+/* 测点 ID 分配：设备内唯一、单调递增；删除测点后不回收旧号，避免上报历史数据与新点位撞号。
+   live 模式下后端要求「手工点位 / 模板展开点位 / 虚拟点位」ID 全局唯一，
+   因此跨全部设备收集已占用编号，避免不同设备都生成 P01 触发后端重复 ID 拒绝。 */
 function nextPid(devId){
-  const used = new Set((devicePoints[devId] || []).map(p => p.pid).filter(Boolean));
+  const used = new Set();
+  const live = typeof GwApi !== 'undefined' && GwApi.mode === 'live';
+  const devs = live && typeof devicePoints !== 'undefined' ? Object.keys(devicePoints) : [devId];
+  devs.forEach(d => {
+    ((typeof devicePoints !== 'undefined' && devicePoints[d]) || []).forEach(p => {
+      if(p && p.pid) used.add(String(p.pid));
+    });
+  });
   let n = 1;
   while(used.has('P' + String(n).padStart(2, '0'))) n++;
   return 'P' + String(n).padStart(2, '0');

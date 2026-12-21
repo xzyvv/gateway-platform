@@ -863,7 +863,7 @@ function setDrawerTypeOptions(proto, current){
     const opts = ['Boolean','Short','Word','Float'];
     const cur = current === undefined || current === null ? '' : String(current);
     if(cur && opts.indexOf(cur) < 0) opts.push(cur);
-    sel.innerHTML = opts.map(v => `<option>${v}</option>`).join('');
+    sel.innerHTML = opts.map(v => `<option>${escHtml(v)}</option>`).join('');
     if(cur) sel.value = cur;
   }
 }

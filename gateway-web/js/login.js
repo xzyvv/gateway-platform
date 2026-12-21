@@ -10,6 +10,7 @@
   const btn = document.getElementById('loginBtn');
   const subEl = document.getElementById('loginSub');
   const outBtn = document.getElementById('btnLogout');
+  const LOGOUT_NOTICE_KEY = 'gwLogoutNotice';
 
   if(!mask || !form) return;
 
@@ -61,7 +62,13 @@
 
   async function logout(){
     try{ await GwApi.logout(); }catch(e){}
-    show('已退出登录，请重新登录');
+    /* 退出登录必须终止已在线的实时 / 日志 WS 并清空内存模型与 DOM：
+       通知 live-bridge 先 teardown，再刷新到干净登录页，避免旧连接继续推送、
+       或共享终端上仍残留已加载的配置 / 实时数据。 */
+    try{ window.dispatchEvent(new CustomEvent('gw:logout')); }catch(e){}
+    try{ sessionStorage.setItem(LOGOUT_NOTICE_KEY, '已退出登录，请重新登录'); }catch(e){}
+    if(outBtn) outBtn.disabled = true;
+    try{ location.reload(); }catch(e){ show('已退出登录，请重新登录'); }
   }
 
   form.addEventListener('submit', submit);
@@ -72,7 +79,12 @@
 
   async function boot(){
     if(!isLive()) return;
-    if(!GwApi.token){ show('请登录后操作网关'); return; }
+    let notice = '';
+    try{
+      notice = sessionStorage.getItem(LOGOUT_NOTICE_KEY) || '';
+      if(notice) sessionStorage.removeItem(LOGOUT_NOTICE_KEY);
+    }catch(e){}
+    if(!GwApi.token){ show(notice || '请登录后操作网关'); return; }
     try{
       await GwApi.whoami();
       if(outBtn) outBtn.hidden = false;

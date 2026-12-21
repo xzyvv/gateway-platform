@@ -379,6 +379,9 @@ pub(crate) async fn get_health_report(State(state): State<Arc<AppState>>) -> imp
         .map(|b| {
             serde_json::json!({
                 "bus": b.bus,
+                // 配置里的 port_name（前端 channelConfigs key）：网络总线展示名可能是对端地址/带 query，
+                // 仅靠 bus 匹配会让前端通道状态找不到健康记录，故与展示名一起下发。
+                "port_name": b.port_name,
                 "protocol": b.protocol,
                 "total_devices": b.total_devices,
                 "online_devices": b.online_devices,

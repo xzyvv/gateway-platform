@@ -258,6 +258,8 @@
       if(unauthorized){
         // 登录接口的 401 是「用户名或密码错误」，由登录表单自行展示，不触发会话过期提示
         if(path !== '/auth/login'){
+          /* 凭证失效立即清除本地 token，避免后续轮询 / 重连继续携带失效凭证 */
+          writeToken('');
           window.dispatchEvent(new CustomEvent('gw:unauthorized', { detail:{ path:path, body:raw } }));
         }
         throw new GwApiError(401, raw || { code:8000, message:'未登录或登录已过期' });
@@ -281,9 +283,10 @@
     async logout(){ writeToken(''); return { ok:true }; },
     whoami(){ return this.request('GET', '/auth/whoami'); },
     getConfig(){ return this.request('GET', '/config'); },
-    /* 后端真实写配置接口：POST /api/config/validate（只校验）与 POST /api/config（整包替换 + 热重载） */
-    validateConfig(config, templates){
-      return this.request('POST', '/config/validate', { config: config, templates: templates || [] });
+    /* 后端真实写配置接口：POST /api/config/validate（只校验）与 POST /api/config（整包替换 + 热重载）
+       校验请求体只含 config；模板清单以服务端 TemplateManager 为准，不再附带过期 templates 字段 */
+    validateConfig(config){
+      return this.request('POST', '/config/validate', { config: config });
     },
     saveConfig(config){ return this.request('POST', '/config', config); },
     /* 资源级 CRUD（Step 4b）：设备 / 点位 / 模板 */
@@ -372,6 +375,7 @@
         guard.clear();
       }
       if(res.status === 401){
+        writeToken('');
         window.dispatchEvent(new CustomEvent('gw:unauthorized', { detail:{ path:path } }));
         throw new GwApiError(401, { code:8000, message:'未登录或登录已过期' });
       }
@@ -407,6 +411,7 @@
         guard.clear();
       }
       if(res.status === 401){
+        writeToken('');
         window.dispatchEvent(new CustomEvent('gw:unauthorized', { detail:{ path:path } }));
         throw new GwApiError(401, { code:8000, message:'未登录或登录已过期' });
       }
@@ -515,10 +520,11 @@
         let ws;
         try{ ws = new WebSocket(urlOf(), ['bearer.' + token]); }catch(e){ schedule(); return; }
         controller.ws = ws;
-        ws.onopen = () => { controller.attempts = 0; if(typeof handlers.onStatus === 'function') handlers.onStatus('open'); };
-        ws.onmessage = ev => { if(typeof handlers.onLine === 'function' && typeof ev.data === 'string') handlers.onLine(ev.data); };
+        ws.onopen = () => { if(controller.ws !== ws) return; controller.attempts = 0; if(typeof handlers.onStatus === 'function') handlers.onStatus('open'); };
+        ws.onmessage = ev => { if(controller.ws !== ws) return; if(typeof handlers.onLine === 'function' && typeof ev.data === 'string') handlers.onLine(ev.data); };
         ws.onerror = () => {};
         ws.onclose = () => {
+          if(controller.ws !== ws) return;
           controller.ws = null;
           if(typeof handlers.onStatus === 'function') handlers.onStatus('closed');
           if(!controller.closed) schedule();
@@ -526,6 +532,8 @@
       }
       function schedule(){
         if(controller.closed || controller.timer) return;
+        /* 已退出 / 凭证被清空时不再重连，避免无意义握手循环 */
+        if(!readToken()) return;
         const delay = Math.min(15000, 1000 * Math.pow(2, controller.attempts++));
         if(typeof handlers.onStatus === 'function') handlers.onStatus('reconnecting', delay);
         controller.timer = setTimeout(() => { controller.timer = 0; open(); }, delay);
@@ -972,18 +980,31 @@
       resync(sinceSeq){ this.send({ type:'resync', data:{ sinceSeq: sinceSeq == null ? Math.max(0, lastSeq) : sinceSeq } }); },
       close(){
         closed = true;
-        if(reconnectTimer) clearTimeout(reconnectTimer);
-        if(pingTimer) clearInterval(pingTimer);
+        if(reconnectTimer){ clearTimeout(reconnectTimer); reconnectTimer = null; }
+        if(pingTimer){ clearInterval(pingTimer); pingTimer = null; }
         if(ws) try{ ws.close(1000, 'client close'); }catch(e){}
+        ws = null;
         if(typeof handlers.onClose === 'function') handlers.onClose({ code:1000, reason:'client close' });
       },
       get connected(){ return !!(ws && ws.readyState === 1); }, mode:'live'
     };
+    function startPing(){
+      if(closed) return;
+      if(pingTimer){ clearInterval(pingTimer); pingTimer = null; }
+      pingTimer = setInterval(() => {
+        if(closed) return;
+        if(Date.now() - lastSeen > heartbeatSec * 2000){ if(ws) try{ ws.close(); }catch(e){} return; }
+        controller.send({ type:'ping', data:{} });
+      }, Math.max(1000, heartbeatSec * 1000));
+    }
     function scheduleReconnect(){
       if(closed) return;
+      /* 未登录 / 已退出时不再重连；HTTP 401 会由登录层接管 */
+      if(!readToken()) return;
+      if(reconnectTimer) clearTimeout(reconnectTimer);
       const delay = Math.min(30000, 1000 * Math.pow(2, attempts++));
       if(typeof handlers.onStatus === 'function') handlers.onStatus('reconnecting', delay);
-      reconnectTimer = setTimeout(open, delay);
+      reconnectTimer = setTimeout(() => { reconnectTimer = null; open(); }, delay);
     }
     function open(){
       if(closed) return;
@@ -1000,13 +1021,18 @@
       }
       try{ url = liveWsUrl(); }catch(err){ if(typeof handlers.onError === 'function') handlers.onError(err); return; }
       if(typeof handlers.onStatus === 'function') handlers.onStatus('connecting');
-      try{ ws = new WebSocket(url, ['bearer.' + wsToken]); }catch(err){ scheduleReconnect(); return; }
-      ws.onopen = () => {
+      let sock;
+      try{ sock = new WebSocket(url, ['bearer.' + wsToken]); }catch(err){ scheduleReconnect(); return; }
+      ws = sock;
+      sock.onopen = () => {
+        if(ws !== sock) return;
         attempts = 0; lastSeen = Date.now();
         if(typeof handlers.onStatus === 'function') handlers.onStatus('open');
         controller.send({ type:'sub', data:{ topics:Array.from(topics) } });
+        startPing();
       };
-      ws.onmessage = ev => {
+      sock.onmessage = ev => {
+        if(ws !== sock) return;
         lastSeen = Date.now();
         let frame = null;
         try{ frame = JSON.parse(ev.data); }catch(err){ return; }
@@ -1021,24 +1047,26 @@
           controller.resync(lastSeq);
         }
         if(typeof frame.seq === 'number') lastSeq = Math.max(lastSeq, frame.seq);
-        if(frame.type === 'hello' && frame.data && frame.data.heartbeatSec) heartbeatSec = frame.data.heartbeatSec;
+        if(frame.type === 'hello' && frame.data && frame.data.heartbeatSec){
+          const nextHb = Number(frame.data.heartbeatSec);
+          if(isFinite(nextHb) && nextHb > 0 && nextHb !== heartbeatSec){
+            heartbeatSec = nextHb;
+            startPing();
+          }
+        }
         if(typeof handlers.onFrame === 'function') handlers.onFrame(frame);
         const cb = handlers['on' + frame.type.charAt(0).toUpperCase() + frame.type.slice(1)];
         if(typeof cb === 'function') cb(frame.data, frame);
       };
-      ws.onerror = () => { if(typeof handlers.onError === 'function') handlers.onError(new Error('WebSocket error')); };
-      ws.onclose = () => {
+      sock.onerror = () => { if(ws === sock && typeof handlers.onError === 'function') handlers.onError(new Error('WebSocket error')); };
+      sock.onclose = () => {
+        if(ws !== sock) return;
+        ws = null;
         if(pingTimer){ clearInterval(pingTimer); pingTimer = null; }
         if(typeof handlers.onStatus === 'function') handlers.onStatus('closed');
         if(!closed) scheduleReconnect();
       };
     }
-    if(pingTimer) clearInterval(pingTimer);
-    pingTimer = setInterval(() => {
-      if(closed) return;
-      if(Date.now() - lastSeen > heartbeatSec * 2000){ if(ws) try{ ws.close(); }catch(e){} return; }
-      controller.send({ type:'ping', data:{} });
-    }, Math.max(1000, heartbeatSec * 1000));
     open();
     return controller;
   }

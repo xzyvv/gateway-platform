@@ -677,10 +677,19 @@ function renderOverview(){
     if(c.mode === 'network' && c.network && c.network.ip && c.network.port) return c.network.ip + ':' + c.network.port;
     return chId;
   };
-  const healthBusMap = new Map((((ovCache.health && Array.isArray(ovCache.health.buses)) ? ovCache.health.buses : []))
-    .map(b => [String((b && b.bus) || ''), b]));
+  /* 健康记录同时按 port_name（= 通道 key）与展示名建索引：
+     网络总线展示名可能带 query / 地址，仅按展示名会查不到，通道状态被误判成「待采样」。
+     bus-load 条目没有 total_reads / online_devices，不能冒充健康记录（否则状态与悬浮提示错乱）。 */
+  const healthBusMap = new Map();
+  ((ovCache.health && Array.isArray(ovCache.health.buses)) ? ovCache.health.buses : []).forEach(b => {
+    if(!b) return;
+    const portKey = String(b.port_name || '');
+    const busKey = String(b.bus || '');
+    if(portKey && !healthBusMap.has(portKey)) healthBusMap.set(portKey, b);
+    if(busKey && !healthBusMap.has(busKey)) healthBusMap.set(busKey, b);
+  });
   const chHealthEntry = chId => live
-    ? (healthBusMap.get(chBusDisplayKey(chId)) || healthBusMap.get(chId) || busLoadMap.get(chBusDisplayKey(chId)) || busLoadMap.get(chId) || null)
+    ? (healthBusMap.get(chId) || healthBusMap.get(chBusDisplayKey(chId)) || null)
     : null;
   const chHealthState = row => {
     const chId = row.dataset.ch;

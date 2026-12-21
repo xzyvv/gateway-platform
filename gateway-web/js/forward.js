@@ -155,7 +155,8 @@ function fwSafePresetId(id){
 }
 /* 预设只固化「推荐配置口径」，不保存任何现场 / 凭据值：
    地址 / 端口 / 标识 / 主题 / 证书路径 / 用户名 / 密码 / Token 一律留空，避免演示值或凭据跨现场扩散。 */
-const FW_PRESET_STRIP = ['user', 'pass', 'token'];
+const FW_PRESET_STRIP = ['user', 'pass', 'token', 'header'];
+const FW_REDACTED_SECRET = '********';   /* 与后端 REDACTED_SECRET 同值：GET 脱敏占位，保存时后端还原 */
 const FW_PRESET_BUILTIN = [
   {id:'fp-mqtt-std', name:'标准 MQTT', builtin:true, proto:'MQTT', host:'', port:'1883',
    opts:{MQTT:Object.assign({}, FW_PROTO_DEFAULTS.MQTT, {clientId:'', topic:'', resumeTopic:'', user:'', pass:'', resume:'停用'})},
@@ -209,16 +210,24 @@ function fwPresetImportName(base){
     n++;
   }
 }
-/* 归一化：字段补齐 + 枚举收敛，导入的旧 / 缺字段预设不会让套用炸掉 */
-function normFwPreset(p){
+/* 归一化：字段补齐 + 枚举收敛，导入的旧 / 缺字段预设不会让套用炸掉。
+   keepRedactedSecrets=true 仅用于 live 模式加载后端已有自定义预设：保留 "********" 脱敏占位，
+   让未改动的预设原样回传由后端还原真实凭据，避免编辑其它预设时把它们的凭据清空；
+   新建 / 导入 / 套用到目标仍一律剥离凭据。 */
+function normFwPreset(p, opts2){
   if(!p || typeof p !== 'object') return null;
+  const keepRedacted = !!(opts2 && opts2.keepRedactedSecrets);
   const proto = p.proto === 'Webhook' ? 'Webhook' : 'MQTT';
   const opts = {};
   ['MQTT', 'Webhook'].forEach(k => {
     const merged = Object.assign({}, FW_PROTO_DEFAULTS[k], (p.opts && p.opts[k]) || {});
     /* 凭据不进入预设：内置默认里的演示账号（demo/demo）与自定义 / 导入预设带来的账号密码 Token 一律清空；
        归一化在保存、导入、快照恢复、套用统一入口生效，老数据也会被洗干净 */
-    FW_PRESET_STRIP.forEach(key => { if(key in merged) merged[key] = ''; });
+    FW_PRESET_STRIP.forEach(key => {
+      if(!(key in merged)) return;
+      if(keepRedacted && merged[key] === FW_REDACTED_SECRET) return;
+      merged[key] = '';
+    });
     if(merged.optFields) merged.optFields = Object.assign({}, merged.optFields);
     if(Array.isArray(merged.extraTopics)) merged.extraTopics = merged.extraTopics.slice();
     opts[k] = normFwProtoOpts(k, merged);
@@ -886,7 +895,8 @@ function fwCheckTarget(t, f, selfIdx){
     return {ok:false, msg:'Webhook 的报警回调路径需以 / 开头（留空表示与数据共用同一路径）', field:fid('alarmPath')};
   if(proto === 'Webhook' && vals.auth !== '匿名' && !vals.token)
     return {ok:false, msg: vals.auth === 'Basic' ? 'Basic 认证需填写「用户名:密码」' : 'Token 认证需填写 Token', field:fid('token')};
-  if(proto === 'Webhook' && vals.auth === 'Basic' && vals.token.indexOf(':') <= 0)
+  /* live 回传的 "********" 是后端脱敏占位，保存时由后端还原真实凭据，前端不能按明文格式拦截 */
+  if(proto === 'Webhook' && vals.auth === 'Basic' && vals.token !== FW_REDACTED_SECRET && vals.token.indexOf(':') <= 0)
     return {ok:false, msg:'Basic 认证的凭据格式为「用户名:密码」', field:fid('token')};
   return {ok:true, t, name, host, port, proto, vals, send, extraTopics};
 }
@@ -2592,9 +2602,12 @@ function fwPresetPreviewHtml(p){
     cell('无变化保底', yes && s.ptFallback ? s.ptFallback + ' s' : '', '无')
   ];
   const labels = FW_PRESET_KEY_LABELS[proto];
+  /* 与后端 NORTH_OPTS_SECRET_POINTERS 同口径：用户名 / 密码 / Token / 自定义请求头都属凭据，
+     预览只显示「已配置」，不输出任何明文或脱敏占位符 */
+  const secretKeys = ['user', 'pass', 'token', 'header'];
   const protoCells = (FW_PROTO_GROUPS[proto].keys || []).map(key => {
     let v = o[key];
-    if((key === 'pass' || key === 'token') && String(v || '').trim()) v = '••••（已配置）';
+    if(secretKeys.indexOf(key) >= 0 && String(v || '').trim()) v = '••••（已配置）';
     return cell(labels[key] || key, v);
   });
   if(proto === 'MQTT'){

@@ -1,6 +1,15 @@
 const $ = s => document.querySelector(s), $$ = s => [...document.querySelectorAll(s)];
 /* HTML 转义：所有进入 innerHTML 的动态值（点位名 / 设备名 / 通道名等用户输入）都必须经过它 */
 const escHtml = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+/* CSV 单元格转义（与后端 CSV 导出同口径）：引号翻倍，并对可能被 Excel 当公式执行的
+   文本前置单引号，覆盖前导空白 / Tab / CR / LF 绕过；纯数字（含负数）保持原样。 */
+const CSV_PLAIN_NUM_RE = /^[+-]?(\d+(\.\d*)?|\.\d+)([eE][+-]?\d+)?$/;
+function csvSafeCell(v){
+  let s = String(v == null ? '' : v);
+  const formulaLike = /^[=+\-@]/.test(s) || /^[=+\-@]/.test(s.replace(/^\s+/, '')) || /^[\t\r\n]/.test(s);
+  if(formulaLike && !CSV_PLAIN_NUM_RE.test(s)) s = "'" + s;
+  return '"' + s.replace(/"/g, '""') + '"';
+}
 /* 提示条排队：连续操作时后一条不再顶掉前一条，队列最多 3 条，相邻重复自动去重 */
 const toastQueue = [];
 let toastBusy = false;

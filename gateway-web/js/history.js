@@ -1133,7 +1133,7 @@ function hsRun(force){
 }
 /* CSV 文案单独抽出：BAD 行数值留空（不是 0 也不是占位符），质量原因列与表内副文本同源 */
 function hsCsvText(rows, unit){
-  const cell = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const cell = v => csvSafeCell(v);
   const lines = [['时间','数值','单位','质量戳','状态','质量原因'], ...rows.map(r => {
     const reason = r.q === 'GOOD' ? '' : (qReason(r.qr) || '');
     return [hsFull(r.t), hsHasValue(r) ? r.v : '', unit, qText(r.q), r.st, reason];

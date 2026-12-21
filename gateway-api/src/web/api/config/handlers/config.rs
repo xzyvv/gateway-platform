@@ -44,6 +44,16 @@ pub struct ConfigValidateRequest {
     pub config: GatewayConfig,
 }
 
+/// 校验前把 GET 脱敏占位（`"********"`）按当前生效配置还原为真实凭据。
+///
+/// 与保存路径 [`crate::web::config_apply::restore_redacted_secrets`] 同口径：
+/// 否则前端把 `GET /api/config` 的脱敏配置原样送检时，启用中的 Webhook 自定义
+/// header / Basic token 占位串会被严格校验误判为非法，导致「未改动任何凭据却
+/// 无法通过预检」（NTP 保存 / 导入 / 整包保存兜底都会被拦）。
+fn prepare_validate_config(old: &GatewayConfig, cfg: &mut GatewayConfig) {
+    crate::web::config_apply::restore_redacted_secrets(old, cfg);
+}
+
 /// POST /api/config/validate — 只校验不落盘。
 ///
 /// 校验规则全部来自 `GatewayConfig::validate_report_with`（单一来源），
@@ -58,10 +68,12 @@ pub async fn validate_config_report(
     // 会出现「体检满分、保存被拒」。模板库展开失败（模板缺失/协议不一致等）时
     // 仍提示模板存在性问题，并把展开失败原因作为 error 返回，避免体检静默满分。
     let mut expand_error: Option<String> = None;
-    // 与保存路径同口径：先应用生效北向目标映射（mqtt/webhook 节），再体检；
-    // 否则目标字段的映射结果（topic/keep/timeout 等）在报告里看不到，
-    // 会出现「体检满分、保存被拒」且报错指向 mqtt/webhook 分节。
+    // 与保存路径同口径：先按当前生效配置还原脱敏占位，再应用生效北向目标映射
+    // （mqtt/webhook 节）并体检；否则启用中的 Webhook header / Basic token 占位
+    // 会被校验误判为非法，导致 GET 配置原样预检失败。
     let mut cfg = payload.config;
+    let old = state.config.load_full();
+    prepare_validate_config(&old, &mut cfg);
     if cfg.north_targets.iter().any(|t| t.on) {
         gateway_core::config::apply_effective_north_targets(&mut cfg);
     }
@@ -105,4 +117,70 @@ pub async fn validate_config_report(
         "infos": infos,
         "issues": issues,
     })))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gateway_core::config::{validate_north_targets, GatewayConfig, NorthTargetConfig};
+
+    /// 回归：GET /api/config 把启用目标的 /Webhook/header 与 Basic token 脱敏为
+    /// `"********"`，原样 POST /api/config/validate 必须先还原再校验，不能误报非法。
+    #[test]
+    fn validate_restores_redacted_north_secrets_before_checks() {
+        let mut old = GatewayConfig::default();
+        old.north_targets.push(NorthTargetConfig {
+            name: "wh".into(),
+            proto: "Webhook".into(),
+            host: "10.0.0.5".into(),
+            port: "8080".into(),
+            on: true,
+            state: String::new(),
+            opts: serde_json::json!({
+                "Webhook": {
+                    "path": "/hook",
+                    "auth": "Basic",
+                    "token": "user:pass",
+                    "header": "X-Src: gw",
+                    "tls": "HTTP（不加密）"
+                }
+            }),
+            send: serde_json::json!({"timeout": "5000", "retry": "2"}),
+            rules: Vec::new(),
+        });
+        let mut incoming = old.clone();
+        for t in &mut incoming.north_targets {
+            crate::web::config_apply::redact_north_opts_secrets(&mut t.opts);
+        }
+        assert_eq!(
+            incoming.north_targets[0]
+                .opts
+                .pointer("/Webhook/header")
+                .and_then(|v| v.as_str()),
+            Some(crate::web::config_apply::REDACTED_SECRET)
+        );
+        assert!(
+            !validate_north_targets(&incoming.north_targets).is_empty(),
+            "未还原的脱敏占位应被严格校验拒绝（证明本用例覆盖到真实缺陷）"
+        );
+        prepare_validate_config(&old, &mut incoming);
+        assert!(
+            validate_north_targets(&incoming.north_targets).is_empty(),
+            "还原旧凭据后应通过校验"
+        );
+        assert_eq!(
+            incoming.north_targets[0]
+                .opts
+                .pointer("/Webhook/header")
+                .and_then(|v| v.as_str()),
+            Some("X-Src: gw")
+        );
+        assert_eq!(
+            incoming.north_targets[0]
+                .opts
+                .pointer("/Webhook/token")
+                .and_then(|v| v.as_str()),
+            Some("user:pass")
+        );
+    }
 }

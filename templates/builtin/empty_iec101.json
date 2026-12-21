@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "空模板_IEC101",
+  "vendor": "",
+  "model": "",
+  "description": "IEC 101 直配点位模式使用的空模板：设备套用后由 /api/devices/:id/points 逐点配置，不额外展开模板点位。",
+  "protocol": "iec101",
+  "default_interval": 5,
+  "points": []
+}

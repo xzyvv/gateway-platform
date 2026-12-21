@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "空模板_MC",
+  "vendor": "",
+  "model": "",
+  "description": "三菱 MC 直配点位模式使用的空模板：设备套用后由 /api/devices/:id/points 逐点配置，不额外展开模板点位。",
+  "protocol": "mc",
+  "default_interval": 5,
+  "points": []
+}

@@ -518,7 +518,7 @@ logCtx.addEventListener('click', ev => {
   }
 });
 function buildLogCsv(){
-  const q = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const q = v => csvSafeCell(v);
   const head = ['时间','级别','方向','来源','事件 / 内容','数据帧'];
   const lines = [head].concat(logAllRows.map(e => [
     e.t, LOG_LV_TEXT[e.lv] || e.lv, (LOG_DIR[e.dir] || {t:''}).t,

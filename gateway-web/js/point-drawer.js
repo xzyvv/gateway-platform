@@ -292,14 +292,27 @@ function renderEffScale(devId, unit, scale){
 }
 $('#dScale').addEventListener('input', () => renderEffScale(drawerDevId, undefined, $('#dScale').value.trim()));
 $('#dUnit').addEventListener('input', () => renderEffScale(drawerDevId, $('#dUnit').value.trim(), $('#dScale').value.trim()));
-/* 测点 ID 校验：设备内唯一、不允许 _S 结尾（该后缀留给自动生成的采集状态点） */
+/* 测点 ID 校验：设备内唯一、不允许 _S 结尾（该后缀留给自动生成的采集状态点）。
+   live 模式下后端要求点位 / 模板展开点位 / 虚拟点位 ID 全局唯一（且虚拟点位不得与物理点位同 ID），
+   因此跨全部设备与虚拟点位判重。 */
 function checkPid(devId, val, self){
   if(!val) return '';
+  const live = typeof GwApi !== 'undefined' && GwApi.mode === 'live';
   /* live 模式下点位 ID 来自网关后端（如 smoke.reg0 / 模板展开的「设备_参数」），
      未改动时不套用前端新建 ID 的字符白名单，避免存量 ID 无法保存 */
-  const liveKeep = (typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()) && self && val === self.pid;
+  const liveKeep = live && self && val === self.pid;
   if(!liveKeep && !/^[A-Za-z0-9_-]{1,32}$/.test(val)) return '测点 ID 只能包含字母、数字、下划线、短横线（1~32 位）';
   if(!liveKeep && /_S$/.test(val)) return '测点 ID 不能以 _S 结尾（该后缀用于采集状态点 Pxx_S）';
+  if(live){
+    let dupGlobal = false;
+    Object.keys(typeof devicePoints !== 'undefined' ? devicePoints : {}).forEach(d => {
+      (devicePoints[d] || []).forEach(p => {
+        if(!dupGlobal && p && p !== self && p.pid === val) dupGlobal = true;
+      });
+    });
+    if(dupGlobal) return `测点 ID「${val}」与已有测点重复（全部设备与虚拟点位共用全局 ID 空间）`;
+    return '';
+  }
   const dup = (devicePoints[devId] || []).some(p => p !== self && p.pid === val);
   if(dup) return `测点 ID「${val}」与已有测点重复`;
   return '';
@@ -745,7 +758,7 @@ function buildPointCsv(devId, picked){
     if(c.k === 'desc' && p.virt) return (p.desc ? p.desc + ' ' : '') + '虚拟公式：' + p.expr;
     return p[c.k] ?? '';
   };
-  const cell = v => '"' + String(v ?? '').replace(/"/g, '""') + '"';
+  const cell = v => csvSafeCell(v);
   const lines = [cols.map(c=>c.th), ...list.map(p=>cols.map(c=>val(p,c)))];
   return '\uFEFF' + lines.map(r=>r.map(cell).join(',')).join('\r\n');
 }

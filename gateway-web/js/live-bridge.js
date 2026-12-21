@@ -47,6 +47,7 @@
     overviewLoading: null,
     writeTargets: [],
     writeBound: false,
+    writePending: null,         /* 未完结写入的幂等键：相同 writes+operator 重试时复用，避免重复下发 */
     toolsSelectedIds: []
   };
 
@@ -712,6 +713,8 @@
         en: asText(r && r.en) || '1'
       }));
       if(typeof invalidateAlarmTrigCache === 'function') invalidateAlarmTrigCache();
+    }else{
+      alarmRules = [];
     }
     /* 北向目标与自定义场景预设：以配置 north_targets / north_presets 为事实源 */
     if(typeof fwTargets !== 'undefined' && Array.isArray(cfg.north_targets)){
@@ -734,7 +737,8 @@
       const builtins = (typeof FW_PRESET_BUILTIN !== 'undefined')
         ? FW_PRESET_BUILTIN.map(p => normFwPreset(JSON.parse(JSON.stringify(p)))).filter(Boolean)
         : [];
-      const custom = cfg.north_presets.map(p => normFwPreset(Object.assign({}, p, { builtin: false }))).filter(Boolean);
+      /* 保留后端脱敏占位（"********"）以便原样回传还原，不把已有预设凭据在编辑时误清空 */
+      const custom = cfg.north_presets.map(p => normFwPreset(Object.assign({}, p, { builtin: false }), { keepRedactedSecrets: true })).filter(Boolean);
       fwPresets = builtins.concat(custom);
       if(typeof window.fwSyncPresetLiveBaseline === 'function') window.fwSyncPresetLiveBaseline();
     }
@@ -1288,6 +1292,17 @@
     remote.buses = outBuses;
     remote.devices = outDevices;
     remote.points = outPoints;
+    /* 报警规则由报警页经 PUT /api/alarm-rules 独立落盘、底稿刷新是异步的；
+       整包保存时用当前本地模型覆盖，避免用旧 remoteCfg 快照把刚改的规则覆盖回退 */
+    if(typeof alarmRules !== 'undefined' && Array.isArray(alarmRules)){
+      remote.alarm_rules = alarmRules.map(r => ({
+        id: asText(r && r.id), name: asText(r && r.name),
+        level: asText(r && r.level) || 'warn', dev: asText(r && r.dev), pt: asText(r && r.pt),
+        cond: asText(r && r.cond) || 'gt', hi: asText(r && r.hi), lo: asText(r && r.lo),
+        hold: asText(r && r.hold) || '0', action: asText(r && r.action) || 'log',
+        en: asText(r && r.en) || '1'
+      }));
+    }
     return remote;
   }
 
@@ -1600,7 +1615,7 @@
 
   /* 整包校验 + 保存：用于总线变更、未绑定设备新点位，以及资源级 CRUD 遇瞬时冲突时的兜底 */
   async function validateAndSaveWhole(desired){
-    const vr = await GwApi.validateConfig(desired, state.templateNames || []);
+    const vr = await GwApi.validateConfig(desired);
     if(vr && vr.valid === false){
       const issues = (vr.issues || []).filter(i => i && i.level === 'error');
       const first = issues[0];
@@ -1734,7 +1749,7 @@
     }
     return (async () => {
       try{
-        const vr = await GwApi.validateConfig(cfg, state.templateNames || []);
+        const vr = await GwApi.validateConfig(cfg);
         if(vr && vr.valid === false){
           const issues = (vr.issues || []).filter(i => i && i.level === 'error');
           const first = issues[0];
@@ -1859,7 +1874,9 @@
     const uncertain = item && item.outcome === 'uncertain';
     const cls = ok ? 'pt-res-ok' : (uncertain ? 'pt-res-warn' : 'pt-res-err');
     const q = item && item.quality !== undefined && item.quality !== null ? asText(item.quality) : '—';
-    const val = item && item.value !== undefined && item.value !== null ? asText(item.value) : '—';
+    /* 目标值取提交值（后端失败 / 结果未知条目不回传 value，不能显示成「—」） */
+    const val = (t && t.writeValue !== undefined) ? asText(t.writeValue)
+      : (item && item.value !== undefined && item.value !== null ? asText(item.value) : '—');
     const msg = item ? asText(item.error || '') : '';
     return `<tr><td>${escText(t.name)}<br><span style="color:#94A3B8">${escText(t.pid)}</span></td>`
       + `<td class="num">${escText(val)}</td>`
@@ -1880,6 +1897,20 @@
       pt.qr = 'timeout';
     }
   }
+  /* 幂等键只与「本次写入内容（有序 writes）+ operator」绑定：
+     相同内容重试复用同一个 key（服务端对已生效/结果未知的响应做重放，避免重复下发）；
+     内容或操作人变了自动换新 key；明确成功后清空，下一次显式写入视为新动作。 */
+  function writeRequestSig(writes, operator){
+    try{ return JSON.stringify({ writes: writes, operator: operator || '' }); }
+    catch(e){ return ''; }
+  }
+  function pendingWriteKey(writes, operator){
+    const sig = writeRequestSig(writes, operator);
+    if(!state.writePending || state.writePending.sig !== sig){
+      state.writePending = { sig: sig, key: 'web-ui-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10) };
+    }
+    return state.writePending.key;
+  }
   async function submitPointWrite(){
     const targets = state.writeTargets || [];
     if(!targets.length){ closePointWriteModal(); return; }
@@ -1897,11 +1928,12 @@
         return;
       }
       if(inp) inp.classList.remove('bad');
+      targets[i].writeValue = num;
       writes.push({ id: targets[i].pid, value: num });
     }
     const operator = ((document.getElementById('ptWriteOperator') || {}).value || '').trim() || 'web-ui';
     const readback = ((document.getElementById('ptWriteReadback') || {}).value || '1') === '1';
-    const key = 'web-ui-' + Date.now() + '-' + Math.random().toString(36).slice(2, 10);
+    const key = pendingWriteKey(writes, operator);
     if(btn){ btn.disabled = true; btn.textContent = '写入中…'; }
     if(resDiv) resDiv.innerHTML = '<div class="fp-hint">正在向网关下发写入请求…</div>';
     let resultItems = null;
@@ -1915,6 +1947,9 @@
       const okN = res && typeof res.succeeded === 'number' ? res.succeeded : resultItems.filter(x => x.status === 'ok').length;
       const failN = res && typeof res.failed === 'number' ? res.failed : (resultItems.length - okN);
       const uncN = res && typeof res.uncertain === 'number' ? res.uncertain : 0;
+      /* 全部成功 / 全部明确失败（后端不缓存）才结束本次幂等键；部分成功或含结果未知时保留 key，
+         相同内容再次提交由服务端重放首次回执，不会把已成功的条目重复下发 */
+      if(res && (res.status === 'ok' || res.retryable === true)) state.writePending = null;
       let html = `<div style="margin-bottom:6px;font-size:12px"><b>写入回执：</b>成功 ${okN} 条`
         + (failN ? `，未确认 ${failN} 条` : '') + (uncN ? `（其中结果未知 ${uncN} 条，禁止盲目重试，请先读回核实）` : '')
         + (res && res.retryable === true ? '，本次可安全重试' : '') + '</div>'
@@ -1926,21 +1961,32 @@
     }catch(err){
       const code = err && err.code;
       const msg = (err && err.message) || '未知错误';
-      const uncertain = code === 5102;
+      /* 超时 / 网络中断：请求可能已送达并执行，按「结果未知」处理，禁止当作明确失败盲目重试 */
+      const transportUnknown = code === 'E_TIMEOUT' || code === 'E_NETWORK';
+      const uncertain = code === 5102 || transportUnknown;
       const categoryText = (err && err.categoryText) || '';
-      const retryable = !!(err && err.retryable === true);
+      const retryable = !!(err && err.retryable === true) && !uncertain;
       const detailText = (err && err.detailText) || '';
+      /* 只有结果未知保留幂等键等待重放核实；明确拒绝 / 冲突 / 失败清空，下次提交按新请求处理 */
+      if(!uncertain) state.writePending = null;
+      /* 失败 / 未知同样进入自动读回，帮助现场确认设备当前真实值 */
+      resultItems = targets.map(t => ({
+        point_id: t.pid, status: 'error', outcome: uncertain ? 'uncertain' : 'failed', error: msg
+      }));
       if(resDiv){
         resDiv.innerHTML = `<div class="modal-note" style="border-left-color:${uncertain ? '#F59E0B' : '#DC2626'};background:${uncertain ? '#FFFBEB' : '#FEF2F2'}">`
-          + `<b>写入失败</b>（${escText(code === undefined ? '' : code)}）：${escText(msg)}`
-          + (uncertain ? '<br>写入结果未知：设备可能已执行，禁止盲目重复写入，请先「读取」核实当前值。' : '')
+          + `<b>${uncertain ? '写入结果未知' : '写入失败'}</b>（${escText(code === undefined ? '' : code)}）：${escText(msg)}`
+          + (uncertain ? '<br>写入结果未知：设备可能已执行，禁止盲目重复写入，请先「读取」核实当前值。'
+            + (transportUnknown ? '<br>请求超时或网络中断，相同内容再次提交会复用幂等键，由服务端重放首次结果。' : '') : '')
           + (code === 4011 ? '<br>写入值超出后端 write_min / write_max 允许范围。' : '')
           + (categoryText ? '<br>分类：' + escText(categoryText) : '')
           + (retryable ? '<br>该错误可安全重试。' : ((err && err.retryable === false && !uncertain) ? '<br>请修正后再提交，勿原样重复发送。' : ''))
           + (detailText ? '<br>细节：' + escText(detailText) : '')
           + '</div>';
       }
-      if(typeof toast === 'function') toast(uncertain ? '写入结果未知（5102），禁止盲目重试，请先读回核实' : ('写入失败：' + msg + (retryable ? '（可重试）' : '')));
+      if(typeof toast === 'function') toast(uncertain
+        ? (transportUnknown ? '请求超时/网络中断：写入结果未知，禁止盲目重试，请先读回核实' : '写入结果未知（5102），禁止盲目重试，请先读回核实')
+        : ('写入失败：' + msg + (retryable ? '（可重试）' : '')));
     }
     if(readback && resultItems){
       if(resDiv) resDiv.insertAdjacentHTML('beforeend', '<div class="fp-hint" style="margin-top:8px">正在读回核实（GET /api/points/:id/read）…</div>');
@@ -2852,8 +2898,46 @@
     state.ready = false;
     state.pausedBuses = new Set();
   }
+  /* 退出登录：断开实时/日志连接、停止推送/轮询，并清空内存中的配置底稿、告警/系统缓存与模型。
+     login.js 之后会整页刷新，这里保证即使刷新被阻止也不会把已加载数据留在内存和 WS 里。 */
+  function clearSensitiveState(){
+    teardown();
+    if(state.pushTimer){ clearTimeout(state.pushTimer); state.pushTimer = 0; }
+    if(state.overviewTimer){ clearTimeout(state.overviewTimer); state.overviewTimer = 0; }
+    state.remoteCfg = null;
+    state.remotePointIds = new Set();
+    state.expandedIds = new Set();
+    state.templateRawById = new Map();
+    state.remoteTemplates = [];
+    state.templateNames = [];
+    state.protocolCaps = {};
+    state.status = null;
+    state.virtualPoints = new Map();
+    state.sysCache = { version:null, ntp:null, diag:null, status:null, stats:null, whoami:null, archives:null, config:null, certs:null, watchdogServices:null, watchdogEvents:null, health:null, diskHistory:null, at:0 };
+    state.overviewCache = { stats:null, busLoad:null, health:null, trend:null, at:0 };
+    state.alarmCache = null;
+    state.logPendingLines = [];
+    state.logTailLoading = false;
+    state.writeTargets = [];
+    state.writePending = null;
+    state.pushQueued = false;
+    state.pushFailed = false;
+    clearModels();
+    if(typeof logs !== 'undefined' && logs) logs.events = [];
+    if(typeof alarmRules !== 'undefined') alarmRules = [];
+    if(typeof fwTargets !== 'undefined') fwTargets.length = 0;
+    if(typeof pointTemplates !== 'undefined') pointTemplates.length = 0;
+    setBadge('实时 · 未登录', 'off');
+  }
+  /* 改密轮换 token 后，用新 token 重建实时 / 日志 WS，旧连接不保留 */
+  function reconnectLiveStreams(){
+    if(!isLive() || !state.ready) return;
+    connectRealtime();
+    if(state.logConn) setupLiveLogs();
+  }
 
   window.addEventListener('gw:login', function(){ pullAll(); });
+  window.addEventListener('gw:logout', function(){ clearSensitiveState(); });
   window.addEventListener('gw:unauthorized', function(){ teardown(); setBadge('实时 · 未登录', 'off'); });
 
   window.GwLiveBridge = {
@@ -2871,6 +2955,7 @@
     loadOverviewLive: loadOverviewLive,
     getOverviewCache: function(){ return state.overviewCache; },
     loadAlarmLive: loadAlarmLive,
+    reconnectLiveStreams: reconnectLiveStreams,
     getAlarmSnapshot: function(){ return state.alarmCache || { active:[], events:[], current:[] }; },
     refreshAlarmSnapshot: function(){ return loadAlarmLive(true); },
     getRemoteConfig: function(){ return state.remoteCfg; },

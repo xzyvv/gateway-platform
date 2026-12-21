@@ -302,7 +302,11 @@ async function runTests(baseUrl, fixedToken) {
     check('GET /api/config 成功且含 buses/points', r.status === 200 && cfgData && Array.isArray(cfgData.buses) && Array.isArray(cfgData.points) && cfgData.points.length >= 2, `status=${r.status} points=${cfgData && cfgData.points && cfgData.points.length}`);
     const t = await api('GET', '/api/templates');
     const names = (dataOf(t) || []).map((x) => x && x.name);
-    check('GET /api/templates 含内置空模板', t.status === 200 && names.includes('空模板_Modbus'), `count=${names.length}`);
+    const emptyTplNames = ['空模板_Modbus', '空模板_DLT645', '空模板_CJT188', '空模板_IEC101', '空模板_IEC104', '空模板_BACNET', '空模板_S7COMM', '空模板_MC', '空模板_OPCUA'];
+    const missingEmptyTpls = emptyTplNames.filter((n) => !names.includes(n));
+    check('GET /api/templates 含全协议内置空模板（新建设备可直接套用）',
+      t.status === 200 && names.includes('空模板_Modbus') && missingEmptyTpls.length === 0,
+      `count=${names.length}${missingEmptyTpls.length ? ' missing=' + missingEmptyTpls.join(',') : ''}`);
   }
 
   /* ---------- 4. 设备 / 点位 / 模板 CRUD ---------- */
@@ -864,6 +868,22 @@ async function runTests(baseUrl, fixedToken) {
     check('北向预设 PUT 持久化',
       npPut.status === 200 && Array.isArray(npData.presets) && npData.presets.length === 1,
       `status=${npPut.status} count=${(npData.presets || []).length}`);
+    // 「GET 脱敏配置原样送 validate」：启用中的 Webhook header/token 是占位串，必须按当前配置还原后再校验
+    const whTgt = {
+      name: '回归Webhook目标', proto: 'Webhook', host: '127.0.0.1', port: '9', on: true,
+      opts: { Webhook: { path: '/hook', method: 'POST', ct: 'application/json', auth: 'Basic', token: 'u:p', header: 'X-Src: gw', tls: 'HTTP（不加密）', okCode: '2xx', okRetry: '重试' } },
+      send: { timeout: '1000', retry: '0' }, rules: []
+    };
+    const whPut = await api('PUT', '/api/north/targets', { targets: [whTgt] });
+    const cfgRedacted = dataOf(await api('GET', '/api/config')) || {};
+    const redTgt = (cfgRedacted.north_targets || [])[0] || {};
+    const redWebhook = (redTgt.opts && redTgt.opts.Webhook) || {};
+    const cfgValidate = await api('POST', '/api/config/validate', { config: cfgRedacted });
+    const cfgValidateData = dataOf(cfgValidate) || {};
+    check('POST /api/config/validate 接受 GET 脱敏配置（先还原 Webhook header/token 占位）',
+      whPut.status === 200 && redWebhook.header === '********' && redWebhook.token === '********'
+        && cfgValidate.status === 200 && cfgValidateData.valid === true,
+      `put=${whPut.status} header=${redWebhook.header} token=${redWebhook.token} validate=${cfgValidate.status} valid=${cfgValidateData.valid} issues=${JSON.stringify((cfgValidateData.issues || []).slice(0, 2).map((i) => i.code + ':' + i.message))}`);
     // 清理回归写入，恢复隔离配置快照
     await api('POST', '/api/config', cfgSnap);
   }

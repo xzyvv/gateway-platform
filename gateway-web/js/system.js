@@ -782,9 +782,7 @@ async function sysLiveSaveNtp(){
     next.ntp = Object.assign({}, next.ntp || {});
     next.ntp.server = server;
     next.ntp.sync_interval = periodMin * 60;
-    const tpls = await GwApi.getTemplates().catch(() => []);
-    const names = (Array.isArray(tpls) ? tpls : []).map(t => t && t.name).filter(Boolean);
-    const vr = await GwApi.validateConfig(next, names);
+    const vr = await GwApi.validateConfig(next);
     if(vr && vr.valid === false){
       const issue = (vr.issues || []).filter(i => i && i.level === 'error')[0];
       toast('NTP 配置未通过校验：' + (issue ? (issue.message || issue.code || '校验失败') : '配置无效'));
@@ -857,7 +855,11 @@ async function sysLiveChangePassword(){
   try{
     await GwApi.changePassword(oldPw, newPw);
     ['sysPwOld','sysPwNew','sysPwNew2'].forEach(id => { const el = document.getElementById(id); if(el) el.value = ''; });
-    toast('密码已修改，登录凭证已自动轮换（新 token 已生效）');
+    /* 改密会轮换 api_token：立即用新 token 重建实时 / 日志 WS，旧连接不保留 */
+    if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.reconnectLiveStreams === 'function'){
+      GwLiveBridge.reconnectLiveStreams();
+    }
+    toast('密码已修改，登录凭证已自动轮转（旧 token 已失效，新 token 已生效）');
     await sysLiveRefresh(true);
   }catch(err){
     toast('修改密码失败：' + ((err && err.message) || '未知错误'));

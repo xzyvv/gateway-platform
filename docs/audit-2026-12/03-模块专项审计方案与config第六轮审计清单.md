@@ -218,3 +218,50 @@
 | 问题 | 位置 | 处理 |
 |---|---|---|
 | 优雅停机序列未停止 NTP 后台校时任务（文档声称 stop ntp/health，但 `ShutdownInputs` 未传 NtpManager、也未调用 `stop()`），停机窗口内 NTP 仍可能调系统时钟，干扰 SQLite drain/资源拆解 | `gatewayd/src/bootstrap/helpers/shutdown.rs`、`gatewayd/src/bootstrap/mod.rs` | `ShutdownInputs` 增加 `ntp`，在 health monitors / queue drain 前调用 `ntp.stop()`；回归用例 `shutdown_stops_ntp_before_queue_drain` |
+
+---
+
+## 5. `gateway-web/` 前端专项审计（2 轮）
+
+> 范围：`gateway-web/js/*.js`（无构建步骤的原生 JS，约 2.2 万行）。
+> 第 1 轮：安全与数据回写正确性（token 生命周期、XSS、脱敏回写、敏感信息展示、写操作幂等与不确定结果、WS 鉴权/重连）；
+> 第 2 轮：契约与关键流程回归（配置保存/回滚、点位/批量写、历史导出、报警/北向、诊断/日志、WS 重连、契约脚本与 E2E）。
+> 验证入口：`node --check gateway-web/js/*.js`、`node gateway-web/scripts/contract-check.mjs`、`node gateway-web/scripts/frontend-security-check.mjs`、`node gateway-web/scripts/regression.mjs`。
+
+### 第 1 轮（已完成）
+
+| 级别 | 问题 | 位置 | 处理 |
+|---|---|---|---|
+| P1 | 写入请求超时 / 网络中断被当作「写入失败」且每次点击生成新幂等键，可能与已经执行的写帧重复下发 | `js/live-bridge.js` `submitPointWrite` | 超时 / 网络错误归入「结果未知（uncertain）」并禁止盲目重试；幂等键按有序 writes + operator 指纹缓存，仅全成功 / 全明确失败清空；部分成功或含未知时保留 key 由后端重放首次结果；失败 / 未知同样进入自动读回 |
+| P1 | 退出登录只清 token 并弹遮罩：实时 / 日志 WS 与轮询仍在线，内存模型、配置底稿与 DOM 残留敏感数据 | `js/login.js`、`js/live-bridge.js`、`js/api-client.js` | 退出派发 `gw:logout` → `clearSensitiveState()` 断开 WS/轮询并清缓存与模型 → 整页刷新；刷新后登录页读取并清理退出提示；无 token 时 WS 不再重连；401 在 JSON / 文本 / 下载三条路径均清除本地 token |
+| P1 | live 模式 Webhook Basic 认证 token 被 GET 脱敏为 `"********"`，前端 Basic 校验要求包含 `:`，导致加载后不改凭据也保存 / 启用失败 | `js/forward.js` `fwCheckTarget` | 放行 `"********"` 脱敏占位（后端先还原再做真值校验），其余非匿名认证仍要求凭据非空 |
+| P2 | live WS 心跳定时器只在连接前创建一次，断线重连时被清掉且不再重建，重连后半开连接无法感知 | `js/api-client.js` `connectLive` | 每次 `onopen` 重建心跳、`hello.heartbeatSec` 变更同步重建；旧 socket 事件按身份校验；`close()` 清理全部定时器 |
+| P2 | 前端本地 CSV（历史兜底 / 点位表 / 日志导出）未做 Excel 公式注入防护，与后端 `csv_field` 口径不一致 | `js/core.js`、`js/history.js`、`js/point-drawer.js`、`js/log-rest.js` | 新增 `csvSafeCell`：对 `= + - @` 及前导空白 / Tab / CR / LF 加 `'` 前缀，纯数字（含负数）保持原样；三处导出一致复用 |
+| P2 | 北向预设凭据剥离漏 `header`（后端已将 `/Webhook/header` 列为凭据），预览只遮罩 pass/token；live 加载预设时剥离凭据导致编辑任一预设会清空其余预设的后端凭据 | `js/forward.js`、`js/live-bridge.js` | `FW_PRESET_STRIP` 增加 `header`，预览遮罩 user/pass/token/header；live 加载自定义预设保留 `"********"` 脱敏占位以便原样回传由后端还原，新建 / 导入 / 套用目标仍强制剥离 |
+| P2 | 整包保存 `serializeConfig` 只覆盖 buses/devices/points，`alarm_rules` 依赖异步刷新底稿，存在旧快照覆盖新报警规则的窗口 | `js/live-bridge.js` | 序列化时用本地 `alarmRules` 覆盖 `remote.alarm_rules`；`buildModel` 在缺少 `alarm_rules` 时重置为空表 |
+| P2 | 改密轮换 `api_token` 后旧实时 / 日志 WS 未重建 | `js/system.js`、`js/live-bridge.js` | 改密成功后调用 `reconnectLiveStreams()` 用新 token 重建实时与日志连接 |
+| P3 | `validateConfig` 附带后端已忽略的过期 `templates` 字段；点位数据类型下拉 option 值未转义 | `js/api-client.js`、`js/live-bridge.js`、`js/system.js`、`js/config-io.js` | 校验请求仅发送 `{config}`；option 值统一 `escHtml` |
+
+**XSS 复核**：扫描全部 `innerHTML` / `insertAdjacentHTML` 语句，动态值均经 `escHtml` / `escText` / `tbLvEsc` / `fwStEsc` / `govEsc` 转义，或由 `textContent` 承载；仅发现 `config-io.js` option 未转义一处并修复。`toast()` 统一走 `textContent`。
+
+**风险接受（记录不阻塞）**
+- Bearer token 仍存 `localStorage`（后端为无 Cookie 会话的 Bearer 契约）；XSS 面已逐点转义，彻底消除窃取风险需改为 HttpOnly 会话，不在本轮范围；
+- 会话过期（401）仅 teardown WS 并清 token，不立刻清空模型 DOM，重新登录后由 `pullAll` 全量覆盖；主动退出登录已整页刷新清理。
+
+**验证**：`node --check gateway-web/js/*.js` 通过；`contract-check.mjs` 通过；`frontend-security-check.mjs` 16 项通过；`regression.mjs` 107 项通过。
+
+### 第 2 轮（已完成）
+
+| 级别 | 问题 | 位置 | 处理 |
+|---|---|---|---|
+| P1 | `/api/config/validate` 未还原 GET 脱敏占位（`"********"`）：启用中的 Webhook 自定义 header / Basic token 原样送检会被严格校验误判非法，导致 NTP 保存整包预检、配置导入、整包保存兜底全部失败 | `gateway-api/src/web/api/config/handlers/config.rs` | 校验前按当前生效配置调用 `restore_redacted_secrets`，与保存路径同口径；回归用例 `validate_restores_redacted_north_secrets_before_checks` + `regression.mjs` 端到端断言 |
+| P1 | 内置空模板只有 modbus / dlt645 / cjt188；live 模式在 6 种原生协议（iec101 / iec104 / bacnet / s7comm / mc / opcua）通道下新建设备时 `emptyTemplateName` 生成的 `空模板_<PROTO>` 不存在，后端创建设备直接报「模板不存在」 | `templates/builtin/empty_iec101.json` 等 6 个空模板 | 为 6 种原生协议补齐空模板（名称与前端 `emptyTemplateName` 一一对应、点位为空）；回归脚本断言全协议空模板齐备 |
+| P1 | 前端新测点 / 虚拟点位默认 ID 仅按当前设备内查重生成 `P01`，后端要求「手工点位 / 模板展开点位 / 虚拟点位」ID 全局唯一且虚拟点位不与物理点位同 ID：多设备新建点位或新增虚拟点位会撞号被拒 | `js/model.js` `nextPid`、`js/point-drawer.js` `checkPid` | live 模式下 `nextPid` 跨全部设备（含虚拟点位）收集占用号，`checkPid` 同步跨全局判重（编辑自身放行）；mock 保持设备内编号，补前端回归动态用例 |
+| P2 | 概览通道健康映射只按展示名 `bus` 匹配健康记录；网络总线展示名带地址 / query 时匹配失败，且回退到不含 `total_reads` / `online_devices` 的 `bus-load` 条目，通道状态被误判「待采样」、悬浮提示出现 undefined | `gateway-api/.../status/report.rs`、`js/overview.js` | 健康报告 `buses[]` 增加 `port_name`；前端按 `port_name` 与展示名双索引并优先按通道 key 查询，移除 bus-load 冒充健康记录的回退 |
+| P3 | 写入回执表「目标值」列取自后端回包 `value`，失败 / 结果未知条目按契约不返回 `value`，界面显示「—」而非用户提交值 | `js/live-bridge.js` `writeResultRowHtml` / `submitPointWrite` | 提交时记录 `writeValue`，回执优先展示提交目标值 |
+
+**关键流程回归复核**：配置保存 / 整包回退 / 导入导出、设备 / 点位 / 模板资源级 CRUD、回收站恢复与彻底删除、虚拟点位、批量查找替换 / 偏移 / 克隆、历史单点 / 多点 / CSV 导出、报警规则、北向目标 / 预设 / 状态页、诊断日志与审计、WebSocket 握手与心跳重连均通过现有契约脚本与端到端回归；未发现新增 P0/P1 之外的高置信问题。
+
+**验证**：`cargo fmt --all -- --check`、`cargo clippy -p gateway-api --all-targets --offline -- -D warnings` 通过；`cargo test -p gateway-api --lib --offline` 293 通过 / 1 ignored；`node gateway-web/scripts/contract-check.mjs` 通过；`node gateway-web/scripts/frontend-security-check.mjs` 21 项通过（新增 ID 全局唯一、全协议空模板、健康映射、回执目标值用例）；`node gateway-web/scripts/regression.mjs` 108 项通过。
+
+> 前端 2 轮专项审计完成；后续进入整体 E2E / 现场验收。

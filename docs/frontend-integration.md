@@ -171,7 +171,7 @@
 - 默认模式（无 `?api=` 参数且未设置 `localStorage.gwApiMode`）= `mock`：不发起网络请求，可双击 `gateway-web/workbench-ui.html` 离线演示。
 - 切换 live：URL 加 `?api=live` 或控制台 `localStorage.gwApiMode='live'`；切回 mock：`?api=mock` 或 `localStorage.gwApiMode='mock'`。
 - `?reset=1` 清空本地快照回到演示数据；`?page=overview|template|forward|alarm|history|toolbox|system` 直达功能页。
-- live 模式登录失效时清 token 并回登录层；登出仅清前端 token。
+- live 模式登录失效时清 token 并回登录层；主动登出会清 token、派发 `gw:logout` 断开实时/日志 WS 并清空内存缓存与模型，随后整页刷新回登录页（避免共享终端残留已加载配置/实时数据）。
 
 ---
 
@@ -180,6 +180,9 @@
 ```bash
 # 前端契约静态检查（v1 样例文档引用一致性）
 node gateway-web/scripts/contract-check.mjs
+
+# 前端安全 / 数据回写 / 关键流程静态与 vm 回归（无需外部依赖）
+node gateway-web/scripts/frontend-security-check.mjs
 
 # 合并回归（Node 22，无额外依赖；自动拉起隔离 gatewayd + 临时配置/模板/日志/DB）
 # 覆盖：静态托管与缓存头、401/登录/whoami/坏 token、配置与模板读取、
@@ -192,7 +195,7 @@ node gateway-web/scripts/contract-check.mjs
 #      P2：点位阈值落库/清空、北向状态/连通检测、
 #      协议清单/字段字典/预置帧/抓包/下发回执/扫描校验/模拟器启停；
 #      P3：质量规则/访问控制页面接口（CRUD 闭环 + stats/logs 结构）、
-#      49 个已下线端点返回 404/405（回归共 107 项断言）
+#      全协议内置空模板、GET 脱敏配置原样 validate、49 个已下线端点返回 404/405（回归共 108 项断言）
 node gateway-web/scripts/regression.mjs
 # 复用已启动实例：node gateway-web/scripts/regression.mjs --base-url http://127.0.0.1:18090 --token <token>
 
