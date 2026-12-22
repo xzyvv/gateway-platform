@@ -33,21 +33,53 @@ pub(crate) fn parse_broker(broker: &str) -> GatewayResult<(String, u16, BrokerSc
         (1883, BrokerScheme::Tcp, broker)
     };
 
-    let parts: Vec<&str> = s.splitn(2, ':').collect();
-    let (host, port) = match parts.len() {
-        1 => (parts[0].to_string(), default_port),
-        2 => {
-            let port: u16 = parts[1].parse().map_err(|e| {
-                GatewayError::Config(format!("invalid broker port '{}': {}", parts[1], e))
-            })?;
-            (parts[0].to_string(), port)
-        }
-        _ => {
+    // 解析 host[:port]：支持方括号 IPv6（[::1]:1883）与裸 IPv6（::1 用默认端口），
+    // 避免简单 splitn(':') 把 IPv6 地址从第一个冒号处拆坏。
+    let (host, port) = if let Some(rest) = s.strip_prefix('[') {
+        let Some((host, tail)) = rest.split_once(']') else {
             return Err(GatewayError::Config(format!(
                 "invalid broker address: {}",
                 broker
-            )))
+            )));
+        };
+        if host.trim().is_empty() {
+            return Err(GatewayError::Config(format!(
+                "empty broker host: {}",
+                broker
+            )));
         }
+        let port = if tail.is_empty() {
+            default_port
+        } else if let Some(port_str) = tail.strip_prefix(':') {
+            port_str.parse::<u16>().map_err(|e| {
+                GatewayError::Config(format!("invalid broker port '{}': {}", port_str, e))
+            })?
+        } else {
+            return Err(GatewayError::Config(format!(
+                "invalid broker address: {}",
+                broker
+            )));
+        };
+        (host.to_string(), port)
+    } else if let Some((host, port_str)) = s.rsplit_once(':') {
+        if host.contains(':') {
+            // 裸 IPv6（如 `::1`）：整段都是 host，使用协议默认端口。
+            if s.parse::<std::net::Ipv6Addr>().is_ok() {
+                (s.to_string(), default_port)
+            } else {
+                return Err(GatewayError::Config(format!(
+                    "invalid broker address: {}",
+                    broker
+                )));
+            }
+        } else {
+            let port: u16 = port_str.parse().map_err(|e| {
+                GatewayError::Config(format!("invalid broker port '{}': {}", port_str, e))
+            })?;
+            (host.to_string(), port)
+        }
+    } else {
+        (s.to_string(), default_port)
     };
     if host.is_empty() {
         return Err(GatewayError::Config(format!(

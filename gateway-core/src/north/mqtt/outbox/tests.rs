@@ -418,6 +418,72 @@ fn legacy_single_column_pending_index_is_migrated() {
     assert_eq!(store.pending_count(Some("http")).expect("count"), 1);
 }
 
+/// S13 之前更老的 outbox 库完全没有 `protocol` 列：open 必须先 ALTER 补列，
+/// 再创建依赖 protocol 的唯一索引，不能在建索引时报错后降级成内存模式。
+#[test]
+fn legacy_outbox_without_protocol_column_migrates_without_degrading() {
+    let (_dir, dir) = tempdir();
+    let path = dir.join("legacy_no_protocol.db");
+    {
+        let conn = rusqlite::Connection::open(&path).expect("create legacy db");
+        conn.execute_batch(
+            "CREATE TABLE mqtt_outbox (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 data_id INTEGER NOT NULL,
+                 data_ids BLOB NOT NULL,
+                 topic TEXT NOT NULL,
+                 payload BLOB NOT NULL,
+                 qos INTEGER NOT NULL,
+                 created_at INTEGER NOT NULL,
+                 last_attempt_at INTEGER,
+                 attempt_count INTEGER NOT NULL DEFAULT 0,
+                 status INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE UNIQUE INDEX idx_outbox_pending_data_id
+                 ON mqtt_outbox(data_id) WHERE status = 0;",
+        )
+        .expect("create legacy schema");
+        let blob = encode_i64_list(&[8801]);
+        conn.execute(
+            "INSERT INTO mqtt_outbox (data_id, data_ids, topic, payload, qos, created_at, status)
+             VALUES (8801, ?1, 't/legacy', ?2, 1, 1700000000000, 0)",
+            rusqlite::params![blob, vec![1u8, 2, 3]],
+        )
+        .expect("seed legacy row");
+    }
+
+    let mut store = OutboxStore::open(&path).expect("reopen legacy db");
+    assert!(!store.is_degraded(), "缺 protocol 列的老库不得降级内存模式");
+    assert_eq!(
+        store.pending_count(Some("mqtt")).expect("count"),
+        1,
+        "老库存量行补列后默认属于 mqtt 协议"
+    );
+    let new_idx: i64 = store
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master
+              WHERE type = 'index' AND name = 'idx_outbox_pending_protocol_data_topic'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("query new index");
+    let old_idx: i64 = store
+        .conn
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master
+              WHERE type = 'index' AND name = 'idx_outbox_pending_data_id'",
+            [],
+            |row| row.get(0),
+        )
+        .expect("query old index");
+    assert_eq!(new_idx, 1);
+    assert_eq!(old_idx, 0);
+    let pending = store.replay_pending_batch("mqtt", 0, 10).expect("replay");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].1.topic, "t/legacy");
+}
+
 /// 同 Broker 多主题扇出：同一 data_id 的不同 topic 必须各保留一行 pending，
 /// 同 data_id + 同 topic 仍按幂等忽略；确认 / 删除按 data_id 批量覆盖全部主题行。
 #[test]

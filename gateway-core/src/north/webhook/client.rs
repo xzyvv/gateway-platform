@@ -56,6 +56,10 @@ pub struct WebhookClient {
     /// outbox 单片写入与容量清理的耗时、错误和活跃阻塞状态
     outbox_persist_timing: crate::north::NorthOperationTiming,
     outbox_cleanup_timing: crate::north::NorthOperationTiming,
+    /// 运行期是否接受新数据：`run()` 因 URL 为空或被 SSRF 策略拒绝而提前退出后
+    /// 置 false，Dispatcher 的 `is_enabled()` 过滤会跳过本通道，`publish_batch`
+    /// 也拒绝继续写入无人消费的 outbox。
+    accepting: AtomicBool,
     /// outbox 写入失败、暂存内存等待重写的分片（有界，按点数封顶）。
     ///
     /// 之前 persist 失败直接计入 `webhook_data_lost_total`：SQLite 一次 busy /
@@ -137,8 +141,8 @@ impl WebhookClient {
             // N-7：最近错误初始为空（尚未发送过，也就没有可报告的失败）。
             last_error: Arc::new(parking_lot::RwLock::new(None)),
             payload_meta: parking_lot::RwLock::new(payload_meta),
-            // seq 从 1 开始递增
             payload_seq: AtomicU64::new(1),
+            accepting: AtomicBool::new(true),
         }
     }
 
@@ -173,6 +177,7 @@ impl WebhookClient {
             // 同步写 last_error：否则 `health()` 仍按「url 非空 + 无错误」判定
             // connected=true，状态页会把「run 循环已退出」的通道显示为正常。
             *self.last_error.write() = Some("webhook url is empty".to_string());
+            self.accepting.store(false, Ordering::SeqCst);
             return;
         }
         // 协议前缀校验升级为 SSRF 字面量校验（scheme / 域名黑名单 / IP）。
@@ -180,6 +185,9 @@ impl WebhookClient {
             let (log, err) = e.messages(&self.config.url);
             tracing::error!("{}", log);
             *self.last_error.write() = Some(err);
+            // 启动校验失败后 run 立即退出；必须停止接收新数据，否则 Dispatcher
+            // 仍会持续调用 publish_batch 往 outbox 写数据，直到容量上限丢数。
+            self.accepting.store(false, Ordering::SeqCst);
             return;
         }
 
@@ -236,35 +244,81 @@ impl WebhookClient {
         let stopping = client.stopping.clone();
         let stop_notify = client.stop_notify.clone();
         let last_flush = client.last_flush.clone();
-        loop {
+        'run_loop: loop {
             // 立刻检查 stopping——若 stop() 在 enable 之前已置位，立刻退出。
             if stopping.load(Ordering::SeqCst) {
                 tracing::info!("webhook run loop exiting (stopping already set)");
                 break;
             }
             // r65-SD1：开始 tick 前先等上一轮 detached flush（避免在飞任务累计，
-            // 或 N 次 + 启动时一次报 5xx 风暴）；超时仅告警继续，不 abort。
+            // 或 N 次 + 启动时一次报 5xx 风暴）；超时后**保留句柄并推迟下一轮 flush**，
+            // 不能丢弃 JoinHandle 让旧任务脱离监管、更不能同时启动新的 flush。
             // 先 take 到局部变量再 if let——`if let ... = lock().take()` 的
             // scrutinee 临时量会活到块结束，guard 将跨过下方 await 被持有。
             let pending_flush = last_flush.lock().take();
             if let Some(h) = pending_flush {
-                match tokio::time::timeout(PREV_FLUSH_WAIT, h).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(e)) => tracing::warn!(
-                        "webhook run loop: previous flush task join error (panicked?): {}",
-                        e
-                    ),
-                    Err(_) => tracing::warn!(
-                        "webhook run loop: previous flush still running after {:?}, starting new flush anyway",
-                        PREV_FLUSH_WAIT
-                    ),
+                let deadline = tokio::time::Instant::now() + PREV_FLUSH_WAIT;
+                let mut h_opt = Some(h);
+                let notified = stop_notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                if stopping.load(Ordering::SeqCst) {
+                    *last_flush.lock() = h_opt.take();
+                    break 'run_loop;
                 }
+                let wait_result = tokio::select! {
+                    biased;
+                    _ = &mut notified => None,
+                    r = async {
+                        let handle = match h_opt.as_mut() {
+                            Some(handle) => handle,
+                            None => unreachable!("h_opt 在等待期间始终持有"),
+                        };
+                        tokio::time::timeout_at(deadline, &mut *handle).await
+                    } => Some(r),
+                };
+                match wait_result {
+                    None => {
+                        // stop() 在等待上一轮 flush 期间到达：保留句柄交给退出前 final wait。
+                        *last_flush.lock() = h_opt.take();
+                        tracing::info!("webhook run loop exiting (stop notify)");
+                        break 'run_loop;
+                    }
+                    Some(Ok(Ok(()))) => {
+                        // 上一轮 flush 正常结束；句柄随作用域释放。
+                    }
+                    Some(Ok(Err(e))) => {
+                        tracing::warn!(
+                            "webhook run loop: previous flush task join error (panicked?): {}",
+                            e
+                        );
+                    }
+                    Some(Err(_)) => {
+                        // 仍在上轮 flush：保留句柄继续跟踪，本轮不 spawn 新 flush，
+                        // 等它完成（或收到 stop 后由 final wait 收尾）。
+                        tracing::warn!(
+                            "webhook run loop: previous flush still running after {:?}, deferring next flush",
+                            PREV_FLUSH_WAIT
+                        );
+                        *last_flush.lock() = h_opt.take();
+                        continue 'run_loop;
+                    }
+                }
+            }
+            // 与 MQTT wait_shutdown 同型：先注册 waiter 并复查 stopping，消除
+            // stop() 恰好落在「检查 stopping」与 `select!` 注册之间的丢失唤醒窗口。
+            let notified = stop_notify.notified();
+            tokio::pin!(notified);
+            notified.as_mut().enable();
+            if stopping.load(Ordering::SeqCst) {
+                tracing::info!("webhook run loop exiting (stopping set before select)");
+                break 'run_loop;
             }
             tokio::select! {
                 biased;
-                _ = stop_notify.notified() => {
+                _ = &mut notified => {
                     tracing::info!("webhook run loop exiting (stop notify)");
-                    break;
+                    break 'run_loop;
                 }
                 _ = interval.tick() => {
                     let c = client.clone();
@@ -365,6 +419,12 @@ impl crate::north::NorthConnector for WebhookClient {
         if batch.is_empty() {
             return Ok(());
         }
+        // run() 已因 URL 非法/为空退出时不再接收数据，避免写入无人消费的 outbox。
+        if !self.is_enabled() {
+            return Err(GatewayError::Message(
+                "webhook is not accepting data (disabled or invalid startup URL)".to_string(),
+            ));
+        }
         // 复用 persist_batch：数据入 outbox，run() 循环定时 flush_pending 发送。
         // DD-24：失败必须向上返回（dispatch 会按 connector 记录告警），不再静默。
         self.persist_batch(batch.to_vec()).await?;
@@ -394,7 +454,7 @@ impl crate::north::NorthConnector for WebhookClient {
     }
 
     fn is_enabled(&self) -> bool {
-        self.config.enabled
+        self.config.enabled && self.accepting.load(Ordering::Relaxed)
     }
 }
 

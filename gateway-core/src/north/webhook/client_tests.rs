@@ -16,10 +16,13 @@
 
 use std::sync::atomic::{AtomicU16, AtomicUsize, Ordering};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use super::super::retry::RetryState;
 use super::*;
+use crate::north::NorthConnector;
 
 /// 测试用固定 data_id（各用例各自独立 outbox，不会互相撞唯一索引）。
 const TEST_DATA_ID: i64 = 7_700_001;
@@ -354,6 +357,156 @@ async fn startup_cleans_exhausted_before_flush_and_zero_retries_keeps_fresh_row(
         0,
         "fresh 行在 max_retries=0、503 失败后应清理，不残留"
     );
+}
+
+/// 启动 URL 校验失败（空/非法协议/SSRF 黑名单）后必须停止接收数据：
+/// `is_enabled()` 变 false、`publish_batch` 拒绝写入，避免 Dispatcher 继续把数据
+/// 灌进无人消费的 outbox。
+#[tokio::test]
+async fn invalid_url_run_exit_stops_accepting_publish_batch() {
+    let (client, _metrics, _dir) = new_client("ftp://example.com/hook", 1_000);
+    let client = Arc::new(client);
+    assert!(client.is_enabled(), "前置基线：run 校验前按配置处于启用态");
+
+    client.clone().run().await;
+    assert!(!client.is_enabled(), "URL 校验失败退出后必须停止接收");
+
+    let err = client
+        .publish_batch(&[DataPoint::good("p1", "d1", 1.0, 1.0, "u16")])
+        .await;
+    assert!(err.is_err(), "run 已退出时 publish_batch 必须拒绝写入");
+    assert_eq!(
+        client.outbox.lock().pending_count(Some("http")).unwrap(),
+        0,
+        "被拒绝的批次不得写入 outbox"
+    );
+}
+
+/// 退避行按 next_at 单独到期重试，不再占用分页窗口；首页 50 条都在退避期时，
+/// 后续新 pending 行仍能在下一轮 flush 被发送。
+#[tokio::test]
+async fn backoff_rows_do_not_starve_later_pending_rows() {
+    let (url, _status, hits) = spawn_stub(200).await;
+    let (client, _metrics, _dir) = new_client(&url, 1_000);
+    let mut backoff_ids = Vec::new();
+    for i in 0..50i64 {
+        let id = client
+            .outbox
+            .lock()
+            .persist(&OutgoingMsg {
+                data_id: TEST_DATA_ID + 100 + i,
+                data_ids: Vec::new(),
+                topic: url.clone(),
+                payload: vec![b'o', b'l', b'd'],
+                qos: 1,
+                protocol: "http".into(),
+            })
+            .expect("persist old row");
+        backoff_ids.push(id);
+    }
+    let fresh = client
+        .outbox
+        .lock()
+        .persist(&OutgoingMsg {
+            data_id: TEST_DATA_ID + 500,
+            data_ids: Vec::new(),
+            topic: url.clone(),
+            payload: b"fresh".to_vec(),
+            qos: 1,
+            protocol: "http".into(),
+        })
+        .expect("persist fresh row");
+    assert!(fresh > *backoff_ids.last().unwrap());
+    {
+        let mut retries = client.retries.lock();
+        for id in backoff_ids {
+            retries.insert(
+                id,
+                RetryState {
+                    attempts: 1,
+                    next_at: Instant::now() + Duration::from_secs(3600),
+                },
+            );
+        }
+    }
+
+    // 第一轮：窗口里 50 条全在退避期，不应发请求，但游标必须越过它们。
+    client.flush_pending().await;
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+    assert_eq!(
+        client.outbox.lock().pending_count(Some("http")).unwrap(),
+        51
+    );
+
+    // 第二轮：后续 fresh 行必须被正常发送并移除，不被前排退避行饿死。
+    client.flush_pending().await;
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        1,
+        "退避中的前 50 行不得阻塞第 51 行发送"
+    );
+    assert_eq!(
+        client.outbox.lock().pending_count(Some("http")).unwrap(),
+        50,
+        "退避行仍保留待到期重试，fresh 行已确认删除"
+    );
+}
+
+/// 跨重启沿用 DB attempt_count：旧进程已尝试 2 次（max_retries=3）的行，
+/// 新客户端只允许再尝试 1 次，失败后即 give-up，而不是重新获得 3 次额度。
+#[tokio::test]
+async fn restart_preserves_attempt_budget_from_outbox_attempt_count() {
+    let (url, _status, hits) = spawn_stub(503).await;
+    let (client, metrics, _dir) = new_client(&url, 0);
+    let id = client
+        .outbox
+        .lock()
+        .persist(&OutgoingMsg {
+            data_id: TEST_DATA_ID,
+            data_ids: Vec::new(),
+            topic: url.clone(),
+            payload: b"payload".to_vec(),
+            qos: 1,
+            protocol: "http".into(),
+        })
+        .expect("persist");
+    client.outbox.lock().record_attempt(id).expect("attempt 1");
+    client.outbox.lock().record_attempt(id).expect("attempt 2");
+
+    client.flush_pending().await;
+
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        1,
+        "已尝试 2 次的行重启后只剩 1 次尝试额度"
+    );
+    assert_eq!(client.outbox.lock().pending_count(Some("http")).unwrap(), 0);
+    assert_eq!(metrics.webhook.giveup.load(Ordering::Relaxed), 1);
+}
+
+/// stop() 后正在进行的 flush 在行间及时退出，剩余 pending 行保持原样等待下次启动。
+#[tokio::test]
+async fn stopping_flag_interrupts_flush_between_rows() {
+    let (url, _status, hits) = spawn_stub(200).await;
+    let (client, _metrics, _dir) = new_client(&url, 1_000);
+    for i in 0..2i64 {
+        client
+            .outbox
+            .lock()
+            .persist(&OutgoingMsg {
+                data_id: TEST_DATA_ID + i,
+                data_ids: Vec::new(),
+                topic: url.clone(),
+                payload: vec![b'p'],
+                qos: 1,
+                protocol: "http".into(),
+            })
+            .expect("persist");
+    }
+    client.stop().await;
+    client.flush_pending().await;
+    assert_eq!(hits.load(Ordering::SeqCst), 0, "停机后不再发起新请求");
+    assert_eq!(client.outbox.lock().pending_count(Some("http")).unwrap(), 2);
 }
 
 /// D6：`send_once` 必须把**本条消息**的失败原因随结果返回。

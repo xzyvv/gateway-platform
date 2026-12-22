@@ -64,6 +64,93 @@ impl OutboxStore {
         Ok(msgs)
     }
 
+    /// 按 outbox id 精确取回指定协议的 pending 行（供 Webhook 退避行到期重试）。
+    ///
+    /// 与 `replay_pending_batch` 列顺序一致；不存在的 id（已被删除/确认）自然缺席。
+    pub fn replay_pending_by_ids(
+        &mut self,
+        protocol: &str,
+        ids: &[i64],
+    ) -> GatewayResult<Vec<(i64, OutgoingMsg)>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placeholders = vec!["?"; ids.len()].join(",");
+        let sql = format!(
+            "SELECT id, data_id, data_ids, topic, payload, qos, protocol
+             FROM mqtt_outbox
+             WHERE status = 0 AND protocol = ? AND id IN ({placeholders})
+             ORDER BY id"
+        );
+        let mut params_vec: Vec<rusqlite::types::Value> =
+            Vec::with_capacity(ids.len().saturating_add(1));
+        params_vec.push(rusqlite::types::Value::Text(protocol.to_string()));
+        params_vec.extend(ids.iter().copied().map(rusqlite::types::Value::Integer));
+        let mut stmt = self
+            .conn
+            .prepare(&sql)
+            .map_err(|e| GatewayError::Queue(format!("replay by ids prepare: {}", e)))?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(params_vec), |row| {
+                let data_ids_blob: Vec<u8> = row.get(2)?;
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    OutgoingMsg {
+                        data_id: row.get(1)?,
+                        data_ids: decode_i64_list(&data_ids_blob),
+                        topic: row.get(3)?,
+                        payload: row.get(4)?,
+                        qos: row.get(5)?,
+                        protocol: row.get(6)?,
+                    },
+                ))
+            })
+            .map_err(|e| GatewayError::Queue(format!("replay by ids query: {}", e)))?;
+        let mut msgs = Vec::new();
+        for r in rows {
+            msgs.push(r.map_err(|e| GatewayError::Queue(format!("replay by ids row: {}", e)))?);
+        }
+        Ok(msgs)
+    }
+
+    /// 查询指定协议下若干 pending 行的持久化尝试次数（id → attempt_count）。
+    ///
+    /// Webhook 进程重启后内存 `RetryState` 会清零；首轮 flush 在发送前读取 DB
+    /// 真实计数，确保跨重启的总尝试次数仍不超过 `max_retries`。
+    pub fn attempt_counts_by_ids(
+        &mut self,
+        protocol: &str,
+        ids: &[i64],
+    ) -> GatewayResult<Vec<(i64, u32)>> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let placeholders = vec!["?"; ids.len()].join(",");
+        let sql = format!(
+            "SELECT id, attempt_count FROM mqtt_outbox
+             WHERE status = 0 AND protocol = ? AND id IN ({placeholders})"
+        );
+        let mut params_vec: Vec<rusqlite::types::Value> =
+            Vec::with_capacity(ids.len().saturating_add(1));
+        params_vec.push(rusqlite::types::Value::Text(protocol.to_string()));
+        params_vec.extend(ids.iter().copied().map(rusqlite::types::Value::Integer));
+        let mut stmt = self
+            .conn
+            .prepare(&sql)
+            .map_err(|e| GatewayError::Queue(format!("attempt counts prepare: {}", e)))?;
+        let rows = stmt
+            .query_map(rusqlite::params_from_iter(params_vec), |row| {
+                let attempts: i64 = row.get(1)?;
+                Ok((row.get::<_, i64>(0)?, attempts.max(0) as u32))
+            })
+            .map_err(|e| GatewayError::Queue(format!("attempt counts query: {}", e)))?;
+        let mut out = Vec::new();
+        for r in rows {
+            out.push(r.map_err(|e| GatewayError::Queue(format!("attempt counts row: {}", e)))?);
+        }
+        Ok(out)
+    }
+
     /// 清理已 ack 且超过 1 小时的旧记录（避免表无限增长）
     pub fn cleanup_acked(&mut self, older_than_ms: i64) -> GatewayResult<usize> {
         let cutoff = now_ms() - older_than_ms;
