@@ -90,6 +90,9 @@ impl S7CommCollector {
         // 响应已收到：PDU ref 不匹配（串包）→ 结果未知；解析失败→结果未知；
         // 设备明确拒绝→DeviceRejected（明确失败）
         if let Err(e) = frames::check_pdu_ref(&resp, pdu_ref) {
+            // 响应串包说明连接字节流已错位，清链让下次调用重建。
+            *guard = None;
+            self.connected.store(false, Ordering::Relaxed);
             return Err(mark_write_uncertain_with(self.metrics.as_deref(), e));
         }
         frames::parse_write_response(&resp)
@@ -209,8 +212,11 @@ impl S7CommCollector {
             let req = frames::build_write_var_multi(&items, pdu_ref);
             let outcome = match self.transact(&req).await {
                 Ok(resp) => match frames::check_pdu_ref(&resp, pdu_ref) {
-                    // ROI-26：串包响应的归属无法证明→按结果未知上报
-                    Err(e) => Err(mark_write_uncertain_with(self.metrics.as_deref(), e)),
+                    // ROI-26：串包响应的归属无法证明→按结果未知上报；连接已错位需重建
+                    Err(e) => {
+                        self.invalidate_connection().await;
+                        Err(mark_write_uncertain_with(self.metrics.as_deref(), e))
+                    }
                     Ok(()) => frames::parse_write_response_multi(&resp, chunk.len())
                         .map_err(|e| mark_write_uncertain_with(self.metrics.as_deref(), e)),
                 },

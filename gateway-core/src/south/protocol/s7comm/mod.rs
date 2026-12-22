@@ -261,8 +261,19 @@ impl S7CommCollector {
         let req = frames::build_read_var_multi(items, pdu_ref);
         let resp = self.transact(&req).await?;
         // ROI-26：按 PDU reference 校验应答归属，避免取到上一批量请求的应答
-        frames::check_pdu_ref(&resp, pdu_ref)?;
+        if let Err(e) = frames::check_pdu_ref(&resp, pdu_ref) {
+            // 响应错位后继续复用同一 TCP 流会让后续请求永久读到前一帧；断链重建。
+            self.invalidate_connection().await;
+            return Err(e);
+        }
         Ok(resp)
+    }
+
+    /// PDU reference 错位等导致流序不可信时，丢弃连接并标记未连接，交由下次调用重连。
+    pub(super) async fn invalidate_connection(&self) {
+        let mut guard = self.stream.lock().await;
+        *guard = None;
+        self.connected.store(false, Ordering::Relaxed);
     }
 }
 

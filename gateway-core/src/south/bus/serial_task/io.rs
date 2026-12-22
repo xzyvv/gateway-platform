@@ -203,7 +203,14 @@ async fn write_frame(
     baud: u32,
     timeout: Duration,
 ) -> Result<(), CollectorError> {
-    // DE 拉高：进入发送模式
+    // DE 拉高：进入发送模式。用 RAII guard 保证即使 future 在建立延时/写期间
+    // 被取消（热重载/停机 abort），Drop 也会把 DE 拉回接收态，避免 RS485 总线
+    // 永久停在发送方向。
+    let mut de_guard = DeGuard {
+        pin: de_pin,
+        gpio,
+        released: false,
+    };
     if let Some(pin) = de_pin {
         if let Err(e) = gpio.set(pin, true) {
             tracing::warn!("set DE pin {} high failed: {}", pin, e);
@@ -220,18 +227,12 @@ async fn write_frame(
     let write_timeout = write_timeout_for(data.len(), baud, timeout);
     match tokio::time::timeout(write_timeout, serial.write(data)).await {
         Ok(Ok(_)) => {}
-        Ok(Err(e)) => {
-            de_low(de_pin, gpio);
-            return Err(CollectorError::IoError(e.to_string()));
-        }
-        Err(_) => {
-            de_low(de_pin, gpio);
-            return Err(CollectorError::IoError("serial write timeout".into()));
-        }
+        Ok(Err(e)) => return Err(CollectorError::IoError(e.to_string())),
+        Err(_) => return Err(CollectorError::IoError("serial write timeout".into())),
     }
 
     // DE 拉低：进入接收模式（flush 已在 SerialHandle::write 中完成）
-    de_low(de_pin, gpio);
+    de_guard.release();
 
     // 修复(第一批#2 R-7)：Modbus RTU 要求帧间至少 3.5 个字符的静默。
     // 部分老表在 DE 下降沿过早、紧接着就开始收时会吃掉回帧首字节，
@@ -293,6 +294,28 @@ pub(super) async fn do_raw_transaction(
         Err(CollectorError::NoReply)
     } else {
         Ok(out)
+    }
+}
+
+/// DE 引脚 RAII 守卫：无论正常返回、错误返回还是 future 被取消，都保证拉低。
+struct DeGuard<'a> {
+    pin: Option<u32>,
+    gpio: &'a dyn GpioOutput,
+    released: bool,
+}
+
+impl DeGuard<'_> {
+    fn release(&mut self) {
+        if !self.released {
+            de_low(self.pin, self.gpio);
+            self.released = true;
+        }
+    }
+}
+
+impl Drop for DeGuard<'_> {
+    fn drop(&mut self) {
+        self.release();
     }
 }
 

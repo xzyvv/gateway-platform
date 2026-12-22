@@ -302,6 +302,58 @@ async fn write_hang_hits_short_write_timeout_and_releases_de() {
     );
 }
 
+/// 事务 future 在写帧期间被 abort（热重载/停机）也必须由 Drop 把 DE 拉低，
+/// 不能让 RS485 收发器永久停在发送方向。
+#[tokio::test]
+async fn abort_during_write_releases_de_pin() {
+    let port = MockPort::hanging_write();
+    let mut handle = SerialHandle::from_stream(port);
+    let gpio = Arc::new(RecordingGpio::new());
+    let gpio_task = gpio.clone();
+
+    let task = tokio::spawn(async move {
+        let req = [0x01, 0x03, 0x00, 0x00, 0x00, 0x01];
+        let _ = do_transaction(
+            &mut handle,
+            TransactionParams {
+                request: &req,
+                timeout: Duration::from_millis(500),
+                protocol: "modbus",
+                expected_count: Some(1),
+                de_pin: Some(DE_PIN),
+                modbus_mode: "rtu",
+                baud: 9600,
+                frame_sent: None,
+            },
+            &*gpio_task,
+            None,
+        )
+        .await;
+    });
+
+    let mut seen_high = false;
+    for _ in 0..200 {
+        if gpio.events().iter().any(|(p, on, _)| *p == DE_PIN && *on) {
+            seen_high = true;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert!(seen_high, "测试前置：必须观察到 DE 被拉高");
+
+    task.abort();
+    let _ = task.await;
+    tokio::time::sleep(Duration::from_millis(5)).await;
+
+    let ev = gpio.events();
+    assert_eq!(
+        ev.last().map(|(p, on, _)| (*p, *on)),
+        Some((DE_PIN, false)),
+        "写事务被取消后 DE 必须由 RAII guard 拉低，实际事件序列 {:?}",
+        ev.iter().map(|(p, on, _)| (*p, *on)).collect::<Vec<_>>()
+    );
+}
+
 // ============================================================
 // Bug 225: 写超时按帧长 + 波特率自适应
 // ============================================================

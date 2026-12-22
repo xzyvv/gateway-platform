@@ -256,6 +256,12 @@ pub fn reverse_convert(point: &PointConfig, value: f64) -> f64 {
         Some(divisor) => value / divisor,
         None => value,
     };
+    // 读路径在存在 formula 时由公式接管工程量换算，不再叠加 scale/offset；
+    // 反向换算也不能擅自套用 scale/offset（否则写值与读值口径不对称）。
+    // 公式本身不可逆，这里只还原变比后把结果作为原始值交给写入编码。
+    if point.formula.is_some() {
+        return engineering;
+    }
     if point.scale != 0.0 {
         (engineering - point.offset) / point.scale
     } else {

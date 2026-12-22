@@ -104,14 +104,21 @@ impl Iec101Collector {
 
     /// `refresh` 的加锁内部实现：调用方必须已持有 `op_lock`（避免重入死锁）。
     async fn refresh_locked(&self) -> CollectorResult<()> {
-        // 1. 首次复位远程链路（尽力而为：部分设备不需要显式复位，失败不阻断）
-        if !self.initialized.swap(true, Ordering::Relaxed) {
+        // 1. 首次复位远程链路（尽力而为：部分设备不需要显式复位，失败不阻断）。
+        // 只有复位成功才立刻置 initialized；若失败但后续 interrogation 成功，
+        // 在函数末尾再置 true（说明设备确实不需要复位）。两者都失败则保持
+        // false，下次刷新重试复位——避免首次上电/总线忙时一次瞬时失败导致
+        // 该链路永久跳过复位。
+        if !self.initialized.load(Ordering::Relaxed) {
             match self.bus.transaction(reset_link(LINK_ADDR), None).await {
-                Ok(resp) => {
-                    if let Err(e) = parse_frame(&resp) {
+                Ok(resp) => match parse_frame(&resp) {
+                    Ok(_) => {
+                        self.initialized.store(true, Ordering::Relaxed);
+                    }
+                    Err(e) => {
                         tracing::debug!("iec101 reset link response invalid (ignored): {e}");
                     }
-                }
+                },
                 Err(e) => tracing::debug!("iec101 reset link failed (ignored): {e}"),
             }
         }
@@ -170,7 +177,16 @@ impl Iec101Collector {
                     break;
                 }
             };
-            match parse_frame(&resp)? {
+            let frame = match parse_frame(&resp) {
+                Ok(f) => f,
+                Err(e) => {
+                    // 已收到的总召唤/前序轮询数据必须保留；把坏帧作为本轮错误记录后
+                    // 结束二级轮询（与 IEC104 保留部分帧的策略一致），不要整轮丢弃。
+                    asdu_error.get_or_insert(e);
+                    break;
+                }
+            };
+            match frame {
                 Ft12Frame::Variable { addr, asdu, .. } => {
                     if addr != LINK_ADDR {
                         tracing::debug!("iec101 丢弃链路地址 {addr} 的帧（本站 {LINK_ADDR}）");
@@ -231,6 +247,8 @@ impl Iec101Collector {
         for (k, v) in collected {
             cache.insert(k, v);
         }
+        // 总召唤成功说明链路已可用（即使首次复位帧未获响应，也无需每轮重试复位）。
+        self.initialized.store(true, Ordering::Relaxed);
         Ok(())
     }
 

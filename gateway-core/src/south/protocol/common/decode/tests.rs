@@ -357,15 +357,21 @@ fn reverse_convert_with_zero_scale_returns_engineering() {
     );
 }
 
-/// I-15：反向换算不尝试反解公式（公式不可逆），只按 `scale/offset` 反推。
+/// I-15：公式接管正向换算时 scale/offset 不参与；反向换算也不得套用被忽略的
+/// scale/offset（否则与读路径口径不对称），只还原变比后把结果交给写入编码。
 #[test]
-fn reverse_convert_ignores_formula() {
-    // 读路径是公式 raw*3（不参与反推）；写路径只能按 scale=2/offset=5 反解。
+fn reverse_convert_skips_scale_offset_when_formula_present() {
+    // 读路径是公式 raw*3（覆盖 scale=2/offset=5）；写路径无法反解公式，
+    // 也不应再用 (25-5)/2=10 这套正向未生效的 scale/offset。
     let p = make_point_for_convert(2.0, 5.0, Some("raw*3".into()), None, None);
     assert!(
-        (reverse_convert(&p, 25.0) - 10.0).abs() < 1e-9,
-        "反推必须忽略公式：(25-5)/2=10"
+        (reverse_convert(&p, 25.0) - 25.0).abs() < 1e-9,
+        "存在公式时不应套用 scale/offset 反解"
     );
+    // 变比仍属于公式之后的一层换算，需正常除回。
+    let mut ratio_p = make_point_for_convert(2.0, 5.0, Some("raw*3".into()), Some(30.0), None);
+    ratio_p.unit = Some("kW".into());
+    assert!((reverse_convert(&ratio_p, 6000.0) - 200.0).abs() < 1e-9);
 }
 
 /// 读写往返一致：读到的值原样写回去应还原成原始寄存器值。
