@@ -192,13 +192,11 @@ impl WebhookClient {
             client.config.interval_ms
         );
 
-        // 启动后 replay 所有 pending 的 http 消息
-        client.flush_pending().await;
-
         // r51-WH1：进程重启后 in-memory `RetryState` 丢失，单纯靠
         // `attempts` 计数会被清零，故障端点下同一行可被无限重试。
-        // 这里在启动首轮先把「attempt_count 已达 MAX_WEBHOOK_ATTEMPTS」的
-        // pending 物理删除，保留持久化层的不变量：
+        // 启动首轮必须**先**清理「attempt_count 已达尝试上限」的 pending 行，
+        // 再做容量回收与首次 replay：顺序反了会让已耗尽的行在重启后又多发一次请求。
+        // 保留持久化层的不变量：
         // - 首次 persist 时 attempt_count=0
         // - 每次 Retriable send_once 路径后 record_attempt+1
         // - attempt_count 命中上限则删除（本次启动前已用尽 + 本次启动内累计达限）
@@ -215,6 +213,9 @@ impl WebhookClient {
         // P0：重启前可能已积累超限的 pending（上次运行端点长期不可达 + 未走到入队回收
         // 就停机），启动首轮先做一次容量回收，避免带着巨量积压进入 flush。
         client.enforce_pending_limit().await;
+
+        // 启动后 replay 所有 pending 的 http 消息（放清理/回收之后，避免对将删除的行发请求）
+        client.flush_pending().await;
 
         // B-1: interval_ms=0 会让 tokio::time::interval 内部断言 panic。
         // panic 被 spawn_catch_unwind 吞掉后本任务永久停摆，转发静默停止且无告警。
@@ -330,7 +331,9 @@ impl WebhookClient {
     pub(crate) async fn drop_exhausted_pending(&self) -> GatewayResult<usize> {
         let outbox = self.outbox.clone();
         // r15-WH2：上限来自配置；闭包需要值拷贝（不能借 self）。
-        let max_attempts = self.config.max_retries;
+        // max_retries=0 语义为「不重试但仍尝试首次发送」，因此至少允许 1 次尝试，
+        // 不能把从未发过的 attempt_count=0 新行在启动时当成已耗尽删除。
+        let max_attempts = self.config.max_retries.max(1);
         let dropped = tokio::task::spawn_blocking(move || {
             // parking_lot::Mutex::lock() 永不自毒、无需 unwrap。
             // 在 spawn_blocking 上下文中是同步调用，不阻塞 tokio 调度。

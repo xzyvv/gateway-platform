@@ -279,6 +279,83 @@ async fn retriable_5xx_exhausts_attempts_then_drops_row() {
     );
 }
 
+/// P1 回归：启动顺序必须「先清理已耗尽 pending，再 flush」；且 max_retries=0
+/// 不能把从未尝试过的新行在启动清理阶段直接删除（仍应尝试首次发送一次）。
+#[tokio::test]
+async fn startup_cleans_exhausted_before_flush_and_zero_retries_keeps_fresh_row() {
+    let (url, _status, hits) = spawn_stub(503).await;
+    let (mut client, _metrics, _dir) = new_client(&url, 10_000);
+    client.config.max_retries = 0;
+
+    // fresh 行：attempt_count = 0，必须被发送一次（503 后可丢弃）
+    let fresh_id = client
+        .outbox
+        .lock()
+        .persist(&OutgoingMsg {
+            data_id: TEST_DATA_ID,
+            data_ids: Vec::new(),
+            topic: url.clone(),
+            payload: b"fresh".to_vec(),
+            qos: 1,
+            protocol: "http".into(),
+        })
+        .expect("persist fresh");
+    assert!(fresh_id > 0);
+
+    // exhausted 行：已尝试过 1 次（max_attempts=1），启动清理应先删掉，不能发请求
+    let exhausted_id = client
+        .outbox
+        .lock()
+        .persist(&OutgoingMsg {
+            data_id: TEST_DATA_ID + 1,
+            data_ids: Vec::new(),
+            topic: url.clone(),
+            payload: b"exhausted".to_vec(),
+            qos: 1,
+            protocol: "http".into(),
+        })
+        .expect("persist exhausted");
+    client
+        .outbox
+        .lock()
+        .record_attempt(exhausted_id)
+        .expect("mark exhausted attempted");
+    assert_eq!(client.outbox.lock().pending_count(Some("http")).unwrap(), 2);
+
+    let client = Arc::new(client);
+    let run_handle = {
+        let c = client.clone();
+        tokio::spawn(async move { c.run().await })
+    };
+
+    // 等启动清理 + 首轮 flush 完成：pending 清零且 fresh 已被尝试一次
+    let mut waited = 0;
+    loop {
+        let pending = client.outbox.lock().pending_count(Some("http")).unwrap();
+        if pending == 0 && hits.load(Ordering::SeqCst) >= 1 {
+            break;
+        }
+        assert!(waited < 100, "启动清理/首轮 flush 超时，pending={pending}");
+        waited += 1;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    // 留一个窗口捕获旧顺序 bug：若先 flush，会把 exhausted 行也 POST 一次
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    client.stop().await;
+    let _ = tokio::time::timeout(std::time::Duration::from_secs(2), run_handle).await;
+
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        1,
+        "只应尝试发送 fresh 行；exhausted 行必须在 flush 前被清理且不得发请求"
+    );
+    assert_eq!(
+        client.outbox.lock().pending_count(Some("http")).unwrap(),
+        0,
+        "fresh 行在 max_retries=0、503 失败后应清理，不残留"
+    );
+}
+
 /// D6：`send_once` 必须把**本条消息**的失败原因随结果返回。
 ///
 /// 旧实现把原因写进共享槽 `last_error`（`health()` 也读它），再由

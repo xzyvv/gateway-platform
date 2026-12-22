@@ -156,17 +156,21 @@ impl OutboxStore {
     /// 进程重启后 in-memory 重试状态丢失，但 DB 列 `attempt_count` 仍保留累计值；
     /// 启动首轮调用本方法清理已用尽重试的 pending 行，避免故障端点下同一行
     /// 被无限重试。返回实际删除的行数。
+    ///
+    /// `max_attempts = 0` 按 1 次上限处理（至少允许首次发送）：`attempt_count = 0`
+    /// 的未尝试新行必须保留；只有 `attempt_count >= 1` 的已尝试行才视为耗尽。
     pub fn drop_exhausted_pending(
         &mut self,
         protocol: &str,
         max_attempts: u32,
     ) -> GatewayResult<usize> {
+        let threshold = max_attempts.max(1) as i64;
         let dropped = self
             .conn
             .execute(
                 "DELETE FROM mqtt_outbox
                  WHERE protocol = ?1 AND status = 0 AND attempt_count >= ?2",
-                params![protocol, max_attempts as i64],
+                params![protocol, threshold],
             )
             .map_err(|e| GatewayError::Queue(format!("outbox drop_exhausted_pending: {}", e)))?;
         Ok(dropped)

@@ -39,6 +39,9 @@ impl WebhookClient {
         }
         let _flush_guard = FlushGuard(self.flushing.clone());
 
+        // max_retries=0 表示不重试但仍允许首次发送；与启动清理保持同一口径，
+        // 避免运行期发一次就丢、而重启前该行却被 0 上限直接清空的矛盾。
+        let max_attempts = self.config.max_retries.max(1);
         let outbox = self.outbox.clone();
         // r49-WH1：用本进程持久游标作为分页起点；上一轮成功取到至少一条时
         // 由本函数尾部前移。空 / 错误时回退到 0 重新探测。
@@ -108,7 +111,7 @@ impl WebhookClient {
                 if let Some(st) = retries.get(&outbox_id) {
                     // E-5：attempts 已达上限但仍留在 in-memory 表里，说明上次删 outbox 行失败
                     // （DB 故障）。此时必须**停止重试**：否则本轮及后续会无限重发已放弃的批次。
-                    if st.attempts >= self.config.max_retries || now < st.next_at {
+                    if st.attempts >= max_attempts || now < st.next_at {
                         processed.push(false);
                         continue;
                     }
@@ -135,7 +138,7 @@ impl WebhookClient {
                         retries.insert(
                             outbox_id,
                             RetryState {
-                                attempts: self.config.max_retries,
+                                attempts: max_attempts,
                                 next_at: now,
                             },
                         );
@@ -174,7 +177,7 @@ impl WebhookClient {
                         outbox.lock().record_attempt(id_for_record)
                     })
                     .await;
-                    if attempts >= self.config.max_retries {
+                    if attempts >= max_attempts {
                         // 达到尝试上限后本行在本进程内进入终态（丢弃或抑制），
                         // 不再需要后续轮次重试，允许游标越过它。
                         processed[idx] = true;
@@ -210,7 +213,7 @@ impl WebhookClient {
                                 retries.insert(
                                     outbox_id,
                                     RetryState {
-                                        attempts: self.config.max_retries,
+                                        attempts: max_attempts,
                                         next_at: now,
                                     },
                                 );
@@ -227,7 +230,7 @@ impl WebhookClient {
                                 retries.insert(
                                     outbox_id,
                                     RetryState {
-                                        attempts: self.config.max_retries,
+                                        attempts: max_attempts,
                                         next_at: now,
                                     },
                                 );
@@ -276,7 +279,7 @@ impl WebhookClient {
                             retries.insert(
                                 outbox_id,
                                 RetryState {
-                                    attempts: self.config.max_retries,
+                                    attempts: max_attempts,
                                     next_at: now,
                                 },
                             );
@@ -292,7 +295,7 @@ impl WebhookClient {
                             retries.insert(
                                 outbox_id,
                                 RetryState {
-                                    attempts: self.config.max_retries,
+                                    attempts: max_attempts,
                                     next_at: now,
                                 },
                             );

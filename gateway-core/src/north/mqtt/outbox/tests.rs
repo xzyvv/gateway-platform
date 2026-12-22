@@ -1518,3 +1518,61 @@ fn r51_drop_exhausted_pending_under_limit_no_op() {
     assert_eq!(dropped, 0, "未达上限的 pending 行不应被删除");
     assert_eq!(store.pending_count(Some("http")).expect("ok"), 1);
 }
+
+/// max_retries=0 语义：不重试但仍允许首次发送。启动清理不能把从未尝试过的
+/// attempt_count=0 新行删掉，只能清理已经尝试过的 http pending 行。
+#[test]
+fn drop_exhausted_pending_zero_max_keeps_fresh_rows() {
+    let (_dir, dir) = tempdir();
+    let path = dir.join("test_drop_zero_max.db");
+    let mut store = OutboxStore::open(&path).expect("should succeed");
+    let _fresh = store
+        .persist(&OutgoingMsg {
+            data_id: 1,
+            data_ids: vec![1],
+            topic: "http://t".into(),
+            payload: vec![1],
+            qos: 1,
+            protocol: "http".into(),
+        })
+        .expect("persist fresh");
+    let tried = store
+        .persist(&OutgoingMsg {
+            data_id: 2,
+            data_ids: vec![2],
+            topic: "http://t".into(),
+            payload: vec![2],
+            qos: 1,
+            protocol: "http".into(),
+        })
+        .expect("persist tried");
+    store.record_attempt(tried).expect("record attempt");
+    let mqtt = store
+        .persist(&OutgoingMsg {
+            data_id: 3,
+            data_ids: vec![3],
+            topic: "t/mqtt".into(),
+            payload: vec![3],
+            qos: 1,
+            protocol: "mqtt".into(),
+        })
+        .expect("persist mqtt");
+    store.record_attempt(mqtt).expect("record mqtt attempt");
+
+    let dropped = store.drop_exhausted_pending("http", 0).expect("drop");
+    assert_eq!(dropped, 1, "只应删除已尝试过的 http 行");
+    assert_eq!(
+        store.pending_count(Some("http")).expect("ok"),
+        1,
+        "从未尝试的新行必须保留"
+    );
+    assert_eq!(
+        store.pending_count(Some("mqtt")).expect("ok"),
+        1,
+        "其它协议不受影响"
+    );
+    // 保留的行确实是 fresh 行
+    let pending = store.replay_pending_batch("http", 0, 10).expect("replay");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].1.data_id, 1);
+}
