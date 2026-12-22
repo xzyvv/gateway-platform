@@ -9,8 +9,8 @@ use parking_lot::Mutex;
 
 use crate::engine::error::GatewayError;
 use crate::engine::metrics::Metrics;
-use crate::engine::model::DataPoint;
 use crate::queue::storage::QueueStorage;
+use crate::queue::{BufferedPoint, FallbackBuffer};
 
 use super::disk_full::{
     disk_full_backoff_active, is_disk_full_error, mono_secs, reclaim_fallback_points,
@@ -26,7 +26,7 @@ use super::disk_full::{
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn flush_fallback_if_needed(
     storage: &Arc<dyn QueueStorage>,
-    fallback: &Arc<Mutex<std::collections::VecDeque<DataPoint>>>,
+    fallback: &Arc<Mutex<FallbackBuffer>>,
     fallback_retry_count: &Arc<Mutex<u32>>,
     metrics: &Arc<Mutex<Arc<Metrics>>>,
     disk_full: &Arc<AtomicBool>,
@@ -44,17 +44,27 @@ pub(super) async fn flush_fallback_if_needed(
     // 闭包，一旦 JoinError（task 被取消 / runtime 关闭），整批点随闭包被
     // drop → 永久丢点。现在调用方保留 Arc 副本，JoinError 分支可把整批点
     // 重新塞回 fallback 缓冲待下次重试（与 enqueue 路径 r15-Q3 同范式）。
-    let items_shared = Arc::new(fallback.lock().drain(..).collect::<Vec<DataPoint>>());
+    let items_shared = Arc::new(fallback.lock().drain(..).collect::<Vec<BufferedPoint>>());
     let items_for_task = items_shared.clone();
     let n = items_shared.len();
     let storage_clone = storage.clone();
     let fallback_clone = fallback.clone();
     let retry_count_clone = fallback_retry_count.clone();
     let metrics_clone = metrics.clone();
-    let sql_result =
-        tokio::task::spawn_blocking(move || -> Result<usize, (Vec<DataPoint>, GatewayError)> {
+    let sql_result = tokio::task::spawn_blocking(
+        move || -> Result<usize, (Vec<BufferedPoint>, GatewayError)> {
             let inner = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                storage_clone.enqueue_batch(&items_for_task)
+                let mut inserted = 0usize;
+                for (points, history_only) in crate::queue::group_by_mode((*items_for_task).clone())
+                {
+                    let n = if history_only {
+                        storage_clone.enqueue_history_batch(&points)?
+                    } else {
+                        storage_clone.enqueue_batch(&points)?
+                    };
+                    inserted += n;
+                }
+                Ok::<usize, GatewayError>(inserted)
             }));
             match inner {
                 Ok(Ok(n)) => Ok(n),
@@ -71,8 +81,9 @@ pub(super) async fn flush_fallback_if_needed(
                     ))
                 }
             }
-        })
-        .await;
+        },
+    )
+    .await;
     match sql_result {
         Ok(Ok(_)) => {
             // 写成功后重置反弹计数

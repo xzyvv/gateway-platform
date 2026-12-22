@@ -9,7 +9,6 @@ use parking_lot::Mutex;
 
 use crate::engine::error::GatewayError;
 use crate::engine::metrics::Metrics;
-use crate::engine::model::DataPoint;
 
 /// 磁盘满保护：检测到 SQLITE_FULL/IOERR 后暂停入队的时间（秒）
 pub(super) const DISK_FULL_BACKOFF_SECS: u64 = 30;
@@ -57,8 +56,8 @@ pub(super) fn sqlite_code_from_message(msg: &str) -> Option<i32> {
 /// `FALLBACK_MAX_RETRIES` 后被淘汰的点计入 `persist_dropped` 与 `fallback_bounce`，
 /// 因此「JoinError 回退」不会绕过丢弃上限造成无限循环 / 重复计数。
 pub(super) fn reclaim_fallback_points(
-    points: &[DataPoint],
-    fallback: &Arc<Mutex<std::collections::VecDeque<DataPoint>>>,
+    points: &[crate::queue::BufferedPoint],
+    fallback: &Arc<Mutex<crate::queue::FallbackBuffer>>,
     retry_count: &Arc<Mutex<u32>>,
     metrics: &Arc<Mutex<Arc<Metrics>>>,
 ) -> (usize, usize) {
@@ -119,7 +118,7 @@ pub(super) fn mono_secs() -> u64 {
 /// 降级 = 磁盘满暂停写库，或缓冲里仍有未落库的数据点（此刻只在内存里）。
 pub(super) fn sync_degraded(
     metrics: &Arc<Mutex<Arc<Metrics>>>,
-    fallback: &Arc<Mutex<std::collections::VecDeque<DataPoint>>>,
+    fallback: &Arc<Mutex<crate::queue::FallbackBuffer>>,
     disk_full: bool,
 ) {
     let depth = fallback.lock().len();

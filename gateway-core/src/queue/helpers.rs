@@ -29,25 +29,49 @@ pub(crate) fn priority_score(dp: &DataPoint) -> i32 {
     base * 1000 - (dp.stale_count as i32)
 }
 
+/// fallback 缓冲里的一个待落盘点，携带写入时确定的投递模式。
+///
+/// 无北向消费者时采集的数据只作为本地历史（`history_only = true`，
+/// 后续启用 MQTT 也不得补传）；有消费者（含已配置但断网）时必须保留
+/// 待补传标记（`history_only = false`）。模式在采集入队那一刻钉死，
+/// 即使经过磁盘满暂存 / 队列任务写失败回退也不得漂移。
+#[derive(Debug, Clone)]
+pub(crate) struct BufferedPoint {
+    pub point: DataPoint,
+    pub history_only: bool,
+}
+
+/// 磁盘满 / 写失败时的内存降级缓冲类型。
+pub(crate) type FallbackBuffer = std::collections::VecDeque<BufferedPoint>;
+
+/// 把一批数据点按统一投递模式包装成 fallback 条目。
+pub(crate) fn wrap_points(points: Vec<DataPoint>, history_only: bool) -> Vec<BufferedPoint> {
+    points
+        .into_iter()
+        .map(|point| BufferedPoint {
+            point,
+            history_only,
+        })
+        .collect()
+}
+
 /// Bug 170: 找到缓冲区中优先级最低的条目索引
-pub(crate) fn find_lowest_priority_idx(
-    buf: &std::collections::VecDeque<DataPoint>,
-) -> Option<usize> {
+pub(crate) fn find_lowest_priority_idx(buf: &FallbackBuffer) -> Option<usize> {
     buf.iter()
         .enumerate()
-        .min_by_key(|(_, dp)| priority_score(dp))
+        .min_by_key(|(_, entry)| priority_score(&entry.point))
         .map(|(idx, _)| idx)
 }
 
-/// Bug 170: 把一批数据点回退进 fallback 缓冲，超容量时按优先级淘汰最低者。
+/// Bug 170: 把一批带投递模式的数据点回退进 fallback 缓冲，超容量时按优先级淘汰最低者。
 ///
 /// 供两处复用：`DataQueue::enqueue` 的磁盘满分支，以及队列任务写 SQLite 失败。
 /// （磁盘满 / DB 约束 / IO 错误）的回退路径——后者修复了原先"非磁盘满错误被
 /// warn 丢点"的静默数据丢失。
 pub(crate) fn push_into_fallback(
-    buf: &mut std::collections::VecDeque<DataPoint>,
+    buf: &mut FallbackBuffer,
     capacity: usize,
-    points: Vec<DataPoint>,
+    points: Vec<BufferedPoint>,
     retry_count: &mut u32,
 ) -> (usize, usize) {
     // Bug 183 (N01): 反弹轮次达到上限后强制丢弃本批点。
@@ -59,8 +83,8 @@ pub(crate) fn push_into_fallback(
     *retry_count += 1;
     let n_in = points.len();
     let before = buf.len();
-    for dp in points {
-        buf.push_back(dp);
+    for entry in points {
+        buf.push_back(entry);
     }
     // 新点占用的下标区间起点。淘汰不一定是新点（按优先级可能踢掉更旧的条目），
     // 因此要按区间位置统计「本批真正留下来的条数」，否则日志里的 retained
@@ -85,6 +109,34 @@ pub(crate) fn push_into_fallback(
         dropped += 1;
     }
     (n_in - new_evicted, dropped)
+}
+
+/// 把 fallback 条目按**连续相同**的投递模式切成批次，供落库/发送逐批复用。
+pub(crate) fn group_by_mode(items: Vec<BufferedPoint>) -> Vec<(Vec<DataPoint>, bool)> {
+    let mut groups: Vec<(Vec<DataPoint>, bool)> = Vec::new();
+    for entry in items {
+        match groups.last_mut() {
+            Some((points, mode)) if *mode == entry.history_only => points.push(entry.point),
+            _ => groups.push((vec![entry.point], entry.history_only)),
+        }
+    }
+    groups
+}
+
+/// 便捷入口：按统一投递模式把 `Vec<DataPoint>` 推入 fallback 缓冲。
+pub(crate) fn push_points_into_fallback(
+    buf: &mut FallbackBuffer,
+    capacity: usize,
+    points: Vec<DataPoint>,
+    history_only: bool,
+    retry_count: &mut u32,
+) -> (usize, usize) {
+    push_into_fallback(
+        buf,
+        capacity,
+        wrap_points(points, history_only),
+        retry_count,
+    )
 }
 
 #[cfg(test)]
@@ -131,10 +183,17 @@ mod tests {
     /// 淘汰时应挑出分数最低的那一个（坏点先走、好点后走）。
     #[test]
     fn find_lowest_priority_idx_picks_worst_point() {
-        let mut buf = std::collections::VecDeque::new();
-        buf.push_back(point(Quality::Good, 0));
-        buf.push_back(point(Quality::Bad, 0));
-        buf.push_back(point(Quality::Uncertain, 0));
+        let mut buf = FallbackBuffer::new();
+        for p in [
+            point(Quality::Good, 0),
+            point(Quality::Bad, 0),
+            point(Quality::Uncertain, 0),
+        ] {
+            buf.push_back(BufferedPoint {
+                point: p,
+                history_only: false,
+            });
+        }
         assert_eq!(find_lowest_priority_idx(&buf), Some(1));
     }
 
@@ -147,14 +206,14 @@ mod tests {
     /// - `n_in - new_evicted` 的减法（改成加法会让「留下数」凭空翻倍）。
     #[test]
     fn fallback_evicts_exactly_one_when_over_capacity() {
-        let mut buf = std::collections::VecDeque::new();
+        let mut buf = FallbackBuffer::new();
         let mut retry = 0u32;
         let pts = vec![
             point(Quality::Bad, 0),
             point(Quality::Bad, 0),
             point(Quality::Good, 0),
         ];
-        let (retained, dropped) = push_into_fallback(&mut buf, 2, pts, &mut retry);
+        let (retained, dropped) = push_points_into_fallback(&mut buf, 2, pts, false, &mut retry);
         assert_eq!(dropped, 1, "容量 2 装 3 个，只该淘汰 1 个");
         assert_eq!(retained, 2, "留下数 = 批内总数 - 本批被淘汰数");
         assert_eq!(buf.len(), 2, "淘汰后长度应恰好等于容量");
@@ -166,17 +225,18 @@ mod tests {
     /// （运维会以为新数据全丢了）。
     #[test]
     fn fallback_keeps_new_points_when_old_worst_is_evicted() {
-        let mut buf = std::collections::VecDeque::new();
+        let mut buf = FallbackBuffer::new();
         let mut retry = 0u32;
 
         let (retained, dropped) =
-            push_into_fallback(&mut buf, 2, vec![point(Quality::Bad, 0)], &mut retry);
+            push_points_into_fallback(&mut buf, 2, vec![point(Quality::Bad, 0)], false, &mut retry);
         assert_eq!((retained, dropped), (1, 0), "未超容量，不该淘汰");
 
-        let (retained, dropped) = push_into_fallback(
+        let (retained, dropped) = push_points_into_fallback(
             &mut buf,
             2,
             vec![point(Quality::Good, 0), point(Quality::Good, 0)],
+            false,
             &mut retry,
         );
         assert_eq!(dropped, 1, "被淘汰的是旧的坏点");
@@ -187,10 +247,15 @@ mod tests {
     /// 反弹轮次达到上限后强制丢弃本批点，并重置计数（给下一批机会）。
     #[test]
     fn fallback_drops_batch_after_max_retries() {
-        let mut buf = std::collections::VecDeque::new();
+        let mut buf = FallbackBuffer::new();
         let mut retry = FALLBACK_MAX_RETRIES;
-        let (retained, dropped) =
-            push_into_fallback(&mut buf, 10, vec![point(Quality::Good, 0)], &mut retry);
+        let (retained, dropped) = push_points_into_fallback(
+            &mut buf,
+            10,
+            vec![point(Quality::Good, 0)],
+            false,
+            &mut retry,
+        );
         assert_eq!((retained, dropped), (0, 1), "达到上限应整批丢弃");
         assert_eq!(retry, 0, "计数应重置，给下一批机会");
         assert!(buf.is_empty(), "被丢弃的点不应进缓冲");

@@ -15,8 +15,11 @@ use crate::engine::error::{GatewayError, GatewayResult};
 /// - v2：补齐 7 个业务列（device_id / quality_reason / source_ts / stale_count /
 ///   in_flight / dequeued_at / delivered）。
 /// - v3：value_text 列 + 降采样聚合表 `data_queue_aggregated` 及其索引。
-/// - v4：聚合表补 `window_start` 单列索引（支撑行数上界的按序淘汰）（当前）。
-pub(super) const SCHEMA_VERSION: i32 = 4;
+/// - v4：聚合表补 `window_start` 单列索引（支撑行数上界的按序淘汰）。
+/// - v5：`data_queue` 补 `history_only` 列（无北向消费者时采集的仅本地历史行，
+///   不参与 dequeue/补传；旧行默认 0 = 按原语义可投递），并补待投递出队 /
+///   retention 清理两条部分索引。
+pub(super) const SCHEMA_VERSION: i32 = 5;
 
 fn read_schema_version(conn: &Connection) -> GatewayResult<i32> {
     conn.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))
@@ -60,6 +63,10 @@ pub(super) fn migrate_schema(conn: &Connection) -> GatewayResult<()> {
     if from < 4 {
         migrate_to_v4(conn)?;
         write_schema_version(conn, 4)?;
+    }
+    if from < 5 {
+        migrate_to_v5(conn)?;
+        write_schema_version(conn, 5)?;
     }
     Ok(())
 }
@@ -157,6 +164,33 @@ fn migrate_to_v4(conn: &Connection) -> GatewayResult<()> {
         [],
     )
     .map_err(|e| GatewayError::Queue(format!("create aggregated window index failed: {}", e)))?;
+    Ok(())
+}
+
+/// v4 → v5：`data_queue` 补 `history_only` 列。
+///
+/// 旧行回填默认值 0（按既有语义参与投递/补传）；只有无北向消费者期间新写入的
+/// 行才会置 1，后续启用 MQTT 也不会把这些历史行补传出去。
+fn migrate_to_v5(conn: &Connection) -> GatewayResult<()> {
+    ensure_column(
+        conn,
+        "ALTER TABLE data_queue ADD COLUMN history_only INTEGER NOT NULL DEFAULT 0",
+        "history_only",
+    )?;
+    // P1：出队与 retention 的查询都带 history_only/delivered 过滤，补部分索引
+    // 避免历史行堆积后全表扫描/排序。与 `init_queue_db` 的建索引语句保持一致。
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_queue_pending ON data_queue(id) \
+         WHERE in_flight = 0 AND delivered = 0 AND history_only = 0",
+        [],
+    )
+    .map_err(|e| GatewayError::Queue(format!("create pending index failed: {}", e)))?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_queue_retention ON data_queue(id) \
+         WHERE in_flight = 0 AND delivered = 1",
+        [],
+    )
+    .map_err(|e| GatewayError::Queue(format!("create retention index failed: {}", e)))?;
     Ok(())
 }
 

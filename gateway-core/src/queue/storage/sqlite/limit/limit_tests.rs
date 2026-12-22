@@ -45,8 +45,12 @@ fn setup_conn() -> Connection {
             in_flight INTEGER NOT NULL DEFAULT 0,
             dequeued_at INTEGER NOT NULL DEFAULT 0,
             delivered INTEGER NOT NULL DEFAULT 0,
+            history_only INTEGER NOT NULL DEFAULT 0,
             value_text TEXT
-        );",
+        );
+        CREATE INDEX idx_queue_retention ON data_queue(id) WHERE in_flight = 0 AND delivered = 1;
+        CREATE INDEX idx_queue_pending ON data_queue(id)
+            WHERE in_flight = 0 AND delivered = 0 AND history_only = 0;",
     )
     .expect("create data_queue");
     conn
@@ -66,6 +70,20 @@ fn insert_rows_from(conn: &Connection, n: i64, delivered: i64, ts0: i64) {
             params![format!("p-{}", i), ts0 + i, delivered],
         )
         .expect("insert row");
+    }
+}
+
+/// 插入 `n` 行「仅本地历史」记录（delivered=1, history_only=1）：
+/// 与生产写入一致（插入即 delivered=1），计入 rows_total 但不计入待投递 depth，
+/// 到期可由 retention 回收，永不参与补传。
+fn insert_history_rows(conn: &Connection, n: i64) {
+    for i in 0..n {
+        conn.execute(
+            "INSERT INTO data_queue (point_id, value, raw_value, raw_type, quality, timestamp, in_flight, delivered, history_only)
+             VALUES (?1, 0.0, 0.0, 'f64', 'good', ?2, 0, 1, 1)",
+            params![format!("p-{}", i), 1000 + i],
+        )
+        .expect("insert history row");
     }
 }
 
@@ -257,29 +275,38 @@ fn tx_commit_under_full_table() {
     assert_eq!(report.unsent, 0);
 }
 
-/// P0-2 回归：保留期到点必须真正生效——超期**未送达**行要被删除，
-/// 且 depth 计数同步扣减（旧实现因 `delivered=1` 守卫一条都删不掉）。
+/// 产品语义：待补传的未送达行（delivered=0, history_only=0）无论多旧都不得被
+/// 时间清理删除；已送达行（delivered=1）与仅本地历史行（delivered=1, history_only=1）
+/// 到期回收，只扣减 rows_total（depth 只统计待投递行，不受影响）。
 #[test]
-fn retention_prunes_undelivered_old_rows_and_decrements_depth() {
+fn retention_keeps_pending_rows_and_prunes_delivered_or_history_rows() {
     let mut conn = setup_conn();
-    insert_rows(&conn, 3, 0); // timestamp 1000..1002，远早于当前时间
-    let depth = AtomicI64::new(3);
-    let rows_total = AtomicI64::new(3);
+    insert_rows(&conn, 3, 0); // 待补传（pending）3 行
+    insert_rows_from(&conn, 2, 1, 2000); // 已送达 2 行
+    insert_history_rows(&conn, 2); // 仅本地历史 2 行（delivered=1）
+    let rows_total = AtomicI64::new(7);
 
-    let deleted = SqliteStorage::cleanup_old_records(&mut conn, Some(1), &depth, &rows_total);
+    let deleted = SqliteStorage::cleanup_old_records(&mut conn, Some(1), &rows_total);
 
-    assert_eq!(deleted, 3, "超期未送达行必须被回收");
-    assert_eq!(row_count(&conn), 0);
+    assert_eq!(deleted, 4, "只回收已送达 2 行 + 仅历史 2 行");
+    assert_eq!(row_count(&conn), 3, "待补传行必须全部保留");
+    let pending_left: i64 = conn
+        .query_row(
+            "SELECT COUNT(*) FROM data_queue WHERE delivered = 0 AND history_only = 0",
+            [],
+            |r| r.get(0),
+        )
+        .expect("count pending");
+    assert_eq!(pending_left, 3);
     assert_eq!(
         rows_total.load(std::sync::atomic::Ordering::Relaxed),
-        0,
-        "retention 删行必须同步扣减 rows_total，否则容量判定恒超限"
+        3,
+        "retention 删行必须同步扣减 rows_total"
     );
-    assert_eq!(
-        depth.load(std::sync::atomic::Ordering::Relaxed),
-        0,
-        "depth 必须同步扣减，否则溢出判据虚高"
-    );
+    // 再跑一轮也不会误删 pending。
+    let again = SqliteStorage::cleanup_old_records(&mut conn, Some(1), &rows_total);
+    assert_eq!(again, 0, "超期待补传行永不被时间清理");
+    assert_eq!(row_count(&conn), 3);
 }
 
 /// retention 不得删除在途行（in_flight=1）。
@@ -287,10 +314,9 @@ fn retention_prunes_undelivered_old_rows_and_decrements_depth() {
 fn retention_protects_in_flight_rows() {
     let mut conn = setup_conn();
     insert_rows_in_flight(&conn, 2);
-    let depth = AtomicI64::new(0);
     let rows_total = AtomicI64::new(2);
 
-    let deleted = SqliteStorage::cleanup_old_records(&mut conn, Some(1), &depth, &rows_total);
+    let deleted = SqliteStorage::cleanup_old_records(&mut conn, Some(1), &rows_total);
 
     assert_eq!(deleted, 0, "在途行不能删");
     assert_eq!(row_count(&conn), 2);
@@ -308,7 +334,7 @@ fn retention_protects_in_flight_rows() {
 #[test]
 fn enqueue_batch_empty_early_returns_without_opening_tx() {
     let mut conn = setup_conn();
-    let n = SqliteStorage::enqueue_batch(&mut conn, &[]).expect("empty batch");
+    let n = SqliteStorage::enqueue_batch(&mut conn, &[], false).expect("empty batch");
     assert_eq!(n, 0);
     assert_eq!(row_count(&conn), 0, "空 batch 不应写任何行");
 
@@ -334,15 +360,14 @@ fn cleanup_old_records_cutoff_is_hours_in_millis() {
     ] {
         conn.execute(
             "INSERT INTO data_queue (point_id, value, raw_value, raw_type, quality, timestamp, in_flight, delivered)
-             VALUES (?1, 0.0, 0.0, 'f64', 'good', ?2, 0, 0)",
+             VALUES (?1, 0.0, 0.0, 'f64', 'good', ?2, 0, 1)",
             params![point, ts],
         )
         .expect("insert row");
     }
-    let depth = AtomicI64::new(2);
     let rows_total = AtomicI64::new(2);
 
-    let deleted = SqliteStorage::cleanup_old_records(&mut conn, Some(1), &depth, &rows_total);
+    let deleted = SqliteStorage::cleanup_old_records(&mut conn, Some(1), &rows_total);
 
     assert_eq!(deleted, 1, "只有 2 小时前那行超过 1 小时保留期");
     assert_eq!(row_count(&conn), 1, "30 分钟前的数据必须保留");
@@ -362,33 +387,31 @@ fn cleanup_old_records_cutoff_is_hours_in_millis() {
 #[test]
 fn retention_deletes_at_most_one_batch_per_cycle() {
     let mut conn = setup_conn();
-    insert_rows(&conn, 2500, 0);
-    let depth = AtomicI64::new(2500);
+    insert_history_rows(&conn, 2500);
     let rows_total = AtomicI64::new(2500);
     let order = std::sync::atomic::Ordering::Relaxed;
 
-    let first = SqliteStorage::cleanup_old_records(&mut conn, Some(1), &depth, &rows_total);
+    let first = SqliteStorage::cleanup_old_records(&mut conn, Some(1), &rows_total);
     assert_eq!(first, 1000, "单轮只能删一批");
     assert_eq!(row_count(&conn), 1500);
     assert_eq!(
-        depth.load(order),
+        rows_total.load(order),
         1500,
-        "depth 按本批扣减，不得按全表超期行扣穿"
+        "rows_total 必须按本批实际删除行数扣减"
     );
-    assert_eq!(rows_total.load(order), 1500);
 
-    let second = SqliteStorage::cleanup_old_records(&mut conn, Some(1), &depth, &rows_total);
+    let second = SqliteStorage::cleanup_old_records(&mut conn, Some(1), &rows_total);
     assert_eq!(second, 1000);
     assert_eq!(row_count(&conn), 500);
 
-    let third = SqliteStorage::cleanup_old_records(&mut conn, Some(1), &depth, &rows_total);
+    let third = SqliteStorage::cleanup_old_records(&mut conn, Some(1), &rows_total);
     assert_eq!(third, 500, "最后一批按实际剩余行数删除");
     assert_eq!(row_count(&conn), 0);
-    assert_eq!(depth.load(order), 0);
     assert_eq!(rows_total.load(order), 0);
 
-    let fourth = SqliteStorage::cleanup_old_records(&mut conn, Some(1), &depth, &rows_total);
+    let fourth = SqliteStorage::cleanup_old_records(&mut conn, Some(1), &rows_total);
     assert_eq!(fourth, 0, "无超期行时应为空操作");
+    assert_eq!(rows_total.load(order), 0, "无删除时计数不得再扣");
 }
 
 /// I-38：容量淘汰顺序必须是 `timestamp ASC, id ASC`——先按时间淘汰最旧行，

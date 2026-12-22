@@ -311,7 +311,7 @@ async fn disk_full_enqueue_does_not_consume_retry_budget() {
     let raw = Arc::new(FaultInjectingStorage::new());
     raw.fail_enqueue.store(true, Ordering::SeqCst);
     let storage: Arc<dyn QueueStorage> = raw;
-    let fallback = Arc::new(parking_lot::Mutex::new(std::collections::VecDeque::new()));
+    let fallback = Arc::new(parking_lot::Mutex::new(crate::queue::FallbackBuffer::new()));
     let retry = Arc::new(parking_lot::Mutex::new(0u32));
     let metrics = Arc::new(parking_lot::Mutex::new(Arc::new(Metrics::new())));
     let disk_full = Arc::new(AtomicBool::new(false));
@@ -319,6 +319,7 @@ async fn disk_full_enqueue_does_not_consume_retry_budget() {
 
     super::enqueue::handle_enqueue(
         make_points(2),
+        false,
         &storage,
         &fallback,
         &retry,
@@ -343,9 +344,9 @@ async fn disk_full_fallback_flush_repeated_failures_do_not_drop_buffer() {
     raw.fail_enqueue.store(true, Ordering::SeqCst);
     let storage: Arc<dyn QueueStorage> = raw.clone();
     let fallback = Arc::new(parking_lot::Mutex::new(
-        make_points(3)
+        crate::queue::helpers::wrap_points(make_points(3), false)
             .into_iter()
-            .collect::<std::collections::VecDeque<_>>(),
+            .collect::<crate::queue::FallbackBuffer>(),
     ));
     let retry = Arc::new(parking_lot::Mutex::new(0u32));
     let metrics = Arc::new(parking_lot::Mutex::new(Arc::new(Metrics::new())));
@@ -416,12 +417,12 @@ fn make_points(n: usize) -> Vec<DataPoint> {
 /// 同时验证反弹上限仍然生效——超限后整批丢弃并计数，不会无限循环。
 #[test]
 fn fallback_join_error_reclaims_whole_batch_and_honors_retry_limit() {
-    let fallback = Arc::new(parking_lot::Mutex::new(std::collections::VecDeque::new()));
+    let fallback = Arc::new(parking_lot::Mutex::new(crate::queue::FallbackBuffer::new()));
     let retry_count = Arc::new(parking_lot::Mutex::new(0u32));
     let metrics = Arc::new(parking_lot::Mutex::new(Arc::new(Metrics::new())));
 
     // 模拟 JoinError：闭包侧 clone 被 drop，只剩调用方 Arc 副本。
-    let shared = Arc::new(make_points(3));
+    let shared = Arc::new(crate::queue::helpers::wrap_points(make_points(3), false));
     let task_side = shared.clone();
     drop(task_side);
     let pts = (*shared).clone();
@@ -438,8 +439,12 @@ fn fallback_join_error_reclaims_whole_batch_and_honors_retry_limit() {
         .queue_persist
         .persist_dropped
         .load(Ordering::Relaxed);
-    let (retained, dropped) =
-        reclaim_fallback_points(&make_points(2), &fallback, &retry_count, &metrics);
+    let (retained, dropped) = reclaim_fallback_points(
+        &crate::queue::helpers::wrap_points(make_points(2), false),
+        &fallback,
+        &retry_count,
+        &metrics,
+    );
     assert_eq!((retained, dropped), (0, 2));
     assert_eq!(
         metrics

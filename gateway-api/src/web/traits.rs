@@ -103,8 +103,14 @@ pub type StoredCountsResult = GatewayResult<HashMap<String, i64>>;
 
 /// DataQueue trait（仅包含 web handler 实际调用的方法）
 pub trait DataQueueTrait: Send + Sync {
-    /// 队列长度（积压监控 / 健康检查用）
+    /// 待投递队列长度（积压监控 / 背压判定用）
     fn len<'a>(&'a self) -> Pin<Box<dyn Future<Output = usize> + Send + 'a>>;
+    /// 队列表总行数（含已送达 / 仅本地历史行；容量压力判定用）
+    ///
+    /// 默认退化同 `len`：mock / 简单后端不区分待投递与历史存量。
+    fn total_len<'a>(&'a self) -> Pin<Box<dyn Future<Output = usize> + Send + 'a>> {
+        self.len()
+    }
     /// 队列是否为空
     fn is_empty<'a>(&'a self) -> Pin<Box<dyn Future<Output = bool> + Send + 'a>> {
         // 默认实现：len == 0
@@ -311,6 +317,9 @@ impl SchedulerTrait for Scheduler {
 impl DataQueueTrait for DataQueue {
     fn len<'a>(&'a self) -> Pin<Box<dyn Future<Output = usize> + Send + 'a>> {
         Box::pin(DataQueue::len(self))
+    }
+    fn total_len<'a>(&'a self) -> Pin<Box<dyn Future<Output = usize> + Send + 'a>> {
+        Box::pin(DataQueue::total_len(self))
     }
     fn evicted_stats(&self) -> (i64, i64) {
         DataQueue::evicted_stats(self)

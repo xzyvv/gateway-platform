@@ -46,7 +46,11 @@ use crate::queue::storage::{HistoryQueryResult, QueueStorage, SnapshotCollapse};
 
 /// 队列命令
 pub(crate) enum QueueCommand {
-    Enqueue(Vec<DataPoint>),
+    Enqueue {
+        points: Vec<DataPoint>,
+        /// true = 仅作本地历史落库（无北向消费者时采集），不得被后续 dequeue/补传。
+        history_only: bool,
+    },
     Dequeue {
         limit: usize,
         // #104 (fix): DB 错误必须上抛，reply 从裸 Vec 改为 Result。
@@ -77,6 +81,8 @@ pub(crate) enum QueueCommand {
     /// 释放 in_flight 标志（不删除数据），让下次 dequeue 能重新取到
     Release(Vec<i64>),
     Len(oneshot::Sender<usize>),
+    /// 队列表总行数（含已送达 / 仅本地历史行，用于容量压力判定）
+    TotalLen(oneshot::Sender<usize>),
     /// 等待未送达队列排空（所有数据已 ack 标记 delivered）
     Drain(oneshot::Sender<()>),
     /// P2-1：带降采样与分页元信息的历史查询（N-10 起为唯一历史查询命令）。
@@ -120,7 +126,7 @@ pub(crate) async fn queue_task(
     storage: Arc<dyn QueueStorage>,
     mut rx: mpsc::Receiver<QueueCommand>,
     notify: Arc<Notify>,
-    fallback: Arc<parking_lot::Mutex<std::collections::VecDeque<DataPoint>>>,
+    fallback: Arc<parking_lot::Mutex<crate::queue::FallbackBuffer>>,
     // Bug 183 (N01): 反弹轮次累计 + 写失败指标注入。
     fallback_retry_count: Arc<parking_lot::Mutex<u32>>,
     // Bug T6: 与 DataQueue 共享同一 `Arc<Mutex<Arc<Metrics>>>` 句柄。
@@ -153,17 +159,20 @@ pub(crate) async fn queue_task(
                 // 只写不读，日志却宣称「pausing enqueue」，现场据此误判队列已停。
                 // 退避到期后放行一次写库探测：成功清标志，失败重新退避（见 enqueue 模块）。
                 let cmd = match cmd {
-                    QueueCommand::Enqueue(points)
-                        if disk_full_backoff_active(&disk_full, &disk_full_retry_at) =>
+                    QueueCommand::Enqueue {
+                        points,
+                        history_only,
+                    } if disk_full_backoff_active(&disk_full, &disk_full_retry_at) =>
                     {
                         let n = points.len();
                         let (_retained, dropped) = {
                             let mut buf = fallback.lock();
                             let mut no_bounce = 0u32; // 暂停不是错误，不消耗反弹计数
-                            crate::queue::push_into_fallback(
+                            crate::queue::push_points_into_fallback(
                                 &mut buf,
                                 crate::queue::FALLBACK_CAPACITY,
                                 points,
+                                history_only,
                                 &mut no_bounce,
                             )
                         };
@@ -190,9 +199,13 @@ pub(crate) async fn queue_task(
                 // panic 都会 drop 掉 future 并丢弃 mpsc::Receiver，导致队列静默停摆。
                 let handled = std::panic::AssertUnwindSafe(async {
                     match cmd {
-                        QueueCommand::Enqueue(points) => {
+                        QueueCommand::Enqueue {
+                            points,
+                            history_only,
+                        } => {
                             handle_enqueue(
                                 points,
+                                history_only,
                                 &storage,
                                 &fallback,
                                 &fallback_retry_count,
@@ -348,6 +361,10 @@ pub(crate) async fn queue_task(
                         QueueCommand::Len(reply) => {
                             let len = storage.len();
                             let _ = reply.send(len);
+                        }
+                        QueueCommand::TotalLen(reply) => {
+                            let total = storage.total_len();
+                            let _ = reply.send(total);
                         }
                         QueueCommand::Drain(reply) => {
                             if storage.is_empty() {

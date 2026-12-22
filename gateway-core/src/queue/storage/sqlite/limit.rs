@@ -19,11 +19,11 @@ use super::sqlite_storage::SqliteStorage;
 mod batch_io;
 mod retention;
 
-/// #20-2026：未送达行占总队列比重的告警阈值。`enforce_queue_limit` 在
-/// 已尽力删除 delivered=1 行后，若未送达行仍超过此比例 → 触发 unsent_overflow
-/// 标志，DataQueue::enqueue 入口据此走 fallback 路径（不阻塞启动，给运维
-/// 处置时间）。比例取 80% 是经验值：20% 已送达余量保证 ack 流水线不被
-/// 立即反压到 fallback。
+/// #20-2026：未送达行占总队列比重的告警阈值。
+///
+/// 仅作诊断/告警信号（供日志、健康报告与运维排查），**不再驱动入队降级**：
+/// MQTT 断网期间每个采集点都必须落库等待补传，容量满时由 FIFO 淘汰最旧
+/// 非在途行。比例取 80% 是经验值：队列里大部分是待补传数据时提示上行长期中断。
 pub(super) const UNSENT_OVERFLOW_RATIO: f64 = 0.8;
 
 /// 未送达比例判定所需的最小队列行数。
@@ -162,7 +162,7 @@ impl SqliteStorage {
     /// 队列因此变为「容量上界（`queue.max_rows`）+ 时间上界（保留 30 天）」双约束。
     ///
     /// #20-2026：未送达行过多时返回 `OverflowReport`，由 `SqliteStorage::enqueue_batch`
-    /// 设置 `unsent_overflow` 标志，DataQueue::enqueue 入口据此走 fallback 路径。
+    /// 更新 `unsent_overflow` 诊断标志（仅用于日志/告警，不改变入队落库路径）。
     ///
     /// 修复(审查#6)：超限判据由 `depth`（只统计 delivered=0 行）改为表内**真实总行数**。
     ///

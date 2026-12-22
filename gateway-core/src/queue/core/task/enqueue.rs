@@ -19,8 +19,9 @@ use super::disk_full::{is_disk_full_error, mono_secs, sync_degraded, DISK_FULL_B
 #[allow(clippy::too_many_arguments)]
 pub(super) async fn handle_enqueue(
     points: Vec<DataPoint>,
+    history_only: bool,
     storage: &Arc<dyn QueueStorage>,
-    fallback: &Arc<Mutex<std::collections::VecDeque<DataPoint>>>,
+    fallback: &Arc<Mutex<crate::queue::FallbackBuffer>>,
     fallback_retry_count: &Arc<Mutex<u32>>,
     metrics: &Arc<Mutex<Arc<Metrics>>>,
     disk_full: &Arc<AtomicBool>,
@@ -50,7 +51,11 @@ pub(super) async fn handle_enqueue(
     let sql_result =
         tokio::task::spawn_blocking(move || -> Result<usize, (Vec<DataPoint>, GatewayError)> {
             let inner_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                storage_clone.enqueue_batch(&points_for_task)
+                if history_only {
+                    storage_clone.enqueue_history_batch(&points_for_task)
+                } else {
+                    storage_clone.enqueue_batch(&points_for_task)
+                }
             }));
             match inner_result {
                 Ok(Ok(n)) => Ok(n),
@@ -116,10 +121,11 @@ pub(super) async fn handle_enqueue(
             let (retained, dropped, bounce_triggered, bounce_count) = if disk_full_err {
                 let mut no_bounce = 0u32;
                 let mut buf = fallback.lock();
-                let (retained, dropped) = crate::queue::push_into_fallback(
+                let (retained, dropped) = crate::queue::push_points_into_fallback(
                     &mut buf,
                     crate::queue::FALLBACK_CAPACITY,
                     pts,
+                    history_only,
                     &mut no_bounce,
                 );
                 (retained, dropped, false, no_bounce)
@@ -127,10 +133,11 @@ pub(super) async fn handle_enqueue(
                 let mut cnt = fallback_retry_count.lock();
                 let (retained, dropped) = {
                     let mut buf = fallback.lock();
-                    crate::queue::push_into_fallback(
+                    crate::queue::push_points_into_fallback(
                         &mut buf,
                         crate::queue::FALLBACK_CAPACITY,
                         pts,
+                        history_only,
                         &mut cnt,
                     )
                 };
@@ -187,10 +194,11 @@ pub(super) async fn handle_enqueue(
             let mut cnt = fallback_retry_count.lock();
             let (retained, dropped) = {
                 let mut buf = fallback.lock();
-                crate::queue::push_into_fallback(
+                crate::queue::push_points_into_fallback(
                     &mut buf,
                     crate::queue::FALLBACK_CAPACITY,
                     pts,
+                    history_only,
                     &mut cnt,
                 )
             };

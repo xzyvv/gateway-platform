@@ -545,7 +545,7 @@ def main() -> int:
         return run_sweep(args)
 
     run_dir = os.path.join(args.target, "perf-run")
-    # 每档必须从干净状态起跑：同一 job 里四档共用 perf-run，残留的队列库会让下一档
+    # 每档必须从干净状态起跑：同一 job 里各档共用 perf-run，残留的队列库会让下一档
     # 继承上一档的积压（实测 soak 起跑时队列已有 46.9 万行，随后直接顶到 max_rows），
     # RSS 曲线变成「填充 + 锯齿」而不是稳态，斜率判据失去意义。
     shutil.rmtree(run_dir, ignore_errors=True)

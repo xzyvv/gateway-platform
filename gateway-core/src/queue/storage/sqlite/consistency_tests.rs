@@ -96,7 +96,7 @@ impl Fixture {
         self.storage.enqueue_batch(&points).expect("enqueue")
     }
 
-    /// 入队 n 个指定时间戳的点（用于触发 retention 淘汰）。
+    /// 入队 n 个指定时间戳的点（用于触发 retention / 容量淘汰）。
     fn enqueue_at(&self, n: usize, ts: i64) -> usize {
         let points: Vec<DataPoint> = (0..n)
             .map(|i| {
@@ -108,6 +108,22 @@ impl Fixture {
             })
             .collect();
         self.storage.enqueue_batch(&points).expect("enqueue")
+    }
+
+    /// 入队 n 个指定时间戳的「仅本地历史」点（无消费者场景，到期可被 retention 回收）。
+    fn enqueue_history_at(&self, n: usize, ts: i64) -> usize {
+        let points: Vec<DataPoint> = (0..n)
+            .map(|i| {
+                let v = i as f64;
+                let mut p = DataPoint::good(&format!("h{}", i), "dev1", v, v, "u16");
+                p.timestamp = ts;
+                p.source_ts = ts;
+                p
+            })
+            .collect();
+        self.storage
+            .enqueue_history_batch(&points)
+            .expect("enqueue history")
     }
 
     /// 出队 n 个点，返回其 id。
@@ -314,15 +330,26 @@ fn retention_prune_keeps_depth_consistent() {
     let f = Fixture::new();
     // 默认保留 30 天 → 造 40 天前的时间戳。
     let old_ts = DataPoint::now() - 40 * 24 * 3600 * 1000;
-    f.enqueue_at(4, old_ts);
+    // 超期的仅本地历史行可被时间清理；超期待补传行永不被时间清理。
+    f.enqueue_history_at(4, old_ts);
+    f.enqueue_at(2, old_ts);
     f.enqueue_at(3, DataPoint::now());
     f.assert_consistent("enqueue");
-    assert_eq!(f.storage.len(), 7);
+    assert_eq!(
+        f.storage.len(),
+        5,
+        "仅本地历史行插入即 delivered=1，不计入待投递 depth"
+    );
+    assert_eq!(f.storage.total_len(), 9, "总行数含历史行");
 
     f.storage.maintenance().expect("maintenance");
     f.assert_consistent("after maintenance");
-    assert_eq!(f.storage.len(), 3, "过期行必须从 depth 中扣除");
-    assert_eq!(f.db_total(), 3);
+    assert_eq!(f.storage.len(), 5, "待补传 5 行全部保留");
+    assert_eq!(
+        f.db_total(),
+        5,
+        "超期历史行被 retention 回收，rows_total 扣减到 5"
+    );
 }
 
 // ===== 随机操作序列对账（长跑语义的前置体检）=====

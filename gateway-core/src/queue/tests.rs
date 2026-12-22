@@ -158,16 +158,18 @@ async fn test_fallback_priority_eviction() {
 /// 避免非磁盘满 DB 错误导致 fallback↔queue 无限反弹、占满 CPU/IO。
 #[test]
 fn test_fallback_bounce_cap_drops_batch() {
-    use super::{push_into_fallback, FALLBACK_CAPACITY, FALLBACK_MAX_RETRIES};
-    use std::collections::VecDeque;
+    use super::{
+        push_points_into_fallback, FallbackBuffer, FALLBACK_CAPACITY, FALLBACK_MAX_RETRIES,
+    };
 
-    let mut buf: VecDeque<DataPoint> = VecDeque::new();
+    let mut buf = FallbackBuffer::new();
     let mut retry = 0u32;
 
     // 前 5 轮（达到 FALLBACK_MAX_RETRIES）每轮都应正常 push，不丢弃。
     for round in 0..FALLBACK_MAX_RETRIES {
         let pts = vec![make_point(&format!("p{}", round), round as f64)];
-        let (retained, dropped) = push_into_fallback(&mut buf, FALLBACK_CAPACITY, pts, &mut retry);
+        let (retained, dropped) =
+            push_points_into_fallback(&mut buf, FALLBACK_CAPACITY, pts, false, &mut retry);
         assert_eq!(dropped, 0, "round {} should not drop", round);
         assert_eq!(retained, 1);
     }
@@ -175,23 +177,23 @@ fn test_fallback_bounce_cap_drops_batch() {
 
     // 第 6 轮：本批被强制丢弃（retained=0, dropped=1），retry 重置为 0。
     let pts = vec![make_point("victim", 42.0)];
-    let (retained, dropped) = push_into_fallback(&mut buf, FALLBACK_CAPACITY, pts, &mut retry);
+    let (retained, dropped) =
+        push_points_into_fallback(&mut buf, FALLBACK_CAPACITY, pts, false, &mut retry);
     assert_eq!(retained, 0);
     assert_eq!(dropped, 1);
     assert_eq!(retry, 0, "retry should reset to 0 after cap triggers");
 
     // 缓冲里只有前 5 轮的 5 个点。
     assert_eq!(buf.len(), 5);
-    assert!(!buf.iter().any(|dp| dp.point_id == "victim"));
+    assert!(!buf.iter().any(|entry| entry.point.point_id == "victim"));
 }
 
 /// Bug 183 (N01): 容量超限时按优先级淘汰最低者，并把淘汰数计入 dropped。
 #[test]
 fn test_fallback_capacity_eviction_reported() {
-    use super::push_into_fallback;
-    use std::collections::VecDeque;
+    use super::{push_points_into_fallback, FallbackBuffer};
 
-    let mut buf: VecDeque<DataPoint> = VecDeque::new();
+    let mut buf = FallbackBuffer::new();
     let mut retry = 0u32;
 
     // 先填入 1 个 Good 点（高优先级），再填入 1 个 Bad 点（低优先级）。
@@ -199,8 +201,8 @@ fn test_fallback_capacity_eviction_reported() {
     good.quality = Quality::Good;
     let mut bad = make_point("bad", 0.0);
     bad.quality = Quality::Bad;
-    let _ = push_into_fallback(&mut buf, 2, vec![good.clone()], &mut retry);
-    let _ = push_into_fallback(&mut buf, 2, vec![bad.clone()], &mut retry);
+    let _ = push_points_into_fallback(&mut buf, 2, vec![good.clone()], false, &mut retry);
+    let _ = push_points_into_fallback(&mut buf, 2, vec![bad.clone()], false, &mut retry);
     assert_eq!(buf.len(), 2);
 
     // 容量=2，再 push 第三个 Good 点，bad（Bad 质量）应被淘汰。
@@ -210,15 +212,16 @@ fn test_fallback_capacity_eviction_reported() {
     // （曾经用 n_in - dropped 计算，会把 1-1=0 报成「本批全丢」，日志误导运维。）
     let mut new_good = make_point("new_good", 9.0);
     new_good.quality = Quality::Good;
-    let (retained, dropped) = push_into_fallback(&mut buf, 2, vec![new_good], &mut retry);
+    let (retained, dropped) =
+        push_points_into_fallback(&mut buf, 2, vec![new_good], false, &mut retry);
     assert_eq!(retained, 1, "被淘汰的是旧点，本批新点仍在缓冲里");
     assert_eq!(dropped, 1);
     assert_eq!(buf.len(), 2);
     // bad 被淘汰，两个 good 都在。
-    assert!(!buf.iter().any(|dp| dp.point_id == "bad"));
+    assert!(!buf.iter().any(|entry| entry.point.point_id == "bad"));
     let good_count = buf
         .iter()
-        .filter(|dp| dp.point_id == "good" || dp.point_id == "new_good")
+        .filter(|entry| entry.point.point_id == "good" || entry.point.point_id == "new_good")
         .count();
     assert_eq!(good_count, 2);
 }
@@ -535,36 +538,49 @@ async fn test_max_rows_set_get_and_clamp() {
     assert_eq!(queue.max_rows(), 1, "负数同样必须夹到 1");
 }
 
-/// P0-2 回归：`storage_days` 配额必须对**未送达**行同样生效。
-///
-/// 旧实现要求 `delivered = 1`，直连调试（没有北向消费者，delivered 恒为 0）时
-/// 配额到期一条也删不掉，导致旧数据滞留、队列表无界增长。
-/// 新契约：超期且**不在途**的行（无论是否已送达）到期即回收。
+/// 保留期语义：待补传的未送达行（delivered=0, history_only=0）无论多旧都不得
+/// 被时间清理删除；无消费者时落库的本地历史行（history_only=1）与已送达行到期回收。
 #[test]
-fn test_storage_retention_prunes_unsent_old_records() {
+fn test_storage_retention_keeps_pending_and_prunes_history_old_records() {
     use tempfile::tempdir;
 
     let dir = tempdir().unwrap();
     let db_path = dir.path().join("queue.db");
     let storage = SqliteStorage::new(db_path.to_str().unwrap(), Arc::new(Metrics::new())).unwrap();
 
-    // 3 天前的"未送达"数据（直连调试场景：没有任何组件会 ack）
     let now = DataPoint::now();
-    let old_unsent = make_point_at("p-unsent", 1.0, now - 3 * 24 * 3600 * 1000);
-    storage.enqueue_batch(&[old_unsent]).unwrap();
+    let old = now - 3 * 24 * 3600 * 1000;
+    // 3 天前的待补传数据（有消费者但断网期间落库）：不得被 retention 删除。
+    storage
+        .enqueue_batch(&[make_point_at("p-pending", 1.0, old)])
+        .unwrap();
+    // 3 天前的仅本地历史行（无消费者场景）：到期应回收。
+    storage
+        .enqueue_history_batch(&[make_point_at("p-history", 1.0, old)])
+        .unwrap();
+    // 新鲜待补传行：保留。
+    storage
+        .enqueue_batch(&[make_point_at("p-fresh", 1.0, now)])
+        .unwrap();
 
-    // 配额 1 天 → maintenance 跑后超期未送达行必须被回收
     storage.set_storage_retention_days(Some(1));
     storage.maintenance().unwrap();
 
     assert!(
-        storage
-            .history_query("p-unsent", 0, i64::MAX, 100)
+        !storage
+            .history_query("p-pending", 0, i64::MAX, 100)
             .unwrap()
             .is_empty(),
-        "P0-2：超期的未送达行应被 retention 回收，否则配额形同虚设"
+        "待补传行即使超期也必须保留，等待 MQTT 恢复后补传"
     );
-    assert_eq!(storage.len(), 0, "depth 必须同步扣减");
+    assert!(
+        storage
+            .history_query("p-history", 0, i64::MAX, 100)
+            .unwrap()
+            .is_empty(),
+        "仅本地历史行超期应由 retention 回收"
+    );
+    assert_eq!(storage.len(), 2, "depth 扣除被删历史行，保留 2 条待补传行");
 }
 
 /// #20-2026：未送达行比例超限 → unsent_overflow() 返回 true。
@@ -946,6 +962,50 @@ fn test_queue_health_levels_and_alarm_edge() {
     );
 }
 
+/// P0 回归：仅本地历史行（delivered=1, history_only=1）只占容量、不算待投递积压。
+/// 启用 MQTT 后旧历史不得让健康判定误报 Backpressure；但总行数逼近 max_rows
+/// 仍必须触发 CapacityPressure；无消费者时本地历史存量仍需 Backlog 预警。
+#[test]
+fn queue_health_separates_pending_depth_from_total_rows() {
+    // 10 万历史行 + 0 待投递 + 有消费者：不能判背压，也不能误报容量压力
+    assert_eq!(
+        queue_health_with_total(0, BACKPRESSURE_ROWS, DEFAULT_MAX_QUEUE_ROWS, true),
+        QueueHealth::Ok,
+        "旧本地历史行不得算作待投递积压"
+    );
+    // 有消费者 + 待投递积压达到阈值：才是真正背压
+    assert_eq!(
+        queue_health_with_total(
+            BACKPRESSURE_ROWS,
+            BACKPRESSURE_ROWS,
+            DEFAULT_MAX_QUEUE_ROWS,
+            true
+        ),
+        QueueHealth::Backpressure
+    );
+    // 无消费者：本地历史存量达到预警线 → Backlog（不降级但可观测）
+    assert_eq!(
+        queue_health_with_total(0, BACKLOG_WARN_ROWS, DEFAULT_MAX_QUEUE_ROWS, false),
+        QueueHealth::Backlog
+    );
+    // 有消费者 + 0 待投递 + 历史行不多：Ok
+    assert_eq!(
+        queue_health_with_total(0, BACKLOG_WARN_ROWS, DEFAULT_MAX_QUEUE_ROWS, true),
+        QueueHealth::Ok,
+        "已送达/历史行不参与有消费者场景的积压等级"
+    );
+    // 总行数逼近硬上限：无论待投递多少、有无消费者，都是容量压力
+    assert_eq!(
+        queue_health_with_total(
+            0,
+            capacity_pressure_rows(DEFAULT_MAX_QUEUE_ROWS),
+            DEFAULT_MAX_QUEUE_ROWS,
+            false
+        ),
+        QueueHealth::CapacityPressure
+    );
+}
+
 /// 配置化回归（P1）：把行数上限改成配置项后，四级水位顺序必须在**任意合法
 /// 上限**下都成立；越界/失序的上限必须被配置校验拒绝，而不是运行期静默错判。
 #[test]
@@ -1227,10 +1287,9 @@ async fn enqueue_retains_new_points_when_flush_fallback_fails() {
 /// 反证闭环：把 `find_lowest_priority_idx` 换成 `pop_front` → 保留集合里会出现 Bad 点。
 #[test]
 fn p2_fallback_pressure_evicts_lowest_priority_first() {
-    use super::push_into_fallback;
-    use std::collections::VecDeque;
+    use super::{push_points_into_fallback, FallbackBuffer};
 
-    let mut buf: VecDeque<DataPoint> = VecDeque::new();
+    let mut buf = FallbackBuffer::new();
     let mut retry = 0u32;
 
     let bad: Vec<DataPoint> = (0..5)
@@ -1244,18 +1303,18 @@ fn p2_fallback_pressure_evicts_lowest_priority_first() {
         .map(|i| make_point(&format!("good{i}"), 1.0))
         .collect();
 
-    let (retained1, dropped1) = push_into_fallback(&mut buf, 10, bad, &mut retry);
+    let (retained1, dropped1) = push_points_into_fallback(&mut buf, 10, bad, false, &mut retry);
     assert_eq!((retained1, dropped1), (5, 0), "容量 10 装 5 个不该淘汰");
 
     // 容量收紧到 5：新增 5 个 Good 后总长 10，必须淘汰 5 个
-    let (_retained2, dropped2) = push_into_fallback(&mut buf, 5, good, &mut retry);
+    let (_retained2, dropped2) = push_points_into_fallback(&mut buf, 5, good, false, &mut retry);
     assert_eq!(dropped2, 5, "超容量必须淘汰 5 个");
     assert_eq!(buf.len(), 5, "淘汰后长度必须回到容量上限");
     assert!(
-        buf.iter().all(|p| p.quality == Quality::Good),
+        buf.iter().all(|entry| entry.point.quality == Quality::Good),
         "留下的必须全是高优先级，实际: {:?}",
         buf.iter()
-            .map(|p| (&p.point_id, p.quality))
+            .map(|entry| (&entry.point.point_id, entry.point.quality))
             .collect::<Vec<_>>()
     );
 }
@@ -1709,12 +1768,11 @@ fn dequeue_uses_id_order_not_timestamp_order() {
     );
 }
 
-// ===== I-42：系统级降级路径不消耗 fallback 反弹预算 =====
+// ===== I-42：磁盘满降级路径不消耗 fallback 反弹预算 =====
 
-/// I-42：磁盘满 / unsent overflow 降级走哨兵计数（`&mut 0u32`），
-/// 不消耗 5 轮 fallback 重试预算。
+/// I-42：磁盘满降级走哨兵计数（`&mut 0u32`），不消耗 5 轮 fallback 重试预算。
 ///
-/// 若这两条路径真的消耗预算，从第 `FALLBACK_MAX_RETRIES + 1` 轮起整批数据会被
+/// 若这条路径真的消耗预算，从第 `FALLBACK_MAX_RETRIES + 1` 轮起整批数据会被
 /// 丢弃（`persist_dropped` 增长、`fallback_len` 不再增加）。
 #[tokio::test]
 async fn disk_full_path_does_not_consume_retry_budget() {
@@ -1725,7 +1783,6 @@ async fn disk_full_path_does_not_consume_retry_budget() {
     let rounds = (FALLBACK_MAX_RETRIES * 2) as usize;
     assert!(rounds > FALLBACK_MAX_RETRIES as usize);
 
-    // ① 磁盘满：连续 2×预算轮入队，一条都不能丢。
     let queue = DataQueue::new_memory().unwrap();
     let metrics = Arc::new(Metrics::new());
     queue.set_metrics(metrics.clone());
@@ -1762,24 +1819,26 @@ async fn disk_full_path_does_not_consume_retry_budget() {
         rounds + 1,
         "缓冲中的 rounds 个点与恢复后的新点都必须落盘"
     );
+}
 
-    // ② unsent overflow：真实 SQLite 后端灌入 1000 条未送达行（达到最小行数门槛、
-    //    比例 100% ≥ 80%），DataQueue::enqueue 因而走 fallback 分支（与磁盘满共用哨兵计数）。
+// ===== MQTT 断网：全部落库，恢复后按序全量补传 =====
+
+/// 存在消费者但 broker 断网（unsent_overflow 拉满）时，采集数据必须全部进入
+/// SQLite 队列（不得转入有损内存缓冲）；恢复连接后按写入顺序全量 dequeue 补传。
+#[tokio::test]
+async fn consumer_disconnected_persists_all_and_backfills_in_order() {
+    use std::sync::Arc;
+
     let (_dir, storage) = temp_sqlite();
-    let now = DataPoint::now();
-    let unsent: Vec<DataPoint> = (0..1000)
-        .map(|i| make_point_at(&format!("u{i}"), 1.0, now - i as i64))
-        .collect();
-    storage.enqueue_batch(&unsent).unwrap();
-    assert!(
-        storage.unsent_overflow(),
-        "测试前提：1000 条未送达（达门槛且比例 100%）必须触发 unsent_overflow"
-    );
+    let storage = Arc::new(storage);
+    let queue = DataQueue::with_storage(storage.clone()).unwrap();
+    // 探针 = true：MQTT 已配置（此刻无连接，publish 循环跳过 dequeue），
+    // 模拟断网期间持续采集。
+    queue.set_north_consumer_probe(Arc::new(|| true));
 
-    let queue = DataQueue::with_storage(Arc::new(storage)).unwrap();
-    let metrics = Arc::new(Metrics::new());
-    queue.set_metrics(metrics.clone());
-    for i in 0..rounds {
+    // 超过 unsent_overflow 最小行数门槛（1000），确保确实触发诊断标志。
+    let total = 1005usize;
+    for i in 0..total {
         queue
             .enqueue(vec![make_point(&format!("o{i}"), i as f64)])
             .await
@@ -1787,42 +1846,63 @@ async fn disk_full_path_does_not_consume_retry_budget() {
     }
     assert_eq!(
         queue.fallback_len(),
-        rounds,
-        "unsent overflow 路径不得消耗反弹预算，全部数据必须留在缓冲"
-    );
-    assert_eq!(
-        metrics
-            .queue_persist
-            .persist_dropped
-            .load(Ordering::Relaxed),
         0,
-        "unsent overflow 路径不得丢点"
+        "断网期间不得进入内存降级，所有点必须落库"
     );
+    assert_eq!(queue.len().await, total, "断网期间全部采集点必须在队列中");
+    assert!(
+        storage.unsent_overflow(),
+        "测试前提：未送达行占比达门槛应触发 unsent_overflow 诊断"
+    );
+
+    // 模拟重连后发布循环逐批 dequeue → 校验顺序与完整性 → ack。
+    let mut received = Vec::with_capacity(total);
+    loop {
+        let items = storage.dequeue_batch(200).unwrap();
+        if items.is_empty() {
+            break;
+        }
+        let ids: Vec<i64> = items.iter().map(|i| i.id).collect();
+        received.extend(items.iter().map(|i| i.point_id.clone()));
+        storage.ack_batch(&ids).unwrap();
+    }
+    let expected: Vec<String> = (0..total).map(|i| format!("o{i}")).collect();
+    assert_eq!(
+        received, expected,
+        "重连后必须按写入顺序全量补传，无丢失无乱序"
+    );
+    assert_eq!(queue.len().await, 0, "全部 ack 后队列深度归零");
 }
 
-// ===== 无北向消费者：unsent_overflow 不得触发内存降级 =====
+// ===== 无北向消费者：落库为仅本地历史，后续启用 MQTT 也不得补传 =====
 
 /// 默认配置（MQTT 关闭、无 webhook）下队列没有任何 dequeue/ack 方，
-/// 未送达比例必然单调上升到 100%。此时队列兼作本地历史库，
-/// `unsent_overflow` 不是「上行堵塞」，不得把采集转入内存缓冲——
-/// 否则约 1000 行后历史停止入库并最终丢数。
+/// `unsent_overflow` 不是「上行堵塞」，不得把采集转入内存缓冲；
+/// 且这些行只作本地历史（`history_only`），后续启用 MQTT 时只补传启用后新数据。
 #[tokio::test]
-async fn no_consumer_disables_unsent_overflow_fallback() {
+async fn no_consumer_rows_are_history_only_and_never_backfilled() {
+    use crate::engine::metrics::Metrics;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::Arc;
+
     let (_dir, storage) = temp_sqlite();
+    let storage = Arc::new(storage);
+    let queue = DataQueue::with_storage(storage.clone()).unwrap();
+    let metrics = Arc::new(Metrics::new());
+    queue.set_metrics(metrics.clone());
+
+    // 先经队列灌入 1000 条历史行（消费者探针为 false → history_only），
+    // 同时达到 unsent_overflow 诊断最小行数门槛（仅诊断，不降级）。
+    let consumer_present = Arc::new(AtomicBool::new(false));
+    let probe_flag = consumer_present.clone();
+    queue.set_north_consumer_probe(Arc::new(move || probe_flag.load(Ordering::Relaxed)));
+
     let now = DataPoint::now();
     let unsent: Vec<DataPoint> = (0..1000)
         .map(|i| make_point_at(&format!("u{i}"), 1.0, now - i as i64))
         .collect();
-    storage.enqueue_batch(&unsent).unwrap();
-    assert!(
-        storage.unsent_overflow(),
-        "测试前提：1000 条未送达（达门槛且比例 100%）必须触发 unsent_overflow"
-    );
-
-    let queue = DataQueue::with_storage(Arc::new(storage)).unwrap();
-    queue.set_north_consumer_probe(Arc::new(|| false));
-
-    queue.enqueue(vec![make_point("keep", 1.0)]).await.unwrap();
+    queue.enqueue(unsent).await.unwrap();
+    queue.enqueue(vec![make_point("hist", 1.0)]).await.unwrap();
     assert_eq!(
         queue.fallback_len(),
         0,
@@ -1830,15 +1910,68 @@ async fn no_consumer_disables_unsent_overflow_fallback() {
     );
     assert_eq!(
         queue.len().await,
-        1001,
-        "无消费者时新点必须写入队列表（历史可查），而不是滞留内存"
+        0,
+        "仅本地历史行插入即 delivered=1，不计入待投递深度"
     );
+    assert_eq!(
+        queue.total_len().await,
+        1001,
+        "历史行必须写入队列表（总行数可见，用于容量水位）"
+    );
+    assert!(
+        !storage.unsent_overflow(),
+        "历史行不是待投递积压，不得触发 unsent_overflow 告警"
+    );
+    assert_eq!(
+        metrics
+            .queue_persist
+            .persist_dropped
+            .load(Ordering::Relaxed),
+        0
+    );
+
+    // 后续热启用 MQTT（消费者出现）：启用前落库的 1001 条历史行不得被补传，
+    // 只有启用后新采的 2 个点可以被 dequeue，且只按 2 条待投递计算积压。
+    consumer_present.store(true, Ordering::Relaxed);
+    queue.enqueue(vec![make_point("new1", 1.0)]).await.unwrap();
+    queue.enqueue(vec![make_point("new2", 2.0)]).await.unwrap();
+    // 等队列任务处理完两条新数据（len 是同步命令往返）。
+    assert_eq!(queue.len().await, 2, "只有启用后新数据计入待投递深度");
+    assert_eq!(queue.total_len().await, 1003);
+
+    let items = storage.dequeue_batch(5000).unwrap();
+    let ids: Vec<&str> = items.iter().map(|i| i.point_id.as_str()).collect();
+    assert_eq!(
+        ids,
+        vec!["new1", "new2"],
+        "启用 MQTT 前写入的历史行不得被补传，只允许新数据出队"
+    );
+    let ack_ids: Vec<i64> = items.iter().map(|i| i.id).collect();
+    storage.ack_batch(&ack_ids).unwrap();
+    // 1001 条历史行仍在（delivered=1 / history_only=1），由 retention/容量清理。
+    assert_eq!(queue.len().await, 0, "ack 后待投递深度归零，不被历史行污染");
+    assert_eq!(queue.total_len().await, 1003, "历史与已送达行仍占总行数");
+    assert_eq!(
+        queue_health_with_total(
+            queue.len().await as i64,
+            queue.total_len().await as i64,
+            DEFAULT_MAX_QUEUE_ROWS,
+            true
+        ),
+        QueueHealth::Ok,
+        "启用 MQTT 后旧本地历史不得让健康判定误报背压"
+    );
+    assert!(
+        storage.dequeue_batch(10).unwrap().is_empty(),
+        "历史行永不出队"
+    );
+    let hist = storage.history_query("hist", 0, i64::MAX, 10).unwrap();
+    assert!(!hist.is_empty(), "本地历史查询仍可检索到仅历史行");
 }
 
-/// 有消费者时保持既有语义：未送达比例超限仍按「上行堵塞」降级，
-/// 避免 broker 长期不可用把磁盘撑爆。
+/// 有消费者（断网未恢复）时 unsent_overflow 只是诊断：仍落库、不进内存缓冲。
 #[tokio::test]
-async fn consumer_present_keeps_unsent_overflow_fallback() {
+async fn consumer_present_unsent_overflow_keeps_persisting() {
     let (_dir, storage) = temp_sqlite();
     let now = DataPoint::now();
     let unsent: Vec<DataPoint> = (0..1000)
@@ -1854,10 +1987,10 @@ async fn consumer_present_keeps_unsent_overflow_fallback() {
         .enqueue(vec![make_point("blocked", 1.0)])
         .await
         .unwrap();
+    assert_eq!(queue.fallback_len(), 0, "unsent overflow 不得导致降级");
     assert_eq!(
-        queue.fallback_len(),
-        1,
-        "有消费者时 unsent overflow 仍须走内存降级"
+        queue.len().await,
+        1001,
+        "有消费者但断网时新点必须落库等待补传"
     );
-    assert_eq!(queue.len().await, 1000, "降级期间新点不得写入队列表");
 }

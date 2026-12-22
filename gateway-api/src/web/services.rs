@@ -128,7 +128,8 @@ pub(crate) use gateway_core::south::protocol::VALID_PROTOCOLS;
 /// 必须共用同一套阈值，否则同一队列长度会得出互斥结论。这里按分层规则做门面再导出：
 /// 阈值与判定函数只此一份，handler 侧通过 `crate::web::services` 访问。
 pub(crate) use gateway_core::queue::{
-    capacity_pressure_rows, queue_health, QueueHealth, BACKLOG_WARN_ROWS, BACKPRESSURE_ROWS,
+    capacity_pressure_rows, queue_health_with_total, QueueHealth, BACKLOG_WARN_ROWS,
+    BACKPRESSURE_ROWS,
 };
 
 /// 构造 Modbus 读请求帧（FC01/02/03/04 通用格式）

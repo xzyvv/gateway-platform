@@ -134,26 +134,43 @@ impl QueueHealth {
 /// - `max_rows`：当前生效的队列表行数硬上限（配置项 `queue.max_rows`）。
 ///   必须由调用方**运行期按当前配置求值**，不要用启动期快照——改配置后
 ///   水位判定应立即跟着走。
-/// - `queue_len`：`DataQueue::len()` 的返回值，即**未 ack** 的行数
-///   （`delivered=0`，含在途行）。它随 ack 递减，是最贴近"待上传积压"的口径；
-///   存储层实际总行数可能更大（已送达但尚未被 retention 回收的行不计入），
-///   因此用 depth 对硬上限判定容量压力只会偏保守。
-/// - `has_north_consumer`：是否存在会 ack 队列的北向消费者。生产上有两个：
-///   MQTT publish 循环与内置模拟消费者（SimConsumer），二者都 dequeue/ack；
-///   webhook / kafka 走独立 outbox 表，不消费本队列。
+/// - `queue_len`：`DataQueue::len()` 的返回值，即**待投递**行数
+///   （`delivered=0` 且非 `history_only`，含在途行）。它随 ack 递减，是最贴近
+///   "待上传积压"的口径；已送达 / 仅本地历史行不计入，避免启用 MQTT 后旧历史
+///   被误判为背压。
+/// - `total_rows`（仅 [`queue_health_with_total`]）：队列表总行数（含已送达待回收
+///   与仅本地历史行），对应 `queue.max_rows` 硬上限的实际占用。
+/// - `has_north_consumer`：是否存在会 ack 队列的北向消费者（MQTT publish 循环）。
 ///   该值必须由调用方**运行期求值**（消费者可随时启停），不要用启动期快照。
 ///
 /// 判定顺序：
-/// 1. 逼近硬上限 → [`QueueHealth::CapacityPressure`]（与消费者无关，磁盘风险）
-/// 2. 有消费者且 ≥ [`BACKPRESSURE_ROWS`] → [`QueueHealth::Backpressure`]
-/// 3. ≥ [`BACKLOG_WARN_ROWS`] → [`QueueHealth::Backlog`]
+/// 1. 总行数逼近硬上限 → [`QueueHealth::CapacityPressure`]（与消费者无关，磁盘风险）
+/// 2. 有消费者且待投递积压 ≥ [`BACKPRESSURE_ROWS`] → [`QueueHealth::Backpressure`]
+/// 3. 待投递积压（或无消费者时的本地历史存量）≥ [`BACKLOG_WARN_ROWS`] → [`QueueHealth::Backlog`]
 /// 4. 其余 → [`QueueHealth::Ok`]
+///
+/// 兼容旧调用：`queue_len` 同时作为 `total_rows`（用于大多数单测/旧口径）。
 pub fn queue_health(queue_len: i64, max_rows: i64, has_north_consumer: bool) -> QueueHealth {
-    if queue_len >= capacity_pressure_rows(max_rows) {
+    queue_health_with_total(queue_len, queue_len, max_rows, has_north_consumer)
+}
+
+/// 区分「待投递积压」与「队列表总行数」的队列健康判定（生产路径唯一口径）。
+///
+/// `pending_len` 决定背压/积压等级；`total_rows` 决定容量压力——仅本地历史行
+/// 插入即 `delivered=1`、不进入 `pending_len`，但同样占用 `max_rows` 额度。
+pub fn queue_health_with_total(
+    pending_len: i64,
+    total_rows: i64,
+    max_rows: i64,
+    has_north_consumer: bool,
+) -> QueueHealth {
+    if total_rows >= capacity_pressure_rows(max_rows) {
         QueueHealth::CapacityPressure
-    } else if has_north_consumer && queue_len >= BACKPRESSURE_ROWS {
+    } else if has_north_consumer && pending_len >= BACKPRESSURE_ROWS {
         QueueHealth::Backpressure
-    } else if queue_len >= BACKLOG_WARN_ROWS {
+    } else if pending_len >= BACKLOG_WARN_ROWS
+        || (!has_north_consumer && total_rows >= BACKLOG_WARN_ROWS)
+    {
         QueueHealth::Backlog
     } else {
         QueueHealth::Ok

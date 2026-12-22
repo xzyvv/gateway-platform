@@ -28,7 +28,8 @@ pub use self::storage::QueueStorage;
 pub use self::storage::SqliteStorage;
 
 use self::helpers::backlog_alarm_edge;
-pub(crate) use self::helpers::push_into_fallback;
+pub(crate) use self::helpers::{group_by_mode, push_into_fallback, push_points_into_fallback};
+pub(crate) use self::helpers::{BufferedPoint, FallbackBuffer};
 /// P2-1：历史查询结果类型（含降采样样本与分页元信息），供 web 层直接序列化。
 pub use self::storage::{HistoryQueryResult, HistorySample, TrendBucket};
 
@@ -59,8 +60,8 @@ pub(crate) const FALLBACK_MAX_RETRIES: u32 = 5;
 /// `/api/watchdog/services`（queue 服务）必须全部调用 [`queue_health`]，
 /// 阈值只在 [`self::core::limit`] 里定义一次，禁止各页面再硬编码数字。
 pub use self::core::limit::{
-    capacity_pressure_rows, max_rows_errors, queue_health, QueueHealth, BACKLOG_WARN_ROWS,
-    BACKPRESSURE_ROWS, DEFAULT_MAX_QUEUE_ROWS, MAX_QUEUE_ROWS, MIN_QUEUE_ROWS,
+    capacity_pressure_rows, max_rows_errors, queue_health, queue_health_with_total, QueueHealth,
+    BACKLOG_WARN_ROWS, BACKPRESSURE_ROWS, DEFAULT_MAX_QUEUE_ROWS, MAX_QUEUE_ROWS, MIN_QUEUE_ROWS,
 };
 
 /// P0-3：积压采样周期。
@@ -109,7 +110,7 @@ pub struct DataQueue {
     ///
     /// Bug 170: 改为 `Arc` 共享给 queue_task——队列任务写 SQLite 失败（磁盘满、    
     /// 非磁盘满、DB 错误）时，由任务侧把整批点回退进该缓冲，避免静默丢数据。
-    fallback_buffer: Arc<parking_lot::Mutex<std::collections::VecDeque<DataPoint>>>,
+    fallback_buffer: Arc<parking_lot::Mutex<FallbackBuffer>>,
     /// Bug 183 (N01): fallback 缓冲里的数据点累积失败轮次，
     /// 达到 FALLBACK_MAX_RETRIES 后强制丢弃，避免非磁盘满 DB 错误无限反弹。    
     /// 占位计数；任务侧已用本地 Arc 持有独立计数器，
@@ -185,9 +186,9 @@ impl DataQueue {
         let notify_clone = drain_notify.clone();
 
         // Bug 170: fallback 缓冲改为 Arc 共享——队列任务在 SQLite 写失败时也要用它回退数据
-        let fallback_buffer = Arc::new(parking_lot::Mutex::new(
-            std::collections::VecDeque::with_capacity(FALLBACK_CAPACITY),
-        ));
+        let fallback_buffer = Arc::new(parking_lot::Mutex::new(FallbackBuffer::with_capacity(
+            FALLBACK_CAPACITY,
+        )));
         let fallback_for_task = fallback_buffer.clone();
         // Bug 183 (N01): fallback 共享给 queue_task，用于累计重试计数。
         let fallback_retry_for_task = Arc::new(parking_lot::Mutex::new(0u32));
@@ -239,8 +240,9 @@ impl DataQueue {
     /// 注入「是否存在北向消费者」的运行期探针。
     ///
     /// 与 [`Self::spawn_backlog_alarm_monitor`] 共用同一口径：`enqueue` 据此决定
-    /// `unsent_overflow` 是否构成「上行堵塞」从而降级到内存缓冲。探针是运行期
-    /// 求值的（MQTT 热重载、模拟消费者启停都会立即跟随），无需在热更新时重设。
+    /// 新数据是「待投递（有消费者，含已配置但断网）」还是「仅本地历史
+    /// （无消费者，后续启用 MQTT 也不补传）」。探针是运行期求值的（MQTT 热重载、
+    /// 模拟消费者启停都会立即跟随），无需在热更新时重设。
     pub fn set_north_consumer_probe(&self, probe: NorthConsumerProbe) {
         *self.consumer_probe.write() = Some(probe);
     }
@@ -332,34 +334,36 @@ impl DataQueue {
         if points.is_empty() {
             return Ok(());
         }
-        // #20-2026：unsent_overflow（未送达行比例超限）等价于 disk_ok=false 的
-        // 降级路径——P0-3 修复后未送达行被保护，broker 长期不可用时可能撑爆
-        // 内存/磁盘。两种降级共用 fallback 缓冲与告警机制，避免策略漂移。
+        // 产品语义：只有磁盘真不可写时才退到内存降级缓冲。
+        // `unsent_overflow`（存在消费者但未送达比例高，典型如 MQTT 断网）只是
+        // 上行受阻的诊断信号，不再触发 fallback：断网期间每个采集点都必须
+        // 落进 SQLite 队列，恢复连接后按序全量补传；容量满时由存储层 FIFO
+        // 淘汰最旧的非在途行（见 `enforce_queue_limit`）。
         //
-        // 但 unsent_overflow 只对「存在消费者」的场景成立：没有北向消费者时
-        // 未送达比例必然单调上升，队列此时兼作本地历史库，若仍按 overflow
-        // 降级，约 1000 行后全部采集转入内存缓冲，历史停止入库并最终丢数。
-        // 消费者探针与积压告警同源，运行期启停/热重载都会立即跟随。
+        // 投递模式在入队这一刻确定：探针显示存在北向消费者（含已配置但暂时
+        // 断开的 MQTT）→ 正常待投递行；无任何消费者 → 仅作本地历史的
+        // `history_only` 行，后续热启用 MQTT 也不会被补传。
         let disk_ok = self.disk_ok.load(std::sync::atomic::Ordering::Relaxed);
-        let unsent_overflow = self.north_consumer_present() && self.storage.unsent_overflow();
-        if !disk_ok || unsent_overflow {
-            let reason = if !disk_ok {
-                "disk full"
-            } else {
-                "unsent overflow"
-            };
+        let history_only = !self.north_consumer_present();
+        if !disk_ok {
             // P3：原实现在此处向 EventBus 发布 Critical 告警事件，但 EventBus
             // 生产侧零订阅者，事件投递后即被丢弃——真正生效的告警是紧随其后的
             // tracing::warn!（含 reason / 缓冲量 / 丢弃数）。故此处不再重复发布。
             // Bug 170: 复用 push_into_fallback（超容量按优先级淘汰）——与队列任务
             // 写失败回退共用同一实现，避免两处淘汰策略漂移。
-            // Bug 183 (N01): 磁盘满 + unsent overflow 都是「系统级」事件，不应触发反弹上限。
+            // Bug 183 (N01): 磁盘满属于「系统级」事件，不应触发反弹上限。
             // 传 `&mut 0u32` 等价于"本路径不消耗反弹计数"——disk_ok 恢复后
-            // unsent_overflow 恢复后 flush_fallback 自然把数据落盘。
+            // flush_fallback 自然把数据落盘。
             let (retained, dropped_by_cap) = {
                 let mut buf = self.fallback_buffer.lock();
                 let mut no_bounce = 0u32; // 哨兵
-                push_into_fallback(&mut buf, FALLBACK_CAPACITY, points, &mut no_bounce)
+                push_points_into_fallback(
+                    &mut buf,
+                    FALLBACK_CAPACITY,
+                    points,
+                    history_only,
+                    &mut no_bounce,
+                )
             };
             let buffered = self.fallback_buffer.lock().len();
             // DD-17：降级态与缓冲深度必须可观测——数据此刻只在内存里，断电即丢。
@@ -373,8 +377,7 @@ impl DataQueue {
                     .fetch_add(dropped_by_cap as u64, std::sync::atomic::Ordering::Relaxed);
                 // 真丢数据必须每次 WARN，不容降级
                 tracing::warn!(
-                    "queue fallback dropping data (reason={}): {} points in memory buffer (cap={}, retained={}, dropped={})",
-                    reason,
+                    "queue fallback dropping data (reason=disk full): {} points in memory buffer (cap={}, retained={}, dropped={})",
                     buffered,
                     FALLBACK_CAPACITY,
                     retained,
@@ -384,20 +387,15 @@ impl DataQueue {
                 .fallback_warned
                 .swap(true, std::sync::atomic::Ordering::Relaxed)
             {
-                // 仅在「进入 fallback 的沿」WARN 一次：北向无消费者时 unsent 比例
-                // 恒超限，每次 enqueue 都 WARN 会每秒刷屏；且 dropped=0 一条没丢，
-                // 原文案 "disk full" 属于误导（不是磁盘满，是没有消费者）。
+                // 仅在「进入 fallback 的沿」WARN 一次，避免磁盘持续满时每次入队刷屏。
                 tracing::warn!(
-                    "queue fallback active (reason={}, no consumer drained, nothing lost): {} points buffered (cap={})",
-                    reason,
+                    "queue fallback active (reason=disk full, nothing lost): {} points buffered (cap={})",
                     buffered,
                     FALLBACK_CAPACITY
                 );
             } else {
-                // 稳态重复：无丢失、已告警过，降为 DEBUG 留痕即可
                 tracing::debug!(
-                    "queue fallback steady state (reason={}, nothing lost): {} points buffered (cap={})",
-                    reason,
+                    "queue fallback steady state (reason=disk full, nothing lost): {} points buffered (cap={})",
                     buffered,
                     FALLBACK_CAPACITY
                 );
@@ -414,7 +412,13 @@ impl DataQueue {
             let (retained, dropped) = {
                 let mut buf = self.fallback_buffer.lock();
                 let mut no_bounce = 0u32;
-                push_into_fallback(&mut buf, FALLBACK_CAPACITY, points, &mut no_bounce)
+                push_points_into_fallback(
+                    &mut buf,
+                    FALLBACK_CAPACITY,
+                    points,
+                    history_only,
+                    &mut no_bounce,
+                )
             };
             if dropped > 0 {
                 self.metrics
@@ -437,7 +441,10 @@ impl DataQueue {
         // DD-17：落库路径恢复，降级态归零（flush 成功后缓冲已清空）。
         sync_degraded_metrics(&self.metrics, 0, false);
         self.tx
-            .send(QueueCommand::Enqueue(points))
+            .send(QueueCommand::Enqueue {
+                points,
+                history_only,
+            })
             .await
             .map_err(|e| GatewayError::Queue(format!("enqueue failed: {}", e)))
     }
@@ -451,7 +458,7 @@ impl DataQueue {
     /// 配合 Bug 183 (N01) 反弹计数：本路径不消耗反弹轮次（哨兵 0u32），
     /// 留给下次再试；enqueue() 失败回退的同源反弹由任务侧计数。
     pub async fn flush_fallback(&self) -> GatewayResult<()> {
-        let items: Vec<DataPoint> = {
+        let items: Vec<BufferedPoint> = {
             let mut buf = self.fallback_buffer.lock();
             if buf.is_empty() {
                 // DD-17：空缓冲的 flush 说明已无内存滞留数据，降级态应归零。
@@ -462,39 +469,47 @@ impl DataQueue {
         };
         let n = items.len();
         tracing::info!("flushing {} points from fallback to SQLite", n);
-        // #1：send 失败后 items 已被包成 QueueCommand 移交进 mpsc；
-        // 拿不回来——所以先 clone 一份 Vec<DataPoint> 作为兜底副本。
-        // 兜底只在失败路径使用，正常路径 clone 是浪费但 n 较小（≤5000 个点），
-        // 远低于磁盘 IO 开销。
+        // #1：send 失败后批次已被包成 QueueCommand 移交进 mpsc；
+        // 拿不回来——所以先 clone 一份完整条目作为兜底副本。
+        // 兜底只在失败路径使用，正常路径 clone 很廉价（≤5000 个点）。
         let backup = items.clone();
-        if let Err(e) = self.tx.send(QueueCommand::Enqueue(items)).await {
-            // 推回缓冲（用兜底副本）。若超容，按优先级淘汰
-            // （与 enqueue 失败回退同源实现，避免策略漂移）。
-            let mut buf = self.fallback_buffer.lock();
-            let mut no_bounce = 0u32; // flush 自身不消耗反弹计数
-            let (_retained, dropped) =
-                push_into_fallback(&mut buf, FALLBACK_CAPACITY, backup, &mut no_bounce);
-            if dropped > 0 {
-                self.metrics
-                    .lock()
-                    .queue_persist
-                    .persist_dropped
-                    .fetch_add(dropped as u64, std::sync::atomic::Ordering::Relaxed);
+        for (points, history_only) in group_by_mode(items) {
+            if let Err(e) = self
+                .tx
+                .send(QueueCommand::Enqueue {
+                    points,
+                    history_only,
+                })
+                .await
+            {
+                // 推回缓冲（用兜底副本）。若超容，按优先级淘汰
+                // （与 enqueue 失败回退同源实现，避免策略漂移）。
+                let mut buf = self.fallback_buffer.lock();
+                let mut no_bounce = 0u32; // flush 自身不消耗反弹计数
+                let (_retained, dropped) =
+                    push_into_fallback(&mut buf, FALLBACK_CAPACITY, backup, &mut no_bounce);
+                if dropped > 0 {
+                    self.metrics
+                        .lock()
+                        .queue_persist
+                        .persist_dropped
+                        .fetch_add(dropped as u64, std::sync::atomic::Ordering::Relaxed);
+                }
+                tracing::warn!(
+                    "flush fallback send failed, restored {} points to buffer (dropped by priority={}): {}",
+                    n.saturating_sub(dropped),
+                    dropped,
+                    e
+                );
+                // DD-17：回退后数据仍在内存，降级态必须可见。
+                let depth = buf.len();
+                drop(buf);
+                sync_degraded_metrics(&self.metrics, depth, true);
+                return Err(GatewayError::Queue(format!(
+                    "flush fallback send failed ({} points restored to buffer): {}",
+                    n, e
+                )));
             }
-            tracing::warn!(
-                "flush fallback send failed, restored {} points to buffer (dropped by priority={}): {}",
-                n.saturating_sub(dropped),
-                dropped,
-                e
-            );
-            // DD-17：回退后数据仍在内存，降级态必须可见。
-            let depth = buf.len();
-            drop(buf);
-            sync_degraded_metrics(&self.metrics, depth, true);
-            return Err(GatewayError::Queue(format!(
-                "flush fallback send failed ({} points restored to buffer): {}",
-                n, e
-            )));
         }
         // DD-17：flush 成功 → 缓冲已清空，降级态归零。
         sync_degraded_metrics(&self.metrics, 0, false);
@@ -514,7 +529,7 @@ impl DataQueue {
     /// 写失败时按与 `flush_fallback` 相同的语义把数据点推回缓冲头部，
     /// 保证「冲刷失败 ≠ 丢数据」。
     pub fn flush_fallback_sync(&self) -> GatewayResult<usize> {
-        let items: Vec<DataPoint> = {
+        let items: Vec<BufferedPoint> = {
             let mut buf = self.fallback_buffer.lock();
             if buf.is_empty() {
                 return Ok(0);
@@ -522,8 +537,25 @@ impl DataQueue {
             buf.drain(..).collect()
         };
         let n = items.len();
-        match self.storage.enqueue_batch(&items) {
-            Ok(inserted) => {
+        let backup = items.clone();
+        let mut inserted = 0usize;
+        let mut failure = None;
+        for (points, history_only) in group_by_mode(items) {
+            let res = if history_only {
+                self.storage.enqueue_history_batch(&points)
+            } else {
+                self.storage.enqueue_batch(&points)
+            };
+            match res {
+                Ok(k) => inserted += k,
+                Err(e) => {
+                    failure = Some(e);
+                    break;
+                }
+            }
+        }
+        match failure {
+            None => {
                 if inserted < n {
                     // 部分坏点被跳过（逐行 INSERT 失败）——与普通入队路径同一语义。
                     tracing::warn!(
@@ -536,11 +568,11 @@ impl DataQueue {
                 sync_degraded_metrics(&self.metrics, 0, false);
                 Ok(inserted)
             }
-            Err(e) => {
+            Some(e) => {
                 let mut buf = self.fallback_buffer.lock();
                 let mut no_bounce = 0u32; // 哨兵：flush 自身不消耗反弹计数
                 let (_retained, dropped) =
-                    push_into_fallback(&mut buf, FALLBACK_CAPACITY, items, &mut no_bounce);
+                    push_into_fallback(&mut buf, FALLBACK_CAPACITY, backup, &mut no_bounce);
                 if dropped > 0 {
                     self.metrics
                         .lock()
@@ -660,6 +692,17 @@ impl DataQueue {
         rx.await.unwrap_or(0)
     }
 
+    /// 队列表总行数（待投递 + 已送达待回收 + 仅本地历史行）。
+    ///
+    /// 容量压力判定用该值（`queue.max_rows` 限制总行数）；`len()` 只反映待投递积压。
+    pub async fn total_len(&self) -> usize {
+        let (reply, rx) = oneshot::channel();
+        if self.tx.send(QueueCommand::TotalLen(reply)).await.is_err() {
+            return 0;
+        }
+        rx.await.unwrap_or(0)
+    }
+
     /// P0-3：启动「队列健康 → 告警」联动后台任务（**无论有没有北向消费者都启动**）。
     ///
     /// 旧实现有两个致命缺陷（对应测试报告 P0-3「14.9 万条积压零告警，告警链路
@@ -677,8 +720,8 @@ impl DataQueue {
     /// 消费者」探针（见 [`NorthConsumerProbe`]）。每轮采样都重新求值，
     /// 因此运行期启停消费者（模拟消费者）后告警口径立即跟随变化。
     pub fn spawn_backlog_alarm_monitor(self: &Arc<Self>, has_north_consumer: NorthConsumerProbe) {
-        // 与 enqueue 的 unsent_overflow 降级门控共用同一探针：
-        // 同一队列长度/同一消费者状态在「入队降级」与「积压告警」之间口径一致。
+        // 与 enqueue 的投递模式判定共用同一探针：
+        // 同一消费者状态在「是否待补传」与「积压告警」之间口径一致。
         self.set_north_consumer_probe(has_north_consumer.clone());
         let queue = self.clone();
         crate::engine::supervision::spawn_supervised("queue_backlog_alarm", move || {
@@ -717,9 +760,15 @@ impl DataQueue {
                         );
                     }
                     let len = queue.len().await;
+                    let total_rows = queue.total_len().await;
                     // 运行期求值：消费者可随时启停，判定必须每轮刷新
                     let has_consumer = has_north_consumer();
-                    let now = queue_health(len as i64, max_rows, has_consumer);
+                    let now = queue_health_with_total(
+                        len as i64,
+                        total_rows as i64,
+                        max_rows,
+                        has_consumer,
+                    );
                     let Some(now) = backlog_alarm_edge(last, now) else {
                         continue;
                     };
@@ -740,23 +789,23 @@ impl DataQueue {
                             len, BACKLOG_WARN_ROWS
                         ),
                         QueueHealth::Backlog => format!(
-                            "队列存量 {} 条（≥ {} 预警阈值）：未配置北向消费者，队列作为本地历史库按 30 天保留",
-                            len, BACKLOG_WARN_ROWS
+                            "队列存量 {} 条（待投递 {} 条，≥ {} 预警阈值）：未配置北向消费者，队列作为本地历史库按 30 天保留",
+                            total_rows, len, BACKLOG_WARN_ROWS
                         ),
                         QueueHealth::Backpressure => format!(
                             "队列积压 {} 条，超过背压阈值 {} 条（北向通道不可达或处理不足）",
                             len, BACKPRESSURE_ROWS
                         ),
                         _ => format!(
-                            "队列 {} 条，已逼近硬上限 {} 条：存储层开始淘汰最旧数据，请检查上行或降低采集频率",
-                            len,
-                            max_rows
+                            "队列表 {} 条，已逼近硬上限 {} 条：存储层开始淘汰最旧数据，请检查上行或降低采集频率",
+                            total_rows, max_rows
                         ),
                     };
                     tracing::warn!(
-                        "queue health degraded: level={} len={} has_consumer={} msg={}",
+                        "queue health degraded: level={} len={} total={} has_consumer={} msg={}",
                         now.label(),
                         len,
+                        total_rows,
                         has_consumer,
                         message
                     );

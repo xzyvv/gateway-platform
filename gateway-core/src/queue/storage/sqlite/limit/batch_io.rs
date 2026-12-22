@@ -15,12 +15,13 @@ use super::AckOutcome;
 
 pub(super) const INSERT_CHUNK_SIZE: usize = 50;
 
-/// 批次 C：`data_queue` 批量 INSERT 每行的列数。
-/// 末尾一列为 `value_text`（枚举文本标签，可空 → NULL）。
-pub(super) const INSERT_COLS_PER_ROW: usize = 11;
+/// `data_queue` 批量 INSERT 每行的列数。
+/// 末尾三列为 `delivered`（history_only 时同步置 1，确保历史行不计入待投递深度）、
+/// `history_only`（仅本地历史，不参与补传）与 `value_text`（枚举文本标签，可空 → NULL）。
+pub(super) const INSERT_COLS_PER_ROW: usize = 13;
 
-/// 单行占位符（11 列，与 INSERT_COLS_PER_ROW 对应）。
-const ROW_PLACEHOLDERS: &str = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+/// 单行占位符（13 列，与 INSERT_COLS_PER_ROW 对应）。
+const ROW_PLACEHOLDERS: &str = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
 /// 是否为「库级 / IO 级」致命错误：这类错误与具体数据行无关，不能当坏点跳过。
 ///
@@ -64,7 +65,7 @@ pub(super) fn insert_sql_for_rows(rows: usize) -> &'static str {
         // 投递路径各写一次）在存储层被静默跳过，不当作错误——避免触发逐行回退
         // 的 warn 风暴。冲突目标必须与唯一索引完全一致，否则 SQLite 直接报错
         // （索引缺失会在启动初始化阶段暴露，不会运行期才发现）。
-        const PREFIX: &str = "INSERT INTO data_queue (point_id, device_id, value, raw_value, raw_type, quality, quality_reason, timestamp, source_ts, stale_count, value_text) VALUES ";
+        const PREFIX: &str = "INSERT INTO data_queue (point_id, device_id, value, raw_value, raw_type, quality, quality_reason, timestamp, source_ts, stale_count, delivered, history_only, value_text) VALUES ";
         let mut cache: Vec<Box<str>> = Vec::with_capacity(INSERT_CHUNK_SIZE + 1);
         // 下标 0 表示 0 行，不会被使用
         cache.push(Box::from(""));
@@ -94,6 +95,7 @@ impl SqliteStorage {
     pub(in crate::queue::storage::sqlite) fn enqueue_batch(
         conn: &mut Connection,
         points: &[DataPoint],
+        history_only: bool,
     ) -> rusqlite::Result<usize> {
         // r30c-QL6 (优化)：空 batch 早返，跳过 BEGIN TRANSACTION。
         // 原实现会无意义开一个空事务再 commit，浪费 2 次 fsync（synchronous=FULL），
@@ -113,7 +115,7 @@ impl SqliteStorage {
             // Bug 162: 每行必须使用独立的匿名占位符 `?`（按位置绑定），旧实现每行都写
             // `(?1..?10)`，多行时所有行复用同一组编号，SQLite 只认 10 个参数 → 参数数
             // 不符，`tx.execute` 恒失败并回退逐行插入，队列吞吐大幅下降。
-            // 批次 C：列数由 10 增至 11（末尾追加 value_text，枚举文本标签）。
+            // 列数 13（尾部追加 delivered / history_only / value_text）。
             // 占位符串按行数预拼接（见 insert_sql_for_rows），此处不再逐行生成字符串。
             let sql = insert_sql_for_rows(chunk.len());
 
@@ -139,6 +141,11 @@ impl SqliteStorage {
                 param_values.push(&p.timestamp);
                 param_values.push(&p.source_ts);
                 param_values.push(&p.stale_count);
+                // 仅本地历史行同时置 delivered=1：不进入待投递深度/unsent 统计，
+                // 但历史查询照常可见，retention 按 delivered=1 回收。
+                param_values.push(&history_only);
+                // 仅本地历史标记（true = 无北向消费者时采集，后续启用 MQTT 也不补传）
+                param_values.push(&history_only);
                 // 批次 C：枚举文本标签（None → NULL，表示该点无枚举标签）
                 param_values.push(&p.value_text);
             }
@@ -161,8 +168,8 @@ impl SqliteStorage {
                     // P2-1：冲突子句必须与批量语句保持一致，否则逐行回退路径会把
                     // 重复行当成错误计入 failed。
                     let mut stmt = tx.prepare_cached(
-                        "INSERT INTO data_queue (point_id, device_id, value, raw_value, raw_type, quality, quality_reason, timestamp, source_ts, stale_count, value_text)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+                        "INSERT INTO data_queue (point_id, device_id, value, raw_value, raw_type, quality, quality_reason, timestamp, source_ts, stale_count, delivered, history_only, value_text)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
                          ON CONFLICT(point_id, timestamp) DO NOTHING",
                     )?;
                     for (i, p) in chunk.iter().enumerate() {
@@ -223,8 +230,8 @@ impl SqliteStorage {
                 // 行仍然满足 `in_flight = 0`，只按 in_flight 过滤会把它们反复选回来重发
                 // → 重复上报/重复计费，直到 retention 才删。delivered=1 的行只等回收。
                 "SELECT id, point_id, device_id, value, raw_value, raw_type, quality, quality_reason, timestamp, source_ts, stale_count, value_text
-                 FROM data_queue
-                 WHERE in_flight = 0 AND delivered = 0
+                 FROM data_queue INDEXED BY idx_queue_pending
+                 WHERE in_flight = 0 AND delivered = 0 AND history_only = 0
                  ORDER BY id ASC LIMIT ?1",
             )?;
             let rows = stmt.query_map(params![limit as i64], |row| {
@@ -298,7 +305,7 @@ impl SqliteStorage {
                 // 不按 `source_ts`——迟到的旧样本不应覆盖后写入的新值。
                 "WITH latest AS (
                      SELECT MAX(id) AS id FROM data_queue
-                     WHERE in_flight = 0 AND delivered = 0 AND id <= ?2
+                     WHERE in_flight = 0 AND delivered = 0 AND history_only = 0 AND id <= ?2
                      GROUP BY device_id, point_id
                  )
                  SELECT id, point_id, device_id, value, raw_value, raw_type, quality, quality_reason, timestamp, source_ts, stale_count, value_text
@@ -372,10 +379,10 @@ impl SqliteStorage {
         let tx = conn.transaction()?;
         let superseded = tx.execute(
             "UPDATE data_queue SET delivered = 1
-             WHERE delivered = 0 AND in_flight = 0
+             WHERE delivered = 0 AND in_flight = 0 AND history_only = 0
                AND id NOT IN (
                    SELECT MAX(id) FROM data_queue
-                   WHERE delivered = 0
+                   WHERE delivered = 0 AND history_only = 0
                    GROUP BY device_id, point_id
                )",
             [],

@@ -15,10 +15,11 @@ use super::QueueStorage;
 
 use crate::queue::core::QueuedItem;
 
-/// 内存中的队列项（带 in_flight 标记）
+/// 内存中的队列项（带 in_flight / 仅本地历史标记）
 struct MemoryItem {
     item: QueuedItem,
     in_flight: bool,
+    history_only: bool,
 }
 
 /// 纯内存队列存储后端
@@ -34,6 +35,24 @@ impl MemoryStorage {
             next_id: AtomicI64::new(1),
         }
     }
+
+    fn push_points(&self, points: &[DataPoint], history_only: bool) -> usize {
+        if points.is_empty() {
+            return 0;
+        }
+        let mut items = self.items.lock();
+        for dp in points {
+            let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+            let mut qi = QueuedItem::from_datapoint(dp);
+            qi.id = id;
+            items.push_back(MemoryItem {
+                item: qi,
+                in_flight: false,
+                history_only,
+            });
+        }
+        points.len()
+    }
 }
 
 impl Default for MemoryStorage {
@@ -44,20 +63,11 @@ impl Default for MemoryStorage {
 
 impl QueueStorage for MemoryStorage {
     fn enqueue_batch(&self, points: &[DataPoint]) -> GatewayResult<usize> {
-        if points.is_empty() {
-            return Ok(0);
-        }
-        let mut items = self.items.lock();
-        for dp in points {
-            let id = self.next_id.fetch_add(1, Ordering::Relaxed);
-            let mut qi = QueuedItem::from_datapoint(dp);
-            qi.id = id;
-            items.push_back(MemoryItem {
-                item: qi,
-                in_flight: false,
-            });
-        }
-        Ok(points.len())
+        Ok(self.push_points(points, false))
+    }
+
+    fn enqueue_history_batch(&self, points: &[DataPoint]) -> GatewayResult<usize> {
+        Ok(self.push_points(points, true))
     }
 
     fn dequeue_batch(&self, limit: usize) -> GatewayResult<Vec<QueuedItem>> {
@@ -67,7 +77,7 @@ impl QueueStorage for MemoryStorage {
             if result.len() >= limit {
                 break;
             }
-            if !mi.in_flight {
+            if !mi.in_flight && !mi.history_only {
                 mi.in_flight = true;
                 result.push(mi.item.clone());
             }
@@ -106,6 +116,14 @@ impl QueueStorage for MemoryStorage {
     }
 
     fn len(&self) -> usize {
+        self.items
+            .lock()
+            .iter()
+            .filter(|mi| !mi.history_only)
+            .count()
+    }
+
+    fn total_len(&self) -> usize {
         self.items.lock().len()
     }
 

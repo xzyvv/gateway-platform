@@ -67,11 +67,21 @@ impl SnapshotCollapse {
 ///
 /// 实现方负责内部同步（Mutex / 原子操作），调用方无需额外加锁。
 pub trait QueueStorage: Send + Sync {
-    /// 批量入队
+    /// 批量入队（待投递：存在北向消费者时使用，断网恢复后会被补传）
     ///
     /// 内部包含 stale in_flight 清理 + 队列深度限制（enforce_queue_limit）。
     /// 返回入队数量。
     fn enqueue_batch(&self, points: &[DataPoint]) -> GatewayResult<usize>;
+
+    /// 批量入队为「仅本地历史」记录（无北向消费者时使用）。
+    ///
+    /// 与 [`QueueStorage::enqueue_batch`] 的唯一区别：行标记 `history_only`，
+    /// 保留历史查询与容量/时间清理语义，但永远不会被 `dequeue_batch` /
+    /// `dequeue_snapshot_batch` 选中——后续启用 MQTT 也不会把启用前的历史补传。
+    /// 默认退化同 `enqueue_batch`（无持久化投递语义的后端，如测试桩）。
+    fn enqueue_history_batch(&self, points: &[DataPoint]) -> GatewayResult<usize> {
+        self.enqueue_batch(points)
+    }
 
     /// 批量出队（标记 in_flight），按 id 升序返回。
     fn dequeue_batch(&self, limit: usize) -> GatewayResult<Vec<QueuedItem>>;
@@ -104,8 +114,18 @@ pub trait QueueStorage: Send + Sync {
     /// 返回释放数量。
     fn cleanup_stale_in_flight(&self, cutoff_ts: i64) -> GatewayResult<usize>;
 
-    /// 当前队列深度（含 in_flight）。
+    /// 当前**待投递**队列深度（`delivered=0` 且非 `history_only`，含 in_flight）。
+    ///
+    /// 仅本地历史行（`history_only=1`，插入即 `delivered=1`）不计入该值：
+    /// 启用 MQTT 后旧历史不会伪装成待上传积压触发背压。
     fn len(&self) -> usize;
+
+    /// 队列表总行数（含待投递、已送达待回收、仅本地历史行）。
+    ///
+    /// 用于容量压力判定（`queue.max_rows` 限制的是总行数），默认退化同 [`Self::len`]。
+    fn total_len(&self) -> usize {
+        self.len()
+    }
 
     /// 队列是否为空（默认按 len 判断；实现方可按语义覆写）。
     fn is_empty(&self) -> bool {
@@ -205,8 +225,7 @@ pub trait QueueStorage: Send + Sync {
     /// 存储后端名称（"sqlite" / "memory"），用于日志区分。
     fn name(&self) -> &str;
 
-    /// #20-2026：未送达行超限信号。被 `DataQueue::enqueue` 入口在每次
-    /// 入队时实时读取，决定是否走 fallback 缓冲（与 `disk_ok=false` 同等路径）。
+    /// #20-2026：未送达行超限诊断信号（仅用于日志/告警，不再驱动入队降级）。
     /// 默认 false（内存后端无此概念）。SQLite 后端在 `enforce_queue_limit`
     /// 检测到 unsent/total >= `UNSENT_OVERFLOW_RATIO` 时置 true。
     fn unsent_overflow(&self) -> bool {

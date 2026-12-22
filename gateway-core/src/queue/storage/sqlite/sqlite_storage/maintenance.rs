@@ -88,7 +88,7 @@ impl SqliteStorage {
         // 6. 每次：cleanup_old_records（保留天数换算小时）+ WAL 大小监控
         let mut guard = self.conn.lock();
         let max_age_hours = self.storage_retention_days.lock().map(|d| d as u64 * 24);
-        Self::cleanup_old_records(&mut guard, max_age_hours, &self.depth, &self.rows_total);
+        Self::cleanup_old_records(&mut guard, max_age_hours, &self.rows_total);
         // Bug 184 (N05): 注入 metrics，让 WAL 监控能累计 `wal_size_warn_total` 指标
         // （50MB 早期预警 + 100MB 硬告警都使用同一计数器）。
         check_wal_size(&mut guard, &self.wal_path, Some(&self.metrics));
@@ -133,7 +133,7 @@ impl SqliteStorage {
                 .swap(report.unsent_overflow, Ordering::Relaxed);
             if report.unsent_overflow && !prev {
                 tracing::error!(
-                    "maintenance: unsent overflow detected, total={} unsent={} ratio={:.2}; DataQueue enqueue will route to fallback",
+                    "maintenance: unsent overflow detected (diagnostic only, rows kept for backfill), total={} unsent={} ratio={:.2}",
                     report.total, report.unsent, report.ratio
                 );
             } else if !report.unsent_overflow && prev {

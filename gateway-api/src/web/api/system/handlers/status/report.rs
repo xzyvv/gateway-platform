@@ -5,7 +5,8 @@
 use super::super::*;
 use super::components::collect_components;
 use crate::web::services::{
-    capacity_pressure_rows, queue_health, QueueHealth, BACKLOG_WARN_ROWS, BACKPRESSURE_ROWS,
+    capacity_pressure_rows, queue_health_with_total, QueueHealth, BACKLOG_WARN_ROWS,
+    BACKPRESSURE_ROWS,
 };
 use gateway_core::engine::monitor::health::{
     DiskLevel, DISK_BLOCKING_THRESHOLD_PCT, DISK_CRITICAL_THRESHOLD_PCT, DISK_WARN_THRESHOLD_PCT,
@@ -46,6 +47,8 @@ pub(crate) struct HealthProblemInput<'a> {
     /// 却同样会 dequeue → ack 队列，队列存量是「积压」而非「本地历史存量」。
     pub has_north_consumer: bool,
     pub queue_len: usize,
+    /// 队列表总行数（含已送达 / 仅本地历史行；容量压力判定用）。
+    pub queue_total_rows: usize,
     /// 当前生效的队列表行数硬上限（配置项 `queue.max_rows`）。
     pub max_queue_rows: i64,
     pub buses: &'a [BusHealth],
@@ -129,8 +132,9 @@ pub(crate) fn build_health_problems(input: &HealthProblemInput<'_>) -> Vec<serde
     // 判定用 `has_north_consumer`（MQTT publish 循环 或 内置模拟消费者），
     // 不是 `mqtt_configured`：只有 MQTT 时两者等价，但模拟消费者没有 MQTT
     // 客户端，用后者会把「有消费者在消费」误判成「本地历史存量」。
-    match queue_health(
+    match queue_health_with_total(
         input.queue_len as i64,
+        input.queue_total_rows as i64,
         input.max_queue_rows,
         input.has_north_consumer,
     ) {
@@ -140,7 +144,7 @@ pub(crate) fn build_health_problems(input: &HealthProblemInput<'_>) -> Vec<serde
                 "QUEUE_CAPACITY_PRESSURE",
                 format!(
                     "队列表 {} 条，已逼近硬上限 {} 条：存储层开始淘汰最旧数据",
-                    input.queue_len,
+                    input.queue_total_rows,
                     capacity_pressure_rows(input.max_queue_rows)
                 ),
                 "确认上行通道是否长期停滞；如属正常本地历史存量，请延长采集周期或归档后降低采集频率",
@@ -341,6 +345,7 @@ pub(crate) async fn get_health_report(State(state): State<Arc<AppState>>) -> imp
         mqtt_connected: snap.mqtt_connected,
         has_north_consumer: snap.has_north_consumer,
         queue_len: snap.queue_len,
+        queue_total_rows: snap.queue_total_rows,
         max_queue_rows: snap.max_queue_rows,
         buses: &buses,
         disk_level: snap.disk_level,

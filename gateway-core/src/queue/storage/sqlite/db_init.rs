@@ -173,6 +173,7 @@ pub(super) fn init_queue_db(
                 in_flight INTEGER NOT NULL DEFAULT 0,
                 dequeued_at INTEGER NOT NULL DEFAULT 0,
                 delivered INTEGER NOT NULL DEFAULT 0,
+                history_only INTEGER NOT NULL DEFAULT 0,
                 value_text TEXT
             )",
         [],
@@ -200,13 +201,13 @@ pub(super) fn init_queue_db(
 
     // P3: 启动时校准内存队列深度计数器（一次性 COUNT，之后纯内存维护）。
     //
-    // 必须只统计 `delivered = 0` 的行：运行时 depth 的增减就是
-    // 「enqueue_batch 加 inserted / ack_batch 减 ids_len」，语义恒等于
-    // 「尚未送达（含 in_flight=1）的行数」。P0-3 之后 ack 不再删行，而是置
-    // delivered=1 并保留到 retention 回收；若此处按 COUNT(*) 记账，重启后 depth
-    // 会把已 ack 的行重新算进来 → 长期虚高且不可自愈（retention 删行不扣 depth）：
-    // 指标失真、drain_and_wait 可能永不返回、enforce_queue_limit 误删仍在
-    // 保留期内的历史行。
+    // 必须只统计「待投递」行（`delivered = 0 AND history_only = 0`）：运行时 depth
+    // 的增减就是「enqueue_batch 加 inserted(仅待投递) / ack_batch 减 ids_len」，
+    // 语义恒等于「尚未送达（含 in_flight=1）的行数」。ack 不删行而是置
+    // delivered=1；仅本地历史行插入即 delivered=1、同样不计入待投递深度。
+    // 若此处按 COUNT(*) 记账，重启后 depth 会把已送达/历史行重新算进来 →
+    // 长期虚高且不可自愈：指标失真、drain_and_wait 可能永不返回、
+    // enforce_queue_limit 误删仍在保留期内的历史行。
     //
     // P1-2：同一次扫描顺带取**全表行数**，作为 `rows_total` 计数器的初值。
     // 之后容量判定全部走内存计数器（`total > max_rows` 才算超限），入队热路径
@@ -247,6 +248,26 @@ pub(super) fn init_queue_db(
     )
     .map_err(|e| GatewayError::Queue(format!("create evict index failed: {}", e)))?;
 
+    // P1：待投递出队专用部分索引。
+    // dequeue 语句是 `WHERE in_flight=0 AND delivered=0 AND history_only=0 ORDER BY id ASC LIMIT n`；
+    // 部分索引只收录待投递行且按 id 有序，避免在存在大量历史/已送达行时对候选集排序或扫表。
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_queue_pending ON data_queue(id) \
+         WHERE in_flight = 0 AND delivered = 0 AND history_only = 0",
+        [],
+    )
+    .map_err(|e| GatewayError::Queue(format!("create pending index failed: {}", e)))?;
+
+    // P1：retention 清理专用部分索引。
+    // cleanup_old_records 只回收 `in_flight=0 AND delivered=1 AND timestamp < cutoff` 的行，
+    // 部分索引按 id 有序收录已送达行，满足 `ORDER BY id LIMIT 1000` 的分批清理，避免扫全表。
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_queue_retention ON data_queue(id) \
+         WHERE in_flight = 0 AND delivered = 1",
+        [],
+    )
+    .map_err(|e| GatewayError::Queue(format!("create retention index failed: {}", e)))?;
+
     // snapshot 上报模式的折叠索引：按 (device_id, point_id) 分组取 MAX(id)，
     // 再把非最新行标记 delivered。部分索引只覆盖未送达行，体积远小于全表索引；
     // stream 模式下不会被使用，仅带来少量写入开销。
@@ -259,7 +280,7 @@ pub(super) fn init_queue_db(
     // 计数器校准放在建索引与去重**之后**：去重会删行，先算会导致终值虚高。
     let (initial_total, initial_unsent): (i64, i64) = conn
         .query_row(
-            "SELECT COUNT(*), COALESCE(SUM(delivered = 0), 0) FROM data_queue",
+            "SELECT COUNT(*), COALESCE(SUM(delivered = 0 AND history_only = 0), 0) FROM data_queue",
             [],
             |row| Ok((row.get(0)?, row.get(1)?)),
         )

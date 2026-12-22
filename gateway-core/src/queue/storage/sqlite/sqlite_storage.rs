@@ -37,7 +37,7 @@ pub struct SqliteStorage {
     conn: Arc<parking_lot::Mutex<Connection>>,
     /// 只读连接池（WAL 模式下并发查询不阻塞写）
     read_pool: Arc<ReadPool>,
-    /// 队列深度计数器（内存缓存，避免每次 COUNT(*)）
+    /// 待投递队列深度计数器（delivered=0 且非 history_only 的行数；避免每次 COUNT(*)）
     depth: Arc<AtomicI64>,
     /// 队列表**全表行数**（含 delivered=1 的待回收历史行）。
     ///
@@ -193,7 +193,8 @@ impl SqliteStorage {
 
     /// 「未送达且非在途」行数的 O(1) 估算（P1-2）。
     ///
-    /// `depth` = delivered=0 行数（含在途），`in_flight` = 在途行数。
+    /// `depth` = 待投递行数（delivered=0 且 history_only=0，含在途），
+    /// `in_flight` = 在途行数。
     /// `ack_batch` 的两条 UPDATE 之间存在极短窗口，可能让在途行短暂处于
     /// `delivered=1`，此时估算值**略小于**真实未送达数——偏向「不触发
     /// unsent_overflow」（保守方向），且该值只用于诊断比例，不参与淘汰目标
@@ -220,7 +221,7 @@ impl SqliteStorage {
         let prev = self.unsent_overflow.swap(overflow, Ordering::Relaxed);
         if overflow && !prev {
             tracing::error!(
-                "unsent overflow: total={} unsent={} ratio={:.2} >= {:.2} threshold; DataQueue enqueue will route to fallback",
+                "unsent overflow (diagnostic only, rows stay in queue for backfill): total={} unsent={} ratio={:.2} >= {:.2} threshold",
                 total,
                 unsent,
                 ratio,
@@ -261,8 +262,10 @@ impl SqliteStorage {
     }
 }
 
-impl QueueStorage for SqliteStorage {
-    fn enqueue_batch(&self, points: &[DataPoint]) -> GatewayResult<usize> {
+impl SqliteStorage {
+    /// 入队实现（带投递模式）：`history_only = true` 的行只作本地历史，
+    /// 永远不会被 `dequeue_batch` / `dequeue_snapshot_batch` 选中。
+    fn enqueue_batch_mode(&self, points: &[DataPoint], history_only: bool) -> GatewayResult<usize> {
         if points.is_empty() {
             return Ok(0);
         }
@@ -277,9 +280,13 @@ impl QueueStorage for SqliteStorage {
         let conn = &mut *guard;
         self.cleanup_stale_in_flight_locked(conn, cutoff);
         // C4: 按实际插入行数累加 depth，避免坏点/重复点被跳过后计数虚高
-        let inserted = Self::enqueue_batch(conn, points)?;
+        let inserted = Self::enqueue_batch(conn, points, history_only)?;
         if inserted > 0 {
-            self.depth.fetch_add(inserted as i64, Ordering::Relaxed);
+            // depth 只统计待投递行（delivered=0 且非 history_only）；仅本地历史行
+            // 插入时直接以 delivered=1 落库，不进入待投递深度、不会误触发背压。
+            if !history_only {
+                self.depth.fetch_add(inserted as i64, Ordering::Relaxed);
+            }
             self.rows_total
                 .fetch_add(inserted as i64, Ordering::Relaxed);
         }
@@ -288,7 +295,7 @@ impl QueueStorage for SqliteStorage {
         //
         // - 诊断（未送达占比）用 O(1) 内存计数器计算，**每次入队都做**，代价是
         //   两次原子读 + 一次布尔写——没有 DB 往返，不需要降频，也就不存在
-        //   「标志滞后几批」的问题。
+        //   「标志滞后几批」的问题。该标志仅为诊断口径，不再驱动入队降级。
         // - 淘汰是唯一需要写库的动作，**只在真的超限且过了冷却期时**才开事务。
         //   旧实现每次入队都 `BEGIN → COUNT(*) → COUNT(*) → COMMIT`，
         //   队列 10^6 行时单次入队扫两遍全表；现在未超限时零 DB 开销。
@@ -300,7 +307,7 @@ impl QueueStorage for SqliteStorage {
         //
         // 旧实现只要 `rows_total > max_rows` 就每批入队都 trim 一次。1M 行的表
         // 单轮 trim 成本随删除行数线性上涨，写锁被长时间占住，采集/enqueue 侧
-        // 请求排队 → 采集 p99 直接飙升（CI 实测削 10 万行时 s8000 p99 496ms）。
+        // 请求排队 → 采集 p99 直接飙升（CI 实测削 10 万行时 p99 496ms）。
         // 现在：距上次 trim 不足 `TRIM_COOLDOWN_MS` 先不动手；动手时一次最多删
         // `max(2000, 2×本批插入量)` 行，削到 `max_rows` 的 90% 水位则分多轮完成。
         let now_ms = DataPoint::now();
@@ -342,6 +349,16 @@ impl QueueStorage for SqliteStorage {
         }
         update_queue_depth_metric(&self.depth, &self.metrics);
         Ok(inserted)
+    }
+}
+
+impl QueueStorage for SqliteStorage {
+    fn enqueue_batch(&self, points: &[DataPoint]) -> GatewayResult<usize> {
+        self.enqueue_batch_mode(points, false)
+    }
+
+    fn enqueue_history_batch(&self, points: &[DataPoint]) -> GatewayResult<usize> {
+        self.enqueue_batch_mode(points, true)
     }
 
     fn dequeue_batch(&self, limit: usize) -> GatewayResult<Vec<QueuedItem>> {
@@ -443,6 +460,10 @@ impl QueueStorage for SqliteStorage {
 
     fn len(&self) -> usize {
         self.depth.load(Ordering::Relaxed).max(0) as usize
+    }
+
+    fn total_len(&self) -> usize {
+        self.rows_total.load(Ordering::Relaxed).max(0) as usize
     }
 
     fn in_flight_count(&self) -> i64 {

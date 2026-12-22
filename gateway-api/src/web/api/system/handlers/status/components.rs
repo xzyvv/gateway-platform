@@ -3,7 +3,7 @@
 //! 从 `status.rs` 拆出（C24 行数预算），行为不变。
 
 use super::super::*;
-use crate::web::services::queue_health;
+use crate::web::services::queue_health_with_total;
 use gateway_core::engine::monitor::health::DiskLevel;
 
 /// 组件健康快照（`/health/ready` 与 `/api/health/report` 共用）
@@ -13,6 +13,8 @@ use gateway_core::engine::monitor::health::DiskLevel;
 pub(crate) struct ComponentSnapshot {
     pub components: std::collections::BTreeMap<&'static str, &'static str>,
     pub queue_len: usize,
+    /// 队列表总行数（含已送达 / 仅本地历史行；容量压力判定用）。
+    pub queue_total_rows: usize,
     /// 当前生效的队列表行数硬上限（配置项 `queue.max_rows`，运行期现取）。
     pub max_queue_rows: i64,
     /// 是否注入了 MQTT 客户端（= 配置里启用了 MQTT）
@@ -70,10 +72,16 @@ pub(crate) async fn collect_components(state: &Arc<AppState>) -> ComponentSnapsh
     // 不能用 `mqtt_configured` 代替：内置模拟消费者没有 MQTT 客户端，
     // 但它照样消费队列。
     let queue_len = state.south.queue.len().await;
+    let queue_total_rows = state.south.queue.total_len().await;
     let has_north_consumer = state.north.has_north_consumer();
     // 行数上限是配置项，运行期现取：改配置后水位判定立即跟着走
     let max_queue_rows = state.config.config.load().max_queue_rows();
-    let queue_health = queue_health(queue_len as i64, max_queue_rows, has_north_consumer);
+    let queue_health = queue_health_with_total(
+        queue_len as i64,
+        queue_total_rows as i64,
+        max_queue_rows,
+        has_north_consumer,
+    );
     components.insert("queue", queue_health.label());
 
     // P9：存储组件（磁盘压力）。磁盘剩余空间低于阈值时网关会**阻断入队**、
@@ -111,6 +119,7 @@ pub(crate) async fn collect_components(state: &Arc<AppState>) -> ComponentSnapsh
     ComponentSnapshot {
         components,
         queue_len,
+        queue_total_rows,
         max_queue_rows,
         mqtt_configured,
         mqtt_connected,

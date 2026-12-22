@@ -9,6 +9,63 @@
 use super::*;
 use crate::queue::storage::QueueStorage;
 
+/// P1 回归：待投递出队与 retention 清理必须命中各自的部分索引，
+/// 避免历史行/已送达行堆积后 dequeue 排序或 retention 清理退化为全表扫描。
+#[test]
+fn pending_and_retention_partial_indexes_exist_and_are_used() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let db_path = dir.path().join("queue.db");
+    let _storage = crate::queue::storage::SqliteStorage::new(
+        db_path.to_str().expect("db path utf8"),
+        Arc::new(Metrics::new()),
+    )
+    .expect("init storage");
+
+    let conn = inspect_conn(&db_path);
+    let mut index_names: Vec<String> = conn
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'data_queue'")
+        .expect("prepare index query")
+        .query_map([], |r| r.get(0))
+        .expect("query indexes")
+        .collect::<rusqlite::Result<Vec<String>>>()
+        .expect("collect indexes");
+    index_names.sort();
+    for expected in ["idx_queue_pending", "idx_queue_retention"] {
+        assert!(
+            index_names.iter().any(|n| n == expected),
+            "缺少部分索引 {expected}，实际索引: {index_names:?}"
+        );
+    }
+
+    let plan_for = |sql: &str| -> String {
+        let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
+        let details: Vec<String> = stmt
+            .query_map([], |r| r.get::<_, String>(3))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<String>>>()
+            .unwrap();
+        details.join(" | ")
+    };
+    let pending_plan = plan_for(
+        "SELECT id FROM data_queue INDEXED BY idx_queue_pending \
+         WHERE in_flight = 0 AND delivered = 0 AND history_only = 0 \
+         ORDER BY id ASC LIMIT 500",
+    );
+    assert!(
+        pending_plan.contains("idx_queue_pending"),
+        "dequeue 查询应命中 idx_queue_pending，实际计划: {pending_plan}"
+    );
+    let retention_plan = plan_for(
+        "SELECT id FROM data_queue INDEXED BY idx_queue_retention \
+         WHERE in_flight = 0 AND delivered = 1 AND timestamp < 1 \
+         ORDER BY id LIMIT 1000",
+    );
+    assert!(
+        retention_plan.contains("idx_queue_retention"),
+        "retention 查询应命中 idx_queue_retention，实际计划: {retention_plan}"
+    );
+}
+
 /// 测试内直接查库：加密构建下必须先用 keyfile 里的密钥 `PRAGMA key`，
 /// 否则 SQLCipher 会把密文库当成损坏文件（与生产 `open_with_key` 同序）。
 fn inspect_conn(db_path: &Path) -> Connection {
@@ -152,7 +209,7 @@ const ANCIENT_SCHEMA: &str = "CREATE TABLE data_queue (
 )";
 
 #[cfg(not(feature = "encryption"))]
-const REQUIRED_COLUMNS: [&str; 8] = [
+const REQUIRED_COLUMNS: [&str; 9] = [
     "device_id",
     "quality_reason",
     "source_ts",
@@ -160,6 +217,7 @@ const REQUIRED_COLUMNS: [&str; 8] = [
     "in_flight",
     "dequeued_at",
     "delivered",
+    "history_only",
     "value_text",
 ];
 

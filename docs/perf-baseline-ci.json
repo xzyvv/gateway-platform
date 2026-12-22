@@ -77,44 +77,6 @@
       "rss_mb_per_hour": 279.9948946871604,
       "warnings": []
     },
-    "s8000": {
-      "cpu_count": 4,
-      "platform": "linux",
-      "samples": 36,
-      "points": 8000,
-      "slaves": 1,
-      "buses": 8,
-      "tcp_concurrent": 8,
-      "interval_ms": 1000,
-      "duration_min": 3.0,
-      "throughput_pts_per_sec": 7996.658544337659,
-      "round_sec": 1.000417856488909,
-      "period_capped": true,
-      "collect_total": 1440000.0,
-      "failures": 0.0,
-      "decode_errors": 0.0,
-      "queue_depth_peak": 34000.0,
-      "latency_ms": {
-        "p50": 74.983,
-        "p95": 97.498,
-        "p99": 99.5
-      },
-      "cpu_pct": {
-        "avg": 8.055205066815695,
-        "peak": 8.39643667762609
-      },
-      "sys_cpu_pct": {
-        "avg": 11.133315119598723,
-        "peak": 11.700000000000001
-      },
-      "rss_mb": {
-        "avg": 118.50987413194444,
-        "peak": 125.74609375
-      },
-      "rss_growth_mb": 17.5234375,
-      "rss_mb_per_hour": 151.4154324352257,
-      "warnings": []
-    },
     "soak2000": {
       "cpu_count": 4,
       "platform": "linux",
