@@ -126,6 +126,69 @@ fn session_persistence_roundtrip_hides_plaintext_sid() {
 }
 
 #[test]
+fn prune_expired_cleans_sessions_tickets_and_persisted_file() {
+    let dir = std::env::temp_dir().join(format!(
+        "gw-session-prune-test-{}-{}",
+        std::process::id(),
+        now_secs()
+    ));
+    let file = dir.join("sessions.json");
+    let store = SessionStore::with_persistence(file.clone(), SESSION_IDLE, SESSION_ABS);
+    let (_sid_active, active) = store.create(
+        "active1",
+        UserRole::Admin,
+        "gen-a",
+        SESSION_IDLE,
+        SESSION_ABS,
+    );
+    let (_sid_stale, stale) = store.create(
+        "stale1",
+        UserRole::Viewer,
+        "gen-s",
+        SESSION_IDLE,
+        SESSION_ABS,
+    );
+    // 把 stale1 会话置为已过期（空闲超时）
+    {
+        let mut g = store.inner.write();
+        for e in g.values_mut() {
+            if e.info.username == "stale1" {
+                e.last_seen = now_secs().saturating_sub(SESSION_IDLE.as_secs() + 1);
+            }
+        }
+    }
+    // 签发一个 ticket 后将其置为过期
+    let (_ticket, _) = store.issue_ticket(&active.username, active.role, &active.generation);
+    {
+        let mut g = store.tickets.write();
+        for t in g.values_mut() {
+            t.expires_at = now_secs().saturating_sub(1);
+        }
+    }
+    assert_eq!(store.len(), 2);
+    assert_eq!(store.ticket_len(), 1);
+    let removed = store.prune_expired(SESSION_IDLE, SESSION_ABS);
+    assert_eq!(removed, 1, "应只清理 1 个过期会话");
+    assert_eq!(store.len(), 1, "有效会话必须保留");
+    assert_eq!(store.ticket_len(), 0, "过期 ticket 必须清理");
+    assert_eq!(
+        store.inner.read().values().next().unwrap().info.username,
+        "active1"
+    );
+    let raw = std::fs::read_to_string(&file).expect("persist file");
+    assert!(raw.contains("active1"), "有效会话应仍在持久化文件中");
+    assert!(!raw.contains("stale1"), "过期会话应已从持久化文件裁剪");
+    let _ = stale;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&file).expect("meta").permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "sessions.json 权限应为 0600，实际 {mode:o}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn ws_ticket_is_single_use_and_expires() {
     let store = SessionStore::default();
     let (_, info) = store.create("admin", UserRole::Admin, "gen-1", SESSION_IDLE, SESSION_ABS);

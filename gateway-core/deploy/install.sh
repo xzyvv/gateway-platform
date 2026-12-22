@@ -30,15 +30,14 @@ detect_system_tz() {
 #
 # 路径解析以「本脚本所在目录」为基准，同时兼容两种布局：
 #   A. 发布包（build-release.sh 产物）：gatewayd / gateway.service /
-#      install.sh / verify-deploy.sh / deliver.sh / templates 全部同级
-#      （前端已整体删除，发布包不再带 ui-dist；显式传入 ui_dist_path 时仍会安装）
+#      install.sh / verify-deploy.sh / deliver.sh / templates / ui-dist 全部同级
 #   B. 仓库源码（gateway-core/deploy/）：二进制在 target/、
 #      service 与脚本同级、templates 在仓库根
 #
 # --no-start：只安装不启动（留给编排脚本或手工排障；默认安装后启动并等待健康检查）
 #
 # 前置：已用 build-release.sh 或手动构建出 gatewayd
-# 本脚本安装二进制 + systemd 服务（前端静态资源可选，缺失时 / 返回内置兜底页）
+# 本脚本安装二进制 + systemd 服务 + 前端静态资源（ui-dist 缺失时 / 返回内置兜底页）
 # ────────────────────────────────────────────────────────────
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -96,7 +95,8 @@ if [ -z "$BINARY" ]; then
 fi
 
 # ── 前端产物：参数优先，否则按包布局探测 ──
-# 前端源码已整体删除（准备从零重构），发布包不再带 ui-dist；探测不到就走内置兜底页。
+# 发布包由 build-release.sh 把 gateway-web 打成 ui-dist/（index.html + css/ + js/）；
+# 探测不到（如仓库源码直装未传 ui_dist_path）时走内置兜底页。
 if [ -z "$UI_DIST" ]; then
   for candidate in "$SCRIPT_DIR/ui-dist" "$SCRIPT_DIR/../ui-dist"; do
     if [ -d "$candidate" ] && [ -f "$candidate/index.html" ]; then
@@ -194,7 +194,7 @@ if [ -n "$UI_DIST" ] && [ -d "$UI_DIST" ] && [ -f "$UI_DIST/index.html" ]; then
     echo "  ✓ 前端已安装到 $UI_DIR (index.html + $(find "$UI_DIR" -type f | wc -l) 文件)"
 else
     echo "  ⚠ 未找到前端产物，网关将返回内置调试控制台 (WEB_UI_HTML fallback)"
-    echo "    生产部署应把 ui-dist（含 index.html）放在本脚本同级目录"
+    echo "    发布包由 deploy/build-release.sh 自动附带 ui-dist/，或显式传入 ui_dist_path"
 fi
 
 # 4.5 预加载 USB 串口驱动模块

@@ -366,16 +366,37 @@ pub async fn start_with_shutdown(
     })?;
 
     tracing::info!("web server listening on {}", addr);
+    // P3 运维收尾：周期清理过期会话/一次性 ticket，并同步裁剪 sessions.json
+    // （5 分钟一次；停机信号触发后任务退出，不阻止优雅停机）。
+    let cleanup_state = state.clone();
+    let cleanup_shutdown = shutdown.clone();
+    let cleanup_task = tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(std::time::Duration::from_secs(300));
+        ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        ticker.tick().await; // interval 首 tick 立即返回，跳过
+        loop {
+            tokio::select! {
+                _ = ticker.tick() => {
+                    let removed = cleanup_state.sessions.prune_with_state(&cleanup_state);
+                    if removed > 0 {
+                        tracing::info!("pruned {removed} expired web session(s)");
+                    }
+                }
+                _ = cleanup_shutdown.wait() => break,
+            }
+        }
+    });
     // P2: 注入 ConnectInfo，供限速中间件按客户端 IP 分桶（无此包装则拿不到来源 IP）。
     // r74-SD1：with_graceful_shutdown —— shutdown() 触发后停止接受新连接，
     // 待在飞请求处理完毕后 serve 返回 Ok(())，主循环随即正常退出（不触发 supervisor 重启）。
-    axum::serve(
+    let serve_result = axum::serve(
         listener,
         app.into_make_service_with_connect_info::<std::net::SocketAddr>(),
     )
     .with_graceful_shutdown(async move { shutdown.wait().await })
-    .await
-    .map_err(|e| {
+    .await;
+    cleanup_task.abort();
+    serve_result.map_err(|e| {
         gateway_core::engine::error::GatewayError::Io(format!("web server error: {}", e))
     })?;
     tracing::info!("web server stopped (graceful shutdown)");

@@ -3,7 +3,7 @@ set -euo pipefail
 
 # ────────────────────────────────────────────────────────────
 # 工业网关一键构建脚本
-# 产物：Rust gatewayd release（前端已整体删除，发布包不再带 ui-dist）
+# 产物：Rust gatewayd release + 原生工作台静态资源（gateway-web → ui-dist/）
 # 可选：交叉编译到 Linux ARM64 / ARMv7（在 x86 开发机上）
 # 用法：
 #   ./deploy/build-release.sh                    # 本地 host，默认标准版 SKU
@@ -250,7 +250,7 @@ if [ -n "$RUST_TARGET" ]; then
     # cross：容器自带目标 ABI 工具链（含 musl），ARM/ARMv7 交叉的首选。
     echo "  cross 交叉编译: $RUST_TARGET（宿主 $HOST_ARCH → 目标 $TARGET_ARCH）"
     cross build --release -p gatewayd --target "$RUST_TARGET" "${FEATURE_ARGS[@]}"
-  elif [[ "$OSTYPE" == "msys" || "$OSTYPE" == "win32" ]]; then
+  elif [[ "$OSTYPE" == cygwin || "$OSTYPE" == msys* || "$OSTYPE" == win32 ]]; then
     # Windows 上：尝试用 zig-cc（需要 zig 已安装），否则降级到仅提示
     if command -v zig &>/dev/null; then
       echo "  Windows + zig 交叉编译: $RUST_TARGET"
@@ -282,6 +282,11 @@ if [ -n "$RUST_TARGET" ]; then
   BIN_SRC="$RUST_ROOT/target/$RUST_TARGET/release/gatewayd"
 else
   BIN_SRC="$RUST_ROOT/target/release/gatewayd"
+  # Windows 宿主（Git Bash / MSYS2：OSTYPE 可能是 cygwin / msys / msys2 / win32）：
+  # cargo 产出 gatewayd.exe，产物命名保持可执行后缀
+  if [[ "$OSTYPE" == cygwin || "$OSTYPE" == msys* || "$OSTYPE" == win32 ]] && [ -f "$BIN_SRC.exe" ]; then
+    BIN_SRC="$BIN_SRC.exe"
+  fi
 fi
 echo "  ✓ 二进制: $BIN_SRC"
 
@@ -293,7 +298,10 @@ echo "  ✓ 二进制: $BIN_SRC"
 # （glibc 2.39）会直接 "GLIBC_2.39 not found"，连启动都到不了。
 LINK_MODE="unknown"
 GLIBC_REQ=""
-if command -v file >/dev/null 2>&1; then
+if [[ "$OSTYPE" == cygwin || "$OSTYPE" == msys* || "$OSTYPE" == win32 ]]; then
+  # Windows 宿主 PE 产物不涉及 glibc 基线（Linux 包应在 Linux/CI 构建）
+  LINK_MODE="windows-host"
+elif command -v file >/dev/null 2>&1; then
   # x86_64 musl 默认 PIE，`file` 报 "static-pie linked"；非 PIE 报 "statically linked"
   if file "$BIN_SRC" | grep -Eq "statically linked|static-pie linked"; then
     LINK_MODE="static"
@@ -313,6 +321,8 @@ if [ "$LINK_MODE" = "dynamic" ]; then
 fi
 if [ "$LINK_MODE" = "static" ]; then
   echo "  ✓ 链接方式: 静态（不依赖设备 glibc，任意 Linux 发行版可运行）"
+elif [ "$LINK_MODE" = "windows-host" ]; then
+  echo "  ⚠ 链接方式: Windows 宿主产物（PE，不涉及 glibc；Linux 现场包请在 Linux/CI 构建）"
 elif [ -n "$GLIBC_REQ" ]; then
   echo "  链接方式: 动态，要求设备 glibc ≥ $GLIBC_REQ（基线 $MAX_GLIBC）"
   # 用 sort -V 判大小：把两个版本排序后，较大者若等于产物要求则说明超基线
@@ -330,13 +340,16 @@ fi
 
 # ── 2. 打产物包 ──
 echo "[2/2] 打产物包..."
-# 先清掉上次的产物：前端已删除，发布包不再带 ui-dist，但历史产物仍要清掉，
-# 否则旧控制台会被原样带给现场；多架构 gatewayd-* 残留会让
+# 先清掉上次的产物：历史 ui-dist / 二进制 / 生成物必须重建，
+# 否则旧控制台或旧二进制会被原样带给现场；多架构 gatewayd-* 残留会让
 # install.sh 的 `gatewayd-*` 通配选到别的架构。检查单（*.md）保留不动。
-rm -rf "$OUT/ui-dist" "$OUT/templates" "$OUT/gatewayd" "$OUT"/gatewayd-* \
+rm -rf "$OUT/ui-dist" "$OUT/templates" "$OUT/gatewayd" "$OUT/gatewayd.exe" "$OUT"/gatewayd-* \
        "$OUT/deploy-linux.sh" "$OUT/serial-rules.sh" "$OUT/BUILD-INFO.txt"
 BIN_NAME="gatewayd"
 [ -n "$RUST_TARGET" ] && BIN_NAME="gatewayd-$RUST_TARGET"
+if [ -z "$RUST_TARGET" ] && [[ "$OSTYPE" == cygwin || "$OSTYPE" == msys* || "$OSTYPE" == win32 ]]; then
+  BIN_NAME="gatewayd.exe"
+fi
 cp "$BIN_SRC" "$OUT/$BIN_NAME"
 cp "$ROOT/gateway-core/deploy/gateway.service" "$OUT/"
 cp "$ROOT/gateway-core/deploy/install.sh" "$OUT/"
@@ -359,6 +372,17 @@ chmod +x "$OUT/install.sh" "$OUT/deploy-linux.sh" "$OUT/serial-rules.sh" \
 # 内置设备模板唯一源在仓库根 templates/（gateway-core/templates 副本已删除）；
 # install.sh 会从包内 templates/builtin 拷贝到 /etc/gateway/templates/builtin
 cp -r "$ROOT/templates" "$OUT/"
+# 前端控制台：零构建原生工作台（gateway-web/：workbench-ui.html + css/ + js/）随包分发。
+# 后端静态目录解析优先找 index.html，因此把 workbench-ui.html 落为 index.html（保持原文件名
+# 副本以兼容直接按名访问）；install.sh 会把它安装到 /opt/gatewayd/ui-dist 并注入
+# GATEWAY_WEB_DIR。缺这段现场就只能看到内置兜底页——deploy_lint C27 与 CI 会拦。
+rm -rf "$OUT/ui-dist"
+mkdir -p "$OUT/ui-dist"
+cp "$ROOT/gateway-web/workbench-ui.html" "$OUT/ui-dist/index.html"
+cp "$ROOT/gateway-web/workbench-ui.html" "$OUT/ui-dist/workbench-ui.html"
+cp -r "$ROOT/gateway-web/css" "$OUT/ui-dist/css"
+cp -r "$ROOT/gateway-web/js" "$OUT/ui-dist/js"
+chmod -R a+rX "$OUT/ui-dist"
 
 # 出厂完整配置模板（P3-1b）随包分发。
 #

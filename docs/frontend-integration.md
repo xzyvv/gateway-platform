@@ -27,7 +27,7 @@
 | 缓存策略 | 后端对静态资源统一加 `Cache-Control: no-cache`（前端无内容 hash，避免浏览器启发式缓存旧 JS）；`/api/*` 未命中路由返回 404 JSON，不落入 SPA |
 | 推荐启动 | 仓库根执行 `cargo run -p gatewayd`（或设置 `GATEWAY_WEB_DIR` 指向 `gateway-web` 的绝对路径），打开 `http://<web.listen_addr>/` |
 | 环境变量 | 本地开发/测试常用：`GATEWAY_CONFIG_PATH`、`GATEWAY_WEB_DIR`、`GATEWAY_TEMPLATE_BUILTIN`、`GATEWAY_TEMPLATE_CUSTOM`、`GATEWAY_DIAG_LOG`、`GATEWAY_DB_PATH` 等；隔离测试用临时目录 + 临时配置 |
-| 与旧 `ui-dist` 关系 | `ui-dist/` 为发布部署目录约定；二选一：发布包构建时把 `gateway-web/` 放进 `ui-dist/`，或直接把 `GATEWAY_WEB_DIR` 指向 `gateway-web/` |
+| 与 `ui-dist` 关系 | `ui-dist/` 为发布包静态目录：`deploy/build-release.sh` 把 `gateway-web/` 的 `workbench-ui.html`（同时落为 `index.html`）、`css/`、`js/` 打进发布包 `ui-dist/`，`install.sh` 安装到 `/opt/gatewayd/ui-dist` 并注入 `GATEWAY_WEB_DIR`；本地开发也可直接指向 `gateway-web/` |
 
 ### 登录与请求通道
 
@@ -38,7 +38,7 @@
   - 实时数据 `/api/realtime` 与诊断日志 `/api/diagnostics/logs`：每次建连（含重连）前先 `POST /api/auth/ws-ticket` 取 60 秒一次性 ticket，再 `new WebSocket(url, ['gw-ticket.' + ticket])`；服务端核销一次性 ticket 并校验同源 `Origin`（ticket 出示即作废，失败 401/403 不回退 Cookie）。后端仍兼容旧客户端同源 Cookie WS 与脚本 `Sec-WebSocket-Protocol: bearer.<token>`。
 - 脚本/自动化/集成客户端直接使用 `Authorization: Bearer <web.api_token>`（配置中读取），登录端点永不返回主 token；WS 兼容 `Sec-WebSocket-Protocol: bearer.<token>`。合并期不做 `If-Match` 乐观锁（后写覆盖），多端并发冲突登记为后续增强。
 - 多用户与角色：`web.users[]` 启用且配置 `password_hash` 的账号可登录；`whoami` 返回 `role` 与 `scopes`（admin=`["*"]`、operator=`["read","operate"]`、viewer=`["read"]`）。RBAC 由后端强制：viewer 拒绝写操作，operator/viewer 拒绝审计、访问控制、系统配置与改密路径（403/8008）；前端 `GwApi.role / canOperate() / isAdmin()` 可用于显隐管理入口。
-- 会话策略：`web.session_idle_secs`（空闲过期，默认 1800 秒）、`web.session_abs_secs`（绝对过期，默认 43200 秒）、`web.cookie_secure`（`null` 自动 / `true` 强制 / `false` 关闭）、`web.session_persist`（默认 false；开启后会话表仅以 `SHA-256(sid)` 键落盘，路径 `GATEWAY_SESSION_FILE` → `GATEWAY_DB_PATH` 同目录 → `./sessions.json`，重启后仍有效）。
+- 会话策略：`web.session_idle_secs`（空闲过期，默认 1800 秒）、`web.session_abs_secs`（绝对过期，默认 43200 秒）、`web.cookie_secure`（`null` 自动 / `true` 强制 / `false` 关闭）、`web.session_persist`（默认 false；开启后会话表仅以 `SHA-256(sid)` 键落盘，路径 `GATEWAY_SESSION_FILE` → `GATEWAY_DB_PATH` 同目录 → `./sessions.json`，重启后仍有效）。Unix 下持久化文件以 `0600` 权限创建并在启动/落盘时收紧；Web 服务内置每 5 分钟清理任务，移除过期会话与过期一次性 WS ticket，并在有会话被清理时同步裁剪持久化文件。
 - CSP：工作台响应头已收紧为 `script-src 'self'` + `style-src 'self'` + `style-src-elem 'self'` + `style-src-attr 'none'`，前端零内联脚本与零内联 `style` 属性；模板中的动态宽度/背景改用 `data-w` / `data-bg` 标记，由 `core.js` 的 `gwHydrateStyles()` 通过 CSSOM 赋值。
 
 ---

@@ -637,6 +637,9 @@ jobs:
           cat "$PKG/BUILD-INFO.txt"
           # 二进制名由脚本按 target 命名（install.sh 靠 gatewayd-* 通配识别）
           ls "$PKG"/gatewayd-* >/dev/null
+          # 控制台静态资源必须进包（gateway-web → ui-dist）；缺了现场只剩内置兜底页
+          test -f "$PKG/ui-dist/index.html" || { echo "交付包缺少 ui-dist/index.html（build-release.sh 未打包 gateway-web）" >&2; exit 1; }
+          test -f "$PKG/ui-dist/js/core.js" || { echo "交付包缺少 ui-dist/js/core.js" >&2; exit 1; }
 
       - name: Run deliver.sh (install + wait + verify + checklist)
         run: |

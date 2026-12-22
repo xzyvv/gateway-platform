@@ -163,6 +163,8 @@ impl SessionStore {
         let Ok(text) = std::fs::read_to_string(path) else {
             return;
         };
+        // 启动加载即收紧旧文件权限（历史上可能以默认 umask 创建）
+        tighten_file_permissions(path);
         let parsed: PersistedFile = match serde_json::from_str(&text) {
             Ok(p) => p,
             Err(e) => {
@@ -237,10 +239,13 @@ impl SessionStore {
             }
         }
         let tmp = path.with_extension("json.tmp");
-        if std::fs::write(&tmp, &json).is_ok() && std::fs::rename(&tmp, path).is_err() {
-            // Windows 下目标已存在时 rename 可能失败：先删旧文件再重命名
-            let _ = std::fs::remove_file(path);
-            let _ = std::fs::rename(&tmp, path);
+        if write_private_file(&tmp, &json).is_ok() {
+            if std::fs::rename(&tmp, path).is_err() {
+                // Windows 下目标已存在时 rename 可能失败：先删旧文件再重命名
+                let _ = std::fs::remove_file(path);
+                let _ = std::fs::rename(&tmp, path);
+            }
+            tighten_file_permissions(path);
         }
     }
 
@@ -346,6 +351,29 @@ impl SessionStore {
     pub(crate) fn clear(&self) {
         self.inner.write().clear();
         self.persist();
+    }
+
+    /// 周期清理过期会话与过期 ticket；会话有变化时同步落盘（避免 sessions.json
+    /// 长期残留已过期条目）。返回本次清理掉的会话数。
+    pub(crate) fn prune_expired(&self, idle: Duration, abs: Duration) -> usize {
+        let now = now_secs();
+        let removed = {
+            let mut guard = self.inner.write();
+            let before = guard.len();
+            guard.retain(|_, e| !e.is_expired(now, idle, abs));
+            before - guard.len()
+        };
+        self.tickets.write().retain(|_, t| t.expires_at > now);
+        if removed > 0 {
+            self.persist();
+        }
+        removed
+    }
+
+    /// 按当前 `web.session_idle_secs` / `web.session_abs_secs` 配置执行清理。
+    pub(crate) fn prune_with_state(&self, state: &AppState) -> usize {
+        let policy = current_policy(state);
+        self.prune_expired(policy.idle, policy.abs)
     }
 
     /// 为已认证用户签发一次性 WebSocket ticket（60 秒有效、最多 128 个未核销）。
@@ -509,6 +537,34 @@ fn now_secs() -> u64 {
         .unwrap_or_default()
         .as_secs()
 }
+
+/// 写私有文件：Unix 下以 0600 创建（open 时 mode + 写后显式收紧，防旧文件宽权限），
+/// 并 `sync_all` 确保落盘（会话持久化文件含 CSRF Token/凭据代际摘要，不应被同机他用户读取）。
+fn write_private_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut opts = std::fs::OpenOptions::new();
+    opts.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(path)?;
+    file.write_all(data)?;
+    file.sync_all()?;
+    tighten_file_permissions(path);
+    Ok(())
+}
+
+/// Unix 下把文件权限收紧到 0600（尽力而为；Windows 下权限由目录 ACL 控制，无操作）。
+#[cfg(unix)]
+fn tighten_file_permissions(path: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+}
+
+#[cfg(not(unix))]
+fn tighten_file_permissions(_path: &Path) {}
 
 /// 凭据代际摘要：`api_token` 或 `password_hash` 任一变化都会使旧会话失效。
 pub(crate) fn credential_generation(api_token: &str, password_hash: &str) -> String {

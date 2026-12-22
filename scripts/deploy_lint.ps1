@@ -41,6 +41,8 @@
       C26 journald 日志限额落地链路完整：unit 级 LogRateLimit* +
           install.sh 写 journald.conf.d drop-in（SystemMaxUse/SystemKeepFree）
           + verify-deploy.sh 查 drop-in 与 unit 限流
+      C27 发布包携带原生工作台：build-release.sh 打包 gateway-web → ui-dist/；
+          verify-deploy/install 不再残留「前端已删除」文案；CI 断言 ui-dist 存在
 
 .PARAMETER Strict
     任何检查失败都返回 1；否则只打印警告并返回 0。
@@ -2464,6 +2466,69 @@ else {
     else {
         Fail "verify-deploy.sh 未核对 unit 级 LogRateLimit* —— unit 限流被删掉时验收查不出来"
     }
+}
+Write-Host ""
+Write-Host "[C27] 发布包携带原生工作台静态资源（gateway-web → ui-dist）" -ForegroundColor Cyan
+$buildText27 = ReadText "deploy/build-release.sh"
+$verifyText27 = ReadText "deploy/verify-deploy.sh"
+$installText27 = ReadText "gateway-core/deploy/install.sh"
+if ($null -eq $buildText27) {
+    Fail "找不到 deploy/build-release.sh —— 无法核对控制台打包链路"
+}
+else {
+    # 前端源码已并入仓库（零构建原生工作台）；打包脚本必须把 gateway-web 的入口/样式/脚本
+    # 放进 ui-dist/，并把 workbench-ui.html 落为 index.html（后端优先入口）。
+    # 历史回归：前端一度被整体删除，发布包不带 ui-dist，现场只剩内置兜底页；
+    # 现已恢复原生工作台，防止文案/逻辑再次漂移。
+    if ($buildText27 -match 'gateway-web/workbench-ui\.html' -and
+        $buildText27 -match 'gateway-web/css' -and
+        $buildText27 -match 'gateway-web/js' -and
+        $buildText27 -match '\$OUT/ui-dist/index\.html') {
+        Ok "build-release.sh 把 gateway-web（index.html + css/ + js/）打进发布包 ui-dist/"
+    }
+    else {
+        Fail "build-release.sh 未完整打包 gateway-web 控制台（ui-dist/index.html + css/ + js/）—— 现场将只剩内置兜底页"
+    }
+    if ($buildText27 -match 'gatewayd\.exe' -and $buildText27 -match 'windows-host') {
+        Ok "build-release.sh 支持 Windows 宿主产物命名（gatewayd.exe）"
+    }
+    else {
+        Warn "build-release.sh 未检测到 Windows 宿主处理（仅影响本地 Windows 打包验证）"
+    }
+}
+if ($null -ne $verifyText27) {
+    if ($verifyText27 -match 'ui-dist/index\.html' -and $verifyText27 -match 'js/core\.js') {
+        Ok "verify-deploy.sh 校验 ui-dist 入口与 js/core.js（缺失即 FAIL）"
+    }
+    else {
+        Fail "verify-deploy.sh 未校验 ui-dist 入口/脚本资源 —— 控制台缺失时交付验收会放行"
+    }
+    if ($verifyText27 -notmatch '前端已整体删除|前端已删除') {
+        Ok "verify-deploy.sh 不再残留「前端已删除」过期文案"
+    }
+    else {
+        Fail "verify-deploy.sh 仍残留「前端已删除」过期文案（与当前 gateway-web 工作台不符）"
+    }
+}
+if ($null -ne $installText27) {
+    if ($installText27 -notmatch '前端已整体删除|发布包不再带 ui-dist') {
+        Ok "install.sh 前端安装说明与当前发布包一致"
+    }
+    else {
+        Fail "install.sh 仍残留「前端已删除/不再带 ui-dist」过期说明"
+    }
+}
+$ciText27 = ReadText ".github/workflows/ci.yml"
+if ($null -ne $ciText27) {
+    if ($ciText27 -match 'ui-dist/index\.html' -and $ciText27 -match 'ui-dist/js/core\.js') {
+        Ok "ci.yml deploy-smoke 断言交付包包含 ui-dist/index.html 与 js/core.js"
+    }
+    else {
+        Fail "ci.yml deploy-smoke 未断言交付包包含 ui-dist 控制台 —— 打包缺失进不了 CI 门禁"
+    }
+}
+else {
+    Fail "找不到 .github/workflows/ci.yml —— 无法核对 deploy-smoke 的 ui-dist 断言"
 }
 Write-Host ""
 

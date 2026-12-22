@@ -261,10 +261,10 @@ if [ "$PACKAGE_ONLY" -eq 1 ]; then
   for f in install.sh deliver.sh serial-rules.sh verify-deploy.sh gateway.service config.factory.json BUILD-INFO.txt; do
     if [ -f "$PKG/$f" ]; then ok "$f"; else fail "$f 缺失"; fi
   done
-  if [ -f "$PKG/ui-dist/index.html" ]; then
-    ok "ui-dist/index.html"
+  if [ -f "$PKG/ui-dist/index.html" ] && [ -f "$PKG/ui-dist/js/core.js" ]; then
+    ok "ui-dist/index.html + js/core.js（原生工作台已打包）"
   else
-    warn "ui-dist/index.html 缺失 —— 前端已整体删除（准备从零重构），发布包不再带 ui-dist；现场 / 由内置兜底页响应，API 不受影响"
+    fail "ui-dist/index.html 或 js/core.js 缺失 —— 发布包必须包含 gateway-web 控制台（deploy/build-release.sh 负责打包），否则现场只剩内置兜底页"
   fi
   if [ -d "$PKG/templates" ] && [ -n "$(ls -A "$PKG/templates" 2>/dev/null)" ]; then
     ok "templates/ 非空"
@@ -526,7 +526,7 @@ if svc_env_set "GATEWAY_WEB_DIR"; then
   if [ -f "$WEB_DIR/index.html" ]; then
     ok "GATEWAY_WEB_DIR=$WEB_DIR（含 index.html）"
   else
-    warn "GATEWAY_WEB_DIR=$WEB_DIR 下没有 index.html —— 控制台走内置兜底页（前端已删除，发布包不带 ui-dist）"
+    fail "GATEWAY_WEB_DIR=$WEB_DIR 下没有 index.html —— 控制台只剩内置兜底页（发布包应带 ui-dist，见 deploy/build-release.sh）"
   fi
 else
   info "未设 GATEWAY_WEB_DIR，按 WorkingDirectory 下的 ./ui-dist 查找前端"
@@ -892,7 +892,7 @@ if [ -n "$JS_FILE" ]; then
   SIZE=$(curl -sI "$JS_URL" 2>/dev/null | grep -i '^content-length:' | awk '{print $2}' | tr -d '\r' || true)
   [ "$CODE" = "200" ] && ok "GET $JS_FILE → 200 (size ~${SIZE:-?} bytes)" || fail "GET $JS_FILE → $CODE"
 else
-  warn "index.html 里没找到 /assets/*.js 引用（可能是 fallback 控制台）"
+  fail "index.html 里没找到 js/*.js 引用（控制台静态资源缺失或仍是内置兜底页）"
 fi
 
 # ── 6. 硬件能力探测 ──
@@ -1036,7 +1036,7 @@ fi
 if [ -d /opt/gatewayd/ui-dist ] && [ -f /opt/gatewayd/ui-dist/index.html ]; then
   ok "前端静态已部署到 /opt/gatewayd/ui-dist"
 else
-  warn "/opt/gatewayd/ui-dist 缺失 → Rust 将返回 WEB_UI_HTML fallback（不是完整 Vue 控制台）"
+  fail "/opt/gatewayd/ui-dist 缺失 → Rust 将返回 WEB_UI_HTML 内置兜底页（不是完整原生工作台）"
 fi
 
 # ── 6c. systemd 设备放行（DeviceAllow）与硬件实际存在性的一致性 ──
