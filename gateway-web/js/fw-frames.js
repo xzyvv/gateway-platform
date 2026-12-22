@@ -196,7 +196,7 @@
         o.method || '', o.qos || '', o.tls || '', o.okCode || '', o.okBody || '', o.okRetry || '',
         (Array.isArray(o.extraTopics) ? o.extraTopics.join(',') : ''),
         JSON.stringify(o.optFields || {}),
-        s.ptChange || '否', s.ptTrig || '周期聚合', s.ptCycle || '5', s.ptFallback || ''].join('~');
+        s.reportMode || 'stream', s.ptChange || '否', s.ptTrig || '周期聚合', s.ptCycle || '5', s.ptFallback || ''].join('~');
     }).join('||');
   }
   let lastSig = '';

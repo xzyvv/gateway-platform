@@ -1,6 +1,37 @@
 use super::*;
 use tempfile::tempdir;
 
+/// 旧界面保存的目标 `send.ptCycle` 从未生效，加载时若与点位采集周期冲突，
+/// 必须回退到原 `mqtt.publish_interval`，不能因为新映射让网关起不来。
+#[test]
+fn legacy_north_cycle_conflict_falls_back_to_previous_interval() {
+    let mut cfg = GatewayConfig {
+        mqtt: crate::config::MqttConfig {
+            enabled: true,
+            publish_interval: 5,
+            ..Default::default()
+        },
+        points: vec![crate::config::PointConfig {
+            id: "p1".to_string(),
+            interval: 10,
+            enabled: true,
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    super::sanitize_legacy_north_cycle(&mut cfg, 15);
+    assert_eq!(
+        cfg.mqtt.publish_interval, 15,
+        "映射后的 ptCycle 与点位周期冲突时应保留原 publish_interval"
+    );
+
+    // 无冲突时保留新映射值
+    cfg.points[0].interval = 1;
+    cfg.mqtt.publish_interval = 5;
+    super::sanitize_legacy_north_cycle(&mut cfg, 15);
+    assert_eq!(cfg.mqtt.publish_interval, 5);
+}
+
 /// 存量配置的 ct_ratio=0 / 负数必须降级为 None，否则校验会阻断启动。
 #[test]
 fn legacy_non_positive_ratio_is_sanitized() {
@@ -801,6 +832,7 @@ fn load_maps_enabled_north_target_but_keeps_manual_channels_when_all_off() {
         port: "1883".into(),
         on: true,
         opts: serde_json::json!({"MQTT": {"topic": "factory/data", "auth": "不认证", "tls": "不加密", "keep": "30"}}),
+        send: serde_json::json!({"ptCycle": "60", "reportMode": "snapshot"}),
         ..Default::default()
     };
     let cfg = GatewayConfig {
@@ -814,6 +846,14 @@ fn load_maps_enabled_north_target_but_keeps_manual_channels_when_all_off() {
     assert_eq!(loaded.mqtt.broker, "tcp://10.0.0.9:1883");
     assert_eq!(loaded.mqtt.topic, "factory/data");
     assert_eq!(loaded.mqtt.keep_alive, Some(30));
+    assert_eq!(
+        loaded.mqtt.publish_interval, 60,
+        "目标 send.ptCycle 应映射到 mqtt.publish_interval"
+    );
+    assert!(
+        loaded.mqtt.is_snapshot(),
+        "目标 send.reportMode=snapshot 应映射到 mqtt.report_mode"
+    );
 
     // 全 off 目标 + 手工 mqtt 配置：加载不得把手工通道关掉
     let off_target = crate::config::NorthTargetConfig {

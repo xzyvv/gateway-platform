@@ -36,6 +36,9 @@ mod virtual_point;
 #[cfg(test)]
 mod compat;
 
+#[cfg(test)]
+mod north_targets_send_tests;
+
 pub use alarm::{validate_alarm_rules, AlarmRuleConfig, ALARM_ACTIONS, ALARM_CONDS, ALARM_LEVELS};
 pub(crate) use backoff::next_reconnect_backoff;
 pub use backoff::ReconnectBackoffConfig;

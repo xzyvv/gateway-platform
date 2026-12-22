@@ -719,15 +719,26 @@
     /* 北向目标与自定义场景预设：以配置 north_targets / north_presets 为事实源 */
     if(typeof fwTargets !== 'undefined' && Array.isArray(cfg.north_targets)){
       fwTargets.length = 0;
-      cfg.north_targets.forEach(t => {
+      const mqttCfg = (cfg.mqtt && typeof cfg.mqtt === 'object') ? cfg.mqtt : null;
+      /* 第一条启用的 MQTT 目标实际生效：批量上送周期 / 上报模式以后端映射后的
+         mqtt.publish_interval / mqtt.report_mode 为准回显，避免旧目标 send 里的
+         历史值（或默认 5s）与运行时脱节，甚至保存时反向覆盖运行配置 */
+      const activeMqttIdx = cfg.north_targets.findIndex(t => t && t.on === true && t.proto === 'MQTT');
+      cfg.north_targets.forEach((t, idx) => {
         if(!t) return;
         const on = t.on === true;
+        const send = (t.send && typeof t.send === 'object') ? Object.assign({}, t.send) : {};
+        if(idx === activeMqttIdx && mqttCfg){
+          const interval = Number(mqttCfg.publish_interval);
+          if(Number.isFinite(interval) && interval >= 1) send.ptCycle = String(interval);
+          if(typeof mqttCfg.report_mode === 'string') send.reportMode = mqttCfg.report_mode === 'snapshot' ? 'snapshot' : 'stream';
+        }
         fwTargets.push({
           name: asText(t.name), proto: t.proto === 'Webhook' ? 'Webhook' : 'MQTT',
           host: asText(t.host), port: asText(t.port), on: on,
           state: on ? '待连接' : '未启用',
           opts: (t.opts && typeof t.opts === 'object') ? t.opts : {},
-          send: (t.send && typeof t.send === 'object') ? t.send : {},
+          send: send,
           rules: Array.isArray(t.rules) ? t.rules : []
         });
       });

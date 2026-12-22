@@ -136,9 +136,11 @@ impl ConfigLoader {
         // 北向目标与 mqtt/webhook 双源配置：磁盘加载时若存在启用的目标，按与
         // API 保存同一规则映射到运行配置节，避免手改/恢复 config.json 后不生效。
         // 全为 off 的存量目标列表不触发映射（保持 mqtt/webhook 分节原状）。
+        let prev_publish_interval = cfg.mqtt.publish_interval;
         if cfg.north_targets.iter().any(|t| t.on) {
             super::apply_effective_north_targets(&mut cfg);
         }
+        sanitize_legacy_north_cycle(&mut cfg, prev_publish_interval);
         sanitize_legacy_ratios(&mut cfg);
         sanitize_legacy_point_scale_and_formula(&mut cfg);
         sanitize_legacy_strict_fields(&mut cfg);
@@ -249,9 +251,11 @@ impl ConfigLoader {
         crate::crypto::decrypt_config_secrets(&mut cfg).map_err(|e| {
             GatewayError::Config(format!("reload decrypt config secrets failed: {}", e))
         })?;
+        let prev_publish_interval = cfg.mqtt.publish_interval;
         if cfg.north_targets.iter().any(|t| t.on) {
             super::apply_effective_north_targets(&mut cfg);
         }
+        sanitize_legacy_north_cycle(&mut cfg, prev_publish_interval);
         sanitize_legacy_ratios(&mut cfg);
         sanitize_legacy_point_scale_and_formula(&mut cfg);
         sanitize_legacy_strict_fields(&mut cfg);
@@ -480,6 +484,25 @@ fn sanitize_legacy_strict_fields(cfg: &mut GatewayConfig) {
                 }
             }
         }
+    }
+}
+
+/// 存量北向目标的批量上送周期兜底：新版本开始把 `north_targets[].send.ptCycle`
+/// 映射到 `mqtt.publish_interval`，但旧界面保存的 `ptCycle`（常见默认 5s）此前从未生效，
+/// 可能与现有点位/设备采集周期冲突。磁盘加载 / 热重载时若映射后触发周期冲突，保留
+/// 原有 `mqtt.publish_interval` 并告警，避免升级后因 legacy 字段直接起不来；
+/// Web 保存路径仍由 `validate_all` 严格拒绝冲突配置。
+fn sanitize_legacy_north_cycle(cfg: &mut GatewayConfig, prev_interval: u64) {
+    if !cfg.mqtt.enabled || cfg.mqtt.publish_interval == prev_interval {
+        return;
+    }
+    if cfg.validate_cycle_conflict().is_err() {
+        tracing::warn!(
+            "north target send.ptCycle={}s 与点位/设备采集周期冲突，加载时保留原 mqtt.publish_interval={}s；请在北向配置页调大「批量上送周期」",
+            cfg.mqtt.publish_interval,
+            prev_interval
+        );
+        cfg.mqtt.publish_interval = prev_interval;
     }
 }
 

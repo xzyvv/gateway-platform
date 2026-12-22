@@ -56,7 +56,7 @@ pub report_mode: ReportMode,
 
 - `#[serde(default)]` → 存量配置不写该字段即为 `stream`，**零行为变更**。
 - `validate_cycle_conflict`（`config/validate/gate.rs`）**不随模式放宽**：两种模式都要求 `interval < publish_interval`。`interval == publish_interval` 时 `stream` 本来也是每周期约一条，`snapshot` 并不额外受益，且点位接口（`gateway-api` / Web 点位编辑器）仍按严格小于校验，放宽会造成「MQTT 页可保存、点位页被拒」的自相矛盾。
-- 前端 `views/system/config/tabs/MqttConfigTab.vue` 增加「上报模式」下拉 + 说明文案；`api/generated` 类型同步。
+- 前端北向配置页（`gateway-web/workbench-ui.html` + `gateway-web/js/forward.js`）在「测点上送节奏」增加「上报模式（stream / snapshot）」下拉 + 说明文案；目标 `send.reportMode` 与 `send.ptCycle` 由 `gateway-core/src/config/north_targets.rs::apply_effective_north_targets` 映射到 `mqtt.report_mode` / `mqtt.publish_interval`。
 - 不做点位级/设备级覆盖（保持单一连接级开关，避免组合爆炸）。
 
 ---
@@ -178,8 +178,9 @@ CREATE INDEX IF NOT EXISTS idx_queue_snapshot
 | `gateway-core/src/north/mqtt/publish.rs` | 按 `report_mode` 分派出队；发布失败时打印 snapshot 语义提示 |
 | `gateway-core/src/engine/metrics/{counter,queue_persist}.rs` | 新增 `gateway_queue_snapshot_superseded_total` |
 | `gateway-core/src/config/*/tests`、`queue/storage/sqlite/consistency_tests.rs`、`queue/tests.rs` | 枚举反序列化 / 默认值 / 周期校验一致 / 折叠、cutoff 与 actor 命令 |
-| `gateway-web/src/views/system/config/tabs/MqttConfigTab.vue` | 上报模式下拉 + 说明（含 `MqttConfigTab.spec.ts` 用例） |
-| `gateway-web/src/api/generated/MqttConfig.ts` | 类型同步 |
+| `gateway-core/src/config/north_targets.rs` | 目标 `send.ptCycle` / `send.reportMode` 校验并映射到 `mqtt.publish_interval` / `mqtt.report_mode`（缺省保留原值） |
+| `gateway-web/workbench-ui.html`、`gateway-web/js/forward.js` | 北向配置页「测点上送节奏」上报模式下拉 + 校验 / 回填 / 脏检查 / 导入导出 |
+| `gateway-core/src/config/north_targets_send_tests.rs` | 映射与校验回归（周期边界、模式枚举、旧配置缺省保留） |
 | `docs/点位配置与换算.md` | 新增「上报节拍与快照模式」小节，含 `ts` / `source_ts` 口径 |
 | `docs/INDEX.md` | 登记本文档 |
 
@@ -248,8 +249,8 @@ CREATE INDEX IF NOT EXISTS idx_queue_snapshot
 
 | 变化 | 影响 | 现场动作 |
 |---|---|---|
-| 配置页「上报模式」下拉 → 4 张「上报策略」卡片（实时/快照/变化/统计） | 入口位置变化；卡片只写 `report_mode`，不新增配置字段 | 无需动作；卡片语义见《点位配置与换算》§9.4 |
-| 新增 `report_mode = snapshot` | 每上报周期每点位只上行最新一行，中间样本不入上行报文（本地历史仍完整） | 按需在 MQTT 页选择；下游需能接受快照语义 |
+| 北向配置页「测点上送节奏」新增「上报模式」下拉（stream / snapshot）与「批量上送周期」映射 | 目标 `send.reportMode` / `send.ptCycle` 映射到 `mqtt.report_mode` / `mqtt.publish_interval`，不新增顶层配置结构 | 在「北向配置」页选择并保存，语义见《点位配置与换算》§9.4 |
+| 新增 `report_mode = snapshot` | 每上报周期每点位只上行最新一行，中间样本不入上行报文（本地历史仍完整） | 按需在北向配置页选择；下游需能接受快照语义 |
 | `on_change` 阈值由 `f64::EPSILON` 改为点位 `deadband` | 已勾选「变化才上传」的点位上报量下降（属语义修正） | 若业务依赖逐样本，取消勾选即可 |
 | 质量恢复（Bad/Uncertain → Good）首个样本强制上行 | 设备恢复瞬间会多一条样本，避免云端状态卡在 Bad | 无 |
 | `snapshot` 且 `aggregation.window < publish_interval` | 加载期自动把窗口抬到上报周期并写 `warn!` 日志，**不阻断启动**；Web 保存仍严格拒绝 | 检查启动日志，按需调大窗口 |

@@ -416,6 +416,43 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     Some(_) => errors.push(format!("{tag}.send.retry 必须是非负整数")),
                 }
             }
+            // `send.ptCycle` 映射到 `mqtt.publish_interval`、`send.reportMode` 映射到
+            // `mqtt.report_mode`（见 apply_effective_north_targets）：必须在此按同一范围校验，
+            // 避免保存时报错指向用户没编辑过的 mqtt.* 字段。
+            if t.proto == "MQTT" {
+                match t.send.get("ptCycle") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) => match s.trim().parse::<u64>() {
+                        Ok(v) if !(1..=86400).contains(&v) => {
+                            errors.push(format!("{tag}.send.ptCycle {v} 秒超出范围 [1, 86400]"))
+                        }
+                        Ok(_) => {}
+                        Err(_) => {
+                            errors.push(format!("{tag}.send.ptCycle 必须是整数秒，当前 \"{s}\""))
+                        }
+                    },
+                    Some(Value::Number(n)) => match n.as_u64() {
+                        Some(v) if !(1..=86400).contains(&v) => {
+                            errors.push(format!("{tag}.send.ptCycle {v} 秒超出范围 [1, 86400]"))
+                        }
+                        Some(_) => {}
+                        None => errors.push(format!("{tag}.send.ptCycle 必须是整数秒")),
+                    },
+                    Some(_) => errors.push(format!("{tag}.send.ptCycle 必须是整数秒")),
+                }
+                match t.send.get("reportMode") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) if matches!(s.trim(), "stream" | "snapshot") => {}
+                    Some(Value::String(s)) => errors.push(format!(
+                        "{tag}.send.reportMode 取值非法：\"{s}\"（仅支持 stream / snapshot）"
+                    )),
+                    Some(_) => errors.push(format!(
+                        "{tag}.send.reportMode 必须是字符串 stream 或 snapshot"
+                    )),
+                }
+            }
         }
     }
     errors
@@ -501,6 +538,29 @@ fn opt_str<'a>(t: &'a NorthTargetConfig, proto: &str, key: &str) -> &'a str {
         .and_then(|o| o.get(key))
         .and_then(Value::as_str)
         .unwrap_or("")
+}
+
+/// 读取 `send` 中的非负整数字段：兼容前端保存的字符串与数字两种 JSON 形态。
+fn send_u64(t: &NorthTargetConfig, key: &str) -> Option<u64> {
+    match t.send.get(key) {
+        Some(Value::String(s)) => s.trim().parse::<u64>().ok(),
+        Some(Value::Number(n)) => n.as_u64(),
+        _ => None,
+    }
+}
+
+/// 读取 `send.reportMode` 并映射为 [`crate::config::mqtt::ReportMode`]。
+fn send_report_mode(t: &NorthTargetConfig) -> Option<crate::config::mqtt::ReportMode> {
+    match t
+        .send
+        .get("reportMode")
+        .and_then(Value::as_str)
+        .map(str::trim)
+    {
+        Some("stream") => Some(crate::config::mqtt::ReportMode::Stream),
+        Some("snapshot") => Some(crate::config::mqtt::ReportMode::Snapshot),
+        _ => None,
+    }
 }
 
 /// 北向目标 host 基本格式校验：禁止空白/控制字符/URL 分隔符与非法裸 IPv6；
@@ -663,6 +723,14 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
             // 客户端 ID 作为上送报文 gwId；可选字段开关控制 JSON 报文裁剪
             cfg.mqtt.gateway_id = opt_str(t, "MQTT", "clientId").trim().to_string();
             cfg.mqtt.opt_fields = opt_fields(t, "MQTT");
+            // 页面「批量上送周期 (s)」/「上报模式」落到运行配置；缺省或非法值保持原值
+            // （校验路径已拦截非法值，这里仅作绕过校验时的防御）。
+            if let Some(secs) = send_u64(t, "ptCycle").filter(|v| (1..=86400).contains(v)) {
+                cfg.mqtt.publish_interval = secs;
+            }
+            if let Some(mode) = send_report_mode(t) {
+                cfg.mqtt.report_mode = mode;
+            }
         }
         None => {
             cfg.mqtt.enabled = false;

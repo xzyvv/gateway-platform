@@ -241,6 +241,9 @@
               </div>
               <div class="fp-frow">
                 <div class="fld"><label>批量上送周期 (s)<span class="hint" id="fwPtCycleLabelHint">到点把这段时间的测点值合成一个报文</span></label><input id="fwPtCycle" value="5" inputmode="numeric" /></div>
+                <div class="fld" id="fldFwReportMode"><label>上报模式<span class="hint">MQTT 生效</span></label><select id="fwReportMode"><option value="stream">stream · 逐样本全量上送</option><option value="snapshot">snapshot · 每周期每点位最新值</option></select>
+                  <div class="d-hint">snapshot 下旧样本折叠为已送达、不再上行，仍保留在本地历史；周期取左侧批量上送周期</div>
+                </div>
                 <div class="fld"><label>变化上报<span class="hint">开启 = 仅变化才发</span></label>
                   <div class="fw-switch-row">
                     <button type="button" class="fw-switch" id="fwPtChangeSw" role="switch" aria-checked="false" aria-label="变化上报"><i></i><span id="fwPtChangeTxt">否</span></button>
