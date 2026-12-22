@@ -167,18 +167,18 @@ function fwStRenderContent(data){
       '<thead><tr><th>通道</th><th>生效目标</th><th>状态</th><th>待发</th><th>成功 / 失败</th><th>最近错误 / 地址</th></tr></thead>' +
       '<tbody>' + fwStChannelRow(mqtt, 'MQTT', mqttSent) + fwStChannelRow(wh, 'Webhook') + '</tbody>' +
     '</table></div>' +
-    '<div class="fw-st-sub" style="margin-top:8px">待发量来自 outbox（尚未确认送达的消息）；数据队列长度同时充当本地历史库，不等同于发送积压。</div>' +
+    '<div class="fw-st-sub gw-mt8">待发量来自 outbox（尚未确认送达的消息）；数据队列长度同时充当本地历史库，不等同于发送积压。</div>' +
     '</div>';
 
   const lag = agg.lagged_by_consumer || {};
   const lagTotal = fwStNum(agg.lagged_dropped_batches);
   const sinkTable = sinks.length
-    ? '<div class="fw-st-table-wrap" style="margin-top:8px"><table class="fw-st-table" aria-label="Sink 发送统计">' +
+    ? '<div class="fw-st-table-wrap gw-mt8"><table class="fw-st-table" aria-label="Sink 发送统计">' +
         '<thead><tr><th>Sink</th><th>发送</th><th>丢弃</th><th>队列深度</th></tr></thead><tbody>' +
         sinks.map(s => '<tr><td>' + fwStEsc(s.name) + '</td><td class="num">' + fwStFmt(s.send_total) +
           '</td><td class="num">' + fwStFmt(s.dropped_total) + '</td><td class="num">' + fwStFmt(s.channel_depth) + '</td></tr>').join('') +
         '</tbody></table></div>'
-    : '<div class="fw-st-sub" style="margin-top:8px">无 Sink 统计</div>';
+    : '<div class="fw-st-sub gw-mt8">无 Sink 统计</div>';
   const sinkPanel = '<div class="fw-st-panel">' +
     '<h4>实时广播与 Sink<span class="hint">按消费端拆分丢帧</span></h4>' +
     '<div class="fw-st-line"><span>实时广播丢帧 ' + fwStBadge(lagTotal > 0 ? 'warn' : 'ok', lagTotal > 0 ? fwStFmt(lagTotal) + ' 批' : '无丢帧') + '</span>' +
@@ -190,7 +190,7 @@ function fwStRenderContent(data){
     '<h4>通道健康判定<span class="hint">MQTT / Webhook</span></h4>' +
     '<div class="fw-st-line"><span>健康状态</span>' +
       fwStBadge(data && data.healthy ? 'ok' : 'bad', data && data.healthy ? '健康' : '存在异常通道') + '</div>' +
-    '<div class="fw-st-sub" style="margin-top:6px">数据来源 GET /api/north/status · 每 5 秒自动刷新（页面隐藏时暂停）</div>' +
+    '<div class="fw-st-sub gw-mt6">数据来源 GET /api/north/status · 每 5 秒自动刷新（页面隐藏时暂停）</div>' +
     '</div>';
 
   return kpis + channelPanel +

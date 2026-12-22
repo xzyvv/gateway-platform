@@ -129,6 +129,10 @@
     "rate_limit_per_sec": null,
     "cors_origins": [],
     "allow_default_token": true,
+    "session_idle_secs": 1800,
+    "session_abs_secs": 43200,
+    "cookie_secure": null,
+    "session_persist": false,
     "users": []
   },
   "webhook": null,

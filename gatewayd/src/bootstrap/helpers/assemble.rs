@@ -111,7 +111,17 @@ pub(crate) fn build_app_state(inputs: AppStateInputs<'_>) -> Arc<AppState> {
         },
         web: web_cfg.clone(),
         rate_limiter: Arc::new(gateway_api::web::middleware::RateLimiter::default()),
-        sessions: gateway_api::web::session::SessionStore::new(),
+        sessions: if web_cfg.session_persist {
+            let path = gateway_api::web::session::SessionStore::resolve_persist_path();
+            info!("web session persistence enabled: {}", path.display());
+            gateway_api::web::session::SessionStore::with_persistence(
+                path,
+                std::time::Duration::from_secs(web_cfg.session_idle_secs),
+                std::time::Duration::from_secs(web_cfg.session_abs_secs),
+            )
+        } else {
+            gateway_api::web::session::SessionStore::new()
+        },
     })
 }
 

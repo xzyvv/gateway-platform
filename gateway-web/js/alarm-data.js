@@ -49,7 +49,7 @@ function hwBodyHtml(){
           <div class="fld"><label>有效内存</label><input value="${v.memFree} MB" readonly /></div>
           <div class="fld"><label>内存总量</label><input value="${v.memTotal} MB" readonly /></div>
         </div>
-        <div class="fp-meter"><i class="${meterCls(v.memPct)}" style="width:${Math.min(100, v.memPct).toFixed(1)}%"></i></div>
+        <div class="fp-meter"><i class="${meterCls(v.memPct)}" data-w="${Math.min(100, v.memPct).toFixed(1)}%"></i></div>
         <div class="fp-sep"></div>
         <div class="fp-fsec">处理器</div>
         <div class="fp-frow">
@@ -58,7 +58,7 @@ function hwBodyHtml(){
           <div class="fld"><label>核心数</label><input value="${v.cpuCores} 核" readonly /></div>
           <div class="fld"><label>主频</label><input value="${v.cpuFreqGHz.toFixed(1)} GHz" readonly /></div>
         </div>
-        <div class="fp-meter"><i class="${meterCls(v.cpuPct)}" style="width:${v.cpuPct}%"></i></div>
+        <div class="fp-meter"><i class="${meterCls(v.cpuPct)}" data-w="${v.cpuPct}%"></i></div>
         <div class="fp-sep"></div>
         <div class="fp-hint">占用率 ≥ 70% 标黄、≥ 85% 标红；内存占有率 = 已使用内存 ÷ 内存总量，有效内存 = 内存总量 − 已使用内存。</div>
       </div>`;
@@ -71,9 +71,9 @@ function hwBodyHtml(){
           <div class="fld"><label>剩余空间</label><input value="${gb(v.diskFree)} GB" readonly /></div>
           <div class="fld"><label>分区容量</label><input value="${gb(v.diskTotal)} GB" readonly /></div>
         </div>
-        <div class="fp-meter"><i class="${meterCls(v.diskPct)}" style="width:${Math.min(100, v.diskPct).toFixed(1)}%"></i></div>
+        <div class="fp-meter"><i class="${meterCls(v.diskPct)}" data-w="${Math.min(100, v.diskPct).toFixed(1)}%"></i></div>
         <div class="fp-sep"></div>
-        <div style="display:flex;gap:8px">
+        <div class="gw-flex-8">
           <button class="btn-light" id="sysHwRefresh" title="重新采样一次硬件参数"><svg class="icon"><use href="#i-activity"/></svg>刷新读数</button>
         </div>
         <div class="fp-hint">本组为原型模拟读数（无后端），刷新只做一次小幅波动的重新采样；占用率 ≥ 70% 标黄、≥ 85% 标红。</div>

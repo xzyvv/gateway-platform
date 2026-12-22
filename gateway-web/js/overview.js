@@ -277,15 +277,15 @@ function renderOvTrend(){
       + lcard('实际落库样本', s.total_stored_points === undefined || s.total_stored_points === null ? '—' : String(s.total_stored_points), '条')
       + `</div>`
       + (errors.length
-        ? `<div style="margin-top:10px"><h4>错误类型分布</h4>` + errors.slice(0, 6).map(e =>
-            `<div class="ov-live-errbar"><span style="width:120px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="${escHtml(e.error_type)}">${escHtml(e.error_type)}</span>`
-            + `<div class="bar"><i style="width:${(Number(e.count) / maxErr * 100).toFixed(1)}%"></i></div>`
-            + `<span class="num" style="white-space:nowrap">${escHtml(String(e.count))}（${Number(e.percentage || 0).toFixed(1)}%）</span></div>`).join('')
+        ? `<div class="gw-mt10"><h4>错误类型分布</h4>` + errors.slice(0, 6).map(e =>
+            `<div class="ov-live-errbar"><span class="gw-err-name" title="${escHtml(e.error_type)}">${escHtml(e.error_type)}</span>`
+            + `<div class="bar"><i data-w="${(Number(e.count) / maxErr * 100).toFixed(1)}%"></i></div>`
+            + `<span class="num gw-nowrap">${escHtml(String(e.count))}（${Number(e.percentage || 0).toFixed(1)}%）</span></div>`).join('')
             + `</div>`
-        : '<div class="fp-hint" style="margin-top:8px">窗口内没有采集错误记录</div>')
+        : '<div class="fp-hint gw-mt8">窗口内没有采集错误记录</div>')
       + (devices.length
-        ? `<div style="margin-top:10px"><h4>设备采集统计（前 ${Math.min(6, devices.length)} 台）</h4>`
-          + '<div class="pt-table-wrap" style="max-height:150px"><table class="pt-table"><thead><tr><th>设备</th><th>成功率</th><th>平均延迟</th><th>健康建议</th></tr></thead><tbody>'
+        ? `<div class="gw-mt10"><h4>设备采集统计（前 ${Math.min(6, devices.length)} 台）</h4>`
+          + '<div class="pt-table-wrap gw-maxh150"><table class="pt-table"><thead><tr><th>设备</th><th>成功率</th><th>平均延迟</th><th>健康建议</th></tr></thead><tbody>'
           + devices.slice(0, 6).map(d => `<tr><td>${escHtml(d.device_name || d.device_id || '—')}</td>`
             + `<td>${d.success_rate === null || d.success_rate === undefined ? '—' : Number(d.success_rate).toFixed(1) + '%'}</td>`
             + `<td>${d.avg_latency_ms === null || d.avg_latency_ms === undefined ? '—' : d.avg_latency_ms + ' ms'}</td>`
@@ -293,6 +293,7 @@ function renderOvTrend(){
           + '</tbody></table></div></div>'
         : '')
       + `</div>`;
+    gwHydrateStyles(el);
     el.setAttribute('aria-label', '实时采集统计：成功率 ' + (rate == null ? '无数据' : rate + '%') + '，平均延迟 ' + (lat == null ? '无数据' : lat + ' 毫秒'));
     if(statsEl) statsEl.innerHTML =
       `<span><b>${devices.length}</b>台设备统计</span><span><b>${buses.length}</b>条总线统计</span><span>数据来自 /api/diagnostics/stats</span>`;
@@ -652,12 +653,13 @@ function renderOverview(){
     <div class="fp-bar-row ov-proto-row">
       <span>${escHtml(k)}</span>
       <div class="ov-proto-main">
-        <div class="fp-bar-track"><div class="fp-bar-fill" style="width:${pct.toFixed(1)}%;background:${colors[i % colors.length]}"></div></div>
+        <div class="fp-bar-track"><div class="fp-bar-fill" data-w="${pct.toFixed(1)}%" data-bg="${colors[i % colors.length]}"></div></div>
         <div class="ov-proto-meta"${cycTitle ? ` title="${escHtml(cycTitle)}"` : ''}>设备 ${o.devs} · 在线 ${o.online} · ${ovCycleText(o.cycles)} · 占比 ${pct.toFixed(0)}%</div>
       </div>
       <span class="num">${o.points}</span>
     </div>`;
   }).join('') : '<div class="fp-empty">暂无可统计的测点</div>';
+  gwHydrateStyles($('#ovProtoBars'));
   /* 底部汇总：协议只有一两种时，一眼也能看到整机规模 */
   $('#ovProtoFoot').innerHTML = protoEntries.length
     ? ['协议 ' + protoEntries.length + ' 种', '设备 ' + devTotal + ' 台', '测点 ' + protoTotal + ' 个', '在线 ' + devOnline + ' 台']
@@ -724,7 +726,7 @@ function renderOverview(){
       : null;
     /* 负载 > 100% 表示这一轮扫不完，直接标红 */
     const loadCell = load === null
-      ? `<span style="color:var(--muted)" title="${activeCh && live ? '后端尚未产生该总线负载采样（/api/diagnostics/bus-load）' : '通道已停用，未参与轮询'}">—</span>`
+      ? `<span class="gw-muted" title="${activeCh && live ? '后端尚未产生该总线负载采样（/api/diagnostics/bus-load）' : '通道已停用，未参与轮询'}">—</span>`
       : (load > 100
         ? `<span class="tag rw" title="${live ? '后端总线利用率 utilization（%）' : '按启用测点数 × 单点耗时 ÷ 采集周期估算'}，已超出采集周期">${load}%</span>`
         : (load + '%'));

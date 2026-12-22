@@ -90,6 +90,10 @@ pub(crate) fn prepare_web_config(config: &GatewayConfig) -> Result<WebConfig> {
             rate_limit_per_sec: None,
             cors_origins: None,
             allow_default_token: true,
+            session_idle_secs: gateway_core::config::default_session_idle_secs(),
+            session_abs_secs: gateway_core::config::default_session_abs_secs(),
+            cookie_secure: None,
+            session_persist: false,
             users: Vec::new(),
         }
     });

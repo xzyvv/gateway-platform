@@ -7,7 +7,7 @@
   const API_BASE = String(window.GW_API_BASE || '/api').replace(/\/+$/, '');
   const MODE_KEY = 'gwApiMode';
   const LEGACY_TOKEN_KEY = 'gateway_api_token';
-  const state = { mode: resolveMode(), revision: 0, mockRevision: 0, csrfToken: '', authorized: false };
+  const state = { mode: resolveMode(), revision: 0, mockRevision: 0, csrfToken: '', authorized: false, username: '', role: '' };
   /* 迁移清理：旧版本把长期主 token 存在 localStorage，现改为 HttpOnly 会话 Cookie；
      启动时无条件移除遗留值，避免旧浏览器继续把主凭据暴露给同源脚本。 */
   try{ localStorage.removeItem(LEGACY_TOKEN_KEY); }catch(e){}
@@ -96,10 +96,19 @@
   function markAuthorized(){ state.authorized = true; }
   function clearAuthState(dispatch){
     state.authorized = false;
+    state.username = '';
+    state.role = '';
     setCsrfToken('');
     if(dispatch){
       try{ window.dispatchEvent(new CustomEvent('gw:unauthorized')); }catch(e){}
     }
+  }
+  /* WebSocket 握手一次性 ticket：每次连接前 POST /api/auth/ws-ticket 获取（60 秒有效、
+     仅可核销一次），以 Sec-WebSocket-Protocol: gw-ticket.<ticket> 传给后端，不依赖环境 Cookie。 */
+  async function fetchWsTicket(){
+    const data = await GwApi.request('POST', '/auth/ws-ticket', {});
+    if(!data || !data.ticket) throw new GwApiError(500, { code:9999, message:'ws-ticket 响应缺少 ticket' });
+    return String(data.ticket);
   }
   function query(params){
     if(!params) return '';
@@ -127,6 +136,9 @@
     'missing or invalid csrf token':'页面会话校验失败，请刷新页面后重试',
     'origin not allowed for session-authenticated request':'来源校验失败，请通过网关页面访问',
     'cross-origin login rejected':'来源校验失败，请通过网关页面访问',
+    'admin role required for this resource':'权限不足：该操作需要管理员角色',
+    'viewer role is read-only':'权限不足：只读账号不能执行该操作',
+    'invalid or expired websocket ticket':'实时连接票据无效或已过期，请重试',
     'device not found':'设备不存在'
   };
   function translateMessage(msg){
@@ -290,6 +302,8 @@
       const data = await this.request('POST', '/auth/login', { username: username, password: password });
       if(!data || !data.username || !data.csrf_token) throw new GwApiError(500, { code:9999, message:'登录响应缺少会话信息' });
       setCsrfToken(data.csrf_token);
+      state.username = String(data.username || '');
+      state.role = String(data.role || 'admin');
       markAuthorized();
       return data;
     },
@@ -301,9 +315,15 @@
     async whoami(){
       const data = await this.request('GET', '/auth/whoami');
       if(data && data.csrf_token) setCsrfToken(data.csrf_token);
+      state.username = String((data && data.username) || '');
+      state.role = String((data && data.role) || 'admin');
       markAuthorized();
       return data;
     },
+    get role(){ return state.role; },
+    get username(){ return state.username; },
+    canOperate(){ return state.role === 'admin' || state.role === 'operator'; },
+    isAdmin(){ return state.role === 'admin'; },
     getConfig(){ return this.request('GET', '/config'); },
     /* 后端真实写配置接口：POST /api/config/validate（只校验）与 POST /api/config（整包替换 + 热重载）
        校验请求体只含 config；模板清单以服务端 TemplateManager 为准，不再附带过期 templates 字段 */
@@ -522,7 +542,7 @@
     /* 诊断日志实时流 WS /api/diagnostics/logs（同源 HttpOnly 会话 Cookie + 服务端 Origin 校验） */
     connectLogStream(handlers){
       handlers = handlers || {};
-      const controller = { closed: false, ws: null, timer: 0, attempts: 0 };
+      const controller = { closed: false, ws: null, timer: 0, attempts: 0, seq: 0 };
       function urlOf(){
         const u = new URL(API_BASE, location.href);
         u.protocol = u.protocol === 'https:' ? 'wss:' : 'ws:';
@@ -530,12 +550,21 @@
         u.search = '';
         return u.toString();
       }
-      function open(){
+      async function open(){
         if(controller.closed) return;
         if(!state.authorized){ if(typeof handlers.onError === 'function') handlers.onError(new GwApiError(401, { code:8000, message:'未登录，无法连接日志流' })); return; }
+        const seq = ++controller.seq;
+        let ticket;
+        try{ ticket = await fetchWsTicket(); }catch(err){
+          if(controller.closed || seq !== controller.seq) return;
+          if(typeof handlers.onError === 'function') handlers.onError(err);
+          if(state.authorized) schedule();
+          return;
+        }
+        if(controller.closed || seq !== controller.seq) return;
         let ws;
-        /* 浏览器 WebSocket 自动携带同源 HttpOnly 会话 Cookie（服务端校验 Origin） */
-        try{ ws = new WebSocket(urlOf()); }catch(e){ schedule(); return; }
+        /* 一次性 ws-ticket 走 Sec-WebSocket-Protocol 子协议，不依赖环境 Cookie */
+        try{ ws = new WebSocket(urlOf(), ['gw-ticket.' + ticket]); }catch(e){ schedule(); return; }
         controller.ws = ws;
         ws.onopen = () => { if(controller.ws !== ws) return; controller.attempts = 0; if(typeof handlers.onStatus === 'function') handlers.onStatus('open'); };
         ws.onmessage = ev => { if(controller.ws !== ws) return; if(typeof handlers.onLine === 'function' && typeof ev.data === 'string') handlers.onLine(ev.data); };
@@ -1023,22 +1052,30 @@
       if(typeof handlers.onStatus === 'function') handlers.onStatus('reconnecting', delay);
       reconnectTimer = setTimeout(() => { reconnectTimer = null; open(); }, delay);
     }
-    function open(){
+    async function open(){
       if(closed) return;
       let url;
       if(location.protocol !== 'http:' && location.protocol !== 'https:' && !window.GW_WS_URL){
         if(typeof handlers.onError === 'function') handlers.onError(new Error('live WebSocket 需要 http(s) 部署'));
         return;
       }
-      /* 浏览器 WebSocket 自动携带同源 HttpOnly 会话 Cookie（服务端校验 Origin，防 CSWSH） */
       if(!state.authorized){
         if(typeof handlers.onError === 'function') handlers.onError(new GwApiError(401, { code:8000, message:'未登录，无法建立实时连接' }));
         return;
       }
       try{ url = liveWsUrl(); }catch(err){ if(typeof handlers.onError === 'function') handlers.onError(err); return; }
-      if(typeof handlers.onStatus === 'function') handlers.onStatus('connecting');
+      try{ if(typeof handlers.onStatus === 'function') handlers.onStatus('connecting'); }catch(e){}
+      let ticket;
+      try{ ticket = await fetchWsTicket(); }catch(err){
+        if(closed) return;
+        if(typeof handlers.onError === 'function') handlers.onError(err);
+        if(state.authorized) scheduleReconnect();
+        return;
+      }
+      if(closed) return;
       let sock;
-      try{ sock = new WebSocket(url); }catch(err){ scheduleReconnect(); return; }
+      /* 一次性 ws-ticket 走 Sec-WebSocket-Protocol 子协议（服务端核销后立即失效） */
+      try{ sock = new WebSocket(url, ['gw-ticket.' + ticket]); }catch(err){ scheduleReconnect(); return; }
       ws = sock;
       sock.onopen = () => {
         if(ws !== sock) return;

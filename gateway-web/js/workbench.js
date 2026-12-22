@@ -530,8 +530,9 @@ function renderPoints(devId){
     const cls = [c.val ? 'col-val' : (c.q ? 'col-q' : ''), sortable ? 'sortable' : ''].filter(Boolean).join(' ');
     const mark = sortable ? '<span class="sort-mark"></span>' : '';
     const radix = (curProto === 'modbus' && c.k === 'addr') ? `<small class="radix-tag" id="addrRadixTag">${addrRadix.toUpperCase()}</small>` : '';
-    return `<th style="width:${c.w}px"${cls ? ` class="${cls}"` : ''}${sortable ? ` data-sort="${c.k}"` : ''}>${c.th}${mark}${radix}</th>`;
+    return `<th data-w="${c.w}px"${cls ? ` class="${cls}"` : ''}${sortable ? ` data-sort="${c.k}"` : ''}>${c.th}${mark}${radix}</th>`;
   }).join('');
+  gwHydrateStyles($('#pointHead'));
   paintSortMarks();
   /* 数据行按协议生成，data-dev 记录所属设备供取值 */
   $('#pointRows').innerHTML = list.map((p,i) => pointRowHtml(devId, p, i, cols)).join('');

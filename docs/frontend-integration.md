@@ -31,13 +31,15 @@
 
 ### 登录与请求通道
 
-- `POST /api/auth/login` 豁免信封，返回裸 `{"username":"...","csrf_token":"...","using_default_password":bool,"expires_in_secs":43200}`，并签发 `Set-Cookie: gw_session=<sid>; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200`（经回环反代且 `X-Forwarded-Proto: https` 时自动加 `Secure`）。浏览器端**不再把任何 token 存入 `localStorage`**（启动时自动清除遗留的 `gateway_api_token`）。
+- `POST /api/auth/login` 豁免信封，返回裸 `{"username":"...","role":"admin|operator|viewer","csrf_token":"...","using_default_password":bool,"expires_in_secs":43200}`（永不返回主 token），并签发 `Set-Cookie: gw_session=<sid>; HttpOnly; SameSite=Lax; Path=/; Max-Age=<session_abs_secs>`（`web.cookie_secure` 可强制/禁止 `Secure`，默认仅经可信回环反代且 `X-Forwarded-Proto: https` 时加 `Secure`）。浏览器端**不再把任何 token 存入 `localStorage`**（启动时自动清除遗留的 `gateway_api_token`）。
 - 其余请求依赖同源 Cookie 会话（`credentials: 'same-origin'`），统一解包 `{code:0,message,data}`，`code!==0` 或非 2xx 抛 `GwApiError`（数字业务码 + 常见英文错误已映射为中文提示）。写请求额外携带内存中的 `X-CSRF-Token`（来自登录/`whoami` 响应）；跨站 `Origin/Referer` 或无/错 CSRF 返回 403（8006/8007）。
 - 401 / 业务码 8000 触发 `gw:unauthorized` 事件，由内置登录层接管（不再跳转不存在的 `/login`）；页面刷新后通过 `GET /api/auth/whoami`（自动带 Cookie）恢复登录态；退出登录调用 `POST /api/auth/logout` 吊销服务端会话并清 Cookie。
 - WebSocket：
-  - 实时数据 `/api/realtime`：浏览器使用 `new WebSocket(url)`，同源自动携带 HttpOnly 会话 Cookie，服务端强制校验同源 `Origin`（防 CSWSH），推送原始 `DataPoint[]` 批次；
-  - 诊断日志 `/api/diagnostics/logs`：同一 Cookie + Origin 校验，推送日志行文本。
-- 脚本/自动化/集成客户端仍可使用 `Authorization: Bearer <web.api_token>`（登录时显式 `?token=1` 或 `X-Auth-Mode: token` 才会在响应中返回主 token）；WS 仍兼容 `Sec-WebSocket-Protocol: bearer.<token>` 子协议。无 ws-ticket；合并期不做 `If-Match` 乐观锁（后写覆盖），多端并发冲突登记为后续增强。
+  - 实时数据 `/api/realtime` 与诊断日志 `/api/diagnostics/logs`：每次建连（含重连）前先 `POST /api/auth/ws-ticket` 取 60 秒一次性 ticket，再 `new WebSocket(url, ['gw-ticket.' + ticket])`；服务端核销一次性 ticket 并校验同源 `Origin`（ticket 出示即作废，失败 401/403 不回退 Cookie）。后端仍兼容旧客户端同源 Cookie WS 与脚本 `Sec-WebSocket-Protocol: bearer.<token>`。
+- 脚本/自动化/集成客户端直接使用 `Authorization: Bearer <web.api_token>`（配置中读取），登录端点永不返回主 token；WS 兼容 `Sec-WebSocket-Protocol: bearer.<token>`。合并期不做 `If-Match` 乐观锁（后写覆盖），多端并发冲突登记为后续增强。
+- 多用户与角色：`web.users[]` 启用且配置 `password_hash` 的账号可登录；`whoami` 返回 `role` 与 `scopes`（admin=`["*"]`、operator=`["read","operate"]`、viewer=`["read"]`）。RBAC 由后端强制：viewer 拒绝写操作，operator/viewer 拒绝审计、访问控制、系统配置与改密路径（403/8008）；前端 `GwApi.role / canOperate() / isAdmin()` 可用于显隐管理入口。
+- 会话策略：`web.session_idle_secs`（空闲过期，默认 1800 秒）、`web.session_abs_secs`（绝对过期，默认 43200 秒）、`web.cookie_secure`（`null` 自动 / `true` 强制 / `false` 关闭）、`web.session_persist`（默认 false；开启后会话表仅以 `SHA-256(sid)` 键落盘，路径 `GATEWAY_SESSION_FILE` → `GATEWAY_DB_PATH` 同目录 → `./sessions.json`，重启后仍有效）。
+- CSP：工作台响应头已收紧为 `script-src 'self'` + `style-src 'self'` + `style-src-elem 'self'` + `style-src-attr 'none'`，前端零内联脚本与零内联 `style` 属性；模板中的动态宽度/背景改用 `data-w` / `data-bg` 标记，由 `core.js` 的 `gwHydrateStyles()` 通过 CSSOM 赋值。
 
 ---
 
@@ -137,7 +139,7 @@
 | 系统配置 | 只读接口 + `POST /api/system/settings`（日志级别/保留天数/队列上限/NTP/Web 站点配置子集）+ `POST /api/ntp/sync` + `POST /api/auth/password` + 证书/看门狗/健康/归档下载/审计/整包 NTP 修改 | 不改 OS 网络；日志分组新增「系统参数（安全配置子集）」可编辑并保存（日志级别热重载、保留天数立即注入存储层、`web.allow_anon_read` 需主 token），队列上限与实时广播缓冲标注需重启；NTP 仍支持独立保存；改密、证书上传/续期、日志归档下载、看门狗内部服务重启、健康报告、审计查询均真实调用后端；导出系统信息导出后端只读快照 |
 | 质量规则 | `/api/quality/rules*` | live：列表/统计/启用停用/新建编辑删除（range/rate/nan）；mock：入口常显，页面展示能力说明与「切换到实时模式」引导，不提供假保存 |
 | 访问控制 | `/api/access/rate-rules*`、`rate-stats`、`rate-logs` | live：限流规则 CRUD + 统计 + 访问日志筛选；mock：入口常显，页面展示能力说明与「切换到实时模式」引导，不提供假保存 |
-| 用户权限（系统页分组） | `/api/auth/whoami` 单账号 + `/api/auth/password` + `/api/auth/logout` | 展示当前登录身份与安全提示；提供修改密码表单（成功后后端重签当前会话并重连 WS）；退出登录调用服务端登出接口；多用户/角色管理仍禁用并说明 |
+| 用户权限（系统页分组） | `/api/auth/whoami` + `/api/auth/password` + `/api/auth/logout` + `/api/auth/ws-ticket` + `web.users[]` | 展示当前登录身份与安全提示；提供修改密码表单（成功后后端重签当前会话并重连 WS）；退出登录调用服务端登出接口；后端已支持 `web.users[]` 多用户登录与 admin/operator/viewer 角色授权（由 config.json 配置，页面暂无多用户管理表单，仍禁用并说明） |
 
 ---
 
@@ -147,7 +149,7 @@
 
 以下后端能力保持可用（API 契约未变），但前端未新增页面/按钮，登记为后续可选增强：
 - 质量规则与访问控制已提供 live 页面（`governance.js`）；原授权（License）功能已整体删除（`/api/license*` 下线，配置 `license` 段与配额校验移除）
-- 多端并发版本控制（`If-Match` / `revision` 乐观锁）、多用户/角色管理、OS 网络配置写接口（均需后端扩展，见 `next-plan.md` P4）
+- 多端并发版本控制（`If-Match` / `revision` 乐观锁）、多用户/角色管理页面（后端已按 `web.users[]` 与角色强制授权，页面表单待补）、OS 网络配置写接口（均需后端扩展，见 `next-plan.md` P4）
 - 北向多目标运行时仅「单 MQTT + 单 Webhook」生效；多目标并行投递与上送规则级运行时过滤尚未实现（规则先持久化，页面联动判定保持可用）
 
 ---
@@ -157,7 +159,7 @@
 `gateway-web/contracts/`（`openapi.v1.json`、`domain-model.v1.schema.json`、`ws-protocol.v1.schema.json`）为**冻结于 2026-12-16 的目标设计参考（camelCase、`/api/v1`、`If-Match`、`/api/v1/stream`、cookie+CSRF 假设）**，与当前合并实现并不一致：
 
 - 当前实际接口前缀为 `/api`（无 `/api/v1` 双轨）；
-- 浏览器鉴权已采用 HttpOnly 会话 Cookie（`gw_session`）+ CSRF（`X-CSRF-Token` + 同源 Origin）+ WS Origin 校验，并保留 Bearer token / WS `bearer.<token>` 子协议供脚本集成；仍无一次性 ws-ticket；
+- 浏览器鉴权已采用 HttpOnly 会话 Cookie（`gw_session`）+ CSRF（`X-CSRF-Token` + 同源 Origin）+ 一次性 `gw-ticket.<ticket>` WS 握手（同源 Origin 校验，旧 Cookie WS 兼容），并保留 Bearer token / WS `bearer.<token>` 子协议供脚本集成；
 - 响应为后端信封 `{code,message,data}`；字段为 snake_case；
 - 无 v1 目标契约的 `/alarm-rules` / `forward-targets` CRUD 与 `/system` 表单读写接口（实际能力以 `/api/*` 与 `api-surface.md` 为准）；
 - 历史为单点位 `/api/history`，实时 WS 推原始数组批次。

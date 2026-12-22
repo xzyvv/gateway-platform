@@ -63,12 +63,35 @@ pub struct WebConfig {
     #[serde(default = "default_allow_default_token")]
     pub allow_default_token: bool,
 
-    /// 用户列表（多用户**元数据**，与上方单用户 username/password_hash 并存）
+    /// 会话空闲过期时间（秒，默认 1800 = 30 分钟；范围 60..=86400）
     ///
-    /// #10 说明：当前版本**仅实现用户元数据 CRUD**（创建/列表/更新/删除/启停），
-    /// 不实现密码哈希与登录流程；Web 登录始终只认上方单账号的
-    /// username + password_hash。因此此处新增的用户**无法登录**，
-    /// 该字段保留供后续多用户版本使用。用户管理页已就此显著标注。
+    /// 运行期从当前配置动态读取：在线修改后对新请求的会话校验立即生效。
+    #[serde(default = "default_session_idle_secs")]
+    pub session_idle_secs: u64,
+
+    /// 会话绝对过期时间（秒，默认 43200 = 12 小时；范围 300..=604800）
+    #[serde(default = "default_session_abs_secs")]
+    pub session_abs_secs: u64,
+
+    /// 会话 Cookie 的 `Secure` 属性：None=自动（仅信任的回环 HTTPS 反代下添加），
+    /// Some(true)=始终添加（HTTPS 部署推荐），Some(false)=不添加（纯内网 HTTP 调试）。
+    #[serde(default)]
+    pub cookie_secure: Option<bool>,
+
+    /// 是否将会话持久化到磁盘（默认 false：进程重启后所有会话失效）。
+    ///
+    /// true 时仅保存 `SHA-256(sid)` 键、用户名/角色/CSRF/凭据代际与时间戳，
+    /// 不落明文 sid；文件路径优先级：`GATEWAY_SESSION_FILE` 环境变量 →
+    /// `GATEWAY_DB_PATH` 同目录 `sessions.json` → 当前工作目录 `sessions.json`。
+    #[serde(default)]
+    pub session_persist: bool,
+
+    /// 用户列表（多用户账号，与上方主账号 username/password_hash 并存）
+    ///
+    /// 每个启用且配置了 `password_hash` 的用户均可通过 `POST /api/auth/login`
+    /// 登录；登录会话按 `role_id` 进行角色授权（admin 全权 / operator 可读可操作
+    /// 但不可访问审计与系统级配置 / viewer 只读）。主账号与主 api_token 等价于 admin。
+    /// 用户管理页已就此显著标注。
     #[serde(default)]
     pub users: Vec<WebUser>,
 }
@@ -105,6 +128,51 @@ impl WebConfig {
                 "web.realtime_buffer 必须在 {}..={} 之间，当前 {}",
                 REALTIME_BUFFER_MIN, REALTIME_BUFFER_MAX, self.realtime_buffer
             ));
+        }
+        if !(SESSION_IDLE_SECS_MIN..=SESSION_IDLE_SECS_MAX).contains(&self.session_idle_secs) {
+            errors.push(format!(
+                "web.session_idle_secs 必须在 {}..={} 之间，当前 {}",
+                SESSION_IDLE_SECS_MIN, SESSION_IDLE_SECS_MAX, self.session_idle_secs
+            ));
+        }
+        if !(SESSION_ABS_SECS_MIN..=SESSION_ABS_SECS_MAX).contains(&self.session_abs_secs) {
+            errors.push(format!(
+                "web.session_abs_secs 必须在 {}..={} 之间，当前 {}",
+                SESSION_ABS_SECS_MIN, SESSION_ABS_SECS_MAX, self.session_abs_secs
+            ));
+        }
+        if self.session_idle_secs > self.session_abs_secs {
+            errors.push(format!(
+                "web.session_idle_secs({}) 不能大于 web.session_abs_secs({})",
+                self.session_idle_secs, self.session_abs_secs
+            ));
+        }
+        // 多用户账号：用户名不能为空/含空白、不能重复、不能与主账号同名（否则登录归属歧义）。
+        let primary = if self.username.is_empty() {
+            "admin"
+        } else {
+            self.username.as_str()
+        };
+        let mut seen: Vec<&str> = Vec::with_capacity(self.users.len());
+        for (i, user) in self.users.iter().enumerate() {
+            let name = user.username.trim();
+            if name.is_empty()
+                || name != user.username
+                || name.chars().any(|c| c.is_whitespace() || c.is_control())
+            {
+                errors.push(format!(
+                    "web.users[{i}].username 不能为空、不能含空白/控制字符或首尾空白"
+                ));
+            } else if name.len() > 64 {
+                errors.push(format!("web.users[{i}].username 长度不能超过 64"));
+            } else if name == primary {
+                errors.push(format!(
+                    "web.users[{i}].username 与主账号 {primary} 重名，请使用其他用户名"
+                ));
+            } else if seen.contains(&name) {
+                errors.push(format!("web.users[{i}].username 重复: {name}"));
+            }
+            seen.push(name);
         }
         // 启动时 bootstrap 按 SocketAddr 解析 listen_addr，畸形值会阻断重启，保存前先拦。
         // 首尾空白单独拒绝：否则校验 trim 后放行、启动/旧版解析不 trim 导致重启失败。
@@ -196,17 +264,19 @@ impl WebConfig {
 
 /// 角色枚举：与前端 [types/roles.ts] 的 admin/operator/viewer 一一对应
 ///
-/// 语义（V1 诚实说明）：角色只是**登记信息 + 界面分组**，后端不做任何按角色的授权判定。
-/// 登录始终校验 [`WebConfig::username`] / [`WebConfig::password_hash`]，通过后签发同一个
-/// 主 api_token；真正的权限边界是「主 token（管理员等价）vs 匿名只读」，
-/// 由 gateway-api 的 `web/middleware.rs` 强制执行。
+/// 语义：角色是后端强制执行的授权边界——
+/// - `Admin`：全权（含审计、访问控制、系统配置、改密）；
+/// - `Operator`：可读全部数据并执行现场操作，但不可访问管理类路径（审计/访问控制/系统配置/改密）；
+/// - `Viewer`：只读（除管理类路径外）。
 ///
-/// 前端不再假定「当前用户恒为 admin」，而是按 `GET /api/auth/whoami` 返回的
-/// `credential` 推导界面权限。
+/// 主账号与主 api_token 始终等价于 `Admin`。角色由登录时绑定的账号决定，
+/// 并随会话保存在服务端，由 gateway-api 的鉴权中间件逐请求校验；`whoami`
+/// 返回角色与 scopes 供前端按权限显隐界面。
 #[derive(
     Debug,
     Default,
     Clone,
+    Copy,
     PartialEq,
     Eq,
     Hash,
@@ -224,8 +294,8 @@ pub enum UserRole {
     Viewer,
 }
 
-/// Web 用户元数据（V1：不含密码；改密走 POST /api/auth/password）
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
+/// Web 用户账号（多用户登录 + 角色授权）
+#[derive(Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
 #[ts(export)]
 pub struct WebUser {
     /// 唯一 ID（前端用 ulid/uuid；后端不校验格式，由前端保证）
@@ -234,17 +304,28 @@ pub struct WebUser {
     pub username: String,
     /// 显示名（用户管理 UI 展示）
     pub display_name: String,
-    /// 角色 ID（admin/operator/viewer）
+    /// 角色 ID（admin/operator/viewer），登录后写入会话并逐请求校验
     #[serde(default)]
     pub role_id: UserRole,
     /// 是否启用（false=禁止登录/隐藏 UI）
     #[serde(default = "default_user_enabled")]
     pub enabled: bool,
+    /// PBKDF2-HMAC-SHA256 密码哈希（格式同 [`WebConfig::password_hash`]）；
+    /// 空表示该账号不可登录。API 读出时脱敏、落盘时加密。
+    #[serde(default)]
+    pub password_hash: String,
     /// 创建时间戳（毫秒）
     pub created_at: i64,
     /// 最近登录时间戳（毫秒，可选）
     #[serde(default)]
     pub last_login_at: Option<i64>,
+}
+
+/// `WebUser.password_hash` 不得随 `{:?}` 进入日志。
+impl std::fmt::Debug for WebUser {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        crate::config::fmt_redacted_debug(self, f)
+    }
 }
 
 // ===== 默认值函数 =====
@@ -293,6 +374,23 @@ pub fn default_allow_default_token() -> bool {
 pub fn default_user_enabled() -> bool {
     true
 }
+
+/// 会话空闲超时默认值（秒）：30 分钟
+pub fn default_session_idle_secs() -> u64 {
+    30 * 60
+}
+
+/// 会话绝对超时默认值（秒）：12 小时
+pub fn default_session_abs_secs() -> u64 {
+    12 * 3600
+}
+
+/// 会话空闲过期合法区间（秒）
+pub const SESSION_IDLE_SECS_MIN: u64 = 60;
+pub const SESSION_IDLE_SECS_MAX: u64 = 86_400;
+/// 会话绝对过期合法区间（秒）
+pub const SESSION_ABS_SECS_MIN: u64 = 300;
+pub const SESSION_ABS_SECS_MAX: u64 = 7 * 86_400;
 
 #[cfg(test)]
 mod tests {

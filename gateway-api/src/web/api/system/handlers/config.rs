@@ -62,6 +62,26 @@ pub(crate) fn redact_secrets_at(value: &mut serde_json::Value, prefix: &str) {
             redact_north_array_secrets(value, &format!("{}{}", prefix, array_path));
         }
     }
+    // 多用户账号的 password_hash 藏在 `web.users[]` 数组项里，逐项脱敏；
+    // 保存时由 `config_apply::restore_redacted_secrets` 按 username 匹配还原。
+    redact_web_users_secrets(value, "/web/users");
+    if !prefix.is_empty() {
+        redact_web_users_secrets(value, &format!("{}/web/users", prefix));
+    }
+}
+
+/// 对 `web.users[]` 逐项脱敏 `password_hash`。
+fn redact_web_users_secrets(value: &mut serde_json::Value, users_path: &str) {
+    use crate::web::config_apply::REDACTED_SECRET;
+    if let Some(serde_json::Value::Array(users)) = value.pointer_mut(users_path) {
+        for user in users.iter_mut() {
+            if let Some(v) = user.get_mut("password_hash") {
+                if v.is_string() {
+                    *v = serde_json::Value::String(REDACTED_SECRET.to_string());
+                }
+            }
+        }
+    }
 }
 
 /// 对指定 `north_targets` / `north_presets` 数组路径逐项脱敏 `opts` 凭据。

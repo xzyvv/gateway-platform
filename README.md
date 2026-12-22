@@ -42,8 +42,12 @@ cargo run --release -p gatewayd
 - 监听地址由 `config.json` 的 `web.listen_addr` 决定，内置默认 `127.0.0.1:8080`（仅本机可访问）。
 - 改为 `0.0.0.0:8080` 开放 LAN 前，**必须同时设置 `web.password_hash`**，否则触发 fail-closed，网关拒绝启动。
 - `web.api_token` 留空时启动会自动生成（不打印明文）；浏览器通过 `POST /api/auth/login` 登录后获得 HttpOnly 会话 Cookie，
-  脚本/集成客户端可用 `Authorization: Bearer <web.api_token>` 或登录时显式 `?token=1` 获取主 token。
+  脚本/集成客户端直接使用 `Authorization: Bearer <web.api_token>`（登录响应永不返回主 token）。
   `web.password_hash` 为空且 `allow_default_token=true` 时，默认调试账号为 `admin` / `admin`。
+- 多用户与角色：`web.users[]` 中启用且配置了 `password_hash` 的账号均可登录（角色 `admin` / `operator` / `viewer`，
+  由服务端按角色授权：viewer 只读、operator 不可访问审计/访问控制/系统配置/改密）；会话 TTL 由
+  `web.session_idle_secs`（默认 1800）/ `web.session_abs_secs`（默认 43200）配置，`web.cookie_secure` 可强制
+  Cookie `Secure`，`web.session_persist=true` 时可将会话（仅 SHA-256 键）持久化到 `sessions.json`。
 
 ### 2. 打开前端工作台
 

@@ -24,6 +24,9 @@ use serde_json::Value;
 use tower::ServiceExt;
 
 const BUS: &str = "/dev/ttySMOKE0";
+/// 与 `tests/common/mock_state.rs` 中配置的 `web.api_token` 一致；
+/// 脚本/自动化直接使用配置的 api_token，不再从登录响应获取主 token。
+const TOKEN: &str = "test-token-0123456789abcdef";
 
 /// 顺序回放预设应答的假总线；队列耗尽后统一超时
 struct FakeBus {
@@ -115,22 +118,24 @@ async fn 交付冒烟_从探活到真实扫描全链路() {
     .await;
     assert_eq!(status, StatusCode::OK, "① /health/live 应返回 200");
 
-    // ② 登录换取 token
+    // ② 登录（签发 HttpOnly 会话 Cookie，响应不返回主 token）；自动化沿用配置的 api_token
     let (status, body) = call(
         state.clone(),
         request(
             "POST",
-            "/api/auth/login?token=1",
+            "/api/auth/login",
             None,
             serde_json::json!({ "username": "admin", "password": "admin" }),
         ),
     )
     .await;
     assert_eq!(status, StatusCode::OK, "② 登录应成功，body={body}");
-    let token = body["token"]
-        .as_str()
-        .unwrap_or_else(|| panic!("登录响应应携带 token，body={body}"))
-        .to_string();
+    assert_eq!(body["role"], "admin", "登录响应应返回角色，body={body}");
+    assert!(
+        body["token"].is_null(),
+        "登录响应不得返回主 token，body={body}"
+    );
+    let token = TOKEN.to_string();
 
     // ③ 运行状态（总览页首屏）
     let (status, body) = call(

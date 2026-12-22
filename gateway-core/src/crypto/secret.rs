@@ -144,6 +144,12 @@ pub fn decrypt_config_secrets(config: &mut GatewayConfig) -> Result<(), String> 
     if let Some(web) = config.web.as_mut() {
         decrypt_field(&mut web.api_token, "web.api_token")?;
         decrypt_field(&mut web.password_hash, "web.password_hash")?;
+        for (i, user) in web.users.iter_mut().enumerate() {
+            decrypt_field(
+                &mut user.password_hash,
+                &format!("web.users[{i}].password_hash"),
+            )?;
+        }
     }
     if let Some(u) = config.mqtt.username.as_mut() {
         decrypt_field(u, "mqtt.username")?;
@@ -214,6 +220,12 @@ pub fn encrypt_config_secrets(config: &mut GatewayConfig) -> Result<(), String> 
     if let Some(web) = config.web.as_mut() {
         encrypt_field(&mut web.api_token, "web.api_token")?;
         encrypt_field(&mut web.password_hash, "web.password_hash")?;
+        for (i, user) in web.users.iter_mut().enumerate() {
+            encrypt_field(
+                &mut user.password_hash,
+                &format!("web.users[{i}].password_hash"),
+            )?;
+        }
     }
     if let Some(u) = config.mqtt.username.as_mut() {
         encrypt_field(u, "mqtt.username")?;

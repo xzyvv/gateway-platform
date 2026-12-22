@@ -8,9 +8,14 @@ use axum::{
 
 use super::*;
 use crate::web::error_codes as codes;
-use crate::web::session::{self, AuthContext, SESSION_ABS};
+use crate::web::session::{self, AuthContext};
 
 /// POST /api/auth/login — 校验用户名密码，签发 HttpOnly 会话 Cookie
+///
+/// 支持的账号来源（按顺序匹配）：
+/// 1. 主账号 `web.username` / `web.password_hash`（空 hash 且允许默认凭据时为 admin/admin），
+///    角色恒为 admin，与主 api_token 等价；
+/// 2. `web.users[]` 中 `enabled=true` 且 `password_hash` 非空的用户，角色取 `role_id`。
 ///
 /// S7: 按 username 维度做失败计数 + 锁定（5 次失败后锁定 60 秒），
 /// 防止暴力破解默认 admin/admin 凭据。
@@ -19,15 +24,15 @@ use crate::web::session::{self, AuthContext, SESSION_ABS};
 /// 攻击者轮换随机 username 既可规避按用户名锁定，也能放大 PBKDF2 CPU 开销。
 ///
 /// 会话契约：成功响应始终设置 `Set-Cookie: gw_session=...; HttpOnly; SameSite=Lax; Path=/`，
-/// 返回 `{username, csrf_token, using_default_password, expires_in_secs}`；仅当调用方
-/// 显式带 `?token=1` 或 `X-Auth-Mode: token`（自动化/脚本）时额外返回 `token` 字段。
+/// 返回 `{username, role, csrf_token, using_default_password, expires_in_secs}`；
+/// 响应体永不返回长期主 `web.api_token`（自动化/脚本应直接使用配置中的 api_token）。
 pub(crate) async fn login(
     State(state): State<Arc<AppState>>,
     headers: axum::http::HeaderMap,
-    uri: axum::http::Uri,
     peer: Option<axum::extract::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     Json(req): Json<LoginRequest>,
 ) -> Result<Response, ApiError> {
+    use gateway_core::config::UserRole;
     let peer_addr = peer.map(|axum::extract::Extension(ci)| ci.0);
     let peer_ip = peer_addr.map(|a| a.ip());
     let client_ip = crate::web::middleware::client_ip(
@@ -39,6 +44,7 @@ pub(crate) async fn login(
 
     let cfg = state.config.load_full();
     let web = cfg.web.as_ref();
+    let policy = session::SessionPolicy::from_web(web);
 
     let stored_hash = web.map(|w| w.password_hash.clone()).unwrap_or_default();
     let cfg_username = web.map(|w| w.username.clone()).unwrap_or_default();
@@ -47,7 +53,6 @@ pub(crate) async fn login(
     } else {
         cfg_username.clone()
     };
-    let cfg_username = configured_username.clone();
     // Bug fix: api_token 缺失时 prepare_web_config 会自动生成并存入 AppState.web，
     // 但运行时 config.web 里仍是空串，login 直接读会 500 "api_token not configured"。
     // 这里回退到启动时生成的 token；热重载若写入了新 token（非空）仍优先使用。
@@ -55,31 +60,63 @@ pub(crate) async fn login(
     if api_token.is_empty() {
         api_token = state.web.api_token.clone();
     }
-
     let allow_default = web.map(|w| w.allow_default_token).unwrap_or(true);
+    let is_primary = req.username == configured_username;
+    if is_primary && stored_hash.is_empty() && !allow_default {
+        tracing::warn!("web login rejected: password_hash empty and allow_default_token=false");
+        return Err(ApiError::unauthorized("default credentials disabled"));
+    }
+    // 多用户：仅启用且已设置密码哈希的账号可登录；不存在的用户名回退到主账号哈希
+    // 做一次等价 PBKDF2 校验，避免通过响应耗时枚举有效用户名。
+    let matched_user = if is_primary {
+        None
+    } else {
+        web.and_then(|w| {
+            w.users
+                .iter()
+                .find(|u| u.username == req.username && u.enabled && !u.password_hash.is_empty())
+                .cloned()
+        })
+    };
+    let (hash_for_check, allow_default_for_check, target_username, role) = if is_primary {
+        (
+            stored_hash.clone(),
+            allow_default,
+            configured_username.clone(),
+            UserRole::Admin,
+        )
+    } else if let Some(user) = matched_user.as_ref() {
+        (
+            user.password_hash.clone(),
+            false,
+            user.username.clone(),
+            user.role_id,
+        )
+    } else {
+        // 未命中任何账号：仍用主账号哈希走一次校验，用户名比对必然失败
+        (
+            stored_hash.clone(),
+            allow_default,
+            String::new(),
+            UserRole::Viewer,
+        )
+    };
     let password = req.password.clone();
     let username_for_check = req.username.clone();
-    let hash_for_check = stored_hash.clone();
     // PBKDF2-HMAC 100k 迭代是 CPU 密集同步运算，必须在阻塞线程池执行，
     // 否则并发登录请求会占满 tokio worker，拖住采集/上行任务。
-    let (pw_ok, user_ok) =
-        tokio::task::spawn_blocking(move || -> Result<(bool, bool), ApiError> {
-            let pw_ok = if hash_for_check.is_empty() {
-                if !allow_default {
-                    tracing::warn!(
-                        "web login rejected: password_hash empty and allow_default_token=false"
-                    );
-                    return Err(ApiError::unauthorized("default credentials disabled"));
-                }
-                constant_time_eq(password.as_bytes(), b"admin")
-            } else {
-                gateway_core::crypto::verify_password(&password, &hash_for_check)
-            };
-            let user_ok = constant_time_eq(username_for_check.as_bytes(), cfg_username.as_bytes());
-            Ok((pw_ok, user_ok))
-        })
-        .await
-        .map_err(|e| ApiError::internal(format!("login verification task failed: {e}")))??;
+    let (pw_ok, user_ok) = tokio::task::spawn_blocking(move || -> (bool, bool) {
+        let pw_ok = if hash_for_check.is_empty() {
+            allow_default_for_check && constant_time_eq(password.as_bytes(), b"admin")
+        } else {
+            gateway_core::crypto::verify_password(&password, &hash_for_check)
+        };
+        let user_ok = !target_username.is_empty()
+            && constant_time_eq(username_for_check.as_bytes(), target_username.as_bytes());
+        (pw_ok, user_ok)
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("login verification task failed: {e}")))?;
 
     if !user_ok || !pw_ok {
         record_login_failure(&req.username, &configured_username, client_ip);
@@ -102,26 +139,33 @@ pub(crate) async fn login(
     if let Some(old_sid) = session::session_cookie(&headers) {
         state.sessions.remove(&old_sid);
     }
-    let generation = session::credential_generation(&api_token, &stored_hash);
-    let (sid, info) = state.sessions.create(&configured_username, &generation);
-    let secure = session::request_is_secure(&headers, peer_ip);
-    let want_token = session::wants_primary_token(&headers, &uri);
+    let generation = if let Some(user) = matched_user.as_ref() {
+        session::user_generation(&api_token, user)
+    } else {
+        session::credential_generation(&api_token, &stored_hash)
+    };
+    let (sid, info) =
+        state
+            .sessions
+            .create(&req.username, role, &generation, policy.idle, policy.abs);
+    let secure = policy.cookie_secure(&headers, peer_ip);
+    let max_age = policy.abs.as_secs();
     let body = LoginResponse {
-        username: configured_username,
+        username: req.username.clone(),
+        role: session::role_key(role).to_string(),
         csrf_token: info.csrf_token,
-        using_default_password: stored_hash.is_empty(),
-        expires_in_secs: SESSION_ABS.as_secs(),
-        token: if want_token { Some(api_token) } else { None },
+        using_default_password: is_primary && stored_hash.is_empty(),
+        expires_in_secs: max_age,
     };
     let mut resp_headers = HeaderMap::new();
     resp_headers.insert(
         header::SET_COOKIE,
-        session::session_cookie_header(&sid, SESSION_ABS.as_secs(), secure),
+        session::session_cookie_header(&sid, max_age, secure),
     );
     tracing::info!(
-        "web login success: user={} (session cookie issued, token_returned={})",
+        "web login success: user={} role={} (session cookie issued)",
         req.username,
-        want_token
+        session::role_key(role),
     );
     Ok((resp_headers, Json(body)).into_response())
 }
@@ -140,11 +184,48 @@ pub(crate) async fn logout(
         state.sessions.remove(&sid);
     }
     let peer_ip = peer.map(|axum::extract::Extension(ci)| ci.0.ip());
-    let secure = session::request_is_secure(&headers, peer_ip);
+    let policy = session::current_policy(&state);
+    let secure = policy.cookie_secure(&headers, peer_ip);
     let mut res = StatusCode::NO_CONTENT.into_response();
     res.headers_mut()
         .insert(header::SET_COOKIE, session::clear_cookie_header(secure));
     res
+}
+
+/// POST /api/auth/ws-ticket — 为当前已认证用户签发一次性 WebSocket 握手 ticket。
+///
+/// 浏览器前端在每次建立 WS 连接前调用（Cookie 会话 + CSRF 头由 `request` 自动携带），
+/// 随后以 `Sec-WebSocket-Protocol: gw-ticket.<ticket>` 发起握手；ticket 60 秒有效且
+/// 只能核销一次，服务端握手时仍校验同源 Origin 与账号凭据代际。
+pub(crate) async fn issue_ws_ticket(
+    State(state): State<Arc<AppState>>,
+    Extension(auth_ctx): Extension<AuthContext>,
+) -> Result<Json<WsTicketResponse>, ApiError> {
+    use gateway_core::config::UserRole;
+    let cfg = state.config.load_full();
+    let web = cfg.web.as_ref();
+    let api_token = crate::web::middleware::api_token(&state);
+    let (username, role, generation) = match &auth_ctx {
+        AuthContext::PrimaryToken => {
+            let username = session::configured_username(&state);
+            let hash = web.map(|w| w.password_hash.clone()).unwrap_or_default();
+            (
+                username,
+                UserRole::Admin,
+                session::credential_generation(&api_token, &hash),
+            )
+        }
+        AuthContext::Session { username, role, .. } => {
+            let gen = session::expected_generation_for(web, &api_token, username, *role)
+                .ok_or_else(|| ApiError::unauthorized("session expired, please login again"))?;
+            (username.clone(), *role, gen)
+        }
+    };
+    let (ticket, ttl) = state.sessions.issue_ticket(&username, role, &generation);
+    Ok(Json(WsTicketResponse {
+        ticket,
+        expires_in_secs: ttl,
+    }))
 }
 
 // S7: 登录失败速率限制状态：username -> (失败次数, 首次失败时间)
@@ -312,10 +393,11 @@ fn clear_login_failures(username: &str) {
     LOGIN_FAILURES.lock().remove(username);
 }
 
-/// POST /api/auth/password — 修改密码（需鉴权：主 token 或 Cookie 会话）
+/// POST /api/auth/password — 修改密码（需鉴权：主 token 或 Cookie 会话，仅 admin 角色）
 ///
-/// 改密成功后：轮换 `api_token`、清空全部旧会话。主 token 客户端返回新 token；
-/// Cookie 会话客户端为其重签新会话 Cookie（其余会话全部失效，无需重新登录）。
+/// 主账号改密：校验旧密码 → 轮换 `api_token` → 写入新 `password_hash` → 清空全部旧会话。
+/// 主 token 客户端返回新 token；Cookie 会话客户端为其重签新会话 Cookie。
+/// 多用户成员改密（仅 admin 角色成员）：更新 `web.users[].password_hash`，清空旧会话并重签。
 pub(crate) async fn change_password(
     State(state): State<Arc<AppState>>,
     Extension(auth_ctx): Extension<AuthContext>,
@@ -323,6 +405,7 @@ pub(crate) async fn change_password(
     peer: Option<axum::extract::Extension<axum::extract::ConnectInfo<std::net::SocketAddr>>>,
     Json(req): Json<ChangePasswordRequest>,
 ) -> Result<Response, ApiError> {
+    use gateway_core::config::{UserRole, WebUser};
     // Bug 140: 密码长度双侧校验——下限 6，上限 64。
     if req.new_password.len() < 6 {
         return Err(ApiError::bad_request("password too short (min 6 chars)"));
@@ -331,83 +414,142 @@ pub(crate) async fn change_password(
         return Err(ApiError::bad_request("password too long (max 64 chars)"));
     }
 
+    let primary_username = {
+        let cfg = state.config.load_full();
+        cfg.web
+            .as_ref()
+            .map(|w| w.username.clone())
+            .filter(|u| !u.is_empty())
+            .unwrap_or_else(|| "admin".to_string())
+    };
+    let session_username = match &auth_ctx {
+        AuthContext::PrimaryToken => primary_username.clone(),
+        AuthContext::Session { username, .. } => username.clone(),
+    };
+    let is_primary_account = session_username == primary_username;
+    let api_token = crate::web::middleware::api_token(&state);
+
     // D2/R3: 统一配置写事务（加锁 → 快照克隆 → 校验修改 → commit 落盘热应用）
     let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
-    let (new_token, new_hash) = {
+    // #11: 服务端校验当前密码。此前仅由前端"再登录一次"在客户端代偿，服务端只要
+    // 拿到有效 token 就能直接改密——一旦 token 泄漏（无需知道原密码）攻击者即可永久
+    // 接管账号。这里必须服务端验证 old_password。
+    let (stored_hash, allow_default, member_role) = {
         let cfg = tx.new_cfg();
+        let web = cfg
+            .web
+            .as_ref()
+            .ok_or_else(|| ApiError::internal("web config not set"))?;
+        if is_primary_account {
+            (web.password_hash.clone(), web.allow_default_token, None)
+        } else {
+            let user = web
+                .users
+                .iter()
+                .find(|u| u.username == session_username && u.enabled)
+                .ok_or_else(|| ApiError::unauthorized("account no longer exists"))?;
+            (user.password_hash.clone(), false, Some(user.role_id))
+        }
+    };
+    let old_password = req.old_password.clone();
+    let old_ok = tokio::task::spawn_blocking(move || {
+        if stored_hash.is_empty() {
+            // 仍是默认密码：仅在允许默认凭据时才认 admin
+            allow_default && constant_time_eq(old_password.as_bytes(), b"admin")
+        } else {
+            gateway_core::crypto::verify_password(&old_password, &stored_hash)
+        }
+    })
+    .await
+    .map_err(|e| ApiError::internal(format!("password verification task failed: {e}")))?;
+    if !old_ok {
+        tracing::warn!("web password change rejected: current password mismatch");
+        return Err(ApiError::unauthorized("current password incorrect"));
+    }
+    let new_password = req.new_password.clone();
+    let new_hash =
+        tokio::task::spawn_blocking(move || gateway_core::crypto::hash_password(&new_password))
+            .await
+            .map_err(|e| ApiError::internal(format!("password hash task failed: {e}")))?;
 
-        // #11: 服务端校验当前密码。此前仅由前端"再登录一次"在客户端代偿，服务端只要
-        // 拿到有效 token 就能直接改密——一旦 token 泄漏（无需知道原密码）攻击者即可永久
-        // 接管账号。这里必须服务端验证 old_password。
-        let (stored_hash, allow_default) = {
+    let (new_token, new_role, member_after): (String, UserRole, Option<WebUser>) = {
+        let cfg = tx.new_cfg();
+        if is_primary_account {
+            // #11: 主账号改密成功后轮换 api_token——旧 token 立即失效，避免长期静态凭证泄漏后
+            // 仍可继续使用，使"改密"这个止损动作失去意义。
+            let new_token = gateway_core::crypto::generate_api_token();
             let web = cfg
                 .web
-                .as_ref()
+                .as_mut()
                 .ok_or_else(|| ApiError::internal("web config not set"))?;
-            (web.password_hash.clone(), web.allow_default_token)
-        };
-        let old_password = req.old_password.clone();
-        let old_ok = tokio::task::spawn_blocking(move || {
-            if stored_hash.is_empty() {
-                // 仍是默认密码：仅在允许默认凭据时才认 admin
-                allow_default && constant_time_eq(old_password.as_bytes(), b"admin")
-            } else {
-                gateway_core::crypto::verify_password(&old_password, &stored_hash)
-            }
-        })
-        .await
-        .map_err(|e| ApiError::internal(format!("password verification task failed: {e}")))?;
-        if !old_ok {
-            tracing::warn!("web password change rejected: current password mismatch");
-            return Err(ApiError::unauthorized("current password incorrect"));
-        }
-
-        let new_password = req.new_password.clone();
-        let hash =
-            tokio::task::spawn_blocking(move || gateway_core::crypto::hash_password(&new_password))
-                .await
-                .map_err(|e| ApiError::internal(format!("password hash task failed: {e}")))?;
-        // #11: 改密成功后轮换 api_token——旧 token 立即失效，避免长期静态凭证泄漏后
-        // 仍可继续使用，使"改密"这个止损动作失去意义。
-        let new_token = gateway_core::crypto::generate_api_token();
-        if let Some(web) = cfg.web.as_mut() {
-            web.password_hash = hash.clone();
+            web.password_hash = new_hash.clone();
             web.api_token = new_token.clone();
+            (new_token, UserRole::Admin, None)
         } else {
-            return Err(ApiError::internal("web config not set"));
+            let role = member_role.unwrap_or(UserRole::Viewer);
+            let web = cfg
+                .web
+                .as_mut()
+                .ok_or_else(|| ApiError::internal("web config not set"))?;
+            let user = web
+                .users
+                .iter_mut()
+                .find(|u| u.username == session_username && u.enabled)
+                .ok_or_else(|| ApiError::unauthorized("account no longer exists"))?;
+            user.password_hash = new_hash.clone();
+            (api_token.clone(), role, Some(user.clone()))
         }
-        (new_token, hash)
     };
     tx.commit(&state).await?;
     // 改密后所有旧会话立即失效（含当前会话依据凭据代际变化自动失效）；随后按需重签。
     state.sessions.clear();
-    // 改密会轮换 api_token（旧凭证即刻失效），属账号安全事件，必须留痕
-    state.platform.audit.log(
-        "auth.password_change",
-        "gateway",
-        "web password changed; api_token rotated; all sessions revoked",
-        "api",
-    );
-    tracing::info!("web password changed; api_token rotated; sessions revoked");
+    // 改密属账号安全事件，必须留痕
+    let (audit_detail, log_msg) = if is_primary_account {
+        (
+            "web password changed; api_token rotated; all sessions revoked",
+            "web password changed; api_token rotated; sessions revoked",
+        )
+    } else {
+        (
+            "member password changed; all sessions revoked",
+            "member password changed; sessions revoked",
+        )
+    };
+    state
+        .platform
+        .audit
+        .log("auth.password_change", "gateway", audit_detail, "api");
+    tracing::info!("{log_msg}");
+    let policy = session::current_policy(&state);
     let mut resp_headers = HeaderMap::new();
     let body = if auth_ctx.is_primary() {
         // 主 token 客户端：保持原契约返回轮换后的新 token
         serde_json::json!({"status":"ok","token": new_token})
     } else {
         // Cookie 会话客户端：重签当前会话，不向浏览器暴露长期主 token
-        let generation = session::credential_generation(&new_token, &new_hash);
-        let username = session::configured_username(&state);
-        let (sid, info) = state.sessions.create(&username, &generation);
+        let generation = match member_after.as_ref() {
+            Some(user) => session::user_generation(&api_token, user),
+            None => session::credential_generation(&new_token, &new_hash),
+        };
+        let (sid, info) = state.sessions.create(
+            &session_username,
+            new_role,
+            &generation,
+            policy.idle,
+            policy.abs,
+        );
         let peer_ip = peer.map(|axum::extract::Extension(ci)| ci.0.ip());
-        let secure = session::request_is_secure(&headers, peer_ip);
+        let secure = policy.cookie_secure(&headers, peer_ip);
+        let max_age = policy.abs.as_secs();
         resp_headers.insert(
             header::SET_COOKIE,
-            session::session_cookie_header(&sid, SESSION_ABS.as_secs(), secure),
+            session::session_cookie_header(&sid, max_age, secure),
         );
         serde_json::json!({
             "status":"ok",
+            "role": session::role_key(new_role),
             "csrf_token": info.csrf_token,
-            "expires_in_secs": SESSION_ABS.as_secs(),
+            "expires_in_secs": max_age,
         })
     };
     Ok((resp_headers, Json(body)).into_response())
@@ -440,14 +582,16 @@ pub(crate) async fn whoami(
     State(state): State<Arc<AppState>>,
     Extension(auth_ctx): Extension<AuthContext>,
 ) -> Result<Json<WhoAmIResponse>, ApiError> {
-    let (credential, scopes, csrf_token, session_username) = match &auth_ctx {
-        AuthContext::PrimaryToken => ("primary".to_string(), vec!["*".to_string()], None, None),
+    use gateway_core::config::UserRole;
+    let (credential, role, csrf_token, session_username) = match &auth_ctx {
+        AuthContext::PrimaryToken => ("primary".to_string(), UserRole::Admin, None, None),
         AuthContext::Session {
             username,
+            role,
             csrf_token,
         } => (
             "session".to_string(),
-            vec!["*".to_string()],
+            *role,
             Some(csrf_token.clone()),
             Some(username.clone()),
         ),
@@ -455,18 +599,22 @@ pub(crate) async fn whoami(
 
     let cfg = state.config.load_full();
     let web = cfg.web.as_ref();
-    let username = session_username.unwrap_or_else(|| {
-        web.map(|w| w.username.clone())
-            .unwrap_or_else(|| "admin".to_string())
-    });
+    let primary_username = web
+        .map(|w| w.username.clone())
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| "admin".to_string());
+    let username = session_username.unwrap_or_else(|| primary_username.clone());
+    let is_primary_account = role == UserRole::Admin && username == primary_username;
     Ok(Json(WhoAmIResponse {
         username,
-        // 透出当前是否还在使用默认密码（hash 为空 = 仍是 admin/admin），
-        // 前端可据此在登录后弹一次"请尽快修改密码"的提醒。
-        using_default_password: web.map(|w| w.password_hash.is_empty()).unwrap_or(true),
+        // 透出当前是否还在使用默认密码（主账号 hash 为空 = 仍是 admin/admin），
+        // 前端可据此在登录后弹一次"请尽快修改密码"的提醒；成员账号恒为 false。
+        using_default_password: is_primary_account
+            && web.map(|w| w.password_hash.is_empty()).unwrap_or(true),
         security_warnings: web.map(|w| w.security_warnings()).unwrap_or_default(),
         credential,
-        scopes,
+        role: session::role_key(role).to_string(),
+        scopes: session::scopes_for_role(role),
         csrf_token,
     }))
 }

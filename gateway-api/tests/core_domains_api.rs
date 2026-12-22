@@ -206,7 +206,7 @@ async fn auth_change_password_validates_and_rotates_token() {
     let (status, _) = call(&app, req("GET", "/api/auth/whoami", None, Some(TOKEN))).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED, "改密后旧 token 必须失效");
 
-    // 旧密码不再可登录，新密码可登录且返回轮换后的新 token
+    // 旧密码不再可登录，新密码可登录并签发会话 Cookie；登录响应永不返回主 token
     let (status, _) = call(
         &app,
         req(
@@ -230,8 +230,11 @@ async fn auth_change_password_validates_and_rotates_token() {
     )
     .await;
     assert_eq!(status, StatusCode::OK, "{}", body);
-    let rotated = body["token"].as_str().expect("token");
-    assert_ne!(rotated, TOKEN, "改密后 token 必须轮换");
+    assert_eq!(body["role"], "admin");
+    assert!(
+        body["token"].is_null(),
+        "登录端点（即使带 ?token=1）不得返回主 token: {body}"
+    );
 }
 
 /// Cookie 会话完整链路：登录 → whoami → 写请求 CSRF/Origin 校验 → 登出吊销 → 改密重签。
@@ -363,6 +366,314 @@ async fn auth_session_requires_csrf_origin_and_supports_logout() {
         status,
         StatusCode::UNAUTHORIZED,
         "登出后会话必须失效: {body}"
+    );
+}
+
+// ===== 多用户 / RBAC / ws-ticket =====
+
+fn ws_upgrade_req(
+    ticket: Option<&str>,
+    cookie: Option<&str>,
+    origin: Option<&str>,
+) -> Request<Body> {
+    let mut b = Request::builder()
+        .method("GET")
+        .uri("/api/realtime")
+        .header("connection", "upgrade")
+        .header("upgrade", "websocket")
+        .header("sec-websocket-version", "13")
+        .header("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ==")
+        .header(header::HOST, "127.0.0.1:8080");
+    if let Some(t) = ticket {
+        b = b.header("sec-websocket-protocol", format!("gw-ticket.{t}"));
+    }
+    if let Some(c) = cookie {
+        b = b.header(header::COOKIE, c);
+    }
+    if let Some(o) = origin {
+        b = b.header(header::ORIGIN, o);
+    }
+    b.body(Body::empty()).expect("ws req")
+}
+
+async fn login_cred(
+    app: &Router,
+    username: &str,
+    password: &str,
+) -> (StatusCode, serde_json::Value, String) {
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::HOST, "127.0.0.1:8080")
+                .header(header::ORIGIN, "http://127.0.0.1:8080")
+                .body(Body::from(
+                    serde_json::json!({"username": username, "password": password}).to_string(),
+                ))
+                .expect("login req"),
+        )
+        .await
+        .expect("login call");
+    let status = resp.status();
+    let cookie = resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .to_string();
+    let bytes = axum::body::to_bytes(resp.into_body(), 1_000_000)
+        .await
+        .expect("body");
+    let json = serde_json::from_slice(&bytes).unwrap_or(serde_json::Value::Null);
+    (status, json, cookie)
+}
+
+#[tokio::test]
+async fn auth_multi_user_rbac_and_ws_ticket_lifecycle() {
+    use gateway_core::config::{UserRole, WebUser};
+    let state = mock_app_state();
+    let mut cfg = (*state.config.config.load_full()).clone();
+    let op_hash = gateway_core::crypto::hash_password("op-pass-123");
+    let viewer_hash = gateway_core::crypto::hash_password("viewer-pass-123");
+    if let Some(web) = cfg.web.as_mut() {
+        web.allow_anon_read = false;
+        web.users = vec![
+            WebUser {
+                id: "u-op".into(),
+                username: "operator1".into(),
+                display_name: "操作员".into(),
+                role_id: UserRole::Operator,
+                enabled: true,
+                password_hash: op_hash,
+                created_at: 0,
+                last_login_at: None,
+            },
+            WebUser {
+                id: "u-view".into(),
+                username: "viewer1".into(),
+                display_name: "查看员".into(),
+                role_id: UserRole::Viewer,
+                enabled: true,
+                password_hash: viewer_hash,
+                created_at: 0,
+                last_login_at: None,
+            },
+            WebUser {
+                id: "u-off".into(),
+                username: "disabled1".into(),
+                display_name: "停用".into(),
+                role_id: UserRole::Operator,
+                enabled: false,
+                password_hash: gateway_core::crypto::hash_password("off-pass-123"),
+                created_at: 0,
+                last_login_at: None,
+            },
+        ];
+    }
+    state.config.config.store(Arc::new(cfg));
+    let app = gateway_api::web::build_router(state);
+
+    // 停用账号 / 错误密码不可登录
+    let (st, _, _) = login_cred(&app, "disabled1", "off-pass-123").await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED, "禁用账号不得登录");
+    let (st, _, _) = login_cred(&app, "operator1", "wrong-pass").await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED, "成员密码错误不得登录");
+
+    // operator：可读配置、可调会话辅助写接口，但管理类路径 403/8008
+    let (st, body, op_cookie) = login_cred(&app, "operator1", "op-pass-123").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["role"], "operator");
+    assert!(body["token"].is_null(), "登录响应不得返回主 token");
+    let op_csrf = body["csrf_token"].as_str().expect("csrf").to_string();
+
+    let get_with_cookie = |path: &str, cookie: &str| {
+        Request::builder()
+            .method("GET")
+            .uri(path)
+            .header(header::HOST, "127.0.0.1:8080")
+            .header(header::COOKIE, cookie)
+            .body(Body::empty())
+            .expect("req")
+    };
+    let (st, who) = call(&app, get_with_cookie("/api/auth/whoami", &op_cookie)).await;
+    assert_eq!(st, StatusCode::OK, "{who}");
+    assert_eq!(who["data"]["username"], "operator1");
+    assert_eq!(who["data"]["role"], "operator");
+    assert_eq!(who["data"]["credential"], "session");
+    assert_eq!(
+        who["data"]["scopes"],
+        serde_json::json!(["read", "operate"])
+    );
+
+    let (st, _) = call(&app, get_with_cookie("/api/config", &op_cookie)).await;
+    assert_eq!(st, StatusCode::OK, "operator 可读配置");
+    let (st, body) = call(&app, get_with_cookie("/api/audit/logs", &op_cookie)).await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "operator 读审计必须 403: {body}");
+    assert_eq!(body["code"], 8008);
+
+    let post_cookie = |path: &str, cookie: &str, csrf: &str, body: serde_json::Value| {
+        Request::builder()
+            .method("POST")
+            .uri(path)
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::HOST, "127.0.0.1:8080")
+            .header(header::ORIGIN, "http://127.0.0.1:8080")
+            .header(header::COOKIE, cookie)
+            .header("x-csrf-token", csrf)
+            .body(Body::from(body.to_string()))
+            .expect("req")
+    };
+    let (st, body) = call(
+        &app,
+        post_cookie(
+            "/api/auth/password",
+            &op_cookie,
+            &op_csrf,
+            serde_json::json!({"old_password":"op-pass-123","new_password":"newpass123"}),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "operator 改密必须 403: {body}");
+    assert_eq!(body["code"], 8008);
+
+    let (st, body) = call(
+        &app,
+        post_cookie(
+            "/api/auth/ws-ticket",
+            &op_cookie,
+            &op_csrf,
+            serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::OK, "operator 可签发 ws-ticket: {body}");
+    let op_ticket = body["data"]["ticket"].as_str().expect("ticket").to_string();
+    assert_eq!(body["data"]["expires_in_secs"].as_u64(), Some(60));
+
+    // viewer：只读，可读配置与签发 ws-ticket（会话辅助），写业务/管理路径均 403
+    let (st, body, v_cookie) = login_cred(&app, "viewer1", "viewer-pass-123").await;
+    assert_eq!(st, StatusCode::OK, "{body}");
+    assert_eq!(body["role"], "viewer");
+    let v_csrf = body["csrf_token"].as_str().expect("csrf").to_string();
+    let (st, who) = call(&app, get_with_cookie("/api/auth/whoami", &v_cookie)).await;
+    assert_eq!(st, StatusCode::OK, "{who}");
+    assert_eq!(who["data"]["role"], "viewer");
+    assert_eq!(who["data"]["scopes"], serde_json::json!(["read"]));
+    let (st, body) = call(&app, get_with_cookie("/api/access/rate-rules", &v_cookie)).await;
+    assert_eq!(
+        st,
+        StatusCode::FORBIDDEN,
+        "viewer 读访问控制必须 403: {body}"
+    );
+    assert_eq!(body["code"], 8008);
+    let (st, body) = call(
+        &app,
+        post_cookie(
+            "/api/auth/password",
+            &v_cookie,
+            &v_csrf,
+            serde_json::json!({"old_password":"viewer-pass-123","new_password":"newpass123"}),
+        ),
+    )
+    .await;
+    assert_eq!(st, StatusCode::FORBIDDEN, "viewer 写操作必须 403: {body}");
+    assert_eq!(body["code"], 8008);
+    let (st, body) = call(
+        &app,
+        post_cookie(
+            "/api/auth/ws-ticket",
+            &v_cookie,
+            &v_csrf,
+            serde_json::json!({}),
+        ),
+    )
+    .await;
+    assert_eq!(
+        st,
+        StatusCode::OK,
+        "viewer 可签发 ws-ticket 以订阅只读实时流: {body}"
+    );
+    let v_ticket = body["data"]["ticket"].as_str().expect("ticket").to_string();
+
+    // ws-ticket 握手：有效 ticket 通过中间件到达 handler（oneshot 无 upgrade ext → 426）
+    let resp = app
+        .clone()
+        .oneshot(ws_upgrade_req(
+            Some(&op_ticket),
+            None,
+            Some("http://127.0.0.1:8080"),
+        ))
+        .await
+        .expect("ws call");
+    assert_eq!(
+        resp.status(),
+        StatusCode::UPGRADE_REQUIRED,
+        "有效 ws-ticket 应通过鉴权到达 handler"
+    );
+    // 一次性：同一 ticket 重放必须 401
+    let resp = app
+        .clone()
+        .oneshot(ws_upgrade_req(
+            Some(&op_ticket),
+            None,
+            Some("http://127.0.0.1:8080"),
+        ))
+        .await
+        .expect("ws replay");
+    assert_eq!(
+        resp.status(),
+        StatusCode::UNAUTHORIZED,
+        "已核销 ticket 重放必须 401"
+    );
+    // 核销失败不回退 Cookie
+    let resp = app
+        .clone()
+        .oneshot(ws_upgrade_req(
+            Some("invalid-ticket"),
+            Some(&v_cookie),
+            Some("http://127.0.0.1:8080"),
+        ))
+        .await
+        .expect("ws bad ticket");
+    assert_eq!(
+        resp.status(),
+        StatusCode::UNAUTHORIZED,
+        "坏 ticket 不得回退 Cookie 放行"
+    );
+    // 跨站 Origin 的 ticket 握手必须 403，且 ticket 仍被核销（不可重放）
+    let resp = app
+        .clone()
+        .oneshot(ws_upgrade_req(
+            Some(&v_ticket),
+            None,
+            Some("http://evil.example"),
+        ))
+        .await
+        .expect("ws cross origin");
+    assert_eq!(
+        resp.status(),
+        StatusCode::FORBIDDEN,
+        "跨站 ticket 握手必须拒绝"
+    );
+    let resp = app
+        .clone()
+        .oneshot(ws_upgrade_req(
+            Some(&v_ticket),
+            None,
+            Some("http://127.0.0.1:8080"),
+        ))
+        .await
+        .expect("ws cross replay");
+    assert_eq!(
+        resp.status(),
+        StatusCode::UNAUTHORIZED,
+        "跨站尝试后 ticket 已作废"
     );
 }
 

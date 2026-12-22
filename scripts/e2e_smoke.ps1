@@ -35,7 +35,7 @@ $pathVars = @(
     "GATEWAY_CONFIG_PATH", "GATEWAY_DB_PATH", "GATEWAY_OUTBOX_DB", "GATEWAY_VERSION_DB",
     "GATEWAY_LICENSE_CLOCK_DB", "GATEWAY_WATCHDOG_STATE", "GATEWAY_DIAG_LOG", "GATEWAY_LOG_DIR",
     "GATEWAY_AUDIT_LOG", "GATEWAY_CERT_DIR", "GATEWAY_OTA_STAGING",
-    "GATEWAY_TEMPLATE_BUILTIN", "GATEWAY_TEMPLATE_CUSTOM"
+    "GATEWAY_TEMPLATE_BUILTIN", "GATEWAY_TEMPLATE_CUSTOM", "GATEWAY_SESSION_FILE"
 )
 $savedEnv = @{}
 foreach ($name in $pathVars) {
@@ -152,11 +152,13 @@ try {
     Assert-True $live "在 ${StartupTimeoutSec}s 内 /health/live 未就绪"
     Write-Host "[ok] 1/8 进程探活通过"
 
-    # ---- 2. 登录（无信封；?token=1 显式要求返回主 token，供脚本自动化使用）----
-    $login = Invoke-Api "POST" "/api/auth/login?token=1" "" '{"username":"admin","password":"admin"}'
-    Assert-True (-not [string]::IsNullOrWhiteSpace($login.token)) "登录响应缺少 token"
-    Assert-True ($login.token.Length -ge 16) "登录 token 长度不足 16"
-    $auth = $login.token
+    # ---- 2. 登录（校验默认凭据与 HttpOnly 会话；登录响应永不返回主 token）----
+    $login = Invoke-Api "POST" "/api/auth/login" "" '{"username":"admin","password":"admin"}'
+    Assert-True (-not [string]::IsNullOrWhiteSpace($login.csrf_token)) "登录响应缺少 csrf_token"
+    Assert-True ($login.role -eq "admin") "登录响应 role=$($login.role)"
+    Assert-True ($null -eq $login.token) "登录响应不应返回主 token"
+    # 脚本/自动化直接使用隔离配置中写入的 api_token
+    $auth = $token
     Write-Host "[ok] 2/8 登录通过"
 
     # ---- 3. 运行状态（信封 {code,data}）----

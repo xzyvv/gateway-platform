@@ -148,12 +148,22 @@ async function testApiClient() {
   assert.equal(localStorage.getItem('gateway_api_token'), null, '启动时应清除遗留 localStorage token');
 
   let lastFetch = null;
+  const flush = async () => { for (let i = 0; i < 24; i++) await Promise.resolve(); };
   async function loginSession(csrf) {
     sandbox.fetch = async (url, init) => {
       lastFetch = { url, init };
-      return jsonResponse(200, { username: 'admin', csrf_token: csrf || 'csrf-1', using_default_password: true, expires_in_secs: 43200 });
+      return jsonResponse(200, { username: 'admin', role: 'admin', csrf_token: csrf || 'csrf-1', using_default_password: true, expires_in_secs: 43200 });
     };
     return GwApi.login('admin', 'secret');
+  }
+  function ticketFetch(ticket) {
+    return async (url, init) => {
+      lastFetch = { url, init };
+      if (String(url).includes('/auth/ws-ticket')) {
+        return jsonResponse(200, { code: 0, message: 'success', data: { ticket: ticket, expires_in_secs: 60 } });
+      }
+      return jsonResponse(200, { code: 0, message: 'success', data: {} });
+    };
   }
 
   await checkAsync('api-client：登录仅保存内存会话/CSRF，不写 localStorage、不依赖响应 token', async () => {
@@ -244,18 +254,34 @@ async function testApiClient() {
     assert.equal(et.events.filter((e) => e.type === 'gw:unauthorized').length, 0);
   });
 
-  await checkAsync('api-client：live WS 使用同源 Cookie 握手（无 bearer 子协议），重连后恢复心跳定时器', async () => {
+  await checkAsync('api-client：live WS 先换一次性 ws-ticket（gw-ticket 子协议），重连后恢复心跳定时器', async () => {
     FakeWebSocket.instances = [];
     await loginSession('csrf-ws');
+    sandbox.fetch = ticketFetch('tk-live-1');
+    const origFetch = sandbox.fetch;
+    let ticketSeq = 0;
+    sandbox.fetch = async (url, init) => {
+      lastFetch = { url, init };
+      if (String(url).includes('/auth/ws-ticket')) {
+        ticketSeq++;
+        return jsonResponse(200, { code: 0, message: 'success', data: { ticket: 'tk-live-' + ticketSeq, expires_in_secs: 60 } });
+      }
+      return jsonResponse(200, { code: 0, message: 'success', data: {} });
+    };
+    void origFetch;
     const statuses = [];
     const ctl = GwRealtime.connect({
       onStatus: (s) => statuses.push(s),
       onError: (e) => { throw e; },
       onBatch() {},
     }, { topics: ['point'] });
+    await flush();
     const ws1 = FakeWebSocket.instances[0];
     assert.ok(ws1, '未创建 WS');
-    assert.ok(!ws1.protocols || ws1.protocols.length === 0, 'Cookie 会话不得再拼 bearer.<token> 子协议');
+    assert.equal(Array.from(ws1.protocols || []).join(','), 'gw-ticket.tk-live-1', '必须用一次性 ws-ticket 子协议握手');
+    assert.equal(lastFetch.url, '/api/auth/ws-ticket', '握手前应请求 ws-ticket');
+    assert.equal(lastFetch.init.method, 'POST');
+    assert.equal(lastFetch.init.headers['X-CSRF-Token'], 'csrf-ws', 'ws-ticket 写请求应带 CSRF 头');
     assert.equal(timers.intervals().length, 0, 'WS 打开前不应建立心跳定时器');
     ws1.readyState = 1;
     ws1.onopen();
@@ -265,9 +291,10 @@ async function testApiClient() {
     ws1.onclose();
     assert.equal(timers.intervals().length, 0, '断开后应清理心跳定时器');
     assert.equal(timers.runTimeouts(), 1, '应安排一次重连');
+    await flush();
     const ws2 = FakeWebSocket.instances[1];
     assert.ok(ws2, '未重连创建 WS');
-    assert.ok(!ws2.protocols || ws2.protocols.length === 0);
+    assert.equal(Array.from(ws2.protocols || []).join(','), 'gw-ticket.tk-live-2', '每次重连都应换新 ticket');
     ws2.readyState = 1;
     ws2.onopen();
     assert.ok(timers.intervals().some((t) => t.ms === 20000), '重连成功后心跳必须恢复（原缺陷：只建一次）');
@@ -277,15 +304,29 @@ async function testApiClient() {
     assert.equal(timers.intervals().length, 0, '关闭后不应残留心跳定时器');
   });
 
-  await checkAsync('api-client：诊断日志 WS 使用同源 Cookie（无 bearer 子协议）', async () => {
+  await checkAsync('api-client：诊断日志 WS 使用一次性 ws-ticket 子协议', async () => {
     FakeWebSocket.instances = [];
     await loginSession('csrf-log');
+    sandbox.fetch = ticketFetch('tk-log-1');
     const errs = [];
     const ctl = GwApi.connectLogStream({ onError: (e) => errs.push(e) });
     assert.equal(errs.length, 0, '已登录时不应报未登录');
+    await flush();
     const ws = FakeWebSocket.instances[0];
     assert.ok(ws, '未创建日志 WS');
-    assert.ok(!ws.protocols || ws.protocols.length === 0, '日志流不应再拼 bearer.<token> 子协议');
+    assert.equal(Array.from(ws.protocols || []).join(','), 'gw-ticket.tk-log-1', '日志流应使用一次性 ws-ticket 子协议');
+    ctl.close();
+  });
+
+  await checkAsync('api-client：ws-ticket 获取失败时不创建 WS 并回调 onError', async () => {
+    FakeWebSocket.instances = [];
+    await loginSession('csrf-fail');
+    sandbox.fetch = async () => jsonResponse(403, { code: 8008, message: 'viewer role is read-only' });
+    const errs = [];
+    const ctl = GwApi.connectLogStream({ onError: (e) => errs.push(e) });
+    await flush();
+    assert.equal(FakeWebSocket.instances.length, 0, '取票失败不得建立 WS');
+    assert.ok(errs.length >= 1, '应回调 onError');
     ctl.close();
   });
 
@@ -294,6 +335,7 @@ async function testApiClient() {
     sandbox.fetch = async () => jsonResponse(401, { code: 8000, message: 'invalid api token' });
     await assert.rejects(() => GwApi.whoami(), (e) => e.status === 401);
     const ctl = GwRealtime.connect({ onStatus() {}, onError() {}, onBatch() {} }, { topics: ['point'] });
+    await flush();
     assert.equal(FakeWebSocket.instances.length, 0, '未认证状态不应建立实时 WS');
     ctl.close();
     const errs = [];
@@ -472,6 +514,19 @@ function testSourceGuards() {
     assert.ok(lb.includes("addEventListener('gw:logout'"), '未监听 gw:logout');
     assert.ok(lb.includes('function clearSensitiveState()'), '未清理退出后的敏感缓存');
     assert.ok(lb.includes('remote.alarm_rules = alarmRules.map'), '整包序列化未覆盖最新报警规则');
+  });
+  check('CSP 零内联样式：workbench 与全部前端脚本无 style 属性/cssText', () => {
+    const webRoot = path.resolve(HERE, '..');
+    const html = fs.readFileSync(path.join(webRoot, 'workbench-ui.html'), 'utf8');
+    assert.ok(!/\sstyle\s*=/.test(html), 'workbench-ui.html 仍含内联 style 属性');
+    assert.ok(!/cssText/.test(html), 'workbench-ui.html 仍含 cssText');
+    for (const f of fs.readdirSync(JS_DIR).filter((n) => n.endsWith('.js'))) {
+      const src = fs.readFileSync(path.join(JS_DIR, f), 'utf8');
+      assert.ok(!/\sstyle\s*=\s*["']/.test(src), `${f} 仍含内联 style 属性`);
+      assert.ok(!/\.style\.cssText|setAttribute\(\s*['"]style['"]/.test(src), `${f} 仍含 cssText/setAttribute(style)`);
+    }
+    const core = read('core.js');
+    assert.ok(core.includes('function gwHydrateStyles'), '缺少 CSP 动态样式水合函数');
   });
   check('system：改密轮换 token 后重建实时/日志连接', () => {
     const sys = read('system.js');

@@ -595,6 +595,10 @@ fn build_mock_state_with_devices(
         realtime_max_subscribers: 64,
         rate_limit_per_sec: None,
         cors_origins: None,
+        session_idle_secs: gateway_core::config::default_session_idle_secs(),
+        session_abs_secs: gateway_core::config::default_session_abs_secs(),
+        cookie_secure: None,
+        session_persist: false,
         users: Vec::new(),
     };
     // 注意：鉴权中间件读取的是 state.config.web（动态配置），不是 state.web。

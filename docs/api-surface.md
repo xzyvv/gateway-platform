@@ -6,7 +6,7 @@
 
 **数据来源**：`gateway-api/src/web/mod.rs`（health 探针）+ `gateway-api/src/web/api/*/routes.rs`（各业务子域）。
 
-**统计**：14 个路由组 / 89 条唯一路径 / 101 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
+**统计**：14 个路由组 / 90 条唯一路径 / 102 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
 
 **鉴权说明**：`token` = 始终需要 `Authorization: Bearer <token>`；`token（allow_anon_read=true 时可匿名）` = 匿名只读开关打开时可不带 token；
 `无` = 公开端点。
@@ -53,13 +53,14 @@
 
 ## `auth` — 认证与会话
 
-入口函数：`auth_routes`；端点数：4
+入口函数：`auth_routes`；端点数：5
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
 | POST | `/api/auth/login` | 无 | `login` |
 | POST | `/api/auth/logout` | 无 | `logout` |
 | GET | `/api/auth/whoami` | token | `whoami` |
+| POST | `/api/auth/ws-ticket` | token | `issue_ws_ticket` |
 | POST | `/api/auth/password` | token | `change_password` |
 
 ## `config` — 配置域（config / project / buses）

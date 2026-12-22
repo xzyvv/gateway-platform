@@ -244,7 +244,7 @@ function renderTplDetail(){
       </div>
       <div class="fp-sep"></div>
       <div class="fp-fsec">点位列表<span class="tag" id="tplPtCount">${tplPointCount(t)}</span>
-        <button class="btn-light${tplAddOpen ? ' on' : ''}" id="tplAddPoint" aria-expanded="${tplAddOpen ? 'true' : 'false'}" style="margin-left:auto" title="在当前模板里手工新增一个点位"><svg class="icon"><use href="#i-plus"/></svg>添加点位</button>
+        <button class="btn-light${tplAddOpen ? ' on' : ''} gw-ml-auto" id="tplAddPoint" aria-expanded="${tplAddOpen ? 'true' : 'false'}" title="在当前模板里手工新增一个点位"><svg class="icon"><use href="#i-plus"/></svg>添加点位</button>
       </div>
       ${tplPointForm(t)}
       <!-- 点位表单独成块：增删点位只重绘这里，不冲掉上面未保存的模板信息 -->
@@ -513,15 +513,15 @@ function tplPointForm(t){
       <div class="fld"><label>单位</label><input id="tplPtUnit" placeholder="如 kWh" /></div>
       <div class="fld"><label>说明</label><input id="tplPtDesc" placeholder="可选" /></div>
     </div>
-    <div class="fp-frow" data-tplkind="collect"${tplAddKind === 'collect' ? '' : ' style="display:none"'}>
+    <div class="fp-frow" data-tplkind="collect">
       ${isModbus ? `<div class="fld"><label>寄存器类型</label><select id="tplPtReg">${REG_TYPES.map(r => `<option>${escHtml(r)}</option>`).join('')}</select></div>` : ''}
       <div class="fld"><label>${isModbus ? '寄存器地址' : '数据标识 (DI)'}</label><input id="tplPtAddr" placeholder="${isModbus ? '如 000AH，H 可省略' : '如 00010000H'}" /></div>
       <div class="fld"><label>数据类型</label><select id="tplPtType"><option>Boolean</option><option>Short</option><option>Word</option><option>Float</option></select></div>
       <div class="fld"><label>偏移（固定）</label><input id="tplPtScale" value="1" /></div>
     </div>
-    <div class="fp-frow" data-tplkind="virt"${tplAddKind === 'virt' ? '' : ' style="display:none"'}>
-      <div class="fld" style="flex:2"><label>源寄存器（逗号分隔的 5 位绝对地址）</label><input id="tplPtSrcs" placeholder="如 30064,30065" /></div>
-      <div class="fld" style="flex:2"><label>计算公式</label><input id="tplPtExpr" placeholder="如 (R1*65536+R2)/1000" /></div>
+    <div class="fp-frow" data-tplkind="virt">
+      <div class="fld gw-flex-2"><label>源寄存器（逗号分隔的 5 位绝对地址）</label><input id="tplPtSrcs" placeholder="如 30064,30065" /></div>
+      <div class="fld gw-flex-2"><label>计算公式</label><input id="tplPtExpr" placeholder="如 (R1*65536+R2)/1000" /></div>
     </div>
     <div class="fp-rform-act">
       <button class="btn-light" id="tplPtCancel">取消</button>

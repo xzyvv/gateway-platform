@@ -202,12 +202,16 @@ VirtualPoint.unit = string
 WebConfig.allow_anon_read = boolean
 WebConfig.allow_default_token = boolean
 WebConfig.api_token = string
+WebConfig.cookie_secure = boolean|null
 WebConfig.cors_origins = array|null
 WebConfig.listen_addr = string
 WebConfig.password_hash = string
 WebConfig.rate_limit_per_sec = integer|null
 WebConfig.realtime_buffer = integer
 WebConfig.realtime_max_subscribers = integer
+WebConfig.session_abs_secs = integer
+WebConfig.session_idle_secs = integer
+WebConfig.session_persist = boolean
 WebConfig.username = string
 WebConfig.users = array
 WebUser#required created_at
@@ -219,6 +223,7 @@ WebUser.display_name = string
 WebUser.enabled = boolean
 WebUser.id = string
 WebUser.last_login_at = integer|null
+WebUser.password_hash = string
 WebUser.role_id = UserRole
 WebUser.username = string
 WebhookConfig#required url

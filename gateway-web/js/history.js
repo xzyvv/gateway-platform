@@ -711,7 +711,7 @@ function hsRedrawChart(){
   const rows = hsQuery.rows || [];
   if(!rows.length){
     hsChartGeom = null; hsHideHover(); $('#hsChart').innerHTML = '';
-    const valLeg = $('#hsValLegend'); if(valLeg) valLeg.innerHTML = '<i style="background:#2563EB"></i>采样值';
+    const valLeg = $('#hsValLegend'); if(valLeg) valLeg.innerHTML = '<i class="gw-legend-blue"></i>采样值';
     const serLeg = $('#hsSeriesLegend'); if(serLeg) serLeg.innerHTML = '';
     return;
   }
@@ -746,11 +746,12 @@ function hsRedrawChart(){
     : [{data: vals, color:'#2563EB'}];
   /* 图例同步：多测点叠加时逐条列出配色与测点名 */
   const valLeg = $('#hsValLegend'), serLeg = $('#hsSeriesLegend');
-  if(valLeg) valLeg.innerHTML = '<i style="background:#2563EB"></i>' + (multi ? '主测点 ' + escHtml(hsQuery.series[0].name) : '采样值');
+  if(valLeg) valLeg.innerHTML = '<i class="gw-legend-blue"></i>' + (multi ? '主测点 ' + escHtml(hsQuery.series[0].name) : '采样值');
   if(serLeg){
     serLeg.innerHTML = multi
-      ? hsQuery.series.slice(1).map((s, i) => `<span><i style="background:${s.color || HS_SERIES_COLORS[(i + 1) % HS_SERIES_COLORS.length]}"></i>${escHtml(s.name)}</span>`).join('')
+      ? hsQuery.series.slice(1).map((s, i) => `<span><i data-bg="${escHtml(s.color || HS_SERIES_COLORS[(i + 1) % HS_SERIES_COLORS.length])}"></i>${escHtml(s.name)}</span>`).join('')
       : '';
+    gwHydrateStyles(serLeg);
   }
   /* 阈值线是常量：只给一个值 + flat，由 fpLineChart 画成首尾两点的水平线，
      不再为每条阈值铺 n 个相同点（72h/5min 时能省下数百个坐标计算与字符） */
@@ -879,7 +880,7 @@ function hsClearResult(msg){
   const kpiNote = $('#hsKpiNote'); if(kpiNote){ kpiNote.hidden = true; kpiNote.textContent = ''; }
   const limitLegend = $('#hsLimitLegend'); if(limitLegend){ limitLegend.hidden = true; limitLegend.innerHTML = ''; }
   const changeLegend = $('#hsChangeLegend'); if(changeLegend){ changeLegend.hidden = true; changeLegend.textContent = ''; changeLegend.title = ''; }
-  const valLeg = $('#hsValLegend'); if(valLeg) valLeg.innerHTML = '<i style="background:#2563EB"></i>采样值';
+  const valLeg = $('#hsValLegend'); if(valLeg) valLeg.innerHTML = '<i class="gw-legend-blue"></i>采样值';
   const serLeg = $('#hsSeriesLegend'); if(serLeg) serLeg.innerHTML = '';
   const hint = $('#hsChartHint'); if(hint){ hint.textContent = msg || '—'; hint.title = msg || ''; }
   const th = $('#hsTableHint'); if(th) th.textContent = msg || '';
@@ -1029,7 +1030,7 @@ function hsPresent(dev, pt, step, hours, custom, from, to, rows, sourceLabel, re
   if(limitLegend){
     if(rows.length && (limitTxt || over > 0)){
       limitLegend.hidden = false;
-      limitLegend.innerHTML = '<i style="background:#DC2626"></i>'
+      limitLegend.innerHTML = '<i class="gw-legend-red"></i>'
         + escHtml(limitTxt ? '报警阈值 / 越限点：' + limitTxt : '越限点');
     }else{
       limitLegend.hidden = true;

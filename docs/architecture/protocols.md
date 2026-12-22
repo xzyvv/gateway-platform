@@ -19,14 +19,14 @@
 - `code === 0` 表示成功，前端拦截器自动解包 `data`
 - 非 0 为业务错误，`message` 作为提示
 
-鉴权：浏览器控制台使用 HttpOnly 会话 Cookie（`gw_session`）+ CSRF（`X-CSRF-Token` + 同源 `Origin`），WS 使用同源 Cookie 并由服务端校验 `Origin`；脚本/集成客户端使用请求头 `Authorization: Bearer <api_token>` 或 `X-API-Token`（登录显式 `?token=1` / `X-Auth-Mode: token` 才返回主 token）。前端不再把 token 存入 `localStorage`。
+鉴权：浏览器控制台使用 HttpOnly 会话 Cookie（`gw_session`）+ CSRF（`X-CSRF-Token` + 同源 `Origin`）；WebSocket 每次连接前调用 `POST /api/auth/ws-ticket` 获取 60 秒一次性 ticket，并以 `Sec-WebSocket-Protocol: gw-ticket.<ticket>` 握手（同时校验同源 `Origin`；旧 Cookie WS 路径仍兼容但必须同源）。登录支持主账号与 `web.users[]` 多用户，会话按角色 `admin` / `operator` / `viewer` 逐请求授权（错误码 8008）。脚本/集成客户端使用请求头 `Authorization: Bearer <api_token>` 或 `X-API-Token`，登录响应永不返回主 token。前端不再把 token 存入 `localStorage`。
 
 **路由分组**（`gateway-api/src/web/mod.rs` 的 `build_router`，下表顺序即源码 `merge` 顺序；每域自带鉴权分层）：
 
 | 子域（`api::*_routes`） | 鉴权 | 说明 |
 |---|---|---|
 | `health_routes`（内联） | 无 | `/health/live`、`/health/ready`，供 K8s / 负载均衡探测 |
-| `auth_routes` | 分层 | `POST /api/auth/login` / `logout` 无鉴权（logout 自带 Origin 校验）；`whoami` / 改密始终需鉴权（主 token 或 Cookie 会话；会话写请求需 CSRF） |
+| `auth_routes` | 分层 | `POST /api/auth/login` / `logout` 无鉴权（logout 自带 Origin 校验）；`whoami` / `ws-ticket` / 改密始终需鉴权（主 token 或 Cookie 会话；会话写请求需 CSRF，改密仅 admin 角色） |
 | `system_routes` | 分层 | 读：`allow_anon_read=false` 时需 token；写：始终需 token（状态 / 版本 / 指标 / 健康报告 / NTP / 服务与证书 / 连通检测） |
 | `audit_routes` | 读层 | 审计日志查询 |
 | `history_routes` | 读层 | 历史数据查询与 CSV 导出（带截断标记响应头） |
@@ -46,9 +46,10 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/auth/login` | 用户名密码登录：签发 HttpOnly 会话 Cookie 与 CSRF Token（`?token=1` 时附带返回主 token） |
+| POST | `/api/auth/login` | 用户名密码登录（主账号或 `web.users[]` 成员）：签发 HttpOnly 会话 Cookie、角色与 CSRF Token，永不返回主 token |
 | POST | `/api/auth/logout` | 销毁服务端会话并清除 Cookie（幂等） |
-| POST | `/api/auth/password` | 修改密码（轮换 api_token，撤销全部旧会话） |
+| POST | `/api/auth/ws-ticket` | 已认证用户签发 60 秒一次性 WebSocket 握手 ticket（`Sec-WebSocket-Protocol: gw-ticket.<ticket>`） |
+| POST | `/api/auth/password` | 修改密码（主账号轮换 api_token；成员更新自身 password_hash；均撤销全部旧会话；仅 admin） |
 | GET | `/api/config` | 获取完整配置 |
 | POST | `/api/config` | 保存配置（热加载） |
 | GET | `/api/status` | 网关运行状态 |

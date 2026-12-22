@@ -74,8 +74,9 @@ pub use validate::{
 pub(crate) use validate::{uses_numeric_decode, validate_protocol};
 pub use virtual_point::{VirtualPoint, MAX_VIRTUAL_POINT_DECIMALS};
 pub use web::{
-    default_realtime_max_subscribers, UserRole, WebConfig, WebUser, REALTIME_MAX_SUBSCRIBERS_MAX,
-    REALTIME_MAX_SUBSCRIBERS_MIN,
+    default_realtime_max_subscribers, default_session_abs_secs, default_session_idle_secs,
+    UserRole, WebConfig, WebUser, REALTIME_MAX_SUBSCRIBERS_MAX, REALTIME_MAX_SUBSCRIBERS_MIN,
+    SESSION_ABS_SECS_MAX, SESSION_ABS_SECS_MIN, SESSION_IDLE_SECS_MAX, SESSION_IDLE_SECS_MIN,
 };
 pub use webhook::WebhookConfig;
 // 校验函数移至 validate.rs，重新导出以兼容子模块 `use super::{validate_*}` 引用
@@ -312,6 +313,10 @@ impl Default for WebConfig {
             rate_limit_per_sec: None,
             cors_origins: None,
             allow_default_token: web::default_allow_default_token(),
+            session_idle_secs: web::default_session_idle_secs(),
+            session_abs_secs: web::default_session_abs_secs(),
+            cookie_secure: None,
+            session_persist: false,
             users: Vec::new(),
         }
     }

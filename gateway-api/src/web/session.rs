@@ -1,25 +1,32 @@
-//! HttpOnly 会话（浏览器控制台鉴权）：内存会话表 + Cookie / CSRF / Origin 工具。
+//! HttpOnly 会话（浏览器控制台鉴权）：内存会话表 + Cookie / CSRF / Origin 工具 +
+//! 多用户角色绑定 + 一次性 WebSocket ticket + 可选磁盘持久化。
 //!
-//! 设计要点（见 `soak-security-review.md` §3.3）：
+//! 设计要点（见 `soak-security-review.md` §3.3 / §6）：
 //! - 浏览器登录成功后签发随机 256-bit `gw_session` Cookie（`HttpOnly; SameSite=Lax; Path=/`，
-//!   HTTPS 反代下自动加 `Secure`），JS 不再接触长期主 `web.api_token`；
-//! - 服务端只保存 `SHA-256(sid)` 作为键，内存表有界（最多 64 个会话），空闲 30 分钟 /
-//!   绝对 12 小时过期；
-//! - 会话绑定“凭据代际”（`api_token` + `password_hash` 摘要）：改密/轮换 token 后旧会话
-//!   立即失效，即使会话表尚未清空；
+//!   HTTPS 反代下自动加 `Secure`，可用 `web.cookie_secure` 强制开关）；
+//! - 服务端只保存 `SHA-256(sid)` 作为键，内存表有界（最多 64 个会话），
+//!   空闲/绝对过期时间由 `web.session_idle_secs` / `web.session_abs_secs` 配置（默认 30 分钟 / 12 小时）；
+//! - 会话绑定“凭据代际”（`api_token` + 该账号 `password_hash`/角色/启用状态摘要）：改密、
+//!   轮换 token、禁用账号或调整角色后旧会话立即失效，即使会话表尚未清空；
 //! - Cookie 认证的写请求必须带 `X-CSRF-Token` 且 `Origin`/`Referer` 同源（或命中
-//!   `web.cors_origins` 白名单）；WebSocket 升级使用 Cookie 时必须校验 `Origin`。
+//!   `web.cors_origins` 白名单）；WebSocket 升级使用 Cookie 时必须校验 `Origin`；
+//! - `web.session_persist=true` 时把会话表（仅哈希键，不含明文 sid）落盘，重启后仍可用；
+//! - 浏览器 WebSocket 通过 `POST /api/auth/ws-ticket` 换取 60 秒一次性 ticket，
+//!   握手时以 `Sec-WebSocket-Protocol: gw-ticket.<ticket>` 携带，不依赖环境 Cookie。
 //!
 //! 机器/脚本客户端仍可使用 `Authorization: Bearer <web.api_token>` / `X-API-Token`。
 
 use std::collections::HashMap;
 use std::net::IpAddr;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::http::{header, HeaderMap, HeaderValue};
+use gateway_core::config::{UserRole, WebConfig, WebUser};
 use gateway_core::crypto::{generate_api_token, sha256_bytes};
-use parking_lot::RwLock;
+use parking_lot::{Mutex, RwLock};
+use serde::{Deserialize, Serialize};
 
 use crate::web::types::AppState;
 
@@ -27,39 +34,92 @@ use crate::web::types::AppState;
 pub(crate) const SESSION_COOKIE: &str = "gw_session";
 /// CSRF 请求头（仅 Cookie 会话的写请求需要）
 pub(crate) const CSRF_HEADER: &str = "x-csrf-token";
-/// 空闲过期：30 分钟
+/// 空闲过期默认值：30 分钟（配置缺失/非法时的回退值）
 pub(crate) const SESSION_IDLE: Duration = Duration::from_secs(30 * 60);
-/// 绝对过期：12 小时
+/// 绝对过期默认值：12 小时（配置缺失/非法时的回退值）
 pub(crate) const SESSION_ABS: Duration = Duration::from_secs(12 * 3600);
 /// 内存会话表上限：防止登录风暴撑大内存
 const MAX_SESSIONS: usize = 64;
+/// 一次性 WebSocket ticket 表上限
+const MAX_TICKETS: usize = 128;
+/// 一次性 WebSocket ticket 有效期
+pub(crate) const WS_TICKET_TTL: Duration = Duration::from_secs(60);
+/// WebSocket ticket 子协议前缀（`Sec-WebSocket-Protocol: gw-ticket.<ticket>`）
+pub(crate) const WS_TICKET_PREFIX: &str = "gw-ticket.";
+/// 持久化文件格式版本
+const PERSIST_VERSION: u32 = 1;
 
 /// 会话信息（不含明文 sid）。
 #[derive(Clone, Debug)]
 pub(crate) struct SessionInfo {
     pub(crate) username: String,
+    pub(crate) role: UserRole,
     pub(crate) csrf_token: String,
-    /// 绝对过期时刻
-    pub(crate) expires_at: Instant,
-    /// 凭据代际：api_token + password_hash 的摘要
+    /// 绝对过期时刻（Unix 秒）
+    pub(crate) expires_at: u64,
+    /// 凭据代际：api_token + 账号凭据/角色/启用状态摘要
     pub(crate) generation: String,
 }
 
+#[derive(Clone)]
 struct SessionEntry {
     info: SessionInfo,
-    last_seen: Instant,
+    created_at: u64,
+    last_seen: u64,
 }
 
 impl SessionEntry {
-    fn is_expired(&self, now: Instant) -> bool {
-        now >= self.info.expires_at || now.saturating_duration_since(self.last_seen) > SESSION_IDLE
+    fn is_expired(&self, now: u64, idle: Duration, abs: Duration) -> bool {
+        now >= self.info.expires_at
+            || self.created_at.saturating_add(abs.as_secs()) <= now
+            || now.saturating_sub(self.last_seen) > idle.as_secs()
     }
 }
 
-/// 内存会话表（每个 `AppState` 独立实例；进程重启后会话失效，需重新登录）。
+#[derive(Clone)]
+struct TicketEntry {
+    username: String,
+    role: UserRole,
+    generation: String,
+    expires_at: u64,
+}
+
+/// 已核销的一次性 WebSocket ticket 信息。
+#[derive(Clone, Debug)]
+pub(crate) struct TicketInfo {
+    pub(crate) username: String,
+    pub(crate) role: UserRole,
+    pub(crate) generation: String,
+}
+
+/// 持久化文件中的单条会话（不含明文 sid，键为 `SHA-256(sid)`）。
+#[derive(Serialize, Deserialize)]
+struct PersistedSession {
+    key: String,
+    username: String,
+    #[serde(default)]
+    role: UserRole,
+    csrf_token: String,
+    generation: String,
+    created_at: u64,
+    last_seen: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct PersistedFile {
+    version: u32,
+    sessions: Vec<PersistedSession>,
+}
+
+/// 内存会话表（每个 `AppState` 独立实例；未开启持久化时进程重启后会话失效）。
 #[derive(Default)]
 pub struct SessionStore {
     inner: RwLock<HashMap<String, SessionEntry>>,
+    tickets: RwLock<HashMap<String, TicketEntry>>,
+    /// `Some(path)` = 开启持久化（启动时按 `web.session_persist` 决定）
+    persist_path: Option<PathBuf>,
+    /// 串行化文件落盘，避免并发写互相踩踏
+    persist_lock: Mutex<()>,
 }
 
 impl SessionStore {
@@ -67,87 +127,339 @@ impl SessionStore {
         Arc::new(Self::default())
     }
 
-    pub(crate) fn create(&self, username: &str, generation: &str) -> (String, SessionInfo) {
-        let sid = generate_api_token();
-        let key = hash_sid(&sid);
-        let now = Instant::now();
-        let info = SessionInfo {
-            username: username.to_string(),
-            csrf_token: generate_api_token(),
-            expires_at: now + SESSION_ABS,
-            generation: generation.to_string(),
+    /// 构造带磁盘持久化的会话表：启动时加载未过期条目，后续增删自动落盘。
+    pub fn with_persistence(path: PathBuf, idle: Duration, abs: Duration) -> Arc<Self> {
+        let store = Self {
+            persist_path: Some(path.clone()),
+            ..Self::default()
         };
-        let mut guard = self.inner.write();
-        guard.retain(|_, e| !e.is_expired(now));
-        if guard.len() >= MAX_SESSIONS {
-            if let Some(oldest) = guard
-                .iter()
-                .min_by_key(|(_, e)| e.last_seen)
-                .map(|(k, _)| k.clone())
-            {
-                guard.remove(&oldest);
+        store.load_from_disk(&path, idle, abs);
+        Arc::new(store)
+    }
+
+    /// 解析会话持久化文件路径：
+    /// `GATEWAY_SESSION_FILE` → `GATEWAY_DB_PATH` 同目录 `sessions.json` → `./sessions.json`。
+    pub fn resolve_persist_path() -> PathBuf {
+        if let Ok(p) = std::env::var("GATEWAY_SESSION_FILE") {
+            let p = p.trim();
+            if !p.is_empty() {
+                return PathBuf::from(p);
             }
         }
-        guard.insert(
-            key,
-            SessionEntry {
-                info: info.clone(),
-                last_seen: now,
-            },
+        if let Ok(db) = std::env::var("GATEWAY_DB_PATH") {
+            let db = db.trim();
+            if !db.is_empty() {
+                if let Some(parent) = Path::new(db).parent() {
+                    if !parent.as_os_str().is_empty() {
+                        return parent.join("sessions.json");
+                    }
+                }
+            }
+        }
+        PathBuf::from("sessions.json")
+    }
+
+    fn load_from_disk(&self, path: &Path, idle: Duration, abs: Duration) {
+        let Ok(text) = std::fs::read_to_string(path) else {
+            return;
+        };
+        let parsed: PersistedFile = match serde_json::from_str(&text) {
+            Ok(p) => p,
+            Err(e) => {
+                tracing::warn!("session persist file ignored (parse error): {e}");
+                return;
+            }
+        };
+        if parsed.version != PERSIST_VERSION {
+            tracing::warn!(
+                "session persist file ignored: unsupported version {}",
+                parsed.version
+            );
+            return;
+        }
+        let now = now_secs();
+        let mut guard = self.inner.write();
+        for rec in parsed.sessions {
+            if guard.len() >= MAX_SESSIONS {
+                break;
+            }
+            let entry = SessionEntry {
+                info: SessionInfo {
+                    username: rec.username,
+                    role: rec.role,
+                    csrf_token: rec.csrf_token,
+                    expires_at: rec.created_at.saturating_add(abs.as_secs()),
+                    generation: rec.generation,
+                },
+                created_at: rec.created_at,
+                last_seen: rec.last_seen,
+            };
+            if !entry.is_expired(now, idle, abs) {
+                guard.insert(rec.key, entry);
+            }
+        }
+        tracing::info!(
+            "loaded {} persisted session(s) from {}",
+            guard.len(),
+            path.display()
         );
+    }
+
+    fn persist(&self) {
+        let Some(path) = self.persist_path.as_ref() else {
+            return;
+        };
+        let _lock = self.persist_lock.lock();
+        let payload = {
+            let guard = self.inner.read();
+            PersistedFile {
+                version: PERSIST_VERSION,
+                sessions: guard
+                    .iter()
+                    .map(|(key, e)| PersistedSession {
+                        key: key.clone(),
+                        username: e.info.username.clone(),
+                        role: e.info.role,
+                        csrf_token: e.info.csrf_token.clone(),
+                        generation: e.info.generation.clone(),
+                        created_at: e.created_at,
+                        last_seen: e.last_seen,
+                    })
+                    .collect(),
+            }
+        };
+        let Ok(json) = serde_json::to_vec(&payload) else {
+            return;
+        };
+        if let Some(parent) = path.parent() {
+            if !parent.as_os_str().is_empty() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+        }
+        let tmp = path.with_extension("json.tmp");
+        if std::fs::write(&tmp, &json).is_ok() && std::fs::rename(&tmp, path).is_err() {
+            // Windows 下目标已存在时 rename 可能失败：先删旧文件再重命名
+            let _ = std::fs::remove_file(path);
+            let _ = std::fs::rename(&tmp, path);
+        }
+    }
+
+    pub(crate) fn create(
+        &self,
+        username: &str,
+        role: UserRole,
+        generation: &str,
+        idle: Duration,
+        abs: Duration,
+    ) -> (String, SessionInfo) {
+        let sid = generate_api_token();
+        let key = hash_sid(&sid);
+        let now = now_secs();
+        let info = SessionInfo {
+            username: username.to_string(),
+            role,
+            csrf_token: generate_api_token(),
+            expires_at: now.saturating_add(abs.as_secs()),
+            generation: generation.to_string(),
+        };
+        {
+            let mut guard = self.inner.write();
+            guard.retain(|_, e| !e.is_expired(now, idle, abs));
+            if guard.len() >= MAX_SESSIONS {
+                if let Some(oldest) = guard
+                    .iter()
+                    .min_by_key(|(_, e)| e.last_seen)
+                    .map(|(k, _)| k.clone())
+                {
+                    guard.remove(&oldest);
+                }
+            }
+            guard.insert(
+                key,
+                SessionEntry {
+                    info: info.clone(),
+                    created_at: now,
+                    last_seen: now,
+                },
+            );
+        }
+        self.persist();
         (sid, info)
     }
 
-    /// 校验 sid + 凭据代际；有效则滑动刷新 `last_seen` 并返回会话信息。
-    pub(crate) fn lookup(&self, sid: &str, generation: &str) -> Option<SessionInfo> {
+    /// 校验 sid + 过期时间 + 由调用方提供的期望凭据代际；有效则滑动刷新 `last_seen`。
+    pub(crate) fn lookup<F>(
+        &self,
+        sid: &str,
+        idle: Duration,
+        abs: Duration,
+        expected_generation: F,
+    ) -> Option<SessionInfo>
+    where
+        F: Fn(&SessionInfo) -> Option<String>,
+    {
         if sid.is_empty() {
             return None;
         }
         let key = hash_sid(sid);
-        let now = Instant::now();
-        let mut guard = self.inner.write();
-        let valid = match guard.get_mut(&key) {
-            Some(entry) => {
-                if entry.is_expired(now) || entry.info.generation != generation {
-                    false
-                } else {
-                    entry.last_seen = now;
-                    true
+        let now = now_secs();
+        let mut changed = false;
+        let result = {
+            let mut guard = self.inner.write();
+            let outcome = match guard.get_mut(&key) {
+                Some(entry) => {
+                    if entry.is_expired(now, idle, abs)
+                        || expected_generation(&entry.info).as_deref()
+                            != Some(entry.info.generation.as_str())
+                    {
+                        None
+                    } else {
+                        if now.saturating_sub(entry.last_seen) >= 60 {
+                            entry.last_seen = now;
+                            changed = true;
+                        }
+                        Some(entry.info.clone())
+                    }
                 }
+                None => None,
+            };
+            if outcome.is_none() && guard.remove(&key).is_some() {
+                changed = true;
             }
-            None => false,
+            outcome
         };
-        if !valid {
-            guard.remove(&key);
-            return None;
+        if changed {
+            self.persist();
         }
-        guard.get(&key).map(|e| e.info.clone())
+        result
     }
 
     pub(crate) fn remove(&self, sid: &str) {
         if !sid.is_empty() {
-            self.inner.write().remove(&hash_sid(sid));
+            let removed = self.inner.write().remove(&hash_sid(sid));
+            if removed.is_some() {
+                self.persist();
+            }
         }
     }
 
     pub(crate) fn clear(&self) {
         self.inner.write().clear();
+        self.persist();
+    }
+
+    /// 为已认证用户签发一次性 WebSocket ticket（60 秒有效、最多 128 个未核销）。
+    pub(crate) fn issue_ticket(
+        &self,
+        username: &str,
+        role: UserRole,
+        generation: &str,
+    ) -> (String, u64) {
+        let ticket = generate_api_token();
+        let key = hash_sid(&ticket);
+        let now = now_secs();
+        let expires_at = now.saturating_add(WS_TICKET_TTL.as_secs());
+        let mut guard = self.tickets.write();
+        guard.retain(|_, t| t.expires_at > now);
+        while guard.len() >= MAX_TICKETS {
+            if let Some(oldest) = guard
+                .iter()
+                .min_by_key(|(_, t)| t.expires_at)
+                .map(|(k, _)| k.clone())
+            {
+                guard.remove(&oldest);
+            } else {
+                break;
+            }
+        }
+        guard.insert(
+            key,
+            TicketEntry {
+                username: username.to_string(),
+                role,
+                generation: generation.to_string(),
+                expires_at,
+            },
+        );
+        (ticket, WS_TICKET_TTL.as_secs())
+    }
+
+    /// 核销一次性 WebSocket ticket：无论后续校验是否通过都立即删除（防重放）。
+    pub(crate) fn redeem_ticket(&self, ticket: &str) -> Option<TicketInfo> {
+        if ticket.is_empty() || ticket.len() > 256 {
+            return None;
+        }
+        let key = hash_sid(ticket);
+        let now = now_secs();
+        let mut guard = self.tickets.write();
+        guard.retain(|_, t| t.expires_at > now);
+        guard.remove(&key).map(|t| TicketInfo {
+            username: t.username,
+            role: t.role,
+            generation: t.generation,
+        })
     }
 
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.inner.read().len()
     }
+
+    #[cfg(test)]
+    pub(crate) fn ticket_len(&self) -> usize {
+        self.tickets.read().len()
+    }
+}
+
+/// 生效的会话策略（从当前配置动态读取）。
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct SessionPolicy {
+    pub(crate) idle: Duration,
+    pub(crate) abs: Duration,
+    pub(crate) cookie_secure: Option<bool>,
+}
+
+impl SessionPolicy {
+    pub(crate) fn from_web(web: Option<&WebConfig>) -> Self {
+        let idle = web
+            .map(|w| w.session_idle_secs)
+            .filter(|s| *s > 0)
+            .map(Duration::from_secs)
+            .unwrap_or(SESSION_IDLE);
+        let abs = web
+            .map(|w| w.session_abs_secs)
+            .filter(|s| *s > 0)
+            .map(Duration::from_secs)
+            .unwrap_or(SESSION_ABS);
+        Self {
+            idle,
+            abs,
+            cookie_secure: web.and_then(|w| w.cookie_secure),
+        }
+    }
+
+    /// Cookie 是否加 `Secure`：配置显式指定优先，否则按可信回环反代 + XFP 自动判定。
+    pub(crate) fn cookie_secure(&self, headers: &HeaderMap, peer: Option<IpAddr>) -> bool {
+        match self.cookie_secure {
+            Some(v) => v,
+            None => request_is_secure(headers, peer),
+        }
+    }
+}
+
+pub(crate) fn current_policy(state: &AppState) -> SessionPolicy {
+    SessionPolicy::from_web(state.config.load_full().web.as_ref())
 }
 
 /// 请求鉴权上下文（由 `require_auth` 中间件写入 request extensions）。
 #[derive(Clone, Debug)]
 pub enum AuthContext {
-    /// 主 token（`Authorization: Bearer` / `X-API-Token`）
+    /// 主 token（`Authorization: Bearer` / `X-API-Token`），等价于 admin 角色
     PrimaryToken,
-    /// 浏览器 Cookie 会话
+    /// 浏览器 Cookie 会话（绑定登录账号与角色）
     Session {
         username: String,
+        role: UserRole,
         csrf_token: String,
     },
 }
@@ -158,7 +470,25 @@ impl AuthContext {
     }
 }
 
-/// sid 的内存键：SHA-256 十六进制，避免明文 sid 常驻内存/日志。
+/// 角色 → scopes（`whoami` 下发，供前端显隐管理入口）。
+pub(crate) fn scopes_for_role(role: UserRole) -> Vec<String> {
+    match role {
+        UserRole::Admin => vec!["*".to_string()],
+        UserRole::Operator => vec!["read".to_string(), "operate".to_string()],
+        UserRole::Viewer => vec!["read".to_string()],
+    }
+}
+
+/// 角色名（小写，与 serde 一致）。
+pub(crate) fn role_key(role: UserRole) -> &'static str {
+    match role {
+        UserRole::Admin => "admin",
+        UserRole::Operator => "operator",
+        UserRole::Viewer => "viewer",
+    }
+}
+
+/// sid / ticket 的内存键：SHA-256 十六进制，避免明文常驻内存/日志/持久化文件。
 fn hash_sid(sid: &str) -> String {
     hex_encode(&sha256_bytes(sid.as_bytes()))
 }
@@ -173,6 +503,13 @@ fn hex_encode(bytes: &[u8]) -> String {
     out
 }
 
+fn now_secs() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
+}
+
 /// 凭据代际摘要：`api_token` 或 `password_hash` 任一变化都会使旧会话失效。
 pub(crate) fn credential_generation(api_token: &str, password_hash: &str) -> String {
     let mut buf = Vec::with_capacity(api_token.len() + password_hash.len() + 1);
@@ -182,39 +519,19 @@ pub(crate) fn credential_generation(api_token: &str, password_hash: &str) -> Str
     hex_encode(&sha256_bytes(&buf))
 }
 
-/// 当前生效的 `web.api_token`（配置为空时回退启动时生成的 `AppState.web.api_token`）。
-fn current_api_token(state: &AppState) -> String {
-    let cfg_token = state
-        .config
-        .load_full()
-        .web
-        .as_ref()
-        .map(|w| w.api_token.clone())
-        .unwrap_or_default();
-    if cfg_token.is_empty() {
-        state.web.api_token.clone()
-    } else {
-        cfg_token
-    }
+/// 多用户账号的凭据代际：绑定该账号的 `password_hash` + 角色 + 启用状态
+/// （改密/调角色/禁用任一变化都会使旧会话失效）。
+pub(crate) fn user_generation(api_token: &str, user: &WebUser) -> String {
+    let material = format!(
+        "user:{}:{}:{}",
+        user.password_hash,
+        role_key(user.role_id),
+        user.enabled
+    );
+    credential_generation(api_token, &material)
 }
 
-/// 当前生效的 `password_hash`。
-fn current_password_hash(state: &AppState) -> String {
-    state
-        .config
-        .load_full()
-        .web
-        .as_ref()
-        .map(|w| w.password_hash.clone())
-        .unwrap_or_default()
-}
-
-/// 当前凭据代际摘要。
-pub(crate) fn state_generation(state: &AppState) -> String {
-    credential_generation(&current_api_token(state), &current_password_hash(state))
-}
-
-/// 当前配置的登录用户名（空则默认 admin）。
+/// 当前配置的主账号用户名（空则默认 admin）。
 pub(crate) fn configured_username(state: &AppState) -> String {
     state
         .config
@@ -224,6 +541,34 @@ pub(crate) fn configured_username(state: &AppState) -> String {
         .map(|w| w.username.clone())
         .filter(|u| !u.is_empty())
         .unwrap_or_else(|| "admin".to_string())
+}
+
+/// 计算某个会话在当前配置下应有的凭据代际；账号被删除/禁用或角色变化时返回 `None`。
+pub(crate) fn expected_generation_for(
+    web: Option<&WebConfig>,
+    api_token: &str,
+    username: &str,
+    role: UserRole,
+) -> Option<String> {
+    let primary = web
+        .map(|w| w.username.clone())
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| "admin".to_string());
+    if username == primary {
+        if role != UserRole::Admin {
+            return None;
+        }
+        let hash = web.map(|w| w.password_hash.clone()).unwrap_or_default();
+        return Some(credential_generation(api_token, &hash));
+    }
+    let user = web?
+        .users
+        .iter()
+        .find(|u| u.username == username && u.enabled && !u.password_hash.is_empty())?;
+    if user.role_id != role {
+        return None;
+    }
+    Some(user_generation(api_token, user))
 }
 
 /// 从 `Cookie` 请求头提取 `gw_session`。
@@ -333,135 +678,5 @@ pub(crate) fn is_unsafe_method(method: &axum::http::Method) -> bool {
     )
 }
 
-/// 客户端是否显式要求登录响应返回长期主 token（兼容自动化/旧脚本）：
-/// `X-Auth-Mode: token` 或 `?token=1`。浏览器默认不传，因此拿不到主 token。
-pub(crate) fn wants_primary_token(headers: &HeaderMap, uri: &axum::http::Uri) -> bool {
-    if let Some(v) = headers.get("x-auth-mode").and_then(|v| v.to_str().ok()) {
-        if v.trim().eq_ignore_ascii_case("token") {
-            return true;
-        }
-    }
-    uri.query()
-        .map(|q| {
-            q.split('&')
-                .any(|p| p.eq_ignore_ascii_case("token=1") || p.eq_ignore_ascii_case("token=true"))
-        })
-        .unwrap_or(false)
-}
-
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use axum::http::{HeaderName, HeaderValue};
-
-    fn headers(pairs: &[(&str, &str)]) -> HeaderMap {
-        let mut h = HeaderMap::new();
-        for (k, v) in pairs {
-            h.insert(
-                HeaderName::from_bytes(k.as_bytes()).expect("name"),
-                HeaderValue::from_str(v).expect("value"),
-            );
-        }
-        h
-    }
-
-    #[test]
-    fn session_lifecycle_and_generation_binding() {
-        let store = SessionStore::default();
-        let (sid, info) = store.create("admin", "gen-1");
-        assert!(store.lookup(&sid, "gen-1").is_some());
-        assert!(store.lookup(&sid, "gen-2").is_none(), "代际变化必须失效");
-        // 失效后条目被清除
-        assert_eq!(store.len(), 0);
-        let (sid2, _) = store.create("admin", "gen-1");
-        assert_eq!(store.len(), 1);
-        store.remove(&sid2);
-        assert_eq!(store.len(), 0);
-        let _ = info;
-    }
-
-    #[test]
-    fn cookie_parsing_and_rendering() {
-        let h = headers(&[("cookie", "a=1; gw_session=abc123; b=2")]);
-        assert_eq!(session_cookie(&h).as_deref(), Some("abc123"));
-        let h2 = headers(&[("cookie", "a=1")]);
-        assert!(session_cookie(&h2).is_none());
-        let v = session_cookie_header("abc", 600, true);
-        let s = v.to_str().expect("ascii");
-        assert!(s.contains("HttpOnly"));
-        assert!(s.contains("SameSite=Lax"));
-        assert!(s.contains("Path=/"));
-        assert!(s.contains("Max-Age=600"));
-        assert!(s.contains("Secure"));
-        let clear = clear_cookie_header(false)
-            .to_str()
-            .expect("ascii")
-            .to_string();
-        assert!(clear.contains("Max-Age=0"));
-        assert!(!clear.contains("Secure"));
-    }
-
-    #[test]
-    fn origin_check_accepts_same_origin_and_rejects_cross_site() {
-        let cors = Some(vec!["https://console.example.com".to_string()]);
-        // 同源
-        assert!(origin_matches_host(
-            &headers(&[
-                ("host", "127.0.0.1:8080"),
-                ("origin", "http://127.0.0.1:8080")
-            ]),
-            &None
-        ));
-        // 跨站拒绝
-        assert!(!origin_matches_host(
-            &headers(&[
-                ("host", "127.0.0.1:8080"),
-                ("origin", "http://evil.example")
-            ]),
-            &None
-        ));
-        // 白名单放行
-        assert!(origin_matches_host(
-            &headers(&[
-                ("host", "127.0.0.1:8080"),
-                ("origin", "https://console.example.com")
-            ]),
-            &cors
-        ));
-        // Origin: null 拒绝
-        assert!(!origin_matches_host(
-            &headers(&[("host", "127.0.0.1:8080"), ("origin", "null")]),
-            &None
-        ));
-        // Referer 同源放行
-        assert!(origin_matches_host(
-            &headers(&[
-                ("host", "127.0.0.1:8080"),
-                ("referer", "http://127.0.0.1:8080/workbench-ui.html")
-            ]),
-            &None
-        ));
-        // 均缺失（非浏览器）放行
-        assert!(origin_matches_host(
-            &headers(&[("host", "127.0.0.1:8080")]),
-            &None
-        ));
-    }
-
-    #[test]
-    fn secure_cookie_only_trusted_on_loopback_proxy() {
-        let h = headers(&[("x-forwarded-proto", "https")]);
-        assert!(request_is_secure(
-            &h,
-            Some("127.0.0.1".parse().expect("ip"))
-        ));
-        assert!(!request_is_secure(
-            &h,
-            Some("192.168.1.50".parse().expect("ip"))
-        ));
-        assert!(!request_is_secure(
-            &headers(&[]),
-            Some("127.0.0.1".parse().expect("ip"))
-        ));
-    }
-}
+mod tests;

@@ -10,7 +10,7 @@
 <link rel="stylesheet" href="css/login.css">
 </head>
 <body>
-<svg style="display:none">
+<svg data-dn>
   <symbol id="i-file" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></symbol>
   <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
   <symbol id="i-topo" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="3" width="6" height="5" rx="1.5"/><rect x="2.5" y="16" width="6" height="5" rx="1.5"/><rect x="15.5" y="16" width="6" height="5" rx="1.5"/><path d="M12 8v3.5M5.5 16v-4.5h13V16"/></symbol>
@@ -109,8 +109,8 @@
           <div class="ov-trend-stats" id="ovTrendStats"></div>
           <div class="fp-chart" id="ovTrend" role="img" aria-label="采集量趋势"></div>
           <div class="fp-legend" id="ovTrendLegend">
-            <span><i style="background:#2563EB"></i><span id="ovTrendLeg1">成功采集</span></span>
-            <span><i style="background:#F59E0B"></i><span id="ovTrendLeg2">失败重试（右轴）</span></span>
+            <span><i class="gw-legend-blue"></i><span id="ovTrendLeg1">成功采集</span></span>
+            <span><i class="gw-legend-amber"></i><span id="ovTrendLeg2">失败重试（右轴）</span></span>
           </div>
         </div>
         <div class="fp-card ov-proto-card">
@@ -405,7 +405,7 @@
                   <span class="fw-fld-chip ctx" title="测点带文本标签时附带 valueText（历史兼容字段）">valueText</span>
                 </div>
                 <!-- 报警报文字段：全部由网关固定输出，没有可选项，所以只做字段说明不带勾选 -->
-                <div class="fw-fmt-fields" id="fwFmtFieldsAlarm" style="display:none">
+                <div class="fw-fmt-fields" id="fwFmtFieldsAlarm" data-dn>
                   <span class="fw-fld-grp">报警事件字段</span>
                   <span class="fw-fld-chip req">gwId</span>
                   <span class="fw-fld-chip req">devId</span>
@@ -432,8 +432,8 @@
                     <div><b id="fwFmtRouteLabel">Topic</b> <span id="fwFmtRoute"></span></div>
                     <div class="fwFmtDataNote"><b>报文体</b>：按设备分组的 JSON 数组（每台设备一条报文）；<b>必需</b>：pointId（测点 ID）、pointValue（测点值）、pointStatus（采集状态 1 成功 / 2 存疑 / 0 失败）、sampleTsMs（毫秒采集时间戳）—— 始终输出；<b>可选</b>：devName（顶层设备名）、latest（顶层实时 / 补传标记）、sendTs（顶层可读发送时间）、pointName（测点名）、unit（单位）、sampleTs（可读采集时间）、quality（质量戳 + 原因码 qualityReason）—— 按上方勾选决定是否输出，取消勾选后该字段从示例中省略；毫秒值 sendTsMs 恒输出，且放在 points 之前，平台解析时先拿到发送时间再看测点。</div>
                     <div class="fwFmtDataNote">每个测点一条记录、值与状态合并：每条设备报文固定以 P00 设备在线状态点开头（本批有数据即在线：pointValue=1、pointStatus=1、quality=GOOD、sampleTsMs=发送时刻；若采集点里已有 P00 则不重复合成），其余测点 pointStatus 1=采集成功 / 2=采到但不可信 / 0=采集失败，BAD 测点 pointValue 输出 null（没采到值，不拿旧值冒充）；质量戳原文见可选的 quality 字段，qualityReason 仅非空时输出且格式为「场景:稳定码」（如 collect_failed:TIMEOUT、value:NON_FINITE），GOOD 不输出原因码，不再单独发状态点；<b>latest</b> true = 实时批次，false = outbox 重放补传（可选）；<b>seq</b> 单调递增；<b>sendTs</b> 可读发送时间（可选）；<b>quality</b> 非 GOOD 时不更新平台当前值（可选）；测点带文本标签时额外带 <b>valueText</b>（历史兼容字段，不受勾选控制）<span id="fwFmtProtoNote"></span></div>
-                    <div class="fwFmtAlarmNote" style="display:none"><b>报警事件</b>：msgType=alarm；event=raise（触发）/ clear（恢复），同一事件持续触发只发一次 raise；ruleId / ruleName / level 标明是哪条规则、什么级别；pid / pointName / value / unit 是被监控测点的 ID、名称、越限值与单位；threshold 是规则阈值（如 &gt; 45 ℃）、hold 是持续秒数、firstAtMs 是持续起点、atMs 是本次事件时间、hits 是累计命中次数；value 在离线类事件里为 null。</div>
-                    <div class="fwFmtAlarmNote" style="display:none">报警事件与数据共用同一份发送参数（超时 / 重试），但走独立入口：MQTT 默认发到 /gateway/{gwId}/alarm，可在 MQTT 参数里改「报警主题」；Webhook 发到「报警回调路径」，未配置时沿用数据回调路径<span id="fwFmtAlarmProtoNote"></span></div>
+                    <div class="fwFmtAlarmNote" data-dn><b>报警事件</b>：msgType=alarm；event=raise（触发）/ clear（恢复），同一事件持续触发只发一次 raise；ruleId / ruleName / level 标明是哪条规则、什么级别；pid / pointName / value / unit 是被监控测点的 ID、名称、越限值与单位；threshold 是规则阈值（如 &gt; 45 ℃）、hold 是持续秒数、firstAtMs 是持续起点、atMs 是本次事件时间、hits 是累计命中次数；value 在离线类事件里为 null。</div>
+                    <div class="fwFmtAlarmNote" data-dn>报警事件与数据共用同一份发送参数（超时 / 重试），但走独立入口：MQTT 默认发到 /gateway/{gwId}/alarm，可在 MQTT 参数里改「报警主题」；Webhook 发到「报警回调路径」，未配置时沿用数据回调路径<span id="fwFmtAlarmProtoNote"></span></div>
                     <div class="fwFmtLimitNote" id="fwFmtLimitNote"></div>
                   </div>
                 </div>
@@ -550,9 +550,9 @@
               <span class="fr-dev-count" id="frDevCount">已选 0 / 0 台</span>
             </div>
             <div class="fr-pts" id="frDevChips"></div>
-            <div class="d-hint" id="frDevAlarmHint" style="display:none">不勾选设备 = 全部设备；需要精确到某个测点时，把上方范围切到「指定测点」</div>
+            <div class="d-hint" id="frDevAlarmHint" data-dn>不勾选设备 = 全部设备；需要精确到某个测点时，把上方范围切到「指定测点」</div>
           </div>
-          <div class="fld full" id="frPickBox" style="display:none">
+          <div class="fld full" id="frPickBox" data-dn>
             <label for="frDev">选择设备<span class="hint">只挑这一台设备下的测点</span></label>
             <select id="frDev" class="fr-pick-dev"></select>
             <div class="fr-pick-head">
@@ -576,7 +576,7 @@
             <div class="fr-scope-tip">数据点规则不单独配周期：保存目标参数时会同步到该目标下全部数据点规则</div>
           </div>
           <!-- 报警事件专用：按级别过滤 + 设备/测点范围 + 是否补发恢复事件，不设周期 / 死区 -->
-          <div class="fld full" id="frAlarmBox" style="display:none">
+          <div class="fld full" id="frAlarmBox" data-dn>
             <label>级别过滤<span class="hint">只有勾选级别的事件会上送，至少选一个</span></label>
             <div class="fr-scope" id="frLevels">
               <label class="fr-radio"><input type="checkbox" value="error" checked><span>错误</span></label>
@@ -586,12 +586,12 @@
             <div class="fr-scope-tip">同一事件持续触发只发一次触发报文；恢复正常时按下方的「发送恢复事件」决定是否补发</div>
             <div class="fr-impact" id="frAlarmImpact">—</div>
           </div>
-          <div class="fld" id="frClearFld" style="display:none"><label>发送恢复事件</label>
+          <div class="fld" id="frClearFld" data-dn><label>发送恢复事件</label>
             <select id="frClear"><option>是</option><option>否</option></select>
           </div>
-          <div class="fld" id="frCycleFld" style="display:none"><label>上送周期 (s)<b class="fr-req">*</b></label><input id="frCycle" value="10" /></div>
-          <div class="fld" id="frChangeFld" style="display:none"><label>变化上报<span class="hint">是 = 只发变化值</span></label><select id="frChange"><option>否</option><option>是</option></select></div>
-          <div class="fld" id="frDeadFld" style="display:none"><label>死区<span class="hint">选填</span></label><input id="frDead" placeholder="如 0.1，留空表示不配死区" /></div>
+          <div class="fld" id="frCycleFld" data-dn><label>上送周期 (s)<b class="fr-req">*</b></label><input id="frCycle" value="10" /></div>
+          <div class="fld" id="frChangeFld" data-dn><label>变化上报<span class="hint">是 = 只发变化值</span></label><select id="frChange"><option>否</option><option>是</option></select></div>
+          <div class="fld" id="frDeadFld" data-dn><label>死区<span class="hint">选填</span></label><input id="frDead" placeholder="如 0.1，留空表示不配死区" /></div>
         </div>
       </div>
       <div class="fp-rform-act fr-drawer-foot">
@@ -704,7 +704,7 @@
             </div>
           </div>
           <div class="fp-form" id="alDetail">
-            <div class="al-fwnote" id="alFwNote" style="display:none">
+            <div class="al-fwnote" id="alFwNote" data-dn>
               <span class="al-fwnote-t" id="alFwNoteText"></span>
               <button class="btn-light" id="alFwGo" type="button">去配置上送规则</button>
             </div>
@@ -756,7 +756,7 @@
           </div>
 
           <!-- 批量新建：同一条件模板套到多台设备的同类测点（按测点关键字匹配） -->
-          <div class="fp-form" id="alBatch" style="display:none">
+          <div class="fp-form" id="alBatch" data-dn>
             <div class="fp-fsec">批量条件（应用到每个命中的测点）</div>
             <div class="fp-frow">
               <div class="fld full"><label>常用条件<span class="hint">轻量模板：只预填条件区（类型 / 级别 / 上下限 / 持续时间 / 动作）；阈值、名称前缀与匹配范围请按需核对</span></label>
@@ -890,7 +890,7 @@
           <div class="hs-readout" id="hsReadout" hidden></div>
         </div>
         <div class="fp-legend">
-          <span id="hsValLegend"><i style="background:#2563EB"></i>采样值</span>
+          <span id="hsValLegend"><i class="gw-legend-blue"></i>采样值</span>
           <span id="hsSeriesLegend"></span>
           <span id="hsLimitLegend" hidden></span>
           <span id="hsChangeLegend" hidden></span>
@@ -1109,7 +1109,7 @@
           <button class="btn-light pa-view-btn" id="btnViewSet" type="button" title="列设置：地址进制、列密度、最大化表格" aria-haspopup="true" aria-expanded="false"><svg class="icon"><use href="#i-columns"/></svg></button>
           <div class="pa-view-menu" id="viewSetMenu" role="menu">
             <div class="pa-view-title">显示设置</div>
-            <label class="radix-box" id="addrRadixBox" title="仅 Modbus 协议的「寄存器地址」列适用" style="display:none">
+            <label class="radix-box" id="addrRadixBox" title="仅 Modbus 协议的「寄存器地址」列适用" data-dn>
               <span>地址进制</span>
               <select id="addrRadix"><option value="hex">十六进制 HEX</option><option value="dec">十进制 DEC</option></select>
             </label>
@@ -1161,10 +1161,10 @@
       <div class="table-wrap">
         <table class="point-table">
           <thead><tr id="pointHead">
-            <th style="width:130px">名称</th><th class="col-val" style="width:100px">数值</th>
-            <th style="width:64px">单位</th>
-            <th style="width:98px">数据类型</th><th style="width:132px">寄存器类型</th><th style="width:92px">寄存器地址<small class="radix-tag" id="addrRadixTag">HEX</small></th><th style="width:78px">字节序</th>
-            <th style="width:78px">字序</th><th style="width:64px">倍率</th><th style="width:96px">读写权限</th><th style="width:200px">描述</th>
+            <th class="gw-w130">名称</th><th class="col-val gw-w100">数值</th>
+            <th class="gw-w64">单位</th>
+            <th class="gw-w98">数据类型</th><th class="gw-w132">寄存器类型</th><th class="gw-w92">寄存器地址<small class="radix-tag" id="addrRadixTag">HEX</small></th><th class="gw-w78">字节序</th>
+            <th class="gw-w78">字序</th><th class="gw-w64">倍率</th><th class="gw-w96">读写权限</th><th class="gw-w200">描述</th>
           </tr></thead>
           <tbody id="pointRows"></tbody>
         </table>
@@ -1183,7 +1183,7 @@
               <li><b>3</b><div><strong>启动调试</strong><em>点顶部「开始调试」采数，报文与告警在下方日志里查看</em></div></li>
             </ol>
             <div class="de-acts">
-              <button class="empty-act" id="devEmptyAct" type="button" style="display:none"></button>
+              <button class="empty-act" id="devEmptyAct" type="button" data-dn></button>
               <button class="de-recent" id="devEmptyRecent" type="button" hidden></button>
             </div>
           </div>
@@ -1241,12 +1241,12 @@
           <div class="d-fld d-span2"><div class="d-hint">写入上下限仅对可写点位（读写 / 只写）生效；报警阈值用于点位告警判定。</div></div>
         </div>
         <!-- 虚拟点位：不读单个寄存器，而是把多个源寄存器的值按公式算成一个工程量（仅虚拟点位显示） -->
-        <div id="dVirt" style="display:none">
+        <div id="dVirt" data-dn>
           <div class="d-sec">源寄存器 · 计算公式</div>
           <div class="d-fld">
             <label>源寄存器（按顺序可用 R1、R2… 引用）</label>
             <div id="dVirtSrcs"></div>
-            <button class="btn-light" id="dVirtAddSrc" style="margin-top:6px"><svg class="icon"><use href="#i-plus"/></svg>添加源寄存器</button>
+            <button class="btn-light gw-mt6" id="dVirtAddSrc"><svg class="icon"><use href="#i-plus"/></svg>添加源寄存器</button>
             <div class="d-hint">填说明书上的绝对地址（5 位，首位表示寄存器区）：如 30064 为输入寄存器(3xxxx)、40001 为保持寄存器(4xxxx)</div>
           </div>
           <div class="d-fld">
@@ -1260,7 +1260,7 @@
             <div class="virt-result">计算结果 <b id="dVirtResult">—</b></div>
             <div class="d-hint">填一组寄存器原始值验证公式，例如 R1=5、R2=31706 → (5×65536+31706)/1000 = 359.386</div>
           </div>
-          <div class="d-err" id="dVirtErr" style="display:none"></div>
+          <div class="d-err" id="dVirtErr" data-dn></div>
         </div>
         <div class="drawer-actions">
           <button class="btn-light pri" id="drawerSave">保存</button>
@@ -1272,7 +1272,7 @@
     <!-- 对象参数面板：双击树中的设备 / 通道 / 驱动，就地替换测点表配置参数（原双击弹窗） -->
     <div class="obj-body" id="objBody">
       <!-- 通道参数（原 chModal） -->
-      <div class="obj-form" id="chForm" data-obj="ch" style="display:none">
+      <div class="obj-form" id="chForm" data-obj="ch" data-dn>
         <div class="obj-form-head"><h2 id="chFormTitle">通道参数</h2><span class="tag obj-kind">通道</span><span class="obj-dirty" role="status" hidden>未保存</span><button class="obj-back" type="button" title="返回测点表（无未保存修改时 Esc 也可返回）"><svg class="icon"><use href="#i-chev"/></svg>返回测点表</button></div>
         <p class="modal-note" id="mProtoNote"></p>
         <div class="modal-sec">
@@ -1293,9 +1293,9 @@
             <div class="fld" id="mFlowFld"><label>流控制</label><select id="mFlow"><option>无</option><option>硬件 (RTS/CTS)</option><option>软件 (XON/XOFF)</option></select></div>
           </div>
         </div>
-        <div class="modal-sec" id="mNetSec" style="display:none">
+        <div class="modal-sec" id="mNetSec" data-dn>
           <h3>通讯参数</h3>
-          <div class="modal-grid" style="grid-template-columns:1.5fr 1fr">
+          <div class="modal-grid gw-grid-15-1">
             <div class="fld" id="mIpFld"><label>IP 地址</label><input id="mIp" value="127.0.0.1"></div>
             <div class="fld" id="mPortNoFld"><label>端口号</label><input id="mPortNo" value="502"></div>
             <div class="fld full" id="mEndpointFld" hidden><label>OPC UA 端点</label><input id="mEndpoint" value="" placeholder="opc.tcp://192.168.1.10:4840"></div>
@@ -1307,9 +1307,9 @@
             <div class="fld full" id="mOpcHint" hidden><div class="d-hint">OPC UA 认证与安全策略沿用后端原配置，本页暂不编辑（保留匿名 / 用户名 / 证书等已有设置）。</div></div>
           </div>
         </div>
-        <div class="modal-sec" id="mRedundantSec" style="display:none">
+        <div class="modal-sec" id="mRedundantSec" data-dn>
           <h3>冗余参数</h3>
-          <div class="modal-grid" style="grid-template-columns:1.5fr 1fr">
+          <div class="modal-grid gw-grid-15-1">
             <div class="fld"><label>IP 地址</label><input id="mRedIp" value="127.0.0.1" readonly></div>
             <div class="fld"><label>端口号</label><input id="mRedPort" value="502" readonly></div>
           </div>
@@ -1324,7 +1324,7 @@
       </div>
 
       <!-- 设备参数（原 devModal） -->
-      <div class="obj-form" id="devForm" data-obj="dev" style="display:none">
+      <div class="obj-form" id="devForm" data-obj="dev" data-dn>
         <div class="obj-form-head"><h2 id="devFormTitle">设备参数</h2><span class="tag obj-kind">设备</span><span class="obj-dirty" role="status" hidden>未保存</span><button class="obj-back" type="button" title="返回测点表（无未保存修改时 Esc 也可返回）"><svg class="icon"><use href="#i-chev"/></svg>返回测点表</button></div>
         <p class="modal-note" id="devNote"></p>
         <div class="modal-sec">
@@ -1360,7 +1360,7 @@
       </div>
 
       <!-- 驱动参数（原 drvModal） -->
-      <div class="obj-form" id="drvForm" data-obj="drv" style="display:none">
+      <div class="obj-form" id="drvForm" data-obj="drv" data-dn>
         <div class="obj-form-head"><h2 id="drvFormTitle">驱动参数</h2><span class="tag obj-kind">驱动</span><span class="obj-dirty" role="status" hidden>未保存</span><button class="obj-back" type="button" title="返回测点表（无未保存修改时 Esc 也可返回）"><svg class="icon"><use href="#i-chev"/></svg>返回测点表</button></div>
         <p class="modal-note" id="drvNote"></p>
         <div class="modal-sec">
@@ -1420,7 +1420,7 @@
     </div>
     <div class="log-body">
       <table class="log-table">
-        <thead><tr><th style="width:110px">时间</th><th style="width:64px">级别</th><th style="width:196px">来源</th><th>事件 / 内容</th><th style="width:340px" id="logFrameHead">数据帧 (HEX)</th></tr></thead>
+        <thead><tr><th class="gw-w110">时间</th><th class="gw-w64">级别</th><th class="gw-w196">来源</th><th>事件 / 内容</th><th class="gw-w340" id="logFrameHead">数据帧 (HEX)</th></tr></thead>
         <tbody id="logRows"></tbody>
       </table>
     </div>
@@ -1429,7 +1429,7 @@
   <footer class="status">
     <span><span class="s-dot"></span><span id="statusText">就绪 · 调试中</span></span>
     <span>工程：Demo_W10</span>
-    <span><span class="s-dot" style="background:#34D399"></span><span id="stOnline">设备在线 —</span></span>
+    <span><span class="s-dot gw-legend-green"></span><span id="stOnline">设备在线 —</span></span>
     <span id="stScale">通道 — · 设备 — · 测点 —</span>
     <span id="stCycle">采集间隔 —</span>
     <span class="right"><button class="login-out" id="btnLogout" type="button" title="退出登录" hidden>退出</button><span id="stUptime">运行时间 00:00:00</span><span class="sep">|</span><span>Gateway Platform v2.1</span></span>
@@ -1512,7 +1512,7 @@
     <div class="modal-body">
       <p class="modal-note" id="ptWriteNote">向网关下发真实写入（POST /api/point-tools/write）；写值受后端可写白名单与 write_min / write_max 范围约束。</p>
       <div class="pt-write-list" id="ptWriteList"></div>
-      <div class="modal-grid" style="margin-top:10px">
+      <div class="modal-grid gw-mt10">
         <div class="fld"><label>操作人（写入审计）</label><input id="ptWriteOperator" value="web-ui" maxlength="32" placeholder="如 运维张工" /></div>
         <div class="fld"><label>写入后读回核实</label><select id="ptWriteReadback"><option value="1">是（逐点读取回填）</option><option value="0">否</option></select></div>
       </div>
@@ -1550,7 +1550,7 @@
           <button class="btn-light" id="ptFrSearch" type="button">搜索</button>
         </div>
         <div id="ptFrResults" class="pt-tools-results"></div>
-        <div class="pt-tools-row" style="margin-top:8px">
+        <div class="pt-tools-row gw-mt8">
           <input id="ptFrFrom" placeholder="查找文本 from" />
           <input id="ptFrTo" placeholder="替换为 to（可留空）" />
           <button class="btn-light pri" id="ptFrApply" type="button">对勾选结果执行替换</button>
@@ -1571,7 +1571,7 @@
           <input id="ptCloneSuffix" placeholder="点位名后缀，如 _copy（可留空）" />
         </div>
         <div id="ptCloneTargets" class="pt-clone-targets"></div>
-        <div class="pt-tools-row" style="margin-top:8px">
+        <div class="pt-tools-row gw-mt8">
           <button class="btn-light pri" id="ptCloneApply" type="button">克隆到勾选的目标设备</button>
         </div>
       </div>
@@ -1589,7 +1589,7 @@
         <input id="auditAction" placeholder="操作类型，如 config.update" />
         <input id="auditTarget" placeholder="操作对象，如 gateway" />
         <input id="auditSource" placeholder="来源，如 api / system" />
-        <input id="auditLimit" inputmode="numeric" value="200" style="max-width:90px" title="条数上限（1~1000）" />
+        <input id="auditLimit" inputmode="numeric" value="200" class="gw-maxw90" title="条数上限（1~1000）" />
         <button class="btn-light pri" id="auditSearch" type="button">查询</button>
       </div>
       <div id="auditList"></div>
@@ -1640,9 +1640,9 @@
   </form>
 </div>
 <div class="toast" id="toast" role="status" aria-live="polite"></div>
-<input type="file" id="cfgFileInput" accept=".json,application/json" style="display:none" />
-<input type="file" id="csvFileInput" accept=".csv,text/csv" style="display:none" />
-<input type="file" id="tplFileInput" accept=".json,application/json" style="display:none" />
+<input type="file" id="cfgFileInput" accept=".json,application/json" data-dn />
+<input type="file" id="csvFileInput" accept=".csv,text/csv" data-dn />
+<input type="file" id="tplFileInput" accept=".json,application/json" data-dn />
 
 <script src="js/core.js"></script>
 <script src="js/error-codes.js"></script>

@@ -118,6 +118,8 @@ pub const SENSITIVE_FIELD_DENIED: i32 = 8005;
 pub const CSRF_FAILED: i32 = 8006;
 /// Origin / Referer 校验失败（跨站写请求或跨站 WebSocket 升级）
 pub const ORIGIN_DENIED: i32 = 8007;
+/// 权限不足：当前会话角色（viewer/operator）无权执行该操作或访问该路径
+pub const FORBIDDEN: i32 = 8008;
 /// 实时 WebSocket 连接数超限（HTTP 503）
 pub const REALTIME_LIMIT: i32 = 8101;
 /// 网关内部错误
@@ -161,6 +163,7 @@ pub const ALL_CODES: &[(i32, &str)] = &[
     (SENSITIVE_FIELD_DENIED, "敏感字段拒绝修改"),
     (CSRF_FAILED, "CSRF 校验失败"),
     (ORIGIN_DENIED, "来源校验失败"),
+    (FORBIDDEN, "权限不足"),
     (REALTIME_LIMIT, "实时连接数超限"),
     (INTERNAL, "网关内部错误"),
 ];

@@ -35,7 +35,8 @@ $pathVars = @(
     "GATEWAY_CONFIG_PATH", "GATEWAY_DB_PATH", "GATEWAY_OUTBOX_DB", "GATEWAY_VERSION_DB",
     "GATEWAY_LICENSE_CLOCK_DB", "GATEWAY_WATCHDOG_STATE", "GATEWAY_DIAG_LOG", "GATEWAY_LOG_DIR",
     "GATEWAY_AUDIT_LOG", "GATEWAY_CERT_DIR", "GATEWAY_OTA_STAGING",
-    "GATEWAY_TEMPLATE_BUILTIN", "GATEWAY_TEMPLATE_CUSTOM", "GATEWAY_REQUIRE_EXTERNAL_CERT"
+    "GATEWAY_TEMPLATE_BUILTIN", "GATEWAY_TEMPLATE_CUSTOM", "GATEWAY_REQUIRE_EXTERNAL_CERT",
+    "GATEWAY_SESSION_FILE"
 )
 $savedEnv = @{}
 foreach ($name in $pathVars) {
@@ -137,7 +138,6 @@ try {
     $cfg.ntp = [pscustomobject]@{ server = "127.0.0.1"; sync_interval = 3600 }
     $cfg.webhook = $null
     $cfg.telemetry = $null
-    $cfg.license = $null
     $cfg.self_heal = $null
     $token = -join (1..32 | ForEach-Object { "{0:x}" -f (Get-Random -Maximum 16) })
     $cfg.web = [pscustomobject]@{
@@ -221,9 +221,11 @@ conn.close()
     Invoke-DbHelper "seed-ancient" | Out-Null
 
     Start-Gateway
-    $login = Invoke-Api "POST" "/api/auth/login?token=1" "" '{"username":"admin","password":"admin"}'
-    Assert-True (-not [string]::IsNullOrWhiteSpace($login.token)) "登录响应缺少 token"
-    $auth = $login.token
+    $login = Invoke-Api "POST" "/api/auth/login" "" '{"username":"admin","password":"admin"}'
+    Assert-True (-not [string]::IsNullOrWhiteSpace($login.csrf_token)) "登录响应缺少 csrf_token"
+    Assert-True ($null -eq $login.token) "登录响应不应返回主 token"
+    # 脚本/自动化直接使用隔离配置中写入的 api_token
+    $auth = $token
     $status = Invoke-Api "GET" "/api/status" $auth
     Assert-True ($status.code -eq 0) "/api/status code=$($status.code)"
     Stop-GatewayHard

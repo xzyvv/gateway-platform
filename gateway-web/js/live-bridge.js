@@ -1878,7 +1878,7 @@
     const val = (t && t.writeValue !== undefined) ? asText(t.writeValue)
       : (item && item.value !== undefined && item.value !== null ? asText(item.value) : '—');
     const msg = item ? asText(item.error || '') : '';
-    return `<tr><td>${escText(t.name)}<br><span style="color:#94A3B8">${escText(t.pid)}</span></td>`
+    return `<tr><td>${escText(t.name)}<br><span class="gw-c-94">${escText(t.pid)}</span></td>`
       + `<td class="num">${escText(val)}</td>`
       + `<td class="${cls}">${escText(writeOutcomeText(item && item.outcome))}</td>`
       + `<td>${escText(q)}</td><td>${escText(msg)}</td></tr>`;
@@ -1950,7 +1950,7 @@
       /* 全部成功 / 全部明确失败（后端不缓存）才结束本次幂等键；部分成功或含结果未知时保留 key，
          相同内容再次提交由服务端重放首次回执，不会把已成功的条目重复下发 */
       if(res && (res.status === 'ok' || res.retryable === true)) state.writePending = null;
-      let html = `<div style="margin-bottom:6px;font-size:12px"><b>写入回执：</b>成功 ${okN} 条`
+      let html = `<div class="gw-write-summary"><b>写入回执：</b>成功 ${okN} 条`
         + (failN ? `，未确认 ${failN} 条` : '') + (uncN ? `（其中结果未知 ${uncN} 条，禁止盲目重试，请先读回核实）` : '')
         + (res && res.retryable === true ? '，本次可安全重试' : '') + '</div>'
         + '<div class="pt-table-wrap"><table class="pt-table"><thead><tr><th>点位</th><th>目标值</th><th>结果</th><th>质量</th><th>说明</th></tr></thead><tbody>'
@@ -1974,7 +1974,7 @@
         point_id: t.pid, status: 'error', outcome: uncertain ? 'uncertain' : 'failed', error: msg
       }));
       if(resDiv){
-        resDiv.innerHTML = `<div class="modal-note" style="border-left-color:${uncertain ? '#F59E0B' : '#DC2626'};background:${uncertain ? '#FFFBEB' : '#FEF2F2'}">`
+        resDiv.innerHTML = `<div class="modal-note ${uncertain ? 'gw-notice-warn' : 'gw-notice-err'}">`
           + `<b>${uncertain ? '写入结果未知' : '写入失败'}</b>（${escText(code === undefined ? '' : code)}）：${escText(msg)}`
           + (uncertain ? '<br>写入结果未知：设备可能已执行，禁止盲目重复写入，请先「读取」核实当前值。'
             + (transportUnknown ? '<br>请求超时或网络中断，相同内容再次提交会复用幂等键，由服务端重放首次结果。' : '') : '')
@@ -1989,7 +1989,7 @@
         : ('写入失败：' + msg + (retryable ? '（可重试）' : '')));
     }
     if(readback && resultItems){
-      if(resDiv) resDiv.insertAdjacentHTML('beforeend', '<div class="fp-hint" style="margin-top:8px">正在读回核实（GET /api/points/:id/read）…</div>');
+      if(resDiv) resDiv.insertAdjacentHTML('beforeend', '<div class="fp-hint gw-mt8">正在读回核实（GET /api/points/:id/read）…</div>');
       const rbRows = [];
       for(const t of targets){
         try{
@@ -2004,11 +2004,11 @@
         const box = resDiv.querySelector('.fp-hint:last-child');
         if(box) box.remove();
         resDiv.insertAdjacentHTML('beforeend',
-          '<div style="margin-top:8px;font-size:12px"><b>读回核实：</b></div>'
-          + '<div class="pt-table-wrap" style="margin-top:4px"><table class="pt-table"><thead><tr><th>点位</th><th>读回值</th><th>质量</th><th>说明</th></tr></thead><tbody>'
+          '<div class="gw-rb-title"><b>读回核实：</b></div>'
+          + '<div class="pt-table-wrap gw-mt4"><table class="pt-table"><thead><tr><th>点位</th><th>读回值</th><th>质量</th><th>说明</th></tr></thead><tbody>'
           + rbRows.map(o => {
             const ok = o.r && o.r.status === 'ok';
-            return `<tr><td>${escText(o.t.name)}<br><span style="color:#94A3B8">${escText(o.t.pid)}</span></td>`
+            return `<tr><td>${escText(o.t.name)}<br><span class="gw-c-94">${escText(o.t.pid)}</span></td>`
               + `<td class="num">${ok ? escText(fmtVal(o.r.value)) : '—'}</td>`
               + `<td class="${ok ? 'pt-res-ok' : 'pt-res-err'}">${ok ? escText(asText(o.r.quality || 'good')) : 'BAD'}</td>`
               + `<td>${ok ? '' : escText(asText(o.r && o.r.error))}</td></tr>`;
@@ -2148,7 +2148,7 @@
           const ts = dt ? (dt.toLocaleDateString('zh-CN') + ' ' + dt.toLocaleTimeString('zh-CN', {hour12:false})) : '—';
           return `<tr><td>${escText(p.name || p.id || '—')}</td><td>${escText(p.id || '—')}</td>`
             + `<td>${escText(p.device_id || '未绑定')} / ${escText(p.bus || '—')}</td><td>${escText(p.address || '—')}</td><td>${escText(ts)}</td>`
-            + `<td style="white-space:nowrap"><button class="btn-light" type="button" data-trash-act="restore" data-id="${escText(p.id || '')}">恢复</button> `
+            + `<td class="gw-nowrap"><button class="btn-light" type="button" data-trash-act="restore" data-id="${escText(p.id || '')}">恢复</button> `
             + `<button class="btn-light danger" type="button" data-trash-act="purge" data-id="${escText(p.id || '')}">彻底删除</button></td></tr>`;
         }).join('') + '</tbody></table></div>';
     }catch(err){
@@ -2177,7 +2177,7 @@
       if(targets){
         targets.innerHTML = devs.length
           ? devs.map(d => `<label><input type="checkbox" value="${escText(d.id)}" /> ${escText(d.name || d.id)}（${Number(d.point_count) || 0}）</label>`).join('')
-          : '<span style="color:#94A3B8">后端未返回可克隆设备（模板展开点位不属于设备直配点位，无法克隆）</span>';
+          : '<span class="gw-c-94">后端未返回可克隆设备（模板展开点位不属于设备直配点位，无法克隆）</span>';
         const cur = src ? src.value : '';
         targets.querySelectorAll('input[type="checkbox"]').forEach(cb => { if(cb.value === cur) cb.disabled = true; });
       }
@@ -2200,10 +2200,10 @@
       const list = await GwApi.findReplaceSearch(kw, scope);
       const arr = Array.isArray(list) ? list : [];
       if(!arr.length){ box.innerHTML = '<div class="fp-hint">没有匹配「' + escText(kw) + '」的点位字段</div>'; return; }
-      box.innerHTML = arr.map((r, i) => `<label class="pt-fr-item" style="display:flex">`
+      box.innerHTML = arr.map((r, i) => `<label class="pt-fr-item gw-flex-only">`
         + `<input type="checkbox" data-fr-id="${escText(r.id)}" data-fr-field="${escText(r.field)}" />`
         + `<span class="pt-fr-main" title="${escText(r.device_name + ' / ' + r.point_name + ' / ' + r.old_value)}">`
-        + `<b>${escText(r.point_name)}</b> <span style="color:#64748B">(${escText(r.id)})</span> · ${escText(({name:'名称',address:'地址',unit:'单位'})[r.field] || r.field)}：${escText(r.old_value)}</span></label>`).join('');
+        + `<b>${escText(r.point_name)}</b> <span class="gw-c-64">(${escText(r.id)})</span> · ${escText(({name:'名称',address:'地址',unit:'单位'})[r.field] || r.field)}：${escText(r.old_value)}</span></label>`).join('');
     }catch(err){
       box.innerHTML = '<div class="fp-empty">搜索失败：' + escText((err && err.message) || '未知错误') + '</div>';
     }
@@ -2371,12 +2371,12 @@
         if(hint) hint.textContent = '按条件共 0 条';
         return;
       }
-      box.innerHTML = '<div class="pt-table-wrap" style="max-height:340px"><table class="pt-table"><thead><tr><th>时间</th><th>操作类型</th><th>对象</th><th>详情</th><th>来源</th></tr></thead><tbody>'
+      box.innerHTML = '<div class="pt-table-wrap gw-maxh340"><table class="pt-table"><thead><tr><th>时间</th><th>操作类型</th><th>对象</th><th>详情</th><th>来源</th></tr></thead><tbody>'
         + rows.map(r => {
           const d = r.ts ? new Date(Number(r.ts)) : null;
           const ts = d ? (d.toLocaleDateString('zh-CN') + ' ' + d.toLocaleTimeString('zh-CN', {hour12:false})) : '—';
-          return `<tr><td style="white-space:nowrap">${escText(ts)}</td><td>${escText(r.action || '—')}</td>`
-            + `<td>${escText(r.target || '—')}</td><td style="word-break:break-all">${escText(r.detail || '')}</td><td>${escText(r.source || '—')}</td></tr>`;
+          return `<tr><td class="gw-nowrap">${escText(ts)}</td><td>${escText(r.action || '—')}</td>`
+            + `<td>${escText(r.target || '—')}</td><td class="gw-break">${escText(r.detail || '')}</td><td>${escText(r.source || '—')}</td></tr>`;
         }).join('') + '</tbody></table></div>';
       if(hint) hint.textContent = '返回 ' + rows.length + ' 条（limit=' + limit + '，服务端硬上限 1000；按条件子串过滤）' + (rows.length >= limit ? ' · 已达上限，可缩小条件' : '');
     }catch(err){
@@ -2721,7 +2721,6 @@
       el = document.createElement('div');
       el.id = 'livePageNotice_' + page;
       el.className = 'live-page-notice';
-      el.style.cssText = 'margin:0 0 12px;padding:9px 12px;border:1px solid #FDE68A;background:#FFFBEB;color:#92400E;border-radius:8px;font-size:12px;line-height:1.6';
       const head = sec.querySelector('.fp-head');
       if(head && head.nextSibling) sec.insertBefore(el, head.nextSibling);
       else sec.insertBefore(el, sec.firstChild);

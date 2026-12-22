@@ -424,7 +424,7 @@ function sysLiveBodies(cache){
         <div class="fp-fsec">自愈事件<span class="tag">GET /api/watchdog/events</span></div>
         ${wdEvents.length
           ? '<div class="pt-table-wrap"><table class="pt-table"><thead><tr><th>时间</th><th>动作</th><th>对象</th><th>结果</th><th>说明</th></tr></thead><tbody>'
-            + wdEvents.slice(0, 10).map(ev => `<tr><td style="white-space:nowrap">${escHtml(sysFmtTs((Number(ev.time) || 0) * 1000))}</td><td>${escHtml(String(ev.action || ''))}</td><td>${escHtml(ev.target || '')}</td><td>${escHtml(ev.result || '')}</td><td>${escHtml(ev.detail || ev.reason || '')}</td></tr>`).join('')
+            + wdEvents.slice(0, 10).map(ev => `<tr><td class="gw-nowrap">${escHtml(sysFmtTs((Number(ev.time) || 0) * 1000))}</td><td>${escHtml(String(ev.action || ''))}</td><td>${escHtml(ev.target || '')}</td><td>${escHtml(ev.result || '')}</td><td>${escHtml(ev.detail || ev.reason || '')}</td></tr>`).join('')
             + '</tbody></table></div>'
           : '<div class="fp-hint">暂无自愈事件（进程重启后清空）。</div>'}
       </div>`;
@@ -453,12 +453,12 @@ function sysLiveBodies(cache){
                 const cls = days < 0 ? 'pt-res-err' : (days < 30 ? 'pt-res-warn' : 'pt-res-ok');
                 return `<tr><td>${escHtml(c.name || c.id || '—')}</td><td>${escHtml(c.cert_type || '—')}</td>`
                   + `<td title="${escHtml(c.subject || '')}">${escHtml(String(c.subject || '').slice(0, 42))}</td>`
-                  + `<td style="white-space:nowrap">${escHtml(sysFmtTs((Number(c.valid_to) || 0) * 1000))}</td>`
+                  + `<td class="gw-nowrap">${escHtml(sysFmtTs((Number(c.valid_to) || 0) * 1000))}</td>`
                   + `<td class="${cls}">${isFinite(days) ? (days + ' 天') : '—'}</td><td>${escHtml(c.bound_to || '未绑定')}</td></tr>`;
               }).join('')
             + '</tbody></table></div>'
           : '<div class="fp-empty">后端未返回证书（可能尚未生成证书文件）</div>'}
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+        <div class="gw-row-mt8">
           <button class="btn-light" id="sysCertRenew" type="button" title="重新生成自签名证书（POST /api/certificates/renew）">重新生成自签名证书</button>
           <button class="btn-light" id="sysCertUpload" type="button" title="上传替换证书与私钥（POST /api/certificates/upload）">上传替换证书</button>
         </div>
@@ -497,9 +497,9 @@ function sysLiveBodies(cache){
           <div class="fld"><label>校时周期 (min)</label><input id="sysNtpPeriodMin" inputmode="numeric" value="${escHtml((sysState && sysState.time && sysState.time.period) || '60')}" /></div>
         </div>
         <div class="fp-sep"></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+        <div class="gw-row-center">
           <button class="btn-light pri" id="sysNtpSave" type="button" title="以 GET /api/config 为底修改 ntp.server / ntp.sync_interval，validate 后整包保存并热重载">保存 NTP 配置</button>
-          <span class="fp-hint" style="margin:0">保存将整包写回网关配置并触发热重载，在线采集会短暂重载。</span>
+          <span class="fp-hint gw-m0">保存将整包写回网关配置并触发热重载，在线采集会短暂重载。</span>
         </div>
         <div class="fp-sep"></div>
         <div class="fp-hint">仅修改 ntp.server 与 ntp.sync_interval，其他配置节原样保留；写入前会先调用 /api/config/validate 预检。</div>
@@ -519,7 +519,7 @@ function sysLiveBodies(cache){
           ${sysLiveField('不可信原因', ntp.clock_untrust_reason || '')}
         </div>
         <div class="fp-sep"></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <div class="gw-flex">
           <button class="btn-light pri" id="sysNtpSync" type="button" title="调用 POST /api/ntp/sync 立即触发一次校时"><svg class="icon"><use href="#i-settings"/></svg>立即校时</button>
         </div>
         <div class="fp-hint">「立即校时」为后端真实写操作（POST /api/ntp/sync，写入审计日志）；其余字段只读。</div>
@@ -542,7 +542,7 @@ function sysLiveBodies(cache){
           <div class="fld"><label>新密码（6~64 位）</label><input id="sysPwNew" type="password" autocomplete="new-password" /></div>
           <div class="fld"><label>确认新密码</label><input id="sysPwNew2" type="password" autocomplete="new-password" /></div>
         </div>
-        <div style="margin-top:8px"><button class="btn-light pri" id="sysPwSubmit" type="button" title="校验当前密码后修改 web 登录密码，后端会轮换 api_token">修改密码</button></div>
+        <div class="gw-mt8"><button class="btn-light pri" id="sysPwSubmit" type="button" title="校验当前密码后修改 web 登录密码，后端会轮换 api_token">修改密码</button></div>
         <div class="fp-hint">改密成功后旧 token 立即失效，后端返回的新 token 会自动写入当前会话（无需重新登录）。</div>
         <div class="fp-sep"></div>
         ${warnList}
@@ -551,7 +551,7 @@ function sysLiveBodies(cache){
       auxTitle:'新增与权限', auxHint:'后端未提供接口',
       aux: `
       <div class="fp-form">
-        <div style="margin-top:2px"><button class="btn-light" disabled title="后端未提供账号新增 / 改密 / 权限接口"><svg class="icon"><use href="#i-plus"/></svg>添加账号</button></div>
+        <div class="gw-mt2"><button class="btn-light" disabled title="后端未提供账号新增 / 改密 / 权限接口"><svg class="icon"><use href="#i-plus"/></svg>添加账号</button></div>
         <div class="fp-sep"></div>
         <div class="fp-hint">实时模式已禁用账号管理入口，不会产生假保存。</div>
       </div>`
@@ -580,14 +580,14 @@ function sysLiveBodies(cache){
           <div class="fld"><label>实时广播缓冲（需重启）</label><input id="sysSetRtBuffer" type="number" min="64" max="1048576" step="64" value="${escHtml(String((cache.config && cache.config.web && cache.config.web.realtime_buffer) || 1024))}" /></div>
           <div class="fld"><label>实时并发连接上限</label><input id="sysSetMaxSubs" type="number" min="1" max="1024" step="1" value="${escHtml(String((cache.config && cache.config.web && cache.config.web.realtime_max_subscribers) || 64))}" /></div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
+        <div class="gw-row-center-mt8">
           <button class="btn-light pri" id="sysSettingsSave" type="button" title="提交日志级别 / 保留策略 / 队列上限 / Web 站点配置子集（POST /api/system/settings），写回配置并热重载">保存系统参数</button>
-          <span class="fp-hint" style="margin:0">仅写安全子集（不改 OS 网络 / 监听地址）；日志级别与保留天数在线生效，队列上限与实时缓冲需重启。</span>
+          <span class="fp-hint gw-m0">仅写安全子集（不改 OS 网络 / 监听地址）；日志级别与保留天数在线生效，队列上限与实时缓冲需重启。</span>
         </div>
         <div class="fp-sep"></div>
         <div class="fp-fsec">日志归档<span class="tag">GET /api/diagnostics/logs/archives</span></div>
         ${archRows}
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px">
+        <div class="gw-row-mt8">
           <button class="btn-light" id="sysLogDownloadCurrent" type="button" title="带 token 下载当前运行日志尾部（GET /api/diagnostics/logs/download?lines=5000）">下载当前日志</button>
         </div>
         <div class="fp-sep"></div>
@@ -604,7 +604,7 @@ function sysLiveBodies(cache){
           ${sysLiveField('今日告警', status.today_alerts)}
         </div>
         <div class="fp-sep"></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <div class="gw-flex">
           <button class="btn-light" id="sysAuditOpen" type="button" title="按 action / target / source 过滤查询审计日志（GET /api/audit/logs）">查询审计日志</button>
         </div>
         <div class="fp-hint">审计日志独立查询入口：支持操作类型 / 对象 / 来源子串过滤，limit 上限 1000。</div>
@@ -638,7 +638,7 @@ function sysLiveBodies(cache){
           ${sysLiveField('存储占用率', diag.disk_usage !== null && diag.disk_usage !== undefined ? diag.disk_usage + ' %' : '—')}
         </div>
         <div class="fp-sep"></div>
-        <div style="display:flex;gap:8px">
+        <div class="gw-flex-8">
           <button class="btn-light" id="sysHwRefresh" title="重新调用网关诊断 / 健康 / 看门狗接口获取最新指标"><svg class="icon"><use href="#i-activity"/></svg>刷新读数</button>
         </div>
         <div class="fp-hint">点击「刷新读数」重新拉取 /api/diagnostics/gateway、/api/health/report 与 /api/watchdog/*。</div>
@@ -664,7 +664,7 @@ function sysLiveBodies(cache){
       auxTitle:'维护操作', auxHint:'导出与升级',
       aux: `
       <div class="fp-form">
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <div class="gw-flex">
           <button class="btn-light" id="sysExport" title="导出当前后端只读系统信息快照"><svg class="icon"><use href="#i-download"/></svg>导出系统信息</button>
           <button class="btn-light" disabled title="固件更新检查需后端接口，当前未提供"><svg class="icon"><use href="#i-activity"/></svg>检查更新</button>
         </div>
@@ -695,6 +695,8 @@ function renderSystemLive(){
   const b = bodies[sysCur] || bodies.net;
   $('#sysBody').innerHTML = b.main;
   $('#sysAuxBody').innerHTML = b.aux || '';
+  gwHydrateStyles($('#sysBody'));
+  gwHydrateStyles($('#sysAuxBody'));
   $('#sysAuxTitle').textContent = b.auxTitle || '';
   $('#sysAuxHint').textContent = b.auxHint || '';
   const errBox = $('#sysErr'); if(errBox) errBox.textContent = '';
@@ -1115,7 +1117,7 @@ function renderSystem(){
       auxTitle:'新增与权限', auxHint:'需后端接口',
       aux: `
       <div class="fp-form">
-        <div style="margin-top:2px"><button class="btn-light" disabled title="账号新增、改密与权限变更需网关后端接口，原型不做实际请求"><svg class="icon"><use href="#i-plus"/></svg>添加账号</button></div>
+        <div class="gw-mt2"><button class="btn-light" disabled title="账号新增、改密与权限变更需网关后端接口，原型不做实际请求"><svg class="icon"><use href="#i-plus"/></svg>添加账号</button></div>
         <div class="fp-sep"></div>
         <div class="fp-hint">角色权限：运维管理员可修改全部配置；调试工程师可改采集与转发；只读观察员仅可查看与导出。</div>
       </div>`
@@ -1141,7 +1143,7 @@ function renderSystem(){
           ${sysField('log.storage', '存储容量 (MB)')}
           ${sysField('log.cache', '缓存策略', {select:'cache'})}
         </div>
-        <div class="fp-meter"><i class="${logUsedCls(vl.storage)}" style="width:${logUsedPct(vl.storage).toFixed(1)}%"></i></div>
+        <div class="fp-meter"><i class="${logUsedCls(vl.storage)}" data-w="${logUsedPct(vl.storage).toFixed(1)}%"></i></div>
         <div class="fp-hint">已用 ${logUsedMB} MB / ${escHtml(vl.storage)} MB（${logUsedPct(vl.storage).toFixed(1)}%）。已用量是运行时读数，原型为模拟值、真实占用需后端接口，不随「保存配置」落库；存储满后按 FIFO 淘汰最旧数据。</div>
       </div>`
     },
@@ -1163,7 +1165,7 @@ function renderSystem(){
       auxTitle:'维护操作', auxHint:'导出与升级',
       aux: `
       <div class="fp-form">
-        <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <div class="gw-flex">
           <button class="btn-light" id="sysExport" title="导出已保存的系统配置与硬件读数快照（不含未保存的修改）"><svg class="icon"><use href="#i-download"/></svg>导出系统信息</button>
           <button class="btn-light" disabled title="固件更新检查需网关后端接口，原型不做实际请求"><svg class="icon"><use href="#i-activity"/></svg>检查更新</button>
         </div>
@@ -1174,6 +1176,8 @@ function renderSystem(){
   };
   $('#sysBody').innerHTML = bodies[sysCur].main;
   $('#sysAuxBody').innerHTML = bodies[sysCur].aux || '';
+  gwHydrateStyles($('#sysBody'));
+  gwHydrateStyles($('#sysAuxBody'));
   $('#sysAuxTitle').textContent = bodies[sysCur].auxTitle || '';
   $('#sysAuxHint').textContent = bodies[sysCur].auxHint || '';
   /* 页头状态：未保存的改动 / 最近保存时间 —— 让「保存」真的看得见 */

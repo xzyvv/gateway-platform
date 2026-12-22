@@ -24,6 +24,7 @@
  * 退出码：0 = 全部断言通过；1 = 任一失败或进程起不来。
  */
 import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
@@ -167,6 +168,9 @@ async function spawnGateway() {
   cfg.points[1].writable = true;
   cfg.web.listen_addr = `127.0.0.1:${port}`;
   cfg.web.allow_anon_read = false;
+  /* 脚本/自动化直接使用配置的 api_token（登录响应不再返回主 token） */
+  const apiToken = 'regression-token-' + crypto.randomBytes(16).toString('hex');
+  cfg.web.api_token = apiToken;
   fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), 'utf8');
 
   const builtinDir = path.join(workDir, 'templates', 'builtin');
@@ -192,7 +196,7 @@ async function spawnGateway() {
     await stopProc(proc);
     throw err;
   }
-  return { proc, baseUrl, workDir, port, errLog };
+  return { proc, baseUrl, workDir, port, errLog, apiToken };
 }
 
 function wsProbe(url, protocols, timeoutMs, wantMessage) {
@@ -271,10 +275,14 @@ function wsRawHandshake(baseUrl, urlPath, headers) {
   });
 }
 
-async function runTests(baseUrl, fixedToken) {
+async function runTests(baseUrl, fixedToken, ownedInstance) {
   let token = fixedToken || '';
   let anonAllowed = false;
   let sessionCookie = '';
+  let sessionCsrf = '';
+  /* 自启实例即使使用配置 api_token，也完整执行浏览器登录/Cookie 用例；
+     仅 --base-url 复用外部实例且显式传了 --token 时跳过（避免改动外部账号密码） */
+  const runLoginTests = !!ownedInstance || !fixedToken;
 
   const api = async (method, p, body, opts = {}) => {
     const headers = { Accept: 'application/json' };
@@ -331,7 +339,7 @@ async function runTests(baseUrl, fixedToken) {
       anonAllowed = true;
       check('匿名读开启（外部实例）时记录跳过 401 断言', true, `status=${anon.status}`);
     }
-    if (!fixedToken) {
+    if (runLoginTests) {
       const bad = await api('POST', '/api/auth/login', { username: 'admin', password: 'wrong-password-xyz' }, { token: '' });
       const badCode = bad.json && bad.json.code;
       check('错误密码登录返回 401/8000', bad.status === 401 || badCode === 8000, `status=${bad.status} code=${badCode}`);
@@ -368,13 +376,19 @@ async function runTests(baseUrl, fixedToken) {
       const afterLogout = await api('GET', '/api/auth/whoami', undefined, { token: '', cookie: cookiePair });
       check('登出后旧会话 Cookie 立即失效（401）', afterLogout.status === 401, `status=${afterLogout.status}`);
 
-      /* ---- 自动化兼容路径：显式 ?token=1 才返回主 token ---- */
-      const login = await api('POST', '/api/auth/login?token=1', { username: 'admin', password: 'admin' }, { token: '' });
-      token = login.json && login.json.token ? login.json.token : '';
-      check('显式 ?token=1 登录返回主 token（脚本/自动化兼容）', login.status === 200 && typeof token === 'string' && token.length > 8, `status=${login.status}`);
-      check('登录端点不包信封（裸对象）', login.json && login.json.token && login.json.code === undefined, `keys=${Object.keys(login.json || {}).join(',')}`);
+      /* ---- 登录响应永不返回主 token（脚本使用配置 api_token 或 Cookie 会话） ---- */
+      const login = await api('POST', '/api/auth/login', { username: 'admin', password: 'admin' }, { token: '' });
+      check('登录返回 role 且不返回主 token',
+        login.status === 200 && login.json && login.json.role === 'admin' && login.json.token === undefined &&
+        typeof login.json.csrf_token === 'string' && login.json.code === undefined,
+        `status=${login.status} keys=${Object.keys(login.json || {}).join(',')}`);
+      const loginQ = await api('POST', '/api/auth/login?token=1', { username: 'admin', password: 'admin' }, { token: '' });
+      check('登录 ?token=1 也不再返回主 token（开关已关闭）',
+        loginQ.status === 200 && loginQ.json && loginQ.json.token === undefined,
+        `status=${loginQ.status} token=${loginQ.json && loginQ.json.token}`);
       if (login.status === 200) {
         sessionCookie = (login.headers.get('set-cookie') || '').split(';')[0] || '';
+        sessionCsrf = String(login.json.csrf_token || '');
       }
     }
     const who = await api('GET', '/api/auth/whoami');
@@ -792,6 +806,35 @@ async function runTests(baseUrl, fixedToken) {
       check('Cookie 认证 WS 同源 Origin 握手成功（101）', okOrigin.status === 101, `status=${okOrigin.status} ${okOrigin.error || ''}`);
       const lgOrigin = await wsRawHandshake(baseUrl, '/api/diagnostics/logs', { Cookie: sessionCookie, Origin: origin });
       check('Cookie 认证日志 WS 同源 Origin 握手成功（101）', lgOrigin.status === 101, `status=${lgOrigin.status} ${lgOrigin.error || ''}`);
+
+      /* 一次性 ws-ticket（浏览器默认路径）：签发 → 握手成功 → 重放拒绝 → 坏票不回退 Cookie */
+      if (sessionCsrf) {
+        const tk = await api('POST', '/api/auth/ws-ticket', undefined, { token: '', cookie: sessionCookie, csrf: sessionCsrf });
+        const ticket = tk.json && tk.json.data && tk.json.data.ticket;
+        check('POST /api/auth/ws-ticket 签发 60 秒一次性 ticket',
+          tk.status === 200 && typeof ticket === 'string' && ticket.length >= 16 && tk.json.data.expires_in_secs === 60,
+          `status=${tk.status} body=${tk.text.slice(0, 80)}`);
+        if (ticket) {
+          const tkWs = await wsProbe(`${wsBase}/api/realtime`, ['gw-ticket.' + ticket], 4000, false);
+          check('WS gw-ticket.<ticket> 子协议握手成功', tkWs.open, tkWs.error || 'open');
+          const tkReuse = await wsProbe(`${wsBase}/api/realtime`, ['gw-ticket.' + ticket], 3000, false);
+          check('已核销 ws-ticket 重放被拒绝', !tkReuse.open, tkReuse.error || 'unexpected open');
+        }
+        const tkBad = await wsProbe(`${wsBase}/api/realtime`, ['gw-ticket.invalid-ticket'], 3000, false);
+        check('无效 ws-ticket 被拒绝', !tkBad.open, tkBad.error || 'unexpected open');
+        const tkDown = await wsRawHandshake(baseUrl, '/api/realtime', {
+          Cookie: sessionCookie, Origin: origin, 'Sec-WebSocket-Protocol': 'gw-ticket.bad-ticket'
+        });
+        check('ws-ticket 核销失败不回退 Cookie（401）', tkDown.status === 401, `status=${tkDown.status} ${tkDown.error || ''}`);
+        const tkCross = await api('POST', '/api/auth/ws-ticket', undefined, { token: '', cookie: sessionCookie, csrf: sessionCsrf });
+        const ticket2 = tkCross.json && tkCross.json.data && tkCross.json.data.ticket;
+        if (ticket2) {
+          const tkCrossWs = await wsRawHandshake(baseUrl, '/api/realtime', {
+            Origin: 'http://evil.example', 'Sec-WebSocket-Protocol': 'gw-ticket.' + ticket2
+          });
+          check('ws-ticket 跨站 Origin 被拒绝（403）', tkCrossWs.status === 403, `status=${tkCrossWs.status} ${tkCrossWs.error || ''}`);
+        }
+      }
     } else {
       log('无会话 Cookie（--base-url 仅传固定 token），跳过 Cookie WS Origin 断言');
     }
@@ -1059,7 +1102,7 @@ async function runTests(baseUrl, fixedToken) {
   }
 
   /* ---------- 12. P1-B：修改密码与会话凭证轮换（置于最后，改回原密码） ---------- */
-  if (!fixedToken && token) {
+  if (runLoginTests && token) {
     const oldTok = token;
     const pw1 = await api('POST', '/api/auth/password', { old_password: 'admin', new_password: 'admin123' });
     const pw1d = dataOf(pw1) || {};
@@ -1090,10 +1133,11 @@ async function main() {
     if (BASE_URL_ARG) {
       log(`复用已有实例 ${BASE_URL_ARG}`);
       await waitForLive(BASE_URL_ARG, null, '');
-      await runTests(BASE_URL_ARG, TOKEN_ARG || '');
+      await runTests(BASE_URL_ARG, TOKEN_ARG || '', false);
     } else {
       server = await spawnGateway();
-      await runTests(server.baseUrl, '');
+      log(`使用配置 api_token 作为脚本凭据（长度 ${server.apiToken.length}）`);
+      await runTests(server.baseUrl, server.apiToken, true);
     }
   } catch (err) {
     failures++;

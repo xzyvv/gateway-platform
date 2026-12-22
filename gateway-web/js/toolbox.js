@@ -123,7 +123,7 @@ function renderToolbox(){
           <div class="fld"><label>原始报文</label><textarea id="pTx" spellcheck="false">FE FE FE FE 68 10 00 43 02 52 1E 68 11 04 33 34 33 33 77 16</textarea></div>
           <div class="fld"><label>协议</label><select id="pProto"><option>DL/T 645-2007</option><option>CJ/T 188-2018</option><option>Modbus RTU</option><option>Modbus ASCII</option><option>Modbus TCP</option></select></div>
         </div>
-        <div style="display:flex;gap:8px;margin-top:11px">
+        <div class="gw-row-mt11">
           <button class="btn-light pri" id="pGo"><svg class="icon"><use href="#i-activity"/></svg>解析</button>
           <button class="btn-light" id="pCopy"><svg class="icon"><use href="#i-copy"/></svg>复制结果</button>
         </div>
@@ -134,7 +134,7 @@ function renderToolbox(){
           <div class="fld"><label>起始寄存器地址 (HEX)</label><input id="cAddr" value="0000" /></div>
           <div class="fld"><label>寄存器数量</label><input id="cCnt" value="10" /></div>
         </div>
-        <div style="display:flex;gap:8px;margin-top:11px">
+        <div class="gw-row-mt11">
           <button class="btn-light pri" id="cGo"><svg class="icon"><use href="#i-grid"/></svg>计算</button>
           <button class="btn-light" id="cCopy"><svg class="icon"><use href="#i-copy"/></svg>复制结果</button>
         </div>
@@ -145,7 +145,7 @@ function renderToolbox(){
         <div class="fld"><label>时间戳（Unix 秒）</label><input id="tUnix" value="1796887200" /></div>
         <div class="fld"><label>本地时间</label><input id="tLocal" value="2026-12-10 15:20:00" /></div>
       </div>
-      <div style="display:flex;gap:8px;margin-top:11px">
+      <div class="gw-row-mt11">
         <button class="btn-light pri" id="tGo"><svg class="icon"><use href="#i-settings"/></svg>转换</button>
         <button class="btn-light" id="tCopy"><svg class="icon"><use href="#i-copy"/></svg>复制结果</button>
       </div>
@@ -535,7 +535,7 @@ function tbLiveBody(id){
         <div class="fld"><label>协议诊断选择</label><select id="tbLvDiagProto"><option value="">加载中…</option></select></div>
       </div>
       <div class="fld"><label>请求帧 HEX（空格分隔）</label><textarea id="tbLvPktHex" spellcheck="false">01 03 00 00 00 02</textarea></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <div class="gw-row">
         <button class="btn-light pri" id="tbLvPktSend" type="button">真实下发</button>
         <button class="btn-light" id="tbLvPauseBus" type="button" title="暂停目标总线采集以释放总线租约（POST /api/buses/:name/pause）">暂停所选总线</button>
         <button class="btn-light" id="tbLvResumeBus" type="button" title="恢复目标总线采集（POST /api/buses/:name/resume）">恢复所选总线</button>
@@ -563,7 +563,7 @@ function tbLiveBody(id){
           <div class="fld"><label>单地址超时 (ms)</label><input id="tbLvSlaveTimeout" value="300" inputmode="numeric" /></div>
           <div class="fld"><label>探测间隔 (ms)</label><input id="tbLvSlaveGap" value="50" inputmode="numeric" /></div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+        <div class="gw-row">
           <button class="btn-light pri" id="tbLvSlaveGo" type="button">开始扫描</button>
         </div>
         <div class="fp-out" id="tbLvSlaveOut">逐地址发 FC03 只读探活帧；异常帧也算在线（设备有应答）。扫描会独占总线，请先暂停该总线采集。</div>
@@ -572,7 +572,7 @@ function tbLiveBody(id){
         <div class="fp-frow">
           <div class="fld"><label>目标设备（来自当前配置）</label><select id="tbLvAutoDev">${tbLvDevOpts()}</select></div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+        <div class="gw-row">
           <button class="btn-light pri" id="tbLvAutoStart" type="button">开始参数确认</button>
           <button class="btn-light" id="tbLvAutoStop" type="button" title="中止运行中的探测任务">中止探测</button>
           <button class="btn-light" id="tbLvAutoRefresh" type="button">刷新结果</button>
@@ -589,24 +589,24 @@ function tbLiveBody(id){
           <div class="fld"><label>单地址超时 (ms)</label><input id="tbLvRegTimeout" value="300" inputmode="numeric" /></div>
           <div class="fld"><label>探测间隔 (ms)</label><input id="tbLvRegGap" value="50" inputmode="numeric" /></div>
         </div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+        <div class="gw-row">
           <button class="btn-light pri" id="tbLvRegGo" type="button">开始扫描</button>
           <button class="btn-light" id="tbLvRegSuggest" type="button" title="对最近一次完成的扫描生成点位建议">生成点位建议</button>
         </div>
         <div class="fp-out" id="tbLvRegOut">逐地址探测指定寄存器区；异常帧（非法地址）不算存在。需先暂停该总线采集。</div>
       </div>
-      <div class="fp-hint" style="margin-top:10px">提示：三项探测都会独占总线，建议先在「报文发送」页暂停目标总线采集，探测完成后再恢复采集。</div>`;
+      <div class="fp-hint gw-mt10">提示：三项探测都会独占总线，建议先在「报文发送」页暂停目标总线采集，探测完成后再恢复采集。</div>`;
   }
   if(id === 'capture'){
     return `
       <div class="fp-frow">
-        <div class="fld"><label>帧列表条数上限</label><input id="tbLvCapLimit" value="50" inputmode="numeric" style="max-width:120px" /></div>
-        <div class="fld" style="justify-content:flex-end;display:flex;gap:8px;align-items:flex-end">
+        <div class="fld"><label>帧列表条数上限</label><input id="tbLvCapLimit" value="50" inputmode="numeric" class="gw-maxw120" /></div>
+        <div class="fld gw-flex-end">
           <button class="btn-light pri" id="tbLvCapLoad" type="button">刷新抓包</button>
           <button class="btn-light danger" id="tbLvCapClear" type="button">清空抓包缓存</button>
         </div>
       </div>
-      <div class="fp-out" id="tbLvCapOut" style="max-height:280px;overflow:auto">点击刷新抓包：读取真实总线帧快照（/api/protocol-tools/packet-capture/packets）。</div>`;
+      <div class="fp-out gw-maxh280" id="tbLvCapOut">点击刷新抓包：读取真实总线帧快照（/api/protocol-tools/packet-capture/packets）。</div>`;
   }
   if(id === 'sim'){
     return `
@@ -615,13 +615,13 @@ function tbLiveBody(id){
         <div class="fld"><label>监听端口（0 = 系统分配）</label><input id="tbLvSimPort" value="1502" inputmode="numeric" /></div>
         <div class="fld"><label>监听地址</label><select id="tbLvSimHost"><option value="127.0.0.1">127.0.0.1（仅本机）</option><option value="0.0.0.0">0.0.0.0（对外暴露）</option></select></div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <div class="gw-row">
         <button class="btn-light pri" id="tbLvSimStart" type="button">启动模拟器</button>
         <button class="btn-light danger" id="tbLvSimStop" type="button">停止模拟器</button>
         <button class="btn-light" id="tbLvSimRefresh" type="button">刷新状态</button>
       </div>
       <div class="fp-out" id="tbLvSimStatus">正在读取模拟器状态…</div>
-      <div class="fp-tbl-scroll" style="margin-top:10px"><table class="fp-table"><thead><tr><th>地址</th><th>名称</th><th>类型</th><th>单位</th><th>当前值</th><th>修改</th></tr></thead><tbody id="tbLvSimRegs"><tr><td colspan="6" class="fp-empty">加载中…</td></tr></tbody></table></div>`;
+      <div class="fp-tbl-scroll gw-mt10"><table class="fp-table"><thead><tr><th>地址</th><th>名称</th><th>类型</th><th>单位</th><th>当前值</th><th>修改</th></tr></thead><tbody id="tbLvSimRegs"><tr><td colspan="6" class="fp-empty">加载中…</td></tr></tbody></table></div>`;
   }
   if(id === 'iec104'){
     return `
@@ -630,10 +630,10 @@ function tbLiveBody(id){
         <div class="fld"><label>IOA 列表（逗号分隔，最多 256 个）</label><input id="tbLvIecIoas" value="100,101" placeholder="如 100,101,200" /></div>
         <div class="fld"><label>总召唤窗口 (ms，可选)</label><input id="tbLvIecTimeout" placeholder="留空用总线超时" inputmode="numeric" /></div>
       </div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+      <div class="gw-row">
         <button class="btn-light pri" id="tbLvIecGo" type="button">按 IOA 直读</button>
       </div>
-      <div class="fp-out" id="tbLvIecOut" style="max-height:280px;overflow:auto">向 IEC104 从站发总召唤，返回目标 IOA 命中值与全站快照；总线在采集时会复用采集器或提示先暂停采集。</div>`;
+      <div class="fp-out gw-maxh280" id="tbLvIecOut">向 IEC104 从站发总召唤，返回目标 IOA 命中值与全站快照；总线在采集时会复用采集器或提示先暂停采集。</div>`;
   }
   return '';
 }
@@ -737,7 +737,7 @@ function tbBindLive(id){
       if(!r){ el.innerHTML = '没有探测结果'; return; }
       const steps = Array.isArray(r.steps) ? r.steps : [];
       el.innerHTML = `<span class="k">${tbLvEsc(r.device_name || r.device_id || '')}</span> · 总线 ${tbLvEsc(r.bus || '')} · 从站 ${tbLvEsc(String(r.slave_id))} · 状态 ${tbLvEsc(r.status || '')} · 进度 ${tbLvEsc(String(r.progress || 0))}%\n`
-        + '<table class="fp-table" style="margin-top:6px"><thead><tr><th>探测项</th><th>值</th><th>状态</th><th>说明</th></tr></thead><tbody>'
+        + '<table class="fp-table gw-mt6"><thead><tr><th>探测项</th><th>值</th><th>状态</th><th>说明</th></tr></thead><tbody>'
         + steps.map(s => `<tr><td>${tbLvEsc(s.param || '')}</td><td>${tbLvEsc(s.value || '—')}</td><td>${tbLvEsc(s.status || '')}</td><td>${tbLvEsc(s.detail || '')}</td></tr>`).join('')
         + '</tbody></table>';
     };
@@ -788,7 +788,7 @@ function tbBindLive(id){
       const arr = Array.isArray(list) ? list : [];
       const found = arr.filter(x => x && x.responded).length;
       if(box) box.innerHTML = `<span class="k">扫描完成</span> · 共探测 ${arr.length} 个地址，在线 ${found} 个\n`
-        + '<table class="fp-table" style="margin-top:6px"><thead><tr><th>从站地址</th><th>在线</th><th>应答功能码</th><th>耗时</th></tr></thead><tbody>'
+        + '<table class="fp-table gw-mt6"><thead><tr><th>从站地址</th><th>在线</th><th>应答功能码</th><th>耗时</th></tr></thead><tbody>'
         + arr.map(x => `<tr><td class="num">${tbLvEsc(String(x.slave_id))}</td><td>${x.responded ? '<span class="pt-res-ok">在线</span>' : '无应答'}</td><td>${tbLvEsc(x.func_code || '—')}</td><td>${x.latency_ms === null || x.latency_ms === undefined ? '—' : tbLvEsc(String(x.latency_ms)) + ' ms'}</td></tr>`).join('')
         + '</tbody></table>';
     }));
@@ -799,7 +799,7 @@ function tbBindLive(id){
       if(!r){ box.innerHTML = '没有扫描结果'; return; }
       const cells = Array.isArray(r.cells) ? r.cells : [];
       box.innerHTML = `<span class="k">扫描 ${tbLvEsc(r.id || '')}</span> · 总线 ${tbLvEsc(r.bus || '')} · 从站 ${tbLvEsc(String(r.slave_id))} · ${tbLvEsc(r.reg_type || '')} ${tbLvEsc(String(r.start_addr))}~${tbLvEsc(String(r.end_addr))} · 状态 ${tbLvEsc(r.status || '')} · 进度 ${tbLvEsc(String(r.progress || 0))}% · 有应答 ${tbLvEsc(String(r.responded || 0))}/${tbLvEsc(String(r.total || cells.length))}\n`
-        + '<table class="fp-table" style="margin-top:6px"><thead><tr><th>地址</th><th>存在</th><th>值</th><th>功能码</th><th>错误</th></tr></thead><tbody>'
+        + '<table class="fp-table gw-mt6"><thead><tr><th>地址</th><th>存在</th><th>值</th><th>功能码</th><th>错误</th></tr></thead><tbody>'
         + cells.map(c => `<tr><td class="num">${tbLvEsc(String(c.address))}</td><td>${c.responded ? '<span class="pt-res-ok">是</span>' : '否'}</td><td class="num">${c.value === null || c.value === undefined ? '—' : tbLvEsc(String(c.value))}</td><td>${c.func_code === null || c.func_code === undefined ? '—' : tbLvEsc(String(c.func_code))}</td><td>${tbLvEsc(c.error || '')}</td></tr>`).join('')
         + '</tbody></table>';
     };
@@ -836,7 +836,7 @@ function tbBindLive(id){
       const list = await GwApi.generateRegisterSuggestions(tbLive.regId);
       const arr = Array.isArray(list) ? list : [];
       const box = $('#tbLvRegOut');
-      if(box) box.insertAdjacentHTML('beforeend', `<div class="fp-hint" style="margin-top:8px"><b>点位建议</b>（${arr.length} 条）</div>` + (arr.length
+      if(box) box.insertAdjacentHTML('beforeend', `<div class="fp-hint gw-mt8"><b>点位建议</b>（${arr.length} 条）</div>` + (arr.length
         ? '<table class="fp-table"><thead><tr><th>建议 ID</th><th>名称</th><th>起始地址</th><th>数量</th></tr></thead><tbody>' + arr.map(p => `<tr><td>${tbLvEsc(p.id || '')}</td><td>${tbLvEsc(p.name || '')}</td><td>${tbLvEsc(p.address || '')}</td><td>${tbLvEsc(String(p.address_num || ''))}</td></tr>`).join('') + '</tbody></table>'
         : '<div class="fp-empty">没有可建议的连续地址</div>'));
     }));
@@ -850,7 +850,7 @@ function tbBindLive(id){
       const box = capBox(); if(!box) return;
       box.innerHTML = arr.length
         ? `<table class="fp-table"><thead><tr><th>时间</th><th>方向</th><th>设备</th><th>总线</th><th>HEX</th><th>解析</th></tr></thead><tbody>`
-          + arr.map(p => `<tr><td style="white-space:nowrap">${tbLvFmtTs(p.time_ms)}</td><td>${tbLvEsc(p.direction || '')}</td><td>${tbLvEsc(p.device_name || p.device_id || '—')}</td><td>${tbLvEsc(p.bus || '')}</td><td class="mono" style="max-width:200px;word-break:break-all">${tbLvEsc(String(p.hex || '').slice(0, 120))}</td><td>${tbLvEsc(String(p.parsed || '').slice(0, 100))}</td></tr>`).join('')
+          + arr.map(p => `<tr><td class="gw-nowrap">${tbLvFmtTs(p.time_ms)}</td><td>${tbLvEsc(p.direction || '')}</td><td>${tbLvEsc(p.device_name || p.device_id || '—')}</td><td>${tbLvEsc(p.bus || '')}</td><td class="mono gw-mono-break">${tbLvEsc(String(p.hex || '').slice(0, 120))}</td><td>${tbLvEsc(String(p.parsed || '').slice(0, 100))}</td></tr>`).join('')
           + '</tbody></table>'
         : '<div class="fp-empty">暂无抓包帧（总线上还没有收发流量，或缓存已清空）</div>';
     };
@@ -878,7 +878,7 @@ function tbBindLive(id){
       if(!rows) return;
       rows.innerHTML = arr.length ? arr.map(r => `<tr><td class="num">${tbLvEsc(String(r.addr))}</td><td>${tbLvEsc(r.name || '')}</td><td>${tbLvEsc(r.type || '')}</td><td>${tbLvEsc(r.unit || '—')}</td>`
         + `<td class="num">${tbLvEsc(String(r.value))}</td>`
-        + `<td style="white-space:nowrap"><input class="tb-sim-val" data-addr="${tbLvEsc(String(r.addr))}" value="${tbLvEsc(String(r.value))}" inputmode="numeric" /><button class="btn-light" type="button" data-sim-set="${tbLvEsc(String(r.addr))}">设置</button></td></tr>`).join('')
+        + `<td class="gw-nowrap"><input class="tb-sim-val" data-addr="${tbLvEsc(String(r.addr))}" value="${tbLvEsc(String(r.value))}" inputmode="numeric" /><button class="btn-light" type="button" data-sim-set="${tbLvEsc(String(r.addr))}">设置</button></td></tr>`).join('')
         : '<tr><td colspan="6" class="fp-empty">暂无模拟寄存器</td></tr>';
     };
     const refreshAll = async () => {
@@ -941,11 +941,11 @@ function tbBindLive(id){
       const entries = (r && Array.isArray(r.entries)) ? r.entries : [];
       const snap = (r && Array.isArray(r.snapshot)) ? r.snapshot : [];
       if(box) box.innerHTML = `<span class="k">总线</span> ${tbLvEsc(r.bus || bus)} · 来源 ${tbLvEsc(r.source || '—')} · 命中 ${entries.filter(e => e.value !== null && e.value !== undefined).length}/${entries.length} · 全站 ${snap.length} 个 IOA\n`
-        + `<div class="fp-hint" style="margin-top:6px">请求 IOA 结果</div>`
+        + `<div class="fp-hint gw-mt6">请求 IOA 结果</div>`
         + '<table class="fp-table"><thead><tr><th>IOA</th><th>值</th><th>质量</th><th>源时标</th></tr></thead><tbody>'
         + entries.map(e => `<tr><td class="num">${tbLvEsc(String(e.address))}</td><td class="num">${e.value === null || e.value === undefined ? '未上报（null）' : tbLvEsc(String(e.value))}</td><td>${tbLvEsc(e.quality || '—')}</td><td>${e.source_ts ? tbLvEsc(tbLvFmtTs(e.source_ts)) : '—'}</td></tr>`).join('')
         + '</tbody></table>'
-        + `<div class="fp-hint" style="margin-top:8px">全站快照（${snap.length} 个）</div>`
+        + `<div class="fp-hint gw-mt8">全站快照（${snap.length} 个）</div>`
         + (snap.length ? '<table class="fp-table"><thead><tr><th>IOA</th><th>值</th><th>质量</th></tr></thead><tbody>' + snap.map(e => `<tr><td class="num">${tbLvEsc(String(e.address))}</td><td class="num">${e.value === null || e.value === undefined ? '—' : tbLvEsc(String(e.value))}</td><td>${tbLvEsc(e.quality || '—')}</td></tr>`).join('') + '</tbody></table>' : '<div class="fp-empty">本轮总召唤未返回任何 IOA</div>');
     }));
   }

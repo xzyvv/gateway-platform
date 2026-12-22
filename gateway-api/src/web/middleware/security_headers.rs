@@ -2,9 +2,9 @@
 //!
 //! 对所有响应统一下发。CSP 分两套：
 //! - 工作台（`gateway-web/workbench-ui.html`）：`script-src 'self'`（0 内联脚本 /
-//!   0 内联事件属性 / 无动态脚本）；内联 style 属性用 `style-src-attr 'unsafe-inline'`
-//!   兼容，`style-src-elem 'self'` 禁止内联 `<style>`；旧浏览器回退到
-//!   `style-src 'self' 'unsafe-inline'`。
+//!   0 内联事件属性 / 无动态脚本）；`style-src 'self'` + `style-src-elem 'self'` +
+//!   `style-src-attr 'none'` 完全禁止内联样式属性与内联 `<style>`（动态宽度/颜色
+//!   由 JS 通过 CSSOM 赋值，属 CSP 允许的 DOM API）。
 //! - 嵌入式兜底页（`builtin_ui.html`，无脚本、含一个内联 `<style>`）：通过响应标记
 //!   `x-gateway-embedded-ui` 识别后放宽 style 并禁用脚本。
 
@@ -15,12 +15,12 @@ use axum::{
     response::Response,
 };
 
-/// 工作台页面 CSP（`script-src 'self'`；内联 style 属性兼容）。
+/// 工作台页面 CSP（`script-src 'self'` + `style-src-attr 'none'`，零内联脚本/样式）。
 pub(crate) const CSP_WORKBENCH: &str = "default-src 'self'; \
 script-src 'self'; \
-style-src 'self' 'unsafe-inline'; \
+style-src 'self'; \
 style-src-elem 'self'; \
-style-src-attr 'unsafe-inline'; \
+style-src-attr 'none'; \
 img-src 'self' data: blob:; \
 font-src 'self'; \
 connect-src 'self'; \
@@ -109,6 +109,12 @@ mod tests {
         let csp = h.get("content-security-policy").unwrap().to_str().unwrap();
         assert!(csp.contains("script-src 'self'"), "csp={csp}");
         assert!(!csp.contains("script-src 'self' 'unsafe-inline'"));
+        assert!(csp.contains("style-src 'self'"), "csp={csp}");
+        assert!(csp.contains("style-src-attr 'none'"), "csp={csp}");
+        assert!(
+            !csp.contains("style-src 'self' 'unsafe-inline'"),
+            "csp={csp}"
+        );
         assert!(csp.contains("object-src 'none'"), "csp={csp}");
         assert!(csp.contains("frame-ancestors 'none'"), "csp={csp}");
         assert!(csp.contains("base-uri 'none'"), "csp={csp}");

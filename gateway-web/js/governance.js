@@ -46,13 +46,13 @@
       </div>
       <div class="fp-card">
         <div class="fp-card-head"><h3>需切换到实时模式（live）使用</h3><div class="sp"><span class="hint">gatewayd 后端能力</span></div></div>
-        <div style="padding:14px 16px;line-height:1.75;font-size:13px">
-          <p style="margin:0 0 8px">${meta.why}</p>
-          <ul style="margin:0 0 10px 18px;padding:0">
+        <div class="gw-p-14-16">
+          <p class="gw-p-mb8">${meta.why}</p>
+          <ul class="gw-list-mb10">
             ${meta.items.map(it => `<li>${it}</li>`).join('')}
           </ul>
-          <p style="margin:0 0 10px;color:#64748b">${meta.hint}</p>
-          <p style="margin:0 0 12px;color:#64748b">提示：实时模式需由 <code>gatewayd</code> 托管打开（如 <code>http://127.0.0.1:8080/workbench-ui.html?api=live</code>），直接双击本地 HTML 无法连接后端。</p>
+          <p class="gw-p-mb10">${meta.hint}</p>
+          <p class="gw-p-mb12">提示：实时模式需由 <code>gatewayd</code> 托管打开（如 <code>http://127.0.0.1:8080/workbench-ui.html?api=live</code>），直接双击本地 HTML 无法连接后端。</p>
           <button class="btn-light pri" type="button" data-gov-go-live="1"><svg class="icon"><use href="#i-activity"/></svg>切换到实时模式并登录</button>
         </div>
       </div>`;
@@ -142,14 +142,14 @@
     const editing = !!f.id;
     const rows = qrState.rules.map(r => {
       const on = r.id === f.id;
-      const badge = r.enabled ? '<span class="tag" style="color:#15803d">启用</span>' : '<span class="tag">停用</span>';
-      return `<tr data-qrid="${govEsc(r.id)}" class="${on ? 'row-sel' : ''}" style="${on ? 'background:#f0f9ff' : 'cursor:pointer'}">
+      const badge = r.enabled ? '<span class="tag gw-c-green">启用</span>' : '<span class="tag">停用</span>';
+      return `<tr data-qrid="${govEsc(r.id)}" class="${on ? 'row-sel gw-row-active' : 'gw-row-click'}">
         <td><b>${govEsc(r.name)}</b><div class="hint mono">${govEsc(r.id)}</div></td>
         <td>${badge}</td>
         <td><span class="tag">${govEsc(r.condition)}</span> ${govEsc(qrCondDesc(r))}</td>
         <td>${govEsc(r.resultQuality)}</td>
-        <td style="white-space:nowrap">${govEsc(govFmtTs(r.updatedAt || r.createdAt))}</td>
-        <td style="white-space:nowrap">
+        <td class="gw-nowrap">${govEsc(govFmtTs(r.updatedAt || r.createdAt))}</td>
+        <td class="gw-nowrap">
           <button class="btn-light" type="button" data-qr-edit="${govEsc(r.id)}">编辑</button>
           <button class="btn-light" type="button" data-qr-toggle="${govEsc(r.id)}">${r.enabled ? '停用' : '启用'}</button>
           <button class="btn-light danger" type="button" data-qr-del="${govEsc(r.id)}">删除</button>
@@ -168,7 +168,7 @@
           <button class="btn-light pri" id="qrNew" type="button"><svg class="icon"><use href="#i-plus"/></svg>新建规则</button>
         </div>
       </div>
-      <div class="pt-cards" style="margin-bottom:10px">
+      <div class="pt-cards gw-mb10">
         <div class="pt-card"><div class="pc-k">规则总数</div><div class="pc-v">${qrState.rules.length}<small>条</small></div></div>
         <div class="pt-card"><div class="pc-k">已启用</div><div class="pc-v">${enabledN}<small>条</small></div></div>
         <div class="pt-card"><div class="pc-k">取值范围 range</div><div class="pc-v">${rangeN}<small>条</small></div></div>
@@ -178,7 +178,7 @@
       <div class="fp-split s-340">
         <div class="fp-card">
           <div class="fp-card-head"><h3>规则列表</h3><div class="sp"><span class="hint">点击行或「编辑」修改</span></div></div>
-          <div class="fp-tbl-scroll" style="max-height:calc(100vh - 330px);overflow:auto">
+          <div class="fp-tbl-scroll gw-maxh-rail">
             <table class="fp-table">
               <thead><tr><th>名称</th><th>状态</th><th>条件</th><th>降级为</th><th>更新时间</th><th>操作</th></tr></thead>
               <tbody>${rows || '<tr><td colspan="6"><div class="fp-empty">暂无质量规则。点击右上角「新建规则」创建 range / rate / nan 规则。</div></td></tr>'}</tbody>
@@ -213,7 +213,7 @@
               <div class="fld"><label>最大绝对变化 maxRate（与同点位上次采样比较）</label><input id="qrMaxRate" value="${govEsc(f.maxRate)}" inputmode="decimal" placeholder="如 50" /></div>
             </div>
             <div class="fp-hint">规则为<b>全局规则</b>（不按点位过滤），仅对当前质量为 Good 的数据点判定；多规则按列表顺序匹配，首条命中即生效。后端已拒绝 stale 条件（超时由调度器判定）。</div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+            <div class="gw-row">
               <button class="btn-light pri" id="qrSave" type="button">${editing ? '保存修改' : '创建规则'}</button>
               <button class="btn-light" id="qrCancel" type="button">${editing ? '取消编辑' : '清空表单'}</button>
             </div>
@@ -379,9 +379,9 @@
     });
     if(!list.length) return '<tr><td colspan="7"><div class="fp-empty">没有匹配的访问日志</div></td></tr>';
     return list.map(l => `<tr>
-      <td style="white-space:nowrap">${govEsc(govFmtTs(l.ts))}</td>
+      <td class="gw-nowrap">${govEsc(govFmtTs(l.ts))}</td>
       <td>${govEsc(l.method || '')}</td>
-      <td class="mono" style="word-break:break-all">${govEsc(l.path || '')}</td>
+      <td class="mono gw-break">${govEsc(l.path || '')}</td>
       <td class="num">${govEsc(String(l.status === undefined ? '—' : l.status))}</td>
       <td class="num">${govEsc(String(l.latencyMs === undefined ? '—' : l.latencyMs))} ms</td>
       <td class="mono">${govEsc(l.clientIp || '—')}</td>
@@ -392,13 +392,13 @@
     if(!accState.rules.length) return '<tr><td colspan="7"><div class="fp-empty">暂无自定义限流规则（仍受全局 web.rate_limit_per_sec 限制，如已配置）</div></td></tr>';
     return accState.rules.map(r => {
       const on = accState.form && accState.form.id === r.id;
-      return `<tr data-rrid="${govEsc(r.id)}" style="${on ? 'background:#f0f9ff' : 'cursor:pointer'}">
+      return `<tr data-rrid="${govEsc(r.id)}" class="${on ? 'gw-row-active' : 'gw-row-click'}">
         <td><b>${govEsc(r.name)}</b><div class="hint mono">${govEsc(r.id)}</div></td>
-        <td>${r.enabled ? '<span class="tag" style="color:#15803d">启用</span>' : '<span class="tag">停用</span>'}</td>
+        <td>${r.enabled ? '<span class="tag gw-c-green">启用</span>' : '<span class="tag">停用</span>'}</td>
         <td class="mono">${govEsc(r.method)} ${govEsc(r.path)}</td>
         <td class="num">${govEsc(String(r.limitPerMinute))} /min +${govEsc(String(r.burst || 0))}</td>
         <td class="num">${govEsc(String(r.limitPerHour))} /h</td>
-        <td style="white-space:nowrap">
+        <td class="gw-nowrap">
           <button class="btn-light" type="button" data-rr-edit="${govEsc(r.id)}">编辑</button>
           <button class="btn-light" type="button" data-rr-toggle="${govEsc(r.id)}">${r.enabled ? '停用' : '启用'}</button>
           <button class="btn-light danger" type="button" data-rr-del="${govEsc(r.id)}">删除</button>
@@ -430,7 +430,7 @@
       <div class="fp-split s-340">
         <div class="fp-card">
           <div class="fp-card-head"><h3>限流规则</h3><div class="sp"><span class="hint">${accState.rules.length} 条 · 启用 ${enabledN} · 点击行或「编辑」修改</span></div></div>
-          <div class="fp-tbl-scroll" style="max-height:calc(100vh - 400px);overflow:auto">
+          <div class="fp-tbl-scroll gw-maxh-acc">
             <table class="fp-table">
               <thead><tr><th>名称</th><th>状态</th><th>方法 / 路径</th><th>分钟限额 + 突发</th><th>小时限额</th><th>操作</th></tr></thead>
               <tbody>${accRulesRowsHtml()}</tbody>
@@ -445,7 +445,7 @@
               <div class="fld"><label>启用</label><select id="accEnabled"><option value="1"${f.enabled ? ' selected' : ''}>启用</option><option value="0"${f.enabled ? '' : ' selected'}>停用</option></select></div>
             </div>
             <div class="fp-frow">
-              <div class="fld" style="flex:2"><label>路径（精确路径，或以 * 结尾的前缀，如 /api/history 或 /api/config/*）</label><input id="accPath" value="${govEsc(f.path)}" placeholder="/api/history" /></div>
+              <div class="fld gw-flex-2"><label>路径（精确路径，或以 * 结尾的前缀，如 /api/history 或 /api/config/*）</label><input id="accPath" value="${govEsc(f.path)}" placeholder="/api/history" /></div>
               <div class="fld"><label>HTTP 方法</label><select id="accMethod">
                 ${['*', 'GET', 'POST', 'PUT', 'DELETE', 'PATCH'].map(m => `<option value="${m}"${f.method === m ? ' selected' : ''}>${m === '*' ? '* · 全部' : m}</option>`).join('')}
               </select></div>
@@ -456,7 +456,7 @@
               <div class="fld"><label>分钟突发余量 burst（>=0）</label><input id="accBurst" value="${govEsc(f.burst)}" inputmode="numeric" placeholder="0" /></div>
             </div>
             <div class="fp-hint">匹配：<b>路径精确匹配</b>或以 <code>*</code> 结尾前缀匹配；多条规则同时命中时任一超限即返回 <code>429</code>（业务码 4290，<code>Retry-After: 1</code>）。分钟窗口上限 = limitPerMinute + burst。禁止规则覆盖 <code>/api/access/*</code>（防自锁）。规则最长 3 秒生效（缓存）。</div>
-            <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px">
+            <div class="gw-row">
               <button class="btn-light pri" id="accSave" type="button">${editing ? '保存修改' : '创建规则'}</button>
               <button class="btn-light" id="accCancel" type="button">${editing ? '取消编辑' : '清空表单'}</button>
             </div>
@@ -468,15 +468,15 @@
         <div class="fp-card-head"><h3>访问日志</h3><div class="sp"><span class="hint">GET /api/access/rate-logs · 服务端仅保留最近 5000 行</span></div></div>
         <div class="fp-form">
           <div class="pt-tools-row">
-            <select id="accLogLimit" style="max-width:160px">
+            <select id="accLogLimit" class="gw-maxw160">
               ${[100, 200, 300, 500].map(n => `<option value="${n}"${accState.logLimit === n ? ' selected' : ''}>最近 ${n} 条</option>`).join('')}
             </select>
-            <input id="accLogQ" placeholder="筛选方法 / 路径 / 状态 / IP" value="${govEsc(accState.logQ)}" style="max-width:260px" />
+            <input id="accLogQ" placeholder="筛选方法 / 路径 / 状态 / IP" value="${govEsc(accState.logQ)}" class="gw-maxw260" />
             <label><input type="checkbox" id="accLogLimited"${accState.logLimited ? ' checked' : ''}/>仅看已限流 429</label>
             <button class="btn-light" id="accLogRefresh" type="button">刷新日志与统计</button>
           </div>
         </div>
-        <div class="fp-tbl-scroll" style="max-height:calc(100vh - 430px);overflow:auto">
+        <div class="fp-tbl-scroll gw-maxh-acclog">
           <table class="fp-table">
             <thead><tr><th>时间</th><th>方法</th><th>路径</th><th>状态码</th><th>耗时</th><th>客户端 IP</th><th>限流</th></tr></thead>
             <tbody id="accLogRows">${accLogRowsHtml()}</tbody>
@@ -495,13 +495,13 @@
           <button class="btn-light" id="accRefresh" type="button" title="重新读取限流规则、统计与日志"><svg class="icon"><use href="#i-activity"/></svg>刷新</button>
         </div>
       </div>
-      <div class="pt-cards" style="margin-bottom:10px">
+      <div class="pt-cards gw-mb10">
         <div class="pt-card"><div class="pc-k">总请求数</div><div class="pc-v">${govEsc(fmtNum(st.totalRequests))}<small>次</small></div></div>
         <div class="pt-card"><div class="pc-k">被限流请求</div><div class="pc-v ${Number(st.limitedRequests) > 0 ? 'pt-res-warn' : ''}">${govEsc(fmtNum(st.limitedRequests))}<small>次</small></div></div>
         <div class="pt-card"><div class="pc-k">平均耗时</div><div class="pc-v">${govEsc(fmtNum(st.avgLatencyMs))}<small>ms</small></div></div>
         <div class="pt-card"><div class="pc-k">限流规则</div><div class="pc-v">${accState.rules.length}<small>条（启用 ${enabledN}）</small></div></div>
       </div>
-      <div style="display:flex;gap:8px;margin-bottom:10px">
+      <div class="gw-row-mb10">
         <button class="btn-light${accState.tab === 'rules' ? ' pri' : ''}" id="accTabRules" type="button">限流规则</button>
         <button class="btn-light${accState.tab === 'logs' ? ' pri' : ''}" id="accTabLogs" type="button">访问日志</button>
       </div>

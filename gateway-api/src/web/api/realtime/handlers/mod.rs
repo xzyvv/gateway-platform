@@ -24,49 +24,59 @@ pub(crate) async fn diagnostics_logs_ws(
     use crate::web::error::ApiError;
     use crate::web::middleware::{
         allow_anon_read, api_token, extract_token_from_headers, extract_token_from_ws_protocol,
-        extract_token_from_ws_query, token_matches, ws_session_from_cookie,
+        extract_token_from_ws_query, extract_ws_ticket_from_protocol, token_matches,
+        ws_session_from_cookie,
     };
     use axum::extract::ws::Message;
     use axum::response::IntoResponse;
 
-    // A6: WebSocket 升级前校验凭证，避免未授权客户端订阅诊断日志流。
-    // 凭证来源优先级：Header > Sec-WebSocket-Protocol 子协议 > URL query(仅匿名模式兼容)
-    // > HttpOnly 会话 Cookie（浏览器默认路径，必须同源 Origin，防 CSWSH）。
-    let ws_proto_token = extract_token_from_ws_protocol(&headers);
-    let provided_token = extract_token_from_headers(&headers).or_else(|| ws_proto_token.clone());
-    let cookie_session = match ws_session_from_cookie(&state, &headers) {
-        Ok(s) => s,
-        Err(err) => return err.into_response(),
-    };
-    let anon = allow_anon_read(&state);
-    let token_valid = provided_token
-        .as_deref()
-        .map(|t| token_matches(t, &api_token(&state)));
-    match token_valid {
-        Some(true) => {}
-        Some(false) if !anon => return ApiError::unauthorized("invalid api token").into_response(),
-        _ => {
-            if cookie_session.is_none() && !anon {
-                return ApiError::unauthorized(
-                    "websocket authentication required; pass Authorization: Bearer <token> header, `bearer.<token>` Sec-WebSocket-Protocol subprotocol, or session cookie",
-                )
-                .into_response();
+    // 浏览器首选路径：一次性 ws-ticket 子协议 `gw-ticket.<ticket>`——中间件已完成
+    // 核销与 Origin/凭据代际校验（失败 401/403，不回退其它凭证），handler 只需回选子协议。
+    let ws = if let Some(ticket) = extract_ws_ticket_from_protocol(&headers) {
+        ws.protocols([format!("gw-ticket.{ticket}")])
+    } else {
+        // A6: WebSocket 升级前校验凭证，避免未授权客户端订阅诊断日志流。
+        // 凭证来源优先级：Header > Sec-WebSocket-Protocol 子协议 > URL query(仅匿名模式兼容)
+        // > HttpOnly 会话 Cookie（兼容旧客户端，必须同源 Origin，防 CSWSH）。
+        let ws_proto_token = extract_token_from_ws_protocol(&headers);
+        let provided_token =
+            extract_token_from_headers(&headers).or_else(|| ws_proto_token.clone());
+        let cookie_session = match ws_session_from_cookie(&state, &headers) {
+            Ok(s) => s,
+            Err(err) => return err.into_response(),
+        };
+        let anon = allow_anon_read(&state);
+        let token_valid = provided_token
+            .as_deref()
+            .map(|t| token_matches(t, &api_token(&state)));
+        match token_valid {
+            Some(true) => {}
+            Some(false) if !anon => {
+                return ApiError::unauthorized("invalid api token").into_response()
             }
-            // 匿名读模式仍兼容旧客户端的 query token 路径（生产环境应关闭 allow_anon_read）
-            if anon && cookie_session.is_none() && provided_token.is_none() {
-                let _ = extract_token_from_ws_query(&uri);
+            _ => {
+                if cookie_session.is_none() && !anon {
+                    return ApiError::unauthorized(
+                        "websocket authentication required; pass Authorization: Bearer <token> header, `bearer.<token>` Sec-WebSocket-Protocol subprotocol, or session cookie",
+                    )
+                    .into_response();
+                }
+                // 匿名读模式仍兼容旧客户端的 query token 路径（生产环境应关闭 allow_anon_read）
+                if anon && cookie_session.is_none() && provided_token.is_none() {
+                    let _ = extract_token_from_ws_query(&uri);
+                }
             }
         }
-    }
 
-    // B1-2 修复：浏览器要求服务端在 101 响应中回选客户端提供的子协议——
-    // Chrome/Firefox 对「客户端提供了 Sec-WebSocket-Protocol 但服务端未回选」的握手
-    // 一律判定失败（前端表现为实时/日志流永远「重连中」）。axum 默认不回选，
-    // 必须显式调用 protocols()。仅当子协议 token 本身有效时回选，
-    // 与「该连接经此子协议完成鉴权」的语义保持一致。
-    let ws = match ws_proto_token.filter(|t| token_matches(t, &api_token(&state))) {
-        Some(t) => ws.protocols([format!("bearer.{t}")]),
-        None => ws,
+        // B1-2 修复：浏览器要求服务端在 101 响应中回选客户端提供的子协议——
+        // Chrome/Firefox 对「客户端提供了 Sec-WebSocket-Protocol 但服务端未回选」的握手
+        // 一律判定失败（前端表现为实时/日志流永远「重连中」）。axum 默认不回选，
+        // 必须显式调用 protocols()。仅当子协议 token 本身有效时回选，
+        // 与「该连接经此子协议完成鉴权」的语义保持一致。
+        match ws_proto_token.filter(|t| token_matches(t, &api_token(&state))) {
+            Some(t) => ws.protocols([format!("bearer.{t}")]),
+            None => ws,
+        }
     };
 
     // DD-62：日志流此前既无连接上限，也在 Lagged 时静默丢行。升级前预占名额
@@ -220,60 +230,67 @@ pub(crate) async fn realtime_ws(
     use crate::web::error::ApiError;
     use crate::web::middleware::{
         allow_anon_read, api_token, extract_token_from_headers, extract_token_from_ws_protocol,
-        extract_token_from_ws_query, token_matches, ws_session_from_cookie,
+        extract_token_from_ws_query, extract_ws_ticket_from_protocol, token_matches,
+        ws_session_from_cookie,
     };
     use axum::extract::ws::Message;
     use axum::response::IntoResponse;
 
-    // A6: WebSocket 升级前校验凭证，避免未授权客户端订阅实时数据流。
-    // 凭证来源优先级：Header > Sec-WebSocket-Protocol 子协议 > URL query(仅匿名模式兼容)
-    // > HttpOnly 会话 Cookie（浏览器默认路径，必须同源 Origin，防 CSWSH）。
-    //
-    // 实时数据流（与日志流不同）即使 allow_anon_read=true 仍要求有效凭证——
-    // 实时数据是最高敏感级别，不接受匿名读。
-    //
-    // Bug T5: 严格模式（allow_anon_read=false）下不得再接受 URL query 形式的 token——
-    // query string 会落入反向代理 / 网关的 access log，导致 token 泄露。仅在匿名读
-    // 模式保留 query 路径以兼容旧客户端；严格模式一律拒绝 query token。
-    let anon = allow_anon_read(&state);
-    let ws_proto_token = extract_token_from_ws_protocol(&headers);
-    let provided_token = extract_token_from_headers(&headers)
-        .or_else(|| ws_proto_token.clone())
-        .or_else(|| {
-            if anon {
-                extract_token_from_ws_query(&uri)
-            } else {
-                None
-            }
-        });
-    let cookie_session = match ws_session_from_cookie(&state, &headers) {
-        Ok(s) => s,
-        Err(err) => return err.into_response(),
-    };
+    // 浏览器首选路径：一次性 ws-ticket 子协议 `gw-ticket.<ticket>`——中间件已完成
+    // 核销与 Origin/凭据代际校验（失败 401/403，不回退其它凭证），handler 只需回选子协议。
+    let ws = if let Some(ticket) = extract_ws_ticket_from_protocol(&headers) {
+        ws.protocols([format!("gw-ticket.{ticket}")])
+    } else {
+        // A6: WebSocket 升级前校验凭证，避免未授权客户端订阅实时数据流。
+        // 凭证来源优先级：Header > Sec-WebSocket-Protocol 子协议 > URL query(仅匿名模式兼容)
+        // > HttpOnly 会话 Cookie（兼容旧客户端，必须同源 Origin，防 CSWSH）。
+        //
+        // 实时数据流（与日志流不同）即使 allow_anon_read=true 仍要求有效凭证——
+        // 实时数据是最高敏感级别，不接受匿名读。
+        //
+        // Bug T5: 严格模式（allow_anon_read=false）下不得再接受 URL query 形式的 token——
+        // query string 会落入反向代理 / 网关的 access log，导致 token 泄露。仅在匿名读
+        // 模式保留 query 路径以兼容旧客户端；严格模式一律拒绝 query token。
+        let anon = allow_anon_read(&state);
+        let ws_proto_token = extract_token_from_ws_protocol(&headers);
+        let provided_token = extract_token_from_headers(&headers)
+            .or_else(|| ws_proto_token.clone())
+            .or_else(|| {
+                if anon {
+                    extract_token_from_ws_query(&uri)
+                } else {
+                    None
+                }
+            });
+        let cookie_session = match ws_session_from_cookie(&state, &headers) {
+            Ok(s) => s,
+            Err(err) => return err.into_response(),
+        };
 
-    // 无条件校验：allow_anon_read 只放宽“取 token 的位置”（额外接受 query 形式），
-    // 不放宽“是否需要凭证”；Cookie 会话仅在与 Origin 同源时被接受。
-    match provided_token {
-        Some(token) => {
-            if !token_matches(&token, &api_token(&state)) {
-                return ApiError::unauthorized("invalid api token").into_response();
+        // 无条件校验：allow_anon_read 只放宽“取 token 的位置”（额外接受 query 形式），
+        // 不放宽“是否需要凭证”；Cookie 会话仅在与 Origin 同源时被接受。
+        match provided_token {
+            Some(token) => {
+                if !token_matches(&token, &api_token(&state)) {
+                    return ApiError::unauthorized("invalid api token").into_response();
+                }
+            }
+            None => {
+                if cookie_session.is_none() {
+                    return ApiError::unauthorized(
+                        "websocket authentication required; pass Authorization: Bearer <token> header, `bearer.<token>` Sec-WebSocket-Protocol subprotocol, or session cookie",
+                    )
+                    .into_response();
+                }
             }
         }
-        None => {
-            if cookie_session.is_none() {
-                return ApiError::unauthorized(
-                    "websocket authentication required; pass Authorization: Bearer <token> header, `bearer.<token>` Sec-WebSocket-Protocol subprotocol, or session cookie",
-                )
-                .into_response();
-            }
-        }
-    }
 
-    // B1-2 修复：同 diagnostics_logs_ws——浏览器要求 101 响应回选其提供的子协议，
-    // 否则判定握手失败（实时数据页永远「重连中」）。仅子协议 token 有效时回选。
-    let ws = match ws_proto_token.filter(|t| token_matches(t, &api_token(&state))) {
-        Some(t) => ws.protocols([format!("bearer.{t}")]),
-        None => ws,
+        // B1-2 修复：同 diagnostics_logs_ws——浏览器要求 101 响应回选其提供的子协议，
+        // 否则判定握手失败（实时数据页永远「重连中」）。仅子协议 token 有效时回选。
+        match ws_proto_token.filter(|t| token_matches(t, &api_token(&state))) {
+            Some(t) => ws.protocols([format!("bearer.{t}")]),
+            None => ws,
+        }
     };
 
     let realtime_bus = state.south.realtime_bus.clone();

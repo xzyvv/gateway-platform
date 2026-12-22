@@ -135,19 +135,129 @@ pub(crate) fn token_matches(provided: &str, expected: &str) -> bool {
     diff == 0
 }
 
-/// 从 Cookie 提取并校验浏览器会话（sid + 凭据代际 + 用户名一致）。
+/// 从 Cookie 提取并校验浏览器会话（sid + 过期时间 + 账号凭据代际 + 角色一致）。
 pub(crate) fn session_from_cookie(
     state: &Arc<AppState>,
     headers: &HeaderMap,
 ) -> Option<SessionInfo> {
     let sid = session::session_cookie(headers)?;
+    let cfg = state.config.load_full();
+    let web = cfg.web.as_ref();
+    let policy = session::SessionPolicy::from_web(web);
+    let api_token = api_token(state);
+    state
+        .sessions
+        .lookup(&sid, policy.idle, policy.abs, |info| {
+            session::expected_generation_for(web, &api_token, &info.username, info.role)
+        })
+}
+
+/// 从 `Sec-WebSocket-Protocol` 提取一次性 ticket 子协议 `gw-ticket.<ticket>`。
+pub(crate) fn extract_ws_ticket_from_protocol(headers: &HeaderMap) -> Option<String> {
+    const MAX_TICKET_LEN: usize = 256;
+    let raw = headers.get("sec-websocket-protocol")?;
+    let s = raw.to_str().ok()?;
+    for proto in s.split(',') {
+        let p = proto.trim();
+        if p.len() > MAX_TICKET_LEN + session::WS_TICKET_PREFIX.len() {
+            continue;
+        }
+        if !p.bytes().all(|b| b.is_ascii_graphic() || b == b' ') {
+            continue;
+        }
+        if let Some(rest) = p.strip_prefix(session::WS_TICKET_PREFIX) {
+            let ticket = rest.trim();
+            if !ticket.is_empty() && ticket.len() <= MAX_TICKET_LEN {
+                return Some(ticket.to_string());
+            }
+        }
+    }
+    None
+}
+
+/// 核销一次性 WebSocket ticket 并校验账号凭据代际（已禁用/改密/角色变化即失效）。
+pub(crate) fn authenticate_ws_ticket(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+    ticket: &str,
+) -> Result<(), ApiError> {
+    // 先核销再校验 Origin/代际：ticket 一旦出示即作废（无论本次握手成败），防止重放。
     let info = state
         .sessions
-        .lookup(&sid, &session::state_generation(state))?;
-    if info.username != session::configured_username(state) {
-        return None;
+        .redeem_ticket(ticket)
+        .ok_or_else(|| ApiError::unauthorized("invalid or expired websocket ticket"))?;
+    if headers.contains_key(header::ORIGIN)
+        && !session::origin_matches_host(headers, &state.web.cors_origins)
+    {
+        return Err(ApiError::with_code(
+            codes::ORIGIN_DENIED,
+            "cross-origin websocket rejected",
+        ));
     }
-    Some(info)
+    let cfg = state.config.load_full();
+    let web = cfg.web.as_ref();
+    let api_token = api_token(state);
+    match session::expected_generation_for(web, &api_token, &info.username, info.role) {
+        Some(expected) if expected == info.generation => Ok(()),
+        _ => Err(ApiError::unauthorized(
+            "websocket ticket no longer valid (credentials changed)",
+        )),
+    }
+}
+
+/// 管理类路径（仅 admin 角色可访问）：
+/// 审计日志、访问控制、系统配置、改密。
+pub(crate) fn is_admin_only_path(path: &str) -> bool {
+    let p = path.trim_end_matches('/');
+    p == "/api/audit"
+        || p.starts_with("/api/audit/")
+        || p == "/api/access"
+        || p.starts_with("/api/access/")
+        || p == "/api/system"
+        || p.starts_with("/api/system/")
+        || p == "/api/auth/password"
+}
+
+/// 会话辅助路径（非业务写操作）：所有已认证角色可调用，仍受 CSRF/Origin 约束。
+/// `/api/auth/ws-ticket` 只签发 60 秒一次性 WS 握手票据，viewer 只读看板/实时流同样需要。
+fn is_session_helper_path(path: &str) -> bool {
+    path.trim_end_matches('/') == "/api/auth/ws-ticket"
+}
+
+/// 会话角色授权：admin 全权；operator 拒绝管理类路径；viewer 只读（拒绝写方法与管理类路径）。
+pub(crate) fn authorize_session(
+    info: &SessionInfo,
+    method: &axum::http::Method,
+    path: &str,
+) -> Result<(), ApiError> {
+    use gateway_core::config::UserRole;
+    match info.role {
+        UserRole::Admin => Ok(()),
+        UserRole::Operator => {
+            if is_admin_only_path(path) {
+                return Err(ApiError::with_code(
+                    codes::FORBIDDEN,
+                    "admin role required for this resource",
+                ));
+            }
+            Ok(())
+        }
+        UserRole::Viewer => {
+            if is_admin_only_path(path) {
+                return Err(ApiError::with_code(
+                    codes::FORBIDDEN,
+                    "admin role required for this resource",
+                ));
+            }
+            if session::is_unsafe_method(method) && !is_session_helper_path(path) {
+                return Err(ApiError::with_code(
+                    codes::FORBIDDEN,
+                    "viewer role is read-only",
+                ));
+            }
+            Ok(())
+        }
+    }
 }
 
 /// 从 Cookie 提取并校验会话，同时强制要求同源 `Origin`（Cookie 认证的 WebSocket 升级用，
@@ -184,9 +294,12 @@ pub(crate) async fn require_auth(
         }
         return ApiError::unauthorized("invalid api token").into_response();
     }
-    // 2) 浏览器 Cookie 会话：写请求必须带同源 Origin/Referer + X-CSRF-Token
+    // 2) 浏览器 Cookie 会话：写请求必须带同源 Origin/Referer + X-CSRF-Token；
+    //    并按会话角色做 RBAC 授权（admin / operator / viewer）。
+    let path = req.uri().path().to_string();
+    let method = req.method().clone();
     if let Some(info) = session_from_cookie(&state, headers) {
-        if session::is_unsafe_method(req.method()) {
+        if session::is_unsafe_method(&method) {
             if !session::origin_matches_host(headers, &state.web.cors_origins) {
                 return ApiError::with_code(
                     codes::ORIGIN_DENIED,
@@ -203,8 +316,12 @@ pub(crate) async fn require_auth(
                     .into_response();
             }
         }
+        if let Err(err) = authorize_session(&info, &method, &path) {
+            return err.into_response();
+        }
         req.extensions_mut().insert(AuthContext::Session {
             username: info.username,
+            role: info.role,
             csrf_token: info.csrf_token,
         });
         return next.run(req).await;
@@ -314,13 +431,31 @@ fn is_sensitive_read_path(path: &str) -> bool {
 
 pub(crate) async fn require_auth_if_anon_disabled(
     axum::extract::State(state): axum::extract::State<Arc<AppState>>,
-    req: axum::extract::Request,
+    mut req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
     let path = req.uri().path().to_string();
     // 匿名读模式下，敏感读接口仍强制鉴权（见 is_sensitive_read_path）
     let anonymous_ok = allow_anon_read(&state) && !is_sensitive_read_path(&path);
     let headers = req.headers();
+    // 浏览器 WebSocket 一次性 ticket 子协议：存在 ticket 时仅按 ticket 鉴权
+    // （无效/重放/过期直接 401/403，不回退 Header token 或 Cookie，防降级绕过）；
+    // 且 ticket 只对 WebSocket Upgrade 请求有效，不可用于普通 HTTP 读接口。
+    if let Some(ticket) = extract_ws_ticket_from_protocol(headers) {
+        let is_upgrade = headers
+            .get(header::UPGRADE)
+            .and_then(|v| v.to_str().ok())
+            .map(|v| v.eq_ignore_ascii_case("websocket"))
+            .unwrap_or(false);
+        if !is_upgrade {
+            return ApiError::unauthorized("websocket ticket is only valid for websocket upgrade")
+                .into_response();
+        }
+        if let Err(err) = authenticate_ws_ticket(&state, headers, &ticket) {
+            return err.into_response();
+        }
+        return next.run(req).await;
+    }
     // 浏览器 WebSocket 握手无法携带 Authorization 头，token 约定走
     // `bearer.<token>` Sec-WebSocket-Protocol 子协议；此处必须同样识别，
     // 否则 /api/realtime 等 WS 接口会在中间件层被 401，handler 内的
@@ -337,8 +472,17 @@ pub(crate) async fn require_auth_if_anon_disabled(
         }
         return ApiError::unauthorized("invalid api token").into_response();
     }
-    // 浏览器 Cookie 会话：读接口直接放行（会话有效性含代际校验）
-    if session_from_cookie(&state, headers).is_some() {
+    // 浏览器 Cookie 会话：校验会话有效性与角色权限（viewer/operator 读管理类路径仍拒绝）
+    if let Some(info) = session_from_cookie(&state, headers) {
+        let method = req.method().clone();
+        if let Err(err) = authorize_session(&info, &method, &path) {
+            return err.into_response();
+        }
+        req.extensions_mut().insert(AuthContext::Session {
+            username: info.username,
+            role: info.role,
+            csrf_token: info.csrf_token,
+        });
         return next.run(req).await;
     }
     if anonymous_ok {

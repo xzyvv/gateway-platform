@@ -13,6 +13,16 @@ fn sample_config() -> GatewayConfig {
     let web = WebConfig {
         api_token: "real-web-token".to_string(),
         password_hash: "real-password-hash".to_string(),
+        users: vec![gateway_core::config::WebUser {
+            id: "u1".to_string(),
+            username: "operator1".to_string(),
+            display_name: "操作员".to_string(),
+            role_id: gateway_core::config::UserRole::Operator,
+            enabled: true,
+            password_hash: "real-user-password-hash".to_string(),
+            created_at: 0,
+            last_login_at: None,
+        }],
         ..Default::default()
     };
     cfg.web = Some(web);
@@ -89,6 +99,14 @@ fn secret_values(original: &serde_json::Value) -> Vec<String> {
                 .values()
                 .filter_map(|v| v.as_str().map(str::to_string)),
         );
+    }
+    // 多用户账号 password_hash（数组路径，非静态清单）。
+    if let Some(users) = original.pointer("/web/users").and_then(|v| v.as_array()) {
+        for user in users {
+            if let Some(hash) = user.get("password_hash").and_then(|v| v.as_str()) {
+                values.push(hash.to_string());
+            }
+        }
     }
     // P0-3：buses[].opcua 用户名/密码（数组路径，非静态清单）。
     if let Some(buses) = original.get("buses").and_then(|v| v.as_array()) {

@@ -39,6 +39,23 @@ document.addEventListener('click', e => {
   if(b) toast(b.dataset.toast);
 });
 
+/* CSP 兼容的动态样式水合：CSP 禁止内联 style 属性（style-src-attr 'none'），
+   模板改用 data-w="50%" / data-bg="#2563EB" 标记，由本函数通过 CSSOM 赋属性
+   （CSSOM 属性赋值不受 style-src-attr 限制）。data-dn 在初始化前由 CSS 隐藏，
+   这里转为内联 display:none 后移除属性，后续既有 .style.display 切换逻辑保持不变。 */
+function gwHydrateStyles(root){
+  const scope = root || document;
+  if(!scope || !scope.querySelectorAll) return;
+  scope.querySelectorAll('[data-w]').forEach(el => { el.style.width = el.dataset.w; el.removeAttribute('data-w'); });
+  scope.querySelectorAll('[data-bg]').forEach(el => { el.style.background = el.dataset.bg; el.removeAttribute('data-bg'); });
+  scope.querySelectorAll('[data-dn]').forEach(el => { el.style.display = 'none'; el.removeAttribute('data-dn'); });
+}
+(function initCspStyleHydration(){
+  const run = () => gwHydrateStyles(document);
+  if(document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run, {once:true});
+  else run();
+})();
+
 /* 弹窗内回车 = 点「确定」：输入框里敲回车直接提交，不必移鼠标。
    textarea / 按钮上的回车保留原生行为，避免抢掉换行或按钮激活。 */
 function bindEnterSubmit(rootId, saveId){

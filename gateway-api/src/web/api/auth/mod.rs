@@ -15,16 +15,21 @@ pub(crate) struct LoginRequest {
 pub(crate) struct LoginResponse {
     /// 登录用户名
     pub(crate) username: String,
+    /// 登录账号角色（admin / operator / viewer），服务端逐请求强制授权
+    pub(crate) role: String,
     /// 当前会话的 CSRF Token（Cookie 会话写请求需通过 `X-CSRF-Token` 回传）
     pub(crate) csrf_token: String,
     /// 是否仍在使用默认凭据（admin/admin）
     pub(crate) using_default_password: bool,
     /// 会话有效期（秒）
     pub(crate) expires_in_secs: u64,
-    /// 仅当调用方显式要求 token 模式（`?token=1` 或 `X-Auth-Mode: token`）时返回主 token；
-    /// 浏览器默认走 HttpOnly Cookie 会话，响应体不携带长期主凭据。
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub(crate) token: Option<String>,
+}
+
+/// POST /api/auth/ws-ticket 响应：60 秒一次性 WebSocket 握手 ticket。
+#[derive(Serialize)]
+pub(crate) struct WsTicketResponse {
+    pub(crate) ticket: String,
+    pub(crate) expires_in_secs: u64,
 }
 
 #[derive(Deserialize)]
@@ -51,7 +56,9 @@ pub(crate) struct WhoAmIResponse {
     /// `session` = 浏览器 HttpOnly 会话。前端据此决定管理类入口的显隐，
     /// 取代原先「前端恒为 admin」。
     pub(crate) credential: String,
-    /// 主 token / 会话均为 `["*"]`；未命中时为空。
+    /// 当前角色（admin / operator / viewer）；主 token 恒为 admin
+    pub(crate) role: String,
+    /// 角色对应的权限范围：admin=`["*"]`、operator=`["read","operate"]`、viewer=`["read"]`
     pub(crate) scopes: Vec<String>,
     /// 仅 Cookie 会话返回：该会话的 CSRF Token（刷新后由 whoami 重新获取，保存在内存中）。
     #[serde(skip_serializing_if = "Option::is_none")]
