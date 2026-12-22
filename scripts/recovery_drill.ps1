@@ -221,7 +221,7 @@ conn.close()
     Invoke-DbHelper "seed-ancient" | Out-Null
 
     Start-Gateway
-    $login = Invoke-Api "POST" "/api/auth/login" "" '{"username":"admin","password":"admin"}'
+    $login = Invoke-Api "POST" "/api/auth/login?token=1" "" '{"username":"admin","password":"admin"}'
     Assert-True (-not [string]::IsNullOrWhiteSpace($login.token)) "登录响应缺少 token"
     $auth = $login.token
     $status = Invoke-Api "GET" "/api/status" $auth

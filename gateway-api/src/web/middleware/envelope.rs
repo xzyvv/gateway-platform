@@ -7,7 +7,8 @@ use crate::web::error::ApiError;
 /// 明确豁免「统一信封」的路径清单（**后端唯一维护点**）。
 ///
 /// 前端消费方式见 `gateway-web/js/api-client.js`：
-/// - `/api/auth/login` 由 `GwApi.login()` 直接读取裸 `{token}`；
+/// - `/api/auth/login` 由 `GwApi.login()` 直接读取裸响应（`{username, csrf_token, ...}`；
+///   显式 `?token=1` 时附带 `token` 供自动化脚本使用）；
 /// - `/api/metrics`、`/api/history/export`、`/api/diagnostics/logs/download`
 ///   分别走 `requestText()` / `requestBlob()` 按文本或文件消费；
 /// - `/health*` 由探针与前端探活直接读取裸 JSON。
@@ -21,7 +22,8 @@ use crate::web::error::ApiError;
 /// - `/api/metrics`：Prometheus 抓取端点返回 `text/plain` 指标，
 ///   包成 JSON 抓取端会解析失败；
 /// - `/api/history/export`：CSV 文件下载，前端按 blob 消费；
-/// - `/api/auth/login`：前端 token 契约是裸 `{"token": "..."}`，包信封会破坏登录链路；
+/// - `/api/auth/login`：登录契约是裸响应（会话 Cookie + `{username, csrf_token, ...}`，
+///   显式 `?token=1` 时附带 `token`），包信封会破坏登录链路；
 /// - `/api/diagnostics/logs/download`：日志文本/附件下载。
 fn is_envelope_exempt(path: &str) -> bool {
     if path == "/health" || path.starts_with("/health/") {

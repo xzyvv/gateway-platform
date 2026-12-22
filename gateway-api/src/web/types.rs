@@ -173,6 +173,8 @@ pub struct AppState {
     pub web: WebConfig,
     /// 全局速率限制状态（每实例独立，避免多 Router 串扰）
     pub rate_limiter: Arc<crate::web::middleware::RateLimiter>,
+    /// 浏览器 HttpOnly 会话存储（内存；进程重启后会话失效）
+    pub sessions: Arc<crate::web::session::SessionStore>,
 }
 
 /// `/api/metrics` 的最小依赖面：指标、北向队列/分发器与实时总线。

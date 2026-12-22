@@ -854,7 +854,7 @@
     state.pollTimer = setInterval(refreshStatus, POLL_MS);
   }
   async function refreshStatus(){
-    if(!isLive() || !GwApi.token) return;
+    if(!isLive() || !GwApi.isAuthenticated) return;
     if(document && document.visibilityState === 'hidden') return;
     try{
       const [s, paused, alarmSnap, currentSnap] = await Promise.all([
@@ -1627,7 +1627,7 @@
   }
 
   async function pushConfig(){
-    if(!isLive() || !GwApi.token || !state.ready) return { ok: false, msg: '未连接' };
+    if(!isLive() || !GwApi.isAuthenticated || !state.ready) return { ok: false, msg: '未连接' };
     if(state.pushing){ state.pushQueued = true; return state.pushing; }
     state.pushing = (async () => {
       let tplOps = [];
@@ -2756,7 +2756,7 @@
   /* 系统配置页实时只读数据：/api/version、/api/ntp/status、/api/diagnostics/gateway、
      /api/diagnostics/logs/archives、/api/status、/api/auth/whoami（缓存 5 秒，避免重绘循环） */
   async function loadSystemLiveData(force){
-    if(!isLive() || !GwApi.token) return state.sysCache;
+    if(!isLive() || !GwApi.isAuthenticated) return state.sysCache;
     const now = Date.now();
     if(!force && state.sysCache.at && (now - state.sysCache.at) < 5000) return state.sysCache;
     const cache = state.sysCache;
@@ -2797,7 +2797,7 @@
     };
   }
   async function loadAlarmLive(force){
-    if(!isLive() || !GwApi.token) return state.alarmCache || { active:[], events:[], current:[] };
+    if(!isLive() || !GwApi.isAuthenticated) return state.alarmCache || { active:[], events:[], current:[] };
     state.alarmCache = state.alarmCache || { active:[], events:[], current:[], at:0 };
     const now = Date.now();
     if(!force && state.alarmCache.at && (now - state.alarmCache.at) < 3000) return state.alarmCache;
@@ -2819,7 +2819,7 @@
 
   /* P1-D：概览真实化数据（/api/diagnostics/stats?period=day、/api/diagnostics/bus-load、/api/health/report） */
   async function loadOverviewLive(force){
-    if(!isLive() || !GwApi.token) return state.overviewCache;
+    if(!isLive() || !GwApi.isAuthenticated) return state.overviewCache;
     const now = Date.now();
     if(!force && state.overviewCache.at && (now - state.overviewCache.at) < 8000) return state.overviewCache;
     if(state.overviewLoading) return state.overviewLoading;
@@ -2843,7 +2843,7 @@
   /* ---------- 登录后的整体拉取 ---------- */
 
   async function pullAll(){
-    if(!isLive() || !GwApi.token) return;
+    if(!isLive() || !GwApi.isAuthenticated) return;
     if(state.pulling) return state.pulling;
     state.pulling = (async () => {
       try{

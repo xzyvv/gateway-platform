@@ -111,6 +111,7 @@ pub(crate) fn build_app_state(inputs: AppStateInputs<'_>) -> Arc<AppState> {
         },
         web: web_cfg.clone(),
         rate_limiter: Arc::new(gateway_api::web::middleware::RateLimiter::default()),
+        sessions: gateway_api::web::session::SessionStore::new(),
     })
 }
 

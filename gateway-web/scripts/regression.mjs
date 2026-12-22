@@ -25,6 +25,7 @@
  */
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
+import http from 'node:http';
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
@@ -236,15 +237,52 @@ function wsProbe(url, protocols, timeoutMs, wantMessage) {
   });
 }
 
+/** 原始 WebSocket 握手探测：可自定义 Cookie / Origin 头，验证 Cookie 会话的 WS 鉴权与 CSWSH 防护。 */
+function wsRawHandshake(baseUrl, urlPath, headers) {
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result) => { if (!settled) { settled = true; resolve(result); } };
+    let u;
+    try { u = new URL(baseUrl); } catch (e) { return finish({ status: 0, error: String(e) }); }
+    const req = http.request({
+      hostname: u.hostname,
+      port: u.port,
+      path: urlPath,
+      method: 'GET',
+      headers: Object.assign({
+        Connection: 'Upgrade',
+        Upgrade: 'websocket',
+        'Sec-WebSocket-Version': '13',
+        'Sec-WebSocket-Key': Buffer.from('0123456789abcdef').toString('base64'),
+      }, headers || {}),
+      timeout: 4000,
+    });
+    req.on('upgrade', (res, socket) => {
+      try { socket.destroy(); } catch { /* ignore */ }
+      finish({ status: res.statusCode || 101 });
+    });
+    req.on('response', (res) => {
+      res.resume();
+      finish({ status: res.statusCode });
+    });
+    req.on('timeout', () => { req.destroy(); finish({ status: 0, error: 'timeout' }); });
+    req.on('error', (e) => finish({ status: 0, error: String(e && e.message || e) }));
+    req.end();
+  });
+}
+
 async function runTests(baseUrl, fixedToken) {
   let token = fixedToken || '';
   let anonAllowed = false;
+  let sessionCookie = '';
 
   const api = async (method, p, body, opts = {}) => {
     const headers = { Accept: 'application/json' };
     if (body !== undefined) headers['Content-Type'] = 'application/json';
-    const useToken = opts.token !== undefined ? opts.token : token;
+    const useToken = opts.token !== undefined ? opts.token : (opts.cookie ? '' : token);
     if (useToken) headers.Authorization = 'Bearer ' + useToken;
+    if (opts.cookie) headers.Cookie = opts.cookie;
+    if (opts.csrf) headers['X-CSRF-Token'] = opts.csrf;
     const res = await fetch(baseUrl + p, {
       method,
       headers,
@@ -263,6 +301,20 @@ async function runTests(baseUrl, fixedToken) {
     check('静态入口 / 返回 200 且为工作台 HTML', r.status === 200 && r.text.includes('工业通信网关') && r.text.includes('js/api-client.js'), `status=${r.status}`);
     const cc = r.headers.get('cache-control') || '';
     check('静态入口 Cache-Control: no-cache', /no-cache/i.test(cc), `header=${cc}`);
+    const csp = r.headers.get('content-security-policy') || '';
+    check('静态入口返回 CSP（script-src self / object-src none / frame-ancestors none）',
+      /script-src 'self'/.test(csp) && /object-src 'none'/.test(csp) && /frame-ancestors 'none'/.test(csp) && /base-uri 'none'/.test(csp),
+      `csp=${csp.slice(0, 100)}`);
+    check('静态入口返回安全响应头（nosniff / X-Frame-Options / Referrer-Policy / COOP）',
+      (r.headers.get('x-content-type-options') || '') === 'nosniff' &&
+      (r.headers.get('x-frame-options') || '') === 'DENY' &&
+      (r.headers.get('referrer-policy') || '') === 'no-referrer' &&
+      (r.headers.get('cross-origin-opener-policy') || '') === 'same-origin',
+      `nosniff=${r.headers.get('x-content-type-options')} xfo=${r.headers.get('x-frame-options')}`);
+    const hl = await api('GET', '/health/live');
+    check('健康检查/API 响应同样携带安全响应头与 CSP',
+      hl.status === 200 && hl.headers.get('x-content-type-options') === 'nosniff' && !!(hl.headers.get('content-security-policy')),
+      `status=${hl.status}`);
     const js = await api('GET', '/js/live-bridge.js');
     check('live 桥脚本 /js/live-bridge.js 可访问', js.status === 200 && js.text.includes('GwLiveBridge'), `status=${js.status}`);
     const nf = await api('GET', '/api/__not_exists__');
@@ -283,10 +335,47 @@ async function runTests(baseUrl, fixedToken) {
       const bad = await api('POST', '/api/auth/login', { username: 'admin', password: 'wrong-password-xyz' }, { token: '' });
       const badCode = bad.json && bad.json.code;
       check('错误密码登录返回 401/8000', bad.status === 401 || badCode === 8000, `status=${bad.status} code=${badCode}`);
-      const login = await api('POST', '/api/auth/login', { username: 'admin', password: 'admin' }, { token: '' });
+
+      /* ---- 浏览器路径：HttpOnly 会话 Cookie + CSRF + 登出吊销 ---- */
+      const cookieLogin = await api('POST', '/api/auth/login', { username: 'admin', password: 'admin' }, { token: '' });
+      const cookieSet = cookieLogin.headers.get('set-cookie') || '';
+      const cookiePair = cookieSet.split(';')[0] || '';
+      const cookieBody = cookieLogin.json || {};
+      check('登录签发 HttpOnly 会话 Cookie（SameSite=Lax / Path=/）且响应体不返回主 token',
+        cookieLogin.status === 200 && /gw_session=/.test(cookieSet) && /HttpOnly/i.test(cookieSet) &&
+        /SameSite=Lax/i.test(cookieSet) && /Path=\//.test(cookieSet) && cookieBody.token === undefined &&
+        typeof cookieBody.csrf_token === 'string' && cookieBody.csrf_token.length >= 16 && cookieBody.username === 'admin',
+        `status=${cookieLogin.status} cookie=${cookieSet.slice(0, 48)} tokenLeaked=${cookieBody.token !== undefined}`);
+      const cookieCsrf = String(cookieBody.csrf_token || '');
+      const whoCookie = await api('GET', '/api/auth/whoami', undefined, { token: '', cookie: cookiePair });
+      check('Cookie 会话访问 whoami 返回 session 凭证与同一 CSRF Token',
+        whoCookie.status === 200 && dataOf(whoCookie) && dataOf(whoCookie).credential === 'session' &&
+        dataOf(whoCookie).username === 'admin' && dataOf(whoCookie).csrf_token === cookieCsrf,
+        `status=${whoCookie.status} cred=${dataOf(whoCookie) && dataOf(whoCookie).credential}`);
+      const noCsrf = await api('POST', '/api/auth/password', { old_password: 'admin', new_password: '123' }, { token: '', cookie: cookiePair });
+      check('Cookie 会话写请求缺少 CSRF Token 返回 403/8006',
+        noCsrf.status === 403 && noCsrf.json && noCsrf.json.code === 8006, `status=${noCsrf.status} code=${noCsrf.json && noCsrf.json.code}`);
+      const badCsrf = await api('POST', '/api/auth/password', { old_password: 'admin', new_password: '123' }, { token: '', cookie: cookiePair, csrf: 'wrong-token' });
+      check('Cookie 会话写请求错误 CSRF Token 返回 403/8006',
+        badCsrf.status === 403 && badCsrf.json && badCsrf.json.code === 8006, `status=${badCsrf.status} code=${badCsrf.json && badCsrf.json.code}`);
+      const okCsrf = await api('POST', '/api/auth/password', { old_password: 'admin', new_password: '123' }, { token: '', cookie: cookiePair, csrf: cookieCsrf });
+      check('Cookie 会话写请求携带正确 CSRF Token 通过鉴权（进入业务校验返回 400）',
+        okCsrf.status === 400 && okCsrf.json && okCsrf.json.code === 4000, `status=${okCsrf.status} code=${okCsrf.json && okCsrf.json.code}`);
+      const logout = await api('POST', '/api/auth/logout', undefined, { token: '', cookie: cookiePair });
+      check('POST /api/auth/logout 返回 204 并清除 Cookie',
+        logout.status === 204 && /Max-Age=0/.test(logout.headers.get('set-cookie') || ''),
+        `status=${logout.status} set-cookie=${logout.headers.get('set-cookie')}`);
+      const afterLogout = await api('GET', '/api/auth/whoami', undefined, { token: '', cookie: cookiePair });
+      check('登出后旧会话 Cookie 立即失效（401）', afterLogout.status === 401, `status=${afterLogout.status}`);
+
+      /* ---- 自动化兼容路径：显式 ?token=1 才返回主 token ---- */
+      const login = await api('POST', '/api/auth/login?token=1', { username: 'admin', password: 'admin' }, { token: '' });
       token = login.json && login.json.token ? login.json.token : '';
-      check('admin/admin 登录返回裸 token', login.status === 200 && typeof token === 'string' && token.length > 8, `status=${login.status}`);
-      check('登录端点不包信封（裸 {token}）', login.json && login.json.token && login.json.code === undefined, `keys=${Object.keys(login.json || {}).join(',')}`);
+      check('显式 ?token=1 登录返回主 token（脚本/自动化兼容）', login.status === 200 && typeof token === 'string' && token.length > 8, `status=${login.status}`);
+      check('登录端点不包信封（裸对象）', login.json && login.json.token && login.json.code === undefined, `keys=${Object.keys(login.json || {}).join(',')}`);
+      if (login.status === 200) {
+        sessionCookie = (login.headers.get('set-cookie') || '').split(';')[0] || '';
+      }
     }
     const who = await api('GET', '/api/auth/whoami');
     check('GET /api/auth/whoami 返回信封与用户名', who.status === 200 && who.json && who.json.code === 0 && dataOf(who) && dataOf(who).username === 'admin', `status=${who.status}`);
@@ -691,6 +780,21 @@ async function runTests(baseUrl, fixedToken) {
     check('WS /api/diagnostics/logs 握手并收到日志行', lg.open && lgOk, lg.error || (lg.message || '').slice(0, 80));
     const badWs = await wsProbe(`${wsBase}/api/realtime`, ['bearer.invalid-token'], 3000, false);
     check('WS 坏 token 被拒绝', !badWs.open, badWs.error || 'unexpected open');
+
+    /* Cookie 会话 WS：必须同源 Origin（防 CSWSH）；无 Origin/跨站一律 403 */
+    if (sessionCookie) {
+      const origin = new URL(baseUrl).origin;
+      const noOrigin = await wsRawHandshake(baseUrl, '/api/realtime', { Cookie: sessionCookie });
+      check('Cookie 认证 WS 缺少 Origin 被拒绝（403）', noOrigin.status === 403, `status=${noOrigin.status} ${noOrigin.error || ''}`);
+      const badOrigin = await wsRawHandshake(baseUrl, '/api/realtime', { Cookie: sessionCookie, Origin: 'http://evil.example' });
+      check('Cookie 认证 WS 跨站 Origin 被拒绝（403）', badOrigin.status === 403, `status=${badOrigin.status} ${badOrigin.error || ''}`);
+      const okOrigin = await wsRawHandshake(baseUrl, '/api/realtime', { Cookie: sessionCookie, Origin: origin });
+      check('Cookie 认证 WS 同源 Origin 握手成功（101）', okOrigin.status === 101, `status=${okOrigin.status} ${okOrigin.error || ''}`);
+      const lgOrigin = await wsRawHandshake(baseUrl, '/api/diagnostics/logs', { Cookie: sessionCookie, Origin: origin });
+      check('Cookie 认证日志 WS 同源 Origin 握手成功（101）', lgOrigin.status === 101, `status=${lgOrigin.status} ${lgOrigin.error || ''}`);
+    } else {
+      log('无会话 Cookie（--base-url 仅传固定 token），跳过 Cookie WS Origin 断言');
+    }
   } else {
     log('当前 Node 运行时无全局 WebSocket，跳过 WS 握手断言');
   }

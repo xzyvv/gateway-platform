@@ -1,4 +1,5 @@
-/* 登录层（仅 live 模式）：对接后端 POST /api/auth/login（裸 {token}）与 GET /api/auth/whoami。
+/* 登录层（仅 live 模式）：对接后端 POST /api/auth/login（签发 HttpOnly 会话 Cookie + CSRF Token）
+   与 GET /api/auth/whoami（Cookie 会话恢复登录态）。
    mock 模式不显示、不发起任何网络请求；帮助「双击 workbench-ui.html」保持原样可用。 */
 (function(){
   'use strict';
@@ -84,13 +85,13 @@
       notice = sessionStorage.getItem(LOGOUT_NOTICE_KEY) || '';
       if(notice) sessionStorage.removeItem(LOGOUT_NOTICE_KEY);
     }catch(e){}
-    if(!GwApi.token){ show(notice || '请登录后操作网关'); return; }
+    /* 页面刷新后浏览器会自动携带 HttpOnly 会话 Cookie：直接 whoami 验证并恢复登录态 */
     try{
       await GwApi.whoami();
       if(outBtn) outBtn.hidden = false;
       window.dispatchEvent(new CustomEvent('gw:login', { detail:{ username:'' } }));
     }catch(err){
-      show('登录已过期，请重新登录');
+      show(notice || '请登录后操作网关');
     }
   }
 

@@ -152,8 +152,8 @@ try {
     Assert-True $live "在 ${StartupTimeoutSec}s 内 /health/live 未就绪"
     Write-Host "[ok] 1/8 进程探活通过"
 
-    # ---- 2. 登录（无信封，直接返回 {token}）----
-    $login = Invoke-Api "POST" "/api/auth/login" "" '{"username":"admin","password":"admin"}'
+    # ---- 2. 登录（无信封；?token=1 显式要求返回主 token，供脚本自动化使用）----
+    $login = Invoke-Api "POST" "/api/auth/login?token=1" "" '{"username":"admin","password":"admin"}'
     Assert-True (-not [string]::IsNullOrWhiteSpace($login.token)) "登录响应缺少 token"
     Assert-True ($login.token.Length -ge 16) "登录 token 长度不足 16"
     $auth = $login.token

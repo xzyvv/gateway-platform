@@ -13,7 +13,18 @@ pub(crate) struct LoginRequest {
 
 #[derive(Serialize)]
 pub(crate) struct LoginResponse {
-    pub(crate) token: String,
+    /// 登录用户名
+    pub(crate) username: String,
+    /// 当前会话的 CSRF Token（Cookie 会话写请求需通过 `X-CSRF-Token` 回传）
+    pub(crate) csrf_token: String,
+    /// 是否仍在使用默认凭据（admin/admin）
+    pub(crate) using_default_password: bool,
+    /// 会话有效期（秒）
+    pub(crate) expires_in_secs: u64,
+    /// 仅当调用方显式要求 token 模式（`?token=1` 或 `X-Auth-Mode: token`）时返回主 token；
+    /// 浏览器默认走 HttpOnly Cookie 会话，响应体不携带长期主凭据。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -36,10 +47,13 @@ pub(crate) struct WhoAmIResponse {
     /// 当前配置的安全风险项（默认凭据 / 匿名只读 / 开放 CORS / 全网卡监听）
     /// 前端登录后据此提示一次；空数组表示无风险项
     pub(crate) security_warnings: Vec<String>,
-    /// 调用者凭证类型：`primary` = Web 登录换取的主 api_token（等同管理员）；
-    /// `unknown` = 未命中主 token。前端据此决定管理类入口的显隐，
+    /// 调用者凭证类型：`primary` = 主 api_token（流量/自动化）；
+    /// `session` = 浏览器 HttpOnly 会话。前端据此决定管理类入口的显隐，
     /// 取代原先「前端恒为 admin」。
     pub(crate) credential: String,
-    /// 主 token 为 `["*"]`；未命中主 token 时为空。
+    /// 主 token / 会话均为 `["*"]`；未命中时为空。
     pub(crate) scopes: Vec<String>,
+    /// 仅 Cookie 会话返回：该会话的 CSRF Token（刷新后由 whoami 重新获取，保存在内存中）。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) csrf_token: Option<String>,
 }

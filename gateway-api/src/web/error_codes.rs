@@ -114,6 +114,10 @@ pub const UNAUTHORIZED: i32 = 8000;
 pub const API_KEY_SCOPE: i32 = 8004;
 /// 拒绝通过普通配置写修改 web 凭据等敏感字段
 pub const SENSITIVE_FIELD_DENIED: i32 = 8005;
+/// CSRF 校验失败（Cookie 会话写请求缺少或错误的 X-CSRF-Token）
+pub const CSRF_FAILED: i32 = 8006;
+/// Origin / Referer 校验失败（跨站写请求或跨站 WebSocket 升级）
+pub const ORIGIN_DENIED: i32 = 8007;
 /// 实时 WebSocket 连接数超限（HTTP 503）
 pub const REALTIME_LIMIT: i32 = 8101;
 /// 网关内部错误
@@ -155,6 +159,8 @@ pub const ALL_CODES: &[(i32, &str)] = &[
     (UNAUTHORIZED, "未认证或登录已失效"),
     (API_KEY_SCOPE, "越权访问他人资源"),
     (SENSITIVE_FIELD_DENIED, "敏感字段拒绝修改"),
+    (CSRF_FAILED, "CSRF 校验失败"),
+    (ORIGIN_DENIED, "来源校验失败"),
     (REALTIME_LIMIT, "实时连接数超限"),
     (INTERNAL, "网关内部错误"),
 ];

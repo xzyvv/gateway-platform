@@ -6,8 +6,11 @@
   'use strict';
   const API_BASE = String(window.GW_API_BASE || '/api').replace(/\/+$/, '');
   const MODE_KEY = 'gwApiMode';
-  const TOKEN_KEY = 'gateway_api_token';
-  const state = { mode: resolveMode(), revision: 0, mockRevision: 0 };
+  const LEGACY_TOKEN_KEY = 'gateway_api_token';
+  const state = { mode: resolveMode(), revision: 0, mockRevision: 0, csrfToken: '', authorized: false };
+  /* 迁移清理：旧版本把长期主 token 存在 localStorage，现改为 HttpOnly 会话 Cookie；
+     启动时无条件移除遗留值，避免旧浏览器继续把主凭据暴露给同源脚本。 */
+  try{ localStorage.removeItem(LEGACY_TOKEN_KEY); }catch(e){}
   /* live 模式启动遮罩：在真实配置拉取完成前隐藏演示模型首屏，避免刷新时闪出另一套演示拓扑 */
   (function initLiveBootGate(){
     try{
@@ -80,15 +83,23 @@
   function isOn(v){
     return v === true || v === 1 || v === '1' || v === '启用' || v === '是';
   }
-  /* 后端鉴权是 Bearer token（POST /api/auth/login 返回裸 {token}），无 cookie 会话 / CSRF */
-  function readToken(){
-    try{ return localStorage.getItem(TOKEN_KEY) || ''; }catch(e){ return ''; }
+  /* 浏览器会话：登录后由服务端下发 HttpOnly 会话 Cookie（JS 不可读，自动随同源请求发送）；
+     写请求附带内存中的 X-CSRF-Token；主 token 不再落 localStorage / 不进入前端 JS。 */
+  function setCsrfToken(token){ state.csrfToken = token ? String(token) : ''; }
+  function addAuthHeaders(method, headers){
+    const m = String(method || 'GET').toUpperCase();
+    if(m !== 'GET' && m !== 'HEAD' && m !== 'OPTIONS' && state.csrfToken){
+      headers['X-CSRF-Token'] = state.csrfToken;
+    }
+    return headers;
   }
-  function writeToken(token){
-    try{
-      if(token) localStorage.setItem(TOKEN_KEY, token);
-      else localStorage.removeItem(TOKEN_KEY);
-    }catch(e){}
+  function markAuthorized(){ state.authorized = true; }
+  function clearAuthState(dispatch){
+    state.authorized = false;
+    setCsrfToken('');
+    if(dispatch){
+      try{ window.dispatchEvent(new CustomEvent('gw:unauthorized')); }catch(e){}
+    }
   }
   function query(params){
     if(!params) return '';
@@ -111,7 +122,11 @@
     'invalid credentials':'用户名或密码错误',
     'default credentials disabled':'已禁用默认账号密码登录',
     'missing api token (use Authorization: Bearer <token> or X-API-Token)':'未登录或登录凭证缺失',
+    'missing api token (use Authorization: Bearer <token> or X-API-Token) or session cookie':'未登录或登录凭证缺失',
     'invalid api token':'登录凭证无效，请重新登录',
+    'missing or invalid csrf token':'页面会话校验失败，请刷新页面后重试',
+    'origin not allowed for session-authenticated request':'来源校验失败，请通过网关页面访问',
+    'cross-origin login rejected':'来源校验失败，请通过网关页面访问',
     'device not found':'设备不存在'
   };
   function translateMessage(msg){
@@ -225,8 +240,7 @@
       options = options || {};
       const headers = { 'Accept': 'application/json' };
       if(body !== undefined && body !== null) headers['Content-Type'] = 'application/json';
-      const token = readToken();
-      if(token) headers['Authorization'] = 'Bearer ' + token;
+      addAuthHeaders(method, headers);
       if(options.revision !== undefined && options.revision !== null) headers['If-Match'] = String(options.revision);
       if(options.headers) Object.assign(headers, options.headers);
       const isConfigWrite = method === 'POST' && (path === '/config' || path === '/config/validate');
@@ -258,9 +272,8 @@
       if(unauthorized){
         // 登录接口的 401 是「用户名或密码错误」，由登录表单自行展示，不触发会话过期提示
         if(path !== '/auth/login'){
-          /* 凭证失效立即清除本地 token，避免后续轮询 / 重连继续携带失效凭证 */
-          writeToken('');
-          window.dispatchEvent(new CustomEvent('gw:unauthorized', { detail:{ path:path, body:raw } }));
+          /* 会话失效：清内存态并通知登录层；HttpOnly Cookie 由服务端/浏览器管理 */
+          clearAuthState(true);
         }
         throw new GwApiError(401, raw || { code:8000, message:'未登录或登录已过期' });
       }
@@ -271,17 +284,26 @@
       if(data && typeof data === 'object' && typeof data.revision === 'number') state.revision = data.revision;
       return data;
     },
-    get token(){ return readToken(); },
-    setToken(token){ writeToken(token); },
-    clearToken(){ writeToken(''); },
+    get isAuthenticated(){ return state.authorized; },
+    get csrfToken(){ return state.csrfToken; },
     async login(username, password){
       const data = await this.request('POST', '/auth/login', { username: username, password: password });
-      if(!data || !data.token) throw new GwApiError(500, { code:9999, message:'登录响应缺少 token' });
-      writeToken(data.token);
+      if(!data || !data.username || !data.csrf_token) throw new GwApiError(500, { code:9999, message:'登录响应缺少会话信息' });
+      setCsrfToken(data.csrf_token);
+      markAuthorized();
       return data;
     },
-    async logout(){ writeToken(''); return { ok:true }; },
-    whoami(){ return this.request('GET', '/auth/whoami'); },
+    async logout(){
+      try{ await this.request('POST', '/auth/logout'); }catch(e){}
+      clearAuthState(false);
+      return { ok:true };
+    },
+    async whoami(){
+      const data = await this.request('GET', '/auth/whoami');
+      if(data && data.csrf_token) setCsrfToken(data.csrf_token);
+      markAuthorized();
+      return data;
+    },
     getConfig(){ return this.request('GET', '/config'); },
     /* 后端真实写配置接口：POST /api/config/validate（只校验）与 POST /api/config（整包替换 + 热重载）
        校验请求体只含 config；模板清单以服务端 TemplateManager 为准，不再附带过期 templates 字段 */
@@ -356,9 +378,7 @@
     },
     /* 纯文本端点（metrics / 日志下载）：后端豁免信封与 JSON 解析 */
     async requestText(method, path, options){
-      const headers = { 'Accept': 'text/plain, */*' };
-      const token = readToken();
-      if(token) headers['Authorization'] = 'Bearer ' + token;
+      const headers = addAuthHeaders(method, { 'Accept': 'text/plain, */*' });
       const timeoutMs = timeoutOf(options, DOWNLOAD_TIMEOUT_MS);
       const guard = startTimeout(timeoutMs);
       let res, text = '';
@@ -375,8 +395,7 @@
         guard.clear();
       }
       if(res.status === 401){
-        writeToken('');
-        window.dispatchEvent(new CustomEvent('gw:unauthorized', { detail:{ path:path } }));
+        clearAuthState(true);
         throw new GwApiError(401, { code:8000, message:'未登录或登录已过期' });
       }
       if(!res.ok){
@@ -386,11 +405,9 @@
       }
       return text;
     },
-    /* 二进制 / 带响应头的下载（历史 CSV、日志归档）：必须带 Bearer，不能用裸 <a href> 泄露 token */
+    /* 二进制 / 带响应头的下载（历史 CSV、日志归档）：同源 HttpOnly 会话 Cookie 自动携带 */
     async requestBlob(method, path, options){
-      const headers = { 'Accept': '*/*' };
-      const token = readToken();
-      if(token) headers['Authorization'] = 'Bearer ' + token;
+      const headers = addAuthHeaders(method, { 'Accept': '*/*' });
       const timeoutMs = timeoutOf(options, DOWNLOAD_TIMEOUT_MS);
       const guard = startTimeout(timeoutMs);
       let res, blob = null, errBody = null;
@@ -411,8 +428,7 @@
         guard.clear();
       }
       if(res.status === 401){
-        writeToken('');
-        window.dispatchEvent(new CustomEvent('gw:unauthorized', { detail:{ path:path } }));
+        clearAuthState(true);
         throw new GwApiError(401, { code:8000, message:'未登录或登录已过期' });
       }
       if(!res.ok){
@@ -448,8 +464,9 @@
     /* P1-B：认证 / 证书 / 看门狗 / 健康 / 审计 / 历史导出 */
     async changePassword(oldPassword, newPassword){
       const data = await this.request('POST', '/auth/password', { old_password: oldPassword, new_password: newPassword });
-      /* 改密成功后后端轮换 api_token，旧 token 立即失效：前端必须立刻换上返回的新 token */
-      if(data && data.token) writeToken(data.token);
+      /* 改密成功后后端轮换 api_token 并撤销全部旧会话；会话模式已通过 Set-Cookie 重签当前会话，
+         whoami/改密响应会带回新的 CSRF Token（仅存内存）。 */
+      if(data && data.csrf_token) setCsrfToken(data.csrf_token);
       return data;
     },
     getCertificates(){ return this.request('GET', '/certificates'); },
@@ -502,7 +519,7 @@
     },
     getLogArchives(){ return this.request('GET', '/diagnostics/logs/archives'); },
     getAuditLogs(params){ return this.request('GET', '/audit/logs' + query(params || {})); },
-    /* 诊断日志实时流 WS /api/diagnostics/logs（bearer.<token> 子协议，服务端主动推送日志行） */
+    /* 诊断日志实时流 WS /api/diagnostics/logs（同源 HttpOnly 会话 Cookie + 服务端 Origin 校验） */
     connectLogStream(handlers){
       handlers = handlers || {};
       const controller = { closed: false, ws: null, timer: 0, attempts: 0 };
@@ -515,10 +532,10 @@
       }
       function open(){
         if(controller.closed) return;
-        const token = readToken();
-        if(!token){ if(typeof handlers.onError === 'function') handlers.onError(new GwApiError(401, { code:8000, message:'未登录，无法连接日志流' })); return; }
+        if(!state.authorized){ if(typeof handlers.onError === 'function') handlers.onError(new GwApiError(401, { code:8000, message:'未登录，无法连接日志流' })); return; }
         let ws;
-        try{ ws = new WebSocket(urlOf(), ['bearer.' + token]); }catch(e){ schedule(); return; }
+        /* 浏览器 WebSocket 自动携带同源 HttpOnly 会话 Cookie（服务端校验 Origin） */
+        try{ ws = new WebSocket(urlOf()); }catch(e){ schedule(); return; }
         controller.ws = ws;
         ws.onopen = () => { if(controller.ws !== ws) return; controller.attempts = 0; if(typeof handlers.onStatus === 'function') handlers.onStatus('open'); };
         ws.onmessage = ev => { if(controller.ws !== ws) return; if(typeof handlers.onLine === 'function' && typeof ev.data === 'string') handlers.onLine(ev.data); };
@@ -532,8 +549,8 @@
       }
       function schedule(){
         if(controller.closed || controller.timer) return;
-        /* 已退出 / 凭证被清空时不再重连，避免无意义握手循环 */
-        if(!readToken()) return;
+        /* 已退出 / 会话失效时不再重连，避免无意义握手循环 */
+        if(!state.authorized) return;
         const delay = Math.min(15000, 1000 * Math.pow(2, controller.attempts++));
         if(typeof handlers.onStatus === 'function') handlers.onStatus('reconnecting', delay);
         controller.timer = setTimeout(() => { controller.timer = 0; open(); }, delay);
@@ -1000,7 +1017,7 @@
     function scheduleReconnect(){
       if(closed) return;
       /* 未登录 / 已退出时不再重连；HTTP 401 会由登录层接管 */
-      if(!readToken()) return;
+      if(!state.authorized) return;
       if(reconnectTimer) clearTimeout(reconnectTimer);
       const delay = Math.min(30000, 1000 * Math.pow(2, attempts++));
       if(typeof handlers.onStatus === 'function') handlers.onStatus('reconnecting', delay);
@@ -1013,16 +1030,15 @@
         if(typeof handlers.onError === 'function') handlers.onError(new Error('live WebSocket 需要 http(s) 部署'));
         return;
       }
-      // 浏览器 WebSocket 不能自定义 Header：按后端约定用 Sec-WebSocket-Protocol 子协议携带 token
-      const wsToken = readToken();
-      if(!wsToken){
+      /* 浏览器 WebSocket 自动携带同源 HttpOnly 会话 Cookie（服务端校验 Origin，防 CSWSH） */
+      if(!state.authorized){
         if(typeof handlers.onError === 'function') handlers.onError(new GwApiError(401, { code:8000, message:'未登录，无法建立实时连接' }));
         return;
       }
       try{ url = liveWsUrl(); }catch(err){ if(typeof handlers.onError === 'function') handlers.onError(err); return; }
       if(typeof handlers.onStatus === 'function') handlers.onStatus('connecting');
       let sock;
-      try{ sock = new WebSocket(url, ['bearer.' + wsToken]); }catch(err){ scheduleReconnect(); return; }
+      try{ sock = new WebSocket(url); }catch(err){ scheduleReconnect(); return; }
       ws = sock;
       sock.onopen = () => {
         if(ws !== sock) return;

@@ -77,32 +77,71 @@ async fn auth_login_and_whoami() {
     let state = mock_app_state();
     let app = gateway_api::web::build_router(state);
 
-    // 默认凭据（password_hash 为空且 allow_default_token=true）
-    let (status, body) = call(
-        &app,
-        req(
+    // 默认凭据（password_hash 为空且 allow_default_token=true）：
+    // 浏览器登录签发 HttpOnly 会话 Cookie，响应体不再返回长期主 token。
+    let resp = app
+        .clone()
+        .oneshot(req(
             "POST",
             "/api/auth/login",
             Some(serde_json::json!({"username": "admin", "password": "admin"})),
             None,
-        ),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "默认凭据应可登录: {}", body);
-    assert_eq!(body["token"], TOKEN);
+        ))
+        .await
+        .expect("login call");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let set_cookie = resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    assert!(set_cookie.contains("gw_session="), "cookie={set_cookie}");
+    assert!(set_cookie.contains("HttpOnly"), "cookie={set_cookie}");
+    assert!(set_cookie.contains("SameSite=Lax"), "cookie={set_cookie}");
+    assert!(set_cookie.contains("Path=/"), "cookie={set_cookie}");
+    assert!(!set_cookie.contains("Secure"), "回环明文不应强制 Secure");
+    let cookie_pair = set_cookie.split(';').next().unwrap_or("").to_string();
+    let bytes = axum::body::to_bytes(resp.into_body(), 1_000_000)
+        .await
+        .expect("body");
+    let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(body["username"], "admin");
+    assert!(body["token"].is_null(), "默认登录不得返回主 token: {body}");
+    assert!(body["using_default_password"].as_bool().unwrap_or(false));
+    let csrf = body["csrf_token"].as_str().expect("csrf").to_string();
 
     // whoami 即使在 allow_anon_read=true 下也必须鉴权
     let (status, body) = call(&app, req("GET", "/api/auth/whoami", None, None)).await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
     assert_eq!(body["code"], 8000);
 
+    // 仅携带 Cookie 会话：whoami 识别为 session 并返回同一 CSRF Token
+    let who_req = Request::builder()
+        .method("GET")
+        .uri("/api/auth/whoami")
+        .header(header::COOKIE, &cookie_pair)
+        .body(Body::empty())
+        .expect("who req");
+    let resp = app.clone().oneshot(who_req).await.expect("who call");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let bytes = axum::body::to_bytes(resp.into_body(), 1_000_000)
+        .await
+        .expect("body");
+    let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    assert_eq!(body["data"]["username"], "admin");
+    assert_eq!(body["data"]["credential"], "session");
+    assert_eq!(body["data"]["scopes"][0], "*");
+    assert_eq!(body["data"]["csrf_token"], csrf.as_str());
+    assert_eq!(body["data"]["using_default_password"], true);
+
+    // 主 token 路径保持不变（自动化/脚本）：whoami 返回 primary
     let (status, body) = call(&app, req("GET", "/api/auth/whoami", None, Some(TOKEN))).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["data"]["username"], "admin");
-    // 主 token 的能力声明：管理员 = credential=primary + scopes=["*"]
     assert_eq!(body["data"]["credential"], "primary");
     assert_eq!(body["data"]["scopes"][0], "*");
-    // 仍是默认密码，前端应提示改密
+    assert!(body["data"]["csrf_token"].is_null());
     assert_eq!(body["data"]["using_default_password"], true);
 }
 
@@ -184,7 +223,7 @@ async fn auth_change_password_validates_and_rotates_token() {
         &app,
         req(
             "POST",
-            "/api/auth/login",
+            "/api/auth/login?token=1",
             Some(serde_json::json!({"username": "admin", "password": "newpass123"})),
             None,
         ),
@@ -193,6 +232,138 @@ async fn auth_change_password_validates_and_rotates_token() {
     assert_eq!(status, StatusCode::OK, "{}", body);
     let rotated = body["token"].as_str().expect("token");
     assert_ne!(rotated, TOKEN, "改密后 token 必须轮换");
+}
+
+/// Cookie 会话完整链路：登录 → whoami → 写请求 CSRF/Origin 校验 → 登出吊销 → 改密重签。
+#[tokio::test]
+async fn auth_session_requires_csrf_origin_and_supports_logout() {
+    let state = mock_app_state();
+    let app = gateway_api::web::build_router(state);
+
+    // 登录拿 Cookie + CSRF
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::HOST, "127.0.0.1:8080")
+                .header(header::ORIGIN, "http://evil.example")
+                .body(Body::from(
+                    serde_json::json!({"username": "admin", "password": "admin"}).to_string(),
+                ))
+                .expect("req"),
+        )
+        .await
+        .expect("call");
+    assert_eq!(resp.status(), StatusCode::FORBIDDEN, "跨站登录必须拒绝");
+
+    let resp = app
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/auth/login")
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(header::HOST, "127.0.0.1:8080")
+                .header(header::ORIGIN, "http://127.0.0.1:8080")
+                .body(Body::from(
+                    serde_json::json!({"username": "admin", "password": "admin"}).to_string(),
+                ))
+                .expect("req"),
+        )
+        .await
+        .expect("call");
+    assert_eq!(resp.status(), StatusCode::OK);
+    let set_cookie = resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("")
+        .to_string();
+    let cookie_pair = set_cookie.split(';').next().unwrap_or("").to_string();
+    let bytes = axum::body::to_bytes(resp.into_body(), 1_000_000)
+        .await
+        .expect("body");
+    let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+    let csrf = body["csrf_token"].as_str().expect("csrf").to_string();
+
+    let write_req = |csrf_hdr: Option<&str>, origin: Option<&str>| {
+        let mut b = Request::builder()
+            .method("POST")
+            .uri("/api/auth/password")
+            .header(header::CONTENT_TYPE, "application/json")
+            .header(header::HOST, "127.0.0.1:8080")
+            .header(header::COOKIE, &cookie_pair)
+            .body(Body::from(
+                serde_json::json!({"old_password": "admin", "new_password": "123"}).to_string(),
+            ))
+            .expect("req");
+        if let Some(c) = csrf_hdr {
+            b.headers_mut()
+                .insert("x-csrf-token", c.parse().expect("header"));
+        }
+        if let Some(o) = origin {
+            b.headers_mut()
+                .insert(header::ORIGIN, o.parse().expect("header"));
+        }
+        b
+    };
+
+    // 无 CSRF Token → 403/8006
+    let (status, body) = call(&app, write_req(None, Some("http://127.0.0.1:8080"))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["code"], 8006);
+    // 错误 CSRF → 403/8006
+    let (status, body) = call(
+        &app,
+        write_req(Some("wrong"), Some("http://127.0.0.1:8080")),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["code"], 8006);
+    // 正确 CSRF 但跨站 Origin → 403/8007
+    let (status, body) = call(&app, write_req(Some(&csrf), Some("http://evil.example"))).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{body}");
+    assert_eq!(body["code"], 8007);
+    // 正确 CSRF + 同源 Origin → 通过中间件，进入 handler 后因新密码过短返回 400
+    let (status, body) = call(&app, write_req(Some(&csrf), Some("http://127.0.0.1:8080"))).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["code"], 4000);
+
+    // 登出：204 + 清 Cookie；会话立即失效（旧 Cookie 重放 401）
+    let logout = Request::builder()
+        .method("POST")
+        .uri("/api/auth/logout")
+        .header(header::HOST, "127.0.0.1:8080")
+        .header(header::ORIGIN, "http://127.0.0.1:8080")
+        .header(header::COOKIE, &cookie_pair)
+        .body(Body::empty())
+        .expect("logout req");
+    let resp = app.clone().oneshot(logout).await.expect("logout");
+    assert_eq!(resp.status(), StatusCode::NO_CONTENT);
+    let clear = resp
+        .headers()
+        .get(header::SET_COOKIE)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or("");
+    assert!(clear.contains("Max-Age=0"), "cookie={clear}");
+    let (status, body) = call(
+        &app,
+        Request::builder()
+            .method("GET")
+            .uri("/api/auth/whoami")
+            .header(header::COOKIE, &cookie_pair)
+            .body(Body::empty())
+            .expect("req"),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::UNAUTHORIZED,
+        "登出后会话必须失效: {body}"
+    );
 }
 
 // ===== history / templates =====

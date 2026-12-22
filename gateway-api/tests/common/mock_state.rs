@@ -690,6 +690,7 @@ fn build_mock_state_with_devices(
         },
         web,
         rate_limiter: Arc::new(gateway_api::web::middleware::RateLimiter::default()),
+        sessions: gateway_api::web::session::SessionStore::new(),
     })
 }
 

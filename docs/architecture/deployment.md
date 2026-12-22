@@ -190,10 +190,23 @@ nginx 同机反代示例：
 ```nginx
 location / {
     proxy_pass http://127.0.0.1:8080;
-    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
     proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;   # HTTPS 反代时：让网关给会话 Cookie 加 Secure
+    proxy_http_version 1.1;
+    proxy_set_header Upgrade $http_upgrade;       # WebSocket（/api/realtime、/api/diagnostics/logs）
+    proxy_set_header Connection "upgrade";
+    proxy_read_timeout 3600s;
 }
 ```
+
+> 安全响应头（CSP / `X-Content-Type-Options: nosniff` / `X-Frame-Options: DENY` /
+> `Referrer-Policy: no-referrer` / COOP / CORP）由网关统一注入，反代无需重复设置（重复也
+> 不会冲突）；`Strict-Transport-Security` 只在 HTTPS 反代层下发（网关本身仍是明文 HTTP）。
+> 浏览器使用 HttpOnly 会话 Cookie（`gw_session`，`SameSite=Lax; Path=/`）与 CSRF Token；
+> 若反代未传 `X-Forwarded-Proto: https`，Cookie 不会带 `Secure` 属性——生产 HTTPS 部署请
+> 务必补上该头（或直接依赖 TLS 终止层连接回环网关）。脚本/Prometheus 抓取仍可用
+> `Authorization: Bearer <web.api_token>`。
 
 ---
 

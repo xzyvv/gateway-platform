@@ -41,7 +41,8 @@ cargo run --release -p gatewayd
 - 默认读取当前目录的 `config.json`（可用 `GATEWAY_CONFIG_PATH` 覆盖；仓库根与 `gateway-core/` 各带一份开发配置）。
 - 监听地址由 `config.json` 的 `web.listen_addr` 决定，内置默认 `127.0.0.1:8080`（仅本机可访问）。
 - 改为 `0.0.0.0:8080` 开放 LAN 前，**必须同时设置 `web.password_hash`**，否则触发 fail-closed，网关拒绝启动。
-- `web.api_token` 留空时启动会自动生成（不打印明文）；可通过 `POST /api/auth/login` 使用配置账号登录换取 token。
+- `web.api_token` 留空时启动会自动生成（不打印明文）；浏览器通过 `POST /api/auth/login` 登录后获得 HttpOnly 会话 Cookie，
+  脚本/集成客户端可用 `Authorization: Bearer <web.api_token>` 或登录时显式 `?token=1` 获取主 token。
   `web.password_hash` 为空且 `allow_default_token=true` 时，默认调试账号为 `admin` / `admin`。
 
 ### 2. 打开前端工作台
@@ -52,11 +53,12 @@ cargo run --release -p gatewayd
   找不到入口（`index.html` 或 `workbench-ui.html`）时回退到内置兜底页 `builtin_ui.html`。
 - 启动 gatewayd 后打开 `http://<web.listen_addr>/`（默认 `http://127.0.0.1:8080/`，以 `config.json` 为准）。
 - 默认 `?api=mock` 为本地演示模式（不发起网络请求，可直接打开 `gateway-web/workbench-ui.html` 离线浏览）。
-- URL 加 `?api=live`（或设置 `localStorage.gwApiMode='live'`）进入真实后端模式并登录；登录 token 存于
-  `localStorage.gateway_api_token`，请求自动携带 `Authorization: Bearer <token>`。
-- live 模式支持登录 / whoami / 登出、配置/设备/点位/模板管理、写点位、总线暂停/恢复、历史查询、实时日志与
-  WebSocket 鉴权；详细字段映射与能力矩阵见 [`docs/frontend-integration.md`](docs/frontend-integration.md)
-  与 [`docs/architecture/frontend.md`](docs/architecture/frontend.md)。
+- URL 加 `?api=live`（或设置 `localStorage.gwApiMode='live'`）进入真实后端模式并登录；登录后使用
+  HttpOnly 会话 Cookie（`gw_session`，JS 不可读）与内存 CSRF Token（写请求 `X-CSRF-Token`），
+  `localStorage` 不再保存 token（启动时自动清理遗留的 `gateway_api_token`）；遥测/脚本仍可用 Bearer 主 token。
+- live 模式支持登录 / whoami / 登出（服务端吊销会话）、配置/设备/点位/模板管理、写点位、总线暂停/恢复、历史查询、实时日志与
+  WebSocket 同源 Cookie + Origin 鉴权；网关统一注入 CSP / nosniff / X-Frame-Options 等安全响应头。详细字段映射与能力矩阵见
+  [`docs/frontend-integration.md`](docs/frontend-integration.md) 与 [`docs/architecture/frontend.md`](docs/architecture/frontend.md)。
 
 ## 测试
 

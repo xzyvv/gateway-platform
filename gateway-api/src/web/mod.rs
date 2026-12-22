@@ -18,6 +18,7 @@ pub mod heal;
 pub mod middleware;
 pub mod outbox_stats;
 pub(crate) mod services;
+pub mod session;
 pub mod traits;
 pub mod types;
 pub mod uptime;
@@ -80,11 +81,13 @@ fn build_cors_layer(origins: &Option<Vec<String>>) -> CorsLayer {
 
 /// 嵌入式调试控制台 HTML 响应（fallback 用）
 fn embedded_html_response() -> axum::response::Response {
-    (
+    let res = (
         [(axum::http::header::CONTENT_TYPE, "text/html; charset=utf-8")],
         WEB_UI_HTML,
     )
-        .into_response()
+        .into_response();
+    // 标记为嵌入兜底页：安全头中间件据此使用“无脚本 + 允许内联 style”的 CSP
+    middleware::mark_embedded_ui(res)
 }
 
 use api::{health_live, health_ready};
@@ -255,6 +258,9 @@ pub fn build_router(state: Arc<AppState>) -> Router {
         // 请求 ID 放在最外层：限速拒绝、鉴权失败、panic 兜底响应也带 trace ID。
         // 用户报障时只需提供一个 ID，即可在日志里定位到具体请求与耗时。
         .layer(axum::middleware::from_fn(request_id))
+        // 安全响应头（CSP / nosniff / X-Frame-Options / Referrer-Policy 等）放在最外层，
+        // 确保静态资源、SPA fallback、嵌入兜底页、API 与错误/限流响应都带齐。
+        .layer(axum::middleware::from_fn(middleware::security_headers))
         .with_state(state);
 
     app

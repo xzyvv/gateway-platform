@@ -31,13 +31,13 @@
 
 ### 登录与请求通道
 
-- `POST /api/auth/login` 豁免信封，返回裸 `{"token":"..."}`；token 存 `localStorage['gateway_api_token']`。
-- 其余请求带 `Authorization: Bearer <token>`；统一解包 `{code:0,message,data}`，`code!==0` 或非 2xx 抛 `GwApiError`（数字业务码 + 常见英文错误已映射为中文提示）。
-- 401 / 业务码 8000 触发 `gw:unauthorized` 事件，由内置登录层接管（不再跳转不存在的 `/login`）。
+- `POST /api/auth/login` 豁免信封，返回裸 `{"username":"...","csrf_token":"...","using_default_password":bool,"expires_in_secs":43200}`，并签发 `Set-Cookie: gw_session=<sid>; HttpOnly; SameSite=Lax; Path=/; Max-Age=43200`（经回环反代且 `X-Forwarded-Proto: https` 时自动加 `Secure`）。浏览器端**不再把任何 token 存入 `localStorage`**（启动时自动清除遗留的 `gateway_api_token`）。
+- 其余请求依赖同源 Cookie 会话（`credentials: 'same-origin'`），统一解包 `{code:0,message,data}`，`code!==0` 或非 2xx 抛 `GwApiError`（数字业务码 + 常见英文错误已映射为中文提示）。写请求额外携带内存中的 `X-CSRF-Token`（来自登录/`whoami` 响应）；跨站 `Origin/Referer` 或无/错 CSRF 返回 403（8006/8007）。
+- 401 / 业务码 8000 触发 `gw:unauthorized` 事件，由内置登录层接管（不再跳转不存在的 `/login`）；页面刷新后通过 `GET /api/auth/whoami`（自动带 Cookie）恢复登录态；退出登录调用 `POST /api/auth/logout` 吊销服务端会话并清 Cookie。
 - WebSocket：
-  - 实时数据 `/api/realtime`：`new WebSocket(url, ['bearer.' + token])`，推送原始 `DataPoint[]` 批次；
-  - 诊断日志 `/api/diagnostics/logs`：同一子协议，推送日志行文本。
-- 无 cookie 会话 / CSRF / ws-ticket；合并期不做 `If-Match` 乐观锁（后写覆盖），多端并发冲突登记为后续增强。
+  - 实时数据 `/api/realtime`：浏览器使用 `new WebSocket(url)`，同源自动携带 HttpOnly 会话 Cookie，服务端强制校验同源 `Origin`（防 CSWSH），推送原始 `DataPoint[]` 批次；
+  - 诊断日志 `/api/diagnostics/logs`：同一 Cookie + Origin 校验，推送日志行文本。
+- 脚本/自动化/集成客户端仍可使用 `Authorization: Bearer <web.api_token>`（登录时显式 `?token=1` 或 `X-Auth-Mode: token` 才会在响应中返回主 token）；WS 仍兼容 `Sec-WebSocket-Protocol: bearer.<token>` 子协议。无 ws-ticket；合并期不做 `If-Match` 乐观锁（后写覆盖），多端并发冲突登记为后续增强。
 
 ---
 
@@ -106,10 +106,10 @@
 | 停止调试 / 开始调试 | `POST /api/buses/:name/pause` / `resume`，`GET /api/buses/paused` | 「暂停全部总线 / 恢复被暂停总线」；状态栏徽标显示 `实时 · 已连接 · 暂停 n/m 条总线` |
 | 连接 / 断开按钮 | 无对应接口 | live 下禁用并提示「通道连接由网关采集引擎自动管理」 |
 | 立即校时 / NTP 配置 | `POST /api/ntp/sync`；`GET /api/config` → `POST /api/config/validate` → `POST /api/config` | 时间分组可编辑 `ntp.server / ntp.sync_interval`（周期分钟→秒），整包保存前二次确认并热重载；其他配置节原样保留 |
-| 修改密码 | `POST /api/auth/password {old_password,new_password}` | 用户与权限分组表单：新密码 6~64 位、两次确认；成功后自动写入后端返回的新 token（旧 token 立即失效），无需重新登录 |
+| 修改密码 | `POST /api/auth/password {old_password,new_password}` | 用户与权限分组表单：新密码 6~64 位、两次确认；成功后轮换 `api_token` 并撤销全部旧会话（主 token 客户端返回新 token；Cookie 会话由响应 `Set-Cookie` 重签当前会话并更新内存 CSRF Token），无需重新登录 |
 | 证书管理 | `GET /api/certificates`、`POST /api/certificates/upload`（PEM JSON）、`POST /api/certificates/renew` | 关于分组展示证书主题/到期/剩余天数/绑定用途；「上传替换证书」弹窗支持选择文件或粘贴 PEM（前后端均校验）；续期需二次确认 |
 | 看门狗 / 健康 / 磁盘趋势 | `GET /api/watchdog/services|events`、`POST /api/watchdog/services/:name/restart`、`GET /api/health/report`、`GET /api/health/disk/history` | 硬件资源分组展示健康状态/汇总/问题清单、服务列表（主进程重启按钮禁用并说明）、自愈事件、磁盘剩余空间采样；重启内部服务需确认 |
-| 日志归档下载 / 审计日志 | `GET /api/diagnostics/logs/download?date=&lines=`、`GET /api/audit/logs?action=&target=&source=&limit=` | 日志分组按日期下载归档（fetch + Bearer 转 blob，不把 token 放进 URL）；「查询审计日志」弹窗支持 action/target/source 子串过滤与 limit 提示（服务端上限 1000） |
+| 日志归档下载 / 审计日志 | `GET /api/diagnostics/logs/download?date=&lines=`、`GET /api/audit/logs?action=&target=&source=&limit=` | 日志分组按日期下载归档（fetch + 同源会话 Cookie 转 blob，不把 token 放进 URL）；「查询审计日志」弹窗支持 action/target/source 子串过滤与 limit 提示（服务端上限 1000） |
 | 报警配置 | `PUT /api/alarm-rules`、`GET /api/alarm-events?limit=`、`GET /api/alarm-events/active?limit=&level=`（规则读取统一走 `GET /api/config`） | 规则持久化在 `GatewayConfig.alarm_rules`；前端保存/删除/启停/复制/批量/恢复默认统一 `PUT /api/alarm-rules` 整表替换，后端校验并热更新规则引擎（gt/lt/out/change/offline + hold，阈值/变化率/离线）；live 触发状态与事件来自 `/api/alarm-events`，概览「当前告警」消费 `/api/alarm-events/active`（补全规则条件与设备/测点展示名，按级别与触发时间排序）；点位级 `alarm_high/alarm_low` 继续由 `PUT /api/points/:id` 维护 |
 | 北向配置 | `PUT /api/north/targets`、`PUT /api/north/presets`（读取统一走 `GET /api/config`） | 目标（含协议参数/发送参数/上送规则）与自定义场景预设持久化在 `north_targets / north_presets`；遵循「先落盘 + 单目标生效」：仅第一条启用的 MQTT 与第一条启用的 Webhook 目标映射到 `mqtt / webhook` 运行配置（MQTT 在线热重载，Webhook 需重启建立连接），其余目标仅保存不运行并在保存回执中说明；live 下页面读写全部可用 |
 | 后端调试工具 | `/api/protocol-tools/packet-editor/*`、`auto-detect/*`、`slave-scan`、`register-scan`（含 `/:id` 与 `/:id/suggestions`）、`packet-capture/*`、`simulator/*`、`iec104/ioa-read`、`/api/protocols`、`/api/point-fields`、`/api/protocols/:name/diag` | live 工具箱 7 个后端工具卡；总线占用类操作提示先暂停总线（报文发送内置暂停/恢复按钮），自动识别/寄存器扫描 start→轮询进度可中止，模拟器默认仅监听回环且可改寄存器，IEC104 未命中返回 null 不伪造 0 |
@@ -118,7 +118,7 @@
 | 质量规则（P3） | `GET/POST /api/quality/rules`、`PUT/DELETE /api/quality/rules/:id` | 侧边栏「质量规则」（两模式常显）：live 下为统计卡片 + 规则表（启用/停用/编辑/删除）+ 新建/编辑表单（range/rate/nan 条件、min/max 或 maxRate、resultQuality、enabled），保存后立即热重装处理管道并刷新列表；mock 下展示能力说明与「切换到实时模式」引导，不提供假保存 |
 | 访问控制（P3） | `GET/POST/PUT/DELETE /api/access/rate-rules`、`GET /api/access/rate-stats`、`GET /api/access/rate-logs?limit=` | 侧边栏「访问控制」（两模式常显）：live 下为统计卡片（总请求/限流/平均耗时/规则数）+ 限流规则表与表单（路径/方法/分钟小时限额/burst/启停）+ 访问日志页签（limit 100~500、关键字筛选、仅看 429），规则写后最长 3 秒生效，防自锁错误展示后端文案；mock 下展示能力说明与「切换到实时模式」引导，不提供假保存 |
 | 日志首屏 | `GET /api/diagnostics/logs/download?lines=300` | 纯文本 JSON 行，解析 `timestamp/level/target/fields.message` |
-| 日志实时流 | WS `/api/diagnostics/logs` | 子协议 `bearer.<token>`，实时追加；按 target/message 启发式归类页签 |
+| 日志实时流 | WS `/api/diagnostics/logs` | 同源 HttpOnly 会话 Cookie（服务端校验 Origin），实时追加；按 target/message 启发式归类页签 |
 | 系统信息 | `/api/version`、`/api/ntp/status`、`/api/diagnostics/gateway`、`/api/status`、`/api/diagnostics/logs/archives`、`/api/auth/whoami`、`/api/diagnostics/stats?period=day`、`/api/certificates`、`/api/watchdog/*`、`/api/health/report`、`/api/health/disk/history` | 系统配置页真实数据展示与写操作，同时作为概览 KPI/统计/健康数据源（缓存 5 秒） |
 
 ---
@@ -137,7 +137,7 @@
 | 系统配置 | 只读接口 + `POST /api/system/settings`（日志级别/保留天数/队列上限/NTP/Web 站点配置子集）+ `POST /api/ntp/sync` + `POST /api/auth/password` + 证书/看门狗/健康/归档下载/审计/整包 NTP 修改 | 不改 OS 网络；日志分组新增「系统参数（安全配置子集）」可编辑并保存（日志级别热重载、保留天数立即注入存储层、`web.allow_anon_read` 需主 token），队列上限与实时广播缓冲标注需重启；NTP 仍支持独立保存；改密、证书上传/续期、日志归档下载、看门狗内部服务重启、健康报告、审计查询均真实调用后端；导出系统信息导出后端只读快照 |
 | 质量规则 | `/api/quality/rules*` | live：列表/统计/启用停用/新建编辑删除（range/rate/nan）；mock：入口常显，页面展示能力说明与「切换到实时模式」引导，不提供假保存 |
 | 访问控制 | `/api/access/rate-rules*`、`rate-stats`、`rate-logs` | live：限流规则 CRUD + 统计 + 访问日志筛选；mock：入口常显，页面展示能力说明与「切换到实时模式」引导，不提供假保存 |
-| 用户权限（系统页分组） | `/api/auth/whoami` 单账号 + `/api/auth/password` | 展示当前登录身份与安全提示；提供修改密码表单（成功后自动切换轮换 token）；多用户/角色管理仍禁用并说明 |
+| 用户权限（系统页分组） | `/api/auth/whoami` 单账号 + `/api/auth/password` + `/api/auth/logout` | 展示当前登录身份与安全提示；提供修改密码表单（成功后后端重签当前会话并重连 WS）；退出登录调用服务端登出接口；多用户/角色管理仍禁用并说明 |
 
 ---
 
@@ -157,7 +157,7 @@
 `gateway-web/contracts/`（`openapi.v1.json`、`domain-model.v1.schema.json`、`ws-protocol.v1.schema.json`）为**冻结于 2026-12-16 的目标设计参考（camelCase、`/api/v1`、`If-Match`、`/api/v1/stream`、cookie+CSRF 假设）**，与当前合并实现并不一致：
 
 - 当前实际接口前缀为 `/api`（无 `/api/v1` 双轨）；
-- 鉴权为 Bearer token / WS `bearer.<token>` 子协议，无 cookie 会话 / CSRF / ws-ticket；
+- 浏览器鉴权已采用 HttpOnly 会话 Cookie（`gw_session`）+ CSRF（`X-CSRF-Token` + 同源 Origin）+ WS Origin 校验，并保留 Bearer token / WS `bearer.<token>` 子协议供脚本集成；仍无一次性 ws-ticket；
 - 响应为后端信封 `{code,message,data}`；字段为 snake_case；
 - 无 v1 目标契约的 `/alarm-rules` / `forward-targets` CRUD 与 `/system` 表单读写接口（实际能力以 `/api/*` 与 `api-surface.md` 为准）；
 - 历史为单点位 `/api/history`，实时 WS 推原始数组批次。
@@ -171,7 +171,7 @@
 - 默认模式（无 `?api=` 参数且未设置 `localStorage.gwApiMode`）= `mock`：不发起网络请求，可双击 `gateway-web/workbench-ui.html` 离线演示。
 - 切换 live：URL 加 `?api=live` 或控制台 `localStorage.gwApiMode='live'`；切回 mock：`?api=mock` 或 `localStorage.gwApiMode='mock'`。
 - `?reset=1` 清空本地快照回到演示数据；`?page=overview|template|forward|alarm|history|toolbox|system` 直达功能页。
-- live 模式登录失效时清 token 并回登录层；主动登出会清 token、派发 `gw:logout` 断开实时/日志 WS 并清空内存缓存与模型，随后整页刷新回登录页（避免共享终端残留已加载配置/实时数据）。
+- live 模式登录失效时清内存会话态并回登录层；主动登出会调用 `POST /api/auth/logout` 吊销服务端会话、派发 `gw:logout` 断开实时/日志 WS 并清空内存缓存与模型，随后整页刷新回登录页（避免共享终端残留已加载配置/实时数据）。
 
 ---
 

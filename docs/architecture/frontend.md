@@ -17,7 +17,7 @@
 |---|---|
 | `js/core.js` | `$ / $$ / escHtml / toast`、页面路由 `switchPage`、面板布局与拖拽 |
 | `js/api-client.js` | `GwApi`（请求/信封/错误/认证/WS）、`GwRepo`、`GwRealtime`、mock 数据映射 |
-| `js/login.js` | live 模式登录层（`POST /api/auth/login` → token → `gw:login` / `gw:unauthorized`） |
+| `js/login.js` | live 模式登录层（`POST /api/auth/login` 签发 HttpOnly 会话 Cookie + CSRF → `gw:login` / `gw:unauthorized`；刷新后以 `whoami` 恢复会话） |
 | `js/model.js` | 工作台全局数据模型（驱动/通道/设备/点位）与协议/地址工具 |
 | `js/runtime-log.js` | 运行态（连接/采集按钮、状态栏、日志追加/暂停/角标） |
 | `js/workbench.js`、`js/tree-ux.js`、`js/tree-alerts.js`、`js/order-ux.js` | 工作台树、点位表、配置校验、排序 / 选中与树级告警交互 |
@@ -44,9 +44,10 @@
 | `mock`（默认） | 无 `?api=` 且 `localStorage.gwApiMode` 未设置；双击 `workbench-ui.html` | 不发起网络请求；页面读写全局模型；`cfgSave/cfgLoad` 读写 `localStorage['gwcfg.v1']`；登录层隐藏；保留全部离线演示能力 |
 | `live` | `?api=live` 或 `localStorage.gwApiMode='live'` | 后端为唯一事实源；不读写 `gwcfg.v1` 业务配置；显示登录层；所有写操作走真实后端 API；缺失能力只读/禁用/隐藏并说明 |
 
-- `localStorage` 在 live 模式仅保存：`gateway_api_token`、`gwApiMode`、布局/密度/上次设备等 UI 偏好。
-- 登录：token 存 `localStorage['gateway_api_token']`，请求带 `Authorization: Bearer <token>`；WS 通过 `Sec-WebSocket-Protocol: bearer.<token>` 鉴权；401/业务码 8000 派发 `gw:unauthorized` 弹出登录层。
-- 响应：统一解包 `{code:0,message,data}`（登录端点豁免信封返回裸 `{token}`）；错误码与常见英文错误在 `api-client.js` 映射为中文提示。
+- `localStorage` 在 live 模式仅保存 `gwApiMode` 与布局/密度/上次设备等 UI 偏好；**不再保存任何 token**（脚本启动时清除遗留的 `gateway_api_token`）。
+- 登录：服务端签发 HttpOnly 会话 Cookie（`gw_session`，JS 不可读，同源请求自动携带）+ 内存 CSRF Token（写请求带 `X-CSRF-Token`）；WS 通过同源 Cookie 握手并由服务端强制校验 Origin；401/业务码 8000 派发 `gw:unauthorized` 弹出登录层；退出登录调用 `POST /api/auth/logout`。
+- 响应：统一解包 `{code:0,message,data}`（登录端点豁免信封返回裸 `{username, csrf_token, ...}`）；错误码与常见英文错误在 `api-client.js` 映射为中文提示。
+- 安全响应头：网关统一为 HTML/静态资源/API 附加 CSP（`script-src 'self'` 等）、`X-Content-Type-Options: nosniff`、`X-Frame-Options: DENY`、`Referrer-Policy: no-referrer`、COOP/CORP。
 
 ---
 

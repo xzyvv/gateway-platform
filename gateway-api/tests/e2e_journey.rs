@@ -120,7 +120,7 @@ async fn 交付冒烟_从探活到真实扫描全链路() {
         state.clone(),
         request(
             "POST",
-            "/api/auth/login",
+            "/api/auth/login?token=1",
             None,
             serde_json::json!({ "username": "admin", "password": "admin" }),
         ),

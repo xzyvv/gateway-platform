@@ -19,14 +19,14 @@
 - `code === 0` 表示成功，前端拦截器自动解包 `data`
 - 非 0 为业务错误，`message` 作为提示
 
-鉴权：请求头 `Authorization: Bearer <api_token>`，token 存于前端 `localStorage.gateway_api_token`。
+鉴权：浏览器控制台使用 HttpOnly 会话 Cookie（`gw_session`）+ CSRF（`X-CSRF-Token` + 同源 `Origin`），WS 使用同源 Cookie 并由服务端校验 `Origin`；脚本/集成客户端使用请求头 `Authorization: Bearer <api_token>` 或 `X-API-Token`（登录显式 `?token=1` / `X-Auth-Mode: token` 才返回主 token）。前端不再把 token 存入 `localStorage`。
 
 **路由分组**（`gateway-api/src/web/mod.rs` 的 `build_router`，下表顺序即源码 `merge` 顺序；每域自带鉴权分层）：
 
 | 子域（`api::*_routes`） | 鉴权 | 说明 |
 |---|---|---|
 | `health_routes`（内联） | 无 | `/health/live`、`/health/ready`，供 K8s / 负载均衡探测 |
-| `auth_routes` | 分层 | `POST /api/auth/login` 无鉴权；`whoami` / 改密始终需 token |
+| `auth_routes` | 分层 | `POST /api/auth/login` / `logout` 无鉴权（logout 自带 Origin 校验）；`whoami` / 改密始终需鉴权（主 token 或 Cookie 会话；会话写请求需 CSRF） |
 | `system_routes` | 分层 | 读：`allow_anon_read=false` 时需 token；写：始终需 token（状态 / 版本 / 指标 / 健康报告 / NTP / 服务与证书 / 连通检测） |
 | `audit_routes` | 读层 | 审计日志查询 |
 | `history_routes` | 读层 | 历史数据查询与 CSV 导出（带截断标记响应头） |
@@ -46,8 +46,9 @@
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
-| POST | `/api/auth/login` | 用户名密码登录，返回 token |
-| POST | `/api/auth/password` | 修改密码 |
+| POST | `/api/auth/login` | 用户名密码登录：签发 HttpOnly 会话 Cookie 与 CSRF Token（`?token=1` 时附带返回主 token） |
+| POST | `/api/auth/logout` | 销毁服务端会话并清除 Cookie（幂等） |
+| POST | `/api/auth/password` | 修改密码（轮换 api_token，撤销全部旧会话） |
 | GET | `/api/config` | 获取完整配置 |
 | POST | `/api/config` | 保存配置（热加载） |
 | GET | `/api/status` | 网关运行状态 |

@@ -98,6 +98,8 @@ async function testApiClient() {
     setItem: (k, v) => storage.set(k, String(v)),
     removeItem: (k) => storage.delete(k),
   };
+  /* 模拟旧版本遗留的主 token：脚本加载时必须无条件清除 */
+  storage.set('gateway_api_token', 'legacy-token');
   class FakeWebSocket {
     constructor(url, protocols) {
       this.url = url;
@@ -143,25 +145,43 @@ async function testApiClient() {
   const GwRealtime = sandbox.GwRealtime;
   assert.ok(GwApi && GwRealtime, 'api-client 未导出 GwApi/GwRealtime');
   assert.equal(GwApi.mode, 'live');
+  assert.equal(localStorage.getItem('gateway_api_token'), null, '启动时应清除遗留 localStorage token');
 
   let lastFetch = null;
-  await checkAsync('api-client：登录保存 token，请求自动带 Bearer', async () => {
+  async function loginSession(csrf) {
     sandbox.fetch = async (url, init) => {
       lastFetch = { url, init };
-      return jsonResponse(200, { token: 'tok-1' });
+      return jsonResponse(200, { username: 'admin', csrf_token: csrf || 'csrf-1', using_default_password: true, expires_in_secs: 43200 });
     };
-    await GwApi.login('admin', 'secret');
-    assert.equal(localStorage.getItem('gateway_api_token'), 'tok-1');
-    assert.deepEqual(JSON.parse(lastFetch.init.body), { username: 'admin', password: 'secret' });
+    return GwApi.login('admin', 'secret');
+  }
 
+  await checkAsync('api-client：登录仅保存内存会话/CSRF，不写 localStorage、不依赖响应 token', async () => {
+    const data = await loginSession('csrf-1');
+    assert.equal(localStorage.getItem('gateway_api_token'), null);
+    assert.equal(GwApi.isAuthenticated, true);
+    assert.equal(GwApi.csrfToken, 'csrf-1');
+    assert.equal(data.username, 'admin');
+    assert.deepEqual(JSON.parse(lastFetch.init.body), { username: 'admin', password: 'secret' });
+    assert.equal(lastFetch.init.credentials, 'same-origin');
+  });
+
+  await checkAsync('api-client：请求不再带 Authorization，写请求附带 X-CSRF-Token', async () => {
     sandbox.fetch = async (url, init) => {
       lastFetch = { url, init };
       return jsonResponse(200, { code: 0, message: 'success', data: { revision: 7, buses: [] } });
     };
     const cfg = await GwApi.getConfig();
-    assert.equal(lastFetch.init.headers.Authorization, 'Bearer tok-1');
+    assert.equal(lastFetch.init.headers.Authorization, undefined, '不应再发送 Bearer 主 token');
+    assert.equal(lastFetch.init.headers['X-CSRF-Token'], undefined, 'GET 不应附带 CSRF Token');
+    assert.equal(lastFetch.init.credentials, 'same-origin');
     assert.equal(cfg.revision, 7);
     assert.equal(GwApi.revision, 7);
+
+    await GwApi.saveConfig({ buses: [], points: [] });
+    assert.equal(lastFetch.init.method, 'POST');
+    assert.equal(lastFetch.init.headers['X-CSRF-Token'], 'csrf-1');
+    assert.equal(lastFetch.init.headers.Authorization, undefined);
   });
 
   await checkAsync('api-client：validateConfig 只发送 config 字段', async () => {
@@ -187,41 +207,46 @@ async function testApiClient() {
     });
   });
 
-  await checkAsync('api-client：401 清除 token 并派发 gw:unauthorized（JSON / 文本 / 下载）', async () => {
+  await checkAsync('api-client：401 清空内存会话并派发 gw:unauthorized（JSON / 文本 / 下载）', async () => {
+    sandbox.fetch = async () => jsonResponse(401, { code: 8000, message: 'invalid api token' });
+    await loginSession('csrf-exp');
     et.events.length = 0;
-    GwApi.setToken('tok-exp');
     sandbox.fetch = async () => jsonResponse(401, { code: 8000, message: 'invalid api token' });
     await assert.rejects(() => GwApi.getConfig(), (e) => e.status === 401);
-    assert.equal(GwApi.token, '');
+    assert.equal(GwApi.isAuthenticated, false);
+    assert.equal(GwApi.csrfToken, '');
     assert.equal(et.events.filter((e) => e.type === 'gw:unauthorized').length, 1);
 
+    await loginSession('csrf-text');
     et.events.length = 0;
-    GwApi.setToken('tok-text');
     sandbox.fetch = async () => jsonResponse(401, { code: 8000, message: 'invalid api token' });
     await assert.rejects(() => GwApi.getLogTail(10));
-    assert.equal(GwApi.token, '');
+    assert.equal(GwApi.isAuthenticated, false);
+    assert.equal(GwApi.csrfToken, '');
     assert.equal(et.events.filter((e) => e.type === 'gw:unauthorized').length, 1);
 
+    await loginSession('csrf-blob');
     et.events.length = 0;
-    GwApi.setToken('tok-blob');
     sandbox.fetch = async () => ({ status: 401, ok: false, json: async () => ({}), text: async () => '', headers: { forEach() {} } });
     await assert.rejects(() => GwApi.exportHistoryCsv({ point_id: 'p' }));
-    assert.equal(GwApi.token, '');
+    assert.equal(GwApi.isAuthenticated, false);
+    assert.equal(GwApi.csrfToken, '');
     assert.equal(et.events.filter((e) => e.type === 'gw:unauthorized').length, 1);
   });
 
   await checkAsync('api-client：登录接口 401 不清理已有会话也不派发 unauthorized', async () => {
+    await loginSession('csrf-keep');
     et.events.length = 0;
-    GwApi.setToken('keep-me');
     sandbox.fetch = async () => jsonResponse(401, { code: 8001, message: 'invalid credentials' });
     await assert.rejects(() => GwApi.login('admin', 'bad'));
-    assert.equal(GwApi.token, 'keep-me');
+    assert.equal(GwApi.isAuthenticated, true);
+    assert.equal(GwApi.csrfToken, 'csrf-keep');
     assert.equal(et.events.filter((e) => e.type === 'gw:unauthorized').length, 0);
   });
 
-  await checkAsync('api-client：live WS 使用 bearer.<token> 子协议，重连后恢复心跳定时器', async () => {
+  await checkAsync('api-client：live WS 使用同源 Cookie 握手（无 bearer 子协议），重连后恢复心跳定时器', async () => {
     FakeWebSocket.instances = [];
-    GwApi.setToken('tok-ws');
+    await loginSession('csrf-ws');
     const statuses = [];
     const ctl = GwRealtime.connect({
       onStatus: (s) => statuses.push(s),
@@ -230,7 +255,7 @@ async function testApiClient() {
     }, { topics: ['point'] });
     const ws1 = FakeWebSocket.instances[0];
     assert.ok(ws1, '未创建 WS');
-    assert.deepEqual(Array.from(ws1.protocols), ['bearer.tok-ws']);
+    assert.ok(!ws1.protocols || ws1.protocols.length === 0, 'Cookie 会话不得再拼 bearer.<token> 子协议');
     assert.equal(timers.intervals().length, 0, 'WS 打开前不应建立心跳定时器');
     ws1.readyState = 1;
     ws1.onopen();
@@ -242,7 +267,7 @@ async function testApiClient() {
     assert.equal(timers.runTimeouts(), 1, '应安排一次重连');
     const ws2 = FakeWebSocket.instances[1];
     assert.ok(ws2, '未重连创建 WS');
-    assert.deepEqual(Array.from(ws2.protocols), ['bearer.tok-ws']);
+    assert.ok(!ws2.protocols || ws2.protocols.length === 0);
     ws2.readyState = 1;
     ws2.onopen();
     assert.ok(timers.intervals().some((t) => t.ms === 20000), '重连成功后心跳必须恢复（原缺陷：只建一次）');
@@ -250,6 +275,32 @@ async function testApiClient() {
     assert.ok(timers.intervals().some((t) => t.ms === 5000), 'hello 更新心跳周期后应重建定时器');
     ctl.close();
     assert.equal(timers.intervals().length, 0, '关闭后不应残留心跳定时器');
+  });
+
+  await checkAsync('api-client：诊断日志 WS 使用同源 Cookie（无 bearer 子协议）', async () => {
+    FakeWebSocket.instances = [];
+    await loginSession('csrf-log');
+    const errs = [];
+    const ctl = GwApi.connectLogStream({ onError: (e) => errs.push(e) });
+    assert.equal(errs.length, 0, '已登录时不应报未登录');
+    const ws = FakeWebSocket.instances[0];
+    assert.ok(ws, '未创建日志 WS');
+    assert.ok(!ws.protocols || ws.protocols.length === 0, '日志流不应再拼 bearer.<token> 子协议');
+    ctl.close();
+  });
+
+  await checkAsync('api-client：会话失效后不再自动重连 WS / 日志流', async () => {
+    FakeWebSocket.instances = [];
+    sandbox.fetch = async () => jsonResponse(401, { code: 8000, message: 'invalid api token' });
+    await assert.rejects(() => GwApi.whoami(), (e) => e.status === 401);
+    const ctl = GwRealtime.connect({ onStatus() {}, onError() {}, onBatch() {} }, { topics: ['point'] });
+    assert.equal(FakeWebSocket.instances.length, 0, '未认证状态不应建立实时 WS');
+    ctl.close();
+    const errs = [];
+    const logCtl = GwApi.connectLogStream({ onError: (e) => errs.push(e) });
+    assert.equal(FakeWebSocket.instances.length, 0, '未认证状态不应建立日志 WS');
+    assert.ok(errs.length >= 1, '未认证应回调 onError');
+    logCtl.close();
   });
 }
 
@@ -282,10 +333,14 @@ async function testLoginLogout() {
   let reloads = 0;
   let domReady = null;
   const GwApiMock = {
-    mode: 'live', token: 'tok-login', logoutCalls: 0,
-    async logout() { this.logoutCalls++; this.token = ''; return { ok: true }; },
-    async login() { this.token = 'new'; return { token: 'new' }; },
-    async whoami() { return { username: 'admin' }; },
+    mode: 'live', logoutCalls: 0, whoamiCalls: 0, whoamiFails: true,
+    async logout() { this.logoutCalls++; return { ok: true }; },
+    async login() { return { username: 'admin', csrf_token: 'csrf' }; },
+    async whoami() {
+      this.whoamiCalls++;
+      if (this.whoamiFails) { const e = new Error('401'); e.status = 401; throw e; }
+      return { username: 'admin', csrf_token: 'csrf' };
+    },
   };
   const sandbox = {
     console,
@@ -308,24 +363,56 @@ async function testLoginLogout() {
   const GwAuth = sandbox.GwAuth;
   assert.ok(GwAuth, 'login.js 未导出 GwAuth');
 
-  await checkAsync('login：退出登录清 token、派发 gw:logout、写退出提示并整页刷新', async () => {
+  await checkAsync('login：退出登录调用服务端登出、派发 gw:logout、写退出提示并整页刷新', async () => {
     et.events.length = 0;
     await GwAuth.logout();
     assert.equal(GwApiMock.logoutCalls, 1);
-    assert.equal(GwApiMock.token, '');
     assert.equal(et.events.filter((e) => e.type === 'gw:logout').length, 1);
     assert.equal(sessionStorage.getItem('gwLogoutNotice'), '已退出登录，请重新登录');
     assert.equal(reloads, 1, '退出后应刷新页面清除内存/DOM 与旧连接');
     assert.equal(els.get('btnLogout').disabled, true);
   });
 
-  await checkAsync('login：刷新后无 token 显示退出提示并消费提示标记', async () => {
+  await checkAsync('login：刷新后 whoami 失败（无会话）显示登录层并消费退出提示', async () => {
     assert.equal(typeof domReady, 'function');
     domReady();
-    await Promise.resolve(); await Promise.resolve();
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    assert.equal(GwApiMock.whoamiCalls, 1, '启动应通过 whoami 探测 HttpOnly 会话');
     assert.equal(els.get('loginMask').hidden, false);
     assert.equal(els.get('loginSub').textContent, '已退出登录，请重新登录');
     assert.equal(sessionStorage.getItem('gwLogoutNotice'), null);
+  });
+
+  await checkAsync('login：刷新后 whoami 成功（Cookie 会话有效）直接进入工作台并派发 gw:login', async () => {
+    const et2 = makeEventTarget();
+    let ready2 = null;
+    const els2 = new Map();
+    ['loginMask', 'loginForm', 'loginUser', 'loginPass', 'loginErr', 'loginBtn', 'loginSub', 'btnLogout']
+      .forEach((id) => els2.set(id, makeEl(id)));
+    const api2 = { mode: 'live', whoamiCalls: 0, async whoami() { this.whoamiCalls++; return { username: 'admin', csrf_token: 'c' }; } };
+    const sandbox2 = {
+      console,
+      CustomEvent: FakeCustomEvent,
+      sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      setTimeout: () => 0,
+      document: {
+        readyState: 'loading',
+        getElementById: (id) => els2.get(id) || null,
+        addEventListener(type, fn) { if (type === 'DOMContentLoaded') ready2 = fn; },
+      },
+      location: { reload() {} },
+      addEventListener: et2.addEventListener,
+      dispatchEvent: et2.dispatchEvent,
+      GwApi: api2,
+    };
+    sandbox2.window = sandbox2;
+    const ctx2 = vm.createContext(sandbox2);
+    vm.runInContext(read('login.js'), ctx2, { filename: 'login.js#boot-success' });
+    ready2();
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    assert.equal(api2.whoamiCalls, 1, '刷新后必须依赖 Cookie 会话调用 whoami');
+    assert.equal(et2.events.filter((e) => e.type === 'gw:login').length, 1, 'whoami 成功应派发 gw:login');
+    assert.equal(els2.get('btnLogout').hidden, false, '登录后应显示退出登录按钮');
   });
 }
 

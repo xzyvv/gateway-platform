@@ -1,13 +1,16 @@
-//! 鉴权中间件：token 提取 / 恒定时间比对 / 主 token 鉴权 / 匿名只读放行。
+//! 鉴权中间件：token 提取 / 恒定时间比对 / 主 token 鉴权 / Cookie 会话鉴权 /
+//! CSRF 与 Origin 校验 / 匿名只读放行。
 
 use std::sync::Arc;
 
 use axum::{
-    http::header,
+    http::{header, HeaderMap},
     response::{IntoResponse, Response},
 };
 
 use crate::web::error::ApiError;
+use crate::web::error_codes as codes;
+use crate::web::session::{self, AuthContext, SessionInfo};
 use crate::web::types::AppState;
 
 /// 从请求头中提取 token：支持 `Authorization: Bearer <token>` 或 `X-API-Token: <token>`
@@ -132,20 +135,84 @@ pub(crate) fn token_matches(provided: &str, expected: &str) -> bool {
     diff == 0
 }
 
+/// 从 Cookie 提取并校验浏览器会话（sid + 凭据代际 + 用户名一致）。
+pub(crate) fn session_from_cookie(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+) -> Option<SessionInfo> {
+    let sid = session::session_cookie(headers)?;
+    let info = state
+        .sessions
+        .lookup(&sid, &session::state_generation(state))?;
+    if info.username != session::configured_username(state) {
+        return None;
+    }
+    Some(info)
+}
+
+/// 从 Cookie 提取并校验会话，同时强制要求同源 `Origin`（Cookie 认证的 WebSocket 升级用，
+/// 防跨站 WebSocket 劫持 CSWSH）。返回 `None` 表示无有效会话或 Origin 不合法。
+pub(crate) fn ws_session_from_cookie(
+    state: &Arc<AppState>,
+    headers: &HeaderMap,
+) -> Result<Option<SessionInfo>, ApiError> {
+    let Some(info) = session_from_cookie(state, headers) else {
+        return Ok(None);
+    };
+    // 浏览器发起 WebSocket 握手必带 Origin；缺失或跨站一律拒绝 Cookie 认证升级。
+    let has_origin = headers.contains_key(header::ORIGIN);
+    if !has_origin || !session::origin_matches_host(headers, &state.web.cors_origins) {
+        return Err(ApiError::with_code(
+            codes::ORIGIN_DENIED,
+            "cross-origin websocket rejected",
+        ));
+    }
+    Ok(Some(info))
+}
+
 pub(crate) async fn require_auth(
     axum::extract::State(state): axum::extract::State<Arc<AppState>>,
-    req: axum::extract::Request,
+    mut req: axum::extract::Request,
     next: axum::middleware::Next,
 ) -> Response {
     let headers = req.headers();
-    match extract_token_from_headers(headers) {
-        Some(token) if token_matches(&token, &api_token(&state)) => next.run(req).await,
-        Some(_) => ApiError::unauthorized("invalid api token").into_response(),
-        None => ApiError::unauthorized(
-            "missing api token (use Authorization: Bearer <token> or X-API-Token)",
-        )
-        .into_response(),
+    // 1) 主 token（Header）优先：非环境凭据，不受 CSRF/Origin 限制
+    if let Some(token) = extract_token_from_headers(headers) {
+        if token_matches(&token, &api_token(&state)) {
+            req.extensions_mut().insert(AuthContext::PrimaryToken);
+            return next.run(req).await;
+        }
+        return ApiError::unauthorized("invalid api token").into_response();
     }
+    // 2) 浏览器 Cookie 会话：写请求必须带同源 Origin/Referer + X-CSRF-Token
+    if let Some(info) = session_from_cookie(&state, headers) {
+        if session::is_unsafe_method(req.method()) {
+            if !session::origin_matches_host(headers, &state.web.cors_origins) {
+                return ApiError::with_code(
+                    codes::ORIGIN_DENIED,
+                    "origin not allowed for session-authenticated request",
+                )
+                .into_response();
+            }
+            let provided = headers
+                .get(session::CSRF_HEADER)
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("");
+            if provided.is_empty() || !token_matches(provided, &info.csrf_token) {
+                return ApiError::with_code(codes::CSRF_FAILED, "missing or invalid csrf token")
+                    .into_response();
+            }
+        }
+        req.extensions_mut().insert(AuthContext::Session {
+            username: info.username,
+            csrf_token: info.csrf_token,
+        });
+        return next.run(req).await;
+    }
+    ApiError::unauthorized(
+        "missing api token (use Authorization: Bearer <token> or X-API-Token) or session cookie",
+    )
+    .into_response()
 }
 
 pub(crate) fn api_token(state: &Arc<AppState>) -> String {
@@ -269,6 +336,10 @@ pub(crate) async fn require_auth_if_anon_disabled(
             return next.run(req).await;
         }
         return ApiError::unauthorized("invalid api token").into_response();
+    }
+    // 浏览器 Cookie 会话：读接口直接放行（会话有效性含代际校验）
+    if session_from_cookie(&state, headers).is_some() {
+        return next.run(req).await;
     }
     if anonymous_ok {
         return next.run(req).await;
