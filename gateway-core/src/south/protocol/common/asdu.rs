@@ -265,13 +265,17 @@ pub(crate) fn command_type_of(function_code: Option<u8>) -> u8 {
     }
 }
 
-/// 解析控制命令确认报文，返回 `(类型标识, IOA, COT)`
+/// 解析控制命令确认报文，返回 `(类型标识, IOA, COT, 是否否定确认)`
 ///
 /// 从站对命令的肯定确认为 COT=激活确认(7)/激活终止(10)；否定/未知原因为
-/// COT=未知类型(44)/未知传送原因(45)/未知公共地址(46)/未知信息对象地址(47)。
+/// COT=未知类型(44)/未知传送原因(45)/未知公共地址(46)/未知信息对象地址(47)，
+/// 或 COT 低字节 bit6（P/N 位）置 1 表示否定确认（例如 `0x47` = 否定激活确认）。
 /// 非命令类型或长度不足返回 `None`。
 #[cfg(any(feature = "iec104", feature = "iec101"))]
-pub(crate) fn parse_command_confirmation(asdu: &[u8], addr_len: u8) -> Option<(u8, u32, u16)> {
+pub(crate) fn parse_command_confirmation(
+    asdu: &[u8],
+    addr_len: u8,
+) -> Option<(u8, u32, u16, bool)> {
     // 头部：类型(1) + VSQ(1) + COT(1) + OA(1) = 4 字节，其后为 CA(1/2) + IOA(3) + 命令值(1)
     let ioa_start = 4 + ca_len(addr_len);
     if asdu.len() < ioa_start + 4 {
@@ -282,8 +286,9 @@ pub(crate) fn parse_command_confirmation(asdu: &[u8], addr_len: u8) -> Option<(u
         return None;
     }
     let cot = asdu_cot(asdu)?;
+    let negative = asdu_cot_negative(asdu);
     let ioa = u32::from_le_bytes([asdu[ioa_start], asdu[ioa_start + 1], asdu[ioa_start + 2], 0]);
-    Some((type_id, ioa, cot))
+    Some((type_id, ioa, cot, negative))
 }
 
 /// 解析归一化值 (-1..1) 为 f64
@@ -534,6 +539,11 @@ pub(crate) fn asdu_cot(asdu: &[u8]) -> Option<u16> {
     Some(u16::from_le_bytes([asdu[2], asdu[3]]) & 0x3F)
 }
 
+/// COT 低字节 bit6 为 P/N 位：`true` 表示否定确认（Negative）。
+pub(crate) fn asdu_cot_negative(asdu: &[u8]) -> bool {
+    asdu.get(2).is_some_and(|b| b & 0x40 != 0)
+}
+
 /// 读取 ASDU 的公共地址（CA，按 `addr_len` 解 1/2 字节，小端）
 ///
 /// 返回 `None` 表示 ASDU 头部不足（公共地址字段被截断）——调用方应视为解码失败，
@@ -561,4 +571,5 @@ pub(crate) fn asdu_common_addr(asdu: &[u8], addr_len: u8) -> Option<u16> {
 pub(crate) fn is_interrogation_termination(asdu: &[u8]) -> bool {
     matches!(asdu.first().copied(), Some(TYPE_C_IC_NA_1))
         && asdu_cot(asdu) == Some(COT_ACTIVATION_TERMINATION)
+        && !asdu_cot_negative(asdu)
 }

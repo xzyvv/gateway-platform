@@ -119,6 +119,9 @@ impl Collector for BacnetCollector {
             drop(invoke_guard);
 
             let packet = frames::build_read_property(obj_type, instance, invoke_id);
+            // UDP 单队列：整个 drain→send→recv 交换必须互斥，避免并发 read/write/diag
+            // 互相丢弃或消费对方的应答报文。
+            let _exchange = self.exchange.lock().await;
             // 发送前清空接收缓冲区：UDP 无连接，上一次请求超时后残留的迟到响应
             // 若不清理，会被本次 recv 消费并与当前请求错配（陈旧值当新值）。
             drain_socket(&socket);
@@ -230,6 +233,8 @@ impl Collector for BacnetCollector {
                 reverse_convert(point, value),
             );
             let packet = frames::wrap_bvlc_npdu(&apdu);
+            // 与读取路径共用交换互斥：防止写应答与并发读应答互相消费/清空。
+            let _exchange = self.exchange.lock().await;
             drain_socket(&socket);
             // 请求已发出：UDP 发送失败也无法证明设备未收到 → 结果未知
             socket.send(&packet).await.map_err(|e| {

@@ -70,36 +70,48 @@ impl Iec104Collector {
                         }
                         self.seq_recv.fetch_add(1, Ordering::Relaxed);
                         let asdu_data = &body[4..];
-                        if let Some((_t, resp_ioa, cot)) =
+                        if let Some((resp_type, resp_ioa, cot, negative)) =
                             parse_command_confirmation(asdu_data, self.asdu_addr_len)
                         {
-                            // 串行下发命令，仅接受本命令 IOA 的确认；其他视为噪声继续等待
-                            if resp_ioa == ioa {
-                                let r =
-                                    match cot {
-                                        COT_ACTIVATION_CONFIRMATION
-                                        | COT_ACTIVATION_TERMINATION => Ok(()),
-                                        COT_UNKNOWN_TYPE_ID => Err(CollectorError::Unsupported(
-                                            "device does not support this command type".into(),
-                                        )),
-                                        COT_UNKNOWN_IOA => Err(CollectorError::InvalidConfig(
-                                            format!("IOA {} not known by device", ioa),
-                                        )),
-                                        // 设备明确回了否定原因 → 命令确定未执行
-                                        // （明确失败，可安全重试）。
-                                        COT_UNKNOWN_COT => Err(CollectorError::DeviceRejected(
-                                            "device reports unknown cause of transmission".into(),
-                                        )),
-                                        COT_UNKNOWN_CA => Err(CollectorError::InvalidConfig(
-                                            "device reports unknown common address".into(),
-                                        )),
-                                        other => Err(CollectorError::DeviceRejected(format!(
-                                            "command rejected by device, COT={}",
-                                            other
-                                        ))),
-                                    };
-                                break r;
+                            // 串行下发命令，仅接受本命令类型 + IOA 的确认；其他视为噪声继续等待
+                            if resp_type != type_id || resp_ioa != ioa {
+                                continue;
                             }
+                            let r = match cot {
+                                COT_ACTIVATION_CONFIRMATION | COT_ACTIVATION_TERMINATION
+                                    if !negative =>
+                                {
+                                    Ok(())
+                                }
+                                COT_ACTIVATION_CONFIRMATION | COT_ACTIVATION_TERMINATION => {
+                                    Err(CollectorError::DeviceRejected(format!(
+                                        "command rejected by device (negative confirmation, COT={cot})"
+                                    )))
+                                }
+                                COT_UNKNOWN_TYPE_ID => Err(CollectorError::Unsupported(
+                                    "device does not support this command type".into(),
+                                )),
+                                COT_UNKNOWN_IOA => Err(CollectorError::InvalidConfig(format!(
+                                    "IOA {} not known by device",
+                                    ioa
+                                ))),
+                                // 设备明确回了否定原因 → 命令确定未执行
+                                // （明确失败，可安全重试）。
+                                COT_UNKNOWN_COT => Err(CollectorError::DeviceRejected(
+                                    "device reports unknown cause of transmission".into(),
+                                )),
+                                COT_UNKNOWN_CA => Err(CollectorError::InvalidConfig(
+                                    "device reports unknown common address".into(),
+                                )),
+                                other if negative => Err(CollectorError::DeviceRejected(format!(
+                                    "command rejected by device (negative confirmation, COT={other})"
+                                ))),
+                                other => Err(CollectorError::DeviceRejected(format!(
+                                    "command rejected by device, COT={}",
+                                    other
+                                ))),
+                            };
+                            break r;
                         }
                         // 非命令确认（如总召唤数据、无关 IOA 的确认）：忽略继续等
                     }

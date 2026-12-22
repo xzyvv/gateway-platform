@@ -62,7 +62,7 @@ fn parse_command_confirmation_one_byte_ca() {
     assert_eq!(asdu.len(), 9, "4(头) + 1(CA) + 3(IOA) + 1(命令值)");
     assert_eq!(
         parse_command_confirmation(&asdu, 1),
-        Some((TYPE_C_SC_NA_1, 300, 6)),
+        Some((TYPE_C_SC_NA_1, 300, 6, false)),
         "单字节 CA：IOA=300、COT=激活(6)"
     );
     assert_eq!(

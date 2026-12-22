@@ -94,6 +94,36 @@ async fn negative_confirmation_is_device_rejected() {
     server.abort();
 }
 
+/// 否定激活确认（COT=7 且 P/N 位=0x40 → 0x47）必须判失败，不能因低 6 位等于 7 而误报 Ok。
+#[tokio::test]
+async fn negative_activation_confirmation_with_pn_bit_is_device_rejected() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定假从站端口");
+    let addr = listener.local_addr().expect("取本地端口").to_string();
+    let server = tokio::spawn(command_slave(
+        listener,
+        Some(COT_ACTIVATION_CONFIRMATION as u8 | 0x40),
+    ));
+
+    let collector = Iec104Collector::new(
+        addr,
+        "bus_iec104_cmd_pn".to_string(),
+        Duration::from_millis(500),
+        2,
+    );
+
+    let err = collector
+        .write(&control_point(), 1.0)
+        .await
+        .expect_err("COT P/N 否定确认必须判失败");
+    assert!(
+        matches!(err, CollectorError::DeviceRejected(_)),
+        "unexpected: {err:?}"
+    );
+    server.abort();
+}
+
 /// 从站回了未知类型标识（COT=44）→ 明确不支持 → `Unsupported`（明确失败，不重试）
 #[tokio::test]
 async fn unknown_type_id_is_unsupported() {

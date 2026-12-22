@@ -1136,6 +1136,48 @@ async fn test_e2e_write_negative_confirmation_rejected() {
         matches!(err, crate::south::protocol::CollectorError::Unsupported(_)),
         "期望 Unsupported，实际 {err:?}"
     );
+
+    // 否定激活确认（COT=7 | P/N 0x40 = 0x47）→ DeviceRejected，不得当成肯定确认
+    let st = stub_state();
+    {
+        let mut g = st.lock().unwrap();
+        g.class1_queue
+            .push(test_var_frame(&command_confirm_asdu(45, 100, 7 | 0x40, 1)));
+    }
+    let bus = spawn_bus(st);
+    let c = Iec101Collector::new("iec101-bus", bus);
+    let err = c
+        .write(&point("w", 100), 1.0)
+        .await
+        .expect_err("否定激活确认应失败");
+    assert!(
+        matches!(
+            err,
+            crate::south::protocol::CollectorError::DeviceRejected(_)
+        ),
+        "期望 DeviceRejected，实际 {err:?}"
+    );
+
+    // 命令类型不匹配（点位于 45 单点命令，从站回 46 双点确认）→ 不能匹配成功
+    let st = stub_state();
+    {
+        let mut g = st.lock().unwrap();
+        g.class1_queue
+            .push(test_var_frame(&command_confirm_asdu(46, 100, 7, 1)));
+    }
+    let bus = spawn_bus(st);
+    let c = Iec101Collector::new("iec101-bus", bus);
+    let err = c
+        .write(&point("w", 100), 1.0)
+        .await
+        .expect_err("不同类型确认不得匹配");
+    assert!(
+        matches!(
+            err,
+            crate::south::protocol::CollectorError::WriteUncertain(_)
+        ),
+        "类型不匹配应继续等待至 WriteUncertain，实际 {err:?}"
+    );
 }
 
 /// 命令帧已下发但轮询耗尽仍无确认 → 结果未知（WriteUncertain），禁止自动重发。

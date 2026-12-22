@@ -85,16 +85,24 @@ impl Iec101Collector {
                     if addr != LINK_ADDR || asdu_common_addr(&asdu, addr_len) != Some(ASDU_ADDR) {
                         continue;
                     }
-                    let Some((_t, resp_ioa, cot)) = parse_command_confirmation(&asdu, addr_len)
+                    let Some((resp_type, resp_ioa, cot, negative)) =
+                        parse_command_confirmation(&asdu, addr_len)
                     else {
                         // 非命令确认报文（如并发上送的数据帧）：忽略继续等
                         continue;
                     };
-                    if resp_ioa != ioa {
+                    if resp_type != type_id || resp_ioa != ioa {
                         continue;
                     }
                     return match cot {
-                        COT_ACTIVATION_CONFIRMATION | COT_ACTIVATION_TERMINATION => Ok(()),
+                        COT_ACTIVATION_CONFIRMATION | COT_ACTIVATION_TERMINATION if !negative => {
+                            Ok(())
+                        }
+                        COT_ACTIVATION_CONFIRMATION | COT_ACTIVATION_TERMINATION => {
+                            Err(CollectorError::DeviceRejected(format!(
+                                "command rejected by device (negative confirmation, COT={cot})"
+                            )))
+                        }
                         COT_UNKNOWN_TYPE_ID => Err(CollectorError::Unsupported(
                             "device does not support this command type".into(),
                         )),
@@ -107,6 +115,9 @@ impl Iec101Collector {
                         COT_UNKNOWN_CA => Err(CollectorError::InvalidConfig(
                             "device reports unknown common address".into(),
                         )),
+                        other if negative => Err(CollectorError::DeviceRejected(format!(
+                            "command rejected by device (negative confirmation, COT={other})"
+                        ))),
                         other => Err(CollectorError::DeviceRejected(format!(
                             "command rejected by device, COT={other}"
                         ))),

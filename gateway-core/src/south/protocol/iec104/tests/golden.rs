@@ -34,11 +34,12 @@ fn golden_iec104_command_c_sc_na_1_on() {
     crate::south::protocol::golden::assert_golden("iec104/command_c_sc_na_1_on.hex", &asdu);
 
     let loaded = crate::south::protocol::golden::load("iec104/command_c_sc_na_1_on.hex");
-    let (t, ioa, cot) =
+    let (t, ioa, cot, negative) =
         parse_command_confirmation(&loaded, 2).expect("golden 命令 ASDU 必须可解析");
     assert_eq!(t, TYPE_C_SC_NA_1);
     assert_eq!(ioa, 100);
     assert_eq!(cot, 6, "COT 应为激活(6)");
+    assert!(!negative, "激活命令不是否定确认");
 }
 
 /// 对时 ASDU（C_CS_NA_1=103）与 CP56Time2a 时标编解码往返

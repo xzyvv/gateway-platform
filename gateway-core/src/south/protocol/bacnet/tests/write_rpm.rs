@@ -379,6 +379,58 @@ async fn read_batch_rpm_maps_results_to_input_order() {
     );
 }
 
+/// 并发 read + write：同一 UDP socket 的 drain/send/recv 交换必须串行化，
+/// 否则两路应答会互相被对方 recv 消费/丢弃，导致偶发 NoReply / WriteUncertain。
+#[tokio::test]
+async fn concurrent_read_and_write_serialize_udp_exchange() {
+    let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let server_addr = server.local_addr().unwrap();
+    let collector = Arc::new(BacnetCollector::new(
+        server_addr.to_string(),
+        "bacnet-serialized".to_string(),
+        Duration::from_millis(500),
+    ));
+    collector.connect().await.unwrap();
+
+    let server_task = tokio::spawn(async move {
+        let mut buf = [0u8; 1500];
+        for _ in 0..2 {
+            let (n, from) = server.recv_from(&mut buf).await.unwrap();
+            assert!(n >= 10, "请求报文过短: {n}");
+            let invoke = buf[8];
+            let service = buf[9];
+            let reply = if service == SERVICE_READ_PROPERTY {
+                build_read_property_ack(invoke, 12.5)
+            } else {
+                assert_eq!(service, SERVICE_WRITE_PROPERTY);
+                frames::wrap_bvlc_npdu(&[0x20, invoke, SERVICE_WRITE_PROPERTY])
+            };
+            tokio::time::sleep(Duration::from_millis(30)).await;
+            server.send_to(&reply, from).await.unwrap();
+        }
+    });
+
+    let read_point = PointConfig {
+        id: "r".to_string(),
+        address: "analog-input:1".to_string(),
+        ..Default::default()
+    };
+    let write_point = PointConfig {
+        id: "w".to_string(),
+        address: "analog-output:1".to_string(),
+        ..Default::default()
+    };
+    let (read_res, write_res) = tokio::join!(
+        collector.read(&read_point),
+        collector.write(&write_point, 1.0)
+    );
+    server_task.await.unwrap();
+    let dp = read_res.expect("并发 read 应成功");
+    assert!((dp.value - 12.5).abs() < 1e-6, "value={}", dp.value);
+    write_res.expect("并发 write 应成功");
+    collector.disconnect().await;
+}
+
 /// 契约：read_batch 中地址非法的点位仅报单项错误，不影响其余点位
 #[tokio::test]
 async fn read_batch_isolates_invalid_address() {

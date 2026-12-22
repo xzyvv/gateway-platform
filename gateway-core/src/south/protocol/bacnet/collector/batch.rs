@@ -89,6 +89,8 @@ impl BacnetCollector {
 
         let apdu = frames::build_rpm_request_apdu(&objects, invoke_id);
         let packet = frames::wrap_bvlc_npdu(&apdu);
+        // UDP 单队列：与其他 read/write/diag 交换互斥，避免应答被并发调用消费。
+        let _exchange = self.exchange.lock().await;
         drain_socket(&socket);
         if let Err(e) = socket.send(&packet).await {
             let err = CollectorError::IoError(format!("BACnet RPM send: {}", e));

@@ -48,6 +48,9 @@ pub struct BacnetCollector {
     socket: Mutex<Option<Arc<UdpSocket>>>,
     bus_name: String,
     invoke_id: Mutex<u8>,
+    /// 串行化同一 UDP socket 上的完整一问一答交换（read/read_batch/write/diag）。
+    /// UDP 是单接收队列：并发交换时一方 drain_socket 或 recv 会消费/丢弃另一方应答。
+    exchange: Mutex<()>,
     /// 连接状态标志（UDP 无连接，但用于标记 socket 是否已建立）
     connected: AtomicBool,
     /// 单次请求 IO 超时（源自 bus.timeout_ms，统一南向超时来源）
@@ -67,6 +70,7 @@ impl BacnetCollector {
             socket: Mutex::new(None),
             bus_name,
             invoke_id: Mutex::new(1),
+            exchange: Mutex::new(()),
             connected: AtomicBool::new(false),
             io_timeout,
             cov: Arc::new(Mutex::new(CovState::default())),
@@ -304,6 +308,7 @@ impl BacnetCollector {
     async fn who_is_device(&self) -> CollectorResult<frames::IAmInfo> {
         let socket = self.ensure_connected().await?;
         let packet = frames::wrap_bvlc_npdu(&frames::build_who_is_apdu(None, None));
+        let _exchange = self.exchange.lock().await;
         drain_socket(&socket);
         socket
             .send(&packet)
@@ -443,6 +448,7 @@ impl BacnetCollector {
             lifetime_secs,
         );
         let packet = frames::wrap_bvlc_npdu(&apdu);
+        let _exchange = self.exchange.lock().await;
         drain_socket(&socket);
         socket
             .send(&packet)

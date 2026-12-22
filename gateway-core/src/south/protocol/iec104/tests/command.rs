@@ -61,7 +61,15 @@ fn parse_command_confirmation_roundtrip() {
     confirm[3] = 0;
     assert_eq!(
         parse_command_confirmation(&confirm, 2),
-        Some((TYPE_C_DC_NA_1, 300, COT_ACTIVATION_CONFIRMATION))
+        Some((TYPE_C_DC_NA_1, 300, COT_ACTIVATION_CONFIRMATION, false))
+    );
+
+    // P/N 位（0x40）置位表示否定激活确认：必须保留 negative=true，不能被掩掉
+    let mut negative = confirm.clone();
+    negative[2] = COT_ACTIVATION_CONFIRMATION as u8 | 0x40;
+    assert_eq!(
+        parse_command_confirmation(&negative, 2),
+        Some((TYPE_C_DC_NA_1, 300, COT_ACTIVATION_CONFIRMATION, true))
     );
 
     // 非命令类型（测量值 14）不识别
