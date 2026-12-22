@@ -256,7 +256,7 @@ impl Iec101Collector {
     async fn cached_point(&self, point: &PointConfig, ioa: u32) -> CollectorResult<DataPoint> {
         let cache = self.data.lock().await;
         match cache.get(&ioa) {
-            Some((val, q, ts)) => {
+            Some((val, q, ts, reason)) => {
                 let value = convert_value(point, *val);
                 Ok(DataPoint {
                     point_id: point.id.clone(),
@@ -265,7 +265,7 @@ impl Iec101Collector {
                     raw_value: *val,
                     raw_type: "iec101".into(),
                     quality: *q,
-                    quality_reason: String::new(),
+                    quality_reason: reason.clone(),
                     timestamp: DataPoint::now(),
                     source_ts: *ts as i64,
                     stale_count: 0,

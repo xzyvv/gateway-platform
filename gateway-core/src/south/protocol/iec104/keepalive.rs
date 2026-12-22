@@ -12,6 +12,25 @@ use super::{
     Iec104Collector, ACK_EVERY_N_FRAMES, KEEPALIVE_INTERVAL, KEEPALIVE_MAX_CONSECUTIVE_FAILURES,
     KEEPALIVE_RESPONSE_TIMEOUT, TESTFR_ACT_CF, TESTFR_CON_CF,
 };
+use crate::south::protocol::common::asdu::{parse_asdu_checked, AsduDecode, IoaDataMap};
+
+/// 解析 keepalive 窗口内读到的 I-frame ASDU，返回可合并进快照的 IOA 更新。
+///
+/// 旧实现只累加 N(R) 后丢弃整帧；现在把测量/状态对象真正解析出来，避免
+/// 设备主动上送的 SOE / 变化数据被 supervisor 静默吞掉。
+pub(super) fn parse_pushed_asdu(asdu: &[u8], addr_len: u8) -> IoaDataMap {
+    let mut map = IoaDataMap::new();
+    match parse_asdu_checked(asdu, &mut map, addr_len) {
+        AsduDecode::Decoded | AsduDecode::Empty => {}
+        AsduDecode::Unsupported(t) => {
+            tracing::debug!("iec104 keepalive: ignored unsupported ASDU type {t}");
+        }
+        AsduDecode::Truncated(t) => {
+            tracing::warn!("iec104 keepalive: truncated ASDU type {t}, partial IOA kept");
+        }
+    }
+    map
+}
 
 impl Iec104Collector {
     /// C-12: 启动 keepalive supervisor task
@@ -24,6 +43,9 @@ impl Iec104Collector {
         let addr = self.addr.clone();
         // S09: supervisor 代读 I-frame 时需累加接收序号，与 read 路径共享同一计数器
         let seq_recv = self.seq_recv.clone();
+        // 代读 I-frame 时必须解析并合并进快照，不能只累加序号后丢弃 ASDU 数据
+        let data = self.data.clone();
+        let asdu_addr_len = self.asdu_addr_len;
 
         let handle = crate::engine::supervision::spawn_catch_unwind(
             format!("iec104_keepalive[{}]", self.bus_name),
@@ -109,8 +131,16 @@ impl Iec104Collector {
                                 }
                                 if cf0 & 0x01 == 0 {
                                     // I-frame：累加接收序号，避免 supervisor 偷帧导致序号错乱；
-                                    // 未确认数达阈值即回 S-frame，防止 server 发送窗口打满
+                                    // 同时解析 ASDU 并合并进数据快照，防止设备主动上送的
+                                    // 测量/SOE 数据被 keepalive 读走后静默丢弃。
                                     seq_recv.fetch_add(1, Ordering::Relaxed);
+                                    let parsed = parse_pushed_asdu(&body[4..], asdu_addr_len);
+                                    if !parsed.is_empty() {
+                                        let mut cache = data.lock().await;
+                                        for (ioa, value) in parsed {
+                                            cache.insert(ioa, value);
+                                        }
+                                    }
                                     unacked += 1;
                                     link_alive = true;
                                     if unacked >= ACK_EVERY_N_FRAMES {

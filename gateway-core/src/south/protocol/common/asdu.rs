@@ -307,10 +307,50 @@ pub(crate) fn parse_float(bytes: &[u8]) -> f64 {
     f32::from_le_bytes([bytes[0], bytes[1], bytes[2], bytes[3]]) as f64
 }
 
-/// IOA 快照表：信息体地址 -> `(value, quality, source_ts_millis)`。
+/// 质量描述符位定义（QDS/SIQ/DIQ 共用的高 4 位）。
+pub(crate) const QDS_BL: u8 = 0x10;
+pub(crate) const QDS_SB: u8 = 0x20;
+pub(crate) const QDS_NT: u8 = 0x40;
+pub(crate) const QDS_IV: u8 = 0x80;
+
+/// 解析 IEC 质量描述符字节为 (Quality, 稳定原因串)。
+///
+/// - IV（invalid）→ Bad；
+/// - NT（not topical）/ SB（substituted）/ BL（blocked）任一置位 → Uncertain；
+/// - 其余 → Good。
+///
+/// 低 4 位（测量值 QDS 保留位 / 单点 SPI 位）不参与质量判级。
+pub(crate) fn quality_from_descriptor(byte: u8) -> (Quality, String) {
+    let mut flags: Vec<&'static str> = Vec::new();
+    if byte & QDS_IV != 0 {
+        flags.push("IV");
+    }
+    if byte & QDS_NT != 0 {
+        flags.push("NT");
+    }
+    if byte & QDS_SB != 0 {
+        flags.push("SB");
+    }
+    if byte & QDS_BL != 0 {
+        flags.push("BL");
+    }
+    if flags.is_empty() {
+        (Quality::Good, String::new())
+    } else {
+        let quality = if byte & QDS_IV != 0 {
+            Quality::Bad
+        } else {
+            Quality::Uncertain
+        };
+        (quality, format!("iec_quality:{}", flags.join("+")))
+    }
+}
+
+/// IOA 快照表：信息体地址 -> `(value, quality, source_ts_millis, quality_reason)`。
 /// `source_ts_millis` 仅对带 CP56Time2a 时标的类型（30/32/33/34）非 0，其余填 0。
+/// `quality_reason` 保存质量描述符置位原因（Good 为空）。
 /// （iec101/iec104 的总召唤快照与本解析函数共用此一类型别名）
-pub(crate) type IoaDataMap = HashMap<u32, (f64, Quality, u64)>;
+pub(crate) type IoaDataMap = HashMap<u32, (f64, Quality, u64, String)>;
 
 /// ASDU 解码结果（IEC-R6/R7：让调用方能区分「没收到」与「收到了但解不了」）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -327,8 +367,9 @@ pub(crate) enum AsduDecode {
 
 /// 解析 ASDU，提取测量值写入 data_map（兼容旧调用，忽略解码失败细节）
 ///
-/// data_map 值三元组为 `(value, quality, source_ts_millis)`；`source_ts_millis`
-/// 仅对带 CP56Time2a 时标的类型（30/32/33/34）非 0，其余类型填 0（表示无时标）。
+/// data_map 值为 `(value, quality, source_ts_millis, quality_reason)`；`source_ts_millis`
+/// 仅对带 CP56Time2a 时标的类型（30/32/33/34）非 0，其余类型填 0（表示无时标）；
+/// `quality_reason` 保存质量描述符置位原因（Good 为空串）。
 ///
 /// `addr_len` 为公共地址（CA）字节数（1 或 2，见 [`ca_len`]）；信息体地址（IOA）
 /// 恒为 3 字节，不受其影响。
@@ -411,13 +452,8 @@ pub(crate) fn parse_asdu_checked(
                     break;
                 }
                 let v = parse_float(&asdu[pos..pos + 4]);
-                let quality = asdu[pos + 4];
-                let q = if quality & 0x80 == 0 {
-                    Quality::Good
-                } else {
-                    Quality::Bad
-                };
-                data_map.insert(ioa, (v, q, 0));
+                let (q, reason) = quality_from_descriptor(asdu[pos + 4]);
+                data_map.insert(ioa, (v, q, 0, reason));
                 5
             }
             TYPE_M_ME_NA_1 => {
@@ -425,13 +461,8 @@ pub(crate) fn parse_asdu_checked(
                     break;
                 }
                 let v = parse_normalized(&asdu[pos..pos + 2]);
-                let quality = asdu[pos + 2];
-                let q = if quality & 0x80 == 0 {
-                    Quality::Good
-                } else {
-                    Quality::Bad
-                };
-                data_map.insert(ioa, (v, q, 0));
+                let (q, reason) = quality_from_descriptor(asdu[pos + 2]);
+                data_map.insert(ioa, (v, q, 0, reason));
                 3
             }
             TYPE_M_ME_NB_1 => {
@@ -439,13 +470,8 @@ pub(crate) fn parse_asdu_checked(
                     break;
                 }
                 let v = parse_scaled(&asdu[pos..pos + 2]);
-                let quality = asdu[pos + 2];
-                let q = if quality & 0x80 == 0 {
-                    Quality::Good
-                } else {
-                    Quality::Bad
-                };
-                data_map.insert(ioa, (v, q, 0));
+                let (q, reason) = quality_from_descriptor(asdu[pos + 2]);
+                data_map.insert(ioa, (v, q, 0, reason));
                 3
             }
             TYPE_M_SP_NA_1 => {
@@ -453,12 +479,8 @@ pub(crate) fn parse_asdu_checked(
                     break;
                 }
                 let v = (asdu[pos] & 0x01) as f64;
-                let q = if asdu[pos] & 0x80 == 0 {
-                    Quality::Good
-                } else {
-                    Quality::Bad
-                };
-                data_map.insert(ioa, (v, q, 0));
+                let (q, reason) = quality_from_descriptor(asdu[pos]);
+                data_map.insert(ioa, (v, q, 0, reason));
                 1
             }
             // 带 CP56Time2a 时标的类型（决策表 #17）：值 + 时标，时标写入 source_ts
@@ -467,13 +489,9 @@ pub(crate) fn parse_asdu_checked(
                     break;
                 }
                 let v = parse_float(&asdu[pos..pos + 4]);
-                let q = if asdu[pos + 4] & 0x80 == 0 {
-                    Quality::Good
-                } else {
-                    Quality::Bad
-                };
+                let (q, reason) = quality_from_descriptor(asdu[pos + 4]);
                 let ts = decode_ts_or_warn(&asdu[pos + 5..pos + 12], ioa);
-                data_map.insert(ioa, (v, q, ts));
+                data_map.insert(ioa, (v, q, ts, reason));
                 12
             }
             TYPE_M_ME_TD_1 => {
@@ -481,13 +499,9 @@ pub(crate) fn parse_asdu_checked(
                     break;
                 }
                 let v = parse_normalized(&asdu[pos..pos + 2]);
-                let q = if asdu[pos + 2] & 0x80 == 0 {
-                    Quality::Good
-                } else {
-                    Quality::Bad
-                };
+                let (q, reason) = quality_from_descriptor(asdu[pos + 2]);
                 let ts = decode_ts_or_warn(&asdu[pos + 3..pos + 10], ioa);
-                data_map.insert(ioa, (v, q, ts));
+                data_map.insert(ioa, (v, q, ts, reason));
                 10
             }
             TYPE_M_ME_TE_1 => {
@@ -495,13 +509,9 @@ pub(crate) fn parse_asdu_checked(
                     break;
                 }
                 let v = parse_scaled(&asdu[pos..pos + 2]);
-                let q = if asdu[pos + 2] & 0x80 == 0 {
-                    Quality::Good
-                } else {
-                    Quality::Bad
-                };
+                let (q, reason) = quality_from_descriptor(asdu[pos + 2]);
                 let ts = decode_ts_or_warn(&asdu[pos + 3..pos + 10], ioa);
-                data_map.insert(ioa, (v, q, ts));
+                data_map.insert(ioa, (v, q, ts, reason));
                 10
             }
             TYPE_M_SP_TB_1 => {
@@ -509,14 +519,10 @@ pub(crate) fn parse_asdu_checked(
                     break;
                 }
                 let v = (asdu[pos] & 0x01) as f64;
-                // 单点带时标：bit7 = IV；质量按 SIQ 的 BL/SB/IV 组合判定
-                let q = if asdu[pos] & 0x80 == 0 {
-                    Quality::Good
-                } else {
-                    Quality::Bad
-                };
+                // 单点带时标：按 SIQ 的 IV/NT/SB/BL 组合判定
+                let (q, reason) = quality_from_descriptor(asdu[pos]);
                 let ts = decode_ts_or_warn(&asdu[pos + 1..pos + 8], ioa);
-                data_map.insert(ioa, (v, q, ts));
+                data_map.insert(ioa, (v, q, ts, reason));
                 8
             }
             _ => return AsduDecode::Unsupported(type_id),

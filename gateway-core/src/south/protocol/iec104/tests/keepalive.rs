@@ -121,3 +121,39 @@ async fn drop_closes_tcp_and_aborts_keepalive() {
 
     server.abort();
 }
+
+// ============================================================
+// keepalive drain 回归：代读到的 I-frame ASDU 必须解析并保留
+// ============================================================
+
+/// keepalive 窗口内读到的主动上送 I-frame 不能被静默丢弃：
+/// 解析结果应包含 IOA 值、质量判级与原因串，供合并进快照。
+#[test]
+fn keepalive_parses_pushed_asdu_into_snapshot() {
+    let mut asdu = vec![14u8, 0x01, 0x03, 0x00, 0x01, 0x00];
+    asdu.extend_from_slice(&100u32.to_le_bytes()[..3]);
+    asdu.extend_from_slice(&12.5f32.to_le_bytes());
+    asdu.push(0x80); // IV → Bad
+
+    let map = super::super::keepalive::parse_pushed_asdu(&asdu, 2);
+    let (v, q, ts, reason) = map.get(&100).cloned().expect("IOA 100 应被解析");
+    assert!((v - 12.5).abs() < 1e-4);
+    assert_eq!(q, crate::engine::model::Quality::Bad);
+    assert_eq!(reason, "iec_quality:IV");
+    assert_eq!(ts, 0);
+}
+
+/// 单字节 CA 的主动上送 ASDU 同样应被正确解析（信息体起点随 CA 长度变化）
+#[test]
+fn keepalive_parses_pushed_asdu_one_byte_ca() {
+    let mut asdu = vec![14u8, 0x01, 0x03, 0x00, 0x01];
+    asdu.extend_from_slice(&7u32.to_le_bytes()[..3]);
+    asdu.extend_from_slice(&3.5f32.to_le_bytes());
+    asdu.push(0x00);
+
+    let map = super::super::keepalive::parse_pushed_asdu(&asdu, 1);
+    let (v, q, _ts, reason) = map.get(&7).cloned().expect("IOA 7 应被解析");
+    assert!((v - 3.5).abs() < 1e-4);
+    assert_eq!(q, crate::engine::model::Quality::Good);
+    assert!(reason.is_empty());
+}

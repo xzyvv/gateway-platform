@@ -26,6 +26,7 @@ impl Iec104Collector {
         raw_value: f64,
         quality: Quality,
         source_ts: u64,
+        quality_reason: &str,
     ) -> DataPoint {
         DataPoint {
             point_id: point.id.clone(),
@@ -36,7 +37,7 @@ impl Iec104Collector {
             raw_value,
             raw_type: "iec104".into(),
             quality,
-            quality_reason: String::new(),
+            quality_reason: quality_reason.to_string(),
             timestamp: chrono::Utc::now().timestamp_millis(),
             source_ts: source_ts as i64,
             stale_count: 0,
@@ -64,7 +65,7 @@ impl Iec104Collector {
 
         let cache = self.data.lock().await;
         match cache.get(&ioa) {
-            Some((val, q, ts)) => Ok(Self::to_datapoint(point, *val, *q, *ts)),
+            Some((val, q, ts, reason)) => Ok(Self::to_datapoint(point, *val, *q, *ts, reason)),
             None => Err(CollectorError::NoReply),
         }
     }
@@ -127,7 +128,7 @@ impl Iec104Collector {
         for (i, p) in points.iter().enumerate() {
             let r = match p.address.parse::<u32>() {
                 Ok(ioa) => match cache.get(&ioa) {
-                    Some((val, q, ts)) => Ok(Self::to_datapoint(p, *val, *q, *ts)),
+                    Some((val, q, ts, reason)) => Ok(Self::to_datapoint(p, *val, *q, *ts, reason)),
                     None => Err(CollectorError::NoReply),
                 },
                 Err(_) => Err(CollectorError::InvalidConfig(format!(
@@ -172,7 +173,7 @@ impl Iec104Collector {
         let entries: Vec<AddressReadEntry> = addresses
             .iter()
             .map(|ioa| match cache.get(ioa) {
-                Some((val, q, ts)) => AddressReadEntry {
+                Some((val, q, ts, _reason)) => AddressReadEntry {
                     address: *ioa,
                     value: Some(*val),
                     quality: Some(*q),
@@ -190,7 +191,7 @@ impl Iec104Collector {
         // 全量快照：按 IOA 升序，保证前端渲染稳定
         let mut snapshot: Vec<AddressReadEntry> = cache
             .iter()
-            .map(|(ioa, (val, q, ts))| AddressReadEntry {
+            .map(|(ioa, (val, q, ts, _reason))| AddressReadEntry {
                 address: *ioa,
                 value: Some(*val),
                 quality: Some(*q),
@@ -442,7 +443,7 @@ mod conversion_tests {
             "unit": "kW", "scale": 0.1, "offset": 1.0,
             "ct_ratio": 30.0, "pt_ratio": 100.0,
         }));
-        let dp = Iec104Collector::to_datapoint(&p, 2.0, Quality::Good, 123);
+        let dp = Iec104Collector::to_datapoint(&p, 2.0, Quality::Good, 123, "");
         // 原始 2 → ×0.1+1 = 1.2 二次侧 → ×30×100 = 3600 一次侧
         assert!((dp.value - 3600.0).abs() < 1e-9, "got {}", dp.value);
         assert!((dp.raw_value - 2.0).abs() < 1e-9, "原始值必须保留");
@@ -453,7 +454,7 @@ mod conversion_tests {
     #[test]
     fn to_datapoint_without_scale_is_identity() {
         let p = point(serde_json::json!({ "unit": "V" }));
-        let dp = Iec104Collector::to_datapoint(&p, 220.0, Quality::Good, 0);
+        let dp = Iec104Collector::to_datapoint(&p, 220.0, Quality::Good, 0, "");
         assert!((dp.value - 220.0).abs() < 1e-9, "got {}", dp.value);
     }
 }

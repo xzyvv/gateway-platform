@@ -95,9 +95,10 @@ pub struct Iec104Collector {
     /// C-12: keepalive supervisor task 句柄
     keepalive_handle: Mutex<Option<JoinHandle<()>>>,
     bus_name: String,
-    /// 最近一次总召唤快照：IOA -> (value, quality, source_ts_millis)。每轮总召唤
-    /// **整体替换**，不再"一次填充、永久命中"（旧实现导致点位值被冻结）。
-    /// 第三元为 CP56Time2a 时标（决策表 #17），0 表示该点位无时标。
+    /// 最近一次总召唤快照：IOA -> (value, quality, source_ts_millis, quality_reason)。
+    /// 每轮总召唤**整体替换**，不再"一次填充、永久命中"（旧实现导致点位值被冻结）。
+    /// 第三元为 CP56Time2a 时标（决策表 #17），0 表示该点位无时标；
+    /// 第四元为质量描述符原因串（Good 为空）。
     data: Arc<Mutex<IoaDataMap>>,
     connected: Arc<AtomicBool>,
     /// 发送序号 N(S)：下一个发出的 I-frame 序号（建链后从 0 开始，每发一帧 +1）

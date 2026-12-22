@@ -47,9 +47,9 @@ fn parse_asdu_one_byte_ca() {
     asdu.push(0x00);
     let mut map = std::collections::HashMap::new();
     parse_asdu(&asdu, &mut map, 1);
-    let (v, q, _ts) = map
+    let (v, q, _ts, _reason) = map
         .get(&100)
-        .copied()
+        .cloned()
         .expect("单字节 CA 下 IOA 100 应被解析");
     assert!((v - 12.5).abs() < 1e-4, "值解码错误: {v}");
     assert_eq!(q, crate::engine::model::Quality::Good);
