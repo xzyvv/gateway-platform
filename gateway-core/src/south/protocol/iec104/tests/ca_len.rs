@@ -46,7 +46,7 @@ fn parse_asdu_one_byte_ca() {
     asdu.extend_from_slice(&12.5f32.to_le_bytes());
     asdu.push(0x00);
     let mut map = std::collections::HashMap::new();
-    parse_asdu(&asdu, &mut map, 1);
+    let _ = parse_asdu_checked(&asdu, &mut map, 1);
     let (v, q, _ts, _reason) = map
         .get(&100)
         .cloned()

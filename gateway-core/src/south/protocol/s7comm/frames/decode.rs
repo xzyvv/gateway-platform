@@ -4,7 +4,10 @@ use super::*;
 /// 将 f64 目标值编码为 S7 字节序列
 pub(crate) fn encode_value(value: f64, data_type: S7DataType) -> CollectorResult<Vec<u8>> {
     let bytes = match data_type {
-        S7DataType::Bit => vec![if value != 0.0 { 0x01 } else { 0x00 }],
+        S7DataType::Bit => {
+            crate::south::protocol::ensure_write_value_finite(value, "S7 bit")?;
+            vec![if value != 0.0 { 0x01 } else { 0x00 }]
+        }
         S7DataType::Byte => vec![int_in_range(value, 0.0, u8::MAX as f64, "byte")? as u8],
         S7DataType::Word => (int_in_range(value, 0.0, u16::MAX as f64, "word")? as u16)
             .to_be_bytes()
@@ -18,7 +21,16 @@ pub(crate) fn encode_value(value: f64, data_type: S7DataType) -> CollectorResult
         S7DataType::DInt => (int_in_range(value, i32::MIN as f64, i32::MAX as f64, "dint")? as i32)
             .to_be_bytes()
             .to_vec(),
-        S7DataType::Real => (value as f32).to_be_bytes().to_vec(),
+        S7DataType::Real => {
+            crate::south::protocol::ensure_write_value_finite(value, "S7 real")?;
+            let f = value as f32;
+            if !f.is_finite() {
+                return Err(CollectorError::InvalidConfig(format!(
+                    "value {value} out of range for S7 real (f32)"
+                )));
+            }
+            f.to_be_bytes().to_vec()
+        }
     };
     Ok(bytes)
 }

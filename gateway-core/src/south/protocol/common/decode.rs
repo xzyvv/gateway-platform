@@ -8,6 +8,7 @@ use crate::config::PointConfig;
 use crate::engine::formula::apply_formula;
 use crate::engine::model::{ByteOrder, PointDataType, Quality};
 
+use super::super::validate_write_value;
 use super::super::CollectorError;
 use super::super::CollectorResult;
 use super::codec::{decode_bcd_value, encode_bcd_value};
@@ -147,6 +148,8 @@ pub fn decode_value_by_type(point: &PointConfig, bytes: &[u8]) -> (f64, String, 
 /// 读路径 reorder(reorder(be)) = be，保证写→读往返一致。
 pub fn encode_value_by_type(point: &PointConfig, value: f64, out_len: usize) -> Option<Vec<u8>> {
     if let Some(dt) = point.data_type_enum() {
+        // 与 MC/Modbus/S7 写路径同口径：非有限值与越界值拒绝，禁止 `as` 静默截断
+        validate_write_value(value, dt).ok()?;
         let mut bytes: Vec<u8> = Vec::with_capacity(out_len);
         match dt {
             PointDataType::U16 => bytes.extend_from_slice(&(value as u16).to_be_bytes()),

@@ -140,6 +140,9 @@ impl Collector for OpcUaCollector {
             if session_guard.is_some() {
                 return Ok(());
             }
+            // 新建会话即清空写类型缓存：teardown_session/断链重连后服务端节点类型
+            // 可能已变化，旧缓存不得跨连接复用。
+            self.write_types.lock().await.clear();
 
             let auth = self.auth.as_ref();
             let mut builder = opcua::client::ClientBuilder::new()

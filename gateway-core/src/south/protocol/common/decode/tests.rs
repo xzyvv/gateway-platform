@@ -405,3 +405,26 @@ fn read_write_round_trip_is_symmetric_for_every_unit_scope() {
         );
     }
 }
+
+/// DLT645/CJT188 二进制写值编码：非有限值与越界值必须拒绝（不得 `as` 静默截断）
+#[test]
+fn encode_value_by_type_rejects_non_finite_and_out_of_range() {
+    let mut p = PointConfig {
+        data_type: Some("u16".into()),
+        ..Default::default()
+    };
+    assert!(encode_value_by_type(&p, 70000.0, 2).is_none(), "u16 越界");
+    assert!(encode_value_by_type(&p, -1.0, 2).is_none(), "u16 负值");
+    assert!(encode_value_by_type(&p, f64::NAN, 2).is_none(), "NaN");
+    assert!(encode_value_by_type(&p, 65535.0, 2).is_some());
+
+    p.data_type = Some("i16".into());
+    assert!(encode_value_by_type(&p, -32769.0, 2).is_none(), "i16 越界");
+    assert!(encode_value_by_type(&p, -32768.0, 2).is_some());
+
+    p.data_type = Some("f32".into());
+    assert!(
+        encode_value_by_type(&p, f64::MAX, 4).is_none(),
+        "f32 溢出应拒绝"
+    );
+}

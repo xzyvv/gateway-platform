@@ -165,7 +165,7 @@ pub(crate) fn decode_cp56time2a_millis(bytes: &[u8]) -> Option<u64> {
 
 /// B3 修复：解码带时标类型（30/32/33/34）的 CP56Time2a，失败时记录告警再回退。
 ///
-/// 回退值 `0` 是本模块**文档化的"无时标"哨兵**（见 [`parse_asdu`] 文档），
+/// 回退值 `0` 是本模块**文档化的"无时标"哨兵**（见 [`parse_asdu_checked`] 文档），
 /// 不带时标的类型同样填 0。旧实现直接 `unwrap_or(0)` 会导致：设备确实发了时标、
 /// 但字段非法时，SOE 时间被静默丢弃且无任何报警，事后无法排查。此处补一条 warn
 /// 保留可观测性，行为语义不变（仍回退为"无时标"，不产生假的 1970 时标）。
@@ -365,7 +365,7 @@ pub(crate) enum AsduDecode {
     Truncated(u8),
 }
 
-/// 解析 ASDU，提取测量值写入 data_map（兼容旧调用，忽略解码失败细节）
+/// 解析 ASDU 并返回解码结果，供需要「如实上报解码失败」的链路层使用
 ///
 /// data_map 值为 `(value, quality, source_ts_millis, quality_reason)`；`source_ts_millis`
 /// 仅对带 CP56Time2a 时标的类型（30/32/33/34）非 0，其余类型填 0（表示无时标）；
@@ -373,11 +373,6 @@ pub(crate) enum AsduDecode {
 ///
 /// `addr_len` 为公共地址（CA）字节数（1 或 2，见 [`ca_len`]）；信息体地址（IOA）
 /// 恒为 3 字节，不受其影响。
-pub(crate) fn parse_asdu(asdu: &[u8], data_map: &mut IoaDataMap, addr_len: u8) {
-    let _ = parse_asdu_checked(asdu, data_map, addr_len);
-}
-
-/// 解析 ASDU 并返回解码结果，供需要「如实上报解码失败」的链路层使用
 ///
 /// 已解析出的信息体即使后续截断也会写入 `data_map`；调用方可通过返回值区分：
 /// - [`AsduDecode::Unsupported`] / [`AsduDecode::Truncated`]：报文质量有问题；

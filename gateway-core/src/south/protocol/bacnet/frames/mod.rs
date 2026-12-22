@@ -12,7 +12,7 @@ pub(crate) use discovery::{
 };
 pub(crate) use write::{
     build_read_property, build_rpm_request_apdu, build_write_property_apdu, parse_rpm_ack,
-    parse_write_property_ack, wrap_bvlc_npdu,
+    parse_write_property_ack, validate_write_property_value, wrap_bvlc_npdu,
 };
 
 #[cfg(test)]

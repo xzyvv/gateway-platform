@@ -5,7 +5,8 @@ use std::sync::atomic::Ordering;
 use super::*;
 
 use crate::south::protocol::{
-    convert_value, mark_write_uncertain_with, reverse_convert, ResultSlots,
+    convert_value, ensure_write_value_finite, mark_write_uncertain_with, reverse_convert,
+    ResultSlots,
 };
 
 mod batch;
@@ -214,6 +215,12 @@ impl Collector for BacnetCollector {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = CollectorResult<()>> + Send + 'a>> {
         Box::pin(async move {
             let (obj_type, instance) = Self::parse_object_address(&point.address)?;
+            // 非有限/越界写值在组帧与建链前拒绝，禁止 NaN/Inf 被编码后发给设备
+            ensure_write_value_finite(value, "BACnet")?;
+            // 北向下发的是工程量，写回前按读路径反向还原，保证读写对称
+            let raw = reverse_convert(point, value);
+            frames::validate_write_property_value(obj_type, raw)?;
+
             // 修复(审查#1)：同 read()，入口惰性建链
             let socket = self.ensure_connected().await?;
 
@@ -225,13 +232,7 @@ impl Collector for BacnetCollector {
             }
             drop(ig);
 
-            // 北向下发的是工程量，写回前按读路径反向还原，保证读写对称
-            let apdu = frames::build_write_property_apdu(
-                obj_type,
-                instance,
-                invoke_id,
-                reverse_convert(point, value),
-            );
+            let apdu = frames::build_write_property_apdu(obj_type, instance, invoke_id, raw);
             let packet = frames::wrap_bvlc_npdu(&apdu);
             // 与读取路径共用交换互斥：防止写应答与并发读应答互相消费/清空。
             let _exchange = self.exchange.lock().await;

@@ -8,9 +8,9 @@ use std::pin::Pin;
 
 use crate::config::PointConfig;
 use crate::engine::codec::crc::crc16;
-use crate::engine::model::{DataPoint, Quality};
+use crate::engine::model::{DataPoint, PointDataType, Quality};
 use crate::south::bus::BusPriority;
-use crate::south::protocol::ResultSlots;
+use crate::south::protocol::{ensure_write_value_finite, validate_write_value, ResultSlots};
 
 use super::merge::WriteItem;
 use super::{
@@ -191,6 +191,9 @@ impl Collector for ModbusCollector {
 
             // 反向换算：value -> raw（公式无法反推时直接取 value 作为 raw）
             let raw = reverse_convert(point, value);
+            // 非有限值/越界值在组帧与建链前拒绝，禁止 `as` 静默截断写入错误值
+            ensure_write_value_finite(value, "modbus")?;
+            ensure_write_value_finite(raw, "modbus")?;
 
             // Bug 161: 按配置功能码映射到正确的“写”功能码。
             //   1 | 5  -> 0x05  写单线圈
@@ -212,6 +215,12 @@ impl Collector for ModbusCollector {
                     )));
                 }
             };
+
+            // 寄存器写：校验反向换算后的原始值落在目标数据类型范围内
+            if matches!(write_fc, 0x06 | 0x10) {
+                let dt = point.data_type_enum().unwrap_or(PointDataType::U16);
+                validate_write_value(raw, dt)?;
+            }
 
             let req: Vec<u8> = match write_fc {
                 0x05 => {
@@ -330,10 +339,25 @@ impl Collector for ModbusCollector {
 
             // (slave, kind) -> 组内成员 [(addr, units, 入参下标)]
             let mut groups: BTreeMap<(u8, WriteKind), Vec<WriteItem>> = BTreeMap::new();
-            for (idx, (point, _)) in points.iter().enumerate() {
+            for (idx, (point, value)) in points.iter().enumerate() {
                 let fc = point.function_code.unwrap_or(3);
                 match write_kind_of(fc) {
                     Some(kind) => {
+                        // 与单点写同口径：先校验有限值与目标类型范围，非法点位就地失败，
+                        // 不进入分组，避免被并进同一帧后拖累其它点或写出截断值。
+                        let raw = reverse_convert(point, *value);
+                        let check = if kind == WriteKind::Coil {
+                            ensure_write_value_finite(*value, "modbus coil")
+                                .and_then(|_| ensure_write_value_finite(raw, "modbus coil"))
+                        } else {
+                            let dt = point.data_type_enum().unwrap_or(PointDataType::U16);
+                            ensure_write_value_finite(*value, "modbus")
+                                .and_then(|_| validate_write_value(raw, dt))
+                        };
+                        if let Err(e) = check {
+                            slots[idx] = Some(Err(e));
+                            continue;
+                        }
                         let slave = point.slave_id.unwrap_or(1);
                         let addr = point.address_num.unwrap_or(0);
                         let units = if kind == WriteKind::Coil {

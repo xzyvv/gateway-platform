@@ -94,13 +94,20 @@ pub(super) async fn cov_listener(
     let mut pending: HashMap<u8, u32> = HashMap::new();
     // 对象 ID → 下一次发送订阅请求的时间
     let mut next_send: HashMap<u32, tokio::time::Instant> = HashMap::new();
+    // 复用同一个 interval：每轮 select 重建 sleep 会在设备持续推送通知时被
+    // recv 分支反复取消，tick 永远到不了期 → 新订阅/续订饥饿。
+    let mut ticker = tokio::time::interval(COV_TICK);
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    // tokio interval 的首个 tick 立即就绪；先消耗，保持「启动后等一个周期再扫」，
+    // 避免连接建立瞬间抢发订阅报文干扰同设备的首次请求/应答配对。
+    ticker.tick().await;
 
     loop {
         if stop.load(Ordering::Relaxed) {
             break;
         }
         tokio::select! {
-            _ = tokio::time::sleep(COV_TICK) => {
+            _ = ticker.tick() => {
                 let wanted: Vec<u32> = {
                     let guard = cov.lock().await;
                     guard.wanted.iter().copied().collect()

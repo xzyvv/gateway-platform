@@ -13,14 +13,15 @@ use crate::south::protocol::{CollectorError, CollectorResult};
 // 避免非测试构建产生 unused_imports 告警。
 pub(crate) use crate::south::protocol::common::asdu::{
     build_clock_sync_asdu, build_command_asdu, build_interrogation_asdu, encode_command_object,
-    is_interrogation_termination, parse_asdu, parse_command_confirmation,
-    COT_ACTIVATION_CONFIRMATION, COT_ACTIVATION_TERMINATION, COT_UNKNOWN_CA, COT_UNKNOWN_COT,
-    COT_UNKNOWN_IOA, COT_UNKNOWN_TYPE_ID,
+    is_interrogation_termination, parse_command_confirmation, COT_ACTIVATION_CONFIRMATION,
+    COT_ACTIVATION_TERMINATION, COT_UNKNOWN_CA, COT_UNKNOWN_COT, COT_UNKNOWN_IOA,
+    COT_UNKNOWN_TYPE_ID,
 };
 #[cfg(test)]
 pub(crate) use crate::south::protocol::common::asdu::{
-    ca_len, decode_cp56time2a_millis, encode_ca, encode_cp56time2a, parse_float, parse_normalized,
-    TYPE_C_CS_NA_1, TYPE_C_DC_NA_1, TYPE_C_RC_NA_1, TYPE_C_SC_NA_1, TYPE_M_ME_TF_1,
+    ca_len, decode_cp56time2a_millis, encode_ca, encode_cp56time2a, parse_asdu_checked,
+    parse_float, parse_normalized, TYPE_C_CS_NA_1, TYPE_C_DC_NA_1, TYPE_C_RC_NA_1, TYPE_C_SC_NA_1,
+    TYPE_M_ME_TF_1,
 };
 
 /// IEC 104 APFI 起始字节

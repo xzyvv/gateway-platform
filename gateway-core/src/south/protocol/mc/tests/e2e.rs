@@ -275,6 +275,27 @@ async fn write_value_out_of_range_is_rejected_before_send() {
     );
 }
 
+/// 位写必须走与字写一致的反向换算，且拒绝非有限值。
+#[test]
+fn bit_write_reverses_scale_and_rejects_non_finite() {
+    let mut p = point("b1", "M0", "u16");
+    p.scale = 2.0;
+    p.offset = 2.0;
+    // raw=0 → 工程值 2；写回 2 必须反算出 raw=0（OFF），不能按非零当成 ON
+    assert!(
+        !crate::south::protocol::mc::prepare_bit_write_value(&p, 2.0).expect("2.0 应可编码"),
+        "bit 写未做反向换算：工程值 2 应还原为 raw=0 (OFF)"
+    );
+    assert!(
+        crate::south::protocol::mc::prepare_bit_write_value(&p, 4.0).expect("4.0 应可编码"),
+        "raw=1 应编码为 ON"
+    );
+    assert!(
+        crate::south::protocol::mc::prepare_bit_write_value(&p, f64::NAN).is_err(),
+        "bit 写 NaN 必须拒绝"
+    );
+}
+
 /// MC-W4：写成功后只发出一条写请求，**不得再补一次读回**。
 #[tokio::test]
 async fn mc_write_issues_single_request_without_readback() {

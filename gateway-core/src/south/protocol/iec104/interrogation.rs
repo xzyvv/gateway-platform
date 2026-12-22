@@ -6,12 +6,12 @@ use std::sync::atomic::Ordering;
 use tokio::io::AsyncWriteExt;
 use tokio::net::TcpStream;
 
-use crate::south::protocol::common::asdu::IoaDataMap;
+use crate::south::protocol::common::asdu::{parse_asdu_checked, AsduDecode, IoaDataMap};
 use crate::south::protocol::{CollectorError, CollectorResult};
 
 use super::frames::{
     build_clock_sync_asdu, build_iframe, build_interrogation_asdu, build_sframe, build_uframe,
-    is_interrogation_termination, parse_asdu, read_frame,
+    is_interrogation_termination, read_frame,
 };
 use super::{
     Iec104Collector, ACK_EVERY_N_FRAMES, CLOCK_SYNC_TIMEOUT, TESTFR_ACT_CF, TESTFR_CON_CF,
@@ -124,6 +124,8 @@ impl Iec104Collector {
         let mut last_acked = nr;
         // 本轮读取中链路是否损坏（读帧错误 / 对端关连接 → early EOF）
         let mut link_broken = false;
+        // ASDU 截断等解码失败：不静默吞掉（无数据时如实报错，有部分数据时告警保留）
+        let mut decode_error: Option<CollectorError> = None;
         let deadline = tokio::time::Instant::now() + self.io_timeout;
         loop {
             if tokio::time::Instant::now() >= deadline {
@@ -157,7 +159,22 @@ impl Iec104Collector {
                     unacked = unacked.saturating_add(1);
                     let asdu_data = &body[4..];
                     let terminated = is_interrogation_termination(asdu_data);
-                    parse_asdu(asdu_data, &mut data_map, self.asdu_addr_len);
+                    match parse_asdu_checked(asdu_data, &mut data_map, self.asdu_addr_len) {
+                        AsduDecode::Decoded | AsduDecode::Empty => {}
+                        AsduDecode::Unsupported(t) => {
+                            tracing::debug!(
+                                "IEC104 interrogation: ignored unsupported ASDU type {t}"
+                            );
+                        }
+                        AsduDecode::Truncated(t) => {
+                            tracing::warn!(
+                                "IEC104 interrogation: truncated ASDU type {t}, partial IOA kept"
+                            );
+                            decode_error.get_or_insert(CollectorError::InvalidFrame(format!(
+                                "IEC104 interrogation truncated ASDU type {t}"
+                            )));
+                        }
+                    }
                     if unacked >= ACK_EVERY_N_FRAMES {
                         if let Err(e) = stream.write_all(&build_sframe(recv)).await {
                             tracing::warn!("IEC104 send S-frame failed: {}", e);
@@ -208,8 +225,16 @@ impl Iec104Collector {
         drop(guard);
 
         if data_map.is_empty() {
-            // 本轮一帧数据都没收到：不覆盖旧快照（保持断连可见，由上层判 stale）
-            return Err(CollectorError::NoReply);
+            // 本轮没有可用数据：有解码失败时如实上报（截断/损坏），
+            // 与「对端完全无应答」区分；不覆盖旧快照（由上层判 stale）
+            return Err(decode_error.unwrap_or(CollectorError::NoReply));
+        }
+        if let Some(e) = decode_error {
+            // 部分 IOA 已解出：保留有效数据，但不能静默吞掉解码失败
+            tracing::warn!(
+                "IEC104 interrogation 部分 ASDU 解码失败（已保留 {} 个 IOA）：{e}",
+                data_map.len()
+            );
         }
         // 整体替换快照：本轮未出现的 IOA 不再返回旧值
         *self.data.lock().await = data_map;

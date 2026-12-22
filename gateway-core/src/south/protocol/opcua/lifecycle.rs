@@ -10,10 +10,16 @@ use opcua::types::{
     AttributeId, NodeId, NumericRange, QualifiedName, ReadValueId, TimestampsToReturn,
 };
 
+use tokio::sync::Mutex;
+use tokio::task::JoinHandle;
+
 use super::{
     OpcUaCollector, KEEPALIVE_INTERVAL, KEEPALIVE_MAX_CONSECUTIVE_FAILURES,
     KEEPALIVE_RESPONSE_TIMEOUT, READ_FAILURE_THRESHOLD, SERVER_STATUS_NODE_NUMERIC_ID,
 };
+
+/// `event_loop_handle` 字段的共享引用类型（与 `OpcUaCollector` 字段一致）
+type EventLoopSlot = Arc<Mutex<Option<JoinHandle<opcua::types::StatusCode>>>>;
 
 impl OpcUaCollector {
     /// C-11: 记录一次 read 成功（清零失败计数）
@@ -23,18 +29,30 @@ impl OpcUaCollector {
 
     /// C-14: 拆除当前 session 并标记断连（read 失败累计 / keepalive 探测失败共用）
     ///
-    /// 从 `guard` 取出 `Arc<Session>` 后 fire-and-forget 执行 `disconnect`
-    /// （不 await——外层会重新 connect，断开是尽力而为）；`connected` 置 false，
-    /// 让下一次 `read` / `read_batch` 惰性建链时重建 session。
-    pub(super) fn teardown_session(
+    /// 从 `guard` 取出 `Arc<Session>` 与旧 `event_loop_handle` 后 fire-and-forget
+    /// 执行「先 disconnect（此时 event loop 仍在轮询，CloseSession 才能送达）、
+    /// 再 abort event loop」——只清 session 不处理 event loop 会让旧任务在重连
+    /// 覆盖句柄后 detach 泄漏，持续占用 transport。`connected` 置 false，让下一次
+    /// `read` / `read_batch` 惰性建链时重建 session。
+    pub(super) async fn teardown_session(
         guard: &mut Option<Arc<Session>>,
         connected: &AtomicBool,
         bus_name: &str,
         reason: &str,
+        event_loop_handle: &EventLoopSlot,
     ) {
-        if let Some(session) = guard.take() {
+        let session = guard.take();
+        // 调用方持有 session 锁期间取出旧句柄：避免与随后的 connect 覆盖句柄竞争，
+        // 防止清理任务误 abort 新连接的 event loop。
+        let event_loop = event_loop_handle.lock().await.take();
+        if session.is_some() || event_loop.is_some() {
             tokio::spawn(async move {
-                let _ = session.disconnect().await;
+                if let Some(session) = session {
+                    let _ = session.disconnect().await;
+                }
+                if let Some(handle) = event_loop {
+                    handle.abort();
+                }
             });
         }
         connected.store(false, Ordering::Relaxed);
@@ -64,6 +82,7 @@ impl OpcUaCollector {
             let connected = self.connected.clone();
             let bus_name = self.bus_name.clone();
             let failures = self.consecutive_read_failures.clone();
+            let event_loop_handle = self.event_loop_handle.clone();
             tokio::spawn(async move {
                 let mut session_guard = session_slot.lock().await;
                 if failures.load(Ordering::Relaxed) < READ_FAILURE_THRESHOLD {
@@ -78,7 +97,9 @@ impl OpcUaCollector {
                     &connected,
                     &bus_name,
                     "consecutive read failures",
-                );
+                    &event_loop_handle,
+                )
+                .await;
             });
         }
     }
@@ -100,6 +121,7 @@ impl OpcUaCollector {
         let session_slot = self.session.clone();
         let connected = self.connected.clone();
         let bus_name = self.bus_name.clone();
+        let event_loop_handle = self.event_loop_handle.clone();
 
         let handle = crate::engine::supervision::spawn_catch_unwind(
             format!("opcua_keepalive[{}]", self.bus_name),
@@ -185,7 +207,9 @@ impl OpcUaCollector {
                             &connected,
                             &bus_name,
                             "keepalive probe failures",
-                        );
+                            &event_loop_handle,
+                        )
+                        .await;
                         return;
                     }
 

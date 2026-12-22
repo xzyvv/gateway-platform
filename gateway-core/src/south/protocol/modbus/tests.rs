@@ -1625,6 +1625,56 @@ async fn write_function_code_is_configured_and_value_is_absolute() {
     assert_eq!(&body[3..5], &[0xFF, 0x00], "线圈值 True 编码为 0xFF00");
 }
 
+/// 写值校验统一：非有限值与目标类型越界必须在建链/组帧前拒绝
+#[tokio::test]
+async fn write_rejects_non_finite_and_out_of_range_values() {
+    // 不可达地址：若校验缺失会尝试建链并返回 IoError/NoReply（拖到超时）；
+    // 校验前置时应立即返回 InvalidConfig。
+    let c = super::ModbusCollector::new(
+        "modbus_write_validate",
+        modbus_tcp_bus("127.0.0.1:1".into(), 50),
+    );
+    let reg = mk_typed_point("u16");
+    for bad in [f64::NAN, f64::INFINITY, 70000.0, -1.0] {
+        let err = c
+            .write(&reg, bad)
+            .await
+            .expect_err("非法寄存器写值必须拒绝");
+        assert!(
+            matches!(
+                err,
+                crate::south::protocol::CollectorError::InvalidConfig(_)
+            ),
+            "写值 {bad} 应报 InvalidConfig，实际 {err:?}"
+        );
+    }
+
+    let mut coil = mk_typed_point("u16");
+    coil.function_code = Some(1);
+    let err = c
+        .write(&coil, f64::NAN)
+        .await
+        .expect_err("线圈 NaN 必须拒绝");
+    assert!(matches!(
+        err,
+        crate::south::protocol::CollectorError::InvalidConfig(_)
+    ));
+}
+
+/// 校验对象必须是反向换算后的原始寄存器值：一次侧大数经变比还原后合法即可写
+#[tokio::test]
+async fn write_validates_raw_value_after_ratio_reverse() {
+    let mut p = mk_typed_point("u16");
+    p.unit = Some("kW".into());
+    p.ct_ratio = Some(30.0);
+    p.pt_ratio = Some(100.0);
+    p.scale = 1.0;
+    p.offset = 0.0;
+    // 一次侧 6000 → 原始寄存器 2；6000 本身超过 u16 上限但不能误拒
+    let body = write_and_capture(p, 6000.0).await;
+    assert_eq!(&body[3..5], &[0x00, 0x02], "应写入反算后的原始值 2");
+}
+
 // =========================================================================
 // G-T2b 不变量回归（I-02 / I-05 / RTU-02 / W-11 / R-03）
 //

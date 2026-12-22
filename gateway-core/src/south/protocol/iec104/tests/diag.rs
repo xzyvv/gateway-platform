@@ -105,6 +105,49 @@ async fn diag_reports_connected_and_ioa_count() {
     server.abort();
 }
 
+/// 总召唤收到截断 ASDU（信息体不足）且无可用数据时，必须上报
+/// `InvalidFrame` 而不是吞成 `NoReply`，让现场区分「解码失败」与「设备无应答」。
+#[tokio::test]
+async fn interrogation_truncated_asdu_reports_invalid_frame() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定假从站端口");
+    let addr = listener.local_addr().expect("取本地端口").to_string();
+    // 类型 14（短浮点）声明 1 个对象，CA=1（2 字节）+ IOA=100（3 字节）+ 仅 1 字节值
+    // （完整值+品质需 5 字节）→ parse_asdu_checked 判 Truncated(14)
+    let truncated = vec![14u8, 0x01, 20, 0x00, 0x01, 0x00, 0x64, 0x00, 0x00, 0x00];
+    let server = tokio::spawn(fake_slave(
+        listener,
+        Some(truncated),
+        Duration::from_millis(300),
+    ));
+
+    let collector = Iec104Collector::new(
+        addr,
+        "bus_iec104_truncated".to_string(),
+        Duration::from_millis(400),
+        2,
+    );
+    let point: crate::config::PointConfig = serde_json::from_value(serde_json::json!({
+        "id": "p100",
+        "bus": "bus_iec104_truncated",
+        "protocol": "iec104",
+        "address": "100",
+        "interval": 1
+    }))
+    .expect("point config");
+
+    let err = collector
+        .read(&point)
+        .await
+        .expect_err("截断 ASDU 且无数据时必须报错");
+    assert!(
+        matches!(err, crate::south::protocol::CollectorError::InvalidFrame(_)),
+        "截断 ASDU 应报 InvalidFrame 而非 NoReply，实际 {err:?}"
+    );
+    server.abort();
+}
+
 #[tokio::test]
 async fn diag_reports_tcp_ok_but_no_data_honestly() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")

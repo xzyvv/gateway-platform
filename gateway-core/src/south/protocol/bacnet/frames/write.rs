@@ -18,6 +18,22 @@ pub(crate) fn wrap_bvlc_npdu(apdu: &[u8]) -> Vec<u8> {
     packet
 }
 
+/// 校验写值能否用目标对象类型表示：非有限值一律拒绝；模拟量（REAL）还需
+/// 确保 f64 → f32 转换后仍为有限值，避免把 NaN/Inf 发给设备。
+pub(crate) fn validate_write_property_value(obj_type: u16, value: f64) -> CollectorResult<()> {
+    crate::south::protocol::ensure_write_value_finite(value, "BACnet")?;
+    let binary = matches!(
+        obj_type,
+        OBJECT_BINARY_INPUT | OBJECT_BINARY_OUTPUT | OBJECT_BINARY_VALUE
+    );
+    if !binary && !(value as f32).is_finite() {
+        return Err(CollectorError::InvalidConfig(format!(
+            "BACnet write value {value} out of range for REAL (f32)"
+        )));
+    }
+    Ok(())
+}
+
 /// 构建 ReadProperty 请求数据报（BVLC + NPDU + APDU）。
 pub(crate) fn build_read_property(obj_type: u16, instance: u32, invoke_id: u8) -> Vec<u8> {
     wrap_bvlc_npdu(&BacnetCollector::build_read_property_apdu(

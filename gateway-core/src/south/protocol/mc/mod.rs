@@ -30,8 +30,8 @@ use tokio::sync::Mutex;
 use crate::config::PointConfig;
 use crate::engine::model::{DataPoint, PointDataType, Quality};
 use crate::south::protocol::{
-    convert_value, mark_write_uncertain_with, reverse_convert, Collector, CollectorError,
-    CollectorResult, ResultSlots,
+    convert_value, ensure_write_value_finite, mark_write_uncertain_with, reverse_convert,
+    Collector, CollectorError, CollectorResult, ResultSlots,
 };
 
 pub(crate) mod frames;
@@ -88,6 +88,15 @@ fn build_datapoint(point: &PointConfig, raw_value: f64) -> DataPoint {
         stale_count: 0,
         value_text: None,
     }
+}
+
+/// 位写前处理：与字写路径同口径——先校验有限值，再按点位配置反向换算，
+/// 最后按「非 0 即 ON」得到布尔状态。禁止直接对未换算的工程量取真值。
+fn prepare_bit_write_value(point: &PointConfig, value: f64) -> CollectorResult<bool> {
+    ensure_write_value_finite(value, "mc bit")?;
+    let raw = reverse_convert(point, value);
+    ensure_write_value_finite(raw, "mc bit")?;
+    Ok(raw != 0.0)
 }
 
 /// 三菱 MC 采集器
@@ -552,7 +561,8 @@ impl Collector for McCollector {
         Box::pin(async move {
             let device = parse_address(&point.address)?;
             let txn = if device.is_bit {
-                self.write_bit_txn(&device, value != 0.0)?
+                let on = prepare_bit_write_value(point, value)?;
+                self.write_bit_txn(&device, on)?
             } else {
                 let dt = point.data_type_enum().unwrap_or(PointDataType::U16);
                 // 写值与读路径对偶：北向下发的是一次侧值，需先除回变比与 scale/offset

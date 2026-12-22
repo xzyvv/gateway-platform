@@ -30,6 +30,17 @@ fn write_property_apdu_golden_bytes() {
     );
 }
 
+/// 写值校验：非有限值与 REAL 溢出必须在组帧前拒绝
+#[test]
+fn write_property_value_validation_rejects_invalid() {
+    assert!(frames::validate_write_property_value(OBJECT_ANALOG_INPUT, f64::NAN).is_err());
+    assert!(frames::validate_write_property_value(OBJECT_ANALOG_INPUT, f64::INFINITY).is_err());
+    assert!(frames::validate_write_property_value(OBJECT_ANALOG_INPUT, f64::MAX).is_err());
+    assert!(frames::validate_write_property_value(OBJECT_BINARY_OUTPUT, f64::NAN).is_err());
+    assert!(frames::validate_write_property_value(OBJECT_ANALOG_INPUT, 23.5).is_ok());
+    assert!(frames::validate_write_property_value(OBJECT_BINARY_OUTPUT, 1.0).is_ok());
+}
+
 /// 契约：二进制对象（BI/BO/BV）写入值必须用 Enumerated(0/1) 而非 REAL
 #[test]
 fn write_property_binary_value_is_enumerated() {

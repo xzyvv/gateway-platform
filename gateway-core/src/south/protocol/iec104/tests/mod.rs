@@ -8,10 +8,10 @@ use super::frames::read_frame;
 use super::frames::{
     build_clock_sync_asdu, build_command_asdu, build_iframe, build_interrogation_asdu,
     build_sframe, build_uframe, ca_len, decode_cp56time2a_millis, encode_ca, encode_command_object,
-    encode_cp56time2a, parse_asdu, parse_command_confirmation, parse_float, parse_normalized,
-    COT_ACTIVATION_CONFIRMATION, COT_ACTIVATION_TERMINATION, COT_UNKNOWN_CA, COT_UNKNOWN_COT,
-    COT_UNKNOWN_IOA, COT_UNKNOWN_TYPE_ID, STARTDT_ACT, TYPE_C_CS_NA_1, TYPE_C_DC_NA_1,
-    TYPE_C_RC_NA_1, TYPE_C_SC_NA_1, TYPE_M_ME_TF_1,
+    encode_cp56time2a, parse_asdu_checked, parse_command_confirmation, parse_float,
+    parse_normalized, COT_ACTIVATION_CONFIRMATION, COT_ACTIVATION_TERMINATION, COT_UNKNOWN_CA,
+    COT_UNKNOWN_COT, COT_UNKNOWN_IOA, COT_UNKNOWN_TYPE_ID, STARTDT_ACT, TYPE_C_CS_NA_1,
+    TYPE_C_DC_NA_1, TYPE_C_RC_NA_1, TYPE_C_SC_NA_1, TYPE_M_ME_TF_1,
 };
 use super::*;
 use crate::south::protocol::Collector;

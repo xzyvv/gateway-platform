@@ -88,6 +88,26 @@ fn test_encode_value_ranges() {
         frames::encode_value(1.5, S7DataType::Real).unwrap(),
         1.5f32.to_be_bytes().to_vec()
     );
+    assert!(
+        frames::encode_value(f64::NAN, S7DataType::Bit).is_err(),
+        "Bit 非有限值应拒绝"
+    );
+    assert!(
+        frames::encode_value(f64::INFINITY, S7DataType::Bit).is_err(),
+        "Bit Inf 应拒绝"
+    );
+    assert!(
+        frames::encode_value(f64::NAN, S7DataType::Real).is_err(),
+        "Real NaN 应拒绝"
+    );
+    assert!(
+        frames::encode_value(f64::INFINITY, S7DataType::Real).is_err(),
+        "Real Inf 应拒绝"
+    );
+    assert!(
+        frames::encode_value(f64::MAX, S7DataType::Real).is_err(),
+        "Real 超出 f32 范围应拒绝"
+    );
 }
 
 #[test]

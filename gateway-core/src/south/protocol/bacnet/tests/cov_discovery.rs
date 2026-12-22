@@ -319,3 +319,71 @@ async fn read_serves_cached_value_after_cov_notification() {
     collector.disconnect().await;
     stub.await.unwrap();
 }
+
+/// COV 监听任务在设备持续推送通知时仍须按 `COV_TICK` 触发订阅检查：
+/// 旧实现每轮 select 重建 `sleep(COV_TICK)`，recv 分支持续就绪会把定时器饿死，
+/// 导致新登记点位永远发不出 SubscribeCOV / 到期续订失效。
+#[tokio::test]
+async fn cov_listener_tick_not_starved_by_continuous_notifications() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let device = Arc::new(
+        tokio::net::UdpSocket::bind("127.0.0.1:0")
+            .await
+            .expect("bind device"),
+    );
+    let device_addr = device.local_addr().expect("device addr");
+    let client = tokio::net::UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("bind client");
+    client.connect(device_addr).await.expect("connect client");
+    let client_addr = client.local_addr().expect("client addr");
+
+    let oid = (OBJECT_ANALOG_INPUT as u32) << 22 | 1;
+    let cov = Arc::new(Mutex::new(CovState::default()));
+    cov.lock().await.wanted.insert(oid);
+    let stop = Arc::new(AtomicBool::new(false));
+    let listener = tokio::spawn(cov_listener(Arc::new(client), cov.clone(), stop));
+
+    // 持续灌入 COV 通知，让 recv 分支高频就绪
+    let note = frames::wrap_bvlc_npdu(&build_cov_notification_apdu(oid, 1.0));
+    let flood_stop = Arc::new(AtomicBool::new(false));
+    let flood_flag = flood_stop.clone();
+    let flood_device = device.clone();
+    let flood = tokio::spawn(async move {
+        while !flood_flag.load(Ordering::Relaxed) {
+            if flood_device.send_to(&note, client_addr).await.is_err() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    });
+
+    let mut buf = [0u8; 1500];
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(2);
+    let mut got_subscribe = false;
+    while tokio::time::Instant::now() < deadline {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        match tokio::time::timeout(remaining, device.recv_from(&mut buf)).await {
+            Ok(Ok((n, _))) if n >= 10 && buf[0] == 0x81 => {
+                if let Ok(apdu) = BacnetCollector::skip_npdu(&buf[4..n]) {
+                    if apdu.get(3) == Some(&SERVICE_SUBSCRIBE_COV) {
+                        got_subscribe = true;
+                        break;
+                    }
+                }
+            }
+            Ok(Ok(_)) => {}
+            _ => break,
+        }
+    }
+    flood_stop.store(true, Ordering::Relaxed);
+    flood.abort();
+    listener.abort();
+    let _ = flood.await;
+    let _ = listener.await;
+    assert!(
+        got_subscribe,
+        "持续通知洪泛下 2s 内必须发出 SubscribeCOV，定时器不得被 recv 饿死"
+    );
+}

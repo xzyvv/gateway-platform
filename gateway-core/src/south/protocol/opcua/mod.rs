@@ -108,7 +108,7 @@ pub(crate) use quality::{
 #[cfg(test)]
 pub(crate) use write::{
     encode_write_variant, encode_write_variant_for_type, map_write_status, prepare_write_raw_value,
-    write_status_error, write_type_of_data_type_id, write_type_of_node_id,
+    write_cache_key, write_status_error, write_type_of_data_type_id, write_type_of_node_id,
     write_type_of_point_data_type, WriteType,
 };
 
@@ -162,7 +162,9 @@ pub struct OpcUaCollector {
     auth: Option<OpcUaClientConfig>,
     /// C-14: session 用 Arc<Mutex<...>> 包装，让 keepalive supervisor 与 read 共享所有权
     session: Arc<Mutex<Option<Arc<Session>>>>,
-    event_loop_handle: Mutex<Option<JoinHandle<opcua::types::StatusCode>>>,
+    /// 用 `Arc<Mutex<...>>` 包装，使 `teardown_session` 能从后台任务/keepalive
+    /// 一并取出并 abort 旧 event loop，避免重连时覆盖句柄导致任务泄漏。
+    event_loop_handle: Arc<Mutex<Option<JoinHandle<opcua::types::StatusCode>>>>,
     /// C-14: keepalive supervisor task 句柄
     keepalive_handle: Mutex<Option<JoinHandle<()>>>,
     bus_name: String,
@@ -192,7 +194,7 @@ impl OpcUaCollector {
             endpoint,
             auth,
             session: Arc::new(Mutex::new(None)),
-            event_loop_handle: Mutex::new(None),
+            event_loop_handle: Arc::new(Mutex::new(None)),
             keepalive_handle: Mutex::new(None),
             bus_name,
             connected: Arc::new(AtomicBool::new(false)),

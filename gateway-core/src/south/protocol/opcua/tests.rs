@@ -179,7 +179,7 @@ async fn drop_aborts_both_tasks_and_clears_connected() {
         endpoint: "opc.tcp://127.0.0.1:4840".to_string(),
         auth: None,
         session: Arc::new(Mutex::new(None)),
-        event_loop_handle: Mutex::new(Some(event_handle)),
+        event_loop_handle: Arc::new(Mutex::new(Some(event_handle))),
         keepalive_handle: Mutex::new(Some(keepalive_handle)),
         bus_name: "opcua-drop-bus".to_string(),
         connected: Arc::new(AtomicBool::new(true)),
@@ -212,6 +212,42 @@ async fn drop_aborts_both_tasks_and_clears_connected() {
     assert!(
         !connected.load(Ordering::Relaxed),
         "drop 后 connected 必须置 false"
+    );
+}
+
+/// teardown_session（read 连续失败 / keepalive 探测失败路径）必须同时清空并
+/// abort 旧 event loop；否则重连覆盖句柄后旧任务 detach 泄漏。
+#[tokio::test]
+async fn teardown_session_aborts_event_loop_and_clears_slot() {
+    let aborted = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&aborted);
+    let handle: JoinHandle<opcua::types::StatusCode> = tokio::spawn(async move {
+        let _g = AbortFlag(flag);
+        std::future::pending::<opcua::types::StatusCode>().await
+    });
+    tokio::task::yield_now().await;
+    let event_loop_slot = Arc::new(Mutex::new(Some(handle)));
+    let connected = AtomicBool::new(true);
+    let mut session: Option<Arc<opcua::client::Session>> = None;
+
+    OpcUaCollector::teardown_session(
+        &mut session,
+        &connected,
+        "opcua-teardown-bus",
+        "test teardown",
+        &event_loop_slot,
+    )
+    .await;
+
+    assert!(
+        event_loop_slot.lock().await.is_none(),
+        "teardown 后 event_loop_handle 必须被取出清空"
+    );
+    assert!(!connected.load(Ordering::Relaxed), "teardown 后必须置断连");
+    tokio::time::sleep(Duration::from_millis(50)).await;
+    assert!(
+        aborted.load(Ordering::SeqCst),
+        "teardown 后旧的 event loop 任务必须被 abort"
     );
 }
 
@@ -1036,6 +1072,32 @@ fn opcua_write_type_inference_supports_builtin_and_point_data_type() {
     assert!(matches!(err, CollectorError::InvalidConfig(_)));
 }
 
+/// 写类型缓存键必须同时区分节点地址与点位 data_type：同一节点不同配置不得串类型
+#[test]
+fn write_cache_key_distinguishes_address_and_data_type() {
+    let a = PointConfig {
+        address: "ns=2;s=Setpoint".into(),
+        data_type: None,
+        ..Default::default()
+    };
+    let mut b = a.clone();
+    b.data_type = Some("double".into());
+    let mut c = a.clone();
+    c.address = "ns=2;s=Other".into();
+
+    assert_eq!(write_cache_key(&a), write_cache_key(&a.clone()));
+    assert_ne!(
+        write_cache_key(&a),
+        write_cache_key(&b),
+        "同节点不同 data_type 必须使用不同缓存键"
+    );
+    assert_ne!(
+        write_cache_key(&a),
+        write_cache_key(&c),
+        "不同节点地址必须使用不同缓存键"
+    );
+}
+
 /// P2：写结果未知（含服务端返回 Uncertain 状态）必须计入
 /// `gateway_bus_write_uncertain_total`；明确失败不计数。
 #[test]
@@ -1101,7 +1163,11 @@ async fn opcua_write_updates_writable_node_and_rejects_readonly() {
     );
     assert!(
         matches!(
-            collector.write_types.lock().await.get(&w_point.address),
+            collector
+                .write_types
+                .lock()
+                .await
+                .get(&write_cache_key(&w_point)),
             Some(WriteType::Double)
         ),
         "首次写入后应缓存节点推断出的 WriteType，避免后续每次写都预读"
@@ -1140,7 +1206,11 @@ async fn opcua_write_updates_writable_node_and_rejects_readonly() {
         .expect("写-only 节点配置 data_type 后必须可写");
     assert!(
         matches!(
-            collector.write_types.lock().await.get(&wo_typed.address),
+            collector
+                .write_types
+                .lock()
+                .await
+                .get(&write_cache_key(&wo_typed)),
             Some(WriteType::Double)
         ),
         "写-only 节点按 data_type 推断后也应缓存类型"

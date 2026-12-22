@@ -194,6 +194,18 @@ pub(crate) fn encode_write_variant_for_type(ty: WriteType, value: f64) -> Collec
     })
 }
 
+/// 写类型缓存键：节点地址 + 点位配置的 `data_type`。
+///
+/// 仅按地址缓存时，同一节点被多个点位以不同 `data_type` 配置（典型是写-only
+/// 节点走配置回退）会串用彼此的类型；加入 data_type 后两种配置各自缓存、互不干扰。
+pub(crate) fn write_cache_key(point: &PointConfig) -> String {
+    format!(
+        "{}\u{0}{}",
+        point.address,
+        point.data_type.as_deref().unwrap_or("")
+    )
+}
+
 /// 把 f64 转换成与节点当前值同类型的 Variant（纯函数，便于单测）。
 ///
 /// - 数值类型按位宽转换，整型要求 `value` 为整数且不越界（拒绝静默截断）；
@@ -379,7 +391,7 @@ impl OpcUaCollector {
 
         // 类型缓存：同一节点第二次起写入不再持锁预读 Value/DataType，降低写延迟
         // 与 session 锁占用；命中缓存直接编码，写失败按类型/节点错误失效重推。
-        let cache_key = point.address.clone();
+        let cache_key = write_cache_key(point);
         let cached_type = self.write_types.lock().await.get(&cache_key).copied();
         let ty = match cached_type {
             Some(ty) => ty,

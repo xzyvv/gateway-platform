@@ -53,7 +53,7 @@ fn time_tagged_float_parses_value_and_source_ts() {
     asdu.extend_from_slice(&encode_cp56time2a(&dt)); // CP56Time2a
 
     let mut map = std::collections::HashMap::new();
-    parse_asdu(&asdu, &mut map, 2);
+    let _ = parse_asdu_checked(&asdu, &mut map, 2);
     let (v, q, ts, _reason) = map.get(&100).cloned().expect("IOA 100 应被解析");
     assert!((v - 12.5).abs() < 1e-4, "值解码错误: {v}");
     assert_eq!(q, crate::engine::model::Quality::Good);
@@ -68,7 +68,7 @@ fn non_tagged_type_has_zero_source_ts() {
     asdu.extend_from_slice(&3.5f32.to_le_bytes());
     asdu.push(0x00);
     let mut map = std::collections::HashMap::new();
-    parse_asdu(&asdu, &mut map, 2);
+    let _ = parse_asdu_checked(&asdu, &mut map, 2);
     let (v, _q, ts, _reason) = map.get(&7).cloned().expect("IOA 7 应被解析");
     assert!((v - 3.5).abs() < 1e-4);
     assert_eq!(ts, 0, "无时标类型 source_ts 应为 0");
@@ -82,7 +82,7 @@ fn quality_descriptor_iv_is_bad() {
     asdu.extend_from_slice(&12.5f32.to_le_bytes());
     asdu.push(0x80);
     let mut map = std::collections::HashMap::new();
-    parse_asdu(&asdu, &mut map, 2);
+    let _ = parse_asdu_checked(&asdu, &mut map, 2);
     let (_v, q, _ts, reason) = map.get(&100).cloned().expect("IOA 100 应被解析");
     assert_eq!(q, crate::engine::model::Quality::Bad);
     assert_eq!(reason, "iec_quality:IV");
@@ -101,7 +101,7 @@ fn quality_descriptor_nt_sb_bl_are_uncertain() {
         asdu.extend_from_slice(&1.0f32.to_le_bytes());
         asdu.push(byte);
         let mut map = std::collections::HashMap::new();
-        parse_asdu(&asdu, &mut map, 2);
+        let _ = parse_asdu_checked(&asdu, &mut map, 2);
         let (_v, q, _ts, reason) = map.get(&100).cloned().expect("IOA 100 应被解析");
         assert_eq!(
             q,
@@ -120,7 +120,7 @@ fn quality_descriptor_good_and_combined_flags() {
     asdu.extend_from_slice(&1.0f32.to_le_bytes());
     asdu.push(0x00);
     let mut map = std::collections::HashMap::new();
-    parse_asdu(&asdu, &mut map, 2);
+    let _ = parse_asdu_checked(&asdu, &mut map, 2);
     let (_v, q, _ts, reason) = map.get(&100).cloned().expect("IOA 100 应被解析");
     assert_eq!(q, crate::engine::model::Quality::Good);
     assert!(reason.is_empty(), "Good 不应带质量原因: {reason}");
@@ -129,7 +129,7 @@ fn quality_descriptor_good_and_combined_flags() {
     asdu.pop();
     asdu.push(0x80 | 0x20);
     let mut map = std::collections::HashMap::new();
-    parse_asdu(&asdu, &mut map, 2);
+    let _ = parse_asdu_checked(&asdu, &mut map, 2);
     let (_v, q, _ts, reason) = map.get(&100).cloned().expect("IOA 100 应被解析");
     assert_eq!(q, crate::engine::model::Quality::Bad);
     assert_eq!(reason, "iec_quality:IV+SB");
@@ -142,7 +142,7 @@ fn single_point_siq_state_bit_does_not_affect_quality() {
     asdu.extend_from_slice(&55u32.to_le_bytes()[..3]);
     asdu.push(0x01);
     let mut map = std::collections::HashMap::new();
-    parse_asdu(&asdu, &mut map, 2);
+    let _ = parse_asdu_checked(&asdu, &mut map, 2);
     let (v, q, _ts, reason) = map.get(&55).cloned().expect("IOA 55 应被解析");
     assert_eq!(v, 1.0);
     assert_eq!(q, crate::engine::model::Quality::Good);
@@ -151,7 +151,7 @@ fn single_point_siq_state_bit_does_not_affect_quality() {
     asdu.pop();
     asdu.push(0x81);
     let mut map = std::collections::HashMap::new();
-    parse_asdu(&asdu, &mut map, 2);
+    let _ = parse_asdu_checked(&asdu, &mut map, 2);
     let (v, q, _ts, reason) = map.get(&55).cloned().expect("IOA 55 应被解析");
     assert_eq!(v, 1.0);
     assert_eq!(q, crate::engine::model::Quality::Bad);

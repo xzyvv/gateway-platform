@@ -390,13 +390,24 @@ fn classify_write_uncertain(
     e
 }
 
-/// 写入值范围校验（MC 写路径使用）。
+/// 写值有限性校验（位/线圈/布尔等非数值类型以及反向换算前的通用守卫）。
+///
+/// NaN / ±Inf 无法编码为任何协议数值，在组帧/建链前拒绝。
+pub(crate) fn ensure_write_value_finite(value: f64, kind: &str) -> CollectorResult<()> {
+    if !value.is_finite() {
+        return Err(CollectorError::InvalidConfig(format!(
+            "write value {value} is not finite ({kind})"
+        )));
+    }
+    Ok(())
+}
+
+/// 写入值范围校验（Modbus / DLT645 / CJT188 / S7 / MC 写路径共用）。
 ///
 /// 按点位数据类型用 `as` 把 f64 落到位宽——越界会被静默截断/饱和
 /// （如 70000 写 u16 变成 4464），现场很难发现。这里在**组帧之前**拒绝，
 /// 返回 [`CollectorError::InvalidConfig`]：请求本身不合法，写确定未下发，
 /// 属明确失败（`WriteOutcome::Failed`），调用方可安全重试。
-#[cfg(feature = "mc")]
 pub(crate) fn validate_write_value(
     value: f64,
     dt: crate::engine::model::PointDataType,
