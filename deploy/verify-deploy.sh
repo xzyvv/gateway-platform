@@ -870,7 +870,11 @@ echo "${BOLD}[5/7] 前端静态资源${RESET}"
 # index.html（SPA fallback 也会返回）
 CODE=$(http_code "$API/")
 if [ "$CODE" = "200" ]; then
-  BODY=$(curl -s "$API/" 2>/dev/null | head -c 500)
+  # 不用 `curl | head -c`：脚本开着 pipefail，工作台 index.html（~130KB）写满管道后
+  # head 提前退出 → curl 收到 SIGPIPE 返回 23 → set -e 让整个验收脚本静默中止。
+  # 先完整取回再在 bash 里截断，避免下游提前关闭管道。
+  BODY=$(curl -s --max-time 10 "$API/" 2>/dev/null || true)
+  BODY="${BODY:0:500}"
   if echo "$BODY" | grep -q "<!DOCTYPE html>\|<html"; then
     ok "GET / → HTML 文档 (SPA index.html)"
   else
