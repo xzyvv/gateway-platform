@@ -17,7 +17,7 @@ use opcua::types::{
 
 use crate::config::PointConfig;
 use crate::south::protocol::{
-    mark_write_uncertain_with, Collector, CollectorError, CollectorResult,
+    mark_write_uncertain_with, reverse_convert, Collector, CollectorError, CollectorResult,
 };
 
 use super::frames::parse_node_id;
@@ -125,6 +125,18 @@ pub(crate) fn write_type_of_point_data_type(raw: &str) -> Option<WriteType> {
         "string" => Some(WriteType::String),
         _ => None,
     }
+}
+
+/// 写入前的点位反向换算：一次侧/工程量 → 原始值，并拒绝换算后非有限值。
+pub(crate) fn prepare_write_raw_value(point: &PointConfig, value: f64) -> CollectorResult<f64> {
+    let raw = reverse_convert(point, value);
+    if !raw.is_finite() {
+        return Err(CollectorError::InvalidConfig(format!(
+            "OPC UA write value {} converted to non-finite raw value",
+            value
+        )));
+    }
+    Ok(raw)
 }
 
 /// 按目标类型把 f64 编码成 Variant；整型越界/小数在组包前拒绝（不静默截断）。
@@ -341,6 +353,9 @@ impl OpcUaCollector {
 
     /// 写入单个点位：惰性建链 → 推断目标类型 → Write。
     ///
+    /// 北向下发的是工程量/一次侧值，写回前经 [`prepare_write_raw_value`]
+    /// 按读路径反向还原（scale/offset/变比），保证读写对称。
+    ///
     /// 返回 Ok 仅当服务端对该节点返回 Good；服务端明确拒绝（非 Good 状态码）
     /// 属明确失败（`DeviceRejected` / `InvalidConfig`），Uncertain 属结果未知。
     pub(crate) async fn write_point(&self, point: &PointConfig, value: f64) -> CollectorResult<()> {
@@ -378,7 +393,8 @@ impl OpcUaCollector {
                 inferred
             }
         };
-        let variant = match encode_write_variant_for_type(ty, value) {
+        let raw_value = prepare_write_raw_value(point, value)?;
+        let variant = match encode_write_variant_for_type(ty, raw_value) {
             Ok(variant) => variant,
             Err(e) => {
                 // 值域/整数校验失败可能源于缓存的类型已过期：失效缓存，下次重新推断

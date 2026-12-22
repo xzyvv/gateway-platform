@@ -85,19 +85,22 @@ impl Cjt188Collector {
         // 构建请求数据区（CTRL=0x01 读数据），按方言分派：
         // - Vendor7（内建）：DI 7 字节，低字节在前，数据区 +0x33
         // - V2004（CJ/T 188-2004）：DI 2 字节（配置书写顺序）+ SER(1)，无偏移
-        let data = match self.version {
+        // 同时记录期望在响应数据区回显的 DI(+SER) 明文前缀（去掉 +0x33 后）。
+        let (expected_prefix, data) = match self.version {
             Cjt188Version::Vendor7 => {
                 let mut di = parse_cjt188_data_id(data_id)?;
                 di.reverse();
+                let expected = di.clone();
                 for b in di.iter_mut() {
                     *b = b.wrapping_add(0x33);
                 }
-                di
+                (expected, di)
             }
             Cjt188Version::V2004 => {
-                let mut di = parse_cjt188_data_id_v2004(data_id)?;
-                di.push(DEFAULT_SER);
-                di
+                let di = parse_cjt188_data_id_v2004(data_id)?;
+                let mut prefix = di.clone();
+                prefix.push(DEFAULT_SER);
+                (prefix.clone(), prefix)
             }
         };
 
@@ -110,12 +113,11 @@ impl Cjt188Collector {
 
         let resp_data =
             parse_cjt188_response_v(&response, &addr_bytes, &self.metrics, self.version)?;
+        // 读数据应答必须是 0x81 且回显本次请求的 DI(+SER)：
+        // 防止上一笔超时请求的迟到帧或其它控制码应答被当成当前点位值。
+        verify_response_ctrl(&response, 0x81, "cjt188 read")?;
+        verify_prefix_echo(&resp_data, &expected_prefix, "cjt188 read")?;
         let prefix = self.version.response_prefix_len();
-        if resp_data.len() < prefix {
-            return Err(CollectorError::InvalidFrame(
-                "response data too short".into(),
-            ));
-        }
         let value_bytes = &resp_data[prefix..];
         // 按 point.data_type 分发：配置为 u16/u32/f32 等时走二进制解码（含字节序），
         // 否则（默认 / "bcd" / 未配置）回退到 BCD 路径，向后兼容现有配置。
@@ -138,6 +140,42 @@ impl Cjt188Collector {
             value_text: None,
         })
     }
+}
+
+/// 校验响应控制码（response[8]）是否为预期命令应答码。
+fn verify_response_ctrl(response: &[u8], expected: u8, context: &str) -> CollectorResult<()> {
+    let got = response.get(8).copied();
+    if got != Some(expected) {
+        return Err(CollectorError::InvalidFrame(format!(
+            "{context}: response ctrl mismatch: expected 0x{expected:02X}, got {}",
+            got.map(|v| format!("0x{v:02X}"))
+                .unwrap_or_else(|| "missing".to_string())
+        )));
+    }
+    Ok(())
+}
+
+/// 校验响应数据区前缀是否回显请求的 DI(+SER)（Vendor7 已去掉 +0x33 偏移）。
+fn verify_prefix_echo(
+    resp_data: &[u8],
+    expected_prefix: &[u8],
+    context: &str,
+) -> CollectorResult<()> {
+    if resp_data.len() < expected_prefix.len() {
+        return Err(CollectorError::InvalidFrame(format!(
+            "{context}: response data too short for DI echo (len={}, expect≥{})",
+            resp_data.len(),
+            expected_prefix.len()
+        )));
+    }
+    if &resp_data[..expected_prefix.len()] != expected_prefix {
+        return Err(CollectorError::InvalidFrame(format!(
+            "{context}: DI echo mismatch: expected {:02X?}, got {:02X?}",
+            expected_prefix,
+            &resp_data[..expected_prefix.len()]
+        )));
+    }
+    Ok(())
 }
 
 /// 「读通信地址」命令的 DI 数据区（按方言编码，含 +0x33）。
@@ -361,19 +399,21 @@ impl Cjt188Collector {
             ))
         })?;
 
-        let mut data = match self.version {
+        let (expected_prefix, mut data) = match self.version {
             Cjt188Version::Vendor7 => {
                 let mut di = parse_cjt188_data_id(data_id)?;
                 di.reverse();
+                let expected = di.clone();
                 for b in di.iter_mut() {
                     *b = b.wrapping_add(0x33);
                 }
-                di
+                (expected, di)
             }
             Cjt188Version::V2004 => {
-                let mut di = parse_cjt188_data_id_v2004(data_id)?;
-                di.push(DEFAULT_SER);
-                di
+                let di = parse_cjt188_data_id_v2004(data_id)?;
+                let mut prefix = di.clone();
+                prefix.push(DEFAULT_SER);
+                (prefix.clone(), prefix)
             }
         };
         match self.version {
@@ -394,7 +434,7 @@ impl Cjt188Collector {
             .await
             .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))?;
         // 应答已收到：解析失败 → 结果未知；状态字非 0 → DeviceRejected（明确失败）
-        self.parse_write_response(&response, addr_bytes, 0x04)
+        self.parse_write_response(&response, addr_bytes, 0x04, Some(&expected_prefix))
             .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))
     }
 
@@ -441,8 +481,13 @@ impl Cjt188Collector {
             .transaction_no_retry(request, None, BusPriority::Control)
             .await
             .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))?;
-        self.parse_write_response(&response, addr_bytes, 0x15)
-            .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))
+        self.parse_write_response(
+            &response,
+            addr_bytes,
+            0x15,
+            Some(&[0xA0, 0x18, DEFAULT_SER]),
+        )
+        .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))
     }
 
     /// 通用写响应解析：校验响应控制码（0x80 | request_ctrl）与 STATUS 字节。
@@ -454,21 +499,19 @@ impl Cjt188Collector {
         response: &[u8],
         addr_bytes: &[u8],
         request_ctrl: u8,
+        expected_prefix: Option<&[u8]>,
     ) -> CollectorResult<()> {
         let resp_data = parse_cjt188_response_v(response, addr_bytes, &self.metrics, self.version)?;
+        let expect_ctrl = request_ctrl | 0x80;
+        verify_response_ctrl(response, expect_ctrl, "cjt188 write")?;
         let prefix = self.version.response_prefix_len();
         if resp_data.len() < prefix + 1 {
             return Err(CollectorError::InvalidFrame(
                 "cjt188 write response too short (expected prefix+STATUS)".into(),
             ));
         }
-        let expect_ctrl = request_ctrl | 0x80;
-        let resp_ctrl = response[8];
-        if resp_ctrl != expect_ctrl {
-            return Err(CollectorError::InvalidFrame(format!(
-                "cjt188 write response ctrl mismatch: expected 0x{:02X}, got 0x{:02X}",
-                expect_ctrl, resp_ctrl
-            )));
+        if let Some(expected) = expected_prefix {
+            verify_prefix_echo(&resp_data, expected, "cjt188 write")?;
         }
         let status = resp_data[prefix];
         if status != 0x00 {

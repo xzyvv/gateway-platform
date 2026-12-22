@@ -428,7 +428,7 @@ async fn write_status_nonzero_is_device_rejected() {
     data.push(0x01u8.wrapping_add(0x33)); // STATUS = 0x01（拒绝）
     let resp = dlt_response(&addr, 0x84, &data);
 
-    match c.parse_write_status_response(&resp, &addr, 0x84, true) {
+    match c.parse_write_status_response(&resp, &addr, 0x84, true, Some(&[0u8; 4])) {
         Err(crate::south::protocol::CollectorError::DeviceRejected(m)) => {
             assert!(m.contains("rejected"), "错误信息应说明被拒绝: {m}");
         }
@@ -447,8 +447,48 @@ async fn write_status_zero_is_ok() {
     let resp = dlt_response(&addr, 0x84, &data);
 
     assert!(c
-        .parse_write_status_response(&resp, &addr, 0x84, true)
+        .parse_write_status_response(&resp, &addr, 0x84, true, Some(&[0u8; 4]))
         .is_ok());
+}
+
+/// 读响应的控制码与 DI 回显必须校验：0x93/0x84 或其它 DI 的合法帧不得当读数据。
+#[test]
+fn read_response_validation_rejects_wrong_ctrl_and_di_echo() {
+    let addr = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+    let payload = [0x33, 0x33, 0x33, 0x33, 0x34];
+    let ok = dlt_response(&addr, 0x81, &payload);
+    verify_response_ctrl(&ok, 0x81, "test").expect("0x81 控制码应通过");
+
+    let wrong_ctrl = dlt_response(&addr, 0x93, &payload);
+    assert!(
+        verify_response_ctrl(&wrong_ctrl, 0x81, "test").is_err(),
+        "非 0x81 控制码（如读地址应答）不得通过读数据校验"
+    );
+
+    let parsed = parse_dlt645_response(&ok, &addr, Dlt645Version::V2007).expect("parse");
+    verify_di_echo(&parsed, &[0, 0, 0, 0], "test").expect("匹配 DI 应通过");
+    assert!(
+        verify_di_echo(&parsed, &[0, 1, 0, 0], "test").is_err(),
+        "DI 回显不一致必须失败，避免把旧 DI 应答当当前点位值"
+    );
+}
+
+/// 写数据响应 DI 回显不一致必须判帧无效，不能只因 STATUS=0 就报成功。
+#[tokio::test]
+async fn write_status_di_echo_mismatch_is_invalid_frame() {
+    let c = Dlt645Collector::new("dlt645_write_di", dead_serial_bus("COM9993"));
+    let addr = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+    let mut data = vec![0x33, 0x33, 0x33, 0x33];
+    data.push(0x33); // STATUS=0
+    let resp = dlt_response(&addr, 0x84, &data);
+    let res = c.parse_write_status_response(&resp, &addr, 0x84, true, Some(&[1, 0, 0, 0]));
+    assert!(
+        matches!(
+            res,
+            Err(crate::south::protocol::CollectorError::InvalidFrame(_))
+        ),
+        "DI 回显不一致应报 InvalidFrame，实际 {res:?}"
+    );
 }
 
 // =========================================================================

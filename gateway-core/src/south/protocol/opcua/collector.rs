@@ -8,7 +8,7 @@ use std::sync::Arc;
 use crate::config::PointConfig;
 use crate::engine::model::DataPoint;
 use crate::south::protocol::{
-    Collector, CollectorError, CollectorResult, ResultSlots, CONNECT_TIMEOUT,
+    convert_value, Collector, CollectorError, CollectorResult, ResultSlots, CONNECT_TIMEOUT,
 };
 use opcua::types::{
     AttributeId, EndpointDescription, NodeId, NumericRange, QualifiedName, ReadValueId,
@@ -384,12 +384,14 @@ impl Collector for OpcUaCollector {
             self.record_read_ok();
 
             let dv = &results[0];
-            let value = match extract_value(dv) {
+            let raw_value = match extract_value(dv) {
                 Ok(v) => v,
                 // 取不到值只影响本点位，不计链路失败；Bad 状态且无值是服务端
                 // 明确拒绝（DeviceRejected），其余按解码/类型错误上送。
                 Err(e) => return Err(rejected_status(dv).unwrap_or(e)),
             };
+            // 与其它协议一致：scale/offset/formula 与 CT/PT 变比统一在 common 层换算。
+            let value = convert_value(point, raw_value);
 
             let (quality, quality_reason) = quality_from_status(dv.status.as_ref());
 
@@ -403,7 +405,7 @@ impl Collector for OpcUaCollector {
                 point_id: point.id.clone(),
                 device_id: point.device_id.clone().unwrap_or_default(),
                 value,
-                raw_value: value,
+                raw_value,
                 raw_type: "opcua".into(),
                 quality,
                 quality_reason,

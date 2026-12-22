@@ -2595,12 +2595,19 @@ async fn scenario_dlt645_batch_read_single_di_per_point() {
     use gateway_core::south::protocol::Collector;
 
     let addr = parse_bcd_address("000001234567", 6).expect("valid bcd addr");
-    // 数据区 = DI(4) + 值 BCD(0x34,0x12 → 1234)，由帧构造函数统一 +0x33
-    let mut data = vec![0x00, 0x00, 0x00, 0x00];
-    data.extend_from_slice(&[0x34, 0x12]);
-    let resp = dlt645_response(&addr, &data, false);
+    // 数据区 = DI(4) + 值 BCD(0x34,0x12 → 1234)，由帧构造函数统一 +0x33。
+    // 两个点位分别请求不同 DI，响应必须回显各自 DI（低字节在前）。
+    let mut data1 = vec![0x00, 0x00, 0x00, 0x00]; // DI "00000000" 反转后
+    data1.extend_from_slice(&[0x34, 0x12]);
+    let resp1 = dlt645_response(&addr, &data1, false);
+    let mut data2 = vec![0x00, 0x00, 0x01, 0x00]; // DI "00010000" 反转后
+    data2.extend_from_slice(&[0x34, 0x12]);
+    let resp2 = dlt645_response(&addr, &data2, false);
 
-    let slave = Arc::new(CannedSlave::always(MockReply::whole(resp)));
+    let slave = Arc::new(CannedSlave::scripted(
+        vec![MockReply::whole(resp1), MockReply::whole(resp2.clone())],
+        MockReply::whole(resp2),
+    ));
     let port = MockPort::new(slave.clone());
     let env = MockBusEnv::opened(port);
     let bus_cfg = mock_bus_config("dlt645");
@@ -2663,11 +2670,18 @@ async fn scenario_cjt188_batch_read_single_di_per_point() {
     use gateway_core::south::protocol::Collector;
 
     let addr = parse_bcd_address("00000000000001", 7).expect("valid bcd addr");
-    let mut data = vec![0x00u8; 7];
-    data.extend_from_slice(&[0x34, 0x12]); // 值 1234
-    let resp = cjt188_response(&addr, &data, false);
+    // 两个点位各自请求不同 DI，响应须回显对应 DI（低字节在前）前缀。
+    let mut data1 = vec![0xFF, 0x00, 0x01, 0x00, 0x00, 0x1F, 0x90]; // "901F00000100FF"
+    data1.extend_from_slice(&[0x34, 0x12]); // 值 1234
+    let resp1 = cjt188_response(&addr, &data1, false);
+    let mut data2 = vec![0xFF, 0x00, 0x02, 0x00, 0x00, 0x1F, 0x90]; // "901F00000200FF"
+    data2.extend_from_slice(&[0x34, 0x12]);
+    let resp2 = cjt188_response(&addr, &data2, false);
 
-    let slave = Arc::new(CannedSlave::always(MockReply::whole(resp)));
+    let slave = Arc::new(CannedSlave::scripted(
+        vec![MockReply::whole(resp1), MockReply::whole(resp2.clone())],
+        MockReply::whole(resp2),
+    ));
     let port = MockPort::new(slave.clone());
     let env = MockBusEnv::opened(port);
     let bus_cfg = mock_bus_config("cjt188");

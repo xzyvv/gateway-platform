@@ -76,8 +76,10 @@ impl Dlt645Collector {
         let addr_bytes = parse_bcd_address(addr_str, 6)?;
         let id_bytes = parse_data_id(data_id)?;
 
-        let mut data = id_bytes;
-        data.reverse();
+        // 期望响应数据区回显的 DI（低字节在前，去掉 +0x33 偏移后的明文形态）。
+        let mut expected_di = id_bytes;
+        expected_di.reverse();
+        let mut data = expected_di.clone();
         // 数据区 +0x33 由变体决定（2007 与 1997 厂家 cipher 变体加密，1997 国标不加密）
         if self.version.data_cipher() {
             for b in data.iter_mut() {
@@ -92,11 +94,10 @@ impl Dlt645Collector {
             .await?;
 
         let resp_data = parse_dlt645_response(&response, &addr_bytes, self.version)?;
-        if resp_data.len() < 4 {
-            return Err(CollectorError::InvalidFrame(
-                "response data too short".into(),
-            ));
-        }
+        // 读数据应答必须是 0x81 且回显本次请求的 DI；否则可能是上一笔超时请求的迟到帧
+        // 或其它命令（如 0x84/0x93）的应答，按当前点位上报会静默串值。
+        verify_response_ctrl(&response, 0x81, "dlt645 read")?;
+        verify_di_echo(&resp_data, &expected_di, "dlt645 read")?;
         let value_bytes = &resp_data[4..];
         let (raw_value, raw_type, quality) = decode_dlt_value(point, value_bytes);
         let value = convert_value(point, raw_value);
@@ -117,6 +118,38 @@ impl Dlt645Collector {
             value_text: None,
         })
     }
+}
+
+/// 校验响应控制码（response[8]）是否为预期命令应答码。
+fn verify_response_ctrl(response: &[u8], expected: u8, context: &str) -> CollectorResult<()> {
+    let got = response.get(8).copied();
+    if got != Some(expected) {
+        return Err(CollectorError::InvalidFrame(format!(
+            "{context}: response ctrl mismatch: expected 0x{expected:02X}, got {}",
+            got.map(|v| format!("0x{v:02X}"))
+                .unwrap_or_else(|| "missing".to_string())
+        )));
+    }
+    Ok(())
+}
+
+/// 校验响应数据区前缀是否回显请求 DI（数据区已按版本去掉 +0x33 偏移）。
+fn verify_di_echo(resp_data: &[u8], expected_di: &[u8], context: &str) -> CollectorResult<()> {
+    if resp_data.len() < expected_di.len() {
+        return Err(CollectorError::InvalidFrame(format!(
+            "{context}: response data too short to contain DI echo (len={}, expect≥{})",
+            resp_data.len(),
+            expected_di.len()
+        )));
+    }
+    if &resp_data[..expected_di.len()] != expected_di {
+        return Err(CollectorError::InvalidFrame(format!(
+            "{context}: DI echo mismatch: expected {:02X?}, got {:02X?}",
+            expected_di,
+            &resp_data[..expected_di.len()]
+        )));
+    }
+    Ok(())
 }
 
 /// BCD 表地址格式化为 12 位十进制串（线上低字节在前时先反转）。
@@ -309,6 +342,7 @@ impl Dlt645Collector {
         let mut data = Vec::with_capacity(4);
         let mut di_le = id_bytes.clone();
         di_le.reverse();
+        let expected_di = di_le.clone();
         if self.version.data_cipher() {
             for b in di_le.iter_mut() {
                 *b = b.wrapping_add(0x33);
@@ -360,7 +394,7 @@ impl Dlt645Collector {
             .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))?;
 
         // 应答已收到：解析失败 → 结果未知；状态字非 0 → DeviceRejected（明确失败）
-        self.parse_write_status_response(&response, addr_bytes, 0x84, true)
+        self.parse_write_status_response(&response, addr_bytes, 0x84, true, Some(&expected_di))
             .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))
     }
 
@@ -407,7 +441,7 @@ impl Dlt645Collector {
             .await
             .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))?;
         // 0x0C 响应只有 1 字节 STATUS（无 DI）
-        self.parse_write_status_response(&response, addr_bytes, 0x8C, false)
+        self.parse_write_status_response(&response, addr_bytes, 0x8C, false, None)
             .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))
     }
 
@@ -442,7 +476,7 @@ impl Dlt645Collector {
             .await
             .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))?;
         // 0x0F 响应只有 1 字节 STATUS（无密码回显）
-        self.parse_write_status_response(&response, addr_bytes, 0x8F, false)
+        self.parse_write_status_response(&response, addr_bytes, 0x8F, false, None)
             .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))
     }
 
@@ -457,6 +491,7 @@ impl Dlt645Collector {
         addr_bytes: &[u8],
         expect_ctrl: u8,
         has_di_echo: bool,
+        expected_di: Option<&[u8]>,
     ) -> CollectorResult<()> {
         let resp_data = parse_dlt645_response(response, addr_bytes, self.version)?;
         let (status, min_len) = if has_di_echo {
@@ -473,6 +508,9 @@ impl Dlt645Collector {
                     expect_ctrl | 0x80,
                     resp_ctrl
                 )));
+            }
+            if let Some(expected) = expected_di {
+                verify_di_echo(&resp_data, expected, "dlt645 write")?;
             }
             (resp_data[4], 5)
         } else {

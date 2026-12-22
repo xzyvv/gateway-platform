@@ -7,7 +7,7 @@ use opcua::types::{DataValue, StatusCode};
 use crate::config::PointConfig;
 use crate::engine::metrics::CollectErrorCode;
 use crate::engine::model::{DataPoint, Quality};
-use crate::south::protocol::{CollectorError, CollectorResult};
+use crate::south::protocol::{convert_value, CollectorError, CollectorResult};
 
 use super::frames::extract_value;
 
@@ -91,7 +91,7 @@ pub(crate) fn fill_batch_results(
         }
 
         let dv = &data_values[i];
-        let value = match extract_value(dv) {
+        let raw_value = match extract_value(dv) {
             Ok(v) => v,
             Err(e) => {
                 // ROI-25：Bad 状态且无值 = 服务端明确拒绝该点位
@@ -99,6 +99,8 @@ pub(crate) fn fill_batch_results(
                 continue;
             }
         };
+        // 与单点读/其它协议同口径：批量路径也必须应用点位换算与 CT/PT 变比。
+        let value = convert_value(p, raw_value);
 
         // UA-E2: 与单点路径同口径——Bad / Uncertain 必须带可辨识原因。
         let (quality, quality_reason) = quality_from_status(dv.status.as_ref());
@@ -115,7 +117,7 @@ pub(crate) fn fill_batch_results(
                 point_id: p.id.clone(),
                 device_id: p.device_id.clone().unwrap_or_default(),
                 value,
-                raw_value: value,
+                raw_value,
                 raw_type: "opcua".into(),
                 quality,
                 quality_reason,

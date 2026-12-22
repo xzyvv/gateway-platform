@@ -509,7 +509,7 @@ async fn write_status_nonzero_is_device_rejected() {
     data.push(0x01u8.wrapping_add(0x33)); // STATUS = 0x01（拒绝）
     let resp = cjt_response(&addr, 0x84, &data);
 
-    match c.parse_write_response(&resp, &addr, 0x04) {
+    match c.parse_write_response(&resp, &addr, 0x04, Some(&[0u8; 7])) {
         Err(crate::south::protocol::CollectorError::DeviceRejected(m)) => {
             assert!(m.contains("rejected"), "错误信息应说明被拒绝: {m}");
         }
@@ -531,7 +531,53 @@ async fn write_status_zero_is_ok() {
     data.push(0x00u8.wrapping_add(0x33)); // STATUS = 0x00（成功）
     let resp = cjt_response(&addr, 0x84, &data);
 
-    assert!(c.parse_write_response(&resp, &addr, 0x04).is_ok());
+    assert!(c
+        .parse_write_response(&resp, &addr, 0x04, Some(&[0u8; 7]))
+        .is_ok());
+}
+
+/// 读响应的控制码与 DI(+SER) 回显必须校验，防止迟到/错控制码应答串点。
+#[test]
+fn read_response_validation_rejects_wrong_ctrl_and_prefix() {
+    let addr = [0u8; 7];
+    let metrics = crate::engine::metrics::Metrics::new();
+    let payload = [0x33u8; 7].into_iter().chain([0x34]).collect::<Vec<_>>();
+    let frame = build_cjt188_frame(&addr, 0x81, &payload);
+    verify_response_ctrl(&frame, 0x81, "test").expect("0x81 控制码应通过");
+    let wrong_ctrl = build_cjt188_frame(&addr, 0x93, &payload);
+    assert!(
+        verify_response_ctrl(&wrong_ctrl, 0x81, "test").is_err(),
+        "非 0x81 控制码不得通过读数据校验"
+    );
+    let parsed =
+        parse_cjt188_response_v(&frame, &addr, &metrics, Cjt188Version::Vendor7).expect("parse");
+    verify_prefix_echo(&parsed, &[0u8; 7], "test").expect("匹配 DI 前缀应通过");
+    assert!(
+        verify_prefix_echo(&parsed, &[0x01, 0, 0, 0, 0, 0, 0], "test").is_err(),
+        "DI/SER 回显不一致必须失败"
+    );
+}
+
+/// 写数据响应 DI/SER 回显不一致必须判帧无效，不能只因 STATUS=0 就报成功。
+#[tokio::test]
+async fn write_status_prefix_mismatch_is_invalid_frame() {
+    let c = Cjt188Collector::new(
+        "cjt188_write_di",
+        dead_serial_bus("COM9992"),
+        std::sync::Arc::new(crate::engine::metrics::Metrics::new()),
+    );
+    let addr = [0u8; 7];
+    let mut data = vec![0x33u8; 7];
+    data.push(0x33); // STATUS=0
+    let resp = cjt_response(&addr, 0x84, &data);
+    let res = c.parse_write_response(&resp, &addr, 0x04, Some(&[0x01, 0, 0, 0, 0, 0, 0]));
+    assert!(
+        matches!(
+            res,
+            Err(crate::south::protocol::CollectorError::InvalidFrame(_))
+        ),
+        "DI/SER 回显不一致应报 InvalidFrame，实际 {res:?}"
+    );
 }
 
 // =========================================================================

@@ -107,8 +107,9 @@ pub(crate) use quality::{
 };
 #[cfg(test)]
 pub(crate) use write::{
-    encode_write_variant, encode_write_variant_for_type, map_write_status, write_status_error,
-    write_type_of_data_type_id, write_type_of_node_id, write_type_of_point_data_type, WriteType,
+    encode_write_variant, encode_write_variant_for_type, map_write_status, prepare_write_raw_value,
+    write_status_error, write_type_of_data_type_id, write_type_of_node_id,
+    write_type_of_point_data_type, WriteType,
 };
 
 /// C-11: 连续 read 失败阈值（达到后标记 connected=false 让外层重连）

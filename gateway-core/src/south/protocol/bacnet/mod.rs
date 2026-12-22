@@ -25,7 +25,9 @@ use tokio::sync::Mutex;
 use crate::config::PointConfig;
 use crate::engine::model::DataPoint;
 use crate::engine::model::Quality;
-use crate::south::protocol::{clone_collector_error, Collector, CollectorError, CollectorResult};
+use crate::south::protocol::{
+    clone_collector_error, convert_value, Collector, CollectorError, CollectorResult,
+};
 
 mod collector;
 mod consts;
@@ -137,7 +139,8 @@ impl BacnetCollector {
         Some(DataPoint {
             point_id: point.id.clone(),
             device_id: point.device_id.clone().unwrap_or_default(),
-            value: entry.value,
+            // COV 缓存里保存的是原始值；与主动轮询/单点读同口径应用 scale/offset/formula/变比。
+            value: convert_value(point, entry.value),
             raw_value: entry.value,
             raw_type: "bacnet".into(),
             quality: entry.quality,

@@ -273,37 +273,42 @@ async fn read_serves_cached_value_after_cov_notification() {
     let point = PointConfig {
         id: "cov1".to_string(),
         address: "analog-input:1".to_string(),
+        // 回归：COV 缓存命中路径与主动轮询路径必须使用同一套点位换算。
+        scale: 0.1,
+        offset: 2.0,
         ..Default::default()
     };
 
-    // 首读：COV 尚未建立，走主动 ReadProperty
+    // 首读：COV 尚未建立，走主动 ReadProperty（42.0 × 0.1 + 2.0 = 6.2）
     let first = collector.read(&point).await.expect("首读应成功");
     assert!(
-        (first.value - 42.0).abs() < 1e-6,
-        "首读应先取到轮询值 42.0，实际 {}",
+        (first.value - 6.2).abs() < 1e-6,
+        "首读应先取到换算后的轮询值 6.2，实际 {}",
         first.value
     );
+    assert!((first.raw_value - 42.0).abs() < 1e-6);
 
-    // 等订阅确认 + 推送落缓存（COV_TICK 为 500ms，留足余量）
+    // 等订阅确认 + 推送落缓存（COV_TICK 为 500ms，留足余量；7.5 × 0.1 + 2.0 = 2.75）
     let mut pushed = None;
     for _ in 0..40 {
         tokio::time::sleep(Duration::from_millis(50)).await;
         let dp = collector.read(&point).await.expect("读应成功");
-        if (dp.value - 7.5).abs() < 1e-6 {
+        if (dp.value - 2.75).abs() < 1e-6 {
             pushed = Some(dp);
             break;
         }
     }
-    let pushed = pushed.expect("2s 内应从 COV 推送缓存取到 7.5");
+    let pushed = pushed.expect("2s 内应从 COV 推送缓存取到换算后的 2.75");
 
     // 缓存命中后：连续读不再产生 ReadProperty
     let before = read_hits.load(Ordering::SeqCst);
     let again = collector.read(&point).await.expect("缓存读应成功");
     assert!(
-        (again.value - 7.5).abs() < 1e-6,
-        "缓存应持续返回推送值 7.5，实际 {}",
+        (again.value - 2.75).abs() < 1e-6,
+        "缓存应持续返回推送换算值 2.75，实际 {}",
         again.value
     );
+    assert!((again.raw_value - 7.5).abs() < 1e-6);
     assert_eq!(
         read_hits.load(Ordering::SeqCst),
         before,

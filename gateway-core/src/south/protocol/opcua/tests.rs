@@ -595,6 +595,43 @@ fn ua_r3_short_batch_marks_only_missing_index() {
     }
 }
 
+/// OPC UA 批量读回填必须与其它协议一致应用点位换算与 CT/PT 变比。
+#[test]
+fn ua_batch_fill_applies_point_conversion_and_ratio() {
+    let mut point = batch_point("p1");
+    point.scale = 0.1;
+    point.offset = 1.0;
+    point.unit = Some("kW".into());
+    point.ct_ratio = Some(30.0);
+    point.pt_ratio = Some(100.0);
+    let dv = DataValue {
+        value: Some(opcua::types::Variant::Double(2.0)),
+        status: Some(StatusCode::Good),
+        ..Default::default()
+    };
+    let mut out: Vec<Option<CollectorResult<DataPoint>>> = vec![None];
+    fill_batch_results(&[point], &[true], &[], &[dv], 123, |i, r| {
+        out[i] = Some(r);
+    });
+    let dp = out[0].take().expect("slot filled").expect("good datapoint");
+    // raw 2 → ×0.1+1 = 1.2 二次侧 → ×30×100 = 3600 一次侧
+    assert!((dp.value - 3600.0).abs() < 1e-9, "got {}", dp.value);
+    assert!((dp.raw_value - 2.0).abs() < 1e-9);
+}
+
+/// OPC UA 写入前必须按读路径反向还原 scale/offset/变比。
+#[test]
+fn ua_write_raw_value_reverses_conversion_and_ratio() {
+    let mut point = batch_point("p1");
+    point.scale = 0.1;
+    point.offset = 1.0;
+    point.unit = Some("kW".into());
+    point.ct_ratio = Some(30.0);
+    point.pt_ratio = Some(100.0);
+    let raw = prepare_write_raw_value(&point, 3600.0).expect("finite raw");
+    assert!((raw - 2.0).abs() < 1e-9, "got {raw}");
+}
+
 /// UA-R8：返回顺序必须与请求下标一一对应，不得因某点解析失败而整体前移。
 #[test]
 fn ua_r8_batch_values_keep_request_order() {
