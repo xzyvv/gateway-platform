@@ -13,7 +13,7 @@ use gateway_core::engine::monitor::health::DiskLevel;
 pub(crate) struct ComponentSnapshot {
     pub components: std::collections::BTreeMap<&'static str, &'static str>,
     pub queue_len: usize,
-    /// 队列表总行数（含已送达 / 仅本地历史行；容量压力判定用）。
+    /// 队列表总行数（含已送达 / 仅本地历史行；无消费者本地历史水位判定用）。
     pub queue_total_rows: usize,
     /// 当前生效的队列表行数硬上限（配置项 `queue.max_rows`，运行期现取）。
     pub max_queue_rows: i64,

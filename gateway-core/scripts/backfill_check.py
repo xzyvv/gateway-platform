@@ -81,6 +81,7 @@ class MiniMqttBroker:
         self._accept_thread: threading.Thread | None = None
         self._stop_event: threading.Event | None = None
         self._clients: set[socket.socket] = set()
+        self._client_threads: list[threading.Thread] = []
         self.connect_count = 0
         self.publishes: list[dict] = []
         self._listening = False
@@ -109,6 +110,8 @@ class MiniMqttBroker:
             ev = self._stop_event
             srv = self._listener
             clients = list(self._clients)
+            client_threads = list(self._client_threads)
+            self._client_threads.clear()
             self._listener = None
             self._stop_event = None
             self._clients.clear()
@@ -131,8 +134,14 @@ class MiniMqttBroker:
                 c.close()
             except OSError:
                 pass
-        if t is not None:
-            t.join(timeout=1.5)
+        # 等待 accept 与所有客户端线程真正退出：返回后不会再有任何
+        # PUBLISH 追加到 self.publishes，调用方据此取断网基线计数无竞态。
+        deadline = time.time() + 3.0
+        for th in ([t] if t is not None else []) + client_threads:
+            remaining = deadline - time.time()
+            if remaining <= 0:
+                break
+            th.join(timeout=remaining)
 
     @property
     def listening(self) -> bool:
@@ -156,9 +165,11 @@ class MiniMqttBroker:
                     break
                 conn_no = self.connect_count
                 self._clients.add(conn)
-            threading.Thread(
-                target=self._client_loop, args=(conn, ev, conn_no), daemon=True
-            ).start()
+                client_thread = threading.Thread(
+                    target=self._client_loop, args=(conn, ev, conn_no), daemon=True
+                )
+                self._client_threads.append(client_thread)
+            client_thread.start()
 
     def _client_loop(self, conn: socket.socket, ev: threading.Event, conn_no: int) -> None:
         buf = b""
@@ -405,10 +416,8 @@ def main() -> int:
         conns_before = broker.connect_count
         t_down_ms = now_ms()
         broker.stop()
-        # 等停止前已在途的连接线程退出/收尾，再取基线计数；
-        # 否则「读取基线 → broker.stop 关闭连接」窗口内到达的最后一笔 PUBLISH
-        # 会被误计入断网期间上行，导致偶发误报。
-        time.sleep(0.25)
+        # stop() 已 join 所有连接线程，返回后不会再追加 PUBLISH；此时取基线计数
+        # 不存在「基线读到后、连接关闭前又到一笔上行」的竞态。
         publishes_at_stop = len(broker.publishes)
         print(f"[backfill] broker down at t={t_down_ms}, collecting {args.outage_sec}s ...")
         outage_deadline = time.time() + args.outage_sec

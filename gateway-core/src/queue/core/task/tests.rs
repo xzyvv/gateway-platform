@@ -107,6 +107,15 @@ impl QueueStorage for FaultInjectingStorage {
         }
         self.inner.enqueue_batch(points)
     }
+    fn enqueue_history_batch(&self, points: &[DataPoint]) -> GatewayResult<usize> {
+        self.enqueue_calls.fetch_add(1, Ordering::SeqCst);
+        if self.fail_enqueue.load(Ordering::SeqCst) {
+            return Err(GatewayError::Queue(
+                "sqlite_error(code=13): database or disk is full".into(),
+            ));
+        }
+        self.inner.enqueue_history_batch(points)
+    }
     fn dequeue_batch(&self, limit: usize) -> GatewayResult<Vec<QueuedItem>> {
         if self.fail_dequeue.load(Ordering::SeqCst) {
             return Err(GatewayError::Queue("test: dequeue DB failure".into()));
@@ -127,6 +136,9 @@ impl QueueStorage for FaultInjectingStorage {
     }
     fn len(&self) -> usize {
         self.inner.len()
+    }
+    fn total_len(&self) -> usize {
+        self.inner.total_len()
     }
     fn in_flight_count(&self) -> i64 {
         self.inner.in_flight_count()

@@ -47,7 +47,7 @@ pub(crate) struct HealthProblemInput<'a> {
     /// 却同样会 dequeue → ack 队列，队列存量是「积压」而非「本地历史存量」。
     pub has_north_consumer: bool,
     pub queue_len: usize,
-    /// 队列表总行数（含已送达 / 仅本地历史行；容量压力判定用）。
+    /// 队列表总行数（含已送达 / 仅本地历史行；无消费者本地历史水位判定用）。
     pub queue_total_rows: usize,
     /// 当前生效的队列表行数硬上限（配置项 `queue.max_rows`）。
     pub max_queue_rows: i64,

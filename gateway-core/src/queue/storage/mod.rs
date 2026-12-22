@@ -75,13 +75,12 @@ pub trait QueueStorage: Send + Sync {
 
     /// 批量入队为「仅本地历史」记录（无北向消费者时使用）。
     ///
-    /// 与 [`QueueStorage::enqueue_batch`] 的唯一区别：行标记 `history_only`，
-    /// 保留历史查询与容量/时间清理语义，但永远不会被 `dequeue_batch` /
-    /// `dequeue_snapshot_batch` 选中——后续启用 MQTT 也不会把启用前的历史补传。
-    /// 默认退化同 `enqueue_batch`（无持久化投递语义的后端，如测试桩）。
-    fn enqueue_history_batch(&self, points: &[DataPoint]) -> GatewayResult<usize> {
-        self.enqueue_batch(points)
-    }
+    /// 与 [`QueueStorage::enqueue_batch`] 的唯一区别：行标记 `history_only=1`
+    /// 且同步 `delivered=1`，保留历史查询与容量/时间清理语义，但永远不会被
+    /// `dequeue_batch` / `dequeue_snapshot_batch` 选中——后续启用 MQTT 也不会把
+    /// 启用前的历史补传。**无默认实现**：任何包装/新增后端都必须显式实现或转发，
+    /// 禁止静默退化为普通待投递入队。
+    fn enqueue_history_batch(&self, points: &[DataPoint]) -> GatewayResult<usize>;
 
     /// 批量出队（标记 in_flight），按 id 升序返回。
     fn dequeue_batch(&self, limit: usize) -> GatewayResult<Vec<QueuedItem>>;
@@ -122,7 +121,9 @@ pub trait QueueStorage: Send + Sync {
 
     /// 队列表总行数（含待投递、已送达待回收、仅本地历史行）。
     ///
-    /// 用于容量压力判定（`queue.max_rows` 限制的是总行数），默认退化同 [`Self::len`]。
+    /// 用于无消费者场景的本地历史存量容量判定；有消费者时容量压力看 [`Self::len`]
+    /// （已送达行由 `queue.max_rows` FIFO 自动回收，不应导致健康判定永久降级）。
+    /// 默认退化同 [`Self::len`]。
     fn total_len(&self) -> usize {
         self.len()
     }

@@ -694,7 +694,8 @@ impl DataQueue {
 
     /// 队列表总行数（待投递 + 已送达待回收 + 仅本地历史行）。
     ///
-    /// 容量压力判定用该值（`queue.max_rows` 限制总行数）；`len()` 只反映待投递积压。
+    /// 无消费者场景的本地历史存量容量判定用该值；有消费者时容量/背压均以
+    /// `len()`（待投递积压）为准，避免已送达大历史让健康判定永久降级。
     pub async fn total_len(&self) -> usize {
         let (reply, rx) = oneshot::channel();
         if self.tx.send(QueueCommand::TotalLen(reply)).await.is_err() {

@@ -994,13 +994,40 @@ fn queue_health_separates_pending_depth_from_total_rows() {
         QueueHealth::Ok,
         "已送达/历史行不参与有消费者场景的积压等级"
     );
-    // 总行数逼近硬上限：无论待投递多少、有无消费者，都是容量压力
+    // 无消费者：总行数逼近硬上限（本地历史存量）仍是容量压力
     assert_eq!(
         queue_health_with_total(
             0,
             capacity_pressure_rows(DEFAULT_MAX_QUEUE_ROWS),
             DEFAULT_MAX_QUEUE_ROWS,
             false
+        ),
+        QueueHealth::CapacityPressure
+    );
+    // 有消费者且 MQTT 正常：已送达行虽占满 total_rows（保留期内/待回收），
+    // 但待投递为 0，不得因大历史存量让 /health/ready 永久 503。
+    assert_eq!(
+        queue_health_with_total(
+            0,
+            capacity_pressure_rows(DEFAULT_MAX_QUEUE_ROWS),
+            DEFAULT_MAX_QUEUE_ROWS,
+            true
+        ),
+        QueueHealth::Ok,
+        "有消费者时已送达行逼近上限不得判容量压力"
+    );
+    assert_eq!(
+        queue_health_with_total(100, DEFAULT_MAX_QUEUE_ROWS, DEFAULT_MAX_QUEUE_ROWS, true),
+        QueueHealth::Ok,
+        "有消费者时 total_rows 触顶但待投递很小仍应健康"
+    );
+    // 有消费者且待投递积压逼近硬上限：真正的容量压力
+    assert_eq!(
+        queue_health_with_total(
+            capacity_pressure_rows(DEFAULT_MAX_QUEUE_ROWS),
+            capacity_pressure_rows(DEFAULT_MAX_QUEUE_ROWS),
+            DEFAULT_MAX_QUEUE_ROWS,
+            true
         ),
         QueueHealth::CapacityPressure
     );
@@ -1448,8 +1475,26 @@ impl QueueStorage for FlakyEnqueueStorage {
         self.inner.cleanup_stale_in_flight(cutoff_ts)
     }
 
+    fn enqueue_history_batch(
+        &self,
+        points: &[DataPoint],
+    ) -> crate::engine::error::GatewayResult<usize> {
+        self.enqueue_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(crate::engine::error::GatewayError::Queue(
+                "test: simulated persist failure".into(),
+            ));
+        }
+        self.inner.enqueue_history_batch(points)
+    }
+
     fn len(&self) -> usize {
         self.inner.len()
+    }
+
+    fn total_len(&self) -> usize {
+        self.inner.total_len()
     }
 
     fn in_flight_count(&self) -> i64 {

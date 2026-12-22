@@ -144,7 +144,10 @@ impl QueueHealth {
 ///   该值必须由调用方**运行期求值**（消费者可随时启停），不要用启动期快照。
 ///
 /// 判定顺序：
-/// 1. 总行数逼近硬上限 → [`QueueHealth::CapacityPressure`]（与消费者无关，磁盘风险）
+/// 1. 容量水位逼近硬上限 → [`QueueHealth::CapacityPressure`]：
+///    有消费者时看待投递积压 `pending_len`（已送达行会按容量上限自动 FIFO 回收，
+///    不得因为 30 天保留期内的已送达行让健康判定永久降级）；无消费者时看
+///    `total_rows`（本地历史存量同样占用磁盘/行数额度）。
 /// 2. 有消费者且待投递积压 ≥ [`BACKPRESSURE_ROWS`] → [`QueueHealth::Backpressure`]
 /// 3. 待投递积压（或无消费者时的本地历史存量）≥ [`BACKLOG_WARN_ROWS`] → [`QueueHealth::Backlog`]
 /// 4. 其余 → [`QueueHealth::Ok`]
@@ -156,15 +159,22 @@ pub fn queue_health(queue_len: i64, max_rows: i64, has_north_consumer: bool) -> 
 
 /// 区分「待投递积压」与「队列表总行数」的队列健康判定（生产路径唯一口径）。
 ///
-/// `pending_len` 决定背压/积压等级；`total_rows` 决定容量压力——仅本地历史行
-/// 插入即 `delivered=1`、不进入 `pending_len`，但同样占用 `max_rows` 额度。
+/// - `has_north_consumer = true`：容量压力/背压只看 `pending_len`；`total_rows`
+///   中的已送达行由容量上限 FIFO 回收并经 `evicted_*` 指标告警，不能触发 503。
+/// - `has_north_consumer = false`：无消费者时待投递恒为 0，用 `total_rows` 反映
+///   本地历史存量，逼近 `max_rows` 时仍判容量压力、≥ 预警线判 Backlog。
 pub fn queue_health_with_total(
     pending_len: i64,
     total_rows: i64,
     max_rows: i64,
     has_north_consumer: bool,
 ) -> QueueHealth {
-    if total_rows >= capacity_pressure_rows(max_rows) {
+    let capacity_basis = if has_north_consumer {
+        pending_len
+    } else {
+        total_rows
+    };
+    if capacity_basis >= capacity_pressure_rows(max_rows) {
         QueueHealth::CapacityPressure
     } else if has_north_consumer && pending_len >= BACKPRESSURE_ROWS {
         QueueHealth::Backpressure
