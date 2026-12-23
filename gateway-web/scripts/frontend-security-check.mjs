@@ -401,6 +401,19 @@ async function testApiClient() {
     assert.equal(GwApi.isAuthenticated, true, '改密旧密码错误不应清空当前会话');
     assert.equal(et.events.filter((e) => e.type === 'gw:unauthorized').length, 0, '改密旧密码错误不应触发 unauthorized');
   });
+
+  await checkAsync('api-client：系统安全字段主 token 门禁 401 不清会话且提示无权限', async () => {
+    await loginSession('csrf-pt');
+    et.events.length = 0;
+    sandbox.fetch = async (url) => {
+      assert.equal(url, '/api/system/settings');
+      return jsonResponse(401, { code: 8000, message: 'missing api token' });
+    };
+    await assert.rejects(() => GwApi.saveSystemSettings({ log_level: 'info' }),
+      (e) => e && e.status === 401 && /主 API Token/.test(e.message || ''));
+    assert.equal(GwApi.isAuthenticated, true, '主 token 门禁失败不应清空当前会话');
+    assert.equal(et.events.filter((e) => e.type === 'gw:unauthorized').length, 0, '主 token 门禁失败不应触发 unauthorized');
+  });
 }
 
 /* ---------- 2. login.js ---------- */
@@ -1470,8 +1483,8 @@ async function testDebtFixesRound4() {
     const tpl = read('tpl.js');
     const meta = extractFn(tpl, 'tplSaveMeta');
     assert.ok(meta.includes('protoChanged && Array.isArray(t.points) && t.points.length') && meta.includes('修改协议会破坏点位的地址/DI 字段'), '协议切换未阻止旧点位残留');
-    assert.ok(tpl.includes('function tplNormDi(v)') && tpl.includes('const diKeys = new Set();'), '缺少仪表 DI 归一化与查重集合');
-    assert.ok(extractFn(tpl, 'tplPreviewApply').includes("st.dupAddr++") && extractFn(tpl, 'tplPreviewApply').includes('p.di = dk + \'H\''), '模板预览未检查/归一仪表 DI');
+    assert.ok(tpl.includes('function tplNormDi(v, proto, cjtLen)') && tpl.includes('const diKeys = new Set();'), '缺少仪表 DI 归一化与查重集合');
+    assert.ok(extractFn(tpl, 'tplPreviewApply').includes("st.dupAddr++") && extractFn(tpl, 'tplPreviewApply').includes('p.di = dk;'), '模板预览未检查/归一仪表 DI');
     assert.ok(extractFn(tpl, 'applyTemplateToDevice').includes('if(diKeys.has(dk)){ st.dupAddr++; return; }'), '模板应用未检查重复 DI');
     const ctx = vm.createContext({});
     vm.runInContext(extractFn(tpl, 'tplNormDi') + '\n;globalThis.normDi = tplNormDi;', ctx);
@@ -1561,10 +1574,236 @@ async function testDebtFixesRound4() {
   });
 }
 
+
+async function testDebtFixesRound5() {
+  const extractFn = (src, name) => {
+    let start = src.indexOf('function ' + name + '(');
+    assert.ok(start >= 0, `未找到函数 ${name}`);
+    if(/async\s+$/.test(src.slice(Math.max(0, start - 8), start))) start -= 'async '.length;
+    let i = src.indexOf('{', start);
+    assert.ok(i > start, `函数 ${name} 缺少函数体`);
+    let depth = 0, quote = null, lineComment = false, blockComment = false;
+    for(; i < src.length; i++){
+      const ch = src[i], next = src[i + 1];
+      if(lineComment){ if(ch === String.fromCharCode(10)) lineComment = false; continue; }
+      if(blockComment){ if(ch === '*' && next === '/'){ blockComment = false; i++; } continue; }
+      if(quote){ if(ch === String.fromCharCode(92)){ i++; continue; } if(ch === quote) quote = null; continue; }
+      if(ch === '/' && next === '/'){ lineComment = true; i++; continue; }
+      if(ch === '/' && next === '*'){ blockComment = true; i++; continue; }
+      if(ch === '"' || ch === "'" || ch === '`'){ quote = ch; continue; }
+      if(ch === '{') depth++;
+      else if(ch === '}'){ depth--; if(depth === 0) return src.slice(start, i + 1); }
+    }
+    assert.fail(`函数 ${name} 结束位置未找到`);
+  };
+  const flush = async () => { for (let i = 0; i < 50; i++) await Promise.resolve(); };
+
+  check('round5-1：Webhook 脱敏请求头占位符放行保存校验', () => {
+    const fw = read('forward.js');
+    assert.ok(fw.includes("proto === 'Webhook' && vals.header !== FW_REDACTED_SECRET"), '未放行脱敏 Webhook header 占位符');
+  });
+
+  await checkAsync('round5-2：报警回滚不把失败规则表单写进当前选中的其他规则', async () => {
+    const ap = read('alarm-page.js');
+    const live = extractFn(ap, 'alarmLivePersist');
+    assert.ok(live.includes('const match = !c || typeof c.ruleId === \'undefined\' || c.ruleId === curId;') && live.includes('alarmFormRawSnapshot'), '回滚缺少选中规则匹配与当前表单保护');
+    assert.ok(ap.includes('const editRuleId = alCur;') && ap.includes('ruleId:editRuleId') && ap.includes('ruleId:AL_DRAFT'), '保存上下文未携带失败规则 ID');
+    let restored = null, renderN = 0;
+    const ctx = vm.createContext({
+      AL_DRAFT: '__draft__', alCur: 'r2', alDraft: null, alarmRules: [{ id: 'r1', name: 'A' }], curPage: 'alarm',
+      GwLiveBridge: { isLive: () => true },
+      GwApi: { saveAlarmRules: () => Promise.reject(new Error('rejected')) },
+      cfgMarkDirty: () => {}, renderAlarm: () => { renderN++; },
+      alarmDirty: () => true, alarmFormRawSnapshot: () => ({ name: 'B编辑中' }),
+      alarmRestoreFormRaw: (f) => { restored = f; },
+      toast: () => {}, invalidateAlarmTrigCache: () => {},
+    });
+    vm.runInContext(extractFn(ap, 'alarmLivePersist') + '\n;globalThis.runPersist = alarmLivePersist;', ctx);
+    ctx.runPersist([{ id: 'r1', name: 'A0' }], { wasDraft: false, form: { name: 'A提交值' }, ruleId: 'r1' });
+    await flush();
+    assert.equal(ctx.alarmRules[0].name, 'A0', '失败后模型应回滚');
+    assert.deepEqual(restored, { name: 'B编辑中' }, '应保留当前 B 的编辑内容，而不是写入 A 的表单');
+    assert.equal(renderN, 1);
+  });
+
+  check('round5-3：写入响应先清理幂等键再做 UI 代际判断', () => {
+    const lb = read('live-bridge.js');
+    const success = lb.indexOf('if(res && (res.status === \'ok\' || res.retryable === true)) state.writePending = null;');
+    const gen1 = lb.indexOf('if(gen !== state.writeGen) return;', lb.indexOf('submitPointWrite'));
+    assert.ok(success > 0 && gen1 > success, '成功响应应在 writeGen 提前返回前清理幂等键');
+    const catchStart = lb.indexOf('}catch(err){', lb.indexOf('submitPointWrite'));
+    const catchPart = lb.slice(catchStart, catchStart + 900);
+    assert.ok(catchPart.indexOf('if(!uncertain) state.writePending = null;') < catchPart.indexOf('if(gen !== state.writeGen) return;'), '失败响应应在 writeGen 返回前清理已结束幂等键');
+  });
+
+  check('round5-4：系统设置锁定匿名只读字段并豁免主 token 门禁的 401', () => {
+    const sys = read('system.js');
+    assert.ok(sys.includes('id="sysSetAnon" disabled') && sys.includes('修改匿名只读需要主 API Token'), '匿名只读未在前端禁用并提示');
+    assert.ok(!sys.includes('allow_anon_read: anon'), '保存设置仍提交匿名只读字段');
+    const api = read('api-client.js');
+    assert.ok(api.includes("path === '/system/settings'") && api.includes('missing api token') && api.includes('主 API Token'), '请求层未区分主 token 门禁与会话过期');
+  });
+
+  check('round5-5/6：工具箱异步输出补捕获、WS 重连保留失败徽标', () => {
+    const tb = read('toolbox.js');
+    assert.ok(extractFn(tb, 'tbLvReq').includes("if(typeof tbCapture === 'function') tbCapture();"), 'tbLvReq 完成时未补快照');
+    assert.ok(read('core.js').includes("if(fromPage === 'toolbox' && key !== 'toolbox' && typeof tbCapture === 'function') tbCapture();"), '离开工具箱页未捕获当前结果');
+    const lb = read('live-bridge.js');
+    assert.ok(lb.includes("if(s === 'open'){ syncLiveBadge(); }") && !lb.includes("if(state.pushFailed) setBadge('实时 · 已连接'"), 'WS 重连仍覆盖推送失败徽标');
+  });
+
+  check('round5-7：离线判定排除虚拟点位', () => {
+    const lb = read('live-bridge.js');
+    assert.ok(lb.includes('if(!pt || pt.virt) return;') && lb.includes('physicalN++;') && lb.includes('physicalN > 0 && seen === physicalN && badN === physicalN'), '离线判定仍把虚拟点位计入总数');
+  });
+
+  check('round5-8/9：校时保留 NTP 草稿，NTP 保存使用局部接口/确认后读取', () => {
+    const sys = read('system.js');
+    const sync = sys.slice(sys.indexOf("const nb = $('#sysNtpSync');"), sys.indexOf('/* NTP 独立保存', sys.indexOf("const nb = $('#sysNtpSync');")));
+    assert.ok(sync.includes('const draftServer =') && sync.includes('s.value = draftServer'), '立即校时未恢复未保存 NTP 表单');
+    const save = extractFn(sys, 'sysLiveSaveNtp');
+    assert.ok(save.includes('GwApi.saveSystemSettings({ ntp_server: server, ntp_sync_interval: syncInterval })'), 'NTP 保存未优先使用局部设置接口');
+    const conf = save.indexOf('if(!confirm(');
+    const getCfg = save.indexOf('await GwApi.getConfig()');
+    assert.ok(conf > 0 && getCfg > conf, '1~4 秒整包回退路径应在确认后再读取配置');
+  });
+
+  check('round5-10：治理页切换规则前确认未保存表单', () => {
+    const gov = read('governance.js');
+    const qrBind = extractFn(gov, 'qrBind');
+    const accBind = extractFn(gov, 'accBind');
+    assert.ok(qrBind.includes("if(!qrConfirmDiscard('切换规则')) return;") && accBind.includes("if(!accConfirmDiscard('切换规则')) return;"), '治理页切换规则未确认未保存编辑');
+  });
+
+  check('round5-11：新增点位/虚拟点位使用完整草稿作为脏基线', () => {
+    const pd = read('point-drawer.js');
+    assert.ok(pd.includes("pendingPoint = Object.assign({}, draft, {devId:id, name:name, desc:draft.desc, pid:draft.pid});"), '新增点位 pendingPoint 仍缺字段');
+    assert.ok(pd.includes("pendingPoint = Object.assign({}, draft, {devId:id, name:name, desc:'', pid:draft.pid});"), '新增虚拟点位 pendingPoint 仍缺字段');
+  });
+
+  check('round5-12：导入配置/点表统一确认对象与抽屉脏状态并退出旧对象编辑态', () => {
+    const cio = read('config-io.js');
+    assert.ok(cio.includes('function cfgConfirmDiscardForImport(action)') && extractFn(cio, 'cfgConfirmDiscardForImport').includes('wbConfirmDiscardObj') && extractFn(cio, 'cfgConfirmDiscardForImport').includes('confirmDiscardDrawer'), '导入确认未同时覆盖对象表单与抽屉');
+    assert.ok(cio.includes("if(!cfgConfirmDiscardForImport('导入配置')) return;") && cio.includes("if(!cfgConfirmDiscardForImport('导入点表')) return;"), '导入文件入口缺少确认');
+    assert.ok(extractFn(cio, 'importConfigText').includes("cfgConfirmDiscardForImport('导入配置')") && extractFn(cio, 'importCsvText').includes("cfgConfirmDiscardForImport('导入点表')"), '导入文本入口缺少确认');
+    assert.ok(cio.includes('cfgExitObjectEditingState();') && extractFn(cio, 'cfgExitObjectEditingState').includes("pts.classList.remove('obj-editing')"), '导入后未退出旧对象编辑态');
+  });
+
+  check('round5-13：对象表单各入口在写入共享状态前确认脏表单', () => {
+    const wb = read('workbench.js');
+    for(const fnName of ['openChModal','openDrvModal','openNewDrvModal','openDevModal']){
+      const body = extractFn(wb, fnName);
+      const guard = body.indexOf("wbConfirmBeforeObjOpen('切换对象')");
+      assert.ok(guard > 0 && guard < 250, `${fnName} 未在入口最前确认对象脏状态`);
+    }
+  });
+
+  check('round5-14/15：仪表 DI 归一化与保存/模板校验一致且不带 H 后缀', () => {
+    const model = read('model.js');
+    const ctx = vm.createContext({ channelConfigs: {} });
+    vm.runInContext(extractFn(model, 'cjt188DiLenFor') + '\n' + extractFn(model, 'normMeterDi')
+      + '\n;globalThis.normDi = normMeterDi;', ctx);
+    assert.equal(ctx.normDi('dlt645', '123'), '00000123');
+    assert.equal(ctx.normDi('dlt645', '00010000H'), '00010000');
+    assert.equal(ctx.normDi('dlt645', '123456789'), '');
+    assert.equal(ctx.normDi('cjt188', '901F'), '901F');
+    assert.equal(ctx.normDi('cjt188', '1234567890ABCD'), '1234567890ABCD');
+    assert.equal(ctx.normDi('cjt188', '00000001'), '');
+    assert.equal(ctx.normDi('cjt188', '901F', 14), '901F'.padStart(14, '0'));
+    const pd = read('point-drawer.js');
+    assert.ok(extractFn(pd, 'saveDrawer').includes('normMeterDi(protoCode') && extractFn(pd, 'commitPendingPoint').includes('normMeterDi(draftProto'), '抽屉保存未校验仪表 DI');
+    assert.ok(read('point-view.js').includes('normMeterDi(proto, diRaw, cjtLen)'), '校验器未用归一化 DI 查重');
+    const tpl = read('tpl.js');
+    assert.ok(extractFn(tpl, 'tplNormDi').includes('normMeterDi(p, v, cjtLen)'), '模板 DI 未按协议归一化');
+    assert.ok(!tpl.includes("p.di = dk + 'H'") && tpl.includes('p.di = dk;'), '模板套用仍写入带 H 的 DI');
+    assert.ok(read('live-bridge.js').includes("const di = diRaw ? diRaw.replace(/H$/i, '') : null;"), '序列化提交 data_id 未去 H 后缀');
+  });
+
+  check('round5-16：设备 byte_order 缺省键不再补 null', () => {
+    const lb = read('live-bridge.js');
+    const seg = lb.slice(lb.indexOf('if(!rdev){\n          dev.template'), lb.indexOf('outDevices.push(dev)', lb.indexOf('if(!rdev){\n          dev.template')));
+    assert.ok(!seg.includes('dev.byte_order = null;'), 'existing rdev 分支仍写入 byte_order:null');
+  });
+
+  await checkAsync('round5-17：未认证 loadOverviewLive 仍写入 attemptedAt/failed 防止循环', async () => {
+    const lb = read('live-bridge.js');
+    const ctx = vm.createContext({
+      state: { sessionGen: 1, overviewCache: { stats: null, busLoad: null, health: null, trend: null, at: 0, attemptedAt: 0, failed: false }, overviewLoading: null },
+      isLive: () => true,
+      GwApi: { isAuthenticated: false },
+    });
+    vm.runInContext(extractFn(lb, 'loadOverviewLive') + '\n;globalThis.loadOverview = loadOverviewLive;', ctx);
+    const c = await ctx.loadOverview(true);
+    assert.ok(c.attemptedAt > 0, '未认证路径未标记 attemptedAt');
+    assert.equal(c.failed, true);
+  });
+
+  check('round5-18：kept 报警事件规则按全部设备并集过滤 ptSel 且空结果丢弃', () => {
+    const cio = read('config-io.js');
+    const seg = cio.slice(cio.indexOf('if(fwMode === \'kept\''), cio.indexOf('/* 转发页是按数据模型渲染的', cio.indexOf('if(fwMode === \'kept\'')));
+    assert.ok(seg.includes('devs.forEach(id => (devicePoints[id] || []).forEach'), '报警规则 ptSel 未按全部设备并集过滤');
+    assert.ok(seg.includes('if(!kept.length) return false;'), '指定测点全部失效时未丢弃规则');
+    assert.ok(seg.includes('Object.keys(devicePoints).forEach(id => (devicePoints[id] || []).forEach'), 'devSel 为空时未校验 ptSel');
+  });
+
+  check('round5-19：原生协议模板导入/归一化保留协议与只读属性', () => {
+    const tpl = read('tpl.js');
+    assert.ok(tpl.includes('function tplNormalizeProto(proto)') && tpl.includes('function tplIsNativeProto(proto)'), '缺少原生协议模板识别');
+    assert.ok(extractFn(tpl, 'tplNormPoint').includes('function tplNormPoint(tp, proto)') && extractFn(tpl, 'tplNormPoint').includes('normPoint(Object.assign({}, tp, {name: name}), proto)'), '模板点位归一未传协议');
+    assert.ok(tpl.includes('const proto = tplNormalizeProto(t.proto);') && tpl.includes('tplNormPoint(tp, proto)'), '模板导入仍回退 Modbus');
+    assert.ok(tpl.includes('if(t._readonly || native) tplObj._readonly = true;'), '导入后丢失原生模板只读属性');
+    const ctx = vm.createContext({
+      TPL_PROTOS: [{code:'modbus'},{code:'cjt188'},{code:'dlt645'}],
+      TPL_NATIVE_PROTO_NAMES: {iec104:'IEC 104', s7comm:'西门子 S7'},
+      isNativeProto: (p) => p === 'iec104' || p === 's7comm',
+    });
+    vm.runInContext(extractFn(tpl, 'tplIsNativeProto') + '\n' + extractFn(tpl, 'tplNormalizeProto')
+      + '\n;globalThis.np = tplNormalizeProto; globalThis.inp = tplIsNativeProto;', ctx);
+    assert.equal(ctx.np('iec104'), 'iec104');
+    assert.equal(ctx.inp('iec104'), true);
+    assert.equal(ctx.np('modbus'), 'modbus');
+  });
+
+  await checkAsync('round5-20：报警队列受会话代际约束并可由退出清理复位', async () => {
+    const ap = read('alarm-page.js');
+    const lb = read('live-bridge.js');
+    assert.ok(ap.includes("window.resetAlarmPersistState = function()") && lb.includes('window.resetAlarmPersistState()'), '退出清理未复位报警队列');
+    const live = extractFn(ap, 'alarmLivePersist');
+    assert.ok(live.includes('const stillValid = () => st.token === token && (startGen === null || sessionNow() === startGen);'), '报警队列未绑定会话代际');
+    let gen = 1, reloaded = 0, renders = 0;
+    const pending = [];
+    const ctx = vm.createContext({
+      AL_DRAFT: '__draft__', alCur: 'r1', alDraft: null, alarmRules: [{ id: 'r1', name: 'A' }], curPage: 'alarm',
+      GwLiveBridge: { isLive: () => true, get sessionGen() { return gen; }, reloadRemoteCfg: () => { reloaded++; }, refreshAlarmSnapshot: () => {} },
+      GwApi: { saveAlarmRules: (snap) => new Promise((res) => pending.push(res)) },
+      alarmDirty: () => false, renderAlarm: () => { renders++; }, cfgMarkDirty: () => {}, alarmRestoreFormRaw: () => {},
+      invalidateAlarmTrigCache: () => {}, toast: () => {},
+    });
+    vm.runInContext(extractFn(ap, 'alarmLivePersist') + '\n;globalThis.runPersist = alarmLivePersist;', ctx);
+    ctx.runPersist([{ id: 'r1', name: 'A0' }]);
+    ctx.alarmRules = [{ id: 'r1', name: 'B' }];
+    ctx.runPersist([{ id: 'r1', name: 'A' }]);
+    gen = 2;
+    pending[0]();
+    await flush();
+    assert.equal(pending.length, 1, '旧会话的排队快照不应继续发送');
+    assert.equal(reloaded, 0, '旧会话响应不应刷新新会话底稿');
+    assert.equal(renders, 0, '旧会话响应不应重绘报警页');
+  });
+
+  check('round5-21：退出清理重置治理页质量规则/访问控制缓存', () => {
+    const gov = read('governance.js');
+    const lb = read('live-bridge.js');
+    assert.ok(gov.includes('window.resetGovernanceState = function()') && gov.includes('qrState.rules = []; qrState.loaded = false;') && gov.includes('accState.rules = []; accState.logs = []; accState.stats = null; accState.loaded = false;'), '治理页缺少完整状态重置');
+    assert.ok(lb.includes('window.resetGovernanceState()'), '退出清理未调用治理页重置');
+  });
+}
+
 await testDebtFixes();
 await testDebtFixesRound2();
 await testDebtFixesRound3();
 await testDebtFixesRound4();
+await testDebtFixesRound5();
 await testApiClient();
 await testLoginLogout();
 testCsvGuard();

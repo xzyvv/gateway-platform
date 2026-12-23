@@ -472,12 +472,24 @@ function applyConfig(cfg){
               if(!devs.length) return false;
               r.devSel = devs;
               if(typeof frAlarmPts === 'function' && frAlarmPts(r).length){
-                const names = (devicePoints[devs[0]] || []).map(p => p.name);
-                r.ptSel = frAlarmPts(r).filter(n => names.indexOf(n) >= 0);
+                const names = new Set();
+                devs.forEach(id => (devicePoints[id] || []).forEach(p => { if(p && p.name) names.add(p.name); }));
+                const kept = frAlarmPts(r).filter(n => names.has(n));
+                /* 指定测点全部失效时不能留空数组（空表示范围设备全部测点），应丢弃规则 */
+                if(!kept.length) return false;
+                r.ptSel = kept;
               }
             }else{
               /* devSel 空表示全部设备：即使 ptSel 非空也合法，不能因 devs 为空误删 */
               r.devSel = [];
+              /* ptSel 按全部设备点位并集校验，全部失效才丢弃 */
+              if(typeof frAlarmPts === 'function' && frAlarmPts(r).length){
+                const names = new Set();
+                Object.keys(devicePoints).forEach(id => (devicePoints[id] || []).forEach(p => { if(p && p.name) names.add(p.name); }));
+                const kept = frAlarmPts(r).filter(n => names.has(n));
+                if(!kept.length) return false;
+                r.ptSel = kept;
+              }
             }
           }
           return true;
@@ -494,6 +506,7 @@ function applyConfig(cfg){
   /* 树从数据模型重建，随后刷新所有依赖视图 */
   renderTree();
   clearPoints();
+  cfgExitObjectEditingState();
   syncStatus();
   applyRuntimeState();
   if(curPage === 'overview') renderOverview();
@@ -693,21 +706,41 @@ function cfgReRender(){
 window.addEventListener('beforeunload', () => cfgSave(true));
 document.addEventListener('visibilitychange', () => { if(document.hidden) cfgSave(true); });
 
+/* 导入前统一保护对象参数表单与点位抽屉的未保存编辑 */
+function cfgConfirmDiscardForImport(action){
+  if(typeof wbConfirmDiscardObj === 'function' && !wbConfirmDiscardObj(action)) return false;
+  if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer(action)) return false;
+  return true;
+}
+/* 导入整份配置后旧对象编辑态及其绑定 ID 已失效，必须退出编辑并清理引用 */
+function cfgExitObjectEditingState(){
+  const pts = document.querySelector('.points');
+  if(pts) pts.classList.remove('obj-editing');
+  if(typeof curChId !== 'undefined') curChId = null;
+  if(typeof chCreateDrv !== 'undefined') chCreateDrv = null;
+  if(typeof curDrvId !== 'undefined') curDrvId = null;
+  if(typeof curDrvRow !== 'undefined') curDrvRow = null;
+  if(typeof drvCreating !== 'undefined') drvCreating = false;
+  if(typeof devTargetCh !== 'undefined') devTargetCh = null;
+  if(typeof devEditId !== 'undefined') devEditId = null;
+  if(typeof pendingPoint !== 'undefined') pendingPoint = null;
+}
 $('#btnCfgExport').addEventListener('click', exportConfig);
 $('#btnCfgImport').addEventListener('click', ()=>{ $('#cfgFileInput').click(); });
 $('#cfgFileInput').addEventListener('change', e=>{
   const f = e.target.files && e.target.files[0];
   e.target.value = '';   /* 允许连续导入同一个文件 */
   if(!f) return;
-  /* 导入会整体重建树与点位表，先确认抽屉里的未保存编辑，避免静默丢弃 */
-  if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('导入配置')) return;
+  /* 导入会整体重建树与点位表，先确认对象表单/抽屉里的未保存编辑 */
+  if(!cfgConfirmDiscardForImport('导入配置')) return;
   const fr = new FileReader();
-  fr.onload = ()=>{ importConfigText(fr.result); };
+  fr.onload = ()=>{ importConfigText(fr.result, true); };
   fr.onerror = ()=>{ toast('读取配置文件失败'); };
   fr.readAsText(f);
 });
 /* 导入配置的文本入口：解析 → 确认 → 写回模型（文件读取与配置应用分离，便于测试与复用） */
-function importConfigText(text){
+function importConfigText(text, skipDiscardGuard){
+  if(!skipDiscardGuard && !cfgConfirmDiscardForImport('导入配置')) return {ok:false, msg:'已取消'};
   /* live 模式走后端校验 + 整包替换，导入后重新拉取模型 */
   if(typeof GwApi !== 'undefined' && GwApi.mode === 'live' && typeof GwLiveBridge !== 'undefined' && GwLiveBridge.importConfigText){
     return GwLiveBridge.importConfigText(text);
@@ -865,13 +898,15 @@ $('#csvFileInput').addEventListener('change', e=>{
   if(!f) return;
   const devId = $('#tree .tree-row.dev.sel')?.dataset.dev;
   if(!devId){ toast('请先在左侧选中一个设备，再导入点表'); return; }
+  if(!cfgConfirmDiscardForImport('导入点表')) return;
   const fr = new FileReader();
-  fr.onload = ()=>{ importCsvText(devId, fr.result); };
+  fr.onload = ()=>{ importCsvText(devId, fr.result, true); };
   fr.onerror = ()=>{ toast('读取 CSV 文件失败'); };
   fr.readAsText(f);
 });
-/* 导入点表的文本入口：解析 → 确认 → 写回当前设备测点表 */
-function importCsvText(devId, text){
+/* 导入点表的文本入口：确认未保存编辑 → 解析 → 写回当前设备测点表 */
+function importCsvText(devId, text, skipDiscardGuard){
+  if(!skipDiscardGuard && !cfgConfirmDiscardForImport('导入点表')) return {ok:false, msg:'已取消'};
   const r = importPointsCsv(devId, text);
   if(!r.ok){ toast(r.msg); return r; }
   const meta = deviceMeta[devId];

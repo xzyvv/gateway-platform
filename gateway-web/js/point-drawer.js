@@ -280,11 +280,11 @@ function addVirtPoint(devId){
   const list = devicePoints[id] || (devicePoints[id] = []);
   const name = '虚拟点位 ' + (list.length + 1);
   const draft = virtPoint(name, {expr:'(R1*65536+R2)/1000', srcs:['', '']});
-  pendingPoint = {devId:id, name:name, desc:'', virt:true, expr:draft.expr, srcs:draft.srcs.slice(), pid: nextPid(id)};
+  draft.pid = nextPid(id);
+  pendingPoint = Object.assign({}, draft, {devId:id, name:name, desc:'', pid:draft.pid});
   curProto = m.proto;
   applyProtoFields(m.proto);
   $('#dTitle').textContent = '新增虚拟点位 · ' + name;
-  draft.pid = pendingPoint.pid;
   fillDrawer(draft);
   $('#drawerSub').textContent = m.name + ' / 虚拟点位（保存后生效）';
   openDrawer();
@@ -418,6 +418,18 @@ function saveDrawer(){
     if(chk.err){ toast(chk.err); markAddrError(true, chk.err); return; }
     natAddr = chk.addr;
   }
+  let meterDi = '';
+  if(protoCode !== 'modbus' && !native){
+    const cjtLen = typeof cjt188DiLenFor === 'function' ? cjt188DiLenFor(deviceMeta[devId]) : undefined;
+    meterDi = typeof normMeterDi === 'function' ? normMeterDi(protoCode, $('#dDi').value, cjtLen) : $('#dDi').value.trim();
+    if(!meterDi){
+      toast(protoCode === 'cjt188' ? '数据标识 (DI) 必须为 4 或 14 位十六进制（可带 H 后缀）' : '数据标识 (DI) 必须为 8 位十六进制（可带 H 后缀）');
+      return;
+    }
+    const dup = (devicePoints[devId] || []).find(x => x && x !== p && !x.virt
+      && (typeof normMeterDi === 'function' ? normMeterDi(protoCode, x.di, cjtLen) : String(x.di || '').trim().toUpperCase()) === meterDi);
+    if(dup){ toast('数据标识 (DI) 与测点「' + dup.name + '」重复，同一设备 DI 不能重复'); return; }
+  }
   markAddrError(false);
   /* 测点 ID 同样先校验：重复 / 非法编号会让上送报文出现两个同号测点 */
   const pidVal = $('#dPid').value.trim() || p.pid || nextPid(devId);
@@ -439,7 +451,7 @@ function saveDrawer(){
     addr: native ? natAddr : parseAddr(addr),
     byte: native ? p.byte : $('#dByte').value,
     word: native ? p.word : $('#dWord').value,
-    di: native ? p.di : $('#dDi').value.trim(),
+    di: native ? p.di : (protoCode === 'modbus' ? $('#dDi').value.trim() : meterDi),
     scale: $('#dScale').value.trim(),
     en: $('#dEnabled').value === '0' ? false : true,
     /* P2：协议不支持写入时不允许保存为读写/只写 */
@@ -544,6 +556,18 @@ function commitPendingPoint(){
     if(chk.err){ toast(chk.err); markAddrError(true, chk.err); return; }
     draftNatAddr = chk.addr;
   }
+  let draftDi = '';
+  if(draftProto !== 'modbus' && !draftNative){
+    const cjtLen = typeof cjt188DiLenFor === 'function' ? cjt188DiLenFor(deviceMeta[pp.devId]) : undefined;
+    draftDi = typeof normMeterDi === 'function' ? normMeterDi(draftProto, $('#dDi').value, cjtLen) : $('#dDi').value.trim();
+    if(!draftDi){
+      toast(draftProto === 'cjt188' ? '数据标识 (DI) 必须为 4 或 14 位十六进制（可带 H 后缀）' : '数据标识 (DI) 必须为 8 位十六进制（可带 H 后缀）');
+      return;
+    }
+    const dup = (devicePoints[pp.devId] || []).find(x => x && !x.virt
+      && (typeof normMeterDi === 'function' ? normMeterDi(draftProto, x.di, cjtLen) : String(x.di || '').trim().toUpperCase()) === draftDi);
+    if(dup){ toast('数据标识 (DI) 与测点「' + dup.name + '」重复，同一设备 DI 不能重复'); return; }
+  }
   markAddrError(false);
   const p = P(
     $('#dName').value.trim() || pp.name,
@@ -555,7 +579,8 @@ function commitPendingPoint(){
     $('#dDesc').value.trim(),
     draftNative
       ? { addr: draftNatAddr, reg: '—' }
-      : { addr: parseAddr($('#dAddr').value), di: $('#dDi').value.trim(),
+      : { addr: parseAddr($('#dAddr').value),
+          di: draftProto === 'modbus' ? $('#dDi').value.trim() : draftDi,
           byte: $('#dByte').value, word: $('#dWord').value }
   );
   if(draftNative){ p.reg = '—'; p.di = '—'; p.byte = '大端'; p.word = '高字在前'; }
@@ -673,7 +698,8 @@ function addPoint(devId){
   if(native){ draft.reg = '—'; draft.addr = ''; draft.di = '—'; }
   /* 草稿先给一个建议 ID（未占用），用户可在抽屉里改 */
   draft.pid = nextPid(id);
-  pendingPoint = {devId:id, name, desc:draft.desc, pid:draft.pid};
+  /* 保存完整草稿作为脏检测基线，避免未编辑的新增草稿被误判为未保存 */
+  pendingPoint = Object.assign({}, draft, {devId:id, name:name, desc:draft.desc, pid:draft.pid});
   /* 抽屉字段按该设备协议切换，并回填草稿值 */
   curProto = m.proto;
   applyProtoFields(m.proto);

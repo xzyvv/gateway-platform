@@ -655,7 +655,11 @@ async function tbLvReq(btn, fn){
   if(btn) btn.disabled = true;
   try{ await fn(); }
   catch(err){ toast((err && err.message) || '请求失败'); }
-  finally{ if(btn && document.body.contains(btn)) btn.disabled = false; }
+  finally{
+    if(btn && document.body.contains(btn)) btn.disabled = false;
+    /* 异步完成后的输出不在点击瞬间的 tbCapture 中，补一次快照保证切页/切工具回来结果仍在 */
+    if(typeof tbCapture === 'function') tbCapture();
+  }
 }
 function tbRenderAutoResult(r){
   const el = $('#tbLvAutoOut'); if(!el) return;

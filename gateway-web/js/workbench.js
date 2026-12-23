@@ -697,7 +697,13 @@ function netOfCreate(){
   const p = drvProtoOf(chCreateDrv);
   return !!(PROTO_ADAPTER[p] && PROTO_ADAPTER[p].network);
 }
+function wbConfirmBeforeObjOpen(action){
+  if(typeof wbConfirmDiscardObj === 'function' && !wbConfirmDiscardObj(action || '切换对象')) return false;
+  if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('切换到对象参数')) return false;
+  return true;
+}
 function openChModal(row, createDrv){
+  if(!wbConfirmBeforeObjOpen('切换对象')) return;
   if(createDrv){
     /* 新建通道：复用同一就地表单，按驱动协议的原生通道类型给默认值 */
     curChId = '__new__'; chCreateDrv = createDrv;
@@ -1359,6 +1365,7 @@ function applyDrvLiveFieldGuards(){
   }
 }
 function openDrvModal(row){
+  if(!wbConfirmBeforeObjOpen('切换对象')) return;
   const id = row.dataset.drv || row.dataset.name.replace(/^驱动\s*/, '');
   const cfg = driverConfigs[id]; if(!cfg){ toast('未找到该驱动的配置'); return; }
   const proto = cfg.proto || id;
@@ -1399,6 +1406,7 @@ $('#drvCancel').addEventListener('click', closeDrvModal);
    与点位草稿同一语义：点击只打开弹窗填表（草稿态），点「确定」才真正建出驱动节点；
    点「取消 / ×」则丢弃，树与数据模型都不变。 */
 function openNewDrvModal(){
+  if(!wbConfirmBeforeObjOpen('切换对象')) return;
   drvCreating = true; curDrvId = null; curDrvRow = null;
   $('#drvFormTitle').textContent = '新建驱动';
   $('#drvNote').textContent = '选择协议类型并填写驱动名称；名称用于左侧树与面包屑显示，创建后可在该驱动上右键新建通道。';
@@ -1563,6 +1571,7 @@ $('#devPt').addEventListener('input', updateDevRatio);
 $('#devCt').addEventListener('input', updateDevRatio);
 $('#devMeter').addEventListener('change', updateDevRatio);
 function openDevModal(chId, editId){
+  if(!wbConfirmBeforeObjOpen('切换对象')) return;
   devTargetCh = chId || null;
   devEditId = editId || null;
   if(devEditId){

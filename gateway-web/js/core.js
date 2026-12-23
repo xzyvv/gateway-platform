@@ -129,6 +129,7 @@ function switchPage(key){
   /* 离开点位模板页前：模板信息有未保存修改时先确认 */
   if(curPage === 'template' && key !== 'template' && typeof tplLeaveGuard === 'function'
      && !tplLeaveGuard()) return false;
+  if(fromPage === 'toolbox' && key !== 'toolbox' && typeof tbCapture === 'function') tbCapture();
   if(fromPage === 'toolbox' && key !== 'toolbox' && typeof tbStopLivePolling === 'function') tbStopLivePolling();
   curPage = work ? 'workbench' : key;
   if(fromPage === 'history' && curPage !== 'history' && typeof hsLeaveHistoryUrl === 'function') hsLeaveHistoryUrl(curPage);

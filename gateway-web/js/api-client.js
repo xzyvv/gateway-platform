@@ -131,6 +131,7 @@
     'invalid credentials':'用户名或密码错误',
     'default credentials disabled':'已禁用默认账号密码登录',
     'current password incorrect':'当前密码错误',
+    'missing api token':'修改系统安全设置需要主 API Token，当前 Web 会话无权限',
     'missing api token (use Authorization: Bearer <token> or X-API-Token)':'未登录或登录凭证缺失',
     'missing api token (use Authorization: Bearer <token> or X-API-Token) or session cookie':'未登录或登录凭证缺失',
     'invalid api token':'登录凭证无效，请重新登录',
@@ -289,8 +290,11 @@
         // 登录接口/改密接口的 401 是业务校验失败（用户名密码或当前密码错误），
         // 由对应表单自行展示，不能清会话并触发登录层刷新
         if(path !== '/auth/login' && path !== '/auth/password'){
-          /* 会话失效：清内存态并通知登录层；HttpOnly Cookie 由服务端/浏览器管理 */
-          clearAuthState(true);
+          /* 系统安全字段的主 token 门禁返回 401 missing api token：属于当前会话权限不足，
+             不应清空已有会话触发重新登录；交由调用表单展示错误 */
+          const primaryTokenRequired = path === '/system/settings'
+            && /missing api token/i.test(String((raw && raw.message) || ''));
+          if(!primaryTokenRequired) clearAuthState(true);
         }
         throw new GwApiError(401, raw || { code:8000, message:'未登录或登录已过期' });
       }

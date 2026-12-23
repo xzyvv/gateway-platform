@@ -414,6 +414,38 @@ function addrValid(input){
   }
   return addrNum(t) !== null;
 }
+/* 仪表数据标识归一化（与后端 normalize_meter_data_id / meter_data_id_format_error 口径一致）：
+   去除可选 0x 前缀与 H 后缀、去空白转大写；DL/T645 固定 8 位，
+   CJ/T188 根据方言为 4 位（2004/2018）或 14 位（Vendor7），未知方言接受 4 或 14 位。
+   返回纯十六进制字符串（不带 H 后缀）；非法返回空串。 */
+function cjt188DiLenFor(meta){
+  const m = meta || {};
+  const ch = (typeof channelConfigs !== 'undefined' && channelConfigs[m.chId]) || {};
+  const v = String(ch.variant || m.variant || '').trim().toLowerCase();
+  if(!v) return undefined;
+  return (v === '2004' || v === '2018') ? 4 : 14;
+}
+function normMeterDi(proto, raw, cjtLen){
+  let h = String(raw == null ? '' : raw).trim()
+    .replace(/^0x/i, '').replace(/H$/i, '').replace(/\s+/g, '').toUpperCase();
+  if(!/^[0-9A-F]+$/.test(h)) return '';
+  const p = String(proto || '').toLowerCase();
+  if(p === 'dlt645'){
+    if(h.length <= 8) h = h.padStart(8, '0');
+    return h.length === 8 ? h : '';
+  }
+  if(p === 'cjt188'){
+    const want = Number(cjtLen);
+    if(want === 4 || want === 14){
+      if(h.length <= want) h = h.padStart(want, '0');
+      return h.length === want ? h : '';
+    }
+    if(h.length === 4 || h.length === 14) return h;
+    if(h.length < 4) return h.padStart(4, '0');
+    return '';
+  }
+  return h;
+}
 /* 应用进制：控件显隐 / 表头角标 / 抽屉标签 / 表格地址单元格 / 抽屉输入框 */
 function applyAddrRadix(){
   const isModbus = curProto === 'modbus';

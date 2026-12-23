@@ -79,8 +79,11 @@
             else addrSeen[key] = i;
           }
         }else{
-          const di = String(p.di || '').trim();
-          if(!di || di === '—') issues.push({i, k:'di', text:'数据标识 (DI) 必填'});
+          const diRaw = String(p.di || '').trim();
+          const cjtLen = typeof cjt188DiLenFor === 'function' ? cjt188DiLenFor(deviceMeta[devId]) : undefined;
+          const di = typeof normMeterDi === 'function' ? normMeterDi(proto, diRaw, cjtLen) : diRaw;
+          if(!diRaw || diRaw === '—') issues.push({i, k:'di', text:'数据标识 (DI) 必填'});
+          else if(!di) issues.push({i, k:'di', text: proto === 'cjt188' ? '数据标识 (DI) 必须为 4 或 14 位十六进制' : '数据标识 (DI) 必须为 8 位十六进制'});
           else if(addrSeen[di] !== undefined) issues.push({i, k:'di', text:'DI 与「' + list[addrSeen[di]].name + '」重复'});
           else addrSeen[di] = i;
         }

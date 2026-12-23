@@ -933,7 +933,8 @@ function fwCheckTarget(t, f, selfIdx){
     return {ok:false, msg:'非成功重试选项仅支持「重试 / 不重试」', field:fid('okRetry')};
   if(proto === 'Webhook' && vals.alarmPath && !/^\//.test(vals.alarmPath))
     return {ok:false, msg:'Webhook 的报警回调路径需以 / 开头（留空表示与数据共用同一路径）', field:fid('alarmPath')};
-  if(proto === 'Webhook'){
+  if(proto === 'Webhook' && vals.header !== FW_REDACTED_SECRET){
+    /* live 读取后的脱敏占位符不是真实 header，保存时原样提交由后端还原 */
     const entries = fwHeaderEntries(vals.header);
     for(let i = 0; i < entries.length; i++){
       const herr = fwHeaderEntryErr(entries[i]);

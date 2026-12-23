@@ -379,7 +379,7 @@ function renderOverview(){
   const alarmSnap = (live && GwLiveBridge.getAlarmSnapshot) ? (GwLiveBridge.getAlarmSnapshot() || {}) : null;
   const liveCurrentRows = live ? ovLiveCurrentFromSnap(alarmSnap) : null;
   const liveAlarmFailed = !!(live && alarmSnap && alarmSnap.at && (alarmSnap.currentFailed || alarmSnap.eventsFailed));
-  if(live && typeof GwLiveBridge.loadOverviewLive === 'function' && !ovCache.at && !ovCache.attemptedAt){
+  if(live && !(typeof GwApi !== 'undefined' && GwApi.isAuthenticated === false) && typeof GwLiveBridge.loadOverviewLive === 'function' && !ovCache.at && !ovCache.attemptedAt){
     GwLiveBridge.loadOverviewLive(true).then(() => {
       if(typeof curPage !== 'undefined' && curPage === 'overview') renderOverview();
     }).catch(() => null);

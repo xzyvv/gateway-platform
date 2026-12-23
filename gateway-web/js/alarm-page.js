@@ -144,55 +144,78 @@ function alarmRestoreFormRaw(raw){
 function alarmLivePersist(prevSnapshot, ctx){
   if(typeof GwLiveBridge === 'undefined' || !GwLiveBridge.isLive || !GwLiveBridge.isLive()) return;
   if(typeof GwApi === 'undefined' || !GwApi.saveAlarmRules) return;
-  const st = alarmLivePersist._q || (alarmLivePersist._q = {saving:false, queued:null, chainBase:null, chainFailed:false, lastOkJson:null});
+  const st = alarmLivePersist._q || (alarmLivePersist._q = {saving:false, queued:null, chainBase:null, chainFailed:false, lastOkJson:null, token:0, chainGen:null});
   const clone = v => v === undefined ? null : JSON.parse(JSON.stringify(v));
   const snapshotJson = JSON.stringify(alarmRules);
+  const sessionNow = () => (typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.sessionGen === 'number') ? GwLiveBridge.sessionGen : null;
+  const startGen = sessionNow();
   /* 串行队列：保存进行中只记录最新待发送快照，避免并发整表 PUT 乱序覆盖；失败时按链路基准回滚 */
   if(st.saving){
-    if(st.queued){
-      st.queued.snapshotJson = snapshotJson;
-      st.queued.ctx = ctx;
-    } else {
-      st.queued = {prevSnapshot: clone(prevSnapshot), ctx: ctx, snapshotJson: snapshotJson};
+    const staleChain = startGen !== null && st.chainGen !== null && st.chainGen !== startGen;
+    if(!staleChain){
+      if(st.queued){
+        st.queued.snapshotJson = snapshotJson;
+        st.queued.ctx = ctx;
+      } else {
+        st.queued = {prevSnapshot: clone(prevSnapshot), ctx: ctx, snapshotJson: snapshotJson};
+      }
+      return;
     }
-    return;
+    /* 旧会话链路已失效：作废旧 token 并开启当前会话的新链路 */
+    st.saving = false;
+    st.queued = null;
   }
+  const token = st.token = (st.token || 0) + 1;
   st.saving = true;
   st.queued = null;
   st.chainBase = clone(prevSnapshot);
   st.chainFailed = false;
   st.lastOkJson = null;
+  st.chainGen = startGen;
+  const stillValid = () => st.token === token && (startGen === null || sessionNow() === startGen);
   const rollback = (base, c, failedJson) => {
     if(!Array.isArray(base) || JSON.stringify(alarmRules) !== failedJson) return;
     alarmRules = clone(base);
     if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
-    if(c && c.wasDraft){
+    const curId = (typeof alCur !== 'undefined') ? alCur : null;
+    const match = !c || typeof c.ruleId === 'undefined' || c.ruleId === curId;
+    /* 用户可能已切到另一条规则并继续编辑：只有仍选中失败规则时才恢复其表单，
+       否则保留当前规则的未保存输入，避免把 A 的值显示/保存到 B */
+    const curRaw = (typeof alarmFormRawSnapshot === 'function'
+      && typeof alarmDirty === 'function' && alarmDirty()) ? alarmFormRawSnapshot() : null;
+    if(c && c.wasDraft && match){
       alDraft = Object.assign({id:AL_DRAFT}, c.form || {});
       alCur = AL_DRAFT;
     }
     if(typeof curPage !== 'undefined' && curPage === 'alarm'){
       renderAlarm();
-      if(c && !c.wasDraft && typeof alarmRestoreFormRaw === 'function') alarmRestoreFormRaw(c.form);
+      if(match && c && !c.wasDraft && typeof alarmRestoreFormRaw === 'function') alarmRestoreFormRaw(c.form);
+      else if(curRaw && typeof alarmRestoreFormRaw === 'function') alarmRestoreFormRaw(curRaw);
     }
   };
   const run = async (prev, c, json) => {
+    if(!stillValid()) return;
     let err = null;
     try{ await GwApi.saveAlarmRules(JSON.parse(json)); }catch(e){ err = e; }
+    if(!stillValid()) return;
     if(!err){
       st.lastOkJson = json;
       if(!st.queued){
         try{
           if(typeof GwLiveBridge.reloadRemoteCfg === 'function') await GwLiveBridge.reloadRemoteCfg();
+          if(!stillValid()) return;
           if(typeof GwLiveBridge.refreshAlarmSnapshot === 'function') await GwLiveBridge.refreshAlarmSnapshot();
+          if(!stillValid()) return;
         }catch(e){}
         if(typeof GwLiveBridge.getAlarmSnapshot === 'function' && typeof invalidateAlarmTrigCache === 'function') invalidateAlarmTrigCache();
-        if(!st.queued && typeof curPage !== 'undefined' && curPage === 'alarm'
+        if(stillValid() && !st.queued && typeof curPage !== 'undefined' && curPage === 'alarm'
           && !(typeof alarmDirty === 'function' && alarmDirty())
           && !(typeof alDraft !== 'undefined' && alDraft)) renderAlarm();
       }
     }else{
       const priorFailed = st.chainFailed;
       st.chainFailed = true;
+      if(!stillValid()) return;
       if(!st.queued){
         const base = priorFailed
           ? (st.lastOkJson ? JSON.parse(st.lastOkJson) : st.chainBase)
@@ -202,19 +225,35 @@ function alarmLivePersist(prevSnapshot, ctx){
       }
     }
     if(st.queued){
+      if(!stillValid()) return;
       const next = st.queued;
       st.queued = null;
       await run(next.prevSnapshot, next.ctx, next.snapshotJson);
-    }else{
+    }else if(st.token === token){
       st.saving = false;
       st.queued = null;
       st.chainBase = null;
       st.chainFailed = false;
       st.lastOkJson = null;
+      st.chainGen = null;
     }
   };
   run(clone(prevSnapshot), ctx, snapshotJson);
 }
+/* 退出/401 清理：作废报警保存队列与在途响应，避免不同会话间串写 */
+window.resetAlarmPersistState = function(){
+  const q = alarmLivePersist._q;
+  if(q){
+    q.token = (q.token || 0) + 1;
+    q.saving = false;
+    q.queued = null;
+    q.chainBase = null;
+    q.chainFailed = false;
+    q.lastOkJson = null;
+    q.chainGen = null;
+  }
+  alDraft = null;
+};
 function alarmDevOptions(sel, includeEmpty){
   const opts = Object.keys(deviceMeta).filter(k => includeEmpty || (devicePoints[k] || []).length).map(k =>
     `<option value="${escHtml(k)}"${k === sel ? ' selected' : ''}>${escHtml(deviceMeta[k].name)}</option>`).join('');
@@ -848,16 +887,17 @@ function saveAlarmRule(){
     alDraft = null;
     alCur = id;
     renderAlarm();
-    alarmLivePersist(prevRules, {wasDraft:true, form:Object.assign({}, r.ok)});
+    alarmLivePersist(prevRules, {wasDraft:true, form:Object.assign({}, r.ok), ruleId:AL_DRAFT});
     toast(`报警规则「${r.ok.name}」已新增`);
     return;
   }
   const i = alarmRules.findIndex(x => x.id === alCur);
   if(i < 0){ toast('请先选择一条规则'); return; }
+  const editRuleId = alCur;
   alarmRules[i] = {...alarmRules[i], ...r.ok};
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   renderAlarm();
-  alarmLivePersist(prevRules, {wasDraft:false, form:Object.assign({}, r.ok)});
+  alarmLivePersist(prevRules, {wasDraft:false, form:Object.assign({}, r.ok), ruleId:editRuleId});
   toast(`报警规则「${r.ok.name}」已保存`);
 }
 /* 「测试规则」：用当前表单值在最近 24 小时模拟序列上试算，不保存、不改模型。

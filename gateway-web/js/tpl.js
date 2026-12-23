@@ -12,6 +12,8 @@ const TPL_PROTOS = [
   {code:'dlt645', name:'DL/T 645-2007（数据标识 DI）'}
 ];
 const TPL_NATIVE_PROTO_NAMES = {iec101:'IEC 101', iec104:'IEC 104', bacnet:'BACnet/IP', s7comm:'西门子 S7', mc:'三菱 MC', opcua:'OPC UA'};
+function tplIsNativeProto(proto){ const v=String(proto||''); return Object.prototype.hasOwnProperty.call(TPL_NATIVE_PROTO_NAMES, v) || (typeof isNativeProto === 'function' && isNativeProto(v)); }
+function tplNormalizeProto(proto){ const v=String(proto||'').trim(); return (TPL_PROTOS.some(o => o.code === v) || Object.prototype.hasOwnProperty.call(TPL_NATIVE_PROTO_NAMES, v)) ? v : 'modbus'; }
 const tplProtoName = code => (TPL_PROTOS.find(o => o.code === code) || {}).name || TPL_NATIVE_PROTO_NAMES[code] || '未指定';
 const tplProtoShort = code => ({modbus:'Modbus', cjt188:'CJ/T 188', dlt645:'DL/T 645', ...TPL_NATIVE_PROTO_NAMES}[code] || '未指定');
 /* 模板点位：普通点存 寄存器类型 + 地址；组合量（如 32 位电度）存 virt + 公式 + 源寄存器 */
@@ -428,9 +430,10 @@ function tplSaveRow(i){
          scale: get('scale') || '1', unit: unit, desc: desc};
   }else{
     const raw = get('di');
-    if(!/^[0-9A-Fa-f]{1,8}H?$/.test(raw)){ tplShowError('数据标识 (DI)「' + raw + '」不合法：1~8 位十六进制，H 可省略', f('di')); return; }
-    const di = raw.replace(/H$/i, '').toUpperCase().padStart(8, '0') + 'H';
-    if(t.points.some((x, j) => j !== i && !x.virt && String(x.di || '').toUpperCase() === di)){
+    if(!/^[0-9A-Fa-f]{1,14}H?$/.test(raw)){ tplShowError('数据标识 (DI)「' + raw + '」不合法：DL/T645 为 8 位、CJ/T188 为 4 或 14 位十六进制', f('di')); return; }
+    const di = tplNormDi(raw, t.proto);
+    if(!di){ tplShowError('数据标识 (DI)「' + raw + '」格式非法：DL/T645 为 8 位、CJ/T188 为 4 或 14 位十六进制', f('di')); return; }
+    if(t.points.some((x, j) => j !== i && !x.virt && tplNormDi(x.di, t.proto) === di)){
       tplShowError('模板里已有相同数据标识的点位（' + di + '）', f('di')); return;
     }
     p = {name: name, di: di, type: get('type') || old.type || 'Word', scale: get('scale') || '1', unit: unit, desc: desc};
@@ -568,9 +571,10 @@ function tplAddPointNow(){
       if(dupAddr){ tplShowError('模板里已有相同地址的点位（' + reg + ' ' + showAddr(addr) + '）', $('#tplPtAddr')); return; }
       p = {name: name, reg: reg, addr: addr, type: type, scale: scale, unit: unit, desc: desc};
     }else{
-      if(!/^[0-9A-Fa-f]{1,8}H?$/.test(raw)){ tplShowError('数据标识 (DI)「' + raw + '」不合法：1~8 位十六进制，H 可省略', $('#tplPtAddr')); return; }
-      const di = raw.replace(/H$/i, '').toUpperCase().padStart(8, '0') + 'H';
-      if(t.points.some(x => !x.virt && String(x.di || '').toUpperCase() === di)){
+      if(!/^[0-9A-Fa-f]{1,14}H?$/.test(raw)){ tplShowError('数据标识 (DI)「' + raw + '」不合法：DL/T645 为 8 位、CJ/T188 为 4 或 14 位十六进制', $('#tplPtAddr')); return; }
+      const di = tplNormDi(raw, t.proto);
+      if(!di){ tplShowError('数据标识 (DI)「' + raw + '」格式非法：DL/T645 为 8 位、CJ/T188 为 4 或 14 位十六进制', $('#tplPtAddr')); return; }
+      if(t.points.some(x => !x.virt && tplNormDi(x.di, t.proto) === di)){
         tplShowError('模板里已有相同数据标识的点位（' + di + '）', $('#tplPtAddr')); return;
       }
       p = {name: name, di: di, type: type, scale: scale, unit: unit, desc: desc};
@@ -867,7 +871,7 @@ function tplExport(){
   toast('已导出 ' + pointTemplates.length + ' 个模板');
 }
 /* 单个模板点位归一化：虚拟点位校验公式与源寄存器，采集点位走 normPoint 补默认值 */
-function tplNormPoint(tp){
+function tplNormPoint(tp, proto){
   const name = String(tp && tp.name || '').trim();
   if(!name) return null;
   if(tp.virt){
@@ -879,7 +883,7 @@ function tplNormPoint(tp){
   const hadInterval = tp && tp.interval !== undefined && tp.interval !== null && String(tp.interval).trim() !== '';
   const hadByte = tp && tp.byte !== undefined && tp.byte !== null && String(tp.byte).trim() !== '';
   const hadWord = tp && tp.word !== undefined && tp.word !== null && String(tp.word).trim() !== '';
-  const p = normPoint(Object.assign({}, tp, {name: name}));
+  const p = normPoint(Object.assign({}, tp, {name: name}), proto);
   if(!p.name) return null;
   /* 模板点位未显式指定采集周期/字节序时，不把 normPoint 的固定默认固化进模板点位，
      否则套用设备时模板级 defaultInterval / defaultByteOrder 永远无法生效。 */
@@ -899,15 +903,17 @@ function tplImportText(text){
   let badTpl = 0, badPt = 0;
   cfg.templates.forEach(t => {
     if(!t || !String(t.name || '').trim()){ badTpl++; return; }
+    const proto = tplNormalizeProto(t.proto);
+    const native = tplIsNativeProto(proto);
     const pts = (Array.isArray(t.points) ? t.points : []).map(tp => {
-      const p = tplNormPoint(tp);
+      const p = tplNormPoint(tp, proto);
       if(!p) badPt++;
       return p;
     }).filter(Boolean);
-    ok.push({
+    const tplObj = {
       id: TPL_ID(), name: String(t.name).trim(),
       vendor: String(t.vendor || ''), model: String(t.model || ''),
-      proto: TPL_PROTOS.some(o => o.code === t.proto) ? t.proto : 'modbus',
+      proto: proto,
       /* 计量类型：白名单外回落「其它」（旧模板文件没有这个字段） */
       meterType: METER_TYPES.indexOf(String(t.meterType || '')) >= 0 ? String(t.meterType) : '其它',
       /* 变比：非法或缺失回落 1（旧模板文件没有这两个字段） */
@@ -916,7 +922,9 @@ function tplImportText(text){
       defaultInterval: /^\d+$/.test(String(t.defaultInterval ?? '')) && Number(t.defaultInterval) >= 1 ? String(Number(t.defaultInterval)) : '5',
       defaultByteOrder: ['ABCD','BADC','CDAB','DCBA'].indexOf(String(t.defaultByteOrder || '')) >= 0 ? String(t.defaultByteOrder) : 'ABCD',
       note: String(t.note || ''), points: pts
-    });
+    };
+    if(t._readonly || native) tplObj._readonly = true;
+    ok.push(tplObj);
   });
   if(!ok.length){ toast('模板文件里没有可用模板'); return; }
   if(curPage === 'template' && !tplConfirmDiscard()) return;
@@ -946,10 +954,9 @@ function tplNormalizeConfigList(list){
   const used = new Set();
   (Array.isArray(list) ? list : []).forEach(t => {
     if(!t || typeof t !== 'object' || !String(t.name || '').trim()) return;
-    const pts = (Array.isArray(t.points) ? t.points : []).map(tp => {
-      const p = tplNormPoint(tp);
-      return p;
-    }).filter(Boolean);
+    const proto = tplNormalizeProto(t.proto);
+    const native = tplIsNativeProto(proto);
+    const pts = (Array.isArray(t.points) ? t.points : []).map(tp => tplNormPoint(tp, proto)).filter(Boolean);
     let id = String(t.id || '').trim();
     if(!/^[A-Za-z0-9_-]{1,80}$/.test(id) || used.has(id)){
       id = TPL_ID();
@@ -958,17 +965,19 @@ function tplNormalizeConfigList(list){
     used.add(id);
     const name = tplUniqueName(String(t.name).trim(), out);
     const isRatio = v => /^\d+(\.\d+)?$/.test(String(v ?? '')) && Number(v) > 0;
-    out.push({
+    const tplObj = {
       id: id, name: name,
       vendor: String(t.vendor || ''), model: String(t.model || ''),
-      proto: TPL_PROTOS.some(o => o.code === t.proto) ? t.proto : 'modbus',
+      proto: proto,
       meterType: METER_TYPES.indexOf(String(t.meterType || '')) >= 0 ? String(t.meterType) : '其它',
       pt: isRatio(t.pt) ? String(t.pt) : '1',
       ct: isRatio(t.ct) ? String(t.ct) : '1',
       defaultInterval: /^\d+$/.test(String(t.defaultInterval ?? '')) && Number(t.defaultInterval) >= 1 ? String(Number(t.defaultInterval)) : '5',
       defaultByteOrder: ['ABCD','BADC','CDAB','DCBA'].indexOf(String(t.defaultByteOrder || '')) >= 0 ? String(t.defaultByteOrder) : 'ABCD',
       note: String(t.note || ''), points: pts
-    });
+    };
+    if(t._readonly || native) tplObj._readonly = true;
+    out.push(tplObj);
   });
   return out;
 }
@@ -1128,10 +1137,15 @@ function tplPointFromTemplate(tp, tpl, name, proto){
   }
   return normPoint(src, proto);
 }
-/* 仪表 DI 归一化：去掉可选 H 后缀并统一 8 位大写十六进制；非法/占位返回空串 */
-function tplNormDi(v){
-  const h = String(v == null ? '' : v).trim().replace(/^0x/i, '').replace(/H$/i, '').toUpperCase();
-  return /^[0-9A-F]{1,8}$/.test(h) ? h.padStart(8, '0') : '';
+/* 仪表 DI 归一化：按协议/方言保留合法位数并返回纯十六进制（不带展示后缀 H）；
+   非法/占位返回空串。模板套用写回前后端的 data_id 必须为纯十六进制。 */
+function tplNormDi(v, proto, cjtLen){
+  const p = String(proto || '').toLowerCase();
+  if(typeof normMeterDi === 'function' && (p === 'dlt645' || p === 'cjt188')){
+    return normMeterDi(p, v, cjtLen);
+  }
+  const h = String(v == null ? '' : v).trim().replace(/^0x/i, '').replace(/H$/i, '').replace(/\s+/g, '').toUpperCase();
+  return /^[0-9A-F]+$/.test(h) ? h : '';
 }
 /* 应用模板：追加 + 冲突跳过（同名 / 同寄存器类型同地址 / 非法条目） */
 function tplPreviewApply(tpl, devId){
@@ -1146,10 +1160,11 @@ function tplPreviewApply(tpl, devId){
   const diKeys = new Set();
   const isModbus = meta.proto === 'modbus';
   const isMeter = meta.proto === 'dlt645' || meta.proto === 'cjt188';
+  const cjtLen = meta.proto === 'cjt188' && typeof cjt188DiLenFor === 'function' ? cjt188DiLenFor(meta) : undefined;
   if(isModbus){
     list.forEach(p => { const k = regAddrKey(p.reg, p.addr); if(k) regKeys.add(k); });
   }else if(isMeter){
-    list.forEach(p => { if(p && !p.virt){ const k = tplNormDi(p.di); if(k) diKeys.add(k); } });
+    list.forEach(p => { if(p && !p.virt){ const k = tplNormDi(p.di, meta.proto, cjtLen); if(k) diKeys.add(k); } });
   }
   (tpl.points || []).forEach(tp => {
     const name = String(tp && tp.name || '').trim();
@@ -1168,16 +1183,16 @@ function tplPreviewApply(tpl, devId){
         const k = regAddrKey(p.reg, p.addr);
         if(k && regKeys.has(k)){ st.dupAddr++; return; }
       }else if(isMeter){
-        const dk = tplNormDi(p.di);
+        const dk = tplNormDi(p.di, meta.proto, cjtLen);
         if(!dk){ st.bad++; return; }
         if(diKeys.has(dk)){ st.dupAddr++; return; }
-        p.di = dk + 'H';
+        p.di = dk;
       }
     }
     names.add(name);
     if(!p.virt){
       if(isModbus){ const k = regAddrKey(p.reg, p.addr); if(k) regKeys.add(k); }
-      else if(isMeter){ const dk = tplNormDi(p.di); if(dk) diKeys.add(dk); }
+      else if(isMeter){ const dk = tplNormDi(p.di, meta.proto, cjtLen); if(dk) diKeys.add(dk); }
     }
     st.added++;
   });
@@ -1196,8 +1211,9 @@ function applyTemplateToDevice(tpl, devId){
   const list = devicePoints[devId] || (devicePoints[devId] = []);
   const isModbus = meta.proto === 'modbus';
   const isMeter = meta.proto === 'dlt645' || meta.proto === 'cjt188';
+  const cjtLen = meta.proto === 'cjt188' && typeof cjt188DiLenFor === 'function' ? cjt188DiLenFor(meta) : undefined;
   const diKeys = new Set();
-  if(isMeter) list.forEach(p => { if(p && !p.virt){ const k = tplNormDi(p.di); if(k) diKeys.add(k); } });
+  if(isMeter) list.forEach(p => { if(p && !p.virt){ const k = tplNormDi(p.di, meta.proto, cjtLen); if(k) diKeys.add(k); } });
   (tpl.points || []).forEach(tp => {
     const name = String(tp && tp.name || '').trim();
     if(!name){ st.bad++; return; }
@@ -1217,10 +1233,10 @@ function applyTemplateToDevice(tpl, devId){
       p = tplPointFromTemplate(tp, tpl, name, meta.proto);
       if(isModbus && findRegAddrConflict(devId, p.reg, p.addr, null)){ st.dupAddr++; return; }
       if(isMeter){
-        const dk = tplNormDi(p.di);
+        const dk = tplNormDi(p.di, meta.proto, cjtLen);
         if(!dk){ st.bad++; return; }
         if(diKeys.has(dk)){ st.dupAddr++; return; }
-        p.di = dk + 'H';
+        p.di = dk;
       }
     }
     /* 测点 ID：模板里带的号若已被目标设备或 live 全局占用，就清空交给 ensurePids 重新编号 */
@@ -1231,7 +1247,7 @@ function applyTemplateToDevice(tpl, devId){
     if(pidTaken) st.repid++;
     p.pid = pidTaken ? '' : wantPid;
     list.push(p);
-    if(isMeter && !p.virt){ const dk = tplNormDi(p.di); if(dk) diKeys.add(dk); }
+    if(isMeter && !p.virt){ const dk = tplNormDi(p.di, meta.proto, cjtLen); if(dk) diKeys.add(dk); }
     st.added++;
   });
   ensurePids(devId);

@@ -392,8 +392,11 @@
     let offlineChanged = false;
     Object.keys(devicePoints).forEach(devKey => {
       const pts = devicePoints[devKey];
-      let seen = 0, badN = 0;
+      let seen = 0, badN = 0, physicalN = 0;
       pts.forEach(pt => {
+        /* 虚拟点位不在调度器 point_rows 中，离线判定只能统计物理点位 */
+        if(!pt || pt.virt) return;
+        physicalN++;
         const row = rowMap.get(pt.pid);
         if(!row) return;
         seen++;
@@ -404,7 +407,7 @@
       });
       const meta = deviceMeta[devKey];
       if(meta){
-        const nextOffline = pts.length > 0 && seen === pts.length && badN === pts.length;
+        const nextOffline = physicalN > 0 && seen === physicalN && badN === physicalN;
         if(updateOffline && meta.offline !== nextOffline){
           offlineChanged = true;
           meta.offline = nextOffline;
@@ -860,7 +863,7 @@
       state.ws = GwRealtime.connect({
         onBatch: function(list){ applyRealtime(list); },
         onStatus: function(s){
-          if(s === 'open'){ if(state.pushFailed) setBadge('实时 · 已连接', ''); else syncLiveBadge(); }
+          if(s === 'open'){ syncLiveBadge(); }
           else if(s === 'connecting') setBadge('实时 · 连接中', 'warn');
           else if(s === 'reconnecting') setBadge('实时 · 重连中', 'warn');
           else if(s === 'closed') setBadge('实时 · 已断开', 'warn');
@@ -1169,7 +1172,7 @@
         }else{
           if(dev.address_map === undefined) dev.address_map = null;
           if(dev.interval === undefined) dev.interval = null;
-          if(dev.byte_order === undefined) dev.byte_order = null;
+          /* 后端 byte_order 缺省时省略该键：保持 undefined 不补 null，避免 deepEq 永远判差异 */
           if(dev.slave_id === undefined) dev.slave_id = null;
         }
         outDevices.push(dev);
@@ -1293,7 +1296,9 @@
             pt.modbus_register = null;
           }
         }else{
-          const di = (p.di && p.di !== '—') ? asText(p.di) : (rp && rp.data_id) || null;
+          const diRaw = (p.di && p.di !== '—') ? asText(p.di).trim() : ((rp && rp.data_id) || '');
+          /* 后端 data_id 要求纯十六进制（不含展示后缀 H） */
+          const di = diRaw ? diRaw.replace(/H$/i, '') : null;
           pt.data_id = di;
           if(rp){
             if(rp.address_num !== undefined) pt.address_num = rp.address_num;
@@ -2006,6 +2011,8 @@
     let resultItems = null;
     try{
       const res = await GwApi.writePoints(writes, operator, key);
+      /* 幂等键生命周期属于服务端结果，不随弹窗 UI 代际失效：先清理已明确成功的 key 再作废旧回调 */
+      if(res && (res.status === 'ok' || res.retryable === true)) state.writePending = null;
       if(gen !== state.writeGen) return;
       const results = (res && Array.isArray(res.results)) ? res.results : [];
       resultItems = targets.map(t => {
@@ -2017,7 +2024,6 @@
       const uncN = res && typeof res.uncertain === 'number' ? res.uncertain : 0;
       /* 全部成功 / 全部明确失败（后端不缓存）才结束本次幂等键；部分成功或含结果未知时保留 key，
          相同内容再次提交由服务端重放首次回执，不会把已成功的条目重复下发 */
-      if(res && (res.status === 'ok' || res.retryable === true)) state.writePending = null;
       let html = `<div class="gw-write-summary"><b>写入回执：</b>成功 ${okN} 条`
         + (failN ? `，未确认 ${failN} 条` : '') + (uncN ? `（其中结果未知 ${uncN} 条，禁止盲目重试，请先读回核实）` : '')
         + (res && res.retryable === true ? '，本次可安全重试' : '') + '</div>'
@@ -2027,17 +2033,17 @@
       if(resDiv) resDiv.innerHTML = html;
       if(typeof toast === 'function') toast('写入完成：成功 ' + okN + ' 条' + (uncN ? '，结果未知 ' + uncN + ' 条（禁止盲目重试）' : (failN ? '，失败 ' + failN + ' 条' : '')));
     }catch(err){
-      if(gen !== state.writeGen) return;
       const code = err && err.code;
       const msg = (err && err.message) || '未知错误';
       /* 超时 / 网络中断：请求可能已送达并执行，按「结果未知」处理，禁止当作明确失败盲目重试 */
       const transportUnknown = code === 'E_TIMEOUT' || code === 'E_NETWORK';
       const uncertain = code === 5102 || transportUnknown;
+      /* 只有结果未知保留幂等键等待重放核实；明确拒绝 / 冲突 / 失败清空，不因弹窗已关闭而遗留旧 key */
+      if(!uncertain) state.writePending = null;
+      if(gen !== state.writeGen) return;
       const categoryText = (err && err.categoryText) || '';
       const retryable = !!(err && err.retryable === true) && !uncertain;
       const detailText = (err && err.detailText) || '';
-      /* 只有结果未知保留幂等键等待重放核实；明确拒绝 / 冲突 / 失败清空，下次提交按新请求处理 */
-      if(!uncertain) state.writePending = null;
       /* 失败 / 未知同样进入自动读回，帮助现场确认设备当前真实值 */
       resultItems = targets.map(t => ({
         point_id: t.pid, status: 'error', outcome: uncertain ? 'uncertain' : 'failed', error: msg
@@ -2938,7 +2944,14 @@
 
   /* P1-D：概览真实化数据（/api/diagnostics/stats?period=day、/api/diagnostics/bus-load、/api/health/report） */
   async function loadOverviewLive(force){
-    if(!isLive() || !GwApi.isAuthenticated) return state.overviewCache;
+    if(!isLive() || !GwApi.isAuthenticated){
+      const prev = state.overviewCache || {};
+      state.overviewCache = Object.assign({}, prev, {
+        attemptedAt: prev.attemptedAt || Date.now(),
+        failed: true
+      });
+      return state.overviewCache;
+    }
     const now = Date.now();
     if(!force && state.overviewCache.at && (now - state.overviewCache.at) < 8000) return state.overviewCache;
     if(state.overviewLoading) return state.overviewLoading;
@@ -3065,6 +3078,8 @@
      login.js 之后会整页刷新，这里保证即使刷新被阻止也不会把已加载数据留在内存和 WS 里。 */
   function clearSensitiveState(){
     state.sessionGen++;
+    if(typeof window.resetAlarmPersistState === 'function') window.resetAlarmPersistState();
+    if(typeof window.resetGovernanceState === 'function') window.resetGovernanceState();
     state.pulling = null;
     state.overviewLoading = null;
     state.pushing = null;
@@ -3135,7 +3150,9 @@
     refreshAlarmSnapshot: function(){ return loadAlarmLive(true); },
     getRemoteConfig: function(){ return state.remoteCfg; },
     reloadRemoteCfg: async function(){
+      const gen = state.sessionGen;
       const fresh = await GwApi.getConfig().catch(() => null);
+      if(gen !== state.sessionGen) return null;
       if(fresh){
         state.remoteCfg = fresh;
         state.remotePointIds = new Set((fresh.points || []).map(p => asText(p && p.id)).filter(Boolean));
@@ -3153,6 +3170,7 @@
     getPausedBuses: function(){ return state.pausedBuses; },
     isPointReadonly: isPointReadonly,
     get ready(){ return state.ready; },
+    get sessionGen(){ return state.sessionGen; },
     get pointIndex(){ return state.pointIndex; },
     get pushFailed(){ return state.pushFailed; },
     get hasPendingPush(){ return !!(state.pushTimer || state.pushing || state.pushQueued || state.pushFailed); }

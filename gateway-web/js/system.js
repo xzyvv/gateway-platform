@@ -573,11 +573,12 @@ function sysLiveBodies(cache){
           <div class="fld"><label>队列行数上限</label><input id="sysSetMaxRows" type="number" min="200000" max="50000000" step="1000" value="${escHtml(String((cache.config && cache.config.queue && cache.config.queue.max_rows) || 1000000))}" /></div>
         </div>
         <div class="fp-frow">
-          <div class="fld"><label>匿名只读</label>
-            <select id="sysSetAnon">
+          <div class="fld"><label>匿名只读（需主 API Token）</label>
+            <select id="sysSetAnon" disabled title="修改匿名只读需要主 API Token，Web 会话不提供主 token；请通过配置文件或 CLI 调整">
               <option value="0"${(cache.config && cache.config.web && cache.config.web.allow_anon_read) ? '' : ' selected'}>禁止（推荐）</option>
               <option value="1"${(cache.config && cache.config.web && cache.config.web.allow_anon_read) ? ' selected' : ''}>允许</option>
             </select>
+            <div class="fp-hint gw-m0">修改此项需主 API Token，Web 会话下只读；请通过配置文件或 CLI 调整。</div>
           </div>
           <div class="fld"><label>实时广播缓冲（需重启）</label><input id="sysSetRtBuffer" type="number" min="64" max="1048576" step="64" value="${escHtml(String((cache.config && cache.config.web && cache.config.web.realtime_buffer) || 1024))}" /></div>
           <div class="fld"><label>实时并发连接上限</label><input id="sysSetMaxSubs" type="number" min="1" max="1024" step="1" value="${escHtml(String((cache.config && cache.config.web && cache.config.web.realtime_max_subscribers) || 64))}" /></div>
@@ -712,6 +713,8 @@ function renderSystemLive(){
   const nb = $('#sysNtpSync');
   if(nb) nb.addEventListener('click', async () => {
     if(nb.disabled) return;
+    const draftServer = $('#sysNtpServer') ? $('#sysNtpServer').value : null;
+    const draftPeriod = $('#sysNtpPeriodMin') ? $('#sysNtpPeriodMin').value : null;
     nb.disabled = true;
     const old = nb.innerHTML;
     nb.textContent = '校时中…';
@@ -719,6 +722,12 @@ function renderSystemLive(){
       await GwApi.syncNtp();
       toast('已触发 NTP 校时');
       await sysLiveRefresh(true);
+      /* 立即校时不负责保存 NTP 表单：重绘后恢复用户尚未保存的输入 */
+      if(curPage === 'system'){
+        const s = $('#sysNtpServer'), p = $('#sysNtpPeriodMin');
+        if(s && draftServer !== null) s.value = draftServer;
+        if(p && draftPeriod !== null) p.value = draftPeriod;
+      }
     }catch(err){
       toast('NTP 校时失败：' + ((err && err.message) || '未知错误'));
     }finally{
@@ -783,27 +792,33 @@ async function sysLiveSaveNtp(){
   if(!/^\d+$/.test(periodRaw)){ toast('校时周期必须是整数分钟'); return; }
   const periodMin = Number(periodRaw);
   if(periodMin < 1 || periodMin > 1440){ toast('校时周期必须在 1 ~ 1440 分钟之间'); return; }
+  if(!confirm('保存 NTP 配置将写回网关并触发热重载（采集 / 北向会短暂重载），确定继续？')) return;
   if(btn) btn.disabled = true;
   try{
-    const cfg = await GwApi.getConfig();
-    const next = JSON.parse(JSON.stringify(cfg || {}));
-    next.ntp = Object.assign({}, next.ntp || {});
-    next.ntp.server = server;
     /* 原配置可能是 30/45/90 秒等非整分钟值：用户未改动分钟输入框时保留原始秒数，
        避免仅保存 NTP 配置就把 sync_interval 按四舍五入后的分钟数改写 */
     const origPeriod = String((typeof sysState !== 'undefined' && sysState && sysState.time && sysState.time.period) || '');
     const origSec = Number((typeof sysState !== 'undefined' && sysState && sysState.time && sysState.time.periodSec) || NaN);
     const keepOrigSec = periodRaw === origPeriod && Number.isFinite(origSec) && origSec >= 1 && origSec <= 86400;
     const syncInterval = keepOrigSec ? Math.round(origSec) : periodMin * 60;
-    next.ntp.sync_interval = syncInterval;
-    const vr = await GwApi.validateConfig(next);
-    if(vr && vr.valid === false){
-      const issue = (vr.issues || []).filter(i => i && i.level === 'error')[0];
-      toast('NTP 配置未通过校验：' + (issue ? (issue.message || issue.code || '校验失败') : '配置无效'));
-      return;
+    if(syncInterval >= 5){
+      /* 使用后端局部设置接口，仅更新 NTP 两字段，避免整包配置读改写覆盖其他并发修改 */
+      await GwApi.saveSystemSettings({ ntp_server: server, ntp_sync_interval: syncInterval });
+    }else{
+      /* 1~4 秒仅配置校验允许，系统设置接口要求 >=5 秒：此路径在确认后立即读取并整包保存，缩小竞态窗口 */
+      const cfg = await GwApi.getConfig();
+      const next = JSON.parse(JSON.stringify(cfg || {}));
+      next.ntp = Object.assign({}, next.ntp || {});
+      next.ntp.server = server;
+      next.ntp.sync_interval = syncInterval;
+      const vr = await GwApi.validateConfig(next);
+      if(vr && vr.valid === false){
+        const issue = (vr.issues || []).filter(i => i && i.level === 'error')[0];
+        toast('NTP 配置未通过校验：' + (issue ? (issue.message || issue.code || '校验失败') : '配置无效'));
+        return;
+      }
+      await GwApi.saveConfig(next);
     }
-    if(!confirm('保存 NTP 配置将以当前网关配置为底整包写回并触发热重载（采集 / 北向会短暂重载），确定继续？')) return;
-    await GwApi.saveConfig(next);
     /* 保存成功后先同步本地回显基线，避免 pull 完成前重绘把输入框恢复成旧 NTP 值 */
     if(typeof sysState !== 'undefined' && sysState){
       if(!sysState.time) sysState.time = {};
@@ -834,7 +849,6 @@ async function sysLiveSaveSettings(){
   const logLevel = (($('#sysSetLogLevel') || {}).value || 'info').trim();
   const retention = Number((($('#sysSetRetention') || {}).value || '').trim());
   const maxRows = Number((($('#sysSetMaxRows') || {}).value || '').trim());
-  const anon = (($('#sysSetAnon') || {}).value || '0') === '1';
   const rtBuf = Number((($('#sysSetRtBuffer') || {}).value || '').trim());
   const maxSubs = Number((($('#sysSetMaxSubs') || {}).value || '').trim());
   if(!['trace','debug','info','warn','error'].includes(logLevel)){ toast('日志级别不合法'); return; }
@@ -849,7 +863,6 @@ async function sysLiveSaveSettings(){
       log_level: logLevel,
       retention_days: retention,
       queue_max_rows: maxRows,
-      allow_anon_read: anon,
       realtime_buffer: rtBuf,
       realtime_max_subscribers: maxSubs
     });

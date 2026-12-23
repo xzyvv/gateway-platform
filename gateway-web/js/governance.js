@@ -141,6 +141,15 @@
     const rq = val('qrResult'); if(rq !== null) f.resultQuality = rq;
     const en = val('qrEnabled'); if(en !== null) f.enabled = en === '1';
   }
+  function qrFormIsDirty(){
+    const f = qrState.form; if(!f) return false;
+    const base = f.id ? (qrState.rules.find(r => r && r.id === f.id) ? qrFormFromRule(qrState.rules.find(r => r && r.id === f.id)) : qrBlankForm()) : qrBlankForm();
+    return Object.keys(base).some(k => String(f[k] ?? '') !== String(base[k] ?? ''));
+  }
+  function qrConfirmDiscard(action){
+    if(!qrFormIsDirty()) return true;
+    return confirm('当前质量规则有未保存的修改，' + (action || '切换') + '后将丢失，确定继续？');
+  }
   function renderQualityRules(){
     const sec = govPage('quality');
     if(!sec) return;
@@ -268,7 +277,7 @@
       if(typeof curPage !== 'undefined' && curPage === 'quality') renderQualityRules();
       toast(qrState.error ? ('刷新失败：' + qrState.error) : '质量规则已刷新');
     });
-    on('#qrNew', 'click', () => { qrState.form = qrBlankForm(); renderQualityRules(); });
+    on('#qrNew', 'click', () => { if(!qrConfirmDiscard('新建规则')) return; qrState.form = qrBlankForm(); renderQualityRules(); });
     on('#qrCondition', 'change', qrSyncCondition);
     on('#qrCancel', 'click', () => { qrState.form = qrBlankForm(); renderQualityRules(); });
     const list = sec.querySelector('table');
@@ -315,6 +324,7 @@
       if(!id) return;
       const r = qrState.rules.find(x => x && x.id === id);
       if(!r) return;
+      if(!qrConfirmDiscard('切换规则')) return;
       qrState.form = qrFormFromRule(r);
       renderQualityRules();
     });
@@ -380,13 +390,15 @@
   async function accLoad(withLogs){
     if(!qrIsLive()){ accState.error = '实时模式不可用'; accState.loaded = true; return; }
     if(!govCanQuery()){ accState.error = ''; accState.loading = false; return; }
-    if(accState.loading) return;
+    accState.accSeq = (accState.accSeq || 0) + 1;
+    const seq = accState.accSeq;
     accState.loading = true;
     const settle = p => p.then(v => ({ok:true, v}), e => ({ok:false, e}));
     try{
       const tasks = [settle(GwApi.getRateRules()), settle(GwApi.getRateStats())];
       if(withLogs !== false) tasks.push(settle(GwApi.getRateLogs(accState.logLimit)));
       const [rulesRes, statsRes, logsRes] = await Promise.all(tasks);
+      if(seq !== accState.accSeq) return;
       const errs = [];
       /* 三个接口按来源独立保留旧数据：局部失败不能清空已成功加载的列表和统计 */
       if(rulesRes.ok) accState.rules = Array.isArray(rulesRes.v) ? rulesRes.v : [];
@@ -399,8 +411,10 @@
       }
       accState.error = errs.join('；');
     }finally{
-      accState.loading = false;
-      accState.loaded = true;
+      if(seq === accState.accSeq){
+        accState.loading = false;
+        accState.loaded = true;
+      }
     }
   }
   function accLogRowsHtml(){
@@ -450,6 +464,15 @@
     const ph = val('accPerHour'); if(ph !== null) f.limitPerHour = ph;
     const burst = val('accBurst'); if(burst !== null) f.burst = burst;
     const en = val('accEnabled'); if(en !== null) f.enabled = en === '1';
+  }
+  function accFormIsDirty(){
+    const f = accState.form; if(!f) return false;
+    const base = f.id ? (accState.rules.find(r => r && r.id === f.id) ? accFormFromRule(accState.rules.find(r => r && r.id === f.id)) : accBlankForm()) : accBlankForm();
+    return Object.keys(base).some(k => String(f[k] ?? '') !== String(base[k] ?? ''));
+  }
+  function accConfirmDiscard(action){
+    if(!accFormIsDirty()) return true;
+    return confirm('当前限流规则有未保存的修改，' + (action || '切换') + '后将丢失，确定继续？');
   }
   function renderAccessControl(){
     const sec = govPage('access');
@@ -632,6 +655,7 @@
         if(!id) return;
         const r = accState.rules.find(x => x && x.id === id);
         if(!r) return;
+        if(!accConfirmDiscard('切换规则')) return;
         accState.form = accFormFromRule(r);
         renderAccessControl();
       });
@@ -676,6 +700,13 @@
     on('#accLogRefresh', 'click', () => reloadAndRender('访问日志与统计已刷新', true));
   }
 
+  window.resetGovernanceState = function(){
+    qrState.qrSeq = (qrState.qrSeq || 0) + 1;
+    qrState.rules = []; qrState.loaded = false; qrState.loading = false; qrState.error = ''; qrState.sel = ''; qrState.form = null; qrState.busy = false;
+    accState.accSeq = (accState.accSeq || 0) + 1;
+    accState.rules = []; accState.logs = []; accState.stats = null; accState.loaded = false; accState.loading = false; accState.error = ''; accState.form = null; accState.busy = false;
+    accState.tab = 'rules'; accState.logLimit = 100; accState.logQ = ''; accState.logLimited = false;
+  };
   window.renderQualityRules = renderQualityRules;
   window.renderAccessControl = renderAccessControl;
 })();
