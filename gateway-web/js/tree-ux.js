@@ -132,16 +132,18 @@
   /* 供 workbench / core 统一调用：确认是否丢弃对象参数表单的未保存修改 */
   window.wbObjDirty = objDirty;
   window.wbConfirmDiscardObj = function(action){
-    if(!objDirty()) return true;
-    if(!confirm('当前对象参数有未保存的修改，' + (action || '离开') + '后本次编辑会丢失，确定继续？')) return false;
+    if(objDirty()){
+      if(!confirm('当前对象参数有未保存的修改，' + (action || '离开') + '后本次编辑会丢失，确定继续？')) return false;
+    }
     objSnap = null;
+    /* 确认丢弃后必须真正退出编辑态：否则旧输入仍显示，而 objDirty 因基线为空永久失效 */
+    if($('.points').classList.contains('obj-editing')) showPointView();
+    syncObjDirtyTag();
     return true;
   };
   function tryReturnToPoints(){
     if(!$('.points').classList.contains('obj-editing')) return;
     if(!window.wbConfirmDiscardObj('返回测点表')) return;
-    showPointView();
-    syncObjDirtyTag();
   }
   document.addEventListener('keydown', e => {
     if(e.key === 'Escape' && $('.points').classList.contains('obj-editing')){

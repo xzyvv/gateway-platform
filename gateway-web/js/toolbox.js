@@ -253,7 +253,7 @@ function parseFrame(proto, bytes, rawText){
     if(len === undefined || i + len + 2 > bytes.length)
       return L.concat(`<span class="k">帧截断</span>：数据长度 L=${len === undefined ? '无' : len}，后续字节不足`).join('\n');
     const dataRaw = bytes.slice(i, i + len);
-    const dataVal = dataRaw.map(b => Math.max(0, b - 0x33));
+    const dataVal = dataRaw.map(b => (b - 0x33) & 0xFF);
     L.push(`<span class="k">数据域(原始)</span> ${dataRaw.map(H).join(' ')}`);
     L.push(`<span class="k">数据域(减33H)</span> ${dataVal.map(H).join(' ')}`);
     i += len;

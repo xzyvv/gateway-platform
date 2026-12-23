@@ -414,11 +414,12 @@
       const headers = addAuthHeaders(method, { 'Accept': 'text/plain, */*' });
       const timeoutMs = timeoutOf(options, DOWNLOAD_TIMEOUT_MS);
       const guard = startTimeout(timeoutMs);
-      let res, text = '';
+      let res, text = '', textFailed = false;
       try{
         res = await fetch(API_BASE + path, { method: method, headers: headers, credentials: 'same-origin', signal: guard.signal });
         text = await res.text().catch(err => {
           if(isAbortError(err)) throw err;
+          textFailed = true;
           return '';
         });
       }catch(err){
@@ -435,6 +436,14 @@
         let body = null;
         try{ body = JSON.parse(text); }catch(e){ body = null; }
         throw new GwApiError(res.status, httpStatusFallback(res.status, body));
+      }
+      if(textFailed){
+        throw new GwApiError(res.status, {
+          code: 9999,
+          message: '网关响应读取失败，请检查网络连接',
+          category: 'network',
+          retryable: true
+        });
       }
       return text;
     },

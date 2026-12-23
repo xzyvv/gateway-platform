@@ -30,6 +30,8 @@
     }
   }
   $$('#densitySwitch button').forEach(b => b.addEventListener('click', () => {
+    /* 切换密度会重绘点表并重填抽屉表单：先确认未保存点位编辑 */
+    if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('切换表格密度')) return;
     pointDensity = b.dataset.density;
     try{ localStorage.setItem(DENSITY_KEY, pointDensity); }catch(e){}
     syncDensityBtns();
@@ -189,6 +191,8 @@
     if(!pts || !pts.clientWidth) return;
     const eff = effectivePointDensity();
     if(pts.classList.contains('density-' + eff)) return;
+    /* 自动密度变化同样会重绘点表并覆盖抽屉未保存编辑 */
+    if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('切换表格密度')) return;
     syncDensityBtns();
     const dev = $('#tree .tree-row.dev.sel');
     if(dev && typeof renderPoints === 'function') renderPoints(dev.dataset.dev);

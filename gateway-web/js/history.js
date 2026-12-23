@@ -718,6 +718,9 @@ function hsRedrawChart(){
   const vals = rows.map(r => hsHasValue(r) ? r.v : null);
   const chartW = Math.max(360, Math.round($('#hsChart').clientWidth || 640));
   const multi = Array.isArray(hsQuery.series) && hsQuery.series.length > 1;
+  /* 叠加绘图坐标使用对齐并集序列；KPI/明细仍使用主测点真实 rows，二者不能混用索引 */
+  const chartRows = (multi && hsQuery.series[0] && Array.isArray(hsQuery.series[0].rows))
+    ? hsQuery.series[0].rows : rows;
   const vals2 = [];
   const pushRowRange = r => {
     if(r && !r.missing && hsHasValue(r) && isFinite(r.v)) vals2.push(r.v);
@@ -764,17 +767,17 @@ function hsRedrawChart(){
   hsQuery.limits.forEach(l => series.push({data:[l.v], flat:true, color:'#DC2626', noArea:true, dash:'5 4'}));
   /* 越限红点：只有 GOOD 点参与，BAD 无值、UNCERTAIN 不可信（与 KPI「越限点数」同一口径） */
   const overIdx = [];
-  rows.forEach((r, i) => { if(r.over && (r.q === 'GOOD' || r.q === 'AGGREGATED')) overIdx.push(i); });
+  chartRows.forEach((r, i) => { if(r.over && (r.q === 'GOOD' || r.q === 'AGGREGATED')) overIdx.push(i); });
   /* 点数过多时按步长抽样：几百个圆点会糊成一片，也白白撑大 SVG */
   const stride = Math.max(1, Math.ceil(overIdx.length / 120));
-  const dots = overIdx.filter((_, k) => k % stride === 0).map(i => ({i:i, v:rows[i].v, color:'#DC2626'}));
+  const dots = overIdx.filter((_, k) => k % stride === 0).map(i => ({i:i, v:chartRows[i].v, color:'#DC2626'}));
   const ptObj = pointIndexFor(hsQuery.dev).get(hsQuery.pt);
-  const xlab = rows.map(r => hsShortTime(r.t));
-  const xticks = hsAxisTicks(rows, chartW);
+  const xlab = chartRows.map(r => hsShortTime(r.t));
+  const xticks = hsAxisTicks(chartRows, chartW);
   $('#hsChart').innerHTML = fpLineChart(series, chartW, 196, {l:40, r:16, t:10, b:20}, {
     min:mn, max:mx, xlab:xlab, xticks:xticks, dots:dots, noTips:true
   });
-  hsChartGeom = {rows:rows, chartW:chartW, min:mn, max:mx, unit: hsUnit(ptObj ? ptObj.unit : ''),
+  hsChartGeom = {rows:chartRows, chartW:chartW, min:mn, max:mx, unit: hsUnit(ptObj ? ptObj.unit : ''),
     h:196, left:40, right:16, top:10, bottom:20};
   hsHideHover();
 }

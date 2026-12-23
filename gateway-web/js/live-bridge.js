@@ -49,10 +49,16 @@
     writeTargets: [],
     writeBound: false,
     writePending: null,         /* 未完结写入的幂等键：相同 writes+operator 重试时复用，避免重复下发 */
-    toolsSelectedIds: []
+    toolsSelectedIds: [],
+    sessionGen: 0
   };
 
   function isLive(){ return GwApi.mode === 'live'; }
+  /* 会话代际：退出/401 清理时递增，所有在途异步链路返回后据此丢弃旧响应 */
+  function sessionValid(gen){
+    try{ return isLive() && gen === state.sessionGen && (!GwApi || GwApi.isAuthenticated !== false); }
+    catch(e){ return false; }
+  }
   function asText(v){ return v == null ? '' : String(v); }
 
   /* ---------- 基础字段映射（后端 snake_case → 前端模型） ---------- */
@@ -873,6 +879,7 @@
   async function refreshStatus(){
     if(!isLive() || !GwApi.isAuthenticated) return;
     if(document && document.visibilityState === 'hidden') return;
+    const gen = state.sessionGen;
     try{
       const [s, paused, alarmSnap, currentSnap] = await Promise.all([
         GwApi.getStatus(),
@@ -880,7 +887,7 @@
         GwApi.getAlarmEvents(100).catch(() => null),
         GwApi.getActiveAlarms(50).catch(() => null)
       ]);
-      if(!isLive()) return;
+      if(!sessionValid(gen)) return;
       state.status = s || {};
       if(alarmSnap || currentSnap || state.alarmCache){
         state.alarmCache = mergeAlarmSnap(state.alarmCache, alarmSnap, currentSnap);
@@ -901,7 +908,7 @@
       if(typeof applyPointRuntime === 'function') applyPointRuntime();
       if(typeof syncStatus === 'function') syncStatus();
       if(typeof curPage !== 'undefined' && curPage === 'overview' && typeof renderOverview === 'function'){
-        loadOverviewLive(true).then(() => { if(isLive() && curPage === 'overview') renderOverview(); }).catch(() => null);
+        loadOverviewLive(true).then(() => { if(sessionValid(gen) && curPage === 'overview') renderOverview(); }).catch(() => null);
       }
       if(typeof curPage !== 'undefined' && curPage === 'alarm' && typeof renderAlarm === 'function'
         && typeof alarmDirty === 'function' && !alarmDirty() && !(typeof alDraft !== 'undefined' && alDraft)){
@@ -978,7 +985,7 @@
     if(!isFinite(offset) || offset < 1 || offset > 9999) return String(addrNum);
     const head = (fc === 1 || fc === 5 || fc === 15) ? '0'
       : fc === 2 ? '1'
-      : fc === 4 ? '4' : '3';
+      : fc === 4 ? '3' : '4';
     return head + String(offset).padStart(4, '0');
   }
 
@@ -1648,13 +1655,14 @@
     if(state.pushing){ state.pushQueued = true; return state.pushing; }
     state.pushing = (async () => {
       let tplOps = [];
+      let tplTouched = false;
       try{
         const desired = serializeConfig();
         const remote = state.remoteCfg || {};
         const plan = planModelOps(remote, desired);
         tplOps = planTemplateOps();
         const tplErr = tplOps.find(o => o.type === 'error');
-        if(tplErr) throw new Error(tplErr.msg);
+        if(tplErr){ tplTouched = true; throw new Error(tplErr.msg); }
 
         if(plan.needsFullConfig){
           /* 总线变更 / 未绑定设备新点位：走 4a 整包保存（validate → POST /api/config） */
@@ -1681,6 +1689,7 @@
           if(plan.ops.length) await refreshRemoteModelBaseline();
         }
 
+        if(tplOps.length) tplTouched = true;
         for(const op of tplOps){
           if(op.type === 'template.save') await GwApi.saveTemplate(op.template);
           else if(op.type === 'template.delete') await GwApi.deleteTemplate(op.name);
@@ -1703,7 +1712,7 @@
         await refreshRemoteModelBaseline();
         /* 模板保存 / 删除被后端拒绝（如模板被设备引用）：立即按后端真实列表回滚前端模型，
            避免界面看似删除成功、刷新后才恢复 */
-        if(tplOps.length){
+        if(tplTouched && tplOps.length){
           const fresh = await GwApi.getTemplates().catch(() => null);
           if(Array.isArray(fresh)){
             applyTemplates(fresh);
@@ -2645,6 +2654,7 @@
   function setupLiveLogs(){
     if(state.logConn){ try{ state.logConn.close(); }catch(e){} state.logConn = null; }
     if(typeof logs === 'undefined' || !logs) return;
+    const logGen = state.sessionGen;
     const devOnly = document.getElementById('btnLogDevOnly');
     if(devOnly) devOnly.hidden = true;
     const ptOnly = document.getElementById('btnLogPtOnly');
@@ -2657,7 +2667,7 @@
       try{
         const text = await GwApi.getLogTail(200);
         let events = String(text || '').split(/\r?\n/).filter(l => l.trim()).map(parseLogLine).filter(Boolean).slice(-1000);
-        if(!isLive()) return;
+        if(!sessionValid(logGen)) return;
         state.logTailLoading = false;
         const pending = state.logPendingLines.splice(0);
         if(pending.length) events = events.concat(pending).slice(-LOG_MAX_EVENTS);
@@ -2665,9 +2675,11 @@
         if(typeof renderLog === 'function') renderLog(liveLogTab(), true);
         if(typeof followLog === 'function') followLog();
       }catch(err){
+        if(!sessionValid(logGen)) return;
         state.logTailLoading = false;
+        if(typeof toast === 'function') toast('加载日志失败：' + ((err && err.message) || '未知错误'));
         const pending = state.logPendingLines.splice(0);
-        if(pending.length && isLive()){
+        if(pending.length && sessionValid(logGen)){
           logs.events = pending.slice(-LOG_MAX_EVENTS);
           if(typeof renderLog === 'function') renderLog(liveLogTab(), true);
         }
@@ -2675,6 +2687,7 @@
     })();
     state.logConn = GwApi.connectLogStream({
       onLine: function(line){
+        if(!sessionValid(logGen)) return;
         const ev = parseLogLine(line);
         if(!ev) return;
         if(state.logTailLoading){
@@ -2841,10 +2854,12 @@
     state.alarmCache = state.alarmCache || { active:[], events:[], current:[], at:0 };
     const now = Date.now();
     if(!force && state.alarmCache.at && (now - state.alarmCache.at) < 3000) return state.alarmCache;
+    const gen = state.sessionGen;
     const [eventsRes, currentRes] = await Promise.all([
       GwApi.getAlarmEvents(100).catch(() => null),
       GwApi.getActiveAlarms(50).catch(() => null)
     ]);
+    if(!sessionValid(gen)) return state.alarmCache || { active:[], events:[], current:[] };
     state.alarmCache = mergeAlarmSnap(state.alarmCache, eventsRes, currentRes);
     if(typeof invalidateAlarmTrigCache === 'function') invalidateAlarmTrigCache();
     if(typeof curPage !== 'undefined'){
@@ -2861,6 +2876,7 @@
     const now = Date.now();
     if(!force && state.overviewCache.at && (now - state.overviewCache.at) < 8000) return state.overviewCache;
     if(state.overviewLoading) return state.overviewLoading;
+    const gen = state.sessionGen;
     state.overviewLoading = (async () => {
       try{
         const [stats, busLoad, health, trend] = await Promise.all([
@@ -2869,9 +2885,10 @@
           GwApi.getHealthReport().catch(() => null),
           GwApi.getCollectTrend(12).catch(() => null)
         ]);
-        state.overviewCache = { stats: stats, busLoad: busLoad, health: health, trend: trend, at: Date.now() };
+        if(sessionValid(gen))
+          state.overviewCache = { stats: stats, busLoad: busLoad, health: health, trend: trend, at: Date.now() };
       }finally{
-        state.overviewLoading = null;
+        if(gen === state.sessionGen) state.overviewLoading = null;
       }
       return state.overviewCache;
     })();
@@ -2885,6 +2902,7 @@
     /* 在途时记录重跑标记，由当前 Promise 在完成本轮后再拉一次，
        避免保存后的刷新复用保存前请求的旧结果。 */
     if(state.pulling){ state.pullQueued = true; return state.pulling; }
+    const gen = state.sessionGen;
     state.pulling = (async () => {
       try{
         do{
@@ -2898,6 +2916,7 @@
             GwApi.getVirtualPoints ? GwApi.getVirtualPoints().catch(() => []) : Promise.resolve([]),
             GwApi.getProtocols ? GwApi.getProtocols().catch(() => []) : Promise.resolve([])
           ]);
+          if(!sessionValid(gen)) return;
           if(!cfg || typeof cfg !== 'object' || Array.isArray(cfg))
             throw new Error('网关配置响应为空或格式非法');
           state.protocolCaps = {};
@@ -2906,6 +2925,7 @@
           });
           state.status = status || {};
           await buildModel(cfg, tpls || [], state.status, vps || []);
+          if(!sessionValid(gen)) return;
           state.lastPullAt = Date.now();
           state.ready = true;
           state.sysCache.at = 0;
@@ -2926,18 +2946,23 @@
             if(window.GwLiveBoot && window.GwLiveBoot.finish) window.GwLiveBoot.finish();
             if(typeof toast === 'function') toast('已连接到网关，配置已加载');
           }
-        }while(state.pullQueued && isLive() && GwApi.isAuthenticated);
+        }while(state.pullQueued && sessionValid(gen));
       }catch(err){
+        if(!sessionValid(gen)) return;
         if(err && err.isAuthError) return;   /* 登录层会弹回登录遮罩 */
         setBadge('实时 · 离线', 'off');
         const msg = (err && err.message) || '未知错误';
-        if(window.GwLiveBoot && window.GwLiveBoot.fail) window.GwLiveBoot.fail('加载网关数据失败：' + msg);
-        if(typeof toast === 'function') toast('加载网关数据失败：' + msg);
+        /* 仅首次加载失败才显示全屏启动遮罩；已进入工作台后的刷新失败保留当前界面 */
+        const firstLoadFailed = !state.ready;
+        if(firstLoadFailed && window.GwLiveBoot && window.GwLiveBoot.fail) window.GwLiveBoot.fail('加载网关数据失败：' + msg);
+        if(typeof toast === 'function') toast((firstLoadFailed ? '加载网关数据失败：' : '刷新网关数据失败：') + msg);
       }finally{
-        state.pulling = null;
-        if(state.pullQueued && isLive() && GwApi.isAuthenticated){
-          state.pullQueued = false;
-          pullAll();
+        if(gen === state.sessionGen){
+          state.pulling = null;
+          if(state.pullQueued && sessionValid(gen)){
+            state.pullQueued = false;
+            pullAll();
+          }
         }
       }
     })();
@@ -2961,6 +2986,10 @@
   /* 退出登录：断开实时/日志连接、停止推送/轮询，并清空内存中的配置底稿、告警/系统缓存与模型。
      login.js 之后会整页刷新，这里保证即使刷新被阻止也不会把已加载数据留在内存和 WS 里。 */
   function clearSensitiveState(){
+    state.sessionGen++;
+    state.pulling = null;
+    state.overviewLoading = null;
+    state.pullQueued = false;
     teardown();
     if(state.pushTimer){ clearTimeout(state.pushTimer); state.pushTimer = 0; }
     if(state.overviewTimer){ clearTimeout(state.overviewTimer); state.overviewTimer = 0; }

@@ -101,20 +101,26 @@
     if(!qrIsLive()){ qrState.error = '实时模式不可用'; qrState.loaded = true; return; }
     /* 未登录不发起请求；登录后的 pullAll 重绘会重新进入加载分支 */
     if(!govCanQuery()){ qrState.error = ''; qrState.loading = false; return; }
-    if(qrState.loading) return;
+    /* 请求序号：变更成功后发起的新刷新会使旧刷新响应失效，避免旧快照覆盖最新列表 */
+    qrState.qrSeq = (qrState.qrSeq || 0) + 1;
+    const seq = qrState.qrSeq;
     qrState.loading = true;
     const prevRules = qrState.rules;
     try{
       const list = await GwApi.getQualityRules();
+      if(seq !== qrState.qrSeq) return;
       qrState.rules = Array.isArray(list) ? list : [];
       qrState.error = '';
     }catch(e){
+      if(seq !== qrState.qrSeq) return;
       /* 瞬态失败保留上次成功数据，只标记错误供用户重试 */
       qrState.error = (e && e.message) || '加载质量规则失败';
       qrState.rules = prevRules;
     }finally{
-      qrState.loading = false;
-      qrState.loaded = true;
+      if(seq === qrState.qrSeq){
+        qrState.loading = false;
+        qrState.loaded = true;
+      }
     }
   }
   function qrCondDesc(r){

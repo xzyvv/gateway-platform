@@ -407,8 +407,12 @@ function applyConfig(cfg){
         if(r.kind === 'alarm'){
           const levels = (Array.isArray(r.levels) ? r.levels : []).filter(k => ['error', 'warn', 'info'].indexOf(k) >= 0);
           if(!levels.length){ fwDropped++; return; }
-          const devSel = Array.isArray(r.devSel)
+          /* devSel 空 = 全部设备；但原本明确限定设备、过滤后全部失效时必须丢弃规则，
+             不能把空数组当作“全部设备”扩大上送范围 */
+          const hadDevFilter = Array.isArray(r.devSel) && r.devSel.length > 0;
+          const devSel = hadDevFilter
             ? r.devSel.filter(id => typeof id === 'string' && !!nDevs[id]) : [];
+          if(hadDevFilter && !devSel.length){ fwDropped++; return; }
           const ptSel = Array.isArray(r.ptSel)
             ? r.ptSel.filter(name => typeof name === 'string') : [];
           rules.push({kind:'alarm', levels:levels, clear:!!r.clear, on:!!r.on,
@@ -461,14 +465,19 @@ function applyConfig(cfg){
         /* 报警事件规则按设备 / 测点范围引用：设备或测点被删时收窄范围，而不是整条丢弃 */
         if(typeof frKindOf === 'function' && frKindOf(r) === 'alarm'){
           if(typeof frAlarmDevs === 'function'){
-            const devs = frAlarmDevs(r).filter(id => !!deviceMeta[id]);
-            r.devSel = devs;
-            if(!devs.length){
+            const hadDevFilter = Array.isArray(r.devSel) && r.devSel.length > 0;
+            if(hadDevFilter){
+              const devs = frAlarmDevs(r).filter(id => !!deviceMeta[id]);
               /* 原范围里的设备全没了：规则失去意义，一并移除 */
-              if(typeof frAlarmPts === 'function' && frAlarmPts(r).length) return false;
-            }else if(typeof frAlarmPts === 'function' && frAlarmPts(r).length){
-              const names = (devicePoints[devs[0]] || []).map(p => p.name);
-              r.ptSel = frAlarmPts(r).filter(n => names.indexOf(n) >= 0);
+              if(!devs.length) return false;
+              r.devSel = devs;
+              if(typeof frAlarmPts === 'function' && frAlarmPts(r).length){
+                const names = (devicePoints[devs[0]] || []).map(p => p.name);
+                r.ptSel = frAlarmPts(r).filter(n => names.indexOf(n) >= 0);
+              }
+            }else{
+              /* devSel 空表示全部设备：即使 ptSel 非空也合法，不能因 devs 为空误删 */
+              r.devSel = [];
             }
           }
           return true;
@@ -871,10 +880,38 @@ function importCsvText(devId, text){
     toast('已取消导入');
     return {ok:false, msg:'已取消'};
   }
+  /* 记录替换前的存量 ID：live 模式下与 checkPid 的 liveKeep 口径一致，允许保留存量后端 ID */
+  const prevPids = new Set((devicePoints[devId] || []).map(p => p && p.pid).filter(Boolean).map(String));
+  /* 导入替换前清掉同一设备的新增草稿，避免后续保存误走 commitPendingPoint */
+  if(typeof pendingPoint !== 'undefined' && pendingPoint && pendingPoint.devId === devId
+    && typeof discardPendingPoint === 'function') discardPendingPoint();
   devicePoints[devId] = r.list;
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   /* CSV 含测点 ID 列时保留原编号；缺失/重复项由 ensurePids 按 P01、P02… 补齐去重 */
   ensurePids(devId);
+  /* CSV 的测点 ID 必须与抽屉 checkPid 同口径：非法格式 / _S 后缀 / live 跨设备重复自动重新生成 */
+  let pidFixed = 0;
+  {
+    const live = typeof GwApi !== 'undefined' && GwApi.mode === 'live';
+    const otherPids = new Set();
+    if(live){
+      Object.keys(devicePoints).forEach(d => {
+        if(d === devId) return;
+        (devicePoints[d] || []).forEach(p => { if(p && p.pid) otherPids.add(String(p.pid)); });
+      });
+    }
+    (devicePoints[devId] || []).forEach(p => {
+      if(!p) return;
+      const pid = String(p.pid || '');
+      const liveKeep = live && prevPids.has(pid);
+      const badFmt = !liveKeep && (!/^[A-Za-z0-9_-]{1,32}$/.test(pid) || /_S$/.test(pid));
+      const dupGlobal = live && otherPids.has(pid);
+      if(badFmt || dupGlobal){
+        p.pid = nextPid(devId);
+        pidFixed++;
+      }
+    });
+  }
   /* 级联：被替换掉的测点所对应的报警规则一并移除，避免规则静默改指 */
   const droppedCsv = dropAlarmRulesOfMissingPoints(devId);
   /* 上送规则同样按「已不存在于新点表 / 已变为只写」剔除（整体替换后的孤儿与不可上送规则） */
@@ -894,7 +931,8 @@ function importCsvText(devId, text){
   syncStatus();
   const addrNote = (typeof isNativeProto === 'function' && isNativeProto(meta.proto)) ? '' : '，地址按十六进制解析';
   toast(`已导入 ${r.n} 个测点到「${meta.name}」` + addrNote + alarmDropNote(droppedCsv)
-    + (droppedCsvFw ? `（同时移除 ${droppedCsvFw} 条上送规则）` : ''));
+    + (droppedCsvFw ? `（同时移除 ${droppedCsvFw} 条上送规则）` : '')
+    + (pidFixed ? `（已规整 ${pidFixed} 个无效测点 ID）` : ''));
   return r;
 }
 /* 抽屉「数据类型」下拉：6 种原生协议使用协议原生 data_type；其余协议沿用四类基础类型 */
@@ -939,7 +977,7 @@ function applyProtoFields(proto, currentType){
 const pointBody = $('.point-body');
 /* 抽屉字段顺序：表单值与模型值按同一顺序拼接后比较，判断是否有未保存修改 */
 const DRAWER_FIELDS = ['dName','dUnit','dDesc','dType','dReg','dAddr','dNatAddr','dByte','dWord','dDi','dScale','dEnabled','dPerm',
-  'dInterval','dTimeout','dOffset','dDeadband','dCt','dPt','dFormula','dOnChange','dAlarmHi','dAlarmLo','dWriteMin','dWriteMax'];
+  'dInterval','dTimeout','dOffset','dDeadband','dCt','dPt','dFormula','dOnChange','dAlarmHi','dAlarmLo','dWriteMin','dWriteMax','dPid'];
 function drawerFormValues(){
   const base = DRAWER_FIELDS.map(id => { const el = $('#' + id); return el ? el.value : ''; }).join('\u0001');
   return base + '\u0002' + virtFormSig();
@@ -968,7 +1006,8 @@ function drawerModelValues(p){
     p.byte, p.word, p.di, p.scale,
     p.en === false ? '0' : '1',
     p.perm === 'rw' ? '读写' : (p.perm === 'w' ? '只写' : '只读'),
-    ...adv
+    ...adv,
+    txt(p.pid)
   ].join('\u0001');
   return base + '\u0002' + (p.virt ? String(p.expr || '').trim() + '|' + (p.srcs || []).join(',') : '');
 }

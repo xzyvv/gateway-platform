@@ -932,12 +932,10 @@ function selectTreeNode(r){
   const prev = $('#tree .tree-row.sel');
   /* 对象参数表单未保存时，切换节点/重开表单前统一确认 */
   if(typeof wbConfirmDiscardObj === 'function' && !wbConfirmDiscardObj('切换节点')) return false;
-  /* 切到其它节点会丢掉抽屉里未保存的编辑：先确认，取消则保持原选中 */
-  if(r !== prev){
-    if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('切换节点')) return false;
-    /* 用户已同意丢弃：真正收起抽屉，后续 openTreeNodeForm 不会再重复弹一次确认 */
-    if(typeof closeDrawer === 'function') closeDrawer(true);
-  }
+  /* 即将重绘/切换点位表都会重建并覆盖抽屉表单：即使点击已选中节点也要先确认未保存编辑 */
+  if(typeof confirmDiscardDrawer === 'function'
+    && !confirmDiscardDrawer(r !== prev ? '切换节点' : '重新加载点位表')) return false;
+  if(r !== prev && typeof closeDrawer === 'function') closeDrawer(true);
   $$('#tree .tree-row').forEach(x => x.classList.remove('sel'));
   r.classList.add('sel');
   if(r !== prev && typeof resetLogAutoPause === 'function') resetLogAutoPause();

@@ -1254,8 +1254,10 @@ function closeFrDrawer(){
    统一落盘，避免在每个新增 / 删除 / 启停 / 规则编辑入口各写一遍请求。 */
 let fwLiveLastSig = '';
 let fwLiveSavingSig = '';
+let fwLiveQueuedSig = '';
 let fwPresetLiveSig = '';
 let fwPresetSavingSig = '';
+let fwPresetQueuedSig = '';
 function fwLiveIs(){
   return typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()
     && GwLiveBridge.ready === true;
@@ -1275,14 +1277,27 @@ window.fwSyncPresetLiveBaseline = function(){ fwPresetLiveSig = fwPresetCustomsJ
 function fwLiveSyncTargets(){
   if(!fwLiveIs() || typeof GwApi === 'undefined' || !GwApi.saveNorthTargets) return;
   const sig = fwLiveTargetsJson();
-  if(!sig || sig === fwLiveLastSig || sig === fwLiveSavingSig) return;
+  if(!sig) return;
+  /* 串行化保存：进行中再次修改时记录最新待发送签名，等当前请求完成后补发，
+     避免旧请求晚到把基线改回旧值并覆盖新配置 */
+  if(fwLiveSavingSig){
+    fwLiveQueuedSig = sig === fwLiveSavingSig ? '' : sig;
+    return;
+  }
+  if(sig === fwLiveLastSig) return;
   fwLiveSavingSig = sig;
+  fwLiveQueuedSig = '';
   let list = [];
   try{ list = JSON.parse(sig); }catch(e){ list = []; }
+  const finish = () => {
+    fwLiveSavingSig = '';
+    const queued = fwLiveQueuedSig;
+    fwLiveQueuedSig = '';
+    if(queued) fwLiveSyncTargets();
+  };
   GwApi.saveNorthTargets(list).then(res => {
     /* 仅在保存成功后推进基线：失败时保持旧基线，同内容可再次触发保存 */
     fwLiveLastSig = sig;
-    if(fwLiveSavingSig === sig) fwLiveSavingSig = '';
     const eff = (res && res.effective) || {};
     const names = [];
     if(eff.mqtt_target) names.push('MQTT ' + eff.mqtt_target);
@@ -1298,31 +1313,40 @@ function fwLiveSyncTargets(){
     }
     return null;
   }).catch(err => {
-    if(fwLiveSavingSig === sig) fwLiveSavingSig = '';
     if(typeof toast === 'function') toast('保存北向目标失败：' + ((err && err.message) || '未知错误'));
     /* 保存失败保留当前表单与模型，不用 pull() 重建模型/重绘覆盖用户输入 */
-  });
+  }).then(finish);
 }
 function fwLiveSyncPresets(){
   if(!fwLiveIs() || typeof GwApi === 'undefined' || !GwApi.saveNorthPresets) return;
   const sig = fwPresetCustomsJson();
-  if(!sig || sig === fwPresetLiveSig || sig === fwPresetSavingSig) return;
+  if(!sig) return;
+  if(fwPresetSavingSig){
+    fwPresetQueuedSig = sig === fwPresetSavingSig ? '' : sig;
+    return;
+  }
+  if(sig === fwPresetLiveSig) return;
   fwPresetSavingSig = sig;
+  fwPresetQueuedSig = '';
   let list = [];
   try{ list = JSON.parse(sig); }catch(e){ list = []; }
+  const finish = () => {
+    fwPresetSavingSig = '';
+    const queued = fwPresetQueuedSig;
+    fwPresetQueuedSig = '';
+    if(queued) fwLiveSyncPresets();
+  };
   GwApi.saveNorthPresets(list).then(() => {
     /* 仅保存成功后推进基线，失败保持旧基线以允许重试 */
     fwPresetLiveSig = sig;
-    if(fwPresetSavingSig === sig) fwPresetSavingSig = '';
     if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.reloadRemoteCfg === 'function'){
       return GwLiveBridge.reloadRemoteCfg().catch(() => null);
     }
     return null;
   }).catch(err => {
-    if(fwPresetSavingSig === sig) fwPresetSavingSig = '';
     if(typeof toast === 'function') toast('保存场景预设失败：' + ((err && err.message) || '未知错误'));
     /* 不再 pull() 覆盖本地未保存修改：保留当前预设内容，用户可修正后重试 */
-  });
+  }).then(finish);
 }
 function renderForward(){
   fwLiveSyncTargets();

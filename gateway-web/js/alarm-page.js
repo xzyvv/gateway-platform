@@ -125,11 +125,27 @@ function alarmSyncEvents(){
   return emitted;
 }
 
+/* 捕获/恢复报警表单原始输入，供保存失败回滚模型后保留用户正在修正的表单 */
+function alarmFormRawSnapshot(){
+  const val = id => { const el = $('#' + id); return el ? el.value : ''; };
+  return { name:val('alName'), level:val('alLevel'), dev:val('alDev'), pt:val('alPoint'), cond:val('alCond'),
+    hi:val('alHi'), lo:val('alLo'), hold:val('alHold'), action:val('alAction'), en:val('alEnabled') };
+}
+function alarmRestoreFormRaw(raw){
+  if(!raw) return;
+  const devEl = $('#alDev'); if(devEl) devEl.value = raw.dev || '';
+  if(typeof alFillPointSelect === 'function') alFillPointSelect(raw.dev || '', raw.pt || '');
+  const map = {alName:'name', alLevel:'level', alCond:'cond', alHi:'hi', alLo:'lo', alHold:'hold', alAction:'action', alEnabled:'en'};
+  Object.keys(map).forEach(id => { const el = $('#' + id); if(el) el.value = raw[map[id]] ?? ''; });
+  if(typeof syncAlarmCond === 'function') syncAlarmCond();
+  if(typeof alSyncDirty === 'function') alSyncDirty();
+}
 /* live 模式：规则表写回网关 PUT /api/alarm-rules（整表替换，后端校验并热更新规则引擎） */
-function alarmLivePersist(){
+function alarmLivePersist(prevSnapshot, ctx){
   if(typeof GwLiveBridge === 'undefined' || !GwLiveBridge.isLive || !GwLiveBridge.isLive()) return;
   if(typeof GwApi === 'undefined' || !GwApi.saveAlarmRules) return;
   const snapshot = JSON.parse(JSON.stringify(alarmRules));
+  const snapshotJson = JSON.stringify(snapshot);
   GwApi.saveAlarmRules(snapshot).then(() => {
     /* 报警规则走独立接口落盘：立刻刷新整包配置底稿，避免之后南向整包保存用旧快照覆盖新规则 */
     if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.reloadRemoteCfg === 'function'){
@@ -142,10 +158,26 @@ function alarmLivePersist(){
     return null;
   }).then(() => {
     if(typeof GwLiveBridge.getAlarmSnapshot === 'function' && typeof invalidateAlarmTrigCache === 'function') invalidateAlarmTrigCache();
-    if(typeof curPage !== 'undefined' && curPage === 'alarm') renderAlarm();
+    /* 成功刷新仅在用户没有继续编辑/新建草稿时执行，避免覆盖并发表单输入 */
+    if(typeof curPage !== 'undefined' && curPage === 'alarm'
+      && !(typeof alarmDirty === 'function' && alarmDirty())
+      && !(typeof alDraft !== 'undefined' && alDraft)) renderAlarm();
   }).catch(err => {
+    /* 保存失败：若本地模型仍是本次提交内容（期间没有被继续修改），回滚到保存前快照；
+      保留用户刚才的表单输入，可将修复后的内容再次保存 */
+    if(Array.isArray(prevSnapshot) && JSON.stringify(alarmRules) === snapshotJson){
+      alarmRules = prevSnapshot;
+      if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+      if(ctx && ctx.wasDraft){
+        alDraft = Object.assign({id:AL_DRAFT}, ctx.form || {});
+        alCur = AL_DRAFT;
+      }
+      if(typeof curPage !== 'undefined' && curPage === 'alarm'){
+        renderAlarm();
+        if(ctx && !ctx.wasDraft) alarmRestoreFormRaw(ctx.form);
+      }
+    }
     toast('保存报警规则失败：' + ((err && err.message) || '未知错误'));
-    /* 保存失败保留用户正在编辑的表单，不用 pull() 重建模型/重绘覆盖输入 */
   });
 }
 function alarmDevOptions(sel, includeEmpty){
@@ -772,6 +804,7 @@ function saveAlarmRule(){
   const r = readAlarmForm();
   if(r.err){ showAlarmError(r.err, r.field); return; }
   clearAlarmError();
+  const prevRules = JSON.parse(JSON.stringify(alarmRules));
   if(alCur === AL_DRAFT){
     const id = 'ar' + Date.now().toString(36);
     alarmRules.push({id: id, ...r.ok});
@@ -779,7 +812,7 @@ function saveAlarmRule(){
     alDraft = null;
     alCur = id;
     renderAlarm();
-    alarmLivePersist();
+    alarmLivePersist(prevRules, {wasDraft:true, form:Object.assign({}, r.ok)});
     toast(`报警规则「${r.ok.name}」已新增`);
     return;
   }
@@ -788,7 +821,7 @@ function saveAlarmRule(){
   alarmRules[i] = {...alarmRules[i], ...r.ok};
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   renderAlarm();
-  alarmLivePersist();
+  alarmLivePersist(prevRules, {wasDraft:false, form:Object.assign({}, r.ok)});
   toast(`报警规则「${r.ok.name}」已保存`);
 }
 /* 「测试规则」：用当前表单值在最近 24 小时模拟序列上试算，不保存、不改模型。
