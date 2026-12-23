@@ -158,6 +158,25 @@ pub(super) fn point_dup_hits(points: &[crate::config::PointConfig]) -> Vec<Point
     hits
 }
 
+/// 把门禁 `validate_all` 的全局唯一性错误映射为体检报告稳定专用 code。
+///
+/// 门禁 `validate_global_identity` 是重复端口 / 设备 ID / 设备名的唯一来源；
+/// 报告层只负责投影为前端可识别的专用 code，不再维护第二份重复检查。
+fn gate_error_code(field: &str, message: &str) -> &'static str {
+    if !message.contains("重复") {
+        return "field_invalid";
+    }
+    if field.starts_with("buses[") && field.ends_with("].port_name") {
+        "bus_port_dup"
+    } else if field.starts_with("devices[") && field.ends_with("].name") {
+        "device_dup_name"
+    } else if field.starts_with("devices[") && field.ends_with("].id") {
+        "device_dup_id"
+    } else {
+        "field_invalid"
+    }
+}
+
 impl GatewayConfig {
     /// 生成完整校验报告（Web `POST /api/config/validate` 专用）。
     ///
@@ -176,16 +195,21 @@ impl GatewayConfig {
     /// 与旧前端「模板库为空则不做模板类检查」的降级行为一致。
     ///
     /// 本方法是 Web 体检/保存前置校验的**唯一规则来源**：完整性、模板存在性、
-    /// 重名、重复地址、悬空引用、超时越界、性能建议全部在这里判定；
+    /// 重复地址、悬空引用、超时越界、性能建议在这里判定；全局标识唯一性
+    ///（端口/设备 ID/设备名重复）复用 `validate_all` 门禁结果并映射为专用 code；
     /// 前端只负责按 `code` 映射中文类别与修复建议（展示层职责）。
     pub fn validate_report_with(&self, template_names: &[String]) -> Vec<ConfigValidationIssue> {
         let mut issues: Vec<ConfigValidationIssue> = Vec::new();
         if let Err(errs) = self.validate_all() {
             for e in errs {
+                let field = field_path_of(&e);
+                // 全局标识唯一性（端口/设备ID/设备名重复）由 gate 门禁统一产出，
+                // 报告侧只映射稳定 code，不再重复扫描（旧副本被 seen 遮蔽成不可达规则）。
+                let code = gate_error_code(&field, &e);
                 issues.push(ConfigValidationIssue {
                     level: "error",
-                    code: "field_invalid",
-                    field: field_path_of(&e),
+                    code,
+                    field,
                     message: e,
                 });
             }
@@ -198,29 +222,7 @@ impl GatewayConfig {
             .collect();
 
         // ---- 交叉项错误（validator / validate_all 无法表达的「多条之间」约束）----
-
-        // 总线端口重复：运行时按 port_name 作 HashMap key，重复会被静默覆盖。
-        let mut first_seen: std::collections::HashMap<&str, usize> =
-            std::collections::HashMap::new();
-        for (i, b) in self.buses.iter().enumerate() {
-            let key = b.port_name.trim();
-            if key.is_empty() {
-                continue;
-            }
-            if let Some(&first) = first_seen.get(key) {
-                push_error(
-                    &mut issues,
-                    &mut seen,
-                    "bus_port_dup",
-                    format!("buses[{i}].port_name"),
-                    format!(
-                        "总线端口 \"{key}\" 重复（与 buses[{first}] 相同）；运行时后端会按 HashMap 覆盖其中一条，请修改端口名"
-                    ),
-                );
-            } else {
-                first_seen.insert(key, i);
-            }
-        }
+        // 全局标识唯一性（端口/设备 ID/设备名重复）已由上方 validate_all 覆盖并映射专用 code。
 
         let devices = self.devices.as_deref().unwrap_or(&[]);
 
@@ -256,51 +258,6 @@ impl GatewayConfig {
                 );
             } else {
                 dev_seen.insert(key, d.name.as_str());
-            }
-        }
-
-        // 设备重名：点位展开要求设备名全局唯一，重名会让整批展开失败（界面表现为全站 0 点位）。
-        let mut name_first: std::collections::HashMap<&str, usize> =
-            std::collections::HashMap::new();
-        for (i, d) in devices.iter().enumerate() {
-            let name = d.name.trim();
-            if name.is_empty() {
-                continue;
-            }
-            if let Some(&first) = name_first.get(name) {
-                push_error(
-                    &mut issues,
-                    &mut seen,
-                    "device_dup_name",
-                    format!("devices[{i}].name"),
-                    format!(
-                        "设备名「{name}」与 devices[{first}] 重复；设备名参与点位 ID 生成，重名会让整批展开失败并回退 0 点位"
-                    ),
-                );
-            } else {
-                name_first.insert(name, i);
-            }
-        }
-
-        // 设备 ID 重复：删除按 ID 全量匹配，同 ID 的另一台设备会被连带删除。
-        let mut id_first: std::collections::HashMap<&str, usize> = std::collections::HashMap::new();
-        for (i, d) in devices.iter().enumerate() {
-            let id = d.id.trim();
-            if id.is_empty() {
-                continue;
-            }
-            if let Some(&first) = id_first.get(id) {
-                push_error(
-                    &mut issues,
-                    &mut seen,
-                    "device_dup_id",
-                    format!("devices[{i}].id"),
-                    format!(
-                        "设备 ID「{id}」与 devices[{first}] 重复；删除其中一台会连带删除其余同 ID 设备及其点位"
-                    ),
-                );
-            } else {
-                id_first.insert(id, i);
             }
         }
 

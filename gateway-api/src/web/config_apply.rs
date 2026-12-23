@@ -178,72 +178,28 @@ fn record_reload_rejected(state: &Arc<AppState>, bucket: RejectBucket) {
 
 /// 展开设备模板为最终点位列表（无 devices 或为空时回退 `cfg.points`）。
 ///
-/// 收敛原 post_config / rollback / apply_reload / reload_points / batch_* 中
-/// 逐字重复的展开逻辑。
-///
-/// S1 修复：展开失败**不再静默**。原实现 `unwrap_or_else(|_| cfg.points.clone())`
-/// 会把「模板不存在 / 设备重名」吞成一个空点位列表，表现为「配置保存成功、界面正常、
-/// 但全站 0 点位」，现场极难定位。现在：
-/// - 保存前由 [`validate_template_expansion`] fail-fast 拦住并返回可读错误；
-/// - 这里作为兜底仍回退 `cfg.points`（热重载链路不能因一个坏设备整站不可用），
-///   但必须落 `error!` 日志，把失败设备与原因写清楚。
-///
-/// BUG-H 修复：模板展开结果必须与**手动点位 `cfg.points` 合并**，不能只保留模板点位。
-/// 原实现 `Ok(points) => points` 会把手动点位整体丢弃，导致「热重载后手动点位消失、
-/// 重启后又回来」的诡异现象。本函数的口径必须与启动路径
-/// `gatewayd/src/bootstrap/helpers/collection.rs::expand_config_points` **完全一致**
-/// （`cfg.points.clone()` + extend 展开结果），两处任一处改动都要同步另一处。
+/// 展开规则（含设备级变比默认值、snapshot 聚合窗口兜底）统一实现在
+/// `gateway_core::config::expand_config_points_raw`，与启动路径共用；
+/// 保存/重载主流程使用 [`gateway_core::config::expand_and_validate_config_points`]
+/// 执行严格展开+校验，本函数仅服务只读查询接口：展开失败时记录 `error!` 并降级为
+/// 手工点位，保证列表接口不会因坏模板整体不可用。
 pub(crate) fn expand_points(state: &Arc<AppState>, cfg: &GatewayConfig) -> Vec<PointConfig> {
-    let mut all = cfg.points.clone();
-    if let Some(devices) = cfg.devices.as_ref().filter(|d| !d.is_empty()) {
-        match state.config.templates.expand_devices(devices) {
-            Ok(points) => all.extend(points),
-            Err(e) => {
-                tracing::error!(
-                    devices = devices.len(),
-                    "expand device templates failed, keeping {} raw point(s) only: {}",
-                    cfg.points.len(),
-                    e
-                );
+    match gateway_core::config::expand_config_points_raw(cfg, &state.config.templates) {
+        Ok(points) => points,
+        Err(e) => {
+            tracing::error!(
+                devices = cfg.devices.as_ref().map_or(0, Vec::len),
+                "expand device templates failed, keeping {} raw point(s) only: {}",
+                cfg.points.len(),
+                e
+            );
+            let mut all = cfg.points.clone();
+            if let Some(devices) = cfg.devices.as_deref() {
+                gateway_core::config::apply_device_ratio_defaults(&mut all, devices);
             }
+            all
         }
     }
-    /* 直配点位继承设备级 PT / CT 变比默认值（仅电表计量类型生效），与模板展开口径一致 */
-    if let Some(devices) = cfg.devices.as_deref() {
-        gateway_core::config::apply_device_ratio_defaults(&mut all, devices);
-    }
-    all
-}
-
-/// 模板展开后的点位集合校验（`validate_all` 看不到模板库，必须在此补拦）：
-///
-/// 1. 手工点位与模板展开点位可能撞名（模板点位 id 形如 `{device.name}_{pt.name}`）。
-///    队列去重索引是 `(point_id, timestamp)`，撞名会在同一批次互相覆盖，确定性丢数；
-/// 2. 模板点位的采集周期 / snapshot 聚合窗口完全不经过 `validate_all`，坏模板会让
-///    采集周期落后于北向上报，或让聚合结果在同周期内被折叠丢弃。
-///
-/// 规则实现统一在 `gateway_core::config::validate_expanded_points`，与启动路径共用。
-fn validate_expanded_point_set(
-    points: &[PointConfig],
-    manual_count: usize,
-    mqtt: &gateway_core::config::MqttConfig,
-    buses: &[gateway_core::config::BusConfig],
-) -> Result<(), ApiError> {
-    let mut errs =
-        gateway_core::config::validate_expanded_points(points, manual_count, mqtt, buses);
-    errs.extend(gateway_core::config::validate_expanded_addressing(
-        points,
-        manual_count,
-    ));
-    let Some(first) = errs.first() else {
-        return Ok(());
-    };
-    let message = if errs.len() == 1 {
-        first.clone()
-    } else {
-        format!("{}；另有 {} 处展开点位配置错误", first, errs.len() - 1)
-    };
-    Err(ApiError::bad_request(message))
 }
 
 /// 保存前的模板展开校验（fail-fast）。
@@ -468,6 +424,32 @@ pub(crate) async fn persist_then_apply_disk_reload(
     persist_then_apply_inner(state, old, new, false).await
 }
 
+/// 从磁盘重载配置并热应用（唯一编排入口）。
+///
+/// 内部完成 `config_reload_lock` 加锁 → `load_full` 取旧快照 → `spawn_blocking(reload)` →
+/// 持久化/热应用与错误映射。手动重载端点与自愈「重启服务」共用本函数，
+/// 避免锁顺序、读盘错误文案与指标处理在两处维护。
+/// `disk_reload=true` 跳过「新增 DI 重复」门禁（显式磁盘重载语义）。
+pub(crate) async fn reload_config_from_disk(
+    state: &Arc<AppState>,
+    disk_reload: bool,
+) -> Result<ReloadOutcome, ApiError> {
+    let _guard = state.config.config_reload_lock.lock().await;
+    let old = state.config.load_full();
+    // P1-5：读盘 + JSON 解析是同步磁盘 IO，放阻塞线程池避免占住 tokio worker。
+    let loader = state.config.config_loader.clone();
+    let new = tokio::task::spawn_blocking(move || loader.reload())
+        .await
+        .map_err(|e| ApiError::internal(format!("reload config task failed: {}", e)))?
+        .map_err(|e| ApiError::internal(format!("reload failed: {}", e)))?;
+    let (outcome, _effective) = if disk_reload {
+        persist_then_apply_disk_reload(state, &old, &new).await?
+    } else {
+        persist_then_apply(state, &old, &new).await?
+    };
+    Ok(outcome)
+}
+
 /// 北向目标 → mqtt/webhook 映射触发条件（加载/体检/保存统一口径）：
 /// 目标列表有变化，或存在启用中的目标（启用目标才是运行节权威来源）。
 fn should_apply_north_target_mapping(old: &GatewayConfig, new: &GatewayConfig) -> bool {
@@ -504,22 +486,23 @@ async fn persist_then_apply_inner(
     }
     // 契约层如实上报：本次变更哪些分节可在线生效、哪些需重启（基于还原后的真实配置比较）
     let scope = reload_scope(old, &new);
-    let expanded = expand_points(state, &new);
-    // 跨源（手工点位 + 模板展开）撞名与模板点位的周期/聚合规则同样会丢数，
-    // validate_all 看不到模板库，须在此补拦。
-    if let Err(e) = validate_expanded_point_set(&expanded, new.points.len(), &new.mqtt, &new.buses)
-    {
-        record_reload_rejected(state, RejectBucket::Validate);
-        return Err(e);
-    }
-    if let Some(vps) = &new.virtual_points {
-        if let Some(first) =
-            gateway_core::config::validate_virtual_point_id_collisions(vps, &expanded).first()
-        {
+    // 与启动路径共用同一展开+跨源校验实现（模板展开/兜底/撞名/虚拟点位校验）。
+    let expanded = match gateway_core::config::expand_and_validate_config_points(
+        &new,
+        &state.config.templates,
+    ) {
+        Ok(points) => points,
+        Err(errs) => {
             record_reload_rejected(state, RejectBucket::Validate);
-            return Err(ApiError::bad_request(first.clone()));
+            let first = errs.first().cloned().unwrap_or_default();
+            let message = if errs.len() <= 1 {
+                first
+            } else {
+                format!("{}；另有 {} 处展开点位配置错误", first, errs.len() - 1)
+            };
+            return Err(ApiError::bad_request(message));
         }
-    }
+    };
     if check_data_id_conflicts {
         let old_expanded = expand_points(state, old);
         if let Err(e) = ensure_no_increased_data_id_conflicts(old, &new, &old_expanded, &expanded) {

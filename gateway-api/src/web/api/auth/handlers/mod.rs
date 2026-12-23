@@ -107,12 +107,12 @@ pub(crate) async fn login(
     // 否则并发登录请求会占满 tokio worker，拖住采集/上行任务。
     let (pw_ok, user_ok) = tokio::task::spawn_blocking(move || -> (bool, bool) {
         let pw_ok = if hash_for_check.is_empty() {
-            allow_default_for_check && constant_time_eq(password.as_bytes(), b"admin")
+            allow_default_for_check && crate::web::middleware::token_matches(&password, "admin")
         } else {
             gateway_core::crypto::verify_password(&password, &hash_for_check)
         };
         let user_ok = !target_username.is_empty()
-            && constant_time_eq(username_for_check.as_bytes(), target_username.as_bytes());
+            && crate::web::middleware::token_matches(&username_for_check, &target_username);
         (pw_ok, user_ok)
     })
     .await
@@ -455,7 +455,7 @@ pub(crate) async fn change_password(
     let old_ok = tokio::task::spawn_blocking(move || {
         if stored_hash.is_empty() {
             // 仍是默认密码：仅在允许默认凭据时才认 admin
-            allow_default && constant_time_eq(old_password.as_bytes(), b"admin")
+            allow_default && crate::web::middleware::token_matches(&old_password, "admin")
         } else {
             gateway_core::crypto::verify_password(&old_password, &stored_hash)
         }
@@ -553,18 +553,6 @@ pub(crate) async fn change_password(
         })
     };
     Ok((resp_headers, Json(body)).into_response())
-}
-
-/// 恒定时间比较，防止时序攻击
-fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
-    if a.len() != b.len() {
-        return false;
-    }
-    let mut diff = 0u8;
-    for (x, y) in a.iter().zip(b.iter()) {
-        diff |= x ^ y;
-    }
-    diff == 0
 }
 
 ///

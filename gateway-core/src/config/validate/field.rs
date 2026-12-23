@@ -276,22 +276,19 @@ pub(crate) fn validate_stop_bits(stop_bits: u8) -> Result<(), ValidationError> {
 }
 
 pub(crate) fn validate_modbus_mode(mode: &str) -> Result<(), ValidationError> {
-    match mode {
-        "rtu" | "ascii" => Ok(()),
-        _ => Err(ValidationError::new("invalid_modbus_mode")),
+    if crate::domain::is_valid_protocol_variant("modbus", mode) {
+        Ok(())
+    } else {
+        Err(ValidationError::new("invalid_modbus_mode"))
     }
 }
 
 pub(crate) fn validate_dlt645_version(version: &str) -> Result<(), ValidationError> {
-    // 与 `Dlt645Version::from_config` 的可识别取值保持一致（1997 厂家子变体）
-    match version {
-        "1997"
-        | "1997-addr-be-plain"
-        | "1997-addr-le-plain"
-        | "1997-addr-be-cipher"
-        | "1997-addr-le-cipher"
-        | "2007" => Ok(()),
-        _ => Err(ValidationError::new("invalid_dlt645_version")),
+    // 变体取值来自 `crate::domain::DLT645_VARIANTS`，与注册表 variants 同源。
+    if crate::domain::is_valid_protocol_variant("dlt645", version) {
+        Ok(())
+    } else {
+        Err(ValidationError::new("invalid_dlt645_version"))
     }
 }
 
@@ -405,10 +402,7 @@ pub(crate) fn validate_protocol(p: &str) -> Result<(), validator::ValidationErro
 /// 模板加载/保存时把历史别名（`float` → `f32`）归一也按这个集合判定，
 /// 因此这里必须是唯一口径，不要在各处另写一份协议清单。
 pub(crate) fn uses_numeric_decode(protocol: &str) -> bool {
-    matches!(
-        protocol.to_ascii_lowercase().as_str(),
-        "modbus" | "mc" | "dlt645" | "cjt188"
-    )
+    crate::domain::uses_numeric_decode(protocol)
 }
 
 #[cfg(test)]

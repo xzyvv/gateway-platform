@@ -1,0 +1,163 @@
+//! 北向目标到运行配置节的映射（从 north_targets.rs 拆出）。
+
+use super::*;
+
+/// 把北向多目标映射到现有「单 MQTT + 单 Webhook」运行配置节。
+///
+/// 只映射第一条启用目标；没有启用的对应协议目标时停用该运行通道。
+/// 未映射的字段（压缩、快照模式、payload 模板等）保留原 `mqtt` 配置值。
+pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
+    let targets = cfg.north_targets.clone();
+    let mqtt_target = targets.iter().find(|t| t.on && t.proto == "MQTT");
+    let webhook_target = targets.iter().find(|t| t.on && t.proto == "Webhook");
+
+    // ===== MQTT =====
+    match mqtt_target {
+        Some(t) => {
+            // 映射侧同样 trim：即使调用方绕过校验直接映射，也不会因首尾空白
+            // 把 TLS 降级成明文或把认证方式当成未知而匿名连接。
+            let tls_label = opt_str(t, "MQTT", "tls").trim();
+            let tls_on = tls_label.contains("TLS");
+            let port = t.port.trim();
+            let scheme = if tls_on { "mqtts" } else { "tcp" };
+            cfg.mqtt.enabled = true;
+            cfg.mqtt.broker = format!("{scheme}://{}:{port}", t.host.trim());
+            let topic = opt_str(t, "MQTT", "topic").trim();
+            if !topic.is_empty() {
+                cfg.mqtt.topic = topic.to_string();
+            }
+            // 同 Broker 多主题扇出：主主题之外再发往附加主题（去空、去重、按上限截断；
+            // 数据格式与 seq 完全一致，共用同一 MQTT 连接与 QoS1）
+            let mut extra: Vec<String> = extra_topics_from_target(t);
+            extra.retain(|x| x != topic);
+            let mut seen_extra = std::collections::HashSet::new();
+            extra.retain(|x| seen_extra.insert(x.clone()));
+            extra.truncate(crate::config::MAX_MQTT_EXTRA_TOPICS);
+            cfg.mqtt.extra_topics = extra;
+            // 后端仅支持 QoS1（validate_qos 强制 1），与目标页 QoS 选择保持兼容
+            cfg.mqtt.qos = 1;
+            // keep 兼容字符串与数字两种 JSON 形态（校验侧两者都接受，映射不能只读字符串）。
+            let keep_alive = match t.opts.get("MQTT").and_then(|o| o.get("keep")) {
+                Some(Value::String(s)) => s.trim().parse::<u64>().ok(),
+                Some(Value::Number(n)) => n.as_u64(),
+                _ => None,
+            }
+            .filter(|v| MQTT_KEEP_RANGE.contains(v));
+            cfg.mqtt.keep_alive = keep_alive;
+            let auth = opt_str(t, "MQTT", "auth").trim();
+            if auth == "用户名 / 密码" {
+                let user = opt_str(t, "MQTT", "user").trim();
+                let pass = opt_str(t, "MQTT", "pass");
+                cfg.mqtt.username = (!user.is_empty()).then(|| user.to_string());
+                cfg.mqtt.password = (!pass.is_empty()).then(|| pass.to_string());
+            } else {
+                cfg.mqtt.username = None;
+                cfg.mqtt.password = None;
+            }
+            if tls_on {
+                let ca = opt_str(t, "MQTT", "caCert").trim();
+                cfg.mqtt.tls = Some(crate::config::mqtt::MqttTlsConfig {
+                    ca_cert_path: (!ca.is_empty()).then(|| ca.to_string()),
+                    insecure_skip_verify: false,
+                });
+            } else {
+                cfg.mqtt.tls = None;
+            }
+            // 客户端 ID 作为上送报文 gwId；可选字段开关控制 JSON 报文裁剪
+            cfg.mqtt.gateway_id = opt_str(t, "MQTT", "clientId").trim().to_string();
+            cfg.mqtt.opt_fields = opt_fields(t, "MQTT");
+            // 页面「批量上送周期 (s)」/「上报模式」落到运行配置；缺省或非法值保持原值
+            // （校验路径已拦截非法值，这里仅作绕过校验时的防御）。
+            if let Some(secs) = send_u64(t, "ptCycle").filter(|v| MQTT_PT_CYCLE_RANGE.contains(v)) {
+                cfg.mqtt.publish_interval = secs;
+            }
+            if let Some(mode) = send_report_mode(t) {
+                cfg.mqtt.report_mode = mode;
+            }
+        }
+        None => {
+            cfg.mqtt.enabled = false;
+            cfg.mqtt.extra_topics.clear();
+        }
+    }
+
+    // ===== Webhook =====
+    match webhook_target {
+        Some(t) => {
+            let path = {
+                let p = opt_str(t, "Webhook", "path").trim();
+                if p.starts_with('/') {
+                    p.to_string()
+                } else {
+                    format!("/{p}")
+                }
+            };
+            let tls_label = opt_str(t, "Webhook", "tls").trim();
+            let https = tls_label.starts_with("HTTPS");
+            let scheme = if https { "https" } else { "http" };
+            let port = t.port.trim();
+            let url = if port.is_empty() {
+                format!("{scheme}://{}{}", t.host.trim(), path)
+            } else {
+                format!("{scheme}://{}:{port}{}", t.host.trim(), path)
+            };
+            let mut headers = std::collections::HashMap::new();
+            for line in header_entries(opt_str(t, "Webhook", "header")) {
+                if let Some((k, v)) = line.split_once(':') {
+                    let k = k.trim();
+                    let v = v.trim();
+                    if !k.is_empty() && !v.is_empty() {
+                        headers.insert(k.to_string(), v.to_string());
+                    }
+                }
+            }
+            let token = opt_str(t, "Webhook", "token").trim();
+            let auth = opt_str(t, "Webhook", "auth").trim();
+            if auth == "Basic" && token.contains(':') {
+                headers.insert(
+                    "Authorization".to_string(),
+                    format!(
+                        "Basic {}",
+                        crate::engine::codec::encoding::b64_encode(token.as_bytes())
+                    ),
+                );
+            } else if auth == "Token" && !token.is_empty() {
+                headers.insert("Authorization".to_string(), format!("Bearer {token}"));
+            }
+            // 与校验侧共用同一范围/默认值常量：绕过校验的非法值不进入运行时。
+            let resp_timeout = send_u64(t, "timeout")
+                .filter(|ms| *ms > 0 && *ms <= WEBHOOK_TIMEOUT_MAX_MS)
+                .map(|ms| (ms / 1000).max(1))
+                .unwrap_or(WEBHOOK_TIMEOUT_DEFAULT_SECS);
+            let retries = send_u64(t, "retry")
+                .filter(|v| *v <= WEBHOOK_RETRY_MAX)
+                .and_then(|v| u32::try_from(v).ok())
+                .unwrap_or(WEBHOOK_RETRY_DEFAULT);
+            let old = cfg.webhook.clone().unwrap_or_default();
+            // Webhook 目标没有客户端 ID 字段：网关标识沿用启用的 MQTT 目标（客户端 ID），
+            // 保证两条上送通道的 gwId 一致；可选字段开关按 Webhook 自己的勾选独立生效。
+            let explicit_gw = opt_str(t, "Webhook", "clientId").trim();
+            let gateway_id = if !explicit_gw.is_empty() {
+                explicit_gw.to_string()
+            } else {
+                cfg.mqtt.gateway_id.clone()
+            };
+            cfg.webhook = Some(crate::config::WebhookConfig {
+                enabled: true,
+                url,
+                headers,
+                timeout_secs: resp_timeout,
+                batch_size: old.batch_size.max(1),
+                interval_ms: old.interval_ms.max(1),
+                max_retries: retries,
+                gateway_id,
+                opt_fields: opt_fields(t, "Webhook"),
+            });
+        }
+        None => {
+            if let Some(w) = cfg.webhook.as_mut() {
+                w.enabled = false;
+            }
+        }
+    }
+}

@@ -125,7 +125,7 @@ pub(crate) async fn outbox_writer_loop(
                             if let Some(entry) = state.get_mut(&data_id) {
                                 entry.pre_acked = true;
                             }
-                        } else if confirm_ack(&outbox, &metrics, data_id).await {
+                        } else if confirm_outbox(ConfirmOp::Ack, &outbox, &metrics, data_id).await {
                             state.remove(&data_id);
                         } else {
                             // 失败不丢弃：保留 pending 标志，由定时 tick 有限重试。
@@ -142,7 +142,7 @@ pub(crate) async fn outbox_writer_loop(
                             if let Some(entry) = state.get_mut(&data_id) {
                                 entry.pre_removed = true;
                             }
-                        } else if confirm_remove(&outbox, &metrics, data_id).await {
+                        } else if confirm_outbox(ConfirmOp::Remove, &outbox, &metrics, data_id).await {
                             state.remove(&data_id);
                         } else {
                             let entry = state.entry(data_id).or_default();
@@ -188,16 +188,36 @@ fn mark_confirm_failure(state: &mut HashMap<i64, EntryState>, data_id: i64, op: 
     }
 }
 
-/// 执行一次 mark_acked；失败时计数 + warn，并把错误交给调用方决定重试。
-async fn confirm_ack(
+/// outbox 确认操作类型（多主题扇出下按 protocol + data_id 作用于整批行）。
+#[derive(Debug, Clone, Copy)]
+enum ConfirmOp {
+    Ack,
+    Remove,
+}
+
+impl ConfirmOp {
+    fn name(self) -> &'static str {
+        match self {
+            Self::Ack => "mark_acked",
+            Self::Remove => "remove",
+        }
+    }
+}
+
+/// 执行一次 outbox 确认/删除；失败时计数 + warn，并把错误交给调用方决定重试。
+///
+/// 两条路径共用同一失败处理，避免 mark_acked 与 remove 的指标/日志口径漂移。
+async fn confirm_outbox(
+    op: ConfirmOp,
     outbox: &Arc<AsyncMutex<OutboxStore>>,
     metrics: &Metrics,
     data_id: i64,
 ) -> bool {
     // 多主题扇出：同一 data_id 在 outbox 里可能有主主题 + 多个附加主题多行，
-    // 按 protocol + data_id 统一标记可覆盖整批，避免只确认最后一行导致其它主题行残留 pending。
-    let result = outbox_blocking(outbox.clone(), move |store| {
-        store.mark_acked_by_data_id(data_id, "mqtt")
+    // 按 protocol + data_id 统一处理可覆盖整批，避免只确认最后一行导致其它主题行残留 pending。
+    let result = outbox_blocking(outbox.clone(), move |store| match op {
+        ConfirmOp::Ack => store.mark_acked_by_data_id(data_id, "mqtt"),
+        ConfirmOp::Remove => store.remove_by_data_id(data_id, "mqtt"),
     })
     .await;
     match result {
@@ -206,7 +226,9 @@ async fn confirm_ack(
             metrics.inc_mqtt_outbox_confirm_failed();
             tracing::warn!(
                 data_id,
-                "mqtt outbox mark_acked 失败，将保留状态并重试: {}",
+                op = op.name(),
+                "mqtt outbox {} 失败，将保留状态并重试: {}",
+                op.name(),
                 e
             );
             false
@@ -215,36 +237,9 @@ async fn confirm_ack(
             metrics.inc_mqtt_outbox_confirm_failed();
             tracing::warn!(
                 data_id,
-                "mqtt outbox mark_acked 任务失败（spawn_blocking join），将重试"
-            );
-            false
-        }
-    }
-}
-
-/// 执行一次 remove；失败时计数 + warn，并把错误交给调用方决定重试。
-async fn confirm_remove(
-    outbox: &Arc<AsyncMutex<OutboxStore>>,
-    metrics: &Metrics,
-    data_id: i64,
-) -> bool {
-    // 多主题扇出：失败路径按 protocol + data_id 删除本批全部主题行（队列会重新全量发送）。
-    let result = outbox_blocking(outbox.clone(), move |store| {
-        store.remove_by_data_id(data_id, "mqtt")
-    })
-    .await;
-    match result {
-        Some(Ok(())) => true,
-        Some(Err(e)) => {
-            metrics.inc_mqtt_outbox_confirm_failed();
-            tracing::warn!(data_id, "mqtt outbox remove 失败，将保留状态并重试: {}", e);
-            false
-        }
-        None => {
-            metrics.inc_mqtt_outbox_confirm_failed();
-            tracing::warn!(
-                data_id,
-                "mqtt outbox remove 任务失败（spawn_blocking join），将重试"
+                op = op.name(),
+                "mqtt outbox {} 任务失败（spawn_blocking join），将重试",
+                op.name()
             );
             false
         }
@@ -263,7 +258,7 @@ async fn retry_pending_confirms(
         .map(|(data_id, entry)| (*data_id, *entry))
         .collect();
     for (data_id, entry) in pending {
-        if entry.pre_acked && !confirm_ack(outbox, metrics, data_id).await {
+        if entry.pre_acked && !confirm_outbox(ConfirmOp::Ack, outbox, metrics, data_id).await {
             // 保持待确认状态，下一 tick 继续重试（次数上限由 mark_confirm_failure 控制）。
             if let Some(cur) = state.get_mut(&data_id) {
                 cur.pre_acked = true;
@@ -272,7 +267,7 @@ async fn retry_pending_confirms(
             mark_confirm_failure(state, data_id, "ack");
             continue;
         }
-        if entry.pre_removed && !confirm_remove(outbox, metrics, data_id).await {
+        if entry.pre_removed && !confirm_outbox(ConfirmOp::Remove, outbox, metrics, data_id).await {
             if let Some(cur) = state.get_mut(&data_id) {
                 cur.pre_acked = false;
                 cur.pre_removed = true;

@@ -215,15 +215,7 @@ impl WebhookClient {
                     // 仍失败则把该行标记为"已达尝试上限"，让退避闸门在本进程内
                     // 永久跳过，避免每轮重复发送。
                     if let Err(e) = self.remove_acked_row(outbox_id).await {
-                        let mut retries = self.retries.lock();
-                        prune_retry_states_for_insert(&mut retries, outbox_id);
-                        retries.insert(
-                            outbox_id,
-                            RetryState {
-                                attempts: max_attempts,
-                                next_at: now,
-                            },
-                        );
+                        self.suppress_retry(outbox_id, max_attempts, now);
                         tracing::error!(
                             "webhook acked but outbox row {} could not be removed: {} \
                              (row kept and suppressed this process; duplicate re-POST possible after restart)",
@@ -278,49 +270,8 @@ impl WebhookClient {
                             m.inc_webhook_giveup();
                             m.inc_webhook_data_lost();
                         }
-                        let outbox = self.outbox.clone();
-                        let removed =
-                            tokio::task::spawn_blocking(move || outbox.lock().remove(outbox_id))
-                                .await;
-                        match removed {
-                            Ok(Ok(())) => {
-                                self.retries.lock().remove(&outbox_id);
-                            }
-                            Ok(Err(e)) => {
-                                tracing::error!(
-                                    "webhook give-up: remove outbox_id={} failed: {} \
-                                     (attempt count kept, will not retry until restart)",
-                                    outbox_id,
-                                    e
-                                );
-                                let mut retries = self.retries.lock();
-                                prune_retry_states_for_insert(&mut retries, outbox_id);
-                                retries.insert(
-                                    outbox_id,
-                                    RetryState {
-                                        attempts: max_attempts,
-                                        next_at: now,
-                                    },
-                                );
-                            }
-                            Err(e) => {
-                                tracing::error!(
-                                    "webhook give-up: remove join failed for outbox_id={}: {} \
-                                     (attempt count kept, will not retry until restart)",
-                                    outbox_id,
-                                    e
-                                );
-                                let mut retries = self.retries.lock();
-                                prune_retry_states_for_insert(&mut retries, outbox_id);
-                                retries.insert(
-                                    outbox_id,
-                                    RetryState {
-                                        attempts: max_attempts,
-                                        next_at: now,
-                                    },
-                                );
-                            }
-                        }
+                        self.remove_outbox_or_suppress(outbox_id, max_attempts, now, "give-up")
+                            .await;
                     } else {
                         tracing::warn!(
                             "webhook send failed (retriable), outbox_id={} attempt={} retry_in={}ms: {}",
@@ -344,48 +295,15 @@ impl WebhookClient {
                     if let Some(m) = &self.metrics {
                         m.inc_webhook_data_lost();
                     }
-                    let outbox = self.outbox.clone();
-                    let removed =
-                        tokio::task::spawn_blocking(move || outbox.lock().remove(outbox_id)).await;
                     // 删除成功才清 in-memory 重试状态；失败时标记「已达上限」，
                     // 退避闸门会永久跳过，避免 4xx 行无限重发。
-                    match removed {
-                        Ok(Ok(())) => {
-                            self.retries.lock().remove(&outbox_id);
-                        }
-                        Ok(Err(e)) => {
-                            tracing::error!(
-                                "webhook permanent failure: remove outbox_id={} failed: {}",
-                                outbox_id,
-                                e
-                            );
-                            let mut retries = self.retries.lock();
-                            prune_retry_states_for_insert(&mut retries, outbox_id);
-                            retries.insert(
-                                outbox_id,
-                                RetryState {
-                                    attempts: max_attempts,
-                                    next_at: now,
-                                },
-                            );
-                        }
-                        Err(e) => {
-                            tracing::error!(
-                                "webhook permanent failure: remove join failed for outbox_id={}: {}",
-                                outbox_id,
-                                e
-                            );
-                            let mut retries = self.retries.lock();
-                            prune_retry_states_for_insert(&mut retries, outbox_id);
-                            retries.insert(
-                                outbox_id,
-                                RetryState {
-                                    attempts: max_attempts,
-                                    next_at: now,
-                                },
-                            );
-                        }
-                    }
+                    self.remove_outbox_or_suppress(
+                        outbox_id,
+                        max_attempts,
+                        now,
+                        "permanent failure",
+                    )
+                    .await;
                 }
             }
         }
@@ -397,6 +315,59 @@ impl WebhookClient {
         if processed_max_id > 0 {
             self.last_flush_cursor
                 .store(processed_max_id, Ordering::Release);
+        }
+    }
+
+    /// 抑制指定 outbox 行的后续重试（清理旧状态并标记已达尝试上限）。
+    fn suppress_retry(&self, outbox_id: i64, max_attempts: u32, now: Instant) {
+        let mut retries = self.retries.lock();
+        prune_retry_states_for_insert(&mut retries, outbox_id);
+        retries.insert(
+            outbox_id,
+            RetryState {
+                attempts: max_attempts,
+                next_at: now,
+            },
+        );
+    }
+
+    /// 删除 outbox 行：成功清重试状态；删除或 join 失败则抑制后续重试并记录错误。
+    ///
+    /// 供 give-up / 永久失败两条终止路径共用，避免删除三态处理与状态抑制
+    /// 在多处复制后出现口径漂移。
+    async fn remove_outbox_or_suppress(
+        &self,
+        outbox_id: i64,
+        max_attempts: u32,
+        now: Instant,
+        action: &str,
+    ) {
+        let outbox = self.outbox.clone();
+        let removed = tokio::task::spawn_blocking(move || outbox.lock().remove(outbox_id)).await;
+        match removed {
+            Ok(Ok(())) => {
+                self.retries.lock().remove(&outbox_id);
+            }
+            Ok(Err(e)) => {
+                tracing::error!(
+                    "webhook {}: remove outbox_id={} failed: {} \
+                     (attempt count kept, will not retry until restart)",
+                    action,
+                    outbox_id,
+                    e
+                );
+                self.suppress_retry(outbox_id, max_attempts, now);
+            }
+            Err(e) => {
+                tracing::error!(
+                    "webhook {}: remove join failed for outbox_id={}: {} \
+                     (attempt count kept, will not retry until restart)",
+                    action,
+                    outbox_id,
+                    e
+                );
+                self.suppress_retry(outbox_id, max_attempts, now);
+            }
         }
     }
 

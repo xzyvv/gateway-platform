@@ -485,10 +485,7 @@ impl PointConfig {
 /// 历史实现用 Modbus 的白名单（1~6/15/16）校验所有协议，导致 DLT645 的
 /// 写通信地址(0x0C)、写密码(0x0F) 与 CJT188 的写通信地址(0x15) 根本存不进配置。
 pub fn allowed_function_codes(protocol: &str) -> Option<&'static [u8]> {
-    match protocol.trim().to_ascii_lowercase().as_str() {
-        "modbus" => Some(&[1, 2, 3, 4, 5, 6, 15, 16]),
-        _ => None,
-    }
+    crate::domain::allowed_function_codes(protocol)
 }
 
 /// 由功能码 + 0 基寄存器偏移生成 Modbus 5 位展示地址。

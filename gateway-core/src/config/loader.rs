@@ -109,30 +109,36 @@ impl ConfigLoader {
         }
     }
 
-    fn try_load(&self) -> GatewayResult<GatewayConfig> {
-        if !self.path.exists() {
-            return Err(GatewayError::Config("config file not found".to_string()));
-        }
+    /// 配置加载与热重载共用的唯一管线。
+    ///
+    /// 顺序：展开 include 分片 → schema 校验 → 反序列化 → 迁移 → 解密 secrets →
+    /// 北向目标映射 → 遗留字段兜底（5 步）→ 最终 `validate_all`。
+    /// `error_prefix` 仅用于区分调用来源（`"reload "`），保证历史错误文案不变。
+    fn load_pipeline(&self, error_prefix: &str) -> GatewayResult<GatewayConfig> {
+        let prefix = |message: String| format!("{error_prefix}{message}");
         // 配置分片：展开 include 引用，合并为单个 JSON Value。
         // expand_includes 内部处理文件读取、JSON 解析、递归 include 展开。
         // 返回的 Value 已移除 include 字段，可直接做 schema 校验 + 反序列化。
-        let value = super::shard::expand_includes(&self.path)
-            .map_err(|e| GatewayError::Config(format!("expand config includes failed: {}", e)))?;
+        let value = super::shard::expand_includes(&self.path).map_err(|e| {
+            GatewayError::Config(prefix(format!("expand config includes failed: {}", e)))
+        })?;
         if let Err(errs) = super::schema::validate_value(&value) {
-            return Err(GatewayError::Config(format!(
+            return Err(GatewayError::Config(prefix(format!(
                 "schema validate config failed: {}",
                 errs.join("; ")
-            )));
+            ))));
         }
-        let mut cfg: GatewayConfig = serde_json::from_value(value)
-            .map_err(|e| GatewayError::Config(format!("deserialize config failed: {}", e)))?;
+        let mut cfg: GatewayConfig = serde_json::from_value(value).map_err(|e| {
+            GatewayError::Config(prefix(format!("deserialize config failed: {}", e)))
+        })?;
         // Bug 177: migrate 现在返回 Result，未来版本写出的未知版本配置会报错并阻断加载。
         cfg.migrate().map_err(GatewayError::Config)?;
         // C-3: 解密失败直接阻断启动。旧实现仅 warn 保留原文 `enc:xxx`。
         // 下游模块（如 MQTT 客户端）拿到字面串当凭据用，导致"启动看似正常
         // 但链路失败且无任何告警。现在解密错误透传到顶层 load() 错误路径。
-        crate::crypto::decrypt_config_secrets(&mut cfg)
-            .map_err(|e| GatewayError::Config(format!("decrypt config secrets failed: {}", e)))?;
+        crate::crypto::decrypt_config_secrets(&mut cfg).map_err(|e| {
+            GatewayError::Config(prefix(format!("decrypt config secrets failed: {}", e)))
+        })?;
         // 北向目标与 mqtt/webhook 双源配置：磁盘加载时若存在启用的目标，按与
         // API 保存同一规则映射到运行配置节，避免手改/恢复 config.json 后不生效。
         // 全为 off 的存量目标列表不触发映射（保持 mqtt/webhook 分节原状）。
@@ -146,9 +152,19 @@ impl ConfigLoader {
         sanitize_legacy_strict_fields(&mut cfg);
         sanitize_legacy_snapshot_aggregation(&mut cfg);
         cfg.validate_all().map_err(|errs| {
-            GatewayError::Config(format!("validate config failed: {}", errs.join("; ")))
+            GatewayError::Config(prefix(format!(
+                "validate config failed: {}",
+                errs.join("; ")
+            )))
         })?;
         Ok(cfg)
+    }
+
+    fn try_load(&self) -> GatewayResult<GatewayConfig> {
+        if !self.path.exists() {
+            return Err(GatewayError::Config("config file not found".to_string()));
+        }
+        self.load_pipeline("")
     }
 
     /// 原子保存配置到文件。
@@ -232,41 +248,8 @@ impl ConfigLoader {
                 self.path.display()
             )));
         }
-        // 配置分片：展开 include 引用，合并为单个 JSON Value
-        let value = super::shard::expand_includes(&self.path).map_err(|e| {
-            GatewayError::Config(format!("reload expand config includes failed: {}", e))
-        })?;
-        if let Err(errs) = super::schema::validate_value(&value) {
-            return Err(GatewayError::Config(format!(
-                "reload schema validate config failed: {}",
-                errs.join("; ")
-            )));
-        }
-        let mut cfg: GatewayConfig = serde_json::from_value(value).map_err(|e| {
-            GatewayError::Config(format!("reload deserialize config failed: {}", e))
-        })?;
-        // Bug 177: migrate 现在返回 Result，未来版本写出的未知版本配置会报错并阻断加载。
-        cfg.migrate().map_err(GatewayError::Config)?;
-        // C-3: 同 load()，reload 也必须 fail-fast on decrypt failure。
-        crate::crypto::decrypt_config_secrets(&mut cfg).map_err(|e| {
-            GatewayError::Config(format!("reload decrypt config secrets failed: {}", e))
-        })?;
-        let prev_publish_interval = cfg.mqtt.publish_interval;
-        if cfg.north_targets.iter().any(|t| t.on) {
-            super::apply_effective_north_targets(&mut cfg);
-        }
-        sanitize_legacy_north_cycle(&mut cfg, prev_publish_interval);
-        sanitize_legacy_ratios(&mut cfg);
-        sanitize_legacy_point_scale_and_formula(&mut cfg);
-        sanitize_legacy_strict_fields(&mut cfg);
-        sanitize_legacy_snapshot_aggregation(&mut cfg);
-        cfg.validate_all().map_err(|errs| {
-            GatewayError::Config(format!(
-                "reload validate config failed: {}",
-                errs.join("; ")
-            ))
-        })?;
-        Ok(cfg)
+        // 与启动加载共用唯一管线，只以 "reload " 前缀区分错误文案。
+        self.load_pipeline("reload ")
     }
 }
 

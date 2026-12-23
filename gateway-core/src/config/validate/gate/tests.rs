@@ -863,27 +863,27 @@ fn alarm_rule_hold_has_upper_bound() {
     assert!(crate::config::validate_alarm_rules(&[ok]).is_empty());
 }
 
-/// 总线 variant 白名单必须覆盖协议注册表暴露的全部 DLT645 子变体，
-/// 否则前端下拉选中的合法值会在保存时被配置门禁拒掉。
+/// 总线 variant 白名单必须覆盖协议规格声明的全部变体，否则前端下拉选中的
+/// 合法值会在保存时被配置门禁拒掉；无变体协议的任意非空 variant 必须被拒。
 #[test]
-fn dlt645_variant_accepts_all_registry_subvariants() {
-    for variant in [
-        "2007",
-        "1997",
-        "1997-addr-be-plain",
-        "1997-addr-le-plain",
-        "1997-addr-be-cipher",
-        "1997-addr-le-cipher",
+fn variant_validation_accepts_spec_variants_and_rejects_no_variant_protocols() {
+    for spec in [
+        ("modbus", crate::domain::MODBUS_VARIANTS),
+        ("dlt645", crate::domain::DLT645_VARIANTS),
+        ("cjt188", crate::domain::CJT188_VARIANTS),
+        ("mc", crate::domain::MC_VARIANTS),
     ] {
-        let mut cfg = GatewayConfig::default();
-        cfg.buses.push(crate::config::BusConfig {
-            port_name: "bus1".to_string(),
-            protocol: "dlt645".to_string(),
-            variant: Some(variant.to_string()),
-            ..Default::default()
-        });
-        cfg.validate_all()
-            .unwrap_or_else(|e| panic!("DLT645 variant {variant} 应被接受: {e:?}"));
+        for (variant, _) in spec.1 {
+            let mut cfg = GatewayConfig::default();
+            cfg.buses.push(crate::config::BusConfig {
+                port_name: "bus1".to_string(),
+                protocol: spec.0.to_string(),
+                variant: Some((*variant).to_string()),
+                ..Default::default()
+            });
+            cfg.validate_all()
+                .unwrap_or_else(|e| panic!("协议 {} variant {variant} 应被接受: {e:?}", spec.0));
+        }
     }
 
     let mut cfg = GatewayConfig::default();
@@ -894,6 +894,23 @@ fn dlt645_variant_accepts_all_registry_subvariants() {
         ..Default::default()
     });
     assert!(cfg.validate_all().is_err(), "未注册的子变体仍应被拒绝");
+
+    for protocol in ["opcua", "iec104", "iec101", "bacnet", "s7comm"] {
+        let mut cfg = GatewayConfig::default();
+        cfg.buses.push(crate::config::BusConfig {
+            port_name: "bus1".to_string(),
+            protocol: protocol.to_string(),
+            variant: Some("bogus".to_string()),
+            ..Default::default()
+        });
+        let errs = cfg
+            .validate_all()
+            .expect_err("无变体协议配置非空 variant 必须被拒");
+        assert!(
+            errs.iter().any(|e| e.contains("无变体概念")),
+            "{protocol} 应命中无变体 variant 拒绝分支，实际: {errs:?}"
+        );
+    }
 }
 
 /// 聚合窗口必须有上限：运行期按 window*1000 换算毫秒，超大值会溢出。

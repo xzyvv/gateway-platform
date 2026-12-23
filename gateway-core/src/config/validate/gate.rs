@@ -650,23 +650,12 @@ impl GatewayConfig {
                 .filter(|s| !s.is_empty())
             {
                 let v_lc = v.to_ascii_lowercase();
-                let allowed: &[&str] = match b.protocol.to_ascii_lowercase().as_str() {
-                    "modbus" => &["rtu", "ascii"],
-                    // 与协议注册表 variants / Dlt645Version::from_config 保持一致，
-                    // 1997 家族含 4 个子变体（地址字节序 × 数据是否 +0x33）。
-                    "dlt645" => &[
-                        "1997",
-                        "2007",
-                        "1997-addr-be-plain",
-                        "1997-addr-le-plain",
-                        "1997-addr-be-cipher",
-                        "1997-addr-le-cipher",
-                    ],
-                    "cjt188" => &["2004", "2018"],
-                    "mc" => &["3e", "4e", "1e"],
-                    _ => &[],
-                };
-                if !allowed.is_empty() && !allowed.contains(&v_lc.as_str()) {
+                // 变体规格唯一来源：`domain::protocol_variants`（与协议注册表共用同一组常量）。
+                let allowed: Vec<&str> = crate::domain::protocol_variants(&b.protocol)
+                    .iter()
+                    .map(|(value, _)| *value)
+                    .collect();
+                if !allowed.contains(&v_lc.as_str()) {
                     // Modbus 专属提示：实测用户配 Modbus TCP 时自然会写 variant:"tcp"，
                     // 但 TCP 由 bus.tcp_addr 隐式选择，variant 只管串口 rtu/ascii，
                     // 报错里必须指出正路，否则用户无从修正。
@@ -675,10 +664,17 @@ impl GatewayConfig {
                     } else {
                         ""
                     };
-                    errs.push(format!(
-                        "bus '{}' protocol '{}' variant '{}' 非法，应为 {:?}{}",
-                        b.port_name, b.protocol, v, allowed, hint
-                    ));
+                    if allowed.is_empty() {
+                        errs.push(format!(
+                            "bus '{}' protocol '{}' variant '{}' 非法：该协议无变体概念，variant 应为空{}",
+                            b.port_name, b.protocol, v, hint
+                        ));
+                    } else {
+                        errs.push(format!(
+                            "bus '{}' protocol '{}' variant '{}' 非法，应为 {:?}{}",
+                            b.port_name, b.protocol, v, allowed, hint
+                        ));
+                    }
                 }
             }
             // IEC104 公共地址字节数只允许 1 或 2（决策表 #28）。

@@ -9,6 +9,7 @@ use validator::Validate;
 mod alarm;
 mod backoff;
 mod bus;
+mod expanded;
 mod loader;
 mod logging;
 mod migrate;
@@ -43,6 +44,7 @@ pub use alarm::{validate_alarm_rules, AlarmRuleConfig, ALARM_ACTIONS, ALARM_COND
 pub(crate) use backoff::next_reconnect_backoff;
 pub use backoff::ReconnectBackoffConfig;
 pub use bus::{BusConfig, OpcUaClientConfig};
+pub use expanded::{expand_and_validate_config_points, expand_config_points_raw};
 pub use loader::ConfigLoader;
 pub use logging::{LoggingConfig, VALID_LOG_LEVELS};
 pub use mqtt::{MqttConfig, MAX_MQTT_EXTRA_TOPICS};

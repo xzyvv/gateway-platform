@@ -50,7 +50,7 @@ pub fn normalize_meter_data_id(raw: Option<&str>) -> Option<String> {
 }
 
 pub fn is_meter_protocol(protocol: &str) -> bool {
-    protocol.eq_ignore_ascii_case("dlt645") || protocol.eq_ignore_ascii_case("cjt188")
+    crate::domain::is_meter_protocol(protocol)
 }
 
 /// CJT188 数据标识位数由总线方言决定：2004/2018 标准方言为 4 位 hex（2 字节 DI），

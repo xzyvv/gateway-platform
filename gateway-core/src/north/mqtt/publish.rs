@@ -42,6 +42,28 @@ const TOKEN_BUCKET_BURST_FACTOR: u64 = 2;
 /// 期间可能有关停请求，拆成多次短等待可让 publish_loop 及时响应停机。
 const MAX_THROTTLE_WAIT_MS: u64 = 1_000;
 
+/// writer channel 关闭时的 outbox 同步兜底操作。
+#[derive(Debug, Clone, Copy)]
+enum OutboxSyncOp {
+    Ack(i64),
+    Remove(i64),
+}
+
+impl OutboxSyncOp {
+    fn data_id(self) -> i64 {
+        match self {
+            Self::Ack(id) | Self::Remove(id) => id,
+        }
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Ack(_) => "mark_acked",
+            Self::Remove(_) => "remove",
+        }
+    }
+}
+
 /// 单批发布的结局。
 ///
 /// publish_loop 依据它决定「周期内是否继续排空积压」（P0-1）。
@@ -270,13 +292,16 @@ impl MqttClient {
                 .publish(topic, QoS::AtLeastOnce, false, payload_bytes.clone())
                 .await
             {
-                Ok(_) => match tokio::time::timeout(ack_timeout, rx).await {
-                    Ok(Ok(())) => {}
-                    Ok(Err(_)) => {
-                        tracing::warn!(
-                            topic = %topic,
-                            "mqtt ack channel closed, releasing in_flight for retry"
-                        );
+                Ok(_) => {
+                    let ack_failure = match tokio::time::timeout(ack_timeout, rx).await {
+                        Ok(Ok(())) => None,
+                        Ok(Err(_)) => {
+                            Some("mqtt ack channel closed, releasing in_flight for retry")
+                        }
+                        Err(_) => Some("mqtt PubAck timeout, releasing in_flight for retry"),
+                    };
+                    if let Some(reason) = ack_failure {
+                        tracing::warn!(topic = %topic, "{}", reason);
                         self.metrics.inc_mqtt_publish(false);
                         // P1-4/P1-14：按 ack_id 原子移除自有槽位并 orphan++（同一队列锁内），
                         // 对账迟到的 PubAck，避免与事件循环 pop_front 竞态。
@@ -287,21 +312,7 @@ impl MqttClient {
                         self.record_circuit_failure();
                         return BatchOutcome::Failed;
                     }
-                    Err(_) => {
-                        tracing::warn!(
-                            topic = %topic,
-                            "mqtt PubAck timeout, releasing in_flight for retry"
-                        );
-                        self.metrics.inc_mqtt_publish(false);
-                        // P1-4/P1-14：同上——同一队列锁内原子移除槽位并 orphan++。
-                        remove_slot_and_count_orphan(&self.pending_ack, &self.orphan_acks, ack_id);
-                        self.queue.release(ids).await;
-                        // #9: 同上，超时也要清理 outbox
-                        self.cleanup_outbox_on_failure(data_id).await;
-                        self.record_circuit_failure();
-                        return BatchOutcome::Failed;
-                    }
-                },
+                }
                 Err(e) => {
                     // P1-4：publish 调用本身失败，消息未进入 rumqttc 发送队列，
                     // 不会有 PubAck 到达——只移除槽位，不递增孤儿计数。
@@ -384,16 +395,49 @@ impl MqttClient {
             }
             // channel 已关闭（writer 已退出）：退化为同步直写兜底
         }
-        if let Some(outbox) = &self.outbox {
-            // A3: mark_acked_by_data_id 放到 spawn_blocking
-            // r78-OBX1：传 protocol="mqtt" 避免误删 http 行
-            let outbox_clone = outbox.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                outbox_clone
-                    .blocking_lock()
-                    .mark_acked_by_data_id(data_id, "mqtt")
-            })
-            .await;
+        self.sync_outbox_fallback(OutboxSyncOp::Ack(data_id)).await;
+    }
+
+    /// writer channel 关闭时的同步兜底：失败时记录告警与确认失败指标，
+    /// 与 `outbox_writer` 的确认失败口径保持一致（不再静默丢弃错误）。
+    async fn sync_outbox_fallback(&self, op: OutboxSyncOp) {
+        let Some(outbox) = &self.outbox else {
+            return;
+        };
+        let outbox = outbox.clone();
+        let data_id = op.data_id();
+        let op_name = op.name();
+        // A3: outbox 操作放到 spawn_blocking；r78-OBX1：传 protocol="mqtt" 避免误删 http 行
+        let result = tokio::task::spawn_blocking(move || {
+            let mut store = outbox.blocking_lock();
+            match op {
+                OutboxSyncOp::Ack(id) => store.mark_acked_by_data_id(id, "mqtt"),
+                OutboxSyncOp::Remove(id) => store.remove_by_data_id(id, "mqtt"),
+            }
+        })
+        .await;
+        match result {
+            Ok(Ok(())) => {}
+            Ok(Err(e)) => {
+                self.metrics.inc_mqtt_outbox_confirm_failed();
+                tracing::warn!(
+                    data_id,
+                    op = op_name,
+                    "mqtt outbox {} 同步兜底失败: {}",
+                    op_name,
+                    e
+                );
+            }
+            Err(e) => {
+                self.metrics.inc_mqtt_outbox_confirm_failed();
+                tracing::warn!(
+                    data_id,
+                    op = op_name,
+                    "mqtt outbox {} 同步兜底任务失败（spawn_blocking join）: {}",
+                    op_name,
+                    e
+                );
+            }
         }
     }
 
@@ -411,17 +455,8 @@ impl MqttClient {
             }
             // channel 已关闭（writer 已退出）：退化为同步直写兜底
         }
-        if let Some(outbox) = &self.outbox {
-            // A3: remove_by_data_id 放到 spawn_blocking
-            // r78-OBX1：传 protocol="mqtt" 避免误删 http 行
-            let outbox_clone = outbox.clone();
-            let _ = tokio::task::spawn_blocking(move || {
-                outbox_clone
-                    .blocking_lock()
-                    .remove_by_data_id(data_id, "mqtt")
-            })
+        self.sync_outbox_fallback(OutboxSyncOp::Remove(data_id))
             .await;
-        }
     }
 
     /// 对负载进行可选的 gzip 压缩

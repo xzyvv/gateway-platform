@@ -99,16 +99,8 @@ pub(crate) async fn reload_services(
     audit_actor: &str,
     audit_detail: &str,
 ) -> Result<(), ApiError> {
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old = state.config.load_full();
-    // P1-5：同步读盘放阻塞线程池，避免自愈动作占住 tokio worker。
-    let loader = state.config.config_loader.clone();
-    let new = tokio::task::spawn_blocking(move || loader.reload())
-        .await
-        .map_err(|e| ApiError::internal(format!("reload config task failed: {}", e)))?
-        .map_err(|e| ApiError::internal(format!("reload failed: {}", e)))?;
-    let (outcome, _effective) =
-        crate::web::config_apply::persist_then_apply(state, &old, &new).await?;
+    // 与手动重载端点共用唯一编排入口（内部完成持锁 + spawn_blocking 读盘 + 热应用）。
+    let outcome = crate::web::config_apply::reload_config_from_disk(state, false).await?;
     // P1-17：磁盘配置与内存一致时 prepare_reload 返回空计划（无组件被重启），
     // 旧实现照样写审计并返回成功，自愈/运维会误以为服务已重启恢复。
     if outcome.notes.is_empty() {

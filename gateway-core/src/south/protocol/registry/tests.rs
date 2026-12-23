@@ -216,11 +216,11 @@ fn test_tcp_protocols_have_endpoint_hint() {
 #[test]
 fn test_variant_protocols_declare_options() {
     for entry in PROTOCOL_ENTRIES {
-        let should_have_variants = matches!(entry.name, "modbus" | "dlt645" | "cjt188" | "mc");
+        // 协议规格唯一来源：注册表 variants 必须与 domain 共享常量完全一致。
         assert_eq!(
-            should_have_variants,
-            !entry.variants.is_empty(),
-            "协议 '{}' 的 variants 声明与实际是否有变体概念不一致",
+            entry.variants,
+            crate::domain::protocol_variants(entry.name),
+            "协议 '{}' 的 variants 与 domain::ProtocolSpec 不一致",
             entry.name
         );
         for (value, label) in entry.variants {

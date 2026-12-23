@@ -1,0 +1,361 @@
+//! 北向目标与场景预设校验（从 north_targets.rs 拆出）。
+
+use super::*;
+
+/// 校验北向目标（空列表表示合法）。
+pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
+    let mut errors = Vec::new();
+    if targets.len() > MAX_NORTH_TARGETS {
+        errors.push(format!(
+            "north_targets 最多 {MAX_NORTH_TARGETS} 个目标，当前 {}",
+            targets.len()
+        ));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for (i, t) in targets.iter().enumerate() {
+        let tag = if t.name.trim().is_empty() {
+            format!("north_targets[{i}]")
+        } else {
+            format!("north_targets[{i}] (\"{}\")", t.name)
+        };
+        if t.name.trim().is_empty() {
+            errors.push(format!("{tag}.name 不能为空"));
+        } else if !seen.insert(t.name.trim().to_string()) {
+            errors.push(format!("{tag}.name 重复：目标名称必须唯一"));
+        }
+        if t.proto != "MQTT" && t.proto != "Webhook" {
+            errors.push(format!(
+                "{tag}.proto 必须是 MQTT 或 Webhook，当前 \"{}\"",
+                t.proto
+            ));
+            continue;
+        }
+        if t.on {
+            let host = t.host.trim();
+            if host.is_empty() {
+                errors.push(format!("{tag}.host 启用时不能为空"));
+            } else if let Err(msg) = validate_target_host(host) {
+                errors.push(format!("{tag}.host {msg}"));
+            }
+            if !valid_port(&t.port) {
+                errors.push(format!("{tag}.port 启用时必须是 1~65535 的端口号"));
+            }
+            if t.proto == "MQTT" {
+                let topic = t
+                    .opts
+                    .get("MQTT")
+                    .and_then(|o| o.get("topic"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let main_topic = topic.trim();
+                if main_topic.is_empty() {
+                    errors.push(format!("{tag} 启用时 MQTT 发布主题不能为空"));
+                } else if main_topic.contains('#') || main_topic.contains('+') {
+                    errors.push(format!("{tag} 的 MQTT 发布主题不能包含通配符 # 或 +"));
+                } else if crate::config::validate_mqtt_topic(main_topic).is_err() {
+                    // 与 mqtt.topic 共用同一校验（空格/控制字符/$ 前缀等）：
+                    // 否则这里放行、保存映射后再被 validate_all 以 mqtt.topic 报错。
+                    errors.push(format!(
+                        "{tag} 的 MQTT 发布主题非法：不能含空格或控制字符、不能以 $ 开头"
+                    ));
+                }
+                let extras = extra_topics_from_target(t);
+                if extras.len() > crate::config::MAX_MQTT_EXTRA_TOPICS {
+                    errors.push(format!(
+                        "{tag} 的 MQTT 附加发布主题最多 {} 个，当前 {}",
+                        crate::config::MAX_MQTT_EXTRA_TOPICS,
+                        extras.len()
+                    ));
+                }
+                let mut seen_topics = std::collections::HashSet::new();
+                if !main_topic.is_empty() {
+                    seen_topics.insert(main_topic);
+                }
+                for (j, extra) in extras.iter().enumerate() {
+                    let label = format!("{tag} 的 MQTT 附加主题[{}]", j + 1);
+                    if extra.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                        errors.push(format!("{label} 不能包含空白或控制字符"));
+                    } else if !extra.is_ascii() {
+                        errors.push(format!("{label} 只能用英文、数字和符号，不能包含中文"));
+                    } else if extra.contains('#') || extra.contains('+') {
+                        errors.push(format!("{label} 不能包含通配符 # 或 +"));
+                    } else if extra.starts_with('$') {
+                        errors.push(format!("{label} 不能以 $ 开头（broker 系统保留前缀）"));
+                    } else if !seen_topics.insert(extra.as_str()) {
+                        if extra == main_topic {
+                            errors.push(format!("{label} 不能与主发布主题相同"));
+                        } else {
+                            errors.push(format!("{label} 重复：{extra}"));
+                        }
+                    }
+                }
+                // keep 映射到 `mqtt.keep_alive`（见 apply_effective_north_targets），
+                // 必须在此按同一范围 [5, 3600] 校验，否则报错会指向用户没编辑过的
+                // `mqtt.keep_alive` 字段。
+                match t.opts.get("MQTT").and_then(|o| o.get("keep")) {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) => match s.trim().parse::<u64>() {
+                        Ok(v) if !MQTT_KEEP_RANGE.contains(&v) => errors.push(format!(
+                            "{tag} 的 MQTT keep={} 秒超出范围 [{}, {}]",
+                            v, MQTT_KEEP_MIN, MQTT_KEEP_MAX
+                        )),
+                        Ok(_) => {}
+                        Err(_) => {
+                            errors.push(format!("{tag} 的 MQTT keep 必须是整数秒，当前 \"{}\"", s))
+                        }
+                    },
+                    Some(Value::Number(n)) => match n.as_u64() {
+                        Some(v) if !MQTT_KEEP_RANGE.contains(&v) => errors.push(format!(
+                            "{tag} 的 MQTT keep={} 秒超出范围 [{}, {}]",
+                            v, MQTT_KEEP_MIN, MQTT_KEEP_MAX
+                        )),
+                        Some(_) => {}
+                        None => errors.push(format!("{tag} 的 MQTT keep 必须是整数秒")),
+                    },
+                    Some(_) => errors.push(format!("{tag} 的 MQTT keep 必须是整数秒")),
+                }
+                // tls/auth 是枚举标签：映射阶段按标签判定是否加密/加凭据，
+                // 未知或大小写变体若放行会静默降级为明文连接 / 不认证（fail-open）。
+                // 校验拒绝首尾空白，映射侧同样 trim，避免双口径。
+                let raw_tls = opt_str(t, "MQTT", "tls");
+                let tls_label = raw_tls.trim();
+                if raw_tls != tls_label {
+                    errors.push(format!("{tag} 的 MQTT tls 不能带首尾空白"));
+                } else if !mqtt_tls_label_allowed(tls_label) {
+                    errors.push(format!(
+                        "{tag} 的 MQTT tls 取值非法：\"{tls_label}\"（仅支持 不加密 / TLS 系列标签）"
+                    ));
+                }
+                let raw_auth = opt_str(t, "MQTT", "auth");
+                let auth = raw_auth.trim();
+                if raw_auth != auth {
+                    errors.push(format!("{tag} 的 MQTT auth 不能带首尾空白"));
+                } else if !matches!(auth, "" | "不认证" | "匿名" | "用户名 / 密码") {
+                    errors.push(format!(
+                        "{tag} 的 MQTT auth 取值非法：\"{auth}\"（仅支持 不认证/匿名/用户名 / 密码）"
+                    ));
+                }
+                if auth == "用户名 / 密码" {
+                    let user = opt_str(t, "MQTT", "user");
+                    let pass = opt_str(t, "MQTT", "pass");
+                    if user.trim().is_empty() || pass.trim().is_empty() {
+                        errors.push(format!(
+                            "{tag} 的 MQTT 用户名/密码认证必须同时填写非空的 user 与 pass"
+                        ));
+                    }
+                }
+            } else {
+                let path = t
+                    .opts
+                    .get("Webhook")
+                    .and_then(|o| o.get("path"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if !path.starts_with('/') {
+                    errors.push(format!("{tag} 启用时 Webhook 回调路径必须以 / 开头"));
+                }
+                // Basic/Token 令牌缺失时 apply_effective_north_targets 会静默不加
+                // Authorization 头，目标看似启用实际裸奔，必须在这里明确拒绝。
+                let raw_auth = t
+                    .opts
+                    .get("Webhook")
+                    .and_then(|o| o.get("auth"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                let auth = raw_auth.trim();
+                if raw_auth != auth {
+                    errors.push(format!("{tag} 的 Webhook auth 不能带首尾空白"));
+                } else if !matches!(auth, "" | "匿名" | "无认证" | "不认证" | "Token" | "Basic")
+                {
+                    errors.push(format!(
+                        "{tag} 的 Webhook auth 取值非法：\"{auth}\"（仅支持 匿名/Token/Basic）"
+                    ));
+                }
+                let token = t
+                    .opts
+                    .get("Webhook")
+                    .and_then(|o| o.get("token"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("");
+                if auth == "Basic" {
+                    match token.split_once(':') {
+                        Some((u, p)) if !u.trim().is_empty() && !p.is_empty() => {}
+                        _ => errors.push(format!(
+                            "{tag} 的 Webhook Basic 认证令牌格式应为 非空的 用户名:密码"
+                        )),
+                    }
+                } else if auth == "Token" && token.trim().is_empty() {
+                    errors.push(format!("{tag} 的 Webhook Token 认证必须填写非空的 token"));
+                }
+                let raw_tls = opt_str(t, "Webhook", "tls");
+                let tls_label = raw_tls.trim();
+                if raw_tls != tls_label {
+                    errors.push(format!("{tag} 的 Webhook tls 不能带首尾空白"));
+                } else if !webhook_tls_label_allowed(tls_label) {
+                    errors.push(format!(
+                        "{tag} 的 Webhook tls 取值非法：\"{tls_label}\"（仅支持 HTTP（不加密） / HTTPS 系列标签）"
+                    ));
+                }
+                for entry in header_entries(opt_str(t, "Webhook", "header")) {
+                    match entry.split_once(':') {
+                        Some((k, v)) if !k.trim().is_empty() && !v.trim().is_empty() => {}
+                        _ => errors.push(format!(
+                            "{tag} 的自定义 header 行格式非法：\"{entry}\"（应为 名称: 值）"
+                        )),
+                    }
+                }
+                // 发送参数映射到 `webhook.timeout_secs` / `webhook.max_retries`
+                // （见 [`apply_effective_north_targets`]），必须在此按同一范围校验：
+                // 否则保存会在 `validate_all` 的 `webhook.*` 规则处报出与用户编辑位置
+                // 无关的错误，或超大数值被 `as u32` 截断。
+                match t.send.get("timeout") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) => match s.trim().parse::<u64>() {
+                        Ok(0) => errors.push(format!(
+                            "{tag}.send.timeout 必须大于 0 毫秒（0 会让每个请求立即超时）"
+                        )),
+                        Ok(ms) if ms > WEBHOOK_TIMEOUT_MAX_MS => errors.push(format!(
+                            "{tag}.send.timeout {} 毫秒超出上限 {} 毫秒（{} 秒）",
+                            ms,
+                            WEBHOOK_TIMEOUT_MAX_MS,
+                            WEBHOOK_TIMEOUT_MAX_MS / 1000
+                        )),
+                        Ok(_) => {}
+                        Err(_) => errors.push(format!(
+                            "{tag}.send.timeout 必须是毫秒数（整数），当前 \"{}\"",
+                            s
+                        )),
+                    },
+                    Some(Value::Number(n)) => match n.as_u64() {
+                        Some(0) => errors.push(format!(
+                            "{tag}.send.timeout 必须大于 0 毫秒（0 会让每个请求立即超时）"
+                        )),
+                        Some(ms) if ms > WEBHOOK_TIMEOUT_MAX_MS => errors.push(format!(
+                            "{tag}.send.timeout {} 毫秒超出上限 {} 毫秒（{} 秒）",
+                            ms,
+                            WEBHOOK_TIMEOUT_MAX_MS,
+                            WEBHOOK_TIMEOUT_MAX_MS / 1000
+                        )),
+                        Some(_) => {}
+                        None => errors.push(format!("{tag}.send.timeout 必须是非负整数（毫秒）")),
+                    },
+                    Some(_) => errors.push(format!("{tag}.send.timeout 必须是毫秒数（整数）")),
+                }
+                match t.send.get("retry") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) => match s.trim().parse::<u64>() {
+                        Ok(v) if v > WEBHOOK_RETRY_MAX => errors.push(format!(
+                            "{tag}.send.retry {} 超出上限 {}（会长期占用重试队列）",
+                            v, WEBHOOK_RETRY_MAX
+                        )),
+                        Ok(_) => {}
+                        Err(_) => {
+                            errors.push(format!("{tag}.send.retry 必须是非负整数，当前 \"{}\"", s))
+                        }
+                    },
+                    Some(Value::Number(n)) => match n.as_u64() {
+                        Some(v) if v > WEBHOOK_RETRY_MAX => errors.push(format!(
+                            "{tag}.send.retry {} 超出上限 {}（会长期占用重试队列）",
+                            v, WEBHOOK_RETRY_MAX
+                        )),
+                        Some(_) => {}
+                        None => errors.push(format!("{tag}.send.retry 必须是非负整数")),
+                    },
+                    Some(_) => errors.push(format!("{tag}.send.retry 必须是非负整数")),
+                }
+            }
+            // `send.ptCycle` 映射到 `mqtt.publish_interval`、`send.reportMode` 映射到
+            // `mqtt.report_mode`（见 apply_effective_north_targets）：必须在此按同一范围校验，
+            // 避免保存时报错指向用户没编辑过的 mqtt.* 字段。
+            if t.proto == "MQTT" {
+                match t.send.get("ptCycle") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) => match s.trim().parse::<u64>() {
+                        Ok(v) if !MQTT_PT_CYCLE_RANGE.contains(&v) => errors.push(format!(
+                            "{tag}.send.ptCycle {v} 秒超出范围 [{}, {}]",
+                            MQTT_PT_CYCLE_MIN, MQTT_PT_CYCLE_MAX
+                        )),
+                        Ok(_) => {}
+                        Err(_) => {
+                            errors.push(format!("{tag}.send.ptCycle 必须是整数秒，当前 \"{s}\""))
+                        }
+                    },
+                    Some(Value::Number(n)) => match n.as_u64() {
+                        Some(v) if !MQTT_PT_CYCLE_RANGE.contains(&v) => errors.push(format!(
+                            "{tag}.send.ptCycle {v} 秒超出范围 [{}, {}]",
+                            MQTT_PT_CYCLE_MIN, MQTT_PT_CYCLE_MAX
+                        )),
+                        Some(_) => {}
+                        None => errors.push(format!("{tag}.send.ptCycle 必须是整数秒")),
+                    },
+                    Some(_) => errors.push(format!("{tag}.send.ptCycle 必须是整数秒")),
+                }
+                match t.send.get("reportMode") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) if matches!(s.trim(), "stream" | "snapshot") => {}
+                    Some(Value::String(s)) => errors.push(format!(
+                        "{tag}.send.reportMode 取值非法：\"{s}\"（仅支持 stream / snapshot）"
+                    )),
+                    Some(_) => errors.push(format!(
+                        "{tag}.send.reportMode 必须是字符串 stream 或 snapshot"
+                    )),
+                }
+            }
+        }
+    }
+    errors
+}
+
+/// 校验北向场景预设（空列表表示合法）。
+pub fn validate_north_presets(presets: &[NorthPresetConfig]) -> Vec<String> {
+    let mut errors = Vec::new();
+    if presets.len() > MAX_NORTH_PRESETS {
+        errors.push(format!(
+            "north_presets 最多 {MAX_NORTH_PRESETS} 个预设，当前 {}",
+            presets.len()
+        ));
+    }
+    let mut seen_id = std::collections::HashSet::new();
+    let mut seen_name = std::collections::HashSet::new();
+    for (i, p) in presets.iter().enumerate() {
+        let tag = if p.id.trim().is_empty() {
+            format!("north_presets[{i}]")
+        } else {
+            format!("north_presets[{i}] (\"{}\")", p.id)
+        };
+        if p.id.trim().is_empty() {
+            errors.push(format!("{tag}.id 不能为空"));
+        } else if !seen_id.insert(p.id.trim().to_string()) {
+            errors.push(format!("{tag}.id 重复"));
+        }
+        if p.name.trim().is_empty() {
+            errors.push(format!("{tag}.name 不能为空"));
+        } else if !seen_name.insert(p.name.trim().to_string()) {
+            errors.push(format!("{tag}.name 重复：预设名称必须唯一"));
+        }
+        if p.proto != "MQTT" && p.proto != "Webhook" {
+            errors.push(format!("{tag}.proto 必须是 MQTT 或 Webhook"));
+        }
+        if !p.opts.is_object() && !p.opts.is_null() {
+            errors.push(format!("{tag}.opts 必须是 JSON 对象"));
+        }
+        if !p.send.is_object() && !p.send.is_null() {
+            errors.push(format!("{tag}.send 必须是 JSON 对象"));
+        }
+        let host = p.host.trim();
+        if !host.is_empty() {
+            if let Err(msg) = validate_target_host(host) {
+                errors.push(format!("{tag}.host {msg}"));
+            }
+        }
+        if !p.port.trim().is_empty() && !valid_port(&p.port) {
+            errors.push(format!("{tag}.port 必须是 1~65535 的端口号"));
+        }
+    }
+    errors
+}

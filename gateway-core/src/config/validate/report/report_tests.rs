@@ -662,3 +662,33 @@ fn alarm_rule_dev_is_trimmed_before_matching() {
         "带空白的 dev/pt 应 trim 后匹配，不应误报: {issues:?}"
     );
 }
+
+/// 全局唯一性错误由门禁产出后，体检报告仍须映射为专用 issue code（finding-9 回归）。
+#[test]
+fn duplicate_global_identities_keep_dedicated_issue_codes() {
+    let mut cfg = base();
+    cfg.buses.push(bus("/dev/ttyS1", "modbus"));
+    cfg.devices = Some(vec![
+        device("d1", "设备A", "/dev/ttyS1"),
+        device("d1", "设备A", "/dev/ttyS1"),
+    ]);
+    let report = cfg.validate_report();
+    assert!(
+        report
+            .iter()
+            .any(|i| i.code == "bus_port_dup" && i.field == "buses[1].port_name"),
+        "重复端口应映射 bus_port_dup: {report:?}"
+    );
+    assert!(
+        report
+            .iter()
+            .any(|i| i.code == "device_dup_name" && i.field == "devices[1].name"),
+        "设备重名应映射 device_dup_name: {report:?}"
+    );
+    assert!(
+        report
+            .iter()
+            .any(|i| i.code == "device_dup_id" && i.field == "devices[1].id"),
+        "设备 ID 重复应映射 device_dup_id: {report:?}"
+    );
+}

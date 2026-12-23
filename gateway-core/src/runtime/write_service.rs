@@ -48,6 +48,182 @@ pub async fn execute_writes(
     execute_batch(points, collectors, metrics, audit, writes, ctx).await
 }
 
+/// 写入前置校验拒绝信息（单写与批写共用）。
+///
+/// 只保留审计/响应需要的点位摘要字段，避免在 `Result::Err` 中携带整个
+/// `PointConfig` 触发 `clippy::result_large_err`。
+struct WriteRejection {
+    point_id: String,
+    point_name: Option<String>,
+    device_id: Option<String>,
+    bus: String,
+    reason: RejectReason,
+    message: String,
+}
+
+impl WriteRejection {
+    fn not_found(id: &str) -> Self {
+        Self {
+            point_id: id.to_string(),
+            point_name: None,
+            device_id: None,
+            bus: String::new(),
+            reason: RejectReason::NotFound,
+            message: format!("point {id} not found"),
+        }
+    }
+
+    fn for_point(point: &PointConfig, reason: RejectReason, message: String) -> Self {
+        Self {
+            point_id: point.id.clone(),
+            point_name: point.name.clone(),
+            device_id: point.device_id.clone(),
+            bus: point.bus.clone(),
+            reason,
+            message,
+        }
+    }
+
+    fn no_collector(point: &PointConfig, bus: &str) -> Self {
+        Self::for_point(
+            point,
+            RejectReason::NoCollector,
+            format!("collector for bus {bus} not found"),
+        )
+    }
+}
+
+/// 写入前置校验唯一判定点：点位存在、写入白名单、公式可逆、量程范围。
+///
+/// 单写与批写共用，保证同一非法请求在两个入口得到相同拒绝原因与文案。
+/// collector 可用性不在此检查（批写需按 bus 分组后再判定）。
+fn validate_point_write(
+    points: &[PointConfig],
+    w: &WriteRequest,
+) -> Result<PointConfig, Box<WriteRejection>> {
+    let Some(point) = points.iter().find(|p| p.id == w.id) else {
+        return Err(Box::new(WriteRejection::not_found(&w.id)));
+    };
+    // S11: 写入白名单——未标记 writable 的点位拒绝写入。
+    if !point.writable {
+        return Err(Box::new(WriteRejection::for_point(
+            point,
+            RejectReason::NotWritable,
+            whitelist_message(point),
+        )));
+    }
+    // ROI-66：配了 formula 的点位写入无法反推原始值（公式不可逆），静默按
+    // scale/offset 反算会写错值且读回不一致，直接拒绝、不下发。
+    if let Some(message) = formula_write_error(point) {
+        return Err(Box::new(WriteRejection::for_point(
+            point,
+            RejectReason::NotWritable,
+            message,
+        )));
+    }
+    // ROI-06（W-1）：越界直接拒绝，不下发到设备。
+    if let Some(message) = point.write_range_error(w.value) {
+        return Err(Box::new(WriteRejection::for_point(
+            point,
+            RejectReason::OutOfRange,
+            message,
+        )));
+    }
+    Ok(point.clone())
+}
+
+/// 统一的失败/未知结果构造（避免各分支手工拼装 PointWriteResult 字段）。
+fn build_write_result(
+    point: Option<&PointConfig>,
+    point_id: &str,
+    value: f64,
+    outcome: WriteOutcome,
+    message: Option<String>,
+    quality: Option<Quality>,
+    readback: Option<f64>,
+) -> PointWriteResult {
+    let (point_name, device_id, bus) = match point {
+        Some(p) => (p.name.clone(), p.device_id.clone(), p.bus.clone()),
+        None => (None, None, String::new()),
+    };
+    PointWriteResult {
+        point_id: point_id.to_string(),
+        point_name,
+        device_id,
+        bus,
+        value,
+        outcome,
+        message,
+        quality,
+        readback,
+        reject: None,
+    }
+}
+
+/// 写入审计与指标记录（单写/批写共用，参数收敛以移除 too_many_arguments 豁免）。
+struct WriteAudit<'a> {
+    audit: &'a AuditLog,
+    metrics: &'a Metrics,
+    ctx: &'a WriteContext,
+}
+
+impl<'a> WriteAudit<'a> {
+    fn new(audit: &'a AuditLog, metrics: &'a Metrics, ctx: &'a WriteContext) -> Self {
+        Self {
+            audit,
+            metrics,
+            ctx,
+        }
+    }
+
+    fn record(
+        &self,
+        point: &PointConfig,
+        value: f64,
+        outcome: WriteOutcome,
+        message: Option<&str>,
+    ) {
+        self.metrics
+            .record_point_write(matches!(outcome, WriteOutcome::Ok) && message.is_none());
+        let name = point.name.clone().unwrap_or_else(|| point.id.clone());
+        let detail = audit_detail_with_generation(&name, value, outcome, message, self.ctx);
+        let target = point.device_id.clone().unwrap_or_else(|| point.bus.clone());
+        self.audit
+            .log("point.write", &target, &detail, self.ctx.audit_source());
+    }
+
+    fn reject(&self, value: f64, rejection: WriteRejection) -> PointWriteResult {
+        self.metrics.record_point_write(false);
+        let name = rejection
+            .point_name
+            .clone()
+            .unwrap_or_else(|| rejection.point_id.clone());
+        let detail = audit_detail_with_generation(
+            &name,
+            value,
+            WriteOutcome::Failed,
+            Some(&rejection.message),
+            self.ctx,
+        );
+        let target = rejection
+            .device_id
+            .clone()
+            .or_else(|| (!rejection.bus.is_empty()).then(|| rejection.bus.clone()))
+            .unwrap_or_else(|| rejection.point_id.clone());
+        self.audit
+            .log("point.write", &target, &detail, self.ctx.audit_source());
+        PointWriteResult::rejected(
+            &rejection.point_id,
+            rejection.point_name,
+            rejection.device_id,
+            rejection.bus,
+            value,
+            rejection.reason,
+            rejection.message,
+        )
+    }
+}
+
 async fn execute_single(
     points: &[PointConfig],
     collectors: &HashMap<String, Arc<dyn Collector>>,
@@ -56,123 +232,19 @@ async fn execute_single(
     w: &WriteRequest,
     ctx: &WriteContext,
 ) -> PointWriteResult {
-    let Some(point) = points.iter().find(|p| p.id == w.id) else {
-        let message = format!("point {} not found", w.id);
-        audit_reject(
-            audit,
-            metrics,
-            &w.id,
-            None,
-            w.value,
-            WriteOutcome::Failed,
-            &message,
-            ctx,
-        );
-        return PointWriteResult::rejected(
-            &w.id,
-            None,
-            None,
-            String::new(),
-            w.value,
-            RejectReason::NotFound,
-            message,
-        );
+    let write_audit = WriteAudit::new(audit, metrics, ctx);
+    let point = match validate_point_write(points, w) {
+        Ok(point) => point,
+        Err(rejection) => return write_audit.reject(w.value, *rejection),
     };
-    let point = point.clone();
-
-    if !point.writable {
-        let message = whitelist_message(&point);
-        audit_reject(
-            audit,
-            metrics,
-            &point.id,
-            Some(&point),
-            w.value,
-            WriteOutcome::Failed,
-            &message,
-            ctx,
-        );
-        return PointWriteResult::rejected(
-            &point.id,
-            point.name.clone(),
-            point.device_id.clone(),
-            point.bus.clone(),
-            w.value,
-            RejectReason::NotWritable,
-            message,
-        );
-    }
-    // ROI-66：配了 formula 的点位写入无法反推原始值（公式不可逆），静默按
-    // scale/offset 反算会写错值且读回不一致，直接拒绝、不下发。
-    if let Some(message) = formula_write_error(&point) {
-        audit_reject(
-            audit,
-            metrics,
-            &point.id,
-            Some(&point),
-            w.value,
-            WriteOutcome::Failed,
-            &message,
-            ctx,
-        );
-        return PointWriteResult::rejected(
-            &point.id,
-            point.name.clone(),
-            point.device_id.clone(),
-            point.bus.clone(),
-            w.value,
-            RejectReason::NotWritable,
-            message,
-        );
-    }
-    // ROI-06（W-1）：越界直接拒绝，不下发到设备。
-    if let Some(message) = point.write_range_error(w.value) {
-        audit_reject(
-            audit,
-            metrics,
-            &point.id,
-            Some(&point),
-            w.value,
-            WriteOutcome::Failed,
-            &message,
-            ctx,
-        );
-        return PointWriteResult::rejected(
-            &point.id,
-            point.name.clone(),
-            point.device_id.clone(),
-            point.bus.clone(),
-            w.value,
-            RejectReason::OutOfRange,
-            message,
-        );
-    }
-    let Some(collector) = collectors.get(&point.bus) else {
-        let message = format!("collector for bus {} not found", point.bus);
-        audit_reject(
-            audit,
-            metrics,
-            &point.id,
-            Some(&point),
-            w.value,
-            WriteOutcome::Failed,
-            &message,
-            ctx,
-        );
-        return PointWriteResult::rejected(
-            &point.id,
-            point.name.clone(),
-            point.device_id.clone(),
-            point.bus.clone(),
-            w.value,
-            RejectReason::NoCollector,
-            message,
-        );
+    let Some(collector) = collectors.get(&point.bus).cloned() else {
+        let rejection = WriteRejection::no_collector(&point, &point.bus);
+        return write_audit.reject(w.value, rejection);
     };
 
     match collector.write(&point, w.value).await {
         Ok(()) => {
-            audit_result(audit, metrics, &point, w.value, WriteOutcome::Ok, None, ctx);
+            write_audit.record(&point, w.value, WriteOutcome::Ok, None);
             ok_result(&point, w.value)
         }
         Err(e) => {
@@ -196,15 +268,7 @@ async fn execute_single(
                                     value = w.value,
                                     "写结果未知，读回值与写入值一致，判定写入已生效"
                                 );
-                                audit_result(
-                                    audit,
-                                    metrics,
-                                    &point,
-                                    w.value,
-                                    WriteOutcome::Ok,
-                                    None,
-                                    ctx,
-                                );
+                                write_audit.record(&point, w.value, WriteOutcome::Ok, None);
                                 return ok_result(&point, w.value);
                             }
                             readback = Some(dp.value);
@@ -230,27 +294,16 @@ async fn execute_single(
                 }
             }
 
-            audit_result(
-                audit,
-                metrics,
-                &point,
+            write_audit.record(&point, w.value, outcome, Some(&message));
+            build_write_result(
+                Some(&point),
+                &point.id,
                 w.value,
                 outcome,
-                Some(&message),
-                ctx,
-            );
-            PointWriteResult {
-                point_id: point.id.clone(),
-                point_name: point.name.clone(),
-                device_id: point.device_id.clone(),
-                bus: point.bus.clone(),
-                value: w.value,
-                outcome,
-                message: Some(message),
+                Some(message),
                 quality,
                 readback,
-                reject: None,
-            }
+            )
         }
     }
 }
@@ -264,131 +317,28 @@ async fn execute_batch(
     ctx: &WriteContext,
 ) -> Vec<PointWriteResult> {
     let mut results: Vec<Option<PointWriteResult>> = (0..writes.len()).map(|_| None).collect();
+    let write_audit = WriteAudit::new(audit, metrics, ctx);
 
-    // 按 bus 分组（组内保持入参下标顺序），同总线点位一次 write_multi 下发
+    // 按 bus 分组（组内保持入参下标顺序），同总线点位一次 write_multi 下发；
+    // 前置校验与单写共用 validate_point_write，拒绝原因/文案保持一致。
     let mut by_bus: BTreeMap<String, Vec<(usize, PointConfig)>> = BTreeMap::new();
     for (i, w) in writes.iter().enumerate() {
-        match points.iter().find(|p| p.id == w.id) {
-            Some(p) if p.writable => {
-                // ROI-66：配了 formula 的点位写入无法反推原始值，直接拒绝。
-                if let Some(message) = formula_write_error(p) {
-                    audit_reject(
-                        audit,
-                        metrics,
-                        &p.id,
-                        Some(p),
-                        w.value,
-                        WriteOutcome::Failed,
-                        &message,
-                        ctx,
-                    );
-                    results[i] = Some(PointWriteResult::rejected(
-                        &p.id,
-                        p.name.clone(),
-                        p.device_id.clone(),
-                        p.bus.clone(),
-                        w.value,
-                        RejectReason::NotWritable,
-                        message,
-                    ));
-                } else if let Some(message) = p.write_range_error(w.value) {
-                    audit_reject(
-                        audit,
-                        metrics,
-                        &p.id,
-                        Some(p),
-                        w.value,
-                        WriteOutcome::Failed,
-                        &message,
-                        ctx,
-                    );
-                    results[i] = Some(PointWriteResult::rejected(
-                        &p.id,
-                        p.name.clone(),
-                        p.device_id.clone(),
-                        p.bus.clone(),
-                        w.value,
-                        RejectReason::OutOfRange,
-                        message,
-                    ));
-                } else {
-                    by_bus
-                        .entry(p.bus.clone())
-                        .or_default()
-                        .push((i, p.clone()));
-                }
-            }
-            // S11: 写入白名单——未标记 writable 的点位记为该项失败，不放行写入
-            Some(p) => {
-                let message = whitelist_message(p);
-                audit_reject(
-                    audit,
-                    metrics,
-                    &p.id,
-                    Some(p),
-                    w.value,
-                    WriteOutcome::Failed,
-                    &message,
-                    ctx,
-                );
-                results[i] = Some(PointWriteResult::rejected(
-                    &p.id,
-                    p.name.clone(),
-                    p.device_id.clone(),
-                    p.bus.clone(),
-                    w.value,
-                    RejectReason::NotWritable,
-                    message,
-                ));
-            }
-            None => {
-                let message = format!("point {} not found", w.id);
-                audit_reject(
-                    audit,
-                    metrics,
-                    &w.id,
-                    None,
-                    w.value,
-                    WriteOutcome::Failed,
-                    &message,
-                    ctx,
-                );
-                results[i] = Some(PointWriteResult::rejected(
-                    &w.id,
-                    None,
-                    None,
-                    String::new(),
-                    w.value,
-                    RejectReason::NotFound,
-                    message,
-                ));
+        match validate_point_write(points, w) {
+            Ok(point) => by_bus
+                .entry(point.bus.clone())
+                .or_default()
+                .push((i, point)),
+            Err(rejection) => {
+                results[i] = Some(write_audit.reject(w.value, *rejection));
             }
         }
     }
 
     for (bus_name, group) in by_bus {
-        let Some(collector) = collectors.get(&bus_name) else {
-            let message = format!("collector for bus {bus_name} not found");
+        let Some(collector) = collectors.get(&bus_name).cloned() else {
             for (i, p) in &group {
-                audit_reject(
-                    audit,
-                    metrics,
-                    &p.id,
-                    Some(p),
-                    writes[*i].value,
-                    WriteOutcome::Failed,
-                    &message,
-                    ctx,
-                );
-                results[*i] = Some(PointWriteResult::rejected(
-                    &p.id,
-                    p.name.clone(),
-                    p.device_id.clone(),
-                    p.bus.clone(),
-                    writes[*i].value,
-                    RejectReason::NoCollector,
-                    message.clone(),
-                ));
+                let rejection = WriteRejection::no_collector(p, &bus_name);
+                results[*i] = Some(write_audit.reject(writes[*i].value, rejection));
             }
             continue;
         };
@@ -425,36 +375,25 @@ async fn execute_batch(
             let value = writes[*i].value;
             match outcome {
                 Ok(()) => {
-                    audit_result(audit, metrics, p, value, WriteOutcome::Ok, None, ctx);
+                    write_audit.record(p, value, WriteOutcome::Ok, None);
                     results[*i] = Some(ok_result(p, value));
                 }
                 Err(e) => {
                     let write_outcome = e.write_outcome();
                     let message = write_error_message(&e.to_string(), write_outcome);
-                    let item = PointWriteResult {
-                        point_id: p.id.clone(),
-                        point_name: p.name.clone(),
-                        device_id: p.device_id.clone(),
-                        bus: p.bus.clone(),
+                    let item = build_write_result(
+                        Some(p),
+                        &p.id,
                         value,
-                        outcome: write_outcome,
-                        message: Some(message),
-                        quality: Some(e.to_quality()),
-                        readback: None,
-                        reject: None,
-                    };
+                        write_outcome,
+                        Some(message),
+                        Some(e.to_quality()),
+                        None,
+                    );
                     if write_outcome.is_uncertain() {
                         pending_uncertain.push((*i, p.clone(), value, item));
                     } else {
-                        audit_result(
-                            audit,
-                            metrics,
-                            p,
-                            value,
-                            write_outcome,
-                            item.message.as_deref(),
-                            ctx,
-                        );
+                        write_audit.record(p, value, write_outcome, item.message.as_deref());
                         results[*i] = Some(item);
                     }
                 }
@@ -508,7 +447,7 @@ async fn execute_batch(
                             readback = rb,
                             "写结果未知，读回值与写入值一致，判定写入已生效"
                         );
-                        audit_result(audit, metrics, &p, value, WriteOutcome::Ok, None, ctx);
+                        write_audit.record(&p, value, WriteOutcome::Ok, None);
                         results[i] = Some(ok_result(&p, value));
                     }
                     other => {
@@ -529,15 +468,7 @@ async fn execute_batch(
                             };
                             item.message = Some(format!("{base}；{note}，仍无法确认写入是否生效"));
                         }
-                        audit_result(
-                            audit,
-                            metrics,
-                            &p,
-                            value,
-                            item.outcome,
-                            item.message.as_deref(),
-                            ctx,
-                        );
+                        write_audit.record(&p, value, item.outcome, item.message.as_deref());
                         results[i] = Some(item);
                     }
                 }
@@ -554,21 +485,18 @@ async fn execute_batch(
             r.unwrap_or_else(|| {
                 tracing::error!("write_service 漏填结果下标 i={}", i);
                 let w = &writes[i];
-                PointWriteResult {
-                    point_id: w.id.clone(),
-                    point_name: None,
-                    device_id: None,
-                    bus: String::new(),
-                    value: w.value,
-                    outcome: WriteOutcome::Uncertain,
-                    message: Some(
+                build_write_result(
+                    None,
+                    &w.id,
+                    w.value,
+                    WriteOutcome::Uncertain,
+                    Some(
                         "internal error: write result missing for this item; treated as uncertain"
                             .into(),
                     ),
-                    quality: Some(Quality::Bad),
-                    readback: None,
-                    reject: None,
-                }
+                    Some(Quality::Bad),
+                    None,
+                )
             })
         })
         .collect()
@@ -628,46 +556,7 @@ fn audit_detail_with_generation(
     }
 }
 
-/// 落一条「成功 / 失败 / 未知」审计 + 写指标。
-#[allow(clippy::too_many_arguments)]
-fn audit_result(
-    audit: &AuditLog,
-    metrics: &Metrics,
-    point: &PointConfig,
-    value: f64,
-    outcome: WriteOutcome,
-    message: Option<&str>,
-    ctx: &WriteContext,
-) {
-    metrics.record_point_write(matches!(outcome, WriteOutcome::Ok) && message.is_none());
-    let name = point.name.clone().unwrap_or_else(|| point.id.clone());
-    let detail = audit_detail_with_generation(&name, value, outcome, message, ctx);
-    let target = point.device_id.clone().unwrap_or_else(|| point.bus.clone());
-    audit.log("point.write", &target, &detail, ctx.audit_source());
-}
-
-/// 落一条「被拒（未下发）」审计 + 失败计数（DD-33）。
-#[allow(clippy::too_many_arguments)]
-fn audit_reject(
-    audit: &AuditLog,
-    metrics: &Metrics,
-    point_id: &str,
-    point: Option<&PointConfig>,
-    value: f64,
-    outcome: WriteOutcome,
-    message: &str,
-    ctx: &WriteContext,
-) {
-    metrics.record_point_write(false);
-    let name = point
-        .and_then(|p| p.name.clone())
-        .unwrap_or_else(|| point_id.to_string());
-    let detail = audit_detail_with_generation(&name, value, outcome, Some(message), ctx);
-    let target = point
-        .and_then(|p| p.device_id.clone().or_else(|| Some(p.bus.clone())))
-        .unwrap_or_else(|| point_id.to_string());
-    audit.log("point.write", &target, &detail, ctx.audit_source());
-}
+// 写入结果/拒绝的审计与指标记录统一收敛在 `WriteAudit` 方法中（见上）。
 
 #[cfg(test)]
 mod tests {

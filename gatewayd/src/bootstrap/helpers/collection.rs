@@ -187,54 +187,16 @@ fn warn_unavailable_bus_points(
 
 /// 把 devices 展开成 points（template 模式 → point 模式）。
 ///
-/// 展开后必须在**全集**上补一次跨源校验：`validate_all` 只遍历 `cfg.points`，
-/// 看不到模板库。手工编辑配置后重启时，手工点位与模板点位撞名（队列键
-/// `(point_id, timestamp)` 会互相覆盖）、或模板点位的周期/聚合规则不合法，
-/// 都会静默进入运行态。API 保存路径走同一套规则（`validate_expanded_points`）。
+/// 展开、遗留兜底与展开后跨源校验统一实现在
+/// `gateway_core::config::expand_and_validate_config_points`，与 Web 保存/重载
+/// 路径共用同一份规则，本函数只负责转换为 anyhow 错误。
 pub(crate) fn expand_config_points(
     config: &GatewayConfig,
     templates: &Arc<TemplateManager>,
 ) -> Result<Vec<PointConfig>> {
-    let mut all = config.points.clone();
-    if let Some(devices) = &config.devices {
-        let expanded = templates
-            .expand_devices(devices)
-            .map_err(|e| anyhow::anyhow!("expand devices failed: {}", e))?;
-        all.extend(expanded);
-    }
-    if let Some(devices) = &config.devices {
-        gateway_core::config::apply_device_ratio_defaults(&mut all, devices);
-    }
-    // 存量模板的 snapshot 聚合窗口兜底：模板文件不经过 GatewayConfig 的
-    // sanitize（loader 只覆盖手工 points / devices），展开后按同一策略抬到上报
-    // 周期并留痕；Web 保存路径仍由 validate_expanded_points 严格拒绝。
-    let manual_count = config.points.len();
-    if config.mqtt.enabled && config.mqtt.is_snapshot() {
-        let north = config.mqtt.publish_interval;
-        for p in all.iter_mut().skip(manual_count) {
-            if let Some(agg) = p.aggregation.as_mut() {
-                if agg.window != 0 && agg.window < north {
-                    warn!(
-                        "point '{}' 聚合窗口 {}s < 上报周期 {}s（snapshot 模式会把同周期多个聚合窗口折叠成 1 条），已按上报周期 {}s 加载；请手工修正聚合窗口",
-                        p.id, agg.window, north, north
-                    );
-                    agg.window = north;
-                }
-            }
-        }
-    }
-    let mut errors = gateway_core::config::validate_expanded_points(
-        &all,
-        manual_count,
-        &config.mqtt,
-        &config.buses,
-    );
-    errors.extend(gateway_core::config::validate_expanded_addressing(
-        &all,
-        manual_count,
-    ));
-    if let Some(first) = errors.first() {
-        return Err(anyhow::anyhow!(
+    gateway_core::config::expand_and_validate_config_points(config, templates).map_err(|errors| {
+        let first = errors.first().cloned().unwrap_or_default();
+        anyhow::anyhow!(
             "expanded points validation failed: {}{}",
             first,
             if errors.len() > 1 {
@@ -242,16 +204,8 @@ pub(crate) fn expand_config_points(
             } else {
                 String::new()
             }
-        ));
-    }
-    if let Some(vps) = &config.virtual_points {
-        if let Some(first) =
-            gateway_core::config::validate_virtual_point_id_collisions(vps, &all).first()
-        {
-            return Err(anyhow::anyhow!("virtual point id collision: {}", first));
-        }
-    }
-    Ok(all)
+        )
+    })
 }
 
 /// 启动软件看门狗（W1）：每 5 秒检查一次心跳，独立 spawn_catch_unwind 任务。

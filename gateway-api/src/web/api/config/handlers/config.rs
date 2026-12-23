@@ -15,20 +15,9 @@ pub async fn reload_config(
     State(state): State<Arc<AppState>>,
     Json(_payload): Json<ReloadRequest>,
 ) -> Result<Json<ApiResponse<serde_json::Value>>, ApiError> {
-    // D2: 串行化「读→改→写」
-    let _guard = state.config.config_reload_lock.lock().await;
-    let old = state.config.load_full();
-    // 从磁盘重新加载最新内容（避免内存与文件不一致）。
-    // 使用 Q18 新增的 reload() 而非 load()：文件缺失时返回错误，
-    // 而非静默生成默认配置——对显式 reload 端点更合理。
-    // P1-5：读盘 + JSON 解析是同步磁盘 IO，放阻塞线程池避免占住 tokio worker。
-    let loader = state.config.config_loader.clone();
-    let new = tokio::task::spawn_blocking(move || loader.reload())
-        .await
-        .map_err(|e| ApiError::internal(format!("reload config task failed: {}", e)))?
-        .map_err(|e| ApiError::internal(format!("reload failed: {}", e)))?;
-    let (outcome, _effective) =
-        crate::web::config_apply::persist_then_apply_disk_reload(&state, &old, &new).await?;
+    // D2/P1-5：统一重载编排（持锁 + spawn_blocking 读盘 + 热应用）收口到 config_apply，
+    // 手动重载与自愈重启共用，避免锁顺序与错误文案双份维护。
+    let outcome = crate::web::config_apply::reload_config_from_disk(&state, true).await?;
     let mut resp = serde_json::json!({ "status": "ok" });
     outcome.apply_to(&mut resp);
     Ok(Json(ApiResponse::ok(resp)))
