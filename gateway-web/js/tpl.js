@@ -872,8 +872,17 @@ function tplNormPoint(tp){
     if(!srcs.length || !r.ok) return null;
     return {name: name, virt: true, expr: String(tp.expr).trim(), srcs: srcs, unit: tp.unit || 'kWh', desc: tp.desc || ''};
   }
+  const hadInterval = tp && tp.interval !== undefined && tp.interval !== null && String(tp.interval).trim() !== '';
+  const hadByte = tp && tp.byte !== undefined && tp.byte !== null && String(tp.byte).trim() !== '';
+  const hadWord = tp && tp.word !== undefined && tp.word !== null && String(tp.word).trim() !== '';
   const p = normPoint(Object.assign({}, tp, {name: name}));
-  return p.name ? p : null;
+  if(!p.name) return null;
+  /* 模板点位未显式指定采集周期/字节序时，不把 normPoint 的固定默认固化进模板点位，
+     否则套用设备时模板级 defaultInterval / defaultByteOrder 永远无法生效。 */
+  if(!hadInterval) delete p.interval;
+  if(!hadByte) delete p.byte;
+  if(!hadWord) delete p.word;
+  return p;
 }
 function tplImportText(text){
   let cfg;
@@ -972,14 +981,13 @@ function tplRestoreFromConfig(list, savedAt){
 let tplPickDev = '', tplPickSel = '';
 let tplPickQ = '', tplPickProto = '';
 function openTplPicker(devId){
-  const meta = deviceMeta[devId];
+  const targetId = (typeof prepareDevicePointAction === 'function')
+    ? prepareDevicePointAction(devId, '从模板导入点位')
+    : devId;
+  if(!targetId) return;
+  const meta = deviceMeta[targetId];
   if(!meta){ toast('设备不存在'); return; }
-  /* 右键不会改变选中态：先把该设备选中，导入后表格 / 面包屑才不会和树里的选中设备对不上 */
-  const row = $('#tree .tree-row.dev[data-dev="' + devId + '"]');
-  if(row){
-    $$('#tree .tree-row').forEach(x => x.classList.remove('sel'));
-    row.classList.add('sel');
-  }
+  devId = targetId;
   tplPickDev = devId;
   tplPickSel = tplCur || (pointTemplates[0] || {}).id || '';
   tplPickQ = '';
@@ -1049,15 +1057,19 @@ function tplPickPreview(){
   if(!t || !meta){ el.hidden = true; el.innerHTML = ''; return; }
   const st = tplPreviewApply(t, tplPickDev);
   const parts = [];
-  if(st.added) parts.push(`新增 ${st.added} 个`);
-  if(st.dupName) parts.push(`同名跳过 ${st.dupName} 个`);
-  if(st.dupAddr) parts.push(`地址重复跳过 ${st.dupAddr} 个`);
-  if(st.bad) parts.push(`无效 ${st.bad} 个`);
-  if(!parts.length) parts.push('无有效点位');
+  if(st.protoMismatch) parts.push('协议不一致，无法导入');
+  else {
+    if(st.added) parts.push(`新增 ${st.added} 个`);
+    if(st.dupName) parts.push(`同名跳过 ${st.dupName} 个`);
+    if(st.dupAddr) parts.push(`地址重复跳过 ${st.dupAddr} 个`);
+    if(st.bad) parts.push(`无效 ${st.bad} 个`);
+    if(st.virtSkipped) parts.push(`实时模式跳过虚拟点位 ${st.virtSkipped} 个`);
+    if(!parts.length) parts.push('无有效点位');
+  }
   let html = `<div><strong>${escHtml(t.name)}</strong> · ${escHtml(tplProtoShort(t.proto))} · ${tplPointCount(t)} 个点位</div>`
     + `<div>预计：${escHtml(parts.join('；'))}（目标设备现有 ${(devicePoints[tplPickDev] || []).length} 个点位）</div>`;
-  if(t.proto && meta.proto && t.proto !== meta.proto){
-    html += `<div class="tpl-pick-warn">模板协议「${escHtml(tplProtoShort(t.proto))}」与目标设备「${escHtml(tplProtoShort(meta.proto))}」不同，导入后请复核地址。</div>`;
+  if(st.protoMismatch){
+    html += `<div class="tpl-pick-warn">模板协议「${escHtml(tplProtoShort(t.proto))}」与目标设备「${escHtml(tplProtoShort(meta.proto))}」不一致，已禁止导入；请选择同协议模板。</div>`;
   }
   const devType = typeof meterTypeOf === 'function' ? meterTypeOf(tplPickDev) : '';
   if(st.added && tplRatio(t) !== 1){
@@ -1081,16 +1093,44 @@ function tplStatNote(st){
   if(st.dupAddr) parts.push('地址重复 ' + st.dupAddr);
   if(st.bad) parts.push('无效 ' + st.bad);
   return (parts.length ? '；跳过 ' + parts.join('、') + ' 个' : '')
+    + (st.virtSkipped ? `；实时模式跳过虚拟点位 ${st.virtSkipped} 个（请用虚拟点位专用入口创建）` : '')
     + (st.repid ? `；${st.repid} 个测点 ID 与目标设备冲突已重新编号` : '')
     + (st.ratio ? `；目标设备变比原为默认 1，已按模板设为 PT ${st.ratioPT} / CT ${st.ratioCT}（综合 ${st.ratio}）` : '')
     + (st.typeMismatch ? `；模板计量类型为「${st.typeMismatch}」，目标设备为「${st.devType}」，请复核点位口径` : '')
     + (st.ratioSkip ? `；模板变比未套用（${st.ratioSkip}）` : '');
 }
+const TPL_BYTE_ORDER_MAP = {
+  ABCD: { byte:'大端', word:'高字在前' },
+  BADC: { byte:'小端', word:'高字在前' },
+  CDAB: { byte:'大端', word:'低字在前' },
+  DCBA: { byte:'小端', word:'低字在前' }
+};
+const tplIsLiveMode = () => (typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive());
+const tplProtoMatchesTarget = (tpl, meta) => String((tpl && tpl.proto) || 'modbus') === String((meta && meta.proto) || 'modbus');
+/* 模板点位 → 设备点位：只在点位自身未显式指定时套用模板级默认采集周期/字节序，
+   并把目标设备协议传给 normPoint，避免无协议上下文归一化出 '—' 地址。 */
+function tplPointFromTemplate(tp, tpl, name, proto){
+  const src = Object.assign({}, tp, { name: name });
+  if((src.interval === undefined || src.interval === null || String(src.interval).trim() === '')
+      && tpl && tpl.defaultInterval){
+    src.interval = String(tpl.defaultInterval);
+  }
+  const noByte = src.byte === undefined || src.byte === null || String(src.byte).trim() === '';
+  const noWord = src.word === undefined || src.word === null || String(src.word).trim() === '';
+  if(noByte && noWord){
+    const bw = TPL_BYTE_ORDER_MAP[tpl && tpl.defaultByteOrder] || TPL_BYTE_ORDER_MAP.ABCD;
+    src.byte = bw.byte;
+    src.word = bw.word;
+  }
+  return normPoint(src, proto);
+}
 /* 应用模板：追加 + 冲突跳过（同名 / 同寄存器类型同地址 / 非法条目） */
 function tplPreviewApply(tpl, devId){
   const meta = deviceMeta[devId];
-  const st = {added:0, dupName:0, dupAddr:0, bad:0};
+  const st = {added:0, dupName:0, dupAddr:0, bad:0, virtSkipped:0, protoMismatch:false};
   if(!meta || !tpl) return st;
+  if(!tplProtoMatchesTarget(tpl, meta)){ st.protoMismatch = true; return st; }
+  const live = tplIsLiveMode();
   const list = devicePoints[devId] || [];
   const names = new Set(list.map(p => p.name));
   const regKeys = new Set();
@@ -1103,12 +1143,13 @@ function tplPreviewApply(tpl, devId){
     if(names.has(name)){ st.dupName++; return; }
     let p;
     if(tp.virt){
+      if(live){ st.virtSkipped++; return; }
       const srcs = (tp.srcs || []).map(s => String(s).trim()).filter(s => /^[0134]\d{4}$/.test(s));
       const r = virtEval(String(tp.expr || ''), srcs.map(() => 1));
       if(!srcs.length || !r.ok){ st.bad++; return; }
       p = virtPoint(name, {expr: String(tp.expr).trim(), srcs: srcs});
     }else{
-      p = normPoint(Object.assign({}, tp, {name: name}));
+      p = tplPointFromTemplate(tp, tpl, name, meta.proto);
       if(meta.proto === 'modbus'){
         const k = regAddrKey(p.reg, p.addr);
         if(k && regKeys.has(k)){ st.dupAddr++; return; }
@@ -1122,12 +1163,14 @@ function tplPreviewApply(tpl, devId){
 }
 function applyTemplateToDevice(tpl, devId){
   const meta = deviceMeta[devId];
-  const st = {added:0, dupName:0, dupAddr:0, bad:0, repid:0};
+  const st = {added:0, dupName:0, dupAddr:0, bad:0, repid:0, virtSkipped:0, protoMismatch:false};
   if(!meta || !tpl) return st;
   if((typeof isNativeProto === 'function' && isNativeProto(meta.proto)) || tpl._readonly){
     toast('原生协议设备的点位模板暂不支持在页面应用（仅只读展示）');
     return st;
   }
+  if(!tplProtoMatchesTarget(tpl, meta)){ st.protoMismatch = true; return st; }
+  const live = tplIsLiveMode();
   const list = devicePoints[devId] || (devicePoints[devId] = []);
   (tpl.points || []).forEach(tp => {
     const name = String(tp && tp.name || '').trim();
@@ -1135,6 +1178,9 @@ function applyTemplateToDevice(tpl, devId){
     if(list.some(p => p.name === name)){ st.dupName++; return; }
     let p;
     if(tp.virt){
+      /* live 模式后端 config.points 不接收虚拟点位（serializeConfig 会跳过），
+         与模板编辑器一致：跳过并提示，避免导出幽灵点位。 */
+      if(live){ st.virtSkipped++; return; }
       const srcs = (tp.srcs || []).map(s => String(s).trim()).filter(s => /^[0134]\d{4}$/.test(s));
       const r = virtEval(String(tp.expr || ''), srcs.map(() => 1));
       if(!srcs.length || !r.ok){ st.bad++; return; }
@@ -1142,7 +1188,7 @@ function applyTemplateToDevice(tpl, devId){
       p.unit = tp.unit || '—';
       p.desc = tp.desc || '';
     }else{
-      p = normPoint(Object.assign({}, tp, {name: name}));
+      p = tplPointFromTemplate(tp, tpl, name, meta.proto);
       if(meta.proto === 'modbus' && findRegAddrConflict(devId, p.reg, p.addr, null)){ st.dupAddr++; return; }
     }
     /* 测点 ID：模板里带的号若已被目标设备占用，就清空交给 ensurePids 重新编号 */
@@ -1185,13 +1231,16 @@ function tplApplyPicked(){
     closeTplPicker();
     return;
   }
+  if(!tplProtoMatchesTarget(tpl, meta)){
+    toast('模板协议「' + tplProtoShort(tpl.proto) + '」与目标设备协议「' + tplProtoShort(meta.proto) + '」不一致，已取消导入');
+    return;
+  }
   const st = applyTemplateToDevice(tpl, devId);
   closeTplPicker();
   if(!st.added){ toast('没有可导入的点位' + tplStatNote(st)); return; }
   renderPoints(devId);
   if(typeof syncStatus === 'function') syncStatus();
-  toast(`已从模板「${tpl.name}」导入 ${st.added} 个点位` + tplStatNote(st)
-    + (tpl.proto && tpl.proto !== meta.proto ? '；注意：模板协议与设备协议不同，请复核地址' : ''));
+  toast(`已从模板「${tpl.name}」导入 ${st.added} 个点位` + tplStatNote(st));
 }
 /* ---------- 从设备导入：选一台已有设备，把它的点表存成模板 ----------
    与右键「保存为点位模板」共用 tplSaveFromDevice，区别是这里显式选设备，

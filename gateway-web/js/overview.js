@@ -349,12 +349,23 @@ function renderOvTrend(){
 let ovCheckData = [];
 let ovCheckOpen = -1;
 
+/* live 当前告警统一构造：仅当 /api/alarm-events/active 快照成功且未被标记失败时使用，
+   否则返回 null 让调用方回退到活动快照（alarm-trigger-list），避免用空数组遮蔽回退路径。 */
+function ovLiveCurrentFromSnap(snap){
+  if(!snap || !snap.at || snap.currentFailed || !Array.isArray(snap.current)) return null;
+  return snap.current.map(c => ({
+    r: { id:c.rule_id, name:c.name, level:c.level, dev:c.dev, pt:c.pt, cond:c.cond, hi:c.hi, lo:c.lo, action:c.action, en:'1' },
+    hits: c.hits || 1, value: c.value, unit: c.unit || '', triggered_at: c.triggered_at
+  }));
+}
 function renderOverview(){
   const live = typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive();
   const lvStatus = (live && GwLiveBridge.getStatus) ? (GwLiveBridge.getStatus() || {}) : {};
   const hasLvStatus = live && typeof lvStatus.online_devices === 'number';
   const ovCache = (live && GwLiveBridge.getOverviewCache) ? (GwLiveBridge.getOverviewCache() || {}) : {};
   const alarmSnap = (live && GwLiveBridge.getAlarmSnapshot) ? (GwLiveBridge.getAlarmSnapshot() || {}) : null;
+  const liveCurrentRows = live ? ovLiveCurrentFromSnap(alarmSnap) : null;
+  const liveAlarmFailed = !!(live && alarmSnap && alarmSnap.at && (alarmSnap.currentFailed || alarmSnap.eventsFailed));
   if(live && typeof GwLiveBridge.loadOverviewLive === 'function' && !ovCache.at){
     GwLiveBridge.loadOverviewLive(true).then(() => {
       if(typeof curPage !== 'undefined' && curPage === 'overview') renderOverview();
@@ -382,8 +393,9 @@ function renderOverview(){
   const devOnline = devTotal - devOffline;
   const onlineCh = enabledChs.filter(r => !chIsOffline(r)).length;
   const onlineRate = enabledChs.length ? Math.round((onlineCh / enabledChs.length) * 100) : 0;
-  /* 告警 KPI 与报警配置页同源：唯一事实来源是规则表 alarmRules（见 alarmTriggerList） */
-  const trig = alarmTriggerList();
+  /* 告警 KPI / 待关注 / 查看全部统一使用同一事实源：live 优先 /active 当前告警，
+     失败或未就绪时回退活动快照 alarmTriggerList；mock 直接使用规则推导。 */
+  const trig = liveCurrentRows ? liveCurrentRows : alarmTriggerList();
   const alarmErr = trig.filter(t => t.r.level === 'error').length;
   /* 协议分布：按「实际在用」的协议聚合。一台网关通常只跑 1~2 个协议，
      所以除了测点数，还要带上设备数 / 在线数 / 采集周期，行数少时也读得出信息。
@@ -451,18 +463,12 @@ function renderOverview(){
      只记日志的规则仍计入 KPI（与报警页「触发中」数一致），并在脚注里分开写清楚 */
   const uiTrig = trig.filter(t => t.r.action === 'log+ui');
   const quietN = trig.length - uiTrig.length;
-  /* live：优先使用 /api/alarm-events/active 的当前告警（含规则条件与展示名）；无缓存时回退活动快照 */
-  const liveCurrent = live && alarmSnap && alarmSnap.at && Array.isArray(alarmSnap.current)
-    ? alarmSnap.current.map(c => ({
-        r: { id:c.rule_id, name:c.name, level:c.level, dev:c.dev, pt:c.pt, cond:c.cond, hi:c.hi, lo:c.lo, action:c.action, en:'1' },
-        hits: c.hits || 1, value: c.value, unit: c.unit || '', triggered_at: c.triggered_at
-      }))
-    : null;
-  const liveActiveCount = liveCurrent
-    ? (alarmSnap && typeof alarmSnap.currentTotal === 'number' ? alarmSnap.currentTotal : liveCurrent.length)
+  const liveActiveCount = liveCurrentRows
+    ? (alarmSnap && typeof alarmSnap.currentTotal === 'number' ? alarmSnap.currentTotal : liveCurrentRows.length)
     : trig.length;
+  const alarmCount = live ? liveActiveCount : trig.length;
   const alarmSorted = live
-    ? (liveCurrent || trig).slice().sort((a, b) =>
+    ? trig.slice().sort((a, b) =>
         (OV_LEVEL_RANK[a.r.level] ?? 9) - (OV_LEVEL_RANK[b.r.level] ?? 9)
         || (b.triggered_at || 0) - (a.triggered_at || 0) || (b.hits || 0) - (a.hits || 0))
     : ovSortTriggers(uiTrig);
@@ -504,7 +510,7 @@ function renderOverview(){
   /* 顶部摘要：离线设备最紧急，其次当前触发告警，再列其余配置问题 */
   const attnItems = [];
   if(checks[3].n) attnItems.push({kind:'chk', i:3, n:checks[3].n, label:'离线设备'});
-  if(trig.length) attnItems.push({kind:'alarm', n:trig.length, label:'触发告警'});
+  if(alarmCount) attnItems.push({kind:'alarm', n:alarmCount, label:'触发告警'});
   checks.forEach((c, i) => {
     if(i !== 3 && c.n) attnItems.push({kind:'chk', i, n:c.n, label:c.label});
   });
@@ -595,10 +601,11 @@ function renderOverview(){
           : (points ? '暂无启用测点' : '暂无测点'),
         cls: qOn ? (qRate >= 0.95 ? 'good' : (qRate >= 0.8 ? 'warn' : 'bad')) : '',
         act: qOn && qualityDev ? 'dev|' + qualityDev : ''},
-      {label:'当前触发告警', icon:'i-info', value:String(trig.length), unit:'条',
-        foot:'界面告警 ' + uiTrig.length + ' 条 · 仅记录日志 ' + quietN + ' 条 · 24h 触发 ' + trigHits + ' 次',
-        cls: alarmErr ? 'bad' : (trig.length ? 'warn' : 'good'),
-        act: trig.length ? 'alarm' : ''}
+      {label:'当前触发告警', icon:'i-info', value:String(alarmCount), unit:'条',
+        foot:(live && liveAlarmFailed ? '部分告警接口异常，已保留上次数据 · ' : '')
+          + '界面告警 ' + uiTrig.length + ' 条 · 仅记录日志 ' + quietN + ' 条 · 24h 触发 ' + trigHits + ' 次',
+        cls: (alarmErr || (live && liveAlarmFailed)) ? 'bad' : (alarmCount ? 'warn' : 'good'),
+        act: alarmCount ? 'alarm' : ''}
     ];
     secondary = [
       {label:'采集测点', icon:'i-activity', value:String(points), unit:'个',
@@ -776,9 +783,11 @@ function renderOverview(){
     return String(t.value) + (t.unit ? ' ' + t.unit : '');
   };
   const emptyAlarm = live
-    ? (alarmRules.length
-        ? '<div class="fp-empty ov-alarm-empty"><b>当前没有触发中的告警</b><span>已启用 ' + alarmRules.filter(r => r.en !== '0').length + ' 条规则，监控对象均在正常范围</span></div>'
-        : '<div class="fp-empty ov-alarm-empty"><b>当前没有触发中的告警</b><span>尚未配置报警规则，可前往「报警配置」新增</span></div>')
+    ? (liveAlarmFailed
+        ? '<div class="fp-empty ov-alarm-empty"><b>告警数据加载失败</b><span>告警接口暂不可用，请稍后重试</span></div>'
+        : (alarmRules.length
+          ? '<div class="fp-empty ov-alarm-empty"><b>当前没有触发中的告警</b><span>已启用 ' + alarmRules.filter(r => r.en !== '0').length + ' 条规则，监控对象均在正常范围</span></div>'
+          : '<div class="fp-empty ov-alarm-empty"><b>当前没有触发中的告警</b><span>尚未配置报警规则，可前往「报警配置」新增</span></div>'))
     : '<div class="fp-empty">当前没有界面告警' + (quietN ? '（另有 ' + quietN + ' 条规则仅记录日志）' : '') + '</div>';
   $('#ovAlarms').innerHTML = alarmShown.length ? alarmShown.map(t => {
     const lv = t.r.level === 'error' ? 'error' : (t.r.level === 'warn' ? 'warn' : 'info');
@@ -794,7 +803,7 @@ function renderOverview(){
     </div>`;
   }).join('') : emptyAlarm;
   $('#ovAlarmsHint').textContent = live
-    ? ('实时判定 · 当前触发 ' + liveActiveCount + ' 条')
+    ? ('实时判定 · 当前触发 ' + alarmCount + ' 条' + (liveAlarmFailed ? ' · 部分接口异常，保留上次数据' : ''))
     : ('界面告警 ' + uiTrig.length + ' 条' + (quietN ? ' · 仅记录日志 ' + quietN + ' 条' : '') + ' · 模拟采样');
   const note = $('#ovAlarmsNote');
   note.hidden = alarmRest <= 0;
@@ -938,7 +947,10 @@ function ovOpenCheck(i){
   if(first) first.focus({preventScroll:true});
 }
 function ovOpenAllAlarms(){
-  const sorted = ovSortTriggers(alarmTriggerList());
+  const live = typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive();
+  const snap = (live && GwLiveBridge.getAlarmSnapshot) ? GwLiveBridge.getAlarmSnapshot() : null;
+  const liveRows = live ? ovLiveCurrentFromSnap(snap) : null;
+  const sorted = ovSortTriggers(liveRows || alarmTriggerList());
   if(!sorted.length) return;
   if(typeof alarmJumpTo === 'function') alarmJumpTo(sorted[0].r.id, {status:'trig'});
   else switchPage('alarm');

@@ -750,6 +750,35 @@ function fwModelForm(t){
 }
 /* 校验一份待校验值；返回里带 field（出错的 DOM id），保存 / 启停 / 检查表单定位都用它。
    同名目标会在卡片、规则归属里无法区分，保存前直接拦掉。 */
+/* MQTT 发布主题校验：与后端 validate_mqtt_topic 保持一致（控制字符/空格/#+/$ 前缀/非 ASCII 拒绝）。 */
+function fwMqttTopicErr(topic){
+  if(/[\x00-\x1F\x7F-\x9F]/.test(topic)) return '不能包含控制字符';
+  if(/\s/.test(topic)) return '不能包含空格';
+  if(topic.charAt(0) === '$') return '不能以 $ 开头（Broker 系统保留前缀）';
+  if(/[#+]/.test(topic)) return '不能包含 # 或 +（发布主题不支持通配符）';
+  if(/[^\x00-\x7F]/.test(topic)) return '只能用英文、数字和符号，不能包含中文';
+  return '';
+}
+/* 自定义请求头拆分：与后端 header_entries 一致（按行；整行含分号且每段都有冒号时按分号拆） */
+function fwHeaderEntries(raw){
+  const out = [];
+  String(raw == null ? '' : raw).split(/\r?\n/).forEach(line => {
+    const s = line.trim();
+    if(!s) return;
+    if(s.indexOf(';') >= 0){
+      const segs = s.split(';').map(x => x.trim()).filter(Boolean);
+      if(segs.length > 1 && segs.every(x => x.indexOf(':') >= 0)){ out.push.apply(out, segs); return; }
+    }
+    out.push(s);
+  });
+  return out;
+}
+function fwHeaderEntryErr(entry){
+  const i = entry.indexOf(':');
+  if(i < 0) return '应为「名称: 值」';
+  if(!entry.slice(0, i).trim() || !entry.slice(i + 1).trim()) return '名称和值都不能为空';
+  return '';
+}
 function fwCheckTarget(t, f, selfIdx){
   if(!t) return {ok:false, msg:'没有选中的目标', field:'fwName'};
   f = f || {};
@@ -799,13 +828,12 @@ function fwCheckTarget(t, f, selfIdx){
   };
   if(proto === 'MQTT' && !vals.topic)
     return {ok:false, msg:'MQTT 的发布主题 (Topic) 不能为空', field:fid('topic')};
-  /* 发布主题不能带空格与通配符（发布不支持 # / +），且只用 ASCII：中文在部分 Broker / 平台侧会乱码或被拒收 */
-  if(proto === 'MQTT' && vals.topic && /\s/.test(vals.topic))
-    return {ok:false, msg:'发布主题不能包含空格', field:fid('topic')};
-  if(proto === 'MQTT' && vals.topic && /[^\x00-\x7F]/.test(vals.topic))
-    return {ok:false, msg:'发布主题只能用英文、数字和符号，不能包含中文', field:fid('topic')};
-  if(proto === 'MQTT' && vals.topic && /[#+]/.test(vals.topic))
-    return {ok:false, msg:'发布主题不能包含 # 或 +（发布主题不支持通配符）', field:fid('topic')};
+  /* 发布主题不能带控制字符/空格与通配符（发布不支持 # / +），不能以 $ 开头，且只用 ASCII：
+     与后端 north_targets 校验及 mqtt.topic 校验同一口径，避免前端通过、保存才失败 */
+  if(proto === 'MQTT' && vals.topic){
+    const terr = fwMqttTopicErr(vals.topic);
+    if(terr) return {ok:false, msg:'发布主题' + terr, field:fid('topic')};
+  }
   let extraTopics = [];
   if(proto === 'MQTT'){
     extraTopics = fwParseExtraTopics(f.extraTopics);
@@ -815,19 +843,23 @@ function fwCheckTarget(t, f, selfIdx){
     if(vals.topic) seenTopics.add(vals.topic);
     for(let i = 0; i < extraTopics.length; i++){
       const ex = extraTopics[i], label = '附加发布主题第 ' + (i + 1) + ' 行';
-      if(/\s/.test(ex))
-        return {ok:false, msg:label + '不能包含空格', field:'fwMqttExtraTopics'};
-      if(/[^\x00-\x7F]/.test(ex))
-        return {ok:false, msg:label + '只能用英文、数字和符号，不能包含中文', field:'fwMqttExtraTopics'};
-      if(/[#+]/.test(ex))
-        return {ok:false, msg:label + '不能包含 # 或 +（发布主题不支持通配符）', field:'fwMqttExtraTopics'};
+      const exErr = fwMqttTopicErr(ex);
+      if(exErr)
+        return {ok:false, msg:label + exErr, field:'fwMqttExtraTopics'};
       if(seenTopics.has(ex))
         return {ok:false, msg: ex === vals.topic ? label + '不能与主发布主题相同' : label + '重复：' + ex, field:'fwMqttExtraTopics'};
       seenTopics.add(ex);
     }
   }
-  if(proto === 'MQTT' && !/^\d+$/.test(vals.keep))
-    return {ok:false, msg:'MQTT 的心跳周期必须是整数秒', field:fid('keep')};
+  if(proto === 'MQTT' && vals.keep !== ''){
+    if(!/^\d+$/.test(vals.keep))
+      return {ok:false, msg:'MQTT 的心跳周期必须是整数秒', field:fid('keep')};
+    {
+      const kv = Number(vals.keep);
+      if(kv < 5 || kv > 3600)
+        return {ok:false, msg:'MQTT 的心跳周期必须在 5 ~ 3600 秒之间', field:fid('keep')};
+    }
+  }
   if(proto === 'MQTT' && (!/^\d+$/.test(vals.reconnect) || Number(vals.reconnect) < 1 || Number(vals.reconnect) > 3600))
     return {ok:false, msg:'MQTT 的重连间隔必须是 1 ~ 3600 之间的整数秒', field:fid('reconnect')};
   /* 认证方式与传输加密解耦：选「用户名 / 密码」时两项都不能空；双向 TLS 需客户端证书与私钥 */
@@ -901,6 +933,14 @@ function fwCheckTarget(t, f, selfIdx){
     return {ok:false, msg:'非成功重试选项仅支持「重试 / 不重试」', field:fid('okRetry')};
   if(proto === 'Webhook' && vals.alarmPath && !/^\//.test(vals.alarmPath))
     return {ok:false, msg:'Webhook 的报警回调路径需以 / 开头（留空表示与数据共用同一路径）', field:fid('alarmPath')};
+  if(proto === 'Webhook'){
+    const entries = fwHeaderEntries(vals.header);
+    for(let i = 0; i < entries.length; i++){
+      const herr = fwHeaderEntryErr(entries[i]);
+      if(herr)
+        return {ok:false, msg:'自定义请求头第 ' + (i + 1) + ' 行格式非法：' + herr + '（' + entries[i] + '）', field:fid('header')};
+    }
+  }
   if(proto === 'Webhook' && vals.auth !== '匿名' && !vals.token)
     return {ok:false, msg: vals.auth === 'Basic' ? 'Basic 认证需填写「用户名:密码」' : 'Token 认证需填写 Token', field:fid('token')};
   /* live 回传的 "********" 是后端脱敏占位，保存时由后端还原真实凭据，前端不能按明文格式拦截 */
@@ -1210,6 +1250,7 @@ function closeFrDrawer(){
    所有页面修改最终都会触发 renderForward / renderFwPresets；用「与上次已保存指纹对比」
    统一落盘，避免在每个新增 / 删除 / 启停 / 规则编辑入口各写一遍请求。 */
 let fwLiveLastSig = '';
+let fwLiveSavingSig = '';
 let fwPresetLiveSig = '';
 function fwLiveIs(){
   return typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()
@@ -1230,11 +1271,14 @@ window.fwSyncPresetLiveBaseline = function(){ fwPresetLiveSig = fwPresetCustomsJ
 function fwLiveSyncTargets(){
   if(!fwLiveIs() || typeof GwApi === 'undefined' || !GwApi.saveNorthTargets) return;
   const sig = fwLiveTargetsJson();
-  if(!sig || sig === fwLiveLastSig) return;
-  fwLiveLastSig = sig;
+  if(!sig || sig === fwLiveLastSig || sig === fwLiveSavingSig) return;
+  fwLiveSavingSig = sig;
   let list = [];
   try{ list = JSON.parse(sig); }catch(e){ list = []; }
   GwApi.saveNorthTargets(list).then(res => {
+    /* 仅在保存成功后推进基线：失败时保持旧基线，同内容可再次触发保存 */
+    fwLiveLastSig = sig;
+    if(fwLiveSavingSig === sig) fwLiveSavingSig = '';
     const eff = (res && res.effective) || {};
     const names = [];
     if(eff.mqtt_target) names.push('MQTT ' + eff.mqtt_target);
@@ -1250,8 +1294,9 @@ function fwLiveSyncTargets(){
     }
     return null;
   }).catch(err => {
+    if(fwLiveSavingSig === sig) fwLiveSavingSig = '';
     if(typeof toast === 'function') toast('保存北向目标失败：' + ((err && err.message) || '未知错误'));
-    if(typeof GwLiveBridge.pull === 'function') GwLiveBridge.pull().catch(() => null);
+    if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge && typeof GwLiveBridge.pull === 'function') GwLiveBridge.pull().catch(() => null);
   });
 }
 function fwLiveSyncPresets(){
@@ -2510,8 +2555,12 @@ function applyRuleForm(close){
   if(!/^\d+$/.test(cycle) || Number(cycle) < 1){ toast('上送周期必填，且必须是正整数秒'); return false; }
   const dead = $('#frDead').value.trim();
   if(dead !== '' && !(Number(dead) >= 0)){ toast('死区选填，填了必须是非负数'); return false; }
+  /* 触发方式 / 无变化保底是目标级策略（send.ptTrig / send.ptFallback），规则级字段是镜像；
+     新增或编辑规则时必须从当前目标继承，否则会把规则表与导出里的策略重置为默认。 */
+  const targetSend = (fwTargets[fwCur] && fwTargets[fwCur].send) || {};
   const base = {kind:'point', cycle: cycle + ' s', change: $('#frChange').value === '是',
-    dead: dead === '' ? '—' : dead, on: $('#frOn').value === '启用'};
+    dead: dead === '' ? '—' : dead, on: $('#frOn').value === '启用',
+    trig: targetSend.ptTrig || '周期聚合', fallback: targetSend.ptFallback || ''};
   /* 编辑时原规则指向只写测点：直接拦下，避免保存后悄悄换点 */
   if(editing){
     const old = rules[fwEditRule];

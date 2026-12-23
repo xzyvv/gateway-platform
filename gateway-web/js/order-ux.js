@@ -6,13 +6,13 @@
 (function(){
   const ORD_STATE = new WeakMap();   /* point → {bytes,lastVal,lastByte,lastWord} */
 
-  /* 每种类型占用的字节数。标准缓冲区统一取 4 字节（本项目最大为 Float），
-     不足的补 0 —— 这样类型间切换（Short 2 字节 ↔ Float 4 字节）解码不会越界 */
-  const sizeOf = type => ({Boolean:2, Short:2, Word:2, Float:4, Double:8})[type] || 2;
-  /* 把显示值写成 4 字节大端标准流（decodeStream 用大端读取） */
+  /* 每种类型占用的字节数。缓冲区按实际类型分配（Double 需要 8 字节），
+     不足部分补 0 —— 这样类型间切换（Short 2 字节 ↔ Float 4 / Double 8 字节）解码不会越界 */
+  const sizeOf = type => ({Boolean:2, Short:2, Word:2, Float:4, Double:8}[String(type || '')] ?? {boolean:2, short:2, word:2, float:4, double:8}[String(type || '').toLowerCase()] ?? 2);
+  /* 把显示值写成大端标准流（decodeStream 用大端读取） */
   function bytesOf(val, type){
     const n = parseFloat(val), okN = isFinite(n) ? n : 0;
-    const ab = new ArrayBuffer(4), dv = new DataView(ab), t = String(type || '').toLowerCase();
+    const ab = new ArrayBuffer(sizeOf(type)), dv = new DataView(ab), t = String(type || '').toLowerCase();
     if(t === 'float') dv.setFloat32(0, okN, false);
     else if(t === 'double') dv.setFloat64(0, okN, false);
     else if(/short/.test(t)) dv.setInt16(0, Math.round(okN), false);
@@ -28,9 +28,12 @@
     return [].concat.apply([], regs);
   }
   function decodeStream(bytes, type){
-    const dv = new DataView(new Uint8Array(bytes).buffer), t = String(type || '').toLowerCase();
-    if(t === 'float') return dv.getFloat32(0, false);
-    if(t === 'double') return dv.getFloat64(0, false);
+    const need = Math.max(sizeOf(type), bytes.length);
+    const buf = new Uint8Array(need);
+    buf.set(bytes.slice(0, need));
+    const dv = new DataView(buf.buffer), t = String(type || '').toLowerCase();
+    if(t === 'float' && need >= 4) return dv.getFloat32(0, false);
+    if(t === 'double' && need >= 8) return dv.getFloat64(0, false);
     if(/short/.test(t)) return dv.getInt16(0, false);
     if(t === 'boolean') return dv.getUint16(0, false) ? 1 : 0;
     return dv.getUint16(0, false);

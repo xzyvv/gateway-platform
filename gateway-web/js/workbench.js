@@ -483,8 +483,12 @@ function refreshPointRow(devId, i){
   const list = devicePoints[devId] || [], p = list[i], cols = visiblePointCols(curProto);
   const tbody = $('#pointRows');
   if(!p || !cols || !tbody || tbody.querySelector('.points-empty')) return false;
+  /* 当前表格显示的必须是同一台设备，否则局部替换会把 B 设备的行写进 A 设备表格；
+     直接返回 false 由调用方回退整表 renderPoints(devId)。 */
+  const firstRow = tbody.querySelector('tr[data-dev]');
+  if(firstRow && firstRow.dataset.dev !== devId) return false;
   const html = pointRowHtml(devId, p, i, cols);
-  const old = tbody.querySelector(`tr[data-i="${i}"]`);
+  const old = tbody.querySelector(`tr[data-dev="${devId}"][data-i="${i}"]`);
   if(old){
     const wasSel = old.classList.contains('sel');
     const tmp = document.createElement('tbody');
@@ -492,7 +496,7 @@ function refreshPointRow(devId, i){
     const neo = tmp.firstElementChild;
     old.replaceWith(neo);
     if(!wasSel) neo.classList.remove('sel');
-  }else if(tbody.querySelectorAll('tr[data-dev]').length === list.length - 1){
+  }else if(tbody.querySelectorAll(`tr[data-dev="${devId}"]`).length === list.length - 1){
     tbody.insertAdjacentHTML('beforeend', html);   /* 新增测点：原本没有这一行，补在末尾 */
   }else return false;
   updatePointCount(devId);
@@ -509,7 +513,8 @@ function renderPoints(devId){
   pointSelectedObjects(devId);
   /* 重建前记住当前选中的测点：保存通道 / 设备参数、导入配置后回到原行，而不是跳回第一条 */
   const prevRow = $('#pointRows tr.sel');
-  const keepI = prevRow && prevRow.dataset.dev === devId ? prevRow.dataset.i : '';
+  const keepDev = prevRow && prevRow.dataset.dev === devId ? devId : '';
+  const keepI = keepDev ? prevRow.dataset.i : '';
   curProto = meta.proto;
   $('.points').classList.remove('no-device');
   $$('.need-dev').forEach(b => b.disabled = false);
@@ -553,7 +558,7 @@ function renderPoints(devId){
   applyPointFilter();     /* 重渲染后沿用查找关键字：显隐与「X / N」计数不能丢 */
   applyFreezeOffsets();   /* 行内容定下后再量列宽，冻结列偏移才准 */
   if(list.length){
-    const same = keepI !== '' ? $(`#pointRows tr[data-i="${keepI}"]`) : null;
+    const same = keepI !== '' ? $(`#pointRows tr[data-dev="${keepDev}"][data-i="${keepI}"]`) : null;
     selectPoint(same || $('#pointRows tr'));
   }
   else if(typeof closeDrawer === 'function') closeDrawer(true);

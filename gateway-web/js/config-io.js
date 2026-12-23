@@ -65,6 +65,9 @@ function buildConfig(){
           enabled: c.enabled || '启用',
           serial: Object.assign({}, c.serial),
           network: Object.assign({}, c.network),
+          /* IEC104 ASDU 长度 / 三菱 MC 帧格式等通道专属参数必须随备份导出 */
+          asduLen: c.asduLen == null ? '' : String(c.asduLen),
+          variant: c.variant == null ? '' : String(c.variant),
           devices: devs.map(dvid=>{
             const m = deviceMeta[dvid];
             return {
@@ -86,6 +89,20 @@ function buildConfig(){
                 name:p.name, val:p.val, unit:p.unit, type:p.type, scale:p.scale, perm:p.perm,
                 desc:p.desc, cmd:p.cmd, addr:p.addr, byte:p.byte, word:p.word, di:p.di,
                 q:p.q, qr:p.qr || '', en:p.en !== false, reg:p.reg,
+                /* 采集 / 换算 / 报警 / 写入高级参数：与 normPoint 导入字段一一对应，
+                   否则导出备份再导入会静默回落默认值 */
+                interval:String(p.interval ?? '1'),
+                timeout:p.timeout == null ? '' : String(p.timeout),
+                offset:String(p.offset ?? '0'),
+                deadband:String(p.deadband ?? '0'),
+                ct:p.ct == null ? '' : String(p.ct),
+                pt:p.pt == null ? '' : String(p.pt),
+                formula:p.formula ? String(p.formula) : '',
+                onChange:p.onChange === true,
+                alarmHi:p.alarmHi == null ? '' : String(p.alarmHi),
+                alarmLo:p.alarmLo == null ? '' : String(p.alarmLo),
+                writeMin:p.writeMin == null ? '' : String(p.writeMin),
+                writeMax:p.writeMax == null ? '' : String(p.writeMax),
                 /* 虚拟点位：公式与源寄存器必须随配置一起导出，否则备份换机后只剩一个空壳点位 */
                 ...(p.virt ? {virt:true, expr:p.expr, srcs:(p.srcs || []).slice()} : {})
               }))
@@ -255,7 +272,9 @@ function applyConfig(cfg){
         proto: cp, drv: d.id, mode: c.mode === 'network' ? 'network' : 'serial',
         name: c.name || c.id, label: c.label || c.name || c.id, enabled: c.enabled || '启用', devices: 0,
         serial: Object.assign({port:'COM1', baud:'9600', data:'8', parity:'无(None)', stop:'1', flow:'无'}, c.serial || {}),
-        network: Object.assign({ip:'127.0.0.1', port:'502', timeout:'1000', redIp:'127.0.0.1', redPort:'502'}, c.network || {})
+        network: Object.assign({ip:'127.0.0.1', port:'502', timeout:'1000', redIp:'127.0.0.1', redPort:'502'}, c.network || {}),
+        asduLen: c.asduLen == null ? '' : String(c.asduLen),
+        variant: c.variant == null ? '' : String(c.variant)
       };
       for(const v of (c.devices || [])){
         if(!v || !v.id) return {ok:false, msg:'配置里有设备缺少 id，无法导入'};

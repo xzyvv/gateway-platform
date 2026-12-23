@@ -90,6 +90,7 @@ function alarmEmit(r, hit, raise){
     const d = new Date();
     const p2 = n => String(n).padStart(2, '0');
     logPush({
+      ts: d.getTime(),
       t: p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()) + '.' + String(d.getMilliseconds()).padStart(3, '0'),
       lv: raise ? (r.level === 'error' ? 'error' : (r.level === 'warn' ? 'warn' : 'info')) : 'info',
       dir:'tx', src:'sys', dev:r.dev, pt:r.pt, msg:msg, frame:'', cats:['alarm']
@@ -683,6 +684,26 @@ function syncAlarmCond(){
   const pv = $('#alCondPreview');
   if(pv) pv.textContent = alarmCondPreviewText();
 }
+/* 与后端 alarm.rs 对齐：parse_num 使用 f64::from_str（支持 1e3 / .5 / +5，拒绝空串与非有限值），
+   hold 允许空串且上限 30 天；offline 规则不校验隐藏的阈值/持续时间字段。 */
+const ALARM_HOLD_MAX_SECS = 2592000;
+function alarmParseNum(s){
+  const t = String(s == null ? '' : s).trim();
+  if(!t) return null;
+  if(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(t)) return null;
+  const n = Number(t);
+  return Number.isFinite(n) ? n : null;
+}
+function alarmNormHold(cond, raw){
+  if(cond === 'offline') return {ok:true, hold:'0'};
+  const t = String(raw == null ? '' : raw).trim();
+  if(!t) return {ok:true, hold:'0'};
+  if(!/^\d+$/.test(t)) return {ok:false, err:'持续时间必须是非负整数秒'};
+  const n = Number(t);
+  if(!Number.isFinite(n) || n > ALARM_HOLD_MAX_SECS)
+    return {ok:false, err:'持续时间不能超过 30 天（' + ALARM_HOLD_MAX_SECS + ' 秒）'};
+  return {ok:true, hold:String(n)};
+}
 /* 读取表单 → 规则对象；校验失败返回字段级错误（就地提示，不落库） */
 function readAlarmForm(){
   const name = $('#alName').value.trim();
@@ -700,13 +721,16 @@ function readAlarmForm(){
   }
   const hi = $('#alHi').value.trim();
   const lo = $('#alLo').value.trim();
-  if((cond === 'gt' || cond === 'out' || cond === 'change') && !/^-?\d+(\.\d+)?$/.test(hi))
-    return {err:'上限必须是一个数字', field:'alHi'};
-  if((cond === 'lt' || cond === 'out') && !/^-?\d+(\.\d+)?$/.test(lo))
-    return {err:'下限必须是一个数字', field:'alLo'};
-  if(cond === 'out' && Number(lo) >= Number(hi)) return {err:'下限必须小于上限', field:'alLo'};
-  const hold = $('#alHold').value.trim();
-  if(!/^\d+$/.test(hold)) return {err:'持续时间必须是非负整数秒', field:'alHold'};
+  const hiUsed = cond === 'gt' || cond === 'out' || cond === 'change';
+  const loUsed = cond === 'lt' || cond === 'out';
+  const hiNum = hiUsed ? alarmParseNum(hi) : null;
+  const loNum = loUsed ? alarmParseNum(lo) : null;
+  if(hiUsed && hiNum === null) return {err:'上限必须是一个数字', field:'alHi'};
+  if(loUsed && loNum === null) return {err:'下限必须是一个数字', field:'alLo'};
+  if(cond === 'out' && loNum >= hiNum) return {err:'下限必须小于上限', field:'alLo'};
+  const holdCheck = alarmNormHold(cond, $('#alHold').value);
+  if(!holdCheck.ok) return {err:holdCheck.err, field:'alHold'};
+  const hold = holdCheck.hold;
   const level = $('#alLevel').value;
   /* 动作归一后再校验：历史配置里的 log+forward / all 退化成不含上送的等价动作 */
   const action = normAlarmAction($('#alAction').value);
@@ -730,10 +754,13 @@ function showAlarmError(msg, field){
   ALARM_FIELDS.forEach(id => { const e = $('#' + id); if(e) e.classList.remove('bad'); });
   $('#alErr').textContent = msg;
   const el = field ? $('#' + field) : null;
-  if(el){
+  if(el && !el.disabled && !el.hidden && !(el.closest('.fld') && el.closest('.fld').hidden)){
     el.classList.add('bad');
     el.focus();
     if(el.scrollIntoView) el.scrollIntoView({block:'nearest'});
+  }else{
+    const errEl = $('#alErr');
+    if(errEl && errEl.scrollIntoView) errEl.scrollIntoView({block:'nearest'});
   }
 }
 function clearAlarmError(){
@@ -925,13 +952,17 @@ function readAlarmBatch(){
   if(!ALARM_LEVELS[level]) return {err:'请选择告警级别'};
   const cond = $('#alBCond').value;
   if(!ALARM_CONDS[cond]) return {err:'请选择条件类型'};
-  const hi = $('#alBHi').value.trim(), lo = $('#alBLo').value.trim(), hold = $('#alBHold').value.trim();
-  if((cond === 'gt' || cond === 'out' || cond === 'change') && !/^-?\d+(\.\d+)?$/.test(hi))
-    return {err:'上限必须是一个数字'};
-  if((cond === 'lt' || cond === 'out') && !/^-?\d+(\.\d+)?$/.test(lo))
-    return {err:'下限必须是一个数字'};
-  if(cond === 'out' && Number(lo) >= Number(hi)) return {err:'下限必须小于上限'};
-  if(cond !== 'offline' && !/^\d+$/.test(hold)) return {err:'持续时间必须是非负整数秒'};
+  const hi = $('#alBHi').value.trim(), lo = $('#alBLo').value.trim();
+  const hiUsed = cond === 'gt' || cond === 'out' || cond === 'change';
+  const loUsed = cond === 'lt' || cond === 'out';
+  const hiNum = hiUsed ? alarmParseNum(hi) : null;
+  const loNum = loUsed ? alarmParseNum(lo) : null;
+  if(hiUsed && hiNum === null) return {err:'上限必须是一个数字'};
+  if(loUsed && loNum === null) return {err:'下限必须是一个数字'};
+  if(cond === 'out' && loNum >= hiNum) return {err:'下限必须小于上限'};
+  const holdCheck = alarmNormHold(cond, $('#alBHold').value);
+  if(!holdCheck.ok) return {err:holdCheck.err};
+  const hold = holdCheck.hold;
   const action = normAlarmAction($('#alBAction').value);
   if(!ALARM_ACTIONS[action]) return {err:'请选择触发动作'};
   return {ok:{name:name, level:level, cond:cond, hi:hi, lo:lo, hold:hold, action:action}};

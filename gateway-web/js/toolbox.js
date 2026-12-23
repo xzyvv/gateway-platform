@@ -68,6 +68,7 @@ function tbRenderNav(){
       const b = e.target.closest('[data-tool]');
       if(!b) return;
       tbCapture();                      /* 先存旧工具的输入与结果，再切 */
+      if(tbCur !== b.dataset.tool) tbStopLivePolling();
       tbCur = b.dataset.tool;
       tbCollapsed = false;
       try{ localStorage.setItem(TB_TOOL_KEY, tbCur); }catch(e){}
@@ -495,7 +496,7 @@ function bindTimeTool(){
 }
 
 /* ===== P2-C：live 后端调试工具（protocol-tools） ===== */
-const tbLive = { autoTimer: 0, regTimer: 0, autoId: '', regId: '', autoLast: null, regLast: null };
+const tbLive = { autoTimer: 0, regTimer: 0, autoId: '', regId: '', autoLast: null, regLast: null, autoRunning: false, regRunning: false, autoTries: 0, regTries: 0, bound: false };
 function tbLvEsc(v){
   if(typeof escHtml === 'function') return escHtml(v == null ? '' : String(v));
   return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -644,9 +645,86 @@ async function tbLvReq(btn, fn){
   catch(err){ toast((err && err.message) || '请求失败'); }
   finally{ if(btn && document.body.contains(btn)) btn.disabled = false; }
 }
-function tbBindLive(id){
+function tbRenderAutoResult(r){
+  const el = $('#tbLvAutoOut'); if(!el) return;
+  if(!r){ el.innerHTML = '没有探测结果'; return; }
+  const steps = Array.isArray(r.steps) ? r.steps : [];
+  el.innerHTML = `<span class="k">${tbLvEsc(r.device_name || r.device_id || '')}</span> · 总线 ${tbLvEsc(r.bus || '')} · 从站 ${tbLvEsc(String(r.slave_id))} · 状态 ${tbLvEsc(r.status || '')} · 进度 ${tbLvEsc(String(r.progress || 0))}%\n`
+    + '<table class="fp-table gw-mt6"><thead><tr><th>探测项</th><th>值</th><th>状态</th><th>说明</th></tr></thead><tbody>'
+    + steps.map(s => `<tr><td>${tbLvEsc(s.param || '')}</td><td>${tbLvEsc(s.value || '—')}</td><td>${tbLvEsc(s.status || '')}</td><td>${tbLvEsc(s.detail || '')}</td></tr>`).join('')
+    + '</tbody></table>';
+}
+function tbRenderRegResult(r){
+  const box = $('#tbLvRegOut'); if(!box) return;
+  if(!r){ box.innerHTML = '没有扫描结果'; return; }
+  const cells = Array.isArray(r.cells) ? r.cells : [];
+  box.innerHTML = `<span class="k">扫描 ${tbLvEsc(r.id || '')}</span> · 总线 ${tbLvEsc(r.bus || '')} · 从站 ${tbLvEsc(String(r.slave_id))} · ${tbLvEsc(r.reg_type || '')} ${tbLvEsc(String(r.start_addr))}~${tbLvEsc(String(r.end_addr))} · 状态 ${tbLvEsc(r.status || '')} · 进度 ${tbLvEsc(String(r.progress || 0))}% · 有应答 ${tbLvEsc(String(r.responded || 0))}/${tbLvEsc(String(r.total || cells.length))}\n`
+    + '<table class="fp-table gw-mt6"><thead><tr><th>地址</th><th>存在</th><th>值</th><th>功能码</th><th>错误</th></tr></thead><tbody>'
+    + cells.map(c => `<tr><td class="num">${tbLvEsc(String(c.address))}</td><td>${c.responded ? '<span class="pt-res-ok">是</span>' : '否'}</td><td class="num">${c.value === null || c.value === undefined ? '—' : tbLvEsc(String(c.value))}</td><td>${c.func_code === null || c.func_code === undefined ? '—' : tbLvEsc(String(c.func_code))}</td><td>${tbLvEsc(c.error || '')}</td></tr>`).join('')
+    + '</tbody></table>';
+}
+/* 仅在真正切换工具 / 离开工具箱页 / 页面隐藏时停止轮询；保留任务 ID 与上次结果，
+   回到工具箱时可由 tbResumeLivePolling() 恢复，避免重绘把进行中的任务杀掉。 */
+function tbStopLivePolling(){
   if(tbLive.autoTimer){ clearInterval(tbLive.autoTimer); tbLive.autoTimer = 0; }
   if(tbLive.regTimer){ clearInterval(tbLive.regTimer); tbLive.regTimer = 0; }
+}
+function tbStartAutoPolling(){
+  if(tbLive.autoTimer || !tbLive.autoId || !tbLive.autoRunning) return;
+  tbLive.autoTimer = setInterval(async () => {
+    tbLive.autoTries++;
+    try{
+      const r = await GwApi.getAutoDetectResult(tbLive.autoId);
+      tbLive.autoLast = r || null;
+      tbRenderAutoResult(r);
+      if(!r || r.status !== 'running' || tbLive.autoTries > 120){
+        if(tbLive.autoTimer){ clearInterval(tbLive.autoTimer); tbLive.autoTimer = 0; }
+        tbLive.autoRunning = false;
+      }
+    }catch(e){
+      if(tbLive.autoTimer){ clearInterval(tbLive.autoTimer); tbLive.autoTimer = 0; }
+      tbLive.autoRunning = false;
+      toast('查询探测结果失败：' + ((e && e.message) || '未知错误'));
+    }
+  }, 700);
+}
+function tbStartRegPolling(){
+  if(tbLive.regTimer || !tbLive.regId || !tbLive.regRunning) return;
+  tbLive.regTimer = setInterval(async () => {
+    tbLive.regTries++;
+    try{
+      const r = await GwApi.getRegisterScan(tbLive.regId);
+      tbLive.regLast = r || null;
+      tbRenderRegResult(r);
+      if(!r || r.status !== 'running' || tbLive.regTries > 200){
+        if(tbLive.regTimer){ clearInterval(tbLive.regTimer); tbLive.regTimer = 0; }
+        tbLive.regRunning = false;
+      }
+    }catch(e){
+      if(tbLive.regTimer){ clearInterval(tbLive.regTimer); tbLive.regTimer = 0; }
+      tbLive.regRunning = false;
+      toast('查询寄存器扫描失败：' + ((e && e.message) || '未知错误'));
+    }
+  }, 700);
+}
+function tbResumeLivePolling(){
+  if(typeof curPage !== 'undefined' && curPage !== 'toolbox') return;
+  if(document.hidden) return;
+  if(tbCur !== 'detect') return;
+  if(tbLive.autoId && tbLive.autoRunning){
+    if(!tbLive.autoTimer && tbLive.autoLast) tbRenderAutoResult(tbLive.autoLast);
+    tbStartAutoPolling();
+  }
+  if(tbLive.regId && tbLive.regRunning){
+    if(!tbLive.regTimer && tbLive.regLast) tbRenderRegResult(tbLive.regLast);
+    tbStartRegPolling();
+  }
+}
+document.addEventListener('visibilitychange', () => {
+  if(document.hidden) tbStopLivePolling();
+  else tbResumeLivePolling();
+});
+function tbBindLive(id){
   if(id === 'pktsend'){
     const loadPresets = () => {
       const sel = $('#tbLvPreset');
@@ -731,16 +809,6 @@ function tbBindLive(id){
     tbBindSimpleTabs('tbDetectTabs', 'data-dtab', 'data-dpane', key => { tbUiTabs.detect = key; });
   }
   if(id === 'detect'){
-    const box = () => $('#tbLvAutoOut');
-    const renderAuto = r => {
-      const el = box(); if(!el) return;
-      if(!r){ el.innerHTML = '没有探测结果'; return; }
-      const steps = Array.isArray(r.steps) ? r.steps : [];
-      el.innerHTML = `<span class="k">${tbLvEsc(r.device_name || r.device_id || '')}</span> · 总线 ${tbLvEsc(r.bus || '')} · 从站 ${tbLvEsc(String(r.slave_id))} · 状态 ${tbLvEsc(r.status || '')} · 进度 ${tbLvEsc(String(r.progress || 0))}%\n`
-        + '<table class="fp-table gw-mt6"><thead><tr><th>探测项</th><th>值</th><th>状态</th><th>说明</th></tr></thead><tbody>'
-        + steps.map(s => `<tr><td>${tbLvEsc(s.param || '')}</td><td>${tbLvEsc(s.value || '—')}</td><td>${tbLvEsc(s.status || '')}</td><td>${tbLvEsc(s.detail || '')}</td></tr>`).join('')
-        + '</tbody></table>';
-    };
     const start = $('#tbLvAutoStart');
     if(start) start.addEventListener('click', () => tbLvReq(start, async () => {
       const dev = ($('#tbLvAutoDev') || {}).value || '';
@@ -748,19 +816,11 @@ function tbBindLive(id){
       const idRes = await GwApi.startAutoDetect(dev);
       const id = typeof idRes === 'string' ? idRes : (idRes && (idRes.id || idRes.task_id)) || '';
       if(!id) throw new Error('后端未返回探测任务 ID');
-      tbLive.autoId = id; tbLive.autoLast = null;
-      if(box()) box().innerHTML = '<span class="k">已启动探测任务</span> ' + tbLvEsc(id) + '，等待结果…';
-      let tries = 0;
-      if(tbLive.autoTimer) clearInterval(tbLive.autoTimer);
-      tbLive.autoTimer = setInterval(async () => {
-        tries++;
-        try{
-          const r = await GwApi.getAutoDetectResult(tbLive.autoId);
-          tbLive.autoLast = r || null;
-          renderAuto(r);
-          if(!r || r.status !== 'running' || tries > 120){ clearInterval(tbLive.autoTimer); tbLive.autoTimer = 0; }
-        }catch(e){ clearInterval(tbLive.autoTimer); tbLive.autoTimer = 0; toast('查询探测结果失败：' + ((e && e.message) || '未知错误')); }
-      }, 700);
+      tbLive.autoId = id; tbLive.autoLast = null; tbLive.autoRunning = true; tbLive.autoTries = 0;
+      if(tbLive.autoTimer){ clearInterval(tbLive.autoTimer); tbLive.autoTimer = 0; }
+      const box = $('#tbLvAutoOut');
+      if(box) box.innerHTML = '<span class="k">已启动探测任务</span> ' + tbLvEsc(id) + '，等待结果…';
+      tbStartAutoPolling();
     }));
     const stop = $('#tbLvAutoStop');
     if(stop) stop.addEventListener('click', () => tbLvReq(stop, async () => {
@@ -772,7 +832,7 @@ function tbBindLive(id){
     if(rf) rf.addEventListener('click', () => tbLvReq(rf, async () => {
       if(!tbLive.autoId){ toast('还没有探测任务'); return; }
       const r = await GwApi.getAutoDetectResult(tbLive.autoId);
-      tbLive.autoLast = r || null; renderAuto(r);
+      tbLive.autoLast = r || null; tbRenderAutoResult(r);
     }));
   }
   if(id === 'detect'){
@@ -794,15 +854,6 @@ function tbBindLive(id){
     }));
   }
   if(id === 'detect'){
-    const renderReg = r => {
-      const box = $('#tbLvRegOut'); if(!box) return;
-      if(!r){ box.innerHTML = '没有扫描结果'; return; }
-      const cells = Array.isArray(r.cells) ? r.cells : [];
-      box.innerHTML = `<span class="k">扫描 ${tbLvEsc(r.id || '')}</span> · 总线 ${tbLvEsc(r.bus || '')} · 从站 ${tbLvEsc(String(r.slave_id))} · ${tbLvEsc(r.reg_type || '')} ${tbLvEsc(String(r.start_addr))}~${tbLvEsc(String(r.end_addr))} · 状态 ${tbLvEsc(r.status || '')} · 进度 ${tbLvEsc(String(r.progress || 0))}% · 有应答 ${tbLvEsc(String(r.responded || 0))}/${tbLvEsc(String(r.total || cells.length))}\n`
-        + '<table class="fp-table gw-mt6"><thead><tr><th>地址</th><th>存在</th><th>值</th><th>功能码</th><th>错误</th></tr></thead><tbody>'
-        + cells.map(c => `<tr><td class="num">${tbLvEsc(String(c.address))}</td><td>${c.responded ? '<span class="pt-res-ok">是</span>' : '否'}</td><td class="num">${c.value === null || c.value === undefined ? '—' : tbLvEsc(String(c.value))}</td><td>${c.func_code === null || c.func_code === undefined ? '—' : tbLvEsc(String(c.func_code))}</td><td>${tbLvEsc(c.error || '')}</td></tr>`).join('')
-        + '</tbody></table>';
-    };
     const go = $('#tbLvRegGo');
     if(go) go.addEventListener('click', () => tbLvReq(go, async () => {
       const bus = ($('#tbLvRegBus') || {}).value || '';
@@ -817,18 +868,9 @@ function tbBindLive(id){
       const idRes = await GwApi.startRegisterScan({ bus: bus, slave_id: slave, reg_type: regType, start_addr: from, end_addr: to, timeout_ms: isFinite(timeout) ? timeout : 300, interval_ms: isFinite(gap) ? gap : 50 });
       const id = typeof idRes === 'string' ? idRes : (idRes && (idRes.id || idRes.task_id)) || '';
       if(!id) throw new Error('后端未返回扫描任务 ID');
-      tbLive.regId = id; tbLive.regLast = null;
-      let tries = 0;
-      if(tbLive.regTimer) clearInterval(tbLive.regTimer);
-      tbLive.regTimer = setInterval(async () => {
-        tries++;
-        try{
-          const r = await GwApi.getRegisterScan(tbLive.regId);
-          tbLive.regLast = r || null;
-          renderReg(r);
-          if(!r || r.status !== 'running' || tries > 200){ clearInterval(tbLive.regTimer); tbLive.regTimer = 0; }
-        }catch(e){ clearInterval(tbLive.regTimer); tbLive.regTimer = 0; toast('查询寄存器扫描失败：' + ((e && e.message) || '未知错误')); }
-      }, 700);
+      tbLive.regId = id; tbLive.regLast = null; tbLive.regRunning = true; tbLive.regTries = 0;
+      if(tbLive.regTimer){ clearInterval(tbLive.regTimer); tbLive.regTimer = 0; }
+      tbStartRegPolling();
     }));
     const sug = $('#tbLvRegSuggest');
     if(sug) sug.addEventListener('click', () => tbLvReq(sug, async () => {
@@ -949,4 +991,5 @@ function tbBindLive(id){
         + (snap.length ? '<table class="fp-table"><thead><tr><th>IOA</th><th>值</th><th>质量</th></tr></thead><tbody>' + snap.map(e => `<tr><td class="num">${tbLvEsc(String(e.address))}</td><td class="num">${e.value === null || e.value === undefined ? '—' : tbLvEsc(String(e.value))}</td><td>${tbLvEsc(e.quality || '—')}</td></tr>`).join('') + '</tbody></table>' : '<div class="fp-empty">本轮总召唤未返回任何 IOA</div>');
     }));
   }
+  if(id === 'detect') tbResumeLivePolling();
 }

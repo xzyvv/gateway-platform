@@ -614,8 +614,7 @@ function renderHsPage(){
     const valTxt = escHtml(hsValueText(r)) + (r.q === 'UNCERTAIN' ? '<span class="q-ask">?</span>' : '');
     const stCls = r.st === '越限' ? 'rw' : (r.st === '无数据' ? 'r' : (r.st === '质量存疑' ? 'w' : ''));
     /* 质量戳与状态合并成一列：GOOD 正常只保留状态标签；不可用 / 不可信时把原因直接露出来 */
-    const reason = r.q === 'GOOD' ? '' : (qReason(r.qr) || '');
-    const meta = r.q === 'GOOD' ? '' : (qText(r.q) + (reason ? ' · ' + reason : ''));
+    const meta = hsRowMeta(r);
     const tip = meta ? ` title="${escHtml(meta)}"` : '';
     return `
     <tr>
@@ -720,10 +719,17 @@ function hsRedrawChart(){
   const chartW = Math.max(360, Math.round($('#hsChart').clientWidth || 640));
   const multi = Array.isArray(hsQuery.series) && hsQuery.series.length > 1;
   const vals2 = [];
+  const pushRowRange = r => {
+    if(r && !r.missing && hsHasValue(r) && isFinite(r.v)) vals2.push(r.v);
+    if(r && r.q === 'AGGREGATED'){
+      if(r.minV !== null && isFinite(r.minV)) vals2.push(r.minV);
+      if(r.maxV !== null && isFinite(r.maxV)) vals2.push(r.maxV);
+    }
+  };
   if(multi){
-    hsQuery.series.forEach(s => s.rows.forEach(r => { if(!r.missing && hsHasValue(r) && isFinite(r.v)) vals2.push(r.v); }));
+    hsQuery.series.forEach(s => s.rows.forEach(pushRowRange));
   }else{
-    vals.filter(v => v !== null).forEach(v => vals2.push(v));
+    rows.forEach(pushRowRange);
   }
   hsQuery.limits.forEach(l => vals2.push(l.v));
   let mn = Math.min.apply(null, vals2), mx = Math.max.apply(null, vals2);
@@ -758,7 +764,7 @@ function hsRedrawChart(){
   hsQuery.limits.forEach(l => series.push({data:[l.v], flat:true, color:'#DC2626', noArea:true, dash:'5 4'}));
   /* 越限红点：只有 GOOD 点参与，BAD 无值、UNCERTAIN 不可信（与 KPI「越限点数」同一口径） */
   const overIdx = [];
-  rows.forEach((r, i) => { if(r.over && r.q === 'GOOD') overIdx.push(i); });
+  rows.forEach((r, i) => { if(r.over && (r.q === 'GOOD' || r.q === 'AGGREGATED')) overIdx.push(i); });
   /* 点数过多时按步长抽样：几百个圆点会糊成一片，也白白撑大 SVG */
   const stride = Math.max(1, Math.ceil(overIdx.length / 120));
   const dots = overIdx.filter((_, k) => k % stride === 0).map(i => ({i:i, v:rows[i].v, color:'#DC2626'}));
@@ -817,7 +823,7 @@ function hsChartHover(e){
       dot.hidden = false;
       dot.style.left = (offX + x).toFixed(1) + 'px';
       dot.style.top = (offY + y).toFixed(1) + 'px';
-      dot.classList.toggle('over', !!row.over && row.q === 'GOOD');
+      dot.classList.toggle('over', !!row.over && (row.q === 'GOOD' || row.q === 'AGGREGATED'));
     }else{
       dot.hidden = true;
       dot.classList.remove('over');
@@ -826,13 +832,13 @@ function hsChartHover(e){
   const readout = $('#hsReadout');
   if(readout){
     const stCls = row.st === '越限' ? 'over' : (row.st === '正常' ? 'ok' : (row.st === '质量存疑' ? 'unc' : 'bad'));
-    const reason = row.q === 'GOOD' ? '' : qReason(row.qr);
+    const metaTxt = row.q === 'AGGREGATED' ? hsRowMeta(row) : (qText(row.q) + ((row.q === 'GOOD' ? '' : (qReason(row.qr) || '')) ? ' · ' + (qReason(row.qr) || '') : ''));
     readout.innerHTML =
       '<div class="hs-ro-top"><span class="hs-ro-time">' + escHtml(hsFull(row.t)) + '</span>'
       + '<span class="hs-ro-st ' + stCls + '">' + escHtml(row.st) + '</span></div>'
       + '<div class="hs-ro-val">' + escHtml(hsValueText(row))
       + (hsHasValue(row) && geom.unit ? '<small>' + escHtml(geom.unit) + '</small>' : '') + '</div>'
-      + '<div class="hs-ro-meta">' + escHtml(qText(row.q)) + (reason ? ' · ' + escHtml(reason) : '') + '</div>';
+      + '<div class="hs-ro-meta">' + escHtml(metaTxt) + '</div>';
     readout.hidden = false;
     const rw = readout.offsetWidth || 170;
     let leftPx = x + 12;
@@ -855,7 +861,13 @@ function hsIsLive(){
 function hsRowsFromHistory(items){
   return (Array.isArray(items) ? items : []).map(it => {
     const qs = String(it.quality || '').toLowerCase();
-    const q = qs === 'bad' ? 'BAD' : (qs === 'uncertain' ? 'UNCERTAIN' : 'GOOD');
+    /* 后端聚合桶固定 quality='aggregated'，并带 min_value/max_value/sample_count；
+       原始行的这些字段为 null/1。不能把聚合桶当 GOOD 原始采样，否则有效率/极值/越限全失真。 */
+    const minV = (it.min_value === null || it.min_value === undefined) ? null : Number(it.min_value);
+    const maxV = (it.max_value === null || it.max_value === undefined) ? null : Number(it.max_value);
+    const sampleCount = Number(it.sample_count);
+    const aggregated = qs === 'aggregated' || minV !== null || maxV !== null;
+    const q = aggregated ? 'AGGREGATED' : (qs === 'bad' ? 'BAD' : (qs === 'uncertain' ? 'UNCERTAIN' : 'GOOD'));
     const rawV = Number(it.value);
     const row = {
       t: new Date(Number(it.timestamp)),
@@ -863,11 +875,24 @@ function hsRowsFromHistory(items){
       q: q,
       qr: q === 'BAD' ? '' : (q === 'UNCERTAIN' ? 'stale' : ''),
       over: false,
-      st: ''
+      st: '',
+      aggregated: aggregated,
+      minV: (minV !== null && isFinite(minV)) ? minV : null,
+      maxV: (maxV !== null && isFinite(maxV)) ? maxV : null,
+      sampleCount: (isFinite(sampleCount) && sampleCount > 0) ? sampleCount : 1
     };
     row.st = hsStateOf(row, false);
     return row;
   });
+}
+function hsRowMeta(r){
+  if(!r || r.q === 'GOOD') return '';
+  if(r.q === 'AGGREGATED'){
+    const range = (r.minV !== null && r.maxV !== null) ? '（min ' + r.minV + ' / max ' + r.maxV + '）' : '';
+    return '聚合桶 · ' + (r.sampleCount || 1) + ' 个采样' + range;
+  }
+  const reason = qReason(r.qr) || '';
+  return qText(r.q) + (reason ? ' · ' + reason : '');
 }
 /* 清空结果区并记录空态原因：避免切换测点失败 / 后端报错后残留上一次的 KPI、阈值图例与提示 */
 function hsClearResult(msg){
@@ -983,17 +1008,33 @@ function hsPresent(dev, pt, step, hours, custom, from, to, rows, sourceLabel, re
   /* 变化率规则没有固定阈值：单独标记，避免图上没有阈值线被误读成「规则没生效」 */
   const hasChangeRule = alarmRules.some(r => r.dev === dev && r.pt === pt && r.en !== '0' && r.cond === 'change');
   const limitTxt = hsLimitText(hsQuery.limits, unit);
-  /* 统计只用 GOOD 点：BAD 根本没采到值、UNCERTAIN 的值不可信 */
-  const goodRows = rows.filter(r => r.q === 'GOOD');
-  /* GOOD 但数值缺失（后端解析失败给 null）的点不能按 0 参与均值/极值，先过滤掉 */
-  const vals = goodRows.map(r => r.v).filter(v => v !== null && v !== undefined && isFinite(v));
-  const sum = vals.reduce((a, b) => a + b, 0);
-  /* 越限口径：只有 GOOD 点参与判定，BAD / UNCERTAIN 都不算越限（与图上红点一致） */
-  const over = goodRows.filter(r => r.over).length;
+  /* 统计口径：原始 GOOD 行与后端聚合桶都参与数值统计，但聚合桶不能冒充 GOOD：
+     value 是桶均值，极值取 min_value/max_value，均值按 sample_count 加权；
+     原始质量（GOOD/UNCERTAIN/BAD）已在后端聚合，因此聚合结果不计算"有效率"。 */
+  const aggRows = rows.filter(r => r.q === 'AGGREGATED');
+  const hasAgg = aggRows.length > 0;
+  const dataRows = rows.filter(r => r.q === 'GOOD' || r.q === 'AGGREGATED');
+  let sumW = 0, weightN = 0, dataSamples = 0;
+  let minV = null, maxV = null;
+  dataRows.forEach(r => {
+    const n = r.q === 'AGGREGATED' ? Math.max(1, r.sampleCount || 1) : 1;
+    dataSamples += n;
+    if(r.v !== null && r.v !== undefined && isFinite(r.v)){
+      sumW += r.v * n;
+      weightN += n;
+    }
+    const lo = (r.q === 'AGGREGATED' && r.minV !== null) ? r.minV : r.v;
+    const hi = (r.q === 'AGGREGATED' && r.maxV !== null) ? r.maxV : r.v;
+    if(lo !== null && lo !== undefined && isFinite(lo)) minV = minV === null ? lo : Math.min(minV, lo);
+    if(hi !== null && hi !== undefined && isFinite(hi)) maxV = maxV === null ? hi : Math.max(maxV, hi);
+  });
+  const avgV = weightN ? sumW / weightN : null;
+  const vals = dataRows.map(r => r.v).filter(v => v !== null && v !== undefined && isFinite(v));
+  /* 越限口径：原始点与聚合桶都按各自 value 判定；BAD/UNCERTAIN 不算越限 */
+  const over = dataRows.filter(r => r.over).length;
   const bad = rows.filter(r => r.q === 'BAD').length;
   const unc = rows.filter(r => r.q === 'UNCERTAIN').length;
-  /* 有效率只看 GOOD；存疑与失败分开报，不再合并成「异常」 */
-  const valid = rows.length ? Math.round(goodRows.length / rows.length * 1000) / 10 : 0;
+  const valid = (!hasAgg && rows.length) ? Math.round(dataRows.length / rows.length * 1000) / 10 : null;
   const latest = rows.length ? rows[rows.length - 1] : null;
   const live = hsIsLive();
   const limitFoot = hsQuery.limits.length
@@ -1002,15 +1043,21 @@ function hsPresent(dev, pt, step, hours, custom, from, to, rows, sourceLabel, re
   const kpis = [
     {label:'最新值', icon:'i-activity', value:(latest ? hsValueText(latest) : '—'),
       unit: latest && hsHasValue(latest) ? unit : '',
-      foot: latest ? hsShortTime(latest.t) + ' · ' + latest.st : '暂无采样',
+      foot: latest ? hsShortTime(latest.t) + ' · ' + latest.st + (latest.q === 'AGGREGATED' ? ' · 聚合桶均值(' + (latest.sampleCount || 1) + ' 采样)' : '') : '暂无采样',
       cls: latest && latest.st !== '正常' ? 'warn' : ''},
-    {label:'平均值', icon:'i-grid', value:(vals.length ? (sum / vals.length).toFixed(2) : '—'), unit:unit, foot:'', cls:''},
-    {label:'最大值', icon:'i-columns', value:(vals.length ? String(Math.max.apply(null, vals)) : '—'), unit:unit, foot:'', cls:''},
-    {label:'最小值', icon:'i-columns', value:(vals.length ? String(Math.min.apply(null, vals)) : '—'), unit:unit, foot:'', cls:''},
-    {label:'越限点数', icon:'i-bell', value:String(over), unit:'点',
-      foot: limitFoot,
+    {label:'平均值', icon:'i-grid', value:(avgV !== null ? avgV.toFixed(2) : '—'), unit:unit,
+      foot:hasAgg ? '按 ' + weightN + ' 个采样加权' : '', cls:''},
+    {label:'最大值', icon:'i-columns', value:(maxV !== null ? String(maxV) : '—'), unit:unit,
+      foot:hasAgg ? '含聚合桶 min/max' : '', cls:''},
+    {label:'最小值', icon:'i-columns', value:(minV !== null ? String(minV) : '—'), unit:unit,
+      foot:hasAgg ? '含聚合桶 min/max' : '', cls:''},
+    {label:hasAgg ? '越限桶数' : '越限点数', icon:'i-bell', value:String(over), unit:hasAgg ? '桶' : '点',
+      foot: hasAgg ? ('聚合桶按均值判定' + (limitFoot ? ' · ' + limitFoot : '')) : limitFoot,
       cls:over ? 'warn' : ''},
-    {label:'数据有效率', icon:'i-activity', value:String(valid), unit:'%', foot:`存疑 ${unc} 点 · 失败 ${bad} 点`, cls:valid >= 99 ? 'good' : 'warn'}
+    hasAgg
+      ? {label:'数据有效率', icon:'i-activity', value:'—', unit:'',
+          foot:'聚合 ' + aggRows.length + ' 桶 · ' + dataSamples + ' 采样（原始质量已聚合）', cls:''}
+      : {label:'数据有效率', icon:'i-activity', value:String(valid), unit:'%', foot:`存疑 ${unc} 点 · 失败 ${bad} 点`, cls:valid >= 99 ? 'good' : 'warn'}
   ];
   $('#hsKpis').innerHTML = kpis.map(k => `
     <div class="fp-kpi ${k.cls}">
@@ -1022,8 +1069,11 @@ function hsPresent(dev, pt, step, hours, custom, from, to, rows, sourceLabel, re
   if(kpiNote){
     kpiNote.hidden = !rows.length;
     kpiNote.textContent = rows.length
-      ? '统计口径：最新值为区间最后一个采样；均值 / 极值仅统计 GOOD 点；越限点数仅统计 GOOD 越限点；数据有效率 = GOOD ÷ 总采样。'
-        + ((hsQuery.series && hsQuery.series.length > 1) ? '叠加曲线仅作对比，KPI 与明细基于主测点。' : '')
+      ? (hasAgg
+        ? '统计口径：当前结果为后端聚合桶（每桶 value 为桶均值，极值取桶 min/max，均值按 sample_count 加权，越限按桶均值判定）；原始 GOOD/UNCERTAIN/BAD 已在后端聚合，因此不计算数据有效率。'
+          + ((hsQuery.series && hsQuery.series.length > 1) ? '叠加曲线仅作对比，KPI 与明细基于主测点。' : '')
+        : '统计口径：最新值为区间最后一个采样；均值 / 极值仅统计 GOOD 点；越限点数仅统计 GOOD 越限点；数据有效率 = GOOD ÷ 总采样。'
+          + ((hsQuery.series && hsQuery.series.length > 1) ? '叠加曲线仅作对比，KPI 与明细基于主测点。' : ''))
       : '';
   }
   const limitLegend = $('#hsLimitLegend');
@@ -1136,7 +1186,7 @@ function hsRun(force){
 function hsCsvText(rows, unit){
   const cell = v => csvSafeCell(v);
   const lines = [['时间','数值','单位','质量戳','状态','质量原因'], ...rows.map(r => {
-    const reason = r.q === 'GOOD' ? '' : (qReason(r.qr) || '');
+    const reason = r.q === 'GOOD' ? '' : (r.q === 'AGGREGATED' ? ('聚合桶 ' + (r.sampleCount || 1) + ' 采样') : (qReason(r.qr) || ''));
     return [hsFull(r.t), hsHasValue(r) ? r.v : '', unit, qText(r.q), r.st, reason];
   })];
   return '\uFEFF' + lines.map(r => r.map(cell).join(',')).join('\r\n');

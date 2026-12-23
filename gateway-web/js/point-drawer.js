@@ -251,16 +251,29 @@ function applyDrawerReadonly(on){
     else if(saveBtn.dataset.liveRo === '1'){ saveBtn.disabled = false; delete saveBtn.dataset.liveRo; }
   }
 }
+/* 所有以 devId 为参数的新增点位入口先统一确认未保存抽屉并切到目标设备，
+   保证 curProto / 树选中 / 点位表 DOM 同步，避免跨设备保存时行混排或草稿被静默覆盖。 */
+function prepareDevicePointAction(devId, action){
+  const id = devId || ($('#tree .tree-row.dev.sel') && $('#tree .tree-row.dev.sel').dataset.dev);
+  const m = id && deviceMeta[id];
+  if(!m){ toast('请先选中一个设备'); return ''; }
+  const row = $(`#tree .tree-row.dev[data-dev="${id}"]`);
+  if(!row){ toast('目标设备不存在或尚未展开，请刷新设备树后重试'); return ''; }
+  if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer(action || '切换设备'))
+    return '';
+  pendingPoint = null;
+  if(typeof closeDrawer === 'function') closeDrawer(true);
+  if(typeof selectTreeNode === 'function' && !selectTreeNode(row)) return '';
+  if(typeof setChMode === 'function') setChMode(m.chMode, m.protoName || m.drv);
+  if(typeof showPointView === 'function') showPointView();
+  else if(typeof renderPoints === 'function') renderPoints(id);
+  return id;
+}
 /* 新增虚拟点位：与「新增点位」同一套草稿机制，只是抽屉切到虚拟字段组 */
 function addVirtPoint(devId){
-  const id = devId || $('#tree .tree-row.dev.sel')?.dataset.dev;
-  const m = id && deviceMeta[id];
-  if(!m){ toast('请先选中一个设备'); return; }
-  const row = $('#tree .tree-row.dev[data-dev="' + id + '"]');
-  if(row){
-    $$('#tree .tree-row').forEach(x => x.classList.remove('sel'));
-    row.classList.add('sel');
-  }
+  const id = prepareDevicePointAction(devId, '新增虚拟点位');
+  if(!id) return;
+  const m = deviceMeta[id];
   const list = devicePoints[id] || (devicePoints[id] = []);
   const name = '虚拟点位 ' + (list.length + 1);
   const draft = virtPoint(name, {expr:'(R1*65536+R2)/1000', srcs:['', '']});
@@ -369,7 +382,7 @@ function saveVirtDrawer(p, devId, i){
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   /* 只重绘这一行；行已不在（被过滤 / 排序后重建）时回退整表 */
   if(!refreshPointRow(devId, i)) renderPoints(devId);
-  const again = $('#pointRows tr[data-i="' + i + '"]');
+  const again = $('#pointRows tr[data-dev="' + devId + '"][data-i="' + i + '"]');
   if(again){ selectPoint(again); flashSavedRow(again); }
   const renamed = oldName !== p.name ? renameAlarmRulesPoint(devId, oldName, p.name) : 0;
   const fwRenamed = oldName !== p.name && typeof renameFwRulesPoint === 'function'
@@ -436,7 +449,7 @@ function saveDrawer(){
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   /* 只重绘这一行：整表重建会把其它行的状态与搜索定位一起推倒 */
   if(!refreshPointRow(devId, i)) renderPoints(devId);
-  const again = $(`#pointRows tr[data-i="${i}"]`);
+  const again = $(`#pointRows tr[data-dev="${devId}"][data-i="${i}"]`);
   if(again){ selectPoint(again); flashSavedRow(again); }
   const renamed = oldName !== p.name ? renameAlarmRulesPoint(devId, oldName, p.name) : 0;
   /* 级联：测点改名后上送规则同步跟随（与报警规则同一对象引用） */
@@ -508,7 +521,7 @@ function commitPendingPoint(){
     pendingPoint = null;
     /* 新增测点：补一行即可，不必重建整表 */
     if(!refreshPointRow(pp.devId, list.length - 1)) renderPoints(pp.devId);
-    const trv = $('#pointRows tr[data-i="' + (list.length - 1) + '"]');
+    const trv = $('#pointRows tr[data-dev="' + pp.devId + '"][data-i="' + (list.length - 1) + '"]');
     if(trv) selectPoint(trv);
     toast('已新增虚拟点位「' + vp.name + '」');
     return;
@@ -559,7 +572,7 @@ function commitPendingPoint(){
   pendingPoint = null;
   /* 新增测点：补一行即可，不必重建整表 */
   if(!refreshPointRow(pp.devId, list.length - 1)) renderPoints(pp.devId);
-  const tr = $(`#pointRows tr[data-i="${list.length - 1}"]`);
+  const tr = $(`#pointRows tr[data-dev="${pp.devId}"][data-i="${list.length - 1}"]`);
   if(tr) selectPoint(tr);
   toast(`已新增测点「${p.name}」`);
 }
@@ -639,14 +652,9 @@ function nextDI(list, proto){
 }
 /* 新建测点：右键设备 / 顶部与点位栏「新增点位」共用；未选中设备时自动选中 */
 function addPoint(devId){
-  const id = devId || $('#tree .tree-row.dev.sel')?.dataset.dev;
-  const m = id && deviceMeta[id];
-  if(!m){ toast('请先选中一个设备'); return; }
-  const row = $(`#tree .tree-row.dev[data-dev="${id}"]`);
-  if(row){
-    $$('#tree .tree-row').forEach(x => x.classList.remove('sel'));
-    row.classList.add('sel');
-  }
+  const id = prepareDevicePointAction(devId, '新增点位');
+  if(!id) return;
+  const m = deviceMeta[id];
   const list = devicePoints[id] || (devicePoints[id] = []);
   const n = list.length + 1;
   const native = typeof isNativeProto === 'function' && isNativeProto(m.proto);

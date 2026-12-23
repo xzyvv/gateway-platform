@@ -139,6 +139,8 @@
     'admin role required for this resource':'权限不足：该操作需要管理员角色',
     'viewer role is read-only':'权限不足：只读账号不能执行该操作',
     'invalid or expired websocket ticket':'实时连接票据无效或已过期，请重试',
+    'websocket ticket no longer valid (credentials changed)':'登录凭证已变更，实时连接票据已失效，请重新登录',
+    'too many realtime websocket connections':'实时连接数过多，请关闭多余页面后重试',
     'device not found':'设备不存在'
   };
   function translateMessage(msg){
@@ -150,7 +152,7 @@
   /* 无 body / 非 JSON 的 HTTP 错误响应兜底：按 HTTP 状态归入统一业务码，
      避免 404/405/代理 502 等空响应被误标成 E_NETWORK（网络不可达）。 */
   const HTTP_STATUS_CODES = {
-    400:4000, 401:8000, 403:8003, 404:4004, 405:4000, 409:4010,
+    400:4000, 401:8000, 403:8008, 404:4004, 405:4000, 409:4010,
     415:4150, 422:4220, 429:4290, 502:5003, 503:5003, 504:3001
   };
   function httpStatusFallback(status, raw){
@@ -193,9 +195,9 @@
       if(this.retryable !== null) return this.retryable === true;
       return this.status === 0 || this.status >= 500 || this.code === 'E_TIMEOUT' || this.code === 'E_NETWORK';
     }
-    /** 是否登录态失效（401/8000-8002；403 权限不足不算，避免误登出） */
+    /** 是否登录态失效（401/8000；403/8008 权限不足不算，避免误登出） */
     get isAuthError(){
-      return this.status === 401 || this.code === 8000 || this.code === 8001 || this.code === 8002;
+      return this.status === 401 || this.code === 8000;
     }
     /** details 的文本表示（对象转 JSON） */
     get detailText(){
@@ -280,7 +282,7 @@
         guard.clear();
       }
       const env = unwrapEnvelope(raw);
-      const unauthorized = res.status === 401 || (env.envelope && raw && typeof raw.code === 'number' && [8000, 8001, 8002].indexOf(raw.code) >= 0);
+      const unauthorized = res.status === 401 || (env.envelope && raw && raw.code === 8000);
       if(unauthorized){
         // 登录接口的 401 是「用户名或密码错误」，由登录表单自行展示，不触发会话过期提示
         if(path !== '/auth/login'){
@@ -1016,33 +1018,46 @@
   }
   function connectLive(handlers, options){
     handlers = handlers || {}; options = options || {};
-    const topics = new Set(options.topics || ['point','device','channel','alarm','forward','config','time','writeResult']);
-    let ws = null, closed = false, attempts = 0, lastSeq = -1, heartbeatSec = 20, lastSeen = Date.now();
-    let pingTimer = null, reconnectTimer = null;
+    /* 后端 /api/realtime 真实协议：
+       - 入站文本是原始 DataPoint[] 数组（旧 v1 hello/seq/resync 信封已废弃）
+       - 出站只识别 {action:'subscribe', points:[...]} 与 {action:'unsubscribe'}
+       - 保活由 WebSocket 协议层 Ping/Pong 完成（浏览器自动回 Pong，JS 不可见），
+         因此不再发送 JSON ping，也不能因长时间没有文本批次而主动 close。 */
+    let ws = null, closed = false, attempts = 0, reconnectTimer = null;
+    let subscribedPoints = Array.isArray(options.points)
+      ? Array.from(new Set(options.points.map(x => String(x)).filter(Boolean)))
+      : [];
     const controller = {
-      send(frame){ if(ws && ws.readyState === 1) ws.send(JSON.stringify(frame)); },
-      subscribe(list){ (list || []).forEach(t => topics.add(t)); this.send({ type:'sub', data:{ topics:Array.from(topics) } }); },
-      unsubscribe(list){ (list || []).forEach(t => topics.delete(t)); this.send({ type:'unsub', data:{ topics:Array.from(topics) } }); },
-      resync(sinceSeq){ this.send({ type:'resync', data:{ sinceSeq: sinceSeq == null ? Math.max(0, lastSeq) : sinceSeq } }); },
+      subscribe(list){
+        if(!Array.isArray(list) || !list.length) return;
+        subscribedPoints = Array.from(new Set(subscribedPoints.concat(list.map(x => String(x)).filter(Boolean))));
+        if(!subscribedPoints.length) return;
+        if(ws && ws.readyState === 1) try{ ws.send(JSON.stringify({ action:'subscribe', points: subscribedPoints })); }catch(e){}
+      },
+      unsubscribe(list){
+        if(!Array.isArray(list) || !list.length || !subscribedPoints.length) return;
+        const drop = new Set(list.map(x => String(x)));
+        subscribedPoints = subscribedPoints.filter(x => !drop.has(x));
+        if(ws && ws.readyState === 1){
+          try{
+            ws.send(JSON.stringify(subscribedPoints.length
+              ? { action:'subscribe', points: subscribedPoints }
+              : { action:'unsubscribe' }));
+          }catch(e){}
+        }
+      },
+      resync(){
+        /* 后端无 v1 seq/resync 语义：断线重连会自动恢复推送，保留空实现兼容旧调用 */
+      },
       close(){
         closed = true;
         if(reconnectTimer){ clearTimeout(reconnectTimer); reconnectTimer = null; }
-        if(pingTimer){ clearInterval(pingTimer); pingTimer = null; }
         if(ws) try{ ws.close(1000, 'client close'); }catch(e){}
         ws = null;
         if(typeof handlers.onClose === 'function') handlers.onClose({ code:1000, reason:'client close' });
       },
       get connected(){ return !!(ws && ws.readyState === 1); }, mode:'live'
     };
-    function startPing(){
-      if(closed) return;
-      if(pingTimer){ clearInterval(pingTimer); pingTimer = null; }
-      pingTimer = setInterval(() => {
-        if(closed) return;
-        if(Date.now() - lastSeen > heartbeatSec * 2000){ if(ws) try{ ws.close(); }catch(e){} return; }
-        controller.send({ type:'ping', data:{} });
-      }, Math.max(1000, heartbeatSec * 1000));
-    }
     function scheduleReconnect(){
       if(closed) return;
       /* 未登录 / 已退出时不再重连；HTTP 401 会由登录层接管 */
@@ -1079,43 +1094,29 @@
       ws = sock;
       sock.onopen = () => {
         if(ws !== sock) return;
-        attempts = 0; lastSeen = Date.now();
+        attempts = 0;
         if(typeof handlers.onStatus === 'function') handlers.onStatus('open');
-        controller.send({ type:'sub', data:{ topics:Array.from(topics) } });
-        startPing();
+        /* 默认不订阅（接收全量 DataPoint[]）；显式传入 points 或调用 subscribe 时才按点位过滤 */
+        if(subscribedPoints.length){
+          try{ sock.send(JSON.stringify({ action:'subscribe', points: subscribedPoints })); }catch(e){}
+        }
       };
       sock.onmessage = ev => {
         if(ws !== sock) return;
-        lastSeen = Date.now();
         let frame = null;
         try{ frame = JSON.parse(ev.data); }catch(err){ return; }
-        // 后端 /api/realtime 直接推 DataPoint[] 原始批次（无 v1 帧信封）
+        // 后端 /api/realtime 直接推 DataPoint[] 原始批次
         if(Array.isArray(frame)){
           if(typeof handlers.onBatch === 'function') handlers.onBatch(frame);
           else if(typeof handlers.onFrame === 'function') handlers.onFrame({ v:0, type:'data', data:frame });
           return;
         }
-        if(!frame || frame.v !== 1 || typeof frame.type !== 'string') return;
-        if(typeof frame.seq === 'number' && frame.type !== 'heartbeat' && frame.seq > lastSeq + 1 && lastSeq >= 0){
-          controller.resync(lastSeq);
-        }
-        if(typeof frame.seq === 'number') lastSeq = Math.max(lastSeq, frame.seq);
-        if(frame.type === 'hello' && frame.data && frame.data.heartbeatSec){
-          const nextHb = Number(frame.data.heartbeatSec);
-          if(isFinite(nextHb) && nextHb > 0 && nextHb !== heartbeatSec){
-            heartbeatSec = nextHb;
-            startPing();
-          }
-        }
-        if(typeof handlers.onFrame === 'function') handlers.onFrame(frame);
-        const cb = handlers['on' + frame.type.charAt(0).toUpperCase() + frame.type.slice(1)];
-        if(typeof cb === 'function') cb(frame.data, frame);
+        /* 后端当前没有 JSON 心跳帧/确认帧，忽略未知文本，避免继续维护无效的 v1 信封分支 */
       };
       sock.onerror = () => { if(ws === sock && typeof handlers.onError === 'function') handlers.onError(new Error('WebSocket error')); };
       sock.onclose = () => {
         if(ws !== sock) return;
         ws = null;
-        if(pingTimer){ clearInterval(pingTimer); pingTimer = null; }
         if(typeof handlers.onStatus === 'function') handlers.onStatus('closed');
         if(!closed) scheduleReconnect();
       };
@@ -1123,6 +1124,7 @@
     open();
     return controller;
   }
+
   const GwRealtime = {
     get mode(){ return state.mode; },
     connect(handlers, options){ return state.mode === 'live' ? connectLive(handlers, options) : mockConnect(handlers, options); },

@@ -5,6 +5,10 @@
 (function(){
   'use strict';
   if(typeof logs === 'undefined' || typeof fwTargets === 'undefined') return;
+  /* 演示报文只服务 mock 模式：live 模式北向报文必须来自真实上送日志流，
+     绝不能包装 renderLog/renderForward 或向 logs.events 注入固定时间的伪造帧。 */
+  const fwIsLive = () => typeof GwApi !== 'undefined' && GwApi && GwApi.mode === 'live';
+  if(fwIsLive()) return;
   const $ = s => document.querySelector(s);
   const esc = s => String(s == null ? '' : s);
 
@@ -201,6 +205,7 @@
   }
   let lastSig = '';
   function sync(force){
+    if(fwIsLive()) return false;
     const now = sig();
     if(!force && now === lastSig) return false;
     lastSig = now;

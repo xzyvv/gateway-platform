@@ -3,7 +3,7 @@
  *
  * 覆盖：
  *   1. api-client：Bearer 注入、401 清除 token / 派发 unauthorized、登录 401 不误清、
- *      validateConfig 仅发送 config、writePoints 幂等参数、live WS 子协议携带 token 且重连后恢复心跳；
+ *      validateConfig 仅发送 config、writePoints 幂等参数、live WS 子协议携带一次性 ticket 且使用 subscribe 协议；
  *   2. login：退出登录清 token → 派发 gw:logout → 写入退出提示并整页刷新；刷新后登录页读取并消费提示；
  *   3. CSV 公式注入防护：csvSafeCell 与后端 csv_field 同口径，且历史 / 点位 / 日志三处导出均复用；
  *   4. 源码级回归守卫：北向预设凭据剥离含 header、预览遮罩 header/user、写入结果未知与幂等键复用、
@@ -254,11 +254,24 @@ async function testApiClient() {
     assert.equal(et.events.filter((e) => e.type === 'gw:unauthorized').length, 0);
   });
 
-  await checkAsync('api-client：live WS 先换一次性 ws-ticket（gw-ticket 子协议），重连后恢复心跳定时器', async () => {
+  await checkAsync('api-client：403 非 JSON 兜底映射为 8008 且不当作登录失效，8001/8002 不再参与鉴权判定', async () => {
+    await loginSession('csrf-403');
+    sandbox.fetch = async () => ({ status: 403, ok: false, json: async () => { throw new Error('no json'); }, text: async () => '', headers: { forEach() {} } });
+    await assert.rejects(() => GwApi.getConfig(), (e) => {
+      assert.equal(e.status, 403);
+      assert.equal(e.code, 8008);
+      assert.equal(e.isAuthError, false);
+      return true;
+    });
+    assert.equal(GwApi.isAuthenticated, true, '403 权限不足不应清理会话');
+    const apiSrc = read('api-client.js');
+    assert.ok(!apiSrc.includes('8001') && !apiSrc.includes('8002') && !apiSrc.includes('8003'), 'api-client 仍引用后端不存在的 8001/8002/8003');
+    assert.ok(apiSrc.includes('403:8008'), 'HTTP 403 兜底码应为 8008');
+  });
+
+  await checkAsync('api-client：live WS 使用真实 subscribe/unsubscribe 协议且不靠文本心跳自断连', async () => {
     FakeWebSocket.instances = [];
     await loginSession('csrf-ws');
-    sandbox.fetch = ticketFetch('tk-live-1');
-    const origFetch = sandbox.fetch;
     let ticketSeq = 0;
     sandbox.fetch = async (url, init) => {
       lastFetch = { url, init };
@@ -268,13 +281,13 @@ async function testApiClient() {
       }
       return jsonResponse(200, { code: 0, message: 'success', data: {} });
     };
-    void origFetch;
     const statuses = [];
+    const batches = [];
     const ctl = GwRealtime.connect({
       onStatus: (s) => statuses.push(s),
       onError: (e) => { throw e; },
-      onBatch() {},
-    }, { topics: ['point'] });
+      onBatch(b) { batches.push(b); },
+    }, { points: ['D003/出口温度'] });
     await flush();
     const ws1 = FakeWebSocket.instances[0];
     assert.ok(ws1, '未创建 WS');
@@ -286,10 +299,19 @@ async function testApiClient() {
     ws1.readyState = 1;
     ws1.onopen();
     assert.ok(statuses.includes('open'));
-    assert.ok(timers.intervals().some((t) => t.ms === 20000), '打开后应启动 20s 心跳');
+    assert.equal(timers.intervals().length, 0, '不应再用前端文本心跳/超时断连定时器');
+    assert.deepEqual(ws1.sent.map((s) => JSON.parse(s)), [{ action: 'subscribe', points: ['D003/出口温度'] }]);
+    ws1.onmessage({ data: JSON.stringify([{ point_id: 'D003/出口温度', value: 36.5, quality: 'Good' }]) });
+    assert.equal(batches.length, 1, '应把原始 DataPoint[] 批次交给 onBatch');
+    ws1.onmessage({ data: JSON.stringify({ v: 1, seq: 1, type: 'hello', data: { heartbeatSec: 5 } }) });
+    assert.equal(timers.intervals().length, 0, '旧 v1 hello 帧不得再触发心跳定时器');
+    ctl.subscribe(['D003/频率给定']);
+    assert.deepEqual(JSON.parse(ws1.sent[ws1.sent.length - 1]), { action: 'subscribe', points: ['D003/出口温度', 'D003/频率给定'] });
+    ctl.unsubscribe(['D003/出口温度', 'D003/频率给定']);
+    assert.deepEqual(JSON.parse(ws1.sent[ws1.sent.length - 1]), { action: 'unsubscribe' });
     ws1.readyState = 3;
     ws1.onclose();
-    assert.equal(timers.intervals().length, 0, '断开后应清理心跳定时器');
+    assert.equal(timers.intervals().length, 0, '断开后不得残留心跳定时器');
     assert.equal(timers.runTimeouts(), 1, '应安排一次重连');
     await flush();
     const ws2 = FakeWebSocket.instances[1];
@@ -297,11 +319,13 @@ async function testApiClient() {
     assert.equal(Array.from(ws2.protocols || []).join(','), 'gw-ticket.tk-live-2', '每次重连都应换新 ticket');
     ws2.readyState = 1;
     ws2.onopen();
-    assert.ok(timers.intervals().some((t) => t.ms === 20000), '重连成功后心跳必须恢复（原缺陷：只建一次）');
-    ws2.onmessage({ data: JSON.stringify({ v: 1, seq: 1, type: 'hello', data: { heartbeatSec: 5 } }) });
-    assert.ok(timers.intervals().some((t) => t.ms === 5000), 'hello 更新心跳周期后应重建定时器');
+    ws2.onmessage({ data: JSON.stringify([{ point_id: 'p', value: 1 }]) });
+    assert.equal(batches.length, 2, '重连后应继续接收实时批次');
     ctl.close();
-    assert.equal(timers.intervals().length, 0, '关闭后不应残留心跳定时器');
+    assert.equal(timers.intervals().length, 0, '关闭后不应残留定时器');
+    const apiSrc = read('api-client.js');
+    assert.ok(!apiSrc.includes("type:'ping'") && !apiSrc.includes('pingTimer'), 'api-client 仍残留 v1 ping 逻辑');
+    assert.ok(!apiSrc.includes("type:'sub'") && !apiSrc.includes("type:'resub'"), 'api-client 仍残留 v1 订阅帧');
   });
 
   await checkAsync('api-client：诊断日志 WS 使用一次性 ws-ticket 子协议', async () => {
@@ -611,6 +635,225 @@ function testOverviewHealthMapping() {
   });
 }
 
+/* ---------- 5. 本轮前端技术债务修复专项回归 ---------- */
+function testDebtFixes() {
+  const extractFn = (src, name) => {
+    const start = src.indexOf('function ' + name + '(');
+    assert.ok(start >= 0, `未找到函数 ${name}`);
+    const end = src.indexOf('\n}', start);
+    assert.ok(end > start, `函数 ${name} 结束位置未找到`);
+    return src.slice(start, end + 2);
+  };
+
+  check('finding-1：fw-frames 演示报文仅在 mock 模式启用，live 不包装渲染也不注入假帧', () => {
+    const ctx = vm.createContext({
+      GwApi: { mode: 'live' },
+      logs: { events: [] },
+      fwTargets: [{ on: true, proto: 'MQTT' }],
+      window: {},
+      document: {},
+    });
+    ctx.window = ctx;
+    vm.runInContext(read('fw-frames.js'), ctx, { filename: 'fw-frames.js' });
+    assert.equal(ctx.logs.events.length, 0, 'live 模式不得注入演示北向帧');
+    assert.equal(ctx.window.renderLog, undefined, 'live 模式不得包装 renderLog');
+    assert.equal(ctx.window.renderForward, undefined, 'live 模式不得包装 renderForward');
+    assert.ok(read('fw-frames.js').includes('if(fwIsLive()) return;'), '缺少 live 入口守卫');
+  });
+
+  check('finding-3/4/5：保存刷新不重建 WS、unauthorized 完整清会话、告警快照按来源保留且口径统一', () => {
+    const lb = read('live-bridge.js');
+    assert.ok(lb.includes('state.pullQueued = true'), 'pullAll 在途未记录重跑标记');
+    assert.ok(lb.includes('if(!state.ws) connectRealtime()'), 'pullAll 仍无条件重建实时 WS');
+    assert.ok(lb.includes('if(!state.pollTimer) startPolling()'), 'pullAll 仍无条件重建轮询');
+    assert.ok(lb.includes('if(!state.logConn) setupLiveLogs()'), 'pullAll 仍无条件重建日志流');
+    assert.ok(/addEventListener\('gw:unauthorized',\s*function\(\)\{\s*clearSensitiveState\(\)/.test(lb), 'gw:unauthorized 未复用完整敏感状态清理');
+    const loginSrc = read('login.js');
+    assert.ok(/addEventListener\('gw:unauthorized'[\s\S]{0,500}location\.reload\(\)/.test(loginSrc), 'unauthorized 后未刷新页面清除残留 DOM');
+    assert.ok(lb.includes("if(state.overviewTimer){ clearTimeout(state.overviewTimer); state.overviewTimer = 0; }"), 'teardown/清理未清除 overviewTimer');
+    assert.ok(lb.includes('eventsFailed') && lb.includes('currentFailed'), 'mergeAlarmSnap 未记录部分失败状态');
+    assert.ok(lb.includes('const prev = snap') || /mergeAlarmSnap\(snap, eventsRes, currentRes\)[\s\S]{0,400}prev/.test(lb), 'mergeAlarmSnap 未保留旧快照');
+    const ov = read('overview.js');
+    assert.ok(ov.includes('function ovLiveCurrentFromSnap'), '概览未抽出统一的当前告警数据源');
+    assert.ok(ov.includes('const liveCurrentRows = live ? ovLiveCurrentFromSnap(alarmSnap) : null'), '概览未按统一来源取当前告警');
+    assert.ok(ov.includes('liveAlarmFailed'), '概览未展示告警接口失败状态');
+  });
+
+  check('finding-6：配置导出包含点位高级参数与通道 asduLen/variant', () => {
+    const cio = read('config-io.js');
+    const start = cio.indexOf('function buildConfig()');
+    const end = cio.indexOf('function cfgPointCount');
+    assert.ok(start >= 0 && end > start, '未找到 buildConfig');
+    const exportBlock = cio.slice(start, end);
+    ['interval', 'timeout', 'offset', 'deadband', 'ct', 'pt', 'formula', 'onChange', 'alarmHi', 'alarmLo', 'writeMin', 'writeMax', 'asduLen', 'variant']
+      .forEach(k => assert.ok(new RegExp('\\b' + k + '\\s*:').test(exportBlock), `配置导出缺少字段 ${k}`));
+  });
+
+  check('finding-7/8/9：模板强制同协议、应用默认周期/字节序、live 跳过虚拟点位', () => {
+    const tpl = read('tpl.js');
+    assert.ok(tpl.includes('const tplProtoMatchesTarget = (tpl, meta) =>'), '缺少模板协议一致性校验');
+    assert.ok(tpl.includes('st.protoMismatch = true'), '套用/预览未拒绝跨协议模板');
+    assert.ok(tpl.includes('TPL_BYTE_ORDER_MAP'), '缺少模板默认字节序映射');
+    const pfn = extractFn(tpl, 'tplPointFromTemplate');
+    assert.ok(pfn.includes('tpl.defaultInterval'), '套用模板未使用 defaultInterval');
+    assert.ok(pfn.includes('tpl.defaultByteOrder'), '套用模板未使用 defaultByteOrder');
+    assert.ok(pfn.includes('normPoint(src, proto)'), '模板点位归一化未传目标协议');
+    const applyBlock = extractFn(tpl, 'applyTemplateToDevice');
+    assert.ok(applyBlock.includes('if(live){ st.virtSkipped++; return; }'), 'live 套用模板未跳过虚拟点位');
+    const openBlock = extractFn(tpl, 'openTplPicker');
+    assert.ok(openBlock.includes('prepareDevicePointAction'), '模板导入入口未统一确认/切换设备');
+  });
+
+  check('finding-10：Double 点位按 8 字节分配缓冲区并可往返解码', () => {
+    const src = read('order-ux.js');
+    const start = src.indexOf('const sizeOf');
+    const end = src.indexOf('function fmtNum');
+    assert.ok(start >= 0 && end > start, '未找到字节序编解码实现');
+    const ctx = vm.createContext({});
+    vm.runInContext(src.slice(start, end) + '\n;globalThis.b = bytesOf; globalThis.d = decodeStream; globalThis.s = sizeOf;', ctx);
+    assert.equal(ctx.s('Double'), 8);
+    assert.equal(ctx.s('double'), 8);
+    const bytes = ctx.b('3.141592653589793', 'Double');
+    assert.equal(bytes.length, 8, 'Double 必须分配 8 字节，避免 setFloat64 越界');
+    assert.ok(Math.abs(ctx.d(bytes, 'Double') - 3.141592653589793) < 1e-12, 'Double 编解码不可还原');
+    assert.equal(ctx.b('1.5', 'Float').length, 4, 'Float 仍应为 4 字节');
+  });
+
+  check('finding-11：历史聚合桶保留 AGGREGATED 与 min/max/sample_count，KPI 不再冒充 GOOD 原始采样', () => {
+    const src = read('history.js');
+    const ctx = vm.createContext({
+      hsStateOf: (row) => (row.over ? '越限' : '正常'),
+      qText: (q) => String(q),
+      qReason: (r) => String(r || ''),
+    });
+    vm.runInContext(extractFn(src, 'hsRowsFromHistory') + '\n' + extractFn(src, 'hsRowMeta') + '\n;globalThis.rowsFrom = hsRowsFromHistory; globalThis.meta = hsRowMeta;', ctx);
+    const rows = ctx.rowsFrom([
+      { timestamp: 1000, value: 10, quality: 'aggregated', min_value: 5, max_value: 20, sample_count: 4 },
+      { timestamp: 2000, value: 3, quality: 'good', min_value: null, max_value: null, sample_count: 1 },
+    ]);
+    assert.equal(rows[0].q, 'AGGREGATED', '聚合桶不得映射为 GOOD');
+    assert.equal(rows[0].v, 10);
+    assert.equal(rows[0].minV, 5);
+    assert.equal(rows[0].maxV, 20);
+    assert.equal(rows[0].sampleCount, 4);
+    assert.equal(rows[1].q, 'GOOD');
+    assert.ok(ctx.meta(rows[0]).includes('聚合桶') && ctx.meta(rows[0]).includes('4'), '聚合桶缺少可辨识的粒度说明');
+    assert.ok(src.includes("const dataRows = rows.filter(r => r.q === 'GOOD' || r.q === 'AGGREGATED')"), '统计未纳入聚合桶');
+    assert.ok(src.includes('sumW += r.v * n'), '均值未按 sample_count 加权');
+    assert.ok(src.includes('r.minV !== null') && src.includes('r.maxV !== null'), '极值未取聚合桶 min/max');
+    assert.ok(src.includes("hasAgg ? '越限桶数' : '越限点数'"), '越限 KPI 未区分聚合桶');
+    assert.ok(read('model.js').includes('AGGREGATED'), 'model.js 缺少 AGGREGATED 质量文案');
+  });
+
+  check('finding-12：日志事件带 epoch 时间戳，跨午夜排序/尾部/签名基于 ts', () => {
+    const rl = read('runtime-log.js');
+    const ctx = vm.createContext({ Date });
+    vm.runInContext(extractFn(rl, 'logLegacyTs') + '\n' + extractFn(rl, 'logEventTs') + '\n' + extractFn(rl, 'logEvCmp')
+      + '\n;globalThis.tsOf = logEventTs; globalThis.cmp = logEvCmp;', ctx);
+    const d1 = new Date(2026, 11, 23, 23, 59, 59, 900).getTime();
+    const d2 = new Date(2026, 11, 24, 0, 0, 1, 100).getTime();
+    const a = { ts: d1, t: '23:59:59.900' };
+    const b = { ts: d2, t: '00:00:01.100' };
+    assert.ok(ctx.cmp(a, b) < 0, '跨午夜后新事件应排在旧事件之后');
+    assert.ok(ctx.cmp(b, a) > 0);
+    const legacy = { t: '08:00:00.250' };
+    assert.ok(ctx.tsOf(legacy) > 0, '旧事件缺少 ts 时应能按显示时间兜底');
+    assert.ok(rl.includes('logEventTs(last) <= logEventTs(e)'), 'logPush 尾部判断未使用 epoch 时间戳');
+    const lr = read('log-rest.js');
+    assert.ok(lr.includes('.sort(logEvCmp)'), '日志列表排序未使用 epoch 比较器');
+    assert.ok(lr.includes('logEventTs(ev[0])') && lr.includes('logEventTs(ev[n - 1])'), '日志视图签名未使用 epoch 时间戳');
+    assert.ok(read('live-bridge.js').includes('ts: ts, t: logClock(ts)'), '后端日志解析未写入 ts');
+    assert.ok(read('alarm-page.js').includes('ts: d.getTime()'), '本地报警日志未写入 ts');
+  });
+
+  check('finding-13：工具箱轮询不因重绘清空，离页/隐藏暂停并可恢复', () => {
+    const tb = read('toolbox.js');
+    assert.ok(tb.includes('function tbStopLivePolling'), '缺少轮询停止入口');
+    assert.ok(tb.includes('function tbResumeLivePolling'), '缺少轮询恢复入口');
+    assert.ok(tb.includes("document.addEventListener('visibilitychange'"), '缺少页面可见性联动');
+    const bind = extractFn(tb, 'tbBindLive');
+    assert.ok(!/function tbBindLive\(id\)\{\s*if\(tbLive\.autoTimer\)/.test(bind), 'tbBindLive 开头仍无条件清理轮询');
+    assert.ok(tb.includes('if(tbCur !== b.dataset.tool) tbStopLivePolling();'), '切换工具时未停止旧轮询');
+    assert.ok(bind.includes('tbResumeLivePolling()'), '进入探测工具未恢复轮询');
+    assert.ok(read('core.js').includes("if(fromPage === 'toolbox' && key !== 'toolbox' && typeof tbStopLivePolling === 'function') tbStopLivePolling();"), '离开工具箱页未停止轮询');
+  });
+
+  check('finding-14：报警表单数值/hold 校验与后端一致且不校验 offline 隐藏字段', () => {
+    const src = read('alarm-page.js');
+    const ctx = vm.createContext({});
+    vm.runInContext('const ALARM_HOLD_MAX_SECS = 2592000;\n' + extractFn(src, 'alarmParseNum') + '\n' + extractFn(src, 'alarmNormHold')
+      + '\n;globalThis.parseNum = alarmParseNum; globalThis.normHold = alarmNormHold;', ctx);
+    assert.equal(ctx.parseNum('1e3'), 1000);
+    assert.equal(ctx.parseNum('.5'), 0.5);
+    assert.equal(ctx.parseNum('+5'), 5);
+    assert.equal(ctx.parseNum('1.'), 1);
+    assert.equal(ctx.parseNum('-2.5'), -2.5);
+    assert.equal(ctx.parseNum('Infinity'), null);
+    assert.equal(ctx.parseNum(''), null);
+    { const r = ctx.normHold('offline', ''); assert.equal(r.ok, true); assert.equal(r.hold, '0'); }
+    { const r = ctx.normHold('gt', ''); assert.equal(r.ok, true); assert.equal(r.hold, '0'); }
+    { const r = ctx.normHold('gt', '60'); assert.equal(r.ok, true); assert.equal(r.hold, '60'); }
+    assert.equal(ctx.normHold('gt', '2592000').ok, true);
+    assert.equal(ctx.normHold('gt', '2592001').ok, false, 'hold 上限应与后端 30 天一致');
+    assert.equal(ctx.normHold('gt', '1.5').ok, false);
+    assert.equal(ctx.normHold('gt', '-1').ok, false);
+    const form = extractFn(src, 'readAlarmForm');
+    assert.ok(form.includes('alarmNormHold(cond'), '单条表单未复用 hold 校验');
+    assert.ok(form.includes('const hiUsed') && form.includes('const loUsed'), '未按条件只校验启用的阈值字段');
+    const batch = extractFn(src, 'readAlarmBatch');
+    assert.ok(batch.includes('alarmParseNum') && batch.includes('alarmNormHold'), '批量表单校验未与单条对齐');
+    assert.ok(src.includes("const errEl = $('#alErr')"), '隐藏字段报错未回退到表单错误区');
+  });
+
+  check('finding-15：右键跨设备点位入口统一确认/切表，refreshPointRow 校验 data-dev', () => {
+    const pd = read('point-drawer.js');
+    assert.ok(pd.includes('function prepareDevicePointAction'), '缺少统一设备切换入口');
+    assert.ok(pd.includes('prepareDevicePointAction(devId, \'新增虚拟点位\')'), 'addVirtPoint 未走统一入口');
+    assert.ok(pd.includes('prepareDevicePointAction(devId, \'新增点位\')'), 'addPoint 未走统一入口');
+    assert.ok(pd.includes('selectTreeNode(row)') && pd.includes('showPointView()'), '切换设备未同步树选中与点位表');
+    const wb = read('workbench.js');
+    const refresh = extractFn(wb, 'refreshPointRow');
+    assert.ok(refresh.includes('firstRow.dataset.dev !== devId'), 'refreshPointRow 未校验当前表格设备');
+    assert.ok(refresh.includes('tr[data-dev="${devId}"][data-i="${i}"]'), 'refreshPointRow 行匹配未带 data-dev');
+  });
+
+  check('finding-17：北向主题/keep/header 校验与后端对齐，保存失败不提前推进签名', () => {
+    const fw = read('forward.js');
+    const ctx = vm.createContext({});
+    vm.runInContext(extractFn(fw, 'fwMqttTopicErr') + '\n' + extractFn(fw, 'fwHeaderEntries') + '\n' + extractFn(fw, 'fwHeaderEntryErr')
+      + '\n;globalThis.topicErr = fwMqttTopicErr; globalThis.entries = fwHeaderEntries; globalThis.entryErr = fwHeaderEntryErr;', ctx);
+    assert.ok(ctx.topicErr('$SYS/a').includes('$'), '$ 前缀主题应被拒绝');
+    assert.ok(ctx.topicErr('a\x01b').includes('控制字符'), '控制字符主题应被拒绝');
+    assert.ok(ctx.topicErr('a b') && ctx.topicErr('a/#') && ctx.topicErr('中文/a'));
+    assert.equal(ctx.topicErr('factory/line1/data'), '');
+    assert.equal(JSON.stringify(ctx.entries('X-A: 1\n\nX-B: 2')), JSON.stringify(['X-A: 1', 'X-B: 2']));
+    assert.equal(JSON.stringify(ctx.entries('X-A: 1; X-B: 2')), JSON.stringify(['X-A: 1', 'X-B: 2']));
+    assert.equal(ctx.entryErr('X-A: 1'), '');
+    assert.ok(ctx.entryErr('BadLine'));
+    assert.ok(ctx.entryErr('X-A:   '));
+    const checkTarget = extractFn(fw, 'fwCheckTarget');
+    assert.ok(checkTarget.includes('fwMqttTopicErr(vals.topic)') && checkTarget.includes('fwMqttTopicErr(ex)'), 'MQTT 主/附加主题未复用统一校验');
+    assert.ok(checkTarget.includes('kv < 5 || kv > 3600'), 'keep 未校验 [5,3600] 范围');
+    assert.ok(checkTarget.includes('fwHeaderEntries(vals.header)'), 'Webhook header 未校验行格式');
+    const sync = extractFn(fw, 'fwLiveSyncTargets');
+    const thenPos = sync.indexOf('GwApi.saveNorthTargets(list).then(res => {');
+    const setPos = sync.indexOf('fwLiveLastSig = sig;');
+    assert.ok(thenPos > 0 && setPos > thenPos, 'fwLiveLastSig 必须在保存成功回调后才更新');
+    const catchPart = sync.slice(sync.indexOf('.catch(err => {'));
+    assert.ok(!catchPart.includes('fwLiveLastSig'), '保存失败回调不得写入成功基线');
+    assert.ok(sync.includes('sig === fwLiveSavingSig'), '缺少在途保存防重复触发保护');
+  });
+
+  check('finding-18：新增/编辑上送规则继承目标级 ptTrig/ptFallback 策略', () => {
+    const fw = read('forward.js');
+    const apply = extractFn(fw, 'applyRuleForm');
+    assert.ok(apply.includes('const targetSend = (fwTargets[fwCur] && fwTargets[fwCur].send) || {}'), '未读取目标级 send 策略');
+    assert.ok(apply.includes("trig: targetSend.ptTrig || '周期聚合'"), '规则 base 未继承 ptTrig');
+    assert.ok(apply.includes("fallback: targetSend.ptFallback || ''"), '规则 base 未继承 ptFallback');
+  });
+}
+
+await testDebtFixes();
 await testApiClient();
 await testLoginLogout();
 testCsvGuard();

@@ -15,6 +15,7 @@
   const state = {
     ready: false,
     pulling: null,
+    pullQueued: false,
     ws: null,
     pollTimer: 0,
     pointIndex: new Map(),      /* point_id -> { devKey, i } */
@@ -876,7 +877,7 @@
       ]);
       if(!isLive()) return;
       state.status = s || {};
-      if(alarmSnap || currentSnap){
+      if(alarmSnap || currentSnap || state.alarmCache){
         state.alarmCache = mergeAlarmSnap(state.alarmCache, alarmSnap, currentSnap);
         if(typeof invalidateAlarmTrigCache === 'function') invalidateAlarmTrigCache();
       }
@@ -2588,10 +2589,17 @@
   function parseLogLine(raw){
     const text = asText(raw).trim();
     if(!text) return null;
+    const parseTs = v => {
+      if(v === undefined || v === null || v === '') return Date.now();
+      const n = Number(v);
+      if(isFinite(n)) return n;
+      const parsed = Date.parse(String(v));
+      return isFinite(parsed) ? parsed : Date.now();
+    };
     let obj = null;
     try{ obj = JSON.parse(text); }catch(e){ obj = null; }
     if(obj && typeof obj === 'object'){
-      const ts = obj.timestamp ? Date.parse(obj.timestamp) : (obj.ts ? Number(obj.ts) : Date.now());
+      const ts = parseTs(obj.timestamp !== undefined ? obj.timestamp : obj.ts);
       const lv = mapLogLevel(obj.level || obj.level_name || 'info');
       const target = asText(obj.target || '');
       const fields = (obj.fields && typeof obj.fields === 'object') ? obj.fields : {};
@@ -2602,7 +2610,7 @@
       const auditText = readableAuditLog(msg);
       if(auditText !== null){
         if(!auditText) return null;
-        return { t: logClock(ts), lv: lv, dir:'sys', src:'gw', dev:'', pt:'—', msg: auditText, frame:'', cats:['log'] };
+        return { ts: ts, t: logClock(ts), lv: lv, dir:'sys', src:'gw', dev:'', pt:'—', msg: auditText, frame:'', cats:['log'] };
       }
       if(isNoisyInternalLog(target, msg, lv)) return null;
       const readable = translateSystemLog(msg);
@@ -2611,18 +2619,19 @@
       if(lv === 'error' || lv === 'warn' || /alarm|报警/.test(hay)) cats.push('alarm');
       if(/south|scheduler|collector|modbus|dlt645|cjt188|bus|采集|read/.test(hay)) cats.push('collect');
       if(/north|mqtt|webhook|forward|publish|北向/.test(hay)) cats.push('forward');
-      return { t: logClock(ts), lv: lv, dir:'sys', src:'gw', dev:'', pt:'—', msg: readable, frame:'', cats: cats };
+      return { ts: ts, t: logClock(ts), lv: lv, dir:'sys', src:'gw', dev:'', pt:'—', msg: readable, frame:'', cats: cats };
     }
     /* 纯文本行兜底：尝试取出行首 ISO 时间与级别词 */
     let ts = Date.now(), rest = text, lv = 'info';
     const m = text.match(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z?)\s+(TRACE|DEBUG|INFO|WARN|ERROR)\s+(.*)$/i);
     if(m){
-      ts = Date.parse(m[1]);
+      const parsed = Date.parse(m[1]);
+      ts = isFinite(parsed) ? parsed : Date.now();
       lv = mapLogLevel(m[2]);
       rest = m[3];
     }
     if(isNoisyInternalLog('', rest, lv)) return null;
-    return { t: logClock(ts), lv: lv, dir:'sys', src:'gw', dev:'', pt:'—', msg: rest, frame:'', cats: lv === 'warn' || lv === 'error' ? ['log','alarm'] : ['log'] };
+    return { ts: ts, t: logClock(ts), lv: lv, dir:'sys', src:'gw', dev:'', pt:'—', msg: rest, frame:'', cats: lv === 'warn' || lv === 'error' ? ['log','alarm'] : ['log'] };
   }
   function liveLogTab(){
     const tab = document.querySelector('.log-tab.on');
@@ -2796,13 +2805,29 @@
   /* 报警规则实时状态：GET /api/alarm-events（当前触发中 + 最近事件）
      与 GET /api/alarm-events/active（概览专用当前告警：含展示名与条件） */
   function mergeAlarmSnap(snap, eventsRes, currentRes){
+    const prev = (snap && typeof snap === 'object') ? snap : {};
+    const hasEvents = !!(eventsRes && Array.isArray(eventsRes.active));
+    const hasCurrent = !!(currentRes && Array.isArray(currentRes.items));
+    const prevActive = Array.isArray(prev.active) ? prev.active : [];
+    const prevEvents = Array.isArray(prev.events) ? prev.events : [];
+    const prevCurrent = Array.isArray(prev.current) ? prev.current : [];
     return {
-      active: (eventsRes && Array.isArray(eventsRes.active)) ? eventsRes.active : [],
-      events: (eventsRes && Array.isArray(eventsRes.events)) ? eventsRes.events : [],
-      current: (currentRes && Array.isArray(currentRes.items)) ? currentRes.items : [],
-      currentTotal: currentRes && typeof currentRes.total === 'number' ? currentRes.total : 0,
-      currentByLevel: (currentRes && currentRes.by_level) ? currentRes.by_level : { error:0, warn:0, info:0 },
-      serverTimeMs: (eventsRes && eventsRes.server_time_ms) || (currentRes && currentRes.server_time_ms),
+      /* 按数据来源独立合并：单路请求失败时保留上次成功快照，不把告警误清空为 0 */
+      active: hasEvents ? eventsRes.active : prevActive,
+      events: hasEvents && Array.isArray(eventsRes.events) ? eventsRes.events : prevEvents,
+      current: hasCurrent ? currentRes.items : prevCurrent,
+      currentTotal: hasCurrent
+        ? (typeof currentRes.total === 'number' ? currentRes.total : currentRes.items.length)
+        : (typeof prev.currentTotal === 'number' ? prev.currentTotal : prevCurrent.length),
+      currentByLevel: hasCurrent && currentRes.by_level
+        ? currentRes.by_level
+        : (prev.currentByLevel || { error:0, warn:0, info:0 }),
+      serverTimeMs: (eventsRes && eventsRes.server_time_ms)
+        || (currentRes && currentRes.server_time_ms)
+        || prev.serverTimeMs || null,
+      eventsFailed: !hasEvents,
+      currentFailed: !hasCurrent,
+      stale: !hasEvents || !hasCurrent,
       at: Date.now()
     };
   }
@@ -2811,13 +2836,11 @@
     state.alarmCache = state.alarmCache || { active:[], events:[], current:[], at:0 };
     const now = Date.now();
     if(!force && state.alarmCache.at && (now - state.alarmCache.at) < 3000) return state.alarmCache;
-    try{
-      const [eventsRes, currentRes] = await Promise.all([
-        GwApi.getAlarmEvents(100),
-        GwApi.getActiveAlarms(50).catch(() => null)
-      ]);
-      state.alarmCache = mergeAlarmSnap(state.alarmCache, eventsRes, currentRes);
-    }catch(e){ state.alarmCache.at = Date.now(); }
+    const [eventsRes, currentRes] = await Promise.all([
+      GwApi.getAlarmEvents(100).catch(() => null),
+      GwApi.getActiveAlarms(50).catch(() => null)
+    ]);
+    state.alarmCache = mergeAlarmSnap(state.alarmCache, eventsRes, currentRes);
     if(typeof invalidateAlarmTrigCache === 'function') invalidateAlarmTrigCache();
     if(typeof curPage !== 'undefined'){
       if(curPage === 'overview' && typeof renderOverview === 'function') renderOverview();
@@ -2854,40 +2877,49 @@
 
   async function pullAll(){
     if(!isLive() || !GwApi.isAuthenticated) return;
-    if(state.pulling) return state.pulling;
+    /* 在途时记录重跑标记，由当前 Promise 在完成本轮后再拉一次，
+       避免保存后的刷新复用保存前请求的旧结果。 */
+    if(state.pulling){ state.pullQueued = true; return state.pulling; }
     state.pulling = (async () => {
       try{
-        const [cfg, tpls, status, paused, vps, protos] = await Promise.all([
-          GwApi.getConfig(),
-          GwApi.getTemplates().catch(() => []),
-          GwApi.getStatus().catch(() => null),
-          GwApi.getPausedBuses().catch(() => null),
-          GwApi.getVirtualPoints ? GwApi.getVirtualPoints().catch(() => []) : Promise.resolve([]),
-          GwApi.getProtocols ? GwApi.getProtocols().catch(() => []) : Promise.resolve([])
-        ]);
-        state.protocolCaps = {};
-        (Array.isArray(protos) ? protos : []).forEach(p => {
-          if(p && p.name) state.protocolCaps[String(p.name).toLowerCase()] = p.capabilities || {};
-        });
-        state.status = status || {};
-        await buildModel(cfg || {}, tpls || [], state.status, vps || []);
-        state.lastPullAt = Date.now();
-        state.ready = true;
-        state.sysCache.at = 0;
-        if(paused && Array.isArray(paused.paused_buses)) applyPausedBuses(paused.paused_buses);
-        else applyPausedBuses([]);
-        rerender();
-        connectRealtime();
-        startPolling();
-        setupLiveWrite();
-        setupAuditModal();
-        applyLiveUiState();
-        setupLiveLogs();
-        loadAlarmLive(true).catch(() => null);
-        loadOverviewLive(true).catch(() => null);
-        /* 真实模型与页面重建完成后再揭开首屏，避免先闪出 mock 演示数据 */
-        if(window.GwLiveBoot && window.GwLiveBoot.finish) window.GwLiveBoot.finish();
-        if(typeof toast === 'function') toast('已连接到网关，配置已加载');
+        do{
+          state.pullQueued = false;
+          const firstLoad = !state.ready;
+          const [cfg, tpls, status, paused, vps, protos] = await Promise.all([
+            GwApi.getConfig(),
+            GwApi.getTemplates().catch(() => []),
+            GwApi.getStatus().catch(() => null),
+            GwApi.getPausedBuses().catch(() => null),
+            GwApi.getVirtualPoints ? GwApi.getVirtualPoints().catch(() => []) : Promise.resolve([]),
+            GwApi.getProtocols ? GwApi.getProtocols().catch(() => []) : Promise.resolve([])
+          ]);
+          state.protocolCaps = {};
+          (Array.isArray(protos) ? protos : []).forEach(p => {
+            if(p && p.name) state.protocolCaps[String(p.name).toLowerCase()] = p.capabilities || {};
+          });
+          state.status = status || {};
+          await buildModel(cfg || {}, tpls || [], state.status, vps || []);
+          state.lastPullAt = Date.now();
+          state.ready = true;
+          state.sysCache.at = 0;
+          if(paused && Array.isArray(paused.paused_buses)) applyPausedBuses(paused.paused_buses);
+          else applyPausedBuses([]);
+          rerender();
+          /* 首次初始化才建立实时/日志流；保存后的模型刷新复用现有连接，不重建 WS、不清空已累积日志 */
+          if(!state.ws) connectRealtime();
+          if(!state.pollTimer) startPolling();
+          setupLiveWrite();
+          setupAuditModal();
+          applyLiveUiState();
+          if(!state.logConn) setupLiveLogs();
+          loadAlarmLive(true).catch(() => null);
+          loadOverviewLive(true).catch(() => null);
+          if(firstLoad){
+            /* 真实模型与页面重建完成后再揭开首屏，避免先闪出 mock 演示数据 */
+            if(window.GwLiveBoot && window.GwLiveBoot.finish) window.GwLiveBoot.finish();
+            if(typeof toast === 'function') toast('已连接到网关，配置已加载');
+          }
+        }while(state.pullQueued && isLive() && GwApi.isAuthenticated);
       }catch(err){
         if(err && err.isAuthError) return;   /* 登录层会弹回登录遮罩 */
         setBadge('实时 · 离线', 'off');
@@ -2896,6 +2928,10 @@
         if(typeof toast === 'function') toast('加载网关数据失败：' + msg);
       }finally{
         state.pulling = null;
+        if(state.pullQueued && isLive() && GwApi.isAuthenticated){
+          state.pullQueued = false;
+          pullAll();
+        }
       }
     })();
     return state.pulling;
@@ -2905,8 +2941,15 @@
     stopPolling();
     if(state.ws){ try{ state.ws.close(); }catch(e){} state.ws = null; }
     if(state.logConn){ try{ state.logConn.close(); }catch(e){} state.logConn = null; }
+    if(state.pushTimer){ clearTimeout(state.pushTimer); state.pushTimer = 0; }
+    if(state.overviewTimer){ clearTimeout(state.overviewTimer); state.overviewTimer = 0; }
     state.ready = false;
     state.pausedBuses = new Set();
+    state.pullQueued = false;
+    state.writePending = null;
+    state.pushQueued = false;
+    state.logPendingLines = [];
+    state.logTailLoading = false;
   }
   /* 退出登录：断开实时/日志连接、停止推送/轮询，并清空内存中的配置底稿、告警/系统缓存与模型。
      login.js 之后会整页刷新，这里保证即使刷新被阻止也不会把已加载数据留在内存和 WS 里。 */
@@ -2948,7 +2991,7 @@
 
   window.addEventListener('gw:login', function(){ pullAll(); });
   window.addEventListener('gw:logout', function(){ clearSensitiveState(); });
-  window.addEventListener('gw:unauthorized', function(){ teardown(); setBadge('实时 · 未登录', 'off'); });
+  window.addEventListener('gw:unauthorized', function(){ clearSensitiveState(); });
 
   window.GwLiveBridge = {
     pull: pullAll,

@@ -75,7 +75,14 @@
   form.addEventListener('submit', submit);
   if(outBtn) outBtn.addEventListener('click', logout);
   window.addEventListener('gw:unauthorized', () => {
-    if(isLive() && mask.hidden) show('登录已过期或凭证无效，请重新登录');
+    if(isLive() && mask.hidden){
+      const msg = '登录已过期或凭证无效，请重新登录';
+      show(msg);
+      /* 会话失效时 live-bridge 已清内存模型/缓存/定时器；这里再整页刷新以清除残留 DOM，
+         刷新后无会话会停在登录层，避免共享终端读懂上一位管理员的页面内容。 */
+      try{ sessionStorage.setItem(LOGOUT_NOTICE_KEY, msg); }catch(e){}
+      try{ location.reload(); }catch(e){}
+    }
   });
 
   async function boot(){

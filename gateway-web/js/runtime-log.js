@@ -156,6 +156,26 @@ function followLog(){
   const body = $('.log-body');
   if(body) body.scrollTop = body.scrollHeight;
 }
+/* 日志事件时间口径：ts 为 epoch 毫秒（跨午夜仍单调），t 仅作显示文本；
+   历史/旧夹具只有 HH:MM:SS.mmm 时按当天日期兜底解析，保证旧数据也能参与排序。 */
+function logLegacyTs(t){
+  const m = /^(\d{2}):(\d{2}):(\d{2})(?:\.(\d{1,3}))?$/.exec(String(t || ''));
+  if(!m) return 0;
+  const d = new Date();
+  d.setHours(Number(m[1]), Number(m[2]), Number(m[3]), Number((m[4] || '0').padEnd(3, '0')));
+  return d.getTime();
+}
+function logEventTs(e){
+  if(!e) return 0;
+  if(typeof e.ts === 'number' && isFinite(e.ts)) return e.ts;
+  return logLegacyTs(e.t);
+}
+function logEvCmp(a, b){
+  const d = logEventTs(a) - logEventTs(b);
+  if(d) return d;
+  const ta = String((a && a.t) || ''), tb = String((b && b.t) || '');
+  return ta < tb ? -1 : (ta > tb ? 1 : 0);
+}
 /* 追加一条日志事件：暂停时排队，恢复时补齐 */
 function logPush(e){
   if(logPaused){ logPending.push(e); updateAlarmBadge(); updateLogPauseState(); return; }
@@ -163,7 +183,7 @@ function logPush(e){
   const follow = logNearBottom();
   /* 新事件确实排在末尾（时间戳不早于现有最后一条）才允许增量追加，否则回退全量重排 */
   const last = logs.events[logs.events.length - 1];
-  const atTail = !last || last.t <= e.t;
+  const atTail = !last || logEventTs(last) <= logEventTs(e);
   logs.events.push(e);
   /* 事件上限：丢最旧的，避免长时间运行后内存与重渲染成本只增不减 */
   if(logs.events.length > LOG_MAX_EVENTS) logs.events.splice(0, logs.events.length - LOG_MAX_EVENTS);
@@ -186,7 +206,7 @@ function logRuntimeEvent(lv, msg, cats){
   const d = new Date();
   const p2 = n => String(n).padStart(2, '0');
   const t = p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds()) + '.' + String(d.getMilliseconds()).padStart(3, '0');
-  logPush({t:t, lv:lv, dir:'tx', src:'gw', dev:'', pt:'—', msg:msg, frame:'', cats:cats || ['log']});
+  logPush({ts:d.getTime(), t:t, lv:lv, dir:'tx', src:'gw', dev:'', pt:'—', msg:msg, frame:'', cats:cats || ['log']});
 }
 function setLogPaused(v){
   logPaused = !!v;

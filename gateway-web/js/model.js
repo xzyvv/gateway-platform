@@ -253,9 +253,9 @@ const fmtScale = n => String(Math.round(n * 1e6) / 1e6);
 const tagW = v => v === 'w' ? '<span class="tag w">写</span>' : '<span class="tag r">读</span>';
 const tagP = v => ({rw:'<span class="tag rw">读写</span>', r:'<span class="tag r">只读</span>', w:'<span class="tag w">只写</span>'})[v];
 /* 采集质量戳：GOOD / UNCERTAIN / BAD（只读状态，不是可配置参数） */
-const Q_TXT = {GOOD:'GOOD',UNCERTAIN:'UNCERTAIN',BAD:'BAD'};
+const Q_TXT = {GOOD:'GOOD',UNCERTAIN:'UNCERTAIN',BAD:'BAD',AGGREGATED:'AGGREGATED'};
 const qText = v => Q_TXT[String(v||'GOOD').toUpperCase()] || 'GOOD';
-const qCls  = v => ({GOOD:'good',UNCERTAIN:'uncertain',BAD:'bad'}[String(v||'GOOD').toUpperCase()] || 'good');
+const qCls  = v => ({GOOD:'good',UNCERTAIN:'uncertain',BAD:'bad',AGGREGATED:'good'}[String(v||'GOOD').toUpperCase()] || 'good');
 /* 质量戳原因码：三档类别只回答「能不能用」，为什么不能用看原因码。
    UNCERTAIN 一律「有值但不可信」（stale 的值就是上次的测量值，时间戳已旧）；
    BAD 一律「没有值」。stale 连续超过 3 个采集周期会降级成 BAD(offline) —— 见 hsSamples */

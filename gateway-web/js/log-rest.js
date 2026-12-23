@@ -219,7 +219,7 @@ function logViewSig(key){
   const ev = logs.events, n = ev.length;
   return [key, $('#logSearch').value.trim().toLowerCase(), $('#logLevel').value,
     logDevOnly ? logCurrentDev() : '', logPtOnly ? logPtKey() : '', logSysFloorRank(), n,
-    n ? ev[0].t : '', n ? ev[n - 1].t : ''].join('\u0001');
+    n ? logEventTs(ev[0]) + ':' + ev[0].t : '', n ? logEventTs(ev[n - 1]) + ':' + ev[n - 1].t : ''].join('\u0001');
 }
 function logFilterBaseSig(key){
   return [key, $('#logSearch').value.trim().toLowerCase(), $('#logLevel').value,
@@ -253,7 +253,7 @@ function renderLog(key, force){
       .filter(logPassFloor)
       .filter(e => logMatchLevel(e, lv))
       .filter(e => logHay(e).includes(q))
-      .sort((a, b) => a.t < b.t ? -1 : (a.t > b.t ? 1 : 0));
+      .sort(logEvCmp);
     logViewCache[key] = {sig, rows};
   }
   logRenderedKey = key;                     /* 本次真正重建了 DOM，记账当前页签 */
