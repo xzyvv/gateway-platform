@@ -509,6 +509,9 @@ function refreshPointRow(devId, i){
 function renderPoints(devId){
   const list = devicePoints[devId] || [], meta = deviceMeta[devId];
   if(!meta){ clearPoints(); return; }
+  /* 重绘点表会从模型行重新填充抽屉，离开新增草稿上下文时清掉 pendingPoint，
+     避免后续保存把当前显示测点提交到旧设备 */
+  if(typeof pendingPoint !== 'undefined' && pendingPoint) pendingPoint = null;
   pointSelectionFor(devId);
   pointSelectedObjects(devId);
   /* 重建前记住当前选中的测点：保存通道 / 设备参数、导入配置后回到原行，而不是跳回第一条 */
@@ -644,7 +647,8 @@ let curChId = null, chCreateDrv = null;   /* curChId === '__new__' 表示新建�
 /* 视图切换：对象参数表单与测点表二选一（方案 C）。kind = ch / dev / drv；调用方负责填字段。
    外层显隐交给 `.points.obj-editing`（见 workbench.css），内部只切换当前 kind 的表单。 */
 function showObjForm(kind){
-  /* 这里会强制收起抽屉，未保存的点位编辑之后无处恢复：所有进入对象参数的入口统一拦一道 */
+  /* 这里会强制收起抽屉并替换对象表单，未保存编辑之后无处恢复：所有直接入口统一拦一道 */
+  if(typeof wbConfirmDiscardObj === 'function' && !wbConfirmDiscardObj('切换对象')) return false;
   if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('切换到对象参数')) return false;
   $('.points').classList.add('obj-editing');
   $$('#objBody .obj-form').forEach(f => f.style.display = f.dataset.obj === kind ? '' : 'none');

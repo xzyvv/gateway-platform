@@ -124,6 +124,8 @@
         if(!first) return;
         const tr = $('#pointRows tr[data-i="' + first.i + '"]');
         if(tr){
+          if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('定位问题测点')) return;
+          if(typeof pendingPoint !== 'undefined' && pendingPoint) pendingPoint = null;
           tr.scrollIntoView({block:'center', behavior:'smooth'});
           if(typeof selectPoint === 'function') selectPoint(tr);
           toast('已定位到第 ' + (first.i + 1) + ' 个测点：' + first.text);

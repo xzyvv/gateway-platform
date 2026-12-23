@@ -2468,11 +2468,9 @@ $('#fwRuleAdd').addEventListener('click', () => {
   frDevDrv = ''; frDevCh = '';
   $('#frDevSearch').value = '';
   renderFrDevChips();
+  /* syncFrKind 会调用 syncFrPolicy，从当前目标继承周期/变化/死区策略，
+     不能再把隐藏字段重置为固定默认值，否则新规则会与目标发送策略相反 */
   syncFrKind();
-  /* 新增时恢复默认值：变化上报默认否，死区选填留空 */
-  $('#frCycle').value = '10';
-  $('#frChange').value = '否';
-  $('#frDead').value = '';
   $('#frOn').value = '启用';
   openFrDrawer();
   frFormSnap = frFormSig();
@@ -3022,6 +3020,11 @@ function fwDeleteTarget(idx){
     ? `目标「${t.name}」下有 ${n} 条上送规则，删除后一并移除，确定继续？`
     : `确定删除目标「${t.name}」？`;
   if(!confirm(msg)) return;
+  if(idx !== fwCur && (
+    (typeof fwFormDirty === 'function' && fwFormDirty())
+    || (typeof fwRuleFormDirty === 'function' && fwRuleFormDirty()))){
+    if(!confirm('当前目标有未保存的修改，删除其他目标会刷新表单导致这些修改丢失，确定继续？')) return;
+  }
   fwTargets.splice(idx, 1);
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   if(frDraft && idx < frDraft.cur) frDraft.cur--;   /* 草稿归属目标索引跟着前移 */

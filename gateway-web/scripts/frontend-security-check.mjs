@@ -388,6 +388,19 @@ async function testApiClient() {
     });
     await assert.rejects(() => GwApi.getLogTail(10), (e) => e && e.code === 9999 && /读取失败/.test(e.message || ''));
   });
+
+  await checkAsync('api-client：改密当前密码错误不清会话、不派发 unauthorized 并显示中文错误', async () => {
+    await loginSession('csrf-pw');
+    et.events.length = 0;
+    sandbox.fetch = async (url) => {
+      assert.equal(url, '/api/auth/password');
+      return jsonResponse(401, { code: 8000, message: 'current password incorrect' });
+    };
+    await assert.rejects(() => GwApi.changePassword('wrong', 'newpass'),
+      (e) => e && e.status === 401 && /当前密码错误/.test(e.message || ''));
+    assert.equal(GwApi.isAuthenticated, true, '改密旧密码错误不应清空当前会话');
+    assert.equal(et.events.filter((e) => e.type === 'gw:unauthorized').length, 0, '改密旧密码错误不应触发 unauthorized');
+  });
 }
 
 /* ---------- 2. login.js ---------- */
@@ -1276,9 +1289,282 @@ async function testDebtFixesRound3() {
   });
 }
 
+
+async function testDebtFixesRound4() {
+  const extractFn = (src, name) => {
+    let start = src.indexOf('function ' + name + '(');
+    assert.ok(start >= 0, `未找到函数 ${name}`);
+    if(/async\s+$/.test(src.slice(Math.max(0, start - 8), start))) start -= 'async '.length;
+    let i = src.indexOf('{', start);
+    assert.ok(i > start, `函数 ${name} 缺少函数体`);
+    let depth = 0, quote = null, lineComment = false, blockComment = false;
+    for(; i < src.length; i++){
+      const ch = src[i], next = src[i + 1];
+      if(lineComment){ if(ch === String.fromCharCode(10)) lineComment = false; continue; }
+      if(blockComment){ if(ch === '*' && next === '/'){ blockComment = false; i++; } continue; }
+      if(quote){ if(ch === String.fromCharCode(92)){ i++; continue; } if(ch === quote) quote = null; continue; }
+      if(ch === '/' && next === '/'){ lineComment = true; i++; continue; }
+      if(ch === '/' && next === '*'){ blockComment = true; i++; continue; }
+      if(ch === '"' || ch === "'" || ch === '`'){ quote = ch; continue; }
+      if(ch === '{') depth++;
+      else if(ch === '}'){ depth--; if(depth === 0) return src.slice(start, i + 1); }
+    }
+    assert.fail(`函数 ${name} 结束位置未找到`);
+  };
+  const flush = async () => { for (let i = 0; i < 60; i++) await Promise.resolve(); };
+
+  check('round4-1：序列化保留后端默认字段缺省语义，避免全量更新', () => {
+    const lb = read('live-bridge.js');
+    assert.ok(lb.includes("if(rdev.meter_type === undefined && dev.meter_type === '其它') delete dev.meter_type;"), '设备 meter_type 默认缺省未处理');
+    assert.ok(lb.includes('if(rdev.pt_ratio === undefined && (dev.pt_ratio === null || dev.pt_ratio === 1)) delete dev.pt_ratio;'), '设备 pt_ratio 默认缺省未处理');
+    assert.ok(lb.includes('if(rdev.ct_ratio === undefined && (dev.ct_ratio === null || dev.ct_ratio === 1)) delete dev.ct_ratio;'), '设备 ct_ratio 默认缺省未处理');
+    assert.ok(lb.includes('if(rp.description === undefined) delete pt.description;'), '点位 description 默认缺省未处理');
+    assert.ok(lb.includes('if(rp && rp.enabled === undefined && pt.enabled === true) delete pt.enabled;'), '点位 enabled 默认缺省未处理');
+    assert.ok(lb.includes('if(rp && rp.timeout_ms === undefined && pt.timeout_ms === null) delete pt.timeout_ms;'), '点位 timeout_ms 默认缺省未处理');
+    assert.ok(lb.includes('if(rp && rp.write_only === undefined && pt.write_only === false) delete pt.write_only;'), '点位 write_only 默认缺省未处理');
+  });
+
+  check('round4-2：改密接口 401 被豁免会话清理并补充中文文案', () => {
+    const api = read('api-client.js');
+    assert.ok(api.includes("path !== '/auth/login' && path !== '/auth/password'"), '改密接口仍未豁免会话失效分支');
+    assert.ok(api.includes("'current password incorrect':'当前密码错误'"), '缺少当前密码错误中文映射');
+  });
+
+  check('round4-3/5/6/7：会话代际、系统配置锁定、写入弹窗代际与离开保护', () => {
+    const lb = read('live-bridge.js');
+    assert.ok(lb.includes('async function buildModel(cfg, tpls, status, vps, gen)') && lb.includes('if(gen !== undefined && !sessionValid(gen)) return false;'), 'buildModel 未绑定会话代际');
+    assert.ok(lb.includes('await buildModel(cfg, tpls || [], state.status, vps || [], gen);'), 'pullAll 未向 buildModel 传递代际');
+    const push = extractFn(lb, 'pushConfig');
+    assert.ok(push.includes('const gen = state.sessionGen;') && push.includes("if(!sessionValid(gen)) return { ok: false, msg: '会话已变更' };"), 'pushConfig 未检查会话代际');
+    assert.ok(push.includes('if(gen === state.sessionGen)'), 'pushConfig finally 未按代际隔离');
+    assert.ok(lb.includes('state.pushing = null;') && lb.includes('state.pointIndex.clear();'), '退出清理未复位 push 或点位索引');
+    const sysLoad = extractFn(lb, 'loadSystemLiveData');
+    assert.ok(sysLoad.includes('const keep = (key, value, label) =>') && sysLoad.includes('const failed = [];'), '系统缓存未按来源保留旧值');
+    assert.ok(read('system.js').includes('const cfgReady = !!(cache && cache.config && typeof cache.config === \'object\');'), '系统页未识别配置缺失');
+    assert.ok(read('system.js').includes("toast('系统配置尚未加载成功，暂时无法保存；请刷新后重试');"), '系统设置保存未拦截配置缺失');
+    assert.ok(lb.includes('state.writeGen = (state.writeGen || 0) + 1;') && lb.includes('const gen = state.writeGen;'), '写入弹窗缺少操作代际');
+    assert.ok(lb.includes('if(gen !== state.writeGen) return;'), '写入/回读未校验弹窗代际');
+    assert.ok(lb.includes('get hasPendingPush(){ return !!(state.pushTimer || state.pushing || state.pushQueued || state.pushFailed); }'), '未暴露待推送状态');
+    assert.ok(read('core.js').includes('GwLiveBridge.hasPendingPush === true'), 'beforeunload 未检查在途实时推送');
+  });
+
+  await checkAsync('round4-4：概览诊断失败保留旧缓存并标记 attemptedAt/failed', async () => {
+    const lb = read('live-bridge.js');
+    const ctx = vm.createContext({
+      state: { sessionGen: 1, overviewCache: { stats: { old: 1 }, busLoad: null, health: null, trend: null, at: 123 }, overviewLoading: null },
+      isLive: () => true,
+      sessionValid: (g) => g === 1,
+      GwApi: {
+        isAuthenticated: true,
+        getStats: () => Promise.reject(new Error('stats down')),
+        getBusLoad: () => Promise.reject(new Error('bus down')),
+        getHealthReport: () => Promise.reject(new Error('health down')),
+        getCollectTrend: () => Promise.reject(new Error('trend down')),
+      },
+    });
+    vm.runInContext(extractFn(lb, 'loadOverviewLive') + '\n;globalThis.loadOverview = loadOverviewLive;', ctx);
+    const c = await ctx.loadOverview(true);
+    assert.equal(c.stats.old, 1, '失败不应清掉上次成功统计');
+    assert.equal(c.failed, true);
+    assert.equal(c.at, 123, '全失败不应刷新成功时间戳');
+    assert.ok(c.attemptedAt > 0, '应记录已尝试时间防止重复自动加载');
+    const ov = read('overview.js');
+    assert.ok(ov.includes('if(!cache.attemptedAt){') && ov.includes('加载后端采集统计失败'), '概览失败态仍可能自动循环');
+  });
+
+  check('round4-8：模拟报警判据只接受 GOOD/AGGREGATED 且有限的样本', () => {
+    const ad = read('alarm-data.js');
+    const ctx = vm.createContext({ deviceMeta: {} });
+    vm.runInContext(extractFn(ad, 'alarmHitOf') + '\n' + extractFn(ad, 'alarmChangeHit') + '\n'
+      + extractFn(ad, 'alarmHitIndexes') + '\n;globalThis.hit = alarmHitIndexes; globalThis.hof = alarmHitOf; globalThis.chg = alarmChangeHit;', ctx);
+    const r = { cond: 'gt', hi: '10', lo: '' };
+    const rows = [{ v: 11, q: 'GOOD' }, { v: 12, q: 'BAD' }, { v: 13, q: 'UNCERTAIN' }, { v: null, q: 'GOOD' }, { v: Infinity, q: 'GOOD' }];
+    assert.deepEqual(Array.from(ctx.hit(r, rows, 5)), [0]);
+    assert.equal(ctx.hof(r, 11), true);
+    assert.equal(ctx.hof(r, NaN), false);
+    assert.equal(ctx.hof(r, Infinity), false);
+    const rc = { cond: 'change', hi: '1', lo: '' };
+    assert.deepEqual(Array.from(ctx.hit(rc, [{ v: 10, q: 'GOOD' }, { v: 20, q: 'GOOD' }], 1)), [1]);
+    assert.deepEqual(Array.from(ctx.hit(rc, [{ v: 10, q: 'GOOD' }, { v: 20, q: 'BAD' }, { v: 21, q: 'GOOD' }], 1)), []);
+  });
+
+  check('round4-9/10：所有报警写操作传快照回滚并串行化整表保存', () => {
+    const ap = read('alarm-page.js');
+    for(const fnName of ['toggleAlarmEnabled','delAlarmRule','resetAlarmRules','generateAlarmBatch']){
+      const body = extractFn(ap, fnName);
+      assert.ok(body.includes('const prevRules = JSON.parse(JSON.stringify(alarmRules));'), `${fnName} 未在变更前保存快照`);
+      assert.ok(body.includes('alarmLivePersist(prevRules'), `${fnName} 未把快照传给 alarmLivePersist`);
+    }
+    const live = extractFn(ap, 'alarmLivePersist');
+    assert.ok(live.includes('alarmLivePersist._q') && live.includes('if(st.saving){') && live.includes('st.queued'), '报警持久化缺少串行队列');
+    assert.ok(live.includes('rollback(base, c, json)'), '报警持久化缺少失败回滚');
+  });
+
+  await checkAsync('round4-10b：报警并发保存串行执行且只发送最新快照', async () => {
+    const ap = read('alarm-page.js');
+    const calls = [];
+    const pending = [];
+    const ctx = vm.createContext({
+      AL_DRAFT: '__draft__', alCur: 'r1', alDraft: null, alarmRules: [{ id: 'r1', name: 'A' }],
+      curPage: 'alarm',
+      GwLiveBridge: { isLive: () => true },
+      GwApi: { saveAlarmRules: (snap) => { calls.push(JSON.stringify(snap)); return new Promise((res, rej) => pending.push({ res, rej })); } },
+      alarmDirty: () => false, renderAlarm: () => {}, cfgMarkDirty: () => {}, alarmRestoreFormRaw: () => {},
+      invalidateAlarmTrigCache: () => {}, toast: () => {},
+    });
+    vm.runInContext(extractFn(ap, 'alarmLivePersist') + '\n;globalThis.runPersist = alarmLivePersist;', ctx);
+    ctx.runPersist([{ id: 'r1', name: 'A0' }]);
+    assert.equal(pending.length, 1, '首次保存应立即发送');
+    ctx.alarmRules = [{ id: 'r1', name: 'B' }];
+    ctx.runPersist([{ id: 'r1', name: 'A' }]);
+    assert.equal(pending.length, 1, '保存中不得并发发送第二个整表 PUT');
+    ctx.alarmRules = [{ id: 'r1', name: 'C' }];
+    ctx.runPersist([{ id: 'r1', name: 'B' }]);
+    pending[0].res();
+    await flush();
+    assert.equal(pending.length, 2, '首个请求完成后应补发最新快照');
+    assert.ok(calls[0].includes('"A"') && calls[1].includes('"C"'), '应只发送最新快照而非中间版本');
+    pending[1].res();
+    await flush();
+    assert.equal(ctx.runPersist._q.saving, false, '队列完成后应复位 saving');
+    assert.equal(ctx.runPersist._q.queued, null, '队列完成后不应残留 queued');
+  });
+
+  check('round4-11/12：新增北向规则继承目标策略，删除其他目标前保护脏表单', () => {
+    const fw = read('forward.js');
+    const addStart = fw.indexOf("$('#fwRuleAdd').addEventListener('click'");
+    assert.ok(addStart > 0, '未找到新增规则入口');
+    const addBody = fw.slice(addStart, fw.indexOf("$('#frCancel').addEventListener", addStart));
+    assert.ok(!addBody.includes("$('#frCycle').value = '10'"), '新增规则仍覆盖目标上送周期');
+    assert.ok(!addBody.includes("$('#frChange').value = '否'"), '新增规则仍覆盖目标变化上报策略');
+    const del = extractFn(fw, 'fwDeleteTarget');
+    assert.ok(del.includes('fwFormDirty()') && del.includes('fwRuleFormDirty()'), '删除目标未检查当前目标脏状态');
+    assert.ok(del.includes('当前目标有未保存的修改'), '删除其他目标前未提示未保存修改');
+  });
+
+  check('round4-13/14/15：草稿、对象表单、问题定位与就地编辑的未保存保护', () => {
+    const wb = read('workbench.js');
+    const rp = extractFn(wb, 'renderPoints');
+    assert.ok(rp.includes('pendingPoint = null'), 'renderPoints 未清理新增草稿');
+    const of = extractFn(wb, 'showObjForm');
+    assert.ok(of.includes("wbConfirmDiscardObj('切换对象')"), 'showObjForm 未确认对象脏状态');
+    const pv = read('point-view.js');
+    assert.ok(pv.includes("confirmDiscardDrawer('定位问题测点')") && pv.includes('pendingPoint = null'), '问题定位条未保护抽屉与草稿');
+    const ou = read('order-ux.js');
+    const sel = extractFn(ou, 'applySelection');
+    assert.ok(sel.includes("confirmDiscardDrawer('就地修改测点')") && sel.includes('pendingPoint = null'), '就地编辑未保护抽屉与草稿');
+    const pd = read('point-drawer.js');
+    assert.ok(extractFn(pd, 'selectPoint').includes('pendingPoint = null'), 'selectPoint 未清理新增草稿');
+  });
+
+  check('round4-16：Modbus 空地址/占位地址被拒绝', () => {
+    const pd = read('point-drawer.js');
+    const ctx = vm.createContext({ addrRadix: 'hex', addrValid: () => true, parseAddr: () => '—', findRegAddrConflict: () => null });
+    vm.runInContext(extractFn(pd, 'checkRegAddr') + '\n;globalThis.chk = checkRegAddr;', ctx);
+    assert.ok(/不能为空/.test(ctx.chk('d', '保持寄存器(4xxxx)', '') || ''), '空地址未被拦截');
+    assert.ok(/不能为空/.test(ctx.chk('d', '保持寄存器(4xxxx)', '—') || ''), '占位地址未被拦截');
+    assert.equal(ctx.chk('d', '保持寄存器(4xxxx)', '0001H'), null, '合法地址不应被拦截');
+  });
+
+  check('round4-17/18/19：模板协议切换保护、仪表 DI 查重与 live 全局 PID', () => {
+    const tpl = read('tpl.js');
+    const meta = extractFn(tpl, 'tplSaveMeta');
+    assert.ok(meta.includes('protoChanged && Array.isArray(t.points) && t.points.length') && meta.includes('修改协议会破坏点位的地址/DI 字段'), '协议切换未阻止旧点位残留');
+    assert.ok(tpl.includes('function tplNormDi(v)') && tpl.includes('const diKeys = new Set();'), '缺少仪表 DI 归一化与查重集合');
+    assert.ok(extractFn(tpl, 'tplPreviewApply').includes("st.dupAddr++") && extractFn(tpl, 'tplPreviewApply').includes('p.di = dk + \'H\''), '模板预览未检查/归一仪表 DI');
+    assert.ok(extractFn(tpl, 'applyTemplateToDevice').includes('if(diKeys.has(dk)){ st.dupAddr++; return; }'), '模板应用未检查重复 DI');
+    const ctx = vm.createContext({});
+    vm.runInContext(extractFn(tpl, 'tplNormDi') + '\n;globalThis.normDi = tplNormDi;', ctx);
+    assert.equal(ctx.normDi('00001000h'), '00001000');
+    assert.equal(ctx.normDi('—'), '');
+    const model = read('model.js');
+    assert.ok(model.includes('const live = typeof GwApi !== \'undefined\' && GwApi.mode === \'live\';') && extractFn(model, 'ensurePids').includes('Object.keys(devicePoints).forEach(d =>'), 'ensurePids 未做 live 全局占位');
+    const mc = vm.createContext({ devicePoints: { d1: [{ pid: 'P01' }], d2: [{ pid: 'P01' }, { pid: '' }] }, GwApi: { mode: 'live' } });
+    vm.runInContext(extractFn(model, 'ensurePids') + '\n;globalThis.run = ensurePids;', mc);
+    mc.run('d2');
+    assert.deepEqual(mc.devicePoints.d2.map(p => p.pid), ['P02', 'P03'], 'live 跨设备 PID 仍重复');
+  });
+
+  check('round4-20：就地改类型/权限保护原生 reg 并校验 Modbus 地址冲突', () => {
+    const ou = read('order-ux.js');
+    assert.ok(extractFn(ou, 'applyTypeToPoint').includes('function applyTypeToPoint(p, type, native)') && extractFn(ou, 'applyTypeToPoint').includes('if(!native) p.reg'), 'applyTypeToPoint 未保护原生 reg');
+    assert.ok(extractFn(ou, 'applyPermToPoint').includes('function applyPermToPoint(p, perm, native)') && extractFn(ou, 'applyPermToPoint').includes('if(!native) p.reg'), 'applyPermToPoint 未保护原生 reg');
+    const sel = extractFn(ou, 'applySelection');
+    assert.ok(sel.includes('findRegAddrConflict(devId, newReg, p.addr, p.name)') && sel.includes('conflictSkipped'), '就地编辑未校验 Modbus 寄存器地址冲突');
+  });
+
+  check('round4-21：历史 stale/未知质量不再映射为 GOOD', () => {
+    const src = read('history.js');
+    const ctx = vm.createContext({ hsStateOf: (row) => row.q, qText: (q) => String(q), qReason: (r) => String(r || '') });
+    vm.runInContext(extractFn(src, 'hsRowsFromHistory') + '\n;globalThis.rowsFrom = hsRowsFromHistory;', ctx);
+    const rows = ctx.rowsFrom([
+      { timestamp: 1000, value: 3, quality: 'stale', min_value: null, max_value: null, sample_count: 1 },
+      { timestamp: 2000, value: 4, quality: 'weird', min_value: null, max_value: null, sample_count: 1 },
+      { timestamp: 3000, value: 5, quality: 'good', min_value: null, max_value: null, sample_count: 1 },
+    ]);
+    assert.equal(rows[0].q, 'UNCERTAIN');
+    assert.equal(rows[0].qr, 'stale');
+    assert.equal(rows[1].q, 'UNCERTAIN');
+    assert.equal(rows[2].q, 'GOOD');
+  });
+
+  check('round4-22：Modbus ASCII/RTU 响应帧按字节数解析而非读取请求', () => {
+    const tb = read('toolbox.js');
+    const hexLine = tb.slice(tb.indexOf('const hexByte ='), tb.indexOf('\n', tb.indexOf('const hexByte =')));
+    const ctx = vm.createContext({});
+    vm.runInContext(hexLine + '\n' + extractFn(tb, 'crc16Modbus') + '\n' + extractFn(tb, 'parseFrame')
+      + '\n;globalThis.parse = parseFrame;', ctx);
+    const ascii = ctx.parse('Modbus ASCII', [0x03], ':030304424800004D');
+    assert.ok(ascii.includes('数据字节数') && ascii.includes('数据域') && !ascii.includes('起始地址'), 'ASCII 响应仍被误解析为请求');
+    const rtu = ctx.parse('Modbus RTU', [0x03, 0x03, 0x04, 0x42, 0x48, 0x00, 0x00, 0x4D, 0x9D], '');
+    assert.ok(rtu.includes('数据字节数') && rtu.includes('数据域') && !rtu.includes('起始地址'), 'RTU 响应仍被误解析为请求');
+    const req = ctx.parse('Modbus RTU', [0x03, 0x03, 0x00, 0x00, 0x00, 0x02, 0xC5, 0xE9], '');
+    assert.ok(req.includes('起始地址') && req.includes('读取数量'), 'RTU 请求解析被破坏');
+  });
+
+  check('round4-23：工具箱轮询改为串行 setTimeout、按代际忽略旧响应且无短上限', () => {
+    const tb = read('toolbox.js');
+    const auto = extractFn(tb, 'tbStartAutoPolling');
+    const reg = extractFn(tb, 'tbStartRegPolling');
+    assert.ok(auto.includes('const poll = async () => {') && auto.includes('setTimeout(poll, 700)') && auto.includes('gen !== tbLive.autoGen'), '自动探测轮询未串行或缺少代际保护');
+    assert.ok(reg.includes('const poll = async () => {') && reg.includes('setTimeout(poll, 700)') && reg.includes('gen !== tbLive.regGen'), '寄存器扫描轮询未串行或缺少代际保护');
+    assert.ok(!tb.includes('autoTries > 120') && !tb.includes('regTries > 200'), '仍存在短于后端 300s 的轮询次数上限');
+    const stop = extractFn(tb, 'tbStopLivePolling');
+    assert.ok(stop.includes('tbLive.autoGen = (tbLive.autoGen || 0) + 1;') && stop.includes('clearTimeout(tbLive.autoTimer)'), '停止轮询未递增代际或仍用 clearInterval');
+  });
+
+  check('round4-24：治理页表单输入实时同步状态，重绘不丢草稿', () => {
+    const gov = read('governance.js');
+    assert.ok(gov.includes('wrap.oninput = qrSyncDraftFromDom;') && gov.includes('wrap.onchange = qrSyncDraftFromDom;'), '质量规则表单未同步输入到状态');
+    assert.ok(gov.includes('wrap.oninput = accSyncDraftFromDom;') && gov.includes('wrap.onchange = accSyncDraftFromDom;'), '访问控制表单未同步输入到状态');
+    const vals = { qrName: '新规则', qrCondition: 'rate', qrMin: '1', qrMax: '9', qrMaxRate: '50', qrResult: 'uncertain', qrEnabled: '0' };
+    const ctx = vm.createContext({
+      qrState: { form: { id: '', name: '', condition: 'range', min: '', max: '', maxRate: '', resultQuality: 'bad', enabled: true } },
+      govPage: () => ({ querySelector: (sel) => ({ value: vals[sel.replace('#', '')] }) }),
+    });
+    vm.runInContext(extractFn(gov, 'qrSyncDraftFromDom') + '\n;globalThis.sync = qrSyncDraftFromDom;', ctx);
+    ctx.sync();
+    assert.equal(ctx.qrState.form.name, '新规则');
+    assert.equal(ctx.qrState.form.condition, 'rate');
+    assert.equal(ctx.qrState.form.maxRate, '50');
+    assert.equal(ctx.qrState.form.enabled, false);
+  });
+
+  check('round4-25：退出清理复位索引/预设/系统/模板状态并去除重复清理', () => {
+    const lb = read('live-bridge.js');
+    const seg = lb.slice(lb.indexOf('function clearSensitiveState(){'), lb.indexOf('function reconnectLiveStreams(){'));
+    assert.ok(seg.includes('state.pointIndex.clear()') || lb.includes('state.pointIndex.clear();'), '未清理 pointIndex');
+    assert.ok(seg.includes('fwPresets.length = 0;') && seg.includes('FW_PRESET_BUILTIN.forEach'), '未重置自定义北向预设');
+    assert.ok(seg.includes('Object.assign(sysState, JSON.parse(JSON.stringify(SYS_DEFAULT)))') && seg.includes('sysDraft = null;'), '未重置系统状态');
+    assert.ok(seg.includes("tplCur = '';") && seg.includes('tplAddDrafts = {};'), '未重置模板 UI 状态');
+    assert.ok(!seg.includes('state.logPendingLines = []') && !seg.includes('if(state.pushTimer)'), 'clearSensitiveState 仍重复 teardown 清理');
+  });
+}
+
 await testDebtFixes();
 await testDebtFixesRound2();
 await testDebtFixesRound3();
+await testDebtFixesRound4();
 await testApiClient();
 await testLoginLogout();
 testCsvGuard();

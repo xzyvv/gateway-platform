@@ -183,8 +183,17 @@ function nextPid(devId){
 function ensurePids(devId){
   const list = devicePoints[devId] || [];
   const seen = new Set();
+  const live = typeof GwApi !== 'undefined' && GwApi.mode === 'live';
+  /* live 模式下后端与 checkPid/nextPid 要求所有设备与虚拟点位全局唯一：
+     先收集其他设备已占用 PID，再为当前设备补齐/去重，避免跨设备撞号 */
+  if(live && typeof devicePoints !== 'undefined'){
+    Object.keys(devicePoints).forEach(d => {
+      if(d === devId) return;
+      (devicePoints[d] || []).forEach(p => { if(p && p.pid) seen.add(String(p.pid)); });
+    });
+  }
   list.forEach(p => {
-    if(p.pid && !seen.has(p.pid)){ seen.add(p.pid); return; }
+    if(p.pid && !seen.has(p.pid)){ seen.add(String(p.pid)); return; }
     let n = 1, id;
     do { id = 'P' + String(n).padStart(2, '0'); n++; } while(seen.has(id));
     p.pid = id;

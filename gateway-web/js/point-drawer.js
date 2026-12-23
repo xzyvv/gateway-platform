@@ -22,6 +22,9 @@ function findRegAddrConflict(devId, reg, addr, excludeName){
 }
 /* 保存前的统一校验：地址格式 + 同设备同类型不重复。返回 null 表示通过，否则返回错误文案 */
 function checkRegAddr(devId, reg, addr, excludeName){
+  const rawAddr = String(addr == null ? '' : addr).trim();
+  /* addrValid 把空值与展示占位符视为合法（用于可选展示场景），但 Modbus 保存必须填写真实地址 */
+  if(!rawAddr || rawAddr === '—') return '寄存器地址不能为空';
   if(!addrValid(addr)){
     return addrRadix === 'dec'
       ? `寄存器地址「${addr}」不是合法的十进制数（应为 0 ~ 65535）`
@@ -805,6 +808,8 @@ $('#drawerCancel').addEventListener('click', () => {
 /* 点位行选中（事件委托，兼容动态重建的行） */
 function selectPoint(tr){
   if(!tr) return;
+  /* 切到已有点位行意味着放弃未落库的新增草稿；不让 pendingPoint 残留到后续保存 */
+  if(typeof pendingPoint !== 'undefined' && pendingPoint) pendingPoint = null;
   $$('#pointRows tr').forEach(x => x.classList.remove('sel'));
   tr.classList.add('sel');
   /* 漫游 tabindex 跟随选中行：整张表始终只占一个 Tab 站点 */

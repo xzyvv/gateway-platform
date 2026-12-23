@@ -129,6 +129,18 @@
     if(r.condition === 'nan') return '非有限值（NaN/±Inf）';
     return String(r.condition || '—') + '（历史规则，不生效）';
   }
+  function qrSyncDraftFromDom(){
+    const sec = govPage('quality'); if(!sec || !qrState.form) return;
+    const val = id => { const el = sec.querySelector('#' + id); return el ? el.value : null; };
+    const f = qrState.form;
+    const name = val('qrName'); if(name !== null) f.name = name;
+    const cond = val('qrCondition'); if(cond !== null) f.condition = cond;
+    const min = val('qrMin'); if(min !== null) f.min = min;
+    const max = val('qrMax'); if(max !== null) f.max = max;
+    const mr = val('qrMaxRate'); if(mr !== null) f.maxRate = mr;
+    const rq = val('qrResult'); if(rq !== null) f.resultQuality = rq;
+    const en = val('qrEnabled'); if(en !== null) f.enabled = en === '1';
+  }
   function renderQualityRules(){
     const sec = govPage('quality');
     if(!sec) return;
@@ -235,6 +247,8 @@
           </div>
         </div>
       </div>`;
+    wrap.oninput = qrSyncDraftFromDom;
+    wrap.onchange = qrSyncDraftFromDom;
     qrBind();
   }
   function qrSyncCondition(){
@@ -425,6 +439,18 @@
         </td></tr>`;
     }).join('');
   }
+  function accSyncDraftFromDom(){
+    const sec = govPage('access'); if(!sec || !accState.form) return;
+    const val = id => { const el = sec.querySelector('#' + id); return el ? el.value : null; };
+    const f = accState.form;
+    const name = val('accName'); if(name !== null) f.name = name;
+    const path = val('accPath'); if(path !== null) f.path = path;
+    const method = val('accMethod'); if(method !== null) f.method = method;
+    const pm = val('accPerMin'); if(pm !== null) f.limitPerMinute = pm;
+    const ph = val('accPerHour'); if(ph !== null) f.limitPerHour = ph;
+    const burst = val('accBurst'); if(burst !== null) f.burst = burst;
+    const en = val('accEnabled'); if(en !== null) f.enabled = en === '1';
+  }
   function renderAccessControl(){
     const sec = govPage('access');
     if(!sec) return;
@@ -530,6 +556,8 @@
         <button class="btn-light${accState.tab === 'logs' ? ' pri' : ''}" id="accTabLogs" type="button">访问日志</button>
       </div>
       ${accState.tab === 'rules' ? rulesPane : logsPane}`;
+    wrap.oninput = accSyncDraftFromDom;
+    wrap.onchange = accSyncDraftFromDom;
     accBind();
   }
   function accRefreshLogsDom(){

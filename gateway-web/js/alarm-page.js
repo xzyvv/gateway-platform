@@ -144,41 +144,76 @@ function alarmRestoreFormRaw(raw){
 function alarmLivePersist(prevSnapshot, ctx){
   if(typeof GwLiveBridge === 'undefined' || !GwLiveBridge.isLive || !GwLiveBridge.isLive()) return;
   if(typeof GwApi === 'undefined' || !GwApi.saveAlarmRules) return;
-  const snapshot = JSON.parse(JSON.stringify(alarmRules));
-  const snapshotJson = JSON.stringify(snapshot);
-  GwApi.saveAlarmRules(snapshot).then(() => {
-    /* 报警规则走独立接口落盘：立刻刷新整包配置底稿，避免之后南向整包保存用旧快照覆盖新规则 */
-    if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.reloadRemoteCfg === 'function'){
-      return GwLiveBridge.reloadRemoteCfg().then(() => {
-        if(typeof GwLiveBridge.refreshAlarmSnapshot === 'function') return GwLiveBridge.refreshAlarmSnapshot();
-        return null;
-      });
+  const st = alarmLivePersist._q || (alarmLivePersist._q = {saving:false, queued:null, chainBase:null, chainFailed:false, lastOkJson:null});
+  const clone = v => v === undefined ? null : JSON.parse(JSON.stringify(v));
+  const snapshotJson = JSON.stringify(alarmRules);
+  /* 串行队列：保存进行中只记录最新待发送快照，避免并发整表 PUT 乱序覆盖；失败时按链路基准回滚 */
+  if(st.saving){
+    if(st.queued){
+      st.queued.snapshotJson = snapshotJson;
+      st.queued.ctx = ctx;
+    } else {
+      st.queued = {prevSnapshot: clone(prevSnapshot), ctx: ctx, snapshotJson: snapshotJson};
     }
-    if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.refreshAlarmSnapshot === 'function') return GwLiveBridge.refreshAlarmSnapshot();
-    return null;
-  }).then(() => {
-    if(typeof GwLiveBridge.getAlarmSnapshot === 'function' && typeof invalidateAlarmTrigCache === 'function') invalidateAlarmTrigCache();
-    /* 成功刷新仅在用户没有继续编辑/新建草稿时执行，避免覆盖并发表单输入 */
-    if(typeof curPage !== 'undefined' && curPage === 'alarm'
-      && !(typeof alarmDirty === 'function' && alarmDirty())
-      && !(typeof alDraft !== 'undefined' && alDraft)) renderAlarm();
-  }).catch(err => {
-    /* 保存失败：若本地模型仍是本次提交内容（期间没有被继续修改），回滚到保存前快照；
-      保留用户刚才的表单输入，可将修复后的内容再次保存 */
-    if(Array.isArray(prevSnapshot) && JSON.stringify(alarmRules) === snapshotJson){
-      alarmRules = prevSnapshot;
-      if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
-      if(ctx && ctx.wasDraft){
-        alDraft = Object.assign({id:AL_DRAFT}, ctx.form || {});
-        alCur = AL_DRAFT;
+    return;
+  }
+  st.saving = true;
+  st.queued = null;
+  st.chainBase = clone(prevSnapshot);
+  st.chainFailed = false;
+  st.lastOkJson = null;
+  const rollback = (base, c, failedJson) => {
+    if(!Array.isArray(base) || JSON.stringify(alarmRules) !== failedJson) return;
+    alarmRules = clone(base);
+    if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+    if(c && c.wasDraft){
+      alDraft = Object.assign({id:AL_DRAFT}, c.form || {});
+      alCur = AL_DRAFT;
+    }
+    if(typeof curPage !== 'undefined' && curPage === 'alarm'){
+      renderAlarm();
+      if(c && !c.wasDraft && typeof alarmRestoreFormRaw === 'function') alarmRestoreFormRaw(c.form);
+    }
+  };
+  const run = async (prev, c, json) => {
+    let err = null;
+    try{ await GwApi.saveAlarmRules(JSON.parse(json)); }catch(e){ err = e; }
+    if(!err){
+      st.lastOkJson = json;
+      if(!st.queued){
+        try{
+          if(typeof GwLiveBridge.reloadRemoteCfg === 'function') await GwLiveBridge.reloadRemoteCfg();
+          if(typeof GwLiveBridge.refreshAlarmSnapshot === 'function') await GwLiveBridge.refreshAlarmSnapshot();
+        }catch(e){}
+        if(typeof GwLiveBridge.getAlarmSnapshot === 'function' && typeof invalidateAlarmTrigCache === 'function') invalidateAlarmTrigCache();
+        if(!st.queued && typeof curPage !== 'undefined' && curPage === 'alarm'
+          && !(typeof alarmDirty === 'function' && alarmDirty())
+          && !(typeof alDraft !== 'undefined' && alDraft)) renderAlarm();
       }
-      if(typeof curPage !== 'undefined' && curPage === 'alarm'){
-        renderAlarm();
-        if(ctx && !ctx.wasDraft) alarmRestoreFormRaw(ctx.form);
+    }else{
+      const priorFailed = st.chainFailed;
+      st.chainFailed = true;
+      if(!st.queued){
+        const base = priorFailed
+          ? (st.lastOkJson ? JSON.parse(st.lastOkJson) : st.chainBase)
+          : prev;
+        rollback(base, c, json);
+        if(typeof toast === 'function') toast('保存报警规则失败：' + ((err && err.message) || '未知错误'));
       }
     }
-    toast('保存报警规则失败：' + ((err && err.message) || '未知错误'));
-  });
+    if(st.queued){
+      const next = st.queued;
+      st.queued = null;
+      await run(next.prevSnapshot, next.ctx, next.snapshotJson);
+    }else{
+      st.saving = false;
+      st.queued = null;
+      st.chainBase = null;
+      st.chainFailed = false;
+      st.lastOkJson = null;
+    }
+  };
+  run(clone(prevSnapshot), ctx, snapshotJson);
 }
 function alarmDevOptions(sel, includeEmpty){
   const opts = Object.keys(deviceMeta).filter(k => includeEmpty || (devicePoints[k] || []).length).map(k =>
@@ -425,9 +460,10 @@ function toggleAlarmEnabled(id){
     toast('当前规则有未保存的修改，请先保存或取消后再快速启停');
     return;
   }
+  const prevRules = JSON.parse(JSON.stringify(alarmRules));
   r.en = r.en === '0' ? '1' : '0';
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
-  alarmLivePersist();
+  alarmLivePersist(prevRules);
   const trig = alarmTrigMap();
   if(isCur){
     renderAlarm();
@@ -884,17 +920,19 @@ function delAlarmRule(){
   const on = alCurrentRule();
   if(!on){ toast('请先选择一条规则'); return; }
   if(!confirm(`确定删除报警规则「${on.name}」？`)){ toast('已取消删除'); return; }
+  const prevRules = JSON.parse(JSON.stringify(alarmRules));
   alarmRules = alarmRules.filter(r => r.id !== alCur);
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   alCur = alarmRules.length ? alarmRules[0].id : null;
   renderAlarm();
-  alarmLivePersist();
+  alarmLivePersist(prevRules);
   toast(`报警规则「${on.name}」已删除`);
 }
 /* 恢复默认规则：确认后整表替换为预置规则 */
 function resetAlarmRules(){
   if(!confirm('恢复默认会覆盖当前全部报警规则，确定继续？')){ toast('已取消恢复'); return; }
   if(alBatchOpen) closeAlarmBatch();
+  const prevRules = JSON.parse(JSON.stringify(alarmRules));
   /* 预置规则只在对应设备 / 测点仍存在时才回填，避免恢复出孤儿规则 */
   alarmRules = ALARM_PRESET.filter(r => deviceMeta[r.dev]
     && (r.cond === 'offline' || (devicePoints[r.dev] || []).some(p => p.name === r.pt))).map(r => ({...r}));
@@ -902,7 +940,7 @@ function resetAlarmRules(){
   alDraft = null;
   alCur = alarmRules.length ? alarmRules[0].id : null;
   renderAlarm();
-  alarmLivePersist();
+  alarmLivePersist(prevRules);
   toast('已恢复默认报警规则');
 }
 
@@ -1010,6 +1048,7 @@ function generateAlarmBatch(){
   alBatchLast = {kws: $('#alBKw').value, devs: alBatchDevs.slice(), level: r.ok.level, cond: r.ok.cond,
     hi: r.ok.hi, lo: r.ok.lo, hold: r.ok.hold, action: r.ok.action};
   let added = 0, skipped = 0;
+  const prevRules = JSON.parse(JSON.stringify(alarmRules));
   const stamp = Date.now().toString(36);
   pts.forEach((x, i) => {
     /* 同设备 + 同测点 + 同条件 + 同阈值视为重复，批量点两次不会翻倍 */
@@ -1025,7 +1064,7 @@ function generateAlarmBatch(){
   if(added) alCur = alarmRules[alarmRules.length - 1].id;
   if(added && typeof cfgMarkDirty === 'function') cfgMarkDirty();
   closeAlarmBatch();
-  if(added) alarmLivePersist();
+  if(added) alarmLivePersist(prevRules);
   toast(`已生成 ${added} 条报警规则` + (skipped ? `，跳过 ${skipped} 条重复规则` : ''));
 }
 function openAlarmBatch(){

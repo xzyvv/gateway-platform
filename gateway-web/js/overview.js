@@ -202,18 +202,31 @@ function renderOvTrend(){
     const cache = (GwLiveBridge.getOverviewCache ? GwLiveBridge.getOverviewCache() : {}) || {};
     const stats = cache.stats;
     if(!stats && !(cache.trend && Array.isArray(cache.trend.buckets) && cache.trend.buckets.length)){
-      if(typeof GwLiveBridge.loadOverviewLive === 'function'){
-        GwLiveBridge.loadOverviewLive(true).then(() => {
-          if(typeof curPage !== 'undefined' && curPage === 'overview') renderOverview();
-        }).catch(() => null);
+      if(!cache.attemptedAt){
+        if(typeof GwLiveBridge.loadOverviewLive === 'function'){
+          GwLiveBridge.loadOverviewLive(true).then(() => {
+            if(typeof curPage !== 'undefined' && curPage === 'overview') renderOverview();
+          }).catch(() => null);
+        }
+        if(hint) hint.textContent = '正在加载后端采集统计…';
+        const wsig = 'live-wait|' + el.clientWidth;
+        if(ovTrendSig === wsig) return;
+        ovTrendSig = wsig;
+        el.innerHTML = '<div class="fp-empty">正在加载后端采集统计…</div>';
+        if(statsEl) statsEl.innerHTML = '';
+        if(more) more.hidden = false;
+        return;
       }
-      if(hint) hint.textContent = '正在加载后端采集统计…';
-      const wsig = 'live-wait|' + el.clientWidth;
-      if(ovTrendSig === wsig) return;
-      ovTrendSig = wsig;
-      el.innerHTML = '<div class="fp-empty">正在加载后端采集统计…</div>';
+      /* 已尝试加载仍无统计/趋势：显示失败或空态，不再自动触发下一轮加载形成死循环 */
+      const msg = cache.failed ? '加载后端采集统计失败，请稍后点击刷新重试' : '当前没有可展示的采集统计数据';
+      if(hint){ hint.textContent = msg; hint.title = msg; }
+      const wsig = 'live-empty|' + el.clientWidth + '|' + (cache.failed ? 'fail' : 'empty');
+      if(ovTrendSig !== wsig){
+        ovTrendSig = wsig;
+        el.innerHTML = `<div class="fp-empty">${escHtml(msg)}</div>`;
+      }
       if(statsEl) statsEl.innerHTML = '';
-      if(more) more.hidden = false;
+      if(more) more.hidden = true;
       return;
     }
     /* 真实采集趋势图：GET /api/diagnostics/trend?hours=12（按固定时间桶聚合落库样本） */
@@ -366,7 +379,7 @@ function renderOverview(){
   const alarmSnap = (live && GwLiveBridge.getAlarmSnapshot) ? (GwLiveBridge.getAlarmSnapshot() || {}) : null;
   const liveCurrentRows = live ? ovLiveCurrentFromSnap(alarmSnap) : null;
   const liveAlarmFailed = !!(live && alarmSnap && alarmSnap.at && (alarmSnap.currentFailed || alarmSnap.eventsFailed));
-  if(live && typeof GwLiveBridge.loadOverviewLive === 'function' && !ovCache.at){
+  if(live && typeof GwLiveBridge.loadOverviewLive === 'function' && !ovCache.at && !ovCache.attemptedAt){
     GwLiveBridge.loadOverviewLive(true).then(() => {
       if(typeof curPage !== 'undefined' && curPage === 'overview') renderOverview();
     }).catch(() => null);

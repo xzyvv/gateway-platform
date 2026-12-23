@@ -73,14 +73,14 @@
      Boolean/Short/Word/Float 四种都按寄存器字节解释，数值随类型改变；
      寄存器类型跟着 regTypeOf 联动（与抽屉保存口径一致），保持与只读/读写权限匹配。 */
   const DATA_TYPES = ['Boolean','Short','Word','Float'];
-  function applyTypeToPoint(p, type){
+  function applyTypeToPoint(p, type, native){
     if(!p || p.virt) return false;
-    if(p.val === '—'){ p.type = type; p.reg = regTypeOf(type, p.perm); return true; }
+    if(p.val === '—'){ p.type = type; if(!native) p.reg = regTypeOf(type, p.perm); return true; }
     const st = canonicalOf(p);
     const num = decodeStream(reorder(st.bytes, p.byte, p.word), type);
     const text = fmtNum(num, st.ref, type);
     p.type = type; p.val = text;
-    p.reg = regTypeOf(type, p.perm);
+    if(!native) p.reg = regTypeOf(type, p.perm);
     st.sig = p.val + '|' + p.byte + '|' + p.word + '|' + type;
     return true;
   }
@@ -97,11 +97,11 @@
      口径与抽屉保存（point-drawer.js）和导入（config-io.js）一致。
      注意：改为「只写」后该点不再上送可读值，若已配转发规则，由用户在转发页自行核对。 */
   const PERM_LABEL = {rw:'读写', r:'只读', w:'只写'};
-  function applyPermToPoint(p, perm){
+  function applyPermToPoint(p, perm, native){
     if(!p || p.virt) return false;
     p.perm = perm;
     p.wr = perm === 'r' ? 'r' : 'w';
-    p.reg = regTypeOf(p.type, perm);
+    if(!native) p.reg = regTypeOf(p.type, perm);
     return true;
   }
   /* 偏移倍率：改的是 p.scale（有效倍率 = 设备变比 × 偏移），数值列 p.val 是显示值不受影响，
@@ -238,6 +238,13 @@
   function applySelection(input){
     if(!ctx) return;
     const {scope, kind, devId, i} = ctx, list = devicePoints[devId] || [];
+    const meta = deviceMeta[devId] || {};
+    const protoCode = meta.proto || '';
+    const native = typeof isNativeProto === 'function' && isNativeProto(protoCode);
+    const isModbus = protoCode === 'modbus';
+    /* 就地修改会重绘点表并重填抽屉：先保护未保存的点位编辑并清理新增草稿 */
+    if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('就地修改测点')){ closeMenu(); return; }
+    if(typeof pendingPoint !== 'undefined' && pendingPoint) pendingPoint = null;
     let v = input, perm = null;
     if(kind === 'perm'){
       perm = input === '只读' ? 'r' : (input === '只写' ? 'w' : 'rw');
@@ -255,11 +262,22 @@
       v = String(num);
     }
     const isRo = p => (typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isPointReadonly && GwLiveBridge.isPointReadonly(p)) || !!(p && p._backendExpanded);
-  const apply = p => kind === 'en' ? applyEnToPoint(p, v)
-      : kind === 'type' ? applyTypeToPoint(p, v)
-      : kind === 'perm' ? applyPermToPoint(p, perm)
-      : kind === 'scale' ? applyScaleToPoint(p, v)
-      : applyOrderToPoint(p, kind === 'byte' ? v : p.byte, kind === 'word' ? v : p.word);
+    let conflictSkipped = 0;
+    const apply = p => {
+      if((kind === 'type' || kind === 'perm') && isModbus && p && !p.virt){
+        const newReg = kind === 'type' ? regTypeOf(v, p.perm) : regTypeOf(p.type, perm);
+        if(p.reg !== newReg && typeof findRegAddrConflict === 'function'
+          && findRegAddrConflict(devId, newReg, p.addr, p.name)){
+          conflictSkipped++;
+          return false;
+        }
+      }
+      return kind === 'en' ? applyEnToPoint(p, v)
+        : kind === 'type' ? applyTypeToPoint(p, v, native)
+        : kind === 'perm' ? applyPermToPoint(p, perm, native)
+        : kind === 'scale' ? applyScaleToPoint(p, v)
+        : applyOrderToPoint(p, kind === 'byte' ? v : p.byte, kind === 'word' ? v : p.word);
+    };
     let n = 0, skipped = 0;
     if(scope === 'all'){
       const targets = typeof pointBatchTargets === 'function' ? pointBatchTargets(devId) : list;
@@ -273,7 +291,8 @@
     }
     closeMenu();
     if(!n){
-      toast(skipped ? '模板展开点位只读，请到「点位模板」页修改' : '当前设备没有可修改的测点');
+      toast(conflictSkipped ? ('已跳过 ' + conflictSkipped + ' 个会产生重复寄存器地址的测点')
+        : (skipped ? '模板展开点位只读，请到「点位模板」页修改' : '当前设备没有可修改的测点'));
       return;
     }
     if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
@@ -289,7 +308,8 @@
       : kind === 'scale' ? '，有效倍率已重算'
       : '，数值已重新解析';
     toast((scope === 'all' ? '已批量设置 ' + n + ' 个测点的' : '已设置 1 个测点的')
-      + KIND_LABEL[kind] + '为「' + v + '」' + tail);
+      + KIND_LABEL[kind] + '为「' + v + '」' + tail
+      + (conflictSkipped ? ('；跳过 ' + conflictSkipped + ' 个会产生地址冲突的测点') : ''));
   }
   document.addEventListener('click', e => {
     const item = e.target.closest('.ord-menu-item');

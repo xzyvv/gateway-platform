@@ -870,13 +870,15 @@ function hsRowsFromHistory(items){
     const maxV = (it.max_value === null || it.max_value === undefined) ? null : Number(it.max_value);
     const sampleCount = Number(it.sample_count);
     const aggregated = qs === 'aggregated' || minV !== null || maxV !== null;
-    const q = aggregated ? 'AGGREGATED' : (qs === 'bad' ? 'BAD' : (qs === 'uncertain' ? 'UNCERTAIN' : 'GOOD'));
+    /* 后端存在 Quality::Stale（'stale'）；旧值/过期样本不能映射成 GOOD，
+       未知质量也统一按 UNCERTAIN 处理，避免计入正常有效率与越限统计 */
+    const q = aggregated ? 'AGGREGATED' : (qs === 'good' ? 'GOOD' : (qs === 'bad' ? 'BAD' : 'UNCERTAIN'));
     const rawV = Number(it.value);
     const row = {
       t: new Date(Number(it.timestamp)),
       v: isFinite(rawV) ? rawV : null,
       q: q,
-      qr: q === 'BAD' ? '' : (q === 'UNCERTAIN' ? 'stale' : ''),
+      qr: q === 'BAD' ? '' : (q === 'UNCERTAIN' ? (qs === 'stale' ? 'stale' : (qs || 'unknown')) : ''),
       over: false,
       st: '',
       aggregated: aggregated,

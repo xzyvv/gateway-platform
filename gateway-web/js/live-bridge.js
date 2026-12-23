@@ -40,15 +40,16 @@
     logPendingLines: [],
     sysCache: {
       version: null, ntp: null, diag: null, status: null, stats: null, whoami: null, archives: null,
-      config: null, certs: null, watchdogServices: null, watchdogEvents: null, health: null, diskHistory: null, at: 0
+      config: null, certs: null, watchdogServices: null, watchdogEvents: null, health: null, diskHistory: null, failed: [], at: 0
     },
     /* P1：虚拟点位（后端 /api/point-tools/virtual）/ 概览诊断统计 / 写弹窗状态 */
     virtualPoints: new Map(),
-    overviewCache: { stats: null, busLoad: null, health: null, at: 0 },
+    overviewCache: { stats: null, busLoad: null, health: null, trend: null, at: 0, attemptedAt: 0, failed: false },
     overviewLoading: null,
     writeTargets: [],
     writeBound: false,
     writePending: null,         /* 未完结写入的幂等键：相同 writes+operator 重试时复用，避免重复下发 */
+    writeGen: 0,
     toolsSelectedIds: [],
     sessionGen: 0
   };
@@ -268,6 +269,7 @@
     Object.keys(channelConfigs).forEach(k => delete channelConfigs[k]);
     Object.keys(deviceMeta).forEach(k => delete deviceMeta[k]);
     Object.keys(devicePoints).forEach(k => delete devicePoints[k]);
+    state.pointIndex.clear();
   }
 
   function ensureChannel(busKey, protoHint){
@@ -643,7 +645,8 @@
     });
   }
 
-  async function buildModel(cfg, tpls, status, vps){
+  async function buildModel(cfg, tpls, status, vps, gen){
+    if(gen !== undefined && !sessionValid(gen)) return false;
     const buses = Array.isArray(cfg.buses) ? cfg.buses : [];
     const devices = Array.isArray(cfg.devices) ? cfg.devices : [];
     const allPoints = Array.isArray(cfg.points) ? cfg.points : [];
@@ -663,6 +666,7 @@
       if(!d || !d.id) return Promise.resolve(null);
       return GwApi.getPoints(d.id).catch(() => null);
     }));
+    if(gen !== undefined && !sessionValid(gen)) return false;
 
     devices.forEach((d, idx) => {
       const devKey = asText(d.id || d.name || ('dev-' + (idx + 1)));
@@ -766,6 +770,7 @@
       if(typeof window.fwSyncPresetLiveBaseline === 'function') window.fwSyncPresetLiveBaseline();
     }
     applySystem(cfg);
+    return true;
   }
 
   /* ---------- 视图刷新 ---------- */
@@ -1149,6 +1154,13 @@
         const ctR = Number(meta.ct);
         dev.pt_ratio = (isFinite(ptR) && ptR > 0) ? ptR : null;
         dev.ct_ratio = (isFinite(ctR) && ctR > 0) ? ctR : null;
+        /* 后端对默认值使用 skip_serializing_if 省略；远端缺失且前端仍为默认值时不要补键，
+           否则 deepEq 会把所有默认设备判为变更，每次保存触发全量更新 */
+        if(rdev){
+          if(rdev.meter_type === undefined && dev.meter_type === '其它') delete dev.meter_type;
+          if(rdev.pt_ratio === undefined && (dev.pt_ratio === null || dev.pt_ratio === 1)) delete dev.pt_ratio;
+          if(rdev.ct_ratio === undefined && (dev.ct_ratio === null || dev.ct_ratio === 1)) delete dev.ct_ratio;
+        }
         if(!rdev){
           dev.template = emptyTemplateName(bproto);
           dev.address_map = null;
@@ -1195,13 +1207,16 @@
           : '';
         const frontDesc = asText(p.desc);
         if(rp){
-          if(frontDesc === rpDesc) pt.description = (rp.description === undefined ? null : rp.description);
-          else if(rpDesc === '' && frontDesc === rpFallback) pt.description = null;
+          if(frontDesc === rpDesc){
+            if(rp.description === undefined) delete pt.description;
+            else pt.description = rp.description;
+          }else if(rpDesc === '' && frontDesc === rpFallback) pt.description = null;
           else pt.description = frontDesc === '' ? null : frontDesc;
         }else{
           pt.description = frontDesc === '' ? null : frontDesc;
         }
         pt.enabled = p.en !== false;
+        if(rp && rp.enabled === undefined && pt.enabled === true) delete pt.enabled;
         const sc = Number(p.scale);
         pt.scale = isFinite(sc) ? sc : (rp ? rp.scale : 1);
         /* 采集 / 换算 / 报警 / 写入参数：前端模型有值即写回后端；旧模型缺字段时保留后端原值 */
@@ -1222,6 +1237,7 @@
         const ivNum = Number(p.interval);
         pt.interval = Number.isInteger(ivNum) && ivNum >= 1 ? ivNum : ((rp && Number(rp.interval) >= 1) ? Number(rp.interval) : 1);
         pt.timeout_ms = optNum(p.timeout, rp ? rp.timeout_ms : null);
+        if(rp && rp.timeout_ms === undefined && pt.timeout_ms === null) delete pt.timeout_ms;
         pt.offset = numOr(p.offset, rp ? rp.offset : 0);
         pt.deadband = numOr(p.deadband, rp ? rp.deadband : 0);
         pt.on_change = p.onChange === undefined ? !!(rp && rp.on_change) : p.onChange === true;
@@ -1290,6 +1306,7 @@
         }
         /* 只写权限持久化：与 writable 配套落盘，读取时由 mapPoint 还原为 perm='w' */
         pt.write_only = p.perm === 'w';
+        if(rp && rp.write_only === undefined && pt.write_only === false) delete pt.write_only;
         if(rp && bproto === 'modbus' && (rp.address_num !== pt.address_num || rp.function_code !== pt.function_code)){
           pt.address = modbusDisplayAddr(pt.function_code, pt.address_num);
         }
@@ -1629,8 +1646,9 @@
     return { ops: needsFullConfig ? [] : ops, needsFullConfig: needsFullConfig };
   }
 
-  async function refreshRemoteModelBaseline(){
+  async function refreshRemoteModelBaseline(gen){
     const fresh = await GwApi.getConfig().catch(() => null);
+    if(gen !== undefined && !sessionValid(gen)) return;
     if(fresh){
       state.remoteCfg = fresh;
       state.remotePointIds = new Set((fresh.points || []).map(p => asText(p && p.id)).filter(Boolean));
@@ -1638,8 +1656,9 @@
   }
 
   /* 整包校验 + 保存：用于总线变更、未绑定设备新点位，以及资源级 CRUD 遇瞬时冲突时的兜底 */
-  async function validateAndSaveWhole(desired){
+  async function validateAndSaveWhole(desired, gen){
     const vr = await GwApi.validateConfig(desired);
+    if(gen !== undefined && !sessionValid(gen)) return;
     if(vr && vr.valid === false){
       const issues = (vr.issues || []).filter(i => i && i.level === 'error');
       const first = issues[0];
@@ -1647,16 +1666,19 @@
       throw new Error('保存未通过网关校验：' + msg + '（本地修改尚未写入网关）');
     }
     await GwApi.saveConfig(desired);
-    await refreshRemoteModelBaseline();
+    if(gen !== undefined && !sessionValid(gen)) return;
+    await refreshRemoteModelBaseline(gen);
   }
 
   async function pushConfig(){
     if(!isLive() || !GwApi.isAuthenticated || !state.ready) return { ok: false, msg: '未连接' };
     if(state.pushing){ state.pushQueued = true; return state.pushing; }
+    const gen = state.sessionGen;
     state.pushing = (async () => {
       let tplOps = [];
       let tplTouched = false;
       try{
+        if(!sessionValid(gen)) return { ok: false, msg: '会话已变更' };
         const desired = serializeConfig();
         const remote = state.remoteCfg || {};
         const plan = planModelOps(remote, desired);
@@ -1666,10 +1688,12 @@
 
         if(plan.needsFullConfig){
           /* 总线变更 / 未绑定设备新点位：走 4a 整包保存（validate → POST /api/config） */
-          await validateAndSaveWhole(desired);
+          await validateAndSaveWhole(desired, gen);
+          if(!sessionValid(gen)) return { ok: false, msg: '会话已变更' };
         }else{
           try{
             for(const op of plan.ops){
+              if(!sessionValid(gen)) return { ok: false, msg: '会话已变更' };
               if(op.type === 'device.create') await GwApi.createDevice(devicePayload(op.dev));
               else if(op.type === 'device.update') await GwApi.updateDevice(op.id, devicePayload(op.dev));
               else if(op.type === 'device.delete') await GwApi.deleteDevice(op.id);
@@ -1678,26 +1702,34 @@
               else if(op.type === 'point.delete') await GwApi.deletePoint(op.id);
             }
           }catch(err){
+            if(!sessionValid(gen)) return { ok: false, msg: '会话已变更' };
             /* 批量改地址 / 地址互换等会出现瞬时重复冲突：资源级 CRUD 失败后回退整包
                validate → save（以最终配置整体校验，一次性生效或给出明确校验错误） */
             if(plan.ops.length > 1){
-              await validateAndSaveWhole(desired);
+              await validateAndSaveWhole(desired, gen);
+              if(!sessionValid(gen)) return { ok: false, msg: '会话已变更' };
             }else{
               throw err;
             }
           }
-          if(plan.ops.length) await refreshRemoteModelBaseline();
+          if(plan.ops.length){
+            await refreshRemoteModelBaseline(gen);
+            if(!sessionValid(gen)) return { ok: false, msg: '会话已变更' };
+          }
         }
 
         if(tplOps.length) tplTouched = true;
         for(const op of tplOps){
+          if(!sessionValid(gen)) return { ok: false, msg: '会话已变更' };
           if(op.type === 'template.save') await GwApi.saveTemplate(op.template);
           else if(op.type === 'template.delete') await GwApi.deleteTemplate(op.name);
         }
         if(tplOps.length){
+          if(!sessionValid(gen)) return { ok: false, msg: '会话已变更' };
           const freshTpls = await GwApi.getTemplates().catch(() => null);
           if(Array.isArray(freshTpls)) refreshTemplateMap(freshTpls);
         }
+        if(!sessionValid(gen)) return { ok: false, msg: '会话已变更' };
 
         const changed = plan.ops.length + tplOps.length;
         state.pushFailed = false;
@@ -1706,10 +1738,12 @@
         if(typeof toast === 'function' && changed) toast('已保存到网关');
         return { ok: true, changed: changed };
       }catch(err){
+        if(!sessionValid(gen)) return { ok: false, msg: '会话已变更' };
         state.pushFailed = true;
         setBadge('保存失败 · 未写入', 'warn');
         /* 部分操作可能已成功：刷新远端底稿，供下次推送基于最新状态重试剩余差异 */
-        await refreshRemoteModelBaseline();
+        await refreshRemoteModelBaseline(gen);
+        if(!sessionValid(gen)) return { ok: false, msg: '会话已变更' };
         /* 模板保存 / 删除被后端拒绝（如模板被设备引用）：立即按后端真实列表回滚前端模型，
            避免界面看似删除成功、刷新后才恢复 */
         if(tplTouched && tplOps.length){
@@ -1725,10 +1759,12 @@
         }
         return { ok: false, msg: msg };
       }finally{
-        state.pushing = null;
-        if(state.pushQueued){
-          state.pushQueued = false;
-          setTimeout(() => { pushConfig(); }, 200);
+        if(gen === state.sessionGen){
+          state.pushing = null;
+          if(state.pushQueued){
+            state.pushQueued = false;
+            setTimeout(() => { if(sessionValid(gen)) pushConfig(); }, 200);
+          }
         }
       }
     })();
@@ -1852,6 +1888,9 @@
       return;
     }
     if(writable.length < all.length && !protoBlocked.length && typeof toast === 'function') toast('已跳过 ' + (all.length - writable.length) + ' 个只读点位');
+    state.writeGen = (state.writeGen || 0) + 1;
+    const subBtn = document.getElementById('ptWriteSubmit');
+    if(subBtn){ subBtn.disabled = false; subBtn.textContent = '确认写入'; }
     state.writeTargets = writable;
     document.getElementById('ptWriteTitle').textContent = writable.length > 1 ? ('批量写入点位（' + writable.length + ' 个）') : '写入点位';
     const note = document.getElementById('ptWriteNote');
@@ -1884,6 +1923,7 @@
     if(first) first.focus();
   }
   function closePointWriteModal(){
+    state.writeGen = (state.writeGen || 0) + 1;   /* 作废在途写入/回读，避免写回新打开的弹窗 */
     const modal = document.getElementById('ptWriteModal');
     if(modal){ modal.classList.remove('open'); modal.setAttribute('aria-hidden', 'true'); }
     state.writeTargets = [];
@@ -1940,6 +1980,7 @@
   async function submitPointWrite(){
     const targets = state.writeTargets || [];
     if(!targets.length){ closePointWriteModal(); return; }
+    const gen = state.writeGen;
     const btn = document.getElementById('ptWriteSubmit');
     const resDiv = document.getElementById('ptWriteResult');
     if(btn && btn.disabled) return;
@@ -1965,6 +2006,7 @@
     let resultItems = null;
     try{
       const res = await GwApi.writePoints(writes, operator, key);
+      if(gen !== state.writeGen) return;
       const results = (res && Array.isArray(res.results)) ? res.results : [];
       resultItems = targets.map(t => {
         const hit = results.find(r => r && (asText(r.point_id) === t.pid));
@@ -1985,6 +2027,7 @@
       if(resDiv) resDiv.innerHTML = html;
       if(typeof toast === 'function') toast('写入完成：成功 ' + okN + ' 条' + (uncN ? '，结果未知 ' + uncN + ' 条（禁止盲目重试）' : (failN ? '，失败 ' + failN + ' 条' : '')));
     }catch(err){
+      if(gen !== state.writeGen) return;
       const code = err && err.code;
       const msg = (err && err.message) || '未知错误';
       /* 超时 / 网络中断：请求可能已送达并执行，按「结果未知」处理，禁止当作明确失败盲目重试 */
@@ -2015,17 +2058,22 @@
         : ('写入失败：' + msg + (retryable ? '（可重试）' : '')));
     }
     if(readback && resultItems){
+      if(gen !== state.writeGen) return;
       if(resDiv) resDiv.insertAdjacentHTML('beforeend', '<div class="fp-hint gw-mt8">正在读回核实（GET /api/points/:id/read）…</div>');
       const rbRows = [];
       for(const t of targets){
+        if(gen !== state.writeGen) return;
         try{
           const r = await GwApi.readPoint(t.pid);
+          if(gen !== state.writeGen) return;
           updateModelPointFromRead(t.pid, r);
           rbRows.push({ t: t, r: r });
         }catch(e){
+          if(gen !== state.writeGen) return;
           rbRows.push({ t: t, r: { status: 'error', error: (e && e.message) || '读取失败' } });
         }
       }
+      if(gen !== state.writeGen) return;
       if(resDiv){
         const box = resDiv.querySelector('.fp-hint:last-child');
         if(box) box.remove();
@@ -2041,8 +2089,10 @@
           }).join('') + '</tbody></table></div>');
       }
     }
+    if(gen !== state.writeGen) return;
     if(btn){ btn.disabled = false; btn.textContent = '确认写入'; }
     await refreshStatus();
+    if(gen !== state.writeGen) return;
     if(typeof applyPointRuntime === 'function') applyPointRuntime();
   }
   function doLivePointWrite(){
@@ -2812,10 +2862,26 @@
       GwApi.getHealthReport().catch(() => null),
       GwApi.getDiskHistory().catch(() => null)
     ]);
-    cache.version = version; cache.ntp = ntp; cache.diag = diag; cache.status = status;
-    cache.archives = archives; cache.whoami = whoami; cache.stats = stats;
-    cache.config = config; cache.certs = certs; cache.watchdogServices = wdServices;
-    cache.watchdogEvents = wdEvents; cache.health = health; cache.diskHistory = diskHistory;
+    /* 单接口失败保留上次成功值；只有成功来源覆盖缓存，同时记录失败来源供界面提示 */
+    const failed = [];
+    const keep = (key, value, label) => {
+      if(value !== null && value !== undefined) cache[key] = value;
+      else { failed.push(label); if(cache[key] === undefined) cache[key] = null; }
+    };
+    keep('version', version, 'version');
+    keep('ntp', ntp, 'ntp');
+    keep('diag', diag, 'diag');
+    keep('status', status, 'status');
+    keep('archives', archives, 'archives');
+    keep('whoami', whoami, 'whoami');
+    keep('stats', stats, 'stats');
+    keep('config', config, 'config');
+    keep('certs', certs, 'certs');
+    keep('watchdogServices', wdServices, 'watchdogServices');
+    keep('watchdogEvents', wdEvents, 'watchdogEvents');
+    keep('health', health, 'health');
+    keep('diskHistory', diskHistory, 'diskHistory');
+    cache.failed = failed;
     cache.at = Date.now();
     return cache;
   }
@@ -2879,14 +2945,26 @@
     const gen = state.sessionGen;
     state.overviewLoading = (async () => {
       try{
-        const [stats, busLoad, health, trend] = await Promise.all([
+        const res = await Promise.all([
           GwApi.getStats('day').catch(() => null),
           GwApi.getBusLoad().catch(() => null),
           GwApi.getHealthReport().catch(() => null),
           GwApi.getCollectTrend(12).catch(() => null)
         ]);
-        if(sessionValid(gen))
-          state.overviewCache = { stats: stats, busLoad: busLoad, health: health, trend: trend, at: Date.now() };
+        if(sessionValid(gen)){
+          const prev = state.overviewCache || {};
+          const [stats, busLoad, health, trend] = res;
+          const okAny = res.some(v => v !== null && v !== undefined);
+          state.overviewCache = {
+            stats: (stats !== null && stats !== undefined) ? stats : (prev.stats !== undefined ? prev.stats : null),
+            busLoad: (busLoad !== null && busLoad !== undefined) ? busLoad : (prev.busLoad !== undefined ? prev.busLoad : null),
+            health: (health !== null && health !== undefined) ? health : (prev.health !== undefined ? prev.health : null),
+            trend: (trend !== null && trend !== undefined) ? trend : (prev.trend !== undefined ? prev.trend : null),
+            at: okAny ? Date.now() : (prev.at || 0),
+            attemptedAt: Date.now(),
+            failed: !okAny
+          };
+        }
       }finally{
         if(gen === state.sessionGen) state.overviewLoading = null;
       }
@@ -2924,7 +3002,7 @@
             if(p && p.name) state.protocolCaps[String(p.name).toLowerCase()] = p.capabilities || {};
           });
           state.status = status || {};
-          await buildModel(cfg, tpls || [], state.status, vps || []);
+          await buildModel(cfg, tpls || [], state.status, vps || [], gen);
           if(!sessionValid(gen)) return;
           state.lastPullAt = Date.now();
           state.ready = true;
@@ -2989,10 +3067,8 @@
     state.sessionGen++;
     state.pulling = null;
     state.overviewLoading = null;
-    state.pullQueued = false;
+    state.pushing = null;
     teardown();
-    if(state.pushTimer){ clearTimeout(state.pushTimer); state.pushTimer = 0; }
-    if(state.overviewTimer){ clearTimeout(state.overviewTimer); state.overviewTimer = 0; }
     state.remoteCfg = null;
     state.remotePointIds = new Set();
     state.expandedIds = new Set();
@@ -3002,19 +3078,29 @@
     state.protocolCaps = {};
     state.status = null;
     state.virtualPoints = new Map();
-    state.sysCache = { version:null, ntp:null, diag:null, status:null, stats:null, whoami:null, archives:null, config:null, certs:null, watchdogServices:null, watchdogEvents:null, health:null, diskHistory:null, at:0 };
-    state.overviewCache = { stats:null, busLoad:null, health:null, trend:null, at:0 };
+    state.sysCache = { version:null, ntp:null, diag:null, status:null, stats:null, whoami:null, archives:null, config:null, certs:null, watchdogServices:null, watchdogEvents:null, health:null, diskHistory:null, failed:[], at:0 };
+    state.overviewCache = { stats:null, busLoad:null, health:null, trend:null, at:0, attemptedAt:0, failed:false };
     state.alarmCache = null;
-    state.logPendingLines = [];
-    state.logTailLoading = false;
     state.writeTargets = [];
-    state.writePending = null;
-    state.pushQueued = false;
     state.pushFailed = false;
     clearModels();
     if(typeof logs !== 'undefined' && logs) logs.events = [];
     if(typeof alarmRules !== 'undefined') alarmRules = [];
     if(typeof fwTargets !== 'undefined') fwTargets.length = 0;
+    if(typeof fwPresets !== 'undefined' && Array.isArray(fwPresets) && typeof FW_PRESET_BUILTIN !== 'undefined'){
+      fwPresets.length = 0;
+      FW_PRESET_BUILTIN.forEach(p => fwPresets.push(typeof normFwPreset === 'function' ? normFwPreset(JSON.parse(JSON.stringify(p))) : JSON.parse(JSON.stringify(p))));
+    }
+    if(typeof sysState !== 'undefined' && sysState && typeof SYS_DEFAULT !== 'undefined'){
+      Object.keys(sysState).forEach(k => delete sysState[k]);
+      Object.assign(sysState, JSON.parse(JSON.stringify(SYS_DEFAULT)));
+    }
+    if(typeof sysDraft !== 'undefined') sysDraft = null;
+    if(typeof sysSavedAt !== 'undefined') sysSavedAt = null;
+    if(typeof tplCur !== 'undefined') tplCur = '';
+    if(typeof tplSavedAt !== 'undefined') tplSavedAt = null;
+    if(typeof tplAddDrafts !== 'undefined') tplAddDrafts = {};
+    if(typeof tplEditIdx !== 'undefined') tplEditIdx = -1;
     if(typeof pointTemplates !== 'undefined') pointTemplates.length = 0;
     setBadge('实时 · 未登录', 'off');
   }
@@ -3068,6 +3154,7 @@
     isPointReadonly: isPointReadonly,
     get ready(){ return state.ready; },
     get pointIndex(){ return state.pointIndex; },
-    get pushFailed(){ return state.pushFailed; }
+    get pushFailed(){ return state.pushFailed; },
+    get hasPendingPush(){ return !!(state.pushTimer || state.pushing || state.pushQueued || state.pushFailed); }
   };
 })();

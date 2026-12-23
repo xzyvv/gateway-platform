@@ -170,7 +170,8 @@ window.addEventListener('beforeunload', e => {
     /* 系统配置草稿跨页保留；即使用户已切到别的功能页，刷新 / 关闭仍会丢，所以不限当前页 */
     || (typeof sysDirty === 'function' && sysDirty())
     || (typeof drawerDirty === 'function' && drawerDirty())
-    || (typeof wbObjDirty === 'function' && wbObjDirty());
+    || (typeof wbObjDirty === 'function' && wbObjDirty())
+    || (typeof GwLiveBridge !== 'undefined' && GwLiveBridge.hasPendingPush === true);
   if(!dirty) return;
   e.preventDefault();
   e.returnValue = '';

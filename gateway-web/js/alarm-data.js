@@ -182,29 +182,45 @@ function dropAlarmRulesOfMissingPoints(devId){
      change        —— 相邻两点变化率，按 step 分钟折算成 %/min；
      offline       —— 设备离线状态（用最后一个采样点表示「当前离线」）。 */
 function alarmHitOf(r, v){
+  if(v === null || v === undefined || v === '') return false;
+  const n = Number(v);
+  if(!isFinite(n)) return false;
   const hi = parseFloat(r.hi), lo = parseFloat(r.lo);
-  if(r.cond === 'gt')  return isFinite(hi) && v > hi;
-  if(r.cond === 'lt')  return isFinite(lo) && v < lo;
-  if(r.cond === 'out') return (isFinite(hi) && v > hi) || (isFinite(lo) && v < lo);
+  if(r.cond === 'gt')  return isFinite(hi) && n > hi;
+  if(r.cond === 'lt')  return isFinite(lo) && n < lo;
+  if(r.cond === 'out') return (isFinite(hi) && n > hi) || (isFinite(lo) && n < lo);
   return false;
 }
 function alarmChangeHit(r, prev, cur, step){
-  if(!isFinite(prev) || Math.abs(prev) < 1e-9 || !isFinite(cur)) return false;
+  if(prev === null || prev === undefined || prev === '' || cur === null || cur === undefined || cur === '') return false;
+  const p = Number(prev), c = Number(cur);
+  if(!isFinite(p) || Math.abs(p) < 1e-9 || !isFinite(c)) return false;
   const thr = parseFloat(r.hi);
-  return isFinite(thr) && (Math.abs(cur - prev) / Math.abs(prev) * 100 / step) > thr;
+  return isFinite(thr) && (Math.abs(c - p) / Math.abs(p) * 100 / step) > thr;
 }
-/* 一条规则在采样序列上的命中点索引：概览统计 hits、历史页标越限，都调用它 */
+/* 一条规则在采样序列上的命中点索引：概览统计 hits、历史页标越限，都调用它。
+   与后端一致：只有 Good（以及历史聚合桶）且数值有限的样本参与阈值/变化率判定，
+   BAD/UNCERTAIN 行即使保留了旧数值也不能算作越限。 */
 function alarmHitIndexes(r, rows, step){
   const idx = [];
+  const usable = row => {
+    if(!row) return false;
+    const q = String(row.q || 'GOOD').toUpperCase();
+    if(q !== 'GOOD' && q !== 'AGGREGATED') return false;
+    if(row.v === null || row.v === undefined || row.v === '') return false;
+    return isFinite(Number(row.v));
+  };
   if(r.cond === 'offline'){
     if(deviceMeta[r.dev] && deviceMeta[r.dev].offline === true && rows.length) idx.push(rows.length - 1);
     return idx;
   }
   if(r.cond === 'change'){
-    for(let i = 1; i < rows.length; i++)
+    for(let i = 1; i < rows.length; i++){
+      if(!usable(rows[i-1]) || !usable(rows[i])) continue;
       if(alarmChangeHit(r, rows[i-1].v, rows[i].v, step)) idx.push(i);
+    }
     return idx;
   }
-  rows.forEach((row, i) => { if(alarmHitOf(r, row.v)) idx.push(i); });
+  rows.forEach((row, i) => { if(usable(row) && alarmHitOf(r, row.v)) idx.push(i); });
   return idx;
 }

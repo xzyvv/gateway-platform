@@ -687,6 +687,11 @@ function tplSaveMeta(){
   const f = tplFormData();
   if(!f.name){ tplShowError('模板名称不能为空', $('#tplBody [data-tk="name"]')); return; }
   if(!TPL_PROTOS.some(o => o.code === f.proto)){ tplShowError('协议不在支持范围内', $('#tplBody [data-tk="proto"]')); return; }
+  const protoChanged = t.proto !== f.proto;
+  if(protoChanged && Array.isArray(t.points) && t.points.length){
+    tplShowError('模板已有点位，修改协议会破坏点位的地址/DI 字段；请先清空点位或新建模板', $('#tplBody [data-tk="proto"]'));
+    return;
+  }
   if(METER_TYPES.indexOf(f.meterType) < 0){ tplShowError('计量类型不在支持范围内', $('#tplBody [data-tk="meterType"]')); return; }
   /* 变比：> 0 的数字，留空按 1（无互感器）；非电表只保留数值，不参与计算 */
   const isRatio = v => /^\d+(\.\d+)?$/.test(v) && Number(v) > 0;
@@ -698,7 +703,6 @@ function tplSaveMeta(){
   if(['ABCD','BADC','CDAB','DCBA'].indexOf(f.defaultByteOrder) < 0){
     tplShowError('默认字节序不在支持范围内', $('#tplBody [data-tk="defaultByteOrder"]')); return;
   }
-  const protoChanged = t.proto !== f.proto;
   t.name = f.name; t.vendor = f.vendor; t.model = f.model; t.proto = f.proto; t.note = f.note;
   t.meterType = f.meterType;
   t.pt = f.pt || '1'; t.ct = f.ct || '1';
@@ -1124,6 +1128,11 @@ function tplPointFromTemplate(tp, tpl, name, proto){
   }
   return normPoint(src, proto);
 }
+/* 仪表 DI 归一化：去掉可选 H 后缀并统一 8 位大写十六进制；非法/占位返回空串 */
+function tplNormDi(v){
+  const h = String(v == null ? '' : v).trim().replace(/^0x/i, '').replace(/H$/i, '').toUpperCase();
+  return /^[0-9A-F]{1,8}$/.test(h) ? h.padStart(8, '0') : '';
+}
 /* 应用模板：追加 + 冲突跳过（同名 / 同寄存器类型同地址 / 非法条目） */
 function tplPreviewApply(tpl, devId){
   const meta = deviceMeta[devId];
@@ -1134,8 +1143,13 @@ function tplPreviewApply(tpl, devId){
   const list = devicePoints[devId] || [];
   const names = new Set(list.map(p => p.name));
   const regKeys = new Set();
-  if(meta.proto === 'modbus'){
+  const diKeys = new Set();
+  const isModbus = meta.proto === 'modbus';
+  const isMeter = meta.proto === 'dlt645' || meta.proto === 'cjt188';
+  if(isModbus){
     list.forEach(p => { const k = regAddrKey(p.reg, p.addr); if(k) regKeys.add(k); });
+  }else if(isMeter){
+    list.forEach(p => { if(p && !p.virt){ const k = tplNormDi(p.di); if(k) diKeys.add(k); } });
   }
   (tpl.points || []).forEach(tp => {
     const name = String(tp && tp.name || '').trim();
@@ -1150,13 +1164,21 @@ function tplPreviewApply(tpl, devId){
       p = virtPoint(name, {expr: String(tp.expr).trim(), srcs: srcs});
     }else{
       p = tplPointFromTemplate(tp, tpl, name, meta.proto);
-      if(meta.proto === 'modbus'){
+      if(isModbus){
         const k = regAddrKey(p.reg, p.addr);
         if(k && regKeys.has(k)){ st.dupAddr++; return; }
+      }else if(isMeter){
+        const dk = tplNormDi(p.di);
+        if(!dk){ st.bad++; return; }
+        if(diKeys.has(dk)){ st.dupAddr++; return; }
+        p.di = dk + 'H';
       }
     }
     names.add(name);
-    if(!p.virt){ const k = regAddrKey(p.reg, p.addr); if(k) regKeys.add(k); }
+    if(!p.virt){
+      if(isModbus){ const k = regAddrKey(p.reg, p.addr); if(k) regKeys.add(k); }
+      else if(isMeter){ const dk = tplNormDi(p.di); if(dk) diKeys.add(dk); }
+    }
     st.added++;
   });
   return st;
@@ -1172,6 +1194,10 @@ function applyTemplateToDevice(tpl, devId){
   if(!tplProtoMatchesTarget(tpl, meta)){ st.protoMismatch = true; return st; }
   const live = tplIsLiveMode();
   const list = devicePoints[devId] || (devicePoints[devId] = []);
+  const isModbus = meta.proto === 'modbus';
+  const isMeter = meta.proto === 'dlt645' || meta.proto === 'cjt188';
+  const diKeys = new Set();
+  if(isMeter) list.forEach(p => { if(p && !p.virt){ const k = tplNormDi(p.di); if(k) diKeys.add(k); } });
   (tpl.points || []).forEach(tp => {
     const name = String(tp && tp.name || '').trim();
     if(!name){ st.bad++; return; }
@@ -1189,14 +1215,23 @@ function applyTemplateToDevice(tpl, devId){
       p.desc = tp.desc || '';
     }else{
       p = tplPointFromTemplate(tp, tpl, name, meta.proto);
-      if(meta.proto === 'modbus' && findRegAddrConflict(devId, p.reg, p.addr, null)){ st.dupAddr++; return; }
+      if(isModbus && findRegAddrConflict(devId, p.reg, p.addr, null)){ st.dupAddr++; return; }
+      if(isMeter){
+        const dk = tplNormDi(p.di);
+        if(!dk){ st.bad++; return; }
+        if(diKeys.has(dk)){ st.dupAddr++; return; }
+        p.di = dk + 'H';
+      }
     }
-    /* 测点 ID：模板里带的号若已被目标设备占用，就清空交给 ensurePids 重新编号 */
+    /* 测点 ID：模板里带的号若已被目标设备或 live 全局占用，就清空交给 ensurePids 重新编号 */
     const wantPid = String(tp.pid || '');
-    const pidTaken = wantPid && list.some(x => x.pid === wantPid);
+    const pidTaken = wantPid && (list.some(x => x.pid === wantPid)
+      || (live && Object.keys(devicePoints).some(d => d !== devId
+        && (devicePoints[d] || []).some(x => x && x.pid === wantPid))));
     if(pidTaken) st.repid++;
     p.pid = pidTaken ? '' : wantPid;
     list.push(p);
+    if(isMeter && !p.virt){ const dk = tplNormDi(p.di); if(dk) diKeys.add(dk); }
     st.added++;
   });
   ensurePids(devId);

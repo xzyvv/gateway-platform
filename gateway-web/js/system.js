@@ -352,6 +352,7 @@ function sysLiveRow(label, value){
   return '<div class="fp-frow">' + sysLiveField(label, value) + '</div>';
 }
 function sysLiveBodies(cache){
+  const cfgReady = !!(cache && cache.config && typeof cache.config === 'object');
   const diag = cache.diag || {};
   const status = cache.status || {};
   const ver = cache.version || {};
@@ -559,6 +560,7 @@ function sysLiveBodies(cache){
     log: {
       main: `
       <div class="fp-form">
+      ${cfgReady ? `
         <div class="fp-fsec">系统参数（安全配置子集）<span class="tag">POST /api/system/settings</span></div>
         <div class="fp-frow">
           <div class="fld"><label>日志级别</label>
@@ -584,6 +586,10 @@ function sysLiveBodies(cache){
           <button class="btn-light pri" id="sysSettingsSave" type="button" title="提交日志级别 / 保留策略 / 队列上限 / Web 站点配置子集（POST /api/system/settings），写回配置并热重载">保存系统参数</button>
           <span class="fp-hint gw-m0">仅写安全子集（不改 OS 网络 / 监听地址）；日志级别与保留天数在线生效，队列上限与实时缓冲需重启。</span>
         </div>
+      ` : `
+        <div class="fp-fsec">系统参数（安全配置子集）</div>
+        <div class="fp-empty">配置读取失败或尚未加载，暂时无法编辑系统参数；请稍后刷新重试。</div>
+      `}
         <div class="fp-sep"></div>
         <div class="fp-fsec">日志归档<span class="tag">GET /api/diagnostics/logs/archives</span></div>
         ${archRows}
@@ -820,6 +826,11 @@ async function sysLiveSaveNtp(){
 async function sysLiveSaveSettings(){
   const btn = $('#sysSettingsSave');
   if(btn && btn.disabled) return;
+  const sysCache = (typeof GwLiveBridge !== 'undefined' && GwLiveBridge.getSystemCache) ? GwLiveBridge.getSystemCache() : null;
+  if(!sysCache || !sysCache.config || typeof sysCache.config !== 'object'){
+    toast('系统配置尚未加载成功，暂时无法保存；请刷新后重试');
+    return;
+  }
   const logLevel = (($('#sysSetLogLevel') || {}).value || 'info').trim();
   const retention = Number((($('#sysSetRetention') || {}).value || '').trim());
   const maxRows = Number((($('#sysSetMaxRows') || {}).value || '').trim());

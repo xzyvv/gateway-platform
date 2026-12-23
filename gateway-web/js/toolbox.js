@@ -304,7 +304,12 @@ function parseFrame(proto, bytes, rawText){
     if(fn & 0x80){
       L.push(`<span class="k">异常码</span> ${bs[2]===undefined?'无':H(bs[2])}`);
     }else if(fn === 1 || fn === 2 || fn === 3 || fn === 4){
-      if(bs.length < 7){
+      /* 响应帧第 3 字节是数据字节数，长度关系为 total = 4 + byteCount；与请求帧区分 */
+      const isResp = bs.length >= 5 && bs[2] === bs.length - 4 && ((fn !== 3 && fn !== 4) || bs[2] % 2 === 0);
+      if(isResp){
+        L.push(`<span class="k">数据字节数</span> ${H(bs[2])} (${bs[2]} 字节)`);
+        L.push(`<span class="k">数据域</span> ${bs.slice(3, -1).map(H).join(' ') || '无'}`);
+      }else if(bs.length < 7){
         L.push(`<span class="k">帧过短</span>：读寄存器类请求至少需要 地址+功能码+起始地址+数量+LRC（7 字节）`);
       }else{
         const start = (bs[2] << 8) | bs[3], qty = (bs[4] << 8) | bs[5];
@@ -351,8 +356,15 @@ function parseFrame(proto, bytes, rawText){
   if(fn & 0x80){
     L.push(`<span class="k">异常码</span> ${bytes[2]===undefined?'无':H(bytes[2])}`);
   }else if(fn === 1 || fn === 2 || fn === 3 || fn === 4){
-    if(bytes.length < 8) L.push(`<span class="k">帧过短</span>：读寄存器类请求至少需要 从站+功能码+起始地址(2)+数量(2)+CRC16(2)（8 字节）`);
-    else{
+    /* 响应帧第 3 字节是数据字节数，长度关系为 total = 5 + byteCount；
+       必须优先于请求布局判定，否则合法响应会被误读成起始地址/数量 */
+    const isResp = bytes.length >= 5 && bytes[2] === bytes.length - 5 && ((fn !== 3 && fn !== 4) || bytes[2] % 2 === 0);
+    if(isResp){
+      L.push(`<span class="k">数据字节数</span> ${H(bytes[2])} (${bytes[2]} 字节)`);
+      L.push(`<span class="k">数据域</span> ${bytes.slice(3, -2).map(H).join(' ') || '无'}`);
+    }else if(bytes.length < 8){
+      L.push(`<span class="k">帧过短</span>：读寄存器类请求至少需要 从站+功能码+起始地址(2)+数量(2)+CRC16(2)（8 字节）`);
+    }else{
       const start = (bytes[2] << 8) | bytes[3], qty = (bytes[4] << 8) | bytes[5];
       L.push(`<span class="k">起始地址</span> ${H(bytes[2])} ${H(bytes[3])} (${start} → ${REG_BASE[fn] + start})`);
       L.push(`<span class="k">读取数量</span> ${H(bytes[4])} ${H(bytes[5])} (${qty} 个)`);
@@ -496,7 +508,7 @@ function bindTimeTool(){
 }
 
 /* ===== P2-C：live 后端调试工具（protocol-tools） ===== */
-const tbLive = { autoTimer: 0, regTimer: 0, autoId: '', regId: '', autoLast: null, regLast: null, autoRunning: false, regRunning: false, autoTries: 0, regTries: 0, bound: false };
+const tbLive = { autoTimer: 0, regTimer: 0, autoId: '', regId: '', autoLast: null, regLast: null, autoRunning: false, regRunning: false, autoTries: 0, regTries: 0, autoGen: 0, regGen: 0, bound: false };
 function tbLvEsc(v){
   if(typeof escHtml === 'function') return escHtml(v == null ? '' : String(v));
   return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -666,46 +678,64 @@ function tbRenderRegResult(r){
 /* 仅在真正切换工具 / 离开工具箱页 / 页面隐藏时停止轮询；保留任务 ID 与上次结果，
    回到工具箱时可由 tbResumeLivePolling() 恢复，避免重绘把进行中的任务杀掉。 */
 function tbStopLivePolling(){
-  if(tbLive.autoTimer){ clearInterval(tbLive.autoTimer); tbLive.autoTimer = 0; }
-  if(tbLive.regTimer){ clearInterval(tbLive.regTimer); tbLive.regTimer = 0; }
+  tbLive.autoGen = (tbLive.autoGen || 0) + 1;
+  tbLive.regGen = (tbLive.regGen || 0) + 1;
+  if(tbLive.autoTimer){ clearTimeout(tbLive.autoTimer); tbLive.autoTimer = 0; }
+  if(tbLive.regTimer){ clearTimeout(tbLive.regTimer); tbLive.regTimer = 0; }
 }
 function tbStartAutoPolling(){
   if(tbLive.autoTimer || !tbLive.autoId || !tbLive.autoRunning) return;
-  tbLive.autoTimer = setInterval(async () => {
-    tbLive.autoTries++;
+  const gen = tbLive.autoGen = (tbLive.autoGen || 0) + 1;
+  const poll = async () => {
+    if(gen !== tbLive.autoGen) return;
     try{
       const r = await GwApi.getAutoDetectResult(tbLive.autoId);
+      if(gen !== tbLive.autoGen) return;
       tbLive.autoLast = r || null;
       tbRenderAutoResult(r);
-      if(!r || r.status !== 'running' || tbLive.autoTries > 120){
-        if(tbLive.autoTimer){ clearInterval(tbLive.autoTimer); tbLive.autoTimer = 0; }
+      if(!r || r.status !== 'running'){
         tbLive.autoRunning = false;
+        if(tbLive.autoTimer){ clearTimeout(tbLive.autoTimer); tbLive.autoTimer = 0; }
+        return;
       }
     }catch(e){
-      if(tbLive.autoTimer){ clearInterval(tbLive.autoTimer); tbLive.autoTimer = 0; }
+      if(gen !== tbLive.autoGen) return;
       tbLive.autoRunning = false;
+      if(tbLive.autoTimer){ clearTimeout(tbLive.autoTimer); tbLive.autoTimer = 0; }
       toast('查询探测结果失败：' + ((e && e.message) || '未知错误'));
+      return;
     }
-  }, 700);
+    if(gen !== tbLive.autoGen || !tbLive.autoRunning) return;
+    tbLive.autoTimer = setTimeout(poll, 700);
+  };
+  tbLive.autoTimer = setTimeout(poll, 700);
 }
 function tbStartRegPolling(){
   if(tbLive.regTimer || !tbLive.regId || !tbLive.regRunning) return;
-  tbLive.regTimer = setInterval(async () => {
-    tbLive.regTries++;
+  const gen = tbLive.regGen = (tbLive.regGen || 0) + 1;
+  const poll = async () => {
+    if(gen !== tbLive.regGen) return;
     try{
       const r = await GwApi.getRegisterScan(tbLive.regId);
+      if(gen !== tbLive.regGen) return;
       tbLive.regLast = r || null;
       tbRenderRegResult(r);
-      if(!r || r.status !== 'running' || tbLive.regTries > 200){
-        if(tbLive.regTimer){ clearInterval(tbLive.regTimer); tbLive.regTimer = 0; }
+      if(!r || r.status !== 'running'){
         tbLive.regRunning = false;
+        if(tbLive.regTimer){ clearTimeout(tbLive.regTimer); tbLive.regTimer = 0; }
+        return;
       }
     }catch(e){
-      if(tbLive.regTimer){ clearInterval(tbLive.regTimer); tbLive.regTimer = 0; }
+      if(gen !== tbLive.regGen) return;
       tbLive.regRunning = false;
+      if(tbLive.regTimer){ clearTimeout(tbLive.regTimer); tbLive.regTimer = 0; }
       toast('查询寄存器扫描失败：' + ((e && e.message) || '未知错误'));
+      return;
     }
-  }, 700);
+    if(gen !== tbLive.regGen || !tbLive.regRunning) return;
+    tbLive.regTimer = setTimeout(poll, 700);
+  };
+  tbLive.regTimer = setTimeout(poll, 700);
 }
 function tbResumeLivePolling(){
   if(typeof curPage !== 'undefined' && curPage !== 'toolbox') return;

@@ -130,6 +130,7 @@
   const MESSAGE_ZH = {
     'invalid credentials':'用户名或密码错误',
     'default credentials disabled':'已禁用默认账号密码登录',
+    'current password incorrect':'当前密码错误',
     'missing api token (use Authorization: Bearer <token> or X-API-Token)':'未登录或登录凭证缺失',
     'missing api token (use Authorization: Bearer <token> or X-API-Token) or session cookie':'未登录或登录凭证缺失',
     'invalid api token':'登录凭证无效，请重新登录',
@@ -285,8 +286,9 @@
       const env = unwrapEnvelope(raw);
       const unauthorized = res.status === 401 || (env.envelope && raw && raw.code === 8000);
       if(unauthorized){
-        // 登录接口的 401 是「用户名或密码错误」，由登录表单自行展示，不触发会话过期提示
-        if(path !== '/auth/login'){
+        // 登录接口/改密接口的 401 是业务校验失败（用户名密码或当前密码错误），
+        // 由对应表单自行展示，不能清会话并触发登录层刷新
+        if(path !== '/auth/login' && path !== '/auth/password'){
           /* 会话失效：清内存态并通知登录层；HttpOnly Cookie 由服务端/浏览器管理 */
           clearAuthState(true);
         }
