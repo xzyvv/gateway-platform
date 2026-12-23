@@ -109,7 +109,9 @@ let curPage = 'workbench';
 function switchPage(key){
   const fromPage = curPage;
   const work = key === 'workbench' || !PAGE_INFO[key];
-  /* 离开工作台前：抽屉里有未保存修改先确认，取消则中止本次切页 */
+  /* 离开工作台前：对象参数表单与点位抽屉有未保存修改先确认，取消则中止本次切页 */
+  if(!work && curPage === 'workbench' && typeof wbConfirmDiscardObj === 'function'
+     && !wbConfirmDiscardObj('切换页面')) return false;
   if(!work && curPage === 'workbench' && typeof confirmDiscardDrawer === 'function'
      && !confirmDiscardDrawer('切换页面')) return false;
   /* 离开北向配置页前：目标表单 / 规则抽屉 / 规则草稿有未保存修改先确认 */
@@ -166,7 +168,9 @@ window.addEventListener('beforeunload', e => {
     || (curPage === 'alarm' && typeof alarmDirty === 'function' && alarmDirty())
     || (curPage === 'template' && typeof tplHasPendingChanges === 'function' && tplHasPendingChanges())
     /* 系统配置草稿跨页保留；即使用户已切到别的功能页，刷新 / 关闭仍会丢，所以不限当前页 */
-    || (typeof sysDirty === 'function' && sysDirty());
+    || (typeof sysDirty === 'function' && sysDirty())
+    || (typeof drawerDirty === 'function' && drawerDirty())
+    || (typeof wbObjDirty === 'function' && wbObjDirty());
   if(!dirty) return;
   e.preventDefault();
   e.returnValue = '';

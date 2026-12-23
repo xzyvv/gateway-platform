@@ -260,7 +260,7 @@
       const isConfigWrite = method === 'POST' && (path === '/config' || path === '/config/validate');
       const timeoutMs = timeoutOf(options, isConfigWrite ? CONFIG_TIMEOUT_MS : DEFAULT_TIMEOUT_MS);
       const guard = startTimeout(timeoutMs);
-      let res, raw = null;
+      let res, raw = null, parseFailed = false;
       try{
         res = await fetch(API_BASE + path, {
           method: method,
@@ -272,6 +272,7 @@
         if(res.status !== 204){
           raw = await res.json().catch(err => {
             if(isAbortError(err)) throw err;
+            parseFailed = true;
             return null;
           });
         }
@@ -292,6 +293,15 @@
         throw new GwApiError(401, raw || { code:8000, message:'未登录或登录已过期' });
       }
       if(!res.ok) throw new GwApiError(res.status, httpStatusFallback(res.status, raw));
+      // 2xx 非 JSON / 空 body 不能当成成功 null：否则关键配置接口会被当作空配置继续渲染
+      if(parseFailed){
+        throw new GwApiError(res.status, {
+          code: 9999,
+          message: '网关响应不是合法 JSON，请检查反向代理或网关状态',
+          category: 'server',
+          retryable: true
+        });
+      }
       // 部分 handler 返回 HTTP 200 + 非 0 code（ApiResponse::err），同样按错误抛出
       if(env.envelope && !env.ok) throw new GwApiError(res.status, raw);
       const data = env.envelope ? env.value : raw;
@@ -310,7 +320,8 @@
       return data;
     },
     async logout(){
-      try{ await this.request('POST', '/auth/logout'); }catch(e){}
+      /* 服务端注销失败必须向上传递，不能吞掉异常伪报成功 */
+      await this.request('POST', '/auth/logout');
       clearAuthState(false);
       return { ok:true };
     },

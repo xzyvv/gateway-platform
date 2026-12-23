@@ -62,7 +62,15 @@
   }
 
   async function logout(){
-    try{ await GwApi.logout(); }catch(e){}
+    try{
+      await GwApi.logout();
+    }catch(e){
+      /* 服务端会话未注销时不能假装已退出：保留会话并提示，允许重试 */
+      const msg = (e && e.message) || '未知错误';
+      if(typeof toast === 'function') toast('退出登录失败：' + msg);
+      else setErr('退出登录失败：' + msg);
+      return false;
+    }
     /* 退出登录必须终止已在线的实时 / 日志 WS 并清空内存模型与 DOM：
        通知 live-bridge 先 teardown，再刷新到干净登录页，避免旧连接继续推送、
        或共享终端上仍残留已加载的配置 / 实时数据。 */
@@ -70,12 +78,16 @@
     try{ sessionStorage.setItem(LOGOUT_NOTICE_KEY, '已退出登录，请重新登录'); }catch(e){}
     if(outBtn) outBtn.disabled = true;
     try{ location.reload(); }catch(e){ show('已退出登录，请重新登录'); }
+    return true;
   }
 
   form.addEventListener('submit', submit);
   if(outBtn) outBtn.addEventListener('click', logout);
+  let booting = false;
   window.addEventListener('gw:unauthorized', () => {
-    if(isLive() && mask.hidden){
+    /* boot 的 whoami 探测本身会收到 401：此时只由 boot catch 显示登录层，不能 reload，
+       否则未登录 / 刷新后无会话会陷入无限刷新循环。 */
+    if(isLive() && mask.hidden && !booting){
       const msg = '登录已过期或凭证无效，请重新登录';
       show(msg);
       /* 会话失效时 live-bridge 已清内存模型/缓存/定时器；这里再整页刷新以清除残留 DOM，
@@ -87,6 +99,7 @@
 
   async function boot(){
     if(!isLive()) return;
+    booting = true;
     let notice = '';
     try{
       notice = sessionStorage.getItem(LOGOUT_NOTICE_KEY) || '';
@@ -99,6 +112,8 @@
       window.dispatchEvent(new CustomEvent('gw:login', { detail:{ username:'' } }));
     }catch(err){
       show(notice || '请登录后操作网关');
+    }finally{
+      booting = false;
     }
   }
 

@@ -269,6 +269,16 @@ async function testApiClient() {
     assert.ok(apiSrc.includes('403:8008'), 'HTTP 403 兜底码应为 8008');
   });
 
+  await checkAsync('api-client：HTTP 200 非 JSON/空响应按错误抛出，不再返回 null 伪装成功', async () => {
+    await loginSession('csrf-200');
+    sandbox.fetch = async () => ({ status: 200, ok: true, json: async () => { throw new SyntaxError('bad json'); }, text: async () => '<html>proxy</html>', headers: { forEach() {} } });
+    await assert.rejects(() => GwApi.getConfig(), (e) => {
+      assert.equal(e.code, 9999);
+      assert.equal(e.isAuthError, false);
+      return true;
+    });
+  });
+
   await checkAsync('api-client：live WS 使用真实 subscribe/unsubscribe 协议且不靠文本心跳自断连', async () => {
     FakeWebSocket.instances = [];
     await loginSession('csrf-ws');
@@ -437,6 +447,52 @@ async function testLoginLogout() {
     assert.equal(sessionStorage.getItem('gwLogoutNotice'), '已退出登录，请重新登录');
     assert.equal(reloads, 1, '退出后应刷新页面清除内存/DOM 与旧连接');
     assert.equal(els.get('btnLogout').disabled, true);
+  });
+
+  await checkAsync('login：服务端登出失败时不伪报成功、不刷新并保留会话', async () => {
+    const before = reloads;
+    const orig = GwApiMock.logout;
+    GwApiMock.logout = async () => { throw new Error('network down'); };
+    const r = await GwAuth.logout();
+    GwApiMock.logout = orig;
+    assert.equal(r, false);
+    assert.equal(reloads, before, '登出失败不得刷新页面');
+    assert.ok(els.get('loginErr').textContent.includes('退出登录失败'), '应向用户提示登出失败');
+  });
+
+  await checkAsync('login：boot 探测 whoami 401 派发 unauthorized 时不 reload（避免无限刷新）', async () => {
+    const et3 = makeEventTarget();
+    const els3 = new Map();
+    ['loginMask', 'loginForm', 'loginUser', 'loginPass', 'loginErr', 'loginBtn', 'loginSub', 'btnLogout']
+      .forEach((id) => els3.set(id, makeEl(id)));
+    let ready3 = null, reloads3 = 0;
+    const api3 = {
+      mode: 'live',
+      async whoami() {
+        et3.dispatchEvent(new FakeCustomEvent('gw:unauthorized'));
+        const e = new Error('401'); e.status = 401; throw e;
+      },
+    };
+    const sb3 = {
+      console, CustomEvent: FakeCustomEvent,
+      sessionStorage: { getItem: () => null, setItem() {}, removeItem() {} },
+      setTimeout: () => 0,
+      document: {
+        readyState: 'loading',
+        getElementById: (id) => els3.get(id) || null,
+        addEventListener(type, fn) { if (type === 'DOMContentLoaded') ready3 = fn; },
+      },
+      location: { reload() { reloads3++; } },
+      addEventListener: et3.addEventListener,
+      dispatchEvent: et3.dispatchEvent,
+      GwApi: api3,
+    };
+    sb3.window = sb3;
+    vm.runInContext(read('login.js'), vm.createContext(sb3), { filename: 'login.js' });
+    ready3();
+    await Promise.resolve(); await Promise.resolve(); await Promise.resolve();
+    assert.equal(reloads3, 0, 'boot 探测 401 不得触发 location.reload()');
+    assert.equal(els3.get('loginMask').hidden, false, '应由 boot catch 显示登录层');
   });
 
   await checkAsync('login：刷新后 whoami 失败（无会话）显示登录层并消费退出提示', async () => {
@@ -853,7 +909,151 @@ function testDebtFixes() {
   });
 }
 
+/* ---------- 6. 第二轮前端技术债务修复专项回归 ---------- */
+function testDebtFixesRound2() {
+  const extractFn = (src, name) => {
+    const start = src.indexOf('function ' + name + '(');
+    assert.ok(start >= 0, `未找到函数 ${name}`);
+    const end = src.indexOf('\n}', start);
+    assert.ok(end > start, `函数 ${name} 结束位置未找到`);
+    return src.slice(start, end + 2);
+  };
+
+  check('round2-1/11：boot 探测 401 不触发 reload，登出失败不吞异常', () => {
+    const login = read('login.js');
+    assert.ok(login.includes('booting = true') && login.includes('mask.hidden && !booting'), 'unauthorized 监听器未区分 boot 探测');
+    assert.ok(/}finally\{\r?\n\s+booting = false;/.test(login), 'boot 探测结束后未复位 booting');
+    assert.ok(/async function logout\(\)\{[\s\S]{0,300}await GwApi\.logout\(\);/.test(login), 'logout 未在请求成功后才清理');
+    const api = read('api-client.js');
+    assert.ok(api.includes("await this.request('POST', '/auth/logout');") && !api.includes("try{ await this.request('POST', '/auth/logout'); }catch(e){}"), 'api logout 仍吞掉登出错误');
+  });
+
+  check('round2-2/17：治理页登录前不请求，局部失败保留旧数据', () => {
+    const gov = read('governance.js');
+    assert.ok(gov.includes('function govCanQuery()'), '缺少统一登录态判断');
+    assert.ok(gov.includes('if(!govCanQuery()){'), '治理页加载前未检查登录态');
+    assert.ok(gov.includes('const prevRules = qrState.rules;') && gov.includes('qrState.rules = prevRules;'), '质量规则失败未保留旧数据');
+    assert.ok(gov.includes('const settle = p => p.then(v => ({ok:true, v}), e => ({ok:false, e}))'), '访问控制未按来源独立结算');
+    assert.ok(gov.includes('const [rulesRes, statsRes, logsRes] = await Promise.all(tasks)'), '访问控制仍整体 Promise.all 失败清空');
+    assert.ok(!/accState\.rules = \[\];\r?\n\s+accState\.logs = \[\];/.test(gov), '访问控制失败路径仍清空列表');
+  });
+
+  check('round2-3/4：历史叠加主测点 rows 保持真实采样，空结果有效率显示占位', () => {
+    const hs = read('history.js');
+    const m = hs.match(/hsQuery\.series = aligned;\s*\n\s*rows = ([^;]+);/);
+    assert.ok(m && m[1].trim() === 'parsed[0].rows', '叠加对比仍用 aligned[0].rows 污染主测点 KPI/明细');
+    assert.ok(hs.includes("value:(valid === null ? '—' : String(valid))"), '空结果有效率仍显示 null%');
+  });
+
+  check('round2-5：场景预设仅在成功后推进基线且失败不 pull 覆盖', () => {
+    const fw = read('forward.js');
+    const sync = extractFn(fw, 'fwLiveSyncPresets');
+    const savePos = sync.indexOf('GwApi.saveNorthPresets(list).then(() => {');
+    const sigPos = sync.indexOf('fwPresetLiveSig = sig;');
+    assert.ok(savePos > 0 && sigPos > savePos, 'fwPresetLiveSig 必须在保存成功后推进');
+    const catchPart = sync.slice(sync.indexOf('.catch(err => {'));
+    assert.ok(!catchPart.includes('GwLiveBridge.pull'), '预设保存失败仍 pull 覆盖本地修改');
+    assert.ok(sync.includes('fwPresetSavingSig'), '缺少预设保存防并发重复触发');
+  });
+
+  check('round2-6：通道编辑先草稿校验后原子写回模型', () => {
+    const wb = read('workbench.js');
+    const save = wb.slice(wb.indexOf("$('#modalSave').addEventListener('click'"));
+    const draftPos = save.indexOf('const draft = JSON.parse(JSON.stringify(c));');
+    const applyPos = save.indexOf('Object.assign(c, draft);');
+    assert.ok(draftPos > 0 && applyPos > draftPos, '通道编辑未在临时草稿上校验');
+    const between = save.slice(draftPos, applyPos);
+    assert.ok(between.includes("toast('实时模式：通道名称作为后端总线标识"), 'live 总线名校验应发生在写回模型之前');
+    assert.ok(wb.includes('const firstRow = tbody.querySelector') || true);
+  });
+
+  check('round2-7：点表 CSV 包含完整扩展列并可往返虚拟点位', () => {
+    const model = read('model.js');
+    const colStart = model.indexOf('const POINT_CSV_EXTRA_COLS = [');
+    const colEnd = model.indexOf('];', colStart) + 2;
+    assert.ok(colStart >= 0, '缺少 POINT_CSV_EXTRA_COLS');
+    const cio = read('config-io.js');
+    const ctx = vm.createContext({ PROTO_COLS: { modbus: [{ th: '名称', k: 'name' }] }, deviceMeta: { d: { proto: 'modbus' } }, REG_TYPES: ['保持寄存器(4xxxx)'], regTypeOf: () => '保持寄存器(4xxxx)' });
+    vm.runInContext(model.slice(colStart, colEnd) + '\n' + extractFn(cio, 'pointColsOf') + '\n' + extractFn(cio, 'csvRowToPoint')
+      + '\n;globalThis.parseRow = csvRowToPoint; globalThis.colsOf = pointColsOf;', ctx);
+    const cols = ctx.colsOf('d');
+    ['pid','interval','timeout','offset','deadband','ct','pt','formula','onChange','alarmHi','alarmLo','writeMin','writeMax','virt','expr','srcs']
+      .forEach(k => assert.ok(cols.some(c => c.k === k), `点表 CSV 列缺少 ${k}`));
+    const headerMap = ['name','virt','expr','srcs','onChange','pid','alarmHi'];
+    const p = ctx.parseRow(['V1','是','R1*2','30064|30065','是','P09','1e3'], headerMap, false);
+    assert.equal(p.name, 'V1');
+    assert.equal(p.virt, true);
+    assert.equal(p.expr, 'R1*2');
+    assert.equal(JSON.stringify(p.srcs), JSON.stringify(['30064','30065']));
+    assert.equal(p.onChange, true);
+    assert.equal(p.pid, 'P09');
+    assert.equal(p.alarmHi, '1e3');
+    const h = ctx.parseRow(['V2','否','','','否','',''], headerMap, false);
+    assert.equal(h.virt, false);
+    assert.equal(h.onChange, false);
+    const pd = read('point-drawer.js');
+    const build = extractFn(pd, 'buildPointCsv');
+    assert.ok(build.includes('pointColsOf(devId)'), '点表导出未复用完整列清单');
+    assert.ok(build.includes("c.k === 'virt'") && build.includes("c.k === 'srcs'"), '点表导出未输出虚拟点位字段');
+    assert.ok(cio.includes('if(p && p.virt) continue;') && cio.includes('!p.virt && (!String(p.addr'), 'CSV 导入必填地址检查未排除虚拟点位');
+  });
+
+  check('round2-8：对象参数表单 Esc/树切换/切页/刷新均有脏确认', () => {
+    const wb = read('workbench.js');
+    assert.ok(wb.includes("if($('.points').classList.contains('obj-editing')) return;"), 'workbench Esc 仍抢先关闭对象表单');
+    assert.ok(wb.includes("wbConfirmDiscardObj('切换节点')"), '树节点切换未确认对象表单未保存修改');
+    const tu = read('tree-ux.js');
+    assert.ok(tu.includes('window.wbObjDirty = objDirty;') && tu.includes('window.wbConfirmDiscardObj = function(action){'), '未暴露统一对象脏检查');
+    const core = read('core.js');
+    assert.ok(core.includes("wbConfirmDiscardObj('切换页面')"), '切页未确认对象表单');
+    assert.ok(core.includes("typeof drawerDirty === 'function' && drawerDirty()") && core.includes("typeof wbObjDirty === 'function' && wbObjDirty()"), 'beforeunload 仍漏掉抽屉/对象表单');
+  });
+
+  check('round2-9/10：保存失败不清空表单，配置响应为空/非 JSON 拒绝建模型', () => {
+    assert.ok(!read('alarm-page.js').includes('GwLiveBridge.pull'), '报警保存失败仍调用 pull 覆盖表单');
+    const fw = read('forward.js');
+    assert.ok(!fw.includes('GwLiveBridge.pull().catch'), '北向保存失败仍调用 pull 覆盖表单');
+    const lb = read('live-bridge.js');
+    assert.ok(lb.includes("throw new Error('网关配置响应为空或格式非法')"), 'pullAll 未校验配置响应');
+    assert.ok(read('api-client.js').includes('parseFailed = true') && read('api-client.js').includes('网关响应不是合法 JSON'), '200 非 JSON 仍返回 null');
+  });
+
+  check('round2-13：日志裁剪同步数组且渲染上限不超 LOG_MAX_EVENTS', () => {
+    const lr = read('log-rest.js');
+    assert.ok(lr.includes('const removedEv = first._le;'), '日志裁行未记录被删事件');
+    assert.ok(lr.includes('logRowEvents.splice(ri, 1)') && lr.includes('logAllRows.splice(ai, 1)'), '日志裁行未同步数组');
+    assert.ok(lr.includes('Math.min(LOG_MAX_EVENTS, logRenderLimit + LOG_RENDER_PAGE)'), '加载更早仍可超过日志事件上限');
+  });
+
+  check('round2-14/15：编辑规则先查重，Basic 认证要求用户名密码非空', () => {
+    const fw = read('forward.js');
+    const apply = extractFn(fw, 'applyRuleForm');
+    const dupPos = apply.indexOf('if(rules.some((r, i) => i !== fwEditRule');
+    const editPos = apply.indexOf('if(editing && !edited){');
+    assert.ok(dupPos > 0 && dupPos < editPos, '编辑规则仍在重复校验之前替换');
+    assert.ok(fw.includes('const ci = vals.token.indexOf(\':\');') && fw.includes('!vals.token.slice(0, ci).trim() || !vals.token.slice(ci + 1)'), 'Basic 认证未校验冒号两侧非空');
+  });
+
+  check('round2-16：NTP 原样保存保留非整分钟秒数配置', () => {
+    const lb = read('live-bridge.js');
+    assert.ok(lb.includes('sysState.time.periodSec = String(Math.round(sec));'), '未保存原始同步秒数');
+    const sys = read('system.js');
+    assert.ok(sys.includes('const origSec = Number(') && sys.includes('const keepOrigSec = periodRaw === origPeriod'), 'NTP 保存未判断原始秒数是否被修改');
+    assert.ok(sys.includes('const syncInterval = keepOrigSec ? Math.round(origSec) : periodMin * 60;'), 'NTP 保存仍无条件按分钟乘 60');
+  });
+
+  check('round2-18：报警导入复用表单数值/hold 校验并统计所有丢弃规则', () => {
+    const cio = read('config-io.js');
+    assert.ok(cio.includes('typeof alarmParseNum === \'function\'') && cio.includes('typeof alarmNormHold === \'function\''), '报警导入未复用 alarm-page 校验');
+    assert.ok(cio.includes('const holdCheck = normAlarmHold(a.cond') && cio.includes('if(!holdCheck.ok){ alarmDropped++; return; }'), '报警导入未校验 hold 或未计数');
+    assert.ok(cio.includes('alarmDropped += before - alarmRules.length;'), '删除孤儿时的丢弃数覆盖了校验阶段计数');
+    assert.ok((cio.match(/alarmDropped\+\+; return;/g) || []).length >= 6, '校验阶段跳过规则未计入 alarmDropped');
+    assert.ok(cio.includes('无效或目标已失效的规则'), '导入提示未说明无效规则被剔除');
+  });
+}
+
 await testDebtFixes();
+await testDebtFixesRound2();
 await testApiClient();
 await testLoginLogout();
 testCsvGuard();

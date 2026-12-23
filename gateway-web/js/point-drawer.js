@@ -758,12 +758,15 @@ $('#delPointBtn').addEventListener('click', delSelectedPoint);
 /* 点表导出：默认整个设备；有勾选时只导出勾选测点（纯前端生成，无需后端） */
 function buildPointCsv(devId, picked){
   const list = picked || devicePoints[devId] || [];
-  const cols = (PROTO_COLS[deviceMeta[devId]?.proto] || []).filter(c => !c.val && !c.q);
+  /* 导出与导入共用完整列清单：除了展示列，还带 PID、高级采集/换算/报警/写限制参数和虚拟点位字段 */
+  const cols = pointColsOf(devId);
   const val = (p, c) => {
     if(c.en) return p.en === false ? '停用' : '启用';
     if(c.perm) return p.perm === 'rw' ? '读写' : (p.perm === 'w' ? '只写' : '只读');
-    /* 虚拟点位没有寄存器地址：公式写进描述列，避免导出的点表丢掉公式 */
-    if(c.k === 'desc' && p.virt) return (p.desc ? p.desc + ' ' : '') + '虚拟公式：' + p.expr;
+    if(c.k === 'virt') return p.virt ? '是' : '否';
+    if(c.k === 'expr') return p.virt ? (p.expr || '') : '';
+    if(c.k === 'srcs') return p.virt ? (Array.isArray(p.srcs) ? p.srcs.join('|') : '') : '';
+    if(c.k === 'onChange') return p.onChange ? '是' : '否';
     return p[c.k] ?? '';
   };
   const cell = v => csvSafeCell(v);

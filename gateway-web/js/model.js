@@ -318,6 +318,26 @@ const PROTO_COLS = {
   mc: nativePointCols('软元件地址'),
   opcua: nativePointCols('Node ID')
 };
+
+/* 点表批量导出/导入的扩展列（与展示列分离，但导入导出共用同一份清单） */
+const POINT_CSV_EXTRA_COLS = [
+  {th:'测点 ID', k:'pid'},
+  {th:'采集周期(s)', k:'interval'},
+  {th:'超时(ms)', k:'timeout'},
+  {th:'偏移', k:'offset'},
+  {th:'死区', k:'deadband'},
+  {th:'CT', k:'ct'},
+  {th:'PT', k:'pt'},
+  {th:'公式', k:'formula'},
+  {th:'报警启用', k:'onChange'},
+  {th:'报警上限', k:'alarmHi'},
+  {th:'报警下限', k:'alarmLo'},
+  {th:'写入下限', k:'writeMin'},
+  {th:'写入上限', k:'writeMax'},
+  {th:'虚拟点位', k:'virt'},
+  {th:'虚拟公式', k:'expr'},
+  {th:'虚拟源寄存器', k:'srcs'}
+];
 let curProto = 'modbus';
 /* 点表密度：auto 按点位区可用宽度自动切换，compact 保留质量戳的核心列，standard 全部，full 全部并加宽描述。
    只影响表格显示列集，不改数据模型 / 抽屉字段 / 导入导出列 —— 那三处始终用可配置列全集。 */

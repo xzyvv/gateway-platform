@@ -129,10 +129,17 @@
     const tag = active.querySelector('.obj-dirty');
     if(tag) tag.hidden = false;
   }
+  /* 供 workbench / core 统一调用：确认是否丢弃对象参数表单的未保存修改 */
+  window.wbObjDirty = objDirty;
+  window.wbConfirmDiscardObj = function(action){
+    if(!objDirty()) return true;
+    if(!confirm('当前对象参数有未保存的修改，' + (action || '离开') + '后本次编辑会丢失，确定继续？')) return false;
+    objSnap = null;
+    return true;
+  };
   function tryReturnToPoints(){
     if(!$('.points').classList.contains('obj-editing')) return;
-    if(objDirty() && !confirm('当前对象参数有未保存的修改，确定返回测点表？')) return;
-    objSnap = null;
+    if(!window.wbConfirmDiscardObj('返回测点表')) return;
     showPointView();
     syncObjDirtyTag();
   }

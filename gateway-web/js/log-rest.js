@@ -174,9 +174,17 @@ function logAppendRow(e){
   /* DOM 行数与事件上限同步裁剪；展开的详情行不算日志条数，要连同宿主行一起删 */
   while(tbody.querySelectorAll('tr[data-lr]').length > LOG_MAX_EVENTS){
     const first = tbody.querySelector('tr[data-lr]');
+    const removedEv = first._le;
     const next = first.nextElementSibling;
     if(next && next.classList.contains('log-detail-row')) next.remove();
     first.remove();
+    /* 数组必须与 DOM 行同步裁剪，否则增量追加会让 logRowEvents/logAllRows 持续泄漏并与表格错位 */
+    if(removedEv){
+      const ri = logRowEvents.indexOf(removedEv);
+      if(ri >= 0) logRowEvents.splice(ri, 1);
+      const ai = logAllRows.indexOf(removedEv);
+      if(ai >= 0) logAllRows.splice(ai, 1);
+    }
   }
   return true;
 }
@@ -466,7 +474,7 @@ function placeLogCtx(x, y){
 $('#logRows').addEventListener('click', ev => {
   if(ev.target.closest('[data-log-more]')){
     ev.preventDefault();
-    logRenderLimit += LOG_RENDER_PAGE;
+    logRenderLimit = Math.min(LOG_MAX_EVENTS, logRenderLimit + LOG_RENDER_PAGE);
     renderLog($('.log-tab.on').dataset.log, true);
     const more = $('#logRows [data-log-more]');
     if(more) more.focus({preventScroll:true});

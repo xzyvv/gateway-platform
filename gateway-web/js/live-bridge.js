@@ -485,7 +485,12 @@
     if(!sysState.net) sysState.net = {};
     sysState.time.ntp1 = asText(ntp.server || '');
     const sec = Number(ntp.sync_interval);
-    if(isFinite(sec) && sec > 0) sysState.time.period = String(Math.max(1, Math.round(sec / 60)));
+    if(isFinite(sec) && sec > 0){
+      sysState.time.period = String(Math.max(1, Math.round(sec / 60)));
+      sysState.time.periodSec = String(Math.round(sec));
+    }else{
+      sysState.time.periodSec = '';
+    }
     const m = String(web.listen_addr || '').match(/:(\d+)$/);
     if(m) sysState.net.webPort = m[1];
     sysDraft = null;
@@ -2893,12 +2898,14 @@
             GwApi.getVirtualPoints ? GwApi.getVirtualPoints().catch(() => []) : Promise.resolve([]),
             GwApi.getProtocols ? GwApi.getProtocols().catch(() => []) : Promise.resolve([])
           ]);
+          if(!cfg || typeof cfg !== 'object' || Array.isArray(cfg))
+            throw new Error('网关配置响应为空或格式非法');
           state.protocolCaps = {};
           (Array.isArray(protos) ? protos : []).forEach(p => {
             if(p && p.name) state.protocolCaps[String(p.name).toLowerCase()] = p.capabilities || {};
           });
           state.status = status || {};
-          await buildModel(cfg || {}, tpls || [], state.status, vps || []);
+          await buildModel(cfg, tpls || [], state.status, vps || []);
           state.lastPullAt = Date.now();
           state.ready = true;
           state.sysCache.at = 0;

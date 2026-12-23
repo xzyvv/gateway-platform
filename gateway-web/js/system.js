@@ -783,7 +783,13 @@ async function sysLiveSaveNtp(){
     const next = JSON.parse(JSON.stringify(cfg || {}));
     next.ntp = Object.assign({}, next.ntp || {});
     next.ntp.server = server;
-    next.ntp.sync_interval = periodMin * 60;
+    /* 原配置可能是 30/45/90 秒等非整分钟值：用户未改动分钟输入框时保留原始秒数，
+       避免仅保存 NTP 配置就把 sync_interval 按四舍五入后的分钟数改写 */
+    const origPeriod = String((typeof sysState !== 'undefined' && sysState && sysState.time && sysState.time.period) || '');
+    const origSec = Number((typeof sysState !== 'undefined' && sysState && sysState.time && sysState.time.periodSec) || NaN);
+    const keepOrigSec = periodRaw === origPeriod && Number.isFinite(origSec) && origSec >= 5 && origSec <= 86400;
+    const syncInterval = keepOrigSec ? Math.round(origSec) : periodMin * 60;
+    next.ntp.sync_interval = syncInterval;
     const vr = await GwApi.validateConfig(next);
     if(vr && vr.valid === false){
       const issue = (vr.issues || []).filter(i => i && i.level === 'error')[0];
@@ -792,7 +798,7 @@ async function sysLiveSaveNtp(){
     }
     if(!confirm('保存 NTP 配置将以当前网关配置为底整包写回并触发热重载（采集 / 北向会短暂重载），确定继续？')) return;
     await GwApi.saveConfig(next);
-    toast('NTP 配置已保存并应用：' + server + ' / 每 ' + periodMin + ' 分钟');
+    toast('NTP 配置已保存并应用：' + server + ' / 每 ' + (keepOrigSec ? (syncInterval + ' 秒') : (periodMin + ' 分钟')));
     if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.reloadRemoteCfg === 'function'){
       await GwLiveBridge.reloadRemoteCfg().catch(() => null);
     }

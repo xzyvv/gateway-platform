@@ -754,6 +754,8 @@ function closeChModal(){ curChId = null; chCreateDrv = null; showPointView(); }
 $('#modalCancel').addEventListener('click', closeChModal);
 document.addEventListener('keydown', e => {
   if(e.key !== 'Escape') return;
+  /* 对象参数表单的 Esc 统一交给 tree-ux 的脏检查处理，避免先关闭后漏掉未保存确认 */
+  if($('.points').classList.contains('obj-editing')) return;
   if(curChId || chCreateDrv) closeChModal();
   else if(drvCreating || curDrvId) closeDrvModal();
   else if(devEditId || devTargetCh) closeDevModal();
@@ -865,20 +867,27 @@ $('#modalSave').addEventListener('click', () => {
   /* 先校验再写模型：非法 IP / 端口 / 端点 / S7 参数不能落库 */
   const bad = validateChForm(c.mode === 'network', c.proto);
   if(bad){ toast(bad); return; }
-  const wantedName = ($('#mChName').value || '').trim();
-  readChModal(c);
+  /* 在临时副本上读取表单并完成 live 总线名校验，全部通过后才原子写回模型；
+     校验失败或取消不会污染 channelConfigs */
+  const draft = JSON.parse(JSON.stringify(c));
+  readChModal(draft);
   let targetId = id;
   if(wbIsLive()){
-    const busName = String(c.name || '').trim();
+    const busName = String(draft.name || '').trim();
     if(!/^[A-Za-z0-9_.-]{1,48}$/.test(busName)){
       toast('实时模式：通道名称作为后端总线标识，只能包含字母、数字、点、下划线、短横线（1~48 位）');
       return;
     }
+    if(busName !== id && channelConfigs[busName]){
+      toast('已存在同名通道（总线）「' + busName + '」');
+      return;
+    }
+  }
+  Object.keys(c).forEach(k => { delete c[k]; });
+  Object.assign(c, draft);
+  if(wbIsLive()){
+    const busName = String(c.name || '').trim();
     if(busName !== id){
-      if(channelConfigs[busName]){
-        toast('已存在同名通道（总线）「' + busName + '」');
-        return;
-      }
       /* 通道改名 = 后端 bus port_name 变化：同步迁移通道 key 及设备 / 测点引用 */
       channelConfigs[busName] = c;
       delete channelConfigs[id];
@@ -921,6 +930,8 @@ function toggleFold(caret){
 function selectTreeNode(r){
   if(!r) return false;
   const prev = $('#tree .tree-row.sel');
+  /* 对象参数表单未保存时，切换节点/重开表单前统一确认 */
+  if(typeof wbConfirmDiscardObj === 'function' && !wbConfirmDiscardObj('切换节点')) return false;
   /* 切到其它节点会丢掉抽屉里未保存的编辑：先确认，取消则保持原选中 */
   if(r !== prev){
     if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('切换节点')) return false;

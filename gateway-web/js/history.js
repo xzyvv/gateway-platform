@@ -948,7 +948,8 @@ function hsLiveQuery(dev, pt, hours, step, custom, from, to){
           const sr = byPid.get(String(p.pid)) || {};
           return {name: p.name, pid: p.pid, rows: hsRowsFromHistory(sr.items), meta: sr};
         });
-        /* 按所有序列时间戳并集对齐：某测点缺采样处补 missing 行（图上断开、明细标无数据） */
+        /* 叠加曲线按所有序列时间戳并集对齐，缺失处补 missing 行仅用于绘图；
+           主测点的 KPI / 明细 / 本地导出必须使用真实采样行，不能被对比测点的时间戳污染 */
         const tsSet = new Set();
         parsed.forEach(s => s.rows.forEach(r => { const t = r.t.getTime(); if(isFinite(t)) tsSet.add(t); }));
         const union = Array.from(tsSet).sort((a, b) => a - b);
@@ -960,8 +961,8 @@ function hsLiveQuery(dev, pt, hours, step, custom, from, to){
           return {name: s.name, color: HS_SERIES_COLORS[idx % HS_SERIES_COLORS.length], rows: alignedRows, meta: s.meta};
         });
         hsQuery.series = aligned;
-        rows = aligned[0].rows;
-        primaryMeta = aligned[0].meta || {};
+        rows = parsed[0].rows;
+        primaryMeta = parsed[0].meta || {};
       }else{
         hsQuery.series = null;
         rows = hsRowsFromHistory(res && res.items);
@@ -1057,7 +1058,8 @@ function hsPresent(dev, pt, step, hours, custom, from, to, rows, sourceLabel, re
     hasAgg
       ? {label:'数据有效率', icon:'i-activity', value:'—', unit:'',
           foot:'聚合 ' + aggRows.length + ' 桶 · ' + dataSamples + ' 采样（原始质量已聚合）', cls:''}
-      : {label:'数据有效率', icon:'i-activity', value:String(valid), unit:'%', foot:`存疑 ${unc} 点 · 失败 ${bad} 点`, cls:valid >= 99 ? 'good' : 'warn'}
+      : {label:'数据有效率', icon:'i-activity', value:(valid === null ? '—' : String(valid)), unit:(valid === null ? '' : '%'),
+          foot:`存疑 ${unc} 点 · 失败 ${bad} 点`, cls:(valid === null ? '' : (valid >= 99 ? 'good' : 'warn'))}
   ];
   $('#hsKpis').innerHTML = kpis.map(k => `
     <div class="fp-kpi ${k.cls}">

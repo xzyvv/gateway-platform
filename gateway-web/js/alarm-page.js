@@ -145,7 +145,7 @@ function alarmLivePersist(){
     if(typeof curPage !== 'undefined' && curPage === 'alarm') renderAlarm();
   }).catch(err => {
     toast('保存报警规则失败：' + ((err && err.message) || '未知错误'));
-    if(typeof GwLiveBridge.pull === 'function') GwLiveBridge.pull().catch(() => null);
+    /* 保存失败保留用户正在编辑的表单，不用 pull() 重建模型/重绘覆盖输入 */
   });
 }
 function alarmDevOptions(sel, includeEmpty){

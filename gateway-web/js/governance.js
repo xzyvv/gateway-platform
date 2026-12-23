@@ -6,6 +6,7 @@
   'use strict';
 
   function qrIsLive(){ return typeof GwApi !== 'undefined' && GwApi.mode === 'live'; }
+  function govCanQuery(){ return qrIsLive() && !!(typeof GwApi !== 'undefined' && GwApi.isAuthenticated); }
   function govEsc(v){ return escHtml(v == null ? '' : String(v)); }
   /* mock 模式占位视图共用：说明为何需要实时模式 + 切换引导（不提供假保存表单） */
   function govMockNoticeHtml(kind){
@@ -98,15 +99,19 @@
   }
   async function qrLoad(){
     if(!qrIsLive()){ qrState.error = '实时模式不可用'; qrState.loaded = true; return; }
+    /* 未登录不发起请求；登录后的 pullAll 重绘会重新进入加载分支 */
+    if(!govCanQuery()){ qrState.error = ''; qrState.loading = false; return; }
     if(qrState.loading) return;
     qrState.loading = true;
+    const prevRules = qrState.rules;
     try{
       const list = await GwApi.getQualityRules();
       qrState.rules = Array.isArray(list) ? list : [];
       qrState.error = '';
     }catch(e){
+      /* 瞬态失败保留上次成功数据，只标记错误供用户重试 */
       qrState.error = (e && e.message) || '加载质量规则失败';
-      qrState.rules = [];
+      qrState.rules = prevRules;
     }finally{
       qrState.loading = false;
       qrState.loaded = true;
@@ -126,6 +131,10 @@
     if(!qrIsLive()){
       wrap.innerHTML = govMockNoticeHtml('quality');
       bindGovGoLive(sec);
+      return;
+    }
+    if(!govCanQuery()){
+      wrap.innerHTML = '<div class="fp-head"><div><div class="fp-crumb">网关 / 数据质量</div><h1>质量规则</h1><div class="fp-sub">请先登录后查看质量规则</div></div></div><div class="fp-empty">登录后将自动加载质量规则</div>';
       return;
     }
     if(!qrState.loaded && !qrState.loading){
@@ -350,20 +359,25 @@
   }
   async function accLoad(withLogs){
     if(!qrIsLive()){ accState.error = '实时模式不可用'; accState.loaded = true; return; }
+    if(!govCanQuery()){ accState.error = ''; accState.loading = false; return; }
     if(accState.loading) return;
     accState.loading = true;
+    const settle = p => p.then(v => ({ok:true, v}), e => ({ok:false, e}));
     try{
-      const tasks = [GwApi.getRateRules(), GwApi.getRateStats().catch(() => null)];
-      if(withLogs !== false) tasks.push(GwApi.getRateLogs(accState.logLimit).catch(() => []));
-      const [rules, stats, logs] = await Promise.all(tasks);
-      accState.rules = Array.isArray(rules) ? rules : [];
-      if(stats) accState.stats = stats;
-      if(withLogs !== false) accState.logs = Array.isArray(logs) ? logs : [];
-      accState.error = '';
-    }catch(e){
-      accState.error = (e && e.message) || '加载访问控制数据失败';
-      accState.rules = [];
-      accState.logs = [];
+      const tasks = [settle(GwApi.getRateRules()), settle(GwApi.getRateStats())];
+      if(withLogs !== false) tasks.push(settle(GwApi.getRateLogs(accState.logLimit)));
+      const [rulesRes, statsRes, logsRes] = await Promise.all(tasks);
+      const errs = [];
+      /* 三个接口按来源独立保留旧数据：局部失败不能清空已成功加载的列表和统计 */
+      if(rulesRes.ok) accState.rules = Array.isArray(rulesRes.v) ? rulesRes.v : [];
+      else errs.push((rulesRes.e && rulesRes.e.message) || '加载限流规则失败');
+      if(statsRes.ok){ if(statsRes.v) accState.stats = statsRes.v; }
+      else errs.push((statsRes.e && statsRes.e.message) || '加载访问统计失败');
+      if(withLogs !== false){
+        if(logsRes.ok) accState.logs = Array.isArray(logsRes.v) ? logsRes.v : [];
+        else errs.push((logsRes.e && logsRes.e.message) || '加载访问日志失败');
+      }
+      accState.error = errs.join('；');
     }finally{
       accState.loading = false;
       accState.loaded = true;
@@ -413,6 +427,10 @@
     if(!qrIsLive()){
       wrap.innerHTML = govMockNoticeHtml('access');
       bindGovGoLive(sec);
+      return;
+    }
+    if(!govCanQuery()){
+      wrap.innerHTML = '<div class="fp-head"><div><div class="fp-crumb">网关 / 访问控制</div><h1>访问控制</h1><div class="fp-sub">请先登录后查看访问控制数据</div></div></div><div class="fp-empty">登录后将自动加载限流规则、访问统计与访问日志</div>';
       return;
     }
     if(!accState.loaded && !accState.loading){

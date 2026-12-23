@@ -944,8 +944,11 @@ function fwCheckTarget(t, f, selfIdx){
   if(proto === 'Webhook' && vals.auth !== '匿名' && !vals.token)
     return {ok:false, msg: vals.auth === 'Basic' ? 'Basic 认证需填写「用户名:密码」' : 'Token 认证需填写 Token', field:fid('token')};
   /* live 回传的 "********" 是后端脱敏占位，保存时由后端还原真实凭据，前端不能按明文格式拦截 */
-  if(proto === 'Webhook' && vals.auth === 'Basic' && vals.token !== FW_REDACTED_SECRET && vals.token.indexOf(':') <= 0)
-    return {ok:false, msg:'Basic 认证的凭据格式为「用户名:密码」', field:fid('token')};
+  if(proto === 'Webhook' && vals.auth === 'Basic' && vals.token !== FW_REDACTED_SECRET){
+    const ci = vals.token.indexOf(':');
+    if(ci <= 0 || !vals.token.slice(0, ci).trim() || !vals.token.slice(ci + 1))
+      return {ok:false, msg:'Basic 认证的凭据格式为「用户名:密码」，且用户名和密码都不能为空', field:fid('token')};
+  }
   return {ok:true, t, name, host, port, proto, vals, send, extraTopics};
 }
 function validateFwForm(){
@@ -1252,6 +1255,7 @@ function closeFrDrawer(){
 let fwLiveLastSig = '';
 let fwLiveSavingSig = '';
 let fwPresetLiveSig = '';
+let fwPresetSavingSig = '';
 function fwLiveIs(){
   return typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()
     && GwLiveBridge.ready === true;
@@ -1296,24 +1300,28 @@ function fwLiveSyncTargets(){
   }).catch(err => {
     if(fwLiveSavingSig === sig) fwLiveSavingSig = '';
     if(typeof toast === 'function') toast('保存北向目标失败：' + ((err && err.message) || '未知错误'));
-    if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge && typeof GwLiveBridge.pull === 'function') GwLiveBridge.pull().catch(() => null);
+    /* 保存失败保留当前表单与模型，不用 pull() 重建模型/重绘覆盖用户输入 */
   });
 }
 function fwLiveSyncPresets(){
   if(!fwLiveIs() || typeof GwApi === 'undefined' || !GwApi.saveNorthPresets) return;
   const sig = fwPresetCustomsJson();
-  if(sig === fwPresetLiveSig) return;
-  fwPresetLiveSig = sig;
+  if(!sig || sig === fwPresetLiveSig || sig === fwPresetSavingSig) return;
+  fwPresetSavingSig = sig;
   let list = [];
   try{ list = JSON.parse(sig); }catch(e){ list = []; }
   GwApi.saveNorthPresets(list).then(() => {
+    /* 仅保存成功后推进基线，失败保持旧基线以允许重试 */
+    fwPresetLiveSig = sig;
+    if(fwPresetSavingSig === sig) fwPresetSavingSig = '';
     if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.reloadRemoteCfg === 'function'){
       return GwLiveBridge.reloadRemoteCfg().catch(() => null);
     }
     return null;
   }).catch(err => {
+    if(fwPresetSavingSig === sig) fwPresetSavingSig = '';
     if(typeof toast === 'function') toast('保存场景预设失败：' + ((err && err.message) || '未知错误'));
-    if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.pull === 'function') GwLiveBridge.pull().catch(() => null);
+    /* 不再 pull() 覆盖本地未保存修改：保留当前预设内容，用户可修正后重试 */
   });
 }
 function renderForward(){
@@ -2570,13 +2578,14 @@ function applyRuleForm(close){
   let added = 0, skipped = 0, wOnly = 0, edited = false;
   groups.forEach(g => g.pts.forEach(p => {
     if(p.perm === 'w'){ wOnly++; return; }
+    /* 同一目标下同一设备的同一测点只允许一条规则；编辑已有规则也必须先查重，
+       不能直接把规则改成另一条已存在规则的目标测点 */
+    if(rules.some((r, i) => i !== fwEditRule && fwRuleDevId(r) === g.devId && r.pt === p.name)){ skipped++; return; }
     if(editing && !edited){
       /* 整条重建：从报警事件改回数据点时，旧的 levels / clear 必须一起丢掉 */
       rules[fwEditRule] = Object.assign({}, base, {devId: g.devId, pt: p.name});
       edited = true; added++; return;
     }
-    /* 同一目标下同一设备的同一测点只允许一条规则 */
-    if(rules.some((r, i) => i !== fwEditRule && fwRuleDevId(r) === g.devId && r.pt === p.name)){ skipped++; return; }
     rules.push(Object.assign({}, base, {devId: g.devId, pt: p.name}));
     added++;
   }));

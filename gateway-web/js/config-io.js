@@ -332,21 +332,44 @@ function applyConfig(cfg){
   let alarmDropped = 0;             /* 因目标失效被剔除的规则数 */
   if(Array.isArray(cfg.alarms)){
     const keep = [];
+    /* 与报警页/后端保持同一套数值与 hold 校验；任何被跳过的规则都必须计入 alarmDropped */
+    const parseAlarmNum = (typeof alarmParseNum === 'function') ? alarmParseNum : function(s){
+      const t = String(s == null ? '' : s).trim();
+      if(!t) return null;
+      if(!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/.test(t)) return null;
+      const n = Number(t);
+      return Number.isFinite(n) ? n : null;
+    };
+    const normAlarmHold = (typeof alarmNormHold === 'function') ? alarmNormHold : function(cond, raw){
+      if(cond === 'offline') return {ok:true, hold:'0'};
+      const t = String(raw == null ? '' : raw).trim();
+      if(!t) return {ok:true, hold:'0'};
+      if(!/^\d+$/.test(t)) return {ok:false};
+      const n = Number(t);
+      if(!Number.isFinite(n) || n > 2592000) return {ok:false};
+      return {ok:true, hold:String(n)};
+    };
     cfg.alarms.forEach(a => {
-      if(!a || !a.id || !a.name) return;
-      if(!ALARM_LEVELS[a.level] || !ALARM_CONDS[a.cond]) return;
+      if(!a || !a.id || !a.name){ alarmDropped++; return; }
+      if(!ALARM_LEVELS[a.level] || !ALARM_CONDS[a.cond]){ alarmDropped++; return; }
       /* 动作先归一：旧的 log+forward / all 映射成不含上送的等价动作（上送由北向报警事件规则决定） */
       const action = typeof normAlarmAction === 'function' ? normAlarmAction(a.action) : a.action;
-      if(!ALARM_ACTIONS[action]) return;
+      if(!ALARM_ACTIONS[action]){ alarmDropped++; return; }
       const isOffline = a.cond === 'offline';
-      if(!nDevs[a.dev]) return;
+      if(!nDevs[a.dev]){ alarmDropped++; return; }
       /* 设备离线是设备级规则：只要求设备存在，不要求测点 */
-      if(!isOffline && !(nPts[a.dev] || []).some(p => p.name === a.pt)) return;
-      const hold = String(a.hold ?? '3');
-      if(!/^\d+$/.test(hold)) return;
+      if(!isOffline && !(nPts[a.dev] || []).some(p => p.name === a.pt)){ alarmDropped++; return; }
+      const holdCheck = normAlarmHold(a.cond, (a.hold === undefined || a.hold === null) ? '3' : a.hold);
+      if(!holdCheck.ok){ alarmDropped++; return; }
+      const hold = holdCheck.hold;
       const hi = String(a.hi ?? ''), lo = String(a.lo ?? '');
-      if(a.cond === 'gt' || a.cond === 'out' || a.cond === 'change'){ if(!/^-?\d+(\.\d+)?$/.test(hi)) return; }
-      if(a.cond === 'lt' || a.cond === 'out'){ if(!/^-?\d+(\.\d+)?$/.test(lo)) return; }
+      const hiUsed = a.cond === 'gt' || a.cond === 'out' || a.cond === 'change';
+      const loUsed = a.cond === 'lt' || a.cond === 'out';
+      const hiNum = hiUsed ? parseAlarmNum(hi) : null;
+      const loNum = loUsed ? parseAlarmNum(lo) : null;
+      if(hiUsed && hiNum === null){ alarmDropped++; return; }
+      if(loUsed && loNum === null){ alarmDropped++; return; }
+      if(a.cond === 'out' && loNum >= hiNum){ alarmDropped++; return; }
       keep.push({id:String(a.id), name:String(a.name), level:a.level, dev:a.dev, pt:isOffline ? '' : a.pt, cond:a.cond, hi:hi, lo:lo, hold:hold, action:action, en:a.en === '0' ? '0' : '1'});
     });
     alarmRules = keep;
@@ -363,7 +386,7 @@ function applyConfig(cfg){
     const before = alarmRules.length;
     alarmRules = alarmRules.filter(r => deviceMeta[r.dev] && (r.cond === 'offline'
       || (devicePoints[r.dev] || []).some(p => p.name === r.pt)));
-    alarmDropped = before - alarmRules.length;
+    alarmDropped += before - alarmRules.length;
   }
   /* 整份导入后转发配置：文件带 forward 段就整体替换（与报警规则同一语义），
      规则只保留设备 / 测点仍存在的条目；老文件没有该段时保留现有目标，仅剔除失效引用 */
@@ -707,7 +730,7 @@ function importConfigText(text){
   const alTxt = al.mode === 'kept'
     ? '保留 ' + al.total + ' 条报警规则'
     : '导入 ' + al.total + ' 条报警规则';
-  const dropTxt = al.dropped > 0 ? ('（剔除 ' + al.dropped + ' 条目标已失效的规则）') : '';
+  const dropTxt = al.dropped > 0 ? ('（剔除 ' + al.dropped + ' 条无效或目标已失效的规则）') : '';
   const fw = r.forward || {mode:'kept', total:0, dropped:0};
   const fwTxt = fw.mode === 'imported' ? ('导入 ' + fw.total + ' 个上送目标') : ('保留 ' + fw.total + ' 个上送目标');
   const fwDropTxt = fw.dropped > 0 ? ('（剔除 ' + fw.dropped + ' 条失效上送规则）') : '';
@@ -742,13 +765,15 @@ function parseCsv(text){
 /* CSV 表头（中文列名）→ 点位字段 key */
 function pointColsOf(devId){
   const proto = deviceMeta[devId]?.proto;
-  return (PROTO_COLS[proto] || []).filter(c => !c.val && !c.q);
+  return (PROTO_COLS[proto] || []).filter(c => !c.val && !c.q)
+    .concat(typeof POINT_CSV_EXTRA_COLS !== 'undefined' ? POINT_CSV_EXTRA_COLS : []);
 }
 /* 一批点位内部的地址查重：同设备同寄存器类型的地址不能重复 */
 function findDupInList(list, isModbus){
   if(!isModbus) return null;
   const seen = new Map();
   for(const p of list){
+    if(p && p.virt) continue;
     const reg = REG_TYPES.indexOf(p.reg) >= 0 ? p.reg : regTypeOf(p.type || 'Word', p.perm || 'r');
     const key = regAddrKey(reg, p.addr);
     if(key === null) continue;
@@ -767,6 +792,10 @@ function csvRowToPoint(row, headerMap, native){
     if(k === 'perm'){ p.perm = raw === '读写' ? 'rw' : (raw === '只写' ? 'w' : 'r'); return; }
     if(k === 'en'){ p.en = raw !== '停用'; return; }
     if(k === 'reg'){ if(REG_TYPES.indexOf(raw) >= 0) p.reg = raw; return; }   /* 合法才保留，否则由类型+权限推导 */
+    if(k === 'virt'){ p.virt = /^(是|true|1|yes|虚拟)$/i.test(raw); return; }
+    if(k === 'onChange'){ p.onChange = /^(是|true|1|yes)$/i.test(raw); return; }
+    if(k === 'srcs'){ p.srcs = raw ? raw.split(/[|;]/).map(x => x.trim()).filter(Boolean) : []; return; }
+    if(k === 'pid'){ p.pid = raw; return; }
     if(!raw) return;
     if(k === 'addr'){
       p.addr = native ? raw : (/^[0-9A-Fa-f]{1,4}H?$/i.test(raw) ? raw.toUpperCase().replace(/H?$/,'H') : raw);
@@ -802,9 +831,10 @@ function importPointsCsv(devId, text){
   if(!rawList.length) return {ok:false, msg:'CSV 里没有可导入的测点（缺少名称列）'};
   if(native){
     const seen = new Map();
-    const bad = rawList.find(p => !String(p.addr || '').trim() || String(p.addr).trim() === '—');
+    const bad = rawList.find(p => !p.virt && (!String(p.addr || '').trim() || String(p.addr).trim() === '—'));
     if(bad) return {ok:false, msg:'测点「' + bad.name + '」缺少必填的' + ((cols.find(c=>c.k==='addr')||{}).th || '协议地址')};
     for(const p of rawList){
+      if(p.virt) continue;
       const k = String(p.addr).trim().toLowerCase();
       if(seen.has(k)) return {ok:false, msg:`地址「${p.addr}」重复：测点「${seen.get(k)}」与「${p.name}」相同`};
       seen.set(k, p.name);
@@ -843,7 +873,7 @@ function importCsvText(devId, text){
   }
   devicePoints[devId] = r.list;
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
-  /* CSV 没有测点 ID 列：按 P01、P02… 补齐，保证上送报文有稳定编号 */
+  /* CSV 含测点 ID 列时保留原编号；缺失/重复项由 ensurePids 按 P01、P02… 补齐去重 */
   ensurePids(devId);
   /* 级联：被替换掉的测点所对应的报警规则一并移除，避免规则静默改指 */
   const droppedCsv = dropAlarmRulesOfMissingPoints(devId);
