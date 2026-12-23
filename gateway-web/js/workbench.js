@@ -700,6 +700,9 @@ function netOfCreate(){
 function wbConfirmBeforeObjOpen(action){
   if(typeof wbConfirmDiscardObj === 'function' && !wbConfirmDiscardObj(action || '切换对象')) return false;
   if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('切换到对象参数')) return false;
+  /* 已确认丢弃抽屉编辑后立即收起面板，避免 showObjForm 随后再次读到脏状态弹第二次确认 */
+  const pb = document.querySelector('.point-body');
+  if(pb && pb.classList.contains('with-drawer') && typeof closeDrawer === 'function') closeDrawer(true);
   return true;
 }
 function openChModal(row, createDrv){
@@ -1727,13 +1730,19 @@ $('#devSave').addEventListener('click', () => {
   const c = channelConfigs[devTargetCh] || {};
   const protoCode = protoCodeOf(c.proto);
   const id = 'dev' + Date.now();
-  deviceMeta[id] = { devId: devCode, meterType, pt: ptVal, ct: ctVal, drv: c.drv || c.proto, protoName: c.proto, chId: devTargetCh, ch: c.label || c.name || '通道', chMode: c.mode, name, proto: protoCode, addr, enabled: $('#devEnabled').value };
+  const newMeta = { devId: devCode, meterType, pt: ptVal, ct: ctVal, drv: c.drv || c.proto, protoName: c.proto, chId: devTargetCh, ch: c.label || c.name || '通道', chMode: c.mode, name, proto: protoCode, addr, enabled: $('#devEnabled').value };
+  deviceMeta[id] = newMeta;
   /* 原生协议点位地址由用户按协议填写，不再预置 Modbus/DI 默认点，避免空地址导致后端校验失败 */
+  const defaultDi = protoCode === 'dlt645'
+    ? '00000000H'
+    : (protoCode === 'cjt188'
+      ? ((typeof cjt188DiLenFor === 'function' && cjt188DiLenFor(newMeta) === 4) ? '0001H' : '00000000000001H')
+      : '00000001H');
   devicePoints[id] = isNativeProto(protoCode)
     ? []
     : (protoCode === 'modbus'
       ? [P('读取测试','1','—','Boolean','1','r','新建设备默认点位',{addr:'0000H'})]
-      : [P('读取测试','1','—','Boolean','1','r','新建设备默认点位',{di:'00000001H'})]);
+      : [P('读取测试','1','—','Boolean','1','r','新建设备默认点位',{di:defaultDi})]);
   const row = document.createElement('div');
   row.className = 'tree-row dev';
   row.dataset.dev = id;

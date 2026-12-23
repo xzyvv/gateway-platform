@@ -1810,10 +1810,6 @@
       if(typeof toast === 'function') toast('live 模式仅支持导入网关后端配置格式（含 buses / points，可由「导出」生成）');
       return Promise.resolve({ ok: false, msg: '格式不符' });
     }
-    if(!confirm('导入将整包替换网关后端配置并立即热重载，确定继续？')){
-      if(typeof toast === 'function') toast('已取消导入');
-      return Promise.resolve({ ok: false, msg: '已取消' });
-    }
     return (async () => {
       try{
         const vr = await GwApi.validateConfig(cfg);
@@ -1823,6 +1819,15 @@
           const msg = first ? (first.message || '校验失败') : ('校验失败（' + (vr.errors || 0) + ' 项错误）');
           if(typeof toast === 'function') toast('导入配置未通过校验：' + msg);
           return { ok: false, msg: msg };
+        }
+        /* 校验通过并确定导入后才确认丢弃本地未保存编辑，取消/校验失败不得提前退出对象编辑态 */
+        if(!confirm('导入将整包替换网关后端配置并立即热重载，确定继续？')){
+          if(typeof toast === 'function') toast('已取消导入');
+          return { ok: false, msg: '已取消' };
+        }
+        if(typeof cfgConfirmDiscardForImport === 'function' && !cfgConfirmDiscardForImport('导入配置')){
+          if(typeof toast === 'function') toast('已取消导入');
+          return { ok: false, msg: '已取消' };
         }
         await GwApi.saveConfig(cfg);
         if(typeof toast === 'function') toast('配置已导入并应用到网关');
@@ -1982,6 +1987,10 @@
     }
     return state.writePending.key;
   }
+  function releaseWritePending(key){
+    /* 只释放仍属于本次请求的幂等键；另一在途请求内容变化后可能已替换为新的 key */
+    if(state.writePending && state.writePending.key === key) state.writePending = null;
+  }
   async function submitPointWrite(){
     const targets = state.writeTargets || [];
     if(!targets.length){ closePointWriteModal(); return; }
@@ -2011,8 +2020,8 @@
     let resultItems = null;
     try{
       const res = await GwApi.writePoints(writes, operator, key);
-      /* 幂等键生命周期属于服务端结果，不随弹窗 UI 代际失效：先清理已明确成功的 key 再作废旧回调 */
-      if(res && (res.status === 'ok' || res.retryable === true)) state.writePending = null;
+      /* 幂等键生命周期属于服务端结果，不随弹窗 UI 代际失效：仅释放仍属于本次请求的 key */
+      if(res && (res.status === 'ok' || res.retryable === true)) releaseWritePending(key);
       if(gen !== state.writeGen) return;
       const results = (res && Array.isArray(res.results)) ? res.results : [];
       resultItems = targets.map(t => {
@@ -2038,8 +2047,8 @@
       /* 超时 / 网络中断：请求可能已送达并执行，按「结果未知」处理，禁止当作明确失败盲目重试 */
       const transportUnknown = code === 'E_TIMEOUT' || code === 'E_NETWORK';
       const uncertain = code === 5102 || transportUnknown;
-      /* 只有结果未知保留幂等键等待重放核实；明确拒绝 / 冲突 / 失败清空，不因弹窗已关闭而遗留旧 key */
-      if(!uncertain) state.writePending = null;
+      /* 只有结果未知保留幂等键等待重放核实；明确拒绝 / 冲突 / 失败仅释放本次请求的 key */
+      if(!uncertain) releaseWritePending(key);
       if(gen !== state.writeGen) return;
       const categoryText = (err && err.categoryText) || '';
       const retryable = !!(err && err.retryable === true) && !uncertain;
@@ -2486,7 +2495,7 @@
     return same;
   }
   function syncLiveBadge(){
-    if(state.pushFailed) return;
+    if(state.pushFailed){ setBadge('保存失败 · 未写入', 'warn'); return; }
     if(!state.ready && state.pausedBuses.size === 0) return;
     const n = state.pausedBuses.size;
     const total = Object.keys(typeof channelConfigs !== 'undefined' ? channelConfigs : {}).length;

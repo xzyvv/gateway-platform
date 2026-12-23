@@ -642,14 +642,35 @@ function nextModbusAddr(list){
      - DL/T 645-2007：末位是「数据标识」语义位（00=当前值，01=累计量），不能参与递增；
        递增高位会跨语义，因此保留末位、只递增高位部分。
    两种协议都跳过已被占用的完整 DI。 */
-function nextDI(list, proto){
+function nextDI(list, proto, cjtLen){
+  if(proto === 'cjt188'){
+    const want = Number(cjtLen) === 4 ? 4 : 14;
+    const norm = v => typeof normMeterDi === 'function'
+      ? normMeterDi('cjt188', v, want)
+      : String(v || '').trim().replace(/H$/i, '').toUpperCase();
+    const used = new Set((list || []).map(p => norm(p && p.di)).filter(Boolean));
+    if(want === 4){
+      let max = 0;
+      used.forEach(h => { const n = parseInt(h, 16); if(isFinite(n) && n > max) max = n; });
+      for(let n = Math.max(1, max + 1); n <= 0xFFFF; n++){
+        const h = n.toString(16).toUpperCase().padStart(4, '0');
+        if(!used.has(h)) return h + 'H';
+      }
+      return '—';
+    }
+    for(let n = 1; n <= 0xFFFF; n++){
+      const h = '0000000000' + n.toString(16).toUpperCase().padStart(4, '0');
+      if(!used.has(h)) return h + 'H';
+    }
+    return '—';
+  }
   const items = (list || []).map(p => {
     const h = String(p.di || '').trim().replace(/H$/i, '').toUpperCase();
     return /^[0-9A-F]{1,8}$/.test(h) ? parseInt(h, 16) : null;
   }).filter(n => n !== null);
   const used = new Set(items);
   const hex8 = n => n.toString(16).toUpperCase().padStart(8, '0') + 'H';
-  if(!items.length) return proto === 'dlt645' ? '00000000H' : '00000001H';
+  if(!items.length) return '00000000H';
   if(proto === 'dlt645'){
     /* 末位语义位：沿用该设备上最常见的一个（00=当前值 / 01=累计量） */
     const tails = items.map(n => n & 0xFF);
@@ -662,13 +683,12 @@ function nextDI(list, proto){
       const base = head * 256;
       const cand = base + tail;
       if(!used.has(cand)) return hex8(cand);
-      /* 该高位下的另一种语义位也没被占用则用之 */
       const alt = base + altTail;
       if(!used.has(alt)) return hex8(alt);
     }
     return '—';
   }
-  /* CJ/T 188-2018：末 2 位为序号，沿用最常见的前缀（高 16 位），递增序号找空闲 */
+  /* 其他仪表协议兜底：沿用原 8 位分配逻辑 */
   const prefixes = items.map(n => Math.floor(n / 65536));
   const prefix = prefixes.sort((a,b) => prefixes.filter(x=>x===b).length - prefixes.filter(x=>x===a).length)[0];
   const maxSeq = Math.max(...items.map(n => n % 65536));
@@ -690,7 +710,7 @@ function addPoint(devId){
   /* 自动分配地址 / 数据标识，避免新测点是一行全是 '—' 的空壳；原生协议由用户按协议填写地址 */
   const opt = m.proto === 'modbus'
     ? {addr: nextModbusAddr(list)}
-    : (native ? {addr: ''} : {di: nextDI(list, m.proto)});
+    : (native ? {addr: ''} : {di: nextDI(list, m.proto, typeof cjt188DiLenFor === 'function' ? cjt188DiLenFor(m) : undefined)});
   /* 草稿态：先只填表单，**不写入数据模型**；点「保存」才真正新增，取消则丢弃 */
   const name = `新建测点 ${n}`;
   const draftType = native ? (a.dataTypeDefault || '') : 'Word';

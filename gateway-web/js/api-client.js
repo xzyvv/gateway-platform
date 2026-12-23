@@ -293,7 +293,7 @@
           /* 系统安全字段的主 token 门禁返回 401 missing api token：属于当前会话权限不足，
              不应清空已有会话触发重新登录；交由调用表单展示错误 */
           const primaryTokenRequired = path === '/system/settings'
-            && /missing api token/i.test(String((raw && raw.message) || ''));
+            && String((raw && raw.message) || '').trim() === 'missing api token';
           if(!primaryTokenRequired) clearAuthState(true);
         }
         throw new GwApiError(401, raw || { code:8000, message:'未登录或登录已过期' });

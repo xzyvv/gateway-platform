@@ -887,7 +887,7 @@ function saveAlarmRule(){
     alDraft = null;
     alCur = id;
     renderAlarm();
-    alarmLivePersist(prevRules, {wasDraft:true, form:Object.assign({}, r.ok), ruleId:AL_DRAFT});
+    alarmLivePersist(prevRules, {wasDraft:true, form:Object.assign({}, r.ok), ruleId:id});
     toast(`报警规则「${r.ok.name}」已新增`);
     return;
   }
