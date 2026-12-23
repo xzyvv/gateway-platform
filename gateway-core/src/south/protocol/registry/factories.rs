@@ -47,7 +47,7 @@ pub(super) fn create_dlt645(
     // 决策表 #24：统一变体（effective_variant）驱动版本分派。
     // B1：支持 1997 厂家子变体（addr-LE/BE × data-plain/cipher），
     // 配置字符串解析集中在 `Dlt645Version::from_config`，此处不再自行 if-else。
-    let version = Dlt645Version::from_config(bus.variant().unwrap_or(""));
+    let version = Dlt645Version::from_config(bus.protocol_config().variant().unwrap_or(""));
     Arc::new(Dlt645Collector::with_version(port_name, bus, version))
 }
 
@@ -59,7 +59,7 @@ pub(super) fn create_cjt188(
     metrics: Arc<Metrics>,
 ) -> Arc<dyn Collector> {
     // 决策表 #24/#6：统一变体驱动方言分派（默认 Vendor7，保持既有行为）。
-    let version = Cjt188Version::from_config(bus.variant().unwrap_or(""));
+    let version = Cjt188Version::from_config(bus.protocol_config().variant().unwrap_or(""));
     Arc::new(Cjt188Collector::with_version(
         port_name, bus, metrics, version,
     ))
@@ -78,8 +78,12 @@ pub(super) fn create_opcua(
         .unwrap_or_else(|| "opc.tcp://localhost:4840".into());
     // P0-3: 认证/安全配置随总线下发；None 保持历史匿名 + None 明文行为
     Arc::new(
-        OpcUaCollector::with_auth(endpoint, port_name.to_string(), bus.opcua_config().cloned())
-            .with_metrics(metrics),
+        OpcUaCollector::with_auth(
+            endpoint,
+            port_name.to_string(),
+            bus.protocol_config().opcua().cloned(),
+        )
+        .with_metrics(metrics),
     )
 }
 
@@ -96,8 +100,13 @@ pub(super) fn create_iec104(
         .unwrap_or_else(|| "localhost:2404".into());
     let io_timeout = bus.io_timeout();
     Arc::new(
-        Iec104Collector::new(addr, port_name.to_string(), io_timeout, bus.asdu_addr_len())
-            .with_metrics(metrics),
+        Iec104Collector::new(
+            addr,
+            port_name.to_string(),
+            io_timeout,
+            bus.protocol_config().asdu_addr_len(),
+        )
+        .with_metrics(metrics),
     )
 }
 
@@ -129,7 +138,7 @@ pub(super) fn create_mc(
             addr,
             port_name.to_string(),
             io_timeout,
-            bus.variant().map(str::to_string),
+            bus.protocol_config().variant().map(str::to_string),
         )
         .with_metrics(metrics),
     )

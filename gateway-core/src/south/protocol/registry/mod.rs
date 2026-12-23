@@ -68,9 +68,10 @@
 //! - `bus_name(&self) -> &str`：所属总线名（串行协议返回端口名如 "COM1"，
 //!   TCP 协议返回地址）
 //! - `read(&self, point: &PointConfig) -> Future<CollectorResult<DataPoint>>`：
-//!   读单个点位，返回异步 Future。错误用 `GatewayError` 的**具体变体**
-//!   （Config/Protocol/NoReply/...），勿用 `Message` 兜底（code 9999，
-//!   监控盲点，见 `crate::engine::error`）
+//!   读单个点位，返回异步 Future。错误使用 `CollectorError` 的**具体变体**
+//!   （如 `InvalidFrame` / `NoReply` / `Timeout` / `IoError` / `InvalidConfig`），
+//!   由 `CollectorError::error_code` 映射到统计层稳定口径 `CollectErrorCode`
+//!   （见 `protocol/mod.rs` 与 `crate::engine::metrics::CollectErrorCode`）
 //! - `read_batch`：有默认实现（逐点调 read），高性能协议可覆盖做批量请求
 //!   （如 Modbus FC03 一次读多寄存器，减少往返）
 //!
@@ -115,13 +116,21 @@
 //!
 //! ## 错误处理
 //!
-//! `Collector::read` 返回 `CollectorResult<DataPoint>`（即 `Result<_, GatewayError>`）。
-//! 新协议应使用具体错误变体，便于监控告警分类（见 `crate::engine::error`）：
-//! - 帧格式/CRC 错误 → `GatewayError::Protocol`（code 3000）
-//! - 设备无响应/超时 → `GatewayError::NoReply`（code 3001）
-//! - 配置非法值 → `GatewayError::Config`（code 1000）
-//! - 串口/网络 IO → `GatewayError::Io`（code 2000）
-//! - **勿用** `GatewayError::Message` 兜底（code 9999，监控盲点）
+//! `Collector::read` 返回 `CollectorResult<DataPoint>`（即 `Result<_, CollectorError>`）。
+//! 新协议应使用 `CollectorError` 的具体变体，便于监控告警按稳定错误码分类
+//! （见 `protocol/mod.rs` 的 `CollectorError::error_code` 与 `CollectErrorCode`）：
+//! - 帧格式 / BCD 解码错误 → `CollectorError::InvalidFrame` / `InvalidBcd`（`DECODE`）
+//! - 帧校验失败 → `CollectorError::ChecksumError`（`CRC`）
+//! - 设备无响应 → `CollectorError::NoReply`（`NO_REPLY`）
+//! - 超时 / 总线排队拥堵 → `CollectorError::Timeout` / `BusBusy`（`TIMEOUT` / `BUSY`）
+//! - 配置非法值 → `CollectorError::InvalidConfig`（`CONFIG`）
+//! - 串口 / 网络 IO → `CollectorError::IoError`（`IO`）
+//! - 设备明确拒绝（错误码 / 状态字）→ `CollectorError::DeviceRejected`（`OTHER`）
+//! - 不支持的操作 → `CollectorError::Unsupported`（`OTHER`）
+//!
+//! 写路径还需遵守写失败定级（`CollectorError::write_outcome`）：结果未知类错误
+//! 统一转为 `CollectorError::WriteUncertain`（禁止自动重试），明确失败类保持原变体；
+//! 具体调用方式参考现有可写协议实现（modbus/mc/s7comm/bacnet/iec104 等）。
 //!
 //! # 模块结构
 //!

@@ -109,7 +109,10 @@ pub(crate) const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 ///
 /// 调度层在 `tokio::time::timeout` 下使用：超时 drop 掉 future 时，已完成点位的
 /// 结果仍保留在槽中，由调用方逐一取回，不会被整批判成 Timeout（缺陷 #7）。
-pub(crate) type ResultSlots = Arc<std::sync::Mutex<Vec<Option<CollectorResult<DataPoint>>>>>;
+///
+/// 作为 [`Collector::read_batch_with_slots`] 的公开参数类型对外可见；
+/// 底层元素类型（`Arc` / `Mutex` / `CollectorResult<DataPoint>`）均为 public。
+pub type ResultSlots = Arc<std::sync::Mutex<Vec<Option<CollectorResult<DataPoint>>>>>;
 
 /// 采集错误枚举（§3.8）
 #[derive(Debug, Error)]
@@ -245,24 +248,34 @@ impl CollectorError {
     /// 注意：本方法只描述**写**语义。读路径上的 `InvalidFrame` / `ChecksumError`
     /// 依然表示「这一帧读坏了」，与写路径的「结果未知」互不干扰。
     pub fn write_outcome(&self) -> WriteOutcome {
-        match self {
+        // 结果未知集合统一由 `is_write_uncertain` 判定，与 `classify_write_uncertain`
+        // 共用同一份名单，避免两处定级随迭代漂移。
+        if self.is_write_uncertain() {
+            WriteOutcome::Uncertain
+        } else {
+            WriteOutcome::Failed
+        }
+    }
+
+    /// 写失败定级的唯一判据：**能否证明写没有生效**。
+    ///
+    /// 返回 `true` 表示错误属于「写结果未知」（写帧已下发或可能已生效，无法证明其
+    /// 未生效），对应 [`WriteOutcome::Uncertain`] 与 [`CollectorError::WriteUncertain`]。
+    ///
+    /// [`Self::write_outcome`] 与 `classify_write_uncertain` 共用本谓词：新增错误变体
+    /// 或调整某类错误的写失败定级时只需改这里一次，三态映射与 `mark_write_uncertain`
+    /// 转换不会出现一方更新、另一方遗漏。
+    fn is_write_uncertain(&self) -> bool {
+        matches!(
+            self,
             // 结果未知：写帧已下发，无法确认是否生效。
             CollectorError::WriteUncertain(_)
-            | CollectorError::NoReply
-            | CollectorError::Timeout(_)
-            | CollectorError::IoError(_)
-            | CollectorError::ChecksumError
-            | CollectorError::InvalidFrame(_) => WriteOutcome::Uncertain,
-            // 明确失败：能证明写没有生效，调用方可安全重试。
-            CollectorError::DeviceRejected(_)
-            | CollectorError::BusClosed
-            | CollectorError::InvalidBcd(_)
-            | CollectorError::BusBusy(_)
-            | CollectorError::InvalidConfig(_)
-            | CollectorError::Unsupported(_) => WriteOutcome::Failed,
-            #[cfg(feature = "modbus")]
-            CollectorError::ModbusException(_) => WriteOutcome::Failed,
-        }
+                | CollectorError::NoReply
+                | CollectorError::Timeout(_)
+                | CollectorError::IoError(_)
+                | CollectorError::ChecksumError
+                | CollectorError::InvalidFrame(_)
+        )
     }
 }
 
@@ -356,6 +369,10 @@ pub(crate) fn mark_write_uncertain_with(
 
 /// 判据只有一条：写已发出但无法证明其未生效 → WriteUncertain。
 ///
+/// 与 [`CollectorError::write_outcome`] 共用 [`CollectorError::is_write_uncertain`]
+/// 判定集合：已是 `WriteUncertain` 的错误原样透传（不重复包装/计数），其余结果未知
+/// 错误转为 `WriteUncertain` 并计数。
+///
 /// 门控说明：调用方 `mark_write_uncertain` / `mark_write_uncertain_with` /
 /// `mark_write_uncertain_counted` 分别按协议 feature 门控，这里取三者并集，
 /// 避免协议裁剪构建（全部协议关闭）下出现无调用方的死符号（CI dead_code 门禁）。
@@ -374,20 +391,17 @@ fn classify_write_uncertain(
     metrics: Option<&crate::engine::metrics::Metrics>,
     e: CollectorError,
 ) -> CollectorError {
-    if matches!(
-        e,
-        CollectorError::NoReply
-            | CollectorError::ChecksumError
-            | CollectorError::Timeout(_)
-            | CollectorError::IoError(_)
-            | CollectorError::InvalidFrame(_)
-    ) {
-        if let Some(m) = metrics {
-            m.inc_write_uncertain();
-        }
-        return CollectorError::WriteUncertain(e.to_string());
+    if !e.is_write_uncertain() {
+        return e;
     }
-    e
+    // 已经是 WriteUncertain 的错误原样透传：不重复包装，也不重复计数。
+    if matches!(e, CollectorError::WriteUncertain(_)) {
+        return e;
+    }
+    if let Some(m) = metrics {
+        m.inc_write_uncertain();
+    }
+    CollectorError::WriteUncertain(e.to_string())
 }
 
 /// 写值有限性校验（位/线圈/布尔等非数值类型以及反向换算前的通用守卫）。
@@ -496,8 +510,6 @@ pub trait Collector: Send + Sync {
     /// 已完成点位的结果仍保留在槽中，由调用方逐一取回，不会被整批判 Timeout
     /// （缺陷 #7）。覆写 `read_batch` 做批量合并的协议（如 modbus）必须同时覆写
     /// 本方法，在产生结果的每一处同步写槽，以保留其合并 / 串行语义。
-    // ResultSlots 是 pub(crate) 别名（底层类型均 public），仅供 crate 内调度层调用。
-    #[allow(private_interfaces)]
     fn read_batch_with_slots<'a>(
         &'a self,
         points: &'a [PointConfig],

@@ -9,10 +9,14 @@
 //! - Modbus ASCII 模式（BusConfig.modbus_mode）
 
 pub(crate) mod frame_buffer;
+pub(crate) mod protocol_ext;
+pub(crate) mod queue;
 pub mod serial;
 pub mod transport;
 
 pub use frame_buffer::FrameBuffer;
+pub use protocol_ext::ProtocolBusConfig;
+pub(crate) use queue::{is_retryable, prepare_dequeued, QueueDepthDrain};
 
 pub use serial::{SerialHandle, SerialManager};
 pub use transport::{BusDeps, GpioOutput, SerialOpener};
@@ -24,6 +28,7 @@ use std::time::Duration;
 
 use crate::config::{BusConfig, OpcUaClientConfig};
 use crate::engine::metrics::Metrics;
+use crate::south::protocol::common::{is_modbus_ascii, is_modbus_protocol};
 use crate::south::protocol::CollectorError;
 use std::sync::Arc;
 
@@ -198,14 +203,12 @@ pub struct BusManager {
     /// Modbus 下成立：DLT645 / CJT188 的第 2 字节是地址字段，可能恰好等于
     /// 0x01~0x04 而被误判成读功能码，导致按错误的帧长放大超时。
     is_modbus: bool,
-    /// 协议变体（决策表 #24）：由 [`BusConfig::effective_variant`] 解析后的统一取值。
-    /// 采集器按此分派帧构建逻辑（如 dlt645 版本、cjt188 方言、modbus ascii）。
-    variant: Option<String>,
-    /// IEC104 ASDU 公共地址（CA）字节数：1 或 2（决策表 #28）。
-    asdu_addr_len: u8,
-    /// OPC UA Client 认证配置（P0-3）：直连型采集器无法从总线 task 取配置，
-    /// 在此保存一份启动时的快照（配置变更会重建 BusManager）。
-    opcua: Option<OpcUaClientConfig>,
+    /// 协议专属扩展配置快照（变体 / IEC104 公共地址长度 / OPC UA 认证）。
+    ///
+    /// 通用总线基础设施只保留能力位（`is_modbus` / `ascii_frame`）；协议专属
+    /// 字段收拢到 [`ProtocolBusConfig`]，需要它的协议/工厂经
+    /// [`BusManager::protocol_config`] 明确查询。
+    protocol_config: ProtocolBusConfig,
     /// 普通通道（采集轮询 / 调试直发）。
     tx: mpsc::Sender<BusTransaction>,
     /// 控制通道（写指令）：与普通通道分离，总线 task 优先消费。
@@ -269,13 +272,11 @@ impl BusManager {
         } else {
             Some(bus.baud_rate)
         };
-        let ascii_frame = bus
-            .effective_variant()
-            .as_deref()
-            .is_some_and(|v| v.eq_ignore_ascii_case("ascii"));
-        // 自适应读超时的帧长估算依赖「请求第 2 字节 = Modbus 功能码」这一前提，
-        // 只在 Modbus 协议族下启用（DLT645/CJT188 的该字节是地址字段）。
-        let is_modbus = bus.protocol.to_ascii_lowercase().contains("modbus");
+        // 协议专属配置与能力位统一在启动时一次性提取；能力判定复用同一 helper，
+        // 不再在总线各处直接比较协议名字面量。
+        let protocol_config = ProtocolBusConfig::from_bus_config(bus);
+        let is_modbus = is_modbus_protocol(&bus.protocol);
+        let ascii_frame = is_modbus_ascii(&bus.protocol, protocol_config.variant());
 
         let handle = crate::engine::supervision::spawn_catch_unwind(
             "bus_task",
@@ -294,9 +295,7 @@ impl BusManager {
             baud,
             ascii_frame,
             is_modbus,
-            variant: bus.effective_variant(),
-            asdu_addr_len: bus.asdu_addr_len.unwrap_or(2),
-            opcua: bus.opcua.clone(),
+            protocol_config,
             tx,
             ctrl_tx,
             metrics,
@@ -684,21 +683,29 @@ impl BusManager {
         self.reply_budget.saturating_add(REPLY_MARGIN)
     }
 
+    /// 协议专属扩展配置快照的明确查询接口。
+    ///
+    /// 需要变体、IEC104 公共地址长度或 OPC UA 认证的协议/工厂经此读取；
+    /// 通用总线层只感知能力位（是否 Modbus / ASCII），不再常驻协议字段。
+    pub fn protocol_config(&self) -> &ProtocolBusConfig {
+        &self.protocol_config
+    }
+
     /// 统一协议变体（决策表 #24），采集器按此分派帧构建逻辑。
     ///
     /// 取值来自 [`BusConfig::effective_variant`]；`None` 表示该协议无变体概念。
     pub fn variant(&self) -> Option<&str> {
-        self.variant.as_deref()
+        self.protocol_config.variant()
     }
 
     /// IEC104 ASDU 公共地址（CA）字节数：1 或 2（决策表 #28），默认 2。
     pub fn asdu_addr_len(&self) -> u8 {
-        self.asdu_addr_len
+        self.protocol_config.asdu_addr_len()
     }
 
     /// OPC UA Client 认证配置（P0-3）；`None` 表示历史匿名默认行为。
     pub fn opcua_config(&self) -> Option<&OpcUaClientConfig> {
-        self.opcua.as_ref()
+        self.protocol_config.opcua()
     }
 }
 
@@ -726,92 +733,6 @@ async fn bus_task(
         return;
     }
     serial_task::run_serial_bus_task(bus_config, serial, rx, ctrl_rx, metrics, deps).await;
-}
-
-/// 事务通道的 Drop 守卫：总线 task 退出（正常返回 / 被 `abort` / panic）时，
-/// 把通道里**尚未取出**的事务逐条扣回排队深度。
-///
-/// 排队深度只在 `BusManager` 入队成功后 +1（`inc_bus_queue_depth`），唯一的 -1
-/// 在 [`prepare_dequeued`]（主循环取出事务时）。task 被 `close_task` / 热重载 /
-/// panic 终止时，留在通道里的事务不会再经过 `prepare_dequeued`，全局 gauge 会
-/// 单调虚高且永不恢复，排队告警与「总线是否积压」的判断随之失真。
-///
-/// 计数正确性：
-/// - **不重复扣**：`try_recv` 取出的事务已从通道移除，主循环不可能再取到它，
-///   因此每条事务要么在 [`prepare_dequeued`] 扣一次，要么在这里扣一次，二者互斥；
-/// - **不下溢**：每条入队事务在 `send` 成功后立即 +1（`send` 与 +1 之间没有
-///   await 取消点），这里按**实际取出**的条数等量扣回，与既有出队口径一致；
-/// - **不改正常收发语义**：主循环经 `Deref` 直接使用底层 `Receiver`。
-pub(crate) struct QueueDepthDrain {
-    rx: mpsc::Receiver<BusTransaction>,
-    metrics: Arc<Metrics>,
-}
-
-impl QueueDepthDrain {
-    pub(crate) fn new(rx: mpsc::Receiver<BusTransaction>, metrics: Arc<Metrics>) -> Self {
-        Self { rx, metrics }
-    }
-}
-
-impl std::ops::Deref for QueueDepthDrain {
-    type Target = mpsc::Receiver<BusTransaction>;
-
-    fn deref(&self) -> &Self::Target {
-        &self.rx
-    }
-}
-
-impl std::ops::DerefMut for QueueDepthDrain {
-    fn deref_mut(&mut self) -> &mut Self::Target {
-        &mut self.rx
-    }
-}
-
-impl Drop for QueueDepthDrain {
-    fn drop(&mut self) {
-        // 先关闭接收端：阻塞中的 sender 立即拿到 SendError（该路径本就不 +1），
-        // 通道缓冲里已入队的消息仍可逐条取出。取出的事务随之 drop，
-        // 其 oneshot sender 关闭 → 调用方按既有语义拿到 BusClosed。
-        self.rx.close();
-        while self.rx.try_recv().is_ok() {
-            self.metrics.dec_bus_queue_depth();
-        }
-    }
-}
-
-/// 出队后的统一前置处理：更新排队指标，并判断事务是否已被调用方放弃。
-///
-/// 返回 `false` 时必须**直接丢弃、不得下发**：
-/// - 写指令：调用方已收到超时/失败，若照常执行会出现「API 返回失败、设备实际被写」，
-///   调用方重试还会造成重复写；
-/// - 采集：过期请求会白占总线时隙。
-///
-/// 只能拦「尚未开始发送」的事务；帧一旦写进串口就无法撤销。
-fn prepare_dequeued(tx: &BusTransaction, metrics: &crate::engine::metrics::Metrics) -> bool {
-    metrics.dec_bus_queue_depth();
-    let wait_us = tx.enqueued_at.elapsed().as_micros().min(u64::MAX as u128) as u64;
-    metrics.record_bus_queue_wait(wait_us);
-    !tx.response_tx.is_closed()
-}
-
-/// 是否值得在总线 task 内立即重试。
-///
-/// [`CollectorError::BusBusy`] 刻意**不**列为可重试：它表示队列已满（带宽不足），
-/// 立即重试只会再占用一次 `timeout` 并加剧拥堵，交由下一个采集周期自然重试更安全。
-pub(crate) fn is_retryable(e: &CollectorError) -> bool {
-    matches!(
-        e,
-        CollectorError::NoReply
-            | CollectorError::IoError(_)
-            | CollectorError::ChecksumError
-            | CollectorError::Timeout(_)
-    )
-    // 注意：`CollectorError::WriteUncertain` 刻意不在其中。
-    // 写结果未知 = 写帧可能已被从站执行，重试会造成重复写。
-    // `BusBusy` 同理不可重试：它是「根本没发出去」，但重试在写路径上
-    // 仍可能与另一笔已下发的写交错，语义上应交由调用方决定。
-    // `DeviceRejected` 同样不自动重试：设备明确说了「不行」，
-    // 是否重试要由调用方按业务语义决定（可能换参数、可能改人工介入）。
 }
 
 pub(crate) mod frame_extract;

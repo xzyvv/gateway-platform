@@ -25,9 +25,7 @@ async fn transaction_fails_fast_bus_closed_when_task_dead() {
         baud: None,
         ascii_frame: false,
         is_modbus: true,
-        variant: None,
-        asdu_addr_len: 2,
-        opcua: None,
+        protocol_config: ProtocolBusConfig::default(),
         tx,
         // 该用例的失败路径在入队即返回，控制通道不会被使用，给一个立即关闭的通道即可
         ctrl_tx: {

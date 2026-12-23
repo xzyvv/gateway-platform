@@ -11,6 +11,7 @@ use super::super::transport::GpioOutput;
 use super::super::SerialHandle;
 use crate::engine::metrics::Metrics;
 use crate::south::protocol::codec::{ascii_to_rtu, rtu_to_ascii};
+use crate::south::protocol::common::is_modbus_ascii;
 use crate::south::protocol::CollectorError;
 
 use super::{
@@ -58,7 +59,7 @@ pub(super) async fn do_transaction(
         frame_sent,
     } = params;
     // Modbus ASCII 模式：将 RTU 请求转为 ASCII 发送
-    let tx_data: Vec<u8> = if protocol == "modbus" && modbus_mode == "ascii" {
+    let tx_data: Vec<u8> = if is_modbus_ascii(protocol, Some(modbus_mode)) {
         rtu_to_ascii(request)
     } else {
         request.to_vec()
@@ -108,7 +109,7 @@ pub(super) async fn do_transaction(
             Ok(Ok(0)) => break,
             Ok(Ok(n)) => {
                 // Modbus ASCII 模式：将读到的 ASCII 转回 RTU 再分帧
-                if protocol == "modbus" && modbus_mode == "ascii" {
+                if is_modbus_ascii(protocol, Some(modbus_mode)) {
                     ascii_buf.extend_from_slice(&buf[..n]);
                     // 原 #112：硬上限保护。异常设备持续发无 CRLF 数据时，
                     // ascii_buf 会无限增长直到 OOM。

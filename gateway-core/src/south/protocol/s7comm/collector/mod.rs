@@ -265,7 +265,6 @@ impl Collector for S7CommCollector {
 
     /// 缺陷 #7：沿用 `read_batch` 的多 item 合并语义，每个点位结果产生即写共享槽，
     /// 组超时 drop future 时已完成结果不丢失（await 在锁外、锁内立即写）。
-    #[allow(private_interfaces)]
     fn read_batch_with_slots<'a>(
         &'a self,
         points: &'a [PointConfig],

@@ -364,7 +364,7 @@ pub(crate) async fn run_serial_bus_task(
                 consecutive_no_replies = 0;
                 // 记录最近一次成功通信的 Modbus 从站地址，作为后续自检帧的探测目标。
                 // slave 0 是广播地址（从站不应答），不能作为探测目标。
-                if protocol == "modbus" {
+                if crate::south::protocol::common::is_modbus_protocol(&protocol) {
                     last_good_slave = request.first().copied().filter(|&s| s != 0);
                 }
             }

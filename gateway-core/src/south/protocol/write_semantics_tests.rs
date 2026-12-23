@@ -274,8 +274,11 @@ fn write_outcome_maps_definite_failures() {
     }
 }
 
-/// 三态映射与 `mark_write_uncertain` 必须一致：
-/// 被标为 `WriteUncertain` 的错误，三态上一定是 `Uncertain`。
+/// 三态映射与 `mark_write_uncertain` 必须一致（共用同一“结果未知”判定集合）：
+/// - 三态判为 `Uncertain` 的错误，经 `mark_write_uncertain` 后一定是 `WriteUncertain`；
+/// - 三态判为 `Failed` 的错误，经 `mark_write_uncertain` 后不得变成 `WriteUncertain`。
+///
+/// 回归：两处曾各自维护变体名单；若只改一处，本测试会直接暴露漂移。
 #[cfg(any(
     feature = "s7comm",
     feature = "mc",
@@ -286,18 +289,32 @@ fn write_outcome_maps_definite_failures() {
 fn write_outcome_agrees_with_mark_write_uncertain() {
     use super::mark_write_uncertain;
     use crate::engine::write::WriteOutcome;
-    for e in [
+
+    let mut cases = vec![
+        CollectorError::WriteUncertain("x".into()),
         CollectorError::NoReply,
         CollectorError::ChecksumError,
         CollectorError::Timeout(Duration::from_millis(500)),
         CollectorError::IoError("link down".into()),
         CollectorError::InvalidFrame("garbage".into()),
-    ] {
+        CollectorError::DeviceRejected("device said no".into()),
+        CollectorError::BusClosed,
+        CollectorError::InvalidBcd("bad".into()),
+        CollectorError::BusBusy(Duration::from_millis(50)),
+        CollectorError::InvalidConfig("bad address".into()),
+        CollectorError::Unsupported("no write".into()),
+    ];
+    #[cfg(feature = "modbus")]
+    cases.push(CollectorError::ModbusException(2));
+
+    for e in cases {
+        let label = format!("{e:?}");
+        let expected_uncertain = e.write_outcome() == WriteOutcome::Uncertain;
         let mapped = mark_write_uncertain(e);
         assert_eq!(
-            mapped.write_outcome(),
-            WriteOutcome::Uncertain,
-            "标为 WriteUncertain 后三态必须仍是 Uncertain"
+            matches!(mapped, CollectorError::WriteUncertain(_)),
+            expected_uncertain,
+            "{label}: write_outcome 与 mark_write_uncertain 的“结果未知”判定必须一致，映射结果: {mapped:?}"
         );
     }
 }

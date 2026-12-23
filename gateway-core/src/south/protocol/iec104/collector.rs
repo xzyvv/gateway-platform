@@ -388,7 +388,6 @@ impl Collector for Iec104Collector {
 
     /// 缺陷 #7：沿用 `read_batch` 的一次总召唤共享快照语义，每个点位结果产生即写
     /// 共享槽，组超时 drop future 时已完成结果不丢失（await 在锁外、锁内立即写）。
-    #[allow(private_interfaces)]
     fn read_batch_with_slots<'a>(
         &'a self,
         points: &'a [PointConfig],

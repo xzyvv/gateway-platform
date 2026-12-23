@@ -125,7 +125,7 @@ impl Iec101Collector {
 
         // 2. 总召唤
         let fcb = self.toggle_fcb();
-        let addr_len = self.bus.asdu_addr_len();
+        let addr_len = self.bus.protocol_config().asdu_addr_len();
         let mut collected: IoaDataMap = HashMap::new();
         let mut asdu_error: Option<CollectorError> = None;
         let resp = self
@@ -396,11 +396,7 @@ impl Collector for Iec101Collector {
             let refresh_result = self.refresh().await;
             let mut results = Vec::with_capacity(points.len());
             for p in points {
-                match (parse_ioa(&p.address), &refresh_result) {
-                    (Err(e), _) => results.push(Err(e)),
-                    (Ok(_), Err(e)) => results.push(Err(clone_collector_error(e))),
-                    (Ok(ioa), Ok(())) => results.push(self.cached_point(p, ioa).await),
-                }
+                results.push(batch_point_result(self, p, &refresh_result).await);
             }
             results
         })
@@ -421,7 +417,6 @@ impl Collector for Iec101Collector {
     /// 缺陷 #7：与 `read_batch` 同一套「一次总召唤 + 本批点位复用快照」语义，
     /// 但在每个点位结果产生的瞬间写入共享槽（await 在锁外、锁内立即写、锁不跨
     /// await）。组超时 drop 掉 future 时，已完成点位的结果仍留在槽中不会丢失。
-    #[allow(private_interfaces)]
     fn read_batch_with_slots<'a>(
         &'a self,
         points: &'a [PointConfig],
@@ -434,13 +429,23 @@ impl Collector for Iec101Collector {
             // 一次总召唤 + 轮询服务本批全部点位，避免逐点重复召唤
             let refresh_result = self.refresh().await;
             for (i, p) in points.iter().enumerate() {
-                let r = match (parse_ioa(&p.address), &refresh_result) {
-                    (Err(e), _) => Err(e),
-                    (Ok(_), Err(e)) => Err(clone_collector_error(e)),
-                    (Ok(ioa), Ok(())) => self.cached_point(p, ioa).await,
-                };
+                let r = batch_point_result(self, p, &refresh_result).await;
                 slots.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(r);
             }
         })
+    }
+}
+
+/// 批量读取的逐点结果分类（`read_batch` 与 `read_batch_with_slots` 共用）：
+/// 地址解析失败优先报错；总召唤失败时统一克隆错误；刷新成功则从缓存取点值。
+async fn batch_point_result(
+    collector: &Iec101Collector,
+    point: &PointConfig,
+    refresh_result: &CollectorResult<()>,
+) -> CollectorResult<DataPoint> {
+    match (parse_ioa(&point.address), refresh_result) {
+        (Err(e), _) => Err(e),
+        (Ok(_), Err(e)) => Err(clone_collector_error(e)),
+        (Ok(ioa), Ok(())) => collector.cached_point(point, ioa).await,
     }
 }

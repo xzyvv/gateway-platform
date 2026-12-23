@@ -11,9 +11,11 @@
 
 use std::sync::Arc;
 
+use super::common::{
+    serial_batch_timeout_budget, serial_batch_timeout_budget_for, verify_response_ctrl,
+};
 use super::{
     convert_value, parse_bcd_address, reverse_convert, Collector, CollectorError, CollectorResult,
-    ResultSlots,
 };
 use crate::config::PointConfig;
 use crate::engine::model::DataPoint;
@@ -140,19 +142,6 @@ impl Cjt188Collector {
             value_text: None,
         })
     }
-}
-
-/// 校验响应控制码（response[8]）是否为预期命令应答码。
-fn verify_response_ctrl(response: &[u8], expected: u8, context: &str) -> CollectorResult<()> {
-    let got = response.get(8).copied();
-    if got != Some(expected) {
-        return Err(CollectorError::InvalidFrame(format!(
-            "{context}: response ctrl mismatch: expected 0x{expected:02X}, got {}",
-            got.map(|v| format!("0x{v:02X}"))
-                .unwrap_or_else(|| "missing".to_string())
-        )));
-    }
-    Ok(())
 }
 
 /// 校验响应数据区前缀是否回显请求的 DI(+SER)（Vendor7 已去掉 +0x33 偏移）。
@@ -286,34 +275,15 @@ impl Collector for Cjt188Collector {
         })
     }
 
-    /// 修复(审查#B2)：CJT188 逐点串行读取（每点一个总线事务），组级超时必须按
-    /// 「点位数 × 单点总线超时」估算，否则 10+ 点位的组每个采集周期都会被 5s
-    /// 硬编码超时误判为整组失败。按最坏情况 `io_timeout × 3`（首试 + 2 次重试）
-    /// 估算，钳制在 [5s, 120s]。
+    /// CJT188 逐点串行读取（每点一个总线事务）：组级超时预算与 DLT645 共用
+    /// [`serial_batch_timeout_budget`]。
     fn batch_timeout_budget(&self, n_points: usize) -> Duration {
-        let per_point = self.bus.io_timeout().saturating_mul(3);
-        // 缺陷 #6：下限不能写死 5s——组超时必须 ≥ 单笔应答截止，否则
-        // T>1666.67ms 时 group_timeout(3T) 比 reply_deadline(3T+500ms) 短 500ms，
-        // 重试成功的应答在回传途中就被上层判超时丢弃（静默丢数）。取两者较大值。
-        let min_ms = (self.bus.reply_deadline().as_millis() as u64).max(5_000);
-        let ms = (per_point.as_millis() as u64)
-            .saturating_mul(n_points.max(1) as u64)
-            .clamp(min_ms, 120_000);
-        Duration::from_millis(ms)
+        serial_batch_timeout_budget(&self.bus, n_points)
     }
 
-    /// ROI-11：逐点串行读取时，按点位 `timeout_ms` 累加组预算。
+    /// ROI-11：按点位 `timeout_ms` 累加组预算（与 DLT645 共用 helper）。
     fn batch_timeout_budget_for(&self, points: &[PointConfig]) -> Duration {
-        if points.iter().all(|p| p.timeout_ms.is_none()) {
-            return self.batch_timeout_budget(points.len());
-        }
-        let bus_ms = self.bus.io_timeout().as_millis() as u64;
-        let sum = points
-            .iter()
-            .map(|p| p.timeout_ms.unwrap_or(bus_ms).saturating_mul(3))
-            .fold(0u64, u64::saturating_add);
-        let min_ms = (self.bus.reply_deadline().as_millis() as u64).max(5_000);
-        Duration::from_millis(sum.clamp(min_ms, 120_000))
+        serial_batch_timeout_budget_for(&self.bus, points)
     }
 
     fn read<'a>(
@@ -342,30 +312,9 @@ impl Collector for Cjt188Collector {
         })
     }
 
-    #[allow(private_interfaces)]
-    fn read_batch_with_slots<'a>(
-        &'a self,
-        points: &'a [PointConfig],
-        slots: ResultSlots,
-    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
-        Box::pin(async move {
-            // Bug 224: 原实现把多个 DI 拼进一个 0x01 读帧（仅 Vendor7 方言），
-            // 存在两类问题：
-            // 1) 多 DI 拼接是厂家方言的非标扩展，不支持的表只应答首个 DI 或直接报错，
-            //    前者会让后续点位在响应里搜不到自己的 DI，整批退化并刷 warn 日志；
-            // 2) 响应切分依赖在数据区搜索下一个 DI 的字节模式（find_subsequence），
-            //    当某个数据值恰好包含该模式时会误切分——把错误数值以 Good 质量上报，
-            //    属静默数据错误，现场极难定位。
-            // 稳定性优先：统一改为逐点标准单 DI 读取（每点一个事务），两种方言行为一致，
-            // 各点位地址天然独立，不再依赖任何帧内搜索。
-            // 缺陷 #7：每读完一点立即写共享槽（await 在锁外，锁内不跨 await），
-            // 组超时 drop future 时已完成点位的结果不会丢失。
-            for (i, p) in points.iter().enumerate() {
-                let r = self.read(p).await;
-                slots.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(r);
-            }
-        })
-    }
+    // Bug 224：CJT188 多 DI 拼接是厂家方言的非标扩展且存在响应误切分风险，
+    // 两种方言统一逐点标准单 DI 读取（每点一个事务）。`Collector::read_batch_with_slots`
+    // 默认实现已是「逐点读取并立即写共享槽」，无需在此重复覆写。
 }
 
 impl Cjt188Collector {

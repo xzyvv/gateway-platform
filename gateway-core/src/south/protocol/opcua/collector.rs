@@ -436,7 +436,6 @@ impl Collector for OpcUaCollector {
     }
 
     /// 缺陷 #7：沿用 read_batch 批量语义，逐点结果即写共享槽，组超时 drop 不丢。
-    #[allow(private_interfaces)]
     fn read_batch_with_slots<'a>(
         &'a self,
         points: &'a [PointConfig],

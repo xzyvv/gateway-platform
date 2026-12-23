@@ -9,7 +9,7 @@ use std::time::Duration;
 use crate::config::PointConfig;
 use crate::engine::model::{DataPoint, Quality};
 use crate::pipeline::CollectedBatch;
-use crate::south::protocol::{CollectorError, CollectorResult, ResultSlots};
+use crate::south::protocol::{Collector, CollectorError, CollectorResult, ResultSlots};
 #[cfg(feature = "tracing")]
 use tracing::Instrument;
 
@@ -71,6 +71,242 @@ pub(super) fn breaker_key(group: &str, p: &PointConfig) -> String {
     format!("{group}\u{1f}{}", p.device_id.as_deref().unwrap_or(&p.bus))
 }
 
+/// 构造组周期取值闭包：取组内所有点位 `current_interval` 的最小值。
+fn group_interval_fn(
+    scheduler: Arc<Scheduler>,
+    point_ids: Vec<String>,
+) -> impl FnMut() -> Duration + Send + 'static {
+    move || {
+        let states = scheduler.device_states.lock();
+        point_ids
+            .iter()
+            .map(|id| {
+                states
+                    .get(id)
+                    .map(|s| s.current_interval)
+                    .unwrap_or(Duration::from_secs(1))
+            })
+            .min()
+            .unwrap_or(Duration::from_secs(1))
+    }
+}
+
+/// 单个采集组的每轮运行时上下文（由 [`Scheduler::spawn_collector_task`] 构造）。
+///
+/// 把原先埋在 `spawn_collector_task` 三层闭包里的每轮职责拆开：
+/// - [`Self::due_indices`]：按点位退避状态与设备熔断筛选本轮到期点位；
+/// - [`Self::read_round`]：带组超时的共享槽批量读取与超时日志；
+/// - [`Self::record_round_metrics`]：逐点成功判定、指标上报与设备结果汇总；
+/// - [`Self::update_breakers`]：驱动设备级熔断状态机并记录打开/关闭日志；
+/// - [`Self::record_timeline`]：记录本轮执行窗口；
+/// - [`Self::run_cycle`]：按上述顺序编排一轮采集。
+struct CollectGroup {
+    scheduler: Arc<Scheduler>,
+    collector: Arc<dyn Collector>,
+    points: Arc<Vec<PointConfig>>,
+    /// ROI-07（R-3）：逐点「上次尝试时刻」，退避按点位生效。
+    ///
+    /// 旧实现把退避倍率记在**点位**上（`DeviceState.current_interval`），组周期却取
+    /// 组内 `min` —— 只要同组还有一个健康点，失败点就照样每轮被读、每轮超时，
+    /// 退避等于没生效。这里每轮只读「已到重试时间」的点：健康点保持原周期，
+    /// 失败点按自己的退避节奏重试，互不拖累。
+    last_attempt: std::sync::Mutex<HashMap<String, std::time::Instant>>,
+    /// F-11：时序记录 / 熔断键归属信息（与组键口径一致）。
+    record_key: String,
+    record_proto: String,
+    record_bus: String,
+    /// 修复(审查#B2)：组级读超时预算（按点位数 × 单点预算自适应）。
+    group_timeout: Duration,
+}
+
+impl CollectGroup {
+    /// DD-13：先取 device_states 快照并立即释放，再单独锁 breakers。
+    ///
+    /// 原实现在持有 device_states 时嵌套取 breakers，与其它路径的加锁
+    /// 顺序相反时会形成锁环路；每轮 clone 一份退避间隔即可避免嵌套。
+    fn due_indices(&self, start: std::time::Instant, interval: Duration) -> (Vec<usize>, bool) {
+        let backoffs: Vec<Duration> = {
+            let states = self.scheduler.device_states.lock();
+            self.points
+                .iter()
+                .map(|p| {
+                    states
+                        .get(&p.id)
+                        .map(|s| s.current_interval)
+                        .unwrap_or(interval)
+                })
+                .collect()
+        };
+        let mut last = self.last_attempt.lock().unwrap_or_else(|e| e.into_inner());
+        // ROI-10：熔断中的设备本轮直接跳过，不占用总线、不刷失败日志。
+        // 跳过时不更新 `last_attempt`，冷却期满后可立刻探测。
+        let mut breakers = self.scheduler.breakers.lock();
+        let mut due = Vec::with_capacity(self.points.len());
+        for (i, p) in self.points.iter().enumerate() {
+            let bkey = breaker_key(&self.record_key, p);
+            if !breakers.entry(bkey).or_default().allow(start) {
+                continue;
+            }
+            // 未初始化（新点 / 重载后首轮）或没有状态时一律视为到期
+            let is_due = point_due(last.get(&p.id).copied(), start, backoffs[i]);
+            if is_due {
+                last.insert(p.id.clone(), start);
+                due.push(i);
+            }
+        }
+        let all_due = due.len() == self.points.len();
+        (due, all_due)
+    }
+
+    /// 缺陷 #7：共享进度槽——每个点位完成即写槽，组超时 drop 掉 future 后
+    /// 已完成结果仍可取回；未完成点位由 `collect_results` 统一判 Timeout。
+    async fn read_round(&self, read_points: &[PointConfig]) -> Vec<CollectorResult<DataPoint>> {
+        let slots: ResultSlots = Arc::new(std::sync::Mutex::new(
+            (0..read_points.len()).map(|_| None).collect(),
+        ));
+        let read_fut = self
+            .collector
+            .read_batch_with_slots(read_points, slots.clone());
+        let timed_out = tokio::time::timeout(self.group_timeout, read_fut)
+            .await
+            .is_err();
+        let all_results = collect_results(slots, read_points.len(), self.group_timeout);
+        if timed_out {
+            let n_timeout = all_results
+                .iter()
+                .filter(|r| matches!(r, Err(CollectorError::Timeout(_))))
+                .count();
+            let n_returned = all_results.len() - n_timeout;
+            tracing::error!(
+                "collector {} read_batch timeout after {:?}, {} points timed out, {} points returned",
+                self.collector.name(),
+                self.group_timeout,
+                n_timeout,
+                n_returned
+            );
+        }
+        all_results
+    }
+
+    /// ROI-10：按设备汇总本轮成败并上报指标，返回「设备熔断键 → 是否任一成功」。
+    fn record_round_metrics(
+        &self,
+        read_points: &[PointConfig],
+        all_results: &[CollectorResult<DataPoint>],
+        elapsed_us: u64,
+    ) -> HashMap<String, bool> {
+        let mut device_outcomes: HashMap<String, bool> = HashMap::new();
+        for (point, result) in read_points.iter().zip(all_results.iter()) {
+            // 成功判定必须同时看错误和质量码：modbus `read_batch` 把失败
+            // 回填成 `Ok(DataPoint{quality:Bad})`（见 protocol/modbus/mod.rs），
+            // 只看 `result.is_ok()` 会让 gateway_collect_failures 对 Modbus
+            // 恒为 0，gateway_errors_total 随之失真。此处口径与
+            // `handle_results` 的 `record_failure` 判定保持一致。
+            let error = match result {
+                Ok(dp) if dp.quality == Quality::Good => None,
+                Ok(_) => Some(crate::engine::metrics::CollectErrorCode::Other),
+                Err(e) => Some(e.error_code()),
+            };
+            let success = error.is_none();
+            // 设备本轮只要有一个点成功，就不算整轮失败（避免单点偶发误熔断）
+            let outcome = device_outcomes
+                .entry(breaker_key(&self.record_key, point))
+                .or_insert(false);
+            *outcome = *outcome || success;
+            // 同时累计总线 / 点位维度，供运维报表与健康评分使用
+            self.scheduler.metrics.record_collect_scoped(
+                &point.bus,
+                &point.id,
+                point.device_id.as_deref().unwrap_or(""),
+                success,
+                elapsed_us,
+                error,
+            );
+            // P3：原实现在此向 EventBus 发布 DataCollected 事件。
+            // 该事件的生产侧订阅者为零（EventBus 全文只有测试在订阅），
+            // 且发布位于「每点每轮」热路径，每次都要 clone 一次 point.id
+            // 构造事件再被立即丢弃——纯开销。采集结果已由上面的
+            // record_collect_scoped 记入指标（成功/失败/耗时），语义完整。
+        }
+        device_outcomes
+    }
+
+    /// ROI-10：一轮结束后更新熔断状态；打开/关闭都记一条日志，
+    /// 现场可直接看到「某台从站被暂时跳过」及其冷却时长。
+    fn update_breakers(&self, device_outcomes: HashMap<String, bool>) {
+        if device_outcomes.is_empty() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let mut breakers = self.scheduler.breakers.lock();
+        for (bkey, any_success) in device_outcomes {
+            if let Some(b) = breakers.get_mut(&bkey) {
+                match b.record_round(any_success, now) {
+                    Some(super::breaker::BreakerEvent::Opened { cooldown }) => {
+                        tracing::warn!(
+                            "device breaker opened: {}({}), skip {}s",
+                            self.record_bus,
+                            bkey.rsplit('\u{1f}').next().unwrap_or(""),
+                            cooldown.as_secs()
+                        );
+                    }
+                    Some(super::breaker::BreakerEvent::Closed) => {
+                        tracing::info!(
+                            "device breaker closed: {}({}), resuming normal polling",
+                            self.record_bus,
+                            bkey.rsplit('\u{1f}').next().unwrap_or("")
+                        );
+                    }
+                    None => {}
+                }
+            }
+        }
+    }
+
+    /// F-11：记录本轮真实执行窗口（起止 wall-clock 毫秒），供调度时序端点。
+    fn record_timeline(&self, interval: Duration, t0_ms: i64) {
+        self.scheduler.timeline.record(
+            &self.record_key,
+            &self.record_proto,
+            &self.record_bus,
+            interval,
+            t0_ms,
+            super::timeline::now_ms(),
+        );
+    }
+
+    /// 执行一轮采集：筛选到期点位 → 超时读 → 指标/熔断 → 结果处理 → 时间线。
+    async fn run_cycle(&self, interval: Duration) {
+        // F-11：记录本轮真实执行窗口（起止 wall-clock 毫秒），供调度时序端点
+        let t0_ms = super::timeline::now_ms();
+        // 批量读取：Modbus 内部按 (slave,fc) 合并；其他协议默认逐点
+        // 超时保护：防止协议栈卡死拖垮整个采集循环
+        let start = std::time::Instant::now();
+        let (due_idx, all_due) = self.due_indices(start, interval);
+        // 常态是全部到期：直接借用原切片，避免每周期深拷贝配置
+        let due_owned: Option<Vec<PointConfig>> = if all_due {
+            None
+        } else {
+            Some(due_idx.iter().map(|&i| self.points[i].clone()).collect())
+        };
+        let read_points: &[PointConfig] = due_owned.as_deref().unwrap_or(&self.points[..]);
+        if read_points.is_empty() {
+            // 全组都在退避期：不占用总线，也不上送伪失败点。
+            // 陈旧值靠前端按 `source_ts` 自然「变旧」，不伪造刷新时间。
+            self.record_timeline(interval, t0_ms);
+            return;
+        }
+        let all_results = self.read_round(read_points).await;
+        let elapsed_us = start.elapsed().as_micros() as u64;
+        let device_outcomes = self.record_round_metrics(read_points, &all_results, elapsed_us);
+        self.update_breakers(device_outcomes);
+        self.scheduler
+            .handle_results(read_points, all_results)
+            .await;
+        self.record_timeline(interval, t0_ms);
+    }
+}
+
 impl Scheduler {
     /// 统一采集任务孵化（所有已注册的南向协议）
     ///
@@ -93,27 +329,13 @@ impl Scheduler {
             }
         };
 
-        let self_arc = self.clone();
         let shutdown = self.shutdown_rx.clone();
         // 修复(审查#B1)：为本组单独建一个停止信号，供热重载精确停掉「这一组」，
         // 而不必依赖全局 shutdown（全局信号会连带停掉所有组）。
         let (group_stop_tx, group_stop_rx) = tokio::sync::watch::channel(false);
         // 退避间隔：取组内所有点位 current_interval 的最小值
         let point_ids: Vec<String> = points.iter().map(|p| p.id.clone()).collect();
-        let self_for_interval = self.clone();
-        let interval_fn = move || {
-            let states = self_for_interval.device_states.lock();
-            point_ids
-                .iter()
-                .map(|id| {
-                    states
-                        .get(id)
-                        .map(|s| s.current_interval)
-                        .unwrap_or(Duration::from_secs(1))
-                })
-                .min()
-                .unwrap_or(Duration::from_secs(1))
-        };
+        let interval_fn = group_interval_fn(self.clone(), point_ids);
 
         let task_name = if points.len() == 1 {
             format!("collector@{}", points[0].id)
@@ -135,23 +357,22 @@ impl Scheduler {
             .first()
             .map(|p| p.protocol.as_str())
             .unwrap_or_else(|| collector.name());
-        // F-11：时序记录的归属信息（与组键口径一致），在采集循环尾部写入真实执行窗口
-        let record_key = key.clone();
-        let record_proto = proto.to_string();
-        let record_bus = bus_name.to_string();
         // 修复(审查#B2)：组级读超时预算按「点位数 × 单点预算」自适应，
         // 不再硬编码 5s（原实现对逐点串行的 DLT645/CJT188 大组必然误判超时）。
         let group_timeout = collector.batch_timeout_budget_for(&points);
-        // 优化：Arc 包裹后闭包内只 clone Arc（引用计数），避免每采集周期深拷贝 Vec<PointConfig>
-        let points = Arc::new(points);
-        // ROI-07（R-3）：逐点「上次尝试时刻」。
-        //
-        // 旧实现把退避倍率记在**点位**上（`DeviceState.current_interval`），组周期却取
-        // 组内 `min` —— 只要同组还有一个健康点，失败点就照样每轮被读、每轮超时，
-        // 退避等于没生效。这里改为每轮只读「已到重试时间」的点：健康点保持原周期，
-        // 失败点按自己的退避节奏重试，互不拖累。
-        let last_attempt: Arc<std::sync::Mutex<HashMap<String, std::time::Instant>>> =
-            Arc::new(std::sync::Mutex::new(HashMap::new()));
+        let record_proto = proto.to_string();
+        let group = Arc::new(CollectGroup {
+            scheduler: self.clone(),
+            collector,
+            // 优化：Arc 包裹后每轮只 clone Arc（引用计数），避免深拷贝 Vec<PointConfig>
+            points: Arc::new(points),
+            last_attempt: std::sync::Mutex::new(HashMap::new()),
+            record_key: key.clone(),
+            record_proto,
+            record_bus: bus_name.to_string(),
+            group_timeout,
+        });
+
         let handle = tokio::spawn(async move {
             supervision_loop(
                 task_name,
@@ -160,180 +381,25 @@ impl Scheduler {
                 group_timeout,
                 interval_fn,
                 move |interval| {
-                let self_arc = self_arc.clone();
-                let collector = collector.clone();
-                let points = points.clone();
-                let last_attempt = last_attempt.clone();
-                // F-11：在本轮闭包内克隆时序归属键（每轮一次 String 拷贝，非每点）
-                let record_key = record_key.clone();
-                let record_proto = record_proto.clone();
-                let record_bus = record_bus.clone();
-                // tracing: 采集周期根 span，便于现场按 collector 定位采集链路。feature off 时 cfg 剥离为零成本。
-                #[cfg(feature = "tracing")]
-                let span = tracing::info_span!("collect", collector = %collector.name(), n_points = points.len());
-                let fut = async move {
-                    // F-11：记录本轮真实执行窗口（起止 wall-clock 毫秒），供调度时序端点
-                    let t0_ms = super::timeline::now_ms();
-                    // 批量读取：Modbus 内部按 (slave,fc) 合并；其他协议默认逐点
-                    // 超时保护：防止协议栈卡死拖垮整个采集循环
-                    let start = std::time::Instant::now();
-                    // ROI-07（R-3）：只读「已到重试时间」的点，退避按点位生效。
-                    // DD-13：先取 device_states 快照并立即释放，再单独锁 breakers。
-                    // 原实现在持有 device_states 时嵌套取 breakers，与其它路径的加锁
-                    // 顺序相反时会形成锁环路；每轮 clone 一份退避间隔即可避免嵌套。
-                    let backoffs: Vec<Duration> = {
-                        let states = self_arc.device_states.lock();
-                        points
-                            .iter()
-                            .map(|p| {
-                                states
-                                    .get(&p.id)
-                                    .map(|s| s.current_interval)
-                                    .unwrap_or(interval)
-                            })
-                            .collect()
-                    };
-                    let (due_idx, all_due) = {
-                        let mut last = last_attempt.lock().unwrap_or_else(|e| e.into_inner());
-                        // ROI-10：熔断中的设备本轮直接跳过，不占用总线、不刷失败日志。
-                        // 跳过时不更新 `last_attempt`，冷却期满后可立刻探测。
-                        let mut breakers = self_arc.breakers.lock();
-                        let mut due = Vec::with_capacity(points.len());
-                        for (i, p) in points.iter().enumerate() {
-                            let bkey = breaker_key(&record_key, p);
-                            if !breakers.entry(bkey).or_default().allow(start) {
-                                continue;
-                            }
-                            // 未初始化（新点 / 重载后首轮）或没有状态时一律视为到期
-                            let is_due = point_due(last.get(&p.id).copied(), start, backoffs[i]);
-                            if is_due {
-                                last.insert(p.id.clone(), start);
-                                due.push(i);
-                            }
-                        }
-                        let all_due = due.len() == points.len();
-                        (due, all_due)
-                    };
-                    // 常态是全部到期：直接借用原切片，避免每周期深拷贝配置
-                    let due_owned: Option<Vec<PointConfig>> = if all_due {
-                        None
-                    } else {
-                        Some(due_idx.iter().map(|&i| points[i].clone()).collect())
-                    };
-                    let read_points: &[PointConfig] = due_owned.as_deref().unwrap_or(&points[..]);
-                    if read_points.is_empty() {
-                        // 全组都在退避期：不占用总线，也不上送伪失败点。
-                        // 陈旧值靠前端按 `source_ts` 自然「变旧」，不伪造刷新时间。
-                        self_arc.timeline.record(
-                            &record_key,
-                            &record_proto,
-                            &record_bus,
-                            interval,
-                            t0_ms,
-                            super::timeline::now_ms(),
-                        );
-                        return;
-                    }
-                    // 缺陷 #7：共享进度槽——每个点位完成即写槽，组超时 drop 掉 future 后
-                    // 已完成结果仍可取回；未完成点位由 collect_results 统一判 Timeout。
-                    let slots: ResultSlots = Arc::new(std::sync::Mutex::new(
-                        (0..read_points.len()).map(|_| None).collect(),
-                    ));
-                    let read_fut = collector.read_batch_with_slots(read_points, slots.clone());
-                    let timed_out = tokio::time::timeout(group_timeout, read_fut).await.is_err();
-                    let all_results = collect_results(slots, read_points.len(), group_timeout);
-                    if timed_out {
-                        let n_timeout = all_results
-                            .iter()
-                            .filter(|r| matches!(r, Err(CollectorError::Timeout(_))))
-                            .count();
-                        let n_returned = all_results.len() - n_timeout;
-                        tracing::error!(
-                            "collector {} read_batch timeout after {:?}, {} points timed out, {} points returned",
-                            collector.name(),
-                            group_timeout,
-                            n_timeout,
-                            n_returned
-                        );
-                    }
-                    let elapsed_us = start.elapsed().as_micros() as u64;
-                    // ROI-10：按设备汇总本轮成败，驱动从站级熔断状态机。
-                    let mut device_outcomes: HashMap<String, bool> = HashMap::new();
-                    for (point, result) in read_points.iter().zip(all_results.iter()) {
-                        // 成功判定必须同时看错误和质量码：modbus `read_batch` 把失败
-                        // 回填成 `Ok(DataPoint{quality:Bad})`（见 protocol/modbus/mod.rs），
-                        // 只看 `result.is_ok()` 会让 gateway_collect_failures 对 Modbus
-                        // 恒为 0，gateway_errors_total 随之失真。此处口径与
-                        // `handle_results` 的 `record_failure` 判定保持一致。
-                        let error = match result {
-                            Ok(dp) if dp.quality == Quality::Good => None,
-                            Ok(_) => Some(crate::engine::metrics::CollectErrorCode::Other),
-                            Err(e) => Some(e.error_code()),
-                        };
-                        let success = error.is_none();
-                        // 设备本轮只要有一个点成功，就不算整轮失败（避免单点偶发误熔断）
-                        let outcome = device_outcomes
-                            .entry(breaker_key(&record_key, point))
-                            .or_insert(false);
-                        *outcome = *outcome || success;
-                        // 同时累计总线 / 点位维度，供运维报表与健康评分使用
-                        self_arc.metrics.record_collect_scoped(
-                            &point.bus,
-                            &point.id,
-                            point.device_id.as_deref().unwrap_or(""),
-                            success,
-                            elapsed_us,
-                            error,
-                        );
-                        // P3：原实现在此向 EventBus 发布 DataCollected 事件。
-                        // 该事件的生产侧订阅者为零（EventBus 全文只有测试在订阅），
-                        // 且发布位于「每点每轮」热路径，每次都要 clone 一次 point.id
-                        // 构造事件再被立即丢弃——纯开销。采集结果已由上面的
-                        // record_collect_scoped 记入指标（成功/失败/耗时），语义完整。
-                    }
-                    // ROI-10：一轮结束后更新熔断状态；打开/关闭都记一条日志，
-                    // 现场可直接看到「某台从站被暂时跳过」及其冷却时长。
-                    if !device_outcomes.is_empty() {
-                        let now = std::time::Instant::now();
-                        let mut breakers = self_arc.breakers.lock();
-                        for (bkey, any_success) in device_outcomes {
-                            if let Some(b) = breakers.get_mut(&bkey) {
-                                match b.record_round(any_success, now) {
-                                    Some(super::breaker::BreakerEvent::Opened { cooldown }) => {
-                                        tracing::warn!(
-                                            "device breaker opened: {}({}), skip {}s",
-                                            record_bus,
-                                            bkey.rsplit('\u{1f}').next().unwrap_or(""),
-                                            cooldown.as_secs()
-                                        );
-                                    }
-                                    Some(super::breaker::BreakerEvent::Closed) => {
-                                        tracing::info!(
-                                            "device breaker closed: {}({}), resuming normal polling",
-                                            record_bus,
-                                            bkey.rsplit('\u{1f}').next().unwrap_or("")
-                                        );
-                                    }
-                                    None => {}
-                                }
-                            }
-                        }
-                    }
-                    self_arc.handle_results(read_points, all_results).await;
-                    self_arc.timeline.record(
-                        &record_key,
-                        &record_proto,
-                        &record_bus,
-                        interval,
-                        t0_ms,
-                        super::timeline::now_ms(),
+                    let group = group.clone();
+                    // tracing: 采集周期根 span，便于现场按 collector 定位采集链路。feature off 时 cfg 剥离为零成本。
+                    #[cfg(feature = "tracing")]
+                    let span = tracing::info_span!(
+                        "collect",
+                        collector = %group.collector.name(),
+                        n_points = group.points.len()
                     );
-                };
-                #[cfg(feature = "tracing")]
-                { fut.instrument(span) }
-                #[cfg(not(feature = "tracing"))]
-                { fut }
-            })
+                    let fut = async move { group.run_cycle(interval).await };
+                    #[cfg(feature = "tracing")]
+                    {
+                        fut.instrument(span)
+                    }
+                    #[cfg(not(feature = "tracing"))]
+                    {
+                        fut
+                    }
+                },
+            )
             .await;
         });
         self.handles.lock().insert(key.clone(), handle);

@@ -168,7 +168,6 @@ impl Collector for ModbusCollector {
 
     /// 缺陷 #7：批量读的共享进度槽版本——沿用与 `read_batch` 相同的分组合并
     /// 算法，并在每个点位结果产生时同步写槽，使组超时后已完成结果不丢失。
-    #[allow(private_interfaces)]
     fn read_batch_with_slots<'a>(
         &'a self,
         points: &'a [PointConfig],

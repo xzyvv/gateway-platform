@@ -36,10 +36,8 @@
 # 三个测试入口共用同一份实现、不再各编译一遍；内容全是测试桩，按协议或职责强行
 # 拆分只会把共享夹具撕碎。登记时 2191 行 + 100 余量。
 gateway-core/src/test_support.rs	2291
-# 以下两个文件在重构后超过 800 行，按规则登记并给硬上限（登记时行数 + 100）：
-# virtual_point.rs 820 行；south/bus/mod.rs 823 行。后续需拆分时再拆。
+# virtual_point.rs 820 行。后续需拆分时再拆。
 gateway-core/src/pipeline/virtual_point.rs	920
-gateway-core/src/south/bus/mod.rs	923
 # 2026-12-21 存量超限补登记（此前审计修复中越过 800 行但未同步账本，导致 C24 误判「新增巨型文件」）：
 # 登记时行数 north_targets 1291 / template 1157 / validate/gate 1007 / queue 845，各 +100 余量。
 gateway-core/src/config/north_targets.rs	1391
