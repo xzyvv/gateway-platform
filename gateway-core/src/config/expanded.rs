@@ -6,8 +6,11 @@
 
 use super::{
     apply_device_ratio_defaults, validate_expanded_addressing, validate_expanded_points,
-    validate_virtual_point_id_collisions, GatewayConfig, PointConfig, TemplateManager,
+    validate_virtual_point_id_collisions, DeviceTemplate, GatewayConfig, PointConfig,
+    TemplateManager,
 };
+use crate::engine::error::GatewayError;
+use std::collections::HashSet;
 
 /// 展开设备模板并补齐设备级变比默认值与 snapshot 聚合窗口兜底。
 ///
@@ -17,12 +20,22 @@ pub fn expand_config_points_raw(
     config: &GatewayConfig,
     templates: &TemplateManager,
 ) -> Result<Vec<PointConfig>, String> {
+    expand_config_points_raw_with_override(config, templates, None)
+}
+
+fn expand_config_points_raw_with_override(
+    config: &GatewayConfig,
+    templates: &TemplateManager,
+    candidate: Option<&DeviceTemplate>,
+) -> Result<Vec<PointConfig>, String> {
     let mut all = config.points.clone();
     let manual_count = all.len();
     if let Some(devices) = config.devices.as_ref().filter(|d| !d.is_empty()) {
-        let expanded = templates
-            .expand_devices(devices)
-            .map_err(|e| format!("expand devices failed: {}", e))?;
+        let expanded = match candidate {
+            Some(candidate) => expand_devices_with_override(templates, devices, candidate),
+            None => templates.expand_devices(devices),
+        }
+        .map_err(|e| format!("expand devices failed: {}", e))?;
         all.extend(expanded);
     }
     if let Some(devices) = config.devices.as_deref() {
@@ -68,6 +81,27 @@ pub fn expand_and_validate_config_points(
         Ok(points) => points,
         Err(e) => return Err(vec![e]),
     };
+    validate_expanded_for_config(config, all)
+}
+
+/// 保存候选模板前的严格校验：用候选模板内容替换同名模板展开全部设备，
+/// 再执行与配置保存/启动相同的跨源校验，避免模板落盘后才发现展开失败。
+pub fn expand_and_validate_config_points_with_template_override(
+    config: &GatewayConfig,
+    templates: &TemplateManager,
+    candidate: &DeviceTemplate,
+) -> Result<Vec<PointConfig>, Vec<String>> {
+    let all = match expand_config_points_raw_with_override(config, templates, Some(candidate)) {
+        Ok(points) => points,
+        Err(e) => return Err(vec![e]),
+    };
+    validate_expanded_for_config(config, all)
+}
+
+fn validate_expanded_for_config(
+    config: &GatewayConfig,
+    all: Vec<PointConfig>,
+) -> Result<Vec<PointConfig>, Vec<String>> {
     let manual_count = config.points.len();
     let mut errors = validate_expanded_points(&all, manual_count, &config.mqtt, &config.buses);
     errors.extend(validate_expanded_addressing(&all, manual_count));
@@ -79,4 +113,40 @@ pub fn expand_and_validate_config_points(
     } else {
         Err(errors)
     }
+}
+
+fn expand_devices_with_override(
+    templates: &TemplateManager,
+    devices: &[super::DeviceConfig],
+    candidate: &DeviceTemplate,
+) -> Result<Vec<PointConfig>, GatewayError> {
+    let candidate_name = candidate.name.trim();
+    let mut seen_devices: HashSet<&str> = HashSet::with_capacity(devices.len());
+    let mut seen_points: HashSet<String> = HashSet::new();
+    let mut all = Vec::new();
+    for dev in devices {
+        if !seen_devices.insert(dev.name.as_str()) {
+            return Err(GatewayError::Config(format!(
+                "duplicate device name '{}': \
+                 展开后的点位 ID 会冲突并被 scheduler 静默覆盖，请改名后重试",
+                dev.name
+            )));
+        }
+        let pts = if dev.template.trim() == candidate_name {
+            templates.expand_device_with_template(dev, candidate)?
+        } else {
+            templates.expand_device(dev)?
+        };
+        for p in &pts {
+            if !seen_points.insert(p.id.clone()) {
+                return Err(GatewayError::Config(format!(
+                    "duplicate point_id '{}' after expand (device='{}'): \
+                     请检查设备配置中是否有重名或模板点位 ID 与设备名拼接冲突",
+                    p.id, dev.name
+                )));
+            }
+        }
+        all.extend(pts);
+    }
+    Ok(all)
 }

@@ -48,6 +48,9 @@ impl GatewayRuntime {
             .prepare_points_reload(expanded_points, &HashSet::new(), &available)
             .await
             .map_err(GatewayError::Config)?;
+        if let Some(state) = &self.alarm_state {
+            state.update_points(meta_points.clone());
+        }
         self.scheduler.commit_points_reload(plan).await;
         // 模板点位展开变化后刷新 MQTT 报文的测点名/单位快照
         if let Some(client) = self.mqtt.lock().as_ref() {
@@ -144,14 +147,14 @@ impl GatewayRuntime {
         };
 
         // 2. MQTT：新客户端必须已连上 broker，否则整次保存失败（不再「静默保留旧客户端」）。
-        let mqtt = if mqtt_changed {
+        let (mqtt, alarm_topic) = if mqtt_changed {
             let prepared = self
                 .prepare_mqtt(new.mqtt.clone(), payload_meta.clone())
                 .await?;
             notes.push("mqtt reloaded online".to_string());
-            Some(prepared)
+            (Some(prepared), Some(new.mqtt.topic.clone()))
         } else {
-            None
+            (None, None)
         };
 
         // 3. NTP / 虚拟点位：纯规则替换，准备阶段只取快照。
@@ -174,6 +177,7 @@ impl GatewayRuntime {
             buses,
             points,
             mqtt,
+            alarm_topic,
             ntp,
             virtual_points,
             payload_meta,
@@ -191,6 +195,7 @@ impl GatewayRuntime {
             buses,
             points,
             mqtt,
+            alarm_topic,
             ntp,
             virtual_points,
             payload_meta,
@@ -201,6 +206,9 @@ impl GatewayRuntime {
             self.apply_bus_plan(bus_plan, &mut points).await?;
         }
         if let Some(points_plan) = points.take() {
+            if let Some(state) = &self.alarm_state {
+                state.update_points(points_plan.new_points().to_vec());
+            }
             self.scheduler.commit_points_reload(points_plan).await;
         }
         if let Some(mut prepared) = mqtt {
@@ -210,13 +218,20 @@ impl GatewayRuntime {
                 if let Some(old) = old {
                     old.stop().await;
                 }
+                if let Some(state) = &self.alarm_state {
+                    state.update_publisher(None, alarm_topic.as_deref());
+                }
             } else if let Some(client) = prepared.client.take() {
                 // 连接已在 prepare 阶段确认：此刻 start 并原子替换，旧客户端异步停。
                 client.start();
+                let publisher: Arc<dyn crate::engine::ports::AlarmPublisher> = client.clone();
                 let old = self.mqtt.lock().replace(client);
                 if let Some(old) = old {
                     old.stop().await;
                     tracing::info!("old mqtt client stopped after new one connected");
+                }
+                if let Some(state) = &self.alarm_state {
+                    state.update_publisher(Some(publisher), alarm_topic.as_deref());
                 }
                 tracing::info!("mqtt client reloaded (new client verified connected)");
             }

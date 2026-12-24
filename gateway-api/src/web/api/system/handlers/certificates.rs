@@ -49,6 +49,16 @@ pub struct UploadCertRequest {
 pub(crate) async fn list_certificates(
     State(state): State<Arc<AppState>>,
 ) -> Result<ApiResponse<Vec<CertificateInfo>>, ApiError> {
+    // 读取 PEM、解析 X.509、计算指纹均为同步阻塞/CPU 操作，放阻塞线程池，
+    // 避免占用 tokio worker 拖慢采集与上行任务。
+    tokio::task::spawn_blocking(move || list_certificates_blocking(&state))
+        .await
+        .map_err(|e| ApiError::internal(format!("list certificates task failed: {e}")))?
+}
+
+fn list_certificates_blocking(
+    state: &AppState,
+) -> Result<ApiResponse<Vec<CertificateInfo>>, ApiError> {
     let mgr = &state.north.cert_manager;
     match mgr.load() {
         Ok(pair) => {
@@ -121,16 +131,24 @@ pub(crate) async fn upload_certificate(
     State(state): State<Arc<AppState>>,
     Json(req): Json<UploadCertRequest>,
 ) -> Result<Json<ApiResponse<()>>, ApiError> {
-    let mgr = &state.north.cert_manager;
+    let UploadCertRequest {
+        name,
+        cert_pem,
+        key_pem,
+    } = req;
+    let mgr = state.north.cert_manager.clone();
     // 走证书管理器的安全写入（先校验 → 私钥 0600/ACL → 先 key 后 cert → 失配回滚）。
     // 直接 fs::write 会留下 0644 的私钥，且中途失败会得到「新 cert + 旧 key」。
-    mgr.install_pair(&req.cert_pem, &req.key_pem)
+    // 校验 + 落盘 + ACL 加固（含子进程）均为阻塞操作，放阻塞线程池。
+    tokio::task::spawn_blocking(move || mgr.install_pair(&cert_pem, &key_pem))
+        .await
+        .map_err(|e| ApiError::internal(format!("upload certificate task failed: {e}")))?
         .map_err(|e| ApiError::bad_request(format!("安装证书失败: {}", e.message())))?;
 
     state.platform.audit.log(
         "cert.update",
         "gateway",
-        &format!("upload cert: {}", req.name),
+        &format!("upload cert: {}", name),
         "api",
     );
 
@@ -141,8 +159,11 @@ pub(crate) async fn upload_certificate(
 pub(crate) async fn renew_certificate(
     State(state): State<Arc<AppState>>,
 ) -> Result<Json<ApiResponse<()>>, ApiError> {
-    let mgr = &state.north.cert_manager;
-    mgr.generate()
+    let mgr = state.north.cert_manager.clone();
+    // 密钥生成 + 写盘 + ACL 加固均为阻塞操作，放阻塞线程池。
+    tokio::task::spawn_blocking(move || mgr.generate())
+        .await
+        .map_err(|e| ApiError::internal(format!("renew certificate task failed: {e}")))?
         .map_err(|e| ApiError::internal(format!("generate cert failed: {}", e)))?;
 
     state.platform.audit.log(

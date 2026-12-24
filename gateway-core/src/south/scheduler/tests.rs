@@ -192,6 +192,80 @@ async fn reload_stops_changed_groups_via_per_group_signal() {
     scheduler.stop().await;
 }
 
+/// 停机等待必须让所有 task 共享同一个超时预算（并发等待），而不是 3s×N 串行累加。
+///
+/// 反证闭环：旧实现逐句柄 `timeout(budget, &mut h)` 串行等待，4 个挂起任务会耗时
+/// ≥4×budget；修复后 join_all + 共享 deadline 总耗时 ≈budget。超时后仍未退出的
+/// 任务必须被 abort（future 被 drop），且 stop 后仍可再次 start/stop。
+#[tokio::test]
+async fn stop_shares_single_timeout_budget_across_stuck_tasks_and_aborts_them() {
+    struct DropFlag(Arc<AtomicBool>);
+    impl Drop for DropFlag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    let metrics = Arc::new(Metrics::new());
+    let scheduler = Arc::new(Scheduler::new(
+        HashMap::new(),
+        Vec::new(),
+        test_pipeline(metrics.clone()),
+        metrics.clone(),
+    ));
+    scheduler.start();
+
+    // 挂 4 个不响应 shutdown 的任务（模拟卡死在 task_fn 中）
+    let flags: Vec<Arc<AtomicBool>> = (0..4).map(|_| Arc::new(AtomicBool::new(false))).collect();
+    {
+        let mut handles = scheduler.handles.lock();
+        for (i, flag) in flags.iter().enumerate() {
+            let f = flag.clone();
+            let h = tokio::spawn(async move {
+                let _guard = DropFlag(f);
+                std::future::pending::<()>().await;
+            });
+            handles.insert(format!("stuck_{i}"), h);
+        }
+    }
+
+    // 测试注入 200ms 预算：并发共享预算总耗时 ≈200ms；
+    // 旧串行实现 4×200ms=800ms 起，立即失败。
+    let budget = Duration::from_millis(200);
+    let started = Instant::now();
+    scheduler.stop_with_timeout(budget).await;
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= budget && elapsed < Duration::from_millis(600),
+        "多任务挂起时 stop 必须共享同一超时预算而非串行累加；elapsed={:?}",
+        elapsed
+    );
+
+    // 超时后仍未退出的 task 必须被 abort（其 future 被 drop，DropFlag 置位）
+    let deadline = Instant::now() + Duration::from_secs(1);
+    while flags.iter().any(|f| !f.load(Ordering::SeqCst)) && Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        flags.iter().all(|f| f.load(Ordering::SeqCst)),
+        "超时任务必须被 abort 清理"
+    );
+    assert!(!scheduler.is_running());
+    assert!(scheduler.handles.lock().is_empty());
+
+    // 可重复 start/stop 语义保持不变
+    scheduler.start();
+    assert!(scheduler.is_running());
+    let restart = Instant::now();
+    scheduler.stop().await;
+    assert!(!scheduler.is_running());
+    assert!(
+        restart.elapsed() < Duration::from_secs(2),
+        "正常响应 shutdown 的任务不应等满 3s 预算；elapsed={:?}",
+        restart.elapsed()
+    );
+}
+
 /// 采集失败必须让 `collect_failures` 真实增长，不能被质量码吞掉。
 ///
 /// 回归背景：modbus `read_batch` 把失败回填成 `Ok(DataPoint{quality:Bad})`

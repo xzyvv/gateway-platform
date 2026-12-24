@@ -47,6 +47,19 @@ pub trait PipelineNode: Send + Sync {
         self.process(point, dp)
     }
 
+    /// 处理「携带质量恢复边沿」的刷新产物
+    ///
+    /// 恢复样本若被聚合节点吸收进窗口（`process_recovered` 返回 `None`），
+    /// 过滤类节点（死区/变化上传）在采样路径上并未见到该样本，基线仍是故障前
+    /// 的旧值；等聚合窗口 flush 出恢复值时，必须按「质量恢复」语义更新基线并
+    /// 放行一次，否则恢复值落在旧基线死区内会被过滤，云端一直卡在 Bad。
+    ///
+    /// 默认实现等同于 [`process_flushed`](Self::process_flushed)（保持无状态节点
+    /// 与聚合节点直接放行的既有行为）；过滤类节点应重写为更新基线 + 放行。
+    fn process_flushed_recovered(&self, point: &PointConfig, dp: DataPoint) -> Option<DataPoint> {
+        self.process_flushed(point, dp)
+    }
+
     /// 处理「质量恢复」样本（Bad/Uncertain → Good 的第一个 Good 样本）
     ///
     /// 必须放行：Bad 样本绕过管道，死区/变化节点并不知道发生过故障，其基线仍是
@@ -86,6 +99,8 @@ pub struct EdgeProcessor {
     nodes: Vec<Box<dyn PipelineNode>>,
     /// 每个点位上一次样本的质量，用于识别 Bad/Uncertain → Good 的恢复边沿
     last_quality: Mutex<HashMap<String, Quality>>,
+    /// 已被聚合窗口吸收、尚未随 flush 产物走恢复路径的点位（待处理恢复边沿）
+    pending_recovery: Mutex<HashSet<String>>,
 }
 
 impl EdgeProcessor {
@@ -102,6 +117,7 @@ impl EdgeProcessor {
         Self {
             nodes,
             last_quality: Mutex::new(HashMap::new()),
+            pending_recovery: Mutex::new(HashSet::new()),
         }
     }
 
@@ -113,6 +129,7 @@ impl EdgeProcessor {
         Self {
             nodes,
             last_quality: Mutex::new(HashMap::new()),
+            pending_recovery: Mutex::new(HashSet::new()),
         }
     }
 
@@ -137,8 +154,18 @@ impl EdgeProcessor {
         let mut current = dp;
         if recovered {
             for node in &self.nodes {
-                current = node.process_recovered(point, current)?;
+                match node.process_recovered(point, current) {
+                    Some(next) => current = next,
+                    None => {
+                        // 恢复样本被聚合窗口吸收：过滤类节点尚未见到该样本，
+                        // 记录待恢复边沿，等聚合窗口 flush 产物再走恢复路径。
+                        self.pending_recovery.lock().insert(point.id.clone());
+                        return None;
+                    }
+                }
             }
+            // 恢复样本已完整穿过管道（基线已在 process_recovered 更新），无需补恢复
+            self.pending_recovery.lock().remove(&point.id);
             return Some(current);
         }
         for node in &self.nodes {
@@ -152,12 +179,22 @@ impl EdgeProcessor {
     /// 与 [`process`](Self::process) 的唯一区别是逐节点调用
     /// [`PipelineNode::process_flushed`](PipelineNode::process_flushed) 而非 `process`：
     /// 聚合节点在该路径下直接放行，避免把已完成的聚合值重新塞回窗口缓冲。
-    /// 其余节点（死区/变化上传）默认实现等同 `process`，行为不变。
+    /// 若该点位存在待处理的质量恢复边沿（恢复样本被聚合窗口吸收），则改走
+    /// [`PipelineNode::process_flushed_recovered`](PipelineNode::process_flushed_recovered)：
+    /// 死区/变化上传节点更新基线并放行一次恢复值；其余节点默认等同 `process_flushed`。
     pub fn process_flushed(&self, point: &PointConfig, dp: DataPoint) -> Option<DataPoint> {
         if dp.quality != Quality::Good {
             return Some(dp);
         }
+        let recovery_pending = self.pending_recovery.lock().contains(&dp.point_id);
         let mut current = dp;
+        if recovery_pending {
+            for node in &self.nodes {
+                current = node.process_flushed_recovered(point, current)?;
+            }
+            self.pending_recovery.lock().remove(&current.point_id);
+            return Some(current);
+        }
         for node in &self.nodes {
             current = node.process_flushed(point, current)?;
         }
@@ -191,6 +228,9 @@ impl EdgeProcessor {
             node.prune(active);
         }
         self.last_quality.lock().retain(|id, _| active.contains(id));
+        self.pending_recovery
+            .lock()
+            .retain(|id| active.contains(id));
     }
 }
 
@@ -222,3 +262,127 @@ pub(crate) fn aggregate(values: &[(i64, f64)], func: AggFn) -> f64 {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod recovery_flush_tests {
+    use super::*;
+    use crate::config::AggregationConfig;
+    use crate::engine::model::AggFn;
+
+    fn agg_point(id: &str, deadband: f64, on_change: bool) -> PointConfig {
+        PointConfig {
+            id: id.to_string(),
+            deadband,
+            on_change,
+            aggregation: Some(AggregationConfig {
+                window: 1,
+                function: AggFn::Last,
+            }),
+            ..PointConfig::default()
+        }
+    }
+
+    fn good_sample(id: &str, val: f64, ts: i64) -> DataPoint {
+        DataPoint {
+            point_id: id.to_string(),
+            device_id: "dev".to_string(),
+            value: val,
+            raw_value: val,
+            raw_type: "u16".to_string(),
+            quality: Quality::Good,
+            quality_reason: String::new(),
+            timestamp: ts,
+            source_ts: ts,
+            stale_count: 0,
+            value_text: None,
+        }
+    }
+
+    /// 回归：聚合点位的 Bad → Good 恢复样本被聚合窗口吸收后，窗口 flush 出的
+    /// 恢复值即使落在旧基线死区内也必须上行一次，并更新死区/变化基线。
+    #[test]
+    fn aggregated_recovery_flush_uploads_and_updates_baseline() {
+        let ep = EdgeProcessor::new();
+        let p = agg_point("p-rec", 5.0, true);
+
+        // 建立基线 10.0：聚合窗口产出走 process_flushed（非恢复路径）→ 上行
+        assert!(ep.process(&p, good_sample("p-rec", 10.0, 0)).is_none());
+        let flushed = ep.flush_all(std::slice::from_ref(&p));
+        assert_eq!(flushed.len(), 1);
+        assert!(
+            ep.process_flushed(&p, flushed[0].clone()).is_some(),
+            "首次聚合值应建立死区/变化基线并上行"
+        );
+
+        // 设备故障：Bad 样本直通上行，过滤节点基线仍停留在 10.0
+        assert!(ep
+            .process(
+                &p,
+                DataPoint::failed(
+                    "p-rec",
+                    "dev",
+                    Some(10.0),
+                    1_000,
+                    Quality::Bad,
+                    "timeout",
+                    1
+                )
+            )
+            .is_some());
+
+        // 恢复后的首个 Good 样本：11.0 落在旧基线死区 5.0 内；被聚合节点吸收
+        assert!(
+            ep.process(&p, good_sample("p-rec", 11.0, 2_000)).is_none(),
+            "聚合模式下恢复样本进入窗口缓冲"
+        );
+        assert!(
+            ep.pending_recovery.lock().contains("p-rec"),
+            "被聚合吸收的恢复边沿必须记为待处理"
+        );
+
+        // 聚合窗口 flush 出恢复值 11.0：必须放行一次（旧基线死区内）
+        let flushed = ep.flush_all(std::slice::from_ref(&p));
+        assert_eq!(flushed.len(), 1);
+        assert_eq!(flushed[0].value, 11.0);
+        assert!(
+            ep.process_flushed(&p, flushed[0].clone()).is_some(),
+            "恢复边沿的聚合值即使落在旧基线死区内也必须上行"
+        );
+        assert!(
+            !ep.pending_recovery.lock().contains("p-rec"),
+            "恢复边沿被消费后必须清理"
+        );
+
+        // 基线已更新为 11.0：后续普通 flush 值 15.5 与 11 差 4.5 < 死区 5.0 应被过滤；
+        // 若基线仍停留在 10.0（差 5.5）则会被误放行。
+        assert!(
+            ep.process_flushed(&p, good_sample("p-rec", 15.5, 3_000))
+                .is_none(),
+            "普通 flush 仍按死区过滤，且基线必须已更新为恢复值 11.0"
+        );
+    }
+
+    /// prune 必须清理已下线点位的待恢复集合（DD-16 同类内存增长防护）。
+    #[test]
+    fn prune_clears_pending_recovery() {
+        let ep = EdgeProcessor::new();
+        let p = agg_point("p-prune", 5.0, false);
+
+        assert!(ep
+            .process(
+                &p,
+                DataPoint::failed("p-prune", "dev", None, 1_000, Quality::Bad, "timeout", 1)
+            )
+            .is_some());
+        assert!(ep
+            .process(&p, good_sample("p-prune", 10.0, 2_000))
+            .is_none());
+        assert!(ep.pending_recovery.lock().contains("p-prune"));
+
+        ep.prune(&HashSet::new());
+        assert!(
+            !ep.pending_recovery.lock().contains("p-prune"),
+            "点位下线后待恢复集合必须被清理"
+        );
+    }
+}

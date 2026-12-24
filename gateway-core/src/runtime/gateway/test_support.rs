@@ -62,6 +62,7 @@ pub fn gateway_runtime_with_serial_mgr_for_test(serial_mgr: SerialManager) -> Ar
         metrics,
         disk_status: Arc::new(DiskStatus::new()),
         virtual_points: VirtualPointEngine::empty(),
+        alarm_state: None,
     }))
 }
 
@@ -162,5 +163,6 @@ pub fn gateway_runtime_with_fake_bus_for_test(write_ok: bool) -> Arc<GatewayRunt
         metrics,
         disk_status: Arc::new(DiskStatus::new()),
         virtual_points: VirtualPointEngine::empty(),
+        alarm_state: None,
     }))
 }

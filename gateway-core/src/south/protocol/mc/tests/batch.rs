@@ -28,6 +28,58 @@ async fn batch_read_connects_once() {
     assert_eq!(conns.load(Ordering::SeqCst), 1, "整批应只建链一次");
 }
 
+/// 调度路径：`read_batch_with_slots` 必须把逐点结果保留在共享槽中，不得被 `take` 抽空。
+#[tokio::test]
+async fn batch_read_with_slots_keeps_results_in_shared_slots() {
+    let data = [0x34, 0x12]; // D100 = 0x1234
+    let (addr, _conns) =
+        spawn_mc_stub_counted(vec![StubAction::Reply(mc_response(0, &data))]).await;
+    let c = McCollector::new(addr, "mc-bus".into(), Duration::from_secs(5), None);
+    let pts = vec![point("p1", "D100", "u16")];
+    let slots: crate::south::protocol::ResultSlots = std::sync::Arc::new(std::sync::Mutex::new(
+        (0..pts.len()).map(|_| None).collect(),
+    ));
+
+    Collector::read_batch_with_slots(&c, &pts, slots.clone()).await;
+
+    let guard = slots.lock().unwrap_or_else(|e| e.into_inner());
+    let dp = guard[0]
+        .as_ref()
+        .expect("with_slots 必须写入共享槽，不能返回 None")
+        .as_ref()
+        .expect("点位读取应成功");
+    assert_eq!(dp.raw_value, 0x1234 as f64);
+}
+
+/// 建链失败路径同样要保留共享槽中的逐点同因错误。
+#[tokio::test]
+async fn batch_read_with_slots_keeps_errors_when_device_unreachable() {
+    let addr = {
+        let l = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        l.local_addr().expect("local").to_string()
+    };
+    let c = McCollector::new(addr, "mc-bus".into(), Duration::from_secs(5), None);
+    let pts = vec![point("p1", "D100", "u16"), point("p2", "D200", "u16")];
+    let slots: crate::south::protocol::ResultSlots = std::sync::Arc::new(std::sync::Mutex::new(
+        (0..pts.len()).map(|_| None).collect(),
+    ));
+
+    Collector::read_batch_with_slots(&c, &pts, slots.clone()).await;
+
+    let guard = slots.lock().unwrap_or_else(|e| e.into_inner());
+    for (i, slot) in guard.iter().enumerate() {
+        let err = slot
+            .as_ref()
+            .unwrap_or_else(|| panic!("slot {i} 不应为 None"))
+            .as_ref()
+            .expect_err("设备不可达应写入 IoError");
+        assert!(matches!(
+            err,
+            crate::south::protocol::CollectorError::IoError(_)
+        ));
+    }
+}
+
 /// 契约二：设备不可达时整批返回**同因错误**（不再逐点重复等待连接超时）
 #[tokio::test]
 async fn batch_read_same_error_when_device_unreachable() {

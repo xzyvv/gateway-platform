@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use futures::future::join_all;
+use futures::stream::{FuturesUnordered, StreamExt};
 
 use crate::config::PointConfig;
 use crate::engine::model::{DataPoint, Quality};
@@ -24,6 +24,54 @@ use crate::south::protocol::ResultSlots;
 /// 让快点位为慢点位买单。`None` 表示沿用总线超时，全部落在同一组。
 pub(super) fn read_group_key(p: &PointConfig) -> (u8, u8, Option<u64>) {
     (p.slave_id.unwrap_or(1), read_function_code(p), p.timeout_ms)
+}
+
+/// 把单个点位结果写入共享进度槽（槽下标按入参 `points` 顺序对齐）。
+fn write_point_slot(
+    point_index: &HashMap<String, usize>,
+    slots: &ResultSlots,
+    id: &str,
+    dp: &DataPoint,
+) {
+    if let Some(&i) = point_index.get(id) {
+        slots.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(Ok(dp.clone()));
+    }
+}
+
+/// 按并发上限执行各批次，**每个批次完成时立即回调 `on_done`**（写共享槽），
+/// 而不是等所有批次全部返回后再统一处理。
+///
+/// 这样外层 `tokio::time::timeout` 到期 drop 本 future 时，已完成批次的结果
+/// 已落在共享槽里；挂起/未完成的批次仍保持 `None`，由调用方按超时处理。
+/// 信号量语义与原先 `join_all` + `sem.acquire()` 一致。
+async fn run_batches<B, R, Fut, F, C>(
+    batches: &[B],
+    concurrency: usize,
+    read: F,
+    mut on_done: C,
+) -> Vec<(usize, R)>
+where
+    F: Fn(&B) -> Fut,
+    Fut: std::future::Future<Output = R>,
+    C: FnMut(&B, &R),
+{
+    let sem = Arc::new(tokio::sync::Semaphore::new(concurrency.max(1)));
+    let mut pending = FuturesUnordered::new();
+    for (i, batch) in batches.iter().enumerate() {
+        let sem = Arc::clone(&sem);
+        let fut = read(batch);
+        pending.push(async move {
+            let _permit = sem.acquire().await;
+            let res = fut.await;
+            (i, res)
+        });
+    }
+    let mut outcomes = Vec::new();
+    while let Some((i, res)) = pending.next().await {
+        on_done(&batches[i], &res);
+        outcomes.push((i, res));
+    }
+    outcomes
 }
 
 impl ModbusCollector {
@@ -247,7 +295,7 @@ impl ModbusCollector {
     /// 点位结果就立即写入共享槽 `slots`（await 在锁外、锁内立即写）。
     ///
     /// 调度层在 `tokio::time::timeout` 下使用：超时 drop future 时，已完成合并的
-    /// 点位结果仍在槽中，不会被整批判 Timeout。merge / join_all 分批语义完全不变。
+    /// 点位结果仍在槽中，不会被整批判 Timeout。merge / 分批语义完全不变。
     pub(crate) async fn read_batch_points_with_slots(
         &self,
         points: &[PointConfig],
@@ -259,11 +307,6 @@ impl ModbusCollector {
             .enumerate()
             .map(|(i, p)| (p.id.clone(), i))
             .collect();
-        let write_slot = |id: &str, dp: &DataPoint| {
-            if let Some(&i) = point_index.get(id) {
-                slots.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(Ok(dp.clone()));
-            }
-        };
         // 决策表 #3：按观测自适应 gap
         // （保守：仅调 gap，不调 max_count；max_count 为 Modbus 协议上限）
         let adaptive_gap = self.merge_stats.lock().next_gap();
@@ -292,29 +335,21 @@ impl ModbusCollector {
                 // 保持 RS485 半双工的物理串行化。
                 // P0-1：用 read_concurrency（总容量 − 写保留槽）而不是 max_concurrency，
                 // 与 TransactionPool 的普通事务准入上限保持一致；否则多开的并发必然拿到 Busy。
-                let sem = Arc::new(tokio::sync::Semaphore::new(
-                    self.bus.read_concurrency().max(1),
-                ));
-                let outcomes = join_all(batches.iter().map(|batch| {
-                    let sem = Arc::clone(&sem);
-                    async move {
-                        let _permit = sem.acquire().await;
+                let concurrency = self.bus.read_concurrency().max(1);
+                let outcomes = run_batches(
+                    &batches,
+                    concurrency,
+                    |batch| {
                         // Bug 186 (N16): use _with_retry variant on batch read path.
-                        let res = self
-                            .read_coils_with_retry(
-                                slave,
-                                fc,
-                                batch.start_addr,
-                                batch.count,
-                                timeout_ms,
-                            )
-                            .await;
-                        (batch, res)
-                    }
-                }))
-                .await;
-                for (batch, res) in &outcomes {
-                    match res {
+                        self.read_coils_with_retry(
+                            slave,
+                            fc,
+                            batch.start_addr,
+                            batch.count,
+                            timeout_ms,
+                        )
+                    },
+                    |batch, res| match res {
                         Ok(bits) => {
                             for p in &batch.points {
                                 let idx = (p.address_num.unwrap_or(0) - batch.start_addr) as usize;
@@ -334,7 +369,7 @@ impl ModbusCollector {
                                     stale_count: 0,
                                     value_text: None,
                                 };
-                                write_slot(&p.id, &dp);
+                                write_point_slot(&point_index, &slots, &p.id, &dp);
                                 results.insert(p.id.clone(), dp);
                             }
                         }
@@ -349,17 +384,18 @@ impl ModbusCollector {
                                     &e.quality_reason("modbus_batch_failed"),
                                     0,
                                 );
-                                write_slot(&p.id, &dp);
+                                write_point_slot(&point_index, &slots, &p.id, &dp);
                                 results.insert(p.id.clone(), dp);
                             }
                         }
-                    }
-                }
+                    },
+                )
+                .await;
                 // 决策表 #3：本 (slave, fc=1|2) 组的成功批次数写入 stats
                 let successful_pts: u64 = outcomes
                     .iter()
                     .filter(|(_, res)| res.is_ok())
-                    .map(|(b, _)| b.points.len() as u64)
+                    .map(|(i, _)| batches[*i].points.len() as u64)
                     .sum();
                 if !outcomes.is_empty() {
                     let avg = successful_pts as f64 / outcomes.len() as f64;
@@ -372,33 +408,25 @@ impl ModbusCollector {
                 // Bug 217: 同线圈分支——受控并发提交，让 tcp_concurrent 真正生效。
                 // P0-1：用 read_concurrency（总容量 − 写保留槽）而不是 max_concurrency，
                 // 与 TransactionPool 的普通事务准入上限保持一致；否则多开的并发必然拿到 Busy。
-                let sem = Arc::new(tokio::sync::Semaphore::new(
-                    self.bus.read_concurrency().max(1),
-                ));
-                let outcomes = join_all(batches.iter().map(|batch| {
-                    let sem = Arc::clone(&sem);
-                    async move {
-                        let _permit = sem.acquire().await;
+                let concurrency = self.bus.read_concurrency().max(1);
+                let outcomes = run_batches(
+                    &batches,
+                    concurrency,
+                    |batch| {
                         // Bug 186 (N16): use _with_retry variant on batch read path.
-                        let res = self
-                            .read_registers_with_retry(
-                                slave,
-                                fc,
-                                batch.start_addr,
-                                batch.count,
-                                timeout_ms,
-                            )
-                            .await;
-                        (batch, res)
-                    }
-                }))
-                .await;
-                for (batch, res) in &outcomes {
-                    match res {
+                        self.read_registers_with_retry(
+                            slave,
+                            fc,
+                            batch.start_addr,
+                            batch.count,
+                            timeout_ms,
+                        )
+                    },
+                    |batch, res| match res {
                         Ok(regs) => {
                             for p in &batch.points {
                                 let dp = parse_point_value(p, regs, batch.start_addr);
-                                write_slot(&p.id, &dp);
+                                write_point_slot(&point_index, &slots, &p.id, &dp);
                                 results.insert(p.id.clone(), dp);
                             }
                         }
@@ -413,17 +441,18 @@ impl ModbusCollector {
                                     &e.quality_reason("modbus_read_failed"),
                                     0,
                                 );
-                                write_slot(&p.id, &dp);
+                                write_point_slot(&point_index, &slots, &p.id, &dp);
                                 results.insert(p.id.clone(), dp);
                             }
                         }
-                    }
-                }
+                    },
+                )
+                .await;
                 // 决策表 #3：本 (slave, fc=3|4) 组的成功批次数写入 stats
                 let successful_pts: u64 = outcomes
                     .iter()
                     .filter(|(_, res)| res.is_ok())
-                    .map(|(b, _)| b.points.len() as u64)
+                    .map(|(i, _)| batches[*i].points.len() as u64)
                     .sum();
                 if !outcomes.is_empty() {
                     let avg = successful_pts as f64 / outcomes.len() as f64;
@@ -450,5 +479,59 @@ impl ModbusCollector {
                 })
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod batch_slot_tests {
+    use super::*;
+    use std::time::Duration;
+
+    /// 某批次完成后立即写共享槽；后续批次挂起并被外层超时 drop 时，
+    /// 已完成批次的点位结果仍保留在槽中，不会被整批丢弃。
+    #[tokio::test]
+    async fn completed_batch_stays_in_shared_slot_after_outer_timeout() {
+        let point_index: HashMap<String, usize> =
+            [("p0".to_string(), 0usize), ("p1".to_string(), 1usize)]
+                .into_iter()
+                .collect();
+        let slots: ResultSlots = Arc::new(std::sync::Mutex::new(vec![None, None]));
+        let batches = ["p0", "p1"];
+
+        let fut = run_batches(
+            &batches,
+            2,
+            |id| {
+                let id = *id;
+                async move {
+                    if id == "p0" {
+                        Some(10.0f64)
+                    } else {
+                        // 模拟后续批次永久挂起（设备无响应）
+                        std::future::pending::<Option<f64>>().await
+                    }
+                }
+            },
+            |id, res| {
+                if let Some(v) = res {
+                    let dp = DataPoint::good(id, "dev", *v, *v, "f64");
+                    write_point_slot(&point_index, &slots, id, &dp);
+                }
+            },
+        );
+        let timed_out = tokio::time::timeout(Duration::from_millis(50), fut)
+            .await
+            .is_err();
+        assert!(timed_out, "后续批次挂起，外层必须超时");
+
+        let guard = slots.lock().unwrap_or_else(|e| e.into_inner());
+        let first = guard[0]
+            .as_ref()
+            .expect("已完成批次的点位结果必须已写入共享槽")
+            .as_ref()
+            .expect("已完成批次应为成功结果");
+        assert_eq!(first.point_id, "p0");
+        assert_eq!(first.value, 10.0);
+        assert!(guard[1].is_none(), "挂起批次尚未完成，槽应保持空");
     }
 }

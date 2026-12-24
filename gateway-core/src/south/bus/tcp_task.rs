@@ -201,7 +201,19 @@ pub(crate) async fn bus_task_tcp(
         // P1+S3: 懒连接 / 断线重连（带指数退避）
         // 关键修复：sleep 与 connect 移出 lock 作用域，避免持锁 await 导致主循环
         // 在指数退避期间（最长 30s）卡死，spawn 的 submit task 也无法置 pool=None。
-        let need_reconnect = pool_slot.lock().is_none();
+        // 若 reader 已因 EOF/读超时退出（pool 标记 closed），即使槽位仍为 Some
+        // 也必须清空并重连，避免向无人读取的旧连接无限提交事务。
+        let need_reconnect = {
+            let mut slot = pool_slot.lock();
+            if slot.as_ref().is_some_and(|p| p.is_closed()) {
+                tracing::info!(
+                    "modbus tcp {}: pool closed by reader, forcing reconnect",
+                    tcp_addr
+                );
+                *slot = None;
+            }
+            slot.is_none()
+        };
         if need_reconnect {
             // r15-SD4：仅当上次连接真正通信过才清零；"连上即断"保留累加值。
             // DD-09：假在线（连上过、零成功事务就掉线）在这里推进一档；

@@ -157,10 +157,35 @@ pub async fn run_with_config_path(config_path: &str) -> Result<()> {
     // （非 Clone，只能 move 给 ShutdownInputs）。
     let mut north = init_north_and_processing(&config, &chain, metrics.clone()).await?;
 
+    // 报警引擎与磁盘告警共享的热更新状态：初始点位阈值、发布端口与 topic 前缀；
+    // 配置/模板热重载时由 GatewayRuntime 更新。
+    let alarm_points: Vec<_> = chain
+        .expanded_points
+        .iter()
+        .filter(|p| p.alarm_high.is_some() || p.alarm_low.is_some())
+        .cloned()
+        .collect();
+    let alarm_publisher: Option<std::sync::Arc<dyn gateway_core::engine::ports::AlarmPublisher>> =
+        north
+            .mqtt
+            .clone()
+            .map(|m| m as std::sync::Arc<dyn gateway_core::engine::ports::AlarmPublisher>);
+    let alarm_state = std::sync::Arc::new(gateway_core::engine::alarm::AlarmRuntimeState::new(
+        alarm_points,
+        alarm_publisher,
+        &config.mqtt.topic,
+    ));
+
     // ===== Step 12-13: 组装并启动服务（Scheduler/GatewayRuntime/AppState/Web/北向/报警）=====
-    let (app_state, handles) =
-        assemble_and_start_services(&config, &chain, &mut north, &config_loader, metrics.clone())
-            .await?;
+    let (app_state, handles) = assemble_and_start_services(
+        &config,
+        &chain,
+        &mut north,
+        &config_loader,
+        metrics.clone(),
+        alarm_state.clone(),
+    )
+    .await?;
 
     // ===== 后台监控任务 =====
     // spawn_disk_monitor 内部使用 spawn_supervised（self-recovery），
@@ -169,18 +194,12 @@ pub async fn run_with_config_path(config_path: &str) -> Result<()> {
     //
     // 分级告警（25%/15%/10%）：档位变化时主动外呼一条系统级告警到
     // `<mqtt_topic>/system/alarm`，把"磁盘快满了"从写满后的静默丢数据
-    // 提前到写满前几天可见。未配置 MQTT 时 notifier 为 None —— 档位仍会
+    // 提前到写满前几天可见。未配置 MQTT 时 notifier 无发布端口 —— 档位仍会
     // 记录并暴露到 /api/metrics 与 /health/report，只是没有外呼通道。
-    let disk_alarm_publisher: Option<
-        std::sync::Arc<dyn gateway_core::engine::ports::AlarmPublisher>,
-    > = north
-        .mqtt
-        .clone()
-        .map(|m| m as std::sync::Arc<dyn gateway_core::engine::ports::AlarmPublisher>);
+    // 与报警引擎共享 alarm_state：MQTT 热重载后发布端口与 topic 同步更新。
     let disk_alarm = std::sync::Arc::new(
-        gateway_core::engine::monitor::health::DiskAlarmNotifier::new(
-            disk_alarm_publisher,
-            &config.mqtt.topic,
+        gateway_core::engine::monitor::health::DiskAlarmNotifier::new_with_state(
+            alarm_state.clone(),
         ),
     );
     gateway_core::engine::monitor::health::spawn_disk_monitor(

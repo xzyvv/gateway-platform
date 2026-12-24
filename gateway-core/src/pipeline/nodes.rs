@@ -351,6 +351,11 @@ impl PipelineNode for DeadbandNode {
         Some(dp)
     }
 
+    /// 携带质量恢复边沿的聚合刷新产物：放行并更新基线（同 `process_recovered`）。
+    fn process_flushed_recovered(&self, point: &PointConfig, dp: DataPoint) -> Option<DataPoint> {
+        self.process_recovered(point, dp)
+    }
+
     /// DD-16：点位下线后淘汰死区基线，避免基线表随点位增删单调增长。
     fn prune(&self, active: &HashSet<String>) {
         self.last_values.lock().retain(|id, _| active.contains(id));
@@ -428,6 +433,11 @@ impl PipelineNode for ChangeNode {
             .lock()
             .insert(dp.point_id.clone(), dp.value);
         Some(dp)
+    }
+
+    /// 携带质量恢复边沿的聚合刷新产物：放行并更新基线（同 `process_recovered`）。
+    fn process_flushed_recovered(&self, point: &PointConfig, dp: DataPoint) -> Option<DataPoint> {
+        self.process_recovered(point, dp)
     }
 
     /// DD-16：点位下线后淘汰变化上传基线，避免基线表随点位增删单调增长。

@@ -30,6 +30,18 @@ impl OpcUaCollector {
         points: &[PointConfig],
         slots: ResultSlots,
     ) -> Vec<CollectorResult<DataPoint>> {
+        self.read_batch_points_with_slots_inner(points, slots, true)
+            .await
+    }
+
+    /// `consume_slots=true` 供 `read_batch` 直接收集返回值；`false` 供 `read_batch_with_slots`
+    /// 保留共享槽中的逐点结果（调度层在组超时后仍从槽取回已完成点位）。
+    async fn read_batch_points_with_slots_inner(
+        &self,
+        points: &[PointConfig],
+        slots: ResultSlots,
+        consume_slots: bool,
+    ) -> Vec<CollectorResult<DataPoint>> {
         if points.is_empty() {
             return Vec::new();
         }
@@ -45,7 +57,7 @@ impl OpcUaCollector {
                 for i in 0..points.len() {
                     set(i, Err(CollectorError::IoError(msg.clone())));
                 }
-                return Vec::new();
+                return take_or_keep_slots(&slots, consume_slots);
             }
         }
 
@@ -63,7 +75,7 @@ impl OpcUaCollector {
                         )),
                     );
                 }
-                return Vec::new();
+                return take_or_keep_slots(&slots, consume_slots);
             }
         };
 
@@ -105,7 +117,7 @@ impl OpcUaCollector {
                 for i in 0..points.len() {
                     set(i, Err(CollectorError::IoError(msg.clone())));
                 }
-                return Vec::new();
+                return take_or_keep_slots(&slots, consume_slots);
             }
         };
 
@@ -115,12 +127,20 @@ impl OpcUaCollector {
         let now = chrono::Utc::now().timestamp_millis();
         fill_batch_results(points, &parse_ok, &parse_errors, &data_values, now, set);
 
-        let mut guard = slots.lock().unwrap_or_else(|e| e.into_inner());
-        guard
-            .iter_mut()
-            .map(|r| r.take().unwrap_or(Err(CollectorError::NoReply)))
-            .collect()
+        take_or_keep_slots(&slots, consume_slots)
     }
+}
+
+/// `consume_slots=true` 时取回逐点结果供 `read_batch` 返回；`false` 时保留共享槽。
+fn take_or_keep_slots(slots: &ResultSlots, consume_slots: bool) -> Vec<CollectorResult<DataPoint>> {
+    if !consume_slots {
+        return Vec::new();
+    }
+    let mut guard = slots.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .iter_mut()
+        .map(|r| r.take().unwrap_or(Err(CollectorError::NoReply)))
+        .collect()
 }
 
 impl Collector for OpcUaCollector {
@@ -442,7 +462,9 @@ impl Collector for OpcUaCollector {
         slots: ResultSlots,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
-            let _ = self.read_batch_points_with_slots(points, slots).await;
+            let _ = self
+                .read_batch_points_with_slots_inner(points, slots, false)
+                .await;
         })
     }
 }

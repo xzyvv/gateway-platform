@@ -321,12 +321,25 @@ pub(crate) use restore::{
 };
 
 /// 纯判定：还原脱敏后系统级凭据字段是否发生变更（便于无 AppState 单测）。
+///
+/// 除主凭据/session 用户外，还覆盖 `web` 段所有会改变登录身份、会话策略、
+/// Cookie 安全属性、匿名访问与监听/跨域边界的动态鉴权字段：这些字段在同进程
+/// 热重载后立即生效，若允许非主 token 的会话改写，operator 可借此锁定主管理员
+/// 或放宽会话安全属性。
 fn system_secrets_changed(old: &GatewayConfig, effective: &GatewayConfig) -> bool {
     match (&old.web, &effective.web) {
         (Some(o), Some(n)) => {
             o.api_token != n.api_token
+                || o.username != n.username
                 || o.password_hash != n.password_hash
+                || o.listen_addr != n.listen_addr
                 || o.allow_anon_read != n.allow_anon_read
+                || o.cors_origins != n.cors_origins
+                || o.allow_default_token != n.allow_default_token
+                || o.session_idle_secs != n.session_idle_secs
+                || o.session_abs_secs != n.session_abs_secs
+                || o.cookie_secure != n.cookie_secure
+                || o.session_persist != n.session_persist
                 || o.users.len() != n.users.len()
                 || o.users.iter().zip(n.users.iter()).any(|(a, b)| {
                     a.username != b.username

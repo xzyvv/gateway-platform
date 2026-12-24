@@ -43,7 +43,10 @@ pub use alarm::{validate_alarm_rules, AlarmRuleConfig, ALARM_ACTIONS, ALARM_COND
 pub(crate) use backoff::next_reconnect_backoff;
 pub use backoff::ReconnectBackoffConfig;
 pub use bus::{BusConfig, OpcUaClientConfig};
-pub use expanded::{expand_and_validate_config_points, expand_config_points_raw};
+pub use expanded::{
+    expand_and_validate_config_points, expand_and_validate_config_points_with_template_override,
+    expand_config_points_raw,
+};
 pub use loader::ConfigLoader;
 pub use logging::{LoggingConfig, VALID_LOG_LEVELS};
 pub use mqtt::{MqttConfig, MAX_MQTT_EXTRA_TOPICS};

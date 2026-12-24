@@ -33,6 +33,40 @@ const RUN_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
 /// 30s 仍在 80s 总宽限内（systemd `TimeoutStopSec=90s` 留有余量）。
 const WEB_EXIT_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// S04: 优雅停机总宽限（外层硬上限，留 10s 给 systemd TimeoutStopSec=90s）。
+const TOTAL_DEADLINE: Duration = Duration::from_secs(80);
+
+/// 内层自设截止时间：比外层总宽限早 1s，保证收尾阶段不会被外层 timeout 直接 drop。
+const INNER_DEADLINE: Duration = Duration::from_secs(79);
+
+/// 收尾阶段（fallback 刷盘 / queue drain / 北向通道 / MQTT）必须保住的预算：
+/// drain 30s + 北向通道 5s + MQTT 5s = 40s。
+const TAIL_RESERVE: Duration = Duration::from_secs(40);
+
+/// 前置阶段里不可压缩的固定上限之和：scheduler 3s + pipeline 5s + dispatcher 5s = 13s。
+const PRE_TAIL_FIXED: Duration = Duration::from_secs(13);
+
+/// 弹性前置阶段（web / self-heal）共享的预算：79 - 40 - 13 = 26s。
+/// 两个阶段共用同一条绝对截止时刻，避免任一阶段超支把收尾阶段挤出 80s 总预算。
+const PRE_TAIL_SHARED: Duration = Duration::from_secs(26);
+
+/// queue drain 单步上限。
+const DRAIN_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// MQTT 停机等待上限。
+const MQTT_EXIT_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// 编译期口径自检：共享预算 + 固定上限 + 收尾预留 = 79s 内层预算。
+const _: () = assert!(
+    PRE_TAIL_SHARED.as_secs() + PRE_TAIL_FIXED.as_secs() + TAIL_RESERVE.as_secs()
+        == INNER_DEADLINE.as_secs()
+);
+
+/// 距指定截止时刻的剩余预算（已过期返回 0）。
+fn remaining_until(deadline: tokio::time::Instant) -> Duration {
+    deadline.saturating_duration_since(tokio::time::Instant::now())
+}
+
 /// r68-SD1：统一"await 后台任务 JoinHandle + 三态日志"模板。
 ///
 /// r64/r66 累计在 graceful_shutdown 中写了 4 处相同的 `match tokio::time::timeout(...).await`
@@ -236,6 +270,13 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
         metrics: _,
     } = inputs;
 
+    // 停机预算统一由内层绝对截止时刻约束：前置弹性阶段（web / self-heal）共享
+    // PRE_TAIL_SHARED，保证后续 fallback 刷盘 / queue drain / 北向通道 / MQTT
+    // 始终留有 TAIL_RESERVE 预算，不会被前置阶段耗尽后被外层 80s timeout drop。
+    let shutdown_started = tokio::time::Instant::now();
+    let inner_deadline = shutdown_started + INNER_DEADLINE;
+    let pre_tail_deadline = shutdown_started + PRE_TAIL_SHARED;
+
     // r74-SD1：Web/API 优雅停机——**停机序第一步**。
     //
     // 为什么最前：旧实现 web_server 的 `spawn_supervised` 句柄被丢弃且无关闭原语，
@@ -249,7 +290,8 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
         tracing::info!("graceful_shutdown: web server graceful shutdown signalled");
     }
     if let Some(h) = web_run {
-        await_join_with_log("web server", h, WEB_EXIT_TIMEOUT).await;
+        let budget = WEB_EXIT_TIMEOUT.min(remaining_until(pre_tail_deadline));
+        await_join_with_log("web server", h, budget).await;
     }
 
     // 自愈执行器优先停机：先 cancel 再 await，确保在飞动作完成后再拆解运行时。
@@ -257,7 +299,8 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
     // 涉及大量 IO，比北向 run 循环长）。
     if let Some(sh) = self_heal {
         sh.cancel.cancel();
-        await_join_with_log("self-heal executor", sh.handle, Duration::from_secs(35)).await;
+        let budget = Duration::from_secs(35).min(remaining_until(pre_tail_deadline));
+        await_join_with_log("self-heal executor", sh.handle, budget).await;
     }
 
     scheduler.stop().await;
@@ -346,7 +389,9 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
         }
     }
 
-    let drain_deadline = Duration::from_secs(30);
+    // drain 上限不超过剩余总预算，且为后续北向通道 + MQTT 预留固定预算。
+    let drain_deadline = DRAIN_TIMEOUT
+        .min(remaining_until(inner_deadline).saturating_sub(RUN_EXIT_TIMEOUT + MQTT_EXIT_TIMEOUT));
     let drain_start = std::time::Instant::now();
     let drain_result = tokio::time::timeout(drain_deadline, queue.drain_and_wait()).await;
     let drain_elapsed = drain_start.elapsed();
@@ -373,12 +418,25 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
     // 表内顺序即停机序（webhook -> HA -> 报警），其中报警
     // 必须在末尾 `mqtt.stop()` 之前停干净——否则停机窗口内仍会评估报警 / 处理
     // 在停机期仍需向已停的 MQTT 上报，pending 只能等下次启动 replay。
+    // 多通道共享同一条截止时刻（保留 MQTT 预算）：即使通道数增多也不会串行
+    // 累加出 N×5s 把 MQTT 停机挤出总预算。
+    let channels_deadline = tokio::time::Instant::now()
+        + RUN_EXIT_TIMEOUT.min(remaining_until(inner_deadline).saturating_sub(MQTT_EXIT_TIMEOUT));
     for ch in north_channels {
-        ch.shutdown().await;
+        let name = ch.name;
+        let budget = remaining_until(channels_deadline);
+        if tokio::time::timeout(budget, ch.shutdown()).await.is_err() {
+            tracing::warn!(
+                "graceful_shutdown: {} still running after shared channel budget {:?}, continuing",
+                name,
+                budget
+            );
+        }
     }
 
     if let Some(mqtt_client) = mqtt {
-        let _ = tokio::time::timeout(Duration::from_secs(5), mqtt_client.stop()).await;
+        let budget = MQTT_EXIT_TIMEOUT.min(remaining_until(inner_deadline));
+        let _ = tokio::time::timeout(budget, mqtt_client.stop()).await;
     }
 
     // r15-WD2: 最后解除硬件看门狗 armed 状态。
@@ -398,7 +456,6 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
 /// `+1` `shutdown_forced_total` 并 warn。正常完成路径（inner 在 80s 内返回）
 /// 不增加指标。
 pub(crate) async fn graceful_shutdown(inputs: ShutdownInputs) {
-    const TOTAL_DEADLINE: Duration = Duration::from_secs(80);
     // r15-SD3 (fix): 守卫必须在**外层**——只有它能覆盖「外层 timeout 命中」
     // 与「inner panic 栈展开」两种 inner 最后一行不可达的路径。
     let _watchdog_disarm = WatchdogDisarmGuard;

@@ -111,22 +111,36 @@ pub(crate) async fn save_template(
 ) -> Result<impl IntoResponse, ApiError> {
     // 与设备/点位配置写路径串行化，避免预检后、保存前设备引用发生变化。
     let _guard = state.config.config_reload_lock.lock().await;
-    let name = template.name.clone();
-    let point_count = template.points.len();
-    validate_template_data_id_conflicts(&state, &template)?;
+    let mut candidate = template;
+    candidate.name = candidate.name.trim().to_string();
+    let name = candidate.name.clone();
+    let point_count = candidate.points.len();
+    validate_template_data_id_conflicts(&state, &candidate)?;
+    // 保存前用候选模板执行与启动/配置保存相同的严格展开+跨源校验：
+    // 任何模板/协议/点位冲突都必须在这里 400 拒绝，不能先落盘再靠只读宽松回退。
+    let cfg = state.config.load_full();
+    let expanded = gateway_core::config::expand_and_validate_config_points_with_template_override(
+        &cfg,
+        &state.config.templates,
+        &candidate,
+    )
+    .map_err(|errs| {
+        let first = errs.first().cloned().unwrap_or_default();
+        let message = if errs.len() <= 1 {
+            first
+        } else {
+            format!("{}；另有 {} 处展开点位配置错误", first, errs.len() - 1)
+        };
+        ApiError::bad_request(format!("设备模板展开校验失败: {message}"))
+    })?;
     // P1-5：模板文件写入是同步磁盘 IO，放阻塞线程池避免占住 tokio worker。
     let templates = state.config.templates.clone();
-    tokio::task::spawn_blocking(move || templates.save_custom(template))
+    tokio::task::spawn_blocking(move || templates.save_custom(candidate))
         .await
         .map_err(|e| ApiError::internal(format!("save template task failed: {e}")))?
         .map_err(ApiError::from)?;
-    // 模板是设备点位的展开来源：保存后立即按新模板重展开并刷新运行中采集点位，
-    // 否则覆盖保存后运行态仍使用旧模板展开结果，直到下一次配置保存/重启。
-    let cfg = state.config.load_full();
-    let expanded: Vec<PointConfig> = crate::web::config_apply::expand_points(&state, &cfg)
-        .into_iter()
-        .filter(|p| p.enabled)
-        .collect();
+    // 模板是设备点位的展开来源：保存后立即按严格展开结果刷新运行中采集点位。
+    let expanded: Vec<PointConfig> = expanded.into_iter().filter(|p| p.enabled).collect();
     state
         .north
         .gateway

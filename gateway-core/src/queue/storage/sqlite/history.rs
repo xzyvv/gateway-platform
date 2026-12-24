@@ -31,6 +31,15 @@ pub const AGG_HORIZON_MS: i64 = 24 * 3600 * 1000;
 /// 分钟桶宽度（聚合表的最小粒度）
 pub(super) const MINUTE_MS: i64 = 60_000;
 
+/// 把 24h 聚合边界向下对齐到分钟边界。
+///
+/// 只有完整分钟桶（`window_start + MINUTE_MS <= horizon`）才允许写入聚合表；
+/// 等价地只聚合 `timestamp < aligned_horizon` 的原始行。边界落在分钟中间时，
+/// 该分钟桶是残缺桶，留给原始表分桶查询，避免同 timestamp 桶重复与漏计。
+pub(super) fn aligned_horizon(horizon: i64) -> i64 {
+    horizon - horizon.rem_euclid(MINUTE_MS)
+}
+
 /// 降采样桶宽的取值范围（毫秒）：最短 1 秒，最长 1 天。
 ///
 /// 上限与前端输入框的语义一致（`downsample` 单位为秒）；超出范围按边界钳制，
@@ -102,13 +111,25 @@ pub fn query_history_ex(
     };
 
     let granularity = format!("second:{}", bucket_ms / 1000);
-    let horizon = now_ms - AGG_HORIZON_MS;
+    // 聚合表只包含完整分钟桶，覆盖范围止于对齐到分钟边界的 24h 边界。
+    let horizon = aligned_horizon(now_ms - AGG_HORIZON_MS);
+    // 旧/新段切分点：
+    // - 桶宽为 1 分钟（或更细）时直接用对齐后的 horizon，旧段读聚合表、
+    //   新段读原始行，`[aligned_horizon, horizon)` 的残缺分钟桶由原始行覆盖；
+    // - 桶宽 > 1 分钟时再把切分点向下对齐到 bucket_ms 边界，避免同一粗桶
+    //   在旧段与新段各出现一次（同 timestamp 桶重复）。
+    let split_ms = if bucket_ms >= MINUTE_MS {
+        horizon - horizon.rem_euclid(bucket_ms)
+    } else {
+        horizon
+    };
     let mut items: Vec<HistorySample> = Vec::new();
 
     // ① 旧段：窗口延伸到 24h 之前，且桶宽不细于聚合表粒度 → 直接读分钟聚合表。
     //    桶宽细于 1 分钟（如 5 秒）时聚合表无能为力，整段退回原始行分桶。
-    let older_end = end_ms.min(horizon);
-    if start_ms < older_end && bucket_ms >= MINUTE_MS {
+    let older_end = end_ms.min(split_ms);
+    let old_segment = bucket_ms >= MINUTE_MS && start_ms < older_end;
+    if old_segment {
         items.extend(query_aggregated_buckets(
             conn,
             point_id,
@@ -121,7 +142,7 @@ pub fn query_history_ex(
 
     // ② 新段：窗口落在 24h 之内（含跨界窗口的近期部分）→ 原始行分桶。
     let recent_start = if bucket_ms >= MINUTE_MS {
-        start_ms.max(horizon)
+        start_ms.max(split_ms)
     } else {
         start_ms
     };
@@ -144,7 +165,7 @@ pub fn query_history_ex(
     let total = if truncated {
         // 只有发生截断时才需要精确总数（见 query_raw_ex 的同类处理）
         let mut total = 0i64;
-        if bucket_ms >= MINUTE_MS && start_ms < older_end {
+        if old_segment {
             total += count_aggregated_buckets(conn, point_id, start_ms, older_end, bucket_ms)?;
         }
         if recent_start <= end_ms {
@@ -358,7 +379,8 @@ pub fn query_collect_trend(
 ///
 /// 返回本次写入（含更新）的桶数，供维护日志按需打印。
 pub fn aggregate_minute_windows(conn: &Connection, now_ms: i64) -> rusqlite::Result<usize> {
-    let horizon = now_ms - AGG_HORIZON_MS;
+    // 只聚合完整分钟桶：边界向下对齐到分钟，残缺桶留给原始表分桶查询。
+    let horizon = aligned_horizon(now_ms - AGG_HORIZON_MS);
     // 水位：聚合表里最大的桶起点；从「水位 - 1 分钟」重算（见函数文档）。
     // 注意 MAX() 在空表上返回 NULL，必须按 Option 取值，否则会得到
     // InvalidColumnType 而不是"没有水位"。
@@ -391,6 +413,8 @@ pub fn aggregate_minute_windows(conn: &Connection, now_ms: i64) -> rusqlite::Res
     // ② 追赶路径：按点位各自的水位补齐早于快路径下界的桶。
     // 空表（from_ms = i64::MIN）时区间为空，直接跳过。
     if from_ms > i64::MIN {
+        // 追赶路径同样受完整分钟桶边界约束（时钟回拨时 from_ms 可能越过 horizon）。
+        let catchup_end = from_ms.min(horizon);
         let catchup_sql = format!(
             "INSERT INTO data_queue_aggregated \
                  (point_id, window_start, avg_value, min_value, max_value, sample_count) \
@@ -405,7 +429,7 @@ pub fn aggregate_minute_windows(conn: &Connection, now_ms: i64) -> rusqlite::Res
              GROUP BY q.point_id, w \
              {UPSERT_TAIL}"
         );
-        written += conn.execute(&catchup_sql, params![MINUTE_MS, from_ms])?;
+        written += conn.execute(&catchup_sql, params![MINUTE_MS, catchup_end])?;
     }
     Ok(written)
 }
@@ -620,5 +644,97 @@ mod tests {
         assert_eq!(bucketed.items.len(), 1);
         assert_eq!(bucketed.granularity, "second:10");
         assert_eq!(bucketed.items[0].sample_count, 6);
+    }
+
+    /// 回归：24h 边界未对齐到分钟时，聚合表只能写入完整分钟桶。
+    ///
+    /// 残缺边界分钟桶必须留给原始行分桶，否则旧段（聚合表）与新段（原始行）
+    /// 会产出同 timestamp 桶重复，且 `[aligned_horizon, horizon)` 的样本丢失。
+    #[test]
+    fn query_ex_unaligned_horizon_keeps_partial_bucket_in_raw_segment() {
+        let conn = mem_db();
+        let now = 1_700_000_000_000i64;
+        let horizon = now - AGG_HORIZON_MS;
+        let aligned = aligned_horizon(horizon);
+        assert_ne!(aligned, horizon, "用例前提：horizon 必须未整分钟对齐");
+        assert_eq!(aligned % MINUTE_MS, 0);
+
+        // 完整分钟桶（aligned 前一分钟）
+        insert_raw(&conn, aligned - 30_000, 1.0);
+        // 残缺边界分钟桶 [aligned, aligned+60s)：一条在 horizon 前、一条在 horizon 后
+        insert_raw(&conn, aligned + 5_000, 2.0);
+        assert!(aligned + 5_000 < horizon);
+        insert_raw(&conn, aligned + 30_000, 4.0);
+        assert!(aligned + 30_000 >= horizon);
+        // 近期原始行
+        insert_raw(&conn, now - 3_600_000, 9.0);
+
+        assert_eq!(
+            aggregate_minute_windows(&conn, now).unwrap(),
+            1,
+            "只允许完整分钟桶写入聚合表"
+        );
+        let mut stmt = conn
+            .prepare("SELECT window_start FROM data_queue_aggregated ORDER BY window_start")
+            .unwrap();
+        let agg_ws: Vec<i64> = stmt
+            .query_map([], |r| r.get(0))
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(agg_ws, vec![aligned - MINUTE_MS]);
+        assert!(!agg_ws.contains(&aligned), "残缺边界桶不得写入聚合表");
+
+        let r =
+            query_history_ex(&conn, "p", now - 48 * 3600 * 1000, now, 100, Some(60), now).unwrap();
+        let ts: Vec<i64> = r.items.iter().map(|s| s.timestamp).collect();
+        let recent_bucket = ((now - 3_600_000) / MINUTE_MS) * MINUTE_MS;
+        assert_eq!(
+            ts,
+            vec![aligned - MINUTE_MS, aligned, recent_bucket],
+            "不得出现同 timestamp 桶重复，边界分钟桶由原始行覆盖"
+        );
+        assert_eq!(r.items[0].sample_count, 1);
+        assert_eq!(
+            r.items[1].sample_count, 2,
+            "边界分钟桶内 horizon 前后的两条原始行都必须计入"
+        );
+        assert_eq!(r.items[1].value, 3.0);
+        assert_eq!(r.total, 3);
+    }
+
+    /// 回归：桶宽大于 1 分钟时，旧/新段切分点也要对齐到 bucket_ms，
+    /// 否则跨切分点的粗桶会在两段各出现一次（同 timestamp 桶重复）。
+    #[test]
+    fn query_ex_coarse_bucket_boundary_not_duplicated() {
+        let conn = mem_db();
+        let now = 1_700_000_000_000i64;
+        let aligned = aligned_horizon(now - AGG_HORIZON_MS);
+        let split = aligned - aligned.rem_euclid(600_000);
+        assert!(split < aligned, "用例前提：分钟边界不是 10 分钟桶边界");
+
+        // 更早的完整桶：走聚合表
+        insert_raw(&conn, split - 120_000, 5.0);
+        // 位于 [split, aligned) 的完整分钟桶：交给原始行覆盖
+        insert_raw(&conn, aligned - 30_000, 1.0);
+        // 边界残缺桶：aligned + 5s
+        insert_raw(&conn, aligned + 5_000, 2.0);
+        aggregate_minute_windows(&conn, now).unwrap();
+
+        let r =
+            query_history_ex(&conn, "p", now - 48 * 3600 * 1000, now, 100, Some(600), now).unwrap();
+        let ts: Vec<i64> = r.items.iter().map(|s| s.timestamp).collect();
+        let uniq: std::collections::HashSet<i64> = ts.iter().copied().collect();
+        assert_eq!(uniq.len(), ts.len(), "旧/新段不得产生重复 timestamp 桶");
+        let boundary = r
+            .items
+            .iter()
+            .find(|s| s.timestamp == split)
+            .expect("边界粗桶必须存在");
+        assert_eq!(
+            boundary.sample_count, 2,
+            "边界粗桶应包含 aligned-30s 与 aligned+5s 两条样本"
+        );
+        assert_eq!(r.total, 2);
     }
 }

@@ -58,6 +58,8 @@ pub struct GatewayRuntime {
     pub disk_status: Arc<crate::engine::monitor::health::DiskStatus>,
     /// 虚拟点位引擎（与 pipeline 共享实例；reload 时 swap 规则集）
     virtual_points: Arc<crate::pipeline::VirtualPointEngine>,
+    /// 报警引擎/磁盘告警共享状态（热重载时同步点位阈值、发布端口与 topic）
+    alarm_state: Option<Arc<crate::engine::alarm::AlarmRuntimeState>>,
 }
 
 /// `GatewayRuntime::new` 的装配参数：bootstrap 装配点唯一，
@@ -73,6 +75,8 @@ pub struct GatewayComponents {
     pub disk_status: Arc<crate::engine::monitor::health::DiskStatus>,
     /// 虚拟点位引擎（与 pipeline 共享实例；reload 时 swap 规则集）
     pub virtual_points: Arc<crate::pipeline::VirtualPointEngine>,
+    /// 报警引擎/磁盘告警共享状态（热重载时同步点位阈值、发布端口与 topic）
+    pub alarm_state: Option<Arc<crate::engine::alarm::AlarmRuntimeState>>,
 }
 
 /// 判断某条总线是否应被**强制重建**（自愈 `ResetSerial` 语义）。
@@ -105,6 +109,7 @@ impl GatewayRuntime {
             metrics,
             disk_status,
             virtual_points,
+            alarm_state,
         } = parts;
         Self {
             bus_managers: parking_lot::Mutex::new(bus_managers),
@@ -118,6 +123,7 @@ impl GatewayRuntime {
             metrics,
             disk_status,
             virtual_points,
+            alarm_state,
         }
     }
 

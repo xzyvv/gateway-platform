@@ -548,7 +548,9 @@ impl Collector for McCollector {
         slots: ResultSlots,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
-            let _ = self.read_batch_points_with_slots(points, slots).await;
+            let _ = self
+                .read_batch_points_with_slots_inner(points, slots, false)
+                .await;
         })
     }
 

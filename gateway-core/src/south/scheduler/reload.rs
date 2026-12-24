@@ -36,6 +36,11 @@ pub(crate) struct PointsReloadPlan {
 }
 
 impl PointsReloadPlan {
+    /// 本次重载将生效的完整点位列表（含禁用点），供报警引擎刷新阈值快照。
+    pub(crate) fn new_points(&self) -> &[PointConfig] {
+        &self.new_points
+    }
+
     /// 释放 prepare 阶段占用的 reload 信号量。
     ///
     /// 仅供**回滚路径**使用：总线交接失败后要按原配置重建采集组，

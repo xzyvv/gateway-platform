@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use tokio::io::AsyncReadExt;
+
 use tokio::sync::Notify;
 
 use super::{ModbusRequest, TransactionError, TransactionPool};
@@ -45,81 +46,112 @@ pub(crate) fn build_mbap_frame(
 /// Modbus TCP 规范本身也把 ADU 限制在 260 字节内，65534 字节的帧不可能是合法响应。
 const MAX_MBAP_LENGTH: u16 = 255;
 
-/// 解析 Modbus TCP 响应：读 MBAP 头 + PDU。
-/// 返回 (tx_id, unit_id, pdu)，其中 pdu = function_code + data（即 unit_id 之后的所有字节）。
+/// 从累积缓冲区解析一个完整 MBAP 响应：返回 `Ok(None)` 表示字节不足需继续读。
 ///
-/// `unit_id` 必须回传：路由时要用它与请求的从站地址比对，否则多从站串帧
-/// 会把 A 的读数记到 B 名下（见 `TransactionPool::deliver`）。
-async fn read_mbap_response<R: AsyncReadExt + Unpin>(
-    reader: &mut R,
-) -> Result<(u16, u8, Vec<u8>), TransactionError> {
-    let mut header = [0u8; 7];
-    reader
-        .read_exact(&mut header)
-        .await
-        .map_err(TransactionError::Io)?;
-    let tx_id = u16::from_be_bytes([header[0], header[1]]);
-    let protocol_id = u16::from_be_bytes([header[2], header[3]]);
+/// 返回 (tx_id, unit_id, pdu)，其中 pdu = function_code + data（即 unit_id 之后的所有字节）。
+/// 解析前先校验协议号与长度上界，避免畸形头导致大分配或永久等待。
+fn parse_mbap_frame(buf: &mut Vec<u8>) -> Result<Option<(u16, u8, Vec<u8>)>, TransactionError> {
+    if buf.len() < 7 {
+        return Ok(None);
+    }
+    let protocol_id = u16::from_be_bytes([buf[2], buf[3]]);
     if protocol_id != 0 {
         return Err(TransactionError::Malformed(format!(
             "protocol_id != 0: {}",
             protocol_id
         )));
     }
-    let length = u16::from_be_bytes([header[4], header[5]]);
+    let length = u16::from_be_bytes([buf[4], buf[5]]);
     if length < 1 {
         return Err(TransactionError::Malformed(format!(
             "length < 1: {}",
             length
         )));
     }
-    // 上界必须在分配前校验：length 是 u16，旧实现可因一个畸形头分配 64KB 并
-    // read_exact 等待 65534 字节，直到 30s reader 超时才作废整条 TCP 总线上的
-    // 全部在途事务。超限按 Malformed 处理，reader_loop 会立即 abort_all 断链。
     if length > MAX_MBAP_LENGTH {
         return Err(TransactionError::Malformed(format!(
             "length {} exceeds Modbus TCP limit {}",
             length, MAX_MBAP_LENGTH
         )));
     }
-    let unit_id = header[6];
-    let pdu_len = (length as usize).saturating_sub(1);
-    let mut pdu = vec![0u8; pdu_len];
-    if pdu_len > 0 {
-        reader
-            .read_exact(&mut pdu)
-            .await
-            .map_err(TransactionError::Io)?;
+    let total = 6 + length as usize;
+    if buf.len() < total {
+        return Ok(None);
     }
-    Ok((tx_id, unit_id, pdu))
+    let tx_id = u16::from_be_bytes([buf[0], buf[1]]);
+    let unit_id = buf[6];
+    let pdu = buf[7..total].to_vec();
+    buf.drain(..total);
+    Ok(Some((tx_id, unit_id, pdu)))
 }
 
 /// Reader loop read timeout: prevents partial-header server hang from blocking forever
 const READER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 
+/// 读超时后是否需要判定连接失效。
+///
+/// 空闲连接（无在途事务、也无半帧缓冲）等待响应数据超时属于正常静默，
+/// 不应断开连接；只有存在在途事务（设备不回应/半包头）或已读到部分帧时才判失效。
+fn should_close_on_read_timeout(buffered_bytes: usize, active_count: usize) -> bool {
+    buffered_bytes > 0 || active_count > 0
+}
+
 /// #8: reader loop——独立任务循环读响应并路由。
-/// - 正常：读 MBAP 头 + PDU → pool.deliver(tx_id, unit_id, pdu)
+/// - 正常：累积解析 MBAP 头 + PDU → pool.deliver(tx_id, unit_id, pdu)
 ///   （unit_id 与请求从站不一致时按串帧拒绝，只失败该事务）
 /// - 读到 EOF/错误：pool.abort_all(Disconnected) 并退出
 /// - shutdown notify：退出
-/// - Bug 40: read timeout prevents server sending partial header from hanging reader
+/// - Bug 40: 仅在有在途事务或已缓冲半帧时，30s 无进展读超时才断开连接；
+///   空闲连接超时继续等待，避免正常 5 分钟采集周期把 reader 杀掉。
 pub(super) async fn reader_loop(
     mut reader: tokio::net::tcp::OwnedReadHalf,
     pool: Arc<TransactionPool>,
     shutdown: Arc<Notify>,
 ) {
+    let mut buf: Vec<u8> = Vec::with_capacity(512);
+    let mut tmp = [0u8; 1024];
     loop {
         tokio::select! {
             biased;
             _ = shutdown.notified() => {
                 break;
             }
-            res = tokio::time::timeout(READER_READ_TIMEOUT, read_mbap_response(&mut reader)) => {
+            res = tokio::time::timeout(READER_READ_TIMEOUT, reader.read(&mut tmp)) => {
                 match res {
-                    Ok(Ok((tx_id, unit_id, pdu))) => {
-                        // 路由到 waiter；若 tx_id 不在 active（超时已移除/晚到），静默丢弃。
-                        // unit_id 由 deliver 与请求的从站地址比对，串帧按 Malformed 拒绝。
-                        pool.deliver(tx_id, unit_id, pdu).await;
+                    Ok(Ok(0)) => {
+                        let aborted = pool.abort_all().await;
+                        tracing::warn!(
+                            "modbus reader_loop: connection closed (EOF), aborted {} in-flight transaction(s)",
+                            aborted
+                        );
+                        break;
+                    }
+                    Ok(Ok(n)) => {
+                        buf.extend_from_slice(&tmp[..n]);
+                        let mut parse_error: Option<TransactionError> = None;
+                        loop {
+                            match parse_mbap_frame(&mut buf) {
+                                Ok(Some((tx_id, unit_id, pdu))) => {
+                                    // 路由到 waiter；若 tx_id 不在 active（超时已移除/晚到），静默丢弃。
+                                    pool.deliver(tx_id, unit_id, pdu).await;
+                                }
+                                Ok(None) => break,
+                                Err(e) => {
+                                    parse_error = Some(e);
+                                    break;
+                                }
+                            }
+                        }
+                        if let Some(e) = parse_error {
+                            let aborted = pool.abort_all().await;
+                            tracing::warn!(
+                                "modbus reader_loop: malformed frame ({:?}), \
+                                 aborted {} in-flight transaction(s)",
+                                e,
+                                aborted
+                            );
+                            break;
+                        }
                     }
                     Ok(Err(e)) => {
                         // 读失败通常是连接断开；Malformed 则连接可疑，统一中断。
@@ -135,10 +167,16 @@ pub(super) async fn reader_loop(
                         break;
                     }
                     Err(_) => {
-                        // Bug 40: read timeout — server sent partial header and hung
+                        let active = pool.active_count().await;
+                        if !should_close_on_read_timeout(buf.len(), active) {
+                            // 正常空闲：无在途事务、无半帧数据；read 取消安全，不丢字节，继续等。
+                            continue;
+                        }
                         tracing::warn!(
-                            "modbus reader_loop: read timeout after {}s, aborting connection",
-                            READER_READ_TIMEOUT.as_secs()
+                            "modbus reader_loop: read timeout after {}s (buffered={} bytes, active={}), aborting connection",
+                            READER_READ_TIMEOUT.as_secs(),
+                            buf.len(),
+                            active
                         );
                         let aborted = pool.abort_all().await;
                         tracing::warn!(
@@ -151,11 +189,12 @@ pub(super) async fn reader_loop(
             }
         }
     }
+    pool.mark_closed();
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{read_mbap_response, MAX_MBAP_LENGTH};
+    use super::{parse_mbap_frame, should_close_on_read_timeout, MAX_MBAP_LENGTH};
     use crate::south::protocol::modbus::transaction::TransactionError;
 
     fn header_with_length(tx_id: u16, length: u16) -> Vec<u8> {
@@ -168,14 +207,12 @@ mod tests {
     }
 
     /// 畸形头声称 65534 字节 PDU 却只发头：必须在分配/等待 body 之前判 Malformed。
-    /// 旧实现会走到 read_exact 并因 EOF 返回 Io，或真有后续数据时挂到 30s 超时。
-    #[tokio::test]
-    async fn oversized_mbap_length_is_rejected_before_reading_body() {
-        let bytes = header_with_length(0x1234, u16::MAX);
-        let mut reader: &[u8] = &bytes;
+    #[test]
+    fn oversized_mbap_length_is_rejected_before_reading_body() {
+        let mut bytes = header_with_length(0x1234, u16::MAX);
         let started = std::time::Instant::now();
 
-        match read_mbap_response(&mut reader).await {
+        match parse_mbap_frame(&mut bytes) {
             Err(TransactionError::Malformed(msg)) => assert!(msg.contains("exceeds"), "{msg}"),
             other => panic!("expected Malformed for oversized length, got {other:?}"),
         }
@@ -185,49 +222,76 @@ mod tests {
         );
     }
 
-    #[tokio::test]
-    async fn mbap_length_one_over_limit_is_rejected() {
+    #[test]
+    fn mbap_length_one_over_limit_is_rejected() {
         let mut bytes = header_with_length(1, MAX_MBAP_LENGTH + 1);
         bytes.resize(7 + (MAX_MBAP_LENGTH + 1) as usize, 0);
-        let mut reader: &[u8] = &bytes;
 
-        match read_mbap_response(&mut reader).await {
+        match parse_mbap_frame(&mut bytes) {
             Err(TransactionError::Malformed(msg)) => assert!(msg.contains("exceeds"), "{msg}"),
             other => panic!("expected Malformed for length at limit + 1, got {other:?}"),
         }
     }
 
     /// 边界内最大帧（PDU = function_code 1 + data 253）仍须正常解析，防止误杀合法大帧。
-    #[tokio::test]
-    async fn maximum_mbap_length_is_accepted() {
+    #[test]
+    fn maximum_mbap_length_is_accepted() {
         let tx_id = 0x1234u16;
         let body_len = (MAX_MBAP_LENGTH - 1) as usize;
         let mut bytes = header_with_length(tx_id, MAX_MBAP_LENGTH);
         bytes.push(3); // function code
         bytes.resize(7 + body_len, 0xAB);
-        let mut reader: &[u8] = &bytes;
 
-        let (got_tx_id, got_unit_id, pdu) = match read_mbap_response(&mut reader).await {
-            Ok(v) => v,
-            Err(e) => panic!("maximum legal frame must parse, got {e:?}"),
+        let (got_tx_id, got_unit_id, pdu) = match parse_mbap_frame(&mut bytes) {
+            Ok(Some(v)) => v,
+            other => panic!("maximum legal frame must parse, got {other:?}"),
         };
         assert_eq!(got_tx_id, tx_id);
         assert_eq!(got_unit_id, 1);
         assert_eq!(pdu.len(), body_len);
         assert_eq!(pdu[0], 3);
         assert_eq!(pdu[body_len - 1], 0xAB);
+        assert!(bytes.is_empty(), "完整帧解析后应从缓冲区移除");
+    }
+
+    /// 半帧 / 粘连多帧：不足时返回 None 且保留缓冲，足够时逐帧切分。
+    #[test]
+    fn partial_and_coalesced_frames_are_buffered_and_split() {
+        let mut one = header_with_length(7, 2);
+        one.push(0x03);
+        let mut bytes = one.clone();
+        bytes.extend_from_slice(&one);
+        // 仅 3 字节：需继续等待
+        let mut partial = bytes[..3].to_vec();
+        assert!(parse_mbap_frame(&mut partial).unwrap().is_none());
+        assert_eq!(partial.len(), 3, "不足一帧时不得消费缓冲");
+
+        // 两帧粘连：一次可解析出两帧
+        let first = parse_mbap_frame(&mut bytes).unwrap().expect("first frame");
+        let second = parse_mbap_frame(&mut bytes).unwrap().expect("second frame");
+        assert_eq!(first.0, 7);
+        assert_eq!(first.1, 1);
+        assert_eq!(first.2, vec![0x03]);
+        assert_eq!(second.0, 7);
+        assert!(bytes.is_empty());
     }
 
     /// unit_id 必须随响应回传给路由层：多从站共享 TCP 网关时，
     /// tx_id 只保证「回的是我们发起的」，串帧只能靠 unit_id 发现。
-    #[tokio::test]
-    async fn unit_id_is_returned_to_router() {
+    #[test]
+    fn unit_id_is_returned_to_router() {
         let mut bytes = header_with_length(7, 2);
         bytes.push(0x03); // function code
-        let mut reader: &[u8] = &bytes;
 
-        let (_, unit_id, pdu) = read_mbap_response(&mut reader).await.unwrap();
+        let (_, unit_id, pdu) = parse_mbap_frame(&mut bytes).unwrap().unwrap();
         assert_eq!(unit_id, 1);
         assert_eq!(pdu, vec![0x03]);
+    }
+
+    #[test]
+    fn read_timeout_only_closes_when_busy_or_partial() {
+        assert!(!should_close_on_read_timeout(0, 0), "空闲无半帧不得断链");
+        assert!(should_close_on_read_timeout(1, 0), "已读到半帧应断链");
+        assert!(should_close_on_read_timeout(0, 1), "有在途事务无响应应断链");
     }
 }

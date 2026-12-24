@@ -109,6 +109,8 @@ fn session_persistence_roundtrip_hides_plaintext_sid() {
         SESSION_IDLE,
         SESSION_ABS,
     );
+    // 落盘已改为后台去抖线程，测试需显式等待本次请求写完
+    store.flush_persist();
     let raw = std::fs::read_to_string(&file).expect("persist file");
     assert!(
         !raw.contains(&sid),
@@ -175,6 +177,7 @@ fn prune_expired_cleans_sessions_tickets_and_persisted_file() {
         store.inner.read().values().next().unwrap().info.username,
         "active1"
     );
+    store.flush_persist();
     let raw = std::fs::read_to_string(&file).expect("persist file");
     assert!(raw.contains("active1"), "有效会话应仍在持久化文件中");
     assert!(!raw.contains("stale1"), "过期会话应已从持久化文件裁剪");
@@ -185,6 +188,46 @@ fn prune_expired_cleans_sessions_tickets_and_persisted_file() {
         let mode = std::fs::metadata(&file).expect("meta").permissions().mode() & 0o777;
         assert_eq!(mode, 0o600, "sessions.json 权限应为 0600，实际 {mode:o}");
     }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// 热路径（create/lookup/remove）不得等待磁盘落盘：暂停后台写线程时，
+/// 会话变更仍应立即返回，状态标记为待落盘且文件尚未写入；恢复后最终落盘。
+#[test]
+fn request_path_persist_does_not_block_on_disk_io() {
+    let dir = std::env::temp_dir().join(format!(
+        "gw-session-async-test-{}-{}",
+        std::process::id(),
+        now_secs()
+    ));
+    let file = dir.join("sessions.json");
+    let store = SessionStore::with_persistence(file.clone(), SESSION_IDLE, SESSION_ABS);
+    store.pause_persist(true);
+
+    let (sid, _) = store.create(
+        "async1",
+        UserRole::Admin,
+        "gen-1",
+        SESSION_IDLE,
+        SESSION_ABS,
+    );
+    // 后台落盘被暂停：create 仍立即返回，且仍有未完成落盘
+    assert!(
+        store.persist_pending(),
+        "create 应只登记异步落盘请求，而不是同步写完"
+    );
+    assert!(!file.exists(), "请求路径不应同步创建/写入持久化文件");
+    // lookup 刷新 last_seen 的路径同样不阻塞
+    assert!(store
+        .lookup(&sid, SESSION_IDLE, SESSION_ABS, |_| Some("gen-1".into()))
+        .is_some());
+
+    // 恢复后台线程：最后一次状态必须最终落盘
+    store.pause_persist(false);
+    store.flush_persist();
+    let raw = std::fs::read_to_string(&file).expect("persist file");
+    assert!(raw.contains("async1"));
+    assert!(!store.persist_pending());
     let _ = std::fs::remove_dir_all(&dir);
 }
 

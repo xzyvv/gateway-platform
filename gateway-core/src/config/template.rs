@@ -690,6 +690,15 @@ impl TemplateManager {
             .ok_or_else(|| {
                 GatewayError::NotFound(format!("template not found: {}", device.template))
             })?;
+        self.expand_device_with_template(device, &template)
+    }
+
+    /// 使用指定模板内容展开设备（不查管理器缓存），供保存前候选模板严格校验使用。
+    pub fn expand_device_with_template(
+        &self,
+        device: &DeviceConfig,
+        template: &DeviceTemplate,
+    ) -> GatewayResult<Vec<PointConfig>> {
         // 模板展开点位使用 device.protocol，而模板点位的寻址字段（Modbus default_address /
         // 表计 data_id / data_type）是按 template.protocol 定义的。协议不一致时展开点位会
         // 缺少本协议必需字段（如 Modbus 的 address_num 为空 → 静默读 0 号寄存器）。

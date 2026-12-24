@@ -11,7 +11,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Instant;
 
-use parking_lot::Mutex;
+use parking_lot::{Mutex, RwLock};
 use serde::Serialize;
 
 /// r33-ALM1: 点级报警去抖持续时间（毫秒）。点持续超限 N 毫秒才触发报警，
@@ -54,30 +54,78 @@ pub struct AlarmEvent {
     pub timestamp: i64,
 }
 
+/// 报警引擎与磁盘告警共享的可热更新状态：点位阈值、发布端口与 topic 前缀。
+///
+/// 配置/模板热重载时由 `GatewayRuntime` 更新；引擎每次评估/发布读取最新快照，
+/// 避免启动期快照导致点位阈值、MQTT 客户端或 topic 变更不生效。
+pub struct AlarmRuntimeState {
+    points: RwLock<HashMap<String, PointConfig>>,
+    publisher: RwLock<Option<Arc<dyn AlarmPublisher>>>,
+    topic: RwLock<String>,
+}
+
+impl AlarmRuntimeState {
+    pub fn new(
+        points: Vec<PointConfig>,
+        publisher: Option<Arc<dyn AlarmPublisher>>,
+        topic: &str,
+    ) -> Self {
+        let mut map = HashMap::with_capacity(points.len());
+        for pt in points {
+            map.insert(pt.id.clone(), pt);
+        }
+        Self {
+            points: RwLock::new(map),
+            publisher: RwLock::new(publisher),
+            topic: RwLock::new(topic.to_string()),
+        }
+    }
+
+    pub fn update_points(&self, points: Vec<PointConfig>) {
+        let mut map = HashMap::with_capacity(points.len());
+        for pt in points {
+            map.insert(pt.id.clone(), pt);
+        }
+        *self.points.write() = map;
+    }
+
+    pub fn update_publisher(
+        &self,
+        publisher: Option<Arc<dyn AlarmPublisher>>,
+        topic: Option<&str>,
+    ) {
+        *self.publisher.write() = publisher;
+        if let Some(topic) = topic {
+            *self.topic.write() = topic.to_string();
+        }
+    }
+
+    fn point(&self, point_id: &str) -> Option<PointConfig> {
+        self.points.read().get(point_id).cloned()
+    }
+
+    pub fn publisher(&self) -> Option<Arc<dyn AlarmPublisher>> {
+        self.publisher.read().clone()
+    }
+
+    pub fn topic(&self) -> String {
+        self.topic.read().clone()
+    }
+}
+
 /// 报警引擎
 pub struct AlarmEngine {
-    /// 点位配置（id → PointConfig）
-    points: HashMap<String, PointConfig>,
+    /// 点位配置 / 上报端口 / topic 的共享热更新状态
+    shared: Arc<AlarmRuntimeState>,
     /// 报警状态（point_id → 当前激活的报警类型；不存在表示未报警）
     alarm_state: Arc<Mutex<HashMap<String, AlarmType>>>,
     /// r33-ALM1: 去抖候选（point_id → 首次观测到超限的时刻）。
     /// 点持续超限 N 毫秒后才正式 trigger，存中间态。
     /// 正常范围时移除；trigger 成功后也移除（已转 alarm_state）。
     pending_since: Arc<Mutex<HashMap<String, Instant>>>,
-    /// 报警上报端口（上报用），None=测试模式不上报
-    ///
-    /// 依赖倒置：`engine` 只认 [`AlarmPublisher`] 契约，不认 MQTT 实现——
-    /// 引擎本身不应知道"发到 MQTT"这件事，将来接 Webhook / 短信时引擎不动。
-    mqtt: Option<Arc<dyn AlarmPublisher>>,
-    /// MQTT topic 前缀（报警发到 <topic>/alarm）
-    mqtt_topic: String,
     /// 指标采集器（统计告警触发次数），None = 测试模式不统计
     metrics: Option<Arc<Metrics>>,
     /// r73-SD1：与 r61/r62 同型停机标志 + Notify。
-    /// 旧实现 run 依赖 `RealtimeBus` closed 才退出，而 bus 的 Arc 被 bootstrap 的
-    /// `NorthProcessing` 持有到进程结束 → 报警引擎在整个停机窗口内持续评估并向
-    /// MQTT 上报。停机时 alarm_engine 已停（mqtt.stop() 是停机序最后一步），
-    /// 上报失败 / 停机窗口内的告警仍会写入 pending outbox。
     stopping: Arc<std::sync::atomic::AtomicBool>,
     stop_notify: Arc<tokio::sync::Notify>,
 }
@@ -95,16 +143,18 @@ impl AlarmEngine {
         mqtt_topic: String,
         metrics: Option<Arc<Metrics>>,
     ) -> Self {
-        let mut map = HashMap::with_capacity(points.len());
-        for pt in points {
-            map.insert(pt.id.clone(), pt);
-        }
+        Self::new_with_state(
+            Arc::new(AlarmRuntimeState::new(points, mqtt, &mqtt_topic)),
+            metrics,
+        )
+    }
+
+    /// 使用外部共享状态创建引擎（便于配置热重载同步更新点位阈值与发布端口）。
+    pub fn new_with_state(shared: Arc<AlarmRuntimeState>, metrics: Option<Arc<Metrics>>) -> Self {
         Self {
-            points: map,
+            shared,
             alarm_state: Arc::new(Mutex::new(HashMap::new())),
             pending_since: Arc::new(Mutex::new(HashMap::new())),
-            mqtt,
-            mqtt_topic,
             metrics,
             // r73-SD1：停机标志 + Notify（参考 r61/r62）。
             stopping: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -130,7 +180,7 @@ impl AlarmEngine {
     /// 启动报警引擎：订阅 RealtimeBus，持续判断限值并上报
     pub async fn run(self: Arc<Self>, bus: Arc<RealtimeBus>) {
         let mut rx = bus.subscribe();
-        tracing::info!("alarm engine started, topic={}/alarm", self.mqtt_topic);
+        tracing::info!("alarm engine started, topic={}/alarm", self.shared.topic());
 
         loop {
             // r73-SD1：停机标志 + Notify 双保险——避免 recv 与 stop 之间的丢失唤醒。
@@ -184,7 +234,7 @@ impl AlarmEngine {
             return;
         }
 
-        let cfg = match self.points.get(&p.point_id) {
+        let cfg = match self.shared.point(&p.point_id) {
             Some(c) => c,
             None => return, // 未配置的点位忽略
         };
@@ -327,11 +377,11 @@ impl AlarmEngine {
 
     /// 序列化并发布到上报端口
     fn publish(&self, event: &AlarmEvent) {
-        let mqtt = match &self.mqtt {
-            Some(m) => m.clone(),
+        let mqtt = match self.shared.publisher() {
+            Some(m) => m,
             None => return, // 测试模式：无上报端口，跳过上报
         };
-        let topic = format!("{}/alarm", self.mqtt_topic);
+        let topic = format!("{}/alarm", self.shared.topic());
         match serde_json::to_vec(event) {
             Ok(payload) => {
                 crate::engine::supervision::spawn_catch_unwind("alarm_publish", async move {

@@ -1,5 +1,53 @@
 use super::*;
 
+/// 用指定 purpose 的密钥构造「无魔数」旧格式密文（`enc:<base64(xor_stream)>`）。
+fn no_magic_ciphertext(plain: &str, purpose: &[u8]) -> String {
+    let key = derive_machine_key_with_purpose(purpose).expect("machine key");
+    let cipher = xor_stream(plain.as_bytes(), &key);
+    format!("{}{}", ENC_PREFIX, b64_encode(&cipher))
+}
+
+/// 用指定 purpose 的密钥构造带 `ENC2` 魔数的新格式密文。
+fn magic_ciphertext(plain: &str, purpose: &[u8], nonce: &[u8; NONCE_LEN]) -> String {
+    let key = derive_machine_key_with_purpose(purpose).expect("machine key");
+    let cipher = xor_stream_nonce(plain.as_bytes(), &key, nonce);
+    let mut payload = Vec::with_capacity(NONCE_MAGIC.len() + NONCE_LEN + cipher.len());
+    payload.extend_from_slice(NONCE_MAGIC);
+    payload.extend_from_slice(nonce);
+    payload.extend_from_slice(&cipher);
+    format!("{}{}", ENC_PREFIX, b64_encode(&payload))
+}
+
+/// 找一个「双解都合法」的旧格式明文 P：新 purpose 密钥会把它解成另一个合法 UTF-8 串 G。
+/// 返回 (P, G)。旧实现先试 purpose 密钥，会把 G 当成功并阻断 legacy 回退。
+fn find_ambiguous_legacy_plaintext() -> (String, String) {
+    let legacy_key = derive_machine_key_with_purpose(b"").expect("legacy key");
+    let purpose_key = derive_machine_key_with_purpose(KDF_PURPOSE_CONFIG).expect("purpose key");
+    for len in 1..=3usize {
+        let total = 95usize.pow(len as u32);
+        for idx in 0..total {
+            let mut n = idx;
+            let mut g = Vec::with_capacity(len);
+            for _ in 0..len {
+                g.push((0x20 + (n % 95)) as u8);
+                n /= 95;
+            }
+            let p_bytes: Vec<u8> = g
+                .iter()
+                .enumerate()
+                .map(|(i, b)| b ^ purpose_key[i % 32] ^ legacy_key[i % 32])
+                .collect();
+            if let Some(p) = plausible_plaintext(&p_bytes) {
+                let g_str = String::from_utf8(g).expect("printable ascii");
+                if g_str != p {
+                    return (p, g_str);
+                }
+            }
+        }
+    }
+    panic!("failed to construct ambiguous legacy plaintext");
+}
+
 // ===== 既有测试 =====
 
 #[test]
@@ -36,6 +84,87 @@ fn cr1_legacy_format_still_decryptable() {
     let enc = encrypt(plain);
     let dec = decrypt(&enc).expect("encrypt→decrypt roundtrip must work");
     assert_eq!(dec, plain, "新 KDF 必须配套 decrypt 工作");
+}
+
+// ===== 旧格式兼容 / 错误密钥不得返回乱码 =====
+
+/// 无魔数旧格式必须可靠地用 legacy key 解出（含短明文、中文、长明文）。
+#[test]
+fn legacy_no_magic_ciphertext_roundtrips() {
+    for plain in [
+        "",
+        "a",
+        "admin",
+        "secret-password",
+        "旧版密文-secret",
+        &"z".repeat(200),
+    ] {
+        let enc = no_magic_ciphertext(plain, b"");
+        assert_eq!(
+            decrypt(&enc).as_deref(),
+            Some(plain),
+            "legacy 密文往返失败: {plain:?}"
+        );
+    }
+}
+
+/// 复现并钉住 major bug：旧格式密文若被新 purpose 密钥解成合法 UTF-8 乱码，
+/// 不得阻止 legacy 回退（必须返回 legacy 明文 P，而不是乱码 G）。
+#[test]
+fn legacy_ciphertext_prefers_legacy_key_even_when_purpose_key_yields_utf8() {
+    let (plain, garbage) = find_ambiguous_legacy_plaintext();
+    let enc = no_magic_ciphertext(&plain, b"");
+    let dec = decrypt(&enc).expect("legacy ciphertext must decrypt");
+    assert_eq!(
+        dec, plain,
+        "旧密文必须返回 legacy 明文，而不是新 purpose 密钥解出的乱码 {garbage:?}"
+    );
+}
+
+/// 兼容「无魔数 + 新 purpose」的过渡期密文（CR-1 到 Bug 174 之间产生）。
+#[test]
+fn no_magic_new_purpose_ciphertext_still_decryptable() {
+    let plain = "no-magic-new-purpose-secret-0123456789";
+    let enc = no_magic_ciphertext(plain, KDF_PURPOSE_CONFIG);
+    assert_eq!(decrypt(&enc).as_deref(), Some(plain));
+}
+
+/// ENC2 新格式只允许 KDF_PURPOSE_CONFIG：
+/// - 错误密钥（等价错误指纹）→ None，不得返回随机字节乱码；
+/// - 用 legacy key 加密的 ENC2 负载 → None，不得回退 legacy；
+/// - 正确密钥 → 正常往返。
+#[test]
+fn magic_format_rejects_wrong_key_and_never_falls_back_to_legacy() {
+    let plain = "magic-format-secret-payload-that-is-long-enough-0123456789";
+    let nonce = [7u8; NONCE_LEN];
+
+    let wrong = magic_ciphertext(plain, b"wrong-purpose", &nonce);
+    assert!(
+        decrypt(&wrong).is_none(),
+        "ENC2 新格式不得被错误密钥解成乱码"
+    );
+
+    let legacy_wrapped = magic_ciphertext(plain, b"", &nonce);
+    assert!(
+        decrypt(&legacy_wrapped).is_none(),
+        "ENC2 新格式不得回退 legacy key"
+    );
+
+    let good = magic_ciphertext(plain, KDF_PURPOSE_CONFIG, &nonce);
+    assert_eq!(decrypt(&good).as_deref(), Some(plain));
+}
+
+/// 新格式密文被篡改（产生非法字节）时返回 None，而不是乱码。
+#[test]
+fn magic_format_rejects_corrupted_ciphertext() {
+    let plain = "magic-format-secret-payload-that-is-long-enough-0123456789";
+    let nonce = [9u8; NONCE_LEN];
+    let good = magic_ciphertext(plain, KDF_PURPOSE_CONFIG, &nonce);
+    let mut raw = b64_decode(&good[ENC_PREFIX.len()..]).expect("base64");
+    let last = raw.len() - 1;
+    raw[last] ^= 0x80; // 末字符为 ASCII，翻转高位后 UTF-8 非法
+    let tampered = format!("{}{}", ENC_PREFIX, b64_encode(&raw));
+    assert!(decrypt(&tampered).is_none());
 }
 
 // ===== C-1 / C-2 / C-3 修复配套回归测试 =====

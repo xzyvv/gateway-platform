@@ -1139,3 +1139,37 @@ fn builtin_cjt188_templates_load_all_points_with_valid_di() {
         }
     }
 }
+
+/// 保存模板前的候选严格校验：引用设备的协议与候选模板不一致时必须拒绝，
+/// 不能落盘后再靠宽松回退清空点位。
+#[test]
+fn candidate_template_override_rejects_protocol_mismatch() {
+    let builtin = TempDir::new().expect("builtin temp");
+    let custom = TempDir::new().expect("custom temp");
+    let mgr = TemplateManager::new(
+        builtin.path().to_str().unwrap(),
+        custom.path().to_str().unwrap(),
+    );
+    let cfg = crate::config::GatewayConfig {
+        devices: Some(vec![build_device("dev", "1")]),
+        ..crate::config::GatewayConfig::default()
+    };
+
+    let mut bad = build_template();
+    bad.protocol = "dlt645".into();
+    let errs =
+        crate::config::expand_and_validate_config_points_with_template_override(&cfg, &mgr, &bad)
+            .expect_err("协议不一致必须校验失败");
+    assert!(
+        errs.iter().any(|e| e.contains("协议")),
+        "错误应说明协议不一致: {errs:?}"
+    );
+
+    let ok = crate::config::expand_and_validate_config_points_with_template_override(
+        &cfg,
+        &mgr,
+        &build_template(),
+    )
+    .expect("协议一致的候选模板应通过严格校验");
+    assert_eq!(ok.len(), 1, "应展开出设备模板的 1 个点位");
+}

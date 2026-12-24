@@ -346,6 +346,44 @@ fn real_web_secret_changes_are_detected() {
     }
 }
 
+/// 登录身份 / 默认凭据 / Cookie Secure / 会话策略 / 监听与跨域边界等
+/// Web 动态鉴权字段变更同样必须触发主 token 门禁。
+#[test]
+fn web_auth_and_session_security_fields_are_detected() {
+    let old = sample_config();
+    let mutations: Vec<fn(&mut WebConfig)> = vec![
+        |w| w.username = "attacker".to_string(),
+        |w| w.allow_default_token = !w.allow_default_token,
+        |w| w.cookie_secure = Some(true),
+        |w| w.session_idle_secs = w.session_idle_secs.saturating_add(60),
+        |w| w.session_abs_secs = w.session_abs_secs.saturating_add(60),
+        |w| w.session_persist = !w.session_persist,
+        |w| w.cors_origins = Some(vec!["*".to_string()]),
+        |w| w.listen_addr = "0.0.0.0:8080".to_string(),
+    ];
+    for (i, mutate) in mutations.into_iter().enumerate() {
+        let mut new = old.clone();
+        if let Some(w) = new.web.as_mut() {
+            mutate(w);
+        }
+        assert!(
+            system_secrets_changed(&old, &new),
+            "第 {i} 个 Web 安全字段变更必须触发主 token 门禁"
+        );
+    }
+}
+
+/// 非安全类 Web 调优字段（realtime_buffer）变更不应误触发主 token 门禁。
+#[test]
+fn non_security_web_tuning_does_not_trigger_primary_token_gate() {
+    let old = sample_config();
+    let mut new = old.clone();
+    if let Some(w) = new.web.as_mut() {
+        w.realtime_buffer = w.realtime_buffer.saturating_add(1);
+    }
+    assert!(!system_secrets_changed(&old, &new));
+}
+
 /// 非系统字段（如点位）变更不应触发门禁。
 #[test]
 fn non_secret_changes_do_not_trigger_primary_token_gate() {

@@ -35,11 +35,13 @@ fn make_config(id: &str, high: Option<f64>, low: Option<f64>) -> PointConfig {
 /// 旧测试用 struct literal 缺这一字段，加了字段后必须填。
 fn empty_engine(points: HashMap<String, PointConfig>) -> AlarmEngine {
     AlarmEngine {
-        points,
+        shared: Arc::new(AlarmRuntimeState::new(
+            points.into_values().collect(),
+            None,
+            "test",
+        )),
         alarm_state: Arc::new(Mutex::new(HashMap::new())),
         pending_since: Arc::new(Mutex::new(HashMap::new())),
-        mqtt: None,
-        mqtt_topic: "test".to_string(),
         metrics: None,
         // r73-SD1：停机标志 + Notify。
         stopping: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -92,11 +94,13 @@ impl AlarmPublisher for FakeAlarmPublisher {
 #[tokio::test]
 async fn alarm_event_published_through_port() {
     let (publisher, received) = FakeAlarmPublisher::new();
-    let mut engine = empty_engine(HashMap::from([(
+    let engine = empty_engine(HashMap::from([(
         "t1".to_string(),
         make_config("t1", Some(100.0), None),
     )]));
-    engine.mqtt = Some(publisher as Arc<dyn AlarmPublisher>);
+    engine
+        .shared
+        .update_publisher(Some(publisher as Arc<dyn AlarmPublisher>), None);
 
     engine.evaluate(&make_point("t1", 101.0));
 
@@ -117,6 +121,33 @@ async fn alarm_event_published_through_port() {
         serde_json::from_slice(&got[0].1).expect("报警载荷必须是合法 JSON");
     assert_eq!(payload["event"], "trigger");
     assert_eq!(payload["point_id"], "t1");
+}
+
+/// 热重载回归：共享状态更新点位阈值/发布端口/topic 后，正在运行的引擎立即生效。
+#[tokio::test]
+async fn runtime_state_updates_points_publisher_and_topic() {
+    let (publisher, received) = FakeAlarmPublisher::new();
+    let shared = Arc::new(AlarmRuntimeState::new(Vec::new(), None, "old/topic"));
+    let engine = AlarmEngine::new_with_state(shared.clone(), None);
+    // 初始无点位阈值：101 不应触发报警
+    engine.evaluate(&make_point("t1", 101.0));
+    assert!(engine.alarm_state.lock().get("t1").is_none());
+
+    shared.update_points(vec![make_config("t1", Some(100.0), None)]);
+    shared.update_publisher(
+        Some(publisher as Arc<dyn AlarmPublisher>),
+        Some("new/topic"),
+    );
+    engine.evaluate(&make_point("t1", 101.0));
+
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while received.lock().unwrap().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "报警应发往新发布器");
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    let got = received.lock().unwrap().clone();
+    assert_eq!(got[0].0, "new/topic/alarm");
+    assert_eq!(engine.alarm_state.lock().get("t1"), Some(&AlarmType::High));
 }
 
 // ===== r73-SD1：报警引擎纳入优雅停机 =====

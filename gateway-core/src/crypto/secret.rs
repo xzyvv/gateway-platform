@@ -96,10 +96,12 @@ pub fn encrypt(plaintext: &str) -> String {
 ///
 /// C-1 修复：key / cipher / plain 三块缓冲区全部 `Zeroizing` 包装。
 ///
-/// Bug P0-CR1 (fix) 兼容性：旧密文用「无 purpose」key 派生（P0-CR1 之前），新密文用
-/// KDF_PURPOSE_CONFIG 派生。decrypt 先用新 key 试，失败回退到 legacy 入口（无 purpose）。
-/// legacy 入口与 CR-1 前完全等价 → 旧密文仍可解；新 key 使用独立 purpose 派生，
-/// 不再与其他用途共享密钥，跨域攻击阻断效果不变。
+/// 密钥选择策略（修复「旧密文被新 purpose 密钥解成合法 UTF-8 乱码，阻止 legacy 回退」）：
+/// - 带 `ENC2` 魔数的新格式：只允许 `KDF_PURPOSE_CONFIG` 派生密钥，失败直接 `None`；
+///   不回退 legacy key，也不接受错误指纹/错误密钥解出的随机字节。
+/// - 无魔数旧格式：先试 legacy key（无 purpose）——历史密文由它加密，必须可靠解出；
+///   仅当 legacy 结果不是合法明文时，再试无魔数的新 purpose 密文（CR-1 到 Bug 174 之间
+///   的过渡格式）。这样新密钥不会把旧密文解成乱码后阻断 legacy 回退。
 pub fn decrypt(input: &str) -> Option<String> {
     if !is_encrypted(input) {
         return None;
@@ -108,25 +110,15 @@ pub fn decrypt(input: &str) -> Option<String> {
     let raw = Zeroizing::new(b64_decode(b64)?);
     // Bug 174: 新格式（MAGIC + nonce + ciphertext）用随机 nonce 派生密钥流；
     // 历史格式（无 MAGIC）沿用裸 XOR 固定密钥流，保持对已落盘旧密文的兼容。
-    let try_decrypt = |cipher_text: &[u8], nonce: Option<&[u8]>| -> Option<String> {
-        // 第一轮：用新 key（KDF_PURPOSE_CONFIG）
-        if let Some(plain_bytes) = try_decrypt_with_purpose(cipher_text, nonce, KDF_PURPOSE_CONFIG)
-        {
-            return Some(plain_bytes);
-        }
-        // 第二轮：fallback 到 legacy key（无 purpose，与 CR-1 前完全等价）—— 兼容
-        // 升级部署中已落盘的旧密文。KDF 派生 1ms 内完成，重试几乎无开销。
-        try_decrypt_with_purpose(cipher_text, nonce, b"")
-    };
     if raw.len() >= NONCE_MAGIC.len() + NONCE_LEN && raw.starts_with(NONCE_MAGIC) {
         let nonce = &raw[NONCE_MAGIC.len()..NONCE_MAGIC.len() + NONCE_LEN];
         let cipher_text = &raw[NONCE_MAGIC.len() + NONCE_LEN..];
-        let result = try_decrypt(cipher_text, Some(nonce))?;
-        Some(result)
-    } else {
-        let result = try_decrypt(raw.as_slice(), None)?;
-        Some(result)
+        // 新格式只认 KDF_PURPOSE_CONFIG，失败直接 None（不回退 legacy）。
+        return try_decrypt_with_purpose(cipher_text, Some(nonce), KDF_PURPOSE_CONFIG);
     }
+    // 无魔数旧格式：legacy 优先，失败才尝试无魔数的新 purpose 密文。
+    try_decrypt_with_purpose(raw.as_slice(), None, b"")
+        .or_else(|| try_decrypt_with_purpose(raw.as_slice(), None, KDF_PURPOSE_CONFIG))
 }
 
 /// 扫描配置中的敏感字段，若已加密则就地解密为明文。
@@ -429,8 +421,8 @@ fn derive_machine_key_with_purpose(purpose: &[u8]) -> Result<[u8; 32], String> {
 }
 
 /// Bug P0-CR1 (fix) 配套：用指定 purpose 派生的 key 尝试解密，返回 Some(plain) 表示
-/// 解出 UTF-8 有效字符串，None 表示失败（key 不匹配或 UTF-8 无效）。try_encrypt / decrypt
-/// 共用此函数，encrypt 时只传目的 purpose，decrypt 时按"新 purpose → 旧 purpose"回退。
+/// 解出「合法明文」，None 表示失败（key 不匹配 / UTF-8 无效 / 疑似随机字节）。
+/// decrypt 按格式选择 purpose；校验逻辑见 [`plausible_plaintext`]。
 fn try_decrypt_with_purpose(
     cipher_text: &[u8],
     nonce: Option<&[u8]>,
@@ -442,10 +434,27 @@ fn try_decrypt_with_purpose(
         None => xor_stream(cipher_text, key.as_slice()),
     };
     let mut plain = Zeroizing::new(plain_vec);
-    let result = String::from_utf8(plain.as_slice().to_vec()).ok();
+    let result = plausible_plaintext(plain.as_slice());
     key.as_mut_slice().zeroize();
     plain.as_mut_slice().zeroize();
     result
+}
+
+/// 校验解密结果是否「像合法明文」而不是错误密钥产生的随机字节。
+///
+/// XOR 流没有认证标签：错误密钥会解出均匀随机字节，而随机字节偶尔也能凑成
+/// 合法 UTF-8（短明文概率不低）。仅做 `from_utf8` 会把乱码当作解密成功，
+/// 既可能阻断 legacy 回退，也会让错误指纹/错误密钥返回乱码。
+/// 配置敏感字段（token / 口令 / 用户名 / HTTP 头值）不会包含除常见空白外的
+/// 控制字符，这里在 UTF-8 校验之外拒绝 C0/C1/DEL 控制字符以过滤随机字节。
+fn plausible_plaintext(plain: &[u8]) -> Option<String> {
+    let s = std::str::from_utf8(plain).ok()?;
+    if s.chars()
+        .any(|c| c.is_control() && !matches!(c, '\t' | '\n' | '\r'))
+    {
+        return None;
+    }
+    Some(s.to_string())
 }
 
 /// 配置加密用的机器绑定密钥（config.json 中的 api_token / mqtt.password 等）。

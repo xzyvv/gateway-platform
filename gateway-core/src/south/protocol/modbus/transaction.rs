@@ -179,6 +179,9 @@ pub struct TransactionPool {
     /// 配合 [`TransactionPool::acquire_slot`] 的短等待退避：池满时先等一个槽位，
     /// 而不是立刻返回 Busy 让调用方整笔失败。
     slot_freed: Arc<Notify>,
+    /// reader 退出/连接断开后置位：后续 submit 立即返回 Disconnected，
+    /// 由 tcp_task 清空 pool_slot 触发重连，避免旧 pool 永久滞留。
+    closed: AtomicBool,
 }
 
 // 控制事务保留槽位的公式统一放在 `south::bus::reserved_control_slots`：
@@ -199,6 +202,7 @@ impl TransactionPool {
             reader_handle: parking_lot::Mutex::new(None),
             shutdown: Arc::new(Notify::new()),
             slot_freed: Arc::new(Notify::new()),
+            closed: AtomicBool::new(false),
         })
     }
 
@@ -217,6 +221,7 @@ impl TransactionPool {
             reader_handle: parking_lot::Mutex::new(None),
             shutdown: shutdown.clone(),
             slot_freed: Arc::new(Notify::new()),
+            closed: AtomicBool::new(false),
         });
 
         // 启动 reader loop：读到响应按 tx_id 路由，断开则 abort_all
@@ -273,6 +278,9 @@ impl TransactionPool {
         control: bool,
         frame_sent: Option<&AtomicBool>,
     ) -> Result<Vec<u8>, TransactionError> {
+        if self.is_closed() {
+            return Err(TransactionError::Disconnected);
+        }
         let writer = self
             .writer
             .as_ref()
@@ -417,6 +425,9 @@ impl TransactionPool {
             tokio::pin!(notified);
             {
                 let mut active = self.active.lock().await;
+                if self.is_closed() {
+                    return Err(TransactionError::Disconnected);
+                }
                 if active.len() < limit {
                     let tx_id = self.next_tx_id(); // 跳过 0
                     let (reply_tx, reply_rx) = oneshot::channel();
@@ -478,7 +489,9 @@ impl TransactionPool {
     }
 
     /// 把错误广播给所有 waiter（连接断开时调用），返回被作废的事务数。
+    /// 同时标记 pool 已关闭，阻止后续 submit 继续写入已失效连接。
     pub async fn abort_all(&self) -> usize {
+        self.closed.store(true, Ordering::SeqCst);
         let mut active = self.active.lock().await;
         let waiters: Vec<_> = active.drain().collect();
         drop(active);
@@ -497,8 +510,18 @@ impl TransactionPool {
         self.active.lock().await.len()
     }
 
+    /// reader 已退出/连接已失效：后续 submit 立即失败，tcp_task 据此重建 pool。
+    pub(crate) fn is_closed(&self) -> bool {
+        self.closed.load(Ordering::SeqCst)
+    }
+
+    pub(crate) fn mark_closed(&self) {
+        self.closed.store(true, Ordering::SeqCst);
+    }
+
     /// 停止 reader loop（abort handle + notify）。
     pub fn shutdown(&self) {
+        self.mark_closed();
         if let Some(h) = self.reader_handle.lock().take() {
             h.abort();
         }
@@ -521,6 +544,42 @@ fn request_modbus_deadline(user_deadline: Duration) -> Duration {
 mod cancel_tests {
     use super::*;
     use tokio::net::TcpListener;
+
+    /// reader 退出（对端 EOF）后 pool 必须标记 closed，后续 submit 立即返回 Disconnected，
+    /// 让 tcp_task 清空 pool_slot 并重连，而不是向无人读取的旧连接继续提交直至超时。
+    #[tokio::test]
+    async fn reader_exit_marks_pool_closed_and_submit_returns_disconnected() {
+        let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let server = tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.expect("accept");
+            drop(stream); // 立即关闭，触发客户端 reader EOF
+        });
+        let stream = TcpStream::connect(addr).await.expect("connect");
+        let pool = TransactionPool::with_stream(1, stream);
+        for _ in 0..100 {
+            if pool.is_closed() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert!(pool.is_closed(), "reader EOF 后 pool 必须标记 closed");
+        let req = ModbusRequest {
+            slave_id: 1,
+            function_code: 3,
+            pdu: vec![0, 0, 0, 1],
+            deadline: Duration::from_secs(5),
+        };
+        let res = tokio::time::timeout(Duration::from_millis(500), pool.submit(req))
+            .await
+            .expect("submit 不得挂起")
+            .expect_err("closed pool 的 submit 必须失败");
+        assert!(
+            matches!(res, TransactionError::Disconnected),
+            "closed pool 应返回 Disconnected，实际: {res:?}"
+        );
+        server.await.expect("server join");
+    }
 
     /// 调度组超时会 drop 掉整个批量读取 future；被取消的 submit 必须回收 waiter 与槽位，
     /// 否则 active 表永久占满、TCP 总线后续事务恒 Busy。

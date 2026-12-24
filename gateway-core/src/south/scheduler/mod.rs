@@ -347,37 +347,63 @@ impl Scheduler {
 
     /// 停止所有任务
     ///
-    /// 通知所有 task 退出，等待 task 真正退出（最长 5 秒）。
+    /// 通知所有 task 退出，**并发**等待全部句柄并共享同一个 3s 超时预算
+    /// （总耗时不超过 3s，而非 3s×N）；预算耗尽后 abort 仍未退出的 task 并记录。
     /// 允许 start() 之后再次 start()（用于热重载）。
     pub async fn stop(&self) {
+        self.stop_with_timeout(Duration::from_secs(3)).await;
+    }
+
+    /// 带显式等待预算的停止实现（测试可注入较短预算验证并发共享语义）。
+    async fn stop_with_timeout(&self, shutdown_timeout: Duration) {
         if !self.running.swap(false, Ordering::SeqCst) {
             return; // 已经停止
         }
         // 通过 watch 通知所有 task 退出（每次 start 可重复 set）
         let _ = self.shutdown_tx.send(true);
-        let handles: Vec<_> = std::mem::take(&mut *self.handles.lock())
-            .into_values()
-            .collect();
+        let handles: Vec<(String, tokio::task::JoinHandle<()>)> =
+            std::mem::take(&mut *self.handles.lock())
+                .into_iter()
+                .collect();
         // 修复(审查#B1)：全局 shutdown 信号已覆盖所有 task 的退出，此处只需清空
         // 每组停止信号发送端，避免与已取走的句柄表漂移（残留的 sender 会随 drop
         // 一并释放，对应 Receiver 侧表现为 changed() 返回 Err，同样触发退出）。
         self.group_stops.lock().clear();
-        // 优雅停止：先给 task 时间处理完当前采集循环再退出，
-        // 超时（3s）仍未退出的 task 才强制 abort，避免丢失在途数据。
-        let shutdown_timeout = Duration::from_secs(3);
-        for mut h in handles {
-            let join_result = tokio::time::timeout(shutdown_timeout, &mut h).await;
-            match join_result {
-                Ok(Ok(())) => {} // task 正常退出
-                Ok(Err(e)) => tracing::warn!("scheduler task panicked: {}", e),
+        // 优雅停止：所有 task 共享同一个绝对截止时刻并发等待（join_all），
+        // 总耗时不超过 shutdown_timeout；超时仍未退出的 task 才强制 abort。
+        // 旧实现逐句柄串行 `timeout(3s, &mut h)`，N 个挂起任务会耗尽 3s×N，
+        // 把外层 80s 优雅停机预算吃光，导致后续刷盘 / drain / MQTT 停机被 drop。
+        let deadline = tokio::time::Instant::now() + shutdown_timeout;
+        let joins = handles.into_iter().map(|(key, mut h)| async move {
+            match tokio::time::timeout_at(deadline, &mut h).await {
+                Ok(Ok(())) => None, // task 正常退出
+                Ok(Err(e)) => {
+                    tracing::warn!("scheduler task {} panicked: {}", key, e);
+                    None
+                }
                 Err(_) => {
                     tracing::warn!(
-                        "scheduler task did not exit within {:?}, aborting",
+                        "scheduler task {} did not exit within {:?}, aborting",
+                        key,
                         shutdown_timeout
                     );
                     h.abort();
+                    Some(key)
                 }
             }
+        });
+        let aborted: Vec<String> = futures::future::join_all(joins)
+            .await
+            .into_iter()
+            .flatten()
+            .collect();
+        if !aborted.is_empty() {
+            tracing::warn!(
+                "scheduler stop: {} task(s) still running after {:?} budget, aborted: {:?}",
+                aborted.len(),
+                shutdown_timeout,
+                aborted
+            );
         }
     }
 

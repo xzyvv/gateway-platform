@@ -556,6 +556,65 @@ async fn ua_e2_bad_point_does_not_trip_session_teardown() {
     }
 }
 
+/// 调度路径回归：`read_batch_with_slots` 成功完成批量读后必须保留共享槽结果，
+/// 不能像旧实现那样在末尾把槽全部 `take()` 抽空导致调度层全判 Timeout。
+#[cfg(feature = "opcua-server")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn read_batch_with_slots_keeps_results_in_shared_slots() {
+    let listener = TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定本地端口");
+    let port = listener.local_addr().expect("取本地端口").port();
+    let endpoint = format!("opc.tcp://127.0.0.1:{port}/");
+    let (server, _handle) = ServerBuilder::new_anonymous("gw-opcua-slots-test")
+        .application_uri("urn:gateway:opcua-slots-test-server")
+        .create_sample_keypair(true)
+        .trust_client_certs(true)
+        .discovery_urls(vec![endpoint.clone()])
+        .diagnostics_enabled(true)
+        .build()
+        .expect("构建测试服务端");
+    tokio::spawn(server.run_with(listener));
+
+    let collector = OpcUaCollector::new(endpoint, "bus_opcua_slots".into());
+    tokio::time::timeout(Duration::from_secs(10), collector.connect())
+        .await
+        .expect("connect 超时")
+        .expect("真实建链必须成功");
+
+    let point: PointConfig = serde_json::from_value(serde_json::json!({
+        "id": "ua_slot_point",
+        "bus": "bus_opcua_slots",
+        "protocol": "opcua",
+        "address": "ns=2;i=999999",
+        "interval": 1
+    }))
+    .expect("构造点位配置");
+    let slots: crate::south::protocol::ResultSlots = Arc::new(std::sync::Mutex::new(vec![None]));
+
+    Collector::read_batch_with_slots(&collector, &[point], slots.clone()).await;
+
+    let guard = slots.lock().unwrap_or_else(|e| e.into_inner());
+    assert!(
+        guard[0].is_some(),
+        "with_slots 必须保留逐点结果（即使点位取不到值也应为 Some(Err)）"
+    );
+}
+
+/// 惰性建链失败时 `read_batch` 直接路径应返回与输入等长的逐点错误（而非空 Vec）。
+#[tokio::test]
+async fn read_batch_connect_failure_returns_per_point_errors() {
+    let collector = OpcUaCollector::new("not-a-valid-endpoint".into(), "bus_opcua_bad".into());
+    let points: Vec<PointConfig> = serde_json::from_value(serde_json::json!([
+        {"id":"p1","bus":"b","protocol":"opcua","address":"ns=2;i=1","interval":1},
+        {"id":"p2","bus":"b","protocol":"opcua","address":"ns=2;i=2","interval":1}
+    ]))
+    .expect("points");
+    let out = Collector::read_batch(&collector, &points).await;
+    assert_eq!(out.len(), points.len(), "失败也必须与输入点位一一对应");
+    assert!(out.iter().all(|r| r.is_err()));
+}
+
 /// 连续失败触发延迟拆会话前，若已有 read 成功清零失败计数，不得误拆刚恢复的会话。
 #[tokio::test]
 async fn recovered_read_before_background_teardown_does_not_disconnect() {

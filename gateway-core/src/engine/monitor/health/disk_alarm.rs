@@ -204,10 +204,8 @@ pub fn disk_alarm_event(
 ///
 /// 无 `AlarmPublisher`（未配置 MQTT）时仍可正常判定档位，只是不外呼。
 pub struct DiskAlarmNotifier {
-    /// 报警上报端口（`None` = 未配置上报通道）。
-    publisher: Option<Arc<dyn AlarmPublisher>>,
-    /// 上报 topic（已含 `/system/alarm` 后缀）。
-    topic: String,
+    /// 与 AlarmEngine 共享的可热更新状态（点位无关，仅使用发布端口与 topic 前缀）
+    shared: Arc<crate::engine::alarm::AlarmRuntimeState>,
 }
 
 impl DiskAlarmNotifier {
@@ -217,14 +215,22 @@ impl DiskAlarmNotifier {
     /// - `mqtt_topic`: 数据 topic 前缀，上报到 `<mqtt_topic>/system/alarm`。
     pub fn new(publisher: Option<Arc<dyn AlarmPublisher>>, mqtt_topic: &str) -> Self {
         Self {
-            publisher,
-            topic: format!("{}/system/alarm", mqtt_topic),
+            shared: Arc::new(crate::engine::alarm::AlarmRuntimeState::new(
+                Vec::new(),
+                publisher,
+                mqtt_topic,
+            )),
         }
     }
 
+    /// 使用与 AlarmEngine 共享的热更新状态创建外呼器。
+    pub fn new_with_state(shared: Arc<crate::engine::alarm::AlarmRuntimeState>) -> Self {
+        Self { shared }
+    }
+
     /// 上报 topic（供测试与诊断查看）。
-    pub fn topic(&self) -> &str {
-        &self.topic
+    pub fn topic(&self) -> String {
+        format!("{}/system/alarm", self.shared.topic())
     }
 
     /// 主动外呼一条已构造好的告警事件。
@@ -232,7 +238,7 @@ impl DiskAlarmNotifier {
     /// 走独立监管任务（`spawn_catch_unwind`）：MQTT 未连接 / 断路器打开时
     /// 发布会被直接丢弃（告警允许偶尔丢失），但**不能**因此拖住磁盘监控循环。
     pub fn publish(&self, event: &DiskAlarmEvent) {
-        let Some(publisher) = self.publisher.clone() else {
+        let Some(publisher) = self.shared.publisher() else {
             return;
         };
         let payload = match serde_json::to_vec(event) {
@@ -242,7 +248,7 @@ impl DiskAlarmNotifier {
                 return;
             }
         };
-        let topic = self.topic.clone();
+        let topic = self.topic();
         crate::engine::supervision::spawn_catch_unwind("disk_alarm_publish", async move {
             publisher.publish_alarm(&topic, payload).await;
         });

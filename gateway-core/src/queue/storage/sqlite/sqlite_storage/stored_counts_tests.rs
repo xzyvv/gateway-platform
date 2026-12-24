@@ -5,7 +5,7 @@
 //!    两段相加；旧段的原始行仍在表里（聚合不删原始行），**不得**与聚合桶重复计；
 //! 2. 窗口边界外（早于 start / 晚于 end）的行不计入。
 
-use super::super::history::AGG_HORIZON_MS;
+use super::super::history::{aggregate_minute_windows, aligned_horizon, AGG_HORIZON_MS};
 use super::SqliteStorage;
 use crate::engine::metrics::Metrics;
 use crate::engine::model::DataPoint;
@@ -88,5 +88,73 @@ fn excludes_rows_outside_window() {
         counts.get("p1"),
         Some(&2),
         "只统计闭区间 [start, end] 内的行"
+    );
+}
+
+/// 回归：24h 边界未整分钟对齐时，切分点必须钳制到对齐分钟边界的聚合覆盖上界。
+///
+/// 若聚合表里存在旧版写入的残缺边界桶（window_start = aligned_horizon），
+/// 旧实现用 `watermark + 1 分钟` 作切分点会越过 24h 边界，`[horizon, split)`
+/// 的原始行既不在聚合桶里也不被原始段统计（漏计）。修复后残缺边界桶交给
+/// 原始段，旧完整桶仍按 `sample_count` 统计，二者不重不漏。
+#[test]
+fn boundary_split_is_clamped_to_aligned_aggregation_coverage() {
+    let (_dir, storage) = make_storage();
+    let now = 1_700_000_000_000i64;
+    let horizon = now - AGG_HORIZON_MS;
+    let aligned = aligned_horizon(horizon);
+    assert_ne!(aligned, horizon, "用例前提：horizon 必须未整分钟对齐");
+    let start = now - 2 * AGG_HORIZON_MS;
+
+    // 旧版写入的残缺边界桶：window_start 恰为 aligned_horizon
+    insert_agg(&storage, "p1", aligned, 1);
+    // 更早的完整聚合桶：2 条样本
+    insert_agg(&storage, "p1", aligned - 60_000, 2);
+    // 原始行：更早完整桶的原始行（不得与聚合桶重复计）
+    insert_raw(&storage, "p1", aligned - 30_000);
+    // 边界残缺桶内的原始行：一条在 horizon 前、一条在 horizon 后
+    insert_raw(&storage, "p1", aligned + 5_000);
+    insert_raw(&storage, "p1", aligned + 30_000);
+    // 边界之后的原始行（下一分钟桶）
+    insert_raw(&storage, "p1", aligned + 90_000);
+
+    let counts = storage.stored_counts(start, now).unwrap();
+    assert_eq!(
+        counts.get("p1"),
+        Some(&5),
+        "完整旧桶 2 样本 + 边界及之后 3 条原始行；残缺边界桶不得造成漏计或重复"
+    );
+}
+
+/// 端到端：未对齐的 horizon 下执行分钟聚合后，stored_counts 与聚合覆盖范围一致。
+#[test]
+fn stored_counts_matches_complete_bucket_coverage_after_aggregation() {
+    let (_dir, storage) = make_storage();
+    let now = 1_700_000_000_000i64;
+    let horizon = now - AGG_HORIZON_MS;
+    let aligned = aligned_horizon(horizon);
+    assert_ne!(aligned, horizon, "用例前提：horizon 必须未整分钟对齐");
+    let start = now - 2 * AGG_HORIZON_MS;
+
+    // 完整旧桶 1 条 + 残缺边界桶 2 条 + 边界之后 1 条
+    insert_raw(&storage, "p1", aligned - 30_000);
+    insert_raw(&storage, "p1", aligned + 5_000);
+    insert_raw(&storage, "p1", aligned + 30_000);
+    insert_raw(&storage, "p1", aligned + 90_000);
+
+    {
+        let guard = storage.conn.lock();
+        assert_eq!(
+            aggregate_minute_windows(&guard, now).unwrap(),
+            1,
+            "只有完整旧桶写入聚合表"
+        );
+    }
+
+    let counts = storage.stored_counts(start, now).unwrap();
+    assert_eq!(
+        counts.get("p1"),
+        Some(&4),
+        "聚合桶 1 样本 + 原始段 3 条，必须恰好等于窗口内全部原始行数"
     );
 }

@@ -22,7 +22,7 @@ pub(crate) fn start_alarm_engine(
     chain: &CollectionChain,
     north: &NorthProcessing,
     config: &gateway_core::config::GatewayConfig,
-    mqtt_topic: &str,
+    alarm_state: Arc<gateway_core::engine::alarm::AlarmRuntimeState>,
     metrics: Arc<Metrics>,
 ) -> (
     Option<Arc<gateway_core::engine::alarm::AlarmEngine>>,
@@ -36,32 +36,21 @@ pub(crate) fn start_alarm_engine(
         config,
     );
     gateway_core::engine::alarm_rules::set_compiled_rules(compiled);
-    let alarm_points: Vec<_> = chain
+    let alarm_count = chain
         .expanded_points
         .iter()
         .filter(|p| p.alarm_high.is_some() || p.alarm_low.is_some())
-        .cloned()
-        .collect();
-    let alarm_count = alarm_points.len();
+        .count();
     let rule_count = config.alarm_rules.len();
     // 即使当前没有点级阈值/规则也启动引擎：配置通过 API 热更后新增的规则需要引擎已在
     // 消费 RealtimeBus 才能立即生效（避免「保存成功但规则不评估」）。
     let _ = (alarm_count, rule_count);
     {
         // 依赖倒置：报警引擎只认 `AlarmPublisher` 契约，MQTT 是它当前的实现方。
-        // 这里是唯一的"实现 → 契约"装配点，引擎侧不感知 MQTT。
-        let alarm_publisher: Option<
-            std::sync::Arc<dyn gateway_core::engine::ports::AlarmPublisher>,
-        > = north
-            .mqtt
-            .clone()
-            .map(|m| m as std::sync::Arc<dyn gateway_core::engine::ports::AlarmPublisher>);
-        let alarm_engine = std::sync::Arc::new(AlarmEngine::new(
-            alarm_points,
-            alarm_publisher,
-            mqtt_topic.to_string(),
-            Some(metrics),
-        ));
+        // 引擎通过共享 alarm_state 读取最新阈值/发布端口/topic，由 GatewayRuntime
+        // 在配置热重载时同步更新。
+        let alarm_engine =
+            std::sync::Arc::new(AlarmEngine::new_with_state(alarm_state, Some(metrics)));
         let bus = north.realtime_bus.clone();
         let engine_for_run = alarm_engine.clone();
         let handle = spawn_supervised("alarm_engine", move || {

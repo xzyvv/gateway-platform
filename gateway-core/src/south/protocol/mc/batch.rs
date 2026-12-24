@@ -34,6 +34,18 @@ impl McCollector {
         points: &[PointConfig],
         slots: ResultSlots,
     ) -> Vec<CollectorResult<DataPoint>> {
+        self.read_batch_points_with_slots_inner(points, slots, true)
+            .await
+    }
+
+    /// `consume_slots=true` 供 `read_batch` 直接收集返回值；`false` 供 `read_batch_with_slots`
+    /// 保留共享槽中的逐点结果（调度层在组超时后仍从槽取回已完成点位）。
+    pub(super) async fn read_batch_points_with_slots_inner(
+        &self,
+        points: &[PointConfig],
+        slots: ResultSlots,
+        consume_slots: bool,
+    ) -> Vec<CollectorResult<DataPoint>> {
         let n = points.len();
         if n == 0 {
             return Vec::new();
@@ -142,18 +154,21 @@ impl McCollector {
                         set(it.idx, Err(CollectorError::IoError(msg.clone())));
                     }
                 }
-                // 从槽取回逐点同因错误：with_slots 路径靠槽交付，read_batch 路径靠返回值。
-                let mut guard = slots.lock().unwrap_or_else(|e| e.into_inner());
-                return guard
-                    .iter_mut()
-                    .map(|s| {
-                        s.take().unwrap_or_else(|| {
-                            Err(CollectorError::InvalidFrame(
-                                "mc batch internal: point not processed".into(),
-                            ))
+                // with_slots 路径保留槽中逐点错误；read_batch 路径由返回值带回。
+                if consume_slots {
+                    let mut guard = slots.lock().unwrap_or_else(|e| e.into_inner());
+                    return guard
+                        .iter_mut()
+                        .map(|s| {
+                            s.take().unwrap_or_else(|| {
+                                Err(CollectorError::InvalidFrame(
+                                    "mc batch internal: point not processed".into(),
+                                ))
+                            })
                         })
-                    })
-                    .collect();
+                        .collect();
+                }
+                return Vec::new();
             }
         }
 
@@ -202,6 +217,10 @@ impl McCollector {
             }
         }
 
+        if !consume_slots {
+            // with_slots 路径：结果必须保留在共享槽中，不能被 take 抽空。
+            return Vec::new();
+        }
         let mut guard = slots.lock().unwrap_or_else(|e| e.into_inner());
         guard
             .iter_mut()
