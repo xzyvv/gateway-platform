@@ -159,6 +159,61 @@ fn login_attempts_have_dedicated_stricter_bucket() {
 }
 
 #[test]
+fn rejected_auth_attempt_does_not_consume_write_tokens() {
+    let mut policy = small_policy();
+    policy.api.capacity = 10.0;
+    policy.write.capacity = 3.0;
+    policy.auth.capacity = 2.0;
+    let limiter = RateLimiter::with_policy(policy);
+    let m = Method::POST;
+    assert!(limiter.check(ip(1), &m, "/api/auth/login", 1_000).is_ok());
+    assert!(limiter.check(ip(1), &m, "/api/auth/login", 1_000).is_ok());
+    // 第 3 次登录被 auth 桶拒绝：不应扣减 write 令牌
+    assert!(limiter.check(ip(1), &m, "/api/auth/login", 1_000).is_err());
+    assert!(
+        limiter.check(ip(1), &m, "/api/config", 1_000).is_ok(),
+        "被拒登录不得消耗写桶令牌"
+    );
+    // 写桶的最后一个令牌已被上一条合法写请求用完
+    assert!(limiter.check(ip(1), &m, "/api/config", 1_000).is_err());
+}
+
+#[test]
+fn rejected_api_request_does_not_consume_write_tokens() {
+    let mut policy = small_policy();
+    policy.api.capacity = 2.0;
+    policy.api.refill_per_sec = 10.0;
+    policy.write.capacity = 1.0;
+    policy.write.refill_per_sec = 0.001;
+    let limiter = RateLimiter::with_policy(policy);
+    let get = Method::GET;
+    assert!(limiter.check(ip(1), &get, "/api/status", 1_000).is_ok());
+    assert!(limiter.check(ip(1), &get, "/api/status", 1_000).is_ok());
+    // 通用桶已耗尽：该写请求失败，但不得消耗 write 桶令牌
+    assert!(limiter
+        .check(ip(1), &Method::POST, "/api/config", 1_000)
+        .is_err());
+    // 100ms 后 api 桶补 1 个令牌；若上一步白扣了 write 令牌，这里会失败
+    assert!(limiter
+        .check(ip(1), &Method::POST, "/api/config", 1_100)
+        .is_ok());
+}
+
+#[test]
+fn reject_log_throttle_only_advances_when_logging() {
+    let slot = std::sync::atomic::AtomicU64::new(0);
+    // 首次拒绝（含单调时钟初始为 0 的场景）必须打印一次
+    assert!(should_log_reject_at(&slot, 0));
+    // 持续高频拒绝：未打印的请求不得刷新节流时间戳
+    for t in [100, 500, 999, 1_000] {
+        assert!(!should_log_reject_at(&slot, t), "t={t} 不应重复打印");
+    }
+    // 距首次打印满 1s 后恢复打印
+    assert!(should_log_reject_at(&slot, 1_001));
+    assert!(!should_log_reject_at(&slot, 1_500));
+}
+
+#[test]
 fn missing_connect_info_is_still_limited() {
     let limiter = RateLimiter::with_policy(small_policy());
     let m = Method::GET;
@@ -179,10 +234,44 @@ fn bucket_map_is_bounded_under_many_sources() {
             .check(key, &m, "/api/status", 1_000 + i as u64)
             .is_ok());
     }
-    let len = limiter.clients.lock().len();
+    let len = limiter.state.lock().clients.len();
     assert!(len <= MAX_TRACKED_CLIENTS, "桶表必须保持有界，实际 {}", len);
     // 新来源仍能正常获得配额
-    assert!(limiter.check(ip(250), &m, "/api/status", 2_000).is_ok());
+    let new_key = Some(IpAddr::V4(Ipv4Addr::new(10, 255, 255, 254)));
+    assert!(limiter.check(new_key, &m, "/api/status", 10_000).is_ok());
+    let state = limiter.state.lock();
+    assert_eq!(state.clients.len(), MAX_TRACKED_CLIENTS);
+    assert_eq!(state.lru.len(), state.clients.len());
+}
+
+#[test]
+fn eviction_removes_least_recently_seen_source() {
+    let limiter = RateLimiter::with_policy(small_policy());
+    let m = Method::GET;
+    for i in 0..MAX_TRACKED_CLIENTS {
+        let key = Some(IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + i as u32)));
+        assert!(limiter
+            .check(key, &m, "/api/status", 1_000 + i as u64)
+            .is_ok());
+    }
+    let touched = Some(IpAddr::V4(Ipv4Addr::from(0x0a00_0000u32)));
+    let stale_oldest = Some(IpAddr::V4(Ipv4Addr::from(0x0a00_0001u32)));
+    // 刷新最早插入的来源，使其不再是最久未访问
+    assert!(limiter.check(touched, &m, "/api/status", 10_000).is_ok());
+    let new_key = Some(IpAddr::V4(Ipv4Addr::new(10, 255, 255, 255)));
+    assert!(limiter.check(new_key, &m, "/api/status", 10_001).is_ok());
+    let state = limiter.state.lock();
+    assert_eq!(state.clients.len(), MAX_TRACKED_CLIENTS);
+    assert!(
+        state.clients.contains_key(&touched),
+        "最近访问的来源不应被淘汰"
+    );
+    assert!(state.clients.contains_key(&new_key));
+    assert!(
+        !state.clients.contains_key(&stale_oldest),
+        "应淘汰最久未访问的来源"
+    );
+    assert_eq!(state.lru.len(), state.clients.len());
 }
 
 #[test]

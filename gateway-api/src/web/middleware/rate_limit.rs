@@ -12,14 +12,17 @@
 //!
 //! 加固点：
 //! - 仅内存计数，不写 SQLite、不做任何磁盘 IO，不会因磁盘慢/库锁反噬请求路径；
-//! - 桶表有界（最多 4096 个来源），满时先清空闲来源再淘汰最旧条目，防内存耗尽；
+//! - 一次请求命中的所有桶先以副本试算，全部通过才提交扣减，被拒绝请求不消耗任何层令牌；
+//! - 桶表有界（最多 4096 个来源），按最近访问时间以 O(log n) 淘汰最久未访问来源，防内存耗尽；
+//! - 计时使用进程启动起的单调毫秒时钟，不受 NTP/人工调整系统时间影响；
 //! - 无 `ConnectInfo` 的调用方归入 `None` 桶，不放开限制；
 //! - 429 响应带 `Retry-After`（按令牌补齐所需秒数向上取整）与稳定业务码 4290，
-//!   且日志按秒降频，避免被刷接口时反过来刷爆运行日志。
+//!   且日志按秒降频（只在真正打印时推进节流时间），避免被刷接口时反过来刷爆运行日志。
 //!
 //! 说明：登录失败锁定（按用户名 / IP / 全局失败窗口）在 `api/auth` 中独立维护，
 //! 与本中间件叠加生效。
 
+use std::collections::{BTreeSet, HashMap};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
@@ -32,10 +35,8 @@ use axum::{
 use crate::web::error_codes::RATE_LIMITED;
 use crate::web::types::AppState;
 
-/// 单个来源同时跟踪的桶表上限；超出后清理空闲/最旧来源，防止大量伪造来源撑爆内存。
+/// 单个来源同时跟踪的桶表上限；超出后按最近访问时间淘汰最久未访问来源，防止大量来源撑爆内存。
 const MAX_TRACKED_CLIENTS: usize = 4096;
-/// 来源空闲超过该时长即可在容量压力下被清理。
-const CLIENT_IDLE_TTL_MS: u64 = 5 * 60 * 1000;
 /// 拒绝告警日志的最小间隔，避免攻击流量把运行日志刷爆。
 const REJECT_LOG_INTERVAL_MS: u64 = 1000;
 
@@ -114,7 +115,7 @@ impl Bucket {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 struct ClientBuckets {
     api: Bucket,
     write: Bucket,
@@ -135,10 +136,17 @@ impl ClientBuckets {
     }
 }
 
+/// 来源桶表 + 按 `(last_seen_ms, key)` 排序的访问时间索引（LRU 淘汰 O(log n)）。
+#[derive(Default)]
+struct LimiterState {
+    clients: HashMap<Option<IpAddr>, ClientBuckets>,
+    lru: BTreeSet<(u64, Option<IpAddr>)>,
+}
+
 /// 被动限流状态容器：每实例独立（挂在 `AppState`），避免多 Router / 测试串扰。
 pub struct RateLimiter {
     policy: PassiveRatePolicy,
-    clients: parking_lot::Mutex<std::collections::HashMap<Option<IpAddr>, ClientBuckets>>,
+    state: parking_lot::Mutex<LimiterState>,
     dropped_total: AtomicU64,
 }
 
@@ -161,7 +169,7 @@ impl RateLimiter {
     fn with_policy(policy: PassiveRatePolicy) -> Self {
         Self {
             policy,
-            clients: parking_lot::Mutex::new(std::collections::HashMap::new()),
+            state: parking_lot::Mutex::new(LimiterState::default()),
             dropped_total: AtomicU64::new(0),
         }
     }
@@ -172,6 +180,9 @@ impl RateLimiter {
     }
 
     /// 按请求语义检查各层令牌桶；任一层不足即拒绝并返回建议等待秒数。
+    ///
+    /// 先在各来源桶的副本上试算，只有所有命中的层都通过才提交，避免被后续层
+    /// 拒绝的请求已消耗前面层的令牌（例如登录桶拒绝却扣掉写桶配额）。
     fn check(
         &self,
         key: Option<IpAddr>,
@@ -179,44 +190,71 @@ impl RateLimiter {
         path: &str,
         now_ms: u64,
     ) -> Result<(), u64> {
-        let mut clients = self.clients.lock();
-        if !clients.contains_key(&key) && clients.len() >= MAX_TRACKED_CLIENTS {
-            evict_capacity(&mut clients, now_ms);
-        }
-        let entry = clients
-            .entry(key)
-            .or_insert_with(|| ClientBuckets::new(now_ms, &self.policy));
-        entry.last_seen_ms = now_ms;
+        let mut guard = self.state.lock();
+        let LimiterState { clients, lru } = &mut *guard;
 
-        // 登录/写/重查询都同时计入通用桶：既限制单类滥用，也限制总量洪水。
-        if is_write(method) {
-            entry.write.take(self.policy.write, now_ms)?;
+        if !clients.contains_key(&key) && clients.len() >= MAX_TRACKED_CLIENTS {
+            // 淘汰最久未访问来源；正常情况下 lru 与 clients 一一对应，兜底避免表无限增长。
+            if let Some((_, oldest)) = lru.pop_first() {
+                clients.remove(&oldest);
+            } else if let Some(oldest) = clients.keys().next().copied() {
+                clients.remove(&oldest);
+            }
         }
-        if is_heavy_read(method, path) {
-            entry.heavy.take(self.policy.heavy, now_ms)?;
+
+        if let Some(entry) = clients.get_mut(&key) {
+            lru.remove(&(entry.last_seen_ms, key));
+            entry.last_seen_ms = now_ms;
+            lru.insert((now_ms, key));
+            let mut trial = *entry;
+            let result = consume_buckets(&mut trial, &self.policy, method, path, now_ms);
+            if result.is_ok() {
+                *entry = trial;
+            }
+            result
+        } else {
+            let mut entry = ClientBuckets::new(now_ms, &self.policy);
+            let mut trial = entry;
+            let result = consume_buckets(&mut trial, &self.policy, method, path, now_ms);
+            if result.is_ok() {
+                entry = trial;
+            }
+            clients.insert(key, entry);
+            lru.insert((now_ms, key));
+            result
         }
-        if is_auth_attempt(method, path) {
-            entry.auth.take(self.policy.auth, now_ms)?;
-        }
-        entry.api.take(self.policy.api, now_ms)?;
-        Ok(())
     }
 }
 
-/// 桶表已满：先清空闲来源；仍满则淘汰最久未访问的条目（有界内存兜底）。
-fn evict_capacity(
-    clients: &mut std::collections::HashMap<Option<IpAddr>, ClientBuckets>,
+/// 在来源桶副本上依次计算各层令牌需求；任一层不足时返回各失败层中最大的等待秒数。
+/// 由于调用方只在返回 `Ok` 时提交副本，失败请求不会扣减任何层的令牌。
+fn consume_buckets(
+    buckets: &mut ClientBuckets,
+    policy: &PassiveRatePolicy,
+    method: &Method,
+    path: &str,
     now_ms: u64,
-) {
-    clients.retain(|_, b| now_ms.saturating_sub(b.last_seen_ms) < CLIENT_IDLE_TTL_MS);
-    if clients.len() >= MAX_TRACKED_CLIENTS {
-        let oldest = clients
-            .iter()
-            .min_by_key(|(_, b)| b.last_seen_ms)
-            .map(|(k, _)| *k);
-        if let Some(key) = oldest {
-            clients.remove(&key);
+) -> Result<(), u64> {
+    let mut retry_after: Option<u64> = None;
+    let mut record = |res: Result<(), u64>| {
+        if let Err(wait) = res {
+            retry_after = Some(retry_after.map_or(wait, |cur: u64| cur.max(wait)));
         }
+    };
+    // 登录/写/重查询都同时计入通用桶：既限制单类滥用，也限制总量洪水。
+    if is_write(method) {
+        record(buckets.write.take(policy.write, now_ms));
+    }
+    if is_heavy_read(method, path) {
+        record(buckets.heavy.take(policy.heavy, now_ms));
+    }
+    if is_auth_attempt(method, path) {
+        record(buckets.auth.take(policy.auth, now_ms));
+    }
+    record(buckets.api.take(policy.api, now_ms));
+    match retry_after {
+        Some(wait) => Err(wait),
+        None => Ok(()),
     }
 }
 
@@ -258,15 +296,32 @@ pub(crate) fn client_ip(peer: Option<SocketAddr>, xff: Option<&str>) -> Option<I
     Some(peer.ip())
 }
 
+/// 进程启动起的单调毫秒时钟：避免系统时间被 NTP/人工调整时令牌桶时间倒流或跳变。
 fn now_ms() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+    static PROCESS_START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    PROCESS_START
+        .get_or_init(std::time::Instant::now)
+        .elapsed()
+        .as_millis() as u64
 }
 
 /// 拒绝告警日志降频：每秒最多打印一条（跨实例共享，避免刷接口刷爆日志）。
+/// 0 表示尚未打印；只在真正打印时把时间戳推进到 `now_ms`。
 static LAST_REJECT_LOG_MS: AtomicU64 = AtomicU64::new(0);
+
+fn should_log_reject_at(slot: &AtomicU64, now_ms: u64) -> bool {
+    let now = now_ms.max(1);
+    let mut last = slot.load(Ordering::Relaxed);
+    loop {
+        if last != 0 && now.saturating_sub(last) < REJECT_LOG_INTERVAL_MS {
+            return false;
+        }
+        match slot.compare_exchange_weak(last, now, Ordering::Relaxed, Ordering::Relaxed) {
+            Ok(_) => return true,
+            Err(actual) => last = actual,
+        }
+    }
+}
 
 fn reject_response(
     state: &Arc<AppState>,
@@ -280,8 +335,7 @@ fn reject_response(
         .rate_limiter
         .dropped_total
         .fetch_add(1, Ordering::Relaxed);
-    let last = LAST_REJECT_LOG_MS.swap(now_ms, Ordering::Relaxed);
-    if now_ms.saturating_sub(last) >= REJECT_LOG_INTERVAL_MS {
+    if should_log_reject_at(&LAST_REJECT_LOG_MS, now_ms) {
         tracing::warn!(
             "rate limit exceeded: client={:?} ({} {}) retry_after={}s",
             key,
