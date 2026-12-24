@@ -2773,8 +2773,6 @@
   function applyLiveUiState(){
     if(typeof document === 'undefined') return;
     const rail = document.querySelector('.menu-rail');
-    /* 访问控制入口两种模式常显：live 下真实读写后端；
-       mock 下由 48-governance 渲染「需实时模式」说明与切换引导，不做假保存。 */
     /* 报警页 / 北向页均已恢复原页面：由 wrapLivePageRenderers 注入「仅离线演示」横幅并禁用写操作入口 */
     const guards = {};
     Object.keys(guards).forEach(page => {
@@ -3088,7 +3086,6 @@
   function clearSensitiveState(){
     state.sessionGen++;
     if(typeof window.resetAlarmPersistState === 'function') window.resetAlarmPersistState();
-    if(typeof window.resetGovernanceState === 'function') window.resetGovernanceState();
     state.pulling = null;
     state.overviewLoading = null;
     state.pushing = null;

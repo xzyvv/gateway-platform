@@ -101,7 +101,6 @@ pub(crate) fn build_app_state(inputs: AppStateInputs<'_>) -> Arc<AppState> {
             heal_events: Arc::new(gateway_api::web::heal::HealEventStore::new()),
             // S2: 跨平台审计日志路径
             audit,
-            rate_rules: deps.rate_rules.clone(),
             write_idempotency: Arc::new(
                 gateway_api::web::write_idempotency::WriteIdempotencyStore::new(),
             ),

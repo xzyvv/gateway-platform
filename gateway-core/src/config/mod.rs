@@ -22,7 +22,6 @@ mod reload_scope;
 mod schema;
 mod self_heal;
 mod shard;
-mod store;
 mod telemetry;
 mod template;
 mod unit;
@@ -64,7 +63,6 @@ pub use queue::{QueueConfig, DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, MIN_RET
 pub use reload_scope::{reload_scope, ReloadScope};
 pub use self_heal::SelfHealConfig;
 pub use shard::expand_includes;
-pub use store::{ApiAccessLog, RateLimitStats, RateRule, RateRuleStore};
 pub use telemetry::TelemetryConfig;
 pub use template::{DeviceTemplate, TemplateManager, MAX_TEMPLATE_POINTS};
 pub use unit::{is_recommended as is_recommended_unit, validate_unit, RECOMMENDED_UNITS};
@@ -313,7 +311,6 @@ impl Default for WebConfig {
             allow_anon_read: web::default_allow_anon_read(),
             realtime_buffer: web::default_realtime_buffer(),
             realtime_max_subscribers: web::default_realtime_max_subscribers(),
-            rate_limit_per_sec: None,
             cors_origins: None,
             allow_default_token: web::default_allow_default_token(),
             session_idle_secs: web::default_session_idle_secs(),

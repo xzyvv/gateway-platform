@@ -9,7 +9,7 @@ if(typeof initPointHome === 'function') initPointHome();
 /* 系统配置里的「日志级别」是日志面板的显示下限：快照恢复后按新级别重排一次 */
 if(typeof applySysEffects === 'function') applySysEffects();
 
-/* 预览入口：?page=overview|forward|toolbox|access|system 可直接进入对应功能页 */
+/* 预览入口：?page=overview|forward|toolbox|system 可直接进入对应功能页 */
 const previewPage = new URLSearchParams(location.search).get('page');
 /* 逃生口：?reset=1 清掉本地快照、回到演示数据（配置改坏时不用手动清浏览器存储） */
 if(new URLSearchParams(location.search).get('reset') === '1' && typeof cfgClear === 'function'){

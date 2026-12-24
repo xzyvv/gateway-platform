@@ -195,10 +195,8 @@ fn sensitive_read_config_paths() {
 }
 
 #[test]
-fn sensitive_read_audit_and_access_paths() {
+fn sensitive_read_audit_and_cert_paths() {
     assert!(is_sensitive_read_path("/api/audit/logs"));
-    assert!(is_sensitive_read_path("/api/access/rate-rules"));
-    assert!(is_sensitive_read_path("/api/access/rate-logs"));
     assert!(is_sensitive_read_path("/api/certificates"));
 }
 
@@ -260,6 +258,9 @@ fn non_sensitive_read_paths_stay_anonymous() {
     // 已下线读路径不得残留在敏感清单中
     assert!(!is_sensitive_read_path("/api/point-tools/export"));
     assert!(!is_sensitive_read_path("/api/point-tools/offset"));
+    // 访问控制域已整体下线，不得残留敏感路径前缀
+    assert!(!is_sensitive_read_path("/api/access/rate-rules"));
+    assert!(!is_sensitive_read_path("/api/access"));
 }
 
 /// 日志 / 看门狗等读端点此前漏登记，匿名读模式下可能暴露敏感信息与故障拓扑，

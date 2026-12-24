@@ -29,7 +29,7 @@
 
 | 分节 | 关键字段 | 为什么不能热更 |
 |---|---|---|
-| `web`（启动期） | `listen_addr`、`cors_origins`、`rate_limit_per_sec`、`realtime_buffer` | 监听 socket、CORS 中间件、限流器、WS 环形缓冲均在启动时构造 |
+| `web`（启动期） | `listen_addr`、`cors_origins`、`realtime_buffer` | 监听 socket、CORS 中间件、WS 环形缓冲均在启动时构造 |
 | `webhook` | 开关、URL、超时、批大小、重试、headers | 转发器在启动时一次性 spawn |
 | `telemetry` | OTLP endpoint、采样率、上报间隔 | OTel provider 只能初始化一次 |
 | `self_heal` | 看门狗 7 项参数 | 看门狗线程启动期固定 |
@@ -46,7 +46,7 @@
 | 项 | 说明 |
 |---|---|
 | 配置文件 | `GATEWAY_CONFIG_PATH`（Linux 默认 `/etc/gateway/config.json`），整份原子替换 |
-| 配置域共享库 | `GATEWAY_VERSION_DB`（默认 `config/versions.db`）；承载限流规则、访问日志、上行测试历史等表 |
+| 配置域共享库 | `GATEWAY_VERSION_DB`（默认 `config/versions.db`）；承载配置版本快照、磁盘历史、上行测试历史等表 |
 | 落盘失败 | 返回 500，磁盘、内存与运行态都保持旧配置（prepare 已成功但尚未 commit，预建资源自动释放） |
 | 热重启 | 不做进程自重启（主进程无法通过 API 重启），只热更新可分节 |
 

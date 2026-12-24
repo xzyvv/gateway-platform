@@ -565,11 +565,11 @@ async fn auth_multi_user_rbac_and_ws_ticket_lifecycle() {
     assert_eq!(st, StatusCode::OK, "{who}");
     assert_eq!(who["data"]["role"], "viewer");
     assert_eq!(who["data"]["scopes"], serde_json::json!(["read"]));
-    let (st, body) = call(&app, get_with_cookie("/api/access/rate-rules", &v_cookie)).await;
+    let (st, body) = call(&app, get_with_cookie("/api/audit/logs", &v_cookie)).await;
     assert_eq!(
         st,
         StatusCode::FORBIDDEN,
-        "viewer 读访问控制必须 403: {body}"
+        "viewer 读审计日志必须 403: {body}"
     );
     assert_eq!(body["code"], 8008);
     let (st, body) = call(

@@ -146,8 +146,6 @@ pub struct PlatformRefs {
     /// 审计日志（跨域横切：config/devices/history/system 等域均写入，
     /// 故归平台基础设施 refs，而非任一功能域 refs）。
     pub audit: Arc<gateway_core::engine::audit::AuditLog>,
-    /// API 限流规则 + 访问日志（SQLite 持久化，中间件在请求路径上执行规则）
-    pub rate_rules: Arc<gateway_core::config::RateRuleStore>,
     /// ROI-09：写请求幂等键缓存（同一 key 的重复提交返回首次结果）。
     pub write_idempotency: Arc<crate::web::write_idempotency::WriteIdempotencyStore>,
 }
@@ -164,7 +162,7 @@ pub struct AppState {
     pub south: SouthRefs,
     pub platform: PlatformRefs,
     pub web: WebConfig,
-    /// 全局速率限制状态（每实例独立，避免多 Router 串扰）
+    /// 内置被动速率限流状态（每实例独立，避免多 Router 串扰）
     pub rate_limiter: Arc<crate::web::middleware::RateLimiter>,
     /// 浏览器 HttpOnly 会话存储（内存；进程重启后会话失效）
     pub sessions: Arc<crate::web::session::SessionStore>,

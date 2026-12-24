@@ -549,13 +549,6 @@
     stopSimulator(){ return this.request('POST', '/protocol-tools/simulator/stop'); },
     updateSimulatorRegister(addr, value){ return this.request('PUT', '/protocol-tools/simulator/registers/' + encodeURIComponent(addr), { value: Number(value) }); },
     readIec104Ioas(payload){ return this.request('POST', '/protocol-tools/iec104/ioa-read', payload); },
-    /* 访问控制：限流规则 / 访问日志 / 统计 */
-    getRateRules(){ return this.request('GET', '/access/rate-rules'); },
-    createRateRule(rule){ return this.request('POST', '/access/rate-rules', rule); },
-    updateRateRule(id, rule){ return this.request('PUT', '/access/rate-rules/' + encodeURIComponent(id), rule); },
-    deleteRateRule(id){ return this.request('DELETE', '/access/rate-rules/' + encodeURIComponent(id)); },
-    getRateStats(){ return this.request('GET', '/access/rate-stats'); },
-    getRateLogs(limit){ return this.request('GET', '/access/rate-logs' + query({ limit: limit || 100 })); },
     /* 日志：当前/归档 tail 下载（文本）与本机日志归档列表 */
     getLogTail(lines, date){
       return this.requestText('GET', '/diagnostics/logs/download' + query({ lines: lines || 500, date: date || '' }));

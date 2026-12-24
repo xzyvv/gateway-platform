@@ -11,7 +11,7 @@
 - **断网续传**：SQLite WAL 持久化队列，MQTT QoS1 ACK 确认
 - **工程量换算**：公式/scale+offset 两层换算 + CT/PT 变比独立分层
 - **安全**：HTTPS、配置敏感字段加密、Bearer Token 鉴权
-- **运维**：Web 调试工作台（`gateway-web/` 原生 HTML/CSS/JS 零构建，概览/模板/北向/报警/历史/工具箱/访问控制/系统配置等页面）、Prometheus 指标、JSON 结构化日志、配置版本回滚
+- **运维**：Web 调试工作台（`gateway-web/` 原生 HTML/CSS/JS 零构建，概览/模板/北向/报警/历史/工具箱/系统配置等页面）、Prometheus 指标、JSON 结构化日志、配置版本回滚
 - **可靠性**：软件+硬件看门狗、supervision 自动重启
 
 ## 编译

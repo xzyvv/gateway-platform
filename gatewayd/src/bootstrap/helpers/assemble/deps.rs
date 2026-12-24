@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use tracing::warn;
 
 use gateway_core::engine::metrics::Metrics;
@@ -17,7 +17,6 @@ use gateway_core::shared::{default_diag_log, default_outbox_db, default_version_
 /// 这些对象构造较重（打开数据库、打开磁盘历史存储），
 /// 但相互之间无依赖，集中构造便于在 god 函数拆分中作为单一返回值传递。
 pub(crate) struct AppDeps {
-    pub(crate) rate_rules: Arc<gateway_core::config::RateRuleStore>,
     pub(crate) diagnostics: Arc<Diagnostics>,
     pub(crate) metrics: Arc<Metrics>,
     pub(crate) disk_history: Arc<gateway_core::engine::monitor::health::DiskHistoryStore>,
@@ -25,11 +24,6 @@ pub(crate) struct AppDeps {
 
 /// 构造 AppState 所需的重依赖：诊断/指标/磁盘历史。
 pub(crate) fn build_app_state_dependencies(metrics: Arc<Metrics>) -> Result<AppDeps> {
-    // 访问控制域存储（限流规则）：共用同一 SQLite 文件
-    let rate_rules = Arc::new(
-        gateway_core::config::RateRuleStore::new(default_version_db())
-            .with_context(|| format!("打开限流规则库失败: {}", default_version_db()))?,
-    );
     // Bug 216: 原实现此处新建独立 Metrics 实例，导致 Web /api/metrics 暴露的实例
     // 与调度器/处理链实际写入的实例不是同一个（所有运行期指标恒为 0）。
     // 改为使用调用方注入的共享实例。
@@ -38,7 +32,6 @@ pub(crate) fn build_app_state_dependencies(metrics: Arc<Metrics>) -> Result<AppD
         gateway_core::engine::monitor::health::DiskHistoryStore::new(1440, default_version_db())?,
     );
     Ok(AppDeps {
-        rate_rules,
         diagnostics,
         metrics,
         disk_history,

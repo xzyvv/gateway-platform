@@ -976,15 +976,6 @@ function testDebtFixesRound2() {
     assert.ok(api.includes("await this.request('POST', '/auth/logout');") && !api.includes("try{ await this.request('POST', '/auth/logout'); }catch(e){}"), 'api logout 仍吞掉登出错误');
   });
 
-  check('round2-2/17：治理页登录前不请求，局部失败保留旧数据', () => {
-    const gov = read('governance.js');
-    assert.ok(gov.includes('function govCanQuery()'), '缺少统一登录态判断');
-    assert.ok(gov.includes('if(!govCanQuery()){'), '治理页加载前未检查登录态');
-    assert.ok(gov.includes('const settle = p => p.then(v => ({ok:true, v}), e => ({ok:false, e}))'), '访问控制未按来源独立结算');
-    assert.ok(gov.includes('const [rulesRes, statsRes, logsRes] = await Promise.all(tasks)'), '访问控制仍整体 Promise.all 失败清空');
-    assert.ok(!/accState\.rules = \[\];\r?\n\s+accState\.logs = \[\];/.test(gov), '访问控制失败路径仍清空列表');
-  });
-
   check('round2-3/4：历史叠加主测点 rows 保持真实采样，空结果有效率显示占位', () => {
     const hs = read('history.js');
     const m = hs.match(/hsQuery\.series = aligned;\s*\n\s*rows = ([^;]+);/);
@@ -1535,23 +1526,6 @@ async function testDebtFixesRound4() {
     assert.ok(stop.includes('tbLive.autoGen = (tbLive.autoGen || 0) + 1;') && stop.includes('clearTimeout(tbLive.autoTimer)'), '停止轮询未递增代际或仍用 clearInterval');
   });
 
-  check('round4-24：治理页表单输入实时同步状态，重绘不丢草稿', () => {
-    const gov = read('governance.js');
-    assert.ok(gov.includes('wrap.oninput = accSyncDraftFromDom;') && gov.includes('wrap.onchange = accSyncDraftFromDom;'), '访问控制表单未同步输入到状态');
-    const vals = { accName: '新规则', accPath: '/api/history', accMethod: 'POST', accPerMin: '30', accPerHour: '600', accBurst: '5', accEnabled: '0' };
-    const ctx = vm.createContext({
-      accState: { form: { id: '', name: '', path: '', method: 'GET', limitPerMinute: '', limitPerHour: '', burst: '0', enabled: true } },
-      govPage: () => ({ querySelector: (sel) => ({ value: vals[sel.replace('#', '')] }) }),
-    });
-    vm.runInContext(extractFn(gov, 'accSyncDraftFromDom') + '\n;globalThis.sync = accSyncDraftFromDom;', ctx);
-    ctx.sync();
-    assert.equal(ctx.accState.form.name, '新规则');
-    assert.equal(ctx.accState.form.path, '/api/history');
-    assert.equal(ctx.accState.form.method, 'POST');
-    assert.equal(ctx.accState.form.limitPerMinute, '30');
-    assert.equal(ctx.accState.form.enabled, false);
-  });
-
   check('round4-25：退出清理复位索引/预设/系统/模板状态并去除重复清理', () => {
     const lb = read('live-bridge.js');
     const seg = lb.slice(lb.indexOf('function clearSensitiveState(){'), lb.indexOf('function reconnectLiveStreams(){'));
@@ -1655,12 +1629,6 @@ async function testDebtFixesRound5() {
     const conf = save.indexOf('if(!confirm(');
     const getCfg = save.indexOf('await GwApi.getConfig()');
     assert.ok(conf > 0 && getCfg > conf, '1~4 秒整包回退路径应在确认后再读取配置');
-  });
-
-  check('round5-10：治理页切换规则前确认未保存表单', () => {
-    const gov = read('governance.js');
-    const accBind = extractFn(gov, 'accBind');
-    assert.ok(accBind.includes("if(!accConfirmDiscard('切换规则')) return;"), '治理页切换规则未确认未保存编辑');
   });
 
   check('round5-11：新增点位/虚拟点位使用完整草稿作为脏基线', () => {
@@ -1782,12 +1750,6 @@ async function testDebtFixesRound5() {
     assert.equal(renders, 0, '旧会话响应不应重绘报警页');
   });
 
-  check('round5-21：退出清理重置治理页访问控制缓存', () => {
-    const gov = read('governance.js');
-    const lb = read('live-bridge.js');
-    assert.ok(gov.includes('window.resetGovernanceState = function()') && gov.includes('accState.rules = []; accState.logs = []; accState.stats = null; accState.loaded = false;'), '治理页缺少完整状态重置');
-    assert.ok(lb.includes('window.resetGovernanceState()'), '退出清理未调用治理页重置');
-  });
 }
 
 

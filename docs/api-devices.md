@@ -45,6 +45,7 @@
 | `POST /api/diagnostics/task-diag/{point_id}` | 已删除（请用 `/api/points/{id}/read`、健康报告与日志排查） |
 | `GET /api/diagnostics/schedule-optimize`、`/schedule-timeline` | 已删除（调度器运行时自动合并） |
 | `POST /api/access/scheduled-tasks*`（含 `/:id/run`） | 已删除（计划任务子系统整体下线） |
+| `/api/access/*`（限流规则 / 访问统计 / 访问日志） | 已删除（访问控制整条链路下线，改由后端内置被动速率限流） |
 
 > 原 `POST /api/discover` 已统一为 `POST /api/protocol-tools/slave-scan`，
 > 契约见 [api-protocol-tools.md](api-protocol-tools.md)。
@@ -52,5 +53,4 @@
 ## 3. 相关文档
 
 - 全量端点：[api-surface.md](api-surface.md)
-- 认证与配置域接口：[api-access.md](api-access.md)
 - 协议工具域：[api-protocol-tools.md](api-protocol-tools.md)

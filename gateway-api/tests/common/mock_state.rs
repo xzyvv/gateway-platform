@@ -593,7 +593,6 @@ fn build_mock_state_with_devices(
         allow_default_token: true,
         realtime_buffer: 1024,
         realtime_max_subscribers: 64,
-        rate_limit_per_sec: None,
         cors_origins: None,
         session_idle_secs: gateway_core::config::default_session_idle_secs(),
         session_abs_secs: gateway_core::config::default_session_abs_secs(),
@@ -612,11 +611,6 @@ fn build_mock_state_with_devices(
     let disk_history = Arc::new(
         DiskHistoryStore::new(1440, db_path.to_str().expect("utf8 path"))
             .expect("DiskHistoryStore::new"),
-    );
-    // 访问控制域存储（共用同一临时库文件）
-    let rate_rules = Arc::new(
-        gateway_core::config::RateRuleStore::new(db_path.to_str().expect("utf8 path"))
-            .expect("RateRuleStore::new"),
     );
 
     let audit_log_path = tmp_dir.join("audit.log");
@@ -679,7 +673,6 @@ fn build_mock_state_with_devices(
             disk_history,
             heal_events: Arc::new(gateway_api::web::heal::HealEventStore::new()),
             audit: Arc::new(AuditLog::new(audit_log_path)),
-            rate_rules,
             write_idempotency: Arc::new(
                 gateway_api::web::write_idempotency::WriteIdempotencyStore::new(),
             ),

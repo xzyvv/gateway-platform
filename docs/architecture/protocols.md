@@ -35,7 +35,6 @@
 | `points_routes` | 分层 | **`/api/points*` 唯一注册点**：点位 CRUD / 回收站（原 `config`）+ 即时读写 + 虚拟点位 / 批量工具（原 `points_ops`） |
 | `config_routes` | 分层 | **`/api/config*` 唯一注册点** + `/api/buses/*`（热重载 / 校验） |
 | `diagnostics_routes` | 分层 | **`/api/diagnostics*` 唯一注册点**：诊断聚合 / 日志 tail 与归档（只读 Shell 的 HTTP 入口已删除） |
-| `access_routes` | 分层 | 限流规则与访问日志/统计 |
 | `protocol_tools_routes` | 分层 | 协议工具（报文解析/组帧/连通性测试等） |
 | `fallback_service` | — | 静态托管 `GATEWAY_WEB_DIR`（默认 `./ui-dist`）+ SPA fallback；`index.html` 缺失时回退编译进二进制的 `builtin_ui.html`（`/api`、`/health` 未命中回 404 JSON） |
 

@@ -174,13 +174,13 @@ pub(crate) async fn post_config(
     // 同一次保存重复 +1 `config_reload_total`，看板上的「热更次数」虚增。
 
     // 6. Web 配置变更说明（基于真实生效配置比较，避免脱敏占位值造成误判）
-    //    监听地址 / CORS / 限流 / 实时缓冲容量在启动期固化，其余鉴权字段由中间件动态读取。
+    //    监听地址 / CORS / 实时缓冲容量在启动期固化，其余鉴权字段由中间件动态读取。
     let web_changed = old.web != effective.web;
     if web_changed {
         if outcome.scope.restart_required.contains(&"web") {
             outcome.notes.push(
                 "web config changed: requires gateway restart to take effect \
-                 (listen_addr / cors_origins / rate_limit_per_sec / realtime_buffer are bound at startup)"
+                 (listen_addr / cors_origins / realtime_buffer are bound at startup)"
                     .to_string(),
             );
         } else {

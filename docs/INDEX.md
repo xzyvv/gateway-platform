@@ -40,7 +40,6 @@
 | 文档 | 说明 |
 |---|---|
 | [`api-surface.md`](api-surface.md) | **全量端点清单**（REST + WebSocket，含鉴权层级与 handler）：由 `scripts/gen_api_surface.py` 从 `gateway-api/src/web/**/routes.rs` 生成，CI `--check` 校验，禁止手改 |
-| [`api-access.md`](api-access.md) | 访问控制域（`/api/access/*`）：限流规则 / 访问日志 / 统计 |
 | [`api-devices.md`](api-devices.md) | 设备域通用响应约定与已下线端点说明 |
 | [`api-protocol-tools.md`](api-protocol-tools.md) | 协议工具域（`/api/protocol-tools/*`、`/api/protocols/*`）：发帧 / 抓包 / 探测 / 扫描 / 从站模拟与临时态口径 |
 | [`api-error-codes.md`](api-error-codes.md) | 业务错误码表与 HTTP 映射 |

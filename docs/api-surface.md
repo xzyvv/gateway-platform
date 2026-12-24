@@ -6,7 +6,7 @@
 
 **数据来源**：`gateway-api/src/web/mod.rs`（health 探针）+ `gateway-api/src/web/api/*/routes.rs`（各业务子域）。
 
-**统计**：13 个路由组 / 88 条唯一路径 / 98 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
+**统计**：12 个路由组 / 84 条唯一路径 / 92 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
 
 **鉴权说明**：`token` = 始终需要 `Authorization: Bearer <token>`；`token（敏感读，始终要求）` = 命中后端 `is_sensitive_read_path` 的敏感读接口，即使开启匿名只读也必须鉴权；`token（allow_anon_read=true 时可匿名）` = 非敏感读接口，匿名只读开关打开时可不带 token；
 `无` = 公开端点。
@@ -19,19 +19,6 @@
 |---|---|---|---|
 | GET | `/health/live` | 无 | `health_live` |
 | GET | `/health/ready` | 无 | `health_ready` |
-
-## `access` — 访问控制（限流 / 访问日志）
-
-入口函数：`access_routes`；端点数：6
-
-| 方法 | 路径 | 鉴权 | 处理器 |
-|---|---|---|---|
-| GET | `/api/access/rate-rules` | token（敏感读，始终要求） | `list_rate_rules` |
-| GET | `/api/access/rate-stats` | token（敏感读，始终要求） | `rate_stats` |
-| GET | `/api/access/rate-logs` | token（敏感读，始终要求） | `rate_logs` |
-| POST | `/api/access/rate-rules` | token | `create_rate_rule` |
-| PUT | `/api/access/rate-rules/:id` | token | `update_rate_rule` |
-| DELETE | `/api/access/rate-rules/:id` | token | `delete_rate_rule` |
 
 ## `alarm` — 报警规则与事件
 

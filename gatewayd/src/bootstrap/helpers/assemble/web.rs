@@ -87,7 +87,6 @@ pub(crate) fn prepare_web_config(config: &GatewayConfig) -> Result<WebConfig> {
             allow_anon_read: false,
             realtime_buffer: 1024,
             realtime_max_subscribers: gateway_core::config::default_realtime_max_subscribers(),
-            rate_limit_per_sec: None,
             cors_origins: None,
             allow_default_token: true,
             session_idle_secs: gateway_core::config::default_session_idle_secs(),

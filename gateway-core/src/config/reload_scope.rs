@@ -53,7 +53,6 @@ fn web_needs_restart(old: Option<&WebConfig>, new: Option<&WebConfig>) -> bool {
     };
     old.listen_addr != new.listen_addr
         || old.cors_origins != new.cors_origins
-        || old.rate_limit_per_sec != new.rate_limit_per_sec
         || old.realtime_buffer != new.realtime_buffer
 }
 

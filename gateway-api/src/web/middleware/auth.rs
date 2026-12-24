@@ -206,13 +206,11 @@ pub(crate) fn authenticate_ws_ticket(
 }
 
 /// 管理类路径（仅 admin 角色可访问）：
-/// 审计日志、访问控制、系统配置、改密。
+/// 审计日志、系统配置、改密。
 pub(crate) fn is_admin_only_path(path: &str) -> bool {
     let p = path.trim_end_matches('/');
     p == "/api/audit"
         || p.starts_with("/api/audit/")
-        || p == "/api/access"
-        || p.starts_with("/api/access/")
         || p == "/api/system"
         || p.starts_with("/api/system/")
         || p == "/api/auth/password"
@@ -370,7 +368,6 @@ pub(crate) fn allow_anon_read(state: &Arc<AppState>) -> bool {
 /// 现场总线报文：
 /// - `/api/config*`：整份配置树（含 token、webhook 头、协议凭据，虽已脱敏但仍暴露拓扑）
 /// - `/api/audit*`：审计日志（谁在什么时候改了什么，可被用于反查运维行为）
-/// - `/api/access*`：访问限流规则 / 日志（凭据与访问行为）
 /// - `/api/certificates*`：证书清单
 /// - `/api/devices*`：设备点位表与模板配置（暴露现场拓扑与点位定义）
 /// - `/api/north/status`：北向通道连接态与 server 存活列表（暴露现场拓扑）
@@ -391,7 +388,6 @@ fn is_sensitive_read_path(path: &str) -> bool {
     p == "/api/config"
         || p.starts_with("/api/config/")
         || p.starts_with("/api/audit")
-        || p.starts_with("/api/access")
         || p.starts_with("/api/certificates")
         || p == "/api/devices"
         || p.starts_with("/api/devices/")

@@ -31,7 +31,6 @@
 //! （写类 `require_auth` / 读类 `require_auth_if_anon_disabled`）。同一前缀的不同段
 //! 可能落在不同策略，新增路由必须显式挑选一个，不要假设前缀已有统一保护。
 
-mod access;
 mod alarm;
 mod audit;
 mod auth;
@@ -45,7 +44,6 @@ mod protocol_tools;
 mod realtime;
 mod system;
 
-pub(crate) use access::*;
 pub(crate) use alarm::alarm_routes;
 pub(crate) use audit::*;
 pub(crate) use auth::*;

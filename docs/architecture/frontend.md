@@ -27,7 +27,7 @@
 | `js/chart.js`、`js/overview.js` | 图表基础与概览页 |
 | `js/fw-json.js`、`js/fw-frames.js`、`js/fw-status.js`、`js/forward.js` | 北向配置：数据格式示例、报文帧预览、运行状态与目标/预设配置 |
 | `js/toolbox.js`、`js/alarm-data.js`、`js/alarm-page.js`、`js/history.js`、`js/tpl.js` | 工具箱、报警规则/页面、历史数据、点位模板 |
-| `js/system.js`、`js/governance.js` | 系统配置页、访问控制页 |
+| `js/system.js` | 系统配置页 |
 | `js/live-bridge.js` | **live 模式适配桥**：拉取映射、实时值、状态轮询、写链路、模板同步、运行操作、日志流、系统只读数据、页面收敛 |
 | `js/boot.js` | 本地快照恢复（mock）、首屏默认选中、预览参数、适配层 bootstrap |
 
@@ -88,8 +88,7 @@
 - **北向配置页（原 P2-B 单目标视图已删除）**：`renderForward` 两种模式统一渲染原「数据上送」页面（上送目标 / 目标与参数 / 上送规则 / 场景预设 / 数据格式预览）；live 下目标与自定义预设分别持久化到 `north_targets / north_presets`（页面写入通过指纹对比统一 `PUT`），仅首条启用的 MQTT 与 Webhook 目标映射运行配置并如实提示需重启项；
 - **工具箱精简（7 个入口）**：删除低价值/重复的串口调试助手（本地模拟）、端口扫描（仅读配置）、点表导出（点位页已支持 CSV 导出），并同步删除后端诊断接口中未使用的总线端点探测 `serial_ports`；探测类合并为「设备探测」（子页签：从站扫描 / 参数确认 / 寄存器扫描+点位建议），复用 `/api/protocol-tools/*` 与 start→轮询；「报文解析」内合并寄存器计算，「协议辅助」保留时间戳转换；保留核心入口：设备探测、报文发送、报文解析、抓包、从站模拟器、IEC104 IOA 读取、协议辅助（mock 下仅本地 2 项）；
 - 系统配置页不再展示 `SYS_DEFAULT` 演示值，字段全部来自后端。
-- **P3 访问控制**：`governance.js` 提供后端治理页面（侧边栏入口两种模式常显；mock 下渲染「需实时模式」说明与切换引导，不提供假保存）：
-  - 访问控制：`/api/access/rate-rules` CRUD + `/api/access/rate-stats` 统计卡 + `/api/access/rate-logs` 日志页签（limit/关键字/仅看 429），规则写后最长 3 秒生效与防自锁错误直显后端文案。
+- **访问控制页已整体下线**：主流工业网关不提供限流规则/访问日志配置页；`/api/access/*` 与 `governance.js` 已删除，后端改为内置被动速率限流（分层令牌桶，无需配置，见 `docs/architecture/modules.md` §6.7）。
 - **License 移除**：后端 `/api/license*`、LicenseManager/配额校验/配置 license 段及前端相关错误映射与「授权模块」展示全部删除。
 
 ---
@@ -120,7 +119,7 @@ cargo test --lib                              # 后端核心库单测
 cargo test -p gateway-api --lib               # Web API 单测
 ```
 
-- `regression.mjs` 自动用临时目录 + 临时配置启动 `gatewayd`（清理 `GATEWAY_*` 环境变量，复制内置模板到临时目录，动态端口），覆盖：静态入口与缓存头、匿名读 401/登录/坏 token/whoami、配置与模板读取、设备/点位/模板 CRUD、点位 `description`/`enabled` 落库与停用点不进入调度、整包地址互换校验/保存、config validate、写点位回执、历史查询、总线暂停/恢复、version/ntp/diagnostics/stats/logs/metrics、日志 tail、realtime 与 logs 的 WS 子协议握手；P1 新增立即读取、回收站 list/restore/purge/清空、虚拟点位 CRUD、查找替换/地址偏移/克隆、证书/看门狗/健康报告/磁盘历史/总线负载/审计过滤、历史导出响应头、NTP 安全子集整包落盘、改密与 token 轮换；P2 新增点位阈值 `alarm_high/alarm_low` 落库与清空、北向状态/连通检测、协议清单/字段字典/预置帧/抓包/暂停总线后真实下发回执/从站扫描缺参拒绝/IEC104 空 IOA 拒绝/模拟器启动-改寄存器-停止；P3 删除新增 42 个已下线端点回归（返回 404/405），并新增访问控制页面接口回归（全部断言通过）；不触碰仓库配置与数据文件。
+- `regression.mjs` 自动用临时目录 + 临时配置启动 `gatewayd`（清理 `GATEWAY_*` 环境变量，复制内置模板到临时目录，动态端口），覆盖：静态入口与缓存头、匿名读 401/登录/坏 token/whoami、配置与模板读取、设备/点位/模板 CRUD、点位 `description`/`enabled` 落库与停用点不进入调度、整包地址互换校验/保存、config validate、写点位回执、历史查询、总线暂停/恢复、version/ntp/diagnostics/stats/logs/metrics、日志 tail、realtime 与 logs 的 WS 子协议握手；P1 新增立即读取、回收站 list/restore/purge/清空、虚拟点位 CRUD、查找替换/地址偏移/克隆、证书/看门狗/健康报告/磁盘历史/总线负载/审计过滤、历史导出响应头、NTP 安全子集整包落盘、改密与 token 轮换；P2 新增点位阈值 `alarm_high/alarm_low` 落库与清空、北向状态/连通检测、协议清单/字段字典/预置帧/抓包/暂停总线后真实下发回执/从站扫描缺参拒绝/IEC104 空 IOA 拒绝/模拟器启动-改寄存器-停止；P3 删除新增已下线端点回归（返回 404/405）；访问控制页面及 `/api/access/*` 已整体移除；不触碰仓库配置与数据文件。
 - 也可用 `--base-url` + `--token` 复用已有实例（此时匿名读/登录断言按实例配置跳过或仍验证）。
 
 ### 6.2 浏览器手工回归口径
@@ -138,7 +137,6 @@ cargo test -p gateway-api --lib               # Web API 单测
 | live 系统页 | 各分组真实数据渲染：时间/NTP 可保存 NTP 配置、用户分组可改密、日志分组下载归档与审计查询、硬件分组健康报告/看门狗/磁盘趋势、关于分组证书列表/上传/续期；只读字段与禁用按钮有原因说明 |
 | live 报警配置 | 侧边栏「报警配置」可进入；原「报警规则」布局完整可用：规则 CRUD/启停/复制/批量/恢复默认持久化到 `alarm_rules` 并热更新引擎，触发状态来自后端活动报警，不伪造事件 |
 | live 北向配置 | 侧边栏「北向配置」可进入；原「数据上送」布局完整可用：目标（含规则）/自定义预设持久化到 `north_targets / north_presets`，仅首条启用 MQTT 与 Webhook 目标驱动运行时并提示需重启项 |
-| 访问控制页面 | 侧边栏「访问控制」两种模式常显；live 下可维护限流规则、查看统计卡片与访问日志（筛选/limit/仅 429）；mock 下展示「需实时模式」说明与「切换到实时模式并登录」按钮，不提供假保存 |
 | live 后端工具箱 | 工具箱出现 7 个「后端真实」工具卡；报文发送可暂停/恢复总线并输出请求/响应/错误；自动识别与寄存器扫描可轮询显示进度并中止；从站扫描输出在线地址表；抓包刷新/清空输出实时帧快照；从站模拟器可启动/改寄存器/停止；IEC104 按 IOA 返回命中/未命中 null/全站快照 |
 | mock 回归 | `?api=mock` 无登录层、保留模拟徽标/趋势与模拟历史、系统可编辑、北向/报警仍为离线演示视图、工具箱仅 6 个本地工具（不含后端真实卡）、日志有演示事件；live 专属菜单项（写入值/批量写入/回收站/批量工具/抽屉读值）隐藏且无 JS 错误 |
 
@@ -147,5 +145,5 @@ cargo test -p gateway-api --lib               # Web API 单测
 ## 7. 遗留与边界
 
 - `gateway-web/contracts/` 为冻结的 v1.0 **目标设计契约**（`/api/v1`、camelCase、If-Match、cookie/CSRF、alarm-rules/forward-targets 等），当前实现不按该契约访问，详见 [`docs/frontend-integration.md`](../frontend-integration.md) §7。
-- 系统配置安全子集、报警规则 CRUD/事件、北向多目标（单目标生效）/预设、概览采集趋势、历史多点叠加均已接通 live；OS 网络配置写接口、多目标并行运行时等后端未提供能力仍明确说明 / 禁用；访问控制已建 live 页面（`governance.js`）。
+- 系统配置安全子集、报警规则 CRUD/事件、北向多目标（单目标生效）/预设、概览采集趋势、历史多点叠加均已接通 live；OS 网络配置写接口、多目标并行运行时等后端未提供能力仍明确说明 / 禁用；访问控制页与 `/api/access/*` 已整体下线。
 - 旧 Vue 前端及其构建/测试命令已不适用于当前 `gateway-web/`。

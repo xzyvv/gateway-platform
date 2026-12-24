@@ -34,6 +34,8 @@ pub struct WebConfig {
 
     /// 实时数据广播通道容量（默认 1024）
     ///
+    /// 注意：HTTP API 的被动速率限流为内置策略，不提供配置项或管理页面。
+    ///
     /// 容量过小 → 客户端消费慢时 Lagged 丢数据；
     /// 容量过大 → 占用更多内存。1024 条对绝大多数场景足够。
     #[serde(default = "default_realtime_buffer")]
@@ -46,10 +48,6 @@ pub struct WebConfig {
     /// 运行期从 `state.config` 动态读取：改配置后对新连接立即生效，无需重启。
     #[serde(default = "default_realtime_max_subscribers")]
     pub realtime_max_subscribers: usize,
-
-    /// API 速率限制：每秒最大请求数，None=不限
-    #[serde(default)]
-    pub rate_limit_per_sec: Option<u32>,
 
     /// CORS 允许的来源列表（如 ["https://gateway.example.com", "http://localhost:5173"]）
     /// - 空列表 = 拒绝所有跨域请求（生产推荐）
@@ -265,8 +263,8 @@ impl WebConfig {
 /// 角色枚举：与前端 [types/roles.ts] 的 admin/operator/viewer 一一对应
 ///
 /// 语义：角色是后端强制执行的授权边界——
-/// - `Admin`：全权（含审计、访问控制、系统配置、改密）；
-/// - `Operator`：可读全部数据并执行现场操作，但不可访问管理类路径（审计/访问控制/系统配置/改密）；
+/// - `Admin`：全权（含审计、系统配置、改密）；
+/// - `Operator`：可读全部数据并执行现场操作，但不可访问管理类路径（审计/系统配置/改密）；
 /// - `Viewer`：只读（除管理类路径外）。
 ///
 /// 主账号与主 api_token 始终等价于 `Admin`。角色由登录时绑定的账号决定，

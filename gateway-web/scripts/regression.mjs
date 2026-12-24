@@ -930,26 +930,6 @@ async function runTests(baseUrl, fixedToken, ownedInstance) {
       `start=${simStart.status} port=${st1.port} value=${r0 && r0.value} stop=${simStop.status}`);
   }
 
-  /* ---------- 13c. P3 访问控制页面接口 ---------- */
-  {
-    const rlist = await api('GET', '/api/access/rate-rules');
-    check('GET /api/access/rate-rules 返回数组', rlist.status === 200 && Array.isArray(dataOf(rlist)), `status=${rlist.status}`);
-    const rc = await api('POST', '/api/access/rate-rules', { name: '回归限流规则', path: '/api/history', method: 'GET', limitPerMinute: 60, limitPerHour: 1000, burst: 0, enabled: true });
-    const rid = (dataOf(rc) || {}).id || '';
-    const rup = rid ? await api('PUT', '/api/access/rate-rules/' + encodeURIComponent(rid), { name: '回归限流规则改', path: '/api/history', method: 'GET', limitPerMinute: 30, limitPerHour: 1000, burst: 5, enabled: true }) : { status: 0 };
-    const rdel = rid ? await api('DELETE', '/api/access/rate-rules/' + encodeURIComponent(rid)) : { status: 0 };
-    check('限流规则 创建/更新/删除 闭环',
-      rc.status === 200 && !!rid && rup.status === 200 && rdel.status === 200,
-      `create=${rc.status} id=${rid} update=${rup.status} delete=${rdel.status}`);
-    const rstats = await api('GET', '/api/access/rate-stats');
-    const rstatsData = dataOf(rstats) || {};
-    check('GET /api/access/rate-stats 返回统计结构',
-      rstats.status === 200 && typeof rstatsData.totalRequests === 'number' && typeof rstatsData.limitedRequests === 'number' && typeof rstatsData.avgLatencyMs === 'number',
-      `status=${rstats.status} total=${rstatsData.totalRequests}`);
-    const rlogs = await api('GET', '/api/access/rate-logs?limit=20');
-    check('GET /api/access/rate-logs 返回访问日志数组', rlogs.status === 200 && Array.isArray(dataOf(rlogs)), `status=${rlogs.status}`);
-  }
-
   /* ---------- 13d. 功能页补齐接口（概览趋势 / 历史多点 / 安全配置 / 报警规则 / 北向目标） ---------- */
   {
     const trend = await api('GET', '/api/diagnostics/trend?hours=1');

@@ -1,56 +1,188 @@
-//! `rate_limit` 模块的单元测试（随代码拆分就近迁移）。
+//! 被动速率限流单元测试：令牌桶、分层策略、来源隔离、有界桶表与 IP 提取。
 
 use super::*;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
-/// S02: 全新构造的 `RateLimiter` 的 `dropped_total` 必须为 0。
-#[test]
-fn rate_limiter_dropped_starts_at_zero() {
-    let rl = RateLimiter::default();
-    assert_eq!(rl.dropped_total(), 0);
+fn ip(last: u8) -> Option<IpAddr> {
+    Some(IpAddr::V4(Ipv4Addr::new(10, 0, 0, last)))
 }
 
-/// S02: `dropped_total` 在并发 fetch_add 下不会丢失更新（弱一致性验证）。
-#[test]
-fn rate_limiter_dropped_concurrent_addition() {
-    use std::sync::Arc;
-    let rl = Arc::new(RateLimiter::default());
-    let threads = 8usize;
-    let per_thread = 100u64;
-    std::thread::scope(|s| {
-        for _ in 0..threads {
-            let rl = rl.clone();
-            s.spawn(move || {
-                for _ in 0..per_thread {
-                    rl.dropped_total
-                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                }
-            });
-        }
-    });
-    assert_eq!(
-        rl.dropped_total(),
-        (threads as u64) * per_thread,
-        "concurrent fetch_add must not lose updates"
-    );
-}
-
-/// S02: 桶清理触发条件——`buckets.len() > MAX_RATE_BUCKETS` 时清空过期桶。
-/// 由于 MAX_RATE_BUCKETS 是私有常量，本测试用默认 RateLimiter 直接灌入桶后
-/// 验证清理行为（通过 `dropped_total` 不受影响间接确认）。
-#[test]
-fn rate_limiter_default_construction_works() {
-    // 仅为编译期验证 RateLimiter 现在仍可默认构造
-    let _ = RateLimiter::default();
-}
-
-fn sock(ip: &str) -> Option<std::net::SocketAddr> {
-    // IPv6 字面量必须加方括号才能带端口
+fn sock(ip: &str) -> Option<SocketAddr> {
     let addr = if ip.contains(':') {
         format!("[{ip}]:5000")
     } else {
         format!("{ip}:5000")
     };
     Some(addr.parse().expect("valid addr"))
+}
+
+fn small_policy() -> PassiveRatePolicy {
+    PassiveRatePolicy {
+        api: BucketPolicy {
+            capacity: 5.0,
+            refill_per_sec: 10.0,
+        },
+        write: BucketPolicy {
+            capacity: 2.0,
+            refill_per_sec: 1.0,
+        },
+        heavy: BucketPolicy {
+            capacity: 2.0,
+            refill_per_sec: 1.0,
+        },
+        auth: BucketPolicy {
+            capacity: 2.0,
+            refill_per_sec: 0.5,
+        },
+    }
+}
+
+#[test]
+fn token_bucket_allows_burst_then_rejects_with_retry_after() {
+    let policy = BucketPolicy {
+        capacity: 2.0,
+        refill_per_sec: 1.0,
+    };
+    let mut b = Bucket::full(policy, 1_000);
+    assert!(b.take(policy, 1_000).is_ok());
+    assert!(b.take(policy, 1_000).is_ok());
+    assert_eq!(b.take(policy, 1_000), Err(1));
+    // 过 1 秒补 1 个令牌后恢复放行
+    assert!(b.take(policy, 2_000).is_ok());
+    // 再过 500ms 只补半个令牌，不足 1 个 → 仍需等 1 秒
+    assert_eq!(b.take(policy, 2_500), Err(1));
+}
+
+#[test]
+fn token_bucket_refill_is_capped_at_capacity() {
+    let policy = BucketPolicy {
+        capacity: 2.0,
+        refill_per_sec: 10.0,
+    };
+    let mut b = Bucket::full(policy, 0);
+    // 空闲很久后最多仍只有 2 个突发令牌
+    assert!(b.take(policy, 60_000).is_ok());
+    assert!(b.take(policy, 60_000).is_ok());
+    assert!(b.take(policy, 60_000).is_err());
+}
+
+#[test]
+fn api_bucket_limits_burst_and_refills_over_time() {
+    let limiter = RateLimiter::with_policy(small_policy());
+    let m = Method::GET;
+    for _ in 0..5 {
+        assert!(limiter.check(ip(1), &m, "/api/status", 1_000).is_ok());
+    }
+    assert!(limiter.check(ip(1), &m, "/api/status", 1_000).is_err());
+    // 10 次/秒：过 100ms 补 1 个令牌
+    assert!(limiter.check(ip(1), &m, "/api/status", 1_100).is_ok());
+    assert!(limiter.check(ip(1), &m, "/api/status", 1_100).is_err());
+}
+
+#[test]
+fn clients_are_isolated_by_ip() {
+    let limiter = RateLimiter::with_policy(small_policy());
+    let m = Method::GET;
+    for _ in 0..5 {
+        assert!(limiter.check(ip(1), &m, "/api/status", 1_000).is_ok());
+    }
+    assert!(limiter.check(ip(1), &m, "/api/status", 1_000).is_err());
+    // 另一个来源独立计数，不受影响
+    assert!(limiter.check(ip(2), &m, "/api/status", 1_000).is_ok());
+}
+
+#[test]
+fn write_requests_have_stricter_bucket_than_reads() {
+    let limiter = RateLimiter::with_policy(small_policy());
+    let m = Method::POST;
+    assert!(limiter.check(ip(1), &m, "/api/config", 1_000).is_ok());
+    assert!(limiter.check(ip(1), &m, "/api/config", 1_000).is_ok());
+    // 写桶只有 2 个突发令牌，第 3 个写请求被拒（此时通用读桶仍有余额）
+    assert!(limiter.check(ip(1), &m, "/api/config", 1_000).is_err());
+    // 读请求不消耗写桶，仍可放行
+    assert!(limiter
+        .check(ip(1), &Method::GET, "/api/status", 1_000)
+        .is_ok());
+}
+
+#[test]
+fn heavy_reads_are_classified_and_limited() {
+    let limiter = RateLimiter::with_policy(small_policy());
+    let m = Method::GET;
+    for _ in 0..2 {
+        assert!(limiter
+            .check(ip(1), &m, "/api/history/query", 1_000)
+            .is_ok());
+    }
+    assert!(limiter
+        .check(ip(1), &m, "/api/history/export", 1_000)
+        .is_err());
+    // 普通读接口不受重查询桶影响
+    assert!(limiter.check(ip(1), &m, "/api/status", 1_000).is_ok());
+    // 日志下载与健康报告同属重查询（各自独立来源，便于验证分类）
+    assert!(limiter
+        .check(ip(2), &m, "/api/diagnostics/logs/download", 1_000)
+        .is_ok());
+    assert!(limiter
+        .check(ip(2), &m, "/api/diagnostics/logs/download", 1_000)
+        .is_ok());
+    assert!(limiter
+        .check(ip(2), &m, "/api/diagnostics/logs/download", 1_000)
+        .is_err());
+    assert!(limiter
+        .check(ip(3), &m, "/api/health/report", 1_000)
+        .is_ok());
+    assert!(limiter
+        .check(ip(3), &m, "/api/health/report", 1_000)
+        .is_ok());
+    assert!(limiter
+        .check(ip(3), &m, "/api/health/report", 1_000)
+        .is_err());
+}
+
+#[test]
+fn login_attempts_have_dedicated_stricter_bucket() {
+    let mut policy = small_policy();
+    // 放宽通用/写桶，确保第 3 次登录被拒来自独立的登录桶
+    policy.api.capacity = 10.0;
+    policy.write.capacity = 10.0;
+    let limiter = RateLimiter::with_policy(policy);
+    let m = Method::POST;
+    assert!(limiter.check(ip(1), &m, "/api/auth/login", 1_000).is_ok());
+    assert!(limiter.check(ip(1), &m, "/api/auth/login", 1_000).is_ok());
+    assert!(limiter.check(ip(1), &m, "/api/auth/login", 1_000).is_err());
+    // 其他普通读写请求仍可使用各自桶余额
+    assert!(limiter.check(ip(1), &m, "/api/config", 1_000).is_ok());
+    assert!(limiter
+        .check(ip(1), &Method::GET, "/api/status", 1_000)
+        .is_ok());
+}
+
+#[test]
+fn missing_connect_info_is_still_limited() {
+    let limiter = RateLimiter::with_policy(small_policy());
+    let m = Method::GET;
+    for _ in 0..5 {
+        assert!(limiter.check(None, &m, "/api/status", 1_000).is_ok());
+    }
+    assert!(limiter.check(None, &m, "/api/status", 1_000).is_err());
+}
+
+#[test]
+fn bucket_map_is_bounded_under_many_sources() {
+    let limiter = RateLimiter::with_policy(small_policy());
+    let m = Method::GET;
+    // 灌满上限后继续引入新来源：桶表不得无限增长
+    for i in 0..(MAX_TRACKED_CLIENTS as u32 + 50) {
+        let key = Some(IpAddr::V4(Ipv4Addr::from(0x0a00_0000 + i)));
+        assert!(limiter
+            .check(key, &m, "/api/status", 1_000 + i as u64)
+            .is_ok());
+    }
+    let len = limiter.clients.lock().len();
+    assert!(len <= MAX_TRACKED_CLIENTS, "桶表必须保持有界，实际 {}", len);
+    // 新来源仍能正常获得配额
+    assert!(limiter.check(ip(250), &m, "/api/status", 2_000).is_ok());
 }
 
 #[test]
@@ -60,21 +192,18 @@ fn client_ip_returns_none_without_connect_info() {
 
 #[test]
 fn client_ip_direct_connection_ignores_xff() {
-    // 非回环对端 = 直连：XFF 可被客户端伪造，一律不采纳
     let ip = client_ip(sock("192.168.1.10"), Some("9.9.9.9")).expect("some");
     assert_eq!(ip.to_string(), "192.168.1.10");
 }
 
 #[test]
 fn client_ip_loopback_peer_adopts_xff_rightmost_hop() {
-    // 常见反代用 $proxy_add_x_forwarded_for：客户端伪造值在左，真实客户端 IP 在右
     let ip = client_ip(sock("127.0.0.1"), Some("203.0.113.7, 10.0.0.1")).expect("some");
     assert_eq!(ip.to_string(), "10.0.0.1");
 }
 
 #[test]
 fn client_ip_loopback_peer_ignores_spoofed_left_hops() {
-    // 客户端在左侧伪造随机 IP 时，只取反代追加的最右一跳，无法轮换 IP 绕过限流
     let ip = client_ip(sock("127.0.0.1"), Some("198.51.100.66, 203.0.113.7")).expect("some");
     assert_eq!(ip.to_string(), "203.0.113.7");
     let ip2 = client_ip(sock("127.0.0.1"), Some("1.1.1.1, 2.2.2.2, 203.0.113.7")).expect("some");
@@ -82,183 +211,32 @@ fn client_ip_loopback_peer_ignores_spoofed_left_hops() {
 }
 
 #[test]
-fn client_ip_loopback_peer_falls_back_on_bad_xff() {
-    let ip = client_ip(sock("::1"), Some("not-an-ip")).expect("some");
-    assert_eq!(ip.to_string(), "::1");
-}
-
-#[test]
-fn client_ip_loopback_peer_without_xff_uses_peer() {
-    let ip = client_ip(sock("127.0.0.1"), None).expect("some");
+fn client_ip_loopback_invalid_xff_falls_back_to_peer() {
+    let ip = client_ip(sock("127.0.0.1"), Some("not-an-ip")).expect("some");
     assert_eq!(ip.to_string(), "127.0.0.1");
+    let ip2 = client_ip(sock("127.0.0.1"), None).expect("some");
+    assert_eq!(ip2.to_string(), "127.0.0.1");
 }
 
-// ===== 单飞规则刷新（Bug 170）=====
-
-/// 缓存未过期：直接复用，绝不触达 loader。
-#[tokio::test]
-async fn singleflight_uses_cache_within_ttl() {
-    use std::time::{Duration, Instant};
-
-    let cache = parking_lot::Mutex::new(Some((vec![7u8], Instant::now())));
-    let gate = tokio::sync::Mutex::new(());
-    let loads = std::sync::atomic::AtomicU64::new(0);
-
-    let (value, loaded) =
-        load_with_singleflight(&cache, &gate, Duration::from_secs(60), || async {
-            loads.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            vec![8u8]
-        })
-        .await;
-
-    assert_eq!(value, vec![7u8], "TTL 内应返回缓存值");
-    assert!(!loaded, "TTL 内不应触发加载");
-    assert_eq!(
-        loads.load(std::sync::atomic::Ordering::Relaxed),
-        0,
-        "TTL 内 loader 不得被调用"
-    );
-}
-
-/// 回归（Bug 170）：缓存过期瞬间 N 个并发调用只允许读一次库，其余复用结果。
-///
-/// 原实现无单飞：N 个并发请求各自 `spawn_blocking` 查一次规则库，在同一个
-/// `parking_lot` 互斥 + 5s `busy_timeout` 后串行排队 —— blocking 池被逐个占满、
-/// 尾请求延迟随 N 线性放大。本测试锁定「loader 只被调用一次」。
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn singleflight_coalesces_concurrent_refreshes() {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    use std::time::Duration;
-
-    const CALLERS: usize = 16;
-
-    let cache = Arc::new(parking_lot::Mutex::new(
-        None::<(Vec<u8>, std::time::Instant)>,
-    ));
-    let gate = Arc::new(tokio::sync::Mutex::new(()));
-    let loads = Arc::new(AtomicU64::new(0));
-
-    let mut handles = Vec::with_capacity(CALLERS);
-    for _ in 0..CALLERS {
-        let cache = cache.clone();
-        let gate = gate.clone();
-        let loads = loads.clone();
-        handles.push(tokio::spawn(async move {
-            load_with_singleflight(&cache, &gate, Duration::from_secs(60), move || async move {
-                loads.fetch_add(1, Ordering::Relaxed);
-                // 模拟一次慢查询：让并发调用都能挤进「过期」判定窗口
-                tokio::time::sleep(Duration::from_millis(20)).await;
-                vec![42u8]
-            })
-            .await
-        }));
-    }
-
-    let mut values = Vec::with_capacity(CALLERS);
-    for h in handles {
-        let (value, _loaded) = h.await.expect("task should not panic");
-        values.push(value);
-    }
-
-    assert_eq!(
-        loads.load(Ordering::Relaxed),
-        1,
-        "缓存过期瞬间的 {} 个并发调用只应触发 1 次读库",
-        CALLERS
-    );
-    assert!(
-        values.iter().all(|v| v == &vec![42u8]),
-        "所有调用都应拿到同一份刷新结果"
-    );
-}
-
-/// 过期缓存必须真的重新加载（单飞不能把刷新也一起吞掉，否则规则永不生效）。
-#[tokio::test]
-async fn singleflight_reloads_after_ttl_expiry() {
-    use std::time::{Duration, Instant};
-
-    let cache = parking_lot::Mutex::new(Some((vec![1u8], Instant::now())));
-    let gate = tokio::sync::Mutex::new(());
-
-    // ttl=0：任何缓存都视为已过期
-    let (value, loaded) =
-        load_with_singleflight(&cache, &gate, Duration::ZERO, || async { vec![2u8] }).await;
-
-    assert_eq!(value, vec![2u8], "过期后应返回新加载的值");
-    assert!(loaded, "过期后必须真正执行加载");
-    assert_eq!(
-        cached_fresh(&cache, Duration::from_secs(60)),
-        Some(vec![2u8]),
-        "刷新结果应回填缓存"
-    );
-}
-
-// ===== 访问日志批量写（Bug 171）=====
-
-fn log_entry(i: usize) -> gateway_core::config::ApiAccessLog {
-    gateway_core::config::ApiAccessLog {
-        id: 0,
-        ts: i as i64,
-        method: "GET".into(),
-        path: format!("/api/x{i}"),
-        status: 200,
-        latency_ms: 1,
-        client_ip: "-".into(),
-        limited: false,
-    }
-}
-
-/// 缓冲在达到阈值前不触发刷盘，达到阈值触发；`take` 取走全部且保序。
 #[test]
-fn access_log_buffer_flushes_at_threshold() {
-    let buf = AccessLogBuffer::default();
-    for i in 0..ACCESS_LOG_FLUSH_THRESHOLD - 1 {
-        assert!(!buf.push(log_entry(i)), "阈值前不应触发刷盘");
-    }
-    assert!(
-        buf.push(log_entry(ACCESS_LOG_FLUSH_THRESHOLD - 1)),
-        "达到阈值应立即触发刷盘"
-    );
-
-    let batch = buf.take();
-    assert_eq!(batch.len(), ACCESS_LOG_FLUSH_THRESHOLD);
-    assert_eq!(batch[0].path, "/api/x0", "批量必须保持入队顺序");
-    assert_eq!(
-        batch[ACCESS_LOG_FLUSH_THRESHOLD - 1].path,
-        format!("/api/x{}", ACCESS_LOG_FLUSH_THRESHOLD - 1)
-    );
-    assert!(buf.is_empty(), "take 后缓冲应为空");
-    assert_eq!(buf.dropped(), 0);
+fn client_ip_ipv6_loopback_peer_adopts_xff_rightmost_hop() {
+    let ip = client_ip(sock("::1"), Some("203.0.113.9, 2001:db8::1")).expect("some");
+    assert_eq!(ip.to_string(), "2001:db8::1");
 }
 
-/// 缓冲满时必须丢弃并计数，而不是无界增长（库卡住时保护主流程内存）。
+/// 生产策略参数守护：默认策略必须覆盖正常管理台并发拉取（数十个 GET），
+/// 且写操作、重查询、登录必须比普通读更严格。
 #[test]
-fn access_log_buffer_drops_when_full() {
-    let buf = AccessLogBuffer::default();
-    for i in 0..ACCESS_LOG_BUFFER_MAX {
-        buf.push(log_entry(i));
+fn default_policy_keeps_read_generous_and_specialized_tiers_stricter() {
+    let p = PassiveRatePolicy::default();
+    assert!(p.api.capacity >= 100.0, "通用读突发容量过低");
+    assert!(p.write.capacity <= p.api.capacity);
+    assert!(p.heavy.capacity <= p.api.capacity);
+    assert!(p.auth.capacity <= p.api.capacity);
+    assert!(p.write.refill_per_sec < p.api.refill_per_sec);
+    assert!(p.heavy.refill_per_sec < p.api.refill_per_sec);
+    assert!(p.auth.refill_per_sec < p.api.refill_per_sec);
+    for b in [p.api, p.write, p.heavy, p.auth] {
+        assert!(b.capacity >= 1.0 && b.refill_per_sec > 0.0);
     }
-    assert!(
-        !buf.push(log_entry(ACCESS_LOG_BUFFER_MAX)),
-        "满缓冲不应再触发刷盘"
-    );
-    assert_eq!(buf.dropped(), 1, "应记录丢弃条数");
-    assert_eq!(
-        buf.take().len(),
-        ACCESS_LOG_BUFFER_MAX,
-        "缓冲长度不得超过上限"
-    );
-}
-
-/// 复位守卫：即使刷盘任务 panic，`flushing` 标志也必须被复位，
-/// 否则访问日志会永久停止落库。
-#[test]
-fn flush_in_flight_guard_resets_flag() {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    let flag = AtomicBool::new(true);
-    {
-        let _guard = FlushInFlight(&flag);
-        assert!(flag.load(Ordering::Acquire), "进入作用域时标志应仍为 true");
-    }
-    assert!(!flag.load(Ordering::Acquire), "离开作用域后标志应复位");
 }

@@ -55,9 +55,8 @@
 | `reload_scope.rs` | 分节热更能力判定（`applied` / `restart_required` / 纯元数据） |
 | `bus.rs` / `point.rs` / `virtual_point.rs` / `mqtt.rs` / `web.rs` / `webhook.rs` / `ntp.rs` / `telemetry.rs` / `backoff.rs` / `self_heal.rs` | 各配置结构体（Serde 反序列化） |
 | `template.rs` | `TemplateManager`：内置+自定义设备模板 |
-| `store/rate_rules.rs` | API 限流规则 + 访问日志（SQLite） |
 
-> `template.rs`（模板定义 + 展开）属配置域逻辑，留在 `config/` 顶层；落盘持久化统一收在 `config/store/`，与纯配置模型区分。
+> `template.rs`（模板定义 + 展开）属配置域逻辑，留在 `config/` 顶层。
 
 配置热加载：`arc-swap` 原子替换，读取无锁；`Scheduler::reload` 动态增删采集任务。
 
@@ -128,7 +127,7 @@ Rust 侧（`vformula/tests.rs`）与前端侧（`formulaEngine.spec.ts`）读同
 
 - axum Router 按鉴权分组（见 5.1）
 - 中间件链（由外到内，对应 `build_router` 中 `.layer()` 的逆序叠加）：
-  `request_id` → `CatchPanicLayer` → `CorsLayer` → `rate_limit` → `ConcurrencyLimitLayer(64)` → `TraceLayer` → `CompressionLayer` → `envelope`（统一响应信封兜底，必须挂在压缩层内层）
+  `request_id` → `CatchPanicLayer` → `CorsLayer` → `rate_limit`（内置被动限流：按客户端 IP 的分层令牌桶，覆盖 `/api/*`，纯内存无配置项） → `ConcurrencyLimitLayer(64)` → `TraceLayer` → `CompressionLayer` → `envelope`（统一响应信封兜底，必须挂在压缩层内层）
 - `AppState` 共享：配置、队列、调度器、北向管理器、指标等
 - 统一 `require_auth` / `require_auth_if_anon_disabled` 鉴权中间件
 - 端点清单由 `scripts/gen_api_surface.py` 从各子域 `routes.rs` 生成到 [`docs/api-surface.md`](../api-surface.md)，CI 校验防漂移
@@ -137,7 +136,7 @@ Rust 侧（`vformula/tests.rs`）与前端侧（`formulaEngine.spec.ts`）读同
 
 **文件拆分**：`types.rs`（AppState + DTO + ApiResponse）、`error.rs`（ApiError + IntoResponse 转换）、
 `middleware/`（原单文件 `middleware.rs` 约 1.4k 行已按职责拆分：`mod.rs` 统一 re-export 保持 `web::middleware::*` 对外路径不变，
-子模块 `auth.rs` + `auth/`（鉴权）、`rate_limit.rs`（限流）、`request_id.rs`（请求 ID）、`envelope.rs`（统一信封）、`category.rs`（请求分类标记））
+子模块 `auth.rs` + `auth/`（鉴权）、`rate_limit.rs`（内置被动限流，原访问控制/限流规则页已下线）、`request_id.rs`（请求 ID）、`envelope.rs`（统一信封）、`category.rs`（请求分类标记））
 
 ### 6.8 平台服务（platform/）
 
