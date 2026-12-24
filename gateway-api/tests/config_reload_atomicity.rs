@@ -242,8 +242,8 @@ async fn concurrent_writes_never_expose_mixed_snapshot() {
         assert!(checks > 0, "读者一次都没读到快照");
     });
 
-    for i in 0..12 {
-        let (topic, user) = if i % 2 == 0 {
+    for i in 0..12usize {
+        let (topic, user) = if i.is_multiple_of(2) {
             ("gw/B", "adminB")
         } else {
             ("gw/A", "adminA")

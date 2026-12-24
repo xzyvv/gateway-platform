@@ -237,7 +237,7 @@ pub fn mc_check_end_code(code: u16) -> Result<(), String> {
 #[cfg(feature = "cjt188")]
 fn cjt188_version(index: u8) -> crate::south::protocol::cjt188::Cjt188Version {
     use crate::south::protocol::cjt188::Cjt188Version;
-    if index % 2 == 0 {
+    if index.is_multiple_of(2) {
         Cjt188Version::Vendor7
     } else {
         Cjt188Version::V2004

@@ -407,6 +407,15 @@ fn classify_write_uncertain(
 /// 写值有限性校验（位/线圈/布尔等非数值类型以及反向换算前的通用守卫）。
 ///
 /// NaN / ±Inf 无法编码为任何协议数值，在组帧/建链前拒绝。
+///
+/// 门控与调用方（modbus / mc / bacnet / s7comm）对齐，避免协议裁剪构建下
+/// 出现无调用方的死符号（CI 的 `-D dead_code` 协议矩阵门禁）。
+#[cfg(any(
+    feature = "modbus",
+    feature = "mc",
+    feature = "bacnet",
+    feature = "s7comm"
+))]
 pub(crate) fn ensure_write_value_finite(value: f64, kind: &str) -> CollectorResult<()> {
     if !value.is_finite() {
         return Err(CollectorError::InvalidConfig(format!(
