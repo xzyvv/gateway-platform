@@ -672,3 +672,36 @@ impl GatewayRuntime {
         })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 模板刷新/点位重载后必须同步更新报警引擎共享点位阈值，
+    /// 否则告警引擎仍按启动期快照判断阈值。
+    #[tokio::test]
+    async fn reload_expanded_points_updates_alarm_state() {
+        let alarm_state = Arc::new(crate::engine::alarm::AlarmRuntimeState::new(
+            Vec::new(),
+            None,
+            "test/topic",
+        ));
+        let runtime = crate::runtime::gateway::test_support::gateway_runtime_with_fake_bus_and_alarm_state_for_test(
+            alarm_state.clone(),
+        );
+        let point = crate::config::PointConfig {
+            id: "p1".into(),
+            bus: "b1".into(),
+            alarm_high: Some(42.0),
+            ..Default::default()
+        };
+        runtime
+            .reload_expanded_points(vec![point])
+            .await
+            .expect("points reload should succeed");
+        let stored = alarm_state
+            .point("p1")
+            .expect("alarm state must be updated");
+        assert_eq!(stored.alarm_high, Some(42.0));
+    }
+}

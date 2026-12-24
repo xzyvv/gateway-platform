@@ -24,7 +24,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
 
-mod frames;
+pub(crate) mod frames;
 use crate::south::protocol::common::codec::encode_bcd_value;
 use frames::{
     build_cjt188_frame, decode_cjt_value, encode_cjt_value, parse_cjt188_data_id,

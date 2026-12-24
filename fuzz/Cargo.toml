@@ -21,6 +21,10 @@ default-features = false
 features = [
   "modbus",
   "dlt645",
+  "cjt188",
+  "iec104",
+  "iec101",
+  "bacnet",
   "s7comm",
   "mc",
   "fuzz",
@@ -50,6 +54,34 @@ bench = false
 [[bin]]
 name = "mc_decode"
 path = "fuzz_targets/mc_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "cjt188_decode"
+path = "fuzz_targets/cjt188_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "iec104_asdu"
+path = "fuzz_targets/iec104_asdu.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "iec101_frame"
+path = "fuzz_targets/iec101_frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "bacnet_apdu"
+path = "fuzz_targets/bacnet_apdu.rs"
 test = false
 doc = false
 bench = false

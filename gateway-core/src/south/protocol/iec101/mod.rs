@@ -42,7 +42,7 @@ use crate::south::protocol::{
     clone_collector_error, convert_value, Collector, CollectorError, CollectorResult, ResultSlots,
 };
 
-mod frames;
+pub(crate) mod frames;
 mod write;
 use frames::{interrogation, parse_frame, request_class2, reset_link, Ft12Frame};
 

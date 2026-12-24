@@ -1,5 +1,48 @@
 use super::*;
 
+/// 能力构造器按协议形态声明，避免各协议能力位漂移。
+#[test]
+fn capability_constructors_cover_protocol_shapes() {
+    let modbus = ProtocolCapabilities::modbus();
+    assert!(modbus.supports_batch_read && modbus.supports_frame_extract);
+    assert!(modbus.supports_write && modbus.supports_scan_slaves);
+    assert!(modbus.supports_register_scan && modbus.supports_auto_detect);
+    assert!(modbus.supports_write_multi && modbus.supports_diag);
+
+    let bcd = ProtocolCapabilities::serial_bcd_meter_writable();
+    assert!(!bcd.supports_batch_read && bcd.supports_frame_extract);
+    assert!(bcd.supports_write && bcd.supports_diag && !bcd.supports_register_scan);
+
+    let tcp_write = ProtocolCapabilities::tcp_batch_write();
+    assert!(tcp_write.supports_batch_read && tcp_write.supports_write);
+    assert!(tcp_write.supports_register_scan && tcp_write.supports_diag);
+    assert!(!tcp_write.supports_frame_extract);
+
+    let tele_tcp = ProtocolCapabilities::telecontrol_tcp_write();
+    assert!(tele_tcp.supports_batch_read && tele_tcp.supports_write && tele_tcp.supports_diag);
+    assert!(!tele_tcp.supports_register_scan);
+
+    let s7 = ProtocolCapabilities::s7comm();
+    assert!(s7.supports_batch_read && s7.supports_write && s7.supports_write_multi);
+    assert!(s7.supports_diag);
+
+    let opcua = ProtocolCapabilities::tcp_batch_rw();
+    assert!(opcua.supports_batch_read && opcua.supports_write && opcua.supports_diag);
+    assert!(!opcua.supports_write_multi);
+
+    let bacnet = ProtocolCapabilities::bacnet_ip();
+    assert!(bacnet.supports_batch_read && bacnet.supports_write && bacnet.supports_diag);
+    assert!(!bacnet.supports_scan_slaves);
+
+    let iec101 = ProtocolCapabilities::serial_telecontrol();
+    assert!(iec101.supports_batch_read && iec101.supports_frame_extract);
+    assert!(iec101.supports_write && iec101.supports_diag);
+
+    let json = serde_json::to_value(modbus).expect("capabilities serialize");
+    assert_eq!(json["supports_batch_read"], true);
+    assert_eq!(json["supports_frame_extract"], true);
+}
+
 /// 校验 VALID_PROTOCOLS 与 PROTOCOL_ENTRIES 保持同步
 ///
 /// 防止新增协议时只改一处而漏改另一处：

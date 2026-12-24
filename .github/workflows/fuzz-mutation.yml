@@ -194,7 +194,15 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [modbus_decode, dlt645_decode, s7comm_decode, mc_decode]
+        target:
+          - modbus_decode
+          - dlt645_decode
+          - cjt188_decode
+          - s7comm_decode
+          - mc_decode
+          - iec104_asdu
+          - iec101_frame
+          - bacnet_apdu
     steps:
       - uses: actions/checkout@v7
 

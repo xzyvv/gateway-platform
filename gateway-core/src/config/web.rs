@@ -256,6 +256,14 @@ impl WebConfig {
                 self.listen_addr
             ));
         }
+        // 安全基线：全网卡监听时禁止匿名只读——否则同网段任意主机无需凭据即可读取
+        // 实时/报警/状态等数据。需要免登录看板时应保持在回环或显式收敛监听地址。
+        if self.binds_all_interfaces() && self.allow_anon_read {
+            violations.push(format!(
+                "Web 服务监听所有网卡({})且开启 web.allow_anon_read=true：同网段任意主机无需凭据即可读取监控数据。请关闭 web.allow_anon_read 或把 web.listen_addr 收敛到 127.0.0.1",
+                self.listen_addr
+            ));
+        }
         violations
     }
 }
@@ -450,5 +458,29 @@ mod tests {
         );
         cfg.listen_addr = "127.0.0.1:8080".into();
         assert!(!cfg.binds_all_interfaces());
+    }
+
+    #[test]
+    fn security_violations_block_anon_read_on_all_interfaces() {
+        let mut cfg = WebConfig {
+            password_hash: "pbkdf2$1000$c2FsdA==$aGFzaA==".into(),
+            listen_addr: "0.0.0.0:8080".into(),
+            ..WebConfig::default()
+        };
+        assert!(
+            cfg.security_violations().is_empty(),
+            "已设密码且关闭匿名读时全网卡监听应合规"
+        );
+
+        cfg.allow_anon_read = true;
+        let violations = cfg.security_violations();
+        assert!(
+            violations.iter().any(|v| v.contains("allow_anon_read")),
+            "全网卡监听 + 匿名只读必须属于硬性安全违规: {violations:?}"
+        );
+
+        // 收敛到回环后允许显式开启匿名只读（仅本机可访问）
+        cfg.listen_addr = "127.0.0.1:8080".into();
+        assert!(cfg.security_violations().is_empty());
     }
 }

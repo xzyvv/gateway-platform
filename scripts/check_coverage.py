@@ -33,22 +33,25 @@ from pathlib import Path
 # 很少（domain 3 个 #[test]、其中 license.rs 整文件无测试；runtime 3 个；
 # shared 42 个），真实覆盖率偏低，故按"当前基线 + 小幅提升"设保守地板，
 # 先建立防回落下限、保证 CI 不误红；待补测试并拿到新 lcov 实测值后，按上规则只上调。
+# 2026-12 均衡化更新：按 Linux CI 等效口径（core+api 全量测试）实测值
+# 统一留约 2~3pp 余量上调低覆盖目录地板，并补充 core/root（原 core/domain 已并入）。
+# 门禁只许上调，不许下调。
 THRESHOLDS: dict[str, dict[str, int]] = {
-    "total": {"lines": 66, "functions": 66},
-    "core": {"lines": 69, "functions": 70},
-    "core/config": {"lines": 80, "functions": 75},
-    "core/crypto": {"lines": 81, "functions": 72},
-    "core/domain": {"lines": 10, "functions": 10},
-    "core/engine": {"lines": 80, "functions": 81},
+    "total": {"lines": 78, "functions": 77},
+    "core": {"lines": 78, "functions": 78},
+    "core/config": {"lines": 86, "functions": 88},
+    "core/crypto": {"lines": 82, "functions": 80},
+    "core/engine": {"lines": 83, "functions": 81},
     "core/license": {"lines": 88, "functions": 85},
-    "core/north": {"lines": 62, "functions": 63},
-    "core/pipeline": {"lines": 82, "functions": 89},
-    "core/platform": {"lines": 53, "functions": 61},
-    "core/queue": {"lines": 73, "functions": 74},
-    "core/runtime": {"lines": 10, "functions": 10},
-    "core/shared": {"lines": 30, "functions": 30},
-    "core/south": {"lines": 60, "functions": 63},
-    "api/web": {"lines": 59, "functions": 56},
+    "core/north": {"lines": 73, "functions": 73},
+    "core/pipeline": {"lines": 88, "functions": 91},
+    "core/platform": {"lines": 71, "functions": 72},
+    "core/queue": {"lines": 77, "functions": 74},
+    "core/root": {"lines": 88, "functions": 88},
+    "core/runtime": {"lines": 72, "functions": 71},
+    "core/shared": {"lines": 83, "functions": 84},
+    "core/south": {"lines": 72, "functions": 73},
+    "api/web": {"lines": 78, "functions": 75},
 }
 
 

@@ -74,7 +74,7 @@ use crate::south::protocol::common::asdu::IoaDataMap;
 
 mod collector;
 mod command;
-mod frames;
+pub(crate) mod frames;
 mod interrogation;
 mod keepalive;
 mod params;

@@ -231,3 +231,147 @@ pub fn mc_decode_bit(data: &[u8], index: usize) -> Option<f64> {
 pub fn mc_check_end_code(code: u16) -> Result<(), String> {
     crate::south::protocol::mc::frames::check_end_code(code).map_err(|e| e.to_string())
 }
+
+// ===== CJT188 =====
+
+#[cfg(feature = "cjt188")]
+fn cjt188_version(index: u8) -> crate::south::protocol::cjt188::Cjt188Version {
+    use crate::south::protocol::cjt188::Cjt188Version;
+    if index % 2 == 0 {
+        Cjt188Version::Vendor7
+    } else {
+        Cjt188Version::V2004
+    }
+}
+
+#[cfg(feature = "cjt188")]
+pub fn cjt188_build_frame(addr: &[u8], ctrl: u8, data: &[u8]) -> Vec<u8> {
+    crate::south::protocol::cjt188::frames::build_cjt188_frame(addr, ctrl, data)
+}
+
+#[cfg(feature = "cjt188")]
+pub fn cjt188_parse_response(
+    response: &[u8],
+    expected_addr: &[u8],
+    version_index: u8,
+) -> Result<Vec<u8>, String> {
+    let metrics = crate::engine::metrics::Metrics::new();
+    crate::south::protocol::cjt188::frames::parse_cjt188_response_v(
+        response,
+        expected_addr,
+        &metrics,
+        cjt188_version(version_index),
+    )
+    .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "cjt188")]
+pub fn cjt188_uses_offset(version_index: u8) -> bool {
+    cjt188_version(version_index).uses_offset()
+}
+
+#[cfg(feature = "cjt188")]
+pub fn cjt188_extract_frame(
+    fb: &mut crate::south::bus::FrameBuffer,
+    expected_count: Option<u16>,
+) -> Option<Vec<u8>> {
+    crate::south::protocol::cjt188::frames::extract_cjt188_frame(fb, expected_count)
+}
+
+// ===== IEC 60870-5-104 =====
+
+#[cfg(feature = "iec104")]
+pub fn iec104_build_iframe(seq_send: u16, seq_recv: u16, asdu: &[u8]) -> Result<Vec<u8>, String> {
+    crate::south::protocol::iec104::frames::build_iframe(seq_send, seq_recv, asdu)
+        .map_err(|e| e.to_string())
+}
+
+/// 解析 ASDU 并返回结果分类码（不暴露内部枚举）：
+/// 0=Decoded 1=Empty 2=Unsupported 3=Truncated。
+#[cfg(feature = "iec104")]
+pub fn iec104_parse_asdu(asdu: &[u8], ca_bytes: u8) -> u8 {
+    use crate::south::protocol::common::asdu::{parse_asdu_checked, AsduDecode, IoaDataMap};
+    let mut data_map = IoaDataMap::new();
+    let addr_len = if ca_bytes == 2 { 2 } else { 1 };
+    match parse_asdu_checked(asdu, &mut data_map, addr_len) {
+        AsduDecode::Decoded => 0,
+        AsduDecode::Empty => 1,
+        AsduDecode::Unsupported(_) => 2,
+        AsduDecode::Truncated(_) => 3,
+    }
+}
+
+// ===== IEC 60870-5-101 =====
+
+#[cfg(feature = "iec101")]
+pub fn iec101_build_fixed(control: u8, addr: u8) -> Vec<u8> {
+    crate::south::protocol::iec101::frames::build_fixed_frame(control, addr)
+}
+
+#[cfg(feature = "iec101")]
+pub fn iec101_build_variable(control: u8, addr: u8, asdu: &[u8]) -> Vec<u8> {
+    crate::south::protocol::iec101::frames::build_variable_frame(control, addr, asdu)
+}
+
+/// 解析 FT1.2 帧并返回分类码：0=Ack 1=Fixed 2=Variable。
+#[cfg(feature = "iec101")]
+pub fn iec101_parse_frame(frame: &[u8]) -> Result<u8, String> {
+    use crate::south::protocol::iec101::frames::Ft12Frame;
+    crate::south::protocol::iec101::frames::parse_frame(frame)
+        .map(|f| match f {
+            Ft12Frame::Ack => 0,
+            Ft12Frame::Fixed { .. } => 1,
+            Ft12Frame::Variable { .. } => 2,
+        })
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "iec101")]
+pub fn iec101_extract_frame(
+    fb: &mut crate::south::bus::FrameBuffer,
+    expected_count: Option<u16>,
+) -> Option<Vec<u8>> {
+    crate::south::protocol::iec101::frames::extract_iec101_frame(fb, expected_count)
+}
+
+// ===== BACnet/IP APDU =====
+
+#[cfg(feature = "bacnet")]
+pub fn bacnet_parse_value_from_apdu(apdu: &[u8], expected_invoke_id: u8) -> Result<(), String> {
+    crate::south::protocol::bacnet::frames::parse_value_from_apdu(apdu, expected_invoke_id)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "bacnet")]
+pub fn bacnet_parse_i_am_apdu(apdu: &[u8]) -> Result<(), String> {
+    crate::south::protocol::bacnet::frames::parse_i_am_apdu(apdu)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "bacnet")]
+pub fn bacnet_parse_cov_notification_apdu(apdu: &[u8]) -> Result<(), String> {
+    crate::south::protocol::bacnet::frames::parse_cov_notification_apdu(apdu)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "bacnet")]
+pub fn bacnet_parse_subscribe_cov_ack(apdu: &[u8], expected_invoke_id: u8) -> Result<(), String> {
+    crate::south::protocol::bacnet::frames::parse_subscribe_cov_ack(apdu, expected_invoke_id)
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "bacnet")]
+pub fn bacnet_parse_rpm_ack(apdu: &[u8], expected_invoke_id: u8) -> Result<(), String> {
+    crate::south::protocol::bacnet::frames::parse_rpm_ack(apdu, expected_invoke_id)
+        .map(|_| ())
+        .map_err(|e| e.to_string())
+}
+
+#[cfg(feature = "bacnet")]
+pub fn bacnet_parse_write_property_ack(apdu: &[u8], expected_invoke_id: u8) -> Result<(), String> {
+    crate::south::protocol::bacnet::frames::parse_write_property_ack(apdu, expected_invoke_id)
+        .map_err(|e| e.to_string())
+}

@@ -100,7 +100,7 @@ impl AlarmRuntimeState {
         }
     }
 
-    fn point(&self, point_id: &str) -> Option<PointConfig> {
+    pub(crate) fn point(&self, point_id: &str) -> Option<PointConfig> {
         self.points.read().get(point_id).cloned()
     }
 
