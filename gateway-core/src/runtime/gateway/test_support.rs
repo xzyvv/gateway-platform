@@ -40,7 +40,6 @@ pub fn gateway_runtime_with_serial_mgr_for_test(serial_mgr: SerialManager) -> Ar
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
         virtual_points: VirtualPointEngine::empty(),
-        quality_rules: Arc::new(crate::pipeline::quality_rules::QualityRuleRuntime::default()),
         queue: queue.clone(),
         realtime_bus: None,
         north_tx: None,
@@ -125,7 +124,6 @@ pub fn gateway_runtime_with_fake_bus_for_test(write_ok: bool) -> Arc<GatewayRunt
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
         virtual_points: VirtualPointEngine::empty(),
-        quality_rules: Arc::new(crate::pipeline::quality_rules::QualityRuleRuntime::default()),
         queue: queue.clone(),
         realtime_bus: None,
         north_tx: None,

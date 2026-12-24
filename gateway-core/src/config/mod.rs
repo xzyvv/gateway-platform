@@ -64,9 +64,7 @@ pub use queue::{QueueConfig, DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, MIN_RET
 pub use reload_scope::{reload_scope, ReloadScope};
 pub use self_heal::SelfHealConfig;
 pub use shard::expand_includes;
-pub use store::{
-    ApiAccessLog, QualityRule, QualityRuleStore, RateLimitStats, RateRule, RateRuleStore,
-};
+pub use store::{ApiAccessLog, RateLimitStats, RateRule, RateRuleStore};
 pub use telemetry::TelemetryConfig;
 pub use template::{DeviceTemplate, TemplateManager, MAX_TEMPLATE_POINTS};
 pub use unit::{is_recommended as is_recommended_unit, validate_unit, RECOMMENDED_UNITS};

@@ -120,9 +120,6 @@ impl SoakFarm {
         let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
             edge: Arc::new(EdgeProcessor::new()),
             virtual_points: gateway_core::pipeline::VirtualPointEngine::empty(),
-            quality_rules: Arc::new(
-                gateway_core::pipeline::quality_rules::QualityRuleRuntime::default(),
-            ),
             queue: queue.clone(),
             realtime_bus: Some(realtime_bus.clone()),
             north_tx: Some(north_tx),

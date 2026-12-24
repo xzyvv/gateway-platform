@@ -528,10 +528,6 @@ mod tests {
             ),
             ("pipeline/nodes.rs", include_str!("../pipeline/nodes.rs")),
             (
-                "pipeline/quality_rules.rs",
-                include_str!("../pipeline/quality_rules.rs"),
-            ),
-            (
                 "south/protocol/modbus/batch.rs",
                 include_str!("../south/protocol/modbus/batch.rs"),
             ),

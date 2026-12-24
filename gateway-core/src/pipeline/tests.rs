@@ -3,7 +3,7 @@
 //! 从 `mod.rs` 拆出（C24 行数预算），测试内容与断言不变。
 
 use super::*;
-use crate::config::{QualityRule, VirtualPoint};
+use crate::config::VirtualPoint;
 use crate::engine::metrics::Metrics;
 use crate::engine::model::Quality;
 use crate::north::NorthFeed;
@@ -98,30 +98,11 @@ fn spawn_pipeline(
     Arc<DataQueue>,
     crate::north::NorthReceiver,
 ) {
-    spawn_pipeline_with_edge(
-        EdgeProcessor::new(),
-        vps,
-        Arc::new(quality_rules::QualityRuleRuntime::default()),
-    )
-}
-
-/// 同上，但允许自定义边缘节点序列（用于验证「派生点不经过边缘阶段」）
-/// 与质量规则运行时（用于验证阶段顺序）。
-fn spawn_pipeline_with_edge(
-    edge: EdgeProcessor,
-    vps: Vec<VirtualPoint>,
-    qr: Arc<quality_rules::QualityRuleRuntime>,
-) -> (
-    Arc<ProcessingPipeline>,
-    Arc<DataQueue>,
-    crate::north::NorthReceiver,
-) {
     let queue = Arc::new(DataQueue::new_memory().expect("memory queue"));
     let (north_tx, north_rx) = NorthFeed::channel(16);
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
-        edge: Arc::new(edge),
+        edge: Arc::new(EdgeProcessor::new()),
         virtual_points: VirtualPointEngine::new(vps),
-        quality_rules: qr,
         queue: queue.clone(),
         realtime_bus: None,
         north_tx: Some(north_tx),
@@ -150,7 +131,6 @@ fn spawn_pipeline_with_bus(edge: EdgeProcessor, vps: Vec<VirtualPoint>) -> Pipel
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(edge),
         virtual_points: VirtualPointEngine::new(vps),
-        quality_rules: Arc::new(quality_rules::QualityRuleRuntime::default()),
         queue: queue.clone(),
         realtime_bus: Some(bus),
         north_tx: Some(north_tx),
@@ -271,72 +251,6 @@ async fn failed_points_reach_queue() {
     );
 }
 
-/// 构造一条「取值超过上限即降级为 Bad」的质量规则。
-fn range_max_rule(max: f64) -> QualityRule {
-    QualityRule {
-        id: "qr_map".into(),
-        name: "map-range".into(),
-        condition: "range".into(),
-        min: None,
-        max: Some(max),
-        max_rate: None,
-        stale_seconds: None,
-        result_quality: "bad".into(),
-        enabled: true,
-        created_at: 0,
-        updated_at: 0,
-    }
-}
-
-/// I-52：完整阶段顺序必须是「质量规则 → 虚拟点」。
-///
-/// p1 原始值 10.0，质量规则上限 5 → 降级 Bad；
-/// 再由虚拟点 `{p1} + 1` 验证：p1 已被降级 → 不进实时值缓存 → 虚拟点必须报错。
-#[tokio::test]
-async fn stage_order_quality_rules_then_virtual() {
-    let qr = Arc::new(quality_rules::QualityRuleRuntime::new(vec![
-        range_max_rule(5.0),
-    ]));
-    let (pipeline, _queue, mut north_rx) = spawn_pipeline_with_edge(
-        EdgeProcessor::new(),
-        vec![virtual_point("vp1", "{p1} + 1")],
-        qr,
-    );
-
-    pipeline
-        .submit(CollectedBatch::new(vec![(
-            point("p1", 0.0),
-            DataPoint::good("p1", "dev", 10.0, 10.0, "f32"),
-        )]))
-        .await;
-
-    let batch = tokio::time::timeout(Duration::from_secs(2), north_rx.recv())
-        .await
-        .expect("管道必须在超时前产出批次")
-        .expect("北向通道不应关闭");
-
-    let p1 = batch.iter().find(|d| d.point_id == "p1").expect("缺 p1");
-    assert_eq!(
-        p1.quality,
-        Quality::Bad,
-        "质量规则必须看到 10（>5）并降级，实际 {:?}",
-        p1.quality
-    );
-    assert_eq!(p1.quality_reason, "quality_rule:map-range");
-
-    let vp = batch
-        .iter()
-        .find(|d| d.point_id == "vp1")
-        .expect("虚拟点必须上报错误点");
-    assert_eq!(
-        vp.quality,
-        Quality::Uncertain,
-        "虚拟点求值必须晚于质量规则，降级点不得进入实时值缓存"
-    );
-    assert_eq!(vp.quality_reason, "virtual_point:ERROR");
-    assert_eq!(vp.value, 0.0);
-}
-
 /// 丢弃所有派生点（`raw_type == "virtual"`）的边缘节点。
 struct DropVirtualNode;
 
@@ -366,7 +280,6 @@ async fn derived_point_bypasses_edge_stage() {
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::with_nodes(vec![Box::new(DropVirtualNode)])),
         virtual_points: VirtualPointEngine::new(vec![virtual_point("vp1", "{p1} + 1")]),
-        quality_rules: Arc::new(quality_rules::QualityRuleRuntime::default()),
         queue: queue.clone(),
         realtime_bus: None,
         north_tx: Some(north_tx),

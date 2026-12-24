@@ -7,7 +7,6 @@
   .app[data-fp="template"] .fp[data-fp="template"],
   .app[data-fp="alarm"]    .fp[data-fp="alarm"],
   .app[data-fp="history"]  .fp[data-fp="history"],
-  .app[data-fp="quality"]  .fp[data-fp="quality"],
   .app[data-fp="access"]   .fp[data-fp="access"]{display:flex}
   .fp-wrap{flex:1;display:flex;flex-direction:column;gap:14px;padding:16px 20px 24px;min-width:0;min-height:0}
   .fp-head{display:flex;align-items:flex-start;gap:12px;padding-bottom:12px;border-bottom:1px solid var(--line)}
@@ -1217,18 +1216,12 @@
 .fp[data-fp="system"] .sys-wd-row{font-size:12.5px;line-height:1.7;color:#475569}
 .fp[data-fp="system"] .sys-wd-row b{color:var(--ink)}
 
-/* 质量规则 / 访问控制：规则 ID 与日志说明等辅助文字保持与表格一致的可读字号 */
-.fp[data-fp="quality"] .fp-table .hint,
+/* 访问控制：规则 ID 与日志说明等辅助文字保持与表格一致的可读字号 */
 .fp[data-fp="access"] .fp-table .hint{font-size:12px;color:var(--muted)}
-.fp[data-fp="quality"] .fp-table td:last-child,
 .fp[data-fp="access"] .fp-table td:last-child{white-space:nowrap}
-.fp[data-fp="quality"] .fp-table td .btn-light,
 .fp[data-fp="access"] .fp-table td .btn-light{display:inline-flex;vertical-align:middle;height:29px;padding:0 10px;margin:0 6px 0 0;font-size:12px}
-.fp[data-fp="quality"] .fp-table td .btn-light:last-child,
 .fp[data-fp="access"] .fp-table td .btn-light:last-child{margin-right:0}
-.fp[data-fp="quality"] .fp-form .fp-frow,
 .fp[data-fp="access"] .fp-form .fp-frow{gap:12px 14px}
-.fp[data-fp="quality"] .fp-form,
 .fp[data-fp="access"] .fp-form{gap:12px}
 
 /* 报警配置：规则编辑/批量新建与列表控件对齐到统一字号 */

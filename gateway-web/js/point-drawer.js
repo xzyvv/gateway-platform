@@ -654,13 +654,13 @@ function nextDI(list, proto, cjtLen){
       used.forEach(h => { const n = parseInt(h, 16); if(isFinite(n) && n > max) max = n; });
       for(let n = Math.max(1, max + 1); n <= 0xFFFF; n++){
         const h = n.toString(16).toUpperCase().padStart(4, '0');
-        if(!used.has(h)) return h + 'H';
+        if(!used.has(h)) return h;
       }
       return '—';
     }
     for(let n = 1; n <= 0xFFFF; n++){
       const h = '0000000000' + n.toString(16).toUpperCase().padStart(4, '0');
-      if(!used.has(h)) return h + 'H';
+      if(!used.has(h)) return h;
     }
     return '—';
   }
@@ -669,8 +669,8 @@ function nextDI(list, proto, cjtLen){
     return /^[0-9A-F]{1,8}$/.test(h) ? parseInt(h, 16) : null;
   }).filter(n => n !== null);
   const used = new Set(items);
-  const hex8 = n => n.toString(16).toUpperCase().padStart(8, '0') + 'H';
-  if(!items.length) return '00000000H';
+  const hex8 = n => n.toString(16).toUpperCase().padStart(8, '0');
+  if(!items.length) return '00000000';
   if(proto === 'dlt645'){
     /* 末位语义位：沿用该设备上最常见的一个（00=当前值 / 01=累计量） */
     const tails = items.map(n => n & 0xFF);

@@ -102,9 +102,6 @@ pub(crate) fn build_app_state(inputs: AppStateInputs<'_>) -> Arc<AppState> {
             // S2: 跨平台审计日志路径
             audit,
             rate_rules: deps.rate_rules.clone(),
-            quality_rule_store: deps.quality_rule_store.clone(),
-            // DD-14：与 pipeline 共享同一质量规则运行时，写接口经此重装规则。
-            quality_rule_installer: north.quality_rules.clone(),
             write_idempotency: Arc::new(
                 gateway_api::web::write_idempotency::WriteIdempotencyStore::new(),
             ),

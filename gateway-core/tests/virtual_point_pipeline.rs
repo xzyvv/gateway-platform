@@ -131,9 +131,6 @@ async fn derived_virtual_point_reaches_queue_and_northbound() {
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
         virtual_points: engine.clone(),
-        quality_rules: Arc::new(
-            gateway_core::pipeline::quality_rules::QualityRuleRuntime::default(),
-        ),
         queue: queue.clone(),
         realtime_bus: Some(bus.clone()),
         north_tx: Some(north_tx),
@@ -204,9 +201,6 @@ async fn virtual_point_source_ts_equals_timestamp() {
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
         virtual_points: engine.clone(),
-        quality_rules: Arc::new(
-            gateway_core::pipeline::quality_rules::QualityRuleRuntime::default(),
-        ),
         queue: queue.clone(),
         realtime_bus: Some(bus.clone()),
         north_tx: None,
@@ -255,9 +249,6 @@ async fn derived_value_is_not_re_emitted_when_input_unchanged() {
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
         virtual_points: engine.clone(),
-        quality_rules: Arc::new(
-            gateway_core::pipeline::quality_rules::QualityRuleRuntime::default(),
-        ),
         queue: queue.clone(),
         realtime_bus: None,
         north_tx: None,

@@ -6,7 +6,7 @@
 
 **数据来源**：`gateway-api/src/web/mod.rs`（health 探针）+ `gateway-api/src/web/api/*/routes.rs`（各业务子域）。
 
-**统计**：14 个路由组 / 90 条唯一路径 / 102 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
+**统计**：13 个路由组 / 88 条唯一路径 / 98 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
 
 **鉴权说明**：`token` = 始终需要 `Authorization: Bearer <token>`；`token（allow_anon_read=true 时可匿名）` = 匿名只读开关打开时可不带 token；
 `无` = 公开端点。
@@ -166,17 +166,6 @@
 | GET | `/api/protocols` | token（`allow_anon_read=true` 时可匿名） | `list_protocols` |
 | GET | `/api/point-fields` | token（`allow_anon_read=true` 时可匿名） | `get_point_fields` |
 | GET | `/api/protocols/:name/diag` | token（`allow_anon_read=true` 时可匿名） | `get_protocol_diag` |
-
-## `quality` — 数据质量规则
-
-入口函数：`quality_routes`；端点数：4
-
-| 方法 | 路径 | 鉴权 | 处理器 |
-|---|---|---|---|
-| GET | `/api/quality/rules` | token（`allow_anon_read=true` 时可匿名） | `list_quality_rules` |
-| POST | `/api/quality/rules` | token | `create_quality_rule` |
-| PUT | `/api/quality/rules/:id` | token | `update_quality_rule` |
-| DELETE | `/api/quality/rules/:id` | token | `delete_quality_rule` |
 
 ## `realtime` — 实时数据 / WebSocket
 

@@ -1,6 +1,6 @@
 # 数据处理链路不变量清单
 
-本文回答什么问题：一条采集数据从协议栈产出到北向社会，中间每一段「必须成立」的规则是什么；现场出现「数据对不上」时，如何判断问题出在采集、换算、质量规则、虚拟点还是分发；哪些规则已有测试守护，哪些只是代码约定、属于后续补测试的缺口。
+本文回答什么问题：一条采集数据从协议栈产出到北向社会，中间每一段「必须成立」的规则是什么；现场出现「数据对不上」时，如何判断问题出在采集、换算、虚拟点还是分发；哪些规则已有测试守护，哪些只是代码约定、属于后续补测试的缺口。
 
 适用范围：`gateway-core` 的数据处理主链路。读写两侧的持久化不变量见 `docs/architecture/read-write-invariants.md`，链路总览见 `docs/architecture/data-flow.md`，点位换算配置见 `docs/点位配置与换算.md`。
 
@@ -9,7 +9,7 @@
 - 【无（缺口）】表示仅靠代码约定或注释维持，没有直接断言；这是后续补测试的清单来源。
 - 行号均相对于仓库根目录，随代码演进可能漂移，语义以函数名为准。
 
-> **2026-12-05 分诊**：旧「12 条缺口」中的 I-20、I-34 是原实现缺陷且已修复，其余 10 条是行为确认/测试补强；当前唯一保留的 I-30 内部 state 文案问题不属于北向契约。逐条结论见 [08-守护缺口总表 §8.2](../audit-2026-11/08-守护缺口总表.md#82-数据管线旧12-条缺口)。
+> **2026-12-05 分诊**：旧「12 条缺口」中的 I-34 是原实现缺陷且已修复，其余缺口为行为确认/测试补强；当前唯一保留的 I-30 内部 state 文案问题不属于北向契约。逐条结论见 [08-守护缺口总表 §8.2](../audit-2026-11/08-守护缺口总表.md#82-数据管线旧12-条缺口)。
 
 主链路顺序（详见 §6 的 I-52）：
 
@@ -17,7 +17,6 @@
 采集（协议解码 + 公式/scale/offset/CT-PT）
   → EdgeProcessor（聚合 / 死区 / 变化）
   → ConvertEngine（raw / linear / enum 模板）
-  → quality_rules（range / rate / nan）
   → 虚拟点位求值
   → RealtimeBus（可丢） + NorthFeed（不丢） + DataQueue（落盘）
   → NorthDispatcher（feed 型 connector）
@@ -39,7 +38,7 @@
 | I-07 | 调度器 `Err` 路径的失败点必须满足：`source_ts` 为 last_good 的原始采集时刻，`stale_count` 随连续失败递增，`quality` 由设备状态递进得出。 | `gateway-core/src/south/scheduler/results.rs:115-134`、`:153-161`、`gateway-core/src/engine/model.rs:293-295` | 【有守护】`gateway-core/src/engine/model.rs:377-379`（`source_ts`/`stale_count`）、`gateway-core/src/south/scheduler/device_state/tests.rs:19-62`（质量递进与 stale 计数） | 失败点时间戳变成本轮时间，平台无法判断值已经陈旧了多久。 |
 | I-08 | 采集失败以 `Ok(DataPoint{quality: Bad})` 返回时，必须与 `Err` 路径同口径：复用 last_good 值与采集时刻（`raw_type=last_good`）；从未成功才保持 `none`/0。不得再上送 value=0、source_ts=0。 | `gateway-core/src/south/scheduler/results.rs:26-54`（统一构造）、`:106-115`（接入两种降级路径） | 【有守护】`gateway-core/src/south/scheduler/tests.rs:834-911`（契约）、`:915-977`（经 `handle_results` 到上报队列的端到端接线） | 同一条「失败」在两条路径上字段语义不同：一条带 last_good，另一条是 0 值且 `source_ts=0`（1970），现场极易误读。 |
 | I-09 | `Ok` 且 `quality != Good` 的结果必须计入采集失败指标，不能按 `result.is_ok()` 判定成功。 | `gateway-core/src/south/scheduler/spawning.rs:216-235` | 【有守护】`gateway-core/src/south/scheduler/tests.rs:140-210` | Modbus 整条总线故障但 `collect_failures` 为 0，监控显示零故障。 |
-| I-10 | 所有非空 `quality_reason` 统一为 `<场景>:<稳定码>`（成功为空串）：`collect_failed:<CODE>`、`modbus_decode:DECODE`、`value:NON_FINITE[_RAW]`、`convert:NON_FINITE`、`quality_rule:<规则名>`、`virtual_point:ERROR`、`aggregate:EMPTY_WINDOW`、`opcua_status_<Status>:OTHER`。 | `gateway-core/src/south/protocol/mod.rs:224-226`、`gateway-core/src/engine/model.rs:223`、`gateway-core/src/south/protocol/modbus/batch.rs:129-133`、`gateway-core/src/pipeline/convert.rs:214`、`gateway-core/src/pipeline/virtual_point.rs:351`、`gateway-core/src/pipeline/nodes.rs:54`、`gateway-core/src/pipeline/quality_rules.rs:119` | 【有守护】`gateway-core/src/engine/model.rs` 的 `quality_reason_follows_scene_code_contract`（校验公共构造函数 + 扫描各阶段赋值字面量） | 按冒号切分统计错因的脚本会把解码失败、换算降级归入未知分类。 |
+| I-10 | 所有非空 `quality_reason` 统一为 `<场景>:<稳定码>`（成功为空串）：`collect_failed:<CODE>`、`modbus_decode:DECODE`、`value:NON_FINITE[_RAW]`、`convert:NON_FINITE`、`virtual_point:ERROR`、`aggregate:EMPTY_WINDOW`、`opcua_status_<Status>:OTHER`。 | `gateway-core/src/south/protocol/mod.rs:224-226`、`gateway-core/src/engine/model.rs:223`、`gateway-core/src/south/protocol/modbus/batch.rs:129-133`、`gateway-core/src/pipeline/convert.rs:214`、`gateway-core/src/pipeline/virtual_point.rs:351`、`gateway-core/src/pipeline/nodes.rs:54` | 【有守护】`gateway-core/src/engine/model.rs` 的 `quality_reason_follows_scene_code_contract`（校验公共构造函数 + 扫描各阶段赋值字面量） | 按冒号切分统计错因的脚本会把解码失败、换算降级归入未知分类。 |
 
 ### 质量原因编码表（I-10 决策）
 
@@ -53,7 +52,6 @@
 | `modbus_decode` | `DECODE` | `modbus/batch.rs` | Modbus 批量解码失败 |
 | `value` | `NON_FINITE` / `NON_FINITE_RAW` | `DataPoint::good` | 非有限值降级（`value` 优先于 `raw_value`） |
 | `convert` | `NON_FINITE` | `pipeline/convert.rs` | 线性换算结果非有限 |
-| `quality_rule` | 规则名 | `pipeline/quality_rules.rs` | 第二段为用户配置的规则名（例外，但场景固定） |
 | `virtual_point` | `ERROR` | `pipeline/virtual_point.rs` | 公式缺失依赖/循环引用等求值失败 |
 | `aggregate` | `EMPTY_WINDOW` | `pipeline/nodes.rs` | 聚合窗口内无样本 |
 | `opcua_status_<Status>` | `OTHER` | OPC UA 读路径 | 场景内嵌原始 StatusCode，便于北向分类 |
@@ -73,9 +71,6 @@
 | I-15 | 反向换算必须与读路径对偶：先除变比，再 `(v-offset)/scale`；`scale=0` 时不反解；公式不反推。 | `gateway-core/src/south/protocol/common/decode.rs:241-292` | 【有守护】`gateway-core/src/south/protocol/common/decode/tests.rs:295-356` | 下发值与回读值长期对不上，形成「写成功、读不符」。 |
 | I-16 | convert 模板只作用于 Good 点：linear 结果非有限时降级 `Uncertain` 并置 reason `convert:NON_FINITE`；enum 只写 `value_text`，不得改 `value`。 | `gateway-core/src/pipeline/convert.rs:186-237` | 【有守护】`gateway-core/src/pipeline/convert.rs:458-473`、`:553-575` | 坏值继续上行；枚举点数值被文本覆盖后无法参与阈值/报警。 |
 | I-17 | 同一 point 的多条 convert 规则必须按配置顺序应用（例如 linear 先算、enum 后查表）。 | `gateway-core/src/pipeline/convert.rs:51-65`、`:197-201` | 【有守护】`gateway-core/src/pipeline/convert.rs:381-420` | enum 用换算前的值查表，命中错误标签。 |
-| I-18 | 质量规则只作用于 Good 点，按规则列表顺序首个命中即生效并终止；命中原因固定为 `quality_rule:<name>`。 | `gateway-core/src/pipeline/quality_rules.rs:68-123` | 【有守护】`gateway-core/src/pipeline/quality_rules.rs:364` 的 `first_matching_quality_rule_wins` | 已判 Bad/Uncertain 的点被「洗白」；多个规则叠加改写原始故障原因。 |
-| I-19 | rate 规则必须与同 `point_id` 的上一次采样值比较，首样本永不命中；上值表上限 4096 点、TTL 1 小时，超限先按时间淘汰、仍超则整体清空。 | `gateway-core/src/pipeline/quality_rules.rs:27-31`、`:84-106`、`:150-158` | 【有守护】上一采样比较 `:239-258`；容量/TTL 清理由 `gateway-core/src/pipeline/quality_rules.rs:406` 的 `rate_history_table_expires_old_entries`、`:427` 的 `rate_history_table_clears_when_over_capacity` 守护 | 点位数逼近上限时短时丢失历史基准，rate 规则在部分点上静默失效。 |
-| I-20 | `stale` 不得由质量规则判定，必须由调度器的连续失败/超时机制负责；质量规则不得产出 `Stale`。 | `gateway-core/src/pipeline/quality_rules.rs:12-16`、`:114-115` | 【有守护】`gateway-core/src/pipeline/quality_rules.rs:454` 的 `quality_rules_never_produce_stale`；本批最小修复 `quality_from_str` 把 `old/stale` 降级为 `Uncertain`（原先会产出 `Stale`） | 两套口径互相覆盖，前端质量码与退避计数不一致。 |
 | I-21 | 死区按 `abs(value-last) < deadband` 过滤；变化节点在 `deadband>0` 时复用死区阈值、否则用 `EPSILON`；NaN/Inf 直接放行且不更新基线。 | `gateway-core/src/pipeline/nodes.rs:308-327`、`:368-400` | 【有守护】`gateway-core/src/pipeline/edge/tests.rs:39-58`、`:103-121` | 异常值污染基线导致后续比较全失效；变化上报退化为每样本都传。 |
 | I-22 | 死区/变化/聚合判定的对象是 convert 模板**之前**的 `value`（边缘处理先于 convert 执行）。 | `gateway-core/src/pipeline/mod.rs:291-312` | 【有守护】`gateway-core/src/pipeline/mod.rs` 的 `stage_order_is_edge_then_convert_then_virtual`（原始差 0.2 被死区过滤，若先换算则差 2.0 会漏过） | 同时配置 linear 模板与 deadband 时，阈值按转换前量纲判定，过滤量与配置直觉不符。 |
 | I-23 | 聚合只对配置了 `aggregation` 的 Good 点生效，原始样本不上行；聚合点 `timestamp=source_ts=窗口右边界`、`raw_type="aggregated"`；空窗口必须产出 `Bad`/`empty_window` 占位点。 | `gateway-core/src/pipeline/nodes.rs:28-60`、`:153-163`、`:176-247` | 【有守护】`gateway-core/src/pipeline/edge/tests.rs:177-237` | 原始点与聚合点重复上行；设备离线期间平台收不到任何占位样本。 |
@@ -90,7 +85,7 @@
 | 编号 | 不变量 | 代码依据 | 现有测试 / 守护用例 | 违反后的现场表现 |
 |---|---|---|---|---|
 | I-27 | 虚拟点只能读到「未过期」的缓存值；只有 Good 采集点写缓存；TTL 取 `max(30s, 3×interval)`。 | `gateway-core/src/pipeline/virtual_point.rs:138-150`、`gateway-core/src/pipeline/point_cache.rs:21-22`、`:51-84` | 【有守护】`gateway-core/src/pipeline/point_cache.rs:111-160` | 设备离线后仍用陈旧值算出「正常」结果，且永不报引用缺失。 |
-| I-28 | 虚拟点缓存只写「最终上报口径」值（边缘过滤 → 质量规则后的 `final_points`）；被过滤/降级的点保留上一条上报口径值，绝不回退到过滤前的 `items.value`。 | `gateway-core/src/pipeline/virtual_point.rs:130-150`、`gateway-core/src/pipeline/mod.rs:312-323` | 【有守护】`gateway-core/src/pipeline/virtual_point.rs:552`、`:566`、`:584` | 同一采集点在不同批次给虚拟点提供的量纲不一致，派生值抖动或与上报值对不上。 |
+| I-28 | 虚拟点缓存只写「最终上报口径」值（边缘过滤后的 `final_points`）；被过滤/降级的点保留上一条上报口径值，绝不回退到过滤前的 `items.value`。 | `gateway-core/src/pipeline/virtual_point.rs:130-150`、`gateway-core/src/pipeline/mod.rs:312-323` | 【有守护】`gateway-core/src/pipeline/virtual_point.rs:552`、`:566`、`:584` | 同一采集点在不同批次给虚拟点提供的量纲不一致，派生值抖动或与上报值对不上。 |
 | I-29 | 虚拟点可引用其它虚拟点，按固定点迭代最多 8 轮；同级解出后必须立即可被后续规则看到。 | `gateway-core/src/pipeline/virtual_point.rs:171-229` | 【有守护】`gateway-core/src/pipeline/virtual_point.rs:434-498` | 级联只算一层，或结果依赖规则书写顺序而不稳定。 |
 | I-30 | 无进展（缺引用/存在环）时，剩余规则必须产出 `Uncertain`、`value=0`、`quality_reason="virtual_point:ERROR"`；具体错因只保存在内部 state，文案固定为「引用点位不可用（未采集 / 已过期 / 存在循环引用）」。 | `gateway-core/src/pipeline/virtual_point.rs:213-229`、`:342-356` | 【部分守护】`gateway-core/src/pipeline/virtual_point.rs` 的 `error_point_has_zero_value_and_fixed_reason` 断言 `value==0`、`raw_value==0`、`quality_reason=="virtual_point:ERROR"`、`raw_type=="virtual"`、`stale_count==0`；`missing_reference_reports_error_point`、`circular_reference_is_detected` 断言 `Uncertain`；内部 state 的固定文案仍无断言 | 现场无法区分「输入没采到」「缓存过期」与「公式配成环」。 |
 | I-31 | 派生点只在数值变化、首次求值或错误状态变化时产出一次。 | `gateway-core/src/pipeline/virtual_point.rs:231-264` | 【有守护】`gateway-core/src/pipeline/virtual_point.rs:400-412`、`gateway-core/tests/virtual_point_pipeline.rs:193` | 虚拟点每个周期重复上报，淹没真实变化并放大北向流量。 |
@@ -137,9 +132,8 @@
 
 | 编号 | 不变量 | 代码依据 | 现有测试 / 守护用例 | 违反后的现场表现 |
 |---|---|---|---|---|
-| I-52 | 阶段顺序必须固定为：采集解码/换算 → 边缘（聚合/死区/变化）→ 质量规则 → 虚拟点 → 广播/NorthFeed → 入队 → dispatcher → connector；MQTT 另从 DataQueue 出队。 | `gateway-core/src/pipeline/mod.rs:288-353` | 【有守护】`gateway-core/src/pipeline/tests.rs` 的 `stage_order_is_edge_then_virtual`（锁定「边缘→虚拟点」，见 I-22）与 `stage_order_quality_rules_then_virtual`（锁定「质量规则→虚拟点」） | 任一阶段换序都会改变「哪些数据被过滤、虚拟点看到什么值」，且现象分散、难定位。 |
-| I-53 | 非 Good 点不得进入边缘节点、质量规则、虚拟点缓存；必须原样透传到广播/队列/北向。 | `gateway-core/src/pipeline/mod.rs`、`gateway-core/src/pipeline/edge.rs:128-130`、`gateway-core/src/pipeline/quality_rules.rs:69-71`、`gateway-core/src/pipeline/virtual_point.rs:142-145` | 【有守护】`gateway-core/src/pipeline/edge/tests.rs:61-71`、`gateway-core/src/pipeline/quality_rules.rs:277-295` | 故障样本被换算或质量规则「洗白」，平台丢失真实故障原因。 |
-| I-54 | 上游已判定的非 Good 质量与原因不得被后续阶段覆盖；质量规则只允许修改 Good 点。 | `gateway-core/src/pipeline/quality_rules.rs:68-71` | 【有守护】`gateway-core/src/pipeline/quality_rules.rs:277-295` | 第一个失败原因被第二个规则覆盖，现场按 reason 排查时指向错误模块。 |
+| I-52 | 阶段顺序必须固定为：采集解码/换算 → 边缘（聚合/死区/变化）→ 虚拟点 → 广播/NorthFeed → 入队 → dispatcher → connector；MQTT 另从 DataQueue 出队。 | `gateway-core/src/pipeline/mod.rs:288-353` | 【有守护】`gateway-core/src/pipeline/tests.rs` 的 `stage_order_is_edge_then_virtual`（锁定「边缘→虚拟点」，见 I-22） | 任一阶段换序都会改变「哪些数据被过滤、虚拟点看到什么值」，且现象分散、难定位。 |
+| I-53 | 非 Good 点不得进入边缘节点、虚拟点缓存；必须原样透传到广播/队列/北向。 | `gateway-core/src/pipeline/mod.rs`、`gateway-core/src/pipeline/edge.rs:128-130`、`gateway-core/src/pipeline/virtual_point.rs:142-145` | 【有守护】`gateway-core/src/pipeline/edge/tests.rs:61-71` | 故障样本被换算或降级处理「洗白」，平台丢失真实故障原因。 |
 | I-55 | `value_text` 随入队时落库的标签传递；北向与历史查询统一读取同一份持久化值（协议转换模板已下线，当前无自动生产者）。 | `gateway-core/src/north/mqtt/payload.rs:41-43`、`gateway-core/src/queue/core/item.rs` | 【有守护】`gateway-core/src/north/mqtt/payload/tests.rs`、`gateway-core/src/queue/core/item/tests.rs` | 历史查询与 MQTT 报文标签不一致。 |
 | I-56 | 时间语义必须一致：`timestamp`=上送/产出时刻；`source_ts`=原始采集时刻；聚合与虚拟点 `source_ts=timestamp`；失败点（`Err` 与 `Ok+Bad` 两条路径）`source_ts` 均为 last_good 时刻，无成功历史时为 0 / `none`。 | `gateway-core/src/engine/model.rs:293-295`、`gateway-core/src/pipeline/nodes.rs:28-43`、`gateway-core/src/pipeline/virtual_point.rs:326-340`、`gateway-core/src/south/scheduler/results.rs:26-54` | 【有守护】`gateway-core/src/south/scheduler/tests.rs:1054` 的 `err_path_failure_point_uses_last_good_source_ts`、`gateway-core/tests/virtual_point_pipeline.rs:198` 的 `virtual_point_source_ts_equals_timestamp`；两条失败路径（`Err` 与 `Ok+Bad`）与上报队列接线另由 `gateway-core/src/south/scheduler/tests.rs:834-911`、`:915-977` 守护 | 平台把补发数据当作实时数据，或把 1970 年时间戳渲染成异常曲线。 |
 | I-57 | 一条采集批在「管道 → DataQueue → MQTT」链路上必须恰好投递一次，不得因 connector 二次入队而重复。 | `gateway-core/src/north/mqtt/mod.rs:831-845` | 【有守护】`gateway-core/tests/north_single_delivery.rs:123-198` | 同一采样重复计费/重复入库，历史曲线出现重复点。 |
@@ -159,8 +153,6 @@
 | §1 采集与数据点 | I-05 | 已补（G-T2b）：`batch_built_point_timestamp_and_source_ts_are_independent`（`modbus/tests.rs`） |
 | §1 采集与数据点 | I-10 | 已补 `<场景>:<码>` 契约测试与编码表（ROI-27 第二批） |
 | §2 换算与质量 | I-12 | 已补：`convert_value_formula_failure_falls_back_to_linear`（`south/protocol/common/decode/tests.rs`） |
-| §2 换算与质量 | I-19 | 已补（G-T2b）：`rate_history_table_expires_old_entries`、`rate_history_table_clears_when_over_capacity`（`pipeline/quality_rules.rs`） |
-| §2 换算与质量 | I-20 | 已补（G-T2b）：`quality_rules_never_produce_stale`（`pipeline/quality_rules.rs`）；同批修复 `quality_from_str` 将 `old/stale` 降级为 `Uncertain` |
 | §2 换算与质量 | I-22 | 已补「死区作用于 convert 之前」断言（ROI-27 第一批，与 I-52 同一用例） |
 | §3 虚拟点 | I-30 | 无「虚拟点失败具体原因」断言 |
 | §3 虚拟点 | I-33 | 已补（G-T2b）：`hot_reload_preserves_value_and_error_state`、`hot_reload_prunes_state_of_removed_rule`、`hot_reload_keeps_point_cache`（`pipeline/virtual_point.rs`） |
@@ -169,7 +161,7 @@
 | §4 队列入队 | I-40 | 已补（决议 A，2026-11-26）：`persist_failed` 统一为「持久化失败总数」，新增「成功入队不递增」断言 |
 | §4 队列入队 | I-43 | 已补（G-T2b）：`micro_batch_flushes_at_500_points`、`shutdown_flushes_pending_micro_batch`（`pipeline/mod.rs`） |
 | §5 北向分发 | I-48 | 已补：`payload_top_level_ts_is_build_time_not_sample_time`（`north/mqtt/payload/tests.rs`） |
-| §6 跨阶段 | I-52 | 已补：`stage_order_is_edge_then_convert_then_virtual`（边缘→换算→虚拟点）、`stage_order_convert_then_quality_rules_then_virtual`（convert→质量规则→虚拟点） |
+| §6 跨阶段 | I-52 | 已补：`stage_order_is_edge_then_virtual`（边缘→虚拟点） |
 
 当前仍为缺口的条目：
 

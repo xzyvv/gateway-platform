@@ -1,7 +1,7 @@
 //! 配置域 SQLite 长驻连接
 //!
-//! 配置域的 5 个存储（配置版本快照 / 上行测试历史 / 限流规则 /
-//! 计划任务 / 数据质量规则）此前**每个方法都新开一次连接**：`Connection::open`
+//! 配置域的 4 个存储（配置版本快照 / 上行测试历史 / 限流规则 /
+//! 计划任务）此前**每个方法都新开一次连接**：`Connection::open`
 //! → `PRAGMA journal_mode=WAL` → `busy_timeout` → 用完即关。
 //!
 //! 其中 `RateRuleStore` 在**每个带 Key 的 HTTP

@@ -205,7 +205,7 @@ fn sensitive_read_audit_and_access_paths() {
 #[test]
 fn sensitive_read_device_health_paths() {
     assert!(is_sensitive_read_path("/api/devices/health"));
-    // P1-6：设备/点位配置表、模板与质量/协议工具配置属于与 /api/config、
+    // P1-6：设备/点位配置表、模板与协议工具配置属于与 /api/config、
     // /api/point-tools/export 同源的敏感读数据，匿名只读模式下同样强制鉴权。
     assert!(is_sensitive_read_path("/api/devices"));
     assert!(is_sensitive_read_path("/api/devices/dev-01/points"));
@@ -213,7 +213,6 @@ fn sensitive_read_device_health_paths() {
     assert!(is_sensitive_read_path("/api/devices/healthx"));
     assert!(is_sensitive_read_path("/api/templates"));
     assert!(is_sensitive_read_path("/api/templates/t1"));
-    assert!(is_sensitive_read_path("/api/quality/rules"));
     assert!(is_sensitive_read_path(
         "/api/protocol-tools/simulator/registers"
     ));

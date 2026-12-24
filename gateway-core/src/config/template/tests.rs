@@ -1100,3 +1100,42 @@ fn template_load_dir_is_deterministic_for_duplicate_names() {
         "应按文件名升序加载，b.json 覆盖 a.json"
     );
 }
+
+/// 仓库内置 CJT188 燃气表/水表模板的 DI 必须是合法的 4 位标准方言，
+/// 加载时不得因 data_id 缺失或位数非法而静默丢弃点位。
+#[test]
+fn builtin_cjt188_templates_load_all_points_with_valid_di() {
+    let builtin = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../templates/builtin");
+    let custom = tempfile::tempdir().expect("create custom temp dir");
+    let mgr = TemplateManager::new(builtin.to_str().unwrap(), custom.path().to_str().unwrap());
+
+    for (name, expected_points) in [("CJT188_燃气表通用", 3usize), ("CJT188_水表通用", 4usize)]
+    {
+        let tpl = mgr
+            .get(name)
+            .unwrap_or_else(|| panic!("内置模板 {name} 未加载"));
+        assert_eq!(tpl.protocol, "cjt188");
+        assert_eq!(
+            tpl.points.len(),
+            expected_points,
+            "内置模板 {name} 点位不应被丢弃"
+        );
+        for point in &tpl.points {
+            let di = point
+                .data_id
+                .as_deref()
+                .unwrap_or_else(|| panic!("模板 {name} 点位 {} 缺少 data_id", point.name));
+            assert_eq!(
+                di.len(),
+                4,
+                "模板 {name} 点位 {} 的 data_id 应为 4 位标准方言：{di}",
+                point.name
+            );
+            assert!(
+                di.chars().all(|c| c.is_ascii_hexdigit()),
+                "模板 {name} 点位 {} 的 data_id 必须为十六进制：{di}",
+                point.name
+            );
+        }
+    }
+}

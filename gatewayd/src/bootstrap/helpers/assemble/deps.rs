@@ -18,7 +18,6 @@ use gateway_core::shared::{default_diag_log, default_outbox_db, default_version_
 /// 但相互之间无依赖，集中构造便于在 god 函数拆分中作为单一返回值传递。
 pub(crate) struct AppDeps {
     pub(crate) rate_rules: Arc<gateway_core::config::RateRuleStore>,
-    pub(crate) quality_rule_store: Arc<gateway_core::config::QualityRuleStore>,
     pub(crate) diagnostics: Arc<Diagnostics>,
     pub(crate) metrics: Arc<Metrics>,
     pub(crate) disk_history: Arc<gateway_core::engine::monitor::health::DiskHistoryStore>,
@@ -31,13 +30,6 @@ pub(crate) fn build_app_state_dependencies(metrics: Arc<Metrics>) -> Result<AppD
         gateway_core::config::RateRuleStore::new(default_version_db())
             .with_context(|| format!("打开限流规则库失败: {}", default_version_db()))?,
     );
-    // 数据质量规则：共用同一 SQLite 文件。规则在 Step 8-11 装配
-    // （`init_north_and_processing`）时读入运行时实例，并与 pipeline 共享；
-    // 此处只保留 store 供 Web CRUD 使用。
-    let quality_rule_store = Arc::new(
-        gateway_core::config::QualityRuleStore::new(default_version_db())
-            .with_context(|| format!("打开质量规则库失败: {}", default_version_db()))?,
-    );
     // Bug 216: 原实现此处新建独立 Metrics 实例，导致 Web /api/metrics 暴露的实例
     // 与调度器/处理链实际写入的实例不是同一个（所有运行期指标恒为 0）。
     // 改为使用调用方注入的共享实例。
@@ -47,7 +39,6 @@ pub(crate) fn build_app_state_dependencies(metrics: Arc<Metrics>) -> Result<AppD
     );
     Ok(AppDeps {
         rate_rules,
-        quality_rule_store,
         diagnostics,
         metrics,
         disk_history,

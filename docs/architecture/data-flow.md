@@ -19,7 +19,7 @@ Collector 协议解析 → DataPoint
     ▼  (mpsc 通道，背压)
 ProcessingPipeline
     ├─→ EdgeProcessor (死区/变化/聚合)
-    ├─→ quality_rules (range/rate/nan) + 虚拟点位求值
+    ├─→ 虚拟点位求值
     │
     ├─→ DataQueue (SQLite WAL) ──MQTT QoS1 ACK──> broker
     ├─→ RealtimeBus (broadcast) ──WS──> 前端实时页

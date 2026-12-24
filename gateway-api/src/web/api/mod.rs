@@ -42,7 +42,6 @@ mod history;
 mod points;
 mod points_ops;
 mod protocol_tools;
-mod quality;
 mod realtime;
 mod system;
 
@@ -60,6 +59,5 @@ pub(crate) use points::*;
 // `points_ops` 只提供 handler（无 routes.rs），路由入口在 `points`，故只需全量重导出 handler。
 pub(crate) use points_ops::*;
 pub(crate) use protocol_tools::protocol_tools_routes;
-pub(crate) use quality::quality_routes;
 pub(crate) use realtime::*;
 pub(crate) use system::*;

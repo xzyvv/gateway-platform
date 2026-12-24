@@ -25,7 +25,7 @@
 | 现场 TLS 决策 | [`tls-decision.md`](architecture/tls-decision.md) | 各链路加密现状 / 现场必答 / 分场景配置 / 排障速查 |
 | 关键设计约束 | [`constraints.md`](architecture/constraints.md) | 稳定性 / 安全 / 资源占用约束与非目标声明 |
 | 重载并发语义 | [`reload-inflight-semantics.md`](architecture/reload-inflight-semantics.md) | 热重载与在途写事务并发语义（含 ROI-12 结果与未收敛项） |
-| 数据链路不变量 | [`data-pipeline-invariants.md`](architecture/data-pipeline-invariants.md) | 采集 → 质量规则 → 虚拟点 → 队列 → 北向可判定不变量清单 |
+| 数据链路不变量 | [`data-pipeline-invariants.md`](architecture/data-pipeline-invariants.md) | 采集 → 虚拟点 → 队列 → 北向可判定不变量清单 |
 | 协议族不变量 | [`protocol-family-invariants.md`](architecture/protocol-family-invariants.md) | MC / S7Comm / OPC UA / IEC101 读写不变量、错误映射与测试守护 |
 | 读写不变量 | [`read-write-invariants.md`](architecture/read-write-invariants.md) | 总线层与跨协议写语义不变量（W-01 ~ W-16 等） |
 

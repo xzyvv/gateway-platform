@@ -206,8 +206,8 @@ API 设计上的几条硬规矩：
 > 现行前端为原生 HTML / CSS / JS 零构建工作台；旧 Vue 3 + Vite 前端已从仓库删除
 > （历史版本见 git tag `frontend-legacy-final`）。
 
-- 页面与入口：`gateway-web/workbench-ui.html` 包含 10 个功能页（概览、南向配置、点位模板、北向配置、
-  报警配置、历史数据、质量规则、访问控制、工具箱、系统配置），由 `gatewayd` 同源静态托管。
+- 页面与入口：`gateway-web/workbench-ui.html` 包含 9 个功能页（概览、南向配置、点位模板、北向配置、
+  报警配置、历史数据、访问控制、工具箱、系统配置），由 `gatewayd` 同源静态托管。
 - 前后端对接与能力口径：以 [docs/frontend-integration.md](docs/frontend-integration.md)、
   [docs/architecture/frontend.md](docs/architecture/frontend.md) 与 [gateway-web/README.md](gateway-web/README.md) 为准；
   `live-bridge.js` 负责字段映射、实时值与状态轮询、写链路、模板同步、日志流与页面收敛。

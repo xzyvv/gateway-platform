@@ -930,19 +930,8 @@ async function runTests(baseUrl, fixedToken, ownedInstance) {
       `start=${simStart.status} port=${st1.port} value=${r0 && r0.value} stop=${simStop.status}`);
   }
 
-  /* ---------- 13c. P3 治理页面接口（质量规则 / 访问控制） ---------- */
+  /* ---------- 13c. P3 访问控制页面接口 ---------- */
   {
-    const qlist = await api('GET', '/api/quality/rules');
-    check('GET /api/quality/rules 返回数组', qlist.status === 200 && Array.isArray(dataOf(qlist)), `status=${qlist.status}`);
-    const qname = '回归质量规则-' + Date.now();
-    const qc = await api('POST', '/api/quality/rules', { name: qname, condition: 'range', min: 0, max: 100, resultQuality: 'bad', enabled: true });
-    const qid = (dataOf(qc) || {}).id || '';
-    const qup = qid ? await api('PUT', '/api/quality/rules/' + encodeURIComponent(qid), { enabled: false }) : { status: 0 };
-    const qdel = qid ? await api('DELETE', '/api/quality/rules/' + encodeURIComponent(qid)) : { status: 0 };
-    check('质量规则 创建/停用/删除 闭环',
-      qc.status === 200 && !!qid && qup.status === 200 && (qdel.status === 200 || qdel.status === 204),
-      `create=${qc.status} id=${qid} update=${qup.status} delete=${qdel.status}`);
-
     const rlist = await api('GET', '/api/access/rate-rules');
     check('GET /api/access/rate-rules 返回数组', rlist.status === 200 && Array.isArray(dataOf(rlist)), `status=${rlist.status}`);
     const rc = await api('POST', '/api/access/rate-rules', { name: '回归限流规则', path: '/api/history', method: 'GET', limitPerMinute: 60, limitPerHour: 1000, burst: 0, enabled: true });

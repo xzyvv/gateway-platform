@@ -1734,10 +1734,10 @@ $('#devSave').addEventListener('click', () => {
   deviceMeta[id] = newMeta;
   /* 原生协议点位地址由用户按协议填写，不再预置 Modbus/DI 默认点，避免空地址导致后端校验失败 */
   const defaultDi = protoCode === 'dlt645'
-    ? '00000000H'
+    ? '00000000'
     : (protoCode === 'cjt188'
-      ? ((typeof cjt188DiLenFor === 'function' && cjt188DiLenFor(newMeta) === 4) ? '0001H' : '00000000000001H')
-      : '00000001H');
+      ? ((typeof cjt188DiLenFor === 'function' && cjt188DiLenFor(newMeta) === 4) ? '0001' : '00000000000001')
+      : '00000001');
   devicePoints[id] = isNativeProto(protoCode)
     ? []
     : (protoCode === 'modbus'

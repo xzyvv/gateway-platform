@@ -549,11 +549,6 @@
     stopSimulator(){ return this.request('POST', '/protocol-tools/simulator/stop'); },
     updateSimulatorRegister(addr, value){ return this.request('PUT', '/protocol-tools/simulator/registers/' + encodeURIComponent(addr), { value: Number(value) }); },
     readIec104Ioas(payload){ return this.request('POST', '/protocol-tools/iec104/ioa-read', payload); },
-    /* 数据质量规则（全局规则，命中后降级质量码并热重装处理管道） */
-    getQualityRules(){ return this.request('GET', '/quality/rules'); },
-    createQualityRule(rule){ return this.request('POST', '/quality/rules', rule); },
-    updateQualityRule(id, patch){ return this.request('PUT', '/quality/rules/' + encodeURIComponent(id), patch); },
-    deleteQualityRule(id){ return this.request('DELETE', '/quality/rules/' + encodeURIComponent(id)); },
     /* 访问控制：限流规则 / 访问日志 / 统计 */
     getRateRules(){ return this.request('GET', '/access/rate-rules'); },
     createRateRule(rule){ return this.request('POST', '/access/rate-rules', rule); },

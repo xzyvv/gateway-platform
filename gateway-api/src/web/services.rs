@@ -218,27 +218,6 @@ pub(crate) fn validate_virtual_formula_syntax(formula: &str) -> Result<(), Strin
         .map_err(|e| e.to_string())
 }
 
-/// 安装已启用的数据质量规则到处理管道运行时（range / rate / nan 的真实执行入口）。
-///
-/// `web/api` 分层规则不允许直接引用 `gateway_core::pipeline`，故由本门面经
-/// `QualityRuleInstaller` 端口承接（DD-14：运行时实例由装配点创建，pipeline 与
-/// Web 写接口共享同一个 `Arc`，不再有进程级全局 static）。
-///
-/// DD-41：返回真实安装结果。旧实现把读取/安装失败吞成一条 error 日志，
-/// 写接口照样返回 200——现场看到「保存成功」，实际规则根本没生效。
-/// 现在调用方拿到 Err 后返回 5xx，并明确告知「已保存但未生效」。
-/// R4：`install_from_store` 内部读 `QualityRuleStore`（同步 SQLite），同样放
-/// `spawn_blocking` 执行，避免在 async handler 内阻塞 tokio worker。
-pub(crate) async fn install_quality_rules(
-    state: &crate::web::types::PlatformRefs,
-) -> Result<usize, String> {
-    let installer = state.quality_rule_installer.clone();
-    let store = state.quality_rule_store.clone();
-    tokio::task::spawn_blocking(move || installer.install_from_store(&store))
-        .await
-        .map_err(|e| format!("安装质量规则 join failed: {e}"))?
-}
-
 /// 协议描述符（已序列化为 API 响应形状），供 GET /api/protocols 使用。
 /// 前端协议下拉/标签/默认超时/地址提示全部由此驱动，后端注册表是唯一来源。
 /// 字段保持向后兼容：`name` / `capabilities` 不变，新增 `label` / `transport` /

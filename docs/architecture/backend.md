@@ -80,7 +80,7 @@ gateway-core/src/      # 引擎库（lib）
 │   ├── formula.rs   # 点位级工程量换算公式（evalexpr；原在 pipeline::formula，上提至中立 engine 层）
 │   └── model.rs     # 公共领域模型（DataPoint 等）
 ├── north/           # 北向：MQTT / webhook/（HTTP 回调，已拆目录）/ dispatch.rs（NorthFeed 分发）/ payload（报文构建）
-├── pipeline/        # 处理管道：边缘过滤 → 质量规则/虚拟点位 → 入队 → 实时广播
+├── pipeline/        # 处理管道：边缘过滤 → 虚拟点位 → 入队 → 实时广播
 │                    # 注：工程量换算（CT/PT/scale+offset）在南向 decode.rs，不在此层
 ├── platform/        # 平台/系统集成层：NTP 客户端 / GPIO（RS485 DE/RE）/ 看门狗（含 watchdog_flush.rs 队列落盘冲刷）
 ├── queue/           # 断点续传队列（SQLite WAL）

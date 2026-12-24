@@ -618,10 +618,6 @@ fn build_mock_state_with_devices(
         gateway_core::config::RateRuleStore::new(db_path.to_str().expect("utf8 path"))
             .expect("RateRuleStore::new"),
     );
-    let quality_rule_store = Arc::new(
-        gateway_core::config::QualityRuleStore::new(db_path.to_str().expect("utf8 path"))
-            .expect("QualityRuleStore::new"),
-    );
 
     let audit_log_path = tmp_dir.join("audit.log");
     // N-14：配置落盘路径改为按实例隔离的临时文件。原实现固定 `dummy_config.json`，
@@ -684,10 +680,6 @@ fn build_mock_state_with_devices(
             heal_events: Arc::new(gateway_api::web::heal::HealEventStore::new()),
             audit: Arc::new(AuditLog::new(audit_log_path)),
             rate_rules,
-            quality_rule_store,
-            quality_rule_installer: Arc::new(
-                gateway_core::pipeline::quality_rules::QualityRuleRuntime::default(),
-            ),
             write_idempotency: Arc::new(
                 gateway_api::web::write_idempotency::WriteIdempotencyStore::new(),
             ),

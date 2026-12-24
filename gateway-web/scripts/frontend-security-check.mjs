@@ -980,7 +980,6 @@ function testDebtFixesRound2() {
     const gov = read('governance.js');
     assert.ok(gov.includes('function govCanQuery()'), '缺少统一登录态判断');
     assert.ok(gov.includes('if(!govCanQuery()){'), '治理页加载前未检查登录态');
-    assert.ok(gov.includes('const prevRules = qrState.rules;') && gov.includes('qrState.rules = prevRules;'), '质量规则失败未保留旧数据');
     assert.ok(gov.includes('const settle = p => p.then(v => ({ok:true, v}), e => ({ok:false, e}))'), '访问控制未按来源独立结算');
     assert.ok(gov.includes('const [rulesRes, statsRes, logsRes] = await Promise.all(tasks)'), '访问控制仍整体 Promise.all 失败清空');
     assert.ok(!/accState\.rules = \[\];\r?\n\s+accState\.logs = \[\];/.test(gov), '访问控制失败路径仍清空列表');
@@ -1172,28 +1171,6 @@ async function testDebtFixesRound3() {
     assert.ok(push.includes('if(tplErr){ tplTouched = true;'), '模板校验失败未标记回滚');
     assert.ok(push.includes('if(tplOps.length) tplTouched = true;'), '模板循环前未标记已执行');
     assert.ok(push.includes('if(tplTouched && tplOps.length)'), '非模板阶段失败仍回滚模板草稿');
-  });
-
-  await checkAsync('round3-7：质量规则旧刷新晚到不会覆盖变更后的新快照', async () => {
-    const gov = read('governance.js');
-    const resolvers = [];
-    const ctx = vm.createContext({
-      qrState: { rules: [], loading: false, loaded: false },
-      qrIsLive: () => true,
-      govCanQuery: () => true,
-      GwApi: { getQualityRules: () => new Promise((res, rej) => resolvers.push({ res, rej })) },
-    });
-    vm.runInContext(extractFn(gov, 'qrLoad') + '\n;globalThis.runQrLoad = qrLoad;', ctx);
-    const pOld = ctx.runQrLoad();
-    const pNew = ctx.runQrLoad();
-    assert.equal(resolvers.length, 2, '正在进行旧刷新时新刷新应立即发起请求');
-    resolvers[1].res([{ id: 'new-rule' }]);
-    await pNew;
-    resolvers[0].res([{ id: 'old-rule' }]);
-    await pOld;
-    assert.deepEqual(JSON.parse(JSON.stringify(ctx.qrState.rules)), [{ id: 'new-rule' }]);
-    assert.equal(ctx.qrState.loading, false);
-    assert.equal(ctx.qrState.loaded, true);
   });
 
   check('round3-8：报警事件导入区分全部设备与失效设备过滤', () => {
@@ -1560,19 +1537,19 @@ async function testDebtFixesRound4() {
 
   check('round4-24：治理页表单输入实时同步状态，重绘不丢草稿', () => {
     const gov = read('governance.js');
-    assert.ok(gov.includes('wrap.oninput = qrSyncDraftFromDom;') && gov.includes('wrap.onchange = qrSyncDraftFromDom;'), '质量规则表单未同步输入到状态');
     assert.ok(gov.includes('wrap.oninput = accSyncDraftFromDom;') && gov.includes('wrap.onchange = accSyncDraftFromDom;'), '访问控制表单未同步输入到状态');
-    const vals = { qrName: '新规则', qrCondition: 'rate', qrMin: '1', qrMax: '9', qrMaxRate: '50', qrResult: 'uncertain', qrEnabled: '0' };
+    const vals = { accName: '新规则', accPath: '/api/history', accMethod: 'POST', accPerMin: '30', accPerHour: '600', accBurst: '5', accEnabled: '0' };
     const ctx = vm.createContext({
-      qrState: { form: { id: '', name: '', condition: 'range', min: '', max: '', maxRate: '', resultQuality: 'bad', enabled: true } },
+      accState: { form: { id: '', name: '', path: '', method: 'GET', limitPerMinute: '', limitPerHour: '', burst: '0', enabled: true } },
       govPage: () => ({ querySelector: (sel) => ({ value: vals[sel.replace('#', '')] }) }),
     });
-    vm.runInContext(extractFn(gov, 'qrSyncDraftFromDom') + '\n;globalThis.sync = qrSyncDraftFromDom;', ctx);
+    vm.runInContext(extractFn(gov, 'accSyncDraftFromDom') + '\n;globalThis.sync = accSyncDraftFromDom;', ctx);
     ctx.sync();
-    assert.equal(ctx.qrState.form.name, '新规则');
-    assert.equal(ctx.qrState.form.condition, 'rate');
-    assert.equal(ctx.qrState.form.maxRate, '50');
-    assert.equal(ctx.qrState.form.enabled, false);
+    assert.equal(ctx.accState.form.name, '新规则');
+    assert.equal(ctx.accState.form.path, '/api/history');
+    assert.equal(ctx.accState.form.method, 'POST');
+    assert.equal(ctx.accState.form.limitPerMinute, '30');
+    assert.equal(ctx.accState.form.enabled, false);
   });
 
   check('round4-25：退出清理复位索引/预设/系统/模板状态并去除重复清理', () => {
@@ -1682,9 +1659,8 @@ async function testDebtFixesRound5() {
 
   check('round5-10：治理页切换规则前确认未保存表单', () => {
     const gov = read('governance.js');
-    const qrBind = extractFn(gov, 'qrBind');
     const accBind = extractFn(gov, 'accBind');
-    assert.ok(qrBind.includes("if(!qrConfirmDiscard('切换规则')) return;") && accBind.includes("if(!accConfirmDiscard('切换规则')) return;"), '治理页切换规则未确认未保存编辑');
+    assert.ok(accBind.includes("if(!accConfirmDiscard('切换规则')) return;"), '治理页切换规则未确认未保存编辑');
   });
 
   check('round5-11：新增点位/虚拟点位使用完整草稿作为脏基线', () => {
@@ -1806,10 +1782,10 @@ async function testDebtFixesRound5() {
     assert.equal(renders, 0, '旧会话响应不应重绘报警页');
   });
 
-  check('round5-21：退出清理重置治理页质量规则/访问控制缓存', () => {
+  check('round5-21：退出清理重置治理页访问控制缓存', () => {
     const gov = read('governance.js');
     const lb = read('live-bridge.js');
-    assert.ok(gov.includes('window.resetGovernanceState = function()') && gov.includes('qrState.rules = []; qrState.loaded = false;') && gov.includes('accState.rules = []; accState.logs = []; accState.stats = null; accState.loaded = false;'), '治理页缺少完整状态重置');
+    assert.ok(gov.includes('window.resetGovernanceState = function()') && gov.includes('accState.rules = []; accState.logs = []; accState.stats = null; accState.loaded = false;'), '治理页缺少完整状态重置');
     assert.ok(lb.includes('window.resetGovernanceState()'), '退出清理未调用治理页重置');
   });
 }
@@ -1854,15 +1830,17 @@ async function testDebtFixesRound6() {
     const nc = vm.createContext({});
     vm.runInContext(extractFn(model, 'normMeterDi') + '\n' + extractFn(pd, 'nextDI')
       + '\n;globalThis.nextDI = nextDI;', nc);
-    assert.equal(nc.nextDI([], 'cjt188', 4), '0001H');
-    assert.equal(nc.nextDI([{di: '0001H'}], 'cjt188', 4), '0002H');
+    assert.equal(nc.nextDI([], 'cjt188', 4), '0001');
+    assert.equal(nc.nextDI([{di: '0001'}], 'cjt188', 4), '0002');
     const d14 = nc.nextDI([], 'cjt188', 14);
-    assert.equal(d14.replace(/H$/, '').length, 14, '缺省方言 nextDI 应生成 14 位');
-    assert.equal(nc.nextDI([{di: '00000000000001H'}], 'cjt188', 14), '00000000000002H');
+    assert.equal(d14.length, 14, '缺省方言 nextDI 应生成 14 位');
+    assert.equal(nc.nextDI([{di: '00000000000001'}], 'cjt188', 14), '00000000000002');
     const mockSeg = model.slice(model.indexOf('  heat: ['), model.indexOf('  meter: ['));
-    assert.ok(!/di:'[0-9A-Fa-f]{8}H'/.test(mockSeg), 'mock CJT188 仍存在 8 位 DI');
+    assert.ok(!/\{di:'[0-9A-Fa-f]+H'/.test(mockSeg), 'mock 仪表 DI 仍带 H 后缀');
     assert.ok(read('workbench.js').includes('cjt188DiLenFor(newMeta) === 4'), '新设备默认点位未按 CJT188 方言生成 DI');
-    assert.ok(read('tpl.js').includes('00000000000001H'), '模板 DI 提示仍只展示旧 8 位格式');
+    assert.ok(!read('workbench.js').includes("'00000000000001H'"), '新设备默认 DI 仍带 H 后缀');
+    assert.ok(!extractFn(pd, 'nextDI').includes("+ 'H'"), 'nextDI 仍生成 H 后缀');
+    assert.ok(read('tpl.js').includes('00000000000001') && !read('tpl.js').includes('00000000000001H'), '模板 DI 提示仍带 H 后缀');
   });
 
   check('round6-3：写入幂等键仅释放仍属于本次请求的 key', () => {

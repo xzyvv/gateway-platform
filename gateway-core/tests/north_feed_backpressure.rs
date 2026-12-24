@@ -21,7 +21,6 @@ use gateway_core::config::PointConfig;
 use gateway_core::engine::metrics::Metrics;
 use gateway_core::engine::model::DataPoint;
 use gateway_core::north::{NorthDispatcher, NorthFeed};
-use gateway_core::pipeline::quality_rules::QualityRuleRuntime;
 use gateway_core::pipeline::{
     CollectedBatch, EdgeProcessor, PipelineSpawnInputs, ProcessingPipeline, VirtualPointEngine,
 };
@@ -211,7 +210,6 @@ async fn feed_full_flushes_local_enqueue_before_blocking_and_recovers() {
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
         virtual_points: VirtualPointEngine::empty(),
-        quality_rules: Arc::new(QualityRuleRuntime::default()),
         queue: queue.clone(),
         realtime_bus: None,
         north_tx: Some(north_tx),
@@ -309,7 +307,6 @@ async fn feed_full_shutdown_drains_pending_batch_before_exit() {
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
         virtual_points: VirtualPointEngine::empty(),
-        quality_rules: Arc::new(QualityRuleRuntime::default()),
         queue: queue.clone(),
         realtime_bus: None,
         north_tx: Some(north_tx),

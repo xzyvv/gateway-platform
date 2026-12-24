@@ -399,7 +399,6 @@ fn is_sensitive_read_path(path: &str) -> bool {
         || p.starts_with("/api/devices/")
         || p == "/api/templates"
         || p.starts_with("/api/templates/")
-        || p.starts_with("/api/quality")
         || p == "/api/protocol-tools/simulator"
         || p.starts_with("/api/protocol-tools/simulator/")
         || p == "/api/protocol-tools/register-scan"

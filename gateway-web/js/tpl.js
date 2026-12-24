@@ -353,7 +353,7 @@ function tplEditRow(p, i, t){
              <select class="tpl-in" data-ek="reg">${REG_TYPES.map(r => `<option${r === p.reg ? ' selected' : ''}>${escHtml(r)}</option>`).join('')}</select>
              <input class="tpl-in" data-ek="addr" value="${escHtml(showAddr(p.addr))}" placeholder="000AH" />
            </div>`
-        : `<input class="tpl-in" data-ek="di" value="${escHtml(p.di || '')}" placeholder="0001H / 00000000000001H / 00010000H" />`);
+        : `<input class="tpl-in" data-ek="di" value="${escHtml(p.di || '')}" placeholder="0001 / 00000000000001 / 00010000" />`);
   return `
     <tr class="${p.virt ? 'tpl-virt' : ''}" data-erow="${i}">
       <td>
@@ -518,7 +518,7 @@ function tplPointForm(t){
     </div>
     <div class="fp-frow" data-tplkind="collect">
       ${isModbus ? `<div class="fld"><label>寄存器类型</label><select id="tplPtReg">${REG_TYPES.map(r => `<option>${escHtml(r)}</option>`).join('')}</select></div>` : ''}
-      <div class="fld"><label>${isModbus ? '寄存器地址' : '数据标识 (DI)'}</label><input id="tplPtAddr" placeholder="${isModbus ? '如 000AH，H 可省略' : '如 0001H（CJT4位）/ 00000000000001H（CJT14位）/ 00010000H（DLT8位）'}" /></div>
+      <div class="fld"><label>${isModbus ? '寄存器地址' : '数据标识 (DI)'}</label><input id="tplPtAddr" placeholder="${isModbus ? '如 000AH，H 可省略' : '如 0001（CJT4位）/ 00000000000001（CJT14位）/ 00010000（DLT8位）'}" /></div>
       <div class="fld"><label>数据类型</label><select id="tplPtType"><option>Boolean</option><option>Short</option><option>Word</option><option>Float</option></select></div>
       <div class="fld"><label>偏移（固定）</label><input id="tplPtScale" value="1" /></div>
     </div>

@@ -148,13 +148,6 @@ pub struct PlatformRefs {
     pub audit: Arc<gateway_core::engine::audit::AuditLog>,
     /// API 限流规则 + 访问日志（SQLite 持久化，中间件在请求路径上执行规则）
     pub rate_rules: Arc<gateway_core::config::RateRuleStore>,
-    /// 数据质量规则（SQLite 持久化；启用规则安装到处理管道快照后真实执行）
-    pub quality_rule_store: Arc<gateway_core::config::QualityRuleStore>,
-    /// 质量规则安装端口（与处理管道共享同一运行时实例）。
-    /// DD-14：替代进程级全局 static——写接口经此把规则装到运行时实例上，
-    /// `web/api` 无需引用 `gateway_core::pipeline`。
-    pub quality_rule_installer:
-        Arc<dyn gateway_core::engine::quality_rule_port::QualityRuleInstaller>,
     /// ROI-09：写请求幂等键缓存（同一 key 的重复提交返回首次结果）。
     pub write_idempotency: Arc<crate::web::write_idempotency::WriteIdempotencyStore>,
 }

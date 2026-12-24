@@ -85,10 +85,9 @@ ProcessingPipeline (mpsc 通道，背压)
 采集与处理解耦，采集侧通过 mpsc 发送 `CollectedBatch`，处理侧独立消费。真实处理链（`pipeline/mod.rs`）：
 
 1. **EdgeProcessor**（`edge.rs` + `edge/`）— 死区过滤、变化上传、时间窗口聚合（last/avg/max/min/sum）
-2. **数据质量规则**（`quality_rules.rs`）— range / rate / nan 规则（`stale` 由调度器连续失败/超时负责，此处不重复）
-3. **虚拟点位**（`virtual_point.rs` + `vformula.rs`）— 刷新实时值缓存后求派生量，与普通点一同广播/入队/上送
-4. **入队** → `DataQueue`（SQLite WAL）
-5. **实时广播** → `RealtimeBus`（broadcast channel）→ WebSocket 实时页；北向另行投递 `NorthFeed`（独立无损 mpsc 队列，不与广播总线共用，满时背压不丢帧）
+2. **虚拟点位**（`virtual_point.rs` + `vformula.rs`）— 刷新实时值缓存后求派生量，与普通点一同广播/入队/上送
+3. **入队** → `DataQueue`（SQLite WAL）
+4. **实时广播** → `RealtimeBus`（broadcast channel）→ WebSocket 实时页；北向另行投递 `NorthFeed`（独立无损 mpsc 队列，不与广播总线共用，满时背压不丢帧）
 
 > **工程量换算的位置**（易错）：`raw →(公式或 scale/offset)→ 工程量 →(×CT×PT，按单位门控)→ 一次侧` 在**南向协议解码阶段**
 > `south/protocol/common/decode.rs::convert_value()` 完成（公式求值复用 `engine/formula.rs` 的 evalexpr），

@@ -121,7 +121,6 @@ fn test_pipeline(metrics: Arc<Metrics>) -> Arc<ProcessingPipeline> {
     ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
         virtual_points: crate::pipeline::VirtualPointEngine::empty(),
-        quality_rules: Arc::new(crate::pipeline::quality_rules::QualityRuleRuntime::default()),
         queue,
         realtime_bus: None,
         north_tx: None,
@@ -1045,7 +1044,6 @@ async fn roi19_handle_results_unifies_ok_bad_before_pipeline() {
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
         virtual_points: crate::pipeline::VirtualPointEngine::empty(),
-        quality_rules: Arc::new(crate::pipeline::quality_rules::QualityRuleRuntime::default()),
         queue: queue.clone(),
         realtime_bus: None,
         north_tx: None,
@@ -1114,7 +1112,6 @@ async fn err_path_failure_point_uses_last_good_source_ts() {
     let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
         edge: Arc::new(EdgeProcessor::new()),
         virtual_points: crate::pipeline::VirtualPointEngine::empty(),
-        quality_rules: Arc::new(crate::pipeline::quality_rules::QualityRuleRuntime::default()),
         queue: queue.clone(),
         realtime_bus: None,
         north_tx: None,

@@ -1,6 +1,6 @@
 //! 处理管道（采集与处理解耦）
 //!
-//! 将采集循环中的后处理步骤（边缘过滤 → 质量规则 → 虚拟点 → 实时广播 → 入队）
+//! 将采集循环中的后处理步骤（边缘过滤 → 虚拟点 → 实时广播 → 入队）
 //! 剥离到独立的异步任务中，通过 mpsc 通道接收采集到的原始数据点。
 //!
 //! 优势：
@@ -13,7 +13,6 @@
 pub mod edge;
 pub mod nodes;
 pub mod point_cache;
-pub mod quality_rules;
 pub mod vformula;
 pub mod virtual_point;
 
@@ -105,12 +104,11 @@ impl Drop for PipelineDoneGuard {
 ///
 /// 消费 `CollectedBatch`，依次执行：
 /// 1. EdgeProcessor 过滤（死区/变化上传/聚合）
-/// 2. 数据质量规则
-/// 3. 虚拟点位求值
-/// 4. 实时数据 WebSocket 广播（并投递北向无损队列）
-/// 5. 入队 DataQueue（由 `run()` 的 micro-batching 合并后落库）
+/// 2. 虚拟点位求值
+/// 3. 实时数据 WebSocket 广播（并投递北向无损队列）
+/// 4. 入队 DataQueue（由 `run()` 的 micro-batching 合并后落库）
 ///
-/// 注意 5 / 6 的先后：**先广播、后入队**。广播在 `process_batch` 内逐批发出
+/// 注意 3 / 4 的先后：**先广播、后入队**。广播在 `process_batch` 内逐批发出
 /// （订阅者只服务可容忍丢帧的下游），入队在 `run()` 里攒批后统一落库；
 /// 两者并列投递同一份数据（零拷贝共享），不存在「入队成功才算广播成功」的依赖。
 ///
@@ -118,10 +116,8 @@ impl Drop for PipelineDoneGuard {
 /// 从北向专用队列（第 5 层无损通道）接收数据，不再由 Pipeline 直接持有。
 pub struct ProcessingPipeline {
     edge: Arc<EdgeProcessor>,
-    /// 虚拟点位引擎（质量规则之后、广播/入队之前求值公式派生量）
+    /// 虚拟点位引擎（广播/入队之前求值公式派生量）
     virtual_points: Arc<VirtualPointEngine>,
-    /// 数据质量规则运行时（与 Web 写接口共享同一实例，规则变更即时生效）
-    quality_rules: Arc<quality_rules::QualityRuleRuntime>,
     queue: Arc<DataQueue>,
     realtime_bus: Option<Arc<RealtimeBus>>,
     /// 北向专用无损队列发送端（队列满时在此 await 施加背压）。
@@ -144,8 +140,6 @@ pub struct PipelineSpawnInputs {
     pub edge: Arc<EdgeProcessor>,
     /// 虚拟点位引擎（无配置时传 `VirtualPointEngine::empty()`）
     pub virtual_points: Arc<VirtualPointEngine>,
-    /// 数据质量规则运行时（无规则时传 `Arc::new(QualityRuleRuntime::default())`）
-    pub quality_rules: Arc<quality_rules::QualityRuleRuntime>,
     pub queue: Arc<DataQueue>,
     pub realtime_bus: Option<Arc<RealtimeBus>>,
     /// 北向专用无损队列发送端（`None` = 无北向 fan-out，仅广播）
@@ -163,7 +157,6 @@ impl ProcessingPipeline {
         let PipelineSpawnInputs {
             edge,
             virtual_points,
-            quality_rules,
             queue,
             realtime_bus,
             north_tx,
@@ -176,7 +169,6 @@ impl ProcessingPipeline {
         let pipeline = Arc::new(Self {
             edge,
             virtual_points,
-            quality_rules,
             queue,
             realtime_bus,
             north_tx: parking_lot::Mutex::new(north_tx),
@@ -378,13 +370,7 @@ impl ProcessingPipeline {
             }
         }
 
-        // 2. 数据质量规则（range / rate / nan）。
-        //     运行时实例由装配点创建，与 Web 写接口共享；写规则即装到本实例。
-        //     `stale` 由调度器的连续失败/超时机制负责，此处不重复判定。
-        //     无规则时 `apply` 直接返回，不改变现有行为。
-        self.quality_rules.apply(&mut to_upload, DataPoint::now());
-
-        // 2.6 虚拟点位求值（公式派生量）。
+        // 2. 虚拟点位求值（公式派生量）。
         //     先用本批数据刷新点位实时值缓存，再对虚拟点位求值；派生出的
         //     DataPoint 与普通点位一同广播/入队/北向上报。
         self.virtual_points.update_cache(&batch.items, &to_upload);

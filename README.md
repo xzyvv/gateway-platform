@@ -1,13 +1,13 @@
 # Gateway Platform
 
 工业通信网关平台 — Rust 核心引擎 + 原生 HTML/CSS/JS 零构建调试工作台。  
-支持 9 种南向工业协议采集，经边缘处理、质量规则、虚拟点位与 SQLite 断网队列后，通过 MQTT / Webhook 统一上报。
+支持 9 种南向工业协议采集，经边缘处理、虚拟点位与 SQLite 断网队列后，通过 MQTT / Webhook 统一上报。
 
 ## 核心能力
 
 - **南向采集（9 种协议）**：Modbus（RTU / TCP / ASCII）、DL/T 645、CJ/T 188、OPC UA Client、IEC 60870-5-104、IEC 60870-5-101、三菱 MC（QnA 3E）、BACnet/IP、S7comm；支持 Cargo feature / 行业 SKU 编译期裁剪
 - **北向上报**：MQTT（QoS1 + SQLite outbox 断网续传，支持 `stream` / `snapshot` 模式）、Webhook（HTTP JSON 回调）
-- **数据链路**：周期/批量采集、边缘处理、质量规则、虚拟点位、阈值报警、历史查询与降采样
+- **数据链路**：周期/批量采集、边缘处理、虚拟点位、阈值报警、历史查询与降采样
 - **调试工作台**：配置/设备/点位/模板管理、报文解析/组帧/发帧/抓包/寄存器扫描/从站模拟、实时数据与日志、系统状态与诊断
 - **可靠性与安全**：SQLite WAL 持久化队列、配置版本与回滚、看门狗与自愈、Bearer Token / 登录鉴权、HTTPS、Prometheus 指标
 

@@ -117,7 +117,6 @@
 | 后端调试工具 | `/api/protocol-tools/packet-editor/*`、`auto-detect/*`、`slave-scan`、`register-scan`（含 `/:id` 与 `/:id/suggestions`）、`packet-capture/*`、`simulator/*`、`iec104/ioa-read`、`/api/protocols`、`/api/point-fields`、`/api/protocols/:name/diag` | live 工具箱 7 个后端工具卡；总线占用类操作提示先暂停总线（报文发送内置暂停/恢复按钮），自动识别/寄存器扫描 start→轮询进度可中止，模拟器默认仅监听回环且可改寄存器，IEC104 未命中返回 null 不伪造 0 |
 | 历史查询 / 导出 | `GET /api/history`；`GET /api/history/multi`；`GET /api/history/export` | 单点位查询（`step` 分钟 → `downsample` 秒）；「叠加测点」多选（最多 4 个）走 `/api/history/multi` 并按时间戳并集对齐叠加曲线（主测点做 KPI/明细，缺采样处断线）；live 导出优先下载后端 CSV（fetch + Bearer，读取 `X-History-Total/Returned/Truncated` 提示），失败时保留本地 CSV 兜底并明确说明；错误按 400/401/权限/5xx/网络细分中文原因，空数据单独提示 |
 | 概览诊断统计 | `GET /api/diagnostics/trend?hours=`、`GET /api/diagnostics/stats?period=day`、`GET /api/diagnostics/bus-load`、`GET /api/health/report` | 概览趋势图读取真实采集量时间桶（`/api/diagnostics/trend`，近 12h 按约 24 桶统计正常/异常落库样本，空桶补零），趋势区同时保留近 24h 汇总、错误类型分布、设备统计；通道负载优先显示后端 `utilization`（无采样显示「—」）；健康问题并入配置体检与待关注 |
-| 质量规则（P3） | `GET/POST /api/quality/rules`、`PUT/DELETE /api/quality/rules/:id` | 侧边栏「质量规则」（两模式常显）：live 下为统计卡片 + 规则表（启用/停用/编辑/删除）+ 新建/编辑表单（range/rate/nan 条件、min/max 或 maxRate、resultQuality、enabled），保存后立即热重装处理管道并刷新列表；mock 下展示能力说明与「切换到实时模式」引导，不提供假保存 |
 | 访问控制（P3） | `GET/POST/PUT/DELETE /api/access/rate-rules`、`GET /api/access/rate-stats`、`GET /api/access/rate-logs?limit=` | 侧边栏「访问控制」（两模式常显）：live 下为统计卡片（总请求/限流/平均耗时/规则数）+ 限流规则表与表单（路径/方法/分钟小时限额/burst/启停）+ 访问日志页签（limit 100~500、关键字筛选、仅看 429），规则写后最长 3 秒生效，防自锁错误展示后端文案；mock 下展示能力说明与「切换到实时模式」引导，不提供假保存 |
 | 日志首屏 | `GET /api/diagnostics/logs/download?lines=300` | 纯文本 JSON 行，解析 `timestamp/level/target/fields.message` |
 | 日志实时流 | WS `/api/diagnostics/logs` | 同源 HttpOnly 会话 Cookie（服务端校验 Origin），实时追加；按 target/message 启发式归类页签 |
@@ -137,7 +136,6 @@
 | 历史数据 | `/api/history`（单点位 + downsample）+ `/api/history/multi` + `/api/history/export` | 可用：真实历史库查询/曲线/明细/统计；叠加测点走多点接口对齐绘制（主测点做 KPI 与明细）；live 导出走带 Bearer 的后端 CSV 并提示截断，失败回退本地 CSV；错误细分（400/401/权限/5xx/网络）；越限仍不做前端规则判定（后端报警规则另在报警配置页维护） |
 | 工具箱 | `/api/protocol-tools/*`、`/api/protocols`、`/api/point-fields`、`/api/protocols/:name/diag` | 已精简为 7 个入口：设备探测（从站扫描 / 参数确认 / 寄存器扫描+点位建议，子页签合并）、报文发送（预置帧/真实下发/暂停恢复总线/协议诊断/字段字典）、报文解析（含寄存器计算）、抓包、从站模拟器、IEC104 IOA 读取、协议辅助（时间戳转换）；已删除串口调试助手、端口扫描、点表导出入口与相关前端/诊断探测代码；mock 下仅保留本地的报文解析与协议辅助 |
 | 系统配置 | 只读接口 + `POST /api/system/settings`（日志级别/保留天数/队列上限/NTP/Web 站点配置子集）+ `POST /api/ntp/sync` + `POST /api/auth/password` + 证书/看门狗/健康/归档下载/审计/整包 NTP 修改 | 不改 OS 网络；日志分组新增「系统参数（安全配置子集）」可编辑并保存（日志级别热重载、保留天数立即注入存储层、`web.allow_anon_read` 需主 token），队列上限与实时广播缓冲标注需重启；NTP 仍支持独立保存；改密、证书上传/续期、日志归档下载、看门狗内部服务重启、健康报告、审计查询均真实调用后端；导出系统信息导出后端只读快照 |
-| 质量规则 | `/api/quality/rules*` | live：列表/统计/启用停用/新建编辑删除（range/rate/nan）；mock：入口常显，页面展示能力说明与「切换到实时模式」引导，不提供假保存 |
 | 访问控制 | `/api/access/rate-rules*`、`rate-stats`、`rate-logs` | live：限流规则 CRUD + 统计 + 访问日志筛选；mock：入口常显，页面展示能力说明与「切换到实时模式」引导，不提供假保存 |
 | 用户权限（系统页分组） | `/api/auth/whoami` + `/api/auth/password` + `/api/auth/logout` + `/api/auth/ws-ticket` + `web.users[]` | 展示当前登录身份与安全提示；提供修改密码表单（成功后后端重签当前会话并重连 WS）；退出登录调用服务端登出接口；后端已支持 `web.users[]` 多用户登录与 admin/operator/viewer 角色授权（由 config.json 配置，页面暂无多用户管理表单，仍禁用并说明） |
 
@@ -148,7 +146,7 @@
 已下线并删除的端点：`convert/rules` CRUD（协议转换规则）、`packet-replay/*`（回放会话保存/执行）、`webhook/test`、报警规则单条 CRUD，以及无前端入口的只读冗余端点 `GET /api/alarm-rules`、`GET /api/devices`、`GET /api/north/targets`、`GET /api/north/presets`、`GET /api/point-tools/offset`、`GET /api/protocol-tools/register-scan`、`DELETE /api/protocol-tools/register-scan/:id`、`POST /api/point-tools/virtual/:id/recalc`；`protocol-tools` 的预置帧/下发、自动识别、从站/寄存器扫描、抓包、从站模拟器、IEC104 IOA、协议/字段字典/协议诊断均已接入前端。
 
 以下后端能力保持可用（API 契约未变），但前端未新增页面/按钮，登记为后续可选增强：
-- 质量规则与访问控制已提供 live 页面（`governance.js`）；原授权（License）功能已整体删除（`/api/license*` 下线，配置 `license` 段与配额校验移除）
+- 访问控制已提供 live 页面（`governance.js`）；原授权（License）功能已整体删除（`/api/license*` 下线，配置 `license` 段与配额校验移除）
 - 多端并发版本控制（`If-Match` / `revision` 乐观锁）、多用户/角色管理页面（后端已按 `web.users[]` 与角色强制授权，页面表单待补）、OS 网络配置写接口（均需后端扩展，见 `next-plan.md` P4）
 - 北向多目标运行时仅「单 MQTT + 单 Webhook」生效；多目标并行投递与上送规则级运行时过滤尚未实现（规则先持久化，页面联动判定保持可用）
 
@@ -196,7 +194,7 @@ node gateway-web/scripts/frontend-security-check.mjs
 #      历史导出响应头、NTP 安全子集整包落盘、改密与 token 轮换；
 #      P2：点位阈值落库/清空、北向状态/连通检测、
 #      协议清单/字段字典/预置帧/抓包/下发回执/扫描校验/模拟器启停；
-#      P3：质量规则/访问控制页面接口（CRUD 闭环 + stats/logs 结构）、
+#      P3：访问控制页面接口（CRUD 闭环 + stats/logs 结构）、
 #      全协议内置空模板、GET 脱敏配置原样 validate、49 个已下线端点返回 404/405（回归共 108 项断言）
 node gateway-web/scripts/regression.mjs
 # 复用已启动实例：node gateway-web/scripts/regression.mjs --base-url http://127.0.0.1:18090 --token <token>
