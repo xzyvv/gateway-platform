@@ -203,14 +203,12 @@ fn sensitive_read_audit_and_access_paths() {
 }
 
 #[test]
-fn sensitive_read_device_health_paths() {
-    assert!(is_sensitive_read_path("/api/devices/health"));
-    // P1-6：设备/点位配置表、模板与协议工具配置属于与 /api/config、
-    // /api/point-tools/export 同源的敏感读数据，匿名只读模式下同样强制鉴权。
+fn sensitive_read_device_config_paths() {
+    // P1-6：设备点位表、模板与协议工具配置属于与 /api/config 同源的敏感读数据，
+    // 匿名只读模式下同样强制鉴权。
     assert!(is_sensitive_read_path("/api/devices"));
     assert!(is_sensitive_read_path("/api/devices/dev-01/points"));
-    assert!(is_sensitive_read_path("/api/devices/assets"));
-    assert!(is_sensitive_read_path("/api/devices/healthx"));
+    assert!(is_sensitive_read_path("/api/devices/other"));
     assert!(is_sensitive_read_path("/api/templates"));
     assert!(is_sensitive_read_path("/api/templates/t1"));
     assert!(is_sensitive_read_path(
@@ -224,9 +222,8 @@ fn sensitive_read_device_health_paths() {
         "/api/protocol-tools/auto-detect/run/detect_1"
     ));
     assert!(is_sensitive_read_path("/api/point-tools/virtual"));
-    assert!(is_sensitive_read_path("/api/point-tools/offset"));
     assert!(is_sensitive_read_path("/api/point-tools/clone/devices"));
-    // 回收站含完整软删除点位定义，与点位导出 / 配置同源，匿名只读模式下必须鉴权
+    // 回收站含完整软删除点位定义，与点位配置同源，匿名只读模式下必须鉴权
     assert!(is_sensitive_read_path("/api/point-trash"));
     assert!(is_sensitive_read_path("/api/point-trash/"));
     assert!(is_sensitive_read_path("/api/point-trash/pt-01"));
@@ -256,10 +253,13 @@ fn sensitive_read_covers_protocol_diag() {
 fn non_sensitive_read_paths_stay_anonymous() {
     assert!(!is_sensitive_read_path("/api/status"));
     assert!(!is_sensitive_read_path("/api/points"));
-    // 历史数据查询与导出已纳入敏感读路径（见 sensitive_read_device_health_paths）
+    // 历史数据查询与导出已纳入敏感读路径（见 sensitive_read_device_config_paths）
     assert!(is_sensitive_read_path("/api/history/query"));
     assert!(!is_sensitive_read_path("/api/realtime/ws"));
     assert!(!is_sensitive_read_path("/health/live"));
+    // 已下线读路径不得残留在敏感清单中
+    assert!(!is_sensitive_read_path("/api/point-tools/export"));
+    assert!(!is_sensitive_read_path("/api/point-tools/offset"));
 }
 
 /// 日志 / 看门狗等读端点此前漏登记，匿名读模式下可能暴露敏感信息与故障拓扑，
@@ -296,4 +296,198 @@ fn sensitive_read_covers_health_and_diagnostics() {
     assert!(!is_sensitive_read_path("/api/status"));
     assert!(!is_sensitive_read_path("/api/alarm-events/active"));
     assert!(!is_sensitive_read_path("/api/realtime"));
+}
+
+/// 路由表与敏感读清单的一致性守护：
+/// 所有 `/api/*` GET 路由要么被 `is_sensitive_read_path` 判为敏感，
+/// 要么必须显式登记在下方的「非敏感/始终写层鉴权」白名单里。
+///
+/// 新增 GET 路由若挂在未覆盖的路径前缀下且漏改敏感清单，本测试会失败并提示
+/// 要么补 `is_sensitive_read_path`，要么在确认低敏后登记到白名单。
+#[test]
+fn api_get_routes_match_sensitive_read_policy() {
+    use std::collections::BTreeSet;
+    use std::path::{Path, PathBuf};
+
+    const ALLOWED_NON_SENSITIVE_GET: &[&str] = &[
+        // 始终 require_auth（不受 allow_anon_read 影响）的 GET
+        "/api/auth/whoami",
+        "/api/points/:id/read",
+        // 低敏看板/协议元数据 GET：allow_anon_read=true 时可匿名
+        "/api/alarm-events",
+        "/api/alarm-events/active",
+        "/api/buses/paused",
+        "/api/ntp/status",
+        "/api/point-fields",
+        "/api/protocol-tools/packet-editor/presets",
+        "/api/protocols",
+        "/api/realtime",
+        "/api/status",
+        "/api/version",
+    ];
+
+    fn collect_routes_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in rd.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                collect_routes_files(&path, out);
+            } else if path.file_name().and_then(|n| n.to_str()) == Some("routes.rs") {
+                out.push(path);
+            }
+        }
+    }
+
+    fn matching_paren(text: &str, open: usize) -> Option<usize> {
+        let bytes = text.as_bytes();
+        let mut depth = 0usize;
+        let mut i = open;
+        while i < bytes.len() {
+            match bytes[i] {
+                b'"' => {
+                    i += 1;
+                    while i < bytes.len() {
+                        if bytes[i] == b'\\' {
+                            i += 2;
+                            continue;
+                        }
+                        if bytes[i] == b'"' {
+                            break;
+                        }
+                        i += 1;
+                    }
+                }
+                b'(' => depth += 1,
+                b')' => {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        return Some(i);
+                    }
+                }
+                _ => {}
+            }
+            i += 1;
+        }
+        None
+    }
+
+    fn extract_get_routes(content: &str) -> Vec<String> {
+        let text = content
+            .find("#[cfg(test)]")
+            .map(|idx| &content[..idx])
+            .unwrap_or(content);
+        let bytes = text.as_bytes();
+        let mut out = Vec::new();
+        let mut i = 0usize;
+        while i + 6 <= bytes.len() {
+            if bytes[i] == b'.' && text[i..].starts_with(".route") {
+                let mut j = i + 6;
+                while j < bytes.len() && bytes[j].is_ascii_whitespace() {
+                    j += 1;
+                }
+                if bytes.get(j) == Some(&b'(') {
+                    if let Some(close) = matching_paren(text, j) {
+                        let inner = &text[j + 1..close];
+                        let trimmed = inner.trim_start();
+                        if let Some(rest) = trimmed.strip_prefix('"') {
+                            if let Some(end) = rest.find('"') {
+                                let path = &rest[..end];
+                                let after_path = rest[end + 1..].trim_start();
+                                let after_path =
+                                    after_path.strip_prefix(',').unwrap_or("").trim_start();
+                                if after_path.starts_with("get(") {
+                                    out.push(path.to_string());
+                                }
+                            }
+                        }
+                        i = close + 1;
+                        continue;
+                    }
+                }
+            }
+            i += 1;
+        }
+        out
+    }
+
+    fn normalize(pattern: &str) -> String {
+        pattern
+            .trim_end_matches('/')
+            .split('/')
+            .map(|seg| {
+                if seg.starts_with(':') || (seg.starts_with('{') && seg.ends_with('}')) {
+                    ":p"
+                } else {
+                    seg
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    fn sample(pattern: &str) -> String {
+        pattern
+            .trim_end_matches('/')
+            .split('/')
+            .map(|seg| {
+                if seg.starts_with(':') || (seg.starts_with('{') && seg.ends_with('}')) {
+                    "sample"
+                } else {
+                    seg
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("/")
+    }
+
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files = Vec::new();
+    collect_routes_files(&root.join("src/web/api"), &mut files);
+    let mut routes = BTreeSet::new();
+    for file in files {
+        let content = std::fs::read_to_string(&file).unwrap_or_default();
+        for path in extract_get_routes(&content) {
+            if path.starts_with("/api/") {
+                routes.insert(normalize(&path));
+            }
+        }
+    }
+    assert!(
+        routes.len() >= 30,
+        "GET 路由解析结果异常偏少（{} 条），请检查本测试的路由扫描器",
+        routes.len()
+    );
+
+    let allowed: BTreeSet<String> = ALLOWED_NON_SENSITIVE_GET
+        .iter()
+        .map(|path| normalize(path))
+        .collect();
+    let unexpected: Vec<String> = routes
+        .iter()
+        .filter(|pattern| !is_sensitive_read_path(&sample(pattern)))
+        .filter(|pattern| !allowed.contains(*pattern))
+        .cloned()
+        .collect();
+    assert!(
+        unexpected.is_empty(),
+        "以下 GET 路由既未命中 is_sensitive_read_path，也不在非敏感白名单中：\n  {}\n\
+         若属于敏感读接口请补进 is_sensitive_read_path；若确认允许匿名只读请登记到 ALLOWED_NON_SENSITIVE_GET。",
+        unexpected.join("\n  ")
+    );
+
+    let stale_allowed: Vec<&String> = allowed
+        .iter()
+        .filter(|pattern| !routes.contains(*pattern))
+        .collect();
+    assert!(
+        stale_allowed.is_empty(),
+        "ALLOWED_NON_SENSITIVE_GET 中存在已下线的 GET 路由：\n  {}",
+        stale_allowed
+            .iter()
+            .map(|s| s.as_str())
+            .collect::<Vec<_>>()
+            .join("\n  ")
+    );
 }

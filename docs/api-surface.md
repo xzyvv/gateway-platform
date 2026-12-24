@@ -8,7 +8,7 @@
 
 **统计**：13 个路由组 / 88 条唯一路径 / 98 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
 
-**鉴权说明**：`token` = 始终需要 `Authorization: Bearer <token>`；`token（allow_anon_read=true 时可匿名）` = 匿名只读开关打开时可不带 token；
+**鉴权说明**：`token` = 始终需要 `Authorization: Bearer <token>`；`token（敏感读，始终要求）` = 命中后端 `is_sensitive_read_path` 的敏感读接口，即使开启匿名只读也必须鉴权；`token（allow_anon_read=true 时可匿名）` = 非敏感读接口，匿名只读开关打开时可不带 token；
 `无` = 公开端点。
 
 ## `health` — 健康检查（探针，内联于 `web/mod.rs`）
@@ -26,9 +26,9 @@
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
-| GET | `/api/access/rate-rules` | token（`allow_anon_read=true` 时可匿名） | `list_rate_rules` |
-| GET | `/api/access/rate-stats` | token（`allow_anon_read=true` 时可匿名） | `rate_stats` |
-| GET | `/api/access/rate-logs` | token（`allow_anon_read=true` 时可匿名） | `rate_logs` |
+| GET | `/api/access/rate-rules` | token（敏感读，始终要求） | `list_rate_rules` |
+| GET | `/api/access/rate-stats` | token（敏感读，始终要求） | `rate_stats` |
+| GET | `/api/access/rate-logs` | token（敏感读，始终要求） | `rate_logs` |
 | POST | `/api/access/rate-rules` | token | `create_rate_rule` |
 | PUT | `/api/access/rate-rules/:id` | token | `update_rate_rule` |
 | DELETE | `/api/access/rate-rules/:id` | token | `delete_rate_rule` |
@@ -49,7 +49,7 @@
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
-| GET | `/api/audit/logs` | token（`allow_anon_read=true` 时可匿名） | `list_audit_logs` |
+| GET | `/api/audit/logs` | token（敏感读，始终要求） | `list_audit_logs` |
 
 ## `auth` — 认证与会话
 
@@ -74,7 +74,7 @@
 | POST | `/api/buses/:name/resume` | token | `resume_bus_collect` |
 | POST | `/api/config/reload` | token | `reload_config` |
 | POST | `/api/config/validate` | token | `validate_config_report` |
-| GET | `/api/config` | token（`allow_anon_read=true` 时可匿名） | `get_config` |
+| GET | `/api/config` | token（敏感读，始终要求） | `get_config` |
 | POST | `/api/config` | token | `post_config` |
 
 ## `devices` — 设备域（CRUD / 模板）
@@ -83,12 +83,12 @@
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
-| GET | `/api/devices/:id/points` | token（`allow_anon_read=true` 时可匿名） | `list_points` |
+| GET | `/api/devices/:id/points` | token（敏感读，始终要求） | `list_points` |
 | POST | `/api/devices` | token | `create_device` |
 | PUT | `/api/devices/:id` | token | `update_device` |
 | DELETE | `/api/devices/:id` | token | `delete_device` |
 | POST | `/api/devices/:id/points` | token | `create_point` |
-| GET | `/api/templates` | token（`allow_anon_read=true` 时可匿名） | `list_templates` |
+| GET | `/api/templates` | token（敏感读，始终要求） | `list_templates` |
 | POST | `/api/templates` | token | `save_template` |
 | DELETE | `/api/templates/:name` | token | `delete_template` |
 
@@ -98,13 +98,13 @@
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
-| GET | `/api/diagnostics/bus-load` | token（`allow_anon_read=true` 时可匿名） | `list_bus_loads` |
-| GET | `/api/diagnostics/stats` | token（`allow_anon_read=true` 时可匿名） | `get_stats_report` |
-| GET | `/api/diagnostics/trend` | token（`allow_anon_read=true` 时可匿名） | `get_collect_trend` |
-| GET | `/api/diagnostics/logs/download` | token（`allow_anon_read=true` 时可匿名） | `download_logs` |
-| GET | `/api/diagnostics/logs/archives` | token（`allow_anon_read=true` 时可匿名） | `list_log_archives` |
-| GET | `/api/diagnostics/gateway` | token（`allow_anon_read=true` 时可匿名） | `get_gateway_diag` |
-| GET | `/api/diagnostics/logs` | token（`allow_anon_read=true` 时可匿名） | `diagnostics_logs_ws` |
+| GET | `/api/diagnostics/bus-load` | token（敏感读，始终要求） | `list_bus_loads` |
+| GET | `/api/diagnostics/stats` | token（敏感读，始终要求） | `get_stats_report` |
+| GET | `/api/diagnostics/trend` | token（敏感读，始终要求） | `get_collect_trend` |
+| GET | `/api/diagnostics/logs/download` | token（敏感读，始终要求） | `download_logs` |
+| GET | `/api/diagnostics/logs/archives` | token（敏感读，始终要求） | `list_log_archives` |
+| GET | `/api/diagnostics/gateway` | token（敏感读，始终要求） | `get_gateway_diag` |
+| GET | `/api/diagnostics/logs` | token（敏感读，始终要求） | `diagnostics_logs_ws` |
 
 ## `history` — 历史数据
 
@@ -112,9 +112,9 @@
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
-| GET | `/api/history` | token（`allow_anon_read=true` 时可匿名） | `history` |
-| GET | `/api/history/multi` | token（`allow_anon_read=true` 时可匿名） | `history_multi` |
-| GET | `/api/history/export` | token（`allow_anon_read=true` 时可匿名） | `history_export_csv` |
+| GET | `/api/history` | token（敏感读，始终要求） | `history` |
+| GET | `/api/history/multi` | token（敏感读，始终要求） | `history_multi` |
+| GET | `/api/history/export` | token（敏感读，始终要求） | `history_export_csv` |
 
 ## `points` — 点位域（CRUD / 回收站 / 即时读写 / 虚拟点位 / 批量）
 
@@ -122,7 +122,7 @@
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
-| GET | `/api/point-trash` | token（`allow_anon_read=true` 时可匿名） | `list_point_trash` |
+| GET | `/api/point-trash` | token（敏感读，始终要求） | `list_point_trash` |
 | DELETE | `/api/point-trash` | token | `purge_all_point_trash` |
 | DELETE | `/api/point-trash/:id` | token | `purge_point` |
 | PUT | `/api/points/:id` | token | `update_point` |
@@ -130,11 +130,11 @@
 | POST | `/api/points/:id/restore` | token | `restore_point` |
 | GET | `/api/points/:id/read` | token | `point_read_now` |
 | POST | `/api/point-tools/write` | token | `points_write_unified` |
-| GET | `/api/point-tools/virtual` | token（`allow_anon_read=true` 时可匿名） | `list_virtual_points` |
+| GET | `/api/point-tools/virtual` | token（敏感读，始终要求） | `list_virtual_points` |
 | POST | `/api/point-tools/virtual` | token | `create_virtual_point` |
 | PUT | `/api/point-tools/virtual/:id` | token | `update_virtual_point` |
 | DELETE | `/api/point-tools/virtual/:id` | token | `delete_virtual_point` |
-| GET | `/api/point-tools/clone/devices` | token（`allow_anon_read=true` 时可匿名） | `clone_devices` |
+| GET | `/api/point-tools/clone/devices` | token（敏感读，始终要求） | `clone_devices` |
 | POST | `/api/point-tools/find-replace/search` | token | `find_replace_search` |
 | POST | `/api/point-tools/find-replace/apply` | token | `find_replace_apply` |
 | POST | `/api/point-tools/offset/apply` | token | `offset_apply` |
@@ -146,18 +146,18 @@
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
-| GET | `/api/protocol-tools/auto-detect/run/:id` | token（`allow_anon_read=true` 时可匿名） | `get_auto_detect_result` |
-| GET | `/api/protocol-tools/register-scan/:id` | token（`allow_anon_read=true` 时可匿名） | `get_register_scan_result` |
+| GET | `/api/protocol-tools/auto-detect/run/:id` | token（敏感读，始终要求） | `get_auto_detect_result` |
+| GET | `/api/protocol-tools/register-scan/:id` | token（敏感读，始终要求） | `get_register_scan_result` |
 | POST | `/api/protocol-tools/auto-detect/run` | token | `start_auto_detect` |
 | POST | `/api/protocol-tools/auto-detect/run/:id/stop` | token | `stop_auto_detect` |
 | POST | `/api/protocol-tools/register-scan` | token | `start_register_scan` |
 | POST | `/api/protocol-tools/register-scan/:id/suggestions` | token | `generate_register_suggestions` |
-| GET | `/api/protocol-tools/packet-capture/packets` | token（`allow_anon_read=true` 时可匿名） | `list_packets` |
+| GET | `/api/protocol-tools/packet-capture/packets` | token（敏感读，始终要求） | `list_packets` |
 | POST | `/api/protocol-tools/packet-capture/clear` | token | `clear_packets` |
 | GET | `/api/protocol-tools/packet-editor/presets` | token（`allow_anon_read=true` 时可匿名） | `list_presets` |
 | POST | `/api/protocol-tools/packet-editor/send` | token | `send_frame` |
-| GET | `/api/protocol-tools/simulator/registers` | token（`allow_anon_read=true` 时可匿名） | `list_sim_registers` |
-| GET | `/api/protocol-tools/simulator/status` | token（`allow_anon_read=true` 时可匿名） | `get_simulator_status` |
+| GET | `/api/protocol-tools/simulator/registers` | token（敏感读，始终要求） | `list_sim_registers` |
+| GET | `/api/protocol-tools/simulator/status` | token（敏感读，始终要求） | `get_simulator_status` |
 | PUT | `/api/protocol-tools/simulator/registers/:addr` | token | `update_sim_register` |
 | POST | `/api/protocol-tools/simulator/start` | token | `start_simulator` |
 | POST | `/api/protocol-tools/simulator/stop` | token | `stop_simulator` |
@@ -165,7 +165,7 @@
 | POST | `/api/protocol-tools/iec104/ioa-read` | token | `read_iec104_ioas` |
 | GET | `/api/protocols` | token（`allow_anon_read=true` 时可匿名） | `list_protocols` |
 | GET | `/api/point-fields` | token（`allow_anon_read=true` 时可匿名） | `get_point_fields` |
-| GET | `/api/protocols/:name/diag` | token（`allow_anon_read=true` 时可匿名） | `get_protocol_diag` |
+| GET | `/api/protocols/:name/diag` | token（敏感读，始终要求） | `get_protocol_diag` |
 
 ## `realtime` — 实时数据 / WebSocket
 
@@ -183,14 +183,14 @@
 |---|---|---|---|
 | GET | `/api/version` | token（`allow_anon_read=true` 时可匿名） | `get_version` |
 | GET | `/api/status` | token（`allow_anon_read=true` 时可匿名） | `get_status` |
-| GET | `/api/health/report` | token（`allow_anon_read=true` 时可匿名） | `get_health_report` |
+| GET | `/api/health/report` | token（敏感读，始终要求） | `get_health_report` |
 | GET | `/api/ntp/status` | token（`allow_anon_read=true` 时可匿名） | `ntp_status` |
-| GET | `/api/metrics` | token（`allow_anon_read=true` 时可匿名） | `get_metrics` |
-| GET | `/api/north/status` | token（`allow_anon_read=true` 时可匿名） | `north_status` |
-| GET | `/api/health/disk/history` | token（`allow_anon_read=true` 时可匿名） | `disk_health_history` |
-| GET | `/api/watchdog/services` | token（`allow_anon_read=true` 时可匿名） | `list_services` |
-| GET | `/api/watchdog/events` | token（`allow_anon_read=true` 时可匿名） | `list_heal_events` |
-| GET | `/api/certificates` | token（`allow_anon_read=true` 时可匿名） | `list_certificates` |
+| GET | `/api/metrics` | token（敏感读，始终要求） | `get_metrics` |
+| GET | `/api/north/status` | token（敏感读，始终要求） | `north_status` |
+| GET | `/api/health/disk/history` | token（敏感读，始终要求） | `disk_health_history` |
+| GET | `/api/watchdog/services` | token（敏感读，始终要求） | `list_services` |
+| GET | `/api/watchdog/events` | token（敏感读，始终要求） | `list_heal_events` |
+| GET | `/api/certificates` | token（敏感读，始终要求） | `list_certificates` |
 | POST | `/api/ntp/sync` | token | `ntp_sync` |
 | POST | `/api/watchdog/services/:name/restart` | token | `restart_service` |
 | POST | `/api/certificates/upload` | token | `upload_certificate` |

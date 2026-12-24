@@ -28,12 +28,14 @@
 from __future__ import annotations
 
 import argparse
+import ast
 import re
 import sys
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 WEB_SRC = REPO_ROOT / "gateway-api" / "src" / "web"
+AUTH_SRC = WEB_SRC / "middleware" / "auth.rs"
 OUT_FILE = REPO_ROOT / "docs" / "api-surface.md"
 
 ROUTE_RE = re.compile(r"\.route\s*\(")
@@ -46,10 +48,141 @@ AUTH_MW_RE = re.compile(
     r"from_fn_with_state\s*\(\s*state(?:\.\s*clone\s*\(\s*\))?\s*,\s*([A-Za-z0-9_:]+)"
 )
 
+ANON_READ_LABEL = "token（`allow_anon_read=true` 时可匿名）"
+SENSITIVE_READ_LABEL = "token（敏感读，始终要求）"
 AUTH_LABEL = {
     "require_auth": "token",
-    "require_auth_if_anon_disabled": "token（`allow_anon_read=true` 时可匿名）",
+    "require_auth_if_anon_disabled": ANON_READ_LABEL,
 }
+
+_SENSITIVE_PREDICATE: ast.Expression | None = None
+
+
+def _rust_function_body(text: str, fn_name: str, source: Path) -> str:
+    """提取 Rust 函数体（按花括号配对，跳过字符串字面量）。"""
+    match = re.search(rf"\bfn\s+{re.escape(fn_name)}\s*\(", text)
+    if not match:
+        raise ValueError(f"{source}: 找不到函数 {fn_name}")
+    open_idx = text.find("{", match.end())
+    if open_idx < 0:
+        raise ValueError(f"{source}: 函数 {fn_name} 缺少函数体")
+    depth = 0
+    in_str = False
+    i = open_idx
+    while i < len(text):
+        ch = text[i]
+        if in_str:
+            if ch == "\\":
+                i += 2
+                continue
+            if ch == '"':
+                in_str = False
+        elif ch == '"':
+            in_str = True
+        elif ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                return text[open_idx + 1 : i]
+        i += 1
+    raise ValueError(f"{source}: 函数 {fn_name} 花括号不配平")
+
+
+def _sensitive_read_predicate() -> ast.Expression:
+    """解析后端 is_sensitive_read_path 的判定表达式，供鉴权标注复用。
+
+    只接受由 `p == "..."`、`p.starts_with("...")`、`p.ends_with("...")`
+    以及 && / || / 括号组成的表达式；后端改写成其它形态时会显式报错，
+    避免生成器静默退回过时口径。
+    """
+    global _SENSITIVE_PREDICATE
+    if _SENSITIVE_PREDICATE is not None:
+        return _SENSITIVE_PREDICATE
+    if not AUTH_SRC.exists():
+        raise ValueError(f"{AUTH_SRC}: 找不到鉴权源码")
+    body = _rust_function_body(AUTH_SRC.read_text(encoding="utf-8"), "is_sensitive_read_path", AUTH_SRC)
+    let_match = re.search(
+        r"let\s+p\s*=\s*path\.trim_end_matches\('/'\)\s*;",
+        body,
+    )
+    if not let_match:
+        raise ValueError(f"{AUTH_SRC}: is_sensitive_read_path 缺少预期的路径归一化语句")
+    expr = body[let_match.end() :].strip()
+    if not expr:
+        raise ValueError(f"{AUTH_SRC}: is_sensitive_read_path 缺少返回表达式")
+    translated = (
+        expr.replace("||", " or ")
+        .replace("&&", " and ")
+        .replace(".starts_with(", ".startswith(")
+        .replace(".ends_with(", ".endswith(")
+    )
+    try:
+        parsed = ast.parse(f"({translated})", mode="eval")
+    except SyntaxError as exc:
+        raise ValueError(f"{AUTH_SRC}: is_sensitive_read_path 表达式无法解析: {exc}") from exc
+    _eval_sensitive_expr(parsed, "/api/__syntax_check__")  # 提前校验 AST 形态
+    _SENSITIVE_PREDICATE = parsed
+    return parsed
+
+
+def _eval_sensitive_expr(node: ast.AST, path: str) -> bool:
+    if isinstance(node, ast.Expression):
+        return _eval_sensitive_expr(node.body, path)
+    if isinstance(node, ast.BoolOp):
+        values = [_eval_sensitive_expr(value, path) for value in node.values]
+        if isinstance(node.op, ast.And):
+            return all(values)
+        if isinstance(node.op, ast.Or):
+            return any(values)
+    if isinstance(node, ast.Compare):
+        if (
+            len(node.ops) != 1
+            or not isinstance(node.left, ast.Name)
+            or node.left.id != "p"
+            or not isinstance(node.comparators[0], ast.Constant)
+            or not isinstance(node.comparators[0].value, str)
+        ):
+            raise ValueError("is_sensitive_read_path 仅支持 p == \"...\" 形式的比较")
+        rhs = node.comparators[0].value
+        if isinstance(node.ops[0], ast.Eq):
+            return path == rhs
+        if isinstance(node.ops[0], ast.NotEq):
+            return path != rhs
+        raise ValueError("is_sensitive_read_path 比较运算符不受支持")
+    if isinstance(node, ast.Call):
+        if (
+            not isinstance(node.func, ast.Attribute)
+            or not isinstance(node.func.value, ast.Name)
+            or node.func.value.id != "p"
+            or len(node.args) != 1
+            or node.keywords
+            or not isinstance(node.args[0], ast.Constant)
+            or not isinstance(node.args[0].value, str)
+        ):
+            raise ValueError("is_sensitive_read_path 仅支持 p.starts_with/ends_with(\"...\")")
+        arg = node.args[0].value
+        if node.func.attr == "startswith":
+            return path.startswith(arg)
+        if node.func.attr == "endswith":
+            return path.endswith(arg)
+        raise ValueError(f"is_sensitive_read_path 不支持的方法: {node.func.attr}")
+    raise ValueError(f"is_sensitive_read_path 包含不支持的语法节点: {type(node).__name__}")
+
+
+def _sample_route_path(route_path: str) -> str:
+    """把 axum 路径参数（:id / {id}）替换为样本段，供敏感读规则判定。"""
+    segments = []
+    for seg in route_path.split("/"):
+        if seg.startswith(":") or (seg.startswith("{") and seg.endswith("}")):
+            segments.append("sample")
+        else:
+            segments.append(seg)
+    return "/".join(segments)
+
+
+def is_sensitive_read_route(route_path: str) -> bool:
+    return _eval_sensitive_expr(_sensitive_read_predicate(), _sample_route_path(route_path))
 
 GROUP_LABELS = {
     "health": "健康检查（探针，内联于 `web/mod.rs`）",
@@ -150,7 +283,14 @@ def parse_file(source: Path) -> tuple[str, list[tuple[str, str, str, str]]]:
         segment = text[starts[i] : starts[i + 1]]
         auth = _auth_in_segment(segment)
         for verb, path, handler in _routes_in_segment(segment, source):
-            rows.append((verb, path, auth, handler))
+            row_auth = (
+                SENSITIVE_READ_LABEL
+                if auth == ANON_READ_LABEL and is_sensitive_read_route(path)
+                else auth
+            )
+            if row_auth == ANON_READ_LABEL and is_sensitive_read_route(path):
+                raise ValueError(f"{source}: 敏感读路由 {path} 被错误标成可匿名")
+            rows.append((verb, path, row_auth, handler))
     return fn_name, rows
 
 
@@ -237,7 +377,9 @@ def render(groups: list[tuple[str, str, list[tuple[str, str, str, str]]]]) -> st
         f"{total_endpoints} 个「方法 + 路径」端点（其中 WebSocket 端点 {ws_count} 个）。",
         "",
         "**鉴权说明**：`token` = 始终需要 `Authorization: Bearer <token>`；"
-        "`token（allow_anon_read=true 时可匿名）` = 匿名只读开关打开时可不带 token；",
+        "`token（敏感读，始终要求）` = 命中后端 `is_sensitive_read_path` 的敏感读接口，"
+        "即使开启匿名只读也必须鉴权；"
+        "`token（allow_anon_read=true 时可匿名）` = 非敏感读接口，匿名只读开关打开时可不带 token；",
         "`无` = 公开端点。",
         "",
     ]

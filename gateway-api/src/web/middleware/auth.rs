@@ -372,14 +372,12 @@ pub(crate) fn allow_anon_read(state: &Arc<AppState>) -> bool {
 /// - `/api/audit*`：审计日志（谁在什么时候改了什么，可被用于反查运维行为）
 /// - `/api/access*`：访问限流规则 / 日志（凭据与访问行为）
 /// - `/api/certificates*`：证书清单
-/// - `/api/devices/health*`：设备健康度（可推断产线停机情况）
+/// - `/api/devices*`：设备点位表与模板配置（暴露现场拓扑与点位定义）
 /// - `/api/north/status`：北向通道连接态与 server 存活列表（暴露现场拓扑）
 /// - `/api/protocol-tools/packet-capture/packets`：现场总线原始报文（设备地址、
 ///   寄存器布局，以及可能的明文凭据帧）——与已脱敏却强制鉴权的 `/api/config`
 ///   相比，原先漏掉本项属保护口径自相矛盾
-/// - `/api/point-tools/export`：完整点位表（含换算/告警/写入限值，与强制鉴权的
-///   `/api/config` 属同源数据），匿名只读模式下同样必须鉴权
-/// - `/api/point-trash*`：软删除点位回收站（含完整点位定义，与点位导出同源数据）
+/// - `/api/point-trash*`：软删除点位回收站（含完整点位定义，与点位配置同源数据）
 /// - `/api/history*`：历史采集数据查询与 CSV 批量导出（含工艺数据/点位值，
 ///   匿名只读模式下不得读取或批量导出）
 /// - `/api/health*`：健康报告 / 磁盘健康史（含设备/总线/点位运行态与问题清单，
@@ -407,12 +405,9 @@ fn is_sensitive_read_path(path: &str) -> bool {
         || p.starts_with("/api/protocol-tools/auto-detect/")
         || p == "/api/point-tools/virtual"
         || p.starts_with("/api/point-tools/virtual/")
-        || p == "/api/point-tools/offset"
-        || p.starts_with("/api/point-tools/offset/")
         || p == "/api/point-tools/clone"
         || p.starts_with("/api/point-tools/clone/")
         || p == "/api/north/status"
-        || p == "/api/point-tools/export"
         || p == "/api/point-trash"
         || p.starts_with("/api/point-trash/")
         || p == "/api/history"
