@@ -288,6 +288,89 @@ fn mqtt_protocol_client_id_replay_alarm_topic_and_rate_map_to_runtime() {
 }
 
 #[test]
+fn mqtt_clean_session_reconnect_will_mtls_and_outbox_fields_map_to_runtime() {
+    let mut t = mqtt_target(true, json!({"ptCycle": "5"}));
+    t.opts = json!({"MQTT": {
+        "topic": "factory/data",
+        "auth": "匿名",
+        "tls": "TLS 双向",
+        "caCert": "/etc/gateway/ca.pem",
+        "clientCert": "/etc/gateway/client.pem",
+        "clientKey": "/etc/gateway/client.key",
+        "cleanSession": "停用",
+        "reconnect": "10",
+        "will": "factory/status",
+        "willPayload": "offline-custom",
+        "resume": "启用",
+        "resumeStore": "内存",
+        "resumeMax": "5000",
+        "resumePolicy": "拒绝新数据"
+    }});
+    assert!(validate_north_targets(std::slice::from_ref(&t)).is_empty());
+    let mut cfg = GatewayConfig {
+        north_targets: vec![t],
+        ..Default::default()
+    };
+    apply_effective_north_targets(&mut cfg);
+    assert!(!cfg.mqtt.clean_session);
+    assert_eq!(
+        cfg.mqtt.reconnect_backoff.seconds,
+        vec![10, 20, 40, 80, 160, 320]
+    );
+    assert_eq!(cfg.mqtt.will_topic.as_deref(), Some("factory/status"));
+    assert_eq!(cfg.mqtt.will_payload.as_deref(), Some("offline-custom"));
+    let tls = cfg.mqtt.tls.as_ref().expect("tls config");
+    assert_eq!(
+        tls.client_cert_path.as_deref(),
+        Some("/etc/gateway/client.pem")
+    );
+    assert_eq!(
+        tls.client_key_path.as_deref(),
+        Some("/etc/gateway/client.key")
+    );
+    assert!(cfg.mqtt.outbox_enabled);
+    assert_eq!(cfg.mqtt.outbox_store, "内存");
+    assert_eq!(cfg.mqtt.outbox_max_pending, 5000);
+    assert_eq!(cfg.mqtt.outbox_overflow, "拒绝新数据");
+    assert_eq!(
+        cfg.mqtt
+            .outbox_path("/var/lib/gateway/outbox.db")
+            .as_deref(),
+        Some(":memory:")
+    );
+}
+
+#[test]
+fn mqtt_outbox_disabled_and_mtls_validation() {
+    let mut t = mqtt_target(true, json!({"ptCycle": "5"}));
+    t.opts = json!({"MQTT": {
+        "topic": "factory/data", "auth": "匿名", "tls": "TLS 双向",
+        "cleanSession": "停用", "resume": "停用", "reconnect": "0"
+    }});
+    let errs = validate_north_targets(&[t.clone()]);
+    assert!(errs.iter().any(|e| e.contains("客户端证书")), "{errs:?}");
+    assert!(errs.iter().any(|e| e.contains("断线重连")), "{errs:?}");
+
+    // 关闭断点续传 -> 不打开 outbox；单向 TLS 不携带客户端证书路径
+    t.opts = json!({"MQTT": {
+        "topic": "factory/data", "auth": "匿名", "tls": "TLS 单向",
+        "clientCert": "/etc/c.pem", "clientKey": "/etc/k.key",
+        "resume": "停用", "resumeExplicit": "1"
+    }});
+    assert!(validate_north_targets(std::slice::from_ref(&t)).is_empty());
+    let mut cfg = GatewayConfig {
+        north_targets: vec![t],
+        ..Default::default()
+    };
+    apply_effective_north_targets(&mut cfg);
+    assert!(!cfg.mqtt.outbox_enabled);
+    assert_eq!(cfg.mqtt.outbox_path("/var/lib/gateway/outbox.db"), None);
+    let tls = cfg.mqtt.tls.as_ref().expect("tls config");
+    assert!(tls.client_cert_path.is_none());
+    assert!(tls.client_key_path.is_none());
+}
+
+#[test]
 fn mqtt_new_fields_are_validated() {
     let mut bad_topic = mqtt_target(true, json!({"ptCycle": "5"}));
     bad_topic.opts = json!({"MQTT": {
@@ -403,11 +486,11 @@ fn heartbeat_upper_bound_is_validated_and_boundary_accepted() {
 #[test]
 fn unsupported_tls_labels_are_rejected() {
     let mut mqtt = mqtt_target(true, json!({"ptCycle": "5"}));
-    mqtt.opts = json!({"MQTT": {"topic": "factory/data", "auth": "匿名", "tls": "TLS 双向"}});
+    mqtt.opts = json!({"MQTT": {"topic": "factory/data", "auth": "匿名", "tls": "TLS 跳过校验"}});
     let errs = validate_north_targets(&[mqtt]);
     assert!(
         errs.iter().any(|e| e.contains("tls")),
-        "MQTT TLS 双向未接入必须拒绝: {errs:?}"
+        "MQTT 非法 TLS 标签必须拒绝: {errs:?}"
     );
 
     let mut hook = webhook_target(true, json!({"ptCycle": "5"}));

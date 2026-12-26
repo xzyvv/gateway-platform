@@ -9,6 +9,17 @@ use super::*;
 impl OutboxStore {
     /// 持久化待发送消息（写入即返回 outbox_id）
     pub fn persist(&mut self, msg: &OutgoingMsg) -> GatewayResult<i64> {
+        let pending = self.pending_count(Some(&msg.protocol))?;
+        if pending >= self.max_pending {
+            if self.reject_new {
+                return Ok(0);
+            }
+            self.enforce_pending_limit(
+                &msg.protocol,
+                self.max_pending.saturating_sub(1).max(1),
+                None,
+            )?;
+        }
         let now = now_ms();
         let data_ids_blob = encode_i64_list(&msg.data_ids);
         let affected = self.conn
@@ -30,6 +41,19 @@ impl OutboxStore {
         if msgs.is_empty() {
             return Ok(Vec::new());
         }
+        let protocol = msgs[0].protocol.as_str();
+        let pending = self.pending_count(Some(protocol))?;
+        let mut allowed = msgs.len();
+        if self.reject_new {
+            let remaining = (self.max_pending - pending).max(0) as usize;
+            allowed = remaining.min(msgs.len());
+            if allowed == 0 {
+                return Ok(vec![None; msgs.len()]);
+            }
+        } else if pending + msgs.len() as i64 > self.max_pending {
+            let keep = self.max_pending.saturating_sub(msgs.len() as i64).max(1);
+            self.enforce_pending_limit(protocol, keep, None)?;
+        }
         let now = now_ms();
         let tx = self
             .conn
@@ -45,7 +69,11 @@ impl OutboxStore {
             "INSERT OR IGNORE INTO mqtt_outbox (data_id, data_ids, topic, payload, qos, created_at, status, protocol)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)",
         ).map_err(|e| GatewayError::Queue(format!("outbox batch prepare: {}", e)))?;
-        for msg in msgs {
+        for (idx, msg) in msgs.iter().enumerate() {
+            if idx >= allowed {
+                ids.push(None);
+                continue;
+            }
             match stmt.execute(params![
                 msg.data_id,
                 encode_i64_list(&msg.data_ids),

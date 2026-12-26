@@ -23,6 +23,25 @@ pub(crate) fn will_payload() -> Vec<u8> {
     br#"{"state":"offline"}"#.to_vec()
 }
 
+/// 实际在线/遗嘱状态主题：优先使用自定义遗嘱主题，留空沿用 `<topic>/status`。
+pub(crate) fn status_topic_for(cfg: &crate::config::MqttConfig) -> String {
+    cfg.will_topic
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| status_topic(&cfg.topic))
+}
+
+/// 实际遗嘱离线负载：优先使用自定义内容，留空沿用默认 `{"state":"offline"}`。
+pub(crate) fn will_payload_for(cfg: &crate::config::MqttConfig) -> Vec<u8> {
+    cfg.will_payload
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+        .map(|s| s.as_bytes().to_vec())
+        .unwrap_or_else(will_payload)
+}
+
 /// 在线负载：带毫秒时间戳，便于云端判断该 online 是否新鲜。
 pub(crate) fn online_payload() -> Vec<u8> {
     let ts = SystemTime::now()

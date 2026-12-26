@@ -72,10 +72,10 @@ function targetSend(t){
 const FW_PROTO_GROUPS = {
   'MQTT': {
     fields:['fwMqttClientId','fwMqttClientIdProto','fwMqttTopic','fwMqttAlarmTopic','fwMqttQos','fwMqttVer','fwMqttClean','fwMqttTls','fwMqttAuth','fwMqttUser','fwMqttPass','fwMqttCaCert','fwMqttClientCert','fwMqttClientKey','fwMqttKeep','fwMqttReconnect','fwMqttWill','fwMqttWillPayload',
-            'fwMqttResume','fwMqttResumeStore','fwMqttResumeMax','fwMqttResumePolicy','fwMqttResumeRate','fwMqttResumeTopic'],
+            'fwMqttResume','fwMqttResumeExplicit','fwMqttResumeStore','fwMqttResumeMax','fwMqttResumePolicy','fwMqttResumeRate','fwMqttResumeTopic'],
     keys:  ['clientId','mqttClientId','topic','alarmTopic','qos','mqttVer','cleanSession','tls','auth','user','pass','caCert','clientCert','clientKey','keep','reconnect','will','willPayload',
-            'resume','resumeStore','resumeMax','resumePolicy','resumeRate','resumeTopic'],
-    hint:'MQTT：按主题发布采集数据，数据主题形如 /gateway/<工程>/<数据集>；传输加密支持 TLS 单向（可选自定义 CA）；MQTT 客户端 ID 选填（留空自动生成）；自定义报警主题、补传主题与补传限速已接入；双向认证、协议版本、清理会话、断线重连间隔、遗嘱消息、断点续传开关/缓存上限/写满策略将在后续批次补全；QoS 决定送达语义（0 最多一次 / 1 至少一次 / 2 恰好一次）。'
+            'resume','resumeExplicit','resumeStore','resumeMax','resumePolicy','resumeRate','resumeTopic'],
+    hint:'MQTT：按主题发布采集数据，数据主题形如 /gateway/<工程>/<数据集>；支持 MQTT 3.1.1（5.0 需独立接入）、Clean Session、断线重连指数退避、TLS 单向/双向（自定义 CA 与客户端证书/私钥）、自定义报警主题、遗嘱主题/内容、断点续传全量参数（开关/位置/上限/写满策略/限速/补传主题）；QoS 决定送达语义（0 最多一次 / 1 至少一次 / 2 恰好一次）。'
   },
   'Webhook': {
     fields:['fwHookPath','fwHookAlarmPath','fwHookMethod','fwHookAuth','fwHookToken','fwHookGatewayId','fwHookHeader',
@@ -100,7 +100,7 @@ const FW_PROTO_DEFAULTS = {
   'MQTT':    {clientId:'gw_demo_w10', mqttClientId:'', topic:'/gateway/DEMO_W10/data', alarmTopic:'', qos:'1',
               mqttVer:'3.1.1', cleanSession:'启用', tls:'不加密', auth:'匿名', user:'demo', pass:'demo',
               caCert:'', clientCert:'', clientKey:'', keep:'30', reconnect:'5', will:'', willPayload:'',
-              resume:'启用', resumeStore:'本地文件（断电保持）', resumeMax:'10000', resumePolicy:'覆盖最旧', resumeRate:'',
+              resume:'启用', resumeExplicit:'', resumeStore:'本地文件（断电保持）', resumeMax:'100000', resumePolicy:'覆盖最旧', resumeRate:'',
               resumeTopic:'',
               extraTopics:[],
               optFields:Object.assign({}, FW_JSON_OPT_DEFAULT)},
@@ -127,13 +127,21 @@ function normFwProtoOpts(proto, o){
     }
     if(o.auth !== '匿名' && o.auth !== '用户名 / 密码') o.auth = '匿名';
     if(o.tls !== '不加密' && o.tls !== 'TLS 单向' && o.tls !== 'TLS 双向') o.tls = '不加密';
-    if(o.mqttVer !== '3.1.1' && o.mqttVer !== '5.0') o.mqttVer = '3.1.1';
+    if(o.mqttVer !== '3.1.1') o.mqttVer = '3.1.1';
     if(o.cleanSession !== '启用' && o.cleanSession !== '停用') o.cleanSession = '启用';
     if(o.reconnect === undefined) o.reconnect = '5';
     if(o.willPayload === undefined) o.willPayload = '';
     if(o.mqttClientId === undefined) o.mqttClientId = '';
     if(o.resumeRate === undefined) o.resumeRate = '';
     if(o.resumeTopic === undefined) o.resumeTopic = '';
+    if(o.resumeExplicit === undefined) o.resumeExplicit = '';
+    if(o.resume === undefined || o.resume === null || o.resume === '') o.resume = '启用';
+    /* 兼容旧配置：旧版开关是禁用占位，保存的「停用」并非用户显式关闭；无显式标记时迁移为启用 */
+    if(o.resume === '停用' && o.resumeExplicit !== '1') o.resume = '启用';
+    if(o.resumeStore !== '本地文件（断电保持）' && o.resumeStore !== '内存') o.resumeStore = '本地文件（断电保持）';
+    if(o.resumePolicy !== '覆盖最旧' && o.resumePolicy !== '拒绝新数据') o.resumePolicy = '覆盖最旧';
+    if(!/^\d+$/.test(String(o.resumeMax || ''))) o.resumeMax = '100000';
+    if(!/^\d+$/.test(String(o.reconnect || '')) || Number(o.reconnect) < 1 || Number(o.reconnect) > 3600) o.reconnect = '5';
     o.extraTopics = fwParseExtraTopics(o.extraTopics);
   }
   if(proto === 'Webhook'){
@@ -150,8 +158,7 @@ function normFwProtoOpts(proto, o){
 function blankProtoOpts(proto){
   const o = Object.assign({}, FW_PROTO_DEFAULTS[proto]);
   (FW_NEW_EMPTY[proto] || []).forEach(k => { o[k] = ''; });
-  /* 新目标默认不开启断点续传：写盘缓存对首次使用者侵入太强，需要时再手动启用 */
-  if(proto === 'MQTT') o.resume = '停用';
+  /* 断点续传默认启用（可靠性优先）；如需减少写盘可在目标参数手动关闭或改为内存 */
   if(o.optFields) o.optFields = Object.assign({}, o.optFields);
   if(Array.isArray(o.extraTopics)) o.extraTopics = o.extraTopics.slice();
   return normFwProtoOpts(proto, o);
@@ -186,9 +193,9 @@ const FW_PRESET_BUILTIN = [
    note:'HTTP POST / JSON、2xx 成功判定、失败重试。地址 / 回调路径 / Token 按现场填写。'},
   {id:'fp-mqtt-reliable', name:'TLS 单向加密', builtin:true, proto:'MQTT', host:'', port:'8883',
    opts:{MQTT:Object.assign({}, FW_PROTO_DEFAULTS.MQTT, {clientId:'', mqttClientId:'', topic:'', resumeTopic:'', user:'', pass:'', tls:'TLS 单向',
-     resume:'停用', resumeStore:'本地文件（断电保持）', resumeMax:'10000', resumePolicy:'覆盖最旧', resumeRate:''})},
+     resume:'启用', resumeStore:'本地文件（断电保持）', resumeMax:'100000', resumePolicy:'覆盖最旧', resumeRate:''})},
    send:Object.assign({}, FW_SEND_COMMON_DEFAULT),
-   note:'TLS 单向加密、全量明细、5 s 批量周期。断点续传开关/缓存上限将在后续批次补全；证书路径 / 地址 / 主题 / 用户名密码按现场填写。'},
+   note:'TLS 单向加密、全量明细、5 s 批量周期；断点续传默认启用。证书路径 / 地址 / 主题 / 用户名密码按现场填写。'},
   {id:'fp-minimal', name:'最小配置', builtin:true, proto:'MQTT', host:'', port:'1883',
    opts:{MQTT:Object.assign({}, FW_PROTO_DEFAULTS.MQTT, {clientId:'', topic:'', resumeTopic:'', user:'', pass:'', resume:'停用'})},
    send:Object.assign({}, FW_SEND_COMMON_DEFAULT),
@@ -675,18 +682,10 @@ function updateFwResumeCheck(){
   const txt = $('#fwResumeCheckText'), btn = $('#fwResumeSuggest');
   if(!txt) return;
   const box = $('#fwResumeCheck');
-  /* 补传主题与限速已接入；断点续传开关/缓存上限/写满策略后续批次补全 */
-  txt.textContent = '补传主题与补传/上行限速已接入；断点续传开关、缓存位置/上限与写满策略将在后续批次补全。';
-  txt.classList.remove('warn');
-  if(box) box.classList.remove('warn');
-  if(btn){ btn.hidden = true; btn.dataset.rate = ''; }
-  return;
-  /* 以下为旧估算逻辑，保留备后续接入断点续传时复用 */
-  // eslint-disable-next-line no-unreachable
   const on = ($('#fwMqttResume') || {}).value === '启用';
   const c = fwResumeCalc();
   if(!on){
-    txt.textContent = '断点续传停用：断线期间数据不缓存、不补传，无需设置缓存与补传速率。';
+    txt.textContent = '断点续传停用：不写 outbox、不做 outbox 重放，无需设置缓存与补传速率。';
     txt.classList.remove('warn');
     if(box) box.classList.remove('warn');
     if(btn){ btn.hidden = true; btn.dataset.rate = ''; }
@@ -915,8 +914,34 @@ function fwCheckTarget(t, f, selfIdx){
     if(!vals.pass)
       return {ok:false, msg:'用户名 / 密码认证需填写密码', field:fid('pass')};
   }
-  /* TLS 双向 / 客户端证书当前版本未接入（后端按 TLS 单向处理），不再强制要求客户端证书路径，
-     避免旧配置或禁用字段把保存锁死；后端仅使用 CA 证书路径。 */
+  if(proto === 'MQTT'){
+    if(vals.mqttVer !== '3.1.1')
+      return {ok:false, msg:'当前客户端库仅支持 MQTT 3.1.1，MQTT 5.0 暂不支持', field:fid('mqttVer')};
+    if(vals.cleanSession !== '启用' && vals.cleanSession !== '停用')
+      return {ok:false, msg:'Clean Session 取值非法', field:fid('cleanSession')};
+    if(!/^\d+$/.test(vals.reconnect) || Number(vals.reconnect) < 1 || Number(vals.reconnect) > 3600)
+      return {ok:false, msg:'断线重连初始间隔必须是 1 ~ 3600 之间的整数秒', field:fid('reconnect')};
+    if(vals.tls === 'TLS 双向'){
+      if(!vals.clientCert)
+        return {ok:false, msg:'选择 TLS 双向时必须填写客户端证书路径', field:fid('clientCert')};
+      if(!vals.clientKey)
+        return {ok:false, msg:'选择 TLS 双向时必须填写客户端私钥路径', field:fid('clientKey')};
+    }
+    if(vals.will){
+      const werr = fwMqttTopicErr(vals.will);
+      if(werr) return {ok:false, msg:'遗嘱主题' + werr, field:fid('will')};
+    } else if(vals.willPayload){
+      return {ok:false, msg:'填写遗嘱内容时必须同时填写遗嘱主题', field:fid('will')};
+    }
+    if(vals.resume !== '启用' && vals.resume !== '停用')
+      return {ok:false, msg:'断点续传取值非法', field:fid('resume')};
+    if(vals.resumeStore !== '本地文件（断电保持）' && vals.resumeStore !== '内存')
+      return {ok:false, msg:'断点续传缓存位置取值非法', field:fid('resumeStore')};
+    if(vals.resumePolicy !== '覆盖最旧' && vals.resumePolicy !== '拒绝新数据')
+      return {ok:false, msg:'断点续传写满策略取值非法', field:fid('resumePolicy')};
+    if(!/^\d+$/.test(vals.resumeMax) || Number(vals.resumeMax) < 100 || Number(vals.resumeMax) > 1000000)
+      return {ok:false, msg:'断点续传缓存上限必须是 100 ~ 1000000 之间的整数条', field:fid('resumeMax')};
+  }
   if(proto === 'Webhook'){
     if(vals.method !== 'POST' && vals.method !== 'PUT')
       return {ok:false, msg:'Webhook 请求方法仅支持 POST / PUT', field:fid('method')};
@@ -927,7 +952,7 @@ function fwCheckTarget(t, f, selfIdx){
     if(vals.clientId && (vals.clientId.length > 128 || /[\x00-\x1f\x7f]/.test(vals.clientId)))
       return {ok:false, msg:'Webhook 网关标识长度不能超过 128 且不能包含控制字符', field:fid('clientId')};
   }
-  /* 遗嘱 / Webhook 报警回调 / 双向认证后续批次补全：禁用字段不参与保存校验 */
+  /* Webhook 报警回调 / 双向认证后续批次补全：禁用字段不参与保存校验 */
   if(proto === 'Webhook' && !/^\//.test(vals.path))
     return {ok:false, msg:'Webhook 的回调路径需以 / 开头', field:fid('path')};
   if(proto === 'Webhook' && vals.header !== FW_REDACTED_SECRET){
@@ -998,7 +1023,7 @@ function applyFwProto(proto){
   if(certRow) certRow.classList.toggle('off', tls !== 'TLS 双向');
   const tlsHint = $('#fwMqttTlsHint');
   if(tlsHint) tlsHint.textContent = tls === 'TLS 双向'
-    ? '当前版本未接入双向认证：按 TLS 单向校验证书，客户端证书/私钥不生效，默认端口 8883'
+    ? '使用下方客户端证书/私钥进行双向认证，可选自定义 CA 校验证书，默认端口 8883'
     : (tls === 'TLS 单向' ? '只校验服务器证书，可选自定义 CA，默认端口 8883' : '明文连接，默认端口 1883');
   $('#fldHookToken').classList.toggle('off', $('#fwHookAuth').value === '匿名');
   /* Basic 认证的凭据是「用户名:密码」，与 Bearer Token 语义不同：标签与占位随认证方式切换 */
@@ -1019,15 +1044,12 @@ function applyFwProto(proto){
       : '明文 HTTP，默认端口 80；切换 HTTPS 且端口未手改时自动切到 443。支持系统 CA 与自定义 CA 校验。';
     hookTlsHint.classList.toggle('warn', false);
   }
-  /* 断点续传：补传主题与限速已接入；开关/存储/上限/写满策略后续批次补全，保持置灰 */
-  ['fwMqttResumeStore', 'fwMqttResumeMax', 'fwMqttResumePolicy'].forEach(id => {
-    const el = $('#' + id); if(el) el.disabled = true;
-  });
-  ['fwMqttResumeRate', 'fwMqttResumeTopic'].forEach(id => {
+  /* 断点续传全量参数已接入：开关 / 缓存位置 / 上限 / 写满策略 / 补传限速 / 补传主题 */
+  ['fwMqttResumeStore', 'fwMqttResumeMax', 'fwMqttResumePolicy', 'fwMqttResumeRate', 'fwMqttResumeTopic'].forEach(id => {
     const el = $('#' + id); if(el) el.disabled = false;
   });
   const resumeHint = $('#fwMqttResumeHint');
-  if(resumeHint) resumeHint.textContent = '当前版本数据队列自带断线缓存/重放；补传主题与补传/上行限速已接入，断点续传开关、缓存位置/上限与写满策略将在后续批次补全。';
+  if(resumeHint) resumeHint.textContent = '启用后未确认报文写入 outbox，断线恢复后按补传主题与限速重放；关闭后不写 outbox、不做 outbox 重放。';
   syncFwSwitches();
   updateFwResumeCheck();
   updateFwSendEst();
@@ -3058,6 +3080,10 @@ FW_JSON_OPTIONAL.forEach(k => {
   if(!btn || !inp) return;
   btn.addEventListener('click', () => {
     inp.value = inp.value === onVal ? offVal : onVal;
+    if(inputId === 'fwMqttResume'){
+      const ex = $('#fwMqttResumeExplicit');
+      if(ex) ex.value = '1';
+    }
     syncFwSwitches();
     inp.dispatchEvent(new Event('change', { bubbles: true }));
   });

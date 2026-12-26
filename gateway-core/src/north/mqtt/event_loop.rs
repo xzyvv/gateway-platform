@@ -19,6 +19,7 @@ const MAX_BATCHES_PER_CYCLE: usize = 100;
 
 /// outbox 中 `protocol='mqtt'` 的 pending 行上限（与 webhook 同口径）。
 /// 断网 / broker 长期不可达时按最旧物理删除，删除动作即数据丢失，必须计数。
+#[cfg(test)]
 const MAX_MQTT_OUTBOX_PENDING: i64 = 100_000;
 
 /// 处理一次 outbox 容量清理结果。
@@ -29,6 +30,7 @@ const MAX_MQTT_OUTBOX_PENDING: i64 = 100_000;
 fn report_pending_limit_outcome(
     result: Option<crate::engine::error::GatewayResult<usize>>,
     metrics: &crate::engine::metrics::Metrics,
+    limit: i64,
 ) {
     match result {
         Some(Ok(0)) => {}
@@ -36,7 +38,7 @@ fn report_pending_limit_outcome(
             metrics.inc_mqtt_outbox_dropped(n as u64);
             tracing::error!(
                 "mqtt outbox over limit ({}): dropped {} oldest pending rows (data lost)",
-                MAX_MQTT_OUTBOX_PENDING,
+                limit,
                 n
             );
         }
@@ -134,7 +136,7 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                         // P0-4：必须用 QoS0——此处无法登记 pending_ack 槽位/信号量，
                         // 若用 QoS1 其 PubAck 会被 reconcile_puback 当作后续 replay/批次的
                         // 队头确认（假确认 + FIFO 错位）。QoS0 不产生 PubAck，状态消息允许丢失。
-                        let status = crate::north::mqtt::status::status_topic(&config.topic);
+                        let status = crate::north::mqtt::status::status_topic_for(&config);
                         match tokio::time::timeout(
                             Duration::from_secs(2),
                             client.publish(
@@ -347,17 +349,23 @@ impl MqttClient {
                                 // try_lock 拿不到锁说明另有任务在写，跳过本周期即可；
                                 // 拿到锁后必须把 COUNT/DELETE 的错误带出来，不能吞掉。
                                 outbox_clone.try_lock().ok().map(|mut store| {
-                                    store.enforce_pending_limit(
-                                        "mqtt",
-                                        MAX_MQTT_OUTBOX_PENDING,
-                                        Some(grace_ms),
-                                    )
+                                    let limit = store.max_pending();
+                                    let outcome = if store.reject_new() {
+                                        // 拒绝新数据：不在后台淘汰旧行，由 persist 直接拒收新行
+                                        Ok(0)
+                                    } else {
+                                        store.enforce_pending_limit("mqtt", limit, Some(grace_ms))
+                                    };
+                                    (limit, outcome)
                                 })
                             })
                             .await;
                             match joined {
-                                Ok(result) => {
-                                    report_pending_limit_outcome(result, &self.metrics)
+                                Ok(Some((limit, outcome))) => {
+                                    report_pending_limit_outcome(Some(outcome), &self.metrics, limit)
+                                }
+                                Ok(None) => {
+                                    report_pending_limit_outcome(None, &self.metrics, 0)
                                 }
                                 Err(e) => {
                                     self.metrics.inc_mqtt_outbox_cleanup_failed();
@@ -554,10 +562,14 @@ mod pending_limit_tests {
     #[test]
     fn cleanup_outcome_is_counted_not_swallowed() {
         let m = Metrics::new();
-        report_pending_limit_outcome(Some(Ok(7)), &m);
-        report_pending_limit_outcome(Some(Ok(0)), &m);
-        report_pending_limit_outcome(Some(Err(GatewayError::Queue("db busy".into()))), &m);
-        report_pending_limit_outcome(None, &m);
+        report_pending_limit_outcome(Some(Ok(7)), &m, MAX_MQTT_OUTBOX_PENDING);
+        report_pending_limit_outcome(Some(Ok(0)), &m, MAX_MQTT_OUTBOX_PENDING);
+        report_pending_limit_outcome(
+            Some(Err(GatewayError::Queue("db busy".into()))),
+            &m,
+            MAX_MQTT_OUTBOX_PENDING,
+        );
+        report_pending_limit_outcome(None, &m, MAX_MQTT_OUTBOX_PENDING);
         assert_eq!(
             m.mqtt.outbox_dropped.load(Ordering::Relaxed),
             7,

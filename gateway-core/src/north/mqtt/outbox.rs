@@ -72,7 +72,12 @@ pub use alarm::AlarmOutboxRow;
 pub struct OutboxStore {
     conn: Connection,
     mode: OutboxMode,
+    max_pending: i64,
+    reject_new: bool,
 }
+
+/// 默认 outbox pending 上限（条）
+pub const DEFAULT_MAX_PENDING: i64 = 100_000;
 
 impl OutboxStore {
     /// 打开（自动建表）。
@@ -94,7 +99,18 @@ impl OutboxStore {
     /// `rate(gateway_outbox_degraded_total[5m]) > 0` 报「outbox 异常降级到内存」。
     /// 目前已覆盖 MQTT（`connection.rs`）与 Webhook（`bootstrap/helpers/north.rs`）。
     pub fn open(db_path: &Path) -> GatewayResult<Self> {
-        match Self::open_sqlite(db_path) {
+        Self::open_with_policy(db_path, DEFAULT_MAX_PENDING, false)
+    }
+
+    /// 按目标配置打开：`max_pending` 为 pending 上限，`reject_new` 为写满时是否拒绝新数据
+    /// （false = 覆盖最旧）。
+    pub fn open_with_policy(
+        db_path: &Path,
+        max_pending: i64,
+        reject_new: bool,
+    ) -> GatewayResult<Self> {
+        let max_pending = max_pending.max(1);
+        match Self::open_sqlite(db_path, max_pending, reject_new) {
             Ok(store) => Ok(store),
             Err(e) => {
                 let reason = e.to_string();
@@ -112,6 +128,8 @@ impl OutboxStore {
                 let mut store = Self {
                     conn,
                     mode: OutboxMode::Memory,
+                    max_pending,
+                    reject_new,
                 };
                 // 初始化内存库的 schema（与文件模式相同）
                 store
@@ -132,13 +150,25 @@ impl OutboxStore {
         matches!(self.mode, OutboxMode::Memory)
     }
 
+    /// 当前配置的 pending 上限
+    pub fn max_pending(&self) -> i64 {
+        self.max_pending
+    }
+
+    /// 写满时是否拒绝新数据（false = 覆盖最旧）
+    pub fn reject_new(&self) -> bool {
+        self.reject_new
+    }
+
     /// 实际打开 sqlite 文件 + 初始化 schema（失败返回 Err 触发降级）
-    fn open_sqlite(db_path: &Path) -> GatewayResult<Self> {
+    fn open_sqlite(db_path: &Path, max_pending: i64, reject_new: bool) -> GatewayResult<Self> {
         let conn = Connection::open(db_path)
             .map_err(|e| GatewayError::Io(format!("open outbox db: {}", e)))?;
         let mut store = Self {
             conn,
             mode: OutboxMode::Sqlite,
+            max_pending,
+            reject_new,
         };
         store.init_schema()?;
         Ok(store)

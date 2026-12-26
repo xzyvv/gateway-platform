@@ -297,52 +297,62 @@
                 </div>
                 <div class="fp-fsec">MQTT · 高级设置<span class="tag">保活 / 传输加密已接入 · 其余标注未接入</span></div>
                 <div class="fp-frow">
-                  <div class="fld"><label>协议版本<span class="tag">未接入</span></label><select id="fwMqttVer" disabled><option value="3.1.1">MQTT 3.1.1</option><option value="5.0">MQTT 5.0</option></select></div>
-                  <div class="fld"><label>清理会话（Clean Session）<span class="tag">未接入</span></label>
+                  <div class="fld"><label>协议版本<span class="tag">当前仅支持 3.1.1</span></label><select id="fwMqttVer" disabled><option value="3.1.1">MQTT 3.1.1</option><option value="5.0" disabled>MQTT 5.0（当前客户端库不支持）</option></select>
+                    <div class="d-hint">当前客户端库仅支持 MQTT 3.1.1；MQTT 5.0 需独立接入 v5 事件循环。</div>
+                  </div>
+                  <div class="fld"><label>清理会话（Clean Session）</label>
                     <div class="fw-switch-row">
-                      <button type="button" class="fw-switch" id="fwMqttCleanSw" role="switch" aria-checked="true" aria-label="清理会话" disabled><i></i><span id="fwMqttCleanTxt">启用</span></button>
+                      <button type="button" class="fw-switch" id="fwMqttCleanSw" role="switch" aria-checked="true" aria-label="清理会话"><i></i><span id="fwMqttCleanTxt">启用</span></button>
                       <input type="hidden" id="fwMqttClean" value="启用" />
                     </div>
+                    <div class="d-hint">默认启用；停用后 broker 保留会话状态，QoS1/2 未完成握手可续（本地 outbox + 数据队列仍是可靠投递主路径）。</div>
                   </div>
                   <div class="fld"><label>保活周期（秒）<span class="hint">MQTT 协议保活，与数据心跳无关</span></label><input id="fwMqttKeep" value="30" /></div>
-                  <div class="fld"><label>断线重连间隔（秒）<span class="tag">未接入</span><span class="hint">1 ~ 3600</span></label><input id="fwMqttReconnect" value="5" inputmode="numeric" disabled /></div>
+                  <div class="fld"><label>断线重连初始间隔（秒）<span class="hint">1 ~ 3600</span></label><input id="fwMqttReconnect" value="5" inputmode="numeric" placeholder="1 ~ 3600" />
+                    <div class="d-hint">按指数退避：初始值 ×2 递增 6 档（单档上限 3600s），带随机抖动避免重连风暴。</div>
+                  </div>
                 </div>
                 <!-- 按依赖链排：传输加密 → 证书；认证方式已在上方「连接与发布」 -->
                 <div class="fp-frow fw-pair-row">
-                  <div class="fld"><label>传输加密</label><select id="fwMqttTls"><option>不加密</option><option>TLS 单向</option><option value="TLS 双向" disabled>TLS 双向（未接入）</option></select>
+                  <div class="fld"><label>传输加密</label><select id="fwMqttTls"><option>不加密</option><option>TLS 单向</option><option>TLS 双向</option></select>
                     <div class="d-hint" id="fwMqttTlsHint">明文连接，默认端口 1883</div>
                   </div>
                   <div class="fld off" id="fldMqttCaCert"><label>CA 证书<span class="hint">选填 · 网关设备上的路径</span></label><input id="fwMqttCaCert" value="" placeholder="网关设备路径，如 /etc/gateway/ca.pem" /></div>
                 </div>
                 <div class="fp-frow fw-pair-row off" id="fldMqttCertRow">
-                  <div class="fld"><label>客户端证书<span class="tag">未接入</span><span class="hint">双向 TLS 未接入</span></label><input id="fwMqttClientCert" value="" placeholder="网关设备路径，如 /etc/gateway/client.pem" disabled /></div>
-                  <div class="fld"><label>客户端私钥<span class="tag">未接入</span><span class="hint">双向 TLS 未接入</span></label><input id="fwMqttClientKey" value="" placeholder="网关设备路径，如 /etc/gateway/client.key" disabled /></div>
+                  <div class="fld"><label>客户端证书<span class="hint">TLS 双向必填</span></label><input id="fwMqttClientCert" value="" placeholder="网关设备路径，如 /etc/gateway/client.pem" /></div>
+                  <div class="fld"><label>客户端私钥<span class="hint">TLS 双向必填</span></label><input id="fwMqttClientKey" value="" placeholder="网关设备路径，如 /etc/gateway/client.key" /></div>
                 </div>
                 <div class="fp-frow">
                   <div class="fld"><label>报警主题（Topic）</label><input id="fwMqttAlarmTopic" value="" placeholder="留空默认 = 数据主题 + /alarm" />
                     <div class="d-hint">点位报警发到此主题；留空默认「数据主题 + /alarm」。系统磁盘告警发到「报警主题 + /system/alarm」。</div>
                   </div>
-                  <div class="fld"><label>遗嘱主题（Topic）<span class="tag">后续批次补全</span></label><input id="fwMqttWill" value="" placeholder="当前版本未接入" disabled />
-                    <div class="d-hint">遗嘱消息将在后续批次补全，本字段仅保存。</div>
+                  <div class="fld"><label>遗嘱主题（Topic）</label><input id="fwMqttWill" value="" placeholder="留空默认 = 数据主题 + /status" />
+                    <div class="d-hint">留空默认「数据主题 + /status」；填写后遗嘱与在线状态都发到这个主题，避免在线/离线分裂。</div>
                   </div>
-                  <div class="fld"><label>遗嘱内容<span class="tag">后续批次补全</span></label><input id="fwMqttWillPayload" value="" placeholder="当前版本未接入" disabled />
-                    <div class="d-hint">遗嘱消息将在后续批次补全，本字段仅保存。</div>
+                  <div class="fld"><label>遗嘱内容</label><input id="fwMqttWillPayload" value="" placeholder='留空默认 {"state":"offline"}' />
+                    <div class="d-hint">broker 检测到网关异常断线时发布的保留消息内容；在线状态仍发标准 online JSON。</div>
                   </div>
                 </div>
-                <div class="fp-fsec">断点续传<span class="tag">补传主题与限速已接入 · 其余后续批次补全</span></div>
+                <div class="fp-fsec">断点续传<span class="tag">已接入</span></div>
                 <div class="fp-frow">
-                  <div class="fld"><label>断点续传<span class="tag">后续批次补全</span></label>
+                  <div class="fld"><label>断点续传</label>
                     <div class="fw-switch-row">
-                      <button type="button" class="fw-switch" id="fwMqttResumeSw" role="switch" aria-checked="false" aria-label="断点续传" disabled><i></i><span id="fwMqttResumeTxt">停用</span></button>
-                      <input type="hidden" id="fwMqttResume" value="停用" />
+                      <button type="button" class="fw-switch" id="fwMqttResumeSw" role="switch" aria-checked="true" aria-label="断点续传"><i></i><span id="fwMqttResumeTxt">启用</span></button>
+                      <input type="hidden" id="fwMqttResume" value="启用" />
+                      <input type="hidden" id="fwMqttResumeExplicit" value="" />
                     </div>
-                    <div class="d-hint" id="fwMqttResumeHint">当前版本数据队列自带断线缓存/重放；断点续传开关与缓存上限将在后续批次补全。</div>
+                    <div class="d-hint" id="fwMqttResumeHint">启用后未确认报文写入 outbox，断线恢复后按补传主题与限速重放；关闭后不写 outbox、不做 outbox 重放。</div>
                   </div>
-                  <div class="fld"><label>缓存位置<span class="tag">后续批次补全</span></label><select id="fwMqttResumeStore" disabled><option>本地文件（断电保持）</option><option>内存</option></select></div>
-                  <div class="fld"><label>缓存上限（条）<span class="tag">后续批次补全</span></label><input id="fwMqttResumeMax" value="10000" inputmode="numeric" disabled /></div>
+                  <div class="fld"><label>缓存位置</label><select id="fwMqttResumeStore"><option>本地文件（断电保持）</option><option>内存</option></select>
+                    <div class="d-hint">本地文件断电保持；内存模式重启后未送达缓存丢失。</div>
+                  </div>
+                  <div class="fld"><label>缓存上限（条）<span class="hint">100 ~ 1000000</span></label><input id="fwMqttResumeMax" value="100000" inputmode="numeric" /></div>
                 </div>
                 <div class="fp-frow">
-                  <div class="fld"><label>缓存写满时<span class="tag">后续批次补全</span></label><select id="fwMqttResumePolicy" disabled><option>覆盖最旧</option><option>拒绝新数据</option></select></div>
+                  <div class="fld"><label>缓存写满时</label><select id="fwMqttResumePolicy"><option>覆盖最旧</option><option>拒绝新数据</option></select>
+                    <div class="d-hint">覆盖最旧：淘汰最旧待补传数据；拒绝新数据：缓存满时不再写入新的 outbox 记录。</div>
+                  </div>
                   <div class="fld"><label>补传/上行限速（条/秒）<span class="hint">留空 = 不限速 · 1 ~ 10000</span></label><input id="fwMqttResumeRate" value="" inputmode="numeric" placeholder="留空 = 不限速" />
                     <div class="d-hint">对全部上行生效；设置后必须不小于现场写入速率（≈ 点位数 ÷ 最短采集周期），否则队列会持续积压。</div>
                   </div>

@@ -60,6 +60,8 @@ fn mqtt_insecure_skip_verify_is_rejected_at_config_time() {
         Some(MqttTlsConfig {
             ca_cert_path: None,
             insecure_skip_verify: true,
+            client_cert_path: None,
+            client_key_path: None,
         }),
     );
     let errs = cfg.validate_all().expect_err("应拒绝未实现的开关");
@@ -78,6 +80,8 @@ fn mqtt_tls_material_on_plaintext_scheme_is_rejected() {
         Some(MqttTlsConfig {
             ca_cert_path: Some("/etc/gateway/ca.pem".to_string()),
             insecure_skip_verify: false,
+            client_cert_path: None,
+            client_key_path: None,
         }),
     );
     let errs = cfg.validate_all().expect_err("明文链路配置 TLS 材料应拒绝");
@@ -96,6 +100,8 @@ fn mqtt_wss_with_custom_ca_is_accepted() {
         Some(MqttTlsConfig {
             ca_cert_path: Some("/etc/gateway/ca.pem".to_string()),
             insecure_skip_verify: false,
+            client_cert_path: None,
+            client_key_path: None,
         }),
     );
     cfg.validate_all().expect("wss + 自定义 CA 应通过校验");

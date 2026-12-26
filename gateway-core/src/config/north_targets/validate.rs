@@ -155,8 +155,105 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     errors.push(format!("{tag} 的 MQTT tls 不能带首尾空白"));
                 } else if !mqtt_tls_label_allowed(tls_label) {
                     errors.push(format!(
-                        "{tag} 的 MQTT tls 取值非法：\"{tls_label}\"（当前仅支持 不加密 / TLS 单向；双向认证未接入）"
+                        "{tag} 的 MQTT tls 取值非法：\"{tls_label}\"（仅支持 不加密 / TLS 单向 / TLS 双向）"
                     ));
+                }
+                if tls_label == "TLS 双向"
+                    && (opt_str(t, "MQTT", "clientCert").trim().is_empty()
+                        || opt_str(t, "MQTT", "clientKey").trim().is_empty())
+                {
+                    errors.push(format!(
+                        "{tag} 选择 TLS 双向时必须同时填写客户端证书与客户端私钥路径"
+                    ));
+                }
+                // 协议版本：当前客户端库仅支持 3.1.1（MQTT 5.0 需独立接入）
+                let mqtt_ver = opt_str(t, "MQTT", "mqttVer").trim();
+                if !mqtt_ver.is_empty() && mqtt_ver != "3.1.1" {
+                    errors.push(format!(
+                        "{tag} 的 MQTT 协议版本仅支持 3.1.1，当前 \"{mqtt_ver}\""
+                    ));
+                }
+                let clean = opt_str(t, "MQTT", "cleanSession").trim();
+                if !matches!(clean, "" | "启用" | "停用") {
+                    errors.push(format!(
+                        "{tag} 的 Clean Session 取值非法：\"{clean}\"（仅支持 启用 / 停用）"
+                    ));
+                }
+                // 断线重连初始间隔（1~3600 秒）
+                match t.opts.get("MQTT").and_then(|o| o.get("reconnect")) {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) => match s.trim().parse::<u64>() {
+                        Ok(v) if !(1..=3600).contains(&v) => errors
+                            .push(format!("{tag} 的 MQTT 断线重连间隔 {v} 超出范围 [1, 3600]")),
+                        Ok(_) => {}
+                        Err(_) => errors.push(format!(
+                            "{tag} 的 MQTT 断线重连间隔必须是整数秒，当前 \"{s}\""
+                        )),
+                    },
+                    Some(Value::Number(n)) => match n.as_u64() {
+                        Some(v) if !(1..=3600).contains(&v) => errors
+                            .push(format!("{tag} 的 MQTT 断线重连间隔 {v} 超出范围 [1, 3600]")),
+                        Some(_) => {}
+                        None => errors.push(format!("{tag} 的 MQTT 断线重连间隔必须是整数秒")),
+                    },
+                    Some(_) => errors.push(format!("{tag} 的 MQTT 断线重连间隔必须是整数秒")),
+                }
+                // 自定义遗嘱主题/内容
+                let will_topic = opt_str(t, "MQTT", "will").trim();
+                if !will_topic.is_empty() {
+                    if will_topic
+                        .chars()
+                        .any(|c| c.is_whitespace() || c.is_control())
+                        || !will_topic.is_ascii()
+                    {
+                        errors.push(format!(
+                            "{tag} 的 MQTT 遗嘱主题只能用英文、数字和符号，不能包含空白或中文"
+                        ));
+                    } else if will_topic.contains('#') || will_topic.contains('+') {
+                        errors.push(format!("{tag} 的 MQTT 遗嘱主题不能包含通配符 # 或 +"));
+                    } else if crate::config::validate_mqtt_topic(will_topic).is_err() {
+                        errors.push(format!("{tag} 的 MQTT 遗嘱主题非法（不能以 $ 开头）"));
+                    }
+                } else if !opt_str(t, "MQTT", "willPayload").trim().is_empty() {
+                    errors.push(format!("{tag} 填写遗嘱内容时必须同时填写遗嘱主题"));
+                }
+                // 断点续传参数
+                let resume = opt_str(t, "MQTT", "resume").trim();
+                if !matches!(resume, "" | "启用" | "停用") {
+                    errors.push(format!(
+                        "{tag} 的断点续传取值非法：\"{resume}\"（仅支持 启用 / 停用）"
+                    ));
+                }
+                let store = opt_str(t, "MQTT", "resumeStore").trim();
+                if !store.is_empty() && !matches!(store, "本地文件（断电保持）" | "内存")
+                {
+                    errors.push(format!("{tag} 的断点续传缓存位置取值非法：\"{store}\""));
+                }
+                let policy = opt_str(t, "MQTT", "resumePolicy").trim();
+                if !policy.is_empty() && !matches!(policy, "覆盖最旧" | "拒绝新数据") {
+                    errors.push(format!("{tag} 的断点续传写满策略取值非法：\"{policy}\""));
+                }
+                match t.opts.get("MQTT").and_then(|o| o.get("resumeMax")) {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) => match s.trim().parse::<u64>() {
+                        Ok(v) if !(100..=1_000_000).contains(&v) => errors.push(format!(
+                            "{tag} 的断点续传缓存上限 {v} 超出范围 [100, 1000000]"
+                        )),
+                        Ok(_) => {}
+                        Err(_) => errors.push(format!(
+                            "{tag} 的断点续传缓存上限必须是整数条，当前 \"{s}\""
+                        )),
+                    },
+                    Some(Value::Number(n)) => match n.as_u64() {
+                        Some(v) if !(100..=1_000_000).contains(&v) => errors.push(format!(
+                            "{tag} 的断点续传缓存上限 {v} 超出范围 [100, 1000000]"
+                        )),
+                        Some(_) => {}
+                        None => errors.push(format!("{tag} 的断点续传缓存上限必须是整数条")),
+                    },
+                    Some(_) => errors.push(format!("{tag} 的断点续传缓存上限必须是整数条")),
                 }
                 let raw_auth = opt_str(t, "MQTT", "auth");
                 let auth = raw_auth.trim();

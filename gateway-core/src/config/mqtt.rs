@@ -30,6 +30,14 @@ pub struct MqttTlsConfig {
     /// 配置校验直接拒绝，保留字段只为给出明确错误，避免静默忽略）
     #[serde(default)]
     pub insecure_skip_verify: bool,
+
+    /// TLS 双向认证客户端证书路径（PEM）；仅「TLS 双向」时使用
+    #[serde(default)]
+    pub client_cert_path: Option<String>,
+
+    /// TLS 双向认证客户端私钥路径（PEM）；仅「TLS 双向」时使用
+    #[serde(default)]
+    pub client_key_path: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize, Validate, schemars::JsonSchema, ts_rs::TS)]
@@ -131,6 +139,35 @@ pub struct MqttConfig {
     #[serde(default)]
     pub alarm_topic: Option<String>,
 
+    /// Clean Session（默认 true）。关闭后 broker 保留会话状态（QoS1/2 未完成握手可续）；
+    /// 注意：发布端仍以本地 outbox + DataQueue 作为可靠投递主路径。
+    #[serde(default = "default_true")]
+    pub clean_session: bool,
+
+    /// 自定义遗嘱主题（留空 = `<topic>/status`）；填写后在线状态也发到该主题
+    #[serde(default)]
+    pub will_topic: Option<String>,
+
+    /// 自定义遗嘱离线负载（留空 = 默认 `{"state":"offline"}`）
+    #[serde(default)]
+    pub will_payload: Option<String>,
+
+    /// 断点续传（outbox）开关：默认开启；关闭后不写 outbox，不做 outbox 重放
+    #[serde(default = "default_true")]
+    pub outbox_enabled: bool,
+
+    /// outbox 缓存位置：「本地文件（断电保持）」或「内存」（重启丢失）
+    #[serde(default = "default_outbox_store")]
+    pub outbox_store: String,
+
+    /// outbox pending 行上限（条）
+    #[serde(default = "default_outbox_max_pending")]
+    pub outbox_max_pending: u64,
+
+    /// outbox 写满策略：「覆盖最旧」或「拒绝新数据」
+    #[serde(default = "default_outbox_overflow")]
+    pub outbox_overflow: String,
+
     /// JSON 报文可选字段开关（数据格式页勾选，默认全部输出）。
     #[serde(default)]
     pub opt_fields: PayloadOptFields,
@@ -170,6 +207,23 @@ impl MqttConfig {
     /// 实际发布主题列表：主主题在前，附加主题去重、去空并按上限截断。
     ///
     /// 仅在配置了附加主题时返回多条；旧配置 / 未配置时恒为单元素 `[topic]`，保持原行为。
+    /// outbox 实际打开路径：关闭断点续传返回 None；内存模式返回 `:memory:`；否则用默认持久化路径。
+    pub fn outbox_path(&self, default_path: &str) -> Option<String> {
+        if !self.outbox_enabled {
+            return None;
+        }
+        if self.outbox_store.trim() == "内存" {
+            Some(":memory:".to_string())
+        } else {
+            Some(default_path.to_string())
+        }
+    }
+
+    /// outbox 写满策略是否为拒绝新数据（false = 覆盖最旧）。
+    pub fn outbox_reject_new(&self) -> bool {
+        self.outbox_overflow.trim() == "拒绝新数据"
+    }
+
     pub fn data_topics(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         let main = self.topic.trim();
@@ -221,6 +275,13 @@ impl Default for MqttConfig {
             client_id: None,
             replay_topic: None,
             alarm_topic: None,
+            clean_session: true,
+            will_topic: None,
+            will_payload: None,
+            outbox_enabled: true,
+            outbox_store: default_outbox_store(),
+            outbox_max_pending: default_outbox_max_pending(),
+            outbox_overflow: default_outbox_overflow(),
             opt_fields: PayloadOptFields::default(),
         }
     }
@@ -242,6 +303,18 @@ fn default_qos() -> u8 {
 }
 fn default_keep_alive() -> Option<u64> {
     Some(30)
+}
+fn default_true() -> bool {
+    true
+}
+fn default_outbox_store() -> String {
+    "本地文件（断电保持）".to_string()
+}
+fn default_outbox_max_pending() -> u64 {
+    100_000
+}
+fn default_outbox_overflow() -> String {
+    "覆盖最旧".to_string()
 }
 
 /// MQTT 重连退避默认值：精确复刻历史硬编码序列 2/4/8/16/32/60 秒 + 40% 抖动。

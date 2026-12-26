@@ -4,8 +4,29 @@
 //! 事件循环主体见 `event_loop::run_event_loop`。
 
 use super::*;
+use crate::engine::error::GatewayError;
 use crate::north::mqtt::event_loop::{run_event_loop, EventLoopInputs};
 use crate::north::mqtt::outbox::OutboxStore;
+
+/// 读取 MQTT 双向认证证书/私钥（PEM 文本），缺文件或内容非法直接报错，避免静默降级为单向。
+fn load_mtls_pair(cert_path: &str, key_path: &str) -> GatewayResult<(String, String)> {
+    let cert_pem = std::fs::read_to_string(cert_path).map_err(|e| {
+        GatewayError::Config(format!("读取 MQTT 客户端证书失败 ({cert_path}): {e}"))
+    })?;
+    let key_pem = std::fs::read_to_string(key_path)
+        .map_err(|e| GatewayError::Config(format!("读取 MQTT 客户端私钥失败 ({key_path}): {e}")))?;
+    if !cert_pem.contains("BEGIN CERTIFICATE") {
+        return Err(GatewayError::Config(format!(
+            "MQTT 客户端证书不是有效 PEM ({cert_path})"
+        )));
+    }
+    if !key_pem.contains("PRIVATE KEY") {
+        return Err(GatewayError::Config(format!(
+            "MQTT 客户端私钥不是有效 PEM ({key_path})"
+        )));
+    }
+    Ok((cert_pem, key_pem))
+}
 
 impl MqttClient {
     /// 创建 MQTT 客户端
@@ -13,7 +34,7 @@ impl MqttClient {
         config: MqttConfig,
         queue: Arc<DataQueue>,
         outbox_path: Option<&str>,
-        client_cert: Option<CertPair>,
+        _client_cert: Option<CertPair>,
         metrics: Arc<crate::engine::metrics::Metrics>,
     ) -> GatewayResult<Self> {
         // client_id 必须全局唯一：hostname + pid + 时间戳（毫秒）
@@ -48,7 +69,20 @@ impl MqttClient {
             // `TlsConfiguration::Simple` 后交给 `wss_with_config`。
             BrokerScheme::Tls | BrokerScheme::Wss => {
                 let custom_ca = config.tls.as_ref().and_then(|t| t.ca_cert_path.as_deref());
-                let has_client_cert = client_cert.is_some();
+                let mtls_pair = match config.tls.as_ref() {
+                    Some(t) => {
+                        match (t.client_cert_path.as_deref(), t.client_key_path.as_deref()) {
+                            (Some(cert), Some(key))
+                                if !cert.trim().is_empty() && !key.trim().is_empty() =>
+                            {
+                                Some(load_mtls_pair(cert.trim(), key.trim())?)
+                            }
+                            _ => None,
+                        }
+                    }
+                    None => None,
+                };
+                let has_client_cert = mtls_pair.is_some();
                 // 什么都没配时保留原生默认信任库，避免把系统根证书重编码成 PEM
                 // 反而引入兼容性风险（wss 的既有行为也维持不变）。
                 if matches!(scheme, BrokerScheme::Wss) && custom_ca.is_none() && !has_client_cert {
@@ -60,11 +94,8 @@ impl MqttClient {
                     use rumqttc::TlsConfiguration;
                     let mut ca_pem = load_custom_ca_pem(custom_ca);
                     ca_pem.extend_from_slice(&load_native_ca_pem());
-                    let client_auth = client_cert.as_ref().map(|c| {
-                        (
-                            c.cert_pem.as_bytes().to_vec(),
-                            c.key_pem.as_bytes().to_vec(),
-                        )
+                    let client_auth = mtls_pair.as_ref().map(|(cert_pem, key_pem)| {
+                        (cert_pem.as_bytes().to_vec(), key_pem.as_bytes().to_vec())
                     });
                     let tls_config = TlsConfiguration::Simple {
                         ca: ca_pem,
@@ -110,7 +141,7 @@ impl MqttClient {
             None => 30,
         };
         options.set_keep_alive(Duration::from_secs(keep_alive));
-        options.set_clean_session(true);
+        options.set_clean_session(config.clean_session);
         options.set_max_packet_size(256 * 1024, 256 * 1024);
 
         // #5: MQTT broker 鉴权（用户名/密码）。配置中可密文落盘，启动前已由
@@ -126,10 +157,10 @@ impl MqttClient {
         // 由事件循环发布 retain 的 online 覆盖它。优雅停机不发 DISCONNECT，
         // socket 关闭同样会被 broker 视为异常断开并代发 offline。
         // topic 由上报 topic 派生（`<topic>/status`），不新增配置字段。
-        let status = crate::north::mqtt::status::status_topic(&config.topic);
+        let status = crate::north::mqtt::status::status_topic_for(&config);
         options.set_last_will(LastWill::new(
             status.clone(),
-            crate::north::mqtt::status::will_payload(),
+            crate::north::mqtt::status::will_payload_for(&config),
             QoS::AtLeastOnce,
             true,
         ));
@@ -152,9 +183,16 @@ impl MqttClient {
         // Bug 54: connected 用于在事件循环中维护连接状态
         let connected = Arc::new(std::sync::atomic::AtomicBool::new(false));
 
-        // outbox 必须在事件循环前创建，以便 ConnAck 时触发 replay
-        let outbox = match outbox_path {
-            Some(p) => match OutboxStore::open(std::path::Path::new(p)) {
+        // outbox 必须在事件循环前创建，以便 ConnAck 时触发 replay。
+        // 断点续传开关/缓存位置/上限/写满策略由目标配置决定：
+        // 关闭 -> 不建 outbox；内存 -> :memory:；文件 -> 默认持久化路径。
+        let resolved_outbox_path = outbox_path.and_then(|p| config.outbox_path(p));
+        let outbox = match resolved_outbox_path {
+            Some(p) => match OutboxStore::open_with_policy(
+                std::path::Path::new(&p),
+                config.outbox_max_pending.min(i64::MAX as u64) as i64,
+                config.outbox_reject_new(),
+            ) {
                 Ok(store) => {
                     // Bug-N1 (fix)：sqlite open 失败时 OutboxStore 内部已降级到
                     // 内存模式（进程内可用、重启丢失）。此处必须递增降级计数，

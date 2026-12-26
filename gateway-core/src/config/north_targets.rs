@@ -331,8 +331,8 @@ fn validate_target_host(host: &str) -> Result<(), String> {
 }
 
 fn mqtt_tls_label_allowed(label: &str) -> bool {
-    // 双向认证当前未接入：只放行实际有运行时语义的标签，避免旧值静默降级。
-    label.is_empty() || matches!(label, "不加密" | "关闭" | "TLS" | "TLS 单向")
+    // 单向/双向认证均已接入（双向需同时提供客户端证书与私钥路径）
+    label.is_empty() || matches!(label, "不加密" | "关闭" | "TLS" | "TLS 单向" | "TLS 双向")
 }
 
 fn webhook_tls_label_allowed(label: &str) -> bool {

@@ -2,6 +2,53 @@ use super::*;
 use tempfile::TempDir;
 
 #[test]
+fn outbox_policy_reject_new_and_overwrite_oldest() {
+    let (_dir, dir) = tempdir();
+    let msg = |id: i64| OutgoingMsg {
+        data_id: id,
+        data_ids: vec![id],
+        topic: "t/1".into(),
+        payload: vec![1],
+        qos: 1,
+        protocol: "mqtt".into(),
+    };
+
+    // 拒绝新数据：满 3 条后新单条/批量都被拒绝，已有 pending 保留
+    let mut reject = OutboxStore::open_with_policy(&dir.join("reject.db"), 3, true).unwrap();
+    for id in 1..=3 {
+        assert!(reject.persist(&msg(id)).unwrap() > 0);
+    }
+    assert_eq!(reject.persist(&msg(4)).unwrap(), 0);
+    assert_eq!(
+        reject.persist_batch(&[msg(5), msg(6)]).unwrap(),
+        vec![None, None]
+    );
+    assert_eq!(reject.pending_count(Some("mqtt")).unwrap(), 3);
+    let pending: Vec<i64> = reject
+        .replay_pending()
+        .unwrap()
+        .into_iter()
+        .map(|(_, m)| m.data_id)
+        .collect();
+    assert_eq!(pending, vec![1, 2, 3]);
+
+    // 覆盖最旧：满 3 条后写入新数据淘汰最旧，最终保留最新 3 条
+    let mut overwrite = OutboxStore::open_with_policy(&dir.join("overwrite.db"), 3, false).unwrap();
+    for id in 1..=3 {
+        assert!(overwrite.persist(&msg(id)).unwrap() > 0);
+    }
+    assert!(overwrite.persist(&msg(4)).unwrap() > 0);
+    assert_eq!(overwrite.pending_count(Some("mqtt")).unwrap(), 3);
+    let pending: Vec<i64> = overwrite
+        .replay_pending()
+        .unwrap()
+        .into_iter()
+        .map(|(_, m)| m.data_id)
+        .collect();
+    assert_eq!(pending, vec![2, 3, 4]);
+}
+
+#[test]
 fn outbox_persist_ack_replay() {
     let (_dir, dir) = tempdir();
     let path = dir.join("test.db");

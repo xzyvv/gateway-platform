@@ -329,6 +329,7 @@ function fwFmtLimitInfo(payload, isAlarm){
 }
 /* 实时与补传分主题后，Topic 行要同时给出两条：平台分别订阅即可把实时和补传分流 */
 function fwMqttRoute(real){
+  if(fwVal('#fwMqttResume') === '停用') return real + '（断点续传停用：不做 outbox 补传）';
   const re = fwVal('#fwMqttResumeTopic');
   if(!re) return real + '（未设补传主题：实时与补传同主题，靠 latest 区分）';
   if(re === real) return real + '（补传主题与实时相同，等效不分主题）';

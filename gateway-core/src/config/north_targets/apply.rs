@@ -81,13 +81,63 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
             }
             if tls_on {
                 let ca = opt_str(t, "MQTT", "caCert").trim();
+                let mtls = tls_label.contains("双向");
+                let cert = opt_str(t, "MQTT", "clientCert").trim();
+                let key = opt_str(t, "MQTT", "clientKey").trim();
                 cfg.mqtt.tls = Some(crate::config::mqtt::MqttTlsConfig {
                     ca_cert_path: (!ca.is_empty()).then(|| ca.to_string()),
                     insecure_skip_verify: false,
+                    client_cert_path: (mtls && !cert.is_empty()).then(|| cert.to_string()),
+                    client_key_path: (mtls && !key.is_empty()).then(|| key.to_string()),
                 });
             } else {
                 cfg.mqtt.tls = None;
             }
+            cfg.mqtt.clean_session = opt_str(t, "MQTT", "cleanSession").trim() != "停用";
+            // 断线重连：以 UI 的初始间隔生成 6 档指数退避（1x/2x/4x/8x/16x/32x，上限 3600s）
+            let reconnect = match t.opts.get("MQTT").and_then(|o| o.get("reconnect")) {
+                Some(Value::String(s)) => s.trim().parse::<u64>().ok(),
+                Some(Value::Number(n)) => n.as_u64(),
+                _ => None,
+            }
+            .filter(|v| (1..=3600).contains(v));
+            if let Some(initial) = reconnect {
+                let mut seconds = Vec::with_capacity(6);
+                let mut cur = initial;
+                for _ in 0..6 {
+                    seconds.push(cur.min(3600));
+                    cur = cur.saturating_mul(2);
+                }
+                cfg.mqtt.reconnect_backoff.seconds = seconds;
+            }
+            let will_topic = opt_str(t, "MQTT", "will").trim();
+            cfg.mqtt.will_topic = (!will_topic.is_empty()).then(|| will_topic.to_string());
+            let will_payload = opt_str(t, "MQTT", "willPayload");
+            cfg.mqtt.will_payload =
+                (!will_payload.trim().is_empty()).then(|| will_payload.to_string());
+            // 兼容旧配置：旧版断点续传开关是禁用占位，保存的「停用」不代表用户关闭；
+            // 只有新版前端显式切换写入 resumeExplicit=1 才真正关闭 outbox。
+            let resume_off = opt_str(t, "MQTT", "resume").trim() == "停用"
+                && opt_str(t, "MQTT", "resumeExplicit").trim() == "1";
+            cfg.mqtt.outbox_enabled = !resume_off;
+            cfg.mqtt.outbox_store = if opt_str(t, "MQTT", "resumeStore").trim() == "内存" {
+                "内存".to_string()
+            } else {
+                "本地文件（断电保持）".to_string()
+            };
+            let resume_max = match t.opts.get("MQTT").and_then(|o| o.get("resumeMax")) {
+                Some(Value::String(s)) => s.trim().parse::<u64>().ok(),
+                Some(Value::Number(n)) => n.as_u64(),
+                _ => None,
+            }
+            .filter(|v| (100..=1_000_000).contains(v));
+            cfg.mqtt.outbox_max_pending = resume_max.unwrap_or(100_000);
+            cfg.mqtt.outbox_overflow = if opt_str(t, "MQTT", "resumePolicy").trim() == "拒绝新数据"
+            {
+                "拒绝新数据".to_string()
+            } else {
+                "覆盖最旧".to_string()
+            };
             // 网关标识作为上送报文 gwId；可选字段开关控制 JSON 报文裁剪
             cfg.mqtt.gateway_id = opt_str(t, "MQTT", "clientId").trim().to_string();
             let protocol_client_id = opt_str(t, "MQTT", "mqttClientId").trim();
