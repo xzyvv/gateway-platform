@@ -105,6 +105,62 @@ fn legacy_tls_aliases_normalize_without_downgrade() {
     );
 }
 
+/// 旧 MQTT 认证标签「证书」加载时迁移为「TLS 双向 + 匿名」，
+/// 与前端 normFwProtoOpts 口径一致；迁移后应能通过目标校验并映射为 mTLS 连接。
+#[test]
+fn legacy_mqtt_cert_auth_migrates_to_mtls_anonymous() {
+    let mut cfg = GatewayConfig {
+        north_targets: vec![crate::config::NorthTargetConfig {
+            name: "mqtt-cert".into(),
+            proto: "MQTT".into(),
+            on: true,
+            host: "127.0.0.1".into(),
+            port: "8883".into(),
+            opts: serde_json::json!({"MQTT": {
+                "topic": "t/1",
+                "auth": "证书",
+                "tls": "不加密",
+                "clientCert": "/etc/gateway/client.pem",
+                "clientKey": "/etc/gateway/client.key"
+            }}),
+            ..Default::default()
+        }],
+        north_presets: vec![crate::config::NorthPresetConfig {
+            id: "p1".into(),
+            name: "p1".into(),
+            proto: "MQTT".into(),
+            opts: serde_json::json!({"MQTT": {"auth": "证书"}}),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    super::sanitize_legacy_north_tls_labels(&mut cfg);
+    assert_eq!(cfg.north_targets[0].opts["MQTT"]["auth"], "匿名");
+    assert_eq!(cfg.north_targets[0].opts["MQTT"]["tls"], "TLS 双向");
+    assert_eq!(cfg.north_presets[0].opts["MQTT"]["auth"], "匿名");
+    assert_eq!(cfg.north_presets[0].opts["MQTT"]["tls"], "TLS 双向");
+    assert!(
+        crate::config::north_targets::validate_north_targets(&cfg.north_targets).is_empty(),
+        "迁移后目标应通过校验: {:?}",
+        crate::config::north_targets::validate_north_targets(&cfg.north_targets)
+    );
+    crate::config::apply_effective_north_targets(&mut cfg);
+    assert!(
+        cfg.mqtt.broker.starts_with("mqtts://"),
+        "迁移后应保持加密连接: {}",
+        cfg.mqtt.broker
+    );
+    let tls = cfg.mqtt.tls.as_ref().expect("tls config");
+    assert_eq!(
+        tls.client_cert_path.as_deref(),
+        Some("/etc/gateway/client.pem")
+    );
+    assert_eq!(
+        tls.client_key_path.as_deref(),
+        Some("/etc/gateway/client.key")
+    );
+}
+
 /// N29：存量仅启用 Webhook 目标且 clientId 留空时，加载迁移应把旧 mqtt.gateway_id
 /// 回填到目标 clientId，避免升级后 gwId 从旧值静默变成 gateway；显式填写或存在
 /// 启用 MQTT 目标时不得覆盖。

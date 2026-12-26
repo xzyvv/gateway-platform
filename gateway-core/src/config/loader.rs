@@ -478,6 +478,25 @@ fn sanitize_north_tls_opts(name: &str, opts: &mut serde_json::Value) {
         return;
     };
     if let Some(mqtt) = obj.get_mut("MQTT").and_then(|v| v.as_object_mut()) {
+        /* 旧「证书」认证拆成「TLS 双向 + 匿名」，与前端 normFwProtoOpts 迁移口径一致；
+        否则后端 validate_all 会把 auth="证书" 判为非法，导致存量配置升级后无法加载 */
+        if mqtt.get("auth").and_then(|v| v.as_str()) == Some("证书") {
+            mqtt.insert(
+                "auth".to_string(),
+                serde_json::Value::String("匿名".to_string()),
+            );
+            mqtt.insert(
+                "tls".to_string(),
+                serde_json::Value::String("TLS 双向".to_string()),
+            );
+            tracing::debug!(
+                target = %name,
+                old_auth = "证书",
+                new_auth = "匿名",
+                new_tls = "TLS 双向",
+                "北向目标 MQTT 旧认证标签「证书」加载时迁移为 TLS 双向 + 匿名"
+            );
+        }
         if let Some(serde_json::Value::String(auth)) = mqtt.get_mut("auth") {
             let mapped = match auth.as_str() {
                 "" | "不认证" => Some("匿名"),

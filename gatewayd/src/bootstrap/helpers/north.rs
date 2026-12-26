@@ -3,7 +3,6 @@
 //! 对应 bootstrap 三段拆分中的 NorthProcessing 阶段，以及 Step 13 中的北向服务启动。
 
 use std::path::Path;
-use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
 use anyhow::{Context, Result};
@@ -11,7 +10,7 @@ use tracing::{info, warn};
 
 use gateway_core::config::{GatewayConfig, PointConfig};
 use gateway_core::crypto::cert::{CertManager, CertPair};
-use gateway_core::engine::supervision::{spawn_catch_unwind, spawn_supervised};
+use gateway_core::engine::supervision::spawn_supervised;
 use gateway_core::north::mqtt::MqttClient;
 use gateway_core::pipeline::{EdgeProcessor, PipelineSpawnInputs, ProcessingPipeline, RealtimeBus};
 use gateway_core::queue::DataQueue;
@@ -163,66 +162,28 @@ pub(crate) async fn init_north_and_processing(
         north_dispatcher.register_status_source(mqtt_client.clone());
     }
 
-    // Webhook 北向上报（若启用）
-    //
-    // r64-SD1：捕获 `spawn_catch_unwind` 返回的 JoinHandle（旧实现丢弃了返回值），
-    // 供 graceful_shutdown 在 stop() 之后 `await` 其退出——真正等到 webhook run
-    // 循环结束，而不是仅"发信号不等待"。句柄经 NorthProcessing 透传到停机序。
-    let (webhook_client, webhook_run): (
-        Option<std::sync::Arc<gateway_core::north::webhook::WebhookClient>>,
-        Option<tokio::task::JoinHandle<()>>,
-    ) = if let Some(wh_cfg) = config.webhook.as_ref().filter(|w| w.enabled) {
-        match gateway_core::north::mqtt::outbox::OutboxStore::open(Path::new(default_outbox_db())) {
-            Ok(wh_outbox) => {
-                // Bug-N1 (fix)：outbox 文件 open 失败时不再禁用整个 webhook 通道，
-                // 而是从 sqlite 退化到 in-memory 模式继续工作，并递增 metrics 告警。
-                if wh_outbox.is_degraded() {
-                    metrics
-                        .queue_persist
-                        .outbox_degraded
-                        .fetch_add(1, Ordering::Relaxed);
-                    warn!(
-                        "webhook outbox 持久化模式 open 失败，已降级到内存模式 — 数据上报在本进程内可用，重启后丢失"
-                    );
-                }
-                // r79-OBX1：注入全局 metrics，使 webhook give-up / permanent 失败
-                // 路径能递增 webhook_data_lost_total / webhook_giveup_total，
-                // 运维可通过 Grafana 告警发现「数据丢失」事件。
-                let wh = std::sync::Arc::new(gateway_core::north::webhook::WebhookClient::new(
-                    wh_cfg.clone(),
-                    wh_outbox,
-                    metrics.clone(),
-                ));
-                // 注入报文元数据：Webhook 的可选字段勾选与 MQTT 独立，按自身配置生效
-                wh.set_payload_meta(
-                    gateway_core::north::payload::PayloadMeta::from_webhook_config(
-                        config,
-                        wh_cfg,
-                        &chain.expanded_points,
-                    ),
-                );
-                let wh_for_run = wh.clone();
-                let handle = spawn_catch_unwind("webhook", async move {
-                    wh_for_run.run().await;
-                });
+    // Webhook 北向上报（若启用）：统一由 WebhookRuntime 管理（N14 支持配置在线热重载）
+    let webhook_runtime = gateway_core::north::webhook::WebhookRuntime::new(
+        north_dispatcher.clone(),
+        default_outbox_db(),
+    );
+    if let Some(wh_cfg) = config.webhook.as_ref().filter(|w| w.enabled) {
+        // 注入报文元数据：Webhook 的可选字段勾选与 MQTT 独立，按自身配置生效
+        let meta = gateway_core::north::payload::PayloadMeta::from_webhook_config(
+            config,
+            wh_cfg,
+            &chain.expanded_points,
+        );
+        match webhook_runtime.prepare_client(wh_cfg, metrics.clone(), meta) {
+            Ok(wh) => {
+                webhook_runtime.replace(Some(wh)).await;
                 info!("webhook enabled, url={}", wh_cfg.url);
-                (Some(wh), Some(handle))
             }
             Err(e) => {
                 // Bug-N1：open 仍可能完全失败（in_memory 也失败）——保留 fail-closed
                 warn!("webhook outbox 完全 open 失败（持久化与内存模式都不行），disabling webhook: {}", e);
-                (None, None)
             }
         }
-    } else {
-        (None, None)
-    };
-
-    // 注册 Webhook connector
-    if let Some(wh) = &webhook_client {
-        north_dispatcher.register_connector(
-            wh.clone() as std::sync::Arc<dyn gateway_core::north::NorthConnector>
-        );
     }
 
     // Bug 216: 原实现此处新建独立 Metrics 实例，与启动期注入的共享实例不是同一个，
@@ -259,20 +220,16 @@ pub(crate) async fn init_north_and_processing(
     });
     info!("processing pipeline started");
 
-    // P3：webhook 装入统一北向通道表（顺序即停机序，与旧实现一致）。
-    // 同时保留一份句柄供报警引擎作为 Webhook 报警回调发布端。
-    let webhook = webhook_client.clone();
-    let mut channels: Vec<NorthChannel> = Vec::new();
-    if let Some(ch) = NorthChannel::new("webhook", webhook_client, webhook_run) {
-        channels.push(ch);
-    }
+    // P3：webhook 运行句柄由 WebhookRuntime 持有（支持热重载替换，停机由它统一收尾）；
+    // channels 表保留给报警引擎等其它北向 run 循环（由 assemble 阶段追加）。
+    let channels: Vec<NorthChannel> = Vec::new();
 
     Ok(NorthProcessing {
         queue,
         cert_manager,
         cert_pair,
         mqtt,
-        webhook,
+        webhook_runtime: Some(webhook_runtime),
         pipeline,
         virtual_points,
         realtime_bus,

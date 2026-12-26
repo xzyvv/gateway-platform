@@ -647,6 +647,20 @@ function syncFwSwitches(){
     if(txt) txt.textContent = on ? onVal : offVal;
   });
 }
+/* MQTT 5.0：Clean Start 停用时若会话过期时间仍为 0/空，自动补 3600，
+   避免“停用清理会话却断线即清会话”的默认组合；用户手动改过则不覆盖 */
+function syncFwMqttSessionDefault(){
+  const verEl = $('#fwMqttVer'), cleanEl = $('#fwMqttClean'), exp = $('#fwMqttSessionExpiry');
+  const ver = (verEl || {}).value || '3.1.1';
+  const clean = (cleanEl || {}).value || '启用';
+  if(!exp) return false;
+  const v = String(exp.value || '').trim();
+  if(ver === '5.0' && clean === '停用' && (v === '' || v === '0')){
+    exp.value = '3600';
+    return true;
+  }
+  return false;
+}
 /* 发送参数的最坏耗时估算：首发 1 次 + 重试 N 次，每次都要等满超时再加一次重试间隔。
    只做提示不写模型；填写无效或超上限时仍由保存校验拦截 */
 function updateFwSendEst(){
@@ -3287,8 +3301,8 @@ $('#fwHookTls').addEventListener('change', () => {
   if(el) el.addEventListener('input', renderFwFmtSoon);
 });
 updateFwSendEst();
-$('#fwMqttVer').addEventListener('change', () => { applyFwProto(fwProtoNow); renderFwFmtSoon(); });
-$('#fwMqttClean').addEventListener('change', renderFwFmtSoon);
+$('#fwMqttVer').addEventListener('change', () => { syncFwMqttSessionDefault(); applyFwProto(fwProtoNow); renderFwFmtSoon(); });
+$('#fwMqttClean').addEventListener('change', () => { syncFwMqttSessionDefault(); renderFwFmtSoon(); });
 /* 断点续传开关：联动缓存字段的可用状态与说明文案 */
 $('#fwMqttResume').addEventListener('change', () => applyFwProto(fwProtoNow));
 /* 补传自检跟随缓存上限 / 补传速率实时刷新；一键把补传速率设为建议值 */

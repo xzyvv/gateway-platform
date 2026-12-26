@@ -165,10 +165,7 @@ pub(crate) async fn assemble_and_start_services(
         disk_status: disk_status.clone(),
         virtual_points: north.virtual_points.clone(),
         alarm_state: Some(alarm_state.clone()),
-        webhook_alarm_publisher: north
-            .webhook
-            .clone()
-            .map(|w| w as Arc<dyn gateway_core::engine::ports::AlarmPublisher>),
+        webhook_runtime: north.webhook_runtime.clone(),
     }));
 
     let deps = build_app_state_dependencies(gateway_metrics.clone())?;

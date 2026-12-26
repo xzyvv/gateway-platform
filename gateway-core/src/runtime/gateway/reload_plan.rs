@@ -79,6 +79,14 @@ impl Drop for PreparedMqtt {
     }
 }
 
+/// Webhook 准备结果：`client` 已创建并打开 outbox，但尚未注册 connector / 启动 run。
+///
+/// `disable=true` 表示新配置停用或删除 Webhook 目标，commit 时需移除 connector 并停旧客户端。
+pub(super) struct PreparedWebhook {
+    pub(super) client: Option<Arc<crate::north::webhook::WebhookClient>>,
+    pub(super) disable: bool,
+}
+
 /// 一次配置热重载的全部「已准备、未上岗」资源。
 ///
 /// 生命周期：prepare 构建 → 调用方落盘 → commit 原子交换。
@@ -91,6 +99,10 @@ pub struct ReloadPlan {
     pub(super) buses: Option<BusReloadPlan>,
     pub(super) points: Option<PointsReloadPlan>,
     pub(super) mqtt: Option<PreparedMqtt>,
+    /// Webhook 配置变更（启用/修改/停用）时的预建客户端或停用标记
+    pub(super) webhook: Option<PreparedWebhook>,
+    /// Webhook 报文元数据（配置或点位/设备变化时刷新；新客户端已在 prepare 注入）
+    pub(super) webhook_payload_meta: Option<PayloadMeta>,
     /// MQTT 变更时的新 topic 前缀，用于同步报警引擎/磁盘告警发布主题
     pub(super) alarm_topic: Option<String>,
     /// MQTT 变更时的自定义报警主题（None = 未变更；Some(None) = 清空自定义）

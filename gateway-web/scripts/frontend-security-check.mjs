@@ -1960,7 +1960,7 @@ function testNorthBatch5() {
     assert.ok(fw.includes('o.qos = String(o.qos).trim()'), '缺少 QoS 归一');
     assert.ok(json.includes("const port = fwVal('#fwPort') || (scheme === 'https' ? '443' : '80');"), 'Host 头默认端口未与 scheme 对齐');
     assert.ok(!json.includes("const port = fwVal('#fwPort') || '80';"), 'Host 头仍硬编码 80');
-    assert.ok(status.includes("'首条启用 · 变更后需重启'") && !status.includes("'首条启用 · 需重启'"), 'Webhook 副标题仍恒显示需重启');
+    assert.ok(status.includes("'首条启用 · 热生效'") && !status.includes('变更后需重启') && !status.includes("'首条启用 · 需重启'"), 'N14 后 Webhook 副标题仍显示需重启');
   });
 
   check('north-batch6：旧 Webhook 认证标签归一 / 回调路径校验 / 预览网关标识读表单值', () => {
@@ -2127,6 +2127,62 @@ async function testNorthBatch9() {
   });
 }
 
+/* ---------- 第十批：MQTT 5.0 停用清理会话自动补会话过期时间 ---------- */
+async function testNorthBatch10() {
+  const extractFn = (src, name) => {
+    let start = src.indexOf('function ' + name + '(');
+    assert.ok(start >= 0, `未找到函数 ${name}`);
+    if(/async\s+$/.test(src.slice(Math.max(0, start - 8), start))) start -= 'async '.length;
+    let i = src.indexOf('{', start);
+    assert.ok(i > start, `函数 ${name} 缺少函数体`);
+    let depth = 0, quote = null, lineComment = false, blockComment = false;
+    for(; i < src.length; i++){
+      const ch = src[i], next = src[i + 1];
+      if(lineComment){ if(ch === String.fromCharCode(10)) lineComment = false; continue; }
+      if(blockComment){ if(ch === '*' && next === '/'){ blockComment = false; i++; } continue; }
+      if(quote){ if(ch === String.fromCharCode(92)){ i++; continue; } if(ch === quote) quote = null; continue; }
+      if(ch === '/' && next === '/'){ lineComment = true; i++; continue; }
+      if(ch === '/' && next === '*'){ blockComment = true; i++; continue; }
+      if(ch === '"' || ch === "'" || ch === '`'){ quote = ch; continue; }
+      if(ch === '{') depth++;
+      else if(ch === '}'){ depth--; if(depth === 0) return src.slice(start, i + 1); }
+    }
+    assert.fail(`函数 ${name} 结束位置未找到`);
+  };
+
+  check('north-batch10：MQTT 5.0 Clean Start 停用且会话过期时间为 0/空时自动补 3600', () => {
+    const fw = read('forward.js');
+    const els = {
+      fwMqttVer: { value: '5.0' },
+      fwMqttClean: { value: '启用' },
+      fwMqttSessionExpiry: { value: '0' }
+    };
+    const ctx = vm.createContext({ $: (id) => els[String(id).replace(/^#/, '')] || null });
+    vm.runInContext(extractFn(fw, 'syncFwMqttSessionDefault') + '\n;globalThis.sync = syncFwMqttSessionDefault;', ctx);
+    assert.equal(ctx.sync(), false);
+    assert.equal(els.fwMqttSessionExpiry.value, '0');
+    els.fwMqttClean.value = '停用';
+    assert.equal(ctx.sync(), true);
+    assert.equal(els.fwMqttSessionExpiry.value, '3600');
+    els.fwMqttVer.value = '3.1.1';
+    els.fwMqttSessionExpiry.value = '0';
+    assert.equal(ctx.sync(), false, '3.1.1 不应补会话过期时间');
+    assert.equal(els.fwMqttSessionExpiry.value, '0');
+    els.fwMqttVer.value = '5.0';
+    els.fwMqttClean.value = '启用';
+    assert.equal(ctx.sync(), false, 'Clean Start 启用时不应补');
+    els.fwMqttClean.value = '停用';
+    els.fwMqttSessionExpiry.value = '';
+    assert.equal(ctx.sync(), true);
+    assert.equal(els.fwMqttSessionExpiry.value, '3600');
+    els.fwMqttSessionExpiry.value = '7200';
+    assert.equal(ctx.sync(), false, '用户已填值不应覆盖');
+    assert.equal(els.fwMqttSessionExpiry.value, '7200');
+    assert.ok(fw.includes("$('#fwMqttClean').addEventListener('change', () => { syncFwMqttSessionDefault();"), '切换清理会话未触发默认补值');
+    assert.ok(fw.includes("$('#fwMqttVer').addEventListener('change', () => { syncFwMqttSessionDefault();"), '切换协议版本未触发默认补值');
+  });
+}
+
 /* ---------- 第四批：MQTT 5.0 会话过期时间 / QoS 确认超时 / Webhook Authorization 重叠 ---------- */
 function testNorthBatch4() {
   const readHtml = () => fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');
@@ -2162,6 +2218,7 @@ await testNorthBatch3();
 await testNorthBatch4();
 await testNorthBatch5();
 await testNorthBatch9();
+await testNorthBatch10();
 await testDebtFixesRound2();
 await testDebtFixesRound3();
 await testDebtFixesRound4();

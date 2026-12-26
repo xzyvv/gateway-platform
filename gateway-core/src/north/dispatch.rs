@@ -88,6 +88,28 @@ impl NorthDispatcher {
         self.connectors.write().push(connector);
     }
 
+    /// 注册或替换同名 connector（热重载用）；返回被替换的旧实例。
+    pub fn replace_connector(
+        &self,
+        connector: Arc<dyn NorthConnector>,
+    ) -> Option<Arc<dyn NorthConnector>> {
+        let name = connector.name().to_string();
+        self.connector_timings.write().entry(name).or_default();
+        let mut guard = self.connectors.write();
+        if let Some(slot) = guard.iter_mut().find(|c| c.name() == connector.name()) {
+            return Some(std::mem::replace(slot, connector));
+        }
+        guard.push(connector);
+        None
+    }
+
+    /// 按名称移除 connector（停用/删除目标时使用）；返回被移除的旧实例。
+    pub fn remove_connector(&self, name: &str) -> Option<Arc<dyn NorthConnector>> {
+        let mut guard = self.connectors.write();
+        let idx = guard.iter().position(|c| c.name() == name)?;
+        Some(guard.remove(idx))
+    }
+
     /// 注册独立数据通道的健康状态源，不参与 NorthFeed fan-out。
     pub fn register_status_source(&self, source: Arc<dyn NorthStatusSource>) {
         self.status_sources.write().push(source);

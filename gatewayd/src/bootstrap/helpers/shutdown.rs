@@ -201,11 +201,13 @@ pub(crate) struct ShutdownInputs {
     /// r66-SD1：NorthDispatcher run 循环 JoinHandle。
     /// `shutdown_token().shutdown()` 之后 await 其真正退出。
     pub(crate) north_dispatcher_run: Option<tokio::task::JoinHandle<()>>,
-    /// P3：北向 run 循环通道表（webhook / HA / 报警）。
+    /// P3：北向 run 循环通道表（HA / 报警）。
     ///
     /// 每项自带「停机信号 + run 句柄 + 等待上限」，停机序按表顺序统一执行；
     /// 新增北向通道只需在启动处 push 一项，无需再改本结构体与停机分支。
     pub(crate) north_channels: Vec<NorthChannel>,
+    /// N14：Webhook 运行通道管理器（热重载会替换客户端/run，停机时取其当前句柄）。
+    pub(crate) webhook_runtime: Option<Arc<gateway_core::north::webhook::WebhookRuntime>>,
     /// r74-SD1：Web 优雅停机信号（step 13a 为 Some），停机序最前触发。
     pub(crate) web_shutdown: Option<gateway_api::web::ShutdownSignal>,
     /// r74-SD1：Web run 循环 JoinHandle，触发停机信号后 await。
@@ -262,6 +264,7 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
         north_dispatcher_run,
         // P3：北向 run 循环通道表，queue drain 之后按表顺序统一 stop + await。
         north_channels,
+        webhook_runtime,
         // r74-SD1：Web 停机信号 + run 句柄，停机序最前触发。
         web_shutdown,
         web_run,
@@ -422,6 +425,17 @@ async fn graceful_shutdown_inner(inputs: ShutdownInputs) {
     // 累加出 N×5s 把 MQTT 停机挤出总预算。
     let channels_deadline = tokio::time::Instant::now()
         + RUN_EXIT_TIMEOUT.min(remaining_until(inner_deadline).saturating_sub(MQTT_EXIT_TIMEOUT));
+    // N14：webhook 由 WebhookRuntime 统一管理（热重载后句柄会替换），停机序保持原位置：
+    // 先停 webhook，再停报警引擎，避免停机窗口内报警继续写入已停的 webhook。
+    if let Some(rt) = webhook_runtime {
+        let budget = remaining_until(channels_deadline);
+        if tokio::time::timeout(budget, rt.shutdown()).await.is_err() {
+            tracing::warn!(
+                "graceful_shutdown: webhook still running after shared channel budget {:?}, continuing",
+                budget
+            );
+        }
+    }
     for ch in north_channels {
         let name = ch.name;
         let budget = remaining_until(channels_deadline);

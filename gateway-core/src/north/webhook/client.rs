@@ -254,6 +254,9 @@ impl WebhookClient {
     /// 唤醒后下一次 `interval.tick().await` 会立即因 stopping=true break。
     pub async fn stop(&self) {
         self.stopping.store(true, Ordering::SeqCst);
+        // 立即停止接收新数据：热重载替换后仍持有旧 Arc 的在飞批次应被拒绝，
+        // 避免写入已无消费者（或与新 run 并发 flush）的 outbox。
+        self.accepting.store(false, Ordering::SeqCst);
         self.stop_notify.notify_waiters();
     }
 

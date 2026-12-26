@@ -21,6 +21,7 @@
 | `buses` | 端口、波特率、校验/数据位/停止位、对端地址、协议/变体、`timeout_ms`、`retry_*`、`tcp_concurrent`、`channel_capacity`、`de_pin`、`reconnect_backoff`、OPC UA 客户端认证 | 重建发生变更的总线与采集器；串口在 commit 阶段先关旧口再开新口 | TCP 新总线在 prepare 阶段建好；串口打开失败则整次保存被拒并恢复旧口，旧配置继续运行 |
 | `points` / `devices` | 点位全字段（地址、类型、字节序、公式、变比、量程等）、设备参数 | 增量重载点位与设备；分组差异在 prepare 阶段算好 | 引用不存在总线/设备的点位会在 prepare 阶段被拒（整组不会静默消失）。字段语义与换算顺序见 [`点位配置与换算.md`](点位配置与换算.md) |
 | `mqtt` | broker / topic / qos / 凭据 / 心跳 / 压缩 / 续传限速 / `tls.ca_cert_path` / payload 模板 | 重建 MQTT 客户端（prepare 阶段完成 ConnAck，commit 阶段原子替换） | 新客户端连不上时**整次保存被拒**，旧客户端与磁盘配置都保持不变 |
+| `webhook` | 开关、URL、报警地址、方法、超时、批大小、重试、headers、TLS/CA/双向证书、成功响应体判定、网关标识/可选字段 | 重建 Webhook 客户端与 run 循环（prepare 阶段打开 outbox，commit 阶段替换 connector 并停旧循环后启动新循环） | outbox 打开失败时整次保存被拒；新旧 run 串行交接，避免并发 flush 重复投递；停用/删除后立即停止发送 |
 | `ntp` | `server`、`sync_interval` | 下一轮同步循环读取新值 | — |
 | `web`（动态项） | `api_token`、`allow_anon_read`、`realtime_max_subscribers` | 鉴权中间件 / WS 升级流程每次请求现读 | 超并发上限的新连接直接 503 |
 | `virtual_points` | 公式、单位、小数位、启用开关 | 原子替换虚拟点位规则集 | 公式非法会在保存校验时被拒 |
@@ -30,7 +31,6 @@
 | 分节 | 关键字段 | 为什么不能热更 |
 |---|---|---|
 | `web`（启动期） | `listen_addr`、`cors_origins`、`realtime_buffer` | 监听 socket、CORS 中间件、WS 环形缓冲均在启动时构造 |
-| `webhook` | 开关、URL、超时、批大小、重试、headers | 转发器在启动时一次性 spawn |
 | `telemetry` | OTLP endpoint、采样率、上报间隔 | OTel provider 只能初始化一次 |
 | `self_heal` | 看门狗 7 项参数 | 看门狗线程启动期固定 |
 | `queue` | `max_rows` | 淘汰线在存储层构造时固定（水位判定会按新值重算） |

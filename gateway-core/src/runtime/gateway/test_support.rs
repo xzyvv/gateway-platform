@@ -63,7 +63,7 @@ pub fn gateway_runtime_with_serial_mgr_for_test(serial_mgr: SerialManager) -> Ar
         disk_status: Arc::new(DiskStatus::new()),
         virtual_points: VirtualPointEngine::empty(),
         alarm_state: None,
-        webhook_alarm_publisher: None,
+        webhook_runtime: None,
     }))
 }
 
@@ -73,19 +73,28 @@ pub fn gateway_runtime_with_serial_mgr_for_test(serial_mgr: SerialManager) -> Ar
 /// 串口/网口。与 [`gateway_runtime_without_buses_for_test`] 同理，装配收敛在
 /// runtime 层，避免 `north` 侧测试出现 `crate::south::` 引用（架构守护禁止）。
 pub fn gateway_runtime_with_fake_bus_for_test(write_ok: bool) -> Arc<GatewayRuntime> {
-    gateway_runtime_with_fake_bus_inner(write_ok, None)
+    gateway_runtime_with_fake_bus_inner(write_ok, None, None)
 }
 
 /// 测试专用：假总线运行时 + 注入共享报警状态（验证热重载会刷新 alarm_state）。
 pub fn gateway_runtime_with_fake_bus_and_alarm_state_for_test(
     alarm_state: Arc<crate::engine::alarm::AlarmRuntimeState>,
 ) -> Arc<GatewayRuntime> {
-    gateway_runtime_with_fake_bus_inner(true, Some(alarm_state))
+    gateway_runtime_with_fake_bus_inner(true, Some(alarm_state), None)
+}
+
+/// 测试专用：假总线运行时 + 共享报警状态 + Webhook 运行通道管理器（验证 N14 热重载）。
+pub fn gateway_runtime_with_webhook_for_test(
+    alarm_state: Arc<crate::engine::alarm::AlarmRuntimeState>,
+    webhook_runtime: Arc<crate::north::webhook::WebhookRuntime>,
+) -> Arc<GatewayRuntime> {
+    gateway_runtime_with_fake_bus_inner(true, Some(alarm_state), Some(webhook_runtime))
 }
 
 fn gateway_runtime_with_fake_bus_inner(
     write_ok: bool,
     alarm_state: Option<Arc<crate::engine::alarm::AlarmRuntimeState>>,
+    webhook_runtime: Option<Arc<crate::north::webhook::WebhookRuntime>>,
 ) -> Arc<GatewayRuntime> {
     use crate::config::NtpConfig;
     use crate::engine::model::DataPoint;
@@ -179,6 +188,6 @@ fn gateway_runtime_with_fake_bus_inner(
         disk_status: Arc::new(DiskStatus::new()),
         virtual_points: VirtualPointEngine::empty(),
         alarm_state,
-        webhook_alarm_publisher: None,
+        webhook_runtime,
     }))
 }

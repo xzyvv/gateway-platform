@@ -80,8 +80,8 @@ pub(crate) struct NorthProcessing {
     pub(crate) cert_manager: gateway_core::crypto::cert::CertManager,
     pub(crate) cert_pair: Option<gateway_core::crypto::cert::CertPair>,
     pub(crate) mqtt: Option<Arc<gateway_core::north::mqtt::MqttClient>>,
-    /// Webhook 客户端句柄（同时作为报警回调通道的发布端，热重载保留）
-    pub(crate) webhook: Option<Arc<gateway_core::north::webhook::WebhookClient>>,
+    /// Webhook 运行通道管理器（当前客户端 / run 句柄 / connector 注册，支持热重载）
+    pub(crate) webhook_runtime: Option<Arc<gateway_core::north::webhook::WebhookRuntime>>,
     pub(crate) pipeline: Arc<gateway_core::pipeline::ProcessingPipeline>,
     /// 虚拟点位引擎（与 pipeline 共享同一实例；GatewayRuntime 持有用于热重载 swap 与 API 查询）
     pub(crate) virtual_points: Arc<gateway_core::pipeline::VirtualPointEngine>,
@@ -173,7 +173,11 @@ pub async fn run_with_config_path(config_path: &str) -> Result<()> {
     if let Some(m) = north.mqtt.clone() {
         alarm_publishers.push(m as std::sync::Arc<dyn gateway_core::engine::ports::AlarmPublisher>);
     }
-    if let Some(w) = north.webhook.clone() {
+    if let Some(w) = north
+        .webhook_runtime
+        .as_ref()
+        .and_then(|rt| rt.current_client())
+    {
         alarm_publishers.push(w as std::sync::Arc<dyn gateway_core::engine::ports::AlarmPublisher>);
     }
     let alarm_publisher =
@@ -294,7 +298,9 @@ pub async fn run_with_config_path(config_path: &str) -> Result<()> {
         // r66-SD1：NorthDispatcher run 循环 JoinHandle，
         // graceful_shutdown 在 north_dispatcher.shutdown_token() 后 await。
         north_dispatcher_run,
-        // P3：北向 run 循环通道表（webhook / 报警）。
+        // N14：Webhook 运行通道（支持热重载，停机时取当前客户端/run 收尾）。
+        webhook_runtime: north.webhook_runtime.clone(),
+        // P3：北向 run 循环通道表（报警）。
         north_channels,
         // r74-SD1：Web 停机信号 + run 句柄——停机序最前触发优雅停机。
         web_shutdown,

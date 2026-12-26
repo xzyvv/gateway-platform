@@ -11,6 +11,7 @@
 mod alarm_publisher;
 mod client;
 mod retry;
+mod runtime;
 
 #[cfg(test)]
 #[path = "retry_tests.rs"]
@@ -22,6 +23,7 @@ mod tests;
 #[cfg(test)]
 use client::next_processed_max_id;
 pub use client::WebhookClient;
+pub use runtime::WebhookRuntime;
 
 #[cfg(test)]
 use crate::north::mqtt::outbox::OutgoingMsg;

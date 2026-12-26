@@ -11,7 +11,9 @@ use crate::north::mqtt::MqttClient;
 use crate::south::bus::BusManager;
 use crate::south::protocol::Collector;
 
-use super::reload_plan::{BusReloadPlan, ConfigApplyError, PreparedMqtt, ReloadPlan, SerialReopen};
+use super::reload_plan::{
+    BusReloadPlan, ConfigApplyError, PreparedMqtt, PreparedWebhook, ReloadPlan, SerialReopen,
+};
 use super::{should_force_rebuild, GatewayRuntime};
 
 impl GatewayRuntime {
@@ -105,6 +107,7 @@ impl GatewayRuntime {
         let mut notes = Vec::new();
         let buses_changed = old.buses != new.buses;
         let mqtt_changed = old.mqtt != new.mqtt;
+        let webhook_changed = old.webhook != new.webhook;
         let ntp_changed = old.ntp != new.ntp;
         let points_changed = old.points != new.points;
         let devices_changed = old.devices != new.devices;
@@ -116,6 +119,16 @@ impl GatewayRuntime {
                 new,
                 &expanded_points,
             ))
+        } else {
+            None
+        };
+        // Webhook 报文元数据：配置变化（重建客户端）或点位/设备变化（刷新现有客户端）都需要。
+        let webhook_payload_meta = if (webhook_changed || points_changed || devices_changed)
+            && new.webhook.as_ref().is_some_and(|w| w.enabled)
+        {
+            new.webhook.as_ref().map(|wh| {
+                crate::north::payload::PayloadMeta::from_webhook_config(new, wh, &expanded_points)
+            })
         } else {
             None
         };
@@ -161,6 +174,34 @@ impl GatewayRuntime {
             (None, None, None)
         };
 
+        // 2b. Webhook：启用/修改时预建客户端（打开 outbox，不注册 connector、不启动 run），
+        // 停用/删除时只标记 disable；commit 阶段完成新旧切换。
+        let webhook = if webhook_changed {
+            match new.webhook.as_ref().filter(|w| w.enabled) {
+                Some(wh_cfg) => {
+                    let runtime = self.webhook_runtime.as_ref().ok_or_else(|| {
+                        GatewayError::Config("webhook runtime not initialized".to_string())
+                    })?;
+                    let meta = webhook_payload_meta.clone().unwrap_or_default();
+                    let client = runtime.prepare_client(wh_cfg, self.metrics.clone(), meta)?;
+                    notes.push("webhook reloaded online".to_string());
+                    Some(PreparedWebhook {
+                        client: Some(client),
+                        disable: false,
+                    })
+                }
+                None => {
+                    notes.push("webhook disabled by config".to_string());
+                    Some(PreparedWebhook {
+                        client: None,
+                        disable: true,
+                    })
+                }
+            }
+        } else {
+            None
+        };
+
         // 3. NTP / 虚拟点位：纯规则替换，准备阶段只取快照。
         let ntp = if ntp_changed {
             notes.push("ntp config updated online".to_string());
@@ -192,6 +233,8 @@ impl GatewayRuntime {
             buses,
             points,
             mqtt,
+            webhook,
+            webhook_payload_meta,
             alarm_topic,
             custom_alarm_topic,
             ntp,
@@ -212,6 +255,8 @@ impl GatewayRuntime {
             buses,
             points,
             mqtt,
+            webhook,
+            webhook_payload_meta,
             alarm_topic,
             custom_alarm_topic,
             ntp,
@@ -235,48 +280,59 @@ impl GatewayRuntime {
             }
             self.scheduler.commit_points_reload(points_plan).await;
         }
+        let mut alarm_publisher_dirty = false;
         if let Some(mut prepared) = mqtt {
+            alarm_publisher_dirty = true;
             if prepared.disable {
                 tracing::info!("mqtt disabled by config");
                 let old = self.mqtt.lock().take();
                 if let Some(old) = old {
                     old.stop().await;
                 }
-                if let Some(state) = &self.alarm_state {
-                    // MQTT 停用后仍保留 Webhook 报警通道（若启用）
-                    let publishers = self.webhook_alarm_publisher.clone().into_iter().collect();
-                    state.update_publisher(
-                        crate::north::alarm_fanout::FanoutAlarmPublisher::compose(publishers),
-                        alarm_topic.as_deref(),
-                    );
-                }
             } else if let Some(client) = prepared.client.take() {
                 // 连接已在 prepare 阶段确认：此刻 start 并原子替换，旧客户端异步停。
                 client.start();
-                let publisher: Arc<dyn crate::engine::ports::AlarmPublisher> = client.clone();
                 let old = self.mqtt.lock().replace(client);
                 if let Some(old) = old {
                     old.stop().await;
                     tracing::info!("old mqtt client stopped after new one connected");
                 }
-                if let Some(state) = &self.alarm_state {
-                    // MQTT 重建后与 Webhook 报警发布端重新组合扇出
-                    let mut publishers = vec![publisher];
-                    if let Some(wh) = self.webhook_alarm_publisher.clone() {
-                        publishers.push(wh);
-                    }
-                    state.update_publisher(
-                        crate::north::alarm_fanout::FanoutAlarmPublisher::compose(publishers),
-                        alarm_topic.as_deref(),
-                    );
-                }
                 tracing::info!("mqtt client reloaded (new client verified connected)");
             }
+        }
+        if let Some(prepared_webhook) = webhook {
+            alarm_publisher_dirty = true;
+            if let Some(runtime) = &self.webhook_runtime {
+                if prepared_webhook.disable {
+                    tracing::info!("webhook disabled by config");
+                } else {
+                    tracing::info!("webhook client reloaded online");
+                }
+                runtime.replace(prepared_webhook.client).await;
+            } else if prepared_webhook.disable {
+                tracing::info!("webhook disabled by config (runtime not initialized)");
+            } else {
+                tracing::warn!(
+                    "webhook runtime not initialized; prepared webhook client dropped without applying"
+                );
+            }
+        }
+        if alarm_publisher_dirty {
+            self.refresh_alarm_publisher(alarm_topic.as_deref());
         }
         // 点位/设备/格式变化但 MQTT 客户端未重建（或重建后同批刷新）时，
         // 把最新报文字段开关与名称/单位快照同步到当前客户端。
         if let Some(meta) = payload_meta {
             if let Some(client) = self.mqtt.lock().as_ref() {
+                client.set_payload_meta(meta);
+            }
+        }
+        if let Some(meta) = webhook_payload_meta {
+            if let Some(client) = self
+                .webhook_runtime
+                .as_ref()
+                .and_then(|rt| rt.current_client())
+            {
                 client.set_payload_meta(meta);
             }
         }
@@ -294,6 +350,28 @@ impl GatewayRuntime {
         // guard 在函数结束时释放。
         drop(_lock);
         Ok(notes)
+    }
+
+    /// 按当前实时 MQTT / Webhook 客户端重新组合报警扇出，并同步主题前缀。
+    fn refresh_alarm_publisher(&self, topic: Option<&str>) {
+        let Some(state) = &self.alarm_state else {
+            return;
+        };
+        let mut publishers: Vec<Arc<dyn crate::engine::ports::AlarmPublisher>> = Vec::new();
+        if let Some(mqtt) = self.mqtt.lock().as_ref() {
+            publishers.push(mqtt.clone() as Arc<dyn crate::engine::ports::AlarmPublisher>);
+        }
+        if let Some(webhook) = self
+            .webhook_runtime
+            .as_ref()
+            .and_then(|rt| rt.current_client())
+        {
+            publishers.push(webhook as Arc<dyn crate::engine::ports::AlarmPublisher>);
+        }
+        state.update_publisher(
+            crate::north::alarm_fanout::FanoutAlarmPublisher::compose(publishers),
+            topic,
+        );
     }
 
     /// 构建总线重载计划：TCP 总线直接建好 manager/collector，串口只登记待 commit 交接。
@@ -717,6 +795,95 @@ impl GatewayRuntime {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// N14：Webhook 配置在线热重载——启用、替换、停用全链路；
+    /// 验证 connector 注册、客户端/run 替换、旧客户端停止与报警扇出同步。
+    #[tokio::test]
+    async fn webhook_config_hot_reload_enables_replaces_and_disables() {
+        use crate::config::WebhookConfig;
+        use crate::engine::alarm::AlarmRuntimeState;
+        use crate::north::webhook::WebhookRuntime;
+        use crate::north::{NorthDispatcher, NorthFeed};
+
+        let (tx, rx) = NorthFeed::channel(8);
+        let dispatcher = NorthDispatcher::new(rx);
+        let dir = tempfile::tempdir().expect("tempdir");
+        let runtime = WebhookRuntime::new(dispatcher.clone(), dir.path().join("outbox.db"));
+        let alarm_state = Arc::new(AlarmRuntimeState::new(Vec::new(), None, "gw/data"));
+        let gateway = crate::runtime::gateway::test_support::gateway_runtime_with_webhook_for_test(
+            alarm_state.clone(),
+            runtime.clone(),
+        );
+
+        let old = GatewayConfig::default();
+        let make = |url: &str, method: &str| GatewayConfig {
+            webhook: Some(WebhookConfig {
+                enabled: true,
+                url: url.to_string(),
+                method: method.to_string(),
+                interval_ms: 20,
+                timeout_secs: 1,
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let first = make("http://127.0.0.1:9/hook-a", "POST");
+        gateway
+            .apply_config_transaction(&old, &first, Vec::new(), Box::new(|| Ok(())))
+            .await
+            .expect("enable webhook");
+        let c1 = runtime.current_client().expect("client after enable");
+        assert!(
+            dispatcher
+                .connector_status()
+                .iter()
+                .any(|c| c.name == "webhook" && c.enabled && c.connected),
+            "启用后 dispatcher 应注册 webhook connector"
+        );
+        assert!(alarm_state.publisher().is_some(), "报警扇出应包含 webhook");
+
+        let second = make("http://127.0.0.1:9/hook-b", "PUT");
+        gateway
+            .apply_config_transaction(&first, &second, Vec::new(), Box::new(|| Ok(())))
+            .await
+            .expect("replace webhook");
+        let c2 = runtime.current_client().expect("client after replace");
+        assert!(!Arc::ptr_eq(&c1, &c2), "应替换为新客户端");
+        assert!(c1.is_stopping_set(), "旧客户端应停止");
+        assert_eq!(
+            dispatcher
+                .connector_status()
+                .iter()
+                .filter(|c| c.name == "webhook")
+                .count(),
+            1,
+            "同名 connector 应原地替换而非重复注册"
+        );
+        assert!(alarm_state.publisher().is_some());
+
+        let mut disabled = second.clone();
+        disabled.webhook = None;
+        gateway
+            .apply_config_transaction(&second, &disabled, Vec::new(), Box::new(|| Ok(())))
+            .await
+            .expect("disable webhook");
+        assert!(runtime.current_client().is_none(), "停用后应无当前客户端");
+        assert!(c2.is_stopping_set(), "停用后旧客户端应停止");
+        assert!(
+            !dispatcher
+                .connector_status()
+                .iter()
+                .any(|c| c.name == "webhook"),
+            "停用后应移除 connector"
+        );
+        assert!(
+            alarm_state.publisher().is_none(),
+            "无 MQTT 时报警扇出应清空"
+        );
+
+        runtime.shutdown().await;
+        drop(tx);
+    }
 
     /// 模板刷新/点位重载后必须同步更新报警引擎共享点位阈值，
     /// 否则告警引擎仍按启动期快照判断阈值。

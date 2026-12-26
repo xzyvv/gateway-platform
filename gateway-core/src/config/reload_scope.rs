@@ -100,16 +100,17 @@ pub fn reload_scope(old: &GatewayConfig, new: &GatewayConfig) -> ReloadScope {
         scope.applied.push("alarm_rules");
     }
     // 北向多目标：落盘并映射到 mqtt / webhook 运行配置；实际在线生效范围仍由
-    // 下方 mqtt（热更）/ webhook（需重启）分节如实反映，这里登记为已应用配置项。
+    // 下方 mqtt / webhook（均已支持热更）分节如实反映，这里登记为已应用配置项。
     if old.north_targets != new.north_targets {
         scope.applied.push("north_targets");
+    }
+    // N14：Webhook 通道由 WebhookRuntime 在线替换客户端与 run 循环，无需重启。
+    if old.webhook != new.webhook {
+        scope.applied.push("webhook");
     }
 
     // ===== 仅落盘，需重启进程 =====
     // 这些分节在 bootstrap 阶段一次性 spawn（见 gatewayd/bootstrap），运行中没有重载路径。
-    if old.webhook != new.webhook {
-        scope.restart_required.push("webhook");
-    }
     if old.telemetry != new.telemetry {
         scope.restart_required.push("telemetry");
     }
@@ -151,16 +152,24 @@ mod tests {
     fn startup_only_sections_reported_as_restart_required() {
         let old = base();
         let mut new = old.clone();
-        new.webhook = Some(WebhookConfig::default());
         new.telemetry = Some(TelemetryConfig::default());
         new.self_heal = Some(SelfHealConfig::default());
 
         let scope = reload_scope(&old, &new);
         assert!(scope.applied.is_empty());
-        assert_eq!(
-            scope.restart_required,
-            vec!["webhook", "telemetry", "self_heal"]
-        );
+        assert_eq!(scope.restart_required, vec!["telemetry", "self_heal"]);
+    }
+
+    /// N14：Webhook 配置变更由运行通道在线热重载，不再归入需重启分节。
+    #[test]
+    fn webhook_change_is_applied_online() {
+        let old = base();
+        let mut new = old.clone();
+        new.webhook = Some(WebhookConfig::default());
+
+        let scope = reload_scope(&old, &new);
+        assert_eq!(scope.applied, vec!["webhook"]);
+        assert!(scope.restart_required.is_empty());
     }
 
     /// 队列行数上限：淘汰线在存储层构造时固定，改配置要重启才完整生效。
@@ -232,7 +241,7 @@ mod tests {
             ("mqtt", "applied"),
             ("ntp", "applied"),
             ("web", "applied/restart"),
-            ("webhook", "restart"),
+            ("webhook", "applied"),
             ("virtual_points", "applied"),
             ("telemetry", "restart"),
             ("self_heal", "restart"),
