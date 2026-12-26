@@ -2001,6 +2001,132 @@ function testNorthBatch5() {
   });
 }
 
+/* ---------- 第九批：目标卡片运行时状态回写 / 状态页 Webhook 生效目标匹配 ---------- */
+async function testNorthBatch9() {
+  const extractFn = (src, name) => {
+    let start = src.indexOf('function ' + name + '(');
+    assert.ok(start >= 0, `未找到函数 ${name}`);
+    if(/async\s+$/.test(src.slice(Math.max(0, start - 8), start))) start -= 'async '.length;
+    let i = src.indexOf('{', start);
+    assert.ok(i > start, `函数 ${name} 缺少函数体`);
+    let depth = 0, quote = null, lineComment = false, blockComment = false;
+    for(; i < src.length; i++){
+      const ch = src[i], next = src[i + 1];
+      if(lineComment){ if(ch === String.fromCharCode(10)) lineComment = false; continue; }
+      if(blockComment){ if(ch === '*' && next === '/'){ blockComment = false; i++; } continue; }
+      if(quote){ if(ch === String.fromCharCode(92)){ i++; continue; } if(ch === quote) quote = null; continue; }
+      if(ch === '/' && next === '/'){ lineComment = true; i++; continue; }
+      if(ch === '/' && next === '*'){ blockComment = true; i++; continue; }
+      if(ch === '"' || ch === "'" || ch === '`'){ quote = ch; continue; }
+      if(ch === '{') depth++;
+      else if(ch === '}'){ depth--; if(depth === 0) return src.slice(start, i + 1); }
+    }
+    assert.fail(`函数 ${name} 结束位置未找到`);
+  };
+
+  check('north-batch9：状态页按协议匹配生效目标兼容大小写（Webhook 不再显示未配置）', () => {
+    const status = read('fw-status.js');
+    const ctx = vm.createContext({
+      fwTargets: [
+        { name: 'mqtt-a', proto: 'MQTT', on: true },
+        { name: 'hook-a', proto: 'Webhook', on: true },
+        { name: 'hook-off', proto: 'Webhook', on: false }
+      ]
+    });
+    vm.runInContext(extractFn(status, 'fwStEffectiveTarget') + '\n;globalThis.eff = fwStEffectiveTarget;', ctx);
+    assert.equal(ctx.eff('MQTT').name, 'mqtt-a');
+    assert.equal(ctx.eff('Webhook').name, 'hook-a');
+    assert.equal(ctx.eff('webhook').name, 'hook-a');
+    assert.equal(ctx.eff('WEBHOOK').name, 'hook-a');
+    assert.equal(ctx.eff('unknown'), null);
+  });
+
+  check('north-batch9：北向目标卡片按 /api/north/status 回写连接状态并更新 DOM', () => {
+    const fw = read('forward.js');
+    const makeCard = (i) => {
+      const dot = { className: 'dot warn' };
+      const st = { textContent: '待连接' };
+      return {
+        dataset: { i: String(i) }, dot, st,
+        querySelector(sel){
+          if(sel === '.tg-foot .dot') return dot;
+          if(sel === '.tg-state') return st;
+          return null;
+        }
+      };
+    };
+    const cards = [makeCard(0), makeCard(1), makeCard(2)];
+    const ctx = vm.createContext({
+      GwApi: { mode: 'live' },
+      $$: () => cards,
+      fwTargets: [
+        { name: 'mqtt-a', proto: 'MQTT', on: true, state: '待连接' },
+        { name: 'hook-a', proto: 'Webhook', on: true, state: '待连接' },
+        { name: 'mqtt-off', proto: 'MQTT', on: false, state: '未启用' }
+      ]
+    });
+    vm.runInContext(
+      extractFn(fw, 'fwTargetStateView') + '\n' +
+      extractFn(fw, 'fwRuntimeChannelFor') + '\n' +
+      extractFn(fw, 'fwPaintTargetStates') + '\n' +
+      extractFn(fw, 'fwApplyRuntimeTargetStates') + '\n;globalThis.apply = fwApplyRuntimeTargetStates; globalThis.view = fwTargetStateView;',
+      ctx
+    );
+    const data = { channels: [
+      { name: 'mqtt', type: 'mqtt', enabled: true, connected: true },
+      { name: 'webhook', type: 'http', enabled: true, connected: true }
+    ] };
+    assert.equal(ctx.apply(data), true);
+    assert.equal(ctx.fwTargets[0].state, '已连接');
+    assert.equal(ctx.fwTargets[1].state, '已连接');
+    assert.equal(ctx.fwTargets[2].state, '未启用');
+    assert.equal(cards[0].dot.className, 'dot ok');
+    assert.equal(cards[0].st.textContent, '已连接');
+    assert.equal(cards[1].dot.className, 'dot ok');
+    assert.equal(cards[1].st.textContent, '已连接');
+    assert.equal(ctx.apply(data), false, '状态未变化时不应重复重绘');
+    data.channels[0].connected = false;
+    assert.equal(ctx.apply(data), true);
+    assert.equal(ctx.fwTargets[0].state, '待连接');
+    assert.equal(cards[0].dot.className, 'dot warn');
+    assert.equal(cards[0].st.textContent, '待连接');
+    assert.equal(ctx.fwTargets[1].state, '已连接');
+    ctx.GwApi.mode = 'mock';
+    ctx.fwTargets[1].state = '已连接';
+    assert.equal(ctx.apply({ channels: [] }), false, '离线模式不应覆盖演示状态');
+    assert.equal(ctx.fwTargets[1].state, '已连接');
+  });
+
+  await checkAsync('north-batch9：配置页目标状态同步调用 /api/north/status 并应用返回数据', async () => {
+    const status = read('fw-status.js');
+    const applied = [];
+    const ctx = vm.createContext({
+      curPage: 'forward',
+      GwApi: { mode: 'live', getNorthStatus: async () => ({ channels: [{ name: 'mqtt', type: 'mqtt', enabled: true, connected: true }] }) },
+      fwApplyRuntimeTargetStates: (d) => { applied.push(d); return true; },
+      fwStTargetLoading: false,
+      fwStTargetReqSeq: 0,
+      fwStTargetQueued: false,
+      fwStIsLive: () => true,
+      fwStTargetActive: () => true,
+      document: { visibilityState: 'visible' }
+    });
+    vm.runInContext(extractFn(status, 'fwStSyncTargets') + '\n;globalThis.sync = fwStSyncTargets;', ctx);
+    await ctx.sync();
+    assert.equal(applied.length, 1, '未请求 /api/north/status 或未应用状态');
+    assert.equal(applied[0].channels[0].connected, true);
+  });
+
+  check('north-batch9：配置页渲染与状态页刷新均接入目标状态回写', () => {
+    const fw = read('forward.js');
+    const status = read('fw-status.js');
+    assert.ok(fw.includes('<span class="tg-state">'), '目标卡片缺少状态文本节点');
+    assert.ok(status.includes('fwApplyRuntimeTargetStates(fwStLastData)'), '状态页刷新未回写目标卡片');
+    assert.ok(status.includes('fwStSyncTargets();') && status.includes('fwStStartTargetTimer();'), '配置页渲染未启动目标状态同步');
+    assert.ok(status.includes('fwStTargetActive()'), '缺少配置页目标状态刷新条件');
+  });
+}
+
 /* ---------- 第四批：MQTT 5.0 会话过期时间 / QoS 确认超时 / Webhook Authorization 重叠 ---------- */
 function testNorthBatch4() {
   const readHtml = () => fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');
@@ -2035,6 +2161,7 @@ await testDebtFixes();
 await testNorthBatch3();
 await testNorthBatch4();
 await testNorthBatch5();
+await testNorthBatch9();
 await testDebtFixesRound2();
 await testDebtFixesRound3();
 await testDebtFixesRound4();

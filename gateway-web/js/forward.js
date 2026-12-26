@@ -1426,14 +1426,67 @@ function fwLiveSyncPresets(){
     /* 不再 pull() 覆盖本地未保存修改：保留当前预设内容，用户可修正后重试 */
   }).then(finish);
 }
+/* 目标卡片状态展示口径：启用与连接是两件事；停用显示「未启用」，启用后未连上显示「待连接」 */
+function fwTargetStateView(t){
+  const st = !t.on ? '未启用' : (t.state && t.state !== '未启用' ? t.state : '待连接');
+  const stCls = st === '已连接' ? 'ok' : (st === '待连接' ? 'warn' : '');
+  return {st: st, stCls: stCls};
+}
+function fwRuntimeChannelFor(channels, proto){
+  const key = String(proto || '').trim().toLowerCase();
+  return (channels || []).find(c => {
+    if(!c) return false;
+    const type = String(c.type || '').trim().toLowerCase();
+    const name = String(c.name || '').trim().toLowerCase();
+    if(key === 'mqtt') return type === 'mqtt' || name === 'mqtt';
+    if(key === 'webhook') return type === 'http' || name === 'webhook';
+    return false;
+  }) || null;
+}
+function fwPaintTargetStates(){
+  $$('#fwTgts .fp-tgt').forEach(el => {
+    const t = fwTargets[+el.dataset.i];
+    if(!t) return;
+    const view = fwTargetStateView(t);
+    const dot = el.querySelector('.tg-foot .dot');
+    if(dot) dot.className = 'dot' + (view.stCls ? ' ' + view.stCls : '');
+    const stEl = el.querySelector('.tg-state');
+    if(stEl) stEl.textContent = view.st;
+  });
+}
+/* 把 GET /api/north/status 的通道连接状态回写到目标卡片。
+   运行时只映射首条启用的同协议目标；未拿到通道状态时保持「待连接」，不冒充已连接。 */
+function fwApplyRuntimeTargetStates(data){
+  if(typeof fwTargets === 'undefined' || !Array.isArray(fwTargets)) return false;
+  if(typeof GwApi === 'undefined' || GwApi.mode !== 'live') return false;
+  const channels = Array.isArray(data && data.channels) ? data.channels : [];
+  const used = {};
+  let changed = false;
+  fwTargets.forEach(t => {
+    if(!t) return;
+    const proto = String(t.proto || '').trim().toLowerCase();
+    let next;
+    if(!t.on){
+      next = '未启用';
+    }else if(!used[proto]){
+      used[proto] = true;
+      const ch = fwRuntimeChannelFor(channels, proto);
+      next = (ch && ch.enabled === true && ch.connected === true) ? '已连接' : '待连接';
+    }else{
+      next = '待连接';
+    }
+    if(t.state !== next){ t.state = next; changed = true; }
+  });
+  if(changed) fwPaintTargetStates();
+  return changed;
+}
 function renderForward(){
   fwLiveSyncTargets();
   const keepFocus = captureFwFocus();
   $('#fwHint').textContent = fwTargets.length + ' 个目标 · ' + fwTargets.filter(t => t.on).length + ' 启用';
   $('#fwTgts').innerHTML = fwTargets.map((t, i) => {
-    /* 启用与连接是两件事：停用显示「未启用」；启用但运行时还没连上显示「待连接」 */
-    const st = !t.on ? '未启用' : (t.state && t.state !== '未启用' ? t.state : '待连接');
-    const stCls = st === '已连接' ? 'ok' : (st === '待连接' ? 'warn' : '');
+    const view = fwTargetStateView(t);
+    const st = view.st, stCls = view.stCls;
     const addrText = (t.host ? t.host + ':' + t.port : '未配置地址') + ' · ' + fwSummary(t);
     return `
     <div class="fp-tgt ${i === fwCur ? 'sel' : ''}" data-i="${i}" tabindex="0" role="button" aria-pressed="${i === fwCur}">
@@ -1448,7 +1501,7 @@ function renderForward(){
       <div class="tg-addr" title="${escHtml(addrText)}">${escHtml(addrText)}</div>
       <div class="tg-foot" title="连接状态（由网关运行时上报）">
         <span class="tag tg-proto">${escHtml(t.proto)}</span>
-        <span class="dot ${stCls}"></span>${escHtml(st)}
+        <span class="dot ${stCls}"></span><span class="tg-state">${escHtml(st)}</span>
         <span>·</span><span>${(t.rules || []).length} 条规则</span>
       </div>
     </div>`;

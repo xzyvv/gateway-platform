@@ -8,6 +8,11 @@ let fwStReqSeq = 0;
 let fwStLoading = false;
 let fwStLastData = null;
 let fwStLastAt = 0;
+/* 配置页目标卡片也要回写运行时连接状态：与状态页共用同一份 /api/north/status */
+let fwStTargetTimer = 0;
+let fwStTargetReqSeq = 0;
+let fwStTargetLoading = false;
+let fwStTargetQueued = false;
 
 function fwStIsLive(){
   return typeof GwApi !== 'undefined' && GwApi.mode === 'live';
@@ -52,8 +57,9 @@ function fwStSetBusy(on){
 }
 /* 运行时只映射首条启用的同协议目标；这里仅用模型给通道补上可读的目标名称与生效提示 */
 function fwStEffectiveTarget(proto){
+  const want = String(proto || '').trim().toLowerCase();
   const list = (typeof fwTargets !== 'undefined' && Array.isArray(fwTargets)) ? fwTargets : [];
-  return list.find(t => t && t.on && String(t.proto || '').toUpperCase() === proto) || null;
+  return list.find(t => t && t.on && String(t.proto || '').trim().toLowerCase() === want) || null;
 }
 function fwStRenderMock(){
   const body = document.getElementById('fwStBody');
@@ -225,6 +231,7 @@ async function fwStLoad(){
     if(seq !== fwStReqSeq) return;
     fwStLastData = data || {};
     fwStLastAt = Date.now();
+    if(typeof fwApplyRuntimeTargetStates === 'function') fwApplyRuntimeTargetStates(fwStLastData);
     fwStRender(fwStLastData, '');
     fwStSetUpdated('更新于 ' + fwStTime(fwStLastAt) + ' · 每 5 秒自动刷新', false);
   }catch(e){
@@ -248,14 +255,60 @@ function fwStStartTimer(){
     if(fwStPageActive() && document.visibilityState === 'visible') fwStLoad();
   }, FW_ST_REFRESH_MS);
 }
+function fwStTargetActive(){
+  return typeof curPage !== 'undefined' && curPage === 'forward' && !fwStPaneOn();
+}
+function fwStStopTargetTimer(){
+  if(fwStTargetTimer){ clearInterval(fwStTargetTimer); fwStTargetTimer = 0; }
+}
+function fwStStopTargetSync(){
+  fwStStopTargetTimer();
+  fwStTargetReqSeq++;
+  fwStTargetLoading = false;
+  fwStTargetQueued = false;
+}
+function fwStStartTargetTimer(){
+  fwStStopTargetTimer();
+  fwStTargetTimer = setInterval(() => {
+    if(fwStTargetActive() && document.visibilityState === 'visible') fwStSyncTargets();
+  }, FW_ST_REFRESH_MS);
+}
+async function fwStSyncTargets(){
+  if(!fwStIsLive() || typeof fwApplyRuntimeTargetStates !== 'function') return;
+  if(fwStTargetLoading){ fwStTargetQueued = true; return; }
+  fwStTargetLoading = true;
+  const seq = ++fwStTargetReqSeq;
+  try{
+    const data = await GwApi.getNorthStatus();
+    if(seq !== fwStTargetReqSeq) return;
+    fwApplyRuntimeTargetStates(data);
+  }catch(e){
+    /* 状态读取失败保留上次状态，不打断配置页 */
+  }finally{
+    if(seq === fwStTargetReqSeq){
+      fwStTargetLoading = false;
+      if(fwStTargetQueued){
+        fwStTargetQueued = false;
+        if(fwStTargetActive() && document.visibilityState === 'visible') fwStSyncTargets();
+      }
+    }
+  }
+}
 function fwStatusTabChange(name){
   if(name !== 'status'){
     fwStStopTimer();
     fwStReqSeq++;
     fwStLoading = false;
     fwStSetBusy(false);
+    if(fwStIsLive()){
+      fwStStartTargetTimer();
+      fwStSyncTargets();
+    }else{
+      fwStStopTargetSync();
+    }
     return;
   }
+  fwStStopTargetSync();
   if(!fwStIsLive()){ fwStRenderMock(); return; }
   if(fwStLastData){
     fwStRender(fwStLastData, '');
@@ -269,16 +322,27 @@ function fwStatusTabChange(name){
 }
 function fwStatusStop(){
   fwStStopTimer();
+  fwStStopTargetSync();
   fwStReqSeq++;
   fwStLoading = false;
   fwStSetBusy(false);
 }
 function fwStatusOnForwardRender(){
-  if(!fwStPaneOn()) return;
-  if(!fwStIsLive()){ fwStRenderMock(); return; }
-  /* 目标切换 / 配置拉取后刷新一次，让生效目标名称与运行数据保持同步 */
-  fwStStartTimer();
-  fwStLoad();
+  if(!fwStIsLive()){
+    if(fwStPaneOn()) fwStRenderMock();
+    return;
+  }
+  if(fwStPaneOn()){
+    fwStStopTargetSync();
+    /* 目标切换 / 配置拉取后刷新一次，让生效目标名称与运行数据保持同步 */
+    fwStStartTimer();
+    fwStLoad();
+    return;
+  }
+  /* 配置 / 规则页签：目标卡片状态由 /api/north/status 回写并每 5 秒刷新 */
+  fwStStopTimer();
+  fwStStartTargetTimer();
+  fwStSyncTargets();
 }
 (function bindFwStatus(){
   const btn = document.getElementById('fwStRefresh');
@@ -288,6 +352,8 @@ function fwStatusOnForwardRender(){
     if(e.target && e.target.closest && e.target.closest('[data-fwst-retry]') && fwStIsLive()) fwStLoad();
   });
   document.addEventListener('visibilitychange', () => {
-    if(document.visibilityState === 'visible' && fwStPageActive() && fwStIsLive()) fwStLoad();
+    if(document.visibilityState !== 'visible' || !fwStIsLive()) return;
+    if(fwStPageActive()) fwStLoad();
+    else if(fwStTargetActive()) fwStSyncTargets();
   });
 })();
