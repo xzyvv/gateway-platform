@@ -11,6 +11,18 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
     let mqtt_target = targets.iter().find(|t| t.on && t.proto == "MQTT");
     let webhook_target = targets.iter().find(|t| t.on && t.proto == "Webhook");
 
+    // ===== 上报策略（北向「目标与参数」唯一配置入口）=====
+    // 生效目标优先级与运行时一致：第一条启用 MQTT 优先，其次第一条启用 Webhook。
+    // 目标上配置了策略时写入全局默认策略，并清空点位/模板级覆盖，确保策略口径唯一。
+    if let Some(policy_target) = mqtt_target.or(webhook_target) {
+        if let Ok(Some(policy)) = send_report_policy(policy_target) {
+            cfg.reporting.default_policy = policy;
+            for pt in &mut cfg.points {
+                pt.report_policy = None;
+            }
+        }
+    }
+
     // ===== MQTT =====
     match mqtt_target {
         Some(t) => {
@@ -34,8 +46,15 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
             extra.retain(|x| seen_extra.insert(x.clone()));
             extra.truncate(crate::config::MAX_MQTT_EXTRA_TOPICS);
             cfg.mqtt.extra_topics = extra;
-            // 后端仅支持 QoS1（validate_qos 强制 1），与目标页 QoS 选择保持兼容
-            cfg.mqtt.qos = 1;
+            // QoS：目标页可选 0 / 1 / 2（字符串或数字），缺省与非法值按 1 兜底
+            // （校验侧会拦截 0/1/2 之外的取值）。
+            cfg.mqtt.qos = match t.opts.get("MQTT").and_then(|o| o.get("qos")) {
+                Some(Value::String(s)) => s.trim().parse::<u8>().ok(),
+                Some(Value::Number(n)) => n.as_u64().and_then(|v| u8::try_from(v).ok()),
+                _ => None,
+            }
+            .filter(|v| *v <= 2)
+            .unwrap_or(1);
             // keep 兼容字符串与数字两种 JSON 形态（校验侧两者都接受，映射不能只读字符串）。
             let keep_alive = match t.opts.get("MQTT").and_then(|o| o.get("keep")) {
                 Some(Value::String(s)) => s.trim().parse::<u64>().ok(),

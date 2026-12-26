@@ -1,6 +1,6 @@
 //! MQTT 客户端（§6）
 //!
-//! - rumqttc MQTT 5.0 客户端，QoS1（至少一次送达）
+//! - rumqttc MQTT 5.0 客户端，上行 QoS 可配（0 最多一次 / 1 至少一次 / 2 恰好一次）
 //! - 每 publish_interval 秒批量上传（JSON 数组）
 //! - 断线指数退避自动重连：1s → 2s → 5s → 10s → 30s
 //! - 重连期间数据继续入 SQLite 队列，恢复后按 ID 顺序补传

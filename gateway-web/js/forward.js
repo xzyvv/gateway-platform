@@ -1,8 +1,17 @@
 /* 北向发送参数：目标级、MQTT / Webhook 通用，与「协议参数」分开存。
    每个目标独立一份，切换目标 / 协议、导入导出都不能丢。 */
-/* 目标级发送参数：只保留传输/报文参数与批量上送周期。
-   上报策略（周期全量/快照/窗口聚合/变化立即/周期合并、死区、心跳）已下沉到点位级 ReportPolicy。 */
-const FW_SEND_DEFAULT = {timeout:'5000', retry:'3', retryGap:'500', maxPts:'100', maxBytes:'65536', ptCycle:'5'};
+/* 目标级发送参数：传输/报文参数、批量上送周期与数据点上报策略（唯一配置入口）。
+   上报策略映射后端 reporting.default_policy，批量周期映射 mqtt.publish_interval。 */
+const FW_SEND_DEFAULT = {timeout:'5000', retry:'3', retryGap:'500', maxPts:'100', maxBytes:'65536', ptCycle:'5',
+  reportStrategy:'full_detail', reportWindow:'60', reportFunc:'last', deadband:'0', heartbeat:'0'};
+/* 上报策略选中后的一行说明（选项本身只留短标签，解释放在这里） */
+const FW_STRATEGY_DESC = {
+  full_detail: '每个样本都上行，不做去重与合并。',
+  latest_snapshot: '每个上报周期每点只发最新一条；周期内没有新样本就不发。',
+  window_aggregate: '按聚合窗口与聚合函数产出一条，窗口闭合后随上报周期投递。',
+  immediate: '数值变化超过死区立即上行，不等上报周期；无变化不发。',
+  coalesced: '上报周期内收集变化点位，周期到点只发每个变化点最新值；无变化不发。'
+};
 const FW_SEND_FIELDS = [
   {id:'fwSendTimeout',  key:'timeout',  label:'发送超时'},
   {id:'fwSendRetry',    key:'retry',    label:'重试次数'},
@@ -19,24 +28,34 @@ function normFwSend(v){
     const s = String((v && v[key]) ?? '').trim();
     return /^\d+$/.test(s) && Number(s) >= min && Number(s) <= max ? s : FW_SEND_DEFAULT[key];
   };
-  /* 测点上送节拍：老配置没有 ptCycle 时补默认值；旧字段 reportMode/ptChange/ptTrig/
+  /* 测点上送节拍与策略：老配置缺字段时补默认值；旧字段 reportMode/ptChange/ptTrig/
      ptDead/ptFallback 已下线，仅清理不激活。 */
   const ptCycle = String((v && v.ptCycle) ?? '').trim();
+  const strategies = ['full_detail','latest_snapshot','window_aggregate','immediate','coalesced'];
+  const rs = String((v && v.reportStrategy) ?? '').trim();
+  const win = String((v && v.reportWindow) ?? '').trim();
+  const funcs = ['last','avg','max','min','sum'];
+  const fn = String((v && v.reportFunc) ?? '').trim();
+  const dead = String((v && v.deadband) ?? '').trim();
+  const hb = String((v && v.heartbeat) ?? '').trim();
   return {
     timeout:ok('timeout',false), retry:ok('retry',true), retryGap:ok('retryGap',true),
     maxPts:bounded('maxPts',1,1000), maxBytes:bounded('maxBytes',256,1048576),
-    ptCycle: /^\d+$/.test(ptCycle) && Number(ptCycle) > 0 ? ptCycle : FW_SEND_DEFAULT.ptCycle
+    ptCycle: /^\d+$/.test(ptCycle) && Number(ptCycle) > 0 ? ptCycle : FW_SEND_DEFAULT.ptCycle,
+    reportStrategy: strategies.indexOf(rs) >= 0 ? rs : FW_SEND_DEFAULT.reportStrategy,
+    reportWindow: /^\d+$/.test(win) && Number(win) >= 1 && Number(win) <= 2592000 ? win : FW_SEND_DEFAULT.reportWindow,
+    reportFunc: funcs.indexOf(fn) >= 0 ? fn : FW_SEND_DEFAULT.reportFunc,
+    deadband: /^\d+(\.\d+)?$/.test(dead) ? dead : FW_SEND_DEFAULT.deadband,
+    heartbeat: /^\d+$/.test(hb) ? hb : FW_SEND_DEFAULT.heartbeat
   };
 }
 function targetSend(t){
   if(!t.send) t.send = normFwSend(null);
   /* 只补齐缺失的字段，不覆盖用户已经保存的值；清理已下线字段 */
-  if(t.send.ptCycle === undefined || t.send.maxPts === undefined || t.send.maxBytes === undefined){
-    const d = normFwSend(t.send);
-    t.send.ptCycle = d.ptCycle;
-    t.send.maxPts = d.maxPts;
-    t.send.maxBytes = d.maxBytes;
-  }
+  const d = normFwSend(t.send);
+  Object.keys(FW_SEND_DEFAULT).forEach(k => {
+    if(t.send[k] === undefined || t.send[k] === null) t.send[k] = d[k];
+  });
   delete t.send.reportMode;
   delete t.send.ptChange; delete t.send.ptTrig; delete t.send.ptDead; delete t.send.ptFallback;
   return t.send;
@@ -51,7 +70,7 @@ const FW_PROTO_GROUPS = {
             'fwMqttResume','fwMqttResumeStore','fwMqttResumeMax','fwMqttResumePolicy','fwMqttResumeRate','fwMqttResumeTopic'],
     keys:  ['clientId','topic','alarmTopic','qos','mqttVer','cleanSession','tls','auth','user','pass','caCert','clientCert','clientKey','keep','reconnect','will','willPayload',
             'resume','resumeStore','resumeMax','resumePolicy','resumeRate','resumeTopic'],
-    hint:'MQTT：按主题发布采集数据，发布主题形如 /gateway/<工程>/<数据集>；报警主题选填，留空则发到 /gateway/{gwId}/alarm，与数据主题分开订阅；传输加密可选 TLS 单向 / 双向，双向时需客户端证书与私钥（证书路径指网关设备上的本地文件路径）；QoS 决定送达语义，心跳周期决定保活间隔，Clean Session 决定重连是否复用会话；断点续传决定断线期间的数据是否缓存、恢复后如何补传。'
+    hint:'MQTT：按主题发布采集数据，数据主题形如 /gateway/<工程>/<数据集>；报警主题选填，留空则发到 /gateway/{gwId}/alarm，与数据主题分开订阅；传输加密可选 TLS 单向 / 双向，双向时需客户端证书与私钥（证书路径指网关设备上的本地文件路径）；QoS 决定送达语义（0 最多一次 / 1 至少一次 / 2 恰好一次），保活周期决定心跳间隔，清理会话决定重连是否复用会话；断点续传决定断线期间的数据是否缓存、恢复后如何补传。'
   },
   'Webhook': {
     fields:['fwHookPath','fwHookAlarmPath','fwHookMethod','fwHookCt','fwHookAuth','fwHookToken','fwHookHeader',
@@ -260,7 +279,7 @@ function targetOpts(t, proto){
 /* 卡片上显示的协议关键信息：每种协议显示自己的关键字段 */
 function fwSummary(t){
   const p = t.proto, o = (t.opts && t.opts[p]) || FW_PROTO_DEFAULTS[p] || {};
-  if(p === 'MQTT')    return o.topic || '未设置发布主题';
+  if(p === 'MQTT')    return o.topic || '未设置数据主题';
   return (o.method ? o.method + ' ' : '') + (o.path || '未设置路径');
 }
 /* 上送规则用 dev（设备 key，如 sim / meter）+ pt（测点名）引用工作台对象，
@@ -507,22 +526,34 @@ let fwConnSeq = 0;
 function readFwSend(){
   const out = {};
   FW_SEND_FIELDS.forEach(f => { out[f.key] = $('#' + f.id).value.trim(); });
-  /* 目标级只保留批量上送周期（映射 mqtt.publish_interval）；上报策略在点位配置里按点位设置 */
+  /* 目标级统一配置批量上送周期与数据点上报策略（映射 mqtt.publish_interval / reporting.default_policy） */
   out.ptCycle = ($('#fwPtCycle').value || '').trim();
+  out.reportStrategy = ($('#fwReportStrategy') || {}).value || 'full_detail';
+  out.reportWindow = (($('#fwReportWindow') || {}).value || '').trim();
+  out.reportFunc = ($('#fwReportFunc') || {}).value || 'last';
+  out.deadband = (($('#fwDeadband') || {}).value || '0').trim();
+  out.heartbeat = (($('#fwHeartbeat') || {}).value || '0').trim();
   return out;
 }
 /* 变化上报联动：死区与无变化保底周期只在「变化上报 = 是」时需要；选「否」时禁用并说明原因，
    同时提示当前保底设置对「长时间静默可能被平台判离线」的影响 */
 function syncFwDead(){
-  /* 旧目标级变化/死区/保底控件已移除；这里只维护批量周期提示与作用域说明 */
+  /* 上报策略统一在目标与参数配置：窗口/函数仅 window_aggregate 可见，并刷新说明 */
+  const strategy = ($('#fwReportStrategy') || {}).value || 'full_detail';
+  const isWin = strategy === 'window_aggregate';
+  ['fldFwReportWindow', 'fldFwReportFunc'].forEach(id => {
+    const el = $('#' + id);
+    if(el) el.style.display = isWin ? '' : 'none';
+  });
   const cycle = ($('#fwPtCycle') || {}).value || '5';
   const cycHint = $('#fwPtCycleLabelHint');
-  if(cycHint) cycHint.textContent = `周期上报 / 周期合并的统一节拍（当前 ${cycle} s）`;
+  if(cycHint) cycHint.textContent = `周期类策略的出队节拍（当前 ${cycle} s）`;
+  const stHint = $('#fwStrategyHint');
+  if(stHint) stHint.textContent = FW_STRATEGY_DESC[strategy] || FW_STRATEGY_DESC.full_detail;
   const scope = $('#fwScopeHint');
   if(scope){
-    scope.innerHTML = `本组只管<strong>数据点报文</strong>的周期节拍（批量上送周期 = 后端 mqtt.publish_interval，当前 ${escHtml(cycle)} s）。`
-      + '每个数据点具体用<strong>周期全量明细 / 最新快照 / 窗口聚合 / 变化立即 / 变化周期合并</strong>，以及死区与心跳，请在「点位配置」中按点位设置上报策略（或继承系统设置里的全局默认策略）。'
-      + '<strong>报警事件不走这里</strong>——点位报警/系统告警独立事件通道即时报，<strong>报警规则仅本地 Web/API 生效，不上 MQTT</strong>。';
+    scope.innerHTML = '这里统一配置全部数据点的上报策略与上报周期，作用于全部点位；本地历史与实时画面始终保留原始样本。'
+      + '<strong>报警事件不走这里</strong>：点位报警、系统告警走独立事件通道，出现即发；报警规则只在网关本地生效。';
   }
 }
 /* 布尔项统一为开关：隐藏域沿用原下拉的 value 口径，校验 / 脏检查 / 预览逻辑无需改口径；
@@ -568,7 +599,7 @@ function fwResumeCalc(){
   const cycle = Number(($('#fwPtCycle') || {}).value || '');
   /* 变化上报 / 触发方式 / 死区已下沉到点位级 ReportPolicy，不再由目标级估算 */
   const changeOn = false;
-  const trig = '按点位策略';
+  const trig = '按目标上报策略';
   const t = fwTargets[fwCur];
   const rules = t ? (t.rules || []).filter(r => frKindOf(r) === 'point' && r.on !== false) : [];
   const pts = rules.length;
@@ -599,7 +630,7 @@ function updateFwResumeCheck(){
   }
   if(c.prod > 0){
     parts.push(`当前 ${c.pts} 条启用数据点规则 ÷ ${c.cycle} s 周期 ≈ 产生 ${fmtFwRate(c.prod)} 条/秒`
-      + '（按点位上报策略，变化类策略实际通常低于该上限）');
+      + '（按每周期每点一条估算上限；快照 / 变化类策略实际产生量更低）');
   }else{
     parts.push(c.pts === 0 ? '当前目标还没有启用的数据点规则，暂不能估算产生速率' : '批量上送周期无效，暂不能估算产生速率');
   }
@@ -628,6 +659,10 @@ function fillFwSend(t){
   FW_SEND_FIELDS.forEach(f => { const el = $('#' + f.id); if(el) el.value = s[f.key]; });
   const c = $('#fwPtCycle');
   if(c) c.value = s.ptCycle;
+  [['fwReportStrategy','reportStrategy'],['fwReportWindow','reportWindow'],['fwReportFunc','reportFunc'],['fwDeadband','deadband'],['fwHeartbeat','heartbeat']].forEach(([id, key]) => {
+    const el = $('#' + id);
+    if(el) el.value = s[key];
+  });
   syncFwSwitches();
   syncFwDead();
   updateFwSendEst();
@@ -660,6 +695,9 @@ function fwModelForm(t){
   const send = {};
   FW_SEND_FIELDS.forEach(f => { send[f.key] = String(s[f.key] == null ? '' : s[f.key]).trim(); });
   send.ptCycle = String(s.ptCycle == null ? '' : s.ptCycle).trim();
+  ['reportStrategy','reportWindow','reportFunc','deadband','heartbeat'].forEach(k => {
+    send[k] = String(s[k] == null ? '' : s[k]).trim();
+  });
   return {name:String(t.name || '').trim(), host:String(t.host || '').trim(),
     port:String(t.port == null ? '' : t.port).trim(), proto:proto, send:send, vals:vals,
     extraTopics: proto === 'MQTT' ? fwParseExtraTopics(o.extraTopics) : []};
@@ -720,8 +758,23 @@ function fwCheckTarget(t, f, selfIdx){
   if(!/^\d+$/.test(sv('maxBytes')) || Number(sv('maxBytes')) < 256 || Number(sv('maxBytes')) > 1048576)
     return {ok:false, msg:'单报文最大字节数必须是 256 ~ 1048576 之间的整数', field:'fwSendMaxBytes'};
   if(!/^\d+$/.test(sv('ptCycle')) || Number(sv('ptCycle')) < 1 || Number(sv('ptCycle')) > 86400)
-    return {ok:false, msg:'测点上送周期必须是 1 ~ 86400 之间的整数秒', field:'fwPtCycle'};
-  /* 上报模式 / 变化上报 / 触发方式 / 死区 / 保底周期已下线（点位级 ReportPolicy 统一配置） */
+    return {ok:false, msg:'上报周期必须是 1 ~ 86400 之间的整数秒', field:'fwPtCycle'};
+  const rpStrategy = sv('reportStrategy') || 'full_detail';
+  if(['full_detail','latest_snapshot','window_aggregate','immediate','coalesced'].indexOf(rpStrategy) < 0)
+    return {ok:false, msg:'上报策略取值非法', field:'fwReportStrategy'};
+  const rpDead = sv('deadband') === '' ? '0' : sv('deadband');
+  if(!/^\d+(\.\d+)?$/.test(rpDead))
+    return {ok:false, msg:'变化死区必须是非负数值（0 = 任何差异）', field:'fwDeadband'};
+  const rpHb = sv('heartbeat') === '' ? '0' : sv('heartbeat');
+  if(!/^\d+$/.test(rpHb))
+    return {ok:false, msg:'心跳补发周期必须是非负整数秒（0 = 关闭）', field:'fwHeartbeat'};
+  if(rpStrategy === 'window_aggregate'){
+    const rpWin = sv('reportWindow');
+    if(!/^\d+$/.test(rpWin) || Number(rpWin) < 1 || Number(rpWin) > 2592000)
+      return {ok:false, msg:'聚合窗口必须是 1 ~ 2592000 之间的整数秒', field:'fwReportWindow'};
+    if(['last','avg','max','min','sum'].indexOf(sv('reportFunc')) < 0)
+      return {ok:false, msg:'聚合函数取值非法', field:'fwReportFunc'};
+  }
   const proto = FW_PROTO_GROUPS[f.proto] ? f.proto : 'MQTT';
   const g = FW_PROTO_GROUPS[proto];
   const vals = {};
@@ -731,12 +784,12 @@ function fwCheckTarget(t, f, selfIdx){
     return i >= 0 ? g.fields[i] : '';
   };
   if(proto === 'MQTT' && !vals.topic)
-    return {ok:false, msg:'MQTT 的发布主题 (Topic) 不能为空', field:fid('topic')};
+    return {ok:false, msg:'MQTT 的数据主题（Topic）不能为空', field:fid('topic')};
   /* 发布主题不能带控制字符/空格与通配符（发布不支持 # / +），不能以 $ 开头，且只用 ASCII：
      与后端 north_targets 校验及 mqtt.topic 校验同一口径，避免前端通过、保存才失败 */
   if(proto === 'MQTT' && vals.topic){
     const terr = fwMqttTopicErr(vals.topic);
-    if(terr) return {ok:false, msg:'发布主题' + terr, field:fid('topic')};
+    if(terr) return {ok:false, msg:'数据主题' + terr, field:fid('topic')};
   }
   let extraTopics = [];
   if(proto === 'MQTT'){
@@ -757,11 +810,11 @@ function fwCheckTarget(t, f, selfIdx){
   }
   if(proto === 'MQTT' && vals.keep !== ''){
     if(!/^\d+$/.test(vals.keep))
-      return {ok:false, msg:'MQTT 的心跳周期必须是整数秒', field:fid('keep')};
+      return {ok:false, msg:'MQTT 的保活周期必须是整数秒', field:fid('keep')};
     {
       const kv = Number(vals.keep);
       if(kv < 5 || kv > 3600)
-        return {ok:false, msg:'MQTT 的心跳周期必须在 5 ~ 3600 秒之间', field:fid('keep')};
+        return {ok:false, msg:'MQTT 的保活周期必须在 5 ~ 3600 秒之间', field:fid('keep')};
     }
   }
   if(proto === 'MQTT' && (!/^\d+$/.test(vals.reconnect) || Number(vals.reconnect) < 1 || Number(vals.reconnect) > 3600))
@@ -951,6 +1004,11 @@ function fwFormDirty(){
   const sentChanged = FW_SEND_FIELDS.some(f => String($('#' + f.id).value).trim() !== String(s[f.key] == null ? '' : s[f.key]));
   if(sentChanged) return true;
   if($('#fwPtCycle').value.trim() !== String(s.ptCycle == null ? '' : s.ptCycle)) return true;
+  if(['fwReportStrategy','fwReportWindow','fwReportFunc','fwDeadband','fwHeartbeat'].some((id, i) => {
+    const key = ['reportStrategy','reportWindow','reportFunc','deadband','heartbeat'][i];
+    const el = $('#' + id);
+    return el && String(el.value).trim() !== String(s[key] == null ? '' : s[key]);
+  })) return true;
   /* 协议下拉是待保存的视图状态：只切了协议、还没保存也要亮「未保存」 */
   if($('#fwProto').value !== String(t.proto || '')) return true;
   const g = FW_PROTO_GROUPS[fwProtoNow];
@@ -1332,6 +1390,10 @@ function renderForward(){
     fwPortTouched = false;
     FW_SEND_FIELDS.forEach(f => { const el = $('#' + f.id); if(el) el.value = FW_SEND_DEFAULT[f.key]; });
     if($('#fwPtCycle')) $('#fwPtCycle').value = FW_SEND_DEFAULT.ptCycle;
+    [['fwReportStrategy','reportStrategy'],['fwReportWindow','reportWindow'],['fwReportFunc','reportFunc'],['fwDeadband','deadband'],['fwHeartbeat','heartbeat']].forEach(([id, key]) => {
+      const el = $('#' + id);
+      if(el) el.value = FW_SEND_DEFAULT[key];
+    });
     syncFwDead();
     updateFwSendEst();
     $$('.fp-pgroup').forEach(el => el.classList.remove('on'));
@@ -1526,13 +1588,14 @@ function renderRuleRows(){
       if(seen.length === 1) alarmRoute = seen[0];
       else if(seen.length > 1) alarmRoute = '多个通道（' + seen.length + '）';
     }
-    /* 目标级只展示批量上送周期；具体上报策略来自点位级 report_policy（未配置则显示继承全局默认） */
+    /* 上报策略统一在「目标与参数」配置：规则行展示目标当前策略与批量周期 */
     const tgt = fwTargets[fwCur];
-    const batchCycle = (tgt && tgt.send && tgt.send.ptCycle) || String(r.cycle || '').replace(/\s*s$/, '') || '5';
-    const ptPolicy = pt && typeof reportPolicyLabel === 'function' ? reportPolicyLabel(pt) : '按点位策略';
+    const tSend = tgt ? targetSend(tgt) : FW_SEND_DEFAULT;
+    const batchCycle = tSend.ptCycle || '5';
+    const policyLabel = typeof reportStrategyText === 'function' ? reportStrategyText(tSend.reportStrategy) : tSend.reportStrategy;
     const policyCell = isAlarm
       ? '事件触发 · ' + escHtml(frLevelText(frLevelsOf(r))) + ' · ' + (r.clear ? '含恢复' : '只发触发')
-      : '每 ' + escHtml(batchCycle) + ' s 节拍 · ' + escHtml(ptPolicy);
+      : escHtml(policyLabel) + ' · 每 ' + escHtml(batchCycle) + ' s';
     return `<tr>
       <td><span class="tag${isAlarm ? ' w' : ''}">${FR_KINDS[frKindOf(r)]}</span></td>
       <td>${objCell}</td>
@@ -1937,7 +2000,7 @@ function syncFrPolicy(){
   const s = t ? targetSend(t) : FW_SEND_DEFAULT;
   if($('#frCycle')) $('#frCycle').value = s.ptCycle;
   const el = $('#frPolicyText');
-  if(el) el.textContent = `每 ${s.ptCycle} 秒周期节拍 · 具体上报策略（周期全量/快照/窗口聚合/变化立即/周期合并、死区、心跳）按点位上报策略`;
+  if(el) el.textContent = `每 ${s.ptCycle} 秒周期节拍 · 上报策略（周期全量/快照/窗口聚合/变化立即/周期合并、死区、心跳）统一在「目标与参数」配置`;
   const hint = $('#frPolicyHint');
   if(hint) hint.textContent = t ? `只读 · 继承自目标「${t.name}」的批量上送周期` : '只读 · 请先选择上送目标';
 }
@@ -1976,7 +2039,7 @@ function syncFrKind(){
   const sec3 = $('#frSec3');
   if(sec3) sec3.innerHTML = alarm
     ? '<b>③ 发哪些级别</b><span class="hint">只上报勾选级别的报警事件，未勾选的级别不发</span>'
-    : '<b>③ 怎么发</b><span class="hint">批量周期继承目标参数，具体上报策略在「点位配置」按点位设置</span>';
+    : '<b>③ 怎么发</b><span class="hint">上报策略与批量周期统一在「目标与参数」配置</span>';
   syncFrScope();
   updateFrEstimate();
 }
@@ -2459,7 +2522,7 @@ function applyRuleForm(close){
     if(!picked.length){ toast('请至少勾选一个测点'); return false; }
     groups = [{devId: devId, pts: picked}];
   }
-  /* 上送周期仅展示目标批量周期；具体上报策略（周期/变化、死区、心跳）在点位配置按点位设置 */
+  /* 上报策略与批量周期统一在「目标与参数」配置 */
   const cycle = $('#frCycle').value.trim();
   if(!/^\d+$/.test(cycle) || Number(cycle) < 1){ toast('上送周期必填，且必须是正整数秒'); return false; }
   const base = {kind:'point', cycle: cycle + ' s', change:false,
@@ -2525,11 +2588,11 @@ const fwPresetModal = $('#fwPresetModal');
 /* 预设参数预览：把选定预设的连接 / 发送 / 节奏 / 协议参数铺开只读显示，套用前可核对。
    密码与 Token 只显示「已配置」；空值显示「未填」；预览不含上送规则（规则本就按现场另配） */
 const FW_PRESET_KEY_LABELS = {
-  MQTT: {clientId:'客户端 ID', topic:'发布主题', alarmTopic:'报警主题', qos:'QoS', mqttVer:'协议版本',
+  MQTT: {clientId:'客户端 ID', topic:'数据主题', alarmTopic:'报警主题', qos:'QoS', mqttVer:'协议版本',
     cleanSession:'Clean Session', tls:'传输加密', auth:'认证方式', user:'用户名', pass:'密码',
     caCert:'CA 证书', clientCert:'客户端证书', clientKey:'客户端私钥', keep:'心跳周期', reconnect:'重连间隔',
     will:'遗嘱主题', willPayload:'遗嘱内容', resume:'断点续传', resumeStore:'缓存存储', resumeMax:'缓存上限',
-    resumePolicy:'缓存策略', resumeRate:'补传速率', resumeTopic:'补传主题', extraTopics:'附加发布主题'},
+    resumePolicy:'缓存写满时', resumeRate:'补传速率', resumeTopic:'补传主题', extraTopics:'附加发布主题'},
   Webhook: {path:'回调路径', alarmPath:'报警回调路径', method:'请求方法', ct:'Content-Type', auth:'认证方式',
     token:'Token', header:'自定义请求头', tls:'连接加密', caCert:'CA 证书', clientCert:'客户端证书',
     clientKey:'客户端私钥', okCode:'期望状态码', okBody:'响应体判定', okRetry:'非成功重试'}
@@ -2561,7 +2624,9 @@ function fwPresetPreviewHtml(p){
   ];
   const rhythm = [
     cell('批量周期', s.ptCycle ? s.ptCycle + ' s' : ''),
-    cell('上报策略', '按点位上报策略（点位配置）')
+    cell('上报策略', typeof reportStrategyText === 'function' ? reportStrategyText(s.reportStrategy || 'full_detail') : (s.reportStrategy || 'full_detail')),
+    cell('死区', s.deadband || '0'),
+    cell('心跳', s.heartbeat ? s.heartbeat + ' s' : '0（关闭）')
   ];
   const labels = FW_PRESET_KEY_LABELS[proto];
   /* 与后端 NORTH_OPTS_SECRET_POINTERS 同口径：用户名 / 密码 / Token / 自定义请求头都属凭据，
@@ -2949,9 +3014,13 @@ FW_JSON_OPTIONAL.forEach(k => {
 });
 syncFwSwitches();
 /* 批量上送周期变化：刷新提示、补传自检与预览说明（旧变化/触发/上报模式控件已下线） */
-['fwPtCycle'].forEach(id => {
+['fwPtCycle', 'fwReportWindow', 'fwDeadband', 'fwHeartbeat'].forEach(id => {
   const el = $('#' + id); if(!el) return;
   el.addEventListener('input', () => { syncFwDead(); updateFwResumeCheck(); renderFwFmtSoon(); refreshFwDirty(); });
+  el.addEventListener('change', () => { syncFwDead(); updateFwResumeCheck(); renderFwFmtSoon(); refreshFwDirty(); });
+});
+['fwReportStrategy', 'fwReportFunc'].forEach(id => {
+  const el = $('#' + id); if(!el) return;
   el.addEventListener('change', () => { syncFwDead(); updateFwResumeCheck(); renderFwFmtSoon(); refreshFwDirty(); });
 });
 /* 导入配置后刷新转发页（目标数组已被导入逻辑原地替换） */
@@ -3058,13 +3127,13 @@ $('#fwTest').addEventListener('click', () => {
   clearFwFormError();
   if(!r.ok){
     bar.className = 'fw-testbar err';
-    bar.textContent = r.msg + '。改完后再点一次「检查表单」。';
+    bar.textContent = r.msg + '。改完后再点一次「校验配置」。';
     bar.hidden = false;
     fwMarkField(r.field, r.msg);
     return;
   }
   bar.className = 'fw-testbar ok';
-  bar.textContent = `「${r.name}」表单检查通过：${r.proto} ${r.host}:${r.port}。此项只校验表单，网络可达性请点「网络连通检测」。`;
+  bar.textContent = `「${r.name}」配置校验通过：${r.proto} ${r.host}:${r.port}。此项只校验字段与格式，网络可达性请点「连通性检测」。`;
   bar.hidden = false;
 });
 /* 网络连通检测：调用网关后端对当前表单的 host:port 做真实 TCP 连接探测
@@ -3106,7 +3175,7 @@ $('#fwPing').addEventListener('click', async () => {
     if(seq !== fwConnSeq) return;
     btn.disabled = false;
     bar.className = 'fw-testbar err';
-    bar.textContent = `网络连通检测未完成：${(err && err.message) || '请求失败'}。请确认网关后端在线并已登录。`;
+    bar.textContent = `连通性检测未完成：${(err && err.message) || '请求失败'}。请确认网关后端在线并已登录。`;
     return;
   }
   if(seq !== fwConnSeq) return;
@@ -3114,7 +3183,7 @@ $('#fwPing').addEventListener('click', async () => {
   if(host !== $('#fwHost').value.trim() || port !== $('#fwPort').value.trim()) return;
   if(!res || typeof res !== 'object'){
     bar.className = 'fw-testbar err';
-    bar.textContent = '网络连通检测返回了无法识别的结果。';
+    bar.textContent = '连通性检测返回了无法识别的结果。';
     return;
   }
   const resolved = Array.isArray(res.resolved_addresses) ? res.resolved_addresses.join('、') : '';

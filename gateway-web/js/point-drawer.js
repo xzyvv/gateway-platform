@@ -815,7 +815,6 @@ function buildPointCsv(devId, picked){
     if(c.k === 'virt') return p.virt ? '是' : '否';
     if(c.k === 'expr') return p.virt ? (p.expr || '') : '';
     if(c.k === 'srcs') return p.virt ? (Array.isArray(p.srcs) ? p.srcs.join('|') : '') : '';
-    if(c.k === 'reportStrategy') return p.reportStrategy || '';
     return p[c.k] ?? '';
   };
   const cell = v => csvSafeCell(v);
@@ -895,23 +894,7 @@ function readPointAdvanced(){
   if(!to.ok) return { ok:false, msg: to.msg, sel: to.sel };
   const off = num('dOffset', '偏移量', {});
   if(!off.ok) return { ok:false, msg: off.msg, sel: off.sel };
-  const db = num('dDeadband', '死区', { min:0 });
-  if(!db.ok) return { ok:false, msg: db.msg, sel: db.sel };
-  const strategy = val('dReportStrategy');
-  const allowed = ['', 'full_detail', 'latest_snapshot', 'window_aggregate', 'immediate', 'coalesced'];
-  if(allowed.indexOf(strategy) < 0) return { ok:false, msg:'上报策略取值非法', sel:'#dReportStrategy' };
-  let win = { empty:true, ok:true };
-  if(strategy === 'window_aggregate'){
-    win = num('dReportWindow', '聚合窗口', { int:true, min:1, max:2592000 });
-    if(!win.ok) return { ok:false, msg: win.msg, sel: win.sel };
-  }else{
-    win = num('dReportWindow', '聚合窗口', { int:true, min:1, max:2592000, optional:true });
-    if(!win.ok) return { ok:false, msg: win.msg, sel: win.sel };
-  }
-  const func = val('dReportFunc') || 'last';
-  if(['last','avg','max','min','sum'].indexOf(func) < 0) return { ok:false, msg:'聚合函数取值非法', sel:'#dReportFunc' };
-  const hb = num('dHeartbeat', '心跳', { int:true, min:0, optional:true });
-  if(!hb.ok) return { ok:false, msg: hb.msg, sel: hb.sel };
+  /* 数据点上报策略（策略/窗口/函数/死区/心跳）统一在北向配置「目标与参数」配置 */
   const ct = num('dCt', 'CT 变比', { gt0:true, optional:true });
   if(!ct.ok) return { ok:false, msg: ct.msg, sel: ct.sel };
   const pt = num('dPt', 'PT 变比', { gt0:true, optional:true });
@@ -927,11 +910,7 @@ function readPointAdvanced(){
   const formula = val('dFormula');
   return { ok:true, fields:{
     interval: String(iv.n), timeout: to.empty ? '' : String(to.n),
-    offset: String(off.n), deadband: String(db.n),
-    reportStrategy: strategy,
-    reportWindow: win.empty ? '' : String(win.n),
-    reportFunc: func,
-    heartbeat: hb.empty ? '0' : String(hb.n),
+    offset: String(off.n),
     ct: ct.empty ? '' : String(ct.n), pt: pt.empty ? '' : String(pt.n),
     formula: formula,
     alarmHi: hi.empty ? '' : String(hi.n), alarmLo: lo.empty ? '' : String(lo.n),
@@ -941,9 +920,7 @@ function readPointAdvanced(){
 /* 把校验通过的扩展字段写回前端点位模型 */
 function applyPointAdvanced(p, f){
   if(!p || !f) return;
-  p.interval = f.interval; p.timeout = f.timeout; p.offset = f.offset; p.deadband = f.deadband;
-  p.reportStrategy = f.reportStrategy; p.reportWindow = f.reportWindow;
-  p.reportFunc = f.reportFunc; p.heartbeat = f.heartbeat;
+  p.interval = f.interval; p.timeout = f.timeout; p.offset = f.offset;
   p.ct = f.ct; p.pt = f.pt; p.formula = f.formula;
   p.alarmHi = f.alarmHi; p.alarmLo = f.alarmLo; p.writeMin = f.writeMin; p.writeMax = f.writeMax;
 }
@@ -972,11 +949,6 @@ function fillDrawer(p){
   $('#dInterval').value = txt(p.interval) === '' ? '1' : txt(p.interval);
   $('#dTimeout').value = txt(p.timeout);
   $('#dOffset').value = txt(p.offset) === '' ? '0' : txt(p.offset);
-  $('#dDeadband').value = txt(p.deadband) === '' ? '0' : txt(p.deadband);
-  $('#dReportStrategy').value = p.reportStrategy || '';
-  $('#dReportWindow').value = txt(p.reportWindow);
-  $('#dReportFunc').value = p.reportFunc || 'last';
-  $('#dHeartbeat').value = txt(p.heartbeat) === '' ? '0' : txt(p.heartbeat);
   $('#dCt').value = txt(p.ct);
   $('#dPt').value = txt(p.pt);
   $('#dFormula').value = txt(p.formula);

@@ -115,6 +115,30 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     },
                     Some(_) => errors.push(format!("{tag} 的 MQTT keep 必须是整数秒")),
                 }
+                // qos 映射到 `mqtt.qos`（见 apply_effective_north_targets）：
+                // 只允许 0 / 1 / 2，缺省按 1；非法取值必须在此拦截，
+                // 否则会静默按 1 发送、与界面选择不一致。
+                match t.opts.get("MQTT").and_then(|o| o.get("qos")) {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) => {
+                        match s.trim().parse::<u8>() {
+                            Ok(v) if v > 2 => errors
+                                .push(format!("{tag} 的 MQTT qos={v} 非法（仅支持 0 / 1 / 2）")),
+                            Ok(_) => {}
+                            Err(_) => errors
+                                .push(format!("{tag} 的 MQTT qos 必须是 0 / 1 / 2，当前 \"{s}\"")),
+                        }
+                    }
+                    Some(Value::Number(n)) => match n.as_u64() {
+                        Some(v) if v > 2 => {
+                            errors.push(format!("{tag} 的 MQTT qos={v} 非法（仅支持 0 / 1 / 2）"))
+                        }
+                        Some(_) => {}
+                        None => errors.push(format!("{tag} 的 MQTT qos 必须是 0 / 1 / 2")),
+                    },
+                    Some(_) => errors.push(format!("{tag} 的 MQTT qos 必须是 0 / 1 / 2")),
+                }
                 // tls/auth 是枚举标签：映射阶段按标签判定是否加密/加凭据，
                 // 未知或大小写变体若放行会静默降级为明文连接 / 不认证（fail-open）。
                 // 校验拒绝首尾空白，映射侧同样 trim，避免双口径。
@@ -271,6 +295,9 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
             // apply_effective_north_targets）：必须在此按同一范围校验，避免保存时报错
             // 指向用户没编辑过的 mqtt.* 字段。上报策略已下沉到点位级 ReportPolicy，
             // 旧的 `send.reportMode` / `ptChange` 等字段忽略不激活。
+            if let Err(msg) = send_report_policy(t) {
+                errors.push(format!("{tag} 的上报策略配置非法：{msg}"));
+            }
             if t.proto == "MQTT" {
                 match t.send.get("ptCycle") {
                     None | Some(Value::Null) => {}

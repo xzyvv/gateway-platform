@@ -296,9 +296,8 @@ function nativePointCols(addrTh){
     {th:'上报策略',k:'reportPolicy',w:126},{th:'描述',k:'desc',w:160,ed:1}
   ];
 }
-/* 数据点上报策略（与后端 ReportPolicy 对齐；空串 = 继承全局默认） */
+/* 数据点上报策略（与后端 ReportPolicy 对齐；统一在北向配置「目标与参数」选择） */
 const REPORT_STRATEGIES = [
-  {v:'', label:'继承全局默认'},
   {v:'full_detail', label:'周期·全量明细'},
   {v:'latest_snapshot', label:'周期·最新快照'},
   {v:'window_aggregate', label:'周期·窗口聚合'},
@@ -312,31 +311,25 @@ const REPORT_FUNCS = [
   {v:'min', label:'最小值 min'},
   {v:'sum', label:'求和 sum'}
 ];
-/* 全局默认策略由 live 配置回填（GET /api/config 的 reporting.default_policy）；离线原型默认 full_detail */
-let globalReportDefaultPolicy = {strategy:'full_detail', deadband:0, heartbeat_secs:0};
+/* 全局策略由 live 配置回填（GET /api/config 的 reporting.default_policy，来源：北向配置「目标与参数」）；
+   离线原型默认 full_detail。数据点上报策略统一在北向目标参数配置，点位列表仅只读展示当前生效策略。 */
+let globalReportDefaultPolicy = {strategy:'full_detail', window_secs:60, function:'last', deadband:0, heartbeat_secs:0};
 function reportStrategyText(strategy){
   const hit = REPORT_STRATEGIES.find(x => x.v === strategy);
   return hit ? hit.label : '周期·全量明细';
 }
-/* 点位上报策略展示文案（列表徽标 / 抽屉提示共用） */
-function reportPolicyLabel(p){
-  const s = p && p.reportStrategy ? String(p.reportStrategy) : '';
-  if(!s){
-    const def = globalReportDefaultPolicy || {strategy:'full_detail'};
-    return '继承·' + reportStrategyText(def.strategy).replace(/^周期·|^变化·/, '');
-  }
-  let label = reportStrategyText(s);
-  if(s === 'window_aggregate') label += ' ' + (p.reportWindow || '60') + 's/' + (p.reportFunc || 'last');
-  if(Number(p.heartbeat) > 0) label += ' · 心跳' + p.heartbeat + 's';
+/* 当前生效的上报策略展示文案（列表徽标 / 规则行共用；统一来自北向目标参数） */
+function reportPolicyLabel(){
+  const def = globalReportDefaultPolicy || {strategy:'full_detail'};
+  let label = reportStrategyText(def.strategy);
+  if(def.strategy === 'window_aggregate') label += ' ' + (def.window_secs || 60) + 's/' + (def.function || 'last');
+  if(Number(def.heartbeat_secs) > 0) label += ' · 心跳' + def.heartbeat_secs + 's';
   return label;
 }
-function reportPolicyTitle(p){
-  const s = p && p.reportStrategy ? String(p.reportStrategy) : '';
-  if(!s){
-    const def = globalReportDefaultPolicy || {strategy:'full_detail', deadband:0, heartbeat_secs:0};
-    return '继承全局默认：' + reportStrategyText(def.strategy) + '（死区 ' + (def.deadband || 0) + '，心跳 ' + (def.heartbeat_secs || 0) + 's）';
-  }
-  return reportStrategyText(s) + '（死区 ' + (p.deadband || 0) + '，心跳 ' + (p.heartbeat || 0) + 's）';
+function reportPolicyTitle(){
+  const def = globalReportDefaultPolicy || {strategy:'full_detail', deadband:0, heartbeat_secs:0};
+  return '统一在「北向配置 → 目标与参数」配置：' + reportStrategyText(def.strategy)
+    + '（死区 ' + (def.deadband || 0) + '，心跳 ' + (def.heartbeat_secs || 0) + 's）';
 }
 /* 各协议测点列：th=表头，key=数据字段，w=宽度 */
 const PROTO_COLS = {
@@ -377,11 +370,6 @@ const POINT_CSV_EXTRA_COLS = [
   {th:'采集周期(s)', k:'interval'},
   {th:'超时(ms)', k:'timeout'},
   {th:'偏移', k:'offset'},
-  {th:'上报策略', k:'reportStrategy'},
-  {th:'聚合窗口(s)', k:'reportWindow'},
-  {th:'聚合函数', k:'reportFunc'},
-  {th:'死区', k:'deadband'},
-  {th:'心跳(s)', k:'heartbeat'},
   {th:'CT', k:'ct'},
   {th:'PT', k:'pt'},
   {th:'公式', k:'formula'},

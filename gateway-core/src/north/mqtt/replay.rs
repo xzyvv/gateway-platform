@@ -5,15 +5,15 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use rumqttc::{AsyncClient, QoS};
+use rumqttc::AsyncClient;
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 
 use crate::north::mqtt::outbox::OutboxStore;
 use crate::queue::DataQueue;
 
 use super::ack::{
-    next_ack_id, remove_slot_and_count_orphan, remove_slot_by_ack_id, PendingAckQueue,
-    PendingAckSlot,
+    next_ack_id, qos_from_u8, qos_needs_ack, remove_slot_and_count_orphan, remove_slot_by_ack_id,
+    PendingAckQueue, PendingAckSlot,
 };
 
 /// `replay_pending_outbox` 的共享句柄集合。
@@ -155,6 +155,30 @@ pub(crate) async fn replay_pending_outbox(
                 }
             };
 
+            // 重放补传报文：若报文含 latest 字段则置为 false，与实时批次区分。
+            let replay_payload = crate::north::payload::mark_replay_payload(&msg.payload);
+            // 行内持久化的 QoS 决定确认语义：QoS0 无确认（兼容历史行，新行不再落库）。
+            let qos = qos_from_u8(msg.qos);
+            if !qos_needs_ack(qos) {
+                let mut qos0_failed = false;
+                match client.publish(&msg.topic, qos, false, replay_payload).await {
+                    Ok(_) => {
+                        if !replay_ack_converged(outbox, queue, oid, msg.data_ids.clone()).await {
+                            qos0_failed = true;
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!("outbox replay publish failed (qos0): {}", e);
+                        qos0_failed = true;
+                    }
+                }
+                if qos0_failed {
+                    after_id = page_anchor;
+                    break 'pages;
+                }
+                continue;
+            }
+
             // P1-4：先登记槽位再 publish（顺序不能颠倒，见函数文档）。
             let ack_id = next_ack_id(ack_id_gen);
             let (tx, rx) = oneshot::channel();
@@ -169,12 +193,7 @@ pub(crate) async fn replay_pending_outbox(
             // 显式写，避免依赖控制流细微差别。
             let mut failed = false;
 
-            // 重放补传报文：若报文含 latest 字段则置为 false，与实时批次区分。
-            let replay_payload = crate::north::payload::mark_replay_payload(&msg.payload);
-            match client
-                .publish(&msg.topic, QoS::AtLeastOnce, false, replay_payload)
-                .await
-            {
+            match client.publish(&msg.topic, qos, false, replay_payload).await {
                 Ok(_) => match tokio::time::timeout(ack_timeout, rx).await {
                     Ok(Ok(())) => {
                         // P1-5：replay 与 publish_batch 是两条独立重发通道。

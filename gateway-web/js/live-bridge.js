@@ -253,11 +253,8 @@
       ...(function(){
         const rp = (p.report_policy && typeof p.report_policy === 'object') ? p.report_policy : null;
         return {
-          reportStrategy: rp ? String(rp.strategy || '') : '',
-          reportWindow: rp && rp.window_secs != null ? String(rp.window_secs) : '',
-          reportFunc: rp && rp.function ? String(rp.function) : 'last',
-          deadband: String(rp && rp.deadband != null ? rp.deadband : 0),
-          heartbeat: String(rp && rp.heartbeat_secs != null ? rp.heartbeat_secs : 0)
+          /* 上报策略统一由北向目标参数决定，点位不保留覆盖 */
+          reportStrategy: '', reportWindow: '', reportFunc: 'last', deadband: '0', heartbeat: '0'
         };
       })(),
       ct: (p.ct_ratio === null || p.ct_ratio === undefined) ? '' : String(p.ct_ratio),
@@ -486,11 +483,7 @@
             ...(function(){
               const rp = (pt.report_policy && typeof pt.report_policy === 'object') ? pt.report_policy : null;
               return {
-                reportStrategy: rp ? String(rp.strategy || '') : '',
-                reportWindow: rp && rp.window_secs != null ? String(rp.window_secs) : '',
-                reportFunc: rp && rp.function ? String(rp.function) : 'last',
-                deadband: String(rp && rp.deadband != null ? rp.deadband : 0),
-                heartbeat: String(rp && rp.heartbeat_secs != null ? rp.heartbeat_secs : 0)
+                reportStrategy: '', reportWindow: '', reportFunc: 'last', deadband: '0', heartbeat: '0'
               };
             })(),
             ct: (pt.ct_ratio === null || pt.ct_ratio === undefined) ? '' : String(pt.ct_ratio),
@@ -757,10 +750,12 @@
       fwTargets.length = 0;
       const mqttCfg = (cfg.mqtt && typeof cfg.mqtt === 'object') ? cfg.mqtt : null;
       /* 第一条启用的 MQTT 目标实际生效：批量上送周期以后端映射后的
-         mqtt.publish_interval 为准回显，避免旧目标 send 里的历史值（或默认 5s）
-         与运行时脱节，甚至保存时反向覆盖运行配置。
-         上报策略已下沉到点位级 report_policy，不再有全局 reportMode。 */
+         mqtt.publish_interval 为准回显；上报策略以后端映射后的
+         reporting.default_policy 为准回显，避免旧目标 send 里的历史值
+         与运行时脱节，甚至保存时反向覆盖运行配置。 */
       const activeMqttIdx = cfg.north_targets.findIndex(t => t && t.on === true && t.proto === 'MQTT');
+      const activeIdx = activeMqttIdx >= 0 ? activeMqttIdx : cfg.north_targets.findIndex(t => t && t.on === true && t.proto === 'Webhook');
+      const dp = (cfg.reporting && cfg.reporting.default_policy && typeof cfg.reporting.default_policy === 'object') ? cfg.reporting.default_policy : null;
       cfg.north_targets.forEach((t, idx) => {
         if(!t) return;
         const on = t.on === true;
@@ -770,6 +765,13 @@
           if(Number.isFinite(interval) && interval >= 1) send.ptCycle = String(interval);
           delete send.reportMode;
           delete send.ptChange; delete send.ptTrig; delete send.ptDead; delete send.ptFallback;
+        }
+        if(idx === activeIdx && dp){
+          send.reportStrategy = String(dp.strategy || 'full_detail');
+          send.reportWindow = dp.window_secs == null ? '60' : String(dp.window_secs);
+          send.reportFunc = dp.function ? String(dp.function) : 'last';
+          send.deadband = String(dp.deadband == null ? 0 : dp.deadband);
+          send.heartbeat = String(dp.heartbeat_secs == null ? 0 : dp.heartbeat_secs);
         }
         fwTargets.push({
           name: asText(t.name), proto: t.proto === 'Webhook' ? 'Webhook' : 'MQTT',
@@ -796,11 +798,13 @@
       const dp = cfg.reporting.default_policy;
       globalReportDefaultPolicy = {
         strategy: String(dp.strategy || 'full_detail'),
+        window_secs: dp.window_secs == null ? 60 : Number(dp.window_secs),
+        function: dp.function ? String(dp.function) : 'last',
         deadband: Number(dp.deadband || 0),
         heartbeat_secs: Number(dp.heartbeat_secs || 0)
       };
     }else{
-      globalReportDefaultPolicy = {strategy:'full_detail', deadband:0, heartbeat_secs:0};
+      globalReportDefaultPolicy = {strategy:'full_detail', window_secs:60, function:'last', deadband:0, heartbeat_secs:0};
     }
     applySystem(cfg);
     return true;
@@ -1272,29 +1276,8 @@
         pt.timeout_ms = optNum(p.timeout, rp ? rp.timeout_ms : null);
         if(rp && rp.timeout_ms === undefined && pt.timeout_ms === null) delete pt.timeout_ms;
         pt.offset = numOr(p.offset, rp ? rp.offset : 0);
-        /* 上报策略：前端 reportStrategy 为空串 = 继承全局默认（report_policy: null） */
-        if(p.reportStrategy !== undefined){
-          const rs = String(p.reportStrategy || '').trim();
-          if(!rs){
-            pt.report_policy = null;
-          }else{
-            const prevRp = (rp && rp.report_policy && typeof rp.report_policy === 'object') ? rp.report_policy : {};
-            const policy = {
-              strategy: rs,
-              deadband: numOr(p.deadband, prevRp.deadband === undefined ? 0 : prevRp.deadband),
-              heartbeat_secs: Math.max(0, Math.round(numOr(p.heartbeat, prevRp.heartbeat_secs === undefined ? 0 : prevRp.heartbeat_secs)))
-            };
-            if(rs === 'window_aggregate'){
-              policy.window_secs = Math.max(1, Math.round(numOr(p.reportWindow, prevRp.window_secs === undefined ? 60 : prevRp.window_secs)));
-              policy.function = asText(p.reportFunc || prevRp.function || 'last') || 'last';
-            }
-            pt.report_policy = policy;
-          }
-        }else if(rp && rp.report_policy !== undefined){
-          pt.report_policy = rp.report_policy;
-        }else{
-          pt.report_policy = null;
-        }
+        /* 上报策略统一在北向配置「目标与参数」配置；点位不保存覆盖 */
+        pt.report_policy = null;
         pt.ct_ratio = p.ct === undefined ? (rp ? rp.ct_ratio : null) : optNum(p.ct, null);
         pt.pt_ratio = p.pt === undefined ? (rp ? rp.pt_ratio : null) : optNum(p.pt, null);
         pt.formula = p.formula === undefined ? (rp ? rp.formula : null) : (asText(p.formula).trim() || null);
@@ -1533,29 +1516,8 @@
       return isFinite(n) ? n : (rawVal === undefined ? fallback : rawVal);
     };
     out.offset = numField(p.offset, rawPt && rawPt.offset, 0);
-    /* 模板上报策略：前端 reportStrategy 为空串 = 继承全局默认（report_policy: null） */
-    if(p.reportStrategy !== undefined){
-      const rs = String(p.reportStrategy || '').trim();
-      if(!rs){
-        out.report_policy = null;
-      }else{
-        const prevRp = (rawPt && rawPt.report_policy && typeof rawPt.report_policy === 'object') ? rawPt.report_policy : {};
-        const policy = {
-          strategy: rs,
-          deadband: numField(p.deadband, prevRp.deadband, 0),
-          heartbeat_secs: Math.max(0, Math.round(numField(p.heartbeat, prevRp.heartbeat_secs, 0)))
-        };
-        if(rs === 'window_aggregate'){
-          policy.window_secs = Math.max(1, Math.round(numField(p.reportWindow, prevRp.window_secs, 60)));
-          policy.function = asText(p.reportFunc || prevRp.function || 'last') || 'last';
-        }
-        out.report_policy = policy;
-      }
-    }else if(rawPt && rawPt.report_policy !== undefined){
-      out.report_policy = rawPt.report_policy;
-    }else{
-      out.report_policy = null;
-    }
+    /* 上报策略统一在北向配置「目标与参数」配置；模板不保存覆盖 */
+    out.report_policy = null;
     delete out.deadband;
     delete out.aggregation;
     if(p.ct !== undefined){

@@ -130,3 +130,57 @@ fn invalid_cycle_is_rejected() {
         );
     }
 }
+
+#[test]
+fn target_send_report_policy_maps_to_global_default_and_clears_point_override() {
+    let mut cfg = GatewayConfig {
+        north_targets: vec![mqtt_target(
+            true,
+            json!({
+                "ptCycle": "5",
+                "reportStrategy": "window_aggregate",
+                "reportWindow": "300",
+                "reportFunc": "avg",
+                "deadband": "0.5",
+                "heartbeat": "30"
+            }),
+        )],
+        points: vec![serde_json::from_value(json!({
+            "id": "p1", "name": "p1", "device_id": "d1", "bus": "", "protocol": "modbus",
+            "address": "1", "slave_id": 1, "address_num": 0, "function_code": 3,
+            "data_type": "u16", "interval": 1,
+            "report_policy": {"strategy": "latest_snapshot"}
+        }))
+        .expect("point config")],
+        ..Default::default()
+    };
+    assert!(validate_north_targets(&cfg.north_targets).is_empty());
+
+    apply_effective_north_targets(&mut cfg);
+    let dp = &cfg.reporting.default_policy;
+    assert_eq!(
+        dp.strategy,
+        gateway_core::config::ReportStrategy::WindowAggregate
+    );
+    assert_eq!(dp.window_secs, Some(300));
+    assert_eq!(dp.function, Some(gateway_core::engine::model::AggFn::Avg));
+    assert_eq!(dp.deadband, 0.5);
+    assert_eq!(dp.heartbeat_secs, 30);
+    assert!(cfg.points[0].report_policy.is_none());
+}
+
+#[test]
+fn target_send_report_policy_validation_rejects_invalid_window() {
+    let target = mqtt_target(
+        true,
+        json!({
+            "ptCycle": "5",
+            "reportStrategy": "window_aggregate",
+            "reportWindow": "0",
+            "reportFunc": "avg"
+        }),
+    );
+    let errs = validate_north_targets(&[target]);
+    assert!(!errs.is_empty());
+    assert!(errs.iter().any(|e| e.contains("上报策略配置非法")));
+}

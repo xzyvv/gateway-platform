@@ -5,7 +5,7 @@ use crate::config::GatewayConfig;
 
 fn target(name: &str, proto: &str, on: bool) -> NorthTargetConfig {
     let opts = if proto == "MQTT" {
-        serde_json::json!({"MQTT": {"topic": "factory/data", "auth": "用户名 / 密码", "user": "u", "pass": "p", "qos": "0", "tls": "不加密", "keep": "30"}})
+        serde_json::json!({"MQTT": {"topic": "factory/data", "auth": "用户名 / 密码", "user": "u", "pass": "p", "qos": "1", "tls": "不加密", "keep": "30"}})
     } else {
         serde_json::json!({"Webhook": {"path": "/hook", "auth": "Token", "token": "tok", "header": "X-Src: gw\nY: z"}})
     };
@@ -190,6 +190,54 @@ fn opt_fields_and_client_id_are_mapped_from_targets() {
     assert!(!wh.opt_fields.unit);
     assert!(!wh.opt_fields.quality);
     assert!(wh.opt_fields.dev_name && wh.opt_fields.point_name);
+}
+
+#[test]
+fn mqtt_qos_is_mapped_from_target_and_validated() {
+    // 字符串形态 0 / 1 / 2 原样映射
+    for (raw, expect) in [("0", 0u8), ("1", 1), ("2", 2)] {
+        let mut t = target("mqtt", "MQTT", true);
+        t.opts["MQTT"]["qos"] = serde_json::json!(raw);
+        let mut cfg = GatewayConfig {
+            north_targets: vec![t],
+            ..Default::default()
+        };
+        apply_effective_north_targets(&mut cfg);
+        assert_eq!(cfg.mqtt.qos, expect, "qos={raw} 应映射为 {expect}");
+    }
+    // 数字形态同样支持
+    let mut numeric = target("mqtt", "MQTT", true);
+    numeric.opts["MQTT"]["qos"] = serde_json::json!(2);
+    let mut cfg = GatewayConfig {
+        north_targets: vec![numeric],
+        ..Default::default()
+    };
+    apply_effective_north_targets(&mut cfg);
+    assert_eq!(cfg.mqtt.qos, 2);
+
+    // 缺省按 1 兜底
+    let mut missing = target("mqtt", "MQTT", true);
+    missing
+        .opts
+        .get_mut("MQTT")
+        .and_then(|o| o.as_object_mut())
+        .expect("MQTT opts object")
+        .remove("qos");
+    let mut cfg = GatewayConfig {
+        north_targets: vec![missing],
+        ..Default::default()
+    };
+    apply_effective_north_targets(&mut cfg);
+    assert_eq!(cfg.mqtt.qos, 1);
+
+    // 非法取值必须在校验阶段拦截（避免静默按 1 发送）
+    let mut bad = target("mqtt", "MQTT", true);
+    bad.opts["MQTT"]["qos"] = serde_json::json!("3");
+    let errs = validate_north_targets(&[bad]);
+    assert!(
+        errs.iter().any(|e| e.contains("qos")),
+        "qos=3 应被拒: {errs:?}"
+    );
 }
 
 #[test]

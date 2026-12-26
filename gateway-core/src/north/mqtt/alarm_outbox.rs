@@ -1,4 +1,4 @@
-//! 报警事件持久化上报：入队 `alarm_outbox` + QoS1/PubAck 排空 + 重试/回放。
+//! 报警事件持久化上报：入队 `alarm_outbox` + 按配置 QoS 排空 + 重试/回放。
 //!
 //! 与数据面队列完全解耦：报警引擎/磁盘告警只调用 `AlarmPublisher::publish_alarm`，
 //! 本模块负责把事件持久化并在 MQTT 连接可用时可靠投递。数据库不可用时退化为
@@ -7,11 +7,11 @@
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use rumqttc::QoS;
 use tokio::sync::oneshot;
 
 use super::{
-    next_ack_id, remove_slot_and_count_orphan, remove_slot_by_ack_id, MqttClient, PendingAckSlot,
+    next_ack_id, qos_from_u8, qos_needs_ack, remove_slot_and_count_orphan, remove_slot_by_ack_id,
+    MqttClient, PendingAckSlot,
 };
 
 /// 每轮最多排空的报警事件条数（避免报警风暴单轮长期占用发布信号量）。
@@ -88,7 +88,8 @@ impl MqttClient {
         }
     }
 
-    /// 排空 alarm_outbox：逐条 QoS1 发布并等待 PubAck，确认后删除；失败保留待重试。
+    /// 排空 alarm_outbox：按配置 QoS 发布（QoS1/2 等待 broker 确认，QoS0 发布成功即确认），
+    /// 确认后删除；失败保留待重试。
     pub(crate) async fn drain_alarm_outbox(
         &self,
         hb: &crate::engine::monitor::heartbeat::Heartbeat,
@@ -123,10 +124,39 @@ impl MqttClient {
             return;
         }
         let ack_timeout = Duration::from_secs(self.config.ack_timeout_secs.unwrap_or(10));
+        // 上行 QoS 由配置决定：QoS0 无确认事件，发布成功即视为送达（不登记槽位）。
+        let qos = qos_from_u8(self.config.qos);
+        let needs_ack = qos_needs_ack(qos);
         for row in rows {
             hb.kick();
             if !self.is_connected() {
                 break;
+            }
+            if !needs_ack {
+                match self
+                    .client
+                    .publish(&row.topic, qos, false, row.payload.clone())
+                    .await
+                {
+                    Ok(_) => {
+                        self.delete_alarm_after_ack(row.id).await;
+                    }
+                    Err(e) => {
+                        self.metrics
+                            .mqtt
+                            .alarm_outbox_retry
+                            .fetch_add(1, Ordering::Relaxed);
+                        self.mark_alarm_attempt(row.id).await;
+                        tracing::warn!(
+                            topic = %row.topic,
+                            "alarm publish failed (qos0), kept in outbox for retry: {}",
+                            e
+                        );
+                        self.record_circuit_failure();
+                        break;
+                    }
+                }
+                continue;
             }
             let (tx, rx) = oneshot::channel();
             let ack_id = next_ack_id(&self.ack_id_gen);
@@ -137,32 +167,13 @@ impl MqttClient {
             });
             match self
                 .client
-                .publish(&row.topic, QoS::AtLeastOnce, false, row.payload.clone())
+                .publish(&row.topic, qos, false, row.payload.clone())
                 .await
             {
                 Ok(_) => {
                     let ack_ok = matches!(tokio::time::timeout(ack_timeout, rx).await, Ok(Ok(())));
                     if ack_ok {
-                        let outbox_c = outbox.clone();
-                        let id = row.id;
-                        let del = tokio::task::spawn_blocking(move || {
-                            outbox_c.blocking_lock().delete_alarm(id)
-                        })
-                        .await;
-                        match del {
-                            Ok(Ok(())) => {
-                                self.metrics
-                                    .mqtt
-                                    .alarm_outbox_acked
-                                    .fetch_add(1, Ordering::Relaxed);
-                            }
-                            _ => {
-                                tracing::warn!(
-                                    "alarm outbox delete after PubAck failed (id={}), may redeliver",
-                                    row.id
-                                );
-                            }
-                        }
+                        self.delete_alarm_after_ack(row.id).await;
                     } else {
                         remove_slot_and_count_orphan(&self.pending_ack, &self.orphan_acks, ack_id);
                         self.metrics
@@ -193,6 +204,30 @@ impl MqttClient {
                     self.record_circuit_failure();
                     break;
                 }
+            }
+        }
+    }
+
+    /// 确认送达后物理删除报警 outbox 行（删除失败仅告警，最坏情况是下次重发一次）。
+    async fn delete_alarm_after_ack(&self, id: i64) {
+        let Some(outbox) = &self.outbox else {
+            return;
+        };
+        let outbox_c = outbox.clone();
+        let del =
+            tokio::task::spawn_blocking(move || outbox_c.blocking_lock().delete_alarm(id)).await;
+        match del {
+            Ok(Ok(())) => {
+                self.metrics
+                    .mqtt
+                    .alarm_outbox_acked
+                    .fetch_add(1, Ordering::Relaxed);
+            }
+            _ => {
+                tracing::warn!(
+                    "alarm outbox delete after ack failed (id={}), may redeliver",
+                    id
+                );
             }
         }
     }

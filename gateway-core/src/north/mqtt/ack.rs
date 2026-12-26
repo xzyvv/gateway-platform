@@ -194,6 +194,42 @@ pub(crate) fn reconcile_puback(
     q.pop_front()
 }
 
+/// 配置 QoS（0/1/2）→ rumqttc QoS。
+///
+/// 非法值按 QoS1 兜底（配置校验已拦截 0/1/2 之外的值，此处仅防御）。
+pub(crate) fn qos_from_u8(qos: u8) -> rumqttc::QoS {
+    match qos {
+        0 => rumqttc::QoS::AtMostOnce,
+        2 => rumqttc::QoS::ExactlyOnce,
+        _ => rumqttc::QoS::AtLeastOnce,
+    }
+}
+
+/// 是否需要等待 broker 确认：QoS0 不产生任何确认事件，发布成功即视为送达。
+pub(crate) fn qos_needs_ack(qos: rumqttc::QoS) -> bool {
+    !matches!(qos, rumqttc::QoS::AtMostOnce)
+}
+
+/// 收到 broker 确认（QoS1 的 PubAck / QoS2 的 PubComp）时的统一处理。
+///
+/// QoS2 的 PubRec 只是握手中间态（rumqttc 自动回 PubRel），**不得**在此消费槽位，
+/// 否则会在 PubComp 到达前提前确认，破坏「恰好一次」语义。
+pub(crate) fn confirm_pending(
+    pending_ack: &PendingAckQueue,
+    orphan_acks: &std::sync::atomic::AtomicU64,
+    kind: &'static str,
+) {
+    match reconcile_puback(pending_ack, orphan_acks) {
+        Some(slot) => {
+            tracing::trace!(data_id = slot.data_id, kind, "mqtt publish confirmed");
+            let _ = slot.tx.send(());
+        }
+        None => {
+            tracing::debug!(kind, "mqtt confirm consumed as orphan (late ack)");
+        }
+    }
+}
+
 /// 待确认的发布：收到 PubAck 时 signal，publish_batch 据此删除队列数据。
 ///
 /// 设计说明（C-6 / P1-4 修复）：

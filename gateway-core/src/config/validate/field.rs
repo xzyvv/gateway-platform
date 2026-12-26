@@ -62,14 +62,15 @@ pub(crate) fn validate_mqtt_topic(topic: &str) -> Result<(), ValidationError> {
     }
 }
 
-/// ROI-23 / I-49：上行 QoS 固定为 1。
+/// 上行 QoS 允许 0 / 1 / 2（MQTT 规范定义的三个等级）。
 ///
-/// 发布的确认链路（PubAck FIFO 槽位、ack 超时重发、outbox 续传）全部建立在
-/// QoS1 语义上；QoS0 无确认、QoS2 走 PubRec/PubRel/PubComp，均与现有机型不兼容。
-/// 因此 0/2 不是「暂不支持」而是**配置契约不允许**——在校验阶段直接拒绝，
-/// 避免现场配了 0/2 却按 1 发布、日志里还看不出来。
+/// - 0（最多一次）：发布成功即视为送达，不等待确认、不写 outbox；断线可能丢数据。
+/// - 1（至少一次，默认）：PubAck 确认 + outbox 续传，超时重发可能重复。
+/// - 2（恰好一次）：PubRec/PubRel/PubComp 握手，槽位只在 PubComp 到达时确认。
+///
+/// 其它取值一律在校验阶段拒绝，避免「配置值与实际发送不一致」的静默偏差。
 pub(crate) fn validate_qos(qos: u8) -> Result<(), ValidationError> {
-    if qos == 1 {
+    if qos <= 2 {
         Ok(())
     } else {
         Err(ValidationError::new("invalid_qos"))

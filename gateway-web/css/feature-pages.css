@@ -760,15 +760,19 @@
 #fwPaneCfg .fp-frow.fw-pair-row .fld.wide{grid-column:1/-1}
 /* 基本信息两行按内容长度分列：目标名称 / 主机地址宽，转发协议 / 端口收窄（端口不再占整列 331px） */
 #fwPaneCfg .fp-frow.fw-basic-row{grid-template-columns:minmax(0,2.4fr) minmax(0,.6fr)}
+/* 连接信息一行四列：目标名称 / 服务器地址宽，上送协议 / 端口收窄 */
+#fwPaneCfg .fp-frow.fw-conn-row{grid-template-columns:minmax(0,2fr) minmax(0,1fr) minmax(0,2fr) minmax(0,1fr)}
 /* 上送规则表：周期 / 变化 / 死区合并成一列，用弱化文字，避免抢过对象与设备 */
 .fw-rule-scroll .fw-policy{font-size:11px;color:#475569;white-space:nowrap}
 @media (max-width:1180px){
   #fwPaneCfg .fp-frow{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #fwPaneCfg .fp-frow.fw-conn-row{grid-template-columns:repeat(2,minmax(0,1fr))}
   #fwPaneCfg .fld.wide{grid-column:auto}
 }
 @media (max-width:820px){
   #fwPaneCfg .fp-frow{grid-template-columns:1fr}
   #fwPaneCfg .fp-frow.fw-basic-row{grid-template-columns:1fr}
+  #fwPaneCfg .fp-frow.fw-conn-row{grid-template-columns:1fr}
   #fwPaneCfg .fp-frow.fw-pair-row{grid-template-columns:1fr}
   #fwPaneCfg .fp-frow.fw-pair-row .fld.wide{grid-column:auto}
   #fwPaneCfg .fld.full input{max-width:none}

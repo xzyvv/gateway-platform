@@ -394,7 +394,7 @@ function pointRowHtml(devId, p, i, cols){
     if(c.k === 'reportPolicy'){
       const label = (typeof reportPolicyLabel === 'function') ? reportPolicyLabel(p) : '—';
       const tip = (typeof reportPolicyTitle === 'function') ? reportPolicyTitle(p) : label;
-      const cls = p.reportStrategy ? 'tag rw' : 'tag';
+      const cls = 'tag';
       return `<td title="${escHtml(tip)}"><span class="${cls}">${escHtml(label)}</span></td>`;
     }
     /* 虚拟点位：名称前加标签，描述列展示公式（虚拟点没有寄存器地址，公式就是它的「地址」） */

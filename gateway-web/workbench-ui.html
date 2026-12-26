@@ -165,7 +165,7 @@
         <div>
           <div class="fp-crumb">网关 / 北向配置</div>
           <h1>数据上送</h1>
-          <div class="fp-sub">先在「目标与参数」配好通道和上送节奏，再到「上送规则」选要发的测点</div>
+          <div class="fp-sub">先在「目标与参数」配好上送通道与上报策略，再到「上送规则」选择要发送的测点与报警事件</div>
         </div>
         <div class="fp-actions">
           <button class="btn-light" id="fwPresetOpen" title="场景预设：查看参数并一键创建目标，也可重命名 / 删除 / 导出导入"><svg class="icon"><use href="#i-file"/></svg>场景预设</button>
@@ -200,9 +200,9 @@
               </div>
               <div class="sp">
                 <button class="btn-light" id="fwSavePreset" title="把当前目标参数存为场景预设（不含上送规则）"><svg class="icon"><use href="#i-file"/></svg>存为预设</button>
-                <button class="btn-light" id="fwTest" title="只校验当前表单字段与格式，不发起真实连接"><svg class="icon"><use href="#i-plug"/></svg>检查表单</button>
-                <button class="btn-light" id="fwPing" title="由网关后端对当前目标主机与端口发起真实 TCP 连接检测（非 ICMP Ping，不发送业务载荷）"><svg class="icon"><use href="#i-activity"/></svg>网络连通检测</button>
-                <button class="btn-light pri" id="fwSave"><svg class="icon"><use href="#i-save"/></svg>保存</button>
+                <button class="btn-light" id="fwTest" title="只校验当前表单字段与格式，不发起真实连接"><svg class="icon"><use href="#i-plug"/></svg>校验配置</button>
+                <button class="btn-light" id="fwPing" title="由网关后端对当前目标主机与端口发起真实 TCP 连接检测（非 ICMP Ping，不发送业务载荷）"><svg class="icon"><use href="#i-activity"/></svg>连通性检测</button>
+                <button class="btn-light pri" id="fwSave"><svg class="icon"><use href="#i-save"/></svg>保存目标</button>
                 <span class="act-sep"></span>
                 <button class="btn-light danger" id="fwDel" title="删除当前上送目标及其上送规则"><svg class="icon"><use href="#i-trash"/></svg>删除目标</button>
               </div>
@@ -210,67 +210,96 @@
             <div class="fw-testbar" id="fwTestBar" hidden></div>
             <div class="fw-testbar err" id="fwFormErr" role="alert" hidden></div>
             <div class="fp-form">
-              <div class="fp-frow fw-basic-row">
+              <div class="fp-fsec">连接信息<span class="tag">目标名称 / 上送协议 / 服务器地址与端口</span></div>
+              <div class="fp-frow fw-conn-row">
                 <div class="fld"><label>目标名称</label><input id="fwName" value="主控平台" /></div>
-                <div class="fld"><label>转发协议</label>
+                <div class="fld"><label>上送协议</label>
                   <select id="fwProto"><option>MQTT</option><option>Webhook</option></select>
                 </div>
-              </div>
-              <div class="fp-frow fw-basic-row">
-                <div class="fld"><label>主机地址</label><input id="fwHost" value="192.168.1.200" /></div>
+                <div class="fld"><label>服务器地址</label><input id="fwHost" value="192.168.1.200" /></div>
                 <div class="fld"><label>端口</label><input id="fwPort" value="1883" placeholder="1883 / 8883 / 80 / 443" /></div>
               </div>
-              <div class="fp-fsec">发送参数<span class="tag">目标级 · 超时 / 重试 · MQTT / Webhook 通用</span></div>
+              <div class="fp-fsec">传输与重试<span class="tag">单次发送失败后的重试策略 · 两种协议通用</span></div>
               <div class="fp-frow">
-                <div class="fld"><label>发送超时 (ms)<span class="hint">含 Webhook 单次请求 · 1 ~ 60000</span></label><input id="fwSendTimeout" value="5000" inputmode="numeric" /></div>
-                <div class="fld"><label>重试次数<span class="hint">0 ~ 10</span></label><input id="fwSendRetry" value="3" inputmode="numeric" /></div>
-                <div class="fld"><label>重试间隔 (ms)</label><input id="fwSendRetryGap" value="500" inputmode="numeric" /></div>
+                <div class="fld"><label>单次发送超时（毫秒）<span class="hint">含 Webhook 单次请求 · 1 ~ 60000</span></label><input id="fwSendTimeout" value="5000" inputmode="numeric" /></div>
+                <div class="fld"><label>失败重试次数<span class="hint">0 ~ 10</span></label><input id="fwSendRetry" value="3" inputmode="numeric" /></div>
+                <div class="fld"><label>重试间隔（毫秒）</label><input id="fwSendRetryGap" value="500" inputmode="numeric" /></div>
                 <div class="fw-send-est" id="fwSendEst"></div>
               </div>
-              <div class="fp-fsec">发送参数 · 高级设置<span class="tag">单报文上限 · 超限自动拆分</span></div>
+              <div class="fp-fsec">单报文上限<span class="tag">超过上限自动拆成多个报文</span></div>
               <div class="fp-frow fw-limit-row">
-                <div class="fld"><label>单报文最大测点数<span class="hint">1 ~ 1000</span></label><input id="fwSendMaxPts" value="100" inputmode="numeric" /></div>
-                <div class="fld"><label>单报文最大字节数<span class="hint">256 ~ 1048576</span></label><input id="fwSendMaxBytes" value="65536" inputmode="numeric" /></div>
+                <div class="fld"><label>单报文最多测点数<span class="hint">1 ~ 1000</span></label><input id="fwSendMaxPts" value="100" inputmode="numeric" /></div>
+                <div class="fld"><label>单报文最大体积（字节）<span class="hint">256 ~ 1048576</span></label><input id="fwSendMaxBytes" value="65536" inputmode="numeric" /></div>
                 <div class="fw-send-est" id="fwFmtLimitEst"></div>
               </div>
-              <div class="fp-fsec">测点上送节奏<span class="tag">周期上报 / 变化合并的节拍；报警事件独立通道出现即发</span></div>
+              <div class="fp-fsec">测点上送策略<span class="tag">作用于全部点位 · 五选一</span></div>
               <div class="fp-frow">
-                <div class="fld full"><div class="d-hint fw-scope-hint" id="fwScopeHint">本组只管<strong>数据点报文</strong>的周期节拍（批量上送周期 = 后端 mqtt.publish_interval）。每个数据点具体用<strong>周期全量明细 / 最新快照 / 窗口聚合 / 变化立即 / 变化周期合并</strong>，以及死区与心跳，请在「点位配置」中按点位设置上报策略（或继承系统设置里的全局默认策略）。<strong>报警事件不走这里</strong>——点位报警/系统告警独立事件通道即时报，<strong>报警规则仅本地 Web/API 生效，不上 MQTT</strong>。</div></div>
+                <div class="fld full"><div class="d-hint fw-scope-hint" id="fwScopeHint">这里统一配置全部数据点的上报策略与上报周期；本地历史与实时画面始终保留原始样本。报警事件不走这里：点位报警、系统告警走独立事件通道，出现即发；报警规则只在网关本地生效。</div></div>
               </div>
               <div class="fp-frow">
-                <div class="fld"><label>批量上送周期 (s)<span class="hint" id="fwPtCycleLabelHint">周期上报与周期合并的统一节拍</span></label><input id="fwPtCycle" value="5" inputmode="numeric" />
-                  <div class="d-hint">仅影响周期类上报策略的出队节拍；变化立即上报走紧急通道，不受此周期限频</div>
+                <div class="fld"><label>上报策略</label>
+                  <select id="fwReportStrategy">
+                    <option value="full_detail">周期·全量明细</option>
+                    <option value="latest_snapshot">周期·最新快照</option>
+                    <option value="window_aggregate">周期·窗口聚合</option>
+                    <option value="immediate">变化·立即上报</option>
+                    <option value="coalesced">变化·周期合并</option>
+                  </select>
                 </div>
+                <div class="fld" id="fldFwReportWindow"><label>聚合窗口（秒）<span class="hint">1 ~ 2592000</span></label><input id="fwReportWindow" value="60" inputmode="numeric" /></div>
+                <div class="fld" id="fldFwReportFunc"><label>聚合函数</label>
+                  <select id="fwReportFunc">
+                    <option value="last">最后值 last</option>
+                    <option value="avg">平均值 avg</option>
+                    <option value="max">最大值 max</option>
+                    <option value="min">最小值 min</option>
+                    <option value="sum">求和 sum</option>
+                  </select>
+                </div>
+              </div>
+              <div class="fp-frow">
+                <div class="fld full"><div class="d-hint" id="fwStrategyHint">每个样本都上行，不做去重与合并。</div></div>
+              </div>
+              <div class="fp-frow">
+                <div class="fld"><label>上报周期（秒）<span class="hint" id="fwPtCycleLabelHint">周期类策略的出队节拍</span></label><input id="fwPtCycle" value="5" inputmode="numeric" /></div>
+                <div class="fld"><label>变化死区<span class="hint">>= 0 · 0 = 任何差异</span></label><input id="fwDeadband" value="0" inputmode="decimal" /></div>
+                <div class="fld"><label>心跳补发周期（秒）<span class="hint">0 = 关闭</span></label><input id="fwHeartbeat" value="0" inputmode="numeric" /></div>
+              </div>
+              <div class="fp-frow">
+                <div class="fld full"><div class="d-hint">所有策略共同规则：首个样本必报；质量异常（失败 / 存疑）立即上行；质量恢复强制上报；非数字值不参与死区比较。变化立即上报走紧急通道，不受上报周期限频。</div></div>
               </div>
               <div class="fp-pgroup" data-proto="MQTT">
                 <div class="fp-fsec">MQTT · 连接与发布<span class="tag">客户端 ID / 认证 / 主题 / QoS · 常用项</span></div>
                 <div class="fp-frow">
-                  <div class="fld"><label>客户端 ID</label><input id="fwMqttClientId" value="gw_demo_w10" /></div>
+                  <div class="fld"><label>客户端 ID（网关标识）</label><input id="fwMqttClientId" value="gw_demo_w10" /></div>
                   <div class="fld"><label>认证方式</label><select id="fwMqttAuth"><option>匿名</option><option>用户名 / 密码</option></select></div>
                   <div class="fld off" id="fldMqttUser"><label>用户名</label><input id="fwMqttUser" value="demo" /></div>
                   <div class="fld off" id="fldMqttPass"><label>密码</label><input id="fwMqttPass" type="password" value="demo" /></div>
                 </div>
                 <div class="fp-frow">
-                  <div class="fld wide"><label>发布主题 (Topic)</label><input id="fwMqttTopic" value="/gateway/DEMO_W10/data" /></div>
-                  <div class="fld"><label>QoS</label><select id="fwMqttQos"><option value="0">0 · 最多一次</option><option value="1">1 · 至少一次</option><option value="2">2 · 仅一次</option></select></div>
+                  <div class="fld wide"><label>数据主题（Topic）</label><input id="fwMqttTopic" value="/gateway/DEMO_W10/data" /></div>
+                  <div class="fld"><label>QoS</label><select id="fwMqttQos"><option value="0">0 · 最多一次</option><option value="1">1 · 至少一次</option><option value="2">2 · 恰好一次</option></select></div>
+                </div>
+                <div class="fp-frow">
+                  <div class="fld full"><div class="d-hint" id="fwMqttQosHint">1（至少一次）：等待 broker 确认，超时自动重发，可能重复；0（最多一次）：发出即视为送达，不重发，断线可能丢失；2（恰好一次）：四次握手确认，不重复但更慢。</div></div>
                 </div>
                 <div class="fp-frow">
                   <div class="fld full"><label>附加发布主题<span class="hint">选填 · 每行一个，最多 8 个；同 Broker 多主题扇出</span></label>
-                    <textarea id="fwMqttExtraTopics" rows="2" placeholder="如 /gateway/DEMO_W10/data_backup&#10;每行一个主题；与主主题共用连接、QoS1、报文内容与 seq"></textarea>
-                    <div class="d-hint">同一 Broker 上把同一份数据同时发往主主题和这些附加主题，不同平台可分别订阅各自主题入库。重复、中文、空格或通配符会被拦截；全部主题共用主主题的 QoS1 与同一份报文 / seq。</div>
+                    <textarea id="fwMqttExtraTopics" rows="2" placeholder="如 /gateway/DEMO_W10/data_backup&#10;每行一个主题；与数据主题共用连接、QoS、报文内容与 seq"></textarea>
+                    <div class="d-hint">同一 Broker 上把同一份数据同时发往数据主题和这些附加主题，不同平台可分别订阅各自主题入库。重复、中文、空格或通配符会被拦截；全部主题共用上面选择的 QoS 与同一份报文 / seq。</div>
                   </div>
                 </div>
                 <div class="fp-fsec">MQTT · 高级设置<span class="tag">协议版本 / 会话保活 / 加密证书 / 报警与遗嘱 · 点击展开</span></div>
                 <div class="fp-frow">
                   <div class="fld"><label>协议版本</label><select id="fwMqttVer"><option value="3.1.1">MQTT 3.1.1</option><option value="5.0">MQTT 5.0</option></select></div>
-                  <div class="fld"><label>Clean Session<span class="hint">启用 = 每次重置会话</span></label>
+                  <div class="fld"><label>清理会话（Clean Session）<span class="hint">启用 = 每次重置会话</span></label>
                     <div class="fw-switch-row">
-                      <button type="button" class="fw-switch" id="fwMqttCleanSw" role="switch" aria-checked="true" aria-label="Clean Session"><i></i><span id="fwMqttCleanTxt">启用</span></button>
+                      <button type="button" class="fw-switch" id="fwMqttCleanSw" role="switch" aria-checked="true" aria-label="清理会话"><i></i><span id="fwMqttCleanTxt">启用</span></button>
                       <input type="hidden" id="fwMqttClean" value="启用" />
                     </div>
                   </div>
-                  <div class="fld"><label>心跳周期 (s)</label><input id="fwMqttKeep" value="30" /></div>
-                  <div class="fld"><label>重连间隔 (s)<span class="hint">1 ~ 3600</span></label><input id="fwMqttReconnect" value="5" inputmode="numeric" /></div>
+                  <div class="fld"><label>保活周期（秒）<span class="hint">MQTT 协议保活，与数据心跳无关</span></label><input id="fwMqttKeep" value="30" /></div>
+                  <div class="fld"><label>断线重连间隔（秒）<span class="hint">1 ~ 3600</span></label><input id="fwMqttReconnect" value="5" inputmode="numeric" /></div>
                 </div>
                 <!-- 按依赖链排：传输加密 → 证书；认证方式已在上方「连接与发布」 -->
                 <div class="fp-frow fw-pair-row">
@@ -284,11 +313,11 @@
                   <div class="fld"><label>客户端私钥<span class="hint">双向 TLS 必填 · 网关设备上的路径</span></label><input id="fwMqttClientKey" value="" placeholder="网关设备路径，如 /etc/gateway/client.key" /></div>
                 </div>
                 <div class="fp-frow">
-                  <div class="fld"><label>报警主题<span class="hint">选填</span></label><input id="fwMqttAlarmTopic" value="" placeholder="留空 = /gateway/{gwId}/alarm" /></div>
-                  <div class="fld"><label>遗嘱主题<span class="hint">选填</span></label><input id="fwMqttWill" value="" placeholder="如 /gateway/DEMO_W10/offline，留空不启用" />
+                  <div class="fld"><label>报警主题（Topic）<span class="hint">选填</span></label><input id="fwMqttAlarmTopic" value="" placeholder="留空 = /gateway/{gwId}/alarm" /></div>
+                  <div class="fld"><label>遗嘱主题（Topic）<span class="hint">选填</span></label><input id="fwMqttWill" value="" placeholder="如 /gateway/DEMO_W10/offline，留空不启用" />
                     <div class="d-hint">异常掉线时由 Broker 代发；正常断开不触发</div>
                   </div>
-                  <div class="fld"><label>遗嘱内容 (Payload)<span class="hint">选填</span></label><input id="fwMqttWillPayload" value="" placeholder="如 {&quot;online&quot;:false}，留空按空消息下发" />
+                  <div class="fld"><label>遗嘱内容<span class="hint">选填</span></label><input id="fwMqttWillPayload" value="" placeholder="如 {&quot;online&quot;:false}，留空按空消息下发" />
                     <div class="d-hint">随遗嘱主题下发；先填遗嘱主题才生效</div>
                   </div>
                 </div>
@@ -302,11 +331,13 @@
                     <div class="d-hint" id="fwMqttResumeHint">断线期间数据先写缓存，恢复连接后按补传速率重发，补传报文 latest=false</div>
                   </div>
                   <div class="fld"><label>缓存位置</label><select id="fwMqttResumeStore"><option>本地文件（断电保持）</option><option>内存</option></select></div>
-                  <div class="fld"><label>缓存上限 (条)</label><input id="fwMqttResumeMax" value="10000" inputmode="numeric" /></div>
-                  <div class="fld"><label>溢出策略</label><select id="fwMqttResumePolicy"><option>覆盖最旧</option><option>拒绝新数据</option></select></div>
-                  <div class="fld"><label>补传速率 (条 / 秒)</label><input id="fwMqttResumeRate" value="50" inputmode="numeric" /></div>
-                  <div class="fld full"><label>补传主题 (Topic)</label><input id="fwMqttResumeTopic" value="/gateway/DEMO_W10/replay" placeholder="留空则与发布主题相同（只靠 latest 区分）" />
-                    <div class="d-hint">补传数据发到这个主题，实时数据仍走上面的「发布主题」；留空则与实时共用主题、靠 latest 区分。</div>
+                  <div class="fld"><label>缓存上限（条）</label><input id="fwMqttResumeMax" value="10000" inputmode="numeric" /></div>
+                </div>
+                <div class="fp-frow">
+                  <div class="fld"><label>缓存写满时</label><select id="fwMqttResumePolicy"><option>覆盖最旧</option><option>拒绝新数据</option></select></div>
+                  <div class="fld"><label>补传速率（条/秒）</label><input id="fwMqttResumeRate" value="50" inputmode="numeric" /></div>
+                  <div class="fld"><label>补传主题（Topic）</label><input id="fwMqttResumeTopic" value="/gateway/DEMO_W10/replay" placeholder="留空则与数据主题相同（只靠 latest 区分）" />
+                    <div class="d-hint">补传数据发到这个主题，实时数据仍走上面的「数据主题」；留空则与实时共用主题、靠 latest 区分。</div>
                   </div>
                 </div>
                 <div class="fw-resume-check" id="fwResumeCheck" role="status">
@@ -317,7 +348,7 @@
               <div class="fp-pgroup" data-proto="Webhook">
                 <div class="fp-fsec">Webhook · 请求与认证<span class="tag">回调路径 / 方法 / 鉴权 · 常用项</span></div>
                 <div class="fp-frow">
-                  <div class="fld full"><label>回调路径 (Path)</label><input id="fwHookPath" value="/api/energy" /></div>
+                  <div class="fld full"><label>数据回调路径</label><input id="fwHookPath" value="/api/energy" /></div>
                   <div class="fld"><label>请求方法</label><select id="fwHookMethod"><option>POST</option><option>PUT</option></select></div>
                   <div class="fld"><label>认证方式</label><select id="fwHookAuth"><option>匿名</option><option>Token</option><option>Basic</option></select></div>
                   <div class="fld full off" id="fldHookToken"><label id="fwHookTokenLabel">Token</label><input id="fwHookToken" value="" placeholder="Bearer Token，可留空" /></div>
@@ -345,15 +376,15 @@
                   <div class="fld"><label>客户端私钥<span class="hint">双向必填 · 网关设备上的路径</span></label><input id="fwHookClientKey" value="" placeholder="网关设备路径，如 /etc/gateway/client.key" /></div>
                 </div>
                 <div class="fp-frow">
-                  <div class="fld"><label>期望状态码</label><select id="fwHookOkCode"><option value="2xx">2xx（任意成功码）</option><option value="200">仅 200</option></select></div>
-                  <div class="fld"><label>非成功时重试</label>
+                  <div class="fld"><label>成功状态码</label><select id="fwHookOkCode"><option value="2xx">2xx（任意成功码）</option><option value="200">仅 200</option></select></div>
+                  <div class="fld"><label>失败时重试</label>
                     <div class="fw-switch-row">
-                      <button type="button" class="fw-switch" id="fwHookRetrySw" role="switch" aria-checked="true" aria-label="非成功时重试"><i></i><span id="fwHookRetryTxt">重试</span></button>
+                      <button type="button" class="fw-switch" id="fwHookRetrySw" role="switch" aria-checked="true" aria-label="失败时重试"><i></i><span id="fwHookRetryTxt">重试</span></button>
                       <input type="hidden" id="fwHookRetry" value="重试" />
                     </div>
                     <div class="d-hint">停用后非成功只记失败，不再按发送参数重发</div>
                   </div>
-                  <div class="fld"><label>响应体判定<span class="hint">选填</span></label><input id="fwHookOkBody" value="" placeholder="如 code==0，留空只看状态码" />
+                  <div class="fld"><label>成功响应体判定<span class="hint">选填</span></label><input id="fwHookOkBody" value="" placeholder="如 code==0，留空只看状态码" />
                     <div class="d-hint">写成「字段==值」，仅 JSON 响应生效</div>
                   </div>
                 </div>
@@ -362,7 +393,7 @@
                    所以放在协议组之外，两种协议都显示 -->
               <div class="fp-pgroup" data-proto="MQTT Webhook">
                 <div class="fp-fsec fw-fmt-head off" id="fwFmtHead" role="button" tabindex="0" title="点击收起 / 展开数据格式预览">
-                  数据格式<span class="tag">按设备批量数组 · 固定 P00 在线状态 · latest + seq</span>
+                  数据格式<span class="tag">报文示例与字段说明 · 点击展开</span>
                   <span class="sp"></span>
                   <button class="fw-fmt-btn" id="fwFmtBtn" type="button">展开 ⌄</button>
                 </div>
@@ -395,6 +426,7 @@
                   <span class="fw-fld-chip req">gwId</span>
                   <span class="fw-fld-chip req">devId</span>
                   <span class="fw-fld-chip req">msgType</span>
+                  <span class="fw-fld-chip req">eventId</span>
                   <span class="fw-fld-chip req">seq</span>
                   <span class="fw-fld-chip req">event</span>
                   <span class="fw-fld-chip req">ruleId</span>
@@ -415,15 +447,15 @@
                 <pre class="fw-fmt-code" id="fwFmtCode"></pre>
                   <div class="fw-fmt-note">
                     <div><b id="fwFmtRouteLabel">Topic</b> <span id="fwFmtRoute"></span></div>
-                    <div class="fwFmtDataNote"><b>报文体</b>：按设备分组的 JSON 数组（每台设备一条报文）；<b>必需</b>：pointId（测点 ID）、pointValue（测点值）、pointStatus（采集状态 1 成功 / 2 存疑 / 0 失败）、sampleTsMs（毫秒采集时间戳）—— 始终输出；<b>可选</b>：devName（顶层设备名）、latest（顶层实时 / 补传标记）、sendTs（顶层可读发送时间）、pointName（测点名）、unit（单位）、sampleTs（可读采集时间）、quality（质量戳 + 原因码 qualityReason）—— 按上方勾选决定是否输出，取消勾选后该字段从示例中省略；毫秒值 sendTsMs 恒输出，且放在 points 之前，平台解析时先拿到发送时间再看测点。</div>
-                    <div class="fwFmtDataNote">每个测点一条记录、值与状态合并：每条设备报文固定以 P00 设备在线状态点开头（本批有数据即在线：pointValue=1、pointStatus=1、quality=GOOD、sampleTsMs=发送时刻；若采集点里已有 P00 则不重复合成），其余测点 pointStatus 1=采集成功 / 2=采到但不可信 / 0=采集失败，BAD 测点 pointValue 输出 null（没采到值，不拿旧值冒充）；质量戳原文见可选的 quality 字段，qualityReason 仅非空时输出且格式为「场景:稳定码」（如 collect_failed:TIMEOUT、value:NON_FINITE），GOOD 不输出原因码，不再单独发状态点；<b>latest</b> true = 实时批次，false = outbox 重放补传（可选）；<b>seq</b> 单调递增；<b>sendTs</b> 可读发送时间（可选）；<b>quality</b> 非 GOOD 时不更新平台当前值（可选）；测点带文本标签时额外带 <b>valueText</b>（历史兼容字段，不受勾选控制）<span id="fwFmtProtoNote"></span></div>
-                    <div class="fwFmtAlarmNote" data-dn><b>报警事件</b>：msgType=alarm、eventId 事件唯一 ID；event=raise（触发）/ clear（恢复），同一事件持续触发只发一次 raise；ruleId / ruleName / level 标明是哪条规则、什么级别；pid / pointName / value / unit 是被监控测点的 ID、名称、越限值与单位；threshold 是规则阈值（如 &gt; 45 ℃）、hold 是持续秒数、firstAtMs 是持续起点、atMs 是本次事件时间、hits 是累计命中次数；value 在离线类事件里为 null。</div>
-                    <div class="fwFmtAlarmNote" data-dn>报警事件与数据共用同一条北向通道但走独立事件队列（QoS1 + PubAck + 持久化 alarm_outbox 重试/回放）：MQTT 点位报警发到 &lt;topic&gt;/alarm（可在 MQTT 参数里改「报警主题」）、系统磁盘告警发到 &lt;topic&gt;/system/alarm；Webhook 发到「报警回调路径」，未配置时沿用数据回调路径。报警规则（alarm_rules）仅本地 Web/API 生效，不上 MQTT<span id="fwFmtAlarmProtoNote"></span></div>
+                    <div class="fwFmtDataNote"><b>必需字段</b>：pointId（测点 ID）、pointValue（测点值）、pointStatus（采集状态：1 成功 / 2 存疑 / 0 失败）、sampleTsMs（毫秒采集时间戳），始终输出。<b>可选字段</b>：devName、latest、sendTs、pointName、unit、sampleTs、quality —— 勾选后写入报文，取消勾选即省略；毫秒值 sendTsMs 恒输出且位于 points 之前。</div>
+                    <div class="fwFmtDataNote"><b>每条测点记录</b>：值与状态合并输出；每台设备报文以 P00 在线状态点开头（本批有数据即在线）。BAD 测点 pointValue 输出 null，不用旧值冒充；qualityReason 仅在非 GOOD 时输出（格式「场景:稳定码」）。<b>latest</b>：true 实时批次 / false 补传批次；<b>seq</b> 单调递增；带文本标签的测点额外输出 valueText。<span id="fwFmtProtoNote"></span></div>
+                    <div class="fwFmtAlarmNote" data-dn><b>报警事件字段</b>：msgType=alarm、eventId（事件唯一 ID）、event（raise 触发 / clear 恢复，同一事件持续触发只发一次 raise）、ruleId / ruleName / level（规则与级别）、pid / pointName / value / unit（被监控测点）、threshold（阈值）、hold（持续秒数）、firstAtMs（持续起点）、atMs（事件时间）、hits（累计命中次数）；离线类事件 value 为 null。</div>
+                    <div class="fwFmtAlarmNote" data-dn><b>报警通道</b>：报警与数据共用连接但走独立事件队列（按上面选择的 QoS 确认，持久化重试 / 回放）。MQTT 点位报警发到 &lt;topic&gt;/alarm、系统磁盘告警发到 &lt;topic&gt;/system/alarm；Webhook 发到「报警回调路径」，未配置时沿用数据回调路径。报警规则只在网关本地生效，不上 MQTT。<span id="fwFmtAlarmProtoNote"></span></div>
                     <div class="fwFmtLimitNote" id="fwFmtLimitNote"></div>
                   </div>
                 </div>
               </div>
-              <div class="fp-hint"><span id="fwProtoHint"></span> 南向配置负责采集，北向配置负责发送；协议、地址与发送参数只影响上送通道，与南向采集通道互不通用。</div>
+              <div class="fp-hint"><span id="fwProtoHint"></span> 南向负责采集，北向负责上送；这里的协议、地址与策略只影响上送通道，与南向采集通道互不通用。</div>
             </div>
           </div>
 
@@ -549,16 +581,16 @@
             <div class="fr-pts" id="frPts"></div>
           </div>
 
-          <div class="fr-sec" id="frSec3"><b>③ 怎么发</b><span class="hint">上送策略在点位配置里按点位设置</span></div>
+          <div class="fr-sec" id="frSec3"><b>③ 怎么发</b><span class="hint">上报策略与批量周期统一在「目标与参数」配置</span></div>
           <!-- 数据点规则不再单独配周期/变化/死区：展示目标级批量周期与点位级策略说明 -->
           <div class="fld full" id="frPolicyNote">
             <label>上送节奏<span class="hint" id="frPolicyHint">只读 · 继承自目标「—」的发送参数</span></label>
             <div class="fr-policy">
               <span class="fr-policy-tag">继承</span>
-              <span class="fr-policy-text" id="frPolicyText">每 5 秒周期节拍 · 具体策略按点位上报策略</span>
+              <span class="fr-policy-text" id="frPolicyText">每 5 秒周期节拍 · 上报策略在「目标与参数」配置</span>
               <button class="btn-light" id="frPolicyGo" type="button" title="去「目标与参数」修改批量上送周期；当前规则草稿会保留，改完可返回继续">修改</button>
             </div>
-            <div class="fr-scope-tip">周期全量明细 / 最新快照 / 窗口聚合 / 变化立即 / 变化周期合并、死区与心跳均在「点位配置」按点位设置；本规则只决定选哪些点位 / 报警事件上送</div>
+            <div class="fr-scope-tip">周期全量明细 / 最新快照 / 窗口聚合 / 变化立即 / 变化周期合并、死区与心跳统一在「目标与参数」配置；本规则只决定选哪些点位 / 报警事件上送</div>
           </div>
           <!-- 报警事件专用：按级别过滤 + 设备/测点范围 + 是否补发恢复事件，不设周期 / 死区 -->
           <div class="fld full" id="frAlarmBox" data-dn>
@@ -1203,12 +1235,7 @@
           <div class="d-fld"><label>CT 变比</label><input id="dCt" type="number" min="0" step="any" placeholder="如 30"></div>
           <div class="d-fld"><label>PT 变比</label><input id="dPt" type="number" min="0" step="any" placeholder="如 100"></div>
           <div class="d-fld d-span2"><label>公式（优先于倍率 × 原始值 + 偏移）</label><input id="dFormula" placeholder="留空则按倍率与偏移换算"></div>
-          <div class="d-fld d-span2"><label>数据点上报策略（仅影响北向上行，本地历史/实时始终保留原始样本）</label><select id="dReportStrategy"><option value="">继承全局默认</option><option value="full_detail">周期·全量明细（每个样本都上报）</option><option value="latest_snapshot">周期·最新快照（每周期每点最新一条）</option><option value="window_aggregate">周期·窗口聚合（独立窗口闭合产出）</option><option value="immediate">变化·立即上报（超过死区立刻上行）</option><option value="coalesced">变化·周期合并（周期内只发最新变化）</option></select></div>
-          <div class="d-fld"><label>聚合窗口 (s，仅窗口聚合)</label><input id="dReportWindow" type="number" min="1" max="2592000" step="1" placeholder="如 60"></div>
-          <div class="d-fld"><label>聚合函数（仅窗口聚合）</label><select id="dReportFunc"><option value="last">最后值 last</option><option value="avg">平均值 avg</option><option value="max">最大值 max</option><option value="min">最小值 min</option><option value="sum">求和 sum</option></select></div>
-          <div class="d-fld"><label>死区（≥0；0=任何差异）</label><input id="dDeadband" type="number" min="0" step="any" value="0"></div>
-          <div class="d-fld"><label>心跳 (s；0=关闭)</label><input id="dHeartbeat" type="number" min="0" step="1" value="0"></div>
-          <div class="d-fld d-span2"><div class="d-hint">Bad/Uncertain 样本绕过策略立即上行；质量恢复强制上报；首个样本必报；NaN/Inf 绕过死区且不更新基线。心跳仅对变化/快照类策略生效。</div></div>
+          <div class="d-fld d-span2"><div class="d-hint">数据点上报策略（周期全量明细 / 最新快照 / 窗口聚合 / 变化立即 / 变化周期合并、死区、心跳）统一在「北向配置 → 目标与参数」配置，作用于全部点位；本地历史与实时始终保留原始样本。</div></div>
         </div>
         <div class="d-sec virt-hide">报警与写入</div>
         <div class="d-grid2 virt-hide">

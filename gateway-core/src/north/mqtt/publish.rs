@@ -11,12 +11,11 @@ use std::time::Duration;
 
 use flate2::write::GzEncoder;
 use flate2::Compression;
-use rumqttc::QoS;
 use tokio::sync::oneshot;
 
 use super::{
-    next_ack_id, remove_slot_and_count_orphan, remove_slot_by_ack_id, MqttClient, OutboxCmd,
-    OutgoingMsg, PendingAckSlot, CIRCUIT_COOLDOWN_SECS,
+    next_ack_id, qos_from_u8, qos_needs_ack, remove_slot_and_count_orphan, remove_slot_by_ack_id,
+    MqttClient, OutboxCmd, OutgoingMsg, PendingAckSlot, CIRCUIT_COOLDOWN_SECS,
 };
 
 /// 自适应单批条数下限。
@@ -215,17 +214,26 @@ impl MqttClient {
         // P3: 异步持久化到 outbox（同 Broker 多主题扇出时每主题一行，共享 data_id / payload）。
         // 写入器与 Ack/Remove 都按 (protocol, data_id) 批量生效，整批成功才确认、失败整批清理。
         let data_id = data_id_for_ack;
-        let mut queued: Vec<OutgoingMsg> = topics
-            .iter()
-            .map(|topic| OutgoingMsg {
-                data_id,
-                data_ids: ids.clone(),
-                topic: topic.clone(),
-                payload: payload_bytes.clone(),
-                qos: 1,
-                protocol: "mqtt".into(),
-            })
-            .collect();
+        // 上行 QoS 由配置决定（0 最多一次 / 1 至少一次 / 2 恰好一次）。
+        // QoS0 无 broker 确认：不写 outbox（没有确认可对账，重连重放只会造成重复），
+        // 发布调用成功即确认队列行。
+        let qos = qos_from_u8(self.config.qos);
+        let needs_ack = qos_needs_ack(qos);
+        let mut queued: Vec<OutgoingMsg> = if needs_ack {
+            topics
+                .iter()
+                .map(|topic| OutgoingMsg {
+                    data_id,
+                    data_ids: ids.clone(),
+                    topic: topic.clone(),
+                    payload: payload_bytes.clone(),
+                    qos: self.config.qos,
+                    protocol: "mqtt".into(),
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let mut sync_msgs: Vec<OutgoingMsg> = Vec::new();
         let outbox_tx = self.outbox_cmd_tx.load_full();
         if let Some(tx) = &outbox_tx {
@@ -279,6 +287,21 @@ impl MqttClient {
         //   （已成功主题可能收到重复报文，QoS1 at-least-once 由下游按 seq 幂等）。
         let ack_timeout = Duration::from_secs(self.config.ack_timeout_secs.unwrap_or(10));
         for topic in &topics {
+            if !needs_ack {
+                // QoS0：不登记槽位、不等待确认（也不产生 PubAck/PubComp，不会扰乱 FIFO）
+                if let Err(e) = self
+                    .client
+                    .publish(topic, qos, false, payload_bytes.clone())
+                    .await
+                {
+                    tracing::warn!(topic = %topic, "mqtt publish failed (qos0): {}", e);
+                    self.metrics.inc_mqtt_publish(false);
+                    self.queue.release(ids).await;
+                    self.record_circuit_failure();
+                    return BatchOutcome::Failed;
+                }
+                continue;
+            }
             let (tx, rx) = oneshot::channel();
             let ack_id = next_ack_id(&self.ack_id_gen);
             self.pending_ack.lock().push_back(PendingAckSlot {
@@ -288,7 +311,7 @@ impl MqttClient {
             });
             match self
                 .client
-                .publish(topic, QoS::AtLeastOnce, false, payload_bytes.clone())
+                .publish(topic, qos, false, payload_bytes.clone())
                 .await
             {
                 Ok(_) => {

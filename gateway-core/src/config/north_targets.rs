@@ -190,6 +190,89 @@ fn send_u64(t: &NorthTargetConfig, key: &str) -> Option<u64> {
     }
 }
 
+/// 读取 `send` 中的浮点字段：兼容字符串与数字两种 JSON 形态。
+fn send_f64(t: &NorthTargetConfig, key: &str) -> Option<f64> {
+    match t.send.get(key) {
+        Some(Value::String(s)) => s.trim().parse::<f64>().ok(),
+        Some(Value::Number(n)) => n.as_f64(),
+        _ => None,
+    }
+}
+
+/// 解析北向目标 `send` 中的上报策略（北向配置页「目标与参数」唯一配置入口）。
+///
+/// 字段：`reportStrategy`（五选一枚举）、`reportWindow` / `reportFunc`（仅窗口聚合）、
+/// `deadband`、`heartbeat`。未配置 `reportStrategy` 时返回 `Ok(None)`（保持既有全局策略）。
+/// 校验与运行时映射共用本函数，避免两侧口径漂移。
+pub(crate) fn send_report_policy(
+    t: &NorthTargetConfig,
+) -> Result<Option<crate::config::ReportPolicy>, String> {
+    let raw = match t.send.get("reportStrategy") {
+        None | Some(Value::Null) => return Ok(None),
+        Some(Value::String(s)) if s.trim().is_empty() => return Ok(None),
+        Some(Value::String(s)) => s.trim().to_string(),
+        Some(other) => return Err(format!("send.reportStrategy 必须是字符串，当前 {other}")),
+    };
+    let strategy: crate::config::ReportStrategy = serde_json::from_value(Value::String(raw))
+        .map_err(|_| {
+            "send.reportStrategy 取值非法（仅支持 full_detail / latest_snapshot / window_aggregate / immediate / coalesced）".to_string()
+        })?;
+    let deadband = match t.send.get("deadband") {
+        None | Some(Value::Null) => 0.0,
+        Some(Value::String(s)) if s.trim().is_empty() => 0.0,
+        Some(_) => {
+            send_f64(t, "deadband").ok_or_else(|| "send.deadband 必须是非负数值".to_string())?
+        }
+    };
+    let heartbeat_secs = match t.send.get("heartbeat") {
+        None | Some(Value::Null) => 0,
+        Some(Value::String(s)) if s.trim().is_empty() => 0,
+        Some(_) => send_u64(t, "heartbeat")
+            .ok_or_else(|| "send.heartbeat 必须是非负整数秒（0 = 关闭）".to_string())?,
+    };
+    let mut policy = crate::config::ReportPolicy {
+        strategy,
+        window_secs: None,
+        function: None,
+        deadband,
+        heartbeat_secs,
+    };
+    if strategy == crate::config::ReportStrategy::WindowAggregate {
+        let window = match t.send.get("reportWindow") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) if s.trim().is_empty() => None,
+            Some(_) => Some(
+                send_u64(t, "reportWindow")
+                    .ok_or_else(|| "send.reportWindow 必须是整数秒".to_string())?,
+            ),
+        };
+        policy.window_secs = window;
+        let func_raw = match t.send.get("reportFunc") {
+            None | Some(Value::Null) => None,
+            Some(Value::String(s)) if s.trim().is_empty() => None,
+            Some(Value::String(s)) => Some(s.trim().to_string()),
+            Some(other) => {
+                return Err(format!("send.reportFunc 必须是字符串，当前 {other}"));
+            }
+        };
+        if let Some(f) = func_raw {
+            let func: crate::engine::model::AggFn = serde_json::from_value(Value::String(f))
+                .map_err(|_| {
+                    "send.reportFunc 取值非法（仅支持 last / avg / max / min / sum）".to_string()
+                })?;
+            policy.function = Some(func);
+        } else {
+            policy.function = Some(crate::engine::model::AggFn::Last);
+        }
+    }
+    let errs = policy.semantic_errors(&format!("north_targets.send({})", t.name));
+    if errs.is_empty() {
+        Ok(Some(policy))
+    } else {
+        Err(errs.join("; "))
+    }
+}
+
 /// 北向目标 host 基本格式校验：禁止空白/控制字符/URL 分隔符与非法裸 IPv6；
 /// 带方括号的 IPv6 字面量（如 `[::1]`）允许。
 fn validate_target_host(host: &str) -> Result<(), String> {

@@ -179,20 +179,21 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                         }
                     }
                     Ok(Event::Incoming(Incoming::PubAck(_))) => {
-                        // P1-4 修复：reconcile_puback 先对账孤儿计数——超时/
+                        // P1-4 修复：confirm_pending 先对账孤儿计数——超时/
                         // 失败路径按 ack_id 移除槽位时递增 orphan_acks（publish
-                        // 可能已发出、PubAck 迟到）。orphan>0 时本次 PubAck 属于
+                        // 可能已发出、确认迟到）。orphan>0 时本次确认属于
                         // 已被移除的槽位：减一并跳过 pop_front，防止偷走 FIFO
                         // 头部（后续批次的真实 ack 槽位）造成假确认 → 丢数据。
-                        match reconcile_puback(&pending_ack, &orphan_acks) {
-                            Some(slot) => {
-                                tracing::trace!(data_id = slot.data_id, "mqtt PubAck received");
-                                let _ = slot.tx.send(());
-                            }
-                            None => {
-                                tracing::debug!("mqtt PubAck consumed as orphan (late ack)");
-                            }
-                        }
+                        confirm_pending(&pending_ack, &orphan_acks, "puback");
+                    }
+                    Ok(Event::Incoming(Incoming::PubRec(_))) => {
+                        // QoS2 握手中间态：rumqttc 已自动回 PubRel，槽位确认必须等 PubComp，
+                        // 此处**不得**消费槽位（否则会在握手完成前提前确认）。
+                        tracing::trace!("mqtt PubRec received (qos2 handshake in progress)");
+                    }
+                    Ok(Event::Incoming(Incoming::PubComp(_))) => {
+                        // QoS2 握手完成：与 QoS1 的 PubAck 同口径确认槽位。
+                        confirm_pending(&pending_ack, &orphan_acks, "pubcomp");
                     }
                     Ok(Event::Incoming(Incoming::Disconnect)) => {
                         // Bug 54: 断连时立即更新 connected 状态，
@@ -455,6 +456,19 @@ impl MqttClient {
                 return false;
             }
         };
+        let qos = qos_from_u8(self.config.qos);
+        if !qos_needs_ack(qos) {
+            // QoS0：不登记槽位（无确认事件），发布成功即视为已发出。
+            return match self.client.publish(topic, qos, false, payload).await {
+                Ok(_) => true,
+                Err(e) => {
+                    tracing::warn!("mqtt publish_raw (qos0) to {} failed: {}", topic, e);
+                    self.metrics.inc_mqtt_publish(false);
+                    self.record_circuit_failure();
+                    false
+                }
+            };
+        }
         let ack_id = next_ack_id(&self.ack_id_gen);
         let (tx, _rx) = oneshot::channel();
         self.pending_ack.lock().push_back(PendingAckSlot {
@@ -462,11 +476,7 @@ impl MqttClient {
             data_id: 0, // 非队列来源
             tx,
         });
-        match self
-            .client
-            .publish(topic, QoS::AtLeastOnce, false, payload)
-            .await
-        {
+        match self.client.publish(topic, qos, false, payload).await {
             Ok(_) => true,
             Err(e) => {
                 // publish 调用本身失败：消息未入 rumqttc 队列，不会有

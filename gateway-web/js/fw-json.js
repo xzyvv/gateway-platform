@@ -268,7 +268,7 @@ function renderFwFmt(){
   code.textContent = hook ? fwHookRequest(p.data) : JSON.stringify(p.data, null, 2);
   fwFmtLimitInfo(p.data, false);
   const note = $('#fwFmtProtoNote');
-  if(label) label.textContent = hook ? '请求' : '发布主题 (Topic)';
+  if(label) label.textContent = hook ? '请求' : '数据主题（Topic）';
   if(route) route.textContent = hook ? fwHookUrl() : fwMqttRoute(p.topics);
   const extraTopics = (typeof fwParseExtraTopics === 'function')
     ? fwParseExtraTopics(fwVal('#fwMqttExtraTopics')) : [];
@@ -278,7 +278,7 @@ function renderFwFmt(){
       + fwPtFallbackNote()
     : '；发布主题形如 /gateway/{gwId}/{devId}/data，gwId 取客户端 ID'
       + (extraTopics.length
-          ? '；附加主题（同 Broker 多主题扇出，同一份报文 / 同一个 seq / QoS1 同时发往）：' + extraTopics.join('、')
+          ? '；附加主题（同 Broker 多主题扇出，同一份报文 / 同一个 seq / 同一 QoS 同时发往）：' + extraTopics.join('、')
           : '')
       + '；连接：MQTT ' + (fwVal('#fwMqttVer') || '3.1.1') + ' · ' + (fwVal('#fwMqttTls') || '不加密') + ' · Clean Session ' + (fwVal('#fwMqttClean') || '启用')
       + (fwVal('#fwMqttResume') === '停用'
@@ -342,7 +342,11 @@ function fwHookJudgeText(){
    只在数据页签调用，报警事件走独立事件通道、不走这个节奏，说明里不掺报警口径 */
 function fwPtFallbackNote(){
   const cycle = fwVal('#fwPtCycle') || '5';
-  return '；批量上送周期 ' + cycle + ' s（mqtt.publish_interval）：按点位上报策略（周期全量明细 / 最新快照 / 窗口聚合 / 变化立即 / 变化周期合并、死区、心跳）决定每个测点何时上行';
+  const st = fwVal('#fwReportStrategy') || 'full_detail';
+  const stTxt = typeof reportStrategyText === 'function' ? reportStrategyText(st) : st;
+  const dead = fwVal('#fwDeadband') || '0';
+  const hb = fwVal('#fwHeartbeat') || '0';
+  return '；上报策略 ' + stTxt + '（目标与参数统一配置，映射 reporting.default_policy），批量上送周期 ' + cycle + ' s（mqtt.publish_interval），死区 ' + dead + '，心跳 ' + (hb === '0' ? '关闭' : hb + ' s');
 }
 /* Webhook 目标地址：方法 + 完整 URL，用于「请求」行摘要；alarm=true 时优先用报警专用路径 */
 function fwHookUrl(alarm){
