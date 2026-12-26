@@ -797,6 +797,12 @@ function fwMqttTopicErr(topic){
   if(/[^\x00-\x7F]/.test(topic)) return '只能用英文、数字和符号，不能包含中文';
   return '';
 }
+/* 长度校验统一按 UTF-8 字节数，与后端 String::len 口径一致（JS .length 是 UTF-16 码元，中文会低估） */
+function fwUtf8Bytes(s){
+  s = String(s == null ? '' : s);
+  if(typeof TextEncoder === 'function') return new TextEncoder().encode(s).length;
+  try { return encodeURIComponent(s).replace(/%[0-9A-F]{2}/gi, '_').length; } catch(e) { return s.length; }
+}
 /* 自定义请求头拆分：与后端 header_entries 一致（按行；整行含分号且每段都有冒号时按分号拆） */
 function fwHeaderEntries(raw){
   const out = [];
@@ -906,12 +912,12 @@ function fwCheckTarget(t, f, selfIdx){
   if(proto === 'MQTT' && ['0', '1', '2'].indexOf(vals.qos) < 0)
     return {ok:false, msg:'MQTT QoS 仅支持 0 / 1 / 2', field:fid('qos')};
   if(proto === 'MQTT' && vals.clientId){
-    if(vals.clientId.length > 128 || /[\x00-\x1f\x7f]/.test(vals.clientId))
-      return {ok:false, msg:'MQTT 网关标识长度不能超过 128 且不能包含控制字符', field:fid('clientId')};
+    if(fwUtf8Bytes(vals.clientId) > 128 || /[\x00-\x1f\x7f]/.test(vals.clientId))
+      return {ok:false, msg:'MQTT 网关标识长度不能超过 128 字节（UTF-8）且不能包含控制字符', field:fid('clientId')};
   }
   if(proto === 'MQTT' && vals.mqttClientId){
-    if(vals.mqttClientId.length > 65535 || /[\x00-\x1f\x7f]/.test(vals.mqttClientId))
-      return {ok:false, msg:'MQTT 客户端 ID 长度不能超过 65535 且不能包含控制字符', field:fid('mqttClientId')};
+    if(fwUtf8Bytes(vals.mqttClientId) > 65535 || /[\x00-\x1f\x7f]/.test(vals.mqttClientId))
+      return {ok:false, msg:'MQTT 客户端 ID 长度不能超过 65535 字节（UTF-8）且不能包含控制字符', field:fid('mqttClientId')};
   }
   if(proto === 'MQTT' && vals.alarmTopic){
     const aerr = fwMqttTopicErr(vals.alarmTopic);
@@ -989,25 +995,25 @@ function fwCheckTarget(t, f, selfIdx){
       return {ok:false, msg:'Webhook 的回调路径需以 / 开头', field:fid('path')};
     if(/[\s\x00-\x1f\x7f]/.test(vals.path))
       return {ok:false, msg:'Webhook 回调路径不能包含空白或控制字符', field:fid('path')};
-    if(vals.path.length > 2048)
-      return {ok:false, msg:'Webhook 回调路径长度不能超过 2048', field:fid('path')};
+    if(fwUtf8Bytes(vals.path) > 2048)
+      return {ok:false, msg:'Webhook 回调路径长度不能超过 2048 字节（UTF-8）', field:fid('path')};
     if(vals.alarmPath){
       if(!/^\//.test(vals.alarmPath))
         return {ok:false, msg:'Webhook 报警回调路径需以 / 开头（留空复用数据回调地址）', field:fid('alarmPath')};
       if(/[\s\x00-\x1f\x7f]/.test(vals.alarmPath))
         return {ok:false, msg:'Webhook 报警回调路径不能包含空白或控制字符', field:fid('alarmPath')};
-      if(vals.alarmPath.length > 2048)
-        return {ok:false, msg:'Webhook 报警回调路径长度不能超过 2048', field:fid('alarmPath')};
+      if(fwUtf8Bytes(vals.alarmPath) > 2048)
+        return {ok:false, msg:'Webhook 报警回调路径长度不能超过 2048 字节（UTF-8）', field:fid('alarmPath')};
     }
     const origin = (vals.tls === 'HTTP（不加密）' ? 'http' : 'https') + '://' + host + ':' + port;
-    if(origin.length + vals.path.length > 2048)
-      return {ok:false, msg:'Webhook 回调地址总长度不能超过 2048', field:fid('path')};
-    if(vals.alarmPath && origin.length + vals.alarmPath.length > 2048)
-      return {ok:false, msg:'Webhook 报警回调地址总长度不能超过 2048', field:fid('alarmPath')};
+    if(fwUtf8Bytes(origin + vals.path) > 2048)
+      return {ok:false, msg:'Webhook 回调地址总长度不能超过 2048 字节（UTF-8）', field:fid('path')};
+    if(vals.alarmPath && fwUtf8Bytes(origin + vals.alarmPath) > 2048)
+      return {ok:false, msg:'Webhook 报警回调地址总长度不能超过 2048 字节（UTF-8）', field:fid('alarmPath')};
     if(vals.okBody && !/^[A-Za-z_][A-Za-z0-9_.]*\s*==\s*\S+$/.test(vals.okBody))
       return {ok:false, msg:'成功响应体判定格式应为「字段==值」，如 code==0（留空只看 HTTP 2xx）', field:fid('okBody')};
-    if(vals.clientId && (vals.clientId.length > 128 || /[\x00-\x1f\x7f]/.test(vals.clientId)))
-      return {ok:false, msg:'Webhook 网关标识长度不能超过 128 且不能包含控制字符', field:fid('clientId')};
+    if(vals.clientId && (fwUtf8Bytes(vals.clientId) > 128 || /[\x00-\x1f\x7f]/.test(vals.clientId)))
+      return {ok:false, msg:'Webhook 网关标识长度不能超过 128 字节（UTF-8）且不能包含控制字符', field:fid('clientId')};
   }
   if(proto === 'Webhook' && vals.header !== FW_REDACTED_SECRET){
     /* live 读取后的脱敏占位符不是真实 header，保存时原样提交由后端还原 */

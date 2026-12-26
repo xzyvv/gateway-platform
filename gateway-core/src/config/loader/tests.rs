@@ -105,6 +105,85 @@ fn legacy_tls_aliases_normalize_without_downgrade() {
     );
 }
 
+/// N29：存量仅启用 Webhook 目标且 clientId 留空时，加载迁移应把旧 mqtt.gateway_id
+/// 回填到目标 clientId，避免升级后 gwId 从旧值静默变成 gateway；显式填写或存在
+/// 启用 MQTT 目标时不得覆盖。
+#[test]
+fn legacy_webhook_only_gateway_id_backfilled_without_silent_change() {
+    let mut cfg = GatewayConfig {
+        mqtt: crate::config::MqttConfig {
+            gateway_id: "gw1".into(),
+            ..Default::default()
+        },
+        north_targets: vec![crate::config::NorthTargetConfig {
+            name: "hook".into(),
+            proto: "Webhook".into(),
+            on: true,
+            host: "127.0.0.1".into(),
+            port: "8080".into(),
+            opts: serde_json::json!({
+                "Webhook": {"path": "/api/energy", "tls": "HTTP（不加密）", "auth": "匿名"}
+            }),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    super::sanitize_legacy_north_gateway_id(&mut cfg);
+    assert_eq!(cfg.north_targets[0].opts["Webhook"]["clientId"], "gw1");
+    crate::config::apply_effective_north_targets(&mut cfg);
+    assert_eq!(
+        cfg.webhook.as_ref().expect("webhook").gateway_id,
+        "gw1",
+        "升级后应沿用旧 mqtt.gateway_id，避免 gwId 静默变化"
+    );
+    assert!(cfg.mqtt.gateway_id.is_empty(), "MQTT 停用后旧值不再保留");
+
+    // 目标显式填写 clientId：不覆盖
+    let mut explicit = cfg.clone();
+    explicit.north_targets[0].opts["Webhook"]["clientId"] =
+        serde_json::Value::String("hook-explicit".into());
+    super::sanitize_legacy_north_gateway_id(&mut explicit);
+    assert_eq!(
+        explicit.north_targets[0].opts["Webhook"]["clientId"],
+        "hook-explicit"
+    );
+
+    // 存在启用 MQTT 目标：Webhook 继续继承 MQTT 目标的 clientId，不回填旧值
+    let mut with_mqtt = cfg.clone();
+    with_mqtt.north_targets.insert(
+        0,
+        crate::config::NorthTargetConfig {
+            name: "mqtt".into(),
+            proto: "MQTT".into(),
+            on: true,
+            host: "127.0.0.1".into(),
+            port: "1883".into(),
+            opts: serde_json::json!({
+                "MQTT": {
+                    "topic": "t/1", "tls": "不加密", "auth": "匿名", "clientId": "gw-new"
+                }
+            }),
+            ..Default::default()
+        },
+    );
+    with_mqtt.north_targets[1].opts["Webhook"]
+        .as_object_mut()
+        .expect("webhook opts")
+        .remove("clientId");
+    super::sanitize_legacy_north_gateway_id(&mut with_mqtt);
+    assert!(
+        with_mqtt.north_targets[1].opts["Webhook"]
+            .get("clientId")
+            .is_none(),
+        "存在启用 MQTT 目标时不应回填旧 mqtt.gateway_id"
+    );
+    crate::config::apply_effective_north_targets(&mut with_mqtt);
+    assert_eq!(
+        with_mqtt.webhook.as_ref().expect("webhook").gateway_id,
+        "gw-new"
+    );
+}
+
 /// 旧界面保存的目标 `send.ptCycle` 从未生效，加载时若与点位采集周期冲突，
 /// 必须回退到原 `mqtt.publish_interval`，不能因为新映射让网关起不来。
 #[test]

@@ -1986,6 +1986,19 @@ function testNorthBatch5() {
     assert.ok(html.includes('alarm_type') && html.includes('trigger 触发 / recover 恢复'), 'workbench-ui.html 报警字段说明未更新');
     assert.ok(!html.includes('raise 触发 / clear 恢复'), 'workbench-ui.html 仍保留 raise/clear 旧文案');
   });
+
+  check('north-batch8：离线预览测点复用 P00 质量判断 / 长度校验按 UTF-8 字节与后端一致', () => {
+    const fw = read('forward.js');
+    const json = read('fw-json.js');
+    assert.ok(json.includes('const p = x.p, num = Number(p.val), q = selQuality(x);'), '离线预览测点未复用 selQuality');
+    assert.ok(!json.includes("const p = x.p, num = Number(p.val), q = String(p.q || 'GOOD').toUpperCase();"), '离线预览测点仍直接读取原始质量');
+    assert.ok(fw.includes('function fwUtf8Bytes(s)') && fw.includes('TextEncoder'), '缺少 UTF-8 字节计数辅助函数');
+    assert.ok(fw.includes('fwUtf8Bytes(vals.clientId) > 128'), 'MQTT 网关标识未按 UTF-8 字节校验');
+    assert.ok(fw.includes('fwUtf8Bytes(vals.path) > 2048'), 'Webhook 回调路径未按 UTF-8 字节校验');
+    assert.ok(fw.includes('fwUtf8Bytes(vals.alarmPath) > 2048'), 'Webhook 报警回调路径未按 UTF-8 字节校验');
+    assert.ok(fw.includes('fwUtf8Bytes(origin + vals.path) > 2048') && fw.includes('fwUtf8Bytes(origin + vals.alarmPath) > 2048'), 'Webhook 回调地址总长未按 UTF-8 字节校验');
+    assert.ok(!fw.includes('vals.path.length > 2048') && !fw.includes('vals.clientId.length > 128'), '仍存在按 UTF-16 码元计数的新增长度校验');
+  });
 }
 
 /* ---------- 第四批：MQTT 5.0 会话过期时间 / QoS 确认超时 / Webhook Authorization 重叠 ---------- */

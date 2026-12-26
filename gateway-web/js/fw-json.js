@@ -147,7 +147,8 @@ function fwFmtPayloads(opt){
   };
   const points = [deviceStatus];
   sel.forEach(x => {
-    const p = x.p, num = Number(p.val), q = String(p.q || 'GOOD').toUpperCase();
+    /* 与 P00 共用 selQuality：离线设备的所有测点同样按 BAD 输出，避免 P00 离线而测点仍在线 GOOD */
+    const p = x.p, num = Number(p.val), q = selQuality(x);
     const qr = inc.quality ? fwQualityReason(p, q) : '';
     /* 测点值与采集状态合并为一条：pointValue = 工程量，pointStatus 三态见 fwPointStatus；
        BAD 表示根本没采到值，pointValue 输出 null，不拿旧值或 0 冒充真实采集值 */

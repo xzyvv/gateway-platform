@@ -105,9 +105,6 @@ pub(crate) async fn north_status(State(state): State<Arc<AppState>>) -> impl Int
     ))
 }
 
-/// D10: 磁盘健康趋势历史
-/// 返回最近 N 条磁盘剩余空间采样，对应网关核心使命"暂存数据"。
-/// 本地存储承载待上传数据，磁盘空间趋势直接决定数据能否安全暂存。
 /// N22：按通道汇总待发量。Webhook 报警走共享 outbox 的 `http_alarm` 协议分桶，
 /// MQTT 报警在独立 `alarm_outbox` 表；通道值与总积压都必须计入这两类报警积压。
 fn north_pending_totals(
@@ -124,6 +121,9 @@ fn north_pending_totals(
     )
 }
 
+/// D10: 磁盘健康趋势历史
+/// 返回最近 N 条磁盘剩余空间采样，对应网关核心使命"暂存数据"。
+/// 本地存储承载待上传数据，磁盘空间趋势直接决定数据能否安全暂存。
 pub(crate) async fn disk_health_history(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let samples = state.platform.disk_history.list();
     Json(serde_json::json!({

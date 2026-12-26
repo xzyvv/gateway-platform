@@ -145,6 +145,7 @@ impl ConfigLoader {
         // 存量配置里旧界面可选、但当前未接入的 TLS 标签（如 HTTPS 跳过校验）
         // 加载时归一到已接入标签，避免升级后 validate_all 直接拒绝启动。
         sanitize_legacy_north_tls_labels(&mut cfg);
+        sanitize_legacy_north_gateway_id(&mut cfg);
         // 北向目标与 mqtt/webhook 双源配置：磁盘加载时若存在启用的目标，按与
         // API 保存同一规则映射到运行配置节，避免手改/恢复 config.json 后不生效。
         // 全为 off 的存量目标列表不触发映射（保持 mqtt/webhook 分节原状）。
@@ -566,6 +567,53 @@ fn sanitize_legacy_north_tls_labels(cfg: &mut GatewayConfig) {
         let name = p.name.clone();
         sanitize_north_tls_opts(&name, &mut p.opts);
     }
+}
+
+/// 存量仅启用 Webhook 目标的配置若目标 `clientId` 留空，旧版本运行时会沿用遗留的
+/// `mqtt.gateway_id` 作为 gwId；新映射只在存在启用 MQTT 目标时继承，加载时把旧值
+/// 回填到首个启用 Webhook 目标的 `clientId`，避免升级后 gwId 静默变成 `gateway`。
+fn sanitize_legacy_north_gateway_id(cfg: &mut GatewayConfig) {
+    if cfg.north_targets.iter().any(|t| t.on && t.proto == "MQTT") {
+        return;
+    }
+    let legacy = cfg.mqtt.gateway_id.trim().to_string();
+    if legacy.is_empty() {
+        return;
+    }
+    let Some(idx) = cfg
+        .north_targets
+        .iter()
+        .position(|t| t.on && t.proto == "Webhook")
+    else {
+        return;
+    };
+    let target = &mut cfg.north_targets[idx];
+    let Some(opts) = target.opts.as_object_mut() else {
+        return;
+    };
+    if !opts.contains_key("Webhook") {
+        opts.insert("Webhook".to_string(), serde_json::json!({}));
+    }
+    let Some(webhook) = opts.get_mut("Webhook").and_then(|v| v.as_object_mut()) else {
+        return;
+    };
+    let explicit = webhook
+        .get("clientId")
+        .and_then(|v| v.as_str())
+        .map(str::trim)
+        .unwrap_or("");
+    if !explicit.is_empty() {
+        return;
+    }
+    webhook.insert(
+        "clientId".to_string(),
+        serde_json::Value::String(legacy.clone()),
+    );
+    tracing::info!(
+        target = %target.name,
+        legacy_gateway_id = %legacy,
+        "存量 Webhook 网关标识回填到目标 clientId，避免升级后 gwId 变化"
+    );
 }
 
 /// 存量北向目标的批量上送周期兜底：新版本开始把 `north_targets[].send.ptCycle`

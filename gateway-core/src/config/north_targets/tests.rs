@@ -797,3 +797,48 @@ fn unknown_enum_labels_rejected_and_mqtt_gateway_id_limited() {
         "128 字符合法网关标识与 QoS 1 应放行"
     );
 }
+
+/// N30：长度限制按 UTF-8 字节计数，前端与后端同口径；长中文值即使 JS length 未超限，
+/// 后端也必须拒绝，且错误文案明确为字节（UTF-8）。
+#[test]
+fn byte_length_limits_reject_long_non_ascii_values() {
+    let mut long_gw = target("mqtt-cn-gw", "MQTT", true);
+    long_gw.opts = serde_json::json!({
+        "MQTT": {
+            "topic": "t/1", "tls": "不加密", "auth": "匿名",
+            "clientId": "测".repeat(43)
+        }
+    });
+    let errs = validate_north_targets(&[long_gw]);
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("MQTT 网关标识长度不能超过 128 字节（UTF-8）")),
+        "43 个中文=129 字节应被拒: {errs:?}"
+    );
+
+    let mut long_path = target("hook-cn-path", "Webhook", true);
+    long_path.opts = serde_json::json!({
+        "Webhook": {
+            "path": format!("/{}", "测".repeat(683)),
+            "tls": "HTTP（不加密）", "auth": "匿名"
+        }
+    });
+    let errs = validate_north_targets(&[long_path]);
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("Webhook 回调路径长度不能超过 2048 字节（UTF-8）")),
+        "683 个中文路径=2050 字节应被拒: {errs:?}"
+    );
+
+    let mut ok = target("hook-cn-ok", "Webhook", true);
+    ok.opts = serde_json::json!({
+        "Webhook": {
+            "path": format!("/{}", "测".repeat(100)),
+            "tls": "HTTP（不加密）", "auth": "匿名"
+        }
+    });
+    assert!(
+        validate_north_targets(&[ok]).is_empty(),
+        "100 个中文路径=301 字节且总长未超限应放行"
+    );
+}

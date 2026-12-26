@@ -327,18 +327,18 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                         ));
                     }
                 }
-                // 网关标识（gwId，选填）：与 Webhook 同口径限制 128 字符且不含控制字符
+                // 网关标识（gwId，选填）：与 Webhook 同口径限制 128 字节且不含控制字符
                 let gw_id = opt_str(t, "MQTT", "clientId").trim();
                 if gw_id.len() > 128 || gw_id.chars().any(|c| c.is_control()) {
                     errors.push(format!(
-                        "{tag} 的 MQTT 网关标识长度不能超过 128 且不能包含控制字符"
+                        "{tag} 的 MQTT 网关标识长度不能超过 128 字节（UTF-8）且不能包含控制字符"
                     ));
                 }
                 // MQTT 协议 ClientId 覆盖值（选填）：留空自动生成
                 let proto_cid = opt_str(t, "MQTT", "mqttClientId").trim();
                 if proto_cid.len() > 65535 || proto_cid.chars().any(|c| c.is_control()) {
                     errors.push(format!(
-                        "{tag} 的 MQTT 客户端 ID 长度不能超过 65535 且不能包含控制字符"
+                        "{tag} 的 MQTT 客户端 ID 长度不能超过 65535 字节（UTF-8）且不能包含控制字符"
                     ));
                 }
                 // 自定义报警主题（留空 = <数据主题>/alarm）
@@ -412,7 +412,9 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     errors.push(format!("{tag} 的 Webhook 回调路径不能包含空白或控制字符"));
                     false
                 } else if path.len() > 2048 {
-                    errors.push(format!("{tag} 的 Webhook 回调路径长度不能超过 2048"));
+                    errors.push(format!(
+                        "{tag} 的 Webhook 回调路径长度不能超过 2048 字节（UTF-8）"
+                    ));
                     false
                 } else {
                     true
@@ -479,7 +481,9 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     + host.len()
                     + if port.is_empty() { 0 } else { 1 + port.len() };
                 if path_ok && origin_len + path.len() > 2048 {
-                    errors.push(format!("{tag} 的 Webhook 回调地址总长度不能超过 2048"));
+                    errors.push(format!(
+                        "{tag} 的 Webhook 回调地址总长度不能超过 2048 字节（UTF-8）"
+                    ));
                 }
                 let alarm_path = opt_str(t, "Webhook", "alarmPath");
                 let alarm_path = alarm_path.trim();
@@ -494,9 +498,13 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                             "{tag} 的 Webhook 报警回调路径不能包含空白或控制字符"
                         ));
                     } else if alarm_path.len() > 2048 {
-                        errors.push(format!("{tag} 的 Webhook 报警回调路径长度不能超过 2048"));
+                        errors.push(format!(
+                            "{tag} 的 Webhook 报警回调路径长度不能超过 2048 字节（UTF-8）"
+                        ));
                     } else if origin_len + alarm_path.len() > 2048 {
-                        errors.push(format!("{tag} 的 Webhook 报警回调地址总长度不能超过 2048"));
+                        errors.push(format!(
+                            "{tag} 的 Webhook 报警回调地址总长度不能超过 2048 字节（UTF-8）"
+                        ));
                     }
                 }
                 let method = opt_str(t, "Webhook", "method").trim();
@@ -525,7 +533,7 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                 let gw = opt_str(t, "Webhook", "clientId").trim();
                 if gw.len() > 128 || gw.chars().any(|c| c.is_control()) {
                     errors.push(format!(
-                        "{tag} 的 Webhook 网关标识长度不能超过 128 且不能包含控制字符"
+                        "{tag} 的 Webhook 网关标识长度不能超过 128 字节（UTF-8）且不能包含控制字符"
                     ));
                 }
                 for entry in header_entries(opt_str(t, "Webhook", "header")) {
