@@ -694,12 +694,20 @@ impl GatewayConfig {
         }
     }
 
+    /// 是否存在启用的北向通道（MQTT 或 Webhook）。
+    ///
+    /// 上报周期（`mqtt.publish_interval`）由生效的北向目标写入并驱动策略节拍，
+    /// 与具体走哪条通道无关；周期冲突校验必须按该口径判断。
+    pub fn north_publish_enabled(&self) -> bool {
+        self.mqtt.enabled || self.webhook.as_ref().is_some_and(|w| w.enabled)
+    }
+
     /// 校验南向采集周期 < 北向上报周期。
     ///
     /// 上报周期（`mqtt.publish_interval`）是周期上报/周期合并的统一节拍，
     /// 采集周期必须严格小于它，否则周期内可能没有新样本可上报。
     pub fn validate_cycle_conflict(&self) -> Result<(), Vec<String>> {
-        if !self.mqtt.enabled {
+        if !self.north_publish_enabled() {
             return Ok(());
         }
         let north = self.mqtt.publish_interval;

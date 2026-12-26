@@ -97,6 +97,21 @@ fn effective_summary(targets: &[NorthTargetConfig]) -> Value {
     })
 }
 
+/// Webhook 通道未接入热重载：配置变更（含停用/删除）都要重启网关才生效，
+/// 提示必须如实说明“重启前仍按旧配置发送”，不能谎称已停用。
+fn webhook_restart_note(webhook_restart: bool, webhook_target: Option<&str>) -> Option<String> {
+    if !webhook_restart {
+        return None;
+    }
+    Some(match webhook_target {
+        Some(name) => format!(
+            "Webhook 目标「{name}」已写入配置并启用；Webhook 运行通道需重启网关后按新配置生效（重启前仍按旧配置发送，MQTT 已在线热重载）"
+        ),
+        None => "Webhook 目标已停用或删除；Webhook 运行通道需重启网关后才会停止（重启前仍按旧配置发送）"
+            .to_string(),
+    })
+}
+
 pub(crate) async fn replace_north_targets(
     State(state): State<Arc<AppState>>,
     Json(body): Json<NorthTargetsBody>,
@@ -110,19 +125,17 @@ pub(crate) async fn replace_north_targets(
     }
     let mut outcome = tx.commit(&state).await?;
     let effective = effective_summary(&incoming);
-    if let Some(name) = effective["webhook_target"].as_str() {
-        if outcome.scope.restart_required.contains(&"webhook") {
-            outcome.notes.push(format!(
-                "Webhook 目标「{name}」已写入配置并启用；Webhook 运行通道需重启网关后建立连接（MQTT 已在线热重载）"
-            ));
-        }
+    let webhook_restart = outcome.scope.restart_required.contains(&"webhook");
+    if let Some(note) = webhook_restart_note(webhook_restart, effective["webhook_target"].as_str())
+    {
+        outcome.notes.push(note);
     }
     if effective["mqtt_target"].is_null() {
         outcome
             .notes
             .push("当前没有启用的 MQTT 目标，运行时 MQTT 通道已停用".to_string());
     }
-    if effective["webhook_target"].is_null() {
+    if effective["webhook_target"].is_null() && !webhook_restart {
         outcome
             .notes
             .push("当前没有启用的 Webhook 目标，运行时 Webhook 通道已停用".to_string());
@@ -353,6 +366,24 @@ mod tests {
             changed[0].opts.pointer("/MQTT/pass").unwrap(),
             "psecret",
             "预设 id 变更后占位符不得覆盖真实凭据"
+        );
+    }
+
+    #[test]
+    fn webhook_restart_note_never_claims_disabled_before_restart() {
+        assert!(webhook_restart_note(false, None).is_none());
+        let enabled = webhook_restart_note(true, Some("hook-a")).expect("note");
+        assert!(enabled.contains("重启"), "{enabled}");
+        assert!(enabled.contains("重启前仍按旧配置发送"), "{enabled}");
+        let disabled = webhook_restart_note(true, None).expect("note");
+        assert!(disabled.contains("需重启网关后才会停止"), "{disabled}");
+        assert!(
+            disabled.contains("重启前仍按旧配置发送"),
+            "停用 Webhook 在重启前旧客户端仍在发送，不能宣称已停用: {disabled}"
+        );
+        assert!(
+            !disabled.contains("运行时 Webhook 通道已停用"),
+            "{disabled}"
         );
     }
 }

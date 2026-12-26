@@ -423,6 +423,7 @@ async fn backoff_rows_do_not_starve_later_pending_rows() {
             retries.insert(
                 id,
                 RetryState {
+                    protocol: "http",
                     attempts: 1,
                     next_at: Instant::now() + Duration::from_secs(3600),
                 },
@@ -900,6 +901,79 @@ async fn alarm_publisher_uses_dedicated_outbox_protocol_and_alarm_url() {
         recs[1].0
     );
     assert_eq!(recs[1].1, "data-payload");
+}
+
+/// 回归 N16：数据（http）与报警（http_alarm）共用 retries 表时，任一协议的 flush
+/// 都不得清理另一协议的到期重试状态；持续有新数据让游标越过旧行后，旧行仍必须
+/// 通过 deferred 按 id 补取并送达，不能永久滞留 outbox。
+#[tokio::test]
+async fn retry_states_are_isolated_between_data_and_alarm_flush() {
+    use crate::engine::ports::AlarmPublisher;
+    let (url, status, hits) = spawn_stub(503).await;
+    let (client, _metrics, _dir) = new_client(&url, 0);
+    seed_pending(&client, b"data-a");
+    client.flush_pending().await;
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+    assert!(
+        client
+            .retries
+            .lock()
+            .values()
+            .any(|st| st.protocol == "http" && st.attempts == 1),
+        "首条数据失败后应写入 http 重试状态"
+    );
+
+    client
+        .publish_alarm("site/alarm", br#"{"msgType":"alarm"}"#.to_vec())
+        .await;
+    client.flush_alarm_pending().await;
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    {
+        let retries = client.retries.lock();
+        assert!(
+            retries
+                .values()
+                .any(|st| st.protocol == "http" && st.attempts == 1),
+            "报警 flush 不得清掉数据协议的重试状态"
+        );
+        assert!(
+            retries
+                .values()
+                .any(|st| st.protocol == "http_alarm" && st.attempts == 1),
+            "报警自身重试状态应存在"
+        );
+    }
+
+    let url_for_row = client.config.url.clone();
+    client
+        .outbox
+        .lock()
+        .persist(&OutgoingMsg {
+            data_id: TEST_DATA_ID + 1,
+            data_ids: Vec::new(),
+            topic: url_for_row,
+            payload: b"data-b".to_vec(),
+            qos: 1,
+            protocol: "http".into(),
+        })
+        .expect("persist data-b");
+    status.store(200, Ordering::SeqCst);
+    client.flush_pending().await;
+    assert_eq!(
+        client.outbox.lock().pending_count(Some("http")).unwrap(),
+        0,
+        "旧数据行与新数据行都应送达，旧行不能因重试状态被误删而滞留"
+    );
+    client.flush_alarm_pending().await;
+    assert_eq!(
+        client
+            .outbox
+            .lock()
+            .pending_count(Some("http_alarm"))
+            .unwrap(),
+        0,
+        "报警行应送达"
+    );
 }
 
 /// 未配置报警路径时报警复用数据回调地址。

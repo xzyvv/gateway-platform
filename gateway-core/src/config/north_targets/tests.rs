@@ -624,3 +624,102 @@ fn webhook_basic_authorization_uses_shared_base64() {
         Some("Basic dXNlcjpwYXNz")
     );
 }
+
+/// N18：Webhook 数据/报警回调路径必须在目标校验阶段拦截空白、控制字符与超长，
+/// 不能放行到 validate_all 再以内部字段 `webhook.url` 报错。
+#[test]
+fn webhook_callback_paths_are_validated_at_target_level() {
+    let mut space = target("wh-space", "Webhook", true);
+    space.opts = serde_json::json!({
+        "Webhook": {"path": "/api/a b", "auth": "匿名", "tls": "HTTP（不加密）"}
+    });
+    let errs = validate_north_targets(std::slice::from_ref(&space));
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("回调路径") && e.contains("空白")),
+        "含空白回调路径应被拒: {errs:?}"
+    );
+
+    let mut long = target("wh-long", "Webhook", true);
+    long.opts = serde_json::json!({
+        "Webhook": {"path": format!("/{}", "a".repeat(2048)), "auth": "匿名", "tls": "HTTP（不加密）"}
+    });
+    let errs = validate_north_targets(std::slice::from_ref(&long));
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("回调路径") && e.contains("2048")),
+        "超长回调路径应被拒: {errs:?}"
+    );
+
+    // host + 路径拼接后超过 2048 也要在目标校验阶段拦截
+    let mut combined = target("wh-combined", "Webhook", true);
+    combined.host = "a".repeat(100);
+    combined.opts = serde_json::json!({
+        "Webhook": {"path": format!("/{}", "b".repeat(1950)), "auth": "匿名", "tls": "HTTP（不加密）"}
+    });
+    let errs = validate_north_targets(std::slice::from_ref(&combined));
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("回调地址总长度") && e.contains("2048")),
+        "拼接后超长地址应被拒: {errs:?}"
+    );
+
+    let mut alarm = target("wh-alarm", "Webhook", true);
+    alarm.opts = serde_json::json!({
+        "Webhook": {"path": "/hook", "alarmPath": format!("/{}", "c".repeat(2048)), "auth": "匿名", "tls": "HTTP（不加密）"}
+    });
+    let errs = validate_north_targets(std::slice::from_ref(&alarm));
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("报警回调路径") && e.contains("2048")),
+        "超长报警回调路径应被拒: {errs:?}"
+    );
+
+    let mut ok = target("wh-ok-path", "Webhook", true);
+    ok.opts = serde_json::json!({
+        "Webhook": {"path": "/api/energy", "alarmPath": "/api/alarm", "auth": "匿名", "tls": "HTTP（不加密）"}
+    });
+    assert!(
+        validate_north_targets(&[ok]).is_empty(),
+        "合法回调路径应放行"
+    );
+}
+
+/// N20：Webhook 留空网关标识只沿用“启用中的 MQTT 目标”的客户端 ID；
+/// 没有启用 MQTT 目标时必须回落默认值（空串），不能沿用旧 mqtt.gateway_id。
+#[test]
+fn webhook_gateway_id_fallback_only_uses_enabled_mqtt_target() {
+    let mut cfg = GatewayConfig::default();
+    cfg.mqtt.gateway_id = "stale-gw".into();
+    let mut w = target("w-only", "Webhook", true);
+    w.opts = serde_json::json!({
+        "Webhook": {"path": "/hook", "auth": "匿名", "tls": "HTTP（不加密）"}
+    });
+    cfg.north_targets = vec![w];
+    apply_effective_north_targets(&mut cfg);
+    assert_eq!(
+        cfg.mqtt.gateway_id, "",
+        "无启用 MQTT 目标时必须清空旧 mqtt.gateway_id"
+    );
+    assert_eq!(
+        cfg.webhook.as_ref().expect("webhook").gateway_id,
+        "",
+        "Webhook 留空且无启用 MQTT 目标时应回落默认值"
+    );
+
+    let mut m = target("m", "MQTT", true);
+    m.opts = serde_json::json!({
+        "MQTT": {"topic": "t/1", "auth": "匿名", "tls": "不加密", "clientId": "gw_new"}
+    });
+    let mut w2 = target("w", "Webhook", true);
+    w2.opts = serde_json::json!({
+        "Webhook": {"path": "/hook", "auth": "匿名", "tls": "HTTP（不加密）"}
+    });
+    cfg.north_targets = vec![m, w2];
+    apply_effective_north_targets(&mut cfg);
+    assert_eq!(
+        cfg.webhook.as_ref().expect("webhook").gateway_id,
+        "gw_new",
+        "启用 MQTT 目标存在时 Webhook 留空应沿用其客户端 ID"
+    );
+}

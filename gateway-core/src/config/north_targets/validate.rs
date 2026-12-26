@@ -396,10 +396,20 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     .get("Webhook")
                     .and_then(|o| o.get("path"))
                     .and_then(Value::as_str)
-                    .unwrap_or("");
-                if !path.starts_with('/') {
+                    .unwrap_or("")
+                    .trim();
+                let path_ok = if !path.starts_with('/') {
                     errors.push(format!("{tag} 启用时 Webhook 回调路径必须以 / 开头"));
-                }
+                    false
+                } else if path.chars().any(|c| c.is_whitespace() || c.is_control()) {
+                    errors.push(format!("{tag} 的 Webhook 回调路径不能包含空白或控制字符"));
+                    false
+                } else if path.len() > 2048 {
+                    errors.push(format!("{tag} 的 Webhook 回调路径长度不能超过 2048"));
+                    false
+                } else {
+                    true
+                };
                 // Basic/Token 令牌缺失时 apply_effective_north_targets 会静默不加
                 // Authorization 头，目标看似启用实际裸奔，必须在这里明确拒绝。
                 let raw_auth = t
@@ -450,6 +460,20 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                         "{tag} 选择 HTTPS · 双向认证时必须同时填写客户端证书与客户端私钥路径"
                     ));
                 }
+                let scheme = if tls_label.starts_with("HTTPS") {
+                    "https"
+                } else {
+                    "http"
+                };
+                let host = t.host.trim();
+                let port = t.port.trim();
+                let origin_len = scheme.len()
+                    + 3
+                    + host.len()
+                    + if port.is_empty() { 0 } else { 1 + port.len() };
+                if path_ok && origin_len + path.len() > 2048 {
+                    errors.push(format!("{tag} 的 Webhook 回调地址总长度不能超过 2048"));
+                }
                 let alarm_path = opt_str(t, "Webhook", "alarmPath");
                 let alarm_path = alarm_path.trim();
                 if !alarm_path.is_empty() {
@@ -464,6 +488,8 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                         ));
                     } else if alarm_path.len() > 2048 {
                         errors.push(format!("{tag} 的 Webhook 报警回调路径长度不能超过 2048"));
+                    } else if origin_len + alarm_path.len() > 2048 {
+                        errors.push(format!("{tag} 的 Webhook 报警回调地址总长度不能超过 2048"));
                     }
                 }
                 let method = opt_str(t, "Webhook", "method").trim();

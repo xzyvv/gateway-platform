@@ -126,6 +126,8 @@ function normFwProtoOpts(proto, o){
       o.auth = '匿名';
     }
     if(o.auth !== '匿名' && o.auth !== '用户名 / 密码') o.auth = '匿名';
+    /* 旧 TLS 标签按语义映射到新标签，不能把 TLS/TLS 单向重置成明文（安全降级） */
+    if(o.tls === 'TLS') o.tls = 'TLS 单向';
     if(o.tls !== '不加密' && o.tls !== 'TLS 单向' && o.tls !== 'TLS 双向') o.tls = '不加密';
     if(o.mqttVer !== '3.1.1' && o.mqttVer !== '5.0') o.mqttVer = '3.1.1';
     if(o.cleanSession !== '启用' && o.cleanSession !== '停用') o.cleanSession = '启用';
@@ -148,6 +150,11 @@ function normFwProtoOpts(proto, o){
   }
   if(proto === 'Webhook'){
     if(o.method !== 'POST' && o.method !== 'PUT') o.method = 'POST';
+    /* 旧认证标签（空 / 无认证 / 不认证）语义等价匿名，归一到下拉可选值，
+       避免旧配置打开即被判「未保存」并被校验要求填 Token */
+    if(o.auth !== '匿名' && o.auth !== 'Token' && o.auth !== 'Basic') o.auth = '匿名';
+    /* 旧 HTTPS 标签语义等价于系统 CA 校验证书，不能降级成明文 HTTP */
+    if(o.tls === 'HTTPS') o.tls = 'HTTPS · 校验证书';
     const tlsOpts = ['HTTP（不加密）', 'HTTPS · 校验证书', 'HTTPS · 自定义 CA', 'HTTPS · 双向认证'];
     if(tlsOpts.indexOf(o.tls) < 0) o.tls = 'HTTP（不加密）';
     ['caCert', 'clientCert', 'clientKey', 'okBody', 'clientId'].forEach(k => { if(o[k] === undefined) o[k] = ''; });
@@ -963,19 +970,30 @@ function fwCheckTarget(t, f, selfIdx){
       if(!vals.clientKey)
         return {ok:false, msg:'选择 HTTPS · 双向认证时必须填写客户端私钥路径', field:fid('clientKey')};
     }
+    if(!/^\//.test(vals.path))
+      return {ok:false, msg:'Webhook 的回调路径需以 / 开头', field:fid('path')};
+    if(/[\s\x00-\x1f\x7f]/.test(vals.path))
+      return {ok:false, msg:'Webhook 回调路径不能包含空白或控制字符', field:fid('path')};
+    if(vals.path.length > 2048)
+      return {ok:false, msg:'Webhook 回调路径长度不能超过 2048', field:fid('path')};
     if(vals.alarmPath){
       if(!/^\//.test(vals.alarmPath))
         return {ok:false, msg:'Webhook 报警回调路径需以 / 开头（留空复用数据回调地址）', field:fid('alarmPath')};
       if(/[\s\x00-\x1f\x7f]/.test(vals.alarmPath))
         return {ok:false, msg:'Webhook 报警回调路径不能包含空白或控制字符', field:fid('alarmPath')};
+      if(vals.alarmPath.length > 2048)
+        return {ok:false, msg:'Webhook 报警回调路径长度不能超过 2048', field:fid('alarmPath')};
     }
+    const origin = (vals.tls === 'HTTP（不加密）' ? 'http' : 'https') + '://' + host + ':' + port;
+    if(origin.length + vals.path.length > 2048)
+      return {ok:false, msg:'Webhook 回调地址总长度不能超过 2048', field:fid('path')};
+    if(vals.alarmPath && origin.length + vals.alarmPath.length > 2048)
+      return {ok:false, msg:'Webhook 报警回调地址总长度不能超过 2048', field:fid('alarmPath')};
     if(vals.okBody && !/^[A-Za-z_][A-Za-z0-9_.]*\s*==\s*\S+$/.test(vals.okBody))
       return {ok:false, msg:'成功响应体判定格式应为「字段==值」，如 code==0（留空只看 HTTP 2xx）', field:fid('okBody')};
     if(vals.clientId && (vals.clientId.length > 128 || /[\x00-\x1f\x7f]/.test(vals.clientId)))
       return {ok:false, msg:'Webhook 网关标识长度不能超过 128 且不能包含控制字符', field:fid('clientId')};
   }
-  if(proto === 'Webhook' && !/^\//.test(vals.path))
-    return {ok:false, msg:'Webhook 的回调路径需以 / 开头', field:fid('path')};
   if(proto === 'Webhook' && vals.header !== FW_REDACTED_SECRET){
     /* live 读取后的脱敏占位符不是真实 header，保存时原样提交由后端还原 */
     const entries = fwHeaderEntries(vals.header);
@@ -988,6 +1006,8 @@ function fwCheckTarget(t, f, selfIdx){
         return {ok:false, msg:'已选择认证方式（Token / Basic）时，请勿在自定义请求头中重复配置 Authorization（会被认证方式覆盖）', field:fid('header')};
     }
   }
+  if(proto === 'Webhook' && ['匿名', 'Token', 'Basic'].indexOf(vals.auth) < 0)
+    return {ok:false, msg:'Webhook 认证方式仅支持 匿名 / Token / Basic', field:fid('auth')};
   if(proto === 'Webhook' && vals.auth !== '匿名' && !vals.token)
     return {ok:false, msg: vals.auth === 'Basic' ? 'Basic 认证需填写「用户名:密码」' : 'Token 认证需填写 Token', field:fid('token')};
   /* live 回传的 "********" 是后端脱敏占位，保存时由后端还原真实凭据，前端不能按明文格式拦截 */

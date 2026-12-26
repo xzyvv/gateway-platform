@@ -80,7 +80,10 @@ function fwEffectiveGwId(){
     || (($('#fwProto') && $('#fwProto').value) || 'MQTT');
   if(proto === 'Webhook'){
     const cur = (typeof fwTargets !== 'undefined' && typeof fwCur !== 'undefined') ? fwTargets[fwCur] : null;
-    const own = cur && cur.opts && cur.opts.Webhook ? String(cur.opts.Webhook.clientId || '').trim() : '';
+    /* 优先读表单当前值（未保存编辑也即时反映），无表单元素时回退模型已保存值 */
+    const el = $('#fwHookGatewayId');
+    const own = el ? String(el.value || '').trim()
+      : (cur && cur.opts && cur.opts.Webhook ? String(cur.opts.Webhook.clientId || '').trim() : '');
     if(own) return own;
     const m = (typeof fwTargets !== 'undefined')
       ? fwTargets.find(t => t && t.on && t.proto === 'MQTT') : null;
@@ -171,59 +174,45 @@ function fwFmtPayloads(opt){
   return {data: [data], topics: base + '/data'};
 }
 /* ---------- 报警事件报文 ----------
-   报警事件与数据共用同一条北向通道，靠 msgType 区分：msgType=alarm。
-   event：raise 触发 / clear 恢复，同一事件持续触发只发一次 raise，恢复时按需补发 clear。
-   报文口径与后端告警事件保持同源：{gwId,devId,devName,msgType,seq,event,
-   ruleId,ruleName,level,pid,pointName,value,unit,threshold,hold,firstAtMs,atMs,hits}。 */
-function fwAlarmThreshold(r, unit){
-  const u = unit ? ' ' + unit : '';
-  if(r.cond === 'gt') return '> ' + r.hi + u;
-  if(r.cond === 'lt') return '< ' + r.lo + u;
-  if(r.cond === 'out') return '[' + r.lo + ', ' + r.hi + ']' + u;
-  if(r.cond === 'change') return '> ' + r.hi + ' %/min';
-  return 'offline';
-}
-/* 示例优先取当前正在触发的规则（值就是越限值），没有触发时取第一条启用的规则，值按阈值给出 */
+   北向报警事件来自点位阈值报警（alarm_high / alarm_low），后端序列化为 AlarmEvent：
+   {msgType:"alarm", eventId, point_id, alarm_type:"high"|"low", value, threshold, event, timestamp}。
+   event：trigger 触发 / recover 恢复，同一事件持续触发只发一次 trigger，恢复时发 recover。
+   本地报警规则（alarmRules）只在网关本地 /api/alarm-events 展示，不发布北向，不能拿来做北向预览。 */
 function fwAlarmPayload(){
+  const devKey = Object.keys(devicePoints).find(id => (devicePoints[id] || []).length) || '';
+  const list = devKey ? (devicePoints[devKey] || []) : [];
+  const candidates = list
+    .map((p, i) => ({p: p, id: p.pid || 'P' + String(i + 1).padStart(2, '0')}))
+    .filter(x => x.p && x.p.perm !== 'w');
+  const numOk = v => v !== '' && v !== null && v !== undefined && isFinite(Number(v));
+  const hi = candidates.find(x => numOk(x.p.alarmHi));
+  const lo = candidates.find(x => numOk(x.p.alarmLo));
+  const pick = hi || lo;
+  if(!pick) return null;
+  const high = !!hi;
+  const threshold = Number(high ? pick.p.alarmHi : pick.p.alarmLo);
+  const ts = Date.now();
+  const event = 'trigger';
+  /* 触发示例值取越过阈值 1 个单位；恢复事件的 threshold 后端固定输出 0 */
+  const value = high ? threshold + 1 : threshold - 1;
+  const data = {
+    msgType: 'alarm',
+    eventId: pick.id + '-' + event + '-' + ts + '-0',
+    point_id: pick.id,
+    alarm_type: high ? 'high' : 'low',
+    value: value,
+    threshold: threshold,
+    event: event,
+    timestamp: ts
+  };
   const gwId = fwEffectiveGwId();
-  const rules = (typeof alarmRules !== 'undefined' ? alarmRules : [])
-    .filter(r => r.en !== '0' && (typeof alarmRuleAlive !== 'function' || alarmRuleAlive(r)));
-  const trig = (typeof alarmTriggerList === 'function') ? alarmTriggerList() : [];
-  const hit = trig[0] || null;
-  const r = hit ? hit.r : rules[0];
-  if(!r) return null;
-  const meta = (typeof deviceMeta !== 'undefined' && deviceMeta[r.dev]) || {};
-  const pt = (typeof pointIndexFor === 'function' ? pointIndexFor(r.dev).get(r.pt)
-    : (typeof devicePoints !== 'undefined' ? (devicePoints[r.dev] || []) : []).find(p => p.name === r.pt)) || {};
+  const meta = (typeof deviceMeta !== 'undefined' && deviceMeta[devKey]) || {};
   const devNo = String(meta.addr || '').replace(/\D/g, '') || '1';
   const devId = String(meta.devId || '').trim() || 'D' + devNo.padStart(3, '0');
-  const unit = pt.unit || '';
-  const offline = r.cond === 'offline';
-  const pid = offline ? 'P00' : (pt.pid || 'P01');
-  const pointName = offline ? '设备状态' : (r.pt || '');
-  const hold = Number(r.hold) || 0;
-  const atMs = Date.now();
-  /* 离线类事件没有数值；其余取命中值，未触发时用阈值代表越限数值 */
-  const value = offline ? null
-    : (hit && hit.value != null && hit.value !== '' ? hit.value
-      : Number(r.cond === 'lt' ? r.lo : r.hi));
-  const data = {
-    gwId: gwId, devId: devId,
-    ...(meta.name ? {devName: meta.name} : {}),
-    msgType: 'alarm', eventId: 'evt-' + (r.id || 1) + '-raise', seq: 10287, event: 'raise',
-    ruleId: r.id, ruleName: r.name, level: r.level,
-    pid: pid, pointName: pointName,
-    value: value, unit: unit,
-    threshold: fwAlarmThreshold(r, unit),
-    hold: hold,
-    /* firstAtMs 是持续触发的起点，atMs 是本次事件时间，hits 是窗口内累计命中次数 */
-    firstAtMs: atMs - Math.max(hold, 60) * 1000,
-    atMs: atMs,
-    hits: hit ? hit.hits : 3
-  };
-  /* 报警主题：留空用默认 /gateway/{gwId}/alarm；填了按用户配置，支持 {gwId} 占位 */
-  const alarmTopic = fwVal('#fwMqttAlarmTopic').replace(/\{gwId\}/g, gwId);
-  return {data: data, topic: alarmTopic || ('/gateway/' + gwId + '/alarm')};
+  const dataTopic = fwVal('#fwMqttTopic') || ('/gateway/' + gwId + '/' + devId + '/data');
+  const custom = fwVal('#fwMqttAlarmTopic');
+  /* 与后端 point_alarm_topic 一致：自定义报警主题原样使用，留空按当前数据主题派生 <topic>/alarm */
+  return {data: data, topic: custom || (dataTopic + '/alarm')};
 }
 function renderFwFmt(){
   const code = $('#fwFmtCode');
@@ -238,7 +227,7 @@ function renderFwFmt(){
   $$('.fwFmtAlarmNote').forEach(el => { el.style.display = alarmTab ? '' : 'none'; });
   const tabHint = $('#fwFmtTabHint');
   if(tabHint) tabHint.textContent = alarmTab
-    ? '按当前报警规则拼出的报警事件示例，仅说明字段口径 · MQTT 点位报警默认走 <mqtt.topic>/alarm（可在目标参数配置报警主题），系统磁盘告警走 <报警主题>/system/alarm；Webhook 发到配置的报警回调路径（留空复用数据回调地址）；raise / clear 成对出现，持续触发只发一次 raise'
+    ? '按点位报警阈值（报警上限 / 报警下限）拼出的报警事件示例，仅说明字段口径 · MQTT 点位报警默认走 <数据主题>/alarm（可在目标参数配置报警主题），系统磁盘告警走 <报警主题>/system/alarm；Webhook 发到配置的报警回调路径（留空复用数据回调地址）；event 为 trigger 触发 / recover 恢复，成对出现，持续触发只发一次 trigger'
     : '示例按当前设备与测点生成，仅说明字段口径 · 设备 ID / 测点 ID 取南向配置里的配置，每个测点一条记录，测点值与采集状态合并（1 成功 / 2 存疑 / 0 失败）';
   /* Webhook 发的是同一份 JSON 报文，只是外面包了一层 HTTP 请求：预览把请求行 / 头 / 体一起摊开 */
   const hook = fwProtoNow === 'Webhook';
@@ -246,7 +235,7 @@ function renderFwFmt(){
   if(alarmTab){
     const a = fwAlarmPayload();
     code.textContent = !a
-      ? '（当前没有启用的报警规则，暂无可示例的报警事件报文）'
+      ? '（当前没有配置点位报警阈值（报警上限 / 报警下限），暂无可示例的报警事件报文）'
       : (hook ? fwHookRequest(a.data, true) : JSON.stringify(a.data, null, 2));
     if(label) label.textContent = hook ? '请求' : '报警主题';
     if(route) route.textContent = hook ? fwHookUrl(true) : (a ? a.topic : '—');
@@ -255,7 +244,7 @@ function renderFwFmt(){
       ? '；Webhook 报警事件走独立持久化队列与重试，与数据上报互不阻塞'
       : (function(){
           const custom = fwVal('#fwMqttAlarmTopic');
-          if(!custom) return '；报警事件固定发到独立主题 /gateway/{gwId}/alarm，不随数据 Topic 变化，平台分别订阅即可把数据与事件分流';
+          if(!custom) return '；未配置报警主题时按当前数据主题派生 <数据主题>/alarm（当前 ' + ((a && a.topic) || '<数据主题>/alarm') + '，随数据主题变化），平台分别订阅即可把数据与事件分流';
           if(custom === fwVal('#fwMqttTopic')) return '；报警主题与数据 Topic 相同，平台只能靠 msgType=alarm 区分数据与事件';
           return '；报警事件发到配置的独立主题，平台分别订阅即可把数据与事件分流';
         })();
@@ -267,14 +256,15 @@ function renderFwFmt(){
   fwFmtLimitInfo(p.data, false);
   const note = $('#fwFmtProtoNote');
   if(label) label.textContent = hook ? '请求' : '数据主题（Topic）';
-  if(route) route.textContent = hook ? fwHookUrl() : fwMqttRoute(p.topics);
+  const mqttTopic = fwVal('#fwMqttTopic') || p.topics;
+  if(route) route.textContent = hook ? fwHookUrl() : fwMqttRoute(mqttTopic);
   const extraTopics = (typeof fwParseExtraTopics === 'function')
     ? fwParseExtraTopics(fwVal('#fwMqttExtraTopics')) : [];
   if(note) note.textContent = hook
     ? '；Webhook 成功判定：' + fwHookJudgeText()
-      + '；请求体是同一份 JSON，Content-Type 可选 application/json / text/plain，连接加密：' + fwHookTlsLabel()
+      + '；请求体是同一份 JSON，Content-Type 固定 application/json，连接加密：' + fwHookTlsLabel()
       + fwPtFallbackNote()
-    : '；发布主题形如 /gateway/{gwId}/{devId}/data，gwId 取客户端 ID'
+    : '；发布主题取上方「数据主题」当前值（' + mqttTopic + '）'
       + (extraTopics.length
           ? '；附加主题（同 Broker 多主题扇出，同一份报文 / 同一个 seq / 同一 QoS 同时发往）：' + extraTopics.join('、')
           : '')

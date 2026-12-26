@@ -504,7 +504,7 @@ fn validate_point(payload: &PointPayload, cfg: &GatewayConfig) -> GatewayResult<
     }
     // 采集周期必须小于北向上报周期：与 update_point / validate_cycle_conflict 三处同源。
     // 旧实现硬编码 60s，与可配置的 mqtt.publish_interval 脱节，现按实际配置判定。
-    if cfg.mqtt.enabled && payload.interval >= cfg.mqtt.publish_interval {
+    if cfg.north_publish_enabled() && payload.interval >= cfg.mqtt.publish_interval {
         return Err(GatewayError::Config(format!(
             "采集周期必须小于北向上报周期（当前 {}s）",
             cfg.mqtt.publish_interval

@@ -114,8 +114,12 @@ pub(super) fn retry_backoff(base_ms: u64, attempts: u32) -> Duration {
     Duration::from_millis(ms.max(base_ms))
 }
 
-/// Bug 171: 单条消息的重试状态（尝试次数 + 下次可重试时刻）。
+/// Bug 171: 单条消息的重试状态（所属协议 + 尝试次数 + 下次可重试时刻）。
+///
+/// 数据（`http`）与报警（`http_alarm`）共用同一张 retries 表；必须记录所属协议，
+/// 否则任一协议的 flush 在收集到期项/清理幽灵状态时会误删另一协议的重试状态。
 pub(super) struct RetryState {
+    pub(super) protocol: &'static str,
     pub(super) attempts: u32,
     pub(super) next_at: Instant,
 }

@@ -789,7 +789,7 @@ function testDebtFixes() {
     const end = cio.indexOf('function cfgPointCount');
     assert.ok(start >= 0 && end > start, '未找到 buildConfig');
     const exportBlock = cio.slice(start, end);
-    ['interval', 'timeout', 'offset', 'deadband', 'ct', 'pt', 'formula', 'onChange', 'alarmHi', 'alarmLo', 'writeMin', 'writeMax', 'asduLen', 'variant']
+    ['interval', 'timeout', 'offset', 'ct', 'pt', 'formula', 'alarmHi', 'alarmLo', 'writeMin', 'writeMax', 'asduLen', 'variant']
       .forEach(k => assert.ok(new RegExp('\\b' + k + '\\s*:').test(exportBlock), `配置导出缺少字段 ${k}`));
   });
 
@@ -948,12 +948,12 @@ function testDebtFixes() {
     assert.ok(sync.includes('sig === fwLiveSavingSig'), '缺少在途保存防重复触发保护');
   });
 
-  check('finding-18：新增/编辑上送规则继承目标级 ptTrig/ptFallback 策略', () => {
+  check('finding-18：上报策略统一在「目标与参数」，上送规则不再携带 ptTrig/ptFallback', () => {
     const fw = read('forward.js');
     const apply = extractFn(fw, 'applyRuleForm');
-    assert.ok(apply.includes('const targetSend = (fwTargets[fwCur] && fwTargets[fwCur].send) || {}'), '未读取目标级 send 策略');
-    assert.ok(apply.includes("trig: targetSend.ptTrig || '周期聚合'"), '规则 base 未继承 ptTrig');
-    assert.ok(apply.includes("fallback: targetSend.ptFallback || ''"), '规则 base 未继承 ptFallback');
+    assert.ok(apply.includes('上报策略与批量周期统一在「目标与参数」配置'), '规则表单未说明策略统一在目标与参数配置');
+    assert.ok(!apply.includes('ptTrig') && !apply.includes('ptFallback'), '规则表单仍写入已下线的 ptTrig/ptFallback');
+    assert.ok(fw.includes('fwReportStrategy') && fw.includes('fwDeadband') && fw.includes('fwHeartbeat'), '目标与参数页缺少统一上报策略字段');
   });
 }
 
@@ -1015,20 +1015,18 @@ function testDebtFixesRound2() {
     vm.runInContext(model.slice(colStart, colEnd) + '\n' + extractFn(cio, 'pointColsOf') + '\n' + extractFn(cio, 'csvRowToPoint')
       + '\n;globalThis.parseRow = csvRowToPoint; globalThis.colsOf = pointColsOf;', ctx);
     const cols = ctx.colsOf('d');
-    ['pid','interval','timeout','offset','deadband','ct','pt','formula','onChange','alarmHi','alarmLo','writeMin','writeMax','virt','expr','srcs']
+    ['pid','interval','timeout','offset','ct','pt','formula','alarmHi','alarmLo','writeMin','writeMax','virt','expr','srcs']
       .forEach(k => assert.ok(cols.some(c => c.k === k), `点表 CSV 列缺少 ${k}`));
-    const headerMap = ['name','virt','expr','srcs','onChange','pid','alarmHi'];
-    const p = ctx.parseRow(['V1','是','R1*2','30064|30065','是','P09','1e3'], headerMap, false);
+    const headerMap = ['name','virt','expr','srcs','pid','alarmHi'];
+    const p = ctx.parseRow(['V1','是','R1*2','30064|30065','P09','1e3'], headerMap, false);
     assert.equal(p.name, 'V1');
     assert.equal(p.virt, true);
     assert.equal(p.expr, 'R1*2');
     assert.equal(JSON.stringify(p.srcs), JSON.stringify(['30064','30065']));
-    assert.equal(p.onChange, true);
     assert.equal(p.pid, 'P09');
     assert.equal(p.alarmHi, '1e3');
-    const h = ctx.parseRow(['V2','否','','','否','',''], headerMap, false);
+    const h = ctx.parseRow(['V2','否','','','',''], headerMap, false);
     assert.equal(h.virt, false);
-    assert.equal(h.onChange, false);
     const pd = read('point-drawer.js');
     const build = extractFn(pd, 'buildPointCsv');
     assert.ok(build.includes('pointColsOf(devId)'), '点表导出未复用完整列清单');
@@ -1934,6 +1932,40 @@ function testNorthBatch3() {
   });
 }
 
+/* ---------- 第五批：旧 TLS 标签不降级 / 数据格式预览与后端 AlarmEvent 口径一致 ---------- */
+function testNorthBatch5() {
+  const readHtml = () => fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');
+  check('north-batch5：旧 TLS 标签按语义映射，不降级为明文', () => {
+    const fw = read('forward.js');
+    assert.ok(fw.includes("if(o.tls === 'TLS') o.tls = 'TLS 单向';"), 'forward.js 缺少 MQTT 旧 TLS 标签语义映射');
+    assert.ok(fw.includes("if(o.tls === 'HTTPS') o.tls = 'HTTPS · 校验证书';"), 'forward.js 缺少 Webhook 旧 HTTPS 标签语义映射');
+  });
+
+  check('north-batch6：旧 Webhook 认证标签归一 / 回调路径校验 / 预览网关标识读表单值', () => {
+    const fw = read('forward.js');
+    const json = read('fw-json.js');
+    assert.ok(fw.includes("if(o.auth !== '匿名' && o.auth !== 'Token' && o.auth !== 'Basic') o.auth = '匿名';"), 'forward.js 缺少 Webhook 旧认证标签归一');
+    assert.ok(fw.includes("Webhook 回调路径不能包含空白或控制字符"), 'forward.js 缺少回调路径空白校验');
+    assert.ok(fw.includes("Webhook 回调路径长度不能超过 2048"), 'forward.js 缺少回调路径长度校验');
+    assert.ok(fw.includes("Webhook 报警回调路径长度不能超过 2048"), 'forward.js 缺少报警回调路径长度校验');
+    assert.ok(fw.includes("Webhook 回调地址总长度不能超过 2048"), 'forward.js 缺少回调地址总长校验');
+    assert.ok(fw.includes("Webhook 认证方式仅支持 匿名 / Token / Basic"), 'forward.js 缺少 Webhook 认证方式枚举校验');
+    assert.ok(json.includes("const el = $('#fwHookGatewayId');"), 'fw-json.js Webhook 网关标识预览未读取表单当前值');
+  });
+
+  check('north-batch5：报警事件预览按后端 AlarmEvent 字段与主题派生，不再使用 raise/clear 旧规则报文', () => {
+    const fw = read('fw-json.js');
+    const html = readHtml();
+    assert.ok(fw.includes("msgType: 'alarm'") && fw.includes('alarm_type:'), 'fw-json.js 未按 AlarmEvent 字段构造报警预览');
+    assert.ok(fw.includes('point_id: pick.id') && fw.includes('threshold: threshold'), 'fw-json.js 报警预览缺少 point_id/threshold');
+    assert.ok(!fw.includes("event: 'raise'"), 'fw-json.js 仍输出已废弃的 raise 事件');
+    assert.ok(fw.includes("dataTopic + '/alarm'"), '默认报警主题未按 <数据主题>/alarm 派生');
+    assert.ok(!fw.includes('Content-Type 可选'), '数据格式说明仍宣称 Content-Type 可选');
+    assert.ok(html.includes('alarm_type') && html.includes('trigger 触发 / recover 恢复'), 'workbench-ui.html 报警字段说明未更新');
+    assert.ok(!html.includes('raise 触发 / clear 恢复'), 'workbench-ui.html 仍保留 raise/clear 旧文案');
+  });
+}
+
 /* ---------- 第四批：MQTT 5.0 会话过期时间 / QoS 确认超时 / Webhook Authorization 重叠 ---------- */
 function testNorthBatch4() {
   const readHtml = () => fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');
@@ -1967,6 +1999,7 @@ function testNorthBatch4() {
 await testDebtFixes();
 await testNorthBatch3();
 await testNorthBatch4();
+await testNorthBatch5();
 await testDebtFixesRound2();
 await testDebtFixesRound3();
 await testDebtFixesRound4();

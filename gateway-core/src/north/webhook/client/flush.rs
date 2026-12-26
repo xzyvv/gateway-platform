@@ -94,7 +94,11 @@ impl WebhookClient {
             let retries = self.retries.lock();
             retries
                 .iter()
-                .filter(|(_, st)| st.attempts < max_attempts && now_instant >= st.next_at)
+                .filter(|(_, st)| {
+                    st.protocol == protocol
+                        && st.attempts < max_attempts
+                        && now_instant >= st.next_at
+                })
                 .map(|(id, _)| *id)
                 .collect()
         };
@@ -175,6 +179,7 @@ impl WebhookClient {
                             retries.insert(
                                 id,
                                 RetryState {
+                                    protocol,
                                     attempts,
                                     next_at: Instant::now(),
                                 },
@@ -227,7 +232,7 @@ impl WebhookClient {
                     // 仍失败则把该行标记为"已达尝试上限"，让退避闸门在本进程内
                     // 永久跳过，避免每轮重复发送。
                     if let Err(e) = self.remove_acked_row(outbox_id).await {
-                        self.suppress_retry(outbox_id, max_attempts, now);
+                        self.suppress_retry(outbox_id, max_attempts, now, protocol);
                         tracing::error!(
                             "webhook acked but outbox row {} could not be removed: {} \
                              (row kept and suppressed this process; duplicate re-POST possible after restart)",
@@ -248,6 +253,7 @@ impl WebhookClient {
                         let mut retries = self.retries.lock();
                         prune_retry_states_for_insert(&mut retries, outbox_id);
                         let st = retries.entry(outbox_id).or_insert(RetryState {
+                            protocol,
                             attempts: 0,
                             next_at: now,
                         });
@@ -282,8 +288,14 @@ impl WebhookClient {
                             m.inc_webhook_giveup();
                             m.inc_webhook_data_lost();
                         }
-                        self.remove_outbox_or_suppress(outbox_id, max_attempts, now, "give-up")
-                            .await;
+                        self.remove_outbox_or_suppress(
+                            outbox_id,
+                            max_attempts,
+                            now,
+                            protocol,
+                            "give-up",
+                        )
+                        .await;
                     } else {
                         tracing::warn!(
                             "webhook send failed (retriable), outbox_id={} attempt={} retry_in={}ms: {}",
@@ -313,6 +325,7 @@ impl WebhookClient {
                         outbox_id,
                         max_attempts,
                         now,
+                        protocol,
                         "permanent failure",
                     )
                     .await;
@@ -330,12 +343,19 @@ impl WebhookClient {
     }
 
     /// 抑制指定 outbox 行的后续重试（清理旧状态并标记已达尝试上限）。
-    fn suppress_retry(&self, outbox_id: i64, max_attempts: u32, now: Instant) {
+    fn suppress_retry(
+        &self,
+        outbox_id: i64,
+        max_attempts: u32,
+        now: Instant,
+        protocol: &'static str,
+    ) {
         let mut retries = self.retries.lock();
         prune_retry_states_for_insert(&mut retries, outbox_id);
         retries.insert(
             outbox_id,
             RetryState {
+                protocol,
                 attempts: max_attempts,
                 next_at: now,
             },
@@ -351,6 +371,7 @@ impl WebhookClient {
         outbox_id: i64,
         max_attempts: u32,
         now: Instant,
+        protocol: &'static str,
         action: &str,
     ) {
         let outbox = self.outbox.clone();
@@ -367,7 +388,7 @@ impl WebhookClient {
                     outbox_id,
                     e
                 );
-                self.suppress_retry(outbox_id, max_attempts, now);
+                self.suppress_retry(outbox_id, max_attempts, now, protocol);
             }
             Err(e) => {
                 tracing::error!(
@@ -377,7 +398,7 @@ impl WebhookClient {
                     outbox_id,
                     e
                 );
-                self.suppress_retry(outbox_id, max_attempts, now);
+                self.suppress_retry(outbox_id, max_attempts, now, protocol);
             }
         }
     }

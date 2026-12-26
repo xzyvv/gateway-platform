@@ -469,28 +469,86 @@ fn sanitize_legacy_strict_fields(cfg: &mut GatewayConfig) {
     }
 }
 
-/// 存量北向目标 TLS 标签迁移：MQTT TLS 单向/双向、Webhook 自定义 CA/双向认证均已接入，
-/// 仅「HTTPS · 跳过校验」（不安全、未接入）加载时归一为系统证书校验，避免升级后
-/// validate_all 拒绝启动；保存路径仍严格校验。
-fn sanitize_legacy_north_tls_labels(cfg: &mut GatewayConfig) {
-    for t in cfg.north_targets.iter_mut() {
-        let name = t.name.clone();
-        let Some(obj) = t.opts.as_object_mut() else {
-            continue;
-        };
-        if let Some(webhook) = obj.get_mut("Webhook").and_then(|v| v.as_object_mut()) {
-            if let Some(serde_json::Value::String(label)) = webhook.get_mut("tls") {
-                if label.as_str() == "HTTPS · 跳过校验" {
-                    let old = label.clone();
-                    *label = "HTTPS · 校验证书".to_string();
+/// 存量北向 TLS 标签迁移：旧别名按语义归一为已接入标签，避免升级后 validate_all
+/// 拒绝启动；同时防止旧标签被前端误判为未知而重置成明文（安全降级）。
+/// 仅「HTTPS · 跳过校验」按系统证书校验处理并告警；保存路径仍严格校验。
+fn sanitize_north_tls_opts(name: &str, opts: &mut serde_json::Value) {
+    let Some(obj) = opts.as_object_mut() else {
+        return;
+    };
+    if let Some(mqtt) = obj.get_mut("MQTT").and_then(|v| v.as_object_mut()) {
+        if let Some(serde_json::Value::String(label)) = mqtt.get_mut("tls") {
+            let mapped = match label.as_str() {
+                "TLS" => Some("TLS 单向"),
+                "关闭" => Some("不加密"),
+                _ => None,
+            };
+            if let Some(new_label) = mapped {
+                let old = label.clone();
+                *label = new_label.to_string();
+                tracing::debug!(
+                    target = %name,
+                    old_tls = %old,
+                    new_tls = %new_label,
+                    "北向目标 MQTT 旧 TLS 标签加载时归一"
+                );
+            }
+        }
+    }
+    if let Some(webhook) = obj.get_mut("Webhook").and_then(|v| v.as_object_mut()) {
+        if let Some(serde_json::Value::String(auth)) = webhook.get_mut("auth") {
+            let mapped = match auth.as_str() {
+                "" | "无认证" | "不认证" => Some("匿名"),
+                _ => None,
+            };
+            if let Some(new_auth) = mapped {
+                let old = auth.clone();
+                *auth = new_auth.to_string();
+                tracing::debug!(
+                    target = %name,
+                    old_auth = %old,
+                    new_auth = %new_auth,
+                    "北向目标 Webhook 旧认证标签加载时归一"
+                );
+            }
+        }
+        if let Some(serde_json::Value::String(label)) = webhook.get_mut("tls") {
+            let old = label.clone();
+            let mapped = match label.as_str() {
+                "HTTPS" => Some("HTTPS · 校验证书"),
+                "HTTPS · 跳过校验" => Some("HTTPS · 校验证书"),
+                "HTTP" | "关闭" | "不加密" => Some("HTTP（不加密）"),
+                _ => None,
+            };
+            if let Some(new_label) = mapped {
+                *label = new_label.to_string();
+                if old == "HTTPS · 跳过校验" {
                     tracing::warn!(
                         target = %name,
                         old_tls = %old,
                         "北向目标 Webhook TLS 选项不支持跳过校验，加载时按 HTTPS 系统证书校验处理"
                     );
+                } else {
+                    tracing::debug!(
+                        target = %name,
+                        old_tls = %old,
+                        new_tls = %new_label,
+                        "北向目标 Webhook 旧 TLS 标签加载时归一"
+                    );
                 }
             }
         }
+    }
+}
+
+fn sanitize_legacy_north_tls_labels(cfg: &mut GatewayConfig) {
+    for t in cfg.north_targets.iter_mut() {
+        let name = t.name.clone();
+        sanitize_north_tls_opts(&name, &mut t.opts);
+    }
+    for p in cfg.north_presets.iter_mut() {
+        let name = p.name.clone();
+        sanitize_north_tls_opts(&name, &mut p.opts);
     }
 }
 
@@ -500,7 +558,7 @@ fn sanitize_legacy_north_tls_labels(cfg: &mut GatewayConfig) {
 /// 原有 `mqtt.publish_interval` 并告警，避免升级后因 legacy 字段直接起不来；
 /// Web 保存路径仍由 `validate_all` 严格拒绝冲突配置。
 fn sanitize_legacy_north_cycle(cfg: &mut GatewayConfig, prev_interval: u64) {
-    if !cfg.mqtt.enabled || cfg.mqtt.publish_interval == prev_interval {
+    if !cfg.north_publish_enabled() || cfg.mqtt.publish_interval == prev_interval {
         return;
     }
     if cfg.validate_cycle_conflict().is_err() {

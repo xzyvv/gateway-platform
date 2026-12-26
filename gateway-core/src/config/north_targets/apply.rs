@@ -184,6 +184,9 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
         None => {
             cfg.mqtt.enabled = false;
             cfg.mqtt.extra_topics.clear();
+            // 没有启用 MQTT 目标时清空网关标识，避免停用后仍沿用旧值
+            // 污染 Webhook 留空回落口径（与前端预览一致）。
+            cfg.mqtt.gateway_id.clear();
         }
     }
 
@@ -250,13 +253,15 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
                 .filter(|v| (1..=WEBHOOK_BATCH_SIZE_MAX).contains(v))
                 .and_then(|v| usize::try_from(v).ok())
                 .unwrap_or_else(|| old.batch_size.max(1));
-            // Webhook 目标没有客户端 ID 字段：网关标识沿用启用的 MQTT 目标（客户端 ID），
-            // 保证两条上送通道的 gwId 一致；可选字段开关按 Webhook 自己的勾选独立生效。
+            // 网关标识：显式填写优先；留空时仅沿用“启用中的 MQTT 目标”的客户端 ID，
+            // 没有启用 MQTT 目标则留空回落后端默认值 gateway（与前端预览口径一致）。
             let explicit_gw = opt_str(t, "Webhook", "clientId").trim();
             let gateway_id = if !explicit_gw.is_empty() {
                 explicit_gw.to_string()
-            } else {
+            } else if mqtt_target.is_some() {
                 cfg.mqtt.gateway_id.clone()
+            } else {
+                String::new()
             };
             let method = match opt_str(t, "Webhook", "method").trim() {
                 "PUT" => "PUT",

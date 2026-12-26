@@ -444,34 +444,22 @@
                 <!-- 报警报文字段：全部由网关固定输出，没有可选项，所以只做字段说明不带勾选 -->
                 <div class="fw-fmt-fields" id="fwFmtFieldsAlarm" data-dn>
                   <span class="fw-fld-grp">报警事件字段</span>
-                  <span class="fw-fld-chip req">gwId</span>
-                  <span class="fw-fld-chip req">devId</span>
                   <span class="fw-fld-chip req">msgType</span>
                   <span class="fw-fld-chip req">eventId</span>
-                  <span class="fw-fld-chip req">seq</span>
-                  <span class="fw-fld-chip req">event</span>
-                  <span class="fw-fld-chip req">ruleId</span>
-                  <span class="fw-fld-chip req">level</span>
-                  <span class="fw-fld-chip req">pid</span>
+                  <span class="fw-fld-chip req">point_id</span>
+                  <span class="fw-fld-chip req">alarm_type</span>
                   <span class="fw-fld-chip req">value</span>
-                  <span class="fw-fld-chip req">atMs</span>
-                  <span class="fw-fld-grp">补充<span class="fw-fld-tip">随事件带出，便于平台直接展示</span></span>
-                  <span class="fw-fld-chip ctx">devName</span>
-                  <span class="fw-fld-chip ctx">ruleName</span>
-                  <span class="fw-fld-chip ctx">pointName</span>
-                  <span class="fw-fld-chip ctx">unit</span>
-                  <span class="fw-fld-chip ctx">threshold</span>
-                  <span class="fw-fld-chip ctx">hold</span>
-                  <span class="fw-fld-chip ctx">firstAtMs</span>
-                  <span class="fw-fld-chip ctx">hits</span>
+                  <span class="fw-fld-chip req">threshold</span>
+                  <span class="fw-fld-chip req">event</span>
+                  <span class="fw-fld-chip req">timestamp</span>
                 </div>
                 <pre class="fw-fmt-code" id="fwFmtCode"></pre>
                   <div class="fw-fmt-note">
                     <div><b id="fwFmtRouteLabel">Topic</b> <span id="fwFmtRoute"></span></div>
                     <div class="fwFmtDataNote"><b>必需字段</b>：pointId（测点 ID）、pointValue（测点值）、pointStatus（采集状态：1 成功 / 2 存疑 / 0 失败）、sampleTsMs（毫秒采集时间戳），始终输出。<b>可选字段</b>：devName、latest、sendTs、pointName、unit、sampleTs、quality —— 勾选后写入报文，取消勾选即省略；毫秒值 sendTsMs 恒输出且位于 points 之前。</div>
                     <div class="fwFmtDataNote"><b>每条测点记录</b>：值与状态合并输出；每台设备报文以 P00 在线状态点开头（本批有数据即在线）。BAD 测点 pointValue 输出 null，不用旧值冒充；qualityReason 仅在非 GOOD 时输出（格式「场景:稳定码」）。<b>latest</b>：true 实时批次 / false 补传批次；<b>seq</b> 单调递增；带文本标签的测点额外输出 valueText。<span id="fwFmtProtoNote"></span></div>
-                    <div class="fwFmtAlarmNote" data-dn><b>报警事件字段</b>：msgType=alarm、eventId（事件唯一 ID）、event（raise 触发 / clear 恢复，同一事件持续触发只发一次 raise）、ruleId / ruleName / level（规则与级别）、pid / pointName / value / unit（被监控测点）、threshold（阈值）、hold（持续秒数）、firstAtMs（持续起点）、atMs（事件时间）、hits（累计命中次数）；离线类事件 value 为 null。</div>
-                    <div class="fwFmtAlarmNote" data-dn><b>报警通道</b>：报警走独立事件队列（持久化重试 / 回放）。MQTT 点位报警发到 &lt;topic&gt;/alarm、系统磁盘告警发到 &lt;topic&gt;/system/alarm；Webhook 启用后报警同时投递到报警回调路径（留空复用数据回调地址）；两者同时启用则扇出到两条通道。报警规则只在网关本地生效，不上 MQTT。<span id="fwFmtAlarmProtoNote"></span></div>
+                    <div class="fwFmtAlarmNote" data-dn><b>报警事件字段</b>：msgType=alarm、eventId（事件唯一 ID）、point_id（点位 ID）、alarm_type（high 高限 / low 低限）、value（触发时的值）、threshold（阈值；recover 固定为 0）、event（trigger 触发 / recover 恢复，成对出现，持续触发只发一次 trigger）、timestamp（UTC 毫秒）。</div>
+                    <div class="fwFmtAlarmNote" data-dn><b>报警通道</b>：点位阈值报警（报警上限 / 报警下限）走独立事件队列（持久化重试 / 回放）。MQTT 点位报警默认发到 &lt;数据主题&gt;/alarm（可配置报警主题）、系统磁盘告警发到 &lt;报警主题&gt;/system/alarm；Webhook 启用后报警同时投递到报警回调路径（留空复用数据回调地址）；两者同时启用则扇出到两条通道。报警规则页的本地规则只在网关本地生效，不发布北向。<span id="fwFmtAlarmProtoNote"></span></div>
                     <div class="fwFmtLimitNote" id="fwFmtLimitNote"></div>
                   </div>
                 </div>

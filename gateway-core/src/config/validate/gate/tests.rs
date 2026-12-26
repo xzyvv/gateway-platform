@@ -461,6 +461,37 @@ fn cycle_conflict_requires_interval_strictly_less_than_publish_interval() {
         .expect("4s 采样 / 5s 上报应通过");
 }
 
+/// N19：仅启用 Webhook 时 ptCycle 同样写入 publish_interval 驱动策略节拍，
+/// 周期冲突校验不能因 mqtt.enabled=false 而跳过。
+#[test]
+fn cycle_conflict_applies_to_webhook_only_mode() {
+    let mut cfg = GatewayConfig::default();
+    cfg.mqtt.enabled = false;
+    cfg.mqtt.publish_interval = 5;
+    cfg.webhook = Some(crate::config::WebhookConfig {
+        enabled: true,
+        url: "http://127.0.0.1:8080/api/energy".into(),
+        ..Default::default()
+    });
+    cfg.points = vec![serde_json::from_str(
+        r#"{"id":"p1","name":"p1","device_id":"d1","bus":"","protocol":"modbus","address":"1","data_type":"u16","interval":5}"#,
+    )
+    .expect("minimal point config")];
+
+    assert!(
+        cfg.validate_cycle_conflict().is_err(),
+        "Webhook-only 也必须拒绝 interval == publish_interval"
+    );
+    cfg.points[0].interval = 4;
+    cfg.validate_cycle_conflict()
+        .expect("Webhook-only 4s 采样 / 5s 上报应通过");
+
+    cfg.webhook = None;
+    cfg.points[0].interval = 5;
+    cfg.validate_cycle_conflict()
+        .expect("两条北向通道都停用时不做周期冲突校验");
+}
+
 /// 上报策略语义校验：window_aggregate 必须带合法窗口，死区必须有限且 >= 0。
 #[test]
 fn report_policy_semantic_validation() {

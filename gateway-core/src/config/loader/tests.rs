@@ -50,6 +50,60 @@ fn legacy_webhook_tls_labels_only_normalize_skip_verify() {
     assert_eq!(cfg.north_targets[3].opts["MQTT"]["tls"], "TLS 双向");
 }
 
+/// 旧别名 `TLS` / `HTTPS` 必须按语义归一为加密标签，不能被重置成明文导致降级；
+/// 预设里的旧标签同样归一。
+#[test]
+fn legacy_tls_aliases_normalize_without_downgrade() {
+    let mut cfg = GatewayConfig {
+        north_targets: vec![
+            crate::config::NorthTargetConfig {
+                name: "mqtt".into(),
+                proto: "MQTT".into(),
+                on: true,
+                host: "127.0.0.1".into(),
+                port: "8883".into(),
+                opts: serde_json::json!({"MQTT": {"topic": "t/1", "tls": "TLS"}}),
+                ..Default::default()
+            },
+            crate::config::NorthTargetConfig {
+                name: "hook".into(),
+                proto: "Webhook".into(),
+                on: true,
+                host: "127.0.0.1".into(),
+                port: "443".into(),
+                opts: serde_json::json!({"Webhook": {"path": "/api/energy", "tls": "HTTPS", "auth": "不认证"}}),
+                ..Default::default()
+            },
+        ],
+        north_presets: vec![crate::config::NorthPresetConfig {
+            id: "p1".into(),
+            name: "p1".into(),
+            proto: "MQTT".into(),
+            opts: serde_json::json!({"MQTT": {"tls": "关闭"}}),
+            ..Default::default()
+        }],
+        ..Default::default()
+    };
+    super::sanitize_legacy_north_tls_labels(&mut cfg);
+    assert_eq!(cfg.north_targets[0].opts["MQTT"]["tls"], "TLS 单向");
+    assert_eq!(
+        cfg.north_targets[1].opts["Webhook"]["tls"],
+        "HTTPS · 校验证书"
+    );
+    assert_eq!(cfg.north_targets[1].opts["Webhook"]["auth"], "匿名");
+    assert_eq!(cfg.north_presets[0].opts["MQTT"]["tls"], "不加密");
+    crate::config::apply_effective_north_targets(&mut cfg);
+    assert!(
+        cfg.mqtt.broker.starts_with("mqtts://"),
+        "旧 TLS 标签归一后仍须保持加密连接: {}",
+        cfg.mqtt.broker
+    );
+    assert_eq!(
+        cfg.webhook.as_ref().expect("webhook").url,
+        "https://127.0.0.1:443/api/energy"
+    );
+}
+
 /// 旧界面保存的目标 `send.ptCycle` 从未生效，加载时若与点位采集周期冲突，
 /// 必须回退到原 `mqtt.publish_interval`，不能因为新映射让网关起不来。
 #[test]
