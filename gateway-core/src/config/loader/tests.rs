@@ -79,7 +79,7 @@ fn legacy_tls_aliases_normalize_without_downgrade() {
             id: "p1".into(),
             name: "p1".into(),
             proto: "MQTT".into(),
-            opts: serde_json::json!({"MQTT": {"tls": "关闭"}}),
+            opts: serde_json::json!({"MQTT": {"tls": "", "auth": "不认证"}}),
             ..Default::default()
         }],
         ..Default::default()
@@ -92,6 +92,7 @@ fn legacy_tls_aliases_normalize_without_downgrade() {
     );
     assert_eq!(cfg.north_targets[1].opts["Webhook"]["auth"], "匿名");
     assert_eq!(cfg.north_presets[0].opts["MQTT"]["tls"], "不加密");
+    assert_eq!(cfg.north_presets[0].opts["MQTT"]["auth"], "匿名");
     crate::config::apply_effective_north_targets(&mut cfg);
     assert!(
         cfg.mqtt.broker.starts_with("mqtts://"),

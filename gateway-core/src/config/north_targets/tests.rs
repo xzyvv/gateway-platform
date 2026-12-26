@@ -723,3 +723,77 @@ fn webhook_gateway_id_fallback_only_uses_enabled_mqtt_target() {
         "启用 MQTT 目标存在时 Webhook 留空应沿用其客户端 ID"
     );
 }
+
+/// N24/N25：未知 TLS/auth 枚举标签必须被后端拒绝（前端不再静默降级），
+/// MQTT 网关标识（gwId）与 QoS 也按统一口径校验。
+#[test]
+fn unknown_enum_labels_rejected_and_mqtt_gateway_id_limited() {
+    let mut bad_mqtt = target("mqtt-bad", "MQTT", true);
+    bad_mqtt.opts = serde_json::json!({
+        "MQTT": {"topic": "t/1", "tls": "TLS 双向认证", "auth": "Bearer"}
+    });
+    let errs = validate_north_targets(&[bad_mqtt]);
+    assert!(
+        errs.iter().any(|e| e.contains("tls 取值非法")),
+        "未知 MQTT TLS 标签应被拒: {errs:?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("auth 取值非法")),
+        "未知 MQTT 认证标签应被拒: {errs:?}"
+    );
+
+    let mut bad_hook = target("hook-bad", "Webhook", true);
+    bad_hook.opts = serde_json::json!({
+        "Webhook": {"path": "/hook", "tls": "HTTPS 跳过校验", "auth": "Bearer"}
+    });
+    let errs = validate_north_targets(&[bad_hook]);
+    assert!(
+        errs.iter().any(|e| e.contains("tls 取值非法")),
+        "未知 Webhook TLS 标签应被拒: {errs:?}"
+    );
+    assert!(
+        errs.iter().any(|e| e.contains("auth 取值非法")),
+        "未知 Webhook 认证标签应被拒: {errs:?}"
+    );
+
+    let mut bad_qos = target("mqtt-bad-qos", "MQTT", true);
+    bad_qos.opts = serde_json::json!({
+        "MQTT": {"topic": "t/1", "tls": "不加密", "auth": "匿名", "qos": "3"}
+    });
+    let errs = validate_north_targets(&[bad_qos]);
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("qos") && e.contains("仅支持 0 / 1 / 2")),
+        "非法 QoS 应被拒: {errs:?}"
+    );
+
+    let mut long_gw = target("mqtt-long-gw", "MQTT", true);
+    long_gw.opts = serde_json::json!({
+        "MQTT": {"topic": "t/1", "tls": "不加密", "auth": "匿名", "clientId": "g".repeat(129)}
+    });
+    let errs = validate_north_targets(&[long_gw]);
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("MQTT 网关标识长度不能超过 128")),
+        "超长 MQTT 网关标识应被拒: {errs:?}"
+    );
+
+    let mut ctrl_gw = target("mqtt-ctrl-gw", "MQTT", true);
+    ctrl_gw.opts = serde_json::json!({
+        "MQTT": {"topic": "t/1", "tls": "不加密", "auth": "匿名", "clientId": "gw\n1"}
+    });
+    let errs = validate_north_targets(&[ctrl_gw]);
+    assert!(
+        errs.iter().any(|e| e.contains("MQTT 网关标识")),
+        "含控制字符的 MQTT 网关标识应被拒: {errs:?}"
+    );
+
+    let mut ok = target("mqtt-ok-gw", "MQTT", true);
+    ok.opts = serde_json::json!({
+        "MQTT": {"topic": "t/1", "tls": "不加密", "auth": "匿名", "qos": "1", "clientId": "g".repeat(128)}
+    });
+    assert!(
+        validate_north_targets(&[ok]).is_empty(),
+        "128 字符合法网关标识与 QoS 1 应放行"
+    );
+}

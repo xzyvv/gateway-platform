@@ -327,6 +327,13 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                         ));
                     }
                 }
+                // 网关标识（gwId，选填）：与 Webhook 同口径限制 128 字符且不含控制字符
+                let gw_id = opt_str(t, "MQTT", "clientId").trim();
+                if gw_id.len() > 128 || gw_id.chars().any(|c| c.is_control()) {
+                    errors.push(format!(
+                        "{tag} 的 MQTT 网关标识长度不能超过 128 且不能包含控制字符"
+                    ));
+                }
                 // MQTT 协议 ClientId 覆盖值（选填）：留空自动生成
                 let proto_cid = opt_str(t, "MQTT", "mqttClientId").trim();
                 if proto_cid.len() > 65535 || proto_cid.chars().any(|c| c.is_control()) {

@@ -26,9 +26,18 @@ pub(crate) async fn north_status(State(state): State<Arc<AppState>>) -> impl Int
     // outbox 真实待发量：按协议分桶 + 全量合计。统计不可用（Noop）时降级为 0，
     // 只影响积压展示，不阻断状态页；数据队列长度另作 data_queue_length 下发。
     let outbox = &state.north.outbox;
-    let mqtt_pending = outbox.pending_count(Some("mqtt")).await.unwrap_or(0);
-    let http_pending = outbox.pending_count(Some("http")).await.unwrap_or(0);
-    let total_pending = outbox.pending_count(None).await.unwrap_or(0);
+    let mqtt_data_pending = outbox.pending_count(Some("mqtt")).await.unwrap_or(0);
+    let mqtt_alarm_pending = outbox.alarm_pending_count().await.unwrap_or(0);
+    let http_data_pending = outbox.pending_count(Some("http")).await.unwrap_or(0);
+    let http_alarm_pending = outbox.pending_count(Some("http_alarm")).await.unwrap_or(0);
+    let shared_total_pending = outbox.pending_count(None).await.unwrap_or(0);
+    let (mqtt_pending, http_pending, total_pending) = north_pending_totals(
+        mqtt_data_pending,
+        mqtt_alarm_pending,
+        http_data_pending,
+        http_alarm_pending,
+        shared_total_pending,
+    );
     let webhook_enabled = cfg.webhook.as_ref().map(|w| w.enabled).unwrap_or(false);
     let webhook_url = cfg
         .webhook
@@ -99,10 +108,44 @@ pub(crate) async fn north_status(State(state): State<Arc<AppState>>) -> impl Int
 /// D10: 磁盘健康趋势历史
 /// 返回最近 N 条磁盘剩余空间采样，对应网关核心使命"暂存数据"。
 /// 本地存储承载待上传数据，磁盘空间趋势直接决定数据能否安全暂存。
+/// N22：按通道汇总待发量。Webhook 报警走共享 outbox 的 `http_alarm` 协议分桶，
+/// MQTT 报警在独立 `alarm_outbox` 表；通道值与总积压都必须计入这两类报警积压。
+fn north_pending_totals(
+    mqtt_data: i64,
+    mqtt_alarm: i64,
+    http_data: i64,
+    http_alarm: i64,
+    shared_total: i64,
+) -> (i64, i64, i64) {
+    (
+        mqtt_data + mqtt_alarm,
+        http_data + http_alarm,
+        shared_total + mqtt_alarm,
+    )
+}
+
 pub(crate) async fn disk_health_history(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let samples = state.platform.disk_history.list();
     Json(serde_json::json!({
         "samples": samples,
         "count": samples.len(),
     }))
+}
+
+#[cfg(test)]
+mod pending_tests {
+    use super::north_pending_totals;
+
+    /// N22：Webhook 通道待发量必须含 `http_alarm`，MQTT 通道与总积压必须含 `alarm_outbox`。
+    #[test]
+    fn pending_totals_include_alarm_queues() {
+        // mqtt 数据 3 + 报警 2，http 数据 1 + 报警 4，共享 outbox 合计 10（含 http 与 http_alarm）
+        let (mqtt, http, total) = north_pending_totals(3, 2, 1, 4, 10);
+        assert_eq!(mqtt, 5, "MQTT 待发量应包含 alarm_outbox");
+        assert_eq!(http, 5, "Webhook 待发量应包含 http_alarm");
+        assert_eq!(total, 12, "总积压应额外包含 MQTT alarm_outbox");
+
+        let (mqtt, http, total) = north_pending_totals(0, 0, 0, 0, 0);
+        assert_eq!((mqtt, http, total), (0, 0, 0));
+    }
 }

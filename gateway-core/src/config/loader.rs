@@ -477,10 +477,26 @@ fn sanitize_north_tls_opts(name: &str, opts: &mut serde_json::Value) {
         return;
     };
     if let Some(mqtt) = obj.get_mut("MQTT").and_then(|v| v.as_object_mut()) {
+        if let Some(serde_json::Value::String(auth)) = mqtt.get_mut("auth") {
+            let mapped = match auth.as_str() {
+                "" | "不认证" => Some("匿名"),
+                _ => None,
+            };
+            if let Some(new_auth) = mapped {
+                let old = auth.clone();
+                *auth = new_auth.to_string();
+                tracing::debug!(
+                    target = %name,
+                    old_auth = %old,
+                    new_auth = %new_auth,
+                    "北向目标 MQTT 旧认证标签加载时归一"
+                );
+            }
+        }
         if let Some(serde_json::Value::String(label)) = mqtt.get_mut("tls") {
             let mapped = match label.as_str() {
                 "TLS" => Some("TLS 单向"),
-                "关闭" => Some("不加密"),
+                "" | "关闭" => Some("不加密"),
                 _ => None,
             };
             if let Some(new_label) = mapped {

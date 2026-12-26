@@ -114,20 +114,8 @@ function fwFmtPayloads(opt){
   /* 设备 ID 取工作台「设置设备参数」里的配置，未填时按从站地址兜底编号 */
   const devId = String(meta.devId || '').trim() || 'D' + devNo.padStart(3, '0');
   const sendMs = Date.now(), sampleMs = sendMs - 264;
-  const online = !meta.offline;
   /* sampleTsMs（毫秒）必需恒输出；sampleTs（可读）按勾选单独省略，两者不再绑定 */
   const sampleFields = {sampleTsMs: sampleMs, ...(inc.sampleTs ? {sampleTs: fwIso(sampleMs)} : {})};
-  /* P00：设备在线状态点。pointValue = 在线 1 / 离线 0；pointStatus 恒 1（设备状态自身无采集失败概念）。
-     与采集测点共用同一套 pointId / pointValue / pointStatus / unit / quality 字段。 */
-  const deviceStatus = {
-    pointId: 'P00',
-    ...(inc.pointName ? {pointName:'设备状态'} : {}),
-    pointValue: online ? 1 : 0,
-    pointStatus: 1,
-    ...(inc.unit ? {unit: ''} : {}),
-    ...(inc.quality ? {quality: 'GOOD'} : {}),
-    ...sampleFields
-  };
   /* 示例取前两个可读测点（只写测点没有采集值，不进报文）；若都是 GOOD，
      则替换第二个为质量戳非 GOOD 的测点，把 pointStatus=2 / 0 的情况也展示出来 */
   const all = (devicePoints[devKey] || [])
@@ -140,6 +128,23 @@ function fwFmtPayloads(opt){
     if(bad) sel = [sel[0], bad];
   }
   sel.sort((a, b) => all.indexOf(a) - all.indexOf(b));
+  /* P00：设备在线状态点，状态/质量必须跟随本批质量（与后端 device_online_state 同口径）：
+     含 GOOD → 1/1/GOOD；无 GOOD 含 UNCERTAIN → 1/2/UNCERTAIN；全部 BAD/离线 → 0/0/BAD。
+     旧实现恒输出 1/GOOD，设备离线时与后端真实报文不一致。 */
+  const selQuality = x => meta.offline ? 'BAD' : String(x.p.q || 'GOOD').toUpperCase();
+  const hasGood = sel.some(x => selQuality(x) === 'GOOD');
+  const hasUncertain = !hasGood && sel.some(x => selQuality(x) === 'UNCERTAIN');
+  const p00Status = hasGood ? 1 : (hasUncertain ? 2 : 0);
+  const p00Quality = hasGood ? 'GOOD' : (hasUncertain ? 'UNCERTAIN' : 'BAD');
+  const deviceStatus = {
+    pointId: 'P00',
+    ...(inc.pointName ? {pointName:'设备状态'} : {}),
+    pointValue: p00Status > 0 ? 1 : 0,
+    pointStatus: p00Status,
+    ...(inc.unit ? {unit: ''} : {}),
+    ...(inc.quality ? {quality: p00Quality} : {}),
+    ...sampleFields
+  };
   const points = [deviceStatus];
   sel.forEach(x => {
     const p = x.p, num = Number(p.val), q = String(p.q || 'GOOD').toUpperCase();
@@ -338,7 +343,7 @@ function fwHookJudgeText(){
     + (body ? ' 且响应体满足 ' + body : '')
     + '；判定失败' + (retry ? '按发送超时与最大尝试次数（含首次）重试' : '不重试，直接记为失败');
 }
-/* 数据报文的上送节奏说明：目标级只决定批量上送周期；具体策略（周期全量/快照/窗口聚合/变化立即/周期合并、死区、心跳）在点位级配置。
+/* 数据报文的上送节奏说明：上报策略（周期全量/快照/窗口聚合/变化立即/周期合并、死区、心跳）与批量上送周期统一在「目标与参数」配置。
    只在数据页签调用，报警事件走独立事件通道、不走这个节奏，说明里不掺报警口径 */
 function fwPtFallbackNote(){
   const cycle = fwVal('#fwPtCycle') || '5';
@@ -365,10 +370,12 @@ function fwB64(s){
   try { return btoa(s); } catch(e){ return '<base64(用户名:密码)>'; }
 }
 /* 把 JSON 报文包成完整 HTTP 请求预览：请求行 + 头（Host / Content-Type / 鉴权 / 自定义头 / Content-Length）+ 空行 + 体。
-   请求方法仅 POST / PUT，报文体固定为 JSON 字符串；Content-Type 只按所选项（json / text/plain）原样输出。 */
+   请求方法仅 POST / PUT，报文体固定为 JSON 字符串；Content-Type 固定 application/json。 */
 function fwHookRequest(data, alarm){
+  const scheme = fwHookScheme();
   const host = fwVal('#fwHost') || '127.0.0.1';
-  const port = fwVal('#fwPort') || '80';
+  /* Host 头默认端口与请求行 URL 同一口径：https 443 / http 80 */
+  const port = fwVal('#fwPort') || (scheme === 'https' ? '443' : '80');
   const path = fwHookPath(alarm);
   const method = fwVal('#fwHookMethod') || 'POST';
   const ct = 'application/json';

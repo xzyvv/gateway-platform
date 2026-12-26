@@ -125,10 +125,14 @@ function normFwProtoOpts(proto, o){
       o.tls = 'TLS 双向';
       o.auth = '匿名';
     }
-    if(o.auth !== '匿名' && o.auth !== '用户名 / 密码') o.auth = '匿名';
-    /* 旧 TLS 标签按语义映射到新标签，不能把 TLS/TLS 单向重置成明文（安全降级） */
+    /* 旧认证标签（空 / 不认证）语义等价匿名；未知值不再静默改成匿名（fail-open），
+       保留原值由 fwCheckTarget 明确报错 */
+    if(o.auth === '' || o.auth === '不认证') o.auth = '匿名';
+    /* 旧 TLS 标签按语义映射到新标签；未知值不静默降级为明文，保留原值由校验拦截 */
     if(o.tls === 'TLS') o.tls = 'TLS 单向';
-    if(o.tls !== '不加密' && o.tls !== 'TLS 单向' && o.tls !== 'TLS 双向') o.tls = '不加密';
+    if(o.tls === '' || o.tls === '关闭') o.tls = '不加密';
+    if(o.qos === undefined || o.qos === null || o.qos === '') o.qos = '1';
+    else o.qos = String(o.qos).trim();
     if(o.mqttVer !== '3.1.1' && o.mqttVer !== '5.0') o.mqttVer = '3.1.1';
     if(o.cleanSession !== '启用' && o.cleanSession !== '停用') o.cleanSession = '启用';
     if(o.sessionExpiry === undefined || o.sessionExpiry === null || o.sessionExpiry === '') o.sessionExpiry = '0';
@@ -149,14 +153,13 @@ function normFwProtoOpts(proto, o){
     o.extraTopics = fwParseExtraTopics(o.extraTopics);
   }
   if(proto === 'Webhook'){
-    if(o.method !== 'POST' && o.method !== 'PUT') o.method = 'POST';
-    /* 旧认证标签（空 / 无认证 / 不认证）语义等价匿名，归一到下拉可选值，
-       避免旧配置打开即被判「未保存」并被校验要求填 Token */
-    if(o.auth !== '匿名' && o.auth !== 'Token' && o.auth !== 'Basic') o.auth = '匿名';
-    /* 旧 HTTPS 标签语义等价于系统 CA 校验证书，不能降级成明文 HTTP */
+    if(o.method === '') o.method = 'POST';
+    /* 旧认证标签（空 / 无认证 / 不认证）语义等价匿名；未知值保留由校验拦截 */
+    if(o.auth === '' || o.auth === '无认证' || o.auth === '不认证') o.auth = '匿名';
+    /* 旧 HTTPS 标签语义等价于系统 CA 校验证书，不能降级成明文 HTTP；
+       未知值保留由校验拦截，不能静默回落明文（fail-open） */
     if(o.tls === 'HTTPS') o.tls = 'HTTPS · 校验证书';
-    const tlsOpts = ['HTTP（不加密）', 'HTTPS · 校验证书', 'HTTPS · 自定义 CA', 'HTTPS · 双向认证'];
-    if(tlsOpts.indexOf(o.tls) < 0) o.tls = 'HTTP（不加密）';
+    if(o.tls === '' || o.tls === 'HTTP' || o.tls === '关闭' || o.tls === '不加密') o.tls = 'HTTP（不加密）';
     ['caCert', 'clientCert', 'clientKey', 'okBody', 'clientId'].forEach(k => { if(o[k] === undefined) o[k] = ''; });
     /* 已删除/未接入字段：旧配置残留清理 */
     delete o.ct; delete o.okCode; delete o.okRetry;
@@ -900,6 +903,12 @@ function fwCheckTarget(t, f, selfIdx){
         return {ok:false, msg:'MQTT 的保活周期必须在 5 ~ 3600 秒之间', field:fid('keep')};
     }
   }
+  if(proto === 'MQTT' && ['0', '1', '2'].indexOf(vals.qos) < 0)
+    return {ok:false, msg:'MQTT QoS 仅支持 0 / 1 / 2', field:fid('qos')};
+  if(proto === 'MQTT' && vals.clientId){
+    if(vals.clientId.length > 128 || /[\x00-\x1f\x7f]/.test(vals.clientId))
+      return {ok:false, msg:'MQTT 网关标识长度不能超过 128 且不能包含控制字符', field:fid('clientId')};
+  }
   if(proto === 'MQTT' && vals.mqttClientId){
     if(vals.mqttClientId.length > 65535 || /[\x00-\x1f\x7f]/.test(vals.mqttClientId))
       return {ok:false, msg:'MQTT 客户端 ID 长度不能超过 65535 且不能包含控制字符', field:fid('mqttClientId')};
@@ -917,6 +926,10 @@ function fwCheckTarget(t, f, selfIdx){
       return {ok:false, msg:'补传/上行限速必须是 1 ~ 10000 之间的整数条/秒（留空 = 不限速）', field:fid('resumeRate')};
   }
   /* 认证方式与传输加密解耦：选「用户名 / 密码」时两项都不能空；双向 TLS 需客户端证书与私钥 */
+  if(proto === 'MQTT' && ['匿名', '用户名 / 密码'].indexOf(vals.auth) < 0)
+    return {ok:false, msg:'MQTT 认证方式仅支持 匿名 / 用户名 / 密码', field:fid('auth')};
+  if(proto === 'MQTT' && ['不加密', 'TLS 单向', 'TLS 双向'].indexOf(vals.tls) < 0)
+    return {ok:false, msg:'MQTT 传输加密仅支持 不加密 / TLS 单向 / TLS 双向', field:fid('tls')};
   if(proto === 'MQTT' && vals.auth === '用户名 / 密码'){
     if(!vals.user)
       return {ok:false, msg:'用户名 / 密码认证需填写用户名', field:fid('user')};
@@ -962,6 +975,8 @@ function fwCheckTarget(t, f, selfIdx){
   if(proto === 'Webhook'){
     if(vals.method !== 'POST' && vals.method !== 'PUT')
       return {ok:false, msg:'Webhook 请求方法仅支持 POST / PUT', field:fid('method')};
+    if(['HTTP（不加密）', 'HTTPS · 校验证书', 'HTTPS · 自定义 CA', 'HTTPS · 双向认证'].indexOf(vals.tls) < 0)
+      return {ok:false, msg:'Webhook 传输加密选项非法，仅支持 HTTP（不加密）/ HTTPS 校验证书 / 自定义 CA / 双向认证', field:fid('tls')};
     if(vals.tls === 'HTTPS · 自定义 CA' && !vals.caCert)
       return {ok:false, msg:'选择 HTTPS · 自定义 CA 时必须填写 CA 证书路径', field:fid('caCert')};
     if(vals.tls === 'HTTPS · 双向认证'){

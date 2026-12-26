@@ -79,7 +79,7 @@ function fwStChannelRow(ch, proto, mqttSent){
   const target = fwStEffectiveTarget(proto);
   const targetName = target ? target.name : '—';
   const targetSub = target
-    ? (proto === 'Webhook' ? '首条启用 · 需重启' : '首条启用 · 热生效')
+    ? (proto === 'Webhook' ? '首条启用 · 变更后需重启' : '首条启用 · 热生效')
     : '未配置启用目标';
   const pending = fwStNum(ch.queue_length);
   const addr = proto === 'MQTT' ? (ex.broker || '') : (ex.url || '');

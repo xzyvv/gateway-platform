@@ -19,6 +19,11 @@ pub trait OutboxStatsTrait: Send + Sync {
         &'a self,
         protocol: Option<&'a str>,
     ) -> Pin<Box<dyn Future<Output = GatewayResult<i64>> + Send + 'a>>;
+
+    /// MQTT 报警独立队列表 `alarm_outbox` 的待发行数（不在共享 outbox 的协议分桶内）。
+    fn alarm_pending_count<'a>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = GatewayResult<i64>> + Send + 'a>>;
 }
 
 /// 测试或降级装配下的占位实现：待发数恒为 0。
@@ -28,6 +33,12 @@ impl OutboxStatsTrait for NoopOutboxStats {
     fn pending_count<'a>(
         &'a self,
         _protocol: Option<&'a str>,
+    ) -> Pin<Box<dyn Future<Output = GatewayResult<i64>> + Send + 'a>> {
+        Box::pin(async { Ok(0) })
+    }
+
+    fn alarm_pending_count<'a>(
+        &'a self,
     ) -> Pin<Box<dyn Future<Output = GatewayResult<i64>> + Send + 'a>> {
         Box::pin(async { Ok(0) })
     }
@@ -60,6 +71,21 @@ impl OutboxStatsTrait for SqliteOutboxStats {
                 .map_err(|e| {
                     gateway_core::engine::error::GatewayError::Message(format!(
                         "join count pending outbox: {e}"
+                    ))
+                })?
+        })
+    }
+
+    fn alarm_pending_count<'a>(
+        &'a self,
+    ) -> Pin<Box<dyn Future<Output = GatewayResult<i64>> + Send + 'a>> {
+        let outbox = self.outbox.clone();
+        Box::pin(async move {
+            tokio::task::spawn_blocking(move || outbox.lock().alarm_outbox_len())
+                .await
+                .map_err(|e| {
+                    gateway_core::engine::error::GatewayError::Message(format!(
+                        "join count alarm outbox: {e}"
                     ))
                 })?
         })

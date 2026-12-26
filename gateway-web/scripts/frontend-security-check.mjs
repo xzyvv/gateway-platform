@@ -1941,10 +1941,32 @@ function testNorthBatch5() {
     assert.ok(fw.includes("if(o.tls === 'HTTPS') o.tls = 'HTTPS · 校验证书';"), 'forward.js 缺少 Webhook 旧 HTTPS 标签语义映射');
   });
 
+  check('north-batch7：P00 状态质量跟随批质量 / 未知枚举不降级 / QoS 与 gwId 校验 / Host 端口与重启文案', () => {
+    const fw = read('forward.js');
+    const json = read('fw-json.js');
+    const status = read('fw-status.js');
+    assert.ok(json.includes("const p00Status = hasGood ? 1 : (hasUncertain ? 2 : 0);"), 'P00 未按批质量推导 pointStatus');
+    assert.ok(json.includes("const selQuality = x => meta.offline ? 'BAD'"), 'P00 未把离线设备视为 BAD');
+    assert.ok(!json.includes('pointStatus: 1,\n    ...(inc.unit'), 'P00 仍固定输出 pointStatus=1');
+    assert.ok(fw.includes("if(o.tls === '' || o.tls === '关闭') o.tls = '不加密';"), 'MQTT 旧 TLS 空/关闭标签未归一');
+    assert.ok(fw.includes("if(o.auth === '' || o.auth === '不认证') o.auth = '匿名';"), 'MQTT 旧认证标签未归一');
+    assert.ok(fw.includes("if(o.auth === '' || o.auth === '无认证' || o.auth === '不认证') o.auth = '匿名';"), 'Webhook 旧认证标签未归一');
+    assert.ok(!fw.includes("if(tlsOpts.indexOf(o.tls) < 0) o.tls = 'HTTP（不加密）';"), 'Webhook 未知 TLS 仍静默降级明文');
+    assert.ok(!fw.includes("if(o.auth !== '匿名' && o.auth !== '用户名 / 密码') o.auth = '匿名';"), 'MQTT 未知认证仍静默降级匿名');
+    assert.ok(fw.includes("MQTT 认证方式仅支持 匿名 / 用户名 / 密码") && fw.includes("MQTT 传输加密仅支持 不加密 / TLS 单向 / TLS 双向"), 'MQTT 缺少枚举校验');
+    assert.ok(fw.includes("Webhook 传输加密选项非法"), 'Webhook 缺少 TLS 枚举校验');
+    assert.ok(fw.includes("MQTT QoS 仅支持 0 / 1 / 2"), '缺少 QoS 枚举校验');
+    assert.ok(fw.includes("MQTT 网关标识长度不能超过 128"), '缺少 MQTT 网关标识长度校验');
+    assert.ok(fw.includes('o.qos = String(o.qos).trim()'), '缺少 QoS 归一');
+    assert.ok(json.includes("const port = fwVal('#fwPort') || (scheme === 'https' ? '443' : '80');"), 'Host 头默认端口未与 scheme 对齐');
+    assert.ok(!json.includes("const port = fwVal('#fwPort') || '80';"), 'Host 头仍硬编码 80');
+    assert.ok(status.includes("'首条启用 · 变更后需重启'") && !status.includes("'首条启用 · 需重启'"), 'Webhook 副标题仍恒显示需重启');
+  });
+
   check('north-batch6：旧 Webhook 认证标签归一 / 回调路径校验 / 预览网关标识读表单值', () => {
     const fw = read('forward.js');
     const json = read('fw-json.js');
-    assert.ok(fw.includes("if(o.auth !== '匿名' && o.auth !== 'Token' && o.auth !== 'Basic') o.auth = '匿名';"), 'forward.js 缺少 Webhook 旧认证标签归一');
+    assert.ok(fw.includes("if(o.auth === '' || o.auth === '无认证' || o.auth === '不认证') o.auth = '匿名';"), 'forward.js 缺少 Webhook 旧认证标签归一');
     assert.ok(fw.includes("Webhook 回调路径不能包含空白或控制字符"), 'forward.js 缺少回调路径空白校验');
     assert.ok(fw.includes("Webhook 回调路径长度不能超过 2048"), 'forward.js 缺少回调路径长度校验');
     assert.ok(fw.includes("Webhook 报警回调路径长度不能超过 2048"), 'forward.js 缺少报警回调路径长度校验');
