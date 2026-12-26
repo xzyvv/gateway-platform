@@ -336,7 +336,7 @@ fn mqtt_tls_label_allowed(label: &str) -> bool {
 }
 
 fn webhook_tls_label_allowed(label: &str) -> bool {
-    // 自定义 CA 已接入；双向认证 / 跳过校验未接入（跳过校验不安全，不再放行）。
+    // 系统 CA / 自定义 CA / 双向认证均已接入（跳过校验不安全，不再放行）。
     label.is_empty()
         || matches!(
             label,
@@ -347,6 +347,7 @@ fn webhook_tls_label_allowed(label: &str) -> bool {
                 | "HTTPS"
                 | "HTTPS · 校验证书"
                 | "HTTPS · 自定义 CA"
+                | "HTTPS · 双向认证"
         )
 }
 

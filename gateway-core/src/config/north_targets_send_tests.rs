@@ -409,6 +409,184 @@ fn webhook_method_custom_ca_gateway_id_and_ok_body_map_to_runtime() {
     assert!(cfg.validate_all().err().unwrap_or_default().is_empty());
 }
 
+/// MQTT 5.0 协议版本映射与校验：缺省 3.1.1，5.0 原样映射，其它取值拒绝。
+#[test]
+fn mqtt_protocol_version_maps_and_validates() {
+    let mut v5 = mqtt_target(true, json!({"ptCycle": "5"}));
+    v5.opts = json!({"MQTT": {"topic": "factory/data", "auth": "匿名", "tls": "不加密", "mqttVer": "5.0"}});
+    assert!(validate_north_targets(std::slice::from_ref(&v5)).is_empty());
+    let mut cfg = GatewayConfig {
+        north_targets: vec![v5],
+        ..Default::default()
+    };
+    apply_effective_north_targets(&mut cfg);
+    assert_eq!(cfg.mqtt.protocol_version, "5.0");
+    assert!(cfg.mqtt.is_mqtt_v5());
+    assert!(cfg.validate_all().is_ok(), "{:?}", cfg.validate_all().err());
+
+    // 缺省 → 3.1.1
+    let mut defaulted = mqtt_target(true, json!({"ptCycle": "5"}));
+    defaulted.opts = json!({"MQTT": {"topic": "factory/data", "auth": "匿名", "tls": "不加密"}});
+    let mut cfg_default = GatewayConfig {
+        north_targets: vec![defaulted],
+        ..Default::default()
+    };
+    apply_effective_north_targets(&mut cfg_default);
+    assert_eq!(cfg_default.mqtt.protocol_version, "3.1.1");
+    assert!(!cfg_default.mqtt.is_mqtt_v5());
+
+    // 非法取值：北向目标校验与 GatewayConfig 语义校验均拦截
+    let mut bad = mqtt_target(true, json!({"ptCycle": "5"}));
+    bad.opts = json!({"MQTT": {"topic": "factory/data", "auth": "匿名", "tls": "不加密", "mqttVer": "4.0"}});
+    let errs = validate_north_targets(&[bad]);
+    assert!(errs.iter().any(|e| e.contains("协议版本")), "{errs:?}");
+
+    let mut cfg_bad = GatewayConfig::default();
+    cfg_bad.mqtt.protocol_version = "4.0".into();
+    let sem = cfg_bad.validate_all().err().unwrap_or_default();
+    assert!(
+        sem.iter().any(|m| m.contains("protocol_version")),
+        "{sem:?}"
+    );
+}
+
+/// Webhook 报警回调路径 + 双向认证映射到运行时配置。
+#[test]
+fn webhook_alarm_path_and_mtls_map_to_runtime() {
+    let mut w = webhook_target(true, json!({"ptCycle": "5"}));
+    w.host = "hooks.example.com".into();
+    w.port = "8443".into();
+    w.opts = json!({"Webhook": {
+        "path": "/api/energy",
+        "alarmPath": "/api/alarm",
+        "auth": "匿名",
+        "tls": "HTTPS · 双向认证",
+        "caCert": "/etc/gateway/ca.pem",
+        "clientCert": "/etc/gateway/client.pem",
+        "clientKey": "/etc/gateway/client.key"
+    }});
+    assert!(validate_north_targets(std::slice::from_ref(&w)).is_empty());
+    let mut cfg = GatewayConfig {
+        north_targets: vec![w],
+        ..Default::default()
+    };
+    apply_effective_north_targets(&mut cfg);
+    let wh = cfg.webhook.as_ref().expect("webhook config");
+    assert_eq!(wh.url, "https://hooks.example.com:8443/api/energy");
+    assert_eq!(
+        wh.alarm_url.as_deref(),
+        Some("https://hooks.example.com:8443/api/alarm"),
+        "报警地址与数据地址同主机端口 + 报警路径"
+    );
+    assert_eq!(wh.tls_ca_cert_path.as_deref(), Some("/etc/gateway/ca.pem"));
+    assert_eq!(
+        wh.client_cert_path.as_deref(),
+        Some("/etc/gateway/client.pem")
+    );
+    assert_eq!(
+        wh.client_key_path.as_deref(),
+        Some("/etc/gateway/client.key")
+    );
+    assert!(cfg.validate_all().is_ok(), "{:?}", cfg.validate_all().err());
+
+    // 报警路径留空 → None（运行时复用数据地址）；未选双向认证时不携带客户端证书
+    let mut w2 = webhook_target(true, json!({"ptCycle": "5"}));
+    w2.opts = json!({"Webhook": {
+        "path": "/api/energy",
+        "alarmPath": "",
+        "auth": "匿名",
+        "tls": "HTTPS · 校验证书",
+        "clientCert": "/c.pem",
+        "clientKey": "/k.pem"
+    }});
+    let mut cfg2 = GatewayConfig {
+        north_targets: vec![w2],
+        ..Default::default()
+    };
+    apply_effective_north_targets(&mut cfg2);
+    let wh2 = cfg2.webhook.as_ref().expect("webhook config");
+    assert!(wh2.alarm_url.is_none());
+    assert!(wh2.client_cert_path.is_none());
+    assert!(wh2.client_key_path.is_none());
+}
+
+/// Webhook 报警路径与双向认证校验：非法路径、缺证书/私钥、配置语义不配对均拒绝。
+#[test]
+fn webhook_alarm_path_and_mtls_are_validated() {
+    let mut bad = webhook_target(true, json!({"ptCycle": "5"}));
+    bad.opts = json!({"Webhook": {
+        "path": "/api/energy",
+        "alarmPath": "api/alarm",
+        "auth": "匿名",
+        "tls": "HTTPS · 双向认证",
+        "clientCert": "",
+        "clientKey": ""
+    }});
+    let errs = validate_north_targets(&[bad]);
+    assert!(errs.iter().any(|e| e.contains("报警回调路径")), "{errs:?}");
+    assert!(errs.iter().any(|e| e.contains("双向认证")), "{errs:?}");
+
+    // 报警路径含空白
+    let mut space = webhook_target(true, json!({"ptCycle": "5"}));
+    space.opts = json!({"Webhook": {
+        "path": "/api/energy",
+        "alarmPath": "/api/ alarm",
+        "auth": "匿名",
+        "tls": "HTTP（不加密）"
+    }});
+    let errs_space = validate_north_targets(&[space]);
+    assert!(
+        errs_space
+            .iter()
+            .any(|e| e.contains("报警回调路径不能包含空白")),
+        "{errs_space:?}"
+    );
+
+    // 仅填证书缺私钥 → 拒绝
+    let mut half = webhook_target(true, json!({"ptCycle": "5"}));
+    half.opts = json!({"Webhook": {
+        "path": "/api/energy",
+        "auth": "匿名",
+        "tls": "HTTPS · 双向认证",
+        "clientCert": "/c.pem",
+        "clientKey": ""
+    }});
+    let errs_half = validate_north_targets(&[half]);
+    assert!(
+        errs_half.iter().any(|e| e.contains("双向认证")),
+        "{errs_half:?}"
+    );
+
+    // GatewayConfig 语义校验：证书/私钥不配对
+    let cfg = GatewayConfig {
+        webhook: Some(crate::config::WebhookConfig {
+            enabled: true,
+            url: "https://hooks.example.com/api".into(),
+            client_cert_path: Some("/c.pem".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let sem = cfg.validate_all().err().unwrap_or_default();
+    assert!(
+        sem.iter().any(|m| m.contains("client_cert_path")),
+        "{sem:?}"
+    );
+
+    // GatewayConfig 语义校验：alarm_url 非法 scheme
+    let cfg2 = GatewayConfig {
+        webhook: Some(crate::config::WebhookConfig {
+            enabled: true,
+            url: "https://hooks.example.com/api".into(),
+            alarm_url: Some("ftp://hooks.example.com/alarm".into()),
+            ..Default::default()
+        }),
+        ..Default::default()
+    };
+    let sem2 = cfg2.validate_all().err().unwrap_or_default();
+    assert!(sem2.iter().any(|m| m.contains("alarm_url")), "{sem2:?}");
+}
+
 #[test]
 fn webhook_new_fields_are_validated() {
     let mut bad = webhook_target(true, json!({"ptCycle": "5"}));

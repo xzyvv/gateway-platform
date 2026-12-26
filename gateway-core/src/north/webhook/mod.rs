@@ -8,6 +8,7 @@
 //! 按职责拆分自原单文件 `webhook.rs`：`client`（发送 / replay / flush 主循环）、
 //! `retry`（重试分类与退避）、`tests`（回归用例）。
 
+mod alarm_publisher;
 mod client;
 mod retry;
 

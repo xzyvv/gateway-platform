@@ -60,6 +60,8 @@ pub struct GatewayRuntime {
     virtual_points: Arc<crate::pipeline::VirtualPointEngine>,
     /// 报警引擎/磁盘告警共享状态（热重载时同步点位阈值、发布端口与 topic）
     alarm_state: Option<Arc<crate::engine::alarm::AlarmRuntimeState>>,
+    /// Webhook 报警发布端（启动期注入，MQTT 热重载时与 MQTT 发布端重新组合扇出）
+    webhook_alarm_publisher: Option<Arc<dyn crate::engine::ports::AlarmPublisher>>,
 }
 
 /// `GatewayRuntime::new` 的装配参数：bootstrap 装配点唯一，
@@ -77,6 +79,8 @@ pub struct GatewayComponents {
     pub virtual_points: Arc<crate::pipeline::VirtualPointEngine>,
     /// 报警引擎/磁盘告警共享状态（热重载时同步点位阈值、发布端口与 topic）
     pub alarm_state: Option<Arc<crate::engine::alarm::AlarmRuntimeState>>,
+    /// Webhook 报警发布端（Webhook 通道启用时注入）
+    pub webhook_alarm_publisher: Option<Arc<dyn crate::engine::ports::AlarmPublisher>>,
 }
 
 /// 判断某条总线是否应被**强制重建**（自愈 `ResetSerial` 语义）。
@@ -110,6 +114,7 @@ impl GatewayRuntime {
             disk_status,
             virtual_points,
             alarm_state,
+            webhook_alarm_publisher,
         } = parts;
         Self {
             bus_managers: parking_lot::Mutex::new(bus_managers),
@@ -124,6 +129,7 @@ impl GatewayRuntime {
             disk_status,
             virtual_points,
             alarm_state,
+            webhook_alarm_publisher,
         }
     }
 

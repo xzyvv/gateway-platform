@@ -2,7 +2,10 @@
 //!
 //! 从 `client.rs` 拆出（C24 行数预算），行为不变。
 
-use super::super::retry::{webhook_data_id, MAX_WEBHOOK_PENDING, WEBHOOK_PERSIST_RETRY_MAX_POINTS};
+use super::super::retry::{
+    webhook_data_id, MAX_WEBHOOK_ALARM_PENDING, MAX_WEBHOOK_PENDING,
+    WEBHOOK_PERSIST_RETRY_MAX_POINTS,
+};
 use super::*;
 use crate::north::mqtt::outbox::OutgoingMsg;
 
@@ -152,6 +155,55 @@ impl WebhookClient {
         }
     }
 
+    /// 报警事件持久化入队：写入 `protocol='http_alarm'` 的 outbox 行，由 run 循环
+    /// 的 `flush_alarm_pending` 按同一套重试/退避/丢弃逻辑投递；写库失败时退化为
+    /// best-effort 直发（与 MQTT 报警通道同口径）。
+    pub(crate) async fn enqueue_alarm_persisted(&self, payload: Vec<u8>) {
+        let Some(url) = self.resolved_alarm_url() else {
+            tracing::warn!("webhook alarm skipped: no alarm/data url configured");
+            return;
+        };
+        if let Err(e) = url_safety::check_webhook_url(&url) {
+            let (log, _) = e.messages(&url);
+            tracing::error!("webhook alarm blocked by SSRF policy: {}", log);
+            return;
+        }
+        let msg = OutgoingMsg {
+            data_id: webhook_data_id(),
+            data_ids: Vec::new(),
+            topic: url,
+            payload,
+            qos: 1,
+            protocol: "http_alarm".into(),
+        };
+        let outbox = self.outbox.clone();
+        let to_persist = msg.clone();
+        let result = tokio::task::spawn_blocking(move || {
+            // parking_lot::Mutex 永不自毒；spawn_blocking 内是同步调用。
+            outbox.lock().persist(&to_persist)
+        })
+        .await;
+        match result {
+            Ok(Ok(_rowid)) => {
+                self.enforce_alarm_pending_limit().await;
+            }
+            Ok(Err(e)) => {
+                tracing::warn!(
+                    "webhook alarm outbox persist failed, fallback best-effort send: {}",
+                    e
+                );
+                let _ = self.send_once(&msg).await;
+            }
+            Err(e) => {
+                tracing::warn!(
+                    "webhook alarm outbox persist join failed, fallback best-effort send: {}",
+                    e
+                );
+                let _ = self.send_once(&msg).await;
+            }
+        }
+    }
+
     /// P0：限制 outbox 中 `protocol='http'` 的 pending 行数，超出按最旧物理删除。
     ///
     /// 与 `mqtt/event_loop.rs`、`kafka/mod.rs` 的 `enforce_pending_limit` 同级保护。
@@ -159,6 +211,17 @@ impl WebhookClient {
     /// 当垃圾回收。窗口跟随 `config.timeout_secs`（2 倍余量，reqwest 默认 30s → 60s）：
     /// 固定 60s 在运维把超时调大（如 90s）后小于单次在途时间，同样会删掉在途行。
     pub(super) async fn enforce_pending_limit(&self) {
+        self.enforce_pending_limit_for("http", MAX_WEBHOOK_PENDING)
+            .await;
+    }
+
+    /// 报警通道（protocol='http_alarm'）独立容量上限回收。
+    pub(super) async fn enforce_alarm_pending_limit(&self) {
+        self.enforce_pending_limit_for("http_alarm", MAX_WEBHOOK_ALARM_PENDING)
+            .await;
+    }
+
+    async fn enforce_pending_limit_for(&self, protocol: &'static str, limit: i64) {
         let timer = self.outbox_cleanup_timing.start();
         let outbox = self.outbox.clone();
         let grace_ms = self
@@ -169,7 +232,7 @@ impl WebhookClient {
         let joined = tokio::task::spawn_blocking(move || {
             // parking_lot::Mutex 永不自毒；spawn_blocking 内是同步调用，不阻塞运行时。
             let mut store = outbox.lock();
-            store.enforce_pending_limit("http", MAX_WEBHOOK_PENDING, Some(grace_ms))
+            store.enforce_pending_limit(protocol, limit, Some(grace_ms))
         })
         .await;
         let failed = !matches!(&joined, Ok(Ok(_)));
@@ -183,13 +246,20 @@ impl WebhookClient {
                     m.inc_webhook_outbox_dropped(n as u64);
                 }
                 tracing::error!(
-                    "webhook outbox over limit ({}): dropped {} oldest pending rows (data lost)",
-                    MAX_WEBHOOK_PENDING,
+                    "webhook outbox ({}) over limit ({}): dropped {} oldest pending rows (data lost)",
+                    protocol,
+                    limit,
                     n
                 );
             }
-            Ok(Err(e)) => tracing::error!("webhook enforce_pending_limit failed: {}", e),
-            Err(e) => tracing::warn!("webhook enforce_pending_limit join error: {}", e),
+            Ok(Err(e)) => {
+                tracing::error!("webhook enforce_pending_limit ({}) failed: {}", protocol, e)
+            }
+            Err(e) => tracing::warn!(
+                "webhook enforce_pending_limit ({}) join error: {}",
+                protocol,
+                e
+            ),
         }
     }
 

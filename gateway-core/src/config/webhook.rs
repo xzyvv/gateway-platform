@@ -20,6 +20,11 @@ pub struct WebhookConfig {
     /// 上报目标 URL（支持 http/https）
     pub url: String,
 
+    /// 报警回调地址（完整 URL，来自北向目标「报警回调路径」）；为空时复用 `url`。
+    /// 报警事件走独立 outbox 队列（protocol='http_alarm'），与数据面互不干扰。
+    #[serde(default)]
+    pub alarm_url: Option<String>,
+
     /// HTTP 请求方法（POST / PUT），默认 POST
     #[serde(default = "default_method")]
     pub method: String,
@@ -27,6 +32,14 @@ pub struct WebhookConfig {
     /// HTTPS 自定义 CA 证书路径（PEM/DER）；仅 TLS 标签为「HTTPS · 自定义 CA」时生效
     #[serde(default)]
     pub tls_ca_cert_path: Option<String>,
+
+    /// TLS 双向认证客户端证书路径（PEM）；仅「HTTPS · 双向认证」时使用
+    #[serde(default)]
+    pub client_cert_path: Option<String>,
+
+    /// TLS 双向认证客户端私钥路径（PEM）；仅「HTTPS · 双向认证」时使用
+    #[serde(default)]
+    pub client_key_path: Option<String>,
 
     /// 成功响应体判定（`字段==值`，如 `code==0`）：2xx 后进一步校验 JSON 响应体；
     /// 为空时仅按 HTTP 2xx 判定成功
@@ -119,6 +132,43 @@ impl WebhookConfig {
                 self.max_retries
             ));
         }
+        if let Some(alarm_url) = self
+            .alarm_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            if alarm_url
+                .chars()
+                .any(|c| c.is_whitespace() || c.is_control())
+            {
+                errs.push(format!(
+                    "webhook.alarm_url: 不能包含空白或控制字符，当前 \"{alarm_url}\""
+                ));
+            } else if !(alarm_url.starts_with("http://") || alarm_url.starts_with("https://")) {
+                errs.push(format!(
+                    "webhook.alarm_url: 必须以 http:// 或 https:// 开头，当前 \"{alarm_url}\""
+                ));
+            } else if alarm_url.len() > 2048 {
+                errs.push("webhook.alarm_url: 长度不能超过 2048".to_string());
+            }
+        }
+        let cert = self
+            .client_cert_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let key = self
+            .client_key_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        if cert.is_some() != key.is_some() {
+            errs.push(
+                "webhook.client_cert_path/client_key_path: TLS 双向认证必须同时填写客户端证书与私钥路径"
+                    .to_string(),
+            );
+        }
         if self.method != "POST" && self.method != "PUT" {
             errs.push(format!(
                 "webhook.method: 仅支持 POST / PUT，当前 \"{}\"",
@@ -171,8 +221,11 @@ impl Default for WebhookConfig {
         Self {
             enabled: false,
             url: String::new(),
+            alarm_url: None,
             method: default_method(),
             tls_ca_cert_path: None,
+            client_cert_path: None,
+            client_key_path: None,
             success_body_match: None,
             headers: HashMap::new(),
             timeout_secs: default_timeout(),

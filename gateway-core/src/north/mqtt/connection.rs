@@ -8,6 +8,67 @@ use crate::engine::error::GatewayError;
 use crate::north::mqtt::event_loop::{run_event_loop, EventLoopInputs};
 use crate::north::mqtt::outbox::OutboxStore;
 
+/// 按 broker scheme 构造传输层配置（TCP / WS / TLS / WSS），3.1.1 与 5.0 共用。
+///
+/// TLS 与 WSS 共用同一套证书材料：自定义 CA + 系统 CA 合并，有客户端证书即启用 mTLS。
+/// 旧实现 `Wss` 直接走 `wss_with_default_config()`，导致 wss:// 下配置的 `ca_cert_path`
+/// 与客户端证书被静默忽略——私有 CA 场景连不上，且日志看起来「配置已生效」，属于
+/// 配置撒谎。现改为显式构造 `TlsConfiguration::Simple` 后交给 `wss_with_config`。
+fn build_transport(config: &MqttConfig, scheme: BrokerScheme) -> GatewayResult<Option<Transport>> {
+    match scheme {
+        BrokerScheme::Tls | BrokerScheme::Wss => {
+            let custom_ca = config.tls.as_ref().and_then(|t| t.ca_cert_path.as_deref());
+            let mtls_pair = match config.tls.as_ref() {
+                Some(t) => match (t.client_cert_path.as_deref(), t.client_key_path.as_deref()) {
+                    (Some(cert), Some(key))
+                        if !cert.trim().is_empty() && !key.trim().is_empty() =>
+                    {
+                        Some(load_mtls_pair(cert.trim(), key.trim())?)
+                    }
+                    _ => None,
+                },
+                None => None,
+            };
+            let has_client_cert = mtls_pair.is_some();
+            // 什么都没配时保留原生默认信任库，避免把系统根证书重编码成 PEM
+            // 反而引入兼容性风险（wss 的既有行为也维持不变）。
+            if matches!(scheme, BrokerScheme::Wss) && custom_ca.is_none() && !has_client_cert {
+                tracing::info!("mqtt: wss enabled with system CA only (no custom CA configured)");
+                return Ok(Some(Transport::wss_with_default_config()));
+            }
+            use rumqttc::TlsConfiguration;
+            let mut ca_pem = load_custom_ca_pem(custom_ca);
+            ca_pem.extend_from_slice(&load_native_ca_pem());
+            let client_auth = mtls_pair.as_ref().map(|(cert_pem, key_pem)| {
+                (cert_pem.as_bytes().to_vec(), key_pem.as_bytes().to_vec())
+            });
+            let tls_config = TlsConfiguration::Simple {
+                ca: ca_pem,
+                alpn: None,
+                client_auth,
+            };
+            let kind = if matches!(scheme, BrokerScheme::Wss) {
+                "wss"
+            } else {
+                "tls"
+            };
+            tracing::info!(
+                "mqtt: {} enabled (client_cert={}, custom_ca={:?}, system CA merged)",
+                kind,
+                has_client_cert,
+                custom_ca
+            );
+            Ok(Some(if matches!(scheme, BrokerScheme::Wss) {
+                Transport::wss_with_config(tls_config)
+            } else {
+                Transport::Tls(tls_config)
+            }))
+        }
+        BrokerScheme::Ws => Ok(Some(Transport::ws())),
+        BrokerScheme::Tcp => Ok(None),
+    }
+}
+
 /// 读取 MQTT 双向认证证书/私钥（PEM 文本），缺文件或内容非法直接报错，避免静默降级为单向。
 fn load_mtls_pair(cert_path: &str, key_path: &str) -> GatewayResult<(String, String)> {
     let cert_pem = std::fs::read_to_string(cert_path).map_err(|e| {
@@ -57,74 +118,7 @@ impl MqttClient {
             .unwrap_or(auto_client_id);
 
         let (host, port, scheme) = parse_broker(&config.broker)?;
-        let mut options = MqttOptions::new(client_id, host, port);
-
-        match scheme {
-            // TLS 与 WSS 共用同一套证书材料：自定义 CA + 系统 CA 合并，
-            // 有客户端证书即启用 mTLS。
-            //
-            // 旧实现 `Wss` 直接走 `wss_with_default_config()`，导致 wss:// 下
-            // 配置的 `ca_cert_path` 与客户端证书被静默忽略——私有 CA 场景连不上，
-            // 且日志看起来「配置已生效」，属于配置撒谎。现改为显式构造
-            // `TlsConfiguration::Simple` 后交给 `wss_with_config`。
-            BrokerScheme::Tls | BrokerScheme::Wss => {
-                let custom_ca = config.tls.as_ref().and_then(|t| t.ca_cert_path.as_deref());
-                let mtls_pair = match config.tls.as_ref() {
-                    Some(t) => {
-                        match (t.client_cert_path.as_deref(), t.client_key_path.as_deref()) {
-                            (Some(cert), Some(key))
-                                if !cert.trim().is_empty() && !key.trim().is_empty() =>
-                            {
-                                Some(load_mtls_pair(cert.trim(), key.trim())?)
-                            }
-                            _ => None,
-                        }
-                    }
-                    None => None,
-                };
-                let has_client_cert = mtls_pair.is_some();
-                // 什么都没配时保留原生默认信任库，避免把系统根证书重编码成 PEM
-                // 反而引入兼容性风险（wss 的既有行为也维持不变）。
-                if matches!(scheme, BrokerScheme::Wss) && custom_ca.is_none() && !has_client_cert {
-                    options.set_transport(Transport::wss_with_default_config());
-                    tracing::info!(
-                        "mqtt: wss enabled with system CA only (no custom CA configured)"
-                    );
-                } else {
-                    use rumqttc::TlsConfiguration;
-                    let mut ca_pem = load_custom_ca_pem(custom_ca);
-                    ca_pem.extend_from_slice(&load_native_ca_pem());
-                    let client_auth = mtls_pair.as_ref().map(|(cert_pem, key_pem)| {
-                        (cert_pem.as_bytes().to_vec(), key_pem.as_bytes().to_vec())
-                    });
-                    let tls_config = TlsConfiguration::Simple {
-                        ca: ca_pem,
-                        alpn: None,
-                        client_auth,
-                    };
-                    if matches!(scheme, BrokerScheme::Wss) {
-                        options.set_transport(Transport::wss_with_config(tls_config));
-                    } else {
-                        options.set_transport(Transport::Tls(tls_config));
-                    }
-                    let kind = if matches!(scheme, BrokerScheme::Wss) {
-                        "wss"
-                    } else {
-                        "tls"
-                    };
-                    tracing::info!(
-                        "mqtt: {} enabled (client_cert={}, custom_ca={:?}, system CA merged)",
-                        kind,
-                        has_client_cert,
-                        custom_ca
-                    );
-                }
-            }
-            BrokerScheme::Ws => {
-                options.set_transport(Transport::ws());
-            }
-            BrokerScheme::Tcp => {}
-        }
+        let transport = build_transport(&config, scheme)?;
 
         // B11: keep_alive 范围校验。MqttConfig 的 keep_alive 是 Option<u64>，
         // 缺失/为 0/超过 1 小时 / 小于 5 秒 都不合理（broker 频繁断线 / 长时间无心跳假在线）。
@@ -140,17 +134,6 @@ impl MqttClient {
             }
             None => 30,
         };
-        options.set_keep_alive(Duration::from_secs(keep_alive));
-        options.set_clean_session(config.clean_session);
-        options.set_max_packet_size(256 * 1024, 256 * 1024);
-
-        // #5: MQTT broker 鉴权（用户名/密码）。配置中可密文落盘，启动前已由
-        // decrypt_config_secrets 解密为明文。两者都给定时才设置凭据。
-        if let (Some(u), Some(p)) = (&config.username, &config.password) {
-            if !u.is_empty() {
-                options.set_credentials(u.clone(), p.clone());
-            }
-        }
 
         // 静默点判活 Step 1：注册连接级 Last Will。网关掉电/断网/崩溃时由 broker
         // 代发 retain 的 offline，云端无需依赖网关存活即可判离线；ConnAck 成功后
@@ -158,18 +141,61 @@ impl MqttClient {
         // socket 关闭同样会被 broker 视为异常断开并代发 offline。
         // topic 由上报 topic 派生（`<topic>/status`），不新增配置字段。
         let status = crate::north::mqtt::status::status_topic_for(&config);
-        options.set_last_will(LastWill::new(
-            status.clone(),
-            crate::north::mqtt::status::will_payload_for(&config),
-            QoS::AtLeastOnce,
-            true,
-        ));
-        tracing::info!(
-            "mqtt last will registered: topic={} state=offline retain=true",
-            status
-        );
+        let will_payload = crate::north::mqtt::status::will_payload_for(&config);
 
-        let (client, eventloop) = AsyncClient::new(options, 50);
+        // #5: MQTT broker 鉴权（用户名/密码）。配置中可密文落盘，启动前已由
+        // decrypt_config_secrets 解密为明文。两者都给定时才设置凭据。
+        let credentials = match (&config.username, &config.password) {
+            (Some(u), Some(p)) if !u.is_empty() => Some((u.clone(), p.clone())),
+            _ => None,
+        };
+
+        let (client, eventloop) = if config.is_mqtt_v5() {
+            // MQTT 5.0：独立 rumqttc::v5 连接；clean_session 语义对应 Clean Start。
+            let mut options = rumqttc::v5::MqttOptions::new(client_id, host, port);
+            if let Some(t) = transport {
+                options.set_transport(t);
+            }
+            options.set_keep_alive(Duration::from_secs(keep_alive));
+            options.set_clean_start(config.clean_session);
+            options.set_max_packet_size(Some(256 * 1024));
+            if let Some((u, p)) = credentials {
+                options.set_credentials(u, p);
+            }
+            options.set_last_will(rumqttc::v5::mqttbytes::v5::LastWill::new(
+                status.clone(),
+                will_payload,
+                rumqttc::v5::mqttbytes::QoS::AtLeastOnce,
+                true,
+                None,
+            ));
+            let (c, el) = rumqttc::v5::AsyncClient::new(options, 50);
+            (ClientHandle::V5(c), EventLoopHandle::V5(Box::new(el)))
+        } else {
+            let mut options = MqttOptions::new(client_id, host, port);
+            if let Some(t) = transport {
+                options.set_transport(t);
+            }
+            options.set_keep_alive(Duration::from_secs(keep_alive));
+            options.set_clean_session(config.clean_session);
+            options.set_max_packet_size(256 * 1024, 256 * 1024);
+            if let Some((u, p)) = credentials {
+                options.set_credentials(u, p);
+            }
+            options.set_last_will(LastWill::new(
+                status.clone(),
+                will_payload,
+                QoS::AtLeastOnce,
+                true,
+            ));
+            let (c, el) = rumqttc::AsyncClient::new(options, 50);
+            (ClientHandle::V311(c), EventLoopHandle::V311(Box::new(el)))
+        };
+        tracing::info!(
+            "mqtt last will registered: topic={} state=offline retain=true protocol={}",
+            status,
+            if config.is_mqtt_v5() { "5.0" } else { "3.1.1" }
+        );
 
         let shutdown = Arc::new(Notify::new());
         // r48-MQTT1：关停标志（与 shutdown Notify 配合，消除 notify_waiters 的

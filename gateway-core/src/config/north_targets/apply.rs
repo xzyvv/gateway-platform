@@ -93,6 +93,10 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
             } else {
                 cfg.mqtt.tls = None;
             }
+            cfg.mqtt.protocol_version = match opt_str(t, "MQTT", "mqttVer").trim() {
+                "5.0" => "5.0".to_string(),
+                _ => "3.1.1".to_string(),
+            };
             cfg.mqtt.clean_session = opt_str(t, "MQTT", "cleanSession").trim() != "停用";
             // 断线重连：以 UI 的初始间隔生成 6 档指数退避（1x/2x/4x/8x/16x/32x，上限 3600s）
             let reconnect = match t.opts.get("MQTT").and_then(|o| o.get("reconnect")) {
@@ -178,11 +182,15 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
             let https = tls_label.starts_with("HTTPS");
             let scheme = if https { "https" } else { "http" };
             let port = t.port.trim();
-            let url = if port.is_empty() {
-                format!("{scheme}://{}{}", t.host.trim(), path)
+            let origin = if port.is_empty() {
+                format!("{scheme}://{}", t.host.trim())
             } else {
-                format!("{scheme}://{}:{port}{}", t.host.trim(), path)
+                format!("{scheme}://{}:{port}", t.host.trim())
             };
+            let url = format!("{origin}{path}");
+            // 报警回调路径：与数据回调同主机/端口，独立持久化队列发送；留空复用数据地址。
+            let alarm_path = opt_str(t, "Webhook", "alarmPath").trim();
+            let alarm_url = (alarm_path.starts_with('/')).then(|| format!("{origin}{alarm_path}"));
             let mut headers = std::collections::HashMap::new();
             for line in header_entries(opt_str(t, "Webhook", "header")) {
                 if let Some((k, v)) = line.split_once(':') {
@@ -236,13 +244,23 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
             };
             let ca = opt_str(t, "Webhook", "caCert").trim();
             let tls_ca_cert_path =
-                (tls_label == "HTTPS · 自定义 CA" && !ca.is_empty()).then(|| ca.to_string());
+                matches!(tls_label, "HTTPS · 自定义 CA" | "HTTPS · 双向认证") && !ca.is_empty();
+            let tls_ca_cert_path = tls_ca_cert_path.then(|| ca.to_string());
+            let mtls = tls_label == "HTTPS · 双向认证";
+            let client_cert = opt_str(t, "Webhook", "clientCert").trim();
+            let client_key = opt_str(t, "Webhook", "clientKey").trim();
+            let client_cert_path =
+                (mtls && !client_cert.is_empty()).then(|| client_cert.to_string());
+            let client_key_path = (mtls && !client_key.is_empty()).then(|| client_key.to_string());
             let ok_body = opt_str(t, "Webhook", "okBody").trim();
             cfg.webhook = Some(crate::config::WebhookConfig {
                 enabled: true,
                 url,
+                alarm_url,
                 method: method.to_string(),
                 tls_ca_cert_path,
+                client_cert_path,
+                client_key_path,
                 success_body_match: (!ok_body.is_empty()).then(|| ok_body.to_string()),
                 headers,
                 timeout_secs: resp_timeout,

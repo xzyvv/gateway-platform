@@ -36,6 +36,8 @@ pub struct WebhookClient {
     /// 永远占满 REPLAY_BATCH_SIZE、其后的所有新 pending 消息被饥饿」。仅
     /// 本轮成功取到至少一条消息时前进；遇到空 / 错误时回退到 0 重新探测。
     last_flush_cursor: Arc<AtomicI64>,
+    /// 报警通道（protocol='http_alarm'）独立分页游标，与数据面游标互不干扰。
+    last_alarm_cursor: Arc<AtomicI64>,
     /// r61-SD1：与 r48-MQTT1 同型——run 循环无内置退出机制，靠 stopping 标志 +
     /// Notify 让 `stop()` 可唤醒 `interval.tick().await` 阻塞；避免被 systemd
     /// SIGKILL 后 outbox 中 http 协议 pending 行永久残留（重启后 replay）。
@@ -86,6 +88,29 @@ fn load_root_certificate(path: &str) -> Result<reqwest::Certificate, String> {
         .map_err(|e| format!("解析失败: {e}"))
 }
 
+/// 读取 TLS 双向认证客户端证书/私钥（PEM）并组装为 reqwest Identity。
+///
+/// 缺文件或内容非法直接报错，避免静默降级为单向认证。
+fn load_client_identity(cert_path: &str, key_path: &str) -> Result<reqwest::Identity, String> {
+    let cert = std::fs::read_to_string(cert_path)
+        .map_err(|e| format!("读取客户端证书失败 ({cert_path}): {e}"))?;
+    let key = std::fs::read_to_string(key_path)
+        .map_err(|e| format!("读取客户端私钥失败 ({key_path}): {e}"))?;
+    if !cert.contains("BEGIN CERTIFICATE") {
+        return Err(format!("客户端证书不是有效 PEM ({cert_path})"));
+    }
+    if !key.contains("PRIVATE KEY") {
+        return Err(format!("客户端私钥不是有效 PEM ({key_path})"));
+    }
+    let mut combined = cert;
+    if !combined.ends_with('\n') {
+        combined.push('\n');
+    }
+    combined.push_str(&key);
+    reqwest::Identity::from_pem(combined.as_bytes())
+        .map_err(|e| format!("解析客户端证书/私钥失败: {e}"))
+}
+
 impl WebhookClient {
     /// 创建 Webhook 客户端。
     ///
@@ -129,6 +154,42 @@ impl WebhookClient {
         if let Some(cert) = custom_ca {
             builder = builder.add_root_certificate(cert);
         }
+        // TLS 双向认证：客户端证书 + 私钥（PEM）。加载失败时记录到 last_error，
+        // 不静默假装双向认证已生效（请求会因握手失败继续暴露错误）。
+        let mut init_error: Option<String> = None;
+        let cert_path = config
+            .client_cert_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        let key_path = config
+            .client_key_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty());
+        match (cert_path, key_path) {
+            (Some(cert), Some(key)) => match load_client_identity(cert, key) {
+                Ok(identity) => {
+                    builder = builder.identity(identity);
+                }
+                Err(e) => {
+                    tracing::error!(
+                        "webhook mTLS identity load failed (cert={}, key={}): {}；双向认证将无法建立连接",
+                        cert,
+                        key,
+                        e
+                    );
+                    init_error = Some(format!("webhook mTLS 客户端证书加载失败: {e}"));
+                }
+            },
+            (Some(_), None) | (None, Some(_)) => {
+                let msg =
+                    "webhook TLS 双向认证配置不完整：必须同时填写客户端证书与私钥路径".to_string();
+                tracing::error!("{}", msg);
+                init_error = Some(msg);
+            }
+            (None, None) => {}
+        }
         let client = builder
             .build()
             // Bug 134: fallback 客户端也有 timeout——默认 reqwest::Client::new()
@@ -146,7 +207,7 @@ impl WebhookClient {
             config.gateway_id.clone(),
             config.opt_fields.clone(),
         );
-        Self {
+        let client = Self {
             config,
             client,
             outbox: Arc::new(Mutex::new(outbox)),
@@ -154,6 +215,7 @@ impl WebhookClient {
             retries: Arc::new(Mutex::new(HashMap::new())),
             // r49-WH1：游标初值 0，等价「从头探测」——首次 flush 与原行为一致。
             last_flush_cursor: Arc::new(AtomicI64::new(0)),
+            last_alarm_cursor: Arc::new(AtomicI64::new(0)),
             // r61-SD1：与 r48 同型 shutdown 标志 + Notify 配套。
             stopping: Arc::new(AtomicBool::new(false)),
             stop_notify: Arc::new(tokio::sync::Notify::new()),
@@ -171,7 +233,11 @@ impl WebhookClient {
             payload_meta: parking_lot::RwLock::new(payload_meta),
             payload_seq: AtomicU64::new(1),
             accepting: AtomicBool::new(true),
+        };
+        if let Some(err) = init_error {
+            *client.last_error.write() = Some(err);
         }
+        client
     }
 
     /// 注入北向报文元数据快照（网关标识 / 可选字段开关 / 名称与单位）。
@@ -221,9 +287,22 @@ impl WebhookClient {
 
         let client = self;
 
+        // 报警回调地址（可选）：与数据地址同主机/端口；非法时只停用报警通道，不影响数据面。
+        let alarm_url = client.resolved_alarm_url();
+        if let Some(url) = &alarm_url {
+            if let Err(e) = url_safety::check_webhook_url(url) {
+                let (log, _err) = e.messages(url);
+                tracing::error!(
+                    "webhook alarm url rejected (alarm channel disabled): {}",
+                    log
+                );
+            }
+        }
+
         tracing::info!(
-            "webhook started (persistent), url={}, batch_size={}, interval={}ms",
+            "webhook started (persistent), url={}, alarm_url={:?}, batch_size={}, interval={}ms",
             client.config.url,
+            alarm_url,
             client.config.batch_size,
             client.config.interval_ms
         );
@@ -252,6 +331,8 @@ impl WebhookClient {
 
         // 启动后 replay 所有 pending 的 http 消息（放清理/回收之后，避免对将删除的行发请求）
         client.flush_pending().await;
+        // 报警通道（protocol='http_alarm'）同样启动即回放未送达事件
+        client.flush_alarm_pending().await;
 
         // B-1: interval_ms=0 会让 tokio::time::interval 内部断言 panic。
         // panic 被 spawn_catch_unwind 吞掉后本任务永久停摆，转发静默停止且无告警。
@@ -357,6 +438,7 @@ impl WebhookClient {
                             // 本轮 flush 即可一并投递，不必等新数据触发。
                             c.flush_persist_retries().await;
                             c.flush_pending().await;
+                            c.flush_alarm_pending().await;
                         },
                     );
                     // r65-SD1：记下新 flush 句柄，下一 tick 顶部再
@@ -411,18 +493,22 @@ impl WebhookClient {
     /// 仅在启动首轮调用一次；周期 `flush_pending` 中的内存 give-up 路径
     /// 仍走 in-memory `RetryState`，无需每次 SQL 检查。
     pub(crate) async fn drop_exhausted_pending(&self) -> GatewayResult<usize> {
-        let outbox = self.outbox.clone();
         // r15-WH2：上限来自配置；闭包需要值拷贝（不能借 self）。
         // max_retries=0 语义为「不重试但仍尝试首次发送」，因此至少允许 1 次尝试，
         // 不能把从未发过的 attempt_count=0 新行在启动时当成已耗尽删除。
         let max_attempts = self.config.max_retries.max(1);
-        let dropped = tokio::task::spawn_blocking(move || {
-            // parking_lot::Mutex::lock() 永不自毒、无需 unwrap。
-            // 在 spawn_blocking 上下文中是同步调用，不阻塞 tokio 调度。
-            outbox.lock().drop_exhausted_pending("http", max_attempts)
-        })
-        .await
-        .map_err(|e| GatewayError::Message(format!("join drop_exhausted_pending: {}", e)))??;
+        let mut total_dropped = 0usize;
+        // 数据面（http）与报警面（http_alarm）各自独立清理已耗尽行
+        for protocol in ["http", "http_alarm"] {
+            let outbox = self.outbox.clone();
+            let dropped = tokio::task::spawn_blocking(move || {
+                outbox.lock().drop_exhausted_pending(protocol, max_attempts)
+            })
+            .await
+            .map_err(|e| GatewayError::Message(format!("join drop_exhausted_pending: {}", e)))??;
+            total_dropped += dropped;
+        }
+        let dropped = total_dropped;
         if dropped > 0 {
             if let Some(m) = &self.metrics {
                 m.inc_webhook_data_lost();
@@ -430,6 +516,20 @@ impl WebhookClient {
             }
         }
         Ok(dropped)
+    }
+
+    /// 报警通道目标 URL：配置了独立报警路径用报警地址，否则复用数据地址。
+    pub(crate) fn resolved_alarm_url(&self) -> Option<String> {
+        self.config
+            .alarm_url
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                let url = self.config.url.trim();
+                (!url.is_empty()).then(|| url.to_string())
+            })
     }
 }
 

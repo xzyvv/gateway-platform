@@ -238,7 +238,7 @@ function renderFwFmt(){
   $$('.fwFmtAlarmNote').forEach(el => { el.style.display = alarmTab ? '' : 'none'; });
   const tabHint = $('#fwFmtTabHint');
   if(tabHint) tabHint.textContent = alarmTab
-    ? '按当前报警规则拼出的报警事件示例，仅说明字段口径 · 点位报警默认走 <mqtt.topic>/alarm（可在目标参数配置报警主题），系统磁盘告警走 <报警主题>/system/alarm；Webhook 报警通道将在后续批次补全；raise / clear 成对出现，持续触发只发一次 raise'
+    ? '按当前报警规则拼出的报警事件示例，仅说明字段口径 · MQTT 点位报警默认走 <mqtt.topic>/alarm（可在目标参数配置报警主题），系统磁盘告警走 <报警主题>/system/alarm；Webhook 发到配置的报警回调路径（留空复用数据回调地址）；raise / clear 成对出现，持续触发只发一次 raise'
     : '示例按当前设备与测点生成，仅说明字段口径 · 设备 ID / 测点 ID 取南向配置里的配置，每个测点一条记录，测点值与采集状态合并（1 成功 / 2 存疑 / 0 失败）';
   /* Webhook 发的是同一份 JSON 报文，只是外面包了一层 HTTP 请求：预览把请求行 / 头 / 体一起摊开 */
   const hook = fwProtoNow === 'Webhook';
@@ -252,7 +252,7 @@ function renderFwFmt(){
     if(route) route.textContent = hook ? fwHookUrl(true) : (a ? a.topic : '—');
     const anote = $('#fwFmtAlarmProtoNote');
     if(anote) anote.textContent = hook
-      ? '；Webhook 报警通道将在后续批次补全，当前报警仅走 MQTT 独立事件通道（本页报警路径暂不生效）'
+      ? '；Webhook 报警事件走独立持久化队列与重试，与数据上报互不阻塞'
       : (function(){
           const custom = fwVal('#fwMqttAlarmTopic');
           if(!custom) return '；报警事件固定发到独立主题 /gateway/{gwId}/alarm，不随数据 Topic 变化，平台分别订阅即可把数据与事件分流';

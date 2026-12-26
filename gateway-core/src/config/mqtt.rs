@@ -139,8 +139,13 @@ pub struct MqttConfig {
     #[serde(default)]
     pub alarm_topic: Option<String>,
 
-    /// Clean Session（默认 true）。关闭后 broker 保留会话状态（QoS1/2 未完成握手可续）；
-    /// 注意：发布端仍以本地 outbox + DataQueue 作为可靠投递主路径。
+    /// MQTT 协议版本："3.1.1"（默认）或 "5.0"。
+    /// 5.0 走独立的 rumqttc::v5 连接与事件循环（Clean Start 对应 clean_session）。
+    #[serde(default = "default_protocol_version")]
+    pub protocol_version: String,
+
+    /// Clean Session（3.1.1）/ Clean Start（5.0），默认 true。关闭后 broker 保留会话状态
+    /// （QoS1/2 未完成握手可续）；注意：发布端仍以本地 outbox + DataQueue 作为可靠投递主路径。
     #[serde(default = "default_true")]
     pub clean_session: bool,
 
@@ -202,6 +207,24 @@ impl MqttConfig {
             }
         }
         errs
+    }
+
+    /// 协议版本是否为 MQTT 5.0（非法值按 3.1.1 兜底，校验侧会拦截）。
+    pub fn is_mqtt_v5(&self) -> bool {
+        self.protocol_version.trim() == "5.0"
+    }
+
+    /// 协议版本启停期校验：仅允许 3.1.1 / 5.0（留空按默认 3.1.1）。
+    pub fn protocol_version_errors(&self) -> Vec<String> {
+        let v = self.protocol_version.trim();
+        if v.is_empty() || v == "3.1.1" || v == "5.0" {
+            Vec::new()
+        } else {
+            vec![format!(
+                "mqtt.protocol_version: 仅支持 3.1.1 或 5.0，当前 \"{}\"",
+                self.protocol_version
+            )]
+        }
     }
 
     /// 实际发布主题列表：主主题在前，附加主题去重、去空并按上限截断。
@@ -275,6 +298,7 @@ impl Default for MqttConfig {
             client_id: None,
             replay_topic: None,
             alarm_topic: None,
+            protocol_version: default_protocol_version(),
             clean_session: true,
             will_topic: None,
             will_payload: None,
@@ -306,6 +330,9 @@ fn default_keep_alive() -> Option<u64> {
 }
 fn default_true() -> bool {
     true
+}
+fn default_protocol_version() -> String {
+    "3.1.1".to_string()
 }
 fn default_outbox_store() -> String {
     "本地文件（断电保持）".to_string()

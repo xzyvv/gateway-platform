@@ -215,6 +215,7 @@ impl GatewayConfig {
         }
         // 附加发布主题的元素不参与 validator 嵌套校验，逐个补校验。
         errors.extend(self.mqtt.extra_topic_errors());
+        errors.extend(self.mqtt.protocol_version_errors());
 
         if errors.is_empty() {
             Ok(())

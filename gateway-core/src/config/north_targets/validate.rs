@@ -166,11 +166,11 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                         "{tag} 选择 TLS 双向时必须同时填写客户端证书与客户端私钥路径"
                     ));
                 }
-                // 协议版本：当前客户端库仅支持 3.1.1（MQTT 5.0 需独立接入）
+                // 协议版本：3.1.1（默认）与 5.0 均已接入，其它取值拒绝
                 let mqtt_ver = opt_str(t, "MQTT", "mqttVer").trim();
-                if !mqtt_ver.is_empty() && mqtt_ver != "3.1.1" {
+                if !matches!(mqtt_ver, "" | "3.1.1" | "5.0") {
                     errors.push(format!(
-                        "{tag} 的 MQTT 协议版本仅支持 3.1.1，当前 \"{mqtt_ver}\""
+                        "{tag} 的 MQTT 协议版本仅支持 3.1.1 / 5.0，当前 \"{mqtt_ver}\""
                     ));
                 }
                 let clean = opt_str(t, "MQTT", "cleanSession").trim();
@@ -385,8 +385,32 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     errors.push(format!("{tag} 的 Webhook tls 不能带首尾空白"));
                 } else if !webhook_tls_label_allowed(tls_label) {
                     errors.push(format!(
-                        "{tag} 的 Webhook tls 取值非法：\"{tls_label}\"（仅支持 HTTP（不加密） / HTTPS · 校验证书 / HTTPS · 自定义 CA；双向认证未接入，跳过校验不支持）"
+                        "{tag} 的 Webhook tls 取值非法：\"{tls_label}\"（仅支持 HTTP（不加密） / HTTPS · 校验证书 / HTTPS · 自定义 CA / HTTPS · 双向认证；跳过校验不支持）"
                     ));
+                }
+                if tls_label == "HTTPS · 双向认证"
+                    && (opt_str(t, "Webhook", "clientCert").trim().is_empty()
+                        || opt_str(t, "Webhook", "clientKey").trim().is_empty())
+                {
+                    errors.push(format!(
+                        "{tag} 选择 HTTPS · 双向认证时必须同时填写客户端证书与客户端私钥路径"
+                    ));
+                }
+                let alarm_path = opt_str(t, "Webhook", "alarmPath");
+                let alarm_path = alarm_path.trim();
+                if !alarm_path.is_empty() {
+                    if !alarm_path.starts_with('/') {
+                        errors.push(format!("{tag} 的 Webhook 报警回调路径必须以 / 开头"));
+                    } else if alarm_path
+                        .chars()
+                        .any(|c| c.is_whitespace() || c.is_control())
+                    {
+                        errors.push(format!(
+                            "{tag} 的 Webhook 报警回调路径不能包含空白或控制字符"
+                        ));
+                    } else if alarm_path.len() > 2048 {
+                        errors.push(format!("{tag} 的 Webhook 报警回调路径长度不能超过 2048"));
+                    }
                 }
                 let method = opt_str(t, "Webhook", "method").trim();
                 if !method.is_empty() && !matches!(method, "POST" | "PUT") {

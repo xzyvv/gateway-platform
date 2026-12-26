@@ -31,6 +31,18 @@ impl WebhookClient {
     /// tracing: Webhook 批量 flush span，tracing feature off 时 cfg_attr 剥离为零成本。
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self), level = "debug"))]
     pub(super) async fn flush_pending(&self) {
+        self.flush_pending_for("http", &self.last_flush_cursor)
+            .await;
+    }
+
+    /// 报警通道（protocol='http_alarm'）独立 flush：与数据面共用发送/重试逻辑，
+    /// 但分页游标独立，互不干扰。
+    pub(super) async fn flush_alarm_pending(&self) {
+        self.flush_pending_for("http_alarm", &self.last_alarm_cursor)
+            .await;
+    }
+
+    async fn flush_pending_for(&self, protocol: &'static str, cursor: &Arc<AtomicI64>) {
         // Bug C13: 单飞——若上一轮 flush 尚未结束（端点慢 / 请求最长 timeout_secs），
         // 本轮直接跳过，避免多轮并发重发同一批 pending 造成重复上报与乱序 ack。
         // `run()` 用 spawn_catch_unwind 分离任务，无法靠串行 await 保证互斥。
@@ -46,14 +58,14 @@ impl WebhookClient {
         let outbox = self.outbox.clone();
         // r49-WH1：用本进程持久游标作为分页起点；上一轮成功取到至少一条时
         // 由本函数尾部前移。空 / 错误时回退到 0 重新探测。
-        let after_id = self.last_flush_cursor.load(Ordering::Acquire);
+        let after_id = cursor.load(Ordering::Acquire);
         let normal_msgs = match tokio::task::spawn_blocking(move || {
             // Bug 57: parking_lot::Mutex.lock() 永不中毒，无需 unwrap
             // Bug C4/C19: 在 SQL 内按 protocol 过滤后再分页，避免"LIMIT + filter"的饥饿。
             // r49-WH1：after_id 由调用方传入的持久游标驱动，分页窗口随本轮处理前进。
             outbox
                 .lock()
-                .replay_pending_batch("http", after_id, REPLAY_BATCH_SIZE)
+                .replay_pending_batch(protocol, after_id, REPLAY_BATCH_SIZE)
         })
         .await
         {
@@ -62,14 +74,14 @@ impl WebhookClient {
                 // r49-WH1：replay 失败时不要前移游标，下次仍从相同位置重试。
                 // 但也不能让游标卡住导致之后的查询一直空——保守把游标回退到 0，
                 // 让下一轮从 outbox 头重新探测，规避"游标越过某待发行"的漏发风险。
-                self.last_flush_cursor.store(0, Ordering::Release);
-                tracing::error!("webhook replay failed: {}", e);
+                cursor.store(0, Ordering::Release);
+                tracing::error!("webhook replay failed ({}): {}", protocol, e);
                 return;
             }
             Err(e) => {
                 // spawn_blocking join 错误：与上面同理回退游标后退。
-                self.last_flush_cursor.store(0, Ordering::Release);
-                tracing::error!("webhook replay join error: {}", e);
+                cursor.store(0, Ordering::Release);
+                tracing::error!("webhook replay join error ({}): {}", protocol, e);
                 return;
             }
         };
@@ -94,7 +106,7 @@ impl WebhookClient {
             let outbox = self.outbox.clone();
             let ids = due_deferred_ids.clone();
             match tokio::task::spawn_blocking(move || {
-                outbox.lock().replay_pending_by_ids("http", &ids)
+                outbox.lock().replay_pending_by_ids(protocol, &ids)
             })
             .await
             {
@@ -120,13 +132,13 @@ impl WebhookClient {
             }
         }
 
-        // Bug C4/C19: 已由 SQL 保证只返回 protocol='http' 的消息，此处不再二次过滤。
+        // Bug C4/C19: 已由 SQL 保证只返回本协议的消息，此处不再二次过滤。
         if normal_msgs.is_empty() {
             // r49-WH1：本次窗口无新数据——回到 outbox 头重新探测，避免本进程
             // 永远停在旧游标、漏掉旧 flush 期间新插入的高 id 行（例如重启后
-            // last_flush_cursor 残留 >0，但启动期间新 id 仍可能为 pending）。
+            // 游标残留 >0，但启动期间新 id 仍可能为 pending）。
             // 这是 fail-open 取向：宁可多扫一次也不要漏发。
-            self.last_flush_cursor.store(0, Ordering::Release);
+            cursor.store(0, Ordering::Release);
         }
         let normal_ids: HashSet<i64> = normal_msgs.iter().map(|(id, _)| *id).collect();
         let deferred_msgs: Vec<_> = deferred_msgs
@@ -152,7 +164,7 @@ impl WebhookClient {
         if !missing_ids.is_empty() {
             let outbox = self.outbox.clone();
             match tokio::task::spawn_blocking(move || {
-                outbox.lock().attempt_counts_by_ids("http", &missing_ids)
+                outbox.lock().attempt_counts_by_ids(protocol, &missing_ids)
             })
             .await
             {
@@ -313,8 +325,7 @@ impl WebhookClient {
         let processed_max_id =
             next_processed_max_id(&msgs[deferred_len..], &processed[deferred_len..]);
         if processed_max_id > 0 {
-            self.last_flush_cursor
-                .store(processed_max_id, Ordering::Release);
+            cursor.store(processed_max_id, Ordering::Release);
         }
     }
 

@@ -75,14 +75,14 @@ const FW_PROTO_GROUPS = {
             'fwMqttResume','fwMqttResumeExplicit','fwMqttResumeStore','fwMqttResumeMax','fwMqttResumePolicy','fwMqttResumeRate','fwMqttResumeTopic'],
     keys:  ['clientId','mqttClientId','topic','alarmTopic','qos','mqttVer','cleanSession','tls','auth','user','pass','caCert','clientCert','clientKey','keep','reconnect','will','willPayload',
             'resume','resumeExplicit','resumeStore','resumeMax','resumePolicy','resumeRate','resumeTopic'],
-    hint:'MQTT：按主题发布采集数据，数据主题形如 /gateway/<工程>/<数据集>；支持 MQTT 3.1.1（5.0 需独立接入）、Clean Session、断线重连指数退避、TLS 单向/双向（自定义 CA 与客户端证书/私钥）、自定义报警主题、遗嘱主题/内容、断点续传全量参数（开关/位置/上限/写满策略/限速/补传主题）；QoS 决定送达语义（0 最多一次 / 1 至少一次 / 2 恰好一次）。'
+    hint:'MQTT：按主题发布采集数据，数据主题形如 /gateway/<工程>/<数据集>；支持 MQTT 3.1.1 与 5.0、Clean Session、断线重连指数退避、TLS 单向/双向（自定义 CA 与客户端证书/私钥）、自定义报警主题、遗嘱主题/内容、断点续传全量参数（开关/位置/上限/写满策略/限速/补传主题）；QoS 决定送达语义（0 最多一次 / 1 至少一次 / 2 恰好一次）。'
   },
   'Webhook': {
     fields:['fwHookPath','fwHookAlarmPath','fwHookMethod','fwHookAuth','fwHookToken','fwHookGatewayId','fwHookHeader',
             'fwHookTls','fwHookCaCert','fwHookClientCert','fwHookClientKey','fwHookOkBody'],
     keys:  ['path','alarmPath','method','auth','token','clientId','header',
             'tls','caCert','clientCert','clientKey','okBody'],
-    hint:'Webhook：向目标地址发起 POST/PUT + JSON 回调，路径形如 /api/<数据集>；连接加密支持 HTTP / HTTPS（系统 CA 或自定义 CA）；请求方法、网关标识、自定义 CA、成功响应体判定已接入；Webhook 报警回调与双向认证将在后续批次补全；发送超时、最大尝试次数（含首次）与单报文最多测点数已接入，重试间隔由后端指数退避自动处理，成功按 2xx + 可选响应体判定。'
+    hint:'Webhook：向目标地址发起 POST/PUT + JSON 回调，路径形如 /api/<数据集>；连接加密支持 HTTP / HTTPS（系统 CA、自定义 CA 或客户端证书双向认证）；支持请求方法、网关标识、自定义请求头、报警回调路径、成功响应体判定、发送超时、最大尝试次数（含首次）与单报文最多测点数，重试间隔由后端指数退避自动处理，成功按 2xx + 可选响应体判定。'
   }
 };
 /* 附加发布主题：模型存字符串数组（opts.MQTT.extraTopics），表单 textarea 每行/逗号/分号分隔。
@@ -127,7 +127,7 @@ function normFwProtoOpts(proto, o){
     }
     if(o.auth !== '匿名' && o.auth !== '用户名 / 密码') o.auth = '匿名';
     if(o.tls !== '不加密' && o.tls !== 'TLS 单向' && o.tls !== 'TLS 双向') o.tls = '不加密';
-    if(o.mqttVer !== '3.1.1') o.mqttVer = '3.1.1';
+    if(o.mqttVer !== '3.1.1' && o.mqttVer !== '5.0') o.mqttVer = '3.1.1';
     if(o.cleanSession !== '启用' && o.cleanSession !== '停用') o.cleanSession = '启用';
     if(o.reconnect === undefined) o.reconnect = '5';
     if(o.willPayload === undefined) o.willPayload = '';
@@ -915,8 +915,8 @@ function fwCheckTarget(t, f, selfIdx){
       return {ok:false, msg:'用户名 / 密码认证需填写密码', field:fid('pass')};
   }
   if(proto === 'MQTT'){
-    if(vals.mqttVer !== '3.1.1')
-      return {ok:false, msg:'当前客户端库仅支持 MQTT 3.1.1，MQTT 5.0 暂不支持', field:fid('mqttVer')};
+    if(vals.mqttVer !== '3.1.1' && vals.mqttVer !== '5.0')
+      return {ok:false, msg:'MQTT 协议版本仅支持 3.1.1 或 5.0', field:fid('mqttVer')};
     if(vals.cleanSession !== '启用' && vals.cleanSession !== '停用')
       return {ok:false, msg:'Clean Session 取值非法', field:fid('cleanSession')};
     if(!/^\d+$/.test(vals.reconnect) || Number(vals.reconnect) < 1 || Number(vals.reconnect) > 3600)
@@ -947,12 +947,23 @@ function fwCheckTarget(t, f, selfIdx){
       return {ok:false, msg:'Webhook 请求方法仅支持 POST / PUT', field:fid('method')};
     if(vals.tls === 'HTTPS · 自定义 CA' && !vals.caCert)
       return {ok:false, msg:'选择 HTTPS · 自定义 CA 时必须填写 CA 证书路径', field:fid('caCert')};
+    if(vals.tls === 'HTTPS · 双向认证'){
+      if(!vals.clientCert)
+        return {ok:false, msg:'选择 HTTPS · 双向认证时必须填写客户端证书路径', field:fid('clientCert')};
+      if(!vals.clientKey)
+        return {ok:false, msg:'选择 HTTPS · 双向认证时必须填写客户端私钥路径', field:fid('clientKey')};
+    }
+    if(vals.alarmPath){
+      if(!/^\//.test(vals.alarmPath))
+        return {ok:false, msg:'Webhook 报警回调路径需以 / 开头（留空复用数据回调地址）', field:fid('alarmPath')};
+      if(/[\s\x00-\x1f\x7f]/.test(vals.alarmPath))
+        return {ok:false, msg:'Webhook 报警回调路径不能包含空白或控制字符', field:fid('alarmPath')};
+    }
     if(vals.okBody && !/^[A-Za-z_][A-Za-z0-9_.]*\s*==\s*\S+$/.test(vals.okBody))
       return {ok:false, msg:'成功响应体判定格式应为「字段==值」，如 code==0（留空只看 HTTP 2xx）', field:fid('okBody')};
     if(vals.clientId && (vals.clientId.length > 128 || /[\x00-\x1f\x7f]/.test(vals.clientId)))
       return {ok:false, msg:'Webhook 网关标识长度不能超过 128 且不能包含控制字符', field:fid('clientId')};
   }
-  /* Webhook 报警回调 / 双向认证后续批次补全：禁用字段不参与保存校验 */
   if(proto === 'Webhook' && !/^\//.test(vals.path))
     return {ok:false, msg:'Webhook 的回调路径需以 / 开头', field:fid('path')};
   if(proto === 'Webhook' && vals.header !== FW_REDACTED_SECRET){
@@ -1040,8 +1051,8 @@ function applyFwProto(proto){
   if(hookTlsHint){
     hookTlsHint.textContent = hookTls === 'HTTPS · 校验证书' ? '用网关系统 CA 校验证书，默认端口 443'
       : hookTls === 'HTTPS · 自定义 CA' ? '用下方自定义 CA 证书校验证书，默认端口 443'
-      : hookTls === 'HTTPS · 双向认证' ? '双向认证将在后续批次补全，当前按 HTTPS 系统证书校验，默认端口 443'
-      : '明文 HTTP，默认端口 80；切换 HTTPS 且端口未手改时自动切到 443。支持系统 CA 与自定义 CA 校验。';
+      : hookTls === 'HTTPS · 双向认证' ? '用下方客户端证书/私钥进行双向认证，可选自定义 CA 校验证书，默认端口 443'
+      : '明文 HTTP，默认端口 80；切换 HTTPS 且端口未手改时自动切到 443。支持系统 CA、自定义 CA 与双向认证。';
     hookTlsHint.classList.toggle('warn', false);
   }
   /* 断点续传全量参数已接入：开关 / 缓存位置 / 上限 / 写满策略 / 补传限速 / 补传主题 */

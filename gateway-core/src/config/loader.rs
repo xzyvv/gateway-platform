@@ -142,7 +142,7 @@ impl ConfigLoader {
         crate::crypto::decrypt_config_secrets(&mut cfg).map_err(|e| {
             GatewayError::Config(prefix(format!("decrypt config secrets failed: {}", e)))
         })?;
-        // 存量配置里旧界面可选、但当前未接入的 TLS 标签（如 TLS 双向 / HTTPS 跳过校验）
+        // 存量配置里旧界面可选、但当前未接入的 TLS 标签（如 HTTPS 跳过校验）
         // 加载时归一到已接入标签，避免升级后 validate_all 直接拒绝启动。
         sanitize_legacy_north_tls_labels(&mut cfg);
         // 北向目标与 mqtt/webhook 双源配置：磁盘加载时若存在启用的目标，按与
@@ -469,42 +469,24 @@ fn sanitize_legacy_strict_fields(cfg: &mut GatewayConfig) {
     }
 }
 
-/// 存量北向目标 TLS 标签迁移：当前版本仅接入 MQTT TLS 单向与 Webhook HTTPS 系统证书校验，
-/// 旧配置里未接入标签加载时归一，避免升级后 validate_all 拒绝启动；保存路径仍严格校验。
+/// 存量北向目标 TLS 标签迁移：MQTT TLS 单向/双向、Webhook 自定义 CA/双向认证均已接入，
+/// 仅「HTTPS · 跳过校验」（不安全、未接入）加载时归一为系统证书校验，避免升级后
+/// validate_all 拒绝启动；保存路径仍严格校验。
 fn sanitize_legacy_north_tls_labels(cfg: &mut GatewayConfig) {
     for t in cfg.north_targets.iter_mut() {
         let name = t.name.clone();
         let Some(obj) = t.opts.as_object_mut() else {
             continue;
         };
-        if let Some(mqtt) = obj.get_mut("MQTT").and_then(|v| v.as_object_mut()) {
-            if let Some(serde_json::Value::String(label)) = mqtt.get_mut("tls") {
-                if label.starts_with("TLS 双向") {
-                    let old = label.clone();
-                    *label = "TLS 单向".to_string();
-                    tracing::warn!(
-                        target = %name,
-                        old_tls = %old,
-                        "北向目标 MQTT TLS 双向当前未接入，加载时按 TLS 单向处理；客户端证书/私钥不生效"
-                    );
-                }
-            }
-        }
         if let Some(webhook) = obj.get_mut("Webhook").and_then(|v| v.as_object_mut()) {
             if let Some(serde_json::Value::String(label)) = webhook.get_mut("tls") {
-                let mapped = match label.as_str() {
-                    "HTTPS · 自定义 CA" | "HTTPS · 双向认证" | "HTTPS · 跳过校验" => {
-                        Some("HTTPS · 校验证书")
-                    }
-                    _ => None,
-                };
-                if let Some(new_label) = mapped {
+                if label.as_str() == "HTTPS · 跳过校验" {
                     let old = label.clone();
-                    *label = new_label.to_string();
+                    *label = "HTTPS · 校验证书".to_string();
                     tracing::warn!(
                         target = %name,
                         old_tls = %old,
-                        "北向目标 Webhook TLS 选项当前未接入，加载时按 HTTPS 系统证书校验处理"
+                        "北向目标 Webhook TLS 选项不支持跳过校验，加载时按 HTTPS 系统证书校验处理"
                     );
                 }
             }

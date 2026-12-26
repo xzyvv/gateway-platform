@@ -1,6 +1,6 @@
 //! MQTT 客户端（§6）
 //!
-//! - rumqttc MQTT 5.0 客户端，上行 QoS 可配（0 最多一次 / 1 至少一次 / 2 恰好一次）
+//! - MQTT 3.1.1 / 5.0 双协议（协议适配层见 `protocol`），上行 QoS 可配（0 / 1 / 2）
 //! - 每 publish_interval 秒批量上传（JSON 数组）
 //! - 断线指数退避自动重连：1s → 2s → 5s → 10s → 30s
 //! - 重连期间数据继续入 SQLite 队列，恢复后按 ID 顺序补传
@@ -24,6 +24,7 @@ mod event_loop;
 mod event_loop_inputs;
 mod outbox_writer;
 mod payload;
+mod protocol;
 mod publish;
 mod replay;
 mod state;
@@ -34,6 +35,7 @@ mod tests;
 
 pub(crate) use ack::*;
 pub(crate) use outbox_writer::{outbox_writer_loop, OutboxCmd};
+pub(crate) use protocol::{ClientHandle, EventLoopHandle, MqttEvent};
 #[cfg(test)]
 pub(crate) use replay::replay_ack_converged;
 pub(crate) use replay::{replay_pending_outbox, ReplayHandles};
@@ -44,7 +46,7 @@ use std::collections::VecDeque;
 use std::sync::Arc;
 use std::time::Duration;
 
-use rumqttc::{AsyncClient, Event, EventLoop, Incoming, LastWill, MqttOptions, QoS, Transport};
+use rumqttc::{LastWill, MqttOptions, QoS, Transport};
 use tokio::sync::{mpsc, oneshot, Mutex as AsyncMutex, Notify};
 use tokio::task::JoinHandle;
 
@@ -111,7 +113,7 @@ const MAX_CONCURRENT_PUBLISH: usize = 1;
 
 /// MQTT 上传客户端
 pub struct MqttClient {
-    client: AsyncClient,
+    client: ClientHandle,
     queue: Arc<DataQueue>,
     config: MqttConfig,
     shutdown: Arc<Notify>,

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use rumqttc::AsyncClient;
+use super::ClientHandle;
 use tokio::sync::{oneshot, Mutex as AsyncMutex};
 
 use crate::north::mqtt::outbox::OutboxStore;
@@ -20,7 +20,7 @@ use super::ack::{
 /// 用结构体承载以避免超长参数列表（clippy::too_many_arguments）。
 pub(crate) struct ReplayHandles<'a> {
     pub(super) outbox: &'a Arc<AsyncMutex<OutboxStore>>,
-    pub(super) client: &'a AsyncClient,
+    pub(super) client: &'a ClientHandle,
     pub(super) pending_ack: &'a PendingAckQueue,
     pub(super) orphan_acks: &'a std::sync::atomic::AtomicU64,
     pub(super) ack_id_gen: &'a std::sync::atomic::AtomicU64,

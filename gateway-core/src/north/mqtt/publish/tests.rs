@@ -104,6 +104,15 @@ struct MockBroker {
 
 impl MockBroker {
     async fn start() -> Self {
+        Self::start_with(false).await
+    }
+
+    /// 启动 MQTT 5.0 模式桩（v5 CONNACK / 属性字段解析）。
+    async fn start_v5() -> Self {
+        Self::start_with(true).await
+    }
+
+    async fn start_with(v5: bool) -> Self {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("mock broker 绑定端口失败");
@@ -128,7 +137,7 @@ impl MockBroker {
                         let Ok((socket, _)) = accepted else { break };
                         let received = received_for_task.clone();
                         tokio::spawn(async move {
-                            let _ = serve_mock_connection(socket, received).await;
+                            let _ = serve_mock_connection(socket, received, v5).await;
                         });
                     }
                 }
@@ -179,6 +188,7 @@ impl Drop for MockBroker {
 async fn serve_mock_connection(
     mut socket: tokio::net::TcpStream,
     received: Arc<parking_lot::Mutex<Vec<RecordedPublish>>>,
+    v5: bool,
 ) -> std::io::Result<()> {
     use tokio::io::AsyncWriteExt;
 
@@ -188,8 +198,14 @@ async fn serve_mock_connection(
             return Ok(());
         };
         match pkt_type {
-            // CONNECT → CONNACK（MQTT 3.1.1，返回码 0 = 接受）
-            1 => socket.write_all(&[0x20, 0x02, 0x00, 0x00]).await?,
+            // CONNECT → CONNACK（3.1.1 返回码 0；5.0 增加属性长度字段 0）
+            1 => {
+                if v5 {
+                    socket.write_all(&[0x20, 0x03, 0x00, 0x00, 0x00]).await?;
+                } else {
+                    socket.write_all(&[0x20, 0x02, 0x00, 0x00]).await?;
+                }
+            }
             // PUBLISH：记录 topic/retain/qos，QoS1 回 PUBACK
             3 => {
                 let qos = (flags >> 1) & 0x03;
@@ -214,6 +230,16 @@ async fn serve_mock_connection(
                 } else {
                     0
                 };
+                // MQTT 5.0 PUBLISH 在 packet_id 之后带属性长度（varint）+ 属性内容，跳过后再取 payload
+                if v5 {
+                    let (prop_len, consumed) = read_varint(&body[offset..])
+                        .ok_or_else(|| invalid("MQTT5 PUBLISH 报文缺少属性长度"))?;
+                    offset += consumed;
+                    if body.len() < offset + prop_len {
+                        return Err(invalid("MQTT5 PUBLISH 属性被截断"));
+                    }
+                    offset += prop_len;
+                }
                 received.lock().push(RecordedPublish {
                     topic,
                     retain,
@@ -232,6 +258,23 @@ async fn serve_mock_connection(
             _ => {}
         }
     }
+}
+
+/// 解析 MQTT varint，返回 (值, 占用字节数)。
+fn read_varint(bytes: &[u8]) -> Option<(usize, usize)> {
+    let mut value = 0usize;
+    let mut multiplier = 1usize;
+    for (i, b) in bytes.iter().enumerate() {
+        value += ((b & 0x7F) as usize) * multiplier;
+        if b & 0x80 == 0 {
+            return Some((value, i + 1));
+        }
+        multiplier *= 128;
+        if i >= 3 {
+            break;
+        }
+    }
+    None
 }
 
 /// 读取一个完整的 MQTT 报文，返回 (报文类型, 标志位)；EOF 返回 None。
@@ -379,6 +422,62 @@ async fn publish_uses_single_topic_without_retain() {
 /// QoS1 是 at-least-once 语义与 PubAck/重发链路的前提：发布侧一旦降级为 QoS0，
 /// 断网瞬间的消息既无 PubAck 也无 outbox 重放（虽然记录仍会落库），队列却会
 /// 直接 ack 删除——静默丢数据。
+/// MQTT 5.0：独立 v5 连接/事件循环可完成 CONNECT → CONNACK(v5) → PUBLISH(QoS1)
+/// → PUBACK 全链路，数据确实送达且确认后队列释放。
+#[tokio::test]
+async fn mqtt_v5_connects_and_publishes_data() {
+    let broker = MockBroker::start_v5().await;
+    let topic = "gw/v5";
+    let mut config = test_config(&broker, topic);
+    config.protocol_version = "5.0".to_string();
+
+    let queue = Arc::new(DataQueue::new_memory().expect("内存队列初始化失败"));
+    queue
+        .enqueue(vec![DataPoint::good("p1", "dev1", 1.0, 1.0, "u16")])
+        .await
+        .expect("入队失败");
+
+    let client = MqttClient::new(config, queue.clone(), None, None, Arc::new(Metrics::new()))
+        .expect("MqttClient v5 构造失败");
+    assert!(
+        client.wait_connected(Duration::from_secs(5)).await,
+        "5s 内应通过 v5 连上 mock broker"
+    );
+
+    let outcome = client.publish_batch(false).await;
+    assert!(
+        matches!(outcome, super::BatchOutcome::Sent(1)),
+        "v5 首批 QoS1 发布应成功并收到 PUBACK: {outcome:?}"
+    );
+    assert!(
+        broker
+            .wait_for_topic(topic, 1, Duration::from_secs(5))
+            .await,
+        "5s 内应收到发往 config.topic 的 v5 数据 PUBLISH"
+    );
+
+    let published = broker.publishes();
+    let msg = published
+        .iter()
+        .find(|p| p.topic == topic)
+        .expect("应记录到数据 PUBLISH");
+    assert_eq!(msg.qos, 1, "v5 数据发布仍按配置 QoS1 发送");
+    let v: serde_json::Value = serde_json::from_slice(&msg.payload[1..])
+        .expect("v5 数据报文应为合法 JSON（去掉压缩标志位）");
+    let devices = v
+        .as_array()
+        .expect("顶层应为设备报文数组")
+        .iter()
+        .map(|r| r["devId"].as_str().unwrap_or_default())
+        .collect::<Vec<_>>();
+    assert!(
+        devices.contains(&"dev1"),
+        "v5 报文应包含设备数据: {devices:?}"
+    );
+
+    client.stop().await;
+}
+
 #[tokio::test]
 async fn publish_always_uses_qos_one() {
     let broker = MockBroker::start().await;

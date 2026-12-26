@@ -1,0 +1,152 @@
+//! MQTT 协议版本适配层（3.1.1 / 5.0）。
+//!
+//! rumqttc 0.25 的 `AsyncClient`/`EventLoop`（3.1.1）与 `rumqttc::v5::{AsyncClient, EventLoop}`
+//! 是两套独立类型，事件与确认报文的类型也不同。为了让上层发布/重放/事件循环逻辑
+//! 不区分协议版本，这里把两者收敛为 `ClientHandle` / `EventLoopHandle` 与统一的
+//! `MqttEvent`；其余模块只依赖这三个类型。
+
+use rumqttc::QoS;
+
+/// 统一客户端句柄：按配置的协议版本封装 3.1.1 或 5.0 的 AsyncClient。
+#[derive(Clone)]
+pub(crate) enum ClientHandle {
+    V311(rumqttc::AsyncClient),
+    V5(rumqttc::v5::AsyncClient),
+}
+
+impl ClientHandle {
+    /// 发布消息（签名与 3.1.1 客户端一致，5.0 内部映射 QoS 枚举）。
+    pub(super) async fn publish(
+        &self,
+        topic: &str,
+        qos: QoS,
+        retain: bool,
+        payload: Vec<u8>,
+    ) -> Result<(), String> {
+        match self {
+            Self::V311(client) => client
+                .publish(topic, qos, retain, payload)
+                .await
+                .map_err(|e| e.to_string()),
+            Self::V5(client) => client
+                .publish(topic, to_v5_qos(qos), retain, payload)
+                .await
+                .map_err(|e| e.to_string()),
+        }
+    }
+}
+
+/// 统一事件循环句柄。
+pub(crate) enum EventLoopHandle {
+    // 事件循环结构体较大（数百~上千字节），装箱避免整个枚举撑大调用栈/结构体
+    V311(Box<rumqttc::EventLoop>),
+    V5(Box<rumqttc::v5::EventLoop>),
+}
+
+impl EventLoopHandle {
+    /// 拉取下一个事件并归一化为 `MqttEvent`。
+    pub(super) async fn poll(&mut self) -> Result<MqttEvent, String> {
+        match self {
+            Self::V311(eventloop) => eventloop
+                .poll()
+                .await
+                .map(map_v311_event)
+                .map_err(|e| e.to_string()),
+            Self::V5(eventloop) => eventloop
+                .poll()
+                .await
+                .map(map_v5_event)
+                .map_err(|e| e.to_string()),
+        }
+    }
+}
+
+/// 事件循环关心的最小事件集（发布/重连/确认逻辑只需这些）。
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum MqttEvent {
+    /// ConnAck 且返回码为成功
+    ConnAckOk,
+    /// ConnAck 但返回码拒绝（携带原因文本）
+    ConnAckRefused(String),
+    /// QoS1 发布确认（3.1.1 与 5.0 的 PUBACK）
+    PubAck,
+    /// QoS2 握手中间态 PUBREC（rumqttc 自动回 PUBREL，此处仅观测）
+    PubRec,
+    /// QoS2 发布完成（PUBCOMP）
+    PubComp,
+    /// 服务端断开（5.0 DISCONNECT 报文）
+    Disconnect,
+    /// 其它事件（Publish/Ping/Outgoing 等）
+    Other,
+}
+
+fn to_v5_qos(qos: QoS) -> rumqttc::v5::mqttbytes::QoS {
+    match qos {
+        QoS::AtMostOnce => rumqttc::v5::mqttbytes::QoS::AtMostOnce,
+        QoS::AtLeastOnce => rumqttc::v5::mqttbytes::QoS::AtLeastOnce,
+        QoS::ExactlyOnce => rumqttc::v5::mqttbytes::QoS::ExactlyOnce,
+    }
+}
+
+fn map_v311_event(event: rumqttc::Event) -> MqttEvent {
+    match event {
+        rumqttc::Event::Incoming(rumqttc::Incoming::ConnAck(ack)) => {
+            if ack.code == rumqttc::ConnectReturnCode::Success {
+                MqttEvent::ConnAckOk
+            } else {
+                MqttEvent::ConnAckRefused(format!("{:?}", ack.code))
+            }
+        }
+        rumqttc::Event::Incoming(rumqttc::Incoming::PubAck(_)) => MqttEvent::PubAck,
+        rumqttc::Event::Incoming(rumqttc::Incoming::PubRec(_)) => MqttEvent::PubRec,
+        rumqttc::Event::Incoming(rumqttc::Incoming::PubComp(_)) => MqttEvent::PubComp,
+        rumqttc::Event::Incoming(rumqttc::Incoming::Disconnect) => MqttEvent::Disconnect,
+        _ => MqttEvent::Other,
+    }
+}
+
+fn map_v5_event(event: rumqttc::v5::Event) -> MqttEvent {
+    match event {
+        rumqttc::v5::Event::Incoming(rumqttc::v5::mqttbytes::v5::Packet::ConnAck(ack)) => {
+            if ack.code == rumqttc::v5::mqttbytes::v5::ConnectReturnCode::Success {
+                MqttEvent::ConnAckOk
+            } else {
+                MqttEvent::ConnAckRefused(format!("{:?}", ack.code))
+            }
+        }
+        rumqttc::v5::Event::Incoming(rumqttc::v5::mqttbytes::v5::Packet::PubAck(_)) => {
+            MqttEvent::PubAck
+        }
+        rumqttc::v5::Event::Incoming(rumqttc::v5::mqttbytes::v5::Packet::PubRec(_)) => {
+            MqttEvent::PubRec
+        }
+        rumqttc::v5::Event::Incoming(rumqttc::v5::mqttbytes::v5::Packet::PubComp(_)) => {
+            MqttEvent::PubComp
+        }
+        rumqttc::v5::Event::Incoming(rumqttc::v5::mqttbytes::v5::Packet::Disconnect(_)) => {
+            MqttEvent::Disconnect
+        }
+        _ => MqttEvent::Other,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn qos_mapping_covers_all_levels() {
+        assert_eq!(
+            to_v5_qos(QoS::AtMostOnce),
+            rumqttc::v5::mqttbytes::QoS::AtMostOnce
+        );
+        assert_eq!(
+            to_v5_qos(QoS::AtLeastOnce),
+            rumqttc::v5::mqttbytes::QoS::AtLeastOnce
+        );
+        assert_eq!(
+            to_v5_qos(QoS::ExactlyOnce),
+            rumqttc::v5::mqttbytes::QoS::ExactlyOnce
+        );
+    }
+}

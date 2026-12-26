@@ -243,7 +243,12 @@ impl GatewayRuntime {
                     old.stop().await;
                 }
                 if let Some(state) = &self.alarm_state {
-                    state.update_publisher(None, alarm_topic.as_deref());
+                    // MQTT 停用后仍保留 Webhook 报警通道（若启用）
+                    let publishers = self.webhook_alarm_publisher.clone().into_iter().collect();
+                    state.update_publisher(
+                        crate::north::alarm_fanout::FanoutAlarmPublisher::compose(publishers),
+                        alarm_topic.as_deref(),
+                    );
                 }
             } else if let Some(client) = prepared.client.take() {
                 // 连接已在 prepare 阶段确认：此刻 start 并原子替换，旧客户端异步停。
@@ -255,7 +260,15 @@ impl GatewayRuntime {
                     tracing::info!("old mqtt client stopped after new one connected");
                 }
                 if let Some(state) = &self.alarm_state {
-                    state.update_publisher(Some(publisher), alarm_topic.as_deref());
+                    // MQTT 重建后与 Webhook 报警发布端重新组合扇出
+                    let mut publishers = vec![publisher];
+                    if let Some(wh) = self.webhook_alarm_publisher.clone() {
+                        publishers.push(wh);
+                    }
+                    state.update_publisher(
+                        crate::north::alarm_fanout::FanoutAlarmPublisher::compose(publishers),
+                        alarm_topic.as_deref(),
+                    );
                 }
                 tracing::info!("mqtt client reloaded (new client verified connected)");
             }

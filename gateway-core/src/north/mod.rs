@@ -4,6 +4,7 @@
 //! 分发给 Webhook；NorthStatusSource 另行聚合 MQTT 等独立
 //! 数据通道的真实健康状态，不经过可丢帧的广播总线。
 
+pub mod alarm_fanout;
 pub mod dispatch;
 pub mod feed;
 pub mod mqtt;

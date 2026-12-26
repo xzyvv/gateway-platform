@@ -260,6 +260,8 @@ pub(crate) async fn init_north_and_processing(
     info!("processing pipeline started");
 
     // P3：webhook 装入统一北向通道表（顺序即停机序，与旧实现一致）。
+    // 同时保留一份句柄供报警引擎作为 Webhook 报警回调发布端。
+    let webhook = webhook_client.clone();
     let mut channels: Vec<NorthChannel> = Vec::new();
     if let Some(ch) = NorthChannel::new("webhook", webhook_client, webhook_run) {
         channels.push(ch);
@@ -270,6 +272,7 @@ pub(crate) async fn init_north_and_processing(
         cert_manager,
         cert_pair,
         mqtt,
+        webhook,
         pipeline,
         virtual_points,
         realtime_bus,

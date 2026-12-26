@@ -80,6 +80,8 @@ pub(crate) struct NorthProcessing {
     pub(crate) cert_manager: gateway_core::crypto::cert::CertManager,
     pub(crate) cert_pair: Option<gateway_core::crypto::cert::CertPair>,
     pub(crate) mqtt: Option<Arc<gateway_core::north::mqtt::MqttClient>>,
+    /// Webhook 客户端句柄（同时作为报警回调通道的发布端，热重载保留）
+    pub(crate) webhook: Option<Arc<gateway_core::north::webhook::WebhookClient>>,
     pub(crate) pipeline: Arc<gateway_core::pipeline::ProcessingPipeline>,
     /// 虚拟点位引擎（与 pipeline 共享同一实例；GatewayRuntime 持有用于热重载 swap 与 API 查询）
     pub(crate) virtual_points: Arc<gateway_core::pipeline::VirtualPointEngine>,
@@ -165,11 +167,17 @@ pub async fn run_with_config_path(config_path: &str) -> Result<()> {
         .filter(|p| p.alarm_high.is_some() || p.alarm_low.is_some())
         .cloned()
         .collect();
-    let alarm_publisher: Option<std::sync::Arc<dyn gateway_core::engine::ports::AlarmPublisher>> =
-        north
-            .mqtt
-            .clone()
-            .map(|m| m as std::sync::Arc<dyn gateway_core::engine::ports::AlarmPublisher>);
+    // 报警发布端口：MQTT 与 Webhook 任一/同时启用时都接收报警事件（同时启用则扇出）
+    let mut alarm_publishers: Vec<std::sync::Arc<dyn gateway_core::engine::ports::AlarmPublisher>> =
+        Vec::new();
+    if let Some(m) = north.mqtt.clone() {
+        alarm_publishers.push(m as std::sync::Arc<dyn gateway_core::engine::ports::AlarmPublisher>);
+    }
+    if let Some(w) = north.webhook.clone() {
+        alarm_publishers.push(w as std::sync::Arc<dyn gateway_core::engine::ports::AlarmPublisher>);
+    }
+    let alarm_publisher =
+        gateway_core::north::alarm_fanout::FanoutAlarmPublisher::compose(alarm_publishers);
     let alarm_state = std::sync::Arc::new(gateway_core::engine::alarm::AlarmRuntimeState::new(
         alarm_points,
         alarm_publisher,

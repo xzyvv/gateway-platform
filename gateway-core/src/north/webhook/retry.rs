@@ -31,6 +31,11 @@ pub(super) const MAX_WEBHOOK_ATTEMPTS: u32 = 8;
 /// 磁盘被耗尽、`replay_pending_batch` 的分页查询越来越慢（现场表现为「越跑越卡」）。
 pub(super) const MAX_WEBHOOK_PENDING: i64 = 100_000;
 
+/// outbox 中 `protocol='http_alarm'` 的 pending 行上限。
+///
+/// 报警事件量级远低于数据点，单独设较小上限（10_000 条）防止长期不可达时无限堆积。
+pub(super) const MAX_WEBHOOK_ALARM_PENDING: i64 = 10_000;
+
 /// outbox 写入失败时，暂存在内存里等待重写的数据点上限。
 ///
 /// 与 DataQueue fallback 容量（5000 点）同口径：SQLite 短暂 busy / IO 抖动时，

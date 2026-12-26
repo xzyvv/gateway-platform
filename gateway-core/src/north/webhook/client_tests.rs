@@ -750,3 +750,192 @@ async fn acked_remove_failure_is_counted_and_retried() {
         "成功删除不应再增加失败计数"
     );
 }
+
+/// 记录请求行与 body 的 HTTP 桩：返回 (base_url, 记录表)。
+async fn spawn_recording_stub() -> (String, Arc<parking_lot::Mutex<Vec<(String, String)>>>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind recording stub");
+    let addr = listener.local_addr().expect("recording stub local_addr");
+    let records: Arc<parking_lot::Mutex<Vec<(String, String)>>> =
+        Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let records_in_task = records.clone();
+    tokio::spawn(async move {
+        loop {
+            let Ok((mut sock, _)) = listener.accept().await else {
+                return;
+            };
+            let records = records_in_task.clone();
+            tokio::spawn(async move {
+                let mut buf = Vec::new();
+                let mut chunk = [0u8; 4096];
+                loop {
+                    let Ok(n) = sock.read(&mut chunk).await else {
+                        return;
+                    };
+                    if n == 0 {
+                        break;
+                    }
+                    buf.extend_from_slice(&chunk[..n]);
+                    if let Some(pos) = buf.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let head = String::from_utf8_lossy(&buf[..pos]).to_string();
+                        let len = head
+                            .to_ascii_lowercase()
+                            .lines()
+                            .find_map(|l| {
+                                l.strip_prefix("content-length:")
+                                    .and_then(|v| v.trim().parse::<usize>().ok())
+                            })
+                            .unwrap_or(0);
+                        if buf.len() >= pos + 4 + len {
+                            let line = head.lines().next().unwrap_or("").to_string();
+                            let body =
+                                String::from_utf8_lossy(&buf[pos + 4..pos + 4 + len]).to_string();
+                            records.lock().push((line, body));
+                            break;
+                        }
+                    }
+                }
+                let _ = sock
+                    .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+                    .await;
+                let _ = sock.shutdown().await;
+            });
+        }
+    });
+    (format!("http://{addr}"), records)
+}
+
+/// Webhook 报警通道：报警写入独立 `protocol='http_alarm'` outbox，投递到报警回调地址；
+/// 数据面 pending 与游标不受影响，报警 flush 也不会动数据面。
+#[tokio::test]
+async fn alarm_publisher_uses_dedicated_outbox_protocol_and_alarm_url() {
+    use crate::engine::ports::AlarmPublisher;
+    let (base, records) = spawn_recording_stub().await;
+    let data_url = format!("{base}/api/energy");
+    let alarm_url = format!("{base}/api/alarm");
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let store = OutboxStore::open(&dir.path().join("outbox.db")).expect("open outbox");
+    let cfg = WebhookConfig {
+        enabled: true,
+        url: data_url.clone(),
+        alarm_url: Some(alarm_url.clone()),
+        headers: Default::default(),
+        timeout_secs: 5,
+        batch_size: 100,
+        interval_ms: 0,
+        max_retries: 3,
+        ..WebhookConfig::default()
+    };
+    let client = WebhookClient::new(cfg, store, Arc::new(crate::engine::metrics::Metrics::new()));
+    assert_eq!(
+        client.resolved_alarm_url().as_deref(),
+        Some(alarm_url.as_str())
+    );
+    seed_pending(&client, b"data-payload");
+
+    client
+        .publish_alarm(
+            "site/alarm",
+            br#"{"msgType":"alarm","event":"raise"}"#.to_vec(),
+        )
+        .await;
+    assert_eq!(
+        client
+            .outbox
+            .lock()
+            .pending_count(Some("http_alarm"))
+            .expect("count"),
+        1,
+        "报警必须写入独立 protocol 队列"
+    );
+    assert_eq!(
+        client
+            .outbox
+            .lock()
+            .pending_count(Some("http"))
+            .expect("count"),
+        1,
+        "数据面队列不应被报警写入污染"
+    );
+
+    // 仅 flush 报警：只发报警地址，数据 pending 保留
+    client.flush_alarm_pending().await;
+    {
+        let recs = records.lock().clone();
+        assert_eq!(recs.len(), 1, "应只发出 1 次报警请求: {recs:?}");
+        assert!(
+            recs[0].0.contains("POST /api/alarm"),
+            "报警请求行: {}",
+            recs[0].0
+        );
+        assert!(recs[0].1.contains("raise"), "报警 body: {}", recs[0].1);
+    }
+    assert_eq!(
+        client
+            .outbox
+            .lock()
+            .pending_count(Some("http_alarm"))
+            .expect("count"),
+        0,
+        "送达后报警行必须删除"
+    );
+    assert_eq!(
+        client
+            .outbox
+            .lock()
+            .pending_count(Some("http"))
+            .expect("count"),
+        1,
+        "数据行必须保留待数据 flush"
+    );
+
+    // 数据 flush 仍走数据回调地址
+    client.flush_pending().await;
+    let recs = records.lock().clone();
+    assert_eq!(recs.len(), 2, "数据 flush 后共 2 次请求: {recs:?}");
+    assert!(
+        recs[1].0.contains("POST /api/energy"),
+        "数据请求行: {}",
+        recs[1].0
+    );
+    assert_eq!(recs[1].1, "data-payload");
+}
+
+/// 未配置报警路径时报警复用数据回调地址。
+#[test]
+fn alarm_url_defaults_to_data_url_when_unset() {
+    let (client, _metrics, _dir) = new_client("http://127.0.0.1:9/ingest", 1_000);
+    assert_eq!(
+        client.resolved_alarm_url().as_deref(),
+        Some("http://127.0.0.1:9/ingest")
+    );
+}
+
+/// Webhook mTLS：客户端证书/私钥缺失或非 PEM 时不得静默降级，错误写入 last_error。
+#[test]
+fn mtls_invalid_or_missing_identity_surfaces_last_error() {
+    let dir = tempfile::TempDir::new().expect("tempdir");
+    let store = OutboxStore::open(&dir.path().join("outbox.db")).expect("open outbox");
+    let cfg = WebhookConfig {
+        enabled: true,
+        url: "https://example.com/api".into(),
+        client_cert_path: Some("/nonexistent/client.pem".into()),
+        client_key_path: Some("/nonexistent/client.key".into()),
+        ..WebhookConfig::default()
+    };
+    let client = WebhookClient::new(cfg, store, Arc::new(crate::engine::metrics::Metrics::new()));
+    let err = client.last_error.read().clone();
+    assert!(
+        err.as_deref().unwrap_or_default().contains("mTLS"),
+        "应记录 mTLS 加载失败: {err:?}"
+    );
+
+    // 非 PEM 文件同样报错
+    let cert = dir.path().join("bad_cert.pem");
+    let key = dir.path().join("bad_key.pem");
+    std::fs::write(&cert, "not a certificate").expect("write cert");
+    std::fs::write(&key, "not a key").expect("write key");
+    let e = load_client_identity(cert.to_str().unwrap(), key.to_str().unwrap()).unwrap_err();
+    assert!(e.contains("PEM"), "非 PEM 应明确报错: {e}");
+}

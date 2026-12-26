@@ -8,7 +8,7 @@ use super::*;
 /// `run_event_loop` 的入参集合：所有共享状态通过 Arc 传入，装配点唯一，
 /// 用结构体承载以避免超长参数列表（clippy::too_many_arguments）。
 pub(super) struct EventLoopInputs {
-    pub(super) eventloop: EventLoop,
+    pub(super) eventloop: EventLoopHandle,
     pub(super) shutdown: Arc<Notify>,
     /// r48-MQTT1：关停标志（与 shutdown 配合，见 mod.rs::wait_shutdown）
     pub(super) stopping: Arc<std::sync::atomic::AtomicBool>,
@@ -25,7 +25,7 @@ pub(super) struct EventLoopInputs {
     /// P1-5：数据队列句柄（replay 成功路径需同步 ack 队列行，防双通道重复投递）
     pub(super) queue: Arc<DataQueue>,
     pub(super) config: MqttConfig,
-    pub(super) client: AsyncClient,
+    pub(super) client: ClientHandle,
     /// R2：指标实例，用于统计 ConnAck 被拒次数（与 MqttClient 共享同一 Arc）
     pub(super) metrics: Arc<crate::engine::metrics::Metrics>,
     /// 断路器状态（与 MqttClient 共享同一组原子，replay 失败同样计入）

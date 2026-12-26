@@ -89,39 +89,9 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
             }
             event = eventloop.poll() => {
                 match event {
-                    Ok(Event::Incoming(Incoming::ConnAck(ack))) => {
-                        // S3: 校验 ConnAck code，鉴权失败/服务不可用时不能标记 connected
-                        use rumqttc::ConnectReturnCode;
-                        if ack.code != ConnectReturnCode::Success {
-                            // r46-MQTT1：与 Disconnect / poll 出错统一收敛到 mark_disconnected。
-                            // 旧实现只手写 connected=false，不清理 pending 槽位与 orphan 基线，
-                            // 导致故障尝试期间登记/超时的槽位留下陈旧 orphan 计数（故障期没有
-                            // Disconnect 事件来清零），重连成功后每个真实 PubAck 都会被误当作
-                            // 孤儿消化 → 头部槽位永不确认 → 每条消息永久重复投递。
-                            mark_disconnected(&pending_ack, &orphan_acks, connected.as_ref());
-                            // R2: ConnAck 被拒（鉴权失败/服务不可用/标识被拒）单独计数 +
-                            // error 级日志，与普通断网重连区分，便于运维告警与排障。
-                            metrics.inc_mqtt_connack_refused();
-                            tracing::error!(
-                                "mqtt connack refused: code={:?}（鉴权失败/权限不足/服务不可用，请检查 broker 凭据与配置）",
-                                ack.code
-                            );
-                            // 不重放 outbox，应用退避。r45-MQTT1：与普通重连失败分支
-                            // 统一走 reconnect_delay_secs（叠加配置的 jitter_ratio，MQTT
-                            // 默认 0.4）；旧实现单独用无抖动的 base_delay_secs，忽略运维
-                            // 配置，多网关对同一 broker 同步重试会形成惊群。
-                            reconnect_failures = reconnect_failures.saturating_add(1);
-                            let delay = reconnect_delay_secs(
-                                &config.reconnect_backoff,
-                                reconnect_failures,
-                                ReconnectBackoffConfig::time_rand01(),
-                            );
-                            tokio::select! {
-                                _ = tokio::time::sleep(Duration::from_secs_f64(delay)) => {}
-                                _ = wait_shutdown(&shutdown, &stopping) => { return; }
-                            }
-                            continue;
-                        }
+                    Ok(MqttEvent::ConnAckOk) => {
+                        // 3.1.1 与 5.0 的 ConnAck 已在协议适配层归一化为 ConnAckOk；
+                        // 被拒返回码走 ConnAckRefused 分支。
                         reconnect_failures = 0; // F1: 连接成功，重置退避
                         // Bug 54: 更新 connected 状态供健康检查 / publish_raw 使用。
                         // r46-MQTT1：clean_session 新建会话，须一并重置孤儿对账基线，
@@ -192,7 +162,36 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                             });
                         }
                     }
-                    Ok(Event::Incoming(Incoming::PubAck(_))) => {
+                    Ok(MqttEvent::ConnAckRefused(code)) => {
+                        // r46-MQTT1：与 Disconnect / poll 出错统一收敛到 mark_disconnected。
+                        // 旧实现只手写 connected=false，不清理 pending 槽位与 orphan 基线，
+                        // 导致故障尝试期间登记/超时的槽位留下陈旧 orphan 计数（故障期没有
+                        // Disconnect 事件来清零），重连成功后每个真实 PubAck 都会被误当作
+                        // 孤儿消化 → 头部槽位永不确认 → 每条消息永久重复投递。
+                        mark_disconnected(&pending_ack, &orphan_acks, connected.as_ref());
+                        // R2: ConnAck 被拒（鉴权失败/服务不可用/标识被拒）单独计数 +
+                        // error 级日志，与普通断网重连区分，便于运维告警与排障。
+                        metrics.inc_mqtt_connack_refused();
+                        tracing::error!(
+                            "mqtt connack refused: code={}（鉴权失败/权限不足/服务不可用，请检查 broker 凭据与配置）",
+                            code
+                        );
+                        // 不重放 outbox，应用退避。r45-MQTT1：与普通重连失败分支
+                        // 统一走 reconnect_delay_secs（叠加配置的 jitter_ratio，MQTT
+                        // 默认 0.4）；旧实现单独用无抖动的 base_delay_secs，忽略运维
+                        // 配置，多网关对同一 broker 同步重试会形成惊群。
+                        reconnect_failures = reconnect_failures.saturating_add(1);
+                        let delay = reconnect_delay_secs(
+                            &config.reconnect_backoff,
+                            reconnect_failures,
+                            ReconnectBackoffConfig::time_rand01(),
+                        );
+                        tokio::select! {
+                            _ = tokio::time::sleep(Duration::from_secs_f64(delay)) => {}
+                            _ = wait_shutdown(&shutdown, &stopping) => { return; }
+                        }
+                    }
+                    Ok(MqttEvent::PubAck) => {
                         // P1-4 修复：confirm_pending 先对账孤儿计数——超时/
                         // 失败路径按 ack_id 移除槽位时递增 orphan_acks（publish
                         // 可能已发出、确认迟到）。orphan>0 时本次确认属于
@@ -200,16 +199,16 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                         // 头部（后续批次的真实 ack 槽位）造成假确认 → 丢数据。
                         confirm_pending(&pending_ack, &orphan_acks, "puback");
                     }
-                    Ok(Event::Incoming(Incoming::PubRec(_))) => {
+                    Ok(MqttEvent::PubRec) => {
                         // QoS2 握手中间态：rumqttc 已自动回 PubRel，槽位确认必须等 PubComp，
                         // 此处**不得**消费槽位（否则会在握手完成前提前确认）。
                         tracing::trace!("mqtt PubRec received (qos2 handshake in progress)");
                     }
-                    Ok(Event::Incoming(Incoming::PubComp(_))) => {
+                    Ok(MqttEvent::PubComp) => {
                         // QoS2 握手完成：与 QoS1 的 PubAck 同口径确认槽位。
                         confirm_pending(&pending_ack, &orphan_acks, "pubcomp");
                     }
-                    Ok(Event::Incoming(Incoming::Disconnect)) => {
+                    Ok(MqttEvent::Disconnect) => {
                         // Bug 54: 断连时立即更新 connected 状态，
                         // 防止 publish_raw 在重连窗口期内误判。
                         // P0-2: clean_session=true 下断线时 rumqttc 丢弃 inflight，
@@ -229,7 +228,7 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                             tracing::warn!("mqtt disconnected");
                         }
                     }
-                    Ok(_) => {}
+                    Ok(MqttEvent::Other) => {}
                     Err(e) => {
                         // F1: 指数退避，避免 broker 不可用时每秒重连
                         reconnect_failures = reconnect_failures.saturating_add(1);

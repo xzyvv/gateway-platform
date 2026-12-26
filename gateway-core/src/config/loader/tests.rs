@@ -1,6 +1,55 @@
 use super::*;
 use tempfile::tempdir;
 
+/// 存量 TLS 标签迁移：MQTT TLS 双向与 Webhook 自定义 CA/双向认证均已接入，
+/// 加载时保留原值；仅不安全的「HTTPS · 跳过校验」归一为系统证书校验。
+#[test]
+fn legacy_webhook_tls_labels_only_normalize_skip_verify() {
+    let mut cfg = GatewayConfig {
+        north_targets: vec![
+            crate::config::NorthTargetConfig {
+                name: "mtls".into(),
+                proto: "Webhook".into(),
+                opts: serde_json::json!({"Webhook": {"tls": "HTTPS · 双向认证"}}),
+                ..Default::default()
+            },
+            crate::config::NorthTargetConfig {
+                name: "ca".into(),
+                proto: "Webhook".into(),
+                opts: serde_json::json!({"Webhook": {"tls": "HTTPS · 自定义 CA"}}),
+                ..Default::default()
+            },
+            crate::config::NorthTargetConfig {
+                name: "skip".into(),
+                proto: "Webhook".into(),
+                opts: serde_json::json!({"Webhook": {"tls": "HTTPS · 跳过校验"}}),
+                ..Default::default()
+            },
+            crate::config::NorthTargetConfig {
+                name: "mqtt".into(),
+                proto: "MQTT".into(),
+                opts: serde_json::json!({"MQTT": {"tls": "TLS 双向"}}),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    super::sanitize_legacy_north_tls_labels(&mut cfg);
+    assert_eq!(
+        cfg.north_targets[0].opts["Webhook"]["tls"],
+        "HTTPS · 双向认证"
+    );
+    assert_eq!(
+        cfg.north_targets[1].opts["Webhook"]["tls"],
+        "HTTPS · 自定义 CA"
+    );
+    assert_eq!(
+        cfg.north_targets[2].opts["Webhook"]["tls"],
+        "HTTPS · 校验证书"
+    );
+    assert_eq!(cfg.north_targets[3].opts["MQTT"]["tls"], "TLS 双向");
+}
+
 /// 旧界面保存的目标 `send.ptCycle` 从未生效，加载时若与点位采集周期冲突，
 /// 必须回退到原 `mqtt.publish_interval`，不能因为新映射让网关起不来。
 #[test]

@@ -1896,7 +1896,46 @@ async function testDebtFixesRound6() {
   });
 }
 
+/* ---------- 第三批北向补全：MQTT 5.0 / Webhook 报警回调 / 双向认证 ---------- */
+function testNorthBatch3() {
+  const readHtml = () => fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');
+  check('north-batch3：MQTT 5.0 可选且前端校验放行 3.1.1/5.0，拒绝其它值', () => {
+    const html = readHtml();
+    const fw = read('forward.js');
+    assert.ok(html.includes('<option value="5.0">MQTT 5.0</option>'), 'MQTT 5.0 选项未启用');
+    assert.ok(!/<select id="fwMqttVer"[^>]*disabled/.test(html), '协议版本下拉仍被禁用');
+    assert.ok(fw.includes("if(o.mqttVer !== '3.1.1' && o.mqttVer !== '5.0') o.mqttVer = '3.1.1';"), '缺省/非法 mqttVer 归一未放行 5.0');
+    assert.ok(fw.includes("if(vals.mqttVer !== '3.1.1' && vals.mqttVer !== '5.0')"), '保存校验未放行 MQTT 5.0');
+    assert.ok(!fw.includes('当前客户端库仅支持 MQTT 3.1.1'), '仍残留 MQTT 5.0 不支持的旧文案');
+  });
+
+  check('north-batch3：Webhook 报警回调路径启用并校验以 / 开头且无空白', () => {
+    const html = readHtml();
+    const fw = read('forward.js');
+    const inputTag = (html.match(/<input id="fwHookAlarmPath"[^>]*>/) || [''])[0];
+    assert.ok(inputTag && !inputTag.includes('disabled'), '报警回调路径输入框仍被禁用');
+    assert.ok(fw.includes('vals.alarmPath') && fw.includes('报警回调路径需以 / 开头'), '缺少报警回调路径以 / 开头的校验');
+    assert.ok(fw.includes('报警回调路径不能包含空白或控制字符'), '缺少报警回调路径空白/控制字符校验');
+    const fwjson = read('fw-json.js');
+    assert.ok(!fwjson.includes('Webhook 报警通道将在后续批次补全'), '数据格式区仍残留 Webhook 报警未接入文案');
+  });
+
+  check('north-batch3：Webhook 双向认证启用并校验客户端证书/私钥必填', () => {
+    const html = readHtml();
+    const fw = read('forward.js');
+    assert.ok(html.includes('<option value="HTTPS · 双向认证">HTTPS · 双向认证</option>'), 'Webhook 双向认证选项未启用');
+    assert.ok(!/<option value="HTTPS · 双向认证"[^>]*disabled/.test(html), 'Webhook 双向认证选项仍被禁用');
+    ['fwHookClientCert', 'fwHookClientKey'].forEach(id => {
+      const tag = (html.match(new RegExp('<input id="' + id + '"[^>]*>')) || [''])[0];
+      assert.ok(tag && !tag.includes('disabled'), `${id} 仍被禁用`);
+    });
+    assert.ok(fw.includes("vals.tls === 'HTTPS · 双向认证'") && fw.includes('必须填写客户端证书路径') && fw.includes('必须填写客户端私钥路径'), '缺少 Webhook 双向认证必填校验');
+    assert.ok(!fw.includes('双向认证将在后续批次补全'), '仍残留双向认证未接入的旧文案');
+  });
+}
+
 await testDebtFixes();
+await testNorthBatch3();
 await testDebtFixesRound2();
 await testDebtFixesRound3();
 await testDebtFixesRound4();

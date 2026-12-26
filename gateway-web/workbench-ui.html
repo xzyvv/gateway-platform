@@ -295,10 +295,10 @@
                     <div class="d-hint">同一 Broker 上把同一份数据同时发往数据主题和这些附加主题，不同平台可分别订阅各自主题入库。重复、中文、空格或通配符会被拦截；全部主题共用上面选择的 QoS 与同一份报文 / seq。</div>
                   </div>
                 </div>
-                <div class="fp-fsec">MQTT · 高级设置<span class="tag">保活 / 传输加密已接入 · 其余标注未接入</span></div>
+                <div class="fp-fsec">MQTT · 高级设置<span class="tag">协议版本 / 保活 / 传输加密 / 双向认证 / 遗嘱 / 断点续传已接入</span></div>
                 <div class="fp-frow">
-                  <div class="fld"><label>协议版本<span class="tag">当前仅支持 3.1.1</span></label><select id="fwMqttVer" disabled><option value="3.1.1">MQTT 3.1.1</option><option value="5.0" disabled>MQTT 5.0（当前客户端库不支持）</option></select>
-                    <div class="d-hint">当前客户端库仅支持 MQTT 3.1.1；MQTT 5.0 需独立接入 v5 事件循环。</div>
+                  <div class="fld"><label>协议版本</label><select id="fwMqttVer"><option value="3.1.1">MQTT 3.1.1</option><option value="5.0">MQTT 5.0</option></select>
+                    <div class="d-hint">3.1.1 与 5.0 均支持；5.0 走独立 v5 连接与事件循环，Clean Session 对应 Clean Start，QoS 0/1/2、TLS 双向与遗嘱语义一致。</div>
                   </div>
                   <div class="fld"><label>清理会话（Clean Session）</label>
                     <div class="fw-switch-row">
@@ -374,10 +374,10 @@
                   <div class="fld"><label>网关标识（报文 gwId）<span class="hint">选填 · 留空沿用 MQTT 目标</span></label><input id="fwHookGatewayId" value="" placeholder="留空沿用启用 MQTT 目标的网关标识" /></div>
                   <div class="fld full off" id="fldHookToken"><label id="fwHookTokenLabel">Token</label><input id="fwHookToken" value="" placeholder="Bearer Token，可留空" /></div>
                 </div>
-                <div class="fp-fsec">Webhook · 高级设置<span class="tag">请求头 / 自定义 CA / 响应体判定已接入 · 其余后续批次补全</span></div>
+                <div class="fp-fsec">Webhook · 高级设置<span class="tag">报警回调 / 请求头 / 自定义 CA / 双向认证 / 响应体判定已接入</span></div>
                 <div class="fp-frow">
-                  <div class="fld full"><label>报警回调路径<span class="tag">后续批次补全</span></label><input id="fwHookAlarmPath" value="" placeholder="Webhook 报警通道后续批次补全" disabled />
-                    <div class="d-hint">当前版本报警仅 MQTT 独立事件通道；Webhook 报警通道将在后续批次补全，本字段暂仅保存。</div>
+                  <div class="fld full"><label>报警回调路径<span class="hint">选填 · 以 / 开头 · 留空复用数据回调地址</span></label><input id="fwHookAlarmPath" value="" placeholder="如 /api/alarm；留空则报警复用数据回调地址" />
+                    <div class="d-hint">填写后点位报警/系统磁盘告警发到同一主机端口下的该路径，走独立持久化队列与重试，与数据上报互不阻塞；留空则复用数据回调地址。</div>
                   </div>
                   <div class="fld full"><label>自定义请求头</label><textarea id="fwHookHeader" rows="2" placeholder="每行一条，形如 Key: Value">X-Source: gateway</textarea></div>
                 </div>
@@ -386,15 +386,15 @@
                       <option>HTTP（不加密）</option>
                       <option>HTTPS · 校验证书</option>
                       <option>HTTPS · 自定义 CA</option>
-                      <option value="HTTPS · 双向认证" disabled>HTTPS · 双向认证（后续批次补全）</option>
+                      <option value="HTTPS · 双向认证">HTTPS · 双向认证</option>
                     </select>
-                    <div class="d-hint" id="fwHookTlsHint">明文 HTTP，默认端口 80；切换 HTTPS 且端口未手改时自动切到 443。支持系统 CA 与自定义 CA 校验，双向认证将在后续批次补全。</div>
+                    <div class="d-hint" id="fwHookTlsHint">明文 HTTP，默认端口 80；切换 HTTPS 且端口未手改时自动切到 443。支持系统 CA、自定义 CA 与客户端证书双向认证。</div>
                   </div>
-                  <div class="fld off" id="fldHookCaCert"><label>CA 证书<span class="hint">选填 · 仅自定义 CA 生效</span></label><input id="fwHookCaCert" value="" placeholder="网关设备路径，如 /etc/gateway/ca.pem" /></div>
+                  <div class="fld off" id="fldHookCaCert"><label>CA 证书<span class="hint">选填 · 自定义 CA / 双向认证生效</span></label><input id="fwHookCaCert" value="" placeholder="网关设备路径，如 /etc/gateway/ca.pem" /></div>
                 </div>
                 <div class="fp-frow fw-pair-row off" id="fldHookCertRow">
-                  <div class="fld"><label>客户端证书<span class="tag">后续批次补全</span></label><input id="fwHookClientCert" value="" placeholder="网关设备路径，如 /etc/gateway/client.pem" disabled /></div>
-                  <div class="fld"><label>客户端私钥<span class="tag">后续批次补全</span></label><input id="fwHookClientKey" value="" placeholder="网关设备路径，如 /etc/gateway/client.key" disabled /></div>
+                  <div class="fld"><label>客户端证书<span class="hint">双向认证必填</span></label><input id="fwHookClientCert" value="" placeholder="网关设备路径，如 /etc/gateway/client.pem" /></div>
+                  <div class="fld"><label>客户端私钥<span class="hint">双向认证必填</span></label><input id="fwHookClientKey" value="" placeholder="网关设备路径，如 /etc/gateway/client.key" /></div>
                 </div>
                 <div class="fp-frow">
                   <div class="fld"><label>成功响应体判定<span class="hint">字段==值，如 code==0</span></label><input id="fwHookOkBody" value="" placeholder="留空只看 HTTP 2xx；如 code==0" />
@@ -463,7 +463,7 @@
                     <div class="fwFmtDataNote"><b>必需字段</b>：pointId（测点 ID）、pointValue（测点值）、pointStatus（采集状态：1 成功 / 2 存疑 / 0 失败）、sampleTsMs（毫秒采集时间戳），始终输出。<b>可选字段</b>：devName、latest、sendTs、pointName、unit、sampleTs、quality —— 勾选后写入报文，取消勾选即省略；毫秒值 sendTsMs 恒输出且位于 points 之前。</div>
                     <div class="fwFmtDataNote"><b>每条测点记录</b>：值与状态合并输出；每台设备报文以 P00 在线状态点开头（本批有数据即在线）。BAD 测点 pointValue 输出 null，不用旧值冒充；qualityReason 仅在非 GOOD 时输出（格式「场景:稳定码」）。<b>latest</b>：true 实时批次 / false 补传批次；<b>seq</b> 单调递增；带文本标签的测点额外输出 valueText。<span id="fwFmtProtoNote"></span></div>
                     <div class="fwFmtAlarmNote" data-dn><b>报警事件字段</b>：msgType=alarm、eventId（事件唯一 ID）、event（raise 触发 / clear 恢复，同一事件持续触发只发一次 raise）、ruleId / ruleName / level（规则与级别）、pid / pointName / value / unit（被监控测点）、threshold（阈值）、hold（持续秒数）、firstAtMs（持续起点）、atMs（事件时间）、hits（累计命中次数）；离线类事件 value 为 null。</div>
-                    <div class="fwFmtAlarmNote" data-dn><b>报警通道</b>：报警与数据共用连接但走独立事件队列（按上面选择的 QoS 确认，持久化重试 / 回放）。当前报警仅 MQTT 独立事件通道：点位报警发到 &lt;topic&gt;/alarm、系统磁盘告警发到 &lt;topic&gt;/system/alarm；Webhook 报警回调当前版本未接入（报警回调路径仅保存）。报警规则只在网关本地生效，不上 MQTT。<span id="fwFmtAlarmProtoNote"></span></div>
+                    <div class="fwFmtAlarmNote" data-dn><b>报警通道</b>：报警走独立事件队列（持久化重试 / 回放）。MQTT 点位报警发到 &lt;topic&gt;/alarm、系统磁盘告警发到 &lt;topic&gt;/system/alarm；Webhook 启用后报警同时投递到报警回调路径（留空复用数据回调地址）；两者同时启用则扇出到两条通道。报警规则只在网关本地生效，不上 MQTT。<span id="fwFmtAlarmProtoNote"></span></div>
                     <div class="fwFmtLimitNote" id="fwFmtLimitNote"></div>
                   </div>
                 </div>
