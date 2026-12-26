@@ -237,66 +237,87 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     }
                 }
             }
-            // 发送参数映射到 `webhook.timeout_secs` / `webhook.max_retries`
-            // （见 [`apply_effective_north_targets`]），两种协议共用目标表单字段，
-            // 因此对启用的 MQTT / Webhook 目标统一按同一范围校验，避免保存时在
-            // `validate_all` 的 `webhook.*` 规则处报出与用户编辑位置无关的错误。
-            match t.send.get("timeout") {
-                None | Some(Value::Null) => {}
-                Some(Value::String(s)) if s.trim().is_empty() => {}
-                Some(Value::String(s)) => match s.trim().parse::<u64>() {
-                    Ok(0) => errors.push(format!(
-                        "{tag}.send.timeout 必须大于 0 毫秒（0 会让每个请求立即超时）"
-                    )),
-                    Ok(ms) if ms > WEBHOOK_TIMEOUT_MAX_MS => errors.push(format!(
-                        "{tag}.send.timeout {} 毫秒超出上限 {} 毫秒（{} 秒）",
-                        ms,
-                        WEBHOOK_TIMEOUT_MAX_MS,
-                        WEBHOOK_TIMEOUT_MAX_MS / 1000
-                    )),
-                    Ok(_) => {}
-                    Err(_) => errors.push(format!(
-                        "{tag}.send.timeout 必须是毫秒数（整数），当前 \"{}\"",
-                        s
-                    )),
-                },
-                Some(Value::Number(n)) => match n.as_u64() {
-                    Some(0) => errors.push(format!(
-                        "{tag}.send.timeout 必须大于 0 毫秒（0 会让每个请求立即超时）"
-                    )),
-                    Some(ms) if ms > WEBHOOK_TIMEOUT_MAX_MS => errors.push(format!(
-                        "{tag}.send.timeout {} 毫秒超出上限 {} 毫秒（{} 秒）",
-                        ms,
-                        WEBHOOK_TIMEOUT_MAX_MS,
-                        WEBHOOK_TIMEOUT_MAX_MS / 1000
-                    )),
-                    Some(_) => {}
-                    None => errors.push(format!("{tag}.send.timeout 必须是非负整数（毫秒）")),
-                },
-                Some(_) => errors.push(format!("{tag}.send.timeout 必须是毫秒数（整数）")),
-            }
-            match t.send.get("retry") {
-                None | Some(Value::Null) => {}
-                Some(Value::String(s)) if s.trim().is_empty() => {}
-                Some(Value::String(s)) => match s.trim().parse::<u64>() {
-                    Ok(v) if v > WEBHOOK_RETRY_MAX => errors.push(format!(
-                        "{tag}.send.retry {} 超出上限 {}（会长期占用重试队列）",
-                        v, WEBHOOK_RETRY_MAX
-                    )),
-                    Ok(_) => {}
-                    Err(_) => {
-                        errors.push(format!("{tag}.send.retry 必须是非负整数，当前 \"{}\"", s))
-                    }
-                },
-                Some(Value::Number(n)) => match n.as_u64() {
-                    Some(v) if v > WEBHOOK_RETRY_MAX => errors.push(format!(
-                        "{tag}.send.retry {} 超出上限 {}（会长期占用重试队列）",
-                        v, WEBHOOK_RETRY_MAX
-                    )),
-                    Some(_) => {}
-                    None => errors.push(format!("{tag}.send.retry 必须是非负整数")),
-                },
-                Some(_) => errors.push(format!("{tag}.send.retry 必须是非负整数")),
+            // Webhook 传输参数映射到 `webhook.timeout_secs` / `max_retries` / `batch_size`
+            // （见 [`apply_effective_north_targets`]）。MQTT 不使用这些参数，旧配置残留值忽略不校验。
+            if t.proto == "Webhook" {
+                match t.send.get("timeout") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) => match s.trim().parse::<u64>() {
+                        Ok(0) => errors.push(format!(
+                            "{tag}.send.timeout 必须大于 0 毫秒（0 会让每个请求立即超时）"
+                        )),
+                        Ok(ms) if ms > WEBHOOK_TIMEOUT_MAX_MS => errors.push(format!(
+                            "{tag}.send.timeout {} 毫秒超出上限 {} 毫秒（{} 秒）",
+                            ms,
+                            WEBHOOK_TIMEOUT_MAX_MS,
+                            WEBHOOK_TIMEOUT_MAX_MS / 1000
+                        )),
+                        Ok(_) => {}
+                        Err(_) => errors.push(format!(
+                            "{tag}.send.timeout 必须是毫秒数（整数），当前 \"{}\"",
+                            s
+                        )),
+                    },
+                    Some(Value::Number(n)) => match n.as_u64() {
+                        Some(0) => errors.push(format!(
+                            "{tag}.send.timeout 必须大于 0 毫秒（0 会让每个请求立即超时）"
+                        )),
+                        Some(ms) if ms > WEBHOOK_TIMEOUT_MAX_MS => errors.push(format!(
+                            "{tag}.send.timeout {} 毫秒超出上限 {} 毫秒（{} 秒）",
+                            ms,
+                            WEBHOOK_TIMEOUT_MAX_MS,
+                            WEBHOOK_TIMEOUT_MAX_MS / 1000
+                        )),
+                        Some(_) => {}
+                        None => errors.push(format!("{tag}.send.timeout 必须是非负整数（毫秒）")),
+                    },
+                    Some(_) => errors.push(format!("{tag}.send.timeout 必须是毫秒数（整数）")),
+                }
+                match t.send.get("retry") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) => match s.trim().parse::<u64>() {
+                        Ok(v) if v > WEBHOOK_RETRY_MAX => errors.push(format!(
+                            "{tag}.send.retry {} 超出上限 {}（会长期占用重试队列）",
+                            v, WEBHOOK_RETRY_MAX
+                        )),
+                        Ok(_) => {}
+                        Err(_) => {
+                            errors.push(format!("{tag}.send.retry 必须是非负整数，当前 \"{}\"", s))
+                        }
+                    },
+                    Some(Value::Number(n)) => match n.as_u64() {
+                        Some(v) if v > WEBHOOK_RETRY_MAX => errors.push(format!(
+                            "{tag}.send.retry {} 超出上限 {}（会长期占用重试队列）",
+                            v, WEBHOOK_RETRY_MAX
+                        )),
+                        Some(_) => {}
+                        None => errors.push(format!("{tag}.send.retry 必须是非负整数")),
+                    },
+                    Some(_) => errors.push(format!("{tag}.send.retry 必须是非负整数")),
+                }
+                match t.send.get("maxPts") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) => match s.trim().parse::<u64>() {
+                        Ok(v) if !(1..=WEBHOOK_BATCH_SIZE_MAX).contains(&v) => errors.push(
+                            format!("{tag}.send.maxPts {v} 超出范围 [1, {WEBHOOK_BATCH_SIZE_MAX}]"),
+                        ),
+                        Ok(_) => {}
+                        Err(_) => {
+                            errors.push(format!("{tag}.send.maxPts 必须是整数，当前 \"{s}\""))
+                        }
+                    },
+                    Some(Value::Number(n)) => match n.as_u64() {
+                        Some(v) if !(1..=WEBHOOK_BATCH_SIZE_MAX).contains(&v) => errors.push(
+                            format!("{tag}.send.maxPts {v} 超出范围 [1, {WEBHOOK_BATCH_SIZE_MAX}]"),
+                        ),
+                        Some(_) => {}
+                        None => errors.push(format!("{tag}.send.maxPts 必须是正整数")),
+                    },
+                    Some(_) => errors.push(format!("{tag}.send.maxPts 必须是正整数")),
+                }
             }
             // `send.ptCycle` 映射到 `mqtt.publish_interval`（见
             // apply_effective_north_targets）：生效目标可能是 MQTT 或仅 Webhook，

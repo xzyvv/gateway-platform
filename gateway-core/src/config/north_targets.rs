@@ -167,6 +167,8 @@ const MQTT_PT_CYCLE_RANGE: std::ops::RangeInclusive<u64> = MQTT_PT_CYCLE_MIN..=M
 const WEBHOOK_TIMEOUT_MAX_MS: u64 = 300_000;
 const WEBHOOK_TIMEOUT_DEFAULT_SECS: u64 = 10;
 const WEBHOOK_RETRY_MAX: u64 = 100;
+/// 单报文最多测点数上限（映射 `webhook.batch_size`，与 WebhookConfig 校验范围一致）。
+const WEBHOOK_BATCH_SIZE_MAX: u64 = 1000;
 const WEBHOOK_RETRY_DEFAULT: u32 = 8;
 
 fn valid_port(port: &str) -> bool {

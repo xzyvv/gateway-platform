@@ -2,8 +2,9 @@
    每个目标独立一份，切换目标 / 协议、导入导出都不能丢。 */
 /* 目标级发送参数：传输/报文参数、批量上送周期与数据点上报策略（唯一配置入口）。
    上报策略映射后端 reporting.default_policy，批量周期映射 mqtt.publish_interval。 */
-const FW_SEND_DEFAULT = {timeout:'10000', retry:'8', retryGap:'500', maxPts:'100', maxBytes:'65536', ptCycle:'5',
-  reportStrategy:'full_detail', reportWindow:'60', reportFunc:'last', deadband:'0', heartbeat:'0'};
+/* 公共节奏参数（MQTT / Webhook 共用）与 Webhook 专属传输参数 */
+const FW_SEND_COMMON_DEFAULT = {ptCycle:'5', reportStrategy:'full_detail', reportWindow:'60', reportFunc:'last', deadband:'0', heartbeat:'0'};
+const FW_SEND_DEFAULT = Object.assign({timeout:'10000', retry:'8', maxPts:'100'}, FW_SEND_COMMON_DEFAULT);
 /* 上报策略选中后的一行说明（选项本身只留短标签，解释放在这里） */
 const FW_STRATEGY_DESC = {
   full_detail: '每个样本都上行，不做去重与合并。',
@@ -12,18 +13,13 @@ const FW_STRATEGY_DESC = {
   immediate: '数值变化超过死区立即上行，不等上报周期；无变化不发。',
   coalesced: '上报周期内收集变化点位，周期到点只发每个变化点最新值；无变化不发。'
 };
+/* 仅 Webhook 使用的传输/报文参数；MQTT 由 QoS、保活与库层确认机制控制，不配置这些字段 */
 const FW_SEND_FIELDS = [
-  {id:'fwSendTimeout',  key:'timeout',  label:'发送超时'},
-  {id:'fwSendRetry',    key:'retry',    label:'最大尝试次数（含首次）'},
-  {id:'fwSendRetryGap', key:'retryGap', label:'重试间隔'},
-  {id:'fwSendMaxPts',   key:'maxPts',   label:'单报文最大测点数'},
-  {id:'fwSendMaxBytes', key:'maxBytes', label:'单报文最大字节数'}
+  {id:'fwSendTimeout', key:'timeout', label:'发送超时'},
+  {id:'fwSendRetry',   key:'retry',   label:'最大尝试次数（含首次）'},
+  {id:'fwSendMaxPts',  key:'maxPts',  label:'单报文最多测点数'}
 ];
 function normFwSend(v){
-  const ok = (key, allowZero) => {
-    const s = String((v && v[key]) ?? '').trim();
-    return /^\d+$/.test(s) && (allowZero || Number(s) > 0) ? s : FW_SEND_DEFAULT[key];
-  };
   const bounded = (key, min, max) => {
     const s = String((v && v[key]) ?? '').trim();
     return /^\d+$/.test(s) && Number(s) >= min && Number(s) <= max ? s : FW_SEND_DEFAULT[key];
@@ -39,10 +35,8 @@ function normFwSend(v){
   const dead = String((v && v.deadband) ?? '').trim();
   const hb = String((v && v.heartbeat) ?? '').trim();
   return {
-    /* timeout/retry 与后端 WEBHOOK_TIMEOUT_MAX_MS / WEBHOOK_RETRY_MAX 对齐；
-       旧配置越界时回填默认值，避免禁用字段里的历史非法值把保存锁死 */
-    timeout:bounded('timeout',1,300000), retry:bounded('retry',0,100), retryGap:ok('retryGap',true),
-    maxPts:bounded('maxPts',1,1000), maxBytes:bounded('maxBytes',256,1048576),
+    /* 与后端 WEBHOOK_TIMEOUT_MAX_MS / WEBHOOK_RETRY_MAX / batch_size 范围对齐 */
+    timeout:bounded('timeout',1,300000), retry:bounded('retry',0,100), maxPts:bounded('maxPts',1,1000),
     ptCycle: /^\d+$/.test(ptCycle) && Number(ptCycle) > 0 ? ptCycle : FW_SEND_DEFAULT.ptCycle,
     reportStrategy: strategies.indexOf(rs) >= 0 ? rs : FW_SEND_DEFAULT.reportStrategy,
     reportWindow: /^\d+$/.test(win) && Number(win) >= 1 && Number(win) <= 2592000 ? win : FW_SEND_DEFAULT.reportWindow,
@@ -53,14 +47,20 @@ function normFwSend(v){
 }
 function targetSend(t){
   if(!t.send) t.send = normFwSend(null);
-  /* 只补齐缺失字段；传输/报文参数当前未接入或范围已对齐后端，历史越界值回填默认值，
-     避免禁用字段里的旧非法值把保存锁死；清理已下线字段 */
+  const webhook = (t.proto || 'MQTT') === 'Webhook';
   const d = normFwSend(t.send);
-  const normalizeKeys = ['timeout','retry','retryGap','maxPts','maxBytes'];
+  const hookKeys = ['timeout','retry','maxPts'];
+  const normalizeKeys = ['timeout','retry','maxPts'];
   Object.keys(FW_SEND_DEFAULT).forEach(k => {
+    if(!webhook && hookKeys.indexOf(k) >= 0) return;
     if(t.send[k] === undefined || t.send[k] === null) t.send[k] = d[k];
     else if(normalizeKeys.indexOf(k) >= 0 && String(t.send[k]).trim() !== String(d[k])) t.send[k] = d[k];
   });
+  /* MQTT 不保存传输/报文参数；重试间隔与最大体积已下线，旧配置残留字段清理 */
+  if(!webhook){
+    delete t.send.timeout; delete t.send.retry; delete t.send.maxPts;
+  }
+  delete t.send.retryGap; delete t.send.maxBytes;
   delete t.send.reportMode;
   delete t.send.ptChange; delete t.send.ptTrig; delete t.send.ptDead; delete t.send.ptFallback;
   return t.send;
@@ -82,7 +82,7 @@ const FW_PROTO_GROUPS = {
             'fwHookTls','fwHookCaCert','fwHookClientCert','fwHookClientKey','fwHookOkCode','fwHookOkBody','fwHookRetry'],
     keys:  ['path','alarmPath','method','ct','auth','token','header',
             'tls','caCert','clientCert','clientKey','okCode','okBody','okRetry'],
-    hint:'Webhook：向目标地址发起 POST + JSON 回调，路径形如 /api/<数据集>；连接加密支持 HTTP / HTTPS（系统 CA 校验证书），自定义 CA、双向认证、跳过校验、请求方法、Content-Type、报警回调路径、成功状态码 / 响应体判定当前版本未接入（界面已标注）；超时与最大尝试次数（含首次）已接入，成功按 2xx 判定。'
+    hint:'Webhook：向目标地址发起 POST + JSON 回调，路径形如 /api/<数据集>；连接加密支持 HTTP / HTTPS（系统 CA 校验证书），自定义 CA、双向认证、跳过校验、请求方法、Content-Type、报警回调路径、成功状态码 / 响应体判定当前版本未接入（界面已标注）；发送超时、最大尝试次数（含首次）与单报文最多测点数已接入，重试间隔由后端指数退避自动处理，成功按 2xx 判定。'
   }
 };
 /* 附加发布主题：模型存字符串数组（opts.MQTT.extraTopics），表单 textarea 每行/逗号/分号分隔。
@@ -176,7 +176,7 @@ const FW_REDACTED_SECRET = '********';   /* 与后端 REDACTED_SECRET 同值：G
 const FW_PRESET_BUILTIN = [
   {id:'fp-mqtt-std', name:'标准 MQTT', builtin:true, proto:'MQTT', host:'', port:'1883',
    opts:{MQTT:Object.assign({}, FW_PROTO_DEFAULTS.MQTT, {clientId:'', topic:'', resumeTopic:'', user:'', pass:'', resume:'停用'})},
-   send:Object.assign({}, FW_SEND_DEFAULT),
+   send:Object.assign({}, FW_SEND_COMMON_DEFAULT),
    note:'明文 MQTT、全量明细（可在目标参数切换上报策略）、5 s 批量周期。地址 / 客户端 ID / Topic / 用户名密码按现场填写。'},
   {id:'fp-hook-std', name:'Webhook REST', builtin:true, proto:'Webhook', host:'', port:'80',
    opts:{Webhook:Object.assign({}, FW_PROTO_DEFAULTS.Webhook, {path:'', header:'', token:''})},
@@ -185,12 +185,12 @@ const FW_PRESET_BUILTIN = [
   {id:'fp-mqtt-reliable', name:'TLS 单向加密', builtin:true, proto:'MQTT', host:'', port:'8883',
    opts:{MQTT:Object.assign({}, FW_PROTO_DEFAULTS.MQTT, {clientId:'', topic:'', resumeTopic:'', user:'', pass:'', tls:'TLS 单向',
      resume:'停用', resumeStore:'本地文件（断电保持）', resumeMax:'10000', resumePolicy:'覆盖最旧', resumeRate:'50'})},
-   send:Object.assign({}, FW_SEND_DEFAULT),
-   note:'TLS 单向加密、全量明细、5 s 批量周期。断点续传与 MQTT 超时/重试当前版本未接入（字段仅保存）；证书路径 / 地址 / 主题 / 用户名密码按现场填写。'},
+   send:Object.assign({}, FW_SEND_COMMON_DEFAULT),
+   note:'TLS 单向加密、全量明细、5 s 批量周期。断点续传当前版本未接入（字段仅保存）；证书路径 / 地址 / 主题 / 用户名密码按现场填写。'},
   {id:'fp-minimal', name:'最小配置', builtin:true, proto:'MQTT', host:'', port:'1883',
    opts:{MQTT:Object.assign({}, FW_PROTO_DEFAULTS.MQTT, {clientId:'', topic:'', resumeTopic:'', user:'', pass:'', resume:'停用'})},
-   send:Object.assign({}, FW_SEND_DEFAULT, {retry:'0', retryGap:'0', maxPts:'1000', maxBytes:'1048576'}),
-   note:'最大尝试 1 次（retry=0 与 1 等价，不重试）；单报文上限等未接入字段仅保存。适合内网稳定环境快速起步，用户名密码按现场填写。'}
+   send:Object.assign({}, FW_SEND_COMMON_DEFAULT),
+   note:'全量明细、5 s 批量周期，适合内网稳定环境快速起步。用户名密码按现场填写。'}
 ];
 let fwPresets = JSON.parse(JSON.stringify(FW_PRESET_BUILTIN));
 function fwPresetNameTaken(name, ignore){
@@ -418,7 +418,7 @@ const fwTargets = [
   {name:'主控平台', proto:'MQTT', host:'192.168.1.200', port:'1883', on:true, state:'已连接',
    opts:{'MQTT':{clientId:'gw_demo_w10', topic:'/gateway/DEMO_W10/data', qos:'1', auth:'用户名 / 密码', user:'demo', pass:'demo', keep:'30', will:''}},
    /* 说明：mqttVer / cleanSession / tls / reconnect / willPayload / alarmTopic 等缺省字段由 targetOpts 按默认值补齐 */
-   send:Object.assign({}, FW_SEND_DEFAULT),
+   send:Object.assign({}, FW_SEND_COMMON_DEFAULT),
    rules:[
      {devId:'sim',  pt:'累计流量', cycle:'5 s', on:true},
      {devId:'sim',  pt:'出口温度', cycle:'5 s', on:true},
@@ -428,7 +428,7 @@ const fwTargets = [
    ]},
   {name:'能耗分析库', proto:'Webhook', host:'10.10.0.8', port:'8080', on:true, state:'已连接',
    opts:{'Webhook':{path:'/api/energy', method:'POST', ct:'application/json', auth:'匿名', token:'', header:'X-Source: gateway'}},
-   send:Object.assign({}, FW_SEND_DEFAULT, {timeout:'5000', retry:'2', retryGap:'1000', ptCycle:'60',
+   send:Object.assign({}, FW_SEND_DEFAULT, {timeout:'5000', retry:'2', maxPts:'100', ptCycle:'60',
      reportStrategy:'window_aggregate', reportWindow:'300', reportFunc:'avg', deadband:'0.5', heartbeat:'60'}),
    rules:[
      {devId:'meter', pt:'A 相电压', cycle:'60 s', on:true},
@@ -437,7 +437,7 @@ const fwTargets = [
   {name:'边缘采集器', proto:'MQTT', host:'172.16.4.21', port:'1883', on:false, state:'待连接',
    opts:{'MQTT':{clientId:'edge_gw01', topic:'/edge/gw01', qos:'0', tls:'TLS 双向', auth:'匿名', user:'', pass:'',
                  caCert:'/etc/gateway/ca.pem', clientCert:'/etc/gateway/client.pem', clientKey:'/etc/gateway/client.key', keep:'120', will:''}},
-   send:Object.assign({}, FW_SEND_DEFAULT, {timeout:'8000', retry:'5', retryGap:'2000', ptCycle:'300',
+   send:Object.assign({}, FW_SEND_COMMON_DEFAULT, {ptCycle:'300',
      reportStrategy:'latest_snapshot', reportWindow:'60', reportFunc:'last', deadband:'0', heartbeat:'0'}),
    rules:[
      {devId:'heat', pt:'累计热量', cycle:'300 s', on:true}
@@ -541,7 +541,9 @@ let fwConnSeq = 0;
 /* 北向发送参数：表单 → 模型对象（只读取，校验通过后才写回） */
 function readFwSend(){
   const out = {};
-  FW_SEND_FIELDS.forEach(f => { out[f.key] = $('#' + f.id).value.trim(); });
+  /* 传输/报文参数仅 Webhook 使用；MQTT 不写入这些字段 */
+  if((fwProtoNow || 'MQTT') === 'Webhook')
+    FW_SEND_FIELDS.forEach(f => { out[f.key] = $('#' + f.id).value.trim(); });
   /* 目标级统一配置批量上送周期与数据点上报策略（映射 mqtt.publish_interval / reporting.default_policy） */
   out.ptCycle = ($('#fwPtCycle').value || '').trim();
   out.reportStrategy = ($('#fwReportStrategy') || {}).value || 'full_detail';
@@ -603,16 +605,14 @@ function syncFwPolicyAvailability(){
     + '<strong>报警事件不走这里</strong>：点位报警、系统告警走独立事件通道，出现即发；报警规则只在网关本地生效。'
     + (extra ? ' ' + extra : '');
 }
-/* 传输/批大小能力边界：仅 Webhook 接入超时与最大尝试次数，其余字段后端未接入，禁用并给出明确说明 */
+/* 传输与单报文上限仅 Webhook 使用：MQTT 由 QoS/保活与库层确认机制控制，整段隐藏 */
 function syncFwTransportAvailability(proto){
   const p = proto || fwProtoNow || ($('#fwProto') || {}).value || 'MQTT';
   const webhook = p === 'Webhook';
-  ['fwSendTimeout','fwSendRetry'].forEach(id => { const el = $('#' + id); if(el) el.disabled = !webhook; });
-  ['fwSendRetryGap','fwSendMaxPts','fwSendMaxBytes'].forEach(id => { const el = $('#' + id); if(el) el.disabled = true; });
+  ['fwTransportSec','fwLimitSec'].forEach(id => { const el = $('#' + id); if(el) el.hidden = !webhook; });
+  ['fwSendTimeout','fwSendRetry','fwSendMaxPts'].forEach(id => { const el = $('#' + id); if(el) el.disabled = !webhook; });
   const hint = $('#fwSendSupportHint');
-  if(hint) hint.textContent = webhook
-    ? 'Webhook 已接入单次超时与最大尝试次数（含首次）；重试间隔与单报文上限当前版本未接入，字段仅保存。'
-    : 'MQTT 使用内置确认超时与重试；单次超时、最大尝试次数、重试间隔与单报文上限当前版本未接入，字段仅保存。';
+  if(hint) hint.textContent = 'Webhook 已接入单次发送超时、最大尝试次数（含首次）与单报文最多测点数；重试间隔由后端指数退避自动处理，不提供配置。';
 }
 /* 布尔项统一为开关：隐藏域沿用原下拉的 value 口径，校验 / 脏检查 / 预览逻辑无需改口径；
    开关的 aria-checked 与右侧文字由隐藏域值反推，保证以代码改值（回填 / 导入 / 重置）后也同步 */
@@ -633,7 +633,7 @@ function updateFwSendEst(){
   const el = $('#fwSendEst'); if(!el) return;
   const proto = fwProtoNow || ($('#fwProto') || {}).value || 'MQTT';
   if(proto !== 'Webhook'){
-    el.textContent = 'MQTT 当前使用内置确认超时与重试，本组传输参数未接入（仅保存）';
+    el.textContent = '';
     el.classList.remove('warn');
     return;
   }
@@ -649,7 +649,7 @@ function updateFwSendEst(){
   const worst = timeout * attempts;
   const sec = worst >= 1000 ? `${Number((worst / 1000).toFixed(2))} s` : `${worst} ms`;
   const attemptText = attempts <= 1 ? '最多尝试 1 次（不重试）' : `最多尝试 ${attempts} 次`;
-  el.textContent = `最坏约 ${sec}（${attemptText}：超时 ${timeout} ms × ${attempts}；重试间隔未接入不计入）`;
+  el.textContent = `最坏约 ${sec}（${attemptText}：超时 ${timeout} ms × ${attempts}；重试间隔由后端指数退避自动处理）`;
   const over = timeout > 300000 || Number(rv) > 100;
   el.classList.toggle('warn', over);
   if(over) el.textContent += ' · 超上限，保存会被拦截（超时 ≤ 300000 ms，最大尝试次数 ≤ 100）';
@@ -727,7 +727,7 @@ function updateFwResumeCheck(){
 }
 function fillFwSend(t){
   const s = targetSend(t);
-  FW_SEND_FIELDS.forEach(f => { const el = $('#' + f.id); if(el) el.value = s[f.key]; });
+  FW_SEND_FIELDS.forEach(f => { const el = $('#' + f.id); if(el) el.value = s[f.key] != null ? s[f.key] : FW_SEND_DEFAULT[f.key]; });
   const c = $('#fwPtCycle');
   if(c) c.value = s.ptCycle;
   [['fwReportStrategy','reportStrategy'],['fwReportWindow','reportWindow'],['fwReportFunc','reportFunc'],['fwDeadband','deadband'],['fwHeartbeat','heartbeat']].forEach(([id, key]) => {
@@ -764,7 +764,8 @@ function fwModelForm(t){
   g.keys.forEach(k => { vals[k] = String(o[k] == null ? '' : o[k]).trim(); });
   const s = targetSend(t);
   const send = {};
-  FW_SEND_FIELDS.forEach(f => { send[f.key] = String(s[f.key] == null ? '' : s[f.key]).trim(); });
+  if(proto === 'Webhook')
+    FW_SEND_FIELDS.forEach(f => { send[f.key] = String(s[f.key] == null ? '' : s[f.key]).trim(); });
   send.ptCycle = String(s.ptCycle == null ? '' : s.ptCycle).trim();
   ['reportStrategy','reportWindow','reportFunc','deadband','heartbeat'].forEach(k => {
     send[k] = String(s[k] == null ? '' : s[k]).trim();
@@ -818,11 +819,15 @@ function fwCheckTarget(t, f, selfIdx){
   if(!hostOk(port)) return {ok:false, msg:'端口号必须是 1-65535 的数字', field:'fwPort'};
   const send = f.send || {};
   const sv = key => String(send[key] == null ? '' : send[key]).trim();
-  if(!/^\d+$/.test(sv('timeout')) || Number(sv('timeout')) < 1 || Number(sv('timeout')) > 300000)
-    return {ok:false, msg:'北向发送超时必须是 1 ~ 300000 之间的整数毫秒', field:'fwSendTimeout'};
-  if(!/^\d+$/.test(sv('retry')) || Number(sv('retry')) > 100)
-    return {ok:false, msg:'最大尝试次数（含首次）必须是 0 ~ 100 之间的整数（0 与 1 均只发 1 次，不重试）', field:'fwSendRetry'};
-  /* 重试间隔 / 单报文上限当前版本未接入（后端忽略且不校验），disabled 字段不参与保存校验 */
+  const proto = FW_PROTO_GROUPS[f.proto] ? f.proto : 'MQTT';
+  if(proto === 'Webhook'){
+    if(!/^\d+$/.test(sv('timeout')) || Number(sv('timeout')) < 1 || Number(sv('timeout')) > 300000)
+      return {ok:false, msg:'北向发送超时必须是 1 ~ 300000 之间的整数毫秒', field:'fwSendTimeout'};
+    if(!/^\d+$/.test(sv('retry')) || Number(sv('retry')) > 100)
+      return {ok:false, msg:'最大尝试次数（含首次）必须是 0 ~ 100 之间的整数（0 与 1 均只发 1 次，不重试）', field:'fwSendRetry'};
+    if(!/^\d+$/.test(sv('maxPts')) || Number(sv('maxPts')) < 1 || Number(sv('maxPts')) > 1000)
+      return {ok:false, msg:'单报文最多测点数必须是 1 ~ 1000 之间的整数', field:'fwSendMaxPts'};
+  }
   /* 非生效目标已启用时策略/周期字段被锁定（disabled），校验跳过，避免历史非法值锁死保存 */
   const policyLocked = !!(selfIdx != null && selfIdx >= 0 && t.on && selfIdx !== fwPolicyTargetIdx());
   if(!policyLocked){
@@ -845,7 +850,6 @@ function fwCheckTarget(t, f, selfIdx){
         return {ok:false, msg:'聚合函数取值非法', field:'fwReportFunc'};
     }
   }
-  const proto = FW_PROTO_GROUPS[f.proto] ? f.proto : 'MQTT';
   const g = FW_PROTO_GROUPS[proto];
   const vals = {};
   g.keys.forEach(k => { vals[k] = String(f.vals && f.vals[k] != null ? f.vals[k] : '').trim(); });
@@ -1012,8 +1016,10 @@ function fwFormDirty(){
   if($('#fwPort').value.trim() !== String(t.port || '')) return true;
   /* 发送参数与测点上送节奏也属于目标级配置，改动同样要亮「未保存」 */
   const s = targetSend(t);
-  const sentChanged = FW_SEND_FIELDS.some(f => String($('#' + f.id).value).trim() !== String(s[f.key] == null ? '' : s[f.key]));
-  if(sentChanged) return true;
+  if(fwProtoNow === 'Webhook'){
+    const sentChanged = FW_SEND_FIELDS.some(f => String($('#' + f.id).value).trim() !== String(s[f.key] == null ? '' : s[f.key]));
+    if(sentChanged) return true;
+  }
   if($('#fwPtCycle').value.trim() !== String(s.ptCycle == null ? '' : s.ptCycle)) return true;
   if(['fwReportStrategy','fwReportWindow','fwReportFunc','fwDeadband','fwHeartbeat'].some((id, i) => {
     const key = ['reportStrategy','reportWindow','reportFunc','deadband','heartbeat'][i];
@@ -2627,12 +2633,15 @@ function fwPresetPreviewHtml(p){
   const base = [
     cell('协议', proto === 'Webhook' ? 'Webhook' : 'MQTT'),
     cell('地址', p.host),
-    cell('端口', p.port),
-    cell('发送超时' + (proto === 'Webhook' ? '' : '（未接入）'), s.timeout ? s.timeout + ' ms' : ''),
-    cell('最大尝试次数（含首次）' + (proto === 'Webhook' ? '' : '（未接入）'), s.retry),
-    cell('重试间隔（未接入）', s.retryGap ? s.retryGap + ' ms' : ''),
-    cell('单报文上限（未接入）', (s.maxPts || s.maxBytes) ? (s.maxPts || '—') + ' 点 / ' + (s.maxBytes || '—') + ' 字节' : '')
+    cell('端口', p.port)
   ];
+  if(proto === 'Webhook'){
+    base.push(
+      cell('发送超时', s.timeout ? s.timeout + ' ms' : ''),
+      cell('最大尝试次数（含首次）', s.retry),
+      cell('单报文最多测点数', s.maxPts)
+    );
+  }
   const rhythm = [
     cell('批量周期', s.ptCycle ? s.ptCycle + ' s' : ''),
     cell('上报策略', typeof reportStrategyText === 'function' ? reportStrategyText(s.reportStrategy || 'full_detail') : (s.reportStrategy || 'full_detail')),
@@ -3094,13 +3103,13 @@ $('#fwHookTls').addEventListener('change', () => {
   renderFwFmtSoon();
   refreshFwDirty();
 });
-/* 发送参数实时估算：超时 / 重试次数 / 重试间隔任一改动都刷新最坏耗时提示 */
-['fwSendTimeout', 'fwSendRetry', 'fwSendRetryGap'].forEach(id => {
+/* 发送参数实时估算：超时 / 重试次数任一改动都刷新最坏耗时提示 */
+['fwSendTimeout', 'fwSendRetry'].forEach(id => {
   const el = $('#' + id);
   if(el) el.addEventListener('input', updateFwSendEst);
 });
-/* 单报文上限影响数据格式预览里的拆分提示，实时刷新 */
-['fwSendMaxPts', 'fwSendMaxBytes'].forEach(id => {
+/* 单报文最多测点数影响数据格式预览里的拆分提示，实时刷新 */
+['fwSendMaxPts'].forEach(id => {
   const el = $('#' + id);
   if(el) el.addEventListener('input', renderFwFmtSoon);
 });

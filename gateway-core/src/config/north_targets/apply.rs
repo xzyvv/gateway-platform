@@ -152,6 +152,11 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
                 .and_then(|v| u32::try_from(v).ok())
                 .unwrap_or(WEBHOOK_RETRY_DEFAULT);
             let old = cfg.webhook.clone().unwrap_or_default();
+            // 单报文最多测点数映射到已有的 webhook.batch_size（未配置时保留原值）。
+            let batch_size = send_u64(t, "maxPts")
+                .filter(|v| (1..=WEBHOOK_BATCH_SIZE_MAX).contains(v))
+                .and_then(|v| usize::try_from(v).ok())
+                .unwrap_or_else(|| old.batch_size.max(1));
             // Webhook 目标没有客户端 ID 字段：网关标识沿用启用的 MQTT 目标（客户端 ID），
             // 保证两条上送通道的 gwId 一致；可选字段开关按 Webhook 自己的勾选独立生效。
             let explicit_gw = opt_str(t, "Webhook", "clientId").trim();
@@ -165,7 +170,7 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
                 url,
                 headers,
                 timeout_secs: resp_timeout,
-                batch_size: old.batch_size.max(1),
+                batch_size,
                 interval_ms: old.interval_ms.max(1),
                 max_retries: retries,
                 gateway_id,

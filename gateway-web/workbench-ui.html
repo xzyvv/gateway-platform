@@ -219,21 +219,23 @@
                 <div class="fld"><label>服务器地址</label><input id="fwHost" value="192.168.1.200" placeholder="IPv4 / [IPv6] / 域名" /></div>
                 <div class="fld"><label>端口</label><input id="fwPort" value="1883" placeholder="1883 / 8883 / 80 / 443" /></div>
               </div>
-              <div class="fp-fsec">传输与重试<span class="tag">仅 Webhook 已接入超时与尝试次数</span></div>
-              <div class="fp-frow">
-                <div class="fld"><label>单次发送超时（毫秒）<span class="hint">仅 Webhook 生效 · 1 ~ 300000</span></label><input id="fwSendTimeout" value="10000" inputmode="numeric" /></div>
-                <div class="fld"><label>最大尝试次数（含首次）<span class="hint">仅 Webhook 生效 · 0 ~ 100；0 与 1 均只发 1 次</span></label><input id="fwSendRetry" value="8" inputmode="numeric" /></div>
-                <div class="fld"><label>重试间隔（毫秒）<span class="tag">未接入</span></label><input id="fwSendRetryGap" value="500" inputmode="numeric" disabled /></div>
-                <div class="fw-send-est" id="fwSendEst"></div>
+              <div id="fwTransportSec">
+                <div class="fp-fsec">传输与重试<span class="tag">Webhook 参数</span></div>
+                <div class="fp-frow">
+                  <div class="fld"><label>单次发送超时（毫秒）<span class="hint">1 ~ 300000</span></label><input id="fwSendTimeout" value="10000" inputmode="numeric" /></div>
+                  <div class="fld"><label>最大尝试次数（含首次）<span class="hint">0 ~ 100；0 与 1 均只发 1 次</span></label><input id="fwSendRetry" value="8" inputmode="numeric" /></div>
+                  <div class="fw-send-est" id="fwSendEst"></div>
+                </div>
+                <div class="fp-frow">
+                  <div class="fld full"><div class="d-hint" id="fwSendSupportHint">Webhook 已接入单次发送超时、最大尝试次数（含首次）与单报文最多测点数；重试间隔由后端指数退避自动处理，不提供配置。</div></div>
+                </div>
               </div>
-              <div class="fp-frow">
-                <div class="fld full"><div class="d-hint" id="fwSendSupportHint">Webhook 已接入单次超时与最大尝试次数（含首次）；MQTT 使用内置确认超时与重试。重试间隔、单报文上限当前版本未接入，字段仅保存。</div></div>
-              </div>
-              <div class="fp-fsec">单报文上限<span class="tag">未接入（当前版本仅保存参数）</span></div>
-              <div class="fp-frow fw-limit-row">
-                <div class="fld"><label>单报文最多测点数<span class="tag">未接入</span><span class="hint">1 ~ 1000</span></label><input id="fwSendMaxPts" value="100" inputmode="numeric" disabled /></div>
-                <div class="fld"><label>单报文最大体积（字节）<span class="tag">未接入</span><span class="hint">256 ~ 1048576</span></label><input id="fwSendMaxBytes" value="65536" inputmode="numeric" disabled /></div>
-                <div class="fw-send-est" id="fwFmtLimitEst"></div>
+              <div id="fwLimitSec">
+                <div class="fp-fsec">单报文上限<span class="tag">Webhook 参数</span></div>
+                <div class="fp-frow fw-limit-row">
+                  <div class="fld"><label>单报文最多测点数<span class="hint">1 ~ 1000</span></label><input id="fwSendMaxPts" value="100" inputmode="numeric" /></div>
+                  <div class="fw-send-est" id="fwFmtLimitEst"></div>
+                </div>
               </div>
               <div class="fp-fsec">测点上送策略<span class="tag">作用于全部点位 · 五选一</span></div>
               <div class="fp-frow">

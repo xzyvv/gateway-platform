@@ -291,27 +291,41 @@ function renderFwFmt(){
 /* 单报文上限与数据格式预览联动：示例实际测点数 / 字节数对照上限，说明超出后的拆分口径 */
 function fwFmtLimitInfo(payload, isAlarm){
   const est = $('#fwFmtLimitEst'), note = $('#fwFmtLimitNote');
+  const hook = (typeof fwProtoNow !== 'undefined' && fwProtoNow)
+    ? fwProtoNow === 'Webhook' : (fwVal('#fwProto') === 'Webhook');
   if(!payload){
     if(est){ est.textContent = ''; est.classList.remove('warn'); }
-    if(note){ note.textContent = '单报文上限：按「发送参数」里的单报文最大测点数 / 字节数生效，超出时按测点拆分多条报文。'; note.classList.remove('warn'); }
+    if(note){
+      note.textContent = hook
+        ? '单报文上限：按「单报文最多测点数」生效，超出时按测点拆分多条报文。'
+        : 'MQTT 整批数据作为一个报文发布，不按测点/字节拆分（客户端库单包上限 256 KB）。';
+      note.classList.remove('warn');
+    }
     return;
   }
-  const maxPts = Number(fwVal('#fwSendMaxPts')) || 100;
-  const maxBytes = Number(fwVal('#fwSendMaxBytes')) || 65536;
   const json = JSON.stringify(payload);
   const bytes = (typeof TextEncoder === 'function') ? new TextEncoder().encode(json).length : json.length;
   /* 数据报文为设备报文数组：按所有设备报文的测点数合计；报警事件单对象按 1 条 */
   const reports = Array.isArray(payload) ? payload : [payload];
   const pts = isAlarm ? 1 : reports.reduce((n, r) => n + (r && Array.isArray(r.points) ? r.points.length : 0), 0);
-  const over = pts > maxPts || bytes > maxBytes;
+  if(!hook){
+    if(est){ est.textContent = ''; est.classList.remove('warn'); }
+    if(note){
+      note.textContent = `MQTT 整批数据作为一个报文发布，不按测点拆分（客户端库单包上限 256 KB）；当前示例 ${pts} 个测点、约 ${bytes} 字节。`;
+      note.classList.remove('warn');
+    }
+    return;
+  }
+  const maxPts = Number(fwVal('#fwSendMaxPts')) || 100;
+  const over = pts > maxPts;
   if(est){
-    est.textContent = `当前示例：${pts} 个测点 ≈ ${bytes} 字节（上限 ${maxPts} 测点 / ${maxBytes} 字节${over ? ' · 已超出上限' : ''}；超出按测点拆分多条报文）`;
+    est.textContent = `当前示例：${pts} 个测点 ≈ ${bytes} 字节（单报文最多 ${maxPts} 个测点${over ? ' · 已超出上限' : ''}；超出按测点拆分多条报文）`;
     est.classList.toggle('warn', over);
   }
   if(note){
     note.textContent = isAlarm
-      ? `单报文上限：每条报警事件单独一条报文（当前示例约 ${bytes} 字节，上限 ${maxBytes} 字节），不会与数据点合并；数据报文超过 ${maxPts} 个测点或 ${maxBytes} 字节时会自动按测点拆分发送。`
-      : `单报文上限：最多 ${maxPts} 个测点 / ${maxBytes} 字节；当前示例 ${pts} 个测点、约 ${bytes} 字节${over ? '（已超出上限，请调大上限或减少每设备测点）' : ''}。超出时按测点拆成多条报文依次发送（seq 递增，latest 与采集周期规则不变），每条都不超过上限。`;
+      ? `单报文上限：每条报警事件单独一条报文（当前示例约 ${bytes} 字节），不会与数据点合并；数据报文超过 ${maxPts} 个测点时会自动按测点拆分发送。`
+      : `单报文上限：最多 ${maxPts} 个测点；当前示例 ${pts} 个测点、约 ${bytes} 字节${over ? '（已超出上限，请调大上限或减少每设备测点）' : ''}。超出时按测点拆成多条报文依次发送（seq 递增，latest 与采集周期规则不变）。`;
     note.classList.toggle('warn', over);
   }
 }
@@ -336,7 +350,7 @@ function fwHookJudgeText(){
   const retry = fwVal('#fwHookRetry') !== '不重试';
   return '状态码' + (code === '200' ? '必须为 200' : '为 2xx')
     + (body ? ' 且响应体满足 ' + body : '')
-    + '；判定失败' + (retry ? '按「发送超时 / 重试次数 / 重试间隔」重试' : '不重试，直接记为失败');
+    + '；判定失败' + (retry ? '按发送超时与最大尝试次数（含首次）重试' : '不重试，直接记为失败');
 }
 /* 数据报文的上送节奏说明：目标级只决定批量上送周期；具体策略（周期全量/快照/窗口聚合/变化立即/周期合并、死区、心跳）在点位级配置。
    只在数据页签调用，报警事件走独立事件通道、不走这个节奏，说明里不掺报警口径 */

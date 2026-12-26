@@ -720,8 +720,8 @@
     const fn = asText(s.reportFunc || 'last');
     const deadband = Number(s.deadband);
     return {
-      timeoutMs: asInt(s.timeout, 5000), retry: asInt(s.retry, 3), retryGapMs: asInt(s.retryGap, 500),
-      maxPts: asInt(s.maxPts, 100), maxBytes: asInt(s.maxBytes, 65536),
+      timeoutMs: asInt(s.timeout, 10000), retry: asInt(s.retry, 8),
+      maxPts: asInt(s.maxPts, 100),
       ptCycleSec: asInt(s.ptCycle, 5),
       reportStrategy: strategies.indexOf(rs) >= 0 ? rs : 'full_detail',
       reportWindowSec: asInt(s.reportWindow, 60),

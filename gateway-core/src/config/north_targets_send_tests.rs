@@ -184,29 +184,80 @@ fn webhook_only_target_cycle_maps_to_mqtt_publish_interval_and_validates() {
 }
 
 #[test]
-fn webhook_timeout_rounds_up_to_whole_seconds_and_mqtt_send_fields_are_validated() {
+fn webhook_timeout_rounds_up_and_mqtt_legacy_send_fields_are_ignored() {
     let mut cfg = GatewayConfig {
         north_targets: vec![webhook_target(
             true,
-            json!({"ptCycle": "5", "timeout": "1500", "retry": "2"}),
+            json!({"ptCycle": "5", "timeout": "1500", "retry": "2", "maxPts": "50"}),
+        )],
+        ..Default::default()
+    };
+    apply_effective_north_targets(&mut cfg);
+    let wh = cfg.webhook.as_ref().expect("webhook config");
+    assert_eq!(wh.timeout_secs, 2, "1500ms 应向上取整为 2s");
+    assert_eq!(wh.max_retries, 2);
+    assert_eq!(wh.batch_size, 50, "maxPts 应映射到 webhook.batch_size");
+
+    // MQTT 不再使用 timeout/retry/retryGap/maxPts/maxBytes：旧配置残留值忽略且不阻断保存
+    let legacy_mqtt = mqtt_target(
+        true,
+        json!({
+            "ptCycle": "5",
+            "timeout": "0",
+            "retry": "999",
+            "retryGap": "abc",
+            "maxPts": "0",
+            "maxBytes": "1"
+        }),
+    );
+    assert!(
+        validate_north_targets(&[legacy_mqtt]).is_empty(),
+        "MQTT 目标的旧传输/报文参数应被忽略"
+    );
+}
+
+#[test]
+fn webhook_max_pts_is_validated_and_out_of_range_is_not_applied() {
+    for (max_pts, should_err) in [
+        (json!("0"), true),
+        (json!("1001"), true),
+        (json!("abc"), true),
+        (json!("1"), false),
+        (json!(1000), false),
+    ] {
+        let mut t = webhook_target(true, json!({"ptCycle": "5", "maxPts": max_pts}));
+        t.name = "hook-maxpts".into();
+        let errs = validate_north_targets(&[t]);
+        assert_eq!(
+            !errs.is_empty(),
+            should_err,
+            "maxPts={max_pts} errs={errs:?}"
+        );
+        if should_err {
+            assert!(
+                errs.iter().any(|e| e.contains("maxPts")),
+                "错误应指向 send.maxPts: {errs:?}"
+            );
+        }
+    }
+
+    // 绕过校验直接映射：越界 maxPts 不进入运行时，保留旧 batch_size
+    let mut cfg = GatewayConfig {
+        webhook: Some(crate::config::WebhookConfig {
+            batch_size: 77,
+            ..Default::default()
+        }),
+        north_targets: vec![webhook_target(
+            true,
+            json!({"ptCycle": "5", "maxPts": "99999"}),
         )],
         ..Default::default()
     };
     apply_effective_north_targets(&mut cfg);
     assert_eq!(
-        cfg.webhook.as_ref().expect("webhook config").timeout_secs,
-        2,
-        "1500ms 应向上取整为 2s"
-    );
-
-    let bad_mqtt = mqtt_target(
-        true,
-        json!({"ptCycle": "5", "timeout": "0", "retry": "999"}),
-    );
-    let errs = validate_north_targets(&[bad_mqtt]);
-    assert!(
-        errs.iter().any(|e| e.contains("timeout")) && errs.iter().any(|e| e.contains("retry")),
-        "MQTT 目标的 timeout/retry 也必须校验: {errs:?}"
+        cfg.webhook.as_ref().expect("webhook config").batch_size,
+        77,
+        "越界 maxPts 必须忽略，保留原 batch_size"
     );
 }
 
