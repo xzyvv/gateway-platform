@@ -587,6 +587,117 @@ fn webhook_alarm_path_and_mtls_are_validated() {
     assert!(sem2.iter().any(|m| m.contains("alarm_url")), "{sem2:?}");
 }
 
+/// MQTT 5.0 会话过期时间与 QoS 确认超时：映射、默认值与校验。
+#[test]
+fn mqtt_v5_session_expiry_and_ack_timeout_map_and_validate() {
+    // 5.0 + sessionExpiry=3600 + ackTimeout=30
+    let mut t = mqtt_target(true, json!({"ptCycle": "5"}));
+    t.opts = json!({"MQTT": {
+        "topic": "factory/data",
+        "auth": "匿名",
+        "tls": "不加密",
+        "mqttVer": "5.0",
+        "cleanSession": "停用",
+        "sessionExpiry": "3600",
+        "ackTimeout": "30"
+    }});
+    assert!(validate_north_targets(std::slice::from_ref(&t)).is_empty());
+    let mut cfg = GatewayConfig {
+        north_targets: vec![t],
+        ..Default::default()
+    };
+    apply_effective_north_targets(&mut cfg);
+    assert_eq!(cfg.mqtt.session_expiry_secs, Some(3600));
+    assert_eq!(cfg.mqtt.ack_timeout_secs, Some(30));
+    assert!(cfg.validate_all().is_ok(), "{:?}", cfg.validate_all().err());
+
+    // 3.1.1 下 sessionExpiry 不映射（清空），ackTimeout 留空回落后端默认 None
+    let mut t3 = mqtt_target(true, json!({"ptCycle": "5"}));
+    t3.opts = json!({"MQTT": {
+        "topic": "factory/data",
+        "auth": "匿名",
+        "tls": "不加密",
+        "mqttVer": "3.1.1",
+        "sessionExpiry": "3600",
+        "ackTimeout": ""
+    }});
+    assert!(validate_north_targets(std::slice::from_ref(&t3)).is_empty());
+    let mut cfg3 = GatewayConfig {
+        north_targets: vec![t3],
+        ..Default::default()
+    };
+    apply_effective_north_targets(&mut cfg3);
+    assert_eq!(cfg3.mqtt.session_expiry_secs, None);
+    assert_eq!(cfg3.mqtt.ack_timeout_secs, None);
+
+    // 非法值：会话过期超 u32 上限 / 非数字；QoS 确认超时超范围 / 0
+    let mut bad1 = mqtt_target(true, json!({"ptCycle": "5"}));
+    bad1.opts = json!({"MQTT": {
+        "topic": "factory/data",
+        "auth": "匿名",
+        "tls": "不加密",
+        "mqttVer": "5.0",
+        "sessionExpiry": "4294967296",
+        "ackTimeout": "301"
+    }});
+    let errs = validate_north_targets(&[bad1]);
+    assert!(errs.iter().any(|e| e.contains("会话过期时间")), "{errs:?}");
+    assert!(errs.iter().any(|e| e.contains("QoS 确认超时")), "{errs:?}");
+
+    let mut bad2 = mqtt_target(true, json!({"ptCycle": "5"}));
+    bad2.opts = json!({"MQTT": {
+        "topic": "factory/data",
+        "auth": "匿名",
+        "tls": "不加密",
+        "mqttVer": "5.0",
+        "sessionExpiry": "abc",
+        "ackTimeout": "0"
+    }});
+    let errs2 = validate_north_targets(&[bad2]);
+    assert!(
+        errs2.iter().any(|e| e.contains("会话过期时间")),
+        "{errs2:?}"
+    );
+    assert!(
+        errs2.iter().any(|e| e.contains("QoS 确认超时")),
+        "{errs2:?}"
+    );
+
+    // GatewayConfig 语义校验：session_expiry_secs 超出 u32 上限
+    let mut cfg_bad = GatewayConfig::default();
+    cfg_bad.mqtt.session_expiry_secs = Some(u32::MAX as u64 + 1);
+    let sem = cfg_bad.validate_all().err().unwrap_or_default();
+    assert!(
+        sem.iter().any(|m| m.contains("session_expiry_secs")),
+        "{sem:?}"
+    );
+}
+
+/// Webhook：已选择认证方式（Token/Basic）时禁止自定义请求头重复配置 Authorization，
+/// 避免「填了自定义头却被认证方式覆盖」的歧义；匿名认证下允许自定义 Authorization。
+#[test]
+fn webhook_rejects_duplicate_authorization_header_with_auth() {
+    let mut bad = webhook_target(true, json!({"ptCycle": "5"}));
+    bad.opts = json!({"Webhook": {
+        "path": "/api/energy",
+        "auth": "Token",
+        "token": "t",
+        "header": "Authorization: Bearer x",
+        "tls": "HTTP（不加密）"
+    }});
+    let errs = validate_north_targets(&[bad]);
+    assert!(errs.iter().any(|e| e.contains("Authorization")), "{errs:?}");
+
+    let mut ok = webhook_target(true, json!({"ptCycle": "5"}));
+    ok.opts = json!({"Webhook": {
+        "path": "/api/energy",
+        "auth": "匿名",
+        "header": "authorization: Bearer x",
+        "tls": "HTTP（不加密）"
+    }});
+    assert!(validate_north_targets(&[ok]).is_empty());
+}
+
 #[test]
 fn webhook_new_fields_are_validated() {
     let mut bad = webhook_target(true, json!({"ptCycle": "5"}));

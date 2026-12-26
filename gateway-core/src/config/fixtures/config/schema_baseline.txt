@@ -94,6 +94,7 @@ MqttConfig.qos = integer
 MqttConfig.reconnect_backoff = ReconnectBackoffConfig
 MqttConfig.replay_topic = null|string
 MqttConfig.resume_rate_limit = integer|null
+MqttConfig.session_expiry_secs = integer|null
 MqttConfig.tls = MqttTlsConfig
 MqttConfig.topic = string
 MqttConfig.username = null|string

@@ -71,11 +71,11 @@ function targetSend(t){
    两组字段各自独立显示，各自独立保存在目标的 opts 里，切换协议不丢另一套已填配置。 */
 const FW_PROTO_GROUPS = {
   'MQTT': {
-    fields:['fwMqttClientId','fwMqttClientIdProto','fwMqttTopic','fwMqttAlarmTopic','fwMqttQos','fwMqttVer','fwMqttClean','fwMqttTls','fwMqttAuth','fwMqttUser','fwMqttPass','fwMqttCaCert','fwMqttClientCert','fwMqttClientKey','fwMqttKeep','fwMqttReconnect','fwMqttWill','fwMqttWillPayload',
+    fields:['fwMqttClientId','fwMqttClientIdProto','fwMqttTopic','fwMqttAlarmTopic','fwMqttQos','fwMqttVer','fwMqttClean','fwMqttSessionExpiry','fwMqttTls','fwMqttAuth','fwMqttUser','fwMqttPass','fwMqttCaCert','fwMqttClientCert','fwMqttClientKey','fwMqttKeep','fwMqttReconnect','fwMqttAckTimeout','fwMqttWill','fwMqttWillPayload',
             'fwMqttResume','fwMqttResumeExplicit','fwMqttResumeStore','fwMqttResumeMax','fwMqttResumePolicy','fwMqttResumeRate','fwMqttResumeTopic'],
-    keys:  ['clientId','mqttClientId','topic','alarmTopic','qos','mqttVer','cleanSession','tls','auth','user','pass','caCert','clientCert','clientKey','keep','reconnect','will','willPayload',
+    keys:  ['clientId','mqttClientId','topic','alarmTopic','qos','mqttVer','cleanSession','sessionExpiry','tls','auth','user','pass','caCert','clientCert','clientKey','keep','reconnect','ackTimeout','will','willPayload',
             'resume','resumeExplicit','resumeStore','resumeMax','resumePolicy','resumeRate','resumeTopic'],
-    hint:'MQTT：按主题发布采集数据，数据主题形如 /gateway/<工程>/<数据集>；支持 MQTT 3.1.1 与 5.0、Clean Session、断线重连指数退避、TLS 单向/双向（自定义 CA 与客户端证书/私钥）、自定义报警主题、遗嘱主题/内容、断点续传全量参数（开关/位置/上限/写满策略/限速/补传主题）；QoS 决定送达语义（0 最多一次 / 1 至少一次 / 2 恰好一次）。'
+    hint:'MQTT：按主题发布采集数据，数据主题形如 /gateway/<工程>/<数据集>；支持 MQTT 3.1.1 与 5.0、Clean Session、MQTT 5.0 会话过期时间、QoS 确认超时、断线重连指数退避、TLS 单向/双向（自定义 CA 与客户端证书/私钥）、自定义报警主题、遗嘱主题/内容、断点续传全量参数（开关/位置/上限/写满策略/限速/补传主题）；QoS 决定送达语义（0 最多一次 / 1 至少一次 / 2 恰好一次）。'
   },
   'Webhook': {
     fields:['fwHookPath','fwHookAlarmPath','fwHookMethod','fwHookAuth','fwHookToken','fwHookGatewayId','fwHookHeader',
@@ -98,8 +98,8 @@ function fwParseExtraTopics(v){
 }
 const FW_PROTO_DEFAULTS = {
   'MQTT':    {clientId:'gw_demo_w10', mqttClientId:'', topic:'/gateway/DEMO_W10/data', alarmTopic:'', qos:'1',
-              mqttVer:'3.1.1', cleanSession:'启用', tls:'不加密', auth:'匿名', user:'demo', pass:'demo',
-              caCert:'', clientCert:'', clientKey:'', keep:'30', reconnect:'5', will:'', willPayload:'',
+              mqttVer:'3.1.1', cleanSession:'启用', sessionExpiry:'0', tls:'不加密', auth:'匿名', user:'demo', pass:'demo',
+              caCert:'', clientCert:'', clientKey:'', keep:'30', reconnect:'5', ackTimeout:'10', will:'', willPayload:'',
               resume:'启用', resumeExplicit:'', resumeStore:'本地文件（断电保持）', resumeMax:'100000', resumePolicy:'覆盖最旧', resumeRate:'',
               resumeTopic:'',
               extraTopics:[],
@@ -129,6 +129,8 @@ function normFwProtoOpts(proto, o){
     if(o.tls !== '不加密' && o.tls !== 'TLS 单向' && o.tls !== 'TLS 双向') o.tls = '不加密';
     if(o.mqttVer !== '3.1.1' && o.mqttVer !== '5.0') o.mqttVer = '3.1.1';
     if(o.cleanSession !== '启用' && o.cleanSession !== '停用') o.cleanSession = '启用';
+    if(o.sessionExpiry === undefined || o.sessionExpiry === null || o.sessionExpiry === '') o.sessionExpiry = '0';
+    if(o.ackTimeout === undefined || o.ackTimeout === null) o.ackTimeout = '10';
     if(o.reconnect === undefined) o.reconnect = '5';
     if(o.willPayload === undefined) o.willPayload = '';
     if(o.mqttClientId === undefined) o.mqttClientId = '';
@@ -919,6 +921,14 @@ function fwCheckTarget(t, f, selfIdx){
       return {ok:false, msg:'MQTT 协议版本仅支持 3.1.1 或 5.0', field:fid('mqttVer')};
     if(vals.cleanSession !== '启用' && vals.cleanSession !== '停用')
       return {ok:false, msg:'Clean Session 取值非法', field:fid('cleanSession')};
+    if(vals.mqttVer === '5.0' && vals.sessionExpiry !== ''){
+      if(!/^\d+$/.test(vals.sessionExpiry) || Number(vals.sessionExpiry) > 4294967295)
+        return {ok:false, msg:'MQTT 5.0 会话过期时间必须是 0 ~ 4294967295 之间的整数秒', field:fid('sessionExpiry')};
+    }
+    if(vals.ackTimeout !== ''){
+      if(!/^\d+$/.test(vals.ackTimeout) || Number(vals.ackTimeout) < 1 || Number(vals.ackTimeout) > 300)
+        return {ok:false, msg:'MQTT QoS 确认超时必须是 1 ~ 300 之间的整数秒（留空默认 10）', field:fid('ackTimeout')};
+    }
     if(!/^\d+$/.test(vals.reconnect) || Number(vals.reconnect) < 1 || Number(vals.reconnect) > 3600)
       return {ok:false, msg:'断线重连初始间隔必须是 1 ~ 3600 之间的整数秒', field:fid('reconnect')};
     if(vals.tls === 'TLS 双向'){
@@ -973,6 +983,9 @@ function fwCheckTarget(t, f, selfIdx){
       const herr = fwHeaderEntryErr(entries[i]);
       if(herr)
         return {ok:false, msg:'自定义请求头第 ' + (i + 1) + ' 行格式非法：' + herr + '（' + entries[i] + '）', field:fid('header')};
+      /* 认证方式会写 Authorization 头并覆盖自定义头：同时配置容易产生「填了却被覆盖」的歧义 */
+      if((vals.auth === 'Token' || vals.auth === 'Basic') && entries[i].slice(0, entries[i].indexOf(':')).trim().toLowerCase() === 'authorization')
+        return {ok:false, msg:'已选择认证方式（Token / Basic）时，请勿在自定义请求头中重复配置 Authorization（会被认证方式覆盖）', field:fid('header')};
     }
   }
   if(proto === 'Webhook' && vals.auth !== '匿名' && !vals.token)
@@ -1032,6 +1045,9 @@ function applyFwProto(proto){
   if(caFld) caFld.classList.toggle('off', tls === '不加密');
   const certRow = $('#fldMqttCertRow');
   if(certRow) certRow.classList.toggle('off', tls !== 'TLS 双向');
+  /* MQTT 5.0 会话过期时间仅 5.0 生效，3.1.1 下隐藏（值保留，切回 5.0 可继续用） */
+  const sessFld = $('#fldMqttSessionExpiry');
+  if(sessFld) sessFld.classList.toggle('off', ($('#fwMqttVer') ? $('#fwMqttVer').value : '3.1.1') !== '5.0');
   const tlsHint = $('#fwMqttTlsHint');
   if(tlsHint) tlsHint.textContent = tls === 'TLS 双向'
     ? '使用下方客户端证书/私钥进行双向认证，可选自定义 CA 校验证书，默认端口 8883'
@@ -3177,7 +3193,7 @@ $('#fwHookTls').addEventListener('change', () => {
   if(el) el.addEventListener('input', renderFwFmtSoon);
 });
 updateFwSendEst();
-$('#fwMqttVer').addEventListener('change', renderFwFmtSoon);
+$('#fwMqttVer').addEventListener('change', () => { applyFwProto(fwProtoNow); renderFwFmtSoon(); });
 $('#fwMqttClean').addEventListener('change', renderFwFmtSoon);
 /* 断点续传开关：联动缓存字段的可用状态与说明文案 */
 $('#fwMqttResume').addEventListener('change', () => applyFwProto(fwProtoNow));

@@ -179,6 +179,60 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                         "{tag} 的 Clean Session 取值非法：\"{clean}\"（仅支持 启用 / 停用）"
                     ));
                 }
+                // MQTT 5.0 会话过期时间（秒）：仅 5.0 生效；3.1.1 下字段不参与连接，忽略不校验
+                if mqtt_ver == "5.0" {
+                    match t.opts.get("MQTT").and_then(|o| o.get("sessionExpiry")) {
+                        None | Some(Value::Null) => {}
+                        Some(Value::String(s)) if s.trim().is_empty() => {}
+                        Some(Value::String(s)) => match s.trim().parse::<u64>() {
+                            Ok(v) if v > MQTT_SESSION_EXPIRY_MAX => errors.push(format!(
+                                "{tag} 的 MQTT 5.0 会话过期时间 {v} 秒超出上限 {MQTT_SESSION_EXPIRY_MAX}"
+                            )),
+                            Ok(_) => {}
+                            Err(_) => errors.push(format!(
+                                "{tag} 的 MQTT 5.0 会话过期时间必须是非负整数秒，当前 \"{s}\""
+                            )),
+                        },
+                        Some(Value::Number(n)) => match n.as_u64() {
+                            Some(v) if v > MQTT_SESSION_EXPIRY_MAX => errors.push(format!(
+                                "{tag} 的 MQTT 5.0 会话过期时间 {v} 秒超出上限 {MQTT_SESSION_EXPIRY_MAX}"
+                            )),
+                            Some(_) => {}
+                            None => errors.push(format!(
+                                "{tag} 的 MQTT 5.0 会话过期时间必须是非负整数秒"
+                            )),
+                        },
+                        Some(_) => errors.push(format!(
+                            "{tag} 的 MQTT 5.0 会话过期时间必须是非负整数秒"
+                        )),
+                    }
+                }
+                // QoS 确认超时（秒）：留空使用后端默认 10s
+                match t.opts.get("MQTT").and_then(|o| o.get("ackTimeout")) {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) => match s.trim().parse::<u64>() {
+                        Ok(v) if !MQTT_ACK_TIMEOUT_RANGE.contains(&v) => errors.push(format!(
+                            "{tag} 的 MQTT QoS 确认超时 {v} 秒超出范围 [{MQTT_ACK_TIMEOUT_MIN}, {MQTT_ACK_TIMEOUT_MAX}]"
+                        )),
+                        Ok(_) => {}
+                        Err(_) => errors.push(format!(
+                            "{tag} 的 MQTT QoS 确认超时必须是整数秒，当前 \"{s}\""
+                        )),
+                    },
+                    Some(Value::Number(n)) => match n.as_u64() {
+                        Some(v) if !MQTT_ACK_TIMEOUT_RANGE.contains(&v) => errors.push(format!(
+                            "{tag} 的 MQTT QoS 确认超时 {v} 秒超出范围 [{MQTT_ACK_TIMEOUT_MIN}, {MQTT_ACK_TIMEOUT_MAX}]"
+                        )),
+                        Some(_) => {}
+                        None => errors.push(format!(
+                            "{tag} 的 MQTT QoS 确认超时必须是整数秒"
+                        )),
+                    },
+                    Some(_) => errors.push(format!(
+                        "{tag} 的 MQTT QoS 确认超时必须是整数秒"
+                    )),
+                }
                 // 断线重连初始间隔（1~3600 秒）
                 match t.opts.get("MQTT").and_then(|o| o.get("reconnect")) {
                     None | Some(Value::Null) => {}
@@ -443,7 +497,17 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                 }
                 for entry in header_entries(opt_str(t, "Webhook", "header")) {
                     match entry.split_once(':') {
-                        Some((k, v)) if !k.trim().is_empty() && !v.trim().is_empty() => {}
+                        Some((k, v)) if !k.trim().is_empty() && !v.trim().is_empty() => {
+                            // 认证方式会写 Authorization 头并覆盖自定义头：两处同时配置容易产生
+                            // 「填了自定义 Authorization 却被覆盖」的歧义，直接拦截要求只留一处。
+                            if matches!(auth, "Token" | "Basic")
+                                && k.trim().eq_ignore_ascii_case("authorization")
+                            {
+                                errors.push(format!(
+                                    "{tag} 同时配置了认证方式与自定义 Authorization 请求头（认证方式会覆盖自定义头），请只保留一处"
+                                ));
+                            }
+                        }
                         _ => errors.push(format!(
                             "{tag} 的自定义 header 行格式非法：\"{entry}\"（应为 名称: 值）"
                         )),

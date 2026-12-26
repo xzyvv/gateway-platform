@@ -98,6 +98,26 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
                 _ => "3.1.1".to_string(),
             };
             cfg.mqtt.clean_session = opt_str(t, "MQTT", "cleanSession").trim() != "停用";
+            // MQTT 5.0 会话过期时间（秒）：仅 5.0 生效；3.1.1 下清空，避免旧值残留误导
+            let session_expiry = match t.opts.get("MQTT").and_then(|o| o.get("sessionExpiry")) {
+                Some(Value::String(s)) => s.trim().parse::<u64>().ok(),
+                Some(Value::Number(n)) => n.as_u64(),
+                _ => None,
+            }
+            .filter(|v| *v <= MQTT_SESSION_EXPIRY_MAX);
+            cfg.mqtt.session_expiry_secs = if cfg.mqtt.protocol_version == "5.0" {
+                session_expiry
+            } else {
+                None
+            };
+            // QoS 确认超时（秒）：留空回落后端默认 10s（None）
+            cfg.mqtt.ack_timeout_secs =
+                match t.opts.get("MQTT").and_then(|o| o.get("ackTimeout")) {
+                    Some(Value::String(s)) => s.trim().parse::<u64>().ok(),
+                    Some(Value::Number(n)) => n.as_u64(),
+                    _ => None,
+                }
+                .filter(|v| MQTT_ACK_TIMEOUT_RANGE.contains(v));
             // 断线重连：以 UI 的初始间隔生成 6 档指数退避（1x/2x/4x/8x/16x/32x，上限 3600s）
             let reconnect = match t.opts.get("MQTT").and_then(|o| o.get("reconnect")) {
                 Some(Value::String(s)) => s.trim().parse::<u64>().ok(),

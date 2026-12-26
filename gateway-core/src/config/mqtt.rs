@@ -149,6 +149,13 @@ pub struct MqttConfig {
     #[serde(default = "default_true")]
     pub clean_session: bool,
 
+    /// MQTT 5.0 会话过期时间（秒，Session Expiry Interval，0 ~ 4294967295）。
+    /// 仅 5.0 生效：Clean Start=false 时 broker 保留会话的时长，0（默认）表示断线即清除。
+    /// 3.1.1 下忽略该字段。
+    #[serde(default)]
+    #[ts(type = "number | null")]
+    pub session_expiry_secs: Option<u64>,
+
     /// 自定义遗嘱主题（留空 = `<topic>/status`）；填写后在线状态也发到该主题
     #[serde(default)]
     pub will_topic: Option<String>,
@@ -227,6 +234,16 @@ impl MqttConfig {
         }
     }
 
+    /// MQTT 5.0 会话过期时间校验：必须落在 4 字节无符号整数范围（0 ~ 4294967295）。
+    pub fn session_expiry_errors(&self) -> Vec<String> {
+        match self.session_expiry_secs {
+            Some(v) if v > u32::MAX as u64 => vec![format!(
+                "mqtt.session_expiry_secs: 超出 MQTT 5.0 会话过期时间上限 4294967295，当前 {v}"
+            )],
+            _ => Vec::new(),
+        }
+    }
+
     /// 实际发布主题列表：主主题在前，附加主题去重、去空并按上限截断。
     ///
     /// 仅在配置了附加主题时返回多条；旧配置 / 未配置时恒为单元素 `[topic]`，保持原行为。
@@ -300,6 +317,7 @@ impl Default for MqttConfig {
             alarm_topic: None,
             protocol_version: default_protocol_version(),
             clean_session: true,
+            session_expiry_secs: None,
             will_topic: None,
             will_payload: None,
             outbox_enabled: true,

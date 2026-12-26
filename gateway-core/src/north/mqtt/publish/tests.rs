@@ -99,6 +99,8 @@ struct RecordedPublish {
 struct MockBroker {
     addr: String,
     received: Arc<parking_lot::Mutex<Vec<RecordedPublish>>>,
+    /// MQTT 5.0 CONNECT 属性中的 Session Expiry Interval（秒）
+    connect_session_expiry: Arc<parking_lot::Mutex<Option<u32>>>,
     shutdown: tokio::sync::watch::Sender<bool>,
 }
 
@@ -123,8 +125,11 @@ impl MockBroker {
         let received: Arc<parking_lot::Mutex<Vec<RecordedPublish>>> =
             Arc::new(parking_lot::Mutex::new(Vec::new()));
         let (shutdown, mut shutdown_rx) = tokio::sync::watch::channel(false);
+        let connect_session_expiry: Arc<parking_lot::Mutex<Option<u32>>> =
+            Arc::new(parking_lot::Mutex::new(None));
 
         let received_for_task = received.clone();
+        let session_expiry_for_task = connect_session_expiry.clone();
         tokio::spawn(async move {
             loop {
                 tokio::select! {
@@ -136,8 +141,15 @@ impl MockBroker {
                     accepted = listener.accept() => {
                         let Ok((socket, _)) = accepted else { break };
                         let received = received_for_task.clone();
+                        let connect_session_expiry = session_expiry_for_task.clone();
                         tokio::spawn(async move {
-                            let _ = serve_mock_connection(socket, received, v5).await;
+                            let _ = serve_mock_connection(
+                                socket,
+                                received,
+                                connect_session_expiry,
+                                v5,
+                            )
+                            .await;
                         });
                     }
                 }
@@ -147,6 +159,7 @@ impl MockBroker {
         Self {
             addr,
             received,
+            connect_session_expiry,
             shutdown,
         }
     }
@@ -157,6 +170,10 @@ impl MockBroker {
 
     fn publishes(&self) -> Vec<RecordedPublish> {
         self.received.lock().clone()
+    }
+
+    fn connect_session_expiry(&self) -> Option<u32> {
+        *self.connect_session_expiry.lock()
     }
 
     /// 等待发往 `topic` 的 PUBLISH 达到 `n` 条。
@@ -188,6 +205,7 @@ impl Drop for MockBroker {
 async fn serve_mock_connection(
     mut socket: tokio::net::TcpStream,
     received: Arc<parking_lot::Mutex<Vec<RecordedPublish>>>,
+    connect_session_expiry: Arc<parking_lot::Mutex<Option<u32>>>,
     v5: bool,
 ) -> std::io::Result<()> {
     use tokio::io::AsyncWriteExt;
@@ -201,6 +219,34 @@ async fn serve_mock_connection(
             // CONNECT → CONNACK（3.1.1 返回码 0；5.0 增加属性长度字段 0）
             1 => {
                 if v5 {
+                    // 解析 v5 CONNECT 属性中的 Session Expiry Interval（属性 ID 0x11，4 字节秒）
+                    if body.len() >= 2 {
+                        let plen = u16::from_be_bytes([body[0], body[1]]) as usize;
+                        let off = 2 + plen + 1 + 1 + 2;
+                        if off <= body.len() {
+                            if let Some((prop_len, consumed)) = read_varint(&body[off..]) {
+                                let start = off + consumed;
+                                let end = (start + prop_len).min(body.len());
+                                let mut i = start;
+                                while i < end {
+                                    let id = body[i];
+                                    i += 1;
+                                    if id == 0x11 && i + 4 <= end {
+                                        let secs = u32::from_be_bytes([
+                                            body[i],
+                                            body[i + 1],
+                                            body[i + 2],
+                                            body[i + 3],
+                                        ]);
+                                        *connect_session_expiry.lock() = Some(secs);
+                                        i += 4;
+                                    } else {
+                                        break;
+                                    }
+                                }
+                            }
+                        }
+                    }
                     socket.write_all(&[0x20, 0x03, 0x00, 0x00, 0x00]).await?;
                 } else {
                     socket.write_all(&[0x20, 0x02, 0x00, 0x00]).await?;
@@ -475,6 +521,31 @@ async fn mqtt_v5_connects_and_publishes_data() {
         "v5 报文应包含设备数据: {devices:?}"
     );
 
+    client.stop().await;
+}
+
+/// MQTT 5.0：配置了 `session_expiry_secs` 时 CONNECT 必须携带 Session Expiry Interval 属性，
+/// 保证 Clean Start=false 的会话语义与 3.1.1 对齐。
+#[tokio::test]
+async fn mqtt_v5_session_expiry_is_sent_in_connect() {
+    let broker = MockBroker::start_v5().await;
+    let mut config = test_config(&broker, "gw/v5sess");
+    config.protocol_version = "5.0".to_string();
+    config.clean_session = false;
+    config.session_expiry_secs = Some(3600);
+
+    let queue = Arc::new(DataQueue::new_memory().expect("内存队列初始化失败"));
+    let client = MqttClient::new(config, queue, None, None, Arc::new(Metrics::new()))
+        .expect("MqttClient v5 构造失败");
+    assert!(
+        client.wait_connected(Duration::from_secs(5)).await,
+        "5s 内应通过 v5 连上 mock broker"
+    );
+    assert_eq!(
+        broker.connect_session_expiry(),
+        Some(3600),
+        "v5 CONNECT 必须携带 Session Expiry Interval=3600"
+    );
     client.stop().await;
 }
 

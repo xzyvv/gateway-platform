@@ -161,6 +161,13 @@ pub const MAX_NORTH_PRESETS: usize = 64;
 const MQTT_KEEP_MIN: u64 = 5;
 const MQTT_KEEP_MAX: u64 = 3600;
 const MQTT_KEEP_RANGE: std::ops::RangeInclusive<u64> = MQTT_KEEP_MIN..=MQTT_KEEP_MAX;
+/// QoS 确认超时（秒），映射 `mqtt.ack_timeout_secs`；留空用后端默认 10s。
+const MQTT_ACK_TIMEOUT_MIN: u64 = 1;
+const MQTT_ACK_TIMEOUT_MAX: u64 = 300;
+const MQTT_ACK_TIMEOUT_RANGE: std::ops::RangeInclusive<u64> =
+    MQTT_ACK_TIMEOUT_MIN..=MQTT_ACK_TIMEOUT_MAX;
+/// MQTT 5.0 会话过期时间上限（4 字节无符号整数秒）。
+const MQTT_SESSION_EXPIRY_MAX: u64 = u32::MAX as u64;
 const MQTT_PT_CYCLE_MIN: u64 = 1;
 const MQTT_PT_CYCLE_MAX: u64 = 86_400;
 const MQTT_PT_CYCLE_RANGE: std::ops::RangeInclusive<u64> = MQTT_PT_CYCLE_MIN..=MQTT_PT_CYCLE_MAX;

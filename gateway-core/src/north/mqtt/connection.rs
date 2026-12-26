@@ -158,6 +158,15 @@ impl MqttClient {
             }
             options.set_keep_alive(Duration::from_secs(keep_alive));
             options.set_clean_start(config.clean_session);
+            // MQTT 5.0 会话过期时间：Clean Start=false 时 broker 保留会话的时长；
+            // 不设置时 v5 默认 0（断线即清除），与 3.1.1 Clean Session=false 语义不一致。
+            if let Some(secs) = config
+                .session_expiry_secs
+                .and_then(|v| u32::try_from(v).ok())
+            {
+                options.set_session_expiry_interval(Some(secs));
+                tracing::info!("mqtt v5 session expiry interval set: {}s", secs);
+            }
             options.set_max_packet_size(Some(256 * 1024));
             if let Some((u, p)) = credentials {
                 options.set_credentials(u, p);

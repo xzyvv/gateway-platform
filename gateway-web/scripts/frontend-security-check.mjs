@@ -1934,8 +1934,39 @@ function testNorthBatch3() {
   });
 }
 
+/* ---------- 第四批：MQTT 5.0 会话过期时间 / QoS 确认超时 / Webhook Authorization 重叠 ---------- */
+function testNorthBatch4() {
+  const readHtml = () => fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');
+  check('north-batch4：MQTT 5.0 会话过期时间字段按协议版本显隐并校验范围', () => {
+    const html = readHtml();
+    const fw = read('forward.js');
+    const tag = (html.match(/<input id="fwMqttSessionExpiry"[^>]*>/) || [''])[0];
+    assert.ok(tag && !tag.includes('disabled'), 'MQTT 5.0 会话过期时间输入框缺失或被禁用');
+    assert.ok(html.includes('id="fldMqttSessionExpiry"'), '缺少会话过期时间字段容器（用于按协议版本显隐）');
+    assert.ok(fw.includes('sessionExpiry') && fw.includes("fldMqttSessionExpiry"), 'forward.js 未接入 sessionExpiry 字段/显隐逻辑');
+    assert.ok(fw.includes('MQTT 5.0 会话过期时间必须是 0 ~ 4294967295 之间的整数秒'), '缺少会话过期时间范围校验');
+  });
+
+  check('north-batch4：MQTT QoS 确认超时字段启用并校验 1~300', () => {
+    const html = readHtml();
+    const fw = read('forward.js');
+    const tag = (html.match(/<input id="fwMqttAckTimeout"[^>]*>/) || [''])[0];
+    assert.ok(tag && !tag.includes('disabled'), 'QoS 确认超时输入框缺失或被禁用');
+    assert.ok(fw.includes('ackTimeout') && fw.includes('MQTT QoS 确认超时必须是 1 ~ 300 之间的整数秒'), 'forward.js 未接入 ackTimeout 校验');
+  });
+
+  check('north-batch4：Webhook 认证方式与自定义 Authorization 重叠提示并校验拦截', () => {
+    const html = readHtml();
+    const fw = read('forward.js');
+    assert.ok(html.includes('请勿在此重复填写 Authorization'), '缺少自定义请求头 Authorization 重叠提示');
+    assert.ok(fw.includes("entries[i].toLowerCase()") || fw.includes("=== 'authorization'"), 'forward.js 缺少重复 Authorization 校验');
+    assert.ok(fw.includes('请勿在自定义请求头中重复配置 Authorization'), '缺少重复 Authorization 校验提示文案');
+  });
+}
+
 await testDebtFixes();
 await testNorthBatch3();
+await testNorthBatch4();
 await testDebtFixesRound2();
 await testDebtFixesRound3();
 await testDebtFixesRound4();

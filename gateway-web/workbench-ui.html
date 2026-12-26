@@ -305,11 +305,17 @@
                       <button type="button" class="fw-switch" id="fwMqttCleanSw" role="switch" aria-checked="true" aria-label="清理会话"><i></i><span id="fwMqttCleanTxt">启用</span></button>
                       <input type="hidden" id="fwMqttClean" value="启用" />
                     </div>
-                    <div class="d-hint">默认启用；停用后 broker 保留会话状态，QoS1/2 未完成握手可续（本地 outbox + 数据队列仍是可靠投递主路径）。</div>
+                    <div class="d-hint">默认启用；停用后 broker 保留会话状态，QoS1/2 未完成握手可续（本地 outbox + 数据队列仍是可靠投递主路径）。MQTT 5.0 下还需配合右侧「会话过期时间」才能让会话在断线后保留。</div>
+                  </div>
+                  <div class="fld off" id="fldMqttSessionExpiry"><label>会话过期时间（秒）<span class="hint">仅 MQTT 5.0 · 0 ~ 4294967295</span></label><input id="fwMqttSessionExpiry" value="0" inputmode="numeric" placeholder="0 = 断线即清除会话" />
+                    <div class="d-hint">MQTT 5.0 专用：Clean Start=停用时 broker 保留会话的时长（秒）；0 = 断线即清除（默认），建议停用清理会话时设为 3600。</div>
                   </div>
                   <div class="fld"><label>保活周期（秒）<span class="hint">MQTT 协议保活，与数据心跳无关</span></label><input id="fwMqttKeep" value="30" /></div>
                   <div class="fld"><label>断线重连初始间隔（秒）<span class="hint">1 ~ 3600</span></label><input id="fwMqttReconnect" value="5" inputmode="numeric" placeholder="1 ~ 3600" />
                     <div class="d-hint">按指数退避：初始值 ×2 递增 6 档（单档上限 3600s），带随机抖动避免重连风暴。</div>
+                  </div>
+                  <div class="fld"><label>QoS 确认超时（秒）<span class="hint">1 ~ 300 · 留空默认 10</span></label><input id="fwMqttAckTimeout" value="10" inputmode="numeric" placeholder="默认 10" />
+                    <div class="d-hint">QoS 1/2 发布后等待 broker 确认的最长时间；超时后释放占用并重传，慢网或大报文可适当调大。</div>
                   </div>
                 </div>
                 <!-- 按依赖链排：传输加密 → 证书；认证方式已在上方「连接与发布」 -->
@@ -379,7 +385,9 @@
                   <div class="fld full"><label>报警回调路径<span class="hint">选填 · 以 / 开头 · 留空复用数据回调地址</span></label><input id="fwHookAlarmPath" value="" placeholder="如 /api/alarm；留空则报警复用数据回调地址" />
                     <div class="d-hint">填写后点位报警/系统磁盘告警发到同一主机端口下的该路径，走独立持久化队列与重试，与数据上报互不阻塞；留空则复用数据回调地址。</div>
                   </div>
-                  <div class="fld full"><label>自定义请求头</label><textarea id="fwHookHeader" rows="2" placeholder="每行一条，形如 Key: Value">X-Source: gateway</textarea></div>
+                  <div class="fld full"><label>自定义请求头</label><textarea id="fwHookHeader" rows="2" placeholder="每行一条，形如 Key: Value">X-Source: gateway</textarea>
+                    <div class="d-hint">每行一条「名称: 值」；认证方式（Token / Basic）会写入 Authorization 头并覆盖自定义头，选择认证方式时请勿在此重复填写 Authorization。</div>
+                  </div>
                 </div>
                 <div class="fp-frow fw-pair-row">
                   <div class="fld"><label>连接加密</label><select id="fwHookTls">
