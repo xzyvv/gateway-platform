@@ -7,7 +7,6 @@ use crate::config::VirtualPoint;
 use crate::engine::metrics::Metrics;
 use crate::engine::model::Quality;
 use crate::north::NorthFeed;
-use crate::pipeline::edge::PipelineNode;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
@@ -36,15 +35,17 @@ fn enqueue_failure_counts_lost_points_not_attempts() {
 #[test]
 fn every_enqueue_path_is_checked() {
     let src = include_str!("mod.rs");
-    // 字面量必须拆分：include_str! 会把本测试的源码也读进去，
-    // 完整字串出现在断言里会让自己命中自己。
-    let swallowed = ".enqueue(std::mem::take(&mut accum)).await".to_owned() + ".ok()";
-    assert!(!src.contains(&swallowed), "入队结果不得再用 .ok() 吞掉");
-    let checked = "self.enqueue_checked(std::mem::take(&mut accum))".to_owned() + ".await;";
-    assert_eq!(
-        src.matches(&checked).count(),
-        4,
-        "退出/定时/攒批/最终四条 flush 路径都必须记录失败"
+    assert!(
+        !src.contains("enqueue_classified(points).await.ok()"),
+        "入队结果不得用 .ok() 吞掉"
+    );
+    assert!(
+        src.contains("record_enqueue_failure"),
+        "入队失败必须记录丢失点数指标"
+    );
+    assert!(
+        src.contains("async fn flush_accum(&self)"),
+        "micro-batch 统一走 flush_accum"
     );
 }
 
@@ -52,18 +53,23 @@ fn every_enqueue_path_is_checked() {
 /// 成功入队不得递增；只有 `enqueue` 返回 Err 才计一次。
 #[tokio::test]
 async fn successful_enqueue_does_not_increment_persist_failed() {
-    let (pipeline, _queue, _rx) = spawn_pipeline(vec![]);
+    let (pipeline, queue, _rx) = spawn_pipeline(vec![]);
     let metrics = Arc::clone(&pipeline.metrics);
 
     pipeline
-        .enqueue_checked(vec![DataPoint::good("p1", "dev", 1.0, 1.0, "u16")])
+        .submit(CollectedBatch::new(vec![(
+            point("p1", 0.0),
+            DataPoint::good("p1", "dev", 1.0, 1.0, "u16"),
+        )]))
         .await;
+    let _ = wait_queue_at_least(&queue, 1).await;
 
     assert_eq!(
         metrics.queue_persist.persist_failed.load(Ordering::Relaxed),
         0,
         "成功入队不得递增 persist_failed"
     );
+    pipeline.shutdown();
 }
 
 // ===== ROI-27：数据管道不变量 I-52 / I-35 =====
@@ -72,7 +78,11 @@ fn point(id: &str, deadband: f64) -> PointConfig {
     PointConfig {
         id: id.to_string(),
         interval: 1,
-        deadband,
+        report_policy: if deadband > 0.0 {
+            Some(crate::config::ReportPolicy::immediate(deadband, 0))
+        } else {
+            None
+        },
         ..PointConfig::default()
     }
 }
@@ -152,6 +162,18 @@ async fn wait_queue_at_least(queue: &Arc<DataQueue>, expected: usize) -> usize {
     queue.len().await
 }
 
+/// 等待队列**总行数**（含仅本地历史行）达到期望值。
+async fn wait_queue_total_at_least(queue: &Arc<DataQueue>, expected: usize) -> usize {
+    for _ in 0..400 {
+        let len = queue.total_len().await;
+        if len >= expected {
+            return len;
+        }
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    queue.total_len().await
+}
+
 /// 紧循环等待队列长度达到 `expected`：只让出执行权、不睡眠。
 /// 用于测量「入队是否早于 10ms 兜底 tick」——睡眠会把 tick 一并等进来。
 async fn spin_queue_len(queue: &Arc<DataQueue>, expected: usize) -> usize {
@@ -165,12 +187,11 @@ async fn spin_queue_len(queue: &Arc<DataQueue>, expected: usize) -> usize {
     queue.len().await
 }
 
-/// I-52：处理顺序必须是「边缘过滤 → 虚拟点」。
+/// I-52（新语义）：策略只影响上行，虚拟点始终基于原始样本求值。
 ///
-/// 用死区 0.5 构造顺序敏感场景：
-/// - 正确顺序：原始差 0.2 被死区过滤 → 只上送 1 个物理点；
-/// - 反过来先派生再过滤：虚拟点也会被重复求值/上送。
-/// 虚拟点 `{p1} + 1` 必须看到通过死区后的 10（得到 11），证明虚拟点晚于边缘阶段。
+/// 死区 0.5：p1 第一份 10.0 上行，第二份 10.2 被死区抑制（仅本地历史）；
+/// 虚拟点 `{p1} + 1` 基于原始最新值 10.2 求值为 11.2 并周期上行。
+/// 本地历史队列同时保留两份原始样本 + 一份派生值。
 #[tokio::test]
 async fn stage_order_is_edge_then_virtual() {
     let (pipeline, queue, mut north_rx) = spawn_pipeline(vec![virtual_point("p2", "{p1} + 1")]);
@@ -191,33 +212,28 @@ async fn stage_order_is_edge_then_virtual() {
         .await
         .expect("管道必须在超时前产出批次")
         .expect("北向通道不应关闭");
+    let seen: Vec<DataPoint> = batch.iter().cloned().collect();
     assert_eq!(
-        batch.len(),
+        seen.len(),
         2,
-        "应为 1 个物理点 + 1 个虚拟点，实际 {batch:?}"
+        "应为 1 个上行物理点 + 1 个虚拟点，实际 {seen:?}"
     );
-
-    let p1 = batch.iter().find(|d| d.point_id == "p1").expect("缺 p1");
+    let p1 = seen.iter().find(|d| d.point_id == "p1").expect("缺 p1");
     assert!(
         (p1.value - 10.0).abs() < 1e-9,
-        "p1 必须为通过死区的原始值 10，实际 {}",
+        "p1 上行值必须是首样本 10，实际 {}",
         p1.value
     );
-    let p2 = batch.iter().find(|d| d.point_id == "p2").expect("缺 p2");
+    let p2 = seen.iter().find(|d| d.point_id == "p2").expect("缺 p2");
     assert!(
-        (p2.value - 11.0).abs() < 1e-9,
-        "虚拟点必须基于通过边缘阶段的值求值（11），实际 {}",
+        (p2.value - 11.2).abs() < 1e-9,
+        "虚拟点必须基于原始最新值求值（11.2），实际 {}",
         p2.value
     );
 
-    // 队列最终也应收到这两条（micro-batch 有 10ms 窗口，等一下）
-    for _ in 0..100 {
-        if queue.len().await >= 2 {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(5)).await;
-    }
-    assert!(queue.len().await >= 2, "物理点与虚拟点都必须入队");
+    // 本地历史：两份原始样本 + 派生值均入队（micro-batch 有 10ms 窗口）
+    let total = wait_queue_total_at_least(&queue, 3).await;
+    assert!(total >= 3, "本地历史必须保留全部原始样本 + 派生值");
 }
 
 /// I-35：采集失败点（Bad + last_good 值）必须原样进入上报/入队路径，
@@ -251,41 +267,10 @@ async fn failed_points_reach_queue() {
     );
 }
 
-/// 丢弃所有派生点（`raw_type == "virtual"`）的边缘节点。
-struct DropVirtualNode;
-
-impl PipelineNode for DropVirtualNode {
-    fn name(&self) -> &'static str {
-        "drop_virtual"
-    }
-
-    fn process(&self, _point: &PointConfig, dp: DataPoint) -> Option<DataPoint> {
-        if dp.raw_type == "virtual" {
-            None
-        } else {
-            Some(dp)
-        }
-    }
-}
-
-/// I-32：虚拟派生点不经过边缘阶段（死区/变化/自定义节点），
-/// 且在派生时带上自洽的时间戳与清零的陈旧计数。
-///
-/// 用一个「丢弃所有 virtual 点」的节点接管边缘阶段：若派生点真的走了边缘，
-/// 它会被丢掉；实际必须仍能上报，证明它是在边缘之后追加的。
+/// I-32：虚拟派生点不经过上报策略，按周期上行且时间戳自洽、陈旧计数清零。
 #[tokio::test]
 async fn derived_point_bypasses_edge_stage() {
-    let queue = Arc::new(DataQueue::new_memory().expect("memory queue"));
-    let (north_tx, mut north_rx) = NorthFeed::channel(16);
-    let pipeline = ProcessingPipeline::spawn(PipelineSpawnInputs {
-        edge: Arc::new(EdgeProcessor::with_nodes(vec![Box::new(DropVirtualNode)])),
-        virtual_points: VirtualPointEngine::new(vec![virtual_point("vp1", "{p1} + 1")]),
-        queue: queue.clone(),
-        realtime_bus: None,
-        north_tx: Some(north_tx),
-        buffer: 16,
-        metrics: Arc::new(Metrics::default()),
-    });
+    let (pipeline, _queue, mut north_rx) = spawn_pipeline(vec![virtual_point("vp1", "{p1} + 1")]);
 
     pipeline
         .submit(CollectedBatch::new(vec![(
@@ -302,7 +287,7 @@ async fn derived_point_bypasses_edge_stage() {
     let vp = batch
         .iter()
         .find(|d| d.point_id == "vp1")
-        .expect("派生点必须绕过边缘阶段直接上报");
+        .expect("派生点必须直接上报");
     assert_eq!(vp.value, 11.0);
     assert_eq!(vp.quality, Quality::Good);
     assert_eq!(vp.raw_type, "virtual");
@@ -312,6 +297,7 @@ async fn derived_point_bypasses_edge_stage() {
     );
     assert!(vp.timestamp > 0);
     assert_eq!(vp.stale_count, 0, "派生点不得携带陈旧计数");
+    pipeline.shutdown();
 }
 
 // ===== G-T2b：micro-batch 与广播/北向投递不变量（I-43 / I-44 / I-45 管道侧） =====
@@ -418,6 +404,38 @@ async fn pipeline_publishes_bus_before_feed() {
     assert_eq!(from_bus.len(), 1);
     assert_eq!(from_bus[0].point_id, "p1");
     assert_eq!(from_feed.len(), 1);
+    pipeline.shutdown();
+}
+
+/// 策略抑制的样本：仅本地历史（history_only），不进入北向 feed；广播仍保留原始样本。
+#[tokio::test]
+async fn suppressed_sample_stays_in_history_and_bus_but_not_north_feed() {
+    let (pipeline, queue, mut bus_rx, mut north_rx) =
+        spawn_pipeline_with_bus(EdgeProcessor::new(), Vec::new());
+    let p = PointConfig {
+        id: "p1".into(),
+        interval: 1,
+        report_policy: Some(crate::config::ReportPolicy::immediate(0.5, 0)),
+        ..PointConfig::default()
+    };
+    pipeline
+        .submit(CollectedBatch::new(vec![
+            (p.clone(), DataPoint::good("p1", "dev", 10.0, 10.0, "f32")),
+            (p, DataPoint::good("p1", "dev", 10.2, 10.2, "f32")),
+        ]))
+        .await;
+    let feed = tokio::time::timeout(Duration::from_secs(2), north_rx.recv())
+        .await
+        .expect("北向应收到首样本")
+        .expect("北向通道不应关闭");
+    assert_eq!(feed.len(), 1, "死区内第二份样本不得上行");
+    let bus = tokio::time::timeout(Duration::from_secs(2), bus_rx.recv())
+        .await
+        .expect("广播应收到原始批次")
+        .expect("总线不应关闭");
+    assert_eq!(bus.len(), 2, "广播/实时必须保留全部原始样本");
+    let total = wait_queue_total_at_least(&queue, 2).await;
+    assert!(total >= 2, "本地历史必须保留全部原始样本");
     pipeline.shutdown();
 }
 

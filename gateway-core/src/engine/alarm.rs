@@ -40,6 +40,12 @@ pub enum AlarmType {
 /// 报警事件（MQTT 上报载荷）
 #[derive(Debug, Clone, Serialize)]
 pub struct AlarmEvent {
+    /// 报文类型标记（新增附加字段，旧消费端可忽略）
+    #[serde(rename = "msgType")]
+    pub msg_type: &'static str,
+    /// 事件唯一 ID（新增附加字段，便于下游去重/幂等）
+    #[serde(rename = "eventId")]
+    pub event_id: String,
     /// 点位 ID
     pub point_id: String,
     /// 报警类型
@@ -52,6 +58,14 @@ pub struct AlarmEvent {
     pub event: String,
     /// 时间戳（UTC 毫秒）
     pub timestamp: i64,
+}
+
+/// 生成报警事件唯一 ID（点位+事件+时间戳+进程内序号，保证同毫秒多次事件不重复）。
+fn next_event_id(point_id: &str, event: &str, timestamp: i64) -> String {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    static SEQ: AtomicU64 = AtomicU64::new(0);
+    let seq = SEQ.fetch_add(1, Ordering::Relaxed);
+    format!("{point_id}-{event}-{timestamp}-{seq}")
 }
 
 /// 报警引擎与磁盘告警共享的可热更新状态：点位阈值、发布端口与 topic 前缀。
@@ -347,6 +361,8 @@ impl AlarmEngine {
             threshold
         );
         let event = AlarmEvent {
+            msg_type: "alarm",
+            event_id: next_event_id(&p.point_id, "trigger", p.timestamp),
             point_id: p.point_id.clone(),
             alarm_type,
             value: p.value,
@@ -364,6 +380,8 @@ impl AlarmEngine {
     /// 发送恢复通知到 MQTT
     fn send_recover(&self, p: &DataPoint, alarm_type: AlarmType) {
         let event = AlarmEvent {
+            msg_type: "alarm",
+            event_id: next_event_id(&p.point_id, "recover", p.timestamp),
             point_id: p.point_id.clone(),
             alarm_type, // Bug 42: 使用实际报警类型，而非硬编码 High
             value: p.value,

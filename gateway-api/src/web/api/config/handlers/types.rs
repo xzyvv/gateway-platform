@@ -5,8 +5,7 @@
 
 use serde::Deserialize;
 
-use gateway_core::config::AggregationConfig;
-use gateway_core::engine::model::AggFn;
+use gateway_core::config::ReportPolicy;
 
 /// 创建设备请求
 #[derive(Deserialize)]
@@ -47,32 +46,6 @@ where
     Option::<T>::deserialize(de).map(Some)
 }
 
-/// 聚合参数入参：兼容前端两种写法。
-///
-/// - 简写 `"avg"`：只给聚合函数，窗口取默认 60 秒（前端「聚合」下拉的最常用形态）；
-/// - 完整 `{ "window": 60, "function": "avg" }`：显式指定窗口。
-#[derive(Deserialize, Clone)]
-#[serde(untagged)]
-pub(crate) enum AggregationPayload {
-    /// 简写：聚合函数名
-    Short(AggFn),
-    /// 完整聚合配置
-    Full(AggregationConfig),
-}
-
-impl AggregationPayload {
-    /// 归一成落盘的聚合配置（简写形态补默认窗口 60s）。
-    pub(crate) fn into_config(self) -> AggregationConfig {
-        match self {
-            Self::Short(function) => AggregationConfig {
-                window: 60,
-                function,
-            },
-            Self::Full(cfg) => cfg,
-        }
-    }
-}
-
 /// 创建 / 修改测点请求
 ///
 /// BUG-B 修复：原结构体只声明了基础寻址字段，`alarm_high / alarm_low / aggregation /
@@ -108,17 +81,13 @@ pub(crate) struct PointPayload {
     pub(crate) ct_ratio: Option<f64>,
     /// 电压互感器变比
     pub(crate) pt_ratio: Option<f64>,
-    /// 死区阈值
-    pub(crate) deadband: Option<f64>,
-    /// 变化才上传
-    pub(crate) on_change: Option<bool>,
     pub(crate) unit: Option<String>,
     /// 报警高限
     pub(crate) alarm_high: Option<f64>,
     /// 报警低限
     pub(crate) alarm_low: Option<f64>,
-    /// 聚合配置（字符串简写或完整对象）
-    pub(crate) aggregation: Option<AggregationPayload>,
+    /// 数据点上报策略；None = 继承全局 `reporting.default_policy`
+    pub(crate) report_policy: Option<ReportPolicy>,
     /// Modbus 北向寄存器地址
     pub(crate) modbus_register: Option<u16>,
     /// S11: 写入白名单标记（缺省 false，可由测点编辑界面 / API 显式开启）

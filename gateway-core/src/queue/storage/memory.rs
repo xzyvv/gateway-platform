@@ -13,13 +13,13 @@ use crate::engine::model::DataPoint;
 
 use super::QueueStorage;
 
-use crate::queue::core::QueuedItem;
+use crate::queue::core::{ClassifiedPoint, QueuedItem, UplinkClass};
 
-/// 内存中的队列项（带 in_flight / 仅本地历史标记）
+/// 内存中的队列项（带 in_flight / 上行分类标记）
 struct MemoryItem {
     item: QueuedItem,
     in_flight: bool,
-    history_only: bool,
+    uplink_class: UplinkClass,
 }
 
 /// 纯内存队列存储后端
@@ -36,7 +36,7 @@ impl MemoryStorage {
         }
     }
 
-    fn push_points(&self, points: &[DataPoint], history_only: bool) -> usize {
+    fn push_points(&self, points: &[DataPoint], uplink_class: UplinkClass) -> usize {
         if points.is_empty() {
             return 0;
         }
@@ -48,7 +48,7 @@ impl MemoryStorage {
             items.push_back(MemoryItem {
                 item: qi,
                 in_flight: false,
-                history_only,
+                uplink_class,
             });
         }
         points.len()
@@ -63,11 +63,58 @@ impl Default for MemoryStorage {
 
 impl QueueStorage for MemoryStorage {
     fn enqueue_batch(&self, points: &[DataPoint]) -> GatewayResult<usize> {
-        Ok(self.push_points(points, false))
+        Ok(self.push_points(points, UplinkClass::Periodic))
     }
 
     fn enqueue_history_batch(&self, points: &[DataPoint]) -> GatewayResult<usize> {
-        Ok(self.push_points(points, true))
+        Ok(self.push_points(points, UplinkClass::HistoryOnly))
+    }
+
+    fn enqueue_urgent_batch(&self, points: &[DataPoint]) -> GatewayResult<usize> {
+        Ok(self.push_points(points, UplinkClass::Urgent))
+    }
+
+    fn enqueue_classified_batch(&self, points: &[ClassifiedPoint]) -> GatewayResult<usize> {
+        if points.is_empty() {
+            return Ok(0);
+        }
+        let mut items = self.items.lock();
+        for cp in points {
+            let id = self.next_id.fetch_add(1, Ordering::Relaxed);
+            let mut qi = QueuedItem::from_datapoint(&cp.point);
+            qi.id = id;
+            items.push_back(MemoryItem {
+                item: qi,
+                in_flight: false,
+                uplink_class: cp.uplink_class,
+            });
+        }
+        Ok(points.len())
+    }
+
+    fn promote_history_batch(
+        &self,
+        points: &[DataPoint],
+        class: UplinkClass,
+    ) -> GatewayResult<usize> {
+        if points.is_empty() {
+            return Ok(0);
+        }
+        let mut items = self.items.lock();
+        let mut promoted = 0usize;
+        for dp in points {
+            for mi in items.iter_mut() {
+                if mi.uplink_class.is_history_only()
+                    && mi.item.point_id == dp.point_id
+                    && mi.item.timestamp == dp.timestamp
+                {
+                    mi.uplink_class = class;
+                    promoted += 1;
+                    break;
+                }
+            }
+        }
+        Ok(promoted)
     }
 
     fn dequeue_batch(&self, limit: usize) -> GatewayResult<Vec<QueuedItem>> {
@@ -77,7 +124,22 @@ impl QueueStorage for MemoryStorage {
             if result.len() >= limit {
                 break;
             }
-            if !mi.in_flight && !mi.history_only {
+            if !mi.in_flight && !mi.uplink_class.is_history_only() {
+                mi.in_flight = true;
+                result.push(mi.item.clone());
+            }
+        }
+        Ok(result)
+    }
+
+    fn dequeue_urgent_batch(&self, limit: usize) -> GatewayResult<Vec<QueuedItem>> {
+        let mut items = self.items.lock();
+        let mut result = Vec::new();
+        for mi in items.iter_mut() {
+            if result.len() >= limit {
+                break;
+            }
+            if !mi.in_flight && mi.uplink_class.is_urgent() {
                 mi.in_flight = true;
                 result.push(mi.item.clone());
             }
@@ -119,7 +181,7 @@ impl QueueStorage for MemoryStorage {
         self.items
             .lock()
             .iter()
-            .filter(|mi| !mi.history_only)
+            .filter(|mi| !mi.uplink_class.is_history_only())
             .count()
     }
 

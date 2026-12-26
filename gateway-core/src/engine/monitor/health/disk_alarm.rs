@@ -158,6 +158,12 @@ pub fn disk_level_from_free_pct(free_pct: f64) -> DiskLevel {
 /// 描述的是"网关自身的数据落盘水位"。
 #[derive(Debug, Clone, Serialize)]
 pub struct DiskAlarmEvent {
+    /// 报文类型标记（新增附加字段，旧消费端可忽略）
+    #[serde(rename = "msgType")]
+    pub msg_type: &'static str,
+    /// 事件唯一 ID（新增附加字段）
+    #[serde(rename = "eventId")]
+    pub event_id: String,
     /// `trigger` = 水位恶化进入更严档；`recover` = 回落到更宽松档。
     pub event: String,
     /// 变化后的档位：`ok` / `warn` / `critical` / `blocking`。
@@ -186,14 +192,18 @@ pub fn disk_alarm_event(
         return None;
     }
     let worsened = level > prev;
+    let event = if worsened { "trigger" } else { "recover" };
+    let timestamp = chrono::Utc::now().timestamp_millis();
     Some(DiskAlarmEvent {
-        event: if worsened { "trigger" } else { "recover" }.to_string(),
+        msg_type: "alarm",
+        event_id: format!("disk-{event}-{}-{timestamp}", level.as_str()),
+        event: event.to_string(),
         level: level.as_str().to_string(),
         prev_level: prev.as_str().to_string(),
         free_pct,
         threshold_pct: level.threshold_pct(),
         message: describe(level, free_pct, worsened),
-        timestamp: chrono::Utc::now().timestamp_millis(),
+        timestamp,
     })
 }
 

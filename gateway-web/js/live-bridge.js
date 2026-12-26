@@ -250,11 +250,19 @@
       interval: String(Number(p.interval) >= 1 ? Number(p.interval) : 1),
       timeout: (p.timeout_ms === null || p.timeout_ms === undefined) ? '' : String(p.timeout_ms),
       offset: String(p.offset === null || p.offset === undefined ? 0 : p.offset),
-      deadband: String(p.deadband === null || p.deadband === undefined ? 0 : p.deadband),
+      ...(function(){
+        const rp = (p.report_policy && typeof p.report_policy === 'object') ? p.report_policy : null;
+        return {
+          reportStrategy: rp ? String(rp.strategy || '') : '',
+          reportWindow: rp && rp.window_secs != null ? String(rp.window_secs) : '',
+          reportFunc: rp && rp.function ? String(rp.function) : 'last',
+          deadband: String(rp && rp.deadband != null ? rp.deadband : 0),
+          heartbeat: String(rp && rp.heartbeat_secs != null ? rp.heartbeat_secs : 0)
+        };
+      })(),
       ct: (p.ct_ratio === null || p.ct_ratio === undefined) ? '' : String(p.ct_ratio),
       pt: (p.pt_ratio === null || p.pt_ratio === undefined) ? '' : String(p.pt_ratio),
       formula: asText(p.formula || ''),
-      onChange: p.on_change === true,
       alarmHi: (p.alarm_high === null || p.alarm_high === undefined) ? '' : String(p.alarm_high),
       alarmLo: (p.alarm_low === null || p.alarm_low === undefined) ? '' : String(p.alarm_low),
       writeMin: (p.write_min === null || p.write_min === undefined) ? '' : String(p.write_min),
@@ -475,7 +483,16 @@
             unit: asText(pt.unit),
             desc: descRaw || (pt.formula ? ('公式: ' + pt.formula) : ''),
             offset: String(pt.offset === undefined || pt.offset === null ? 0 : pt.offset),
-            deadband: String(pt.deadband === undefined || pt.deadband === null ? 0 : pt.deadband),
+            ...(function(){
+              const rp = (pt.report_policy && typeof pt.report_policy === 'object') ? pt.report_policy : null;
+              return {
+                reportStrategy: rp ? String(rp.strategy || '') : '',
+                reportWindow: rp && rp.window_secs != null ? String(rp.window_secs) : '',
+                reportFunc: rp && rp.function ? String(rp.function) : 'last',
+                deadband: String(rp && rp.deadband != null ? rp.deadband : 0),
+                heartbeat: String(rp && rp.heartbeat_secs != null ? rp.heartbeat_secs : 0)
+              };
+            })(),
             ct: (pt.ct_ratio === null || pt.ct_ratio === undefined) ? '' : String(pt.ct_ratio),
             pt: (pt.pt_ratio === null || pt.pt_ratio === undefined) ? '' : String(pt.pt_ratio),
             formula: asText(pt.formula || '')
@@ -739,9 +756,10 @@
     if(typeof fwTargets !== 'undefined' && Array.isArray(cfg.north_targets)){
       fwTargets.length = 0;
       const mqttCfg = (cfg.mqtt && typeof cfg.mqtt === 'object') ? cfg.mqtt : null;
-      /* 第一条启用的 MQTT 目标实际生效：批量上送周期 / 上报模式以后端映射后的
-         mqtt.publish_interval / mqtt.report_mode 为准回显，避免旧目标 send 里的
-         历史值（或默认 5s）与运行时脱节，甚至保存时反向覆盖运行配置 */
+      /* 第一条启用的 MQTT 目标实际生效：批量上送周期以后端映射后的
+         mqtt.publish_interval 为准回显，避免旧目标 send 里的历史值（或默认 5s）
+         与运行时脱节，甚至保存时反向覆盖运行配置。
+         上报策略已下沉到点位级 report_policy，不再有全局 reportMode。 */
       const activeMqttIdx = cfg.north_targets.findIndex(t => t && t.on === true && t.proto === 'MQTT');
       cfg.north_targets.forEach((t, idx) => {
         if(!t) return;
@@ -750,7 +768,8 @@
         if(idx === activeMqttIdx && mqttCfg){
           const interval = Number(mqttCfg.publish_interval);
           if(Number.isFinite(interval) && interval >= 1) send.ptCycle = String(interval);
-          if(typeof mqttCfg.report_mode === 'string') send.reportMode = mqttCfg.report_mode === 'snapshot' ? 'snapshot' : 'stream';
+          delete send.reportMode;
+          delete send.ptChange; delete send.ptTrig; delete send.ptDead; delete send.ptFallback;
         }
         fwTargets.push({
           name: asText(t.name), proto: t.proto === 'Webhook' ? 'Webhook' : 'MQTT',
@@ -771,6 +790,17 @@
       const custom = cfg.north_presets.map(p => normFwPreset(Object.assign({}, p, { builtin: false }), { keepRedactedSecrets: true })).filter(Boolean);
       fwPresets = builtins.concat(custom);
       if(typeof window.fwSyncPresetLiveBaseline === 'function') window.fwSyncPresetLiveBaseline();
+    }
+    /* 全局默认上报策略：回填列表徽标与「继承全局默认」提示 */
+    if(cfg.reporting && cfg.reporting.default_policy && typeof cfg.reporting.default_policy === 'object'){
+      const dp = cfg.reporting.default_policy;
+      globalReportDefaultPolicy = {
+        strategy: String(dp.strategy || 'full_detail'),
+        deadband: Number(dp.deadband || 0),
+        heartbeat_secs: Number(dp.heartbeat_secs || 0)
+      };
+    }else{
+      globalReportDefaultPolicy = {strategy:'full_detail', deadband:0, heartbeat_secs:0};
     }
     applySystem(cfg);
     return true;
@@ -1242,8 +1272,29 @@
         pt.timeout_ms = optNum(p.timeout, rp ? rp.timeout_ms : null);
         if(rp && rp.timeout_ms === undefined && pt.timeout_ms === null) delete pt.timeout_ms;
         pt.offset = numOr(p.offset, rp ? rp.offset : 0);
-        pt.deadband = numOr(p.deadband, rp ? rp.deadband : 0);
-        pt.on_change = p.onChange === undefined ? !!(rp && rp.on_change) : p.onChange === true;
+        /* 上报策略：前端 reportStrategy 为空串 = 继承全局默认（report_policy: null） */
+        if(p.reportStrategy !== undefined){
+          const rs = String(p.reportStrategy || '').trim();
+          if(!rs){
+            pt.report_policy = null;
+          }else{
+            const prevRp = (rp && rp.report_policy && typeof rp.report_policy === 'object') ? rp.report_policy : {};
+            const policy = {
+              strategy: rs,
+              deadband: numOr(p.deadband, prevRp.deadband === undefined ? 0 : prevRp.deadband),
+              heartbeat_secs: Math.max(0, Math.round(numOr(p.heartbeat, prevRp.heartbeat_secs === undefined ? 0 : prevRp.heartbeat_secs)))
+            };
+            if(rs === 'window_aggregate'){
+              policy.window_secs = Math.max(1, Math.round(numOr(p.reportWindow, prevRp.window_secs === undefined ? 60 : prevRp.window_secs)));
+              policy.function = asText(p.reportFunc || prevRp.function || 'last') || 'last';
+            }
+            pt.report_policy = policy;
+          }
+        }else if(rp && rp.report_policy !== undefined){
+          pt.report_policy = rp.report_policy;
+        }else{
+          pt.report_policy = null;
+        }
         pt.ct_ratio = p.ct === undefined ? (rp ? rp.ct_ratio : null) : optNum(p.ct, null);
         pt.pt_ratio = p.pt === undefined ? (rp ? rp.pt_ratio : null) : optNum(p.pt, null);
         pt.formula = p.formula === undefined ? (rp ? rp.formula : null) : (asText(p.formula).trim() || null);
@@ -1292,7 +1343,6 @@
           if(!rp){
             pt.slave_id = null;
             pt.register_count = null;
-            pt.aggregation = null;
             pt.modbus_register = null;
           }
         }else{
@@ -1321,14 +1371,12 @@
           pt.slave_id = (Number.isInteger(sn) && sn >= 1 && sn <= 247) ? sn : 1;
           pt.address = modbusDisplayAddr(pt.function_code, pt.address_num);
           pt.register_count = p.type === 'Float' ? 2 : 1;
-          pt.aggregation = null;
           pt.modbus_register = null;
         }else if(!rp && !nativeP){
           const devAddr = (dev && dev.address) || (meta.addr !== '—' ? asText(meta.addr) : '');
           pt.address = devAddr || '1';
           pt.slave_id = null;
           pt.register_count = p.type === 'Float' ? 2 : 1;
-          pt.aggregation = null;
           pt.modbus_register = null;
         }
         outPoints.push(pt);
@@ -1411,12 +1459,10 @@
       formula: (pt.formula === undefined ? null : pt.formula),
       ct_ratio: (pt.ct_ratio === undefined ? null : pt.ct_ratio),
       pt_ratio: (pt.pt_ratio === undefined ? null : pt.pt_ratio),
-      deadband: (pt.deadband === undefined ? null : pt.deadband),
-      on_change: (pt.on_change === undefined ? null : pt.on_change),
+      report_policy: (pt.report_policy === undefined ? null : pt.report_policy),
       unit: (pt.unit === undefined ? null : pt.unit),
       alarm_high: (pt.alarm_high === undefined ? null : pt.alarm_high),
       alarm_low: (pt.alarm_low === undefined ? null : pt.alarm_low),
-      aggregation: (pt.aggregation === undefined ? null : pt.aggregation),
       modbus_register: (pt.modbus_register === undefined ? null : pt.modbus_register),
       writable: (pt.writable === undefined ? null : pt.writable),
       write_only: pt.write_only === true,
@@ -1487,12 +1533,31 @@
       return isFinite(n) ? n : (rawVal === undefined ? fallback : rawVal);
     };
     out.offset = numField(p.offset, rawPt && rawPt.offset, 0);
-    /* 模板 deadband 是 Option：后端原值为 null 且前端仍为默认 0 时保持 null，避免误判变更 */
-    if(p.deadband !== undefined && rawPt && rawPt.deadband === null && Number(p.deadband) === 0){
-      out.deadband = null;
+    /* 模板上报策略：前端 reportStrategy 为空串 = 继承全局默认（report_policy: null） */
+    if(p.reportStrategy !== undefined){
+      const rs = String(p.reportStrategy || '').trim();
+      if(!rs){
+        out.report_policy = null;
+      }else{
+        const prevRp = (rawPt && rawPt.report_policy && typeof rawPt.report_policy === 'object') ? rawPt.report_policy : {};
+        const policy = {
+          strategy: rs,
+          deadband: numField(p.deadband, prevRp.deadband, 0),
+          heartbeat_secs: Math.max(0, Math.round(numField(p.heartbeat, prevRp.heartbeat_secs, 0)))
+        };
+        if(rs === 'window_aggregate'){
+          policy.window_secs = Math.max(1, Math.round(numField(p.reportWindow, prevRp.window_secs, 60)));
+          policy.function = asText(p.reportFunc || prevRp.function || 'last') || 'last';
+        }
+        out.report_policy = policy;
+      }
+    }else if(rawPt && rawPt.report_policy !== undefined){
+      out.report_policy = rawPt.report_policy;
     }else{
-      out.deadband = numField(p.deadband, rawPt && rawPt.deadband, 0);
+      out.report_policy = null;
     }
+    delete out.deadband;
+    delete out.aggregation;
     if(p.ct !== undefined){
       const t = String(p.ct == null ? '' : p.ct).trim();
       const n = Number(t);

@@ -41,26 +41,7 @@ fn expand_config_points_raw_with_override(
     if let Some(devices) = config.devices.as_deref() {
         apply_device_ratio_defaults(&mut all, devices);
     }
-    // 存量模板的 snapshot 聚合窗口兜底：模板文件不经过 GatewayConfig 的 sanitize
-    // （loader 只覆盖手工 points / devices），展开后按同一策略抬到上报周期并留痕。
-    // 只作用于模板展开点位（skip manual_count），手工点位仍由 validate_all 校验。
-    if config.mqtt.enabled && config.mqtt.is_snapshot() {
-        let north = config.mqtt.publish_interval;
-        for p in all.iter_mut().skip(manual_count) {
-            if let Some(agg) = p.aggregation.as_mut() {
-                if agg.window != 0 && agg.window < north {
-                    tracing::warn!(
-                        "point '{}' 聚合窗口 {}s < 上报周期 {}s（snapshot 模式会把同周期多个聚合窗口折叠成 1 条），已按上报周期 {}s 加载；请手工修正聚合窗口",
-                        p.id,
-                        agg.window,
-                        north,
-                        north
-                    );
-                    agg.window = north;
-                }
-            }
-        }
-    }
+    let _ = manual_count;
     Ok(all)
 }
 

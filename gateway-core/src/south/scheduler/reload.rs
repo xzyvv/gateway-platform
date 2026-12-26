@@ -175,7 +175,7 @@ impl Scheduler {
         // （reload 只重建点位分组、不会重建它）。此处显式排除内部键。
         let to_stop: Vec<String> = old_keys
             .difference(&new_keys)
-            .filter(|k| k.as_str() != "_aggregation_flush")
+            .filter(|k| k.as_str() != "_policy_tick" && k.as_str() != "_aggregation_flush")
             .cloned()
             .collect();
 

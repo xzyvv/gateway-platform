@@ -13,18 +13,15 @@ use crate::engine::ports::AlarmPublisher;
 impl AlarmPublisher for MqttClient {
     /// 发布一条已序列化的报警载荷。
     ///
-    /// 语义沿用 [`MqttClient::publish_raw`]：QoS=AtLeastOnce、不保留、
-    /// 失败不重试（报警允许偶尔丢失），断路器打开或已有发布在飞时直接丢弃。
+    /// 写入持久化 `alarm_outbox` 并唤醒发布循环按 QoS1/PubAck 投递；失败/超时
+    /// 保留在 outbox 下轮重试，重启后自动回放。DB 不可用时退化为 best-effort 直发。
     fn publish_alarm<'a>(
         &'a self,
         topic: &'a str,
         payload: Vec<u8>,
     ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(async move {
-            let ok = self.publish_raw(topic, payload).await;
-            if !ok {
-                tracing::debug!("alarm publish skipped or failed: topic={}", topic);
-            }
+            self.enqueue_alarm_persisted(topic, payload).await;
         })
     }
 }

@@ -26,6 +26,7 @@ pub(super) async fn dequeue_with_backpressure(
     limit: usize,
     cutoff: i64,
     snapshot: bool,
+    urgent_only: bool,
     metrics: &Arc<Mutex<Arc<Metrics>>>,
 ) -> GatewayResult<Vec<QueuedItem>> {
     let cur_in_flight = storage.in_flight_count();
@@ -90,7 +91,9 @@ pub(super) async fn dequeue_with_backpressure(
     // #104 (fix): 现在 DB Err / JoinError 一律打 error + 递增 persist_failed +
     // 上抛 Err；空批只代表「存储层成功返回 0 行」或「反压拒绝」。
     match tokio::task::spawn_blocking(move || {
-        if snapshot {
+        if urgent_only {
+            storage_clone.dequeue_urgent_batch(limit)
+        } else if snapshot {
             storage_clone.dequeue_snapshot_batch(limit, cutoff)
         } else {
             storage_clone.dequeue_batch(limit)

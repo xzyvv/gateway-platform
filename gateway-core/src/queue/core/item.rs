@@ -3,9 +3,69 @@
 //! QueuedItem 是 SQLite 队列中一条记录的内存映射，包含 Q13 扩展的
 //! device_id / quality_reason / source_ts / stale_count 字段。
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::engine::model::DataPoint;
+
+/// 数据行的上行分类（本地历史永远保留全部原始样本）。
+///
+/// - `HistoryOnly`：仅本地历史，不参与北向上行/补传；
+/// - `Periodic`：周期上行（周期到点由 MQTT 发布循环统一出队）；
+/// - `Urgent`：紧急上行（变化立即上报；入队即唤醒发布循环，只排空紧急行）。
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UplinkClass {
+    HistoryOnly,
+    #[default]
+    Periodic,
+    Urgent,
+}
+
+impl UplinkClass {
+    /// 落库字符串值（与 SQLite `uplink_class` 列一致）。
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::HistoryOnly => "history_only",
+            Self::Periodic => "periodic",
+            Self::Urgent => "urgent",
+        }
+    }
+
+    /// 从落库字符串还原（未知值按周期处理）。
+    pub fn from_db(s: &str) -> Self {
+        match s {
+            "history_only" => Self::HistoryOnly,
+            "urgent" => Self::Urgent,
+            _ => Self::Periodic,
+        }
+    }
+
+    /// 是否仅本地历史（不入北向）。
+    pub fn is_history_only(self) -> bool {
+        self == Self::HistoryOnly
+    }
+
+    /// 是否紧急上行。
+    pub fn is_urgent(self) -> bool {
+        self == Self::Urgent
+    }
+}
+
+/// 带上行分类的数据点（入队/降级缓冲/存储的统一载体）。
+#[derive(Debug, Clone)]
+pub struct ClassifiedPoint {
+    pub point: DataPoint,
+    pub uplink_class: UplinkClass,
+}
+
+impl ClassifiedPoint {
+    pub fn new(point: DataPoint, uplink_class: UplinkClass) -> Self {
+        Self {
+            point,
+            uplink_class,
+        }
+    }
+}
 
 /// 队列中的一条记录
 #[derive(Debug, Clone, Serialize)]

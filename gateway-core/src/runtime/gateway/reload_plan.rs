@@ -97,4 +97,6 @@ pub struct ReloadPlan {
     pub(super) virtual_points: Option<Vec<VirtualPoint>>,
     /// 北向 JSON 报文元数据快照（MQTT 点位/设备/可选字段变化时刷新）
     pub(super) payload_meta: Option<PayloadMeta>,
+    /// 上报策略引擎配置热更新：全局默认策略 + 上报周期（mqtt.publish_interval）
+    pub(super) policy_config: Option<(crate::config::ReportPolicy, u64)>,
 }

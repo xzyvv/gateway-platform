@@ -225,6 +225,16 @@ impl Scheduler {
     }
 
     /// 当前生效的点位快照（热重载回滚时按原配置重建采集组）。
+    /// 热更新上报策略引擎配置（全局默认策略 + 上报周期）。
+    pub fn configure_policy(
+        &self,
+        default_policy: crate::config::ReportPolicy,
+        publish_interval_secs: u64,
+    ) {
+        self.pipeline
+            .configure_policy(default_policy, publish_interval_secs);
+    }
+
     pub fn points(&self) -> Vec<PointConfig> {
         self.points.lock().clone()
     }

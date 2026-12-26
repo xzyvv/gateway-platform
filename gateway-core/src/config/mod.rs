@@ -10,6 +10,7 @@ mod alarm;
 mod backoff;
 mod bus;
 mod expanded;
+mod legacy_reporting;
 mod loader;
 mod logging;
 mod migrate;
@@ -19,6 +20,7 @@ mod ntp;
 mod payload_format;
 pub(crate) mod point;
 mod reload_scope;
+mod report_policy;
 mod schema;
 mod self_heal;
 mod shard;
@@ -59,11 +61,13 @@ pub use ntp::NtpConfig;
 pub use payload_format::PayloadOptFields;
 pub use point::{
     allowed_function_codes, apply_device_ratio_defaults, modbus_display_address,
-    parse_modbus_display_address, AggregationConfig, DeviceConfig, PointConfig, PointTrashEntry,
-    MAX_AGGREGATION_WINDOW_SECS,
+    parse_modbus_display_address, DeviceConfig, PointConfig, PointTrashEntry,
 };
 pub use queue::{QueueConfig, DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, MIN_RETENTION_DAYS};
 pub use reload_scope::{reload_scope, ReloadScope};
+pub use report_policy::{
+    ReportPolicy, ReportStrategy, ReportingConfig, MAX_AGGREGATION_WINDOW_SECS,
+};
 pub use self_heal::SelfHealConfig;
 pub use shard::expand_includes;
 pub use telemetry::TelemetryConfig;
@@ -192,7 +196,7 @@ fn redact_debug_value(value: &mut serde_json::Value) {
 ///
 /// 每次结构性变更（新增必填字段、语义变更）时递增，
 /// 旧配置通过 `migrate()` 逐步升级到当前版本。
-pub const CURRENT_SCHEMA_VERSION: u32 = 1;
+pub const CURRENT_SCHEMA_VERSION: u32 = 2;
 
 /// 顶层配置（§3.1）
 #[derive(Debug, Clone, Serialize, Deserialize, Validate, schemars::JsonSchema, ts_rs::TS)]
@@ -271,6 +275,10 @@ pub struct GatewayConfig {
     /// 北向场景预设（自定义项持久化，`/api/north/presets`）
     #[serde(default)]
     pub north_presets: Vec<NorthPresetConfig>,
+
+    /// 数据点上报全局默认配置（点位未显式配置 `report_policy` 时继承）
+    #[serde(default)]
+    pub reporting: ReportingConfig,
 }
 
 impl GatewayConfig {
@@ -300,6 +308,7 @@ impl Default for GatewayConfig {
             alarm_rules: Vec::new(),
             north_targets: Vec::new(),
             north_presets: Vec::new(),
+            reporting: ReportingConfig::default(),
         }
     }
 }

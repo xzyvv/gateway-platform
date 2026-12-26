@@ -97,8 +97,8 @@ impl GatewayConfig {
             collect_validation_errors(&ve, "", &mut errors);
         }
         // V-1 / V-5：validator 0.18 未给 `Option<T>` 实现 `Validate`，
-        // `#[validate(nested)]` 无法用于 `Option<Vec<DeviceConfig>>` / `Option<AggregationConfig>`，
-        // 必须手动展开，否则 DeviceConfig.protocol 与聚合窗口校验永不生效。
+        // `#[validate(nested)]` 无法用于 `Option<Vec<DeviceConfig>>`，
+        // 必须手动展开，否则 DeviceConfig.protocol 校验永不生效。
         if let Some(devices) = &self.devices {
             for (i, d) in devices.iter().enumerate() {
                 if let Err(ve) = d.validate() {
@@ -158,15 +158,15 @@ impl GatewayConfig {
                 }
             }
         }
+        // 上报策略语义校验：全局默认策略 + 每个点位显式策略。
+        errors.extend(
+            self.reporting
+                .default_policy
+                .semantic_errors("reporting.default_policy"),
+        );
         for (i, p) in self.points.iter().enumerate() {
-            if let Some(agg) = &p.aggregation {
-                if let Err(ve) = agg.validate() {
-                    collect_validation_errors(
-                        &ve,
-                        &format!("points[{i}].aggregation"),
-                        &mut errors,
-                    );
-                }
+            if let Some(policy) = &p.report_policy {
+                errors.extend(policy.semantic_errors(&format!("points[{i}].report_policy")));
             }
         }
         // P0-3：`BusConfig.opcua` 为 `Option<OpcUaClientConfig>`，validator 0.18 不为
@@ -186,9 +186,6 @@ impl GatewayConfig {
             errors.push(e.to_string());
         }
         if let Err(msgs) = self.validate_cycle_conflict() {
-            errors.extend(msgs);
-        }
-        if let Err(msgs) = self.validate_snapshot_aggregation() {
             errors.extend(msgs);
         }
         if let Err(msgs) = self.validate_extended() {
@@ -697,8 +694,8 @@ impl GatewayConfig {
 
     /// 校验南向采集周期 < 北向上报周期。
     ///
-    /// 两种上报模式统一要求严格小于：`interval == publish_interval` 时
-    /// `stream` 本来也是每周期约一条，`snapshot` 不额外受益，故不放宽。
+    /// 上报周期（`mqtt.publish_interval`）是周期上报/周期合并的统一节拍，
+    /// 采集周期必须严格小于它，否则周期内可能没有新样本可上报。
     pub fn validate_cycle_conflict(&self) -> Result<(), Vec<String>> {
         if !self.mqtt.enabled {
             return Ok(());
@@ -729,40 +726,6 @@ impl GatewayConfig {
                             dev.name, dev.id, interval, north
                         ));
                     }
-                }
-            }
-        }
-        if conflicts.is_empty() {
-            Ok(())
-        } else {
-            Err(conflicts)
-        }
-    }
-
-    /// `snapshot` 上报模式会把同一周期内的多个聚合窗口折叠成一条，
-    /// 因此聚合窗口不得小于上报周期，否则中间窗口的结果会被静默丢弃。
-    ///
-    /// `stream` 模式逐条上行，无需该约束。
-    pub fn validate_snapshot_aggregation(&self) -> Result<(), Vec<String>> {
-        if !self.mqtt.enabled || !self.mqtt.is_snapshot() {
-            return Ok(());
-        }
-        let north = self.mqtt.publish_interval;
-        let mut conflicts: Vec<String> = Vec::new();
-        for p in &self.points {
-            // 停用点位不参与采集，聚合窗口不会生效。
-            if !p.enabled {
-                continue;
-            }
-            if let Some(agg) = &p.aggregation {
-                if agg.window < north {
-                    conflicts.push(format!(
-                        "point {} (id={}) 聚合窗口 {}s < 北向周期 {}s：snapshot 模式会把同周期内多个聚合窗口折叠成 1 条，应把窗口调到 >= 北向周期，或改用 stream 模式",
-                        p.name.as_ref().unwrap_or(&p.id),
-                        p.id,
-                        agg.window,
-                        north
-                    ));
                 }
             }
         }
@@ -938,14 +901,9 @@ pub fn validate_expanded_points(
                 }
             }
         }
-        if let Some(agg) = &p.aggregation {
-            if agg.window == 0 || agg.window > crate::config::MAX_AGGREGATION_WINDOW_SECS {
-                errs.push(format!(
-                    "point '{}' aggregation.window {} 超出范围 [1, {}]（来自设备模板）",
-                    p.id,
-                    agg.window,
-                    crate::config::MAX_AGGREGATION_WINDOW_SECS
-                ));
+        if let Some(policy) = &p.report_policy {
+            for msg in policy.semantic_errors(&format!("point '{}' report_policy", p.id)) {
+                errs.push(format!("{msg}（来自设备模板）"));
             }
         }
     }
@@ -961,19 +919,6 @@ pub fn validate_expanded_points(
                     p.interval,
                     north
                 ));
-            }
-            if mqtt.is_snapshot() {
-                if let Some(agg) = &p.aggregation {
-                    if agg.window < north {
-                        errs.push(format!(
-                            "point {} (id={}) 聚合窗口 {}s < 北向周期 {}s：snapshot 模式会把同周期内多个聚合窗口折叠成 1 条（来自设备模板）",
-                            p.name.as_ref().unwrap_or(&p.id),
-                            p.id,
-                            agg.window,
-                            north
-                        ));
-                    }
-                }
             }
         }
     }

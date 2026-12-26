@@ -66,13 +66,11 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
             // 客户端 ID 作为上送报文 gwId；可选字段开关控制 JSON 报文裁剪
             cfg.mqtt.gateway_id = opt_str(t, "MQTT", "clientId").trim().to_string();
             cfg.mqtt.opt_fields = opt_fields(t, "MQTT");
-            // 页面「批量上送周期 (s)」/「上报模式」落到运行配置；缺省或非法值保持原值
+            // 页面「批量上送周期 (s)」落到运行配置；缺省或非法值保持原值
             // （校验路径已拦截非法值，这里仅作绕过校验时的防御）。
+            // 上报策略已下沉到数据点级 ReportPolicy（不再有全局 reportMode）。
             if let Some(secs) = send_u64(t, "ptCycle").filter(|v| MQTT_PT_CYCLE_RANGE.contains(v)) {
                 cfg.mqtt.publish_interval = secs;
-            }
-            if let Some(mode) = send_report_mode(t) {
-                cfg.mqtt.report_mode = mode;
             }
         }
         None => {

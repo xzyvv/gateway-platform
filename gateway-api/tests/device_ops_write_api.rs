@@ -160,12 +160,10 @@ async fn create_point_under_device_validates_owner_and_unique_id() {
         "formula": null,
         "ct_ratio": null,
         "pt_ratio": null,
-        "deadband": null,
-        "on_change": null,
+        "report_policy": null,
         "unit": "V",
         "alarm_high": null,
         "alarm_low": null,
-        "aggregation": null,
         "modbus_register": null,
         "writable": false
     });

@@ -293,8 +293,50 @@ function nativePointCols(addrTh){
     {th:'单位',k:'unit',w:64,ed:1},{th:'数据类型',k:'type',w:106},
     {th:addrTh,k:'addr',w:160,ed:1},
     {th:'有效倍率',k:'scale',w:78},{th:'读写权限',k:'perm',w:96,perm:1},
-    {th:'描述',k:'desc',w:160,ed:1}
+    {th:'上报策略',k:'reportPolicy',w:126},{th:'描述',k:'desc',w:160,ed:1}
   ];
+}
+/* 数据点上报策略（与后端 ReportPolicy 对齐；空串 = 继承全局默认） */
+const REPORT_STRATEGIES = [
+  {v:'', label:'继承全局默认'},
+  {v:'full_detail', label:'周期·全量明细'},
+  {v:'latest_snapshot', label:'周期·最新快照'},
+  {v:'window_aggregate', label:'周期·窗口聚合'},
+  {v:'immediate', label:'变化·立即上报'},
+  {v:'coalesced', label:'变化·周期合并'}
+];
+const REPORT_FUNCS = [
+  {v:'last', label:'最后值 last'},
+  {v:'avg', label:'平均值 avg'},
+  {v:'max', label:'最大值 max'},
+  {v:'min', label:'最小值 min'},
+  {v:'sum', label:'求和 sum'}
+];
+/* 全局默认策略由 live 配置回填（GET /api/config 的 reporting.default_policy）；离线原型默认 full_detail */
+let globalReportDefaultPolicy = {strategy:'full_detail', deadband:0, heartbeat_secs:0};
+function reportStrategyText(strategy){
+  const hit = REPORT_STRATEGIES.find(x => x.v === strategy);
+  return hit ? hit.label : '周期·全量明细';
+}
+/* 点位上报策略展示文案（列表徽标 / 抽屉提示共用） */
+function reportPolicyLabel(p){
+  const s = p && p.reportStrategy ? String(p.reportStrategy) : '';
+  if(!s){
+    const def = globalReportDefaultPolicy || {strategy:'full_detail'};
+    return '继承·' + reportStrategyText(def.strategy).replace(/^周期·|^变化·/, '');
+  }
+  let label = reportStrategyText(s);
+  if(s === 'window_aggregate') label += ' ' + (p.reportWindow || '60') + 's/' + (p.reportFunc || 'last');
+  if(Number(p.heartbeat) > 0) label += ' · 心跳' + p.heartbeat + 's';
+  return label;
+}
+function reportPolicyTitle(p){
+  const s = p && p.reportStrategy ? String(p.reportStrategy) : '';
+  if(!s){
+    const def = globalReportDefaultPolicy || {strategy:'full_detail', deadband:0, heartbeat_secs:0};
+    return '继承全局默认：' + reportStrategyText(def.strategy) + '（死区 ' + (def.deadband || 0) + '，心跳 ' + (def.heartbeat_secs || 0) + 's）';
+  }
+  return reportStrategyText(s) + '（死区 ' + (p.deadband || 0) + '，心跳 ' + (p.heartbeat || 0) + 's）';
 }
 /* 各协议测点列：th=表头，key=数据字段，w=宽度 */
 const PROTO_COLS = {
@@ -304,20 +346,21 @@ const PROTO_COLS = {
     {th:'寄存器类型',k:'reg',w:132},{th:'寄存器地址',k:'addr',w:92,ed:1},
     {th:'字节序',k:'byte',w:78},{th:'字序',k:'word',w:78},
     {th:'有效倍率',k:'scale',w:78},{th:'读写权限',k:'perm',w:96,perm:1},
+    {th:'上报策略',k:'reportPolicy',w:126},
     {th:'描述',k:'desc',w:160,ed:1}
   ],
   cjt188: [
     {th:'名称',k:'name',w:160,ed:1},{th:'是否启用',k:'en',w:88,en:1},{th:'数值',k:'val',w:100,val:1},{th:'质量戳',k:'q',w:88,q:1},
     {th:'单位',k:'unit',w:64,ed:1},{th:'数据标识 (DI)',k:'di',w:130,ed:1},
     {th:'数据类型',k:'type',w:98},{th:'有效倍率',k:'scale',w:78},
-    {th:'读写权限',k:'perm',w:96,perm:1},{th:'描述',k:'desc',w:160,ed:1}
+    {th:'读写权限',k:'perm',w:96,perm:1},{th:'上报策略',k:'reportPolicy',w:126},{th:'描述',k:'desc',w:160,ed:1}
   ],
   dlt645: [
     {th:'名称',k:'name',w:160,ed:1},{th:'是否启用',k:'en',w:88,en:1},{th:'数值',k:'val',w:100,val:1},{th:'质量戳',k:'q',w:88,q:1},
     {th:'单位',k:'unit',w:64,ed:1},{th:'数据标识 (DI)',k:'di',w:130,ed:1},
     {th:'数据类型',k:'type',w:98},
     {th:'有效倍率',k:'scale',w:78},{th:'读写权限',k:'perm',w:96,perm:1},
-    {th:'描述',k:'desc',w:160,ed:1}
+    {th:'上报策略',k:'reportPolicy',w:126},{th:'描述',k:'desc',w:160,ed:1}
   ],
   /* 6 种原生协议（IEC101/104、BACnet、S7、MC、OPC UA）：地址为协议原生字符串，类型为协议原生 data_type */
   iec101: nativePointCols('信息对象地址 (IOA)'),
@@ -334,11 +377,14 @@ const POINT_CSV_EXTRA_COLS = [
   {th:'采集周期(s)', k:'interval'},
   {th:'超时(ms)', k:'timeout'},
   {th:'偏移', k:'offset'},
+  {th:'上报策略', k:'reportStrategy'},
+  {th:'聚合窗口(s)', k:'reportWindow'},
+  {th:'聚合函数', k:'reportFunc'},
   {th:'死区', k:'deadband'},
+  {th:'心跳(s)', k:'heartbeat'},
   {th:'CT', k:'ct'},
   {th:'PT', k:'pt'},
   {th:'公式', k:'formula'},
-  {th:'报警启用', k:'onChange'},
   {th:'报警上限', k:'alarmHi'},
   {th:'报警下限', k:'alarmLo'},
   {th:'写入下限', k:'writeMin'},
@@ -351,7 +397,7 @@ let curProto = 'modbus';
 /* 点表密度：auto 按点位区可用宽度自动切换，compact 保留质量戳的核心列，standard 全部，full 全部并加宽描述。
    只影响表格显示列集，不改数据模型 / 抽屉字段 / 导入导出列 —— 那三处始终用可配置列全集。 */
 const POINT_DENSITY = {
-  compact:  ['name','en','val','q','addr','di','desc'],
+  compact:  ['name','en','val','q','addr','di','reportPolicy','desc'],
   standard: null,   /* null = 协议默认全部列 */
   full:     null
 };

@@ -116,6 +116,15 @@ impl QueueStorage for FaultInjectingStorage {
         }
         self.inner.enqueue_history_batch(points)
     }
+    fn enqueue_urgent_batch(&self, points: &[DataPoint]) -> GatewayResult<usize> {
+        self.enqueue_calls.fetch_add(1, Ordering::SeqCst);
+        if self.fail_enqueue.load(Ordering::SeqCst) {
+            return Err(GatewayError::Queue(
+                "sqlite_error(code=13): database or disk is full".into(),
+            ));
+        }
+        self.inner.enqueue_urgent_batch(points)
+    }
     fn dequeue_batch(&self, limit: usize) -> GatewayResult<Vec<QueuedItem>> {
         if self.fail_dequeue.load(Ordering::SeqCst) {
             return Err(GatewayError::Queue("test: dequeue DB failure".into()));
@@ -201,7 +210,7 @@ async fn dequeue_db_error_is_reported_not_masked_as_empty_batch() {
     let storage: Arc<dyn QueueStorage> = raw;
     let metrics = Arc::new(parking_lot::Mutex::new(Arc::new(Metrics::new())));
 
-    let result = dequeue_with_backpressure(&storage, 10, i64::MAX, false, &metrics).await;
+    let result = dequeue_with_backpressure(&storage, 10, i64::MAX, false, false, &metrics).await;
     let err = match result {
         Err(e) => e,
         Ok(_) => panic!("DB 错误必须上抛，不能再伪装成空批"),
@@ -224,7 +233,7 @@ async fn dequeue_empty_queue_still_returns_ok_empty_batch() {
     let storage: Arc<dyn QueueStorage> = Arc::new(FaultInjectingStorage::new());
     let metrics = Arc::new(parking_lot::Mutex::new(Arc::new(Metrics::new())));
 
-    let items = dequeue_with_backpressure(&storage, 10, i64::MAX, false, &metrics)
+    let items = dequeue_with_backpressure(&storage, 10, i64::MAX, false, false, &metrics)
         .await
         .unwrap_or_else(|e| panic!("空队列不该报错: {}", e));
     assert!(items.is_empty());
@@ -356,7 +365,7 @@ async fn disk_full_fallback_flush_repeated_failures_do_not_drop_buffer() {
     raw.fail_enqueue.store(true, Ordering::SeqCst);
     let storage: Arc<dyn QueueStorage> = raw.clone();
     let fallback = Arc::new(parking_lot::Mutex::new(
-        crate::queue::helpers::wrap_points(make_points(3), false)
+        crate::queue::helpers::wrap_points(make_points(3), crate::queue::UplinkClass::Periodic)
             .into_iter()
             .collect::<crate::queue::FallbackBuffer>(),
     ));
@@ -434,7 +443,10 @@ fn fallback_join_error_reclaims_whole_batch_and_honors_retry_limit() {
     let metrics = Arc::new(parking_lot::Mutex::new(Arc::new(Metrics::new())));
 
     // 模拟 JoinError：闭包侧 clone 被 drop，只剩调用方 Arc 副本。
-    let shared = Arc::new(crate::queue::helpers::wrap_points(make_points(3), false));
+    let shared = Arc::new(crate::queue::helpers::wrap_points(
+        make_points(3),
+        crate::queue::UplinkClass::Periodic,
+    ));
     let task_side = shared.clone();
     drop(task_side);
     let pts = (*shared).clone();
@@ -452,7 +464,7 @@ fn fallback_join_error_reclaims_whole_batch_and_honors_retry_limit() {
         .persist_dropped
         .load(Ordering::Relaxed);
     let (retained, dropped) = reclaim_fallback_points(
-        &crate::queue::helpers::wrap_points(make_points(2), false),
+        &crate::queue::helpers::wrap_points(make_points(2), crate::queue::UplinkClass::Periodic),
         &fallback,
         &retry_count,
         &metrics,

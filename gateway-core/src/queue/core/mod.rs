@@ -12,7 +12,7 @@ mod key;
 pub(crate) mod limit;
 mod task;
 
-pub use item::QueuedItem;
+pub use item::{ClassifiedPoint, QueuedItem, UplinkClass};
 
 pub(crate) use key::ensure_key;
 // db_init 在 `encryption` 下要拼「keyfile 路径」到拒绝启动的错误提示里。

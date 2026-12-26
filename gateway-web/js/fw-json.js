@@ -210,7 +210,7 @@ function fwAlarmPayload(){
   const data = {
     gwId: gwId, devId: devId,
     ...(meta.name ? {devName: meta.name} : {}),
-    msgType: 'alarm', seq: 10287, event: 'raise',
+    msgType: 'alarm', eventId: 'evt-' + (r.id || 1) + '-raise', seq: 10287, event: 'raise',
     ruleId: r.id, ruleName: r.name, level: r.level,
     pid: pid, pointName: pointName,
     value: value, unit: unit,
@@ -238,7 +238,7 @@ function renderFwFmt(){
   $$('.fwFmtAlarmNote').forEach(el => { el.style.display = alarmTab ? '' : 'none'; });
   const tabHint = $('#fwFmtTabHint');
   if(tabHint) tabHint.textContent = alarmTab
-    ? '按当前报警规则拼出的报警事件示例，仅说明字段口径 · raise / clear 成对出现，持续触发只发一次 raise'
+    ? '按当前报警规则拼出的报警事件示例，仅说明字段口径 · 点位报警（alarm_high/alarm_low）走 <mqtt.topic>/alarm 独立事件通道、系统磁盘告警走 <mqtt.topic>/system/alarm；报警规则仅本地 Web/API 生效，不上 MQTT · raise / clear 成对出现，持续触发只发一次 raise'
     : '示例按当前设备与测点生成，仅说明字段口径 · 设备 ID / 测点 ID 取南向配置里的配置，每个测点一条记录，测点值与采集状态合并（1 成功 / 2 存疑 / 0 失败）';
   /* Webhook 发的是同一份 JSON 报文，只是外面包了一层 HTTP 请求：预览把请求行 / 头 / 体一起摊开 */
   const hook = fwProtoNow === 'Webhook';
@@ -338,18 +338,11 @@ function fwHookJudgeText(){
     + (body ? ' 且响应体满足 ' + body : '')
     + '；判定失败' + (retry ? '按「发送超时 / 重试次数 / 重试间隔」重试' : '不重试，直接记为失败');
 }
-/* 数据报文的上送节奏说明：变化触发方式（周期聚合 / 变化立即上报）+ 无变化保底。
-   只在数据页签调用，报警事件出现即发、不走这个节奏，说明里不掺报警口径 */
+/* 数据报文的上送节奏说明：目标级只决定批量上送周期；具体策略（周期全量/快照/窗口聚合/变化立即/周期合并、死区、心跳）在点位级配置。
+   只在数据页签调用，报警事件走独立事件通道、不走这个节奏，说明里不掺报警口径 */
 function fwPtFallbackNote(){
-  if(fwVal('#fwPtChange') !== '是') return '';
-  const immediate = fwVal('#fwPtTrig') === '变化立即上报';
   const cycle = fwVal('#fwPtCycle') || '5';
-  let note = immediate
-    ? '；变化触发：变化立即上报，测点变化（超死区）即刻发一条，不受批量周期限频'
-    : '；变化触发：周期聚合，每 ' + cycle + ' s 到点把周期内变化合成一条（频率上限 1 / 周期）';
-  const fb = fwVal('#fwPtFallback');
-  if(fb) note += '；无变化保底：数值持续不变时每 ' + fb + ' s 也补发一次当前值（latest=true）';
-  return note;
+  return '；批量上送周期 ' + cycle + ' s（mqtt.publish_interval）：按点位上报策略（周期全量明细 / 最新快照 / 窗口聚合 / 变化立即 / 变化周期合并、死区、心跳）决定每个测点何时上行';
 }
 /* Webhook 目标地址：方法 + 完整 URL，用于「请求」行摘要；alarm=true 时优先用报警专用路径 */
 function fwHookUrl(alarm){

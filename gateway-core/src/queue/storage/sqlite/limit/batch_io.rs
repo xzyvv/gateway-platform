@@ -7,7 +7,7 @@ use std::sync::OnceLock;
 use rusqlite::{params, Connection};
 
 use crate::engine::model::DataPoint;
-use crate::queue::core::QueuedItem;
+use crate::queue::core::{QueuedItem, UplinkClass};
 
 use super::super::sqlite_storage::SqliteStorage;
 
@@ -16,12 +16,13 @@ use super::AckOutcome;
 pub(super) const INSERT_CHUNK_SIZE: usize = 50;
 
 /// `data_queue` 批量 INSERT 每行的列数。
-/// 末尾三列为 `delivered`（history_only 时同步置 1，确保历史行不计入待投递深度）、
-/// `history_only`（仅本地历史，不参与补传）与 `value_text`（枚举文本标签，可空 → NULL）。
-pub(super) const INSERT_COLS_PER_ROW: usize = 13;
+/// 末尾四列为 `delivered`（history_only 时同步置 1，确保历史行不计入待投递深度）、
+/// `history_only`（仅本地历史，不参与补传）、`uplink_class`（history_only/periodic/urgent）
+/// 与 `value_text`（枚举文本标签，可空 → NULL）。
+pub(super) const INSERT_COLS_PER_ROW: usize = 14;
 
-/// 单行占位符（13 列，与 INSERT_COLS_PER_ROW 对应）。
-const ROW_PLACEHOLDERS: &str = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
+/// 单行占位符（14 列，与 INSERT_COLS_PER_ROW 对应）。
+const ROW_PLACEHOLDERS: &str = "(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)";
 
 /// 是否为「库级 / IO 级」致命错误：这类错误与具体数据行无关，不能当坏点跳过。
 ///
@@ -65,7 +66,7 @@ pub(super) fn insert_sql_for_rows(rows: usize) -> &'static str {
         // 投递路径各写一次）在存储层被静默跳过，不当作错误——避免触发逐行回退
         // 的 warn 风暴。冲突目标必须与唯一索引完全一致，否则 SQLite 直接报错
         // （索引缺失会在启动初始化阶段暴露，不会运行期才发现）。
-        const PREFIX: &str = "INSERT INTO data_queue (point_id, device_id, value, raw_value, raw_type, quality, quality_reason, timestamp, source_ts, stale_count, delivered, history_only, value_text) VALUES ";
+        const PREFIX: &str = "INSERT INTO data_queue (point_id, device_id, value, raw_value, raw_type, quality, quality_reason, timestamp, source_ts, stale_count, delivered, history_only, uplink_class, value_text) VALUES ";
         let mut cache: Vec<Box<str>> = Vec::with_capacity(INSERT_CHUNK_SIZE + 1);
         // 下标 0 表示 0 行，不会被使用
         cache.push(Box::from(""));
@@ -95,8 +96,10 @@ impl SqliteStorage {
     pub(in crate::queue::storage::sqlite) fn enqueue_batch(
         conn: &mut Connection,
         points: &[DataPoint],
-        history_only: bool,
+        uplink_class: UplinkClass,
     ) -> rusqlite::Result<usize> {
+        let history_only = uplink_class.is_history_only();
+        let class_text = uplink_class.as_str();
         // r30c-QL6 (优化)：空 batch 早返，跳过 BEGIN TRANSACTION。
         // 原实现会无意义开一个空事务再 commit，浪费 2 次 fsync（synchronous=FULL），
         // 高频空入队（采集短暂中断后第一帧到达前的周期 tick）下累计开销可见。
@@ -146,6 +149,8 @@ impl SqliteStorage {
                 param_values.push(&history_only);
                 // 仅本地历史标记（true = 无北向消费者时采集，后续启用 MQTT 也不补传）
                 param_values.push(&history_only);
+                // 上行分类（history_only / periodic / urgent）
+                param_values.push(&class_text);
                 // 批次 C：枚举文本标签（None → NULL，表示该点无枚举标签）
                 param_values.push(&p.value_text);
             }
@@ -168,8 +173,8 @@ impl SqliteStorage {
                     // P2-1：冲突子句必须与批量语句保持一致，否则逐行回退路径会把
                     // 重复行当成错误计入 failed。
                     let mut stmt = tx.prepare_cached(
-                        "INSERT INTO data_queue (point_id, device_id, value, raw_value, raw_type, quality, quality_reason, timestamp, source_ts, stale_count, delivered, history_only, value_text)
-                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13)
+                        "INSERT INTO data_queue (point_id, device_id, value, raw_value, raw_type, quality, quality_reason, timestamp, source_ts, stale_count, delivered, history_only, uplink_class, value_text)
+                         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
                          ON CONFLICT(point_id, timestamp) DO NOTHING",
                     )?;
                     for (i, p) in chunk.iter().enumerate() {
@@ -217,23 +222,35 @@ impl SqliteStorage {
     }
 
     /// 批量出队（标记 in_flight），按 id 升序返回（SQL 实现）
-    pub(in crate::queue::storage::sqlite) fn dequeue_batch(
+    ///
+    /// `urgent_only = false`：周期发布 tick 调用，排空全部待投递上行行
+    /// （`uplink_class IN ('periodic','urgent')`）；
+    /// `urgent_only = true`：变化立即上报唤醒调用，只排空紧急行，不触碰周期行。
+    pub(in crate::queue::storage::sqlite) fn dequeue_batch_filtered(
         conn: &mut Connection,
         limit: usize,
+        urgent_only: bool,
     ) -> rusqlite::Result<Vec<QueuedItem>> {
         let tx = conn.transaction()?;
+        let sql = if urgent_only {
+            "SELECT id, point_id, device_id, value, raw_value, raw_type, quality, quality_reason, timestamp, source_ts, stale_count, value_text
+             FROM data_queue INDEXED BY idx_queue_urgent
+             WHERE in_flight = 0 AND delivered = 0 AND uplink_class = 'urgent'
+             ORDER BY id ASC LIMIT ?1"
+        } else {
+            // P0-3 配套修复：必须同时排除 `delivered = 1`。ack 现在的实现是
+            // `UPDATE delivered = 1, in_flight = 0`（而非旧版 DELETE），因此已送达
+            // 行仍然满足 `in_flight = 0`，只按 in_flight 过滤会把它们反复选回来重发
+            // → 重复上报/重复计费，直到 retention 才删。delivered=1 的行只等回收。
+            "SELECT id, point_id, device_id, value, raw_value, raw_type, quality, quality_reason, timestamp, source_ts, stale_count, value_text
+             FROM data_queue INDEXED BY idx_queue_pending
+             WHERE in_flight = 0 AND delivered = 0 AND history_only = 0
+               AND uplink_class IN ('periodic', 'urgent')
+             ORDER BY id ASC LIMIT ?1"
+        };
 
         let (items, ids): (Vec<QueuedItem>, Vec<i64>) = {
-            let mut stmt = tx.prepare_cached(
-                // P0-3 配套修复：必须同时排除 `delivered = 1`。ack 现在的实现是
-                // `UPDATE delivered = 1, in_flight = 0`（而非旧版 DELETE），因此已送达
-                // 行仍然满足 `in_flight = 0`，只按 in_flight 过滤会把它们反复选回来重发
-                // → 重复上报/重复计费，直到 retention 才删。delivered=1 的行只等回收。
-                "SELECT id, point_id, device_id, value, raw_value, raw_type, quality, quality_reason, timestamp, source_ts, stale_count, value_text
-                 FROM data_queue INDEXED BY idx_queue_pending
-                 WHERE in_flight = 0 AND delivered = 0 AND history_only = 0
-                 ORDER BY id ASC LIMIT ?1",
-            )?;
+            let mut stmt = tx.prepare_cached(sql)?;
             let rows = stmt.query_map(params![limit as i64], |row| {
                 Ok((
                     row.get::<_, i64>(0)?,
@@ -279,6 +296,22 @@ impl SqliteStorage {
 
         tx.commit()?;
         Ok(items)
+    }
+
+    /// 批量出队（周期 + 紧急）。
+    pub(in crate::queue::storage::sqlite) fn dequeue_batch(
+        conn: &mut Connection,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<QueuedItem>> {
+        Self::dequeue_batch_filtered(conn, limit, false)
+    }
+
+    /// 仅出队紧急上行行。
+    pub(in crate::queue::storage::sqlite) fn dequeue_urgent_batch(
+        conn: &mut Connection,
+        limit: usize,
+    ) -> rusqlite::Result<Vec<QueuedItem>> {
+        Self::dequeue_batch_filtered(conn, limit, true)
     }
 
     /// 快照出队：每个 `(device_id, point_id)` 只返回**最新一行**（`MAX(id)`），

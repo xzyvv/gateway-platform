@@ -73,6 +73,10 @@ pub fn reload_scope(old: &GatewayConfig, new: &GatewayConfig) -> ReloadScope {
     if old.mqtt != new.mqtt {
         scope.applied.push("mqtt");
     }
+    // 上报全局默认策略：由上报策略引擎在线热更新（与 mqtt.publish_interval 一并生效）
+    if old.reporting != new.reporting {
+        scope.applied.push("reporting");
+    }
     if old.ntp != new.ntp {
         scope.applied.push("ntp");
     }
@@ -237,6 +241,7 @@ mod tests {
             ("alarm_rules", "applied"),
             ("north_targets", "applied"),
             ("north_presets", "silent"),
+            ("reporting", "applied"),
         ];
 
         let json = serde_json::to_value(base()).expect("配置应可序列化");

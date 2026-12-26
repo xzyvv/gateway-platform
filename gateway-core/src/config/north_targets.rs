@@ -190,20 +190,6 @@ fn send_u64(t: &NorthTargetConfig, key: &str) -> Option<u64> {
     }
 }
 
-/// 读取 `send.reportMode` 并映射为 [`crate::config::mqtt::ReportMode`]。
-fn send_report_mode(t: &NorthTargetConfig) -> Option<crate::config::mqtt::ReportMode> {
-    match t
-        .send
-        .get("reportMode")
-        .and_then(Value::as_str)
-        .map(str::trim)
-    {
-        Some("stream") => Some(crate::config::mqtt::ReportMode::Stream),
-        Some("snapshot") => Some(crate::config::mqtt::ReportMode::Snapshot),
-        _ => None,
-    }
-}
-
 /// 北向目标 host 基本格式校验：禁止空白/控制字符/URL 分隔符与非法裸 IPv6；
 /// 带方括号的 IPv6 字面量（如 `[::1]`）允许。
 fn validate_target_host(host: &str) -> Result<(), String> {

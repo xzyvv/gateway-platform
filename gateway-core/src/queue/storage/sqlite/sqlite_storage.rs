@@ -24,7 +24,7 @@ use super::retention::run_retention_cleanup;
 use super::wal::{backup_db_online, check_wal_size, run_wal_checkpoint, wal_path_for};
 
 use crate::queue::core::limit::{update_in_flight_metric, update_queue_depth_metric};
-use crate::queue::core::{ensure_key, QueuedItem};
+use crate::queue::core::{ensure_key, QueuedItem, UplinkClass};
 use crate::queue::storage::{HistoryQueryResult, QueueStorage, SnapshotCollapse};
 
 mod maintenance;
@@ -264,9 +264,15 @@ impl SqliteStorage {
 }
 
 impl SqliteStorage {
-    /// 入队实现（带投递模式）：`history_only = true` 的行只作本地历史，
-    /// 永远不会被 `dequeue_batch` / `dequeue_snapshot_batch` 选中。
-    fn enqueue_batch_mode(&self, points: &[DataPoint], history_only: bool) -> GatewayResult<usize> {
+    /// 入队实现（带上行分类）：`HistoryOnly` 的行只作本地历史，
+    /// 永远不会被 `dequeue_batch` / `dequeue_urgent_batch` 选中；
+    /// `Periodic` / `Urgent` 行进入待投递深度，分别由周期/紧急出队消费。
+    fn enqueue_batch_mode(
+        &self,
+        points: &[DataPoint],
+        uplink_class: UplinkClass,
+    ) -> GatewayResult<usize> {
+        let history_only = uplink_class.is_history_only();
         if points.is_empty() {
             return Ok(0);
         }
@@ -281,7 +287,7 @@ impl SqliteStorage {
         let conn = &mut *guard;
         self.cleanup_stale_in_flight_locked(conn, cutoff);
         // C4: 按实际插入行数累加 depth，避免坏点/重复点被跳过后计数虚高
-        let inserted = Self::enqueue_batch(conn, points, history_only)?;
+        let inserted = Self::enqueue_batch(conn, points, uplink_class)?;
         if inserted > 0 {
             // depth 只统计待投递行（delivered=0 且非 history_only）；仅本地历史行
             // 插入时直接以 delivered=1 落库，不进入待投递深度、不会误触发背压。
@@ -355,16 +361,72 @@ impl SqliteStorage {
 
 impl QueueStorage for SqliteStorage {
     fn enqueue_batch(&self, points: &[DataPoint]) -> GatewayResult<usize> {
-        self.enqueue_batch_mode(points, false)
+        self.enqueue_batch_mode(points, UplinkClass::Periodic)
     }
 
     fn enqueue_history_batch(&self, points: &[DataPoint]) -> GatewayResult<usize> {
-        self.enqueue_batch_mode(points, true)
+        self.enqueue_batch_mode(points, UplinkClass::HistoryOnly)
+    }
+
+    fn enqueue_urgent_batch(&self, points: &[DataPoint]) -> GatewayResult<usize> {
+        self.enqueue_batch_mode(points, UplinkClass::Urgent)
+    }
+
+    fn promote_history_batch(
+        &self,
+        points: &[DataPoint],
+        class: UplinkClass,
+    ) -> GatewayResult<usize> {
+        if points.is_empty() || class.is_history_only() {
+            return Ok(0);
+        }
+        let mut guard = self.conn.lock();
+        let conn = &mut *guard;
+        let tx = conn
+            .transaction()
+            .map_err(|e| GatewayError::Queue(format!("promote history begin failed: {e}")))?;
+        let mut promoted = 0usize;
+        {
+            let mut stmt = tx
+                .prepare_cached(
+                    "UPDATE data_queue SET uplink_class = ?1, history_only = 0, delivered = 0 \
+                     WHERE point_id = ?2 AND timestamp = ?3 AND uplink_class = 'history_only'",
+                )
+                .map_err(|e| GatewayError::Queue(format!("promote history prepare failed: {e}")))?;
+            for dp in points {
+                let n = stmt
+                    .execute(rusqlite::params![
+                        class.as_str(),
+                        &dp.point_id,
+                        dp.timestamp
+                    ])
+                    .map_err(|e| GatewayError::Queue(format!("promote history failed: {e}")))?;
+                promoted += n;
+            }
+        }
+        tx.commit()
+            .map_err(|e| GatewayError::Queue(format!("promote history commit failed: {e}")))?;
+        if promoted > 0 {
+            self.depth.fetch_add(promoted as i64, Ordering::Relaxed);
+            update_queue_depth_metric(&self.depth, &self.metrics);
+        }
+        Ok(promoted)
     }
 
     fn dequeue_batch(&self, limit: usize) -> GatewayResult<Vec<QueuedItem>> {
         let mut guard = self.conn.lock();
         let items = Self::dequeue_batch(&mut guard, limit)?;
+        if !items.is_empty() {
+            self.in_flight
+                .fetch_add(items.len() as i64, Ordering::Relaxed);
+            update_in_flight_metric(&self.in_flight, &self.metrics);
+        }
+        Ok(items)
+    }
+
+    fn dequeue_urgent_batch(&self, limit: usize) -> GatewayResult<Vec<QueuedItem>> {
+        let mut guard = self.conn.lock();
+        let items = Self::dequeue_urgent_batch(&mut guard, limit)?;
         if !items.is_empty() {
             self.in_flight
                 .fetch_add(items.len() as i64, Ordering::Relaxed);

@@ -223,6 +223,7 @@ impl MqttClient {
             payload_meta: parking_lot::RwLock::new(payload_meta),
             // seq 从 1 开始递增
             payload_seq: std::sync::atomic::AtomicU64::new(1),
+            alarm_notify: Arc::new(Notify::new()),
             metrics,
         })
     }

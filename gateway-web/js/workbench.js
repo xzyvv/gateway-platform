@@ -179,7 +179,8 @@ if(devEmptyRecentBtn) devEmptyRecentBtn.addEventListener('click', () => {
 let pointSort = {key:'', dir:1};
 /* 列 → 排序取值器。数值类按数值比（— / 非数字排最后），文本类用 localeCompare（中文拼音序） */
 const SORT_LABEL = {name:'名称', val:'数值', q:'质量戳', unit:'单位', type:'数据类型', reg:'寄存器类型',
-  addr:'寄存器地址', di:'数据标识', desc:'描述', scale:'有效倍率', perm:'读写权限', en:'启用状态'};
+  addr:'寄存器地址', di:'数据标识', desc:'描述', scale:'有效倍率', perm:'读写权限', en:'启用状态',
+  reportPolicy:'上报策略'};
 const SORT_NUMERIC = {addr:1, val:1, scale:1};
 function sortValueOf(pt, key, devId){
   if(!pt) return null;
@@ -192,6 +193,7 @@ function sortValueOf(pt, key, devId){
   if(key === 'scale') return effScale(devId, pt);                    /* 有效倍率：设备变比 × 偏移 */
   if(key === 'en') return pt.en === false ? 0 : 1;
   if(key === 'q')  return ({GOOD:0, UNCERTAIN:1, BAD:2})[String(pt.q || '').toUpperCase()] ?? 99;
+  if(key === 'reportPolicy') return typeof reportPolicyLabel === 'function' ? reportPolicyLabel(pt) : '';
   const v = pt[key];
   return (v === undefined || v === null || v === '' || v === '—') ? null : String(v);
 }
@@ -257,7 +259,7 @@ function applyPointFilter(){
   rows.forEach(tr => {
     const p = (devicePoints[tr.dataset.dev] || [])[+tr.dataset.i];
     if(!filtering || !p){ tr.style.display = ''; hit++; return; }
-    const hay = [p.name, p.pid, p.desc, p.unit].join(' ').toLowerCase();
+    const hay = [p.name, p.pid, p.desc, p.unit, typeof reportPolicyLabel === 'function' ? reportPolicyLabel(p) : ''].join(' ').toLowerCase();
     const on = pointStatusMatch(p) && (!q || hay.indexOf(q) >= 0);
     tr.style.display = on ? '' : 'none';
     if(on) hit++;
@@ -389,6 +391,12 @@ function pointRowHtml(devId, p, i, cols){
     if(c.val) return `<td class="val-cell">${valCellInner(p)}</td>`;
     if(c.q) return `<td class="q-cell">${qCellInner(p)}</td>`;
     if(c.perm) return `<td>${tagP(p.perm)}</td>`;
+    if(c.k === 'reportPolicy'){
+      const label = (typeof reportPolicyLabel === 'function') ? reportPolicyLabel(p) : '—';
+      const tip = (typeof reportPolicyTitle === 'function') ? reportPolicyTitle(p) : label;
+      const cls = p.reportStrategy ? 'tag rw' : 'tag';
+      return `<td title="${escHtml(tip)}"><span class="${cls}">${escHtml(label)}</span></td>`;
+    }
     /* 虚拟点位：名称前加标签，描述列展示公式（虚拟点没有寄存器地址，公式就是它的「地址」） */
     if(p.virt && c.k === 'name'){
       const pidTag = `<span class="pid-tag" title="测点 ID（上送报文里的 pointId）">${escHtml(p.pid || '—')}</span>`;

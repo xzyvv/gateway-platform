@@ -170,6 +170,17 @@ impl GatewayRuntime {
         } else {
             None
         };
+        // 上报策略引擎：全局默认策略或上报周期变化时热更新
+        let policy_config = if old.reporting != new.reporting
+            || old.mqtt.publish_interval != new.mqtt.publish_interval
+        {
+            Some((
+                new.reporting.default_policy.clone(),
+                new.mqtt.publish_interval,
+            ))
+        } else {
+            None
+        };
 
         Ok(ReloadPlan {
             _lock: lock,
@@ -181,6 +192,7 @@ impl GatewayRuntime {
             ntp,
             virtual_points,
             payload_meta,
+            policy_config,
         })
     }
 
@@ -199,6 +211,7 @@ impl GatewayRuntime {
             ntp,
             virtual_points,
             payload_meta,
+            policy_config,
         } = plan;
 
         let mut points = points;
@@ -248,6 +261,10 @@ impl GatewayRuntime {
         }
         if let Some(rules) = virtual_points {
             self.virtual_points.update_rules(rules);
+        }
+        if let Some((default_policy, publish_interval)) = policy_config {
+            self.scheduler
+                .configure_policy(default_policy, publish_interval);
         }
 
         // guard 在函数结束时释放。

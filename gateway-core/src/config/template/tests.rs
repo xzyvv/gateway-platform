@@ -32,8 +32,7 @@ fn build_template() -> DeviceTemplate {
             ct_ratio: None,
             pt_ratio: None,
             formula: None,
-            deadband: None,
-            aggregation: None,
+            report_policy: None,
             modbus_register: None,
         }],
     }
@@ -618,12 +617,14 @@ fn template_rejects_zero_aggregation_window() {
     let mut tpl = build_template();
     tpl.protocol = "modbus".into();
     tpl.points[0].default_address = Some(0);
-    tpl.points[0].aggregation = Some(crate::config::AggregationConfig {
-        window: 0,
-        function: crate::engine::model::AggFn::Avg,
-    });
+    tpl.points[0].report_policy = Some(crate::config::ReportPolicy::window_aggregate(
+        0,
+        crate::engine::model::AggFn::Avg,
+        0.0,
+        0,
+    ));
     let err = super::validate_template(&tpl).expect_err("window=0 必须被拒");
-    assert!(err.to_string().contains("aggregation.window"), "{err}");
+    assert!(err.to_string().contains("window_secs"), "{err}");
 }
 
 // ===== 模板展开点位语义校验 / 点位上限 / 存量模板兜底（第 2/4/5 项） =====
@@ -701,10 +702,12 @@ fn legacy_template_sanitizer_resets_invalid_ratio_and_zero_window() {
     let mut tpl = build_template();
     tpl.ct_ratio = Some(0.0);
     tpl.points[0].pt_ratio = Some(-2.0);
-    tpl.points[0].aggregation = Some(crate::config::AggregationConfig {
-        window: 0,
-        function: crate::engine::model::AggFn::Avg,
-    });
+    tpl.points[0].report_policy = Some(crate::config::ReportPolicy::window_aggregate(
+        0,
+        crate::engine::model::AggFn::Avg,
+        0.0,
+        0,
+    ));
     assert!(
         super::validate_template(&tpl).is_err(),
         "未兜底前旧模板会被拒（升级即起不来）"
@@ -714,9 +717,9 @@ fn legacy_template_sanitizer_resets_invalid_ratio_and_zero_window() {
     assert_eq!(tpl.ct_ratio, None, "模板级 0 变比应降级为未配置");
     assert_eq!(tpl.points[0].pt_ratio, None, "点位级负变比应降级");
     assert_eq!(
-        tpl.points[0].aggregation.as_ref().map(|a| a.window),
-        Some(1),
-        "窗口 0 应降级为 1s"
+        tpl.points[0].report_policy.as_ref().map(|p| p.strategy),
+        Some(crate::config::ReportStrategy::FullDetail),
+        "窗口 0 的非法策略应降级为 full_detail"
     );
     assert!(
         super::validate_template(&tpl).is_ok(),
@@ -825,10 +828,12 @@ fn legacy_template_sanitizer_covers_new_strict_fields() {
     tpl.points[0].data_type = Some("float128".into());
     tpl.points[0].function_code = Some(99);
     tpl.points[0].register_count = Some(999);
-    tpl.points[0].aggregation = Some(crate::config::AggregationConfig {
-        window: u64::MAX,
-        function: crate::engine::model::AggFn::Avg,
-    });
+    tpl.points[0].report_policy = Some(crate::config::ReportPolicy::window_aggregate(
+        u64::MAX,
+        crate::engine::model::AggFn::Avg,
+        0.0,
+        0,
+    ));
     assert!(
         super::validate_template(&tpl).is_err(),
         "未兜底前旧模板会被拒（升级即起不来）"
@@ -840,8 +845,8 @@ fn legacy_template_sanitizer_covers_new_strict_fields() {
     assert_eq!(tpl.points[0].function_code, None);
     assert_eq!(tpl.points[0].register_count, None);
     assert_eq!(
-        tpl.points[0].aggregation.as_ref().map(|a| a.window),
-        Some(crate::config::MAX_AGGREGATION_WINDOW_SECS)
+        tpl.points[0].report_policy.as_ref().map(|p| p.strategy),
+        Some(crate::config::ReportStrategy::FullDetail)
     );
     assert!(
         super::validate_template(&tpl).is_ok(),
@@ -913,12 +918,14 @@ fn template_rejects_duplicate_addressing_within_template() {
 #[test]
 fn template_rejects_huge_aggregation_window() {
     let mut tpl = build_template();
-    tpl.points[0].aggregation = Some(crate::config::AggregationConfig {
-        window: u64::MAX,
-        function: crate::engine::model::AggFn::Avg,
-    });
+    tpl.points[0].report_policy = Some(crate::config::ReportPolicy::window_aggregate(
+        u64::MAX,
+        crate::engine::model::AggFn::Avg,
+        0.0,
+        0,
+    ));
     let err = super::validate_template(&tpl).expect_err("超大聚合窗口必须被拒");
-    assert!(err.to_string().contains("aggregation.window"), "{err}");
+    assert!(err.to_string().contains("window_secs"), "{err}");
 }
 
 /// 自定义模板覆盖同名内置模板后删除：不得写内置墓碑，重启后内置版本仍可恢复。

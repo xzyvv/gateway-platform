@@ -1,7 +1,3 @@
-AggregationConfig#required function
-AggregationConfig#required window
-AggregationConfig.function = AggFn
-AggregationConfig.window = integer
 AlarmRuleConfig#required id
 AlarmRuleConfig.action = string
 AlarmRuleConfig.cond = string
@@ -67,6 +63,7 @@ GatewayConfig.ntp = NtpConfig
 GatewayConfig.point_trash = array|null
 GatewayConfig.points = array
 GatewayConfig.queue = QueueConfig
+GatewayConfig.reporting = ReportingConfig
 GatewayConfig.schema_version = integer
 GatewayConfig.self_heal = SelfHealConfig
 GatewayConfig.telemetry = TelemetryConfig
@@ -87,7 +84,6 @@ MqttConfig.password = null|string
 MqttConfig.publish_interval = integer
 MqttConfig.qos = integer
 MqttConfig.reconnect_backoff = ReconnectBackoffConfig
-MqttConfig.report_mode = ReportMode
 MqttConfig.resume_rate_limit = integer|null
 MqttConfig.tls = MqttTlsConfig
 MqttConfig.topic = string
@@ -136,7 +132,6 @@ PointConfig#required interval
 PointConfig#required protocol
 PointConfig.address = string
 PointConfig.address_num = integer|null
-PointConfig.aggregation = AggregationConfig
 PointConfig.alarm_high = null|number
 PointConfig.alarm_low = null|number
 PointConfig.bus = string
@@ -144,7 +139,6 @@ PointConfig.byte_order = null|string
 PointConfig.ct_ratio = null|number
 PointConfig.data_id = null|string
 PointConfig.data_type = null|string
-PointConfig.deadband = number
 PointConfig.description = null|string
 PointConfig.device_id = null|string
 PointConfig.enabled = boolean
@@ -155,10 +149,10 @@ PointConfig.interval = integer
 PointConfig.modbus_register = integer|null
 PointConfig.name = null|string
 PointConfig.offset = number
-PointConfig.on_change = boolean
 PointConfig.protocol = string
 PointConfig.pt_ratio = null|number
 PointConfig.register_count = integer|null
+PointConfig.report_policy = ReportPolicy
 PointConfig.scale = number
 PointConfig.slave_id = integer|null
 PointConfig.timeout_ms = integer|null
@@ -175,6 +169,12 @@ QueueConfig.max_rows = integer
 QueueConfig.retention_days = integer
 ReconnectBackoffConfig.jitter_ratio = number
 ReconnectBackoffConfig.seconds = array
+ReportPolicy.deadband = number
+ReportPolicy.function = AggFn
+ReportPolicy.heartbeat_secs = integer
+ReportPolicy.strategy = ReportStrategy
+ReportPolicy.window_secs = integer|null
+ReportingConfig.default_policy = ReportPolicy
 SelfHealConfig.check_interval_secs = integer
 SelfHealConfig.cooldown_secs = integer
 SelfHealConfig.debounce_k = integer

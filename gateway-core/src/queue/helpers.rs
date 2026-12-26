@@ -38,19 +38,31 @@ pub(crate) fn priority_score(dp: &DataPoint) -> i32 {
 #[derive(Debug, Clone)]
 pub(crate) struct BufferedPoint {
     pub point: DataPoint,
-    pub history_only: bool,
+    pub uplink_class: UplinkClass,
 }
 
 /// 磁盘满 / 写失败时的内存降级缓冲类型。
 pub(crate) type FallbackBuffer = std::collections::VecDeque<BufferedPoint>;
 
-/// 把一批数据点按统一投递模式包装成 fallback 条目。
-pub(crate) fn wrap_points(points: Vec<DataPoint>, history_only: bool) -> Vec<BufferedPoint> {
+/// 把一批数据点按统一上行分类包装成 fallback 条目。
+#[allow(dead_code)]
+pub(crate) fn wrap_points(points: Vec<DataPoint>, uplink_class: UplinkClass) -> Vec<BufferedPoint> {
     points
         .into_iter()
         .map(|point| BufferedPoint {
             point,
-            history_only,
+            uplink_class,
+        })
+        .collect()
+}
+
+/// 把带分类的数据点直接包装成 fallback 条目（保留每点各自分类）。
+pub(crate) fn wrap_classified(points: Vec<ClassifiedPoint>) -> Vec<BufferedPoint> {
+    points
+        .into_iter()
+        .map(|cp| BufferedPoint {
+            point: cp.point,
+            uplink_class: cp.uplink_class,
         })
         .collect()
 }
@@ -111,19 +123,20 @@ pub(crate) fn push_into_fallback(
     (n_in - new_evicted, dropped)
 }
 
-/// 把 fallback 条目按**连续相同**的投递模式切成批次，供落库/发送逐批复用。
-pub(crate) fn group_by_mode(items: Vec<BufferedPoint>) -> Vec<(Vec<DataPoint>, bool)> {
-    let mut groups: Vec<(Vec<DataPoint>, bool)> = Vec::new();
+/// 把 fallback 条目按**连续相同**的上行分类切成批次，供落库/发送逐批复用。
+pub(crate) fn group_by_mode(items: Vec<BufferedPoint>) -> Vec<(Vec<DataPoint>, UplinkClass)> {
+    let mut groups: Vec<(Vec<DataPoint>, UplinkClass)> = Vec::new();
     for entry in items {
         match groups.last_mut() {
-            Some((points, mode)) if *mode == entry.history_only => points.push(entry.point),
-            _ => groups.push((vec![entry.point], entry.history_only)),
+            Some((points, class)) if *class == entry.uplink_class => points.push(entry.point),
+            _ => groups.push((vec![entry.point], entry.uplink_class)),
         }
     }
     groups
 }
 
-/// 便捷入口：按统一投递模式把 `Vec<DataPoint>` 推入 fallback 缓冲。
+/// 便捷入口：按统一上行分类把 `Vec<DataPoint>` 推入 fallback 缓冲。
+#[allow(dead_code)]
 pub(crate) fn push_points_into_fallback(
     buf: &mut FallbackBuffer,
     capacity: usize,
@@ -131,12 +144,22 @@ pub(crate) fn push_points_into_fallback(
     history_only: bool,
     retry_count: &mut u32,
 ) -> (usize, usize) {
-    push_into_fallback(
-        buf,
-        capacity,
-        wrap_points(points, history_only),
-        retry_count,
-    )
+    let class = if history_only {
+        UplinkClass::HistoryOnly
+    } else {
+        UplinkClass::Periodic
+    };
+    push_into_fallback(buf, capacity, wrap_points(points, class), retry_count)
+}
+
+/// 便捷入口：按分类混合入队路径把 `Vec<ClassifiedPoint>` 推入 fallback 缓冲。
+pub(crate) fn push_classified_into_fallback(
+    buf: &mut FallbackBuffer,
+    capacity: usize,
+    points: Vec<ClassifiedPoint>,
+    retry_count: &mut u32,
+) -> (usize, usize) {
+    push_into_fallback(buf, capacity, wrap_classified(points), retry_count)
 }
 
 #[cfg(test)]
@@ -191,7 +214,7 @@ mod tests {
         ] {
             buf.push_back(BufferedPoint {
                 point: p,
-                history_only: false,
+                uplink_class: UplinkClass::Periodic,
             });
         }
         assert_eq!(find_lowest_priority_idx(&buf), Some(1));

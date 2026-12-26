@@ -153,10 +153,8 @@ pub async fn create_point(
             formula: payload.formula,
             ct_ratio: payload.ct_ratio,
             pt_ratio: payload.pt_ratio,
-            deadband: payload.deadband.unwrap_or(0.0),
-            on_change: payload.on_change.unwrap_or(false),
+            report_policy: payload.report_policy.clone(),
             unit: payload.unit,
-            aggregation: payload.aggregation.map(|a| a.into_config()),
             alarm_high: payload.alarm_high,
             alarm_low: payload.alarm_low,
             modbus_register: payload.modbus_register,
@@ -276,13 +274,7 @@ pub async fn update_point(
             p.formula = payload.formula.clone();
             p.ct_ratio = payload.ct_ratio;
             p.pt_ratio = payload.pt_ratio;
-            if let Some(d) = payload.deadband {
-                p.deadband = d;
-            }
-            if let Some(oc) = payload.on_change {
-                p.on_change = oc;
-            }
-            p.aggregation = payload.aggregation.clone().map(|a| a.into_config());
+            p.report_policy = payload.report_policy.clone();
             p.alarm_high = payload.alarm_high;
             p.alarm_low = payload.alarm_low;
             p.modbus_register = payload.modbus_register;
@@ -537,6 +529,11 @@ fn validate_point(payload: &PointPayload, cfg: &GatewayConfig) -> GatewayResult<
         invalid_function_code_message(payload.protocol.as_str(), payload.function_code)
     {
         return Err(GatewayError::Config(msg));
+    }
+    if let Some(policy) = &payload.report_policy {
+        if let Some(msg) = policy.semantic_errors("report_policy").into_iter().next() {
+            return Err(GatewayError::Config(msg));
+        }
     }
     Ok(())
 }

@@ -35,6 +35,7 @@ setInterval(() => {
 const sysGroups = [
   {id:'net',   name:'网络设置', icon:'i-channel', hint:'网口参数、静态地址与 DNS'},
   {id:'time',  name:'时间 / NTP', icon:'i-settings', hint:'系统时钟、时区与校时服务器'},
+  {id:'reporting', name:'上报默认策略', icon:'i-upload', hint:'点位未单独配置上报策略时继承的全局默认（config.reporting.default_policy）'},
   {id:'user',  name:'用户与权限', icon:'i-lock', hint:'账号、角色与操作权限', ro:'只读示例'},
   {id:'log',   name:'日志与存储', icon:'i-file', hint:'日志级别、保留策略与本地存储'},
   {id:'hw',    name:'硬件资源', icon:'i-driver', hint:'CPU、内存与系统分区的占用读数'},
@@ -465,6 +466,39 @@ function sysLiveBodies(cache){
         </div>
         <div class="fp-hint">证书到期会直接影响 MQTT mTLS / OPC UA Server；续期或替换后请确认相关北向服务重连正常。</div>
       </div>`;
+  /* 全局默认上报策略：点位 report_policy 为空时继承；保存走 GET /api/config → 修改 reporting.default_policy → validate → POST /api/config */
+  const rp = (cfgReady && cache.config.reporting && cache.config.reporting.default_policy) || {strategy:'full_detail', deadband:0, heartbeat_secs:0};
+  const rpStrategy = rp.strategy || 'full_detail';
+  const rpStratOpts = [
+    ['full_detail', '周期·全量明细（默认，每个样本都上行）'],
+    ['latest_snapshot', '周期·最新快照（每周期每点最新一条，无新样本不发）'],
+    ['window_aggregate', '周期·窗口聚合（独立窗口闭合产出一条）'],
+    ['immediate', '变化·立即上报（超过死区立刻走紧急通道）'],
+    ['coalesced', '变化·周期合并（周期内只发每个变化点最新值）']
+  ].map(([v, l]) => `<option value="${v}"${rpStrategy === v ? ' selected' : ''}>${escHtml(l)}</option>`).join('');
+  const rpFunc = rp.function || 'last';
+  const rpFuncOpts = [['last', '最后值 last'], ['avg', '平均值 avg'], ['max', '最大值 max'], ['min', '最小值 min'], ['sum', '求和 sum']]
+    .map(([v, l]) => `<option value="${v}"${rpFunc === v ? ' selected' : ''}>${escHtml(l)}</option>`).join('');
+  const reportingHtml = `
+      <div class="fp-form">
+        <div class="fp-fsec">全局默认上报策略<span class="tag">config.reporting.default_policy</span></div>
+        <div class="fp-frow">
+          <div class="fld"><label>默认策略</label><select id="sysRepStrategy">${rpStratOpts}</select></div>
+          <div class="fld"><label>窗口 (s，仅窗口聚合)</label><input id="sysRepWindow" inputmode="numeric" value="${escHtml(rp.window_secs == null ? '60' : rp.window_secs)}" /></div>
+          <div class="fld"><label>聚合函数 (仅窗口聚合)</label><select id="sysRepFunc">${rpFuncOpts}</select></div>
+        </div>
+        <div class="fp-frow">
+          <div class="fld"><label>死区 (>= 0；0 = 任何差异)</label><input id="sysRepDeadband" inputmode="decimal" value="${escHtml(rp.deadband == null ? '0' : rp.deadband)}" /></div>
+          <div class="fld"><label>心跳周期 (s；0 = 关闭)</label><input id="sysRepHeartbeat" inputmode="numeric" value="${escHtml(rp.heartbeat_secs == null ? 0 : rp.heartbeat_secs)}" /></div>
+        </div>
+        <div class="fp-sep"></div>
+        <div class="gw-row-center">
+          <button class="btn-light pri" id="sysReportingSave" type="button" title="以 GET /api/config 为底修改 reporting.default_policy，validate 后整包保存并热重载">保存默认上报策略</button>
+          <span class="fp-hint gw-m0">仅影响未单独配置 report_policy 的点位；修改后点位策略状态会重置并重新按新策略节拍上报。</span>
+        </div>
+        <div class="fp-sep"></div>
+        <div class="fp-hint">策略语义：周期上报（全量明细 / 最新快照 / 窗口聚合）与变化上报（立即 / 周期合并）互斥；所有策略共享首样本必报、Bad/Uncertain 绕过立即上行、质量恢复强制上报、NaN/Inf 绕过死区且不更新基线；心跳 0 表示关闭。批量上送周期统一取北向 mqtt.publish_interval。本地历史与 WebSocket 实时始终保留原始样本，策略只影响北向上行。</div>
+      </div>`;
   return {
     net: {
       main: `
@@ -524,6 +558,21 @@ function sysLiveBodies(cache){
           <button class="btn-light pri" id="sysNtpSync" type="button" title="调用 POST /api/ntp/sync 立即触发一次校时"><svg class="icon"><use href="#i-settings"/></svg>立即校时</button>
         </div>
         <div class="fp-hint">「立即校时」为后端真实写操作（POST /api/ntp/sync，写入审计日志）；其余字段只读。</div>
+      </div>`
+    },
+    reporting: {
+      main: reportingHtml,
+      auxTitle:'策略语义', auxHint:'周期上报 / 变化上报统一模型',
+      aux: `
+      <div class="fp-form">
+        <div class="fp-fsec">周期上报</div>
+        <div class="fp-hint">full_detail：每个样本都上行；latest_snapshot：每上报周期每点只发最新一条，无新样本不发；window_aggregate：独立窗口按 window_secs + last/avg/max/min/sum 聚合，窗口闭合产出一条，周期投递。</div>
+        <div class="fp-sep"></div>
+        <div class="fp-fsec">变化上报</div>
+        <div class="fp-hint">immediate：超过死区立即走紧急通道唤醒 MQTT 发布循环（仍走持久队列 / QoS1）；coalesced：上报周期内收集变化点位，周期到点只发每个变化点最新值，无变化不发空消息。</div>
+        <div class="fp-sep"></div>
+        <div class="fp-fsec">共享语义</div>
+        <div class="fp-hint">首样本必报；Bad/Uncertain 绕过策略立即上行；质量恢复强制上报；deadband >= 0（0 = 任何差异）；NaN/Inf 绕过死区且不更新基线；heartbeat_secs 0/None 关闭，周期到点重发未变化点并更新基线。</div>
       </div>`
     },
     user: {
@@ -738,6 +787,8 @@ function renderSystemLive(){
   /* P1-B：NTP 配置保存 / 改密 / 日志下载 / 审计 / 证书 / 看门狗重启 */
   const ntpSave = $('#sysNtpSave');
   if(ntpSave) ntpSave.addEventListener('click', sysLiveSaveNtp);
+  const repSave = $('#sysReportingSave');
+  if(repSave) repSave.addEventListener('click', sysLiveSaveReporting);
   const setSave = $('#sysSettingsSave');
   if(setSave) setSave.addEventListener('click', sysLiveSaveSettings);
   const pwBtn = $('#sysPwSubmit');
@@ -834,6 +885,55 @@ async function sysLiveSaveNtp(){
     if(typeof GwLiveBridge.pull === 'function') GwLiveBridge.pull().catch(() => null);
   }catch(err){
     toast('保存 NTP 配置失败：' + ((err && err.message) || '未知错误'));
+  }finally{
+    if(btn) btn.disabled = false;
+  }
+}
+async function sysLiveSaveReporting(){
+  const btn = $('#sysReportingSave');
+  if(btn && btn.disabled) return;
+  const strategy = (($('#sysRepStrategy') || {}).value || 'full_detail').trim();
+  const deadRaw = (($('#sysRepDeadband') || {}).value || '0').trim();
+  const hbRaw = (($('#sysRepHeartbeat') || {}).value || '0').trim();
+  const winRaw = (($('#sysRepWindow') || {}).value || '').trim();
+  const func = (($('#sysRepFunc') || {}).value || 'last').trim();
+  const validStrategies = ['full_detail', 'latest_snapshot', 'window_aggregate', 'immediate', 'coalesced'];
+  if(validStrategies.indexOf(strategy) < 0){ toast('默认策略取值非法'); return; }
+  const dead = Number(deadRaw);
+  if(deadRaw === '' || !isFinite(dead) || dead < 0){ toast('死区必须是 >= 0 的数值'); return; }
+  if(!/^\d+$/.test(hbRaw)){ toast('心跳周期必须是非负整数秒（0 = 关闭）'); return; }
+  const heartbeat = Number(hbRaw);
+  const policy = {strategy: strategy, deadband: dead, heartbeat_secs: heartbeat};
+  if(strategy === 'window_aggregate'){
+    if(!/^\d+$/.test(winRaw) || Number(winRaw) < 1 || Number(winRaw) > 2592000){ toast('聚合窗口必须是 1 ~ 2592000 之间的整数秒'); return; }
+    if(['last','avg','max','min','sum'].indexOf(func) < 0){ toast('聚合函数非法'); return; }
+    policy.window_secs = Number(winRaw);
+    policy.function = func;
+  }
+  if(!confirm('保存默认上报策略将写回网关并触发热重载（采集 / 北向会短暂重载），确定继续？')) return;
+  if(btn) btn.disabled = true;
+  try{
+    const cfg = await GwApi.getConfig();
+    const next = JSON.parse(JSON.stringify(cfg || {}));
+    next.reporting = Object.assign({}, next.reporting || {}, {default_policy: policy});
+    const vr = await GwApi.validateConfig(next);
+    if(vr && vr.valid === false){
+      const issue = (vr.issues || []).filter(i => i && i.level === 'error')[0];
+      toast('默认上报策略未通过校验：' + (issue ? (issue.message || issue.code || '校验失败') : '配置无效'));
+      return;
+    }
+    await GwApi.saveConfig(next);
+    if(typeof globalReportDefaultPolicy !== 'undefined'){
+      globalReportDefaultPolicy = Object.assign({strategy:'full_detail', deadband:0, heartbeat_secs:0}, policy);
+    }
+    toast('默认上报策略已保存并应用：' + (typeof reportStrategyText === 'function' ? reportStrategyText(strategy) : strategy));
+    if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.reloadRemoteCfg === 'function'){
+      await GwLiveBridge.reloadRemoteCfg().catch(() => null);
+    }
+    await sysLiveRefresh(true);
+    if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.pull === 'function') GwLiveBridge.pull().catch(() => null);
+  }catch(err){
+    toast('保存默认上报策略失败：' + ((err && err.message) || '未知错误'));
   }finally{
     if(btn) btn.disabled = false;
   }
@@ -1089,6 +1189,14 @@ function renderSystem(){
      两张卡一起撑满右侧可视高度（布局见 feature-pages.css 的 .fp-syscol） */
   const hw = hwBodyHtml();
   const bodies = {
+    reporting: {
+      main: `
+      <div class="fp-form">
+        <div class="fp-fsec">全局默认上报策略<span class="tag">config.reporting.default_policy</span></div>
+        <div class="fp-empty">离线原型模式：全局默认上报策略在实时模式「系统参数 → 上报默认策略」中读写网关真实配置（config.reporting.default_policy）。</div>
+      </div>`,
+      aux: ''
+    },
     net: {
       main: `
       <div class="fp-form">

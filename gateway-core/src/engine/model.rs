@@ -526,7 +526,7 @@ mod tests {
                 "pipeline/virtual_point.rs",
                 include_str!("../pipeline/virtual_point.rs"),
             ),
-            ("pipeline/nodes.rs", include_str!("../pipeline/nodes.rs")),
+            ("pipeline/policy.rs", include_str!("../pipeline/policy.rs")),
             (
                 "south/protocol/modbus/batch.rs",
                 include_str!("../south/protocol/modbus/batch.rs"),

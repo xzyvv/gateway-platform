@@ -174,6 +174,7 @@ pub(super) fn init_queue_db(
                 dequeued_at INTEGER NOT NULL DEFAULT 0,
                 delivered INTEGER NOT NULL DEFAULT 0,
                 history_only INTEGER NOT NULL DEFAULT 0,
+                uplink_class TEXT NOT NULL DEFAULT 'periodic',
                 value_text TEXT
             )",
         [],
@@ -267,6 +268,15 @@ pub(super) fn init_queue_db(
         [],
     )
     .map_err(|e| GatewayError::Queue(format!("create retention index failed: {}", e)))?;
+
+    // 紧急上行出队专用部分索引：立即上报只排空 uplink_class='urgent' 的行，
+    // 不触碰周期行，避免把周期数据提前发走。
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_queue_urgent ON data_queue(id) \
+         WHERE in_flight = 0 AND delivered = 0 AND uplink_class = 'urgent'",
+        [],
+    )
+    .map_err(|e| GatewayError::Queue(format!("create urgent index failed: {}", e)))?;
 
     // snapshot 上报模式的折叠索引：按 (device_id, point_id) 分组取 MAX(id)，
     // 再把非最新行标记 delivered。部分索引只覆盖未送达行，体积远小于全表索引；

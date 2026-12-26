@@ -713,14 +713,11 @@
   }
   function mapSend(s){
     s = s || {};
-    const ptChange = s.ptChange === '是';
+    /* 目标级只保留传输/报文参数与批量上送周期；上报策略在点位级 report_policy */
     return {
       timeoutMs: asInt(s.timeout, 5000), retry: asInt(s.retry, 3), retryGapMs: asInt(s.retryGap, 500),
       maxPts: asInt(s.maxPts, 100), maxBytes: asInt(s.maxBytes, 65536),
-      ptCycleSec: asInt(s.ptCycle, 5), ptChange: ptChange,
-      ptTrig: s.ptTrig === '变化立即上报' ? 'changeImmediate' : 'cycleAggregate',
-      ptDead: asText(s.ptDead),
-      ptFallback: s.ptFallback === '' || s.ptFallback === undefined ? null : asInt(s.ptFallback, 0) || null
+      ptCycleSec: asInt(s.ptCycle, 5)
     };
   }
   function mapFwRule(r, index){
@@ -738,9 +735,7 @@
     return {
       kind: 'point', devId: dev, pid: pid || asText(r && r.pt),
       cycleSec: asInt(String(r && r.cycle || '5').replace(/[^0-9.]/g, ''), 5),
-      change: !!(r && r.change), dead: asText(r && r.dead), enabled: !r || r.on !== false,
-      trig: r && r.trig === '变化立即上报' ? 'changeImmediate' : 'cycleAggregate',
-      fallback: r && r.fallback ? asInt(r.fallback, 0) || null : null
+      enabled: !r || r.on !== false
     };
   }
   function mapForwardTarget(t, index){

@@ -14,8 +14,8 @@ use validator::Validate;
 
 use super::point::{allowed_function_codes, parse_data_type};
 use super::{
-    uses_numeric_decode, validate_byte_order, validate_protocol, validate_ratio, AggregationConfig,
-    DeviceConfig, PointConfig,
+    uses_numeric_decode, validate_byte_order, validate_protocol, validate_ratio, DeviceConfig,
+    PointConfig, ReportPolicy,
 };
 use crate::engine::error::{GatewayError, GatewayResult};
 
@@ -126,12 +126,9 @@ pub struct PointTemplate {
     /// 公式
     #[serde(default)]
     pub formula: Option<String>,
-    /// 死区阈值
-    #[serde(default)]
-    pub deadband: Option<f64>,
-    /// 聚合配置
-    #[serde(default)]
-    pub aggregation: Option<AggregationConfig>,
+    /// 上报策略（None = 展开点位继承全局默认 `reporting.default_policy`）
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub report_policy: Option<ReportPolicy>,
     /// Modbus 北向寄存器地址（显式指定，None=自动分配）
     #[serde(default)]
     pub modbus_register: Option<u16>,
@@ -211,23 +208,14 @@ fn sanitize_legacy_template(t: &mut DeviceTemplate) {
                 }
             }
         }
-        if let Some(agg) = pt.aggregation.as_mut() {
-            if agg.window == 0 {
-                tracing::warn!(
-                    "template '{}' point '{}' aggregation.window=0（窗口永不闭合），已按 1s 加载；请手工修正聚合窗口",
-                    tname,
-                    pt.name
-                );
-                agg.window = 1;
-            } else if agg.window > crate::config::MAX_AGGREGATION_WINDOW_SECS {
-                tracing::warn!(
-                    "template '{}' point '{}' aggregation.window={} 超过上限 {}s（毫秒换算会溢出），已按上限加载；请手工修正",
-                    tname,
-                    pt.name,
-                    agg.window,
-                    crate::config::MAX_AGGREGATION_WINDOW_SECS
-                );
-                agg.window = crate::config::MAX_AGGREGATION_WINDOW_SECS;
+        if let Some(policy) = pt.report_policy.as_mut() {
+            let label = format!("template '{}' point '{}' report_policy", tname, pt.name);
+            let errs = policy.semantic_errors(&label);
+            if !errs.is_empty() {
+                for msg in &errs {
+                    tracing::warn!("{}；已按 full_detail 加载；请手工修正上报策略", msg);
+                }
+                *policy = ReportPolicy::full_detail();
             }
         }
         // 存量模板 data_type 非法：旧运行期按未知类型回退 U16，这里清空等价语义。
@@ -522,7 +510,10 @@ impl TemplateManager {
         // 容忍 UTF-8 BOM：现场常用 Windows 记事本编辑模板，保存后带 BOM（EF BB BF），
         // serde_json 会在 line 1 column 1 报 "expected value"——对运维毫无指引性。
         let content = content.strip_prefix('\u{feff}').unwrap_or(&content);
-        let mut t: DeviceTemplate = serde_json::from_str(content)
+        let mut value: serde_json::Value = serde_json::from_str(content)
+            .map_err(|e| GatewayError::Config(format!("parse template failed: {}", e)))?;
+        super::legacy_reporting::migrate_template_value(&mut value);
+        let mut t: DeviceTemplate = serde_json::from_value(value)
             .map_err(|e| GatewayError::Config(format!("parse template failed: {}", e)))?;
         // 历史模板里的 uint16 / float / double 等别名统一成规范名（仅 Modbus）
         let normalized = normalize_data_types(&mut t);
@@ -787,14 +778,12 @@ impl TemplateManager {
                 formula: pt.formula.clone(),
                 ct_ratio: pt.ct_ratio.or(fallback_ct),
                 pt_ratio: pt.pt_ratio.or(fallback_pt),
-                deadband: pt.deadband.unwrap_or(0.0),
-                on_change: false,
+                report_policy: pt.report_policy.clone(),
                 unit: if pt.unit.is_empty() {
                     None
                 } else {
                     Some(pt.unit.clone())
                 },
-                aggregation: pt.aggregation.clone(),
                 modbus_register: pt.modbus_register,
                 alarm_high: None,
                 alarm_low: None,
@@ -1102,20 +1091,15 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
             ))
         })?;
 
-        // 聚合窗口 0 会让窗口永不闭合（聚合值永不产出）。`Option<T>` 不参与
+        // 上报策略语义校验（窗口必填/范围、死区有限非负）。`Option<T>` 不参与
         // validator 嵌套校验，与 scale 同属模板字段的校验盲区。
-        if let Some(agg) = &pt.aggregation {
-            if agg.window == 0 {
-                return Err(GatewayError::Config(format!(
-                    "template '{}' point '{}': aggregation.window 必须 >= 1（0 会导致窗口永不闭合）",
-                    t.name, pt.name
-                )));
-            }
-            if agg.window > crate::config::MAX_AGGREGATION_WINDOW_SECS {
-                return Err(GatewayError::Config(format!(
-                    "template '{}' point '{}': aggregation.window {} 超过上限 {} 秒（运行期换算毫秒会溢出）",
-                    t.name, pt.name, agg.window, crate::config::MAX_AGGREGATION_WINDOW_SECS
-                )));
+        if let Some(policy) = &pt.report_policy {
+            if let Some(msg) = policy
+                .semantic_errors(&format!("template '{}' point '{}'", t.name, pt.name))
+                .into_iter()
+                .next()
+            {
+                return Err(GatewayError::Config(msg));
             }
         }
 

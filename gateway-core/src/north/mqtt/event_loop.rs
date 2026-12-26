@@ -261,7 +261,14 @@ impl MqttClient {
     pub(crate) async fn publish_loop(&self) {
         let interval = Duration::from_secs(self.config.publish_interval.max(1));
         let mut cleanup_counter: u32 = 0;
-        // W3: MQTT 发布循环心跳
+        let urgent_notify = self.queue.urgent_notifier();
+        let publish_notify = self.queue.publish_notifier();
+        // 固定节拍定时器：紧急唤醒/策略周期唤醒不重置周期定时器，
+        // 保证周期上报节拍稳定为 publish_interval。
+        let mut tick = tokio::time::interval(interval);
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        tick.tick().await; // 跳过首次立即触发
+                           // W3: MQTT 发布循环心跳
         let hb = crate::engine::monitor::heartbeat::get()
             .register("mqtt-publish", 60_000)
             .await;
@@ -271,46 +278,36 @@ impl MqttClient {
                 _ = wait_shutdown(&self.shutdown, &self.stopping) => {
                     break;
                 }
-                _ = tokio::time::sleep(interval) => {
-                    // snapshot 模式：先把本周期积压折叠成「每点位最新一行」，
-                    // 再排空。折叠每周期只做一次（而非每批一次），避免
-                    // 「批次数 × 全量 GROUP BY」的冗余扫描。
-                    // 折叠返回的 cutoff 钉住本周期数据边界：排空期间新到的样本
-                    // 留到下个周期，保证同一点位一个周期内至多上行一条。
-                    //
-                    // 折叠失败（命令通道 / DB 出错）时**跳过本周期排空**：若退化为
-                    // `cutoff = i64::MAX` 继续发，每批都重新取当下 MAX(id)，慢 Broker
-                    // 下排空期间新到的样本会让同一点位在一个周期内上行两次。
-                    let cutoff = if self.config.is_snapshot() {
-                        match self.queue.collapse_snapshot().await {
-                            Ok(c) => {
-                                if c.superseded > 0 {
-                                    tracing::debug!(
-                                        "snapshot collapsed {} superseded rows",
-                                        c.superseded
-                                    );
-                                }
-                                Some(c.cutoff)
-                            }
-                            Err(e) => {
-                                tracing::warn!(
-                                    "snapshot collapse failed, skipping this publish cycle: {}",
-                                    e
-                                );
-                                None
-                            }
-                        }
-                    } else {
-                        Some(i64::MAX)
-                    };
-                    if let Some(cutoff) = cutoff {
-                        // P0-1：周期内排空积压（旧的"每周期只发一批"是上行 20 条/s
-                        // 天花板的根因）。排空逻辑见 `drain_pending`。
-                        let sent = self.drain_pending(&hb, cutoff).await;
-                        if sent > 0 {
-                            tracing::debug!("mqtt publish cycle drained {} points", sent);
-                        }
+                _ = self.alarm_notify.notified() => {
+                    // 报警事件独立通道：只排空 alarm_outbox，不触碰数据队列。
+                    self.drain_alarm_outbox(&hb).await;
+                }
+                _ = urgent_notify.notified() => {
+                    // 变化立即上报：只排空 urgent 行，不触碰周期行，也不重置周期定时器。
+                    let sent = self.drain_pending(&hb, true).await;
+                    if sent > 0 {
+                        tracing::debug!("mqtt urgent wake drained {} points", sent);
                     }
+                    self.drain_alarm_outbox(&hb).await;
+                }
+                _ = publish_notify.notified() => {
+                    // 策略引擎在周期到点产出上行行（最新快照/周期合并/心跳）后唤醒，
+                    // 立即执行一次周期发布（不重置周期定时器）。
+                    let sent = self.drain_pending(&hb, false).await;
+                    if sent > 0 {
+                        tracing::debug!("mqtt policy cycle drained {} points", sent);
+                    }
+                    self.drain_alarm_outbox(&hb).await;
+                }
+                _ = tick.tick() => {
+                    // P0-1：周期内排空积压（旧的"每周期只发一批"是上行 20 条/s
+                    // 天花板的根因）。排空逻辑见 `drain_pending`。
+                    let sent = self.drain_pending(&hb, false).await;
+                    if sent > 0 {
+                        tracing::debug!("mqtt publish cycle drained {} points", sent);
+                    }
+                    // 报警 outbox 回放/重试：断网恢复后即使数据队列为空也在此补发。
+                    self.drain_alarm_outbox(&hb).await;
                     // 每 10 个发布周期清理一次已确认的 outbox 记录（>1小时）
                     cleanup_counter += 1;
                     if cleanup_counter >= 10 {
@@ -386,14 +383,14 @@ impl MqttClient {
     async fn drain_pending(
         &self,
         hb: &crate::engine::monitor::heartbeat::Heartbeat,
-        cutoff: i64,
+        urgent_only: bool,
     ) -> usize {
         let mut sent_total = 0usize;
         for _ in 0..MAX_BATCHES_PER_CYCLE {
             if self.stopping.load(std::sync::atomic::Ordering::Relaxed) {
                 break;
             }
-            match self.publish_batch(cutoff).await {
+            match self.publish_batch(urgent_only).await {
                 BatchOutcome::Sent(n) => sent_total += n,
                 BatchOutcome::Throttled { wait_ms } => {
                     tokio::select! {

@@ -359,6 +359,61 @@ fn make_point_at(id: &str, value: f64, timestamp_ms: i64) -> DataPoint {
 }
 
 #[test]
+fn test_storage_uplink_class_urgent_and_promote_history() {
+    use crate::queue::storage::QueueStorage;
+    use tempfile::tempdir;
+
+    let dir = tempdir().unwrap();
+    let db_path = dir.path().join("queue_class.db");
+    let storage = SqliteStorage::new(db_path.to_str().unwrap(), Arc::new(Metrics::new())).unwrap();
+    let now = DataPoint::now();
+    let p_hist = make_point_at("p_hist", 1.0, now);
+    let p_periodic = make_point_at("p_periodic", 2.0, now);
+    let p_urgent = make_point_at("p_urgent", 3.0, now);
+
+    let inserted = storage
+        .enqueue_classified_batch(&[
+            ClassifiedPoint::new(p_hist.clone(), UplinkClass::HistoryOnly),
+            ClassifiedPoint::new(p_periodic.clone(), UplinkClass::Periodic),
+            ClassifiedPoint::new(p_urgent.clone(), UplinkClass::Urgent),
+        ])
+        .unwrap();
+    assert_eq!(inserted, 3);
+
+    // 紧急通道只排空 urgent 行
+    let urgent = storage.dequeue_urgent_batch(10).unwrap();
+    assert_eq!(urgent.len(), 1);
+    assert_eq!(urgent[0].point_id, "p_urgent");
+    storage
+        .ack_batch(&urgent.iter().map(|x| x.id).collect::<Vec<_>>())
+        .unwrap();
+
+    // 常规出队只包含 periodic（history_only 不可上行）
+    let periodic = storage.dequeue_batch(10).unwrap();
+    assert_eq!(periodic.len(), 1);
+    assert_eq!(periodic[0].point_id, "p_periodic");
+    storage
+        .ack_batch(&periodic.iter().map(|x| x.id).collect::<Vec<_>>())
+        .unwrap();
+    assert!(storage.dequeue_batch(10).unwrap().is_empty());
+
+    // 周期到点：原地升级同一行，不产生重复历史行
+    let promoted = storage
+        .promote_history_batch(std::slice::from_ref(&p_hist), UplinkClass::Periodic)
+        .unwrap();
+    assert_eq!(promoted, 1);
+    let after = storage.dequeue_batch(10).unwrap();
+    assert_eq!(after.len(), 1);
+    assert_eq!(after[0].point_id, "p_hist");
+    assert_eq!(
+        storage
+            .promote_history_batch(&[p_hist], UplinkClass::Periodic)
+            .unwrap(),
+        0
+    );
+}
+
+#[test]
 fn test_storage_dedups_same_point_and_timestamp() {
     use crate::queue::storage::QueueStorage;
     use tempfile::tempdir;
@@ -1488,6 +1543,20 @@ impl QueueStorage for FlakyEnqueueStorage {
             ));
         }
         self.inner.enqueue_history_batch(points)
+    }
+
+    fn enqueue_urgent_batch(
+        &self,
+        points: &[DataPoint],
+    ) -> crate::engine::error::GatewayResult<usize> {
+        self.enqueue_calls
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+            return Err(crate::engine::error::GatewayError::Queue(
+                "test: simulated persist failure".into(),
+            ));
+        }
+        self.inner.enqueue_urgent_batch(points)
     }
 
     fn len(&self) -> usize {

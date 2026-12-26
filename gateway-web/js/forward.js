@@ -1,8 +1,8 @@
 /* 北向发送参数：目标级、MQTT / Webhook 通用，与「协议参数」分开存。
    每个目标独立一份，切换目标 / 协议、导入导出都不能丢。 */
-/* 默认不配死区：死区只在「变化上报 = 是」时生效，默认 0.02 会变成不生效的误导值 */
-const FW_SEND_DEFAULT = {timeout:'5000', retry:'3', retryGap:'500', maxPts:'100', maxBytes:'65536',
-  ptCycle:'5', reportMode:'stream', ptChange:'否', ptTrig:'周期聚合', ptDead:'', ptFallback:''};
+/* 目标级发送参数：只保留传输/报文参数与批量上送周期。
+   上报策略（周期全量/快照/窗口聚合/变化立即/周期合并、死区、心跳）已下沉到点位级 ReportPolicy。 */
+const FW_SEND_DEFAULT = {timeout:'5000', retry:'3', retryGap:'500', maxPts:'100', maxBytes:'65536', ptCycle:'5'};
 const FW_SEND_FIELDS = [
   {id:'fwSendTimeout',  key:'timeout',  label:'发送超时'},
   {id:'fwSendRetry',    key:'retry',    label:'重试次数'},
@@ -19,37 +19,26 @@ function normFwSend(v){
     const s = String((v && v[key]) ?? '').trim();
     return /^\d+$/.test(s) && Number(s) >= min && Number(s) <= max ? s : FW_SEND_DEFAULT[key];
   };
-  /* 测点上送节奏同样是目标级参数：老配置没有这些字段时补默认值，避免表单回填出 undefined */
+  /* 测点上送节拍：老配置没有 ptCycle 时补默认值；旧字段 reportMode/ptChange/ptTrig/
+     ptDead/ptFallback 已下线，仅清理不激活。 */
   const ptCycle = String((v && v.ptCycle) ?? '').trim();
-  const reportMode = (v && (v.reportMode === 'snapshot' || v.reportMode === 'stream')) ? v.reportMode : FW_SEND_DEFAULT.reportMode;
-  const ptDead = String((v && v.ptDead) ?? '').trim();
-  const ptFallback = String((v && v.ptFallback) ?? '').trim();
   return {
     timeout:ok('timeout',false), retry:ok('retry',true), retryGap:ok('retryGap',true),
     maxPts:bounded('maxPts',1,1000), maxBytes:bounded('maxBytes',256,1048576),
-    ptCycle: /^\d+$/.test(ptCycle) && Number(ptCycle) > 0 ? ptCycle : FW_SEND_DEFAULT.ptCycle,
-    reportMode: reportMode,
-    ptChange: (v && v.ptChange) === '是' ? '是' : '否',
-    /* 变化触发方式：只在变化上报=是时有意义；变化上报=否时归一为默认「周期聚合」 */
-    ptTrig: (v && v.ptChange) === '是' && (v && v.ptTrig) === '变化立即上报' ? '变化立即上报' : '周期聚合',
-    ptDead: !ptDead || /^-?\d+(\.\d+)?$/.test(ptDead) ? ptDead : FW_SEND_DEFAULT.ptDead,
-    ptFallback: !ptFallback ? '' : (/^\d+$/.test(ptFallback) && Number(ptFallback) >= 1 && Number(ptFallback) <= 86400 ? ptFallback : '')
+    ptCycle: /^\d+$/.test(ptCycle) && Number(ptCycle) > 0 ? ptCycle : FW_SEND_DEFAULT.ptCycle
   };
 }
 function targetSend(t){
   if(!t.send) t.send = normFwSend(null);
-  /* 只补齐缺失的字段，不覆盖用户已经保存的值 */
-  if(t.send.ptCycle === undefined || t.send.reportMode === undefined || t.send.ptTrig === undefined || t.send.maxPts === undefined || t.send.maxBytes === undefined || t.send.ptFallback === undefined){
+  /* 只补齐缺失的字段，不覆盖用户已经保存的值；清理已下线字段 */
+  if(t.send.ptCycle === undefined || t.send.maxPts === undefined || t.send.maxBytes === undefined){
     const d = normFwSend(t.send);
     t.send.ptCycle = d.ptCycle;
-    t.send.reportMode = d.reportMode;
-    t.send.ptChange = d.ptChange;
-    t.send.ptTrig = d.ptTrig;
-    t.send.ptDead = d.ptDead;
     t.send.maxPts = d.maxPts;
     t.send.maxBytes = d.maxBytes;
-    t.send.ptFallback = d.ptFallback;
   }
+  delete t.send.reportMode;
+  delete t.send.ptChange; delete t.send.ptTrig; delete t.send.ptDead; delete t.send.ptFallback;
   return t.send;
 }
 /* 两种上送方式的参数集互不相同，不能共用一套字段只换标签：
@@ -405,7 +394,7 @@ const fwTargets = [
   {name:'主控平台', proto:'MQTT', host:'192.168.1.200', port:'1883', on:true, state:'已连接',
    opts:{'MQTT':{clientId:'gw_demo_w10', topic:'/gateway/DEMO_W10/data', qos:'1', auth:'用户名 / 密码', user:'demo', pass:'demo', keep:'30', will:''}},
    /* 说明：mqttVer / cleanSession / tls / reconnect / willPayload / alarmTopic 等缺省字段由 targetOpts 按默认值补齐 */
-   send:Object.assign({}, FW_SEND_DEFAULT, {ptChange:'是', ptDead:'0.02'}),
+   send:Object.assign({}, FW_SEND_DEFAULT),
    rules:[
      {devId:'sim',  pt:'累计流量', cycle:'5 s', change:true, dead:'0.02', on:true},
      {devId:'sim',  pt:'出口温度', cycle:'5 s', change:true, dead:'0.02', on:true},
@@ -415,7 +404,7 @@ const fwTargets = [
    ]},
   {name:'能耗分析库', proto:'Webhook', host:'10.10.0.8', port:'8080', on:true, state:'已连接',
    opts:{'Webhook':{path:'/api/energy', method:'POST', ct:'application/json', auth:'匿名', token:'', header:'X-Source: gateway'}},
-   send:{timeout:'5000', retry:'2', retryGap:'1000', ptCycle:'60', ptChange:'是', ptDead:'0.5'},
+   send:{timeout:'5000', retry:'2', retryGap:'1000', ptCycle:'60'},
    rules:[
      {devId:'meter', pt:'A 相电压', cycle:'60 s', change:true, dead:'0.5', on:true},
      {devId:'meter', pt:'总功率因数', cycle:'60 s', change:true, dead:'0.5', on:false}
@@ -423,7 +412,7 @@ const fwTargets = [
   {name:'边缘采集器', proto:'MQTT', host:'172.16.4.21', port:'1883', on:false, state:'待连接',
    opts:{'MQTT':{clientId:'edge_gw01', topic:'/edge/gw01', qos:'0', tls:'TLS 双向', auth:'匿名', user:'', pass:'',
                  caCert:'/etc/gateway/ca.pem', clientCert:'/etc/gateway/client.pem', clientKey:'/etc/gateway/client.key', keep:'120', will:''}},
-   send:{timeout:'8000', retry:'5', retryGap:'2000', ptCycle:'300', ptChange:'否', ptDead:''},
+   send:{timeout:'8000', retry:'5', retryGap:'2000', ptCycle:'300'},
    rules:[
      {devId:'heat', pt:'累计热量', cycle:'300 s', change:false, dead:'', on:true}
    ]}
@@ -518,90 +507,28 @@ let fwConnSeq = 0;
 function readFwSend(){
   const out = {};
   FW_SEND_FIELDS.forEach(f => { out[f.key] = $('#' + f.id).value.trim(); });
-  /* 测点上送节奏是目标级参数：规则只选测点，不再逐条配周期 / 变化 / 死区 */
-  const ptChange = $('#fwPtChange').value;
+  /* 目标级只保留批量上送周期（映射 mqtt.publish_interval）；上报策略在点位配置里按点位设置 */
   out.ptCycle = ($('#fwPtCycle').value || '').trim();
-  out.reportMode = ($('#fwReportMode') && $('#fwReportMode').value === 'snapshot') ? 'snapshot' : 'stream';
-  out.ptChange = ptChange;
-  /* 触发方式只在变化上报开启时有意义：选「否」时归一为默认「周期聚合」，避免带着不生效的配置 */
-  out.ptTrig = ptChange === '是' ? ($('#fwPtTrig') ? $('#fwPtTrig').value : '周期聚合') : '周期聚合';
-  /* 死区 / 保底周期只在变化上报开启时有意义：选「否」时一律存空，避免带着不生效的配置 */
-  out.ptDead = ptChange === '是' ? ($('#fwPtDead').value || '').trim() : '';
-  out.ptFallback = ptChange === '是' ? ($('#fwPtFallback').value || '').trim() : '';
   return out;
 }
 /* 变化上报联动：死区与无变化保底周期只在「变化上报 = 是」时需要；选「否」时禁用并说明原因，
    同时提示当前保底设置对「长时间静默可能被平台判离线」的影响 */
 function syncFwDead(){
-  const ch = $('#fwPtChange'), dead = $('#fwPtDead'), fb = $('#fwPtFallback');
-  if(!ch) return;
-  const on = ch.value === '是';
-  const trigEl = $('#fwPtTrig'), trig = trigEl ? trigEl.value : '周期聚合';
-  const immediate = on && trig === '变化立即上报';
-  /* 触发方式开关：变化上报=否时按周期全量上送，触发方式不起作用，禁用并提示 */
-  if(trigEl){
-    trigEl.disabled = !on;
-    trigEl.title = on ? '' : '变化上报为「否」时按周期全量上送，触发方式不生效';
-  }
-  const trigHint = $('#fwPtTrigHint');
-  if(trigHint){
-    trigHint.textContent = !on ? '变化上报为「否」时按周期全量上送，触发方式不生效'
-      : immediate ? '变化即刻发一条报文，不受批量周期限频；建议配死区抑制抖动'
-      : '周期内变化攒到点合成一条报文，频率上限 1 / 周期';
-    trigHint.classList.toggle('warn', !on);
-  }
-  /* 批量周期在「变化立即上报」下不再限制变化报文，只作兜底与产生速率估算基准 */
+  /* 旧目标级变化/死区/保底控件已移除；这里只维护批量周期提示与作用域说明 */
+  const cycle = ($('#fwPtCycle') || {}).value || '5';
   const cycHint = $('#fwPtCycleLabelHint');
-  if(cycHint) cycHint.textContent = immediate ? '变化立即上报时不限制变化报文频率' : '到点把这段时间的测点值合成一个报文';
-  /* 作用域说明条跟随当前模式，避免静态文案与新选项冲突 */
-  const scope = $('#fwScopeHint'), cycle = ($('#fwPtCycle') || {}).value || '5';
+  if(cycHint) cycHint.textContent = `周期上报 / 周期合并的统一节拍（当前 ${cycle} s）`;
+  const scope = $('#fwScopeHint');
   if(scope){
-    const core = !on
-      ? `本组只管<strong>数据点报文</strong>：每 ${escHtml(cycle)} s 全量上送一次，不走变化触发。`
-      : immediate
-        ? `本组只管<strong>数据点报文</strong>：数值变化（超死区）即刻发一条，不等批量周期；没变化按保底补发一次。`
-        : `本组只管<strong>数据点报文</strong>：每 ${escHtml(cycle)} s 检查一次，周期内变化（超死区）到点合成一条；没变化按保底补发一次。`;
-    scope.innerHTML = core + '<strong>报警事件不走这里</strong>——出现即发，不受这里的周期 / 变化上报 / 死区 / 保底影响。';
-  }
-  if(dead){
-    dead.disabled = !on;
-    dead.placeholder = on ? '如 0.02，留空表示不配死区' : '变化上报为「否」时不生效';
-    dead.title = on ? '' : '变化上报为「否」时按周期全量上送，死区不生效';
-  }
-  if(fb){
-    fb.disabled = !on;
-    fb.placeholder = on ? '如 300，留空 = 无保底' : '变化上报为「否」时不生效';
-    fb.title = on ? '' : '变化上报为「否」时按周期全量上送，不需要保底周期';
-  }
-  const hint = $('#fwPtFallbackHint');
-  if(hint){
-    const v = fb ? fb.value.trim() : '';
-    let txt = '', warn = false;
-    if(!on){
-      txt = '当前：变化上报为「否」，按周期全量上送，不走保底';
-    }else if(!v){
-      txt = '当前：变化上报为「是」且未设保底，数值无变化时不发报文，长期静默可能被平台判离线';
-      warn = true;
-    }else if(!/^\d+$/.test(v) || Number(v) < 1 || Number(v) > 86400){
-      txt = '保底周期需为 1 ~ 86400 之间的整数秒，保存时会被拦截';
-      warn = true;
-    }else if(!immediate && Number(v) < Number(($('#fwPtCycle') || {}).value || 0)){
-      txt = '周期聚合模式下，保底周期不能小于批量上送周期，保存时会被拦截';
-      warn = true;
-    }else{
-      txt = immediate
-        ? `当前：变化即刻上报；无变化时每 ${v} s 也补发一次当前值（latest=true）`
-        : `当前：每 ${v} s 至少补发一次当前值（无变化也发，latest=true）`;
-    }
-    hint.textContent = txt;
-    hint.classList.toggle('warn', warn);
+    scope.innerHTML = `本组只管<strong>数据点报文</strong>的周期节拍（批量上送周期 = 后端 mqtt.publish_interval，当前 ${escHtml(cycle)} s）。`
+      + '每个数据点具体用<strong>周期全量明细 / 最新快照 / 窗口聚合 / 变化立即 / 变化周期合并</strong>，以及死区与心跳，请在「点位配置」中按点位设置上报策略（或继承系统设置里的全局默认策略）。'
+      + '<strong>报警事件不走这里</strong>——点位报警/系统告警独立事件通道即时报，<strong>报警规则仅本地 Web/API 生效，不上 MQTT</strong>。';
   }
 }
 /* 布尔项统一为开关：隐藏域沿用原下拉的 value 口径，校验 / 脏检查 / 预览逻辑无需改口径；
    开关的 aria-checked 与右侧文字由隐藏域值反推，保证以代码改值（回填 / 导入 / 重置）后也同步 */
 function syncFwSwitches(){
-  [['fwPtChange', 'fwPtChangeSw', 'fwPtChangeTxt', '是', '否'],
-   ['fwMqttResume', 'fwMqttResumeSw', 'fwMqttResumeTxt', '启用', '停用'],
+  [['fwMqttResume', 'fwMqttResumeSw', 'fwMqttResumeTxt', '启用', '停用'],
    ['fwMqttClean', 'fwMqttCleanSw', 'fwMqttCleanTxt', '启用', '停用'],
    ['fwHookRetry', 'fwHookRetrySw', 'fwHookRetryTxt', '重试', '不重试']].forEach(([inputId, btnId, txtId, onVal, offVal]) => {
     const inp = $('#' + inputId), btn = $('#' + btnId), txt = $('#' + txtId);
@@ -639,8 +566,9 @@ function fwResumeCalc(){
   const max = Number(($('#fwMqttResumeMax') || {}).value || '');
   const rate = Number(($('#fwMqttResumeRate') || {}).value || '');
   const cycle = Number(($('#fwPtCycle') || {}).value || '');
-  const changeOn = ($('#fwPtChange') || {}).value === '是';
-  const trig = ($('#fwPtTrig') || {}).value === '变化立即上报' ? '变化立即上报' : '周期聚合';
+  /* 变化上报 / 触发方式 / 死区已下沉到点位级 ReportPolicy，不再由目标级估算 */
+  const changeOn = false;
+  const trig = '按点位策略';
   const t = fwTargets[fwCur];
   const rules = t ? (t.rules || []).filter(r => frKindOf(r) === 'point' && r.on !== false) : [];
   const pts = rules.length;
@@ -671,9 +599,7 @@ function updateFwResumeCheck(){
   }
   if(c.prod > 0){
     parts.push(`当前 ${c.pts} 条启用数据点规则 ÷ ${c.cycle} s 周期 ≈ 产生 ${fmtFwRate(c.prod)} 条/秒`
-      + (c.trig === '变化立即上报'
-          ? '（变化立即上报：这是每周期都变的理论上限，实际取决于变化频率，通常更低）'
-          : (c.changeOn ? '（变化聚合上报，实际通常低于该值）' : '')));
+      + '（按点位上报策略，变化类策略实际通常低于该上限）');
   }else{
     parts.push(c.pts === 0 ? '当前目标还没有启用的数据点规则，暂不能估算产生速率' : '批量上送周期无效，暂不能估算产生速率');
   }
@@ -700,13 +626,8 @@ function updateFwResumeCheck(){
 function fillFwSend(t){
   const s = targetSend(t);
   FW_SEND_FIELDS.forEach(f => { const el = $('#' + f.id); if(el) el.value = s[f.key]; });
-  const c = $('#fwPtCycle'), rm = $('#fwReportMode'), ch = $('#fwPtChange'), tr = $('#fwPtTrig'), d = $('#fwPtDead'), fb = $('#fwPtFallback');
+  const c = $('#fwPtCycle');
   if(c) c.value = s.ptCycle;
-  if(rm) rm.value = s.reportMode === 'snapshot' ? 'snapshot' : 'stream';
-  if(ch) ch.value = s.ptChange;
-  if(tr) tr.value = s.ptTrig || '周期聚合';
-  if(d) d.value = s.ptDead;
-  if(fb) fb.value = s.ptFallback || '';
   syncFwSwitches();
   syncFwDead();
   updateFwSendEst();
@@ -739,11 +660,6 @@ function fwModelForm(t){
   const send = {};
   FW_SEND_FIELDS.forEach(f => { send[f.key] = String(s[f.key] == null ? '' : s[f.key]).trim(); });
   send.ptCycle = String(s.ptCycle == null ? '' : s.ptCycle).trim();
-  send.reportMode = s.reportMode === 'snapshot' ? 'snapshot' : 'stream';
-  send.ptChange = s.ptChange;
-  send.ptTrig = String(s.ptTrig == null ? '' : s.ptTrig).trim();
-  send.ptDead = String(s.ptDead == null ? '' : s.ptDead).trim();
-  send.ptFallback = String(s.ptFallback == null ? '' : s.ptFallback).trim();
   return {name:String(t.name || '').trim(), host:String(t.host || '').trim(),
     port:String(t.port == null ? '' : t.port).trim(), proto:proto, send:send, vals:vals,
     extraTopics: proto === 'MQTT' ? fwParseExtraTopics(o.extraTopics) : []};
@@ -805,19 +721,7 @@ function fwCheckTarget(t, f, selfIdx){
     return {ok:false, msg:'单报文最大字节数必须是 256 ~ 1048576 之间的整数', field:'fwSendMaxBytes'};
   if(!/^\d+$/.test(sv('ptCycle')) || Number(sv('ptCycle')) < 1 || Number(sv('ptCycle')) > 86400)
     return {ok:false, msg:'测点上送周期必须是 1 ~ 86400 之间的整数秒', field:'fwPtCycle'};
-  if(sv('reportMode') !== 'stream' && sv('reportMode') !== 'snapshot')
-    return {ok:false, msg:'上报模式仅支持 stream（逐样本）或 snapshot（每周期最新值）', field:'fwReportMode'};
-  if(sv('ptTrig') !== '周期聚合' && sv('ptTrig') !== '变化立即上报')
-    return {ok:false, msg:'变化触发方式仅支持「周期聚合 / 变化立即上报」', field:'fwPtTrig'};
-  if(sv('ptDead') && !/^-?\d+(\.\d+)?$/.test(sv('ptDead')))
-    return {ok:false, msg:'死区必须是一个数字，留空表示不配死区', field:'fwPtDead'};
-  if(sv('ptFallback')){
-    if(!/^\d+$/.test(sv('ptFallback')) || Number(sv('ptFallback')) < 1 || Number(sv('ptFallback')) > 86400)
-      return {ok:false, msg:'无变化保底上送周期必须是 1 ~ 86400 之间的整数秒，留空表示不设', field:'fwPtFallback'};
-    /* 「周期聚合」下保底是批量周期的心跳下限，不能比周期还密；「变化立即上报」下周期不是聚合窗口，不再约束保底 */
-    if(sv('ptTrig') !== '变化立即上报' && Number(sv('ptFallback')) < Number(sv('ptCycle')))
-      return {ok:false, msg:`周期聚合模式下，无变化保底上送周期不能小于批量上送周期（${sv('ptCycle')} s）`, field:'fwPtFallback'};
-  }
+  /* 上报模式 / 变化上报 / 触发方式 / 死区 / 保底周期已下线（点位级 ReportPolicy 统一配置） */
   const proto = FW_PROTO_GROUPS[f.proto] ? f.proto : 'MQTT';
   const g = FW_PROTO_GROUPS[proto];
   const vals = {};
@@ -975,15 +879,10 @@ function commitFwForm(silent){
   if(r.proto === 'MQTT') o.extraTopics = Array.isArray(r.extraTopics) ? r.extraTopics.slice() : [];
   /* 数据格式可选字段随「保存」统一写回当前协议，勾选不再绕过保存即时落盘 */
   if(typeof fwJsonOptsFromDom === 'function') o.optFields = fwJsonOptsFromDom();
-  /* 测点上送节奏是目标级参数：保存后同步到该目标下已有的数据点规则，
-     规则页只负责选测点，避免两处各配一套周期（cycle 与表格口径一致，带 s 后缀） */
+  /* 批量上送周期是目标级参数：保存后同步到该目标下已有的数据点规则（仅展示用 cycle 镜像） */
   (r.t.rules || []).forEach(x => {
     if(frKindOf(x) !== 'point') return;
     x.cycle = r.send.ptCycle + ' s';
-    x.change = r.send.ptChange === '是';
-    x.trig = r.send.ptTrig || '周期聚合';
-    x.dead = r.send.ptDead;
-    x.fallback = r.send.ptFallback || '';
   });
   if(wasDirty && typeof cfgMarkDirty === 'function') cfgMarkDirty();
   return r;
@@ -994,9 +893,6 @@ function applyFwProto(proto){
   /* data-proto 支持空格分隔的多个协议：数据格式块 MQTT / Webhook 共用 */
   $$('.fp-pgroup').forEach(el => el.classList.toggle('on', String(el.dataset.proto || '').split(/\s+/).indexOf(proto) >= 0));
   $('#fwProtoHint').textContent = g.hint;
-  /* 上报模式 stream / snapshot 仅 MQTT 生效（映射 mqtt.report_mode）；Webhook 不显示 */
-  const rmFld = $('#fldFwReportMode');
-  if(rmFld) rmFld.classList.toggle('off', proto !== 'MQTT');
   /* 认证方式与传输加密解耦：认证只决定用户名/密码是否出现，加密只决定 CA 与客户端证书行是否出现 */
   const credOn = $('#fwMqttAuth').value === '用户名 / 密码';
   ['fldMqttUser', 'fldMqttPass'].forEach(id => {
@@ -1055,17 +951,6 @@ function fwFormDirty(){
   const sentChanged = FW_SEND_FIELDS.some(f => String($('#' + f.id).value).trim() !== String(s[f.key] == null ? '' : s[f.key]));
   if(sentChanged) return true;
   if($('#fwPtCycle').value.trim() !== String(s.ptCycle == null ? '' : s.ptCycle)) return true;
-  if($('#fwReportMode') && $('#fwReportMode').value !== String(s.reportMode == null ? 'stream' : s.reportMode)) return true;
-  if($('#fwPtChange').value !== String(s.ptChange == null ? '否' : s.ptChange)) return true;
-  /* 触发方式只在变化上报开启时参与比较：关闭时 DOM 里的旧值不算改动 */
-  const trigDom = $('#fwPtChange').value === '是' && $('#fwPtTrig')
-    ? $('#fwPtTrig').value : '周期聚合';
-  if(trigDom !== String(s.ptTrig == null ? '周期聚合' : s.ptTrig)) return true;
-  /* 死区 / 保底周期只在变化上报开启时参与比较：关闭时 DOM 里残留的旧值不算改动 */
-  const deadDom = $('#fwPtChange').value === '是' ? $('#fwPtDead').value.trim() : '';
-  if(deadDom !== String(s.ptDead == null ? '' : s.ptDead)) return true;
-  const fbDom = $('#fwPtChange').value === '是' ? $('#fwPtFallback').value.trim() : '';
-  if(fbDom !== String(s.ptFallback == null ? '' : s.ptFallback)) return true;
   /* 协议下拉是待保存的视图状态：只切了协议、还没保存也要亮「未保存」 */
   if($('#fwProto').value !== String(t.proto || '')) return true;
   const g = FW_PROTO_GROUPS[fwProtoNow];
@@ -1446,8 +1331,7 @@ function renderForward(){
     $('#fwName').value = ''; $('#fwHost').value = ''; $('#fwPort').value = '';
     fwPortTouched = false;
     FW_SEND_FIELDS.forEach(f => { const el = $('#' + f.id); if(el) el.value = FW_SEND_DEFAULT[f.key]; });
-    if($('#fwReportMode')) $('#fwReportMode').value = FW_SEND_DEFAULT.reportMode;
-    if($('#fwPtTrig')) $('#fwPtTrig').value = FW_SEND_DEFAULT.ptTrig;
+    if($('#fwPtCycle')) $('#fwPtCycle').value = FW_SEND_DEFAULT.ptCycle;
     syncFwDead();
     updateFwSendEst();
     $$('.fp-pgroup').forEach(el => el.classList.remove('on'));
@@ -1642,14 +1526,13 @@ function renderRuleRows(){
       if(seen.length === 1) alarmRoute = seen[0];
       else if(seen.length > 1) alarmRoute = '多个通道（' + seen.length + '）';
     }
-    /* 周期 / 变化 / 死区已经统一在「目标与参数」里配置，表里合成一列，
-       既避免三列重复，也把宽度让给对象与设备 */
+    /* 目标级只展示批量上送周期；具体上报策略来自点位级 report_policy（未配置则显示继承全局默认） */
+    const tgt = fwTargets[fwCur];
+    const batchCycle = (tgt && tgt.send && tgt.send.ptCycle) || String(r.cycle || '').replace(/\s*s$/, '') || '5';
+    const ptPolicy = pt && typeof reportPolicyLabel === 'function' ? reportPolicyLabel(pt) : '按点位策略';
     const policyCell = isAlarm
       ? '事件触发 · ' + escHtml(frLevelText(frLevelsOf(r))) + ' · ' + (r.clear ? '含恢复' : '只发触发')
-      : escHtml(r.cycle) + ' · ' + (r.change
-          ? (r.trig === '变化立即上报' ? '变化即报' : '变化聚合')
-          : '固定周期') + ' · 死区 ' + escHtml(r.dead || '不配')
-        + (r.change && r.fallback ? ' · 保底 ' + escHtml(r.fallback) + ' s' : '');
+      : '每 ' + escHtml(batchCycle) + ' s 节拍 · ' + escHtml(ptPolicy);
     return `<tr>
       <td><span class="tag${isAlarm ? ' w' : ''}">${FR_KINDS[frKindOf(r)]}</span></td>
       <td>${objCell}</td>
@@ -2053,15 +1936,10 @@ function syncFrPolicy(){
   const t = fwTargets[fwCur];
   const s = t ? targetSend(t) : FW_SEND_DEFAULT;
   if($('#frCycle')) $('#frCycle').value = s.ptCycle;
-  if($('#frChange')) $('#frChange').value = s.ptChange;
-  if($('#frDead')) $('#frDead').value = s.ptDead;
   const el = $('#frPolicyText');
-  if(el) el.textContent = `每 ${s.ptCycle} 秒上送 · 变化上报：${s.ptChange}`
-    + (s.ptChange === '是' ? ` · 触发：${s.ptTrig === '变化立即上报' ? '变化立即上报' : '周期聚合'}` : '')
-    + ` · 死区：${s.ptDead === '' || s.ptDead == null ? '不设' : s.ptDead}`
-    + (s.ptChange === '是' && s.ptFallback ? ` · 无变化保底：${s.ptFallback} s` : '');
+  if(el) el.textContent = `每 ${s.ptCycle} 秒周期节拍 · 具体上报策略（周期全量/快照/窗口聚合/变化立即/周期合并、死区、心跳）按点位上报策略`;
   const hint = $('#frPolicyHint');
-  if(hint) hint.textContent = t ? `只读 · 继承自目标「${t.name}」的发送参数` : '只读 · 请先选择上送目标';
+  if(hint) hint.textContent = t ? `只读 · 继承自目标「${t.name}」的批量上送周期` : '只读 · 请先选择上送目标';
 }
 /* 保存后启用：底栏开关写隐藏域 #frOn，沿用原有保存逻辑 */
 function syncFrOnToggle(){
@@ -2078,7 +1956,7 @@ function syncFrKind(){
   syncFrKindCards();
   /* 周期 / 变化 / 死区不再在规则里配：无论哪种类型都收起，
      数据点规则改为展示一行只读的「上送节奏」，并给入口去目标页修改 */
-  ['frCycleFld', 'frChangeFld', 'frDeadFld'].forEach(id => {
+  ['frCycleFld'].forEach(id => {
     const el = $('#' + id); if(el) el.style.display = 'none';
   });
   const note = $('#frPolicyNote');
@@ -2098,7 +1976,7 @@ function syncFrKind(){
   const sec3 = $('#frSec3');
   if(sec3) sec3.innerHTML = alarm
     ? '<b>③ 发哪些级别</b><span class="hint">只上报勾选级别的报警事件，未勾选的级别不发</span>'
-    : '<b>③ 怎么发</b><span class="hint">上送节奏在「目标与参数」里统一配置，这里只选测点</span>';
+    : '<b>③ 怎么发</b><span class="hint">批量周期继承目标参数，具体上报策略在「点位配置」按点位设置</span>';
   syncFrScope();
   updateFrEstimate();
 }
@@ -2126,9 +2004,11 @@ $('#frOnToggle').addEventListener('click', () => {
   updateFrEstimate();
 });
 /* 周期 / 变化上报 / 死区改动要即时反映到「应用」可用性 */
-['#frCycle', '#frChange', '#frDead'].forEach(sel => {
-  $(sel).addEventListener('input', updateFrEstimate);
-  $(sel).addEventListener('change', updateFrEstimate);
+['#frCycle'].forEach(sel => {
+  const el = $(sel);
+  if(!el) return;
+  el.addEventListener('input', updateFrEstimate);
+  el.addEventListener('change', updateFrEstimate);
 });
 
 /* 规则预估：切设备 / 切范围 / 勾测点时即时算出会新增多少条，避免一键生成后才发现不对 */
@@ -2302,8 +2182,6 @@ function openRuleEditor(r, i){
   }
   /* 报警事件没有周期 / 变化 / 死区：字段隐藏后给默认值即可，不参与保存 */
   $('#frCycle').value = isAlarm ? '10' : String(r.cycle || '').replace(/\s*s$/, '');
-  $('#frChange').value = (!isAlarm && r.change) ? '是' : '否';
-  $('#frDead').value = (!isAlarm && r.dead && r.dead !== '—') ? r.dead : '';
   $('#frOn').value = r.on ? '启用' : '停用';
   openFrDrawer();
   syncFrKind();
@@ -2581,17 +2459,11 @@ function applyRuleForm(close){
     if(!picked.length){ toast('请至少勾选一个测点'); return false; }
     groups = [{devId: devId, pts: picked}];
   }
-  /* 必填：上送周期；选填：死区（留空表示不配） */
+  /* 上送周期仅展示目标批量周期；具体上报策略（周期/变化、死区、心跳）在点位配置按点位设置 */
   const cycle = $('#frCycle').value.trim();
   if(!/^\d+$/.test(cycle) || Number(cycle) < 1){ toast('上送周期必填，且必须是正整数秒'); return false; }
-  const dead = $('#frDead').value.trim();
-  if(dead !== '' && !(Number(dead) >= 0)){ toast('死区选填，填了必须是非负数'); return false; }
-  /* 触发方式 / 无变化保底是目标级策略（send.ptTrig / send.ptFallback），规则级字段是镜像；
-     新增或编辑规则时必须从当前目标继承，否则会把规则表与导出里的策略重置为默认。 */
-  const targetSend = (fwTargets[fwCur] && fwTargets[fwCur].send) || {};
-  const base = {kind:'point', cycle: cycle + ' s', change: $('#frChange').value === '是',
-    dead: dead === '' ? '—' : dead, on: $('#frOn').value === '启用',
-    trig: targetSend.ptTrig || '周期聚合', fallback: targetSend.ptFallback || ''};
+  const base = {kind:'point', cycle: cycle + ' s', change:false,
+    dead:'—', on: $('#frOn').value === '启用'};
   /* 编辑时原规则指向只写测点：直接拦下，避免保存后悄悄换点 */
   if(editing){
     const old = rules[fwEditRule];
@@ -2669,7 +2541,6 @@ function fwPresetPreviewHtml(p){
   const proto = p.proto === 'Webhook' ? 'Webhook' : 'MQTT';
   const o = (p.opts && p.opts[proto]) || {};
   const s = p.send || {};
-  const yes = s.ptChange === '是';
   const cell = (label, val, emptyText) => {
     const t = val == null ? '' : String(val).trim();
     const isValObj = t === '0' || t === 'false';   /* 0 也算有值 */
@@ -2690,10 +2561,7 @@ function fwPresetPreviewHtml(p){
   ];
   const rhythm = [
     cell('批量周期', s.ptCycle ? s.ptCycle + ' s' : ''),
-    cell('变化上报', s.ptChange),
-    cell('触发方式', yes ? (s.ptTrig || '周期聚合') : '固定周期'),
-    cell('死区', yes && s.ptDead ? s.ptDead : '', '不设'),
-    cell('无变化保底', yes && s.ptFallback ? s.ptFallback + ' s' : '', '无')
+    cell('上报策略', '按点位上报策略（点位配置）')
   ];
   const labels = FW_PRESET_KEY_LABELS[proto];
   /* 与后端 NORTH_OPTS_SECRET_POINTERS 同口径：用户名 / 密码 / Token / 自定义请求头都属凭据，
@@ -2815,7 +2683,7 @@ function renderFwPresets(focusSelection){
   list.innerHTML = items.map(p => {
     const proto = p.proto === 'Webhook' ? 'Webhook' : 'MQTT';
     const host = p.host ? p.host + ':' + p.port : '未填地址';
-    const meta = proto + ' · ' + host + ' · ' + (p.send && p.send.ptChange === '是' ? '变化上报' : '固定周期');
+    const meta = proto + ' · ' + host + ' · 每 ' + ((p.send && p.send.ptCycle) || '5') + ' s';
     const acts = p.builtin ? '' : '<button type="button" data-rename="' + escHtml(p.id) + '">重命名</button><button type="button" data-del="' + escHtml(p.id) + '">删除</button>';
     return '<div class="fw-preset-item ' + (fwPresetSel === p.id ? 'sel' : '') + '" data-pid="' + escHtml(p.id) + '" tabindex="0" role="button">'
       + '<div class="fw-preset-main"><div class="fw-preset-name">' + escHtml(p.name)
@@ -3068,8 +2936,7 @@ FW_JSON_OPTIONAL.forEach(k => {
   if(el) el.addEventListener('change', () => renderFwFmt());
 });
 /* 变化上报 / 断点续传 / Clean Session / Webhook 失败重试开关：切换后派发 change，联动死区 / 缓存 / 预览 / 未保存标记；隐藏域保留原值口径 */
-[['fwPtChange', 'fwPtChangeSw', '是', '否'],
- ['fwMqttResume', 'fwMqttResumeSw', '启用', '停用'],
+[['fwMqttResume', 'fwMqttResumeSw', '启用', '停用'],
  ['fwMqttClean', 'fwMqttCleanSw', '启用', '停用'],
  ['fwHookRetry', 'fwHookRetrySw', '重试', '不重试']].forEach(([inputId, btnId, onVal, offVal]) => {
   const btn = $('#' + btnId), inp = $('#' + inputId);
@@ -3081,14 +2948,11 @@ FW_JSON_OPTIONAL.forEach(k => {
   });
 });
 syncFwSwitches();
-/* 变化上报切换时联动死区 / 保底周期可用性，并刷新补传自检与预览说明 */
-$('#fwPtChange').addEventListener('change', () => { syncFwDead(); updateFwResumeCheck(); renderFwFmtSoon(); refreshFwDirty(); });
-/* 变化触发方式切换：更新作用域 / 周期 / 保底提示、补传自检与预览，并亮「未保存」 */
-$('#fwPtTrig').addEventListener('change', () => { syncFwDead(); updateFwResumeCheck(); renderFwFmtSoon(); refreshFwDirty(); });
-$('#fwReportMode').addEventListener('change', () => { renderFwFmtSoon(); refreshFwDirty(); });
-['fwPtCycle', 'fwPtFallback'].forEach(id => {
+/* 批量上送周期变化：刷新提示、补传自检与预览说明（旧变化/触发/上报模式控件已下线） */
+['fwPtCycle'].forEach(id => {
   const el = $('#' + id); if(!el) return;
-  el.addEventListener('input', () => { syncFwDead(); updateFwResumeCheck(); renderFwFmtSoon(); });
+  el.addEventListener('input', () => { syncFwDead(); updateFwResumeCheck(); renderFwFmtSoon(); refreshFwDirty(); });
+  el.addEventListener('change', () => { syncFwDead(); updateFwResumeCheck(); renderFwFmtSoon(); refreshFwDirty(); });
 });
 /* 导入配置后刷新转发页（目标数组已被导入逻辑原地替换） */
 function refreshForwardAfterImport(){

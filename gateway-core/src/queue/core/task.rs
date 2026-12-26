@@ -32,7 +32,7 @@ mod fallback_flush;
 
 use dequeue::dequeue_with_backpressure;
 use disk_full::{disk_full_backoff_active, sync_degraded};
-use enqueue::handle_enqueue;
+use enqueue::handle_enqueue_classified;
 use fallback_flush::flush_fallback_if_needed;
 
 #[cfg(test)]
@@ -40,21 +40,30 @@ use disk_full::{is_disk_full_error, reclaim_fallback_points, sqlite_code_from_me
 
 use crate::engine::model::DataPoint;
 
-use super::item::QueuedItem;
+use super::item::{ClassifiedPoint, QueuedItem};
 
 use crate::queue::storage::{HistoryQueryResult, QueueStorage, SnapshotCollapse};
 
 /// 队列命令
 pub(crate) enum QueueCommand {
-    Enqueue {
-        points: Vec<DataPoint>,
-        /// true = 仅作本地历史落库（无北向消费者时采集），不得被后续 dequeue/补传。
-        history_only: bool,
+    /// 按上行分类混合入队（本地历史 + 周期上行 + 紧急上行）。
+    EnqueueClassified {
+        points: Vec<ClassifiedPoint>,
     },
     Dequeue {
         limit: usize,
         // #104 (fix): DB 错误必须上抛，reply 从裸 Vec 改为 Result。
         reply: oneshot::Sender<GatewayResult<Vec<QueuedItem>>>,
+    },
+    /// 仅出队紧急上行行（变化立即上报唤醒路径）。
+    DequeueUrgent {
+        limit: usize,
+        reply: oneshot::Sender<GatewayResult<Vec<QueuedItem>>>,
+    },
+    /// 把已落库的仅历史行原地升级为待上行行。
+    Promote {
+        points: Vec<DataPoint>,
+        class: super::item::UplinkClass,
     },
     /// 快照出队：每个点位只返回最新一行，且只取 `id <= cutoff` 的行。
     DequeueSnapshot {
@@ -159,20 +168,17 @@ pub(crate) async fn queue_task(
                 // 只写不读，日志却宣称「pausing enqueue」，现场据此误判队列已停。
                 // 退避到期后放行一次写库探测：成功清标志，失败重新退避（见 enqueue 模块）。
                 let cmd = match cmd {
-                    QueueCommand::Enqueue {
-                        points,
-                        history_only,
-                    } if disk_full_backoff_active(&disk_full, &disk_full_retry_at) =>
+                    QueueCommand::EnqueueClassified { points }
+                        if disk_full_backoff_active(&disk_full, &disk_full_retry_at) =>
                     {
                         let n = points.len();
                         let (_retained, dropped) = {
                             let mut buf = fallback.lock();
-                            let mut no_bounce = 0u32; // 暂停不是错误，不消耗反弹计数
-                            crate::queue::push_points_into_fallback(
+                            let mut no_bounce = 0u32;
+                            crate::queue::push_classified_into_fallback(
                                 &mut buf,
                                 crate::queue::FALLBACK_CAPACITY,
                                 points,
-                                history_only,
                                 &mut no_bounce,
                             )
                         };
@@ -199,13 +205,9 @@ pub(crate) async fn queue_task(
                 // panic 都会 drop 掉 future 并丢弃 mpsc::Receiver，导致队列静默停摆。
                 let handled = std::panic::AssertUnwindSafe(async {
                     match cmd {
-                        QueueCommand::Enqueue {
-                            points,
-                            history_only,
-                        } => {
-                            handle_enqueue(
+                        QueueCommand::EnqueueClassified { points } => {
+                            handle_enqueue_classified(
                                 points,
-                                history_only,
                                 &storage,
                                 &fallback,
                                 &fallback_retry_count,
@@ -221,9 +223,15 @@ pub(crate) async fn queue_task(
                             // #5 修复：硬上限分支主动跑一次 stale in_flight 清理
                             // （cutoff 与 storage.maintenance 内部一致：5 分钟前），见
                             // dequeue_with_backpressure。
-                            let items =
-                                dequeue_with_backpressure(&storage, limit, i64::MAX, false, &metrics)
-                                    .await;
+                            let items = dequeue_with_backpressure(
+                                &storage,
+                                limit,
+                                i64::MAX,
+                                false,
+                                false,
+                                &metrics,
+                            )
+                            .await;
                             if let Ok(ref batch) = items {
                                 if !batch.is_empty() {
                                     let n = storage.in_flight_count();
@@ -235,6 +243,47 @@ pub(crate) async fn queue_task(
                                     }
                                 }
                             }
+                            let _ = reply.send(items);
+                        }
+                        QueueCommand::Promote { points, class } => {
+                            let storage_clone = storage.clone();
+                            let result = tokio::task::spawn_blocking(move || {
+                                storage_clone.promote_history_batch(&points, class)
+                            })
+                            .await;
+                            match result {
+                                Ok(Ok(n)) => {
+                                    if n > 0 {
+                                        tracing::debug!(
+                                            "promoted {} history rows to {}",
+                                            n,
+                                            class.as_str()
+                                        );
+                                    }
+                                }
+                                Ok(Err(e)) => {
+                                    tracing::warn!("promote history rows failed: {}", e);
+                                    metrics
+                                        .lock()
+                                        .queue_persist
+                                        .persist_failed
+                                        .fetch_add(1, Ordering::Relaxed);
+                                }
+                                Err(e) => {
+                                    tracing::warn!("promote history join failed: {}", e);
+                                }
+                            }
+                        }
+                        QueueCommand::DequeueUrgent { limit, reply } => {
+                            let items = dequeue_with_backpressure(
+                                &storage,
+                                limit,
+                                i64::MAX,
+                                false,
+                                true,
+                                &metrics,
+                            )
+                            .await;
                             let _ = reply.send(items);
                         }
                         QueueCommand::CollapseSnapshot { reply } => {
@@ -270,9 +319,10 @@ pub(crate) async fn queue_task(
                         } => {
                             // 与普通出队共享反压 / 陈旧 in_flight 清理逻辑，
                             // 仅出队语句不同（按点位取最新一行 + 周期 cutoff）。
-                            let items =
-                                dequeue_with_backpressure(&storage, limit, cutoff, true, &metrics)
-                                    .await;
+                            let items = dequeue_with_backpressure(
+                                &storage, limit, cutoff, true, false, &metrics,
+                            )
+                            .await;
                             if let Ok(ref batch) = items {
                                 if !batch.is_empty() {
                                     let n = storage.in_flight_count();

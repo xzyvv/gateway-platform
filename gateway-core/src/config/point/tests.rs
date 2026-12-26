@@ -43,8 +43,7 @@ fn default_matches_serde_defaults() {
     // 有 serde 缺省值的字段：两种构造路径必须一致
     assert_eq!(d.scale, from_json.scale, "scale");
     assert_eq!(d.offset, from_json.offset, "offset");
-    assert_eq!(d.deadband, from_json.deadband, "deadband");
-    assert_eq!(d.on_change, from_json.on_change, "on_change");
+    assert_eq!(d.report_policy, from_json.report_policy, "report_policy");
     assert_eq!(d.writable, from_json.writable, "writable");
     assert_eq!(d.device_id, from_json.device_id, "device_id");
     assert_eq!(d.timeout_ms, from_json.timeout_ms, "timeout_ms");

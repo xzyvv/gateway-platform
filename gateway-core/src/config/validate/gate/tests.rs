@@ -434,11 +434,9 @@ fn missing_required_fields_are_rejected_by_gate() {
     );
 }
 
-/// 周期冲突校验不随上报模式放宽：`snapshot` 只是折叠上行，不改变「采样 < 上报」的约束。
+/// 周期冲突校验：上报周期是周期上报/周期合并的统一节拍，采集周期必须严格小于它。
 #[test]
-fn cycle_conflict_is_strict_in_both_report_modes() {
-    use crate::config::mqtt::ReportMode;
-
+fn cycle_conflict_requires_interval_strictly_less_than_publish_interval() {
     let mut cfg = GatewayConfig::default();
     cfg.mqtt.enabled = true;
     cfg.mqtt.publish_interval = 5;
@@ -447,59 +445,58 @@ fn cycle_conflict_is_strict_in_both_report_modes() {
     )
     .expect("minimal point config")];
 
-    for mode in [ReportMode::Stream, ReportMode::Snapshot] {
-        cfg.mqtt.report_mode = mode;
-        assert!(
-            cfg.validate_cycle_conflict().is_err(),
-            "{mode:?} 必须拒绝 interval == publish_interval"
-        );
-    }
+    assert!(
+        cfg.validate_cycle_conflict().is_err(),
+        "必须拒绝 interval == publish_interval"
+    );
 
     cfg.points[0].interval = 4;
     cfg.validate_cycle_conflict()
-        .expect("4s 采样 / 5s 上报在两种模式下都应通过");
+        .expect("4s 采样 / 5s 上报应通过");
 }
 
-/// snapshot 折叠会把同周期的多个聚合窗口压成 1 条，窗口必须 >= 上报周期。
+/// 上报策略语义校验：window_aggregate 必须带合法窗口，死区必须有限且 >= 0。
 #[test]
-fn snapshot_aggregation_window_must_cover_publish_interval() {
-    use crate::config::mqtt::ReportMode;
-    use crate::config::AggregationConfig;
+fn report_policy_semantic_validation() {
+    use crate::config::{ReportPolicy, ReportStrategy};
     use crate::engine::model::AggFn;
 
-    let mut cfg = GatewayConfig::default();
-    cfg.mqtt.enabled = true;
-    cfg.mqtt.publish_interval = 5;
-    cfg.mqtt.report_mode = ReportMode::Snapshot;
-    cfg.points = vec![serde_json::from_str(
-        r#"{"id":"p1","name":"p1","device_id":"d1","bus":"","protocol":"modbus","address":"1","data_type":"u16","interval":1}"#,
-    )
-    .expect("minimal point config")];
+    let mut cfg = GatewayConfig {
+        points: vec![serde_json::from_str(
+            r#"{"id":"p1","name":"p1","device_id":"d1","bus":"","protocol":"modbus","address":"1","slave_id":1,"address_num":0,"function_code":3,"data_type":"u16","interval":1}"#,
+        )
+        .expect("minimal point config")],
+        ..Default::default()
+    };
 
-    cfg.points[0].aggregation = Some(AggregationConfig {
-        window: 1,
-        function: AggFn::Avg,
+    cfg.points[0].report_policy = Some(ReportPolicy {
+        strategy: ReportStrategy::WindowAggregate,
+        window_secs: None,
+        function: Some(AggFn::Avg),
+        deadband: 0.0,
+        heartbeat_secs: 0,
     });
+    let errs = cfg.validate_all().expect_err("缺窗口必须被拒");
+    assert!(errs.iter().any(|e| e.contains("window_secs")), "{errs:?}");
+
+    cfg.points[0].report_policy = Some(ReportPolicy::window_aggregate(0, AggFn::Avg, 0.0, 0));
+    assert!(cfg.validate_all().is_err(), "window=0 必须被拒");
+
+    cfg.points[0].report_policy = Some(ReportPolicy::window_aggregate(5, AggFn::Avg, 0.0, 0));
+    cfg.validate_all().expect("合法 window_aggregate 应通过");
+
+    cfg.points[0].report_policy = Some(ReportPolicy::immediate(-1.0, 0));
+    let errs = cfg.validate_all().expect_err("负死区必须被拒");
+    assert!(errs.iter().any(|e| e.contains("deadband")), "{errs:?}");
+
+    // 全局默认策略同样校验
+    let mut cfg2 = GatewayConfig::default();
+    cfg2.reporting.default_policy = ReportPolicy::immediate(f64::NAN, 0);
+    let errs = cfg2.validate_all().expect_err("全局默认策略非法必须被拒");
     assert!(
-        cfg.validate_snapshot_aggregation().is_err(),
-        "window(1s) < 上报周期(5s) 必须拒绝"
+        errs.iter().any(|e| e.contains("reporting.default_policy")),
+        "{errs:?}"
     );
-
-    cfg.points[0].aggregation = Some(AggregationConfig {
-        window: 5,
-        function: AggFn::Avg,
-    });
-    cfg.validate_snapshot_aggregation()
-        .expect("window == 上报周期 应通过");
-
-    // stream 模式逐条上行，不受该约束
-    cfg.mqtt.report_mode = ReportMode::Stream;
-    cfg.points[0].aggregation = Some(AggregationConfig {
-        window: 1,
-        function: AggFn::Avg,
-    });
-    cfg.validate_snapshot_aggregation()
-        .expect("stream 模式无需限制聚合窗口");
 }
 
 // ===== 展开后点位（模板点位）校验：validate_all 看不到模板库 =====
@@ -531,19 +528,20 @@ fn expanded_points_reject_cross_source_duplicate_ids() {
     );
 }
 
-/// 模板点位不经过 validate_all：周期 >= 北向周期、snapshot 聚合窗口 < 北向周期
-/// 都必须在展开后补拦。
+/// 模板点位不经过 validate_all：周期 >= 北向周期、非法上报策略都必须在展开后补拦。
 #[test]
-fn expanded_points_check_template_cycle_and_snapshot_window() {
+fn expanded_points_check_template_cycle_and_report_policy() {
     let mut mqtt = GatewayConfig::default().mqtt;
     mqtt.enabled = true;
     mqtt.publish_interval = 10;
-    mqtt.report_mode = crate::config::mqtt::ReportMode::Snapshot;
 
     let mut p = tpl_point("tpl", 10);
-    p.aggregation = Some(crate::config::AggregationConfig {
-        window: 5,
-        function: crate::engine::model::AggFn::Avg,
+    p.report_policy = Some(crate::config::ReportPolicy {
+        strategy: crate::config::ReportStrategy::WindowAggregate,
+        window_secs: None,
+        function: None,
+        deadband: 0.0,
+        heartbeat_secs: 0,
     });
     let errs = crate::config::validate_expanded_points(&[p], 0, &mqtt, &[]);
     assert!(
@@ -551,8 +549,8 @@ fn expanded_points_check_template_cycle_and_snapshot_window() {
         "模板点位周期 >= 北向周期必须报错: {errs:?}"
     );
     assert!(
-        errs.iter().any(|e| e.contains("聚合窗口")),
-        "模板点位 snapshot 聚合窗口 < 北向周期必须报错: {errs:?}"
+        errs.iter().any(|e| e.contains("window_secs")),
+        "模板点位非法上报策略必须报错: {errs:?}"
     );
 }
 
@@ -567,25 +565,20 @@ fn expanded_points_skip_already_validated_manual_range() {
     assert!(errs.is_empty(), "手工点位不应被重复校验: {errs:?}");
 }
 
-/// 停用点位不参与采集：周期/聚合冲突不得阻断保存（第 5 项）。
+/// 停用点位不参与采集：周期冲突不得阻断保存（第 5 项）。
 #[test]
-fn disabled_points_skip_cycle_and_aggregation_conflicts() {
+fn disabled_points_skip_cycle_conflicts() {
     let mut mqtt = GatewayConfig::default().mqtt;
     mqtt.enabled = true;
     mqtt.publish_interval = 10;
-    mqtt.report_mode = crate::config::mqtt::ReportMode::Snapshot;
     let mut p = tpl_point("off", 30);
     p.enabled = false;
-    p.aggregation = Some(crate::config::AggregationConfig {
-        window: 1,
-        function: crate::engine::model::AggFn::Avg,
-    });
     let cfg = GatewayConfig {
         mqtt,
         points: vec![p],
         ..GatewayConfig::default()
     };
-    cfg.validate_all().expect("停用点位不应因周期/聚合规则被拒");
+    cfg.validate_all().expect("停用点位不应因周期规则被拒");
 }
 
 /// webhook 分节此前完全无校验：坏值必须在保存/启动前给出可读错误（第 6 项）。
@@ -919,14 +912,16 @@ fn aggregation_window_has_upper_bound() {
     let mut cfg = GatewayConfig::default();
     let mut p = point_with("modbus");
     p.address_num = Some(0);
-    p.aggregation = Some(crate::config::AggregationConfig {
-        window: u64::MAX,
-        function: crate::engine::model::AggFn::Avg,
-    });
+    p.report_policy = Some(crate::config::ReportPolicy::window_aggregate(
+        u64::MAX,
+        crate::engine::model::AggFn::Avg,
+        0.0,
+        0,
+    ));
     cfg.points.push(p);
     let errs = cfg.validate_all().expect_err("超大聚合窗口必须被拒");
     assert!(
-        errs.iter().any(|e| e.contains("aggregation.window")),
+        errs.iter().any(|e| e.contains("window_secs")),
         "错误应指明聚合窗口范围: {errs:?}"
     );
 
@@ -937,16 +932,18 @@ fn aggregation_window_has_upper_bound() {
         protocol: "modbus".to_string(),
         address_num: Some(1),
         interval: 10,
-        aggregation: Some(crate::config::AggregationConfig {
-            window: u64::MAX,
-            function: crate::engine::model::AggFn::Avg,
-        }),
+        report_policy: Some(crate::config::ReportPolicy::window_aggregate(
+            u64::MAX,
+            crate::engine::model::AggFn::Avg,
+            0.0,
+            0,
+        )),
         ..Default::default()
     };
     expanded.enabled = true;
     let errs = crate::config::validate_expanded_points(&[expanded], 0, &Default::default(), &[]);
     assert!(
-        errs.iter().any(|e| e.contains("aggregation.window")),
+        errs.iter().any(|e| e.contains("window_secs")),
         "展开点位超大聚合窗口必须被拒: {errs:?}"
     );
 }

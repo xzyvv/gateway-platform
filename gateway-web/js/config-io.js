@@ -95,10 +95,13 @@ function buildConfig(){
                 timeout:p.timeout == null ? '' : String(p.timeout),
                 offset:String(p.offset ?? '0'),
                 deadband:String(p.deadband ?? '0'),
+                reportStrategy:String(p.reportStrategy || ''),
+                reportWindow:p.reportWindow == null ? '' : String(p.reportWindow),
+                reportFunc:String(p.reportFunc || 'last'),
+                heartbeat:String(p.heartbeat ?? '0'),
                 ct:p.ct == null ? '' : String(p.ct),
                 pt:p.pt == null ? '' : String(p.pt),
                 formula:p.formula ? String(p.formula) : '',
-                onChange:p.onChange === true,
                 alarmHi:p.alarmHi == null ? '' : String(p.alarmHi),
                 alarmLo:p.alarmLo == null ? '' : String(p.alarmLo),
                 writeMin:p.writeMin == null ? '' : String(p.writeMin),
@@ -218,11 +221,14 @@ function normPoint(p, proto){
     interval: String(p.interval ?? '1'),
     timeout: p.timeout == null ? '' : String(p.timeout),
     offset: String(p.offset ?? '0'),
-    deadband: String(p.deadband ?? '0'),
+    deadband: String(p.deadband ?? (p.report_policy && p.report_policy.deadband != null ? p.report_policy.deadband : '0')),
+    reportStrategy: String(p.reportStrategy || (p.report_policy && p.report_policy.strategy) || ''),
+    reportWindow: (p.reportWindow != null ? String(p.reportWindow) : (p.report_policy && p.report_policy.window_secs != null ? String(p.report_policy.window_secs) : '')),
+    reportFunc: String(p.reportFunc || (p.report_policy && p.report_policy.function) || 'last'),
+    heartbeat: String(p.heartbeat != null ? p.heartbeat : (p.report_policy && p.report_policy.heartbeat_secs != null ? p.report_policy.heartbeat_secs : '0')),
     ct: p.ct == null ? '' : String(p.ct),
     pt: p.pt == null ? '' : String(p.pt),
     formula: p.formula ? String(p.formula) : '',
-    onChange: p.onChange === true || p.on_change === true,
     alarmHi: p.alarmHi == null ? '' : String(p.alarmHi),
     alarmLo: p.alarmLo == null ? '' : String(p.alarmLo),
     writeMin: p.writeMin == null ? '' : String(p.writeMin),
@@ -834,7 +840,6 @@ function csvRowToPoint(row, headerMap, native){
     if(k === 'en'){ p.en = raw !== '停用'; return; }
     if(k === 'reg'){ if(REG_TYPES.indexOf(raw) >= 0) p.reg = raw; return; }   /* 合法才保留，否则由类型+权限推导 */
     if(k === 'virt'){ p.virt = /^(是|true|1|yes|虚拟)$/i.test(raw); return; }
-    if(k === 'onChange'){ p.onChange = /^(是|true|1|yes)$/i.test(raw); return; }
     if(k === 'srcs'){ p.srcs = raw ? raw.split(/[|;]/).map(x => x.trim()).filter(Boolean) : []; return; }
     if(k === 'pid'){ p.pid = raw; return; }
     if(!raw) return;
@@ -1011,7 +1016,8 @@ function applyProtoFields(proto, currentType){
 const pointBody = $('.point-body');
 /* 抽屉字段顺序：表单值与模型值按同一顺序拼接后比较，判断是否有未保存修改 */
 const DRAWER_FIELDS = ['dName','dUnit','dDesc','dType','dReg','dAddr','dNatAddr','dByte','dWord','dDi','dScale','dEnabled','dPerm',
-  'dInterval','dTimeout','dOffset','dDeadband','dCt','dPt','dFormula','dOnChange','dAlarmHi','dAlarmLo','dWriteMin','dWriteMax','dPid'];
+  'dInterval','dTimeout','dOffset','dDeadband','dReportStrategy','dReportWindow','dReportFunc','dHeartbeat',
+  'dCt','dPt','dFormula','dAlarmHi','dAlarmLo','dWriteMin','dWriteMax','dPid'];
 function drawerFormValues(){
   const base = DRAWER_FIELDS.map(id => { const el = $('#' + id); return el ? el.value : ''; }).join('\u0001');
   return base + '\u0002' + virtFormSig();
@@ -1032,7 +1038,10 @@ function drawerModelValues(p){
     txt(p.timeout),
     txt(p.offset) === '' ? '0' : txt(p.offset),
     txt(p.deadband) === '' ? '0' : txt(p.deadband),
-    txt(p.ct), txt(p.pt), txt(p.formula), p.onChange ? '1' : '0',
+    txt(p.reportStrategy), txt(p.reportWindow),
+    txt(p.reportFunc) === '' ? 'last' : txt(p.reportFunc),
+    txt(p.heartbeat) === '' ? '0' : txt(p.heartbeat),
+    txt(p.ct), txt(p.pt), txt(p.formula),
     txt(p.alarmHi), txt(p.alarmLo), txt(p.writeMin), txt(p.writeMax)
   ];
   const base = [

@@ -309,7 +309,7 @@ async fn publish_uses_single_topic_without_retain() {
         "5s 内应连上 mock broker"
     );
 
-    let _ = client.publish_batch(DataPoint::now()).await;
+    let _ = client.publish_batch(false).await;
     assert!(
         broker
             .wait_for_topic(topic, 1, Duration::from_secs(5))
@@ -406,7 +406,7 @@ async fn publish_always_uses_qos_one() {
         "5s 内应连上 mock broker"
     );
 
-    let _ = client.publish_batch(DataPoint::now()).await;
+    let _ = client.publish_batch(false).await;
     assert!(
         broker
             .wait_for_topic(topic, 1, Duration::from_secs(5))
@@ -479,7 +479,7 @@ async fn publish_fanout_sends_same_payload_to_extra_topics() {
         client.wait_connected(Duration::from_secs(5)).await,
         "5s 内应连上 mock broker"
     );
-    let outcome = client.publish_batch(DataPoint::now()).await;
+    let outcome = client.publish_batch(false).await;
     assert_eq!(outcome, crate::north::mqtt::publish::BatchOutcome::Sent(1));
     for t in [main_topic, extra_a, extra_b] {
         assert!(

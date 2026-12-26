@@ -17,6 +17,7 @@ pub mod outbox;
 pub use outbox::{OutboxStore, OutgoingMsg};
 
 mod ack;
+mod alarm_outbox;
 mod alarm_publisher;
 mod connection;
 mod event_loop;
@@ -173,6 +174,10 @@ pub struct MqttClient {
 
     /// 设备报文自增序号（`seq` 字段，区分实时值 / 补传）。
     payload_seq: std::sync::atomic::AtomicU64,
+
+    /// 报警 outbox 唤醒信号：报警事件入队后立即唤醒发布循环排空报警通道
+    /// （独立于数据面 urgent/periodic 唤醒，不提前发送周期数据）。
+    alarm_notify: Arc<Notify>,
 }
 
 use broker::{parse_broker, BrokerScheme};

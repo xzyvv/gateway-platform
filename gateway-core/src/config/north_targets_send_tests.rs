@@ -1,8 +1,10 @@
-//! 北向目标「测点上送节奏」：批量上送周期 / 上报模式 → 运行配置映射与校验回归。
+//! 北向目标「测点上送节奏」：批量上送周期 → 运行配置映射与校验回归。
+//!
+//! 旧的 `send.reportMode` / `ptChange` / `ptTrig` / `ptDead` / `ptFallback`
+//! 已下线：上报策略下沉到点位级 `ReportPolicy`；旧字段忽略不激活、不报错。
 
 use serde_json::{json, Value};
 
-use super::mqtt::ReportMode;
 use super::{
     apply_effective_north_targets, validate_north_targets, GatewayConfig, MqttConfig,
     NorthTargetConfig,
@@ -26,7 +28,7 @@ fn mqtt_target(on: bool, send: Value) -> NorthTargetConfig {
 }
 
 #[test]
-fn ui_cycle_and_report_mode_map_to_runtime_mqtt_config() {
+fn ui_cycle_maps_to_runtime_mqtt_publish_interval() {
     let mut cfg = GatewayConfig {
         north_targets: vec![mqtt_target(
             true,
@@ -39,15 +41,18 @@ fn ui_cycle_and_report_mode_map_to_runtime_mqtt_config() {
     apply_effective_north_targets(&mut cfg);
     assert!(cfg.mqtt.enabled);
     assert_eq!(cfg.mqtt.publish_interval, 60);
-    assert_eq!(cfg.mqtt.report_mode, ReportMode::Snapshot);
+    // 旧的 reportMode 已下线：不激活任何全局快照行为，默认仍为 full_detail
+    assert_eq!(
+        cfg.reporting.default_policy.strategy,
+        crate::config::ReportStrategy::FullDetail
+    );
 }
 
 #[test]
-fn numeric_cycle_and_stream_mode_override_existing_values() {
+fn numeric_cycle_overrides_existing_interval_and_ignores_report_mode() {
     let mut cfg = GatewayConfig {
         mqtt: MqttConfig {
             publish_interval: 5,
-            report_mode: ReportMode::Snapshot,
             ..Default::default()
         },
         north_targets: vec![mqtt_target(
@@ -60,7 +65,6 @@ fn numeric_cycle_and_stream_mode_override_existing_values() {
 
     apply_effective_north_targets(&mut cfg);
     assert_eq!(cfg.mqtt.publish_interval, 15);
-    assert_eq!(cfg.mqtt.report_mode, ReportMode::Stream);
 }
 
 #[test]
@@ -68,7 +72,6 @@ fn missing_send_fields_preserve_existing_mqtt_values() {
     let mut cfg = GatewayConfig {
         mqtt: MqttConfig {
             publish_interval: 30,
-            report_mode: ReportMode::Snapshot,
             ..Default::default()
         },
         north_targets: vec![mqtt_target(true, json!({"timeout": "5000", "retry": "2"}))],
@@ -79,20 +82,15 @@ fn missing_send_fields_preserve_existing_mqtt_values() {
     apply_effective_north_targets(&mut cfg);
     assert!(cfg.mqtt.enabled);
     assert_eq!(cfg.mqtt.publish_interval, 30, "旧目标缺 ptCycle 时保留原值");
-    assert_eq!(
-        cfg.mqtt.report_mode,
-        ReportMode::Snapshot,
-        "旧目标缺 reportMode 时保留原值"
-    );
 }
 
 #[test]
-fn valid_cycle_boundaries_and_modes_are_accepted() {
+fn valid_cycle_boundaries_are_accepted() {
     for send in [
-        json!({"ptCycle": "1", "reportMode": "stream"}),
-        json!({"ptCycle": "86400", "reportMode": "snapshot"}),
-        json!({"ptCycle": 1, "reportMode": "stream"}),
-        json!({"ptCycle": 86400, "reportMode": "snapshot"}),
+        json!({"ptCycle": "1"}),
+        json!({"ptCycle": "86400"}),
+        json!({"ptCycle": 1}),
+        json!({"ptCycle": 86400}),
     ] {
         let t = mqtt_target(true, send.clone());
         let errs = validate_north_targets(&[t]);
@@ -101,20 +99,34 @@ fn valid_cycle_boundaries_and_modes_are_accepted() {
 }
 
 #[test]
-fn invalid_cycle_or_report_mode_are_rejected() {
-    for (send, needle) in [
-        (json!({"ptCycle": "0", "reportMode": "stream"}), "ptCycle"),
-        (json!({"ptCycle": "86401"}), "ptCycle"),
-        (json!({"ptCycle": "abc"}), "ptCycle"),
-        (json!({"ptCycle": true}), "ptCycle"),
-        (json!({"reportMode": "latest"}), "reportMode"),
-        (json!({"reportMode": 1}), "reportMode"),
+fn legacy_send_fields_are_ignored_not_validated() {
+    for send in [
+        json!({"reportMode": "latest"}),
+        json!({"reportMode": 1}),
+        json!({"ptChange": true, "ptTrig": "a", "ptDead": 1, "ptFallback": "x"}),
     ] {
         let t = mqtt_target(true, send.clone());
         let errs = validate_north_targets(&[t]);
         assert!(
-            errs.iter().any(|e| e.contains(needle)),
-            "非法 send 必须被拒: {send} -> {errs:?}"
+            errs.is_empty(),
+            "已下线字段应忽略不激活: {send} -> {errs:?}"
+        );
+    }
+}
+
+#[test]
+fn invalid_cycle_is_rejected() {
+    for send in [
+        json!({"ptCycle": "0"}),
+        json!({"ptCycle": "86401"}),
+        json!({"ptCycle": "abc"}),
+        json!({"ptCycle": true}),
+    ] {
+        let t = mqtt_target(true, send.clone());
+        let errs = validate_north_targets(&[t]);
+        assert!(
+            errs.iter().any(|e| e.contains("ptCycle")),
+            "非法 ptCycle 必须被拒: {send} -> {errs:?}"
         );
     }
 }

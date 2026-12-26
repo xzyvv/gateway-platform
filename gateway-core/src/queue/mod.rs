@@ -18,17 +18,21 @@
 // 注意: 若将来需要多连接并发读优化，可新增 pool.rs 并恢复 `mod pool;` 声明
 mod backlog_alarm;
 mod core;
+mod fallback_ops;
 mod helpers;
 mod storage;
 /// DD-52：stored_counts 诊断查询（外移以控制本文件行数预算）。
 mod stored_counts_api;
 
-pub use self::core::QueuedItem;
+pub use self::core::{ClassifiedPoint, QueuedItem, UplinkClass};
 pub use self::storage::MemoryStorage;
 pub use self::storage::QueueStorage;
 pub use self::storage::SqliteStorage;
 
-pub(crate) use self::helpers::{group_by_mode, push_into_fallback, push_points_into_fallback};
+#[allow(unused_imports)]
+pub(crate) use self::helpers::{
+    group_by_mode, push_classified_into_fallback, push_into_fallback, push_points_into_fallback,
+};
 pub(crate) use self::helpers::{BufferedPoint, FallbackBuffer};
 /// P2-1：历史查询结果类型（含降采样样本与分页元信息），供 web 层直接序列化。
 pub use self::storage::{HistoryQueryResult, HistorySample, TrendBucket};
@@ -140,6 +144,11 @@ pub struct DataQueue {
     /// 全部采集进 fallback，历史停止入库并最终丢数。
     /// 未注入时（测试 / 轻量装配）按「有消费者」处理，保持既有降级语义。
     consumer_probe: parking_lot::RwLock<Option<NorthConsumerProbe>>,
+    /// 紧急上行唤醒信号：变化立即上报行入队后通知 MQTT 发布循环只排空 urgent 行。
+    urgent_notify: Arc<Notify>,
+    /// 周期策略到点信号：最新快照/周期合并/心跳等策略在周期到点产出上行行后
+    /// 通知 MQTT 发布循环立即执行一次周期发布（不影响全量明细的按样本入队节奏）。
+    publish_notify: Arc<Notify>,
 }
 
 impl DataQueue {
@@ -178,6 +187,8 @@ impl DataQueue {
         let (tx, rx) = mpsc::channel::<QueueCommand>(10000);
         let drain_notify = Arc::new(Notify::new());
         let notify_clone = drain_notify.clone();
+        let urgent_notify = Arc::new(Notify::new());
+        let publish_notify = Arc::new(Notify::new());
 
         // Bug 170: fallback 缓冲改为 Arc 共享——队列任务在 SQLite 写失败时也要用它回退数据
         let fallback_buffer = Arc::new(parking_lot::Mutex::new(FallbackBuffer::with_capacity(
@@ -226,7 +237,24 @@ impl DataQueue {
             fallback_warned: std::sync::atomic::AtomicBool::new(false),
             max_rows: std::sync::atomic::AtomicI64::new(DEFAULT_MAX_QUEUE_ROWS),
             consumer_probe: parking_lot::RwLock::new(None),
+            urgent_notify,
+            publish_notify,
         })
+    }
+
+    /// 紧急上行唤醒句柄（MQTT 发布循环 select 等待）。
+    pub fn urgent_notifier(&self) -> Arc<Notify> {
+        self.urgent_notify.clone()
+    }
+
+    /// 周期发布到点唤醒句柄（MQTT 发布循环 select 等待）。
+    pub fn publish_notifier(&self) -> Arc<Notify> {
+        self.publish_notify.clone()
+    }
+
+    /// 策略引擎在周期到点产出上行行后调用，触发一次周期发布。
+    pub fn notify_publish_tick(&self) {
+        self.publish_notify.notify_one();
     }
 
     /// 注入「是否存在北向消费者」的运行期探针。
@@ -315,77 +343,6 @@ impl DataQueue {
         let _ = self.tx.send(QueueCommand::SetStorageRetention(days)).await;
     }
 
-    /// 将新采集点恢复到 fallback 缓冲（统一加锁、优先级淘汰、丢弃计数、降级指标与告警）。
-    fn restore_points_to_fallback(
-        &self,
-        points: Vec<DataPoint>,
-        history_only: bool,
-        reason: &str,
-    ) -> FallbackRestore {
-        let (retained, dropped, depth) = {
-            let mut buf = self.fallback_buffer.lock();
-            let mut no_bounce = 0u32; // 哨兵：恢复路径不消耗反弹计数
-            let (retained, dropped) = push_points_into_fallback(
-                &mut buf,
-                FALLBACK_CAPACITY,
-                points,
-                history_only,
-                &mut no_bounce,
-            );
-            (retained, dropped, buf.len())
-        };
-        self.finish_fallback_restore(retained, dropped, depth, reason)
-    }
-
-    /// 将已缓冲条目恢复回 fallback 缓冲（flush 失败路径共用）。
-    fn restore_buffered_to_fallback(
-        &self,
-        points: Vec<BufferedPoint>,
-        reason: &str,
-    ) -> FallbackRestore {
-        let (retained, dropped, depth) = {
-            let mut buf = self.fallback_buffer.lock();
-            let mut no_bounce = 0u32; // 哨兵：flush 自身不消耗反弹计数
-            let (retained, dropped) =
-                push_into_fallback(&mut buf, FALLBACK_CAPACITY, points, &mut no_bounce);
-            (retained, dropped, buf.len())
-        };
-        self.finish_fallback_restore(retained, dropped, depth, reason)
-    }
-
-    /// 回退恢复后的统一收尾：容量淘汰计数/告警 + 降级 gauge 同步。
-    fn finish_fallback_restore(
-        &self,
-        retained: usize,
-        dropped: usize,
-        depth: usize,
-        reason: &str,
-    ) -> FallbackRestore {
-        if dropped > 0 {
-            self.metrics
-                .lock()
-                .queue_persist
-                .persist_dropped
-                .fetch_add(dropped as u64, std::sync::atomic::Ordering::Relaxed);
-            // 真丢数据必须每次 WARN，不容降级。
-            tracing::warn!(
-                "queue fallback dropping data (reason={}): {} points in memory buffer (cap={}, retained={}, dropped={})",
-                reason,
-                depth,
-                FALLBACK_CAPACITY,
-                retained,
-                dropped
-            );
-        }
-        // DD-17：降级态与缓冲深度必须可观测——数据此刻只在内存里，断电即丢。
-        sync_degraded_metrics(&self.metrics, depth, true);
-        FallbackRestore {
-            retained,
-            dropped,
-            depth,
-        }
-    }
-
     /// 批量入队
     ///
     /// S2: 磁盘满时不再直接拒绝，而是存入内存环形缓冲 + 优先级丢弃策略。    
@@ -394,6 +351,19 @@ impl DataQueue {
     /// tracing: 入队 span（n=points.len()），tracing feature off 时 cfg_attr 剥离为零成本。
     #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, points), fields(n = points.len())))]
     pub async fn enqueue(&self, points: Vec<DataPoint>) -> GatewayResult<()> {
+        let classified = points
+            .into_iter()
+            .map(|p| ClassifiedPoint::new(p, UplinkClass::Periodic))
+            .collect();
+        self.enqueue_classified(classified).await
+    }
+
+    /// 按上行分类批量入队（本地历史原始样本 + 策略上行样本）。
+    ///
+    /// 无北向消费者时全部强制为 `HistoryOnly`（后续热启用 MQTT 也不补传）。
+    /// 含 `Urgent` 行时入队后唤醒 MQTT 发布循环只排空紧急行。
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self, points), fields(n = points.len())))]
+    pub async fn enqueue_classified(&self, points: Vec<ClassifiedPoint>) -> GatewayResult<()> {
         if points.is_empty() {
             return Ok(());
         }
@@ -404,26 +374,26 @@ impl DataQueue {
         // 淘汰最旧的非在途行（见 `enforce_queue_limit`）。
         //
         // 投递模式在入队这一刻确定：探针显示存在北向消费者（含已配置但暂时
-        // 断开的 MQTT）→ 正常待投递行；无任何消费者 → 仅作本地历史的
-        // `history_only` 行，后续热启用 MQTT 也不会被补传。
+        // 断开的 MQTT）→ 保留策略分类；无任何消费者 → 全部仅作本地历史，
+        // 后续热启用 MQTT 也不会被补传。
         let disk_ok = self.disk_ok.load(std::sync::atomic::Ordering::Relaxed);
-        let history_only = !self.north_consumer_present();
+        let has_consumer = self.north_consumer_present();
+        let points: Vec<ClassifiedPoint> = if has_consumer {
+            points
+        } else {
+            points
+                .into_iter()
+                .map(|cp| ClassifiedPoint::new(cp.point, UplinkClass::HistoryOnly))
+                .collect()
+        };
+        let has_urgent = points.iter().any(|cp| cp.uplink_class.is_urgent());
         if !disk_ok {
-            // P3：原实现在此处向 EventBus 发布 Critical 告警事件，但 EventBus
-            // 生产侧零订阅者，事件投递后即被丢弃——真正生效的告警是紧随其后的
-            // tracing::warn!（含 reason / 缓冲量 / 丢弃数）。故此处不再重复发布。
-            // Bug 170: 复用 push_into_fallback（超容量按优先级淘汰）——与队列任务
-            // 写失败回退共用同一实现，避免两处淘汰策略漂移。
-            // Bug 183 (N01): 磁盘满属于「系统级」事件，不应触发反弹上限。
-            // 传 `&mut 0u32` 等价于"本路径不消耗反弹计数"——disk_ok 恢复后
-            // flush_fallback 自然把数据落盘。
-            let restored = self.restore_points_to_fallback(points, history_only, "disk full");
+            let restored = self.restore_points_to_fallback(points, "disk full");
             if restored.dropped == 0 {
                 if !self
                     .fallback_warned
                     .swap(true, std::sync::atomic::Ordering::Relaxed)
                 {
-                    // 仅在「进入 fallback 的沿」WARN 一次，避免磁盘持续满时每次入队刷屏。
                     tracing::warn!(
                         "queue fallback active (reason=disk full, nothing lost): {} points buffered (cap={})",
                         restored.depth,
@@ -440,17 +410,10 @@ impl DataQueue {
             return Ok(());
         }
         // 磁盘正常：先 flush fallback 缓冲
-        // 已退出 fallback：复位告警沿标记，下次进入时重新 WARN 一次
         self.fallback_warned
             .store(false, std::sync::atomic::Ordering::Relaxed);
         if let Err(e) = self.flush_fallback().await {
-            // flush 失败时已有旧缓冲被恢复；当前这批新点也必须保留进 fallback，
-            // 否则 `?` 直接返回会把本批数据静默丢弃（actor 退出/通道关闭场景）。
-            let restored = self.restore_points_to_fallback(
-                points,
-                history_only,
-                "enqueue after flush failure",
-            );
+            let restored = self.restore_points_to_fallback(points, "enqueue after flush failure");
             tracing::warn!(
                 "enqueue after flush failure: retained {} points in fallback (dropped by priority={}, depth={}): {}",
                 restored.retained,
@@ -463,134 +426,13 @@ impl DataQueue {
         // DD-17：落库路径恢复，降级态归零（flush 成功后缓冲已清空）。
         sync_degraded_metrics(&self.metrics, 0, false);
         self.tx
-            .send(QueueCommand::Enqueue {
-                points,
-                history_only,
-            })
+            .send(QueueCommand::EnqueueClassified { points })
             .await
-            .map_err(|e| GatewayError::Queue(format!("enqueue failed: {}", e)))
-    }
-
-    /// S2: 从 fallback 缓冲数据刷新到 SQLite 队列
-    ///
-    /// #1 修复（数据丢失）：原实现先 `drain` 缓冲再 `tx.send`，send 失败
-    /// 时（actor 已退出 / 通道满）`items` 被 drop，整批点永久丢失。    
-    /// 改为：drain 后尝试 send；失败时把整批**推回缓冲头部**（复用    
-    /// `push_into_fallback` 的优先级淘汰语义，超容仍按策略踢最低优先级）。    
-    /// 配合 Bug 183 (N01) 反弹计数：本路径不消耗反弹轮次（哨兵 0u32），
-    /// 留给下次再试；enqueue() 失败回退的同源反弹由任务侧计数。
-    pub async fn flush_fallback(&self) -> GatewayResult<()> {
-        let items: Vec<BufferedPoint> = {
-            let mut buf = self.fallback_buffer.lock();
-            if buf.is_empty() {
-                // DD-17：空缓冲的 flush 说明已无内存滞留数据，降级态应归零。
-                sync_degraded_metrics(&self.metrics, 0, false);
-                return Ok(());
-            }
-            buf.drain(..).collect()
-        };
-        let n = items.len();
-        tracing::info!("flushing {} points from fallback to SQLite", n);
-        // #1：send 失败后批次已被包成 QueueCommand 移交进 mpsc；
-        // 拿不回来——所以先 clone 一份完整条目作为兜底副本。
-        // 兜底只在失败路径使用，正常路径 clone 很廉价（≤5000 个点）。
-        let backup = items.clone();
-        for (points, history_only) in group_by_mode(items) {
-            if let Err(e) = self
-                .tx
-                .send(QueueCommand::Enqueue {
-                    points,
-                    history_only,
-                })
-                .await
-            {
-                // 推回缓冲（用兜底副本）。若超容，按优先级淘汰
-                // （与 enqueue 失败回退同源实现，避免策略漂移）。
-                let restored =
-                    self.restore_buffered_to_fallback(backup, "flush fallback send failed");
-                tracing::warn!(
-                    "flush fallback send failed, restored {} points to buffer (dropped by priority={}, depth={}): {}",
-                    restored.retained,
-                    restored.dropped,
-                    restored.depth,
-                    e
-                );
-                return Err(GatewayError::Queue(format!(
-                    "flush fallback send failed ({} points restored to buffer): {}",
-                    n, e
-                )));
-            }
+            .map_err(|e| GatewayError::Queue(format!("enqueue failed: {}", e)))?;
+        if has_urgent && has_consumer {
+            self.urgent_notify.notify_one();
         }
-        // DD-17：flush 成功 → 缓冲已清空，降级态归零。
-        sync_degraded_metrics(&self.metrics, 0, false);
         Ok(())
-    }
-
-    /// P4：**同步**冲刷 fallback 缓冲到存储后端（**不经 actor 通道**）。
-    ///
-    /// 供硬件看门狗 abort 前使用。看门狗触发的正是「进程卡死」场景，此时
-    /// queue actor 可能已无法被调度——走 `tx.send` 的异步 [`Self::flush_fallback`]
-    /// 会永久挂住（看门狗的 3s 超时最终仍会 abort，数据照样丢）。
-    ///
-    /// 本方法在调用线程内直接调用存储后端（后端自带锁，见 `QueueStorage`
-    /// 契约「实现方负责内部同步」），因此即使 tokio 运行时卡死也能把内存中的
-    /// 待落库数据写进 SQLite。
-    ///
-    /// 写失败时按与 `flush_fallback` 相同的语义把数据点推回缓冲头部，
-    /// 保证「冲刷失败 ≠ 丢数据」。
-    pub fn flush_fallback_sync(&self) -> GatewayResult<usize> {
-        let items: Vec<BufferedPoint> = {
-            let mut buf = self.fallback_buffer.lock();
-            if buf.is_empty() {
-                return Ok(0);
-            }
-            buf.drain(..).collect()
-        };
-        let n = items.len();
-        let backup = items.clone();
-        let mut inserted = 0usize;
-        let mut failure = None;
-        for (points, history_only) in group_by_mode(items) {
-            let res = if history_only {
-                self.storage.enqueue_history_batch(&points)
-            } else {
-                self.storage.enqueue_batch(&points)
-            };
-            match res {
-                Ok(k) => inserted += k,
-                Err(e) => {
-                    failure = Some(e);
-                    break;
-                }
-            }
-        }
-        match failure {
-            None => {
-                if inserted < n {
-                    // 部分坏点被跳过（逐行 INSERT 失败）——与普通入队路径同一语义。
-                    tracing::warn!(
-                        "sync flush fallback: inserted {}/{} points (bad points skipped)",
-                        inserted,
-                        n
-                    );
-                }
-                // DD-17：同步冲刷成功 → 内存已无滞留数据。
-                sync_degraded_metrics(&self.metrics, 0, false);
-                Ok(inserted)
-            }
-            Some(e) => {
-                let restored =
-                    self.restore_buffered_to_fallback(backup, "sync flush fallback failed");
-                tracing::warn!(
-                    "sync flush fallback failed, restored {} points to buffer (dropped by priority={}, depth={}): {}",
-                    restored.retained,
-                    restored.dropped,
-                    restored.depth,
-                    e
-                );
-                Err(e)
-            }
-        }
     }
 
     /// 出队（按 ID 升序，保证时序）
@@ -607,7 +449,36 @@ impl DataQueue {
             .map_err(|e| GatewayError::Queue(format!("dequeue recv failed: {}", e)))?
     }
 
-    /// 快照折叠（`report_mode = snapshot`）：把「非最新」的未送达行标记为已送达。
+    /// 把已落库的仅本地历史行升级为待上行行（最新快照/周期合并/心跳延迟决策）。
+    ///
+    /// 无北向消费者时不升级（行保持 history_only，后续启用也不补传）。
+    pub async fn promote_history(&self, points: Vec<DataPoint>, class: UplinkClass) {
+        if points.is_empty() || class.is_history_only() || !self.north_consumer_present() {
+            return;
+        }
+        let is_urgent = class.is_urgent();
+        if let Err(e) = self.tx.send(QueueCommand::Promote { points, class }).await {
+            tracing::warn!("promote history send failed: {}", e);
+            return;
+        }
+        if is_urgent {
+            self.urgent_notify.notify_one();
+        }
+    }
+
+    /// 仅出队紧急上行行（变化立即上报唤醒路径；不触碰周期行）。
+    #[cfg_attr(feature = "tracing", tracing::instrument(skip(self), fields(limit = limit)))]
+    pub async fn dequeue_urgent(&self, limit: usize) -> GatewayResult<Vec<QueuedItem>> {
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(QueueCommand::DequeueUrgent { limit, reply })
+            .await
+            .map_err(|e| GatewayError::Queue(format!("dequeue urgent send failed: {}", e)))?;
+        rx.await
+            .map_err(|e| GatewayError::Queue(format!("dequeue urgent recv failed: {}", e)))?
+    }
+
+    /// 快照折叠（已退役：上报策略由点位级 ReportPolicy 统一处理，保留接口供历史测试）。
     ///
     /// 由上报循环**每周期调用一次**（而不是每批一次），返回值包含折叠行数与本周期
     /// 出队上界 `cutoff`（折叠时刻的 `MAX(id)`），供本轮 `dequeue_snapshot` 使用。

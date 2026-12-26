@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 use validator::Validate;
 
-use crate::engine::model::{AggFn, ByteOrder, PointDataType};
+use crate::engine::model::{ByteOrder, PointDataType};
 
 use super::{
     validate_non_zero_interval, validate_optional_point_timeout, validate_protocol, validate_ratio,
@@ -106,27 +106,6 @@ pub fn apply_device_ratio_defaults(points: &mut [PointConfig], devices: &[Device
             p.pt_ratio = dev.pt_ratio;
         }
     }
-}
-
-/// 聚合窗口上限（秒，30 天）。
-///
-/// 运行期用 `window * 1000` 换算毫秒并转 `i64`；无上限时超大值会在 debug 构建
-/// 乘法溢出 panic、release 构建回绕成负数，导致聚合窗口对齐/补齐逻辑失效。
-pub const MAX_AGGREGATION_WINDOW_SECS: u64 = 2_592_000;
-
-/// 聚合配置（§3.6）
-#[derive(
-    Debug, Clone, PartialEq, Serialize, Deserialize, Validate, schemars::JsonSchema, ts_rs::TS,
-)]
-#[ts(export)]
-pub struct AggregationConfig {
-    /// 聚合窗口（秒，1~2592000；0 会让窗口永不闭合，过大导致毫秒换算溢出）
-    #[validate(range(min = 1, max = 2592000))]
-    #[ts(type = "number")]
-    pub window: u64,
-
-    /// 聚合函数
-    pub function: AggFn,
 }
 
 /// 点位配置（§3.7，核心）
@@ -230,13 +209,10 @@ pub struct PointConfig {
     #[validate(custom(function = "validate_ratio"))]
     pub pt_ratio: Option<f64>,
 
-    /// 死区阈值
-    #[serde(default = "default_deadband")]
-    pub deadband: f64,
-
-    /// 变化才上传
-    #[serde(default)]
-    pub on_change: bool,
+    /// 数据点上报策略；None = 继承全局 `reporting.default_policy`
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub report_policy: Option<super::report_policy::ReportPolicy>,
 
     pub unit: Option<String>,
 
@@ -247,9 +223,6 @@ pub struct PointConfig {
     /// 报警低限（值低于此阈值触发报警），None=不启用低限报警
     #[serde(default)]
     pub alarm_low: Option<f64>,
-
-    /// 聚合配置，None=不聚合
-    pub aggregation: Option<AggregationConfig>,
 
     /// Modbus 北向寄存器地址（显式指定，None=自动分配）
     #[serde(default)]
@@ -392,12 +365,10 @@ impl Default for PointConfig {
             formula: None,
             ct_ratio: None,
             pt_ratio: None,
-            deadband: default_deadband(),
-            on_change: false,
+            report_policy: None,
             unit: None,
             alarm_high: None,
             alarm_low: None,
-            aggregation: None,
             modbus_register: None,
             writable: false,
             write_only: false,
@@ -585,9 +556,6 @@ fn default_scale() -> f64 {
     1.0
 }
 fn default_offset() -> f64 {
-    0.0
-}
-fn default_deadband() -> f64 {
     0.0
 }
 fn default_enabled() -> bool {

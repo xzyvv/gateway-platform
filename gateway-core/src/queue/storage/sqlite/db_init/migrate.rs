@@ -19,7 +19,9 @@ use crate::engine::error::{GatewayError, GatewayResult};
 /// - v5：`data_queue` 补 `history_only` 列（无北向消费者时采集的仅本地历史行，
 ///   不参与 dequeue/补传；旧行默认 0 = 按原语义可投递），并补待投递出队 /
 ///   retention 清理两条部分索引。
-pub(super) const SCHEMA_VERSION: i32 = 5;
+/// - v6：`data_queue` 补 `uplink_class` 列（`history_only` / `periodic` / `urgent`），
+///   按旧 `history_only` 回填；补紧急上行出队部分索引。
+pub(super) const SCHEMA_VERSION: i32 = 6;
 
 fn read_schema_version(conn: &Connection) -> GatewayResult<i32> {
     conn.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))
@@ -67,6 +69,10 @@ pub(super) fn migrate_schema(conn: &Connection) -> GatewayResult<()> {
     if from < 5 {
         migrate_to_v5(conn)?;
         write_schema_version(conn, 5)?;
+    }
+    if from < 6 {
+        migrate_to_v6(conn)?;
+        write_schema_version(conn, 6)?;
     }
     Ok(())
 }
@@ -191,6 +197,27 @@ fn migrate_to_v5(conn: &Connection) -> GatewayResult<()> {
         [],
     )
     .map_err(|e| GatewayError::Queue(format!("create retention index failed: {}", e)))?;
+    Ok(())
+}
+
+/// v5 → v6：`data_queue` 补 `uplink_class` 列并按旧 `history_only` 回填。
+fn migrate_to_v6(conn: &Connection) -> GatewayResult<()> {
+    ensure_column(
+        conn,
+        "ALTER TABLE data_queue ADD COLUMN uplink_class TEXT NOT NULL DEFAULT 'periodic'",
+        "uplink_class",
+    )?;
+    conn.execute(
+        "UPDATE data_queue SET uplink_class = CASE WHEN history_only = 1 THEN 'history_only' ELSE 'periodic' END",
+        [],
+    )
+    .map_err(|e| GatewayError::Queue(format!("backfill uplink_class failed: {}", e)))?;
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_queue_urgent ON data_queue(id) \
+         WHERE in_flight = 0 AND delivered = 0 AND uplink_class = 'urgent'",
+        [],
+    )
+    .map_err(|e| GatewayError::Queue(format!("create urgent index failed: {}", e)))?;
     Ok(())
 }
 

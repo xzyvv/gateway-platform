@@ -56,7 +56,37 @@ let tplMeterUserSet = false;
 /* 「添加点位」小表单的草稿：按模板 id 存。表单会随详情区重建（切模板 / 切页 / 保存），
    不存的话已填内容静默丢失 —— 实测填了名称再切模板回来就空了 */
 let tplAddDrafts = {};
-const TPL_ADD_FIELDS = ['tplPtKind','tplPtName','tplPtUnit','tplPtDesc','tplPtReg','tplPtAddr','tplPtType','tplPtScale','tplPtSrcs','tplPtExpr'];
+const TPL_ADD_FIELDS = ['tplPtKind','tplPtName','tplPtUnit','tplPtDesc','tplPtReg','tplPtAddr','tplPtType','tplPtScale','tplPtSrcs','tplPtExpr',
+  'tplPtStrategy','tplPtWindow','tplPtFunc','tplPtDeadband','tplPtHeartbeat'];
+/* 模板点位上报策略：从一组取值函数/输入中解析并校验（与点位抽屉同口径） */
+function tplPolicyFields(get, old){
+  const strategy = String(get('reportStrategy') || '').trim();
+  if(strategy && ['full_detail','latest_snapshot','window_aggregate','immediate','coalesced'].indexOf(strategy) < 0){
+    return {ok:false, msg:'上报策略取值非法', field:'reportStrategy'};
+  }
+  const deadRaw = String(get('deadband') || '').trim();
+  const dead = deadRaw === '' ? 0 : Number(deadRaw);
+  if(!isFinite(dead) || dead < 0) return {ok:false, msg:'死区必须为 >= 0 的数值', field:'deadband'};
+  const hbRaw = String(get('heartbeat') || '').trim();
+  const hb = hbRaw === '' ? 0 : Number(hbRaw);
+  if(!isFinite(hb) || hb < 0 || Math.round(hb) !== hb) return {ok:false, msg:'心跳必须为 >= 0 的整数秒', field:'heartbeat'};
+  let win = '';
+  let func = String(get('reportFunc') || 'last').trim() || 'last';
+  if(strategy === 'window_aggregate'){
+    win = String(get('reportWindow') || '').trim();
+    const wn = Number(win);
+    if(!win || !isFinite(wn) || Math.round(wn) !== wn || wn < 1 || wn > 2592000){
+      return {ok:false, msg:'聚合窗口必须为 1~2592000 的整数秒', field:'reportWindow'};
+    }
+    win = String(wn);
+    if(['last','avg','max','min','sum'].indexOf(func) < 0) return {ok:false, msg:'聚合函数取值非法', field:'reportFunc'};
+  }else if(win){
+    const wn = Number(win);
+    if(isFinite(wn) && Math.round(wn) === wn && wn >= 1 && wn <= 2592000) win = String(wn);
+    else win = '';
+  }
+  return {ok:true, data:{reportStrategy:strategy, reportWindow:win, reportFunc:func, deadband:String(dead), heartbeat:String(hb)}};
+}
 /* ---------- 取用 ---------- */
 function tplById(id){ return pointTemplates.find(t => t.id === id) || null; }
 /* 模板重名兜底：同名时追加「(2)」「(3)」…。导入同一份文件两次、或删掉中间模板后新建，
@@ -325,6 +355,7 @@ function tplPointsBlock(t){
       <td>${escHtml(p.type || (p.virt ? 'Float' : '—'))}</td>
       <td>${escHtml(p.scale || '1')}</td>
       <td>${escHtml(p.unit || '—')}</td>
+      <td><span class="tag${p.reportStrategy ? ' rw' : ''}" title="${escHtml(typeof reportPolicyTitle === 'function' ? reportPolicyTitle(p) : '')}">${escHtml(typeof reportPolicyLabel === 'function' ? reportPolicyLabel(p) : (p.reportStrategy || '继承'))}</span></td>
       <td class="tpl-erow-act">
         <button class="fp-lnk" data-tpedit="${i}" title="就地修改该点位">编辑</button>
         <button class="fp-lnk" data-tpdel="${i}" title="从模板中移除该点位">移除</button>
@@ -335,7 +366,7 @@ function tplPointsBlock(t){
   return `
     <div class="tpl-tblwrap">
       <table class="tpl-table">
-        <thead><tr><th>名称 / 说明</th><th>${isModbus ? '寄存器地址 / 公式' : '数据标识 / 公式'}</th><th>类型</th><th>偏移（固定）</th><th>单位</th><th>操作</th></tr></thead>
+        <thead><tr><th>名称 / 说明</th><th>${isModbus ? '寄存器地址 / 公式' : '数据标识 / 公式'}</th><th>类型</th><th>偏移（固定）</th><th>单位</th><th>上报策略</th><th>操作</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>`;
@@ -367,6 +398,19 @@ function tplEditRow(p, i, t){
         : `<select class="tpl-in" data-ek="type">${['Boolean','Short','Word','Float'].map(x => `<option${x === p.type ? ' selected' : ''}>${x}</option>`).join('')}</select>`}</td>
       <td><input class="tpl-in" data-ek="scale" value="${escHtml(p.scale || '1')}" /></td>
       <td><input class="tpl-in" data-ek="unit" value="${escHtml(p.unit || '')}" placeholder="如 V" /></td>
+      <td>
+        <div class="tpl-estack">
+          <select class="tpl-in" data-ek="reportStrategy">${REPORT_STRATEGIES.map(o => `<option value="${o.v}"${(p.reportStrategy || '') === o.v ? ' selected' : ''}>${escHtml(o.label)}</option>`).join('')}</select>
+          <div class="gw-flex-only">
+            <input class="tpl-in" data-ek="reportWindow" value="${escHtml(p.reportWindow || '')}" placeholder="窗口 s" title="聚合窗口（秒，仅窗口聚合）" />
+            <select class="tpl-in" data-ek="reportFunc">${REPORT_FUNCS.map(o => `<option value="${o.v}"${(p.reportFunc || 'last') === o.v ? ' selected' : ''}>${escHtml(o.v)}</option>`).join('')}</select>
+          </div>
+          <div class="gw-flex-only">
+            <input class="tpl-in" data-ek="deadband" value="${escHtml(p.deadband || '0')}" placeholder="死区" title="死区阈值（>=0）" />
+            <input class="tpl-in" data-ek="heartbeat" value="${escHtml(p.heartbeat || '0')}" placeholder="心跳 s" title="心跳周期（秒，0=关闭）" />
+          </div>
+        </div>
+      </td>
       <td class="tpl-erow-act">
         <button class="fp-lnk" id="tplPtRowSave">保存</button>
         <button class="fp-lnk" id="tplPtRowCancel">取消</button>
@@ -438,13 +482,18 @@ function tplSaveRow(i){
     }
     p = {name: name, di: di, type: get('type') || old.type || 'Word', scale: get('scale') || '1', unit: unit, desc: desc};
   }
+  const pol = tplPolicyFields(get, old);
+  if(!pol.ok){
+    tplShowError(pol.msg, f(pol.field));
+    return;
+  }
   /* 保留原点位的运行时字段（由设备保存来的点位带 val / q 等，不因改地址丢掉） */
   const keep = {};
   ['val','q','en','cmd','perm','byte','word','offset','deadband','ct','pt','formula','interval','timeout',
-   'alarmHi','alarmLo','writeMin','writeMax','onChange'].forEach(k => {
+   'alarmHi','alarmLo','writeMin','writeMax','reportStrategy','reportWindow','reportFunc','heartbeat'].forEach(k => {
     if(old[k] !== undefined) keep[k] = old[k];
   });
-  t.points[i] = Object.assign(keep, p);
+  t.points[i] = Object.assign(keep, p, pol.data);
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   tplEditIdx = -1;
   tplClearError();
@@ -526,6 +575,13 @@ function tplPointForm(t){
       <div class="fld gw-flex-2"><label>源寄存器（逗号分隔的 5 位绝对地址）</label><input id="tplPtSrcs" placeholder="如 30064,30065" /></div>
       <div class="fld gw-flex-2"><label>计算公式</label><input id="tplPtExpr" placeholder="如 (R1*65536+R2)/1000" /></div>
     </div>
+    <div class="fp-frow">
+      <div class="fld"><label>上报策略</label><select id="tplPtStrategy"><option value="">继承全局默认</option><option value="full_detail">周期·全量明细</option><option value="latest_snapshot">周期·最新快照</option><option value="window_aggregate">周期·窗口聚合</option><option value="immediate">变化·立即上报</option><option value="coalesced">变化·周期合并</option></select></div>
+      <div class="fld"><label>聚合窗口(s)</label><input id="tplPtWindow" type="number" min="1" max="2592000" placeholder="如 60" /></div>
+      <div class="fld"><label>聚合函数</label><select id="tplPtFunc"><option value="last">last</option><option value="avg">avg</option><option value="max">max</option><option value="min">min</option><option value="sum">sum</option></select></div>
+      <div class="fld"><label>死区(≥0)</label><input id="tplPtDeadband" type="number" min="0" step="any" value="0" /></div>
+      <div class="fld"><label>心跳(s)</label><input id="tplPtHeartbeat" type="number" min="0" step="1" value="0" /></div>
+    </div>
     <div class="fp-rform-act">
       <button class="btn-light" id="tplPtCancel">取消</button>
       <button class="btn-light pri" id="tplPtAdd">添加</button>
@@ -580,15 +636,26 @@ function tplAddPointNow(){
       p = {name: name, di: di, type: type, scale: scale, unit: unit, desc: desc};
     }
   }
+  const addIdMap = {reportStrategy:'tplPtStrategy', reportWindow:'tplPtWindow', reportFunc:'tplPtFunc', deadband:'tplPtDeadband', heartbeat:'tplPtHeartbeat'};
+  const pol = tplPolicyFields(k => { const el = document.getElementById(addIdMap[k] || ''); return el ? el.value : ''; }, null);
+  if(!pol.ok){
+    tplShowError(pol.msg, document.getElementById(addIdMap[pol.field] || 'tplPtName'));
+    return;
+  }
+  Object.assign(p, pol.data);
   t.points.push(p);
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   tplClearError();
   tplAddOpen = true;
   tplRefreshPoints();
   /* 表单保留展开，只清空刚填的内容，便于连续录入下一个点位 */
-  ['tplPtName', 'tplPtUnit', 'tplPtDesc', 'tplPtAddr', 'tplPtSrcs', 'tplPtExpr'].forEach(id => {
+  ['tplPtName', 'tplPtUnit', 'tplPtDesc', 'tplPtAddr', 'tplPtSrcs', 'tplPtExpr', 'tplPtWindow'].forEach(id => {
     const el = $('#' + id);
     if(el) el.value = '';
+  });
+  ['tplPtStrategy','tplPtFunc','tplPtDeadband','tplPtHeartbeat'].forEach(id => {
+    const el = $('#' + id);
+    if(el) el.value = (id === 'tplPtStrategy') ? '' : (id === 'tplPtFunc' ? 'last' : '0');
   });
   /* 草稿同步清掉，否则切页回来会把刚提交过的内容又填回表单 */
   delete tplAddDrafts[tplCur];
@@ -798,7 +865,7 @@ function tplNewBlank(){
 }
 /* 模板只保留配置项：val / q / cmd 是运行时读数与写命令、wr 由 perm 推导，都不属于模板内容 */
 const TPL_PT_KEYS = ['pid','name','virt','expr','srcs','unit','desc','addr','reg','di','type','scale','perm','en','byte','word',
-  'interval','timeout','offset','deadband','ct','pt','formula','onChange','alarmHi','alarmLo','writeMin','writeMax'];
+  'interval','timeout','offset','deadband','reportStrategy','reportWindow','reportFunc','heartbeat','ct','pt','formula','alarmHi','alarmLo','writeMin','writeMax'];
 function tplExportPoint(p){
   const out = {};
   TPL_PT_KEYS.forEach(k => { if(p[k] !== undefined) out[k] = p[k]; });

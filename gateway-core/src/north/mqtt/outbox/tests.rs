@@ -1642,3 +1642,61 @@ fn drop_exhausted_pending_zero_max_keeps_fresh_rows() {
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].1.data_id, 1);
 }
+
+#[test]
+fn alarm_outbox_enqueue_pending_retry_ack() {
+    let (_dir, dir) = tempdir();
+    let mut store = OutboxStore::open(&dir.join("alarm.db")).expect("open");
+    let now = 1_700_000_000_000i64;
+
+    let (id1, dropped1) = store
+        .enqueue_alarm("/gw/alarm", b"{\"eventId\":\"e1\"}", now)
+        .expect("enqueue 1");
+    let (id2, dropped2) = store
+        .enqueue_alarm("/gw/system/alarm", b"{\"eventId\":\"e2\"}", now + 1)
+        .expect("enqueue 2");
+    assert_eq!(dropped1, 0);
+    assert_eq!(dropped2, 0);
+    assert!(id2 > id1);
+    assert_eq!(store.alarm_outbox_len().expect("len"), 2);
+
+    let pending = store.pending_alarms(10).expect("pending");
+    assert_eq!(pending.len(), 2);
+    assert_eq!(pending[0].topic, "/gw/alarm");
+    assert_eq!(pending[0].payload, b"{\"eventId\":\"e1\"}");
+    assert_eq!(pending[1].topic, "/gw/system/alarm");
+    assert_eq!(pending[0].attempt_count, 0);
+
+    // 发布失败：保留行并累加尝试次数
+    store.mark_alarm_attempt(id1, now + 100).expect("attempt");
+    let pending = store.pending_alarms(10).expect("pending after attempt");
+    assert_eq!(pending[0].attempt_count, 1);
+    assert_eq!(store.alarm_outbox_len().expect("len"), 2);
+
+    // PubAck 后删除确认行
+    store.delete_alarm(id1).expect("delete");
+    let pending = store.pending_alarms(10).expect("pending after delete");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].id, id2);
+}
+
+#[test]
+fn alarm_outbox_ttl_cleanup_counts_dropped() {
+    let (_dir, dir) = tempdir();
+    let mut store = OutboxStore::open(&dir.join("alarm_ttl.db")).expect("open");
+    let t0 = 1_700_000_000_000i64;
+
+    store.enqueue_alarm("/gw/alarm", b"old", t0).expect("old");
+    // 超过 TTL 24h 后再入队：旧行被清理并计入 dropped
+    let (_, dropped) = store
+        .enqueue_alarm(
+            "/gw/alarm",
+            b"new",
+            t0 + super::alarm::ALARM_OUTBOX_TTL_MS + 1,
+        )
+        .expect("new");
+    assert_eq!(dropped, 1);
+    let pending = store.pending_alarms(10).expect("pending");
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].payload, b"new");
+}

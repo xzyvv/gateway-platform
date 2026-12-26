@@ -267,9 +267,10 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     Some(_) => errors.push(format!("{tag}.send.retry 必须是非负整数")),
                 }
             }
-            // `send.ptCycle` 映射到 `mqtt.publish_interval`、`send.reportMode` 映射到
-            // `mqtt.report_mode`（见 apply_effective_north_targets）：必须在此按同一范围校验，
-            // 避免保存时报错指向用户没编辑过的 mqtt.* 字段。
+            // `send.ptCycle` 映射到 `mqtt.publish_interval`（见
+            // apply_effective_north_targets）：必须在此按同一范围校验，避免保存时报错
+            // 指向用户没编辑过的 mqtt.* 字段。上报策略已下沉到点位级 ReportPolicy，
+            // 旧的 `send.reportMode` / `ptChange` 等字段忽略不激活。
             if t.proto == "MQTT" {
                 match t.send.get("ptCycle") {
                     None | Some(Value::Null) => {}
@@ -293,17 +294,6 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                         None => errors.push(format!("{tag}.send.ptCycle 必须是整数秒")),
                     },
                     Some(_) => errors.push(format!("{tag}.send.ptCycle 必须是整数秒")),
-                }
-                match t.send.get("reportMode") {
-                    None | Some(Value::Null) => {}
-                    Some(Value::String(s)) if s.trim().is_empty() => {}
-                    Some(Value::String(s)) if matches!(s.trim(), "stream" | "snapshot") => {}
-                    Some(Value::String(s)) => errors.push(format!(
-                        "{tag}.send.reportMode 取值非法：\"{s}\"（仅支持 stream / snapshot）"
-                    )),
-                    Some(_) => errors.push(format!(
-                        "{tag}.send.reportMode 必须是字符串 stream 或 snapshot"
-                    )),
                 }
             }
         }

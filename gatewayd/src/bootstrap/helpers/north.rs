@@ -138,6 +138,10 @@ pub(crate) async fn init_north_and_processing(
 
     // ===== Step 10: EdgeProcessor + ProcessingPipeline =====
     let edge = Arc::new(EdgeProcessor::new());
+    edge.configure(
+        config.reporting.default_policy.clone(),
+        config.mqtt.publish_interval,
+    );
     let realtime_bus = RealtimeBus::new(
         config
             .web

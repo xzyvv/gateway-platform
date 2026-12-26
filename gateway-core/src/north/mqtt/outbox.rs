@@ -62,8 +62,11 @@ pub enum OutboxMode {
     Memory,
 }
 
+mod alarm;
 mod persist;
 mod replay;
+
+pub use alarm::AlarmOutboxRow;
 
 /// Outbox 存储
 pub struct OutboxStore {
@@ -195,7 +198,16 @@ impl OutboxStore {
              CREATE TABLE IF NOT EXISTS outbox_replay_cursor (
                  protocol TEXT PRIMARY KEY,
                  after_id INTEGER NOT NULL DEFAULT 0
-             );",
+             );
+             CREATE TABLE IF NOT EXISTS alarm_outbox (
+                 id INTEGER PRIMARY KEY AUTOINCREMENT,
+                 topic TEXT NOT NULL,
+                 payload BLOB NOT NULL,
+                 created_at INTEGER NOT NULL,
+                 last_attempt_at INTEGER,
+                 attempt_count INTEGER NOT NULL DEFAULT 0
+             );
+             CREATE INDEX IF NOT EXISTS idx_alarm_outbox_id ON alarm_outbox(id);",
             )
             .map_err(|e| GatewayError::Io(format!("init outbox schema: {}", e)))?;
         // S13: 兼容旧库——添加 protocol 列。SQLite 在列已存在时返回 "duplicate column name" 错误，

@@ -53,6 +53,17 @@ pub struct MqttMetrics {
     /// 与 webhook 的 `outbox_dropped` 同口径：这一路是容量背压导致的物理删除，
     /// 与「重试用尽」不同，但同样不可恢复，必须可告警。
     pub outbox_dropped: AtomicU64,
+
+    /// 报警点级/系统级事件写入持久化 alarm_outbox 的次数。
+    pub alarm_outbox_enqueued: AtomicU64,
+    /// 报警事件收到 PubAck 并确认删除的次数。
+    pub alarm_outbox_acked: AtomicU64,
+    /// 报警事件重试/超时次数（仍保留在 outbox 等待重发）。
+    pub alarm_outbox_retry: AtomicU64,
+    /// 报警 outbox 因容量上限（10000）/TTL（24h）被淘汰的事件数。
+    pub alarm_outbox_dropped: AtomicU64,
+    /// alarm_outbox 写库失败后降级为 best-effort 直发的次数。
+    pub alarm_outbox_fallback: AtomicU64,
 }
 
 impl MqttMetrics {
@@ -102,6 +113,29 @@ impl MqttMetrics {
             "# HELP gateway_mqtt_outbox_cleanup_failed_total MQTT outbox enforce_pending_limit failed (pending rows not pruned)\n\
              # TYPE gateway_mqtt_outbox_cleanup_failed_total counter\n\
              gateway_mqtt_outbox_cleanup_failed_total {cleanup_failed}"
+        );
+        let enqueued = self.alarm_outbox_enqueued.load(Ordering::Relaxed);
+        let acked = self.alarm_outbox_acked.load(Ordering::Relaxed);
+        let retry = self.alarm_outbox_retry.load(Ordering::Relaxed);
+        let dropped = self.alarm_outbox_dropped.load(Ordering::Relaxed);
+        let fallback = self.alarm_outbox_fallback.load(Ordering::Relaxed);
+        let _ = writeln!(
+            buf,
+            "# HELP gateway_alarm_outbox_enqueued_total Alarm events persisted to durable alarm outbox\n\
+             # TYPE gateway_alarm_outbox_enqueued_total counter\n\
+             gateway_alarm_outbox_enqueued_total {enqueued}\n\
+             # HELP gateway_alarm_outbox_acked_total Alarm events acknowledged (PubAck) and removed from outbox\n\
+             # TYPE gateway_alarm_outbox_acked_total counter\n\
+             gateway_alarm_outbox_acked_total {acked}\n\
+             # HELP gateway_alarm_outbox_retry_total Alarm event publish retries/timeouts (kept in outbox)\n\
+             # TYPE gateway_alarm_outbox_retry_total counter\n\
+             gateway_alarm_outbox_retry_total {retry}\n\
+             # HELP gateway_alarm_outbox_dropped_total Alarm events dropped by capacity/TTL in outbox\n\
+             # TYPE gateway_alarm_outbox_dropped_total counter\n\
+             gateway_alarm_outbox_dropped_total {dropped}\n\
+             # HELP gateway_alarm_outbox_fallback_total Alarm events falling back to best-effort publish (DB failure)\n\
+             # TYPE gateway_alarm_outbox_fallback_total counter\n\
+             gateway_alarm_outbox_fallback_total {fallback}"
         );
     }
 }

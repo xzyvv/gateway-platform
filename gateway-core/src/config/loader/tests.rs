@@ -56,54 +56,84 @@ fn legacy_non_positive_ratio_is_sanitized() {
     assert_eq!(cfg.points[0].pt_ratio, Some(100.0));
 }
 
-/// snapshot 下聚合窗口小于上报周期：加载路径必须抬到上报周期，避免阻断启动。
+/// 旧上报字段（deadband/on_change/aggregation/report_mode）加载迁移：
+/// - on_change=true → coalesced + 旧 deadband；
+/// - aggregation → window_aggregate（聚合优先，同时 on_change 时告警）；
+/// - mqtt.report_mode=snapshot → 全局默认 latest_snapshot（未显式覆盖点位继承）；
+/// - 旧字段从配置中移除，不再落盘/校验。
 #[test]
-fn legacy_snapshot_small_aggregation_window_is_raised() {
-    use crate::config::mqtt::ReportMode;
-    use crate::config::AggregationConfig;
+fn legacy_reporting_fields_are_migrated_on_load() {
+    use crate::config::{ReportPolicy, ReportStrategy};
     use crate::engine::model::AggFn;
 
-    let mut cfg = GatewayConfig::default();
-    cfg.mqtt.enabled = true;
-    cfg.mqtt.publish_interval = 5;
-    cfg.mqtt.report_mode = ReportMode::Snapshot;
-    cfg.points = vec![crate::config::PointConfig {
-        id: "p1".to_string(),
-        aggregation: Some(AggregationConfig {
-            window: 1,
-            function: AggFn::Avg,
-        }),
-        ..Default::default()
-    }];
-
-    assert!(
-        cfg.validate_snapshot_aggregation().is_err(),
-        "未兜底前该配置必须被判非法（Web 保存路径依赖它）"
-    );
-
-    sanitize_legacy_snapshot_aggregation(&mut cfg);
-    assert_eq!(
-        cfg.points[0].aggregation.as_ref().map(|a| a.window),
-        Some(5),
-        "窗口应抬到上报周期"
-    );
-    assert!(
-        cfg.validate_snapshot_aggregation().is_ok(),
-        "兜底后必须通过校验，否则手工改配置会导致升级后网关起不来"
-    );
-
-    // stream 模式不受影响：窗口保持原值
-    cfg.mqtt.report_mode = ReportMode::Stream;
-    cfg.points[0].aggregation = Some(AggregationConfig {
-        window: 1,
-        function: AggFn::Avg,
+    let dir = tempdir().expect("tempdir");
+    let path = dir.path().join("config.json");
+    let legacy = serde_json::json!({
+        "schema_version": 1,
+        "buses": [],
+        "mqtt": {
+            "enabled": true,
+            "broker": "mqtt://127.0.0.1:1883",
+            "topic": "factory/line1",
+            "publish_interval": 10,
+            "report_mode": "snapshot"
+        },
+        "points": [
+            {
+                "id": "p_on_change", "bus": "b1", "protocol": "modbus",
+                "address": "1", "address_num": 0, "function_code": 3,
+                "interval": 1, "deadband": 0.5, "on_change": true
+            },
+            {
+                "id": "p_agg", "bus": "b1", "protocol": "modbus",
+                "address": "1", "address_num": 1, "function_code": 3,
+                "interval": 1, "deadband": 0.1, "on_change": true,
+                "aggregation": {"window": 30, "function": "avg"}
+            },
+            {
+                "id": "p_plain", "bus": "b1", "protocol": "modbus",
+                "address": "1", "address_num": 2, "function_code": 3,
+                "interval": 1
+            }
+        ]
     });
-    sanitize_legacy_snapshot_aggregation(&mut cfg);
+    std::fs::write(&path, serde_json::to_vec_pretty(&legacy).unwrap()).unwrap();
+
+    let loader = ConfigLoader::new(&path);
+    let cfg = loader.load().expect("legacy config should load");
     assert_eq!(
-        cfg.points[0].aggregation.as_ref().map(|a| a.window),
-        Some(1),
-        "stream 下窗口应保持原值"
+        cfg.reporting.default_policy.strategy,
+        ReportStrategy::LatestSnapshot,
+        "旧 report_mode=snapshot 应迁移为全局默认 latest_snapshot"
     );
+
+    let on_change = cfg.points[0].report_policy.clone().expect("迁移出策略");
+    assert_eq!(on_change.strategy, ReportStrategy::Coalesced);
+    assert_eq!(on_change.deadband, 0.5);
+
+    let agg = cfg.points[1].report_policy.clone().expect("聚合策略");
+    assert_eq!(agg.strategy, ReportStrategy::WindowAggregate);
+    assert_eq!(agg.window_secs, Some(30));
+    assert_eq!(agg.function, Some(AggFn::Avg));
+
+    assert!(
+        cfg.points[2].report_policy.is_none(),
+        "无旧覆盖点位应继承全局默认策略"
+    );
+
+    // 落盘后再加载：旧字段已清理，report_policy 保留
+    loader.save(&cfg).expect("save migrated config");
+    let raw = std::fs::read_to_string(&path).unwrap();
+    assert!(!raw.contains("\"on_change\""));
+    assert!(!raw.contains("\"aggregation\""));
+    assert!(!raw.contains("\"report_mode\""));
+    let reloaded = loader.load().expect("reload migrated config");
+    assert_eq!(reloaded.points[0].report_policy, Some(on_change));
+    assert_eq!(
+        reloaded.reporting.default_policy.strategy,
+        ReportStrategy::LatestSnapshot
+    );
+    let _ = ReportPolicy::default();
 }
 
 #[test]
@@ -839,7 +869,18 @@ fn load_maps_enabled_north_target_but_keeps_manual_channels_when_all_off() {
         north_targets: vec![mqtt_target],
         ..GatewayConfig::default()
     };
-    loader.save(&cfg).expect("save");
+    // 模拟旧版本磁盘配置：尚无 `reporting` 分节（新版本 serde 会显式写出默认值，
+    // 旧配置则完全没有该键；迁移只在旧配置形态下触发）。
+    let mut legacy_value = serde_json::to_value(&cfg).expect("serialize cfg");
+    legacy_value
+        .as_object_mut()
+        .expect("config object")
+        .remove("reporting");
+    std::fs::write(
+        &path,
+        serde_json::to_vec_pretty(&legacy_value).expect("encode cfg"),
+    )
+    .expect("write legacy config");
     assert!(!cfg.mqtt.enabled);
     let loaded = loader.load().expect("load should map enabled target");
     assert!(loaded.mqtt.enabled, "启用中的 MQTT 目标应驱动 mqtt 运行节");
@@ -850,9 +891,10 @@ fn load_maps_enabled_north_target_but_keeps_manual_channels_when_all_off() {
         loaded.mqtt.publish_interval, 60,
         "目标 send.ptCycle 应映射到 mqtt.publish_interval"
     );
-    assert!(
-        loaded.mqtt.is_snapshot(),
-        "目标 send.reportMode=snapshot 应映射到 mqtt.report_mode"
+    assert_eq!(
+        loaded.reporting.default_policy.strategy,
+        crate::config::ReportStrategy::LatestSnapshot,
+        "旧目标 send.reportMode=snapshot 应迁移为全局默认 latest_snapshot"
     );
 
     // 全 off 目标 + 手工 mqtt 配置：加载不得把手工通道关掉
@@ -905,10 +947,12 @@ fn legacy_strict_fields_are_sanitized_on_load() {
             byte_order: Some("BOGUS".to_string()),
             function_code: Some(99),
             register_count: Some(999),
-            aggregation: Some(crate::config::AggregationConfig {
-                window: u64::MAX,
-                function: crate::engine::model::AggFn::Avg,
-            }),
+            report_policy: Some(crate::config::ReportPolicy::window_aggregate(
+                u64::MAX,
+                crate::engine::model::AggFn::Avg,
+                0.0,
+                0,
+            )),
             ..Default::default()
         }],
         devices: Some(vec![dev]),
@@ -923,9 +967,9 @@ fn legacy_strict_fields_are_sanitized_on_load() {
     assert_eq!(p.function_code, None, "非法 function_code 应清空");
     assert_eq!(p.register_count, None, "越界 register_count 应清空");
     assert_eq!(
-        p.aggregation.as_ref().map(|a| a.window),
-        Some(crate::config::MAX_AGGREGATION_WINDOW_SECS),
-        "超大聚合窗口应钳到上限"
+        p.report_policy.as_ref().map(|p| p.strategy),
+        Some(crate::config::ReportStrategy::FullDetail),
+        "非法聚合策略应降级为 full_detail，避免阻断启动"
     );
     assert_eq!(
         cfg.devices.as_ref().unwrap()[0].byte_order,
@@ -938,16 +982,21 @@ fn legacy_strict_fields_are_sanitized_on_load() {
         points: vec![crate::config::PointConfig {
             id: "p0".to_string(),
             protocol: "modbus".to_string(),
-            aggregation: Some(crate::config::AggregationConfig {
-                window: 0,
-                function: crate::engine::model::AggFn::Avg,
-            }),
+            report_policy: Some(crate::config::ReportPolicy::window_aggregate(
+                0,
+                crate::engine::model::AggFn::Avg,
+                0.0,
+                0,
+            )),
             ..Default::default()
         }],
         ..GatewayConfig::default()
     };
     sanitize_legacy_strict_fields(&mut cfg0);
-    assert_eq!(cfg0.points[0].aggregation.as_ref().unwrap().window, 1);
+    assert_eq!(
+        cfg0.points[0].report_policy.as_ref().unwrap().strategy,
+        crate::config::ReportStrategy::FullDetail
+    );
 }
 
 /// 存量表计手工点位缺 DI / 地址非法：加载兜底为停用并留痕，不能阻断整机升级启动。

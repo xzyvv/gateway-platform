@@ -22,6 +22,7 @@ impl GatewayConfig {
             let from = self.schema_version;
             match from {
                 0 => self.migrate_v0_to_v1(),
+                1 => self.migrate_v1_to_v2(),
                 _ => {
                     return Err(format!(
                         "未知的配置 schema 版本 {}，无法迁移到 {}",
@@ -42,5 +43,24 @@ impl GatewayConfig {
     fn migrate_v0_to_v1(&mut self) {
         // 预留：未来新增字段时在此设置默认值
         // 例如：self.mqtt.some_new_field = Some(default_value());
+    }
+
+    /// v1 → v2 迁移：上报策略模型统一。
+    ///
+    /// 旧的 `points[].deadband / on_change / aggregation` 与 `mqtt.report_mode`
+    /// 已在反序列化前由 loader 的 [`super::legacy_reporting`] 转换为
+    /// `report_policy` / `reporting.default_policy`；本步骤只负责版本号推进，
+    /// 并兜底确保全局默认策略存在（`#[serde(default)]` 已保证）。
+    fn migrate_v1_to_v2(&mut self) {
+        // 旧字段转换在反序列化前由 loader 的 legacy_reporting 完成；
+        // 这里只确保全局默认策略处于合法默认值（full_detail）。
+        if !self
+            .reporting
+            .default_policy
+            .semantic_errors("reporting.default_policy")
+            .is_empty()
+        {
+            self.reporting = super::ReportingConfig::default();
+        }
     }
 }

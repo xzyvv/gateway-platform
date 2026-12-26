@@ -8,7 +8,6 @@ use std::time::Duration;
 
 use crate::config::PointConfig;
 use crate::engine::model::{DataPoint, Quality};
-use crate::pipeline::CollectedBatch;
 use crate::south::protocol::{Collector, CollectorError, CollectorResult, ResultSlots};
 #[cfg(feature = "tracing")]
 use tracing::Instrument;
@@ -408,52 +407,26 @@ impl Scheduler {
         self.group_stops.lock().insert(key, group_stop_tx);
     }
 
-    /// 聚合窗口刷新任务
+    /// 上报策略周期 tick 任务：驱动窗口聚合、最新快照、周期合并、心跳输出。
     pub(crate) fn spawn_aggregation_flush(self: &Arc<Self>) {
         let self_arc = self.clone();
         let shutdown = self.shutdown_rx.clone();
-        let handle = crate::engine::supervision::spawn_supervised("aggregation_flush", move || {
+        let handle = crate::engine::supervision::spawn_supervised("policy_tick", move || {
             let self_arc = self_arc.clone();
             let mut shutdown = shutdown.clone();
             async move {
                 loop {
                     tokio::select! {
                         _ = shutdown.changed() => {
-                            if *shutdown.borrow() { break; }
-                        }
-                        _ = tokio::time::sleep(Duration::from_secs(1)) => {
-                            let points_snapshot = self_arc.points.lock().clone();
-                            let aggregated = self_arc.pipeline.flush_aggregated(&points_snapshot);
-                            if !aggregated.is_empty() {
-                                // 聚合下标错配修复：原实现为
-                                //   `points_snapshot.iter().cloned().zip(aggregated.into_iter())`
-                                // 但 `aggregated` 只包含「配置了聚合的点」的输出（同一点位跨多个
-                                // 窗口时还会产出多条），与完整点位表的长度/顺序毫无对应关系。
-                                // 按下标配对会把聚合值安到别的点位配置上 → 该值被别的点位的
-                                // 死区/变化上传阈值过滤，配置读错、判定错。
-                                // 改为按 `point_id` 查表配对；查不到配置的输出（点位已被删除或
-                                // 重载移除）直接丢弃。PointConfig 原样透传即可——"聚合值不得再次
-                                // 入窗"由 `CollectedBatch::flushed` 标记 + `process_flushed`
-                                // 路径保证，不依赖改动点位配置字段。
-                                let by_id: HashMap<&str, &PointConfig> = points_snapshot
-                                    .iter()
-                                    .map(|p| (p.id.as_str(), p))
-                                    .collect();
-                                let items = aggregated
-                                    .into_iter()
-                                    .filter_map(|dp| {
-                                        by_id
-                                            .get(dp.point_id.as_str())
-                                            .map(|p| ((*p).clone(), dp))
-                                    })
-                                    .collect::<Vec<_>>();
-                                if !items.is_empty() {
-                                    let _ = self_arc
-                                        .pipeline
-                                        .submit(CollectedBatch::flushed(items))
-                                        .await;
-                                }
+                            if *shutdown.borrow() {
+                                let points_snapshot = self_arc.points.lock().clone();
+                                self_arc.pipeline.flush_policies(&points_snapshot).await;
+                                break;
                             }
+                        }
+                        _ = tokio::time::sleep(Duration::from_millis(250)) => {
+                            let points_snapshot = self_arc.points.lock().clone();
+                            self_arc.pipeline.tick_policies(&points_snapshot).await;
                         }
                     }
                 }
@@ -461,7 +434,7 @@ impl Scheduler {
         });
         self.handles
             .lock()
-            .insert("_aggregation_flush".to_string(), handle);
+            .insert("_policy_tick".to_string(), handle);
     }
 }
 

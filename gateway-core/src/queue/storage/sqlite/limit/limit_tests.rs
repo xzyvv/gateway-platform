@@ -334,7 +334,8 @@ fn retention_protects_in_flight_rows() {
 #[test]
 fn enqueue_batch_empty_early_returns_without_opening_tx() {
     let mut conn = setup_conn();
-    let n = SqliteStorage::enqueue_batch(&mut conn, &[], false).expect("empty batch");
+    let n = SqliteStorage::enqueue_batch(&mut conn, &[], crate::queue::UplinkClass::Periodic)
+        .expect("empty batch");
     assert_eq!(n, 0);
     assert_eq!(row_count(&conn), 0, "空 batch 不应写任何行");
 

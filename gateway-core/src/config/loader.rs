@@ -119,9 +119,12 @@ impl ConfigLoader {
         // 配置分片：展开 include 引用，合并为单个 JSON Value。
         // expand_includes 内部处理文件读取、JSON 解析、递归 include 展开。
         // 返回的 Value 已移除 include 字段，可直接做 schema 校验 + 反序列化。
-        let value = super::shard::expand_includes(&self.path).map_err(|e| {
+        let mut value = super::shard::expand_includes(&self.path).map_err(|e| {
             GatewayError::Config(prefix(format!("expand config includes failed: {}", e)))
         })?;
+        // 旧上报字段（deadband/on_change/aggregation/report_mode）在反序列化前迁移为
+        // 统一 ReportPolicy；旧字段本身从 Value 中移除，新结构由 schema/serde 正常校验。
+        super::legacy_reporting::migrate_gateway_value(&mut value);
         if let Err(errs) = super::schema::validate_value(&value) {
             return Err(GatewayError::Config(prefix(format!(
                 "schema validate config failed: {}",
@@ -150,7 +153,6 @@ impl ConfigLoader {
         sanitize_legacy_ratios(&mut cfg);
         sanitize_legacy_point_scale_and_formula(&mut cfg);
         sanitize_legacy_strict_fields(&mut cfg);
-        sanitize_legacy_snapshot_aggregation(&mut cfg);
         cfg.validate_all().map_err(|errs| {
             GatewayError::Config(prefix(format!(
                 "validate config failed: {}",
@@ -399,21 +401,15 @@ fn sanitize_legacy_strict_fields(cfg: &mut GatewayConfig) {
                 }
             }
         }
-        if let Some(agg) = p.aggregation.as_mut() {
-            if agg.window == 0 {
-                tracing::warn!(
-                    "point '{}' aggregation.window=0（窗口永不闭合），已按 1s 加载；请手工修正聚合窗口",
-                    p.id
-                );
-                agg.window = 1;
-            } else if agg.window > crate::config::MAX_AGGREGATION_WINDOW_SECS {
-                tracing::warn!(
-                    "point '{}' aggregation.window={} 超过上限 {}s（毫秒换算会溢出），已按上限加载；请手工修正",
-                    p.id,
-                    agg.window,
-                    crate::config::MAX_AGGREGATION_WINDOW_SECS
-                );
-                agg.window = crate::config::MAX_AGGREGATION_WINDOW_SECS;
+        if let Some(policy) = p.report_policy.as_mut() {
+            for msg in policy.semantic_errors(&format!("point '{}' report_policy", p.id)) {
+                tracing::warn!("{}；已按 full_detail 加载；请手工修正上报策略", msg);
+            }
+            if !policy
+                .semantic_errors(&format!("point '{}' report_policy", p.id))
+                .is_empty()
+            {
+                *policy = crate::config::ReportPolicy::full_detail();
             }
         }
     }
@@ -486,35 +482,6 @@ fn sanitize_legacy_north_cycle(cfg: &mut GatewayConfig, prev_interval: u64) {
             prev_interval
         );
         cfg.mqtt.publish_interval = prev_interval;
-    }
-}
-
-/// 存量配置的聚合窗口兜底：`snapshot` 模式下把 `aggregation.window` 抬到 `publish_interval`。
-///
-/// `snapshot` 每周期每个点位只发最新一条，窗口小于上报周期时同周期的多个聚合结果
-/// 会被折叠丢弃。`validate_snapshot_aggregation` 是 fail-fast 的跨字段校验：历史配置
-/// 若先有 `aggregation.window < publish_interval`（`stream` 下合法），再被手工改成
-/// `snapshot`，会在 `validate_all()` 处阻断加载 —— 现场表现为**升级/改配置后网关起不来**。
-/// 与 [`sanitize_legacy_ratios`] 同一策略：加载/热重载路径降级并留痕，Web 保存路径
-/// 仍严格拒绝，避免新配置继续写入非法组合。
-fn sanitize_legacy_snapshot_aggregation(cfg: &mut GatewayConfig) {
-    if !cfg.mqtt.enabled || !cfg.mqtt.is_snapshot() {
-        return;
-    }
-    let north = cfg.mqtt.publish_interval;
-    for p in cfg.points.iter_mut() {
-        if let Some(agg) = p.aggregation.as_mut() {
-            if agg.window < north {
-                tracing::warn!(
-                    "point '{}' 聚合窗口 {}s < 上报周期 {}s（snapshot 模式会把同周期多个聚合窗口折叠成 1 条），已按上报周期 {}s 加载；请手工修正聚合窗口",
-                    p.id,
-                    agg.window,
-                    north,
-                    north
-                );
-                agg.window = north;
-            }
-        }
     }
 }
 

@@ -10,16 +10,49 @@ use parking_lot::Mutex;
 use crate::engine::error::GatewayError;
 use crate::engine::metrics::Metrics;
 use crate::engine::model::DataPoint;
+use crate::queue::core::{ClassifiedPoint, UplinkClass};
 use crate::queue::storage::QueueStorage;
 
 use super::disk_full::{is_disk_full_error, mono_secs, sync_degraded, DISK_FULL_BACKOFF_SECS};
 
-/// 处理一条 `QueueCommand::Enqueue`：写库成功即清磁盘满标志；失败（含 panic /
-/// JoinError）时把整批点回退进 fallback 缓冲，避免静默丢点。
-#[allow(clippy::too_many_arguments)]
+/// 兼容入口：按统一投递模式（history_only）包装为分类批次后委托。
+#[allow(clippy::too_many_arguments, dead_code)]
 pub(super) async fn handle_enqueue(
     points: Vec<DataPoint>,
     history_only: bool,
+    storage: &Arc<dyn QueueStorage>,
+    fallback: &Arc<Mutex<crate::queue::FallbackBuffer>>,
+    fallback_retry_count: &Arc<Mutex<u32>>,
+    metrics: &Arc<Mutex<Arc<Metrics>>>,
+    disk_full: &Arc<AtomicBool>,
+    disk_full_retry_at: &Arc<AtomicU64>,
+) {
+    let class = if history_only {
+        UplinkClass::HistoryOnly
+    } else {
+        UplinkClass::Periodic
+    };
+    let classified = points
+        .into_iter()
+        .map(|p| ClassifiedPoint::new(p, class))
+        .collect();
+    handle_enqueue_classified(
+        classified,
+        storage,
+        fallback,
+        fallback_retry_count,
+        metrics,
+        disk_full,
+        disk_full_retry_at,
+    )
+    .await;
+}
+
+/// 处理一条 `QueueCommand::EnqueueClassified`：写库成功即清磁盘满标志；失败（含 panic /
+/// JoinError）时把整批点回退进 fallback 缓冲，避免静默丢点。
+#[allow(clippy::too_many_arguments)]
+pub(super) async fn handle_enqueue_classified(
+    points: Vec<ClassifiedPoint>,
     storage: &Arc<dyn QueueStorage>,
     fallback: &Arc<Mutex<crate::queue::FallbackBuffer>>,
     fallback_retry_count: &Arc<Mutex<u32>>,
@@ -48,14 +81,10 @@ pub(super) async fn handle_enqueue(
     // Bug 170: 失败时把整批 points 一并带回（`Err((points, e))`），
     // 供下方回退到 fallback 缓冲——原实现 points 已被 move 进闭包，
     // 非磁盘满错误只能 warn 后丢弃，造成静默丢点。
-    let sql_result =
-        tokio::task::spawn_blocking(move || -> Result<usize, (Vec<DataPoint>, GatewayError)> {
+    let sql_result = tokio::task::spawn_blocking(
+        move || -> Result<usize, (Vec<ClassifiedPoint>, GatewayError)> {
             let inner_result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                if history_only {
-                    storage_clone.enqueue_history_batch(&points_for_task)
-                } else {
-                    storage_clone.enqueue_batch(&points_for_task)
-                }
+                storage_clone.enqueue_classified_batch(&points_for_task)
             }));
             match inner_result {
                 Ok(Ok(n)) => Ok(n),
@@ -75,8 +104,9 @@ pub(super) async fn handle_enqueue(
                     ))
                 }
             }
-        })
-        .await;
+        },
+    )
+    .await;
     match sql_result {
         Ok(Ok(_)) => {
             // 入队成功，清除磁盘满标志（含退避时刻）
@@ -121,11 +151,10 @@ pub(super) async fn handle_enqueue(
             let (retained, dropped, bounce_triggered, bounce_count) = if disk_full_err {
                 let mut no_bounce = 0u32;
                 let mut buf = fallback.lock();
-                let (retained, dropped) = crate::queue::push_points_into_fallback(
+                let (retained, dropped) = crate::queue::push_classified_into_fallback(
                     &mut buf,
                     crate::queue::FALLBACK_CAPACITY,
                     pts,
-                    history_only,
                     &mut no_bounce,
                 );
                 (retained, dropped, false, no_bounce)
@@ -133,11 +162,10 @@ pub(super) async fn handle_enqueue(
                 let mut cnt = fallback_retry_count.lock();
                 let (retained, dropped) = {
                     let mut buf = fallback.lock();
-                    crate::queue::push_points_into_fallback(
+                    crate::queue::push_classified_into_fallback(
                         &mut buf,
                         crate::queue::FALLBACK_CAPACITY,
                         pts,
-                        history_only,
                         &mut cnt,
                     )
                 };
@@ -194,11 +222,10 @@ pub(super) async fn handle_enqueue(
             let mut cnt = fallback_retry_count.lock();
             let (retained, dropped) = {
                 let mut buf = fallback.lock();
-                crate::queue::push_points_into_fallback(
+                crate::queue::push_classified_into_fallback(
                     &mut buf,
                     crate::queue::FALLBACK_CAPACITY,
                     pts,
-                    history_only,
                     &mut cnt,
                 )
             };

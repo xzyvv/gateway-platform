@@ -18,7 +18,7 @@ use std::collections::HashMap;
 use crate::engine::error::GatewayResult;
 use crate::engine::model::DataPoint;
 
-use crate::queue::core::QueuedItem;
+use crate::queue::core::{ClassifiedPoint, QueuedItem, UplinkClass};
 
 pub use crate::engine::history::{HistoryQueryResult, HistorySample, TrendBucket};
 
@@ -82,8 +82,60 @@ pub trait QueueStorage: Send + Sync {
     /// 禁止静默退化为普通待投递入队。
     fn enqueue_history_batch(&self, points: &[DataPoint]) -> GatewayResult<usize>;
 
-    /// 批量出队（标记 in_flight），按 id 升序返回。
+    /// 批量入队为「紧急上行」记录（变化立即上报；入队即唤醒 MQTT 发布循环）。
+    ///
+    /// 无默认实现：新增/包装后端必须显式实现，禁止静默退化为周期入队。
+    fn enqueue_urgent_batch(&self, points: &[DataPoint]) -> GatewayResult<usize>;
+
+    /// 按分类混合入队（保留输入顺序，返回实际插入行数）。
+    ///
+    /// 默认实现按分类分组调用三个专用入口；后端可覆写为单事务插入。
+    fn enqueue_classified_batch(&self, points: &[ClassifiedPoint]) -> GatewayResult<usize> {
+        let mut total = 0usize;
+        let mut periodic = Vec::new();
+        let mut history = Vec::new();
+        let mut urgent = Vec::new();
+        for cp in points {
+            match cp.uplink_class {
+                UplinkClass::Periodic => periodic.push(cp.point.clone()),
+                UplinkClass::HistoryOnly => history.push(cp.point.clone()),
+                UplinkClass::Urgent => urgent.push(cp.point.clone()),
+            }
+        }
+        if !periodic.is_empty() {
+            total += self.enqueue_batch(&periodic)?;
+        }
+        if !history.is_empty() {
+            total += self.enqueue_history_batch(&history)?;
+        }
+        if !urgent.is_empty() {
+            total += self.enqueue_urgent_batch(&urgent)?;
+        }
+        Ok(total)
+    }
+
+    /// 把已落库的「仅本地历史」行原地升级为待上行行（`periodic` / `urgent`）。
+    ///
+    /// 用于最新快照 / 周期合并 / 心跳等延迟决策策略：原始样本入队时先按
+    /// `history_only` 落历史，周期到点再升级同一行，不产生重复历史行。
+    /// 返回实际升级行数。
+    fn promote_history_batch(
+        &self,
+        _points: &[DataPoint],
+        _class: UplinkClass,
+    ) -> GatewayResult<usize> {
+        Ok(0)
+    }
+
+    /// 批量出队（标记 in_flight），按 id 升序返回；包含周期与紧急两类待投递行。
     fn dequeue_batch(&self, limit: usize) -> GatewayResult<Vec<QueuedItem>>;
+
+    /// 仅出队「紧急上行」行（`uplink_class='urgent'`），用于立即上报唤醒路径。
+    ///
+    /// 默认实现退化为普通出队（测试桩/内存后端如未区分）。
+    fn dequeue_urgent_batch(&self, limit: usize) -> GatewayResult<Vec<QueuedItem>> {
+        self.dequeue_batch(limit)
+    }
 
     /// 快照出队：每个 `(device_id, point_id)` 只返回最新一行，且 `id <= cutoff`。
     ///

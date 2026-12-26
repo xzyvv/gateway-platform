@@ -233,29 +233,13 @@
                 <div class="fld"><label>单报文最大字节数<span class="hint">256 ~ 1048576</span></label><input id="fwSendMaxBytes" value="65536" inputmode="numeric" /></div>
                 <div class="fw-send-est" id="fwFmtLimitEst"></div>
               </div>
-              <div class="fp-fsec">测点上送节奏<span class="tag">数据点批量上送用；报警事件出现即发，不走这个周期</span></div>
+              <div class="fp-fsec">测点上送节奏<span class="tag">周期上报 / 变化合并的节拍；报警事件独立通道出现即发</span></div>
               <div class="fp-frow">
-                <div class="fld full"><div class="d-hint fw-scope-hint" id="fwScopeHint">本组只管<strong>数据点报文</strong>：按下面的批量周期与变化触发方式上送。<strong>报警事件不走这里</strong>——出现即发，不受这里的周期 / 变化上报 / 死区 / 保底影响。</div></div>
+                <div class="fld full"><div class="d-hint fw-scope-hint" id="fwScopeHint">本组只管<strong>数据点报文</strong>的周期节拍（批量上送周期 = 后端 mqtt.publish_interval）。每个数据点具体用<strong>周期全量明细 / 最新快照 / 窗口聚合 / 变化立即 / 变化周期合并</strong>，以及死区与心跳，请在「点位配置」中按点位设置上报策略（或继承系统设置里的全局默认策略）。<strong>报警事件不走这里</strong>——点位报警/系统告警独立事件通道即时报，<strong>报警规则仅本地 Web/API 生效，不上 MQTT</strong>。</div></div>
               </div>
               <div class="fp-frow">
-                <div class="fld"><label>批量上送周期 (s)<span class="hint" id="fwPtCycleLabelHint">到点把这段时间的测点值合成一个报文</span></label><input id="fwPtCycle" value="5" inputmode="numeric" /></div>
-                <div class="fld" id="fldFwReportMode"><label>上报模式<span class="hint">MQTT 生效</span></label><select id="fwReportMode"><option value="stream">stream · 逐样本全量上送</option><option value="snapshot">snapshot · 每周期每点位最新值</option></select>
-                  <div class="d-hint">snapshot 下旧样本折叠为已送达、不再上行，仍保留在本地历史；周期取左侧批量上送周期</div>
-                </div>
-                <div class="fld"><label>变化上报<span class="hint">开启 = 仅变化才发</span></label>
-                  <div class="fw-switch-row">
-                    <button type="button" class="fw-switch" id="fwPtChangeSw" role="switch" aria-checked="false" aria-label="变化上报"><i></i><span id="fwPtChangeTxt">否</span></button>
-                    <input type="hidden" id="fwPtChange" value="否" />
-                  </div>
-                </div>
-                <div class="fld"><label>变化触发方式<span class="hint">仅变化上报 = 是时生效</span></label><select id="fwPtTrig"><option>周期聚合</option><option>变化立即上报</option></select>
-                  <div class="d-hint" id="fwPtTrigHint">周期内变化攒到点合成一条报文</div>
-                </div>
-                <div class="fld"><label>死区<span class="hint">选填 · 仅变化上报生效</span></label><input id="fwPtDead" value="" placeholder="如 0.02，留空表示不配死区" />
-                  <div class="d-hint">按测点工程量单位（如 ℃）；变化幅度小于该值不上报，留空 = 每次都报</div>
-                </div>
-                <div class="fld"><label>无变化保底上送周期 (s)<span class="hint">选填 · 仅变化上报=是时生效</span></label><input id="fwPtFallback" value="" placeholder="如 300，留空 = 无保底" inputmode="numeric" />
-                  <div class="d-hint" id="fwPtFallbackHint">当前：变化上报为「否」，按周期全量上送</div>
+                <div class="fld"><label>批量上送周期 (s)<span class="hint" id="fwPtCycleLabelHint">周期上报与周期合并的统一节拍</span></label><input id="fwPtCycle" value="5" inputmode="numeric" />
+                  <div class="d-hint">仅影响周期类上报策略的出队节拍；变化立即上报走紧急通道，不受此周期限频</div>
                 </div>
               </div>
               <div class="fp-pgroup" data-proto="MQTT">
@@ -433,8 +417,8 @@
                     <div><b id="fwFmtRouteLabel">Topic</b> <span id="fwFmtRoute"></span></div>
                     <div class="fwFmtDataNote"><b>报文体</b>：按设备分组的 JSON 数组（每台设备一条报文）；<b>必需</b>：pointId（测点 ID）、pointValue（测点值）、pointStatus（采集状态 1 成功 / 2 存疑 / 0 失败）、sampleTsMs（毫秒采集时间戳）—— 始终输出；<b>可选</b>：devName（顶层设备名）、latest（顶层实时 / 补传标记）、sendTs（顶层可读发送时间）、pointName（测点名）、unit（单位）、sampleTs（可读采集时间）、quality（质量戳 + 原因码 qualityReason）—— 按上方勾选决定是否输出，取消勾选后该字段从示例中省略；毫秒值 sendTsMs 恒输出，且放在 points 之前，平台解析时先拿到发送时间再看测点。</div>
                     <div class="fwFmtDataNote">每个测点一条记录、值与状态合并：每条设备报文固定以 P00 设备在线状态点开头（本批有数据即在线：pointValue=1、pointStatus=1、quality=GOOD、sampleTsMs=发送时刻；若采集点里已有 P00 则不重复合成），其余测点 pointStatus 1=采集成功 / 2=采到但不可信 / 0=采集失败，BAD 测点 pointValue 输出 null（没采到值，不拿旧值冒充）；质量戳原文见可选的 quality 字段，qualityReason 仅非空时输出且格式为「场景:稳定码」（如 collect_failed:TIMEOUT、value:NON_FINITE），GOOD 不输出原因码，不再单独发状态点；<b>latest</b> true = 实时批次，false = outbox 重放补传（可选）；<b>seq</b> 单调递增；<b>sendTs</b> 可读发送时间（可选）；<b>quality</b> 非 GOOD 时不更新平台当前值（可选）；测点带文本标签时额外带 <b>valueText</b>（历史兼容字段，不受勾选控制）<span id="fwFmtProtoNote"></span></div>
-                    <div class="fwFmtAlarmNote" data-dn><b>报警事件</b>：msgType=alarm；event=raise（触发）/ clear（恢复），同一事件持续触发只发一次 raise；ruleId / ruleName / level 标明是哪条规则、什么级别；pid / pointName / value / unit 是被监控测点的 ID、名称、越限值与单位；threshold 是规则阈值（如 &gt; 45 ℃）、hold 是持续秒数、firstAtMs 是持续起点、atMs 是本次事件时间、hits 是累计命中次数；value 在离线类事件里为 null。</div>
-                    <div class="fwFmtAlarmNote" data-dn>报警事件与数据共用同一份发送参数（超时 / 重试），但走独立入口：MQTT 默认发到 /gateway/{gwId}/alarm，可在 MQTT 参数里改「报警主题」；Webhook 发到「报警回调路径」，未配置时沿用数据回调路径<span id="fwFmtAlarmProtoNote"></span></div>
+                    <div class="fwFmtAlarmNote" data-dn><b>报警事件</b>：msgType=alarm、eventId 事件唯一 ID；event=raise（触发）/ clear（恢复），同一事件持续触发只发一次 raise；ruleId / ruleName / level 标明是哪条规则、什么级别；pid / pointName / value / unit 是被监控测点的 ID、名称、越限值与单位；threshold 是规则阈值（如 &gt; 45 ℃）、hold 是持续秒数、firstAtMs 是持续起点、atMs 是本次事件时间、hits 是累计命中次数；value 在离线类事件里为 null。</div>
+                    <div class="fwFmtAlarmNote" data-dn>报警事件与数据共用同一条北向通道但走独立事件队列（QoS1 + PubAck + 持久化 alarm_outbox 重试/回放）：MQTT 点位报警发到 &lt;topic&gt;/alarm（可在 MQTT 参数里改「报警主题」）、系统磁盘告警发到 &lt;topic&gt;/system/alarm；Webhook 发到「报警回调路径」，未配置时沿用数据回调路径。报警规则（alarm_rules）仅本地 Web/API 生效，不上 MQTT<span id="fwFmtAlarmProtoNote"></span></div>
                     <div class="fwFmtLimitNote" id="fwFmtLimitNote"></div>
                   </div>
                 </div>
@@ -565,16 +549,16 @@
             <div class="fr-pts" id="frPts"></div>
           </div>
 
-          <div class="fr-sec" id="frSec3"><b>③ 怎么发</b><span class="hint">周期 / 变化 / 死区在「目标与参数」里统一配置</span></div>
-          <!-- 数据点规则不再单独配周期：只读展示目标级上送节奏，改参数去「目标与参数」 -->
+          <div class="fr-sec" id="frSec3"><b>③ 怎么发</b><span class="hint">上送策略在点位配置里按点位设置</span></div>
+          <!-- 数据点规则不再单独配周期/变化/死区：展示目标级批量周期与点位级策略说明 -->
           <div class="fld full" id="frPolicyNote">
             <label>上送节奏<span class="hint" id="frPolicyHint">只读 · 继承自目标「—」的发送参数</span></label>
             <div class="fr-policy">
               <span class="fr-policy-tag">继承</span>
-              <span class="fr-policy-text" id="frPolicyText">每 5 秒上送 · 变化上报：否 · 死区：不设</span>
-              <button class="btn-light" id="frPolicyGo" type="button" title="去「目标与参数」修改上送节奏；当前规则草稿会保留，改完可返回继续">修改</button>
+              <span class="fr-policy-text" id="frPolicyText">每 5 秒周期节拍 · 具体策略按点位上报策略</span>
+              <button class="btn-light" id="frPolicyGo" type="button" title="去「目标与参数」修改批量上送周期；当前规则草稿会保留，改完可返回继续">修改</button>
             </div>
-            <div class="fr-scope-tip">数据点规则不单独配周期：保存目标参数时会同步到该目标下全部数据点规则</div>
+            <div class="fr-scope-tip">周期全量明细 / 最新快照 / 窗口聚合 / 变化立即 / 变化周期合并、死区与心跳均在「点位配置」按点位设置；本规则只决定选哪些点位 / 报警事件上送</div>
           </div>
           <!-- 报警事件专用：按级别过滤 + 设备/测点范围 + 是否补发恢复事件，不设周期 / 死区 -->
           <div class="fld full" id="frAlarmBox" data-dn>
@@ -591,8 +575,6 @@
             <select id="frClear"><option>是</option><option>否</option></select>
           </div>
           <div class="fld" id="frCycleFld" data-dn><label>上送周期 (s)<b class="fr-req">*</b></label><input id="frCycle" value="10" /></div>
-          <div class="fld" id="frChangeFld" data-dn><label>变化上报<span class="hint">是 = 只发变化值</span></label><select id="frChange"><option>否</option><option>是</option></select></div>
-          <div class="fld" id="frDeadFld" data-dn><label>死区<span class="hint">选填</span></label><input id="frDead" placeholder="如 0.1，留空表示不配死区" /></div>
         </div>
       </div>
       <div class="fp-rform-act fr-drawer-foot">
@@ -647,7 +629,7 @@
         <div>
           <div class="fp-crumb">网关 / 报警配置</div>
           <h1>报警规则</h1>
-          <div class="fp-sub">按测点配置越限与状态报警规则，决定告警级别与触发动作</div>
+          <div class="fp-sub">按测点配置越限与状态报警规则，决定告警级别与触发动作（报警规则仅本地 Web/API 生效，不上 MQTT；点位报警/系统告警走独立事件通道即时报）</div>
         </div>
         <div class="fp-actions">
           <span class="fp-stamp" id="alHint">—</span>
@@ -747,7 +729,7 @@
                   <option value="log">记录日志</option>
                   <option value="log+ui">记录日志 + 界面告警</option>
                 </select>
-                <div class="d-hint">是否上送不在这里控制：由北向配置里「报警事件」上送规则的级别过滤决定</div>
+                <div class="d-hint">报警规则仅本地 Web/API 生效，不上 MQTT；点位报警事件（alarm_high/alarm_low）与系统磁盘告警走独立事件通道即时报（QoS1 + 持久化 outbox 重试）</div>
               </div>
               <div class="fld"><label>是否启用</label><select id="alEnabled"><option value="1">启用</option><option value="0">停用</option></select></div>
             </div>
@@ -797,7 +779,7 @@
                   <option value="log">记录日志</option>
                   <option value="log+ui">记录日志 + 界面告警</option>
                 </select>
-                <div class="d-hint">是否上送同样只看北向「报警事件」上送规则，批量生成后可在每条规则详情里核对</div>
+                <div class="d-hint">报警规则仅本地 Web/API 生效，不上 MQTT；点位报警事件独立事件通道即时报，批量生成后可在每条规则详情里核对</div>
               </div>
             </div>
             <div class="fp-sep"></div>
@@ -1218,11 +1200,15 @@
           <div class="d-fld"><label>采集周期 (s)</label><input id="dInterval" type="number" min="1" step="1" value="1"></div>
           <div class="d-fld"><label>单点超时 (ms)</label><input id="dTimeout" type="number" min="1" step="1" placeholder="沿用总线"></div>
           <div class="d-fld"><label>偏移量</label><input id="dOffset" type="number" step="any" value="0"></div>
-          <div class="d-fld"><label>死区</label><input id="dDeadband" type="number" min="0" step="any" value="0"></div>
           <div class="d-fld"><label>CT 变比</label><input id="dCt" type="number" min="0" step="any" placeholder="如 30"></div>
           <div class="d-fld"><label>PT 变比</label><input id="dPt" type="number" min="0" step="any" placeholder="如 100"></div>
           <div class="d-fld d-span2"><label>公式（优先于倍率 × 原始值 + 偏移）</label><input id="dFormula" placeholder="留空则按倍率与偏移换算"></div>
-          <div class="d-fld d-span2"><label>变化上报</label><select id="dOnChange"><option value="0">停用（每次采集上报）</option><option value="1">启用（仅变化时上报）</option></select></div>
+          <div class="d-fld d-span2"><label>数据点上报策略（仅影响北向上行，本地历史/实时始终保留原始样本）</label><select id="dReportStrategy"><option value="">继承全局默认</option><option value="full_detail">周期·全量明细（每个样本都上报）</option><option value="latest_snapshot">周期·最新快照（每周期每点最新一条）</option><option value="window_aggregate">周期·窗口聚合（独立窗口闭合产出）</option><option value="immediate">变化·立即上报（超过死区立刻上行）</option><option value="coalesced">变化·周期合并（周期内只发最新变化）</option></select></div>
+          <div class="d-fld"><label>聚合窗口 (s，仅窗口聚合)</label><input id="dReportWindow" type="number" min="1" max="2592000" step="1" placeholder="如 60"></div>
+          <div class="d-fld"><label>聚合函数（仅窗口聚合）</label><select id="dReportFunc"><option value="last">最后值 last</option><option value="avg">平均值 avg</option><option value="max">最大值 max</option><option value="min">最小值 min</option><option value="sum">求和 sum</option></select></div>
+          <div class="d-fld"><label>死区（≥0；0=任何差异）</label><input id="dDeadband" type="number" min="0" step="any" value="0"></div>
+          <div class="d-fld"><label>心跳 (s；0=关闭)</label><input id="dHeartbeat" type="number" min="0" step="1" value="0"></div>
+          <div class="d-fld d-span2"><div class="d-hint">Bad/Uncertain 样本绕过策略立即上行；质量恢复强制上报；首个样本必报；NaN/Inf 绕过死区且不更新基线。心跳仅对变化/快照类策略生效。</div></div>
         </div>
         <div class="d-sec virt-hide">报警与写入</div>
         <div class="d-grid2 virt-hide">

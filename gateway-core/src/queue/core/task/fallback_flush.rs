@@ -55,12 +55,17 @@ pub(super) async fn flush_fallback_if_needed(
         move || -> Result<usize, (Vec<BufferedPoint>, GatewayError)> {
             let inner = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 let mut inserted = 0usize;
-                for (points, history_only) in crate::queue::group_by_mode((*items_for_task).clone())
-                {
-                    let n = if history_only {
-                        storage_clone.enqueue_history_batch(&points)?
-                    } else {
-                        storage_clone.enqueue_batch(&points)?
+                for (points, class) in crate::queue::group_by_mode((*items_for_task).clone()) {
+                    let n = match class {
+                        crate::queue::UplinkClass::HistoryOnly => {
+                            storage_clone.enqueue_history_batch(&points)?
+                        }
+                        crate::queue::UplinkClass::Urgent => {
+                            storage_clone.enqueue_urgent_batch(&points)?
+                        }
+                        crate::queue::UplinkClass::Periodic => {
+                            storage_clone.enqueue_batch(&points)?
+                        }
                     };
                     inserted += n;
                 }
