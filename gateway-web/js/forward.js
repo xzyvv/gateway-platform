@@ -71,18 +71,18 @@ function targetSend(t){
    两组字段各自独立显示，各自独立保存在目标的 opts 里，切换协议不丢另一套已填配置。 */
 const FW_PROTO_GROUPS = {
   'MQTT': {
-    fields:['fwMqttClientId','fwMqttTopic','fwMqttAlarmTopic','fwMqttQos','fwMqttVer','fwMqttClean','fwMqttTls','fwMqttAuth','fwMqttUser','fwMqttPass','fwMqttCaCert','fwMqttClientCert','fwMqttClientKey','fwMqttKeep','fwMqttReconnect','fwMqttWill','fwMqttWillPayload',
+    fields:['fwMqttClientId','fwMqttClientIdProto','fwMqttTopic','fwMqttAlarmTopic','fwMqttQos','fwMqttVer','fwMqttClean','fwMqttTls','fwMqttAuth','fwMqttUser','fwMqttPass','fwMqttCaCert','fwMqttClientCert','fwMqttClientKey','fwMqttKeep','fwMqttReconnect','fwMqttWill','fwMqttWillPayload',
             'fwMqttResume','fwMqttResumeStore','fwMqttResumeMax','fwMqttResumePolicy','fwMqttResumeRate','fwMqttResumeTopic'],
-    keys:  ['clientId','topic','alarmTopic','qos','mqttVer','cleanSession','tls','auth','user','pass','caCert','clientCert','clientKey','keep','reconnect','will','willPayload',
+    keys:  ['clientId','mqttClientId','topic','alarmTopic','qos','mqttVer','cleanSession','tls','auth','user','pass','caCert','clientCert','clientKey','keep','reconnect','will','willPayload',
             'resume','resumeStore','resumeMax','resumePolicy','resumeRate','resumeTopic'],
-    hint:'MQTT：按主题发布采集数据，数据主题形如 /gateway/<工程>/<数据集>；传输加密支持 TLS 单向（可选自定义 CA），双向认证、协议版本、清理会话、断线重连间隔、报警主题、遗嘱消息、断点续传当前版本未接入（界面已标注）；QoS 决定送达语义（0 最多一次 / 1 至少一次 / 2 尽力恰好一次；确认超时重发仍可能重复，下游按 seq 幂等）；报警事件固定发到「数据主题 + /alarm」。'
+    hint:'MQTT：按主题发布采集数据，数据主题形如 /gateway/<工程>/<数据集>；传输加密支持 TLS 单向（可选自定义 CA）；MQTT 客户端 ID 选填（留空自动生成）；自定义报警主题、补传主题与补传限速已接入；双向认证、协议版本、清理会话、断线重连间隔、遗嘱消息、断点续传开关/缓存上限/写满策略将在后续批次补全；QoS 决定送达语义（0 最多一次 / 1 至少一次 / 2 恰好一次）。'
   },
   'Webhook': {
-    fields:['fwHookPath','fwHookAlarmPath','fwHookMethod','fwHookCt','fwHookAuth','fwHookToken','fwHookHeader',
-            'fwHookTls','fwHookCaCert','fwHookClientCert','fwHookClientKey','fwHookOkCode','fwHookOkBody','fwHookRetry'],
-    keys:  ['path','alarmPath','method','ct','auth','token','header',
-            'tls','caCert','clientCert','clientKey','okCode','okBody','okRetry'],
-    hint:'Webhook：向目标地址发起 POST + JSON 回调，路径形如 /api/<数据集>；连接加密支持 HTTP / HTTPS（系统 CA 校验证书），自定义 CA、双向认证、跳过校验、请求方法、Content-Type、报警回调路径、成功状态码 / 响应体判定当前版本未接入（界面已标注）；发送超时、最大尝试次数（含首次）与单报文最多测点数已接入，重试间隔由后端指数退避自动处理，成功按 2xx 判定。'
+    fields:['fwHookPath','fwHookAlarmPath','fwHookMethod','fwHookAuth','fwHookToken','fwHookGatewayId','fwHookHeader',
+            'fwHookTls','fwHookCaCert','fwHookClientCert','fwHookClientKey','fwHookOkBody'],
+    keys:  ['path','alarmPath','method','auth','token','clientId','header',
+            'tls','caCert','clientCert','clientKey','okBody'],
+    hint:'Webhook：向目标地址发起 POST/PUT + JSON 回调，路径形如 /api/<数据集>；连接加密支持 HTTP / HTTPS（系统 CA 或自定义 CA）；请求方法、网关标识、自定义 CA、成功响应体判定已接入；Webhook 报警回调与双向认证将在后续批次补全；发送超时、最大尝试次数（含首次）与单报文最多测点数已接入，重试间隔由后端指数退避自动处理，成功按 2xx + 可选响应体判定。'
   }
 };
 /* 附加发布主题：模型存字符串数组（opts.MQTT.extraTopics），表单 textarea 每行/逗号/分号分隔。
@@ -97,23 +97,23 @@ function fwParseExtraTopics(v){
   return out;
 }
 const FW_PROTO_DEFAULTS = {
-  'MQTT':    {clientId:'gw_demo_w10', topic:'/gateway/DEMO_W10/data', alarmTopic:'', qos:'1',
+  'MQTT':    {clientId:'gw_demo_w10', mqttClientId:'', topic:'/gateway/DEMO_W10/data', alarmTopic:'', qos:'1',
               mqttVer:'3.1.1', cleanSession:'启用', tls:'不加密', auth:'匿名', user:'demo', pass:'demo',
               caCert:'', clientCert:'', clientKey:'', keep:'30', reconnect:'5', will:'', willPayload:'',
-              resume:'启用', resumeStore:'本地文件（断电保持）', resumeMax:'10000', resumePolicy:'覆盖最旧', resumeRate:'50',
-              resumeTopic:'/gateway/DEMO_W10/replay',
+              resume:'启用', resumeStore:'本地文件（断电保持）', resumeMax:'10000', resumePolicy:'覆盖最旧', resumeRate:'',
+              resumeTopic:'',
               extraTopics:[],
               optFields:Object.assign({}, FW_JSON_OPT_DEFAULT)},
-  'Webhook': {path:'/api/energy', alarmPath:'', method:'POST', ct:'application/json', auth:'匿名', token:'', header:'X-Source: gateway',
+  'Webhook': {path:'/api/energy', alarmPath:'', method:'POST', auth:'匿名', token:'', clientId:'', header:'X-Source: gateway',
               tls:'HTTP（不加密）', caCert:'', clientCert:'', clientKey:'',
-              okCode:'2xx', okBody:'', okRetry:'重试',
+              okBody:'',
               optFields:Object.assign({}, FW_JSON_OPT_DEFAULT)}
 };
 /* 新建目标时留空的字段：地址 / 标识 / 凭据类都交给用户填，只保留有明确默认值的选项类字段。
    留空后保存会被校验拦住，避免新目标带着演示地址「假连接成功」。 */
 const FW_NEW_EMPTY = {
-  MQTT: ['clientId', 'topic', 'user', 'pass', 'caCert', 'clientCert', 'clientKey', 'will', 'willPayload', 'resumeTopic'],
-  Webhook: ['path', 'token', 'header', 'caCert', 'clientCert', 'clientKey', 'okBody']
+  MQTT: ['clientId', 'mqttClientId', 'topic', 'user', 'pass', 'caCert', 'clientCert', 'clientKey', 'will', 'willPayload', 'resumeTopic'],
+  Webhook: ['path', 'token', 'header', 'clientId', 'caCert', 'clientCert', 'clientKey']
 };
 /* 旧配置迁移：认证方式「证书」拆成「TLS 双向 + 匿名」；Webhook 的 GET / 表单类型 / 旧专属超时
    收敛到新口径（方法仅 POST / PUT、类型仅 json / text/plain、超时统一走发送超时）。
@@ -131,16 +131,18 @@ function normFwProtoOpts(proto, o){
     if(o.cleanSession !== '启用' && o.cleanSession !== '停用') o.cleanSession = '启用';
     if(o.reconnect === undefined) o.reconnect = '5';
     if(o.willPayload === undefined) o.willPayload = '';
+    if(o.mqttClientId === undefined) o.mqttClientId = '';
+    if(o.resumeRate === undefined) o.resumeRate = '';
+    if(o.resumeTopic === undefined) o.resumeTopic = '';
     o.extraTopics = fwParseExtraTopics(o.extraTopics);
   }
   if(proto === 'Webhook'){
     if(o.method !== 'POST' && o.method !== 'PUT') o.method = 'POST';
-    if(o.ct !== 'application/json' && o.ct !== 'text/plain') o.ct = 'application/json';
-    const tlsOpts = ['HTTP（不加密）', 'HTTPS · 校验证书', 'HTTPS · 自定义 CA', 'HTTPS · 双向认证', 'HTTPS · 跳过校验'];
+    const tlsOpts = ['HTTP（不加密）', 'HTTPS · 校验证书', 'HTTPS · 自定义 CA', 'HTTPS · 双向认证'];
     if(tlsOpts.indexOf(o.tls) < 0) o.tls = 'HTTP（不加密）';
-    if(o.okCode !== '2xx' && o.okCode !== '200') o.okCode = '2xx';
-    if(o.okRetry !== '重试' && o.okRetry !== '不重试') o.okRetry = '重试';
-    ['caCert', 'clientCert', 'clientKey', 'okBody'].forEach(k => { if(o[k] === undefined) o[k] = ''; });
+    ['caCert', 'clientCert', 'clientKey', 'okBody', 'clientId'].forEach(k => { if(o[k] === undefined) o[k] = ''; });
+    /* 已删除/未接入字段：旧配置残留清理 */
+    delete o.ct; delete o.okCode; delete o.okRetry;
     if('timeout' in o) delete o.timeout;   /* 已合并到目标级「发送超时」，不再保留旧字段 */
   }
   return o;
@@ -183,10 +185,10 @@ const FW_PRESET_BUILTIN = [
    send:Object.assign({}, FW_SEND_DEFAULT),
    note:'HTTP POST / JSON、2xx 成功判定、失败重试。地址 / 回调路径 / Token 按现场填写。'},
   {id:'fp-mqtt-reliable', name:'TLS 单向加密', builtin:true, proto:'MQTT', host:'', port:'8883',
-   opts:{MQTT:Object.assign({}, FW_PROTO_DEFAULTS.MQTT, {clientId:'', topic:'', resumeTopic:'', user:'', pass:'', tls:'TLS 单向',
-     resume:'停用', resumeStore:'本地文件（断电保持）', resumeMax:'10000', resumePolicy:'覆盖最旧', resumeRate:'50'})},
+   opts:{MQTT:Object.assign({}, FW_PROTO_DEFAULTS.MQTT, {clientId:'', mqttClientId:'', topic:'', resumeTopic:'', user:'', pass:'', tls:'TLS 单向',
+     resume:'停用', resumeStore:'本地文件（断电保持）', resumeMax:'10000', resumePolicy:'覆盖最旧', resumeRate:''})},
    send:Object.assign({}, FW_SEND_COMMON_DEFAULT),
-   note:'TLS 单向加密、全量明细、5 s 批量周期。断点续传当前版本未接入（字段仅保存）；证书路径 / 地址 / 主题 / 用户名密码按现场填写。'},
+   note:'TLS 单向加密、全量明细、5 s 批量周期。断点续传开关/缓存上限将在后续批次补全；证书路径 / 地址 / 主题 / 用户名密码按现场填写。'},
   {id:'fp-minimal', name:'最小配置', builtin:true, proto:'MQTT', host:'', port:'1883',
    opts:{MQTT:Object.assign({}, FW_PROTO_DEFAULTS.MQTT, {clientId:'', topic:'', resumeTopic:'', user:'', pass:'', resume:'停用'})},
    send:Object.assign({}, FW_SEND_COMMON_DEFAULT),
@@ -427,7 +429,7 @@ const fwTargets = [
      {kind:'alarm', levels:['error','warn'], clear:true, on:true, devSel:[], ptSel:[]}
    ]},
   {name:'能耗分析库', proto:'Webhook', host:'10.10.0.8', port:'8080', on:true, state:'已连接',
-   opts:{'Webhook':{path:'/api/energy', method:'POST', ct:'application/json', auth:'匿名', token:'', header:'X-Source: gateway'}},
+   opts:{'Webhook':{path:'/api/energy', method:'POST', auth:'匿名', token:'', clientId:'', header:'X-Source: gateway'}},
    send:Object.assign({}, FW_SEND_DEFAULT, {timeout:'5000', retry:'2', maxPts:'100', ptCycle:'60',
      reportStrategy:'window_aggregate', reportWindow:'300', reportFunc:'avg', deadband:'0.5', heartbeat:'60'}),
    rules:[
@@ -618,8 +620,7 @@ function syncFwTransportAvailability(proto){
    开关的 aria-checked 与右侧文字由隐藏域值反推，保证以代码改值（回填 / 导入 / 重置）后也同步 */
 function syncFwSwitches(){
   [['fwMqttResume', 'fwMqttResumeSw', 'fwMqttResumeTxt', '启用', '停用'],
-   ['fwMqttClean', 'fwMqttCleanSw', 'fwMqttCleanTxt', '启用', '停用'],
-   ['fwHookRetry', 'fwHookRetrySw', 'fwHookRetryTxt', '重试', '不重试']].forEach(([inputId, btnId, txtId, onVal, offVal]) => {
+   ['fwMqttClean', 'fwMqttCleanSw', 'fwMqttCleanTxt', '启用', '停用']].forEach(([inputId, btnId, txtId, onVal, offVal]) => {
     const inp = $('#' + inputId), btn = $('#' + btnId), txt = $('#' + txtId);
     if(!inp || !btn) return;
     const on = inp.value === onVal;
@@ -674,8 +675,8 @@ function updateFwResumeCheck(){
   const txt = $('#fwResumeCheckText'), btn = $('#fwResumeSuggest');
   if(!txt) return;
   const box = $('#fwResumeCheck');
-  /* 断点续传参数当前版本未接入：不按旧值展示估算结论，避免误以为配置生效 */
-  txt.textContent = '当前版本未接入断点续传参数（数据队列自带断线缓存/重放，但不受本组参数控制）。';
+  /* 补传主题与限速已接入；断点续传开关/缓存上限/写满策略后续批次补全 */
+  txt.textContent = '补传主题与补传/上行限速已接入；断点续传开关、缓存位置/上限与写满策略将在后续批次补全。';
   txt.classList.remove('warn');
   if(box) box.classList.remove('warn');
   if(btn){ btn.hidden = true; btn.dataset.rate = ''; }
@@ -891,7 +892,22 @@ function fwCheckTarget(t, f, selfIdx){
         return {ok:false, msg:'MQTT 的保活周期必须在 5 ~ 3600 秒之间', field:fid('keep')};
     }
   }
-  /* 断线重连 / 遗嘱 / 报警主题 / 断点续传当前版本未接入：字段已禁用且后端忽略，不参与保存校验 */
+  if(proto === 'MQTT' && vals.mqttClientId){
+    if(vals.mqttClientId.length > 65535 || /[\x00-\x1f\x7f]/.test(vals.mqttClientId))
+      return {ok:false, msg:'MQTT 客户端 ID 长度不能超过 65535 且不能包含控制字符', field:fid('mqttClientId')};
+  }
+  if(proto === 'MQTT' && vals.alarmTopic){
+    const aerr = fwMqttTopicErr(vals.alarmTopic);
+    if(aerr) return {ok:false, msg:'报警主题' + aerr, field:fid('alarmTopic')};
+  }
+  if(proto === 'MQTT' && vals.resumeTopic){
+    const rerr = fwMqttTopicErr(vals.resumeTopic);
+    if(rerr) return {ok:false, msg:'补传主题' + rerr, field:fid('resumeTopic')};
+  }
+  if(proto === 'MQTT' && vals.resumeRate !== ''){
+    if(!/^\d+$/.test(vals.resumeRate) || Number(vals.resumeRate) < 1 || Number(vals.resumeRate) > 10000)
+      return {ok:false, msg:'补传/上行限速必须是 1 ~ 10000 之间的整数条/秒（留空 = 不限速）', field:fid('resumeRate')};
+  }
   /* 认证方式与传输加密解耦：选「用户名 / 密码」时两项都不能空；双向 TLS 需客户端证书与私钥 */
   if(proto === 'MQTT' && vals.auth === '用户名 / 密码'){
     if(!vals.user)
@@ -901,8 +917,17 @@ function fwCheckTarget(t, f, selfIdx){
   }
   /* TLS 双向 / 客户端证书当前版本未接入（后端按 TLS 单向处理），不再强制要求客户端证书路径，
      避免旧配置或禁用字段把保存锁死；后端仅使用 CA 证书路径。 */
-  /* 遗嘱 / 报警主题 / 断点续传 / Webhook 请求方法 / Content-Type / 成功响应体判定 / 报警回调路径
-     当前版本未接入：界面已禁用且后端忽略，不参与保存校验，避免旧配置被禁用字段锁死 */
+  if(proto === 'Webhook'){
+    if(vals.method !== 'POST' && vals.method !== 'PUT')
+      return {ok:false, msg:'Webhook 请求方法仅支持 POST / PUT', field:fid('method')};
+    if(vals.tls === 'HTTPS · 自定义 CA' && !vals.caCert)
+      return {ok:false, msg:'选择 HTTPS · 自定义 CA 时必须填写 CA 证书路径', field:fid('caCert')};
+    if(vals.okBody && !/^[A-Za-z_][A-Za-z0-9_.]*\s*==\s*\S+$/.test(vals.okBody))
+      return {ok:false, msg:'成功响应体判定格式应为「字段==值」，如 code==0（留空只看 HTTP 2xx）', field:fid('okBody')};
+    if(vals.clientId && (vals.clientId.length > 128 || /[\x00-\x1f\x7f]/.test(vals.clientId)))
+      return {ok:false, msg:'Webhook 网关标识长度不能超过 128 且不能包含控制字符', field:fid('clientId')};
+  }
+  /* 遗嘱 / Webhook 报警回调 / 双向认证后续批次补全：禁用字段不参与保存校验 */
   if(proto === 'Webhook' && !/^\//.test(vals.path))
     return {ok:false, msg:'Webhook 的回调路径需以 / 开头', field:fid('path')};
   if(proto === 'Webhook' && vals.header !== FW_REDACTED_SECRET){
@@ -989,18 +1014,20 @@ function applyFwProto(proto){
   const hookTlsHint = $('#fwHookTlsHint');
   if(hookTlsHint){
     hookTlsHint.textContent = hookTls === 'HTTPS · 校验证书' ? '用网关系统 CA 校验证书，默认端口 443'
-      : hookTls === 'HTTPS · 自定义 CA' ? '当前版本未接入自定义 CA，实际按 HTTPS 系统证书校验，默认端口 443'
-      : hookTls === 'HTTPS · 双向认证' ? '当前版本未接入双向认证，实际按 HTTPS 系统证书校验，默认端口 443'
-      : hookTls === 'HTTPS · 跳过校验' ? '当前版本未接入跳过校验，实际按 HTTPS 系统证书校验'
-      : '明文 HTTP，默认端口 80；切换 HTTPS 且端口未手改时自动切到 443。当前仅支持 HTTPS 系统证书校验。';
-    hookTlsHint.classList.toggle('warn', hookTls === 'HTTPS · 跳过校验');
+      : hookTls === 'HTTPS · 自定义 CA' ? '用下方自定义 CA 证书校验证书，默认端口 443'
+      : hookTls === 'HTTPS · 双向认证' ? '双向认证将在后续批次补全，当前按 HTTPS 系统证书校验，默认端口 443'
+      : '明文 HTTP，默认端口 80；切换 HTTPS 且端口未手改时自动切到 443。支持系统 CA 与自定义 CA 校验。';
+    hookTlsHint.classList.toggle('warn', false);
   }
-  /* 断点续传当前版本未接入：缓存相关字段始终置灰，避免误以为参数已生效 */
-  ['fwMqttResumeStore', 'fwMqttResumeMax', 'fwMqttResumePolicy', 'fwMqttResumeRate', 'fwMqttResumeTopic'].forEach(id => {
+  /* 断点续传：补传主题与限速已接入；开关/存储/上限/写满策略后续批次补全，保持置灰 */
+  ['fwMqttResumeStore', 'fwMqttResumeMax', 'fwMqttResumePolicy'].forEach(id => {
     const el = $('#' + id); if(el) el.disabled = true;
   });
+  ['fwMqttResumeRate', 'fwMqttResumeTopic'].forEach(id => {
+    const el = $('#' + id); if(el) el.disabled = false;
+  });
   const resumeHint = $('#fwMqttResumeHint');
-  if(resumeHint) resumeHint.textContent = '当前版本未接入断点续传参数（数据队列自带断线缓存/重放，但不受本组参数控制）。';
+  if(resumeHint) resumeHint.textContent = '当前版本数据队列自带断线缓存/重放；补传主题与补传/上行限速已接入，断点续传开关、缓存位置/上限与写满策略将在后续批次补全。';
   syncFwSwitches();
   updateFwResumeCheck();
   updateFwSendEst();
@@ -2605,14 +2632,14 @@ const fwPresetModal = $('#fwPresetModal');
 /* 预设参数预览：把选定预设的连接 / 发送 / 节奏 / 协议参数铺开只读显示，套用前可核对。
    密码与 Token 只显示「已配置」；空值显示「未填」；预览不含上送规则（规则本就按现场另配） */
 const FW_PRESET_KEY_LABELS = {
-  MQTT: {clientId:'客户端 ID', topic:'数据主题', alarmTopic:'报警主题', qos:'QoS', mqttVer:'协议版本',
+  MQTT: {clientId:'网关标识（gwId）', mqttClientId:'MQTT 客户端 ID', topic:'数据主题', alarmTopic:'报警主题', qos:'QoS', mqttVer:'协议版本',
     cleanSession:'Clean Session', tls:'传输加密', auth:'认证方式', user:'用户名', pass:'密码',
     caCert:'CA 证书', clientCert:'客户端证书', clientKey:'客户端私钥', keep:'心跳周期', reconnect:'重连间隔',
     will:'遗嘱主题', willPayload:'遗嘱内容', resume:'断点续传', resumeStore:'缓存存储', resumeMax:'缓存上限',
     resumePolicy:'缓存写满时', resumeRate:'补传速率', resumeTopic:'补传主题', extraTopics:'附加发布主题'},
-  Webhook: {path:'回调路径', alarmPath:'报警回调路径', method:'请求方法', ct:'Content-Type', auth:'认证方式',
-    token:'Token', header:'自定义请求头', tls:'连接加密', caCert:'CA 证书', clientCert:'客户端证书',
-    clientKey:'客户端私钥', okCode:'期望状态码', okBody:'响应体判定', okRetry:'非成功重试'}
+  Webhook: {path:'回调路径', alarmPath:'报警回调路径', method:'请求方法', auth:'认证方式',
+    token:'Token', clientId:'网关标识（gwId）', header:'自定义请求头', tls:'连接加密', caCert:'CA 证书', clientCert:'客户端证书',
+    clientKey:'客户端私钥', okBody:'成功响应体判定'}
 };
 const FW_PRESET_JSON_LABELS = {devName:'设备名', latest:'latest 标志', sendTs:'发送时间',
   pointName:'测点名', unit:'单位', sampleTs:'采集时间', quality:'质量戳'};
@@ -3009,8 +3036,8 @@ $('#fwMqttClientId').addEventListener('input', renderFwFmtSoon);
 $('#fwMqttAlarmTopic').addEventListener('input', renderFwFmtSoon);
 $('#fwMqttExtraTopics').addEventListener('input', renderFwFmtSoon);
 /* Webhook 请求预览：路径 / 方法 / 类型 / 认证 / 请求头 / 成功判定 / 主机端口改动即时刷新（不必先保存） */
-['fwHookPath', 'fwHookAlarmPath', 'fwHookMethod', 'fwHookCt', 'fwHookAuth', 'fwHookToken', 'fwHookHeader',
- 'fwHookOkCode', 'fwHookOkBody', 'fwHookRetry', 'fwHost', 'fwPort'].forEach(id => {
+['fwHookPath', 'fwHookAlarmPath', 'fwHookMethod', 'fwHookAuth', 'fwHookToken', 'fwHookGatewayId', 'fwHookHeader',
+ 'fwHookTls', 'fwHookCaCert', 'fwHookOkBody', 'fwHost', 'fwPort'].forEach(id => {
   const el = $('#' + id); if(!el) return;
   el.addEventListener('input', renderFwFmtSoon);
   el.addEventListener('change', renderFwFmtSoon);
@@ -3026,8 +3053,7 @@ FW_JSON_OPTIONAL.forEach(k => {
 });
 /* 变化上报 / 断点续传 / Clean Session / Webhook 失败重试开关：切换后派发 change，联动死区 / 缓存 / 预览 / 未保存标记；隐藏域保留原值口径 */
 [['fwMqttResume', 'fwMqttResumeSw', '启用', '停用'],
- ['fwMqttClean', 'fwMqttCleanSw', '启用', '停用'],
- ['fwHookRetry', 'fwHookRetrySw', '重试', '不重试']].forEach(([inputId, btnId, onVal, offVal]) => {
+ ['fwMqttClean', 'fwMqttCleanSw', '启用', '停用']].forEach(([inputId, btnId, onVal, offVal]) => {
   const btn = $('#' + btnId), inp = $('#' + inputId);
   if(!btn || !inp) return;
   btn.addEventListener('click', () => {

@@ -270,6 +270,20 @@ fn test_no_alarm_config_ignored() {
 }
 
 #[test]
+fn custom_alarm_topic_switches_point_and_disk_topics() {
+    let st = crate::engine::alarm::AlarmRuntimeState::new(Vec::new(), None, "factory/data");
+    assert_eq!(st.point_alarm_topic(), "factory/data/alarm");
+    assert_eq!(st.disk_alarm_topic(), "factory/data/system/alarm");
+    st.set_alarm_topic(Some("plant/alarms".into()));
+    assert_eq!(st.point_alarm_topic(), "plant/alarms");
+    assert_eq!(st.disk_alarm_topic(), "plant/alarms/system/alarm");
+    // 空白值归一为未配置，回退默认派生主题
+    st.set_alarm_topic(Some("   ".into()));
+    assert_eq!(st.point_alarm_topic(), "factory/data/alarm");
+    assert_eq!(st.disk_alarm_topic(), "factory/data/system/alarm");
+}
+
+#[test]
 fn test_bad_quality_ignored() {
     let engine = empty_engine(HashMap::from([(
         "t1".to_string(),

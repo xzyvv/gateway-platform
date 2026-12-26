@@ -147,14 +147,18 @@ impl GatewayRuntime {
         };
 
         // 2. MQTT：新客户端必须已连上 broker，否则整次保存失败（不再「静默保留旧客户端」）。
-        let (mqtt, alarm_topic) = if mqtt_changed {
+        let (mqtt, alarm_topic, custom_alarm_topic) = if mqtt_changed {
             let prepared = self
                 .prepare_mqtt(new.mqtt.clone(), payload_meta.clone())
                 .await?;
             notes.push("mqtt reloaded online".to_string());
-            (Some(prepared), Some(new.mqtt.topic.clone()))
+            (
+                Some(prepared),
+                Some(new.mqtt.topic.clone()),
+                Some(new.mqtt.alarm_topic.clone()),
+            )
         } else {
-            (None, None)
+            (None, None, None)
         };
 
         // 3. NTP / 虚拟点位：纯规则替换，准备阶段只取快照。
@@ -189,6 +193,7 @@ impl GatewayRuntime {
             points,
             mqtt,
             alarm_topic,
+            custom_alarm_topic,
             ntp,
             virtual_points,
             payload_meta,
@@ -208,12 +213,18 @@ impl GatewayRuntime {
             points,
             mqtt,
             alarm_topic,
+            custom_alarm_topic,
             ntp,
             virtual_points,
             payload_meta,
             policy_config,
         } = plan;
 
+        if let Some(custom) = custom_alarm_topic {
+            if let Some(state) = &self.alarm_state {
+                state.set_alarm_topic(custom);
+            }
+        }
         let mut points = points;
         if let Some(bus_plan) = buses {
             self.apply_bus_plan(bus_plan, &mut points).await?;

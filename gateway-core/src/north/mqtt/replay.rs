@@ -31,6 +31,8 @@ pub(crate) struct ReplayHandles<'a> {
     pub(super) circuit_failures: &'a Arc<std::sync::atomic::AtomicU32>,
     pub(super) circuit_open: &'a Arc<std::sync::atomic::AtomicBool>,
     pub(super) circuit_opened_at: &'a Arc<std::sync::atomic::AtomicU64>,
+    /// 补传专用主题（None/空 = 沿用原数据主题，仅靠 latest=false 区分）
+    pub(super) replay_topic: Option<&'a str>,
 }
 
 /// 重放 outbox 中未确认的消息（自由函数，供事件循环 ConnAck 和 replay_outbox 方法共用）
@@ -62,7 +64,9 @@ pub(crate) async fn replay_pending_outbox(
         circuit_failures,
         circuit_open,
         circuit_opened_at,
+        replay_topic,
     } = handles;
+    let replay_topic = replay_topic.map(str::trim).filter(|s| !s.is_empty());
     // 互斥靠 replay_in_progress AtomicBool（compare_exchange 单飞）+
     // publish_semaphore（与 publish_batch 串行共享，见 PendingAckQueue
     // 设计注释；旧注释"无需 publish_lock"是错的——不持信号量时 replay
@@ -165,11 +169,15 @@ pub(crate) async fn replay_pending_outbox(
 
             // 重放补传报文：若报文含 latest 字段则置为 false，与实时批次区分。
             let replay_payload = crate::north::payload::mark_replay_payload(&msg.payload);
+            let publish_topic = replay_topic.unwrap_or(msg.topic.as_str());
             // 行内持久化的 QoS 决定确认语义：QoS0 无确认（兼容历史行，新行不再落库）。
             let qos = qos_from_u8(msg.qos);
             if !qos_needs_ack(qos) {
                 let mut qos0_failed = false;
-                match client.publish(&msg.topic, qos, false, replay_payload).await {
+                match client
+                    .publish(publish_topic, qos, false, replay_payload)
+                    .await
+                {
                     Ok(_) => {
                         if !replay_ack_converged(outbox, queue, oid, msg.data_ids.clone()).await {
                             metrics.inc_mqtt_publish(false);
@@ -208,7 +216,10 @@ pub(crate) async fn replay_pending_outbox(
             // 显式写，避免依赖控制流细微差别。
             let mut failed = false;
 
-            match client.publish(&msg.topic, qos, false, replay_payload).await {
+            match client
+                .publish(publish_topic, qos, false, replay_payload)
+                .await
+            {
                 Ok(_) => match tokio::time::timeout(ack_timeout, rx).await {
                     Ok(Ok(())) => {
                         // P1-5：replay 与 publish_batch 是两条独立重发通道。

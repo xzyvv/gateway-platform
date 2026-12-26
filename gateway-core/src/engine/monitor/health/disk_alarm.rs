@@ -240,7 +240,7 @@ impl DiskAlarmNotifier {
 
     /// 上报 topic（供测试与诊断查看）。
     pub fn topic(&self) -> String {
-        format!("{}/system/alarm", self.shared.topic())
+        self.shared.disk_alarm_topic()
     }
 
     /// 主动外呼一条已构造好的告警事件。

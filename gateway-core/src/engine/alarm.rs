@@ -75,7 +75,10 @@ fn next_event_id(point_id: &str, event: &str, timestamp: i64) -> String {
 pub struct AlarmRuntimeState {
     points: RwLock<HashMap<String, PointConfig>>,
     publisher: RwLock<Option<Arc<dyn AlarmPublisher>>>,
+    /// 数据主题前缀（用于默认 `<topic>/alarm` 与 `<topic>/system/alarm`）
     topic: RwLock<String>,
+    /// 自定义报警主题（None = 使用 `<topic>/alarm`）
+    alarm_topic: RwLock<Option<String>>,
 }
 
 impl AlarmRuntimeState {
@@ -92,7 +95,16 @@ impl AlarmRuntimeState {
             points: RwLock::new(map),
             publisher: RwLock::new(publisher),
             topic: RwLock::new(topic.to_string()),
+            alarm_topic: RwLock::new(None),
         }
+    }
+
+    /// 设置自定义报警主题（None 或空白 = 使用 `<topic>/alarm`）。
+    pub fn set_alarm_topic(&self, alarm_topic: Option<String>) {
+        let normalized = alarm_topic
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty());
+        *self.alarm_topic.write() = normalized;
     }
 
     pub fn update_points(&self, points: Vec<PointConfig>) {
@@ -124,6 +136,23 @@ impl AlarmRuntimeState {
 
     pub fn topic(&self) -> String {
         self.topic.read().clone()
+    }
+
+    /// 点位报警实际发布主题：自定义报警主题优先，否则 `<数据主题>/alarm`。
+    pub fn point_alarm_topic(&self) -> String {
+        if let Some(custom) = self.alarm_topic.read().clone() {
+            return custom;
+        }
+        format!("{}/alarm", self.topic())
+    }
+
+    /// 系统磁盘告警主题：自定义报警主题下为 `<自定义报警主题>/system/alarm`，
+    /// 否则 `<数据主题>/system/alarm`。
+    pub fn disk_alarm_topic(&self) -> String {
+        if let Some(custom) = self.alarm_topic.read().clone() {
+            return format!("{}/system/alarm", custom.trim_end_matches('/'));
+        }
+        format!("{}/system/alarm", self.topic())
     }
 }
 
@@ -194,7 +223,10 @@ impl AlarmEngine {
     /// 启动报警引擎：订阅 RealtimeBus，持续判断限值并上报
     pub async fn run(self: Arc<Self>, bus: Arc<RealtimeBus>) {
         let mut rx = bus.subscribe();
-        tracing::info!("alarm engine started, topic={}/alarm", self.shared.topic());
+        tracing::info!(
+            "alarm engine started, topic={}",
+            self.shared.point_alarm_topic()
+        );
 
         loop {
             // r73-SD1：停机标志 + Notify 双保险——避免 recv 与 stop 之间的丢失唤醒。
@@ -399,7 +431,7 @@ impl AlarmEngine {
             Some(m) => m,
             None => return, // 测试模式：无上报端口，跳过上报
         };
-        let topic = format!("{}/alarm", self.shared.topic());
+        let topic = self.shared.point_alarm_topic();
         match serde_json::to_vec(event) {
             Ok(payload) => {
                 crate::engine::supervision::spawn_catch_unwind("alarm_publish", async move {

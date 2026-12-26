@@ -175,6 +175,7 @@ pub async fn run_with_config_path(config_path: &str) -> Result<()> {
         alarm_publisher,
         &config.mqtt.topic,
     ));
+    alarm_state.set_alarm_topic(config.mqtt.alarm_topic.clone());
 
     // ===== Step 12-13: 组装并启动服务（Scheduler/GatewayRuntime/AppState/Web/北向/报警）=====
     let (app_state, handles) = assemble_and_start_services(

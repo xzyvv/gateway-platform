@@ -55,6 +55,39 @@ pub(super) enum SendOutcome {
     Permanent(String),
 }
 
+/// 成功响应体判定：表达式形如 `字段==值`，字段支持点路径（如 `data.code`）。
+///
+/// 值按字符串比较：JSON 字符串取内容，数字/布尔/ null 取字面量；表达式值可带双引号。
+pub(super) fn response_body_matches(body: &str, expr: &str) -> bool {
+    let Some((field, expected)) = expr.split_once("==") else {
+        return false;
+    };
+    let field = field.trim();
+    let expected = expected.trim();
+    if field.is_empty() || expected.is_empty() {
+        return false;
+    }
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(body) else {
+        return false;
+    };
+    let mut cur = &value;
+    for part in field.split('.') {
+        let Some(next) = cur.get(part) else {
+            return false;
+        };
+        cur = next;
+    }
+    let actual = match cur {
+        serde_json::Value::String(s) => s.clone(),
+        other => other.to_string(),
+    };
+    let expected = expected
+        .strip_prefix('"')
+        .and_then(|s| s.strip_suffix('"'))
+        .unwrap_or(expected);
+    actual == expected
+}
+
 /// Bug 171: 判断 HTTP 状态码是否值得重试。
 ///
 /// 原实现把「非 2xx」一律视为可重试——端点持续返回 4xx（如 401/404）时无限重发。

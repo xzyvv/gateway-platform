@@ -176,6 +176,69 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                         ));
                     }
                 }
+                // MQTT 协议 ClientId 覆盖值（选填）：留空自动生成
+                let proto_cid = opt_str(t, "MQTT", "mqttClientId").trim();
+                if proto_cid.len() > 65535 || proto_cid.chars().any(|c| c.is_control()) {
+                    errors.push(format!(
+                        "{tag} 的 MQTT 客户端 ID 长度不能超过 65535 且不能包含控制字符"
+                    ));
+                }
+                // 自定义报警主题（留空 = <数据主题>/alarm）
+                let alarm_topic = opt_str(t, "MQTT", "alarmTopic").trim();
+                if !alarm_topic.is_empty() {
+                    if alarm_topic
+                        .chars()
+                        .any(|c| c.is_whitespace() || c.is_control())
+                        || !alarm_topic.is_ascii()
+                    {
+                        errors.push(format!(
+                            "{tag} 的 MQTT 报警主题只能用英文、数字和符号，不能包含空白或中文"
+                        ));
+                    } else if alarm_topic.contains('#') || alarm_topic.contains('+') {
+                        errors.push(format!("{tag} 的 MQTT 报警主题不能包含通配符 # 或 +"));
+                    } else if crate::config::validate_mqtt_topic(alarm_topic).is_err() {
+                        errors.push(format!("{tag} 的 MQTT 报警主题非法（不能以 $ 开头）"));
+                    }
+                }
+                // 补传主题（留空 = 与数据主题相同，仅 latest=false 区分）
+                let replay_topic = opt_str(t, "MQTT", "resumeTopic").trim();
+                if !replay_topic.is_empty() {
+                    if replay_topic
+                        .chars()
+                        .any(|c| c.is_whitespace() || c.is_control())
+                        || !replay_topic.is_ascii()
+                    {
+                        errors.push(format!(
+                            "{tag} 的 MQTT 补传主题只能用英文、数字和符号，不能包含空白或中文"
+                        ));
+                    } else if replay_topic.contains('#') || replay_topic.contains('+') {
+                        errors.push(format!("{tag} 的 MQTT 补传主题不能包含通配符 # 或 +"));
+                    } else if crate::config::validate_mqtt_topic(replay_topic).is_err() {
+                        errors.push(format!("{tag} 的 MQTT 补传主题非法（不能以 $ 开头）"));
+                    }
+                }
+                // 补传/上行限速（条/秒）：留空或 0 = 不限速
+                match t.opts.get("MQTT").and_then(|o| o.get("resumeRate")) {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) => match s.trim().parse::<u64>() {
+                        Ok(v) if v == 0 || v > 10_000 => errors.push(format!(
+                            "{tag} 的 MQTT 补传速率 {v} 超出范围 [1, 10000]（留空 = 不限速）"
+                        )),
+                        Ok(_) => {}
+                        Err(_) => errors.push(format!(
+                            "{tag} 的 MQTT 补传速率必须是整数条/秒，当前 \"{s}\""
+                        )),
+                    },
+                    Some(Value::Number(n)) => match n.as_u64() {
+                        Some(v) if v == 0 || v > 10_000 => {
+                            errors.push(format!("{tag} 的 MQTT 补传速率 {v} 超出范围 [1, 10000]"))
+                        }
+                        Some(_) => {}
+                        None => errors.push(format!("{tag} 的 MQTT 补传速率必须是整数条/秒")),
+                    },
+                    Some(_) => errors.push(format!("{tag} 的 MQTT 补传速率必须是整数条/秒")),
+                }
             } else {
                 let path = t
                     .opts
@@ -225,7 +288,36 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     errors.push(format!("{tag} 的 Webhook tls 不能带首尾空白"));
                 } else if !webhook_tls_label_allowed(tls_label) {
                     errors.push(format!(
-                        "{tag} 的 Webhook tls 取值非法：\"{tls_label}\"（当前仅支持 HTTP（不加密） / HTTPS · 校验证书；自定义 CA / 双向认证 / 跳过校验未接入）"
+                        "{tag} 的 Webhook tls 取值非法：\"{tls_label}\"（仅支持 HTTP（不加密） / HTTPS · 校验证书 / HTTPS · 自定义 CA；双向认证未接入，跳过校验不支持）"
+                    ));
+                }
+                let method = opt_str(t, "Webhook", "method").trim();
+                if !method.is_empty() && !matches!(method, "POST" | "PUT") {
+                    errors.push(format!(
+                        "{tag} 的 Webhook 请求方法仅支持 POST / PUT，当前 \"{method}\""
+                    ));
+                }
+                if tls_label == "HTTPS · 自定义 CA"
+                    && opt_str(t, "Webhook", "caCert").trim().is_empty()
+                {
+                    errors.push(format!(
+                        "{tag} 选择 HTTPS · 自定义 CA 时必须填写 CA 证书路径"
+                    ));
+                }
+                let ok_body = opt_str(t, "Webhook", "okBody").trim();
+                if !ok_body.is_empty()
+                    && !ok_body
+                        .split_once("==")
+                        .is_some_and(|(f, v)| !f.trim().is_empty() && !v.trim().is_empty())
+                {
+                    errors.push(format!(
+                        "{tag} 的 Webhook 成功响应体判定格式应为「字段==值」，当前 \"{ok_body}\""
+                    ));
+                }
+                let gw = opt_str(t, "Webhook", "clientId").trim();
+                if gw.len() > 128 || gw.chars().any(|c| c.is_control()) {
+                    errors.push(format!(
+                        "{tag} 的 Webhook 网关标识长度不能超过 128 且不能包含控制字符"
                     ));
                 }
                 for entry in header_entries(opt_str(t, "Webhook", "header")) {

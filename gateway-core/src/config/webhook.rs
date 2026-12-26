@@ -20,6 +20,19 @@ pub struct WebhookConfig {
     /// 上报目标 URL（支持 http/https）
     pub url: String,
 
+    /// HTTP 请求方法（POST / PUT），默认 POST
+    #[serde(default = "default_method")]
+    pub method: String,
+
+    /// HTTPS 自定义 CA 证书路径（PEM/DER）；仅 TLS 标签为「HTTPS · 自定义 CA」时生效
+    #[serde(default)]
+    pub tls_ca_cert_path: Option<String>,
+
+    /// 成功响应体判定（`字段==值`，如 `code==0`）：2xx 后进一步校验 JSON 响应体；
+    /// 为空时仅按 HTTP 2xx 判定成功
+    #[serde(default)]
+    pub success_body_match: Option<String>,
+
     /// 自定义请求头（如 Authorization、X-Gateway-Id 等）
     #[serde(default)]
     pub headers: HashMap<String, String>,
@@ -106,12 +119,35 @@ impl WebhookConfig {
                 self.max_retries
             ));
         }
+        if self.method != "POST" && self.method != "PUT" {
+            errs.push(format!(
+                "webhook.method: 仅支持 POST / PUT，当前 \"{}\"",
+                self.method
+            ));
+        }
+        if let Some(expr) = self.success_body_match.as_deref() {
+            let expr = expr.trim();
+            if !expr.is_empty() {
+                let valid = expr
+                    .split_once("==")
+                    .is_some_and(|(field, val)| !field.trim().is_empty() && !val.trim().is_empty());
+                if !valid {
+                    errs.push(format!(
+                        "webhook.success_body_match: 格式应为「字段==值」，当前 \"{expr}\""
+                    ));
+                }
+            }
+        }
         errs
     }
 }
 
 fn default_timeout() -> u64 {
     10
+}
+
+fn default_method() -> String {
+    "POST".to_string()
 }
 fn default_batch_size() -> usize {
     100
@@ -135,6 +171,9 @@ impl Default for WebhookConfig {
         Self {
             enabled: false,
             url: String::new(),
+            method: default_method(),
+            tls_ca_cert_path: None,
+            success_body_match: None,
             headers: HashMap::new(),
             timeout_secs: default_timeout(),
             batch_size: default_batch_size(),

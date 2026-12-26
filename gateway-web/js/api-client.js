@@ -618,7 +618,8 @@
   const BYTE_ORDER = { '大端': 'big', '小端': 'little' };
   const WORD_ORDER = { '高字在前': 'highFirst', '低字在前': 'lowFirst' };
   const REG_TYPE = { '线圈(0xxxx)': 'coil', '离散输入(1xxxx)': 'discreteInput', '输入寄存器(3xxxx)': 'inputRegister', '保持寄存器(4xxxx)': 'holdingRegister' };
-  const TLS = { '不加密': 'none', 'TLS 单向': 'tls', 'TLS 双向': 'mtls', 'HTTP（不加密）': 'none', 'HTTPS（校验证书）': 'tls', 'HTTPS（自定义 CA）': 'tls', 'HTTPS（双向认证）': 'mtls', 'HTTPS（跳过校验）': 'none' };
+  const TLS = { '不加密': 'none', 'TLS 单向': 'tls', 'TLS 双向': 'mtls', 'HTTP（不加密）': 'none', 'HTTPS（校验证书）': 'tls', 'HTTPS（自定义 CA）': 'tls', 'HTTPS（双向认证）': 'mtls', 'HTTPS（跳过校验）': 'none',
+    'HTTPS · 校验证书': 'tls', 'HTTPS · 自定义 CA': 'tls', 'HTTPS · 双向认证': 'mtls' };
   const LOG_LEVEL = { '调试 Debug': 'debug', '信息 Info': 'info', '警告 Warn': 'warn' };
   const LOG_ROLL = { '按天': 'daily', '按大小': 'size', '不滚动': 'never' };
   const LOG_CACHE = { '断网缓存，上线补传': 'offline', '仅实时转发': 'realtime' };
@@ -680,7 +681,8 @@
   function mapMqtt(o){
     o = o || {};
     return {
-      clientId: asText(o.clientId), topic: asText(o.topic), alarmTopic: asText(o.alarmTopic),
+      clientId: asText(o.clientId), mqttClientId: asText(o.mqttClientId),
+      topic: asText(o.topic), alarmTopic: asText(o.alarmTopic),
       qos: asInt(o.qos, 1), mqttVersion: asText(o.mqttVersion || o.mqttVer || '3.1.1'),
       cleanSession: o.cleanSession === undefined ? true : isOn(o.cleanSession),
       tls: TLS[o.tls] || 'none',
@@ -701,13 +703,11 @@
     return {
       path: asText(o.path), alarmPath: asText(o.alarmPath),
       method: o.method === 'PUT' ? 'PUT' : 'POST',
-      contentType: asText(o.ct || 'application/json'),
       auth: o.auth === '匿名' || o.auth === 'anonymous' ? 'anonymous' : 'token',
-      token: null, header: asText(o.header),
+      token: null, clientId: asText(o.clientId), header: asText(o.header),
       tls: TLS[o.tls] || 'none',
       caCert: asText(o.caCert), clientCert: asText(o.clientCert), clientKey: asText(o.clientKey),
-      okCode: asText(o.okCode), okBody: asText(o.okBody),
-      retryOnFailure: o.okRetry !== '不重试',
+      okBody: asText(o.okBody),
       optFields: mapOptFields(o.optFields, null)
     };
   }

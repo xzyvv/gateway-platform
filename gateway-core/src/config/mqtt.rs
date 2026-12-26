@@ -112,9 +112,24 @@ pub struct MqttConfig {
     #[validate(nested)]
     pub reconnect_backoff: ReconnectBackoffConfig,
 
-    /// 上送报文的网关标识（`gwId`），来自北向目标页「客户端 ID」；为空时回落 `gateway`。
+    /// 上送报文的网关标识（`gwId`），来自北向目标页「网关标识」；为空时回落 `gateway`。
     #[serde(default)]
     pub gateway_id: String,
+
+    /// MQTT 协议 ClientId 覆盖值（来自目标页「MQTT 客户端 ID」，选填）。
+    /// 为空时连接层按 `gateway_<hostname>_<pid>_<ts>` 自动生成；broker 按 ClientId 做 ACL 时填写。
+    #[serde(default)]
+    pub client_id: Option<String>,
+
+    /// 断点续传/重放专用主题：补传批次发到该主题，实时数据仍走 topic / extra_topics。
+    /// 为空表示补传沿用原数据主题，仅靠 payload.latest=false 区分。
+    #[serde(default)]
+    pub replay_topic: Option<String>,
+
+    /// 点位报警专用主题（系统磁盘告警为 `<alarm_topic>/system/alarm`）。
+    /// 为空时沿用 `<topic>/alarm`。
+    #[serde(default)]
+    pub alarm_topic: Option<String>,
 
     /// JSON 报文可选字段开关（数据格式页勾选，默认全部输出）。
     #[serde(default)]
@@ -203,6 +218,9 @@ impl Default for MqttConfig {
             tls: None,
             reconnect_backoff: default_reconnect_backoff(),
             gateway_id: String::new(),
+            client_id: None,
+            replay_topic: None,
+            alarm_topic: None,
             opt_fields: PayloadOptFields::default(),
         }
     }

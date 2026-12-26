@@ -4,7 +4,9 @@
 //! - `is_retriable_status` 判错 → 4xx 被无限重发（打爆下游）或 5xx 被当成永久失败（静默丢数据）
 //! - `retry_backoff` 算错 → 退避过短形成重试风暴，或退避过长导致数据迟迟不投递
 
-use super::retry::{is_retriable_status, retry_backoff, MAX_WEBHOOK_ATTEMPTS};
+use super::retry::{
+    is_retriable_status, response_body_matches, retry_backoff, MAX_WEBHOOK_ATTEMPTS,
+};
 
 fn status(code: u16) -> reqwest::StatusCode {
     reqwest::StatusCode::from_u16(code).unwrap()
@@ -90,6 +92,24 @@ fn max_webhook_attempts_default_matches_config() {
         MAX_WEBHOOK_ATTEMPTS,
         "默认行为不得因配置化而改变"
     );
+}
+
+/// 成功响应体判定：支持点路径、字符串/数字/布尔比较，非法 JSON / 缺失字段 / 格式错误均判失败。
+#[test]
+fn response_body_match_handles_nested_and_typed_values() {
+    let body = r#"{"code":0,"msg":"ok","data":{"status":"success","count":3,"ok":true}}"#;
+    assert!(response_body_matches(body, "code==0"));
+    assert!(response_body_matches(body, "msg==ok"));
+    assert!(response_body_matches(body, "msg==\"ok\""));
+    assert!(response_body_matches(body, "data.status==success"));
+    assert!(response_body_matches(body, "data.count==3"));
+    assert!(response_body_matches(body, "data.ok==true"));
+    assert!(!response_body_matches(body, "code==1"));
+    assert!(!response_body_matches(body, "data.missing==x"));
+    assert!(!response_body_matches("not-json", "code==0"));
+    assert!(!response_body_matches(body, "code"));
+    assert!(!response_body_matches(body, "==0"));
+    assert!(!response_body_matches(body, "code=="));
 }
 
 /// 生产路径必须读配置；常量只允许出现在测试里，防止配置再次失效。

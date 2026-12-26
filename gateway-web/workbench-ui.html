@@ -276,7 +276,8 @@
               <div class="fp-pgroup" data-proto="MQTT">
                 <div class="fp-fsec">MQTT · 连接与发布<span class="tag">客户端 ID / 认证 / 主题 / QoS · 常用项</span></div>
                 <div class="fp-frow">
-                  <div class="fld"><label>客户端 ID（网关标识）</label><input id="fwMqttClientId" value="gw_demo_w10" /></div>
+                  <div class="fld"><label>网关标识（报文 gwId）</label><input id="fwMqttClientId" value="gw_demo_w10" /></div>
+                  <div class="fld"><label>MQTT 客户端 ID<span class="hint">选填 · 留空自动生成</span></label><input id="fwMqttClientIdProto" value="" placeholder="broker ACL 按 ClientId 鉴权时填写" /></div>
                   <div class="fld"><label>认证方式</label><select id="fwMqttAuth"><option>匿名</option><option>用户名 / 密码</option></select></div>
                   <div class="fld off" id="fldMqttUser"><label>用户名</label><input id="fwMqttUser" value="demo" /></div>
                   <div class="fld off" id="fldMqttPass"><label>密码</label><input id="fwMqttPass" type="password" value="demo" /></div>
@@ -318,33 +319,35 @@
                   <div class="fld"><label>客户端私钥<span class="tag">未接入</span><span class="hint">双向 TLS 未接入</span></label><input id="fwMqttClientKey" value="" placeholder="网关设备路径，如 /etc/gateway/client.key" disabled /></div>
                 </div>
                 <div class="fp-frow">
-                  <div class="fld"><label>报警主题（Topic）<span class="tag">未接入</span></label><input id="fwMqttAlarmTopic" value="" placeholder="当前固定 = 数据主题 + /alarm" disabled />
-                    <div class="d-hint">当前版本报警固定发到「数据主题 + /alarm」，本字段仅保存。</div>
+                  <div class="fld"><label>报警主题（Topic）</label><input id="fwMqttAlarmTopic" value="" placeholder="留空默认 = 数据主题 + /alarm" />
+                    <div class="d-hint">点位报警发到此主题；留空默认「数据主题 + /alarm」。系统磁盘告警发到「报警主题 + /system/alarm」。</div>
                   </div>
-                  <div class="fld"><label>遗嘱主题（Topic）<span class="tag">未接入</span></label><input id="fwMqttWill" value="" placeholder="当前版本未接入" disabled />
-                    <div class="d-hint">遗嘱消息当前版本未接入，本字段仅保存。</div>
+                  <div class="fld"><label>遗嘱主题（Topic）<span class="tag">后续批次补全</span></label><input id="fwMqttWill" value="" placeholder="当前版本未接入" disabled />
+                    <div class="d-hint">遗嘱消息将在后续批次补全，本字段仅保存。</div>
                   </div>
-                  <div class="fld"><label>遗嘱内容<span class="tag">未接入</span></label><input id="fwMqttWillPayload" value="" placeholder="当前版本未接入" disabled />
-                    <div class="d-hint">遗嘱消息当前版本未接入，本字段仅保存。</div>
+                  <div class="fld"><label>遗嘱内容<span class="tag">后续批次补全</span></label><input id="fwMqttWillPayload" value="" placeholder="当前版本未接入" disabled />
+                    <div class="d-hint">遗嘱消息将在后续批次补全，本字段仅保存。</div>
                   </div>
                 </div>
-                <div class="fp-fsec">断点续传<span class="tag">未接入（当前版本仅保存参数）</span></div>
+                <div class="fp-fsec">断点续传<span class="tag">补传主题与限速已接入 · 其余后续批次补全</span></div>
                 <div class="fp-frow">
-                  <div class="fld"><label>断点续传<span class="tag">未接入</span></label>
+                  <div class="fld"><label>断点续传<span class="tag">后续批次补全</span></label>
                     <div class="fw-switch-row">
                       <button type="button" class="fw-switch" id="fwMqttResumeSw" role="switch" aria-checked="false" aria-label="断点续传" disabled><i></i><span id="fwMqttResumeTxt">停用</span></button>
                       <input type="hidden" id="fwMqttResume" value="停用" />
                     </div>
-                    <div class="d-hint" id="fwMqttResumeHint">当前版本未接入断点续传参数（数据队列自带断线缓存/重放，但不受本组参数控制）。</div>
+                    <div class="d-hint" id="fwMqttResumeHint">当前版本数据队列自带断线缓存/重放；断点续传开关与缓存上限将在后续批次补全。</div>
                   </div>
-                  <div class="fld"><label>缓存位置</label><select id="fwMqttResumeStore" disabled><option>本地文件（断电保持）</option><option>内存</option></select></div>
-                  <div class="fld"><label>缓存上限（条）</label><input id="fwMqttResumeMax" value="10000" inputmode="numeric" disabled /></div>
+                  <div class="fld"><label>缓存位置<span class="tag">后续批次补全</span></label><select id="fwMqttResumeStore" disabled><option>本地文件（断电保持）</option><option>内存</option></select></div>
+                  <div class="fld"><label>缓存上限（条）<span class="tag">后续批次补全</span></label><input id="fwMqttResumeMax" value="10000" inputmode="numeric" disabled /></div>
                 </div>
                 <div class="fp-frow">
-                  <div class="fld"><label>缓存写满时</label><select id="fwMqttResumePolicy" disabled><option>覆盖最旧</option><option>拒绝新数据</option></select></div>
-                  <div class="fld"><label>补传速率（条/秒）</label><input id="fwMqttResumeRate" value="50" inputmode="numeric" disabled /></div>
-                  <div class="fld"><label>补传主题（Topic）</label><input id="fwMqttResumeTopic" value="/gateway/DEMO_W10/replay" placeholder="留空则与数据主题相同（只靠 latest 区分）" disabled />
-                    <div class="d-hint">补传数据发到这个主题，实时数据仍走上面的「数据主题」；留空则与实时共用主题、靠 latest 区分。</div>
+                  <div class="fld"><label>缓存写满时<span class="tag">后续批次补全</span></label><select id="fwMqttResumePolicy" disabled><option>覆盖最旧</option><option>拒绝新数据</option></select></div>
+                  <div class="fld"><label>补传/上行限速（条/秒）<span class="hint">留空 = 不限速 · 1 ~ 10000</span></label><input id="fwMqttResumeRate" value="" inputmode="numeric" placeholder="留空 = 不限速" />
+                    <div class="d-hint">对全部上行生效；设置后必须不小于现场写入速率（≈ 点位数 ÷ 最短采集周期），否则队列会持续积压。</div>
+                  </div>
+                  <div class="fld"><label>补传主题（Topic）</label><input id="fwMqttResumeTopic" value="" placeholder="留空则与数据主题相同（仅靠 latest=false 区分）" />
+                    <div class="d-hint">断线恢复后的补传批次发到这个主题，实时数据仍走上面的「数据主题 / 附加主题」；留空则与实时共用主题、靠 latest=false 区分。</div>
                   </div>
                 </div>
                 <div class="fw-resume-check" id="fwResumeCheck" role="status">
@@ -353,50 +356,39 @@
                 </div>
               </div>
               <div class="fp-pgroup" data-proto="Webhook">
-                <div class="fp-fsec">Webhook · 请求与认证<span class="tag">回调路径 / 方法 / 鉴权 · 常用项</span></div>
+                <div class="fp-fsec">Webhook · 请求与认证<span class="tag">回调路径 / 方法 / 鉴权 / 网关标识 · 常用项</span></div>
                 <div class="fp-frow">
                   <div class="fld full"><label>数据回调路径</label><input id="fwHookPath" value="/api/energy" /></div>
-                  <div class="fld"><label>请求方法<span class="tag">未接入</span></label><select id="fwHookMethod" disabled><option>POST</option><option>PUT</option></select></div>
+                  <div class="fld"><label>请求方法</label><select id="fwHookMethod"><option>POST</option><option>PUT</option></select></div>
                   <div class="fld"><label>认证方式</label><select id="fwHookAuth"><option>匿名</option><option>Token</option><option>Basic</option></select></div>
+                  <div class="fld"><label>网关标识（报文 gwId）<span class="hint">选填 · 留空沿用 MQTT 目标</span></label><input id="fwHookGatewayId" value="" placeholder="留空沿用启用 MQTT 目标的网关标识" /></div>
                   <div class="fld full off" id="fldHookToken"><label id="fwHookTokenLabel">Token</label><input id="fwHookToken" value="" placeholder="Bearer Token，可留空" /></div>
                 </div>
-                <div class="fp-fsec">Webhook · 高级设置<span class="tag">请求头已接入 · 其余标注未接入</span></div>
+                <div class="fp-fsec">Webhook · 高级设置<span class="tag">请求头 / 自定义 CA / 响应体判定已接入 · 其余后续批次补全</span></div>
                 <div class="fp-frow">
-                  <div class="fld full"><label>报警回调路径<span class="tag">未接入</span></label><input id="fwHookAlarmPath" value="" placeholder="当前版本未接入 Webhook 报警回调" disabled />
-                    <div class="d-hint">当前版本报警仅 MQTT 独立事件通道；Webhook 报警回调未接入，本字段仅保存。</div>
+                  <div class="fld full"><label>报警回调路径<span class="tag">后续批次补全</span></label><input id="fwHookAlarmPath" value="" placeholder="Webhook 报警通道后续批次补全" disabled />
+                    <div class="d-hint">当前版本报警仅 MQTT 独立事件通道；Webhook 报警通道将在后续批次补全，本字段暂仅保存。</div>
                   </div>
-                  <div class="fld"><label>Content-Type<span class="tag">未接入</span></label><select id="fwHookCt" disabled><option>application/json</option><option>text/plain</option></select></div>
                   <div class="fld full"><label>自定义请求头</label><textarea id="fwHookHeader" rows="2" placeholder="每行一条，形如 Key: Value">X-Source: gateway</textarea></div>
                 </div>
                 <div class="fp-frow fw-pair-row">
                   <div class="fld"><label>连接加密</label><select id="fwHookTls">
                       <option>HTTP（不加密）</option>
                       <option>HTTPS · 校验证书</option>
-                      <option value="HTTPS · 自定义 CA" disabled>HTTPS · 自定义 CA（未接入）</option>
-                      <option value="HTTPS · 双向认证" disabled>HTTPS · 双向认证（未接入）</option>
-                      <option value="HTTPS · 跳过校验" disabled>HTTPS · 跳过校验（未接入）</option>
+                      <option>HTTPS · 自定义 CA</option>
+                      <option value="HTTPS · 双向认证" disabled>HTTPS · 双向认证（后续批次补全）</option>
                     </select>
-                    <div class="d-hint" id="fwHookTlsHint">明文 HTTP，默认端口 80；切换 HTTPS 且端口未手改时自动切到 443。当前仅支持 HTTPS 系统证书校验。</div>
+                    <div class="d-hint" id="fwHookTlsHint">明文 HTTP，默认端口 80；切换 HTTPS 且端口未手改时自动切到 443。支持系统 CA 与自定义 CA 校验，双向认证将在后续批次补全。</div>
                   </div>
-                  <div class="fld off" id="fldHookCaCert"><label>CA 证书<span class="tag">未接入</span><span class="hint">当前版本未接入</span></label><input id="fwHookCaCert" value="" placeholder="网关设备路径，如 /etc/gateway/ca.pem" disabled /></div>
+                  <div class="fld off" id="fldHookCaCert"><label>CA 证书<span class="hint">选填 · 仅自定义 CA 生效</span></label><input id="fwHookCaCert" value="" placeholder="网关设备路径，如 /etc/gateway/ca.pem" /></div>
                 </div>
                 <div class="fp-frow fw-pair-row off" id="fldHookCertRow">
-                  <div class="fld"><label>客户端证书<span class="tag">未接入</span><span class="hint">双向认证未接入</span></label><input id="fwHookClientCert" value="" placeholder="网关设备路径，如 /etc/gateway/client.pem" disabled /></div>
-                  <div class="fld"><label>客户端私钥<span class="tag">未接入</span><span class="hint">双向认证未接入</span></label><input id="fwHookClientKey" value="" placeholder="网关设备路径，如 /etc/gateway/client.key" disabled /></div>
+                  <div class="fld"><label>客户端证书<span class="tag">后续批次补全</span></label><input id="fwHookClientCert" value="" placeholder="网关设备路径，如 /etc/gateway/client.pem" disabled /></div>
+                  <div class="fld"><label>客户端私钥<span class="tag">后续批次补全</span></label><input id="fwHookClientKey" value="" placeholder="网关设备路径，如 /etc/gateway/client.key" disabled /></div>
                 </div>
                 <div class="fp-frow">
-                  <div class="fld"><label>成功状态码<span class="tag">未接入</span></label><select id="fwHookOkCode" disabled><option value="2xx">2xx（任意成功码）</option><option value="200">仅 200</option></select>
-                    <div class="d-hint">当前版本固定按 2xx 判定成功，本字段仅保存。</div>
-                  </div>
-                  <div class="fld"><label>失败时重试<span class="tag">未接入</span></label>
-                    <div class="fw-switch-row">
-                      <button type="button" class="fw-switch" id="fwHookRetrySw" role="switch" aria-checked="true" aria-label="失败时重试" disabled><i></i><span id="fwHookRetryTxt">重试</span></button>
-                      <input type="hidden" id="fwHookRetry" value="重试" />
-                    </div>
-                    <div class="d-hint">当前版本按上方「最大尝试次数（含首次）」重试，本开关未接入。</div>
-                  </div>
-                  <div class="fld"><label>成功响应体判定<span class="tag">未接入</span></label><input id="fwHookOkBody" value="" placeholder="当前版本未接入" disabled />
-                    <div class="d-hint">当前版本只看 HTTP 状态码，本字段仅保存。</div>
+                  <div class="fld"><label>成功响应体判定<span class="hint">字段==值，如 code==0</span></label><input id="fwHookOkBody" value="" placeholder="留空只看 HTTP 2xx；如 code==0" />
+                    <div class="d-hint">2xx 后解析 JSON 响应体并校验字段值；不匹配按失败进入重试，耗尽后记录丢弃指标。</div>
                   </div>
                 </div>
               </div>

@@ -422,9 +422,11 @@ impl WebhookClient {
             return SendOutcome::Permanent(reason);
         }
 
+        let method = reqwest::Method::from_bytes(self.config.method.as_bytes())
+            .unwrap_or(reqwest::Method::POST);
         let mut req = self
             .client
-            .post(&msg.topic)
+            .request(method, &msg.topic)
             .header("Content-Type", "application/json")
             .body(msg.payload.clone());
 
@@ -436,6 +438,32 @@ impl WebhookClient {
             Ok(resp) => {
                 let status = resp.status();
                 if status.is_success() {
+                    if let Some(expr) = self
+                        .config
+                        .success_body_match
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|s| !s.is_empty())
+                    {
+                        let matched = match resp.text().await {
+                            Ok(body) => {
+                                crate::north::webhook::retry::response_body_matches(&body, expr)
+                            }
+                            Err(e) => {
+                                tracing::warn!("webhook response body read failed: {}", e);
+                                false
+                            }
+                        };
+                        if !matched {
+                            let reason = format!("response body does not match \"{expr}\"");
+                            tracing::warn!("webhook retriable response body mismatch: {}", reason);
+                            *self.last_error.write() = Some(reason.clone());
+                            if let Some(m) = &self.metrics {
+                                m.inc_webhook_publish(false);
+                            }
+                            return SendOutcome::Retriable(reason);
+                        }
+                    }
                     // N-7：成功即恢复健康，清空上一次失败记录。
                     *self.last_error.write() = None;
                     // P7：成功发送计数——此前 webhook 侧从未写过 publish_success，

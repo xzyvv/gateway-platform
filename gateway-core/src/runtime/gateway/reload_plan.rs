@@ -93,6 +93,8 @@ pub struct ReloadPlan {
     pub(super) mqtt: Option<PreparedMqtt>,
     /// MQTT 变更时的新 topic 前缀，用于同步报警引擎/磁盘告警发布主题
     pub(super) alarm_topic: Option<String>,
+    /// MQTT 变更时的自定义报警主题（None = 未变更；Some(None) = 清空自定义）
+    pub(super) custom_alarm_topic: Option<Option<String>>,
     pub(super) ntp: Option<NtpConfig>,
     pub(super) virtual_points: Option<Vec<VirtualPoint>>,
     /// 北向 JSON 报文元数据快照（MQTT 点位/设备/可选字段变化时刷新）

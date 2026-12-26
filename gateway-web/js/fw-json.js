@@ -238,7 +238,7 @@ function renderFwFmt(){
   $$('.fwFmtAlarmNote').forEach(el => { el.style.display = alarmTab ? '' : 'none'; });
   const tabHint = $('#fwFmtTabHint');
   if(tabHint) tabHint.textContent = alarmTab
-    ? '按当前报警规则拼出的报警事件示例，仅说明字段口径 · 点位报警（alarm_high/alarm_low）走 <mqtt.topic>/alarm 独立事件通道、系统磁盘告警走 <mqtt.topic>/system/alarm；报警规则仅本地 Web/API 生效，不上 MQTT · raise / clear 成对出现，持续触发只发一次 raise'
+    ? '按当前报警规则拼出的报警事件示例，仅说明字段口径 · 点位报警默认走 <mqtt.topic>/alarm（可在目标参数配置报警主题），系统磁盘告警走 <报警主题>/system/alarm；Webhook 报警通道将在后续批次补全；raise / clear 成对出现，持续触发只发一次 raise'
     : '示例按当前设备与测点生成，仅说明字段口径 · 设备 ID / 测点 ID 取南向配置里的配置，每个测点一条记录，测点值与采集状态合并（1 成功 / 2 存疑 / 0 失败）';
   /* Webhook 发的是同一份 JSON 报文，只是外面包了一层 HTTP 请求：预览把请求行 / 头 / 体一起摊开 */
   const hook = fwProtoNow === 'Webhook';
@@ -252,9 +252,7 @@ function renderFwFmt(){
     if(route) route.textContent = hook ? fwHookUrl(true) : (a ? a.topic : '—');
     const anote = $('#fwFmtAlarmProtoNote');
     if(anote) anote.textContent = hook
-      ? '；报警事件与数据共用同一套发送参数与成功判定：' + fwHookJudgeText()
-        + '；连接加密：' + fwHookTlsLabel()
-        + (fwVal('#fwHookAlarmPath') ? '；已配独立报警回调路径，平台可按路径把事件与数据分开接收' : '；未配独立报警回调路径，与数据共用同一路径，靠 msgType=alarm 区分')
+      ? '；Webhook 报警通道将在后续批次补全，当前报警仅走 MQTT 独立事件通道（本页报警路径暂不生效）'
       : (function(){
           const custom = fwVal('#fwMqttAlarmTopic');
           if(!custom) return '；报警事件固定发到独立主题 /gateway/{gwId}/alarm，不随数据 Topic 变化，平台分别订阅即可把数据与事件分流';
@@ -331,9 +329,7 @@ function fwFmtLimitInfo(payload, isAlarm){
 }
 /* 实时与补传分主题后，Topic 行要同时给出两条：平台分别订阅即可把实时和补传分流 */
 function fwMqttRoute(real){
-  const on = fwVal('#fwMqttResume') !== '停用';
   const re = fwVal('#fwMqttResumeTopic');
-  if(!on) return real + '（补传仅实时主题）';
   if(!re) return real + '（未设补传主题：实时与补传同主题，靠 latest 区分）';
   if(re === real) return real + '（补传主题与实时相同，等效不分主题）';
   return '实时 ' + real + ' · 补传 ' + re;
@@ -345,10 +341,9 @@ function fwHookTlsLabel(){ return fwVal('#fwHookTls') || 'HTTP（不加密）'; 
 function fwHookScheme(){ return fwHookTlsLabel().indexOf('HTTPS') === 0 ? 'https' : 'http'; }
 /* Webhook 成功判定文案：状态码 + 可选响应体字段 + 失败是否重试 */
 function fwHookJudgeText(){
-  const code = fwVal('#fwHookOkCode') || '2xx';
   const body = fwVal('#fwHookOkBody');
-  const retry = fwVal('#fwHookRetry') !== '不重试';
-  return '状态码' + (code === '200' ? '必须为 200' : '为 2xx')
+  const retry = Number(fwVal('#fwSendRetry') || '1') > 1;
+  return '状态码为 2xx'
     + (body ? ' 且响应体满足 ' + body : '')
     + '；判定失败' + (retry ? '按发送超时与最大尝试次数（含首次）重试' : '不重试，直接记为失败');
 }
@@ -385,7 +380,7 @@ function fwHookRequest(data, alarm){
   const port = fwVal('#fwPort') || '80';
   const path = fwHookPath(alarm);
   const method = fwVal('#fwHookMethod') || 'POST';
-  const ct = fwVal('#fwHookCt') || 'application/json';
+  const ct = 'application/json';
   const auth = fwVal('#fwHookAuth') || '匿名';
   const token = fwVal('#fwHookToken');
   const body = JSON.stringify(data, null, 2);

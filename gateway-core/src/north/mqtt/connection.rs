@@ -21,12 +21,19 @@ impl MqttClient {
         let hostname = std::env::var("HOSTNAME")
             .or_else(|_| std::env::var("COMPUTERNAME"))
             .unwrap_or_else(|_| "unknown".to_string());
-        let client_id = format!(
+        let auto_client_id = format!(
             "gateway_{}_{}_{}",
             hostname,
             pid,
             chrono::Utc::now().timestamp_millis()
         );
+        let client_id = config
+            .client_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .unwrap_or(auto_client_id);
 
         let (host, port, scheme) = parse_broker(&config.broker)?;
         let mut options = MqttOptions::new(client_id, host, port);

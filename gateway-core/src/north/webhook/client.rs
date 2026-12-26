@@ -78,6 +78,14 @@ pub struct WebhookClient {
     payload_seq: AtomicU64,
 }
 
+/// 读取 Webhook 自定义 CA 证书（支持 PEM / DER）。
+fn load_root_certificate(path: &str) -> Result<reqwest::Certificate, String> {
+    let bytes = std::fs::read(path).map_err(|e| format!("读取失败: {e}"))?;
+    reqwest::Certificate::from_pem(&bytes)
+        .or_else(|_| reqwest::Certificate::from_der(&bytes))
+        .map_err(|e| format!("解析失败: {e}"))
+}
+
 impl WebhookClient {
     /// 创建 Webhook 客户端。
     ///
@@ -95,13 +103,33 @@ impl WebhookClient {
     ) -> Self {
         // 缺陷 #2：SSRF 防护下沉到 shared/url_safety，逐跳复检重定向（防 302→元数据绕过）。
         let ssrf = url_safety::SsrfPolicy::default();
-        let client = reqwest::Client::builder()
+        let custom_ca = config
+            .tls_ca_cert_path
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .and_then(|path| match load_root_certificate(path) {
+                Ok(cert) => Some(cert),
+                Err(e) => {
+                    tracing::error!(
+                        "webhook custom CA load failed (path={}): {}；HTTPS 将使用系统 CA 校验",
+                        path,
+                        e
+                    );
+                    None
+                }
+            });
+        let mut builder = reqwest::Client::builder()
             .timeout(Duration::from_secs(config.timeout_secs))
         // B3: connect_timeout 限制 DNS 解析 + TCP 建连 + TLS 握手阶段。
         // 单纯 timeout 在 DNS/TCP 阶段挂起时仍会等到 timeout 秒；
             // connect_timeout 提前 10s 失败，让 outbox 改走重试逻辑。
             .connect_timeout(Duration::from_secs(10))
-            .redirect(url_safety::redirect_policy(&ssrf))
+            .redirect(url_safety::redirect_policy(&ssrf));
+        if let Some(cert) = custom_ca {
+            builder = builder.add_root_certificate(cert);
+        }
+        let client = builder
             .build()
             // Bug 134: fallback 客户端也有 timeout——默认 reqwest::Client::new()
             // 无超时限制，可能导致网络 hang 时整个上报循环阻塞。

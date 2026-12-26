@@ -262,6 +262,87 @@ fn webhook_max_pts_is_validated_and_out_of_range_is_not_applied() {
 }
 
 #[test]
+fn mqtt_protocol_client_id_replay_alarm_topic_and_rate_map_to_runtime() {
+    let mut t = mqtt_target(true, json!({"ptCycle": "5"}));
+    t.opts = json!({"MQTT": {
+        "topic": "factory/data",
+        "auth": "匿名",
+        "tls": "不加密",
+        "clientId": "gw01",
+        "mqttClientId": "broker-client-01",
+        "resumeTopic": "factory/replay",
+        "alarmTopic": "factory/alarm",
+        "resumeRate": "120"
+    }});
+    assert!(validate_north_targets(std::slice::from_ref(&t)).is_empty());
+    let mut cfg = GatewayConfig {
+        north_targets: vec![t],
+        ..Default::default()
+    };
+    apply_effective_north_targets(&mut cfg);
+    assert_eq!(cfg.mqtt.gateway_id, "gw01");
+    assert_eq!(cfg.mqtt.client_id.as_deref(), Some("broker-client-01"));
+    assert_eq!(cfg.mqtt.replay_topic.as_deref(), Some("factory/replay"));
+    assert_eq!(cfg.mqtt.alarm_topic.as_deref(), Some("factory/alarm"));
+    assert_eq!(cfg.mqtt.resume_rate_limit, Some(120));
+}
+
+#[test]
+fn mqtt_new_fields_are_validated() {
+    let mut bad_topic = mqtt_target(true, json!({"ptCycle": "5"}));
+    bad_topic.opts = json!({"MQTT": {
+        "topic": "factory/data", "auth": "匿名", "tls": "不加密",
+        "alarmTopic": "factory/#", "resumeTopic": "中文主题", "resumeRate": "0"
+    }});
+    let errs = validate_north_targets(&[bad_topic]);
+    assert!(errs.iter().any(|e| e.contains("报警主题")), "{errs:?}");
+    assert!(errs.iter().any(|e| e.contains("补传主题")), "{errs:?}");
+    assert!(errs.iter().any(|e| e.contains("补传速率")), "{errs:?}");
+}
+
+#[test]
+fn webhook_method_custom_ca_gateway_id_and_ok_body_map_to_runtime() {
+    let mut t = webhook_target(true, json!({"ptCycle": "5"}));
+    t.opts = json!({"Webhook": {
+        "path": "/api/energy",
+        "auth": "匿名",
+        "tls": "HTTPS · 自定义 CA",
+        "caCert": "/etc/gateway/ca.pem",
+        "method": "PUT",
+        "clientId": "hook-gw",
+        "okBody": "code==0"
+    }});
+    assert!(validate_north_targets(std::slice::from_ref(&t)).is_empty());
+    let mut cfg = GatewayConfig {
+        north_targets: vec![t],
+        ..Default::default()
+    };
+    apply_effective_north_targets(&mut cfg);
+    let wh = cfg.webhook.as_ref().expect("webhook config");
+    assert_eq!(wh.method, "PUT");
+    assert_eq!(wh.tls_ca_cert_path.as_deref(), Some("/etc/gateway/ca.pem"));
+    assert_eq!(wh.gateway_id, "hook-gw");
+    assert_eq!(wh.success_body_match.as_deref(), Some("code==0"));
+    assert!(cfg.validate_all().err().unwrap_or_default().is_empty());
+}
+
+#[test]
+fn webhook_new_fields_are_validated() {
+    let mut bad = webhook_target(true, json!({"ptCycle": "5"}));
+    bad.opts = json!({"Webhook": {
+        "path": "/api/energy", "auth": "匿名", "tls": "HTTPS · 自定义 CA",
+        "caCert": "", "method": "DELETE", "okBody": "bad-expr"
+    }});
+    let errs = validate_north_targets(&[bad]);
+    assert!(errs.iter().any(|e| e.contains("CA 证书路径")), "{errs:?}");
+    assert!(errs.iter().any(|e| e.contains("请求方法")), "{errs:?}");
+    assert!(
+        errs.iter().any(|e| e.contains("成功响应体判定")),
+        "{errs:?}"
+    );
+}
+
+#[test]
 fn target_send_report_policy_maps_to_global_default_and_clears_point_override() {
     let mut cfg = GatewayConfig {
         north_targets: vec![mqtt_target(

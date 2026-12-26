@@ -185,6 +185,7 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                                     circuit_failures: &cf,
                                     circuit_open: &co,
                                     circuit_opened_at: &ca,
+                                    replay_topic: cfg.replay_topic.as_deref(),
                                 }, cfg.ack_timeout_secs).await;
                             });
                         }

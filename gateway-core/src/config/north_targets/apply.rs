@@ -88,8 +88,23 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
             } else {
                 cfg.mqtt.tls = None;
             }
-            // 客户端 ID 作为上送报文 gwId；可选字段开关控制 JSON 报文裁剪
+            // 网关标识作为上送报文 gwId；可选字段开关控制 JSON 报文裁剪
             cfg.mqtt.gateway_id = opt_str(t, "MQTT", "clientId").trim().to_string();
+            let protocol_client_id = opt_str(t, "MQTT", "mqttClientId").trim();
+            cfg.mqtt.client_id =
+                (!protocol_client_id.is_empty()).then(|| protocol_client_id.to_string());
+            let replay_topic = opt_str(t, "MQTT", "resumeTopic").trim();
+            cfg.mqtt.replay_topic = (!replay_topic.is_empty()).then(|| replay_topic.to_string());
+            let alarm_topic = opt_str(t, "MQTT", "alarmTopic").trim();
+            cfg.mqtt.alarm_topic = (!alarm_topic.is_empty()).then(|| alarm_topic.to_string());
+            let resume_rate = match t.opts.get("MQTT").and_then(|o| o.get("resumeRate")) {
+                Some(Value::String(s)) => s.trim().parse::<u64>().ok(),
+                Some(Value::Number(n)) => n.as_u64(),
+                _ => None,
+            }
+            .filter(|v| (1..=10_000).contains(v))
+            .and_then(|v| usize::try_from(v).ok());
+            cfg.mqtt.resume_rate_limit = resume_rate;
             cfg.mqtt.opt_fields = opt_fields(t, "MQTT");
         }
         None => {
@@ -165,9 +180,20 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
             } else {
                 cfg.mqtt.gateway_id.clone()
             };
+            let method = match opt_str(t, "Webhook", "method").trim() {
+                "PUT" => "PUT",
+                _ => "POST",
+            };
+            let ca = opt_str(t, "Webhook", "caCert").trim();
+            let tls_ca_cert_path =
+                (tls_label == "HTTPS · 自定义 CA" && !ca.is_empty()).then(|| ca.to_string());
+            let ok_body = opt_str(t, "Webhook", "okBody").trim();
             cfg.webhook = Some(crate::config::WebhookConfig {
                 enabled: true,
                 url,
+                method: method.to_string(),
+                tls_ca_cert_path,
+                success_body_match: (!ok_body.is_empty()).then(|| ok_body.to_string()),
                 headers,
                 timeout_secs: resp_timeout,
                 batch_size,
