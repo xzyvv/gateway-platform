@@ -243,6 +243,79 @@ mod tests {
         assert!(!tmp.exists(), "原子写后不应残留 tmp 文件");
     }
 
+    /// 状态目录不可创建（父路径是普通文件）时 flush 仍不 panic，只记错误日志。
+    #[tokio::test]
+    async fn flush_once_survives_snapshot_dir_create_failure() {
+        let queue = DataQueue::new_memory().expect("should succeed");
+        let dir = tempfile::tempdir().expect("should succeed");
+        let blocker = dir.path().join("blocker");
+        std::fs::write(&blocker, b"x").expect("write blocker");
+        let state_file = blocker.join("watchdog_state.json");
+
+        let snapshot = flush_once(&queue, &state_file);
+        assert_eq!(snapshot.flushed, 0);
+        assert!(!state_file.exists());
+    }
+
+    /// 临时文件路径被目录占用时，原子写必须返回 Err 而不是 panic。
+    #[test]
+    fn write_snapshot_reports_tmp_open_failure() {
+        let dir = tempfile::tempdir().expect("should succeed");
+        let state_file = dir.path().join("watchdog_state.json");
+        std::fs::create_dir(state_file.with_extension("json.tmp")).expect("create tmp dir");
+        let snapshot = WatchdogFlushSnapshot {
+            timestamp_ms: 1,
+            fallback_len: 0,
+            flushed: 0,
+        };
+        let err = write_snapshot(&state_file, &snapshot).expect_err("tmp open must fail");
+        assert!(err
+            .to_string()
+            .contains("write watchdog snapshot tmp failed"));
+    }
+
+    /// 目标路径已是目录时 rename 必然失败：必须清理 tmp 并返回 Err。
+    #[test]
+    fn write_snapshot_reports_rename_failure_and_cleans_tmp() {
+        let dir = tempfile::tempdir().expect("should succeed");
+        let state_file = dir.path().join("watchdog_state.json");
+        std::fs::create_dir(&state_file).expect("create target dir");
+        let snapshot = WatchdogFlushSnapshot {
+            timestamp_ms: 1,
+            fallback_len: 0,
+            flushed: 0,
+        };
+        let err = write_snapshot(&state_file, &snapshot).expect_err("rename onto dir must fail");
+        assert!(err.to_string().contains("rename watchdog snapshot"));
+        assert!(
+            !state_file.with_extension("json.tmp").exists(),
+            "rename 失败后不得残留 tmp 文件"
+        );
+    }
+
+    /// 安装回调后，看门狗线程取到的回调必须真的执行 flush 并写出快照。
+    #[tokio::test]
+    async fn installed_flush_callback_persists_fallback_and_snapshot() {
+        let queue = Arc::new(DataQueue::new_memory().expect("should succeed"));
+        let (_dir, state_file) = temp_state_file("watchdog_state.json");
+        queue.set_disk_ok(false);
+        queue
+            .enqueue(vec![make_point("p1", 1.0)])
+            .await
+            .expect("should succeed");
+        assert_eq!(queue.fallback_len(), 1);
+
+        install_watchdog_flush(queue.clone(), state_file.clone());
+        let cb = crate::platform::hardware_watchdog::FLUSH_CALLBACK
+            .get()
+            .expect("flush callback should be installed");
+        cb();
+
+        assert_eq!(queue.fallback_len(), 0, "回调应冲刷 fallback 缓冲");
+        let text = std::fs::read_to_string(&state_file).expect("snapshot should be written");
+        assert!(text.contains("\"flushed\": 1"), "快照内容: {text}");
+    }
+
     /// 权限契约：快照文件创建即 0600，不给同机其它用户留「可读可改」窗口。
     ///
     /// 该文件是现场排障依据（判断上次是否卡死 abort），默认 0644 会被任意

@@ -58,6 +58,33 @@ async fn ntp_sync_strict_reports_failure_while_sync_now_stays_ok() {
     assert!(mgr.sync_now().await.is_ok());
 }
 
+/// 在线更新 NTP 配置：服务器与同步间隔必须立即写入管理器，
+/// 且后续校时按新服务器执行（失败时仍按严格口径返回 Err）。
+#[tokio::test]
+async fn update_config_applies_new_server_and_interval() {
+    let mgr = NtpManager::new(NtpConfig {
+        server: "127.0.0.1:1".to_string(),
+        sync_interval: 3600,
+    });
+
+    mgr.update_config(NtpConfig {
+        server: "127.0.0.1:2".to_string(),
+        sync_interval: 5,
+    });
+
+    {
+        let cfg = mgr.config.lock();
+        assert_eq!(cfg.server, "127.0.0.1:2");
+        assert_eq!(cfg.sync_interval, 5);
+    }
+
+    assert!(
+        mgr.sync_now_strict().await.is_err(),
+        "新服务器不可达时严格校时应如实返回 Err"
+    );
+    assert!(mgr.status().status.starts_with("error:"));
+}
+
 /// 启动即校时：不能先睡满一个同步周期（默认 3600s）才开始。
 ///
 /// 回归背景：原实现 `start()` 进循环先 `sleep(sync_interval)`，导致网关启动后

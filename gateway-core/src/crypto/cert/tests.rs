@@ -53,7 +53,8 @@ fn test_generate_and_load() {
     let (_dir, dir) = temp_dir();
     let mgr = CertManager::new(dir.join("gw.crt"), dir.join("gw.key"))
         .with_cn("Test Gateway")
-        .with_san_hosts(vec!["localhost".to_string(), "127.0.0.1".to_string()]);
+        .with_san_hosts(vec!["localhost".to_string(), "127.0.0.1".to_string()])
+        .with_metrics(Arc::new(crate::engine::metrics::Metrics::new()));
 
     // 生成
     let pair1 = mgr.generate().unwrap();

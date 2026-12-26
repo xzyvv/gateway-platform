@@ -510,4 +510,33 @@ mod tests {
         wd.stop();
         assert!(!wd.is_running());
     }
+
+    /// 硬件设备路径不可打开时不能阻断软件看门狗启动，且写失败计数保持为 0。
+    #[test]
+    fn start_with_missing_hw_device_falls_back_to_software_watchdog() {
+        let wd = Watchdog::start(
+            Duration::from_secs(60),
+            Some("/definitely/not/a/real/watchdog-device"),
+        );
+        assert!(wd.is_running());
+        wd.kick();
+        assert_eq!(wd.hw_write_errors(), 0);
+        let _ = hw_write_errors_total();
+        wd.stop();
+        assert!(!wd.is_running());
+    }
+
+    /// 无硬件设备时全局喂狗入口必须安全跳过（不 panic、不写失败）。
+    #[test]
+    fn kick_platform_watchdog_without_device_is_noop() {
+        kick_platform_watchdog();
+        let _ = hw_write_errors_total();
+    }
+
+    /// Linux 专属：线程状态 dump 读取 `/proc/self/task` 必须成功且不 panic。
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn dump_thread_states_reads_proc_self_task() {
+        dump_thread_states();
+    }
 }

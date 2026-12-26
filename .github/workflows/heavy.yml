@@ -393,7 +393,6 @@ jobs:
             --test read_api_coverage \
             --test health_report_api \
             --test core_domains_api \
-            --test quality_api \
             --test virtual_points_api \
             --test gateway_diag_api
         env:

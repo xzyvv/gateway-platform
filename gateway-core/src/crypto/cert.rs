@@ -709,4 +709,18 @@ mod s05_tests {
         let res = mgr.check_expiry_days("not a valid pem");
         assert!(res.is_err(), "malformed pem must return Err");
     }
+
+    /// S05: PEM 结构合法但内部 DER 损坏时必须返回 Err（不能 panic）。
+    #[test]
+    fn check_expiry_malformed_der_returns_err() {
+        let mgr = CertManager::new("", "");
+        let bad_der = pem::encode(&pem::Pem::new("CERTIFICATE", b"not-a-der".to_vec()));
+        let err = mgr
+            .check_expiry_days(&bad_der)
+            .expect_err("corrupted DER inside valid PEM must return Err");
+        assert!(
+            err.to_string().contains("parse x509 der"),
+            "错误应指向 x509 DER 解析失败，实际: {err}"
+        );
+    }
 }
