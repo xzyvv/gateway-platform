@@ -11,15 +11,21 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
     let mqtt_target = targets.iter().find(|t| t.on && t.proto == "MQTT");
     let webhook_target = targets.iter().find(|t| t.on && t.proto == "Webhook");
 
-    // ===== 上报策略（北向「目标与参数」唯一配置入口）=====
+    // ===== 上报策略 / 上报周期（北向「目标与参数」唯一配置入口）=====
     // 生效目标优先级与运行时一致：第一条启用 MQTT 优先，其次第一条启用 Webhook。
-    // 目标上配置了策略时写入全局默认策略，并清空点位/模板级覆盖，确保策略口径唯一。
+    // 目标上配置了策略时写入全局默认策略，并清空点位级覆盖（模板展开也不再携带覆盖），
+    // 确保策略口径唯一；上报周期对 MQTT / Webhook 生效目标同样映射。
     if let Some(policy_target) = mqtt_target.or(webhook_target) {
         if let Ok(Some(policy)) = send_report_policy(policy_target) {
             cfg.reporting.default_policy = policy;
             for pt in &mut cfg.points {
                 pt.report_policy = None;
             }
+        }
+        if let Some(secs) =
+            send_u64(policy_target, "ptCycle").filter(|v| MQTT_PT_CYCLE_RANGE.contains(v))
+        {
+            cfg.mqtt.publish_interval = secs;
         }
     }
 
@@ -85,12 +91,6 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
             // 客户端 ID 作为上送报文 gwId；可选字段开关控制 JSON 报文裁剪
             cfg.mqtt.gateway_id = opt_str(t, "MQTT", "clientId").trim().to_string();
             cfg.mqtt.opt_fields = opt_fields(t, "MQTT");
-            // 页面「批量上送周期 (s)」落到运行配置；缺省或非法值保持原值
-            // （校验路径已拦截非法值，这里仅作绕过校验时的防御）。
-            // 上报策略已下沉到数据点级 ReportPolicy（不再有全局 reportMode）。
-            if let Some(secs) = send_u64(t, "ptCycle").filter(|v| MQTT_PT_CYCLE_RANGE.contains(v)) {
-                cfg.mqtt.publish_interval = secs;
-            }
         }
         None => {
             cfg.mqtt.enabled = false;
@@ -142,9 +142,10 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
                 headers.insert("Authorization".to_string(), format!("Bearer {token}"));
             }
             // 与校验侧共用同一范围/默认值常量：绕过校验的非法值不进入运行时。
+            // 毫秒向上取整到秒：1500ms -> 2s，避免 1500ms 被截成 1s 造成提前超时。
             let resp_timeout = send_u64(t, "timeout")
                 .filter(|ms| *ms > 0 && *ms <= WEBHOOK_TIMEOUT_MAX_MS)
-                .map(|ms| (ms / 1000).max(1))
+                .map(|ms| ms.div_ceil(1000).max(1))
                 .unwrap_or(WEBHOOK_TIMEOUT_DEFAULT_SECS);
             let retries = send_u64(t, "retry")
                 .filter(|v| *v <= WEBHOOK_RETRY_MAX)

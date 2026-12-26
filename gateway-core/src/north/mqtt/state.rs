@@ -7,6 +7,28 @@ use std::time::Duration;
 
 use super::*;
 
+/// 断路器失败记录的共享实现：供 MqttClient 与事件循环 replay 路径共用，
+/// 保证旁路失败与常规发布失败计入同一套断路器状态。
+pub(crate) fn record_circuit_failure_shared(
+    circuit_failures: &std::sync::atomic::AtomicU32,
+    circuit_open: &std::sync::atomic::AtomicBool,
+    circuit_opened_at: &std::sync::atomic::AtomicU64,
+) {
+    let failures = circuit_failures.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
+    if failures >= CIRCUIT_FAILURE_THRESHOLD
+        && !circuit_open.load(std::sync::atomic::Ordering::Relaxed)
+    {
+        circuit_open.store(true, std::sync::atomic::Ordering::Relaxed);
+        // 单调钟：挂钟回拨会让冷却判定恒为真 → 断路器永久卡死（见 mono_secs）。
+        circuit_opened_at.store(super::mono_secs(), std::sync::atomic::Ordering::Relaxed);
+        tracing::error!(
+            "mqtt circuit breaker opened after {} consecutive failures, cooldown {}s",
+            failures,
+            CIRCUIT_COOLDOWN_SECS
+        );
+    }
+}
+
 impl MqttClient {
     /// 获取 MQTT 配置引用
     pub fn config(&self) -> &MqttConfig {
@@ -15,24 +37,11 @@ impl MqttClient {
 
     /// 记录断路器失败：连续失败超过阈值则断开
     pub(crate) fn record_circuit_failure(&self) {
-        let failures = self
-            .circuit_failures
-            .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            + 1;
-        if failures >= CIRCUIT_FAILURE_THRESHOLD
-            && !self.circuit_open.load(std::sync::atomic::Ordering::Relaxed)
-        {
-            self.circuit_open
-                .store(true, std::sync::atomic::Ordering::Relaxed);
-            // 单调钟：挂钟回拨会让冷却判定恒为真 → 断路器永久卡死（见 mono_secs）。
-            self.circuit_opened_at
-                .store(super::mono_secs(), std::sync::atomic::Ordering::Relaxed);
-            tracing::error!(
-                "mqtt circuit breaker opened after {} consecutive failures, cooldown {}s",
-                failures,
-                CIRCUIT_COOLDOWN_SECS
-            );
-        }
+        record_circuit_failure_shared(
+            &self.circuit_failures,
+            &self.circuit_open,
+            &self.circuit_opened_at,
+        );
     }
 
     /// 断路器是否处于断开状态（供健康检查使用）

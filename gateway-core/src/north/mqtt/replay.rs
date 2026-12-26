@@ -27,6 +27,10 @@ pub(crate) struct ReplayHandles<'a> {
     pub(super) publish_semaphore: &'a tokio::sync::Semaphore,
     pub(super) queue: &'a Arc<DataQueue>,
     pub(super) replay_in_progress: &'a std::sync::atomic::AtomicBool,
+    pub(super) metrics: &'a Arc<crate::engine::metrics::Metrics>,
+    pub(super) circuit_failures: &'a Arc<std::sync::atomic::AtomicU32>,
+    pub(super) circuit_open: &'a Arc<std::sync::atomic::AtomicBool>,
+    pub(super) circuit_opened_at: &'a Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// 重放 outbox 中未确认的消息（自由函数，供事件循环 ConnAck 和 replay_outbox 方法共用）
@@ -54,6 +58,10 @@ pub(crate) async fn replay_pending_outbox(
         publish_semaphore,
         queue,
         replay_in_progress,
+        metrics,
+        circuit_failures,
+        circuit_open,
+        circuit_opened_at,
     } = handles;
     // 互斥靠 replay_in_progress AtomicBool（compare_exchange 单飞）+
     // publish_semaphore（与 publish_batch 串行共享，见 PendingAckQueue
@@ -164,11 +172,18 @@ pub(crate) async fn replay_pending_outbox(
                 match client.publish(&msg.topic, qos, false, replay_payload).await {
                     Ok(_) => {
                         if !replay_ack_converged(outbox, queue, oid, msg.data_ids.clone()).await {
+                            metrics.inc_mqtt_publish(false);
                             qos0_failed = true;
                         }
                     }
                     Err(e) => {
                         tracing::warn!("outbox replay publish failed (qos0): {}", e);
+                        metrics.inc_mqtt_publish(false);
+                        super::record_circuit_failure_shared(
+                            circuit_failures,
+                            circuit_open,
+                            circuit_opened_at,
+                        );
                         qos0_failed = true;
                     }
                 }

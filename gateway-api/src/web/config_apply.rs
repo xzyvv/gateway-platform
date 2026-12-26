@@ -316,8 +316,8 @@ pub(crate) fn validate_config(cfg: &GatewayConfig) -> Result<(), ApiError> {
 
 mod restore;
 pub(crate) use restore::{
-    redact_north_opts_secrets, restore_north_opts_secrets, restore_redacted_secrets,
-    REDACTED_SECRET,
+    redact_north_opts_secrets, restore_north_preset_secrets, restore_north_target_secrets,
+    restore_redacted_secrets, REDACTED_SECRET,
 };
 
 /// 纯判定：还原脱敏后系统级凭据字段是否发生变更（便于无 AppState 单测）。

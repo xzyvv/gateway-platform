@@ -75,6 +75,9 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
         config,
         client,
         metrics,
+        circuit_failures,
+        circuit_open,
+        circuit_opened_at,
     } = inputs;
     let mut reconnect_failures: u32 = 0;
     loop {
@@ -164,6 +167,10 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                             let q = queue.clone();
                             let cfg = config.clone();
                             let c = client.clone();
+                            let m = metrics.clone();
+                            let cf = circuit_failures.clone();
+                            let co = circuit_open.clone();
+                            let ca = circuit_opened_at.clone();
                             crate::engine::supervision::spawn_catch_unwind("mqtt_replay_outbox", async move {
                                 replay_pending_outbox(ReplayHandles {
                                     outbox: &o,
@@ -174,6 +181,10 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                                     publish_semaphore: &ps,
                                     queue: &q,
                                     replay_in_progress: rp.as_ref(),
+                                    metrics: &m,
+                                    circuit_failures: &cf,
+                                    circuit_open: &co,
+                                    circuit_opened_at: &ca,
                                 }, cfg.ack_timeout_secs).await;
                             });
                         }
@@ -477,7 +488,23 @@ impl MqttClient {
             tx,
         });
         match self.client.publish(topic, qos, false, payload).await {
-            Ok(_) => true,
+            Ok(_) => {
+                // F9：publish_raw 的 rx 被丢弃，若 broker 一直不回确认，槽位会永久占住 FIFO 头部。
+                // 到期按 ack_id 原子移除并计入 orphan（迟到的确认由事件循环对账消化）。
+                let pending_ack = self.pending_ack.clone();
+                let orphan_acks = self.orphan_acks.clone();
+                let ack_timeout = Duration::from_secs(self.config.ack_timeout_secs.unwrap_or(10));
+                tokio::spawn(async move {
+                    tokio::time::sleep(ack_timeout).await;
+                    if remove_slot_and_count_orphan(&pending_ack, &orphan_acks, ack_id) {
+                        tracing::warn!(
+                            ack_id,
+                            "mqtt publish_raw ack timeout, slot reclaimed as orphan"
+                        );
+                    }
+                });
+                true
+            }
             Err(e) => {
                 // publish 调用本身失败：消息未入 rumqttc 队列，不会有
                 // PubAck 到达——只移除槽位，不递增孤儿计数。

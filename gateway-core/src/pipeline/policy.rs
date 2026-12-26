@@ -475,9 +475,14 @@ fn changed_beyond_deadband(state: &PointState, value: f64, deadband: f64) -> boo
 }
 
 fn heartbeat_due(state: &PointState, policy: &ReportPolicy, now_ms: i64) -> bool {
-    policy.heartbeat_secs > 0
-        && state.last_reported_dp.is_some()
-        && now_ms.saturating_sub(state.last_report_ms) >= policy.heartbeat_secs as i64 * 1000
+    if policy.heartbeat_secs == 0 || state.last_reported_dp.is_none() {
+        return false;
+    }
+    let heartbeat_ms = policy
+        .heartbeat_secs
+        .saturating_mul(1000)
+        .min(i64::MAX as u64) as i64;
+    now_ms.saturating_sub(state.last_report_ms) >= heartbeat_ms
 }
 
 fn heartbeat_point(state: &PointState, now_ms: i64) -> Option<DataPoint> {

@@ -1,6 +1,6 @@
 //! 敏感配置脱敏占位值与保存前还原（GET /api/config ↔ POST /api/config round-trip）。
 
-use gateway_core::config::GatewayConfig;
+use gateway_core::config::{GatewayConfig, NorthPresetConfig, NorthTargetConfig};
 
 /// GET 响应中敏感配置字段的脱敏占位值（P0-2/P0-3 修复）。
 ///
@@ -48,6 +48,133 @@ pub(crate) fn restore_north_opts_secrets(old: &serde_json::Value, new: &mut serd
                 *slot = serde_json::Value::String(orig.to_string());
             }
         }
+    }
+}
+
+fn north_endpoint_key(proto: &str, host: &str, port: &str) -> (String, String, String) {
+    (
+        proto.trim().to_ascii_lowercase(),
+        host.trim().to_ascii_lowercase(),
+        port.trim().to_string(),
+    )
+}
+
+/// 北向目标 `opts` 凭据还原：按名称匹配；匹配不到时只在「旧目标改名且端点未变」
+/// 或「新旧都只有一个目标」时兜底，**不再无条件按数组下标还原**。
+///
+/// 背景：旧实现找不到同名项就退回 `old.get(i)`。当旧列表 `[A,B]` 删除 A、
+/// 把 B 重命名为 C 后，C 在 old 中找不到同名项，下标 0 命中已删除的 A，
+/// 会把 A 的密码/Token 写到 C（实际是 B）上，造成凭据串用。
+pub(crate) fn restore_north_target_secrets(
+    old: &[NorthTargetConfig],
+    new: &mut [NorthTargetConfig],
+) {
+    let mut old_used = vec![false; old.len()];
+    let mut new_done = vec![false; new.len()];
+
+    // 1) 精确名称匹配（最可靠）
+    for (i, t) in new.iter_mut().enumerate() {
+        if t.name.is_empty() {
+            continue;
+        }
+        if let Some(j) = old
+            .iter()
+            .enumerate()
+            .position(|(j, o)| !old_used[j] && o.name == t.name)
+        {
+            old_used[j] = true;
+            new_done[i] = true;
+            restore_north_opts_secrets(&old[j].opts, &mut t.opts);
+        }
+    }
+
+    // 2) 未命中名称的项：若端点（协议/主机/端口）在未占用的旧项中唯一匹配，
+    //    视为「改名但连接目标未变」，可安全继承旧凭据。
+    for (i, t) in new.iter_mut().enumerate() {
+        if new_done[i] {
+            continue;
+        }
+        let key = north_endpoint_key(&t.proto, &t.host, &t.port);
+        let mut hit: Option<usize> = None;
+        let mut ambiguous = false;
+        for (j, o) in old.iter().enumerate() {
+            if old_used[j] {
+                continue;
+            }
+            if north_endpoint_key(&o.proto, &o.host, &o.port) == key {
+                if hit.is_some() {
+                    ambiguous = true;
+                    break;
+                }
+                hit = Some(j);
+            }
+        }
+        if let (Some(j), false) = (hit, ambiguous) {
+            old_used[j] = true;
+            new_done[i] = true;
+            restore_north_opts_secrets(&old[j].opts, &mut t.opts);
+        }
+    }
+
+    // 3) 仅单目标重命名（无任何其他旧项可参照）时保留同下标兜底；
+    //    多目标场景不再用下标猜测，避免删除+改名时串用凭据。
+    if old.len() == 1 && new.len() == 1 && !new_done[0] && !old_used[0] {
+        restore_north_opts_secrets(&old[0].opts, &mut new[0].opts);
+    }
+}
+
+/// 场景预设 `opts` 凭据还原：按 id 匹配，其次按端点唯一匹配，最后仅在
+/// 单预设重命名时退回同下标；多预设删除+改名不再按数组下标串用凭据。
+pub(crate) fn restore_north_preset_secrets(
+    old: &[NorthPresetConfig],
+    new: &mut [NorthPresetConfig],
+) {
+    let mut old_used = vec![false; old.len()];
+    let mut new_done = vec![false; new.len()];
+
+    for (i, p) in new.iter_mut().enumerate() {
+        if p.id.is_empty() {
+            continue;
+        }
+        if let Some(j) = old
+            .iter()
+            .enumerate()
+            .position(|(j, o)| !old_used[j] && o.id == p.id)
+        {
+            old_used[j] = true;
+            new_done[i] = true;
+            restore_north_opts_secrets(&old[j].opts, &mut p.opts);
+        }
+    }
+
+    for (i, p) in new.iter_mut().enumerate() {
+        if new_done[i] {
+            continue;
+        }
+        let key = north_endpoint_key(&p.proto, &p.host, &p.port);
+        let mut hit: Option<usize> = None;
+        let mut ambiguous = false;
+        for (j, o) in old.iter().enumerate() {
+            if old_used[j] {
+                continue;
+            }
+            if north_endpoint_key(&o.proto, &o.host, &o.port) == key {
+                if hit.is_some() {
+                    ambiguous = true;
+                    break;
+                }
+                hit = Some(j);
+            }
+        }
+        if let (Some(j), false) = (hit, ambiguous) {
+            old_used[j] = true;
+            new_done[i] = true;
+            restore_north_opts_secrets(&old[j].opts, &mut p.opts);
+        }
+    }
+
+    if old.len() == 1 && new.len() == 1 && !new_done[0] && !old_used[0] {
+        restore_north_opts_secrets(&old[0].opts, &mut new[0].opts);
     }
 }
 
@@ -113,28 +240,8 @@ pub(crate) fn restore_redacted_secrets(old: &GatewayConfig, new: &mut GatewayCon
         restore_secret_opt(&old_opcua.username, &mut new_opcua.username);
         restore_secret_opt(&old_opcua.password, &mut new_opcua.password);
     }
-    // 北向目标 / 预设：`opts` 凭据按名称匹配还原（数组下标随前端排序不稳定）；
-    // 名称匹配不到时退回同下标旧项，避免仅调整顺序时凭据被占位符覆盖。
-    for (i, t) in new.north_targets.iter_mut().enumerate() {
-        let old_opts = old
-            .north_targets
-            .iter()
-            .find(|o| o.name == t.name)
-            .or_else(|| old.north_targets.get(i))
-            .map(|o| o.opts.clone());
-        if let Some(old_opts) = old_opts {
-            restore_north_opts_secrets(&old_opts, &mut t.opts);
-        }
-    }
-    for (i, p) in new.north_presets.iter_mut().enumerate() {
-        let old_opts = old
-            .north_presets
-            .iter()
-            .find(|o| !p.id.is_empty() && o.id == p.id)
-            .or_else(|| old.north_presets.get(i))
-            .map(|o| o.opts.clone());
-        if let Some(old_opts) = old_opts {
-            restore_north_opts_secrets(&old_opts, &mut p.opts);
-        }
-    }
+    // 北向目标 / 预设：按名称 / id 匹配，其次按端点唯一匹配，最后仅单目标重命名兜底；
+    // 多目标场景不再无条件按下标还原，避免删除+改名时把旧目标凭据串到新目标。
+    restore_north_target_secrets(&old.north_targets, &mut new.north_targets);
+    restore_north_preset_secrets(&old.north_presets, &mut new.north_presets);
 }

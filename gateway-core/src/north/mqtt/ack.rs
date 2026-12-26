@@ -72,10 +72,10 @@ pub(crate) fn remove_slot_and_count_orphan(
 /// 断连 / 事件循环出错时清空 pending_ack 槽位（避免僵尸槽位永久滞留）。
 ///
 /// 背景：rumqttc `clean_session=true` 下断线时未完成的 inflight 会被
-/// 客户端丢弃，broker 端 PubAck 不再到达。`publish_bypass_queue` / `publish_raw`
-/// 透传路径推入的槽位 rx 已被丢弃、且无超时回收；`publish_batch` 的
-/// 槽位若也卡在 inflight 中，断线后同样永无 PubAck。这些槽位若不主动
-/// 清空会：
+/// 客户端丢弃，broker 端 PubAck 不再到达。`publish_raw` 透传路径的槽位
+/// 现在由发布成功后的超时任务回收（F9），但断线时仍可能残留；
+/// `publish_batch` 的槽位若也卡在 inflight 中，断线后同样永无 PubAck。
+/// 这些槽位若不主动清空会：
 ///   1. 无界增长（数月运行内存爆）
 ///   2. 永久占住 FIFO 头，重连后 `reconcile_puback` pop_front 拿到的是
 ///      僵尸槽位的旧 sender，真实批次的槽位得不到 signal → 超时 → release

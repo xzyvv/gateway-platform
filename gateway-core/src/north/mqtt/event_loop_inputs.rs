@@ -28,4 +28,8 @@ pub(super) struct EventLoopInputs {
     pub(super) client: AsyncClient,
     /// R2：指标实例，用于统计 ConnAck 被拒次数（与 MqttClient 共享同一 Arc）
     pub(super) metrics: Arc<crate::engine::metrics::Metrics>,
+    /// 断路器状态（与 MqttClient 共享同一组原子，replay 失败同样计入）
+    pub(super) circuit_failures: Arc<std::sync::atomic::AtomicU32>,
+    pub(super) circuit_open: Arc<std::sync::atomic::AtomicBool>,
+    pub(super) circuit_opened_at: Arc<std::sync::atomic::AtomicU64>,
 }

@@ -131,6 +131,85 @@ fn invalid_cycle_is_rejected() {
     }
 }
 
+fn webhook_target(on: bool, send: Value) -> NorthTargetConfig {
+    NorthTargetConfig {
+        name: "hook-main".into(),
+        proto: "Webhook".into(),
+        host: "10.0.0.5".into(),
+        port: "8080".into(),
+        on,
+        opts: json!({"Webhook": {"path": "/api/energy", "auth": "匿名", "tls": "HTTP（不加密）"}}),
+        send,
+        ..Default::default()
+    }
+}
+
+#[test]
+fn webhook_only_target_cycle_maps_to_mqtt_publish_interval_and_validates() {
+    let mut cfg = GatewayConfig {
+        mqtt: MqttConfig {
+            publish_interval: 5,
+            ..Default::default()
+        },
+        north_targets: vec![webhook_target(
+            true,
+            json!({
+                "ptCycle": "60",
+                "reportStrategy": "window_aggregate",
+                "reportWindow": "300",
+                "reportFunc": "avg"
+            }),
+        )],
+        ..Default::default()
+    };
+    assert!(validate_north_targets(&cfg.north_targets).is_empty());
+    apply_effective_north_targets(&mut cfg);
+    assert!(!cfg.mqtt.enabled, "仅 Webhook 启用时 MQTT 通道保持停用");
+    assert_eq!(
+        cfg.mqtt.publish_interval, 60,
+        "仅 Webhook 启用时上报周期也必须映射到策略节拍"
+    );
+    assert_eq!(
+        cfg.reporting.default_policy.strategy,
+        crate::config::ReportStrategy::WindowAggregate
+    );
+
+    // 非法 ptCycle 在 Webhook 目标上同样必须被校验拦截
+    let bad = webhook_target(true, json!({"ptCycle": "abc"}));
+    let errs = validate_north_targets(&[bad]);
+    assert!(
+        errs.iter().any(|e| e.contains("ptCycle")),
+        "Webhook 目标非法 ptCycle 必须被拒: {errs:?}"
+    );
+}
+
+#[test]
+fn webhook_timeout_rounds_up_to_whole_seconds_and_mqtt_send_fields_are_validated() {
+    let mut cfg = GatewayConfig {
+        north_targets: vec![webhook_target(
+            true,
+            json!({"ptCycle": "5", "timeout": "1500", "retry": "2"}),
+        )],
+        ..Default::default()
+    };
+    apply_effective_north_targets(&mut cfg);
+    assert_eq!(
+        cfg.webhook.as_ref().expect("webhook config").timeout_secs,
+        2,
+        "1500ms 应向上取整为 2s"
+    );
+
+    let bad_mqtt = mqtt_target(
+        true,
+        json!({"ptCycle": "5", "timeout": "0", "retry": "999"}),
+    );
+    let errs = validate_north_targets(&[bad_mqtt]);
+    assert!(
+        errs.iter().any(|e| e.contains("timeout")) && errs.iter().any(|e| e.contains("retry")),
+        "MQTT 目标的 timeout/retry 也必须校验: {errs:?}"
+    );
+}
+
 #[test]
 fn target_send_report_policy_maps_to_global_default_and_clears_point_override() {
     let mut cfg = GatewayConfig {
@@ -167,6 +246,26 @@ fn target_send_report_policy_maps_to_global_default_and_clears_point_override() 
     assert_eq!(dp.deadband, 0.5);
     assert_eq!(dp.heartbeat_secs, 30);
     assert!(cfg.points[0].report_policy.is_none());
+}
+
+#[test]
+fn heartbeat_upper_bound_is_validated_and_boundary_accepted() {
+    let ok = mqtt_target(
+        true,
+        json!({"ptCycle": "5", "reportStrategy": "full_detail", "heartbeat": "2592000"}),
+    );
+    let errs = validate_north_targets(&[ok]);
+    assert!(errs.is_empty(), "心跳上限边界值应通过校验: {errs:?}");
+
+    let bad = mqtt_target(
+        true,
+        json!({"ptCycle": "5", "reportStrategy": "full_detail", "heartbeat": "2592001"}),
+    );
+    let errs = validate_north_targets(&[bad]);
+    assert!(
+        errs.iter().any(|e| e.contains("heartbeat")),
+        "超过上限的心跳必须被校验拦截: {errs:?}"
+    );
 }
 
 #[test]

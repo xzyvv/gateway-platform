@@ -778,7 +778,9 @@ impl TemplateManager {
                 formula: pt.formula.clone(),
                 ct_ratio: pt.ct_ratio.or(fallback_ct),
                 pt_ratio: pt.pt_ratio.or(fallback_pt),
-                report_policy: pt.report_policy.clone(),
+                // 上报策略统一由北向「目标与参数」写入 reporting.default_policy；
+                // 模板里的 report_policy 仅兼容旧配置读取，展开点位不再携带点位级覆盖。
+                report_policy: None,
                 unit: if pt.unit.is_empty() {
                     None
                 } else {

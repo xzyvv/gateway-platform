@@ -37,6 +37,7 @@ pub(crate) use outbox_writer::{outbox_writer_loop, OutboxCmd};
 #[cfg(test)]
 pub(crate) use replay::replay_ack_converged;
 pub(crate) use replay::{replay_pending_outbox, ReplayHandles};
+pub(crate) use state::record_circuit_failure_shared;
 
 // 子模块通过 `use super::*` 共享这些基础类型。
 use std::collections::VecDeque;
@@ -150,12 +151,12 @@ pub struct MqttClient {
     /// QoS1 持久化 outbox（可选，启用后未确认消息持久化到 SQLite）
     outbox: Option<Arc<AsyncMutex<OutboxStore>>>,
 
-    /// 断路器：连续失败计数
-    circuit_failures: std::sync::atomic::AtomicU32,
+    /// 断路器：连续失败计数（Arc 共享给事件循环的 outbox replay 路径）
+    circuit_failures: Arc<std::sync::atomic::AtomicU32>,
     /// 断路器：是否处于断开状态（拒绝 publish）
-    circuit_open: std::sync::atomic::AtomicBool,
+    circuit_open: Arc<std::sync::atomic::AtomicBool>,
     /// 断路器：上次断开时间戳（ms），用于冷却后自动重置
-    circuit_opened_at: std::sync::atomic::AtomicU64,
+    circuit_opened_at: Arc<std::sync::atomic::AtomicU64>,
 
     /// publish 串行信号量（permit=1，见 MAX_CONCURRENT_PUBLISH）。
     /// Arc 包装以便事件循环 task 共享（replay 路径同样遵守串行）。

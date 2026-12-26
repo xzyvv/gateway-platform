@@ -280,27 +280,48 @@ impl MqttClient {
             }
         }
 
-        // 逐主题串行发布并等待各自 PubAck：
+        // 逐主题串行发布并等待各自确认（QoS1 PubAck / QoS2 PubComp）：
         // - 同一份压缩后的 payload、同一个 seq 发往主主题与所有附加主题；
         // - 每个主题分别登记 pending_ack 槽位（必须严格按 publish 顺序），避免 PubAck 错位；
         // - 任一主题失败即整批按失败处理：释放队列 ids 并清理全部 outbox 行，由队列重新全量发送
         //   （已成功主题可能收到重复报文，QoS1 at-least-once 由下游按 seq 幂等）。
+        // - QoS0 没有确认，无法只重试未成功主题：多主题部分失败时整批确认（丢弃未发主题）
+        //   以守住「最多一次」语义，避免重试把已发主题重复上报；一个都没发出才释放重试。
         let ack_timeout = Duration::from_secs(self.config.ack_timeout_secs.unwrap_or(10));
+        let mut qos0_published = false;
         for topic in &topics {
             if !needs_ack {
                 // QoS0：不登记槽位、不等待确认（也不产生 PubAck/PubComp，不会扰乱 FIFO）
-                if let Err(e) = self
+                match self
                     .client
                     .publish(topic, qos, false, payload_bytes.clone())
                     .await
                 {
-                    tracing::warn!(topic = %topic, "mqtt publish failed (qos0): {}", e);
-                    self.metrics.inc_mqtt_publish(false);
-                    self.queue.release(ids).await;
-                    self.record_circuit_failure();
-                    return BatchOutcome::Failed;
+                    Ok(_) => {
+                        qos0_published = true;
+                        continue;
+                    }
+                    Err(e) => {
+                        tracing::warn!(topic = %topic, "mqtt publish failed (qos0): {}", e);
+                        self.metrics.inc_mqtt_publish(false);
+                        self.record_circuit_failure();
+                        if qos0_published {
+                            tracing::warn!(
+                                topic = %topic,
+                                "qos0 multi-topic fan-out partially failed; acking batch to preserve at-most-once (unsent topics dropped)"
+                            );
+                            if let Err(ae) = self.queue.ack(ids).await {
+                                tracing::warn!(
+                                    "queue.ack failed after partial qos0 fan-out: {}",
+                                    ae
+                                );
+                            }
+                            return BatchOutcome::Sent(batch.len());
+                        }
+                        self.queue.release(ids).await;
+                        return BatchOutcome::Failed;
+                    }
                 }
-                continue;
             }
             let (tx, rx) = oneshot::channel();
             let ack_id = next_ack_id(&self.ack_id_gen);
@@ -350,7 +371,7 @@ impl MqttClient {
             }
         }
 
-        // 所有主题均收到 PubAck 后才确认整批：
+        // 所有主题均收到确认（QoS1 PubAck / QoS2 PubComp）后才确认整批：
         // #4 修复（双重上报计费口径）：先 queue.ack 再 outbox_ack；任一失败统一 cleanup outbox，
         // 保证「队列 ↔ outbox」只有一个保留重发入口，杜绝重复上报。
         let queue_ack_ok = match self.queue.ack(ids).await {

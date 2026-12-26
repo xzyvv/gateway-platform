@@ -760,7 +760,7 @@
         if(!t) return;
         const on = t.on === true;
         const send = (t.send && typeof t.send === 'object') ? Object.assign({}, t.send) : {};
-        if(idx === activeMqttIdx && mqttCfg){
+        if(idx === activeIdx && mqttCfg){
           const interval = Number(mqttCfg.publish_interval);
           if(Number.isFinite(interval) && interval >= 1) send.ptCycle = String(interval);
           delete send.reportMode;

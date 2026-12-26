@@ -116,6 +116,32 @@ fn expand_device_applies_template_metadata_and_description() {
 
 /// r26-TPL1：两个 device.name 不同时，expand_devices 应正常返回。
 #[test]
+fn expand_device_ignores_template_report_policy_so_north_target_is_single_source() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let mut tpl = build_template();
+    tpl.points[0].report_policy = Some(crate::config::ReportPolicy {
+        strategy: crate::config::ReportStrategy::WindowAggregate,
+        window_secs: Some(300),
+        function: Some(crate::engine::model::AggFn::Avg),
+        deadband: 0.0,
+        heartbeat_secs: 0,
+    });
+    std::fs::write(
+        dir.path().join("tpl.json"),
+        serde_json::to_string(&tpl).expect("serialize template"),
+    )
+    .expect("write template");
+    let mgr = TemplateManager::new(dir.path().to_str().unwrap(), "");
+    let pts = mgr
+        .expand_devices(&[build_device("dev1", "1")])
+        .expect("expand device");
+    assert!(
+        pts[0].report_policy.is_none(),
+        "模板展开点位不得携带 report_policy，策略统一由北向目标参数决定"
+    );
+}
+
+#[test]
 fn expand_devices_accepts_unique_names() {
     let (_dir, mgr) = build_mgr();
     let devs = vec![build_device("pump_a", "1"), build_device("pump_b", "2")];

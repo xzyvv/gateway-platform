@@ -29,18 +29,9 @@ fn redact_target_secrets(t: &mut NorthTargetConfig) {
 }
 
 fn restore_target_secrets(old: &[NorthTargetConfig], new: &mut [NorthTargetConfig]) {
-    // 与 config_apply::restore_redacted_secrets 同口径：按名称匹配，匹配不到（例如
-    // 用户重命名目标后仍回传脱敏占位符）退回同下标旧项，避免占位符被当作真实密码落盘。
-    for (i, t) in new.iter_mut().enumerate() {
-        let prev = old
-            .iter()
-            .find(|o| !t.name.is_empty() && o.name == t.name)
-            .or_else(|| old.get(i));
-        if let Some(prev) = prev {
-            let prev_opts = prev.opts.clone();
-            crate::web::config_apply::restore_north_opts_secrets(&prev_opts, &mut t.opts);
-        }
-    }
+    // 与 config_apply::restore_redacted_secrets 共用同一实现：名称 → 端点唯一 → 单目标重命名兜底，
+    // 多目标删除+改名不再无条件按下标还原，避免旧凭据串到新目标。
+    crate::web::config_apply::restore_north_target_secrets(old, new);
 }
 
 fn redact_preset_secrets(p: &mut NorthPresetConfig) {
@@ -48,16 +39,7 @@ fn redact_preset_secrets(p: &mut NorthPresetConfig) {
 }
 
 fn restore_preset_secrets(old: &[NorthPresetConfig], new: &mut [NorthPresetConfig]) {
-    for (i, p) in new.iter_mut().enumerate() {
-        let prev = old
-            .iter()
-            .find(|o| !p.id.is_empty() && o.id == p.id)
-            .or_else(|| old.get(i));
-        if let Some(prev) = prev {
-            let prev_opts = prev.opts.clone();
-            crate::web::config_apply::restore_north_opts_secrets(&prev_opts, &mut p.opts);
-        }
-    }
+    crate::web::config_apply::restore_north_preset_secrets(old, new);
 }
 
 /// 保存前处理北向目标：先按旧值还原脱敏占位，再做校验。
@@ -144,6 +126,14 @@ pub(crate) async fn replace_north_targets(
         outcome
             .notes
             .push("当前没有启用的 Webhook 目标，运行时 Webhook 通道已停用".to_string());
+    }
+    if let (Some(mqtt_name), Some(_)) = (
+        effective["mqtt_target"].as_str(),
+        effective["webhook_target"].as_str(),
+    ) {
+        outcome.notes.push(format!(
+            "同时启用 MQTT 与 Webhook 时，上报策略与上报周期以 MQTT 目标「{mqtt_name}」为准"
+        ));
     }
     let fresh = state.config.load_full();
     let mut targets = fresh.north_targets.clone();
@@ -262,6 +252,35 @@ mod tests {
             "X-Src: gw\nY: z"
         );
         assert_eq!(prepared[0].opts.pointer("/Webhook/token").unwrap(), "tok");
+    }
+
+    /// 回归 F6：旧列表 [A, B] 删除 A 并把 B 重命名为 C 时，C 应按端点命中 B 的凭据，
+    /// 绝不能退回下标 0 把已删除 A 的密码串到 C 上。
+    #[test]
+    fn restore_after_delete_and_rename_does_not_use_deleted_sibling_secret() {
+        let mut a = t("A");
+        a.proto = "MQTT".into();
+        a.host = "10.0.0.1".into();
+        a.port = "1883".into();
+        a.opts = serde_json::json!({"MQTT": {"pass": "secret-a"}});
+        let mut b = t("B");
+        b.proto = "MQTT".into();
+        b.host = "10.0.0.2".into();
+        b.port = "1883".into();
+        b.opts = serde_json::json!({"MQTT": {"pass": "secret-b"}});
+        let old = vec![a, b];
+        let mut c = t("C");
+        c.proto = "MQTT".into();
+        c.host = "10.0.0.2".into();
+        c.port = "1883".into();
+        c.opts = serde_json::json!({"MQTT": {"pass": REDACTED_SECRET}});
+        let mut new = vec![c];
+        restore_target_secrets(&old, &mut new);
+        assert_eq!(
+            new[0].opts.pointer("/MQTT/pass").unwrap(),
+            "secret-b",
+            "删除 A 并重命名 B 为 C 后，C 应继承 B 的凭据而不是已删除 A 的凭据"
+        );
     }
 
     #[test]

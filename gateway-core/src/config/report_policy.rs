@@ -24,6 +24,12 @@ use crate::engine::model::AggFn;
 /// 乘法溢出 panic、release 构建回绕成负数，导致聚合窗口对齐/补齐逻辑失效。
 pub const MAX_AGGREGATION_WINDOW_SECS: u64 = 2_592_000;
 
+/// 心跳补发周期上限（秒，30 天）。
+///
+/// 运行期会把心跳秒数换算为毫秒与时间戳比较；无上限时超大值在 debug 构建
+/// 乘法溢出 panic，release 构建回绕成负数导致心跳判定异常。
+pub const MAX_HEARTBEAT_SECS: u64 = 2_592_000;
+
 /// 上报策略类型（五选一，互斥）。
 #[derive(
     Debug,
@@ -190,6 +196,12 @@ impl ReportPolicy {
             errs.push(format!(
                 "{label}.deadband 必须为 >= 0 的有限数值，当前 {}",
                 self.deadband
+            ));
+        }
+        if self.heartbeat_secs > MAX_HEARTBEAT_SECS {
+            errs.push(format!(
+                "{label}.heartbeat_secs {} 超过上限 {} 秒",
+                self.heartbeat_secs, MAX_HEARTBEAT_SECS
             ));
         }
         if self.strategy == ReportStrategy::WindowAggregate {

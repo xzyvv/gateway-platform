@@ -713,11 +713,21 @@
   }
   function mapSend(s){
     s = s || {};
-    /* 目标级只保留传输/报文参数与批量上送周期；上报策略在点位级 report_policy */
+    /* 目标级发送参数：传输/报文参数、批量上送周期与统一上报策略（映射后端 reporting.default_policy） */
+    const strategies = ['full_detail','latest_snapshot','window_aggregate','immediate','coalesced'];
+    const funcs = ['last','avg','max','min','sum'];
+    const rs = asText(s.reportStrategy || 'full_detail');
+    const fn = asText(s.reportFunc || 'last');
+    const deadband = Number(s.deadband);
     return {
       timeoutMs: asInt(s.timeout, 5000), retry: asInt(s.retry, 3), retryGapMs: asInt(s.retryGap, 500),
       maxPts: asInt(s.maxPts, 100), maxBytes: asInt(s.maxBytes, 65536),
-      ptCycleSec: asInt(s.ptCycle, 5)
+      ptCycleSec: asInt(s.ptCycle, 5),
+      reportStrategy: strategies.indexOf(rs) >= 0 ? rs : 'full_detail',
+      reportWindowSec: asInt(s.reportWindow, 60),
+      reportFunc: funcs.indexOf(fn) >= 0 ? fn : 'last',
+      deadband: Number.isFinite(deadband) && deadband >= 0 ? deadband : 0,
+      heartbeatSec: asInt(s.heartbeat, 0)
     };
   }
   function mapFwRule(r, index){

@@ -172,6 +172,9 @@ impl MqttClient {
         };
         let replay_in_progress = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let publish_semaphore = Arc::new(tokio::sync::Semaphore::new(MAX_CONCURRENT_PUBLISH));
+        let circuit_failures = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let circuit_open = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let circuit_opened_at = Arc::new(std::sync::atomic::AtomicU64::new(0));
 
         // 启动事件循环（实现见 event_loop::run_event_loop）
         let eventloop_handle = crate::engine::supervision::spawn_catch_unwind(
@@ -191,6 +194,9 @@ impl MqttClient {
                 config: config.clone(),
                 client: client.clone(),
                 metrics: metrics.clone(),
+                circuit_failures: circuit_failures.clone(),
+                circuit_open: circuit_open.clone(),
+                circuit_opened_at: circuit_opened_at.clone(),
             }),
         );
 
@@ -214,9 +220,9 @@ impl MqttClient {
             rate_tokens: std::sync::atomic::AtomicU64::new(0),
             rate_last_refill: std::sync::atomic::AtomicU64::new(0),
             outbox,
-            circuit_failures: std::sync::atomic::AtomicU32::new(0),
-            circuit_open: std::sync::atomic::AtomicBool::new(false),
-            circuit_opened_at: std::sync::atomic::AtomicU64::new(0),
+            circuit_failures,
+            circuit_open,
+            circuit_opened_at,
             publish_semaphore,
             outbox_cmd_tx: arc_swap::ArcSwapOption::new(None),
             outbox_writer_handle: parking_lot::Mutex::new(None),

@@ -14,7 +14,7 @@ const FW_STRATEGY_DESC = {
 };
 const FW_SEND_FIELDS = [
   {id:'fwSendTimeout',  key:'timeout',  label:'发送超时'},
-  {id:'fwSendRetry',    key:'retry',    label:'重试次数'},
+  {id:'fwSendRetry',    key:'retry',    label:'最大尝试次数（含首次）'},
   {id:'fwSendRetryGap', key:'retryGap', label:'重试间隔'},
   {id:'fwSendMaxPts',   key:'maxPts',   label:'单报文最大测点数'},
   {id:'fwSendMaxBytes', key:'maxBytes', label:'单报文最大字节数'}
@@ -46,7 +46,7 @@ function normFwSend(v){
     reportWindow: /^\d+$/.test(win) && Number(win) >= 1 && Number(win) <= 2592000 ? win : FW_SEND_DEFAULT.reportWindow,
     reportFunc: funcs.indexOf(fn) >= 0 ? fn : FW_SEND_DEFAULT.reportFunc,
     deadband: /^\d+(\.\d+)?$/.test(dead) ? dead : FW_SEND_DEFAULT.deadband,
-    heartbeat: /^\d+$/.test(hb) ? hb : FW_SEND_DEFAULT.heartbeat
+    heartbeat: /^\d+$/.test(hb) && Number(hb) <= 2592000 ? hb : FW_SEND_DEFAULT.heartbeat
   };
 }
 function targetSend(t){
@@ -70,14 +70,14 @@ const FW_PROTO_GROUPS = {
             'fwMqttResume','fwMqttResumeStore','fwMqttResumeMax','fwMqttResumePolicy','fwMqttResumeRate','fwMqttResumeTopic'],
     keys:  ['clientId','topic','alarmTopic','qos','mqttVer','cleanSession','tls','auth','user','pass','caCert','clientCert','clientKey','keep','reconnect','will','willPayload',
             'resume','resumeStore','resumeMax','resumePolicy','resumeRate','resumeTopic'],
-    hint:'MQTT：按主题发布采集数据，数据主题形如 /gateway/<工程>/<数据集>；报警主题选填，留空则发到 /gateway/{gwId}/alarm，与数据主题分开订阅；传输加密可选 TLS 单向 / 双向，双向时需客户端证书与私钥（证书路径指网关设备上的本地文件路径）；QoS 决定送达语义（0 最多一次 / 1 至少一次 / 2 恰好一次），保活周期决定心跳间隔，清理会话决定重连是否复用会话；断点续传决定断线期间的数据是否缓存、恢复后如何补传。'
+    hint:'MQTT：按主题发布采集数据，数据主题形如 /gateway/<工程>/<数据集>；传输加密支持 TLS 单向（可选自定义 CA），双向认证、协议版本、清理会话、断线重连间隔、报警主题、遗嘱消息、断点续传当前版本未接入（界面已标注）；QoS 决定送达语义（0 最多一次 / 1 至少一次 / 2 尽力恰好一次；确认超时重发仍可能重复，下游按 seq 幂等）；报警事件固定发到「数据主题 + /alarm」。'
   },
   'Webhook': {
     fields:['fwHookPath','fwHookAlarmPath','fwHookMethod','fwHookCt','fwHookAuth','fwHookToken','fwHookHeader',
             'fwHookTls','fwHookCaCert','fwHookClientCert','fwHookClientKey','fwHookOkCode','fwHookOkBody','fwHookRetry'],
     keys:  ['path','alarmPath','method','ct','auth','token','header',
             'tls','caCert','clientCert','clientKey','okCode','okBody','okRetry'],
-    hint:'Webhook：向目标地址发起 HTTP 回调，路径形如 /api/<数据集>；报警回调路径选填，留空则报警事件与数据共用同一路径，靠 msgType=alarm 区分；连接加密支持 HTTP / HTTPS（校验证书 / 自定义 CA / 双向认证 / 跳过校验，证书路径指网关设备上的本地文件路径）；请求方法支持 POST / PUT；成功判定按状态码 + 可选响应体字段，非成功可配置是否按发送参数重试。'
+    hint:'Webhook：向目标地址发起 POST + JSON 回调，路径形如 /api/<数据集>；连接加密支持 HTTP / HTTPS（系统 CA 校验证书），自定义 CA、双向认证、跳过校验、请求方法、Content-Type、报警回调路径、成功状态码 / 响应体判定当前版本未接入（界面已标注）；超时与最大尝试次数（含首次）已接入，成功按 2xx 判定。'
   }
 };
 /* 附加发布主题：模型存字符串数组（opts.MQTT.extraTopics），表单 textarea 每行/逗号/分号分隔。
@@ -415,25 +415,27 @@ const fwTargets = [
    /* 说明：mqttVer / cleanSession / tls / reconnect / willPayload / alarmTopic 等缺省字段由 targetOpts 按默认值补齐 */
    send:Object.assign({}, FW_SEND_DEFAULT),
    rules:[
-     {devId:'sim',  pt:'累计流量', cycle:'5 s', change:true, dead:'0.02', on:true},
-     {devId:'sim',  pt:'出口温度', cycle:'5 s', change:true, dead:'0.02', on:true},
-     {devId:'meter',pt:'当前总电能', cycle:'5 s', change:true, dead:'0.02', on:true},
+     {devId:'sim',  pt:'累计流量', cycle:'5 s', on:true},
+     {devId:'sim',  pt:'出口温度', cycle:'5 s', on:true},
+     {devId:'meter',pt:'当前总电能', cycle:'5 s', on:true},
      /* 报警事件规则：错误 / 警告都上送，并带恢复事件 —— 演示「会上送」的正常状态 */
      {kind:'alarm', levels:['error','warn'], clear:true, on:true, devSel:[], ptSel:[]}
    ]},
   {name:'能耗分析库', proto:'Webhook', host:'10.10.0.8', port:'8080', on:true, state:'已连接',
    opts:{'Webhook':{path:'/api/energy', method:'POST', ct:'application/json', auth:'匿名', token:'', header:'X-Source: gateway'}},
-   send:{timeout:'5000', retry:'2', retryGap:'1000', ptCycle:'60'},
+   send:Object.assign({}, FW_SEND_DEFAULT, {timeout:'5000', retry:'2', retryGap:'1000', ptCycle:'60',
+     reportStrategy:'window_aggregate', reportWindow:'300', reportFunc:'avg', deadband:'0.5', heartbeat:'60'}),
    rules:[
-     {devId:'meter', pt:'A 相电压', cycle:'60 s', change:true, dead:'0.5', on:true},
-     {devId:'meter', pt:'总功率因数', cycle:'60 s', change:true, dead:'0.5', on:false}
+     {devId:'meter', pt:'A 相电压', cycle:'60 s', on:true},
+     {devId:'meter', pt:'总功率因数', cycle:'60 s', on:false}
    ]},
   {name:'边缘采集器', proto:'MQTT', host:'172.16.4.21', port:'1883', on:false, state:'待连接',
    opts:{'MQTT':{clientId:'edge_gw01', topic:'/edge/gw01', qos:'0', tls:'TLS 双向', auth:'匿名', user:'', pass:'',
                  caCert:'/etc/gateway/ca.pem', clientCert:'/etc/gateway/client.pem', clientKey:'/etc/gateway/client.key', keep:'120', will:''}},
-   send:{timeout:'8000', retry:'5', retryGap:'2000', ptCycle:'300'},
+   send:Object.assign({}, FW_SEND_DEFAULT, {timeout:'8000', retry:'5', retryGap:'2000', ptCycle:'300',
+     reportStrategy:'latest_snapshot', reportWindow:'60', reportFunc:'last', deadband:'0', heartbeat:'0'}),
    rules:[
-     {devId:'heat', pt:'累计热量', cycle:'300 s', change:false, dead:'', on:true}
+     {devId:'heat', pt:'累计热量', cycle:'300 s', on:true}
    ]}
 ];
 /* 上送规则引用级联：删除设备 / 测点时同步清理，与报警规则口径一致 */
@@ -515,8 +517,17 @@ let fwProtoNow = 'MQTT';
 /* 端口是否被用户手改过：未手改时，切换传输加密可按 1883 ↔ 8883 自动跟随；手改后不再覆盖 */
 let fwPortTouched = false;
 const hostOk = v => /^\d{1,5}$/.test(v) && Number(v) > 0 && Number(v) <= 65535;
-/* 主机地址：IPv4 或域名。纯点分数字必须过 IPv4 校验，避免 300.1.1.1 这类"像 IP"的值被放过 */
+/* 主机地址：IPv4、[IPv6] 或域名。纯点分数字必须过 IPv4 校验，避免 300.1.1.1 这类"像 IP"的值被放过；
+   IPv6 与后端一致使用 [地址] 形式（端口填在 port），用 URL 解析器校验字面量合法性 */
+function isFwIpv6Text(s){
+  if(!/^[0-9a-fA-F:.]+$/.test(s) || s.indexOf(':') < 0) return false;
+  try { new URL('http://[' + s + ']/'); return true; } catch(e) { return false; }
+}
 function isFwHostText(v){
+  if(v.startsWith('[') || v.endsWith(']')){
+    if(!(v.startsWith('[') && v.endsWith(']'))) return false;
+    return isFwIpv6Text(v.slice(1, -1));
+  }
   if(/^\d+(\.\d+){3}$/.test(v)) return typeof isIpv4Text === 'function' ? isIpv4Text(v) : true;
   return /^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?(\.[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?)*$/.test(v);
 }
@@ -550,11 +561,53 @@ function syncFwDead(){
   if(cycHint) cycHint.textContent = `周期类策略的出队节拍（当前 ${cycle} s）`;
   const stHint = $('#fwStrategyHint');
   if(stHint) stHint.textContent = FW_STRATEGY_DESC[strategy] || FW_STRATEGY_DESC.full_detail;
+  syncFwPolicyAvailability();
+  syncFwTransportAvailability();
+}
+/* 当前生效目标：与后端 apply_effective_north_targets 同优先级——第一条启用 MQTT，其次第一条启用 Webhook */
+function fwPolicyTargetIdx(){
+  let mqttIdx = -1, hookIdx = -1;
+  fwTargets.forEach((t, i) => {
+    if(!t || !t.on) return;
+    if(t.proto === 'MQTT' && mqttIdx < 0) mqttIdx = i;
+    else if(t.proto === 'Webhook' && hookIdx < 0) hookIdx = i;
+  });
+  return mqttIdx >= 0 ? mqttIdx : hookIdx;
+}
+/* 策略唯一生效目标约束：已启用但不是生效目标时锁定策略输入并明确提示，避免界面值被运行时忽略 */
+function syncFwPolicyAvailability(){
+  const cur = fwTargets[fwCur];
+  const effIdx = fwPolicyTargetIdx();
+  const hasEff = effIdx >= 0;
+  const effName = hasEff && fwTargets[effIdx] ? (fwTargets[effIdx].name || fwTargets[effIdx].proto || '') : '';
+  const locked = !!(cur && cur.on && hasEff && fwCur !== effIdx);
+  ['fwReportStrategy','fwReportWindow','fwReportFunc','fwDeadband','fwHeartbeat'].forEach(id => {
+    const el = $('#' + id); if(el) el.disabled = locked;
+  });
   const scope = $('#fwScopeHint');
-  if(scope){
-    scope.innerHTML = '这里统一配置全部数据点的上报策略与上报周期，作用于全部点位；本地历史与实时画面始终保留原始样本。'
-      + '<strong>报警事件不走这里</strong>：点位报警、系统告警走独立事件通道，出现即发；报警规则只在网关本地生效。';
+  if(!scope) return;
+  let extra = '';
+  if(locked){
+    extra = `当前策略与上报周期由生效目标「${escHtml(effName)}」统一控制；本目标已启用但不是生效目标，此处参数暂不生效。`;
+  }else if(cur && !cur.on){
+    extra = '当前目标未启用；保存并启用为生效目标后，这里配置的策略才会生效。';
+  }else if(hasEff){
+    extra = `当前生效目标：${escHtml(effName)}（策略与上报周期作用于全部点位）。`;
   }
+  scope.innerHTML = '这里统一配置全部数据点的上报策略与上报周期；本地历史与实时画面始终保留原始样本。'
+    + '<strong>报警事件不走这里</strong>：点位报警、系统告警走独立事件通道，出现即发；报警规则只在网关本地生效。'
+    + (extra ? ' ' + extra : '');
+}
+/* 传输/批大小能力边界：仅 Webhook 接入超时与最大尝试次数，其余字段后端未接入，禁用并给出明确说明 */
+function syncFwTransportAvailability(proto){
+  const p = proto || fwProtoNow || ($('#fwProto') || {}).value || 'MQTT';
+  const webhook = p === 'Webhook';
+  ['fwSendTimeout','fwSendRetry'].forEach(id => { const el = $('#' + id); if(el) el.disabled = !webhook; });
+  ['fwSendRetryGap','fwSendMaxPts','fwSendMaxBytes'].forEach(id => { const el = $('#' + id); if(el) el.disabled = true; });
+  const hint = $('#fwSendSupportHint');
+  if(hint) hint.textContent = webhook
+    ? 'Webhook 已接入单次超时与最大尝试次数（含首次）；重试间隔与单报文上限当前版本未接入，字段仅保存。'
+    : 'MQTT 使用内置确认超时与重试；单次超时、最大尝试次数、重试间隔与单报文上限当前版本未接入，字段仅保存。';
 }
 /* 布尔项统一为开关：隐藏域沿用原下拉的 value 口径，校验 / 脏检查 / 预览逻辑无需改口径；
    开关的 aria-checked 与右侧文字由隐藏域值反推，保证以代码改值（回填 / 导入 / 重置）后也同步 */
@@ -573,23 +626,27 @@ function syncFwSwitches(){
    只做提示不写模型；填写无效或超上限时仍由保存校验拦截 */
 function updateFwSendEst(){
   const el = $('#fwSendEst'); if(!el) return;
-  const tEl = $('#fwSendTimeout'), rEl = $('#fwSendRetry'), gEl = $('#fwSendRetryGap');
-  if(!tEl || !rEl || !gEl) return;
-  const tv = tEl.value.trim(), rv = rEl.value.trim(), gv = gEl.value.trim();
-  if(!/^\d+$/.test(tv) || !/^\d+$/.test(rv) || !/^\d+$/.test(gv) || Number(tv) < 1){
-    el.textContent = '最坏耗时：填好发送超时、重试次数与重试间隔后自动估算';
+  const proto = fwProtoNow || ($('#fwProto') || {}).value || 'MQTT';
+  if(proto !== 'Webhook'){
+    el.textContent = 'MQTT 当前使用内置确认超时与重试，本组传输参数未接入（仅保存）';
     el.classList.remove('warn');
     return;
   }
-  const timeout = Number(tv), retry = Number(rv), gap = Number(gv);
-  const worst = timeout * (retry + 1) + gap * retry;
+  const tEl = $('#fwSendTimeout'), rEl = $('#fwSendRetry');
+  if(!tEl || !rEl) return;
+  const tv = tEl.value.trim(), rv = rEl.value.trim();
+  if(!/^\d+$/.test(tv) || !/^\d+$/.test(rv) || Number(tv) < 1){
+    el.textContent = '最坏耗时：填好发送超时与最大尝试次数后自动估算';
+    el.classList.remove('warn');
+    return;
+  }
+  const timeout = Number(tv), attempts = Math.max(1, Number(rv));
+  const worst = timeout * attempts;
   const sec = worst >= 1000 ? `${Number((worst / 1000).toFixed(2))} s` : `${worst} ms`;
-  el.textContent = retry === 0
-    ? `最坏约 ${sec}（首发 1 次，不重试）`
-    : `最坏约 ${sec}（首发 1 次 + 重试 ${retry} 次：超时 ${timeout} ms × ${retry + 1} + 间隔 ${gap} ms × ${retry}）`;
-  const over = timeout > 60000 || retry > 10;
+  el.textContent = `最坏约 ${sec}（最多尝试 ${attempts} 次：超时 ${timeout} ms × ${attempts}；重试间隔未接入不计入）`;
+  const over = timeout > 60000 || Number(rv) > 10;
   el.classList.toggle('warn', over);
-  if(over) el.textContent += ' · 超上限，保存会被拦截（超时 ≤ 60000 ms，重试 ≤ 10 次）';
+  if(over) el.textContent += ' · 超上限，保存会被拦截（超时 ≤ 60000 ms，最大尝试次数 ≤ 10）';
 }
 /* 补传自检：按当前目标的启用数据点规则与上送周期估算产生速率，
    与缓存上限 / 补传速率对比给出可读结论，并可一键把补传速率调到建议值 */
@@ -610,9 +667,17 @@ function fmtFwRate(n){ return isFinite(n) ? String(Number(n.toFixed(2))) : '0'; 
 function updateFwResumeCheck(){
   const txt = $('#fwResumeCheckText'), btn = $('#fwResumeSuggest');
   if(!txt) return;
+  const box = $('#fwResumeCheck');
+  /* 断点续传参数当前版本未接入：不按旧值展示估算结论，避免误以为配置生效 */
+  txt.textContent = '当前版本未接入断点续传参数（数据队列自带断线缓存/重放，但不受本组参数控制）。';
+  txt.classList.remove('warn');
+  if(box) box.classList.remove('warn');
+  if(btn){ btn.hidden = true; btn.dataset.rate = ''; }
+  return;
+  /* 以下为旧估算逻辑，保留备后续接入断点续传时复用 */
+  // eslint-disable-next-line no-unreachable
   const on = ($('#fwMqttResume') || {}).value === '启用';
   const c = fwResumeCalc();
-  const box = $('#fwResumeCheck');
   if(!on){
     txt.textContent = '断点续传停用：断线期间数据不缓存、不补传，无需设置缓存与补传速率。';
     txt.classList.remove('warn');
@@ -743,14 +808,14 @@ function fwCheckTarget(t, f, selfIdx){
   if(fwTargets.some((x, i) => i !== selfIdx && String(x.name || '').trim() === name))
     return {ok:false, msg:`已存在同名目标「${name}」，请换个名称`, field:'fwName'};
   if(!host) return {ok:false, msg:'主机地址不能为空', field:'fwHost'};
-  if(!isFwHostText(host)) return {ok:false, msg:'主机地址需为 IPv4 或域名，如 192.168.1.200', field:'fwHost'};
+  if(!isFwHostText(host)) return {ok:false, msg:'主机地址需为 IPv4 / [IPv6] / 域名，如 192.168.1.200 或 [::1]', field:'fwHost'};
   if(!hostOk(port)) return {ok:false, msg:'端口号必须是 1-65535 的数字', field:'fwPort'};
   const send = f.send || {};
   const sv = key => String(send[key] == null ? '' : send[key]).trim();
   if(!/^\d+$/.test(sv('timeout')) || Number(sv('timeout')) < 1 || Number(sv('timeout')) > 60000)
     return {ok:false, msg:'北向发送超时必须是 1 ~ 60000 之间的整数毫秒', field:'fwSendTimeout'};
   if(!/^\d+$/.test(sv('retry')) || Number(sv('retry')) > 10)
-    return {ok:false, msg:'北向重试次数必须是 0 ~ 10 之间的整数', field:'fwSendRetry'};
+    return {ok:false, msg:'最大尝试次数（含首次）必须是 0 ~ 10 之间的整数', field:'fwSendRetry'};
   if(!/^\d+$/.test(sv('retryGap')))
     return {ok:false, msg:'北向重试间隔必须是非负整数毫秒', field:'fwSendRetryGap'};
   if(!/^\d+$/.test(sv('maxPts')) || Number(sv('maxPts')) < 1 || Number(sv('maxPts')) > 1000)
@@ -766,8 +831,8 @@ function fwCheckTarget(t, f, selfIdx){
   if(!/^\d+(\.\d+)?$/.test(rpDead))
     return {ok:false, msg:'变化死区必须是非负数值（0 = 任何差异）', field:'fwDeadband'};
   const rpHb = sv('heartbeat') === '' ? '0' : sv('heartbeat');
-  if(!/^\d+$/.test(rpHb))
-    return {ok:false, msg:'心跳补发周期必须是非负整数秒（0 = 关闭）', field:'fwHeartbeat'};
+  if(!/^\d+$/.test(rpHb) || Number(rpHb) > 2592000)
+    return {ok:false, msg:'心跳补发周期必须是 0 ~ 2592000 之间的整数秒（0 = 关闭）', field:'fwHeartbeat'};
   if(rpStrategy === 'window_aggregate'){
     const rpWin = sv('reportWindow');
     if(!/^\d+$/.test(rpWin) || Number(rpWin) < 1 || Number(rpWin) > 2592000)
@@ -826,12 +891,8 @@ function fwCheckTarget(t, f, selfIdx){
     if(!vals.pass)
       return {ok:false, msg:'用户名 / 密码认证需填写密码', field:fid('pass')};
   }
-  if(proto === 'MQTT' && vals.tls === 'TLS 双向'){
-    if(!vals.clientCert)
-      return {ok:false, msg:'TLS 双向加密需填写客户端证书路径', field:fid('clientCert')};
-    if(!vals.clientKey)
-      return {ok:false, msg:'TLS 双向加密需填写客户端私钥路径', field:fid('clientKey')};
-  }
+  /* TLS 双向 / 客户端证书当前版本未接入（后端按 TLS 单向处理），不再强制要求客户端证书路径，
+     避免旧配置或禁用字段把保存锁死；后端仅使用 CA 证书路径。 */
   /* 遗嘱消息：主题必传才启用；主题不能含中文 / 空格 / 通配符，内容只在填了主题时才有意义 */
   if(proto === 'MQTT' && vals.will){
     if(/[^\x00-\x7F]/.test(vals.will))
@@ -843,7 +904,7 @@ function fwCheckTarget(t, f, selfIdx){
   }
   if(proto === 'MQTT' && vals.willPayload && !vals.will)
     return {ok:false, msg:'填写了遗嘱内容时，需同时填写遗嘱主题', field:fid('will')};
-  /* 报警主题选填：留空走默认 /gateway/{gwId}/alarm；通配符只用于订阅，发布主题不能带 */
+  /* 报警主题当前版本未接入（固定为 数据主题 + /alarm）；保留格式校验避免旧值被写成非法主题 */
   if(proto === 'MQTT' && vals.alarmTopic){
     if(/\s/.test(vals.alarmTopic))
       return {ok:false, msg:'报警主题不能包含空格', field:fid('alarmTopic')};
@@ -872,15 +933,8 @@ function fwCheckTarget(t, f, selfIdx){
     return {ok:false, msg:'Webhook 请求方法仅支持 POST / PUT（报文体固定为 JSON）', field:fid('method')};
   if(proto === 'Webhook' && ['application/json', 'text/plain'].indexOf(vals.ct) < 0)
     return {ok:false, msg:'Webhook Content-Type 仅支持 application/json 或 text/plain', field:fid('ct')};
-  /* HTTPS 安全参数：显式选择校验方式（不再靠端口猜），按所选方式要求对应证书路径 */
-  if(proto === 'Webhook' && vals.tls === 'HTTPS · 自定义 CA' && !vals.caCert)
-    return {ok:false, msg:'自定义 CA 需填写 CA 证书路径（网关设备上的路径）', field:fid('caCert')};
-  if(proto === 'Webhook' && vals.tls === 'HTTPS · 双向认证'){
-    if(!vals.clientCert)
-      return {ok:false, msg:'HTTPS 双向认证需填写客户端证书路径（网关设备上的路径）', field:fid('clientCert')};
-    if(!vals.clientKey)
-      return {ok:false, msg:'HTTPS 双向认证需填写客户端私钥路径（网关设备上的路径）', field:fid('clientKey')};
-  }
+  /* 自定义 CA / 双向认证 / 跳过校验当前版本未接入（仅按 HTTPS 系统证书校验），
+     证书字段已禁用，不再要求填写证书路径，避免旧配置把保存锁死。 */
   /* 成功判定：状态码 2xx / 200 + 可选响应体字段断言；失败重试显式记录 */
   if(proto === 'Webhook' && ['2xx', '200'].indexOf(vals.okCode) < 0)
     return {ok:false, msg:'期望状态码仅支持 2xx 或 200', field:fid('okCode')};
@@ -958,7 +1012,7 @@ function applyFwProto(proto){
   if(certRow) certRow.classList.toggle('off', tls !== 'TLS 双向');
   const tlsHint = $('#fwMqttTlsHint');
   if(tlsHint) tlsHint.textContent = tls === 'TLS 双向'
-    ? '校验证书 + 客户端证书 / 私钥，默认端口 8883'
+    ? '当前版本未接入双向认证：按 TLS 单向校验证书，客户端证书/私钥不生效，默认端口 8883'
     : (tls === 'TLS 单向' ? '只校验服务器证书，可选自定义 CA，默认端口 8883' : '明文连接，默认端口 1883');
   $('#fldHookToken').classList.toggle('off', $('#fwHookAuth').value === '匿名');
   /* Basic 认证的凭据是「用户名:密码」，与 Bearer Token 语义不同：标签与占位随认证方式切换 */
@@ -974,23 +1028,22 @@ function applyFwProto(proto){
   const hookTlsHint = $('#fwHookTlsHint');
   if(hookTlsHint){
     hookTlsHint.textContent = hookTls === 'HTTPS · 校验证书' ? '用网关系统 CA 校验证书，默认端口 443'
-      : hookTls === 'HTTPS · 自定义 CA' ? '用指定 CA 证书校验服务器，默认端口 443'
-      : hookTls === 'HTTPS · 双向认证' ? '客户端证书 + 私钥；CA 留空用系统 CA，默认端口 443'
-      : hookTls === 'HTTPS · 跳过校验' ? '不校验证书，仅测试 / 内网自签环境使用，存在被中间人风险'
-      : '明文 HTTP，默认端口 80；切换 HTTPS 且端口未手改时自动切到 443';
+      : hookTls === 'HTTPS · 自定义 CA' ? '当前版本未接入自定义 CA，实际按 HTTPS 系统证书校验，默认端口 443'
+      : hookTls === 'HTTPS · 双向认证' ? '当前版本未接入双向认证，实际按 HTTPS 系统证书校验，默认端口 443'
+      : hookTls === 'HTTPS · 跳过校验' ? '当前版本未接入跳过校验，实际按 HTTPS 系统证书校验'
+      : '明文 HTTP，默认端口 80；切换 HTTPS 且端口未手改时自动切到 443。当前仅支持 HTTPS 系统证书校验。';
     hookTlsHint.classList.toggle('warn', hookTls === 'HTTPS · 跳过校验');
   }
-  /* 断点续传停用时，缓存相关字段置灰（数值保留，重新启用即恢复） */
-  const resumeOn = $('#fwMqttResume').value === '启用';
+  /* 断点续传当前版本未接入：缓存相关字段始终置灰，避免误以为参数已生效 */
   ['fwMqttResumeStore', 'fwMqttResumeMax', 'fwMqttResumePolicy', 'fwMqttResumeRate', 'fwMqttResumeTopic'].forEach(id => {
-    const el = $('#' + id); if(el) el.disabled = !resumeOn;
+    const el = $('#' + id); if(el) el.disabled = true;
   });
   const resumeHint = $('#fwMqttResumeHint');
-  if(resumeHint) resumeHint.textContent = resumeOn
-    ? '断线期间数据先写缓存，恢复连接后按补传速率重发，补传报文 latest=false'
-    : '断线期间的数据直接丢弃，不做补传；恢复后只发新采集值（latest=true）';
+  if(resumeHint) resumeHint.textContent = '当前版本未接入断点续传参数（数据队列自带断线缓存/重放，但不受本组参数控制）。';
   syncFwSwitches();
   updateFwResumeCheck();
+  syncFwPolicyAvailability();
+  syncFwTransportAvailability(proto);
 }
 /* 表单是否与模型不一致：新建的空目标什么都没填时，切走 / 启停不该被校验锁住 */
 function fwFormDirty(){
@@ -2617,10 +2670,10 @@ function fwPresetPreviewHtml(p){
     cell('协议', proto === 'Webhook' ? 'Webhook' : 'MQTT'),
     cell('地址', p.host),
     cell('端口', p.port),
-    cell('发送超时', s.timeout ? s.timeout + ' ms' : ''),
-    cell('重试次数', s.retry),
-    cell('重试间隔', s.retryGap ? s.retryGap + ' ms' : ''),
-    cell('单报文上限', (s.maxPts || s.maxBytes) ? (s.maxPts || '—') + ' 点 / ' + (s.maxBytes || '—') + ' 字节' : '')
+    cell('发送超时' + (proto === 'Webhook' ? '' : '（未接入）'), s.timeout ? s.timeout + ' ms' : ''),
+    cell('最大尝试次数（含首次）' + (proto === 'Webhook' ? '' : '（未接入）'), s.retry),
+    cell('重试间隔（未接入）', s.retryGap ? s.retryGap + ' ms' : ''),
+    cell('单报文上限（未接入）', (s.maxPts || s.maxBytes) ? (s.maxPts || '—') + ' 点 / ' + (s.maxBytes || '—') + ' 字节' : '')
   ];
   const rhythm = [
     cell('批量周期', s.ptCycle ? s.ptCycle + ' s' : ''),
@@ -3149,7 +3202,7 @@ $('#fwPing').addEventListener('click', async () => {
   if(!host || !isFwHostText(host) || !hostOk(port)){
     const field = (!host || !isFwHostText(host)) ? 'fwHost' : 'fwPort';
     const msg = !host ? '主机地址不能为空'
-      : !isFwHostText(host) ? '主机地址需为 IPv4 或域名，如 192.168.1.200'
+      : !isFwHostText(host) ? '主机地址需为 IPv4 / [IPv6] / 域名，如 192.168.1.200 或 [::1]'
       : '端口号必须是 1-65535 的数字';
     bar.className = 'fw-testbar err';
     bar.textContent = msg + '。请先填写正确的目标 IP / 域名与端口。';
