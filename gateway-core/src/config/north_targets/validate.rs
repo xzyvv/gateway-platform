@@ -12,7 +12,14 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
         ));
     }
     let mut seen = std::collections::HashSet::new();
+    // 与 apply_effective_north_targets 同一优先级：第一条启用 MQTT，其次第一条启用 Webhook。
+    // 只有生效目标的策略/周期会被运行时采用，非生效目标跳过语义校验，避免被锁定字段死锁。
+    let policy_idx = targets
+        .iter()
+        .position(|t| t.on && t.proto == "MQTT")
+        .or_else(|| targets.iter().position(|t| t.on && t.proto == "Webhook"));
     for (i, t) in targets.iter().enumerate() {
+        let policy_active = Some(i) == policy_idx;
         let tag = if t.name.trim().is_empty() {
             format!("north_targets[{i}]")
         } else {
@@ -148,7 +155,7 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     errors.push(format!("{tag} 的 MQTT tls 不能带首尾空白"));
                 } else if !mqtt_tls_label_allowed(tls_label) {
                     errors.push(format!(
-                        "{tag} 的 MQTT tls 取值非法：\"{tls_label}\"（仅支持 不加密 / TLS 系列标签）"
+                        "{tag} 的 MQTT tls 取值非法：\"{tls_label}\"（当前仅支持 不加密 / TLS 单向；双向认证未接入）"
                     ));
                 }
                 let raw_auth = opt_str(t, "MQTT", "auth");
@@ -218,7 +225,7 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     errors.push(format!("{tag} 的 Webhook tls 不能带首尾空白"));
                 } else if !webhook_tls_label_allowed(tls_label) {
                     errors.push(format!(
-                        "{tag} 的 Webhook tls 取值非法：\"{tls_label}\"（仅支持 HTTP（不加密） / HTTPS 系列标签）"
+                        "{tag} 的 Webhook tls 取值非法：\"{tls_label}\"（当前仅支持 HTTP（不加密） / HTTPS · 校验证书；自定义 CA / 双向认证 / 跳过校验未接入）"
                     ));
                 }
                 for entry in header_entries(opt_str(t, "Webhook", "header")) {
@@ -296,29 +303,33 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
             // 因此对启用的两种协议统一按同一范围校验，避免保存时报错指向
             // 用户没编辑过的 mqtt.* 字段。上报策略已统一由目标 send 字段配置，
             // 旧的 `send.reportMode` / `ptChange` 等字段忽略不激活。
-            if let Err(msg) = send_report_policy(t) {
-                errors.push(format!("{tag} 的上报策略配置非法：{msg}"));
-            }
-            match t.send.get("ptCycle") {
-                None | Some(Value::Null) => {}
-                Some(Value::String(s)) if s.trim().is_empty() => {}
-                Some(Value::String(s)) => match s.trim().parse::<u64>() {
-                    Ok(v) if !MQTT_PT_CYCLE_RANGE.contains(&v) => errors.push(format!(
-                        "{tag}.send.ptCycle {v} 秒超出范围 [{}, {}]",
-                        MQTT_PT_CYCLE_MIN, MQTT_PT_CYCLE_MAX
-                    )),
-                    Ok(_) => {}
-                    Err(_) => errors.push(format!("{tag}.send.ptCycle 必须是整数秒，当前 \"{s}\"")),
-                },
-                Some(Value::Number(n)) => match n.as_u64() {
-                    Some(v) if !MQTT_PT_CYCLE_RANGE.contains(&v) => errors.push(format!(
-                        "{tag}.send.ptCycle {v} 秒超出范围 [{}, {}]",
-                        MQTT_PT_CYCLE_MIN, MQTT_PT_CYCLE_MAX
-                    )),
-                    Some(_) => {}
-                    None => errors.push(format!("{tag}.send.ptCycle 必须是整数秒")),
-                },
-                Some(_) => errors.push(format!("{tag}.send.ptCycle 必须是整数秒")),
+            if policy_active {
+                if let Err(msg) = send_report_policy(t) {
+                    errors.push(format!("{tag} 的上报策略配置非法：{msg}"));
+                }
+                match t.send.get("ptCycle") {
+                    None | Some(Value::Null) => {}
+                    Some(Value::String(s)) if s.trim().is_empty() => {}
+                    Some(Value::String(s)) => match s.trim().parse::<u64>() {
+                        Ok(v) if !MQTT_PT_CYCLE_RANGE.contains(&v) => errors.push(format!(
+                            "{tag}.send.ptCycle {v} 秒超出范围 [{}, {}]",
+                            MQTT_PT_CYCLE_MIN, MQTT_PT_CYCLE_MAX
+                        )),
+                        Ok(_) => {}
+                        Err(_) => {
+                            errors.push(format!("{tag}.send.ptCycle 必须是整数秒，当前 \"{s}\""))
+                        }
+                    },
+                    Some(Value::Number(n)) => match n.as_u64() {
+                        Some(v) if !MQTT_PT_CYCLE_RANGE.contains(&v) => errors.push(format!(
+                            "{tag}.send.ptCycle {v} 秒超出范围 [{}, {}]",
+                            MQTT_PT_CYCLE_MIN, MQTT_PT_CYCLE_MAX
+                        )),
+                        Some(_) => {}
+                        None => errors.push(format!("{tag}.send.ptCycle 必须是整数秒")),
+                    },
+                    Some(_) => errors.push(format!("{tag}.send.ptCycle 必须是整数秒")),
+                }
             }
         }
     }

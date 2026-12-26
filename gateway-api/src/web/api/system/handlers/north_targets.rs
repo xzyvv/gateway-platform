@@ -283,6 +283,58 @@ mod tests {
         );
     }
 
+    /// 回归 N1：删除+改名导致端点匹配歧义或匹配不到旧项时，占位符不得作为字面量凭据落盘。
+    #[test]
+    fn restore_clears_unmatched_placeholders_instead_of_saving_literal_stars() {
+        let mut a = t("A");
+        a.proto = "MQTT".into();
+        a.host = "10.0.0.1".into();
+        a.port = "1883".into();
+        a.opts = serde_json::json!({"MQTT": {"pass": "secret-a"}});
+        let mut b = t("B");
+        b.proto = "MQTT".into();
+        b.host = "10.0.0.1".into();
+        b.port = "1883".into();
+        b.opts = serde_json::json!({"MQTT": {"pass": "secret-b"}});
+        let old = vec![a, b];
+        let mut c = t("C");
+        c.proto = "MQTT".into();
+        c.host = "10.0.0.1".into();
+        c.port = "1883".into();
+        c.opts = serde_json::json!({"MQTT": {"pass": REDACTED_SECRET}});
+        let mut new = vec![c];
+        restore_target_secrets(&old, &mut new);
+        assert_eq!(
+            new[0].opts.pointer("/MQTT/pass").unwrap(),
+            "",
+            "端点歧义无法还原时应清空占位符，不能把 ******** 当密码保存"
+        );
+
+        let mut x = t("X");
+        x.proto = "Webhook".into();
+        x.host = "10.0.0.2".into();
+        x.port = "8080".into();
+        x.opts = serde_json::json!({"Webhook": {"token": "tok"}});
+        let mut z = t("Z");
+        z.proto = "Webhook".into();
+        z.host = "10.0.0.4".into();
+        z.port = "8080".into();
+        z.opts = serde_json::json!({"Webhook": {"token": "tok-z"}});
+        let old2 = vec![x, z];
+        let mut y = t("Y");
+        y.proto = "Webhook".into();
+        y.host = "10.0.0.3".into();
+        y.port = "8080".into();
+        y.opts = serde_json::json!({"Webhook": {"token": REDACTED_SECRET}});
+        let mut new2 = vec![y];
+        restore_target_secrets(&old2, &mut new2);
+        assert_eq!(
+            new2[0].opts.pointer("/Webhook/token").unwrap(),
+            "",
+            "改名且改端点无法匹配时应清空占位符"
+        );
+    }
+
     #[test]
     fn preset_restore_after_id_change_falls_back_to_same_index() {
         let mk = |id: &str| NorthPresetConfig {

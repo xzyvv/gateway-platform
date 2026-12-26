@@ -2,7 +2,7 @@
    每个目标独立一份，切换目标 / 协议、导入导出都不能丢。 */
 /* 目标级发送参数：传输/报文参数、批量上送周期与数据点上报策略（唯一配置入口）。
    上报策略映射后端 reporting.default_policy，批量周期映射 mqtt.publish_interval。 */
-const FW_SEND_DEFAULT = {timeout:'5000', retry:'3', retryGap:'500', maxPts:'100', maxBytes:'65536', ptCycle:'5',
+const FW_SEND_DEFAULT = {timeout:'10000', retry:'8', retryGap:'500', maxPts:'100', maxBytes:'65536', ptCycle:'5',
   reportStrategy:'full_detail', reportWindow:'60', reportFunc:'last', deadband:'0', heartbeat:'0'};
 /* 上报策略选中后的一行说明（选项本身只留短标签，解释放在这里） */
 const FW_STRATEGY_DESC = {
@@ -39,7 +39,9 @@ function normFwSend(v){
   const dead = String((v && v.deadband) ?? '').trim();
   const hb = String((v && v.heartbeat) ?? '').trim();
   return {
-    timeout:ok('timeout',false), retry:ok('retry',true), retryGap:ok('retryGap',true),
+    /* timeout/retry 与后端 WEBHOOK_TIMEOUT_MAX_MS / WEBHOOK_RETRY_MAX 对齐；
+       旧配置越界时回填默认值，避免禁用字段里的历史非法值把保存锁死 */
+    timeout:bounded('timeout',1,300000), retry:bounded('retry',0,100), retryGap:ok('retryGap',true),
     maxPts:bounded('maxPts',1,1000), maxBytes:bounded('maxBytes',256,1048576),
     ptCycle: /^\d+$/.test(ptCycle) && Number(ptCycle) > 0 ? ptCycle : FW_SEND_DEFAULT.ptCycle,
     reportStrategy: strategies.indexOf(rs) >= 0 ? rs : FW_SEND_DEFAULT.reportStrategy,
@@ -51,10 +53,13 @@ function normFwSend(v){
 }
 function targetSend(t){
   if(!t.send) t.send = normFwSend(null);
-  /* 只补齐缺失的字段，不覆盖用户已经保存的值；清理已下线字段 */
+  /* 只补齐缺失字段；传输/报文参数当前未接入或范围已对齐后端，历史越界值回填默认值，
+     避免禁用字段里的旧非法值把保存锁死；清理已下线字段 */
   const d = normFwSend(t.send);
+  const normalizeKeys = ['timeout','retry','retryGap','maxPts','maxBytes'];
   Object.keys(FW_SEND_DEFAULT).forEach(k => {
     if(t.send[k] === undefined || t.send[k] === null) t.send[k] = d[k];
+    else if(normalizeKeys.indexOf(k) >= 0 && String(t.send[k]).trim() !== String(d[k])) t.send[k] = d[k];
   });
   delete t.send.reportMode;
   delete t.send.ptChange; delete t.send.ptTrig; delete t.send.ptDead; delete t.send.ptFallback;
@@ -172,20 +177,20 @@ const FW_PRESET_BUILTIN = [
   {id:'fp-mqtt-std', name:'标准 MQTT', builtin:true, proto:'MQTT', host:'', port:'1883',
    opts:{MQTT:Object.assign({}, FW_PROTO_DEFAULTS.MQTT, {clientId:'', topic:'', resumeTopic:'', user:'', pass:'', resume:'停用'})},
    send:Object.assign({}, FW_SEND_DEFAULT),
-   note:'明文 MQTT、周期聚合、5 s 批量周期。地址 / 客户端 ID / Topic / 用户名密码按现场填写。'},
+   note:'明文 MQTT、全量明细（可在目标参数切换上报策略）、5 s 批量周期。地址 / 客户端 ID / Topic / 用户名密码按现场填写。'},
   {id:'fp-hook-std', name:'Webhook REST', builtin:true, proto:'Webhook', host:'', port:'80',
    opts:{Webhook:Object.assign({}, FW_PROTO_DEFAULTS.Webhook, {path:'', header:'', token:''})},
    send:Object.assign({}, FW_SEND_DEFAULT),
    note:'HTTP POST / JSON、2xx 成功判定、失败重试。地址 / 回调路径 / Token 按现场填写。'},
-  {id:'fp-mqtt-reliable', name:'高可靠续传', builtin:true, proto:'MQTT', host:'', port:'8883',
+  {id:'fp-mqtt-reliable', name:'TLS 单向加密', builtin:true, proto:'MQTT', host:'', port:'8883',
    opts:{MQTT:Object.assign({}, FW_PROTO_DEFAULTS.MQTT, {clientId:'', topic:'', resumeTopic:'', user:'', pass:'', tls:'TLS 单向',
-     resume:'启用', resumeStore:'本地文件（断电保持）', resumeMax:'10000', resumePolicy:'覆盖最旧', resumeRate:'50'})},
-   send:Object.assign({}, FW_SEND_DEFAULT, {timeout:'8000', retry:'5', retryGap:'2000'}),
-   note:'TLS 加密 + 断点续传 + 更长超时重试。证书路径 / 地址 / 主题 / 用户名密码按现场填写。'},
+     resume:'停用', resumeStore:'本地文件（断电保持）', resumeMax:'10000', resumePolicy:'覆盖最旧', resumeRate:'50'})},
+   send:Object.assign({}, FW_SEND_DEFAULT),
+   note:'TLS 单向加密、全量明细、5 s 批量周期。断点续传与 MQTT 超时/重试当前版本未接入（字段仅保存）；证书路径 / 地址 / 主题 / 用户名密码按现场填写。'},
   {id:'fp-minimal', name:'最小配置', builtin:true, proto:'MQTT', host:'', port:'1883',
    opts:{MQTT:Object.assign({}, FW_PROTO_DEFAULTS.MQTT, {clientId:'', topic:'', resumeTopic:'', user:'', pass:'', resume:'停用'})},
    send:Object.assign({}, FW_SEND_DEFAULT, {retry:'0', retryGap:'0', maxPts:'1000', maxBytes:'1048576'}),
-   note:'关闭重试、放宽单报文上限，适合内网稳定环境快速起步。用户名密码按现场填写。'}
+   note:'最大尝试 1 次（retry=0 与 1 等价，不重试）；单报文上限等未接入字段仅保存。适合内网稳定环境快速起步，用户名密码按现场填写。'}
 ];
 let fwPresets = JSON.parse(JSON.stringify(FW_PRESET_BUILTIN));
 function fwPresetNameTaken(name, ignore){
@@ -581,7 +586,7 @@ function syncFwPolicyAvailability(){
   const hasEff = effIdx >= 0;
   const effName = hasEff && fwTargets[effIdx] ? (fwTargets[effIdx].name || fwTargets[effIdx].proto || '') : '';
   const locked = !!(cur && cur.on && hasEff && fwCur !== effIdx);
-  ['fwReportStrategy','fwReportWindow','fwReportFunc','fwDeadband','fwHeartbeat'].forEach(id => {
+  ['fwPtCycle','fwReportStrategy','fwReportWindow','fwReportFunc','fwDeadband','fwHeartbeat'].forEach(id => {
     const el = $('#' + id); if(el) el.disabled = locked;
   });
   const scope = $('#fwScopeHint');
@@ -643,10 +648,11 @@ function updateFwSendEst(){
   const timeout = Number(tv), attempts = Math.max(1, Number(rv));
   const worst = timeout * attempts;
   const sec = worst >= 1000 ? `${Number((worst / 1000).toFixed(2))} s` : `${worst} ms`;
-  el.textContent = `最坏约 ${sec}（最多尝试 ${attempts} 次：超时 ${timeout} ms × ${attempts}；重试间隔未接入不计入）`;
-  const over = timeout > 60000 || Number(rv) > 10;
+  const attemptText = attempts <= 1 ? '最多尝试 1 次（不重试）' : `最多尝试 ${attempts} 次`;
+  el.textContent = `最坏约 ${sec}（${attemptText}：超时 ${timeout} ms × ${attempts}；重试间隔未接入不计入）`;
+  const over = timeout > 300000 || Number(rv) > 100;
   el.classList.toggle('warn', over);
-  if(over) el.textContent += ' · 超上限，保存会被拦截（超时 ≤ 60000 ms，最大尝试次数 ≤ 10）';
+  if(over) el.textContent += ' · 超上限，保存会被拦截（超时 ≤ 300000 ms，最大尝试次数 ≤ 100）';
 }
 /* 补传自检：按当前目标的启用数据点规则与上送周期估算产生速率，
    与缓存上限 / 补传速率对比给出可读结论，并可一键把补传速率调到建议值 */
@@ -812,33 +818,32 @@ function fwCheckTarget(t, f, selfIdx){
   if(!hostOk(port)) return {ok:false, msg:'端口号必须是 1-65535 的数字', field:'fwPort'};
   const send = f.send || {};
   const sv = key => String(send[key] == null ? '' : send[key]).trim();
-  if(!/^\d+$/.test(sv('timeout')) || Number(sv('timeout')) < 1 || Number(sv('timeout')) > 60000)
-    return {ok:false, msg:'北向发送超时必须是 1 ~ 60000 之间的整数毫秒', field:'fwSendTimeout'};
-  if(!/^\d+$/.test(sv('retry')) || Number(sv('retry')) > 10)
-    return {ok:false, msg:'最大尝试次数（含首次）必须是 0 ~ 10 之间的整数', field:'fwSendRetry'};
-  if(!/^\d+$/.test(sv('retryGap')))
-    return {ok:false, msg:'北向重试间隔必须是非负整数毫秒', field:'fwSendRetryGap'};
-  if(!/^\d+$/.test(sv('maxPts')) || Number(sv('maxPts')) < 1 || Number(sv('maxPts')) > 1000)
-    return {ok:false, msg:'单报文最大测点数必须是 1 ~ 1000 之间的整数', field:'fwSendMaxPts'};
-  if(!/^\d+$/.test(sv('maxBytes')) || Number(sv('maxBytes')) < 256 || Number(sv('maxBytes')) > 1048576)
-    return {ok:false, msg:'单报文最大字节数必须是 256 ~ 1048576 之间的整数', field:'fwSendMaxBytes'};
-  if(!/^\d+$/.test(sv('ptCycle')) || Number(sv('ptCycle')) < 1 || Number(sv('ptCycle')) > 86400)
-    return {ok:false, msg:'上报周期必须是 1 ~ 86400 之间的整数秒', field:'fwPtCycle'};
-  const rpStrategy = sv('reportStrategy') || 'full_detail';
-  if(['full_detail','latest_snapshot','window_aggregate','immediate','coalesced'].indexOf(rpStrategy) < 0)
-    return {ok:false, msg:'上报策略取值非法', field:'fwReportStrategy'};
-  const rpDead = sv('deadband') === '' ? '0' : sv('deadband');
-  if(!/^\d+(\.\d+)?$/.test(rpDead))
-    return {ok:false, msg:'变化死区必须是非负数值（0 = 任何差异）', field:'fwDeadband'};
-  const rpHb = sv('heartbeat') === '' ? '0' : sv('heartbeat');
-  if(!/^\d+$/.test(rpHb) || Number(rpHb) > 2592000)
-    return {ok:false, msg:'心跳补发周期必须是 0 ~ 2592000 之间的整数秒（0 = 关闭）', field:'fwHeartbeat'};
-  if(rpStrategy === 'window_aggregate'){
-    const rpWin = sv('reportWindow');
-    if(!/^\d+$/.test(rpWin) || Number(rpWin) < 1 || Number(rpWin) > 2592000)
-      return {ok:false, msg:'聚合窗口必须是 1 ~ 2592000 之间的整数秒', field:'fwReportWindow'};
-    if(['last','avg','max','min','sum'].indexOf(sv('reportFunc')) < 0)
-      return {ok:false, msg:'聚合函数取值非法', field:'fwReportFunc'};
+  if(!/^\d+$/.test(sv('timeout')) || Number(sv('timeout')) < 1 || Number(sv('timeout')) > 300000)
+    return {ok:false, msg:'北向发送超时必须是 1 ~ 300000 之间的整数毫秒', field:'fwSendTimeout'};
+  if(!/^\d+$/.test(sv('retry')) || Number(sv('retry')) > 100)
+    return {ok:false, msg:'最大尝试次数（含首次）必须是 0 ~ 100 之间的整数（0 与 1 均只发 1 次，不重试）', field:'fwSendRetry'};
+  /* 重试间隔 / 单报文上限当前版本未接入（后端忽略且不校验），disabled 字段不参与保存校验 */
+  /* 非生效目标已启用时策略/周期字段被锁定（disabled），校验跳过，避免历史非法值锁死保存 */
+  const policyLocked = !!(selfIdx != null && selfIdx >= 0 && t.on && selfIdx !== fwPolicyTargetIdx());
+  if(!policyLocked){
+    if(!/^\d+$/.test(sv('ptCycle')) || Number(sv('ptCycle')) < 1 || Number(sv('ptCycle')) > 86400)
+      return {ok:false, msg:'上报周期必须是 1 ~ 86400 之间的整数秒', field:'fwPtCycle'};
+    const rpStrategy = sv('reportStrategy') || 'full_detail';
+    if(['full_detail','latest_snapshot','window_aggregate','immediate','coalesced'].indexOf(rpStrategy) < 0)
+      return {ok:false, msg:'上报策略取值非法', field:'fwReportStrategy'};
+    const rpDead = sv('deadband') === '' ? '0' : sv('deadband');
+    if(!/^\d+(\.\d+)?$/.test(rpDead))
+      return {ok:false, msg:'变化死区必须是非负数值（0 = 任何差异）', field:'fwDeadband'};
+    const rpHb = sv('heartbeat') === '' ? '0' : sv('heartbeat');
+    if(!/^\d+$/.test(rpHb) || Number(rpHb) > 2592000)
+      return {ok:false, msg:'心跳补发周期必须是 0 ~ 2592000 之间的整数秒（0 = 关闭）', field:'fwHeartbeat'};
+    if(rpStrategy === 'window_aggregate'){
+      const rpWin = sv('reportWindow');
+      if(!/^\d+$/.test(rpWin) || Number(rpWin) < 1 || Number(rpWin) > 2592000)
+        return {ok:false, msg:'聚合窗口必须是 1 ~ 2592000 之间的整数秒', field:'fwReportWindow'};
+      if(['last','avg','max','min','sum'].indexOf(sv('reportFunc')) < 0)
+        return {ok:false, msg:'聚合函数取值非法', field:'fwReportFunc'};
+    }
   }
   const proto = FW_PROTO_GROUPS[f.proto] ? f.proto : 'MQTT';
   const g = FW_PROTO_GROUPS[proto];
@@ -882,8 +887,7 @@ function fwCheckTarget(t, f, selfIdx){
         return {ok:false, msg:'MQTT 的保活周期必须在 5 ~ 3600 秒之间', field:fid('keep')};
     }
   }
-  if(proto === 'MQTT' && (!/^\d+$/.test(vals.reconnect) || Number(vals.reconnect) < 1 || Number(vals.reconnect) > 3600))
-    return {ok:false, msg:'MQTT 的重连间隔必须是 1 ~ 3600 之间的整数秒', field:fid('reconnect')};
+  /* 断线重连 / 遗嘱 / 报警主题 / 断点续传当前版本未接入：字段已禁用且后端忽略，不参与保存校验 */
   /* 认证方式与传输加密解耦：选「用户名 / 密码」时两项都不能空；双向 TLS 需客户端证书与私钥 */
   if(proto === 'MQTT' && vals.auth === '用户名 / 密码'){
     if(!vals.user)
@@ -893,57 +897,10 @@ function fwCheckTarget(t, f, selfIdx){
   }
   /* TLS 双向 / 客户端证书当前版本未接入（后端按 TLS 单向处理），不再强制要求客户端证书路径，
      避免旧配置或禁用字段把保存锁死；后端仅使用 CA 证书路径。 */
-  /* 遗嘱消息：主题必传才启用；主题不能含中文 / 空格 / 通配符，内容只在填了主题时才有意义 */
-  if(proto === 'MQTT' && vals.will){
-    if(/[^\x00-\x7F]/.test(vals.will))
-      return {ok:false, msg:'遗嘱主题只能用英文、数字和符号，不能包含中文', field:fid('will')};
-    if(/\s/.test(vals.will))
-      return {ok:false, msg:'遗嘱主题不能包含空格', field:fid('will')};
-    if(/[#+]/.test(vals.will))
-      return {ok:false, msg:'遗嘱主题不能包含 # 或 +（发布主题不支持通配符）', field:fid('will')};
-  }
-  if(proto === 'MQTT' && vals.willPayload && !vals.will)
-    return {ok:false, msg:'填写了遗嘱内容时，需同时填写遗嘱主题', field:fid('will')};
-  /* 报警主题当前版本未接入（固定为 数据主题 + /alarm）；保留格式校验避免旧值被写成非法主题 */
-  if(proto === 'MQTT' && vals.alarmTopic){
-    if(/\s/.test(vals.alarmTopic))
-      return {ok:false, msg:'报警主题不能包含空格', field:fid('alarmTopic')};
-    if(/[^\x00-\x7F]/.test(vals.alarmTopic))
-      return {ok:false, msg:'报警主题只能用英文、数字和符号，不能包含中文', field:fid('alarmTopic')};
-    if(/[#+]/.test(vals.alarmTopic))
-      return {ok:false, msg:'报警主题不能包含 # 或 +（发布主题不支持通配符）', field:fid('alarmTopic')};
-  }
-  /* 断点续传：启用时缓存上限与补传速率才参与校验；停用时字段置灰但数值保留 */
-  if(proto === 'MQTT' && vals.resume === '启用'){
-    if(!/^\d+$/.test(vals.resumeMax) || Number(vals.resumeMax) < 1 || Number(vals.resumeMax) > 1000000)
-      return {ok:false, msg:'缓存上限必须是 1 ~ 1000000 之间的整数条', field:fid('resumeMax')};
-    if(!/^\d+$/.test(vals.resumeRate) || Number(vals.resumeRate) < 1 || Number(vals.resumeRate) > 10000)
-      return {ok:false, msg:'补传速率必须是 1 ~ 10000 之间的整数条 / 秒', field:fid('resumeRate')};
-    /* 补传主题留空表示不分主题（与实时同主题，靠 latest 区分）；填了就不能带空格和发布通配符 */
-    if(vals.resumeTopic && /\s/.test(vals.resumeTopic))
-      return {ok:false, msg:'补传主题不能包含空格', field:fid('resumeTopic')};
-    if(vals.resumeTopic && /[^\x00-\x7F]/.test(vals.resumeTopic))
-      return {ok:false, msg:'补传主题只能用英文、数字和符号，不能包含中文', field:fid('resumeTopic')};
-    if(vals.resumeTopic && /[#+]/.test(vals.resumeTopic))
-      return {ok:false, msg:'补传主题不能包含 # 或 +（发布主题不支持通配符）', field:fid('resumeTopic')};
-  }
+  /* 遗嘱 / 报警主题 / 断点续传 / Webhook 请求方法 / Content-Type / 成功响应体判定 / 报警回调路径
+     当前版本未接入：界面已禁用且后端忽略，不参与保存校验，避免旧配置被禁用字段锁死 */
   if(proto === 'Webhook' && !/^\//.test(vals.path))
     return {ok:false, msg:'Webhook 的回调路径需以 / 开头', field:fid('path')};
-  if(proto === 'Webhook' && ['POST', 'PUT'].indexOf(vals.method) < 0)
-    return {ok:false, msg:'Webhook 请求方法仅支持 POST / PUT（报文体固定为 JSON）', field:fid('method')};
-  if(proto === 'Webhook' && ['application/json', 'text/plain'].indexOf(vals.ct) < 0)
-    return {ok:false, msg:'Webhook Content-Type 仅支持 application/json 或 text/plain', field:fid('ct')};
-  /* 自定义 CA / 双向认证 / 跳过校验当前版本未接入（仅按 HTTPS 系统证书校验），
-     证书字段已禁用，不再要求填写证书路径，避免旧配置把保存锁死。 */
-  /* 成功判定：状态码 2xx / 200 + 可选响应体字段断言；失败重试显式记录 */
-  if(proto === 'Webhook' && ['2xx', '200'].indexOf(vals.okCode) < 0)
-    return {ok:false, msg:'期望状态码仅支持 2xx 或 200', field:fid('okCode')};
-  if(proto === 'Webhook' && vals.okBody && !/^[A-Za-z_][A-Za-z0-9_.]*\s*==\s*\S+$/.test(vals.okBody))
-    return {ok:false, msg:'响应体判定需写成「字段==值」，如 code==0；留空只看状态码', field:fid('okBody')};
-  if(proto === 'Webhook' && vals.okRetry !== '重试' && vals.okRetry !== '不重试')
-    return {ok:false, msg:'非成功重试选项仅支持「重试 / 不重试」', field:fid('okRetry')};
-  if(proto === 'Webhook' && vals.alarmPath && !/^\//.test(vals.alarmPath))
-    return {ok:false, msg:'Webhook 的报警回调路径需以 / 开头（留空表示与数据共用同一路径）', field:fid('alarmPath')};
   if(proto === 'Webhook' && vals.header !== FW_REDACTED_SECRET){
     /* live 读取后的脱敏占位符不是真实 header，保存时原样提交由后端还原 */
     const entries = fwHeaderEntries(vals.header);
@@ -1042,6 +999,7 @@ function applyFwProto(proto){
   if(resumeHint) resumeHint.textContent = '当前版本未接入断点续传参数（数据队列自带断线缓存/重放，但不受本组参数控制）。';
   syncFwSwitches();
   updateFwResumeCheck();
+  updateFwSendEst();
   syncFwPolicyAvailability();
   syncFwTransportAvailability(proto);
 }
@@ -2681,6 +2639,10 @@ function fwPresetPreviewHtml(p){
     cell('死区', s.deadband || '0'),
     cell('心跳', s.heartbeat ? s.heartbeat + ' s' : '0（关闭）')
   ];
+  if(s.reportStrategy === 'window_aggregate'){
+    rhythm.push(cell('聚合窗口', s.reportWindow ? s.reportWindow + ' s' : ''));
+    rhythm.push(cell('聚合函数', s.reportFunc || 'last'));
+  }
   const labels = FW_PRESET_KEY_LABELS[proto];
   /* 与后端 NORTH_OPTS_SECRET_POINTERS 同口径：用户名 / 密码 / Token / 自定义请求头都属凭据，
      预览只显示「已配置」，不输出任何明文或脱敏占位符 */

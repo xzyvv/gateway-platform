@@ -221,8 +221,8 @@
               </div>
               <div class="fp-fsec">传输与重试<span class="tag">仅 Webhook 已接入超时与尝试次数</span></div>
               <div class="fp-frow">
-                <div class="fld"><label>单次发送超时（毫秒）<span class="hint">仅 Webhook 生效 · 1 ~ 60000</span></label><input id="fwSendTimeout" value="5000" inputmode="numeric" /></div>
-                <div class="fld"><label>最大尝试次数（含首次）<span class="hint">仅 Webhook 生效 · 0 ~ 10</span></label><input id="fwSendRetry" value="3" inputmode="numeric" /></div>
+                <div class="fld"><label>单次发送超时（毫秒）<span class="hint">仅 Webhook 生效 · 1 ~ 300000</span></label><input id="fwSendTimeout" value="10000" inputmode="numeric" /></div>
+                <div class="fld"><label>最大尝试次数（含首次）<span class="hint">仅 Webhook 生效 · 0 ~ 100；0 与 1 均只发 1 次</span></label><input id="fwSendRetry" value="8" inputmode="numeric" /></div>
                 <div class="fld"><label>重试间隔（毫秒）<span class="tag">未接入</span></label><input id="fwSendRetryGap" value="500" inputmode="numeric" disabled /></div>
                 <div class="fw-send-est" id="fwSendEst"></div>
               </div>
@@ -459,7 +459,7 @@
                     <div class="fwFmtDataNote"><b>必需字段</b>：pointId（测点 ID）、pointValue（测点值）、pointStatus（采集状态：1 成功 / 2 存疑 / 0 失败）、sampleTsMs（毫秒采集时间戳），始终输出。<b>可选字段</b>：devName、latest、sendTs、pointName、unit、sampleTs、quality —— 勾选后写入报文，取消勾选即省略；毫秒值 sendTsMs 恒输出且位于 points 之前。</div>
                     <div class="fwFmtDataNote"><b>每条测点记录</b>：值与状态合并输出；每台设备报文以 P00 在线状态点开头（本批有数据即在线）。BAD 测点 pointValue 输出 null，不用旧值冒充；qualityReason 仅在非 GOOD 时输出（格式「场景:稳定码」）。<b>latest</b>：true 实时批次 / false 补传批次；<b>seq</b> 单调递增；带文本标签的测点额外输出 valueText。<span id="fwFmtProtoNote"></span></div>
                     <div class="fwFmtAlarmNote" data-dn><b>报警事件字段</b>：msgType=alarm、eventId（事件唯一 ID）、event（raise 触发 / clear 恢复，同一事件持续触发只发一次 raise）、ruleId / ruleName / level（规则与级别）、pid / pointName / value / unit（被监控测点）、threshold（阈值）、hold（持续秒数）、firstAtMs（持续起点）、atMs（事件时间）、hits（累计命中次数）；离线类事件 value 为 null。</div>
-                    <div class="fwFmtAlarmNote" data-dn><b>报警通道</b>：报警与数据共用连接但走独立事件队列（按上面选择的 QoS 确认，持久化重试 / 回放）。MQTT 点位报警发到 &lt;topic&gt;/alarm、系统磁盘告警发到 &lt;topic&gt;/system/alarm；Webhook 发到「报警回调路径」，未配置时沿用数据回调路径。报警规则只在网关本地生效，不上 MQTT。<span id="fwFmtAlarmProtoNote"></span></div>
+                    <div class="fwFmtAlarmNote" data-dn><b>报警通道</b>：报警与数据共用连接但走独立事件队列（按上面选择的 QoS 确认，持久化重试 / 回放）。当前报警仅 MQTT 独立事件通道：点位报警发到 &lt;topic&gt;/alarm、系统磁盘告警发到 &lt;topic&gt;/system/alarm；Webhook 报警回调当前版本未接入（报警回调路径仅保存）。报警规则只在网关本地生效，不上 MQTT。<span id="fwFmtAlarmProtoNote"></span></div>
                     <div class="fwFmtLimitNote" id="fwFmtLimitNote"></div>
                   </div>
                 </div>

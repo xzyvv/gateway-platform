@@ -47,6 +47,24 @@ pub(crate) fn restore_north_opts_secrets(old: &serde_json::Value, new: &mut serd
             if let Some(slot) = new.pointer_mut(pointer) {
                 *slot = serde_json::Value::String(orig.to_string());
             }
+        } else if let Some(slot) = new.pointer_mut(pointer) {
+            // 没有旧值可还原时不能把脱敏占位符当真实凭据落盘（N1）。
+            *slot = serde_json::Value::String(String::new());
+        }
+    }
+}
+
+/// 清理所有未能匹配旧值的脱敏占位符：占位符是 GET 回显标记，绝不能作为真实凭据保存。
+fn clear_north_opts_placeholders(opts: &mut serde_json::Value) {
+    for pointer in gateway_core::config::NORTH_OPTS_SECRET_POINTERS {
+        let is_placeholder = opts
+            .pointer(pointer)
+            .and_then(|v| v.as_str())
+            .is_some_and(is_redacted_secret);
+        if is_placeholder {
+            if let Some(slot) = opts.pointer_mut(pointer) {
+                *slot = serde_json::Value::String(String::new());
+            }
         }
     }
 }
@@ -121,6 +139,10 @@ pub(crate) fn restore_north_target_secrets(
     if old.len() == 1 && new.len() == 1 && !new_done[0] && !old_used[0] {
         restore_north_opts_secrets(&old[0].opts, &mut new[0].opts);
     }
+    // 匹配不到旧项的占位符必须清空，避免 "********" 被当作真实密码 / Token 落盘。
+    for t in new.iter_mut() {
+        clear_north_opts_placeholders(&mut t.opts);
+    }
 }
 
 /// 场景预设 `opts` 凭据还原：按 id 匹配，其次按端点唯一匹配，最后仅在
@@ -175,6 +197,9 @@ pub(crate) fn restore_north_preset_secrets(
 
     if old.len() == 1 && new.len() == 1 && !new_done[0] && !old_used[0] {
         restore_north_opts_secrets(&old[0].opts, &mut new[0].opts);
+    }
+    for p in new.iter_mut() {
+        clear_north_opts_placeholders(&mut p.opts);
     }
 }
 

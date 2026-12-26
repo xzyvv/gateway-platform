@@ -269,6 +269,106 @@ fn heartbeat_upper_bound_is_validated_and_boundary_accepted() {
 }
 
 #[test]
+fn unsupported_tls_labels_are_rejected() {
+    let mut mqtt = mqtt_target(true, json!({"ptCycle": "5"}));
+    mqtt.opts = json!({"MQTT": {"topic": "factory/data", "auth": "匿名", "tls": "TLS 双向"}});
+    let errs = validate_north_targets(&[mqtt]);
+    assert!(
+        errs.iter().any(|e| e.contains("tls")),
+        "MQTT TLS 双向未接入必须拒绝: {errs:?}"
+    );
+
+    let mut hook = webhook_target(true, json!({"ptCycle": "5"}));
+    hook.opts =
+        json!({"Webhook": {"path": "/api/energy", "auth": "匿名", "tls": "HTTPS · 跳过校验"}});
+    let errs = validate_north_targets(&[hook]);
+    assert!(
+        errs.iter().any(|e| e.contains("tls")),
+        "Webhook 跳过校验未接入必须拒绝: {errs:?}"
+    );
+
+    let mut ok_mqtt = mqtt_target(true, json!({"ptCycle": "5"}));
+    ok_mqtt.opts = json!({"MQTT": {"topic": "factory/data", "auth": "匿名", "tls": "TLS 单向"}});
+    assert!(validate_north_targets(&[ok_mqtt]).is_empty());
+
+    let mut ok_hook = webhook_target(true, json!({"ptCycle": "5"}));
+    ok_hook.opts =
+        json!({"Webhook": {"path": "/api/energy", "auth": "匿名", "tls": "HTTPS · 校验证书"}});
+    assert!(validate_north_targets(&[ok_hook]).is_empty());
+}
+
+#[test]
+fn invalid_bracket_hosts_are_rejected_and_valid_ipv6_is_accepted() {
+    for host in ["[abc]", "[127.0.0.1]", "foo[bar]", "[::1"] {
+        let mut t = mqtt_target(true, json!({"ptCycle": "5"}));
+        t.host = host.into();
+        let errs = validate_north_targets(&[t]);
+        assert!(
+            errs.iter().any(|e| e.contains("host")),
+            "非法方括号 host {host} 必须被拒绝: {errs:?}"
+        );
+    }
+    let mut ok = mqtt_target(true, json!({"ptCycle": "5"}));
+    ok.host = "[::1]".into();
+    assert!(
+        validate_north_targets(&[ok]).is_empty(),
+        "合法 [::1] 应通过"
+    );
+}
+
+#[test]
+fn non_effective_target_policy_is_not_validated_until_it_becomes_effective() {
+    let mqtt = mqtt_target(true, json!({"ptCycle": "5"}));
+    let hook = webhook_target(
+        true,
+        json!({
+            "ptCycle": "0",
+            "reportStrategy": "window_aggregate",
+            "reportWindow": "0"
+        }),
+    );
+    // MQTT 生效：Webhook 的策略/周期被运行时忽略，不应阻断保存
+    assert!(
+        validate_north_targets(&[mqtt.clone(), hook.clone()]).is_empty(),
+        "非生效目标的策略/周期不应参与校验"
+    );
+    // 停用 MQTT 后 Webhook 变为生效目标：此时必须校验并报错
+    let mut off_mqtt = mqtt;
+    off_mqtt.on = false;
+    let errs = validate_north_targets(&[off_mqtt, hook]);
+    assert!(
+        errs.iter().any(|e| e.contains("上报策略配置非法"))
+            && errs.iter().any(|e| e.contains("ptCycle")),
+        "生效目标非法策略/周期必须被拦截: {errs:?}"
+    );
+}
+
+#[test]
+fn heartbeat_without_strategy_is_validated_and_applied_as_full_detail() {
+    let bad = mqtt_target(true, json!({"ptCycle": "5", "heartbeat": "2592001"}));
+    let errs = validate_north_targets(&[bad]);
+    assert!(
+        errs.iter().any(|e| e.contains("heartbeat")),
+        "缺省策略时超限心跳也必须被校验: {errs:?}"
+    );
+
+    let mut cfg = GatewayConfig {
+        north_targets: vec![mqtt_target(
+            true,
+            json!({"ptCycle": "5", "heartbeat": "30"}),
+        )],
+        ..Default::default()
+    };
+    assert!(validate_north_targets(&cfg.north_targets).is_empty());
+    apply_effective_north_targets(&mut cfg);
+    assert_eq!(
+        cfg.reporting.default_policy.strategy,
+        crate::config::ReportStrategy::FullDetail
+    );
+    assert_eq!(cfg.reporting.default_policy.heartbeat_secs, 30);
+}
+
+#[test]
 fn target_send_report_policy_validation_rejects_invalid_window() {
     let target = mqtt_target(
         true,

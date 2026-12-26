@@ -207,9 +207,28 @@ fn send_f64(t: &NorthTargetConfig, key: &str) -> Option<f64> {
 pub(crate) fn send_report_policy(
     t: &NorthTargetConfig,
 ) -> Result<Option<crate::config::ReportPolicy>, String> {
+    // 未显式配置策略时保持既有全局策略；但若同时配置了 deadband/heartbeat，
+    // 不能静默忽略，按 full_detail 解析并校验，避免校验通过却运行时不生效。
+    let has_extra = ["deadband", "heartbeat"]
+        .iter()
+        .any(|key| match t.send.get(*key) {
+            None | Some(Value::Null) => false,
+            Some(Value::String(s)) => !s.trim().is_empty(),
+            Some(_) => true,
+        });
     let raw = match t.send.get("reportStrategy") {
-        None | Some(Value::Null) => return Ok(None),
-        Some(Value::String(s)) if s.trim().is_empty() => return Ok(None),
+        None | Some(Value::Null) => {
+            if !has_extra {
+                return Ok(None);
+            }
+            "full_detail".to_string()
+        }
+        Some(Value::String(s)) if s.trim().is_empty() => {
+            if !has_extra {
+                return Ok(None);
+            }
+            "full_detail".to_string()
+        }
         Some(Value::String(s)) => s.trim().to_string(),
         Some(other) => return Err(format!("send.reportStrategy 必须是字符串，当前 {other}")),
     };
@@ -288,30 +307,39 @@ fn validate_target_host(host: &str) -> Result<(), String> {
     {
         return Err("不能包含 scheme://、路径或 @ 等字符（只填主机名/IP）".to_string());
     }
-    if host.contains(':') {
+    // 只要出现方括号就必须是合法的 [IPv6]：避免 [abc]、foo[bar] 等无冒号值绕过校验。
+    if host.contains('[') || host.contains(']') {
         let bracket_ok = host.starts_with('[')
             && host.ends_with(']')
+            && host.len() > 2
             && host[1..host.len() - 1]
                 .parse::<std::net::Ipv6Addr>()
                 .is_ok();
         if !bracket_ok {
-            return Err("不支持在 host 中写端口；IPv6 请用 [地址] 形式，端口填在 port".to_string());
+            return Err(
+                "IPv6 请用 [地址] 形式（方括号内必须是合法 IPv6），端口填在 port".to_string(),
+            );
         }
+        return Ok(());
+    }
+    if host.contains(':') {
+        return Err("不支持在 host 中写端口；IPv6 请用 [地址] 形式，端口填在 port".to_string());
     }
     Ok(())
 }
 
 fn mqtt_tls_label_allowed(label: &str) -> bool {
-    label.is_empty() || label == "不加密" || label == "关闭" || label.starts_with("TLS")
+    // 双向认证当前未接入：只放行实际有运行时语义的标签，避免旧值静默降级。
+    label.is_empty() || matches!(label, "不加密" | "关闭" | "TLS" | "TLS 单向")
 }
 
 fn webhook_tls_label_allowed(label: &str) -> bool {
+    // 自定义 CA / 双向认证 / 跳过校验当前未接入：只放行 HTTP / HTTPS 系统证书校验。
     label.is_empty()
-        || label == "不加密"
-        || label == "关闭"
-        || label == "HTTP"
-        || label.starts_with("HTTP（")
-        || label.starts_with("HTTPS")
+        || matches!(
+            label,
+            "不加密" | "关闭" | "HTTP" | "HTTP（不加密）" | "HTTPS" | "HTTPS · 校验证书"
+        )
 }
 
 /// 自定义 header 条目切分：
