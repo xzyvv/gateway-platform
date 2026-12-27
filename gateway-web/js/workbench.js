@@ -663,6 +663,7 @@ function blockHidden(id){ const el = $('#' + id); return !el || el.hidden; }
 function blockSig(id){
   const el = $('#' + id); if(!el) return '';
   return $$('#' + id + ' input, #' + id + ' select, #' + id + ' textarea')
+    .filter(x => !x.hasAttribute('data-obj-nav'))
     .map(x => x.id + '=' + (x.type === 'checkbox' ? (x.checked ? '1' : '0') : x.value)).join('&');
 }
 function snapObjBlocks(){ objBlockSnap = {drv:blockSig('objDrvBlock'), ch:blockSig('objChBlock'), dev:blockSig('objDevBlock')}; }
@@ -682,6 +683,112 @@ function renderObjTopo(){
   }
   const topo = $('#objTopo');
   if(topo) topo.innerHTML = parts.length ? parts.join('<span class="obj-topo-sep">▸</span>') : '—';
+}
+/* 统一面板支持驱动下多通道、通道下多设备：在块头提供兄弟对象切换，并标注数量与作用域 */
+function objSiblingChannels(){
+  if(!curChId || curChId === '__new__' || !channelConfigs[curChId]) return [];
+  const dk = drvKeyOfChannel(channelConfigs[curChId]) || curDrvId;
+  if(!dk) return [];
+  return Object.keys(channelConfigs).filter(id => (drvKeyOfChannel(channelConfigs[id]) || '') === dk);
+}
+function objSiblingDevices(){
+  if(!curChId || curChId === '__new__') return [];
+  return Object.keys(deviceMeta).filter(id => deviceMeta[id] && deviceMeta[id].chId === curChId);
+}
+function populateObjSiblings(){
+  const link = !!linkCtx;
+  const chWrap = $('#objChPickWrap'), chPick = $('#objChPick'), chLabel = $('#objChPickLabel'), chScope = $('#objChScope');
+  const devWrap = $('#objDevPickWrap'), devPick = $('#objDevPick'), devLabel = $('#objDevPickLabel'), devScope = $('#objDevScope');
+  const drvScope = $('#objDrvScope');
+  const chs = (!link && curChId && curChId !== '__new__') ? objSiblingChannels() : [];
+  const devs = (!link && curChId && curChId !== '__new__') ? objSiblingDevices() : [];
+  if(chScope) chScope.textContent = chs.length ? `作用于该通道（影响其下全部 ${devs.length} 台设备）` : '作用于该通道下全部设备';
+  if(devScope) devScope.textContent = '仅作用于当前设备';
+  if(chWrap && chPick){
+    if(chs.length > 1){
+      chPick.innerHTML = chs.map(id => `<option value="${escHtml(id)}">${escHtml((channelConfigs[id] || {}).name || id)}</option>`).join('');
+      chPick.value = curChId;
+      if(chLabel) chLabel.textContent = `驱动下共 ${chs.length} 个通道`;
+      chWrap.hidden = false;
+    }else{
+      chWrap.hidden = true; chPick.innerHTML = '';
+    }
+  }
+  if(devWrap && devPick){
+    if(devs.length > 1){
+      devPick.innerHTML = devs.map(id => `<option value="${escHtml(id)}">${escHtml((deviceMeta[id] || {}).name || id)}</option>`).join('');
+      devPick.value = devEditId || devs[0];
+      if(devLabel) devLabel.textContent = `通道下共 ${devs.length} 台设备`;
+      devWrap.hidden = false;
+    }else{
+      devWrap.hidden = true; devPick.innerHTML = '';
+    }
+  }
+  if(drvScope){
+    const drvKey = curChId && curChId !== '__new__'
+      ? (drvKeyOfChannel(channelConfigs[curChId]) || curDrvId)
+      : curDrvId;
+    if(drvKey && !drvCreating && !link){
+      const chCount = Object.keys(channelConfigs).filter(id => (drvKeyOfChannel(channelConfigs[id]) || '') === drvKey).length;
+      const devCount = Object.keys(deviceMeta).filter(id => {
+        const m = deviceMeta[id];
+        return m && (drvKeyOfChannel(channelConfigs[m.chId]) || '') === drvKey;
+      }).length;
+      drvScope.textContent = `作用于该驱动下 ${chCount} 个通道 / ${devCount} 台设备`;
+    }else{
+      drvScope.textContent = '作用于该驱动下全部通道 / 设备';
+    }
+  }
+}
+function objPanelHasDirty(){
+  if(linkCtx) return false;
+  const drvDirty = !blockHidden('objDrvBlock') && (drvCreating || blockSig('objDrvBlock') !== objBlockSnap.drv);
+  const chDirty = !blockHidden('objChBlock') && (curChId === '__new__' || blockSig('objChBlock') !== objBlockSnap.ch);
+  const devDirty = !blockHidden('objDevBlock') && (!devEditId || blockSig('objDevBlock') !== objBlockSnap.dev);
+  return drvDirty || chDirty || devDirty;
+}
+function resetObjPanelBaseline(){
+  snapObjBlocks();
+  if(typeof wbResetObjSnapshot === 'function') wbResetObjSnapshot();
+}
+function switchObjChannel(newId){
+  if(linkCtx || !channelConfigs[newId] || newId === curChId) return;
+  if(objPanelHasDirty() && !confirm('当前对象参数有未保存的修改，切换通道后本次编辑会丢失，确定继续？')){
+    const pick = $('#objChPick'); if(pick) pick.value = curChId;
+    return;
+  }
+  const keepDrv = objCtx.kind === 'drv';
+  const c = channelConfigs[newId];
+  fillChFields(newId, null, $(`#tree .tree-row.ch[data-ch="${newId}"]`));
+  const dk = drvKeyOfChannel(c) || curDrvId;
+  if(dk && fillDrvFields(dk, false, drvRowOf(dk))){} else hideBlock('objDrvBlock');
+  const devId = firstDevIdOfCh(newId);
+  objCtx.devExplicit = false;
+  if(devId) fillDevFields(newId, devId);
+  else { devEditId = null; devTargetCh = newId; hideBlock('objDevBlock'); }
+  objCtx.kind = keepDrv ? 'drv' : 'ch';
+  const tag = $('#objKindTag'); if(tag) tag.textContent = keepDrv ? '驱动' : '通道';
+  renderObjTopo();
+  populateObjSiblings();
+  resetObjPanelBaseline();
+}
+function switchObjDevice(newId){
+  if(linkCtx || !deviceMeta[newId] || newId === devEditId) return;
+  if(objPanelHasDirty() && !confirm('当前对象参数有未保存的修改，切换设备后本次编辑会丢失，确定继续？')){
+    const pick = $('#objDevPick'); if(pick) pick.value = devEditId || '';
+    return;
+  }
+  const chId = curChId;
+  const c = channelConfigs[chId];
+  if(!c || !fillChFields(chId, null, $(`#tree .tree-row.ch[data-ch="${chId}"]`))) return;
+  const dk = drvKeyOfChannel(c) || curDrvId;
+  if(dk && fillDrvFields(dk, false, drvRowOf(dk))){} else hideBlock('objDrvBlock');
+  if(!fillDevFields(chId, newId)) return;
+  objCtx.devExplicit = true;
+  if(objCtx.kind !== 'drv'){ objCtx.kind = 'dev'; const tag = $('#objKindTag'); if(tag) tag.textContent = '设备'; }
+  renderObjTopo();
+  populateObjSiblings();
+  resetObjPanelBaseline();
 }
 function setCreateLinkUi(on){
   const form = $('#objForm');
@@ -706,6 +813,7 @@ function showUnifiedObjForm(kind){
     const title = $('#objFormTitle'); if(title) title.textContent = '对象参数';
     const tag = $('#objKindTag'); if(tag) tag.textContent = ({drv:'驱动', ch:'通道', dev:'设备'})[kind] || '对象';
   }
+  populateObjSiblings();
   renderObjTopo();
   snapObjBlocks();
   return true;
@@ -717,6 +825,8 @@ function closeUnifiedObjForm(){
   linkCtx = null; linkBusy = false;
   objCtx = {kind:'', devExplicit:false};
   objBlockSnap = {drv:'', ch:'', dev:''};
+  const cw = $('#objChPickWrap'), dw = $('#objDevPickWrap');
+  if(cw) cw.hidden = true; if(dw) dw.hidden = true;
   setCreateLinkUi(false);
   showPointView();
 }
@@ -1649,6 +1759,17 @@ function applyDrvFormSave(){
   cfg.enabled = $('#drvEnabled').value;
   cfg.name = $('#drvName').value.trim() || curDrvId;
   cfg.acq = readDrvAcq(cfg.proto, cfg.acq);
+  /* 驱动级超时会应用到该驱动下全部通道：同步本地各通道的超时值，
+     避免随后只改某条通道时把其它通道又写回旧的本地超时 */
+  const acqTimeoutStr = String(cfg.acq.timeout === undefined || cfg.acq.timeout === null ? '' : cfg.acq.timeout).trim();
+  if(acqTimeoutStr){
+    Object.keys(channelConfigs).forEach(id => {
+      const c = channelConfigs[id];
+      if(c && c.mode === 'network' && drvKeyOfChannel(c) === curDrvId && c.network){
+        c.network.timeout = acqTimeoutStr;
+      }
+    });
+  }
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   if(curDrvRow) syncDrvRow(curDrvRow, cfg);
   updateCrumb();   /* 驱动改名后，面包屑要跟着变 */
@@ -2233,19 +2354,20 @@ function validateLinkForm(){
   const pa = PROTO_ADAPTER[proto];
   if(!pa) return {ok:false, msg:'请选择有效的协议类型', sel:'#newLinkProto'};
   const net = !!pa.network;
+  const drvName = $('#drvName').value.trim();
+  if(!drvName) return {ok:false, msg:'驱动名称不能为空', sel:'#drvName'};
   if(linkCtx.mode === 'existing'){
     if(!driverConfigs[linkCtx.drvId]) return {ok:false, msg:'所选归属驱动不存在，请重新选择', sel:'#newLinkOwner'};
-  }else{
-    const drvName = $('#drvName').value.trim();
-    if(!drvName) return {ok:false, msg:'驱动名称不能为空', sel:'#drvName'};
-    if(Object.values(driverConfigs).some(c => c && c.name === drvName))
+    if(Object.keys(driverConfigs).some(k => k !== linkCtx.drvId && driverConfigs[k] && driverConfigs[k].name === drvName))
       return {ok:false, msg:'已存在同名驱动「' + drvName + '」，请换一个名称', sel:'#drvName'};
-    const badAcq = validateDrvAcq(proto, null);
-    if(badAcq){
-      const sel = /采集周期/.test(badAcq) ? '#drvCycle' : /响应超时/.test(badAcq) ? '#drvTimeout'
-        : /重试/.test(badAcq) ? '#drvRetry' : '#drvGap';
-      return {ok:false, msg:badAcq, sel};
-    }
+  }else if(Object.values(driverConfigs).some(c => c && c.name === drvName)){
+    return {ok:false, msg:'已存在同名驱动「' + drvName + '」，请换一个名称', sel:'#drvName'};
+  }
+  const badAcq = validateDrvAcq(proto, null);
+  if(badAcq){
+    const sel = /采集周期/.test(badAcq) ? '#drvCycle' : /响应超时/.test(badAcq) ? '#drvTimeout'
+      : /重试/.test(badAcq) ? '#drvRetry' : '#drvGap';
+    return {ok:false, msg:badAcq, sel};
   }
   const chName = $('#mChName').value.trim();
   if(!chName) return {ok:false, msg:'通道名称不能为空', sel:'#mChName'};
@@ -2361,7 +2483,8 @@ async function submitLinkForm(){
   const oldTxt = btn ? btn.textContent : '';
   if(btn){ btn.disabled = true; btn.textContent = '创建中…'; }
   const live = wbIsLive();
-  const snap = live ? snapshotLinkModels() : null;
+  /* 本地模式同样先留快照：后续任一步失败都能把已建出的驱动/通道一并回滚，避免半成品 */
+  const snap = snapshotLinkModels();
   let devId = '';
   try{
     /* 1) 驱动：新建或更新归属已有驱动的采集参数 */
@@ -2392,8 +2515,6 @@ async function submitLinkForm(){
       /* 实时模式：一次整包提交（新总线触发 validate → POST /api/config），失败则整体回滚 */
       const res = await GwLiveBridge.pushConfig();
       if(!res || !res.ok){
-        restoreLinkModels(snap);
-        if(GwLiveBridge.clearPushFailed) GwLiveBridge.clearPushFailed();
         throw new Error((res && res.msg) || '写入网关失败');
       }
       /* 成功后从后端重建模型：规范化驱动分组并取回模板展开点位 */
@@ -2415,7 +2536,7 @@ async function submitLinkForm(){
   }catch(err){
     if(snap){
       restoreLinkModels(snap);
-      if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.clearPushFailed) GwLiveBridge.clearPushFailed();
+      if(live && typeof GwLiveBridge !== 'undefined' && GwLiveBridge.clearPushFailed) GwLiveBridge.clearPushFailed();
     }
     linkValidationError('创建采集链路失败：' + ((err && err.message) || '未知错误') + (snap ? '（已回滚，表单输入已保留）' : ''), '');
   }finally{
@@ -2494,6 +2615,12 @@ if(linkDoneModalEl) linkDoneModalEl.addEventListener('click', e => {
   if(e.target === linkDoneModalEl) closeLinkDone();
 });
 
+/* 统一面板：块头兄弟对象切换 */
+const objChPickEl = $('#objChPick');
+if(objChPickEl) objChPickEl.addEventListener('change', () => switchObjChannel(objChPickEl.value));
+const objDevPickEl = $('#objDevPick');
+if(objDevPickEl) objDevPickEl.addEventListener('change', () => switchObjDevice(objDevPickEl.value));
+
 /* 统一对象面板：只应用有改动的块，先整体校验再按 驱动 → 通道 → 设备 顺序写入，最后统一关闭与提示 */
 $('#objCancel').addEventListener('click', closeUnifiedObjForm);
 $('#objSave').addEventListener('click', () => {
@@ -2546,7 +2673,7 @@ if(objFormEl){
   objFormEl.addEventListener('input', e => {
     if(e.target && (e.target.id === 'drvName' || e.target.id === 'mChName' || e.target.id === 'devName')){
       renderObjTopo();
-      if(linkCtx) syncLinkStaticLabels();
+      if(linkCtx) syncLinkStaticLabels(); else populateObjSiblings();
     }
   });
 }

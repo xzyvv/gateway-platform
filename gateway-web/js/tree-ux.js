@@ -111,6 +111,7 @@
     }
   };
   const objSig = () => $$('#objBody input, #objBody select, #objBody textarea')
+    .filter(el => !el.hasAttribute('data-obj-nav'))
     .map(el => el.id + '=' + el.value).join('&');
   let objSnap = null;
   const _showObjForm = showObjForm;
@@ -131,6 +132,8 @@
   }
   /* 供 workbench / core 统一调用：确认是否丢弃对象参数表单的未保存修改 */
   window.wbObjDirty = objDirty;
+  /* 面板内切换兄弟通道/设备后，用当前表单值重建脏基线（不退出对象编辑态） */
+  window.wbResetObjSnapshot = function(){ objSnap = objSig(); syncObjDirtyTag(); };
   window.wbConfirmDiscardObj = function(action){
     if(objDirty()){
       if(!confirm('当前对象参数有未保存的修改，' + (action || '离开') + '后本次编辑会丢失，确定继续？')) return false;

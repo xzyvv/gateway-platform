@@ -1251,10 +1251,10 @@
                   <div class="d-fld"><label>采集周期 (s)</label><input id="dInterval" type="number" min="1" step="1" value="1"></div>
                   <div class="d-fld"><label>单点超时 (ms)</label><input id="dTimeout" type="number" min="1" step="1" placeholder="沿用总线"></div>
                   <div class="d-fld"><label>偏移量</label><input id="dOffset" type="number" step="any" value="0"></div>
-                  <div class="d-fld"><label>CT 变比</label><input id="dCt" type="number" min="0" step="any" placeholder="如 30"></div>
-                  <div class="d-fld"><label>PT 变比</label><input id="dPt" type="number" min="0" step="any" placeholder="如 100"></div>
+                  <div class="d-fld"><label>CT 变比（留空继承设备）</label><input id="dCt" type="number" min="0" step="any" placeholder="如 30"></div>
+                  <div class="d-fld"><label>PT 变比（留空继承设备）</label><input id="dPt" type="number" min="0" step="any" placeholder="如 100"></div>
                   <div class="d-fld"><label>公式（优先于倍率 × 原始值 + 偏移）</label><input id="dFormula" placeholder="留空则按倍率与偏移换算"></div>
-                  <div class="d-fld d-span3"><div class="d-hint">数据点上报策略（周期全量明细 / 最新快照 / 窗口聚合 / 变化立即 / 变化周期合并、死区、心跳）统一在「北向配置 → 目标与参数」配置，作用于全部点位；本地历史与实时始终保留原始样本。</div></div>
+                  <div class="d-fld d-span3"><div class="d-hint" id="dRatioHint">CT / PT 留空时继承所属设备的默认变比（设备计量类型为「电表」时生效）；仅在个别点位需要不同变比时填写，填写后覆盖当前点位的设备默认值。数据点上报策略（周期 / 快照 / 聚合 / 死区 / 心跳）统一在「北向配置 → 目标与参数」设置。</div></div>
                 </div>
               </section>
               <section class="d-block virt-hide">
@@ -1325,7 +1325,7 @@
 
         <!-- 驱动信息 / 南向采集参数 -->
         <section class="obj-block" id="objDrvBlock">
-          <div class="obj-block-head"><h3>驱动</h3><span class="obj-scope">作用于该驱动下全部通道 / 设备</span></div>
+          <div class="obj-block-head"><h3>驱动</h3><span class="obj-scope" id="objDrvScope">作用于该驱动下全部通道 / 设备</span></div>
           <div class="obj-block-body">
             <p class="modal-note" id="drvNote"></p>
             <div class="modal-sec">
@@ -1357,7 +1357,12 @@
 
         <!-- 通道信息 / 通信参数 / 通讯参数 -->
         <section class="obj-block" id="objChBlock">
-          <div class="obj-block-head"><h3>通道</h3><span class="obj-scope">作用于该通道下全部设备</span></div>
+          <div class="obj-block-head"><h3>通道</h3><span class="obj-scope" id="objChScope">作用于该通道下全部设备</span>
+            <div class="obj-pick" id="objChPickWrap" hidden>
+              <span class="obj-pick-label" id="objChPickLabel">驱动下通道</span>
+              <select id="objChPick" data-obj-nav aria-label="切换驱动下的通道"></select>
+            </div>
+          </div>
           <div class="obj-block-body">
             <p class="modal-note" id="mProtoNote"></p>
             <div class="modal-sec">
@@ -1410,7 +1415,12 @@
 
         <!-- 设备信息 / 计量参数 -->
         <section class="obj-block" id="objDevBlock">
-          <div class="obj-block-head"><h3>设备</h3><span class="obj-scope">仅作用于当前设备</span></div>
+          <div class="obj-block-head"><h3>设备</h3><span class="obj-scope" id="objDevScope">仅作用于当前设备</span>
+            <div class="obj-pick" id="objDevPickWrap" hidden>
+              <span class="obj-pick-label" id="objDevPickLabel">通道下设备</span>
+              <select id="objDevPick" data-obj-nav aria-label="切换通道下的设备"></select>
+            </div>
+          </div>
           <div class="obj-block-body">
             <p class="modal-note" id="devNote"></p>
             <div class="modal-sec">
@@ -1429,10 +1439,10 @@
             <div class="modal-sec" id="devRatioSec">
               <h3>计量参数</h3>
               <div class="modal-grid">
-                <div class="fld"><label>PT 变比（电压互感器）</label><input id="devPt" value="1" inputmode="decimal" /></div>
-                <div class="fld"><label>CT 变比（电流互感器）</label><input id="devCt" value="1" inputmode="decimal" /></div>
+                <div class="fld"><label>默认 PT 变比（电压互感器）</label><input id="devPt" value="1" inputmode="decimal" /></div>
+                <div class="fld"><label>默认 CT 变比（电流互感器）</label><input id="devCt" value="1" inputmode="decimal" /></div>
                 <div class="fld full"><label>综合变比（自动计算）</label><div class="fld-static" id="devRatio">1</div>
-                  <div class="d-hint" id="devRatioHint">电压类只乘 PT、电流类只乘 CT、功率 / 电能类乘 PT×CT，功率因数等不乘变比；无互感器的设备两项保持 1</div>
+                  <div class="d-hint" id="devRatioHint">设备级默认变比，作用于该设备下未单独设置变比的电表点位；单个点位可在点位配置弹窗中覆盖。电压类只乘 PT、电流类只乘 CT、功率 / 电能类乘 PT×CT，功率因数等不乘变比；无互感器的设备两项保持 1</div>
                 </div>
               </div>
             </div>

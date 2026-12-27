@@ -234,23 +234,39 @@ const UNIT_CAT = {
 };
 const ratioCatOf = p => UNIT_CAT[String((p && p.unit) || '').trim().toLowerCase()] || '';
 /* 该测点适用的变比系数：电表按 电压=PT、电流=CT、功率/电能=PT×CT；非电表一律 1 */
+/* 变比优先级与后端一致：点位级 pt/ct 显式填写时覆盖设备默认；否则电表设备继承设备级默认；其余为 1 */
+function ratioVal(v){ const n = Number(v); return isFinite(n) && n > 0 ? n : 0; }
+function ratioSource(devId, p, key){
+  const pv = ratioVal(p && p[key]);
+  if(pv) return { v: pv, src: 'point' };
+  if(isElecMeter(devId)){
+    const m = deviceMeta[devId] || {};
+    const dv = ratioVal(m[key]);
+    if(dv) return { v: dv, src: 'dev' };
+  }
+  return { v: 1, src: 'none' };
+}
 function devFactor(devId, p){
-  const m = deviceMeta[devId] || {};
-  if(!isElecMeter(devId)) return 1;
   const cat = ratioCatOf(p);
-  if(cat === 'V') return numOr1(m.pt);
-  if(cat === 'A') return numOr1(m.ct);
-  if(cat === 'P') return numOr1(m.pt) * numOr1(m.ct);
+  if(!cat) return 1;
+  if(cat === 'V') return ratioSource(devId, p, 'pt').v;
+  if(cat === 'A') return ratioSource(devId, p, 'ct').v;
+  if(cat === 'P') return ratioSource(devId, p, 'pt').v * ratioSource(devId, p, 'ct').v;
   return 1;
 }
 /* 变比口径文案（表格悬停 / 抽屉提示共用） */
 function ratioNote(devId, p){
-  const m = deviceMeta[devId] || {};
-  if(!isElecMeter(devId)) return '非电表不乘变比';
   const cat = ratioCatOf(p);
-  if(cat === 'V') return 'PT ' + fmtScale(numOr1(m.pt));
-  if(cat === 'A') return 'CT ' + fmtScale(numOr1(m.ct));
-  if(cat === 'P') return 'PT×CT ' + fmtScale(numOr1(m.pt) * numOr1(m.ct));
+  if(!cat) return '不乘变比';
+  const hasPointOverride = !!(ratioVal(p && p.pt) || ratioVal(p && p.ct));
+  if(!isElecMeter(devId) && !hasPointOverride) return '非电表不乘变比';
+  if(cat === 'V'){ const r = ratioSource(devId, p, 'pt'); return (r.src === 'point' ? '点位 PT ' : 'PT ') + fmtScale(r.v); }
+  if(cat === 'A'){ const r = ratioSource(devId, p, 'ct'); return (r.src === 'point' ? '点位 CT ' : 'CT ') + fmtScale(r.v); }
+  if(cat === 'P'){
+    const pt = ratioSource(devId, p, 'pt'), ct = ratioSource(devId, p, 'ct');
+    const tag = (pt.src === 'point' || ct.src === 'point') ? '点位 ' : '';
+    return tag + 'PT×CT ' + fmtScale(pt.v * ct.v);
+  }
   return '不乘变比';
 }
 function effScale(devId, p){

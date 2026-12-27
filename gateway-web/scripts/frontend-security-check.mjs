@@ -2220,7 +2220,7 @@ async function testPointModalPhase1() {
     assert.ok(html.includes('class="point-modal"') && html.includes('class="point-modal-body"'), '缺少宽弹窗容器或内容区');
     assert.ok(html.includes('class="d-grid3"'), '点位字段未使用三列网格');
     assert.ok(html.includes('id="dName"') && html.includes('id="drawerSave"') && html.includes('id="drawerCancel"'), '弹窗缺少原有字段/按钮 ID');
-    assert.ok(css.includes('.point-modal{width:min(1120px,96vw)') && css.includes('grid-template-columns:repeat(3,minmax(0,1fr))'), '弹窗未设置为宽弹窗三列布局');
+    assert.ok(css.includes('.point-modal{width:min(1160px,96vw)') && css.includes('grid-template-columns:repeat(3,minmax(0,1fr))'), '弹窗未设置为宽弹窗三列布局');
     assert.ok(css.includes('@media (max-width:1280px)'), '缺少小屏两列兜底');
     assert.ok(!cio.includes("classList.contains('with-drawer')") && !cio.includes("classList.add('with-drawer')"), '仍残留旧抽屉状态类 with-drawer');
     assert.ok(cio.includes("pointModalMask.classList.add('open')") && cio.includes("pointModalMask.classList.remove('open')"), '弹窗开关未切换到遮罩 open 类');
@@ -2270,6 +2270,30 @@ async function testLinkCreatePhase3() {
   });
 }
 
+/* ---------- 第十五批：多通道/多设备切换、PT/CT 继承与覆盖、面板布局 ---------- */
+async function testPhase4Fixes() {
+  check('phase4：多通道/多设备切换、PT/CT 层级与回归修复', () => {
+    const html = read('../workbench-ui.html');
+    const css = read('../css/workbench.css');
+    const wb = read('workbench.js');
+    const lb = read('live-bridge.js');
+    const model = read('model.js');
+    const pd = read('point-drawer.js');
+    const tux = read('tree-ux.js');
+    assert.ok(html.includes('id="objChPick"') && html.includes('id="objDevPick"') && html.includes('data-obj-nav'), '统一面板缺少兄弟通道/设备切换控件');
+    assert.ok(html.includes('留空继承设备') && html.includes('默认 PT 变比') && html.includes('默认 CT 变比'), 'PT/CT 设备默认与点位覆盖层级文案缺失');
+    assert.ok(html.includes('id="dRatioHint"'), '点位弹窗缺少变比继承说明');
+    assert.ok(css.includes('.obj-pick') && css.includes('#objDrvBlock{border-top-color') && css.includes('#dRatioHint{'), '统一面板或点位弹窗布局样式缺失');
+    assert.ok(wb.includes('function populateObjSiblings') && wb.includes('function switchObjChannel') && wb.includes('function switchObjDevice') && wb.includes('function objPanelHasDirty'), '缺少兄弟对象切换与脏切换保护');
+    assert.ok(tux.includes('wbResetObjSnapshot') && tux.includes("!el.hasAttribute('data-obj-nav')"), '切换后未重建脏基线或导航控件被误判为脏');
+    assert.ok(model.includes('function ratioSource') && model.includes('点位 PT') && model.includes('点位 CT'), '前端有效倍率未按点位级 PT/CT 覆盖设备默认');
+    assert.ok(pd.includes('function updateRatioFieldHints') && pd.includes('含点位覆盖') && pd.includes("dblclick', e => {"), '点位弹窗未提示继承/覆盖或双击未选中当前行');
+    assert.ok(lb.includes("meta.meterType === '电表'") && lb.includes('pt.ct = \'\';'), 'live-bridge 未还原点位变比继承状态');
+    assert.ok(lb.includes('c._origAcq = Object.assign({}, c.acq)'), 'live-bridge 保存成功后未推进驱动采集参数基线');
+    assert.ok(wb.includes('同步本地各通道的超时值'), '驱动级超时保存后未同步本地通道超时值');
+  });
+}
+
 /* ---------- 第四批：MQTT 5.0 会话过期时间 / QoS 确认超时 / Webhook Authorization 重叠 ---------- */
 function testNorthBatch4() {
   const readHtml = () => fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');
@@ -2310,6 +2334,7 @@ await testWorkbenchUnboundConvert();
 await testPointModalPhase1();
 await testUnifiedObjPhase2();
 await testLinkCreatePhase3();
+await testPhase4Fixes();
 await testDebtFixesRound2();
 await testDebtFixesRound3();
 await testDebtFixesRound4();

@@ -376,9 +376,18 @@
 
   function registerDevice(key, meta, pts, rowByPoint){
     deviceMeta[key] = meta;
+    /* 后端加载 / 展开点位时会把电表设备级默认变比填进 ct_ratio/pt_ratio，丢失“该点位是否显式覆盖”的信息。
+       对电表设备：点位变比与设备默认相同则视为继承（前端留空），仅保留与设备默认不同的点位覆盖值；
+       避免界面误显示为“点位覆盖”，也避免保存其它字段时把继承值固化成显式覆盖。 */
+    const metaPt = Number(meta.pt) > 0 ? Number(meta.pt) : 1;
+    const metaCt = Number(meta.ct) > 0 ? Number(meta.ct) : 1;
     devicePoints[key] = (pts || []).map(p => {
       const pid = p && p.id ? asText(p.id) : '';
       const pt = mapPoint(p, rowByPoint.get(p && p.id), meta.proto);
+      if(meta.meterType === '电表'){
+        if(pt.ct !== '' && Number(pt.ct) === metaCt) pt.ct = '';
+        if(pt.pt !== '' && Number(pt.pt) === metaPt) pt.pt = '';
+      }
       /* 模板展开点位（不在 config.points 中）：live 模式下只读，编辑必须去「点位模板」页 */
       if(pid && !state.remotePointIds.has(pid)){
         state.expandedIds.add(pid);
@@ -1772,6 +1781,12 @@
         }
         if(!sessionValid(gen)) return { ok: false, msg: '会话已变更' };
 
+        /* 保存成功后把驱动级采集参数基线推进到当前值：后续仅改通道超时等操作不会再次被
+           误判为“驱动级参数有改动”而覆盖同驱动下其它通道的独立参数 */
+        Object.keys(driverConfigs).forEach(k => {
+          const c = driverConfigs[k];
+          if(c && c.acq) c._origAcq = Object.assign({}, c.acq);
+        });
         const changed = plan.ops.length + tplOps.length;
         state.pushFailed = false;
         syncLiveBadge();

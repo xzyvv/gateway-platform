@@ -292,22 +292,50 @@ function addVirtPoint(devId){
 }
 /* 有效倍率提示：按参数类别取 PT / CT / PT×CT（电压只乘 PT、电流只乘 CT、功率类乘两者），再乘偏移 */
 let drawerDevId = '', drawerUnit = '';
+function updateRatioFieldHints(devId){
+  const ctEl = $('#dCt'), ptEl = $('#dPt'), hint = $('#dRatioHint');
+  if(!ctEl || !ptEl) return;
+  const elec = isElecMeter(devId);
+  const m = deviceMeta[devId] || {};
+  if(elec){
+    ctEl.placeholder = `继承设备 ${fmtScale(numOr1(m.ct))}`;
+    ptEl.placeholder = `继承设备 ${fmtScale(numOr1(m.pt))}`;
+    if(hint) hint.textContent = `设备「${m.name || ''}」默认 PT ${fmtScale(numOr1(m.pt))} / CT ${fmtScale(numOr1(m.ct))}；此处留空即继承设备默认，填写后仅覆盖当前点位。上报策略在「北向配置 → 目标与参数」设置。`;
+  }else{
+    ctEl.placeholder = '如 30';
+    ptEl.placeholder = '如 100';
+    if(hint) hint.textContent = `当前设备计量类型为「${meterTypeOf(devId)}」，设备默认变比不生效；仅当该点位需要单独换算时才在此填写 PT / CT（覆盖设备默认）。上报策略在「北向配置 → 目标与参数」设置。`;
+  }
+}
 function renderEffScale(devId, unit, scale){
   drawerDevId = devId || drawerDevId;
   drawerUnit = unit === undefined ? drawerUnit : unit;
+  updateRatioFieldHints(drawerDevId);
   const el = $('#dEffScale'); if(!el) return;
   const off = Number(scale);
   if(!isFinite(off) || off === 0){ el.textContent = '偏移必须是数字（不能为 0）'; return; }
-  const probe = { unit: drawerUnit, scale: off };
+  const ctRaw = (($('#dCt') || {}).value || '').trim();
+  const ptRaw = (($('#dPt') || {}).value || '').trim();
+  const ctV = Number(ctRaw), ptV = Number(ptRaw);
+  const hasOverride = (ctRaw !== '' && isFinite(ctV) && ctV > 0) || (ptRaw !== '' && isFinite(ptV) && ptV > 0);
+  const probe = { unit: drawerUnit, scale: off, ct: ctRaw, pt: ptRaw };
   const eff = fmtScale(effScale(drawerDevId, probe));
-  el.textContent = !isElecMeter(drawerDevId)
-    ? `有效倍率 ${fmtScale(off)}（设备计量类型「${meterTypeOf(drawerDevId)}」不乘变比，只乘偏移）`
-    : ratioCatOf(probe)
-      ? `有效倍率 ${eff} = ${ratioNote(drawerDevId, probe)} × 偏移 ${fmtScale(off)}`
-      : `有效倍率 ${fmtScale(off)}（功率因数、温度等参数不乘变比）`;
+  if(!ratioCatOf(probe)){
+    el.textContent = `有效倍率 ${fmtScale(off)}（功率因数、温度等参数不乘变比）`;
+    return;
+  }
+  if(!isElecMeter(drawerDevId) && !hasOverride){
+    el.textContent = `有效倍率 ${fmtScale(off)}（设备计量类型「${meterTypeOf(drawerDevId)}」不乘变比，只乘偏移）`;
+    return;
+  }
+  el.textContent = `有效倍率 ${eff} = ${ratioNote(drawerDevId, probe)} × 偏移 ${fmtScale(off)}` + (hasOverride ? '（含点位覆盖）' : '');
 }
 $('#dScale').addEventListener('input', () => renderEffScale(drawerDevId, undefined, $('#dScale').value.trim()));
 $('#dUnit').addEventListener('input', () => renderEffScale(drawerDevId, $('#dUnit').value.trim(), $('#dScale').value.trim()));
+['#dCt', '#dPt'].forEach(sel => {
+  const el = $(sel);
+  if(el) el.addEventListener('input', () => renderEffScale(drawerDevId, undefined, ($('#dScale') || {}).value ? $('#dScale').value.trim() : '1'));
+});
 /* 测点 ID 校验：设备内唯一、不允许 _S 结尾（该后缀留给自动生成的采集状态点）。
    live 模式下后端要求点位 / 模板展开点位 / 虚拟点位 ID 全局唯一（且虚拟点位不得与物理点位同 ID），
    因此跨全部设备与虚拟点位判重。 */
@@ -1002,7 +1030,13 @@ $('.table-wrap').addEventListener('click', e => {
   if(pendingPoint) discardPendingPoint();         /* 草稿从未落库，关闭面板即丢弃 */
 });
 $('#pointRows').addEventListener('dblclick', e => {
-  const tr = e.target.closest('tr'); if(tr && tr.dataset.dev) openDrawer();
+  const tr = e.target.closest('tr'); if(!tr || !tr.dataset.dev) return;
+  if(tr !== $('#pointRows tr.sel')){
+    if(!confirmDiscardDrawer('切换测点')) return;
+    pendingPoint = null;
+    selectPoint(tr);
+  }
+  openDrawer();
 });
 /* 键盘操作：Tab 到点位行后 Enter / Space 等价「选中并打开属性面板」 */
 $('#pointRows').addEventListener('keydown', e => {
