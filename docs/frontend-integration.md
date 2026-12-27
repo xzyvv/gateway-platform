@@ -54,7 +54,7 @@
 | `buses[].tcp_addr` | `channelConfigs[key].network.ip/port` | `host:port` 拆分；空则有线串口 |
 | `baud_rate/data_bits/parity/stop_bits` | `channelConfigs[key].serial.*` | 校验位：`none/even/odd` ↔ `无(None)/偶(Even)/奇(Odd)` |
 | `devices[]` → `id/name/bus/protocol/address` | `deviceMeta[devKey]` | `devKey = device.id`；`protocol` 派生前端 `proto` 与显示名 |
-| `points[]`（`device_id` 为空） | 「未绑定设备 · `<bus>`」虚拟分组 | 前端按总线归组展示；整包保存路线 |
+| `points[]`（`device_id` 为空） | 「未绑定设备 · `<bus>`」虚拟分组 | 前端按总线归组展示；在设备参数中保存会自动转为真实设备（`device.create` + 批量 `point.update` 绑定该总线全部直配测点） |
 | 新建无模板设备 | 自动套 `空模板_Modbus / 空模板_CJT188 / 空模板_DLT645` | 满足后端 template/protocol 强校验且不展开额外点位（直配模式）；模板文件位于 `templates/builtin/empty_*.json` |
 | 模板展开点位 | `devicePoints[devKey]` 中只读行（`_backendExpanded`） | 来源 `GET /api/devices/:id/points`；不在 `config.points` 中，live 下抽屉字段/保存/删除/就地编辑均禁用并提示到「点位模板」页修改 |
 | 驱动 / 通道弹窗 | `channelConfigs` + `driverConfigs.acq` | live 可映射：通道名（新建时作为 bus `port_name`）、串口参数、TCP 地址、超时（通道/驱动映射 `timeout_ms`）、重试次数（`retry_count`）、重试间隔（`retry_delay_ms`）；不可映射字段禁用并说明：驱动名称/启用状态/采集周期、通道停用/流控/冗余地址、已有通道改名 |

@@ -1049,16 +1049,28 @@ $('#tree').addEventListener('keydown', e => {
   menu.addEventListener('click', e => {
     const item = e.target.closest('[data-tnew]'); if(!item) return;
     setOpen(false);
+    const selDrv = $('#tree .tree-row.drv.sel');
     const selCh = $('#tree .tree-row.ch.sel');
     const selDev = $('#tree .tree-row.dev.sel');
+    const drvId = selDrv ? selDrv.dataset.drv : '';
     const devId = selDev ? selDev.dataset.dev : '';
     const chId = selCh ? selCh.dataset.ch : (devId && deviceMeta[devId] ? deviceMeta[devId].chId : '');
     if(item.dataset.tnew === 'ch'){
-      const drvKey = (chId && typeof chOwnerId === 'function' ? chOwnerId(chId) : '') || Object.keys(driverConfigs)[0] || '';
+      /* 选中驱动时归属该驱动；选中通道/设备时按拓扑归属；仅无选中时回落第一个驱动 */
+      const drvKey = drvId
+        || (chId && typeof chOwnerId === 'function' ? chOwnerId(chId) : '')
+        || Object.keys(driverConfigs)[0] || '';
       if(!drvKey){ toast('暂无驱动，请先新建驱动'); return; }
       openChModal(null, drvKey);
     }else if(item.dataset.tnew === 'dev'){
-      const cid = chId || Object.keys(channelConfigs)[0] || '';
+      /* 选中驱动时只在该驱动下的通道建新设备；该驱动暂无通道时明确提示，避免错挂到第一个驱动 */
+      let cid = chId;
+      if(!cid && drvId){
+        cid = Object.keys(channelConfigs).find(k => channelConfigs[k]
+          && (channelConfigs[k].drv === drvId || (typeof chOwnerId === 'function' && chOwnerId(k) === drvId))) || '';
+        if(!cid){ toast('所选驱动下暂无通道，请先新建通道'); return; }
+      }
+      if(!cid) cid = Object.keys(channelConfigs)[0] || '';
       if(!cid){ toast('暂无通道，请先新建通道'); return; }
       openDevModal(cid);
     }else if(item.dataset.tnew === 'pt'){
@@ -1588,17 +1600,32 @@ function openDevModal(chId, editId){
   if(devEditId){
     const m = deviceMeta[editId]; if(!m){ closeDevModal(); return; }
     const c = channelConfigs[m.chId] || {};
-    $('#devFormTitle').textContent = '设备参数';
+    const unbound = wbIsLive() && String(editId).indexOf('__unbound__') === 0;
+    $('#devFormTitle').textContent = unbound ? '转为真实设备' : '设备参数';
     $('#devNote').textContent = `所属驱动：${drvNameOf(m.drv)} · 通道：${chNameOf(m.chId) || c.name || m.ch}；协议与通道由拓扑决定，不可在此修改。`;
-    setVal('#devName', m.name);
-    setVal('#devAddr', m.addr || '1');
-    setVal('#devProto', m.protoName || m.drv);
-    setVal('#devCh', chNameOf(m.chId) || c.name || m.ch);
-    setVal('#devEnabled', m.enabled || '启用');
-    setVal('#devId', m.devId || '');
-    setVal('#devMeter', meterTypeOf(editId));
-    setVal('#devPt', m.pt || '1');
-    setVal('#devCt', m.ct || '1');
+    if(unbound){
+      /* 未绑定设备是直配点位聚合分组：允许编辑并保存为真实设备，保存时自动绑定该总线全部直配测点 */
+      const defName = String(m.name || '').replace(/^未绑定设备\s*·\s*/, '') || '新设备';
+      setVal('#devName', defName);
+      setVal('#devAddr', nextFreeAddr(m.chId, m.chMode === 'network'));
+      setVal('#devProto', m.protoName || m.drv);
+      setVal('#devCh', chNameOf(m.chId) || c.name || m.ch);
+      setVal('#devEnabled', '启用');
+      setVal('#devId', nextDevId());
+      setVal('#devMeter', defaultMeterType(m.proto));
+      setVal('#devPt', '1');
+      setVal('#devCt', '1');
+    }else{
+      setVal('#devName', m.name);
+      setVal('#devAddr', m.addr || '1');
+      setVal('#devProto', m.protoName || m.drv);
+      setVal('#devCh', chNameOf(m.chId) || c.name || m.ch);
+      setVal('#devEnabled', m.enabled || '启用');
+      setVal('#devId', m.devId || '');
+      setVal('#devMeter', meterTypeOf(editId));
+      setVal('#devPt', m.pt || '1');
+      setVal('#devCt', m.ct || '1');
+    }
     updateDevRatio();
     $('#devAddrLabel').textContent = isNativeProto(m.proto) ? '设备地址' : (m.chMode === 'network' ? '端口号' : '从站地址');
     applyDevFormLiveState(editId);
@@ -1629,8 +1656,8 @@ function openDevModal(chId, editId){
   setTimeout(() => $('#devName').focus(), 0);
 }
 
-/* 实时模式设备参数收敛：后端 DeviceConfig 无计量类型 / PT/CT / 启停字段，隐藏避免假保存；
-   未绑定设备是直配点位聚合分组，无后端设备记录，整表只读并明确提示。 */
+/* 实时模式设备参数收敛：后端 DeviceConfig 无启停字段，隐藏避免假保存；
+   未绑定设备是直配点位聚合分组，保存时自动转为真实设备并绑定该总线直配测点。 */
 function applyDevFormLiveState(editId){
   const live = wbIsLive();
   const form = $('#devForm');
@@ -1647,11 +1674,11 @@ function applyDevFormLiveState(editId){
   if(unbound){
     if(note){
       note.classList.add('obj-note-warn');
-      note.textContent = '「未绑定设备」是未填写所属设备（device_id 为空）的直配点位聚合分组，不是网关里的真实设备记录：无法在此改名或保存设备参数。请在点位表中直接编辑这些测点，或新建通道下的设备并绑定测点。';
+      note.textContent = '「未绑定设备」是未填写所属设备（device_id 为空）的直配点位聚合分组，不是网关设备记录；保存后将自动创建真实设备，并把该通道下全部直配测点绑定到它，之后可继续修改设备信息与计量参数。';
     }
-    $$('#devForm input, #devForm select').forEach(el => { el.disabled = true; });
-    if(save){ save.hidden = true; save.disabled = true; }
-    if(cancel) cancel.textContent = '返回';
+    $$('#devForm input, #devForm select').forEach(el => { el.disabled = false; });
+    if(save){ save.hidden = false; save.disabled = false; }
+    if(cancel) cancel.textContent = '取消';
     return;
   }
   if(note) note.classList.remove('obj-note-warn');
@@ -1672,10 +1699,7 @@ function closeDevModal(){
 $('#devCancel').addEventListener('click', closeDevModal);
 
 $('#devSave').addEventListener('click', () => {
-  if(wbIsLive() && devEditId && String(devEditId).indexOf('__unbound__') === 0){
-    toast('「未绑定设备」是直配点位聚合分组，不是网关设备记录，无法在此保存；请在点位表中编辑测点');
-    return;
-  }
+  const unboundConvert = wbIsLive() && devEditId && String(devEditId).indexOf('__unbound__') === 0;
   /* 打开设备弹窗意味着离开当前抽屉，草稿作废 */
   pendingPoint = null;
   const name = $('#devName').value.trim() || '新设备';
@@ -1721,6 +1745,36 @@ $('#devSave').addEventListener('click', () => {
   }
   if(devEditId){
     const m = deviceMeta[devEditId]; if(!m){ closeDevModal(); return; }
+    if(unboundConvert){
+      /* 直配点位聚合分组 → 真实设备：新建设备记录并接管该总线全部直配测点，
+         live-bridge 差异规划会先 device.create 再批量 point.update 绑定 device_id。 */
+      const newId = 'dev' + Date.now();
+      const newMeta = {
+        devId: devCode, meterType, pt: ptVal, ct: ctVal,
+        drv: m.drv, protoName: m.protoName, chId: m.chId, ch: m.ch, chMode: m.chMode,
+        name, proto: m.proto, addr, enabled: $('#devEnabled').value
+      };
+      const pts = devicePoints[devEditId] || [];
+      deviceMeta[newId] = newMeta;
+      devicePoints[newId] = pts;
+      delete deviceMeta[devEditId];
+      delete devicePoints[devEditId];
+      const row = $(`#tree .tree-row.dev[data-dev="${devEditId}"]`);
+      if(row){
+        row.dataset.dev = newId;
+        syncDevRow(newId, row);
+      }
+      if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+      closeDevModal();
+      if(row){
+        $$('#tree .tree-row').forEach(x => x.classList.remove('sel'));
+        row.classList.add('sel');
+      }
+      renderPoints(newId);
+      refreshTreeLines();
+      toast(`设备「${name}」已创建并绑定 ${pts.length} 个直配测点，正在写入网关…`);
+      return;
+    }
     m.name = name; m.addr = addr; m.enabled = $('#devEnabled').value; m.devId = devCode;
     m.meterType = meterType; m.pt = ptVal; m.ct = ctVal;
     if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
@@ -1751,6 +1805,9 @@ $('#devSave').addEventListener('click', () => {
     : (protoCode === 'modbus'
       ? [P('读取测试','1','—','Boolean','1','r','新建设备默认点位',{addr:'0000H'})]
       : [P('读取测试','1','—','Boolean','1','r','新建设备默认点位',{di:defaultDi})]);
+  /* 新设备默认测点必须补 pid：live-bridge 序列化会把无 pid 的点位当成模板展开占位跳过，
+     否则界面有默认测点但后端永远不创建，刷新后消失 */
+  if(typeof ensurePids === 'function') ensurePids(id);
   const row = document.createElement('div');
   row.className = 'tree-row dev';
   row.dataset.dev = id;

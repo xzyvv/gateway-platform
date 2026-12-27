@@ -2183,6 +2183,33 @@ async function testNorthBatch10() {
   });
 }
 
+/* ---------- 第十一批：未绑定设备（直配点位聚合分组）可编辑并转为真实设备 ---------- */
+async function testWorkbenchUnboundConvert() {
+  check('workbench-batch11：未绑定设备表单可编辑并在保存时转为真实设备绑定直配测点', () => {
+    const src = read('workbench.js');
+    assert.ok(!src.includes('无法在此改名或保存设备参数'), '未绑定设备仍被整表只读拦截');
+    assert.ok(!src.includes('不是网关设备记录，无法在此保存'), '保存入口仍被拦截');
+    assert.ok(src.includes('保存后将自动创建真实设备'), '缺少转为真实设备的提示');
+    assert.ok(src.includes('const unboundConvert = wbIsLive() && devEditId'), '缺少未绑定设备保存分支');
+    assert.ok(src.includes('deviceMeta[newId] = newMeta') && src.includes('devicePoints[newId] = pts') && src.includes('delete deviceMeta[devEditId]'), '未把占位分组替换为真实设备记录');
+    assert.ok(src.includes('setVal(\'#devName\', defName)') && src.includes('setVal(\'#devMeter\', defaultMeterType(m.proto))'), '未绑定设备表单未预填可编辑设备信息/计量参数');
+  });
+  check('workbench-batch12：新建通道菜单按当前选中的驱动归属，不再总落到第一个驱动', () => {
+    const src = read('workbench.js');
+    const start = src.indexOf('(function initTreeNewMenu(){');
+    const end = src.indexOf('})();', start);
+    const block = src.slice(start, end);
+    assert.ok(block.includes("const selDrv = $('#tree .tree-row.drv.sel');"), '未读取当前选中的驱动行');
+    assert.ok(block.includes("const drvId = selDrv ? selDrv.dataset.drv : '';"), '未取选中驱动 key');
+    assert.ok(block.includes('const drvKey = drvId') && block.includes('openChModal(null, drvKey)'), '新建通道未优先使用选中驱动');
+    assert.ok(block.includes("if(!cid && drvId){") && block.includes("所选驱动下暂无通道，请先新建通道"), '新建设备未限定在选中驱动下的通道');
+  });
+  check('workbench-batch13：新建设备默认测点补 pid，避免实时模式被当作模板占位跳过', () => {
+    const src = read('workbench.js');
+    assert.ok(src.includes("if(typeof ensurePids === 'function') ensurePids(id);"), '新建设备默认测点未补 pid');
+  });
+}
+
 /* ---------- 第四批：MQTT 5.0 会话过期时间 / QoS 确认超时 / Webhook Authorization 重叠 ---------- */
 function testNorthBatch4() {
   const readHtml = () => fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');
@@ -2219,6 +2246,7 @@ await testNorthBatch4();
 await testNorthBatch5();
 await testNorthBatch9();
 await testNorthBatch10();
+await testWorkbenchUnboundConvert();
 await testDebtFixesRound2();
 await testDebtFixesRound3();
 await testDebtFixesRound4();
