@@ -387,3 +387,30 @@ async fn cov_listener_tick_not_starved_by_continuous_notifications() {
         "持续通知洪泛下 2s 内必须发出 SubscribeCOV，定时器不得被 recv 饿死"
     );
 }
+
+/// 热重载/删除总线会直接 drop collector：必须中止 COV 监听任务并置位 stop，
+/// 否则旧 socket 会继续向设备发送 SubscribeCOV / 续订帧。
+#[tokio::test]
+async fn drop_collector_stops_cov_listener() {
+    use std::sync::atomic::Ordering;
+
+    let device = tokio::net::UdpSocket::bind("127.0.0.1:0")
+        .await
+        .expect("bind device");
+    let addr = device.local_addr().expect("device addr").to_string();
+    let collector =
+        BacnetCollector::new(addr, "bus_drop_cov".to_string(), Duration::from_millis(200));
+    collector.connect().await.expect("UDP connect 应成功");
+    let stop = {
+        let link = collector.cov_link.lock().await;
+        let link = link.as_ref().expect("connect 后应存在 COV 监听");
+        link.stop.clone()
+    };
+    assert!(!stop.load(Ordering::Relaxed));
+    drop(collector);
+    tokio::task::yield_now().await;
+    assert!(
+        stop.load(Ordering::Relaxed),
+        "Drop 必须置位 stop 并中止 COV 监听任务"
+    );
+}

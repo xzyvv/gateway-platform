@@ -125,4 +125,15 @@ fn test_parse_invalid_address() {
     assert!(address::parse_address("XYZ", None).is_err());
     assert!(address::parse_address("DB1", None).is_err()); // 缺少 .DBx 后缀
     assert!(address::parse_address("M8.9", None).is_err()); // bit > 7
+    assert!(address::parse_address("M0.1.2", None).is_err()); // 多余段
+}
+
+/// S7 地址只有 24 位位地址空间：字节偏移上限 0x1FFFFF，越界必须在解析期拒绝。
+#[test]
+fn test_parse_address_rejects_24bit_overflow() {
+    assert!(address::parse_address("DB1.DBB2097151", None).is_ok());
+    assert!(address::parse_address("DB1.DBB2097152", None).is_err());
+    assert!(address::parse_address("DB1.DBD2097152", None).is_err());
+    assert!(address::parse_address("MB536870912", None).is_err());
+    assert!(address::parse_address("DB1.DBX2097152.0", None).is_err());
 }

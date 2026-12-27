@@ -176,7 +176,7 @@ function fillLinkDevice(proto){
   setVal('#devName', nextLinkDeviceName());
   const freeAddr = nextFreeAddr('__link_new_ch__', net);
   setVal('#devAddr', freeAddr || '1');
-  $('#devAddrLabel').textContent = isNativeProto(code) ? '设备地址' : '从站地址';
+  $('#devAddrLabel').textContent = devAddrRule(code).label;
   setVal('#devProto', proto);
   setVal('#devCh', chName);
   setVal('#devEnabled', '启用');
@@ -307,14 +307,8 @@ function validateLinkForm(){
     return {ok:false, msg:'PT / CT 变比必须是大于 0 的数字', sel:!isRatio(ptVal) ? '#devPt' : '#devCt'};
   const addr = $('#devAddr').value.trim() || '1';
   const code = protoCodeOf(proto);
-  if(isNativeProto(code)){
-    if(!addr || addr.length > 32) return {ok:false, msg:'设备地址不能为空且不超过 32 个字符', sel:'#devAddr'};
-  }else{
-    const n = Number(addr);
-    if(!/^\d+$/.test(addr)) return {ok:false, msg:'地址必须是整数', sel:'#devAddr'};
-    if(!(n >= 1 && n <= 247))
-      return {ok:false, msg:'Modbus 从站地址必须在 1 ~ 247 之间', sel:'#devAddr'};
-  }
+  const addrErr = devAddrErr(addr, code);
+  if(addrErr) return {ok:false, msg:addrErr, sel:'#devAddr'};
   return {ok:true, proto, net, pa, tpl, tplIsEmpty:!tpl || /^空模板/.test(tpl.name || ''),
     devName, devCode, meterType, ptVal, ctVal, addr, chName};
 }

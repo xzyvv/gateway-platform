@@ -297,14 +297,16 @@ impl GatewayRuntime {
             policy_config,
         } = plan;
 
+        let mut points = points;
+        if let Some(bus_plan) = buses {
+            self.apply_bus_plan(bus_plan, &mut points).await?;
+        }
+        // 报警主题属于本次提交的一部分：必须在唯一可能失败的串口交接成功后再生效，
+        // 否则 commit 失败回滚后运行态会残留新主题。
         if let Some(custom) = custom_alarm_topic {
             if let Some(state) = &self.alarm_state {
                 state.set_alarm_topic(custom);
             }
-        }
-        let mut points = points;
-        if let Some(bus_plan) = buses {
-            self.apply_bus_plan(bus_plan, &mut points).await?;
         }
         if let Some(points_plan) = points.take() {
             if let Some(state) = &self.alarm_state {

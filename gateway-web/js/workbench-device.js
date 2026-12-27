@@ -15,9 +15,10 @@ function syncDevRow(id, row){
     : (typeof runtime !== 'undefined' && runtime && runtime.conn
         ? (runtime.collect ? 'dot ok' : 'dot warn')
         : 'dot ok');
-  const tail = off ? '离线' : (typeof isNativeProto === 'function' && isNativeProto(m.proto)
+  const addrRule = devAddrRule(m.proto);
+  const tail = off ? '离线' : (addrRule.kind === 'native'
     ? `地址 ${m.addr}`
-    : (m.chMode === 'network' ? `端口 ${m.addr}` : `从站 ${m.addr}`));
+    : (addrRule.kind === 'meter' ? `表地址 ${m.addr}` : (m.chMode === 'network' ? `端口 ${m.addr}` : `从站 ${m.addr}`)));
   row.dataset.name = m.name;
   /* 名称过长时树上是省略号，悬停给出完整设备名、设备 ID（转发出站报文用）与计量类型 */
   row.title = m.name + '（' + [m.devId ? `设备 ID：${m.devId}` : '', meterTypeOf(id)].filter(Boolean).join(' · ') + '）';
@@ -116,7 +117,7 @@ function fillDevFields(chId, editId){
       setVal('#devCt', m.ct || '1');
     }
     updateDevRatio();
-    $('#devAddrLabel').textContent = isNativeProto(m.proto) ? '设备地址' : '从站地址';
+    $('#devAddrLabel').textContent = devAddrRule(m.proto).label;
     applyDevFormLiveState(editId);
   }else{
     const c = channelConfigs[chId] || {};
@@ -129,7 +130,7 @@ function fillDevFields(chId, editId){
     /* 地址取该通道内的空闲号，避免与已有设备重复（此前按设备总数 +1 / 直接复用端口号） */
     const freeAddr = nextFreeAddr(chId, net);
     setVal('#devAddr', freeAddr || '1');
-    $('#devAddrLabel').textContent = isNativeProto(protoCodeOf(proto)) ? '设备地址' : '从站地址';
+    $('#devAddrLabel').textContent = devAddrRule(protoCodeOf(proto)).label;
     setVal('#devProto', proto);
     setVal('#devCh', chName);
     setVal('#devEnabled', '启用');
@@ -210,7 +211,7 @@ function readDevFormData(){
     ? deviceMeta[devEditId]?.chMode === 'network'
     : (channelConfigs[devTargetCh] || {}).mode === 'network';
   const editProtoCode = devEditId ? (deviceMeta[devEditId]?.proto || '') : protoCodeOf((channelConfigs[devTargetCh] || {}).proto);
-  return {unboundConvert, name, addr, devCode, meterType, ptVal, ctVal, isNetCh, editProtoCode, nativeDev: isNativeProto(editProtoCode)};
+  return {unboundConvert, name, addr, devCode, meterType, ptVal, ctVal, isNetCh, editProtoCode};
 }
 function validateDevForm(){
   const d = readDevFormData();
@@ -223,16 +224,9 @@ function validateDevForm(){
   /* 变比：> 0 的数字，留空按 1 处理（无互感器）；任何计量类型都可填并保存，是否参与换算由 meterType 决定 */
   const isRatio = v => /^\d+(\.\d+)?$/.test(v) && Number(v) > 0;
   if(!isRatio(d.ptVal) || !isRatio(d.ctVal)) return {ok:false, msg:'PT / CT 变比必须是大于 0 的数字'};
-  /* 地址校验：Modbus / 仪表沿用数字区间；6 种原生协议的设备地址仅作标识，允许任意短字符串 */
-  if(d.nativeDev){
-    if(!d.addr || d.addr.length > 32) return {ok:false, msg:'设备地址不能为空且不超过 32 个字符'};
-  }else{
-    const addrValue = Number(d.addr);
-    if(!/^\d+$/.test(d.addr)) return {ok:false, msg:'地址必须是整数'};
-    if(!(addrValue >= 1 && addrValue <= 247)){
-      return {ok:false, msg:'Modbus 从站地址必须在 1 ~ 247 之间'};
-    }
-  }
+  /* 地址校验：与后端同口径——原生协议任意短标识、电表 12/14 位 BCD 表地址、Modbus 1~247 */
+  const addrErr = devAddrErr(d.addr, d.editProtoCode);
+  if(addrErr) return {ok:false, msg:addrErr};
   /* 同通道内地址唯一性校验：Modbus 从站地址重复会导致采集串台 */
   const dupKey = devEditId ? devEditId : '__new__';
   const dup = Object.entries(deviceMeta).find(([id, m]) =>

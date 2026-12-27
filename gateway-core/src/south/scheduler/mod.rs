@@ -255,11 +255,20 @@ impl Scheduler {
         if !all_points.iter().any(|p| p.bus == bus) {
             return Err(format!("总线 {bus} 上没有可暂停的采集点位"));
         }
-        self.paused_buses.lock().insert(bus.to_string());
+        let inserted = self.paused_buses.lock().insert(bus.to_string());
         let kept: Vec<PointConfig> = all_points.into_iter().filter(|p| p.bus != bus).collect();
         let mut force = std::collections::HashSet::new();
         force.insert(bus.to_string());
-        self.reload_points_incremental(kept, &force).await
+        match self.reload_points_incremental(kept, &force).await {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                // 重载失败时采集组未停，必须回滚暂停标记，否则状态显示已暂停但仍在采集。
+                if inserted {
+                    self.paused_buses.lock().remove(bus);
+                }
+                Err(e)
+            }
+        }
     }
 
     /// E1：恢复被暂停的总线采集（按完整点位集重建该总线的采集组）
@@ -271,10 +280,19 @@ impl Scheduler {
         if !self.running.load(Ordering::SeqCst) {
             return Err("采集调度未运行".to_string());
         }
-        self.paused_buses.lock().remove(bus);
+        let was_paused = self.paused_buses.lock().remove(bus);
         let mut force = std::collections::HashSet::new();
         force.insert(bus.to_string());
-        self.reload_points_incremental(all_points, &force).await
+        match self.reload_points_incremental(all_points, &force).await {
+            Ok(()) => Ok(()),
+            Err(e) => {
+                // 重载失败时采集组未恢复，回滚暂停标记，保持与运行态一致。
+                if was_paused {
+                    self.paused_buses.lock().insert(bus.to_string());
+                }
+                Err(e)
+            }
+        }
     }
 
     /// 当前被暂停采集的总线（按名排序，供 API/诊断展示）

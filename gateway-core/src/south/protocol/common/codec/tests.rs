@@ -46,3 +46,9 @@ fn test_decode_bcd_overflow_returns_none() {
     let bytes = encode_bcd_value(123456.0, 4).expect("encode");
     assert_eq!(decode_bcd_value(&bytes), Some(123456.0));
 }
+
+/// 空数据区（只有 DI 回显、没有值字节）不得解码成 Good 0。
+#[test]
+fn test_decode_bcd_rejects_empty_payload() {
+    assert_eq!(decode_bcd_value(&[]), None);
+}

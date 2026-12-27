@@ -147,7 +147,7 @@ async fn update_point_validates_fields_and_owner_device() {
     assert!(body["message"]
         .as_str()
         .unwrap()
-        .contains("interval 必须大于 0"));
+        .contains("interval 0 超出合理范围 [1, 86400]"));
 
     // interval=60：北向关闭时不做周期约束（validate_cycle_conflict 在
     // !mqtt.enabled 时直接放行，见 config::validate::gate），所以这里应当成功；
@@ -169,7 +169,10 @@ async fn update_point_validates_fields_and_owner_device() {
     bad["protocol"] = json!("bogus-protocol");
     let body = call(&app, "PUT", "/api/points/p1", Some(bad)).await;
     assert_eq!(body["code"], 4002);
-    assert!(body["message"].as_str().unwrap().contains("不支持的协议"));
+    assert!(body["message"]
+        .as_str()
+        .unwrap()
+        .contains("unknown protocol 'bogus-protocol'"));
 
     // 归属设备不存在 → 4004
     let mut bad = ok.clone();

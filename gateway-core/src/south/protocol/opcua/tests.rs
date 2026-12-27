@@ -426,9 +426,9 @@ fn ua_roi25_bad_status_without_value_is_device_rejected() {
 /// - Bad/Uncertain 且无值 → `DeviceRejected`（已由 `ua_roi25_*` 覆盖）。
 #[test]
 fn ua_e1_value_extraction_maps_unsupported_and_invalid_frame() {
-    // Byte 不在 extract_value 支持的数值类型白名单内 → Unsupported
+    // ByteString 不在 extract_value 支持的数值类型白名单内 → Unsupported
     let dv = DataValue {
-        value: Some(opcua::types::Variant::Byte(0x12)),
+        value: Some(opcua::types::Variant::ByteString(Default::default())),
         ..Default::default()
     };
     match extract_value(&dv) {
@@ -439,6 +439,18 @@ fn ua_e1_value_extraction_maps_unsupported_and_invalid_frame() {
             );
         }
         other => panic!("不支持的 Variant 应报 Unsupported（守护 UA-E1），实际 {other:?}"),
+    }
+
+    // Byte / SByte 是 OPC UA 原生数值类型（写路径同样支持），读路径不得报 Unsupported
+    for (variant, expect) in [
+        (opcua::types::Variant::Byte(0x12), 18.0),
+        (opcua::types::Variant::SByte(-5), -5.0),
+    ] {
+        let dv = DataValue {
+            value: Some(variant),
+            ..Default::default()
+        };
+        assert_eq!(extract_value(&dv).expect("Byte/SByte 应可读"), expect);
     }
 
     // 无值：属于报文解码错误，不能冒充设备拒绝

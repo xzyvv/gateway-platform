@@ -334,3 +334,62 @@ async fn reload_serial_open_failure_restores_previous_config_and_errors() {
         "自愈后必须重建旧总线 collector"
     );
 }
+
+/// U-6 扩展：串口交接失败回滚时，本次计划中的报警主题不得被部分应用。
+#[tokio::test]
+async fn failed_serial_reload_must_not_apply_new_alarm_topic() {
+    let old_released = Arc::new(AtomicBool::new(false));
+    let opener = Arc::new(ProbeOpener {
+        new_baud: 115_200,
+        fail_new: true,
+        old_released: old_released.clone(),
+        released_when_new_opened: Arc::new(StdMutex::new(None)),
+        opens: Arc::new(StdMutex::new(Vec::new())),
+    });
+    let alarm_state = Arc::new(crate::engine::alarm::AlarmRuntimeState::new(
+        Vec::new(),
+        None,
+        "factory/data",
+    ));
+    let gw = gateway_runtime_with_serial_mgr_and_alarm_for_test(
+        SerialManager::with_opener(opener),
+        alarm_state.clone(),
+    );
+
+    let old_bus = u5_bus(9_600);
+    let new_bus = u5_bus(115_200);
+    let old = Arc::new(BusManager::spawn_with(
+        &old_bus,
+        Some(SerialHandle::from_stream(ReleaseProbePort {
+            released: old_released.clone(),
+        })),
+        gw.metrics.clone(),
+        crate::south::bus::transport::BusDeps::production(),
+    ));
+    gw.bus_managers
+        .lock()
+        .insert(old_bus.port_name.clone(), old);
+
+    let old_cfg = GatewayConfig {
+        buses: vec![old_bus],
+        ..GatewayConfig::default()
+    };
+    let new_mqtt = crate::config::MqttConfig {
+        alarm_topic: Some("plant/new-alarms".to_string()),
+        ..Default::default()
+    };
+    let new_cfg = GatewayConfig {
+        buses: vec![new_bus],
+        mqtt: new_mqtt,
+        ..GatewayConfig::default()
+    };
+    gw.reload_config(&old_cfg, &new_cfg, Vec::new())
+        .await
+        .expect_err("新串口打不开时整次热重载必须失败");
+
+    assert_eq!(
+        alarm_state.point_alarm_topic(),
+        "factory/data/alarm",
+        "串口交接失败回滚后不得残留新报警主题"
+    );
+}

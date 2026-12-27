@@ -15,7 +15,7 @@
 //! - point.data_type: 可选，默认按属性类型解析
 
 use std::collections::HashMap;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -39,8 +39,6 @@ use cov::{cov_listener, CovLink, CovState};
 
 #[cfg(test)]
 use cov::{classify_cov_datagram, CovEvent};
-#[cfg(test)]
-use std::sync::atomic::Ordering;
 
 /// BACnet/IP 采集器
 pub struct BacnetCollector {
@@ -94,9 +92,20 @@ impl BacnetCollector {
             "binary-input" | "bi" | "3" => Ok(OBJECT_BINARY_INPUT),
             "binary-output" | "bo" | "4" => Ok(OBJECT_BINARY_OUTPUT),
             "binary-value" | "bv" | "5" => Ok(OBJECT_BINARY_VALUE),
-            n => n.parse::<u16>().map_err(|_| {
-                CollectorError::InvalidConfig(format!("unknown BACnet object type '{}'", s))
-            }),
+            n => {
+                let v = n.parse::<u16>().map_err(|_| {
+                    CollectorError::InvalidConfig(format!("unknown BACnet object type '{}'", s))
+                })?;
+                // BACnet Object ID 的 type 字段只有 10 位；大于 1023 会在 << 22 时溢出回绕，
+                // 例如 1024 变成 0（与 analog-input 实例 0 撞车），必须在解析期拒绝。
+                if v > 0x3FF {
+                    return Err(CollectorError::InvalidConfig(format!(
+                        "BACnet object type out of range (0-1023): {}",
+                        s
+                    )));
+                }
+                Ok(v)
+            }
         }
     }
 
@@ -503,6 +512,20 @@ fn drain_socket(socket: &UdpSocket) {
         if socket.try_recv(&mut buf).is_err() {
             break;
         }
+    }
+}
+
+impl Drop for BacnetCollector {
+    fn drop(&mut self) {
+        // 热重载/删除总线时 collector 可能未经 disconnect 直接 drop：
+        // 必须同步中止 COV 监听任务，否则旧 socket 会继续向设备发送 SubscribeCOV/续订帧。
+        if let Ok(mut link) = self.cov_link.try_lock() {
+            if let Some(link) = link.take() {
+                link.stop.store(true, Ordering::Relaxed);
+                link.task.abort();
+            }
+        }
+        self.connected.store(false, Ordering::Relaxed);
     }
 }
 

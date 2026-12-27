@@ -169,7 +169,9 @@
       });
       const meta = deviceMeta[devKey];
       if(meta){
-        const nextOffline = physicalN > 0 && seen === physicalN && badN === physicalN;
+        /* 暂停总线上的点位已从调度器 point_rows 摘除：seen=0 不能当作“在线”，必须显式判离线 */
+        const paused = !!(state.pausedBuses && state.pausedBuses.has(meta.chId));
+        const nextOffline = paused || (physicalN > 0 && seen === physicalN && badN === physicalN);
         if(updateOffline && meta.offline !== nextOffline){
           offlineChanged = true;
           meta.offline = nextOffline;

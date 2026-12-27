@@ -722,6 +722,82 @@ async fn pause_bus_without_points_is_rejected() {
     scheduler.stop().await;
 }
 
+/// 状态迁移一致性：pause_bus 的重载失败时采集组仍在运行，暂停标记必须回滚。
+#[tokio::test]
+async fn pause_bus_rolls_back_paused_mark_when_reload_fails() {
+    let metrics = Arc::new(Metrics::new());
+    let collectors: HashMap<String, Arc<dyn Collector>> =
+        [("b1".to_string(), test_collector("b1"))]
+            .into_iter()
+            .collect();
+    let pts = vec![point("p_b1", "b1", "1")];
+
+    let scheduler = Arc::new(Scheduler::new(
+        collectors,
+        pts.clone(),
+        test_pipeline(metrics.clone()),
+        metrics.clone(),
+    ));
+    scheduler.start();
+    *scheduler.fail_reload_injector.lock() = Some("injected".to_string());
+
+    let err = scheduler
+        .pause_bus("b1", pts.clone())
+        .await
+        .expect_err("注入失败时 pause_bus 必须返回错误");
+    assert!(err.contains("injected"), "错误原因应透传: {err}");
+    assert!(
+        !scheduler.is_bus_paused("b1"),
+        "重载失败后不得残留暂停标记（否则状态显示已暂停但仍在采集）"
+    );
+    assert!(
+        scheduler.points.lock().iter().any(|p| p.id == "p_b1"),
+        "重载失败后原点位必须仍在调度中"
+    );
+
+    scheduler.stop().await;
+}
+
+/// 状态迁移一致性：resume_bus 的重载失败时采集组仍未恢复，暂停标记必须保留。
+#[tokio::test]
+async fn resume_bus_restores_paused_mark_when_reload_fails() {
+    let metrics = Arc::new(Metrics::new());
+    let collectors: HashMap<String, Arc<dyn Collector>> =
+        [("b1".to_string(), test_collector("b1"))]
+            .into_iter()
+            .collect();
+    let pts = vec![point("p_b1", "b1", "1")];
+
+    let scheduler = Arc::new(Scheduler::new(
+        collectors,
+        pts.clone(),
+        test_pipeline(metrics.clone()),
+        metrics.clone(),
+    ));
+    scheduler.start();
+    scheduler
+        .pause_bus("b1", pts.clone())
+        .await
+        .expect("首次暂停应成功");
+    *scheduler.fail_reload_injector.lock() = Some("injected".to_string());
+
+    let err = scheduler
+        .resume_bus("b1", pts.clone())
+        .await
+        .expect_err("注入失败时 resume_bus 必须返回错误");
+    assert!(err.contains("injected"), "错误原因应透传: {err}");
+    assert!(
+        scheduler.is_bus_paused("b1"),
+        "恢复失败后必须保留暂停标记（采集组实际未重建）"
+    );
+    assert!(
+        !scheduler.points.lock().iter().any(|p| p.id == "p_b1"),
+        "恢复失败后点位不得凭空回到调度"
+    );
+
+    scheduler.stop().await;
+}
+
 // =========================================================================
 // F-11 采集时序快照（timeline.rs）
 //

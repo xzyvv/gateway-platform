@@ -28,6 +28,21 @@ pub fn gateway_runtime_without_buses_for_test() -> Arc<GatewayRuntime> {
 /// 测试专用：同 [`gateway_runtime_without_buses_for_test`]，但允许注入自定义
 /// [`SerialManager`]（U-5/U-6 需要假打开器验证串口交接顺序与失败自愈）。
 pub fn gateway_runtime_with_serial_mgr_for_test(serial_mgr: SerialManager) -> Arc<GatewayRuntime> {
+    gateway_runtime_with_serial_mgr_inner(serial_mgr, None)
+}
+
+/// 测试专用：自定义 [`SerialManager`] + 共享报警状态（验证热重载失败时报警主题不被部分应用）。
+pub fn gateway_runtime_with_serial_mgr_and_alarm_for_test(
+    serial_mgr: SerialManager,
+    alarm_state: Arc<crate::engine::alarm::AlarmRuntimeState>,
+) -> Arc<GatewayRuntime> {
+    gateway_runtime_with_serial_mgr_inner(serial_mgr, Some(alarm_state))
+}
+
+fn gateway_runtime_with_serial_mgr_inner(
+    serial_mgr: SerialManager,
+    alarm_state: Option<Arc<crate::engine::alarm::AlarmRuntimeState>>,
+) -> Arc<GatewayRuntime> {
     use crate::config::NtpConfig;
     use crate::engine::monitor::health::DiskStatus;
     use crate::platform::NtpManager;
@@ -62,7 +77,7 @@ pub fn gateway_runtime_with_serial_mgr_for_test(serial_mgr: SerialManager) -> Ar
         metrics,
         disk_status: Arc::new(DiskStatus::new()),
         virtual_points: VirtualPointEngine::empty(),
-        alarm_state: None,
+        alarm_state,
         webhook_runtime: None,
     }))
 }

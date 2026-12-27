@@ -4,7 +4,7 @@ use std::sync::atomic::Ordering;
 
 use tokio::io::AsyncWriteExt;
 
-use crate::south::protocol::common::asdu::map_command_confirmation;
+use crate::south::protocol::common::asdu::{asdu_common_addr, map_command_confirmation};
 use crate::south::protocol::{mark_write_uncertain_with, CollectorError, CollectorResult};
 
 use super::frames::{
@@ -71,8 +71,11 @@ impl Iec104Collector {
                         if let Some((resp_type, resp_ioa, cot, negative)) =
                             parse_command_confirmation(asdu_data, self.asdu_addr_len)
                         {
-                            // 串行下发命令，仅接受本命令类型 + IOA 的确认；其他视为噪声继续等待
+                            // 串行下发命令，仅接受本命令类型 + IOA + 公共地址的确认；其他视为噪声继续等待
                             if resp_type != type_id || resp_ioa != ioa {
+                                continue;
+                            }
+                            if asdu_common_addr(asdu_data, self.asdu_addr_len) != Some(1) {
                                 continue;
                             }
                             break map_command_confirmation(cot, negative, ioa);

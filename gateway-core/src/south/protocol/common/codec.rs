@@ -127,6 +127,11 @@ fn hex_lo(b: u8) -> u8 {
 /// 每个字节高/低 4 位必须是 0-9，出现 0x0A-0x0F 视为非法返回 None
 /// （上层据此标记 Bad，不再静默跳过）。DLT645 / CJT188 共用。
 pub(crate) fn decode_bcd_value(bytes: &[u8]) -> Option<f64> {
+    // 空数据区不是合法的 0：DLT645/CJT188 读响应只剩 DI/前缀而无值字节时必须判 Bad，
+    // 否则畸形响应会被误报为 Good 0。
+    if bytes.is_empty() {
+        return None;
+    }
     let mut value: i64 = 0;
     for &b in bytes.iter().rev() {
         let hi = (b >> 4) & 0x0F;

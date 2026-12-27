@@ -2305,7 +2305,7 @@ async function testPhase4Fixes() {
     assert.ok(html.includes('id="chTimeout"') && html.includes('id="chRetry"') && html.includes('id="chGap"') && html.includes('id="mTimingSec"'), '通道块缺少通信时序字段');
     assert.ok(lb.includes('const timing = c.timing || {}') && lb.includes('bus.retry_count = chRetry') && !lb.includes('drvTimeoutEdited'), 'live-bridge 未按通道级时序写回总线或仍残留驱动级覆盖逻辑');
     assert.ok(wb.includes("ratioSec.hidden = !elec") && !wb.includes("hide('#devRatioSec', false)"), '非电表设备未隐藏 PT/CT 与综合变比');
-    assert.ok(wb.includes(": '从站地址'") && !wb.includes("? '端口号' : '从站地址'") && wb.includes('const start = 1;') && !wb.includes('const start = isNet ? 502 : 1;'), 'Modbus 设备地址标签或默认值仍按端口号 502 处理');
+    assert.ok(model.includes("label:'从站地址'") && wb.includes('devAddrRule(') && !wb.includes("? '端口号' : '从站地址'") && wb.includes('const start = 1;') && !wb.includes('const start = isNet ? 502 : 1;'), 'Modbus 设备地址标签或默认值仍按端口号 502 处理');
     assert.ok(html.includes('换算倍率（固定）') && !html.includes('偏移（固定）') && !html.includes('数据点上报策略（周期 / 快照 / 聚合 / 死区 / 心跳）'), '点位弹窗倍率命名或已移除的上报策略说明未清理');
     assert.ok(html.includes('id="dByteFld"') && html.includes('id="dWordFld"') && read('config-io.js').includes('function syncByteOrderVisibility'), '单寄存器数据类型未隐藏字节序/字序');
     assert.ok(!model.includes("k:'reportPolicy'") && !model.includes("'reportPolicy'"), '点位表仍展示上报策略列');
@@ -2407,6 +2407,61 @@ function testNorthBatch4() {
   });
 }
 
+function testSouthConfigFixes() {
+  const extractTop = (src, name) => {
+    const m = src.match(new RegExp(`function ${name}\\([^]*?\\n\\}`));
+    assert.ok(m, `未找到函数 ${name}`);
+    return m[0];
+  };
+  check('南向配置：DLT645/CJT188 表地址按 12/14 位 BCD 校验，不再套用 Modbus 1~247', () => {
+    const modelSrc = read('model.js');
+    const ctx = {};
+    vm.createContext(ctx);
+    vm.runInContext(
+      "const NATIVE_PROTO_CODES = ['iec101','iec104','bacnet','s7comm','mc','opcua'];\n"
+        + extractTop(modelSrc, 'devAddrRule') + '\n' + extractTop(modelSrc, 'devAddrErr')
+        + '\n;globalThis.rule = devAddrRule; globalThis.err = devAddrErr;',
+      ctx
+    );
+    assert.equal(ctx.rule('dlt645').label, '表地址');
+    assert.equal(ctx.rule('cjt188').label, '表地址');
+    assert.equal(ctx.err('123456789012', 'dlt645'), '', '12 位 DLT645 表地址应通过');
+    assert.match(ctx.err('1234567890123', 'dlt645'), /12 位/, '超长 DLT645 表地址应拒绝');
+    assert.equal(ctx.err('12345678901234', 'cjt188'), '', '14 位 CJT188 表地址应通过');
+    assert.match(ctx.err('123456789012345', 'cjt188'), /14 位/, '超长 CJT188 表地址应拒绝');
+    assert.match(ctx.err('12A', 'dlt645'), /纯数字/, '非数字表地址应拒绝');
+    assert.equal(ctx.err('247', 'modbus'), '', 'Modbus 247 仍合法');
+    assert.match(ctx.err('248', 'modbus'), /1 ~ 247/, 'Modbus 248 仍拒绝');
+    assert.equal(ctx.err('plc-1', 's7comm'), '', '原生协议地址仍允许短标识');
+    const devSrc = read('workbench.js');
+    assert.ok(devSrc.includes('devAddrErr(d.addr, d.editProtoCode)'), '设备弹窗未接入 devAddrErr');
+    assert.ok(devSrc.includes('devAddrErr(addr, code)'), '新建链路表单未接入 devAddrErr');
+    assert.ok(devSrc.includes('devAddrRule(m.proto).label') && devSrc.includes('devAddrRule(code).label'), '地址标签未按协议口径切换');
+  });
+
+  check('南向运行态：暂停总线上的设备在状态刷新后标记离线，不再误显示在线', () => {
+    const lbm = fs.readFileSync(path.join(JS_DIR, 'live-bridge-model.js'), 'utf8').replace(/\r\n/g, '\n');
+    const start = lbm.indexOf('  function applyStatus(status, updateOffline){');
+    assert.ok(start >= 0, '未找到 applyStatus');
+    const end = lbm.indexOf('\n  }\n', start);
+    assert.ok(end > start, 'applyStatus 函数边界异常');
+    const fnSrc = lbm.slice(start, end + 4).replace(/^  /gm, '');
+    const ctx = {
+      state: { pausedBuses: new Set(['b1']) },
+      devicePoints: { d1: [{ pid: 'p1' }], d2: [{ pid: 'p2' }] },
+      deviceMeta: { d1: { chId: 'b1' }, d2: { chId: 'b2' } },
+      fmtVal: v => String(v),
+      mapQuality: () => 'GOOD',
+    };
+    vm.createContext(ctx);
+    vm.runInContext(fnSrc + '\n;globalThis.applyStatus = applyStatus;', ctx);
+    const status = { point_rows: [{ point_id: 'p2', last_good_value: 1, quality: 'good', consecutive_failures: 0 }] };
+    ctx.applyStatus(status, true);
+    assert.equal(ctx.deviceMeta.d1.offline, true, '暂停总线设备必须判离线');
+    assert.equal(ctx.deviceMeta.d2.offline, false, '采集中设备应保持在线');
+  });
+}
+
 await testDebtFixes();
 await testNorthBatch3();
 await testNorthBatch4();
@@ -2428,6 +2483,7 @@ await testLoginLogout();
 testCsvGuard();
 testIdUniqueness();
 testOverviewHealthMapping();
+testSouthConfigFixes();
 testSourceGuards();
 
 if (process.exitCode) {

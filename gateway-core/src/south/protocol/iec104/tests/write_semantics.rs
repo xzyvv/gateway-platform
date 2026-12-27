@@ -14,6 +14,11 @@ use crate::south::protocol::CollectorError;
 ///
 /// `cot = None` 时对命令保持沉默（模拟从站不回）。
 async fn command_slave(listener: tokio::net::TcpListener, cot: Option<u8>) {
+    command_slave_with_ca(listener, cot, 1).await;
+}
+
+/// 同 [`command_slave`]，但命令确认使用指定公共地址 `ca`。
+async fn command_slave_with_ca(listener: tokio::net::TcpListener, cot: Option<u8>, ca: u16) {
     let Ok((mut stream, _)) = listener.accept().await else {
         return;
     };
@@ -47,7 +52,7 @@ async fn command_slave(listener: tokio::net::TcpListener, cot: Option<u8>) {
         return;
     }
     // 确认 ASDU：类型 45（单点命令）+ COT + CA(2 字节) + IOA(3 字节) + 命令值
-    let mut asdu = build_command_asdu(TYPE_C_SC_NA_1, 1, 2, 100, 0x81);
+    let mut asdu = build_command_asdu(TYPE_C_SC_NA_1, ca, 2, 100, 0x81);
     asdu[2] = cot; // COT 低字节（OA 在 asdu[3]）
     let frame = build_iframe(1, 2, &asdu).expect("命令确认 I-frame 构造失败");
     let _ = stream.write_all(&frame).await;
@@ -174,6 +179,37 @@ async fn no_confirmation_is_write_uncertain() {
     assert!(
         matches!(err, CollectorError::WriteUncertain(_)),
         "unexpected: {err:?}"
+    );
+    server.abort();
+}
+
+/// 公共地址不匹配的确认帧属于其它从站/噪声，绝不能把本命令误判为成功。
+#[tokio::test]
+async fn confirmation_with_wrong_common_address_must_not_be_accepted() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("绑定假从站端口");
+    let addr = listener.local_addr().expect("取本地端口").to_string();
+    let server = tokio::spawn(command_slave_with_ca(
+        listener,
+        Some(COT_ACTIVATION_CONFIRMATION as u8),
+        2,
+    ));
+
+    let collector = Iec104Collector::new(
+        addr,
+        "bus_iec104_cmd_ca".to_string(),
+        Duration::from_millis(300),
+        2,
+    );
+
+    let err = collector
+        .write(&control_point(), 1.0)
+        .await
+        .expect_err("公共地址不匹配的确认不得判成功");
+    assert!(
+        matches!(err, CollectorError::WriteUncertain(_)),
+        "忽略错配确认后应等到超时（结果未知），实际: {err:?}"
     );
     server.abort();
 }

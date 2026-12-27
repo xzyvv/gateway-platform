@@ -68,6 +68,14 @@ fn test_parse_object_address_numeric() {
     assert_eq!(i, 100);
 }
 
+/// BACnet Object ID 的 type 只有 10 位：1024 若被接受会在 <<22 时回绕成 AI:0。
+#[test]
+fn test_parse_object_address_rejects_object_type_overflow() {
+    assert!(BacnetCollector::parse_object_address("1023:1").is_ok());
+    assert!(BacnetCollector::parse_object_address("1024:1").is_err());
+    assert!(BacnetCollector::parse_object_address("65535:1").is_err());
+}
+
 #[test]
 fn test_parse_real() {
     // Standard: (4 << 4) | TAG_REAL(4) = 0x44, then 0.5 f32 big-endian

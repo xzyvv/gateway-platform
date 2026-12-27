@@ -35,6 +35,29 @@ const PROTO_ADAPTER = {
 /* 前端已接入配置表单的原生协议 code（Modbus 之外）：测点使用协议原生地址与数据类型，不再套用 Hex/DI 规则 */
 const NATIVE_PROTO_CODES = ['iec101','iec104','bacnet','s7comm','mc','opcua'];
 const isNativeProto = proto => NATIVE_PROTO_CODES.indexOf(proto) >= 0;
+/* 设备地址口径：原生协议是任意短标识；DL/T 645 / CJ/T 188 是 BCD 表地址（12/14 位纯数字）；
+   其余（Modbus）是 1~247 从站号。后端校验同口径，避免前端把真实表地址拦掉。 */
+function devAddrRule(protoCode){
+  if(NATIVE_PROTO_CODES.indexOf(protoCode) >= 0) return {label:'设备地址', kind:'native'};
+  if(protoCode === 'dlt645' || protoCode === 'cjt188'){
+    return {label:'表地址', kind:'meter', max: protoCode === 'dlt645' ? 12 : 14};
+  }
+  return {label:'从站地址', kind:'modbus', min: 1, max: 247};
+}
+function devAddrErr(addr, protoCode){
+  const r = devAddrRule(protoCode);
+  if(r.kind === 'native') return (!addr || addr.length > 32) ? '设备地址不能为空且不超过 32 个字符' : '';
+  if(r.kind === 'meter'){
+    if(!addr) return '表地址不能为空';
+    if(!/^\d+$/.test(addr)) return '表地址必须是纯数字（BCD）';
+    if(addr.length > r.max) return `表地址不能超过 ${r.max} 位（${protoCode === 'dlt645' ? 'DL/T 645' : 'CJ/T 188'}）`;
+    return '';
+  }
+  if(!/^\d+$/.test(addr)) return '地址必须是整数';
+  const n = Number(addr);
+  if(!(n >= r.min && n <= r.max)) return 'Modbus 从站地址必须在 1 ~ 247 之间';
+  return '';
+}
 /* 协议是否支持写入：能力位来自后端 GET /api/protocols 的 capabilities.supports_write
    （live-bridge 在整体拉取时缓存）。mock 模式或能力未知时返回 true，不凭空禁用既有操作；
    能力为 false 时，点位读写权限只能设为「只读」，写值入口也应拦截。 */

@@ -141,6 +141,12 @@ pub(crate) fn parse_area_address(
         'X' => {
             // 位地址："0.1" → byte=0, bit=1
             let parts: Vec<&str> = offset_str.split('.').collect();
+            if parts.len() > 2 {
+                return Err(CollectorError::InvalidConfig(format!(
+                    "invalid bit offset: {}",
+                    offset_str
+                )));
+            }
             let byte_offset: u32 = parts[0].parse().map_err(|_| {
                 CollectorError::InvalidConfig(format!("invalid bit offset: {}", offset_str))
             })?;
@@ -194,6 +200,15 @@ pub(crate) fn parse_area_address(
             )));
         }
     };
+
+    // S7 地址是 24 位位地址：byte_offset * 8 + bit_offset 必须 <= 0xFFFFFF。
+    // 超出后组帧处 *8 会在 debug 构建 panic、release 回绕到错误地址。
+    if byte_offset > 0x001F_FFFF {
+        return Err(CollectorError::InvalidConfig(format!(
+            "S7 address offset out of 24-bit range: {} (max byte offset 2097151)",
+            offset_str
+        )));
+    }
 
     Ok(S7Address {
         area,

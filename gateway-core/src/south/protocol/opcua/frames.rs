@@ -71,6 +71,8 @@ pub(crate) fn extract_value(dv: &DataValue) -> CollectorResult<f64> {
         Some(variant) => match variant {
             opcua::types::Variant::Double(v) => Ok(*v),
             opcua::types::Variant::Float(v) => Ok(*v as f64),
+            opcua::types::Variant::SByte(v) => Ok(*v as f64),
+            opcua::types::Variant::Byte(v) => Ok(*v as f64),
             opcua::types::Variant::Int16(v) => Ok(*v as f64),
             opcua::types::Variant::UInt16(v) => Ok(*v as f64),
             opcua::types::Variant::Int32(v) => Ok(*v as f64),
