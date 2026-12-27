@@ -277,6 +277,16 @@ pub fn reverse_convert(point: &PointConfig, value: f64) -> f64 {
 /// 生效范围与读路径 [`convert_value`] 完全一致（共用同一套 [`ratio_scope`] 判定）：
 /// 电压只吃 PT、电流只吃 CT、功率/电量两者都吃、功率因数都不吃。
 /// 变比为 0 / 非有限值时不反算——除零会把写入值变成 inf，比不还原更糟。
+/// 写后读回比对使用的量化步长（一次侧口径）。
+///
+/// 原始值最小步长为 1，经 `scale` 与生效的 CT/PT 变比放大后，一次侧读数
+/// 的量化步长为 `|scale| × ratio`；读回容差必须按这个步长取半，否则带变比
+/// 的点位（如 0.1 × 30）正常四舍五入误差会被误判为「写入未生效」。
+pub fn readback_quant_step(point: &PointConfig) -> f64 {
+    let ratio = effective_ratio(point).unwrap_or(1.0);
+    point.scale * ratio
+}
+
 fn effective_ratio(point: &PointConfig) -> Option<f64> {
     let scope = ratio_scope(point.unit.as_deref());
     let mut product = 1.0;

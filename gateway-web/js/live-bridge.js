@@ -79,6 +79,11 @@
       }
       await refreshStatus();
     }catch(err){
+      /* 部分总线暂停/恢复失败时，后端已处于部分生效状态：重新拉取暂停集合同步 UI，
+         避免 state.pausedBuses 与运行态分叉（否则界面仍显示旧运行状态）。 */
+      const fresh = await GwApi.getPausedBuses().catch(() => null);
+      if(fresh && Array.isArray(fresh.paused_buses)) applyPausedBuses(fresh.paused_buses);
+      try{ await refreshStatus(); }catch(_e){}
       if(typeof toast === 'function') toast('运行操作失败：' + ((err && err.message) || '未知错误'));
     }
     return true;

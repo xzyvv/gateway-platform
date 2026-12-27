@@ -404,6 +404,44 @@ fn read_write_round_trip_is_symmetric_for_every_unit_scope() {
     }
 }
 
+/// 写后读回容差步长必须包含生效的 CT/PT 变比：0.1 × 30 = 3.0 一次侧步长，
+/// 否则写入 100A、设备四舍五入到 99A 会被误判为「未生效」。
+#[test]
+fn readback_quant_step_includes_effective_ratio() {
+    use crate::south::protocol::decode::readback_quant_step;
+
+    let ct = PointConfig {
+        unit: Some("A".into()),
+        scale: 0.1,
+        ct_ratio: Some(30.0),
+        ..Default::default()
+    };
+    assert!((readback_quant_step(&ct) - 3.0).abs() < 1e-9);
+
+    let pt = PointConfig {
+        unit: Some("V".into()),
+        scale: 0.1,
+        pt_ratio: Some(100.0),
+        ..Default::default()
+    };
+    assert!((readback_quant_step(&pt) - 10.0).abs() < 1e-9);
+
+    // 功率因数不乘变比；普通点位无变比时保持 scale
+    let pf = PointConfig {
+        unit: Some("cosφ".into()),
+        scale: 0.01,
+        ct_ratio: Some(30.0),
+        pt_ratio: Some(100.0),
+        ..Default::default()
+    };
+    assert!((readback_quant_step(&pf) - 0.01).abs() < 1e-9);
+    let plain = PointConfig {
+        scale: 0.1,
+        ..Default::default()
+    };
+    assert!((readback_quant_step(&plain) - 0.1).abs() < 1e-9);
+}
+
 /// DLT645/CJT188 二进制写值编码：非有限值与越界值必须拒绝（不得 `as` 静默截断）
 #[test]
 fn encode_value_by_type_rejects_non_finite_and_out_of_range() {

@@ -2407,7 +2407,7 @@ function testNorthBatch4() {
   });
 }
 
-function testSouthConfigFixes() {
+async function testSouthConfigFixes() {
   const extractTop = (src, name) => {
     const m = src.match(new RegExp(`function ${name}\\([^]*?\\n\\}`));
     assert.ok(m, `未找到函数 ${name}`);
@@ -2461,6 +2461,51 @@ function testSouthConfigFixes() {
     assert.ok(serSrc.includes('backendDataTypeOf(p.type, rp && rp.data_type, bproto)'), 'serializeConfig 未传入协议');
     const pushSrc = read('live-bridge-push.js');
     assert.ok(pushSrc.includes('|| null, frontProto)'), '模板序列化未传入模板协议');
+  });
+
+  check('南向配置：Modbus 地址 + 寄存器宽度越过 65535 前端即拦截', () => {
+    const pdSrc = read('point-drawer.js');
+    const m = pdSrc.match(/function modbusSpanError\([^]*?\n\}/);
+    assert.ok(m, '未找到 modbusSpanError');
+    const ctx = {
+      parseAddr: s => String(s),
+      addrNum: s => { const n = Number(s); return Number.isFinite(n) ? n : null; }
+    };
+    vm.createContext(ctx);
+    vm.runInContext(m[0] + '\n;globalThis.f = modbusSpanError;', ctx);
+    assert.ok(ctx.f('保持寄存器(4xxxx)', 'Float', '65535').includes('越界'), 'Float 在 65535 应越界');
+    assert.ok(ctx.f('输入寄存器(3xxxx)', 'Float', '65535').includes('越界'), '输入寄存器 Float 应越界');
+    assert.equal(ctx.f('保持寄存器(4xxxx)', 'Float', '65534'), '', '65534 + 2 应合法');
+    assert.equal(ctx.f('保持寄存器(4xxxx)', 'Word', '65535'), '', 'Word 单寄存器 65535 合法');
+    assert.equal(ctx.f('线圈(0xxxx)', 'Float', '65535'), '', '线圈按位计宽 1');
+    assert.ok(pdSrc.includes("modbusSpanError(reg, $('#dType').value, addr)"), '保存前未调用 Modbus 区间校验');
+  });
+
+  await checkAsync('南向运行态：暂停/恢复部分失败后同步真实暂停集合与状态', async () => {
+    const lb = read('live-bridge.js');
+    const m = lb.match(/async function runtimeAction\([^]*?\n  \}/);
+    assert.ok(m, '未找到 runtimeAction');
+    let applied = null;
+    let refreshed = 0;
+    const ctx = {
+      isLive: () => true,
+      state: { pausedBuses: new Set(['b1']) },
+      channelConfigs: { b1: {}, b2: {} },
+      GwApi: {
+        getPausedBuses: async () => ({ paused_buses: ['b1'] }),
+        resumeBus: async name => { if (name === 'b1') throw new Error('resume failed'); },
+        pauseBus: async () => {}
+      },
+      applyPausedBuses: list => { applied = list; },
+      refreshStatus: async () => { refreshed++; },
+      toast: () => {},
+      logRuntimeEvent: () => {}
+    };
+    vm.createContext(ctx);
+    vm.runInContext(m[0] + '\n;globalThis.f = runtimeAction;', ctx);
+    await ctx.f('collect');
+    assert.deepEqual(applied, ['b1'], '部分失败后必须按后端真实暂停集合刷新前端状态');
+    assert.equal(refreshed, 1, '失败后应刷新状态');
   });
 
   check('南向配置：电表直配点位显式变比不再按设备默认值清空', () => {
@@ -2574,7 +2619,7 @@ await testLoginLogout();
 testCsvGuard();
 testIdUniqueness();
 testOverviewHealthMapping();
-testSouthConfigFixes();
+await testSouthConfigFixes();
 testSourceGuards();
 
 if (process.exitCode) {

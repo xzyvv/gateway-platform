@@ -262,7 +262,11 @@ async fn execute_single(
                 match tokio::time::timeout(budget, collector.read(&point)).await {
                     Ok(Ok(dp)) => {
                         if matches!(dp.quality, Quality::Good) {
-                            if write_readback_matches(w.value, dp.value, point.scale) {
+                            if write_readback_matches(
+                                w.value,
+                                dp.value,
+                                crate::south::protocol::decode::readback_quant_step(&point),
+                            ) {
                                 tracing::info!(
                                     point = %point.id,
                                     value = w.value,
@@ -440,7 +444,13 @@ async fn execute_batch(
 
             for (idx, (i, p, value, mut item)) in pending_uncertain.into_iter().enumerate() {
                 match values[idx] {
-                    Some(rb) if write_readback_matches(value, rb, p.scale) => {
+                    Some(rb)
+                        if write_readback_matches(
+                            value,
+                            rb,
+                            crate::south::protocol::decode::readback_quant_step(&p),
+                        ) =>
+                    {
                         tracing::info!(
                             point = %p.id,
                             value,

@@ -39,6 +39,19 @@ function checkRegAddr(devId, reg, addr, excludeName){
   }
   return null;
 }
+/* Modbus 地址区间校验：起始地址 + 寄存器宽度不得越过 65535（与后端 point_modbus_span_error 同口径）。
+   Float 占 2 个寄存器；线圈/离散输入按位计 1 个，不受数据类型影响。 */
+function modbusSpanError(reg, type, addr){
+  const a = addrNum(parseAddr(addr));
+  if(a === null) return '';
+  const r = String(reg || '');
+  const isRegister = r.indexOf('(3xxxx)') >= 0 || r.indexOf('(4xxxx)') >= 0;
+  const width = isRegister && String(type || '') === 'Float' ? 2 : 1;
+  if(a + width > 65536){
+    return `Modbus 地址区间越界：起始地址 ${a} + 宽度 ${width} 超过最大地址 65535`;
+  }
+  return '';
+}
 /* ---------- 虚拟点位（公式点位） ----------
    有些工程量不在单个寄存器里：例如安科瑞电表的「吸收有功电能二次侧」由 30064/30065
    两个 16 位寄存器拼成 32 位无符号数，工程量 = (高字 × 65536 + 低字) / 1000。
@@ -656,6 +669,8 @@ function saveDrawer(){
   if(protoCode === 'modbus'){
     const err = checkRegAddr(devId, reg, addr, p.name);
     if(err){ toast(err); markAddrError(true, err); return; }
+    const spanErr = typeof modbusSpanError === 'function' ? modbusSpanError(reg, $('#dType').value, addr) : '';
+    if(spanErr){ toast(spanErr); markAddrError(true, spanErr); return; }
   }else if(native){
     const chk = checkNativeAddr(devId, protoCode, $('#dNatAddr').value, p.name);
     if(chk.err){ toast(chk.err); markAddrError(true, chk.err); return; }
