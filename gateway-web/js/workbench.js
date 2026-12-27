@@ -607,6 +607,12 @@ const isIpv4Text = s => {
 const isPortText = s => /^\d{1,5}$/.test(String(s).trim()) && Number(s) >= 1 && Number(s) <= 65535;
 function validateChForm(net, proto){
   if(!$('#mChName').value.trim()) return '通道名称不能为空';
+  const to = $('#chTimeout').value.trim();
+  if(!/^\d+$/.test(to) || Number(to) < 1) return '超时时间必须是正整数（毫秒）';
+  const rt = $('#chRetry').value.trim();
+  if(!/^\d+$/.test(rt)) return '重试次数必须是非负整数';
+  const gap = $('#chGap').value.trim();
+  if(!/^\d+$/.test(gap) || Number(gap) < 1) return '重试间隔必须是正整数（毫秒）';
   if(!net) return null;
   const a = (typeof protoAdapterMeta === 'function' ? protoAdapterMeta(proto) : {});
   if(a.endpointMode === 'endpoint'){
@@ -628,8 +634,6 @@ function validateChForm(net, proto){
       if(!/^\d{1,3}$/.test(slot) || Number(slot) > 31) return 'S7 槽号必须是 0 ~ 31 的整数';
     }
   }
-  const to = $('#mNetTimeout').value.trim();
-  if(!/^\d+$/.test(to) || Number(to) <= 0) return '网络超时时间必须是正整数（毫秒）';
   return null;
 }
 /* 按协议切换通道表单的协议专属字段：OPC UA 用完整端点，S7 显示机架/槽，IEC104 显示 ASDU 长度，MC 显示帧格式 */
@@ -875,8 +879,8 @@ function applyChLiveFieldGuards(isNew){
     if(note){
       note.textContent = protoNote(channelConfigs[curChId]?.proto || drvProtoOf(chCreateDrv), channelConfigs[curChId]?.mode || (netOfCreate() ? 'network' : 'serial'))
         + (isNew
-          ? ' 实时模式：通道名将作为后端总线标识（唯一），保存后仍可改名并自动同步引用。'
-          : ' 实时模式：通道名称可改（自动同步设备 / 测点引用）；总线启停由采集引擎管理，流控与冗余参数后端未提供，已隐藏。');
+          ? ' 实时模式：通道名将作为后端总线标识（唯一）；超时、重试次数与重试间隔会写入该总线。'
+          : ' 实时模式：通道名称可改（自动同步设备 / 测点引用）；超时、重试次数与重试间隔会写入该总线；总线启停由采集引擎管理，流控与冗余参数后端未提供，已隐藏。');
     }
   }
 }
@@ -906,7 +910,8 @@ function fillChFields(chId, createDrv, row){
     setVal('#mPort', `COM${n}`); setVal('#mBaud', '9600'); setVal('#mData', '8');
     setVal('#mStop', '1'); setVal('#mParity', '无(None)'); setVal('#mFlow', '无');
     setVal('#mIp', `192.168.1.${n}`); setVal('#mPortNo', a.defaultPort || '502');
-    setVal('#mNetTimeout', a.defaultTimeoutMs || '1000');
+    setVal('#chTimeout', a.defaultTimeoutMs || DRV_ACQ_DEFAULT.timeout);
+    setVal('#chRetry', DRV_ACQ_DEFAULT.retry); setVal('#chGap', DRV_ACQ_DEFAULT.gap);
     setVal('#mEndpoint', a.endpointMode === 'endpoint' ? (a.defaultEndpoint || `opc.tcp://127.0.0.1:${a.defaultPort || '4840'}`) : '');
     setVal('#mRack', '0'); setVal('#mSlot', '2'); setVal('#mAsduLen', ''); setVal('#mChVariant', '');
     setVal('#mRedIp', '127.0.0.1'); setVal('#mRedPort', '502');
@@ -930,7 +935,7 @@ function fillChFields(chId, createDrv, row){
   setVal('#chEnabled', c.enabled || '启用');
   if(net){
     const a = typeof protoAdapterMeta === 'function' ? protoAdapterMeta(c.proto) : {};
-    setVal('#mIp', c.network.ip); setVal('#mPortNo', c.network.port); setVal('#mNetTimeout', c.network.timeout);
+    setVal('#mIp', c.network.ip); setVal('#mPortNo', c.network.port);
     setVal('#mEndpoint', c.network.endpoint || (a.endpointMode === 'endpoint'
       ? (c.network.ip ? `opc.tcp://${c.network.ip}:${c.network.port || a.defaultPort || '4840'}` : (a.defaultEndpoint || '')) : ''));
     setVal('#mRack', c.network.rack || '0'); setVal('#mSlot', c.network.slot || '2');
@@ -940,6 +945,14 @@ function fillChFields(chId, createDrv, row){
     setVal('#mPort', c.serial.port); setVal('#mBaud', c.serial.baud); setVal('#mData', c.serial.data);
     setVal('#mStop', c.serial.stop); setVal('#mParity', c.serial.parity); setVal('#mFlow', c.serial.flow);
   }
+  /* 通信时序（通道级）：后端 BusConfig 的 timeout_ms / retry_count / retry_delay_ms */
+  const timing = c.timing || {};
+  const drvCfg = driverConfigs[c.drv || c.proto] || driverConfigs[c.proto] || null;
+  const acq = drvAcq(drvCfg);
+  setVal('#chTimeout', timing.timeout !== undefined && timing.timeout !== null && timing.timeout !== ''
+    ? timing.timeout : (net && c.network.timeout ? c.network.timeout : acq.timeout));
+  setVal('#chRetry', timing.retry !== undefined && timing.retry !== null && timing.retry !== '' ? timing.retry : acq.retry);
+  setVal('#chGap', timing.gap !== undefined && timing.gap !== null && timing.gap !== '' ? timing.gap : acq.gap);
   $('#mSerialSec').style.display = net ? 'none' : '';
   $('#mNetSec').style.display = net ? '' : 'none';
   $('#mRedundantSec').style.display = net ? '' : 'none';
@@ -1011,7 +1024,6 @@ function readChModal(c){
       c.network.ip = $('#mIp').value.trim(); c.network.port = $('#mPortNo').value.trim();
       c.network.endpoint = '';
     }
-    c.network.timeout = $('#mNetTimeout').value.trim();
     c.network.redIp = $('#mRedIp').value; c.network.redPort = $('#mRedPort').value;
     if(a.backend === 's7comm'){ c.network.rack = $('#mRack').value.trim() || '0'; c.network.slot = $('#mSlot').value.trim() || '2'; }
     if(a.backend === 'iec104') c.asduLen = $('#mAsduLen').value;
@@ -1021,6 +1033,9 @@ function readChModal(c){
     c.serial.data = $('#mData').value; c.serial.stop = $('#mStop').value;
     c.serial.parity = $('#mParity').value; c.serial.flow = $('#mFlow').value;
   }
+  const timing = { timeout: $('#chTimeout').value.trim(), retry: $('#chRetry').value.trim(), gap: $('#chGap').value.trim() };
+  c.timing = timing;
+  if(c.mode === 'network') c.network.timeout = timing.timeout;
 }
 /* 渲染 / 更新一个通道树节点 */
 function syncChRow(id, c){
@@ -1069,8 +1084,9 @@ function applyChFormSave(){
       name: $('#mChName').value.trim() || (net ? 'ETH' : 'COM'),
       enabled: '启用',
       serial:{port:'COM1', baud:'9600', data:'8', parity:'无(None)', stop:'1', flow:'无'},
-      network:{ip:'127.0.0.1', port: a.defaultPort || '502', timeout: a.defaultTimeoutMs || '1000',
+      network:{ip:'127.0.0.1', port: a.defaultPort || '502', timeout: a.defaultTimeoutMs || '3000',
         redIp:'127.0.0.1', redPort:'502', endpoint:'', rack:'0', slot:'2'},
+      timing:{timeout:'3000', retry:'3', gap:'1000'},
       asduLen: '', variant: ''
     };
     readChModal(c);
@@ -1587,11 +1603,9 @@ function applyDrvLiveFieldGuards(){
     const protoText = drvNameOf(curDrvId) || ($('#drvName') && $('#drvName').value) || '—';
     const scaleText = ($('#drvScale') && $('#drvScale').value) || '—';
     info.innerHTML = '<span>驱动类型：<b>' + escHtml(protoText) + '</b>（由协议自动派生）</span>'
-      + '<span>下挂规模：<b>' + escHtml(scaleText) + '</b></span>'
-      + '<span>采集周期：由点位表各测点采集周期决定</span>';
+      + '<span>下挂规模：<b>' + escHtml(scaleText) + '</b></span>';
   }
   const hide = (sel, h) => { const el = $(sel); if(el) el.hidden = !!h; };
-  hide('#drvCycleFld', live);
   hide('#drvRunSec', live);
   if(live && $('#drvName')){ $('#drvName').disabled = false; $('#drvName').title = drvCreating ? '新建驱动名称仅作为本地分组显示；保存通道后由后端协议派生' : ''; }
   if(live && $('#drvProto')) $('#drvProto').disabled = !drvCreating;
@@ -1600,8 +1614,8 @@ function applyDrvLiveFieldGuards(){
     if(note){
       const base = note.textContent.split(' 实时模式：')[0];
       const extra = drvCreating
-        ? ' 实时模式：新建驱动先作为本地分组；创建通道并保存后，将按协议派生到网关总线。'
-        : ' 实时模式：响应超时、重试次数与（串口）帧间隔会映射到后端总线并热重载；驱动名称/状态与采集周期由拓扑和点位表决定，不在此修改。';
+        ? ' 实时模式：新建驱动先作为本地分组；创建通道并保存后，将按协议派生到网关总线。超时、重试次数与重试间隔请在通道块配置。'
+        : ' 实时模式：驱动名称/状态由拓扑和协议派生，不在此修改；超时、重试次数与重试间隔统一在通道块配置并写入对应总线。';
       note.textContent = base + extra;
     }
   }
@@ -1617,10 +1631,6 @@ function fillDrvFields(drvId, creating, row){
     sel.value = 'Modbus RTU';
     sel.disabled = false;
     setVal('#drvScale', '—');
-    const acq = DRV_ACQ_DEFAULT;
-    setVal('#drvCycle', acq.cycle); setVal('#drvTimeout', acq.timeout);
-    setVal('#drvRetry', acq.retry); setVal('#drvGap', acq.gap);
-    applyDrvGapState(false);
     setVal('#drvEnabled', '启用');
     applyDrvLiveFieldGuards();
     const blk = $('#objDrvBlock'); if(blk) blk.hidden = false;
@@ -1642,11 +1652,6 @@ function fillDrvFields(drvId, creating, row){
   setVal('#drvProto', proto);
   $('#drvProto').disabled = true;
   setVal('#drvScale', `通道 ${st.chs} · 设备 ${st.devs}`);
-  /* 南向采集参数：每个驱动实例独立存储，缺字段时回落默认值 */
-  const acq = drvAcq(cfg);
-  setVal('#drvCycle', acq.cycle); setVal('#drvTimeout', acq.timeout);
-  setVal('#drvRetry', acq.retry); setVal('#drvGap', acq.gap);
-  applyDrvGapState(netOnly);
   setVal('#drvEnabled', cfg.enabled);
   applyDrvLiveFieldGuards();
   const blk = $('#objDrvBlock'); if(blk) blk.hidden = false;
@@ -1669,13 +1674,6 @@ function openDrvModal(row){
     hideBlock('objDevBlock');
   }
   showUnifiedObjForm('drv');
-}
-/* 网口驱动不需要帧间隔：禁用并说明原因，避免填了却不生效（沿用早期弹窗口径） */
-function applyDrvGapState(netOnly){
-  const el = $('#drvGap'); if(!el) return;
-  el.disabled = !!netOnly;
-  const fld = $('#drvGapFld'); if(fld) fld.hidden = !!netOnly;
-  $('#drvGapHint').textContent = netOnly ? '网口通道为 TCP 流式传输，帧间隔不适用' : '串口相邻帧之间的最小等待；网口通道不适用';
 }
 function closeDrvModal(){
   curDrvId = null; curDrvRow = null; drvCreating = false;
@@ -1704,7 +1702,7 @@ function createDriverFromModal(silent){
   let id = 'D' + Date.now();
   while(driverConfigs[id]) id = 'D' + (Date.now() + Object.keys(driverConfigs).length);
 
-  driverConfigs[id] = {name, enabled: $('#drvEnabled').value || '启用', proto, acq: readDrvAcq(proto)};
+  driverConfigs[id] = {name, enabled: $('#drvEnabled').value || '启用', proto, acq: Object.assign({}, DRV_ACQ_DEFAULT)};
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   const row = document.createElement('div');
   row.className = 'tree-row drv';
@@ -1718,37 +1716,10 @@ function createDriverFromModal(silent){
   return {ok:true, msg:'驱动「' + name + '」已创建', id};
 }
 $('#btnNewDrv').addEventListener('click', openNewDrvModal);
-/* 新建驱动时切协议：网口协议即时禁用帧间隔（与编辑既有驱动同一口径） */
-$('#drvProto').addEventListener('change', () => {
-  const a = PROTO_ADAPTER[$('#drvProto').value] || {};
-  applyDrvGapState(!!(a.network && !a.serial));
-});
-/* 读取并校验南向采集参数：周期 / 超时 / 帧间隔要求正整数毫秒，重试次数允许 0；
-   网口驱动的帧间隔不参与校验（字段已禁用），写回时保留原有值，避免仅打开并保存驱动表单
-   就把网口总线的 retry_delay_ms 改成默认值。 */
-function readDrvAcq(proto, prevAcq){
-  const a = PROTO_ADAPTER[proto || $('#drvProto').value] || {};
-  const netOnly = !!(a.network && !a.serial);
-  const keepGap = prevAcq && prevAcq.gap !== undefined && prevAcq.gap !== null && String(prevAcq.gap).trim() !== ''
-    ? String(prevAcq.gap) : drvAcq(null).gap;
-  return {
-    cycle: $('#drvCycle').value.trim(), timeout: $('#drvTimeout').value.trim(),
-    retry: $('#drvRetry').value.trim(), gap: netOnly ? keepGap : $('#drvGap').value.trim()
-  };
-}
-function validateDrvAcq(proto, prevAcq){
-  const acq = readDrvAcq(proto, prevAcq);
-  if(!/^\d+$/.test(acq.cycle) || Number(acq.cycle) < 1) return '采集周期必须是正整数毫秒';
-  if(!/^\d+$/.test(acq.timeout) || Number(acq.timeout) < 1) return '响应超时必须是正整数毫秒';
-  if(!/^\d+$/.test(acq.retry)) return '重试次数必须是非负整数';
-  if(!$('#drvGap').disabled && (!/^\d+$/.test(acq.gap) || Number(acq.gap) < 1)) return '帧间隔必须是正整数毫秒';
-  return '';
-}
 function validateDrvForm(){
   const editCfg = (!drvCreating && curDrvId) ? driverConfigs[curDrvId] : null;
   if(!drvCreating && !editCfg) return '未找到该驱动的配置';
-  return validateDrvAcq(drvCreating ? $('#drvProto').value
-    : (editCfg && editCfg.proto), editCfg && editCfg.acq);
+  return '';
 }
 function applyDrvFormSave(){
   const bad = validateDrvForm();
@@ -1758,23 +1729,11 @@ function applyDrvFormSave(){
   const cfg = driverConfigs[curDrvId];
   cfg.enabled = $('#drvEnabled').value;
   cfg.name = $('#drvName').value.trim() || curDrvId;
-  cfg.acq = readDrvAcq(cfg.proto, cfg.acq);
-  /* 驱动级超时会应用到该驱动下全部通道：同步本地各通道的超时值，
-     避免随后只改某条通道时把其它通道又写回旧的本地超时 */
-  const acqTimeoutStr = String(cfg.acq.timeout === undefined || cfg.acq.timeout === null ? '' : cfg.acq.timeout).trim();
-  if(acqTimeoutStr){
-    Object.keys(channelConfigs).forEach(id => {
-      const c = channelConfigs[id];
-      if(c && c.mode === 'network' && drvKeyOfChannel(c) === curDrvId && c.network){
-        c.network.timeout = acqTimeoutStr;
-      }
-    });
-  }
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   if(curDrvRow) syncDrvRow(curDrvRow, cfg);
   updateCrumb();   /* 驱动改名后，面包屑要跟着变 */
   const name = cfg.name;
-  return {ok:true, msg: wbIsLive() ? `驱动「${name}」采集参数已更新，正在写入网关…` : `驱动「${name}」参数已保存`};
+  return {ok:true, msg: wbIsLive() ? `驱动「${name}」参数已更新，正在写入网关…` : `驱动「${name}」参数已保存`};
 }
 $('#drvSave').addEventListener('click', () => {
   const r = applyDrvFormSave();
@@ -1817,8 +1776,9 @@ function usedAddrs(chId){
 /* 为新设备挑选空闲地址：串口从 1 起递增找空闲从站号；网络从 502 起找空闲端口 */
 function nextFreeAddr(chId, isNet){
   const used = usedAddrs(chId);
-  const start = isNet ? 502 : 1;
-  const max = isNet ? 65000 : 247;   /* Modbus 从站地址合法范围 1–247 */
+  /* 非原生协议均为 Modbus（含 Modbus TCP）：设备地址是单元标识 / 从站地址，合法范围 1–247，不是 TCP 端口 */
+  const start = 1;
+  const max = 247;
   for(let n = start; n <= max; n++){
     if(!used.has(String(n))) return String(n);
   }
@@ -1849,6 +1809,9 @@ $('#devMeter').innerHTML = METER_TYPES.map(t => `<option>${t}</option>`).join(''
 function updateDevRatio(){
   const ok = v => { const n = Number(v); return isFinite(n) && n > 0 ? n : 1; };
   const elec = $('#devMeter').value === '电表';
+  /* 非电表不乘变比：整块计量参数（PT / CT / 综合变比）隐藏，避免无效配置与误解 */
+  const ratioSec = $('#devRatioSec');
+  if(ratioSec) ratioSec.hidden = !elec;
   const ratioEl = $('#devRatio');
   const ratioText = fmtScale(ok($('#devPt').value) * ok($('#devCt').value));
   if(ratioEl){ if(ratioEl.tagName === 'INPUT') ratioEl.value = ratioText; else ratioEl.textContent = ratioText; }
@@ -1892,7 +1855,7 @@ function fillDevFields(chId, editId){
       setVal('#devCt', m.ct || '1');
     }
     updateDevRatio();
-    $('#devAddrLabel').textContent = isNativeProto(m.proto) ? '设备地址' : (m.chMode === 'network' ? '端口号' : '从站地址');
+    $('#devAddrLabel').textContent = isNativeProto(m.proto) ? '设备地址' : '从站地址';
     applyDevFormLiveState(editId);
   }else{
     const c = channelConfigs[chId] || {};
@@ -1904,8 +1867,8 @@ function fillDevFields(chId, editId){
     setVal('#devName', `设备 ${$$('#tree .tree-row.dev').length + 1} · 新设备`);
     /* 地址取该通道内的空闲号，避免与已有设备重复（此前按设备总数 +1 / 直接复用端口号） */
     const freeAddr = nextFreeAddr(chId, net);
-    setVal('#devAddr', freeAddr);
-    $('#devAddrLabel').textContent = isNativeProto(protoCodeOf(proto)) ? '设备地址' : (net ? '端口号' : '从站地址');
+    setVal('#devAddr', freeAddr || '1');
+    $('#devAddrLabel').textContent = isNativeProto(protoCodeOf(proto)) ? '设备地址' : '从站地址';
     setVal('#devProto', proto);
     setVal('#devCh', chName);
     setVal('#devEnabled', '启用');
@@ -1946,9 +1909,8 @@ function applyDevFormLiveState(editId){
   if(!form) return;
   const hide = (sel, h) => { const el = $(sel); if(el) el.hidden = !!h; };
   hide('#devIdFld', live);
-  /* 计量类型 / PT / CT 已落盘到 DeviceConfig：live 下可见可改，电表设备按变比换算点位 */
+  /* 计量类型已落盘到 DeviceConfig：live 下可见可改；PT / CT 仅电表显示，由 updateDevRatio 控制 */
   hide('#devMeterFld', false);
-  hide('#devRatioSec', false);
   hide('#devRunSec', live);
   const unbound = !!(live && editId && String(editId).indexOf('__unbound__') === 0);
   const note = $('#devNote');
@@ -2006,8 +1968,8 @@ function validateDevForm(){
   }else{
     const addrValue = Number(d.addr);
     if(!/^\d+$/.test(d.addr)) return {ok:false, msg:'地址必须是整数'};
-    if(d.isNetCh ? !(addrValue >= 1 && addrValue <= 65535) : !(addrValue >= 1 && addrValue <= 247)){
-      return {ok:false, msg:d.isNetCh ? '端口号必须在 1 ~ 65535 之间' : 'Modbus 从站地址必须在 1 ~ 247 之间'};
+    if(!(addrValue >= 1 && addrValue <= 247)){
+      return {ok:false, msg:'Modbus 从站地址必须在 1 ~ 247 之间'};
     }
   }
   /* 同通道内地址唯一性校验：Modbus 从站地址重复会导致采集串台 */
@@ -2206,10 +2168,6 @@ function fillLinkDriverNew(proto){
   const sel = $('#drvProto'); drvProtoOptions(sel); sel.value = proto; sel.disabled = true;
   setVal('#drvName', same ? sameName : nextLinkDriverName(proto));
   setVal('#drvScale', '新建');
-  const acq = DRV_ACQ_DEFAULT;
-  setVal('#drvCycle', acq.cycle); setVal('#drvTimeout', acq.timeout);
-  setVal('#drvRetry', acq.retry); setVal('#drvGap', acq.gap);
-  applyDrvGapState(!!(PROTO_ADAPTER[proto] && PROTO_ADAPTER[proto].network && !PROTO_ADAPTER[proto].serial));
   setVal('#drvEnabled', '启用');
   applyDrvLiveFieldGuards();
   const blk = $('#objDrvBlock'); if(blk) blk.hidden = false;
@@ -2237,7 +2195,8 @@ function fillLinkChannel(proto){
   setVal('#mBaud', '9600'); setVal('#mData', '8'); setVal('#mStop', '1');
   setVal('#mParity', '无(None)'); setVal('#mFlow', '无');
   setVal('#mIp', '127.0.0.1'); setVal('#mPortNo', a.defaultPort || '502');
-  setVal('#mNetTimeout', a.defaultTimeoutMs || '1000');
+  setVal('#chTimeout', a.defaultTimeoutMs || DRV_ACQ_DEFAULT.timeout);
+  setVal('#chRetry', DRV_ACQ_DEFAULT.retry); setVal('#chGap', DRV_ACQ_DEFAULT.gap);
   setVal('#mEndpoint', a.endpointMode === 'endpoint' ? (a.defaultEndpoint || `opc.tcp://127.0.0.1:${a.defaultPort || '4840'}`) : '');
   setVal('#mRack', '0'); setVal('#mSlot', '2'); setVal('#mAsduLen', ''); setVal('#mChVariant', '');
   setVal('#mRedIp', '127.0.0.1'); setVal('#mRedPort', '502');
@@ -2249,8 +2208,8 @@ function fillLinkChannel(proto){
   if(wbIsLive()){
     const note = $('#mProtoNote');
     if(note) note.textContent = protoNote(proto, net ? 'network' : 'serial') + (net
-      ? ' 实时模式：通道名将作为后端总线标识（唯一），保存后仍可改名并自动同步引用。'
-      : ' 实时模式：串口通道名即本机 COM 口，需系统存在且未被占用，否则保存会被网关拒绝。');
+      ? ' 实时模式：通道名将作为后端总线标识（唯一）；超时、重试次数与重试间隔会写入该总线。'
+      : ' 实时模式：串口通道名即本机 COM 口，需系统存在且未被占用；超时、重试次数与重试间隔会写入该总线。');
   }
   const blk = $('#objChBlock'); if(blk) blk.hidden = false;
 }
@@ -2306,8 +2265,8 @@ function fillLinkDevice(proto){
     + (linkCtx && linkCtx.templateObj && !linkCtx.templateIsEmpty ? ` 已选模板：${linkCtx.templateObj.name}` : '');
   setVal('#devName', nextLinkDeviceName());
   const freeAddr = nextFreeAddr('__link_new_ch__', net);
-  setVal('#devAddr', freeAddr || (net ? '502' : '1'));
-  $('#devAddrLabel').textContent = isNativeProto(code) ? '设备地址' : (net ? '端口号' : '从站地址');
+  setVal('#devAddr', freeAddr || '1');
+  $('#devAddrLabel').textContent = isNativeProto(code) ? '设备地址' : '从站地址';
   setVal('#devProto', proto);
   setVal('#devCh', chName);
   setVal('#devEnabled', '启用');
@@ -2389,12 +2348,6 @@ function validateLinkForm(){
   }else if(Object.values(driverConfigs).some(c => c && c.name === drvName)){
     return {ok:false, msg:'已存在同名驱动「' + drvName + '」，请换一个名称', sel:'#drvName'};
   }
-  const badAcq = validateDrvAcq(proto, null);
-  if(badAcq){
-    const sel = /采集周期/.test(badAcq) ? '#drvCycle' : /响应超时/.test(badAcq) ? '#drvTimeout'
-      : /重试/.test(badAcq) ? '#drvRetry' : '#drvGap';
-    return {ok:false, msg:badAcq, sel};
-  }
   const chName = $('#mChName').value.trim();
   if(!chName) return {ok:false, msg:'通道名称不能为空', sel:'#mChName'};
   if(wbIsLive() && !/^[A-Za-z0-9_.-]{1,48}$/.test(chName))
@@ -2407,8 +2360,9 @@ function validateLinkForm(){
   const badCh = validateChForm(net, proto);
   if(badCh){
     const sel = /IP|主机/.test(badCh) ? '#mIp' : /端口/.test(badCh) ? '#mPortNo'
-      : /端点/.test(badCh) ? '#mEndpoint' : /超时/.test(badCh) ? '#mNetTimeout'
-        : /机架/.test(badCh) ? '#mRack' : /槽号/.test(badCh) ? '#mSlot' : '#mChName';
+      : /端点/.test(badCh) ? '#mEndpoint' : /超时/.test(badCh) ? '#chTimeout'
+        : /重试间隔/.test(badCh) ? '#chGap' : /重试次数/.test(badCh) ? '#chRetry'
+          : /机架/.test(badCh) ? '#mRack' : /槽号/.test(badCh) ? '#mSlot' : '#mChName';
     return {ok:false, msg:badCh, sel};
   }
   const tplId = $('#newLinkTemplate').value;
@@ -2437,8 +2391,8 @@ function validateLinkForm(){
   }else{
     const n = Number(addr);
     if(!/^\d+$/.test(addr)) return {ok:false, msg:'地址必须是整数', sel:'#devAddr'};
-    if(net ? !(n >= 1 && n <= 65535) : !(n >= 1 && n <= 247))
-      return {ok:false, msg:net ? '端口号必须在 1 ~ 65535 之间' : 'Modbus 从站地址必须在 1 ~ 247 之间', sel:'#devAddr'};
+    if(!(n >= 1 && n <= 247))
+      return {ok:false, msg:'Modbus 从站地址必须在 1 ~ 247 之间', sel:'#devAddr'};
   }
   return {ok:true, proto, net, pa, tpl, tplIsEmpty:!tpl || /^空模板/.test(tpl.name || ''),
     devName, devCode, meterType, ptVal, ctVal, addr, chName};
@@ -2521,8 +2475,6 @@ async function submitLinkForm(){
       driverId = dr.id;
     }else{
       driverId = linkCtx.drvId;
-      const dr = applyDrvFormSave();
-      if(!dr.ok) throw new Error(dr.msg || '驱动参数保存失败');
     }
     /* 2) 通道：复用统一表单的通道创建逻辑 */
     curChId = '__new__'; chCreateDrv = driverId;

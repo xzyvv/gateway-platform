@@ -307,11 +307,11 @@ function updateRatioFieldHints(devId){
   if(elec){
     ctEl.placeholder = `继承设备 ${fmtScale(numOr1(m.ct))}`;
     ptEl.placeholder = `继承设备 ${fmtScale(numOr1(m.pt))}`;
-    if(hint) hint.textContent = `设备「${m.name || ''}」默认 PT ${fmtScale(numOr1(m.pt))} / CT ${fmtScale(numOr1(m.ct))}；此处留空即继承设备默认，填写后仅覆盖当前点位。上报策略在「北向配置 → 目标与参数」设置。`;
+    if(hint) hint.textContent = `设备「${m.name || ''}」默认 PT ${fmtScale(numOr1(m.pt))} / CT ${fmtScale(numOr1(m.ct))}；此处留空即继承设备默认，填写后仅覆盖当前点位。`;
   }else{
     ctEl.placeholder = '如 30';
     ptEl.placeholder = '如 100';
-    if(hint) hint.textContent = `当前设备计量类型为「${meterTypeOf(devId)}」，设备默认变比不生效；仅当该点位需要单独换算时才在此填写 PT / CT（覆盖设备默认）。上报策略在「北向配置 → 目标与参数」设置。`;
+    if(hint) hint.textContent = `当前设备计量类型为「${meterTypeOf(devId)}」，设备默认变比不生效；仅当该点位需要单独换算时才在此填写 PT / CT（覆盖设备默认）。`;
   }
 }
 function renderEffScale(devId, unit, scale){
@@ -650,6 +650,11 @@ function discardPendingPoint(){
 $('#drawerSave').addEventListener('click', saveDrawer);
 const permSelect = $('#dPerm');
 if(permSelect) permSelect.addEventListener('change', () => { syncWriteLimitVisibility(); syncDrawerDirtyTag(); });
+const typeSelect = $('#dType');
+if(typeSelect) typeSelect.addEventListener('change', () => {
+  if(typeof syncByteOrderVisibility === 'function') syncByteOrderVisibility();
+  syncDrawerDirtyTag();
+});
 /* 地址进制切换：仅影响 Modbus 寄存器地址的显示与输入，数据模型恒存十六进制 */
 $('#addrRadix').addEventListener('change', e => {
   addrRadix = e.target.value === 'dec' ? 'dec' : 'hex';

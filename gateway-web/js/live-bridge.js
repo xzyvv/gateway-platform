@@ -332,6 +332,9 @@
       }
       const asduLen = bus.asdu_addr_len === 1 ? '1' : (bus.asdu_addr_len === 2 ? '2' : '');
       const variant = asText(bus.variant || '');
+      const busTimeout = String(bus.timeout_ms === undefined || bus.timeout_ms === null ? 1000 : bus.timeout_ms);
+      const busRetry = String(bus.retry_count === undefined || bus.retry_count === null ? 3 : bus.retry_count);
+      const busGap = String(bus.retry_delay_ms === undefined || bus.retry_delay_ms === null ? 1000 : bus.retry_delay_ms);
       channelConfigs[key] = {
         proto: label, mode: isTcp ? 'network' : 'serial',
         name: key, label: key, enabled: '启用', drv: label, devices: 0,
@@ -344,7 +347,9 @@
           flow: '无'
         },
         network: { ip: ip, port: port, endpoint: endpoint, rack: rack, slot: slot,
-          timeout: String(bus.timeout_ms === undefined || bus.timeout_ms === null ? 1000 : bus.timeout_ms), redIp: '', redPort: '' },
+          timeout: busTimeout, redIp: '', redPort: '' },
+        /* 通道级通信时序：直接对应后端总线 timeout_ms / retry_count / retry_delay_ms */
+        timing: { timeout: busTimeout, retry: busRetry, gap: busGap },
         asduLen: asduLen, variant: variant, _origAsduLen: asduLen, _origVariant: variant
       };
       const cyc = Math.max(1, Math.round(minIntervalSeconds(allPoints, key) * 1000));
@@ -1126,41 +1131,33 @@
       bus.parity = reverseParity(ser.parity);
       bus.data_bits = Number(ser.data) || Number(src.data_bits) || 8;
       bus.stop_bits = Number(ser.stop) || Number(src.stop_bits) || 1;
-      /* 驱动采集参数（timeout / retry / gap）映射到后端 bus 字段：
-         - 仅当用户确实改过驱动弹窗参数（acq 与加载基线 _origAcq 不同）时，才把新值应用到该驱动下所有总线；
-         - 否则每条通道保留自己的后端参数；通道弹窗只改 network.timeout 时只更新当前总线；
-         - cycle 不映射（后端周期由每个点位 interval 决定，live 下驱动弹窗已禁用该字段）。 */
+      /* 通道级通信时序（timeout / retry / gap）直接映射到后端 bus 字段：
+         - 每条通道独立保存自己的超时、重试次数与重试间隔，互不影响；
+         - 已有总线仅在通道表单值确实变化时覆盖对应字段，未改动的总线保持原值；
+         - 周期不在此映射（由每个点位 interval 决定）。 */
+      const timing = c.timing || {};
       const drvKey = c.drv || c.proto;
       const drvCfg = driverConfigs[drvKey] || driverConfigs[c.proto] || null;
       const acq = (drvCfg && drvCfg.acq) ? drvCfg.acq : null;
-      const origAcq = (drvCfg && drvCfg._origAcq) ? drvCfg._origAcq : null;
-      const chTimeout = Number(net.timeout) || 0;
+      const chTimeout = Number(timing.timeout !== undefined && timing.timeout !== '' ? timing.timeout : net.timeout) || 0;
+      const chRetry = Number(timing.retry);
+      const chGap = Number(timing.gap);
       const acqTimeout = acq ? Number(acq.timeout) : NaN;
       const acqRetry = acq ? Number(acq.retry) : NaN;
       const acqGap = acq ? Number(acq.gap) : NaN;
-      const drvTimeoutEdited = !!(origAcq && isFinite(acqTimeout) && acqTimeout >= 1
-        && acqTimeout !== Number(origAcq.timeout));
-      const drvRetryEdited = !!(origAcq && isFinite(acqRetry) && acqRetry >= 0
-        && acqRetry !== Number(origAcq.retry));
-      const drvGapEdited = !!(origAcq && isFinite(acqGap) && acqGap >= 1
-        && acqGap !== Number(origAcq.gap));
       if(!src.port_name){
-        bus.timeout_ms = chTimeout || (isFinite(acqTimeout) ? acqTimeout : 0) || 1000;
-      }else if(drvTimeoutEdited){
-        bus.timeout_ms = acqTimeout;
-      }else if(src.timeout_ms !== undefined && src.timeout_ms !== null
-        && chTimeout >= 1 && chTimeout !== Number(src.timeout_ms)){
-        /* 仅通道弹窗改过该总线超时：只更新当前总线 */
-        bus.timeout_ms = chTimeout;
-      }
-      if(!src.port_name){
-        bus.retry_count = (isFinite(acqRetry) && acqRetry >= 0) ? acqRetry : 3;
-        bus.retry_delay_ms = (isFinite(acqGap) && acqGap >= 1) ? acqGap : 1000;
+        bus.timeout_ms = chTimeout >= 1 ? chTimeout : ((isFinite(acqTimeout) && acqTimeout >= 1) ? acqTimeout : 1000);
+        bus.retry_count = (isFinite(chRetry) && chRetry >= 0) ? chRetry : ((isFinite(acqRetry) && acqRetry >= 0) ? acqRetry : 3);
+        bus.retry_delay_ms = (isFinite(chGap) && chGap >= 1) ? chGap : ((isFinite(acqGap) && acqGap >= 1) ? acqGap : 1000);
         if(!bus.modbus_mode) bus.modbus_mode = 'rtu';
         if(!bus.dlt645_version) bus.dlt645_version = '2007';
       }else{
-        if(drvRetryEdited) bus.retry_count = acqRetry;
-        if(drvGapEdited) bus.retry_delay_ms = acqGap;
+        const srcTimeout = Number(src.timeout_ms === undefined || src.timeout_ms === null ? 1000 : src.timeout_ms);
+        const srcRetry = Number(src.retry_count === undefined || src.retry_count === null ? 3 : src.retry_count);
+        const srcGap = Number(src.retry_delay_ms === undefined || src.retry_delay_ms === null ? 1000 : src.retry_delay_ms);
+        if(chTimeout >= 1 && chTimeout !== srcTimeout) bus.timeout_ms = chTimeout;
+        if(isFinite(chRetry) && chRetry >= 0 && chRetry !== srcRetry) bus.retry_count = chRetry;
+        if(isFinite(chGap) && chGap >= 1 && chGap !== srcGap) bus.retry_delay_ms = chGap;
       }
       outBuses.push(bus);
     });

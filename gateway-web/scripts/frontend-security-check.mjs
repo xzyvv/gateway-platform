@@ -2291,7 +2291,14 @@ async function testPhase4Fixes() {
     assert.ok(pd.includes('function updateRatioFieldHints') && pd.includes('含点位覆盖') && pd.includes("dblclick', e => {"), '点位弹窗未提示继承/覆盖或双击未选中当前行');
     assert.ok(lb.includes("meta.meterType === '电表'") && lb.includes('pt.ct = \'\';'), 'live-bridge 未还原点位变比继承状态');
     assert.ok(lb.includes('c._origAcq = Object.assign({}, c.acq)'), 'live-bridge 保存成功后未推进驱动采集参数基线');
-    assert.ok(wb.includes('同步本地各通道的超时值'), '驱动级超时保存后未同步本地通道超时值');
+    /* 通信时序统一收敛到通道块，驱动块不再暴露重复的超时/重试/周期入口 */
+    assert.ok(!html.includes('id="drvTimeout"') && !html.includes('id="drvRetry"') && !html.includes('id="drvCycle"') && !html.includes('id="mNetTimeout"'), '驱动块/通道网络参数仍残留重复的时序或周期字段');
+    assert.ok(html.includes('id="chTimeout"') && html.includes('id="chRetry"') && html.includes('id="chGap"') && html.includes('id="mTimingSec"'), '通道块缺少通信时序字段');
+    assert.ok(lb.includes('const timing = c.timing || {}') && lb.includes('bus.retry_count = chRetry') && !lb.includes('drvTimeoutEdited'), 'live-bridge 未按通道级时序写回总线或仍残留驱动级覆盖逻辑');
+    assert.ok(wb.includes("ratioSec.hidden = !elec") && !wb.includes("hide('#devRatioSec', false)"), '非电表设备未隐藏 PT/CT 与综合变比');
+    assert.ok(wb.includes(": '从站地址'") && !wb.includes("? '端口号' : '从站地址'") && wb.includes('const start = 1;') && !wb.includes('const start = isNet ? 502 : 1;'), 'Modbus 设备地址标签或默认值仍按端口号 502 处理');
+    assert.ok(html.includes('换算倍率（固定）') && !html.includes('偏移（固定）') && !html.includes('数据点上报策略（周期 / 快照 / 聚合 / 死区 / 心跳）'), '点位弹窗倍率命名或已移除的上报策略说明未清理');
+    assert.ok(html.includes('id="dByteFld"') && html.includes('id="dWordFld"') && read('config-io.js').includes('function syncByteOrderVisibility'), '单寄存器数据类型未隐藏字节序/字序');
     assert.ok(!model.includes("k:'reportPolicy'") && !model.includes("'reportPolicy'"), '点位表仍展示上报策略列');
     assert.ok(!html.includes('id="dAlarmHi"') && !html.includes('id="dAlarmLo"'), '点位配置弹窗仍展示报警阈值（应在报警配置页配置）');
     assert.ok(html.includes('id="dWriteSec"') && pd.includes('function syncWriteLimitVisibility') && pd.includes("p.writeMin = f.writeMin; p.writeMax = f.writeMax;"), '只读点位未隐藏写入保护或保存时覆盖旧报警阈值');

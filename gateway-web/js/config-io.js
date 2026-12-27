@@ -999,8 +999,18 @@ function applyProtoFields(proto, currentType){
     if(inp) inp.placeholder = String(a.addrHint || '').replace(/^如\s*/, '');
   }
   setDrawerTypeOptions(proto, currentType);
+  /* 字节序 / 字序只对多寄存器数值类型（Float）有意义；Word / Short / Boolean 单寄存器时隐藏 */
+  syncByteOrderVisibility();
   /* P2：按协议 supports_write 门控读写权限入口 */
   if(typeof applyPermOptionsForProto === 'function') applyPermOptionsForProto(proto);
+}
+function syncByteOrderVisibility(){
+  const type = ($('#dType') && $('#dType').value) || '';
+  const show = type === 'Float';
+  ['dByteFld', 'dWordFld'].forEach(id => {
+    const el = $('#' + id);
+    if(el) el.hidden = !show;
+  });
 }
 /* 点位配置弹窗：按需显示，保存 / 取消 / 关闭均可收起 */
 const pointBody = $('.point-body');
