@@ -419,6 +419,28 @@ async fn scheduler_reload_contract_paused_bus_and_zero_side_effect_rejection() {
         "prepare 拒绝不得改动暂停状态"
     );
 
+    // 可用总线集合不含已暂停的 b1，且本次重载仍因 ghost 失败：
+    // prepare 阶段不得提前清理 b1 的暂停标记（否则失败后运行态与配置分叉）。
+    scheduler
+        .reload(
+            fake_collectors(&["b2"]),
+            vec![point("ghost", "ghost", None)],
+        )
+        .await;
+    assert!(
+        scheduler.is_bus_paused("b1"),
+        "prepare 失败时不得清理已暂停总线的标记"
+    );
+
+    // 提交成功后，已从配置删除的总线其过期暂停标记应被清理。
+    scheduler
+        .reload(fake_collectors(&["b2"]), vec![point("p2", "b2", None)])
+        .await;
+    assert!(
+        !scheduler.is_bus_paused("b1"),
+        "commit 后应清理不在可用总线集合中的过期暂停标记"
+    );
+
     scheduler.stop().await;
     drop(runtime);
 }

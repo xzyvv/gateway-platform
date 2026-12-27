@@ -429,7 +429,14 @@ impl TransactionPool {
                     return Err(TransactionError::Disconnected);
                 }
                 if active.len() < limit {
-                    let tx_id = self.next_tx_id(); // 跳过 0
+                    // 跳过 0，并跳过仍在途的 tx_id：u16 回绕时若与未完成事务撞号，
+                    // 后到响应会被 deliver 路由到错误事务（甚至错误从站）。
+                    let tx_id = loop {
+                        let id = self.next_tx_id();
+                        if !active.contains_key(&id) {
+                            break id;
+                        }
+                    };
                     let (reply_tx, reply_rx) = oneshot::channel();
                     active.insert(
                         tx_id,

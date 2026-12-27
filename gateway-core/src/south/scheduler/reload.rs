@@ -36,7 +36,7 @@
 //! ## 不变量（由 `gateway-core/tests/reload_contract.rs` 与 `tests.rs` 锁定）
 //! 1. `prepare` 失败零副作用：collectors / points / 采集组 / 暂停标记全部保持原样。
 //! 2. 暂停总线保持暂停：任何点位重载都不得把 `paused_buses` 中的总线重新拉起；
-//!    已不在 `available_buses` 中的过期暂停标记在 prepare 时清理。
+//!    已不在 `available_buses` 中的过期暂停标记在 commit 时清理（prepare 零副作用）。
 //! 3. 组键统一为 `protocol:bus`；仅当组新增、点位全字段变化或总线在 `force_buses`
 //!    中时才重建该组，其余组保持运行不中断。
 //! 4. `commit` 顺序固定：停旧组（按组独立信号并发等待）→ 替换 points → 裁剪
@@ -67,6 +67,8 @@ pub(crate) struct PointsReloadPlan {
     to_rebuild: Vec<(String, String, Vec<PointConfig>)>,
     /// 需要停止且不再重建的组键
     to_stop: Vec<String>,
+    /// 已不在可用总线集合中的过期暂停标记，commit 时清理（prepare 零副作用）
+    stale_paused_buses: Vec<String>,
     /// 无组变化：commit 只需替换 points
     skip: bool,
 }
@@ -141,11 +143,21 @@ impl Scheduler {
         // E1/P1：暂停总线保持暂停——任何点位重载（配置保存、模板刷新、自愈重建）
         // 都不得把 paused_buses 中的总线重新拉起，否则会与占用总线的调试会话抢总线，
         // 且 paused_buses 仍显示“已暂停”，运行态与 API 状态分叉。
-        // 同时清理已不在可用总线集合中的过期暂停标记（如总线已从配置删除）。
-        let paused_snapshot = {
-            let mut paused = self.paused_buses.lock();
-            paused.retain(|bus| available_buses.contains(bus));
-            paused.clone()
+        // 已不在可用总线集合中的过期暂停标记（如总线已从配置删除）记录到计划中，
+        // 等 commit 真正生效时再清理——prepare 失败（如后续校验/落盘失败）必须零副作用。
+        let (paused_snapshot, stale_paused_buses) = {
+            let paused = self.paused_buses.lock();
+            let live: HashSet<String> = paused
+                .iter()
+                .filter(|bus| available_buses.contains(*bus))
+                .cloned()
+                .collect();
+            let stale: Vec<String> = paused
+                .iter()
+                .filter(|bus| !available_buses.contains(*bus))
+                .cloned()
+                .collect();
+            (live, stale)
         };
         let alarm_points = if paused_snapshot.is_empty() {
             None
@@ -262,6 +274,7 @@ impl Scheduler {
             alarm_points,
             to_rebuild,
             to_stop,
+            stale_paused_buses,
             skip,
         })
     }
@@ -277,8 +290,17 @@ impl Scheduler {
             alarm_points: _,
             to_rebuild,
             to_stop,
+            stale_paused_buses,
             skip,
         } = plan;
+
+        // 清理已不在可用总线集合中的过期暂停标记（只在 commit 生效时执行）。
+        if !stale_paused_buses.is_empty() {
+            let mut paused = self.paused_buses.lock();
+            for bus in stale_paused_buses {
+                paused.remove(&bus);
+            }
+        }
 
         if skip {
             *self.points.lock() = new_points;

@@ -2439,6 +2439,64 @@ function testSouthConfigFixes() {
     assert.ok(devSrc.includes('devAddrRule(m.proto).label') && devSrc.includes('devAddrRule(code).label'), '地址标签未按协议口径切换');
   });
 
+  check('南向配置：仪表点位未配置 data_type（默认 BCD）保存时保留 null，不误写成 u16', () => {
+    const serSrc = read('live-bridge-serialize.js');
+    const m = serSrc.match(/function backendDataTypeOf\([^]*?\n  \}/);
+    assert.ok(m, '未找到 backendDataTypeOf');
+    const ctx = {
+      mapType: dt => {
+        if(dt === 'f32' || dt === 'f64') return 'Float';
+        if(dt === 'i16' || dt === 'i32') return 'Short';
+        return 'Word';
+      }
+    };
+    vm.createContext(ctx);
+    vm.runInContext(m[0] + '\n;globalThis.fn = backendDataTypeOf;', ctx);
+    assert.equal(ctx.fn('Word', null, 'dlt645'), null, 'DLT645 默认 BCD 必须保留 null');
+    assert.equal(ctx.fn('Word', undefined, 'cjt188'), null, 'CJT188 默认 BCD 必须保留 null');
+    assert.equal(ctx.fn('Word', 'u16', 'dlt645'), 'u16', '显式 u16 应保留');
+    assert.equal(ctx.fn('Word', 'datetime', 'cjt188'), 'datetime', 'CJT188 datetime 应保留');
+    assert.equal(ctx.fn('Float', null, 'dlt645'), 'f32', '显式 Float 仍映射 f32');
+    assert.equal(ctx.fn('Word', null, 'modbus'), 'u16', 'Modbus Word 仍映射 u16');
+    assert.ok(serSrc.includes('backendDataTypeOf(p.type, rp && rp.data_type, bproto)'), 'serializeConfig 未传入协议');
+    const pushSrc = read('live-bridge-push.js');
+    assert.ok(pushSrc.includes('|| null, frontProto)'), '模板序列化未传入模板协议');
+  });
+
+  check('南向配置：电表直配点位显式变比不再按设备默认值清空', () => {
+    const lbm = fs.readFileSync(path.join(JS_DIR, 'live-bridge-model.js'), 'utf8').replace(/\r\n/g, '\n');
+    assert.ok(lbm.includes("if(meta.meterType === '电表' && expanded)"), '变比清空必须仅作用于模板展开点位');
+  });
+
+  check('南向配置：原生协议地址前端校验与后端解析边界一致（BACnet/MC/OPC UA）', () => {
+    const pdSrc = read('point-drawer.js');
+    const m = pdSrc.match(/function checkNativeAddr\([^]*?\n\}/);
+    assert.ok(m, '未找到 checkNativeAddr');
+    const ctx = { nativeAddrLabelOf: () => '地址', devicePoints: {} };
+    vm.createContext(ctx);
+    vm.runInContext(m[0] + '\n;globalThis.f = checkNativeAddr;', ctx);
+    assert.equal(ctx.f('d', 'iec101', '16777215', null).ok, true);
+    assert.match(ctx.f('d', 'iec101', '16777216', null).err || '', /16777215/);
+    assert.equal(ctx.f('d', 'bacnet', 'analog-input:1', null).ok, true);
+    assert.equal(ctx.f('d', 'bacnet', 'ai:4194303', null).ok, true);
+    assert.equal(ctx.f('d', 'bacnet', '1023:1', null).ok, true);
+    assert.match(ctx.f('d', 'bacnet', '1024:1', null).err || '', /对象类型/);
+    assert.match(ctx.f('d', 'bacnet', 'foo:1', null).err || '', /对象类型/);
+    assert.match(ctx.f('d', 'bacnet', 'analog-input:4194304', null).err || '', /实例号/);
+    assert.equal(ctx.f('d', 'mc', 'D100', null).ok, true);
+    assert.equal(ctx.f('d', 'mc', 'ZR1000', null).ok, true);
+    assert.equal(ctx.f('d', 'mc', 'D16777215', null).ok, true);
+    assert.match(ctx.f('d', 'mc', 'D16777216', null).err || '', /16777215/);
+    assert.ok(ctx.f('d', 'mc', 'D100.5', null).err, 'MC 不接受小数/后缀');
+    assert.ok(ctx.f('d', 'mc', 'QQ10', null).err, 'MC 未知软元件前缀应拒绝');
+    assert.equal(ctx.f('d', 'opcua', 'ns=2;s=Temperature', null).ok, true);
+    assert.equal(ctx.f('d', 'opcua', 'ns=2;s=Temperature Sensor', null).ok, true);
+    assert.equal(ctx.f('d', 'opcua', 'ns=2;i=1001', null).ok, true);
+    assert.equal(ctx.f('d', 'opcua', '2,Temperature', null).ok, true);
+    assert.ok(ctx.f('d', 'opcua', 'ns=2;i=abc', null).err, 'OPC UA 数字 ID 非数字应拒绝');
+    assert.ok(ctx.f('d', 'opcua', 'abc', null).err, 'OPC UA 无命名空间格式应拒绝');
+  });
+
   check('南向运行态：暂停总线上的设备在状态刷新后标记离线，不再误显示在线', () => {
     const lbm = fs.readFileSync(path.join(JS_DIR, 'live-bridge-model.js'), 'utf8').replace(/\r\n/g, '\n');
     const start = lbm.indexOf('  function applyStatus(status, updateOffline){');

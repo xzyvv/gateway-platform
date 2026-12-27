@@ -91,7 +91,7 @@
   }
 
   /* 前端模板点位 → 后端 PointTemplate（以 raw 为底保留未映射字段） */
-  function backendTemplatePoint(p, rawPt){
+  function backendTemplatePoint(p, rawPt, proto){
     const type = mapType(p.type);
     const rawFc = rawPt ? rawPt.function_code : undefined;
     const expectedReg = rawPt ? regOf(rawFc, mapType(rawPt.data_type), 'r') : null;
@@ -126,7 +126,7 @@
     if(rawPt && (rawPt.data_type === null || rawPt.data_type === undefined) && type === 'Word'){
       out.data_type = rawPt.data_type;
     }else{
-      out.data_type = backendDataTypeOf(type, rawPt && rawPt.data_type);
+      out.data_type = backendDataTypeOf(type, rawPt && rawPt.data_type, proto);
     }
     out.default_address = (hasAddr !== null)
       ? hasAddr
@@ -229,7 +229,7 @@
       out.ct_ratio = ctClean;
     }
     const rawPtsByName = new Map(((raw && Array.isArray(raw.points)) ? raw.points : []).map(p => [asText(p && p.name), p]));
-    out.points = (Array.isArray(t.points) ? t.points : []).map(p => backendTemplatePoint(p, rawPtsByName.get(asText(p && p.name)) || null));
+    out.points = (Array.isArray(t.points) ? t.points : []).map(p => backendTemplatePoint(p, rawPtsByName.get(asText(p && p.name)) || null, frontProto));
     return out;
   }
   function planTemplateOps(){

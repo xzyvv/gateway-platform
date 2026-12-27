@@ -243,10 +243,9 @@ impl Iec101Collector {
             );
         }
 
-        let mut cache = self.data.lock().await;
-        for (k, v) in collected {
-            cache.insert(k, v);
-        }
+        // 以本轮总召唤快照整体替换缓存（与 IEC104 一致）：若只合并，设备不再上报
+        // 或已删除的 IOA 会永远保留上一次的 Good 值，现场看到的是陈旧数据。
+        *self.data.lock().await = collected;
         // 总召唤成功说明链路已可用（即使首次复位帧未获响应，也无需每轮重试复位）。
         self.initialized.store(true, Ordering::Relaxed);
         Ok(())

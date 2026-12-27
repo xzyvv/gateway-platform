@@ -108,9 +108,12 @@ pub(crate) fn parse_68_response(
         return Err(CollectorError::InvalidFrame("not a response frame".into()));
     }
     if ctrl & 0x40 != 0 {
-        return Err(CollectorError::InvalidFrame(
-            "device abnormal response".into(),
-        ));
+        // 异常应答（D6=1）是设备明确回话拒绝，不是「响应无法解析」。
+        // 写路径必须定级为 DeviceRejected（确定未生效、可安全重试），
+        // 不能被归入 InvalidFrame → WriteUncertain（结果未知）。
+        return Err(CollectorError::DeviceRejected(format!(
+            "device abnormal response (ctrl=0x{ctrl:02X})"
+        )));
     }
     // D5(0x20) = 后续帧标志。多帧应答数据跨帧续传，本实现基于「一次请求 → 一帧应答」
     // 的单帧事务模型，按单帧解析会截断长数据并静默上报错误值。显式失败优于静默出错。

@@ -450,6 +450,39 @@ async fn test_e2e_read_float_via_interrogation() {
     assert_eq!(dp.point_id, "p1");
 }
 
+/// 新一轮总召唤只返回部分 IOA 时，上一轮缓存中未被上报的 IOA 必须失效，
+/// 不能继续以陈旧 Good 值返回。
+#[tokio::test]
+async fn test_stale_cached_ioa_is_dropped_after_next_interrogation() {
+    let st = stub_state();
+    {
+        let mut g = st.lock().unwrap();
+        g.class2_queue.push(test_var_frame(&float_asdu(100, 1.5)));
+        g.class2_queue.push(test_var_frame(&termination_asdu()));
+    }
+    let bus = spawn_bus(st.clone());
+    let c = Iec101Collector::new("iec101-bus", bus);
+
+    let first = c.read(&point("p1", 100)).await.expect("first read ok");
+    assert!((first.raw_value - 1.5).abs() < 1e-6);
+
+    {
+        let mut g = st.lock().unwrap();
+        g.class2_queue.push(test_var_frame(&float_asdu(200, 2.5)));
+        g.class2_queue.push(test_var_frame(&termination_asdu()));
+    }
+    let pts = vec![point("p1", 100), point("p2", 200)];
+    let res = c.read_batch(&pts).await;
+    assert_eq!(res.len(), 2);
+    assert!(
+        matches!(res[0], Err(crate::south::protocol::CollectorError::NoReply)),
+        "未在本轮总召唤上报的旧 IOA 不得返回缓存值: {:?}",
+        res[0]
+    );
+    let p2 = res[1].as_ref().expect("p2 read ok");
+    assert!((p2.raw_value - 2.5).abs() < 1e-6);
+}
+
 #[tokio::test]
 async fn test_e2e_read_normalized() {
     let st = stub_state();

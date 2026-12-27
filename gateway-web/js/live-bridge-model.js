@@ -132,12 +132,14 @@
     devicePoints[key] = (pts || []).map(p => {
       const pid = p && p.id ? asText(p.id) : '';
       const pt = mapPoint(p, rowByPoint.get(p && p.id), meta.proto);
-      if(meta.meterType === '电表'){
+      /* 模板展开点位（不在 config.points 中）：live 模式下只读，编辑必须去「点位模板」页。
+         后端仅对模板展开点位填入设备级默认变比；直配点位保持显式值，不能按相等清空。 */
+      const expanded = !!(pid && !state.remotePointIds.has(pid));
+      if(meta.meterType === '电表' && expanded){
         if(pt.ct !== '' && Number(pt.ct) === metaCt) pt.ct = '';
         if(pt.pt !== '' && Number(pt.pt) === metaPt) pt.pt = '';
       }
-      /* 模板展开点位（不在 config.points 中）：live 模式下只读，编辑必须去「点位模板」页 */
-      if(pid && !state.remotePointIds.has(pid)){
+      if(expanded){
         state.expandedIds.add(pid);
         pt._backendExpanded = true;
       }

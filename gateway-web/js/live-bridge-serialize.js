@@ -39,8 +39,13 @@
     if(proto === 'modbus') return '空模板_Modbus';
     return '空模板_' + String(proto || '').toUpperCase();
   }
-  function backendDataTypeOf(frontType, remoteDt){
+  function backendDataTypeOf(frontType, remoteDt, proto){
     if(remoteDt && mapType(remoteDt) === frontType) return remoteDt;
+    /* DLT645 / CJT188 未配置 data_type（null）表示默认 BCD 解码；
+       前端把 null 展示为 Word，保存时必须保留 null，不能写成 u16（二进制解码）。 */
+    const p = String(proto || '').toLowerCase();
+    if((p === 'dlt645' || p === 'cjt188') && frontType === 'Word'
+      && (remoteDt === null || remoteDt === undefined)) return null;
     if(frontType === 'Float') return 'f32';
     if(frontType === 'Short') return 'i16';
     if(frontType === 'Boolean') return 'u16';
@@ -51,7 +56,7 @@
     if(byteLabel === '小端' && wordLabel === '低字在前') bo = 'DCBA';
     else if(byteLabel === '大端' && wordLabel === '低字在前') bo = 'CDAB';
     else if(byteLabel === '小端' && wordLabel === '高字在前') bo = 'BADC';
-    if(remoteBo === null && bo === 'ABCD') return null;
+    if((remoteBo === null || remoteBo === undefined) && bo === 'ABCD') return null;
     return bo;
   }
   function backendFcOf(reg, perm){
@@ -326,7 +331,7 @@
           if(p.type === undefined) pt.data_type = rp ? (rp.data_type === undefined ? null : rp.data_type) : null;
           else pt.data_type = String(p.type).trim() === '' ? null : String(p.type).trim();
         }else{
-          pt.data_type = backendDataTypeOf(p.type, rp && rp.data_type);
+          pt.data_type = backendDataTypeOf(p.type, rp && rp.data_type, bproto);
         }
         pt.byte_order = backendByteOrderOf(p.byte, p.word, rp && rp.byte_order);
         if(bproto === 'modbus'){

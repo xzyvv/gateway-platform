@@ -593,11 +593,38 @@ fn golden_v2007_exception_response_is_rejected() {
 
     let loaded = crate::south::protocol::golden::load("dlt645/v2007_exception_response.hex");
     match parse_dlt645_response(&loaded, &addr, Dlt645Version::V2007) {
-        Err(crate::south::protocol::CollectorError::InvalidFrame(msg)) => {
+        Err(crate::south::protocol::CollectorError::DeviceRejected(msg)) => {
             assert!(msg.contains("abnormal"), "应报设备异常应答，实际: {msg}");
         }
-        other => panic!("异常应答必须解析失败，实际: {other:?}"),
+        other => panic!("异常应答必须报 DeviceRejected，实际: {other:?}"),
     }
+}
+
+/// 写命令收到设备异常应答（CTRL 带 0x40）属于设备明确拒绝：
+/// 写结果必须是「确定未生效（Failed）」，不能归入结果未知（Uncertain）触发人工核实。
+#[tokio::test]
+async fn write_exception_response_is_device_rejected_not_uncertain() {
+    use crate::engine::write::WriteOutcome;
+
+    let c = Dlt645Collector::new("dlt645_write_exc", dead_serial_bus("COM9992"));
+    let addr = [0x11, 0x22, 0x33, 0x44, 0x55, 0x66];
+    // 写数据应答异常：CTRL = 0x84 | 0x40 = 0xC4，数据区为错误码
+    let resp = dlt_response(&addr, 0xC4, &[0x01]);
+    let err = c
+        .parse_write_status_response(&resp, &addr, 0x84, true, Some(&[0u8; 4]))
+        .expect_err("异常应答必须失败");
+    assert!(
+        matches!(
+            err,
+            crate::south::protocol::CollectorError::DeviceRejected(_)
+        ),
+        "异常应答应为 DeviceRejected，实际: {err:?}"
+    );
+    assert!(
+        matches!(err.write_outcome(), WriteOutcome::Failed),
+        "设备明确拒绝应定级为 Failed，实际: {:?}",
+        err.write_outcome()
+    );
 }
 
 // =========================================================================

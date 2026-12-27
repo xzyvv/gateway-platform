@@ -166,11 +166,40 @@ function checkNativeAddr(devId, proto, raw, excludeName){
   }else if(proto === 's7comm'){
     if(!/^[A-Za-z0-9_.:-]+$/.test(addr)) return {err:'PLC 地址格式示例：DB1.DBD0 / MW10 / I0.0'};
   }else if(proto === 'bacnet'){
-    if(!/^[A-Za-z0-9_-]+:\d+$/.test(addr)) return {err:'对象地址格式示例：analog-input:1（对象类型:实例号）'};
+    const m = /^([A-Za-z0-9_-]+):(\d+)$/.exec(addr);
+    if(!m) return {err:'对象地址格式示例：analog-input:1（对象类型:实例号）'};
+    const named = ['analog-input','ai','analog-output','ao','analog-value','av',
+      'binary-input','bi','binary-output','bo','binary-value','bv'];
+    const t = m[1].toLowerCase();
+    if(named.indexOf(t) < 0 && (!/^\d+$/.test(t) || Number(t) > 1023)){
+      return {err:'BACnet 对象类型必须为 analog-input 等标准类型或 0 ~ 1023 的数字'};
+    }
+    if(Number(m[2]) > 4194303) return {err:'BACnet 实例号必须在 0 ~ 4194303 之间'};
   }else if(proto === 'mc'){
-    if(!/^[A-Za-z0-9.]+$/.test(addr)) return {err:'软元件地址示例：D100 / M10 / ZR1000'};
+    const prefixes = ['SM','SD','ZR','TN','CN','X','Y','M','L','F','V','B','D','W','R','Z','T','C'];
+    const m = /^([A-Za-z]{1,2})(\d+)$/.exec(addr);
+    if(!m || prefixes.indexOf(m[1].toUpperCase()) < 0) return {err:'软元件地址示例：D100 / M10 / ZR1000'};
+    if(Number(m[2]) > 16777215) return {err:'软元件编号必须在 0 ~ 16777215 之间'};
   }else if(proto === 'opcua'){
-    if(/\s/.test(addr)) return {err:'Node ID 不能包含空白字符，如 ns=2;s=Temperature'};
+    let ok = false;
+    if(addr.indexOf('ns=') === 0){
+      const i = addr.indexOf(';');
+      if(i > 3){
+        const nsPart = addr.slice(3, i), idPart = addr.slice(i + 1);
+        if(/^\d+$/.test(nsPart) && Number(nsPart) <= 65535){
+          if(idPart.indexOf('s=') === 0 || idPart.indexOf('g=') === 0) ok = true;
+          else if(idPart.indexOf('i=') === 0 && /^\d+$/.test(idPart.slice(2))
+            && Number(idPart.slice(2)) <= 4294967295) ok = true;
+        }
+      }
+    }else{
+      const i = addr.indexOf(',');
+      if(i > 0){
+        const nsPart = addr.slice(0, i).trim(), idPart = addr.slice(i + 1).trim();
+        ok = /^\d+$/.test(nsPart) && Number(nsPart) <= 65535 && idPart !== '';
+      }
+    }
+    if(!ok) return {err:'Node ID 格式示例：ns=2;s=Temperature 或 ns=2;i=1001'};
   }
   const key = addr.toLowerCase();
   const hit = (devicePoints[devId] || []).find(p => !p.virt && p.name !== excludeName
@@ -684,7 +713,10 @@ function flashSavedRow(tr){
 }
 /* 地址输入框的错误态：红边框 + 下方一行提示（重复/非法时标出，用户不用看 toast 才知道哪里错） */
 function markAddrError(on, msg){
-  const nat = (typeof isNativeProto === 'function') && isNativeProto(curProto);
+  const tr = $('#pointRows tr.sel');
+  const devId = (pendingPoint && pendingPoint.devId) || (tr && tr.dataset.dev);
+  const proto = (devId && deviceMeta[devId] && deviceMeta[devId].proto) || curProto;
+  const nat = (typeof isNativeProto === 'function') && isNativeProto(proto);
   const inp = nat ? $('#dNatAddr') : $('#dAddr'); if(!inp) return;
   inp.classList.toggle('bad', !!on);
   const other = nat ? $('#dAddr') : $('#dNatAddr');
@@ -696,7 +728,7 @@ function markAddrError(on, msg){
     tip.className = 'd-err';
   }
   if(tip.parentNode !== inp.parentNode) inp.parentNode.appendChild(tip);
-  tip.textContent = on ? (msg || (nat ? nativeAddrLabelOf(curProto) + '不合法或与已有测点重复' : '寄存器地址不合法或与已有测点重复')) : '';
+  tip.textContent = on ? (msg || (nat ? nativeAddrLabelOf(proto) + '不合法或与已有测点重复' : '寄存器地址不合法或与已有测点重复')) : '';
 }
 /* 提交草稿测点：把表单值转成正式测点并写入数据模型 */
 function commitPendingPoint(){
