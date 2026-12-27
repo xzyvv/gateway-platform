@@ -708,9 +708,8 @@ function netOfCreate(){
 function wbConfirmBeforeObjOpen(action){
   if(typeof wbConfirmDiscardObj === 'function' && !wbConfirmDiscardObj(action || '切换对象')) return false;
   if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('切换到对象参数')) return false;
-  /* 已确认丢弃抽屉编辑后立即收起面板，避免 showObjForm 随后再次读到脏状态弹第二次确认 */
-  const pb = document.querySelector('.point-body');
-  if(pb && pb.classList.contains('with-drawer') && typeof closeDrawer === 'function') closeDrawer(true);
+  /* 已确认丢弃弹窗编辑后立即收起弹窗，避免 showObjForm 随后再次读到脏状态弹第二次确认 */
+  if(typeof pointModalOpen === 'function' && pointModalOpen() && typeof closeDrawer === 'function') closeDrawer(true);
   return true;
 }
 function openChModal(row, createDrv){

@@ -56,7 +56,7 @@
 | `devices[]` → `id/name/bus/protocol/address` | `deviceMeta[devKey]` | `devKey = device.id`；`protocol` 派生前端 `proto` 与显示名 |
 | `points[]`（`device_id` 为空） | 「未绑定设备 · `<bus>`」虚拟分组 | 前端按总线归组展示；在设备参数中保存会自动转为真实设备（`device.create` + 批量 `point.update` 绑定该总线全部直配测点） |
 | 新建无模板设备 | 自动套 `空模板_Modbus / 空模板_CJT188 / 空模板_DLT645` | 满足后端 template/protocol 强校验且不展开额外点位（直配模式）；模板文件位于 `templates/builtin/empty_*.json` |
-| 模板展开点位 | `devicePoints[devKey]` 中只读行（`_backendExpanded`） | 来源 `GET /api/devices/:id/points`；不在 `config.points` 中，live 下抽屉字段/保存/删除/就地编辑均禁用并提示到「点位模板」页修改 |
+| 模板展开点位 | `devicePoints[devKey]` 中只读行（`_backendExpanded`） | 来源 `GET /api/devices/:id/points`；不在 `config.points` 中，live 下点位配置弹窗字段/保存/删除/就地编辑均禁用并提示到「点位模板」页修改 |
 | 驱动 / 通道弹窗 | `channelConfigs` + `driverConfigs.acq` | live 可映射：通道名（新建时作为 bus `port_name`）、串口参数、TCP 地址、超时（通道/驱动映射 `timeout_ms`）、重试次数（`retry_count`）、重试间隔（`retry_delay_ms`）；不可映射字段禁用并说明：驱动名称/启用状态/采集周期、通道停用/流控/冗余地址、已有通道改名 |
 | 虚拟点位 | `devicePoints[devKey]` 中 `virt=true` 行（`_vp` 保存后端元数据） | 来源 `GET /api/point-tools/virtual`；`device_id` 为空时挂到未绑定设备/首台设备；新增/修改/删除/重算走 `/api/point-tools/virtual` 专用接口（不入 `config.points`，整包保存时跳过）。公式双向转换：后端 `{point_id}` ↔ 前端源码 R1..Rn + 5 位源寄存器绝对地址（`0/1/3/4` 区号 + `address_num+1`），保存时源寄存器必须能匹配当前设备已有测点；模板虚拟点位仍禁止保存 |
 
@@ -101,10 +101,10 @@
 | 导出 / 导入配置 | `GET /api/config` / `POST /api/config` | 导出为后端格式（凭据脱敏）；导入只接受后端 GatewayConfig 格式并整包热重载 |
 | 模板保存 / 删除 | `POST /api/templates`、`DELETE /api/templates/:name` | 重命名先存新名再删旧名 |
 | 写点位值 | `POST /api/point-tools/write` | 统一弹窗（`#ptWriteModal`）：展示地址/类型/当前值/`write_min~write_max`/可写范围，支持单写与勾选批写、操作人、幂等键、写入后逐点读回核实（`GET /api/points/:id/read`）；结果表逐条展示 status/outcome/quality/原因；5102 结果未知突出提示禁止盲目重试；只读点前端先拦截，后端仍二次校验白名单 |
-| 立即读取点位 | `GET /api/points/:id/read` | 抽屉「读取」按钮：真实发起一次现场采集，回填数值/质量，失败提示后端原因 |
+| 立即读取点位 | `GET /api/points/:id/read` | 点位配置弹窗「读取」按钮：真实发起一次现场采集，回填数值/质量，失败提示后端原因 |
 | 点位回收站 | `GET /api/point-trash`、`POST /api/points/:id/restore`、`DELETE /api/point-trash/:id`、`DELETE /api/point-trash` | 点位「更多 → 点位回收站」弹窗：列表/恢复/彻底删除/清空；恢复或删除后重新拉取模型 |
 | 批量点位工具 | `POST /api/point-tools/find-replace/search|apply`、`POST /api/point-tools/offset/apply`、`GET /api/point-tools/clone/devices`、`POST /api/point-tools/clone/apply` | 点位「更多 → 批量工具」弹窗：查找替换（按字段分组应用）、地址偏移（搜索结果 + 点位表勾选）、克隆设备点位；执行前二次确认，成功/失败后整包刷新模型 |
-| 虚拟点位 CRUD | `GET/POST /api/point-tools/virtual`、`PUT/DELETE /api/point-tools/virtual/:id` | live 下抽屉保存/删除虚拟点位走专用接口（不触发整包 config 写入）；保存成功重新拉取模型；公式引用需匹配已有测点 ID |
+| 虚拟点位 CRUD | `GET/POST /api/point-tools/virtual`、`PUT/DELETE /api/point-tools/virtual/:id` | live 下点位配置弹窗保存/删除虚拟点位走专用接口（不触发整包 config 写入）；保存成功重新拉取模型；公式引用需匹配已有测点 ID |
 | 停止调试 / 开始调试 | `POST /api/buses/:name/pause` / `resume`，`GET /api/buses/paused` | 「暂停全部总线 / 恢复被暂停总线」；状态栏徽标显示 `实时 · 已连接 · 暂停 n/m 条总线` |
 | 连接 / 断开按钮 | 无对应接口 | live 下禁用并提示「通道连接由网关采集引擎自动管理」 |
 | 立即校时 / NTP 配置 | `POST /api/ntp/sync`；`GET /api/config` → `POST /api/config/validate` → `POST /api/config` | 时间分组可编辑 `ntp.server / ntp.sync_interval`（周期分钟→秒），整包保存前二次确认并热重载；其他配置节原样保留 |

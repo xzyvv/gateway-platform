@@ -1002,8 +1002,10 @@ function applyProtoFields(proto, currentType){
   /* P2：按协议 supports_write 门控读写权限入口 */
   if(typeof applyPermOptionsForProto === 'function') applyPermOptionsForProto(proto);
 }
-/* 点位属性面板：按需显示，保存 / 取消 / 关闭均可收起 */
+/* 点位配置弹窗：按需显示，保存 / 取消 / 关闭均可收起 */
 const pointBody = $('.point-body');
+const pointModalMask = $('#pointModalMask');
+function pointModalOpen(){ return !!(pointModalMask && pointModalMask.classList.contains('open')); }
 /* 抽屉字段顺序：表单值与模型值按同一顺序拼接后比较，判断是否有未保存修改 */
 const DRAWER_FIELDS = ['dName','dUnit','dDesc','dType','dReg','dAddr','dNatAddr','dByte','dWord','dDi','dScale','dEnabled','dPerm',
   'dInterval','dTimeout','dOffset',
@@ -1042,7 +1044,7 @@ function drawerModelValues(p){
 }
 /* 只看「表单是否与数据模型不一致」：切换 HEX/DEC 只是显示变化，不会误报为未保存 */
 function drawerDirty(){
-  if(!pointBody.classList.contains('with-drawer')) return false;
+  if(!pointModalOpen()) return false;
   if(pendingPoint) return drawerFormValues() !== drawerModelValues(pendingPoint);
   const tr = $('#pointRows tr.sel');
   const p = tr && devicePoints[tr.dataset.dev] && devicePoints[tr.dataset.dev][+tr.dataset.i];
@@ -1054,20 +1056,21 @@ function confirmDiscardDrawer(action){
   return confirm(`点位属性有未保存的修改，${action}后本次编辑会丢失，确定继续？`);
 }
 function openDrawer(){
-  pointBody.classList.add('with-drawer');
+  if(!pointModalMask) return;
+  pointModalMask.classList.add('open');
   if(typeof syncDrawerDirtyTag === 'function') syncDrawerDirtyTag();
 }
 /* force=true 用于内部场景（保存后收起、切通道清空表格），调用方已确认过才可跳过询问 */
 function closeDrawer(force){
-  if(!force && !confirmDiscardDrawer('关闭面板')) return false;
-  pointBody.classList.remove('with-drawer');
+  if(!force && !confirmDiscardDrawer('关闭弹窗')) return false;
+  if(pointModalMask) pointModalMask.classList.remove('open');
   const dirtyTag = $('#drawerDirtyTag'); if(dirtyTag) dirtyTag.hidden = true;
   return true;
 }
 $('#drawerToggle').addEventListener('click', () => {
-  if(pointBody.classList.contains('with-drawer')){
+  if(pointModalOpen()){
     if(!closeDrawer()) return;
-    toast('点位属性面板已隐藏');
+    toast('点位配置弹窗已关闭');
     return;
   }
   /* 没有选中测点时（含设备无点位的空态）不打开，避免展示上一台设备的残留表单 */
@@ -1075,27 +1078,38 @@ $('#drawerToggle').addEventListener('click', () => {
   if(!tr || !tr.dataset.dev){ toast('当前设备还没有测点，请先新增或导入'); return; }
   openDrawer();
   selectPoint(tr);
-  toast('点位属性面板已显示');
+  toast('点位配置弹窗已打开');
 });
-/* 关闭抽屉：有未保存修改先确认，确认后再丢弃新增草稿 */
+/* 关闭弹窗：有未保存修改先确认，确认后再丢弃新增草稿 */
 $('#drawerX').addEventListener('click', () => {
   if(!closeDrawer()) return;
   const wasPending = discardPendingPoint();
   if(!wasPending) toast('已取消修改');
 });
-/* 抽屉内回车 = 保存：只在输入框里生效，避免抢掉按钮 / 下拉的原生行为 */
-pointBody.addEventListener('keydown', e => {
-  if(e.key === 'Enter' && e.target.tagName === 'INPUT' && !e.isComposing){
-    e.preventDefault();
-    saveDrawer();
-  }
-  /* Esc 与 × 一致：有未保存修改先确认，再丢弃新增草稿 */
-  if(e.key === 'Escape'){
+/* 点击遮罩关闭：与 × 一致，有未保存修改先确认 */
+if(pointModalMask){
+  pointModalMask.addEventListener('mousedown', e => {
+    if(e.target !== pointModalMask) return;
     if(!closeDrawer()) return;
     const wasPending = discardPendingPoint();
     if(!wasPending) toast('已取消修改');
-  }
-});
+  });
+}
+/* 弹窗内回车 = 保存：只在输入框里生效，避免抢掉按钮 / 下拉的原生行为 */
+if(pointModalMask){
+  pointModalMask.addEventListener('keydown', e => {
+    if(e.key === 'Enter' && e.target.tagName === 'INPUT' && !e.isComposing){
+      e.preventDefault();
+      saveDrawer();
+    }
+    /* Esc 与 × 一致：有未保存修改先确认，再丢弃新增草稿 */
+    if(e.key === 'Escape'){
+      if(!closeDrawer()) return;
+      const wasPending = discardPendingPoint();
+      if(!wasPending) toast('已取消修改');
+    }
+  });
+}
 /* 新增测点的草稿态：点「新增点位」只打开抽屉填表，**不写入数据模型**；
    点「保存」才真正新增，点「取消 / ×」则丢弃草稿、模型不变。
    pendingPoint 非空表示当前抽屉正在编辑一个尚未落库的新测点。 */

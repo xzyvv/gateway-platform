@@ -1862,7 +1862,7 @@ async function testDebtFixesRound6() {
     const guard = extractFn(wb, 'wbConfirmBeforeObjOpen');
     const a = guard.indexOf("confirmDiscardDrawer('切换到对象参数')");
     const b = guard.indexOf('closeDrawer(true)');
-    assert.ok(a > 0 && b > a && guard.includes("classList.contains('with-drawer')"), '确认后未收起脏抽屉，仍会二次弹窗');
+    assert.ok(a > 0 && b > a && guard.includes('pointModalOpen()'), '确认后未收起脏弹窗，仍会二次弹窗');
   });
 
   check('round6-8：导入丢弃确认延后到解析/最终确认之后', () => {
@@ -2210,6 +2210,25 @@ async function testWorkbenchUnboundConvert() {
   });
 }
 
+/* ---------- 第十二批：点位配置抽屉改宽弹窗 ---------- */
+async function testPointModalPhase1() {
+  check('point-modal-phase1：点位配置弹窗结构、三列布局与开关逻辑', () => {
+    const html = read('../workbench-ui.html');
+    const css = read('../css/workbench.css');
+    const cio = read('config-io.js');
+    assert.ok(html.includes('id="pointModalMask"') && html.includes('class="modal-mask point-modal-mask"'), '缺少点位配置弹窗遮罩');
+    assert.ok(html.includes('class="point-modal"') && html.includes('class="point-modal-body"'), '缺少宽弹窗容器或内容区');
+    assert.ok(html.includes('class="d-grid3"'), '点位字段未使用三列网格');
+    assert.ok(html.includes('id="dName"') && html.includes('id="drawerSave"') && html.includes('id="drawerCancel"'), '弹窗缺少原有字段/按钮 ID');
+    assert.ok(css.includes('.point-modal{width:min(1120px,96vw)') && css.includes('grid-template-columns:repeat(3,minmax(0,1fr))'), '弹窗未设置为宽弹窗三列布局');
+    assert.ok(css.includes('@media (max-width:1280px)'), '缺少小屏两列兜底');
+    assert.ok(!cio.includes("classList.contains('with-drawer')") && !cio.includes("classList.add('with-drawer')"), '仍残留旧抽屉状态类 with-drawer');
+    assert.ok(cio.includes("pointModalMask.classList.add('open')") && cio.includes("pointModalMask.classList.remove('open')"), '弹窗开关未切换到遮罩 open 类');
+    assert.ok(cio.includes('function pointModalOpen()'), '缺少弹窗状态判断函数');
+    assert.ok(cio.includes("e.target !== pointModalMask") && cio.includes('pointModalMask.addEventListener(\'keydown\''), '缺少遮罩点击关闭或弹窗内键盘处理');
+  });
+}
+
 /* ---------- 第四批：MQTT 5.0 会话过期时间 / QoS 确认超时 / Webhook Authorization 重叠 ---------- */
 function testNorthBatch4() {
   const readHtml = () => fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');
@@ -2247,6 +2266,7 @@ await testNorthBatch5();
 await testNorthBatch9();
 await testNorthBatch10();
 await testWorkbenchUnboundConvert();
+await testPointModalPhase1();
 await testDebtFixesRound2();
 await testDebtFixesRound3();
 await testDebtFixesRound4();
