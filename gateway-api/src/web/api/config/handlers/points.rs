@@ -402,6 +402,18 @@ pub async fn restore_point(
                     format!("所属设备 '{}' 已删除，请先重新创建该设备再恢复点位", did),
                 ));
             }
+            // 与创建路径对齐：回收期间设备可能换过总线/协议，恢复前必须校验继承关系，
+            // 否则恢复出的点位与设备拓扑不一致，静默按旧总线/协议采集。
+            if let Some(p) = cfg
+                .point_trash
+                .as_ref()
+                .and_then(|t| t.get(pos))
+                .map(|e| &e.point)
+            {
+                if let Err(msg) = validate_point_inherits_device(cfg, &did, &p.bus, &p.protocol) {
+                    return Ok(ApiResponse::err(codes::INVALID_PARAM, msg));
+                }
+            }
         }
         let entry = match cfg.point_trash.as_mut() {
             Some(t) if pos < t.len() => t.remove(pos),

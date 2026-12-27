@@ -2343,6 +2343,17 @@ async function testPhase4Fixes() {
     assert.ok(css.includes('.d-formula-test') && css.includes('.obj-topo-seg.active'), '缺少公式试算或链路摘要激活态样式');
     assert.ok(wb.includes('data-obj-focus="drv"') && wb.includes('function syncObjTopoActive') && wb.includes('focusObjBlock(seg.dataset.objFocus)'), '顶部链路摘要未支持点击展开对应块');
   });
+  check('south-bugfix：设备地址同步、非电表保留变比、失败回滚与后端变比口径对齐', () => {
+    const wb = read('workbench.js');
+    const pd = read('point-drawer.js');
+    const lb = read('live-bridge.js');
+    const md = read('model.js');
+    assert.ok(lb.includes("pt.slave_id = sn") && lb.includes("设备从站地址变更后，已有测点也必须跟随新 slave_id"), 'Modbus 设备地址变更未同步已有点位 slave_id');
+    assert.ok(pd.includes("rawOpt('dCt')") && pd.includes("rawOpt('dPt')") && pd.includes('保留表单里的已有值'), '非电表点位保存会清空存量 CT/PT');
+    assert.ok(pd.includes('expandPointAdvFor(nAdv.sel)'), '新增点位高级字段校验失败未自动展开');
+    assert.ok(md.includes('PF_UNITS') && md.includes("return 'P'") && md.includes('ratio_scope'), '前端变比口径未对齐后端');
+    assert.ok(wb.includes('restoreLinkModels(snap)') && wb.includes('drvCreating = prevObjState.drvCreating'), '对象面板保存失败未回滚本地模型');
+  });
 }
 
 /* ---------- 第四批：MQTT 5.0 会话过期时间 / QoS 确认超时 / Webhook Authorization 重叠 ---------- */

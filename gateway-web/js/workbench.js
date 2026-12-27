@@ -2727,6 +2727,12 @@ $('#objSave').addEventListener('click', async () => {
     if(!v.ok){ setObjBlockCollapsed('objDevBlock', false); toast(v.msg); return; }
   }
   const btn = $('#objSave'), oldTxt = btn ? btn.textContent : '';
+  /* 写入前留模型/对象面板状态快照：push 失败时回滚本地模型，面板保留用户输入与脏状态 */
+  const snap = live ? snapshotLinkModels() : null;
+  const prevObjState = live ? {
+    drvCreating, curDrvId, curChId, chCreateDrv, devEditId, devTargetCh,
+    objKind: objCtx.kind, devExplicit: objCtx.devExplicit
+  } : null;
   objSaving = true;
   if(btn){ btn.disabled = true; btn.textContent = '保存中…'; }
   try {
@@ -2750,9 +2756,22 @@ $('#objSave').addEventListener('click', async () => {
       GwLiveBridge.cancelScheduledPush();
       const res = await GwLiveBridge.pushConfig();
       if(!res || !res.ok){
-        /* 写入失败：保留面板，重置脏基线便于修改后重试；失败原因与徽标由 live-bridge 统一提示 */
-        snapObjBlocks();
-        if(typeof wbResetObjSnapshot === 'function') wbResetObjSnapshot();
+        /* 写入失败：回滚已应用到本地模型的修改，保留面板与未保存脏状态；
+           否则「放弃修改」无法撤销本地模型，后续其它保存会把未落盘配置一并推给网关。 */
+        if(snap && prevObjState){
+          restoreLinkModels(snap);
+          drvCreating = prevObjState.drvCreating;
+          curDrvId = prevObjState.curDrvId;
+          curChId = prevObjState.curChId;
+          chCreateDrv = prevObjState.chCreateDrv;
+          devEditId = prevObjState.devEditId;
+          devTargetCh = prevObjState.devTargetCh;
+          objCtx.kind = prevObjState.objKind;
+          objCtx.devExplicit = prevObjState.devExplicit;
+          curDrvRow = curDrvId ? $(`#tree .tree-row.drv[data-drv="${curDrvId}"]`) : null;
+          if(typeof renderObjTopo === 'function') renderObjTopo();
+          if(typeof syncStatus === 'function') syncStatus();
+        }
         return;
       }
       closeUnifiedObjForm();

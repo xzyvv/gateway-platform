@@ -1354,10 +1354,15 @@
         if(rp && bproto === 'modbus' && (rp.address_num !== pt.address_num || rp.function_code !== pt.function_code)){
           pt.address = modbusDisplayAddr(pt.function_code, pt.address_num);
         }
-        if(!rp && bproto === 'modbus'){
+        if(bproto === 'modbus'){
+          /* 设备从站地址变更后，已有测点也必须跟随新 slave_id；否则点位仍按旧从站采集，
+             界面显示新地址但采集全部超时/读错表。 */
           const devAddr = (dev && dev.address) || (meta.addr !== '—' ? asText(meta.addr) : '');
           const sn = Number((dev && dev.slave_id !== null && dev.slave_id !== undefined) ? dev.slave_id : devAddr);
-          pt.slave_id = (Number.isInteger(sn) && sn >= 1 && sn <= 247) ? sn : 1;
+          if(Number.isInteger(sn) && sn >= 1 && sn <= 247) pt.slave_id = sn;
+          else if(!rp) pt.slave_id = 1;
+        }
+        if(!rp && bproto === 'modbus'){
           pt.address = modbusDisplayAddr(pt.function_code, pt.address_num);
           pt.register_count = p.type === 'Float' ? 2 : 1;
           pt.modbus_register = null;

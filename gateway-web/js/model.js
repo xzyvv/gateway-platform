@@ -223,16 +223,21 @@ function devRatio(devId){
   const m = deviceMeta[devId] || {};
   return numOr1(m.pt) * numOr1(m.ct);
 }
-/* 变比只对电量类参数有意义，按单位归类：电压只乘 PT、电流只乘 CT、功率/电能乘 PT×CT，
-   功率因数 / 温度 / 流量等不参与变比 */
+/* 变比口径与后端 config::point::ratio_scope 对齐：
+   电压只乘 PT、电流只乘 CT、功率因数不乘；空单位 / 未知单位 / 功率 / 电能均乘 PT×CT
+   （未知单位保持后端兼容行为，避免前端试算与网关实际值不一致）。 */
 const UNIT_CAT = {
   v:'V', kv:'V', mv:'V',
-  a:'A', ma:'A', ka:'A',
-  w:'P', kw:'P', mw:'P', va:'P', kva:'P', mva:'P',
-  var:'P', kvar:'P', mvar:'P',
-  wh:'P', kwh:'P', mwh:'P', kvarh:'P', mvarh:'P'
+  a:'A', ma:'A', ka:'A'
 };
-const ratioCatOf = p => UNIT_CAT[String((p && p.unit) || '').trim().toLowerCase()] || '';
+const PF_UNITS = ['pf','cos','cosφ','cosphi','功率因数'];
+const ratioCatOf = p => {
+  const u = String((p && p.unit) || '').trim().toLowerCase();
+  if(!u) return 'P';
+  if(UNIT_CAT[u]) return UNIT_CAT[u];
+  if(PF_UNITS.indexOf(u) >= 0) return '';
+  return 'P';
+};
 /* 该测点适用的变比系数：电表按 电压=PT、电流=CT、功率/电能=PT×CT；非电表一律 1 */
 /* 变比优先级与后端一致：点位级 pt/ct 显式填写时覆盖设备默认；否则电表设备继承设备级默认；其余为 1 */
 function ratioVal(v){ const n = Number(v); return isFinite(n) && n > 0 ? n : 0; }

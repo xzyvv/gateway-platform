@@ -161,6 +161,21 @@ pub async fn update_device(
         if found.is_none() {
             return Ok(ApiResponse::err(codes::NOT_FOUND, "device not found"));
         }
+        // 设备总线/协议/从站地址变更后，手工点位必须继承最新设备拓扑；
+        // 否则点位仍按旧 bus/protocol/slave_id 轮询，配置校验放行但静默采错/超时。
+        for p in cfg
+            .points
+            .iter_mut()
+            .filter(|p| p.device_id.as_deref() == Some(id.as_str()))
+        {
+            p.bus = payload.bus.clone();
+            p.protocol = payload.protocol.clone();
+            if payload.protocol == "modbus" {
+                p.slave_id = payload.slave_id;
+            } else {
+                p.slave_id = None;
+            }
+        }
     }
     tx.commit(&state).await?;
     state.platform.audit.log(

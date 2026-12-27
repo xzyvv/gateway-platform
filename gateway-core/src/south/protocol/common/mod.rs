@@ -92,7 +92,10 @@ pub(crate) fn serial_batch_timeout_budget(bus: &BusManager, n_points: usize) -> 
     let per_point = bus
         .io_timeout()
         .saturating_mul(SERIAL_POINT_ATTEMPT_MULTIPLIER as u32);
-    let min_ms = (bus.reply_deadline().as_millis() as u64).max(SERIAL_BATCH_MIN_TIMEOUT_MS);
+    /* reply_deadline 可能因 timeout/retry/delay 配置超过 120s；先钳上限再取 max，
+    避免 u64::clamp(min > max) 直接 panic（采集组孵化期崩溃）。 */
+    let min_ms = (bus.reply_deadline().as_millis() as u64)
+        .clamp(SERIAL_BATCH_MIN_TIMEOUT_MS, SERIAL_BATCH_MAX_TIMEOUT_MS);
     let ms = (per_point.as_millis() as u64)
         .saturating_mul(n_points.max(1) as u64)
         .clamp(min_ms, SERIAL_BATCH_MAX_TIMEOUT_MS);
@@ -120,7 +123,8 @@ pub(crate) fn serial_batch_timeout_budget_for(
                 .saturating_mul(SERIAL_POINT_ATTEMPT_MULTIPLIER)
         })
         .fold(0u64, u64::saturating_add);
-    let min_ms = (bus.reply_deadline().as_millis() as u64).max(SERIAL_BATCH_MIN_TIMEOUT_MS);
+    let min_ms = (bus.reply_deadline().as_millis() as u64)
+        .clamp(SERIAL_BATCH_MIN_TIMEOUT_MS, SERIAL_BATCH_MAX_TIMEOUT_MS);
     Duration::from_millis(sum.clamp(min_ms, SERIAL_BATCH_MAX_TIMEOUT_MS))
 }
 

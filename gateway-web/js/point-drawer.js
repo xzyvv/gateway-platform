@@ -786,7 +786,7 @@ function commitPendingPoint(){
   if(nPidErr){ markPidError(true, nPidErr); toast(nPidErr); return; }
   markPidError(false);
   const nAdv = readPointAdvanced();
-  if(!nAdv.ok){ toast(nAdv.msg); if(nAdv.sel && $(nAdv.sel)){ $(nAdv.sel).classList.add('bad'); $(nAdv.sel).focus(); } return; }
+  if(!nAdv.ok){ toast(nAdv.msg); if(nAdv.sel && $(nAdv.sel)){ expandPointAdvFor(nAdv.sel); $(nAdv.sel).classList.add('bad'); $(nAdv.sel).focus(); } return; }
   p.pid = nPid;
   applyPointAdvanced(p, nAdv.fields);
   list.push(p);
@@ -1099,9 +1099,13 @@ function readPointAdvanced(){
   if(!off.ok) return { ok:false, msg: off.msg, sel: off.sel };
   /* 数据点上报策略（策略/窗口/函数/死区/心跳）统一在北向配置「目标与参数」配置 */
   const elec = $('#dCtFld') ? !$('#dCtFld').hidden : true;
-  const ct = elec ? num('dCt', 'CT 变比', { gt0:true, optional:true }) : { ok:true, empty:true, n:0, text:'' };
+  /* 非电表隐藏 CT/PT 时仍保留表单里的已有值，避免改任意字段保存就把存量点位变比静默清空 */
+  const rawOpt = id => String(($('#' + id) && $('#' + id).value) || '').trim();
+  const ct = elec ? num('dCt', 'CT 变比', { gt0:true, optional:true })
+    : { ok:true, empty: !rawOpt('dCt'), n:0, text: rawOpt('dCt') };
   if(!ct.ok) return { ok:false, msg: ct.msg, sel: ct.sel };
-  const pt = elec ? num('dPt', 'PT 变比', { gt0:true, optional:true }) : { ok:true, empty:true, n:0, text:'' };
+  const pt = elec ? num('dPt', 'PT 变比', { gt0:true, optional:true })
+    : { ok:true, empty: !rawOpt('dPt'), n:0, text: rawOpt('dPt') };
   if(!pt.ok) return { ok:false, msg: pt.msg, sel: pt.sel };
   const writable = $('#dPerm') && ($('#dPerm').value === '读写' || $('#dPerm').value === '只写');
   let wmin = { ok:true, empty:true, n:0, text:'' };
@@ -1120,7 +1124,7 @@ function readPointAdvanced(){
   return { ok:true, fields:{
     interval: String(iv.n), timeout: to.empty ? '' : String(to.n),
     offset: String(off.n),
-    ct: ct.empty ? '' : String(ct.n), pt: pt.empty ? '' : String(pt.n),
+    ct: ct.empty ? '' : (elec ? String(ct.n) : ct.text), pt: pt.empty ? '' : (elec ? String(pt.n) : pt.text),
     formula: formula,
     writeMin: (writable && !wmin.empty) ? String(wmin.n) : '', writeMax: (writable && !wmax.empty) ? String(wmax.n) : ''
   } };

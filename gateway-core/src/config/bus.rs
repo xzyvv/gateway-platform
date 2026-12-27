@@ -54,8 +54,9 @@ pub struct BusConfig {
     #[validate(range(min = 0, max = 100))]
     pub retry_count: Option<u32>,
 
-    /// 重试间隔（ms）
+    /// 重试间隔（ms，0~600000；过大会把组级超时预算推过上限）
     #[serde(default = "default_retry_delay")]
+    #[validate(range(min = 0, max = 600000))]
     #[ts(type = "number")]
     pub retry_delay_ms: Option<u64>,
 

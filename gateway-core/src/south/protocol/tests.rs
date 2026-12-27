@@ -182,6 +182,40 @@ async fn large_t_single_point_budget_covers_reply_deadline() {
     );
 }
 
+/// reply_deadline 超过 120s 上限（timeout/retry/delay 组合很大）时，组级预算必须
+/// 收敛到 120s 而不是因 `clamp(min > max)` panic，避免采集组孵化期直接崩溃。
+#[cfg(all(feature = "dlt645", feature = "cjt188"))]
+#[tokio::test]
+async fn serial_batch_budget_clamps_when_reply_deadline_exceeds_max() {
+    let cfg = BusConfig {
+        port_name: "b2_dlt_huge".into(),
+        protocol: "dlt645".into(),
+        timeout_ms: 40_000,
+        retry_count: Some(3),
+        retry_delay_ms: Some(0),
+        ..Default::default()
+    };
+    let bus = Arc::new(BusManager::spawn_with(
+        &cfg,
+        None,
+        Arc::new(Metrics::new()),
+        BusDeps::production(),
+    ));
+    assert!(
+        bus.reply_deadline() > Duration::from_secs(120),
+        "构造用例应超过 120s 上限，实际 {:?}",
+        bus.reply_deadline()
+    );
+    let dlt = Dlt645Collector::new("b2_dlt_huge", bus);
+    assert_eq!(dlt.batch_timeout_budget(1), Duration::from_secs(120));
+    let pts = [PointConfig {
+        id: "p".into(),
+        timeout_ms: Some(600_000),
+        ..Default::default()
+    }];
+    assert_eq!(dlt.batch_timeout_budget_for(&pts), Duration::from_secs(120));
+}
+
 /// 缺陷 #6 纯数值不变量：批量预算（单点）对所有典型 T 都不得短于应答截止。
 /// 与 tokio 时序无关，只校验公式的数值关系（下限取 reply_deadline.max(5s)）。
 #[cfg(all(feature = "dlt645", feature = "cjt188"))]
