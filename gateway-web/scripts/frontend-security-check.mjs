@@ -2463,6 +2463,40 @@ async function testSouthConfigFixes() {
     assert.ok(pushSrc.includes('|| null, frontProto)'), '模板序列化未传入模板协议');
   });
 
+  check('南向配置：同通道设备地址唯一性按协议归一化（前导零不绕过重复校验）', () => {
+    const model = read('model.js');
+    const ctx = { NATIVE_PROTO_CODES: ['iec101','iec104','bacnet','s7comm','mc','opcua'] };
+    vm.createContext(ctx);
+    vm.runInContext(
+      extractTop(model, 'devAddrRule') + '\n' + extractTop(model, 'devAddrErr') + '\n'
+      + extractTop(model, 'devAddrDupKey') + '\n;globalThis.f = devAddrDupKey;',
+      ctx
+    );
+    assert.equal(ctx.f('1', 'modbus'), ctx.f('01', 'modbus'), 'Modbus 1 与 01 必须视为同一从站地址');
+    assert.equal(ctx.f('1', 'dlt645'), ctx.f('000000000001', 'dlt645'), '电表地址 1 与 12 位补零必须视为同一表地址');
+    assert.equal(ctx.f('1', 'cjt188'), ctx.f('00000000000001', 'cjt188'), 'CJT188 表地址补零必须归一化');
+    assert.notEqual(ctx.f('1', 'modbus'), ctx.f('2', 'modbus'));
+    const wb = read('workbench.js');
+    assert.ok(wb.includes('devAddrDupKey(m.addr, m.proto || d.editProtoCode) === devAddrDupKey(d.addr, d.editProtoCode)'), '设备表单重复地址校验未使用归一化键');
+  });
+
+  check('写值读回：读失败原因按错误码映射，网络异常也把点位标为 BAD', () => {
+    const src = read('live-bridge.js');
+    const m = src.match(/function readErrorReason\([^]*?\n  \}/);
+    assert.ok(m, '未找到 readErrorReason');
+    const ctx = {};
+    vm.createContext(ctx);
+    vm.runInContext(m[0] + '\n;globalThis.f = readErrorReason;', ctx);
+    assert.equal(ctx.f({ code: 4503 }), 'offline');
+    assert.equal(ctx.f({ code: 4090 }), 'busy');
+    assert.equal(ctx.f({ code: 3000 }), 'decode');
+    assert.equal(ctx.f({ code: 4002 }), 'config');
+    assert.equal(ctx.f({ code: 2000 }), 'io');
+    assert.equal(ctx.f({}), 'timeout');
+    const ops = read('live-bridge-ops.js');
+    assert.ok(ops.includes("updateModelPointFromRead(t.pid, { status: 'error', error: (e && e.message) || '读取失败', code: e && e.code })"), '读回请求异常时未同步点位 BAD 质量');
+  });
+
   check('实时链路：后端稳定质量原因码不再一律显示为 timeout', () => {
     const src = read('live-bridge.js');
     const m = src.match(/const REASON_KEYS = \[[^]*?\n  function mapReason\([^]*?\n  \}/);

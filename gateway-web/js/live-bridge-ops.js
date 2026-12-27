@@ -125,6 +125,15 @@
       + `<td class="${cls}">${escText(writeOutcomeText(item && item.outcome))}</td>`
       + `<td>${escText(q)}</td><td>${escText(msg)}</td></tr>`;
   }
+  function readErrorReason(res){
+    const code = Number(res && res.code);
+    if(code === 4503) return 'offline';   // BUS_OFFLINE
+    if(code === 4090) return 'busy';      // BUS_BUSY
+    if(code === 3000) return 'decode';    // PROTOCOL
+    if(code === 4002) return 'config';    // INVALID_PARAM
+    if(code === 2000) return 'io';        // IO
+    return 'timeout';
+  }
   function updateModelPointFromRead(pid, res){
     const loc = state.pointIndex.get(String(pid));
     if(!loc) return;
@@ -136,7 +145,7 @@
       pt.qr = '';
     }else{
       pt.q = 'BAD';
-      pt.qr = 'timeout';
+      pt.qr = readErrorReason(res);
     }
   }
   /* 幂等键只与「本次写入内容（有序 writes）+ operator」绑定：
@@ -251,6 +260,9 @@
           rbRows.push({ t: t, r: r });
         }catch(e){
           if(gen !== state.writeGen) return;
+          /* 读回请求本身失败（网络/HTTP 错误）也必须把模型质量置为 BAD，
+             否则点位会继续显示旧的 GOOD 值与质量，误导操作员判断写入结果。 */
+          updateModelPointFromRead(t.pid, { status: 'error', error: (e && e.message) || '读取失败', code: e && e.code });
           rbRows.push({ t: t, r: { status: 'error', error: (e && e.message) || '读取失败' } });
         }
       }

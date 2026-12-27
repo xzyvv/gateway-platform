@@ -231,7 +231,7 @@ function validateDevForm(){
   const dupKey = devEditId ? devEditId : '__new__';
   const dup = Object.entries(deviceMeta).find(([id, m]) =>
     id !== dupKey && m.chId === (devEditId ? deviceMeta[devEditId].chId : devTargetCh)
-    && String(m.addr).trim() === d.addr);
+    && devAddrDupKey(m.addr, m.proto || d.editProtoCode) === devAddrDupKey(d.addr, d.editProtoCode));
   if(dup){
     const chLabel = channelConfigs[dup[1].chId]?.name || '该通道';
     return {ok:false, msg:`地址「${d.addr}」已被「${dup[1].name}」占用（通道 ${chLabel}），请换一个`};

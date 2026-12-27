@@ -512,12 +512,32 @@ impl GatewayRuntime {
                         Some(handle),
                         self.metrics.clone(),
                     ));
-                    let collector = self
-                        .protocol_registry
-                        .create(&item.cfg.protocol, &name, bus.clone(), self.metrics.clone())
-                        .ok_or_else(|| {
-                            GatewayError::Config(format!("bus {} 建链失败：collector 未创建", name))
-                        })?;
+                    let Some(collector) = self.protocol_registry.create(
+                        &item.cfg.protocol,
+                        &name,
+                        bus.clone(),
+                        self.metrics.clone(),
+                    ) else {
+                        // collector 创建失败：与打开失败走同一回滚路径，先释放本次及之前
+                        // 已打开的新串口任务，再按旧配置恢复，避免已关旧口的总线彻底失联。
+                        tracing::error!(
+                            "commit_reload: failed to create collector for bus {} ({}), restoring previous config",
+                            name,
+                            item.cfg.protocol
+                        );
+                        bus.close_task(std::time::Duration::from_millis(300)).await;
+                        for (_, b, _) in opened.drain(..) {
+                            b.close_task(std::time::Duration::from_millis(300)).await;
+                        }
+                        if let Some(p) = points_plan.as_mut() {
+                            p.release_permit();
+                        }
+                        self.restore_serial_buses(&closed).await;
+                        return Err(GatewayError::Config(format!(
+                            "bus {} 建链失败：collector 未创建，配置未生效（运行态已恢复原配置）",
+                            name
+                        )));
+                    };
                     opened.push((name, bus, collector));
                 }
                 Err(e) => {
@@ -526,6 +546,11 @@ impl GatewayRuntime {
                         name,
                         e
                     );
+                    // 之前已打开的新串口总线仍占着独占端口，必须先停掉并释放，
+                    // 否则 restore_serial_buses 按旧配置重开这些总线时会在 Windows 上抢口失败。
+                    for (_, bus, _) in opened.drain(..) {
+                        bus.close_task(std::time::Duration::from_millis(300)).await;
+                    }
                     // 回滚：重建入口要申请调度器 reload 信号量，先释放点位计划持有的 permit。
                     if let Some(p) = points_plan.as_mut() {
                         p.release_permit();

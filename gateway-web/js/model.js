@@ -58,6 +58,21 @@ function devAddrErr(addr, protoCode){
   if(!(n >= r.min && n <= r.max)) return 'Modbus 从站地址必须在 1 ~ 247 之间';
   return '';
 }
+/* 同通道设备地址唯一性比较键：按协议归一化，避免 "1" 与 "01"、表地址 "1" 与
+   "000000000001" 被当成不同地址而放行重复占用（后端 BCD 地址会补前导零）。 */
+function devAddrDupKey(addr, protoCode){
+  const s = String(addr == null ? '' : addr).trim();
+  const r = devAddrRule(protoCode);
+  if(r.kind === 'modbus'){
+    const n = Number(s);
+    return Number.isFinite(n) ? String(n) : s;
+  }
+  if(r.kind === 'meter'){
+    const d = s.replace(/^0+/, '');
+    return d || '0';
+  }
+  return s;
+}
 /* 协议是否支持写入：能力位来自后端 GET /api/protocols 的 capabilities.supports_write
    （live-bridge 在整体拉取时缓存）。mock 模式或能力未知时返回 true，不凭空禁用既有操作；
    能力为 false 时，点位读写权限只能设为「只读」，写值入口也应拦截。 */
