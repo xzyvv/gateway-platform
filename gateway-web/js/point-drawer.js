@@ -355,10 +355,128 @@ function navPoint(delta){
   selectPoint(target);
   if(target.scrollIntoView) target.scrollIntoView({ block: 'nearest' });
 }
+/* 点位公式与后端 engine::formula 同口径：仅允许数字、raw 变量、空白与 + - * / ( )；
+   前端提供语法校验与试算预览，避免保存后才由后端报错 */
+function evalPointFormula(expr, raw){
+  const s = String(expr || '');
+  let i = 0;
+  const skip = () => { while(i < s.length && /\s/.test(s[i])) i++; };
+  const peek = () => { skip(); return s[i]; };
+  function parseExpr(){
+    let v = parseTerm();
+    while(true){
+      const c = peek();
+      if(c === '+'){ i++; v += parseTerm(); }
+      else if(c === '-'){ i++; v -= parseTerm(); }
+      else break;
+    }
+    return v;
+  }
+  function parseTerm(){
+    let v = parseFactor();
+    while(true){
+      const c = peek();
+      if(c === '*'){ i++; v *= parseFactor(); }
+      else if(c === '/'){ i++; v /= parseFactor(); }
+      else break;
+    }
+    return v;
+  }
+  function parseFactor(){
+    const c = peek();
+    if(c === '+'){ i++; return parseFactor(); }
+    if(c === '-'){ i++; return -parseFactor(); }
+    if(c === '('){
+      i++;
+      const v = parseExpr();
+      if(peek() !== ')') throw new Error('paren');
+      i++;
+      return v;
+    }
+    if(s.startsWith('raw', i) && !/[A-Za-z0-9_]/.test(s[i + 3] || '')){ i += 3; return raw; }
+    const m = /^(?:\d+(?:\.\d+)?|\.\d+)/.exec(s.slice(i));
+    if(m){ i += m[0].length; return Number(m[0]); }
+    throw new Error('token');
+  }
+  try {
+    const v = parseExpr();
+    const rest = peek();
+    if(rest !== '' && rest !== undefined) return null;
+    return Number.isFinite(v) ? v : null;
+  } catch { return null; }
+}
+function formulaSyntaxError(expr){
+  const s = String(expr || '').trim();
+  if(!s) return '';
+  let i = 0;
+  while(i < s.length){
+    if(/\s/.test(s[i])){ i++; continue; }
+    if(s.startsWith('raw', i) && !/[A-Za-z0-9_]/.test(s[i + 3] || '')){ i += 3; continue; }
+    if(/[0-9.+\-*/()]/.test(s[i])){ i++; continue; }
+    return '公式只支持数字、raw 变量与 + - * / ( )';
+  }
+  if(evalPointFormula(s, 1.37) === null && evalPointFormula(s, 2.19) === null) return '公式语法或运算无效，请检查括号与运算符';
+  return '';
+}
+/* 公式试算：镜像后端读路径（公式或 scale*raw+offset → 按单位乘 PT/CT） */
+function syncFormulaPreview(){
+  const input = $('#dFormula'), rawInput = $('#dFormulaRaw'), out = $('#dFormulaResult'), errEl = $('#dFormulaErr');
+  if(!input || !out) return;
+  const expr = input.value.trim();
+  const err = formulaSyntaxError(expr);
+  input.classList.toggle('bad', !!err);
+  if(errEl) errEl.textContent = err;
+  const rawTxt = rawInput ? rawInput.value.trim() : '';
+  if(err || rawTxt === ''){ out.textContent = '—'; return; }
+  const raw = Number(rawTxt);
+  if(!isFinite(raw)){ out.textContent = '—'; return; }
+  let eng;
+  if(expr){
+    const v = evalPointFormula(expr, raw);
+    eng = v === null ? NaN : v;
+  }else{
+    const sc = Number(($('#dScale') && $('#dScale').value) || '1');
+    const off = Number(($('#dOffset') && $('#dOffset').value) || '0');
+    eng = raw * (isFinite(sc) && sc !== 0 ? sc : 1) + (isFinite(off) ? off : 0);
+  }
+  const probe = {
+    unit: ($('#dUnit') && $('#dUnit').value.trim()) || '',
+    scale: ($('#dScale') && $('#dScale').value) || '1',
+    ct: ($('#dCt') && $('#dCt').value.trim()) || '',
+    pt: ($('#dPt') && $('#dPt').value.trim()) || ''
+  };
+  const factor = typeof devFactor === 'function' ? devFactor(drawerDevId, probe) : 1;
+  const final = eng * factor;
+  out.textContent = isFinite(final) ? fmtScale(final) : '—';
+}
+/* 行内即时校验：地址重复/非法、测点 ID 重复/非法在输入后 180ms 内提示，不必等到保存 toast */
+let drawerLiveTimer = 0;
+function validateDrawerFieldsLive(){
+  const tr = $('#pointRows tr.sel');
+  const hasPending = typeof pendingPoint !== 'undefined' && !!pendingPoint;
+  const devId = hasPending ? pendingPoint.devId : (tr && tr.dataset.dev) || '';
+  if(!devId) return;
+  const self = hasPending ? pendingPoint : (devicePoints[tr.dataset.dev] || [])[+tr.dataset.i];
+  const protoCode = (deviceMeta[devId] && deviceMeta[devId].proto) || curProto;
+  const pidVal = ($('#dPid') && $('#dPid').value.trim()) || '';
+  if(pidVal){ const pe = checkPid(devId, pidVal, self); markPidError(!!pe, pe || ''); }
+  else markPidError(false);
+  if(protoCode === 'modbus'){
+    const reg = $('#dReg') ? $('#dReg').value : '';
+    const addr = $('#dAddr') ? $('#dAddr').value.trim() : '';
+    if(addr){ const ae = checkRegAddr(devId, reg, addr, self && self.name); markAddrError(!!ae, ae || ''); }
+    else markAddrError(false);
+  }
+}
+function scheduleDrawerLiveValidation(){
+  clearTimeout(drawerLiveTimer);
+  drawerLiveTimer = setTimeout(() => { drawerLiveTimer = 0; validateDrawerFieldsLive(); }, 180);
+}
 function renderEffScale(devId, unit, scale){
   drawerDevId = devId || drawerDevId;
   drawerUnit = unit === undefined ? drawerUnit : unit;
   updateRatioFieldHints(drawerDevId);
+  syncFormulaPreview();
   const el = $('#dEffScale'); if(!el) return;
   const off = Number(scale);
   if(!isFinite(off) || off === 0){ el.textContent = '偏移必须是数字（不能为 0）'; return; }
@@ -995,6 +1113,10 @@ function readPointAdvanced(){
     if(!wmax.ok) return { ok:false, msg: wmax.msg, sel: wmax.sel };
   }
   const formula = val('dFormula');
+  if(formula){
+    const fErr = formulaSyntaxError(formula);
+    if(fErr) return { ok:false, msg: fErr, sel:'#dFormula' };
+  }
   return { ok:true, fields:{
     interval: String(iv.n), timeout: to.empty ? '' : String(to.n),
     offset: String(off.n),
@@ -1039,6 +1161,7 @@ function fillDrawer(p){
   $('#dCt').value = txt(p.ct);
   $('#dPt').value = txt(p.pt);
   $('#dFormula').value = txt(p.formula);
+  const formulaRawEl = $('#dFormulaRaw'); if(formulaRawEl) formulaRawEl.value = '';
   $('#dWriteMin').value = txt(p.writeMin);
   $('#dWriteMax').value = txt(p.writeMax);
   syncWriteLimitVisibility();
@@ -1149,6 +1272,16 @@ const drawerNextEl = $('#drawerNext');
 if(drawerNextEl) drawerNextEl.addEventListener('click', () => navPoint(1));
 const dAddrInputEl = $('#dAddr');
 if(dAddrInputEl) dAddrInputEl.addEventListener('input', () => { if(typeof syncAddrDecHint === 'function') syncAddrDecHint(); });
+['#dAddr', '#dPid'].forEach(sel => {
+  const el = $(sel); if(!el) return;
+  el.addEventListener('input', scheduleDrawerLiveValidation);
+  el.addEventListener('blur', validateDrawerFieldsLive);
+});
+const dRegLiveEl = $('#dReg');
+if(dRegLiveEl) dRegLiveEl.addEventListener('change', scheduleDrawerLiveValidation);
+['#dFormula', '#dFormulaRaw', '#dOffset'].forEach(sel => {
+  const el = $(sel); if(el) el.addEventListener('input', syncFormulaPreview);
+});
 document.addEventListener('keydown', e => {
   if(typeof pointModalOpen !== 'function' || !pointModalOpen()) return;
   if(e.ctrlKey && e.key === 'Enter'){ e.preventDefault(); const b = $('#drawerSave'); if(b && !b.disabled) b.click(); return; }

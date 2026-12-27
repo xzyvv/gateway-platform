@@ -693,6 +693,13 @@ function setObjBlockCollapsed(id, collapsed){
   blk.classList.toggle('collapsed', !!collapsed);
   const btn = blk.querySelector('.obj-block-toggle');
   if(btn) btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+  syncObjTopoActive();
+}
+function syncObjTopoActive(){
+  $$('#objTopo [data-obj-focus]').forEach(btn => {
+    const blk = $('#' + (OBJ_BLOCK_IDS[btn.dataset.objFocus] || ''));
+    btn.classList.toggle('active', !!(blk && !blk.hidden && !blk.classList.contains('collapsed')));
+  });
 }
 /* 打开对象面板时只展开当前对象块，其余块折叠为摘要行；新建链路需要同时确认三块，全部展开 */
 function focusObjBlock(kind){
@@ -754,19 +761,20 @@ function renderObjTopo(){
   const parts = [];
   if(!blockHidden('objDrvBlock')){
     const dn = ($('#drvName') && $('#drvName').value.trim()) || (curDrvId && driverConfigs[curDrvId] && driverConfigs[curDrvId].name) || '—';
-    parts.push('<b>驱动</b> ' + escHtml(dn));
+    parts.push(`<button class="obj-topo-seg" type="button" data-obj-focus="drv" title="展开驱动块"><b>驱动</b> ${escHtml(dn)}</button>`);
   }
   if(!blockHidden('objChBlock')){
     const cn = ($('#mChName') && $('#mChName').value.trim()) || '—';
-    parts.push('<b>通道</b> ' + escHtml(cn));
+    parts.push(`<button class="obj-topo-seg" type="button" data-obj-focus="ch" title="展开通道块"><b>通道</b> ${escHtml(cn)}</button>`);
   }
   if(!blockHidden('objDevBlock')){
     const dv = ($('#devName') && $('#devName').value.trim()) || '—';
-    parts.push('<b>设备</b> ' + escHtml(dv));
+    parts.push(`<button class="obj-topo-seg" type="button" data-obj-focus="dev" title="展开设备块"><b>设备</b> ${escHtml(dv)}</button>`);
   }
   const topo = $('#objTopo');
   if(topo) topo.innerHTML = parts.length ? parts.join('<span class="obj-topo-sep">▸</span>') : '—';
   updateObjBlockSummaries();
+  syncObjTopoActive();
 }
 /* 统一面板支持驱动下多通道、通道下多设备：在块头提供兄弟对象切换，并标注数量与作用域 */
 function objSiblingChannels(){
@@ -2758,6 +2766,11 @@ $('#objSave').addEventListener('click', async () => {
     objSaving = false;
     if(btn){ btn.disabled = false; btn.textContent = oldTxt; }
   }
+});
+const objTopoEl = $('#objTopo');
+if(objTopoEl) objTopoEl.addEventListener('click', e => {
+  const seg = e.target.closest('[data-obj-focus]'); if(!seg) return;
+  focusObjBlock(seg.dataset.objFocus);
 });
 const objFormEl = $('#objForm');
 if(objFormEl){

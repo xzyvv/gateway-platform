@@ -253,6 +253,10 @@
   .obj-topo::before{content:"链路";display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;background:#EFF6FF;color:#1D4ED8;font-size:11px;font-weight:700;letter-spacing:.4px;margin-right:2px}
   .obj-topo b{color:var(--ink);font-weight:600;margin-right:2px}
   .obj-topo .obj-topo-sep{color:#94A3B8;margin:0 2px}
+  .obj-topo-seg{display:inline-flex;align-items:center;border:0;background:transparent;padding:1px 4px;border-radius:5px;font:inherit;color:#475569;cursor:pointer;transition:background .15s,color .15s}
+  .obj-topo-seg:hover{background:#EFF6FF;color:var(--accent)}
+  .obj-topo-seg.active{background:#EFF6FF;color:var(--accent);font-weight:600}
+  .obj-topo-seg:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
   .obj-block{flex:1 1 100%;display:flex;flex-direction:column;gap:11px;min-width:0;padding:14px 16px 15px;border:1px solid var(--line);border-top-width:3px;border-radius:11px;background:#fff;box-shadow:0 2px 8px rgba(15,23,42,.04)}
   #objDrvBlock{border-top-color:#3B82F6}
   #objChBlock{border-top-color:#0EA5E9}
@@ -444,6 +448,9 @@
   .d-vsrc .d-vsrc-del:hover{color:#DC2626;border-color:#FECACA;background:#FEF2F2}
   .virt-result{margin-top:8px;font-size:12px;color:#64748B}
   .virt-result b{font-size:14px;color:var(--ink);font-family:ui-monospace,Menlo,Consolas,monospace}
+  .d-formula-test{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+  .d-formula-test input{width:180px}
+  .d-formula-test .virt-result{margin-top:0}
   .q-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;letter-spacing:.3px;white-space:nowrap}
   .q-cell{white-space:nowrap}
   .q-badge.good{background:#ECFDF5;color:#047857}

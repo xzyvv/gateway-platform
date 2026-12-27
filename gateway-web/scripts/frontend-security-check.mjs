@@ -2332,6 +2332,17 @@ async function testPhase4Fixes() {
     assert.ok(wb.includes('pointFilterActive') && wb.includes('if(sig === freezeSig) return') && wb.includes('neo.tabIndex = wasSel ? 0 : -1'), '缺少点位表筛选/冻结列/行替换性能优化');
     assert.ok(html.includes('id="objCancel" title="放弃未保存的修改并返回测点表">放弃修改</button>'), '对象面板底部操作文案未去重');
   });
+  check('ux-polish：点位即时校验/公式试算与对象面板链路摘要跳转', () => {
+    const html = read('../workbench-ui.html');
+    const css = read('../css/workbench.css');
+    const wb = read('workbench.js');
+    const pd = read('point-drawer.js');
+    assert.ok(html.includes('id="dFormulaTestFld"') && html.includes('id="dFormulaRaw"') && html.includes('id="dFormulaResult"') && html.includes('id="dFormulaErr"'), '缺少公式试算预览控件');
+    assert.ok(pd.includes('function evalPointFormula') && pd.includes('function formulaSyntaxError') && pd.includes('function syncFormulaPreview'), '缺少公式语法校验或试算实现');
+    assert.ok(pd.includes('function validateDrawerFieldsLive') && pd.includes('function scheduleDrawerLiveValidation') && pd.includes("el.addEventListener('blur', validateDrawerFieldsLive)"), '缺少地址/ID 即时行内校验');
+    assert.ok(css.includes('.d-formula-test') && css.includes('.obj-topo-seg.active'), '缺少公式试算或链路摘要激活态样式');
+    assert.ok(wb.includes('data-obj-focus="drv"') && wb.includes('function syncObjTopoActive') && wb.includes('focusObjBlock(seg.dataset.objFocus)'), '顶部链路摘要未支持点击展开对应块');
+  });
 }
 
 /* ---------- 第四批：MQTT 5.0 会话过期时间 / QoS 确认超时 / Webhook Authorization 重叠 ---------- */

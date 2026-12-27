@@ -1257,6 +1257,12 @@
                   <div class="d-fld d-adv" id="dCtFld"><label>CT 变比（留空继承设备）</label><input id="dCt" type="number" min="0" step="any" placeholder="如 30"></div>
                   <div class="d-fld d-adv" id="dPtFld"><label>PT 变比（留空继承设备）</label><input id="dPt" type="number" min="0" step="any" placeholder="如 100"></div>
                   <div class="d-fld d-adv"><label>计算公式</label><input id="dFormula" placeholder="留空则按 换算倍率 × 原始值 + 偏移"></div>
+                  <div class="d-fld d-span3 d-adv" id="dFormulaTestFld">
+                    <label>公式试算（仅预览，不保存）</label>
+                    <div class="d-formula-test"><input id="dFormulaRaw" type="number" step="any" placeholder="输入原始值，如 1234"><span class="virt-result">换算结果 <b id="dFormulaResult">—</b></span></div>
+                    <div class="d-hint" id="dFormulaHint">公式支持 raw 变量与 + - * / ( )；留空时按 换算倍率 × 原始值 + 偏移，再按单位乘 PT/CT 变比</div>
+                    <div class="d-err" id="dFormulaErr"></div>
+                  </div>
                   <div class="d-fld d-span3 d-adv" id="dRatioHintFld"><div class="d-hint" id="dRatioHint">CT / PT 留空时继承所属设备的默认变比（设备计量类型为「电表」时生效）；仅在个别点位需要不同变比时填写，填写后覆盖当前点位的设备默认值。</div></div>
                 </div>
               </section>
