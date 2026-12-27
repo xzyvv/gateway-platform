@@ -31,7 +31,7 @@ use crate::config::PointConfig;
 use crate::engine::model::{DataPoint, PointDataType, Quality};
 use crate::south::protocol::{
     convert_value, ensure_write_value_finite, mark_write_uncertain_with, reverse_convert,
-    Collector, CollectorError, CollectorResult, ResultSlots,
+    write_not_sent_error, Collector, CollectorError, CollectorResult, ResultSlots,
 };
 
 pub(crate) mod frames;
@@ -324,9 +324,8 @@ impl McCollector {
     async fn transact(&self, txn: &McTxn) -> CollectorResult<(u16, Vec<u8>)> {
         self.ensure_connected().await?;
         let mut guard = self.stream.lock().await;
-        let stream = guard
-            .as_mut()
-            .ok_or_else(|| CollectorError::IoError("mc not connected".into()))?;
+        // 未建链时帧未发出：BusClosed 让写路径判为明确失败而非 WriteUncertain
+        let stream = guard.as_mut().ok_or(CollectorError::BusClosed)?;
 
         match tokio::time::timeout(self.io_timeout, stream.write_all(&txn.bytes)).await {
             Ok(Ok(())) => {}
@@ -570,6 +569,12 @@ impl Collector for McCollector {
                 let words = encode_words(reverse_convert(point, value), dt)?;
                 self.write_words_txn(&device, &words)?
             };
+            // 建链失败时写帧尚未发出，属明确失败（不能按 IoError 误判为 WriteUncertain）
+            if !self.is_connected() {
+                self.ensure_connected()
+                    .await
+                    .map_err(write_not_sent_error)?;
+            }
             let (end_code, _) = self
                 .transact(&txn)
                 .await

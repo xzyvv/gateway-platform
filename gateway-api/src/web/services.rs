@@ -174,7 +174,8 @@ impl WordProbe {
     pub(crate) fn new(bus: &BusConfig, timeout_ms: u64) -> Self {
         #[cfg_attr(not(feature = "mc"), allow(unused_variables))]
         let timeout = Duration::from_millis(timeout_ms);
-        match bus.protocol.as_str() {
+        // 与协议校验/注册表同口径：协议名不区分大小写
+        match bus.protocol.to_ascii_lowercase().as_str() {
             #[cfg(feature = "mc")]
             // 默认端口与 registry 工厂保持一致，避免调试面与采集面连到不同端点
             "mc" => Self::Mc(gateway_core::south::protocol::mc::McCollector::new(

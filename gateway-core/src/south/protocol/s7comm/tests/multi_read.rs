@@ -166,6 +166,51 @@ fn test_parse_read_response_multi_partial_failure() {
     assert_eq!(parsed[1].as_ref().unwrap_err(), &RET_NOT_FOUND);
 }
 
+/// 多 item Read Var 响应：奇数长度 value 带 1 字节 0x00 padding → 后续 item 仍按正确偏移解析
+#[test]
+fn test_parse_read_response_multi_skips_odd_length_padding() {
+    let value1 = [0x7B]; // Byte 1 字节（奇数长度，协议补 1 字节 padding）
+    let value2 = [0x00, 0x00, 0xA8, 0x41]; // 浮点 21.0
+    let mut resp = vec![0x02, 0xF0, 0x80, 0x32, PDU_ACK, 0x00, 0x00, 0x00, 0x01];
+    resp.extend_from_slice(&(2u16).to_be_bytes()); // param len
+    let data_len = (4 + value1.len() + 1) + (4 + value2.len());
+    resp.extend_from_slice(&(data_len as u16).to_be_bytes());
+    resp.extend_from_slice(&[0x00, 0x00]); // Error class + Error code（Ack-Data 头共 12 字节）
+    resp.push(FUNC_READ);
+    resp.push(2);
+    // item 1：1 字节值 + 0x00 偶对齐 padding
+    resp.push(RET_OK);
+    resp.push(TS_BYTE);
+    resp.extend_from_slice(&(value1.len() as u16).to_be_bytes());
+    resp.extend_from_slice(&value1);
+    resp.push(0x00);
+    // item 2：4 字节值
+    resp.push(RET_OK);
+    resp.push(TS_BYTE);
+    resp.extend_from_slice(&(value2.len() as u16).to_be_bytes());
+    resp.extend_from_slice(&value2);
+    let items = [
+        ItemSpec {
+            area: AREA_DB,
+            db_number: 1,
+            byte_offset: 0,
+            bit_offset: 0,
+            data_type: S7DataType::Byte,
+        },
+        ItemSpec {
+            area: AREA_DB,
+            db_number: 2,
+            byte_offset: 0,
+            bit_offset: 0,
+            data_type: S7DataType::Real,
+        },
+    ];
+    let parsed = frames::parse_read_response_multi(&resp, &items).expect("parse ok");
+    assert_eq!(parsed.len(), 2);
+    assert_eq!(parsed[0].as_ref().unwrap(), &value1);
+    assert_eq!(parsed[1].as_ref().unwrap(), &value2);
+}
+
 /// 多 item Read Var 响应：item count 不匹配 → InvalidFrame
 #[test]
 fn test_parse_read_response_multi_count_mismatch() {

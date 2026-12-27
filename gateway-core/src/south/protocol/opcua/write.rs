@@ -17,7 +17,8 @@ use opcua::types::{
 
 use crate::config::PointConfig;
 use crate::south::protocol::{
-    mark_write_uncertain_with, reverse_convert, Collector, CollectorError, CollectorResult,
+    mark_write_uncertain_with, reverse_convert, write_not_sent_error, Collector, CollectorError,
+    CollectorResult,
 };
 
 use super::frames::parse_node_id;
@@ -378,15 +379,15 @@ impl OpcUaCollector {
             )));
         }
         // C-11: 与 read 入口同口径，写前惰性建链
+        // 建链失败时写请求尚未发出，属明确失败（不能按 IoError 误判为 WriteUncertain）
         if !self.is_connected() {
-            self.connect().await?;
+            self.connect().await.map_err(write_not_sent_error)?;
         }
 
         let guard = self.session.lock().await;
+        // 未建链时写请求未发出：BusClosed 让写路径判为明确失败
         let Some(session) = guard.as_ref() else {
-            return Err(CollectorError::IoError(
-                "OPC UA session not connected".into(),
-            ));
+            return Err(CollectorError::BusClosed);
         };
 
         // 类型缓存：同一节点第二次起写入不再持锁预读 Value/DataType，降低写延迟
@@ -396,7 +397,10 @@ impl OpcUaCollector {
         let ty = match cached_type {
             Some(ty) => ty,
             None => {
-                let inferred = infer_write_type(session, &node_id, point).await?;
+                // 预读失败时写请求同样尚未下发：按明确失败上报，避免误判 WriteUncertain
+                let inferred = infer_write_type(session, &node_id, point)
+                    .await
+                    .map_err(write_not_sent_error)?;
                 let mut cache = self.write_types.lock().await;
                 if cache.len() >= 1024 {
                     cache.clear();

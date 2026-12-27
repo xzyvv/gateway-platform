@@ -404,6 +404,29 @@ fn classify_write_uncertain(
     CollectorError::WriteUncertain(e.to_string())
 }
 
+/// 写路径建链失败的错误归一：写帧尚未发出，可证明写未生效 → 归为明确失败。
+///
+/// 不能原样返回 [`CollectorError::IoError`]：`write_outcome()` 会把 `IoError` 判为
+/// 「写结果未知」，设备离线/建链失败时写入会被误报为 `WriteUncertain` 并触发无意义的
+/// 读回核实。建链阶段失败按 [`CollectorError::BusClosed`] 上报（明确失败，可安全重试），
+/// 原始原因写入告警日志便于现场定位；本身已是明确失败的变体保持原样。
+#[cfg(any(
+    feature = "modbus",
+    feature = "mc",
+    feature = "s7comm",
+    feature = "iec104",
+    feature = "bacnet",
+    feature = "opcua-client"
+))]
+pub(crate) fn write_not_sent_error(e: CollectorError) -> CollectorError {
+    // 本身已是明确失败（DeviceRejected / InvalidConfig / BusClosed / BusBusy ...）保持原样
+    if !e.is_write_uncertain() || matches!(e, CollectorError::WriteUncertain(_)) {
+        return e;
+    }
+    tracing::warn!(error = %e, "write aborted before send");
+    CollectorError::BusClosed
+}
+
 /// 写值有限性校验（位/线圈/布尔等非数值类型以及反向换算前的通用守卫）。
 ///
 /// NaN / ±Inf 无法编码为任何协议数值，在组帧/建链前拒绝。

@@ -650,6 +650,46 @@ async fn reload_points_preserves_paused_bus_and_prunes_deleted_bus() {
     scheduler.stop().await;
 }
 
+/// 暂停期间保存配置：调度点集过滤暂停总线，但报警阈值快照必须保留暂停总线点位
+#[tokio::test]
+async fn paused_bus_reload_keeps_alarm_points() {
+    let metrics = Arc::new(Metrics::new());
+    let collectors: HashMap<String, Arc<dyn Collector>> = ["b1", "b2"]
+        .iter()
+        .map(|b| (b.to_string(), test_collector(b)))
+        .collect();
+    let pts = vec![point("p_b1", "b1", "1"), point("p_b2", "b2", "1")];
+
+    let scheduler = Arc::new(Scheduler::new(
+        collectors,
+        pts.clone(),
+        test_pipeline(metrics.clone()),
+        metrics.clone(),
+    ));
+    scheduler.start();
+    scheduler
+        .pause_bus("b1", pts.clone())
+        .await
+        .expect("暂停 b1 应成功");
+
+    let available: HashSet<String> = ["b1", "b2"].iter().map(|s| s.to_string()).collect();
+    let plan = scheduler
+        .prepare_points_reload(pts.clone(), &HashSet::new(), &available)
+        .await
+        .expect("prepare 应成功");
+    assert!(
+        plan.alarm_points().iter().any(|p| p.bus == "b1"),
+        "报警阈值快照必须保留暂停总线 b1 的点位"
+    );
+    assert!(
+        plan.alarm_points().iter().any(|p| p.bus == "b2"),
+        "报警阈值快照也必须包含其它总线点位"
+    );
+    drop(plan);
+
+    scheduler.stop().await;
+}
+
 /// E1 反证：总线不存在（没有可暂停点位）必须报错，不能静默标记为「已暂停」——
 /// 否则前端会显示一个永远无法恢复的暂停横幅。
 #[tokio::test]

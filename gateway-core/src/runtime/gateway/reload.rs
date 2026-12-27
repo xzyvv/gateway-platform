@@ -276,7 +276,7 @@ impl GatewayRuntime {
         }
         if let Some(points_plan) = points.take() {
             if let Some(state) = &self.alarm_state {
-                state.update_points(points_plan.new_points().to_vec());
+                state.update_points(points_plan.alarm_points().to_vec());
             }
             self.scheduler.commit_points_reload(points_plan).await;
         }

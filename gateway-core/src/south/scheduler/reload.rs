@@ -27,6 +27,8 @@ pub(crate) struct PointsReloadPlan {
     #[allow(dead_code)]
     _permit: Option<tokio::sync::OwnedSemaphorePermit>,
     new_points: Vec<PointConfig>,
+    /// 暂停总线点位被过滤前的全量点位（无暂停总线时为 None，复用 `new_points`）
+    alarm_points: Option<Vec<PointConfig>>,
     /// 需要停止并重建的组：(组键, 总线名, 新点位)
     to_rebuild: Vec<(String, String, Vec<PointConfig>)>,
     /// 需要停止且不再重建的组键
@@ -36,9 +38,12 @@ pub(crate) struct PointsReloadPlan {
 }
 
 impl PointsReloadPlan {
-    /// 本次重载将生效的完整点位列表（含禁用点），供报警引擎刷新阈值快照。
-    pub(crate) fn new_points(&self) -> &[PointConfig] {
-        &self.new_points
+    /// 报警引擎刷新阈值快照用的点位列表。
+    ///
+    /// 暂停总线只是暂停采集，点位仍在配置里；若把过滤后的 `new_points` 交给报警引擎，
+    /// 暂停期间保存一次配置就会清掉该总线全部报警阈值，恢复总线后报警永久失效。
+    pub(crate) fn alarm_points(&self) -> &[PointConfig] {
+        self.alarm_points.as_deref().unwrap_or(&self.new_points)
     }
 
     /// 释放 prepare 阶段占用的 reload 信号量。
@@ -89,6 +94,11 @@ impl Scheduler {
             let mut paused = self.paused_buses.lock();
             paused.retain(|bus| available_buses.contains(bus));
             paused.clone()
+        };
+        let alarm_points = if paused_snapshot.is_empty() {
+            None
+        } else {
+            Some(new_points.clone())
         };
         let new_points: Vec<PointConfig> = if paused_snapshot.is_empty() {
             new_points
@@ -197,6 +207,7 @@ impl Scheduler {
         Ok(PointsReloadPlan {
             _permit: Some(permit),
             new_points,
+            alarm_points,
             to_rebuild,
             to_stop,
             skip,
@@ -211,6 +222,7 @@ impl Scheduler {
         let PointsReloadPlan {
             _permit,
             new_points,
+            alarm_points: _,
             to_rebuild,
             to_stop,
             skip,

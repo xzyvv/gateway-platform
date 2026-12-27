@@ -26,9 +26,8 @@ impl Iec104Collector {
     /// 等待期间响应 server 的 TESTFR 探测，避免长时间等确认时被判失联。
     pub(super) async fn send_command(&self, ioa: u32, type_id: u8, obj: u8) -> CollectorResult<()> {
         let mut guard = self.stream.lock().await;
-        let stream = guard
-            .as_mut()
-            .ok_or_else(|| CollectorError::IoError("IEC104 not connected".into()))?;
+        // 未建链时命令帧未发出：BusClosed 让写路径判为明确失败而非 WriteUncertain
+        let stream = guard.as_mut().ok_or(CollectorError::BusClosed)?;
 
         let ns = self.seq_send.load(Ordering::Relaxed);
         let nr = self.seq_recv.load(Ordering::Relaxed);

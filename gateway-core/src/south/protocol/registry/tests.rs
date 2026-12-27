@@ -93,6 +93,21 @@ fn test_registry_registers_all_entries() {
     }
 }
 
+/// 协议名校验不区分大小写，注册表查询必须同口径（避免「Modbus」校验通过却报未注册）
+#[cfg(feature = "modbus")]
+#[test]
+fn test_registry_protocol_lookup_is_case_insensitive() {
+    let r = ProtocolRegistry::new();
+    assert!(r.supports("Modbus"));
+    assert!(r.supports("MODBUS"));
+    assert!(r.supports("modbus"));
+    assert!(r.frame_extractor("Modbus").is_some());
+    assert!(
+        crate::south::protocol::registry::protocol_capabilities("Modbus").is_some(),
+        "能力查询也必须大小写不敏感"
+    );
+}
+
 /// 未注册协议的 frame_extractor 应返回 None
 #[test]
 fn test_frame_extractor_unknown_returns_none() {

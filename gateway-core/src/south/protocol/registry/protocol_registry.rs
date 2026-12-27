@@ -29,11 +29,10 @@ impl ProtocolRegistry {
             frame_extractors: HashMap::new(),
         };
         for entry in PROTOCOL_ENTRIES {
-            registry
-                .factories
-                .insert(entry.name.to_string(), entry.factory);
+            let key = entry.name.to_ascii_lowercase();
+            registry.factories.insert(key.clone(), entry.factory);
             if let Some(fe) = entry.frame_extractor {
-                registry.frame_extractors.insert(entry.name.to_string(), fe);
+                registry.frame_extractors.insert(key, fe);
             }
         }
         registry
@@ -44,7 +43,8 @@ impl ProtocolRegistry {
     /// 保留 pub 接口供未来运行时扩展（如动态加载第三方协议）。内置协议已由
     /// [`PROTOCOL_ENTRIES`] 在 `new()` 中注册，通常无需手动调用。
     pub fn register(&mut self, protocol: &str, factory: CollectorFactory) {
-        self.factories.insert(protocol.to_string(), factory);
+        self.factories
+            .insert(protocol.to_ascii_lowercase(), factory);
     }
 
     /// 协议是否已注册（供热重载 prepare 阶段提前判定，避免构建到一半才发现）。
@@ -52,7 +52,7 @@ impl ProtocolRegistry {
     /// 与 [`ProtocolRegistry::create`] 返回 `None` 的语义一致：协议名拼错，
     /// 或该协议被当前发行 feature（SKU）裁剪。
     pub fn supports(&self, protocol: &str) -> bool {
-        self.factories.contains_key(protocol)
+        self.factories.contains_key(&protocol.to_ascii_lowercase())
     }
 
     /// 根据协议名创建采集器
@@ -60,6 +60,9 @@ impl ProtocolRegistry {
     /// 返回 None 表示协议未注册：协议名拼错，或该协议被当前发行 feature（SKU）裁剪。
     /// 调用方应使用 [`crate::domain::protocol_error_message`] 生成可读错误，
     /// 不要把两种情况混为「网关不支持」。
+    ///
+    /// 协议名按 ASCII 小写归一查询：配置校验对协议名不区分大小写（`"Modbus"` 与
+    /// `"modbus"` 等价），注册表若精确匹配会出现「校验通过但启动报协议未注册」。
     pub fn create(
         &self,
         protocol: &str,
@@ -68,13 +71,15 @@ impl ProtocolRegistry {
         metrics: Arc<Metrics>,
     ) -> Option<Arc<dyn Collector>> {
         self.factories
-            .get(protocol)
+            .get(&protocol.to_ascii_lowercase())
             .map(|factory| factory(port_name, bus, metrics))
     }
 
     /// 查询协议的帧提取器
     pub fn frame_extractor(&self, protocol: &str) -> Option<FrameExtractor> {
-        self.frame_extractors.get(protocol).copied()
+        self.frame_extractors
+            .get(&protocol.to_ascii_lowercase())
+            .copied()
     }
 
     /// 列出所有已注册协议名

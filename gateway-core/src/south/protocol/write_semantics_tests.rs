@@ -274,6 +274,30 @@ fn write_outcome_maps_definite_failures() {
     }
 }
 
+/// 写路径建链失败：写帧未发出，必须归为明确失败（BusClosed），不得误判 WriteUncertain。
+#[cfg(any(
+    feature = "modbus",
+    feature = "mc",
+    feature = "s7comm",
+    feature = "iec104",
+    feature = "bacnet",
+    feature = "opcua-client"
+))]
+#[test]
+fn write_not_sent_error_is_definite_failure() {
+    use super::write_not_sent_error;
+    use crate::engine::write::WriteOutcome;
+
+    let mapped = write_not_sent_error(CollectorError::IoError("connection refused".into()));
+    assert!(matches!(mapped, CollectorError::BusClosed));
+    assert_eq!(mapped.write_outcome(), WriteOutcome::Failed);
+
+    let invalid = write_not_sent_error(CollectorError::InvalidConfig("bad endpoint".into()));
+    assert!(matches!(invalid, CollectorError::InvalidConfig(_)));
+    let rejected = write_not_sent_error(CollectorError::DeviceRejected("no".into()));
+    assert!(matches!(rejected, CollectorError::DeviceRejected(_)));
+}
+
 /// 三态映射与 `mark_write_uncertain` 必须一致（共用同一“结果未知”判定集合）：
 /// - 三态判为 `Uncertain` 的错误，经 `mark_write_uncertain` 后一定是 `WriteUncertain`；
 /// - 三态判为 `Failed` 的错误，经 `mark_write_uncertain` 后不得变成 `WriteUncertain`。

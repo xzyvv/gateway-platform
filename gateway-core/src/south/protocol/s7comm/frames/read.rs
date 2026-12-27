@@ -271,10 +271,11 @@ pub(crate) fn parse_read_response_multi(
         )));
     }
 
+    let data_end = data_start + data_len;
     let mut out: Vec<Result<Vec<u8>, u8>> = Vec::with_capacity(item_count);
     let mut cursor = data_start;
     for (i, _it) in items.iter().enumerate() {
-        if cursor + 4 > s7.len() {
+        if cursor + 4 > data_end {
             return Err(CollectorError::InvalidFrame(format!(
                 "S7 multi-read: item {i} header truncated"
             )));
@@ -283,8 +284,8 @@ pub(crate) fn parse_read_response_multi(
         let _ts = s7[cursor + 1];
         let value_len = u16::from_be_bytes([s7[cursor + 2], s7[cursor + 3]]) as usize;
         let value_start = cursor + 4;
-        // S7 协议本身会对奇数 value 补 0x00；data_len 已含该 padding。
-        if value_start + value_len > s7.len() {
+        // S7 协议本身会对奇数长度的 value 补 1 字节 0x00；data_len 已含该 padding。
+        if value_start + value_len > data_end {
             return Err(CollectorError::InvalidFrame(format!(
                 "S7 multi-read: item {i} value truncated (need {value_len})"
             )));
@@ -295,7 +296,9 @@ pub(crate) fn parse_read_response_multi(
         } else {
             Err(rc)
         });
-        cursor = value_start + value_len;
+        // 必须跳过奇数长度后的 0x00 padding，否则下一 item 会从 padding 字节开始读
+        // return_code/transport_size/length，导致后续 item 全部错位、整批 InvalidFrame。
+        cursor = value_start + value_len + (value_len % 2);
     }
     Ok(out)
 }

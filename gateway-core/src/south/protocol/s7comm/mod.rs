@@ -224,9 +224,8 @@ impl S7CommCollector {
     /// 清链并标记未连接（与 read/write 自愈策略一致）。
     async fn transact(&self, req: &[u8]) -> CollectorResult<Vec<u8>> {
         let mut guard = self.stream.lock().await;
-        let stream = guard
-            .as_mut()
-            .ok_or_else(|| CollectorError::IoError("S7 not connected".into()))?;
+        // 未建链时帧未发出：用 BusClosed（写路径据此判为明确失败，而非 WriteUncertain）
+        let stream = guard.as_mut().ok_or(CollectorError::BusClosed)?;
         match tokio::time::timeout(self.io_timeout, stream.write_all(req)).await {
             Ok(Ok(())) => {}
             Ok(Err(e)) => {

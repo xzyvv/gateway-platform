@@ -1614,6 +1614,25 @@ function removeDevRows(rows){
 }
 function afterDelete(){
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+  /* 正在编辑的对象被删除：退出对象编辑态并清理绑定，否则残留的 .points.obj-editing
+     会让 clearPoints 后的 initPointHome 直接 return，点位区停在空态且表单指向已删对象 */
+  const pts = $('.points');
+  if(pts && pts.classList.contains('obj-editing')){
+    const gone = (objCtx.kind === 'link' && linkCtx && linkCtx.mode === 'existing' && linkCtx.drvId && !driverConfigs[linkCtx.drvId])
+      || (curChId && curChId !== '__new__' && !channelConfigs[curChId])
+      || (chCreateDrv && chCreateDrv !== '__link__' && !driverConfigs[chCreateDrv])
+      || (curDrvId && !driverConfigs[curDrvId])
+      || (devEditId && !deviceMeta[devEditId])
+      || (devTargetCh && !channelConfigs[devTargetCh]);
+    if(gone){
+      if(typeof cfgExitObjectEditingState === 'function') cfgExitObjectEditingState();
+      linkCtx = null; linkBusy = false;
+      objCtx = {kind:'', devExplicit:false};
+      objBlockSnap = {drv:'', ch:'', dev:''};
+      if(typeof setCreateLinkUi === 'function') setCreateLinkUi(false);
+      if(typeof showPointView === 'function') showPointView();
+    }
+  }
   const sel = $('#tree .tree-row.dev.sel');
   if(sel && deviceMeta[sel.dataset.dev]) renderPoints(sel.dataset.dev);
   else{
@@ -1871,10 +1890,14 @@ function syncDevRow(id, row){
   const m = deviceMeta[id]; if(!m) return;
   row = row || $(`#tree .tree-row.dev[data-dev="${id}"]`);
   if(!row) return;
-  const dot = row.querySelector('.dot');
   /* 圆点只表达在线 / 离线；「停用」由行级 .disabled 样式表达（淡出 + 圆点转灰） */
   const off = m.offline === true;
-  const dotCls = off ? 'dot' : (dot ? dot.className : 'dot ok');
+  /* 不能沿用旧圆点 className：离线时旧圆点已是 'dot'，沿用会让设备恢复在线后圆点永久灰色。
+     与 tree-ux dotState 同口径按运行态重算（运行态未初始化时按在线 ok）。 */
+  const dotCls = off ? 'dot'
+    : (typeof runtime !== 'undefined' && runtime && runtime.conn
+        ? (runtime.collect ? 'dot ok' : 'dot warn')
+        : 'dot ok');
   const tail = off ? '离线' : (typeof isNativeProto === 'function' && isNativeProto(m.proto)
     ? `地址 ${m.addr}`
     : (m.chMode === 'network' ? `端口 ${m.addr}` : `从站 ${m.addr}`));
@@ -2466,8 +2489,18 @@ function validateLinkForm(){
   }
   const chName = $('#mChName').value.trim();
   if(!chName) return {ok:false, msg:'通道名称不能为空', sel:'#mChName'};
-  if(wbIsLive() && !/^[A-Za-z0-9_.-]{1,48}$/.test(chName))
-    return {ok:false, msg:'实时模式：通道名将作为后端总线 port_name，只能包含字母、数字、点、下划线、短横线（1~48 位）', sel:'#mChName'};
+  if(wbIsLive()){
+    /* 与 applyChFormSave 同口径：网口通道名是自定义总线标识；串口通道名就是串口路径
+       （/dev/ttyUSB0、COM12 等），不能按标识符限制，否则实时模式无法新建串口链路 */
+    const nameOk = net
+      ? /^[A-Za-z0-9_.-]{1,48}$/.test(chName)
+      : /^[^\s]{1,128}$/.test(chName);
+    if(!nameOk){
+      return {ok:false, msg: net
+        ? '实时模式：通道名将作为后端总线 port_name，只能包含字母、数字、点、下划线、短横线（1~48 位）'
+        : '实时模式：串口通道名称将作为后端串口路径，不能为空或包含空白（1~128 位）', sel:'#mChName'};
+    }
+  }
   const dupCh = Object.keys(channelConfigs).some(id => {
     const c = channelConfigs[id];
     return id === chName || (c && c.name === chName);

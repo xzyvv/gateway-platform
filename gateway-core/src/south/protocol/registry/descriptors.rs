@@ -57,7 +57,7 @@ pub fn all_protocol_descriptors() -> Vec<ProtocolDescriptor> {
 pub fn protocol_capabilities(name: &str) -> Option<ProtocolCapabilities> {
     PROTOCOL_ENTRIES
         .iter()
-        .find(|e| e.name == name)
+        .find(|e| e.name.eq_ignore_ascii_case(name))
         .map(|e| e.capabilities)
 }
 

@@ -555,16 +555,20 @@ function saveVirtDrawer(p, devId, i){
   /* P1：live 下虚拟点位走专用接口 /api/point-tools/virtual（不入 config.points） */
   if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive() && GwLiveBridge.saveVirtualPoint){
     if(p._vp && vPid !== origPid){ toast('虚拟点位创建后不支持修改点位 ID，请删除后重建'); return; }
+    /* 后端 VirtualPoint 无 desc 字段：不提交描述，避免刷新后描述丢失并误报「有未保存修改」 */
     const payload = {
       pid: origPid,
       name: $('#dName').value.trim() || p.name,
       unit: $('#dUnit').value.trim() || '—',
-      desc: $('#dDesc').value.trim(),
       en: $('#dEnabled').value !== '0',
       expr: c.expr,
       srcs: c.srcs.slice()
     };
+    /* 保存成功后 saveVirtualPoint 会整包 pullAll 并重建树/重选设备：先收起抽屉，
+       否则抽屉仍处于「已修改」态，刷新触发的切换会弹出未保存确认框。失败时原样重开保留输入。 */
+    if(typeof closeDrawer === 'function') closeDrawer(true);
     GwLiveBridge.saveVirtualPoint(devId, payload, false).catch(err => {
+      if(typeof openDrawer === 'function') openDrawer();
       toast('保存虚拟点位失败：' + ((err && err.message) || '未知错误'));
     });
     return;
@@ -715,12 +719,15 @@ function commitPendingPoint(){
     vp.desc = $('#dDesc').value.trim();
     vp.en = $('#dEnabled').value !== '0';
     if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive() && GwLiveBridge.saveVirtualPoint){
+      /* 同 saveVirtDrawer：整包刷新前先收起抽屉，避免草稿态触发未保存确认；失败时重开保留输入 */
+      if(typeof closeDrawer === 'function') closeDrawer(true);
       GwLiveBridge.saveVirtualPoint(pp.devId, {
-        pid: vPid, name: vp.name, unit: vp.unit, desc: vp.desc, en: vp.en, expr: c.expr, srcs: c.srcs.slice()
+        pid: vPid, name: vp.name, unit: vp.unit, en: vp.en, expr: c.expr, srcs: c.srcs.slice()
       }, true).then(() => {
         if(pendingPoint === pp) pendingPoint = null;
         closeDrawer(true);
       }).catch(err => {
+        if(pendingPoint === pp && typeof openDrawer === 'function') openDrawer();
         toast('新增虚拟点位失败：' + ((err && err.message) || '未知错误'));
       });
       return;

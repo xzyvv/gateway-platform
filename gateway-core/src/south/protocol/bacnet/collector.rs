@@ -6,7 +6,7 @@ use super::*;
 
 use crate::south::protocol::{
     convert_value, ensure_write_value_finite, mark_write_uncertain_with, reverse_convert,
-    ResultSlots,
+    write_not_sent_error, ResultSlots,
 };
 
 mod batch;
@@ -222,7 +222,11 @@ impl Collector for BacnetCollector {
             frames::validate_write_property_value(obj_type, raw)?;
 
             // 修复(审查#1)：同 read()，入口惰性建链
-            let socket = self.ensure_connected().await?;
+            // 建链失败时写请求尚未发出，属明确失败（不能按 IoError 误判为 WriteUncertain）
+            let socket = self
+                .ensure_connected()
+                .await
+                .map_err(write_not_sent_error)?;
 
             let mut ig = self.invoke_id.lock().await;
             let invoke_id = *ig;

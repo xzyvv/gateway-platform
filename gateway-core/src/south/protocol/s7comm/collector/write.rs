@@ -3,7 +3,8 @@ use super::*;
 
 use crate::config::PointConfig;
 use crate::south::protocol::{
-    clone_collector_error, mark_write_uncertain_with, reverse_convert, Collector,
+    clone_collector_error, mark_write_uncertain_with, reverse_convert, write_not_sent_error,
+    Collector,
 };
 
 impl S7CommCollector {
@@ -18,13 +19,12 @@ impl S7CommCollector {
         let s7_addr = address::parse_address(&point.address, point.data_type.as_deref())?;
 
         if !self.is_connected() {
-            self.connect().await?;
+            // 建链失败时写帧尚未发出，属明确失败（不能按 IoError 误判为 WriteUncertain）
+            self.connect().await.map_err(write_not_sent_error)?;
         }
 
         let mut guard = self.stream.lock().await;
-        let stream = guard
-            .as_mut()
-            .ok_or_else(|| CollectorError::IoError("S7 not connected".into()))?;
+        let stream = guard.as_mut().ok_or(CollectorError::BusClosed)?;
 
         let pdu_ref = {
             let mut r = self.pdu_ref.lock().await;
@@ -167,12 +167,12 @@ impl S7CommCollector {
                 .collect();
         }
 
-        // 阶段二：建链；失败整批同因回填
+        // 阶段二：建链；失败整批同因回填（写帧尚未发出 → 明确失败 BusClosed）
         if !self.is_connected() {
             if let Err(e) = self.connect().await {
-                let msg = e.to_string();
+                let err = write_not_sent_error(e);
                 for p in &pending {
-                    slots[p.idx] = Some(Err(CollectorError::IoError(msg.clone())));
+                    slots[p.idx] = Some(Err(clone_collector_error(&err)));
                 }
                 return slots
                     .into_iter()

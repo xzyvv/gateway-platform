@@ -11,7 +11,7 @@ use tokio::net::TcpStream;
 use crate::config::PointConfig;
 use crate::engine::model::{AddressReadEntry, AddressReadResult, DataPoint, Quality};
 use crate::south::protocol::{
-    convert_value, Collector, CollectorError, CollectorResult, ResultSlots,
+    convert_value, write_not_sent_error, Collector, CollectorError, CollectorResult, ResultSlots,
 };
 
 use super::frames::{build_uframe, encode_command_object, read_frame, STARTDT_ACT, STARTDT_CON};
@@ -216,7 +216,8 @@ impl Iec104Collector {
         let obj = encode_command_object(type_id, value);
 
         if !self.is_connected() {
-            self.connect().await?;
+            // 建链失败时命令帧尚未发出，属明确失败（不能按 IoError 误判为 WriteUncertain）
+            self.connect().await.map_err(write_not_sent_error)?;
         }
         self.send_command(ioa, type_id, obj).await
     }
