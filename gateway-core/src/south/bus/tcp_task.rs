@@ -273,11 +273,9 @@ pub(crate) async fn bus_task_tcp(
                         reconnect_failures,
                         e
                     );
-                    if tx
-                        .response_tx
-                        .send(Err(CollectorError::IoError(e.to_string())))
-                        .is_err()
-                    {
+                    // 建链失败时请求帧尚未下发：写事务属于「确定未生效」，
+                    // 不能回 IoError（会被定级成 WriteUncertain 误导现场不敢重试）。
+                    if tx.response_tx.send(Err(CollectorError::BusClosed)).is_err() {
                         tracing::warn!(
                             "modbus tcp {}: response channel closed (caller canceled)",
                             tcp_addr
@@ -293,10 +291,8 @@ pub(crate) async fn bus_task_tcp(
         let pool = match pool_opt {
             Some(p) => p,
             None => {
-                // 理论不可达：上面已确保 Some。兜底处理。
-                let _ = tx
-                    .response_tx
-                    .send(Err(CollectorError::IoError("pool not available".into())));
+                // 理论不可达：上面已确保 Some。兜底处理；同样未下发请求帧，按确定未生效。
+                let _ = tx.response_tx.send(Err(CollectorError::BusClosed));
                 continue;
             }
         };

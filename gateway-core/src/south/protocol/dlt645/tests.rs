@@ -94,6 +94,25 @@ fn test_build_dlt645_write_address_data_basic() {
     }
 }
 
+/// 写通信地址的新地址字段必须与帧头地址同序：LE 变体低字节在前，BE 变体高字节在前。
+#[test]
+fn write_address_new_addr_respects_wire_endianness() {
+    let le = Dlt645Collector::encode_meter_address_wire(12345678.0, Dlt645Version::V2007)
+        .expect("LE 地址编码");
+    assert_eq!(
+        le,
+        [0x78, 0x56, 0x34, 0x12, 0x00, 0x00],
+        "LE 新地址低字节在前"
+    );
+    let be = Dlt645Collector::encode_meter_address_wire(12345678.0, Dlt645Version::V1997BePlain)
+        .expect("BE 地址编码");
+    assert_eq!(
+        be,
+        [0x00, 0x00, 0x12, 0x34, 0x56, 0x78],
+        "BE 新地址高字节在前"
+    );
+}
+
 #[test]
 fn test_build_dlt645_write_address_data_with_passwords() {
     // 新地址 + 旧密码 1234 + 新密码 5678

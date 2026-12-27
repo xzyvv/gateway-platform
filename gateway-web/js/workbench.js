@@ -1046,7 +1046,16 @@ function fillChFields(chId, createDrv, row){
     setVal('#mAsduLen', c.asduLen || ''); setVal('#mChVariant', c.variant || '');
     setVal('#mRedIp', c.network.redIp); setVal('#mRedPort', c.network.redPort);
   }else{
-    setVal('#mPort', c.serial.port); setVal('#mBaud', c.serial.baud); setVal('#mData', c.serial.data);
+    /* 串口下拉只内置 COM1~COM10；导入/后端配置里的 /dev/ttyUSB0、COM12 等动态补一个选项，
+       否则 select.value 落空，保存时会把真实串口清空。 */
+    const portSel = $('#mPort');
+    const portVal = c.serial && c.serial.port ? String(c.serial.port) : '';
+    if(portSel && portVal && !Array.from(portSel.options).some(o => o.value === portVal)){
+      const opt = document.createElement('option');
+      opt.value = portVal; opt.textContent = portVal;
+      portSel.appendChild(opt);
+    }
+    setVal('#mPort', portVal); setVal('#mBaud', c.serial.baud); setVal('#mData', c.serial.data);
     setVal('#mStop', c.serial.stop); setVal('#mParity', c.serial.parity); setVal('#mFlow', c.serial.flow);
   }
   /* 通信时序（通道级）：后端 BusConfig 的 timeout_ms / retry_count / retry_delay_ms */
@@ -1198,8 +1207,14 @@ function applyChFormSave(){
     /* 实时模式：通道 key 必须等于后端总线 port_name，否则整包保存时新总线名是随机 ch<时间戳> 且与设备 bus 引用错位 */
     if(wbIsLive()){
       const busName = String(c.name || '').trim();
-      if(!/^[A-Za-z0-9_.-]{1,48}$/.test(busName)){
-        return {ok:false, msg:'实时模式：通道名将作为后端总线 port_name，只能包含字母、数字、点、下划线、短横线（1~48 位）'};
+      /* 网口通道名是自定义总线标识；串口通道名就是串口路径（/dev/ttyUSB0、COM12 等），不能按标识符限制 */
+      const nameOk = c.mode === 'network'
+        ? /^[A-Za-z0-9_.-]{1,48}$/.test(busName)
+        : /^[^\s]{1,128}$/.test(busName);
+      if(!nameOk){
+        return {ok:false, msg: c.mode === 'network'
+          ? '实时模式：通道名将作为后端总线 port_name，只能包含字母、数字、点、下划线、短横线（1~48 位）'
+          : '实时模式：串口通道名称将作为后端串口路径，不能为空或包含空白（1~128 位）'};
       }
       if(channelConfigs[busName]){
         return {ok:false, msg:'已存在同名通道（总线）「' + busName + '」'};
@@ -1228,8 +1243,13 @@ function applyChFormSave(){
   let targetId = id;
   if(wbIsLive()){
     const busName = String(draft.name || '').trim();
-    if(!/^[A-Za-z0-9_.-]{1,48}$/.test(busName)){
-      return {ok:false, msg:'实时模式：通道名称作为后端总线标识，只能包含字母、数字、点、下划线、短横线（1~48 位）'};
+    const nameOk = draft.mode === 'network'
+      ? /^[A-Za-z0-9_.-]{1,48}$/.test(busName)
+      : /^[^\s]{1,128}$/.test(busName);
+    if(!nameOk){
+      return {ok:false, msg: draft.mode === 'network'
+        ? '实时模式：通道名称作为后端总线标识，只能包含字母、数字、点、下划线、短横线（1~48 位）'
+        : '实时模式：串口通道名称将作为后端串口路径，不能为空或包含空白（1~128 位）'};
     }
     if(busName !== id && channelConfigs[busName]){
       return {ok:false, msg:'已存在同名通道（总线）「' + busName + '」'};

@@ -55,6 +55,8 @@ pub(crate) use read::{
 };
 pub(crate) use spec::{ItemSpec, WriteItem};
 pub(crate) use szl::{build_szl_request, extract_ascii_strings, parse_szl_response, SzlResponse};
+#[cfg(test)]
+pub(crate) use write::parse_write_response_multi;
 pub(crate) use write::{
-    build_write_var, build_write_var_multi, parse_write_response, parse_write_response_multi,
+    build_write_var, build_write_var_multi, parse_write_response, parse_write_response_multi_codes,
 };

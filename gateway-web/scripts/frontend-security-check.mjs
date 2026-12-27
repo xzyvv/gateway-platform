@@ -2354,6 +2354,18 @@ async function testPhase4Fixes() {
     assert.ok(md.includes('PF_UNITS') && md.includes("return 'P'") && md.includes('ratio_scope'), '前端变比口径未对齐后端');
     assert.ok(wb.includes('restoreLinkModels(snap)') && wb.includes('drvCreating = prevObjState.drvCreating'), '对象面板保存失败未回滚本地模型');
   });
+  check('south-bugfix-r2：实时索引重建、轮询不打断编辑、紧凑地址刷新与倍率校验', () => {
+    const wb = read('workbench.js');
+    const pd = read('point-drawer.js');
+    const lb = read('live-bridge.js');
+    const md = read('model.js');
+    assert.ok(lb.includes('rebuildPointIndex();') && lb.includes('String(pt.pid || \'\') !== pid'), '实时值索引在本地增删改点位后未重建');
+    assert.ok(lb.includes('syncDevRow(devId, row)') && lb.includes('后台 10s 轮询翻转在线状态'), '状态轮询仍会重建树并模拟点击打断对象表单');
+    assert.ok(md.includes('const cols = visiblePointCols(curProto) || [];'), '紧凑密度下进制切换未按实际可见列刷新地址列');
+    assert.ok(pd.includes("const sc = num('dScale'") && pd.includes('换算倍率不能为 0') && pd.includes('scale: String(sc.n)'), '换算倍率未校验或未回写');
+    assert.ok(wb.includes('Array.from(portSel.options)') && wb.includes('动态补一个选项'), '非内置串口保存时会被清空');
+    assert.ok(wb.includes('串口通道名就是串口路径') && wb.includes('/^[^\\s]{1,128}$/'), '实时模式串口路径被按总线标识符正则拦截');
+  });
 }
 
 /* ---------- 第四批：MQTT 5.0 会话过期时间 / QoS 确认超时 / Webhook Authorization 重叠 ---------- */

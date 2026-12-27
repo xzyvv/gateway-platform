@@ -217,16 +217,24 @@ impl S7CommCollector {
                         self.invalidate_connection().await;
                         Err(mark_write_uncertain_with(self.metrics.as_deref(), e))
                     }
-                    Ok(()) => frames::parse_write_response_multi(&resp, chunk.len())
+                    Ok(()) => frames::parse_write_response_multi_codes(&resp, chunk.len())
                         .map_err(|e| mark_write_uncertain_with(self.metrics.as_deref(), e)),
                 },
                 // 请求已下发，失败原因无法证明写未生效 → 结果未知
                 Err(e) => Err(mark_write_uncertain_with(self.metrics.as_deref(), e)),
             };
             match outcome {
-                Ok(()) => {
-                    for p in chunk {
-                        slots[p.idx] = Some(Ok(()));
+                Ok(codes) => {
+                    for (k, p) in chunk.iter().enumerate() {
+                        let rc = codes.get(k).copied().unwrap_or(frames::RET_OK);
+                        if rc == frames::RET_OK {
+                            slots[p.idx] = Some(Ok(()));
+                        } else {
+                            // 设备逐 item 回了非 OK：仅失败项确定未生效，其余项保持成功
+                            slots[p.idx] = Some(Err(CollectorError::DeviceRejected(format!(
+                                "S7 multi-write item {k} failed (return code 0x{rc:02X})"
+                            ))));
+                        }
                     }
                 }
                 Err(e) => {

@@ -143,6 +143,27 @@ fn test_parse_write_response_multi_partial_failure() {
     );
 }
 
+/// 多 item 写响应逐项返回码：第 1 项 OK、第 2 项失败时，上层可精确区分成功项与失败项。
+#[test]
+fn test_parse_write_response_multi_codes_per_item() {
+    let mut resp = vec![0x02, 0xF0, 0x80];
+    resp.push(0x32);
+    resp.push(PDU_ACK);
+    resp.extend_from_slice(&[0x00, 0x00]);
+    resp.extend_from_slice(&0x0001u16.to_be_bytes());
+    let param = 2u16;
+    let data = 2u16;
+    resp.extend_from_slice(&param.to_be_bytes());
+    resp.extend_from_slice(&data.to_be_bytes());
+    resp.extend_from_slice(&[0x00, 0x00]);
+    resp.push(FUNC_WRITE);
+    resp.push(2);
+    resp.push(RET_OK);
+    resp.push(RET_NOT_FOUND);
+    let codes = frames::parse_write_response_multi_codes(&resp, 2).expect("应解析出逐项返回码");
+    assert_eq!(codes, vec![RET_OK, RET_NOT_FOUND], "逐项返回码保持原序");
+}
+
 /// 多 item 写响应：响应 item 数与请求不符 → InvalidFrame
 #[test]
 fn test_parse_write_response_multi_count_mismatch() {

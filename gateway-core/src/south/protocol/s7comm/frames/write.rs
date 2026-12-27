@@ -181,10 +181,12 @@ pub(crate) fn build_write_var_multi(items: &[WriteItem<'_>], pdu_ref: u16) -> Ve
 /// 多 item 写响应 parameter = function(1) + item_count(1)；data 段为空或
 /// 仅含 item_count 个 return_code。本函数只检查整体错误，任一 item return
 /// code 非 0xFF 视为失败；返回首个失败项的索引与 code（便于上层日志定位）。
-pub(crate) fn parse_write_response_multi(
+/// 解析多 item 写响应，返回每个 item 的 return code（空 data 段视为全部成功）。
+/// 上层可按 item 精确回填结果，避免单项失败把同批已成功写入的点位误报为失败。
+pub(crate) fn parse_write_response_multi_codes(
     frame: &[u8],
     expected_count: usize,
-) -> CollectorResult<()> {
+) -> CollectorResult<Vec<u8>> {
     // Bug: Ack-Data 响应头 12 字节（10 基础 + Error class/code）。
     if frame.len() < 3 + 12 + 2 {
         return Err(CollectorError::InvalidFrame(
@@ -243,15 +245,28 @@ pub(crate) fn parse_write_response_multi(
     }
     if data_len == 0 {
         // 部分 CPU 写响应 data 段为空，按整体成功处理（对齐 parse_write_response 宽松判定）
-        return Ok(());
+        return Ok(vec![RET_OK; expected_count]);
     }
     if data_len < expected_count {
         return Err(CollectorError::InvalidFrame(format!(
             "S7 multi-write data length {data_len} < item count {expected_count}"
         )));
     }
-    for i in 0..expected_count {
-        let rc = s7[data_start + i];
+    Ok((0..expected_count).map(|i| s7[data_start + i]).collect())
+}
+
+/// 解析 S7 多 item Write Var 响应（决策表 #13）
+///
+/// 多 item 写响应 parameter = function(1) + item_count(1)；data 段为空或
+/// 仅含 item_count 个 return_code。本函数只检查整体错误，任一 item return
+/// code 非 0xFF 视为失败；返回首个失败项的索引与 code（便于上层日志定位）。
+#[cfg(test)]
+pub(crate) fn parse_write_response_multi(
+    frame: &[u8],
+    expected_count: usize,
+) -> CollectorResult<()> {
+    let codes = parse_write_response_multi_codes(frame, expected_count)?;
+    for (i, rc) in codes.into_iter().enumerate() {
         if rc != RET_OK {
             // 设备逐 item 回了非 OK 的 return code → 该 item 写确定未生效
             return Err(CollectorError::DeviceRejected(format!(

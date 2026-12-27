@@ -658,6 +658,9 @@ impl GatewayRuntime {
                                     ) {
                                         new_managers.insert(name.clone(), bus);
                                         all_collectors.insert(name.clone(), collector);
+                                        // 回滚重建了 BusManager/collector，必须重建采集组，
+                                        // 否则组内仍持有已 close_task 的旧 manager，总线永久 BusClosed。
+                                        changed_buses.insert(name.clone());
                                         continue;
                                     }
                                 }

@@ -351,6 +351,15 @@ impl Dlt645Collector {
             .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))
     }
 
+    /// 新地址 6 字节 BCD 线序：encode_bcd_value 输出低字节在前；BE 变体与帧头地址同序需反转。
+    fn encode_meter_address_wire(new_addr_value: f64, version: Dlt645Version) -> Option<[u8; 6]> {
+        let mut bytes: [u8; 6] = encode_bcd_value(new_addr_value, 6)?.try_into().ok()?;
+        if version.addr_be_on_wire() {
+            bytes.reverse();
+        }
+        Some(bytes)
+    }
+
     /// 写通信地址（控制码 0x0C）
     ///
     /// `value` 为非负整数（< 1e12）按 6 字节 BCD 编码为新地址。
@@ -371,15 +380,13 @@ impl Dlt645Collector {
             )));
         }
         // 6 字节 BCD = 12 位十进制数字（< 1e12 留 1 位缓冲，10^12 = 1 000 000 000 000）
-        let new_addr_bytes_vec = encode_bcd_value(new_addr_value, 6).ok_or_else(|| {
-            CollectorError::InvalidConfig(format!(
-                "dlt645 write address: cannot encode {} as 6-byte BCD",
-                new_addr_value
-            ))
-        })?;
-        let new_addr_bytes_arr: [u8; 6] = new_addr_bytes_vec.try_into().map_err(|_| {
-            CollectorError::InvalidConfig("dlt645 write address BCD length != 6".into())
-        })?;
+        let new_addr_bytes_arr = Self::encode_meter_address_wire(new_addr_value, self.version)
+            .ok_or_else(|| {
+                CollectorError::InvalidConfig(format!(
+                    "dlt645 write address: cannot encode {} as 6-byte BCD",
+                    new_addr_value
+                ))
+            })?;
         // 0x0C 默认无密码（现场 99% 不设密码）
         let data =
             build_dlt645_write_address_data(&new_addr_bytes_arr, 0, 0, self.version.data_cipher())

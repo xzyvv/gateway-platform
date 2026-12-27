@@ -646,7 +646,7 @@ function saveDrawer(){
     byte: native ? p.byte : $('#dByte').value,
     word: native ? p.word : $('#dWord').value,
     di: native ? p.di : (protoCode === 'modbus' ? $('#dDi').value.trim() : meterDi),
-    scale: $('#dScale').value.trim(),
+    scale: adv.fields.scale,
     en: $('#dEnabled').value === '0' ? false : true,
     /* P2：协议不支持写入时不允许保存为读写/只写 */
     perm: (typeof protoSupportsWrite === 'function' && !protoSupportsWrite(protoCode))
@@ -788,6 +788,7 @@ function commitPendingPoint(){
   const nAdv = readPointAdvanced();
   if(!nAdv.ok){ toast(nAdv.msg); if(nAdv.sel && $(nAdv.sel)){ expandPointAdvFor(nAdv.sel); $(nAdv.sel).classList.add('bad'); $(nAdv.sel).focus(); } return; }
   p.pid = nPid;
+  p.scale = nAdv.fields.scale;
   applyPointAdvanced(p, nAdv.fields);
   list.push(p);
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
@@ -1093,6 +1094,9 @@ function readPointAdvanced(){
   };
   const iv = num('dInterval', '采集周期', { int:true, min:1, max:86400 });
   if(!iv.ok) return { ok:false, msg: iv.msg, sel: iv.sel };
+  const sc = num('dScale', '换算倍率', {});
+  if(!sc.ok) return { ok:false, msg: sc.msg, sel: sc.sel };
+  if(sc.n === 0) return { ok:false, msg: '换算倍率不能为 0（1:1 透传请填 1）', sel: '#dScale' };
   const to = num('dTimeout', '单点超时', { int:true, min:1, max:600000, optional:true });
   if(!to.ok) return { ok:false, msg: to.msg, sel: to.sel };
   const off = num('dOffset', '偏移量', {});
@@ -1122,6 +1126,7 @@ function readPointAdvanced(){
     if(fErr) return { ok:false, msg: fErr, sel:'#dFormula' };
   }
   return { ok:true, fields:{
+    scale: String(sc.n),
     interval: String(iv.n), timeout: to.empty ? '' : String(to.n),
     offset: String(off.n),
     ct: ct.empty ? '' : (elec ? String(ct.n) : ct.text), pt: pt.empty ? '' : (elec ? String(pt.n) : pt.text),

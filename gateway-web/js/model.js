@@ -531,7 +531,8 @@ function applyAddrRadix(){
   const addrInput = $('#dAddr');
   if(addrInput) addrInput.placeholder = addrRadix === 'dec' ? '如 10' : '如 000A 或 000AH，H 可省略';
   const tag = $('#addrRadixTag'); if(tag) tag.textContent = addrRadix.toUpperCase();
-  const cols = PROTO_COLS[curProto] || [];
+  /* 列下标必须与当前密度实际渲染的列同源（compact 下 addr 是第 5 列，不是 PROTO_COLS 的第 7 列） */
+  const cols = visiblePointCols(curProto) || [];
   const idx = cols.findIndex(c => c.k === 'addr');
   if(isModbus && idx >= 0){
     $$('#pointRows tr').forEach(tr => {

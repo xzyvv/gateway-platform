@@ -861,9 +861,16 @@
     let touched = false;
     list.forEach(dp => {
       if(!dp || !dp.point_id) return;
-      const loc = state.pointIndex.get(String(dp.point_id));
-      if(!loc) return;
-      const pt = (devicePoints[loc.devKey] || [])[loc.i];
+      const pid = String(dp.point_id);
+      let loc = state.pointIndex.get(pid);
+      let pt = loc ? (devicePoints[loc.devKey] || [])[loc.i] : null;
+      /* 本地新增/删除/改 PID 后索引可能滞后：发现缺项或下标漂移时重建一次再定位，
+         避免把实时值错写到相邻点位 */
+      if(!pt || String(pt.pid || '') !== pid){
+        rebuildPointIndex();
+        loc = state.pointIndex.get(pid);
+        pt = loc ? (devicePoints[loc.devKey] || [])[loc.i] : null;
+      }
       if(!pt) return;
       pt.val = fmtVal(dp.value);
       pt.q = mapQuality(dp.quality, null);
@@ -951,14 +958,17 @@
       }
       if(paused && Array.isArray(paused.paused_buses)) applyPausedBuses(paused.paused_buses);
       const offlineChanged = applyStatus(state.status, true);
-      if(offlineChanged && typeof renderTree === 'function'){
-        const selDev = (document.querySelector('#tree .tree-row.dev.sel') || {}).dataset;
-        renderTree();
-        if(selDev && selDev.dev){
-          const row = document.querySelector('#tree .tree-row.dev[data-dev="' + String(selDev.dev).replace(/"/g, '\\"') + '"]');
-          if(row) row.click();
-        }else if(typeof initPointHome === 'function'){
-          initPointHome();
+      if(offlineChanged){
+        /* 只就地刷新设备行圆点/离线文案与计数，不整树重建 + 模拟点击：
+           否则后台 10s 轮询翻转在线状态时会把正在编辑的对象参数表单踢回测点表并触发未保存确认。 */
+        if(typeof syncDevRow === 'function'){
+          document.querySelectorAll('#tree .tree-row.dev').forEach(row => {
+            const devId = row.dataset.dev;
+            if(devId && deviceMeta[devId]) syncDevRow(devId, row);
+          });
+          if(typeof syncTreeCnt === 'function') syncTreeCnt();
+        }else if(typeof renderTree === 'function'){
+          renderTree();
         }
       }
       if(typeof applyPointRuntime === 'function') applyPointRuntime();
@@ -1705,6 +1715,8 @@
       state.remoteCfg = fresh;
       state.remotePointIds = new Set((fresh.points || []).map(p => asText(p && p.id)).filter(Boolean));
     }
+    /* 推送/基线刷新后本地点位列表已完成增删改，重建实时值索引 */
+    rebuildPointIndex();
   }
 
   /* 整包校验 + 保存：用于总线变更、未绑定设备新点位，以及资源级 CRUD 遇瞬时冲突时的兜底 */
