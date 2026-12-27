@@ -309,7 +309,7 @@ function nativePointCols(addrTh){
     {th:'单位',k:'unit',w:64,ed:1},{th:'数据类型',k:'type',w:106},
     {th:addrTh,k:'addr',w:160,ed:1},
     {th:'有效倍率',k:'scale',w:78},{th:'读写权限',k:'perm',w:96,perm:1},
-    {th:'上报策略',k:'reportPolicy',w:126},{th:'描述',k:'desc',w:160,ed:1}
+    {th:'描述',k:'desc',w:160,ed:1}
   ];
 }
 /* 数据点上报策略（与后端 ReportPolicy 对齐；统一在北向配置「目标与参数」选择） */
@@ -355,21 +355,20 @@ const PROTO_COLS = {
     {th:'寄存器类型',k:'reg',w:132},{th:'寄存器地址',k:'addr',w:92,ed:1},
     {th:'字节序',k:'byte',w:78},{th:'字序',k:'word',w:78},
     {th:'有效倍率',k:'scale',w:78},{th:'读写权限',k:'perm',w:96,perm:1},
-    {th:'上报策略',k:'reportPolicy',w:126},
     {th:'描述',k:'desc',w:160,ed:1}
   ],
   cjt188: [
     {th:'名称',k:'name',w:160,ed:1},{th:'是否启用',k:'en',w:88,en:1},{th:'数值',k:'val',w:100,val:1},{th:'质量戳',k:'q',w:88,q:1},
     {th:'单位',k:'unit',w:64,ed:1},{th:'数据标识 (DI)',k:'di',w:130,ed:1},
     {th:'数据类型',k:'type',w:98},{th:'有效倍率',k:'scale',w:78},
-    {th:'读写权限',k:'perm',w:96,perm:1},{th:'上报策略',k:'reportPolicy',w:126},{th:'描述',k:'desc',w:160,ed:1}
+    {th:'读写权限',k:'perm',w:96,perm:1},{th:'描述',k:'desc',w:160,ed:1}
   ],
   dlt645: [
     {th:'名称',k:'name',w:160,ed:1},{th:'是否启用',k:'en',w:88,en:1},{th:'数值',k:'val',w:100,val:1},{th:'质量戳',k:'q',w:88,q:1},
     {th:'单位',k:'unit',w:64,ed:1},{th:'数据标识 (DI)',k:'di',w:130,ed:1},
     {th:'数据类型',k:'type',w:98},
     {th:'有效倍率',k:'scale',w:78},{th:'读写权限',k:'perm',w:96,perm:1},
-    {th:'上报策略',k:'reportPolicy',w:126},{th:'描述',k:'desc',w:160,ed:1}
+    {th:'描述',k:'desc',w:160,ed:1}
   ],
   /* 6 种原生协议（IEC101/104、BACnet、S7、MC、OPC UA）：地址为协议原生字符串，类型为协议原生 data_type */
   iec101: nativePointCols('信息对象地址 (IOA)'),
@@ -401,7 +400,7 @@ let curProto = 'modbus';
 /* 点表密度：auto 按点位区可用宽度自动切换，compact 保留质量戳的核心列，standard 全部，full 全部并加宽描述。
    只影响表格显示列集，不改数据模型 / 抽屉字段 / 导入导出列 —— 那三处始终用可配置列全集。 */
 const POINT_DENSITY = {
-  compact:  ['name','en','val','q','addr','di','reportPolicy','desc'],
+  compact:  ['name','en','val','q','addr','di','desc'],
   standard: null,   /* null = 协议默认全部列 */
   full:     null
 };

@@ -187,6 +187,13 @@ function applyPermOptionsForProto(proto){
   });
   sel.title = canWrite ? '' : '当前协议不支持写入，读写权限仅可设为「只读」';
   if(!canWrite) sel.value = '只读';
+  syncWriteLimitVisibility();
+}
+/* 写入上下限只对可写点位有意义：只读点位隐藏整个写入保护分组，避免无效信息与误提交 */
+function syncWriteLimitVisibility(){
+  const sec = $('#dWriteSec'); if(!sec) return;
+  const perm = ($('#dPerm') && $('#dPerm').value) || '只读';
+  sec.hidden = !(perm === '读写' || perm === '只写');
 }
 /* 虚拟点位与普通点位的字段组切换：虚拟时隐藏数据类型 / 寄存器地址 / 倍率 / 权限 */
 function applyVirtFields(on, currentType){
@@ -641,6 +648,8 @@ function discardPendingPoint(){
   return true;
 }
 $('#drawerSave').addEventListener('click', saveDrawer);
+const permSelect = $('#dPerm');
+if(permSelect) permSelect.addEventListener('change', () => { syncWriteLimitVisibility(); syncDrawerDirtyTag(); });
 /* 地址进制切换：仅影响 Modbus 寄存器地址的显示与输入，数据模型恒存十六进制 */
 $('#addrRadix').addEventListener('change', e => {
   addrRadix = e.target.value === 'dec' ? 'dec' : 'hex';
@@ -927,30 +936,30 @@ function readPointAdvanced(){
   if(!ct.ok) return { ok:false, msg: ct.msg, sel: ct.sel };
   const pt = num('dPt', 'PT 变比', { gt0:true, optional:true });
   if(!pt.ok) return { ok:false, msg: pt.msg, sel: pt.sel };
-  const hi = num('dAlarmHi', '报警高限', { optional:true });
-  if(!hi.ok) return { ok:false, msg: hi.msg, sel: hi.sel };
-  const lo = num('dAlarmLo', '报警低限', { optional:true });
-  if(!lo.ok) return { ok:false, msg: lo.msg, sel: lo.sel };
-  const wmin = num('dWriteMin', '写入下限', { optional:true });
-  if(!wmin.ok) return { ok:false, msg: wmin.msg, sel: wmin.sel };
-  const wmax = num('dWriteMax', '写入上限', { optional:true });
-  if(!wmax.ok) return { ok:false, msg: wmax.msg, sel: wmax.sel };
+  const writable = $('#dPerm') && ($('#dPerm').value === '读写' || $('#dPerm').value === '只写');
+  let wmin = { ok:true, empty:true, n:0, text:'' };
+  let wmax = { ok:true, empty:true, n:0, text:'' };
+  if(writable){
+    wmin = num('dWriteMin', '写入下限', { optional:true });
+    if(!wmin.ok) return { ok:false, msg: wmin.msg, sel: wmin.sel };
+    wmax = num('dWriteMax', '写入上限', { optional:true });
+    if(!wmax.ok) return { ok:false, msg: wmax.msg, sel: wmax.sel };
+  }
   const formula = val('dFormula');
   return { ok:true, fields:{
     interval: String(iv.n), timeout: to.empty ? '' : String(to.n),
     offset: String(off.n),
     ct: ct.empty ? '' : String(ct.n), pt: pt.empty ? '' : String(pt.n),
     formula: formula,
-    alarmHi: hi.empty ? '' : String(hi.n), alarmLo: lo.empty ? '' : String(lo.n),
-    writeMin: wmin.empty ? '' : String(wmin.n), writeMax: wmax.empty ? '' : String(wmax.n)
+    writeMin: (writable && !wmin.empty) ? String(wmin.n) : '', writeMax: (writable && !wmax.empty) ? String(wmax.n) : ''
   } };
 }
-/* 把校验通过的扩展字段写回前端点位模型 */
+/* 把校验通过的扩展字段写回前端点位模型；报警阈值改由「报警配置」页规则管理，这里保留模型里已有的旧值不动 */
 function applyPointAdvanced(p, f){
   if(!p || !f) return;
   p.interval = f.interval; p.timeout = f.timeout; p.offset = f.offset;
   p.ct = f.ct; p.pt = f.pt; p.formula = f.formula;
-  p.alarmHi = f.alarmHi; p.alarmLo = f.alarmLo; p.writeMin = f.writeMin; p.writeMax = f.writeMax;
+  p.writeMin = f.writeMin; p.writeMax = f.writeMax;
 }
 /* 用一个点位对象填充抽屉表单（选中已有测点 / 新建草稿共用） */
 function fillDrawer(p){
@@ -980,10 +989,9 @@ function fillDrawer(p){
   $('#dCt').value = txt(p.ct);
   $('#dPt').value = txt(p.pt);
   $('#dFormula').value = txt(p.formula);
-  $('#dAlarmHi').value = txt(p.alarmHi);
-  $('#dAlarmLo').value = txt(p.alarmLo);
   $('#dWriteMin').value = txt(p.writeMin);
   $('#dWriteMax').value = txt(p.writeMax);
+  syncWriteLimitVisibility();
   /* 原生协议 / 基础协议的数据类型下拉按协议重建（虚拟点位固定基础类型） */
   applyVirtFields(!!p.virt, p.type);
   if(p.virt){

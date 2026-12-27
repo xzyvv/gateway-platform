@@ -1257,14 +1257,12 @@
                   <div class="d-fld d-span3"><div class="d-hint" id="dRatioHint">CT / PT 留空时继承所属设备的默认变比（设备计量类型为「电表」时生效）；仅在个别点位需要不同变比时填写，填写后覆盖当前点位的设备默认值。数据点上报策略（周期 / 快照 / 聚合 / 死区 / 心跳）统一在「北向配置 → 目标与参数」设置。</div></div>
                 </div>
               </section>
-              <section class="d-block virt-hide">
-                <div class="d-sec">报警与写入</div>
+              <section class="d-block virt-hide" id="dWriteSec">
+                <div class="d-sec">写入保护</div>
                 <div class="d-grid3">
-                  <div class="d-fld"><label>报警高限</label><input id="dAlarmHi" type="number" step="any" placeholder="不限制"></div>
-                  <div class="d-fld"><label>报警低限</label><input id="dAlarmLo" type="number" step="any" placeholder="不限制"></div>
                   <div class="d-fld"><label>写入下限</label><input id="dWriteMin" type="number" step="any" placeholder="不限制"></div>
                   <div class="d-fld"><label>写入上限</label><input id="dWriteMax" type="number" step="any" placeholder="不限制"></div>
-                  <div class="d-fld d-span2"><div class="d-hint">写入上下限仅对可写点位（读写 / 只写）生效；报警阈值用于点位告警判定。</div></div>
+                  <div class="d-fld d-span2"><div class="d-hint">仅对可写点位（读写 / 只写）生效；写入值超出范围会被拒绝。</div></div>
                 </div>
               </section>
               <!-- 虚拟点位：不读单个寄存器，而是把多个源寄存器的值按公式算成一个工程量（仅虚拟点位显示） -->

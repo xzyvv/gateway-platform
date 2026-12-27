@@ -1009,7 +1009,7 @@ function pointModalOpen(){ return !!(pointModalMask && pointModalMask.classList.
 /* 抽屉字段顺序：表单值与模型值按同一顺序拼接后比较，判断是否有未保存修改 */
 const DRAWER_FIELDS = ['dName','dUnit','dDesc','dType','dReg','dAddr','dNatAddr','dByte','dWord','dDi','dScale','dEnabled','dPerm',
   'dInterval','dTimeout','dOffset',
-  'dCt','dPt','dFormula','dAlarmHi','dAlarmLo','dWriteMin','dWriteMax','dPid'];
+  'dCt','dPt','dFormula','dWriteMin','dWriteMax','dPid'];
 function drawerFormValues(){
   const base = DRAWER_FIELDS.map(id => { const el = $('#' + id); return el ? el.value : ''; }).join('\u0001');
   return base + '\u0002' + virtFormSig();
@@ -1030,7 +1030,7 @@ function drawerModelValues(p){
     txt(p.timeout),
     txt(p.offset) === '' ? '0' : txt(p.offset),
     txt(p.ct), txt(p.pt), txt(p.formula),
-    txt(p.alarmHi), txt(p.alarmLo), txt(p.writeMin), txt(p.writeMax)
+    txt(p.writeMin), txt(p.writeMax)
   ];
   const base = [
     p.name, p.unit, p.desc ?? '', p.type, reg, showAddr(p.addr), (p.addr === '—' ? '' : String(p.addr ?? '')),

@@ -2264,6 +2264,7 @@ async function testLinkCreatePhase3() {
     assert.ok(wb.includes('if(linkCtx){ submitLinkForm(); return; }'), '统一保存按钮未分流到新建采集链路提交');
     assert.ok(wb.includes('GwLiveBridge.pushConfig()') && wb.includes('restoreLinkModels(snap)') && wb.includes('已回滚，表单输入已保留'), '实时模式提交失败未回滚或未保留表单');
     assert.ok(wb.includes('function nextLinkChannelName') && wb.includes('function nextLinkDeviceName') && wb.includes('function templateMeterType'), '缺少通道/设备自动编号或模板计量类型推断');
+    assert.ok(wb.includes("drvId ? drvProtoOf(drvId) : 'Modbus TCP'"), '新建链路默认协议应为本机无需串口硬件的 Modbus TCP');
     assert.ok(wb.includes('已存在同名驱动') && wb.includes('已存在同名通道') && wb.includes('已存在同名设备'), '缺少驱动/通道/设备重名校验');
     assert.ok(lb.includes('function cancelScheduledPush') && lb.includes('function clearPushFailed'), 'live-bridge 缺少取消排队推送/清除失败徽标能力');
     assert.ok(lb.includes('asText(meta.template) || emptyTemplateName(bproto)'), 'live-bridge 新建设备未使用所选模板');
@@ -2291,6 +2292,10 @@ async function testPhase4Fixes() {
     assert.ok(lb.includes("meta.meterType === '电表'") && lb.includes('pt.ct = \'\';'), 'live-bridge 未还原点位变比继承状态');
     assert.ok(lb.includes('c._origAcq = Object.assign({}, c.acq)'), 'live-bridge 保存成功后未推进驱动采集参数基线');
     assert.ok(wb.includes('同步本地各通道的超时值'), '驱动级超时保存后未同步本地通道超时值');
+    assert.ok(!model.includes("k:'reportPolicy'") && !model.includes("'reportPolicy'"), '点位表仍展示上报策略列');
+    assert.ok(!html.includes('id="dAlarmHi"') && !html.includes('id="dAlarmLo"'), '点位配置弹窗仍展示报警阈值（应在报警配置页配置）');
+    assert.ok(html.includes('id="dWriteSec"') && pd.includes('function syncWriteLimitVisibility') && pd.includes("p.writeMin = f.writeMin; p.writeMax = f.writeMax;"), '只读点位未隐藏写入保护或保存时覆盖旧报警阈值');
+    assert.ok(wb.includes('function existingDriverOfProto') && wb.includes('同一协议只能有一个驱动'), '新建链路未阻止同协议重复新建驱动');
   });
 }
 

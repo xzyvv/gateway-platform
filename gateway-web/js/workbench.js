@@ -2131,6 +2131,10 @@ function emptyTemplateNameForProto(proto){
 function linkUsedDriverNames(){
   return new Set(Object.values(driverConfigs).map(c => c && c.name).filter(Boolean));
 }
+/* 后端驱动按协议派生且协议唯一：同一协议只能有一个驱动，新建链路不能凭同一协议再建第二个驱动 */
+function existingDriverOfProto(proto){
+  return Object.keys(driverConfigs).find(k => driverConfigs[k] && driverConfigs[k].proto === proto) || '';
+}
 function nextLinkDriverName(proto){
   const used = linkUsedDriverNames();
   if(!used.has(proto)) return proto;
@@ -2191,9 +2195,16 @@ function populateLinkOwner(){
 }
 function fillLinkDriverNew(proto){
   drvCreating = true; curDrvId = null; curDrvRow = null;
-  $('#drvNote').textContent = '新建链路将同时创建该驱动；协议、名称与采集参数可在下方确认。';
+  const same = existingDriverOfProto(proto);
+  const sameName = same ? ((driverConfigs[same] && driverConfigs[same].name) || same) : '';
+  const note = $('#drvNote');
+  if(note){
+    note.textContent = same
+      ? `协议「${proto}」已存在驱动「${sameName}」：同一协议只能有一个驱动，无法再新建。请将归属驱动改为「${sameName}」以新增通道，或切换为其它协议。`
+      : '新建链路将同时创建该驱动；协议、名称与采集参数可在下方确认。';
+  }
   const sel = $('#drvProto'); drvProtoOptions(sel); sel.value = proto; sel.disabled = true;
-  setVal('#drvName', nextLinkDriverName(proto));
+  setVal('#drvName', same ? sameName : nextLinkDriverName(proto));
   setVal('#drvScale', '新建');
   const acq = DRV_ACQ_DEFAULT;
   setVal('#drvCycle', acq.cycle); setVal('#drvTimeout', acq.timeout);
@@ -2237,7 +2248,9 @@ function fillLinkChannel(proto){
   applyChLiveFieldGuards(true);
   if(wbIsLive()){
     const note = $('#mProtoNote');
-    if(note) note.textContent = protoNote(proto, net ? 'network' : 'serial') + ' 实时模式：通道名将作为后端总线标识（唯一），保存后仍可改名并自动同步引用。';
+    if(note) note.textContent = protoNote(proto, net ? 'network' : 'serial') + (net
+      ? ' 实时模式：通道名将作为后端总线标识（唯一），保存后仍可改名并自动同步引用。'
+      : ' 实时模式：串口通道名即本机 COM 口，需系统存在且未被占用，否则保存会被网关拒绝。');
   }
   const blk = $('#objChBlock'); if(blk) blk.hidden = false;
 }
@@ -2311,8 +2324,14 @@ function openNewLinkModal(opts){
   if(!wbConfirmBeforeObjOpen('新建采集链路')) return;
   const selDrv = $('#tree .tree-row.drv.sel');
   const reqDrv = opts && opts.drvId && driverConfigs[opts.drvId] ? opts.drvId : '';
-  const drvId = reqDrv || (selDrv && driverConfigs[selDrv.dataset.drv] ? selDrv.dataset.drv : '');
-  const proto = drvId ? drvProtoOf(drvId) : 'Modbus RTU';
+  let drvId = reqDrv || (selDrv && driverConfigs[selDrv.dataset.drv] ? selDrv.dataset.drv : '');
+  /* 未选中已有驱动时默认 Modbus TCP：不依赖本机串口硬件，开箱即可创建成功；需要串口时再切换协议 */
+  const proto = drvId ? drvProtoOf(drvId) : 'Modbus TCP';
+  /* 默认协议已有驱动时直接归入该驱动，避免“新建驱动”保存后按协议派生又被合并回已有驱动 */
+  if(!drvId){
+    const same = existingDriverOfProto(proto);
+    if(same) drvId = same;
+  }
   linkCtx = {mode: drvId ? 'existing' : 'new', drvId, proto, templateObj:null, templateIsEmpty:true};
   objCtx = {kind:'link', devExplicit:true};
   setCreateLinkUi(true);
@@ -2356,6 +2375,13 @@ function validateLinkForm(){
   const net = !!pa.network;
   const drvName = $('#drvName').value.trim();
   if(!drvName) return {ok:false, msg:'驱动名称不能为空', sel:'#drvName'};
+  if(linkCtx.mode === 'new'){
+    const same = existingDriverOfProto(proto);
+    if(same){
+      const sameName = (driverConfigs[same] && driverConfigs[same].name) || same;
+      return {ok:false, msg:`协议「${proto}」已存在驱动「${sameName}」，同一协议只能有一个驱动；请将归属驱动改为该已有驱动，或选择其它协议`, sel:'#newLinkProto'};
+    }
+  }
   if(linkCtx.mode === 'existing'){
     if(!driverConfigs[linkCtx.drvId]) return {ok:false, msg:'所选归属驱动不存在，请重新选择', sel:'#newLinkOwner'};
     if(Object.keys(driverConfigs).some(k => k !== linkCtx.drvId && driverConfigs[k] && driverConfigs[k].name === drvName))
