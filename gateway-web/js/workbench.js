@@ -901,10 +901,8 @@ function setCreateLinkUi(on){
   const form = $('#objForm');
   if(form){
     form.classList.toggle('obj-create', !!on);
-    form.classList.toggle('adv-open', false);
   }
   const bar = $('#objCreateBar'); if(bar) bar.hidden = !on;
-  const adv = $('#objAdvToggle'); if(adv){ adv.setAttribute('aria-expanded', 'false'); adv.textContent = '高级参数'; }
   const protoFld = $('#drvProtoFld'); if(protoFld) protoFld.hidden = !!on;
   const save = $('#objSave'); if(save) save.textContent = on ? '创建并保存' : '保存并应用';
   const ttl = $('#objFormTitle'); if(ttl) ttl.textContent = on ? '新建采集链路' : '对象参数';
@@ -968,8 +966,6 @@ function applyChLiveFieldGuards(isNew){
   const live = wbIsLive();
   const hide = (sel, h) => { const el = $(sel); if(el) el.hidden = !!h; };
   hide('#chStateWrap', live);    /* 后端总线的启用/停用无配置字段：由采集引擎管理（可用顶部暂停/恢复） */
-  hide('#mFlowFld', live);       /* 流控 / 冗余字段后端无对应配置 */
-  hide('#mRedundantSec', true);
   hide('#mPortFld', live);       /* 串口设备路径即 bus port_name，与通道名称统一由上方维护 */
   const nameEl = $('#mChName');
   if(nameEl){
@@ -1012,16 +1008,14 @@ function fillChFields(chId, createDrv, row){
     setVal('#mChName', net ? `ETH${n}` : `COM${n}`);
     setVal('#chEnabled', '启用');
     setVal('#mPort', `COM${n}`); setVal('#mBaud', '9600'); setVal('#mData', '8');
-    setVal('#mStop', '1'); setVal('#mParity', '无(None)'); setVal('#mFlow', '无');
+    setVal('#mStop', '1'); setVal('#mParity', '无(None)');
     setVal('#mIp', `192.168.1.${n}`); setVal('#mPortNo', a.defaultPort || '502');
     setVal('#chTimeout', a.defaultTimeoutMs || DRV_ACQ_DEFAULT.timeout);
     setVal('#chRetry', DRV_ACQ_DEFAULT.retry); setVal('#chGap', DRV_ACQ_DEFAULT.gap);
     setVal('#mEndpoint', a.endpointMode === 'endpoint' ? (a.defaultEndpoint || `opc.tcp://127.0.0.1:${a.defaultPort || '4840'}`) : '');
     setVal('#mRack', '0'); setVal('#mSlot', '2'); setVal('#mAsduLen', ''); setVal('#mChVariant', '');
-    setVal('#mRedIp', '127.0.0.1'); setVal('#mRedPort', '502');
     $('#mSerialSec').style.display = net ? 'none' : '';
     $('#mNetSec').style.display = net ? '' : 'none';
-    $('#mRedundantSec').style.display = net ? '' : 'none';
     applyChProtoFields(drvProto, net ? 'network' : 'serial');
     applyChLiveFieldGuards(true);
     const blk = $('#objChBlock'); if(blk) blk.hidden = false;
@@ -1044,7 +1038,6 @@ function fillChFields(chId, createDrv, row){
       ? (c.network.ip ? `opc.tcp://${c.network.ip}:${c.network.port || a.defaultPort || '4840'}` : (a.defaultEndpoint || '')) : ''));
     setVal('#mRack', c.network.rack || '0'); setVal('#mSlot', c.network.slot || '2');
     setVal('#mAsduLen', c.asduLen || ''); setVal('#mChVariant', c.variant || '');
-    setVal('#mRedIp', c.network.redIp); setVal('#mRedPort', c.network.redPort);
   }else{
     /* 串口下拉只内置 COM1~COM10；导入/后端配置里的 /dev/ttyUSB0、COM12 等动态补一个选项，
        否则 select.value 落空，保存时会把真实串口清空。 */
@@ -1056,7 +1049,7 @@ function fillChFields(chId, createDrv, row){
       portSel.appendChild(opt);
     }
     setVal('#mPort', portVal); setVal('#mBaud', c.serial.baud); setVal('#mData', c.serial.data);
-    setVal('#mStop', c.serial.stop); setVal('#mParity', c.serial.parity); setVal('#mFlow', c.serial.flow);
+    setVal('#mStop', c.serial.stop); setVal('#mParity', c.serial.parity);
   }
   /* 通信时序（通道级）：后端 BusConfig 的 timeout_ms / retry_count / retry_delay_ms */
   const timing = c.timing || {};
@@ -1068,7 +1061,6 @@ function fillChFields(chId, createDrv, row){
   setVal('#chGap', timing.gap !== undefined && timing.gap !== null && timing.gap !== '' ? timing.gap : acq.gap);
   $('#mSerialSec').style.display = net ? 'none' : '';
   $('#mNetSec').style.display = net ? '' : 'none';
-  $('#mRedundantSec').style.display = net ? '' : 'none';
   applyChProtoFields(c.proto, net ? 'network' : 'serial');
   applyChLiveFieldGuards(false);
   const blk = $('#objChBlock'); if(blk) blk.hidden = false;
@@ -1137,14 +1129,13 @@ function readChModal(c){
       c.network.ip = $('#mIp').value.trim(); c.network.port = $('#mPortNo').value.trim();
       c.network.endpoint = '';
     }
-    c.network.redIp = $('#mRedIp').value; c.network.redPort = $('#mRedPort').value;
     if(a.backend === 's7comm'){ c.network.rack = $('#mRack').value.trim() || '0'; c.network.slot = $('#mSlot').value.trim() || '2'; }
     if(a.backend === 'iec104') c.asduLen = $('#mAsduLen').value;
     if(a.backend === 'mc') c.variant = $('#mChVariant').value;
   }else{
     c.serial.port = $('#mPort').value; c.serial.baud = $('#mBaud').value;
     c.serial.data = $('#mData').value; c.serial.stop = $('#mStop').value;
-    c.serial.parity = $('#mParity').value; c.serial.flow = $('#mFlow').value;
+    c.serial.parity = $('#mParity').value;
   }
   const timing = { timeout: $('#chTimeout').value.trim(), retry: $('#chRetry').value.trim(), gap: $('#chGap').value.trim() };
   c.timing = timing;
@@ -2331,16 +2322,14 @@ function fillLinkChannel(proto){
     portSel.value = chName;
   }
   setVal('#mBaud', '9600'); setVal('#mData', '8'); setVal('#mStop', '1');
-  setVal('#mParity', '无(None)'); setVal('#mFlow', '无');
+  setVal('#mParity', '无(None)');
   setVal('#mIp', '127.0.0.1'); setVal('#mPortNo', a.defaultPort || '502');
   setVal('#chTimeout', a.defaultTimeoutMs || DRV_ACQ_DEFAULT.timeout);
   setVal('#chRetry', DRV_ACQ_DEFAULT.retry); setVal('#chGap', DRV_ACQ_DEFAULT.gap);
   setVal('#mEndpoint', a.endpointMode === 'endpoint' ? (a.defaultEndpoint || `opc.tcp://127.0.0.1:${a.defaultPort || '4840'}`) : '');
   setVal('#mRack', '0'); setVal('#mSlot', '2'); setVal('#mAsduLen', ''); setVal('#mChVariant', '');
-  setVal('#mRedIp', '127.0.0.1'); setVal('#mRedPort', '502');
   $('#mSerialSec').style.display = net ? 'none' : '';
   $('#mNetSec').style.display = net ? '' : 'none';
-  $('#mRedundantSec').style.display = net ? '' : 'none';
   applyChProtoFields(proto, net ? 'network' : 'serial');
   applyChLiveFieldGuards(true);
   if(wbIsLive()){
@@ -2716,13 +2705,6 @@ if(linkTplSel) linkTplSel.addEventListener('change', () => {
   const note = $('#devNote');
   if(note) note.textContent = '随采集链路一并创建；设备将自动套用空模板，保存后可继续新增测点。'
     + (tpl && !linkCtx.templateIsEmpty ? ` 已选模板：${tpl.name}` : '');
-});
-const objAdvBtn = $('#objAdvToggle');
-if(objAdvBtn) objAdvBtn.addEventListener('click', () => {
-  const form = $('#objForm'); if(!form) return;
-  const open = form.classList.toggle('adv-open');
-  objAdvBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-  objAdvBtn.textContent = open ? '收起高级参数' : '高级参数';
 });
 ['#mChName', '#devName', '#drvName'].forEach(sel => {
   const el = $(sel);

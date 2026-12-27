@@ -2256,9 +2256,9 @@ async function testLinkCreatePhase3() {
     const lb = read('live-bridge.js');
     assert.ok(html.includes('data-tnew="link"') && html.includes('新建采集链路'), '树新建菜单缺少「新建采集链路」入口');
     assert.ok(html.includes('id="objCreateBar"') && html.includes('id="newLinkProto"') && html.includes('id="newLinkTemplate"') && html.includes('id="newLinkOwner"'), '缺少新建链路顶部协议/模板/归属驱动选择');
-    assert.ok(html.includes('id="newLinkAddPoint"') && html.includes('id="objAdvToggle"'), '缺少创建后立即新增测点或高级参数折叠入口');
+    assert.ok(html.includes('id="newLinkAddPoint"'), '缺少创建后立即新增测点入口');
     assert.ok(html.includes('id="linkDoneModal"') && html.includes('id="linkDoneAdd"') && html.includes('id="linkDoneFinish"'), '缺少创建成功后的继续新增测点/完成提示');
-    assert.ok(css.includes('.obj-create-bar') && css.includes('.obj-form:not(.adv-open) .obj-adv'), '缺少创建条或高级参数折叠样式');
+    assert.ok(css.includes('.obj-create-bar'), '缺少创建条样式');
     assert.ok(wb.includes('function openNewLinkModal') && wb.includes('function validateLinkForm') && wb.includes('async function submitLinkForm'), '缺少新建采集链路打开/校验/提交函数');
     assert.ok(wb.includes('function snapshotLinkModels') && wb.includes('function restoreLinkModels'), '缺少创建失败回滚快照/恢复逻辑');
     assert.ok(wb.includes('if(linkCtx){ submitLinkForm(); return; }'), '统一保存按钮未分流到新建采集链路提交');

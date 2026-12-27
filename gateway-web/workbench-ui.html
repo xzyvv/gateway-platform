@@ -1317,7 +1317,6 @@
           <span class="tag obj-kind" id="objKindTag">对象</span>
           <span id="chFormTitle" hidden></span><span id="devFormTitle" hidden></span><span id="drvFormTitle" hidden></span>
           <span class="obj-dirty" role="status" hidden>未保存</span>
-          <button class="obj-back obj-adv-head" type="button" id="objAdvToggle" aria-expanded="false" title="展开/收起流控等低频参数">高级参数</button>
           <button class="obj-back" type="button" title="返回测点表（无未保存修改时 Esc 也可返回）"><svg class="icon"><use href="#i-chev"/></svg>返回测点表</button>
         </div>
         <div class="obj-topo" id="objTopo" aria-label="当前对象链路"></div>
@@ -1381,7 +1380,6 @@
                 <div class="fld"><label>数据位</label><select id="mData"><option>8</option><option>7</option></select></div>
                 <div class="fld"><label>停止位</label><select id="mStop"><option>1</option><option>2</option></select></div>
                 <div class="fld"><label>校验位</label><select id="mParity"><option>无(None)</option><option>奇(Odd)</option><option>偶(Even)</option><option>标记(Mark)</option><option>空格(Space)</option></select></div>
-                <div class="fld obj-adv" id="mFlowFld"><label>流控制</label><select id="mFlow"><option>无</option><option>硬件 (RTS/CTS)</option><option>软件 (XON/XOFF)</option></select></div>
               </div>
             </div>
             <div class="modal-sec" id="mNetSec" data-dn>
@@ -1403,13 +1401,6 @@
                 <div class="fld"><label>超时时间 (ms)</label><input id="chTimeout" value="3000" inputmode="numeric"><div class="d-hint">等待设备应答的最长时间</div></div>
                 <div class="fld"><label>重试次数</label><input id="chRetry" value="3" inputmode="numeric"><div class="d-hint">0 表示不重试</div></div>
                 <div class="fld"><label>重试间隔 (ms)</label><input id="chGap" value="1000" inputmode="numeric"><div class="d-hint">重试等待时间；串口通道同时作为相邻帧最小间隔</div></div>
-              </div>
-            </div>
-            <div class="modal-sec obj-adv" id="mRedundantSec" data-dn>
-              <h3>冗余参数</h3>
-              <div class="modal-grid gw-grid-15-1">
-                <div class="fld"><label>IP 地址</label><input id="mRedIp" value="127.0.0.1" readonly></div>
-                <div class="fld"><label>端口号</label><input id="mRedPort" value="502" readonly></div>
               </div>
             </div>
           </div>
