@@ -10,6 +10,7 @@ use std::sync::{Arc, Mutex};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::frames::*;
+use super::parse_ioa;
 use super::Iec101Collector;
 use crate::config::{BusConfig, PointConfig};
 use crate::engine::metrics::Metrics;
@@ -20,6 +21,19 @@ use crate::south::protocol::Collector;
 // ============================================================
 // 纯函数单元测试
 // ============================================================
+
+#[test]
+fn test_parse_ioa_enforces_24bit_range() {
+    assert_eq!(parse_ioa("16777215").expect("max 24-bit IOA"), 0x00FF_FFFF);
+    assert!(
+        matches!(
+            parse_ioa("16777216"),
+            Err(crate::south::protocol::CollectorError::InvalidConfig(_))
+        ),
+        "超过 3 字节 IOA 必须按非法配置拒绝"
+    );
+    assert!(parse_ioa("abc").is_err());
+}
 
 #[test]
 fn test_build_fixed_frame_layout() {

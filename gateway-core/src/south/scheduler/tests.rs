@@ -1467,6 +1467,68 @@ async fn points_reload_contract_validation_force_buses_and_skip() {
     scheduler.stop().await;
 }
 
+/// collector / 串口更换（force_buses）后：旧链路累计的失败退避与熔断状态必须重置，
+/// 否则修好串口参数后仍会被 5x/15x/60x 退避或熔断冷却挡住；最近成功值需保留。
+#[tokio::test]
+async fn reload_force_buses_resets_backoff_and_breaker_keeps_last_good() {
+    let metrics = Arc::new(Metrics::new());
+    let collectors: HashMap<String, Arc<dyn Collector>> =
+        [("b1".to_string(), test_collector("b1"))]
+            .into_iter()
+            .collect();
+    let mut p = point("p1", "b1", "1");
+    p.interval = 3600; // 避免采集任务在断言前改写状态
+    let scheduler = Arc::new(Scheduler::new(
+        collectors,
+        vec![p.clone()],
+        test_pipeline(metrics.clone()),
+        metrics.clone(),
+    ));
+    scheduler.start();
+
+    let breaker_key = super::spawning::breaker_key(&super::group_key_for_point(&p), &p);
+    {
+        let mut states = scheduler.device_states.lock();
+        let st = states
+            .entry("p1".to_string())
+            .or_insert_with(|| DeviceState::new(Duration::from_secs(3600)));
+        st.record_success(42.0);
+        for _ in 0..5 {
+            st.record_failure();
+        }
+        assert!(st.consecutive_failures >= 3);
+        assert!(st.current_interval > Duration::from_secs(3600));
+    }
+    scheduler
+        .breakers
+        .lock()
+        .entry(breaker_key.clone())
+        .or_default();
+
+    scheduler
+        .reload_points_incremental(vec![p], &HashSet::from(["b1".to_string()]))
+        .await
+        .expect("force reload ok");
+
+    {
+        let states = scheduler.device_states.lock();
+        let st = states.get("p1").expect("状态条目保留");
+        assert_eq!(st.consecutive_failures, 0, "失败退避必须重置");
+        assert_eq!(
+            st.current_interval,
+            Duration::from_secs(3600),
+            "采集间隔应回到配置基础值"
+        );
+        assert_eq!(st.last_good_value, Some(42.0), "最近成功值必须保留");
+    }
+    assert!(
+        !scheduler.breakers.lock().contains_key(&breaker_key),
+        "被强制重建总线的熔断状态必须清除"
+    );
+
+    scheduler.stop().await;
+}
+
 // ===== 熔断表随点位热重载裁剪 =====
 
 /// 设备/总线删除或改名后，`breakers` 里的旧条目必须随热重载淘汰。
@@ -1499,13 +1561,12 @@ async fn reload_prunes_stale_breaker_entries() {
         breakers.entry(stale_group_key.clone()).or_default();
     }
 
-    // address 变化 → 组重建，触发 commit 中的熔断表裁剪
-    let new_collectors: HashMap<String, Arc<dyn Collector>> =
-        [("b1".to_string(), test_collector("b1"))]
-            .into_iter()
-            .collect();
+    // address 变化（非总线更换）→ 组重建，触发 commit 中的熔断表裁剪
     let new_pts = vec![point("p1", "b1", "2")];
-    scheduler.reload(new_collectors, new_pts).await;
+    scheduler
+        .reload_points_incremental(new_pts, &HashSet::new())
+        .await
+        .expect("reload ok");
 
     {
         let breakers = scheduler.breakers.lock();

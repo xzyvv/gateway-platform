@@ -196,6 +196,34 @@ fn unknown_point_protocol_is_rejected_by_gate() {
     );
 }
 
+/// Modbus 点位起始地址 + 寄存器宽度不得越过 65535（16 位地址空间边界）。
+#[test]
+fn modbus_point_span_overflow_rejected_by_gate() {
+    let mut cfg = GatewayConfig::default();
+    let mut ok = point_with("modbus");
+    ok.address_num = Some(65534);
+    ok.data_type = Some("u32".into());
+    cfg.points.push(ok);
+    assert!(
+        cfg.validate_all().is_ok(),
+        "65534 + 2 寄存器 = 65536 应合法: {:?}",
+        cfg.validate_all().err()
+    );
+
+    let mut bad = point_with("modbus");
+    bad.id = "p_overflow".into();
+    bad.address_num = Some(65535);
+    bad.data_type = Some("f32".into());
+    cfg.points.push(bad);
+    let errs = cfg.validate_all().expect_err("65535 + 2 寄存器应被拒绝");
+    assert!(
+        errs.iter()
+            .any(|e| e.contains("地址区间越界") && e.contains("p_overflow")),
+        "应指出 Modbus 地址区间越界: {:?}",
+        errs
+    );
+}
+
 /// 功能码必须按协议分流校验。
 ///
 /// 旧实现用 Modbus 白名单（1~6/15/16）校验所有协议，导致 DLT645 的

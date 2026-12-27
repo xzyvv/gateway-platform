@@ -262,10 +262,13 @@ pub(crate) fn merge_write_batches(items: &[(u16, u16)], max_units: u16) -> Vec<W
     let mut batches: Vec<WriteBatch> = Vec::new();
     for (i, &(addr, units)) in items.iter().enumerate() {
         if let Some(last) = batches.last_mut() {
-            let end = last.start_addr.saturating_add(last.units);
-            let merged_units = last.units.saturating_add(units);
-            if addr == end && merged_units <= max_units {
-                last.units = merged_units;
+            // 用 u32 计算区间末尾：start=65534、units=2 时末尾为 65536（越界），
+            // saturating_add 会钳回 65535 并把后续 65535 地址误判为连续合并。
+            let end = last.start_addr as u32 + last.units as u32;
+            let merged_units = last.units as u32 + units as u32;
+            if addr as u32 == end && end + units as u32 <= 65536 && merged_units <= max_units as u32
+            {
+                last.units = merged_units as u16;
                 last.range.end = i + 1;
                 continue;
             }

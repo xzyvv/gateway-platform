@@ -69,6 +69,8 @@ pub(crate) struct PointsReloadPlan {
     to_stop: Vec<String>,
     /// 已不在可用总线集合中的过期暂停标记，commit 时清理（prepare 零副作用）
     stale_paused_buses: Vec<String>,
+    /// collector / 串口被更换的总线：commit 时重置这些总线上点位的失败退避与熔断状态
+    force_buses: HashSet<String>,
     /// 无组变化：commit 只需替换 points
     skip: bool,
 }
@@ -275,6 +277,7 @@ impl Scheduler {
             to_rebuild,
             to_stop,
             stale_paused_buses,
+            force_buses: force_buses.clone(),
             skip,
         })
     }
@@ -291,6 +294,7 @@ impl Scheduler {
             to_rebuild,
             to_stop,
             stale_paused_buses,
+            force_buses,
             skip,
         } = plan;
 
@@ -354,6 +358,22 @@ impl Scheduler {
 
         // 5. 清理已移除点位的 device_states，并按新配置刷新采集间隔
         let new_ids: HashSet<String> = self.points.lock().iter().map(|p| p.id.clone()).collect();
+        // collector / 串口被更换的总线：旧链路累计的失败退避与熔断状态不再适用，
+        // 必须重置，否则修好串口参数后仍会被旧退避（最高 60x）或熔断冷却挡住。
+        let forced_ids: HashSet<String> = self
+            .points
+            .lock()
+            .iter()
+            .filter(|p| force_buses.contains(&p.bus))
+            .map(|p| p.id.clone())
+            .collect();
+        let forced_breakers: HashSet<String> = self
+            .points
+            .lock()
+            .iter()
+            .filter(|p| force_buses.contains(&p.bus))
+            .map(|p| super::spawning::breaker_key(&super::group_key_for_point(p), p))
+            .collect();
         // ROI-08：同步裁剪已移除设备的在线状态，避免 `gateway_device_online` 残留。
         let active_devices: HashSet<String> = self
             .points
@@ -379,7 +399,10 @@ impl Scheduler {
             states.retain(|id, _| new_ids.contains(id));
             for (id, base) in &new_intervals {
                 if let Some(s) = states.get_mut(id) {
-                    if s.base_interval != *base {
+                    if forced_ids.contains(id) {
+                        s.base_interval = *base;
+                        s.reset_backoff();
+                    } else if s.base_interval != *base {
                         s.base_interval = *base;
                         // 未处于退避时立即生效；退避中的条目在下次 record_success /
                         // record_failure 时会基于新 base_interval 重算 current_interval
@@ -406,7 +429,7 @@ impl Scheduler {
             .collect();
         self.breakers
             .lock()
-            .retain(|key, _| active_breakers.contains(key));
+            .retain(|key, _| active_breakers.contains(key) && !forced_breakers.contains(key));
 
         // 6. 重建变更组
         // 注：`config_reload_total` 的唯一写入点保留在 `config_apply.rs`（与

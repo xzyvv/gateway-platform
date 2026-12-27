@@ -158,8 +158,10 @@
       const pts = devicePoints[devKey];
       let seen = 0, badN = 0, physicalN = 0;
       pts.forEach(pt => {
-        /* 虚拟点位不在调度器 point_rows 中，离线判定只能统计物理点位 */
-        if(!pt || pt.virt) return;
+        /* 虚拟点位不在调度器 point_rows 中；停用点位不参与采集，同样不在 point_rows 中。
+           二者都不能计入物理点总数，否则「有停用点位」的设备永远凑不齐 seen===physicalN，
+           全部启用点位都失败时仍误显示在线。 */
+        if(!pt || pt.virt || pt.en === false) return;
         physicalN++;
         const row = rowMap.get(pt.pid);
         if(!row) return;

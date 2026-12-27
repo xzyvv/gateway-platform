@@ -312,11 +312,18 @@ fn ingest_asdu(asdu: &[u8], collected: &mut IoaDataMap, addr_len: u8) -> Option<
     }
 }
 
-/// 解析点位地址为 IOA（十进制）
+/// 解析点位地址为 IOA（十进制，协议线上仅 3 字节：0 ~ 16777215）
 fn parse_ioa(addr: &str) -> CollectorResult<u32> {
-    addr.trim()
+    let ioa = addr
+        .trim()
         .parse::<u32>()
-        .map_err(|_| CollectorError::InvalidConfig(format!("invalid IOA '{addr}'")))
+        .map_err(|_| CollectorError::InvalidConfig(format!("invalid IOA '{addr}'")))?;
+    if ioa > 0x00FF_FFFF {
+        return Err(CollectorError::InvalidConfig(format!(
+            "invalid IOA '{addr}': out of 24-bit range 0..=16777215"
+        )));
+    }
+    Ok(ioa)
 }
 
 impl Collector for Iec101Collector {

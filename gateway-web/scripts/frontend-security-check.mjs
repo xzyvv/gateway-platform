@@ -1622,9 +1622,9 @@ async function testDebtFixesRound5() {
     assert.ok(lb.includes("if(s === 'open'){ syncLiveBadge(); }") && !lb.includes("if(state.pushFailed) setBadge('实时 · 已连接'"), 'WS 重连仍覆盖推送失败徽标');
   });
 
-  check('round5-7：离线判定排除虚拟点位', () => {
+  check('round5-7：离线判定排除虚拟点位与停用点位', () => {
     const lb = read('live-bridge.js');
-    assert.ok(lb.includes('if(!pt || pt.virt) return;') && lb.includes('physicalN++;') && lb.includes('physicalN > 0 && seen === physicalN && badN === physicalN'), '离线判定仍把虚拟点位计入总数');
+    assert.ok(lb.includes('if(!pt || pt.virt || pt.en === false) return;') && lb.includes('physicalN++;') && lb.includes('physicalN > 0 && seen === physicalN && badN === physicalN'), '离线判定仍把虚拟点位或停用点位计入总数');
   });
 
   check('round5-8/9：校时保留 NTP 草稿，NTP 保存使用局部接口/确认后读取', () => {
@@ -2495,6 +2495,29 @@ function testSouthConfigFixes() {
     assert.equal(ctx.f('d', 'opcua', '2,Temperature', null).ok, true);
     assert.ok(ctx.f('d', 'opcua', 'ns=2;i=abc', null).err, 'OPC UA 数字 ID 非数字应拒绝');
     assert.ok(ctx.f('d', 'opcua', 'abc', null).err, 'OPC UA 无命名空间格式应拒绝');
+  });
+
+  check('南向运行态：设备含停用点位时，全部启用点位失败仍能判定离线', () => {
+    const lbm = fs.readFileSync(path.join(JS_DIR, 'live-bridge-model.js'), 'utf8').replace(/\r\n/g, '\n');
+    const m = lbm.match(/function applyStatus\([^]*?\n  \}/);
+    assert.ok(m, '未找到 applyStatus');
+    const ctx = {
+      state: { pausedBuses: new Set() },
+      devicePoints: { d: [
+        { pid: 'p1', en: true, virt: false, val: '—', q: 'GOOD', qr: '' },
+        { pid: 'p2', en: false, virt: false, val: '—', q: 'GOOD', qr: '' }
+      ] },
+      deviceMeta: { d: { chId: 'b1' } },
+      fmtVal: v => String(v),
+      mapQuality: () => 'BAD'
+    };
+    vm.createContext(ctx);
+    vm.runInContext(m[0] + '\n;globalThis.f = applyStatus;', ctx);
+    const changed = ctx.f({ point_rows: [
+      { point_id: 'p1', quality: 'bad', consecutive_failures: 3, last_good_value: 0 }
+    ] }, true);
+    assert.equal(changed, true, '离线状态翻转应通知调用方');
+    assert.equal(ctx.deviceMeta.d.offline, true, '停用点位不应阻止设备判定离线');
   });
 
   check('南向运行态：暂停总线上的设备在状态刷新后标记离线，不再误显示在线', () => {

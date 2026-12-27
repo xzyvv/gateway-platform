@@ -6,6 +6,7 @@
 
 use validator::ValidationError;
 
+use crate::config::PointConfig;
 use crate::domain::protocol_error_message;
 
 /// 合法波特率白名单（覆盖工业常用值）
@@ -299,6 +300,36 @@ pub fn point_register_count_error(protocol: &str, register_count: Option<u16>) -
     } else {
         None
     }
+}
+
+/// Modbus 点位起始地址 + 寄存器宽度必须落在 16 位地址空间内（0 ~ 65535）。
+///
+/// 地址 65535 配 U32/F32（宽 2 寄存器）时，读/写帧会跨越 0xFFFF 回绕到 0 号地址，
+/// 设备要么返回异常、要么读写到完全不相干的寄存器；必须在配置期拒绝。
+pub fn point_modbus_span_error(p: &PointConfig) -> Option<String> {
+    if !p.protocol.trim().eq_ignore_ascii_case("modbus") {
+        return None;
+    }
+    let addr = p.address_num?;
+    let fc = p.function_code.unwrap_or(3);
+    let is_coil = matches!(fc, 1 | 2 | 5 | 15);
+    let width: u32 = if is_coil {
+        1
+    } else {
+        p.data_type_enum()
+            .map(|d| d.register_count())
+            .or(p.register_count)
+            .unwrap_or(1) as u32
+    };
+    if width == 0 {
+        return None;
+    }
+    if addr as u32 + width > 65536 {
+        return Some(format!(
+            "Modbus 地址区间越界：起始地址 {addr} + 宽度 {width} 超过最大地址 65535"
+        ));
+    }
+    None
 }
 
 /// 校验网络类协议的目标地址格式 `host:port`，允许尾部携带协议私有查询串。

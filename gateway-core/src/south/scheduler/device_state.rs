@@ -85,6 +85,23 @@ impl DeviceState {
         self.stale_count = self.stale_count.saturating_add(1);
     }
 
+    /// 总线/采集器更换（串口参数、协议实现变化）后重置失败退避状态。
+    ///
+    /// 保留最近成功值与离线统计；只清除连续失败计数、退避放大间隔与 stale_count，
+    /// 让新采集器首轮立即重试，而不是沿用旧链路累计的 5x/15x/60x 退避。
+    pub fn reset_backoff(&mut self) {
+        if self.offline_since_ts > 0 {
+            let now = chrono::Utc::now().timestamp_millis();
+            self.total_downtime_ms = self
+                .total_downtime_ms
+                .saturating_add((now - self.offline_since_ts).max(0));
+            self.offline_since_ts = 0;
+        }
+        self.consecutive_failures = 0;
+        self.current_interval = self.base_interval;
+        self.stale_count = 0;
+    }
+
     /// 退避倍率（§7.3）
     fn backoff_multiplier(&self) -> u32 {
         match self.consecutive_failures {

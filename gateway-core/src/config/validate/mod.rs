@@ -28,8 +28,9 @@ pub use report::ConfigValidationIssue;
 // 字段合法值清单对外公开：Web `GET /api/point-fields` 直接下发，前端不再自维护一份
 pub use field::{
     point_address_num_error, point_byte_order_error, point_data_type_error,
-    point_function_code_error, point_interval_error, point_ratio_error, point_register_count_error,
-    point_scale_error, point_timeout_error, DATA_TYPE_NAMES, VALID_BYTE_ORDERS,
+    point_function_code_error, point_interval_error, point_modbus_span_error, point_ratio_error,
+    point_register_count_error, point_scale_error, point_timeout_error, DATA_TYPE_NAMES,
+    VALID_BYTE_ORDERS,
 };
 
 #[allow(unused_imports)]

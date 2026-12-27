@@ -45,11 +45,23 @@ impl Iec104Collector {
         }
     }
 
+    /// 解析点位地址为 IOA（十进制，协议线上仅 3 字节：0 ~ 16777215）
+    pub(super) fn parse_ioa(addr: &str) -> CollectorResult<u32> {
+        let ioa = addr
+            .trim()
+            .parse::<u32>()
+            .map_err(|_| CollectorError::InvalidConfig(format!("invalid IOA '{addr}'")))?;
+        if ioa > 0x00FF_FFFF {
+            return Err(CollectorError::InvalidConfig(format!(
+                "invalid IOA '{addr}': out of 24-bit range 0..=16777215"
+            )));
+        }
+        Ok(ioa)
+    }
+
     /// 单点读取：解析 IOA → 惰性建链 → 总召唤刷新快照 → 从快照取值
     pub(super) async fn read_point(&self, point: &PointConfig) -> CollectorResult<DataPoint> {
-        let ioa: u32 = point.address.parse().map_err(|_| {
-            CollectorError::InvalidConfig(format!("invalid IOA '{}'", point.address))
-        })?;
+        let ioa = Self::parse_ioa(&point.address)?;
 
         // C-12: 生产路径不调 `Collector::connect`（同 mc 模块背景），
         // read 入口惰性建链：既是首连入口，也是 keepalive 判定断连后的重建入口。
@@ -126,15 +138,12 @@ impl Iec104Collector {
 
         let cache = self.data.lock().await;
         for (i, p) in points.iter().enumerate() {
-            let r = match p.address.parse::<u32>() {
+            let r = match Self::parse_ioa(&p.address) {
                 Ok(ioa) => match cache.get(&ioa) {
                     Some((val, q, ts, reason)) => Ok(Self::to_datapoint(p, *val, *q, *ts, reason)),
                     None => Err(CollectorError::NoReply),
                 },
-                Err(_) => Err(CollectorError::InvalidConfig(format!(
-                    "invalid IOA '{}'",
-                    p.address
-                ))),
+                Err(e) => Err(e),
             };
             set(i, r);
         }
@@ -209,9 +218,7 @@ impl Iec104Collector {
     /// 见 [`command_type_of`]。目标值语义：0 → 分/降；非 0 → 合/升。返回 Ok 即代表从站已给出
     /// 肯定确认（COT=激活确认/激活终止），未被确认一律返回错误，绝不静默丢弃控制命令。
     pub(super) async fn write_point(&self, point: &PointConfig, value: f64) -> CollectorResult<()> {
-        let ioa: u32 = point.address.parse().map_err(|_| {
-            CollectorError::InvalidConfig(format!("invalid IOA '{}'", point.address))
-        })?;
+        let ioa = Self::parse_ioa(&point.address)?;
         let type_id = command_type_of(point.function_code);
         let obj = encode_command_object(type_id, value);
 
@@ -448,6 +455,21 @@ mod conversion_tests {
         assert!((dp.value - 3600.0).abs() < 1e-9, "got {}", dp.value);
         assert!((dp.raw_value - 2.0).abs() < 1e-9, "原始值必须保留");
         assert_eq!(dp.source_ts, 123);
+    }
+
+    /// IOA 在 IEC 104 报文中仅 3 字节：超过 0xFFFFFF 必须按非法配置拒绝，
+    /// 不能静默拼出截断地址后永远 NoReply。
+    #[test]
+    fn parse_ioa_enforces_24bit_range() {
+        assert_eq!(
+            Iec104Collector::parse_ioa("16777215").expect("max 24-bit IOA"),
+            0x00FF_FFFF
+        );
+        assert!(matches!(
+            Iec104Collector::parse_ioa("16777216"),
+            Err(CollectorError::InvalidConfig(_))
+        ));
+        assert!(Iec104Collector::parse_ioa("abc").is_err());
     }
 
     /// 未配置 scale/offset 时换算必须是恒等，避免给存量点位引入偏移

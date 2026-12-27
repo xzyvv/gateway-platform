@@ -529,6 +529,9 @@ impl GatewayConfig {
             {
                 errs.push(format!("point '{}' {msg}", p.id));
             }
+            if let Some(msg) = crate::config::point_modbus_span_error(p) {
+                errs.push(format!("point '{}' {msg}", p.id));
+            }
             // V-4：数值解码族（modbus/mc/dlt645/cjt188）的 data_type/byte_order
             // 必须能被解析器识别。旧实现非法值静默落进 None / Abcd —— data_type 走
             // `unwrap_or(U16)`、byte_order 走默认 ABCD，采集值「有数但全错」，且与设备
@@ -795,6 +798,9 @@ pub fn validate_expanded_points(
         }
         if let Some(msg) = crate::config::point_register_count_error(&p.protocol, p.register_count)
         {
+            errs.push(format!("point '{}' {msg}（来自设备模板）", p.id));
+        }
+        if let Some(msg) = crate::config::point_modbus_span_error(p) {
             errs.push(format!("point '{}' {msg}（来自设备模板）", p.id));
         }
         let proto_lc = p.protocol.trim().to_ascii_lowercase();
