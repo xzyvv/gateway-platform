@@ -2495,6 +2495,16 @@ function testSouthConfigFixes() {
     assert.equal(ctx.f('d', 'opcua', '2,Temperature', null).ok, true);
     assert.ok(ctx.f('d', 'opcua', 'ns=2;i=abc', null).err, 'OPC UA 数字 ID 非数字应拒绝');
     assert.ok(ctx.f('d', 'opcua', 'abc', null).err, 'OPC UA 无命名空间格式应拒绝');
+    assert.equal(ctx.f('d', 's7comm', 'DB1.DBD0', null).ok, true);
+    assert.equal(ctx.f('d', 's7comm', 'DB1.DBX0.1', null).ok, true);
+    assert.equal(ctx.f('d', 's7comm', 'MW10', null).ok, true);
+    assert.equal(ctx.f('d', 's7comm', 'I0.0', null).ok, true);
+    assert.equal(ctx.f('d', 's7comm', 'm2097151', null).ok, true);
+    assert.ok(ctx.f('d', 's7comm', 'ABC', null).err, 'S7 非法区域应拒绝');
+    assert.ok(ctx.f('d', 's7comm', 'DB1.DBD2097152', null).err, 'S7 偏移越界应拒绝');
+    assert.ok(ctx.f('d', 's7comm', 'M0.8', null).err, 'S7 位号 > 7 应拒绝');
+    assert.ok(ctx.f('d', 's7comm', 'DB1.DBB0.1', null).err, '非位地址不允许 .位号');
+    assert.ok(ctx.f('d', 's7comm', 'DB65536.DBD0', null).err, 'DB 号越界应拒绝');
   });
 
   check('南向运行态：设备含停用点位时，全部启用点位失败仍能判定离线', () => {

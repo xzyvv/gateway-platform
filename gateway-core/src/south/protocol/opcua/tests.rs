@@ -1141,6 +1141,25 @@ fn opcua_write_type_inference_supports_builtin_and_point_data_type() {
     }
     let err = encode_write_variant_for_type(WriteType::UInt16, 70000.0).expect_err("越界必须拒绝");
     assert!(matches!(err, CollectorError::InvalidConfig(_)));
+
+    // 64 位整型边界：f64 无法精确表示 i64::MAX / u64::MAX，2^63 / 2^64 必须拒绝，
+    // 不能通过上界校验后被 `as` 饱和成 MAX 静默写错值。
+    let two_pow_63 = 9_223_372_036_854_775_808.0_f64;
+    let two_pow_64 = 18_446_744_073_709_551_616.0_f64;
+    assert!(matches!(
+        encode_write_variant_for_type(WriteType::Int64, two_pow_63),
+        Err(CollectorError::InvalidConfig(_))
+    ));
+    assert!(matches!(
+        encode_write_variant_for_type(WriteType::UInt64, two_pow_64),
+        Err(CollectorError::InvalidConfig(_))
+    ));
+    assert!(matches!(
+        encode_write_variant_for_type(WriteType::UInt64, -1.0),
+        Err(CollectorError::InvalidConfig(_))
+    ));
+    assert!(encode_write_variant_for_type(WriteType::Int64, -two_pow_63).is_ok());
+    assert!(encode_write_variant_for_type(WriteType::UInt64, two_pow_63).is_ok());
 }
 
 /// 写类型缓存键必须同时区分节点地址与点位 data_type：同一节点不同配置不得串类型

@@ -83,6 +83,28 @@ pub(super) fn classify_cov_datagram(datagram: &[u8]) -> CovEvent {
 ///
 /// 缓存只有在订阅被设备确认且未过期时才被 read 路径采用，因此设备不支持
 /// COV 或拒绝订阅时会自动退回主动轮询，不会静默产出陈旧值。
+/// BACnet invoke id 合法范围 1..=255，0 保留。
+fn next_invoke_id(id: u8) -> u8 {
+    let next = id.wrapping_add(1);
+    if next == 0 {
+        1
+    } else {
+        next
+    }
+}
+
+/// 从 `start` 起寻找一个未被在途请求占用的 invoke id；255 个全占用时返回 None。
+fn alloc_invoke_id(start: u8, pending: &HashMap<u8, (u32, tokio::time::Instant)>) -> Option<u8> {
+    let mut id = if start == 0 { 1 } else { start };
+    for _ in 0..255 {
+        if !pending.contains_key(&id) {
+            return Some(id);
+        }
+        id = next_invoke_id(id);
+    }
+    None
+}
+
 pub(super) async fn cov_listener(
     socket: Arc<UdpSocket>,
     cov: Arc<Mutex<CovState>>,
@@ -90,8 +112,9 @@ pub(super) async fn cov_listener(
 ) {
     let mut buf = vec![0u8; 1500];
     let mut invoke_id: u8 = 1;
-    // invoke id → 对象 ID：订阅请求与 ACK/拒绝之间的归位依据
-    let mut pending: HashMap<u8, u32> = HashMap::new();
+    // invoke id → (对象 ID, 发送时间)：订阅请求与 ACK/拒绝之间的归位依据。
+    // 记录发送时间用于淘汰长期未获应答的陈旧条目，避免 invoke id 回绕后撞号。
+    let mut pending: HashMap<u8, (u32, tokio::time::Instant)> = HashMap::new();
     // 对象 ID → 下一次发送订阅请求的时间
     let mut next_send: HashMap<u32, tokio::time::Instant> = HashMap::new();
     // 复用同一个 interval：每轮 select 重建 sleep 会在设备持续推送通知时被
@@ -113,6 +136,9 @@ pub(super) async fn cov_listener(
                     guard.wanted.iter().copied().collect()
                 };
                 let now = tokio::time::Instant::now();
+                // 超过 3 个重试周期仍未获应答的请求不再可能被设备接受，
+                // 先淘汰，避免陈旧 invoke id 占坑/回绕后把 ACK 归到错误对象。
+                pending.retain(|_, (_, sent)| now.duration_since(*sent) <= COV_RETRY_INTERVAL * 3);
                 for oid in wanted {
                     if let Some(t) = next_send.get(&oid) {
                         if *t > now {
@@ -123,25 +149,35 @@ pub(super) async fn cov_listener(
                     next_send.insert(oid, now + COV_RETRY_INTERVAL);
                     let obj_type = ((oid >> 22) & 0x3FF) as u16;
                     let instance = oid & 0x3F_FFFF;
+                    // 选择一个当前未被在途请求占用的 invoke id；极端情况下 255 个全满，
+                    // 清空陈旧映射后复用当前 id（旧 ACK 会被忽略，等待下轮重试）。
+                    let id = match alloc_invoke_id(invoke_id, &pending) {
+                        Some(id) => id,
+                        None => {
+                            pending.clear();
+                            if invoke_id == 0 {
+                                1
+                            } else {
+                                invoke_id
+                            }
+                        }
+                    };
                     let apdu = frames::build_subscribe_cov_apdu(
                         obj_type,
                         instance,
-                        invoke_id,
+                        id,
                         COV_SUBSCRIBER_PID,
                         true,
                         Some(COV_LIFETIME_SECS),
                     );
                     let packet = frames::wrap_bvlc_npdu(&apdu);
                     if socket.send(&packet).await.is_ok() {
-                        pending.insert(invoke_id, oid);
+                        pending.insert(id, (oid, now));
                     } else {
                         // 发送失败（socket 已坏）：撤销订阅信任，read 回退轮询
                         cov.lock().await.active.remove(&oid);
                     }
-                    invoke_id = invoke_id.wrapping_add(1);
-                    if invoke_id == 0 {
-                        invoke_id = 1;
-                    }
+                    invoke_id = next_invoke_id(id);
                 }
             }
             recv = socket.recv(&mut buf) => {
@@ -164,7 +200,7 @@ pub(super) async fn cov_listener(
                         );
                     }
                     CovEvent::Ack(id) => {
-                        if let Some(oid) = pending.remove(&id) {
+                        if let Some((oid, _)) = pending.remove(&id) {
                             cov.lock().await.active.insert(
                                 oid,
                                 chrono::Utc::now().timestamp_millis(),
@@ -173,7 +209,7 @@ pub(super) async fn cov_listener(
                         }
                     }
                     CovEvent::Rejected(id) => {
-                        if let Some(oid) = pending.remove(&id) {
+                        if let Some((oid, _)) = pending.remove(&id) {
                             cov.lock().await.active.remove(&oid);
                         }
                     }
@@ -181,5 +217,40 @@ pub(super) async fn cov_listener(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn alloc_invoke_id_skips_pending_and_wraps_through_255() {
+        let now = tokio::time::Instant::now();
+        let mut pending = HashMap::new();
+        pending.insert(1, (100, now));
+        pending.insert(2, (101, now));
+        pending.insert(255, (102, now));
+
+        assert_eq!(alloc_invoke_id(1, &pending), Some(3), "必须跳过在途 id");
+        assert_eq!(
+            alloc_invoke_id(254, &pending),
+            Some(254),
+            "254 空闲时直接使用"
+        );
+        // 从 255 开始应回绕到 1 再找到第一个空闲 id
+        pending.remove(&255);
+        pending.remove(&1);
+        assert_eq!(alloc_invoke_id(255, &pending), Some(255));
+        assert_eq!(alloc_invoke_id(0, &pending), Some(1));
+
+        for id in 1..=255u8 {
+            pending.insert(id, (200, now));
+        }
+        assert_eq!(
+            alloc_invoke_id(1, &pending),
+            None,
+            "255 个全占用应返回 None"
+        );
     }
 }

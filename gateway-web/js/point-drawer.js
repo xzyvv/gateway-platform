@@ -164,7 +164,23 @@ function checkNativeAddr(devId, proto, raw, excludeName){
   if(proto === 'iec101' || proto === 'iec104'){
     if(!/^\d+$/.test(addr) || Number(addr) > 16777215) return {err:label + '必须是 0 ~ 16777215 的十进制整数'};
   }else if(proto === 's7comm'){
-    if(!/^[A-Za-z0-9_.:-]+$/.test(addr)) return {err:'PLC 地址格式示例：DB1.DBD0 / MW10 / I0.0'};
+    const s = addr.toUpperCase();
+    let m, typeChar, offsetStr, bit;
+    if(s.indexOf('DB') === 0){
+      m = /^DB(\d+)\.DB([XBWD])(\d+)(?:\.(\d+))?$/.exec(s);
+      if(!m) return {err:'PLC 地址格式示例：DB1.DBD0 / DB1.DBX0.1 / MW10 / I0.0'};
+      if(Number(m[1]) > 65535) return {err:'S7 DB 号必须在 0 ~ 65535 之间'};
+      typeChar = m[2]; offsetStr = m[3]; bit = m[4];
+    }else{
+      m = /^([IQM])([BWD])?(\d+)(?:\.(\d+))?$/.exec(s);
+      if(!m) return {err:'PLC 地址格式示例：DB1.DBD0 / MW10 / I0.0'};
+      typeChar = m[2] || 'X'; offsetStr = m[3]; bit = m[4];
+    }
+    if(Number(offsetStr) > 2097151) return {err:'S7 字节偏移必须在 0 ~ 2097151 之间'};
+    if(bit !== undefined){
+      if(typeChar !== 'X') return {err:'只有位地址（DBX / I / Q / M）允许 .位号'};
+      if(Number(bit) > 7) return {err:'S7 位号必须在 0 ~ 7 之间'};
+    }
   }else if(proto === 'bacnet'){
     const m = /^([A-Za-z0-9_-]+):(\d+)$/.exec(addr);
     if(!m) return {err:'对象地址格式示例：analog-input:1（对象类型:实例号）'};

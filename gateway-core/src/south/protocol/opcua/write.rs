@@ -182,11 +182,27 @@ pub(crate) fn encode_write_variant_for_type(ty: WriteType, value: f64) -> Collec
             Variant::UInt32(value as u32)
         }
         WriteType::Int64 => {
-            check_int(i64::MIN as f64, i64::MAX as f64, ty.label())?;
+            // i64::MAX as f64 会向上舍入到 2^63，直接拿它做上界会让 2^63 通过校验，
+            // 再被 `as i64` 饱和成 i64::MAX 静默写错值。这里用精确的 2^63 开区间。
+            const I64_MIN_F: f64 = -9_223_372_036_854_775_808.0; // -2^63
+            const I64_MAX_EXCL_F: f64 = 9_223_372_036_854_775_808.0; // 2^63
+            if value.fract() != 0.0 || value < I64_MIN_F || value >= I64_MAX_EXCL_F {
+                return Err(CollectorError::InvalidConfig(format!(
+                    "write value {value} out of range for OPC UA {}",
+                    ty.label()
+                )));
+            }
             Variant::Int64(value as i64)
         }
         WriteType::UInt64 => {
-            check_int(0.0, u64::MAX as f64, ty.label())?;
+            // 同理：u64::MAX as f64 舍入到 2^64，必须用 [0, 2^64) 开区间拒绝 2^64。
+            const U64_MAX_EXCL_F: f64 = 18_446_744_073_709_551_616.0; // 2^64
+            if value.fract() != 0.0 || value < 0.0 || value >= U64_MAX_EXCL_F {
+                return Err(CollectorError::InvalidConfig(format!(
+                    "write value {value} out of range for OPC UA {}",
+                    ty.label()
+                )));
+            }
             Variant::UInt64(value as u64)
         }
         WriteType::Float => Variant::Float(value as f32),
