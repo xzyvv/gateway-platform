@@ -2304,6 +2304,19 @@ async function testPhase4Fixes() {
     assert.ok(html.includes('id="dWriteSec"') && pd.includes('function syncWriteLimitVisibility') && pd.includes("p.writeMin = f.writeMin; p.writeMax = f.writeMax;"), '只读点位未隐藏写入保护或保存时覆盖旧报警阈值');
     assert.ok(wb.includes('function existingDriverOfProto') && wb.includes('同一协议只能有一个驱动'), '新建链路未阻止同协议重复新建驱动');
   });
+  check('p0-ux：对象块折叠聚焦、只读信息收敛、非电表点位隐藏 CT/PT 与名称输入不重建下拉', () => {
+    const html = read('../workbench-ui.html');
+    const css = read('../css/workbench.css');
+    const wb = read('workbench.js');
+    const pd = read('point-drawer.js');
+    assert.ok(html.includes('class="obj-block-toggle"') && html.includes('id="objDrvSummary"') && html.includes('id="objChSummary"') && html.includes('id="objDevSummary"'), '对象块缺少折叠按钮或折叠摘要');
+    assert.ok(css.includes('.obj-block.collapsed') && css.includes('.obj-state') && css.includes('.obj-block-summary'), '缺少对象块折叠/块头状态样式');
+    assert.ok(wb.includes('function focusObjBlock') && wb.includes('focusObjBlock(kind)') && wb.includes('function updateObjBlockSummaries'), '未按当前对象聚焦块或更新摘要');
+    assert.ok(!html.includes('id="drvScale"') && !html.includes('id="mChDrv"') && !html.includes('id="devProto"') && !html.includes('id="devCh"'), '只读拓扑信息仍占用表单格');
+    assert.ok(!html.includes('id="drvRunSec"') && !html.includes('id="chRunSec"') && !html.includes('id="devRunSec"') && html.includes('id="drvStateWrap"') && html.includes('id="chStateWrap"') && html.includes('id="devStateWrap"'), '运行状态未收敛到块头');
+    assert.ok(wb.includes('updateObjPickOptionLabels') && !wb.includes('else populateObjSiblings();'), '名称输入仍重建兄弟对象下拉');
+    assert.ok(html.includes('id="dCtFld"') && html.includes('id="dPtFld"') && pd.includes('ctFld.hidden = !elec') && pd.includes('ptFld.hidden = !elec'), '非电表点位未隐藏 CT/PT');
+  });
 }
 
 /* ---------- 第四批：MQTT 5.0 会话过期时间 / QoS 确认超时 / Webhook Authorization 重叠 ---------- */

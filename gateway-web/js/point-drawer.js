@@ -304,6 +304,11 @@ function updateRatioFieldHints(devId){
   if(!ctEl || !ptEl) return;
   const elec = isElecMeter(devId);
   const m = deviceMeta[devId] || {};
+  /* 非电表不参与 PT / CT 换算：与设备块一致，隐藏点位级 CT / PT 与说明，避免无效配置干扰 */
+  const ctFld = $('#dCtFld'), ptFld = $('#dPtFld'), hintFld = $('#dRatioHintFld');
+  if(ctFld) ctFld.hidden = !elec;
+  if(ptFld) ptFld.hidden = !elec;
+  if(hintFld) hintFld.hidden = !elec;
   if(elec){
     ctEl.placeholder = `继承设备 ${fmtScale(numOr1(m.ct))}`;
     ptEl.placeholder = `继承设备 ${fmtScale(numOr1(m.pt))}`;

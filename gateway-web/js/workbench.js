@@ -671,6 +671,69 @@ function blockSig(id){
     .map(x => x.id + '=' + (x.type === 'checkbox' ? (x.checked ? '1' : '0') : x.value)).join('&');
 }
 function snapObjBlocks(){ objBlockSnap = {drv:blockSig('objDrvBlock'), ch:blockSig('objChBlock'), dev:blockSig('objDevBlock')}; }
+const OBJ_BLOCK_IDS = {drv:'objDrvBlock', ch:'objChBlock', dev:'objDevBlock'};
+function setObjBlockCollapsed(id, collapsed){
+  const blk = $('#' + id); if(!blk) return;
+  blk.classList.toggle('collapsed', !!collapsed);
+  const btn = blk.querySelector('.obj-block-toggle');
+  if(btn) btn.setAttribute('aria-expanded', collapsed ? 'false' : 'true');
+}
+/* 打开对象面板时只展开当前对象块，其余块折叠为摘要行；新建链路需要同时确认三块，全部展开 */
+function focusObjBlock(kind){
+  if(kind === 'link'){
+    ['objDrvBlock','objChBlock','objDevBlock'].forEach(id => { if(!blockHidden(id)) setObjBlockCollapsed(id, false); });
+    return;
+  }
+  const target = OBJ_BLOCK_IDS[kind] || '';
+  ['objDrvBlock','objChBlock','objDevBlock'].forEach(id => {
+    const blk = $('#' + id); if(!blk || blk.hidden) return;
+    setObjBlockCollapsed(id, id !== target);
+  });
+}
+function driverScaleText(drvKey){
+  if(!drvKey || drvCreating) return '';
+  const chCount = Object.keys(channelConfigs).filter(id => (drvKeyOfChannel(channelConfigs[id]) || '') === drvKey).length;
+  const devCount = Object.keys(deviceMeta).filter(id => {
+    const m = deviceMeta[id];
+    return m && (drvKeyOfChannel(channelConfigs[m.chId]) || '') === drvKey;
+  }).length;
+  return `通道 ${chCount} · 设备 ${devCount}`;
+}
+/* 折叠后的块头摘要：只读信息（协议/下挂规模/地址/时序/计量类型）集中在这里，展开时不占表单格 */
+function updateObjBlockSummaries(){
+  const put = (id, txt) => { const el = $('#' + id); if(el) el.textContent = txt || ''; };
+  if(!blockHidden('objDrvBlock')){
+    const proto = ($('#drvProto') && $('#drvProto').value) || (curDrvId ? drvNameOf(curDrvId) : '');
+    const drvKey = curChId && curChId !== '__new__' ? (drvKeyOfChannel(channelConfigs[curChId]) || curDrvId) : curDrvId;
+    const scale = driverScaleText(drvKey) || ((drvCreating || linkCtx) ? '新建' : '');
+    put('objDrvSummary', [proto, scale].filter(Boolean).join(' · '));
+  }
+  if(!blockHidden('objChBlock')){
+    const name = ($('#mChName') && $('#mChName').value.trim()) || '—';
+    const c = curChId && curChId !== '__new__' ? channelConfigs[curChId] : null;
+    let addr = '';
+    if(c){
+      if(c.mode === 'network'){
+        const a = typeof protoAdapterMeta === 'function' ? protoAdapterMeta(c.proto) : {};
+        if(a.endpointMode === 'endpoint') addr = ($('#mEndpoint') && $('#mEndpoint').value.trim()) || (c.network && c.network.endpoint) || '';
+        else addr = (($('#mIp') && $('#mIp').value.trim()) || (c.network && c.network.ip) || '') + ':' + (($('#mPortNo') && $('#mPortNo').value.trim()) || (c.network && c.network.port) || '');
+      }else{
+        addr = [($('#mPort') && $('#mPort').value) || (c.serial && c.serial.port), ($('#mBaud') && $('#mBaud').value) || (c.serial && c.serial.baud)].filter(Boolean).join(' · ');
+      }
+    }
+    const to = ($('#chTimeout') && $('#chTimeout').value.trim()) || '';
+    const rt = ($('#chRetry') && $('#chRetry').value.trim()) || '';
+    const timing = (to || rt) ? `${to || '—'}ms / ${rt === '' ? '—' : rt} 次` : '';
+    put('objChSummary', [name, addr || (c ? '' : '新建'), timing].filter(Boolean).join(' · '));
+  }
+  if(!blockHidden('objDevBlock')){
+    const name = ($('#devName') && $('#devName').value.trim()) || '—';
+    const addrLabel = ($('#devAddrLabel') && $('#devAddrLabel').textContent.trim()) || '从站地址';
+    const addr = ($('#devAddr') && $('#devAddr').value.trim()) || '—';
+    const meter = ($('#devMeter') && $('#devMeter').value) || '';
+    put('objDevSummary', [name, `${addrLabel} ${addr}`, meter].filter(Boolean).join(' · '));
+  }
+}
 function renderObjTopo(){
   const parts = [];
   if(!blockHidden('objDrvBlock')){
@@ -687,6 +750,7 @@ function renderObjTopo(){
   }
   const topo = $('#objTopo');
   if(topo) topo.innerHTML = parts.length ? parts.join('<span class="obj-topo-sep">▸</span>') : '—';
+  updateObjBlockSummaries();
 }
 /* 统一面板支持驱动下多通道、通道下多设备：在块头提供兄弟对象切换，并标注数量与作用域 */
 function objSiblingChannels(){
@@ -744,6 +808,19 @@ function populateObjSiblings(){
     }
   }
 }
+/* 名称输入时只更新已选下拉项文字，不重建整个 option 列表（避免每次按键重建兄弟对象下拉） */
+function updateObjPickOptionLabels(){
+  const chPick = $('#objChPick');
+  if(chPick && curChId && curChId !== '__new__' && chPick.value === curChId){
+    const opt = Array.from(chPick.options).find(o => o.value === curChId);
+    if(opt) opt.textContent = ($('#mChName') && $('#mChName').value.trim()) || opt.textContent;
+  }
+  const devPick = $('#objDevPick');
+  if(devPick && devEditId && devPick.value === devEditId){
+    const opt = Array.from(devPick.options).find(o => o.value === devEditId);
+    if(opt) opt.textContent = ($('#devName') && $('#devName').value.trim()) || opt.textContent;
+  }
+}
 function objPanelHasDirty(){
   if(linkCtx) return false;
   const drvDirty = !blockHidden('objDrvBlock') && (drvCreating || blockSig('objDrvBlock') !== objBlockSnap.drv);
@@ -774,6 +851,7 @@ function switchObjChannel(newId){
   const tag = $('#objKindTag'); if(tag) tag.textContent = keepDrv ? '驱动' : '通道';
   renderObjTopo();
   populateObjSiblings();
+  focusObjBlock('ch');
   resetObjPanelBaseline();
 }
 function switchObjDevice(newId){
@@ -792,6 +870,7 @@ function switchObjDevice(newId){
   if(objCtx.kind !== 'drv'){ objCtx.kind = 'dev'; const tag = $('#objKindTag'); if(tag) tag.textContent = '设备'; }
   renderObjTopo();
   populateObjSiblings();
+  focusObjBlock('dev');
   resetObjPanelBaseline();
 }
 function setCreateLinkUi(on){
@@ -819,6 +898,7 @@ function showUnifiedObjForm(kind){
   }
   populateObjSiblings();
   renderObjTopo();
+  focusObjBlock(kind);
   snapObjBlocks();
   return true;
 }
@@ -863,7 +943,7 @@ function wbIsLive(){
 function applyChLiveFieldGuards(isNew){
   const live = wbIsLive();
   const hide = (sel, h) => { const el = $(sel); if(el) el.hidden = !!h; };
-  hide('#chRunSec', live);       /* 后端总线的启用/停用无配置字段：由采集引擎管理（可用顶部暂停/恢复） */
+  hide('#chStateWrap', live);    /* 后端总线的启用/停用无配置字段：由采集引擎管理（可用顶部暂停/恢复） */
   hide('#mFlowFld', live);       /* 流控 / 冗余字段后端无对应配置 */
   hide('#mRedundantSec', true);
   hide('#mPortFld', live);       /* 串口设备路径即 bus port_name，与通道名称统一由上方维护 */
@@ -1601,12 +1681,12 @@ function applyDrvLiveFieldGuards(){
   if(grid) grid.hidden = existingLive;
   if(existingLive && info){
     const protoText = drvNameOf(curDrvId) || ($('#drvName') && $('#drvName').value) || '—';
-    const scaleText = ($('#drvScale') && $('#drvScale').value) || '—';
+    const scaleText = driverScaleText(curDrvId) || '—';
     info.innerHTML = '<span>驱动类型：<b>' + escHtml(protoText) + '</b>（由协议自动派生）</span>'
       + '<span>下挂规模：<b>' + escHtml(scaleText) + '</b></span>';
   }
   const hide = (sel, h) => { const el = $(sel); if(el) el.hidden = !!h; };
-  hide('#drvRunSec', live);
+  hide('#drvStateWrap', live);
   if(live && $('#drvName')){ $('#drvName').disabled = false; $('#drvName').title = drvCreating ? '新建驱动名称仅作为本地分组显示；保存通道后由后端协议派生' : ''; }
   if(live && $('#drvProto')) $('#drvProto').disabled = !drvCreating;
   if(live){
@@ -1630,7 +1710,6 @@ function fillDrvFields(drvId, creating, row){
     drvProtoOptions(sel);
     sel.value = 'Modbus RTU';
     sel.disabled = false;
-    setVal('#drvScale', '—');
     setVal('#drvEnabled', '启用');
     applyDrvLiveFieldGuards();
     const blk = $('#objDrvBlock'); if(blk) blk.hidden = false;
@@ -1642,7 +1721,6 @@ function fillDrvFields(drvId, creating, row){
   const a = PROTO_ADAPTER[proto] || {};
   const netOnly = a.network && !a.serial;
   const dr = row || drvRowOf(id);
-  const st = dr ? drvStats(dr) : {chs:0, devs:0};
   curDrvId = id; curDrvRow = dr; drvCreating = false;
   $('#drvFormTitle').textContent = '驱动参数';
   $('#drvNote').textContent = protoNote(proto, netOnly ? 'network' : 'serial')
@@ -1651,7 +1729,6 @@ function fillDrvFields(drvId, creating, row){
   drvProtoOptions($('#drvProto'));
   setVal('#drvProto', proto);
   $('#drvProto').disabled = true;
-  setVal('#drvScale', `通道 ${st.chs} · 设备 ${st.devs}`);
   setVal('#drvEnabled', cfg.enabled);
   applyDrvLiveFieldGuards();
   const blk = $('#objDrvBlock'); if(blk) blk.hidden = false;
@@ -1911,7 +1988,7 @@ function applyDevFormLiveState(editId){
   hide('#devIdFld', live);
   /* 计量类型已落盘到 DeviceConfig：live 下可见可改；PT / CT 仅电表显示，由 updateDevRatio 控制 */
   hide('#devMeterFld', false);
-  hide('#devRunSec', live);
+  hide('#devStateWrap', live);
   const unbound = !!(live && editId && String(editId).indexOf('__unbound__') === 0);
   const note = $('#devNote');
   if(unbound){
@@ -2138,12 +2215,7 @@ function linkDriverLabel(proto){
 }
 function syncLinkStaticLabels(){
   if(!linkCtx) return;
-  const proto = linkCtx.mode === 'existing' ? drvProtoOf(linkCtx.drvId) : (($('#newLinkProto') && $('#newLinkProto').value) || linkCtx.proto);
-  const chName = ($('#mChName') && $('#mChName').value.trim()) || '—';
-  const drvLbl = linkDriverLabel(proto);
-  if($('#mChDrv')) $('#mChDrv').textContent = drvLbl;
-  if($('#devCh')) $('#devCh').textContent = chName;
-  if($('#devProto')) $('#devProto').textContent = proto;
+  updateObjBlockSummaries();
 }
 function populateLinkOwner(){
   const sel = $('#newLinkOwner'); if(!sel) return;
@@ -2167,7 +2239,6 @@ function fillLinkDriverNew(proto){
   }
   const sel = $('#drvProto'); drvProtoOptions(sel); sel.value = proto; sel.disabled = true;
   setVal('#drvName', same ? sameName : nextLinkDriverName(proto));
-  setVal('#drvScale', '新建');
   setVal('#drvEnabled', '启用');
   applyDrvLiveFieldGuards();
   const blk = $('#objDrvBlock'); if(blk) blk.hidden = false;
@@ -2318,6 +2389,7 @@ function linkValidationError(msg, sel){
   if(sel){
     const el = $(sel);
     if(el){
+      const blk = el.closest('.obj-block'); if(blk) setObjBlockCollapsed(blk.id, false);
       el.classList.add('bad');
       try{ el.focus(); }catch(e){}
       try{ el.scrollIntoView({block:'center'}); }catch(e){}
@@ -2609,7 +2681,7 @@ $('#objSave').addEventListener('click', () => {
   if(!drvDirty && !chDirty && !devDirty){ toast('未检测到需要保存的修改'); return; }
   if(drvDirty){
     const bad = validateDrvForm();
-    if(bad){ toast(bad); return; }
+    if(bad){ setObjBlockCollapsed('objDrvBlock', false); toast(bad); return; }
   }
   if(chDirty){
     let bad = '';
@@ -2620,11 +2692,11 @@ $('#objSave').addEventListener('click', () => {
       const c = channelConfigs[curChId];
       bad = c ? validateChForm(c.mode === 'network', c.proto) : '未找到该通道的配置';
     }
-    if(bad){ toast(bad); return; }
+    if(bad){ setObjBlockCollapsed('objChBlock', false); toast(bad); return; }
   }
   if(devDirty){
     const v = validateDevForm();
-    if(!v.ok){ toast(v.msg); return; }
+    if(!v.ok){ setObjBlockCollapsed('objDevBlock', false); toast(v.msg); return; }
   }
   const msgs = [];
   if(drvDirty){
@@ -2649,10 +2721,25 @@ $('#objSave').addEventListener('click', () => {
 const objFormEl = $('#objForm');
 if(objFormEl){
   objFormEl.addEventListener('input', e => {
-    if(e.target && (e.target.id === 'drvName' || e.target.id === 'mChName' || e.target.id === 'devName')){
+    const isName = e.target && (e.target.id === 'drvName' || e.target.id === 'mChName' || e.target.id === 'devName');
+    if(isName){
       renderObjTopo();
-      if(linkCtx) syncLinkStaticLabels(); else populateObjSiblings();
+      if(linkCtx) syncLinkStaticLabels();
+      updateObjPickOptionLabels();
+    }else{
+      updateObjBlockSummaries();
     }
+  });
+  objFormEl.addEventListener('change', () => { updateObjBlockSummaries(); });
+  objFormEl.addEventListener('click', e => {
+    const head = e.target.closest('.obj-block-head'); if(!head) return;
+    const blk = head.closest('.obj-block'); if(!blk) return;
+    if(e.target.closest('.obj-block-toggle')){
+      setObjBlockCollapsed(blk.id, !blk.classList.contains('collapsed'));
+      return;
+    }
+    if(e.target.closest('select, input, button, a, label, .obj-pick')) return;
+    setObjBlockCollapsed(blk.id, !blk.classList.contains('collapsed'));
   });
 }
 
