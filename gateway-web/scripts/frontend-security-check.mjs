@@ -19,7 +19,16 @@ import { fileURLToPath } from 'node:url';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const JS_DIR = path.resolve(HERE, '..', 'js');
-const read = (name) => fs.readFileSync(path.join(JS_DIR, name), 'utf8');
+/* 大文件已按职责拆分：源码级断言按原逻辑文件名拼接全部拆分片段，口径与原单文件一致 */
+const SPLIT_BUNDLES = {
+  'workbench.js': ['workbench.js', 'workbench-channel.js', 'workbench-tree.js', 'workbench-device.js', 'workbench-link.js'],
+  'forward.js': ['forward.js', 'forward-form.js', 'forward-live.js', 'forward-rules.js', 'forward-rule-form.js', 'forward-presets.js'],
+  'live-bridge.js': ['live-bridge.js', 'live-bridge-state.js', 'live-bridge-map.js', 'live-bridge-model.js', 'live-bridge-serialize.js', 'live-bridge-push.js', 'live-bridge-ops.js', 'live-bridge-logs.js'],
+};
+const read = (name) => {
+  const files = SPLIT_BUNDLES[name] || [name];
+  return files.map((f) => fs.readFileSync(path.join(JS_DIR, f), 'utf8')).join('\n');
+};
 
 let passed = 0;
 function check(name, fn) {

@@ -10,7 +10,7 @@
 
 - **前端零构建、随仓库交付**：`gateway-web/` 下 `workbench-ui.html`、`css/*`、`js/*` 为静态资源，由 `gatewayd` 同源托管。
 - **页面不重写**：页面继续读写原有全局模型（`driverConfigs / channelConfigs / deviceMeta / devicePoints / alarmRules / fwTargets / sysState / pointTemplates`）。
-- **桥接层**：`gateway-web/js/live-bridge.js` 负责「后端 DTO ↔ 全局模型」双向映射；`js/api-client.js` 负责请求通道（Bearer、信封解包、错误中文化、WS 子协议）。
+- **桥接层**：`gateway-web/js/live-bridge.js` 及其拆分模块（`live-bridge-state/map/model/serialize/push/ops/logs.js`）负责「后端 DTO ↔ 全局模型」双向映射；`js/api-client.js` 负责请求通道（Bearer、信封解包、错误中文化、WS 子协议）。
 - **双模式**：
   - `mock`（默认，双击 `workbench-ui.html` 或 `file://` 可用）：不发起任何网络请求，保留离线演示能力；
   - `live`：`?api=live` 或 `localStorage.gwApiMode='live'`，以后端为唯一事实源，业务配置不落 `localStorage['gwcfg.v1']`。

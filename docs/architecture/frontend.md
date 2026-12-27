@@ -20,15 +20,15 @@
 | `js/login.js` | live 模式登录层（`POST /api/auth/login` 签发 HttpOnly 会话 Cookie + CSRF → `gw:login` / `gw:unauthorized`；刷新后以 `whoami` 恢复会话） |
 | `js/model.js` | 工作台全局数据模型（驱动/通道/设备/点位）与协议/地址工具 |
 | `js/runtime-log.js` | 运行态（连接/采集按钮、状态栏、日志追加/暂停/角标） |
-| `js/workbench.js`、`js/tree-ux.js`、`js/tree-alerts.js`、`js/order-ux.js` | 工作台树、点位表、配置校验、排序 / 选中与树级告警交互 |
+| `js/workbench.js`、`js/workbench-channel.js`、`js/workbench-tree.js`、`js/workbench-device.js`、`js/workbench-link.js`、`js/tree-ux.js`、`js/tree-alerts.js`、`js/order-ux.js` | 工作台树、点位表、通道 / 设备 / 驱动弹窗、新建采集链路、配置校验、排序 / 选中与树级告警交互（`workbench.js` 按职责拆为 5 个顺序加载脚本） |
 | `js/config-io.js` | 本地快照 / 导入导出钩子（live 下委托桥接层） |
 | `js/point-drawer.js`、`js/point-view.js` | 点位抽屉、点位只读视图与虚拟点位表单 |
 | `js/log-rest.js` | 日志面板渲染、页签/过滤/导出/右键菜单 |
 | `js/chart.js`、`js/overview.js` | 图表基础与概览页 |
-| `js/fw-json.js`、`js/fw-frames.js`、`js/fw-status.js`、`js/forward.js` | 北向配置：数据格式示例、报文帧预览、运行状态与目标/预设配置 |
+| `js/fw-json.js`、`js/fw-frames.js`、`js/fw-status.js`、`js/forward.js`、`js/forward-form.js`、`js/forward-live.js`、`js/forward-rules.js`、`js/forward-rule-form.js`、`js/forward-presets.js` | 北向配置：数据格式示例、报文帧预览、运行状态与目标/预设配置（`forward.js` 按职责拆为 6 个顺序加载脚本） |
 | `js/toolbox.js`、`js/alarm-data.js`、`js/alarm-page.js`、`js/history.js`、`js/tpl.js` | 工具箱、报警规则/页面、历史数据、点位模板 |
 | `js/system.js` | 系统配置页 |
-| `js/live-bridge.js` | **live 模式适配桥**：拉取映射、实时值、状态轮询、写链路、模板同步、运行操作、日志流、系统只读数据、页面收敛 |
+| `js/live-bridge.js`、`js/live-bridge-state.js`、`js/live-bridge-map.js`、`js/live-bridge-model.js`、`js/live-bridge-serialize.js`、`js/live-bridge-push.js`、`js/live-bridge-ops.js`、`js/live-bridge-logs.js` | **live 模式适配桥**：拉取映射、实时值、状态轮询、写链路、模板同步、运行操作、日志流、系统只读数据、页面收敛（按状态 / 映射 / 模型 / 序列化 / 推送 / 写操作 / 日志拆为 8 个顺序加载脚本，共享 `window.__GwLiveState` 与 `window.__GwLiveHooks`） |
 | `js/boot.js` | 本地快照恢复（mock）、首屏默认选中、预览参数、适配层 bootstrap |
 
 > 脚本加载顺序以 `workbench-ui.html` 中 `<script>` 标签顺序为准（文件名不再带序号前缀）。
