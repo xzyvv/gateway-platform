@@ -1302,123 +1302,146 @@
 
     <!-- 对象参数面板：双击树中的设备 / 通道 / 驱动，就地替换测点表配置参数（原双击弹窗） -->
     <div class="obj-body" id="objBody">
-      <!-- 通道参数（原 chModal） -->
-      <div class="obj-form" id="chForm" data-obj="ch" data-dn>
-        <div class="obj-form-head"><h2 id="chFormTitle">通道参数</h2><span class="tag obj-kind">通道</span><span class="obj-dirty" role="status" hidden>未保存</span><button class="obj-back" type="button" title="返回测点表（无未保存修改时 Esc 也可返回）"><svg class="icon"><use href="#i-chev"/></svg>返回测点表</button></div>
-        <p class="modal-note" id="mProtoNote"></p>
-        <div class="modal-sec">
-          <h3>通道信息</h3>
-          <div class="modal-grid">
-            <div class="fld"><label>通道名称</label><input id="mChName" value="C1"></div>
-            <div class="fld"><label>所属驱动（拓扑决定）</label><div class="fld-static" id="mChDrv">—</div></div>
-          </div>
+      <!-- 统一对象参数面板：双击驱动 / 通道 / 设备，一次阅读并配置完整链路参数 -->
+      <div class="obj-form" id="objForm" data-obj="unified" data-dn>
+        <div class="obj-form-head">
+          <h2 id="objFormTitle">对象参数</h2>
+          <span class="tag obj-kind" id="objKindTag">对象</span>
+          <span id="chFormTitle" hidden></span><span id="devFormTitle" hidden></span><span id="drvFormTitle" hidden></span>
+          <span class="obj-dirty" role="status" hidden>未保存</span>
+          <button class="obj-back" type="button" title="返回测点表（无未保存修改时 Esc 也可返回）"><svg class="icon"><use href="#i-chev"/></svg>返回测点表</button>
         </div>
-        <div class="modal-sec" id="mSerialSec">
-          <h3>通信参数</h3>
-          <div class="modal-grid">
-            <div class="fld" id="mPortFld"><label>串口</label><select id="mPort"><option>COM1</option><option>COM2</option><option>COM3</option><option>COM4</option><option>COM5</option><option>COM6</option><option>COM7</option><option>COM8</option><option>COM9</option><option>COM10</option></select></div>
-            <div class="fld"><label>波特率</label><select id="mBaud"><option>1200</option><option>2400</option><option>4800</option><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option><option>230400</option><option>460800</option><option>921600</option></select></div>
-            <div class="fld"><label>数据位</label><select id="mData"><option>8</option><option>7</option></select></div>
-            <div class="fld"><label>停止位</label><select id="mStop"><option>1</option><option>2</option></select></div>
-            <div class="fld"><label>校验位</label><select id="mParity"><option>无(None)</option><option>奇(Odd)</option><option>偶(Even)</option><option>标记(Mark)</option><option>空格(Space)</option></select></div>
-            <div class="fld" id="mFlowFld"><label>流控制</label><select id="mFlow"><option>无</option><option>硬件 (RTS/CTS)</option><option>软件 (XON/XOFF)</option></select></div>
-          </div>
-        </div>
-        <div class="modal-sec" id="mNetSec" data-dn>
-          <h3>通讯参数</h3>
-          <div class="modal-grid gw-grid-15-1">
-            <div class="fld" id="mIpFld"><label>IP 地址</label><input id="mIp" value="127.0.0.1"></div>
-            <div class="fld" id="mPortNoFld"><label>端口号</label><input id="mPortNo" value="502"></div>
-            <div class="fld full" id="mEndpointFld" hidden><label>OPC UA 端点</label><input id="mEndpoint" value="" placeholder="opc.tcp://192.168.1.10:4840"></div>
-            <div class="fld" id="mRackFld" hidden><label>机架号 (Rack)</label><input id="mRack" value="0" inputmode="numeric"></div>
-            <div class="fld" id="mSlotFld" hidden><label>槽号 (Slot)</label><input id="mSlot" value="2" inputmode="numeric"></div>
-            <div class="fld" id="mAsduFld" hidden><label>ASDU 地址长度</label><select id="mAsduLen"><option value="">默认（2 字节）</option><option value="1">1 字节</option><option value="2">2 字节</option></select></div>
-            <div class="fld" id="mVariantFld" hidden><label>MC 帧格式</label><select id="mChVariant"><option value="">3E（默认）</option><option value="3e">3E</option><option value="4e">4E</option><option value="1e">1E（FX/A 系列）</option></select></div>
-            <div class="fld"><label>网络超时时间</label><div class="unit-fld"><input id="mNetTimeout" value="1000"><span>毫秒</span></div></div>
-            <div class="fld full" id="mOpcHint" hidden><div class="d-hint">OPC UA 认证与安全策略沿用后端原配置，本页暂不编辑（保留匿名 / 用户名 / 证书等已有设置）。</div></div>
-          </div>
-        </div>
-        <div class="modal-sec" id="mRedundantSec" data-dn>
-          <h3>冗余参数</h3>
-          <div class="modal-grid gw-grid-15-1">
-            <div class="fld"><label>IP 地址</label><input id="mRedIp" value="127.0.0.1" readonly></div>
-            <div class="fld"><label>端口号</label><input id="mRedPort" value="502" readonly></div>
-          </div>
-        </div>
-        <div class="modal-sec" id="chRunSec">
-          <h3>运行选项</h3>
-          <div class="modal-grid">
-            <div class="fld full"><label>通道状态</label><select id="chEnabled"><option>启用</option><option>停用</option></select></div>
-          </div>
-        </div>
-        <div class="obj-form-foot"><button class="btn pri" id="modalSave">保存</button><button class="btn" id="modalCancel">取消</button></div>
-      </div>
+        <div class="obj-topo" id="objTopo" aria-label="当前对象链路"></div>
 
-      <!-- 设备参数（原 devModal） -->
-      <div class="obj-form" id="devForm" data-obj="dev" data-dn>
-        <div class="obj-form-head"><h2 id="devFormTitle">设备参数</h2><span class="tag obj-kind">设备</span><span class="obj-dirty" role="status" hidden>未保存</span><button class="obj-back" type="button" title="返回测点表（无未保存修改时 Esc 也可返回）"><svg class="icon"><use href="#i-chev"/></svg>返回测点表</button></div>
-        <p class="modal-note" id="devNote"></p>
-        <div class="modal-sec">
-          <h3>设备信息</h3>
-          <div class="modal-grid">
-            <div class="fld"><label>设备名称</label><input id="devName" value="新设备"></div>
-            <div class="fld"><label id="devAddrLabel">从站地址</label><input id="devAddr" value="1"></div>
-            <div class="fld"><label>协议（拓扑决定）</label><div class="fld-static" id="devProto">Modbus RTU</div></div>
-            <div class="fld"><label>所属通道（拓扑决定）</label><div class="fld-static" id="devCh">—</div></div>
-            <div class="fld full" id="devIdFld"><label>设备 ID</label><input id="devId" value="" placeholder="如 D001；转发出站报文里的 devId，留空自动编号" /></div>
-            <div class="fld full" id="devMeterFld"><label>计量类型</label><select id="devMeter"></select>
-              <div class="d-hint" id="devMeterHint">只有「电表」按互感器变比换算；水表 / 热量表 / 气表等只乘点位偏移</div>
+        <!-- 驱动信息 / 南向采集参数 -->
+        <section class="obj-block" id="objDrvBlock">
+          <div class="obj-block-head"><h3>驱动</h3><span class="obj-scope">作用于该驱动下全部通道 / 设备</span></div>
+          <div class="obj-block-body">
+            <p class="modal-note" id="drvNote"></p>
+            <div class="modal-sec">
+              <h3>驱动信息</h3>
+              <div class="obj-info-panel" id="drvLiveInfo" hidden></div>
+              <div class="modal-grid" id="drvInfoGrid">
+                <div class="fld" id="drvNameFld"><label>驱动名称</label><input id="drvName" value="Modbus RTU"></div>
+                <div class="fld" id="drvProtoFld"><label>协议类型</label><select id="drvProto"></select></div>
+                <div class="fld full" id="drvScaleFld"><label>下挂规模（统计）</label><input id="drvScale" value="通道 1 · 设备 1" readonly></div>
+              </div>
+            </div>
+            <div class="modal-sec">
+              <h3>南向采集参数</h3>
+              <div class="modal-grid">
+                <div class="fld" id="drvCycleFld"><label>采集周期 (ms)</label><input id="drvCycle" value="1000" inputmode="numeric"><div class="d-hint">同一设备两次轮询之间的间隔</div></div>
+                <div class="fld"><label>响应超时 (ms)</label><input id="drvTimeout" value="3000" inputmode="numeric"><div class="d-hint">等待设备应答的最长时间</div></div>
+                <div class="fld"><label>重试次数</label><input id="drvRetry" value="3" inputmode="numeric"><div class="d-hint">0 表示不重试</div></div>
+                <div class="fld" id="drvGapFld"><label>帧间隔 (ms)</label><input id="drvGap" value="1000" inputmode="numeric"><div class="d-hint" id="drvGapHint">串口相邻帧之间的最小等待；网口通道不适用</div></div>
+              </div>
+            </div>
+            <div class="modal-sec" id="drvRunSec">
+              <h3>运行选项</h3>
+              <div class="modal-grid">
+                <div class="fld full"><label>驱动状态</label><select id="drvEnabled"><option>启用</option><option>停用</option></select></div>
+              </div>
             </div>
           </div>
-        </div>
-        <div class="modal-sec" id="devRatioSec">
-          <h3>计量参数</h3>
-          <div class="modal-grid">
-            <div class="fld"><label>PT 变比（电压互感器）</label><input id="devPt" value="1" inputmode="decimal" /></div>
-            <div class="fld"><label>CT 变比（电流互感器）</label><input id="devCt" value="1" inputmode="decimal" /></div>
-            <div class="fld full"><label>综合变比（自动计算）</label><div class="fld-static" id="devRatio">1</div>
-              <div class="d-hint" id="devRatioHint">电压类只乘 PT、电流类只乘 CT、功率 / 电能类乘 PT×CT，功率因数等不乘变比；无互感器的设备两项保持 1</div>
+        </section>
+
+        <!-- 通道信息 / 通信参数 / 通讯参数 -->
+        <section class="obj-block" id="objChBlock">
+          <div class="obj-block-head"><h3>通道</h3><span class="obj-scope">作用于该通道下全部设备</span></div>
+          <div class="obj-block-body">
+            <p class="modal-note" id="mProtoNote"></p>
+            <div class="modal-sec">
+              <h3>通道信息</h3>
+              <div class="modal-grid">
+                <div class="fld"><label>通道名称</label><input id="mChName" value="C1"></div>
+                <div class="fld"><label>所属驱动（拓扑决定）</label><div class="fld-static" id="mChDrv">—</div></div>
+              </div>
+            </div>
+            <div class="modal-sec" id="mSerialSec">
+              <h3>通信参数</h3>
+              <div class="modal-grid">
+                <div class="fld" id="mPortFld"><label>串口</label><select id="mPort"><option>COM1</option><option>COM2</option><option>COM3</option><option>COM4</option><option>COM5</option><option>COM6</option><option>COM7</option><option>COM8</option><option>COM9</option><option>COM10</option></select></div>
+                <div class="fld"><label>波特率</label><select id="mBaud"><option>1200</option><option>2400</option><option>4800</option><option>9600</option><option>19200</option><option>38400</option><option>57600</option><option>115200</option><option>230400</option><option>460800</option><option>921600</option></select></div>
+                <div class="fld"><label>数据位</label><select id="mData"><option>8</option><option>7</option></select></div>
+                <div class="fld"><label>停止位</label><select id="mStop"><option>1</option><option>2</option></select></div>
+                <div class="fld"><label>校验位</label><select id="mParity"><option>无(None)</option><option>奇(Odd)</option><option>偶(Even)</option><option>标记(Mark)</option><option>空格(Space)</option></select></div>
+                <div class="fld" id="mFlowFld"><label>流控制</label><select id="mFlow"><option>无</option><option>硬件 (RTS/CTS)</option><option>软件 (XON/XOFF)</option></select></div>
+              </div>
+            </div>
+            <div class="modal-sec" id="mNetSec" data-dn>
+              <h3>通讯参数</h3>
+              <div class="modal-grid gw-grid-15-1">
+                <div class="fld" id="mIpFld"><label>IP 地址</label><input id="mIp" value="127.0.0.1"></div>
+                <div class="fld" id="mPortNoFld"><label>端口号</label><input id="mPortNo" value="502"></div>
+                <div class="fld full" id="mEndpointFld" hidden><label>OPC UA 端点</label><input id="mEndpoint" value="" placeholder="opc.tcp://192.168.1.10:4840"></div>
+                <div class="fld" id="mRackFld" hidden><label>机架号 (Rack)</label><input id="mRack" value="0" inputmode="numeric"></div>
+                <div class="fld" id="mSlotFld" hidden><label>槽号 (Slot)</label><input id="mSlot" value="2" inputmode="numeric"></div>
+                <div class="fld" id="mAsduFld" hidden><label>ASDU 地址长度</label><select id="mAsduLen"><option value="">默认（2 字节）</option><option value="1">1 字节</option><option value="2">2 字节</option></select></div>
+                <div class="fld" id="mVariantFld" hidden><label>MC 帧格式</label><select id="mChVariant"><option value="">3E（默认）</option><option value="3e">3E</option><option value="4e">4E</option><option value="1e">1E（FX/A 系列）</option></select></div>
+                <div class="fld"><label>网络超时时间</label><div class="unit-fld"><input id="mNetTimeout" value="1000"><span>毫秒</span></div></div>
+                <div class="fld full" id="mOpcHint" hidden><div class="d-hint">OPC UA 认证与安全策略沿用后端原配置，本页暂不编辑（保留匿名 / 用户名 / 证书等已有设置）。</div></div>
+              </div>
+            </div>
+            <div class="modal-sec" id="mRedundantSec" data-dn>
+              <h3>冗余参数</h3>
+              <div class="modal-grid gw-grid-15-1">
+                <div class="fld"><label>IP 地址</label><input id="mRedIp" value="127.0.0.1" readonly></div>
+                <div class="fld"><label>端口号</label><input id="mRedPort" value="502" readonly></div>
+              </div>
+            </div>
+            <div class="modal-sec" id="chRunSec">
+              <h3>运行选项</h3>
+              <div class="modal-grid">
+                <div class="fld full"><label>通道状态</label><select id="chEnabled"><option>启用</option><option>停用</option></select></div>
+              </div>
             </div>
           </div>
-        </div>
-        <div class="modal-sec" id="devRunSec">
-          <h3>运行选项</h3>
-          <div class="modal-grid">
-            <div class="fld full"><label>设备状态</label><select id="devEnabled"><option>启用</option><option>停用</option></select></div>
-          </div>
-        </div>
-        <div class="obj-form-foot"><button class="btn pri" id="devSave">保存</button><button class="btn" id="devCancel">取消</button></div>
-      </div>
+        </section>
 
-      <!-- 驱动参数（原 drvModal） -->
-      <div class="obj-form" id="drvForm" data-obj="drv" data-dn>
-        <div class="obj-form-head"><h2 id="drvFormTitle">驱动参数</h2><span class="tag obj-kind">驱动</span><span class="obj-dirty" role="status" hidden>未保存</span><button class="obj-back" type="button" title="返回测点表（无未保存修改时 Esc 也可返回）"><svg class="icon"><use href="#i-chev"/></svg>返回测点表</button></div>
-        <p class="modal-note" id="drvNote"></p>
-        <div class="modal-sec">
-          <h3>驱动信息</h3>
-          <div class="obj-info-panel" id="drvLiveInfo" hidden></div>
-          <div class="modal-grid" id="drvInfoGrid">
-            <div class="fld" id="drvNameFld"><label>驱动名称</label><input id="drvName" value="Modbus RTU"></div>
-            <div class="fld" id="drvProtoFld"><label>协议类型</label><select id="drvProto"></select></div>
-            <div class="fld full" id="drvScaleFld"><label>下挂规模（统计）</label><input id="drvScale" value="通道 1 · 设备 1" readonly></div>
+        <!-- 设备信息 / 计量参数 -->
+        <section class="obj-block" id="objDevBlock">
+          <div class="obj-block-head"><h3>设备</h3><span class="obj-scope">仅作用于当前设备</span></div>
+          <div class="obj-block-body">
+            <p class="modal-note" id="devNote"></p>
+            <div class="modal-sec">
+              <h3>设备信息</h3>
+              <div class="modal-grid">
+                <div class="fld"><label>设备名称</label><input id="devName" value="新设备"></div>
+                <div class="fld"><label id="devAddrLabel">从站地址</label><input id="devAddr" value="1"></div>
+                <div class="fld"><label>协议（拓扑决定）</label><div class="fld-static" id="devProto">Modbus RTU</div></div>
+                <div class="fld"><label>所属通道（拓扑决定）</label><div class="fld-static" id="devCh">—</div></div>
+                <div class="fld full" id="devIdFld"><label>设备 ID</label><input id="devId" value="" placeholder="如 D001；转发出站报文里的 devId，留空自动编号" /></div>
+                <div class="fld full" id="devMeterFld"><label>计量类型</label><select id="devMeter"></select>
+                  <div class="d-hint" id="devMeterHint">只有「电表」按互感器变比换算；水表 / 热量表 / 气表等只乘点位偏移</div>
+                </div>
+              </div>
+            </div>
+            <div class="modal-sec" id="devRatioSec">
+              <h3>计量参数</h3>
+              <div class="modal-grid">
+                <div class="fld"><label>PT 变比（电压互感器）</label><input id="devPt" value="1" inputmode="decimal" /></div>
+                <div class="fld"><label>CT 变比（电流互感器）</label><input id="devCt" value="1" inputmode="decimal" /></div>
+                <div class="fld full"><label>综合变比（自动计算）</label><div class="fld-static" id="devRatio">1</div>
+                  <div class="d-hint" id="devRatioHint">电压类只乘 PT、电流类只乘 CT、功率 / 电能类乘 PT×CT，功率因数等不乘变比；无互感器的设备两项保持 1</div>
+                </div>
+              </div>
+            </div>
+            <div class="modal-sec" id="devRunSec">
+              <h3>运行选项</h3>
+              <div class="modal-grid">
+                <div class="fld full"><label>设备状态</label><select id="devEnabled"><option>启用</option><option>停用</option></select></div>
+              </div>
+            </div>
           </div>
+        </section>
+
+        <div class="obj-form-foot">
+          <button class="btn pri" id="objSave">保存并应用</button>
+          <button class="btn" id="objCancel">取消</button>
+          <button class="btn" id="modalSave" hidden>保存</button><button class="btn" id="modalCancel" hidden>取消</button>
+          <button class="btn" id="devSave" hidden>保存</button><button class="btn" id="devCancel" hidden>取消</button>
+          <button class="btn" id="drvSave" hidden>保存</button><button class="btn" id="drvCancel" hidden>取消</button>
         </div>
-        <div class="modal-sec">
-          <h3>南向采集参数</h3>
-          <div class="modal-grid">
-            <div class="fld" id="drvCycleFld"><label>采集周期 (ms)</label><input id="drvCycle" value="1000" inputmode="numeric"><div class="d-hint">同一设备两次轮询之间的间隔</div></div>
-            <div class="fld"><label>响应超时 (ms)</label><input id="drvTimeout" value="3000" inputmode="numeric"><div class="d-hint">等待设备应答的最长时间</div></div>
-            <div class="fld"><label>重试次数</label><input id="drvRetry" value="3" inputmode="numeric"><div class="d-hint">0 表示不重试</div></div>
-            <div class="fld" id="drvGapFld"><label>帧间隔 (ms)</label><input id="drvGap" value="1000" inputmode="numeric"><div class="d-hint" id="drvGapHint">串口相邻帧之间的最小等待；网口通道不适用</div></div>
-          </div>
-        </div>
-        <div class="modal-sec" id="drvRunSec">
-          <h3>运行选项</h3>
-          <div class="modal-grid">
-            <div class="fld full"><label>驱动状态</label><select id="drvEnabled"><option>启用</option><option>停用</option></select></div>
-          </div>
-        </div>
-        <div class="obj-form-foot"><button class="btn pri" id="drvSave">保存</button><button class="btn" id="drvCancel">取消</button></div>
       </div>
     </div>
     </div>

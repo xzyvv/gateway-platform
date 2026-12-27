@@ -57,7 +57,7 @@
 | `points[]`（`device_id` 为空） | 「未绑定设备 · `<bus>`」虚拟分组 | 前端按总线归组展示；在设备参数中保存会自动转为真实设备（`device.create` + 批量 `point.update` 绑定该总线全部直配测点） |
 | 新建无模板设备 | 自动套 `空模板_Modbus / 空模板_CJT188 / 空模板_DLT645` | 满足后端 template/protocol 强校验且不展开额外点位（直配模式）；模板文件位于 `templates/builtin/empty_*.json` |
 | 模板展开点位 | `devicePoints[devKey]` 中只读行（`_backendExpanded`） | 来源 `GET /api/devices/:id/points`；不在 `config.points` 中，live 下点位配置弹窗字段/保存/删除/就地编辑均禁用并提示到「点位模板」页修改 |
-| 驱动 / 通道弹窗 | `channelConfigs` + `driverConfigs.acq` | live 可映射：通道名（新建时作为 bus `port_name`）、串口参数、TCP 地址、超时（通道/驱动映射 `timeout_ms`）、重试次数（`retry_count`）、重试间隔（`retry_delay_ms`）；不可映射字段禁用并说明：驱动名称/启用状态/采集周期、通道停用/流控/冗余地址、已有通道改名 |
+| 统一对象参数面板 | `channelConfigs` + `driverConfigs.acq` + `deviceMeta` | 双击驱动/通道/设备打开同一面板，按链路展示驱动、通道、设备三段并标注作用域；单次保存只应用有改动的块（驱动→通道→设备），校验失败保持面板打开。live 可映射：通道名（新建时作为 bus `port_name`）、串口参数、TCP 地址、超时（通道/驱动映射 `timeout_ms`）、重试次数（`retry_count`）、重试间隔（`retry_delay_ms`）；不可映射字段禁用并说明：驱动名称/启用状态/采集周期、通道停用/流控/冗余地址 |
 | 虚拟点位 | `devicePoints[devKey]` 中 `virt=true` 行（`_vp` 保存后端元数据） | 来源 `GET /api/point-tools/virtual`；`device_id` 为空时挂到未绑定设备/首台设备；新增/修改/删除/重算走 `/api/point-tools/virtual` 专用接口（不入 `config.points`，整包保存时跳过）。公式双向转换：后端 `{point_id}` ↔ 前端源码 R1..Rn + 5 位源寄存器绝对地址（`0/1/3/4` 区号 + `address_num+1`），保存时源寄存器必须能匹配当前设备已有测点；模板虚拟点位仍禁止保存 |
 
 ### 3.2 点位字段

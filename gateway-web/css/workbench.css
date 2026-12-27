@@ -243,6 +243,20 @@
   .obj-info-panel b{color:var(--ink);font-weight:600}
   /* 字段网格随分组宽度自适应：窄分组 2 列、宽分组 3 列；不再有 640px 硬上限 */
   .obj-form .modal-grid{grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px 14px;max-width:none}
+  /* 统一对象面板：链路摘要 + 驱动/通道/设备三个作用域卡片 */
+  .obj-topo{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:8px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;font-size:12.5px;color:#475569}
+  .obj-topo b{color:var(--ink);font-weight:600}
+  .obj-topo .obj-topo-sep{color:#94A3B8}
+  .obj-block{flex:1 1 100%;display:flex;flex-direction:column;gap:10px;min-width:0;padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:#fff;box-shadow:0 1px 2px rgba(15,23,42,.03)}
+  .obj-block[hidden]{display:none !important}
+  .obj-block-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  .obj-block-head h3{margin:0;font-size:13.5px;color:var(--ink)}
+  .obj-scope{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;background:#F1F5F9;color:#64748B;font-size:11.5px;line-height:1.5}
+  .obj-block-body{display:flex;flex-wrap:wrap;align-items:stretch;gap:12px}
+  .obj-block-body>.modal-note{flex:1 1 100%;margin:0;border-radius:6px;padding:8px 10px}
+  .obj-block-body>.modal-note.obj-note-warn{background:#FFFBEB;border-left-color:#F59E0B;color:#92400E}
+  .obj-block-body>.modal-sec{flex:1 1 280px;min-width:240px;max-width:none;margin:0;border:1px solid var(--line);border-radius:8px;padding:12px 14px;background:#fff;box-shadow:none}
+  .obj-block-body>.modal-sec h3{font-size:13px;margin:0 0 10px;padding-left:8px}
   .point-body{display:grid;grid-template-columns:minmax(0,1fr);height:100%;min-height:0}
   .point-body.with-drawer{grid-template-columns:minmax(0,1fr) 330px}
   .table-wrap{overflow:auto;min-width:0;min-height:0;background:#fff}

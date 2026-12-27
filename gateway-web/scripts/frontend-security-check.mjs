@@ -996,12 +996,12 @@ function testDebtFixesRound2() {
 
   check('round2-6：通道编辑先草稿校验后原子写回模型', () => {
     const wb = read('workbench.js');
-    const save = wb.slice(wb.indexOf("$('#modalSave').addEventListener('click'"));
+    const save = wb.slice(wb.indexOf('function applyChFormSave()'));
     const draftPos = save.indexOf('const draft = JSON.parse(JSON.stringify(c));');
     const applyPos = save.indexOf('Object.assign(c, draft);');
     assert.ok(draftPos > 0 && applyPos > draftPos, '通道编辑未在临时草稿上校验');
     const between = save.slice(draftPos, applyPos);
-    assert.ok(between.includes("toast('实时模式：通道名称作为后端总线标识"), 'live 总线名校验应发生在写回模型之前');
+    assert.ok(between.includes("实时模式：通道名称作为后端总线标识"), 'live 总线名校验应发生在写回模型之前');
     assert.ok(wb.includes('const firstRow = tbody.querySelector') || true);
   });
 
@@ -2229,6 +2229,24 @@ async function testPointModalPhase1() {
   });
 }
 
+/* ---------- 第十三批：统一对象参数面板（驱动/通道/设备一次配置） ---------- */
+async function testUnifiedObjPhase2() {
+  check('unified-obj-phase2：统一面板结构、链路摘要与单次保存', () => {
+    const html = read('../workbench-ui.html');
+    const css = read('../css/workbench.css');
+    const wb = read('workbench.js');
+    assert.ok(html.includes('id="objForm"') && html.includes('data-obj="unified"'), '缺少统一对象参数表单');
+    assert.ok(html.includes('id="objDrvBlock"') && html.includes('id="objChBlock"') && html.includes('id="objDevBlock"'), '缺少驱动/通道/设备三个作用域块');
+    assert.ok(html.includes('id="objTopo"') && html.includes('id="objSave"') && html.includes('id="objCancel"'), '缺少链路摘要或统一保存按钮');
+    assert.ok(!html.includes('data-obj="ch"') && !html.includes('data-obj="dev"') && !html.includes('data-obj="drv"'), '仍残留旧的三个独立对象表单');
+    assert.ok(html.includes('作用于该驱动下全部通道 / 设备') && html.includes('作用于该通道下全部设备') && html.includes('仅作用于当前设备'), '缺少作用域提示');
+    assert.ok(css.includes('.obj-block') && css.includes('.obj-topo'), '缺少统一面板样式');
+    assert.ok(wb.includes('function showUnifiedObjForm') && wb.includes('function renderObjTopo') && wb.includes('function closeUnifiedObjForm'), '缺少统一面板开关/链路摘要函数');
+    assert.ok(wb.includes('function applyChFormSave') && wb.includes('function applyDrvFormSave') && wb.includes('function applyDevFormSave'), '缺少可复用的保存应用函数');
+    assert.ok(wb.includes("$('#objSave').addEventListener('click'") && wb.includes('function blockSig('), '缺少统一保存入口或变更块判断');
+  });
+}
+
 /* ---------- 第四批：MQTT 5.0 会话过期时间 / QoS 确认超时 / Webhook Authorization 重叠 ---------- */
 function testNorthBatch4() {
   const readHtml = () => fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');
@@ -2267,6 +2285,7 @@ await testNorthBatch9();
 await testNorthBatch10();
 await testWorkbenchUnboundConvert();
 await testPointModalPhase1();
+await testUnifiedObjPhase2();
 await testDebtFixesRound2();
 await testDebtFixesRound3();
 await testDebtFixesRound4();
