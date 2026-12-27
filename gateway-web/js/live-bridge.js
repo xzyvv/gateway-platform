@@ -1199,7 +1199,7 @@
           if(rdev.ct_ratio === undefined && (dev.ct_ratio === null || dev.ct_ratio === 1)) delete dev.ct_ratio;
         }
         if(!rdev){
-          dev.template = emptyTemplateName(bproto);
+          dev.template = asText(meta.template) || emptyTemplateName(bproto);
           dev.address_map = null;
           dev.interval = null;
           dev.byte_order = null;
@@ -1390,6 +1390,15 @@
       state.pushTimer = 0;
       pushConfig();
     }, 500);
+  }
+  /* 事务式创建链路：由调用方显式 await pushConfig，取消已排队的防抖推送避免重复提交 */
+  function cancelScheduledPush(){
+    if(state.pushTimer){ clearTimeout(state.pushTimer); state.pushTimer = 0; }
+  }
+  /* 创建失败并本地回滚后，远端底稿已刷新，清除失败徽标避免误报仍有未写入变更 */
+  function clearPushFailed(){
+    state.pushFailed = false;
+    syncLiveBadge();
   }
 
   /* ---------- 写链路 4b：按资源差异调用设备 / 点位 / 模板 CRUD ---------- */
@@ -3168,6 +3177,8 @@
     refreshStatus: refreshStatus,
     isLive: isLive,
     schedulePush: schedulePush,
+    cancelScheduledPush: cancelScheduledPush,
+    clearPushFailed: clearPushFailed,
     pushConfig: pushConfig,
     serializeConfig: serializeConfig,
     exportConfig: exportConfig,

@@ -79,7 +79,7 @@ function syncDevEmptyAction(){
   const ttl = $('#devEmptyTitle'), hint = $('#devEmptyHint');
   if(ttl) ttl.textContent = noDrv ? '还没有采集链路' : '尚未选择设备';
   if(hint) hint.textContent = noDrv
-    ? '先新建驱动 → 通道 → 设备 → 测点，配好后即可开始调试'
+    ? '一次新建驱动 + 通道 + 设备，配好后继续添加测点即可开始调试'
     : '按下面三步开始，或直接从左侧「驱动与设备」点一台设备';
   if(!$('.points').classList.contains('no-device')){ b.style.display = 'none'; return; }
   if(wbLayout && wbLayout.chHidden){
@@ -90,9 +90,9 @@ function syncDevEmptyAction(){
     return;
   }
   if(!Object.keys(deviceMeta).length){
-    b.textContent = '新建驱动';
-    b.dataset.act = 'new-drv';
-    b.title = '先新建一个驱动，再添加通道与设备';
+    b.textContent = '新建采集链路';
+    b.dataset.act = 'new-link';
+    b.title = '一次创建驱动、通道和设备，再继续新增测点';
     b.style.display = '';
     return;
   }
@@ -155,6 +155,7 @@ function initPointHome(){
 $('#devEmptyAct').addEventListener('click', () => {
   const act = $('#devEmptyAct').dataset.act || '';
   if(act === 'show-ch'){ setPanel('ch', false); syncDevEmptyAction(); return; }
+  if(act === 'new-link'){ openNewLinkModal(); return; }
   if(act === 'new-drv'){ $('#btnNewDrv').click(); return; }
   if(act === 'pick-dev'){
     const row = revealFirstDevice();
@@ -654,6 +655,9 @@ let curChId = null, chCreateDrv = null;   /* curChId === '__new__' 表示新建�
 /* 统一对象参数面板上下文：记录本次从哪个节点打开、设备块是否显式编辑、各块打开时快照 */
 let objCtx = {kind:'', devExplicit:false};
 let objBlockSnap = {drv:'', ch:'', dev:''};
+/* 新建采集链路上下文：mode = new（新建驱动）/ existing（归属已有驱动） */
+let linkCtx = null;
+let linkBusy = false;
 function hideBlock(id){ const el = $('#' + id); if(el) el.hidden = true; }
 function blockHidden(id){ const el = $('#' + id); return !el || el.hidden; }
 function blockSig(id){
@@ -679,12 +683,29 @@ function renderObjTopo(){
   const topo = $('#objTopo');
   if(topo) topo.innerHTML = parts.length ? parts.join('<span class="obj-topo-sep">▸</span>') : '—';
 }
+function setCreateLinkUi(on){
+  const form = $('#objForm');
+  if(form){
+    form.classList.toggle('obj-create', !!on);
+    form.classList.toggle('adv-open', false);
+  }
+  const bar = $('#objCreateBar'); if(bar) bar.hidden = !on;
+  const adv = $('#objAdvToggle'); if(adv){ adv.setAttribute('aria-expanded', 'false'); adv.textContent = '高级参数'; }
+  const protoFld = $('#drvProtoFld'); if(protoFld) protoFld.hidden = !!on;
+  const save = $('#objSave'); if(save) save.textContent = on ? '创建并保存' : '保存并应用';
+  const ttl = $('#objFormTitle'); if(ttl) ttl.textContent = on ? '新建采集链路' : '对象参数';
+  const tag = $('#objKindTag'); if(tag) tag.textContent = on ? '新建' : (objCtx.kind ? (({drv:'驱动', ch:'通道', dev:'设备'})[objCtx.kind] || '对象') : '对象');
+}
 function showUnifiedObjForm(kind){
   objCtx.kind = kind;
   const ok = showObjForm('unified');
   if(ok === false) return false;
-  const title = $('#objFormTitle'); if(title) title.textContent = '对象参数';
-  const tag = $('#objKindTag'); if(tag) tag.textContent = ({drv:'驱动', ch:'通道', dev:'设备'})[kind] || '对象';
+  if(kind !== 'link'){
+    linkCtx = null;
+    setCreateLinkUi(false);
+    const title = $('#objFormTitle'); if(title) title.textContent = '对象参数';
+    const tag = $('#objKindTag'); if(tag) tag.textContent = ({drv:'驱动', ch:'通道', dev:'设备'})[kind] || '对象';
+  }
   renderObjTopo();
   snapObjBlocks();
   return true;
@@ -693,8 +714,10 @@ function closeUnifiedObjForm(){
   curChId = null; chCreateDrv = null;
   curDrvId = null; curDrvRow = null; drvCreating = false;
   devTargetCh = null; devEditId = null;
+  linkCtx = null; linkBusy = false;
   objCtx = {kind:'', devExplicit:false};
   objBlockSnap = {drv:'', ch:'', dev:''};
+  setCreateLinkUi(false);
   showPointView();
 }
 
@@ -1137,6 +1160,10 @@ $('#tree').addEventListener('keydown', e => {
     const drvId = selDrv ? selDrv.dataset.drv : '';
     const devId = selDev ? selDev.dataset.dev : '';
     const chId = selCh ? selCh.dataset.ch : (devId && deviceMeta[devId] ? deviceMeta[devId].chId : '');
+    if(item.dataset.tnew === 'link'){
+      openNewLinkModal({drvId: drvId || ''});
+      return;
+    }
     if(item.dataset.tnew === 'ch'){
       /* 选中驱动时归属该驱动；选中通道/设备时按拓扑归属；仅无选中时回落第一个驱动 */
       const drvKey = drvId
@@ -1925,21 +1952,31 @@ function applyDevFormSave(){
   const protoCode = protoCodeOf(c.proto);
   const id = 'dev' + Date.now();
   const newMeta = { devId: devCode, meterType, pt: ptVal, ct: ctVal, drv: c.drv || c.proto, protoName: c.proto, chId: devTargetCh, ch: c.label || c.name || '通道', chMode: c.mode, name, proto: protoCode, addr, enabled: $('#devEnabled').value };
+  const linkTpl = (linkCtx && linkCtx.templateObj) ? linkCtx.templateObj : null;
+  const linkUseTpl = !!(linkTpl && !linkCtx.templateIsEmpty);
+  if(linkTpl) newMeta.template = linkTpl.name;
   deviceMeta[id] = newMeta;
-  /* 原生协议点位地址由用户按协议填写，不再预置 Modbus/DI 默认点，避免空地址导致后端校验失败 */
-  const defaultDi = protoCode === 'dlt645'
-    ? '00000000'
-    : (protoCode === 'cjt188'
-      ? ((typeof cjt188DiLenFor === 'function' && cjt188DiLenFor(newMeta) === 4) ? '0001' : '00000000000001')
-      : '00000001');
-  devicePoints[id] = isNativeProto(protoCode)
-    ? []
-    : (protoCode === 'modbus'
-      ? [P('读取测试','1','—','Boolean','1','r','新建设备默认点位',{addr:'0000H'})]
-      : [P('读取测试','1','—','Boolean','1','r','新建设备默认点位',{di:defaultDi})]);
-  /* 新设备默认测点必须补 pid：live-bridge 序列化会把无 pid 的点位当成模板展开占位跳过，
-     否则界面有默认测点但后端永远不创建，刷新后消失 */
-  if(typeof ensurePids === 'function') ensurePids(id);
+  if(linkUseTpl){
+    /* 新建采集链路选了非空模板：实时模式交给后端按模板展开；本地模式直接铺模板点位 */
+    devicePoints[id] = [];
+    if(!wbIsLive() && typeof applyTemplateToDevice === 'function') applyTemplateToDevice(linkTpl, id);
+    if(typeof ensurePids === 'function') ensurePids(id);
+  }else{
+    /* 原生协议点位地址由用户按协议填写，不再预置 Modbus/DI 默认点，避免空地址导致后端校验失败 */
+    const defaultDi = protoCode === 'dlt645'
+      ? '00000000'
+      : (protoCode === 'cjt188'
+        ? ((typeof cjt188DiLenFor === 'function' && cjt188DiLenFor(newMeta) === 4) ? '0001' : '00000000000001')
+        : '00000001');
+    devicePoints[id] = isNativeProto(protoCode)
+      ? []
+      : (protoCode === 'modbus'
+        ? [P('读取测试','1','—','Boolean','1','r','新建设备默认点位',{addr:'0000H'})]
+        : [P('读取测试','1','—','Boolean','1','r','新建设备默认点位',{di:defaultDi})]);
+    /* 新设备默认测点必须补 pid：live-bridge 序列化会把无 pid 的点位当成模板展开占位跳过，
+       否则界面有默认测点但后端永远不创建，刷新后消失 */
+    if(typeof ensurePids === 'function') ensurePids(id);
+  }
   const row = document.createElement('div');
   row.className = 'tree-row dev';
   row.dataset.dev = id;
@@ -1961,9 +1998,506 @@ $('#devSave').addEventListener('click', () => {
   toast(r.msg);
 });
 
+/* ===== 新建采集链路：一次创建驱动 + 通道 + 设备 ===== */
+let linkDoneDev = null;
+function emptyTemplateNameForProto(proto){
+  const code = protoCodeOf(proto);
+  if(code === 'modbus') return '空模板_Modbus';
+  if(code === 'dlt645') return '空模板_DLT645';
+  if(code === 'cjt188') return '空模板_CJT188';
+  return '空模板_' + String(code || '').toUpperCase();
+}
+function linkUsedDriverNames(){
+  return new Set(Object.values(driverConfigs).map(c => c && c.name).filter(Boolean));
+}
+function nextLinkDriverName(proto){
+  const used = linkUsedDriverNames();
+  if(!used.has(proto)) return proto;
+  let n = 2;
+  while(used.has(proto + ' ' + n)) n++;
+  return proto + ' ' + n;
+}
+function linkChannelUsedNames(){
+  const used = new Set();
+  Object.keys(channelConfigs).forEach(id => {
+    const c = channelConfigs[id] || {};
+    [id, c.name, c.label, c.serial && c.serial.port].forEach(v => {
+      const s = String(v || '').trim();
+      if(s){ used.add(s); used.add(s.toLowerCase()); }
+    });
+  });
+  return used;
+}
+function nextLinkChannelName(net){
+  const used = linkChannelUsedNames();
+  const base = net ? 'ETH' : 'COM';
+  for(let n = 1; n <= 999; n++){
+    const cand = base + n;
+    if(!used.has(cand) && !used.has(cand.toLowerCase())) return cand;
+  }
+  return base + Date.now();
+}
+function nextLinkDeviceName(){
+  const used = new Set(Object.values(deviceMeta).map(m => m && m.name).filter(Boolean));
+  for(let n = 1; n <= 999; n++){
+    const cand = `设备 ${n} · 新设备`;
+    if(!used.has(cand)) return cand;
+  }
+  return '新设备 ' + Date.now();
+}
+function linkDriverLabel(proto){
+  if(linkCtx && linkCtx.mode === 'existing' && driverConfigs[linkCtx.drvId]) return drvNameOf(linkCtx.drvId);
+  return ($('#drvName') && $('#drvName').value.trim()) || proto || '—';
+}
+function syncLinkStaticLabels(){
+  if(!linkCtx) return;
+  const proto = linkCtx.mode === 'existing' ? drvProtoOf(linkCtx.drvId) : (($('#newLinkProto') && $('#newLinkProto').value) || linkCtx.proto);
+  const chName = ($('#mChName') && $('#mChName').value.trim()) || '—';
+  const drvLbl = linkDriverLabel(proto);
+  if($('#mChDrv')) $('#mChDrv').textContent = drvLbl;
+  if($('#devCh')) $('#devCh').textContent = chName;
+  if($('#devProto')) $('#devProto').textContent = proto;
+}
+function populateLinkOwner(){
+  const sel = $('#newLinkOwner'); if(!sel) return;
+  let html = '<option value="__new__">新建驱动</option>';
+  Object.keys(driverConfigs).forEach(id => {
+    const c = driverConfigs[id] || {};
+    html += `<option value="${escHtml(id)}">${escHtml(c.name || id)}（${escHtml(c.proto || drvProtoOf(id))}）</option>`;
+  });
+  sel.innerHTML = html;
+  sel.value = (linkCtx && linkCtx.mode === 'existing' && driverConfigs[linkCtx.drvId]) ? linkCtx.drvId : '__new__';
+}
+function fillLinkDriverNew(proto){
+  drvCreating = true; curDrvId = null; curDrvRow = null;
+  $('#drvNote').textContent = '新建链路将同时创建该驱动；协议、名称与采集参数可在下方确认。';
+  const sel = $('#drvProto'); drvProtoOptions(sel); sel.value = proto; sel.disabled = true;
+  setVal('#drvName', nextLinkDriverName(proto));
+  setVal('#drvScale', '新建');
+  const acq = DRV_ACQ_DEFAULT;
+  setVal('#drvCycle', acq.cycle); setVal('#drvTimeout', acq.timeout);
+  setVal('#drvRetry', acq.retry); setVal('#drvGap', acq.gap);
+  applyDrvGapState(!!(PROTO_ADAPTER[proto] && PROTO_ADAPTER[proto].network && !PROTO_ADAPTER[proto].serial));
+  setVal('#drvEnabled', '启用');
+  applyDrvLiveFieldGuards();
+  const blk = $('#objDrvBlock'); if(blk) blk.hidden = false;
+}
+function fillLinkDriverExisting(drvId){
+  const row = drvRowOf(drvId);
+  if(!fillDrvFields(drvId, false, row)) return false;
+  return true;
+}
+function fillLinkChannel(proto){
+  curChId = '__new__'; chCreateDrv = '__link__';
+  const a = typeof protoAdapterMeta === 'function' ? protoAdapterMeta(proto) : {};
+  const net = !!(PROTO_ADAPTER[proto] && PROTO_ADAPTER[proto].network);
+  const chName = nextLinkChannelName(net);
+  $('#mProtoNote').textContent = protoNote(proto, net ? 'network' : 'serial');
+  setVal('#mChDrv', linkDriverLabel(proto));
+  setVal('#mChName', chName);
+  setVal('#chEnabled', '启用');
+  setVal('#mPort', chName);
+  const portSel = $('#mPort');
+  if(portSel && !$$('#mPort option').some(o => o.value === chName)){
+    const o = document.createElement('option'); o.textContent = chName; portSel.appendChild(o);
+    portSel.value = chName;
+  }
+  setVal('#mBaud', '9600'); setVal('#mData', '8'); setVal('#mStop', '1');
+  setVal('#mParity', '无(None)'); setVal('#mFlow', '无');
+  setVal('#mIp', '127.0.0.1'); setVal('#mPortNo', a.defaultPort || '502');
+  setVal('#mNetTimeout', a.defaultTimeoutMs || '1000');
+  setVal('#mEndpoint', a.endpointMode === 'endpoint' ? (a.defaultEndpoint || `opc.tcp://127.0.0.1:${a.defaultPort || '4840'}`) : '');
+  setVal('#mRack', '0'); setVal('#mSlot', '2'); setVal('#mAsduLen', ''); setVal('#mChVariant', '');
+  setVal('#mRedIp', '127.0.0.1'); setVal('#mRedPort', '502');
+  $('#mSerialSec').style.display = net ? 'none' : '';
+  $('#mNetSec').style.display = net ? '' : 'none';
+  $('#mRedundantSec').style.display = net ? '' : 'none';
+  applyChProtoFields(proto, net ? 'network' : 'serial');
+  applyChLiveFieldGuards(true);
+  if(wbIsLive()){
+    const note = $('#mProtoNote');
+    if(note) note.textContent = protoNote(proto, net ? 'network' : 'serial') + ' 实时模式：通道名将作为后端总线标识（唯一），保存后仍可改名并自动同步引用。';
+  }
+  const blk = $('#objChBlock'); if(blk) blk.hidden = false;
+}
+function populateLinkTemplate(proto){
+  const sel = $('#newLinkTemplate'); if(!sel) return;
+  const code = protoCodeOf(proto);
+  const list = (typeof pointTemplates !== 'undefined' ? pointTemplates : []).filter(t => t && String(t.proto || 'modbus') === code);
+  const emptyName = emptyTemplateNameForProto(proto);
+  const emptyTpl = list.find(t => t.name === emptyName) || list.find(t => /^空模板/.test(t.name || ''));
+  let html = '<option value="">不使用模板（仅默认测点）</option>';
+  list.forEach(t => { html += `<option value="${escHtml(t.id)}">${escHtml(t.name)}</option>`; });
+  sel.innerHTML = html;
+  sel.value = emptyTpl ? emptyTpl.id : '';
+  linkCtx.templateObj = emptyTpl || null;
+  linkCtx.templateIsEmpty = !emptyTpl || /^空模板/.test(emptyTpl.name || '');
+  const tplSel = linkCtx.templateObj;
+  const tplNote = $('#devNote');
+  if(tplNote) tplNote.textContent = '随采集链路一并创建；设备将自动套用空模板，保存后可继续新增测点。'
+    + (tplSel && !linkCtx.templateIsEmpty ? ` 已选模板：${tplSel.name}` : '');
+}
+function templateMeterType(tpl, proto){
+  if(tpl){
+    if(tpl.meterType && METER_TYPES.indexOf(tpl.meterType) >= 0 && tpl.meterType !== '其它') return tpl.meterType;
+    const nm = String(tpl.name || '');
+    if(/水表/.test(nm)) return '水表';
+    if(/燃气|气表/.test(nm)) return '气表';
+    if(/热量|热表/.test(nm)) return '热量表';
+    if(/电表|电能|电力|DSSD|DDSF|DTSU|DTSD/.test(nm)) return '电表';
+  }
+  return defaultMeterType(protoCodeOf(proto));
+}
+function templateRatioVal(tpl, key){
+  const n = Number(tpl && tpl[key]);
+  return isFinite(n) && n > 0 ? String(n) : '1';
+}
+function applyLinkTemplateMeter(){
+  if(!linkCtx) return;
+  const proto = linkCtx.mode === 'existing' ? drvProtoOf(linkCtx.drvId) : (($('#newLinkProto') && $('#newLinkProto').value) || linkCtx.proto);
+  const tpl = linkCtx.templateObj;
+  setVal('#devMeter', templateMeterType(tpl, proto));
+  setVal('#devPt', templateRatioVal(tpl, 'pt'));
+  setVal('#devCt', templateRatioVal(tpl, 'ct'));
+  updateDevRatio();
+}
+function fillLinkDevice(proto){
+  devTargetCh = null; devEditId = null;
+  const code = protoCodeOf(proto);
+  const a = PROTO_ADAPTER[proto] || {};
+  const net = !!a.network;
+  const chName = ($('#mChName') && $('#mChName').value.trim()) || '—';
+  $('#devFormTitle').textContent = '新建设备';
+  $('#devNote').textContent = '随采集链路一并创建；设备将自动套用空模板，保存后可继续新增测点。'
+    + (linkCtx && linkCtx.templateObj && !linkCtx.templateIsEmpty ? ` 已选模板：${linkCtx.templateObj.name}` : '');
+  setVal('#devName', nextLinkDeviceName());
+  const freeAddr = nextFreeAddr('__link_new_ch__', net);
+  setVal('#devAddr', freeAddr || (net ? '502' : '1'));
+  $('#devAddrLabel').textContent = isNativeProto(code) ? '设备地址' : (net ? '端口号' : '从站地址');
+  setVal('#devProto', proto);
+  setVal('#devCh', chName);
+  setVal('#devEnabled', '启用');
+  setVal('#devId', nextDevId());
+  const tpl = linkCtx && linkCtx.templateObj;
+  setVal('#devMeter', templateMeterType(tpl, proto));
+  setVal('#devPt', templateRatioVal(tpl, 'pt')); setVal('#devCt', templateRatioVal(tpl, 'ct'));
+  updateDevRatio();
+  applyDevFormLiveState(null);
+  const blk = $('#objDevBlock'); if(blk) blk.hidden = false;
+}
+function openNewLinkModal(opts){
+  if(linkBusy) return;
+  if(!wbConfirmBeforeObjOpen('新建采集链路')) return;
+  const selDrv = $('#tree .tree-row.drv.sel');
+  const reqDrv = opts && opts.drvId && driverConfigs[opts.drvId] ? opts.drvId : '';
+  const drvId = reqDrv || (selDrv && driverConfigs[selDrv.dataset.drv] ? selDrv.dataset.drv : '');
+  const proto = drvId ? drvProtoOf(drvId) : 'Modbus RTU';
+  linkCtx = {mode: drvId ? 'existing' : 'new', drvId, proto, templateObj:null, templateIsEmpty:true};
+  objCtx = {kind:'link', devExplicit:true};
+  setCreateLinkUi(true);
+  drvProtoOptions($('#newLinkProto'));
+  $('#newLinkProto').value = proto;
+  $('#newLinkProto').disabled = !!drvId;
+  populateLinkOwner();
+  if(drvId) fillLinkDriverExisting(drvId); else fillLinkDriverNew(proto);
+  fillLinkChannel(proto);
+  populateLinkTemplate(proto);
+  fillLinkDevice(proto);
+  syncLinkStaticLabels();
+  showUnifiedObjForm('link');
+  const title = $('#objFormTitle'); if(title) title.textContent = '新建采集链路';
+  const tag = $('#objKindTag'); if(tag) tag.textContent = '新建';
+  renderObjTopo();
+  snapObjBlocks();
+  setTimeout(() => {
+    const el = linkCtx && linkCtx.mode === 'new' ? $('#drvName') : $('#mChName');
+    if(el && !el.disabled) el.focus();
+  }, 0);
+}
+function linkValidationError(msg, sel){
+  $$('#objForm .bad').forEach(el => el.classList.remove('bad'));
+  if(sel){
+    const el = $(sel);
+    if(el){
+      el.classList.add('bad');
+      try{ el.focus(); }catch(e){}
+      try{ el.scrollIntoView({block:'center'}); }catch(e){}
+    }
+  }
+  toast(msg);
+  return false;
+}
+function validateLinkForm(){
+  if(!linkCtx) return {ok:false, msg:'请先打开新建采集链路', sel:''};
+  const proto = linkCtx.mode === 'existing' ? drvProtoOf(linkCtx.drvId) : (($('#newLinkProto') && $('#newLinkProto').value) || linkCtx.proto);
+  const pa = PROTO_ADAPTER[proto];
+  if(!pa) return {ok:false, msg:'请选择有效的协议类型', sel:'#newLinkProto'};
+  const net = !!pa.network;
+  if(linkCtx.mode === 'existing'){
+    if(!driverConfigs[linkCtx.drvId]) return {ok:false, msg:'所选归属驱动不存在，请重新选择', sel:'#newLinkOwner'};
+  }else{
+    const drvName = $('#drvName').value.trim();
+    if(!drvName) return {ok:false, msg:'驱动名称不能为空', sel:'#drvName'};
+    if(Object.values(driverConfigs).some(c => c && c.name === drvName))
+      return {ok:false, msg:'已存在同名驱动「' + drvName + '」，请换一个名称', sel:'#drvName'};
+    const badAcq = validateDrvAcq(proto, null);
+    if(badAcq){
+      const sel = /采集周期/.test(badAcq) ? '#drvCycle' : /响应超时/.test(badAcq) ? '#drvTimeout'
+        : /重试/.test(badAcq) ? '#drvRetry' : '#drvGap';
+      return {ok:false, msg:badAcq, sel};
+    }
+  }
+  const chName = $('#mChName').value.trim();
+  if(!chName) return {ok:false, msg:'通道名称不能为空', sel:'#mChName'};
+  if(wbIsLive() && !/^[A-Za-z0-9_.-]{1,48}$/.test(chName))
+    return {ok:false, msg:'实时模式：通道名将作为后端总线 port_name，只能包含字母、数字、点、下划线、短横线（1~48 位）', sel:'#mChName'};
+  const dupCh = Object.keys(channelConfigs).some(id => {
+    const c = channelConfigs[id];
+    return id === chName || (c && c.name === chName);
+  });
+  if(dupCh) return {ok:false, msg:'已存在同名通道「' + chName + '」，请换一个名称', sel:'#mChName'};
+  const badCh = validateChForm(net, proto);
+  if(badCh){
+    const sel = /IP|主机/.test(badCh) ? '#mIp' : /端口/.test(badCh) ? '#mPortNo'
+      : /端点/.test(badCh) ? '#mEndpoint' : /超时/.test(badCh) ? '#mNetTimeout'
+        : /机架/.test(badCh) ? '#mRack' : /槽号/.test(badCh) ? '#mSlot' : '#mChName';
+    return {ok:false, msg:badCh, sel};
+  }
+  const tplId = $('#newLinkTemplate').value;
+  const tpl = tplId ? (pointTemplates || []).find(t => t.id === tplId) : null;
+  if(tplId && !tpl) return {ok:false, msg:'所选设备模板不存在，请重新选择', sel:'#newLinkTemplate'};
+  if(tpl && String(tpl.proto || 'modbus') !== protoCodeOf(proto))
+    return {ok:false, msg:'所选设备模板与当前协议不匹配，请重新选择', sel:'#newLinkTemplate'};
+  const devName = $('#devName').value.trim();
+  if(!devName) return {ok:false, msg:'设备名称不能为空', sel:'#devName'};
+  if(Object.values(deviceMeta).some(m => m && m.name === devName))
+    return {ok:false, msg:'已存在同名设备「' + devName + '」，请换一个名称', sel:'#devName'};
+  const devCode = $('#devId').value.trim() || nextDevId();
+  const devErr = checkDevId(devCode, null);
+  if(devErr) return {ok:false, msg:devErr, sel:'#devId'};
+  const meterType = $('#devMeter').value;
+  if(METER_TYPES.indexOf(meterType) < 0) return {ok:false, msg:'计量类型不在支持范围内', sel:'#devMeter'};
+  const ptVal = $('#devPt').value.trim() || '1';
+  const ctVal = $('#devCt').value.trim() || '1';
+  const isRatio = v => /^\d+(\.\d+)?$/.test(v) && Number(v) > 0;
+  if(!isRatio(ptVal) || !isRatio(ctVal))
+    return {ok:false, msg:'PT / CT 变比必须是大于 0 的数字', sel:!isRatio(ptVal) ? '#devPt' : '#devCt'};
+  const addr = $('#devAddr').value.trim() || '1';
+  const code = protoCodeOf(proto);
+  if(isNativeProto(code)){
+    if(!addr || addr.length > 32) return {ok:false, msg:'设备地址不能为空且不超过 32 个字符', sel:'#devAddr'};
+  }else{
+    const n = Number(addr);
+    if(!/^\d+$/.test(addr)) return {ok:false, msg:'地址必须是整数', sel:'#devAddr'};
+    if(net ? !(n >= 1 && n <= 65535) : !(n >= 1 && n <= 247))
+      return {ok:false, msg:net ? '端口号必须在 1 ~ 65535 之间' : 'Modbus 从站地址必须在 1 ~ 247 之间', sel:'#devAddr'};
+  }
+  return {ok:true, proto, net, pa, tpl, tplIsEmpty:!tpl || /^空模板/.test(tpl.name || ''),
+    devName, devCode, meterType, ptVal, ctVal, addr, chName};
+}
+function snapshotLinkModels(){
+  return {
+    driverConfigs: JSON.parse(JSON.stringify(driverConfigs)),
+    channelConfigs: JSON.parse(JSON.stringify(channelConfigs)),
+    deviceMeta: JSON.parse(JSON.stringify(deviceMeta)),
+    devicePoints: JSON.parse(JSON.stringify(devicePoints)),
+    selDev: (($('#tree .tree-row.dev.sel') || {}).dataset || {}).dev || ''
+  };
+}
+function restoreLinkModels(snap){
+  if(!snap) return;
+  const swap = (target, src) => {
+    Object.keys(target).forEach(k => delete target[k]);
+    Object.assign(target, JSON.parse(JSON.stringify(src || {})));
+  };
+  swap(driverConfigs, snap.driverConfigs);
+  swap(channelConfigs, snap.channelConfigs);
+  swap(deviceMeta, snap.deviceMeta);
+  swap(devicePoints, snap.devicePoints);
+  if(typeof renderTree === 'function') renderTree();
+  if(snap.selDev){
+    const row = $(`#tree .tree-row.dev[data-dev="${snap.selDev}"]`);
+    if(row){
+      $$('#tree .tree-row').forEach(x => x.classList.remove('sel'));
+      row.classList.add('sel');
+    }
+  }
+  refreshTreeLines();
+  if(typeof applyTreeDots === 'function') applyTreeDots();
+  if(typeof syncStatus === 'function') syncStatus();
+}
+function selectLinkDeviceRow(devId){
+  const row = $(`#tree .tree-row.dev[data-dev="${devId}"]`);
+  if(!row) return null;
+  expandTreeTo(row);
+  $$('#tree .tree-row').forEach(x => x.classList.remove('sel'));
+  row.classList.add('sel');
+  rememberDevSel(devId);
+  refreshTreeLines();
+  return row;
+}
+function showLinkDone(devId, info){
+  linkDoneDev = devId;
+  const m = deviceMeta[devId] || {};
+  const chName = chNameOf(m.chId) || m.ch || info.chName || '—';
+  const text = `已创建驱动「${drvNameOf(m.drv)}」→ 通道「${chName}」→ 设备「${m.name || info.devName}」。`
+    + (info.tpl && !info.tplIsEmpty ? ` 设备模板「${info.tpl.name}」已应用。` : ' 已生成默认测点。')
+    + ' 可以继续为该设备新增测点，或返回测点表。';
+  const el = $('#linkDoneText'); if(el) el.textContent = text;
+  const modal = $('#linkDoneModal');
+  if(modal){ modal.classList.add('open'); modal.setAttribute('aria-hidden', 'false'); }
+}
+function closeLinkDone(){
+  const modal = $('#linkDoneModal');
+  if(modal){ modal.classList.remove('open'); modal.setAttribute('aria-hidden', 'true'); }
+}
+async function submitLinkForm(){
+  if(linkBusy || !linkCtx) return;
+  $$('#objForm .bad').forEach(el => el.classList.remove('bad'));
+  const v = validateLinkForm();
+  if(!v.ok){ linkValidationError(v.msg, v.sel); return; }
+  linkBusy = true;
+  const btn = $('#objSave');
+  const oldTxt = btn ? btn.textContent : '';
+  if(btn){ btn.disabled = true; btn.textContent = '创建中…'; }
+  const live = wbIsLive();
+  const snap = live ? snapshotLinkModels() : null;
+  let devId = '';
+  try{
+    /* 1) 驱动：新建或更新归属已有驱动的采集参数 */
+    let driverId = '';
+    if(linkCtx.mode === 'new'){
+      const dr = createDriverFromModal(true);
+      if(!dr.ok) throw new Error(dr.msg || '驱动创建失败');
+      driverId = dr.id;
+    }else{
+      driverId = linkCtx.drvId;
+      const dr = applyDrvFormSave();
+      if(!dr.ok) throw new Error(dr.msg || '驱动参数保存失败');
+    }
+    /* 2) 通道：复用统一表单的通道创建逻辑 */
+    curChId = '__new__'; chCreateDrv = driverId;
+    const ch = applyChFormSave();
+    if(!ch.ok) throw new Error(ch.msg || '通道创建失败');
+    const chId = ch.id;
+    /* 3) 设备：复用统一表单的设备创建逻辑，模板信息由 linkCtx 带入 */
+    linkCtx.templateObj = v.tpl || null;
+    linkCtx.templateIsEmpty = v.tplIsEmpty;
+    devTargetCh = chId; devEditId = null;
+    const dv = applyDevFormSave();
+    if(!dv.ok) throw new Error(dv.msg || '设备创建失败');
+    devId = dv.devId;
+    if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.cancelScheduledPush) GwLiveBridge.cancelScheduledPush();
+    if(live){
+      /* 实时模式：一次整包提交（新总线触发 validate → POST /api/config），失败则整体回滚 */
+      const res = await GwLiveBridge.pushConfig();
+      if(!res || !res.ok){
+        restoreLinkModels(snap);
+        if(GwLiveBridge.clearPushFailed) GwLiveBridge.clearPushFailed();
+        throw new Error((res && res.msg) || '写入网关失败');
+      }
+      /* 成功后从后端重建模型：规范化驱动分组并取回模板展开点位 */
+      if(GwLiveBridge.pull){ try{ await GwLiveBridge.pull(); }catch(e){} }
+    }
+    const addNow = !!($('#newLinkAddPoint') && $('#newLinkAddPoint').checked);
+    const tplInfo = {tpl:v.tpl, tplIsEmpty:v.tplIsEmpty, chName:v.chName, devName:v.devName};
+    linkCtx = null;
+    linkBusy = false;
+    selectLinkDeviceRow(devId);
+    closeUnifiedObjForm();
+    selectLinkDeviceRow(devId);
+    toast(`采集链路已创建：驱动「${drvNameOf((deviceMeta[devId] || {}).drv)}」→ 通道「${v.chName}」→ 设备「${v.devName}」`);
+    if(addNow){
+      if(deviceMeta[devId]) addPoint(devId);
+    }else{
+      showLinkDone(devId, tplInfo);
+    }
+  }catch(err){
+    if(snap){
+      restoreLinkModels(snap);
+      if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.clearPushFailed) GwLiveBridge.clearPushFailed();
+    }
+    linkValidationError('创建采集链路失败：' + ((err && err.message) || '未知错误') + (snap ? '（已回滚，表单输入已保留）' : ''), '');
+  }finally{
+    linkBusy = false;
+    if(btn){ btn.disabled = false; btn.textContent = (linkCtx && linkCtx.mode) ? '创建并保存' : (oldTxt || '保存并应用'); }
+  }
+}
+
+/* 新建采集链路表单联动 */
+const linkProtoSel = $('#newLinkProto');
+if(linkProtoSel) linkProtoSel.addEventListener('change', () => {
+  if(!linkCtx || linkCtx.mode !== 'new') return;
+  const proto = linkProtoSel.value;
+  linkCtx.proto = proto;
+  const drvProtoEl = $('#drvProto'); if(drvProtoEl) drvProtoEl.value = proto;
+  fillLinkDriverNew(proto);
+  fillLinkChannel(proto);
+  populateLinkTemplate(proto);
+  fillLinkDevice(proto);
+  syncLinkStaticLabels();
+  renderObjTopo();
+});
+const linkOwnerSel = $('#newLinkOwner');
+if(linkOwnerSel) linkOwnerSel.addEventListener('change', () => {
+  if(!linkCtx) return;
+  const val = linkOwnerSel.value;
+  if(val === '__new__'){
+    linkCtx.mode = 'new'; linkCtx.drvId = '';
+    if(linkProtoSel){ linkProtoSel.disabled = false; linkProtoSel.value = linkCtx.proto; }
+    fillLinkDriverNew(linkCtx.proto);
+  }else{
+    if(!driverConfigs[val]){ toast('所选归属驱动不存在'); populateLinkOwner(); return; }
+    linkCtx.mode = 'existing'; linkCtx.drvId = val; linkCtx.proto = drvProtoOf(val);
+    if(linkProtoSel){ linkProtoSel.value = linkCtx.proto; linkProtoSel.disabled = true; }
+    fillLinkDriverExisting(val);
+  }
+  fillLinkChannel(linkCtx.proto);
+  populateLinkTemplate(linkCtx.proto);
+  fillLinkDevice(linkCtx.proto);
+  syncLinkStaticLabels();
+  renderObjTopo();
+});
+const linkTplSel = $('#newLinkTemplate');
+if(linkTplSel) linkTplSel.addEventListener('change', () => {
+  if(!linkCtx) return;
+  const tpl = (pointTemplates || []).find(t => t.id === linkTplSel.value) || null;
+  linkCtx.templateObj = tpl;
+  linkCtx.templateIsEmpty = !tpl || /^空模板/.test(tpl.name || '');
+  applyLinkTemplateMeter();
+  const note = $('#devNote');
+  if(note) note.textContent = '随采集链路一并创建；设备将自动套用空模板，保存后可继续新增测点。'
+    + (tpl && !linkCtx.templateIsEmpty ? ` 已选模板：${tpl.name}` : '');
+});
+const objAdvBtn = $('#objAdvToggle');
+if(objAdvBtn) objAdvBtn.addEventListener('click', () => {
+  const form = $('#objForm'); if(!form) return;
+  const open = form.classList.toggle('adv-open');
+  objAdvBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  objAdvBtn.textContent = open ? '收起高级参数' : '高级参数';
+});
+['#mChName', '#devName', '#drvName'].forEach(sel => {
+  const el = $(sel);
+  if(el) el.addEventListener('input', () => { if(linkCtx) syncLinkStaticLabels(); });
+});
+const linkDoneAddBtn = $('#linkDoneAdd');
+if(linkDoneAddBtn) linkDoneAddBtn.addEventListener('click', () => {
+  const id = linkDoneDev; closeLinkDone();
+  if(id && deviceMeta[id]) addPoint(id);
+});
+['#linkDoneFinish', '#linkDoneX'].forEach(sel => {
+  const el = $(sel);
+  if(el) el.addEventListener('click', closeLinkDone);
+});
+const linkDoneModalEl = $('#linkDoneModal');
+if(linkDoneModalEl) linkDoneModalEl.addEventListener('click', e => {
+  if(e.target === linkDoneModalEl) closeLinkDone();
+});
+
 /* 统一对象面板：只应用有改动的块，先整体校验再按 驱动 → 通道 → 设备 顺序写入，最后统一关闭与提示 */
 $('#objCancel').addEventListener('click', closeUnifiedObjForm);
 $('#objSave').addEventListener('click', () => {
+  if(linkCtx){ submitLinkForm(); return; }
   const drvDirty = !blockHidden('objDrvBlock') && (drvCreating || blockSig('objDrvBlock') !== objBlockSnap.drv);
   const chDirty = !blockHidden('objChBlock') && (curChId === '__new__' || blockSig('objChBlock') !== objBlockSnap.ch);
   const devDirty = !blockHidden('objDevBlock') && (!devEditId || objCtx.devExplicit || blockSig('objDevBlock') !== objBlockSnap.dev);
@@ -2010,7 +2544,10 @@ $('#objSave').addEventListener('click', () => {
 const objFormEl = $('#objForm');
 if(objFormEl){
   objFormEl.addEventListener('input', e => {
-    if(e.target && (e.target.id === 'drvName' || e.target.id === 'mChName' || e.target.id === 'devName')) renderObjTopo();
+    if(e.target && (e.target.id === 'drvName' || e.target.id === 'mChName' || e.target.id === 'devName')){
+      renderObjTopo();
+      if(linkCtx) syncLinkStaticLabels();
+    }
   });
 }
 

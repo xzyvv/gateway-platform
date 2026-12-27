@@ -57,7 +57,7 @@
 | `points[]`（`device_id` 为空） | 「未绑定设备 · `<bus>`」虚拟分组 | 前端按总线归组展示；在设备参数中保存会自动转为真实设备（`device.create` + 批量 `point.update` 绑定该总线全部直配测点） |
 | 新建无模板设备 | 自动套 `空模板_Modbus / 空模板_CJT188 / 空模板_DLT645` | 满足后端 template/protocol 强校验且不展开额外点位（直配模式）；模板文件位于 `templates/builtin/empty_*.json` |
 | 模板展开点位 | `devicePoints[devKey]` 中只读行（`_backendExpanded`） | 来源 `GET /api/devices/:id/points`；不在 `config.points` 中，live 下点位配置弹窗字段/保存/删除/就地编辑均禁用并提示到「点位模板」页修改 |
-| 统一对象参数面板 | `channelConfigs` + `driverConfigs.acq` + `deviceMeta` | 双击驱动/通道/设备打开同一面板，按链路展示驱动、通道、设备三段并标注作用域；单次保存只应用有改动的块（驱动→通道→设备），校验失败保持面板打开。live 可映射：通道名（新建时作为 bus `port_name`）、串口参数、TCP 地址、超时（通道/驱动映射 `timeout_ms`）、重试次数（`retry_count`）、重试间隔（`retry_delay_ms`）；不可映射字段禁用并说明：驱动名称/启用状态/采集周期、通道停用/流控/冗余地址 |
+| 统一对象参数面板 | `channelConfigs` + `driverConfigs.acq` + `deviceMeta` | 双击驱动/通道/设备打开同一面板，按链路展示驱动、通道、设备三段并标注作用域；单次保存只应用有改动的块（驱动→通道→设备），校验失败保持面板打开。live 可映射：通道名（新建时作为 bus `port_name`）、串口参数、TCP 地址、超时（通道/驱动映射 `timeout_ms`）、重试次数（`retry_count`）、重试间隔（`retry_delay_ms`）；不可映射字段禁用并说明：驱动名称/启用状态/采集周期、通道停用/流控/冗余地址。新建采集链路复用同一面板：顶部选择协议/设备模板/归属驱动（新建或已有），自动带出默认通道与通信参数、模板计量类型和空模板；一次保存按驱动→通道→设备顺序创建，live 下整包提交失败整体回滚并保留表单输入，成功后树展开选中新设备并可继续新增测点 |
 | 虚拟点位 | `devicePoints[devKey]` 中 `virt=true` 行（`_vp` 保存后端元数据） | 来源 `GET /api/point-tools/virtual`；`device_id` 为空时挂到未绑定设备/首台设备；新增/修改/删除/重算走 `/api/point-tools/virtual` 专用接口（不入 `config.points`，整包保存时跳过）。公式双向转换：后端 `{point_id}` ↔ 前端源码 R1..Rn + 5 位源寄存器绝对地址（`0/1/3/4` 区号 + `address_num+1`），保存时源寄存器必须能匹配当前设备已有测点；模板虚拟点位仍禁止保存 |
 
 ### 3.2 点位字段
@@ -95,6 +95,7 @@
 | 前端动作 | live 模式后端请求 | 说明 |
 |---|---|---|
 | 改设备名 / 参数 | `PUT /api/devices/:id` | 仅提交 DevicePayload 白名单字段 |
+| 新建采集链路 | `POST /api/config/validate` → `POST /api/config`（新增总线时整包） | 一次创建驱动 + 通道 + 设备；可选设备模板（非空模板由后端展开点位，创建后重新拉取模型）；失败整体回滚、树无残留且表单输入保留；成功选中新设备并可继续新增测点 |
 | 新增 / 删除设备 | `POST /api/devices`、`DELETE /api/devices/:id` | 新建设备自动套空模板；删除级联软删其点位 |
 | 新增 / 修改 / 删除点位 | `POST /api/devices/:id/points`、`PUT /api/points/:id`、`DELETE /api/points/:id` | 整行提交 PointPayload（含 `description` / `enabled`）；模板展开点位只读跳过；资源级 CRUD 遇批量地址互换等瞬时冲突（多条 op）自动回退整包 `validate → POST /api/config` |
 | 批量点位修改（CSV 导入等） | `POST /api/config/validate` → `POST /api/config` | 总线变更、未绑定设备新点位等走整包保存兜底，保留未映射字段 |

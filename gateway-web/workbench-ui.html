@@ -1075,6 +1075,7 @@
           <div class="tree-new-wrap">
             <button class="btn-labeled sq" id="treeNew" title="新建通道 / 设备 / 测点" aria-haspopup="true" aria-expanded="false"><svg class="icon rot90"><use href="#i-chev"/></svg></button>
             <div class="tree-new-menu" id="treeNewMenu">
+              <div class="ctx-item" data-tnew="link"><svg class="icon"><use href="#i-plus"/></svg>新建采集链路</div>
               <div class="ctx-item" data-tnew="ch"><svg class="icon"><use href="#i-plus"/></svg>新建通道</div>
               <div class="ctx-item" data-tnew="dev"><svg class="icon"><use href="#i-plus"/></svg>新建设备</div>
               <div class="ctx-item" data-tnew="pt"><svg class="icon"><use href="#i-plus"/></svg>新建测点</div>
@@ -1313,6 +1314,15 @@
         </div>
         <div class="obj-topo" id="objTopo" aria-label="当前对象链路"></div>
 
+        <!-- 新建采集链路：协议 / 模板 / 归属驱动，一次创建驱动 + 通道 + 设备 -->
+        <div class="obj-create-bar" id="objCreateBar" hidden>
+          <div class="fld"><label>协议类型</label><select id="newLinkProto" title="新链路使用的南向协议"></select></div>
+          <div class="fld"><label>设备模板</label><select id="newLinkTemplate" title="新设备默认套用的点位模板；默认空模板"></select></div>
+          <div class="fld"><label>归属驱动</label><select id="newLinkOwner" title="新建驱动，或挂到已有驱动下"></select></div>
+          <label class="obj-adv-toggle" title="勾选后创建成功直接打开新增测点弹窗"><input type="checkbox" id="newLinkAddPoint"> 创建后立即新增测点</label>
+          <button class="btn" type="button" id="objAdvToggle" aria-expanded="false">高级参数</button>
+        </div>
+
         <!-- 驱动信息 / 南向采集参数 -->
         <section class="obj-block" id="objDrvBlock">
           <div class="obj-block-head"><h3>驱动</h3><span class="obj-scope">作用于该驱动下全部通道 / 设备</span></div>
@@ -1336,7 +1346,7 @@
                 <div class="fld" id="drvGapFld"><label>帧间隔 (ms)</label><input id="drvGap" value="1000" inputmode="numeric"><div class="d-hint" id="drvGapHint">串口相邻帧之间的最小等待；网口通道不适用</div></div>
               </div>
             </div>
-            <div class="modal-sec" id="drvRunSec">
+            <div class="modal-sec obj-adv" id="drvRunSec">
               <h3>运行选项</h3>
               <div class="modal-grid">
                 <div class="fld full"><label>驱动状态</label><select id="drvEnabled"><option>启用</option><option>停用</option></select></div>
@@ -1365,7 +1375,7 @@
                 <div class="fld"><label>数据位</label><select id="mData"><option>8</option><option>7</option></select></div>
                 <div class="fld"><label>停止位</label><select id="mStop"><option>1</option><option>2</option></select></div>
                 <div class="fld"><label>校验位</label><select id="mParity"><option>无(None)</option><option>奇(Odd)</option><option>偶(Even)</option><option>标记(Mark)</option><option>空格(Space)</option></select></div>
-                <div class="fld" id="mFlowFld"><label>流控制</label><select id="mFlow"><option>无</option><option>硬件 (RTS/CTS)</option><option>软件 (XON/XOFF)</option></select></div>
+                <div class="fld obj-adv" id="mFlowFld"><label>流控制</label><select id="mFlow"><option>无</option><option>硬件 (RTS/CTS)</option><option>软件 (XON/XOFF)</option></select></div>
               </div>
             </div>
             <div class="modal-sec" id="mNetSec" data-dn>
@@ -1382,14 +1392,14 @@
                 <div class="fld full" id="mOpcHint" hidden><div class="d-hint">OPC UA 认证与安全策略沿用后端原配置，本页暂不编辑（保留匿名 / 用户名 / 证书等已有设置）。</div></div>
               </div>
             </div>
-            <div class="modal-sec" id="mRedundantSec" data-dn>
+            <div class="modal-sec obj-adv" id="mRedundantSec" data-dn>
               <h3>冗余参数</h3>
               <div class="modal-grid gw-grid-15-1">
                 <div class="fld"><label>IP 地址</label><input id="mRedIp" value="127.0.0.1" readonly></div>
                 <div class="fld"><label>端口号</label><input id="mRedPort" value="502" readonly></div>
               </div>
             </div>
-            <div class="modal-sec" id="chRunSec">
+            <div class="modal-sec obj-adv" id="chRunSec">
               <h3>运行选项</h3>
               <div class="modal-grid">
                 <div class="fld full"><label>通道状态</label><select id="chEnabled"><option>启用</option><option>停用</option></select></div>
@@ -1426,7 +1436,7 @@
                 </div>
               </div>
             </div>
-            <div class="modal-sec" id="devRunSec">
+            <div class="modal-sec obj-adv" id="devRunSec">
               <h3>运行选项</h3>
               <div class="modal-grid">
                 <div class="fld full"><label>设备状态</label><select id="devEnabled"><option>启用</option><option>停用</option></select></div>
@@ -1498,6 +1508,15 @@
 
 <div class="ctx-menu" id="ctxMenu"></div>
 <div class="ctx-menu" id="logCtxMenu"></div>
+
+<!-- 新建采集链路成功后的后续动作：继续新增测点 / 完成 -->
+<div class="modal-mask" id="linkDoneModal" aria-hidden="true">
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="linkDoneTitle">
+    <div class="modal-head"><h2 id="linkDoneTitle">采集链路已创建</h2><button class="modal-x" id="linkDoneX" title="关闭">×</button></div>
+    <div class="modal-body"><p class="modal-note" id="linkDoneText"></p></div>
+    <div class="modal-foot"><button class="btn pri" id="linkDoneAdd">继续新增测点</button><button class="btn" id="linkDoneFinish">完成</button></div>
+  </div>
+</div>
 
 <!-- 从设备导入：选一台已有设备，把它的点表存成模板 -->
 <div class="modal-mask" id="devPickModal" aria-hidden="true">

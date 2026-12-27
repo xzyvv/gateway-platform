@@ -257,6 +257,15 @@
   .obj-block-body>.modal-note.obj-note-warn{background:#FFFBEB;border-left-color:#F59E0B;color:#92400E}
   .obj-block-body>.modal-sec{flex:1 1 280px;min-width:240px;max-width:none;margin:0;border:1px solid var(--line);border-radius:8px;padding:12px 14px;background:#fff;box-shadow:none}
   .obj-block-body>.modal-sec h3{font-size:13px;margin:0 0 10px;padding-left:8px}
+  /* 新建采集链路：顶部协议/模板/归属驱动条 + 高级参数折叠 */
+  .obj-create-bar{flex:1 1 100%;display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px 14px;padding:12px 14px;border:1px solid var(--line);border-radius:8px;background:#fff;box-shadow:0 1px 2px rgba(15,23,42,.03)}
+  .obj-create-bar[hidden]{display:none !important}
+  .obj-create-bar .fld{flex:1 1 190px;min-width:180px}
+  .obj-adv-toggle{display:inline-flex;align-items:center;gap:6px;height:31px;font-size:12.5px;color:#475569;cursor:pointer;white-space:nowrap}
+  .obj-adv-toggle input{width:auto;height:auto}
+  .obj-create-bar>.btn{height:31px}
+  .obj-form.obj-create:not(.adv-open) .obj-adv{display:none !important}
+  .obj-block-head .obj-link-tag{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;background:#EFF6FF;color:#1D4ED8;font-size:11.5px;line-height:1.5}
   .point-body{display:grid;grid-template-columns:minmax(0,1fr);height:100%;min-height:0}
   .point-body.with-drawer{grid-template-columns:minmax(0,1fr) 330px}
   .table-wrap{overflow:auto;min-width:0;min-height:0;background:#fff}

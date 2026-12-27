@@ -2247,6 +2247,29 @@ async function testUnifiedObjPhase2() {
   });
 }
 
+/* ---------- 第十四批：新建采集链路（一次创建驱动 + 通道 + 设备，失败回滚） ---------- */
+async function testLinkCreatePhase3() {
+  check('link-create-phase3：入口、表单结构、智能默认与失败回滚', () => {
+    const html = read('../workbench-ui.html');
+    const css = read('../css/workbench.css');
+    const wb = read('workbench.js');
+    const lb = read('live-bridge.js');
+    assert.ok(html.includes('data-tnew="link"') && html.includes('新建采集链路'), '树新建菜单缺少「新建采集链路」入口');
+    assert.ok(html.includes('id="objCreateBar"') && html.includes('id="newLinkProto"') && html.includes('id="newLinkTemplate"') && html.includes('id="newLinkOwner"'), '缺少新建链路顶部协议/模板/归属驱动选择');
+    assert.ok(html.includes('id="newLinkAddPoint"') && html.includes('id="objAdvToggle"'), '缺少创建后立即新增测点或高级参数折叠入口');
+    assert.ok(html.includes('id="linkDoneModal"') && html.includes('id="linkDoneAdd"') && html.includes('id="linkDoneFinish"'), '缺少创建成功后的继续新增测点/完成提示');
+    assert.ok(css.includes('.obj-create-bar') && css.includes('.obj-form.obj-create:not(.adv-open) .obj-adv'), '缺少创建条或高级参数折叠样式');
+    assert.ok(wb.includes('function openNewLinkModal') && wb.includes('function validateLinkForm') && wb.includes('async function submitLinkForm'), '缺少新建采集链路打开/校验/提交函数');
+    assert.ok(wb.includes('function snapshotLinkModels') && wb.includes('function restoreLinkModels'), '缺少创建失败回滚快照/恢复逻辑');
+    assert.ok(wb.includes('if(linkCtx){ submitLinkForm(); return; }'), '统一保存按钮未分流到新建采集链路提交');
+    assert.ok(wb.includes('GwLiveBridge.pushConfig()') && wb.includes('restoreLinkModels(snap)') && wb.includes('已回滚，表单输入已保留'), '实时模式提交失败未回滚或未保留表单');
+    assert.ok(wb.includes('function nextLinkChannelName') && wb.includes('function nextLinkDeviceName') && wb.includes('function templateMeterType'), '缺少通道/设备自动编号或模板计量类型推断');
+    assert.ok(wb.includes('已存在同名驱动') && wb.includes('已存在同名通道') && wb.includes('已存在同名设备'), '缺少驱动/通道/设备重名校验');
+    assert.ok(lb.includes('function cancelScheduledPush') && lb.includes('function clearPushFailed'), 'live-bridge 缺少取消排队推送/清除失败徽标能力');
+    assert.ok(lb.includes('asText(meta.template) || emptyTemplateName(bproto)'), 'live-bridge 新建设备未使用所选模板');
+  });
+}
+
 /* ---------- 第四批：MQTT 5.0 会话过期时间 / QoS 确认超时 / Webhook Authorization 重叠 ---------- */
 function testNorthBatch4() {
   const readHtml = () => fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');
@@ -2286,6 +2309,7 @@ await testNorthBatch10();
 await testWorkbenchUnboundConvert();
 await testPointModalPhase1();
 await testUnifiedObjPhase2();
+await testLinkCreatePhase3();
 await testDebtFixesRound2();
 await testDebtFixesRound3();
 await testDebtFixesRound4();
