@@ -1332,6 +1332,65 @@ fn heartbeat_timeout_includes_round_budget() {
     );
 }
 
+// ===== 调度点位重载契约（输入/输出/零副作用）=====
+
+/// 契约：`prepare_points_reload` 的输出由输入集合精确决定——
+/// - `available_buses` 缺少点位组引用的总线 → Err，且 collectors / points / 组均不变；
+/// - `force_buses` 未命中且点位未变 → `skip = true`（commit 只替换 points）；
+/// - `force_buses` 命中 → 即使点位未变也必须重建该组。
+#[tokio::test]
+async fn points_reload_contract_validation_force_buses_and_skip() {
+    let metrics = Arc::new(Metrics::new());
+    let collectors: HashMap<String, Arc<dyn Collector>> =
+        [("b1".to_string(), test_collector("b1"))]
+            .into_iter()
+            .collect();
+    let pts = vec![point("p1", "b1", "1")];
+    let scheduler = Arc::new(Scheduler::new(
+        collectors,
+        pts.clone(),
+        test_pipeline(metrics.clone()),
+        metrics.clone(),
+    ));
+    scheduler.start();
+
+    let available: HashSet<String> = ["b1"].iter().map(|s| s.to_string()).collect();
+    let err = scheduler
+        .prepare_points_reload(pts.clone(), &HashSet::new(), &HashSet::new())
+        .await
+        .err()
+        .expect("缺 collector 的组必须在 prepare 阶段被拒绝");
+    assert!(err.contains("collector"), "错误应说明缺少 collector: {err}");
+    assert_eq!(scheduler.points(), pts, "prepare 失败不得改动点位表");
+    assert!(
+        scheduler.handles.lock().contains_key("stub:b1"),
+        "prepare 失败不得停掉既有采集组"
+    );
+
+    let noop = scheduler
+        .prepare_points_reload(pts.clone(), &HashSet::new(), &available)
+        .await
+        .expect("点位未变且无强制总线时应成功");
+    assert!(noop.is_skip(), "无组变化时计划应标记 skip");
+    assert_eq!(noop.rebuild_count(), 0);
+    assert_eq!(noop.stop_count(), 0);
+    drop(noop);
+
+    let forced = scheduler
+        .prepare_points_reload(pts.clone(), &available, &available)
+        .await
+        .expect("force_buses 命中时应成功");
+    assert!(!forced.is_skip(), "force_buses 命中时不得 skip");
+    assert_eq!(
+        forced.rebuild_count(),
+        1,
+        "force_buses 中的总线必须强制重建"
+    );
+    drop(forced);
+
+    scheduler.stop().await;
+}
+
 // ===== 熔断表随点位热重载裁剪 =====
 
 /// 设备/总线删除或改名后，`breakers` 里的旧条目必须随热重载淘汰。

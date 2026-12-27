@@ -9,6 +9,40 @@
 //! 「prepare → 落盘 → commit」调用，磁盘与运行态不会出现一前一后的中间态。
 //!
 //! 从 scheduler/mod.rs 拆分。
+//!
+//! # 调度点位重载契约（输入 / 输出 / 不变量）
+//!
+//! 本文件是「调度点位重载」的唯一实现；它不读取 `GatewayConfig`、不写盘，
+//! 只接受调用方已展开、已算好的点位与总线集合。全量配置重载（`runtime::gateway::reload`）
+//! 必须通过本契约驱动点位热更新，不得绕过 `prepare/commit` 直接改 `points`。
+//!
+//! ## 输入契约
+//! - `new_points`：**完整启用点位集**（含模板展开结果，且未按暂停总线过滤）；
+//!   暂停过滤由本层内部完成，调用方不要预先剔除暂停总线点位。
+//! - `force_buses`：collector / 串口已更换、必须强制重建采集组的总线集合；
+//!   即使点位内容未变化，这些总线上的组也要重建。
+//! - `available_buses`：本次重载后**可用的总线集合**（含未变更总线与待 commit
+//!   打开的串口总线）。任一待建点位组引用的总线不在其中 → prepare 直接返回 `Err`。
+//!
+//! ## 输出契约
+//! - [`Scheduler::prepare_points_reload`] → `Result<PointsReloadPlan, String>`：
+//!   成功时计划包含 `new_points`、`alarm_points`、`to_rebuild`、`to_stop`、`skip`，
+//!   并持有 reload 信号量直到 commit 或 Drop；失败时运行态零改动。
+//! - [`PointsReloadPlan::alarm_points`] → `&[PointConfig]`：报警引擎阈值快照来源；
+//!   存在暂停总线时必须返回**过滤前的全量点位**，否则暂停期间保存配置会清空
+//!   暂停总线报警阈值（恢复后报警永久失效）。
+//! - [`Scheduler::commit_points_reload`] → `()`：纯内存交换，不再返回错误。
+//!
+//! ## 不变量（由 `gateway-core/tests/reload_contract.rs` 与 `tests.rs` 锁定）
+//! 1. `prepare` 失败零副作用：collectors / points / 采集组 / 暂停标记全部保持原样。
+//! 2. 暂停总线保持暂停：任何点位重载都不得把 `paused_buses` 中的总线重新拉起；
+//!    已不在 `available_buses` 中的过期暂停标记在 prepare 时清理。
+//! 3. 组键统一为 `protocol:bus`；仅当组新增、点位全字段变化或总线在 `force_buses`
+//!    中时才重建该组，其余组保持运行不中断。
+//! 4. `commit` 顺序固定：停旧组（按组独立信号并发等待）→ 替换 points → 裁剪
+//!    device_states / 管线状态 / 熔断表 → 重建变更组；内部任务键
+//!    `_policy_tick` / `_aggregation_flush` 永不被当作点位组停止。
+//! 5. `skip = true` 时 commit 只替换 points，不触碰任何采集组。
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -52,6 +86,24 @@ impl PointsReloadPlan {
     /// 而重建入口会再次申请同一信号量，不先释放会自锁。
     pub(crate) fn release_permit(&mut self) {
         self._permit = None;
+    }
+
+    /// 契约测试观测：无组变化（commit 只替换 points）。
+    #[cfg(test)]
+    pub(crate) fn is_skip(&self) -> bool {
+        self.skip
+    }
+
+    /// 契约测试观测：待重建组数量。
+    #[cfg(test)]
+    pub(crate) fn rebuild_count(&self) -> usize {
+        self.to_rebuild.len()
+    }
+
+    /// 契约测试观测：待停止组数量。
+    #[cfg(test)]
+    pub(crate) fn stop_count(&self) -> usize {
+        self.to_stop.len()
     }
 }
 

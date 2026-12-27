@@ -1,6 +1,38 @@
 //! 配置热重载主流程与总线重建：prepare → persist → commit。
 //!
 //! 从 `gateway.rs` 拆出（C24 行数预算），行为不变。
+//!
+//! # 全量配置重载契约（输入 / 输出 / 不变量）
+//!
+//! 本文件是「全量配置重载」的唯一编排入口；调度点位重载的细节契约见
+//! `crate::south::scheduler::reload`，两者分工固定如下：
+//! - 本层：比较整份 `GatewayConfig`，编排总线 / 点位 / MQTT / Webhook / NTP /
+//!   虚拟点位 / 上报策略的差异应用，并持有 `reload_lock` 串行化整次重载；
+//! - 调度层：只负责点位分组差异与采集组重建，不理解配置分节，也不写盘。
+//!
+//! ## 输入契约
+//! - `old` / `new`：当前生效配置与目标配置；各分节仅按 `old != new` 增量应用。
+//! - `expanded_points`：按 `new` 展开后的**全量启用点位**（含模板展开结果），
+//!   不是仅 `new.points` 里的静态点位。
+//! - `persist`（仅 [`GatewayRuntime::apply_config_transaction`]）：落盘闭包。
+//!   仅在 prepare 成功后调用一次，且严格位于 commit 之前。
+//!
+//! ## 输出契约
+//! - 成功：`Vec<String>` 逐条记录本次在线应用的分节（未变更时为空列表）。
+//! - 失败：[`ConfigApplyError`] 的阶段语义固定——
+//!   - `Prepare`：校验 / 预构建失败，磁盘与运行态均未改动，`persist` 不会被调用；
+//!   - `Persist`：落盘失败，运行态未改动（prepare 产物随 Drop 清理）；
+//!   - `Commit`：仅串口交接可能失败，已按旧配置自愈回滚并返回错误。
+//!
+//! ## 不变量（由 `gateway-core/tests/reload_contract.rs` 与下方单测锁定）
+//! 1. `prepare_reload` 零运行态副作用：失败时总线表、collector、点位、报警阈值均保持原样。
+//! 2. `persist` 严格位于 prepare 与 commit 之间：落盘时运行态仍是旧配置，落盘成功后
+//!    才执行内存交换，不会出现「磁盘已新、运行态仍旧」或反向的中间态。
+//! 3. `commit_reload` 的提交顺序固定：报警主题 → 总线 → 点位（含 `alarm_points` 报警阈值
+//!    快照）→ MQTT → Webhook → 报警扇出 → 报文元数据 → NTP → 虚拟点位 → 上报策略。
+//! 4. 全量重载不得解除已暂停总线；报警阈值快照必须使用调度层提供的
+//!    `alarm_points()`（含暂停总线点位），不得使用过滤后的调度点位集。
+//! 5. `reload_expanded_points` 不写盘，仅刷新调度点位、报警阈值与 MQTT 报文字段快照。
 
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -914,5 +946,94 @@ mod tests {
             .point("p1")
             .expect("alarm state must be updated");
         assert_eq!(stored.alarm_high, Some(42.0));
+    }
+
+    /// 契约（跨层）：暂停总线期间执行全量配置重载 / 模板点位刷新时，
+    /// 调度点位集继续排除暂停总线，但报警阈值快照必须保留暂停总线点位的最新阈值。
+    ///
+    /// 若全量重载误把过滤后的调度点位交给报警引擎，暂停总线点位会被清空，
+    /// 恢复总线后报警阈值永久失效（历史缺陷回归钉子）。
+    #[tokio::test]
+    async fn full_reload_and_expanded_points_keep_paused_bus_alarm_thresholds() {
+        let alarm_state = Arc::new(crate::engine::alarm::AlarmRuntimeState::new(
+            Vec::new(),
+            None,
+            "test/topic",
+        ));
+        let runtime = crate::runtime::gateway::test_support::gateway_runtime_with_fake_bus_and_alarm_state_for_test(
+            alarm_state.clone(),
+        );
+        runtime.scheduler.start();
+        let initial = runtime.scheduler.points();
+        runtime
+            .scheduler
+            .pause_bus("b1", initial)
+            .await
+            .expect("pause b1");
+
+        let old_point = crate::config::PointConfig {
+            id: "p1".into(),
+            bus: "b1".into(),
+            protocol: "fake".into(),
+            alarm_high: Some(10.0),
+            ..Default::default()
+        };
+        let new_point = crate::config::PointConfig {
+            alarm_high: Some(99.0),
+            ..old_point.clone()
+        };
+        let old = GatewayConfig {
+            points: vec![old_point],
+            ..GatewayConfig::default()
+        };
+        let new = GatewayConfig {
+            points: vec![new_point.clone()],
+            ..GatewayConfig::default()
+        };
+
+        let notes = runtime
+            .reload_config(&old, &new, vec![new_point.clone()])
+            .await
+            .expect("full reload should succeed");
+        assert!(
+            notes.iter().any(|n| n.contains("points reloaded online")),
+            "全量重载应返回点位在线应用说明，实际: {notes:?}"
+        );
+        assert!(
+            runtime.scheduler.is_bus_paused("b1"),
+            "全量配置重载不得解除暂停总线"
+        );
+        assert!(
+            runtime.scheduler.points().is_empty(),
+            "暂停总线的点位不得重新进入调度"
+        );
+        assert_eq!(
+            alarm_state
+                .point("p1")
+                .expect("alarm state must keep paused bus point")
+                .alarm_high,
+            Some(99.0),
+            "报警阈值快照必须使用含暂停总线点位的 alarm_points()"
+        );
+
+        let refreshed = crate::config::PointConfig {
+            alarm_high: Some(123.0),
+            ..new_point
+        };
+        runtime
+            .reload_expanded_points(vec![refreshed])
+            .await
+            .expect("expanded points reload should succeed");
+        assert!(runtime.scheduler.is_bus_paused("b1"));
+        assert!(runtime.scheduler.points().is_empty());
+        assert_eq!(
+            alarm_state
+                .point("p1")
+                .expect("alarm state must keep paused bus point after template reload")
+                .alarm_high,
+            Some(123.0)
+        );
+
+        runtime.scheduler.stop().await;
     }
 }

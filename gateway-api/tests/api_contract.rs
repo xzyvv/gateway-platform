@@ -389,14 +389,8 @@ fn normalize_path(path: &str) -> String {
         .join("/")
 }
 
-#[test]
-fn frontend_urls_match_backend_routes() {
-    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("workspace root")
-        .to_path_buf();
-
-    // 1. 收集后端路由（web/api/**/routes.rs + web/mod.rs 的 health 路由）
+/// 收集后端路由（`web/api/**/routes.rs` + `web/mod.rs` 的 health 路由）。
+fn collect_backend_routes(workspace: &Path) -> BTreeSet<(String, String)> {
     let backend_dir = workspace.join("gateway-api/src/web/api");
     let mut backend_files = collect_files(&backend_dir, "rs");
     backend_files.push(workspace.join("gateway-api/src/web/mod.rs"));
@@ -425,8 +419,11 @@ fn frontend_urls_match_backend_routes() {
         "后端路由解析结果异常偏少（{} 条），请检查 api_contract.rs 解析器",
         backend_routes.len()
     );
+    backend_routes
+}
 
-    // 2. 收集前端 API 调用（当前无构建工作台，调用集中在 gateway-web/js/api-client.js）
+/// 收集前端 API 调用（当前无构建工作台，调用集中在 `gateway-web/js/api-client.js`）。
+fn collect_frontend_routes(workspace: &Path) -> BTreeSet<(String, String)> {
     let frontend_file = workspace.join("gateway-web/js/api-client.js");
     assert!(
         frontend_file.is_file(),
@@ -448,9 +445,45 @@ fn frontend_urls_match_backend_routes() {
         "前端 API 调用解析结果异常偏少（{} 条），请检查 api_contract.rs 解析器",
         frontend_calls.len()
     );
+    frontend_calls.into_iter().collect()
+}
 
-    // 3. 校验「方法 + 路径」均在后端路由表中
-    let frontend_routes: BTreeSet<(String, String)> = frontend_calls.into_iter().collect();
+/// 允许「无前端入口」的运行时 / 运维端点白名单（方法, 归一化路径, 保留理由）。
+///
+/// 路由收敛策略：无前端入口且无运行时价值的端点必须删除；确属探针 / 监控 /
+/// 运维入口的端点在此显式登记并写明理由，新增端点不得绕过本清单。
+const RUNTIME_ONLY_ROUTES: &[(&str, &str, &str)] = &[
+    (
+        "GET",
+        "/health/live",
+        "K8s/负载均衡存活探针（部署校验与 regression.mjs 启动等待依赖）",
+    ),
+    (
+        "GET",
+        "/health/ready",
+        "K8s/负载均衡就绪探针（无前端入口但为运行时探活能力）",
+    ),
+    (
+        "GET",
+        "/api/metrics",
+        "Prometheus 文本抓取端点（监控系统 / 部署校验 / 回归脚本依赖）",
+    ),
+    (
+        "POST",
+        "/api/config/reload",
+        "运维手动重载磁盘配置（docs/api-surface.md 文档化 API，测试夹具依赖）",
+    ),
+];
+
+#[test]
+fn frontend_urls_match_backend_routes() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("workspace root")
+        .to_path_buf();
+    let backend_routes = collect_backend_routes(&workspace);
+    let frontend_routes = collect_frontend_routes(&workspace);
+
     let missing: Vec<String> = frontend_routes
         .iter()
         .filter(|pair| !backend_routes.contains(*pair))
@@ -468,6 +501,55 @@ fn frontend_urls_match_backend_routes() {
             .map(|(method, path)| format!("{method} {path}"))
             .collect::<Vec<_>>()
             .join("\n  ")
+    );
+}
+
+/// 路由收敛守护：后端每条路由必须有前端入口，或在 [`RUNTIME_ONLY_ROUTES`] 显式登记。
+///
+/// 反向也校验：白名单项必须确实「无前端入口」且仍存在于后端路由表，
+/// 避免前端已接入或端点已删除后白名单残留。
+#[test]
+fn backend_routes_have_frontend_entry_or_runtime_allowlist() {
+    let workspace = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("workspace root")
+        .to_path_buf();
+    let backend_routes = collect_backend_routes(&workspace);
+    let frontend_routes = collect_frontend_routes(&workspace);
+
+    let allowlist: BTreeSet<(String, String)> = RUNTIME_ONLY_ROUTES
+        .iter()
+        .map(|(method, path, reason)| {
+            assert!(
+                !reason.trim().is_empty(),
+                "白名单 {method} {path} 必须写明保留理由"
+            );
+            (method.to_string(), normalize_path(path))
+        })
+        .collect();
+
+    let runtime_only: BTreeSet<(String, String)> = backend_routes
+        .difference(&frontend_routes)
+        .cloned()
+        .collect();
+    let undeclared: Vec<String> = runtime_only
+        .difference(&allowlist)
+        .map(|(method, path)| format!("{method} {path}"))
+        .collect();
+    assert!(
+        undeclared.is_empty(),
+        "以下后端路由既无前端入口也未登记运行时白名单（应删除或复用现有端点；确属探针/监控/运维入口请登记理由）：\n  {}",
+        undeclared.join("\n  ")
+    );
+
+    let stale: Vec<String> = allowlist
+        .difference(&runtime_only)
+        .map(|(method, path)| format!("{method} {path}"))
+        .collect();
+    assert!(
+        stale.is_empty(),
+        "运行时白名单存在失效项（前端已接入或后端已删除，请从 RUNTIME_ONLY_ROUTES 移除）：\n  {}",
+        stale.join("\n  ")
     );
 }
 
