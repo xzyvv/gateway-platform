@@ -14,14 +14,15 @@ use std::sync::Arc;
 pub use frames::Dlt645Version;
 
 use super::common::{
-    serial_batch_timeout_budget, serial_batch_timeout_budget_for, verify_response_ctrl,
+    meter_write_transaction, serial_batch_timeout_budget, serial_batch_timeout_budget_for,
+    verify_meter_write_status, verify_prefix_echo, verify_response_ctrl,
 };
 use super::{
     convert_value, parse_bcd_address, reverse_convert, Collector, CollectorError, CollectorResult,
 };
 use crate::config::PointConfig;
 use crate::engine::model::DataPoint;
-use crate::south::bus::{BusManager, BusPriority};
+use crate::south::bus::BusManager;
 use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
@@ -99,7 +100,7 @@ impl Dlt645Collector {
         // 读数据应答必须是 0x81 且回显本次请求的 DI；否则可能是上一笔超时请求的迟到帧
         // 或其它命令（如 0x84/0x93）的应答，按当前点位上报会静默串值。
         verify_response_ctrl(&response, 0x81, "dlt645 read")?;
-        verify_di_echo(&resp_data, &expected_di, "dlt645 read")?;
+        verify_prefix_echo(&resp_data, &expected_di, "dlt645 read")?;
         let value_bytes = &resp_data[4..];
         let (raw_value, raw_type, quality) = decode_dlt_value(point, value_bytes);
         let value = convert_value(point, raw_value);
@@ -120,25 +121,6 @@ impl Dlt645Collector {
             value_text: None,
         })
     }
-}
-
-/// 校验响应数据区前缀是否回显请求 DI（数据区已按版本去掉 +0x33 偏移）。
-fn verify_di_echo(resp_data: &[u8], expected_di: &[u8], context: &str) -> CollectorResult<()> {
-    if resp_data.len() < expected_di.len() {
-        return Err(CollectorError::InvalidFrame(format!(
-            "{context}: response data too short to contain DI echo (len={}, expect≥{})",
-            resp_data.len(),
-            expected_di.len()
-        )));
-    }
-    if &resp_data[..expected_di.len()] != expected_di {
-        return Err(CollectorError::InvalidFrame(format!(
-            "{context}: DI echo mismatch: expected {:02X?}, got {:02X?}",
-            expected_di,
-            &resp_data[..expected_di.len()]
-        )));
-    }
-    Ok(())
 }
 
 /// BCD 表地址格式化为 12 位十进制串（线上低字节在前时先反转）。
@@ -338,13 +320,8 @@ impl Dlt645Collector {
 
         // 控制码 0x04 = 写数据
         let request = self.build_frame(addr_bytes, 0x04, &data);
-        // 写指令走控制通道：优先于采集轮询下发，避免现场「下发等太久」。
-        // 同时禁止传输层自动重发——写帧可能已被表计执行，重发会造成重复写。
-        let response = self
-            .bus
-            .transaction_no_retry(request, None, BusPriority::Control)
-            .await
-            .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))?;
+        // 写指令走控制通道且禁止传输层自动重发（写帧可能已被表计执行）
+        let response = meter_write_transaction(&self.bus, request).await?;
 
         // 应答已收到：解析失败 → 结果未知；状态字非 0 → DeviceRejected（明确失败）
         self.parse_write_status_response(&response, addr_bytes, 0x84, true, Some(&expected_di))
@@ -395,11 +372,7 @@ impl Dlt645Collector {
                 })?;
 
         let request = self.build_frame(addr_bytes, 0x0C, &data);
-        let response = self
-            .bus
-            .transaction_no_retry(request, None, BusPriority::Control)
-            .await
-            .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))?;
+        let response = meter_write_transaction(&self.bus, request).await?;
         // 0x0C 响应只有 1 字节 STATUS（无 DI）
         self.parse_write_status_response(&response, addr_bytes, 0x8C, false, None)
             .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))
@@ -430,11 +403,7 @@ impl Dlt645Collector {
             })?;
 
         let request = self.build_frame(addr_bytes, 0x0F, &data);
-        let response = self
-            .bus
-            .transaction_no_retry(request, None, BusPriority::Control)
-            .await
-            .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))?;
+        let response = meter_write_transaction(&self.bus, request).await?;
         // 0x0F 响应只有 1 字节 STATUS（无密码回显）
         self.parse_write_status_response(&response, addr_bytes, 0x8F, false, None)
             .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))
@@ -454,50 +423,28 @@ impl Dlt645Collector {
         expected_di: Option<&[u8]>,
     ) -> CollectorResult<()> {
         let resp_data = parse_dlt645_response(response, addr_bytes, self.version)?;
-        let (status, min_len) = if has_di_echo {
+        // 验证响应控制域为期望值（response[8] 是原始字节，期望 = expect_ctrl | 0x80）
+        verify_response_ctrl(response, expect_ctrl | 0x80, "dlt645 write")?;
+        let status = if has_di_echo {
             if resp_data.len() < 5 {
                 return Err(CollectorError::InvalidFrame(
                     "dlt645 write response too short (expected DI+STATUS)".into(),
                 ));
             }
-            // 验证响应控制域为期望值
-            let resp_ctrl = response[8];
-            if resp_ctrl != (expect_ctrl | 0x80) {
-                return Err(CollectorError::InvalidFrame(format!(
-                    "dlt645 write response ctrl mismatch: expected 0x{:02X}, got 0x{:02X}",
-                    expect_ctrl | 0x80,
-                    resp_ctrl
-                )));
-            }
             if let Some(expected) = expected_di {
-                verify_di_echo(&resp_data, expected, "dlt645 write")?;
+                verify_prefix_echo(&resp_data, expected, "dlt645 write")?;
             }
-            (resp_data[4], 5)
+            resp_data[4]
         } else {
             if resp_data.is_empty() {
                 return Err(CollectorError::InvalidFrame(
                     "dlt645 write response too short (expected STATUS)".into(),
                 ));
             }
-            // 验证响应控制域（response[8] 是原始字节，期望 = expect_ctrl | 0x80）
-            let resp_ctrl = response[8];
-            if resp_ctrl != (expect_ctrl | 0x80) {
-                return Err(CollectorError::InvalidFrame(format!(
-                    "dlt645 write response ctrl mismatch: expected 0x{:02X}, got 0x{:02X}",
-                    expect_ctrl | 0x80,
-                    resp_ctrl
-                )));
-            }
-            (resp_data[0], 1)
+            resp_data[0]
         };
-        let _ = min_len; // 已通过 min_len 校验
-        if status != 0x00 {
-            // 设备回了非 0 状态字 → 写确定未生效（明确失败，可安全重试）
-            return Err(CollectorError::DeviceRejected(format!(
-                "dlt645 write rejected: status=0x{:02X}",
-                status
-            )));
-        }
+        // 设备回了非 0 状态字 → 写确定未生效（明确失败，可安全重试）
+        verify_meter_write_status(status, "dlt645")?;
         Ok(())
     }
 }

@@ -6,7 +6,7 @@
 
 use validator::ValidationError;
 
-use crate::domain::{protocol_error_message, VALID_PROTOCOLS};
+use crate::domain::protocol_error_message;
 
 /// 合法波特率白名单（覆盖工业常用值）
 const VALID_BAUD_RATES: &[u32] = &[
@@ -85,32 +85,63 @@ pub(crate) fn validate_non_zero_interval(interval: u64) -> Result<(), Validation
     }
 }
 
+/// 点位采集周期范围校验（1..=86400 秒）的统一实现。
+///
+/// 规则与提示文案的**唯一来源**：配置门禁（`gate::validate_extended` /
+/// `validate_expanded_points`）、模板校验与 Web API 点位写入口共用，
+/// 避免一边只拦 0、一边拦上限或文案漂移。
+pub fn point_interval_error(interval: u64) -> Option<String> {
+    if !(1..=86_400).contains(&interval) {
+        Some(format!("interval {interval} 超出合理范围 [1, 86400]"))
+    } else {
+        None
+    }
+}
+
 /// ROI-11：点位级读超时范围校验（validator 对 `Option` 仅在 `Some` 时调用）。
 ///
 /// `0` 等价于「发出即超时」，所有点位都会被判离线；超过 10 分钟的超时则通常意味着
 /// 配置贴错单位（秒/毫秒混淆）。两种情况都在加载/保存时 fail-fast。
-pub(crate) fn validate_optional_point_timeout(ms: u64) -> Result<(), ValidationError> {
+pub fn point_timeout_error(ms: u64) -> Option<String> {
     if !(1..=600_000).contains(&ms) {
+        Some("timeout_ms 必须在 1~600000 毫秒之间".into())
+    } else {
+        None
+    }
+}
+
+pub(crate) fn validate_optional_point_timeout(ms: u64) -> Result<(), ValidationError> {
+    if let Some(msg) = point_timeout_error(ms) {
         let mut err = ValidationError::new("timeout_ms_out_of_range");
-        err.message = Some("timeout_ms 必须在 1~600000 毫秒之间".into());
+        err.message = Some(msg.into());
         Err(err)
     } else {
         Ok(())
     }
 }
 
-/// Bug 228: 显式配置 `scale = 0` 的 fail-fast 校验。
+/// Bug 228: 显式配置 `scale = 0` 的 fail-fast 校验（Web 写入口共用同一规则与文案）。
 ///
 /// 读路径 `convert_value` 为 `raw * scale + offset`，scale=0 时结果恒等于 `offset`——
 /// 采集明明成功、质量 Good，上报值却被静默拉平；而写路径 `reverse_convert`
 /// 又把 0 当作"不做缩放"直接透传，同一份配置读写两套语义、破坏互逆。
 /// serde 缺省已是 1.0，故显式 0（以及非有限值）一律视为配置错误。
+pub fn point_scale_error(scale: f64) -> Option<String> {
+    if scale == 0.0 {
+        Some(
+            "scale 不能为 0：会使采集值恒等于 offset（如需 1:1 透传请省略该字段或设为 1.0）".into(),
+        )
+    } else if !scale.is_finite() {
+        Some("scale 必须为有限数值".into())
+    } else {
+        None
+    }
+}
+
 pub(crate) fn validate_scale(scale: f64) -> Result<(), ValidationError> {
     if scale == 0.0 {
         let mut err = ValidationError::new("scale_must_not_be_zero");
-        err.message = Some(
-            "scale 不能为 0：会使采集值恒等于 offset（如需 1:1 透传请省略该字段或设为 1.0）".into(),
-        );
+        err.message = point_scale_error(scale).map(Into::into);
         Err(err)
     } else if !scale.is_finite() {
         Err(ValidationError::new("scale_must_be_finite"))
@@ -119,21 +150,28 @@ pub(crate) fn validate_scale(scale: f64) -> Result<(), ValidationError> {
     }
 }
 
-/// 校验 CT/PT 变比：必须为有限正数。
+/// 校验 CT/PT 变比：必须为有限正数（Web 写入口共用同一规则与文案）。
 ///
 /// 变比是纯倍率，`0` 会把一次侧值乘成 0（采集成功但上报恒 0），负数会反号，
 /// NaN/Inf 会污染后续聚合与上送报文——这些都不可能是现场真实变比，
 /// 一律在配置加载/保存时 fail-fast。无需变比请留空（None），不要填 0。
+pub fn point_ratio_error(label: &str, ratio: f64) -> Option<String> {
+    if !ratio.is_finite() || ratio <= 0.0 {
+        Some(format!(
+            "{label} 必须大于 0（如 150/5 填 30、10000/100 填 100；无需变比请留空，不要填 0）"
+        ))
+    } else {
+        None
+    }
+}
+
 pub(crate) fn validate_ratio(ratio: f64) -> Result<(), ValidationError> {
     if !ratio.is_finite() {
         return Err(ValidationError::new("ratio_must_be_finite"));
     }
     if ratio <= 0.0 {
         let mut err = ValidationError::new("ratio_must_be_positive");
-        err.message = Some(
-            "CT/PT 变比必须大于 0（如 150/5 填 30、10000/100 填 100；无需变比请留空，不要填 0）"
-                .into(),
-        );
+        err.message = point_ratio_error("CT/PT 变比", ratio).map(Into::into);
         return Err(err);
     }
     Ok(())
@@ -194,6 +232,72 @@ pub(crate) fn validate_byte_order(b: &str) -> Result<(), ValidationError> {
             .into(),
         );
         Err(err)
+    }
+}
+
+// ===== 点位级语义校验纯函数（配置门禁 / 模板 / Web API 共用同一口径） =====
+
+/// 数值解码族点位的 `data_type` 合法性（非数值协议不校验）。
+pub fn point_data_type_error(protocol: &str, data_type: Option<&str>) -> Option<String> {
+    if !crate::domain::uses_numeric_decode(protocol) {
+        return None;
+    }
+    let dt = data_type.map(str::trim).filter(|s| !s.is_empty())?;
+    if crate::config::point::is_valid_point_data_type(protocol, dt) {
+        return None;
+    }
+    Some(format!(
+        "data_type '{dt}' 对协议 {protocol} 非法，应为 u16/i16/u32/i32/u64/i64/f32/f64（CJT188 额外支持 datetime；兼容 int16/uint16/float/double 等别名）"
+    ))
+}
+
+/// 数值解码族点位的 `byte_order` 合法性（返回可读明细；非数值协议不校验）。
+pub fn point_byte_order_error(protocol: &str, byte_order: Option<&str>) -> Option<String> {
+    if !crate::domain::uses_numeric_decode(protocol) {
+        return None;
+    }
+    let bo = byte_order.map(str::trim).filter(|s| !s.is_empty())?;
+    validate_byte_order(bo).err().map(|e| {
+        e.message
+            .map(|m| m.to_string())
+            .unwrap_or_else(|| "应为 ABCD/DCBA/CDAB/BADC".to_string())
+    })
+}
+
+/// 功能码是否属于协议允许集合（`None` 表示该协议不校验功能码或未配置功能码）。
+pub fn point_function_code_error(protocol: &str, function_code: Option<u8>) -> Option<String> {
+    let fc = function_code?;
+    let allowed = crate::domain::allowed_function_codes(protocol)?;
+    if allowed.contains(&fc) {
+        None
+    } else {
+        Some(format!(
+            "function_code {fc} 对协议 {protocol} 非法（允许 {allowed:?}）"
+        ))
+    }
+}
+
+/// Modbus 点位必须配置 `address_num`（Modbus 寻址只读该字段）。
+pub fn point_address_num_error(protocol: &str, address_num: Option<u16>) -> Option<String> {
+    if protocol.trim().eq_ignore_ascii_case("modbus") && address_num.is_none() {
+        Some("缺少 address_num：Modbus 寻址只读该字段，缺失会静默读取 0 号地址".to_string())
+    } else {
+        None
+    }
+}
+
+/// Modbus 点位 `register_count` 范围（单次最多 125 寄存器）。
+pub fn point_register_count_error(protocol: &str, register_count: Option<u16>) -> Option<String> {
+    if !protocol.trim().eq_ignore_ascii_case("modbus") {
+        return None;
+    }
+    let count = register_count?;
+    if count == 0 || count > 125 {
+        Some(format!(
+            "register_count {count} 超出 Modbus 单次读取范围 [1, 125]"
+        ))
+    } else {
+        None
     }
 }
 
@@ -386,7 +490,8 @@ pub(crate) fn validate_backoff_seconds(seconds: &[u64]) -> Result<(), Validation
 /// 提示（重新构建并启用对应 feature / 升级发行包），避免现场把「裁剪」误判为
 /// 「配置写错」或「网关不支持该协议」。
 pub(crate) fn validate_protocol(p: &str) -> Result<(), validator::ValidationError> {
-    if VALID_PROTOCOLS.contains(&p.to_ascii_lowercase().as_str()) {
+    // 协议名大小写/空白归一与白名单判定统一走 domain，API 写入口同源。
+    if crate::domain::is_valid_protocol(p) {
         Ok(())
     } else {
         let mut err = validator::ValidationError::new("invalid_protocol");

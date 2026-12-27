@@ -26,7 +26,6 @@ use axum::{
     Json,
 };
 
-pub(crate) use crate::web::services::VALID_PROTOCOLS;
 use crate::web::types::{ApiError, AppState};
 use gateway_core::config::{DeviceConfig, GatewayConfig, PointConfig, PointTrashEntry};
 

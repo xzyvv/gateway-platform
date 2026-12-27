@@ -13,7 +13,7 @@
 use super::*;
 use crate::web::clock::now_ms;
 use crate::web::error_codes as codes;
-use gateway_core::config::allowed_function_codes;
+use gateway_core::domain::{is_valid_protocol, normalize_protocol, protocol_error_message};
 use gateway_core::engine::error::{GatewayError, GatewayResult};
 
 /// 回收站容量上限：按 `deleted_at_ms` 只保留最新 200 条
@@ -94,8 +94,12 @@ pub async fn list_points(
 pub async fn create_point(
     State(state): State<Arc<AppState>>,
     Path(device_id): Path<String>,
-    Json(payload): Json<PointPayload>,
+    Json(mut payload): Json<PointPayload>,
 ) -> Result<ApiResponse<PointConfig>, ApiError> {
+    // 协议名在 DTO 边界归一到规范小写（与 config::validate 同一口径）
+    if let Some(p) = normalize_protocol(&payload.protocol) {
+        payload.protocol = p.to_string();
+    }
     // D2/R3: 统一配置写事务（加锁 → 快照克隆 → 校验修改 → commit 落盘热应用）
     let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
     let point = {
@@ -195,8 +199,12 @@ pub async fn create_point(
 pub async fn update_point(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
-    Json(payload): Json<PointPayload>,
+    Json(mut payload): Json<PointPayload>,
 ) -> Result<ApiResponse<()>, ApiError> {
+    // 协议名在 DTO 边界归一到规范小写（与 config::validate 同一口径）
+    if let Some(p) = normalize_protocol(&payload.protocol) {
+        payload.protocol = p.to_string();
+    }
     // D2/R3: 统一配置写事务
     let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
     {
@@ -492,26 +500,26 @@ pub async fn purge_all_point_trash(
 }
 
 /// 测点新建 / 修改请求共用的字段级校验。
+///
+/// 规则与文案统一来自 `gateway_core::config::validate` 的公共纯函数 / `domain`：
+/// 这里只做 DTO 字段到核心校验函数的转发，不另写一套阈值或提示文案。
 fn validate_point(payload: &PointPayload, cfg: &GatewayConfig) -> GatewayResult<()> {
     if payload.protocol.is_empty() {
         return Err(GatewayError::Config("protocol 不能为空".into()));
     }
-    // 协议合法性，白名单统一来源见 domain::VALID_PROTOCOLS
-    if !VALID_PROTOCOLS.contains(&payload.protocol.as_str()) {
-        return Err(GatewayError::Config(format!(
-            "不支持的协议: {}",
-            payload.protocol
+    // 协议合法性：与 config::validate 共用 domain 协议白名单判定（大小写不敏感）
+    if !is_valid_protocol(&payload.protocol) {
+        return Err(GatewayError::Config(protocol_error_message(
+            &payload.protocol,
         )));
     }
-    if payload.interval == 0 {
-        return Err(GatewayError::Config("interval 必须大于 0".into()));
+    if let Some(msg) = gateway_core::config::point_interval_error(payload.interval) {
+        return Err(GatewayError::Config(msg));
     }
     // ROI-11: 点位级读超时范围与 core 校验同源（1~600000 ms）
     if let Some(ms) = payload.timeout_ms {
-        if !(1..=600_000).contains(&ms) {
-            return Err(GatewayError::Config(
-                "timeout_ms 必须在 1~600000 毫秒之间".into(),
-            ));
+        if let Some(msg) = gateway_core::config::point_timeout_error(ms) {
+            return Err(GatewayError::Config(msg));
         }
     }
     // 采集周期必须小于北向上报周期：与 update_point / validate_cycle_conflict 三处同源。
@@ -525,22 +533,28 @@ fn validate_point(payload: &PointPayload, cfg: &GatewayConfig) -> GatewayResult<
     // Bug 228: 显式 scale=0 会让采集值恒等于 offset（读路径 raw*scale+offset），
     // 且与写路径 reverse_convert（把 0 当作"不缩放"）语义相反，必须拒绝而非静默归零。
     if let Some(s) = payload.scale {
-        if s == 0.0 {
-            return Err(GatewayError::Config(
-                "scale 不能为 0（会使采集值恒等于 offset；如需 1:1 透传请省略或设为 1.0）".into(),
-            ));
+        if let Some(msg) = gateway_core::config::point_scale_error(s) {
+            return Err(GatewayError::Config(msg));
         }
     }
     // CT/PT 变比必须 > 0：与 GatewayConfig 的 validate_ratio 同源，提前给出明确字段名。
-    if let Some(msg) = invalid_ratio_message(payload.ct_ratio, payload.pt_ratio) {
-        return Err(GatewayError::Config(msg));
+    for (name, ratio) in [
+        ("ct_ratio", payload.ct_ratio),
+        ("pt_ratio", payload.pt_ratio),
+    ] {
+        if let Some(r) = ratio {
+            if let Some(msg) = gateway_core::config::point_ratio_error(name, r) {
+                return Err(GatewayError::Config(msg));
+            }
+        }
     }
-    // 功能码必须符合所属协议的语义：Modbus 取值写错会长期采不到值或写错寄存器。
-    // 与 config/validate/gate.rs 的结构级校验同源，但这里提前给出可读提示。
+    // 功能码必须符合所属协议的语义：与 config/validate/gate.rs 的结构级校验同源。
     if let Some(msg) =
-        invalid_function_code_message(payload.protocol.as_str(), payload.function_code)
+        gateway_core::config::point_function_code_error(&payload.protocol, payload.function_code)
     {
-        return Err(GatewayError::Config(msg));
+        return Err(GatewayError::Config(format!(
+            "{msg}；功能码写错会长期采不到值或写错寄存器"
+        )));
     }
     if let Some(policy) = &payload.report_policy {
         if let Some(msg) = policy.semantic_errors("report_policy").into_iter().next() {
@@ -548,41 +562,6 @@ fn validate_point(payload: &PointPayload, cfg: &GatewayConfig) -> GatewayResult<
         }
     }
     Ok(())
-}
-
-/// 功能码与协议不匹配时的提示（`None` = 合法）。
-///
-/// 允许集合的唯一来源是 `gateway_core::config::allowed_function_codes`，
-/// 与结构级校验（`gate.rs`）同源，避免两处白名单漂移。
-/// DLT645/CJT188 的功能码是「写控制码」（0x04 写数据 / 0x0C 写通信地址 /
-/// 0x0F 写密码 / 0x15 写通信地址），语义与 Modbus 完全不同，不能共用白名单。
-fn invalid_function_code_message(protocol: &str, fc: Option<u8>) -> Option<String> {
-    let fc = fc?;
-    let allowed = allowed_function_codes(protocol)?;
-    if allowed.contains(&fc) {
-        return None;
-    }
-    Some(format!(
-        "功能码 {} 对协议 {} 非法（允许 {:?}）；Modbus 功能码决定读写哪类寄存器，写错会长期采不到值或写错寄存器",
-        fc, protocol, allowed
-    ))
-}
-
-/// CT/PT 变比合法性：必须是有限正数（None 表示不放大，合法）。
-///
-/// 0 会把一次侧值乘成 0（采集成功但上报恒 0），负数会反号，NaN/Inf 会污染
-/// 聚合与上送报文；都在写入口拦下，避免坏配置落盘后才在下一次加载时暴雷。
-fn invalid_ratio_message(ct_ratio: Option<f64>, pt_ratio: Option<f64>) -> Option<String> {
-    for (name, ratio) in [("ct_ratio", ct_ratio), ("pt_ratio", pt_ratio)] {
-        if let Some(r) = ratio {
-            if !r.is_finite() || r <= 0.0 {
-                return Some(format!(
-                    "{name} 必须大于 0（如 150/5 填 30、10000/100 填 100；无需变比请留空，不要填 0）"
-                ));
-            }
-        }
-    }
-    None
 }
 
 /// N3: 点位总线/协议必须继承所属设备。
@@ -600,13 +579,14 @@ fn validate_point_inherits_device(
     let Some(dev) = devices.and_then(|ds| ds.iter().find(|d| d.id == device_id)) else {
         return Ok(());
     };
-    if dev.bus != bus {
+    // 与配置门禁同口径：总线名按 trim 比较，协议名忽略大小写比较
+    if dev.bus.trim() != bus.trim() {
         return Err(format!(
             "点位总线 '{}' 与设备 '{}' 的总线 '{}' 不一致：点位总线必须继承所属设备，如需更换请到设备列表修改",
             bus, dev.id, dev.bus
         ));
     }
-    if dev.protocol != protocol {
+    if !dev.protocol.trim().eq_ignore_ascii_case(protocol.trim()) {
         return Err(format!(
             "点位协议 '{}' 与设备 '{}' 的协议 '{}' 不一致：点位协议必须继承所属设备",
             protocol, dev.id, dev.protocol

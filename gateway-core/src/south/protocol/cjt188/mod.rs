@@ -12,14 +12,15 @@
 use std::sync::Arc;
 
 use super::common::{
-    serial_batch_timeout_budget, serial_batch_timeout_budget_for, verify_response_ctrl,
+    meter_write_transaction, serial_batch_timeout_budget, serial_batch_timeout_budget_for,
+    verify_meter_write_status, verify_prefix_echo, verify_response_ctrl,
 };
 use super::{
     convert_value, parse_bcd_address, reverse_convert, Collector, CollectorError, CollectorResult,
 };
 use crate::config::PointConfig;
 use crate::engine::model::DataPoint;
-use crate::south::bus::{BusManager, BusPriority};
+use crate::south::bus::BusManager;
 use std::future::Future;
 use std::pin::Pin;
 use std::time::Duration;
@@ -142,29 +143,6 @@ impl Cjt188Collector {
             value_text: None,
         })
     }
-}
-
-/// 校验响应数据区前缀是否回显请求的 DI(+SER)（Vendor7 已去掉 +0x33 偏移）。
-fn verify_prefix_echo(
-    resp_data: &[u8],
-    expected_prefix: &[u8],
-    context: &str,
-) -> CollectorResult<()> {
-    if resp_data.len() < expected_prefix.len() {
-        return Err(CollectorError::InvalidFrame(format!(
-            "{context}: response data too short for DI echo (len={}, expect≥{})",
-            resp_data.len(),
-            expected_prefix.len()
-        )));
-    }
-    if &resp_data[..expected_prefix.len()] != expected_prefix {
-        return Err(CollectorError::InvalidFrame(format!(
-            "{context}: DI echo mismatch: expected {:02X?}, got {:02X?}",
-            expected_prefix,
-            &resp_data[..expected_prefix.len()]
-        )));
-    }
-    Ok(())
 }
 
 /// 「读通信地址」命令的 DI 数据区（按方言编码，含 +0x33）。
@@ -375,13 +353,8 @@ impl Cjt188Collector {
         }
 
         let request = build_cjt188_frame(addr_bytes, 0x04, &data);
-        // 写指令走控制通道：优先于采集轮询下发，避免现场「下发等太久」。
-        // 同时禁止传输层自动重发——写帧可能已被表计执行，重发会造成重复写。
-        let response = self
-            .bus
-            .transaction_no_retry(request, None, BusPriority::Control)
-            .await
-            .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))?;
+        // 写指令走控制通道且禁止传输层自动重发（写帧可能已被表计执行）
+        let response = meter_write_transaction(&self.bus, request).await?;
         // 应答已收到：解析失败 → 结果未知；状态字非 0 → DeviceRejected（明确失败）
         self.parse_write_response(&response, addr_bytes, 0x04, Some(&expected_prefix))
             .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))
@@ -425,11 +398,7 @@ impl Cjt188Collector {
         data.extend_from_slice(&new_addr);
 
         let request = build_cjt188_frame(addr_bytes, 0x15, &data);
-        let response = self
-            .bus
-            .transaction_no_retry(request, None, BusPriority::Control)
-            .await
-            .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(&self.bus, e))?;
+        let response = meter_write_transaction(&self.bus, request).await?;
         self.parse_write_response(
             &response,
             addr_bytes,
@@ -462,14 +431,8 @@ impl Cjt188Collector {
         if let Some(expected) = expected_prefix {
             verify_prefix_echo(&resp_data, expected, "cjt188 write")?;
         }
-        let status = resp_data[prefix];
-        if status != 0x00 {
-            // 设备回了非 0 状态字 → 写确定未生效（明确失败，可安全重试）
-            return Err(CollectorError::DeviceRejected(format!(
-                "cjt188 write rejected: status=0x{:02X}",
-                status
-            )));
-        }
+        // 设备回了非 0 状态字 → 写确定未生效（明确失败，可安全重试）
+        verify_meter_write_status(resp_data[prefix], "cjt188")?;
         Ok(())
     }
 }

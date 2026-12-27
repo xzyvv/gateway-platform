@@ -76,8 +76,10 @@ pub use unit::{is_recommended as is_recommended_unit, validate_unit, RECOMMENDED
 pub use validate::{
     find_data_id_conflict, find_increased_data_id_conflicts, increased_data_id_keys,
     meter_addressing_changed, meter_data_id_format_error, normalize_meter_data_id,
-    ConfigValidationIssue, MeterDataIdConflict, DATA_TYPE_NAMES, POINT_DATA_ID_DUP,
-    VALID_BYTE_ORDERS,
+    point_address_num_error, point_byte_order_error, point_data_type_error,
+    point_function_code_error, point_interval_error, point_ratio_error, point_register_count_error,
+    point_scale_error, point_timeout_error, ConfigValidationIssue, MeterDataIdConflict,
+    DATA_TYPE_NAMES, POINT_DATA_ID_DUP, VALID_BYTE_ORDERS,
 };
 pub(crate) use validate::{uses_numeric_decode, validate_protocol};
 pub use virtual_point::{VirtualPoint, MAX_VIRTUAL_POINT_DECIMALS};

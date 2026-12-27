@@ -8,12 +8,11 @@
 use crate::config::PointConfig;
 use crate::engine::model::Quality;
 use crate::south::bus::FrameBuffer;
-use crate::south::protocol::common::codec::hex_digit;
 use crate::south::protocol::common::decode::{decode_value_by_type, encode_value_by_type};
 use crate::south::protocol::common::frame_extract::{
-    build_68_frame, extract_dlt645_cjt188_frame, parse_68_response,
+    build_68_frame, extract_dlt645_cjt188_frame, parse_68_response, parse_hex_data_id,
 };
-use crate::south::protocol::{CollectorError, CollectorResult};
+use crate::south::protocol::CollectorResult;
 
 /// CJT188 方言（配置项 `bus.variant`，决策表 #24/#6）
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -112,54 +111,14 @@ pub(crate) fn parse_cjt188_response(
 
 /// 解析 CJT188 数据标识（必须恰好 14 位 hex -> 7 字节）
 pub(crate) fn parse_cjt188_data_id(id: &str) -> CollectorResult<Vec<u8>> {
-    let digits: String = id.chars().filter(|c| c.is_ascii_hexdigit()).collect();
-    if digits.len() != 14 {
-        return Err(CollectorError::InvalidConfig(format!(
-            "cjt188 data_id must be exactly 14 hex digits, got {}: {}",
-            digits.len(),
-            id
-        )));
-    }
-    let padded_bytes = digits.as_bytes();
-    let mut bytes = Vec::with_capacity(7);
-    for i in 0..7 {
-        // 已过滤为 ASCII 十六进制字符，直接字节索引 O(1)
-        let hi = hex_digit(padded_bytes[i * 2]).ok_or_else(|| {
-            CollectorError::InvalidFrame(format!("invalid hex digit: {:#x}", padded_bytes[i * 2]))
-        })?;
-        let lo = hex_digit(padded_bytes[i * 2 + 1]).ok_or_else(|| {
-            CollectorError::InvalidFrame(format!(
-                "invalid hex digit: {:#x}",
-                padded_bytes[i * 2 + 1]
-            ))
-        })?;
-        bytes.push((hi << 4) | lo);
-    }
-    Ok(bytes)
+    parse_hex_data_id(id, 7, "cjt188 data_id")
 }
 
 /// 解析 CJ/T 188-2004 标准方言数据标识（必须恰好 4 位 hex -> 2 字节）。
 ///
 /// 线序与配置书写顺序一致（DI1 DI0），不做反转、不加偏移。
 pub(crate) fn parse_cjt188_data_id_v2004(id: &str) -> CollectorResult<Vec<u8>> {
-    let digits: String = id.chars().filter(|c| c.is_ascii_hexdigit()).collect();
-    if digits.len() != 4 {
-        return Err(CollectorError::InvalidConfig(format!(
-            "cjt188-2004 data_id must be exactly 4 hex digits, got {}: {}",
-            digits.len(),
-            id
-        )));
-    }
-    let b = digits.as_bytes();
-    let d0 = hex_digit(b[0])
-        .ok_or_else(|| CollectorError::InvalidFrame(format!("invalid hex digit: {:#x}", b[0])))?;
-    let d1 = hex_digit(b[1])
-        .ok_or_else(|| CollectorError::InvalidFrame(format!("invalid hex digit: {:#x}", b[1])))?;
-    let d2 = hex_digit(b[2])
-        .ok_or_else(|| CollectorError::InvalidFrame(format!("invalid hex digit: {:#x}", b[2])))?;
-    let d3 = hex_digit(b[3])
-        .ok_or_else(|| CollectorError::InvalidFrame(format!("invalid hex digit: {:#x}", b[3])))?;
-    Ok(vec![(d0 << 4) | d1, (d2 << 4) | d3])
+    parse_hex_data_id(id, 2, "cjt188-2004 data_id")
 }
 
 /// 解码 CJT188 日期时间（BCD 编码）

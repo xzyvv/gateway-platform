@@ -14,8 +14,7 @@ use crate::config::PointConfig;
 use crate::south::bus::BusPriority;
 use crate::south::protocol::common::asdu::{
     asdu_common_addr, build_command_asdu, command_type_of, encode_command_object,
-    parse_command_confirmation, COT_ACTIVATION_CONFIRMATION, COT_ACTIVATION_TERMINATION,
-    COT_UNKNOWN_CA, COT_UNKNOWN_COT, COT_UNKNOWN_IOA, COT_UNKNOWN_TYPE_ID,
+    map_command_confirmation, parse_command_confirmation,
 };
 use crate::south::protocol::{mark_write_uncertain_counted, CollectorError, CollectorResult};
 
@@ -94,34 +93,7 @@ impl Iec101Collector {
                     if resp_type != type_id || resp_ioa != ioa {
                         continue;
                     }
-                    return match cot {
-                        COT_ACTIVATION_CONFIRMATION | COT_ACTIVATION_TERMINATION if !negative => {
-                            Ok(())
-                        }
-                        COT_ACTIVATION_CONFIRMATION | COT_ACTIVATION_TERMINATION => {
-                            Err(CollectorError::DeviceRejected(format!(
-                                "command rejected by device (negative confirmation, COT={cot})"
-                            )))
-                        }
-                        COT_UNKNOWN_TYPE_ID => Err(CollectorError::Unsupported(
-                            "device does not support this command type".into(),
-                        )),
-                        COT_UNKNOWN_IOA => Err(CollectorError::InvalidConfig(format!(
-                            "IOA {ioa} not known by device"
-                        ))),
-                        COT_UNKNOWN_COT => Err(CollectorError::DeviceRejected(
-                            "device reports unknown cause of transmission".into(),
-                        )),
-                        COT_UNKNOWN_CA => Err(CollectorError::InvalidConfig(
-                            "device reports unknown common address".into(),
-                        )),
-                        other if negative => Err(CollectorError::DeviceRejected(format!(
-                            "command rejected by device (negative confirmation, COT={other})"
-                        ))),
-                        other => Err(CollectorError::DeviceRejected(format!(
-                            "command rejected by device, COT={other}"
-                        ))),
-                    };
+                    return map_command_confirmation(cot, negative, ioa);
                 }
                 // 链路层确认：下一步轮询一级数据取应用层确认
                 Ok(Ft12Frame::Ack) | Ok(Ft12Frame::Fixed { .. }) => continue,

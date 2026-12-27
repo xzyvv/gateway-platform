@@ -13,12 +13,12 @@
 use crate::config::PointConfig;
 use crate::engine::model::Quality;
 use crate::south::bus::FrameBuffer;
-use crate::south::protocol::common::codec::{encode_bcd_value, hex_digit};
+use crate::south::protocol::common::codec::encode_bcd_value;
 use crate::south::protocol::common::decode::{decode_value_by_type, encode_value_by_type};
 use crate::south::protocol::common::frame_extract::{
-    build_68_frame, extract_dlt645_cjt188_frame, parse_68_response,
+    build_68_frame, extract_dlt645_cjt188_frame, parse_68_response, parse_hex_data_id,
 };
-use crate::south::protocol::{CollectorError, CollectorResult};
+use crate::south::protocol::CollectorResult;
 
 /// DLT645 协议变体（配置项 `bus.dlt645_version` / `bus.variant`）
 ///
@@ -123,28 +123,7 @@ pub(crate) fn parse_dlt645_response(
 
 /// 解析数据标识（8 位 hex）为 4 字节
 pub(crate) fn parse_data_id(id: &str) -> CollectorResult<Vec<u8>> {
-    let digits: String = id.chars().filter(|c| c.is_ascii_hexdigit()).collect();
-    if digits.len() != 8 {
-        return Err(CollectorError::InvalidConfig(format!(
-            "data_id must be 8 hex digits: {}",
-            id
-        )));
-    }
-    let digit_bytes = digits.as_bytes();
-    let mut bytes = Vec::with_capacity(4);
-    for i in 0..4 {
-        let hi = hex_digit(digit_bytes[i * 2]).ok_or_else(|| {
-            CollectorError::InvalidFrame(format!("invalid hex digit: {:#x}", digit_bytes[i * 2]))
-        })?;
-        let lo = hex_digit(digit_bytes[i * 2 + 1]).ok_or_else(|| {
-            CollectorError::InvalidFrame(format!(
-                "invalid hex digit: {:#x}",
-                digit_bytes[i * 2 + 1]
-            ))
-        })?;
-        bytes.push((hi << 4) | lo);
-    }
-    Ok(bytes)
+    parse_hex_data_id(id, 4, "dlt645 data_id")
 }
 
 /// 按 point.data_type 分发解码；返回 (raw_value, raw_type_str, quality)

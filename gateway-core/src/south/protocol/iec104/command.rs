@@ -4,12 +4,11 @@ use std::sync::atomic::Ordering;
 
 use tokio::io::AsyncWriteExt;
 
+use crate::south::protocol::common::asdu::map_command_confirmation;
 use crate::south::protocol::{mark_write_uncertain_with, CollectorError, CollectorResult};
 
 use super::frames::{
     build_command_asdu, build_iframe, build_uframe, parse_command_confirmation, read_frame,
-    COT_ACTIVATION_CONFIRMATION, COT_ACTIVATION_TERMINATION, COT_UNKNOWN_CA, COT_UNKNOWN_COT,
-    COT_UNKNOWN_IOA, COT_UNKNOWN_TYPE_ID,
 };
 use super::{Iec104Collector, TESTFR_ACT_CF, TESTFR_CON_CF};
 
@@ -76,41 +75,7 @@ impl Iec104Collector {
                             if resp_type != type_id || resp_ioa != ioa {
                                 continue;
                             }
-                            let r = match cot {
-                                COT_ACTIVATION_CONFIRMATION | COT_ACTIVATION_TERMINATION
-                                    if !negative =>
-                                {
-                                    Ok(())
-                                }
-                                COT_ACTIVATION_CONFIRMATION | COT_ACTIVATION_TERMINATION => {
-                                    Err(CollectorError::DeviceRejected(format!(
-                                        "command rejected by device (negative confirmation, COT={cot})"
-                                    )))
-                                }
-                                COT_UNKNOWN_TYPE_ID => Err(CollectorError::Unsupported(
-                                    "device does not support this command type".into(),
-                                )),
-                                COT_UNKNOWN_IOA => Err(CollectorError::InvalidConfig(format!(
-                                    "IOA {} not known by device",
-                                    ioa
-                                ))),
-                                // 设备明确回了否定原因 → 命令确定未执行
-                                // （明确失败，可安全重试）。
-                                COT_UNKNOWN_COT => Err(CollectorError::DeviceRejected(
-                                    "device reports unknown cause of transmission".into(),
-                                )),
-                                COT_UNKNOWN_CA => Err(CollectorError::InvalidConfig(
-                                    "device reports unknown common address".into(),
-                                )),
-                                other if negative => Err(CollectorError::DeviceRejected(format!(
-                                    "command rejected by device (negative confirmation, COT={other})"
-                                ))),
-                                other => Err(CollectorError::DeviceRejected(format!(
-                                    "command rejected by device, COT={}",
-                                    other
-                                ))),
-                            };
-                            break r;
+                            break map_command_confirmation(cot, negative, ioa);
                         }
                         // 非命令确认（如总召唤数据、无关 IOA 的确认）：忽略继续等
                     }

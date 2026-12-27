@@ -179,6 +179,50 @@ fn validate_point_rejects_function_code_not_allowed_by_protocol() {
     assert!(validate_point(&p, &cfg).is_ok(), "Modbus FC03 应通过");
 }
 
+/// 校验口径统一：协议名大小写不敏感（与 config::validate / domain 同口径）。
+#[test]
+fn validate_point_accepts_protocol_name_case_insensitively() {
+    let cfg = GatewayConfig::default();
+    for proto in ["modbus", "Modbus", "MODBUS", "  ModBus  "] {
+        let mut p = payload_with_scale(None);
+        p.protocol = proto.into();
+        assert!(
+            validate_point(&p, &cfg).is_ok(),
+            "协议名 '{proto}' 应与配置校验同口径放行"
+        );
+    }
+    let mut bad = payload_with_scale(None);
+    bad.protocol = "modbus_tcp".into();
+    let err = validate_point(&bad, &cfg).expect_err("未知协议必须被拒");
+    assert!(
+        err.message().contains("modbus_tcp"),
+        "错误信息应指明非法协议名，实际: {}",
+        err.message()
+    );
+}
+
+/// 校验口径统一：NaN / Inf 倍率与超范围 interval / timeout_ms 必须在写入口拦下。
+#[test]
+fn validate_point_rejects_non_finite_scale_and_out_of_range_fields() {
+    let cfg = GatewayConfig::default();
+    for bad_scale in [f64::NAN, f64::INFINITY, f64::NEG_INFINITY] {
+        let err = validate_point(&payload_with_scale(Some(bad_scale)), &cfg)
+            .expect_err("非有限 scale 应被拒绝");
+        assert!(err.message().contains("scale"), "实际: {}", err.message());
+    }
+
+    let mut p = payload_with_scale(None);
+    p.interval = 86_401;
+    assert!(
+        validate_point(&p, &cfg).is_err(),
+        "interval 超出 [1,86400] 应被拒"
+    );
+
+    let mut p = payload_with_scale(None);
+    p.timeout_ms = Some(0);
+    assert!(validate_point(&p, &cfg).is_err(), "timeout_ms=0 应被拒");
+}
+
 fn trash_entry(id: &str, deleted_at_ms: i64) -> PointTrashEntry {
     PointTrashEntry {
         point: PointConfig {

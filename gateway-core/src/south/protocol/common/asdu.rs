@@ -291,6 +291,47 @@ pub(crate) fn parse_command_confirmation(
     Some((type_id, ioa, cot, negative))
 }
 
+/// 将控制命令确认的 COT 映射为统一写结果（IEC101 / IEC104 共用）。
+///
+/// 决策表 #18：肯定确认（激活确认/激活终止且非否定）→ `Ok`；
+/// 否定/未知原因 → 明确失败（`DeviceRejected` / `Unsupported` / `InvalidConfig`），
+/// 调用方据此可安全重试。两协议原先各维护一份映射，集中于此避免一边修复另一边漏改。
+#[cfg(any(feature = "iec104", feature = "iec101"))]
+pub(crate) fn map_command_confirmation(
+    cot: u16,
+    negative: bool,
+    ioa: u32,
+) -> crate::south::protocol::CollectorResult<()> {
+    use crate::south::protocol::CollectorError;
+    match cot {
+        COT_ACTIVATION_CONFIRMATION | COT_ACTIVATION_TERMINATION if !negative => Ok(()),
+        COT_ACTIVATION_CONFIRMATION | COT_ACTIVATION_TERMINATION => {
+            Err(CollectorError::DeviceRejected(format!(
+                "command rejected by device (negative confirmation, COT={cot})"
+            )))
+        }
+        COT_UNKNOWN_TYPE_ID => Err(CollectorError::Unsupported(
+            "device does not support this command type".into(),
+        )),
+        COT_UNKNOWN_IOA => Err(CollectorError::InvalidConfig(format!(
+            "IOA {ioa} not known by device"
+        ))),
+        // 设备明确回了否定原因 → 命令确定未执行（明确失败，可安全重试）。
+        COT_UNKNOWN_COT => Err(CollectorError::DeviceRejected(
+            "device reports unknown cause of transmission".into(),
+        )),
+        COT_UNKNOWN_CA => Err(CollectorError::InvalidConfig(
+            "device reports unknown common address".into(),
+        )),
+        other if negative => Err(CollectorError::DeviceRejected(format!(
+            "command rejected by device (negative confirmation, COT={other})"
+        ))),
+        other => Err(CollectorError::DeviceRejected(format!(
+            "command rejected by device, COT={other}"
+        ))),
+    }
+}
+
 /// 解析归一化值 (-1..1) 为 f64
 pub(crate) fn parse_normalized(bytes: &[u8]) -> f64 {
     let raw = i16::from_le_bytes([bytes[0], bytes[1]]);
@@ -573,4 +614,55 @@ pub(crate) fn is_interrogation_termination(asdu: &[u8]) -> bool {
     matches!(asdu.first().copied(), Some(TYPE_C_IC_NA_1))
         && asdu_cot(asdu) == Some(COT_ACTIVATION_TERMINATION)
         && !asdu_cot_negative(asdu)
+}
+
+#[cfg(all(test, any(feature = "iec104", feature = "iec101")))]
+mod command_confirmation_tests {
+    use super::map_command_confirmation;
+    use crate::south::protocol::CollectorError;
+
+    /// 肯定确认（激活确认 / 激活终止，且非否定）→ Ok。
+    #[test]
+    fn positive_confirmation_maps_to_ok() {
+        assert!(map_command_confirmation(super::COT_ACTIVATION_CONFIRMATION, false, 100).is_ok());
+        assert!(map_command_confirmation(super::COT_ACTIVATION_TERMINATION, false, 100).is_ok());
+    }
+
+    /// 否定确认 / 未知原因必须映射为明确失败（可安全重试），不得误判为结果未知。
+    #[test]
+    fn negative_and_unknown_reasons_map_to_definite_failure() {
+        assert!(matches!(
+            map_command_confirmation(super::COT_ACTIVATION_CONFIRMATION, true, 100),
+            Err(CollectorError::DeviceRejected(_))
+        ));
+        assert!(matches!(
+            map_command_confirmation(super::COT_ACTIVATION_TERMINATION, true, 100),
+            Err(CollectorError::DeviceRejected(_))
+        ));
+        assert!(matches!(
+            map_command_confirmation(super::COT_UNKNOWN_TYPE_ID, false, 100),
+            Err(CollectorError::Unsupported(_))
+        ));
+        assert!(matches!(
+            map_command_confirmation(super::COT_UNKNOWN_IOA, false, 100),
+            Err(CollectorError::InvalidConfig(_))
+        ));
+        assert!(matches!(
+            map_command_confirmation(super::COT_UNKNOWN_COT, false, 100),
+            Err(CollectorError::DeviceRejected(_))
+        ));
+        assert!(matches!(
+            map_command_confirmation(super::COT_UNKNOWN_CA, false, 100),
+            Err(CollectorError::InvalidConfig(_))
+        ));
+        // 其余未知 COT（肯定/否定）均按设备拒绝处理
+        assert!(matches!(
+            map_command_confirmation(3, false, 100),
+            Err(CollectorError::DeviceRejected(_))
+        ));
+        assert!(matches!(
+            map_command_confirmation(3, true, 100),
+            Err(CollectorError::DeviceRejected(_))
+        ));
+    }
 }

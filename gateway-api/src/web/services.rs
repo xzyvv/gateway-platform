@@ -118,8 +118,6 @@ pub(crate) use gateway_core::south::protocol::registry::protocol_capabilities as
 pub(crate) use gateway_core::south::protocol::Collector;
 /// 采集错误类型（手动读的预算超时兜底、业务码映射用），按分层规则经本门面转出
 pub(crate) use gateway_core::south::protocol::CollectorError;
-/// 协议白名单（来自 south 协议注册表），供设备/测点配置校验使用
-pub(crate) use gateway_core::south::protocol::VALID_PROTOCOLS;
 
 /// 队列健康判定（P0-1 的唯一口径）。
 ///

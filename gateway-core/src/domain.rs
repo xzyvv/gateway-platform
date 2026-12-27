@@ -150,6 +150,22 @@ const PROTOCOL_SPECS: &[ProtocolSpec] = &[
     },
 ];
 
+/// 协议名归一：去首尾空白 + ASCII 小写后匹配白名单，返回规范名（小写）。
+///
+/// 这是「协议名是否合法 / 规范写法是什么」的**唯一口径**：配置校验
+/// （`config::validate::validate_protocol`）与 API handler 的协议名入口
+/// 都必须走这里，避免一边大小写不敏感、另一边精确匹配造成口径漂移。
+/// 未编入当前发行版（feature 裁剪）的协议同样返回 `None`。
+pub fn normalize_protocol(protocol: &str) -> Option<&'static str> {
+    let lower = protocol.trim().to_ascii_lowercase();
+    VALID_PROTOCOLS.iter().copied().find(|p| *p == lower)
+}
+
+/// 协议名是否合法（大小写与首尾空白不敏感）。
+pub fn is_valid_protocol(protocol: &str) -> bool {
+    normalize_protocol(protocol).is_some()
+}
+
 /// 查询协议静态规格；未知协议返回 `None`。
 pub fn protocol_spec(protocol: &str) -> Option<&'static ProtocolSpec> {
     let lower = protocol.trim().to_ascii_lowercase();
@@ -280,6 +296,21 @@ mod tests {
                 spec.name
             );
         }
+    }
+
+    /// 协议名归一：大小写 / 首尾空白不敏感，返回白名单中的规范小写名。
+    #[test]
+    fn normalize_protocol_is_case_insensitive_and_canonical() {
+        for p in VALID_PROTOCOLS {
+            assert_eq!(normalize_protocol(p), Some(*p));
+            assert_eq!(normalize_protocol(&p.to_uppercase()), Some(*p));
+            assert_eq!(normalize_protocol(&format!("  {p}  ")), Some(*p));
+            assert!(is_valid_protocol(&p.to_uppercase()));
+        }
+        assert_eq!(normalize_protocol("modbus_tcp"), None);
+        assert_eq!(normalize_protocol("unknown"), None);
+        assert_eq!(normalize_protocol(""), None);
+        assert!(!is_valid_protocol("modbu"));
     }
 
     /// 变体校验必须拒绝无变体协议的任何非空取值，并接受规格声明的全部取值。

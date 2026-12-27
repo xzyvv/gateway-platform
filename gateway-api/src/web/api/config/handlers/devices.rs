@@ -8,6 +8,7 @@
 use super::points::cascade_points_of_device;
 use super::*;
 use crate::web::error_codes as codes;
+use gateway_core::domain::{is_valid_protocol, normalize_protocol, protocol_error_message};
 use gateway_core::engine::error::{GatewayError, GatewayResult};
 // ===== 设备 CRUD =====
 
@@ -23,8 +24,12 @@ use gateway_core::engine::error::{GatewayError, GatewayResult};
 /// POST /api/devices — 新增设备
 pub async fn create_device(
     State(state): State<Arc<AppState>>,
-    Json(payload): Json<DevicePayload>,
+    Json(mut payload): Json<DevicePayload>,
 ) -> Result<ApiResponse<DeviceConfig>, ApiError> {
+    // 协议名在 DTO 边界归一到规范小写（与 config::validate 同一口径）
+    if let Some(p) = normalize_protocol(&payload.protocol) {
+        payload.protocol = p.to_string();
+    }
     // D2/R3: 统一配置写事务（加锁 → 快照克隆 → 校验修改 → commit 落盘热应用）
     let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
     let device = {
@@ -95,8 +100,12 @@ pub async fn create_device(
 pub async fn update_device(
     State(state): State<Arc<AppState>>,
     Path(id): Path<String>,
-    Json(payload): Json<DevicePayload>,
+    Json(mut payload): Json<DevicePayload>,
 ) -> Result<ApiResponse<()>, ApiError> {
+    // 协议名在 DTO 边界归一到规范小写（与 config::validate 同一口径）
+    if let Some(p) = normalize_protocol(&payload.protocol) {
+        payload.protocol = p.to_string();
+    }
     // D2/R3: 统一配置写事务
     let mut tx = crate::web::config_apply::ConfigWrite::begin(&state).await;
     {
@@ -117,12 +126,23 @@ pub async fn update_device(
         if payload.template.is_empty() {
             return Ok(ApiResponse::err(codes::INVALID_PARAM, "template 不能为空"));
         }
-        // Bug 109: 复用 VALID_PROTOCOLS 常量，与 update_point 保持一致。
-        if !VALID_PROTOCOLS.contains(&payload.protocol.as_str()) {
+        // Bug 109: 与 config::validate 共用 domain 协议白名单判定（大小写不敏感）
+        if !is_valid_protocol(&payload.protocol) {
             return Ok(ApiResponse::err(
                 codes::INVALID_PARAM,
-                format!("不支持的协议: {}", payload.protocol),
+                protocol_error_message(&payload.protocol),
             ));
+        }
+        // CT/PT 变比与创建路径同源校验
+        for (label, ratio) in [
+            ("ct_ratio", payload.ct_ratio),
+            ("pt_ratio", payload.pt_ratio),
+        ] {
+            if let Some(r) = ratio {
+                if let Some(msg) = gateway_core::config::point_ratio_error(label, r) {
+                    return Ok(ApiResponse::err(codes::INVALID_PARAM, msg));
+                }
+            }
         }
         // S1: 编辑时同样校验模板存在性（模板名可在弹窗里被改错）。
         if let Err(msg) = validate_template_exists(&state, &payload.template) {
@@ -284,12 +304,22 @@ fn validate_device(payload: &DevicePayload, _cfg: &GatewayConfig) -> GatewayResu
     if payload.template.is_empty() {
         return Err(GatewayError::Config("template 不能为空".into()));
     }
-    // 协议合法性，白名单统一来源见 domain::VALID_PROTOCOLS
-    if !VALID_PROTOCOLS.contains(&payload.protocol.as_str()) {
-        return Err(GatewayError::Config(format!(
-            "不支持的协议: {}",
-            payload.protocol
+    // 协议合法性，与 config::validate 共用 domain 协议白名单判定（大小写不敏感）
+    if !is_valid_protocol(&payload.protocol) {
+        return Err(GatewayError::Config(protocol_error_message(
+            &payload.protocol,
         )));
+    }
+    // CT/PT 变比与点位侧同源规则（必须在写入前拦下，避免落盘后才在重载期报错）
+    for (label, ratio) in [
+        ("ct_ratio", payload.ct_ratio),
+        ("pt_ratio", payload.pt_ratio),
+    ] {
+        if let Some(r) = ratio {
+            if let Some(msg) = gateway_core::config::point_ratio_error(label, r) {
+                return Err(GatewayError::Config(msg));
+            }
+        }
     }
     Ok(())
 }
@@ -300,7 +330,8 @@ fn validate_device(payload: &DevicePayload, _cfg: &GatewayConfig) -> GatewayResu
 /// 采集永远起不来且只留一行 warn 日志；界面侧看不出任何异常。
 /// 一条总线都没有时给出「先去运行参数新增总线」的引导，避免用户反复改名试错。
 fn validate_bus_exists(cfg: &GatewayConfig, bus: &str) -> Result<(), String> {
-    if cfg.buses.iter().any(|b| b.port_name == bus) {
+    // 与配置门禁同一口径：总线名按 trim 后比较（历史配置可能带首尾空白）
+    if cfg.buses.iter().any(|b| b.port_name.trim() == bus.trim()) {
         return Ok(());
     }
     if cfg.buses.is_empty() {
@@ -332,7 +363,8 @@ fn validate_template_protocol(
     let Some(tpl) = state.config.templates.get(template) else {
         return Ok(());
     };
-    if tpl.protocol.is_empty() || tpl.protocol == protocol {
+    // 协议比较与 config::validate 同口径：忽略大小写与首尾空白
+    if tpl.protocol.trim().is_empty() || tpl.protocol.trim().eq_ignore_ascii_case(protocol.trim()) {
         return Ok(());
     }
     Err(format!(

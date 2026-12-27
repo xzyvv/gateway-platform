@@ -905,10 +905,10 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
         .map_err(|e| GatewayError::Config(format!("template '{}' invalid: {}", t.name, e)))?;
 
     // 默认采集周期与点位侧 interval 同范围 [1, 86400]（validator 只有下限）
-    if t.default_interval == 0 || t.default_interval > 86400 {
+    if let Some(msg) = crate::config::point_interval_error(t.default_interval) {
         return Err(GatewayError::Config(format!(
-            "template '{}': default_interval {} 超出合理范围 [1, 86400]",
-            t.name, t.default_interval
+            "template '{}': default_{}",
+            t.name, msg
         )));
     }
 
@@ -1107,41 +1107,28 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
 
         // 以下为「点位级语义校验」的模板侧镜像：展开点位不会经过 validate_all
         //（它只遍历 cfg.points），这些规则若不在模板校验里执行，坏模板会一路展开
-        // 进运行态，表现为每轮采集失败 / 静默按 U16 解码。
-        if uses_numeric_decode(&t.protocol) {
-            if let Some(dt) = pt
-                .data_type
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                if !super::point::is_valid_point_data_type(&t.protocol, dt) {
-                    return Err(GatewayError::Config(format!(
-                        "template '{}' point '{}': data_type '{}' 对协议 {} 非法，应为 u16/i16/u32/i32/u64/i64/f32/f64（CJT188 额外支持 datetime；兼容 int16/uint16/float/double 等别名）",
-                        t.name, pt.name, dt, t.protocol
-                    )));
-                }
-            }
+        // 进运行态，表现为每轮采集失败 / 静默按 U16 解码。规则与文案统一来自
+        // `config::validate` 的公共纯函数，避免模板与点位门禁两套口径。
+        if let Some(msg) =
+            crate::config::point_data_type_error(&t.protocol, pt.data_type.as_deref())
+        {
+            return Err(GatewayError::Config(format!(
+                "template '{}' point '{}': {}",
+                t.name, pt.name, msg
+            )));
         }
-        if let Some(fc) = pt.function_code {
-            if let Some(allowed) = allowed_function_codes(&t.protocol) {
-                if !allowed.contains(&fc) {
-                    return Err(GatewayError::Config(format!(
-                        "template '{}' point '{}': function_code {} 对协议 {} 非法（允许 {:?}）",
-                        t.name, pt.name, fc, t.protocol, allowed
-                    )));
-                }
-            }
+        if let Some(msg) = crate::config::point_function_code_error(&t.protocol, pt.function_code) {
+            return Err(GatewayError::Config(format!(
+                "template '{}' point '{}': {}",
+                t.name, pt.name, msg
+            )));
         }
-        if proto == "modbus" {
-            if let Some(count) = pt.register_count {
-                if count == 0 || count > 125 {
-                    return Err(GatewayError::Config(format!(
-                        "template '{}' point '{}': register_count {} 超出 Modbus 单次读取范围 [1, 125]",
-                        t.name, pt.name, count
-                    )));
-                }
-            }
+        if let Some(msg) = crate::config::point_register_count_error(&t.protocol, pt.register_count)
+        {
+            return Err(GatewayError::Config(format!(
+                "template '{}' point '{}': {}",
+                t.name, pt.name, msg
+            )));
         }
     }
 

@@ -485,9 +485,9 @@ fn read_response_validation_rejects_wrong_ctrl_and_di_echo() {
     );
 
     let parsed = parse_dlt645_response(&ok, &addr, Dlt645Version::V2007).expect("parse");
-    verify_di_echo(&parsed, &[0, 0, 0, 0], "test").expect("匹配 DI 应通过");
+    verify_prefix_echo(&parsed, &[0, 0, 0, 0], "test").expect("匹配 DI 应通过");
     assert!(
-        verify_di_echo(&parsed, &[0, 1, 0, 0], "test").is_err(),
+        verify_prefix_echo(&parsed, &[0, 1, 0, 0], "test").is_err(),
         "DI 回显不一致必须失败，避免把旧 DI 应答当当前点位值"
     );
 }

@@ -82,6 +82,59 @@ pub(crate) fn verify_response_ctrl(
     Ok(())
 }
 
+/// 校验响应数据区前缀是否回显请求的数据标识（DLT645 DI / CJT188 DI+SER）。
+///
+/// 两协议原各写一份逐字节比对，文案与越界处理相同，集中维护。
+#[cfg(any(feature = "dlt645", feature = "cjt188"))]
+pub(crate) fn verify_prefix_echo(
+    resp_data: &[u8],
+    expected_prefix: &[u8],
+    context: &str,
+) -> CollectorResult<()> {
+    if resp_data.len() < expected_prefix.len() {
+        return Err(CollectorError::InvalidFrame(format!(
+            "{context}: response data too short for DI echo (len={}, expect≥{})",
+            resp_data.len(),
+            expected_prefix.len()
+        )));
+    }
+    if &resp_data[..expected_prefix.len()] != expected_prefix {
+        return Err(CollectorError::InvalidFrame(format!(
+            "{context}: DI echo mismatch: expected {:02X?}, got {:02X?}",
+            expected_prefix,
+            &resp_data[..expected_prefix.len()]
+        )));
+    }
+    Ok(())
+}
+
+/// 校验仪表写应答的状态字：0x00 成功，非 0 → 设备明确拒绝（确定未生效，可安全重试）。
+#[cfg(any(feature = "dlt645", feature = "cjt188"))]
+pub(crate) fn verify_meter_write_status(status: u8, context: &str) -> CollectorResult<()> {
+    if status != 0x00 {
+        return Err(CollectorError::DeviceRejected(format!(
+            "{context} write rejected: status=0x{status:02X}"
+        )));
+    }
+    Ok(())
+}
+
+/// 仪表写事务：走控制通道、禁止传输层重发，并把传输层失败统一升级为
+/// `WriteUncertain`（写帧已下发，无法证明未生效）。
+///
+/// DLT645 / CJT188 的写路径（写数据 / 写通信地址 / 写密码）原先重复
+/// `transaction_no_retry + mark_write_uncertain_counted`，集中于此保证
+/// 「不重发 + 结果未知」语义在两侧一致。
+#[cfg(any(feature = "dlt645", feature = "cjt188"))]
+pub(crate) async fn meter_write_transaction(
+    bus: &BusManager,
+    request: Vec<u8>,
+) -> CollectorResult<Vec<u8>> {
+    bus.transaction_no_retry(request, None, crate::south::bus::BusPriority::Control)
+        .await
+        .map_err(|e| crate::south::protocol::mark_write_uncertain_counted(bus, e))
+}
+
 /// 逐点串行仪表协议的组级超时预算（按点位数估算）。
 ///
 /// 每点按最坏情况 `io_timeout × 3`（首试 + 2 次重试）计算；下限取
@@ -145,5 +198,34 @@ mod tests {
         assert!(!is_modbus_ascii("dlt645", Some("ascii")));
         assert!(!is_modbus_ascii("modbus", Some("rtu")));
         assert!(!is_modbus_ascii("modbus", None));
+    }
+
+    /// 仪表协议共用：DI 回显前缀匹配 / 过短 / 不匹配。
+    #[cfg(any(feature = "dlt645", feature = "cjt188"))]
+    #[test]
+    fn verify_prefix_echo_checks_length_and_content() {
+        use super::verify_prefix_echo;
+        assert!(verify_prefix_echo(&[0x01, 0x02, 0x03], &[0x01, 0x02], "t").is_ok());
+        assert!(verify_prefix_echo(&[0x01], &[0x01, 0x02], "t").is_err());
+        assert!(verify_prefix_echo(&[0x01, 0x09], &[0x01, 0x02], "t").is_err());
+    }
+
+    /// 仪表协议共用：写应答状态字 0x00 成功，非 0 为设备明确拒绝。
+    #[cfg(any(feature = "dlt645", feature = "cjt188"))]
+    #[test]
+    fn verify_meter_write_status_maps_nonzero_to_device_rejected() {
+        use super::verify_meter_write_status;
+        use crate::south::protocol::CollectorError;
+        assert!(verify_meter_write_status(0x00, "t").is_ok());
+        assert!(matches!(
+            verify_meter_write_status(0x01, "t"),
+            Err(CollectorError::DeviceRejected(_))
+        ));
+        // 明确失败可安全重试（不是结果未知）
+        let err = verify_meter_write_status(0x02, "t").unwrap_err();
+        assert_eq!(
+            err.write_outcome(),
+            crate::engine::write::WriteOutcome::Failed
+        );
     }
 }

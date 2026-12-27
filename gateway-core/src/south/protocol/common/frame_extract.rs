@@ -8,7 +8,7 @@ use crate::engine::metrics::Metrics;
 use crate::south::bus::FrameBuffer;
 use crate::south::protocol::{CollectorError, CollectorResult};
 
-use super::codec::checksum8;
+use super::codec::{checksum8, hex_digit};
 
 /// DLT645 / CJT188 共用组帧：`0x68 [addr] [0x68] C L DATA CS 0x16`
 ///
@@ -210,6 +210,35 @@ pub(crate) fn extract_dlt645_cjt188_frame(
         }
         return Some(fb.pop(total));
     }
+}
+
+/// 解析十六进制数据标识为定长字节（DLT645 / CJT188 共用）。
+///
+/// 输入只保留 ASCII 十六进制字符（兼容空格/分隔符写法），长度必须严格等于
+/// `expected_bytes * 2` 位；长度不符返回 `InvalidConfig`（配置问题，重试无意义），
+/// 字符非法不会出现（已被过滤）。`label` 用于区分协议/版本，保持报错可定位。
+pub(crate) fn parse_hex_data_id(
+    id: &str,
+    expected_bytes: usize,
+    label: &str,
+) -> CollectorResult<Vec<u8>> {
+    let digits: Vec<u8> = id.bytes().filter(|b| b.is_ascii_hexdigit()).collect();
+    let expected_digits = expected_bytes * 2;
+    if digits.len() != expected_digits {
+        return Err(CollectorError::InvalidConfig(format!(
+            "{label} must be exactly {expected_digits} hex digits, got {}: {id}",
+            digits.len()
+        )));
+    }
+    let mut out = Vec::with_capacity(expected_bytes);
+    for i in 0..expected_bytes {
+        let hi = hex_digit(digits[i * 2])
+            .ok_or_else(|| CollectorError::InvalidFrame("invalid hex digit".into()))?;
+        let lo = hex_digit(digits[i * 2 + 1])
+            .ok_or_else(|| CollectorError::InvalidFrame("invalid hex digit".into()))?;
+        out.push((hi << 4) | lo);
+    }
+    Ok(out)
 }
 
 #[cfg(test)]

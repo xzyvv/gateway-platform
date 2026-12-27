@@ -218,6 +218,34 @@ fn keeps_incomplete_frame_bytes_when_body_short() {
     );
 }
 
+// ============================================================================
+// 数据标识解析（DLT645 / CJT188 共用）
+// ============================================================================
+
+/// 定长十六进制数据标识解析为字节，兼容空格/分隔符。
+#[test]
+fn parse_hex_data_id_accepts_separators_and_exact_length() {
+    assert_eq!(
+        parse_hex_data_id("00 01 02 03", 4, "test").unwrap(),
+        vec![0x00, 0x01, 0x02, 0x03]
+    );
+    assert_eq!(
+        parse_hex_data_id("A018", 2, "test").unwrap(),
+        vec![0xA0, 0x18]
+    );
+}
+
+/// 长度不符或含非十六进制字符必须报配置错误（不 panic、不静默截断）。
+#[test]
+fn parse_hex_data_id_rejects_wrong_length_or_non_hex() {
+    for bad in ["0001", "000102030", "ZZZZ", ""] {
+        assert!(
+            parse_hex_data_id(bad, 4, "test").is_err(),
+            "非法 data_id '{bad}' 应被拒绝"
+        );
+    }
+}
+
 /// 第二头字节损坏的残帧必须被丢弃，不得留在缓冲区里冒充下一帧的帧头。
 #[test]
 fn drops_residual_frame_with_invalid_second_header() {
