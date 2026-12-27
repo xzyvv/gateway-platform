@@ -176,6 +176,10 @@ impl Scheduler {
         self.paused_buses.lock().clear();
         // 同上：重启前的时序样本不代表本轮运行，清空避免甘特图混入旧数据
         self.timeline.clear();
+        // 重启前的失败退避/熔断/最近成功值属于旧运行期，不能带入新运行期，
+        // 否则 stop→start 后旧退避仍会延迟首轮采集。
+        self.device_states.lock().clear();
+        self.breakers.lock().clear();
 
         // DD-08：按 `protocol:bus` 分组，与 reload / group_key_for_point 同一口径。
         // 旧实现只按 bus 分组，同 bus 挂多协议时会把不同协议的点塞进同一组，

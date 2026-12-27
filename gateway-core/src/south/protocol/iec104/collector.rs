@@ -119,9 +119,10 @@ impl Iec104Collector {
 
         if !self.is_connected() {
             if let Err(e) = self.connect().await {
-                let msg = e.to_string();
+                // 保留原始错误变体（IoError / Timeout / BusClosed 等），
+                // 不要统一压平成 IoError，否则统计层无法按稳定错误码分类。
                 for i in 0..points.len() {
-                    set(i, Err(CollectorError::IoError(msg.clone())));
+                    set(i, Err(crate::south::protocol::clone_collector_error(&e)));
                 }
                 return;
             }
@@ -129,9 +130,9 @@ impl Iec104Collector {
 
         // 一次总召唤刷新整批点位；失败时整批返回同因错误（不逐点重复等待）
         if let Err(e) = self.interrogate().await {
-            let msg = e.to_string();
+            // 总召唤失败可能是 InvalidFrame / NoReply 等，保留原变体供质量原因与监控分类。
             for i in 0..points.len() {
-                set(i, Err(CollectorError::IoError(msg.clone())));
+                set(i, Err(crate::south::protocol::clone_collector_error(&e)));
             }
             return;
         }
@@ -455,6 +456,25 @@ mod conversion_tests {
         assert!((dp.value - 3600.0).abs() < 1e-9, "got {}", dp.value);
         assert!((dp.raw_value - 2.0).abs() < 1e-9, "原始值必须保留");
         assert_eq!(dp.source_ts, 123);
+    }
+
+    /// 批量读失败回填必须保留原始错误变体，不能压平成 IoError。
+    #[test]
+    fn clone_collector_error_preserves_variant() {
+        use crate::south::protocol::clone_collector_error;
+        use std::time::Duration;
+        assert!(matches!(
+            clone_collector_error(&CollectorError::InvalidFrame("bad".into())),
+            CollectorError::InvalidFrame(_)
+        ));
+        assert!(matches!(
+            clone_collector_error(&CollectorError::NoReply),
+            CollectorError::NoReply
+        ));
+        assert!(matches!(
+            clone_collector_error(&CollectorError::Timeout(Duration::from_secs(1))),
+            CollectorError::Timeout(_)
+        ));
     }
 
     /// IOA 在 IEC 104 报文中仅 3 字节：超过 0xFFFFFF 必须按非法配置拒绝，

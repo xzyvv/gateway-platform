@@ -1529,6 +1529,52 @@ async fn reload_force_buses_resets_backoff_and_breaker_keeps_last_good() {
     scheduler.stop().await;
 }
 
+/// stop → start 属于全新运行期：上一轮的失败退避、熔断状态与最近成功值必须清空，
+/// 否则重启后旧退避仍会延迟首轮采集。
+#[tokio::test]
+async fn restart_clears_stale_device_states_and_breakers() {
+    let metrics = Arc::new(Metrics::new());
+    let collectors: HashMap<String, Arc<dyn Collector>> =
+        [("b1".to_string(), test_collector("b1"))]
+            .into_iter()
+            .collect();
+    let mut p = point("p1", "b1", "1");
+    p.interval = 3600;
+    let scheduler = Arc::new(Scheduler::new(
+        collectors,
+        vec![p.clone()],
+        test_pipeline(metrics.clone()),
+        metrics.clone(),
+    ));
+    scheduler.start();
+    let breaker_key = super::spawning::breaker_key(&super::group_key_for_point(&p), &p);
+    {
+        let mut states = scheduler.device_states.lock();
+        let st = states
+            .entry("p1".to_string())
+            .or_insert_with(|| DeviceState::new(Duration::from_secs(3600)));
+        st.record_success(1.0);
+        for _ in 0..4 {
+            st.record_failure();
+        }
+    }
+    scheduler.breakers.lock().entry(breaker_key).or_default();
+
+    scheduler.stop().await;
+    scheduler.start();
+
+    assert!(
+        scheduler.device_states.lock().is_empty(),
+        "重启后旧 device_states 必须清空"
+    );
+    assert!(
+        scheduler.breakers.lock().is_empty(),
+        "重启后旧熔断表必须清空"
+    );
+
+    scheduler.stop().await;
+}
+
 // ===== 熔断表随点位热重载裁剪 =====
 
 /// 设备/总线删除或改名后，`breakers` 里的旧条目必须随热重载淘汰。

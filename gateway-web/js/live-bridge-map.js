@@ -133,7 +133,16 @@
     for(let i = 0; i < REASON_KEYS.length; i++){
       if(s.indexOf(REASON_KEYS[i].toLowerCase()) >= 0) return REASON_KEYS[i];
     }
-    return '';
+    /* 后端 CollectErrorCode::code() 稳定码（形如 collect_failed:TIMEOUT / modbus:EXC_02 / value:NON_FINITE）：
+       此前未命中列表时上层会统一显示成 timeout，把设备异常/解码失败/总线拥堵误报成超时。 */
+    if(s.indexOf('bus_closed') >= 0 || s.indexOf('no_reply') >= 0) return 'offline';
+    if(s.indexOf('busy') >= 0) return 'busy';
+    if(s.indexOf('decode') >= 0) return 'decode';
+    if(s.indexOf('exc_') >= 0) return 'exception';
+    if(s.indexOf('config') >= 0) return 'config';
+    if(s.indexOf('checksum') >= 0) return 'crc';
+    if(/(^|[:_])io($|[:_])/.test(s)) return 'io';
+    return 'collectFailed';
   }
 
   /* 协议标识归一化为后端 code（兼容显示名如 'OPC UA' / 'IEC 101' 与 code 本身） */

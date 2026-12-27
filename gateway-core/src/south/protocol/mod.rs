@@ -285,14 +285,15 @@ impl CollectorError {
 /// 同时保留原始变体（NoReply / Timeout / IoError 等），避免统一压平为 `IoError`
 /// 导致监控无法按「链路 IO 故障」与「协议栈卡死/无响应」正确分类。
 ///
-/// 仅 modbus / mc / s7comm / bacnet / iec101 采集器的批量回填路径调用；这些协议
+/// 仅 modbus / mc / s7comm / bacnet / iec101 / iec104 采集器的批量回填路径调用；这些协议
 /// 全部关闭时本函数无人使用，在 `-D dead_code` 下会报错（F1 协议裁剪矩阵）。
 #[cfg(any(
     feature = "modbus",
     feature = "mc",
     feature = "s7comm",
     feature = "bacnet",
-    feature = "iec101"
+    feature = "iec101",
+    feature = "iec104"
 ))]
 pub(crate) fn clone_collector_error(e: &CollectorError) -> CollectorError {
     match e {

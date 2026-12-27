@@ -323,7 +323,13 @@ const Q_REASON = {
   timeout:'请求超时',
   crc:'校验错',
   offline:'通道断开 / 设备离线',
-  noRegister:'点位不存在'
+  noRegister:'点位不存在',
+  busy:'总线拥堵',
+  decode:'报文解码失败',
+  exception:'设备返回异常码',
+  config:'点位配置错误',
+  io:'链路 IO 错误',
+  collectFailed:'采集失败'
 };
 /* 原因码可能写成 camelCase（overRange）也可能全小写，两种都认 */
 const qReason = v => Q_REASON[v] || Q_REASON[String(v || '').toLowerCase()] || '';

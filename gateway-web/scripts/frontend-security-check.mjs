@@ -2463,6 +2463,25 @@ async function testSouthConfigFixes() {
     assert.ok(pushSrc.includes('|| null, frontProto)'), '模板序列化未传入模板协议');
   });
 
+  check('实时链路：后端稳定质量原因码不再一律显示为 timeout', () => {
+    const src = read('live-bridge.js');
+    const m = src.match(/const REASON_KEYS = \[[^]*?\n  function mapReason\([^]*?\n  \}/);
+    assert.ok(m, '未找到 mapReason');
+    const ctx = {};
+    vm.createContext(ctx);
+    vm.runInContext(m[0] + '\n;globalThis.f = mapReason;', ctx);
+    assert.equal(ctx.f('collect_failed:TIMEOUT'), 'timeout');
+    assert.equal(ctx.f('collect_failed:DECODE'), 'decode', '解码失败不应显示为超时');
+    assert.equal(ctx.f('modbus:EXC_02'), 'exception', 'Modbus 异常不应显示为超时');
+    assert.equal(ctx.f('collect_failed:BUSY'), 'busy', '总线拥堵不应显示为超时');
+    assert.equal(ctx.f('collect_failed:BUS_CLOSED'), 'offline');
+    assert.equal(ctx.f('collect_failed:IO'), 'io');
+    assert.equal(ctx.f('collect_failed:CONFIG'), 'config');
+    assert.equal(ctx.f('value:NON_FINITE'), 'collectFailed');
+    const model = read('model.js');
+    assert.ok(model.includes("exception:'设备返回异常码'") && model.includes("decode:'报文解码失败'"), 'Q_REASON 缺少新增原因标签');
+  });
+
   check('南向配置：Modbus 地址 + 寄存器宽度越过 65535 前端即拦截', () => {
     const pdSrc = read('point-drawer.js');
     const m = pdSrc.match(/function modbusSpanError\([^]*?\n\}/);
