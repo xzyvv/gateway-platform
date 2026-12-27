@@ -250,12 +250,19 @@ function pointStatusMatch(p){
   if(pointStatus === 'virt') return !!p.virt;
   return true;
 }
+let pointFilterActive = false;
 function applyPointFilter(){
   const tbody = $('#pointRows'), cnt = $('#pointFilterCnt');
   if(!tbody) return;
   const q = pointFilter.trim().toLowerCase();
   const filtering = !!q || pointStatus !== 'all';
   const rows = $$('#pointRows tr[data-dev]');
+  /* 无筛选且上次也无筛选：所有行本就可见，跳过逐行 hay 拼接与样式写入（千点表刷新/保存时的常见路径） */
+  if(!filtering && !pointFilterActive){
+    if(cnt) cnt.classList.remove('on');
+    const tip0 = $('#pointFilterEmpty'); if(tip0) tip0.remove();
+    return;
+  }
   let hit = 0;
   rows.forEach(tr => {
     const p = (devicePoints[tr.dataset.dev] || [])[+tr.dataset.i];
@@ -285,8 +292,10 @@ function applyPointFilter(){
       const sEl = tip.querySelector('span'); if(sEl) sEl.textContent = sub;
     }
   }else if(tip) tip.remove();
+  pointFilterActive = filtering;
   /* 被过滤掉的漫游行不能再当 Tab 站点：焦点锚点回到选中行（或首个可见行） */
   roveTabIndex(rows, $('#pointRows tr.sel'));
+  if(typeof syncDrawerNav === 'function') syncDrawerNav();
 }
 /* 状态筛选段选：与关键字叠加；切换设备时保留筛选偏好 */
 function syncStatusSwitch(){
@@ -298,10 +307,15 @@ $$('#pointStatusSwitch button').forEach(b => b.addEventListener('click', () => {
   applyPointFilter();
   toast('已按「' + b.textContent + '」筛选测点' + (pointFilter.trim() ? '（与查找叠加）' : ''));
 }));
-/* 冻结列偏移：列宽随协议 / 窗口宽度变化，实测表头前三列宽度后写进 --fz* 变量 */
+/* 冻结列偏移：列宽随协议 / 窗口宽度变化，实测表头前三列宽度后写进 --fz* 变量；
+   签名未变时直接跳过，避免每次保存单行都强制一次布局测量 */
+let freezeSig = '';
 function applyFreezeOffsets(){
   const wrap = $('.table-wrap'), head = $('#pointHead');
   if(!wrap || !head) return;
+  const sig = `${curProto}|${wrap.clientWidth}|${head.children.length}`;
+  if(sig === freezeSig) return;
+  freezeSig = sig;
   let left = 0;
   $$('#pointHead th').slice(0, 3).forEach((th, i) => {
     wrap.style.setProperty('--fz' + i, left + 'px');
@@ -505,8 +519,10 @@ function refreshPointRow(devId, i){
     const neo = tmp.firstElementChild;
     old.replaceWith(neo);
     if(!wasSel) neo.classList.remove('sel');
+    neo.tabIndex = wasSel ? 0 : -1;
   }else if(tbody.querySelectorAll(`tr[data-dev="${devId}"]`).length === list.length - 1){
     tbody.insertAdjacentHTML('beforeend', html);   /* 新增测点：原本没有这一行，补在末尾 */
+    const added = tbody.lastElementChild; if(added) added.tabIndex = -1;
   }else return false;
   updatePointCount(devId);
   updatePointNotice(devId, cols);
@@ -2673,12 +2689,16 @@ if(objDevPickEl) objDevPickEl.addEventListener('change', () => switchObjDevice(o
 
 /* 统一对象面板：只应用有改动的块，先整体校验再按 驱动 → 通道 → 设备 顺序写入，最后统一关闭与提示 */
 $('#objCancel').addEventListener('click', closeUnifiedObjForm);
-$('#objSave').addEventListener('click', () => {
+let objSaving = false;
+$('#objSave').addEventListener('click', async () => {
+  if(objSaving) return;
   if(linkCtx){ submitLinkForm(); return; }
+  const live = typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive();
+  const retryPush = live && !!GwLiveBridge.pushFailed;
   const drvDirty = !blockHidden('objDrvBlock') && (drvCreating || blockSig('objDrvBlock') !== objBlockSnap.drv);
   const chDirty = !blockHidden('objChBlock') && (curChId === '__new__' || blockSig('objChBlock') !== objBlockSnap.ch);
   const devDirty = !blockHidden('objDevBlock') && (!devEditId || objCtx.devExplicit || blockSig('objDevBlock') !== objBlockSnap.dev);
-  if(!drvDirty && !chDirty && !devDirty){ toast('未检测到需要保存的修改'); return; }
+  if(!drvDirty && !chDirty && !devDirty && !retryPush){ toast('未检测到需要保存的修改'); return; }
   if(drvDirty){
     const bad = validateDrvForm();
     if(bad){ setObjBlockCollapsed('objDrvBlock', false); toast(bad); return; }
@@ -2698,25 +2718,46 @@ $('#objSave').addEventListener('click', () => {
     const v = validateDevForm();
     if(!v.ok){ setObjBlockCollapsed('objDevBlock', false); toast(v.msg); return; }
   }
-  const msgs = [];
-  if(drvDirty){
-    const r = applyDrvFormSave();
-    if(!r.ok){ toast(r.msg || '驱动参数保存失败'); return; }
-    msgs.push(r.msg);
+  const btn = $('#objSave'), oldTxt = btn ? btn.textContent : '';
+  objSaving = true;
+  if(btn){ btn.disabled = true; btn.textContent = '保存中…'; }
+  try {
+    const msgs = [];
+    if(drvDirty){
+      const r = applyDrvFormSave();
+      if(!r.ok){ toast(r.msg || '驱动参数保存失败'); return; }
+      msgs.push(r.msg);
+    }
+    if(chDirty){
+      const r = applyChFormSave();
+      if(!r.ok){ toast(r.msg || '通道参数保存失败'); return; }
+      msgs.push(r.msg);
+    }
+    if(devDirty){
+      const r = applyDevFormSave();
+      if(!r.ok){ toast(r.msg || '设备参数保存失败'); return; }
+      msgs.push(r.msg);
+    }
+    if(live){
+      GwLiveBridge.cancelScheduledPush();
+      const res = await GwLiveBridge.pushConfig();
+      if(!res || !res.ok){
+        /* 写入失败：保留面板，重置脏基线便于修改后重试；失败原因与徽标由 live-bridge 统一提示 */
+        snapObjBlocks();
+        if(typeof wbResetObjSnapshot === 'function') wbResetObjSnapshot();
+        return;
+      }
+      closeUnifiedObjForm();
+      if(!res.changed && msgs.length) toast(msgs.length === 1 ? msgs[0] : '参数已保存');
+      return;
+    }
+    closeUnifiedObjForm();
+    if(msgs.length === 1) toast(msgs[0]);
+    else toast('驱动、通道、设备参数已保存，正在写入网关…');
+  } finally {
+    objSaving = false;
+    if(btn){ btn.disabled = false; btn.textContent = oldTxt; }
   }
-  if(chDirty){
-    const r = applyChFormSave();
-    if(!r.ok){ toast(r.msg || '通道参数保存失败'); return; }
-    msgs.push(r.msg);
-  }
-  if(devDirty){
-    const r = applyDevFormSave();
-    if(!r.ok){ toast(r.msg || '设备参数保存失败'); return; }
-    msgs.push(r.msg);
-  }
-  closeUnifiedObjForm();
-  if(msgs.length === 1) toast(msgs[0]);
-  else toast('驱动、通道、设备参数已保存，正在写入网关…');
 });
 const objFormEl = $('#objForm');
 if(objFormEl){

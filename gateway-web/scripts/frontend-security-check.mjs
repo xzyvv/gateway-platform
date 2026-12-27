@@ -2258,7 +2258,7 @@ async function testLinkCreatePhase3() {
     assert.ok(html.includes('id="objCreateBar"') && html.includes('id="newLinkProto"') && html.includes('id="newLinkTemplate"') && html.includes('id="newLinkOwner"'), '缺少新建链路顶部协议/模板/归属驱动选择');
     assert.ok(html.includes('id="newLinkAddPoint"') && html.includes('id="objAdvToggle"'), '缺少创建后立即新增测点或高级参数折叠入口');
     assert.ok(html.includes('id="linkDoneModal"') && html.includes('id="linkDoneAdd"') && html.includes('id="linkDoneFinish"'), '缺少创建成功后的继续新增测点/完成提示');
-    assert.ok(css.includes('.obj-create-bar') && css.includes('.obj-form.obj-create:not(.adv-open) .obj-adv'), '缺少创建条或高级参数折叠样式');
+    assert.ok(css.includes('.obj-create-bar') && css.includes('.obj-form:not(.adv-open) .obj-adv'), '缺少创建条或高级参数折叠样式');
     assert.ok(wb.includes('function openNewLinkModal') && wb.includes('function validateLinkForm') && wb.includes('async function submitLinkForm'), '缺少新建采集链路打开/校验/提交函数');
     assert.ok(wb.includes('function snapshotLinkModels') && wb.includes('function restoreLinkModels'), '缺少创建失败回滚快照/恢复逻辑');
     assert.ok(wb.includes('if(linkCtx){ submitLinkForm(); return; }'), '统一保存按钮未分流到新建采集链路提交');
@@ -2316,6 +2316,21 @@ async function testPhase4Fixes() {
     assert.ok(!html.includes('id="drvRunSec"') && !html.includes('id="chRunSec"') && !html.includes('id="devRunSec"') && html.includes('id="drvStateWrap"') && html.includes('id="chStateWrap"') && html.includes('id="devStateWrap"'), '运行状态未收敛到块头');
     assert.ok(wb.includes('updateObjPickOptionLabels') && !wb.includes('else populateObjSiblings();'), '名称输入仍重建兄弟对象下拉');
     assert.ok(html.includes('id="dCtFld"') && html.includes('id="dPtFld"') && pd.includes('ctFld.hidden = !elec') && pd.includes('ptFld.hidden = !elec'), '非电表点位未隐藏 CT/PT');
+  });
+  check('p1-p2-ux：编辑态高级参数折叠、点位高级分层/上下条、保存反馈与表格渲染优化', () => {
+    const html = read('../workbench-ui.html');
+    const css = read('../css/workbench.css');
+    const wb = read('workbench.js');
+    const pd = read('point-drawer.js');
+    const md = read('model.js');
+    assert.ok(html.includes('id="dAdvToggle"') && html.includes('class="d-sec d-sec-row"') && html.includes('id="dWriteSec" class="d-block virt-hide d-adv"') || html.includes('class="d-block virt-hide d-adv" id="dWriteSec"'), '点位弹窗缺少高级参数折叠入口');
+    assert.ok(css.includes('.point-modal:not(.adv-open) .d-adv') && css.includes('.d-adv-toggle'), '缺少点位高级参数折叠样式');
+    assert.ok(pd.includes('function setPointAdvOpen') && pd.includes('function expandPointAdvFor') && pd.includes('expandPointAdvFor(adv.sel)'), '高级字段校验失败时未自动展开');
+    assert.ok(html.includes('id="drawerPrev"') && html.includes('id="drawerNext"') && html.includes('id="drawerIdx"') && pd.includes('function navPoint') && pd.includes("e.ctrlKey && e.key === 'Enter'"), '点位弹窗缺少上一条/下一条或保存快捷键');
+    assert.ok(html.includes('list="unitList"') && html.includes('<datalist id="unitList">') && md.includes('function addrDecHintText') && md.includes('syncAddrDecHint'), '缺少单位补全或地址进制换算提示');
+    assert.ok(wb.includes('GwLiveBridge.pushConfig()') && wb.includes("btn.textContent = '保存中…'") && wb.includes('保留面板'), '对象面板保存缺少提交中状态或失败保留面板');
+    assert.ok(wb.includes('pointFilterActive') && wb.includes('if(sig === freezeSig) return') && wb.includes('neo.tabIndex = wasSel ? 0 : -1'), '缺少点位表筛选/冻结列/行替换性能优化');
+    assert.ok(html.includes('id="objCancel" title="放弃未保存的修改并返回测点表">放弃修改</button>'), '对象面板底部操作文案未去重');
   });
 }
 

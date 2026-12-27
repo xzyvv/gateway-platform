@@ -295,6 +295,7 @@ function addVirtPoint(devId){
   fillDrawer(draft);
   $('#drawerSub').textContent = m.name + ' / 虚拟点位（保存后生效）';
   openDrawer();
+  syncDrawerNav();
   toast('配置源寄存器与公式，点「保存」生效');
 }
 /* 有效倍率提示：按参数类别取 PT / CT / PT×CT（电压只乘 PT、电流只乘 CT、功率类乘两者），再乘偏移 */
@@ -318,6 +319,41 @@ function updateRatioFieldHints(devId){
     ptEl.placeholder = '如 100';
     if(hint) hint.textContent = `当前设备计量类型为「${meterTypeOf(devId)}」，设备默认变比不生效；仅当该点位需要单独换算时才在此填写 PT / CT（覆盖设备默认）。`;
   }
+}
+/* 点位弹窗高级参数折叠：默认只露出采集周期与基础参数，超时/偏移/变比/公式/写入保护按需展开 */
+function setPointAdvOpen(open){
+  const modal = $('.point-modal'); if(!modal) return;
+  modal.classList.toggle('adv-open', !!open);
+  const btn = $('#dAdvToggle');
+  if(btn){ btn.setAttribute('aria-expanded', open ? 'true' : 'false'); btn.textContent = open ? '收起高级参数' : '展开高级参数'; }
+}
+function expandPointAdvFor(sel){
+  const el = sel && $(sel); if(!el) return;
+  if(el.closest('.d-adv')) setPointAdvOpen(true);
+}
+/* 点位弹窗上一条 / 下一条：只在当前可见行之间移动，切换前复用未保存确认 */
+function pointRowsForNav(){
+  return $$('#pointRows tr[data-dev]').filter(r => r.style.display !== 'none');
+}
+function syncDrawerNav(){
+  const prev = $('#drawerPrev'), next = $('#drawerNext'), idx = $('#drawerIdx');
+  if(!prev || !next) return;
+  const rows = pointRowsForNav();
+  const pos = rows.indexOf($('#pointRows tr.sel'));
+  const hasDraft = typeof pendingPoint !== 'undefined' && !!pendingPoint;
+  if(idx) idx.textContent = (pos >= 0 && rows.length) ? `${pos + 1} / ${rows.length}` : '—';
+  prev.disabled = hasDraft || pos <= 0;
+  next.disabled = hasDraft || pos < 0 || pos >= rows.length - 1;
+}
+function navPoint(delta){
+  if(typeof pendingPoint !== 'undefined' && pendingPoint){ toast('新增测点保存或取消后再切换'); return; }
+  const rows = pointRowsForNav();
+  const pos = rows.indexOf($('#pointRows tr.sel'));
+  const target = rows[pos + delta];
+  if(!target) return;
+  if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer(delta > 0 ? '切换到下一条点位' : '切换到上一条点位')) return;
+  selectPoint(target);
+  if(target.scrollIntoView) target.scrollIntoView({ block: 'nearest' });
 }
 function renderEffScale(devId, unit, scale){
   drawerDevId = devId || drawerDevId;
@@ -477,7 +513,7 @@ function saveDrawer(){
   if(pidErr){ markPidError(true, pidErr); toast(pidErr); return; }
   markPidError(false);
   const adv = readPointAdvanced();
-  if(!adv.ok){ toast(adv.msg); if(adv.sel && $(adv.sel)){ $(adv.sel).classList.add('bad'); $(adv.sel).focus(); } return; }
+  if(!adv.ok){ toast(adv.msg); if(adv.sel && $(adv.sel)){ expandPointAdvFor(adv.sel); $(adv.sel).classList.add('bad'); $(adv.sel).focus(); } return; }
   /* 全部校验通过后一次性写回；改名先记旧名，报警 / 上送规则稍后跟随改名（约束 35） */
   const oldName = p.name;
   const next = {
@@ -775,6 +811,7 @@ function addPoint(devId){
   renderEffScale(id, draft.unit, draft.scale);
   $('#drawerSub').textContent = `${m.name} / 新增测点（保存后生效）`;
   openDrawer();
+  syncDrawerNav();
   toast(`请在右侧配置测点属性，点「保存」生效`);
 }
 /* 删除选中的测点：从数据模型移除该行，再重渲染表格并同步统计 */
@@ -917,6 +954,7 @@ function selectPoint(tr){
   $('#drawerSub').textContent = (meta ? meta.name : tr.dataset.dev)
     + (ro ? ' / 模板展开点位（只读，请到「点位模板」页修改）' : ' / 可配置参数');
   renderEffScale(tr.dataset.dev, p.unit, p.scale);
+  syncDrawerNav();
   if(typeof refreshLogForPointChange === 'function') refreshLogForPointChange();
 }
 /* 采集 / 换算 / 报警 / 写入扩展字段：读表单并校验，返回 {ok, fields} 或 {ok:false, msg, sel}。
@@ -942,9 +980,10 @@ function readPointAdvanced(){
   const off = num('dOffset', '偏移量', {});
   if(!off.ok) return { ok:false, msg: off.msg, sel: off.sel };
   /* 数据点上报策略（策略/窗口/函数/死区/心跳）统一在北向配置「目标与参数」配置 */
-  const ct = num('dCt', 'CT 变比', { gt0:true, optional:true });
+  const elec = $('#dCtFld') ? !$('#dCtFld').hidden : true;
+  const ct = elec ? num('dCt', 'CT 变比', { gt0:true, optional:true }) : { ok:true, empty:true, n:0, text:'' };
   if(!ct.ok) return { ok:false, msg: ct.msg, sel: ct.sel };
-  const pt = num('dPt', 'PT 变比', { gt0:true, optional:true });
+  const pt = elec ? num('dPt', 'PT 变比', { gt0:true, optional:true }) : { ok:true, empty:true, n:0, text:'' };
   if(!pt.ok) return { ok:false, msg: pt.msg, sel: pt.sel };
   const writable = $('#dPerm') && ($('#dPerm').value === '读写' || $('#dPerm').value === '只写');
   let wmin = { ok:true, empty:true, n:0, text:'' };
@@ -984,6 +1023,7 @@ function fillDrawer(p){
   const regSel = $('#dReg');
   regSel.value = REG_TYPES.indexOf(p.reg) >= 0 ? p.reg : regTypeOf(p.type, p.perm);
   $('#dAddr').value = showAddr(p.addr);
+  if(typeof syncAddrDecHint === 'function') syncAddrDecHint();
   $('#dNatAddr').value = (p.addr === '—' ? '' : String(p.addr ?? ''));
   $('#dByte').value = p.byte;
   $('#dWord').value = p.word;
@@ -1098,3 +1138,20 @@ if(drawerEl){
   drawerEl.addEventListener('input', syncDrawerDirtyTag);
   drawerEl.addEventListener('change', syncDrawerDirtyTag);
 }
+/* P1：点位弹窗高级参数折叠、上一条/下一条与快捷键、地址进制换算提示 */
+const dAdvToggleEl = $('#dAdvToggle');
+if(dAdvToggleEl) dAdvToggleEl.addEventListener('click', () => {
+  const modal = $('.point-modal'); if(modal) setPointAdvOpen(!modal.classList.contains('adv-open'));
+});
+const drawerPrevEl = $('#drawerPrev');
+if(drawerPrevEl) drawerPrevEl.addEventListener('click', () => navPoint(-1));
+const drawerNextEl = $('#drawerNext');
+if(drawerNextEl) drawerNextEl.addEventListener('click', () => navPoint(1));
+const dAddrInputEl = $('#dAddr');
+if(dAddrInputEl) dAddrInputEl.addEventListener('input', () => { if(typeof syncAddrDecHint === 'function') syncAddrDecHint(); });
+document.addEventListener('keydown', e => {
+  if(typeof pointModalOpen !== 'function' || !pointModalOpen()) return;
+  if(e.ctrlKey && e.key === 'Enter'){ e.preventDefault(); const b = $('#drawerSave'); if(b && !b.disabled) b.click(); return; }
+  if(e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowLeft')){ e.preventDefault(); navPoint(-1); return; }
+  if(e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowRight')){ e.preventDefault(); navPoint(1); }
+});

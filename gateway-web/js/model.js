@@ -497,6 +497,24 @@ function normMeterDi(proto, raw, cjtLen){
   }
   return h;
 }
+/* 地址输入提示：显示当前输入的十进制/十六进制互换值，减少 HEX/DEC 混用 */
+function addrDecHintText(){
+  const raw = String(($('#dAddr') && $('#dAddr').value) || '').trim();
+  if(addrRadix === 'dec'){
+    return /^\d+$/.test(raw) && Number(raw) <= 65535
+      ? `DEC ${raw} = HEX ${Number(raw).toString(16).toUpperCase().padStart(4, '0')}；同一设备的同类型寄存器地址不可重复`
+      : '十进制 0–65535；同一设备的同类型寄存器地址不可重复';
+  }
+  const hex = raw.replace(/^0x/i, '').replace(/H$/i, '').trim();
+  if(/^[0-9A-Fa-f]{1,4}$/.test(hex)){
+    return `HEX ${hex.toUpperCase().padStart(4, '0')} = ${parseInt(hex, 16)}（十进制）；同一设备的同类型寄存器地址不可重复`;
+  }
+  return '十六进制，H 后缀可省略；同一设备的同类型寄存器地址不可重复';
+}
+function syncAddrDecHint(){
+  const addrHint = $('#dAddrHint');
+  if(addrHint) addrHint.textContent = addrDecHintText();
+}
 /* 应用进制：控件显隐 / 表头角标 / 抽屉标签 / 表格地址单元格 / 抽屉输入框 */
 function applyAddrRadix(){
   const isModbus = curProto === 'modbus';
@@ -504,10 +522,7 @@ function applyAddrRadix(){
   $('#addrRadixBox').style.display = (isModbus && hasDev) ? '' : 'none';
   $('#dAddrLabel').textContent = `寄存器地址 (${addrRadix.toUpperCase()})`;
   /* 输入提示与占位随进制切换：DEC 模式下仍显示 HEX 示例最容易把地址输错 */
-  const addrHint = $('#dAddrHint');
-  if(addrHint) addrHint.textContent = addrRadix === 'dec'
-    ? '十进制 0–65535；同一设备的同类型寄存器地址不可重复'
-    : '十六进制，H 后缀可省略；同一设备的同类型寄存器地址不可重复';
+  syncAddrDecHint();
   const addrInput = $('#dAddr');
   if(addrInput) addrInput.placeholder = addrRadix === 'dec' ? '如 10' : '如 000A 或 000AH，H 可省略';
   const tag = $('#addrRadixTag'); if(tag) tag.textContent = addrRadix.toUpperCase();
@@ -523,6 +538,7 @@ function applyAddrRadix(){
   const tr = $('#pointRows tr.sel');
   const pt = tr && devicePoints[tr.dataset.dev]?.[+tr.dataset.i];
   if(pt) $('#dAddr').value = showAddr(pt.addr);
+  syncAddrDecHint();
 }
 /* 状态栏统计：与概览页同源（通道 / 设备 / 测点 / 在线数），避免硬编码与真实数据不一致 */
 function syncStatus(){

@@ -1219,6 +1219,9 @@
                 <span class="drawer-dirty" id="drawerDirtyTag" role="status" hidden>未保存</span>
               </div>
               <div class="drawer-head-acts">
+                <button class="drawer-act" id="drawerPrev" type="button" title="上一条点位（Alt+↑）">上一条</button>
+                <span class="drawer-idx" id="drawerIdx" title="当前点位序号">—</span>
+                <button class="drawer-act" id="drawerNext" type="button" title="下一条点位（Alt+↓）">下一条</button>
                 <button class="drawer-act" id="drawerRead" type="button" title="立即向网关读取当前选中点位的实时值" hidden><svg class="icon"><use href="#i-activity"/></svg>读取</button>
                 <button class="drawer-act" id="drawerWrite" type="button" title="向网关写入当前选中点位的值" hidden><svg class="icon"><use href="#i-upload"/></svg>写值</button>
                 <button class="drawer-act" id="drawerHistory" type="button" title="查看当前测点的历史曲线"><svg class="icon"><use href="#i-history"/></svg>历史</button>
@@ -1230,7 +1233,7 @@
                 <div class="d-grid3">
                   <div class="d-fld"><label>名称</label><input id="dName" value="风机启停"></div>
                   <div class="d-fld"><label>测点 ID</label><input id="dPid" value="" placeholder="如 P01；转发出站报文里的 pointId"></div>
-                  <div class="d-fld"><label>单位</label><input id="dUnit" value="—"></div>
+                  <div class="d-fld"><label>单位</label><input id="dUnit" value="—" list="unitList"><datalist id="unitList"><option value="—"></option><option value="V"></option><option value="A"></option><option value="kW"></option><option value="kWh"></option><option value="kVar"></option><option value="Hz"></option><option value="℃"></option><option value="Pa"></option><option value="m³"></option><option value="m³/h"></option><option value="%"></option><option value="MPa"></option></datalist></div>
                   <div class="d-fld"><label>描述</label><input id="dDesc" value="" placeholder="可选，如 1=启动，0=停止"></div>
                   <div class="d-fld"><label>是否启用</label><select id="dEnabled"><option value="1">启用</option><option value="0">停用</option></select></div>
                   <div class="d-fld virt-hide"><label>数据类型</label><select id="dType"><option>Boolean</option><option>Short</option><option>Word</option><option>Float</option></select></div>
@@ -1246,18 +1249,18 @@
               </section>
               <!-- 采集 / 换算 / 报警 / 写入参数：后端 PointConfig 已支持的字段，保存后真实落盘 -->
               <section class="d-block virt-hide">
-                <div class="d-sec">采集与换算</div>
+                <div class="d-sec d-sec-row"><span>采集与换算</span><button class="d-adv-toggle" id="dAdvToggle" type="button" aria-expanded="false">展开高级参数</button></div>
                 <div class="d-grid3">
                   <div class="d-fld"><label>采集周期 (s)</label><input id="dInterval" type="number" min="1" step="1" value="1"></div>
-                  <div class="d-fld"><label>单点超时 (ms)</label><input id="dTimeout" type="number" min="1" step="1" placeholder="沿用总线"></div>
-                  <div class="d-fld"><label>偏移量</label><input id="dOffset" type="number" step="any" value="0"></div>
-                  <div class="d-fld" id="dCtFld"><label>CT 变比（留空继承设备）</label><input id="dCt" type="number" min="0" step="any" placeholder="如 30"></div>
-                  <div class="d-fld" id="dPtFld"><label>PT 变比（留空继承设备）</label><input id="dPt" type="number" min="0" step="any" placeholder="如 100"></div>
-                  <div class="d-fld"><label>公式（优先于倍率 × 原始值 + 偏移）</label><input id="dFormula" placeholder="留空则按倍率与偏移换算"></div>
-                  <div class="d-fld d-span3" id="dRatioHintFld"><div class="d-hint" id="dRatioHint">CT / PT 留空时继承所属设备的默认变比（设备计量类型为「电表」时生效）；仅在个别点位需要不同变比时填写，填写后覆盖当前点位的设备默认值。</div></div>
+                  <div class="d-fld d-adv"><label>单点超时 (ms)</label><input id="dTimeout" type="number" min="1" step="1" placeholder="沿用总线"></div>
+                  <div class="d-fld d-adv"><label>偏移量</label><input id="dOffset" type="number" step="any" value="0"></div>
+                  <div class="d-fld d-adv" id="dCtFld"><label>CT 变比（留空继承设备）</label><input id="dCt" type="number" min="0" step="any" placeholder="如 30"></div>
+                  <div class="d-fld d-adv" id="dPtFld"><label>PT 变比（留空继承设备）</label><input id="dPt" type="number" min="0" step="any" placeholder="如 100"></div>
+                  <div class="d-fld d-adv"><label>计算公式</label><input id="dFormula" placeholder="留空则按 换算倍率 × 原始值 + 偏移"></div>
+                  <div class="d-fld d-span3 d-adv" id="dRatioHintFld"><div class="d-hint" id="dRatioHint">CT / PT 留空时继承所属设备的默认变比（设备计量类型为「电表」时生效）；仅在个别点位需要不同变比时填写，填写后覆盖当前点位的设备默认值。</div></div>
                 </div>
               </section>
-              <section class="d-block virt-hide" id="dWriteSec">
+              <section class="d-block virt-hide d-adv" id="dWriteSec">
                 <div class="d-sec">写入保护</div>
                 <div class="d-grid3">
                   <div class="d-fld"><label>写入下限</label><input id="dWriteMin" type="number" step="any" placeholder="不限制"></div>
@@ -1308,6 +1311,7 @@
           <span class="tag obj-kind" id="objKindTag">对象</span>
           <span id="chFormTitle" hidden></span><span id="devFormTitle" hidden></span><span id="drvFormTitle" hidden></span>
           <span class="obj-dirty" role="status" hidden>未保存</span>
+          <button class="obj-back obj-adv-head" type="button" id="objAdvToggle" aria-expanded="false" title="展开/收起流控等低频参数">高级参数</button>
           <button class="obj-back" type="button" title="返回测点表（无未保存修改时 Esc 也可返回）"><svg class="icon"><use href="#i-chev"/></svg>返回测点表</button>
         </div>
         <div class="obj-topo" id="objTopo" aria-label="当前对象链路"></div>
@@ -1318,7 +1322,6 @@
           <div class="fld"><label>设备模板</label><select id="newLinkTemplate" title="新设备默认套用的点位模板；默认空模板"></select></div>
           <div class="fld"><label>归属驱动</label><select id="newLinkOwner" title="新建驱动，或挂到已有驱动下"></select></div>
           <label class="obj-adv-toggle" title="勾选后创建成功直接打开新增测点弹窗"><input type="checkbox" id="newLinkAddPoint"> 创建后立即新增测点</label>
-          <button class="btn" type="button" id="objAdvToggle" aria-expanded="false">高级参数</button>
         </div>
 
         <!-- 驱动信息 / 南向采集参数 -->
@@ -1447,7 +1450,7 @@
 
         <div class="obj-form-foot">
           <button class="btn pri" id="objSave">保存并应用</button>
-          <button class="btn" id="objCancel">取消</button>
+          <button class="btn" id="objCancel" title="放弃未保存的修改并返回测点表">放弃修改</button>
           <button class="btn" id="modalSave" hidden>保存</button><button class="btn" id="modalCancel" hidden>取消</button>
           <button class="btn" id="devSave" hidden>保存</button><button class="btn" id="devCancel" hidden>取消</button>
           <button class="btn" id="drvSave" hidden>保存</button><button class="btn" id="drvCancel" hidden>取消</button>

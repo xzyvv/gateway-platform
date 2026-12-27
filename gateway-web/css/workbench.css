@@ -230,6 +230,9 @@
   .obj-form-head .obj-kind{background:#EFF6FF;color:#1D4ED8;border-color:#BFDBFE;font-weight:600}
   /* 对象参数返回：面包屑显示完整层级，表单头再给一个明确的返回入口 */
   .obj-back{margin-left:auto;display:inline-flex;align-items:center;gap:5px;border:1px solid var(--line-2);background:#fff;color:#475569;border-radius:7px;padding:6px 11px;font-size:12.5px;cursor:pointer;white-space:nowrap;transition:border-color .15s,color .15s,background .15s}
+  .obj-adv-head{margin-left:auto}
+  .obj-adv-head[aria-expanded="true"]{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
+  .obj-adv-head + .obj-back{margin-left:0}
   .obj-back:hover{border-color:var(--accent);color:var(--accent);background:var(--accent-soft)}
   .obj-back .icon{width:14px;height:14px;transform:rotate(180deg)}
   .obj-form>.modal-note{margin:0;border-radius:8px;padding:10px 12px}
@@ -293,7 +296,7 @@
   .obj-adv-toggle{display:inline-flex;align-items:center;gap:6px;height:32px;font-size:12.5px;color:#475569;cursor:pointer;white-space:nowrap}
   .obj-adv-toggle input{width:auto;height:auto}
   .obj-create-bar>.btn{height:32px}
-  .obj-form.obj-create:not(.adv-open) .obj-adv{display:none !important}
+  .obj-form:not(.adv-open) .obj-adv{display:none !important}
   .obj-block-head .obj-link-tag{display:inline-flex;align-items:center;padding:2px 8px;border-radius:999px;background:#EFF6FF;color:#1D4ED8;font-size:11.5px;line-height:1.5}
   .point-body{display:grid;grid-template-columns:minmax(0,1fr);height:100%;min-height:0}
   .point-body.with-drawer{grid-template-columns:minmax(0,1fr) 330px}
@@ -397,6 +400,8 @@
   .drawer-head-acts .drawer-act:active{background:#DBEAFE}
   .drawer-head-acts .drawer-act[hidden]{display:none}
   .drawer-head-acts .drawer-act .icon{flex:none;width:14px;height:14px}
+  .drawer-head-acts .drawer-act:disabled{opacity:.45;cursor:not-allowed;box-shadow:none}
+  .drawer-idx{min-width:44px;text-align:center;font-size:12px;color:#64748B;font-variant-numeric:tabular-nums}
   .drawer-x{flex:0 0 auto;width:30px;height:30px;display:inline-flex;align-items:center;justify-content:center;border:0;border-radius:7px;background:transparent;color:#94A3B8;font-size:22px;line-height:1;padding:0;cursor:pointer}
   .drawer-x:hover{color:var(--ink);background:#F1F5F9}
   .drawer .sub{font-size:12.5px;color:#64748B;line-height:1.45;min-width:0;flex:1 1 auto;word-break:break-word}
@@ -408,6 +413,10 @@
   .d-fld[hidden]{display:none !important}
   /* 弹窗内分组标题与三列网格：桌面端一屏放下全部常用参数，小屏退化为两列 */
   .d-sec{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:700;color:#1E293B;margin:0 0 7px;padding-bottom:6px;border-bottom:1px solid #EEF2F7;letter-spacing:.25px}
+  .d-sec-row{justify-content:space-between}
+  .d-adv-toggle{display:inline-flex;align-items:center;height:24px;padding:0 9px;border:1px solid #CBD5E1;border-radius:999px;background:#fff;color:#475569;font-family:inherit;font-size:11.5px;font-weight:500;cursor:pointer;transition:border-color .15s,color .15s,background .15s}
+  .d-adv-toggle:hover,.d-adv-toggle[aria-expanded="true"]{border-color:#93C5FD;color:var(--accent);background:var(--accent-soft)}
+  .point-modal:not(.adv-open) .d-adv{display:none !important}
   .d-sec::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
   .d-sec-first{margin-top:0}
   .d-grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px 14px}
