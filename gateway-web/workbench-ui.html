@@ -171,10 +171,14 @@
           <button class="btn-light pri" id="fwNew"><svg class="icon"><use href="#i-plus"/></svg>新建目标</button>
         </div>
       </div>
+      <div class="fw-testbar err" id="fwLiveErr" role="alert" hidden>
+        <span id="fwLiveErrText"></span>
+        <button class="btn-light" id="fwLiveErrRetry" type="button">重试保存</button>
+      </div>
 
       <div class="fp-split s-320 fw-split">
         <div class="fp-card">
-          <div class="fp-card-head"><h3>上送目标</h3><div class="sp"><span class="hint" id="fwHint">—</span></div></div>
+          <div class="fp-card-head"><h3>上送目标</h3><div class="sp"><span class="hint" id="fwHint">—</span><button class="btn-light" id="fwStSyncRetry" type="button" title="重新读取网关北向运行状态" hidden>重试</button></div></div>
           <div class="fp-tgts" id="fwTgts"></div>
         </div>
 
@@ -226,7 +230,7 @@
                   <div class="fw-send-est" id="fwSendEst"></div>
                 </div>
                 <div class="fp-frow">
-                  <div class="fld full"><div class="d-hint" id="fwSendSupportHint">Webhook 已接入单次发送超时、最大尝试次数（含首次）与单报文最多测点数；重试间隔由后端指数退避自动处理，不提供配置。</div></div>
+                  <div class="fld full"><div class="d-hint" id="fwSendSupportHint">重试间隔由后端指数退避自动处理，无需配置。</div></div>
                 </div>
               </div>
               <div id="fwLimitSec">
@@ -286,35 +290,35 @@
                   <div class="fld"><label>QoS</label><select id="fwMqttQos"><option value="0">0 · 最多一次</option><option value="1">1 · 至少一次</option><option value="2">2 · 恰好一次</option></select></div>
                 </div>
                 <div class="fp-frow">
-                  <div class="fld full"><div class="d-hint" id="fwMqttQosHint">1（至少一次）：等待 broker 确认，超时自动重发，可能重复；0（最多一次）：发出即视为送达，不重发，断线可能丢失，多主题部分失败时整批确认（未发主题丢弃）以避免重复；2（恰好一次）：正常握手不重复，但确认超时重发仍可能重复，下游建议按 seq/eventId 幂等。</div></div>
+                  <div class="fld full"><div class="d-hint" id="fwMqttQosHint">1（至少一次）：等待 broker 确认，超时自动重发，可能重复；0（最多一次）：发出即视为送达，断线可能丢失；2（恰好一次）：正常握手不重复，确认超时重发仍可能重复，下游建议按 seq/eventId 幂等。</div></div>
                 </div>
                 <div class="fp-frow">
                   <div class="fld full"><label>附加发布主题<span class="hint">选填 · 每行一个，最多 8 个；同 Broker 多主题扇出</span></label>
                     <textarea id="fwMqttExtraTopics" rows="2" placeholder="如 /gateway/DEMO_W10/data_backup&#10;每行一个主题；与数据主题共用连接、QoS、报文内容与 seq"></textarea>
-                    <div class="d-hint">同一 Broker 上把同一份数据同时发往数据主题和这些附加主题，不同平台可分别订阅各自主题入库。重复、中文、空格或通配符会被拦截；全部主题共用上面选择的 QoS 与同一份报文 / seq。</div>
+                    <div class="d-hint">同一 Broker 上把同一份数据同时发往这些附加主题，共用 QoS 与同一份报文 / seq；重复、中文、空格或通配符会被拦截。</div>
                   </div>
                 </div>
                 <div class="fp-fsec">MQTT · 高级设置<span class="tag">协议版本 / 保活 / 传输加密 / 双向认证 / 遗嘱 / 断点续传已接入</span></div>
                 <div class="fp-frow">
                   <div class="fld"><label>协议版本</label><select id="fwMqttVer"><option value="3.1.1">MQTT 3.1.1</option><option value="5.0">MQTT 5.0</option></select>
-                    <div class="d-hint">3.1.1 与 5.0 均支持；5.0 走独立 v5 连接与事件循环，Clean Session 对应 Clean Start，QoS 0/1/2、TLS 双向与遗嘱语义一致。</div>
+                    <div class="d-hint">5.0 走独立连接，支持会话过期时间与 Clean Start；其余语义与 3.1.1 一致。</div>
                   </div>
                   <div class="fld"><label>清理会话（Clean Session）</label>
                     <div class="fw-switch-row">
                       <button type="button" class="fw-switch" id="fwMqttCleanSw" role="switch" aria-checked="true" aria-label="清理会话"><i></i><span id="fwMqttCleanTxt">启用</span></button>
                       <input type="hidden" id="fwMqttClean" value="启用" />
                     </div>
-                    <div class="d-hint">默认启用；停用后 broker 保留会话状态，QoS1/2 未完成握手可续（本地 outbox + 数据队列仍是可靠投递主路径）。MQTT 5.0 下还需配合右侧「会话过期时间」才能让会话在断线后保留。</div>
+                    <div class="d-hint">停用后 broker 保留会话状态；MQTT 5.0 需配合右侧「会话过期时间」才能在断线后保留。</div>
                   </div>
                   <div class="fld off" id="fldMqttSessionExpiry"><label>会话过期时间（秒）<span class="hint">仅 MQTT 5.0 · 0 ~ 4294967295</span></label><input id="fwMqttSessionExpiry" value="0" inputmode="numeric" placeholder="0 = 断线即清除会话" />
-                    <div class="d-hint">MQTT 5.0 专用：Clean Start=停用时 broker 保留会话的时长（秒）；0 = 断线即清除（默认），停用清理会话且为 0 时自动设为 3600，可手动修改。</div>
+                    <div class="d-hint">MQTT 5.0 专用：0 = 断线即清除；停用清理会话且为 0 时自动设为 3600。</div>
                   </div>
                   <div class="fld"><label>保活周期（秒）<span class="hint">MQTT 协议保活，与数据心跳无关</span></label><input id="fwMqttKeep" value="30" /></div>
                   <div class="fld"><label>断线重连初始间隔（秒）<span class="hint">1 ~ 3600</span></label><input id="fwMqttReconnect" value="5" inputmode="numeric" placeholder="1 ~ 3600" />
-                    <div class="d-hint">按指数退避：初始值 ×2 递增 6 档（单档上限 3600s），带随机抖动避免重连风暴。</div>
+                    <div class="d-hint">指数退避 ×2 递增 6 档（单档上限 3600s），带随机抖动。</div>
                   </div>
                   <div class="fld"><label>QoS 确认超时（秒）<span class="hint">1 ~ 300 · 留空默认 10</span></label><input id="fwMqttAckTimeout" value="10" inputmode="numeric" placeholder="默认 10" />
-                    <div class="d-hint">QoS 1/2 发布后等待 broker 确认的最长时间；超时后释放占用并重传，慢网或大报文可适当调大。</div>
+                    <div class="d-hint">QoS 1/2 等待 broker 确认的最长时间；超时后释放占用并重传。</div>
                   </div>
                 </div>
                 <!-- 按依赖链排：传输加密 → 证书；认证方式已在上方「连接与发布」 -->
@@ -330,13 +334,13 @@
                 </div>
                 <div class="fp-frow">
                   <div class="fld"><label>报警主题（Topic）</label><input id="fwMqttAlarmTopic" value="" placeholder="留空默认 = 数据主题 + /alarm" />
-                    <div class="d-hint">点位报警发到此主题；留空默认「数据主题 + /alarm」。系统磁盘告警发到「报警主题 + /system/alarm」。</div>
+                    <div class="d-hint">留空默认「数据主题 + /alarm」；系统磁盘告警发到「报警主题 + /system/alarm」。</div>
                   </div>
                   <div class="fld"><label>遗嘱主题（Topic）</label><input id="fwMqttWill" value="" placeholder="留空默认 = 数据主题 + /status" />
-                    <div class="d-hint">留空默认「数据主题 + /status」；填写后遗嘱与在线状态都发到这个主题，避免在线/离线分裂。</div>
+                    <div class="d-hint">留空默认「数据主题 + /status」；遗嘱与在线状态共用该主题。</div>
                   </div>
                   <div class="fld"><label>遗嘱内容</label><input id="fwMqttWillPayload" value="" placeholder='留空默认 {"state":"offline"}' />
-                    <div class="d-hint">broker 检测到网关异常断线时发布的保留消息内容；在线状态仍发标准 online JSON。</div>
+                    <div class="d-hint">broker 检测到异常断线时发布的保留消息；在线状态仍发标准 online JSON。</div>
                   </div>
                 </div>
                 <div class="fp-fsec">断点续传<span class="tag">已接入</span></div>
@@ -347,7 +351,7 @@
                       <input type="hidden" id="fwMqttResume" value="启用" />
                       <input type="hidden" id="fwMqttResumeExplicit" value="" />
                     </div>
-                    <div class="d-hint" id="fwMqttResumeHint">启用后未确认报文写入 outbox，断线恢复后按补传主题与限速重放；关闭后不写 outbox、不做 outbox 重放。</div>
+                    <div class="d-hint" id="fwMqttResumeHint">启用后未确认报文写入 outbox，断线恢复后按补传主题与限速重放。</div>
                   </div>
                   <div class="fld"><label>缓存位置</label><select id="fwMqttResumeStore"><option>本地文件（断电保持）</option><option>内存</option></select>
                     <div class="d-hint">本地文件断电保持；内存模式重启后未送达缓存丢失。</div>
@@ -356,13 +360,13 @@
                 </div>
                 <div class="fp-frow">
                   <div class="fld"><label>缓存写满时</label><select id="fwMqttResumePolicy"><option>覆盖最旧</option><option>拒绝新数据</option></select>
-                    <div class="d-hint">覆盖最旧：淘汰最旧待补传数据；拒绝新数据：缓存满时不再写入新的 outbox 记录。</div>
+                    <div class="d-hint">覆盖最旧：淘汰最旧数据；拒绝新数据：缓存满时停止写入。</div>
                   </div>
                   <div class="fld"><label>补传/上行限速（条/秒）<span class="hint">留空 = 不限速 · 1 ~ 10000</span></label><input id="fwMqttResumeRate" value="" inputmode="numeric" placeholder="留空 = 不限速" />
-                    <div class="d-hint">对全部上行生效；设置后必须不小于现场写入速率（≈ 点位数 ÷ 最短采集周期），否则队列会持续积压。</div>
+                    <div class="d-hint">对全部上行生效；建议不小于产生速率（点位数 ÷ 最短采集周期），否则会持续积压。</div>
                   </div>
                   <div class="fld"><label>补传主题（Topic）</label><input id="fwMqttResumeTopic" value="" placeholder="留空则与数据主题相同（仅靠 latest=false 区分）" />
-                    <div class="d-hint">断线恢复后的补传批次发到这个主题，实时数据仍走上面的「数据主题 / 附加主题」；留空则与实时共用主题、靠 latest=false 区分。</div>
+                    <div class="d-hint">补传批次发到这个主题；留空则与实时共用主题，靠 latest=false 区分。</div>
                   </div>
                 </div>
                 <div class="fw-resume-check" id="fwResumeCheck" role="status">
@@ -382,10 +386,10 @@
                 <div class="fp-fsec">Webhook · 高级设置<span class="tag">报警回调 / 请求头 / 自定义 CA / 双向认证 / 响应体判定已接入</span></div>
                 <div class="fp-frow">
                   <div class="fld full"><label>报警回调路径<span class="hint">选填 · 以 / 开头 · 留空复用数据回调地址</span></label><input id="fwHookAlarmPath" value="" placeholder="如 /api/alarm；留空则报警复用数据回调地址" />
-                    <div class="d-hint">填写后点位报警/系统磁盘告警发到同一主机端口下的该路径，走独立持久化队列与重试，与数据上报互不阻塞；留空则复用数据回调地址。</div>
+                    <div class="d-hint">填写后报警发到同一主机端口下的该路径，走独立持久化队列与重试，与数据上报互不阻塞。</div>
                   </div>
                   <div class="fld full"><label>自定义请求头</label><textarea id="fwHookHeader" rows="2" placeholder="每行一条，形如 Key: Value">X-Source: gateway</textarea>
-                    <div class="d-hint">每行一条「名称: 值」；认证方式（Token / Basic）会写入 Authorization 头并覆盖自定义头，选择认证方式时请勿在此重复填写 Authorization。</div>
+                    <div class="d-hint">每行一条「名称: 值」；认证方式会写入 Authorization 头并覆盖自定义头，请勿在此重复填写 Authorization。</div>
                   </div>
                 </div>
                 <div class="fp-frow fw-pair-row">
@@ -395,7 +399,7 @@
                       <option>HTTPS · 自定义 CA</option>
                       <option value="HTTPS · 双向认证">HTTPS · 双向认证</option>
                     </select>
-                    <div class="d-hint" id="fwHookTlsHint">明文 HTTP，默认端口 80；切换 HTTPS 且端口未手改时自动切到 443。支持系统 CA、自定义 CA 与客户端证书双向认证。</div>
+                    <div class="d-hint" id="fwHookTlsHint">明文 HTTP，默认端口 80；切换 HTTPS 且端口未手改时自动切到 443。</div>
                   </div>
                   <div class="fld off" id="fldHookCaCert"><label>CA 证书<span class="hint">选填 · 自定义 CA / 双向认证生效</span></label><input id="fwHookCaCert" value="" placeholder="网关设备路径，如 /etc/gateway/ca.pem" /></div>
                 </div>
@@ -405,7 +409,7 @@
                 </div>
                 <div class="fp-frow">
                   <div class="fld"><label>成功响应体判定<span class="hint">字段==值，如 code==0</span></label><input id="fwHookOkBody" value="" placeholder="留空只看 HTTP 2xx；如 code==0" />
-                    <div class="d-hint">2xx 后解析 JSON 响应体并校验字段值；不匹配按失败进入重试，耗尽后记录丢弃指标。</div>
+                    <div class="d-hint">2xx 后解析 JSON 并校验字段值；不匹配按失败重试，耗尽后丢弃。</div>
                   </div>
                 </div>
               </div>
@@ -522,7 +526,7 @@
                 <span class="hint" id="fwStUpdated">—</span>
               </div>
               <div class="sp">
-                <button class="btn-light" id="fwStRefresh" type="button" title="立即刷新北向运行状态（GET /api/north/status）"><svg class="icon"><use href="#i-activity"/></svg>刷新</button>
+                <button class="btn-light" id="fwStRefresh" type="button" title="立即刷新北向运行状态"><svg class="icon"><use href="#i-activity"/></svg>刷新</button>
               </div>
             </div>
             <div class="fw-st-wrap" id="fwStBody">
@@ -545,6 +549,7 @@
         <button type="button" class="fr-drawer-x" id="frDrawerClose" title="关闭（Esc）" aria-label="关闭规则编辑">×</button>
       </div>
       <div class="fr-drawer-body">
+        <div class="fw-testbar err" id="frFormErr" role="alert" hidden></div>
         <div class="fr-form-grid">
           <!-- 分三段引导：类型 → 范围 → 发送方式；新手按 ①②③ 顺序填即可，不用先理解术语 -->
           <div class="fr-sec"><b>① 规则类型</b><span class="hint">先选这条规则上报什么</span></div>
@@ -1559,6 +1564,7 @@
     <div class="modal-head"><h2 id="fwPresetTitle">场景预设</h2><button class="modal-x" id="fwPresetX" title="关闭">×</button></div>
     <div class="modal-body">
       <p class="modal-note" id="fwPresetNote">预设保存协议、地址与全部参数（不含上送规则）；内置预设随版本更新，自定义预设可重命名 / 删除。</p>
+      <div class="fw-testbar err" id="fwPresetErr" role="alert" hidden></div>
       <div class="fw-preset-tools">
         <input id="fwPresetSearch" type="search" placeholder="搜索预设名称 / 说明" aria-label="搜索预设" title="搜索预设名称与说明">
         <button class="btn-light" id="fwPresetExport" type="button" title="把自定义预设导出为 JSON">导出</button>

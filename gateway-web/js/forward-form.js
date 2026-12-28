@@ -86,7 +86,7 @@ function syncFwPolicyAvailability(){
   }else if(hasEff){
     extra = `当前生效目标：${escHtml(effName)}（策略与上报周期作用于全部点位）。`;
   }
-  scope.innerHTML = '这里统一配置全部数据点的上报策略与上报周期；本地历史与实时画面始终保留原始样本。'
+  scope.innerHTML = '统一配置全部数据点的上报策略与上报周期；本地历史与实时画面始终保留原始样本。'
     + '<strong>报警事件不走这里</strong>：点位报警、系统告警走独立事件通道，出现即发；报警规则只在网关本地生效。'
     + (extra ? ' ' + extra : '');
 }
@@ -97,7 +97,7 @@ function syncFwTransportAvailability(proto){
   ['fwTransportSec','fwLimitSec'].forEach(id => { const el = $('#' + id); if(el) el.hidden = !webhook; });
   ['fwSendTimeout','fwSendRetry','fwSendMaxPts'].forEach(id => { const el = $('#' + id); if(el) el.disabled = !webhook; });
   const hint = $('#fwSendSupportHint');
-  if(hint) hint.textContent = 'Webhook 已接入单次发送超时、最大尝试次数（含首次）与单报文最多测点数；重试间隔由后端指数退避自动处理，不提供配置。';
+  if(hint) hint.textContent = '重试间隔由后端指数退避自动处理，无需配置。';
 }
 /* 布尔项统一为开关：隐藏域沿用原下拉的 value 口径，校验 / 脏检查 / 预览逻辑无需改口径；
    开关的 aria-checked 与右侧文字由隐藏域值反推，保证以代码改值（回填 / 导入 / 重置）后也同步 */
@@ -587,15 +587,15 @@ function applyFwProto(proto){
     hookTlsHint.textContent = hookTls === 'HTTPS · 校验证书' ? '用网关系统 CA 校验证书，默认端口 443'
       : hookTls === 'HTTPS · 自定义 CA' ? '用下方自定义 CA 证书校验证书，默认端口 443'
       : hookTls === 'HTTPS · 双向认证' ? '用下方客户端证书/私钥进行双向认证，可选自定义 CA 校验证书，默认端口 443'
-      : '明文 HTTP，默认端口 80；切换 HTTPS 且端口未手改时自动切到 443。支持系统 CA、自定义 CA 与双向认证。';
+      : '明文 HTTP，默认端口 80；切换 HTTPS 且端口未手改时自动切到 443。';
     hookTlsHint.classList.toggle('warn', false);
   }
-  /* 断点续传全量参数已接入：开关 / 缓存位置 / 上限 / 写满策略 / 补传限速 / 补传主题 */
+  /* 断点续传参数：开关 / 缓存位置 / 上限 / 写满策略 / 补传限速 / 补传主题 */
   ['fwMqttResumeStore', 'fwMqttResumeMax', 'fwMqttResumePolicy', 'fwMqttResumeRate', 'fwMqttResumeTopic'].forEach(id => {
     const el = $('#' + id); if(el) el.disabled = false;
   });
   const resumeHint = $('#fwMqttResumeHint');
-  if(resumeHint) resumeHint.textContent = '启用后未确认报文写入 outbox，断线恢复后按补传主题与限速重放；关闭后不写 outbox、不做 outbox 重放。';
+  if(resumeHint) resumeHint.textContent = '启用后未确认报文写入 outbox，断线恢复后按补传主题与限速重放。';
   syncFwSwitches();
   updateFwResumeCheck();
   updateFwSendEst();

@@ -75,14 +75,14 @@ const FW_PROTO_GROUPS = {
             'fwMqttResume','fwMqttResumeExplicit','fwMqttResumeStore','fwMqttResumeMax','fwMqttResumePolicy','fwMqttResumeRate','fwMqttResumeTopic'],
     keys:  ['clientId','mqttClientId','topic','alarmTopic','qos','mqttVer','cleanSession','sessionExpiry','tls','auth','user','pass','caCert','clientCert','clientKey','keep','reconnect','ackTimeout','will','willPayload',
             'resume','resumeExplicit','resumeStore','resumeMax','resumePolicy','resumeRate','resumeTopic'],
-    hint:'MQTT：按主题发布采集数据，数据主题形如 /gateway/<工程>/<数据集>；支持 MQTT 3.1.1 与 5.0、Clean Session、MQTT 5.0 会话过期时间、QoS 确认超时、断线重连指数退避、TLS 单向/双向（自定义 CA 与客户端证书/私钥）、自定义报警主题、遗嘱主题/内容、断点续传全量参数（开关/位置/上限/写满策略/限速/补传主题）；QoS 决定送达语义（0 最多一次 / 1 至少一次 / 2 恰好一次）。'
+    hint:'MQTT：向 Broker 发布采集数据，数据主题形如 /gateway/<工程>/<数据集>；支持 MQTT 3.1.1 / 5.0、QoS 0/1/2、TLS 单向/双向与断点续传。'
   },
   'Webhook': {
     fields:['fwHookPath','fwHookAlarmPath','fwHookMethod','fwHookAuth','fwHookToken','fwHookGatewayId','fwHookHeader',
             'fwHookTls','fwHookCaCert','fwHookClientCert','fwHookClientKey','fwHookOkBody'],
     keys:  ['path','alarmPath','method','auth','token','clientId','header',
             'tls','caCert','clientCert','clientKey','okBody'],
-    hint:'Webhook：向目标地址发起 POST/PUT + JSON 回调，路径形如 /api/<数据集>；连接加密支持 HTTP / HTTPS（系统 CA、自定义 CA 或客户端证书双向认证）；支持请求方法、网关标识、自定义请求头、报警回调路径、成功响应体判定、发送超时、最大尝试次数（含首次）与单报文最多测点数，重试间隔由后端指数退避自动处理，成功按 2xx + 可选响应体判定。'
+    hint:'Webhook：向目标地址发起 POST/PUT + JSON 回调，路径形如 /api/<数据集>；支持 HTTP/HTTPS、Token/Basic 认证、自定义请求头与响应体判定。'
   }
 };
 /* 附加发布主题：模型存字符串数组（opts.MQTT.extraTopics），表单 textarea 每行/逗号/分号分隔。

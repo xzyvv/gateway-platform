@@ -1,4 +1,22 @@
 /* 拆分自 forward.js：规则编辑器、页签切换与规则表单提交 */
+/* 规则表单校验失败提示：常驻抽屉顶部并定位出错控件，用户改选后即可重试，不靠会消失的 toast */
+function frShowErr(msg, sel){
+  const box = $('#frFormErr');
+  if(box){ box.textContent = msg; box.hidden = false; }
+  if(sel){
+    const el = $(sel);
+    if(el){
+      if(el.scrollIntoView) el.scrollIntoView({block:'center'});
+      if(el.focus) el.focus({preventScroll:true});
+    }
+  }
+}
+function frClearErr(){
+  const box = $('#frFormErr');
+  if(!box) return;
+  box.hidden = true;
+  box.textContent = '';
+}
 /* 编辑既有规则：把规则值填回同一个表单，确认时原位替换 */
 function openRuleEditor(r, i){
   /* 正在编辑的表单有未保存修改：打开另一条规则前先确认，避免无提示覆盖 */
@@ -260,23 +278,24 @@ $('#fwRuleForm').addEventListener('keydown', e => {
 });
 /* 应用 / 保存共用一套校验与写回：close=false 只刷新表格，表单留着继续配；close=true 收起表单 */
 function applyRuleForm(close){
+  frClearErr();
   const t = fwTargets[fwCur];
-  if(!t){ toast('请先新建一个上送目标'); return false; }
+  if(!t){ frShowErr('请先新建一个上送目标'); return false; }
   if(!t.rules) t.rules = [];
   const rules = t.rules;
   const editing = fwEditRule >= 0 && !!rules[fwEditRule];
   /* 报警事件：不绑周期 / 死区，按级别过滤 + 设备 / 测点范围，可选是否补发恢复事件 */
   if($('#frKind').value === 'alarm'){
     const levels = frLevelsFromDom();
-    if(!levels.length){ toast('请至少勾选一个报警级别'); return false; }
+    if(!levels.length){ frShowErr('请至少勾选一个报警级别', '#frLevels input'); return false; }
     /* 范围：全部测点模式只记设备（可为空=全部设备）；指定测点模式记设备 + 测点名 */
     let devSel = [], ptSel = [];
     if(frScopeNow() === 'pick'){
       const devId = $('#frDev').value;
-      if(!deviceMeta[devId]){ toast('请选择设备'); return false; }
+      if(!deviceMeta[devId]){ frShowErr('请选择设备', '#frDev'); return false; }
       const picked = Array.from($$('#frPts input[type="checkbox"]')).filter(cb => cb.checked)
         .map(cb => (devicePoints[devId] || [])[+cb.dataset.i]).filter(Boolean).map(p => p.name);
-      if(!picked.length){ toast('请至少勾选一个测点'); return false; }
+      if(!picked.length){ frShowErr('请至少勾选一个测点', '#frPts input'); return false; }
       devSel = [devId];
       ptSel = picked;
     }else{
@@ -293,8 +312,7 @@ function applyRuleForm(close){
         && sig(frAlarmDevs(r)) === sig(devSel)
         && sig(frAlarmPts(r)) === sig(ptSel));
       if(dup){
-        toast('同级别、同范围的报警事件规则已存在，无需重复添加');
-        if(close){ fwEditRule = -1; closeFrDrawer(); renderForward(); }
+        frShowErr('同级别、同范围的报警事件规则已存在，无需重复添加；请调整级别或范围后再保存', '#frLevels input');
         return false;
       }
     }
@@ -319,26 +337,26 @@ function applyRuleForm(close){
   /* 组装「设备 → 测点」清单：批量模式取每台设备的全部可读测点 */
   let groups = [];
   if(frScopeNow() === 'all'){
-    if(!frDevSel.length){ toast('请至少勾选一台设备'); return false; }
+    if(!frDevSel.length){ frShowErr('请至少勾选一台设备', '#frDevChips input'); return false; }
     groups = frDevSel.map(id => ({devId: id, pts: devicePoints[id] || []}));
   }else{
     const devId = $('#frDev').value;
-    if(!deviceMeta[devId]){ toast('请选择设备'); return false; }
+    if(!deviceMeta[devId]){ frShowErr('请选择设备', '#frDev'); return false; }
     const picked = Array.from($$('#frPts input[type="checkbox"]')).filter(cb => cb.checked)
       .map(cb => (devicePoints[devId] || [])[+cb.dataset.i]).filter(Boolean);
-    if(!picked.length){ toast('请至少勾选一个测点'); return false; }
+    if(!picked.length){ frShowErr('请至少勾选一个测点', '#frPts input'); return false; }
     groups = [{devId: devId, pts: picked}];
   }
   /* 上报策略与批量周期统一在「目标与参数」配置 */
   const cycle = $('#frCycle').value.trim();
-  if(!/^\d+$/.test(cycle) || Number(cycle) < 1){ toast('上送周期必填，且必须是正整数秒'); return false; }
+  if(!/^\d+$/.test(cycle) || Number(cycle) < 1){ frShowErr('上送周期必填，且必须是正整数秒', '#frCycle'); return false; }
   const base = {kind:'point', cycle: cycle + ' s', change:false,
     dead:'—', on: $('#frOn').value === '启用'};
   /* 编辑时原规则指向只写测点：直接拦下，避免保存后悄悄换点 */
   if(editing){
     const old = rules[fwEditRule];
     const op = pointIndexFor(fwRuleDevId(old)).get(old.pt);
-    if(op && op.perm === 'w'){ toast(`「${op.name}」是只写测点，没有可读数据，不能作为转发测点`); return false; }
+    if(op && op.perm === 'w'){ frShowErr(`「${op.name}」是只写测点，没有可读数据，不能作为转发测点`, '#frPts input'); return false; }
   }
   let added = 0, skipped = 0, wOnly = 0, edited = false;
   groups.forEach(g => g.pts.forEach(p => {
@@ -355,14 +373,7 @@ function applyRuleForm(close){
     added++;
   }));
   if(!added){
-    const msg = skipped ? '勾选的测点都已在该目标的上送规则中' : '勾选的测点都不可上送（只写权限）';
-    /* 保存是「收工」动作：没有新增也照样收起表单，行为保持一致 */
-    if(close){
-      fwEditRule = -1;
-      closeFrDrawer();
-      renderForward();
-    }
-    toast(msg);
+    frShowErr(skipped ? '勾选的测点都已在该目标的上送规则中，请改选其他测点' : '勾选的测点都不可上送（只写权限）', '#frPts input');
     return false;
   }
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();

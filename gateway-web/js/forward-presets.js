@@ -5,6 +5,18 @@ let fwPresetQuery = '';
 let fwPresetSearchTimer = 0;
 let fwPresetReturn = null;
 const fwPresetModal = $('#fwPresetModal');
+function fwPresetShowErr(msg){
+  const box = $('#fwPresetErr');
+  if(!box) return;
+  box.textContent = msg;
+  box.hidden = false;
+}
+function fwPresetClearErr(){
+  const box = $('#fwPresetErr');
+  if(!box) return;
+  box.hidden = true;
+  box.textContent = '';
+}
 /* 预设参数预览：把选定预设的连接 / 发送 / 节奏 / 协议参数铺开只读显示，套用前可核对。
    密码与 Token 只显示「已配置」；空值显示「未填」；预览不含上送规则（规则本就按现场另配） */
 const FW_PRESET_KEY_LABELS = {
@@ -119,6 +131,7 @@ function fwFlushPresetSearch(){
   renderFwPresets();
 }
 function openFwPresetModal(){
+  fwPresetClearErr();
   if(!fwPresetModal.classList.contains('open')){
     const active = document.activeElement;
     fwPresetReturn = active && active !== document.body ? active : null;
@@ -139,6 +152,7 @@ function openFwPresetModal(){
   setTimeout(() => { const s = $('#fwPresetSearch'); if(s) s.focus(); }, 0);
 }
 function closeFwPresetModal(){
+  fwPresetClearErr();
   clearTimeout(fwPresetSearchTimer);
   fwPresetSearchTimer = 0;
   const wasOpen = fwPresetModal.classList.contains('open');
@@ -158,7 +172,7 @@ function renderFwPresets(focusSelection){
   const list = $('#fwPresetList');
   if(!list) return;
   const pv = $('#fwPresetPreview');
-  const paintPreview = () => { if(pv) pv.innerHTML = fwPresetPreviewHtml(fwPresets.find(x => x.id === fwPresetSel)); };
+  const paintPreview = () => { if(pv) fwSetHtml(pv, fwPresetPreviewHtml(fwPresets.find(x => x.id === fwPresetSel))); };
   const q = fwPresetQuery.trim().toLowerCase();
   const items = fwPresets.filter(p => !q || (p.name + ' ' + (p.note || '')).toLowerCase().indexOf(q) >= 0);
   /* 搜索过滤后选中项必须仍在可见列表里；否则预览和「用此预设创建目标」会作用到被隐藏的旧选中项 */
@@ -166,13 +180,13 @@ function renderFwPresets(focusSelection){
   const applyBtn = $('#fwPresetApply');
   if(applyBtn) applyBtn.disabled = !fwPresetSel;
   if(!items.length){
-    list.innerHTML = '<div class="fw-preset-empty">没有匹配的预设</div>';
+    fwSetHtml(list, '<div class="fw-preset-empty">没有匹配的预设</div>');
     paintPreview();
     fwLiveSyncPresets();
     if(focusSelection) fwPresetFocusSelected();
     return;
   }
-  list.innerHTML = items.map(p => {
+  fwSetHtml(list, items.map(p => {
     const proto = p.proto === 'Webhook' ? 'Webhook' : 'MQTT';
     const host = p.host ? p.host + ':' + p.port : '未填地址';
     const meta = proto + ' · ' + host + ' · 每 ' + ((p.send && p.send.ptCycle) || '5') + ' s';
@@ -183,7 +197,7 @@ function renderFwPresets(focusSelection){
       + '<div class="fw-preset-meta">' + escHtml(meta) + '</div>'
       + (p.note ? '<div class="fw-preset-note">' + escHtml(p.note) + '</div>' : '') + '</div>'
       + '<div class="fw-preset-acts">' + acts + '</div></div>';
-  }).join('');
+  }).join(''));
   paintPreview();
   fwLiveSyncPresets();
   if(focusSelection) fwPresetFocusSelected();
@@ -259,13 +273,14 @@ function fwExportPresets(){
 }
 function fwImportPresets(text){
   let cfg;
-  try{ cfg = JSON.parse(text); }catch(e){ toast('文件不是合法 JSON'); return; }
+  try{ cfg = JSON.parse(text); }catch(e){ fwPresetShowErr('导入失败：文件不是合法 JSON，请重新选择文件。'); return; }
   if(!cfg || cfg.schema !== FW_PRESET_SCHEMA || !Array.isArray(cfg.presets)){
-    toast('不是北向场景预设文件'); return;
+    fwPresetShowErr('导入失败：不是北向场景预设文件，请确认文件来源。'); return;
   }
   const incoming = cfg.presets.map(p => normFwPreset(Object.assign({}, p, {builtin:false})))
     .filter(p => p && p.name);
-  if(!incoming.length){ toast('文件里没有有效预设'); return; }
+  if(!incoming.length){ fwPresetShowErr('导入失败：文件里没有有效预设。'); return; }
+  fwPresetClearErr();
   let added = 0;
   incoming.forEach(p => {
     p.name = fwPresetImportName(p.name);
@@ -334,8 +349,10 @@ $('#fwPresetImport').addEventListener('click', () => $('#fwPresetFile').click())
 $('#fwPresetFile').addEventListener('change', e => {
   const f = e.target.files && e.target.files[0];
   if(!f) return;
+  fwPresetClearErr();
   const r = new FileReader();
   r.onload = () => fwImportPresets(String(r.result || ''));
+  r.onerror = () => fwPresetShowErr('读取预设文件失败，请重试。');
   r.readAsText(f);
   e.target.value = '';
 });
@@ -401,6 +418,11 @@ function fwDeleteTarget(idx){
 }
 /* 「目标与参数」页签的删除按钮：删当前选中的目标 */
 $('#fwDel').addEventListener('click', () => fwDeleteTarget(fwCur));
+const fwLiveErrRetry = $('#fwLiveErrRetry');
+if(fwLiveErrRetry) fwLiveErrRetry.addEventListener('click', () => {
+  if(fwLiveErrKind === 'presets') fwLiveSyncPresets();
+  else fwLiveSyncTargets();
+});
 /* 报文预览要遍历当前设备全部测点并序列化 JSON：输入类事件统一防抖 150ms，避免每个按键都整段重算 */
 let fwFmtTimer = 0;
 function renderFwFmtSoon(){
@@ -707,8 +729,8 @@ const FW_CERT_PATHS = {
   });
 });
 /* 规则表单任意改动都同步「未保存」标记（字段很多，统一挂在表单上） */
-$('#fwRuleForm').addEventListener('input', syncFrDirty);
-$('#fwRuleForm').addEventListener('change', syncFrDirty);
+$('#fwRuleForm').addEventListener('input', () => { syncFrDirty(); if(typeof frClearErr === 'function') frClearErr(); });
+$('#fwRuleForm').addEventListener('change', () => { syncFrDirty(); if(typeof frClearErr === 'function') frClearErr(); });
 /* 长表单折叠：点分段标题即可收起该段；「高级设置」与断点续传是低频配置，默认收起缩短首屏。
    标题做成可聚焦的分组条（role=button + aria-expanded），键盘 Enter / Space 同样可开合 */
 $$('#fwPaneCfg .fp-fsec').forEach(sec => {

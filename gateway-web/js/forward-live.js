@@ -19,6 +19,7 @@ function syncFrDrawerHead(){
   if(titleEl) titleEl.textContent = fwEditRule >= 0 ? '编辑上送规则' : '新增上送规则';
 }
 function openFrDrawer(){
+  if(typeof frClearErr === 'function') frClearErr();
   const active = document.activeElement;
   const panel = $('#fwRuleForm');
   if(active && active !== document.body && panel && !panel.contains(active)) frDrawerReturn = active;
@@ -33,6 +34,7 @@ function openFrDrawer(){
   if(mask) mask.hidden = false;
 }
 function closeFrDrawer(){
+  if(typeof frClearErr === 'function') frClearErr();
   const panel = $('#fwRuleForm');
   const wasOpen = !!panel && panel.classList.contains('on');
   if(panel){ panel.classList.remove('on'); panel.setAttribute('aria-hidden', 'true'); }
@@ -59,6 +61,39 @@ let fwLiveQueuedSig = '';
 let fwPresetLiveSig = '';
 let fwPresetSavingSig = '';
 let fwPresetQueuedSig = '';
+/* 内容签名守卫：相同 HTML 不重复写 DOM，避免轮询 / 重绘导致闪烁与焦点丢失 */
+function fwSetHtml(el, html){
+  if(!el) return false;
+  if(el._gwHtml === html) return false;
+  el._gwHtml = html;
+  el.innerHTML = html;
+  return true;
+}
+function fwSetText(el, text){
+  if(!el) return false;
+  const v = String(text == null ? '' : text);
+  if(el.textContent === v) return false;
+  el.textContent = v;
+  return true;
+}
+/* 实时保存失败常驻提示：保留本地修改与旧基线，用户可点「重试保存」再次提交 */
+let fwLiveErrKind = '';
+let fwLiveErrMsg = '';
+function fwLiveSetErr(kind, msg){
+  fwLiveErrKind = kind || '';
+  fwLiveErrMsg = msg || '未知错误';
+  const box = $('#fwLiveErr'), txt = $('#fwLiveErrText');
+  if(txt) txt.textContent = '北向配置保存失败：' + fwLiveErrMsg + '（本地修改已保留，可点「重试保存」再次提交）';
+  if(box) box.hidden = false;
+}
+function fwLiveClearErr(kind){
+  if(kind && fwLiveErrKind && fwLiveErrKind !== kind) return;
+  fwLiveErrKind = '';
+  fwLiveErrMsg = '';
+  const box = $('#fwLiveErr');
+  if(box) box.hidden = true;
+  const txt = $('#fwLiveErrText'); if(txt) txt.textContent = '';
+}
 function fwLiveIs(){
   return typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()
     && GwLiveBridge.ready === true;
@@ -73,8 +108,8 @@ function fwPresetCustomsJson(){
   }));
   try{ return JSON.stringify(customs); }catch(e){ return '[]'; }
 }
-window.fwSyncLiveBaseline = function(){ fwLiveLastSig = fwLiveTargetsJson(); };
-window.fwSyncPresetLiveBaseline = function(){ fwPresetLiveSig = fwPresetCustomsJson(); };
+window.fwSyncLiveBaseline = function(){ fwLiveLastSig = fwLiveTargetsJson(); if(typeof fwLiveClearErr === 'function') fwLiveClearErr('targets'); };
+window.fwSyncPresetLiveBaseline = function(){ fwPresetLiveSig = fwPresetCustomsJson(); if(typeof fwLiveClearErr === 'function') fwLiveClearErr('presets'); };
 function fwLiveSyncTargets(){
   if(!fwLiveIs() || typeof GwApi === 'undefined' || !GwApi.saveNorthTargets) return;
   const sig = fwLiveTargetsJson();
@@ -99,6 +134,7 @@ function fwLiveSyncTargets(){
   GwApi.saveNorthTargets(list).then(res => {
     /* 仅在保存成功后推进基线：失败时保持旧基线，同内容可再次触发保存 */
     fwLiveLastSig = sig;
+    if(typeof fwLiveClearErr === 'function') fwLiveClearErr('targets');
     const eff = (res && res.effective) || {};
     const names = [];
     if(eff.mqtt_target) names.push('MQTT ' + eff.mqtt_target);
@@ -115,6 +151,7 @@ function fwLiveSyncTargets(){
     return null;
   }).catch(err => {
     if(typeof toast === 'function') toast('保存北向目标失败：' + ((err && err.message) || '未知错误'));
+    if(typeof fwLiveSetErr === 'function') fwLiveSetErr('targets', (err && err.message) || '未知错误');
     /* 保存失败保留当前表单与模型，不用 pull() 重建模型/重绘覆盖用户输入 */
   }).then(finish);
 }
@@ -140,12 +177,14 @@ function fwLiveSyncPresets(){
   GwApi.saveNorthPresets(list).then(() => {
     /* 仅保存成功后推进基线，失败保持旧基线以允许重试 */
     fwPresetLiveSig = sig;
+    if(typeof fwLiveClearErr === 'function') fwLiveClearErr('presets');
     if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.reloadRemoteCfg === 'function'){
       return GwLiveBridge.reloadRemoteCfg().catch(() => null);
     }
     return null;
   }).catch(err => {
     if(typeof toast === 'function') toast('保存场景预设失败：' + ((err && err.message) || '未知错误'));
+    if(typeof fwLiveSetErr === 'function') fwLiveSetErr('presets', (err && err.message) || '未知错误');
     /* 不再 pull() 覆盖本地未保存修改：保留当前预设内容，用户可修正后重试 */
   }).then(finish);
 }
@@ -172,12 +211,48 @@ function fwPaintTargetStates(){
     if(!t) return;
     const view = fwTargetStateView(t);
     const dot = el.querySelector('.tg-foot .dot');
-    if(dot) dot.className = 'dot' + (view.stCls ? ' ' + view.stCls : '');
+    const dotCls = 'dot' + (view.stCls ? ' ' + view.stCls : '');
+    if(dot && dot.className !== dotCls) dot.className = dotCls;
     const stEl = el.querySelector('.tg-state');
-    if(stEl) stEl.textContent = view.st;
+    if(stEl && stEl.textContent !== view.st) stEl.textContent = view.st;
   });
 }
-/* 把 GET /api/north/status 的通道连接状态回写到目标卡片。
+/* 目标列表口径提示：实时模式显示连接数与状态更新时间，离线模式明确标注为演示数据，
+   状态接口失败时给出失败原因与重试入口，不把旧状态当最新结果 */
+function fwSyncTargetHint(){
+  const el = $('#fwHint');
+  const live = typeof GwApi !== 'undefined' && GwApi.mode === 'live';
+  const total = fwTargets.length;
+  const on = fwTargets.filter(t => t.on).length;
+  const err = (typeof fwStTargetErr === 'string') ? fwStTargetErr : '';
+  const at = (typeof fwStTargetAt === 'number') ? fwStTargetAt : 0;
+  const clock = at ? (typeof fwStTime === 'function' ? fwStTime(at) : '') : '';
+  let text, title = '';
+  if(!live){
+    text = '离线演示模式 · ' + total + ' 个目标 · ' + on + ' 启用（连接状态为演示数据）';
+    title = '当前未连接网关，连接状态来自演示数据；切换到实时模式后按网关运行状态刷新';
+  }else if(err){
+    text = total + ' 个目标 · ' + on + ' 启用 · 连接状态读取失败' + (at ? '（显示 ' + clock + ' 的状态）' : '');
+    title = '读取北向运行状态失败：' + err + '；已保留上次状态，可点「重试」';
+  }else if(!at){
+    text = total + ' 个目标 · ' + on + ' 启用 · 连接状态加载中…';
+    title = '正在读取网关北向运行状态';
+  }else{
+    const conn = fwTargets.filter(t => t.on && t.state === '已连接').length;
+    text = total + ' 个目标 · ' + on + ' 启用 · ' + conn + ' 已连接 · 状态更新于 ' + clock;
+    title = '连接状态由网关运行时上报，每 5 秒自动刷新';
+  }
+  if(el){
+    if(el.textContent !== text) el.textContent = text;
+    if(el.title !== title) el.title = title;
+  }
+  const retry = $('#fwStSyncRetry');
+  if(retry){
+    const show = live && !!err;
+    if(retry.hidden !== !show) retry.hidden = !show;
+  }
+}
+/* 把网关北向运行状态的通道连接状态回写到目标卡片。
    运行时只映射首条启用的同协议目标；未拿到通道状态时保持「待连接」，不冒充已连接。 */
 function fwApplyRuntimeTargetStates(data){
   if(typeof fwTargets === 'undefined' || !Array.isArray(fwTargets)) return false;
@@ -203,15 +278,22 @@ function fwApplyRuntimeTargetStates(data){
   if(changed) fwPaintTargetStates();
   return changed;
 }
+let fwTgtsSig = '';
 function renderForward(){
   fwLiveSyncTargets();
   const keepFocus = captureFwFocus();
-  $('#fwHint').textContent = fwTargets.length + ' 个目标 · ' + fwTargets.filter(t => t.on).length + ' 启用';
-  $('#fwTgts').innerHTML = fwTargets.map((t, i) => {
-    const view = fwTargetStateView(t);
-    const st = view.st, stCls = view.stCls;
-    const addrText = (t.host ? t.host + ':' + t.port : '未配置地址') + ' · ' + fwSummary(t);
-    return `
+  /* 切换目标 / 重绘时作废在途连通检测并恢复按钮，避免旧结果回填到新目标 */
+  fwConnSeq++;
+  const pingBtn = $('#fwPing'); if(pingBtn) pingBtn.disabled = false;
+  fwSyncTargetHint();
+  const liveMode = typeof GwApi !== 'undefined' && GwApi.mode === 'live';
+  const cardSig = JSON.stringify([fwCur, fwTargets.map((t, i) => [i, t.name, t.proto, t.host, t.port, !!t.on, (t.rules || []).length, fwSummary(t)])]);
+  if(cardSig !== fwTgtsSig){
+    $('#fwTgts').innerHTML = fwTargets.map((t, i) => {
+      const view = fwTargetStateView(t);
+      const st = view.st, stCls = view.stCls;
+      const addrText = (t.host ? t.host + ':' + t.port : '未配置地址') + ' · ' + fwSummary(t);
+      return `
     <div class="fp-tgt ${i === fwCur ? 'sel' : ''}" data-i="${i}" tabindex="0" role="button" aria-pressed="${i === fwCur}">
       <div class="tg-top">
         <span class="tg-name" title="${escHtml(t.name)}">${escHtml(t.name)}</span>
@@ -222,73 +304,76 @@ function renderForward(){
         <button class="tg-del" type="button" data-del="${i}" title="删除该目标及其上送规则" aria-label="删除目标「${escHtml(t.name)}」"><svg class="icon"><use href="#i-trash"/></svg></button>
       </div>
       <div class="tg-addr" title="${escHtml(addrText)}">${escHtml(addrText)}</div>
-      <div class="tg-foot" title="连接状态（由网关运行时上报）">
+      <div class="tg-foot" title="${liveMode ? '连接状态（由网关运行时上报）' : '演示状态（离线模式不读取网关运行状态）'}">
         <span class="tag tg-proto">${escHtml(t.proto)}</span>
         <span class="dot ${stCls}"></span><span class="tg-state">${escHtml(st)}</span>
         <span>·</span><span>${(t.rules || []).length} 条规则</span>
       </div>
     </div>`;
-  }).join('') || '<div class="fp-empty">暂无上送目标，点右上角「新建目标」创建</div>';
-  $$('#fwTgts .fp-tgt').forEach(el => el.addEventListener('click', e => {
-    if(e.target.closest('[data-sw]') || e.target.closest('[data-del]')) return;
-    const next = +el.dataset.i;
-    if(next === fwCur) return;
-    /* 切换目标会重绘表单：有未保存修改先确认，不静默自动保存也不静默丢弃 */
-    if(fwFormDirty() && !confirm('当前目标有未保存的修改，切换后本次修改将丢失，是否继续？')) return;
-    /* 规则表单里未保存的改动同样会随切换丢失 */
-    if(fwRuleFormDirty() && !confirm('上送规则还有未保存的修改，切换目标后本次编辑将丢失，是否继续？')) return;
-    fwEditRule = -1;
-    closeFrDrawer();
-    fwCur = next;
-    /* 换目标时清空规则筛选与页码，避免沿用上一个目标的筛选条件 */
-    fwRulePage = 0; fwRuleDevFilter = ''; fwRuleDrvFilter = ''; fwRuleChFilter = ''; fwRuleQuery = ''; fwRuleKind = '';
-    if($('#fwRuleSearch')) $('#fwRuleSearch').value = '';
-    renderForward();
-    fwRuleScrollTop();
-  }));
-  $$('#fwTgts [data-sw]').forEach(el => el.addEventListener('click', e => {
-    e.stopPropagation();
-    const idx = +el.dataset.sw;
-    const t = fwTargets[idx];
-    if(!t) return;
-    const turningOn = !t.on;
-    /* 开关会触发整页重绘：当前表单先静默校验；有未保存的错误就停在原地并定位，
-       不带着看不见的错误继续操作，也不丢掉用户输入 */
-  const curChk = commitFwForm(true);
-    if(!curChk.ok && (fwFormDirty() || (turningOn && idx === fwCur))){
-      showFwFormError(curChk.msg, curChk.field);
-      return;
-    }
-    if(turningOn){
-      /* 启用前必须有完整配置：当前目标用刚校验过的表单，其他目标从模型校验 */
-      const chk = idx === fwCur ? curChk : fwCheckTarget(t, fwModelForm(t), idx);
-      if(!chk.ok){
-        if(idx === fwCur) showFwFormError(chk.msg, chk.field);
-        else toast(`目标「${t.name}」配置不完整：${chk.msg}。请先补全后再启用`);
+    }).join('') || '<div class="fp-empty">暂无上送目标，点右上角「新建目标」创建</div>';
+    $$('#fwTgts .fp-tgt').forEach(el => el.addEventListener('click', e => {
+      if(e.target.closest('[data-sw]') || e.target.closest('[data-del]')) return;
+      const next = +el.dataset.i;
+      if(next === fwCur) return;
+      /* 切换目标会重绘表单：有未保存修改先确认，不静默自动保存也不静默丢弃 */
+      if(fwFormDirty() && !confirm('当前目标有未保存的修改，切换后本次修改将丢失，是否继续？')) return;
+      /* 规则表单里未保存的改动同样会随切换丢失 */
+      if(fwRuleFormDirty() && !confirm('上送规则还有未保存的修改，切换目标后本次编辑将丢失，是否继续？')) return;
+      fwEditRule = -1;
+      closeFrDrawer();
+      fwCur = next;
+      /* 换目标时清空规则筛选与页码，避免沿用上一个目标的筛选条件 */
+      fwRulePage = 0; fwRuleDevFilter = ''; fwRuleDrvFilter = ''; fwRuleChFilter = ''; fwRuleQuery = ''; fwRuleKind = '';
+      if($('#fwRuleSearch')) $('#fwRuleSearch').value = '';
+      renderForward();
+      fwRuleScrollTop();
+    }));
+    $$('#fwTgts [data-sw]').forEach(el => el.addEventListener('click', e => {
+      e.stopPropagation();
+      const idx = +el.dataset.sw;
+      const t = fwTargets[idx];
+      if(!t) return;
+      const turningOn = !t.on;
+      /* 开关会触发整页重绘：当前表单先静默校验；有未保存的错误就停在原地并定位，
+         不带着看不见的错误继续操作，也不丢掉用户输入 */
+      const curChk = commitFwForm(true);
+      if(!curChk.ok && (fwFormDirty() || (turningOn && idx === fwCur))){
+        showFwFormError(curChk.msg, curChk.field);
         return;
       }
-    }
-    t.on = turningOn;
-    if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
-    /* 启用只代表允许上送，不再冒充「已连接」；真正的连接状态由运行时上报 */
-    t.state = turningOn ? '待连接' : '未启用';
-    toast(`「${t.name}」已${turningOn ? '启用，等待连接' : '停用'}`);
-    renderForward();
-  }));
-  /* 键盘：目标卡片 Enter / Space 切换，开关 Enter / Space 启停 */
-  $$('#fwTgts .fp-tgt').forEach(el => el.addEventListener('keydown', e => {
-    if(e.target !== el) return;                 /* 卡片内的删除 / 开关按钮自行处理键盘，不能被父卡片吞掉 */
-    if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); el.click(); }
-  }));
-  $$('#fwTgts [data-sw]').forEach(el => el.addEventListener('keydown', e => {
-    if(e.target !== el) return;
-    if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); e.stopPropagation(); el.click(); }
-  }));
-  /* 卡片上的快捷删除：不切到「目标与参数」页签也能删（新建目标后想撤销最常踩的坑） */
-  $$('#fwTgts [data-del]').forEach(el => el.addEventListener('click', e => {
-    e.stopPropagation();
-    fwDeleteTarget(+el.dataset.del);
-  }));
+      if(turningOn){
+        /* 启用前必须有完整配置：当前目标用刚校验过的表单，其他目标从模型校验 */
+        const chk = idx === fwCur ? curChk : fwCheckTarget(t, fwModelForm(t), idx);
+        if(!chk.ok){
+          if(idx === fwCur) showFwFormError(chk.msg, chk.field);
+          else toast(`目标「${t.name}」配置不完整：${chk.msg}。请先补全后再启用`);
+          return;
+        }
+      }
+      t.on = turningOn;
+      if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
+      /* 启用只代表允许上送，不再冒充「已连接」；真正的连接状态由运行时上报 */
+      t.state = turningOn ? '待连接' : '未启用';
+      toast(`「${t.name}」已${turningOn ? '启用，等待连接' : '停用'}`);
+      renderForward();
+    }));
+    /* 键盘：目标卡片 Enter / Space 切换，开关 Enter / Space 启停 */
+    $$('#fwTgts .fp-tgt').forEach(el => el.addEventListener('keydown', e => {
+      if(e.target !== el) return;                 /* 卡片内的删除 / 开关按钮自行处理键盘，不能被父卡片吞掉 */
+      if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); el.click(); }
+    }));
+    $$('#fwTgts [data-sw]').forEach(el => el.addEventListener('keydown', e => {
+      if(e.target !== el) return;
+      if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); e.stopPropagation(); el.click(); }
+    }));
+    /* 卡片上的快捷删除：不切到「目标与参数」页签也能删（新建目标后想撤销最常踩的坑） */
+    $$('#fwTgts [data-del]').forEach(el => el.addEventListener('click', e => {
+      e.stopPropagation();
+      fwDeleteTarget(+el.dataset.del);
+    }));
+    fwTgtsSig = cardSig;
+  }
+  fwPaintTargetStates();
   const cur = fwTargets[fwCur];
   setFwActionsEnabled(!!cur);
   /* 目标被删光：清空右侧表单与规则，避免残留上一个目标的内容 */
@@ -308,7 +393,7 @@ function renderForward(){
     updateFwSendEst();
     $$('.fp-pgroup').forEach(el => el.classList.remove('on'));
     $('#fwProtoHint').textContent = '新建目标后可配置协议参数。';
-    $('#fwRules').innerHTML = '<tr><td colspan="7" class="fp-empty">暂无上送规则</td></tr>';
+    fwSetHtml($('#fwRules'), '<tr><td colspan="7" class="fp-empty">暂无上送规则</td></tr>');
     $('#fwRuleHint').textContent = '已启用 0 / 共 0';
     $('#fwTabN').textContent = '0';
     $('#fwRulePageInfo').textContent = '';

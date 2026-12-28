@@ -3618,6 +3618,153 @@ async function testOverviewOptimizations(){
   });
 }
 
+/* ---------- 第十六批：北向配置页四方面优化 ---------- */
+async function testForwardOptimizations(){
+  const extractFn = (src, name) => {
+    let start = src.indexOf('function ' + name + '(');
+    assert.ok(start >= 0, `未找到函数 ${name}`);
+    let i = src.indexOf('{', start);
+    assert.ok(i > start, `函数 ${name} 缺少函数体`);
+    let depth = 0, quote = null, lineComment = false, blockComment = false;
+    for(; i < src.length; i++){
+      const ch = src[i], next = src[i + 1];
+      if(lineComment){ if(ch === String.fromCharCode(10)) lineComment = false; continue; }
+      if(blockComment){ if(ch === '*' && next === '/'){ blockComment = false; i++; } continue; }
+      if(quote){ if(ch === String.fromCharCode(92)){ i++; continue; } if(ch === quote) quote = null; continue; }
+      if(ch === '/' && next === '/'){ lineComment = true; i++; continue; }
+      if(ch === '/' && next === '*'){ blockComment = true; i++; continue; }
+      if(ch === '"' || ch === "'" || ch === '`'){ quote = ch; continue; }
+      if(ch === '{') depth++;
+      else if(ch === '}'){ depth--; if(depth === 0) return src.slice(start, i + 1); }
+    }
+    assert.fail(`函数 ${name} 结束位置未找到`);
+  };
+  const readHtml = () => fs.readFileSync(path.resolve(JS_DIR, '..', 'workbench-ui.html'), 'utf8');
+
+  check('北向口径：目标列表提示区分离线演示/加载中/已连接/读取失败，并提供状态重试', () => {
+    const fw = read('forward.js');
+    const status = read('fw-status.js');
+    const html = readHtml();
+    const els = {
+      '#fwHint': { textContent: '', title: '' },
+      '#fwStSyncRetry': { hidden: true }
+    };
+    const ctx = vm.createContext({
+      $: sel => els[sel] || null,
+      GwApi: { mode: 'mock' },
+      fwTargets: [
+        { name: 'a', on: true, state: '已连接' },
+        { name: 'b', on: true, state: '待连接' },
+        { name: 'c', on: false, state: '未启用' }
+      ],
+      fwStTargetAt: 0,
+      fwStTargetErr: '',
+      fwStTime: () => '12:00:00'
+    });
+    vm.runInContext(extractFn(fw, 'fwSyncTargetHint') + '\n;globalThis.hint = fwSyncTargetHint;', ctx);
+    ctx.hint();
+    assert.ok(els['#fwHint'].textContent.includes('离线演示模式') && els['#fwHint'].textContent.includes('连接状态为演示数据'), '离线模式未标注连接状态为演示数据');
+    assert.ok(els['#fwHint'].textContent.includes('3 个目标') && els['#fwHint'].textContent.includes('2 启用'), '目标计数缺失');
+    assert.equal(els['#fwStSyncRetry'].hidden, true, '离线模式不应显示状态重试');
+    ctx.GwApi.mode = 'live';
+    ctx.hint();
+    assert.ok(els['#fwHint'].textContent.includes('连接状态加载中'), '实时模式首次加载未显示加载中');
+    ctx.fwStTargetAt = Date.now();
+    ctx.hint();
+    assert.ok(els['#fwHint'].textContent.includes('1 已连接') && els['#fwHint'].textContent.includes('状态更新于 12:00:00'), '实时模式未显示连接数与状态更新时间');
+    assert.equal(els['#fwStSyncRetry'].hidden, true);
+    ctx.fwStTargetErr = 'timeout';
+    ctx.hint();
+    assert.ok(els['#fwHint'].textContent.includes('连接状态读取失败'), '状态读取失败未在目标列表提示');
+    assert.ok(els['#fwHint'].title.includes('timeout') && els['#fwHint'].title.includes('重试'), '失败提示缺少原因或重试指引');
+    assert.equal(els['#fwStSyncRetry'].hidden, false, '状态读取失败未显示重试按钮');
+    assert.ok(html.includes('id="fwStSyncRetry"'), '缺少目标状态重试按钮');
+    assert.ok(status.includes("fwStTargetErr = (e && e.message) ? e.message : '请求失败'") && status.includes('fwSyncTargetHint();'), '状态同步失败未记录并刷新提示');
+    assert.ok(status.includes('● 未连接') && !status.includes('连接异常'), '状态页与目标卡片断连口径未统一');
+    assert.ok(fw.includes('演示状态（离线模式不读取网关运行状态）'), '离线模式目标卡片未标注演示状态');
+  });
+
+  check('北向失败反馈：实时保存失败常驻可重试，规则校验常驻定位，预设导入失败有提示', () => {
+    const fw = read('forward.js');
+    const html = readHtml();
+    ['id="fwLiveErr"', 'id="fwLiveErrRetry"', 'id="frFormErr"', 'id="fwPresetErr"'].forEach(s => assert.ok(html.includes(s), '缺少 ' + s));
+    assert.ok(fw.includes("fwLiveSetErr('targets'") && fw.includes("fwLiveSetErr('presets'"), '实时保存失败未设置常驻错误');
+    assert.ok(fw.includes('本地修改已保留，可点「重试保存」再次提交'), '保存失败提示缺少恢复指引');
+    assert.ok(fw.includes("fwLiveClearErr('targets')") && fw.includes("fwLiveClearErr('presets')"), '保存成功后未清除对应错误');
+    assert.ok(fw.includes("fwLiveErrKind === 'presets'"), '重试保存未区分目标/预设');
+    assert.ok(fw.includes("fwPresetShowErr('导入失败：文件不是合法 JSON") && fw.includes('r.onerror = () => fwPresetShowErr'), '预设导入失败未常驻提示');
+    assert.ok(fw.includes("frShowErr('请至少勾选一台设备', '#frDevChips input')") && fw.includes("frShowErr('上送周期必填，且必须是正整数秒', '#frCycle')"), '规则校验失败未常驻提示并定位字段');
+    assert.ok(fw.includes('fwConnSeq++;') && fw.includes("if(pingBtn) pingBtn.disabled = false;"), '重绘未作废在途连通检测');
+    const errEls = { '#fwLiveErr': { hidden: true }, '#fwLiveErrText': { textContent: '' } };
+    const ctx = vm.createContext({ $: sel => errEls[sel] || null });
+    vm.runInContext('let fwLiveErrKind = "", fwLiveErrMsg = "";\n'
+      + extractFn(fw, 'fwLiveSetErr') + '\n' + extractFn(fw, 'fwLiveClearErr')
+      + '\n;globalThis.setErr = fwLiveSetErr; globalThis.clearErr = fwLiveClearErr;', ctx);
+    ctx.setErr('targets', '网关超时');
+    assert.equal(errEls['#fwLiveErr'].hidden, false);
+    assert.ok(errEls['#fwLiveErrText'].textContent.includes('网关超时') && errEls['#fwLiveErrText'].textContent.includes('重试保存'));
+    ctx.clearErr('presets');
+    assert.equal(errEls['#fwLiveErr'].hidden, false, '清除其他类型错误时不应清掉目标保存错误');
+    ctx.clearErr('targets');
+    assert.equal(errEls['#fwLiveErr'].hidden, true);
+    const frEls = {
+      '#frFormErr': { hidden: true, textContent: '' },
+      '#frCycle': { focused: false, scrolled: false, focus(){ this.focused = true; }, scrollIntoView(){ this.scrolled = true; } }
+    };
+    const ctx2 = vm.createContext({ $: sel => frEls[sel] || null });
+    vm.runInContext(extractFn(fw, 'frShowErr') + '\n' + extractFn(fw, 'frClearErr') + '\n;globalThis.showErr = frShowErr; globalThis.clearErr = frClearErr;', ctx2);
+    ctx2.showErr('上送周期必填', '#frCycle');
+    assert.equal(frEls['#frFormErr'].hidden, false);
+    assert.equal(frEls['#frFormErr'].textContent, '上送周期必填');
+    assert.ok(frEls['#frCycle'].focused && frEls['#frCycle'].scrolled, '规则校验失败未聚焦滚动到出错字段');
+    ctx2.clearErr();
+    assert.equal(frEls['#frFormErr'].hidden, true);
+    assert.equal(frEls['#frFormErr'].textContent, '');
+  });
+
+  check('北向信息减负：去掉接口路径与重复长提示，收敛协议与字段说明', () => {
+    const fw = read('forward.js');
+    const status = read('fw-status.js');
+    const html = readHtml();
+    assert.ok(!status.includes('GET /api/north/status') && !fw.includes('GET /api/north/status') && !html.includes('GET /api/north/status'), '状态接口路径仍展示给用户');
+    assert.ok(!fw.includes('断点续传全量参数') && !fw.includes('连接加密支持 HTTP / HTTPS（系统 CA、自定义 CA 或客户端证书双向认证）'), '协议说明仍罗列全部能力');
+    assert.ok(!html.includes('Webhook 已接入单次发送超时') && html.includes('重试间隔由后端指数退避自动处理，无需配置。'), 'Webhook 传输提示未收敛');
+    assert.ok(!html.includes('多主题部分失败时整批确认') && !html.includes('初始值 ×2 递增 6 档'), 'MQTT 字段说明仍冗长');
+    assert.ok(html.includes('5.0 走独立连接，支持会话过期时间与 Clean Start') && html.includes('覆盖最旧：淘汰最旧数据'), '长提示未替换为精简文案');
+    assert.ok(status.includes('数据来源：网关北向运行状态') && status.includes('当前为离线演示模式，北向运行状态需连接真实网关后查看'), '状态页数据来源/离线说明未收敛');
+  });
+
+  check('北向性能：内容签名守卫跳过重复 DOM 写入，目标卡片不重复重建与重绑监听', () => {
+    const fw = read('forward.js');
+    const status = read('fw-status.js');
+    let writes = 0, textWrites = 0;
+    const el = { _html: '', _text: '' };
+    Object.defineProperty(el, 'innerHTML', { get(){ return this._html; }, set(v){ this._html = v; writes++; } });
+    Object.defineProperty(el, 'textContent', { get(){ return this._text; }, set(v){ this._text = v; textWrites++; } });
+    const ctx = vm.createContext({});
+    vm.runInContext(extractFn(fw, 'fwSetHtml') + '\n' + extractFn(fw, 'fwSetText')
+      + '\n;globalThis.setHtml = fwSetHtml; globalThis.setText = fwSetText;', ctx);
+    assert.equal(ctx.setHtml(el, '<b>1</b>'), true);
+    assert.equal(ctx.setHtml(el, '<b>1</b>'), false, '相同 HTML 不应重复写 DOM');
+    assert.equal(writes, 1);
+    assert.equal(ctx.setHtml(el, '<b>2</b>'), true);
+    assert.equal(writes, 2);
+    ctx.setText(el, 'x'); ctx.setText(el, 'x');
+    assert.equal(textWrites, 1, '相同文案不应重复写 textContent');
+    const body = { _html: '', writes: 0, get innerHTML(){ return this._html; }, set innerHTML(v){ this._html = v; this.writes++; } };
+    const ctx2 = vm.createContext({ document: { getElementById: id => id === 'fwStBody' ? body : null } });
+    vm.runInContext(extractFn(status, 'fwStSetHtml') + '\n;globalThis.setHtml = fwStSetHtml;', ctx2);
+    assert.equal(ctx2.setHtml('<div>a</div>'), true);
+    assert.equal(ctx2.setHtml('<div>a</div>'), false, '状态页相同内容不应重复写 DOM');
+    assert.equal(body.writes, 1);
+    assert.ok(fw.includes('const rowsHtml = rows.length ?') && fw.includes("fwSetHtml($('#fwRules'), rowsHtml)"), '规则表未接入签名守卫');
+    assert.ok(fw.includes('fwSetHtml(list, items.map') && fw.includes('fwSetHtml(pv, fwPresetPreviewHtml'), '预设列表/预览未接入签名守卫');
+    assert.ok(fw.includes("let fwTgtsSig = ''") && fw.includes('if(cardSig !== fwTgtsSig){') && fw.includes('fwTgtsSig = cardSig;'), '目标卡片未按签名跳过重建');
+    assert.ok(fw.includes('if(dot && dot.className !== dotCls) dot.className = dotCls;') && fw.includes('if(stEl && stEl.textContent !== view.st) stEl.textContent = view.st;'), '状态点/文案未变化时仍写 DOM');
+    assert.ok(status.includes('fwStSetHtml(banner + fwStRenderContent(data))') && status.includes('fwStSetHtml(\'<div class="fw-st-empty">读取北向运行状态失败：'), '状态页渲染未接入签名守卫');
+  });
+}
+
 await testDebtFixes();
 await testNorthBatch3();
 await testNorthBatch4();
@@ -3645,6 +3792,7 @@ await testHistoryOptimizations();
 await testToolboxOptimizations();
 await testSystemOptimizations();
 await testAlarmOptimizations();
+await testForwardOptimizations();
 testLiveMappingContracts();
 testSourceGuards();
 

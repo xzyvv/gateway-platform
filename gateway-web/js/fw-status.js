@@ -1,4 +1,4 @@
-/* 北向配置 · 运行状态页签（真实数据来自 GET /api/north/status）
+/* 北向配置 · 运行状态页签（真实数据来自网关北向运行状态接口）
    目标：把「配置」和「运行」分开，运行状态不挤占目标参数表单；
    只读展示通道连接 / 待发积压 / 累计发送 / 最近错误 / 实时广播丢帧。
    实时模式下进入页签立即刷新并按 5 秒轮询，页面隐藏或离开页签/页面时停止。 */
@@ -13,6 +13,16 @@ let fwStTargetTimer = 0;
 let fwStTargetReqSeq = 0;
 let fwStTargetLoading = false;
 let fwStTargetQueued = false;
+let fwStTargetAt = 0;
+let fwStTargetErr = '';
+function fwStSetHtml(html){
+  const body = document.getElementById('fwStBody');
+  if(!body) return false;
+  if(body._gwHtml === html) return false;
+  body._gwHtml = html;
+  body.innerHTML = html;
+  return true;
+}
 
 function fwStIsLive(){
   return typeof GwApi !== 'undefined' && GwApi.mode === 'live';
@@ -47,7 +57,7 @@ function fwStSetUpdated(text, bad){
   const el = document.getElementById('fwStUpdated');
   if(!el) return;
   el.textContent = text;
-  el.title = bad ? '上次刷新失败，以下为上次成功读取的数据' : '数据来源 GET /api/north/status';
+  el.title = bad ? '上次刷新失败，以下为上次成功读取的数据' : '数据来源：网关北向运行状态';
 }
 function fwStSetBusy(on){
   const btn = document.getElementById('fwStRefresh');
@@ -62,10 +72,7 @@ function fwStEffectiveTarget(proto){
   return list.find(t => t && t.on && String(t.proto || '').trim().toLowerCase() === want) || null;
 }
 function fwStRenderMock(){
-  const body = document.getElementById('fwStBody');
-  if(body){
-    body.innerHTML = '<div class="fw-st-empty">当前为离线演示模式，北向运行状态来自真实网关。<br>切换到实时模式后会自动读取 <code>GET /api/north/status</code>。</div>';
-  }
+  fwStSetHtml('<div class="fw-st-empty">当前为离线演示模式，北向运行状态需连接真实网关后查看。</div>');
   fwStSetUpdated('仅实时模式可用', false);
   fwStSetBusy(false);
 }
@@ -75,7 +82,7 @@ function fwStBadge(cls, text){
 function fwStChannelState(ch){
   if(!ch || !ch.enabled) return fwStBadge('off', '未启用');
   if(ch.connected === true) return fwStBadge('ok', '● 已连接');
-  return fwStBadge('bad', '● 连接异常');
+  return fwStBadge('bad', '● 未连接');
 }
 function fwStChannelRow(ch, proto, mqttSent){
   if(!ch){
@@ -171,7 +178,7 @@ function fwStRenderContent(data){
       '<thead><tr><th>通道</th><th>生效目标</th><th>状态</th><th>待发</th><th>成功 / 失败</th><th>最近错误 / 地址</th></tr></thead>' +
       '<tbody>' + fwStChannelRow(mqtt, 'MQTT', mqttSent) + fwStChannelRow(wh, 'Webhook') + '</tbody>' +
     '</table></div>' +
-    '<div class="fw-st-sub gw-mt8">待发量来自 outbox（尚未确认送达的消息）；数据队列长度同时充当本地历史库，不等同于发送积压。</div>' +
+    '<div class="fw-st-sub gw-mt8">待发量来自 outbox（尚未确认送达）；数据队列同时充当本地历史库，不等同于发送积压。</div>' +
     '</div>';
 
   const lag = agg.lagged_by_consumer || {};
@@ -194,29 +201,25 @@ function fwStRenderContent(data){
     '<h4>通道健康判定<span class="hint">MQTT / Webhook</span></h4>' +
     '<div class="fw-st-line"><span>健康状态</span>' +
       fwStBadge(data && data.healthy ? 'ok' : 'bad', data && data.healthy ? '健康' : '存在异常通道') + '</div>' +
-    '<div class="fw-st-sub gw-mt6">数据来源 GET /api/north/status · 每 5 秒自动刷新（页面隐藏时暂停）</div>' +
+    '<div class="fw-st-sub gw-mt6">数据来源：网关北向运行状态 · 每 5 秒自动刷新（页面隐藏时暂停）</div>' +
     '</div>';
 
   return kpis + channelPanel +
     '<div class="fw-st-cols">' + sinkPanel + healthPanel + '</div>';
 }
 function fwStRender(data, err){
-  const body = document.getElementById('fwStBody');
-  if(!body) return;
   const banner = err
     ? '<div class="fw-st-stale">刷新失败：' + fwStEsc(err) + '（显示上次成功读取的数据，可点右上角重试）</div>'
     : '';
-  body.innerHTML = banner + fwStRenderContent(data);
+  fwStSetHtml(banner + fwStRenderContent(data));
 }
 function fwStRenderError(err){
-  const body = document.getElementById('fwStBody');
-  if(!body) return;
   if(fwStLastData){
     fwStRender(fwStLastData, err);
     return;
   }
-  body.innerHTML = '<div class="fw-st-empty">读取北向运行状态失败：' + fwStEsc(err) +
-    '<br><button class="btn-light" type="button" data-fwst-retry>重试</button></div>';
+  fwStSetHtml('<div class="fw-st-empty">读取北向运行状态失败：' + fwStEsc(err) +
+    '<br><button class="btn-light" type="button" data-fwst-retry>重试</button></div>');
 }
 async function fwStLoad(){
   if(!fwStIsLive()){ fwStRenderMock(); return; }
@@ -229,12 +232,17 @@ async function fwStLoad(){
     if(seq !== fwStReqSeq) return;
     fwStLastData = data || {};
     fwStLastAt = Date.now();
+    fwStTargetAt = fwStLastAt;
+    fwStTargetErr = '';
     if(typeof fwApplyRuntimeTargetStates === 'function') fwApplyRuntimeTargetStates(fwStLastData);
+    if(typeof fwSyncTargetHint === 'function') fwSyncTargetHint();
     fwStRender(fwStLastData, '');
     fwStSetUpdated('更新于 ' + fwStTime(fwStLastAt) + ' · 每 5 秒自动刷新', false);
   }catch(e){
     if(seq !== fwStReqSeq) return;
     const msg = (e && e.message) ? e.message : '读取运行状态失败';
+    fwStTargetErr = msg;
+    if(typeof fwSyncTargetHint === 'function') fwSyncTargetHint();
     fwStRenderError(msg);
     fwStSetUpdated('刷新失败 ' + fwStTime(Date.now()), true);
   }finally{
@@ -279,8 +287,14 @@ async function fwStSyncTargets(){
   try{
     const data = await GwApi.getNorthStatus();
     if(seq !== fwStTargetReqSeq) return;
+    fwStTargetAt = Date.now();
+    fwStTargetErr = '';
     fwApplyRuntimeTargetStates(data);
+    if(typeof fwSyncTargetHint === 'function') fwSyncTargetHint();
   }catch(e){
+    if(seq !== fwStTargetReqSeq) return;
+    fwStTargetErr = (e && e.message) ? e.message : '请求失败';
+    if(typeof fwSyncTargetHint === 'function') fwSyncTargetHint();
     /* 状态读取失败保留上次状态，不打断配置页 */
   }finally{
     if(seq === fwStTargetReqSeq){
@@ -303,6 +317,7 @@ function fwStatusTabChange(name){
       fwStSyncTargets();
     }else{
       fwStStopTargetSync();
+      if(typeof fwSyncTargetHint === 'function') fwSyncTargetHint();
     }
     return;
   }
@@ -312,8 +327,7 @@ function fwStatusTabChange(name){
     fwStRender(fwStLastData, '');
     fwStSetUpdated('更新于 ' + fwStTime(fwStLastAt) + ' · 每 5 秒自动刷新', false);
   }else{
-    const body = document.getElementById('fwStBody');
-    if(body) body.innerHTML = '<div class="fp-empty">正在读取北向运行状态…</div>';
+    fwStSetHtml('<div class="fp-empty">正在读取北向运行状态…</div>');
   }
   fwStStartTimer();
   fwStLoad();
@@ -345,6 +359,13 @@ function fwStatusOnForwardRender(){
 (function bindFwStatus(){
   const btn = document.getElementById('fwStRefresh');
   if(btn) btn.addEventListener('click', () => { if(fwStIsLive()) fwStLoad(); });
+  const tgtRetry = document.getElementById('fwStSyncRetry');
+  if(tgtRetry) tgtRetry.addEventListener('click', async () => {
+    if(tgtRetry.disabled) return;
+    if(!fwStIsLive()){ if(typeof fwSyncTargetHint === 'function') fwSyncTargetHint(); return; }
+    tgtRetry.disabled = true;
+    try{ await fwStSyncTargets(); }finally{ tgtRetry.disabled = false; }
+  });
   const body = document.getElementById('fwStBody');
   if(body) body.addEventListener('click', e => {
     if(e.target && e.target.closest && e.target.closest('[data-fwst-retry]') && fwStIsLive()) fwStLoad();

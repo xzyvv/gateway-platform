@@ -125,7 +125,7 @@ function renderRuleRows(){
   const rows = shown.slice(fwRulePage * FW_RULE_PAGE, (fwRulePage + 1) * FW_RULE_PAGE);
   /* 设备显示名从 deviceMeta 反查（唯一来源），目标已删除时补「（已删除）」提示，不显示旧名造成误导。
      报警事件与数据点混排在同一张表：前两列给类型与对象，中间几列按类型给不同的条件口径 */
-  $('#fwRules').innerHTML = rows.length ? rows.map(({r, i}) => {
+  const rowsHtml = rows.length ? rows.map(({r, i}) => {
     const isAlarm = frKindOf(r) === 'alarm';
     const devId = fwRuleDevId(r);
     const pt = isAlarm ? null : ptOf(devId, r.pt);
@@ -169,6 +169,8 @@ function renderRuleRows(){
   }).join('') : '<tr><td colspan="7" class="fp-empty">' + (rules.length
       ? (fwRuleCtx ? '当前目标没有覆盖该报警的上送规则，可点上方「新增匹配规则」' : '没有匹配的规则，清空筛选条件试试')
       : '暂无上送规则，点右上角「新增规则」添加') + '</td></tr>';
+  /* 内容签名守卫：规则内容 / 筛选条件未变化时不重写 tbody，避免轮询与重绘丢焦点、闪烁 */
+  fwSetHtml($('#fwRules'), rowsHtml);
   /* 开关 / 编辑 / 删除统一走 #fwRules 上的一次事件委托（见下方监听），
      此前每次重绘都要给 3×N 个元素各绑一个闭包，规则一多就是几百个监听 */
   /* 「生效」只算真正能发出事件的规则：数据点指向已删除测点、报警事件范围里的设备全被删，
@@ -176,14 +178,15 @@ function renderRuleRows(){
   const deadN = rules.filter(r => frKindOf(r) === 'alarm' ? !alarmAlive(r) : !ptOf(fwRuleDevId(r), r.pt)).length;
   const liveOn = rules.filter(r => r.on && (frKindOf(r) === 'alarm' ? alarmAlive(r) : !!ptOf(fwRuleDevId(r), r.pt))).length;
   /* 术语统一：「已启用 X / 共 Y」直接回答有多少条开着、总数多少；失效的另算 */
-  $('#fwRuleHint').textContent = `已启用 ${liveOn} / 共 ${rules.length}`
-    + (deadN ? ` · 失效 ${deadN}` : '');
-  $('#fwTabN').textContent = rules.length;
-  $('#fwRulePageInfo').textContent = shown.length
+  fwSetText($('#fwRuleHint'), `已启用 ${liveOn} / 共 ${rules.length}`
+    + (deadN ? ` · 失效 ${deadN}` : ''));
+  fwSetText($('#fwTabN'), String(rules.length));
+  fwSetText($('#fwRulePageInfo'), shown.length
     ? `第 ${fwRulePage + 1} / ${pages} 页 · 共 ${shown.length} 条`
-    : '0 条';
-  $('#fwRulePrev').disabled = fwRulePage <= 0;
-  $('#fwRuleNext').disabled = fwRulePage >= pages - 1;
+    : '0 条');
+  const prevBtn = $('#fwRulePrev'), nextBtn = $('#fwRuleNext');
+  if(prevBtn && prevBtn.disabled !== (fwRulePage <= 0)) prevBtn.disabled = fwRulePage <= 0;
+  if(nextBtn && nextBtn.disabled !== (fwRulePage >= pages - 1)) nextBtn.disabled = fwRulePage >= pages - 1;
   syncFwAlarmCtx();
 }
 /* 当前目标下覆盖某个报警上下文的报警事件上送规则（不含数据点规则） */
