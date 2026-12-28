@@ -1346,3 +1346,292 @@ async fn opcua_write_updates_writable_node_and_rejects_readonly() {
 
     drop(collector);
 }
+
+// =========================================================================
+// Golden 二进制帧回归（决策表 #10）
+//
+// 样本在 `gateway-core/tests/fixtures/golden/opcua/*.hex`，逐字节锁定：
+// - UA-TCP HEL / ACK 握手帧
+// - NodeId 二进制编码（字符串 / 数字 / ServerStatus 保活节点）
+// - DataValue 二进制编码（Double Good / Bad 无值）
+// - ReadRequest / ReadResponse / WriteRequest / WriteResponse 服务报文
+//
+// OPC UA 底层编解码由 async-opcua 提供，样本锁定当前依赖版本下的线上字节；
+// 升级 async-opcua 或改动 NodeId/DataValue 处理逻辑时，任何字节变化都会在此暴露。
+// =========================================================================
+
+mod golden {
+    use super::*;
+    use opcua::core::comms::tcp_types::{AcknowledgeMessage, HelloMessage};
+    use opcua::types::{
+        AttributeId, BinaryDecodable, BinaryEncodable, ContextOwned, DateTime, ExtensionObject,
+        NodeId, NumericRange, QualifiedName, ReadRequest, ReadResponse, ReadValueId, RequestHeader,
+        ResponseHeader, TimestampsToReturn, Variant, WriteRequest, WriteResponse, WriteValue,
+    };
+
+    fn assert_hex(rel: &str, bytes: &[u8]) {
+        crate::south::protocol::golden::assert_golden(rel, bytes);
+    }
+
+    fn load(rel: &str) -> Vec<u8> {
+        crate::south::protocol::golden::load(rel)
+    }
+
+    fn fixed_time() -> DateTime {
+        DateTime::ymd_hms(2026, 10, 15, 12, 30, 45)
+    }
+
+    fn fixed_request_header() -> RequestHeader {
+        let mut header = RequestHeader::new(&NodeId::null(), &fixed_time(), 1);
+        header.timeout_hint = 10_000;
+        header
+    }
+
+    fn fixed_response_header() -> ResponseHeader {
+        ResponseHeader {
+            timestamp: fixed_time(),
+            request_handle: 1,
+            service_result: StatusCode::Good,
+            service_diagnostics: Default::default(),
+            string_table: None,
+            additional_header: ExtensionObject::null(),
+        }
+    }
+
+    /// UA-TCP 握手帧：HEL（客户端 hello）与 ACK（服务端确认）逐字节锁定
+    #[test]
+    fn golden_opcua_ua_tcp_hello_and_ack() {
+        let ctx_owned = ContextOwned::default();
+        let ctx = ctx_owned.context();
+
+        let hello = HelloMessage::new("opc.tcp://127.0.0.1:4840/gateway", 65_536, 65_536, 0, 0);
+        let bytes = hello.encode_to_vec(&ctx);
+        assert_hex("opcua/ua_tcp_hello.hex", &bytes);
+        let loaded = load("opcua/ua_tcp_hello.hex");
+        assert_eq!(&loaded[..4], b"HELF".as_slice(), "HEL 帧头应为 HELF");
+        let decoded = HelloMessage::decode(&mut std::io::Cursor::new(loaded.as_slice()), &ctx)
+            .expect("golden HEL 必须可解码");
+        assert_eq!(
+            decoded.endpoint_url.as_ref(),
+            "opc.tcp://127.0.0.1:4840/gateway"
+        );
+        assert_eq!(decoded.receive_buffer_size, 65_536);
+        assert_eq!(decoded.send_buffer_size, 65_536);
+
+        let ack = AcknowledgeMessage::new(0, 65_536, 65_536, 0, 0);
+        let bytes = ack.encode_to_vec(&ctx);
+        assert_hex("opcua/ua_tcp_ack.hex", &bytes);
+        let loaded = load("opcua/ua_tcp_ack.hex");
+        assert_eq!(&loaded[..4], b"ACKF".as_slice(), "ACK 帧头应为 ACKF");
+        let decoded =
+            AcknowledgeMessage::decode(&mut std::io::Cursor::new(loaded.as_slice()), &ctx)
+                .expect("golden ACK 必须可解码");
+        assert_eq!(decoded.receive_buffer_size, 65_536);
+        assert_eq!(decoded.max_chunk_count, 0);
+    }
+
+    /// NodeId 二进制编码：字符串 / 数字 / ServerStatus 保活节点
+    #[test]
+    fn golden_opcua_node_id_encodings() {
+        let ctx_owned = ContextOwned::default();
+        let ctx = ctx_owned.context();
+
+        // 字符串节点 ns=2;s=Temperature
+        let nid = parse_node_id("ns=2;s=Temperature").expect("解析字符串 NodeId");
+        let bytes = nid.encode_to_vec(&ctx);
+        assert_hex("opcua/nodeid_ns2_string_temperature.hex", &bytes);
+        assert_eq!(bytes[0], 0x03, "String NodeId 编码字节应为 0x03");
+        let loaded = load("opcua/nodeid_ns2_string_temperature.hex");
+        let decoded = NodeId::decode(&mut std::io::Cursor::new(loaded.as_slice()), &ctx)
+            .expect("golden 字符串 NodeId 必须可解码");
+        assert_eq!(decoded, nid);
+
+        // 数字节点 ns=2;i=1001
+        let nid = parse_node_id("ns=2;i=1001").expect("解析数字 NodeId");
+        let bytes = nid.encode_to_vec(&ctx);
+        assert_hex("opcua/nodeid_ns2_numeric_1001.hex", &bytes);
+        assert_eq!(
+            bytes[0], 0x01,
+            "ns=2;i=1001 落在 FourByte 紧凑编码范围，编码字节应为 0x01"
+        );
+        let loaded = load("opcua/nodeid_ns2_numeric_1001.hex");
+        let decoded = NodeId::decode(&mut std::io::Cursor::new(loaded.as_slice()), &ctx)
+            .expect("golden 数字 NodeId 必须可解码");
+        assert_eq!(decoded, nid);
+
+        // 保活探测节点 ns=0;i=2256（ServerStatus）
+        let vid = keepalive_read_value_id();
+        let bytes = vid.node_id.encode_to_vec(&ctx);
+        assert_hex("opcua/nodeid_server_status_2256.hex", &bytes);
+        let loaded = load("opcua/nodeid_server_status_2256.hex");
+        let decoded = NodeId::decode(&mut std::io::Cursor::new(loaded.as_slice()), &ctx)
+            .expect("golden ServerStatus NodeId 必须可解码");
+        assert_eq!(decoded, vid.node_id);
+    }
+
+    /// DataValue 二进制编码：Good Double 可还原读数；Bad 无值必须判设备拒绝
+    #[test]
+    fn golden_opcua_datavalue_good_and_bad() {
+        let ctx_owned = ContextOwned::default();
+        let ctx = ctx_owned.context();
+
+        let good = DataValue {
+            value: Some(Variant::Double(42.5)),
+            status: Some(StatusCode::Good),
+            ..Default::default()
+        };
+        let bytes = good.encode_to_vec(&ctx);
+        assert_hex("opcua/datavalue_double_42_5_good.hex", &bytes);
+        let loaded = load("opcua/datavalue_double_42_5_good.hex");
+        let decoded = DataValue::decode(&mut std::io::Cursor::new(loaded.as_slice()), &ctx)
+            .expect("golden DataValue 必须可解码");
+        assert_eq!(extract_value(&decoded).expect("提取 Double"), 42.5);
+        assert_eq!(
+            quality_from_status(decoded.status.as_ref()).0,
+            Quality::Good
+        );
+
+        let bad = DataValue {
+            value: None,
+            status: Some(StatusCode::BadNodeIdUnknown),
+            ..Default::default()
+        };
+        let bytes = bad.encode_to_vec(&ctx);
+        assert_hex("opcua/datavalue_bad_node_unknown.hex", &bytes);
+        let loaded = load("opcua/datavalue_bad_node_unknown.hex");
+        let decoded = DataValue::decode(&mut std::io::Cursor::new(loaded.as_slice()), &ctx)
+            .expect("golden DataValue 必须可解码");
+        assert!(
+            matches!(
+                rejected_status(&decoded),
+                Some(CollectorError::DeviceRejected(_))
+            ),
+            "Bad 无值样本必须判设备拒绝"
+        );
+    }
+
+    /// ReadRequest 二进制编码（ns=2;i=1001，AttributeId=Value，Both 时间戳）
+    #[test]
+    fn golden_opcua_read_request_ns2_i1001() {
+        let ctx_owned = ContextOwned::default();
+        let ctx = ctx_owned.context();
+
+        let node = parse_node_id("ns=2;i=1001").expect("解析数字 NodeId");
+        let req = ReadRequest {
+            request_header: fixed_request_header(),
+            max_age: 0.0,
+            timestamps_to_return: TimestampsToReturn::Both,
+            nodes_to_read: Some(vec![ReadValueId {
+                node_id: node.clone(),
+                attribute_id: AttributeId::Value as u32,
+                index_range: NumericRange::None,
+                data_encoding: QualifiedName::null(),
+            }]),
+        };
+        let bytes = req.encode_to_vec(&ctx);
+        assert_hex("opcua/read_request_ns2_i1001.hex", &bytes);
+
+        let loaded = load("opcua/read_request_ns2_i1001.hex");
+        let decoded = ReadRequest::decode(&mut std::io::Cursor::new(loaded.as_slice()), &ctx)
+            .expect("golden ReadRequest 必须可解码");
+        assert_eq!(decoded.request_header.request_handle, 1);
+        assert_eq!(decoded.request_header.timeout_hint, 10_000);
+        assert_eq!(decoded.timestamps_to_return, TimestampsToReturn::Both);
+        let nodes = decoded.nodes_to_read.expect("nodes_to_read");
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].node_id, node);
+        assert_eq!(nodes[0].attribute_id, AttributeId::Value as u32);
+    }
+
+    /// ReadResponse 二进制编码：单个 Double Good 结果可还原 42.5
+    #[test]
+    fn golden_opcua_read_response_double_good() {
+        let ctx_owned = ContextOwned::default();
+        let ctx = ctx_owned.context();
+
+        let resp = ReadResponse {
+            response_header: fixed_response_header(),
+            results: Some(vec![DataValue {
+                value: Some(Variant::Double(42.5)),
+                status: Some(StatusCode::Good),
+                ..Default::default()
+            }]),
+            diagnostic_infos: None,
+        };
+        let bytes = resp.encode_to_vec(&ctx);
+        assert_hex("opcua/read_response_double_42_5_good.hex", &bytes);
+
+        let loaded = load("opcua/read_response_double_42_5_good.hex");
+        let decoded = ReadResponse::decode(&mut std::io::Cursor::new(loaded.as_slice()), &ctx)
+            .expect("golden ReadResponse 必须可解码");
+        assert_eq!(decoded.response_header.service_result, StatusCode::Good);
+        let results = decoded.results.expect("results");
+        assert_eq!(results.len(), 1);
+        assert_eq!(extract_value(&results[0]).expect("提取 Double"), 42.5);
+        assert_eq!(
+            quality_from_status(results[0].status.as_ref()).0,
+            Quality::Good
+        );
+    }
+
+    /// WriteRequest / WriteResponse：Good 成功、BadNotWritable 明确失败
+    #[test]
+    fn golden_opcua_write_request_and_responses() {
+        let ctx_owned = ContextOwned::default();
+        let ctx = ctx_owned.context();
+
+        let node = parse_node_id("ns=2;s=Setpoint").expect("解析字符串 NodeId");
+        let req = WriteRequest {
+            request_header: fixed_request_header(),
+            nodes_to_write: Some(vec![WriteValue {
+                node_id: node.clone(),
+                attribute_id: AttributeId::Value as u32,
+                index_range: NumericRange::None,
+                value: DataValue {
+                    value: Some(Variant::Double(12.5)),
+                    ..Default::default()
+                },
+            }]),
+        };
+        let bytes = req.encode_to_vec(&ctx);
+        assert_hex("opcua/write_request_ns2_s_setpoint.hex", &bytes);
+
+        let loaded = load("opcua/write_request_ns2_s_setpoint.hex");
+        let decoded = WriteRequest::decode(&mut std::io::Cursor::new(loaded.as_slice()), &ctx)
+            .expect("golden WriteRequest 必须可解码");
+        let nodes = decoded.nodes_to_write.expect("nodes_to_write");
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].node_id, node);
+        assert_eq!(extract_value(&nodes[0].value).expect("提取 Double"), 12.5);
+
+        let ok = WriteResponse {
+            response_header: fixed_response_header(),
+            results: Some(vec![StatusCode::Good]),
+            diagnostic_infos: None,
+        };
+        let bytes = ok.encode_to_vec(&ctx);
+        assert_hex("opcua/write_response_good.hex", &bytes);
+        let loaded = load("opcua/write_response_good.hex");
+        let decoded = WriteResponse::decode(&mut std::io::Cursor::new(loaded.as_slice()), &ctx)
+            .expect("golden WriteResponse 必须可解码");
+        let results = decoded.results.expect("results");
+        assert_eq!(results, vec![StatusCode::Good]);
+        assert!(map_write_status(results[0]).is_ok());
+
+        let bad = WriteResponse {
+            response_header: fixed_response_header(),
+            results: Some(vec![StatusCode::BadNotWritable]),
+            diagnostic_infos: None,
+        };
+        let bytes = bad.encode_to_vec(&ctx);
+        assert_hex("opcua/write_response_bad_not_writable.hex", &bytes);
+        let loaded = load("opcua/write_response_bad_not_writable.hex");
+        let decoded = WriteResponse::decode(&mut std::io::Cursor::new(loaded.as_slice()), &ctx)
+            .expect("golden WriteResponse 必须可解码");
+        let results = decoded.results.expect("results");
+        assert!(matches!(
+            map_write_status(results[0]),
+            Err(CollectorError::DeviceRejected(_))
+        ));
+    }
+}

@@ -1358,3 +1358,50 @@ async fn test_write_invalid_value_and_ioa_rejected_before_send() {
         "非法请求不得下发任何写帧"
     );
 }
+
+// ============================================================
+// 仿真从站端到端：同一内存串口桩上读（总召唤）+ 写（控制命令）全链路
+// ============================================================
+
+/// 同一总线连续执行批量读与单点控制写：读回测量值，写入获一级数据肯定确认。
+#[tokio::test]
+async fn simulated_slave_read_and_write_end_to_end() {
+    let st = stub_state();
+    {
+        let mut g = st.lock().unwrap();
+        g.class2_queue.push(test_var_frame(&float_asdu(100, 12.5)));
+        g.class2_queue.push(test_var_frame(&float_asdu(101, -3.25)));
+        g.class2_queue.push(test_var_frame(&termination_asdu()));
+        g.class1_queue
+            .push(test_var_frame(&command_confirm_asdu(45, 100, 7, 1)));
+    }
+    let bus = spawn_bus(st.clone());
+    let c = Iec101Collector::new("iec101-bus", bus);
+
+    // 1) 批量读两个 IOA
+    let pts = vec![point("m100", 100), point("m101", 101)];
+    let rs = c.read_batch(&pts).await;
+    assert_eq!(rs.len(), 2);
+    assert!(
+        (rs[0].as_ref().expect("IOA 100").raw_value - 12.5).abs() < 1e-6,
+        "IOA 100 读值错误"
+    );
+    assert!(
+        (rs[1].as_ref().expect("IOA 101").raw_value + 3.25).abs() < 1e-6,
+        "IOA 101 读值错误"
+    );
+
+    // 2) 单点控制命令写入 → 一级数据轮询取回肯定确认
+    c.write(&point("cmd100", 100), 1.0)
+        .await
+        .expect("控制命令应获肯定确认");
+
+    let g = st.lock().unwrap();
+    assert_eq!(g.class1_polls, 1, "写后应轮询一级数据一次");
+    assert!(!g.command_asdus.is_empty(), "必须实际下发控制命令帧");
+    let cmd = &g.command_asdus[0];
+    assert_eq!(cmd[0], 45, "未指定功能码 → 单点命令");
+    assert_eq!(cmd[2], 6, "命令 COT 必须为激活(6)");
+    assert_eq!(&cmd[6..9], &[100, 0, 0], "IOA 必须为 100");
+    assert_eq!(cmd[9], 0x81, "非 0 → 执行位|合");
+}

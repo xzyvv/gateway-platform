@@ -20,6 +20,7 @@ mod golden;
 mod multi_read;
 mod multi_write;
 mod regression;
+mod simulated_slave;
 mod szl;
 mod write_codec;
 

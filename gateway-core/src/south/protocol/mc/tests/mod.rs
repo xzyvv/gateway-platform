@@ -27,6 +27,7 @@ mod frame_1e;
 mod frame_build;
 mod golden;
 mod serial_4e;
+mod simulated_slave;
 
 /// 从站对一次连接的处理方式。
 #[derive(Clone)]

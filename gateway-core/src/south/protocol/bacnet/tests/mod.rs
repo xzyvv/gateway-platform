@@ -5,6 +5,7 @@ use super::*;
 mod cov_discovery;
 mod golden;
 mod regression;
+mod simulated_device;
 mod write_rpm;
 
 /// 构造一个 ReadProperty ComplexACK 响应数据报（BVLC + NPDU + APDU）

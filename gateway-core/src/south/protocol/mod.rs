@@ -21,7 +21,7 @@ pub mod dlt645;
 /// 由各协议 `tests.rs` 调用比对，锁定线上字节不被静默改动。
 ///
 /// 仅当至少一个「有 golden 样本」的协议被编译进来时才挂载本模块：
-/// 协议裁剪构建（零协议 / 仅 opcua 等）下没有任何调用方，
+/// 协议裁剪构建（零协议等）下没有任何调用方，
 /// 挂载只会触发 `dead_code` 告警（在 `RUSTFLAGS=-D warnings` 下即构建失败）。
 #[cfg(test)]
 #[cfg(any(
@@ -32,6 +32,7 @@ pub mod dlt645;
     feature = "iec104",
     feature = "mc",
     feature = "modbus",
+    feature = "opcua-client",
     feature = "s7comm"
 ))]
 pub(crate) mod golden;

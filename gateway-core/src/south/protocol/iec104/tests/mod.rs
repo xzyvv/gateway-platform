@@ -27,6 +27,7 @@ mod diag;
 mod golden;
 mod keepalive;
 mod regression;
+mod simulated_slave;
 mod time_tag;
 mod write_semantics;
 
