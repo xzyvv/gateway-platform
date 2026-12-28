@@ -41,12 +41,23 @@ function checkRegAddr(devId, reg, addr, excludeName){
 }
 /* Modbus 地址区间校验：起始地址 + 寄存器宽度不得越过 65535（与后端 point_modbus_span_error 同口径）。
    Float 占 2 个寄存器；线圈/离散输入按位计 1 个，不受数据类型影响。 */
-function modbusSpanError(reg, type, addr){
+function modbusSpanError(reg, type, addr, rawType){
   const a = addrNum(parseAddr(addr));
   if(a === null) return '';
   const r = String(reg || '');
   const isRegister = r.indexOf('(3xxxx)') >= 0 || r.indexOf('(4xxxx)') >= 0;
-  const width = isRegister && String(type || '') === 'Float' ? 2 : 1;
+  let width = 1;
+  if(isRegister){
+    /* 已有实时点位保留后端原始 data_type：前端 mapType 会把 u32/u64/f64 折叠成
+       Word/Short/Float，若只看显示类型会把宽度算小（如 f64 实际 4 寄存器却按 2 算）。 */
+    const raw = String(rawType || '').trim().toLowerCase();
+    if(raw){
+      if(['f64','u64','i64','double'].indexOf(raw) >= 0) width = 4;
+      else if(['f32','u32','i32','float'].indexOf(raw) >= 0) width = 2;
+    }else if(String(type || '') === 'Float'){
+      width = 2;
+    }
+  }
   if(a + width > 65536){
     return `Modbus 地址区间越界：起始地址 ${a} + 宽度 ${width} 超过最大地址 65535`;
   }
@@ -669,7 +680,7 @@ function saveDrawer(){
   if(protoCode === 'modbus'){
     const err = checkRegAddr(devId, reg, addr, p.name);
     if(err){ toast(err); markAddrError(true, err); return; }
-    const spanErr = typeof modbusSpanError === 'function' ? modbusSpanError(reg, $('#dType').value, addr) : '';
+    const spanErr = typeof modbusSpanError === 'function' ? modbusSpanError(reg, $('#dType').value, addr, p.rawType) : '';
     if(spanErr){ toast(spanErr); markAddrError(true, spanErr); return; }
   }else if(native){
     const chk = checkNativeAddr(devId, protoCode, $('#dNatAddr').value, p.name);
@@ -815,6 +826,9 @@ function commitPendingPoint(){
   if(draftProto === 'modbus'){
     const err = checkRegAddr(pp.devId, $('#dReg').value, $('#dAddr').value, null);
     if(err){ toast(err); markAddrError(true, err); return; }
+    const spanErr = typeof modbusSpanError === 'function'
+      ? modbusSpanError($('#dReg').value, $('#dType').value, $('#dAddr').value) : '';
+    if(spanErr){ toast(spanErr); markAddrError(true, spanErr); return; }
   }else if(draftNative){
     const chk = checkNativeAddr(pp.devId, draftProto, $('#dNatAddr').value, null);
     if(chk.err){ toast(chk.err); markAddrError(true, chk.err); return; }
@@ -1189,6 +1203,9 @@ function readPointAdvanced(){
     if(!wmin.ok) return { ok:false, msg: wmin.msg, sel: wmin.sel };
     wmax = num('dWriteMax', '写入上限', { optional:true });
     if(!wmax.ok) return { ok:false, msg: wmax.msg, sel: wmax.sel };
+    if(!wmin.empty && !wmax.empty && wmin.n > wmax.n){
+      return { ok:false, msg:'写入下限不能大于写入上限', sel:'#dWriteMin' };
+    }
   }
   const formula = val('dFormula');
   if(formula){

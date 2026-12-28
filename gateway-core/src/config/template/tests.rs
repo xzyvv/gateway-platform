@@ -243,6 +243,63 @@ fn expand_iec104_uses_point_ioa_as_address() {
     assert_eq!(addresses, vec!["1001", "1002"]);
 }
 
+/// IEC101：与 IEC104 同口径，模板展开必须以点位 IOA 作为 address，
+/// 而不是设备公共地址；否则同一设备所有点位读同一个 IOA。
+#[cfg(feature = "iec101")]
+#[test]
+fn expand_iec101_uses_point_ioa_as_address() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+
+    let mut tpl = build_template();
+    tpl.protocol = "iec101".into();
+    tpl.points = vec![
+        PointTemplate {
+            name: "p1".into(),
+            default_address: Some(101),
+            ..tpl.points[0].clone()
+        },
+        PointTemplate {
+            name: "p2".into(),
+            default_address: Some(102),
+            ..tpl.points[0].clone()
+        },
+    ];
+    std::fs::write(
+        dir.path().join("tpl.json"),
+        serde_json::to_string(&tpl).expect("serialize template"),
+    )
+    .expect("write template");
+
+    let mgr = TemplateManager::new(dir.path().to_str().unwrap(), "");
+    let mut dev = build_device("station101", "1");
+    dev.protocol = "iec101".into();
+    let points = mgr.expand_devices(&[dev]).expect("iec101 模板应能展开");
+    let addresses: Vec<&str> = points.iter().map(|p| p.address.as_str()).collect();
+    assert_eq!(addresses, vec!["101", "102"]);
+}
+
+/// IEC101/IEC104 模板点位必须有 default_address 且同模板内 IOA 不可重复。
+#[test]
+fn iec_templates_require_unique_default_address() {
+    for protocol in ["iec101", "iec104"] {
+        let mut tpl = build_template();
+        tpl.protocol = protocol.into();
+        tpl.points[0].default_address = None;
+        let err =
+            super::validate_template(&tpl).expect_err("IEC 模板点位缺 default_address 必须被拒");
+        assert!(err.to_string().contains("default_address"), "{err}");
+
+        let mut dup = build_template();
+        dup.protocol = protocol.into();
+        dup.points[0].default_address = Some(100);
+        let mut p2 = dup.points[0].clone();
+        p2.name = "dup".into();
+        dup.points.push(p2);
+        let err = super::validate_template(&dup).expect_err("IEC 模板同 IOA 重复必须被拒");
+        assert!(err.to_string().contains("重复"), "{err}");
+    }
+}
+
 /// 历史别名（uint16/float/double）在加载时统一成规范名，只影响 Modbus。
 #[test]
 fn normalize_data_types_rewrites_modbus_aliases() {

@@ -129,10 +129,14 @@ pub async fn create_point(
         if let Err(e) = validate_point(&payload, cfg) {
             return Ok(ApiResponse::err(codes::INVALID_PARAM, e.message()));
         }
-        // N3: 总线/协议必须继承所属设备
-        if let Err(msg) =
-            validate_point_inherits_device(cfg, &device_id, &payload.bus, &payload.protocol)
-        {
+        // N3: 总线/协议/表计地址必须继承所属设备
+        if let Err(msg) = validate_point_inherits_device(
+            cfg,
+            &device_id,
+            &payload.bus,
+            &payload.protocol,
+            &payload.address,
+        ) {
             return Ok(ApiResponse::err(codes::INVALID_PARAM, msg));
         }
         let point = PointConfig {
@@ -240,9 +244,13 @@ pub async fn update_point(
                 .and_then(|p| p.device_id.clone()),
         };
         if let Some(did) = owner_device_id {
-            if let Err(msg) =
-                validate_point_inherits_device(cfg, &did, &payload.bus, &payload.protocol)
-            {
+            if let Err(msg) = validate_point_inherits_device(
+                cfg,
+                &did,
+                &payload.bus,
+                &payload.protocol,
+                &payload.address,
+            ) {
                 return Ok(ApiResponse::err(codes::INVALID_PARAM, msg));
             }
         }
@@ -418,7 +426,9 @@ pub async fn restore_point(
                 .and_then(|t| t.get(pos))
                 .map(|e| &e.point)
             {
-                if let Err(msg) = validate_point_inherits_device(cfg, &did, &p.bus, &p.protocol) {
+                if let Err(msg) =
+                    validate_point_inherits_device(cfg, &did, &p.bus, &p.protocol, &p.address)
+                {
                     return Ok(ApiResponse::err(codes::INVALID_PARAM, msg));
                 }
             }
@@ -571,16 +581,19 @@ fn validate_point(payload: &PointPayload, cfg: &GatewayConfig) -> GatewayResult<
     Ok(())
 }
 
-/// N3: 点位总线/协议必须继承所属设备。
+/// N3: 点位总线/协议/表计地址必须继承所属设备。
 ///
 /// 点位按 `bus` 路由到具体采集器、按 `protocol` 解析报文。任一项与设备不一致时，
 /// 采集器按设备总线建不出来、或按错误协议读寄存器，该点位必然长期采不到值，
 /// 而后端既不报错也不提示——属于「配置静默失效」，必须在写入时拦下。
+/// DLT645/CJT188 的 `point.address` 是表计通信地址，必须与设备 address 一致，
+/// 否则点位实际向另一块表建帧，设备页显示的表地址与采集目标不一致。
 fn validate_point_inherits_device(
     cfg: &GatewayConfig,
     device_id: &str,
     bus: &str,
     protocol: &str,
+    address: &str,
 ) -> Result<(), String> {
     let devices = cfg.devices.as_ref();
     let Some(dev) = devices.and_then(|ds| ds.iter().find(|d| d.id == device_id)) else {
@@ -598,6 +611,22 @@ fn validate_point_inherits_device(
             "点位协议 '{}' 与设备 '{}' 的协议 '{}' 不一致：点位协议必须继承所属设备",
             protocol, dev.id, dev.protocol
         ));
+    }
+    if gateway_core::domain::is_meter_protocol(&dev.protocol) && !dev.address.trim().is_empty() {
+        let norm = |s: &str| -> String {
+            let t = s.trim().trim_start_matches('0');
+            if t.is_empty() {
+                "0".into()
+            } else {
+                t.into()
+            }
+        };
+        if norm(&dev.address) != norm(address) {
+            return Err(format!(
+                "点位表地址 '{}' 与设备 '{}' 的表地址 '{}' 不一致：表计点位地址必须继承所属设备，如需更换请到设备列表修改",
+                address, dev.id, dev.address
+            ));
+        }
     }
     Ok(())
 }

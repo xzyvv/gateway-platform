@@ -168,6 +168,30 @@ fn injected_metrics_counts_write_uncertain() {
     assert!(matches!(mapped, CollectorError::WriteUncertain(_)));
 }
 
+/// 写值边界：64 位整型上限在 f64 中不可精确表示（u64::MAX as f64 == 2^64，
+/// i64::MAX as f64 == 2^63）。必须用开区间拒绝 2^64/2^63，禁止 `as` 饱和成 MAX。
+#[test]
+fn validate_write_value_rejects_64bit_upper_bound_overflow() {
+    use super::validate_write_value;
+    use crate::engine::model::PointDataType::*;
+
+    assert!(validate_write_value(0.0, U64).is_ok());
+    assert!(validate_write_value(9_223_372_036_854_775_808.0, U64).is_ok()); // 2^63
+    assert!(
+        validate_write_value(18_446_744_073_709_551_616.0, U64).is_err(),
+        "2^64 超出 u64 上限，不得放行后被饱和成 u64::MAX"
+    );
+    assert!(validate_write_value(-1.0, U64).is_err(), "负数不得写入 u64");
+
+    assert!(validate_write_value(-9_223_372_036_854_775_808.0, I64).is_ok());
+    // f64 可表示的最大值恰在 2^63 以下一档（2^63 - 1024）
+    assert!(validate_write_value(9_223_372_036_854_774_784.0, I64).is_ok());
+    assert!(
+        validate_write_value(9_223_372_036_854_775_808.0, I64).is_err(),
+        "2^63 超出 i64 上限，不得放行后被饱和成 i64::MAX"
+    );
+}
+
 /// `DeviceRejected` 的稳定错误码映射：走 Other（不与 Decode/Io 混淆）。
 #[test]
 fn device_rejected_maps_to_other_error_code() {

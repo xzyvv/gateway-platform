@@ -911,6 +911,23 @@ fn read_batches_width_follows_data_type_over_register_count() {
     );
 }
 
+/// 线圈批量读按位计宽 1：即使误配了 f32 等宽类型，也不能按寄存器宽度申请 2 位，
+/// 否则地址 65535 会请求到 65536 之外，与配置校验按位宽 1 的口径不一致。
+#[test]
+fn read_batches_coil_width_is_one_bit_not_data_type_width() {
+    use super::merge_batches;
+
+    let mut p = mk_addr_point(65535, "f32");
+    p.function_code = Some(1);
+    let batches = merge_batches(&[&p], 0, 2000);
+    assert_eq!(batches.len(), 1);
+    assert_eq!(
+        (batches[0].start_addr, batches[0].count),
+        (65535, 1),
+        "线圈宽度必须为 1 位，不能按 f32 申请 2 位越过 65535"
+    );
+}
+
 /// 解码：寄存器数不足时必须返回 Bad，而不是越界 panic（脏帧/短响应）。
 #[test]
 fn parse_point_value_out_of_range_is_bad_not_panic() {

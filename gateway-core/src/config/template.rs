@@ -750,7 +750,11 @@ impl TemplateManager {
                         .map(|a| a.to_string())
                         .unwrap_or_else(|| device.address.clone())
                 })
-            } else if device.protocol.eq_ignore_ascii_case("iec104") {
+            } else if device.protocol.eq_ignore_ascii_case("iec104")
+                || device.protocol.eq_ignore_ascii_case("iec101")
+            {
+                // IEC101 与 IEC104 一样以点位 IOA 寻址，设备地址只表示公共地址；
+                // 模板展开必须用每个点位自己的 IOA（default_address / address_map）。
                 address_num
                     .map(|a| a.to_string())
                     .unwrap_or_else(|| device.address.clone())
@@ -936,6 +940,7 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
         let proto_lc = t.protocol.to_ascii_lowercase();
         let mut modbus_seen: HashMap<String, &str> = HashMap::new();
         let mut di_seen: HashMap<String, &str> = HashMap::new();
+        let mut ioa_seen: HashMap<u16, &str> = HashMap::new();
         for pt in &t.points {
             if proto_lc == "modbus" {
                 if let Some(addr) = pt.default_address {
@@ -959,6 +964,15 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
                         return Err(GatewayError::Config(format!(
                             "template '{}' point '{}': data_id '{}' 与 point '{}' 重复（同一设备/协议）",
                             t.name, pt.name, di, prev
+                        )));
+                    }
+                }
+            } else if proto_lc == "iec101" || proto_lc == "iec104" {
+                if let Some(addr) = pt.default_address {
+                    if let Some(prev) = ioa_seen.insert(addr, pt.name.as_str()) {
+                        return Err(GatewayError::Config(format!(
+                            "template '{}' point '{}': default_address {} 与 point '{}' 重复（同 IOA）",
+                            t.name, pt.name, addr, prev
                         )));
                     }
                 }
@@ -1005,10 +1019,13 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
         // Modbus 寻址只认 default_address（/ address_map），传 data_id 不能当作
         // 寄存器地址：否则模板校验通过，但展开点位 address_num 为空会被
         // validate_expanded_points 拒绝，形成「模板可保存、一挂设备就失败」。
-        if proto == "modbus" && pt.default_address.is_none() {
+        // IEC101/IEC104 同理：点位 IOA 只来自 default_address / address_map，
+        // 缺失时会退回设备公共地址，导致整台设备所有点位挤在同一个 IOA 上。
+        if matches!(proto.as_str(), "modbus" | "iec101" | "iec104") && pt.default_address.is_none()
+        {
             return Err(GatewayError::Config(format!(
-                "template '{}' point '{}': modbus requires default_address",
-                t.name, pt.name
+                "template '{}' point '{}': {} requires default_address",
+                t.name, pt.name, proto
             )));
         }
 

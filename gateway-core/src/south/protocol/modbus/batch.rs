@@ -56,7 +56,14 @@ pub(crate) fn merge_batches<'a>(
 
     for p in points {
         let addr = p.address_num.unwrap_or(0);
-        let reg_count = read_register_count(p);
+        // 线圈/离散输入按位寻址，宽度恒为 1：配置校验 `point_modbus_span_error`
+        // 对 FC01/02 也按位宽 1 计算。若沿用 data_type 的寄存器宽度（如线圈配了
+        // f32 变成 2），地址 65535 会请求 2 位越过 65535 上限且多读相邻线圈。
+        let reg_count = if matches!(read_function_code(p), 1 | 2) {
+            1
+        } else {
+            read_register_count(p)
+        };
 
         if let Some(last) = batches.last_mut() {
             let last_end = last.start_addr.saturating_add(last.count);

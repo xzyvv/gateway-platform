@@ -471,8 +471,10 @@ pub(crate) fn validate_write_value(
         I16 => (i16::MIN as f64..=i16::MAX as f64).contains(&value),
         U32 => (0.0..=u32::MAX as f64).contains(&value),
         I32 => (i32::MIN as f64..=i32::MAX as f64).contains(&value),
-        U64 => (0.0..=u64::MAX as f64).contains(&value),
-        I64 => (i64::MIN as f64..=i64::MAX as f64).contains(&value),
+        // u64::MAX as f64 / i64::MAX as f64 会向上舍入到 2^64 / 2^63，直接拿它们做闭区间
+        // 会让越界值通过校验，再被 `as u64/i64` 饱和成 MAX 静默写错值。这里用精确开区间。
+        U64 => (0.0..18_446_744_073_709_551_616.0).contains(&value),
+        I64 => (-9_223_372_036_854_775_808.0..9_223_372_036_854_775_808.0).contains(&value),
         F32 => (f32::MIN as f64..=f32::MAX as f64).contains(&value),
         F64 => true,
     };

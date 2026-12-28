@@ -621,7 +621,9 @@
         pt = loc ? (devicePoints[loc.devKey] || [])[loc.i] : null;
       }
       if(!pt) return;
-      pt.val = fmtVal(dp.value);
+      /* 从未成功采集过的失败点后端 value=0.0 / raw_type='none'，不能显示成真实读数 0 */
+      pt.val = (dp.raw_type === 'none' && String(dp.quality || '').toLowerCase() !== 'good')
+        ? '—' : fmtVal(dp.value);
       pt.q = mapQuality(dp.quality, null);
       const reason = mapReason(dp.quality_reason);
       pt.qr = reason || (pt.q === 'BAD' ? 'timeout' : (pt.q === 'UNCERTAIN' ? 'stale' : ''));

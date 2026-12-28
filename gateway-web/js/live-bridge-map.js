@@ -190,6 +190,9 @@
       val: row ? fmtVal(row.last_good_value) : '—',
       unit: unit || '—',
       type: type,
+      /* 保留后端原始 data_type：抽屉保存时按真实位宽校验 Modbus 地址区间
+         （前端 type 会把 u32/u64/f64 折叠成 Word/Short/Float）。 */
+      rawType: asText(p.data_type),
       scale: String(p.scale === undefined || p.scale === null ? 1 : p.scale),
       perm: perm,
       desc: desc,

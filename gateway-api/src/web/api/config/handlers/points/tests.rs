@@ -254,6 +254,32 @@ fn validate_point_reuses_core_point_rules() {
     );
 }
 
+/// N3 表计地址继承：DLT645/CJT188 点位 address 必须与设备表地址一致
+/// （按十进制去前导零比较），避免设备页表地址与实际建帧目标不一致。
+#[test]
+fn validate_point_inherits_device_checks_meter_address() {
+    let cfg = GatewayConfig {
+        devices: Some(vec![serde_json::from_value(serde_json::json!({
+            "id": "dev_meter",
+            "name": "dev_meter",
+            "template": "t",
+            "bus": "bus0",
+            "protocol": "dlt645",
+            "address": "000000000001"
+        }))
+        .expect("device")]),
+        ..Default::default()
+    };
+
+    assert!(
+        validate_point_inherits_device(&cfg, "dev_meter", "bus0", "dlt645", "1").is_ok(),
+        "去前导零后相同的表地址应放行"
+    );
+    let err = validate_point_inherits_device(&cfg, "dev_meter", "bus0", "dlt645", "2")
+        .expect_err("表地址不一致必须被拒");
+    assert!(err.contains("表地址"), "错误应指向表地址: {err}");
+}
+
 fn trash_entry(id: &str, deleted_at_ms: i64) -> PointTrashEntry {
     PointTrashEntry {
         point: PointConfig {

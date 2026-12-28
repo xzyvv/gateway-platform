@@ -183,19 +183,14 @@ pub async fn update_device(
         }
         // 设备总线/协议/从站地址变更后，手工点位必须继承最新设备拓扑；
         // 否则点位仍按旧 bus/protocol/slave_id 轮询，配置校验放行但静默采错/超时。
-        for p in cfg
-            .points
-            .iter_mut()
-            .filter(|p| p.device_id.as_deref() == Some(id.as_str()))
-        {
-            p.bus = payload.bus.clone();
-            p.protocol = payload.protocol.clone();
-            if payload.protocol == "modbus" {
-                p.slave_id = payload.slave_id;
-            } else {
-                p.slave_id = None;
-            }
-        }
+        sync_bound_points_topology(
+            cfg,
+            &id,
+            &payload.protocol,
+            &payload.bus,
+            payload.slave_id,
+            &payload.address,
+        );
     }
     tx.commit(&state).await?;
     state.platform.audit.log(
@@ -290,6 +285,38 @@ fn validate_template_exists(state: &Arc<AppState>, template: &str) -> Result<(),
     }
 }
 
+/// 设备拓扑变更后同步其下手动点位。
+///
+/// - 总线/协议/Modbus 从站号：所有绑定点位都必须继承；
+/// - DLT645/CJT188 的 `point.address` 是表计通信地址（与设备 address 同义），
+///   设备改表地址后必须同步，否则点位仍按旧表地址建帧、静默读错表。
+fn sync_bound_points_topology(
+    cfg: &mut GatewayConfig,
+    device_id: &str,
+    protocol: &str,
+    bus: &str,
+    slave_id: Option<u8>,
+    address: &str,
+) {
+    let is_meter = gateway_core::domain::is_meter_protocol(protocol);
+    for p in cfg
+        .points
+        .iter_mut()
+        .filter(|p| p.device_id.as_deref() == Some(device_id))
+    {
+        p.bus = bus.to_string();
+        p.protocol = protocol.to_string();
+        if protocol.eq_ignore_ascii_case("modbus") {
+            p.slave_id = slave_id;
+        } else {
+            p.slave_id = None;
+        }
+        if is_meter {
+            p.address = address.to_string();
+        }
+    }
+}
+
 /// 设备创建请求校验（create_device 用）
 fn validate_device(payload: &DevicePayload, _cfg: &GatewayConfig) -> GatewayResult<()> {
     if payload.name.is_empty() {
@@ -371,4 +398,55 @@ fn validate_template_protocol(
         "模板 '{}' 的协议是 {}，与设备协议 {} 不一致：设备协议现在由模板决定，请重新选择模板",
         template, tpl.protocol, protocol
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gateway_core::config::PointConfig;
+
+    /// 设备改表地址必须同步其下直配表计点位 address；Modbus 点位 address 是
+    /// 寄存器展示串不能被覆盖；其它设备点位不受影响。
+    #[test]
+    fn sync_bound_points_topology_updates_meter_address_only() {
+        let mut cfg = GatewayConfig::default();
+        let meter = PointConfig {
+            id: "p_meter".into(),
+            device_id: Some("dev_meter".into()),
+            bus: "b_old".into(),
+            protocol: "dlt645".into(),
+            address: "1".into(),
+            data_id: Some("00010000".into()),
+            interval: 1,
+            ..Default::default()
+        };
+        let modbus = PointConfig {
+            id: "p_modbus".into(),
+            device_id: Some("dev_modbus".into()),
+            bus: "b_old".into(),
+            protocol: "modbus".into(),
+            address: "40001".into(),
+            address_num: Some(0),
+            slave_id: Some(1),
+            interval: 1,
+            ..Default::default()
+        };
+        let mut other = meter.clone();
+        other.id = "p_other".into();
+        other.device_id = Some("dev2".into());
+        cfg.points = vec![meter, modbus, other];
+
+        sync_bound_points_topology(&mut cfg, "dev_meter", "dlt645", "b_new", Some(9), "2");
+        assert_eq!(cfg.points[0].address, "2", "表计点位必须跟随设备表地址");
+        assert_eq!(cfg.points[0].bus, "b_new");
+        assert_eq!(cfg.points[0].slave_id, None);
+
+        sync_bound_points_topology(&mut cfg, "dev_modbus", "modbus", "b_new", Some(7), "2");
+        assert_eq!(
+            cfg.points[1].address, "40001",
+            "Modbus 点位 address 是寄存器展示串，不得被设备地址覆盖"
+        );
+        assert_eq!(cfg.points[1].slave_id, Some(7), "Modbus 从站号必须同步");
+        assert_eq!(cfg.points[2].address, "1", "其它设备点位不受影响");
+    }
 }

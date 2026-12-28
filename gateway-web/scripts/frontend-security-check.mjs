@@ -2514,6 +2514,11 @@ async function testSouthConfigFixes() {
     assert.equal(ctx.f('value:NON_FINITE'), 'collectFailed');
     const model = read('model.js');
     assert.ok(model.includes("exception:'设备返回异常码'") && model.includes("decode:'报文解码失败'"), 'Q_REASON 缺少新增原因标签');
+    const lbmSrc = read('live-bridge-model.js');
+    assert.ok(
+      lbmSrc.includes("dp.raw_type === 'none'") && lbmSrc.includes("? '—' : fmtVal(dp.value)"),
+      '实时批次中从未成功过的失败点（raw_type=none）不得显示为 0'
+    );
   });
 
   check('南向配置：Modbus 地址 + 寄存器宽度越过 65535 前端即拦截', () => {
@@ -2531,7 +2536,14 @@ async function testSouthConfigFixes() {
     assert.equal(ctx.f('保持寄存器(4xxxx)', 'Float', '65534'), '', '65534 + 2 应合法');
     assert.equal(ctx.f('保持寄存器(4xxxx)', 'Word', '65535'), '', 'Word 单寄存器 65535 合法');
     assert.equal(ctx.f('线圈(0xxxx)', 'Float', '65535'), '', '线圈按位计宽 1');
-    assert.ok(pdSrc.includes("modbusSpanError(reg, $('#dType').value, addr)"), '保存前未调用 Modbus 区间校验');
+    // 已有实时点位保留后端原始 data_type：u64/f64 宽度 4，不能按显示类型折叠成 1/2
+    assert.ok(ctx.f('保持寄存器(4xxxx)', 'Float', '65533', 'f64').includes('越界'), 'f64 宽度 4，65533 应越界');
+    assert.equal(ctx.f('保持寄存器(4xxxx)', 'Float', '65532', 'f64'), '', 'f64 65532 + 4 应合法');
+    assert.ok(ctx.f('保持寄存器(4xxxx)', 'Word', '65535', 'u32').includes('越界'), 'u32 宽度 2，65535 应越界');
+    assert.equal(ctx.f('保持寄存器(4xxxx)', 'Word', '65535', 'u16'), '', 'u16 宽度 1，65535 合法');
+    assert.ok(pdSrc.includes("modbusSpanError(reg, $('#dType').value, addr, p.rawType)"), '编辑保存前未按原始 data_type 调用 Modbus 区间校验');
+    assert.ok(pdSrc.includes("modbusSpanError($('#dReg').value, $('#dType').value, $('#dAddr').value)"), '新增点位前未调用 Modbus 区间校验');
+    assert.ok(pdSrc.includes('写入下限不能大于写入上限'), '写入上下限倒挂未在前端拦截');
   });
 
   await checkAsync('南向运行态：暂停/恢复部分失败后同步真实暂停集合与状态', async () => {
@@ -2797,6 +2809,7 @@ function testLiveMappingContracts() {
     assert.equal(m.pid, 'p1');
     assert.equal(m.name, '电压');
     assert.equal(m.type, 'Float');
+    assert.equal(m.rawType, 'f32', '前端模型应保留后端原始 data_type 供地址宽度校验');
     assert.equal(m.addr, '0010H', 'Modbus 应使用 address_num 十六进制地址');
     assert.equal(m.reg, '保持寄存器(4xxxx)');
     assert.equal(m.byte, '小端');

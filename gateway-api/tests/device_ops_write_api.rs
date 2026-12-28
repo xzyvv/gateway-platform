@@ -121,7 +121,13 @@ async fn update_device_validates_bus_protocol_template() {
     bad["protocol"] = json!("bogus-protocol");
     let body = call(&app, "PUT", "/api/devices/dev1", Some(bad)).await;
     assert_eq!(body["code"], 4002);
-    assert!(body["message"].as_str().unwrap().contains("不支持"));
+    assert!(
+        body["message"]
+            .as_str()
+            .unwrap()
+            .contains("unknown protocol"),
+        "非法协议应返回统一协议错误文案: {body}"
+    );
 
     // 总线不存在 → 4001 BUS_MISSING（C2：与「协议不支持」分开，处置动作不同）
     let mut bad = valid.clone();
@@ -132,6 +138,62 @@ async fn update_device_validates_bus_protocol_template() {
     // 设备不存在 → 4004
     let body = call(&app, "PUT", "/api/devices/nope", Some(valid)).await;
     assert_eq!(body["code"], 4004);
+}
+
+/// 设备改表地址后，其下直配表计点位 address 必须同步；否则点位仍按旧表地址
+/// 建帧，设备页显示新表地址但采集实际读的是旧表。
+#[tokio::test]
+async fn update_meter_device_syncs_bound_point_address() {
+    let state = common::mock_state::mock_app_state();
+    let mut v = serde_json::to_value(current_config(&state)).unwrap();
+    v["buses"] = json!([{ "port_name": "bus_meter", "protocol": "dlt645" }]);
+    v["devices"] = json!([{
+        "id": "dev_meter",
+        "name": "dev_meter",
+        "template": "t_dlt",
+        "bus": "bus_meter",
+        "protocol": "dlt645",
+        "address": "000000000001"
+    }]);
+    v["points"] = json!([{
+        "id": "p_meter",
+        "device_id": "dev_meter",
+        "bus": "bus_meter",
+        "protocol": "dlt645",
+        "address": "000000000001",
+        "data_id": "00010000",
+        "function_code": 1,
+        "data_type": "u32",
+        "interval": 10,
+        "scale": 1.0
+    }]);
+    let cfg: GatewayConfig = serde_json::from_value(v).expect("夹具配置应可反序列化");
+    state.config.config_loader.save(&cfg).expect("写入夹具配置");
+    let app = gateway_api::web::build_router(state.clone());
+    let body = call(
+        &app,
+        "POST",
+        "/api/config/reload",
+        Some(json!({ "config": {} })),
+    )
+    .await;
+    assert_eq!(body["code"], 0, "夹具配置 reload 失败: {body}");
+
+    let payload = json!({
+        "id": "dev_meter",
+        "name": "dev_meter",
+        "template": "t_dlt",
+        "bus": "bus_meter",
+        "protocol": "dlt645",
+        "address": "2"
+    });
+    let body = call(&app, "PUT", "/api/devices/dev_meter", Some(payload)).await;
+    assert_eq!(body["code"], 0, "修改设备失败: {body}");
+    let cfg = current_config(&state);
+    assert_eq!(
+        cfg.points[0].address, "2",
+        "表计点位 address 必须跟随设备表地址"
+    );
 }
 
 #[tokio::test]

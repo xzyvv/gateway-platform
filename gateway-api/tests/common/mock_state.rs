@@ -582,6 +582,11 @@ fn build_mock_state_with_devices(
         tpl_dir.join("t_empty.json"),
         r#"{"name":"t_empty","vendor":"test","model":"t_empty","protocol":"modbus","default_interval":5,"points":[]}"#,
     );
+    // 表计空模板：供 DLT645/CJT188 设备改表地址 / 点位继承表地址类测试使用。
+    let _ = std::fs::write(
+        tpl_dir.join("t_dlt.json"),
+        r#"{"name":"t_dlt","vendor":"test","model":"t_dlt","protocol":"dlt645","default_interval":5,"points":[]}"#,
+    );
     let tpl_dir_str = tpl_dir.to_str().expect("utf8 path").to_string();
 
     let web = WebConfig {
