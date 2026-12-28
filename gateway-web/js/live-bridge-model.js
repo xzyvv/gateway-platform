@@ -622,7 +622,7 @@
     else if(curPage === 'forward' && typeof renderForward === 'function') renderForward();
     else if(curPage === 'alarm' && typeof renderAlarm === 'function') renderAlarm();
     else if(curPage === 'system' && typeof renderSystem === 'function') renderSystem();
-    else if(curPage === 'toolbox' && typeof renderToolbox === 'function') renderToolbox();
+    else if(curPage === 'toolbox' && typeof renderToolbox === 'function') renderToolbox(true);
   }
 
   function rerender(){

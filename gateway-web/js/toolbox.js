@@ -10,11 +10,11 @@ const TB_LOCAL_TOOLS = [
 ];
 /* P2-C：live 模式追加「后端调试」工具卡（全部走 /api/protocol-tools/* 与 /api/protocols*）；mock 模式不展示 */
 const TB_LIVE_TOOLS = [
-  {id:'detect',  name:'设备探测',          desc:'从站扫描、参数确认、寄存器扫描一站式完成', badge:'后端真实', hint:'① 从站扫描 · ② 参数确认 · ③ 寄存器扫描与点位建议；探测会独占总线，请先暂停目标总线采集', icon:'i-search', live:true},
-  {id:'pktsend', name:'报文发送',          desc:'向目标总线真实下发 HEX 帧，支持预置帧、协议诊断与字段字典', badge:'后端真实', hint:'真实占用总线发送：先暂停总线采集再下发；支持预置帧、超时设置、协议诊断与点位字段字典', icon:'i-upload', live:true},
-  {id:'capture', name:'抓包',              desc:'查看实时总线帧快照与抓包缓存管理', badge:'后端真实', hint:'抓包来自真实总线帧快照，可设置条数上限、刷新列表或清空缓存', icon:'i-file', live:true},
-  {id:'sim',     name:'从站模拟器',        desc:'启动 Modbus TCP 从站模拟器，在线改寄存器值供外部主站读取', badge:'后端真实', hint:'仅 Modbus TCP（MBAP），默认只监听 127.0.0.1；寄存器为内存态，进程重启恢复默认', icon:'i-device', live:true},
-  {id:'iec104',  name:'IEC104 IOA 读取',   desc:'未建点位也可按 IOA 直接总召唤读取从站实时值', badge:'后端真实', hint:'POST /api/protocol-tools/iec104/ioa-read：给总线 + IOA 列表返回命中值与全站快照', icon:'i-activity', live:true}
+  {id:'detect',  name:'设备探测',          desc:'从站扫描、参数确认、寄存器扫描一站式完成', hint:'探测会独占总线，请先暂停目标总线采集；完成后记得恢复采集', icon:'i-search', live:true},
+  {id:'pktsend', name:'报文发送',          desc:'向目标总线真实下发 HEX 帧，支持预置帧、协议诊断与字段字典', hint:'真实占用总线发送：先暂停总线采集再下发；支持预置帧、超时设置、协议诊断与字段字典', icon:'i-upload', live:true},
+  {id:'capture', name:'抓包',              desc:'查看实时总线帧快照与抓包缓存管理', hint:'读取真实总线帧快照，可设置条数上限、刷新或清空缓存', icon:'i-file', live:true},
+  {id:'sim',     name:'从站模拟器',        desc:'启动 Modbus TCP 从站模拟器，在线改寄存器值供外部主站读取', hint:'仅 Modbus TCP（MBAP），默认只监听 127.0.0.1；寄存器为内存态，进程重启恢复默认', icon:'i-device', live:true},
+  {id:'iec104',  name:'IEC104 IOA 读取',   desc:'未建点位也可按 IOA 直接总召唤读取从站实时值', hint:'给总线 + IOA 列表直接总召唤，返回命中值与全站快照；采集中的总线会复用采集器或提示先暂停', icon:'i-activity', live:true}
 ];
 const TB_ORDER = ['detect','pktsend','parse','capture','sim','iec104','aux'];
 const tbTools = [...TB_LOCAL_TOOLS, ...(typeof GwApi !== 'undefined' && GwApi.mode === 'live' ? TB_LIVE_TOOLS : [])]
@@ -60,7 +60,6 @@ function tbRenderNav(){
     host.innerHTML = tbTools.map(t => `
       <button class="fp-tool" data-tool="${t.id}" aria-pressed="false">
         <span class="tl-ico"><svg class="icon"><use href="#${t.icon}"/></svg></span>
-        ${t.badge ? `<span class="tl-badge">${escHtml(t.badge)}</span>` : ''}
         <span class="tl-name">${t.name}</span>
         <span class="tl-desc">${t.desc}</span>
       </button>`).join('');
@@ -88,7 +87,8 @@ function tbRenderNav(){
     b.setAttribute('aria-pressed', on ? 'true' : 'false');
   });
 }
-function renderToolbox(){
+let tbRenderSig = '';
+function renderToolbox(soft){
   tbRenderNav();
   let t = tbTools.find(x => x.id === tbCur);
   if(!t){ tbCur = tbTools[0].id; t = tbTools[0]; }
@@ -100,7 +100,8 @@ function renderToolbox(){
     $('#tbHint').textContent = '—';
     $('#tbCollapse').style.display = 'none';
     if(panel) panel.hidden = true;
-    $('#tbBody').innerHTML = '<div class="fp-empty">点击上方任一工具卡片，打开对应的工具面板</div>';
+    const bodyEl = $('#tbBody'); if(bodyEl){ bodyEl.innerHTML = '<div class="fp-empty">点击上方任一工具卡片，打开对应的工具面板</div>'; delete bodyEl.dataset.tool; }
+    tbRenderSig = '';
     return;
   }
   if(panel) panel.hidden = false;
@@ -112,6 +113,14 @@ function renderToolbox(){
   $('#tbIcon use').setAttribute('href', '#' + t.icon);
   $('#tbTitle').textContent = t.name;
   $('#tbHint').textContent = t.hint || t.desc;
+  /* 软刷新（配置变更重绘 / 收起展开）只在工具或总线选项变化时重建面板，
+     避免打断用户正在输入的焦点、滚动位置与未提交的选择 */
+  const sig = [tbCur, t.live ? tbLvBusOpts() : '', t.live ? tbLvDevOpts() : ''].join('|');
+  const bodyHost = $('#tbBody');
+  if(soft && bodyHost && bodyHost.dataset.tool === t.id && sig === tbRenderSig){
+    if(t.id === 'detect') tbResumeLivePolling();
+    return;
+  }
   const parseTab = tbUiTabs.parse || 'frame';
   const bodies = {
     parse: `
@@ -153,7 +162,8 @@ function renderToolbox(){
       <div class="fp-out" id="tOut" aria-live="polite">点击「转换」查看两种时间格式的对应关系</div>`
   };
   if(t.live) bodies[t.id] = tbLiveBody(t.id);
-  $('#tbBody').innerHTML = bodies[t.id] || '';
+  if(bodyHost){ bodyHost.innerHTML = bodies[t.id] || ''; bodyHost.dataset.tool = t.id; }
+  tbRenderSig = sig;
   /* 回填上一次的输入与输出：切工具、切页回来都不再丢解析结果 / 换算结果 */
   tbRestore();
   if(t.id === 'parse'){
@@ -474,7 +484,7 @@ function bindCalcTool(){
 if($('#tbCollapse')) $('#tbCollapse').addEventListener('click', () => {
   tbCapture();
   tbCollapsed = !tbCollapsed;
-  renderToolbox();
+  renderToolbox(true);
 });
 /* 双向转换：Unix 秒 → ISO / 本地；本地时间（YYYY-MM-DD HH:mm:ss）→ Unix。
    以「哪个输入框相对上次结果被改过」判断数据来源：只改本地时间也能反算，不再有无效输入框。 */
@@ -513,17 +523,44 @@ function tbLvEsc(v){
   if(typeof escHtml === 'function') return escHtml(v == null ? '' : String(v));
   return String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
+/* 轮询结果内容未变化时不重写结果区 DOM，避免 700ms 一次整表重建打断用户选中/滚动 */
+function tbSetHtml(el, html){
+  if(!el) return false;
+  if(el._gwHtml === html) return false;
+  el._gwHtml = html;
+  el.innerHTML = html;
+  return true;
+}
 function tbLvCfg(){
   return (typeof GwLiveBridge !== 'undefined' && GwLiveBridge.getRemoteConfig) ? (GwLiveBridge.getRemoteConfig() || {}) : {};
 }
-function tbLvBusOpts(sel){
+function tbLvPausedSet(){
+  return (typeof GwLiveBridge !== 'undefined' && GwLiveBridge.getPausedBuses) ? GwLiveBridge.getPausedBuses() : new Set();
+}
+function tbLvBusList(protoFilter){
   const cfg = tbLvCfg();
+  const paused = tbLvPausedSet();
   const buses = Array.isArray(cfg.buses) ? cfg.buses : [];
-  const list = buses.length
-    ? buses.map(b => ({ name: b.port_name || '', label: (b.port_name || '') + ' · ' + (b.protocol || '') + (b.tcp_addr ? ' ' + b.tcp_addr : '') }))
-    : Object.keys(channelConfigs).filter(k => k.indexOf('__') !== 0).map(k => ({ name: k, label: k + ' · ' + ((channelConfigs[k] || {}).proto || '') }));
-  if(!list.length) return '<option value="">（当前没有可用总线）</option>';
+  let list = buses.length
+    ? buses.map(b => ({ name: b.port_name || '', proto: String(b.protocol || '').toLowerCase(),
+        label: (b.port_name || '') + ' · ' + (b.protocol || '') + (b.tcp_addr ? ' ' + b.tcp_addr : '') }))
+    : Object.keys(channelConfigs).filter(k => k.indexOf('__') !== 0).map(k => ({ name: k, proto: '', label: k + ' · ' + ((channelConfigs[k] || {}).proto || '') }));
+  if(protoFilter && buses.length) list = list.filter(b => b.proto === protoFilter);
+  list.forEach(b => { if(paused.has(b.name)) b.label += ' · 已暂停'; });
+  return list;
+}
+function tbLvBusOpts(sel, protoFilter){
+  const list = tbLvBusList(protoFilter);
+  if(!list.length) return '<option value="">' + (protoFilter ? '（当前没有 ' + tbLvEsc(protoFilter.toUpperCase()) + ' 总线）' : '（当前没有可用总线）') + '</option>';
   return list.map(b => `<option value="${tbLvEsc(b.name)}"${sel === b.name ? ' selected' : ''}>${tbLvEsc(b.label)}</option>`).join('');
+}
+function tbLvSyncBusLabels(){
+  const byName = new Map(tbLvBusList().map(b => [b.name, b.label]));
+  $$('#tbBody select').forEach(sel => {
+    Array.from(sel.options || []).forEach(opt => {
+      if(byName.has(opt.value)) opt.textContent = byName.get(opt.value);
+    });
+  });
 }
 function tbLvDevOpts(){
   const cfg = tbLvCfg();
@@ -534,7 +571,7 @@ function tbLvDevOpts(){
 function tbLvFmtTs(ms){
   if(!ms) return '—';
   const d = new Date(Number(ms)), p = n => String(n).padStart(2, '0');
-  return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  return p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
 }
 function tbLiveBody(id){
   if(id === 'pktsend'){
@@ -604,11 +641,11 @@ function tbLiveBody(id){
         </div>
         <div class="gw-row">
           <button class="btn-light pri" id="tbLvRegGo" type="button">开始扫描</button>
+          <button class="btn-light" id="tbLvRegRefresh" type="button" title="重新读取最近一次寄存器扫描的结果">刷新结果</button>
           <button class="btn-light" id="tbLvRegSuggest" type="button" title="对最近一次完成的扫描生成点位建议">生成点位建议</button>
         </div>
         <div class="fp-out" id="tbLvRegOut">逐地址探测指定寄存器区；异常帧（非法地址）不算存在。需先暂停该总线采集。</div>
-      </div>
-      <div class="fp-hint gw-mt10">提示：三项探测都会独占总线，建议先在「报文发送」页暂停目标总线采集，探测完成后再恢复采集。</div>`;
+      </div>`;
   }
   if(id === 'capture'){
     return `
@@ -619,7 +656,7 @@ function tbLiveBody(id){
           <button class="btn-light danger" id="tbLvCapClear" type="button">清空抓包缓存</button>
         </div>
       </div>
-      <div class="fp-out gw-maxh280" id="tbLvCapOut">点击刷新抓包：读取真实总线帧快照（/api/protocol-tools/packet-capture/packets）。</div>`;
+      <div class="fp-out gw-maxh280" id="tbLvCapOut">点击「刷新抓包」读取当前总线帧快照。</div>`;
   }
   if(id === 'sim'){
     return `
@@ -639,7 +676,7 @@ function tbLiveBody(id){
   if(id === 'iec104'){
     return `
       <div class="fp-frow">
-        <div class="fld"><label>目标总线（IEC104）</label><select id="tbLvIecBus">${tbLvBusOpts()}</select></div>
+        <div class="fld"><label>目标总线（IEC104）</label><select id="tbLvIecBus">${tbLvBusOpts('', 'iec104')}</select></div>
         <div class="fld"><label>IOA 列表（逗号分隔，最多 256 个）</label><input id="tbLvIecIoas" value="100,101" placeholder="如 100,101,200" /></div>
         <div class="fld"><label>总召唤窗口 (ms，可选)</label><input id="tbLvIecTimeout" placeholder="留空用总线超时" inputmode="numeric" /></div>
       </div>
@@ -663,21 +700,21 @@ async function tbLvReq(btn, fn){
 }
 function tbRenderAutoResult(r){
   const el = $('#tbLvAutoOut'); if(!el) return;
-  if(!r){ el.innerHTML = '没有探测结果'; return; }
+  if(!r){ tbSetHtml(el, '没有探测结果'); return; }
   const steps = Array.isArray(r.steps) ? r.steps : [];
-  el.innerHTML = `<span class="k">${tbLvEsc(r.device_name || r.device_id || '')}</span> · 总线 ${tbLvEsc(r.bus || '')} · 从站 ${tbLvEsc(String(r.slave_id))} · 状态 ${tbLvEsc(r.status || '')} · 进度 ${tbLvEsc(String(r.progress || 0))}%\n`
+  tbSetHtml(el, `<span class="k">${tbLvEsc(r.device_name || r.device_id || '')}</span> · 总线 ${tbLvEsc(r.bus || '')} · 从站 ${tbLvEsc(String(r.slave_id))} · 状态 ${tbLvEsc(r.status || '')} · 进度 ${tbLvEsc(String(r.progress || 0))}%\n`
     + '<table class="fp-table gw-mt6"><thead><tr><th>探测项</th><th>值</th><th>状态</th><th>说明</th></tr></thead><tbody>'
     + steps.map(s => `<tr><td>${tbLvEsc(s.param || '')}</td><td>${tbLvEsc(s.value || '—')}</td><td>${tbLvEsc(s.status || '')}</td><td>${tbLvEsc(s.detail || '')}</td></tr>`).join('')
-    + '</tbody></table>';
+    + '</tbody></table>');
 }
 function tbRenderRegResult(r){
   const box = $('#tbLvRegOut'); if(!box) return;
-  if(!r){ box.innerHTML = '没有扫描结果'; return; }
+  if(!r){ tbSetHtml(box, '没有扫描结果'); return; }
   const cells = Array.isArray(r.cells) ? r.cells : [];
-  box.innerHTML = `<span class="k">扫描 ${tbLvEsc(r.id || '')}</span> · 总线 ${tbLvEsc(r.bus || '')} · 从站 ${tbLvEsc(String(r.slave_id))} · ${tbLvEsc(r.reg_type || '')} ${tbLvEsc(String(r.start_addr))}~${tbLvEsc(String(r.end_addr))} · 状态 ${tbLvEsc(r.status || '')} · 进度 ${tbLvEsc(String(r.progress || 0))}% · 有应答 ${tbLvEsc(String(r.responded || 0))}/${tbLvEsc(String(r.total || cells.length))}\n`
+  tbSetHtml(box, `<span class="k">扫描 ${tbLvEsc(r.id || '')}</span> · 总线 ${tbLvEsc(r.bus || '')} · 从站 ${tbLvEsc(String(r.slave_id))} · ${tbLvEsc(r.reg_type || '')} ${tbLvEsc(String(r.start_addr))}~${tbLvEsc(String(r.end_addr))} · 状态 ${tbLvEsc(r.status || '')} · 进度 ${tbLvEsc(String(r.progress || 0))}% · 有应答 ${tbLvEsc(String(r.responded || 0))}/${tbLvEsc(String(r.total || cells.length))}\n`
     + '<table class="fp-table gw-mt6"><thead><tr><th>地址</th><th>存在</th><th>值</th><th>功能码</th><th>错误</th></tr></thead><tbody>'
     + cells.map(c => `<tr><td class="num">${tbLvEsc(String(c.address))}</td><td>${c.responded ? '<span class="pt-res-ok">是</span>' : '否'}</td><td class="num">${c.value === null || c.value === undefined ? '—' : tbLvEsc(String(c.value))}</td><td>${c.func_code === null || c.func_code === undefined ? '—' : tbLvEsc(String(c.func_code))}</td><td>${tbLvEsc(c.error || '')}</td></tr>`).join('')
-    + '</tbody></table>';
+    + '</tbody></table>');
 }
 /* 仅在真正切换工具 / 离开工具箱页 / 页面隐藏时停止轮询；保留任务 ID 与上次结果，
    回到工具箱时可由 tbResumeLivePolling() 恢复，避免重绘把进行中的任务杀掉。 */
@@ -695,6 +732,7 @@ function tbStartAutoPolling(){
     try{
       const r = await GwApi.getAutoDetectResult(tbLive.autoId);
       if(gen !== tbLive.autoGen) return;
+      tbLive.autoTries = 0;
       tbLive.autoLast = r || null;
       tbRenderAutoResult(r);
       if(!r || r.status !== 'running'){
@@ -704,9 +742,20 @@ function tbStartAutoPolling(){
       }
     }catch(e){
       if(gen !== tbLive.autoGen) return;
+      tbLive.autoTries = (tbLive.autoTries || 0) + 1;
+      /* 短暂网络抖动/后端重启：先重试 2 次，避免一次失败就永久停止轮询 */
+      if(tbLive.autoTries <= 2){
+        const box = $('#tbLvAutoOut');
+        if(box) box.innerHTML = '<span class="k">查询探测结果暂时失败，正在重试（' + tbLive.autoTries + '/2）…</span>';
+        tbLive.autoTimer = setTimeout(poll, 1500);
+        return;
+      }
       tbLive.autoRunning = false;
       if(tbLive.autoTimer){ clearTimeout(tbLive.autoTimer); tbLive.autoTimer = 0; }
-      toast('查询探测结果失败：' + ((e && e.message) || '未知错误'));
+      const msg = (e && e.message) || '未知错误';
+      const box = $('#tbLvAutoOut');
+      if(box) box.innerHTML = '<span class="k">查询探测结果失败</span>：' + tbLvEsc(msg) + '\n可点「刷新结果」重试；若任务仍在运行会自动恢复轮询。';
+      toast('查询探测结果失败：' + msg);
       return;
     }
     if(gen !== tbLive.autoGen || !tbLive.autoRunning) return;
@@ -722,6 +771,7 @@ function tbStartRegPolling(){
     try{
       const r = await GwApi.getRegisterScan(tbLive.regId);
       if(gen !== tbLive.regGen) return;
+      tbLive.regTries = 0;
       tbLive.regLast = r || null;
       tbRenderRegResult(r);
       if(!r || r.status !== 'running'){
@@ -731,9 +781,19 @@ function tbStartRegPolling(){
       }
     }catch(e){
       if(gen !== tbLive.regGen) return;
+      tbLive.regTries = (tbLive.regTries || 0) + 1;
+      if(tbLive.regTries <= 2){
+        const box = $('#tbLvRegOut');
+        if(box) box.innerHTML = '<span class="k">查询寄存器扫描暂时失败，正在重试（' + tbLive.regTries + '/2）…</span>';
+        tbLive.regTimer = setTimeout(poll, 1500);
+        return;
+      }
       tbLive.regRunning = false;
       if(tbLive.regTimer){ clearTimeout(tbLive.regTimer); tbLive.regTimer = 0; }
-      toast('查询寄存器扫描失败：' + ((e && e.message) || '未知错误'));
+      const msg = (e && e.message) || '未知错误';
+      const box = $('#tbLvRegOut');
+      if(box) box.innerHTML = '<span class="k">查询寄存器扫描失败</span>：' + tbLvEsc(msg) + '\n可点「刷新结果」重试；若任务仍在运行会自动恢复轮询。';
+      toast('查询寄存器扫描失败：' + msg);
       return;
     }
     if(gen !== tbLive.regGen || !tbLive.regRunning) return;
@@ -767,7 +827,8 @@ function tbBindLive(id){
         const arr = Array.isArray(list) ? list : [];
         sel.innerHTML = (arr.length ? arr : []).map((p, i) => `<option value="${i}">${tbLvEsc(p.name || p.hex || '')} · ${tbLvEsc(p.hex || '')}</option>`).join('') || '<option value="">无预置（可手动输入 HEX）</option>';
         sel._list = arr;
-        if(arr.length){ const hx = $('#tbLvPktHex'); if(hx) hx.value = arr[0].hex || hx.value; }
+        /* 仅当输入框为空或仍是初始占位帧时才填入首个预置；保留用户恢复/手写的报文 */
+        if(arr.length){ const hx = $('#tbLvPktHex'); if(hx && (!hx.value.trim() || hx.value === '01 03 00 00 00 02')) hx.value = arr[0].hex || hx.value; }
       }).catch(err => { sel.innerHTML = '<option value="">加载预置失败</option>'; toast('加载预置帧失败：' + ((err && err.message) || '未知错误')); });
     };
     loadPresets();
@@ -806,6 +867,9 @@ function tbBindLive(id){
       const bus = ($('#tbLvBus') || {}).value || '';
       if(!bus){ toast('请选择总线'); return; }
       await GwApi.pauseBus(bus);
+      /* 同步暂停集合并刷新总线下拉标签，避免下拉仍显示未暂停而与南向页/实际状态不一致 */
+      if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.refreshStatus) await GwLiveBridge.refreshStatus().catch(() => {});
+      tbLvSyncBusLabels();
       toast('已暂停总线采集：' + bus);
       const box = out(); if(box) box.innerHTML = '<span class="k">已暂停总线</span> ' + tbLvEsc(bus) + '（可重新下发测试；完成后点恢复）';
     }));
@@ -814,6 +878,8 @@ function tbBindLive(id){
       const bus = ($('#tbLvBus') || {}).value || '';
       if(!bus){ toast('请选择总线'); return; }
       await GwApi.resumeBus(bus);
+      if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.refreshStatus) await GwLiveBridge.refreshStatus().catch(() => {});
+      tbLvSyncBusLabels();
       toast('已恢复总线采集：' + bus);
       const box = out(); if(box) box.innerHTML = '<span class="k">已恢复总线</span> ' + tbLvEsc(bus);
     }));
@@ -867,6 +933,12 @@ function tbBindLive(id){
       if(!tbLive.autoId){ toast('还没有探测任务'); return; }
       const r = await GwApi.getAutoDetectResult(tbLive.autoId);
       tbLive.autoLast = r || null; tbRenderAutoResult(r);
+      /* 轮询因失败停掉但后端任务仍在跑：手动刷新成功后自动恢复轮询 */
+      if(r && r.status === 'running'){
+        tbLive.autoRunning = true; tbLive.autoTries = 0; tbStartAutoPolling();
+      }else{
+        tbLive.autoRunning = false;
+      }
     }));
   }
   if(id === 'detect'){
@@ -906,6 +978,17 @@ function tbBindLive(id){
       if(tbLive.regTimer){ clearInterval(tbLive.regTimer); tbLive.regTimer = 0; }
       tbStartRegPolling();
     }));
+    const regRefresh = $('#tbLvRegRefresh');
+    if(regRefresh) regRefresh.addEventListener('click', () => tbLvReq(regRefresh, async () => {
+      if(!tbLive.regId){ toast('还没有寄存器扫描任务'); return; }
+      const r = await GwApi.getRegisterScan(tbLive.regId);
+      tbLive.regLast = r || null; tbRenderRegResult(r);
+      if(r && r.status === 'running'){
+        tbLive.regRunning = true; tbLive.regTries = 0; tbStartRegPolling();
+      }else{
+        tbLive.regRunning = false;
+      }
+    }));
     const sug = $('#tbLvRegSuggest');
     if(sug) sug.addEventListener('click', () => tbLvReq(sug, async () => {
       if(!tbLive.regId){ toast('请先完成一次寄存器扫描'); return; }
@@ -926,7 +1009,10 @@ function tbBindLive(id){
       const box = capBox(); if(!box) return;
       box.innerHTML = arr.length
         ? `<table class="fp-table"><thead><tr><th>时间</th><th>方向</th><th>设备</th><th>总线</th><th>HEX</th><th>解析</th></tr></thead><tbody>`
-          + arr.map(p => `<tr><td class="gw-nowrap">${tbLvFmtTs(p.time_ms)}</td><td>${tbLvEsc(p.direction || '')}</td><td>${tbLvEsc(p.device_name || p.device_id || '—')}</td><td>${tbLvEsc(p.bus || '')}</td><td class="mono gw-mono-break">${tbLvEsc(String(p.hex || '').slice(0, 120))}</td><td>${tbLvEsc(String(p.parsed || '').slice(0, 100))}</td></tr>`).join('')
+          + arr.map(p => {
+            const fullHex = String(p.hex || ''), fullParsed = String(p.parsed || '');
+            return `<tr><td class="gw-nowrap">${tbLvFmtTs(p.time_ms)}</td><td>${tbLvEsc(p.direction || '')}</td><td>${tbLvEsc(p.device_name || p.device_id || '—')}</td><td>${tbLvEsc(p.bus || '')}</td><td class="mono gw-mono-break"${fullHex.length > 120 ? ` title="${tbLvEsc(fullHex)}"` : ''}>${tbLvEsc(fullHex.slice(0, 120))}${fullHex.length > 120 ? '…' : ''}</td><td${fullParsed.length > 100 ? ` title="${tbLvEsc(fullParsed)}"` : ''}>${tbLvEsc(fullParsed.slice(0, 100))}${fullParsed.length > 100 ? '…' : ''}</td></tr>`;
+          }).join('')
           + '</tbody></table>'
         : '<div class="fp-empty">暂无抓包帧（总线上还没有收发流量，或缓存已清空）</div>';
     };
@@ -958,8 +1044,22 @@ function tbBindLive(id){
         : '<tr><td colspan="6" class="fp-empty">暂无模拟寄存器</td></tr>';
     };
     const refreshAll = async () => {
-      const [st] = await Promise.all([GwApi.getSimulatorStatus().catch(() => null), loadRegs().catch(() => null)]);
-      renderStatus(st);
+      const box = $('#tbLvSimStatus');
+      const rows = $('#tbLvSimRegs');
+      /* 两个请求分别记录失败原因：此前 catch 吞掉错误，寄存器表会永远停在「加载中…」 */
+      const [stRes, regRes] = await Promise.all([
+        GwApi.getSimulatorStatus().then(v => ({ ok: true, v })).catch(e => ({ ok: false, e })),
+        loadRegs().then(() => ({ ok: true })).catch(e => ({ ok: false, e }))
+      ]);
+      if(stRes.ok) renderStatus(stRes.v);
+      else {
+        const msg = (stRes.e && stRes.e.message) || '未知错误';
+        if(box) box.innerHTML = '<span class="k">读取模拟器状态失败</span>：' + tbLvEsc(msg) + '（点「刷新状态」重试）';
+      }
+      if(!regRes.ok){
+        const msg = (regRes.e && regRes.e.message) || '未知错误';
+        if(rows) rows.innerHTML = '<tr><td colspan="6" class="fp-empty">读取寄存器列表失败：' + tbLvEsc(msg) + '（点「刷新状态」重试）</td></tr>';
+      }
     };
     tbLvReq(null, refreshAll).catch(() => {});
     const startBtn = $('#tbLvSimStart');
@@ -1004,7 +1104,7 @@ function tbBindLive(id){
       const bus = ($('#tbLvIecBus') || {}).value || '';
       const raw = String(($('#tbLvIecIoas') || {}).value || '').trim();
       const ioas = raw.split(/[,\s，]+/).filter(Boolean).map(Number);
-      if(!bus){ toast('请选择 IEC104 总线'); return; }
+      if(!bus){ toast('当前没有可用的 IEC104 总线，请先在南向配置中添加'); return; }
       if(!ioas.length || ioas.some(x => !Number.isInteger(x) || x < 0)){ toast('IOA 列表需为逗号分隔的非负整数'); return; }
       if(ioas.length > 256){ toast('IOA 数量最多 256 个，当前 ' + ioas.length + ' 个'); return; }
       const tRaw = String(($('#tbLvIecTimeout') || {}).value || '').trim();

@@ -3126,6 +3126,126 @@ function testLiveMappingContracts() {
   });
 }
 
+async function testToolboxOptimizations(){
+  const extractFn = (src, name) => {
+    let start = src.indexOf('function ' + name + '(');
+    assert.ok(start >= 0, `未找到函数 ${name}`);
+    if(/async\s+$/.test(src.slice(Math.max(0, start - 8), start))) start -= 'async '.length;
+    let i = src.indexOf('{', start);
+    assert.ok(i > start, `函数 ${name} 缺少函数体`);
+    let depth = 0, quote = null, lineComment = false, blockComment = false;
+    for(; i < src.length; i++){
+      const ch = src[i], next = src[i + 1];
+      if(lineComment){ if(ch === String.fromCharCode(10)) lineComment = false; continue; }
+      if(blockComment){ if(ch === '*' && next === '/'){ blockComment = false; i++; } continue; }
+      if(quote){ if(ch === String.fromCharCode(92)){ i++; continue; } if(ch === quote) quote = null; continue; }
+      if(ch === '/' && next === '/'){ lineComment = true; i++; continue; }
+      if(ch === '/' && next === '*'){ blockComment = true; i++; continue; }
+      if(ch === '"' || ch === "'" || ch === '`'){ quote = ch; continue; }
+      if(ch === '{') depth++;
+      else if(ch === '}'){ depth--; if(depth === 0) return src.slice(start, i + 1); }
+    }
+    assert.fail(`函数 ${name} 结束位置未找到`);
+  };
+
+  check('工具端口径：总线选项标注已暂停状态，IEC104 只列 IEC104 总线，时间戳带日期', () => {
+    const tb = read('toolbox.js');
+    assert.ok(tb.includes("tbLvBusOpts('', 'iec104')"), 'IEC104 工具未过滤非 IEC104 总线');
+    assert.ok(tb.includes('已暂停'), '总线选项未标注暂停状态');
+    assert.ok(tb.includes('tbLvSyncBusLabels();') && tb.includes('GwLiveBridge.refreshStatus'), '暂停/恢复后未同步总线标签');
+    assert.ok(tb.includes("p(d.getMonth() + 1) + '-' + p(d.getDate())"), '工具时间戳未带日期');
+    const ctx = {
+      GwLiveBridge: {
+        getPausedBuses: () => new Set(['b1']),
+        getRemoteConfig: () => ({ buses: [
+          { port_name: 'b1', protocol: 'modbus', tcp_addr: '127.0.0.1:1502' },
+          { port_name: 'b2', protocol: 'iec104', tcp_addr: '10.0.0.1:2404' }
+        ], devices: [] }),
+      },
+      channelConfigs: {},
+      tbLvEsc: v => String(v == null ? '' : v).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c])),
+    };
+    ctx.tbLvCfg = () => ctx.GwLiveBridge.getRemoteConfig();
+    vm.createContext(ctx);
+    vm.runInContext([extractFn(tb, 'tbLvPausedSet'), extractFn(tb, 'tbLvBusList'), extractFn(tb, 'tbLvBusOpts'), extractFn(tb, 'tbLvFmtTs')].join('\n')
+      + '\n;globalThis.opts = tbLvBusOpts; globalThis.fmt = tbLvFmtTs;', ctx);
+    const all = ctx.opts('', '');
+    assert.ok(all.includes('b1 · modbus 127.0.0.1:1502 · 已暂停'), '已暂停总线未在选项中标出');
+    assert.ok(all.includes('b2 · iec104 10.0.0.1:2404<'), '未暂停总线标签被误改');
+    const iec = ctx.opts('', 'iec104');
+    assert.ok(iec.includes('b2') && !iec.includes('b1'), 'IEC104 下拉未过滤掉 Modbus 总线');
+    const ts = ctx.fmt(new Date(2026, 11, 28, 19, 35, 0).getTime());
+    assert.equal(ts, '12-28 19:35:00');
+  });
+
+  check('工具失败反馈：探测轮询失败重试 2 次后停并提示，手动刷新可恢复轮询，模拟器失败不吞错', async () => {
+    const tb = read('toolbox.js');
+    assert.ok(tb.includes('tbLive.autoTries <= 2') && tb.includes('tbLive.regTries <= 2') && tb.includes('setTimeout(poll, 1500)'), '轮询失败未做有限重试');
+    assert.ok(tb.includes('查询探测结果失败') && tb.includes('查询寄存器扫描失败'), '轮询最终失败未写入结果区');
+    assert.ok(tb.includes("if(r && r.status === 'running'){\n        tbLive.autoRunning = true") || tb.includes('tbLive.autoRunning = true; tbLive.autoTries = 0; tbStartAutoPolling();'), '手动刷新未恢复自动探测轮询');
+    assert.ok(tb.includes('id="tbLvRegRefresh"') && tb.includes('tbLive.regRunning = true; tbLive.regTries = 0; tbStartRegPolling();'), '寄存器扫描缺少刷新结果/恢复轮询入口');
+    assert.ok(tb.includes('读取模拟器状态失败') && tb.includes('读取寄存器列表失败'), '模拟器状态/寄存器加载失败仍被吞掉');
+    assert.ok(tb.includes("hx.value === '01 03 00 00 00 02'"), '恢复页面后预置加载仍覆盖用户自定义报文');
+    const calls = { toast: [] };
+    let pending = null;
+    const ctx = {
+      tbLive: { autoTimer: 0, autoId: 't1', autoRunning: true, autoTries: 0, autoGen: 0, autoLast: null },
+      GwApi: { getAutoDetectResult: () => Promise.reject(new Error('boom')) },
+      $: () => ({ innerHTML: '' }),
+      toast: m => calls.toast.push(m),
+      tbLvEsc: v => String(v),
+      tbRenderAutoResult: () => {},
+      setTimeout: (fn, ms) => { pending = { fn, ms }; return 1; },
+      clearTimeout: () => {},
+    };
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(tb, 'tbStartAutoPolling') + '\n;globalThis.start = tbStartAutoPolling;', ctx);
+    ctx.start();
+    assert.ok(pending && pending.ms === 700, '首轮轮询未按 700ms 调度');
+    for(let i = 0; i < 3; i++){
+      const p = pending; pending = null;
+      p.fn();
+      await new Promise(r => setImmediate(r));
+      await new Promise(r => setImmediate(r));
+      if(i < 2) assert.ok(pending && pending.ms === 1500, '失败重试间隔应为 1500ms');
+    }
+    assert.equal(ctx.tbLive.autoTries, 3, '失败重试次数不正确');
+    assert.equal(ctx.tbLive.autoRunning, false, '重试耗尽后应停止轮询');
+    assert.equal(pending, null, '重试耗尽后不应继续调度');
+    assert.ok(calls.toast.some(m => m.includes('查询探测结果失败')), '重试耗尽后缺少失败提示');
+  });
+
+  check('工具信息减负：去掉重复徽标/重复总线提示与接口路径文案', () => {
+    const tb = read('toolbox.js');
+    const html = fs.readFileSync(path.resolve(JS_DIR, '..', 'workbench-ui.html'), 'utf8');
+    assert.ok(!tb.includes("badge:'后端真实'") && !tb.includes('tl-badge'), '工具卡片仍重复显示后端徽标');
+    assert.ok(html.includes('后端调试工具会占用真实总线'), '工具列表头未统一说明后端工具会占用总线');
+    assert.ok(!tb.includes('提示：三项探测都会独占总线'), '设备探测底部仍重复总线独占提示');
+    assert.ok(!tb.includes('/api/protocol-tools/packet-capture/packets'), '抓包初始文案仍暴露接口路径');
+    assert.ok(!tb.includes('POST /api/protocol-tools/iec104/ioa-read'), 'IEC104 工具说明仍暴露接口路径');
+  });
+
+  check('工具性能：软刷新不重建面板，轮询结果内容未变不重写 DOM', () => {
+    const tb = read('toolbox.js');
+    const lbm = read('live-bridge.js');
+    assert.ok(tb.includes('function renderToolbox(soft)') && tb.includes('if(soft && bodyHost && bodyHost.dataset.tool === t.id && sig === tbRenderSig)'), '软刷新未做面板签名守卫');
+    assert.ok(tb.includes('renderToolbox(true);'), '收起/展开仍整面板重建');
+    assert.ok(lbm.includes("renderToolbox(true)"), '配置重绘仍强制重建工具箱面板');
+    let writes = 0;
+    const el = { _html: '' };
+    Object.defineProperty(el, 'innerHTML', { get(){ return this._html; }, set(v){ this._html = v; writes++; } });
+    const ctx = {};
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(tb, 'tbSetHtml') + '\n;globalThis.setHtml = tbSetHtml;', ctx);
+    assert.equal(ctx.setHtml(el, '<table>1</table>'), true);
+    assert.equal(ctx.setHtml(el, '<table>1</table>'), false, '相同轮询结果不应重写 DOM');
+    assert.equal(writes, 1);
+    assert.equal(ctx.setHtml(el, '<table>2</table>'), true);
+    assert.equal(writes, 2);
+    assert.ok(tb.includes('tbSetHtml(el,') && tb.includes('tbSetHtml(box,'), '轮询结果未接入签名守卫');
+  });
+}
+
 async function testHistoryOptimizations(){
   const extractFn = (src, name) => {
     let start = src.indexOf('function ' + name + '(');
@@ -3352,6 +3472,7 @@ testOverviewHealthMapping();
 await testSouthConfigFixes();
 await testOverviewOptimizations();
 await testHistoryOptimizations();
+await testToolboxOptimizations();
 testLiveMappingContracts();
 testSourceGuards();
 
