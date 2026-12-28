@@ -8,7 +8,9 @@
 use super::points::cascade_points_of_device;
 use super::*;
 use crate::web::error_codes as codes;
-use gateway_core::domain::{is_valid_protocol, normalize_protocol, protocol_error_message};
+use crate::web::services::{
+    is_meter_protocol, is_valid_protocol, normalize_protocol, protocol_error_message,
+};
 use gateway_core::engine::error::{GatewayError, GatewayResult};
 // ===== 设备 CRUD =====
 
@@ -301,7 +303,7 @@ fn sync_bound_points_topology(
     slave_id: Option<u8>,
     address: &str,
 ) {
-    let is_meter = gateway_core::domain::is_meter_protocol(protocol);
+    let is_meter = is_meter_protocol(protocol);
     for p in cfg
         .points
         .iter_mut()

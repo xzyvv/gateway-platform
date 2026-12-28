@@ -111,6 +111,11 @@ pub(crate) async fn iec104_read_standalone(
     })
 }
 
+/// 协议名归一 / 校验 / 表计协议判定（`web/api` 分层规则不允许直引 `gateway_core::domain`，
+/// 由本门面转出，保证 handler 与配置校验共用同一口径）。
+pub(crate) use gateway_core::domain::{
+    is_meter_protocol, is_valid_protocol, normalize_protocol, protocol_error_message,
+};
 /// 协议能力位查询（注册表驱动的调试工具门控：从站扫描 / 寄存器扫描 / 参数探测）。
 /// 与下方返回全部描述符的 [`protocol_capabilities`] 区分：本函数按协议名取能力位。
 pub(crate) use gateway_core::south::protocol::registry::protocol_capabilities as protocol_capabilities_of;

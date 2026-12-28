@@ -13,7 +13,7 @@
 use super::*;
 use crate::web::clock::now_ms;
 use crate::web::error_codes as codes;
-use gateway_core::domain::{is_valid_protocol, normalize_protocol, protocol_error_message};
+use crate::web::services::{is_valid_protocol, normalize_protocol, protocol_error_message};
 use gateway_core::engine::error::{GatewayError, GatewayResult};
 
 /// 回收站容量上限：按 `deleted_at_ms` 只保留最新 200 条
@@ -612,7 +612,7 @@ fn validate_point_inherits_device(
             protocol, dev.id, dev.protocol
         ));
     }
-    if gateway_core::domain::is_meter_protocol(&dev.protocol) && !dev.address.trim().is_empty() {
+    if crate::web::services::is_meter_protocol(&dev.protocol) && !dev.address.trim().is_empty() {
         let norm = |s: &str| -> String {
             let t = s.trim().trim_start_matches('0');
             if t.is_empty() {
