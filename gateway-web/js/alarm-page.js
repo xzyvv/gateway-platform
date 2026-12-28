@@ -3,6 +3,24 @@
 const AL_DRAFT = '__draft__';
 let alCur = 'ar1';
 let alDraft = null;
+/* 最近一次实时保存失败的常驻提示：重绘/轮询后仍可见，用户改动表单或保存成功时清除 */
+let alSaveErr = '';
+function alSetHtml(el, html){
+  if(!el) return false;
+  if(el._gwHtml === html) return false;
+  el._gwHtml = html;
+  el.innerHTML = html;
+  return true;
+}
+/* 试算/触发文案里的数值与单位：长浮点保留 2 位，占位单位「—」不拼接 */
+function alarmFmtVal(v){
+  const n = Number(v);
+  return (v !== '' && v !== null && v !== undefined && isFinite(n)) ? String(Math.round(n * 100) / 100) : String(v == null ? '' : v);
+}
+function alarmUnitText(u){
+  const s = String(u == null ? '' : u).trim();
+  return (s && s !== '—') ? s : '';
+}
 /* ---------- 告警派生状态：概览页与报警配置页的唯一共用数据源 ---------- */
 /* 此前概览页的「未处理告警」KPI 与告警列表读的是一份硬编码静态数组，与报警配置页的
    规则表毫无关系 —— 两页数字永远对不上，规则改了概览也不动。
@@ -199,6 +217,7 @@ function alarmLivePersist(prevSnapshot, ctx){
     try{ await GwApi.saveAlarmRules(JSON.parse(json)); }catch(e){ err = e; }
     if(!stillValid()) return;
     if(!err){
+      alSaveErr = '';
       st.lastOkJson = json;
       if(!st.queued){
         try{
@@ -221,7 +240,14 @@ function alarmLivePersist(prevSnapshot, ctx){
           ? (st.lastOkJson ? JSON.parse(st.lastOkJson) : st.chainBase)
           : prev;
         rollback(base, c, json);
-        if(typeof toast === 'function') toast('保存报警规则失败：' + ((err && err.message) || '未知错误'));
+        const failMsg = (err && err.message) || '未知错误';
+        /* 失败后常驻错误区：toast 会消失，重绘也会清掉临时错误，这里保留到用户改动表单或重试成功 */
+        alSaveErr = '保存报警规则失败：' + failMsg + '（规则列表已回滚，表单内容保留，可修改后重新保存）';
+        if(typeof $ === 'function'){
+          const eb = $('#alErr');
+          if(eb) eb.textContent = alSaveErr;
+        }
+        if(typeof toast === 'function') toast('保存报警规则失败：' + failMsg);
       }
     }
     if(st.queued){
@@ -428,7 +454,16 @@ if(alFwGoEl) alFwGoEl.addEventListener('click', () => {
 /* 表单任意改动 → 立刻更新黄点与保存按钮，不用等切走才发现 */
 const alFormEl = document.querySelector('.fp[data-fp="alarm"] .fp-form');
 if(alFormEl){
-  ['input', 'change'].forEach(t => alFormEl.addEventListener(t, () => { alSyncDirty(); syncAlarmCond(); syncAlFwNote(); }));
+  ['input', 'change'].forEach(t => alFormEl.addEventListener(t, e => {
+    /* 用户开始修改表单：清除上次保存失败的常驻提示与字段标红，避免旧错误干扰下一次保存 */
+    if(alSaveErr){
+      alSaveErr = '';
+      const eb = $('#alErr');
+      if(eb && eb.textContent.indexOf('保存报警规则失败') === 0) eb.textContent = '';
+    }
+    if(e && e.target && e.target.classList) e.target.classList.remove('bad');
+    alSyncDirty(); syncAlarmCond(); syncAlFwNote();
+  }));
 }
 /* 从概览等处跳转：选中指定规则并进入报警配置页（规则已不存在时保持当前选中）。
    opts.status 可同时清空搜索 / 级别并把状态筛选切到指定值（例如概览「查看全部」用 trig）。 */
@@ -470,7 +505,22 @@ function alarmTrigMap(){
 }
 function syncAlarmCount(trigIds){
   const enabled = alarmRules.filter(r => r.en !== '0').length;
-  $('#alCount').textContent = alarmRules.length + ' 条规则 · 启用 ' + enabled + ' · 触发中 ' + Object.keys(trigIds).length;
+  let extra = '', tip = '';
+  if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive() && GwLiveBridge.getAlarmSnapshot){
+    const snap = GwLiveBridge.getAlarmSnapshot() || {};
+    if(!snap.at) extra = ' · 触发状态加载中';
+    else if(snap.stale || snap.eventsFailed || snap.currentFailed) extra = ' · 报警快照加载失败（触发状态可能过期）';
+    if(snap.at){
+      const d = new Date(snap.at), p = n => String(n).padStart(2, '0');
+      tip = '报警快照更新于 ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+    }
+    if(snap.stale) tip += (tip ? '；' : '') + '部分接口失败，已保留上次触发状态';
+  }
+  const el = $('#alCount');
+  if(el){
+    el.textContent = alarmRules.length + ' 条规则 · 启用 ' + enabled + ' · 触发中 ' + Object.keys(trigIds).length + extra;
+    el.title = tip;
+  }
 }
 function alListScrollTop(){
   const el = $('#alList');
@@ -555,7 +605,7 @@ function renderAlarmList(trigIds, focus){
     if(curHidden) $('#alFilterNoteText').textContent = '当前规则「' + curItem.r.name + '」不在筛选结果中，右侧仍可继续编辑。';
   }
   /* 列表最多显示「级别 + 1 个状态」：320px 宽下多个标签必然换行挤压，其余状态收进 title */
-  list.innerHTML = page.length ? page.map(it => {
+  const listHtml = page.length ? page.map(it => {
     const alive = alarmRuleAlive(it.r);
     const states = [];
     if(!alive) states.push('目标已删除');
@@ -586,9 +636,13 @@ function renderAlarmList(trigIds, focus){
     : '<div class="fp-empty">' + (items.length
         ? '没有匹配的规则，换个关键字或清空筛选试试'
         : '暂无报警规则，点「新建规则」开始配置') + '</div>';
-  $('#alPageInfo').textContent = shown.length
-    ? `第 ${alPage + 1} / ${pages} 页 · 共 ${shown.length} 条`
-    : '0 条';
+  /* 10 秒轮询触发状态时若列表内容未变化，不重写 DOM，避免悬停/滚动/焦点被打断 */
+  alSetHtml(list, listHtml);
+  const pgInfo = $('#alPageInfo');
+  if(pgInfo){
+    const pgTxt = shown.length ? `第 ${alPage + 1} / ${pages} 页 · 共 ${shown.length} 条` : '0 条';
+    if(pgInfo.textContent !== pgTxt) pgInfo.textContent = pgTxt;
+  }
   $('#alPrev').disabled = alPage <= 0;
   $('#alNext').disabled = alPage >= pages - 1;
 }
@@ -630,7 +684,7 @@ function renderAlarm(){
     $('#alSelHint').textContent = '—';
     $('#alRuleNote').textContent = '请在左侧选择一条规则，或点「新建规则」新增。';
     $('#alHint').textContent = '暂无报警规则';
-    $('#alErr').textContent = '';
+    $('#alErr').textContent = alSaveErr || '';
     $('#alSave').disabled = true;
     $('#alDel').disabled = true;
     $('#alTest').disabled = true;
@@ -677,24 +731,31 @@ function renderAlarm(){
     warn = !!t;
     state = t
       ? '触发 ' + t.hits + ' 次' + (t.value === '离线' ? '（当前离线）'
-          : (t.value !== null && t.value !== '' ? ' · 最近越限值 ' + t.value + (t.unit ? ' ' + t.unit : '') : ''))
+          : (t.value !== null && t.value !== '' ? ' · 最近越限值 ' + alarmFmtVal(t.value) + (alarmUnitText(t.unit) ? ' ' + alarmUnitText(t.unit) : '') : ''))
       : '未触发';
   }
   $('#alRuleNote').innerHTML =
       '<span class="al-note"><b>判定</b>' + escHtml(dp.cond) + '</span>'
     + '<span class="al-note"><b>动作</b>' + escHtml(dp.action) + '</span>'
     + '<span class="al-note' + (warn ? ' warn' : '') + '"><b>24 小时</b>' + escHtml(state) + '</span>';
-  $('#alName').value = on.name;
-  $('#alLevel').value = on.level;
+  /* 值未变化时不重写表单控件：轮询触发状态触发重绘时避免输入框光标跳位与无效属性写入 */
+  const setVal = (id, val) => {
+    const el = $('#' + id);
+    const v = val == null ? '' : String(val);
+    if(el && el.value !== v) el.value = v;
+  };
+  setVal('alName', on.name);
+  setVal('alLevel', on.level);
   alFillDevSelect(on.dev, on.cond === 'offline');
   alFillPointSelect(on.dev, on.pt);
-  $('#alCond').value = on.cond;
-  $('#alHi').value = on.hi;
-  $('#alLo').value = on.lo;
-  $('#alHold').value = on.hold;
-  $('#alAction').value = on.action;
-  $('#alEnabled').value = on.en;
+  setVal('alCond', on.cond);
+  setVal('alHi', on.hi);
+  setVal('alLo', on.lo);
+  setVal('alHold', on.hold);
+  setVal('alAction', on.action);
+  setVal('alEnabled', on.en);
   clearAlarmError();
+  if(alSaveErr && $('#alErr')) $('#alErr').textContent = alSaveErr;
   syncAlarmCond();
   alSyncDirty();
   syncAlFwNote();
@@ -757,7 +818,7 @@ function applyAlarmBatchPreset(key){
   if(p.lo != null) $('#alBLo').value = p.lo;
   if(p.hold != null) $('#alBHold').value = p.hold;
   $('#alBAction').value = p.action;
-  $('#alBErr').textContent = '';
+  showAlarmBatchError('', null);
   syncAlarmBatchCond();
   renderAlarmBatchPreview();
 }
@@ -902,22 +963,61 @@ function saveAlarmRule(){
 }
 /* 「测试规则」：用当前表单值在最近 24 小时模拟序列上试算，不保存、不改模型。
    判定与概览 / 历史共用 alarmHitIndexes，因此结果口径一致。 */
-function testAlarmRule(){
+async function testAlarmRule(){
+  const btn = $('#alTest');
+  if(btn && btn.disabled) return;
   const r = readAlarmForm();
   if(r.err){ showAlarmError(r.err, r.field); return; }
   const rule = r.ok;
+  const live = typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive();
   if(rule.cond === 'offline'){
-    const off = deviceMeta[rule.dev] && deviceMeta[rule.dev].offline === true;
+    let off = !!(deviceMeta[rule.dev] && deviceMeta[rule.dev].offline === true);
+    if(live && GwLiveBridge.getAlarmSnapshot){
+      const snap = GwLiveBridge.getAlarmSnapshot() || {};
+      const active = Array.isArray(snap.active) ? snap.active : [];
+      if(alCur !== AL_DRAFT && active.some(a => a && a.rule_id === alCur)) off = true;
+    }
     toast(off ? '按当前条件：设备当前离线，预计触发 1 次' : '按当前条件：设备当前在线，预计不会触发');
     return;
   }
-  const rows = hsSamples(rule.dev, rule.pt, ALARM_EVAL.hours, ALARM_EVAL.step);
+  let rows;
+  if(live){
+    /* 实时模式必须用后端历史采样试算，不能拿前端模拟样本冒充 24 小时历史 */
+    const pObj = pointIndexFor(rule.dev).get(rule.pt);
+    const pid = pObj && pObj.pid;
+    if(!pid){
+      showAlarmError('该测点没有后端点位 ID，无法在实时模式下试算；请先保存规则并确认测点已采集', 'alPoint');
+      return;
+    }
+    const oldTxt = btn ? btn.innerHTML : '';
+    if(btn){ btn.disabled = true; btn.textContent = '试算中…'; }
+    try{
+      const end = Date.now(), start = end - ALARM_EVAL.hours * 3600000;
+      const res = await GwApi.getHistory({ point_id: pid, start: Math.round(start), end: Math.round(end), limit: 5000,
+        downsample: Math.max(60, Math.round(ALARM_EVAL.step * 60)) });
+      rows = hsRowsFromHistory(res && res.items);
+    }catch(err){
+      showAlarmError('实时试算读取历史采样失败：' + ((err && err.message) || '未知错误') + '，请稍后重试');
+      return;
+    }finally{
+      if(btn){ btn.disabled = false; if(document.contains(btn)) btn.innerHTML = oldTxt; }
+    }
+  }else{
+    rows = hsSamples(rule.dev, rule.pt, ALARM_EVAL.hours, ALARM_EVAL.step);
+  }
+  const usable = (rows || []).filter(x => x && (x.q === 'GOOD' || x.q === 'AGGREGATED')
+    && x.v !== null && x.v !== undefined && isFinite(Number(x.v)));
+  if(!usable.length){
+    toast('最近 ' + ALARM_EVAL.hours + ' 小时没有有效采样（GOOD/聚合桶），暂时无法试算');
+    return;
+  }
   const hitIdx = alarmHitIndexes(rule, rows, ALARM_EVAL.step);
   if(!hitIdx.length){ toast('按当前条件，最近 24 小时预计不会触发'); return; }
   const last = rows[hitIdx[hitIdx.length - 1]];
   const ptObj = pointIndexFor(rule.dev).get(rule.pt);
-  const unit = ptObj && ptObj.unit ? ' ' + ptObj.unit : '';
-  const val = rule.cond === 'offline' ? '（当前离线）' : (last ? ' ' + last.v + unit : '');
+  const unitTxt = alarmUnitText(ptObj && ptObj.unit);
+  const unit = unitTxt ? ' ' + unitTxt : '';
+  const val = rule.cond === 'offline' ? '（当前离线）' : (last ? ' ' + alarmFmtVal(last.v) + unit : '');
   toast('按当前条件预计触发 ' + hitIdx.length + ' 次' + (last ? ' · 最近 ' + hsHM(last.t) + val : ''));
 }
 /* 新建规则：只生成草稿，不写数据模型；已有未保存编辑时先确认，避免直接覆盖 */
@@ -1042,7 +1142,7 @@ function renderAlarmBatchPreview(){
   const offline = $('#alBCond').value === 'offline';
   const pts = alarmBatchTargets();
   const prefix = $('#alBName').value.trim();
-  $('#alBPreview').innerHTML = pts.length
+  const previewHtml = pts.length
     ? `<div class="al-b-sum">命中 <b>${pts.length}</b> ${offline ? '台设备，将生成 ' + pts.length + ' 条设备离线规则' : '个测点，将生成 ' + pts.length + ' 条规则'}`
       + (pts.length > 12 ? '（下面只列前 12 条）' : '') + '</div><ul class="al-b-list">'
       + pts.slice(0, 12).map(x => {
@@ -1051,39 +1151,62 @@ function renderAlarmBatchPreview(){
           return `<li>${escHtml(label)}<em>${escHtml(prefix ? prefix + ' · ' + devName : '未填名称前缀')}</em></li>`;
         }).join('') + '</ul>'
     : '<div class="fp-empty">' + (offline ? '没有匹配的设备：放宽设备范围' : '没有匹配的测点：换个测点关键字，或放宽设备范围') + '</div>';
+  /* 预览内容未变时不重写 DOM：反复输入相同内容/定时器重入不会造成整块闪烁 */
+  alSetHtml($('#alBPreview'), previewHtml);
   const gen = $('#alBGen');
+  const genTxt = pts.length ? `生成 ${pts.length} 条规则` : '生成规则';
   gen.disabled = !pts.length;
-  gen.textContent = pts.length ? `生成 ${pts.length} 条规则` : '生成规则';
+  if(gen.textContent !== genTxt) gen.textContent = genTxt;
+}
+/* 批量面板字段级错误：标红并聚焦首个出错字段，用户改完即可重试生成 */
+function showAlarmBatchError(msg, field){
+  ['alBName','alBLevel','alBCond','alBHi','alBLo','alBHold','alBAction'].forEach(id => {
+    const e = $('#' + id);
+    if(e && e.classList) e.classList.remove('bad');
+  });
+  const errEl = $('#alBErr');
+  if(errEl) errEl.textContent = msg || '';
+  const el = field ? $('#' + field) : null;
+  if(el && !el.disabled){
+    const fld = el.closest ? el.closest('.fld') : null;
+    if(!fld || !fld.hidden){
+      if(el.classList) el.classList.add('bad');
+      if(el.focus) el.focus();
+      if(el.scrollIntoView) el.scrollIntoView({block:'nearest'});
+      return;
+    }
+  }
+  if(errEl && errEl.scrollIntoView) errEl.scrollIntoView({block:'nearest'});
 }
 /* 批量条件与单条规则同一套校验口径，错误就地显示在面板底部 */
 function readAlarmBatch(){
   const name = $('#alBName').value.trim();
-  if(!name) return {err:'请填写规则名称前缀'};
+  if(!name) return {err:'请填写规则名称前缀', field:'alBName'};
   const level = $('#alBLevel').value;
-  if(!ALARM_LEVELS[level]) return {err:'请选择告警级别'};
+  if(!ALARM_LEVELS[level]) return {err:'请选择告警级别', field:'alBLevel'};
   const cond = $('#alBCond').value;
-  if(!ALARM_CONDS[cond]) return {err:'请选择条件类型'};
+  if(!ALARM_CONDS[cond]) return {err:'请选择条件类型', field:'alBCond'};
   const hi = $('#alBHi').value.trim(), lo = $('#alBLo').value.trim();
   const hiUsed = cond === 'gt' || cond === 'out' || cond === 'change';
   const loUsed = cond === 'lt' || cond === 'out';
   const hiNum = hiUsed ? alarmParseNum(hi) : null;
   const loNum = loUsed ? alarmParseNum(lo) : null;
-  if(hiUsed && hiNum === null) return {err:'上限必须是一个数字'};
-  if(loUsed && loNum === null) return {err:'下限必须是一个数字'};
-  if(cond === 'out' && loNum >= hiNum) return {err:'下限必须小于上限'};
+  if(hiUsed && hiNum === null) return {err:'上限必须是一个数字', field:'alBHi'};
+  if(loUsed && loNum === null) return {err:'下限必须是一个数字', field:'alBLo'};
+  if(cond === 'out' && loNum >= hiNum) return {err:'下限必须小于上限', field:'alBLo'};
   const holdCheck = alarmNormHold(cond, $('#alBHold').value);
-  if(!holdCheck.ok) return {err:holdCheck.err};
+  if(!holdCheck.ok) return {err:holdCheck.err, field:'alBHold'};
   const hold = holdCheck.hold;
   const action = normAlarmAction($('#alBAction').value);
-  if(!ALARM_ACTIONS[action]) return {err:'请选择触发动作'};
+  if(!ALARM_ACTIONS[action]) return {err:'请选择触发动作', field:'alBAction'};
   return {ok:{name:name, level:level, cond:cond, hi:hi, lo:lo, hold:hold, action:action}};
 }
 function generateAlarmBatch(){
   const r = readAlarmBatch();
-  if(r.err){ $('#alBErr').textContent = r.err; return; }
+  if(r.err){ showAlarmBatchError(r.err, r.field); return; }
   const pts = alarmBatchTargets();
-  if(!pts.length){ $('#alBErr').textContent = r.ok.cond === 'offline' ? '没有匹配的设备，无法生成规则' : '没有匹配的测点，无法生成规则'; return; }
-  $('#alBErr').textContent = '';
+  if(!pts.length){ showAlarmBatchError(r.ok.cond === 'offline' ? '没有匹配的设备，无法生成规则' : '没有匹配的测点，无法生成规则', null); return; }
+  showAlarmBatchError('', null);
   /* 记住这次的条件与设备范围，下次打开批量面板直接复用 */
   alBatchLast = {kws: $('#alBKw').value, devs: alBatchDevs.slice(), level: r.ok.level, cond: r.ok.cond,
     hi: r.ok.hi, lo: r.ok.lo, hold: r.ok.hold, action: r.ok.action};
@@ -1117,7 +1240,7 @@ function openAlarmBatch(){
   ['alTest', 'alSave', 'alCopy', 'alDel', 'alHistory'].forEach(id => { const e = $('#' + id); if(e) e.style.display = 'none'; });
   $('#alTitle').textContent = '批量新建规则';
   $('#alSelHint').textContent = '按条件模板一次生成多条';
-  $('#alBErr').textContent = '';
+  showAlarmBatchError('', null);
   /* 沿用上次的关键词、级别、阈值与设备选择（设备已被删除的自动剔除） */
   if(alBatchLast){
     $('#alBKw').value = alBatchLast.kws || '';
@@ -1142,4 +1265,14 @@ function closeAlarmBatch(){
   ['alTest', 'alSave', 'alCopy', 'alDel', 'alHistory'].forEach(id => { const e = $('#' + id); if(e) e.style.display = ''; });
   alPage = 0;
   renderAlarm();
+}
+/* 修改批量字段即清除字段标红与旧错误文案，避免旧错误干扰下一次生成 */
+const alBatchPanel = $('#alBatch');
+if(alBatchPanel){
+  ['input', 'change'].forEach(t => alBatchPanel.addEventListener(t, e => {
+    const el = e && e.target;
+    if(el && el.classList) el.classList.remove('bad');
+    const eb = $('#alBErr');
+    if(eb && eb.textContent) eb.textContent = '';
+  }));
 }

@@ -669,7 +669,7 @@
         <div>
           <div class="fp-crumb">网关 / 报警配置</div>
           <h1>报警规则</h1>
-          <div class="fp-sub">按测点配置越限与状态报警规则，决定告警级别与触发动作（报警规则仅本地 Web/API 生效，不上 MQTT；点位报警/系统告警走独立事件通道即时报）</div>
+          <div class="fp-sub">按测点配置越限与状态报警规则，决定告警级别与触发动作</div>
         </div>
         <div class="fp-actions">
           <span class="fp-stamp" id="alHint">—</span>
@@ -719,7 +719,7 @@
             <div class="sp">
               <span class="hint" id="alSelHint">—</span>
               <button class="btn-light" id="alHistory" title="查看当前监控测点的历史数据"><svg class="icon"><use href="#i-history"/></svg>历史</button>
-              <button class="btn-light" id="alTest" title="用当前条件在最近 24 小时模拟数据上试算，不保存"><svg class="icon"><use href="#i-activity"/></svg>测试</button>
+              <button class="btn-light" id="alTest" title="用当前条件在最近 24 小时采样上试算，不保存"><svg class="icon"><use href="#i-activity"/></svg>测试</button>
               <button class="btn-light" id="alCopy" title="把当前表单复制为新规则草稿"><svg class="icon"><use href="#i-copy"/></svg>复制规则</button>
               <button class="btn-light pri" id="alSave" title="把当前配置保存到这条规则"><svg class="icon"><use href="#i-save"/></svg>保存规则</button>
               <span class="act-sep"></span>
@@ -769,7 +769,7 @@
                   <option value="log">记录日志</option>
                   <option value="log+ui">记录日志 + 界面告警</option>
                 </select>
-                <div class="d-hint">报警规则仅本地 Web/API 生效，不上 MQTT；点位报警事件（alarm_high/alarm_low）与系统磁盘告警走独立事件通道即时报（QoS1 + 持久化 outbox 重试）</div>
+                <div class="d-hint">报警规则仅本地生效（不上 MQTT）；点位报警与系统告警走独立事件通道即时报</div>
               </div>
               <div class="fld"><label>是否启用</label><select id="alEnabled"><option value="1">启用</option><option value="0">停用</option></select></div>
             </div>
@@ -782,7 +782,7 @@
           <div class="fp-form" id="alBatch" data-dn>
             <div class="fp-fsec">批量条件（应用到每个命中的测点）</div>
             <div class="fp-frow">
-              <div class="fld full"><label>常用条件<span class="hint">轻量模板：只预填条件区（类型 / 级别 / 上下限 / 持续时间 / 动作）；阈值、名称前缀与匹配范围请按需核对</span></label>
+              <div class="fld full"><label>常用条件<span class="hint">只预填条件区，阈值与匹配范围请核对</span></label>
                 <select id="alBPreset">
                   <option value="">不套用（手动填写）</option>
                   <option value="vlimit">电压越限 198~242 V</option>
@@ -819,7 +819,7 @@
                   <option value="log">记录日志</option>
                   <option value="log+ui">记录日志 + 界面告警</option>
                 </select>
-                <div class="d-hint">报警规则仅本地 Web/API 生效，不上 MQTT；点位报警事件独立事件通道即时报，批量生成后可在每条规则详情里核对</div>
+                <div class="d-hint">批量生成后可在每条规则详情里核对上送情况</div>
               </div>
             </div>
             <div class="fp-sep"></div>

@@ -3126,6 +3126,88 @@ function testLiveMappingContracts() {
   });
 }
 
+async function testAlarmOptimizations(){
+  const extractFn = (src, name) => {
+    let start = src.indexOf('function ' + name + '(');
+    assert.ok(start >= 0, `未找到函数 ${name}`);
+    let i = src.indexOf('{', start);
+    assert.ok(i > start, `函数 ${name} 缺少函数体`);
+    let depth = 0, quote = null, lineComment = false, blockComment = false;
+    for(; i < src.length; i++){
+      const ch = src[i], next = src[i + 1];
+      if(lineComment){ if(ch === String.fromCharCode(10)) lineComment = false; continue; }
+      if(blockComment){ if(ch === '*' && next === '/'){ blockComment = false; i++; } continue; }
+      if(quote){ if(ch === String.fromCharCode(92)){ i++; continue; } if(ch === quote) quote = null; continue; }
+      if(ch === '/' && next === '/'){ lineComment = true; i++; continue; }
+      if(ch === '/' && next === '*'){ blockComment = true; i++; continue; }
+      if(ch === '"' || ch === "'" || ch === '`'){ quote = ch; continue; }
+      if(ch === '{') depth++;
+      else if(ch === '}'){ depth--; if(depth === 0) return src.slice(start, i + 1); }
+    }
+    assert.fail(`函数 ${name} 结束位置未找到`);
+  };
+
+  check('报警口径：实时触发快照失败/加载中有提示，试算改用后端历史采样且区分无有效采样', () => {
+    const al = read('alarm-page.js');
+    assert.ok(al.includes('触发状态加载中') && al.includes('报警快照加载失败（触发状态可能过期）'), '实时报警快照状态未在计数上体现');
+    assert.ok(al.includes('报警快照更新于') && al.includes('部分接口失败，已保留上次触发状态'), '报警快照时间与失败原因未提供悬停说明');
+    assert.ok(al.includes('async function testAlarmRule') && al.includes('GwApi.getHistory({ point_id: pid') && al.includes('hsRowsFromHistory'), '实时试算仍使用前端模拟样本');
+    assert.ok(al.includes('没有有效采样（GOOD/聚合桶），暂时无法试算'), '无有效采样时仍误报「预计不会触发」');
+    assert.ok(al.includes('active.some(a => a && a.rule_id === alCur)'), '离线试算未参考实时报警快照');
+  });
+
+  check('报警失败反馈：保存失败常驻提示并在重绘/修改时正确清除，批量校验标红聚焦字段', () => {
+    const al = read('alarm-page.js');
+    assert.ok(al.includes('let alSaveErr') && al.includes('规则列表已回滚，表单内容保留，可修改后重新保存'), '保存失败未保留可恢复提示');
+    assert.ok(al.includes("if(alSaveErr && $('#alErr')) $('#alErr').textContent = alSaveErr"), '重绘后未恢复保存失败提示');
+    assert.ok(al.includes("eb.textContent.indexOf('保存报警规则失败') === 0"), '用户修改表单后未清除旧保存错误');
+    assert.ok(al.includes('function showAlarmBatchError') && al.includes('el.classList.add(\'bad\')') && al.includes('el.focus()'), '批量校验失败未标红聚焦字段');
+    assert.ok(al.includes("return {err:'请填写规则名称前缀', field:'alBName'}") && al.includes("field:'alBHi'"), '批量校验未返回出错字段');
+    const els = {};
+    const mk = id => (els[id] = { id, classes: new Set(), focused: false, scrolled: false, disabled: false,
+      classList: { add(c){ els[id].classes.add(c); }, remove(c){ els[id].classes.delete(c); } },
+      focus(){ els[id].focused = true; }, scrollIntoView(){ els[id].scrolled = true; }, closest(){ return null; } });
+    ['alBName','alBLevel','alBCond','alBHi','alBLo','alBHold','alBAction','alBErr'].forEach(id => mk('#' + id));
+    const ctx = { $: sel => els[sel] || null };
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(al, 'showAlarmBatchError') + '\n;globalThis.batchErr = showAlarmBatchError;', ctx);
+    ctx.batchErr('上限必须是一个数字', 'alBHi');
+    assert.ok(els['#alBHi'].classes.has('bad') && els['#alBHi'].focused && els['#alBHi'].scrolled, '出错字段未标红并聚焦滚动');
+    assert.equal(els['#alBErr'].textContent, '上限必须是一个数字');
+    ctx.batchErr('', null);
+    assert.ok(!els['#alBHi'].classes.has('bad') && els['#alBErr'].textContent === '');
+  });
+
+  check('报警信息减负：去掉头部与表单重复的事件通道说明，收敛批量提示', () => {
+    const html = fs.readFileSync(path.resolve(JS_DIR, '..', 'workbench-ui.html'), 'utf8');
+    assert.ok(html.includes('<div class="fp-sub">按测点配置越限与状态报警规则，决定告警级别与触发动作</div>'), '报警页副标题仍重复事件通道说明');
+    assert.ok(!html.includes('报警规则仅本地 Web/API 生效'), '报警页仍重复「本地 Web/API 生效」长句');
+    assert.ok(html.includes('报警规则仅本地生效（不上 MQTT）；点位报警与系统告警走独立事件通道即时报'), '主提示未收敛');
+    assert.ok(!html.includes('轻量模板：只预填条件区'), '批量常用条件提示仍冗长');
+    assert.ok(html.includes('批量生成后可在每条规则详情里核对上送情况'), '批量动作提示未收敛');
+    assert.ok(!html.includes('最近 24 小时模拟数据上试算'), '测试按钮仍标注为模拟数据');
+  });
+
+  check('报警性能：轮询重绘签名守卫列表/预览，表单值未变不重写', () => {
+    const al = read('alarm-page.js');
+    assert.ok(al.includes('alSetHtml(list, listHtml)'), '规则列表轮询仍整表重写');
+    assert.ok(al.includes('alSetHtml($(\'#alBPreview\'), previewHtml)'), '批量预览仍重复写 DOM');
+    assert.ok(al.includes("if(el && el.value !== v) el.value = v;"), '表单值未变化时仍重写输入框');
+    assert.ok(al.includes("if(pgInfo.textContent !== pgTxt) pgInfo.textContent = pgTxt;"), '分页信息未变化时仍写文本');
+    let writes = 0;
+    const el = { _html: '' };
+    Object.defineProperty(el, 'innerHTML', { get(){ return this._html; }, set(v){ this._html = v; writes++; } });
+    const ctx = {};
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(al, 'alSetHtml') + '\n;globalThis.setHtml = alSetHtml;', ctx);
+    assert.equal(ctx.setHtml(el, '<div>a</div>'), true);
+    assert.equal(ctx.setHtml(el, '<div>a</div>'), false, '相同列表内容不应重写 DOM');
+    assert.equal(writes, 1);
+    assert.equal(ctx.setHtml(el, '<div>b</div>'), true);
+    assert.equal(writes, 2);
+  });
+}
+
 async function testSystemOptimizations(){
   const extractFn = (src, name) => {
     let start = src.indexOf('function ' + name + '(');
@@ -3562,6 +3644,7 @@ await testOverviewOptimizations();
 await testHistoryOptimizations();
 await testToolboxOptimizations();
 await testSystemOptimizations();
+await testAlarmOptimizations();
 testLiveMappingContracts();
 testSourceGuards();
 
