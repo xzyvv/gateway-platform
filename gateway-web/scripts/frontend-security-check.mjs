@@ -3126,6 +3126,94 @@ function testLiveMappingContracts() {
   });
 }
 
+async function testSystemOptimizations(){
+  const extractFn = (src, name) => {
+    let start = src.indexOf('function ' + name + '(');
+    assert.ok(start >= 0, `未找到函数 ${name}`);
+    let i = src.indexOf('{', start);
+    assert.ok(i > start, `函数 ${name} 缺少函数体`);
+    let depth = 0, quote = null, lineComment = false, blockComment = false;
+    for(; i < src.length; i++){
+      const ch = src[i], next = src[i + 1];
+      if(lineComment){ if(ch === String.fromCharCode(10)) lineComment = false; continue; }
+      if(blockComment){ if(ch === '*' && next === '/'){ blockComment = false; i++; } continue; }
+      if(quote){ if(ch === String.fromCharCode(92)){ i++; continue; } if(ch === quote) quote = null; continue; }
+      if(ch === '/' && next === '/'){ lineComment = true; i++; continue; }
+      if(ch === '/' && next === '*'){ blockComment = true; i++; continue; }
+      if(ch === '"' || ch === "'" || ch === '`'){ quote = ch; continue; }
+      if(ch === '{') depth++;
+      else if(ch === '}'){ depth--; if(depth === 0) return src.slice(start, i + 1); }
+    }
+    assert.fail(`函数 ${name} 结束位置未找到`);
+  };
+
+  check('系统口径：数据截至取采集时间并标失败数，端口/在线数口径与页面说明一致', () => {
+    const sys = read('system.js');
+    assert.ok(sys.includes("'数据截至 ' + sysFmtClock(cache.at) + ' · 实时'"), '系统页未显示数据采集时间');
+    assert.ok(sys.includes('个接口加载失败'), '系统页未标注部分接口加载失败');
+    assert.ok(sys.includes("cfgReady && sysState && sysState.net ? sysState.net.webPort : '—'"), 'Web 端口未按配置是否加载成功判定');
+    assert.ok(sys.includes('healthDevDiff') && sys.includes('概览/南向页当前口径：设备在线'), '健康报告与概览设备在线口径不一致时缺少对照说明');
+    assert.ok(sys.includes('无异常') && sys.includes('filter(it => Number(it[1]) > 0)'), '看门狗零值计数仍全部铺开显示');
+    assert.ok(sys.includes('fetchedAt') && sys.includes('failedSources'), '导出系统信息快照未带采集时间与失败来源');
+    const ctx = {
+      deviceMeta: {
+        a: { offline: false, enabled: '启用' },
+        b: { offline: true, enabled: '启用' },
+        c: { offline: false, enabled: '停用' }
+      },
+      isDeviceOnline: m => m.offline !== true && m.enabled !== '停用',
+    };
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(sys, 'sysFmtClock') + '\n' + extractFn(sys, 'sysUiDevCounts') + '\n;globalThis.clock = sysFmtClock; globalThis.devs = sysUiDevCounts;', ctx);
+    assert.equal(ctx.clock(new Date(2026, 11, 28, 9, 5, 7).getTime()), '09:05:07');
+    assert.deepEqual(JSON.parse(JSON.stringify(ctx.devs())), { total: 3, online: 1 });
+  });
+
+  check('系统失败反馈：失败常驻提示 + 刷新入口，轮询/保存失败可重试且字段标红聚焦', () => {
+    const sys = read('system.js');
+    const html = fs.readFileSync(path.resolve(JS_DIR, '..', 'workbench-ui.html'), 'utf8');
+    assert.ok(html.includes('id="sysRefresh"') && sys.includes("sysRefreshBtn.addEventListener('click'"), '系统页缺少刷新数据入口');
+    assert.ok(sys.includes('部分接口加载失败：') && sys.includes('已保留上次成功数据，可点右上角「刷新数据」重试'), '失败时未给出常驻提示与重试指引');
+    assert.ok(sys.includes('sysLiveLoadErr') && sys.includes('系统数据刷新失败：'), '整体刷新失败未反馈');
+    assert.ok(sys.includes('部分数据加载失败：') && sys.includes('已刷新网关诊断数据'), '刷新读数未按实际失败情况反馈');
+    assert.ok(sys.includes('sysLvBadFocus') && sys.includes('sysLvClearBad'), '实时表单校验失败未标红聚焦');
+    assert.ok(sys.includes("sysLvBadFocus(['sysPwNew2'], 'sysPwNew2')"), '改密字段校验失败未定位到对应输入框');
+    assert.ok(sys.includes('可点右上角「刷新数据」重试'), '配置未加载时缺少刷新重试指引');
+    const els = {};
+    const mk = id => (els[id] = { id, classes: new Set(), focused: false, classList: { add(c){ els[id].classes.add(c); }, remove(c){ els[id].classes.delete(c); } }, focus(){ els[id].focused = true; } });
+    ['f1','f2'].forEach(mk);
+    const ctx = { document: { getElementById: id => els[id] || null } };
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(sys, 'sysLvClearBad') + '\n' + extractFn(sys, 'sysLvBadFocus') + '\n;globalThis.clearBad = sysLvClearBad; globalThis.badFocus = sysLvBadFocus;', ctx);
+    ctx.badFocus(['f1','f2'], 'f2');
+    assert.ok(els.f1.classes.has('bad') && els.f2.classes.has('bad') && els.f2.focused, '字段错误未标红并聚焦');
+    ctx.clearBad(['f1','f2']);
+    assert.ok(!els.f1.classes.has('bad') && !els.f2.classes.has('bad'));
+  });
+
+  check('系统信息减负：实时面板不再铺接口路径/字段名，提示收敛', () => {
+    const sys = read('system.js');
+    const start = sys.indexOf('function sysLiveBodies(');
+    const end = sys.indexOf('function renderSystemLive(');
+    assert.ok(start > 0 && end > start);
+    const live = sys.slice(start, end);
+    assert.ok(!live.includes('/api/'), '系统实时面板仍暴露接口路径');
+    assert.ok(!live.includes('GET /api') && !live.includes('POST /api'), '系统实时面板仍暴露 HTTP 方法路径');
+    assert.ok(live.includes('当前没有健康问题。') && !live.includes('problems 为空'), '健康问题空态仍带字段名');
+    assert.ok(live.includes('暂无自愈事件。') && !live.includes('进程重启后清空'), '自愈事件空态仍冗长');
+    assert.ok(live.includes('固件升级与恢复出厂暂不可用。'), '维护操作说明未收敛');
+  });
+
+  check('系统性能：软刷新签名守卫保留草稿，时钟/运行时间合并为单个定时器', () => {
+    const sys = read('system.js');
+    assert.ok(sys.includes("bodyHost.dataset.sysSig === sig && bodyHost.dataset.g === sysCur"), '系统实时渲染未做签名守卫');
+    assert.ok(sys.includes("el.dataset.dirty === '1'") && sys.includes("t.dataset.dirty = '1'"), '刷新重绘未保留用户未保存草稿');
+    assert.ok(sys.includes('function sysMarkLiveDraft') && sys.includes('sysMarkLiveDraft(e);'), '实时表单未标记草稿字段');
+    assert.ok(sys.includes('document.hidden'), '时钟定时器在页面隐藏时仍刷新');
+    assert.equal((sys.match(/setInterval\(/g) || []).length, 1, '时钟与运行时间应合并为单个定时器');
+  });
+}
+
 async function testToolboxOptimizations(){
   const extractFn = (src, name) => {
     let start = src.indexOf('function ' + name + '(');
@@ -3473,6 +3561,7 @@ await testSouthConfigFixes();
 await testOverviewOptimizations();
 await testHistoryOptimizations();
 await testToolboxOptimizations();
+await testSystemOptimizations();
 testLiveMappingContracts();
 testSourceGuards();
 

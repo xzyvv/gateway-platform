@@ -14,11 +14,6 @@ function gwNowText(){
 }
 /* 两个 1s 定时器常驻：只有系统页存在对应元素，切走后每次 tick 都在空转。
    先判页面再取元素，离开本页就不再产生无谓的 DOM 查询与格式化。 */
-setInterval(() => {
-  if(typeof curPage === 'undefined' || curPage !== 'system') return;
-  const el = document.getElementById('sysGwTime');
-  if(el) el.value = gwNowText();
-}, 1000);
 /* 关于分组「运行时间」：与状态栏 #stUptime 同源（runtime-log.js 的 bootAt），不再写死 12 天 04:37:22 */
 function sysUptimeText(){
   const s = Math.max(0, Math.floor((Date.now() - bootAt) / 1000));
@@ -27,10 +22,14 @@ function sysUptimeText(){
   return (d > 0 ? d + ' 天 ' : '')
     + p(Math.floor(s % 86400 / 3600)) + ':' + p(Math.floor(s % 3600 / 60)) + ':' + p(s % 60);
 }
+/* 单个 1s 定时器同时刷新网关时钟与运行时间：页面不可见或不在系统页时直接跳过 */
 setInterval(() => {
   if(typeof curPage === 'undefined' || curPage !== 'system') return;
-  const el = document.getElementById('sysUptime');
-  if(el) el.value = sysUptimeText();
+  if(typeof document !== 'undefined' && document.hidden) return;
+  const tEl = document.getElementById('sysGwTime');
+  if(tEl) tEl.value = gwNowText();
+  const uEl = document.getElementById('sysUptime');
+  if(uEl) uEl.value = sysUptimeText();
 }, 1000);
 const sysGroups = [
   {id:'net',   name:'网络设置', icon:'i-channel', hint:'网口参数、静态地址与 DNS'},
@@ -291,17 +290,21 @@ function exportSystemInfo(){
   const dirty = sysDirty();
   const d = new Date(), p = n => String(n).padStart(2, '0');
   const live = sysIsLive();
+  const lvCache = live ? (GwLiveBridge.getSystemCache() || {}) : {};
   const info = live
     ? {
         schema: 'gateway-system-info',
         mode: 'live',
         exportedAt: d.toISOString(),
-        version: (GwLiveBridge.getSystemCache() || {}).version || null,
-        ntp: (GwLiveBridge.getSystemCache() || {}).ntp || null,
-        diagnostics: (GwLiveBridge.getSystemCache() || {}).diag || null,
-        status: (GwLiveBridge.getSystemCache() || {}).status || null,
-        archives: (GwLiveBridge.getSystemCache() || {}).archives || null,
-        whoami: (GwLiveBridge.getSystemCache() || {}).whoami || null
+        /* 导出快照带上采集时间与失败来源，避免把保留的旧值/缺失字段误当成实时完整数据 */
+        fetchedAt: lvCache.at ? new Date(lvCache.at).toISOString() : null,
+        failedSources: Array.isArray(lvCache.failed) ? lvCache.failed : [],
+        version: lvCache.version || null,
+        ntp: lvCache.ntp || null,
+        diagnostics: lvCache.diag || null,
+        status: lvCache.status || null,
+        archives: lvCache.archives || null,
+        whoami: lvCache.whoami || null
       }
     : {
         schema: 'gateway-system-info',
@@ -331,6 +334,7 @@ function sysIsLive(){
   return typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive();
 }
 let sysLiveBusy = false;
+let sysLiveLoadErr = '';
 function sysFmtTs(ms){
   if(!ms || !isFinite(Number(ms))) return '—';
   const d = new Date(Number(ms));
@@ -343,6 +347,32 @@ function sysFmtBytes(n){
   if(v >= 1024 * 1024) return (v / 1024 / 1024).toFixed(1) + ' MB';
   if(v >= 1024) return (v / 1024).toFixed(1) + ' KB';
   return v + ' B';
+}
+function sysFmtClock(ms){
+  if(!ms || !isFinite(Number(ms))) return '—';
+  const d = new Date(Number(ms)), p = n => String(n).padStart(2, '0');
+  return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+}
+/* 概览/南向页统一口径的设备在线数（按采集器运行态，含未绑定设备点位）；用于与后端健康报告口径对照 */
+function sysUiDevCounts(){
+  if(typeof deviceMeta === 'undefined' || !deviceMeta) return null;
+  const keys = Object.keys(deviceMeta);
+  if(!keys.length) return { total: 0, online: 0 };
+  const online = keys.filter(k => {
+    const m = deviceMeta[k];
+    if(!m) return false;
+    return typeof isDeviceOnline === 'function' ? isDeviceOnline(m) : (m.offline !== true && m.enabled !== '停用');
+  }).length;
+  return { total: keys.length, online: online };
+}
+/* 实时表单字段级错误标记：失败字段标红并聚焦，用户改完再保存即可恢复 */
+function sysLvClearBad(ids){
+  ids.forEach(id => { const el = document.getElementById(id); if(el) el.classList.remove('bad'); });
+}
+function sysLvBadFocus(ids, focusId){
+  ids.forEach(id => { const el = document.getElementById(id); if(el) el.classList.add('bad'); });
+  const f = document.getElementById(focusId || ids[0]);
+  if(f) f.focus();
 }
 function sysLiveField(label, value, id){
   const v = (value === undefined || value === null || value === '' || (typeof value === 'number' && !isFinite(value))) ? '—' : String(value);
@@ -371,7 +401,7 @@ function sysLiveBodies(cache){
   const archRows = arch.length
     ? `<div class="fp-tbl-scroll"><table class="fp-table"><thead><tr><th>日期</th><th>大小</th><th>状态</th><th>下载</th></tr></thead><tbody>`
       + arch.slice(0, 12).map(a => `<tr><td>${escHtml(a.date || '—')}</td><td class="num">${escHtml(sysFmtBytes(a.size_bytes))}</td><td>${a.current ? '<span class="tag en-on">当前写入</span>' : '<span class="tag">归档</span>'}</td>`
-        + `<td>${a.date ? `<button class="btn-light" type="button" data-sys-archive="${escHtml(a.date)}" title="带 token 下载该日期归档（GET /api/diagnostics/logs/download?date=...&lines=5000）">下载</button>` : '—'}</td></tr>`).join('')
+        + `<td>${a.date ? `<button class="btn-light" type="button" data-sys-archive="${escHtml(a.date)}" title="下载该日期日志归档">下载</button>` : '—'}</td></tr>`).join('')
       + `</tbody></table></div>`
     : '<div class="fp-empty">后端未返回日志归档</div>';
   const warnList = Array.isArray(who.security_warnings) && who.security_warnings.length
@@ -381,9 +411,16 @@ function sysLiveBodies(cache){
   const healthSummary = health.summary || {};
   const healthProblems = Array.isArray(health.problems) ? health.problems : [];
   const healthStatus = health.status === 'ok' ? '正常 (ok)' : (health.status === 'degraded' ? '降级 (degraded)' : (health.status === 'critical' ? '严重 (critical)' : '—'));
+  /* 健康报告的设备在线数来自后端健康报告口径；与概览/南向页按采集器运行态统计的在线数可能不同，
+     仅在两者确实不一致时给出对照说明，避免用户误以为数据互相打架 */
+  const uiDevs = sysUiDevCounts();
+  const healthDevDiff = uiDevs && healthSummary.total_devices !== undefined
+    && (Number(uiDevs.total) !== Number(healthSummary.total_devices) || Number(uiDevs.online) !== Number(healthSummary.online_devices))
+    ? '<div class="fp-hint">概览/南向页当前口径：设备在线 ' + uiDevs.online + ' / ' + uiDevs.total + ' 台（按采集器运行态统计，含未绑定设备的点位）；健康报告按后端设备表统计。</div>'
+    : '';
   const healthHtml = `
       <div class="fp-form">
-        <div class="fp-fsec">健康报告<span class="tag">GET /api/health/report</span></div>
+        <div class="fp-fsec">健康报告</div>
         <div class="fp-frow">
           ${sysLiveField('综合状态', healthStatus)}
           ${sysLiveField('设备（配置 / 采集 / 在线）', (healthSummary.total_devices !== undefined ? healthSummary.total_devices : '—') + ' / ' + (healthSummary.collecting_devices !== undefined ? healthSummary.collecting_devices : '—') + ' / ' + (healthSummary.online_devices !== undefined ? healthSummary.online_devices : '—'))}
@@ -395,45 +432,48 @@ function sysLiveBodies(cache){
           ${sysLiveField('磁盘水位', (healthSummary.disk_level || '—') + (healthSummary.disk_free_pct !== undefined && healthSummary.disk_free_pct !== null && isFinite(Number(healthSummary.disk_free_pct)) ? (' · 剩余 ' + (Math.round(Number(healthSummary.disk_free_pct) * 10) / 10) + '%') : ''))}
           ${sysLiveField('容量淘汰行数', healthSummary.queue_evicted_rows)}
         </div>
+        ${healthDevDiff}
         <div class="fp-sep"></div>
         <div class="fp-fsec">问题清单<span class="tag">${healthProblems.length} 项</span></div>
         ${healthProblems.length
           ? '<div class="pt-table-wrap"><table class="pt-table"><thead><tr><th>级别</th><th>问题</th><th>处置建议</th></tr></thead><tbody>'
             + healthProblems.map(p => `<tr><td class="${p.level === 'critical' ? 'pt-res-err' : 'pt-res-warn'}">${escHtml(String(p.level || '').toUpperCase() || '—')}</td><td>${escHtml(p.message || p.code || '')}</td><td>${escHtml(p.hint || '')}</td></tr>`).join('')
             + '</tbody></table></div>'
-          : '<div class="fp-hint">当前没有健康问题（problems 为空）。</div>'}
+          : '<div class="fp-hint">当前没有健康问题。</div>'}
       </div>`;
   const wdStatusText = st => ({Running:'运行中', Restarting:'重启中', Stopped:'已停止', Unknown:'未知'}[st] || String(st || '—'));
   const wdServices = Array.isArray(cache.watchdogServices) ? cache.watchdogServices : [];
   const wdEvents = Array.isArray(cache.watchdogEvents) ? cache.watchdogEvents : [];
   const wdHtml = `
       <div class="fp-form">
-        <div class="fp-fsec">看门狗服务<span class="tag">GET /api/watchdog/services</span></div>
+        <div class="fp-fsec">看门狗服务</div>
         ${wdServices.length
-          ? '<div class="pt-table-wrap"><table class="pt-table"><thead><tr><th>服务</th><th>状态</th><th>PID</th><th>计数</th><th>操作</th></tr></thead><tbody>'
+          ? '<div class="pt-table-wrap"><table class="pt-table"><thead><tr><th>服务</th><th>状态</th><th>PID</th><th>异常计数</th><th>操作</th></tr></thead><tbody>'
             + wdServices.map(s => {
                 const isMain = String(s.name || '').indexOf('主进程') >= 0;
-                const counters = 'panic ' + (s.panic_count || 0) + ' · publish_fail ' + (s.publish_fail_count || 0) + ' · collect_fail ' + (s.collect_fail_count || 0) + ' · stall ' + (s.heartbeat_stall_count || 0);
+                const counts = [['panic', s.panic_count], ['publish_fail', s.publish_fail_count], ['collect_fail', s.collect_fail_count], ['stall', s.heartbeat_stall_count]]
+                  .filter(it => Number(it[1]) > 0).map(it => it[0] + ' ' + Number(it[1]));
+                const counters = counts.length ? counts.join(' · ') : '无异常';
                 return `<tr><td>${escHtml(s.name || '—')}</td><td class="${s.status === 'Running' ? 'pt-res-ok' : 'pt-res-warn'}">${escHtml(wdStatusText(s.status))}</td>`
                   + `<td class="num">${escHtml(String(s.pid || 0))}</td><td>${escHtml(counters)}</td>`
-                  + `<td>${isMain ? '<button class="btn-light" type="button" disabled title="主进程无法通过 API 重启（需外部 systemd / 看门狗进程）">重启</button>'
-                    : `<button class="btn-light" type="button" data-sys-restart="${escHtml(s.name || '')}" title="通过配置重载重启该内部服务（POST /api/watchdog/services/:name/restart）">重启</button>`}</td></tr>`;
+                  + `<td>${isMain ? '<button class="btn-light" type="button" disabled title="主进程需由外部守护进程重启">重启</button>'
+                    : `<button class="btn-light" type="button" data-sys-restart="${escHtml(s.name || '')}" title="通过配置重载重启该内部服务">重启</button>`}</td></tr>`;
               }).join('')
             + '</tbody></table></div>'
-          : '<div class="fp-empty">后端未返回看门狗服务列表</div>'}
+          : '<div class="fp-empty">暂无看门狗服务信息</div>'}
         <div class="fp-sep"></div>
-        <div class="fp-fsec">自愈事件<span class="tag">GET /api/watchdog/events</span></div>
+        <div class="fp-fsec">自愈事件</div>
         ${wdEvents.length
           ? '<div class="pt-table-wrap"><table class="pt-table"><thead><tr><th>时间</th><th>动作</th><th>对象</th><th>结果</th><th>说明</th></tr></thead><tbody>'
             + wdEvents.slice(0, 10).map(ev => `<tr><td class="gw-nowrap">${escHtml(sysFmtTs((Number(ev.time) || 0) * 1000))}</td><td>${escHtml(String(ev.action || ''))}</td><td>${escHtml(ev.target || '')}</td><td>${escHtml(ev.result || '')}</td><td>${escHtml(ev.detail || ev.reason || '')}</td></tr>`).join('')
             + '</tbody></table></div>'
-          : '<div class="fp-hint">暂无自愈事件（进程重启后清空）。</div>'}
+          : '<div class="fp-hint">暂无自愈事件。</div>'}
       </div>`;
   const diskSamples = (cache.diskHistory && Array.isArray(cache.diskHistory.samples)) ? cache.diskHistory.samples : [];
   const lastDisk = diskSamples.length ? diskSamples[diskSamples.length - 1] : null;
   const diskHtml = `
       <div class="fp-form">
-        <div class="fp-fsec">磁盘趋势<span class="tag">GET /api/health/disk/history</span></div>
+        <div class="fp-fsec">磁盘趋势</div>
         <div class="fp-frow">
           ${sysLiveField('采样点数', diskSamples.length)}
           ${sysLiveField('最新剩余空间', lastDisk ? (Number(lastDisk.free_pct).toFixed(1) + ' %') : '—')}
@@ -446,7 +486,7 @@ function sysLiveBodies(cache){
   const certs = Array.isArray(cache.certs) ? cache.certs : [];
   const certHtml = `
       <div class="fp-form">
-        <div class="fp-fsec">TLS 证书<span class="tag">GET /api/certificates</span></div>
+        <div class="fp-fsec">TLS 证书</div>
         ${certs.length
           ? '<div class="pt-table-wrap"><table class="pt-table"><thead><tr><th>名称</th><th>类型</th><th>主题</th><th>到期时间</th><th>剩余天数</th><th>绑定用途</th></tr></thead><tbody>'
             + certs.map(c => {
@@ -458,12 +498,12 @@ function sysLiveBodies(cache){
                   + `<td class="${cls}">${isFinite(days) ? (days + ' 天') : '—'}</td><td>${escHtml(c.bound_to || '未绑定')}</td></tr>`;
               }).join('')
             + '</tbody></table></div>'
-          : '<div class="fp-empty">后端未返回证书（可能尚未生成证书文件）</div>'}
+          : '<div class="fp-empty">暂无证书信息</div>'}
         <div class="gw-row-mt8">
-          <button class="btn-light" id="sysCertRenew" type="button" title="重新生成自签名证书（POST /api/certificates/renew）">重新生成自签名证书</button>
-          <button class="btn-light" id="sysCertUpload" type="button" title="上传替换证书与私钥（POST /api/certificates/upload）">上传替换证书</button>
+          <button class="btn-light" id="sysCertRenew" type="button" title="重新生成自签名证书">重新生成自签名证书</button>
+          <button class="btn-light" id="sysCertUpload" type="button" title="上传替换证书与私钥">上传替换证书</button>
         </div>
-        <div class="fp-hint">证书到期会直接影响 MQTT mTLS / OPC UA Server；续期或替换后请确认相关北向服务重连正常。</div>
+        <div class="fp-hint">证书到期会影响 MQTT mTLS / OPC UA Server；续期或替换后请确认相关北向服务重连正常。</div>
       </div>`;
   return {
     net: {
@@ -472,14 +512,14 @@ function sysLiveBodies(cache){
         <div class="fp-fsec">网口状态<span class="tag">来自网关实时主机信息</span></div>
         ${ifaceHtml}
         <div class="fp-sep"></div>
-        <div class="fp-hint">实时模式：网口参数只读展示（后端未提供网络配置写接口）；数据来自 GET /api/diagnostics/gateway。</div>
+        <div class="fp-hint">网口参数当前只读展示；修改网络配置需在部署环境 / config.json 中调整。</div>
       </div>`,
       auxTitle:'服务端口', auxHint:'来自 config.web 只读配置',
       aux: `
       <div class="fp-form">
         <div class="fp-fsec">服务端口</div>
         <div class="fp-frow">
-          ${sysLiveField('Web 管理端口', (sysState && sysState.net) ? sysState.net.webPort : '—')}
+          ${sysLiveField('Web 管理端口', cfgReady && sysState && sysState.net ? sysState.net.webPort : '—')}
           ${sysLiveField('Modbus TCP 从站端口', '')}
           ${sysLiveField('SSH 服务端口', '')}
           ${sysLiveField('NTP 服务端口', '')}
@@ -499,11 +539,11 @@ function sysLiveBodies(cache){
         </div>
         <div class="fp-sep"></div>
         <div class="gw-row-center">
-          <button class="btn-light pri" id="sysNtpSave" type="button" title="以 GET /api/config 为底修改 ntp.server / ntp.sync_interval，validate 后整包保存并热重载">保存 NTP 配置</button>
-          <span class="fp-hint gw-m0">保存将整包写回网关配置并触发热重载，在线采集会短暂重载。</span>
+          <button class="btn-light pri" id="sysNtpSave" type="button" title="只修改 NTP 服务器与校时周期并热重载">保存 NTP 配置</button>
+          <span class="fp-hint gw-m0">保存后触发热重载，在线采集会短暂重载。</span>
         </div>
         <div class="fp-sep"></div>
-        <div class="fp-hint">仅修改 ntp.server 与 ntp.sync_interval，其他配置节原样保留；写入前会先调用 /api/config/validate 预检。</div>
+        <div class="fp-hint">仅修改 NTP 服务器与校时周期，其余配置保持不变；保存前会先校验。</div>
       </div>`,
       auxTitle:'NTP 校时', auxHint:'实时状态与立即校时',
       aux: `
@@ -521,15 +561,15 @@ function sysLiveBodies(cache){
         </div>
         <div class="fp-sep"></div>
         <div class="gw-flex">
-          <button class="btn-light pri" id="sysNtpSync" type="button" title="调用 POST /api/ntp/sync 立即触发一次校时"><svg class="icon"><use href="#i-settings"/></svg>立即校时</button>
+          <button class="btn-light pri" id="sysNtpSync" type="button" title="立即向 NTP 服务器校时并写入审计日志"><svg class="icon"><use href="#i-settings"/></svg>立即校时</button>
         </div>
-        <div class="fp-hint">「立即校时」为后端真实写操作（POST /api/ntp/sync，写入审计日志）；其余字段只读。</div>
+        <div class="fp-hint">「立即校时」会立即向 NTP 服务器校时并写入审计日志；其余字段只读。</div>
       </div>`
     },
     user: {
       main: `
       <div class="fp-form">
-        <div class="fp-fsec">当前登录账号<span class="tag">GET /api/auth/whoami</span></div>
+        <div class="fp-fsec">当前登录账号<span class="tag">单账号</span></div>
         <div class="fp-frow">
           ${sysLiveField('用户名', who.username || '—')}
           ${sysLiveField('凭证类型', who.credential || '—')}
@@ -537,7 +577,7 @@ function sysLiveBodies(cache){
           ${sysLiveField('权限范围', Array.isArray(who.scopes) && who.scopes.length ? who.scopes.join(', ') : '—')}
         </div>
         <div class="fp-sep"></div>
-        <div class="fp-fsec">修改密码<span class="tag">POST /api/auth/password</span></div>
+        <div class="fp-fsec">修改密码</div>
         <div class="fp-frow">
           <div class="fld"><label>当前密码</label><input id="sysPwOld" type="password" autocomplete="current-password" /></div>
           <div class="fld"><label>新密码（6~64 位）</label><input id="sysPwNew" type="password" autocomplete="new-password" /></div>
@@ -547,21 +587,21 @@ function sysLiveBodies(cache){
         <div class="fp-hint">改密成功后旧 token 立即失效，后端返回的新 token 会自动写入当前会话（无需重新登录）。</div>
         <div class="fp-sep"></div>
         ${warnList}
-        <div class="fp-hint">实时模式：后端当前仅支持 config.json 中 web 单账号登录（不支持多用户 / 角色管理）；此处可修改该账号密码。</div>
+        <div class="fp-hint">当前仅支持单账号登录，不支持多用户 / 角色管理；此处可修改该账号密码。</div>
       </div>`,
-      auxTitle:'新增与权限', auxHint:'后端未提供接口',
+      auxTitle:'新增与权限', auxHint:'暂不支持',
       aux: `
       <div class="fp-form">
-        <div class="gw-mt2"><button class="btn-light" disabled title="后端未提供账号新增 / 改密 / 权限接口"><svg class="icon"><use href="#i-plus"/></svg>添加账号</button></div>
+        <div class="gw-mt2"><button class="btn-light" disabled title="暂不支持账号新增与权限管理"><svg class="icon"><use href="#i-plus"/></svg>添加账号</button></div>
         <div class="fp-sep"></div>
-        <div class="fp-hint">实时模式已禁用账号管理入口，不会产生假保存。</div>
+        <div class="fp-hint">暂不支持新增账号与角色权限管理。</div>
       </div>`
     },
     log: {
       main: `
       <div class="fp-form">
       ${cfgReady ? `
-        <div class="fp-fsec">系统参数（安全配置子集）<span class="tag">POST /api/system/settings</span></div>
+        <div class="fp-fsec">系统参数（安全配置子集）</div>
         <div class="fp-frow">
           <div class="fld"><label>日志级别</label>
             <select id="sysSetLogLevel">
@@ -584,18 +624,18 @@ function sysLiveBodies(cache){
           <div class="fld"><label>实时并发连接上限</label><input id="sysSetMaxSubs" type="number" min="1" max="1024" step="1" value="${escHtml(String((cache.config && cache.config.web && cache.config.web.realtime_max_subscribers) || 64))}" /></div>
         </div>
         <div class="gw-row-center-mt8">
-          <button class="btn-light pri" id="sysSettingsSave" type="button" title="提交日志级别 / 保留策略 / 队列上限 / Web 站点配置子集（POST /api/system/settings），写回配置并热重载">保存系统参数</button>
+          <button class="btn-light pri" id="sysSettingsSave" type="button" title="保存日志级别 / 保留策略 / 队列上限 / Web 站点配置子集并热重载">保存系统参数</button>
           <span class="fp-hint gw-m0">仅写安全子集（不改 OS 网络 / 监听地址）；日志级别与保留天数在线生效，队列上限与实时缓冲需重启。</span>
         </div>
       ` : `
         <div class="fp-fsec">系统参数（安全配置子集）</div>
-        <div class="fp-empty">配置读取失败或尚未加载，暂时无法编辑系统参数；请稍后刷新重试。</div>
+        <div class="fp-empty">配置读取失败或尚未加载，暂时无法编辑系统参数；可点右上角「刷新数据」重试。</div>
       `}
         <div class="fp-sep"></div>
-        <div class="fp-fsec">日志归档<span class="tag">GET /api/diagnostics/logs/archives</span></div>
+        <div class="fp-fsec">日志归档</div>
         ${archRows}
         <div class="gw-row-mt8">
-          <button class="btn-light" id="sysLogDownloadCurrent" type="button" title="带 token 下载当前运行日志尾部（GET /api/diagnostics/logs/download?lines=5000）">下载当前日志</button>
+          <button class="btn-light" id="sysLogDownloadCurrent" type="button" title="下载当前运行日志尾部">下载当前日志</button>
         </div>
         <div class="fp-sep"></div>
         <div class="fp-hint">日志内容与实时流见工作台下方「消息日志栏」；NTP 参数在「时间 / NTP」分组保存。</div>
@@ -605,22 +645,22 @@ function sysLiveBodies(cache){
       <div class="fp-form">
         <div class="fp-fsec">运行日志</div>
         <div class="fp-frow">
-          ${sysLiveField('运行状态', status.collect_today !== undefined ? '在线' : '—')}
+          ${sysLiveField('运行状态', status.collect_today !== undefined ? '在线（接口可达）' : '—')}
           ${sysLiveField('队列积压', status.queue_length)}
           ${sysLiveField('今日采集', status.collect_today)}
           ${sysLiveField('今日告警', status.today_alerts)}
         </div>
         <div class="fp-sep"></div>
         <div class="gw-flex">
-          <button class="btn-light" id="sysAuditOpen" type="button" title="按 action / target / source 过滤查询审计日志（GET /api/audit/logs）">查询审计日志</button>
+          <button class="btn-light" id="sysAuditOpen" type="button" title="按操作类型 / 对象 / 来源过滤查询审计日志">查询审计日志</button>
         </div>
-        <div class="fp-hint">审计日志独立查询入口：支持操作类型 / 对象 / 来源子串过滤，limit 上限 1000。</div>
+        <div class="fp-hint">可按操作类型 / 对象 / 来源过滤查询审计日志。</div>
       </div>`
     },
     hw: {
       main: `
       <div class="fp-form">
-        <div class="fp-fsec">主机资源<span class="tag">GET /api/diagnostics/gateway</span></div>
+        <div class="fp-fsec">主机资源</div>
         <div class="fp-frow">
           ${sysLiveField('CPU 使用率', diag.cpu_usage !== null && diag.cpu_usage !== undefined ? diag.cpu_usage + ' %' : '—')}
           ${sysLiveField('CPU 温度', diag.cpu_temp !== null && diag.cpu_temp !== undefined ? diag.cpu_temp + ' °C' : '—')}
@@ -633,7 +673,7 @@ function sysLiveBodies(cache){
           ${sysLiveField('网关进程运行时长', diag.process_uptime_str || '—')}
         </div>
         <div class="fp-sep"></div>
-        <div class="fp-hint">实时主机指标来自后端真实采集，平台不支持的项显示「—」；不再使用前端模拟读数。</div>
+        <div class="fp-hint">平台不支持的主机指标显示「—」。</div>
       </div>
       ${healthHtml}
       ${diskHtml}`,
@@ -646,16 +686,16 @@ function sysLiveBodies(cache){
         </div>
         <div class="fp-sep"></div>
         <div class="gw-flex-8">
-          <button class="btn-light" id="sysHwRefresh" title="重新调用网关诊断 / 健康 / 看门狗接口获取最新指标"><svg class="icon"><use href="#i-activity"/></svg>刷新读数</button>
+          <button class="btn-light" id="sysHwRefresh" title="重新拉取主机诊断、健康报告与看门狗信息"><svg class="icon"><use href="#i-activity"/></svg>刷新读数</button>
         </div>
-        <div class="fp-hint">点击「刷新读数」重新拉取 /api/diagnostics/gateway、/api/health/report 与 /api/watchdog/*。</div>
+        <div class="fp-hint">点击「刷新读数」重新拉取主机诊断、健康报告与看门狗信息。</div>
       </div>
       ${wdHtml}`
     },
     about: {
       main: `
       <div class="fp-form">
-        <div class="fp-fsec">设备信息<span class="tag">GET /api/version</span></div>
+        <div class="fp-fsec">设备信息</div>
         <div class="fp-frow">
           ${sysLiveField('服务', 'gatewayd (gateway-platform)')}
           ${sysLiveField('版本', ver.version)}
@@ -665,7 +705,7 @@ function sysLiveBodies(cache){
           ${sysLiveField('当前账号', who.username || '—')}
         </div>
         <div class="fp-sep"></div>
-        <div class="fp-hint">实时模式：型号 / 序列号 / 硬件版本等字段后端未提供，显示为「—」。</div>
+        <div class="fp-hint">型号 / 序列号 / 硬件版本等字段暂不可用，显示为「—」。</div>
       </div>
       ${certHtml}`,
       auxTitle:'维护操作', auxHint:'导出与升级',
@@ -676,7 +716,7 @@ function sysLiveBodies(cache){
           <button class="btn-light" disabled title="固件更新检查需后端接口，当前未提供"><svg class="icon"><use href="#i-activity"/></svg>检查更新</button>
         </div>
         <div class="fp-sep"></div>
-        <div class="fp-hint">升级 / 固件检查后端未提供接口，已禁用；恢复出厂设置同样不具备后端接口，已禁用。</div>
+        <div class="fp-hint">固件升级与恢复出厂暂不可用。</div>
       </div>`
     }
   };
@@ -693,24 +733,71 @@ function renderSystemLive(){
   if(save){ save.disabled = true; save.title = '实时模式请使用各分组内的专用保存按钮（NTP / 系统参数）'; const sp = save.querySelector('span'); if(sp) sp.textContent = '分组保存'; }
   if(reset){ reset.disabled = true; reset.title = '实时模式：不支持恢复默认系统配置'; }
   if(discard) discard.hidden = true;
-  const stamp = $('#sysStamp');
-  if(stamp) stamp.textContent = '实时模式 · 安全子集可写（部分项需重启生效）';
   const railDirty = $('#sysRailDirty'); if(railDirty) railDirty.hidden = true;
   const groupDirty = $('#sysGroupDirty'); if(groupDirty) groupDirty.hidden = true;
+  const refreshBtn = $('#sysRefresh'); if(refreshBtn) refreshBtn.hidden = false;
   const cache = (typeof GwLiveBridge !== 'undefined' && GwLiveBridge.getSystemCache) ? GwLiveBridge.getSystemCache() : { at: 0 };
+  const failed = Array.isArray(cache.failed) ? cache.failed : [];
+  const stamp = $('#sysStamp');
+  if(stamp){
+    if(!cache.at){
+      stamp.textContent = '正在加载系统数据…';
+      stamp.title = '';
+    }else{
+      stamp.textContent = '数据截至 ' + sysFmtClock(cache.at) + ' · 实时' + (failed.length ? ' · ' + failed.length + ' 个接口加载失败' : '');
+      stamp.title = failed.length ? ('加载失败：' + failed.join('、')) : '';
+    }
+  }
   const bodies = sysLiveBodies(cache);
   const b = bodies[sysCur] || bodies.net;
-  $('#sysBody').innerHTML = b.main;
-  $('#sysAuxBody').innerHTML = b.aux || '';
-  gwHydrateStyles($('#sysBody'));
-  gwHydrateStyles($('#sysAuxBody'));
-  $('#sysAuxTitle').textContent = b.auxTitle || '';
-  $('#sysAuxHint').textContent = b.auxHint || '';
-  const errBox = $('#sysErr'); if(errBox) errBox.textContent = '';
-  const tEl = document.getElementById('sysGwTime'); if(tEl) tEl.value = gwNowText();
-  const hb = $('#sysHwRefresh');
-  if(hb) hb.addEventListener('click', () => { sysLiveRefresh(true); toast('已刷新网关诊断数据'); });
-  const nb = $('#sysNtpSync');
+  const sig = [sysCur, cache.at || 0, failed.join(','), sysLiveLoadErr, cache.config ? 'cfg' : 'nocfg'].join('|');
+  const bodyHost = $('#sysBody');
+  const canSkip = !!(bodyHost && bodyHost.dataset.sysSig === sig && bodyHost.dataset.g === sysCur);
+  if(!canSkip){
+    /* 刷新数据前保留用户尚未保存的实时表单草稿（NTP / 系统参数），避免重绘把输入冲回旧值 */
+    const preserve = {};
+    if(bodyHost){
+      $$('#sysBody input, #sysBody select').forEach(el => {
+        if(el.id && el.dataset.dirty === '1' && el.type !== 'password') preserve[el.id] = el.value;
+      });
+    }
+    bodyHost.innerHTML = b.main;
+    $('#sysAuxBody').innerHTML = b.aux || '';
+    gwHydrateStyles($('#sysBody'));
+    gwHydrateStyles($('#sysAuxBody'));
+    $('#sysAuxTitle').textContent = b.auxTitle || '';
+    $('#sysAuxHint').textContent = b.auxHint || '';
+    Object.keys(preserve).forEach(id => {
+      const el = document.getElementById(id);
+      if(el){ el.value = preserve[id]; el.dataset.dirty = '1'; }
+    });
+    bodyHost.dataset.sysSig = sig;
+    bodyHost.dataset.g = sysCur;
+    const tEl = document.getElementById('sysGwTime'); if(tEl) tEl.value = gwNowText();
+    const hb = $('#sysHwRefresh');
+    if(hb) hb.addEventListener('click', async () => {
+      if(hb.disabled) return;
+      hb.disabled = true;
+      try{
+        const c = await sysLiveRefresh(true);
+        const f = (c && Array.isArray(c.failed)) ? c.failed : [];
+        if(f.length) toast('部分数据加载失败：' + f.join('、') + '（已保留上次成功值）');
+        else toast('已刷新网关诊断数据');
+      }catch(err){
+        toast('刷新网关诊断数据失败：' + ((err && err.message) || '未知错误'));
+      }finally{
+        if(document.contains(hb)) hb.disabled = false;
+      }
+    });
+  }
+  const errBox = $('#sysErr');
+  if(errBox){
+    errBox.textContent = sysLiveLoadErr
+      ? ('系统数据刷新失败：' + sysLiveLoadErr + '；已保留上次数据，可点右上角「刷新数据」重试。')
+      : (failed.length ? ('部分接口加载失败：' + failed.join('、') + '；已保留上次成功数据，可点右上角「刷新数据」重试。') : '');
+  }
+  if(!canSkip){
+    const nb = $('#sysNtpSync');
   if(nb) nb.addEventListener('click', async () => {
     if(nb.disabled) return;
     const draftServer = $('#sysNtpServer') ? $('#sysNtpServer').value : null;
@@ -766,21 +853,29 @@ function renderSystemLive(){
       certRenew.disabled = false;
     }
   });
-  const certUpload = $('#sysCertUpload');
-  if(certUpload) certUpload.addEventListener('click', sysOpenCertModal);
-  /* 首次进入或缓存过期时拉取后端只读信息并重绘 */
+    const certUpload = $('#sysCertUpload');
+    if(certUpload) certUpload.addEventListener('click', sysOpenCertModal);
+  }
+  /* 首次进入或缓存过期时拉取后端只读信息并重绘（软刷新命中时同样要检查过期） */
   if(!sysLiveBusy && (!cache.at || (Date.now() - cache.at) > 5000)){
     sysLiveBusy = true;
     GwLiveBridge.loadSystemLiveData(true).then(() => {
       sysLiveBusy = false;
+      sysLiveLoadErr = '';
       if(curPage === 'system') renderSystem();
-    }).catch(() => { sysLiveBusy = false; });
+    }).catch(err => {
+      sysLiveBusy = false;
+      sysLiveLoadErr = (err && err.message) || '未知错误';
+      if(curPage === 'system') renderSystem();
+    });
   }
 }
 async function sysLiveRefresh(force){
-  if(!sysIsLive() || !GwLiveBridge.loadSystemLiveData) return;
-  await GwLiveBridge.loadSystemLiveData(!!force);
+  if(!sysIsLive() || !GwLiveBridge.loadSystemLiveData) return null;
+  const cache = await GwLiveBridge.loadSystemLiveData(!!force);
+  sysLiveLoadErr = '';
   if(curPage === 'system') renderSystem();
+  return cache;
 }
 /* ---- P1-B：实时模式真实写操作 ---- */
 async function sysLiveSaveNtp(){
@@ -788,10 +883,11 @@ async function sysLiveSaveNtp(){
   if(btn && btn.disabled) return;
   const server = (($('#sysNtpServer') || {}).value || '').trim();
   const periodRaw = (($('#sysNtpPeriodMin') || {}).value || '').trim();
-  if(!sysIsHost(server)){ toast('NTP 服务器必须是域名或 IPv4 地址'); return; }
-  if(!/^\d+$/.test(periodRaw)){ toast('校时周期必须是整数分钟'); return; }
+  sysLvClearBad(['sysNtpServer', 'sysNtpPeriodMin']);
+  if(!sysIsHost(server)){ sysLvBadFocus(['sysNtpServer'], 'sysNtpServer'); toast('NTP 服务器必须是域名或 IPv4 地址'); return; }
+  if(!/^\d+$/.test(periodRaw)){ sysLvBadFocus(['sysNtpPeriodMin'], 'sysNtpPeriodMin'); toast('校时周期必须是整数分钟'); return; }
   const periodMin = Number(periodRaw);
-  if(periodMin < 1 || periodMin > 1440){ toast('校时周期必须在 1 ~ 1440 分钟之间'); return; }
+  if(periodMin < 1 || periodMin > 1440){ sysLvBadFocus(['sysNtpPeriodMin'], 'sysNtpPeriodMin'); toast('校时周期必须在 1 ~ 1440 分钟之间'); return; }
   if(!confirm('保存 NTP 配置将写回网关并触发热重载（采集 / 北向会短暂重载），确定继续？')) return;
   if(btn) btn.disabled = true;
   try{
@@ -851,11 +947,13 @@ async function sysLiveSaveSettings(){
   const maxRows = Number((($('#sysSetMaxRows') || {}).value || '').trim());
   const rtBuf = Number((($('#sysSetRtBuffer') || {}).value || '').trim());
   const maxSubs = Number((($('#sysSetMaxSubs') || {}).value || '').trim());
-  if(!['trace','debug','info','warn','error'].includes(logLevel)){ toast('日志级别不合法'); return; }
-  if(!Number.isInteger(retention) || retention < 1 || retention > 3650){ toast('历史保留天数必须是 1 ~ 3650 的整数'); return; }
-  if(!Number.isInteger(maxRows) || maxRows < 200000 || maxRows > 50000000){ toast('队列行数上限必须在 200000 ~ 50000000 之间'); return; }
-  if(!Number.isInteger(rtBuf) || rtBuf < 64 || rtBuf > 1048576){ toast('实时广播缓冲必须在 64 ~ 1048576 之间'); return; }
-  if(!Number.isInteger(maxSubs) || maxSubs < 1 || maxSubs > 1024){ toast('实时并发连接上限必须在 1 ~ 1024 之间'); return; }
+  const setIds = ['sysSetLogLevel','sysSetRetention','sysSetMaxRows','sysSetRtBuffer','sysSetMaxSubs'];
+  sysLvClearBad(setIds);
+  if(!['trace','debug','info','warn','error'].includes(logLevel)){ sysLvBadFocus(['sysSetLogLevel'], 'sysSetLogLevel'); toast('日志级别不合法'); return; }
+  if(!Number.isInteger(retention) || retention < 1 || retention > 3650){ sysLvBadFocus(['sysSetRetention'], 'sysSetRetention'); toast('历史保留天数必须是 1 ~ 3650 的整数'); return; }
+  if(!Number.isInteger(maxRows) || maxRows < 200000 || maxRows > 50000000){ sysLvBadFocus(['sysSetMaxRows'], 'sysSetMaxRows'); toast('队列行数上限必须在 200000 ~ 50000000 之间'); return; }
+  if(!Number.isInteger(rtBuf) || rtBuf < 64 || rtBuf > 1048576){ sysLvBadFocus(['sysSetRtBuffer'], 'sysSetRtBuffer'); toast('实时广播缓冲必须在 64 ~ 1048576 之间'); return; }
+  if(!Number.isInteger(maxSubs) || maxSubs < 1 || maxSubs > 1024){ sysLvBadFocus(['sysSetMaxSubs'], 'sysSetMaxSubs'); toast('实时并发连接上限必须在 1 ~ 1024 之间'); return; }
   if(!confirm('保存系统参数将写回网关配置并触发热重载（采集 / 北向会短暂重载），确定继续？')) return;
   if(btn) btn.disabled = true;
   try{
@@ -886,10 +984,12 @@ async function sysLiveChangePassword(){
   const oldPw = (($('#sysPwOld') || {}).value || '');
   const newPw = (($('#sysPwNew') || {}).value || '');
   const newPw2 = (($('#sysPwNew2') || {}).value || '');
-  if(!oldPw){ toast('请输入当前密码'); return; }
-  if(newPw.length < 6 || newPw.length > 64){ toast('新密码长度必须在 6 ~ 64 位之间'); return; }
-  if(newPw !== newPw2){ toast('两次输入的新密码不一致'); return; }
-  if(newPw === oldPw){ toast('新密码不能与当前密码相同'); return; }
+  const pwIds = ['sysPwOld','sysPwNew','sysPwNew2'];
+  sysLvClearBad(pwIds);
+  if(!oldPw){ sysLvBadFocus(['sysPwOld'], 'sysPwOld'); toast('请输入当前密码'); return; }
+  if(newPw.length < 6 || newPw.length > 64){ sysLvBadFocus(['sysPwNew'], 'sysPwNew'); toast('新密码长度必须在 6 ~ 64 位之间'); return; }
+  if(newPw !== newPw2){ sysLvBadFocus(['sysPwNew2'], 'sysPwNew2'); toast('两次输入的新密码不一致'); return; }
+  if(newPw === oldPw){ sysLvBadFocus(['sysPwNew'], 'sysPwNew'); toast('新密码不能与当前密码相同'); return; }
   if(btn) btn.disabled = true;
   try{
     await GwApi.changePassword(oldPw, newPw);
@@ -1077,6 +1177,9 @@ function sysSyncNav(){
 }
 function renderSystem(){
   if(sysIsLive()){ renderSystemLive(); return; }
+  const refreshBtn = $('#sysRefresh'); if(refreshBtn) refreshBtn.hidden = true;
+  const bodyHost = $('#sysBody'); if(bodyHost){ delete bodyHost.dataset.sysSig; delete bodyHost.dataset.g; }
+  const errBox = $('#sysErr'); if(errBox) errBox.textContent = '';
   sysRenderNav();
   sysSyncNav();
   const g = sysGroups.find(x => x.id === sysCur);
@@ -1245,8 +1348,30 @@ function renderSystem(){
 
 /* 系统配置页的「保存配置 / 恢复默认」按钮：真实处理函数，不挂 data-toast */
 /* 表单输入即时同步草稿并刷新页头状态（事件委托：#sysBody 的内容会被重渲染，元素本身不变） */
-$('#sysCol').addEventListener('input', () => { sysWriteForm(); sysUpdateStamp(); });
-$('#sysCol').addEventListener('change', () => { sysWriteForm(); sysUpdateStamp(); });
+/* 实时表单草稿标记：刷新重绘时据此保留用户尚未保存的 NTP / 系统参数输入（密码框不保留） */
+function sysMarkLiveDraft(e){
+  const t = e && e.target;
+  if(t && t.id && t.closest && t.closest('#sysBody') && t.type !== 'password') t.dataset.dirty = '1';
+}
+$('#sysCol').addEventListener('input', e => { sysMarkLiveDraft(e); sysWriteForm(); sysUpdateStamp(); });
+$('#sysCol').addEventListener('change', e => { sysMarkLiveDraft(e); sysWriteForm(); sysUpdateStamp(); });
+const sysRefreshBtn = $('#sysRefresh');
+if(sysRefreshBtn) sysRefreshBtn.addEventListener('click', async () => {
+  if(sysRefreshBtn.disabled || !sysIsLive()) return;
+  sysRefreshBtn.disabled = true;
+  try{
+    const c = await sysLiveRefresh(true);
+    const f = (c && Array.isArray(c.failed)) ? c.failed : [];
+    if(f.length) toast('部分数据加载失败：' + f.join('、') + '（已保留上次成功值）');
+    else toast('系统数据已刷新');
+  }catch(err){
+    sysLiveLoadErr = (err && err.message) || '未知错误';
+    if(curPage === 'system') renderSystem();
+    toast('刷新系统数据失败：' + sysLiveLoadErr + '（已保留上次数据）');
+  }finally{
+    sysRefreshBtn.disabled = false;
+  }
+});
 /* 关于分组里的「导出系统信息」：内容会随分组重渲染，用事件委托绑一次即可 */
 $('#sysCol').addEventListener('click', e => { if(e.target.closest('#sysExport')) exportSystemInfo(); });
 $('#sysSave').addEventListener('click', sysSaveConfig);
