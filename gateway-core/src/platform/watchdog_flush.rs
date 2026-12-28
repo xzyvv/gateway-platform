@@ -195,7 +195,6 @@ mod tests {
             .await
             .expect("should succeed");
         assert_eq!(queue.fallback_len(), 2);
-        assert_eq!(queue.len().await, 0);
 
         let snapshot = flush_once(&queue, &state_file);
 

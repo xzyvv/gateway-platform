@@ -2109,3 +2109,89 @@ async fn consumer_present_unsent_overflow_keeps_persisting() {
         "有消费者但断网时新点必须落库等待补传"
     );
 }
+
+/// 队列控制面公开方法的端到端行为：唤醒通知 / 保留天数 / 历史升级 /
+/// 紧急出队 / 释放重投 / 快照折叠 / 总行数 / 淘汰统计 / 磁盘健康端口。
+///
+/// 这些接口是上报循环与健康监控的契约入口，只做「可调用」覆盖不够，
+/// 这里同时断言状态流转，避免接口存在但语义失效。
+#[tokio::test]
+async fn queue_control_api_round_trip() {
+    use crate::engine::ports::DiskHealthSink;
+    use crate::queue::storage::SnapshotCollapse;
+
+    let queue = DataQueue::new_memory().unwrap();
+    let probe = Arc::new(std::sync::atomic::AtomicBool::new(true));
+    let probe_for_queue = probe.clone();
+    queue.set_north_consumer_probe(Arc::new(move || {
+        probe_for_queue.load(std::sync::atomic::Ordering::Relaxed)
+    }));
+
+    // 周期发布唤醒信号必须真的送达等待方
+    let publish_notify = queue.publish_notifier();
+    queue.notify_publish_tick();
+    tokio::time::timeout(std::time::Duration::from_secs(1), publish_notify.notified())
+        .await
+        .expect("notify_publish_tick 应唤醒 publish_notifier 等待方");
+
+    // 保留天数设置是控制命令：发送后队列仍可正常处理后续命令
+    queue.set_storage_retention_days(Some(7)).await;
+
+    // 仅本地历史行先落库，再由 promote_history 原地升级为待上行行
+    let hist = make_point("hist", 1.0);
+    queue
+        .enqueue_classified(vec![ClassifiedPoint::new(
+            hist.clone(),
+            UplinkClass::HistoryOnly,
+        )])
+        .await
+        .unwrap();
+    assert_eq!(queue.len().await, 0, "历史行不计入待投递深度");
+    assert_eq!(queue.total_len().await, 1);
+
+    queue
+        .promote_history(vec![hist], UplinkClass::Periodic)
+        .await;
+    let promoted = queue.dequeue(10).await.unwrap();
+    assert_eq!(promoted.len(), 1);
+    assert_eq!(promoted[0].point_id, "hist");
+    queue.ack(vec![promoted[0].id]).await.unwrap();
+
+    // 紧急行只由 dequeue_urgent 取出；release 后可被重新出队
+    queue
+        .enqueue_classified(vec![ClassifiedPoint::new(
+            make_point("urgent", 2.0),
+            UplinkClass::Urgent,
+        )])
+        .await
+        .unwrap();
+    let urgent = queue.dequeue_urgent(10).await.unwrap();
+    assert_eq!(urgent.len(), 1);
+    assert_eq!(urgent[0].point_id, "urgent");
+    queue.release(vec![urgent[0].id]).await;
+    let urgent_again = queue.dequeue_urgent(10).await.unwrap();
+    assert_eq!(urgent_again.len(), 1, "release 后应可重新出队");
+    queue.ack(vec![urgent_again[0].id]).await.unwrap();
+
+    // 内存后端不支持折叠：退化为不折叠、不限制上界，并可按 cutoff 出队
+    queue.enqueue(vec![make_point("snap", 3.0)]).await.unwrap();
+    let collapse = queue.collapse_snapshot().await.unwrap();
+    assert_eq!(collapse, SnapshotCollapse::unrestricted());
+    let snapshot = queue.dequeue_snapshot(10, collapse.cutoff).await.unwrap();
+    assert_eq!(snapshot.len(), 1);
+    assert_eq!(snapshot[0].point_id, "snap");
+    queue.ack(vec![snapshot[0].id]).await.unwrap();
+
+    assert_eq!(queue.evicted_stats(), (0, 0), "内存后端不淘汰数据");
+    assert_eq!(queue.total_len().await, 0, "ack 后内存后端不保留行");
+    assert!(queue.is_empty().await);
+
+    // DiskHealthSink 端口与固有方法共享同一状态字段
+    DiskHealthSink::set_disk_ok(&queue, false);
+    assert!(!queue.is_disk_ok());
+    DiskHealthSink::flush_fallback(&queue).await.unwrap();
+    DiskHealthSink::set_disk_ok(&queue, true);
+    assert!(queue.is_disk_ok());
+
+    queue.drain_and_wait().await;
+}
