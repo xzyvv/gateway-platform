@@ -20,11 +20,21 @@ const hsSampleCache = new Map();
 let hsSampleCacheRows = 0;
 const hsLimitCache = new Map();
 let hsShownCache = {rows:null, filter:'', sort:'', out:[]};
+let hsRowFilterSig = '';
+/* 内容签名守卫：结果重复渲染（例如空结果分支再次调用 renderHsPage）时不重写相同 DOM */
+function hsSetHtml(el, html){
+  if(!el) return false;
+  if(el._gwHtml === html) return false;
+  el._gwHtml = html;
+  el.innerHTML = html;
+  return true;
+}
 window.invalidateHistoryCaches = function(){
   hsSampleCache.clear();
   hsSampleCacheRows = 0;
   hsLimitCache.clear();
   hsShownCache = {rows:null, filter:'', sort:'', out:[]};
+  hsRowFilterSig = '';
 };
 function hsCacheSample(key, rows){
   if(rows.length > HS_SAMPLE_CACHE_ROWS) return;
@@ -50,6 +60,8 @@ let hsFilterSig = '', hsPointSig = '', hsCompareSig = '';
 let hsRunSig = '';
 /* 历史曲线的绘制几何：供自绘十字线 / 最近采样读数做坐标映射 */
 let hsChartGeom = null;
+/* 上一次悬停命中的采样下标：同一采样内移动鼠标不重复写十字线/读数 DOM */
+let hsHoverIdx = -1;
 /* 查询卡收起状态：窄屏首访默认收起；用户手动操作后保持 */
 let hsCondCollapsed = !!(window.matchMedia && window.matchMedia('(max-width:1180px)').matches);
 let hsCondUserSet = false;
@@ -432,11 +444,15 @@ function hsSetRowFilterUI(){
 function hsRenderRowFilters(){
   const el = $('#hsRowFilter'); if(!el) return;
   const rows = hsQuery.rows || [];
-  if(!rows.length){ el.hidden = true; el.innerHTML = ''; return; }
+  if(!rows.length){ el.hidden = true; if(el.innerHTML){ el.innerHTML = ''; el._gwHtml = ''; } hsRowFilterSig = ''; return; }
   if(!HS_ROW_FILTERS.some(f => f.key === hsQuery.filter)) hsQuery.filter = 'all';
   const counts = hsRowCounts(rows);
-  el.innerHTML = HS_ROW_FILTERS.map(f =>
-    `<button type="button" data-hs-filter="${f.key}" aria-pressed="false">${escHtml(f.label)}<b>${counts[f.key]}</b></button>`).join('');
+  const sig = [counts.all, counts.over, counts.uncertain, counts.bad, counts.normal].join('|');
+  if(sig !== hsRowFilterSig || el.hidden){
+    hsSetHtml(el, HS_ROW_FILTERS.map(f =>
+      `<button type="button" data-hs-filter="${f.key}" aria-pressed="false">${escHtml(f.label)}<b>${counts[f.key]}</b></button>`).join(''));
+    hsRowFilterSig = sig;
+  }
   el.hidden = false;
   hsSetRowFilterUI();
 }
@@ -482,18 +498,19 @@ function renderHistory(){
     hsFilterSig = '';   /* 空态手写了 options，恢复数据后必须重建一次 */
     hsPointSig = '';
     hsCompareSig = '';
-    $('#hsKpis').innerHTML = '';
+    const emptyKpis = $('#hsKpis'); if(emptyKpis){ emptyKpis.innerHTML = ''; emptyKpis._gwHtml = ''; }
     const kpiNote = $('#hsKpiNote');
     if(kpiNote){ kpiNote.hidden = true; kpiNote.textContent = ''; }
     const rowFilter = $('#hsRowFilter');
-    if(rowFilter){ rowFilter.hidden = true; rowFilter.innerHTML = ''; }
+    if(rowFilter){ rowFilter.hidden = true; rowFilter.innerHTML = ''; rowFilter._gwHtml = ''; }
+    hsRowFilterSig = '';
     const sortBtn = $('#hsSort');
     if(sortBtn){ sortBtn.hidden = true; sortBtn.classList.remove('on'); sortBtn.setAttribute('aria-pressed', 'false'); }
     const limitLegend = $('#hsLimitLegend');
     if(limitLegend){ limitLegend.hidden = true; limitLegend.innerHTML = ''; }
     const changeLegend = $('#hsChangeLegend');
     if(changeLegend){ changeLegend.hidden = true; changeLegend.textContent = ''; }
-    $('#hsChart').innerHTML = '';
+    const emptyChart = $('#hsChart'); if(emptyChart){ emptyChart.innerHTML = ''; emptyChart._gwHtml = ''; }
     $('#hsChartHint').textContent = '暂无可查询的测点';
     $('#hsChartHint').title = '';
     $('#hsTableHint').textContent = '暂无可查询的测点';
@@ -509,7 +526,9 @@ function renderHistory(){
     if(jump){ jump.value = ''; jump.disabled = true; }
     if(go) go.disabled = true;
     hsSyncPagerSticky();
-    $('#hsExport').title = '导出当前查询的全部采样（不受分页影响）';
+    const exportBtn = $('#hsExport');
+    if(exportBtn){ exportBtn.disabled = true; exportBtn.title = '暂无可导出的历史采样'; }
+    const retryBtn = $('#hsRetry'); if(retryBtn) retryBtn.hidden = true;
     $('#hsStamp').textContent = '数据截至 —';
     hsSyncUrl();
     return;
@@ -608,7 +627,7 @@ function renderHsPage(){
   const emptyMsg = allRows.length
     ? '当前筛选「' + escHtml(filterLabel) + '」没有匹配的采样' + (hsQuery.filter !== 'all' ? '，点「全部」查看全部' : '')
     : (hsQuery.emptyReason || '暂无采样');
-  $('#hsRows').innerHTML = page.length ? page.map(r => {
+  hsSetHtml($('#hsRows'), page.length ? page.map(r => {
     /* 存疑值：保留数字但标灰斜体并加问号；BAD 没有值，只显示「—」 */
     const valCls = r.q === 'UNCERTAIN' ? 'num q-unc' : 'num';
     const valTxt = escHtml(hsValueText(r)) + (r.q === 'UNCERTAIN' ? '<span class="q-ask">?</span>' : '');
@@ -622,7 +641,7 @@ function renderHsPage(){
       <td class="${valCls}"${tip}>${valTxt}</td>
       <td${tip}><span class="tag ${stCls}">${escHtml(r.st)}</span>${meta ? '<span class="hs-st-reason">' + escHtml(meta) + '</span>' : ''}</td>
     </tr>`;
-  }).join('') : `<tr><td colspan="3"><div class="fp-empty">${emptyMsg}</div></td></tr>`;
+  }).join('') : `<tr><td colspan="3"><div class="fp-empty">${emptyMsg}</div></td></tr>`);
   $('#hsPgInfo').textContent = rows.length
     ? '第 ' + (start + 1) + '–' + (start + page.length) + ' 条 / '
       + (hsQuery.filter === 'all'
@@ -709,7 +728,8 @@ function hsAxisTicks(rows, chartW){
 function hsRedrawChart(){
   const rows = hsQuery.rows || [];
   if(!rows.length){
-    hsChartGeom = null; hsHideHover(); $('#hsChart').innerHTML = '';
+    hsChartGeom = null; hsHideHover();
+    const chartEl = $('#hsChart'); if(chartEl){ chartEl.innerHTML = ''; chartEl._gwHtml = ''; }
     const valLeg = $('#hsValLegend'); if(valLeg) valLeg.innerHTML = '<i class="gw-legend-blue"></i>采样值';
     const serLeg = $('#hsSeriesLegend'); if(serLeg) serLeg.innerHTML = '';
     return;
@@ -774,14 +794,15 @@ function hsRedrawChart(){
   const ptObj = pointIndexFor(hsQuery.dev).get(hsQuery.pt);
   const xlab = chartRows.map(r => hsShortTime(r.t));
   const xticks = hsAxisTicks(chartRows, chartW);
-  $('#hsChart').innerHTML = fpLineChart(series, chartW, 196, {l:40, r:16, t:10, b:20}, {
+  hsSetHtml($('#hsChart'), fpLineChart(series, chartW, 196, {l:40, r:16, t:10, b:20}, {
     min:mn, max:mx, xlab:xlab, xticks:xticks, dots:dots, noTips:true
-  });
+  }));
   hsChartGeom = {rows:chartRows, chartW:chartW, min:mn, max:mx, unit: hsUnit(ptObj ? ptObj.unit : ''),
     h:196, left:40, right:16, top:10, bottom:20};
   hsHideHover();
 }
 function hsHideHover(){
+  hsHoverIdx = -1;
   const cross = $('#hsCross'); if(cross){ cross.hidden = true; cross.style.left = ''; cross.style.top = ''; cross.style.height = ''; }
   const dot = $('#hsDot'); if(dot){ dot.hidden = true; dot.classList.remove('over'); }
   const readout = $('#hsReadout'); if(readout){ readout.hidden = true; readout.innerHTML = ''; }
@@ -808,6 +829,9 @@ function hsChartHover(e){
   const ih = rect.height - top - bottom;
   if(plotW <= 0 || ih <= 0) return;
   const idx = Math.max(0, Math.min(n - 1, Math.round((e.clientX - rect.left - left) / plotW * (n - 1))));
+  /* 同一采样点内继续移动：十字线/圆点/读数位置均未变，跳过 DOM 写入 */
+  if(idx === hsHoverIdx) return;
+  hsHoverIdx = idx;
   const row = geom.rows[idx];
   const x = left + plotW * idx / (n - 1);
   const offX = rect.left - wrapRect.left;
@@ -900,13 +924,13 @@ function hsRowMeta(r){
   return qText(r.q) + (reason ? ' · ' + reason : '');
 }
 /* 清空结果区并记录空态原因：避免切换测点失败 / 后端报错后残留上一次的 KPI、阈值图例与提示 */
-function hsClearResult(msg){
+function hsClearResult(msg, retryable){
   hsQuery.rows = []; hsQuery.series = null; hsQuery.limits = [];
   hsQuery.emptyReason = msg || '';
   hsChartGeom = null;
   hsHideHover();
-  const kpis = $('#hsKpis'); if(kpis) kpis.innerHTML = '';
-  const chart = $('#hsChart'); if(chart) chart.innerHTML = '';
+  const kpis = $('#hsKpis'); if(kpis){ kpis.innerHTML = ''; kpis._gwHtml = ''; }
+  const chart = $('#hsChart'); if(chart){ chart.innerHTML = ''; chart._gwHtml = ''; }
   const kpiNote = $('#hsKpiNote'); if(kpiNote){ kpiNote.hidden = true; kpiNote.textContent = ''; }
   const limitLegend = $('#hsLimitLegend'); if(limitLegend){ limitLegend.hidden = true; limitLegend.innerHTML = ''; }
   const changeLegend = $('#hsChangeLegend'); if(changeLegend){ changeLegend.hidden = true; changeLegend.textContent = ''; changeLegend.title = ''; }
@@ -914,6 +938,10 @@ function hsClearResult(msg){
   const serLeg = $('#hsSeriesLegend'); if(serLeg) serLeg.innerHTML = '';
   const hint = $('#hsChartHint'); if(hint){ hint.textContent = msg || '—'; hint.title = msg || ''; }
   const th = $('#hsTableHint'); if(th) th.textContent = msg || '';
+  /* 失败/空结果不能残留上一次的「数据截至」与可导出的旧标题，避免把失败态误认成有数据 */
+  const stamp = $('#hsStamp'); if(stamp) stamp.textContent = '数据截至 —';
+  const exportBtn = $('#hsExport'); if(exportBtn){ exportBtn.disabled = true; exportBtn.title = '暂无可导出的历史采样'; }
+  const retry = $('#hsRetry'); if(retry) retry.hidden = !(retryable && hsIsLive());
 }
 function hsLiveQuery(dev, pt, hours, step, custom, from, to){
   const pObj = pointIndexFor(dev).get(pt);
@@ -934,6 +962,7 @@ function hsLiveQuery(dev, pt, hours, step, custom, from, to){
   });
   const multi = pairs.length > 1;
   const seq = ++hsLiveSeq;
+  const retryBtn = $('#hsRetry'); if(retryBtn) retryBtn.hidden = true;
   if(hint){ hint.textContent = '正在查询网关历史数据（' + pairs.map(x => x.pid).join(', ') + '）…'; hint.title = ''; }
   const end = custom ? to : Date.now();
   const start = custom ? from : (end - hours * 3600000);
@@ -984,6 +1013,7 @@ function hsLiveQuery(dev, pt, hours, step, custom, from, to){
         if(h){ h.textContent = emptyMsg; h.title = emptyMsg; }
         const th = $('#hsTableHint');
         if(th) th.textContent = emptyMsg;
+        const rb = $('#hsRetry'); if(rb) rb.hidden = !hsIsLive();
         renderHsPage();
       }
       hsSyncUrl();
@@ -1002,7 +1032,7 @@ function hsLiveQuery(dev, pt, hours, step, custom, from, to){
       else if(st === 0 || code === 'E_NETWORK') why = '网关不可达，请检查网络连接';
       if(err && err.canRetry === true && cat !== 'device') why += '（可稍后重试）';
       const msg = '查询网关历史数据失败：' + why;
-      hsClearResult(msg);
+      hsClearResult(msg, true);
       hsRenderRowFilters(); hsSetSortUI(); renderHsPage();
     });
 }
@@ -1066,21 +1096,20 @@ function hsPresent(dev, pt, step, hours, custom, from, to, rows, sourceLabel, re
       : {label:'数据有效率', icon:'i-activity', value:(valid === null ? '—' : String(valid)), unit:(valid === null ? '' : '%'),
           foot:`存疑 ${unc} 点 · 失败 ${bad} 点`, cls:(valid === null ? '' : (valid >= 99 ? 'good' : 'warn'))}
   ];
-  $('#hsKpis').innerHTML = kpis.map(k => `
+  hsSetHtml($('#hsKpis'), kpis.map(k => `
     <div class="fp-kpi ${k.cls}">
       <div class="k-label"><svg class="icon"><use href="#${k.icon}"/></svg>${k.label}</div>
       <div class="k-value">${escHtml(k.value)}<small>${escHtml(k.unit)}</small></div>
       <div class="k-foot" title="${escHtml(k.foot)}">${escHtml(k.foot)}</div>
-    </div>`).join('');
+    </div>`).join(''));
   const kpiNote = $('#hsKpiNote');
   if(kpiNote){
     kpiNote.hidden = !rows.length;
+    const overlayNote = (hsQuery.series && hsQuery.series.length > 1) ? ' 叠加曲线仅作对比，KPI 与明细基于主测点。' : '';
     kpiNote.textContent = rows.length
       ? (hasAgg
-        ? '统计口径：当前结果为后端聚合桶（每桶 value 为桶均值，极值取桶 min/max，均值按 sample_count 加权，越限按桶均值判定）；原始 GOOD/UNCERTAIN/BAD 已在后端聚合，因此不计算数据有效率。'
-          + ((hsQuery.series && hsQuery.series.length > 1) ? '叠加曲线仅作对比，KPI 与明细基于主测点。' : '')
-        : '统计口径：最新值为区间最后一个采样；均值 / 极值仅统计 GOOD 点；越限点数仅统计 GOOD 越限点；数据有效率 = GOOD ÷ 总采样。'
-          + ((hsQuery.series && hsQuery.series.length > 1) ? '叠加曲线仅作对比，KPI 与明细基于主测点。' : ''))
+        ? '聚合桶口径：均值为桶均值加权，极值取桶 min/max，越限按桶均值；不计算数据有效率。' + overlayNote
+        : '统计口径：均值 / 极值 / 越限仅统计 GOOD 点；数据有效率 = GOOD ÷ 总采样。' + overlayNote)
       : '';
   }
   const limitLegend = $('#hsLimitLegend');
@@ -1102,19 +1131,26 @@ function hsPresent(dev, pt, step, hours, custom, from, to, rows, sourceLabel, re
   }
   /* 曲线绘制抽到 hsRedrawChart，尺寸变化时复用 */
   hsRedrawChart();
+  /* 变化率规则说明只保留在曲线图例与悬停提示里，标题行不再重复堆叠 */
   $('#hsChartHint').textContent = (deviceMeta[dev] ? deviceMeta[dev].name : dev) + ' · ' + pt + ' · ' + (custom ? hsRangeText() : (HS_HOURS[hours] || hours + ' 小时')) + ' · 间隔 ' + step + ' 分钟'
-    + (hasChangeRule ? ' · 变化率另计' : '') + (sourceLabel ? ' · ' + sourceLabel : '');
-  /* 变化率说明收进悬停提示，避免卡片头一行被长句挤压 */
+    + (sourceLabel ? ' · ' + sourceLabel : '');
   $('#hsChartHint').title = hasChangeRule ? '存在启用的变化率规则：按相邻采样差值判定，图上不画阈值线' : '';
   const trunc = (resMeta && resMeta.truncated) ? '（窗口内共 ' + resMeta.total + ' 条，已返回最新部分）' : '';
-  $('#hsTableHint').textContent = '共 ' + rows.length + ' 条 · ' + sourceLabel + trunc;
+  $('#hsTableHint').textContent = rows.length ? (sourceLabel + trunc) : '—';
   hsRenderRowFilters();
   hsSetSortUI();
   renderHsPage();
-  $('#hsExport').title = '导出当前查询的全部 ' + rows.length + ' 条采样（不受分页影响）';
-  $('#hsStamp').textContent = custom
-    ? '数据截至 ' + hsShortTime(new Date(to)) + ' · ' + sourceLabel
-    : '数据截至 ' + ovNowText() + ' · ' + sourceLabel;
+  const exportBtn = $('#hsExport');
+  if(exportBtn){
+    exportBtn.disabled = !rows.length;
+    exportBtn.title = rows.length
+      ? ('导出当前查询的全部 ' + rows.length + ' 条采样（不受分页影响）')
+      : '暂无可导出的历史采样';
+  }
+  const retryBtn = $('#hsRetry'); if(retryBtn) retryBtn.hidden = true;
+  /* 「数据截至」以最后一个采样时间为准，而不是查询发起时刻：数据滞后时不会被误读为刚采到 */
+  const stampEl = $('#hsStamp');
+  if(stampEl) stampEl.textContent = '数据截至 ' + (latest ? hsShortTime(latest.t) : '—') + (sourceLabel ? ' · ' + sourceLabel : '');
   return true;
 }
 function hsRun(force){
@@ -1226,8 +1262,9 @@ function hsExportCsv(){
     const pid = ptObj && ptObj.pid;
     if(!pid){ toast('该测点没有后端点位 ID，无法调用后端导出'); return; }
     const custom = hsQuery.mode === 'custom';
+    /* 导出区间必须与当前展示结果同源（hsQuery），不能读下拉框里尚未查询的新条件 */
     const end = custom ? hsQuery.to : Date.now();
-    const hoursVal = custom ? hsQuery.hours : (Number($('#hsRange').value) || 6);
+    const hoursVal = HS_HOURS[hsQuery.hours] ? hsQuery.hours : 6;
     const start = custom ? hsQuery.from : (end - hoursVal * 3600000);
     const downsample = Math.max(60, Math.round((Number(hsQuery.step) || 5) * 60));
     const btn = $('#hsExport');
@@ -1257,7 +1294,7 @@ function hsExportCsv(){
     }).catch(err => {
       hsExportCsvLocal(rows, ptObj);
       toast('后端导出失败（' + ((err && err.message) || '未知错误') + '），已改用当前查询结果本地生成 CSV');
-    }).finally(() => { if(btn) btn.disabled = false; });
+    }).finally(() => { if(btn) btn.disabled = !(hsQuery.rows || []).length; });
     return;
   }
   hsExportCsvLocal(rows, ptObj);
@@ -1358,6 +1395,12 @@ $('#hsQuery').addEventListener('click', () => {
   const ok = hsRun(true);   /* 手动点击是无条件重算，绕过条件指纹缓存 */
   if(ok && hsIsLive()){ toast('正在重新查询网关历史数据…'); return; }
   if(ok && (hsQuery.rows || []).length) toast('已按当前条件重新查询');
+});
+const hsRetryBtn = $('#hsRetry');
+if(hsRetryBtn) hsRetryBtn.addEventListener('click', () => {
+  clearTimeout(hsCondTimer);
+  const ok = hsRun(true);
+  if(ok && hsIsLive()) toast('正在重新查询网关历史数据…');
 });
 $('#hsCondToggle').addEventListener('click', () => {
   hsCondUserSet = true;

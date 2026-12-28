@@ -3126,6 +3126,92 @@ function testLiveMappingContracts() {
   });
 }
 
+async function testHistoryOptimizations(){
+  const extractFn = (src, name) => {
+    let start = src.indexOf('function ' + name + '(');
+    assert.ok(start >= 0, `未找到函数 ${name}`);
+    let i = src.indexOf('{', start);
+    assert.ok(i > start, `函数 ${name} 缺少函数体`);
+    let depth = 0, quote = null, lineComment = false, blockComment = false;
+    for(; i < src.length; i++){
+      const ch = src[i], next = src[i + 1];
+      if(lineComment){ if(ch === String.fromCharCode(10)) lineComment = false; continue; }
+      if(blockComment){ if(ch === '*' && next === '/'){ blockComment = false; i++; } continue; }
+      if(quote){ if(ch === String.fromCharCode(92)){ i++; continue; } if(ch === quote) quote = null; continue; }
+      if(ch === '/' && next === '/'){ lineComment = true; i++; continue; }
+      if(ch === '/' && next === '*'){ blockComment = true; i++; continue; }
+      if(ch === '"' || ch === "'" || ch === '`'){ quote = ch; continue; }
+      if(ch === '{') depth++;
+      else if(ch === '}'){ depth--; if(depth === 0) return src.slice(start, i + 1); }
+    }
+    assert.fail(`函数 ${name} 结束位置未找到`);
+  };
+
+  check('历史口径：失败/空结果清空「数据截至」并禁用导出，数据截至取最后采样时间', () => {
+    const hs = read('history.js');
+    assert.ok(hs.includes("'数据截至 ' + (latest ? hsShortTime(latest.t) : '—')"), '数据截至应取最后采样时间而非查询时刻');
+    assert.ok(!hs.includes("'数据截至 ' + ovNowText()"), '历史页不应再用当前时间冒充数据截至');
+    assert.ok(hs.includes("const hoursVal = HS_HOURS[hsQuery.hours] ? hsQuery.hours : 6;"), '导出区间未与当前展示结果同源');
+    assert.ok(!hs.includes("Number($('#hsRange').value) || 6"), '导出仍读取下拉框中尚未查询的新条件');
+    const els = {};
+    const mk = id => (els[id] = { id, hidden: false, disabled: false, title: '', textContent: '', innerHTML: '' });
+    ['#hsKpis','#hsChart','#hsKpiNote','#hsLimitLegend','#hsChangeLegend','#hsValLegend','#hsSeriesLegend','#hsChartHint','#hsTableHint','#hsStamp','#hsExport','#hsRetry'].forEach(mk);
+    const ctx = {
+      $: (sel) => els[sel] || null,
+      hsQuery: { rows: [{ v: 1 }], series: [], limits: [] },
+      hsChartGeom: {},
+      hsHideHover: () => {},
+      hsIsLive: () => true,
+    };
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(hs, 'hsClearResult') + '\n;globalThis.clear = hsClearResult;', ctx);
+    ctx.clear('查询失败', true);
+    assert.equal(els['#hsStamp'].textContent, '数据截至 —', '失败后应清空旧的数据截至时间');
+    assert.equal(els['#hsExport'].disabled, true, '失败后应禁用导出按钮');
+    assert.equal(els['#hsRetry'].hidden, false, '可重试失败应显示重试按钮');
+    ctx.clear('无点位 ID', false);
+    assert.equal(els['#hsRetry'].hidden, true, '不可重试失败不应显示重试按钮');
+  });
+
+  check('历史失败反馈：查询失败/空结果提供重试入口，导出按钮按结果恢复可用', () => {
+    const hs = read('history.js');
+    const html = fs.readFileSync(path.resolve(JS_DIR, '..', 'workbench-ui.html'), 'utf8');
+    assert.ok(html.includes('id="hsRetry"') && html.includes('>重试</button>'), '历史页缺少重试按钮');
+    assert.ok(hs.includes("if(hsRetryBtn) hsRetryBtn.addEventListener('click'"), '重试按钮未绑定重新查询');
+    assert.ok(hs.includes('hsClearResult(msg, true)'), '查询失败未标记可重试');
+    assert.ok(hs.includes("const rb = $('#hsRetry'); if(rb) rb.hidden = !hsIsLive();"), '空结果未显示重试入口');
+    assert.ok(hs.includes('btn.disabled = !(hsQuery.rows || []).length'), '导出结束后未按结果恢复按钮状态');
+    assert.ok(hs.includes("exportBtn.disabled = !rows.length"), '渲染结果未同步导出按钮可用性');
+  });
+
+  check('历史信息减负：精简统计口径说明、去掉标题行重复的变化率文案与明细总数重复', () => {
+    const hs = read('history.js');
+    assert.ok(hs.includes('聚合桶口径：均值为桶均值加权，极值取桶 min/max，越限按桶均值；不计算数据有效率。'), '聚合桶口径说明未精简');
+    assert.ok(hs.includes('统计口径：均值 / 极值 / 越限仅统计 GOOD 点；数据有效率 = GOOD ÷ 总采样。'), '原始采样口径说明未精简');
+    assert.ok(!hs.includes('原始 GOOD/UNCERTAIN/BAD 已在后端聚合'), '聚合桶口径仍保留冗长旧文案');
+    assert.ok(!hs.includes("+ (hasChangeRule ? ' · 变化率另计' : '')"), '曲线标题行仍重复变化率规则说明');
+    assert.ok(hs.includes("$('#hsTableHint').textContent = rows.length ? (sourceLabel + trunc) : '—';"), '明细提示仍重复分页条已有总数');
+  });
+
+  check('历史性能：内容签名守卫跳过重复 DOM 写入，行筛选与悬停同点不重复渲染', () => {
+    const hs = read('history.js');
+    let writes = 0;
+    const el = { _html: '' };
+    Object.defineProperty(el, 'innerHTML', { get(){ return this._html; }, set(v){ this._html = v; writes++; } });
+    const ctx = {};
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(hs, 'hsSetHtml') + '\n;globalThis.setHtml = hsSetHtml;', ctx);
+    assert.equal(ctx.setHtml(el, '<tr>1</tr>'), true);
+    assert.equal(ctx.setHtml(el, '<tr>1</tr>'), false, '相同 HTML 不应重复写 DOM');
+    assert.equal(writes, 1);
+    assert.equal(ctx.setHtml(el, '<tr>2</tr>'), true);
+    assert.equal(writes, 2);
+    assert.ok(hs.includes("hsSetHtml($('#hsRows')") && hs.includes("hsSetHtml($('#hsKpis')") && hs.includes("hsSetHtml($('#hsChart')"), '主要渲染未接入签名守卫');
+    assert.ok(hs.includes('let hsRowFilterSig') && hs.includes("if(sig !== hsRowFilterSig || el.hidden)"), '行筛选按钮仍每次重建');
+    assert.ok(hs.includes('let hsHoverIdx = -1;') && hs.includes('if(idx === hsHoverIdx) return;') && hs.includes('hsHoverIdx = -1;'), '同一采样内悬停仍重复写 DOM');
+  });
+}
+
 async function testOverviewOptimizations(){
   const extractFn = (src, name) => {
     let start = src.indexOf('function ' + name + '(');
@@ -3265,6 +3351,7 @@ testIdUniqueness();
 testOverviewHealthMapping();
 await testSouthConfigFixes();
 await testOverviewOptimizations();
+await testHistoryOptimizations();
 testLiveMappingContracts();
 testSourceGuards();
 
