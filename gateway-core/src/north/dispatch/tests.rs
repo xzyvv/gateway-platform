@@ -434,3 +434,59 @@ async fn shutdown_drain_times_out_stuck_connector() {
         "超时后不得残留 active 状态；实际指标:\n{metrics}"
     );
 }
+
+/// 带外部 ShutdownToken 构造、重复 run 保护、以及 connector 默认生命周期钩子。
+///
+/// `with_shutdown` 供进程级停机协调复用同一令牌；`run` 只能启动一次，
+/// 重复调用必须立即返回而不是抢走接收端；`start`/`stop` 的默认实现是 no-op，
+/// 不覆盖它们的 connector 也必须能正常完成启动/停止流程。
+#[tokio::test]
+async fn with_shutdown_duplicate_run_guard_and_default_hooks() {
+    use crate::engine::error::GatewayResult;
+    use crate::north::{ConnectorHealth, NorthConnector, NorthFeed};
+
+    struct MinimalConnector;
+
+    #[async_trait::async_trait]
+    impl NorthConnector for MinimalConnector {
+        fn name(&self) -> &str {
+            "minimal"
+        }
+        async fn publish_batch(&self, _batch: &[DataPoint]) -> GatewayResult<()> {
+            Ok(())
+        }
+        fn health(&self) -> ConnectorHealth {
+            ConnectorHealth::default()
+        }
+        fn is_enabled(&self) -> bool {
+            true
+        }
+    }
+
+    let (_tx, rx) = NorthFeed::channel(4);
+    let shutdown = ShutdownToken::new();
+    let mgr = NorthDispatcher::with_shutdown(rx, shutdown.clone());
+    assert_eq!(mgr.connector_count(), 0);
+
+    // 默认 start/stop 走 trait 默认实现（no-op）
+    let connector = MinimalConnector;
+    connector.start().await.expect("默认 start 应成功");
+    connector.stop().await;
+
+    let runner = mgr.clone();
+    let handle = tokio::spawn(async move { runner.run().await });
+    // 让首轮 run 先 take 走接收端并停在 select 上
+    tokio::task::yield_now().await;
+    tokio::task::yield_now().await;
+
+    // 重复调用 run 必须立即返回（不得再消费队列）
+    tokio::time::timeout(Duration::from_secs(1), mgr.run())
+        .await
+        .expect("重复 run 应立即返回");
+
+    shutdown.shutdown();
+    let res = tokio::time::timeout(Duration::from_secs(1), handle)
+        .await
+        .expect("shutdown 后首轮 run 应退出");
+    assert!(res.is_ok(), "首轮 run 应正常返回");
+}
