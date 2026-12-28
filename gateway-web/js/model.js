@@ -590,11 +590,18 @@ function applyAddrRadix(){
   if(pt) $('#dAddr').value = showAddr(pt.addr);
   syncAddrDecHint();
 }
+/* 设备在线唯一口径：与左侧树计数、树圆点/上下文状态条同源，
+   已连接且调试中、未停用、且未被采集状态判离线；避免状态栏与左栏给出两个在线数 */
+function isDeviceOnline(m){
+  if(!m || m.enabled === '停用' || m.offline === true) return false;
+  if(typeof runtime === 'undefined') return true;
+  return !!(runtime.conn && runtime.collect);
+}
 /* 状态栏统计：与概览页同源（通道 / 设备 / 测点 / 在线数），避免硬编码与真实数据不一致 */
 function syncStatus(){
   const devTotal = Object.keys(deviceMeta).length;
   /* 在线数直接由数据模型统计：此前读树行的 dot 类和「离线」文案，改一处文案就会算错 */
-  const online = Object.values(deviceMeta).filter(m => m.offline !== true).length;
+  const online = Object.values(deviceMeta).filter(isDeviceOnline).length;
   /* 主语写明「设备」，与概览页 KPI「通道已连接」区分，避免两个不同口径的数字并列时误读 */
   const on = $('#stOnline'); if(on) on.textContent = '设备在线 ' + online + ' / ' + devTotal;
   const sc = $('#stScale');

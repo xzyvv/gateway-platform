@@ -20,7 +20,7 @@
   const { writeTargetOf, openPointWriteModal, saveVirtualPoint, deleteVirtualPoints, setupLiveWrite, openAuditModal, setupAuditModal } = window.__GwLiveOps;
   const { parseLogLine } = window.__GwLiveLogs;
   /* 供 model / push / ops 模块回调的主文件钩子（函数声明提升，脚本加载完成即可用） */
-  window.__GwLiveHooks = { applyPausedBuses, loadOverviewLive, mergeAlarmSnap, syncLiveBadge, pullAll };
+  window.__GwLiveHooks = { applyPausedBuses, loadOverviewLive, mergeAlarmSnap, syncLiveBadge, retryPush, pullAll };
 
   function sameSet(a, b){
     if(a.size !== b.size) return false;
@@ -29,7 +29,13 @@
     return same;
   }
   function syncLiveBadge(){
-    if(state.pushFailed){ setBadge('保存失败 · 未写入', 'warn'); return; }
+    if(state.pushFailed){
+      const why = state.pushError
+        ? ('保存失败：' + state.pushError + '（点击重试）')
+        : '保存失败：本地修改尚未写入网关（点击重试）';
+      setBadge('保存失败 · 未写入', 'warn', why);
+      return;
+    }
     if(!state.ready && state.pausedBuses.size === 0) return;
     const n = state.pausedBuses.size;
     const total = Object.keys(typeof channelConfigs !== 'undefined' ? channelConfigs : {}).length;
@@ -38,6 +44,14 @@
     }else{
       setBadge('实时 · 已连接', '');
     }
+  }
+  /* 保存失败后的显式重试入口（点击徽标 / 外部调用）：清掉失败态再按最新远端底稿重推本地差异 */
+  function retryPush(){
+    if(!isLive() || !state.pushFailed || state.pushing) return;
+    state.pushFailed = false;
+    state.pushError = '';
+    syncLiveBadge();
+    return pushConfig();
   }
   function applyPausedBuses(list){
     const next = new Set((Array.isArray(list) ? list : []).map(v => asText(v)).filter(Boolean));
@@ -483,6 +497,7 @@
     state.alarmCache = null;
     state.writeTargets = [];
     state.pushFailed = false;
+    state.pushError = '';
     clearModels();
     if(typeof logs !== 'undefined' && logs) logs.events = [];
     if(typeof alarmRules !== 'undefined') alarmRules = [];
@@ -523,6 +538,7 @@
     cancelScheduledPush: cancelScheduledPush,
     clearPushFailed: clearPushFailed,
     pushConfig: pushConfig,
+    retryPush: retryPush,
     serializeConfig: serializeConfig,
     exportConfig: exportConfig,
     importConfigText: importConfigText,

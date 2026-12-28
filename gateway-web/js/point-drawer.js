@@ -608,6 +608,20 @@ function markPidError(on, msg){
   }
   tip.textContent = on ? (msg || '测点 ID 不合法') : '';
 }
+/* 数据标识 (DI) 错误定位：红框 + 字段下方原因 + 聚焦，用户无需从 toast 反推是哪个字段出错 */
+function markDiError(on, msg){
+  const inp = $('#dDi'); if(!inp) return;
+  inp.classList.toggle('bad', !!on);
+  let tip = $('#dDiTip');
+  if(!tip){
+    tip = document.createElement('div');
+    tip.id = 'dDiTip';
+    tip.className = 'd-err';
+    inp.parentNode.appendChild(tip);
+  }
+  tip.textContent = on ? (msg || '数据标识不合法') : '';
+  if(on) inp.focus();
+}
 /* 虚拟点位保存：只改 名称 / 单位 / 描述 / 启用 + 源寄存器 / 公式 */
 function saveVirtDrawer(p, devId, i){
   if(isBackendRoPoint(p)){ toast('该测点由设备模板展开，实时模式下只读；请到「点位模板」页修改'); return; }
@@ -692,13 +706,21 @@ function saveDrawer(){
     const cjtLen = typeof cjt188DiLenFor === 'function' ? cjt188DiLenFor(deviceMeta[devId]) : undefined;
     meterDi = typeof normMeterDi === 'function' ? normMeterDi(protoCode, $('#dDi').value, cjtLen) : $('#dDi').value.trim();
     if(!meterDi){
-      toast(protoCode === 'cjt188' ? '数据标识 (DI) 必须为 4 或 14 位十六进制（可带 H 后缀）' : '数据标识 (DI) 必须为 8 位十六进制（可带 H 后缀）');
+      const msg = protoCode === 'cjt188' ? '数据标识 (DI) 必须为 4 或 14 位十六进制（可带 H 后缀）' : '数据标识 (DI) 必须为 8 位十六进制（可带 H 后缀）';
+      markDiError(true, msg);
+      toast(msg);
       return;
     }
     const dup = (devicePoints[devId] || []).find(x => x && x !== p && !x.virt
       && (typeof normMeterDi === 'function' ? normMeterDi(protoCode, x.di, cjtLen) : String(x.di || '').trim().toUpperCase()) === meterDi);
-    if(dup){ toast('数据标识 (DI) 与测点「' + dup.name + '」重复，同一设备 DI 不能重复'); return; }
+    if(dup){
+      const msg = '数据标识 (DI) 与测点「' + dup.name + '」重复，同一设备 DI 不能重复';
+      markDiError(true, msg);
+      toast(msg);
+      return;
+    }
   }
+  markDiError(false);
   markAddrError(false);
   /* 测点 ID 同样先校验：重复 / 非法编号会让上送报文出现两个同号测点 */
   const pidVal = $('#dPid').value.trim() || p.pid || nextPid(devId);
@@ -839,13 +861,21 @@ function commitPendingPoint(){
     const cjtLen = typeof cjt188DiLenFor === 'function' ? cjt188DiLenFor(deviceMeta[pp.devId]) : undefined;
     draftDi = typeof normMeterDi === 'function' ? normMeterDi(draftProto, $('#dDi').value, cjtLen) : $('#dDi').value.trim();
     if(!draftDi){
-      toast(draftProto === 'cjt188' ? '数据标识 (DI) 必须为 4 或 14 位十六进制（可带 H 后缀）' : '数据标识 (DI) 必须为 8 位十六进制（可带 H 后缀）');
+      const msg = draftProto === 'cjt188' ? '数据标识 (DI) 必须为 4 或 14 位十六进制（可带 H 后缀）' : '数据标识 (DI) 必须为 8 位十六进制（可带 H 后缀）';
+      markDiError(true, msg);
+      toast(msg);
       return;
     }
     const dup = (devicePoints[pp.devId] || []).find(x => x && !x.virt
       && (typeof normMeterDi === 'function' ? normMeterDi(draftProto, x.di, cjtLen) : String(x.di || '').trim().toUpperCase()) === draftDi);
-    if(dup){ toast('数据标识 (DI) 与测点「' + dup.name + '」重复，同一设备 DI 不能重复'); return; }
+    if(dup){
+      const msg = '数据标识 (DI) 与测点「' + dup.name + '」重复，同一设备 DI 不能重复';
+      markDiError(true, msg);
+      toast(msg);
+      return;
+    }
   }
+  markDiError(false);
   markAddrError(false);
   const p = P(
     $('#dName').value.trim() || pp.name,

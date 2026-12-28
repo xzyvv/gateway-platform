@@ -23,6 +23,7 @@
   /* 创建失败并本地回滚后，远端底稿已刷新，清除失败徽标避免误报仍有未写入变更 */
   function clearPushFailed(){
     state.pushFailed = false;
+    state.pushError = '';
     syncLiveBadge();
   }
 
@@ -407,6 +408,7 @@
         });
         const changed = plan.ops.length + tplOps.length;
         state.pushFailed = false;
+        state.pushError = '';
         syncLiveBadge();
         /* 无差异时静默（仅前端派生/只读调整），避免出现「已保存」后又提示「没有需要写入的变更」的误导 */
         if(typeof toast === 'function' && changed) toast('已保存到网关');
@@ -414,7 +416,8 @@
       }catch(err){
         if(!sessionValid(gen)) return { ok: false, msg: '会话已变更' };
         state.pushFailed = true;
-        setBadge('保存失败 · 未写入', 'warn');
+        state.pushError = (err && err.message) || '未知错误';
+        syncLiveBadge();
         /* 部分操作可能已成功：刷新远端底稿，供下次推送基于最新状态重试剩余差异 */
         await refreshRemoteModelBaseline(gen);
         if(!sessionValid(gen)) return { ok: false, msg: '会话已变更' };

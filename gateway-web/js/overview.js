@@ -130,6 +130,21 @@ function ovNowText(){
   const d = new Date(), p = n => String(n).padStart(2, '0');
   return (d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
 }
+/* 内容签名守卫：10s 状态轮询 / 3s 实时批次 / 30s 自动刷新都会重算概览，
+   HTML 未变化时不重建节点，避免悬停/焦点被冲掉与无谓重排 */
+function ovSetHtml(el, html){
+  if(!el) return false;
+  if(el._gwHtml === html) return false;
+  el._gwHtml = html;
+  el.innerHTML = html;
+  return true;
+}
+function ovSetText(el, text){
+  if(!el) return false;
+  if(el.textContent === text) return false;
+  el.textContent = text;
+  return true;
+}
 /* 12 个点 = 最近 12 个小时桶：x 轴给真实时刻，而不是 0h~11h
    （后者会被读成凌晨 0 点到 11 点，且刷新后永远从 0h 起，与「最近 12 小时」对不上） */
 function ovTrendXLabels(n){
@@ -223,7 +238,9 @@ function renderOvTrend(){
       const wsig = 'live-empty|' + el.clientWidth + '|' + (cache.failed ? 'fail' : 'empty');
       if(ovTrendSig !== wsig){
         ovTrendSig = wsig;
-        el.innerHTML = `<div class="fp-empty">${escHtml(msg)}</div>`;
+        ovSetHtml(el, `<div class="fp-empty">${escHtml(msg)}`
+          + (cache.failed ? ' <button type="button" class="ov-link-btn" data-ov-retry="1">重试</button>' : '')
+          + '</div>');
       }
       if(statsEl) statsEl.innerHTML = '';
       if(more) more.hidden = true;
@@ -246,11 +263,12 @@ function renderOvTrend(){
       const goodSamples = tBuckets.reduce((a, b) => a + (Number(b.good) || 0), 0);
       const badSamples = totalSamples - goodSamples;
       const peakGood = Math.max(1, ...good);
-      const sig = 'live-trend|' + chartW + '|' + JSON.stringify([tBuckets.length, totalSamples, goodSamples, good[tBuckets.length - 1], peakGood]);
+      const failNote = cache.failed ? ' · 刷新失败，显示上次数据' : '';
+      const sig = 'live-trend|' + chartW + '|' + (cache.failed ? 'fail' : 'ok') + '|' + JSON.stringify([tBuckets.length, totalSamples, goodSamples, good[tBuckets.length - 1], peakGood]);
       if(ovTrendSig === sig) return;
       ovTrendSig = sig;
       const bucketMin = Math.max(1, Math.round(Number(trend.bucket_secs || 0) / 60));
-      if(hint){ hint.textContent = '近 12 小时 · ' + bucketMin + ' 分钟/桶'; hint.title = '数据来自 GET /api/diagnostics/trend'; }
+      if(hint){ hint.textContent = '近 12 小时 · ' + bucketMin + ' 分钟/桶' + failNote; hint.title = '数据来自 GET /api/diagnostics/trend'; }
       const l1 = $('#ovTrendLeg1'), l2 = $('#ovTrendLeg2');
       if(l1) l1.textContent = '正常采样';
       if(l2) l2.textContent = '异常/存疑（右轴）';
@@ -269,12 +287,13 @@ function renderOvTrend(){
       return;
     }
     if(legendEl) legendEl.hidden = true;
-    if(hint){ hint.textContent = '近 24 小时采集统计'; hint.title = '数据来自 GET /api/diagnostics/stats?period=day'; }
+    const statFailNote = cache.failed ? ' · 刷新失败，显示上次数据' : '';
+    if(hint){ hint.textContent = '近 24 小时采集统计' + statFailNote; hint.title = '数据来自 GET /api/diagnostics/stats?period=day'; }
     const s = stats.summary || {};
     const errors = Array.isArray(stats.error_dist) ? stats.error_dist : [];
     const devices = Array.isArray(stats.device_stats) ? stats.device_stats : [];
     const buses = Array.isArray(stats.bus_stats) ? stats.bus_stats : [];
-    const sig = 'live|' + el.clientWidth + '|' + JSON.stringify([s.total_reads, s.success_rate, s.avg_latency_ms, s.total_data_points, s.total_stored_points, errors.slice(0, 8), devices.length, buses.length]);
+    const sig = 'live|' + el.clientWidth + '|' + (cache.failed ? 'fail' : 'ok') + '|' + JSON.stringify([s.total_reads, s.success_rate, s.avg_latency_ms, s.total_data_points, s.total_stored_points, errors.slice(0, 8), devices.length, buses.length]);
     if(ovTrendSig === sig) return;
     ovTrendSig = sig;
     const lcard = (k, v, u) => `<div class="pt-card"><div class="pc-k">${escHtml(k)}</div><div class="pc-v">${escHtml(v)}${u ? `<small>${escHtml(u)}</small>` : ''}</div></div>`;
@@ -387,23 +406,32 @@ function renderOverview(){
   const healthProblems = (ovCache.health && Array.isArray(ovCache.health.problems)) ? ovCache.health.problems : [];
   const busLoadMap = new Map(((ovCache.busLoad && Array.isArray(ovCache.busLoad)) ? ovCache.busLoad : [])
     .map(b => [String((b && b.bus) || ''), b]));
-  const lvPausedN = (live && GwLiveBridge.getPausedBuses) ? GwLiveBridge.getPausedBuses().size : 0;
   const devs = Object.keys(deviceMeta);
   const chs = $$('#tree .tree-row.ch');
   const points = devs.reduce((n, d) => n + (devicePoints[d] || []).length, 0);
   /* 在线口径直接读模型：通道连接看 runtime.conn（与通道树圆点是同一个源），
-     设备离线看 deviceMeta[].offline。此前读 DOM（.tail 文案里找「离线」、判断圆点 class），
-     改一处文案或样式就会把统计算错 */
+     设备在线统一走 isDeviceOnline（与南向页左栏/状态栏同口径）；
+     设备真实离线（meta.offline）单独用于配置体检「离线设备」 */
   const chIsOffline = () => !runtime.conn;
+  const devIsOnline = key => {
+    const m = deviceMeta[key];
+    if(!m) return false;
+    return typeof isDeviceOnline === 'function'
+      ? isDeviceOnline(m)
+      : (m.offline !== true && m.enabled !== '停用');
+  };
   const devIsOffline = key => deviceMeta[key]?.offline === true;
   const chEnabled = row => {
     const c = channelConfigs[row.dataset.ch];
     return !(c && c.enabled === '停用');
   };
   const enabledChs = chs.filter(chEnabled);
+  const pausedSet = (live && GwLiveBridge.getPausedBuses) ? GwLiveBridge.getPausedBuses() : new Set();
+  const pausedEnabledChs = enabledChs.filter(r => pausedSet.has(r.dataset.ch)).length;
   const devTotal = devs.length;
-  const devOffline = devs.filter(devIsOffline).length;
+  const devOffline = devs.filter(d => !devIsOnline(d)).length;
   const devOnline = devTotal - devOffline;
+  const devOfflineState = devs.filter(devIsOffline).length;
   const onlineCh = enabledChs.filter(r => !chIsOffline(r)).length;
   const onlineRate = enabledChs.length ? Math.round((onlineCh / enabledChs.length) * 100) : 0;
   /* 告警 KPI / 待关注 / 查看全部统一使用同一事实源：live 优先 /active 当前告警，
@@ -420,7 +448,7 @@ function renderOverview(){
     const o = protoStat[pr] || (protoStat[pr] = {points:0, devs:0, online:0, cycles:new Set()});
     o.points += (devicePoints[d] || []).length;
     o.devs += 1;
-    if(!devIsOffline(d)) o.online += 1;
+    if(devIsOnline(d)) o.online += 1;
     const drvId = m.drv || (typeof chOwnerId === 'function' ? chOwnerId(m.chId) : '') || m.protoName || pr;
     const dc = driverConfigs[drvId];
     if(dc){
@@ -501,7 +529,7 @@ function renderOverview(){
     {label:'停用测点', foot:'已配置但未启用', n: ptOff,
       items: offPtDevs.map(d => ({go:'dev', key:d,
         label:deviceMeta[d].name + '（' + (devicePoints[d] || []).filter(p => p.en === false).length + ' 个停用测点）'}))},
-    {label:'离线设备', foot:'当前不在线', n: devOffline,
+    {label:'离线设备', foot:'当前不在线', n: devOfflineState,
       items: offDevs.map(d => ({go:'dev', key:d, label:deviceMeta[d].name}))}
   ];
   if(live){
@@ -530,13 +558,13 @@ function renderOverview(){
   const attnTotal = attnItems.reduce((n, a) => n + a.n, 0);
   const attn = $('#ovAttn');
   attn.hidden = !attnItems.length;
-  attn.innerHTML = attnItems.length
+  ovSetHtml(attn, attnItems.length
     ? `<span class="ov-attn-title"><svg class="icon"><use href="#i-info"/></svg>待关注 ${attnTotal} 项</span>` +
       attnItems.map(a => a.kind === 'alarm'
         ? `<button type="button" class="ov-attn-chip" data-alarm="1">${escHtml(a.label)} ${a.n}</button>`
         : `<button type="button" class="ov-attn-chip" data-chk="${a.i}">${escHtml(a.label)} ${a.n}</button>`
       ).join('')
-    : '';
+    : '');
 
   /* 4 项主健康指标：通道 / 设备 / 质量 / 告警；其余 4 项进紧凑次级条 */
   const fwShow = fwOn && hasCollect;
@@ -545,31 +573,32 @@ function renderOverview(){
     : '';
   const loadActive = enabledChs.length > 0 && hasCollect;
   const firstChId = enabledChs.length ? enabledChs[0].dataset.ch : '';
-  const firstDevForKpi = devs.find(devIsOffline) || devs[0] || '';
+  const firstDevForKpi = devs.find(d => !devIsOnline(d)) || devs[0] || '';
   const qualityDev = devs.find(d => (devicePoints[d] || []).some(p =>
     p.en !== false && String(p.q || 'GOOD').toUpperCase() !== 'GOOD')) || devs[0] || '';
   let primary, secondary;
   if(live){
-    /* 实时模式：KPI 只使用后端 /api/status 与实时流真实数据，不再使用 ovTrend / ovLive 模拟值 */
-    const lvDevTotal = hasLvStatus ? lvStatus.total_devices : devTotal;
-    const lvDevOnline = hasLvStatus ? lvStatus.online_devices : devOnline;
-    const lvPoints = hasLvStatus ? lvStatus.total_points : points;
+    /* 实时模式：通道/设备/质量/测点口径全部走与南向页一致的模型口径，
+       /api/status 仅提供队列、CPU、今日告警/采集等平台级计数器，避免同一页面两套在线数打架 */
     const lvAlerts = hasLvStatus ? (lvStatus.today_alerts || 0) : null;
     const lvQueue = hasLvStatus ? (lvStatus.queue_length || 0) : null;
     const lvCollect = hasLvStatus ? (lvStatus.collect_today || 0) : null;
     const lvCpu = hasLvStatus && lvStatus.cpu_usage !== undefined ? Math.round(lvStatus.cpu_usage) : null;
     const lvMem = hasLvStatus && lvStatus.mem_usage !== undefined ? Math.round(lvStatus.mem_usage) : null;
     const lvWarnQ = hasLvStatus && lvStatus.queue_thresholds ? lvStatus.queue_thresholds.warning : null;
+    const disabledChN = chs.length - enabledChs.length;
     primary = [
       {label:'运行中通道', icon:'i-channel',
-        value: chs.length ? (chs.length - lvPausedN) + ' / ' + chs.length : '—', unit:'',
-        foot: chs.length ? (lvPausedN ? '已暂停 ' + lvPausedN + ' 条总线' : '全部总线运行中') : '暂无通道',
-        cls: chs.length ? (lvPausedN ? 'warn' : 'good') : '',
+        value: enabledChs.length ? (enabledChs.length - pausedEnabledChs) + ' / ' + enabledChs.length : '—', unit:'',
+        foot: !enabledChs.length ? (chs.length ? '通道全部停用' : '暂无通道')
+          : ((pausedEnabledChs ? '已暂停 ' + pausedEnabledChs + ' 条总线' : '全部启用总线运行中')
+            + (disabledChN ? ' · ' + disabledChN + ' 个停用' : '')),
+        cls: enabledChs.length ? (pausedEnabledChs ? 'warn' : 'good') : '',
         act: firstChId ? 'ch|' + firstChId : ''},
       {label:'设备在线', icon:'i-device',
-        value: lvDevTotal ? lvDevOnline + ' / ' + lvDevTotal : '—', unit: lvDevTotal ? '台' : '',
-        foot: lvDevTotal ? (lvDevOnline < lvDevTotal ? '离线 ' + (lvDevTotal - lvDevOnline) + ' 台' : '全部在线') : '暂无设备',
-        cls: lvDevTotal ? (lvDevOnline < lvDevTotal ? 'warn' : 'good') : '',
+        value: devTotal ? devOnline + ' / ' + devTotal : '—', unit: devTotal ? '台' : '',
+        foot: devTotal ? (devOffline ? '离线 ' + devOffline + ' 台' : '全部在线') : '暂无设备',
+        cls: devTotal ? (devOffline ? 'warn' : 'good') : '',
         act: firstDevForKpi ? 'dev|' + firstDevForKpi : ''},
       {label:'质量正常测点', icon:'i-driver',
         value: qOn ? qStat.GOOD + ' / ' + qOn : '—', unit: qOn ? '个' : '',
@@ -583,7 +612,7 @@ function renderOverview(){
         act: ''}
     ];
     secondary = [
-      {label:'测点总数', icon:'i-activity', value:String(lvPoints), unit:'个',
+      {label:'测点总数', icon:'i-activity', value:String(points), unit:'个',
         foot:'启用 ' + qOn + ' · 停用 ' + ptOff, cls:''},
       {label:'队列积压', icon:'i-topo', value: lvQueue == null ? '—' : String(lvQueue), unit: lvQueue == null ? '' : '条',
         foot: lvWarnQ != null ? ('预警阈值 ' + lvWarnQ + ' 条') : '待上送队列长度',
@@ -639,23 +668,23 @@ function renderOverview(){
         cls: fwCls}
     ];
   }
-  $('#ovKpis').innerHTML = primary.map(k => `
+  ovSetHtml($('#ovKpis'), primary.map(k => `
     <div class="fp-kpi ${k.cls}${k.act ? ' link' : ''}"${k.act ? ` data-ovkpi="${escHtml(k.act)}" tabindex="0" role="link"` : ''}${
       k.act ? ` title="${k.act === 'alarm' ? '在报警配置中查看触发中的规则'
         : (k.act.indexOf('ch|') === 0 ? '点击在南向配置查看该通道' : '点击在南向配置查看该设备')}"` : ''}>
       <div class="k-label"><svg class="icon"><use href="#${k.icon}"/></svg>${k.label}</div>
       <div class="k-value">${k.value}<small>${k.unit}</small></div>
       <div class="k-foot" title="${escHtml(k.foot)}">${escHtml(k.foot)}</div>
-    </div>`).join('');
-  $('#ovMetrics').innerHTML = secondary.map(k => `
+    </div>`).join(''));
+  ovSetHtml($('#ovMetrics'), secondary.map(k => `
     <div class="ov-metric ${k.cls}">
       <div class="m-label"><svg class="icon"><use href="#${k.icon}"/></svg>${k.label}</div>
       <div class="m-value">${k.value}<small>${k.unit}</small></div>
       <div class="m-foot" title="${escHtml(k.foot)}">${escHtml(k.foot)}</div>
-    </div>`).join('');
-  $('#ovStamp').textContent = live
-    ? ('数据截至 ' + ovNowText() + ' · 实时（实时流 + 10 秒状态轮询）')
-    : ('数据截至 ' + ovNowText() + ' · 30 秒自动刷新');
+    </div>`).join(''));
+  ovSetText($('#ovStamp'), live
+    ? ('数据截至 ' + ovNowText() + ' · 实时')
+    : ('数据截至 ' + ovNowText() + ' · 30 秒自动刷新'));
   const demoBadge = $('#ovDemoBadge');
   if(demoBadge) demoBadge.hidden = live;
   renderOvTrend();
@@ -665,7 +694,7 @@ function renderOverview(){
   /* 协议按测点数从多到少：协议少时第一行就是主力，不用再扫一遍 */
   const protoEntries = Object.entries(protoStat).sort((a, b) => b[1].points - a[1].points);
   const protoTotal = protoEntries.reduce((n, e) => n + e[1].points, 0);
-  $('#ovProtoBars').innerHTML = protoEntries.length ? protoEntries.map(([k, o], i) => {
+  const protoHtml = protoEntries.length ? protoEntries.map(([k, o], i) => {
     const pct = protoTotal ? (o.points / protoTotal * 100) : 0;
     const cycles = Array.from(o.cycles).sort((a, b) => a - b);
     const cycTitle = cycles.length > 2 ? cycles.map(c => c + ' ms').join(' / ') : '';
@@ -679,12 +708,7 @@ function renderOverview(){
       <span class="num">${o.points}</span>
     </div>`;
   }).join('') : '<div class="fp-empty">暂无可统计的测点</div>';
-  gwHydrateStyles($('#ovProtoBars'));
-  /* 底部汇总：协议只有一两种时，一眼也能看到整机规模 */
-  $('#ovProtoFoot').innerHTML = protoEntries.length
-    ? ['协议 ' + protoEntries.length + ' 种', '设备 ' + devTotal + ' 台', '测点 ' + protoTotal + ' 个', '在线 ' + devOnline + ' 台']
-        .map(t => '<span>' + t + '</span>').join('')
-    : '';
+  if(ovSetHtml($('#ovProtoBars'), protoHtml)) gwHydrateStyles($('#ovProtoBars'));
   /* 只有一个协议时分布条没有对比意义，单独一行拉伸会显得空旷：
      隐藏协议分布卡，让采集量趋势占满整行（多协议时恢复正常两列） */
   const ovRowTop = document.querySelector('.fp[data-fp="overview"] .ov-row-top');
@@ -750,7 +774,7 @@ function renderOverview(){
       : (load > 100
         ? `<span class="tag rw" title="${live ? '后端总线利用率 utilization（%）' : '按启用测点数 × 单点耗时 ÷ 采集周期估算'}，已超出采集周期">${load}%</span>`
         : (load + '%'));
-    const offDev = devs.filter(d => devIsOffline(d.key)).length;
+    const offDev = devs.filter(d => !devIsOnline(d.key)).length;
     const devCell = devs.length
       ? `<div class="ov-ch-devs">${devTxt}</div><span class="tag ov-ch-devtag ${offDev ? 'rw' : 'en-on'}">${devs.length - offDev}/${devs.length} 在线</span>`
       : '—';
@@ -774,15 +798,15 @@ function renderOverview(){
       <td>${status}</td>
     </tr>`;
   }).join('') || '<tr><td colspan="6"><div class="fp-empty">当前没有已配置的通道</div></td></tr>';
-  $('#ovChRows').innerHTML = chRows;
+  ovSetHtml($('#ovChRows'), chRows);
   const disabledChN = chs.length - enabledChs.length;
   const shownOnlineCh = live
     ? enabledChs.filter(r => chHealthState(r) === 'connected').length
     : onlineCh;
-  $('#ovChHint').textContent = !chs.length ? '暂无通道'
+  ovSetText($('#ovChHint'), !chs.length ? '暂无通道'
     : (!enabledChs.length ? chs.length + ' 个通道 · 全部停用'
       : chs.length + ' 个通道' + (disabledChN ? ' · ' + disabledChN + ' 个停用' : '')
-        + ' · ' + shownOnlineCh + '/' + enabledChs.length + ' 已连接 · 点击行查看');
+        + ' · ' + shownOnlineCh + '/' + enabledChs.length + ' 已连接 · 点击行查看'));
   const alarmTime = t => {
     if(!live) return '24 小时内 ' + (t.hits || 0) + ' 次';
     const ts = Number(t.triggered_at || 0);
@@ -797,12 +821,12 @@ function renderOverview(){
   };
   const emptyAlarm = live
     ? (liveAlarmFailed
-        ? '<div class="fp-empty ov-alarm-empty"><b>告警数据加载失败</b><span>告警接口暂不可用，请稍后重试</span></div>'
+        ? '<div class="fp-empty ov-alarm-empty"><b>告警数据加载失败</b><span>告警接口暂不可用，请稍后重试</span><button type="button" class="ov-link-btn" data-ov-retry="1">重试</button></div>'
         : (alarmRules.length
           ? '<div class="fp-empty ov-alarm-empty"><b>当前没有触发中的告警</b><span>已启用 ' + alarmRules.filter(r => r.en !== '0').length + ' 条规则，监控对象均在正常范围</span></div>'
           : '<div class="fp-empty ov-alarm-empty"><b>当前没有触发中的告警</b><span>尚未配置报警规则，可前往「报警配置」新增</span></div>'))
     : '<div class="fp-empty">当前没有界面告警' + (quietN ? '（另有 ' + quietN + ' 条规则仅记录日志）' : '') + '</div>';
-  $('#ovAlarms').innerHTML = alarmShown.length ? alarmShown.map(t => {
+  ovSetHtml($('#ovAlarms'), alarmShown.length ? alarmShown.map(t => {
     const lv = t.r.level === 'error' ? 'error' : (t.r.level === 'warn' ? 'warn' : 'info');
     const valTxt = alarmVal(t);
     return `
@@ -814,21 +838,21 @@ function renderOverview(){
       </div>
       <span class="t-time">${escHtml(alarmTime(t))}</span>
     </div>`;
-  }).join('') : emptyAlarm;
-  $('#ovAlarmsHint').textContent = live
+  }).join('') : emptyAlarm);
+  ovSetText($('#ovAlarmsHint'), live
     ? ('实时判定 · 当前触发 ' + alarmCount + ' 条' + (liveAlarmFailed ? ' · 部分接口异常，保留上次数据' : ''))
-    : ('界面告警 ' + uiTrig.length + ' 条' + (quietN ? ' · 仅记录日志 ' + quietN + ' 条' : '') + ' · 模拟采样');
+    : ('界面告警 ' + uiTrig.length + ' 条' + (quietN ? ' · 仅记录日志 ' + quietN + ' 条' : '') + ' · 模拟采样'));
   const note = $('#ovAlarmsNote');
   note.hidden = alarmRest <= 0;
-  note.textContent = alarmRest > 0
+  ovSetText(note, alarmRest > 0
     ? '仅显示前 5 条，另有 ' + alarmRest + ' 条' + (live ? '当前告警' : '界面告警') + '；点「查看全部」可到报警配置筛选触发中的规则'
-    : '';
+    : '');
   const more = $('#ovAlarmMore');
   more.hidden = !alarmSorted.length;
   more.title = '在报警配置中查看 ' + alarmSorted.length + ' 条' + (live ? '当前触发' : '触发中') + '的规则';
-  more.textContent = '查看全部';
+  ovSetText(more, '查看全部');
   /* 配置体检：0 项不再渲染成链接；数量 > 1 时点击展开全部目标 */
-  $('#ovChecks').innerHTML = checks.map((c, i) => {
+  ovSetHtml($('#ovChecks'), checks.map((c, i) => {
     const actionable = c.n > 0;
     const tip = c.kind === 'health'
       ? (c.n ? c.items.map(it => it.label + (it.hint ? '\n' + it.hint : '')).join('\n') + '\n点击查看详情' : '平台健康检查通过')
@@ -840,14 +864,23 @@ function renderOverview(){
       <div class="k-value">${c.n}<small>项</small></div>
       <div class="k-foot">${escHtml(c.foot)}</div>
     </div>`;
-  }).join('');
+  }).join(''));
   const chkBad = checks.filter(c => c.n > 0).length;
-  $('#ovChkHint').textContent = chkBad ? (chkBad + ' 类待处理 · 点击查看') : '全部通过';
+  ovSetText($('#ovChkHint'), chkBad ? (chkBad + ' 类待处理 · 点击查看') : '全部通过');
+  /* 自动刷新时保留用户已展开的体检明细，不再每次轮询都把明细收起 */
+  const prevOpen = ovCheckOpen;
   ovCheckData = checks;
-  ovCheckOpen = -1;
   const chkDetail = $('#ovChkDetail');
-  chkDetail.hidden = true;
-  chkDetail.innerHTML = '';
+  if(prevOpen >= 0 && checks[prevOpen] && checks[prevOpen].n){
+    ovCheckOpen = prevOpen;
+    ovRenderCheckDetail();
+  }else{
+    ovCheckOpen = -1;
+    if(chkDetail){
+      chkDetail.hidden = true;
+      if(chkDetail.innerHTML){ chkDetail.innerHTML = ''; chkDetail._gwHtml = ''; }
+    }
+  }
   /* 渲染收尾：同步一次报警事件（状态机去重），动作含「界面告警」的规则触发时弹提醒并写日志 */
   if(typeof alarmSyncEvents === 'function') alarmSyncEvents();
 }
@@ -876,6 +909,7 @@ if(typeof ResizeObserver !== 'undefined'){
 function ovActivate(e){
   if(e.type === 'keydown' && e.key !== 'Enter' && e.key !== ' ') return;
   if(e.type === 'keydown') e.preventDefault();
+  if(e.target.closest('[data-ov-retry]')){ ovRefresh(); return; }
   const kpi = e.target.closest('#ovKpis [data-ovkpi]');
   if(kpi){ ovOpenPrimary(kpi.dataset.ovkpi); return; }
   const alarm = e.target.closest('#ovAlarms [data-rule]');
@@ -928,11 +962,11 @@ function ovRenderCheckDetail(){
   const c = ovCheckData[ovCheckOpen];
   if(!c || !c.n || (c.items.length <= 1 && c.kind !== 'health')){ box.hidden = true; box.innerHTML = ''; return; }
   const isHealth = c.kind === 'health';
-  box.innerHTML = `<div class="ov-chk-detail-head"><span>${escHtml(c.label)} · ${c.n} 项</span><button type="button" class="ov-link-btn" data-chk-close>收起</button></div><div class="ov-chk-detail-list${isHealth ? ' is-health' : ''}">` +
+  ovSetHtml(box, `<div class="ov-chk-detail-head"><span>${escHtml(c.label)} · ${c.n} 项</span><button type="button" class="ov-link-btn" data-chk-close>收起</button></div><div class="ov-chk-detail-list${isHealth ? ' is-health' : ''}">` +
     c.items.map((it, i) => isHealth
       ? `<div class="ov-chk-item ov-chk-health"><b>${escHtml(it.label)}</b>${it.hint ? `<span>${escHtml(it.hint)}</span>` : ''}</div>`
       : `<button type="button" class="ov-chk-item" data-chk-item="${i}">${escHtml(it.label)}</button>`).join('') +
-    '</div>';
+    '</div>');
   box.hidden = false;
 }
 function ovGoCheckItem(it){
@@ -994,6 +1028,12 @@ if(ovChkDetailEl){
 }
 const ovAlarmMoreEl = $('#ovAlarmMore');
 if(ovAlarmMoreEl) ovAlarmMoreEl.addEventListener('click', ovOpenAllAlarms);
+const ovTrendEl = $('#ovTrend');
+if(ovTrendEl){
+  ovTrendEl.addEventListener('click', e => {
+    if(e.target.closest('[data-ov-retry]')) ovRefresh();
+  });
+}
 const ovTrendMoreEl = $('#ovTrendMore');
 if(ovTrendMoreEl) ovTrendMoreEl.addEventListener('click', () => switchPage('history'));
 const ovTrendRangeEl = $('#ovTrendRange');

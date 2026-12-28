@@ -45,10 +45,21 @@ function ovSample(){
 }
 function ovRefresh(){
   if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()){
+    const btn = $('#ovRefresh');
+    if(btn && btn.disabled) return;
+    if(btn){ btn.disabled = true; btn.setAttribute('aria-busy', 'true'); }
     const p = (GwLiveBridge.refreshStatus && GwLiveBridge.refreshStatus()) || Promise.resolve();
-    p.then(() => { renderOverview(); toast('已刷新运行概览（实时数据），数据截至 ' + ovNowText()); })
-     .catch(() => { renderOverview(); toast('刷新失败：后端未响应'); });
-    return;
+    /* 等运行态与采集统计/趋势都返回后再提示结果：统计接口失败时不再谎报「已刷新」 */
+    return Promise.resolve(p)
+      .then(() => (GwLiveBridge.loadOverviewLive ? GwLiveBridge.loadOverviewLive(true) : null))
+      .then(() => {
+        const cache = (GwLiveBridge.getOverviewCache && GwLiveBridge.getOverviewCache()) || {};
+        renderOverview();
+        if(cache.failed) toast('刷新失败：采集统计接口暂不可用，已保留上次数据');
+        else toast('已刷新运行概览（实时数据），数据截至 ' + ovNowText());
+      })
+      .catch(() => { renderOverview(); toast('刷新失败：后端未响应'); })
+      .finally(() => { if(btn){ btn.disabled = false; btn.removeAttribute('aria-busy'); } });
   }
   ovSample();
   renderOverview();

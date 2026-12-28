@@ -1624,7 +1624,7 @@ async function testDebtFixesRound5() {
 
   check('round5-7：离线判定排除虚拟点位与停用点位', () => {
     const lb = read('live-bridge.js');
-    assert.ok(lb.includes('if(!pt || pt.virt || pt.en === false) return;') && lb.includes('physicalN++;') && lb.includes('physicalN > 0 && seen === physicalN && badN === physicalN'), '离线判定仍把虚拟点位或停用点位计入总数');
+    assert.ok(lb.includes('if(!pt || pt.virt || pt.en === false) return;') && lb.includes('physicalN++;') && lb.includes('physicalN > 0 && (seenN === 0 || badN === seenN)'), '离线判定仍把虚拟点位或停用点位计入总数');
   });
 
   check('round5-8/9：校时保留 NTP 草稿，NTP 保存使用局部接口/确认后读取', () => {
@@ -2408,6 +2408,26 @@ function testNorthBatch4() {
 }
 
 async function testSouthConfigFixes() {
+  const extractFn = (src, name) => {
+    let start = src.indexOf('function ' + name + '(');
+    assert.ok(start >= 0, `未找到函数 ${name}`);
+    if(/async\s+$/.test(src.slice(Math.max(0, start - 8), start))) start -= 'async '.length;
+    let i = src.indexOf('{', start);
+    assert.ok(i > start, `函数 ${name} 缺少函数体`);
+    let depth = 0, quote = null, lineComment = false, blockComment = false;
+    for(; i < src.length; i++){
+      const ch = src[i], next = src[i + 1];
+      if(lineComment){ if(ch === String.fromCharCode(10)) lineComment = false; continue; }
+      if(blockComment){ if(ch === '*' && next === '/'){ blockComment = false; i++; } continue; }
+      if(quote){ if(ch === String.fromCharCode(92)){ i++; continue; } if(ch === quote) quote = null; continue; }
+      if(ch === '/' && next === '/'){ lineComment = true; i++; continue; }
+      if(ch === '/' && next === '*'){ blockComment = true; i++; continue; }
+      if(ch === '"' || ch === "'" || ch === '`'){ quote = ch; continue; }
+      if(ch === '{') depth++;
+      else if(ch === '}'){ depth--; if(depth === 0) return src.slice(start, i + 1); }
+    }
+    assert.fail(`函数 ${name} 结束位置未找到`);
+  };
   const extractTop = (src, name) => {
     const m = src.match(new RegExp(`function ${name}\\([^]*?\\n\\}`));
     assert.ok(m, `未找到函数 ${name}`);
@@ -2632,7 +2652,7 @@ async function testSouthConfigFixes() {
       mapQuality: () => 'BAD'
     };
     vm.createContext(ctx);
-    vm.runInContext(m[0] + '\n;globalThis.f = applyStatus;', ctx);
+    vm.runInContext(extractFn(lbm, 'deviceOfflineOf') + '\n' + m[0] + '\n;globalThis.f = applyStatus;', ctx);
     const changed = ctx.f({ point_rows: [
       { point_id: 'p1', quality: 'bad', consecutive_failures: 3, last_good_value: 0 }
     ] }, true);
@@ -2655,11 +2675,184 @@ async function testSouthConfigFixes() {
       mapQuality: () => 'GOOD',
     };
     vm.createContext(ctx);
-    vm.runInContext(fnSrc + '\n;globalThis.applyStatus = applyStatus;', ctx);
+    vm.runInContext(extractFn(lbm, 'deviceOfflineOf') + '\n' + fnSrc + '\n;globalThis.applyStatus = applyStatus;', ctx);
     const status = { point_rows: [{ point_id: 'p2', last_good_value: 1, quality: 'good', consecutive_failures: 0 }] };
     ctx.applyStatus(status, true);
     assert.equal(ctx.deviceMeta.d1.offline, true, '暂停总线设备必须判离线');
     assert.equal(ctx.deviceMeta.d2.offline, false, '采集中设备应保持在线');
+  });
+
+  check('南向口径：无上报/部分上报全失败判离线，实时 stale_count 与轮询质量戳一致', () => {
+    const lbm = fs.readFileSync(path.join(JS_DIR, 'live-bridge-model.js'), 'utf8').replace(/\r\n/g, '\n');
+    const mapQuality = (q, fails) => {
+      if (typeof fails === 'number') {
+        if (fails >= 3) return 'BAD';
+        if (fails >= 1) return 'UNCERTAIN';
+      }
+      const s = String(q || '').toLowerCase();
+      if (s === 'bad') return 'BAD';
+      if (s === 'uncertain' || s === 'stale') return 'UNCERTAIN';
+      return 'GOOD';
+    };
+    const ctx = {
+      state: {
+        pausedBuses: new Set(),
+        pointIndex: new Map([['p1', { devKey: 'd1', i: 0 }], ['p2', { devKey: 'd1', i: 1 }], ['p3', { devKey: 'd2', i: 0 }]]),
+      },
+      devicePoints: {
+        d1: [
+          { pid: 'p1', en: true, virt: false, val: '—', q: 'GOOD', qr: '' },
+          { pid: 'p2', en: true, virt: false, val: '—', q: 'GOOD', qr: '' },
+        ],
+        d2: [{ pid: 'p3', en: true, virt: false, val: '—', q: 'GOOD', qr: '' }],
+      },
+      deviceMeta: { d1: { chId: 'b1' }, d2: { chId: 'b2' } },
+      fmtVal: v => (v === null || v === undefined) ? '—' : String(v),
+      mapQuality,
+      mapReason: r => r ? String(r) : '',
+      rebuildPointIndex: () => {},
+      applyPointRuntime: () => {},
+      syncOfflineViews: () => {},
+    };
+    vm.createContext(ctx);
+    vm.runInContext(
+      extractFn(lbm, 'deviceOfflineOf') + '\n' + extractFn(lbm, 'applyStatus') + '\n' + extractFn(lbm, 'applyRealtime')
+      + '\n;globalThis.applyStatus = applyStatus; globalThis.applyRealtime = applyRealtime;', ctx);
+    /* p1 成功、p2 未上报：已有成功读数，设备在线 */
+    ctx.applyStatus({ point_rows: [{ point_id: 'p1', quality: 'good', consecutive_failures: 0, last_good_value: 10 }] }, true);
+    assert.equal(ctx.deviceMeta.d1.offline, false, '有成功读数的设备应在线');
+    assert.equal(ctx.deviceMeta.d2.offline, true, '没有任何上报点位的设备必须判离线，而非默认在线');
+    /* p1 失败、p2 仍未上报：已上报点全失败即离线（不再要求 seen===physicalN） */
+    const changed = ctx.applyStatus({ point_rows: [{ point_id: 'p1', quality: 'bad', consecutive_failures: 3, last_good_value: 10 }] }, true);
+    assert.equal(changed, true);
+    assert.equal(ctx.deviceMeta.d1.offline, true, '已上报启用点全失败必须判离线');
+    /* 实时推送 stale_count=2 与轮询 consecutive_failures=2 同为 UNCERTAIN，设备仍在线（p2 未上报时按已上报点全非 BAD） */
+    ctx.applyRealtime([{ point_id: 'p1', value: 10, raw_type: 'last_good', quality: 'stale', stale_count: 2, quality_reason: 'collect_failed:TIMEOUT' }]);
+    assert.equal(ctx.devicePoints.d1[0].q, 'UNCERTAIN', 'stale_count=2 应为 UNCERTAIN');
+    assert.equal(ctx.deviceMeta.d1.offline, false, '存在非 BAD 的已上报点应在线');
+    /* 实时推送 stale_count=3 应为 BAD，与轮询同口径，且设备同步转离线 */
+    ctx.applyRealtime([{ point_id: 'p1', value: 10, raw_type: 'last_good', quality: 'stale', stale_count: 3, quality_reason: 'collect_failed:TIMEOUT' }]);
+    assert.equal(ctx.devicePoints.d1[0].q, 'BAD', 'stale_count=3 必须为 BAD（与 /api/status 轮询一致）');
+    assert.equal(ctx.deviceMeta.d1.offline, true, '实时推送失败点后设备离线状态应同步更新');
+    /* 从未成功过的失败点仍显示 —，不显示 0 */
+    ctx.applyRealtime([{ point_id: 'p1', value: 0, raw_type: 'none', quality: 'bad', stale_count: 3, quality_reason: '' }]);
+    assert.equal(ctx.devicePoints.d1[0].val, '—', '从未成功的失败点不能显示 0');
+  });
+
+  check('南向口径：状态栏在线数与左栏树计数共用 isDeviceOnline（调试停止/停用不算在线）', () => {
+    const model = read('model.js');
+    const wb = read('workbench.js');
+    const ctx = {
+      runtime: { conn: true, collect: true },
+    };
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(model, 'isDeviceOnline') + '\n;globalThis.f = isDeviceOnline;', ctx);
+    assert.equal(ctx.f({ offline: false, enabled: '启用' }), true);
+    assert.equal(ctx.f({ offline: true, enabled: '启用' }), false);
+    assert.equal(ctx.f({ offline: false, enabled: '停用' }), false);
+    ctx.runtime.collect = false;
+    assert.equal(ctx.f({ offline: false, enabled: '启用' }), false, '调试停止时设备不应计在线');
+    ctx.runtime.collect = true;
+    ctx.runtime.conn = false;
+    assert.equal(ctx.f({ offline: false, enabled: '启用' }), false, '未连接时设备不应计在线');
+    assert.ok(model.includes('Object.values(deviceMeta).filter(isDeviceOnline).length'), '状态栏在线数未使用统一口径');
+    assert.ok(wb.includes('typeof isDeviceOnline === \'function\''), '树标题在线数未使用统一口径');
+  });
+
+  check('性能：applyPointRuntime 仅刷新命中 pids，缓存命中不重复写 innerHTML', () => {
+    const rl = read('runtime-log.js');
+    let writes = 0;
+    const mkCell = () => {
+      const c = { _html: '', _writes: 0 };
+      Object.defineProperty(c, 'innerHTML', {
+        get() { return this._html; },
+        set(v) { this._html = v; this._writes++; writes++; },
+      });
+      return c;
+    };
+    const mkRow = (pid) => {
+      const vc = mkCell(), qc = mkCell();
+      return { dataset: { dev: 'd', i: String(pid === 'p1' ? 0 : 1) }, _vc: vc, _qc: qc,
+        querySelector: (s) => s === '.val-cell' ? vc : (s === '.q-cell' ? qc : null) };
+    };
+    const rows = [mkRow('p1'), mkRow('p2')];
+    const ctx = {
+      runtime: { collect: true },
+      devicePoints: { d: [
+        { pid: 'p1', val: '1', q: 'GOOD' },
+        { pid: 'p2', val: '2', q: 'GOOD' },
+      ] },
+      escHtml: s => String(s),
+      qReasonText: () => '',
+      qText: q => String(q),
+      qCls: q => String(q),
+      $$: () => rows,
+    };
+    vm.createContext(ctx);
+    const valStart = rl.indexOf('const valCellInner');
+    const qStart = rl.indexOf('const qCellInner');
+    const qEnd = rl.indexOf(';', qStart) + 1;
+    assert.ok(valStart >= 0 && qStart > valStart && qEnd > qStart, '未找到单元格渲染函数');
+    vm.runInContext(
+      rl.slice(valStart, qStart) + '\n' + rl.slice(qStart, qEnd) + '\n' + extractFn(rl, 'applyPointRuntime')
+      + '\n;globalThis.apply = applyPointRuntime;', ctx);
+    ctx.apply();
+    assert.equal(writes, 4, '首次应写入 2 行 × 2 单元格');
+    writes = 0;
+    ctx.apply();
+    assert.equal(writes, 0, '内容未变化时不应重复写 DOM');
+    ctx.devicePoints.d[0].val = '9';
+    ctx.apply(new Set(['p1']));
+    assert.equal(writes, 1, '只应刷新命中 p1 的数值单元格');
+    assert.equal(rows[1]._vc._writes, 1, '未命中的 p2 不应重写');
+    writes = 0;
+    ctx.runtime.collect = false;
+    ctx.apply();
+    assert.ok(writes >= 2, '调试停止后单元格内容变化应刷新，不能被缓存锁死');
+  });
+
+  check('失败反馈：保存失败原因常驻徽标且点击徽标可重试推送', () => {
+    const lb = read('live-bridge.js');
+    const lbm = fs.readFileSync(path.join(JS_DIR, 'live-bridge-model.js'), 'utf8');
+    let badge = null, pushed = 0;
+    const ctx = {
+      state: { pushFailed: true, pushError: '保存未通过网关校验：地址重复', ready: true, pausedBuses: new Set(), pushing: null },
+      setBadge: (text, cls, title) => { badge = { text, cls, title }; },
+      isLive: () => true,
+      pushConfig: () => { pushed++; return Promise.resolve({ ok: true }); },
+      channelConfigs: {},
+    };
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(lb, 'syncLiveBadge') + '\n' + extractFn(lb, 'retryPush') + '\n;globalThis.syncBadge = syncLiveBadge; globalThis.retry = retryPush;', ctx);
+    ctx.syncBadge();
+    assert.equal(badge.text, '保存失败 · 未写入');
+    assert.equal(badge.cls, 'warn');
+    assert.match(badge.title || '', /地址重复/, '失败原因应常驻徽标 title');
+    assert.match(badge.title || '', /点击重试/, '徽标应提示可点击重试');
+    ctx.retry();
+    assert.equal(pushed, 1, '点击徽标应触发重新推送');
+    assert.equal(ctx.state.pushFailed, false);
+    assert.equal(ctx.state.pushError, '');
+    assert.ok(lb.includes('retryPush') && lb.includes('window.__GwLiveHooks = { applyPausedBuses, loadOverviewLive, mergeAlarmSnap, syncLiveBadge, retryPush, pullAll };'), '重试入口未接入徽标钩子');
+    assert.ok(lbm.includes("el.addEventListener('click'") && lbm.includes('window.__GwLiveHooks.retryPush()'), '徽标未绑定点击重试');
+    assert.ok(lb.includes('retryPush: retryPush'), 'GwLiveBridge 未暴露 retryPush');
+    assert.ok(read('live-bridge-push.js').includes('state.pushError = (err && err.message)'), '保存失败时未记录失败原因');
+  });
+
+  check('失败反馈：仪表 DI 校验失败标红并聚焦输入框，不再只弹 toast', () => {
+    const pd = read('point-drawer.js');
+    assert.ok(extractFn(pd, 'saveDrawer').includes('markDiError(true, msg)'), '编辑保存 DI 失败未定位字段');
+    assert.ok(extractFn(pd, 'commitPendingPoint').includes('markDiError(true, msg)'), '新增保存 DI 失败未定位字段');
+    let focused = false;
+    const inp = { classList: { toggle: (cls, on) => { inp.bad = !!on; } }, parentNode: { appendChild: () => {} }, focus: () => { focused = true; } };
+    const ctx = { document: { createElement: () => ({}) }, $: (sel) => sel === '#dDi' ? inp : null };
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(pd, 'markDiError') + '\n;globalThis.f = markDiError;', ctx);
+    ctx.f(true, 'DI 重复');
+    assert.equal(inp.bad, true, 'DI 输入框应标红');
+    assert.equal(focused, true, 'DI 校验失败应聚焦输入框');
+    ctx.f(false);
+    assert.equal(inp.bad, false);
   });
 }
 
@@ -2933,6 +3126,122 @@ function testLiveMappingContracts() {
   });
 }
 
+async function testOverviewOptimizations(){
+  const extractFn = (src, name) => {
+    let start = src.indexOf('function ' + name + '(');
+    assert.ok(start >= 0, `未找到函数 ${name}`);
+    let i = src.indexOf('{', start);
+    assert.ok(i > start, `函数 ${name} 缺少函数体`);
+    let depth = 0, quote = null, lineComment = false, blockComment = false;
+    for(; i < src.length; i++){
+      const ch = src[i], next = src[i + 1];
+      if(lineComment){ if(ch === String.fromCharCode(10)) lineComment = false; continue; }
+      if(blockComment){ if(ch === '*' && next === '/'){ blockComment = false; i++; } continue; }
+      if(quote){ if(ch === String.fromCharCode(92)){ i++; continue; } if(ch === quote) quote = null; continue; }
+      if(ch === '/' && next === '/'){ lineComment = true; i++; continue; }
+      if(ch === '/' && next === '*'){ blockComment = true; i++; continue; }
+      if(ch === '"' || ch === "'" || ch === '`'){ quote = ch; continue; }
+      if(ch === '{') depth++;
+      else if(ch === '}'){ depth--; if(depth === 0) return src.slice(start, i + 1); }
+    }
+    assert.fail(`函数 ${name} 结束位置未找到`);
+  };
+
+  check('概览口径：live KPI 设备在线/协议在线/通道行统一走 isDeviceOnline，不再混用 /api/status 计数', () => {
+    const ov = read('overview.js');
+    assert.ok(ov.includes('const devIsOnline = key =>'), '概览缺少统一在线判定');
+    assert.ok(ov.includes('devOnline + \' / \' + devTotal'), 'live KPI 设备在线未使用前端统一在线数');
+    assert.ok(!ov.includes('lvDevOnline') && !ov.includes('lvDevTotal') && !ov.includes('lvStatus.total_points'), 'live KPI 仍混用 /api/status 设备/测点计数');
+    assert.ok(ov.includes('if(devIsOnline(d)) o.online += 1;'), '协议分布在线数未使用统一口径');
+    assert.ok(ov.includes('const offDev = devs.filter(d => !devIsOnline(d.key)).length;'), '通道行在线设备数未使用统一口径');
+    assert.ok(ov.includes('enabledChs.length - pausedEnabledChs') && ov.includes('const pausedEnabledChs ='), '运行中通道未排除暂停/停用总线');
+    assert.ok(ov.includes('n: devOfflineState'), '体检「离线设备」与在线数口径混淆');
+  });
+
+  check('概览口径：暂停/未首采点位不再默认 GOOD，质量统计与设备离线一致', () => {
+    const lbm = fs.readFileSync(path.join(JS_DIR, 'live-bridge-model.js'), 'utf8').replace(/\r\n/g, '\n');
+    const ctx = {
+      state: { pausedBuses: new Set(['b1']) },
+      devicePoints: {
+        d1: [{ pid: 'p1', en: true, virt: false, val: '1', q: 'GOOD', qr: '' }],
+        d2: [{ pid: 'p2', en: true, virt: false, val: '—', q: 'GOOD', qr: '' }],
+      },
+      deviceMeta: { d1: { chId: 'b1' }, d2: { chId: 'b2' } },
+      fmtVal: v => String(v),
+      mapQuality: () => 'GOOD',
+    };
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(lbm, 'deviceOfflineOf') + '\n' + extractFn(lbm, 'applyStatus')
+      + '\n;globalThis.applyStatus = applyStatus;', ctx);
+    ctx.applyStatus({ point_rows: [] }, true);
+    assert.equal(ctx.devicePoints.d1[0].q, 'UNCERTAIN', '暂停总线点位不能算 GOOD');
+    assert.equal(ctx.devicePoints.d1[0].qr, 'offline');
+    assert.equal(ctx.devicePoints.d2[0].q, 'UNCERTAIN', '未首采点位不能默认 GOOD');
+    assert.equal(ctx.devicePoints.d2[0].qr, 'initial');
+    assert.equal(ctx.deviceMeta.d1.offline, true);
+    assert.equal(ctx.deviceMeta.d2.offline, true);
+  });
+
+  check('概览失败反馈：刷新等待统计返回并如实提示失败，失败态提供重试按钮', async () => {
+    const ov = read('overview.js');
+    const ch = read('chart.js');
+    assert.ok(ch.includes('GwLiveBridge.loadOverviewLive(true)') && ch.includes("toast('刷新失败：采集统计接口暂不可用，已保留上次数据')"), '刷新失败未如实反馈');
+    assert.ok(ov.includes('data-ov-retry="1"') && ov.includes("if(e.target.closest('[data-ov-retry]')){ ovRefresh(); return; }"), '失败态缺少重试入口');
+    assert.ok(ov.includes('刷新失败，显示上次数据'), '保留旧数据时未提示数据可能过期');
+    let toastMsg = '';
+    const btn = { disabled: false, attrs: {}, setAttribute(k, v){ this.attrs[k] = v; }, removeAttribute(k){ delete this.attrs[k]; } };
+    const ctx = {
+      $: (sel) => sel === '#ovRefresh' ? btn : null,
+      GwLiveBridge: {
+        isLive: () => true,
+        refreshStatus: () => Promise.resolve(),
+        loadOverviewLive: () => Promise.resolve(),
+        getOverviewCache: () => ({ failed: true }),
+      },
+      renderOverview: () => {},
+      toast: (m) => { toastMsg = m; },
+      ovNowText: () => '01-01 00:00:00',
+    };
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(ch, 'ovRefresh') + '\n;globalThis.f = ovRefresh;', ctx);
+    await ctx.f();
+    assert.match(toastMsg, /刷新失败/, '统计失败时应提示刷新失败');
+    assert.equal(btn.disabled, false, '失败后刷新按钮应恢复可点');
+  });
+
+  check('概览信息减负：移除与 KPI 重复的协议汇总脚注，精简实时时间戳说明', () => {
+    const html = fs.readFileSync(path.resolve(JS_DIR, '..', 'workbench-ui.html'), 'utf8');
+    const ov = read('overview.js');
+    assert.ok(!html.includes('id="ovProtoFoot"') && !ov.includes('ovProtoFoot'), '协议汇总脚注与 KPI/协议条重复，应移除');
+    assert.ok(ov.includes("('数据截至 ' + ovNowText() + ' · 实时')"), '实时时间戳说明应精简');
+    assert.ok(!ov.includes('10 秒状态轮询'), '实时时间戳仍展示冗长轮询细节');
+  });
+
+  check('概览性能：内容签名守卫避免重复写 DOM，自动刷新保留已展开体检明细', () => {
+    const ov = read('overview.js');
+    let writes = 0, textWrites = 0;
+    const el = { _html: '', _text: '' };
+    Object.defineProperty(el, 'innerHTML', { get(){ return this._html; }, set(v){ this._html = v; writes++; } });
+    Object.defineProperty(el, 'textContent', { get(){ return this._text; }, set(v){ this._text = v; textWrites++; } });
+    const ctx = {};
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(ov, 'ovSetHtml') + '\n' + extractFn(ov, 'ovSetText')
+      + '\n;globalThis.setHtml = ovSetHtml; globalThis.setText = ovSetText;', ctx);
+    assert.equal(ctx.setHtml(el, '<b>1</b>'), true);
+    assert.equal(ctx.setHtml(el, '<b>1</b>'), false, '相同 HTML 不应重复写 DOM');
+    assert.equal(writes, 1);
+    assert.equal(ctx.setHtml(el, '<b>2</b>'), true);
+    assert.equal(writes, 2);
+    ctx.setText(el, 'x'); ctx.setText(el, 'x');
+    assert.equal(textWrites, 1, '相同文案不应重复写 textContent');
+    assert.ok(ov.includes("ovSetHtml($('#ovKpis')") && ov.includes("ovSetHtml($('#ovChRows')")
+      && ov.includes("ovSetHtml($('#ovAlarms')") && ov.includes("ovSetHtml($('#ovChecks')"), '主要区块未接入签名守卫');
+    assert.ok(ov.includes('const prevOpen = ovCheckOpen;') && ov.includes('if(prevOpen >= 0 && checks[prevOpen] && checks[prevOpen].n){'), '自动刷新仍会把已展开的体检明细收起');
+    const lbm = read('live-bridge.js');
+    assert.ok(lbm.includes('}, 3000);') && lbm.includes('ovUserInteracting()') && lbm.includes("document.visibilityState !== 'hidden'"), '概览实时重绘未节流/未避让交互');
+  });
+}
+
 await testDebtFixes();
 await testNorthBatch3();
 await testNorthBatch4();
@@ -2955,6 +3264,7 @@ testCsvGuard();
 testIdUniqueness();
 testOverviewHealthMapping();
 await testSouthConfigFixes();
+await testOverviewOptimizations();
 testLiveMappingContracts();
 testSourceGuards();
 

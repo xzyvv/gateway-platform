@@ -23,6 +23,7 @@
     pushing: null,
     pushQueued: false,
     pushFailed: false,
+    pushError: '',              /* 最近一次保存失败的原始原因（徽标 title 常驻，点击徽标可重试） */
     /* Step 5：运行操作 / 日志 / 系统信息 */
     pausedBuses: new Set(),
     logConn: null,

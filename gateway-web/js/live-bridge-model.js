@@ -149,6 +149,27 @@
     if(ch) ch.devices = (ch.devices || 0) + 1;
   }
 
+  /* 设备离线唯一口径（状态轮询与实时推送共用）：
+     - 暂停总线上的点位已从调度器摘除，必须判离线；
+     - 启用的物理点位没有任何上报（采集器未启动/设备刚建未采到）判离线；
+     - 已上报的启用物理点位全为 BAD 判离线。
+     虚拟点位/停用点位不参与采集，不计入分母，也不影响判定。 */
+  function deviceOfflineOf(devKey){
+    const meta = deviceMeta[devKey];
+    if(!meta) return false;
+    const paused = !!(state.pausedBuses && state.pausedBuses.has(meta.chId));
+    let physicalN = 0, seenN = 0, badN = 0;
+    (devicePoints[devKey] || []).forEach(pt => {
+      if(!pt || pt.virt || pt.en === false) return;
+      physicalN++;
+      if(pt._seen === true){
+        seenN++;
+        if(pt.q === 'BAD') badN++;
+      }
+    });
+    return paused || (physicalN > 0 && (seenN === 0 || badN === seenN));
+  }
+
   function applyStatus(status, updateOffline){
     const rows = (status && Array.isArray(status.point_rows)) ? status.point_rows : [];
     const rowMap = new Map();
@@ -156,37 +177,51 @@
     let offlineChanged = false;
     Object.keys(devicePoints).forEach(devKey => {
       const pts = devicePoints[devKey];
-      let seen = 0, badN = 0, physicalN = 0;
+      const pausedBus = !!(state.pausedBuses && state.pausedBuses.has((deviceMeta[devKey] || {}).chId));
       pts.forEach(pt => {
         /* 虚拟点位不在调度器 point_rows 中；停用点位不参与采集，同样不在 point_rows 中。
            二者都不能计入物理点总数，否则「有停用点位」的设备永远凑不齐 seen===physicalN，
            全部启用点位都失败时仍误显示在线。 */
         if(!pt || pt.virt || pt.en === false) return;
-        physicalN++;
         const row = rowMap.get(pt.pid);
-        if(!row) return;
-        seen++;
+        const hadSeen = pt._seen === true;
+        pt._seen = !!row;
+        if(!row){
+          /* 暂停总线 / 采集器未启动 / 尚未首采的点位没有运行态行：不能沿用映射默认的 GOOD，
+             否则概览「质量正常测点」会把离线设备的点算成正常，与设备离线自相矛盾 */
+          pt.q = 'UNCERTAIN';
+          pt.qr = pausedBus ? 'offline' : (hadSeen ? 'offline' : 'initial');
+          return;
+        }
         pt.val = fmtVal(row.last_good_value);
         pt.q = mapQuality(row.quality, row.consecutive_failures);
         pt.qr = row.consecutive_failures >= 1 ? (row.consecutive_failures >= 3 ? 'timeout' : 'stale') : '';
-        if(pt.q === 'BAD') badN++;
       });
       const meta = deviceMeta[devKey];
       if(meta){
-        /* 暂停总线上的点位已从调度器 point_rows 摘除：seen=0 不能当作“在线”，必须显式判离线 */
-        const paused = !!(state.pausedBuses && state.pausedBuses.has(meta.chId));
-        const nextOffline = paused || (physicalN > 0 && seen === physicalN && badN === physicalN);
-        if(updateOffline && meta.offline !== nextOffline){
-          offlineChanged = true;
+        const nextOffline = deviceOfflineOf(devKey);
+        if(meta.offline !== nextOffline){
           meta.offline = nextOffline;
-        }else if(meta.offline === undefined){
-          meta.offline = nextOffline;
-        }else if(!updateOffline){
-          meta.offline = nextOffline;
+          if(updateOffline) offlineChanged = true;
         }
       }
     });
     return offlineChanged;
+  }
+
+  /* 在线状态翻转后只就地刷新设备行圆点/文案与计数，不整树重建 + 模拟点击 */
+  function syncOfflineViews(){
+    if(typeof document === 'undefined') return;
+    if(typeof syncDevRow === 'function'){
+      document.querySelectorAll('#tree .tree-row.dev').forEach(row => {
+        const devId = row.dataset.dev;
+        if(devId && deviceMeta[devId]) syncDevRow(devId, row);
+      });
+      if(typeof syncTreeCnt === 'function') syncTreeCnt();
+    }else if(typeof renderTree === 'function'){
+      renderTree();
+    }
+    if(typeof syncStatus === 'function') syncStatus();
   }
 
   function rebuildPointIndex(){
@@ -608,15 +643,20 @@
   function applyRealtime(list){
     if(!Array.isArray(list)) return;
     let touched = false;
+    const touchedPids = new Set();
+    const touchedDevs = new Set();
+    let rebuilt = false;
     list.forEach(dp => {
       if(!dp || !dp.point_id) return;
       const pid = String(dp.point_id);
       let loc = state.pointIndex.get(pid);
       let pt = loc ? (devicePoints[loc.devKey] || [])[loc.i] : null;
-      /* 本地新增/删除/改 PID 后索引可能滞后：发现缺项或下标漂移时重建一次再定位，
-         避免把实时值错写到相邻点位 */
+      /* 本地新增/删除/改 PID 后索引可能滞后：每批最多重建一次再定位，
+         避免把实时值错写到相邻点位；已删除点位反复推送时不再每批 O(n) 重建 */
       if(!pt || String(pt.pid || '') !== pid){
+        if(rebuilt) return;
         rebuildPointIndex();
+        rebuilt = true;
         loc = state.pointIndex.get(pid);
         pt = loc ? (devicePoints[loc.devKey] || [])[loc.i] : null;
       }
@@ -624,19 +664,39 @@
       /* 从未成功采集过的失败点后端 value=0.0 / raw_type='none'，不能显示成真实读数 0 */
       pt.val = (dp.raw_type === 'none' && String(dp.quality || '').toLowerCase() !== 'good')
         ? '—' : fmtVal(dp.value);
-      pt.q = mapQuality(dp.quality, null);
+      /* 与 /api/status 轮询同口径：stale_count>=3 为 BAD、1~2 为 UNCERTAIN，
+         否则实时推送与 10s 轮询对同一状态会显示不同质量戳 */
+      pt.q = mapQuality(dp.quality, typeof dp.stale_count === 'number' ? dp.stale_count : null);
       const reason = mapReason(dp.quality_reason);
       pt.qr = reason || (pt.q === 'BAD' ? 'timeout' : (pt.q === 'UNCERTAIN' ? 'stale' : ''));
+      if(!pt.virt && pt.en !== false){
+        pt._seen = true;
+        touchedDevs.add(loc.devKey);
+      }
+      touchedPids.add(pid);
       touched = true;
     });
     if(!touched) return;
-    if(typeof applyPointRuntime === 'function') applyPointRuntime();
+    /* 实时推送也同步设备离线标记，避免质量戳已变 BAD 而设备树/在线数仍停在 10s 轮询前 */
+    let offlineChanged = false;
+    touchedDevs.forEach(devKey => {
+      const meta = deviceMeta[devKey];
+      if(!meta) return;
+      const nextOffline = deviceOfflineOf(devKey);
+      if(meta.offline !== nextOffline){ meta.offline = nextOffline; offlineChanged = true; }
+    });
+    if(typeof applyPointRuntime === 'function') applyPointRuntime(touchedPids);
+    if(offlineChanged) syncOfflineViews();
     if(typeof curPage !== 'undefined' && curPage === 'overview' && typeof renderOverview === 'function'){
+      /* 概览按 3 秒合并实时批次，且用户正在悬停/键盘操作概览项时跳过，避免每秒整页重算打断交互 */
       if(!state.overviewTimer){
         state.overviewTimer = setTimeout(() => {
           state.overviewTimer = 0;
-          renderOverview();
-        }, 1000);
+          if(typeof curPage !== 'undefined' && curPage === 'overview'
+            && typeof document !== 'undefined' && document.visibilityState !== 'hidden'
+            && !(typeof ovUserInteracting === 'function' && ovUserInteracting())
+            && typeof renderOverview === 'function') renderOverview();
+        }, 3000);
       }
     }
   }
@@ -651,14 +711,22 @@
     el.id = 'liveBadge';
     el.className = 'live-badge off';
     el.textContent = '实时 · 连接中';
+    /* 保存失败时徽标即重试入口：失败原因常驻 title，点击重新推送本地未落盘差异 */
+    el.addEventListener('click', () => {
+      if(state.pushFailed && window.__GwLiveHooks && typeof window.__GwLiveHooks.retryPush === 'function'){
+        window.__GwLiveHooks.retryPush();
+      }
+    });
     host.insertBefore(el, host.firstChild);
     return el;
   }
-  function setBadge(text, cls){
+  function setBadge(text, cls, title){
     const el = ensureBadge();
     if(!el) return;
     el.textContent = text;
     el.className = 'live-badge' + (cls ? (' ' + cls) : '');
+    el.title = title || '';
+    el.style.cursor = title ? 'pointer' : '';
   }
 
   function connectRealtime(){
@@ -712,15 +780,7 @@
       if(offlineChanged){
         /* 只就地刷新设备行圆点/离线文案与计数，不整树重建 + 模拟点击：
            否则后台 10s 轮询翻转在线状态时会把正在编辑的对象参数表单踢回测点表并触发未保存确认。 */
-        if(typeof syncDevRow === 'function'){
-          document.querySelectorAll('#tree .tree-row.dev').forEach(row => {
-            const devId = row.dataset.dev;
-            if(devId && deviceMeta[devId]) syncDevRow(devId, row);
-          });
-          if(typeof syncTreeCnt === 'function') syncTreeCnt();
-        }else if(typeof renderTree === 'function'){
-          renderTree();
-        }
+        syncOfflineViews();
       }
       if(typeof applyPointRuntime === 'function') applyPointRuntime();
       if(typeof syncStatus === 'function') syncStatus();
@@ -735,5 +795,5 @@
       /* 401 由登录层接管；其它网络抖动保持上一份数据，不打断界面 */
     }
   }
-  window.__GwLiveModel = { clearModels, ensureChannel, minIntervalSeconds, buildChannels, registerDevice, applyStatus, rebuildPointIndex, applyTemplates, applySystem, absSrcOfPoint, parseAbsSrc, findPointByAbsSrc, findPointAnywhere, backendFormulaToFront, frontFormulaToBackend, virtualToFrontPoint, applyVirtualPoints, buildModel, invalidateCaches, renderCurrentPage, rerender, applyRealtime, ensureBadge, setBadge, connectRealtime, stopPolling, startPolling, refreshStatus };
+  window.__GwLiveModel = { clearModels, ensureChannel, minIntervalSeconds, buildChannels, registerDevice, deviceOfflineOf, applyStatus, syncOfflineViews, rebuildPointIndex, applyTemplates, applySystem, absSrcOfPoint, parseAbsSrc, findPointByAbsSrc, findPointAnywhere, backendFormulaToFront, frontFormulaToBackend, virtualToFrontPoint, applyVirtualPoints, buildModel, invalidateCaches, renderCurrentPage, rerender, applyRealtime, ensureBadge, setBadge, connectRealtime, stopPolling, startPolling, refreshStatus };
 })();

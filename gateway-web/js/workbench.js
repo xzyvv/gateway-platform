@@ -128,7 +128,9 @@ function syncTreeCnt(){
   if(!ids.length){ el.textContent = '无设备'; el.title = '还没有配置任何设备'; return; }
   const online = ids.filter(id => {
     const m = deviceMeta[id];
-    return runtime.conn && runtime.collect && m.enabled !== '停用' && m.offline !== true;
+    return typeof isDeviceOnline === 'function'
+      ? isDeviceOnline(m)
+      : (runtime.conn && runtime.collect && m.enabled !== '停用' && m.offline !== true);
   }).length;
   el.textContent = `在线 ${online}/${ids.length}`;
   el.title = `在线采集中 ${online} 台 / 共 ${ids.length} 台设备`;
@@ -461,7 +463,6 @@ function syncPointContext(devId){
   const id = devId || (sel && sel.dataset.dev);
   const m = id && deviceMeta[id];
   if(!m || $('.points').classList.contains('obj-editing')){ box.hidden = true; return; }
-  const pts = devicePoints[id] || [];
   const st = pointContextStatus(m);
   box.hidden = false;
   const setText = (sel, text, title) => {
@@ -470,12 +471,11 @@ function syncPointContext(devId){
     el.textContent = text;
     if(title !== undefined) el.title = title;
   };
+  /* 协议 / 通道已在面包屑，点位计数已在工具栏与工具栏旁统计，这里只保留
+     当前设备名、运行状态与多选/设备参数入口，避免同一信息重复三处 */
   setText('#pcDevName', m.name || '—', m.name || '');
-  setText('#pcDevProto', m.drv || m.protoName || m.proto || '—', m.drv || m.protoName || '');
-  setText('#pcDevChannel', (typeof chNameOf === 'function' && chNameOf(m.chId)) || m.ch || '—');
   setText('#pcDevStatus', st.text);
   const dot = $('#pcDevDot'); if(dot) dot.className = st.cls;
-  setText('#pcDevCount', `${pts.length} 个点位 · ${pts.filter(p => p.en !== false).length} 个启用`);
   syncPointSelectionUI(id);
 }
 /* 配置说明条：按协议与虚拟点位情况生成对应口径，不再对所有协议写死同一句 */

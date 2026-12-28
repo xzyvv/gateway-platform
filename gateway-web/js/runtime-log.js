@@ -28,14 +28,24 @@ const valCellInner = p => {
 const qCellInner = p => runtime.collect
   ? '<span class="q-badge ' + qCls(p.q) + '" title="' + escHtml(qReasonText(p)) + '">' + escHtml(qText(p.q)) + '</span>'
   : '—';
-function applyPointRuntime(){
+/* pids 可选：实时批次只刷新被这次推送命中的行；单元格缓存命中时不写 DOM，
+   避免 1000 测点每秒整表重建 innerHTML 触发无谓的解析与重排 */
+function applyPointRuntime(pids){
+  const only = (pids && typeof pids.has === 'function' && pids.size) ? pids : null;
   $$('#pointRows tr').forEach(tr => {
     const p = devicePoints[tr.dataset.dev] && devicePoints[tr.dataset.dev][+tr.dataset.i];
     if(!p) return;
+    if(only && !only.has(String(p.pid || ''))) return;
     const vc = tr.querySelector('.val-cell');
-    if(vc) vc.innerHTML = valCellInner(p);
+    if(vc){
+      const html = valCellInner(p);
+      if(vc._gwHtml !== html){ vc._gwHtml = html; vc.innerHTML = html; }
+    }
     const qc = tr.querySelector('.q-cell');
-    if(qc) qc.innerHTML = qCellInner(p);
+    if(qc){
+      const html = qCellInner(p);
+      if(qc._gwHtml !== html){ qc._gwHtml = html; qc.innerHTML = html; }
+    }
   });
 }
 /* 状态栏文案与指示灯：连接与调试两个维度分别写明，不混成一个词 */
