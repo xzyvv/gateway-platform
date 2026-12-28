@@ -413,7 +413,6 @@ fn classify_write_uncertain(
 /// 读回核实。建链阶段失败按 [`CollectorError::BusClosed`] 上报（明确失败，可安全重试），
 /// 原始原因写入告警日志便于现场定位；本身已是明确失败的变体保持原样。
 #[cfg(any(
-    feature = "modbus",
     feature = "mc",
     feature = "s7comm",
     feature = "iec104",

@@ -300,7 +300,6 @@ fn write_outcome_maps_definite_failures() {
 
 /// 写路径建链失败：写帧未发出，必须归为明确失败（BusClosed），不得误判 WriteUncertain。
 #[cfg(any(
-    feature = "modbus",
     feature = "mc",
     feature = "s7comm",
     feature = "iec104",

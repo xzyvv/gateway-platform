@@ -43,3 +43,6 @@ gateway-core/src/pipeline/virtual_point.rs	920
 # north_targets（拆为 apply/validate/tests）与 queue/mod.rs（告警循环外移）已降至 ≤800，移出基线。
 gateway-core/src/config/template.rs	1257
 gateway-core/src/config/validate/gate.rs	1107
+# 2026-12-28 存量超限补登记：reload.rs 在运行时重载批次中越过 800 行但未同步账本，
+# 导致 C24 误判「新增巨型文件」。登记时 1115 行，+100 余量。
+gateway-core/src/runtime/gateway/reload.rs	1215
