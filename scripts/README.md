@@ -36,7 +36,31 @@
 
 OPC UA 运行：`cargo run -p gateway-core --example opcua_sim_server -- --port 4840`。
 
-Modbus RTU、DLT645、CJT188、IEC101 为串口协议，需要虚拟串口对（如 com0com / socat pty）才能与网关联调，暂未提供独立模拟器。
+### 串口协议模拟器（Windows PowerShell 零依赖）
+
+以下脚本仅依赖 Windows PowerShell 5+ 与 .NET 内置 `System.IO.Ports.SerialPort`，不依赖 Node/npm。串口协议需要虚拟串口对才能与网关联调：Windows 安装 `com0com` 创建一对互联端口（如 `COM10 ↔ COM11`），网关 `bus.port_name` 配一端、脚本 `-Port` 配另一端；Linux 可用 `socat` 创建 pty 对。网关与脚本的串口参数（波特率/校验/数据位/停止位）必须一致，脚本默认 `9600 8N1`，可用 `-BaudRate`/`-Parity`/`-DataBits`/`-StopBits` 调整。
+
+| 协议 | 脚本 | 默认串口参数 | 示例点位与说明 |
+|------|------|--------------|----------------|
+| Modbus RTU | `scripts/sim/modbus-rtu-slave.ps1` | `9600 8N1`，从站地址 1 | 保持寄存器 `0=100,1=200`，输入寄存器 `0=4242,1=111`；支持 FC01/02/03/04/05/06/15/16 |
+| DLT645 | `scripts/sim/dlt645-slave.ps1` | `9600 8N1`，表地址 `000000000001` | 版本 `2007`/`1997`；读数据默认明文值 `00 00 12 34`（配 `u32`/`ABCD` 读回 `0x1234=4660`）；支持 0x01/0x04/0x0C/0x13 |
+| CJT188 | `scripts/sim/cjt188-slave.ps1` | `9600 8N1`，表地址 `00000001234567` | 方言 `vendor7`（网关 `variant` 留空/默认）或 `2004`（网关 `variant="2004"`）；默认值 `34 12 00 00`（BCD `1234.0`）；支持 0x01/0x04/0x15 |
+| IEC101 | `scripts/sim/iec101-slave.ps1` | `9600 8N1`，链路/ASDU 地址 1，`AddrLen=2` | IOA `100`=42.5、`101`=-7.25；支持复位链路、总召唤、一级/二级数据轮询、控制命令确认 |
+
+```powershell
+powershell -ExecutionPolicy Bypass -File scripts/sim/modbus-rtu-slave.ps1 -Port COM11
+powershell -ExecutionPolicy Bypass -File scripts/sim/dlt645-slave.ps1 -Port COM11
+powershell -ExecutionPolicy Bypass -File scripts/sim/cjt188-slave.ps1 -Port COM11
+powershell -ExecutionPolicy Bypass -File scripts/sim/iec101-slave.ps1 -Port COM11
+
+# 无串口环境下先做帧级自测
+powershell -ExecutionPolicy Bypass -File scripts/sim/modbus-rtu-slave.ps1 -SelfTest
+powershell -ExecutionPolicy Bypass -File scripts/sim/dlt645-slave.ps1 -SelfTest
+powershell -ExecutionPolicy Bypass -File scripts/sim/cjt188-slave.ps1 -SelfTest
+powershell -ExecutionPolicy Bypass -File scripts/sim/iec101-slave.ps1 -SelfTest
+```
+
+`com0com` 安装：使用带签名的版本并以管理员权限运行安装程序，用自带 Setup 工具创建/改名端口对（如 `COM10 ↔ COM11`），安装后 `[System.IO.Ports.SerialPort]::GetPortNames()` 能看到两个端口即可。Windows 11 上 `3.0.0.0` 的驱动可能因签名报 Code 52，推荐使用 `2.2.2.0 x64 signed` 版本。DLT645/CJT188 现场表计常见 `2400/Even`，如网关配置为此参数，脚本也需同步加 `-BaudRate 2400 -Parity Even`。
 
 **何时用这里：** 需要同时操作多个子项目、或扫描整个仓库一致性时。
 
