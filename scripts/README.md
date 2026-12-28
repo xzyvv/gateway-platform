@@ -21,6 +21,23 @@
 | `check_coverage.py` | 后端覆盖率"防回落地板"：解析 `lcov.info` 并按目录分桶（core 各模块 / api/web / total），低于阈值即退出码 1（CI 门禁）；`--print` 只打印实测值。分目录 thresholds 口径——下取整留约 3pp 余量，补测试只许上调不许下调。后端 lcov 无分支数据（`BRF` 恒 0），故只对 lines / functions 设阈值 |
 | `clean-targets.ps1` | 清理 Rust 构建产物：仓库根 `target/`（`-KeepRelease` 保留 release 产物）+ Trae 智能体会话沙箱（`%APPDATA%\...\work-mode-projects\`）里散落的 `target` / `*_target` 目录；`-DryRun` 只统计不删。删除走 `\\?\` 长路径接口，规避 Windows MAX_PATH 260 字符限制 |
 
+### 南向协议模拟器
+
+用于本地联调网关南向采集，均无第三方依赖、`--help` 查看参数，SIGINT/SIGTERM 退出：
+
+| 协议 | 脚本 | 默认监听 | 示例点位 |
+|------|------|----------|----------|
+| Modbus TCP | `scripts/smoke/modbus-slave.mjs`（模块导出） / 前端「协议工具箱 → 从站模拟器」 | `127.0.0.1:502`（由调用方指定） | 见 `startSlave` 参数 |
+| IEC104 | `scripts/sim/iec104-slave.mjs` | `127.0.0.1:2404` | IOA `100`=42.5、`101`=-7.25；支持总召唤/对时/控制命令 |
+| S7comm | `scripts/sim/s7comm-slave.mjs` | `127.0.0.1:102` | `DB1.DBD0`=42.5、`DB1.DBW4`=123、`MW0`=456 |
+| MC（三菱） | `scripts/sim/mc-slave.mjs` | `127.0.0.1:5000` | `D100`=1234、`D200`(f32)=1.5、`D0`=42、`M10`=1；支持 3E/4E |
+| BACnet/IP | `scripts/sim/bacnet-device.mjs` | `127.0.0.1:47808`（UDP） | `analog-input:1`=12.5、`analog-value:100`=3.25、`analog-output:5`=0 |
+| OPC UA | `gateway-core/examples/opcua_sim_server.rs` | `opc.tcp://127.0.0.1:4840/` | `ns=2;s=Value`=42.5（每秒递增）、`ReadOnly`=12.5、`Temperature`=22.5 |
+
+OPC UA 运行：`cargo run -p gateway-core --example opcua_sim_server -- --port 4840`。
+
+Modbus RTU、DLT645、CJT188、IEC101 为串口协议，需要虚拟串口对（如 com0com / socat pty）才能与网关联调，暂未提供独立模拟器。
+
 **何时用这里：** 需要同时操作多个子项目、或扫描整个仓库一致性时。
 
 ## 构建产物目录约定
