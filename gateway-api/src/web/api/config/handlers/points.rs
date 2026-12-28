@@ -513,53 +513,60 @@ fn validate_point(payload: &PointPayload, cfg: &GatewayConfig) -> GatewayResult<
             &payload.protocol,
         )));
     }
-    if let Some(msg) = gateway_core::config::point_interval_error(payload.interval) {
-        return Err(GatewayError::Config(msg));
-    }
-    // ROI-11: 点位级读超时范围与 core 校验同源（1~600000 ms）
-    if let Some(ms) = payload.timeout_ms {
-        if let Some(msg) = gateway_core::config::point_timeout_error(ms) {
-            return Err(GatewayError::Config(msg));
-        }
-    }
     // 采集周期必须小于北向上报周期：与 update_point / validate_cycle_conflict 三处同源。
-    // 旧实现硬编码 60s，与可配置的 mqtt.publish_interval 脱节，现按实际配置判定。
     if cfg.north_publish_enabled() && payload.interval >= cfg.mqtt.publish_interval {
         return Err(GatewayError::Config(format!(
             "采集周期必须小于北向上报周期（当前 {}s）",
             cfg.mqtt.publish_interval
         )));
     }
-    // Bug 228: 显式 scale=0 会让采集值恒等于 offset（读路径 raw*scale+offset），
-    // 且与写路径 reverse_convert（把 0 当作"不缩放"）语义相反，必须拒绝而非静默归零。
-    if let Some(s) = payload.scale {
-        if let Some(msg) = gateway_core::config::point_scale_error(s) {
-            return Err(GatewayError::Config(msg));
-        }
-    }
-    // CT/PT 变比必须 > 0：与 GatewayConfig 的 validate_ratio 同源，提前给出明确字段名。
-    for (name, ratio) in [
-        ("ct_ratio", payload.ct_ratio),
-        ("pt_ratio", payload.pt_ratio),
-    ] {
-        if let Some(r) = ratio {
-            if let Some(msg) = gateway_core::config::point_ratio_error(name, r) {
-                return Err(GatewayError::Config(msg));
-            }
-        }
-    }
-    // 功能码必须符合所属协议的语义：与 config/validate/gate.rs 的结构级校验同源。
-    if let Some(msg) =
-        gateway_core::config::point_function_code_error(&payload.protocol, payload.function_code)
+    // 其余点位语义规则统一来自 core 的单一来源 `point_semantic_errors`：
+    // 与 validate_all / validate_expanded_points / validate_template 同口径，
+    // 不再在此维护第二份阈值、协议分流或提示文案。
+    let view = gateway_core::config::PointConfig {
+        id: payload.id.clone(),
+        bus: payload.bus.clone(),
+        protocol: payload.protocol.clone(),
+        address: payload.address.clone(),
+        slave_id: payload.slave_id,
+        address_num: payload.address_num,
+        data_id: payload.data_id.clone(),
+        function_code: payload.function_code,
+        data_type: payload.data_type.clone(),
+        byte_order: payload.byte_order.clone(),
+        register_count: payload.register_count,
+        interval: payload.interval,
+        timeout_ms: payload.timeout_ms,
+        scale: payload.scale.unwrap_or(1.0),
+        offset: payload.offset.unwrap_or(0.0),
+        formula: payload.formula.clone(),
+        ct_ratio: payload.ct_ratio,
+        pt_ratio: payload.pt_ratio,
+        report_policy: payload.report_policy.clone(),
+        unit: payload.unit.clone(),
+        write_min: payload.write_min,
+        write_max: payload.write_max,
+        enabled: payload.enabled.unwrap_or(true),
+        ..Default::default()
+    };
+    let ctx = gateway_core::config::PointRuleContext {
+        cjt188_di_digits_len: gateway_core::config::cjt188_di_len_for_bus(
+            &payload.protocol,
+            &payload.bus,
+            &cfg.buses,
+        ),
+        include_field_validators: true,
+    };
+    if let Some(msg) = gateway_core::config::point_semantic_errors(&view, &ctx)
+        .into_iter()
+        .next()
     {
-        return Err(GatewayError::Config(format!(
-            "{msg}；功能码写错会长期采不到值或写错寄存器"
-        )));
-    }
-    if let Some(policy) = &payload.report_policy {
-        if let Some(msg) = policy.semantic_errors("report_policy").into_iter().next() {
-            return Err(GatewayError::Config(msg));
-        }
+        let msg = if msg.contains("function_code") {
+            format!("{msg}；功能码写错会长期采不到值或写错寄存器")
+        } else {
+            msg
+        };
+        return Err(GatewayError::Config(msg));
     }
     Ok(())
 }

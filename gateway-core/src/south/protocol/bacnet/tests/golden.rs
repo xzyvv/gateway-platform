@@ -54,6 +54,21 @@ fn golden_bacnet_write_property_ack_decode() {
     frames::parse_write_property_ack(&loaded, 7).expect("golden SimpleACK 必须判成功");
 }
 
+/// COVNotification（AI:1 ← 7.5）APDU 逐字节锁定并解码
+#[test]
+fn golden_bacnet_cov_notification_decode() {
+    let oid = ((OBJECT_ANALOG_INPUT as u32) << 22) | 1;
+    let apdu = build_cov_notification_apdu(oid, 7.5);
+    crate::south::protocol::golden::assert_golden("bacnet/cov_notification_ai1.hex", &apdu);
+
+    let loaded = crate::south::protocol::golden::load("bacnet/cov_notification_ai1.hex");
+    let n =
+        frames::parse_cov_notification_apdu(&loaded).expect("golden COVNotification 必须可解析");
+    assert_eq!(n.monitored_object_id, oid);
+    assert!((n.value - 7.5).abs() < 1e-6);
+    assert_eq!(n.quality, Quality::Good);
+}
+
 #[test]
 fn test_parse_object_address() {
     let (t, i) = BacnetCollector::parse_object_address("analog-input:1").unwrap();

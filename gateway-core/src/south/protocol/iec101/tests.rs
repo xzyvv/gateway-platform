@@ -16,6 +16,7 @@ use crate::config::{BusConfig, PointConfig};
 use crate::engine::metrics::Metrics;
 use crate::engine::model::Quality;
 use crate::south::bus::{BusDeps, BusManager, FrameBuffer, SerialHandle};
+use crate::south::protocol::common::asdu::{parse_asdu_checked, AsduDecode, IoaDataMap};
 use crate::south::protocol::Collector;
 
 // ============================================================
@@ -709,6 +710,52 @@ fn golden_iec101_interrogation_addr_len_2() {
         one.len() + 1,
         "公共地址 2 字节形态的帧长应比 1 字节形态多 1"
     );
+}
+
+/// 请求一级数据（写确认轮询）固定帧逐字节锁定
+#[test]
+fn golden_iec101_request_class1_fcb1() {
+    let f = request_class1(1, true);
+    crate::south::protocol::golden::assert_golden("iec101/request_class1_fcb1.hex", &f);
+    match parse_frame(&f).expect("class1 固定帧必须可解析") {
+        Ft12Frame::Fixed { control, addr } => {
+            assert_eq!(addr, 1);
+            assert_eq!(control, f[1]);
+        }
+        other => panic!("期望固定帧，实际 {other:?}"),
+    }
+}
+
+/// 从站可变帧响应（单点遥信 M_SP_NA_1）逐字节锁定并验证 ASDU 解码
+#[test]
+fn golden_iec101_variable_response_single_point() {
+    // ASDU: type=1(M_SP_NA_1), VSQ=1, COT=0x14(总召唤), CA=1, IOA=100, SIQ=1(ON)
+    let asdu = vec![0x01, 0x01, 0x14, 0x00, 0x01, 0x64, 0x00, 0x00, 0x01];
+    let f = build_variable_frame(0x08, 1, &asdu);
+    crate::south::protocol::golden::assert_golden("iec101/variable_response_single_point.hex", &f);
+
+    let loaded = crate::south::protocol::golden::load("iec101/variable_response_single_point.hex");
+    match parse_frame(&loaded).expect("golden 可变帧必须可解析") {
+        Ft12Frame::Variable {
+            control,
+            addr,
+            asdu,
+        } => {
+            assert_eq!(control, 0x08);
+            assert_eq!(addr, 1);
+            assert_eq!(asdu, f[6..f.len() - 2], "ASDU 必须逐字节一致");
+            let mut map = IoaDataMap::new();
+            let decoded = parse_asdu_checked(&asdu, &mut map, 1);
+            assert!(
+                matches!(decoded, AsduDecode::Decoded),
+                "ASDU 应可解码: {decoded:?}"
+            );
+            let (v, q, _, _) = map.get(&100).expect("IOA 100 必须解码出值");
+            assert_eq!(*v, 1.0);
+            assert_eq!(*q, Quality::Good);
+        }
+        other => panic!("期望可变帧，实际 {other:?}"),
+    }
 }
 
 // ============================================================

@@ -830,6 +830,29 @@ fn expanded_points_validate_addressing_decode_and_formula_semantics() {
     assert!(crate::config::validate_expanded_points(&[ok], 0, &mqtt, &[]).is_empty());
 }
 
+/// 单一来源回归：展开点位与手工点位共用 `point_semantic_errors`，
+/// 原先仅在手工门禁/模板校验覆盖的字段规则（scale / 写入范围 / 单位）同样生效。
+#[test]
+fn expanded_points_use_shared_point_rules_for_field_validators() {
+    let mqtt = GatewayConfig::default().mqtt;
+
+    let mut bad_scale = tpl_point("p-scale", 5);
+    bad_scale.scale = 0.0;
+    let errs = crate::config::validate_expanded_points(&[bad_scale], 0, &mqtt, &[]);
+    assert!(errs.iter().any(|e| e.contains("scale")), "{errs:?}");
+
+    let mut bad_range = tpl_point("p-range", 5);
+    bad_range.write_min = Some(10.0);
+    bad_range.write_max = Some(1.0);
+    let errs = crate::config::validate_expanded_points(&[bad_range], 0, &mqtt, &[]);
+    assert!(errs.iter().any(|e| e.contains("write_min")), "{errs:?}");
+
+    let mut bad_unit = tpl_point("p-unit", 5);
+    bad_unit.unit = Some(" V ".into());
+    let errs = crate::config::validate_expanded_points(&[bad_unit], 0, &mqtt, &[]);
+    assert!(errs.iter().any(|e| e.contains("unit")), "{errs:?}");
+}
+
 /// 手工点位 formula 语法非法必须在保存/启动校验期拒绝。
 #[test]
 fn point_formula_syntax_is_validated() {

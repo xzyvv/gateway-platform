@@ -29,3 +29,22 @@ fn golden_s7comm_szl_request_component_id() {
     let f = frames::build_szl_request(SZL_ID_COMPONENT_ID, 1, 1);
     crate::south::protocol::golden::assert_golden("s7comm/szl_request_component_id.hex", &f);
 }
+
+/// S7Comm Read Var（FUNC_READ 0x04）请求：DB1.DBD0 REAL，pdu_ref=1
+#[test]
+fn golden_s7comm_read_var_db1_dbd0_real() {
+    let f = frames::build_read_var(AREA_DB, 1, 0, 0, S7DataType::Real, 1);
+    crate::south::protocol::golden::assert_golden("s7comm/read_var_db1_dbd0_real.hex", &f);
+}
+
+/// S7Comm Read Var 成功响应（Ack-Data，REAL 23.5）必须解码出正确值
+#[test]
+fn golden_s7comm_read_resp_real_decode() {
+    let frame = s7_read_ack_body_multi(&23.5f32.to_be_bytes(), 0x08, 1);
+    crate::south::protocol::golden::assert_golden("s7comm/read_resp_real.hex", &frame);
+    let loaded = crate::south::protocol::golden::load("s7comm/read_resp_real.hex");
+    frames::check_pdu_ref(&loaded, 1).expect("golden 响应 pdu_ref 必须匹配");
+    let v = frames::parse_read_response(&loaded, S7DataType::Real)
+        .expect("golden Read Var 响应必须可解析");
+    assert!((v - 23.5).abs() < 1e-6, "解码值应为 23.5，实际 {v}");
+}

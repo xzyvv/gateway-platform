@@ -60,3 +60,35 @@ fn golden_iec104_clock_sync_ca2() {
     let asdu = build_clock_sync_asdu(0x0001, 2, &dt);
     crate::south::protocol::golden::assert_golden("iec104/clock_sync_ca2.hex", &asdu);
 }
+
+/// S 帧确认（N(R)=5）逐字节锁定
+#[test]
+fn golden_iec104_sframe_ack() {
+    let frame = build_sframe(5);
+    crate::south::protocol::golden::assert_golden("iec104/sframe_ack.hex", &frame);
+    assert_eq!(frame[0], 0x68);
+    assert_eq!(frame[1], 0x04);
+    assert_eq!(frame[2], 0x01, "S 帧控制域首字节固定 0x01");
+}
+
+/// 从站上送的单点遥信 ASDU（M_SP_NA_1，CA=2 字节）逐字节锁定并解码
+#[test]
+fn golden_iec104_single_point_asdu_ca2_decode() {
+    // type=1, VSQ=1, COT=3(spontaneous), CA=2, IOA=100, SIQ=1(ON)
+    let asdu = vec![0x01, 0x01, 0x03, 0x00, 0x02, 0x00, 0x64, 0x00, 0x00, 0x01];
+    crate::south::protocol::golden::assert_golden("iec104/single_point_asdu_ca2.hex", &asdu);
+
+    let loaded = crate::south::protocol::golden::load("iec104/single_point_asdu_ca2.hex");
+    let mut map = crate::south::protocol::common::asdu::IoaDataMap::new();
+    let decoded = parse_asdu_checked(&loaded, &mut map, 2);
+    assert!(
+        matches!(
+            decoded,
+            crate::south::protocol::common::asdu::AsduDecode::Decoded
+        ),
+        "golden 单点 ASDU 应可解码: {decoded:?}"
+    );
+    let (v, q, _, _) = map.get(&100).expect("IOA 100 必须解码出值");
+    assert_eq!(*v, 1.0);
+    assert_eq!(*q, crate::engine::model::Quality::Good);
+}

@@ -780,3 +780,159 @@ fn parse_dlt645_response_random_bytes_never_panics() {
     }
     assert!(parse_dlt645_response(&[], &PROP_ADDR, Dlt645Version::V2007).is_err());
 }
+
+// =========================================================================
+// Golden 补充：写数据请求 / 写响应
+// =========================================================================
+
+/// 2007 写数据请求（CTRL=0x04）：DI 反转 +0x33，写值 1234(u32 ABCD) +0x33
+#[test]
+fn golden_v2007_write_data_request() {
+    let addr = golden_addr();
+    let mut di = parse_data_id("00010000").expect("DI 解析失败");
+    di.reverse();
+    for b in di.iter_mut() {
+        *b = b.wrapping_add(0x33);
+    }
+    let mut data = di;
+    let mut value =
+        encode_dlt_value(&point_for_codec("u32", "ABCD"), 1234.0, 4).expect("u32 编码失败");
+    for b in value.iter_mut() {
+        *b = b.wrapping_add(0x33);
+    }
+    data.extend_from_slice(&value);
+    let f = build_dlt645_frame(&addr, 0x04, &data, Dlt645Version::V2007);
+    crate::south::protocol::golden::assert_golden("dlt645/v2007_write_data_request.hex", &f);
+}
+
+/// 2007 写数据成功响应（CTRL=0x84）：DI 回显 + STATUS=0（+0x33）
+#[tokio::test]
+async fn golden_v2007_write_data_response_ok() {
+    let addr = golden_addr();
+    let di_plain: Vec<u8> = {
+        let mut di = parse_data_id("00010000").expect("DI 解析失败");
+        di.reverse();
+        di
+    };
+    let mut wire: Vec<u8> = di_plain.iter().map(|b| b.wrapping_add(0x33)).collect();
+    wire.push(0x00u8.wrapping_add(0x33));
+    let f = build_dlt645_frame(&addr, 0x84, &wire, Dlt645Version::V2007);
+    crate::south::protocol::golden::assert_golden("dlt645/v2007_write_data_response.hex", &f);
+
+    let loaded = crate::south::protocol::golden::load("dlt645/v2007_write_data_response.hex");
+    let c = Dlt645Collector::new("dlt645_golden_write", dead_serial_bus("COM9991"));
+    c.parse_write_status_response(&loaded, &addr, 0x84, true, Some(&di_plain))
+        .expect("golden 写成功响应必须判为成功");
+}
+
+// =========================================================================
+// 仿真从站端到端：真实总线事务循环 + 内存串口桩
+// =========================================================================
+
+fn dlt_sim_bus() -> (
+    std::sync::Arc<crate::south::bus::BusManager>,
+    tokio::io::DuplexStream,
+) {
+    use crate::config::BusConfig;
+    use crate::engine::metrics::Metrics;
+    use crate::south::bus::{BusDeps, BusManager, SerialHandle};
+    use std::sync::Arc;
+
+    let (gw, dev) = tokio::io::duplex(4096);
+    let cfg = BusConfig {
+        port_name: "dlt645-sim".into(),
+        protocol: "dlt645".into(),
+        timeout_ms: 500,
+        retry_count: Some(0),
+        retry_delay_ms: Some(0),
+        ..Default::default()
+    };
+    let bus = Arc::new(BusManager::spawn_with(
+        &cfg,
+        Some(SerialHandle::from_stream(gw)),
+        Arc::new(Metrics::new()),
+        BusDeps::production(),
+    ));
+    (bus, dev)
+}
+
+/// 仿真 DLT645 从站：按控制码回读数据/写数据/写地址响应（2007 变体）。
+async fn run_dlt645_slave(mut dev: tokio::io::DuplexStream) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut buf: Vec<u8> = Vec::new();
+    let mut tmp = [0u8; 256];
+    loop {
+        if let Some(pos) = buf.iter().position(|&b| b == 0x68) {
+            if pos > 0 {
+                buf.drain(..pos);
+            }
+        } else {
+            buf.clear();
+        }
+        if buf.len() >= 12 {
+            let len = buf[9] as usize;
+            let total = 12 + len;
+            if buf.len() >= total {
+                let frame: Vec<u8> = buf.drain(..total).collect();
+                let addr: [u8; 6] = frame[1..7].try_into().expect("addr");
+                let ctrl = frame[8];
+                let data = &frame[10..10 + len];
+                let (resp_ctrl, resp_data) = match ctrl {
+                    0x01 => {
+                        let mut d = data.to_vec();
+                        for b in [0x00u8, 0x00, 0x12, 0x34] {
+                            d.push(b.wrapping_add(0x33));
+                        }
+                        (0x81, d)
+                    }
+                    0x04 => {
+                        let mut d = data[..4.min(data.len())].to_vec();
+                        d.push(0x33);
+                        (0x84, d)
+                    }
+                    0x0C => (0x8C, vec![0x33]),
+                    _ => (ctrl | 0x80, vec![0x33]),
+                };
+                let resp = build_dlt645_frame(&addr, resp_ctrl, &resp_data, Dlt645Version::V2007);
+                if dev.write_all(&resp).await.is_err() {
+                    break;
+                }
+                let _ = dev.flush().await;
+                continue;
+            }
+        }
+        match dev.read(&mut tmp).await {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+            Err(_) => break,
+        }
+    }
+}
+
+#[tokio::test]
+async fn dlt645_simulated_slave_read_and_write_end_to_end() {
+    let (bus, dev) = dlt_sim_bus();
+    tokio::spawn(run_dlt645_slave(dev));
+    let c = Dlt645Collector::new("dlt645-sim", bus);
+
+    let point = PointConfig {
+        id: "p1".into(),
+        bus: "dlt645-sim".into(),
+        protocol: "dlt645".into(),
+        address: "1".into(),
+        data_id: Some("00010000".into()),
+        data_type: Some("u32".into()),
+        byte_order: Some("ABCD".into()),
+        interval: 1,
+        scale: 1.0,
+        ..Default::default()
+    };
+    let dp = c.read(&point).await.expect("仿真从站读必须成功");
+    assert_eq!(dp.value, 0x1234 as f64);
+    assert_eq!(dp.quality, Quality::Good);
+
+    let mut wp = point.clone();
+    wp.function_code = Some(0x04);
+    c.write(&wp, 1234.0).await.expect("仿真从站写必须成功");
+}

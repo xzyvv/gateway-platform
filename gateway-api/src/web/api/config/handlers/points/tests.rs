@@ -223,6 +223,37 @@ fn validate_point_rejects_non_finite_scale_and_out_of_range_fields() {
     assert!(validate_point(&p, &cfg).is_err(), "timeout_ms=0 应被拒");
 }
 
+/// 单一来源回归：API 写入口复用 core `point_semantic_errors`，原先只在
+/// `validate_all` 拦截的规则（Modbus 地址区间、表计 DI、写入范围）也在此提前拒绝。
+#[test]
+fn validate_point_reuses_core_point_rules() {
+    let cfg = GatewayConfig::default();
+
+    let mut overflow = payload_with_scale(None);
+    overflow.address_num = Some(65535);
+    overflow.data_type = Some("f32".into());
+    let err = validate_point(&overflow, &cfg).expect_err("Modbus 地址区间越界应被拒");
+    assert!(err.message().contains("越界"), "实际: {}", err.message());
+
+    let mut meter = payload_with_scale(None);
+    meter.protocol = "dlt645".into();
+    meter.function_code = Some(0x04);
+    meter.address = "1".into();
+    meter.data_id = None;
+    let err = validate_point(&meter, &cfg).expect_err("表计读点缺 data_id 应被拒");
+    assert!(err.message().contains("data_id"), "实际: {}", err.message());
+
+    let mut write_range = payload_with_scale(None);
+    write_range.write_min = Some(10.0);
+    write_range.write_max = Some(1.0);
+    let err = validate_point(&write_range, &cfg).expect_err("写入上下限倒挂应被拒");
+    assert!(
+        err.message().contains("write_min"),
+        "实际: {}",
+        err.message()
+    );
+}
+
 fn trash_entry(id: &str, deleted_at_ms: i64) -> PointTrashEntry {
     PointTrashEntry {
         point: PointConfig {

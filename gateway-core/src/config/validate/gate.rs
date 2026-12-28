@@ -8,6 +8,7 @@ use validator::ValidationErrors;
 use crate::config::{BusConfig, GatewayConfig, MqttConfig, PointConfig};
 
 use super::field::{uses_numeric_decode, validate_byte_order};
+use super::point_rules::{cjt188_di_len_for_bus, point_semantic_errors, PointRuleContext};
 
 /// 递归展开 validator 的错误树（含嵌套结构体 `Struct` 与列表 `List`），
 /// 输出 `路径: 消息` 形式的可读错误列表。
@@ -116,23 +117,10 @@ impl GatewayConfig {
                     errors.push(format!("devices[{i}].bus 不能为空"));
                 }
                 if super::meter_di::is_meter_protocol(&d.protocol) {
-                    let max_addr_digits = if d.protocol.eq_ignore_ascii_case("dlt645") {
-                        12
-                    } else {
-                        14
-                    };
-                    if d.address.is_empty() {
-                        errors.push(format!(
-                            "devices[{i}] ({}) address 不能为空：{} 需要表计通信地址",
-                            d.name, d.protocol
-                        ));
-                    } else if !d.address.chars().all(|c| c.is_ascii_digit())
-                        || d.address.len() > max_addr_digits
+                    if let Some(msg) =
+                        super::meter_di::meter_address_format_error(&d.protocol, &d.address)
                     {
-                        errors.push(format!(
-                            "devices[{i}] ({}) address '{}' 格式非法：{} 通信地址必须是纯数字 BCD，且不超过 {} 位",
-                            d.name, d.address, d.protocol, max_addr_digits
-                        ));
+                        errors.push(format!("devices[{i}] ({}) {msg}", d.name));
                     }
                 }
                 // 设备级 byte_order 覆盖同样只对数值解码族有意义（字段级校验
@@ -158,17 +146,12 @@ impl GatewayConfig {
                 }
             }
         }
-        // 上报策略语义校验：全局默认策略 + 每个点位显式策略。
+        // 上报策略语义校验：全局默认策略；点位显式策略由点位规则聚合器统一校验。
         errors.extend(
             self.reporting
                 .default_policy
                 .semantic_errors("reporting.default_policy"),
         );
-        for (i, p) in self.points.iter().enumerate() {
-            if let Some(policy) = &p.report_policy {
-                errors.extend(policy.semantic_errors(&format!("points[{i}].report_policy")));
-            }
-        }
         // P0-3：`BusConfig.opcua` 为 `Option<OpcUaClientConfig>`，validator 0.18 不为
         // `Option<T>` 实现 `Validate`，`#[validate(nested)]` 不生效，必须手动展开；
         // 另补跨字段语义校验（auth 与 username/password、策略与模式/证书的配套关系）。
@@ -193,8 +176,6 @@ impl GatewayConfig {
         }
         errors.extend(self.validate_point_id_uniqueness());
         errors.extend(self.validate_global_identity());
-        // 单位格式：只挡超长 / 控制字符 / 首尾空白，不做白名单（存量历史写法不能被拒）。
-        errors.extend(self.validate_units());
         // 队列行数上限：范围 + 与背压/容量压力阈值的顺序（阈值定义在队列内核）
         errors.extend(self.queue.semantic_errors());
         errors.extend(self.logging.semantic_errors());
@@ -336,26 +317,6 @@ impl GatewayConfig {
                     } else {
                         names.insert(name, i);
                     }
-                }
-            }
-        }
-        errs
-    }
-
-    /// 单位格式校验：只挡明确有害的值（超长 / 控制字符 / 首尾空白），不做白名单。
-    ///
-    /// 存量配置里存在 `kVar` / `m³` / `℃` 这类历史写法，按白名单拒绝会让网关起不来；
-    /// 「不在推荐清单」只由配置体检给告警，见 `validate::report`。
-    fn validate_units(&self) -> Vec<String> {
-        let mut errs = Vec::new();
-        for p in &self.points {
-            if let Some(unit) = p.unit.as_deref() {
-                if let Err(msg) = crate::config::validate_unit(unit) {
-                    errs.push(format!(
-                        "points[{}] ({}) unit: {msg}",
-                        p.id,
-                        p.name.as_deref().unwrap_or("<未命名>")
-                    ));
                 }
             }
         }
@@ -514,99 +475,19 @@ impl GatewayConfig {
             }
         }
 
-        // 点位级别校验：interval 范围 + Modbus register_count 上限
+        // 点位级别语义校验统一走 `point_semantic_errors`（手工/展开/模板/API 单一来源）。
+        // `include_field_validators=false`：timeout/scale/ct_ratio/pt_ratio 已由
+        // `PointConfig` 的字段级 validator 覆盖，避免同一条错误重复上报。
         for p in &self.points {
-            if let Some(msg) = crate::config::point_interval_error(p.interval) {
-                errs.push(format!("point '{}' {msg}", p.id));
-            }
-            // V-4：Modbus 采集器只认 `address_num`（`address` 字符串不参与寻址），
-            // 缺失时 `unwrap_or(0)` 会静默读 0 号寄存器——值与设备真实数据无关。
-            if let Some(msg) = crate::config::point_address_num_error(&p.protocol, p.address_num) {
-                errs.push(format!("point '{}' {msg}", p.id));
-            }
-            if let Some(msg) =
-                crate::config::point_register_count_error(&p.protocol, p.register_count)
-            {
-                errs.push(format!("point '{}' {msg}", p.id));
-            }
-            if let Some(msg) = crate::config::point_modbus_span_error(p) {
-                errs.push(format!("point '{}' {msg}", p.id));
-            }
-            // V-4：数值解码族（modbus/mc/dlt645/cjt188）的 data_type/byte_order
-            // 必须能被解析器识别。旧实现非法值静默落进 None / Abcd —— data_type 走
-            // `unwrap_or(U16)`、byte_order 走默认 ABCD，采集值「有数但全错」，且与设备
-            // 离线难以区分。其它协议（iec104/s7comm/…）的 data_type 自带语义，不在此校验。
-            if let Some(msg) =
-                crate::config::point_data_type_error(&p.protocol, p.data_type.as_deref())
-            {
-                errs.push(format!("point '{}' {msg}", p.id));
-            }
-            // byte_order 只对数值解码族有意义；其它协议（iec104/s7comm/opcua）
-            // 若带历史遗留 byte_order，不应被判非法而拒绝加载。
-            if let Some(msg) =
-                crate::config::point_byte_order_error(&p.protocol, p.byte_order.as_deref())
-            {
-                errs.push(format!(
-                    "point '{}' byte_order '{}' 非法：{}",
-                    p.id,
-                    p.byte_order.as_deref().unwrap_or("").trim(),
-                    msg
-                ));
-            }
-            // 功能码必须符合所属协议的语义。
-            //
-            // 旧实现把 Modbus 的白名单（1~6/15/16）套在所有协议上：DLT645 的
-            // 写通信地址(0x0C=12)、写密码(0x0F=15) 与 CJT188 的写通信地址(0x15=21)
-            // 全被判为非法配置，根本存不进去；反过来 Modbus 点位配上 DLT645 的
-            // 控制码又会被静默写错。功能码的语义随协议而变，只能按协议分流校验
-            // （字段级 `#[validate(custom)]` 拿不到 protocol，故放在结构级）。
-            if let Some(msg) =
-                crate::config::point_function_code_error(&p.protocol, p.function_code)
-            {
-                errs.push(format!("point '{}' {msg}", p.id));
-            }
-            // 表计点位（DLT645/CJT188）DI 与通信地址必须配置完整且格式合法：
-            // 旧实现只在模板展开点位检查非空 DI，手工点位缺 DI / 地址非数字要等到
-            // 运行期建帧才报错，且非法 hex/位数被静默丢弃字符后读错 DI。
-            // 停用点位不参与采集，表计 DI/地址门禁只约束启用点位（存量坏点位
-            // 可先停用保留，不影响网关启动与保存）。
-            if p.enabled && super::meter_di::is_meter_protocol(&p.protocol) {
-                let cjt_len = if p.protocol.eq_ignore_ascii_case("cjt188") {
-                    let variant = self
-                        .buses
-                        .iter()
-                        .find(|b| b.port_name.trim() == p.bus.trim())
-                        .and_then(|b| b.variant.as_deref());
-                    Some(super::meter_di::cjt188_di_digits_len(variant))
-                } else {
-                    None
-                };
-                errs.extend(super::meter_di::meter_point_addressing_errors(p, cjt_len));
-            }
-            // 公式语法必须在配置期校验：非法公式运行时静默回退 scale*raw+offset，
-            // 上送值与预期不符且每周期刷 warn。
-            if let Some(f) = p
-                .formula
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-            {
-                if let Err(e) = crate::engine::formula::validate_formula_syntax(f) {
-                    errs.push(format!("point '{}' formula 非法：{}", p.id, e));
-                }
-            }
-            // ROI-06（W-1）：写入上下限必须构成有效闭区间，否则所有写请求都会被拒。
-            // 两个字段互相依赖，字段级校验拿不到对方，只能放在结构级。
-            if let (Some(min), Some(max)) = (p.write_min, p.write_max) {
-                if !min.is_finite() || !max.is_finite() {
-                    errs.push(format!("point '{}' 写入上下限必须是有限数值", p.id));
-                } else if min > max {
-                    errs.push(format!(
-                        "point '{}' 写入范围非法：write_min {} > write_max {}",
-                        p.id, min, max
-                    ));
-                }
-            }
+            let ctx = PointRuleContext {
+                cjt188_di_digits_len: cjt188_di_len_for_bus(&p.protocol, &p.bus, &self.buses),
+                include_field_validators: false,
+            };
+            errs.extend(
+                point_semantic_errors(p, &ctx)
+                    .into_iter()
+                    .map(|msg| format!("point '{}' {msg}", p.id)),
+            );
         }
 
         // 总线统一变体字段校验（决策表 #24）：取值按 protocol 限定。
@@ -771,86 +652,17 @@ pub fn validate_expanded_points(
         }
     }
 
-    // 模板展开点位同样会进入运行态，必须补齐与手工点位同口径的协议/寻址语义校验：
-    // 手工位点走 validate_extended，这里只补 expanded 部分，避免同一份配置两套标准。
+    // 模板展开点位与手工点位共用同一套点位语义规则（单一来源）。
     for p in points.iter().skip(manual_count) {
-        if let Some(msg) = crate::config::point_interval_error(p.interval) {
-            errs.push(format!("point '{}' {msg}（来自设备模板）", p.id));
-        }
-        if let Some(msg) = crate::config::validate_unit(p.unit.as_deref().unwrap_or("")).err() {
-            errs.push(format!("point '{}' unit: {msg}（来自设备模板）", p.id));
-        }
-        if let Some(f) = p
-            .formula
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            if let Err(e) = crate::engine::formula::validate_formula_syntax(f) {
-                errs.push(format!(
-                    "point '{}' formula 非法（来自设备模板）：{}",
-                    p.id, e
-                ));
-            }
-        }
-        if let Some(msg) = crate::config::point_address_num_error(&p.protocol, p.address_num) {
-            errs.push(format!("point '{}' {msg}（来自设备模板）", p.id));
-        }
-        if let Some(msg) = crate::config::point_register_count_error(&p.protocol, p.register_count)
-        {
-            errs.push(format!("point '{}' {msg}（来自设备模板）", p.id));
-        }
-        if let Some(msg) = crate::config::point_modbus_span_error(p) {
-            errs.push(format!("point '{}' {msg}（来自设备模板）", p.id));
-        }
-        let proto_lc = p.protocol.trim().to_ascii_lowercase();
-        if matches!(proto_lc.as_str(), "dlt645" | "cjt188") {
-            let raw = p.data_id.as_deref().unwrap_or("");
-            if crate::config::normalize_meter_data_id(Some(raw)).is_none() {
-                errs.push(format!(
-                    "point '{}' 缺少 data_id（来自设备模板）：{} 需要数据标识寻址",
-                    p.id, p.protocol
-                ));
-            } else {
-                let cjt_di_len = if proto_lc == "cjt188" {
-                    buses
-                        .iter()
-                        .find(|b| b.port_name.trim() == p.bus.trim())
-                        .map(|b| {
-                            super::meter_di::cjt188_di_digits_len(b.effective_variant().as_deref())
-                        })
-                } else {
-                    None
-                };
-                if let Some(msg) =
-                    super::meter_di::meter_data_id_format_error(&p.protocol, raw, cjt_di_len)
-                {
-                    errs.push(format!("point '{}' {}（来自设备模板）", p.id, msg));
-                }
-            }
-        }
-        if let Some(msg) = crate::config::point_data_type_error(&p.protocol, p.data_type.as_deref())
-        {
-            errs.push(format!("point '{}' {msg}（来自设备模板）", p.id));
-        }
-        if let Some(msg) =
-            crate::config::point_byte_order_error(&p.protocol, p.byte_order.as_deref())
-        {
-            errs.push(format!(
-                "point '{}' byte_order '{}' 非法（来自设备模板）：{}",
-                p.id,
-                p.byte_order.as_deref().unwrap_or("").trim(),
-                msg
-            ));
-        }
-        if let Some(msg) = crate::config::point_function_code_error(&p.protocol, p.function_code) {
-            errs.push(format!("point '{}' {msg}（来自设备模板）", p.id));
-        }
-        if let Some(policy) = &p.report_policy {
-            for msg in policy.semantic_errors(&format!("point '{}' report_policy", p.id)) {
-                errs.push(format!("{msg}（来自设备模板）"));
-            }
-        }
+        let ctx = PointRuleContext {
+            cjt188_di_digits_len: cjt188_di_len_for_bus(&p.protocol, &p.bus, buses),
+            include_field_validators: true,
+        };
+        errs.extend(
+            point_semantic_errors(p, &ctx)
+                .into_iter()
+                .map(|msg| format!("point '{}' {msg}（来自设备模板）", p.id)),
+        );
     }
 
     if mqtt.enabled {

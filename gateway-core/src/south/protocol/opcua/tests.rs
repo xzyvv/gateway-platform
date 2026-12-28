@@ -1214,6 +1214,38 @@ fn opcua_write_uncertain_increments_bus_metric() {
     assert_eq!(read(), 2, "明确失败不得计入结果未知");
 }
 
+/// 仿真从站（进程内 OPC UA 服务端）读回确定性值：覆盖真实会话建链 + Read 服务 +
+/// DataValue 解码链路，与其它协议 golden/仿真从站测试同一覆盖维度。
+#[cfg(feature = "opcua-server")]
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn opcua_simulated_server_reads_golden_value() {
+    let server = crate::test_support::OpcUaTestServer::start()
+        .await
+        .expect("opcua test server start");
+    server.set_value(42.5);
+    let collector = OpcUaCollector::new(server.endpoint.clone(), "bus_opcua_sim_read".into());
+    let point: PointConfig = serde_json::from_value(serde_json::json!({
+        "id": "ua_sim_read",
+        "bus": "bus_opcua_sim_read",
+        "protocol": "opcua",
+        "address": server.address(),
+        "interval": 1
+    }))
+    .expect("构造点位配置");
+
+    let dp = tokio::time::timeout(Duration::from_secs(10), collector.read(&point))
+        .await
+        .expect("read 超时")
+        .expect("仿真从站读必须成功");
+    assert!(
+        (dp.value - 42.5).abs() < 1e-9,
+        "仿真从站应读回 42.5，实际 {}",
+        dp.value
+    );
+    assert_eq!(dp.quality, Quality::Good);
+    collector.disconnect().await;
+}
+
 /// P1-4 端到端：真实 OPC UA 服务端上，可写 Double 节点写入后读回一致；
 /// 只读节点写入必须明确失败（DeviceRejected），不得伪装成功。
 #[cfg(feature = "opcua-server")]

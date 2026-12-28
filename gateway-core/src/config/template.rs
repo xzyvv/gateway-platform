@@ -1002,128 +1002,49 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
         }
     }
     for pt in &t.points {
-        // 单位格式与点位侧同一条规则（超长/控制字符/首尾空白），模板点位同样可能来自手改 JSON。
-        crate::config::validate_unit(&pt.unit).map_err(|msg| {
-            GatewayError::Config(format!(
-                "template '{}' point '{}': unit {}",
-                t.name, pt.name, msg
-            ))
-        })?;
-        // 模板点位公式同手工点位：语法非法必须在保存/加载阶段拒绝，不能留给运行期静默回退。
-        if let Some(f) = pt
-            .formula
-            .as_deref()
-            .map(str::trim)
-            .filter(|s| !s.is_empty())
-        {
-            crate::engine::formula::validate_formula_syntax(f).map_err(|e| {
-                GatewayError::Config(format!(
-                    "template '{}' point '{}': formula 非法：{}",
-                    t.name, pt.name, e
-                ))
-            })?;
-        }
-        // 空白 data_id 等同缺失，不能当作已配置寻址（否则展开点位会带着空 DI 进运行态）。
-        let has_data_id = pt
-            .data_id
-            .as_deref()
-            .map(str::trim)
-            .is_some_and(|s| !s.is_empty());
-        match proto.as_str() {
-            "modbus" => {
-                // Modbus 寻址只认 default_address（/ address_map），传 data_id 不能当作
-                // 寄存器地址：否则模板校验通过，但展开点位 address_num 为空会被
-                // validate_expanded_points 拒绝，形成「模板可保存、一挂设备就失败」。
-                if pt.default_address.is_none() {
-                    return Err(GatewayError::Config(format!(
-                        "template '{}' point '{}': modbus requires default_address",
-                        t.name, pt.name
-                    )));
-                }
-            }
-            "dlt645" | "cjt188" => {
-                if !has_data_id {
-                    return Err(GatewayError::Config(format!(
-                        "template '{}' point '{}': {} requires data_id",
-                        t.name, pt.name, proto
-                    )));
-                }
-                // 表计 DI 格式校验（DLT645 8 位 hex；CJT188 4/14 位 hex），
-                // 否则运行期 parse_data_id 过滤非法字符后读错数据标识。
-                if let Some(msg) = crate::config::meter_data_id_format_error(
-                    &t.protocol,
-                    pt.data_id.as_deref().unwrap_or(""),
-                    None,
-                ) {
-                    return Err(GatewayError::Config(format!(
-                        "template '{}' point '{}': {}",
-                        t.name, pt.name, msg
-                    )));
-                }
-            }
-            _ => {}
+        // Modbus 寻址只认 default_address（/ address_map），传 data_id 不能当作
+        // 寄存器地址：否则模板校验通过，但展开点位 address_num 为空会被
+        // validate_expanded_points 拒绝，形成「模板可保存、一挂设备就失败」。
+        if proto == "modbus" && pt.default_address.is_none() {
+            return Err(GatewayError::Config(format!(
+                "template '{}' point '{}': modbus requires default_address",
+                t.name, pt.name
+            )));
         }
 
-        // 变比必须 > 0：0 会把一次侧值乘成 0，负数会反号——与点位侧同一条规则。
-        // 模板点位未挂 `#[validate(nested)]`，这里显式校验，避免坏模板落盘后才在
-        // 展开/采集阶段表现为「读数全 0」。
-        for (label, ratio) in [("ct_ratio", pt.ct_ratio), ("pt_ratio", pt.pt_ratio)] {
-            if let Some(v) = ratio {
-                validate_ratio(v).map_err(|e| {
-                    GatewayError::Config(format!(
-                        "template '{}' point '{}': {} {}",
-                        t.name,
-                        pt.name,
-                        label,
-                        e.message.unwrap_or(e.code)
-                    ))
-                })?;
-            }
-        }
-
-        // 倍率 0 会让读数恒等于 offset（与点位侧 Bug 228 同一类静默数据错误）。
-        // 模板展开点位不会经过 `validate_all`（它只遍历 cfg.points），必须在
-        // 模板保存/加载阶段拦住。
-        crate::config::validate_scale(pt.scale).map_err(|e| {
-            GatewayError::Config(format!(
-                "template '{}' point '{}': scale {}",
-                t.name,
-                pt.name,
-                e.message.unwrap_or(e.code)
-            ))
-        })?;
-
-        // 上报策略语义校验（窗口必填/范围、死区有限非负）。`Option<T>` 不参与
-        // validator 嵌套校验，与 scale 同属模板字段的校验盲区。
-        if let Some(policy) = &pt.report_policy {
-            if let Some(msg) = policy
-                .semantic_errors(&format!("template '{}' point '{}'", t.name, pt.name))
+        // 模板点位与手工/展开/API 点位共用同一套语义规则（单一来源）。
+        // 模板点位没有通信地址与采集周期，用占位合法值 + 模板默认周期构造校验视图。
+        let view = PointConfig {
+            id: pt.name.clone(),
+            bus: String::new(),
+            protocol: t.protocol.clone(),
+            address: "1".into(),
+            address_num: pt.default_address,
+            data_id: pt.data_id.clone(),
+            function_code: pt.function_code,
+            data_type: pt.data_type.clone(),
+            byte_order: None,
+            register_count: pt.register_count,
+            interval: t.default_interval,
+            timeout_ms: None,
+            scale: pt.scale,
+            offset: pt.offset,
+            formula: pt.formula.clone(),
+            ct_ratio: pt.ct_ratio,
+            pt_ratio: pt.pt_ratio,
+            report_policy: pt.report_policy.clone(),
+            unit: if pt.unit.is_empty() {
+                None
+            } else {
+                Some(pt.unit.clone())
+            },
+            enabled: true,
+            ..Default::default()
+        };
+        if let Some(msg) =
+            crate::config::point_semantic_errors(&view, &crate::config::PointRuleContext::default())
                 .into_iter()
                 .next()
-            {
-                return Err(GatewayError::Config(msg));
-            }
-        }
-
-        // 以下为「点位级语义校验」的模板侧镜像：展开点位不会经过 validate_all
-        //（它只遍历 cfg.points），这些规则若不在模板校验里执行，坏模板会一路展开
-        // 进运行态，表现为每轮采集失败 / 静默按 U16 解码。规则与文案统一来自
-        // `config::validate` 的公共纯函数，避免模板与点位门禁两套口径。
-        if let Some(msg) =
-            crate::config::point_data_type_error(&t.protocol, pt.data_type.as_deref())
-        {
-            return Err(GatewayError::Config(format!(
-                "template '{}' point '{}': {}",
-                t.name, pt.name, msg
-            )));
-        }
-        if let Some(msg) = crate::config::point_function_code_error(&t.protocol, pt.function_code) {
-            return Err(GatewayError::Config(format!(
-                "template '{}' point '{}': {}",
-                t.name, pt.name, msg
-            )));
-        }
-        if let Some(msg) = crate::config::point_register_count_error(&t.protocol, pt.register_count)
         {
             return Err(GatewayError::Config(format!(
                 "template '{}' point '{}': {}",

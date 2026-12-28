@@ -2651,6 +2651,275 @@ async function testSouthConfigFixes() {
   });
 }
 
+/* ---------- live 映射契约测试：前端映射与后端注册表/校验常量对齐 ---------- */
+function testLiveMappingContracts() {
+  const REPO_ROOT = path.resolve(HERE, '..', '..');
+  const readRepo = (rel) => fs.readFileSync(path.resolve(REPO_ROOT, rel), 'utf8');
+  const parseRustStrArray = (src, name) => {
+    const m = src.match(new RegExp(`pub const ${name}[^=]*=\\s*&\\[([\\s\\S]*?)\\];`));
+    assert.ok(m, `未在 Rust 源码中找到常量 ${name}`);
+    return [...m[1].matchAll(/"([^"]+)"/g)].map(x => x[1]);
+  };
+  const modelSrc = read('model.js');
+  const adapterSrc = modelSrc.match(/const PROTO_ADAPTER = \{[\s\S]*?\n\};/);
+  assert.ok(adapterSrc, '未找到 PROTO_ADAPTER');
+  const PROTO_ADAPTER = vm.runInNewContext('(' + adapterSrc[0].replace(/^const PROTO_ADAPTER = /, '').replace(/;$/, '') + ')', {});
+  const reasonSrc = modelSrc.match(/const Q_REASON = \{[\s\S]*?\n\};/);
+  assert.ok(reasonSrc, '未找到 Q_REASON');
+  const Q_REASON = vm.runInNewContext('(' + reasonSrc[0].replace(/^const Q_REASON = /, '').replace(/;$/, '') + ')', {});
+
+  const liveState = {
+    sessionGen: 1,
+    protocolCaps: {
+      modbus: { supports_write: true },
+      dlt645: { supports_write: false },
+      opcua: { supports_write: true },
+    },
+  };
+  const sb = {
+    console, PROTO_ADAPTER, PROTO_COLS: undefined, state: liveState, __GwLiveState: liveState,
+    GwApi: { mode: 'live', isAuthenticated: true },
+    hex4: (n) => Number(n).toString(16).toUpperCase().padStart(4, '0') + 'H',
+  };
+  sb.window = sb;
+  vm.createContext(sb);
+  vm.runInContext(read('live-bridge-map.js'), sb, { filename: 'live-bridge-map.js' });
+  const M = sb.__GwLiveMap;
+  assert.ok(M && typeof M.mapPoint === 'function', 'live-bridge-map.js 未导出 __GwLiveMap');
+
+  const entriesRs = readRepo('gateway-core/src/south/protocol/registry/entries.rs');
+  const backendProtocols = [...new Set([...entriesRs.matchAll(/\bname:\s*"([a-z0-9_]+)"/g)].map(m => m[1]))];
+  const fieldRs = readRepo('gateway-core/src/config/validate/field.rs');
+  const backendDataTypes = parseRustStrArray(fieldRs, 'DATA_TYPE_NAMES');
+  const backendByteOrders = parseRustStrArray(fieldRs, 'VALID_BYTE_ORDERS');
+  const engineModelRs = readRepo('gateway-core/src/engine/model.rs');
+  const backendQualities = [...new Set([...engineModelRs.matchAll(/Quality::\w+\s*=>\s*"([a-z]+)"/g)].map(m => m[1]))];
+  const errorCodesRs = readRepo('gateway-core/src/engine/metrics/scoped/error_codes.rs');
+  const backendErrorCodes = [...new Set([...errorCodesRs.matchAll(/Self::\w+\s*=>\s*"([A-Z_]+)"/g)].map(m => m[1]))];
+
+  check('live 映射契约：协议显示名/协议 code 与后端注册表及 PROTO_ADAPTER 对齐', () => {
+    assert.equal(backendProtocols.length, 9, `后端注册协议应为 9 种，实际 ${backendProtocols.join(',')}`);
+    const adapterBackends = [...new Set(Object.values(PROTO_ADAPTER).map(a => a.backend))];
+    for (const proto of backendProtocols) {
+      assert.ok(adapterBackends.includes(proto), `PROTO_ADAPTER 缺少后端协议 ${proto}`);
+    }
+    for (const backend of adapterBackends) {
+      assert.ok(backendProtocols.includes(backend), `PROTO_ADAPTER 出现后端未注册协议 ${backend}`);
+    }
+    const labels = {
+      dlt645: 'DL/T 645-2007', cjt188: 'CJ/T 188-2018', iec101: 'IEC 101', iec104: 'IEC 104',
+      bacnet: 'BACnet/IP', s7comm: '西门子 S7', mc: '三菱 MC', opcua: 'OPC UA',
+    };
+    for (const [proto, label] of Object.entries(labels)) {
+      assert.equal(M.protocolLabel({ protocol: proto }), label, `protocolLabel(${proto}) 漂移`);
+      assert.equal(M.fallbackLabel(proto), label, `fallbackLabel(${proto}) 漂移`);
+      assert.equal(M.protocolCode(proto), proto, `protocolCode(${proto}) 漂移`);
+      assert.ok(Object.prototype.hasOwnProperty.call(PROTO_ADAPTER, label), `PROTO_ADAPTER 缺少显示名 ${label}`);
+    }
+    assert.equal(M.protocolLabel({ protocol: 'modbus' }), 'Modbus RTU');
+    assert.equal(M.protocolLabel({ protocol: 'modbus', variant: 'ascii' }), 'Modbus ASCII');
+    assert.equal(M.protocolLabel({ protocol: 'modbus', tcp_addr: '127.0.0.1:502' }), 'Modbus TCP');
+    assert.equal(M.protocolCode('modbus'), 'modbus');
+    assert.equal(M.protoCodeOf('OPC UA'), 'opcua', '显示名应归一化为后端协议 code');
+    for (const p of ['iec101', 'iec104', 'bacnet', 's7comm', 'mc', 'opcua']) {
+      assert.equal(M.isNativeProtocolCode(p), true, `${p} 应为原生协议`);
+    }
+    for (const p of ['modbus', 'dlt645', 'cjt188']) {
+      assert.equal(M.isNativeProtocolCode(p), false, `${p} 不应为原生协议`);
+    }
+  });
+
+  check('live 映射契约：字节序/数据类型映射覆盖后端全部合法取值', () => {
+    assert.deepEqual(backendByteOrders.slice().sort(), [
+      'ABCD', 'BADC', 'big-endian', 'big-endian-byte-swapped',
+      'CDAB', 'DCBA', 'little-endian', 'little-endian-byte-swapped',
+    ].sort(), '后端 VALID_BYTE_ORDERS 集合漂移，需同步前端契约');
+    for (const bo of backendByteOrders) {
+      const canon = M.canonByteOrder(bo);
+      assert.ok(['ABCD', 'BADC', 'CDAB', 'DCBA'].includes(canon), `canonByteOrder(${bo}) 返回未知码 ${canon}`);
+    }
+    assert.equal(M.canonByteOrder('ABCD'), 'ABCD');
+    assert.equal(M.canonByteOrder('DCBA'), 'DCBA');
+    assert.equal(M.canonByteOrder('little-endian'), 'DCBA');
+    assert.equal(M.canonByteOrder('big-endian-byte-swapped'), 'CDAB');
+    assert.equal(M.canonByteOrder('little-endian-byte-swapped'), 'BADC');
+    assert.deepEqual({ ...M.mapByteWord('ABCD') }, { byte: '大端', word: '高字在前' });
+    assert.deepEqual({ ...M.mapByteWord('DCBA') }, { byte: '小端', word: '低字在前' });
+    assert.deepEqual({ ...M.mapByteWord('CDAB') }, { byte: '大端', word: '低字在前' });
+    assert.deepEqual({ ...M.mapByteWord('BADC') }, { byte: '小端', word: '高字在前' });
+
+    assert.deepEqual(backendDataTypes, ['u16', 'i16', 'u32', 'i32', 'u64', 'i64', 'f32', 'f64']);
+    const expectedType = { u16: 'Word', i16: 'Short', u32: 'Word', i32: 'Short', u64: 'Word', i64: 'Short', f32: 'Float', f64: 'Float' };
+    for (const dt of backendDataTypes) {
+      assert.equal(M.mapType(dt), expectedType[dt], `mapType(${dt}) 漂移`);
+    }
+    for (const alias of ['int16', 'uint16', 'float', 'double', 'boolean']) {
+      assert.ok(['Word', 'Short', 'Float', 'Boolean'].includes(M.mapType(alias)), `mapType 未识别别名 ${alias}`);
+    }
+  });
+
+  check('live 映射契约：质量码与稳定错误码原因映射覆盖后端枚举', () => {
+    assert.deepEqual(backendQualities.slice().sort(), ['bad', 'good', 'stale', 'uncertain']);
+    assert.equal(M.mapQuality('good', 0), 'GOOD');
+    assert.equal(M.mapQuality('uncertain', 0), 'UNCERTAIN');
+    assert.equal(M.mapQuality('bad', 0), 'BAD');
+    assert.equal(M.mapQuality('stale', 0), 'UNCERTAIN');
+    assert.equal(M.mapQuality('good', 1), 'UNCERTAIN', '1 次失败应降级 UNCERTAIN');
+    assert.equal(M.mapQuality('good', 3), 'BAD', '连续 3 次失败应判 BAD');
+    assert.equal(M.mapQuality('unknown', 0), 'GOOD');
+
+    const expectedReason = {
+      TIMEOUT: 'timeout', NO_REPLY: 'offline', IO: 'io', CRC: 'crc', DECODE: 'decode',
+      BUS_CLOSED: 'offline', BUSY: 'busy', CONFIG: 'config', OTHER: 'collectFailed',
+    };
+    for (const code of backendErrorCodes) {
+      assert.ok(Object.prototype.hasOwnProperty.call(expectedReason, code), `契约缺少后端错误码 ${code}`);
+      assert.equal(M.mapReason('collect_failed:' + code), expectedReason[code], `mapReason(${code}) 漂移`);
+    }
+    assert.equal(M.mapReason('modbus:EXC_02'), 'exception');
+    assert.equal(M.mapReason('collect_failed:TIMEOUT'), 'timeout');
+    assert.equal(M.mapReason(''), '');
+    for (const reason of [...Object.values(expectedReason), 'exception', 'stale', 'retry', 'overRange', 'substituted', 'simulated', 'initial', 'noRegister']) {
+      assert.ok(Object.prototype.hasOwnProperty.call(Q_REASON, reason), `Q_REASON 缺少原因标签 ${reason}`);
+    }
+  });
+
+  check('live 映射契约：mapPoint 字段映射与能力位/质量降级对齐后端 PointConfig', () => {
+    const p = {
+      id: 'p1', name: '电压', bus: 'b1', protocol: 'modbus', address: '40017', address_num: 16,
+      slave_id: 1, function_code: 3, data_type: 'f32', byte_order: 'DCBA', data_id: null,
+      interval: 5, timeout_ms: 1500, scale: 0.1, offset: 2, unit: 'V', formula: null,
+      ct_ratio: 30, pt_ratio: 100, alarm_high: 230, alarm_low: 180, write_min: 0, write_max: 250,
+      writable: true, write_only: false, enabled: true, description: '', report_policy: null,
+    };
+    const row = { quality: 'good', consecutive_failures: 0, last_good_value: 220.5 };
+    const m = M.mapPoint(p, row, 'modbus');
+    assert.equal(m.pid, 'p1');
+    assert.equal(m.name, '电压');
+    assert.equal(m.type, 'Float');
+    assert.equal(m.addr, '0010H', 'Modbus 应使用 address_num 十六进制地址');
+    assert.equal(m.reg, '保持寄存器(4xxxx)');
+    assert.equal(m.byte, '小端');
+    assert.equal(m.word, '低字在前');
+    assert.equal(m.perm, 'rw');
+    assert.equal(m.wr, 'w');
+    assert.equal(m.interval, '5');
+    assert.equal(m.timeout, '1500');
+    assert.equal(m.offset, '2');
+    assert.equal(m.ct, '30');
+    assert.equal(m.pt, '100');
+    assert.equal(m.alarmHi, '230');
+    assert.equal(m.alarmLo, '180');
+    assert.equal(m.writeMin, '0');
+    assert.equal(m.writeMax, '250');
+    assert.equal(m.unit, 'V');
+    assert.equal(m.q, 'GOOD');
+    assert.equal(m.val, '220.5');
+    assert.equal(m.en, true);
+
+    // 协议能力 supports_write=false 时写权限强制回落只读；write_only=true 保留只写
+    const ro = M.mapPoint({ ...p, protocol: 'dlt645' }, row, 'dlt645');
+    assert.equal(ro.perm, 'r', '不支持写入的协议应回落只读');
+    assert.equal(ro.wr, 'r');
+    const wo = M.mapPoint({ ...p, protocol: 'opcua', write_only: true, address: 'ns=2;i=1' }, row, 'opcua');
+    assert.equal(wo.perm, 'w', 'write_only 点位应保留只写权限');
+    assert.equal(wo.addr, 'ns=2;i=1', '原生协议地址应原样映射');
+    assert.equal(wo.type, 'f32', '原生协议 data_type 应原样透传');
+    assert.equal(wo.di, '—');
+    assert.equal(wo.reg, '—');
+    assert.equal(M.protocolCapsOf('OPC UA').supports_write, true);
+
+    // 质量/失败次数映射：1 次失败 UNCERTAIN+stale，3 次失败 BAD+timeout
+    const q1 = M.mapPoint(p, { quality: 'good', consecutive_failures: 1, last_good_value: 1 }, 'modbus');
+    assert.equal(q1.q, 'UNCERTAIN');
+    assert.equal(q1.qr, 'stale');
+    const q3 = M.mapPoint(p, { quality: 'bad', consecutive_failures: 3, last_good_value: 1 }, 'modbus');
+    assert.equal(q3.q, 'BAD');
+    assert.equal(q3.qr, 'timeout');
+  });
+
+  check('live 映射契约：序列化反向映射与后端枚举/功能码口径一致', () => {
+    const serSrc = read('live-bridge-serialize.js');
+    const extract = (name) => {
+      const m = serSrc.match(new RegExp(`function ${name}\\([^]*?\\n  \\}`));
+      assert.ok(m, `未找到函数 ${name}`);
+      return m[0];
+    };
+    const ctx = { PROTO_ADAPTER, mapType: M.mapType };
+    vm.createContext(ctx);
+    vm.runInContext(
+      extract('backendProtoInfo') + '\n' + extract('backendDataTypeOf') + '\n'
+        + extract('backendByteOrderOf') + '\n' + extract('backendFcOf') + '\n'
+        + extract('modbusDisplayAddr')
+        + '\n;globalThis.protoInfo = backendProtoInfo; globalThis.dataType = backendDataTypeOf;'
+        + 'globalThis.byteOrder = backendByteOrderOf; globalThis.fcOf = backendFcOf; globalThis.disp = modbusDisplayAddr;',
+      ctx
+    );
+    const expectedProto = {
+      'Modbus RTU': { protocol: 'modbus', modbus_mode: 'rtu' },
+      'Modbus ASCII': { protocol: 'modbus', modbus_mode: 'ascii' },
+      'Modbus TCP': { protocol: 'modbus', modbus_mode: 'rtu' },
+      'DL/T 645-2007': { protocol: 'dlt645' },
+      'CJ/T 188-2018': { protocol: 'cjt188' },
+      'IEC 101': { protocol: 'iec101' },
+      'IEC 104': { protocol: 'iec104' },
+      'BACnet/IP': { protocol: 'bacnet' },
+      '西门子 S7': { protocol: 's7comm' },
+      '三菱 MC': { protocol: 'mc' },
+      'OPC UA': { protocol: 'opcua' },
+    };
+    for (const [label, want] of Object.entries(expectedProto)) {
+      const got = ctx.protoInfo(label, 'modbus');
+      assert.equal(got.protocol, want.protocol, `backendProtoInfo(${label}) 协议漂移`);
+      if (want.modbus_mode) assert.equal(got.modbus_mode, want.modbus_mode, `backendProtoInfo(${label}) modbus_mode 漂移`);
+      assert.ok(backendProtocols.includes(got.protocol), `序列化输出协议 ${got.protocol} 不在后端注册表`);
+    }
+
+    // 前端四类显示类型 → 后端 data_type 必须落在 DATA_TYPE_NAMES 内
+    for (const [frontType, remoteDt, proto, want] of [
+      ['Float', null, 'modbus', 'f32'],
+      ['Short', null, 'modbus', 'i16'],
+      ['Word', null, 'modbus', 'u16'],
+      ['Boolean', null, 'modbus', 'u16'],
+      ['Word', null, 'dlt645', null],
+      ['Word', undefined, 'cjt188', null],
+      ['Word', 'datetime', 'cjt188', 'datetime'],
+      ['Word', 'u32', 'modbus', 'u32'],
+    ]) {
+      const got = ctx.dataType(frontType, remoteDt, proto);
+      assert.equal(got, want, `backendDataTypeOf(${frontType}, ${remoteDt}, ${proto}) 漂移`);
+      if (got !== null && got !== 'datetime') {
+        assert.ok(backendDataTypes.includes(got), `序列化 data_type ${got} 不在后端合法集合`);
+      }
+    }
+
+    // 字节序四组合必须落在后端 VALID_BYTE_ORDERS 内
+    for (const [byte, word, want] of [
+      ['大端', '高字在前', 'ABCD'], ['小端', '低字在前', 'DCBA'],
+      ['大端', '低字在前', 'CDAB'], ['小端', '高字在前', 'BADC'],
+    ]) {
+      const got = ctx.byteOrder(byte, word, 'ABCD');
+      assert.equal(got, want, `backendByteOrderOf(${byte},${word}) 漂移`);
+      assert.ok(backendByteOrders.includes(got), `序列化 byte_order ${got} 不在后端合法集合`);
+    }
+    assert.equal(ctx.byteOrder('大端', '高字在前', null), null, '远端缺省 ABCD 时应省略键');
+
+    for (const [reg, perm, want] of [
+      ['线圈(0xxxx)', 'r', 1], ['线圈(0xxxx)', 'rw', 5],
+      ['离散输入(1xxxx)', 'r', 2], ['输入寄存器(3xxxx)', 'r', 4],
+      ['保持寄存器(4xxxx)', 'r', 3], ['保持寄存器(4xxxx)', 'rw', 6],
+    ]) {
+      assert.equal(ctx.fcOf(reg, perm), want, `backendFcOf(${reg},${perm}) 漂移`);
+    }
+    assert.equal(ctx.disp(3, 0), '40001');
+    assert.equal(ctx.disp(4, 0), '30001');
+    assert.equal(ctx.disp(1, 0), '00001');
+    assert.equal(ctx.disp(2, 0), '10001');
+    assert.equal(ctx.disp(3, 9998), '49999');
+    assert.equal(ctx.disp(3, 10000), '10000', '超 5 位展示范围应回退偏移数字');
+  });
+}
+
 await testDebtFixes();
 await testNorthBatch3();
 await testNorthBatch4();
@@ -2673,6 +2942,7 @@ testCsvGuard();
 testIdUniqueness();
 testOverviewHealthMapping();
 await testSouthConfigFixes();
+testLiveMappingContracts();
 testSourceGuards();
 
 if (process.exitCode) {

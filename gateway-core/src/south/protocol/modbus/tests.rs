@@ -19,6 +19,39 @@ fn golden_modbus_read_req_fc03() {
     crate::south::protocol::golden::assert_golden("modbus/read_req_fc03.hex", &f);
 }
 
+/// FC04 读输入寄存器请求（slave=1, addr=0, count=2）
+#[test]
+fn golden_modbus_read_req_fc04() {
+    let f = super::frames::build_read_request(0x01, 0x04, 0, 2);
+    crate::south::protocol::golden::assert_golden("modbus/read_req_fc04.hex", &f);
+}
+
+/// FC03 读响应：字节数与 CRC 逐字节锁定，并验证解析出寄存器值
+#[test]
+fn golden_modbus_read_resp_fc03_decode() {
+    let f = modbus_response(0x01, 0x03, &[0x00, 0x2A, 0x00, 0x2B]);
+    crate::south::protocol::golden::assert_golden("modbus/read_resp_fc03.hex", &f);
+    let loaded = crate::south::protocol::golden::load("modbus/read_resp_fc03.hex");
+    let regs = super::frames::parse_read_response(0x01, 0x03, 2, &loaded)
+        .expect("golden FC03 响应必须可解析");
+    assert_eq!(regs, vec![0x002A, 0x002B]);
+}
+
+/// 异常响应（FC03|0x80 + 异常码 0x02）：逐字节锁定并验证映射为 ModbusException
+#[test]
+fn golden_modbus_exception_resp_fc03_02() {
+    let mut f = vec![0x01, 0x83, 0x02];
+    let crc = crate::engine::codec::crc::crc16(&f);
+    f.push((crc & 0xFF) as u8);
+    f.push((crc >> 8) as u8);
+    crate::south::protocol::golden::assert_golden("modbus/exception_resp_fc03_02.hex", &f);
+    let loaded = crate::south::protocol::golden::load("modbus/exception_resp_fc03_02.hex");
+    match super::frames::parse_read_response(0x01, 0x03, 1, &loaded) {
+        Err(crate::south::protocol::CollectorError::ModbusException(0x02)) => {}
+        other => panic!("异常响应必须映射为 ModbusException(0x02)，实际 {other:?}"),
+    }
+}
+
 /// FC15 写多线圈请求（slave=1, addr=16, 4 个线圈 ON/OFF/ON/OFF）
 #[test]
 fn golden_modbus_write_multi_coils_fc15() {

@@ -634,3 +634,177 @@ fn cjt188_build_extract_parse_roundtrip_for_random_frames() {
         assert_eq!(parsed, expected, "第 {round} 轮数据区不一致");
     }
 }
+
+// =========================================================================
+// Golden 补充：Vendor7 请求 / 响应，V2004 写地址响应
+// =========================================================================
+
+fn golden_cjt_addr() -> Vec<u8> {
+    parse_bcd_address("00000001234567", 7).expect("地址解析失败")
+}
+
+/// Vendor7 读数据请求：DI 7 字节低字节在前 +0x33
+#[test]
+fn golden_cjt188_vendor7_read_request() {
+    let addr = golden_cjt_addr();
+    let mut di = parse_cjt188_data_id("901F0012345678").expect("Vendor7 DI 解析失败");
+    di.reverse();
+    for b in di.iter_mut() {
+        *b = b.wrapping_add(0x33);
+    }
+    let f = build_cjt188_frame(&addr, 0x01, &di);
+    crate::south::protocol::golden::assert_golden("cjt188/vendor7_read_request.hex", &f);
+}
+
+/// Vendor7 响应解码：DI(7)+DATA 数据区整体 -0x33 后还原 BCD 值
+#[test]
+fn golden_cjt188_vendor7_response_decode() {
+    let addr = golden_cjt_addr();
+    let mut di = parse_cjt188_data_id("901F0012345678").expect("Vendor7 DI 解析失败");
+    di.reverse();
+    let mut wire: Vec<u8> = di.clone();
+    let value_bytes = encode_bcd_value(1234.0, 4).expect("BCD 编码失败");
+    wire.extend_from_slice(&value_bytes);
+    for b in wire.iter_mut() {
+        *b = b.wrapping_add(0x33);
+    }
+    let f = build_cjt188_frame(&addr, 0x81, &wire);
+    crate::south::protocol::golden::assert_golden("cjt188/vendor7_response.hex", &f);
+
+    let loaded = crate::south::protocol::golden::load("cjt188/vendor7_response.hex");
+    let metrics = crate::engine::metrics::Metrics::new();
+    let parsed = parse_cjt188_response_v(&loaded, &addr, &metrics, Cjt188Version::Vendor7)
+        .expect("golden Vendor7 响应必须可解析");
+    assert_eq!(&parsed[..7], &di[..], "响应前导应为回显 DI");
+    assert_eq!(decode_bcd_value(&parsed[7..]), Some(1234.0));
+}
+
+/// V2004 写通信地址成功响应（CTRL=0x95，数据区 DI(2)+SER+STATUS）
+#[tokio::test]
+async fn golden_cjt188_v2004_write_address_response() {
+    let addr = golden_cjt_addr();
+    let data = vec![0xA0, 0x18, DEFAULT_SER, 0x00];
+    let f = build_cjt188_frame(&addr, 0x95, &data);
+    crate::south::protocol::golden::assert_golden("cjt188/v2004_write_address_response.hex", &f);
+
+    let loaded = crate::south::protocol::golden::load("cjt188/v2004_write_address_response.hex");
+    let metrics = crate::engine::metrics::Metrics::new();
+    let c = Cjt188Collector::with_version(
+        "cjt188_golden_write",
+        dead_serial_bus("COM9990"),
+        std::sync::Arc::new(metrics),
+        Cjt188Version::V2004,
+    );
+    c.parse_write_response(&loaded, &addr, 0x15, Some(&[0xA0, 0x18, DEFAULT_SER]))
+        .expect("golden V2004 写地址响应必须判为成功");
+}
+
+// =========================================================================
+// 仿真从站端到端：真实总线事务循环 + 内存串口桩
+// =========================================================================
+
+fn cjt_sim_bus() -> (
+    std::sync::Arc<crate::south::bus::BusManager>,
+    tokio::io::DuplexStream,
+) {
+    use crate::config::BusConfig;
+    use crate::engine::metrics::Metrics;
+    use crate::south::bus::{BusDeps, BusManager, SerialHandle};
+    use std::sync::Arc;
+
+    let (gw, dev) = tokio::io::duplex(4096);
+    let cfg = BusConfig {
+        port_name: "cjt188-sim".into(),
+        protocol: "cjt188".into(),
+        timeout_ms: 500,
+        retry_count: Some(0),
+        retry_delay_ms: Some(0),
+        ..Default::default()
+    };
+    let bus = Arc::new(BusManager::spawn_with(
+        &cfg,
+        Some(SerialHandle::from_stream(gw)),
+        Arc::new(Metrics::new()),
+        BusDeps::production(),
+    ));
+    (bus, dev)
+}
+
+/// 仿真 CJT188（Vendor7）从站：回显 DI + BCD 值 / 写状态。
+async fn run_cjt188_slave(mut dev: tokio::io::DuplexStream) {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    let mut buf: Vec<u8> = Vec::new();
+    let mut tmp = [0u8; 256];
+    loop {
+        if let Some(pos) = buf.iter().position(|&b| b == 0x68) {
+            if pos > 0 {
+                buf.drain(..pos);
+            }
+        } else {
+            buf.clear();
+        }
+        if buf.len() >= 12 {
+            let len = buf[9] as usize;
+            let total = 12 + len;
+            if buf.len() >= total {
+                let frame: Vec<u8> = buf.drain(..total).collect();
+                let addr: [u8; 7] = frame[1..8].try_into().expect("addr");
+                let ctrl = frame[8];
+                let data = &frame[10..10 + len];
+                let (resp_ctrl, resp_data) = match ctrl {
+                    0x01 => {
+                        let mut d = data.to_vec();
+                        for b in encode_bcd_value(1234.0, 4).expect("bcd") {
+                            d.push(b.wrapping_add(0x33));
+                        }
+                        (0x81, d)
+                    }
+                    0x04 => {
+                        let mut d = data[..7.min(data.len())].to_vec();
+                        d.push(0x33);
+                        (0x84, d)
+                    }
+                    _ => (ctrl | 0x80, vec![0x33]),
+                };
+                let resp = build_cjt188_frame(&addr, resp_ctrl, &resp_data);
+                if dev.write_all(&resp).await.is_err() {
+                    break;
+                }
+                let _ = dev.flush().await;
+                continue;
+            }
+        }
+        match dev.read(&mut tmp).await {
+            Ok(0) => break,
+            Ok(n) => buf.extend_from_slice(&tmp[..n]),
+            Err(_) => break,
+        }
+    }
+}
+
+#[tokio::test]
+async fn cjt188_simulated_slave_read_and_write_end_to_end() {
+    let (bus, dev) = cjt_sim_bus();
+    tokio::spawn(run_cjt188_slave(dev));
+    let metrics = std::sync::Arc::new(crate::engine::metrics::Metrics::new());
+    let c = Cjt188Collector::new("cjt188-sim", bus, metrics);
+
+    let point = PointConfig {
+        id: "p1".into(),
+        bus: "cjt188-sim".into(),
+        protocol: "cjt188".into(),
+        address: "1".into(),
+        data_id: Some("901F0012345678".into()),
+        interval: 1,
+        scale: 1.0,
+        ..Default::default()
+    };
+    let dp = c.read(&point).await.expect("仿真从站读必须成功");
+    assert_eq!(dp.value, 1234.0);
+    assert_eq!(dp.quality, Quality::Good);
+
+    let mut wp = point.clone();
+    wp.function_code = Some(0x04);
+    c.write(&wp, 1234.0).await.expect("仿真从站写必须成功");
+}

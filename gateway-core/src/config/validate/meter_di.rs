@@ -117,29 +117,38 @@ pub fn meter_data_id_format_error(
     }
 }
 
-/// 手工/展开表计点位的 DI 与通信地址门禁。
+/// 表计通信地址格式校验（设备与点位共用同一口径）。
 ///
-/// - 通信地址按运行期 `parse_bcd_address` 口径：纯 ASCII 数字，长度不超过
-///   6 字节（DLT645 12 位）/ 7 字节（CJT188 14 位），允许短地址前导补零；
-/// - 读/写数据点必须配置 data_id 且符合协议十六进制格式；写通信地址/密码命令
-///   （DLT645 0x0C/0x0F、CJT188 0x15）不需要 DI，仅校验地址。
-pub fn meter_point_addressing_errors(p: &PointConfig, cjt_di_len: Option<usize>) -> Vec<String> {
+/// 按运行期 `parse_bcd_address` 口径：纯 ASCII 数字，长度不超过 6 字节
+/// （DLT645 12 位）/ 7 字节（CJT188 14 位），允许短地址前导补零。
+/// 返回不含 `point 'id'` / `devices[i]` 前缀的纯规则文案，调用方按上下文加定位。
+pub fn meter_address_format_error(protocol: &str, address: &str) -> Option<String> {
+    let proto = protocol.to_ascii_lowercase();
+    if !matches!(proto.as_str(), "dlt645" | "cjt188") {
+        return None;
+    }
+    let max_addr_digits = if proto == "dlt645" { 12 } else { 14 };
+    if address.is_empty() {
+        Some(format!("address 不能为空：{} 需要表计通信地址", protocol))
+    } else if !address.chars().all(|c| c.is_ascii_digit()) || address.len() > max_addr_digits {
+        Some(format!(
+            "address '{}' 格式非法：{} 通信地址必须是纯数字 BCD，且不超过 {} 位",
+            address, protocol, max_addr_digits
+        ))
+    } else {
+        None
+    }
+}
+
+/// 表计点位寻址错误（不含 `point 'id'` 前缀，供点位规则聚合器统一包装）。
+pub fn meter_point_addressing_messages(p: &PointConfig, cjt_di_len: Option<usize>) -> Vec<String> {
     let proto = p.protocol.to_ascii_lowercase();
     if !matches!(proto.as_str(), "dlt645" | "cjt188") {
         return Vec::new();
     }
     let mut errs = Vec::new();
-    let max_addr_digits = if proto == "dlt645" { 12 } else { 14 };
-    if p.address.is_empty() {
-        errs.push(format!(
-            "point '{}' address 不能为空：{} 需要表计通信地址",
-            p.id, p.protocol
-        ));
-    } else if !p.address.chars().all(|c| c.is_ascii_digit()) || p.address.len() > max_addr_digits {
-        errs.push(format!(
-            "point '{}' address '{}' 格式非法：{} 通信地址必须是纯数字 BCD，且不超过 {} 位",
-            p.id, p.address, p.protocol, max_addr_digits
-        ));
+    if let Some(msg) = meter_address_format_error(&p.protocol, &p.address) {
+        errs.push(msg);
     }
     let di_exempt = match proto.as_str() {
         "dlt645" => matches!(p.function_code, Some(0x0C) | Some(0x0F)),
@@ -151,14 +160,24 @@ pub fn meter_point_addressing_errors(p: &PointConfig, cjt_di_len: Option<usize>)
     }
     let raw = p.data_id.as_deref().unwrap_or("");
     if normalize_meter_data_id(Some(raw)).is_none() {
-        errs.push(format!(
-            "point '{}' 缺少 data_id：{} 需要数据标识寻址",
-            p.id, p.protocol
-        ));
+        errs.push(format!("缺少 data_id：{} 需要数据标识寻址", p.protocol));
     } else if let Some(msg) = meter_data_id_format_error(&p.protocol, raw, cjt_di_len) {
-        errs.push(format!("point '{}' {}", p.id, msg));
+        errs.push(msg);
     }
     errs
+}
+
+/// 手工/展开表计点位的 DI 与通信地址门禁。
+///
+/// - 通信地址按运行期 `parse_bcd_address` 口径：纯 ASCII 数字，长度不超过
+///   6 字节（DLT645 12 位）/ 7 字节（CJT188 14 位），允许短地址前导补零；
+/// - 读/写数据点必须配置 data_id 且符合协议十六进制格式；写通信地址/密码命令
+///   （DLT645 0x0C/0x0F、CJT188 0x15）不需要 DI，仅校验地址。
+pub fn meter_point_addressing_errors(p: &PointConfig, cjt_di_len: Option<usize>) -> Vec<String> {
+    meter_point_addressing_messages(p, cjt_di_len)
+        .into_iter()
+        .map(|msg| format!("point '{}' {msg}", p.id))
+        .collect()
 }
 
 /// Modbus 运行期等效读功能码：写功能码/未知值在轮询读路径会归一化
