@@ -123,9 +123,7 @@ pub async fn update_device(
         if payload.bus.is_empty() {
             return Ok(ApiResponse::err(codes::BUS_MISSING, "bus 不能为空"));
         }
-        if payload.template.is_empty() {
-            return Ok(ApiResponse::err(codes::INVALID_PARAM, "template 不能为空"));
-        }
+        // template 允许为空：直配点位模式不套用模板，由用户逐点配置。
         // Bug 109: 与 config::validate 共用 domain 协议白名单判定（大小写不敏感）
         if !is_valid_protocol(&payload.protocol) {
             return Ok(ApiResponse::err(
@@ -260,6 +258,11 @@ pub async fn delete_device(
 /// 返回 `Err(可读文案)` 时作为 NOT_FOUND(4004) 响应体；模板库为空时给出「模板目录可能未加载」
 /// 的引导，而不是让用户对着「template not found」反复试错。
 fn validate_template_exists(state: &Arc<AppState>, template: &str) -> Result<(), String> {
+    let tpl = template.trim();
+    // 直配点位模式（template 为空）与历史内置空模板名称不依赖模板库，直接放行。
+    if tpl.is_empty() || gateway_core::config::is_legacy_empty_template_name(tpl) {
+        return Ok(());
+    }
     if state.config.templates.get(template).is_some() {
         return Ok(());
     }
@@ -328,9 +331,7 @@ fn validate_device(payload: &DevicePayload, _cfg: &GatewayConfig) -> GatewayResu
     if payload.bus.is_empty() {
         return Err(GatewayError::Config("bus 不能为空".into()));
     }
-    if payload.template.is_empty() {
-        return Err(GatewayError::Config("template 不能为空".into()));
-    }
+    // template 允许为空：直配点位模式（不套用模板），点位由用户逐点配置。
     // 协议合法性，与 config::validate 共用 domain 协议白名单判定（大小写不敏感）
     if !is_valid_protocol(&payload.protocol) {
         return Err(GatewayError::Config(protocol_error_message(
@@ -381,7 +382,7 @@ fn validate_bus_exists(cfg: &GatewayConfig, bus: &str) -> Result<(), String> {
 /// 模板展开点位时用的是设备自身的 protocol，而不是模板里的 protocol；
 /// 两者不一致会按错误协议去读寄存器（如把 DLT645 表当 Modbus 读），
 /// 结果是整台设备全点位失败。模板不存在的情况由 [`validate_template_exists`]
-/// 负责报错，这里只做一致性比对。
+/// 负责报错；空模板（直配点位）与历史空模板名称无模板内容可比对，直接放行。
 fn validate_template_protocol(
     state: &Arc<AppState>,
     template: &str,

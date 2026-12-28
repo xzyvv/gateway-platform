@@ -260,9 +260,9 @@ function resetObjPanelBaseline(){
   snapObjBlocks();
   if(typeof wbResetObjSnapshot === 'function') wbResetObjSnapshot();
 }
-function switchObjChannel(newId){
+async function switchObjChannel(newId){
   if(linkCtx || !channelConfigs[newId] || newId === curChId) return;
-  if(objPanelHasDirty() && !confirm('当前对象参数有未保存的修改，切换通道后本次编辑会丢失，确定继续？')){
+  if(objPanelHasDirty() && !(await gwConfirm('当前对象参数有未保存的修改，切换通道后本次编辑会丢失，确定继续？', {title:'未保存的对象参数', okText:'继续'}))){
     const pick = $('#objChPick'); if(pick) pick.value = curChId;
     return;
   }
@@ -282,9 +282,9 @@ function switchObjChannel(newId){
   focusObjBlock('ch');
   resetObjPanelBaseline();
 }
-function switchObjDevice(newId){
+async function switchObjDevice(newId){
   if(linkCtx || !deviceMeta[newId] || newId === devEditId) return;
-  if(objPanelHasDirty() && !confirm('当前对象参数有未保存的修改，切换设备后本次编辑会丢失，确定继续？')){
+  if(objPanelHasDirty() && !(await gwConfirm('当前对象参数有未保存的修改，切换设备后本次编辑会丢失，确定继续？', {title:'未保存的对象参数', okText:'继续'}))){
     const pick = $('#objDevPick'); if(pick) pick.value = devEditId || '';
     return;
   }
@@ -312,9 +312,9 @@ function setCreateLinkUi(on){
   const ttl = $('#objFormTitle'); if(ttl) ttl.textContent = on ? '新建采集链路' : '对象参数';
   const tag = $('#objKindTag'); if(tag) tag.textContent = on ? '新建' : (objCtx.kind ? (({drv:'驱动', ch:'通道', dev:'设备'})[objCtx.kind] || '对象') : '对象');
 }
-function showUnifiedObjForm(kind){
+async function showUnifiedObjForm(kind){
   objCtx.kind = kind;
-  const ok = showObjForm('unified');
+  const ok = await showObjForm('unified');
   if(ok === false) return false;
   if(kind !== 'link'){
     linkCtx = null;
@@ -343,10 +343,10 @@ function closeUnifiedObjForm(){
 
 /* 视图切换：对象参数表单与测点表二选一（方案 C）。kind = unified；调用方负责填字段。
    外层显隐交给 `.points.obj-editing`（见 workbench.css），内部只切换当前 kind 的表单。 */
-function showObjForm(kind){
+async function showObjForm(kind){
   /* 这里会强制收起抽屉并替换对象表单，未保存编辑之后无处恢复：所有直接入口统一拦一道 */
-  if(typeof wbConfirmDiscardObj === 'function' && !wbConfirmDiscardObj('切换对象')) return false;
-  if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('切换到对象参数')) return false;
+  if(typeof wbConfirmDiscardObj === 'function' && !(await wbConfirmDiscardObj('切换对象'))) return false;
+  if(typeof confirmDiscardDrawer === 'function' && !(await confirmDiscardDrawer('切换到对象参数'))) return false;
   $('.points').classList.add('obj-editing');
   $$('#objBody .obj-form').forEach(f => f.style.display = f.dataset.obj === kind ? '' : 'none');
   /* 标题栏改成对象路径：否则在配设备参数时还顶着「点位配置」 */
@@ -392,9 +392,9 @@ function netOfCreate(){
   const p = drvProtoOf(chCreateDrv);
   return !!(PROTO_ADAPTER[p] && PROTO_ADAPTER[p].network);
 }
-function wbConfirmBeforeObjOpen(action){
-  if(typeof wbConfirmDiscardObj === 'function' && !wbConfirmDiscardObj(action || '切换对象')) return false;
-  if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('切换到对象参数')) return false;
+async function wbConfirmBeforeObjOpen(action){
+  if(typeof wbConfirmDiscardObj === 'function' && !(await wbConfirmDiscardObj(action || '切换对象'))) return false;
+  if(typeof confirmDiscardDrawer === 'function' && !(await confirmDiscardDrawer('切换到对象参数'))) return false;
   /* 已确认丢弃弹窗编辑后立即收起弹窗，避免 showObjForm 随后再次读到脏状态弹第二次确认 */
   if(typeof pointModalOpen === 'function' && pointModalOpen() && typeof closeDrawer === 'function') closeDrawer(true);
   return true;
@@ -487,15 +487,15 @@ function firstDevIdOfCh(chId){
   const devRow = subtreeUntil(chRow, '.tree-row.ch, .tree-row.drv').find(x => x.classList.contains('dev'));
   return devRow ? devRow.dataset.dev : null;
 }
-function openChModal(row, createDrv){
-  if(!wbConfirmBeforeObjOpen('切换对象')) return;
+async function openChModal(row, createDrv){
+  if(!(await wbConfirmBeforeObjOpen('切换对象'))) return;
   objCtx.devExplicit = false;
   if(createDrv){
     fillChFields('__new__', createDrv, null);
     const dr = drvRowOf(createDrv);
     if(dr) fillDrvFields(createDrv, false, dr); else hideBlock('objDrvBlock');
     hideBlock('objDevBlock');
-    showUnifiedObjForm('ch');
+    await showUnifiedObjForm('ch');
     if(!$('#mChName').disabled) setTimeout(() => $('#mChName').focus(), 0);
     return;
   }
@@ -506,7 +506,7 @@ function openChModal(row, createDrv){
   if(dr) fillDrvFields(dk, false, dr); else hideBlock('objDrvBlock');
   const devId = firstDevIdOfCh(id);
   if(devId) fillDevFields(id, devId); else hideBlock('objDevBlock');
-  showUnifiedObjForm('ch');
+  await showUnifiedObjForm('ch');
 }
 function closeChModal(){ curChId = null; chCreateDrv = null; showPointView(); }
 $('#modalCancel').addEventListener('click', closeChModal);

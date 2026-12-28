@@ -1136,7 +1136,8 @@ fn mqtt_compression_and_broker_chars_are_validated() {
     assert!(errs.iter().any(|e| e.contains("broker")), "{errs:?}");
 }
 
-/// 设备必填字段（name/template/bus 非空、表计设备 address 合法 BCD）必须在门禁期拦截。
+/// 设备必填字段（name/bus 非空、表计设备 address 合法 BCD）必须在门禁期拦截；
+/// template 允许为空（直配点位模式）。
 #[test]
 fn device_required_fields_are_validated() {
     let dev = |name: &str, template: &str, bus: &str, protocol: &str, address: &str| {
@@ -1158,7 +1159,6 @@ fn device_required_fields_are_validated() {
     };
     for (name, tpl, bus, proto, addr, needle) in [
         (" ", "t1", "b1", "modbus", "1", "name"),
-        ("dev", " ", "b1", "modbus", "1", "template"),
         ("dev", "t1", " ", "modbus", "1", "bus"),
         ("dev", "t1", "b1", "dlt645", "", "address"),
         ("dev", "t1", "b1", "dlt645", "12A", "address"),
@@ -1181,6 +1181,15 @@ fn device_required_fields_are_validated() {
         ..Default::default()
     };
     ok.validate_all().expect("合法表计设备应通过");
+
+    // 直配点位模式：template 为空必须通过门禁
+    let direct = GatewayConfig {
+        devices: Some(vec![dev("dev", "", "b1", "modbus", "1")]),
+        ..Default::default()
+    };
+    direct
+        .validate_all()
+        .expect("空模板（直配点位）设备应通过门禁");
 }
 
 /// 全局标识唯一性进入共享门禁：重复总线端口（运行期 HashMap 覆盖）/设备 id/name。

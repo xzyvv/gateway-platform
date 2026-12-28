@@ -649,9 +649,9 @@ function refreshFwDirty(){
   if(badge) badge.hidden = !d;
 }
 /* 离开北向配置页前的未保存确认：目标表单不静默自动保存，也不静默丢弃 */
-function fwLeaveGuard(){
-  if(fwFormDirty() && !confirm('当前上送目标有未保存的修改，离开后将丢失。确定继续？')) return false;
-  if(fwRuleFormDirty() && !confirm('上送规则还有未保存的修改，离开后本次编辑将丢失，是否继续？')) return false;
+async function fwLeaveGuard(){
+  if(fwFormDirty() && !(await gwConfirm('当前上送目标有未保存的修改，离开后将丢失。确定继续？', {title:'未保存的修改', okText:'离开'}))) return false;
+  if(fwRuleFormDirty() && !(await gwConfirm('上送规则还有未保存的修改，离开后本次编辑将丢失，是否继续？', {title:'未保存的修改', okText:'离开'}))) return false;
   return true;
 }
 /* 离开北向页确认后收口：关闭规则抽屉 / 丢弃草稿，避免切到别的页面时规则表单还悬着 */

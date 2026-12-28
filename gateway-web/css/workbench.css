@@ -161,22 +161,35 @@
   .point-context .pc-obj{height:30px;margin-left:auto;padding:0 10px;gap:5px;font-size:12px;white-space:nowrap}
   .point-context .pc-obj .icon{width:14px;height:14px}
   .points.obj-editing .point-context,.points.no-device .point-context{display:none}
-  .points-head > div:first-child{flex:0 0 auto;min-width:190px}
+  .points-head > div:first-child{flex:0 1 auto;min-width:110px;overflow:hidden}
   .crumb{font-size:12px;color:#94A3B8;max-width:430px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
   .points-head h1{display:block;width:auto;font-size:17.5px;margin:2px 0 0;color:var(--ink);white-space:nowrap;overflow:hidden;line-height:1.2}
   /* 动作栏允许换行：不再靠隐藏滚动条把右侧按钮藏出视口；不允许整页横向溢出 */
-  .points-actions{margin-left:auto;flex:1 1 auto;min-width:0;max-width:100%;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px 10px;align-items:center;overflow:visible}
+  .points-actions{margin-left:auto;flex:1 0 auto;min-width:0;max-width:100%;display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px 10px;align-items:center;overflow:visible}
   .points-actions > *{flex:none}
   /* 动作分组：查找 / 编辑 / 数据各成一组，组间竖线分隔；此前 11 个控件连成一排，主次分不清 */
   .pa-group{display:flex;align-items:center;gap:7px;flex:none;min-width:0}
   .points-actions > .pa-group:not(:first-child){padding-left:11px;border-left:1px solid var(--line)}
   .points-actions > span,.pa-group > span{font-size:12px;color:#94A3B8}
+  /* 中等宽度：标题与动作栏并排会把动作栏挤成两行且右对齐留大片空白；
+     改为标题独占一行、动作栏整行排列，保持一行整洁 */
+  @media (max-width:1580px){
+    .points-head{flex-wrap:wrap}
+    .points-head > div:first-child{flex:1 1 100%;min-width:0}
+    .points-actions{flex:1 1 100%;margin-left:0;justify-content:flex-start}
+    .points-actions > .pa-group.pa-primary{margin-left:auto}
+  }
   /* 窄窗口：次要按钮只留图标（title 仍给出名称），保住主操作「新增点位」的文字 */
-  @media (max-width:1380px){
+  @media (max-width:1480px){
     .points-actions .btn-light:not(.pri):not(.more-trigger):not(.pa-del){font-size:0;gap:0;padding:0 8px}
     .points-actions .btn-light:not(.pri) .icon{width:14px;height:14px}
     /* 批量导出按用户要求常驻：窄窗口也保留文字，不缩成纯图标 */
     .points-actions #btnBatchExport{font-size:12.5px;gap:6px;padding:0 11px}
+  }
+  /* 更窄时动作项换行后左对齐，避免右对齐把末行推到一侧留下怪异空白 */
+  @media (max-width:1380px){
+    .points-actions{justify-content:flex-start}
+    .points-actions > .pa-group.pa-primary{margin-left:0}
   }
   .btn-light{height:31px;padding:0 12px;border:1px solid var(--line-2);border-radius:6px;background:#fff;color:#475569;font-size:12.5px;display:flex;align-items:center;gap:6px}
   .btn-light:hover{background:var(--head)}
@@ -607,6 +620,18 @@
   .unit-fld span{font-size:12px;color:#64748B;white-space:nowrap}
   .modal-foot{display:flex;justify-content:flex-end;gap:8px;padding:12px 18px;background:var(--panel);border-top:1px solid var(--line);border-radius:0 0 10px 10px}
   .modal-foot .btn{min-width:84px}
+  /* 站内确认 / 输入弹窗（替代浏览器原生 confirm / prompt） */
+  .gw-confirm-mask{z-index:120}
+  .gw-confirm{width:min(440px,100%)}
+  .gw-confirm .modal-body{padding:16px 18px 18px}
+  .gw-confirm-msg{margin:0;font-size:13px;line-height:1.65;color:var(--ink);white-space:pre-line;word-break:break-word}
+  .gw-confirm-input-wrap{display:flex;flex-direction:column;gap:6px;margin-top:12px}
+  .gw-confirm-input-wrap[hidden]{display:none}
+  .gw-confirm-input-wrap span{font-size:12px;color:#64748B}
+  .gw-confirm-input-wrap input{height:32px;border:1px solid var(--line-2);border-radius:6px;padding:0 10px;font-size:13px;color:var(--ink);background:#fff;outline:none}
+  .gw-confirm-input-wrap input:focus{border-color:var(--accent);box-shadow:0 0 0 2px rgba(37,99,235,.12)}
+  .gw-confirm .btn.gw-danger{background:#DC2626;border-color:#DC2626;color:#fff}
+  .gw-confirm .btn.gw-danger:hover{background:#B91C1C;border-color:#B91C1C}
 
 
   /* 字节序 / 字序就地切换：表头批量、单元格单点（js/order-ux.js） */

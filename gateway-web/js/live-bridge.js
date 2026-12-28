@@ -552,6 +552,10 @@
     getAlarmSnapshot: function(){ return state.alarmCache || { active:[], events:[], current:[] }; },
     refreshAlarmSnapshot: function(){ return loadAlarmLive(true); },
     getRemoteConfig: function(){ return state.remoteCfg; },
+    getTemplateRaw: function(id){
+      const raw = state.templateRawById.get(id);
+      return raw ? JSON.parse(JSON.stringify(raw)) : null;
+    },
     reloadRemoteCfg: async function(){
       const gen = state.sessionGen;
       const fresh = await GwApi.getConfig().catch(() => null);

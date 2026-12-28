@@ -262,10 +262,11 @@ impl GatewayConfig {
         }
 
         // 模板存在性：模板名拼错时展开阶段失败并回退 0 点位，界面上却一切正常。
+        // 空模板（直配点位）与历史内置空模板名称不依赖模板库，跳过存在性检查。
         if !template_names.is_empty() {
             for (i, d) in devices.iter().enumerate() {
                 let tpl = d.template.trim();
-                if tpl.is_empty() {
+                if tpl.is_empty() || crate::config::is_legacy_empty_template_name(tpl) {
                     continue;
                 }
                 if !template_names.iter().any(|t| t.trim() == tpl) {

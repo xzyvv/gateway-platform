@@ -13,14 +13,14 @@ function toggleFold(caret){
 /* 三层树节点（事件委托，动态新增节点同样生效）
    左键单击：只选中节点（设备同时显示测点表）；左键双击：在点位配置栏就地显示该对象参数表单（替换测点表，方案 C）；
    折叠只由点击 caret 触发。 */
-function selectTreeNode(r){
+async function selectTreeNode(r){
   if(!r) return false;
   const prev = $('#tree .tree-row.sel');
   /* 对象参数表单未保存时，切换节点/重开表单前统一确认 */
-  if(typeof wbConfirmDiscardObj === 'function' && !wbConfirmDiscardObj('切换节点')) return false;
+  if(typeof wbConfirmDiscardObj === 'function' && !(await wbConfirmDiscardObj('切换节点'))) return false;
   /* 即将重绘/切换点位表都会重建并覆盖抽屉表单：即使点击已选中节点也要先确认未保存编辑 */
   if(typeof confirmDiscardDrawer === 'function'
-    && !confirmDiscardDrawer(r !== prev ? '切换节点' : '重新加载点位表')) return false;
+    && !(await confirmDiscardDrawer(r !== prev ? '切换节点' : '重新加载点位表'))) return false;
   if(r !== prev && typeof closeDrawer === 'function') closeDrawer(true);
   $$('#tree .tree-row').forEach(x => x.classList.remove('sel'));
   r.classList.add('sel');
@@ -28,20 +28,20 @@ function selectTreeNode(r){
   if(r.classList.contains('dev')) rememberDevSel(r.dataset.dev);
   return true;
 }
-function openTreeNodeForm(r){
+async function openTreeNodeForm(r){
   if(!r) return;
   if(r.classList.contains('dev')){
     const meta = deviceMeta[r.dataset.dev];
     if(meta) setChMode(meta.chMode, meta.protoName || meta.drv);
-    openDevModal(null, r.dataset.dev);   /* 就地显示设备参数 */
+    await openDevModal(null, r.dataset.dev);   /* 就地显示设备参数 */
   }else if(r.classList.contains('ch')){
     applyChForm(r.dataset.ch);
-    openChModal(r);                      /* 就地显示串口 / 网口参数 */
+    await openChModal(r);                      /* 就地显示串口 / 网口参数 */
   }else if(r.classList.contains('drv')){
-    openDrvModal(r);                     /* 就地显示驱动参数 */
+    await openDrvModal(r);                     /* 就地显示驱动参数 */
   }
 }
-$('#tree').addEventListener('click', e => {
+$('#tree').addEventListener('click', async e => {
   const moreBtn = e.target.closest('.tree-more');
   if(moreBtn){
     e.stopPropagation();
@@ -53,7 +53,7 @@ $('#tree').addEventListener('click', e => {
   const caret = e.target.closest('.caret');
   if(caret){ toggleFold(caret); return; }
   const r = e.target.closest('.tree-row');
-  if(!r || !selectTreeNode(r)) return;
+  if(!r || !(await selectTreeNode(r))) return;
   if(r.classList.contains('dev')){
     const meta = deviceMeta[r.dataset.dev];
     if(meta) setChMode(meta.chMode, meta.protoName || meta.drv);
@@ -61,17 +61,17 @@ $('#tree').addEventListener('click', e => {
   /* 单击只回填测点表；对象参数表单由双击进入 */
   showPointView();
 });
-$('#tree').addEventListener('dblclick', e => {
+$('#tree').addEventListener('dblclick', async e => {
   if(e.target.closest('.caret') || e.target.closest('.tree-more')) return;
   const r = e.target.closest('.tree-row');
-  if(!r || !selectTreeNode(r)) return;
-  openTreeNodeForm(r);
+  if(!r || !(await selectTreeNode(r))) return;
+  await openTreeNodeForm(r);
 });
 const pcObjBtn = $('#pcObjBtn');
-if(pcObjBtn) pcObjBtn.addEventListener('click', () => {
+if(pcObjBtn) pcObjBtn.addEventListener('click', async () => {
   const row = $('#tree .tree-row.dev.sel');
   if(!row || !deviceMeta[row.dataset.dev]){ toast('请先选择一个设备'); return; }
-  openTreeNodeForm(row);
+  await openTreeNodeForm(row);
 });
 const pcSelClearBtn = $('#pcSelClear');
 if(pcSelClearBtn) pcSelClearBtn.addEventListener('click', () => clearPointSelection());
@@ -109,7 +109,7 @@ $('#tree').addEventListener('keydown', e => {
   document.addEventListener('click', e => {
     if(menu.classList.contains('open') && !menu.contains(e.target) && !btn.contains(e.target)) setOpen(false);
   });
-  menu.addEventListener('click', e => {
+  menu.addEventListener('click', async e => {
     const item = e.target.closest('[data-tnew]'); if(!item) return;
     setOpen(false);
     const selDrv = $('#tree .tree-row.drv.sel');
@@ -119,7 +119,7 @@ $('#tree').addEventListener('keydown', e => {
     const devId = selDev ? selDev.dataset.dev : '';
     const chId = selCh ? selCh.dataset.ch : (devId && deviceMeta[devId] ? deviceMeta[devId].chId : '');
     if(item.dataset.tnew === 'link'){
-      openNewLinkModal({drvId: drvId || ''});
+      await openNewLinkModal({drvId: drvId || ''});
       return;
     }
     if(item.dataset.tnew === 'ch'){
@@ -128,7 +128,7 @@ $('#tree').addEventListener('keydown', e => {
         || (chId && typeof chOwnerId === 'function' ? chOwnerId(chId) : '')
         || Object.keys(driverConfigs)[0] || '';
       if(!drvKey){ toast('暂无驱动，请先新建驱动'); return; }
-      openChModal(null, drvKey);
+      await openChModal(null, drvKey);
     }else if(item.dataset.tnew === 'dev'){
       /* 选中驱动时只在该驱动下的通道建新设备；该驱动暂无通道时明确提示，避免错挂到第一个驱动 */
       let cid = chId;
@@ -139,10 +139,10 @@ $('#tree').addEventListener('keydown', e => {
       }
       if(!cid) cid = Object.keys(channelConfigs)[0] || '';
       if(!cid){ toast('暂无通道，请先新建通道'); return; }
-      openDevModal(cid);
+      await openDevModal(cid);
     }else if(item.dataset.tnew === 'pt'){
       if(!devId || !deviceMeta[devId]){ toast('请先在左侧选中一个设备'); return; }
-      addPoint(devId);
+      await addPoint(devId);
     }
   });
 })();
@@ -352,7 +352,7 @@ function afterDelete(){
   refreshTreeLines();
   syncStatus();
 }
-ctxMenu.addEventListener('click', e => {
+ctxMenu.addEventListener('click', async e => {
   const item = e.target.closest('.ctx-item'); if(!item || !ctxRow) return;
   const act = item.dataset.act, row = ctxRow;
   const chId = row.dataset.ch, devId = row.dataset.dev;
@@ -361,10 +361,10 @@ ctxMenu.addEventListener('click', e => {
   const childDevs = () => subtreeUntil(row, '.tree-row.ch, .tree-row.drv').filter(x => x.classList.contains('dev'));
   closeCtxMenu();
   switch(act){
-    case 'new-ch': openChModal(null, drvName); break;
+    case 'new-ch': await openChModal(null, drvName); break;
     case 'copy-drv': copyText(drvLabel, '驱动名称'); break;
     case 'del-chs':
-      if(!confirm('确定删除「' + drvLabel + '」下的所有通道及其设备？')) return;
+      if(!(await gwConfirm('确定删除「' + drvLabel + '」下的所有通道及其设备？', {title:'删除通道及设备', danger:true, okText:'删除'}))) return;
       let droppedChs = 0;
       subtreeUntil(row, '.tree-row.drv').forEach(r => {
         if(r.classList.contains('dev')){
@@ -384,33 +384,33 @@ ctxMenu.addEventListener('click', e => {
       if(!chs.length){ toast('该驱动下暂无通道'); break; }
       const target = chs[0];
       const cname = target.querySelector('.ch-label')?.textContent || target.dataset.name;
-      if(!confirm('确定删除通道「' + cname + '」及其下所有设备？')) break;
+      if(!(await gwConfirm('确定删除通道「' + cname + '」及其下所有设备？', {title:'删除通道及设备', danger:true, okText:'删除'}))) break;
       const kids = subtreeUntil(target, '.tree-row.ch, .tree-row.drv').filter(x => x.classList.contains('dev'));
       const droppedOne = removeDevRows(kids);
       delete channelConfigs[target.dataset.ch];
       target.remove(); afterDelete(); toast('通道已删除' + alarmDropNote(droppedOne)); break;
     }
-    case 'new-dev': openDevModal(chId); break;
-    case 'cfg-ch': openChModal(row); break;
+    case 'new-dev': await openDevModal(chId); break;
+    case 'cfg-ch': await openChModal(row); break;
     case 'copy-devs': copyText(childDevs().map(r => deviceMeta[r.dataset.dev]?.name || r.dataset.name).join('\n'), '设备名称'); break;
     case 'del-devs':
-      if(!confirm('确定删除该通道下的所有设备？')) return;
+      if(!(await gwConfirm('确定删除该通道下的所有设备？', {title:'删除设备', danger:true, okText:'删除'}))) return;
       const droppedDevs = removeDevRows(childDevs()); afterDelete();
       toast('已删除该通道下所有设备' + alarmDropNote(droppedDevs)); break;
     case 'del-ch':
-      if(!confirm('确定删除通道及其下所有设备？')) return;
+      if(!(await gwConfirm('确定删除通道及其下所有设备？', {title:'删除通道及设备', danger:true, okText:'删除'}))) return;
       const droppedCh = removeDevRows(childDevs());
       delete channelConfigs[chId]; row.remove(); afterDelete(); toast('通道已删除' + alarmDropNote(droppedCh)); break;
-    case 'new-point': addPoint(devId); break;
+    case 'new-point': await addPoint(devId); break;
     case 'tpl-import':
-      if(typeof openTplPicker === 'function') openTplPicker(devId);
+      if(typeof openTplPicker === 'function') await openTplPicker(devId);
       break;
     case 'tpl-save':
-      if(typeof tplSaveFromDevice === 'function') tplSaveFromDevice(devId);
+      if(typeof tplSaveFromDevice === 'function') await tplSaveFromDevice(devId);
       break;
     case 'copy-dev': copyText(deviceMeta[devId]?.name || row.dataset.name, '设备名称'); break;
     case 'del-dev':
-      if(!confirm('确定删除设备「' + (deviceMeta[devId]?.name || '') + '」？')) return;
+      if(!(await gwConfirm('确定删除设备「' + (deviceMeta[devId]?.name || '') + '」？', {title:'删除设备', danger:true, okText:'删除'}))) return;
       const droppedDev = removeDevRows([row]); afterDelete();
       toast('设备已删除' + alarmDropNote(droppedDev)); break;
   }
@@ -505,8 +505,8 @@ function fillDrvFields(drvId, creating, row){
   const blk = $('#objDrvBlock'); if(blk) blk.hidden = false;
   return true;
 }
-function openDrvModal(row){
-  if(!wbConfirmBeforeObjOpen('切换对象')) return;
+async function openDrvModal(row){
+  if(!(await wbConfirmBeforeObjOpen('切换对象'))) return;
   const id = row.dataset.drv || row.dataset.name.replace(/^驱动\s*/, '');
   if(!driverConfigs[id]){ toast('未找到该驱动的配置'); return; }
   objCtx.devExplicit = false;
@@ -521,7 +521,7 @@ function openDrvModal(row){
     hideBlock('objChBlock');
     hideBlock('objDevBlock');
   }
-  showUnifiedObjForm('drv');
+  await showUnifiedObjForm('drv');
 }
 function closeDrvModal(){
   curDrvId = null; curDrvRow = null; drvCreating = false;
@@ -531,13 +531,13 @@ $('#drvCancel').addEventListener('click', closeDrvModal);
 /* ===== 新建驱动：面板头部「新建驱动」按钮 =====
    与点位草稿同一语义：点击只打开弹窗填表（草稿态），点「确定」才真正建出驱动节点；
    点「取消 / ×」则丢弃，树与数据模型都不变。 */
-function openNewDrvModal(){
-  if(!wbConfirmBeforeObjOpen('切换对象')) return;
+async function openNewDrvModal(){
+  if(!(await wbConfirmBeforeObjOpen('切换对象'))) return;
   objCtx.devExplicit = false;
   fillDrvFields(null, true, null);
   hideBlock('objChBlock');
   hideBlock('objDevBlock');
-  showUnifiedObjForm('drv');
+  await showUnifiedObjForm('drv');
   if(!$('#drvName').disabled) setTimeout(() => $('#drvName').focus(), 0);
 }
 function createDriverFromModal(silent){

@@ -138,6 +138,10 @@ pub struct MqttClient {
     /// MQTT 连接状态（供健康检查使用）
     connected: Arc<std::sync::atomic::AtomicBool>,
 
+    /// 最近一次连接失败/断开原因（ConnAck 成功后清空）；供运行状态页展示，
+    /// 让「已保存但 Broker 暂不可达」有明确原因而不是笼统的未连接。
+    last_conn_error: Arc<parking_lot::RwLock<Option<String>>>,
+
     /// 事件循环 task 句柄（用于 stop 时等待退出）
     eventloop_handle: parking_lot::Mutex<Option<JoinHandle<()>>>,
 
@@ -193,14 +197,9 @@ impl crate::north::NorthStatusSource for MqttClient {
     }
 
     fn health(&self) -> crate::north::ConnectorHealth {
-        let last_error = if self.is_circuit_open() {
-            Some("circuit breaker open".to_string())
-        } else {
-            None
-        };
         crate::north::ConnectorHealth {
             connected: self.is_connected(),
-            last_error,
+            last_error: self.last_error(),
         }
     }
 

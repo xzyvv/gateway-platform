@@ -461,6 +461,8 @@
   .fp-tgt .tg-foot{display:flex;align-items:center;flex-wrap:wrap;gap:4px 6px;margin-top:6px;font-size:10.5px;color:#94A3B8}
   .fp-tgt .tg-foot .tag{flex:none;font-weight:600}
   .fp-tgt .tg-foot .sp{margin-left:auto}
+  .fp-tgt .tg-err{margin-top:4px;font-size:10.5px;line-height:1.4;color:#B91C1C;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  .fp-tgt .tg-err[hidden]{display:none}
   /* 迷你开关：功能页自有样式，不复用工作台工具栏的 .switch（避免样式优先级耦合） */
   .fp-sw{height:22px;padding:3px 8px;border-radius:11px;background:var(--head);border:1px solid var(--line-2);color:#64748B;display:inline-flex;align-items:center;gap:6px;font-size:10.5px;cursor:pointer;flex:none;user-select:none;line-height:1}
   .fp-sw i{width:22px;height:12px;border-radius:20px;background:var(--line-2);position:relative;transition:.2s;flex:none}
@@ -693,8 +695,6 @@
 .fw-st-badge.bad{background:#FEF2F2;color:#B91C1C;border:1px solid #FECACA}
 .fw-st-badge.warn{background:#FFFBEB;color:#B45309;border:1px solid #FDE68A}
 .fw-st-badge.off{background:#F1F5F9;color:#64748B;border:1px solid var(--line-2)}
-.fw-st-cols{display:grid;grid-template-columns:1.25fr .75fr;gap:12px}
-@media (max-width:1180px){ .fw-st-cols{grid-template-columns:1fr} }
 .fw-st-line{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:6px 0;font-size:11.5px;color:#475569;border-bottom:1px dashed var(--line)}
 .fw-st-line:last-child{border-bottom:0}
 .fw-st-chips{display:flex;flex-wrap:wrap;gap:6px}
@@ -928,8 +928,24 @@
 .hs-cond .fld label{font-size:12px;font-weight:500;color:#475569;margin-bottom:5px}
 .hs-cond .fld input,.hs-cond .fld select{height:32px;font-size:12.5px;padding:0 9px;border:1px solid var(--line-2);border-radius:6px;background:#fff;color:var(--ink);outline:none}
 .hs-cond .fld input:focus,.hs-cond .fld select:focus{border-color:var(--accent);box-shadow:0 0 0 2px rgba(37,99,235,.12)}
-.hs-cond .fld select[multiple]{height:auto;min-height:66px;padding:4px 6px}
-.hs-cond .fld select[multiple] option{padding:2px 4px;font-size:12px}
+/* 叠加测点：站内多选下拉，替代原生 select[multiple] 的深色选中条与不齐高度 */
+.hs-ms{position:relative}
+.hs-ms-btn{width:100%;height:32px;display:flex;align-items:center;gap:6px;border:1px solid var(--line-2);border-radius:6px;background:#fff;color:var(--ink);padding:0 9px;font:inherit;font-size:12.5px;text-align:left;cursor:pointer;outline:none}
+.hs-ms-btn:hover{border-color:#94A3B8}
+.hs-ms-btn:focus-visible,.hs-ms-btn[aria-expanded="true"]{border-color:var(--accent);box-shadow:0 0 0 2px rgba(37,99,235,.12)}
+.hs-ms-btn:disabled{color:#94A3B8;background:var(--panel);cursor:default}
+.hs-ms-val{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hs-ms-val.empty{color:#94A3B8}
+.hs-ms-chev{width:14px;height:14px;flex:none;color:#64748B;transform:rotate(90deg);transition:transform .15s}
+.hs-ms-btn[aria-expanded="true"] .hs-ms-chev{transform:rotate(-90deg)}
+.hs-ms-pop{position:absolute;left:0;right:0;top:calc(100% + 4px);z-index:40;max-height:220px;overflow:auto;padding:6px;border:1px solid var(--line-2);border-radius:8px;background:#fff;box-shadow:0 10px 24px rgba(15,23,42,.14)}
+.hs-ms-pop[hidden]{display:none}
+.hs-ms-opt{display:flex;align-items:center;gap:8px;padding:6px 8px;border-radius:6px;font-size:12.5px;color:var(--ink);cursor:pointer;user-select:none}
+.hs-ms-opt:hover{background:#F1F5F9}
+.hs-ms-opt.sel{background:var(--accent-soft);color:#1D4ED8;font-weight:600}
+.hs-cond .fld .hs-ms-opt input[type="checkbox"]{width:14px;height:14px;min-height:0;padding:0;margin:0;flex:none;accent-color:var(--accent);box-shadow:none}
+.hs-ms-opt span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hs-ms-empty{padding:8px;font-size:12px;color:#94A3B8;text-align:center}
 @media (max-width:1100px){
   .hs-cond{grid-template-columns:repeat(2,minmax(0,1fr))}
 }

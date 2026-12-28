@@ -57,6 +57,20 @@ fn report_pending_limit_outcome(
 
 pub(super) use super::event_loop_inputs::EventLoopInputs;
 
+/// 记录最近一次连接失败/断开原因（截断超长错误，避免状态响应与日志被撑爆）。
+fn set_last_conn_error(slot: &parking_lot::RwLock<Option<String>>, text: impl Into<String>) {
+    const MAX_CHARS: usize = 240;
+    let text = text.into();
+    let stored = if text.chars().count() > MAX_CHARS {
+        let mut s: String = text.chars().take(MAX_CHARS).collect();
+        s.push('…');
+        s
+    } else {
+        text
+    };
+    *slot.write() = Some(stored);
+}
+
 /// 运行 MQTT 事件循环（ConnAck / PubAck / Disconnect / 错误重连）
 ///
 /// 在 `MqttClient::new` 中由 `spawn_catch_unwind("mqtt_eventloop", ...)` 启动。
@@ -68,6 +82,7 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
         stopping,
         pending_ack,
         connected,
+        last_conn_error,
         outbox,
         replay_in_progress,
         orphan_acks,
@@ -98,6 +113,7 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                         // 否则故障期遗留的陈旧 orphan 会让重连后所有 PubAck 被误消化
                         // （头部槽位永不确认 → 永久重复投递）。见 mark_connected_fresh_session。
                         mark_connected_fresh_session(&pending_ack, &orphan_acks, connected.as_ref());
+                        *last_conn_error.write() = None;
                         tracing::info!("mqtt connected");
                         // 静默点判活 Step 1：发布 retain 的 online，覆盖上次异常断开
                         // 时 broker 代发的 offline。失败只告警（最常见原因是 broker ACL
@@ -169,6 +185,12 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                         // Disconnect 事件来清零），重连成功后每个真实 PubAck 都会被误当作
                         // 孤儿消化 → 头部槽位永不确认 → 每条消息永久重复投递。
                         mark_disconnected(&pending_ack, &orphan_acks, connected.as_ref());
+                        set_last_conn_error(
+                            &last_conn_error,
+                            format!(
+                                "MQTT Broker 拒绝连接（ConnAck code={code}，请检查用户名密码、权限或客户端标识）"
+                            ),
+                        );
                         // R2: ConnAck 被拒（鉴权失败/服务不可用/标识被拒）单独计数 +
                         // error 级日志，与普通断网重连区分，便于运维告警与排障。
                         metrics.inc_mqtt_connack_refused();
@@ -219,6 +241,10 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                         // 避免"置 connected=false + 清槽"两处重复实现再次漂移。
                         let dropped =
                             mark_disconnected(&pending_ack, &orphan_acks, connected.as_ref());
+                        set_last_conn_error(
+                            &last_conn_error,
+                            "与 MQTT Broker 的连接已断开，等待自动重连",
+                        );
                         if dropped > 0 {
                             tracing::warn!(
                                 "mqtt disconnected: cleared {} pending ack slots (will replay outbox on reconnect)",
@@ -245,15 +271,20 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                         // 持续误报在线。统一收敛到 mark_disconnected。
                         let dropped =
                             mark_disconnected(&pending_ack, &orphan_acks, connected.as_ref());
+                        let err_text = e.to_string();
+                        set_last_conn_error(
+                            &last_conn_error,
+                            format!("MQTT 连接失败：{err_text}"),
+                        );
                         if dropped > 0 {
                             tracing::warn!(
                                 "mqtt eventloop error: {}, cleared {} pending slots; retrying in {:.1}s",
-                                e, dropped, delay_secs
+                                err_text, dropped, delay_secs
                             );
                         } else {
                             tracing::warn!(
                                 "mqtt eventloop error: {}, retrying in {:.1}s",
-                                e, delay_secs
+                                err_text, delay_secs
                             );
                         }
                         // Bug 33: 退避期间也监听 shutdown，避免停机延迟最长 60s

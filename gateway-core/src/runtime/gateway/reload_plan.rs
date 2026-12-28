@@ -62,9 +62,10 @@ impl BusReloadPlan {
     }
 }
 
-/// MQTT 准备结果：`client` 已连上 broker 但尚未 start（不参与上报）。
+/// MQTT 准备结果：`client` 已创建但尚未 start（发布循环不参与上报），
+/// 连接由客户端事件循环在后台异步建立并在失败时自动重连。
 ///
-/// 未 commit 即被丢弃时（如落盘失败）通过 Drop 发出关停信号，避免预连客户端泄漏；
+/// 未 commit 即被丢弃时（如落盘失败）通过 Drop 发出关停信号，避免预建客户端泄漏；
 /// commit 成功会把 `client` 取走，Drop 不再干预。
 pub(super) struct PreparedMqtt {
     pub(super) client: Option<Arc<MqttClient>>,
@@ -91,7 +92,7 @@ pub(super) struct PreparedWebhook {
 ///
 /// 生命周期：prepare 构建 → 调用方落盘 → commit 原子交换。
 /// 计划在 commit 前被丢弃时：总线 task 随 `BusManager::drop` 中止，
-/// 预连 MQTT 客户端随 [`PreparedMqtt`] 的 Drop 关停，运行态保持原样。
+/// 预建 MQTT 客户端随 [`PreparedMqtt`] 的 Drop 关停，运行态保持原样。
 pub struct ReloadPlan {
     /// 从 prepare 到 commit 一直持有，保证两次热重载不会交叉。
     pub(super) _lock: OwnedMutexGuard<()>,

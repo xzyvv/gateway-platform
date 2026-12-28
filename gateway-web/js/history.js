@@ -149,7 +149,7 @@ function hsLeaveHistoryUrl(nextPage){
   }catch(e){}
 }
 /* 跨页带入测点：点表 / 报警规则统一走这里；离开前有未保存确认，取消则还原历史页状态 */
-function hsOpenHistoryFor(dev, pt, opts){
+async function hsOpenHistoryFor(dev, pt, opts){
   const pts = devicePoints[dev] || [];
   if(!deviceMeta[dev] || !pts.some(p => p.name === pt)){
     toast('该测点已不存在，无法查看历史');
@@ -175,7 +175,7 @@ function hsOpenHistoryFor(dev, pt, opts){
   }
   hsRunSig = '';
   hsUrlStateApplied = true;
-  const ok = switchPage('history');
+  const ok = await switchPage('history');
   if(ok === false){
     Object.keys(prev).forEach(k => {
       if(k === 'sig') hsRunSig = prev[k];
@@ -478,6 +478,49 @@ function hsStateOf(r, over){
   return over ? '越限' : '正常';
 }
 const hsFull = t => t.getFullYear() + '-' + String(t.getMonth() + 1).padStart(2, '0') + '-' + String(t.getDate()).padStart(2, '0') + ' ' + hsHM(t) + ':' + String(t.getSeconds()).padStart(2, '0');
+/* 叠加测点多选下拉：真实选择状态仍保存在隐藏的 #hsCompare 里，这里只同步按钮文案与复选项 */
+function hsCompareUiSync(){
+  const sel = $('#hsCompare');
+  const pop = $('#hsComparePop');
+  const btn = $('#hsCompareBtn');
+  const valEl = $('#hsCompareVal');
+  if(!sel || !pop || !btn || !valEl) return;
+  const opts = Array.from(sel.options);
+  const sig = opts.map(o => o.value).join('|');
+  if(pop.dataset.sig !== sig){
+    pop.dataset.sig = sig;
+    pop.innerHTML = opts.length
+      ? opts.map(o => `<label class="hs-ms-opt" role="option" aria-selected="${o.selected ? 'true' : 'false'}"><input type="checkbox" value="${escHtml(o.value)}"${o.selected ? ' checked' : ''}><span>${escHtml(o.textContent)}</span></label>`).join('')
+      : '<div class="hs-ms-empty">当前设备没有其他可叠加测点</div>';
+  }else{
+    Array.from(pop.querySelectorAll('input[type="checkbox"]')).forEach(cb => {
+      const o = opts.find(x => x.value === cb.value);
+      cb.checked = !!(o && o.selected);
+      const label = cb.closest('.hs-ms-opt');
+      if(label) label.setAttribute('aria-selected', cb.checked ? 'true' : 'false');
+    });
+  }
+  Array.from(pop.querySelectorAll('.hs-ms-opt')).forEach(label => {
+    const cb = label.querySelector('input');
+    if(cb) label.classList.toggle('sel', cb.checked);
+  });
+  const picked = opts.filter(o => o.selected).map(o => o.value);
+  btn.disabled = !opts.length;
+  btn.setAttribute('aria-expanded', pop.hidden ? 'false' : 'true');
+  if(!opts.length){
+    valEl.textContent = '暂无可叠加测点';
+    valEl.classList.add('empty');
+    btn.title = '当前设备没有其他可叠加测点';
+  }else if(!picked.length){
+    valEl.textContent = '不叠加';
+    valEl.classList.add('empty');
+    btn.title = '选择同设备下其他测点叠加对比（最多 ' + HS_COMPARE_MAX + ' 个）';
+  }else{
+    valEl.textContent = '已选 ' + picked.length + ' 项：' + picked.join('、');
+    valEl.classList.remove('empty');
+    btn.title = picked.join('、') + '（最多 ' + HS_COMPARE_MAX + ' 个）';
+  }
+}
 function renderHistory(){
   const devSel = $('#hsDev');
   if(!devSel) return;
@@ -495,6 +538,7 @@ function renderHistory(){
     devSel.innerHTML = '';
     $('#hsPoint').innerHTML = '';
     const cmpEl = $('#hsCompare'); if(cmpEl) cmpEl.innerHTML = '';
+    hsCompareUiSync();
     hsFilterSig = '';   /* 空态手写了 options，恢复数据后必须重建一次 */
     hsPointSig = '';
     hsCompareSig = '';
@@ -588,6 +632,7 @@ function renderHistory(){
   if(cmpSel){
     Array.from(cmpSel.options).forEach(o => { o.selected = hsQuery.compare.includes(o.value); });
   }
+  hsCompareUiSync();
   $('#hsDrv').value = hsQuery.drv;
   $('#hsCh').value = hsQuery.ch;
   devSel.value = hsQuery.dev;
@@ -1518,8 +1563,53 @@ $('#hsCompare').addEventListener('change', () => {
     Array.from(sel.options).forEach(o => { o.selected = picked.slice(0, HS_COMPARE_MAX).includes(o.value); });
   }
   hsQuery.compare = Array.from(sel ? sel.selectedOptions : []).map(o => o.value).slice(0, HS_COMPARE_MAX);
+  hsCompareUiSync();
   hsScheduleQuery();
 });
+/* 叠加测点多选下拉：点击按钮展开/收起，复选后写回隐藏 select 并触发查询 */
+(() => {
+  const btn = $('#hsCompareBtn');
+  const pop = $('#hsComparePop');
+  const ms = $('#hsCompareMs');
+  if(!btn || !pop || !ms) return;
+  btn.addEventListener('click', () => {
+    pop.hidden = !pop.hidden;
+    hsCompareUiSync();
+  });
+  pop.addEventListener('change', e => {
+    const cb = e.target.closest('input[type="checkbox"]');
+    if(!cb) return;
+    const sel = $('#hsCompare');
+    if(!sel) return;
+    const cur = Array.from(sel.options).filter(o => o.selected).map(o => o.value);
+    let next;
+    if(cb.checked){
+      next = cur.concat(cb.value).filter((v, i, a) => a.indexOf(v) === i);
+      if(next.length > HS_COMPARE_MAX){
+        cb.checked = false;
+        next = cur.slice(0, HS_COMPARE_MAX);
+        toast('最多叠加对比 ' + HS_COMPARE_MAX + ' 个测点');
+      }
+    }else{
+      next = cur.filter(v => v !== cb.value);
+    }
+    Array.from(sel.options).forEach(o => { o.selected = next.includes(o.value); });
+    hsCompareUiSync();
+    hsQuery.compare = Array.from(sel.selectedOptions).map(o => o.value).slice(0, HS_COMPARE_MAX);
+    hsScheduleQuery();
+  });
+  document.addEventListener('mousedown', e => {
+    if(pop.hidden || ms.contains(e.target)) return;
+    pop.hidden = true;
+    hsCompareUiSync();
+  });
+  document.addEventListener('keydown', e => {
+    if(e.key !== 'Escape' || pop.hidden) return;
+    pop.hidden = true;
+    hsCompareUiSync();
+    btn.focus();
+  });
+})();
 /* 查询范围与采样间隔也是查询条件：change 后稍作防抖再重查——
    连点下拉（方向上键逐项切）时不会每跳一档就重算整条序列与 KPI */
 let hsCondTimer = 0;

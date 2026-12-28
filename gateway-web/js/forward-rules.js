@@ -266,11 +266,11 @@ function fwOpenAlarmRuleContext(ctx){
   fwRuleScrollTop();
 }
 /* 根据来源上下文打开一条报警事件上送规则草稿（设备 / 测点 / 级别预填） */
-function fwNewAlarmRuleFromCtx(){
+async function fwNewAlarmRuleFromCtx(){
   if(!fwRuleCtx) return;
   if(!fwTargets[fwCur]){ toast('请先新建上送目标'); return; }
   if(fwRuleFormDirty()){
-    if(!confirm('上送规则表单有未保存的修改，生成匹配规则将丢失，是否继续？')) return;
+    if(!(await gwConfirm('上送规则表单有未保存的修改，生成匹配规则将丢失，是否继续？', {title:'未保存的修改', okText:'继续生成'}))) return;
     fwEditRule = -1;
     closeFrDrawer();
     syncFrDirty();
@@ -305,7 +305,7 @@ if(fwAlarmCtxNewEl) fwAlarmCtxNewEl.addEventListener('click', fwNewAlarmRuleFrom
 const fwAlarmCtxClearEl = $('#fwAlarmCtxClear');
 if(fwAlarmCtxClearEl) fwAlarmCtxClearEl.addEventListener('click', () => fwClearAlarmCtx());
 /* 规则表事件：一次委托覆盖开关 / 编辑 / 删除，重绘多少次都只挂一个监听 */
-$('#fwRules').addEventListener('click', e => {
+$('#fwRules').addEventListener('click', async e => {
   const rules = (fwTargets[fwCur] && fwTargets[fwCur].rules) || [];
   const sw = e.target.closest('[data-rule]');
   if(sw){
@@ -330,8 +330,9 @@ $('#fwRules').addEventListener('click', e => {
   if(!r) return;
   if(!commitFwForm().ok) return;
   /* 与测点 / 设备 / 通道删除同一口径：先确认，避免连点误删 */
-  if(!confirm(`确定删除上送规则「${frRuleLabel(r)}」？`
-    + (fwRuleFormDirty() ? ' 规则表单里未保存的修改也会被丢弃。' : ''))) return;
+  if(!(await gwConfirm(`确定删除上送规则「${frRuleLabel(r)}」？`
+    + (fwRuleFormDirty() ? ' 规则表单里未保存的修改也会被丢弃。' : ''),
+    {title:'删除上送规则', danger:true, okText:'删除'}))) return;
   fwEditRule = -1;
   closeFrDrawer();
   rules.splice(i, 1);

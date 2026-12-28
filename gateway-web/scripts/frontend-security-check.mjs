@@ -673,27 +673,23 @@ function testSourceGuards() {
     const cio = read('config-io.js');
     assert.ok(cio.includes("opts.map(v => `<option>${escHtml(v)}</option>`)"), 'option 未转义');
   });
-  check('全协议内置空模板齐备（新建设备 live 套用不报模板不存在）', () => {
-    const fw = read('live-bridge.js');
-    assert.ok(fw.includes("return '空模板_' + String(proto || '').toUpperCase();"), 'emptyTemplateName 规则已变化');
-    const protoToName = {
-      modbus: '空模板_Modbus', dlt645: '空模板_DLT645', cjt188: '空模板_CJT188',
-      iec101: '空模板_IEC101', iec104: '空模板_IEC104', bacnet: '空模板_BACNET',
-      s7comm: '空模板_S7COMM', mc: '空模板_MC', opcua: '空模板_OPCUA',
-    };
+  check('直配点位模式不依赖内置空模板（新建链路默认不套用模板）', () => {
+    const lb = read('live-bridge.js');
+    const wb = read('workbench.js');
+    const model = read('model.js');
+    assert.ok(!lb.includes('emptyTemplateName'), 'live-bridge 仍生成历史空模板名称');
+    assert.ok(lb.includes('dev.template = asText(meta.template);'), 'live-bridge 新建设备未按所选模板/直配点位写回');
+    assert.ok(!wb.includes('function emptyTemplateNameForProto'), 'workbench 仍按协议寻找空模板');
+    assert.ok(wb.includes('直配点位（不套用模板）'), '新建链路默认未显示直配点位选项');
+    assert.ok(wb.includes('linkCtx.templateObj = null;') && wb.includes('linkCtx.templateIsEmpty = true;'), '新建链路默认未置空模板');
+    assert.ok(model.includes('LEGACY_EMPTY_TEMPLATE_NAMES') && model.includes('function isLegacyEmptyTemplateName'), '缺少历史空模板名称兼容/隐藏');
     const dir = path.resolve(HERE, '..', '..', 'templates', 'builtin');
-    const loaded = new Map();
-    fs.readdirSync(dir).filter((f) => f.endsWith('.json')).forEach((f) => {
-      try {
-        const t = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
-        if (t && t.name) loaded.set(t.name, t);
-      } catch { /* 非法 JSON 由后端/回归脚本拦住 */ }
-    });
-    Object.entries(protoToName).forEach(([proto, name]) => {
-      const tpl = loaded.get(name);
-      assert.ok(tpl, `${proto} 缺少内置空模板 ${name}`);
-      assert.equal(String(tpl.protocol).toLowerCase(), proto, `${name} 协议不匹配`);
-      assert.ok(Array.isArray(tpl.points) && tpl.points.length === 0, `${name} 必须是空模板`);
+    const legacyFiles = [
+      'empty_modbus.json', 'empty_dlt645.json', 'empty_cjt188.json', 'empty_iec101.json',
+      'empty_iec104.json', 'empty_bacnet.json', 'empty_s7comm.json', 'empty_mc.json', 'empty_opcua.json',
+    ];
+    legacyFiles.forEach((f) => {
+      assert.ok(!fs.existsSync(path.join(dir, f)), `内置空模板 ${f} 仍存在`);
     });
   });
 }
@@ -1048,7 +1044,7 @@ function testDebtFixesRound2() {
     assert.ok(wb.includes("if($('.points').classList.contains('obj-editing')) return;"), 'workbench Esc 仍抢先关闭对象表单');
     assert.ok(wb.includes("wbConfirmDiscardObj('切换节点')"), '树节点切换未确认对象表单未保存修改');
     const tu = read('tree-ux.js');
-    assert.ok(tu.includes('window.wbObjDirty = objDirty;') && tu.includes('window.wbConfirmDiscardObj = function(action){'), '未暴露统一对象脏检查');
+    assert.ok(tu.includes('window.wbObjDirty = objDirty;') && tu.includes('window.wbConfirmDiscardObj = async function(action){'), '未暴露统一对象脏检查');
     const core = read('core.js');
     assert.ok(core.includes("wbConfirmDiscardObj('切换页面')"), '切页未确认对象表单');
     assert.ok(core.includes("typeof drawerDirty === 'function' && drawerDirty()") && core.includes("typeof wbObjDirty === 'function' && wbObjDirty()"), 'beforeunload 仍漏掉抽屉/对象表单');
@@ -1153,7 +1149,7 @@ async function testDebtFixesRound3() {
 
   check('round3-5：对象表单确认丢弃后真正退出编辑态并恢复脏检测', () => {
     const tu = read('tree-ux.js');
-    const fn = tu.slice(tu.indexOf('window.wbConfirmDiscardObj = function(action){'));
+    const fn = tu.slice(tu.indexOf('window.wbConfirmDiscardObj = async function(action){'));
     const end = fn.indexOf('\n  };');
     const body = fn.slice(0, end + 4);
     assert.ok(body.includes('objSnap = null;') && body.includes("if($('.points').classList.contains('obj-editing')) showPointView();") && body.includes('syncObjDirtyTag();'), '确认丢弃后未退出对象编辑态');
@@ -1633,7 +1629,7 @@ async function testDebtFixesRound5() {
     assert.ok(sync.includes('const draftServer =') && sync.includes('s.value = draftServer'), '立即校时未恢复未保存 NTP 表单');
     const save = extractFn(sys, 'sysLiveSaveNtp');
     assert.ok(save.includes('GwApi.saveSystemSettings({ ntp_server: server, ntp_sync_interval: syncInterval })'), 'NTP 保存未优先使用局部设置接口');
-    const conf = save.indexOf('if(!confirm(');
+    const conf = save.indexOf('if(!(await gwConfirm(');
     const getCfg = save.indexOf('await GwApi.getConfig()');
     assert.ok(conf > 0 && getCfg > conf, '1~4 秒整包回退路径应在确认后再读取配置');
   });
@@ -1646,10 +1642,10 @@ async function testDebtFixesRound5() {
 
   check('round5-12：导入配置/点表统一确认对象与抽屉脏状态并退出旧对象编辑态', () => {
     const cio = read('config-io.js');
-    assert.ok(cio.includes('function cfgConfirmDiscardForImport(action)') && extractFn(cio, 'cfgConfirmDiscardForImport').includes('wbConfirmDiscardObj') && extractFn(cio, 'cfgConfirmDiscardForImport').includes('confirmDiscardDrawer'), '导入确认未同时覆盖对象表单与抽屉');
+    assert.ok(cio.includes('async function cfgConfirmDiscardForImport(action)') && extractFn(cio, 'cfgConfirmDiscardForImport').includes('wbConfirmDiscardObj') && extractFn(cio, 'cfgConfirmDiscardForImport').includes('confirmDiscardDrawer'), '导入确认未同时覆盖对象表单与抽屉');
     const ict = extractFn(cio, 'importConfigText');
     const icv = extractFn(cio, 'importCsvText');
-    assert.ok(ict.includes("cfgConfirmDiscardForImport('导入配置')") && ict.indexOf("cfgConfirmDiscardForImport('导入配置')") > ict.indexOf("confirm('导入将覆盖"), '配置导入丢弃确认应在最终确认之后');
+    assert.ok(ict.includes("cfgConfirmDiscardForImport('导入配置')") && ict.indexOf("cfgConfirmDiscardForImport('导入配置')") > ict.indexOf("gwConfirm('导入将覆盖"), '配置导入丢弃确认应在最终确认之后');
     assert.ok(icv.includes("cfgConfirmDiscardForImport('导入点表')") && icv.indexOf("cfgConfirmDiscardForImport('导入点表')") > icv.indexOf('整体替换，确定继续'), 'CSV 导入丢弃确认应在最终替换确认之后');
     assert.ok(cio.includes('cfgExitObjectEditingState();') && extractFn(cio, 'cfgExitObjectEditingState').includes("pts.classList.remove('obj-editing')"), '导入后未退出旧对象编辑态');
   });
@@ -1877,7 +1873,7 @@ async function testDebtFixesRound6() {
   check('round6-8：导入丢弃确认延后到解析/最终确认之后', () => {
     const cio = read('config-io.js');
     const ict = extractFn(cio, 'importConfigText');
-    const ci = ict.indexOf("confirm('导入将覆盖");
+    const ci = ict.indexOf("gwConfirm('导入将覆盖");
     const cg = ict.indexOf("cfgConfirmDiscardForImport('导入配置')");
     const ca = ict.indexOf('applyConfig(cfg)');
     assert.ok(ci > 0 && cg > ci && ca > cg, '配置导入丢弃确认时机仍早于解析/最终确认或晚于应用');
@@ -1896,7 +1892,7 @@ async function testDebtFixesRound6() {
     const lb = read('live-bridge.js');
     const liveImp = extractFn(lb, 'importConfigText');
     const vi = liveImp.indexOf('GwApi.validateConfig(cfg)');
-    const lc = liveImp.indexOf("confirm('导入将整包替换");
+    const lc = liveImp.indexOf("gwConfirm('导入将整包替换");
     const lg = liveImp.indexOf("cfgConfirmDiscardForImport('导入配置')");
     const sv = liveImp.indexOf('GwApi.saveConfig(cfg)');
     assert.ok(vi > 0 && lc > vi && lg > lc && sv > lg, 'live 导入丢弃确认应在校验与最终确认之后、保存之前');
@@ -2134,6 +2130,68 @@ async function testNorthBatch9() {
     assert.ok(status.includes('fwStSyncTargets();') && status.includes('fwStStartTargetTimer();'), '配置页渲染未启动目标状态同步');
     assert.ok(status.includes('fwStTargetActive()'), '缺少配置页目标状态刷新条件');
   });
+
+  check('north-scheme2：Broker 暂不可达时目标卡片显示待连接与最近错误，保存成功立即刷新运行态', () => {
+    const fw = read('forward.js');
+    const html = fs.readFileSync(path.resolve(JS_DIR, '..', 'workbench-ui.html'), 'utf8');
+    const css = fs.readFileSync(path.resolve(JS_DIR, '..', 'css', 'feature-pages.css'), 'utf8');
+    const sync = extractFn(fw, 'fwLiveSyncTargets');
+    assert.ok(sync.includes('refreshRuntime') && sync.includes('fwStSyncTargets'), '保存成功后未立即刷新运行态');
+    assert.ok(!sync.includes('Broker 暂不可达') || sync.includes('不再按保存失败处理'), '保存成功路径仍把 Broker 不可达当成保存失败');
+    assert.ok(fw.includes('class="tg-err"') && css.includes('.fp-tgt .tg-err'), '目标卡片缺少最近错误展示');
+    assert.ok(html.includes('id="fwLiveErr"'), '保存失败错误条不应被移除（仅用于真正保存失败）');
+    const makeCard = (i) => {
+      const dot = { className: 'dot warn' };
+      const st = { textContent: '待连接', title: '' };
+      const foot = { title: '' };
+      const err = { textContent: '', title: '', hidden: true };
+      return {
+        dataset: { i: String(i) }, dot, st, foot, err,
+        querySelector(sel){
+          if(sel === '.tg-foot .dot') return dot;
+          if(sel === '.tg-state') return st;
+          if(sel === '.tg-foot') return foot;
+          if(sel === '.tg-err') return err;
+          return null;
+        }
+      };
+    };
+    const cards = [makeCard(0), makeCard(1)];
+    const ctx = vm.createContext({
+      GwApi: { mode: 'live' },
+      $$: () => cards,
+      fwTargets: [
+        { name: 'mqtt-a', proto: 'MQTT', on: true, state: '待连接' },
+        { name: 'hook-a', proto: 'Webhook', on: true, state: '已连接' }
+      ]
+    });
+    vm.runInContext(
+      extractFn(fw, 'fwTargetStateView') + '\n' +
+      extractFn(fw, 'fwRuntimeChannelFor') + '\n' +
+      extractFn(fw, 'fwPaintTargetStates') + '\n' +
+      extractFn(fw, 'fwApplyRuntimeTargetStates') + '\n;globalThis.apply = fwApplyRuntimeTargetStates;',
+      ctx
+    );
+    const errMsg = 'MQTT 连接失败：由于目标计算机积极拒绝，无法连接 (os error 10061)';
+    const data = { channels: [
+      { name: 'mqtt', type: 'mqtt', enabled: true, connected: false, extra: { last_error: errMsg } },
+      { name: 'webhook', type: 'http', enabled: true, connected: true, extra: {} }
+    ] };
+    assert.equal(ctx.apply(data), true);
+    assert.equal(ctx.fwTargets[0].state, '待连接');
+    assert.equal(ctx.fwTargets[0].stateErr, errMsg);
+    assert.equal(cards[0].err.hidden, false);
+    assert.equal(cards[0].err.textContent, errMsg);
+    assert.ok(cards[0].foot.title.includes(errMsg), '卡片脚注未带最近错误');
+    assert.equal(ctx.fwTargets[1].state, '已连接');
+    data.channels[0].connected = true;
+    data.channels[0].extra.last_error = null;
+    assert.equal(ctx.apply(data), true);
+    assert.equal(ctx.fwTargets[0].state, '已连接');
+    assert.equal(ctx.fwTargets[0].stateErr, undefined);
+    assert.equal(cards[0].err.hidden, true);
+    assert.equal(cards[0].err.textContent, '');
+  });
 }
 
 /* ---------- 第十批：MQTT 5.0 停用清理会话自动补会话过期时间 ---------- */
@@ -2276,7 +2334,7 @@ async function testLinkCreatePhase3() {
     assert.ok(wb.includes("drvId ? drvProtoOf(drvId) : 'Modbus TCP'"), '新建链路默认协议应为本机无需串口硬件的 Modbus TCP');
     assert.ok(wb.includes('已存在同名驱动') && wb.includes('已存在同名通道') && wb.includes('已存在同名设备'), '缺少驱动/通道/设备重名校验');
     assert.ok(lb.includes('function cancelScheduledPush') && lb.includes('function clearPushFailed'), 'live-bridge 缺少取消排队推送/清除失败徽标能力');
-    assert.ok(lb.includes('asText(meta.template) || emptyTemplateName(bproto)'), 'live-bridge 新建设备未使用所选模板');
+    assert.ok(lb.includes('dev.template = asText(meta.template);'), 'live-bridge 新建设备未使用所选模板/直配点位');
   });
 }
 
@@ -2297,7 +2355,7 @@ async function testPhase4Fixes() {
     assert.ok(wb.includes('function populateObjSiblings') && wb.includes('function switchObjChannel') && wb.includes('function switchObjDevice') && wb.includes('function objPanelHasDirty'), '缺少兄弟对象切换与脏切换保护');
     assert.ok(tux.includes('wbResetObjSnapshot') && tux.includes("!el.hasAttribute('data-obj-nav')"), '切换后未重建脏基线或导航控件被误判为脏');
     assert.ok(model.includes('function ratioSource') && model.includes('点位 PT') && model.includes('点位 CT'), '前端有效倍率未按点位级 PT/CT 覆盖设备默认');
-    assert.ok(pd.includes('function updateRatioFieldHints') && pd.includes('含点位覆盖') && pd.includes("dblclick', e => {"), '点位弹窗未提示继承/覆盖或双击未选中当前行');
+    assert.ok(pd.includes('function updateRatioFieldHints') && pd.includes('含点位覆盖') && pd.includes("dblclick', async e => {"), '点位弹窗未提示继承/覆盖或双击未选中当前行');
     assert.ok(lb.includes("meta.meterType === '电表'") && lb.includes('pt.ct = \'\';'), 'live-bridge 未还原点位变比继承状态');
     assert.ok(lb.includes('c._origAcq = Object.assign({}, c.acq)'), 'live-bridge 保存成功后未推进驱动采集参数基线');
     /* 通信时序统一收敛到通道块，驱动块不再暴露重复的超时/重试/周期入口 */
@@ -2853,6 +2911,20 @@ async function testSouthConfigFixes() {
     assert.equal(focused, true, 'DI 校验失败应聚焦输入框');
     ctx.f(false);
     assert.equal(inp.bad, false);
+  });
+
+  check('交互：前端不再使用浏览器原生 confirm/prompt/alert，统一走站内弹窗', () => {
+    const files = fs.readdirSync(JS_DIR).filter(f => f.endsWith('.js'));
+    const hits = [];
+    for(const f of files){
+      const src = fs.readFileSync(path.join(JS_DIR, f), 'utf8');
+      if(/\b(confirm|prompt|alert)\s*\(/.test(src)) hits.push(f);
+    }
+    assert.deepEqual(hits, [], '仍存在浏览器原生弹窗：' + hits.join(', '));
+    const core = read('core.js');
+    assert.ok(core.includes('window.gwConfirm = function') && core.includes('window.gwPrompt = function'), '缺少站内确认/输入弹窗实现');
+    const css = fs.readFileSync(path.join(HERE, '..', 'css', 'workbench.css'), 'utf8');
+    assert.ok(css.includes('.gw-confirm-mask') && css.includes('.gw-confirm-msg'), '缺少站内弹窗样式');
   });
 }
 
@@ -3763,6 +3835,59 @@ async function testForwardOptimizations(){
     assert.ok(fw.includes('if(dot && dot.className !== dotCls) dot.className = dotCls;') && fw.includes('if(stEl && stEl.textContent !== view.st) stEl.textContent = view.st;'), '状态点/文案未变化时仍写 DOM');
     assert.ok(status.includes('fwStSetHtml(banner + fwStRenderContent(data))') && status.includes('fwStSetHtml(\'<div class="fw-st-empty">读取北向运行状态失败：'), '状态页渲染未接入签名守卫');
   });
+
+  check('北向信息减负：状态页去掉 Sink 表与右侧健康卡，丢帧行并入通道状态面板', () => {
+    const status = read('fw-status.js');
+    assert.ok(!status.includes('Sink') && !status.includes('通道健康判定') && !status.includes('sinks.map'), '仍渲染 Sink 表或通道健康卡');
+    assert.ok(status.includes('实时广播丢帧') && status.includes('lagLine') && status.includes('return kpis + channelPanel;'), '实时广播丢帧未并入通道状态面板');
+    assert.ok(!status.includes('fw-st-cols'), '仍保留双列面板容器');
+  });
+}
+
+async function testTemplateOps(){
+  const read = f => fs.readFileSync(path.resolve(JS_DIR, f), 'utf8');
+  const extractFn = (src, name) => {
+    let start = src.indexOf('function ' + name + '(');
+    assert.ok(start >= 0, `未找到函数 ${name}`);
+    let i = src.indexOf('{', start);
+    assert.ok(i > start, `函数 ${name} 缺少函数体`);
+    let depth = 0, quote = null, lineComment = false, blockComment = false;
+    for(; i < src.length; i++){
+      const ch = src[i], next = src[i + 1];
+      if(lineComment){ if(ch === String.fromCharCode(10)) lineComment = false; continue; }
+      if(blockComment){ if(ch === '*' && next === '/'){ blockComment = false; i++; } continue; }
+      if(quote){ if(ch === String.fromCharCode(92)){ i++; continue; } if(ch === quote) quote = null; continue; }
+      if(ch === '/' && next === '/'){ lineComment = true; i++; continue; }
+      if(ch === '/' && next === '*'){ blockComment = true; i++; continue; }
+      if(ch === '"' || ch === "'" || ch === '`'){ quote = ch; continue; }
+      if(ch === '{') depth++;
+      else if(ch === '}'){ depth--; if(depth === 0) return src.slice(start, i + 1); }
+    }
+    assert.fail(`函数 ${name} 结束位置未找到`);
+  };
+  check('模板操作：只读原生协议模板允许复制与删除，不再禁用按钮', () => {
+    const tpl = read('tpl.js');
+    const readonlyBlock = tpl.slice(tpl.indexOf('if(t._readonly){'), tpl.indexOf('function tplReadonlyBlock'));
+    assert.ok(readonlyBlock.includes("['#tplAddPoint','#tplSave'].forEach") && !readonlyBlock.includes("'#tplCopy'") && !readonlyBlock.includes("'#tplDel'"), '只读模板仍禁用复制/删除按钮');
+    assert.ok(!extractFn(tpl, 'tplRemove').includes('tplReadonlyBlock'), 'tplRemove 仍拦截只读模板');
+    assert.ok(!extractFn(tpl, 'tplCopyCurrent').includes('tplReadonlyBlock'), 'tplCopyCurrent 仍拦截只读模板');
+    assert.ok(extractFn(tpl, 'tplCopyCurrent').includes('copy._rawTemplate = raw'), '复制只读模板未携带后端原始模板');
+    assert.ok(read('live-bridge.js').includes('getTemplateRaw: function(id)') && read('live-bridge.js').includes('return raw ? JSON.parse(JSON.stringify(raw)) : null;'), '未暴露原始模板读取接口');
+  });
+  check('模板操作：原生协议模板副本按后端原始字段保存且删除不再跳过', () => {
+    const push = read('live-bridge-push.js');
+    const plan = extractFn(push, 'planTemplateOps');
+    assert.ok(plan.includes("ops.push({ type: 'template.delete', name: asText(raw.name) });") && !plan.includes('6 种原生协议模板不在页面编辑范围内'), '删除仍跳过原生协议模板');
+    const ctx = vm.createContext({ asText: v => String(v == null ? '' : v).trim() });
+    vm.runInContext(extractFn(push, 'buildDesiredTemplate') + '\n;globalThis.build = buildDesiredTemplate;', ctx);
+    const out = ctx.build({
+      name: '空模板_OPCUA 副本', proto: 'opcua', points: [], _readonly: true,
+      _rawTemplate: { name: '空模板_OPCUA', protocol: 'opcua', version: 1, points: [{ name: 'p1', data_type: 'u16' }] }
+    }, null);
+    assert.equal(out.name, '空模板_OPCUA 副本');
+    assert.equal(out.protocol, 'opcua', '副本协议被前端回退为 Modbus');
+    assert.equal(out.points.length, 1, '副本点位未按后端原始字段保留');
+  });
 }
 
 await testDebtFixes();
@@ -3793,6 +3918,7 @@ await testToolboxOptimizations();
 await testSystemOptimizations();
 await testAlarmOptimizations();
 await testForwardOptimizations();
+await testTemplateOps();
 testLiveMappingContracts();
 testSourceGuards();
 

@@ -81,6 +81,34 @@ pub struct DeviceTemplate {
 /// 也有同样限制，但直接调 API 或手改模板文件必须由核心层兜底。
 pub const MAX_TEMPLATE_POINTS: usize = 500;
 
+/// 历史内置空模板名称到协议的映射。
+///
+/// 直配点位模式已改为 `device.template` 为空，不再依赖 `templates/builtin/empty_*.json`；
+/// 这里保留名称识别，保证升级前已引用这些名称的存量设备仍按「空点位直配」展开。
+pub fn legacy_empty_template_protocol(name: &str) -> Option<&'static str> {
+    const LEGACY: [(&str, &str); 9] = [
+        ("空模板_Modbus", "modbus"),
+        ("空模板_DLT645", "dlt645"),
+        ("空模板_CJT188", "cjt188"),
+        ("空模板_IEC101", "iec101"),
+        ("空模板_IEC104", "iec104"),
+        ("空模板_BACNET", "bacnet"),
+        ("空模板_S7COMM", "s7comm"),
+        ("空模板_MC", "mc"),
+        ("空模板_OPCUA", "opcua"),
+    ];
+    let trimmed = name.trim();
+    LEGACY
+        .iter()
+        .find(|(legacy, _)| legacy.eq_ignore_ascii_case(trimmed))
+        .map(|(_, proto)| *proto)
+}
+
+/// 是否为历史内置空模板名称（兼容存量配置用）。
+pub fn is_legacy_empty_template_name(name: &str) -> bool {
+    legacy_empty_template_protocol(name).is_some()
+}
+
 /// 模板点位
 #[derive(Debug, Clone, Serialize, Deserialize, schemars::JsonSchema, Validate)]
 pub struct PointTemplate {
@@ -673,14 +701,33 @@ impl TemplateManager {
     // 但保留 MAX_TEMPLATE_DEPTH 常量供未来 template 引用 template 时使用，
     // 防止恶意构造的循环引用导致栈溢出。
     pub fn expand_device(&self, device: &DeviceConfig) -> GatewayResult<Vec<PointConfig>> {
+        let template_name = device.template.trim();
+        // 直配点位模式：template 为空表示不套用模板，设备下点位由用户逐点配置。
+        if template_name.is_empty() {
+            return Ok(Vec::new());
+        }
         // 与体检/保存口径一致：设备模板名允许首尾空白但按 trim 后名称查找；
         // 兼容存量带空白的模板名时再回退精确匹配。
         let template = self
-            .get(device.template.trim())
-            .or_else(|| self.get(&device.template))
-            .ok_or_else(|| {
-                GatewayError::NotFound(format!("template not found: {}", device.template))
-            })?;
+            .get(template_name)
+            .or_else(|| self.get(&device.template));
+        let Some(template) = template else {
+            // 历史内置空模板文件已移除：存量设备仍引用「空模板_<协议>」时按直配点位兼容，
+            // 但保留原有协议一致性校验，避免把错协议的历史引用静默放行。
+            if let Some(legacy_proto) = legacy_empty_template_protocol(template_name) {
+                if !device.protocol.eq_ignore_ascii_case(legacy_proto) {
+                    return Err(GatewayError::Config(format!(
+                        "device '{}' protocol '{}' 与模板 '{}' 协议 '{}' 不一致：请重新选择匹配协议的模板",
+                        device.name, device.protocol, device.template, legacy_proto
+                    )));
+                }
+                return Ok(Vec::new());
+            }
+            return Err(GatewayError::NotFound(format!(
+                "template not found: {}",
+                device.template
+            )));
+        };
         self.expand_device_with_template(device, &template)
     }
 

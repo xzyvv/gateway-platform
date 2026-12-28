@@ -99,7 +99,17 @@ function fwLiveIs(){
     && GwLiveBridge.ready === true;
 }
 function fwLiveTargetsJson(){
-  try{ return JSON.stringify(fwTargets); }catch(e){ return ''; }
+  try{
+    /* state / stateErr 属于运行态回写字段，不参与配置签名：
+       否则连接状态每 5 秒刷新会改写签名，导致下一次重绘误判为配置变更并重复保存 */
+    return JSON.stringify((fwTargets || []).map(t => {
+      if(!t || typeof t !== 'object') return t;
+      const copy = Object.assign({}, t);
+      delete copy.state;
+      delete copy.stateErr;
+      return copy;
+    }));
+  }catch(e){ return ''; }
 }
 function fwPresetCustomsJson(){
   const customs = (fwPresets || []).filter(p => p && !p.builtin).map(p => ({
@@ -144,10 +154,21 @@ function fwLiveSyncTargets(){
     }
     const notes = (res && Array.isArray(res.notes)) ? res.notes : [];
     if(notes.length && typeof toast === 'function') setTimeout(() => toast(notes[0]), 1800);
+    /* 保存成功即代表配置已落盘：立即刷新一次运行态，让「待连接 + 最近错误」尽快回显，
+       而不是等下一轮 5 秒轮询；Broker 暂不可达不再按保存失败处理 */
+    const refreshRuntime = () => {
+      if(typeof fwStSyncTargets !== 'function') return;
+      fwStSyncTargets();
+      /* 新客户端首次连接失败原因通常在 1~2 秒内才写入运行态，补一次延迟刷新让「最近错误」尽快回显 */
+      if(typeof setTimeout === 'function'){
+        setTimeout(() => { if(typeof fwStSyncTargets === 'function') fwStSyncTargets(); }, 2500);
+      }
+    };
     /* 刷新整包配置底稿（含写回后的 mqtt/webhook 映射），避免后续整包保存旧快照覆盖新目标 */
     if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.reloadRemoteCfg === 'function'){
-      return GwLiveBridge.reloadRemoteCfg().catch(() => null);
+      return GwLiveBridge.reloadRemoteCfg().catch(() => null).then(refreshRuntime);
     }
+    refreshRuntime();
     return null;
   }).catch(err => {
     if(typeof toast === 'function') toast('保存北向目标失败：' + ((err && err.message) || '未知错误'));
@@ -188,11 +209,13 @@ function fwLiveSyncPresets(){
     /* 不再 pull() 覆盖本地未保存修改：保留当前预设内容，用户可修正后重试 */
   }).then(finish);
 }
-/* 目标卡片状态展示口径：启用与连接是两件事；停用显示「未启用」，启用后未连上显示「待连接」 */
+/* 目标卡片状态展示口径：启用与连接是两件事；停用显示「未启用」，启用后未连上显示「待连接」，
+   同时携带运行态最近错误（Broker 不可达等）供卡片回显，不与「保存失败」混淆 */
 function fwTargetStateView(t){
   const st = !t.on ? '未启用' : (t.state && t.state !== '未启用' ? t.state : '待连接');
   const stCls = st === '已连接' ? 'ok' : (st === '待连接' ? 'warn' : '');
-  return {st: st, stCls: stCls};
+  const err = (t.on && st !== '已连接' && t.stateErr) ? String(t.stateErr) : '';
+  return {st: st, stCls: stCls, err: err};
 }
 function fwRuntimeChannelFor(channels, proto){
   const key = String(proto || '').trim().toLowerCase();
@@ -215,6 +238,16 @@ function fwPaintTargetStates(){
     if(dot && dot.className !== dotCls) dot.className = dotCls;
     const stEl = el.querySelector('.tg-state');
     if(stEl && stEl.textContent !== view.st) stEl.textContent = view.st;
+    if(stEl) stEl.title = view.err ? ('最近错误：' + view.err) : view.st;
+    const foot = el.querySelector('.tg-foot');
+    if(foot) foot.title = view.err ? ('连接状态：' + view.st + '；最近错误：' + view.err) : ('连接状态：' + view.st);
+    const errEl = el.querySelector('.tg-err');
+    if(errEl){
+      const msg = view.err || '';
+      if(errEl.textContent !== msg) errEl.textContent = msg;
+      if(errEl.title !== msg) errEl.title = msg;
+      if(errEl.hidden !== !msg) errEl.hidden = !msg;
+    }
   });
 }
 /* 目标列表口径提示：实时模式显示连接数与状态更新时间，离线模式明确标注为演示数据，
@@ -264,16 +297,26 @@ function fwApplyRuntimeTargetStates(data){
     if(!t) return;
     const proto = String(t.proto || '').trim().toLowerCase();
     let next;
+    let err = '';
     if(!t.on){
       next = '未启用';
     }else if(!used[proto]){
       used[proto] = true;
       const ch = fwRuntimeChannelFor(channels, proto);
-      next = (ch && ch.enabled === true && ch.connected === true) ? '已连接' : '待连接';
+      const connected = !!(ch && ch.enabled === true && ch.connected === true);
+      next = connected ? '已连接' : '待连接';
+      const ex = (ch && ch.extra) || {};
+      if(ch && ch.enabled === true && !connected && ex.last_error) err = String(ex.last_error);
     }else{
       next = '待连接';
     }
     if(t.state !== next){ t.state = next; changed = true; }
+    const prevErr = t.stateErr || '';
+    if(prevErr !== err){
+      if(err) t.stateErr = err;
+      else delete t.stateErr;
+      changed = true;
+    }
   });
   if(changed) fwPaintTargetStates();
   return changed;
@@ -304,21 +347,22 @@ function renderForward(){
         <button class="tg-del" type="button" data-del="${i}" title="删除该目标及其上送规则" aria-label="删除目标「${escHtml(t.name)}」"><svg class="icon"><use href="#i-trash"/></svg></button>
       </div>
       <div class="tg-addr" title="${escHtml(addrText)}">${escHtml(addrText)}</div>
-      <div class="tg-foot" title="${liveMode ? '连接状态（由网关运行时上报）' : '演示状态（离线模式不读取网关运行状态）'}">
+      <div class="tg-foot" title="${liveMode ? (view.err ? escHtml('连接状态：' + st + '；最近错误：' + view.err) : '连接状态（由网关运行时上报）') : '演示状态（离线模式不读取网关运行状态）'}">
         <span class="tag tg-proto">${escHtml(t.proto)}</span>
         <span class="dot ${stCls}"></span><span class="tg-state">${escHtml(st)}</span>
         <span>·</span><span>${(t.rules || []).length} 条规则</span>
       </div>
+      <div class="tg-err" title="${escHtml(view.err)}"${view.err ? '' : ' hidden'}>${escHtml(view.err)}</div>
     </div>`;
     }).join('') || '<div class="fp-empty">暂无上送目标，点右上角「新建目标」创建</div>';
-    $$('#fwTgts .fp-tgt').forEach(el => el.addEventListener('click', e => {
+    $$('#fwTgts .fp-tgt').forEach(el => el.addEventListener('click', async e => {
       if(e.target.closest('[data-sw]') || e.target.closest('[data-del]')) return;
       const next = +el.dataset.i;
       if(next === fwCur) return;
       /* 切换目标会重绘表单：有未保存修改先确认，不静默自动保存也不静默丢弃 */
-      if(fwFormDirty() && !confirm('当前目标有未保存的修改，切换后本次修改将丢失，是否继续？')) return;
+      if(fwFormDirty() && !(await gwConfirm('当前目标有未保存的修改，切换后本次修改将丢失，是否继续？', {title:'未保存的修改', okText:'切换'}))) return;
       /* 规则表单里未保存的改动同样会随切换丢失 */
-      if(fwRuleFormDirty() && !confirm('上送规则还有未保存的修改，切换目标后本次编辑将丢失，是否继续？')) return;
+      if(fwRuleFormDirty() && !(await gwConfirm('上送规则还有未保存的修改，切换目标后本次编辑将丢失，是否继续？', {title:'未保存的修改', okText:'切换'}))) return;
       fwEditRule = -1;
       closeFrDrawer();
       fwCur = next;

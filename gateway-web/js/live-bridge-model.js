@@ -235,7 +235,9 @@
 
   /* 后端设备模板 / 模板点位 → 前端 pointTemplates（只读展示用） */
   function applyTemplates(tpls){
-    const list = Array.isArray(tpls) ? tpls : [];
+    /* 历史内置空模板已移除；若存量自定义目录仍有同名模板，模板页不再展示，避免误以为仍是系统内置 */
+    const rawList = Array.isArray(tpls) ? tpls : [];
+    const list = rawList.filter(t => !(t && typeof isLegacyEmptyTemplateName === 'function' && isLegacyEmptyTemplateName(t.name)));
     state.remoteTemplates = list;
     state.templateRawById = new Map();
     state.templateNames = list.map(t => asText(t && t.name)).filter(Boolean);

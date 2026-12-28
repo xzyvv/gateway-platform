@@ -1020,7 +1020,7 @@ function tbBindLive(id){
     if(loadBtn) loadBtn.addEventListener('click', () => tbLvReq(loadBtn, loadCap));
     const clearBtn = $('#tbLvCapClear');
     if(clearBtn) clearBtn.addEventListener('click', () => tbLvReq(clearBtn, async () => {
-      if(!confirm('确定清空抓包缓存？')) return;
+      if(!(await gwConfirm('确定清空抓包缓存？', {title:'清空抓包缓存', danger:true, okText:'清空'}))) return;
       await GwApi.clearProtocolPackets();
       toast('抓包缓存已清空');
       await loadCap();
@@ -1076,7 +1076,7 @@ function tbBindLive(id){
     }));
     const stopBtn = $('#tbLvSimStop');
     if(stopBtn) stopBtn.addEventListener('click', () => tbLvReq(stopBtn, async () => {
-      if(!confirm('确定停止从站模拟器？监听端口将被释放。')) return;
+      if(!(await gwConfirm('确定停止从站模拟器？监听端口将被释放。', {title:'停止从站模拟器', okText:'停止'}))) return;
       await GwApi.stopSimulator();
       toast('从站模拟器已停止');
       await refreshAll();

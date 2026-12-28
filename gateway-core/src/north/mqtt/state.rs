@@ -55,6 +55,14 @@ impl MqttClient {
         self.connected.load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// 最近一次连接失败/断开原因；断路器打开时优先返回熔断原因。
+    pub fn last_error(&self) -> Option<String> {
+        if self.is_circuit_open() {
+            return Some("circuit breaker open".to_string());
+        }
+        self.last_conn_error.read().clone()
+    }
+
     /// 等待客户端连接成功（收到 ConnAck Success）。
     ///
     /// 用于热重载场景：在替换旧客户端前确认新客户端已连上 broker，

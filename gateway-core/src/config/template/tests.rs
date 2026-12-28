@@ -114,6 +114,51 @@ fn expand_device_applies_template_metadata_and_description() {
     assert_eq!(pts[0].description.as_deref(), Some("出口温度"));
 }
 
+/// 直配点位模式：template 为空表示不套用模板，展开结果必须为空点位且不报模板不存在。
+#[test]
+fn expand_device_empty_template_is_direct_point_mode() {
+    let (_dir, mgr) = build_mgr();
+    let mut dev = build_device("direct", "1");
+    dev.template = String::new();
+    let pts = mgr.expand_device(&dev).expect("空模板应展开为空点位");
+    assert!(pts.is_empty(), "空模板不应展开任何点位: {pts:?}");
+}
+
+/// 兼容存量配置：历史内置空模板名称在文件移除后仍按空点位展开，且保留协议一致性校验。
+#[test]
+fn expand_device_legacy_empty_template_name_stays_compatible() {
+    let (_dir, mgr) = build_mgr();
+    let mut dev = build_device("legacy", "1");
+    dev.template = "空模板_Modbus".into();
+    let pts = mgr
+        .expand_device(&dev)
+        .expect("历史空模板名称应兼容为空点位");
+    assert!(pts.is_empty(), "历史空模板不应展开点位: {pts:?}");
+
+    // 协议不匹配的历史引用仍必须拒绝，避免把错协议配置静默放行
+    dev.protocol = "dlt645".into();
+    let err = mgr
+        .expand_device(&dev)
+        .expect_err("历史空模板协议不匹配应报错");
+    assert!(
+        err.to_string().contains("协议"),
+        "错误应说明协议不一致: {err}"
+    );
+}
+
+/// 非空模板名不存在时仍必须报模板不存在，不能与直配点位混淆。
+#[test]
+fn expand_device_unknown_template_still_errors() {
+    let (_dir, mgr) = build_mgr();
+    let mut dev = build_device("missing", "1");
+    dev.template = "no_such_template".into();
+    let err = mgr.expand_device(&dev).expect_err("未知模板必须报错");
+    assert!(
+        err.to_string().contains("template not found"),
+        "错误应说明模板不存在: {err}"
+    );
+}
+
 /// r26-TPL1：两个 device.name 不同时，expand_devices 应正常返回。
 #[test]
 fn expand_device_ignores_template_report_policy_so_north_target_is_single_source() {

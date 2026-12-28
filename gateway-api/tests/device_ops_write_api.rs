@@ -140,6 +140,72 @@ async fn update_device_validates_bus_protocol_template() {
     assert_eq!(body["code"], 4004);
 }
 
+/// 直配点位模式：新建设备允许空模板，历史空模板名称也兼容；未知模板仍必须拒绝。
+#[tokio::test]
+async fn device_create_supports_direct_point_mode_and_legacy_empty_template() {
+    let (state, app) = state_with_device().await;
+    let base = |id: &str, template: &str| {
+        json!({
+            "id": id,
+            "name": id,
+            "template": template,
+            "bus": "bus0",
+            "protocol": "modbus",
+            "address": "2",
+            "slave_id": 2,
+            "interval": 10
+        })
+    };
+
+    // 空模板：直配点位模式，创建成功且设备落盘 template=""
+    let body = call(&app, "POST", "/api/devices", Some(base("dev_direct", ""))).await;
+    assert_eq!(body["code"], 0, "空模板创建设备应成功: {body}");
+    let cfg = current_config(&state);
+    let direct = cfg
+        .devices
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|d| d.id == "dev_direct")
+        .expect("直配设备应落盘");
+    assert_eq!(direct.template, "");
+
+    // 历史内置空模板名称：模板库中不存在也必须兼容（存量配置仍可编辑/重建）
+    let body = call(
+        &app,
+        "POST",
+        "/api/devices",
+        Some(base("dev_legacy", "空模板_Modbus")),
+    )
+    .await;
+    assert_eq!(body["code"], 0, "历史空模板名称应兼容: {body}");
+
+    // 未知非空模板：仍返回 4004，不得被直配兼容逻辑放行
+    let body = call(
+        &app,
+        "POST",
+        "/api/devices",
+        Some(base("dev_missing", "no_such_template")),
+    )
+    .await;
+    assert_eq!(body["code"], 4004, "未知模板应返回 4004: {body}");
+
+    // 编辑设备同样允许改为空模板
+    let mut payload = base("dev_legacy", "");
+    payload["name"] = json!("dev_legacy");
+    let body = call(&app, "PUT", "/api/devices/dev_legacy", Some(payload)).await;
+    assert_eq!(body["code"], 0, "编辑设备改为直配点位应成功: {body}");
+    let cfg = current_config(&state);
+    let legacy = cfg
+        .devices
+        .as_ref()
+        .unwrap()
+        .iter()
+        .find(|d| d.id == "dev_legacy")
+        .expect("设备应存在");
+    assert_eq!(legacy.template, "");
+}
+
 /// 设备改表地址后，其下直配表计点位 address 必须同步；否则点位仍按旧表地址
 /// 建帧，设备页显示新表地址但采集实际读的是旧表。
 #[tokio::test]

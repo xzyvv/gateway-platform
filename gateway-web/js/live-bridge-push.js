@@ -174,6 +174,12 @@
     if(Array.isArray(t.points) && t.points.some(p => p && p.virt)){
       throw new Error('模板「' + t.name + '」含虚拟点位，后端模板不支持该类型，请先移除虚拟点位再保存');
     }
+    /* 只读原生协议模板的副本：沿用后端原始模板字段，只替换名称，避免被前端 Modbus 口径改写 */
+    if(t._rawTemplate && typeof t._rawTemplate === 'object'){
+      const copy = JSON.parse(JSON.stringify(t._rawTemplate));
+      copy.name = asText(t.name);
+      return copy;
+    }
     const frontProto = (t.proto === 'cjt188' || t.proto === 'dlt645') ? t.proto : 'modbus';
     const out = Object.assign({}, raw || {});
     out.version = (raw && raw.version) ? raw.version : 1;
@@ -239,8 +245,7 @@
     const tplEditable = proto => ['modbus','dlt645','cjt188'].indexOf(protocolCode(proto)) >= 0;
     state.templateRawById.forEach((raw, id) => {
       if(!currentIds.has(id)){
-        /* 6 种原生协议模板不在页面编辑范围内：前端即使移除也原样保留后端模板 */
-        if(!tplEditable(raw && raw.protocol)) return;
+        /* 删除对所有模板生效（含只读原生协议模板）；内置模板由后端写墓碑持久化 */
         ops.push({ type: 'template.delete', name: asText(raw.name) });
       }
     });
@@ -493,11 +498,11 @@
           return { ok: false, msg: msg };
         }
         /* 校验通过并确定导入后才确认丢弃本地未保存编辑，取消/校验失败不得提前退出对象编辑态 */
-        if(!confirm('导入将整包替换网关后端配置并立即热重载，确定继续？')){
+        if(!(await gwConfirm('导入将整包替换网关后端配置并立即热重载，确定继续？', {title:'导入配置', danger:true, okText:'覆盖导入'}))){
           if(typeof toast === 'function') toast('已取消导入');
           return { ok: false, msg: '已取消' };
         }
-        if(typeof cfgConfirmDiscardForImport === 'function' && !cfgConfirmDiscardForImport('导入配置')){
+        if(typeof cfgConfirmDiscardForImport === 'function' && !(await cfgConfirmDiscardForImport('导入配置'))){
           if(typeof toast === 'function') toast('已取消导入');
           return { ok: false, msg: '已取消' };
         }

@@ -90,10 +90,10 @@ function fwPresetPreviewHtml(p){
     + sec('数据格式字段', jsonCells)
     + '<div class="fw-preset-pv-foot">不含上送规则（按现场设备 / 测点另配）；用户名 / 密码 / Token 不存入预设，套用时按现场填写。</div>';
 }
-function fwPresetRename(id){
+async function fwPresetRename(id){
   const p = fwPresets.find(x => x.id === id);
   if(!p) return;
-  const name = prompt('重命名预设', p.name);
+  const name = await gwPrompt('重命名预设', p.name, {title:'重命名预设', inputLabel:'预设名称'});
   if(name === null) return;
   const v = fwPresetCleanName(name);
   if(!v){ toast('名称不能为空'); return; }
@@ -103,10 +103,10 @@ function fwPresetRename(id){
   renderFwPresets(true);
   toast('预设已重命名');
 }
-function fwPresetDelete(id){
+async function fwPresetDelete(id){
   const p = fwPresets.find(x => x.id === id);
   if(!p) return;
-  if(!confirm('确定删除预设「' + p.name + '」？')) return;
+  if(!(await gwConfirm('确定删除预设「' + p.name + '」？', {title:'删除预设', danger:true, okText:'删除'}))) return;
   const i = fwPresets.indexOf(p);
   if(i >= 0) fwPresets.splice(i, 1);
   if(fwPresetSel === p.id) fwPresetSel = '';
@@ -203,12 +203,12 @@ function renderFwPresets(focusSelection){
   if(focusSelection) fwPresetFocusSelected();
 }
 /* 从选中预设创建新目标：沿用新建目标的未保存保护与命名避重，参数来自预设深拷贝 */
-function fwCreateFromPreset(){
+async function fwCreateFromPreset(){
   fwFlushPresetSearch();
   const p = fwPresets.find(x => x.id === fwPresetSel);
   if(!p){ toast('请先选择一个预设'); return; }
-  if(fwFormDirty() && !confirm('当前目标有未保存的修改，创建后本次修改将丢失，是否继续？')) return;
-  if(fwRuleFormDirty() && !confirm('上送规则还有未保存的修改，创建后本次编辑将丢失，是否继续？')) return;
+  if(fwFormDirty() && !(await gwConfirm('当前目标有未保存的修改，创建后本次修改将丢失，是否继续？', {title:'未保存的修改', okText:'继续创建'}))) return;
+  if(fwRuleFormDirty() && !(await gwConfirm('上送规则还有未保存的修改，创建后本次编辑将丢失，是否继续？', {title:'未保存的修改', okText:'继续创建'}))) return;
   const t = fwTargetFromPreset(p);
   let n = fwTargets.length + 1;
   while(fwTargets.some(x => x.name === '新建目标 ' + n)) n++;
@@ -223,7 +223,7 @@ function fwCreateFromPreset(){
   toast('已从预设「' + p.name + '」创建目标，请补齐地址等必填项后保存');
 }
 /* 从当前表单「存为预设」：不要求先保存目标，直接读表单值；空地址也允许，套用时仍需填 */
-function fwSaveAsPreset(){
+async function fwSaveAsPreset(){
   if(!fwTargets[fwCur]){ toast('请先新建或选中一个目标'); return; }
   const form = readFwForm();
   const target = fwTargets[fwCur];
@@ -247,7 +247,7 @@ function fwSaveAsPreset(){
     opts:opts,
     send:form.send, note:'从目标「' + form.name + '」存为预设'
   });
-  const name = prompt('存为场景预设（可稍后在「场景预设」里重命名）', p.name);
+  const name = await gwPrompt('存为场景预设（可稍后在「场景预设」里重命名）', p.name, {title:'存为场景预设', inputLabel:'预设名称'});
   if(name === null) return;
   const v = fwPresetCleanName(name);
   if(!v){ toast('名称不能为空'); return; }
@@ -356,10 +356,10 @@ $('#fwPresetFile').addEventListener('change', e => {
   r.readAsText(f);
   e.target.value = '';
 });
-$('#fwPresetReset').addEventListener('click', () => {
+$('#fwPresetReset').addEventListener('click', async () => {
   const n = fwPresets.filter(p => !p.builtin).length;
   if(!n){ toast('当前没有自定义预设'); return; }
-  if(!confirm('删除全部 ' + n + ' 个自定义预设，恢复为内置预设？此操作不可撤销。')) return;
+  if(!(await gwConfirm('删除全部 ' + n + ' 个自定义预设，恢复为内置预设？此操作不可撤销。', {title:'恢复内置预设', danger:true, okText:'删除全部'}))) return;
   fwPresets.length = 0;
   FW_PRESET_BUILTIN.forEach(p => fwPresets.push(normFwPreset(p)));
   fwPresetSel = '';
@@ -369,10 +369,10 @@ $('#fwPresetReset').addEventListener('click', () => {
 });
 
 /* 新建目标：真正往数据模型里加一条并选中它（此前只弹 toast，什么都没建） */
-$('#fwNew').addEventListener('click', () => {
+$('#fwNew').addEventListener('click', async () => {
   /* 新建目标会选中新目标：当前目标 / 规则表单的未保存修改先确认，避免无提示丢失 */
-  if(fwFormDirty() && !confirm('当前目标有未保存的修改，新建目标后将丢失，是否继续？')) return;
-  if(fwRuleFormDirty() && !confirm('上送规则还有未保存的修改，新建目标后将丢失，是否继续？')) return;
+  if(fwFormDirty() && !(await gwConfirm('当前目标有未保存的修改，新建目标后将丢失，是否继续？', {title:'未保存的修改', okText:'继续新建'}))) return;
+  if(fwRuleFormDirty() && !(await gwConfirm('上送规则还有未保存的修改，新建目标后将丢失，是否继续？', {title:'未保存的修改', okText:'继续新建'}))) return;
   /* 默认名要避开已存在的目标：删过目标后 length+1 会撞名，新建即被重名校验卡住 */
   let n = fwTargets.length + 1;
   while(fwTargets.some(x => x.name === '新建目标 ' + n)) n++;
@@ -390,18 +390,18 @@ $('#fwNew').addEventListener('click', () => {
 });
 /* 删除指定目标：卡片快捷删除与「目标与参数」页签的「删除目标」按钮共用这一套，
    连同其下上送规则一起移除；删的是当前目标才关闭规则编辑表单，避免误丢别的目标的未存改动 */
-function fwDeleteTarget(idx){
+async function fwDeleteTarget(idx){
   const t = fwTargets[idx];
   if(!t) return;
   const n = (t.rules || []).length;
   const msg = n
     ? `目标「${t.name}」下有 ${n} 条上送规则，删除后一并移除，确定继续？`
     : `确定删除目标「${t.name}」？`;
-  if(!confirm(msg)) return;
+  if(!(await gwConfirm(msg, {title:'删除目标', danger:true, okText:'删除'}))) return;
   if(idx !== fwCur && (
     (typeof fwFormDirty === 'function' && fwFormDirty())
     || (typeof fwRuleFormDirty === 'function' && fwRuleFormDirty()))){
-    if(!confirm('当前目标有未保存的修改，删除其他目标会刷新表单导致这些修改丢失，确定继续？')) return;
+    if(!(await gwConfirm('当前目标有未保存的修改，删除其他目标会刷新表单导致这些修改丢失，确定继续？', {title:'未保存的修改', danger:true, okText:'继续删除'}))) return;
   }
   fwTargets.splice(idx, 1);
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();

@@ -122,7 +122,7 @@ pub(crate) async fn init_north_and_processing(
                     &chain.expanded_points,
                 ));
                 arc.start();
-                info!("mqtt client connected to broker");
+                info!("mqtt client started, connecting to broker in background");
                 Some(arc)
             }
             Err(e) => {

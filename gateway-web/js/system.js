@@ -260,12 +260,12 @@ function sysSaveConfig(){
   applySysEffects();
   toast(n > 1 ? '系统配置已保存（' + n + ' 个分组）' : '系统配置已保存');
 }
-function sysResetConfig(){
+async function sysResetConfig(){
   if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()){
     toast('实时模式不支持恢复默认系统配置');
     return;
   }
-  if(!confirm('恢复默认会覆盖当前已保存的系统配置，并丢弃未保存的修改，确定继续？')){ toast('已取消恢复'); return; }
+  if(!(await gwConfirm('恢复默认会覆盖当前已保存的系统配置，并丢弃未保存的修改，确定继续？', {title:'恢复默认系统配置', danger:true, okText:'恢复默认'}))){ toast('已取消恢复'); return; }
   sysState = JSON.parse(JSON.stringify(SYS_DEFAULT));
   sysDraft = null;
   sysSavedAt = new Date();
@@ -276,9 +276,9 @@ function sysResetConfig(){
   toast('已恢复系统配置默认值');
 }
 /* 放弃未保存修改：只回滚草稿，不动已保存值和恢复出厂设置的默认值 */
-function sysDiscardDraft(){
+async function sysDiscardDraft(){
   if(!sysDirty()) return;
-  if(!confirm('放弃全部未保存的系统配置修改，恢复为上次保存的值？')) return;
+  if(!(await gwConfirm('放弃全部未保存的系统配置修改，恢复为上次保存的值？', {title:'放弃未保存修改', danger:true, okText:'放弃修改'}))) return;
   sysDraft = null;
   sysClearError();
   renderSystem();
@@ -514,18 +514,15 @@ function sysLiveBodies(cache){
         <div class="fp-sep"></div>
         <div class="fp-hint">网口参数当前只读展示；修改网络配置需在部署环境 / config.json 中调整。</div>
       </div>`,
-      auxTitle:'服务端口', auxHint:'来自 config.web 只读配置',
+      auxTitle:'管理端口', auxHint:'来自网关配置 · 只读',
       aux: `
       <div class="fp-form">
-        <div class="fp-fsec">服务端口</div>
+        <div class="fp-fsec">管理端口</div>
         <div class="fp-frow">
           ${sysLiveField('Web 管理端口', cfgReady && sysState && sysState.net ? sysState.net.webPort : '—')}
-          ${sysLiveField('Modbus TCP 从站端口', '')}
-          ${sysLiveField('SSH 服务端口', '')}
-          ${sysLiveField('NTP 服务端口', '')}
         </div>
         <div class="fp-sep"></div>
-        <div class="fp-hint">Web 管理端口取自网关配置 web.listen_addr；其余端口后端未提供可读字段。</div>
+        <div class="fp-hint">修改端口需在部署环境 / config.json 的 web.listen_addr 中调整。</div>
       </div>`
     },
     time: {
@@ -841,7 +838,7 @@ function renderSystemLive(){
   const certRenew = $('#sysCertRenew');
   if(certRenew) certRenew.addEventListener('click', async () => {
     if(certRenew.disabled) return;
-    if(!confirm('确定重新生成自签名证书？现有证书与私钥会被覆盖，使用该证书的 MQTT mTLS / OPC UA 连接需要重连。')) return;
+    if(!(await gwConfirm('确定重新生成自签名证书？现有证书与私钥会被覆盖，使用该证书的 MQTT mTLS / OPC UA 连接需要重连。', {title:'重新生成自签名证书', danger:true, okText:'重新生成'}))) return;
     certRenew.disabled = true;
     try{
       await GwApi.renewCertificate();
@@ -888,7 +885,7 @@ async function sysLiveSaveNtp(){
   if(!/^\d+$/.test(periodRaw)){ sysLvBadFocus(['sysNtpPeriodMin'], 'sysNtpPeriodMin'); toast('校时周期必须是整数分钟'); return; }
   const periodMin = Number(periodRaw);
   if(periodMin < 1 || periodMin > 1440){ sysLvBadFocus(['sysNtpPeriodMin'], 'sysNtpPeriodMin'); toast('校时周期必须在 1 ~ 1440 分钟之间'); return; }
-  if(!confirm('保存 NTP 配置将写回网关并触发热重载（采集 / 北向会短暂重载），确定继续？')) return;
+  if(!(await gwConfirm('保存 NTP 配置将写回网关并触发热重载（采集 / 北向会短暂重载），确定继续？', {title:'保存 NTP 配置', okText:'保存并应用'}))) return;
   if(btn) btn.disabled = true;
   try{
     /* 原配置可能是 30/45/90 秒等非整分钟值：用户未改动分钟输入框时保留原始秒数，
@@ -954,7 +951,7 @@ async function sysLiveSaveSettings(){
   if(!Number.isInteger(maxRows) || maxRows < 200000 || maxRows > 50000000){ sysLvBadFocus(['sysSetMaxRows'], 'sysSetMaxRows'); toast('队列行数上限必须在 200000 ~ 50000000 之间'); return; }
   if(!Number.isInteger(rtBuf) || rtBuf < 64 || rtBuf > 1048576){ sysLvBadFocus(['sysSetRtBuffer'], 'sysSetRtBuffer'); toast('实时广播缓冲必须在 64 ~ 1048576 之间'); return; }
   if(!Number.isInteger(maxSubs) || maxSubs < 1 || maxSubs > 1024){ sysLvBadFocus(['sysSetMaxSubs'], 'sysSetMaxSubs'); toast('实时并发连接上限必须在 1 ~ 1024 之间'); return; }
-  if(!confirm('保存系统参数将写回网关配置并触发热重载（采集 / 北向会短暂重载），确定继续？')) return;
+  if(!(await gwConfirm('保存系统参数将写回网关配置并触发热重载（采集 / 北向会短暂重载），确定继续？', {title:'保存系统参数', okText:'保存并应用'}))) return;
   if(btn) btn.disabled = true;
   try{
     const res = await GwApi.saveSystemSettings({
@@ -1029,7 +1026,7 @@ async function sysDownloadLog(date, lines, btn){
 }
 async function sysRestartService(name, btn){
   if(!name || (btn && btn.disabled)) return;
-  if(!confirm('确定重启服务「' + name + '」？将通过配置重载重启该内部服务，在线采集 / 北向会短暂重载。')) return;
+  if(!(await gwConfirm('确定重启服务「' + name + '」？将通过配置重载重启该内部服务，在线采集 / 北向会短暂重载。', {title:'重启服务', okText:'重启服务'}))) return;
   if(btn) btn.disabled = true;
   try{
     await GwApi.restartWatchdogService(name);

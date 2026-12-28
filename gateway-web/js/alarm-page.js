@@ -324,18 +324,18 @@ function alarmDirty(){
   return Object.keys(f).some(k => String(f[k] ?? '') !== String(r[k] ?? ''));
 }
 /* 离开报警配置页前的未保存确认：切页后 renderAlarm 会从模型回填，未保存的表单会丢 */
-function alarmLeaveGuard(){
+async function alarmLeaveGuard(){
   if(!alarmDirty()) return true;
-  return confirm('当前报警规则有未保存的修改，离开后将丢失。确定继续？');
+  return await gwConfirm('当前报警规则有未保存的修改，离开后将丢失。确定继续？', {title:'未保存的修改', okText:'离开'});
 }
 /* 选中一条规则：鼠标点击与键盘 Enter / Space 共用；切换前提示未保存修改 */
-function alSelect(id){
+async function alSelect(id){
   /* 批量新建态下点左栏规则：先退出批量面板，再走正常选中逻辑，避免面板与标题错位 */
   if(alBatchOpen) closeAlarmBatch();
   if(id === alCur) return;
   const dropped = alarmDirty();
   /* 有未保存修改先确认，和北向切换目标同一口径；取消时保持当前规则与输入不动 */
-  if(dropped && !confirm('当前规则有未保存的修改，切换后将丢失。是否继续？')) return;
+  if(dropped && !(await gwConfirm('当前规则有未保存的修改，切换后将丢失。是否继续？', {title:'未保存的修改', okText:'切换'}))) return;
   const keepFocus = !!(document.activeElement && document.activeElement.closest('#alList'));
   alCur = id;
   clearAlarmError();
@@ -441,10 +441,10 @@ function syncAlFwNote(){
 }
 /* 从详情直接跳到北向的上送规则页，省掉「先找页签再找目标」的来回 */
 const alFwGoEl = $('#alFwGo');
-if(alFwGoEl) alFwGoEl.addEventListener('click', () => {
+if(alFwGoEl) alFwGoEl.addEventListener('click', async () => {
   const rule = alCurrentRule();
   /* 切页可能因未保存修改被取消：切成功后再带上上下文定位上送规则 */
-  if(switchPage('forward') === false) return;
+  if((await switchPage('forward')) === false) return;
   if(rule && typeof fwOpenAlarmRuleContext === 'function'){
     fwOpenAlarmRuleContext({name:rule.name, level:rule.level, dev:rule.dev, pt:rule.pt, cond:rule.cond});
   }else{
@@ -467,8 +467,8 @@ if(alFormEl){
 }
 /* 从概览等处跳转：选中指定规则并进入报警配置页（规则已不存在时保持当前选中）。
    opts.status 可同时清空搜索 / 级别并把状态筛选切到指定值（例如概览「查看全部」用 trig）。 */
-function alarmJumpTo(id, opts){
-  if(id !== alCur && alarmDirty() && !confirm('当前规则有未保存的修改，跳转后将丢失。确定继续？')) return false;
+async function alarmJumpTo(id, opts){
+  if(id !== alCur && alarmDirty() && !(await gwConfirm('当前规则有未保存的修改，跳转后将丢失。确定继续？', {title:'未保存的修改', okText:'跳转'}))) return false;
   if(alarmRules.some(r => r.id === id)) alCur = id;
   if(opts && opts.status !== undefined){
     alQ = ''; alLv = ''; alSt = opts.status; alPage = 0;
@@ -476,7 +476,7 @@ function alarmJumpTo(id, opts){
     const lv = $('#alLvFilter'); if(lv) lv.value = '';
     const st = $('#alStFilter'); if(st) st.value = alSt;
   }
-  switchPage('alarm');
+  await switchPage('alarm');
   if(curPage !== 'alarm') return false;
   /* 焦点交给选中的规则：键盘用户不会停在已经隐藏的概览项上 */
   const row = $$('#alList [data-ar]').find(r => r.dataset.ar === alCur);
@@ -1021,10 +1021,10 @@ async function testAlarmRule(){
   toast('按当前条件预计触发 ' + hitIdx.length + ' 次' + (last ? ' · 最近 ' + hsHM(last.t) + val : ''));
 }
 /* 新建规则：只生成草稿，不写数据模型；已有未保存编辑时先确认，避免直接覆盖 */
-function addAlarmRule(){
+async function addAlarmRule(){
   /* 批量面板与单条草稿互斥：点新建规则先退出批量，避免右侧仍是批量面板 */
   if(alBatchOpen) closeAlarmBatch();
-  if(alarmDirty() && !confirm('当前编辑内容尚未保存，新建规则后将丢失。确定继续？')) return;
+  if(alarmDirty() && !(await gwConfirm('当前编辑内容尚未保存，新建规则后将丢失。确定继续？', {title:'未保存的修改', okText:'继续新建'}))) return;
   const dev = Object.keys(deviceMeta).find(k => (devicePoints[k] || []).length) || '';
   const pt = dev ? ((devicePoints[dev][0] || {}).name || '') : '';
   alDraft = {id:AL_DRAFT, name:'新建报警规则', ...ALARM_DEFAULT, dev:dev, pt:pt};
@@ -1034,11 +1034,11 @@ function addAlarmRule(){
   toast('已新建规则草稿，填写后点「保存规则」生效');
 }
 /* 复制当前表单为新规则草稿：保存规则本身不改动，草稿里改完再保存 */
-function copyAlarmRule(){
+async function copyAlarmRule(){
   const on = alCurrentRule();
   if(!on){ toast('请先选择一条报警规则'); return; }
   if(alCur === AL_DRAFT){ toast('当前是新规则草稿，先保存后再复制'); return; }
-  if(alDraft && !confirm('已有一条未保存的新规则草稿，复制将替换它，是否继续？')) return;
+  if(alDraft && !(await gwConfirm('已有一条未保存的新规则草稿，复制将替换它，是否继续？', {title:'替换规则草稿', okText:'继续复制'}))) return;
   const f = alarmFormValues();
   alDraft = {id:AL_DRAFT, name: f.name ? f.name + '（副本）' : '新建报警规则',
     level:f.level, dev:f.dev, pt:f.pt, cond:f.cond, hi:f.hi, lo:f.lo, hold:f.hold,
@@ -1049,7 +1049,7 @@ function copyAlarmRule(){
   toast('已复制为新规则草稿，检查后点「保存规则」生效');
 }
 /* 删除规则：草稿直接丢弃，已保存规则确认后删除 */
-function delAlarmRule(){
+async function delAlarmRule(){
   if(alCur === AL_DRAFT){
     alDraft = null;
     alCur = alarmRules.length ? alarmRules[0].id : null;
@@ -1059,7 +1059,7 @@ function delAlarmRule(){
   }
   const on = alCurrentRule();
   if(!on){ toast('请先选择一条规则'); return; }
-  if(!confirm(`确定删除报警规则「${on.name}」？`)){ toast('已取消删除'); return; }
+  if(!(await gwConfirm(`确定删除报警规则「${on.name}」？`, {title:'删除报警规则', danger:true, okText:'删除'}))){ toast('已取消删除'); return; }
   const prevRules = JSON.parse(JSON.stringify(alarmRules));
   alarmRules = alarmRules.filter(r => r.id !== alCur);
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
@@ -1069,8 +1069,8 @@ function delAlarmRule(){
   toast(`报警规则「${on.name}」已删除`);
 }
 /* 恢复默认规则：确认后整表替换为预置规则 */
-function resetAlarmRules(){
-  if(!confirm('恢复默认会覆盖当前全部报警规则，确定继续？')){ toast('已取消恢复'); return; }
+async function resetAlarmRules(){
+  if(!(await gwConfirm('恢复默认会覆盖当前全部报警规则，确定继续？', {title:'恢复默认规则', danger:true, okText:'恢复默认'}))){ toast('已取消恢复'); return; }
   if(alBatchOpen) closeAlarmBatch();
   const prevRules = JSON.parse(JSON.stringify(alarmRules));
   /* 预置规则只在对应设备 / 测点仍存在时才回填，避免恢复出孤儿规则 */
@@ -1230,9 +1230,9 @@ function generateAlarmBatch(){
   if(added) alarmLivePersist(prevRules);
   toast(`已生成 ${added} 条报警规则` + (skipped ? `，跳过 ${skipped} 条重复规则` : ''));
 }
-function openAlarmBatch(){
+async function openAlarmBatch(){
   if(alBatchOpen) return;
-  if(alarmDirty() && !confirm('当前编辑内容尚未保存，进入批量新建后将丢失。确定继续？')) return;
+  if(alarmDirty() && !(await gwConfirm('当前编辑内容尚未保存，进入批量新建后将丢失。确定继续？', {title:'未保存的修改', okText:'进入批量新建'}))) return;
   alBatchOpen = true;
   alBatchDevs = [];
   $('#alDetail').style.display = 'none';

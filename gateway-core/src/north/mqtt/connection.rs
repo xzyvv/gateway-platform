@@ -217,6 +217,9 @@ impl MqttClient {
         let ack_id_gen = Arc::new(std::sync::atomic::AtomicU64::new(0));
         // Bug 54: connected 用于在事件循环中维护连接状态
         let connected = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        // 最近一次连接失败/断开原因（与事件循环共享）
+        let last_conn_error: Arc<parking_lot::RwLock<Option<String>>> =
+            Arc::new(parking_lot::RwLock::new(None));
 
         // outbox 必须在事件循环前创建，以便 ConnAck 时触发 replay。
         // 断点续传开关/缓存位置/上限/写满策略由目标配置决定：
@@ -265,6 +268,7 @@ impl MqttClient {
                 stopping: stopping.clone(),
                 pending_ack: pending_ack.clone(),
                 connected: connected.clone(),
+                last_conn_error: last_conn_error.clone(),
                 outbox: outbox.clone(),
                 replay_in_progress: replay_in_progress.clone(),
                 orphan_acks: orphan_acks.clone(),
@@ -297,6 +301,7 @@ impl MqttClient {
             publish_handle: parking_lot::Mutex::new(None),
             // Bug 54: connected 字段包装为 Arc，让事件循环和外部共享同一 AtomicBool
             connected,
+            last_conn_error,
             rate_tokens: std::sync::atomic::AtomicU64::new(0),
             rate_last_refill: std::sync::atomic::AtomicU64::new(0),
             outbox,

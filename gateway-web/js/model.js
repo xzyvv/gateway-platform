@@ -35,6 +35,15 @@ const PROTO_ADAPTER = {
 /* 前端已接入配置表单的原生协议 code（Modbus 之外）：测点使用协议原生地址与数据类型，不再套用 Hex/DI 规则 */
 const NATIVE_PROTO_CODES = ['iec101','iec104','bacnet','s7comm','mc','opcua'];
 const isNativeProto = proto => NATIVE_PROTO_CODES.indexOf(proto) >= 0;
+/* 历史内置空模板名称：直配点位模式已不再依赖这些模板文件，仅用于兼容存量配置并避免模板页继续展示 */
+const LEGACY_EMPTY_TEMPLATE_NAMES = [
+  '空模板_Modbus', '空模板_DLT645', '空模板_CJT188', '空模板_IEC101', '空模板_IEC104',
+  '空模板_BACNET', '空模板_S7COMM', '空模板_MC', '空模板_OPCUA'
+];
+function isLegacyEmptyTemplateName(name){
+  const n = String(name || '').trim().toLowerCase();
+  return LEGACY_EMPTY_TEMPLATE_NAMES.some(x => x.toLowerCase() === n);
+}
 /* 设备地址口径：原生协议是任意短标识；DL/T 645 / CJ/T 188 是 BCD 表地址（12/14 位纯数字）；
    其余（Modbus）是 1~247 从站号。后端校验同口径，避免前端把真实表地址拦掉。 */
 function devAddrRule(protoCode){

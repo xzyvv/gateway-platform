@@ -182,9 +182,9 @@ function tplUpdateCount(){
     ? `${visible} / ${pointTemplates.length} 个模板 · ${total} 个点位`
     : `${pointTemplates.length} 个模板 · ${total} 个点位`;
 }
-function tplSelect(id){
+async function tplSelect(id){
   if(id === tplCur) return;
-  if(!tplConfirmDiscard()) return;
+  if(!(await tplConfirmDiscard())) return;
   tplCur = id;
   tplEditIdx = -1;
   renderTemplates();
@@ -263,17 +263,17 @@ function renderTplDetail(){
   tplClearError();
   tplUpdateStamp();
   /* 6 种原生协议模板（IEC101/104、BACnet、S7、MC、OPC UA）暂不支持页面编辑：
-     只读展示并保留后端原配置，防止套用 Modbus/DI 口径改写模板点位。 */
+     只读展示并保留后端原配置，防止套用 Modbus/DI 口径改写模板点位；复制与删除不受影响。 */
   if(t._readonly){
     const form = body.querySelector('.fp-form');
     if(form){
       const tip = document.createElement('div');
       tip.className = 'fp-empty';
-      tip.textContent = '该协议模板来自网关现有配置，当前模板页暂不支持编辑，已只读展示并原样保留（不会修改后端模板）。';
+      tip.textContent = '该协议模板来自网关现有配置，点位与参数暂不支持页面编辑，已只读展示并原样保留；仍可复制或删除。';
       form.prepend(tip);
     }
     body.querySelectorAll('input, select').forEach(el => { el.disabled = true; });
-    ['#tplAddPoint','#tplCopy','#tplDel','#tplSave'].forEach(sel => { const el = $(sel); if(el) el.disabled = true; });
+    ['#tplAddPoint','#tplSave'].forEach(sel => { const el = $(sel); if(el) el.disabled = true; });
     body.querySelectorAll('#tplPtWrap button').forEach(el => { el.disabled = true; });
   }
 }
@@ -624,12 +624,13 @@ function tplHasPendingChanges(){
 }
 /* 所有会切换 / 替换当前模板的入口统一走这里；确认丢弃后由调用方清理编辑态。
    行内点位编辑也属于未保存修改，不能只在切列表时保护模板信息。 */
-function tplConfirmDiscard(){
+async function tplConfirmDiscard(){
   const details = tplPendingDetails();
   if(!details.length) return true;
   const t = tplById(tplCur);
   const who = t && t.name ? '当前模板「' + t.name + '」' : '当前模板';
-  return confirm(who + '：' + details.join('；') + '。继续后这些修改会丢失，确定继续吗？');
+  return await gwConfirm(who + '：' + details.join('；') + '。继续后这些修改会丢失，确定继续吗？',
+    {title:'未保存的修改', okText:'继续', cancelText:'取消'});
 }
 let tplStampText = '', tplStampTitle = '';
 function tplUpdateStamp(){
@@ -677,8 +678,8 @@ function tplUpdateStamp(){
   if(save) save.hidden = !t;
 }
 /* 切页前的守卫：有未保存的模板信息或行内点位编辑先确认 */
-function tplLeaveGuard(){
-  if(!tplConfirmDiscard()) return false;
+async function tplLeaveGuard(){
+  if(!(await tplConfirmDiscard())) return false;
   /* 确认离开后，下次进入页面由模型重绘；清掉隐藏页里的行内编辑标记，避免回来后残留在编辑态 */
   tplEditIdx = -1;
   return true;
@@ -726,7 +727,7 @@ function tplSaveMeta(){
   else tplUpdateStamp();
   toast('模板信息「' + t.name + '」已保存');
 }
-function tplRemovePoint(i){
+async function tplRemovePoint(i){
   const t = tplById(tplCur);
   if(!t || !t.points[i]) return;
   if(tplReadonlyBlock(t)) return;
@@ -734,7 +735,8 @@ function tplRemovePoint(i){
   /* 正在行内编辑另一行时，整表重绘会把没保存的输入一起冲掉 —— 确认框里先讲清楚 */
   const editing = tplEditIdx >= 0 && tplEditIdx !== i ? t.points[tplEditIdx] : null;
   const warn = editing ? `\n\n注意：「${editing.name}」正在编辑且尚未保存，移除后这次编辑会丢失。` : '';
-  if(!confirm(`从模板「${t.name}」中移除点位「${p.name}」？（已导入设备的点位不受影响）${warn}`)) return;
+  if(!(await gwConfirm(`从模板「${t.name}」中移除点位「${p.name}」？（已导入设备的点位不受影响）${warn}`,
+    {title:'移除点位', danger:true, okText:'移除'}))) return;
   t.points.splice(i, 1);
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   tplEditIdx = -1;
@@ -742,12 +744,12 @@ function tplRemovePoint(i){
   tplRefreshPoints();
   toast('已移除点位「' + p.name + '」');
 }
-function tplRemove(){
+async function tplRemove(){
   const t = tplById(tplCur);
   if(!t) return;
-  if(tplReadonlyBlock(t)) return;
   const pending = tplHasPendingChanges() ? '\n\n注意：当前模板还有未保存的修改，删除后这些修改会一并丢失。' : '';
-  if(!confirm(`确定删除模板「${t.name}」？已导入到设备的点位不受影响。${pending}`)) return;
+  if(!(await gwConfirm(`确定删除模板「${t.name}」？已导入到设备的点位不受影响。${pending}`,
+    {title:'删除模板', danger:true, okText:'删除'}))) return;
   const i = pointTemplates.indexOf(t);
   pointTemplates.splice(i, 1);
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
@@ -759,17 +761,22 @@ function tplRemove(){
 }
 /* 复制模板：深拷贝模板与全部点位，插在原模板后面并选中；名称先加「副本」再去重。
    有未保存的模板信息 / 行内点位编辑时先确认——复制只能基于已保存模型，切换后这些修改会丢。 */
-function tplCopyCurrent(){
+async function tplCopyCurrent(){
   const src = tplById(tplCur);
   if(!src){ toast('请先选择一个模板'); return; }
-  if(tplReadonlyBlock(src)) return;
   if(tplHasPendingChanges()){
     const details = tplPendingDetails();
-    if(!confirm('当前模板有未保存的修改（' + details + '）。复制将基于已保存内容，并放弃这些未保存修改。仍要继续吗？')) return;
+    if(!(await gwConfirm('当前模板有未保存的修改（' + details + '）。复制将基于已保存内容，并放弃这些未保存修改。仍要继续吗？',
+      {title:'复制模板', okText:'继续复制'}))) return;
     tplEditIdx = -1;
   }
   const copy = JSON.parse(JSON.stringify(src));
   copy.id = TPL_ID();
+  /* 原生协议只读模板复制：带上后端原始模板，保存时原样保留协议与点位字段 */
+  if(src._readonly && typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.getTemplateRaw === 'function'){
+    const raw = GwLiveBridge.getTemplateRaw(src.id);
+    if(raw) copy._rawTemplate = raw;
+  }
   const base = (String(src.name || '').trim() || '未命名模板') + ' 副本';
   copy.name = tplUniqueName(base);
   const idx = pointTemplates.indexOf(src);
@@ -781,8 +788,8 @@ function tplCopyCurrent(){
   renderTemplates();
   toast('已复制为「' + copy.name + '」');
 }
-function tplNewBlank(){
-  if(curPage === 'template' && !tplConfirmDiscard()) return;
+async function tplNewBlank(){
+  if(curPage === 'template' && !(await tplConfirmDiscard())) return;
   /* 序号取「第一个没被占用的」，删掉中间模板后新建不会再撞名（原来是 length + 1） */
   let n = pointTemplates.length + 1;
   while(pointTemplates.some(t => t.name === '新模板 ' + n)) n++;
@@ -794,7 +801,7 @@ function tplNewBlank(){
   tplEditIdx = -1;
   tplRevealCurrent();
   renderTemplates();
-  toast('已新建空模板：先填模板信息，再在「点位列表」里添加点位');
+  toast('已新建空白模板：先填模板信息，再在「点位列表」里添加点位');
 }
 /* 模板只保留配置项：val / q / cmd 是运行时读数与写命令、wr 由 perm 推导，都不属于模板内容 */
 const TPL_PT_KEYS = ['pid','name','virt','expr','srcs','unit','desc','addr','reg','di','type','scale','perm','en','byte','word',
@@ -806,7 +813,7 @@ function tplExportPoint(p){
 }
 /* 把某个设备的点表整表复制成模板（入口在工作台右键设备「保存为点位模板」与模板页「从设备导入」，
    含虚拟点位的公式与源寄存器）；devId 省略时回落到树里选中的设备 */
-function tplSaveFromDevice(devId){
+async function tplSaveFromDevice(devId){
   const id = devId || $('#tree .tree-row.dev.sel')?.dataset.dev;
   const meta = id && deviceMeta[id];
   if(!meta){ toast('请先选中一个设备'); return; }
@@ -842,17 +849,18 @@ function tplSaveFromDevice(devId){
     toast(msg + '，可在下方列表查看');
     return;
   }
-  if(confirm(msg + '，是否前往「点位模板」页查看？')){
-    switchPage('template');
+  if(await gwConfirm(msg + '，是否前往「点位模板」页查看？', {title:'保存为模板', okText:'前往查看', cancelText:'留在这里'})){
+    await switchPage('template');
     toast(msg + '，已在模板页选中该模板');
   }else{
     toast(msg + '，可在「点位模板」页查看');
   }
 }
 /* ---------- 导出 / 导入 ---------- */
-function tplExport(){
+async function tplExport(){
   if(curPage === 'template' && tplHasPendingChanges()
-     && !confirm('当前模板仍有未保存的修改（模板信息或点位编辑），导出内容不会包含这些修改。仍要继续导出吗？')) return;
+     && !(await gwConfirm('当前模板仍有未保存的修改（模板信息或点位编辑），导出内容不会包含这些修改。仍要继续导出吗？',
+       {title:'导出模板', okText:'继续导出'}))) return;
   const d = new Date(), p = n => String(n).padStart(2, '0');
   const data = {
     schema: 'gateway-point-templates', version: 1, exportedAt: d.toISOString(),
@@ -892,7 +900,7 @@ function tplNormPoint(tp, proto){
   if(!hadWord) delete p.word;
   return p;
 }
-function tplImportText(text){
+async function tplImportText(text){
   let cfg;
   try{ cfg = JSON.parse(text); }catch(err){ toast('模板文件不是合法的 JSON'); return; }
   if(!cfg || cfg.schema !== 'gateway-point-templates' || !Array.isArray(cfg.templates)){
@@ -927,7 +935,7 @@ function tplImportText(text){
     ok.push(tplObj);
   });
   if(!ok.length){ toast('模板文件里没有可用模板'); return; }
-  if(curPage === 'template' && !tplConfirmDiscard()) return;
+  if(curPage === 'template' && !(await tplConfirmDiscard())) return;
   /* 导入重名兜底：同一份文件导两次时，第二个副本自动变成「xxx (2)」 */
   const seen = pointTemplates.slice();
   let renamed = 0;
@@ -993,9 +1001,9 @@ function tplRestoreFromConfig(list, savedAt){
 /* ---------- 工作台：右键设备 → 从模板导入 ---------- */
 let tplPickDev = '', tplPickSel = '';
 let tplPickQ = '', tplPickProto = '';
-function openTplPicker(devId){
+async function openTplPicker(devId){
   const targetId = (typeof prepareDevicePointAction === 'function')
-    ? prepareDevicePointAction(devId, '从模板导入点位')
+    ? await prepareDevicePointAction(devId, '从模板导入点位')
     : devId;
   if(!targetId) return;
   const meta = deviceMeta[targetId];
@@ -1378,13 +1386,13 @@ function closeDevPicker(){
   $('#devPickModal').classList.remove('open');
   restoreModalFocus();
 }
-function devPickApply(){
+async function devPickApply(){
   const id = devPickSel;
   if(!id){ toast('请先选择一台设备'); return; }
   if(!(devicePoints[id] || []).length){ toast('该设备还没有点位，无法存为模板'); return; }
-  if(curPage === 'template' && !tplConfirmDiscard()) return;
+  if(curPage === 'template' && !(await tplConfirmDiscard())) return;
   closeDevPicker();
-  tplSaveFromDevice(id);
+  await tplSaveFromDevice(id);
 }
 /* 页头「导入」下拉：从设备生成 / 导入 JSON 两个入口收进同一个菜单，避免与「导出全部模板」挤占视线 */
 function tplImportMenuOpen(open){

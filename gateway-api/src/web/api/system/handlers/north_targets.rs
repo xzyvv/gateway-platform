@@ -106,6 +106,18 @@ fn webhook_reload_note(webhook_applied: bool, webhook_target: Option<&str>) -> O
     webhook_target.map(|name| format!("Webhook 目标「{name}」已在线生效（热重载，无需重启）"))
 }
 
+/// 方案 2：MQTT 保存不再强制等待 Broker 可达，配置落盘后由客户端在后台连接并自动重连。
+fn mqtt_reload_note(mqtt_applied: bool, mqtt_target: Option<&str>) -> Option<String> {
+    if !mqtt_applied {
+        return None;
+    }
+    mqtt_target.map(|name| {
+        format!(
+            "MQTT 目标「{name}」已保存并在后台连接 Broker；暂不可达时会自动重连，连接状态与最近错误见「运行状态」"
+        )
+    })
+}
+
 pub(crate) async fn replace_north_targets(
     State(state): State<Arc<AppState>>,
     Json(body): Json<NorthTargetsBody>,
@@ -119,9 +131,13 @@ pub(crate) async fn replace_north_targets(
     }
     let mut outcome = tx.commit(&state).await?;
     let effective = effective_summary(&incoming);
+    let mqtt_applied = outcome.scope.applied.contains(&"mqtt");
     let webhook_applied = outcome.scope.applied.contains(&"webhook");
     if let Some(note) = webhook_reload_note(webhook_applied, effective["webhook_target"].as_str()) {
         // 前端保存提示只展示首条 note：中文热重载提示置顶，避免用户只看到底层英文 note
+        outcome.notes.insert(0, note);
+    }
+    if let Some(note) = mqtt_reload_note(mqtt_applied, effective["mqtt_target"].as_str()) {
         outcome.notes.insert(0, note);
     }
     if effective["mqtt_target"].is_null() {
@@ -371,5 +387,19 @@ mod tests {
         assert!(enabled.contains("在线生效"), "{enabled}");
         assert!(enabled.contains("无需重启"), "{enabled}");
         assert!(!enabled.contains("需重启网关"), "{enabled}");
+    }
+
+    /// 方案 2：MQTT 保存成功提示必须说明「已保存 + 后台连接/自动重连 + 运行状态查看」，
+    /// 不再把 Broker 暂不可达当成保存失败。
+    #[test]
+    fn mqtt_reload_note_reports_saved_and_background_reconnect() {
+        assert!(mqtt_reload_note(false, Some("mqtt-a")).is_none());
+        assert!(mqtt_reload_note(true, None).is_none());
+        let enabled = mqtt_reload_note(true, Some("mqtt-a")).expect("note");
+        assert!(enabled.contains("已保存"), "{enabled}");
+        assert!(enabled.contains("后台连接"), "{enabled}");
+        assert!(enabled.contains("自动重连"), "{enabled}");
+        assert!(enabled.contains("运行状态"), "{enabled}");
+        assert!(!enabled.contains("失败"), "{enabled}");
     }
 }

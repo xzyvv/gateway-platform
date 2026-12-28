@@ -340,7 +340,7 @@
     bind('ptTrashX', closeTrashModal);
     bind('ptTrashRefresh', () => loadTrashList());
     bind('ptTrashPurgeAll', async () => {
-      if(!confirm('确定清空回收站？回收站内的点位将被彻底删除，无法恢复。')) return;
+      if(!(await gwConfirm('确定清空回收站？回收站内的点位将被彻底删除，无法恢复。', {title:'清空回收站', danger:true, okText:'清空'}))) return;
       try{ await GwApi.purgeAllTrash(); if(typeof toast === 'function') toast('回收站已清空'); await loadTrashList(); }
       catch(err){ if(typeof toast === 'function') toast('清空回收站失败：' + ((err && err.message) || '未知错误')); }
     });
@@ -362,7 +362,7 @@
             if(typeof toast === 'function') toast('已恢复点位到网关配置');
             await pullAll();
           }else if(act === 'purge'){
-            if(!confirm('确定彻底删除该回收站点位？此操作不可恢复。')){ b.disabled = false; return; }
+            if(!(await gwConfirm('确定彻底删除该回收站点位？此操作不可恢复。', {title:'彻底删除点位', danger:true, okText:'彻底删除'}))){ b.disabled = false; return; }
             await GwApi.purgeTrashPoint(id);
             if(typeof toast === 'function') toast('已彻底删除回收站点位');
           }
@@ -498,7 +498,7 @@
     const from = ((document.getElementById('ptFrFrom') || {}).value || '');
     const to = ((document.getElementById('ptFrTo') || {}).value || '');
     if(!from){ if(typeof toast === 'function') toast('查找文本 from 不能为空'); return; }
-    if(!confirm('将对 ' + entries.length + ' 条匹配结果执行替换并热重载网关配置，确定继续？')) return;
+    if(!(await gwConfirm('将对 ' + entries.length + ' 条匹配结果执行替换并热重载网关配置，确定继续？', {title:'查找替换', okText:'执行替换'}))) return;
     const byField = new Map();
     entries.forEach(e => {
       if(!byField.has(e.field)) byField.set(e.field, []);
@@ -523,7 +523,7 @@
     const raw = ((document.getElementById('ptOffDelta') || {}).value || '').trim();
     const delta = Number(raw);
     if(raw === '' || !isFinite(delta) || Math.round(delta) !== delta){ if(typeof toast === 'function') toast('偏移量必须是整数（可正可负）'); return; }
-    if(!confirm('将对 ' + ids.length + ' 个点位执行地址偏移 ' + (delta >= 0 ? '+' : '') + delta + ' 并热重载，确定继续？')) return;
+    if(!(await gwConfirm('将对 ' + ids.length + ' 个点位执行地址偏移 ' + (delta >= 0 ? '+' : '') + delta + ' 并热重载，确定继续？', {title:'地址偏移', okText:'执行偏移'}))) return;
     try{
       const res = await GwApi.applyOffset(ids, delta);
       if(typeof toast === 'function') toast('地址偏移完成：实际更新 ' + ((res && res.updated) || 0) + ' 个点位');
@@ -538,7 +538,7 @@
     const suffix = ((document.getElementById('ptCloneSuffix') || {}).value || '').trim();
     if(!src){ if(typeof toast === 'function') toast('请选择源设备'); return; }
     if(!targets.length){ if(typeof toast === 'function') toast('请勾选至少一个目标设备'); return; }
-    if(!confirm('将把源设备的直配点位克隆到 ' + targets.length + ' 台目标设备并热重载，确定继续？')) return;
+    if(!(await gwConfirm('将把源设备的直配点位克隆到 ' + targets.length + ' 台目标设备并热重载，确定继续？', {title:'克隆点位', okText:'执行克隆'}))) return;
     try{
       const res = await GwApi.applyClone(src, targets, suffix);
       if(typeof toast === 'function') toast('克隆完成：新增 ' + ((res && res.total) || 0) + ' 个点位');

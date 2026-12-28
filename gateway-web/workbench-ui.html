@@ -885,7 +885,17 @@
           <div class="fld"><label>通道</label><select id="hsCh"></select></div>
           <div class="fld"><label>设备</label><select id="hsDev"></select></div>
           <div class="fld"><label>测点</label><select id="hsPoint"></select></div>
-          <div class="fld"><label>叠加测点</label><select id="hsCompare" multiple size="2" title="按住 Ctrl / Shift 可多选（最多 4 个），曲线按时间戳对齐叠加对比"></select></div>
+          <div class="fld hs-cmp-fld">
+            <label id="hsCompareLabel">叠加测点</label>
+            <div class="hs-ms" id="hsCompareMs">
+              <button type="button" class="hs-ms-btn" id="hsCompareBtn" aria-haspopup="listbox" aria-expanded="false" aria-labelledby="hsCompareLabel hsCompareVal" title="选择同设备下其他测点叠加对比（最多 4 个）">
+                <span class="hs-ms-val empty" id="hsCompareVal">不叠加</span>
+                <svg class="icon hs-ms-chev" aria-hidden="true"><use href="#i-chev"/></svg>
+              </button>
+              <div class="hs-ms-pop" id="hsComparePop" role="listbox" aria-multiselectable="true" aria-labelledby="hsCompareLabel" hidden></div>
+            </div>
+            <select id="hsCompare" multiple hidden aria-hidden="true" tabindex="-1"></select>
+          </div>
           <div class="fld"><label>时间范围</label>
             <select id="hsRange">
               <option value="6">最近 6 小时</option>
@@ -1011,7 +1021,7 @@
         </div>
         <div class="fp-actions">
           <span class="fp-stamp" id="tplStamp">—</span>
-          <button class="btn-light pri" id="tplNew" title="新建一个空模板，再手动补充点位"><svg class="icon"><use href="#i-plus"/></svg>新建模板</button>
+          <button class="btn-light pri" id="tplNew" title="新建一个空白模板，再手动补充点位"><svg class="icon"><use href="#i-plus"/></svg>新建模板</button>
           <div class="tpl-import-wrap">
             <button class="btn-light" id="tplImportMenu" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="tplImportMenuList" title="导入模板：从设备复制，或导入 JSON 文件"><svg class="icon"><use href="#i-upload"/></svg>导入<span class="tpl-caret" aria-hidden="true">▾</span></button>
             <div class="tpl-import-menu" id="tplImportMenuList" role="menu" hidden>
@@ -1326,7 +1336,7 @@
         <!-- 新建采集链路：协议 / 模板 / 归属驱动，一次创建驱动 + 通道 + 设备 -->
         <div class="obj-create-bar" id="objCreateBar" hidden>
           <div class="fld"><label>协议类型</label><select id="newLinkProto" title="新链路使用的南向协议"></select></div>
-          <div class="fld"><label>设备模板</label><select id="newLinkTemplate" title="新设备默认套用的点位模板；默认空模板"></select></div>
+          <div class="fld"><label>设备模板</label><select id="newLinkTemplate" title="新设备默认直配点位（不套用模板）；也可选择已有模板自动展开点位"></select></div>
           <div class="fld"><label>归属驱动</label><select id="newLinkOwner" title="新建驱动，或挂到已有驱动下"></select></div>
           <label class="obj-adv-toggle" title="勾选后创建成功直接打开新增测点弹窗"><input type="checkbox" id="newLinkAddPoint"> 创建后立即新增测点</label>
         </div>

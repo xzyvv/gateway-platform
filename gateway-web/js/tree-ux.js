@@ -115,8 +115,8 @@
     .map(el => el.id + '=' + el.value).join('&');
   let objSnap = null;
   const _showObjForm = showObjForm;
-  window.showObjForm = function(kind){
-    const ok = _showObjForm(kind);
+  window.showObjForm = async function(kind){
+    const ok = await _showObjForm(kind);
     if(ok !== false){ objSnap = objSig(); syncObjDirtyTag(); }
     return ok;
   };
@@ -134,9 +134,10 @@
   window.wbObjDirty = objDirty;
   /* 面板内切换兄弟通道/设备后，用当前表单值重建脏基线（不退出对象编辑态） */
   window.wbResetObjSnapshot = function(){ objSnap = objSig(); syncObjDirtyTag(); };
-  window.wbConfirmDiscardObj = function(action){
+  window.wbConfirmDiscardObj = async function(action){
     if(objDirty()){
-      if(!confirm('当前对象参数有未保存的修改，' + (action || '离开') + '后本次编辑会丢失，确定继续？')) return false;
+      if(!(await gwConfirm('当前对象参数有未保存的修改，' + (action || '离开') + '后本次编辑会丢失，确定继续？',
+        {title:'未保存的对象参数', okText:'继续'}))) return false;
     }
     objSnap = null;
     /* 确认丢弃后必须真正退出编辑态：否则旧输入仍显示，而 objDirty 因基线为空永久失效 */
@@ -144,9 +145,9 @@
     syncObjDirtyTag();
     return true;
   };
-  function tryReturnToPoints(){
+  async function tryReturnToPoints(){
     if(!$('.points').classList.contains('obj-editing')) return;
-    if(!window.wbConfirmDiscardObj('返回测点表')) return;
+    if(!(await window.wbConfirmDiscardObj('返回测点表'))) return;
   }
   document.addEventListener('keydown', e => {
     if(e.key === 'Escape' && $('.points').classList.contains('obj-editing')){

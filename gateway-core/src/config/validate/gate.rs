@@ -105,13 +105,11 @@ impl GatewayConfig {
                 if let Err(ve) = d.validate() {
                     collect_validation_errors(&ve, &format!("devices[{i}]"), &mut errors);
                 }
-                // 设备必填标识：展开点位 ID 依赖 name，模板/bus 为空会在展开或调度期
-                // 才报错；表计设备通信地址还需为纯数字 BCD（与手工表计点位同口径）。
+                // 设备必填标识：展开点位 ID 依赖 name，bus 为空会在展开或调度期
+                // 才报错；template 允许为空（直配点位模式，不套用模板），不再强制非空。
+                // 表计设备通信地址还需为纯数字 BCD（与手工表计点位同口径）。
                 if d.name.trim().is_empty() {
                     errors.push(format!("devices[{i}].name 不能为空"));
-                }
-                if d.template.trim().is_empty() {
-                    errors.push(format!("devices[{i}].template 不能为空"));
                 }
                 if d.bus.trim().is_empty() {
                     errors.push(format!("devices[{i}].bus 不能为空"));

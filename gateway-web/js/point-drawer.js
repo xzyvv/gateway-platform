@@ -332,25 +332,25 @@ function applyDrawerReadonly(on){
 }
 /* 所有以 devId 为参数的新增点位入口先统一确认未保存抽屉并切到目标设备，
    保证 curProto / 树选中 / 点位表 DOM 同步，避免跨设备保存时行混排或草稿被静默覆盖。 */
-function prepareDevicePointAction(devId, action){
+async function prepareDevicePointAction(devId, action){
   const id = devId || ($('#tree .tree-row.dev.sel') && $('#tree .tree-row.dev.sel').dataset.dev);
   const m = id && deviceMeta[id];
   if(!m){ toast('请先选中一个设备'); return ''; }
   const row = $(`#tree .tree-row.dev[data-dev="${id}"]`);
   if(!row){ toast('目标设备不存在或尚未展开，请刷新设备树后重试'); return ''; }
-  if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer(action || '切换设备'))
+  if(typeof confirmDiscardDrawer === 'function' && !(await confirmDiscardDrawer(action || '切换设备')))
     return '';
   pendingPoint = null;
   if(typeof closeDrawer === 'function') closeDrawer(true);
-  if(typeof selectTreeNode === 'function' && !selectTreeNode(row)) return '';
+  if(typeof selectTreeNode === 'function' && !(await selectTreeNode(row))) return '';
   if(typeof setChMode === 'function') setChMode(m.chMode, m.protoName || m.drv);
   if(typeof showPointView === 'function') showPointView();
   else if(typeof renderPoints === 'function') renderPoints(id);
   return id;
 }
 /* 新增虚拟点位：与「新增点位」同一套草稿机制，只是抽屉切到虚拟字段组 */
-function addVirtPoint(devId){
-  const id = prepareDevicePointAction(devId, '新增虚拟点位');
+async function addVirtPoint(devId){
+  const id = await prepareDevicePointAction(devId, '新增虚拟点位');
   if(!id) return;
   const m = deviceMeta[id];
   const list = devicePoints[id] || (devicePoints[id] = []);
@@ -414,13 +414,13 @@ function syncDrawerNav(){
   prev.disabled = hasDraft || pos <= 0;
   next.disabled = hasDraft || pos < 0 || pos >= rows.length - 1;
 }
-function navPoint(delta){
+async function navPoint(delta){
   if(typeof pendingPoint !== 'undefined' && pendingPoint){ toast('新增测点保存或取消后再切换'); return; }
   const rows = pointRowsForNav();
   const pos = rows.indexOf($('#pointRows tr.sel'));
   const target = rows[pos + delta];
   if(!target) return;
-  if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer(delta > 0 ? '切换到下一条点位' : '切换到上一条点位')) return;
+  if(typeof confirmDiscardDrawer === 'function' && !(await confirmDiscardDrawer(delta > 0 ? '切换到下一条点位' : '切换到上一条点位'))) return;
   selectPoint(target);
   if(target.scrollIntoView) target.scrollIntoView({ block: 'nearest' });
 }
@@ -1015,8 +1015,8 @@ function nextDI(list, proto, cjtLen){
   return '—';
 }
 /* 新建测点：右键设备 / 顶部与点位栏「新增点位」共用；未选中设备时自动选中 */
-function addPoint(devId){
-  const id = prepareDevicePointAction(devId, '新增点位');
+async function addPoint(devId){
+  const id = await prepareDevicePointAction(devId, '新增点位');
   if(!id) return;
   const m = deviceMeta[id];
   const list = devicePoints[id] || (devicePoints[id] = []);
@@ -1048,7 +1048,7 @@ function addPoint(devId){
   toast(`请在右侧配置测点属性，点「保存」生效`);
 }
 /* 删除选中的测点：从数据模型移除该行，再重渲染表格并同步统计 */
-function delSelectedPoint(){
+async function delSelectedPoint(){
   const selDev = $('#tree .tree-row.dev.sel')?.dataset.dev;
   const picked = selDev ? pointSelectedObjects(selDev) : [];
   const liveMode = typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive();
@@ -1057,7 +1057,7 @@ function delSelectedPoint(){
     if(liveMode && picked.some(p => p.virt)){
       const vps = picked.filter(p => p.virt);
       if(vps.length !== picked.length){ toast('请分开删除虚拟点位与普通点位'); return; }
-      if(!confirm('确定删除勾选的 ' + vps.length + ' 个虚拟点位？')) return;
+      if(!(await gwConfirm('确定删除勾选的 ' + vps.length + ' 个虚拟点位？', {title:'删除虚拟点位', danger:true, okText:'删除'}))) return;
       GwLiveBridge.deleteVirtualPoints(vps.map(p => p.pid).filter(Boolean)).catch(err => {
         toast('删除虚拟点位失败：' + ((err && err.message) || '未知错误'));
       });
@@ -1071,7 +1071,7 @@ function delSelectedPoint(){
     const meta = deviceMeta[selDev];
     const names = picked.map(p => p.name);
     const preview = names.slice(0, 3).join('、') + (names.length > 3 ? ` 等 ${names.length} 个` : '');
-    if(!confirm(`确定删除勾选的 ${picked.length} 个测点？\n${preview}`)) return;
+    if(!(await gwConfirm(`确定删除勾选的 ${picked.length} 个测点？\n${preview}`, {title:'删除测点', danger:true, okText:'删除'}))) return;
     const gone = new Set(picked);
     devicePoints[selDev] = (devicePoints[selDev] || []).filter(p => !gone.has(p));
     if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
@@ -1098,13 +1098,13 @@ function delSelectedPoint(){
     return;
   }
   if(liveMode && p.virt){
-    if(!confirm('确定删除虚拟点位「' + p.name + '」？')) return;
+    if(!(await gwConfirm('确定删除虚拟点位「' + p.name + '」？', {title:'删除虚拟点位', danger:true, okText:'删除'}))) return;
     GwLiveBridge.deleteVirtualPoints([p.pid]).catch(err => {
       toast('删除虚拟点位失败：' + ((err && err.message) || '未知错误'));
     });
     return;
   }
-  if(!confirm(`确定删除测点「${p.name}」？`)) return;
+  if(!(await gwConfirm(`确定删除测点「${p.name}」？`, {title:'删除测点', danger:true, okText:'删除'}))) return;
   list.splice(i, 1);
   if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
   /* 级联：指向该测点的报警规则与上送规则一并移除，避免规则静默改指到别的测点 */
@@ -1318,35 +1318,35 @@ $('#pointRows').addEventListener('change', e => {
   pointSelectedObjects(devId);
   syncPointSelectionUI(devId);
 });
-$('#pointRows').addEventListener('click', e => {
+$('#pointRows').addEventListener('click', async e => {
   if(e.target.closest('.pt-check')) return;       /* 勾选只改批量范围，不切换当前测点 */
   const tr = e.target.closest('tr'); if(!tr) return;
   if(!tr.dataset.dev) return;                      /* 空态占位行不是测点，不能选中 */
   /* 切到其它测点前：抽屉里的未保存修改先确认，取消则保持原选中 */
   if(tr === $('#pointRows tr.sel')){
     if(drawerDirty()) return;                      /* 同一行重复点击不覆盖未保存编辑 */
-  }else if(!confirmDiscardDrawer('切换测点')) return;
+  }else if(!(await confirmDiscardDrawer('切换测点'))) return;
   /* 点其它行时放弃未保存的新增草稿（草稿从未落库，直接丢弃即可） */
   pendingPoint = null;
   selectPoint(tr);
 });
 /* 点击点位表空白处（表格内非数据行的区域）：收起点位属性面板 */
-$('.table-wrap').addEventListener('click', e => {
+$('.table-wrap').addEventListener('click', async e => {
   if(e.target.closest('tr')) return;              /* 点行 / 点表头由行处理逻辑接管 */
-  if(!closeDrawer()) return;                      /* 有未保存修改时先确认，取消则保留 */
+  if(!(await closeDrawer())) return;              /* 有未保存修改时先确认，取消则保留 */
   if(pendingPoint) discardPendingPoint();         /* 草稿从未落库，关闭面板即丢弃 */
 });
-$('#pointRows').addEventListener('dblclick', e => {
+$('#pointRows').addEventListener('dblclick', async e => {
   const tr = e.target.closest('tr'); if(!tr || !tr.dataset.dev) return;
   if(tr !== $('#pointRows tr.sel')){
-    if(!confirmDiscardDrawer('切换测点')) return;
+    if(!(await confirmDiscardDrawer('切换测点'))) return;
     pendingPoint = null;
     selectPoint(tr);
   }
   openDrawer();
 });
 /* 键盘操作：Tab 到点位行后 Enter / Space 等价「选中并打开属性面板」 */
-$('#pointRows').addEventListener('keydown', e => {
+$('#pointRows').addEventListener('keydown', async e => {
   if(e.target.closest('.pt-check')) return;      /* 让复选框保留原生 Space 切换 */
   const tr = e.target.closest('tr'); if(!tr || !tr.dataset.dev) return;
   /* ↑ / ↓ 在可见（未被查找过滤掉）行之间移动焦点 */
@@ -1357,7 +1357,7 @@ $('#pointRows').addEventListener('keydown', e => {
   }
   if(e.key !== 'Enter' && e.key !== ' ') return;
   e.preventDefault();
-  if(tr !== $('#pointRows tr.sel') && !confirmDiscardDrawer('切换测点')) return;
+  if(tr !== $('#pointRows tr.sel') && !(await confirmDiscardDrawer('切换测点'))) return;
   pendingPoint = null;
   selectPoint(tr);
   openDrawer();

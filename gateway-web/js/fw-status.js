@@ -119,7 +119,6 @@ function fwStChannelRow(ch, proto, mqttSent){
 function fwStRenderContent(data){
   const agg = (data && data.aggregated) || {};
   const channels = Array.isArray(data && data.channels) ? data.channels : [];
-  const sinks = Array.isArray(data && data.sinks) ? data.sinks : [];
   const mqtt = channels.find(c => c && (c.type === 'mqtt' || c.name === 'mqtt')) || null;
   const wh = channels.find(c => c && (c.type === 'http' || c.name === 'webhook')) || null;
   const mqttPending = fwStNum(mqtt && mqtt.queue_length);
@@ -172,6 +171,11 @@ function fwStRenderContent(data){
       '<div class="k-foot" title="' + fwStEsc(queueFoot) + '">' + fwStEsc(queueFoot) + '</div></div>' +
     '</div>';
 
+  const lag = agg.lagged_by_consumer || {};
+  const lagTotal = fwStNum(agg.lagged_dropped_batches);
+  const lagLine = '<div class="fw-st-line gw-mt8"><span>实时广播丢帧 ' + fwStBadge(lagTotal > 0 ? 'warn' : 'ok', lagTotal > 0 ? fwStFmt(lagTotal) + ' 批' : '无丢帧') + '</span>' +
+    '<span class="fw-st-sub">north ' + fwStFmt(lag.north) + ' · websocket ' + fwStFmt(lag.websocket) + ' · alarm ' + fwStFmt(lag.alarm) + '</span></div>';
+
   const channelPanel = '<div class="fw-st-panel">' +
     '<h4>通道状态<span class="hint">连接 · 待发积压 · 最近错误</span></h4>' +
     '<div class="fw-st-table-wrap"><table class="fw-st-table" aria-label="北向通道运行状态">' +
@@ -179,33 +183,10 @@ function fwStRenderContent(data){
       '<tbody>' + fwStChannelRow(mqtt, 'MQTT', mqttSent) + fwStChannelRow(wh, 'Webhook') + '</tbody>' +
     '</table></div>' +
     '<div class="fw-st-sub gw-mt8">待发量来自 outbox（尚未确认送达）；数据队列同时充当本地历史库，不等同于发送积压。</div>' +
+    lagLine +
     '</div>';
 
-  const lag = agg.lagged_by_consumer || {};
-  const lagTotal = fwStNum(agg.lagged_dropped_batches);
-  const sinkTable = sinks.length
-    ? '<div class="fw-st-table-wrap gw-mt8"><table class="fw-st-table" aria-label="Sink 发送统计">' +
-        '<thead><tr><th>Sink</th><th>发送</th><th>丢弃</th><th>队列深度</th></tr></thead><tbody>' +
-        sinks.map(s => '<tr><td>' + fwStEsc(s.name) + '</td><td class="num">' + fwStFmt(s.send_total) +
-          '</td><td class="num">' + fwStFmt(s.dropped_total) + '</td><td class="num">' + fwStFmt(s.channel_depth) + '</td></tr>').join('') +
-        '</tbody></table></div>'
-    : '<div class="fw-st-sub gw-mt8">无 Sink 统计</div>';
-  const sinkPanel = '<div class="fw-st-panel">' +
-    '<h4>实时广播与 Sink<span class="hint">按消费端拆分丢帧</span></h4>' +
-    '<div class="fw-st-line"><span>实时广播丢帧 ' + fwStBadge(lagTotal > 0 ? 'warn' : 'ok', lagTotal > 0 ? fwStFmt(lagTotal) + ' 批' : '无丢帧') + '</span>' +
-      '<span class="fw-st-sub">north ' + fwStFmt(lag.north) + ' · websocket ' + fwStFmt(lag.websocket) + ' · alarm ' + fwStFmt(lag.alarm) + '</span></div>' +
-    sinkTable +
-    '</div>';
-
-  const healthPanel = '<div class="fw-st-panel">' +
-    '<h4>通道健康判定<span class="hint">MQTT / Webhook</span></h4>' +
-    '<div class="fw-st-line"><span>健康状态</span>' +
-      fwStBadge(data && data.healthy ? 'ok' : 'bad', data && data.healthy ? '健康' : '存在异常通道') + '</div>' +
-    '<div class="fw-st-sub gw-mt6">数据来源：网关北向运行状态 · 每 5 秒自动刷新（页面隐藏时暂停）</div>' +
-    '</div>';
-
-  return kpis + channelPanel +
-    '<div class="fw-st-cols">' + sinkPanel + healthPanel + '</div>';
+  return kpis + channelPanel;
 }
 function fwStRender(data, err){
   const banner = err

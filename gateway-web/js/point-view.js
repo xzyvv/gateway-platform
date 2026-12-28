@@ -29,9 +29,9 @@
         : '表格列密度：' + ({compact:'紧凑',standard:'标准',full:'全字段'}[pointDensity] || pointDensity);
     }
   }
-  $$('#densitySwitch button').forEach(b => b.addEventListener('click', () => {
+  $$('#densitySwitch button').forEach(b => b.addEventListener('click', async () => {
     /* 切换密度会重绘点表并重填抽屉表单：先确认未保存点位编辑 */
-    if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('切换表格密度')) return;
+    if(typeof confirmDiscardDrawer === 'function' && !(await confirmDiscardDrawer('切换表格密度'))) return;
     pointDensity = b.dataset.density;
     try{ localStorage.setItem(DENSITY_KEY, pointDensity); }catch(e){}
     syncDensityBtns();
@@ -122,12 +122,12 @@
       bar = document.createElement('button');
       bar.type = 'button'; bar.id = 'cfgIssueBar'; bar.className = 'cfg-issue';
       $('#cfgNotice').appendChild(bar);
-      bar.addEventListener('click', () => {
+      bar.addEventListener('click', async () => {
         const first = window.cfgIssues && window.cfgIssues[0];
         if(!first) return;
         const tr = $('#pointRows tr[data-i="' + first.i + '"]');
         if(tr){
-          if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('定位问题测点')) return;
+          if(typeof confirmDiscardDrawer === 'function' && !(await confirmDiscardDrawer('定位问题测点'))) return;
           if(typeof pendingPoint !== 'undefined' && pendingPoint) pendingPoint = null;
           tr.scrollIntoView({block:'center', behavior:'smooth'});
           if(typeof selectPoint === 'function') selectPoint(tr);
@@ -190,14 +190,14 @@
   });
   /* 自动密度模式下，通道栏 / 菜单栏 / 窗口宽度变化会改变点位区宽度；
      只有实际档位变化才重绘，避免观察器空转，也避免手动密度被宽度变化覆盖。 */
-  function autoDensityIfNeeded(){
+  async function autoDensityIfNeeded(){
     if(pointDensity !== 'auto') return;
     const pts = $('.points');
     if(!pts || !pts.clientWidth) return;
     const eff = effectivePointDensity();
     if(pts.classList.contains('density-' + eff)) return;
     /* 自动密度变化同样会重绘点表并覆盖抽屉未保存编辑 */
-    if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('切换表格密度')) return;
+    if(typeof confirmDiscardDrawer === 'function' && !(await confirmDiscardDrawer('切换表格密度'))) return;
     syncDensityBtns();
     const dev = $('#tree .tree-row.dev.sel');
     if(dev && typeof renderPoints === 'function') renderPoints(dev.dataset.dev);

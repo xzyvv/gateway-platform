@@ -18,10 +18,10 @@ function frClearErr(){
   box.textContent = '';
 }
 /* 编辑既有规则：把规则值填回同一个表单，确认时原位替换 */
-function openRuleEditor(r, i){
+async function openRuleEditor(r, i){
   /* 正在编辑的表单有未保存修改：打开另一条规则前先确认，避免无提示覆盖 */
   if(fwRuleFormDirty()){
-    if(!confirm('当前规则表单有未保存的修改，打开另一条规则将丢失，是否继续？')) return;
+    if(!(await gwConfirm('当前规则表单有未保存的修改，打开另一条规则将丢失，是否继续？', {title:'未保存的修改', okText:'继续'}))) return;
     fwEditRule = -1;
     closeFrDrawer();
     syncFrDirty();
@@ -109,9 +109,9 @@ function fwResumeRuleDraft(){
   }, 0);
 }
 $('#fwPolicyDraftBack').addEventListener('click', fwResumeRuleDraft);
-$('#fwPolicyDraftDrop').addEventListener('click', () => {
+$('#fwPolicyDraftDrop').addEventListener('click', async () => {
   if(!frDraftActive()) return;
-  if(fwRuleFormDirty() && !confirm('规则草稿里有未保存的修改，丢弃后不会保留，是否继续？')) return;
+  if(fwRuleFormDirty() && !(await gwConfirm('规则草稿里有未保存的修改，丢弃后不会保留，是否继续？', {title:'丢弃规则草稿', danger:true, okText:'丢弃'}))) return;
   frDraft = null;
   fwEditRule = -1;
   syncFrDirty();
@@ -213,11 +213,11 @@ $('#fwRuleKindTabs').addEventListener('click', e => {
 });
 $('#fwRulePrev').addEventListener('click', () => { fwRulePage--; renderRuleRows(); fwRuleScrollTop(); });
 $('#fwRuleNext').addEventListener('click', () => { fwRulePage++; renderRuleRows(); fwRuleScrollTop(); });
-$('#fwRuleAdd').addEventListener('click', () => {
+$('#fwRuleAdd').addEventListener('click', async () => {
   /* 原先这里绑了两个 click（切 tab + 初始化表单），每次点击都跑两遍并多做一次整表重绘 */
   switchFwTab('rules');
   if(fwRuleFormDirty()){
-    if(!confirm('上送规则表单有未保存的修改，继续新增将丢失，是否继续？')) return;
+    if(!(await gwConfirm('上送规则表单有未保存的修改，继续新增将丢失，是否继续？', {title:'未保存的修改', okText:'继续新增'}))) return;
     fwEditRule = -1;
     closeFrDrawer();
     syncFrDirty();

@@ -14,6 +14,8 @@ pub(super) struct EventLoopInputs {
     pub(super) stopping: Arc<std::sync::atomic::AtomicBool>,
     pub(super) pending_ack: PendingAckQueue,
     pub(super) connected: Arc<std::sync::atomic::AtomicBool>,
+    /// 最近一次连接失败/断开原因（ConnAck 成功后清空）
+    pub(super) last_conn_error: Arc<parking_lot::RwLock<Option<String>>>,
     pub(super) outbox: Option<Arc<AsyncMutex<OutboxStore>>>,
     pub(super) replay_in_progress: Arc<std::sync::atomic::AtomicBool>,
     /// P1-4：孤儿 PubAck 计数（与 MqttClient 字段共享同一原子）

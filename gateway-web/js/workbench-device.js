@@ -145,8 +145,8 @@ function fillDevFields(chId, editId){
   const blk = $('#objDevBlock'); if(blk) blk.hidden = false;
   return true;
 }
-function openDevModal(chId, editId){
-  if(!wbConfirmBeforeObjOpen('切换对象')) return;
+async function openDevModal(chId, editId){
+  if(!(await wbConfirmBeforeObjOpen('切换对象'))) return;
   objCtx.devExplicit = !!editId;
   if(!fillDevFields(chId, editId)){ hideBlock('objDevBlock'); return; }
   const useChId = editId ? (deviceMeta[editId] && deviceMeta[editId].chId) : chId;
@@ -159,7 +159,7 @@ function openDevModal(chId, editId){
       if(dr) fillDrvFields(dk, false, dr); else hideBlock('objDrvBlock');
     }else{ hideBlock('objChBlock'); hideBlock('objDrvBlock'); }
   }else{ hideBlock('objChBlock'); hideBlock('objDrvBlock'); }
-  showUnifiedObjForm('dev');
+  await showUnifiedObjForm('dev');
   setTimeout(() => $('#devName').focus(), 0);
 }
 
@@ -190,7 +190,7 @@ function applyDevFormLiveState(editId){
     const base = note.textContent.split(' 实时模式：')[0];
     note.textContent = base + (editId
       ? ' 实时模式：设备名称、地址、计量类型与 PT / CT 会写回网关设备记录；协议与通道由拓扑决定；计量类型为「电表」时变比按点位单位生效。'
-      : ' 实时模式：新建设备将写入网关（自动套用空模板）；设备标识由网关生成，计量类型与 PT / CT 会随设备落盘。');
+      : ' 实时模式：新建设备将写入网关（默认直配点位，不套用模板）；设备标识由网关生成，计量类型与 PT / CT 会随设备落盘。');
   }
 }
 function closeDevModal(){
@@ -291,8 +291,9 @@ function applyDevFormSave(){
   const id = 'dev' + Date.now();
   const newMeta = { devId: devCode, meterType, pt: ptVal, ct: ctVal, drv: c.drv || c.proto, protoName: c.proto, chId: devTargetCh, ch: c.label || c.name || '通道', chMode: c.mode, name, proto: protoCode, addr, enabled: $('#devEnabled').value };
   const linkTpl = (linkCtx && linkCtx.templateObj) ? linkCtx.templateObj : null;
-  const linkUseTpl = !!(linkTpl && !linkCtx.templateIsEmpty);
-  if(linkTpl) newMeta.template = linkTpl.name;
+  const linkUseTpl = !!(linkTpl && !linkCtx.templateIsEmpty
+    && !(typeof isLegacyEmptyTemplateName === 'function' && isLegacyEmptyTemplateName(linkTpl.name)));
+  if(linkUseTpl) newMeta.template = linkTpl.name;
   deviceMeta[id] = newMeta;
   if(linkUseTpl){
     /* 新建采集链路选了非空模板：实时模式交给后端按模板展开；本地模式直接铺模板点位 */

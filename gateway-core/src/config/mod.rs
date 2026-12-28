@@ -71,7 +71,10 @@ pub use report_policy::{
 pub use self_heal::SelfHealConfig;
 pub use shard::expand_includes;
 pub use telemetry::TelemetryConfig;
-pub use template::{DeviceTemplate, TemplateManager, MAX_TEMPLATE_POINTS};
+pub use template::{
+    is_legacy_empty_template_name, legacy_empty_template_protocol, DeviceTemplate, TemplateManager,
+    MAX_TEMPLATE_POINTS,
+};
 pub use unit::{is_recommended as is_recommended_unit, validate_unit, RECOMMENDED_UNITS};
 pub use validate::{
     cjt188_di_len_for_bus, find_data_id_conflict, find_increased_data_id_conflicts,

@@ -10,6 +10,99 @@ function csvSafeCell(v){
   if(formulaLike && !CSV_PLAIN_NUM_RE.test(s)) s = "'" + s;
   return '"' + s.replace(/"/g, '""') + '"';
 }
+/* 站内确认/输入弹窗：替代浏览器原生 confirm / prompt，样式与页面弹窗一致，支持危险操作标红 */
+let gwDlgMask = null;
+let gwDlgResolve = null;
+let gwDlgPrompt = false;
+let gwDlgReturn = null;
+function gwDlgEnsure(){
+  if(gwDlgMask) return gwDlgMask;
+  const mask = document.createElement('div');
+  mask.className = 'modal-mask gw-confirm-mask';
+  mask.id = 'gwConfirmMask';
+  mask.setAttribute('aria-hidden', 'true');
+  mask.innerHTML = '<div class="modal gw-confirm" role="dialog" aria-modal="true" aria-labelledby="gwConfirmTitle">'
+    + '<div class="modal-head"><h2 id="gwConfirmTitle">确认操作</h2></div>'
+    + '<div class="modal-body"><p class="gw-confirm-msg" id="gwConfirmMsg"></p>'
+    + '<label class="gw-confirm-input-wrap" id="gwConfirmInputWrap" hidden><span id="gwConfirmInputLabel"></span>'
+    + '<input id="gwConfirmInput" type="text" autocomplete="off"></label></div>'
+    + '<div class="modal-foot"><button type="button" class="btn gw-confirm-cancel" id="gwConfirmCancel">取消</button>'
+    + '<button type="button" class="btn pri gw-confirm-ok" id="gwConfirmOk">确定</button></div>'
+    + '</div>';
+  document.body.appendChild(mask);
+  mask.addEventListener('mousedown', e => { if(e.target === mask) gwDlgFinish(false); });
+  mask.querySelector('#gwConfirmCancel').addEventListener('click', () => gwDlgFinish(false));
+  mask.querySelector('#gwConfirmOk').addEventListener('click', () => gwDlgFinish(true));
+  mask.addEventListener('keydown', e => {
+    if(e.key === 'Escape'){ e.preventDefault(); gwDlgFinish(false); }
+    else if(e.key === 'Enter' && e.target && e.target.id !== 'gwConfirmCancel'){ e.preventDefault(); gwDlgFinish(true); }
+  });
+  gwDlgMask = mask;
+  return mask;
+}
+function gwDlgFinish(ok){
+  const mask = gwDlgMask;
+  if(!mask || !gwDlgResolve) return;
+  const resolve = gwDlgResolve;
+  const input = mask.querySelector('#gwConfirmInput');
+  gwDlgResolve = null;
+  const val = ok ? (gwDlgPrompt ? input.value : true) : (gwDlgPrompt ? null : false);
+  mask.classList.remove('open');
+  mask.setAttribute('aria-hidden', 'true');
+  const back = gwDlgReturn;
+  gwDlgReturn = null;
+  if(back && document.body.contains(back) && typeof back.focus === 'function'){
+    try{ back.focus({preventScroll:true}); }catch(e){}
+  }
+  resolve(val);
+}
+function gwDlgOpen(opts){
+  const mask = gwDlgEnsure();
+  if(gwDlgResolve){
+    const prev = gwDlgResolve;
+    gwDlgResolve = null;
+    prev(gwDlgPrompt ? null : false);
+  }
+  gwDlgPrompt = !!opts.prompt;
+  const title = mask.querySelector('#gwConfirmTitle');
+  const msg = mask.querySelector('#gwConfirmMsg');
+  const inputWrap = mask.querySelector('#gwConfirmInputWrap');
+  const input = mask.querySelector('#gwConfirmInput');
+  const okBtn = mask.querySelector('#gwConfirmOk');
+  const cancelBtn = mask.querySelector('#gwConfirmCancel');
+  title.textContent = opts.title || (gwDlgPrompt ? '请输入' : '确认操作');
+  msg.textContent = opts.message || '';
+  msg.hidden = !opts.message;
+  inputWrap.hidden = !gwDlgPrompt;
+  if(gwDlgPrompt){
+    mask.querySelector('#gwConfirmInputLabel').textContent = opts.inputLabel || '';
+    input.value = opts.defaultValue == null ? '' : String(opts.defaultValue);
+    input.placeholder = opts.placeholder || '';
+  }else{
+    input.value = '';
+  }
+  okBtn.textContent = opts.okText || '确定';
+  cancelBtn.textContent = opts.cancelText || '取消';
+  okBtn.classList.toggle('gw-danger', !!opts.danger);
+  okBtn.classList.toggle('pri', !opts.danger);
+  if(!mask.classList.contains('open')){
+    const active = document.activeElement;
+    gwDlgReturn = active && active !== document.body ? active : null;
+    mask.classList.add('open');
+    mask.setAttribute('aria-hidden', 'false');
+  }
+  setTimeout(() => {
+    if(gwDlgPrompt){ input.focus(); input.select(); }
+    else okBtn.focus();
+  }, 0);
+  return new Promise(resolve => { gwDlgResolve = resolve; });
+}
+window.gwConfirm = function(message, opts){
+  return gwDlgOpen(Object.assign({ message: message }, opts || {}));
+};
+window.gwPrompt = function(message, defaultValue, opts){
+  return gwDlgOpen(Object.assign({ message: message, prompt: true, defaultValue: defaultValue }, opts || {}));
+};
 /* 提示条排队：连续操作时后一条不再顶掉前一条，队列最多 3 条，相邻重复自动去重 */
 const toastQueue = [];
 let toastBusy = false;
@@ -104,29 +197,29 @@ const PAGE_INFO = {
 };
 /* 当前功能页 key：'workbench' 表示工作台，其余为 PAGE_INFO 中的键 */
 let curPage = 'workbench';
-function switchPage(key){
+async function switchPage(key){
   const fromPage = curPage;
   const work = key === 'workbench' || !PAGE_INFO[key];
   /* 离开工作台前：对象参数表单与点位抽屉有未保存修改先确认，取消则中止本次切页 */
   if(!work && curPage === 'workbench' && typeof wbConfirmDiscardObj === 'function'
-     && !wbConfirmDiscardObj('切换页面')) return false;
+     && !(await wbConfirmDiscardObj('切换页面'))) return false;
   if(!work && curPage === 'workbench' && typeof confirmDiscardDrawer === 'function'
-     && !confirmDiscardDrawer('切换页面')) return false;
+     && !(await confirmDiscardDrawer('切换页面'))) return false;
   /* 离开北向配置页前：目标表单 / 规则抽屉 / 规则草稿有未保存修改先确认 */
   if(curPage === 'forward' && key !== 'forward'){
-    if(typeof fwLeaveGuard === 'function' && !fwLeaveGuard()) return false;
+    if(typeof fwLeaveGuard === 'function' && !(await fwLeaveGuard())) return false;
     if(typeof fwLeaveCleanup === 'function') fwLeaveCleanup();
   }
   /* 离开北向页时清掉「从报警跳转而来」的临时上下文，避免下次回来看到过期来源 */
   if(curPage === 'forward' && key !== 'forward' && typeof fwClearAlarmCtx === 'function') fwClearAlarmCtx(false);
   /* 离开报警配置页前：当前规则有未保存修改先确认 */
   if(curPage === 'alarm' && key !== 'alarm' && typeof alarmLeaveGuard === 'function'
-     && !alarmLeaveGuard()) return false;
+     && !(await alarmLeaveGuard())) return false;
   /* 离开系统配置页前把当前分组的输入收进草稿，否则未保存的编辑会丢 */
   if(curPage === 'system' && key !== 'system' && typeof sysWriteForm === 'function') sysWriteForm();
   /* 离开点位模板页前：模板信息有未保存修改时先确认 */
   if(curPage === 'template' && key !== 'template' && typeof tplLeaveGuard === 'function'
-     && !tplLeaveGuard()) return false;
+     && !(await tplLeaveGuard())) return false;
   if(fromPage === 'toolbox' && key !== 'toolbox' && typeof tbCapture === 'function') tbCapture();
   if(fromPage === 'toolbox' && key !== 'toolbox' && typeof tbStopLivePolling === 'function') tbStopLivePolling();
   curPage = work ? 'workbench' : key;

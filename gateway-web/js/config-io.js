@@ -703,9 +703,9 @@ window.addEventListener('beforeunload', () => cfgSave(true));
 document.addEventListener('visibilitychange', () => { if(document.hidden) cfgSave(true); });
 
 /* 导入前统一保护对象参数表单与点位抽屉的未保存编辑 */
-function cfgConfirmDiscardForImport(action){
-  if(typeof wbConfirmDiscardObj === 'function' && !wbConfirmDiscardObj(action)) return false;
-  if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer(action)) return false;
+async function cfgConfirmDiscardForImport(action){
+  if(typeof wbConfirmDiscardObj === 'function' && !(await wbConfirmDiscardObj(action))) return false;
+  if(typeof confirmDiscardDrawer === 'function' && !(await confirmDiscardDrawer(action))) return false;
   return true;
 }
 /* 导入整份配置后旧对象编辑态及其绑定 ID 已失效，必须退出编辑并清理引用 */
@@ -733,7 +733,7 @@ $('#cfgFileInput').addEventListener('change', e=>{
   fr.readAsText(f);
 });
 /* 导入配置的文本入口：解析 → 确认 → 写回模型（文件读取与配置应用分离，便于测试与复用） */
-function importConfigText(text, skipDiscardGuard){
+async function importConfigText(text, skipDiscardGuard){
   /* 丢弃未保存编辑的确认延后到解析/最终确认之后、真正写入模型之前 */
   /* live 模式走后端校验 + 整包替换，导入后重新拉取模型 */
   if(typeof GwApi !== 'undefined' && GwApi.mode === 'live' && typeof GwLiveBridge !== 'undefined' && GwLiveBridge.importConfigText){
@@ -756,10 +756,11 @@ function importConfigText(text, skipDiscardGuard){
   const tplTip = hasTpl
     ? '当前点位模板将被文件中的模板替换'
     : '该配置不含点位模板，将保留当前模板';
-  if(!confirm('导入将覆盖当前的驱动 / 通道 / 设备 / 点位配置，' + alarmTip + '，' + fwTip + '，' + tplTip + '，确定继续？')){
+  if(!(await gwConfirm('导入将覆盖当前的驱动 / 通道 / 设备 / 点位配置，' + alarmTip + '，' + fwTip + '，' + tplTip + '，确定继续？',
+    {title:'导入配置', danger:true, okText:'覆盖导入'}))){
     toast('已取消导入'); return {ok:false, msg:'已取消'};
   }
-  if(!cfgConfirmDiscardForImport('导入配置')){ toast('已取消导入'); return {ok:false, msg:'已取消'}; }
+  if(!(await cfgConfirmDiscardForImport('导入配置'))){ toast('已取消导入'); return {ok:false, msg:'已取消'}; }
   const r = applyConfig(cfg);
   if(!r.ok){ toast(r.msg); return r; }
   const c = r.counts;
@@ -898,17 +899,18 @@ $('#csvFileInput').addEventListener('change', e=>{
   fr.readAsText(f);
 });
 /* 导入点表的文本入口：确认未保存编辑 → 解析 → 写回当前设备测点表 */
-function importCsvText(devId, text, skipDiscardGuard){
+async function importCsvText(devId, text, skipDiscardGuard){
   /* 丢弃未保存编辑的确认延后到解析/最终替换确认之后，解析失败或取消不提前丢编辑 */
   const r = importPointsCsv(devId, text);
   if(!r.ok){ toast(r.msg); return r; }
   const meta = deviceMeta[devId];
   /* 确认之后才落库：取消则模型完全不动 */
-  if(r.replaced && !confirm(`当前设备「${meta.name}」原有 ${r.replaced} 个测点，将被这 ${r.n} 个测点整体替换，确定继续？`)){
+  if(r.replaced && !(await gwConfirm(`当前设备「${meta.name}」原有 ${r.replaced} 个测点，将被这 ${r.n} 个测点整体替换，确定继续？`,
+    {title:'导入点表', danger:true, okText:'整体替换'}))){
     toast('已取消导入');
     return {ok:false, msg:'已取消'};
   }
-  if(!cfgConfirmDiscardForImport('导入点表')){ toast('已取消导入'); return {ok:false, msg:'已取消'}; }
+  if(!(await cfgConfirmDiscardForImport('导入点表'))){ toast('已取消导入'); return {ok:false, msg:'已取消'}; }
   /* 记录替换前的存量 ID：live 模式下与 checkPid 的 liveKeep 口径一致，允许保留存量后端 ID */
   const prevPids = new Set((devicePoints[devId] || []).map(p => p && p.pid).filter(Boolean).map(String));
   /* 导入替换前清掉同一设备的新增草稿，避免后续保存误走 commitPendingPoint */
@@ -1061,9 +1063,10 @@ function drawerDirty(){
   return !!p && drawerFormValues() !== drawerModelValues(p);
 }
 /* 切换页面 / 节点 / 测点，或收起面板前统一调用；返回 false 表示用户选择留下继续编辑 */
-function confirmDiscardDrawer(action){
+async function confirmDiscardDrawer(action){
   if(!drawerDirty()) return true;
-  return confirm(`点位属性有未保存的修改，${action}后本次编辑会丢失，确定继续？`);
+  return await gwConfirm(`点位属性有未保存的修改，${action}后本次编辑会丢失，确定继续？`,
+    {title:'未保存的点位属性', okText:'继续'});
 }
 function openDrawer(){
   if(!pointModalMask) return;
@@ -1073,15 +1076,15 @@ function openDrawer(){
   if(typeof syncDrawerDirtyTag === 'function') syncDrawerDirtyTag();
 }
 /* force=true 用于内部场景（保存后收起、切通道清空表格），调用方已确认过才可跳过询问 */
-function closeDrawer(force){
-  if(!force && !confirmDiscardDrawer('关闭弹窗')) return false;
+async function closeDrawer(force){
+  if(!force && !(await confirmDiscardDrawer('关闭弹窗'))) return false;
   if(pointModalMask) pointModalMask.classList.remove('open');
   const dirtyTag = $('#drawerDirtyTag'); if(dirtyTag) dirtyTag.hidden = true;
   return true;
 }
-$('#drawerToggle').addEventListener('click', () => {
+$('#drawerToggle').addEventListener('click', async () => {
   if(pointModalOpen()){
-    if(!closeDrawer()) return;
+    if(!(await closeDrawer())) return;
     toast('点位配置弹窗已关闭');
     return;
   }
@@ -1093,30 +1096,30 @@ $('#drawerToggle').addEventListener('click', () => {
   toast('点位配置弹窗已打开');
 });
 /* 关闭弹窗：有未保存修改先确认，确认后再丢弃新增草稿 */
-$('#drawerX').addEventListener('click', () => {
-  if(!closeDrawer()) return;
+$('#drawerX').addEventListener('click', async () => {
+  if(!(await closeDrawer())) return;
   const wasPending = discardPendingPoint();
   if(!wasPending) toast('已取消修改');
 });
 /* 点击遮罩关闭：与 × 一致，有未保存修改先确认 */
 if(pointModalMask){
-  pointModalMask.addEventListener('mousedown', e => {
+  pointModalMask.addEventListener('mousedown', async e => {
     if(e.target !== pointModalMask) return;
-    if(!closeDrawer()) return;
+    if(!(await closeDrawer())) return;
     const wasPending = discardPendingPoint();
     if(!wasPending) toast('已取消修改');
   });
 }
 /* 弹窗内回车 = 保存：只在输入框里生效，避免抢掉按钮 / 下拉的原生行为 */
 if(pointModalMask){
-  pointModalMask.addEventListener('keydown', e => {
+  pointModalMask.addEventListener('keydown', async e => {
     if(e.key === 'Enter' && e.target.tagName === 'INPUT' && !e.isComposing){
       e.preventDefault();
       saveDrawer();
     }
     /* Esc 与 × 一致：有未保存修改先确认，再丢弃新增草稿 */
     if(e.key === 'Escape'){
-      if(!closeDrawer()) return;
+      if(!(await closeDrawer())) return;
       const wasPending = discardPendingPoint();
       if(!wasPending) toast('已取消修改');
     }

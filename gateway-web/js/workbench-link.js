@@ -1,13 +1,6 @@
 /* 拆分自 workbench.js：新建采集链路、对象面板事件绑定与树层级线收尾 */
 /* ===== 新建采集链路：一次创建驱动 + 通道 + 设备 ===== */
 let linkDoneDev = null;
-function emptyTemplateNameForProto(proto){
-  const code = protoCodeOf(proto);
-  if(code === 'modbus') return '空模板_Modbus';
-  if(code === 'dlt645') return '空模板_DLT645';
-  if(code === 'cjt188') return '空模板_CJT188';
-  return '空模板_' + String(code || '').toUpperCase();
-}
 function linkUsedDriverNames(){
   return new Set(Object.values(driverConfigs).map(c => c && c.name).filter(Boolean));
 }
@@ -126,19 +119,17 @@ function fillLinkChannel(proto){
 function populateLinkTemplate(proto){
   const sel = $('#newLinkTemplate'); if(!sel) return;
   const code = protoCodeOf(proto);
-  const list = (typeof pointTemplates !== 'undefined' ? pointTemplates : []).filter(t => t && String(t.proto || 'modbus') === code);
-  const emptyName = emptyTemplateNameForProto(proto);
-  const emptyTpl = list.find(t => t.name === emptyName) || list.find(t => /^空模板/.test(t.name || ''));
-  let html = '<option value="">不使用模板（仅默认测点）</option>';
+  const list = (typeof pointTemplates !== 'undefined' ? pointTemplates : [])
+    .filter(t => t && String(t.proto || 'modbus') === code)
+    .filter(t => !(typeof isLegacyEmptyTemplateName === 'function' && isLegacyEmptyTemplateName(t.name)));
+  let html = '<option value="">直配点位（不套用模板）</option>';
   list.forEach(t => { html += `<option value="${escHtml(t.id)}">${escHtml(t.name)}</option>`; });
   sel.innerHTML = html;
-  sel.value = emptyTpl ? emptyTpl.id : '';
-  linkCtx.templateObj = emptyTpl || null;
-  linkCtx.templateIsEmpty = !emptyTpl || /^空模板/.test(emptyTpl.name || '');
-  const tplSel = linkCtx.templateObj;
+  sel.value = '';
+  linkCtx.templateObj = null;
+  linkCtx.templateIsEmpty = true;
   const tplNote = $('#devNote');
-  if(tplNote) tplNote.textContent = '随采集链路一并创建；设备将自动套用空模板，保存后可继续新增测点。'
-    + (tplSel && !linkCtx.templateIsEmpty ? ` 已选模板：${tplSel.name}` : '');
+  if(tplNote) tplNote.textContent = '随采集链路一并创建；设备将使用直配点位（不套用模板），保存后可继续新增测点。';
 }
 function templateMeterType(tpl, proto){
   if(tpl){
@@ -171,7 +162,7 @@ function fillLinkDevice(proto){
   const net = !!a.network;
   const chName = ($('#mChName') && $('#mChName').value.trim()) || '—';
   $('#devFormTitle').textContent = '新建设备';
-  $('#devNote').textContent = '随采集链路一并创建；设备将自动套用空模板，保存后可继续新增测点。'
+  $('#devNote').textContent = '随采集链路一并创建；设备将使用直配点位（不套用模板），保存后可继续新增测点。'
     + (linkCtx && linkCtx.templateObj && !linkCtx.templateIsEmpty ? ` 已选模板：${linkCtx.templateObj.name}` : '');
   setVal('#devName', nextLinkDeviceName());
   const freeAddr = nextFreeAddr('__link_new_ch__', net);
@@ -188,9 +179,9 @@ function fillLinkDevice(proto){
   applyDevFormLiveState(null);
   const blk = $('#objDevBlock'); if(blk) blk.hidden = false;
 }
-function openNewLinkModal(opts){
+async function openNewLinkModal(opts){
   if(linkBusy) return;
-  if(!wbConfirmBeforeObjOpen('新建采集链路')) return;
+  if(!(await wbConfirmBeforeObjOpen('新建采集链路'))) return;
   const selDrv = $('#tree .tree-row.drv.sel');
   const reqDrv = opts && opts.drvId && driverConfigs[opts.drvId] ? opts.drvId : '';
   let drvId = reqDrv || (selDrv && driverConfigs[selDrv.dataset.drv] ? selDrv.dataset.drv : '');
@@ -213,7 +204,7 @@ function openNewLinkModal(opts){
   populateLinkTemplate(proto);
   fillLinkDevice(proto);
   syncLinkStaticLabels();
-  showUnifiedObjForm('link');
+  await showUnifiedObjForm('link');
   const title = $('#objFormTitle'); if(title) title.textContent = '新建采集链路';
   const tag = $('#objKindTag'); if(tag) tag.textContent = '新建';
   renderObjTopo();
@@ -309,7 +300,7 @@ function validateLinkForm(){
   const code = protoCodeOf(proto);
   const addrErr = devAddrErr(addr, code);
   if(addrErr) return {ok:false, msg:addrErr, sel:'#devAddr'};
-  return {ok:true, proto, net, pa, tpl, tplIsEmpty:!tpl || /^空模板/.test(tpl.name || ''),
+  return {ok:true, proto, net, pa, tpl, tplIsEmpty:!tpl || (typeof isLegacyEmptyTemplateName === 'function' && isLegacyEmptyTemplateName(tpl.name)),
     devName, devCode, meterType, ptVal, ctVal, addr, chName};
 }
 function snapshotLinkModels(){
@@ -358,7 +349,7 @@ function showLinkDone(devId, info){
   const m = deviceMeta[devId] || {};
   const chName = chNameOf(m.chId) || m.ch || info.chName || '—';
   const text = `已创建驱动「${drvNameOf(m.drv)}」→ 通道「${chName}」→ 设备「${m.name || info.devName}」。`
-    + (info.tpl && !info.tplIsEmpty ? ` 设备模板「${info.tpl.name}」已应用。` : ' 已生成默认测点。')
+    + (info.tpl && !info.tplIsEmpty ? ` 设备模板「${info.tpl.name}」已应用。` : ' 已进入直配点位模式（不套用模板）。')
     + ' 可以继续为该设备新增测点，或返回测点表。';
   const el = $('#linkDoneText'); if(el) el.textContent = text;
   const modal = $('#linkDoneModal');
@@ -422,7 +413,7 @@ async function submitLinkForm(){
     selectLinkDeviceRow(devId);
     toast(`采集链路已创建：驱动「${drvNameOf((deviceMeta[devId] || {}).drv)}」→ 通道「${v.chName}」→ 设备「${v.devName}」`);
     if(addNow){
-      if(deviceMeta[devId]) addPoint(devId);
+      if(deviceMeta[devId]) await addPoint(devId);
     }else{
       showLinkDone(devId, tplInfo);
     }
@@ -477,10 +468,10 @@ if(linkTplSel) linkTplSel.addEventListener('change', () => {
   if(!linkCtx) return;
   const tpl = (pointTemplates || []).find(t => t.id === linkTplSel.value) || null;
   linkCtx.templateObj = tpl;
-  linkCtx.templateIsEmpty = !tpl || /^空模板/.test(tpl.name || '');
+  linkCtx.templateIsEmpty = !tpl || (typeof isLegacyEmptyTemplateName === 'function' && isLegacyEmptyTemplateName(tpl.name));
   applyLinkTemplateMeter();
   const note = $('#devNote');
-  if(note) note.textContent = '随采集链路一并创建；设备将自动套用空模板，保存后可继续新增测点。'
+  if(note) note.textContent = '随采集链路一并创建；设备将使用直配点位（不套用模板），保存后可继续新增测点。'
     + (tpl && !linkCtx.templateIsEmpty ? ` 已选模板：${tpl.name}` : '');
 });
 ['#mChName', '#devName', '#drvName'].forEach(sel => {
@@ -488,9 +479,9 @@ if(linkTplSel) linkTplSel.addEventListener('change', () => {
   if(el) el.addEventListener('input', () => { if(linkCtx) syncLinkStaticLabels(); });
 });
 const linkDoneAddBtn = $('#linkDoneAdd');
-if(linkDoneAddBtn) linkDoneAddBtn.addEventListener('click', () => {
+if(linkDoneAddBtn) linkDoneAddBtn.addEventListener('click', async () => {
   const id = linkDoneDev; closeLinkDone();
-  if(id && deviceMeta[id]) addPoint(id);
+  if(id && deviceMeta[id]) await addPoint(id);
 });
 ['#linkDoneFinish', '#linkDoneX'].forEach(sel => {
   const el = $(sel);

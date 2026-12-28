@@ -125,7 +125,7 @@ impl GatewayRuntime {
     ///
     /// - TCP 总线的新 manager/collector 在此建好但不上岗；
     /// - 串口总线只登记，commit 时才 close 旧口 → open 新口（端口独占）；
-    /// - MQTT 新客户端在此连上 broker（ConnAck 成功）但尚未 start；
+    /// - MQTT 新客户端在此创建（后台异步连接/自动重连）但尚未 start；
     /// - 点位分组差异在此算好并校验 collector 齐全。
     pub async fn prepare_reload(
         &self,
@@ -191,7 +191,8 @@ impl GatewayRuntime {
             (None, None)
         };
 
-        // 2. MQTT：新客户端必须已连上 broker，否则整次保存失败（不再「静默保留旧客户端」）。
+        // 2. MQTT：只创建新客户端并启动后台重连事件循环，不在保存时强制等待 Broker
+        //    可达；Broker 暂不可达时配置仍落盘生效，连接状态与最近错误由运行态体现。
         let (mqtt, alarm_topic, custom_alarm_topic) = if mqtt_changed {
             let prepared = self
                 .prepare_mqtt(new.mqtt.clone(), payload_meta.clone())
@@ -324,14 +325,17 @@ impl GatewayRuntime {
                     old.stop().await;
                 }
             } else if let Some(client) = prepared.client.take() {
-                // 连接已在 prepare 阶段确认：此刻 start 并原子替换，旧客户端异步停。
+                // 连接由新客户端的事件循环在后台异步建立并自动重连；
+                // 此处启动发布循环并原子替换，旧客户端异步停。
                 client.start();
                 let old = self.mqtt.lock().replace(client);
                 if let Some(old) = old {
                     old.stop().await;
-                    tracing::info!("old mqtt client stopped after new one connected");
+                    tracing::info!("old mqtt client stopped after replacement");
                 }
-                tracing::info!("mqtt client reloaded (new client verified connected)");
+                tracing::info!(
+                    "mqtt client reloaded (background connection; unreachable broker will auto-retry)"
+                );
             }
         }
         if let Some(prepared_webhook) = webhook {
@@ -788,11 +792,11 @@ impl GatewayRuntime {
         Ok(changed_buses.len())
     }
 
-    /// 准备 MQTT 客户端：创建新客户端并等待连接成功。
+    /// 准备 MQTT 客户端：创建新客户端，连接由事件循环在后台异步建立并自动重连。
     ///
-    /// 关键：必须等新客户端确认连上 broker（ConnAck Success）**先于落盘**完成，
-    /// 连不上则整次保存失败（旧客户端与磁盘配置都保持不变）。
-    /// 新客户端连上后**不 start**，由 commit 原子替换后再启动上报。
+    /// 方案 2：保存时不再强制等待 Broker 可达（也不因暂不可达拒绝保存）；
+    /// 配置字段与 broker 地址合法性仍由 `MqttClient::new` 校验。新客户端**不 start**，
+    /// 由 commit 原子替换后再启动发布循环；连接状态与最近错误由运行态接口上报。
     async fn prepare_mqtt(
         &self,
         mqtt_config: MqttConfig,
@@ -818,8 +822,8 @@ impl GatewayRuntime {
             cm.get_or_create().ok()
         };
 
-        // #2 修复：MqttClient::new() 返回 Ok 仅代表 event_loop 已 spawn，
-        // 不代表已连上 broker —— 必须显式等待 ConnAck。
+        // MqttClient::new() 已校验 broker 地址/传输配置并 spawn 事件循环；
+        // 连接失败会在事件循环内退避重试，不再阻塞保存请求等待 ConnAck。
         let new_client = MqttClient::new(
             mqtt_config,
             self.queue.clone(),
@@ -835,17 +839,10 @@ impl GatewayRuntime {
             new_client.set_payload_meta(meta);
         }
 
-        // 等待新客户端连接成功（最多 10 秒），此期间旧客户端仍在运行，上报不中断
-        let connected = new_client
-            .wait_connected(std::time::Duration::from_secs(10))
-            .await;
-
-        if !connected {
-            new_client.stop().await;
-            return Err(GatewayError::Mqtt(
-                "new mqtt client failed to connect within 10s, config rejected".into(),
-            ));
-        }
+        tracing::info!(
+            "mqtt client prepared (broker={}); connection will be established in background",
+            new_client.config().broker
+        );
 
         Ok(PreparedMqtt {
             client: Some(new_client),
@@ -1062,5 +1059,57 @@ mod tests {
         );
 
         runtime.scheduler.stop().await;
+    }
+
+    /// 方案 2：保存 MQTT 配置时不再强制等待 Broker 可达；Broker 不可达也要保存成功，
+    /// 新客户端在后台自动重连，并把明确的连接失败原因记录到运行态。
+    #[tokio::test]
+    async fn mqtt_reload_accepts_unreachable_broker_and_records_last_error() {
+        let runtime =
+            crate::runtime::gateway::test_support::gateway_runtime_without_buses_for_test();
+        let old = GatewayConfig::default();
+        let new = GatewayConfig {
+            mqtt: MqttConfig {
+                enabled: true,
+                broker: "tcp://127.0.0.1:1".into(),
+                outbox_enabled: false,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let started = std::time::Instant::now();
+        let notes = runtime
+            .apply_config_transaction(&old, &new, Vec::new(), Box::new(|| Ok(())))
+            .await
+            .expect("Broker 暂不可达时保存仍应成功");
+        assert!(
+            started.elapsed() < std::time::Duration::from_secs(3),
+            "保存不应等待连接超时，实际耗时 {:?}",
+            started.elapsed()
+        );
+        assert!(
+            notes.iter().any(|n| n.contains("mqtt reloaded online")),
+            "应返回 MQTT 在线重载说明，实际: {notes:?}"
+        );
+
+        let client = runtime.mqtt().expect("提交后应存在当前 MQTT 客户端");
+        assert!(!client.is_connected(), "Broker 不可达时不应误报已连接");
+
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while client.last_error().is_none() && std::time::Instant::now() < deadline {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        let err = client.last_error().expect("事件循环应记录连接失败原因");
+        assert!(err.contains("MQTT 连接失败"), "错误原因应可读，实际: {err}");
+        assert!(
+            err.contains("127.0.0.1")
+                || err.contains("10061")
+                || err.contains("refused")
+                || err.contains("拒绝"),
+            "错误原因应包含具体失败信息，实际: {err}"
+        );
+
+        client.stop().await;
     }
 }

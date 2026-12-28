@@ -33,12 +33,6 @@
     if(/^OPC\s*UA/i.test(s)) return { protocol: 'opcua' };
     return { protocol: fallback || 'modbus' };
   }
-  function emptyTemplateName(proto){
-    if(proto === 'cjt188') return '空模板_CJT188';
-    if(proto === 'dlt645') return '空模板_DLT645';
-    if(proto === 'modbus') return '空模板_Modbus';
-    return '空模板_' + String(proto || '').toUpperCase();
-  }
   function backendDataTypeOf(frontType, remoteDt, proto){
     if(remoteDt && mapType(remoteDt) === frontType) return remoteDt;
     /* DLT645 / CJT188 未配置 data_type（null）表示默认 BCD 解码；
@@ -238,8 +232,9 @@
           if(rdev.pt_ratio === undefined && (dev.pt_ratio === null || dev.pt_ratio === 1)) delete dev.pt_ratio;
           if(rdev.ct_ratio === undefined && (dev.ct_ratio === null || dev.ct_ratio === 1)) delete dev.ct_ratio;
         }
+        /* 直配点位模式：新建设备不套用模板时 template 为空，不再生成历史空模板名称 */
         if(!rdev){
-          dev.template = asText(meta.template) || emptyTemplateName(bproto);
+          dev.template = asText(meta.template);
           dev.address_map = null;
           dev.interval = null;
           dev.byte_order = null;
@@ -427,5 +422,5 @@
     }
     return remote;
   }
-  window.__GwLiveSerialize = { cloneJson, safeIdPart, reverseParity, backendProtoInfo, emptyTemplateName, backendDataTypeOf, backendByteOrderOf, backendFcOf, modbusDisplayAddr, serializeConfig };
+  window.__GwLiveSerialize = { cloneJson, safeIdPart, reverseParity, backendProtoInfo, backendDataTypeOf, backendByteOrderOf, backendFcOf, modbusDisplayAddr, serializeConfig };
 })();

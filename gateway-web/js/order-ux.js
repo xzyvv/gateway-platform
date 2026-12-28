@@ -235,7 +235,7 @@
     m.style.left = Math.max(4, r.right - mw) + 'px';
     m.style.top = (r.bottom + 4 + m.offsetHeight > innerHeight ? Math.max(4, r.top - m.offsetHeight - 4) : r.bottom + 4) + 'px';
   }
-  function applySelection(input){
+  async function applySelection(input){
     if(!ctx) return;
     const {scope, kind, devId, i} = ctx, list = devicePoints[devId] || [];
     const meta = deviceMeta[devId] || {};
@@ -243,7 +243,7 @@
     const native = typeof isNativeProto === 'function' && isNativeProto(protoCode);
     const isModbus = protoCode === 'modbus';
     /* 就地修改会重绘点表并重填抽屉：先保护未保存的点位编辑并清理新增草稿 */
-    if(typeof confirmDiscardDrawer === 'function' && !confirmDiscardDrawer('就地修改测点')){ closeMenu(); return; }
+    if(typeof confirmDiscardDrawer === 'function' && !(await confirmDiscardDrawer('就地修改测点'))){ closeMenu(); return; }
     if(typeof pendingPoint !== 'undefined' && pendingPoint) pendingPoint = null;
     let v = input, perm = null;
     if(kind === 'perm'){

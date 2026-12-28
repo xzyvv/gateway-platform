@@ -300,6 +300,18 @@ fn missing_template_is_error_when_names_provided() {
         .validate_report()
         .iter()
         .any(|i| i.code == "tpl_missing"));
+
+    // 直配点位（空模板）与历史空模板名称不依赖模板库，不得误报 tpl_missing
+    cfg.devices.as_mut().unwrap()[0].template.clear();
+    assert!(!cfg
+        .validate_report_with(&names)
+        .iter()
+        .any(|i| i.code == "tpl_missing"));
+    cfg.devices.as_mut().unwrap()[0].template = "空模板_Modbus".into();
+    assert!(!cfg
+        .validate_report_with(&names)
+        .iter()
+        .any(|i| i.code == "tpl_missing"));
 }
 
 /// 超时越界与完整性都属于非阻断项：warning / info，不影响 valid。

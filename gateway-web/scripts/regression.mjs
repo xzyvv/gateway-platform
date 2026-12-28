@@ -405,11 +405,11 @@ async function runTests(baseUrl, fixedToken, ownedInstance) {
     check('GET /api/config 成功且含 buses/points', r.status === 200 && cfgData && Array.isArray(cfgData.buses) && Array.isArray(cfgData.points) && cfgData.points.length >= 2, `status=${r.status} points=${cfgData && cfgData.points && cfgData.points.length}`);
     const t = await api('GET', '/api/templates');
     const names = (dataOf(t) || []).map((x) => x && x.name);
-    const emptyTplNames = ['空模板_Modbus', '空模板_DLT645', '空模板_CJT188', '空模板_IEC101', '空模板_IEC104', '空模板_BACNET', '空模板_S7COMM', '空模板_MC', '空模板_OPCUA'];
-    const missingEmptyTpls = emptyTplNames.filter((n) => !names.includes(n));
-    check('GET /api/templates 含全协议内置空模板（新建设备可直接套用）',
-      t.status === 200 && names.includes('空模板_Modbus') && missingEmptyTpls.length === 0,
-      `count=${names.length}${missingEmptyTpls.length ? ' missing=' + missingEmptyTpls.join(',') : ''}`);
+    const legacyEmptyTpls = ['空模板_Modbus', '空模板_DLT645', '空模板_CJT188', '空模板_IEC101', '空模板_IEC104', '空模板_BACNET', '空模板_S7COMM', '空模板_MC', '空模板_OPCUA'];
+    const stillEmptyTpls = legacyEmptyTpls.filter((n) => names.includes(n));
+    check('GET /api/templates 不再暴露内置空模板（直配点位不依赖模板）',
+      t.status === 200 && stillEmptyTpls.length === 0,
+      `count=${names.length}${stillEmptyTpls.length ? ' unexpected=' + stillEmptyTpls.join(',') : ''}`);
   }
 
   /* ---------- 4. 设备 / 点位 / 模板 CRUD ---------- */
@@ -417,7 +417,7 @@ async function runTests(baseUrl, fixedToken, ownedInstance) {
   let pointId = deviceId + '.p1';
   {
     const dev = {
-      id: deviceId, name: '回归测试设备', template: '空模板_Modbus', bus: 'smoke-bus',
+      id: deviceId, name: '回归测试设备', template: '', bus: 'smoke-bus',
       protocol: 'modbus', address: '1', slave_id: 1, interval: null, byte_order: null
     };
     const r = await api('POST', '/api/devices', dev);
@@ -467,7 +467,7 @@ async function runTests(baseUrl, fixedToken, ownedInstance) {
   {
     const devId = 'reg.p0.' + Date.now();
     const dev = {
-      id: devId, name: 'P0 启停测试设备', template: '空模板_Modbus', bus: 'smoke-bus',
+      id: devId, name: 'P0 启停测试设备', template: '', bus: 'smoke-bus',
       protocol: 'modbus', address: '1', slave_id: 1, interval: null, byte_order: null
     };
     const cr = await api('POST', '/api/devices', dev);
@@ -547,7 +547,7 @@ async function runTests(baseUrl, fixedToken, ownedInstance) {
     /* 回收站：删除 → 列表 → 恢复 → 再删 → 彻底删除 / 清空 */
     const devId = 'reg.p1.trash.' + Date.now();
     const dev = {
-      id: devId, name: 'P1 回收站测试设备', template: '空模板_Modbus', bus: 'smoke-bus',
+      id: devId, name: 'P1 回收站测试设备', template: '', bus: 'smoke-bus',
       protocol: 'modbus', address: '1', slave_id: 1, interval: null, byte_order: null
     };
     const cr = await api('POST', '/api/devices', dev);
@@ -602,7 +602,7 @@ async function runTests(baseUrl, fixedToken, ownedInstance) {
       /* 克隆设备：源设备（含 1 个点位）→ 目标设备 */
       const targetId = 'reg.p1.clone.' + Date.now();
       const mkTarget = await api('POST', '/api/devices', {
-        id: targetId, name: 'P1 克隆目标设备', template: '空模板_Modbus', bus: 'smoke-bus',
+        id: targetId, name: 'P1 克隆目标设备', template: '', bus: 'smoke-bus',
         protocol: 'modbus', address: '2', slave_id: 2, interval: null, byte_order: null
       });
       const cloneDevs = await api('GET', '/api/point-tools/clone/devices');

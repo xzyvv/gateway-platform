@@ -14,14 +14,18 @@ use super::super::*;
 pub(crate) async fn north_status(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let cfg = state.config.load_full();
     let mqtt_enabled = cfg.mqtt.enabled;
-    let mqtt_connected = match state.north.gateway.mqtt() {
-        Some(m) => m.is_connected(),
-        None => false,
-    };
-    let mqtt_circuit_open = match state.north.gateway.mqtt() {
-        Some(m) => m.is_circuit_open(),
-        None => false,
-    };
+    // 直接取当前运行中的 MQTT 客户端：热重载替换客户端后，启动时注册到
+    // north_dispatcher 的旧 status source 不会自动更新，不能用它判断 MQTT 状态。
+    let mqtt_client = state.north.gateway.mqtt();
+    let mqtt_connected = mqtt_client
+        .as_ref()
+        .map(|m| m.is_connected())
+        .unwrap_or(false);
+    let mqtt_circuit_open = mqtt_client
+        .as_ref()
+        .map(|m| m.is_circuit_open())
+        .unwrap_or(false);
+    let mqtt_last_error = mqtt_client.as_ref().and_then(|m| m.last_error());
     let queue_len = state.south.queue.len().await;
     // outbox 真实待发量：按协议分桶 + 全量合计。统计不可用（Noop）时降级为 0，
     // 只影响积压展示，不阻断状态页；数据队列长度另作 data_queue_length 下发。
@@ -50,8 +54,6 @@ pub(crate) async fn north_status(State(state): State<Arc<AppState>>) -> impl Int
     // 避免状态页把故障通道显示成「已启用」而不暴露问题。
     let connectors = state.north.north_dispatcher.connector_status();
     let find = |name: &str| connectors.iter().find(|c| c.name == name);
-    let mqtt_health = find("mqtt");
-    let mqtt_last_error = mqtt_health.and_then(|c| c.last_error.clone());
     let (webhook_connected, webhook_last_error) = match find("webhook") {
         Some(c) => (Some(c.connected), c.last_error.clone()),
         None if webhook_enabled => (
