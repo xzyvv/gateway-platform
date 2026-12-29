@@ -433,11 +433,16 @@ function renderFwFmtSoon(){
 $('#fwMqttClientId').addEventListener('input', renderFwFmtSoon);
 $('#fwMqttAlarmTopic').addEventListener('input', renderFwFmtSoon);
 $('#fwMqttExtraTopics').addEventListener('input', renderFwFmtSoon);
-/* 反向控制主题预览：网关标识 / 指令主题 / 响应主题 / QoS 改动即时刷新 */
-['fwMqttClientId', 'fwMqttCmdTopic', 'fwMqttCmdRespTopic', 'fwMqttCmdQos'].forEach(id => {
+/* 反向控制主题预览：网关标识 / 指令主题 / 响应主题 / QoS 改动即时刷新；
+   数据格式页签里的反控请求/响应示例还依赖 TTL 与操作员白名单，同步重绘 */
+['fwMqttClientId', 'fwMqttCmdTopic', 'fwMqttCmdRespTopic', 'fwMqttCmdQos', 'fwMqttCmdTtlMs', 'fwMqttCmdOperators'].forEach(id => {
   const el = $('#' + id); if(!el) return;
-  el.addEventListener('input', () => { if(typeof updateFwCmdPreview === 'function') updateFwCmdPreview(); });
-  el.addEventListener('change', () => { if(typeof updateFwCmdPreview === 'function') updateFwCmdPreview(); });
+  const refresh = () => {
+    if(typeof updateFwCmdPreview === 'function') updateFwCmdPreview();
+    if(id !== 'fwMqttClientId' && id !== 'fwMqttCmdQos' && typeof renderFwFmtSoon === 'function') renderFwFmtSoon();
+  };
+  el.addEventListener('input', refresh);
+  el.addEventListener('change', refresh);
 });
 /* Webhook 请求预览：路径 / 方法 / 类型 / 认证 / 请求头 / 成功判定 / 主机端口改动即时刷新（不必先保存） */
 ['fwHookPath', 'fwHookAlarmPath', 'fwHookMethod', 'fwHookAuth', 'fwHookToken', 'fwHookGatewayId', 'fwHookHeader',
