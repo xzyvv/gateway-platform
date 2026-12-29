@@ -86,8 +86,9 @@ async function mqttCmdRefresh(){
   mqttCmdPoints = pts.filter(p => p && p.writable === true && p.id);
   mqttCmdRenderPoints();
   const op = $('#tbMqttCmdOperator');
-  if(op && !op.value && mqttCmdStatus && Array.isArray(mqttCmdStatus.allowed_operators) && mqttCmdStatus.allowed_operators.length)
-    op.value = mqttCmdStatus.allowed_operators[0];
+  const allowedOps = (mqttCmdStatus && Array.isArray(mqttCmdStatus.allowed_operators)) ? mqttCmdStatus.allowed_operators : [];
+  if(op && allowedOps.length && allowedOps.indexOf(String(op.value || '').trim()) < 0)
+    op.value = allowedOps[0];
 }
 function mqttCmdSetBusy(on){
   mqttCmdBusy = on;
@@ -235,6 +236,8 @@ function mqttCmdToolBody(){
 }
 function mqttCmdToolBind(){
   mqttCmdRenderHistory();
+  const rb0 = $('#tbMqttCmdResend');
+  if(rb0) rb0.disabled = !mqttCmdLastReq;
   const reload = $('#tbMqttCmdReload');
   if(reload) reload.addEventListener('click', () => mqttCmdRefresh());
   const send = $('#tbMqttCmdSend');

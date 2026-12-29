@@ -306,7 +306,7 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                             tracing::warn!("mqtt disconnected");
                         }
                     }
-                    Ok(MqttEvent::Publish { topic, payload, .. }) => {
+                    Ok(MqttEvent::Publish { topic, payload, retain, .. }) => {
                         // 反向控制：只接受指令主题的下行消息；事件循环不做写/解析，
                         // 仅投递到有界通道交给独立 worker，避免阻塞心跳与上行。
                         if !config.command.enabled {
@@ -315,6 +315,16 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                         let expected = config.command_topic();
                         if topic != expected {
                             tracing::debug!("mqtt ignore publish on non-command topic: {}", topic);
+                            continue;
+                        }
+                        // 指令主题禁止 retain：否则 Broker 会在每次重连后重放旧指令，
+                        // 在进程重启（内存去重缓存丢失）且 TTL 未过时造成重复写设备。
+                        if retain {
+                            metrics.inc_mqtt_command_dropped();
+                            tracing::warn!(
+                                "mqtt ignore retained command on topic {}（指令主题禁止 retain）",
+                                topic
+                            );
                             continue;
                         }
                         if payload.len() > super::command::MAX_COMMAND_PAYLOAD_BYTES {

@@ -7,7 +7,7 @@
 //! - 响应走独立的 QoS 发布（与数据 outbox/断点续传队列隔离），且登记
 //!   `pending_ack` 槽位，避免 PubAck 偷走数据发布的 FIFO 队头。
 
-use std::collections::{HashMap, VecDeque};
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -21,6 +21,10 @@ use crate::config::{MQTT_COMMAND_OPERATOR_MAX_LEN, MQTT_COMMAND_TTL_MAX_MS};
 use crate::engine::metrics::Metrics;
 use crate::engine::write::{PointWriteResult, WriteOutcome, WriteRequest};
 
+#[path = "command_dedup.rs"]
+mod command_dedup;
+use command_dedup::DedupCache;
+
 /// 单条指令 payload 上限（防御超大报文占用内存/解析 CPU）。
 pub const MAX_COMMAND_PAYLOAD_BYTES: usize = 64 * 1024;
 /// 指令事件循环 → worker 的有界通道容量；满时丢弃并计数，不阻塞事件循环。
@@ -28,6 +32,7 @@ pub const COMMAND_CHANNEL_CAPACITY: usize = 64;
 /// request_id 去重缓存保留时长（毫秒）与条目上限。
 const DEDUP_TTL_MS: u64 = 300_000;
 const DEDUP_MAX_ENTRIES: usize = 1024;
+// DedupCache 实现位于 command_dedup.rs（与 command.rs 共享常量）。
 
 /// 点位写执行器端口：由上层（gateway-api）注入，复用统一写服务。
 pub trait PointWriteExecutor: Send + Sync {
@@ -103,49 +108,6 @@ struct RawWrite {
     value: f64,
 }
 
-/// request_id 内存 TTL 去重缓存。
-#[derive(Default)]
-struct DedupCache {
-    map: HashMap<String, (CommandResponse, u64)>,
-    order: VecDeque<String>,
-}
-
-impl DedupCache {
-    fn get(&mut self, request_id: &str, now_ms: u64) -> Option<CommandResponse> {
-        let expired = match self.map.get(request_id) {
-            Some((_, exp)) => *exp <= now_ms,
-            None => return None,
-        };
-        if expired {
-            self.map.remove(request_id);
-            return None;
-        }
-        self.map.get(request_id).map(|(resp, _)| resp.clone())
-    }
-
-    fn insert(&mut self, request_id: String, response: CommandResponse, now_ms: u64, ttl_ms: u64) {
-        let retain = ttl_ms.max(DEDUP_TTL_MS);
-        let expires = now_ms.saturating_add(retain);
-        let rid_for_order = request_id.clone();
-        match self.map.entry(request_id) {
-            std::collections::hash_map::Entry::Occupied(mut e) => {
-                e.insert((response, expires));
-            }
-            std::collections::hash_map::Entry::Vacant(v) => {
-                v.insert((response, expires));
-                self.order.push_back(rid_for_order);
-            }
-        }
-        while self.map.len() > DEDUP_MAX_ENTRIES {
-            if let Some(old) = self.order.pop_front() {
-                self.map.remove(&old);
-            } else {
-                break;
-            }
-        }
-    }
-}
-
 /// 指令处理器：事件循环 worker 与本地调试接口共用同一条管线。
 pub(crate) struct CommandProcessor {
     config: MqttConfig,
@@ -156,8 +118,8 @@ pub(crate) struct CommandProcessor {
     process_lock: tokio::sync::Mutex<()>,
     /// 最近一次指令处理健康快照
     health: parking_lot::RwLock<CommandHealth>,
-    /// Broker 环回调试等待者：request_id → 响应 oneshot
-    debug_waiters: parking_lot::Mutex<HashMap<String, oneshot::Sender<CommandResponse>>>,
+    /// Broker 环回调试等待者：request_id → (响应, 响应发布是否成功) oneshot
+    debug_waiters: parking_lot::Mutex<HashMap<String, oneshot::Sender<(CommandResponse, bool)>>>,
 }
 
 impl CommandProcessor {
@@ -186,7 +148,7 @@ impl CommandProcessor {
     pub(crate) fn register_debug_waiter(
         &self,
         request_id: &str,
-    ) -> Result<oneshot::Receiver<CommandResponse>, String> {
+    ) -> Result<oneshot::Receiver<(CommandResponse, bool)>, String> {
         let mut map = self.debug_waiters.lock();
         if map.contains_key(request_id) {
             return Err(format!(
@@ -203,9 +165,9 @@ impl CommandProcessor {
     }
 
     /// worker 处理完 Broker 下行指令后唤醒对应调试等待者（本地注入不调用）。
-    pub(crate) fn notify_debug_waiters(&self, response: &CommandResponse) {
+    pub(crate) fn notify_debug_waiters(&self, response: &CommandResponse, publish_ok: bool) {
         if let Some(tx) = self.debug_waiters.lock().remove(&response.request_id) {
-            let _ = tx.send(response.clone());
+            let _ = tx.send((response.clone(), publish_ok));
         }
     }
 
@@ -228,6 +190,19 @@ impl CommandProcessor {
         let _guard = self.process_lock.lock().await;
         let now = now_ms();
         let gw_id = self.config.effective_gateway_id().to_string();
+        if payload.len() > MAX_COMMAND_PAYLOAD_BYTES {
+            return self.reject(
+                "",
+                &gw_id,
+                "",
+                "INVALID_PAYLOAD",
+                format!(
+                    "指令 payload 过大（{} 字节 > 上限 {} 字节）",
+                    payload.len(),
+                    MAX_COMMAND_PAYLOAD_BYTES
+                ),
+            );
+        }
         let value: serde_json::Value = match serde_json::from_slice(payload) {
             Ok(v) => v,
             Err(e) => {
@@ -624,7 +599,8 @@ pub(crate) async fn command_worker_loop(mut rx: mpsc::Receiver<Vec<u8>>, client:
                         continue;
                     }
                 };
-                if !client.publish_command_response(&topic, bytes).await {
+                let publish_ok = client.publish_command_response(&topic, bytes).await;
+                if !publish_ok {
                     tracing::warn!(
                         "mqtt command response publish failed (request_id={}, topic={})",
                         response.request_id,
@@ -632,7 +608,7 @@ pub(crate) async fn command_worker_loop(mut rx: mpsc::Receiver<Vec<u8>>, client:
                     );
                 }
                 // Broker 环回调试：响应发布后唤醒等待者（本地注入路径不经过 worker，不会触发）
-                client.command.notify_debug_waiters(&response);
+                client.command.notify_debug_waiters(&response, publish_ok);
             }
         }
     }
@@ -667,6 +643,13 @@ impl MqttClient {
         if !self.config.command.enabled {
             return Err("MQTT 反向控制未启用".to_string());
         }
+        if payload.len() > MAX_COMMAND_PAYLOAD_BYTES {
+            return Err(format!(
+                "指令 payload 过大（{} 字节 > 上限 {} 字节）",
+                payload.len(),
+                MAX_COMMAND_PAYLOAD_BYTES
+            ));
+        }
         let value: serde_json::Value =
             serde_json::from_slice(payload).map_err(|e| format!("指令不是合法 JSON: {e}"))?;
         let request_id = value
@@ -689,7 +672,13 @@ impl MqttClient {
             return Err(format!("发布指令到 Broker 失败（topic={topic}）: {e}"));
         }
         match tokio::time::timeout(Duration::from_secs(15), rx).await {
-            Ok(Ok(resp)) => Ok(resp),
+            Ok(Ok((resp, true))) => Ok(resp),
+            Ok(Ok((resp, false))) => Err(format!(
+                "网关已处理指令（status={}, code={}），但响应发布失败：请检查 MQTT 连接状态、响应主题 \"{}\" 的发布 ACL",
+                resp.status,
+                resp.code,
+                self.config.command_response_topic()
+            )),
             Ok(Err(_)) => Err("Broker 环回等待被取消".to_string()),
             Err(_) => {
                 self.command.cancel_debug_waiter(&request_id);

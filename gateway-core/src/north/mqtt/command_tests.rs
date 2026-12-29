@@ -218,11 +218,51 @@ fn broker_debug_waiter_is_unique_and_receives_once() {
         results: vec![],
         ts: 1,
     };
-    p.notify_debug_waiters(&resp);
-    assert_eq!(rx.try_recv().unwrap(), resp);
-    p.notify_debug_waiters(&resp);
+    p.notify_debug_waiters(&resp, true);
+    assert_eq!(rx.try_recv().unwrap(), (resp.clone(), true));
+    p.notify_debug_waiters(&resp, true);
     assert!(rx.try_recv().is_err(), "等待者只应被唤醒一次");
     let rx2 = p.register_debug_waiter("w2").expect("通知后可重新注册");
     p.cancel_debug_waiter("w2");
     drop(rx2);
+}
+
+#[tokio::test]
+async fn oversized_payload_is_rejected_before_parse_or_execute() {
+    let exec = Arc::new(FakeExecutor {
+        results: vec![ok_result("p1", 1.0)],
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let p = processor(exec.clone());
+    let payload = vec![b' '; MAX_COMMAND_PAYLOAD_BYTES + 1];
+    let r = p.handle(&payload).await;
+    assert_eq!(r.status, "rejected");
+    assert_eq!(r.code, "INVALID_PAYLOAD");
+    assert!(r.message.contains("payload 过大"), "{}", r.message);
+    assert_eq!(exec.calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
+#[test]
+fn dedup_cache_expired_reinsert_does_not_evict_fresh_entry() {
+    let mut cache = DedupCache::default();
+    let mk = |rid: &str, ts: u64| CommandResponse {
+        version: 1,
+        request_id: rid.into(),
+        gw_id: "gateway".into(),
+        op: "write_points".into(),
+        status: "ok".into(),
+        code: "OK".into(),
+        message: String::new(),
+        results: vec![],
+        ts,
+    };
+    let now = 1_000_000u64;
+    cache.insert("r1".into(), mk("r1", 1), now, 1_000);
+    // 超过去重保留期后过期并被 get 清理
+    let later = now + DEDUP_TTL_MS + 1;
+    assert!(cache.get("r1", later).is_none());
+    // 同 request_id 重新插入，不应在 order 中残留旧项（否则容量淘汰时会误删新鲜缓存）
+    cache.insert("r1".into(), mk("r1", 2), later, 1_000);
+    assert_eq!(cache.order.iter().filter(|id| *id == "r1").count(), 1);
+    assert!(cache.get("r1", later + 1).is_some());
 }
