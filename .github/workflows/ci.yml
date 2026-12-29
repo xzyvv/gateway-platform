@@ -22,7 +22,7 @@ on:
 #    快速门禁的价值就是"几分钟内告诉你坏没坏"。
 #
 # 2. **并发上限**。Free 计划标准 runner 并发 20（macOS 仅 5），且是**账号级**
-#    共享的 —— 本仓库自己就有 7 个快门禁 job，重作业再叠 11 个就逼近上限，
+#    共享的 —— 本仓库自己就有 8 个快门禁 job，重作业再叠 11 个就逼近上限，
 #    多仓库叠加会互相排队。拉长单次运行的墙钟时间同时也会挤压并发额度。
 #
 # 3. **fork PR 是不可信代码**。公有库意味着任何人都能开 PR。`pull_request`
@@ -32,7 +32,8 @@ on:
 #
 # 因此分两级：
 # - **快门禁**（每次 push/PR 都跑）：check（fmt/clippy/test）、deploy-lint、
-#   deploy-smoke、cross-platform-check、encryption-check、linux-runtime
+#   deploy-smoke、cross-platform-check、encryption-check、linux-runtime、
+#   modbus-rtu-smoke（socat 虚拟串口南向采集/反控全链路）
 # - **重作业**：static-musl、cross-arm、sku-size-matrix、release-package、bench、
 #   soak-smoke、chaos、coverage —— 这些已抽到 .github/workflows/heavy.yml（可复用工作流），
 #   本文件通过 `heavy:` 这个 job 调用它，条件是
@@ -302,7 +303,7 @@ jobs:
       || vars.RUN_HEAVY == 'true'
       || (github.event_name == 'push' && github.ref == 'refs/heads/main')
     # 与 fuzz-mutation 的变异分片共用 heavy-farm 并发组：public 仓的并发配额
-    # 只有 20 个 job，13 个重作业 + 7 个快门禁已经顶满，再叠 mutation 的 8 片
+    # 只有 20 个 job，13 个重作业 + 8 个快门禁已经顶满，再叠 mutation 的 8 片
     # 就会超限，runner 被回收（日志里是 "The runner has received a shutdown
     # signal"）。串行之后两者永不并行，总量可控。
     # cancel-in-progress: false —— 门禁不允许被后来的运行顶掉。
@@ -456,6 +457,40 @@ jobs:
           # 生产代码的 warning 仍由 check job 严格把关。
           # 只用默认 features（all-protocols）——encryption 需要 openssl，不进这道门禁。
           RUSTFLAGS: ""
+
+  # 虚拟串口南向全链路：Linux runner 无物理串口，用 socat 创建一对互联 PTY，
+  # Node 端挂模拟 Modbus RTU 从站，真实 gatewayd 通过生产 SerialHandle / RTU 事务
+  # 打开另一端 PTY，验证「串口配置 → FC03/FC04 采集入队 → /api/history 读回 →
+  # /api/point-tools/write 反控 FC06 → 从站寄存器变化 + 网关下一轮读回」。
+  # 之前 CI 只覆盖 TCP/内存桩，串口打开、RTU 分帧/CRC、写帧回显校验这些路径
+  # 从未在真实进程里跑过；本 job 把它们变成每次 push/PR 的强制门禁。
+  modbus-rtu-smoke:
+    name: modbus rtu virtual serial smoke
+    runs-on: ubuntu-26.04
+    needs: check
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup apt mirrors
+        uses: ./.github/actions/setup-apt
+
+      - name: Install socat
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends socat
+
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: "default"
+
+      - name: Build gatewayd
+        run: cargo build -p gatewayd --quiet
+        env:
+          RUSTFLAGS: ""
+
+      - name: Modbus RTU virtual serial smoke (socat PTY)
+        run: node scripts/smoke/chain-smoke-rtu.mjs
+        env:
+          GATEWAYD_BIN: target/debug/gatewayd
 
   # Playwright E2E 冒烟已随前端源码整体删除（准备从零重构）一并移除：
   # 用例与 webServer 编排都在 gateway-web/ 内，前端重写落地后再恢复本 job。
