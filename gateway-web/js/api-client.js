@@ -374,7 +374,7 @@
     /* 北向多目标 / 场景预设持久化（先落盘 + 单 MQTT / 单 Webhook 生效） */
     getNorthStatus(){ return this.request('GET', '/north/status'); },
     saveNorthTargets(targets){ return this.request('PUT', '/north/targets', { targets: targets || [] }); },
-    /* MQTT 反向控制调试：状态查询 + 本地注入指令（走与 Broker 下行同一命令管线） */
+    /* MQTT 反向控制调试：状态查询 + 指令调试（默认本地注入；mode=broker 经 Broker 环回） */
     mqttCommandStatus(){ return this.request('GET', '/mqtt/command/status'); },
     mqttCommandDebug(payload, mode){
       const q = mode === 'broker' ? '?mode=broker' : '';

@@ -407,8 +407,10 @@ function fwFmtLimitInfo(payload, isAlarm){
   const maxPts = Number(fwVal('#fwSendMaxPts')) || 100;
   const over = pts > maxPts;
   if(est){
-    est.textContent = `当前示例：${pts} 个测点 ≈ ${bytes} 字节（单报文最多 ${maxPts} 个测点${over ? ' · 已超出上限' : ''}；超出按测点拆分多条报文）`;
-    est.classList.toggle('warn', over);
+    est.textContent = isAlarm
+      ? `当前示例：1 条报警事件 ≈ ${bytes} 字节（每条报警事件单独一条报文，不与数据点合并）`
+      : `当前示例：${pts} 个测点 ≈ ${bytes} 字节（单报文最多 ${maxPts} 个测点${over ? ' · 已超出上限' : ''}；超出按测点拆分多条报文）`;
+    est.classList.toggle('warn', isAlarm ? false : over);
   }
   if(note){
     note.textContent = isAlarm

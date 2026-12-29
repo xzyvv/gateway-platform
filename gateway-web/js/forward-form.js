@@ -306,7 +306,7 @@ function fwCheckMqttCommand(vals, extraTopics){
   if(ops.length > 32)
     return {ok:false, msg:'反向控制操作员白名单最多 32 个，当前 ' + ops.length + ' 个', field:'fwMqttCmdOperators'};
   for(let i = 0; i < ops.length; i++){
-    if([...ops[i]].length > 64 || /[\x00-\x1f\x7f]/.test(ops[i]))
+    if([...ops[i]].length > 64 || /[\x00-\x1f\x7f-\x9f]/.test(ops[i]))
       return {ok:false, msg:'操作员白名单第 ' + (i + 1) + ' 项长度不能超过 64 字符且不能含控制字符', field:'fwMqttCmdOperators'};
   }
   return null;
