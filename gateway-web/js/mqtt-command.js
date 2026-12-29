@@ -8,6 +8,7 @@ let mqttCmdLastMode = 'local';
 let mqttCmdLastRespTs = null;
 let mqttCmdHistory = [];
 let mqttCmdBusy = false;
+let mqttCmdClockOffset = 0; /* 网关时间 - 浏览器时间（毫秒），用于校正指令 ts */
 
 function mqttCmdEsc(v){
   return (typeof escHtml === 'function') ? escHtml(v == null ? '' : String(v))
@@ -69,9 +70,15 @@ function mqttCmdRenderHistory(){
     + ' · ' + mqttCmdEsc(h.ms) + ' ms' + (h.replayed ? ' · 同 request_id 重发' : '') + '</div>'
   ).join('');
 }
+function mqttCmdSyncClock(){
+  const st = mqttCmdStatus;
+  const serverTs = st ? Number(st.server_ts) : NaN;
+  if(Number.isFinite(serverTs) && serverTs > 0) mqttCmdClockOffset = serverTs - Date.now();
+}
 async function mqttCmdRefreshStatusOnly(){
   try{
     mqttCmdStatus = await GwApi.mqttCommandStatus();
+    mqttCmdSyncClock();
     mqttCmdRenderStatus();
   }catch(e){ /* 保留旧状态，不覆盖发送结果 */ }
 }
@@ -80,6 +87,7 @@ async function mqttCmdRefresh(){
   if(box) box.textContent = '正在读取反向控制状态…';
   try{
     mqttCmdStatus = await GwApi.mqttCommandStatus();
+    mqttCmdSyncClock();
   }catch(e){
     mqttCmdStatus = null;
     if(box) box.textContent = '读取状态失败：' + ((e && e.message) || '未知错误');
@@ -207,7 +215,7 @@ function mqttCmdBuildAndSend(){
     request_id: mqttCmdNewId('web'),
     gw_id: st.gateway_id || '',
     op: 'write_points',
-    ts: Date.now(),
+    ts: Date.now() + mqttCmdClockOffset,
     ttl_ms: ttl,
     operator: operator,
     idempotency_key: mqttCmdNewId('ui'),

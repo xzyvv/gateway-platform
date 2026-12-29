@@ -82,12 +82,12 @@ pub(crate) enum MqttEvent {
     ConnAckOk,
     /// ConnAck 但返回码拒绝（携带原因文本）
     ConnAckRefused(String),
-    /// QoS1 发布确认（3.1.1 与 5.0 的 PUBACK）
-    PubAck,
+    /// QoS1 发布确认（3.1.1 与 5.0 的 PUBACK）；5.0 返回错误原因码时 rejected=Some
+    PubAck { rejected: Option<String> },
     /// QoS2 握手中间态 PUBREC（rumqttc 自动回 PUBREL，此处仅观测）
     PubRec,
-    /// QoS2 发布完成（PUBCOMP）
-    PubComp,
+    /// QoS2 发布完成（PUBCOMP）；5.0 返回错误原因码时 rejected=Some
+    PubComp { rejected: Option<String> },
     /// 服务端断开（5.0 DISCONNECT 报文）
     Disconnect,
     /// 收到下行 PUBLISH（反向控制指令通道）
@@ -142,9 +142,13 @@ fn map_v311_event(event: rumqttc::Event) -> MqttEvent {
             qos: qos_to_u8(p.qos),
             retain: p.retain,
         },
-        rumqttc::Event::Incoming(rumqttc::Incoming::PubAck(_)) => MqttEvent::PubAck,
+        rumqttc::Event::Incoming(rumqttc::Incoming::PubAck(_)) => {
+            MqttEvent::PubAck { rejected: None }
+        }
         rumqttc::Event::Incoming(rumqttc::Incoming::PubRec(_)) => MqttEvent::PubRec,
-        rumqttc::Event::Incoming(rumqttc::Incoming::PubComp(_)) => MqttEvent::PubComp,
+        rumqttc::Event::Incoming(rumqttc::Incoming::PubComp(_)) => {
+            MqttEvent::PubComp { rejected: None }
+        }
         rumqttc::Event::Incoming(rumqttc::Incoming::Disconnect) => MqttEvent::Disconnect,
         rumqttc::Event::Incoming(rumqttc::Incoming::SubAck(ack)) => {
             let ok = !ack.return_codes.is_empty()
@@ -178,14 +182,24 @@ fn map_v5_event(event: rumqttc::v5::Event) -> MqttEvent {
                 retain: p.retain,
             }
         }
-        rumqttc::v5::Event::Incoming(rumqttc::v5::mqttbytes::v5::Packet::PubAck(_)) => {
-            MqttEvent::PubAck
+        rumqttc::v5::Event::Incoming(rumqttc::v5::mqttbytes::v5::Packet::PubAck(ack)) => {
+            use rumqttc::v5::mqttbytes::v5::PubAckReason;
+            let rejected = match ack.reason {
+                PubAckReason::Success | PubAckReason::NoMatchingSubscribers => None,
+                other => Some(format!("{other:?}")),
+            };
+            MqttEvent::PubAck { rejected }
         }
         rumqttc::v5::Event::Incoming(rumqttc::v5::mqttbytes::v5::Packet::PubRec(_)) => {
             MqttEvent::PubRec
         }
-        rumqttc::v5::Event::Incoming(rumqttc::v5::mqttbytes::v5::Packet::PubComp(_)) => {
-            MqttEvent::PubComp
+        rumqttc::v5::Event::Incoming(rumqttc::v5::mqttbytes::v5::Packet::PubComp(ack)) => {
+            use rumqttc::v5::mqttbytes::v5::PubCompReason;
+            let rejected = match ack.reason {
+                PubCompReason::Success => None,
+                other => Some(format!("{other:?}")),
+            };
+            MqttEvent::PubComp { rejected }
         }
         rumqttc::v5::Event::Incoming(rumqttc::v5::mqttbytes::v5::Packet::Disconnect(_)) => {
             MqttEvent::Disconnect
@@ -267,6 +281,52 @@ mod tests {
         assert!(
             matches!(fail, MqttEvent::SubAck { ok: false, .. }),
             "{fail:?}"
+        );
+    }
+
+    #[test]
+    fn v5_puback_and_pubcomp_reason_codes_map_to_rejected() {
+        use rumqttc::v5::mqttbytes::v5::{PubAck, PubAckReason, PubComp, PubCompReason};
+        let ok = map_v5_event(rumqttc::v5::Event::Incoming(
+            rumqttc::v5::mqttbytes::v5::Packet::PubAck(PubAck {
+                pkid: 1,
+                reason: PubAckReason::Success,
+                properties: None,
+            }),
+        ));
+        assert!(matches!(ok, MqttEvent::PubAck { rejected: None }), "{ok:?}");
+        let no_sub = map_v5_event(rumqttc::v5::Event::Incoming(
+            rumqttc::v5::mqttbytes::v5::Packet::PubAck(PubAck {
+                pkid: 1,
+                reason: PubAckReason::NoMatchingSubscribers,
+                properties: None,
+            }),
+        ));
+        assert!(
+            matches!(no_sub, MqttEvent::PubAck { rejected: None }),
+            "{no_sub:?}"
+        );
+        let denied = map_v5_event(rumqttc::v5::Event::Incoming(
+            rumqttc::v5::mqttbytes::v5::Packet::PubAck(PubAck {
+                pkid: 1,
+                reason: PubAckReason::NotAuthorized,
+                properties: None,
+            }),
+        ));
+        assert!(
+            matches!(denied, MqttEvent::PubAck { rejected: Some(ref r) } if r == "NotAuthorized"),
+            "{denied:?}"
+        );
+        let comp_bad = map_v5_event(rumqttc::v5::Event::Incoming(
+            rumqttc::v5::mqttbytes::v5::Packet::PubComp(PubComp {
+                pkid: 1,
+                reason: PubCompReason::PacketIdentifierNotFound,
+                properties: None,
+            }),
+        ));
+        assert!(
+            matches!(comp_bad, MqttEvent::PubComp { rejected: Some(_) }),
+            "{comp_bad:?}"
         );
     }
 }

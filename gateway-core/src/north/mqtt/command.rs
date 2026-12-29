@@ -758,7 +758,9 @@ impl MqttClient {
                 let ack_timeout = Duration::from_secs(self.config.ack_timeout_secs.unwrap_or(10));
                 match tokio::time::timeout(ack_timeout, &mut rx).await {
                     Ok(Ok(())) => Ok(()),
-                    Ok(Err(_)) => Err("MQTT 连接断开或发布确认通道关闭".to_string()),
+                    Ok(Err(_)) => {
+                        Err("发布未被 Broker 确认（连接断开或被 Broker 拒绝）".to_string())
+                    }
                     Err(_) => {
                         let removed = remove_slot_and_count_orphan(
                             &self.pending_ack,

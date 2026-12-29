@@ -255,22 +255,33 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                             _ = wait_shutdown(&shutdown, &stopping) => { return; }
                         }
                     }
-                    Ok(MqttEvent::PubAck) => {
+                    Ok(MqttEvent::PubAck { rejected }) => {
                         // P1-4 修复：confirm_pending 先对账孤儿计数——超时/
                         // 失败路径按 ack_id 移除槽位时递增 orphan_acks（publish
                         // 可能已发出、确认迟到）。orphan>0 时本次确认属于
                         // 已被移除的槽位：减一并跳过 pop_front，防止偷走 FIFO
                         // 头部（后续批次的真实 ack 槽位）造成假确认 → 丢数据。
-                        confirm_pending(&pending_ack, &orphan_acks, "puback");
+                        // MQTT 5.0 错误原因码（如 NotAuthorized）按拒绝处理，不得当成功。
+                        match rejected {
+                            Some(reason) => {
+                                reject_pending(&pending_ack, &orphan_acks, "puback", &reason)
+                            }
+                            None => confirm_pending(&pending_ack, &orphan_acks, "puback"),
+                        }
                     }
                     Ok(MqttEvent::PubRec) => {
                         // QoS2 握手中间态：rumqttc 已自动回 PubRel，槽位确认必须等 PubComp，
                         // 此处**不得**消费槽位（否则会在握手完成前提前确认）。
                         tracing::trace!("mqtt PubRec received (qos2 handshake in progress)");
                     }
-                    Ok(MqttEvent::PubComp) => {
-                        // QoS2 握手完成：与 QoS1 的 PubAck 同口径确认槽位。
-                        confirm_pending(&pending_ack, &orphan_acks, "pubcomp");
+                    Ok(MqttEvent::PubComp { rejected }) => {
+                        // QoS2 握手完成：与 QoS1 的 PubAck 同口径确认/拒绝槽位。
+                        match rejected {
+                            Some(reason) => {
+                                reject_pending(&pending_ack, &orphan_acks, "pubcomp", &reason)
+                            }
+                            None => confirm_pending(&pending_ack, &orphan_acks, "pubcomp"),
+                        }
                     }
                     Ok(MqttEvent::Disconnect) => {
                         command_subscribed.store(false, std::sync::atomic::Ordering::Relaxed);

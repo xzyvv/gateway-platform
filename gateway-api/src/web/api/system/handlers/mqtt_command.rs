@@ -30,12 +30,19 @@ pub(crate) async fn mqtt_command_status(
         .unwrap_or(false);
     let subscribe_error = client.as_ref().and_then(|c| c.command_subscribe_error());
     let last_command = client.as_ref().map(|c| c.command_health());
+    // 网关当前时间（毫秒）：调试面板据此校正浏览器与网关的时钟偏差，
+    // 避免浏览器时钟落后超过 TTL 时指令被误判 EXPIRED。
+    let server_ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
     Json(serde_json::json!({
         "enabled": cmd.enabled,
         "mqtt_enabled": config.mqtt.enabled,
         "connected": connected,
         "subscribed": subscribed,
         "subscribe_error": subscribe_error,
+        "server_ts": server_ts,
         "gateway_id": config.mqtt.effective_gateway_id(),
         "command_topic": config.mqtt.command_topic(),
         "response_topic": config.mqtt.command_response_topic(),

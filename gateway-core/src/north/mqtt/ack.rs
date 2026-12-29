@@ -230,6 +230,35 @@ pub(crate) fn confirm_pending(
     }
 }
 
+/// Broker 以错误原因码拒绝发布（MQTT 5 PUBACK/PUBCOMP）时的统一处理。
+///
+/// 与 [`confirm_pending`] 共用同一把队列锁和孤儿对账口径：若本次拒绝属于已按
+/// 超时移除的槽位，则只消费孤儿计数；否则弹出队头槽位并丢弃 sender，让等待
+/// 确认的发布路径收到通道关闭并按失败处理（数据重试 / 侧通道返回发布失败）。
+pub(crate) fn reject_pending(
+    pending_ack: &PendingAckQueue,
+    orphan_acks: &std::sync::atomic::AtomicU64,
+    kind: &'static str,
+    reason: &str,
+) {
+    let mut q = pending_ack.lock();
+    if orphan_acks.load(std::sync::atomic::Ordering::Relaxed) > 0 {
+        orphan_acks.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        tracing::debug!(kind, reason, "mqtt rejected confirm consumed as orphan");
+        return;
+    }
+    if let Some(slot) = q.pop_front() {
+        tracing::warn!(
+            data_id = slot.data_id,
+            kind,
+            reason,
+            "mqtt publish rejected by broker"
+        );
+        // 丢弃 tx 而不发送：等待方收到 channel closed，按发布失败处理
+        drop(slot);
+    }
+}
+
 /// 待确认的发布：收到 PubAck 时 signal，publish_batch 据此删除队列数据。
 ///
 /// 设计说明（C-6 / P1-4 修复）：

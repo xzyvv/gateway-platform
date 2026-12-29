@@ -281,13 +281,15 @@ function fwCheckMqttCommand(vals, extraTopics){
   if(topic === resp)
     return {ok:false, msg:'反向控制指令主题与响应主题不能相同（须主题分离）', field:'fwMqttCmdRespTopic'};
   const reserved = [];
-  if(vals.topic){
-    reserved.push(vals.topic);
-    reserved.push(vals.topic.replace(/\/+$/, '') + '/alarm');
-    reserved.push(vals.topic.replace(/\/+$/, '') + '/status');
-  }
+  const main = String(vals.topic || '').trim();
+  if(main) reserved.push(main);
   (extraTopics || []).forEach(t => reserved.push(t));
-  ['alarmTopic', 'resumeTopic', 'will'].forEach(k => { if(vals[k]) reserved.push(vals[k]); });
+  const alarm = String(vals.alarmTopic || '').trim();
+  if(alarm) reserved.push(alarm); else if(main) reserved.push(main.replace(/\/+$/, '') + '/alarm');
+  const resume = String(vals.resumeTopic || '').trim();
+  if(resume) reserved.push(resume);
+  const will = String(vals.will || '').trim();
+  if(will) reserved.push(will); else if(main) reserved.push(main.replace(/\/+$/, '') + '/status');
   if(reserved.indexOf(topic) >= 0)
     return {ok:false, msg:'反向控制指令主题「' + topic + '」与数据 / 报警 / 状态 / 补传主题冲突', field:'fwMqttCmdTopic'};
   if(reserved.indexOf(resp) >= 0)

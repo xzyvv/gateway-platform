@@ -243,6 +243,39 @@ async fn oversized_payload_is_rejected_before_parse_or_execute() {
 }
 
 #[test]
+fn reject_pending_fails_head_slot_and_respects_orphan_baseline() {
+    let q: PendingAckQueue = Arc::new(parking_lot::Mutex::new(VecDeque::new()));
+    let orphan = Arc::new(std::sync::atomic::AtomicU64::new(0));
+    let (tx, mut rx) = oneshot::channel();
+    q.lock().push_back(PendingAckSlot {
+        ack_id: 1,
+        data_id: 0,
+        tx,
+    });
+    reject_pending(&q, &orphan, "puback", "NotAuthorized");
+    assert!(q.lock().is_empty());
+    assert!(
+        matches!(rx.try_recv(), Err(oneshot::error::TryRecvError::Closed)),
+        "Broker 拒绝发布时等待方必须收到通道关闭（按失败处理）"
+    );
+    // 孤儿基线存在时，本次拒绝属于已移除槽位：只减孤儿计数，不弹队头
+    orphan.store(1, std::sync::atomic::Ordering::Relaxed);
+    let (tx2, mut rx2) = oneshot::channel();
+    q.lock().push_back(PendingAckSlot {
+        ack_id: 2,
+        data_id: 0,
+        tx: tx2,
+    });
+    reject_pending(&q, &orphan, "puback", "NotAuthorized");
+    assert_eq!(orphan.load(std::sync::atomic::Ordering::Relaxed), 0);
+    assert_eq!(q.lock().len(), 1);
+    assert!(matches!(
+        rx2.try_recv(),
+        Err(oneshot::error::TryRecvError::Empty)
+    ));
+}
+
+#[test]
 fn dedup_cache_expired_reinsert_does_not_evict_fresh_entry() {
     let mut cache = DedupCache::default();
     let mk = |rid: &str, ts: u64| CommandResponse {

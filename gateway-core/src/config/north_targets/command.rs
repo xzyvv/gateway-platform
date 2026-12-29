@@ -110,22 +110,31 @@ pub(super) fn validate_mqtt_command_opts(t: &NorthTargetConfig, tag: &str) -> Ve
             "{tag} 的 MQTT 反向控制指令主题与响应主题不能相同（须主题分离）"
         ));
     }
-    // 与数据/报警/状态/补传主题冲突检查（与 mqtt.command_errors 同口径）
+    // 与数据/报警/状态/补传主题冲突检查（与 mqtt.command_errors 同口径：
+    // 自定义了报警/遗嘱主题时不再保留派生的 <topic>/alarm、<topic>/status）
     let main = opt_str(t, "MQTT", "topic").trim();
     let mut reserved: Vec<String> = Vec::new();
     if !main.is_empty() {
         reserved.push(main.to_string());
-        reserved.push(format!("{}/alarm", main.trim_end_matches('/')));
-        reserved.push(format!("{}/status", main.trim_end_matches('/')));
     }
     for extra in extra_topics_from_target(t) {
         reserved.push(extra);
     }
-    for key in ["alarmTopic", "resumeTopic", "will"] {
-        let v = opt_str(t, "MQTT", key).trim();
-        if !v.is_empty() {
-            reserved.push(v.to_string());
-        }
+    let alarm = opt_str(t, "MQTT", "alarmTopic").trim();
+    if !alarm.is_empty() {
+        reserved.push(alarm.to_string());
+    } else if !main.is_empty() {
+        reserved.push(format!("{}/alarm", main.trim_end_matches('/')));
+    }
+    let resume = opt_str(t, "MQTT", "resumeTopic").trim();
+    if !resume.is_empty() {
+        reserved.push(resume.to_string());
+    }
+    let will = opt_str(t, "MQTT", "will").trim();
+    if !will.is_empty() {
+        reserved.push(will.to_string());
+    } else if !main.is_empty() {
+        reserved.push(format!("{}/status", main.trim_end_matches('/')));
     }
     for r in &reserved {
         if r == &topic {
