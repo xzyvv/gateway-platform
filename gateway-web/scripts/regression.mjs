@@ -429,8 +429,8 @@ async function runTests(baseUrl, fixedToken, ownedInstance) {
       id: pointId, device_id: deviceId, name: '回归测试点位', bus: 'smoke-bus', protocol: 'modbus',
       address: '30016', slave_id: 1, address_num: 15, data_id: null, function_code: 3, data_type: 'u16',
       byte_order: null, register_count: 1, interval: 1, timeout_ms: null, scale: 1, offset: 0,
-      formula: null, ct_ratio: null, pt_ratio: null, deadband: 0, on_change: false, unit: null,
-      alarm_high: null, alarm_low: null, aggregation: null, modbus_register: null, writable: false,
+      formula: null, ct_ratio: null, pt_ratio: null, report_policy: null, unit: null,
+      alarm_high: null, alarm_low: null, modbus_register: null, writable: false,
       write_min: null, write_max: null
     };
     const cp = await api('POST', `/api/devices/${encodeURIComponent(deviceId)}/points`, pointPayload);
@@ -476,8 +476,8 @@ async function runTests(baseUrl, fixedToken, ownedInstance) {
         id, device_id: devId, name, bus: 'smoke-bus', protocol: 'modbus', address,
         slave_id: 1, address_num: addrNum, data_id: null, function_code: 3, data_type: 'u16',
         byte_order: null, register_count: 1, interval: 1, timeout_ms: null, scale: 1, offset: 0,
-        formula: null, ct_ratio: null, pt_ratio: null, deadband: 0, on_change: false, unit: null,
-        alarm_high: null, alarm_low: null, aggregation: null, modbus_register: null, writable: false,
+        formula: null, ct_ratio: null, pt_ratio: null, report_policy: null, unit: null,
+        alarm_high: null, alarm_low: null, modbus_register: null, writable: false,
         write_min: null, write_max: null, description: null, enabled: true
       }, extra || {});
       const pOn = devId + '.on', pOff = devId + '.off';
@@ -556,8 +556,8 @@ async function runTests(baseUrl, fixedToken, ownedInstance) {
       id, device_id: devId, name, bus: 'smoke-bus', protocol: 'modbus', address,
       slave_id: 1, address_num: addrNum, data_id: null, function_code: 3, data_type: 'u16',
       byte_order: null, register_count: 1, interval: 1, timeout_ms: null, scale: 1, offset: 0,
-      formula: null, ct_ratio: null, pt_ratio: null, deadband: 0, on_change: false, unit: null,
-      alarm_high: null, alarm_low: null, aggregation: null, modbus_register: null, writable: false,
+      formula: null, ct_ratio: null, pt_ratio: null, report_policy: null, unit: null,
+      alarm_high: null, alarm_low: null, modbus_register: null, writable: false,
       write_min: null, write_max: null
     });
     if (cr.status === 200) {
@@ -854,8 +854,8 @@ async function runTests(baseUrl, fixedToken, ownedInstance) {
         data_type: p0.data_type ?? null, byte_order: p0.byte_order ?? null, register_count: p0.register_count ?? null,
         interval: p0.interval ?? 1, timeout_ms: p0.timeout_ms ?? null, scale: p0.scale ?? 1, offset: p0.offset ?? 0,
         formula: p0.formula ?? null, ct_ratio: p0.ct_ratio ?? null, pt_ratio: p0.pt_ratio ?? null,
-        deadband: p0.deadband ?? 0, on_change: p0.on_change ?? false, unit: p0.unit ?? null,
-        alarm_high: 50, alarm_low: -10, aggregation: p0.aggregation ?? null, modbus_register: p0.modbus_register ?? null,
+        report_policy: p0.report_policy ?? null, unit: p0.unit ?? null,
+        alarm_high: 50, alarm_low: -10, modbus_register: p0.modbus_register ?? null,
         writable: p0.writable ?? false, write_min: p0.write_min ?? null, write_max: p0.write_max ?? null,
         description: p0.description ?? null, enabled: p0.enabled !== false
       };
