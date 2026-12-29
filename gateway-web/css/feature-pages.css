@@ -1084,6 +1084,8 @@
 /* MQTT / Webhook 子块分组：首个标题贴顶，后续子块拉开层次（block 之间仍有 fp-form 间距） */
 #fwPaneCfg .fp-pgroup > .fp-fsec.fw-fold{margin-top:12px}
 #fwPaneCfg .fp-pgroup > .fp-fsec.fw-fold:first-child{margin-top:1px}
+#fwPaneCfg .fp-pgroup > .fw-subsec-group{margin-top:12px}
+#fwPaneCfg .fw-subsec-group > .fp-fsec.fw-fold{margin-top:0}
 /* 补传自检条：按当前规则估算产生速率并与补传速率对比，超速时高亮并可一键采用建议值 */
 .fw-resume-check{display:flex;align-items:flex-start;gap:8px;flex-wrap:wrap;padding:7px 10px;border:1px solid var(--line);border-radius:6px;background:#F8FAFC;font-size:11px;line-height:1.55;color:#475569}
 .fw-resume-txt{flex:1 1 260px;min-width:0}

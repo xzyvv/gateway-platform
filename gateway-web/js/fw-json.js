@@ -26,7 +26,8 @@ const FW_JSON_OPT_IDS = {
   devName:'fwJfDevName', latest:'fwJfLatest', sendTs:'fwJfSendTs',
   pointName:'fwJfPointName', unit:'fwJfUnit', sampleTs:'fwJfSampleTs', quality:'fwJfQuality'
 };
-/* 数据格式预览当前看的是哪种报文：data = 数据报文，alarm = 报警事件报文。
+/* 数据格式预览当前看的是哪种报文：data = 数据报文，alarm = 报警事件报文，
+   cmdreq = 反向控制请求，cmdresp = 反向控制响应。
    只影响预览，不改目标的任何发送配置 */
 let fwFmtTab = 'data';
 
@@ -194,17 +195,20 @@ function fwAlarmPayload(){
   const hi = candidates.find(x => numOk(x.p.alarmHi));
   const lo = candidates.find(x => numOk(x.p.alarmLo));
   const pick = hi || lo;
-  if(!pick) return null;
-  const high = !!hi;
-  const threshold = Number(high ? pick.p.alarmHi : pick.p.alarmLo);
+  /* 没有配置点位报警阈值时也给出通用报警格式示例，point_id / threshold 用占位值 */
+  const generic = !pick;
+  const pointId = pick ? pick.id : (candidates[0] ? candidates[0].id : 'point_id');
+  const high = pick ? !!hi : true;
+  const threshold = pick ? Number(high ? pick.p.alarmHi : pick.p.alarmLo) : 240;
   const ts = Date.now();
   const event = 'trigger';
   /* 触发示例值取越过阈值 1 个单位；恢复事件的 threshold 后端固定输出 0 */
   const value = high ? threshold + 1 : threshold - 1;
+  const pointField = pick ? { point_id: pick.id } : { point_id: pointId };
   const data = {
     msgType: 'alarm',
-    eventId: pick.id + '-' + event + '-' + ts + '-0',
-    point_id: pick.id,
+    eventId: pointId + '-' + event + '-' + ts + '-0',
+    ...pointField,
     alarm_type: high ? 'high' : 'low',
     value: value,
     threshold: threshold,
@@ -218,43 +222,131 @@ function fwAlarmPayload(){
   const dataTopic = fwVal('#fwMqttTopic') || ('/gateway/' + gwId + '/' + devId + '/data');
   const custom = fwVal('#fwMqttAlarmTopic');
   /* 与后端 point_alarm_topic 一致：自定义报警主题原样使用，留空按当前数据主题派生 <topic>/alarm */
-  return {data: data, topic: custom || (dataTopic + '/alarm')};
+  return {data: data, topic: custom || (dataTopic + '/alarm'), generic: generic};
+}
+/* 反向控制请求 / 响应示例：按当前网关标识、可写点位、操作员白名单与 TTL 配置拼出，
+   与后端 command.rs 的 CommandResponse / RawCommand 字段口径保持一致 */
+function fwCmdPayloads(){
+  const devKey = Object.keys(devicePoints).find(id => (devicePoints[id] || []).length) || '';
+  const list = devKey ? (devicePoints[devKey] || []) : [];
+  const writable = list
+    .map((p, i) => ({p: p, id: p.pid || 'P' + String(i + 1).padStart(2, '0')}))
+    .filter(x => x.p && (x.p.perm === 'rw' || x.p.perm === 'w'));
+  const pick = writable[0] || null;
+  const pointId = pick ? pick.id : 'write_point_id';
+  const raw = pick ? Number(pick.p.val) : NaN;
+  const value = (pick && pick.p.val !== '' && pick.p.val !== null && pick.p.val !== undefined && isFinite(raw)) ? raw : 1;
+  /* 反向控制仅 MQTT 生效：当前协议为 Webhook 时，示例仍取生效 MQTT 目标的已保存配置，避免混入 Webhook 网关标识 */
+  const isMqtt = (typeof fwProtoNow !== 'undefined' ? fwProtoNow
+    : (($('#fwProto') || {}).value || 'MQTT')) === 'MQTT';
+  const curT = (typeof fwTargets !== 'undefined' && typeof fwCur !== 'undefined') ? fwTargets[fwCur] : null;
+  const effMqtt = (typeof fwTargets !== 'undefined')
+    ? fwTargets.find(t => t && t.on && t.proto === 'MQTT') : null;
+  const savedMqtt = (!isMqtt && effMqtt && effMqtt.opts && effMqtt.opts.MQTT)
+    || (curT && curT.opts && curT.opts.MQTT) || {};
+  const pickVal = (sel, key, fallback) => {
+    if(isMqtt){
+      const el = $(sel);
+      return String((el && el.value) || '').trim() || fallback;
+    }
+    return String(savedMqtt[key] == null ? '' : savedMqtt[key]).trim() || fallback;
+  };
+  const gwId = pickVal('#fwMqttClientId', 'clientId', 'gateway');
+  const ops = pickVal('#fwMqttCmdOperators', 'cmdOperators', '')
+    .split(/[\n,，;；]+/).map(s => s.trim()).filter(Boolean);
+  const ttlRaw = Number(pickVal('#fwMqttCmdTtlMs', 'cmdTtlMs', ''));
+  const ttl = (isFinite(ttlRaw) && ttlRaw >= 100 && ttlRaw <= 600000) ? Math.floor(ttlRaw) : 5000;
+  const ts = Date.now();
+  const rid = 'web-' + ts + '-1';
+  const req = {
+    version: 1,
+    request_id: rid,
+    gw_id: gwId,
+    op: 'write_points',
+    ts: ts,
+    ttl_ms: ttl,
+    operator: ops[0] || 'mqtt-debug',
+    idempotency_key: 'ui-' + ts + '-1',
+    writes: [{id: pointId, value: value}]
+  };
+  const resp = {
+    version: 1,
+    request_id: rid,
+    gw_id: gwId,
+    op: 'write_points',
+    status: 'ok',
+    code: 'OK',
+    message: '全部写入成功（1/1）',
+    results: [{id: pointId, outcome: 'ok', value: value}],
+    ts: ts + 23
+  };
+  return {
+    req: req,
+    resp: resp,
+    reqTopic: pickVal('#fwMqttCmdTopic', 'cmdTopic', '') || ('gateway/' + gwId + '/cmd/write'),
+    respTopic: pickVal('#fwMqttCmdRespTopic', 'cmdRespTopic', '') || ('gateway/' + gwId + '/cmd/response')
+  };
 }
 function renderFwFmt(){
   const code = $('#fwFmtCode');
   if(!code) return;
   const alarmTab = fwFmtTab === 'alarm';
-  /* 页签、字段条、说明按当前报文类型整体切换：两种报文字段口径完全不同，不能混着展示 */
+  const cmdReqTab = fwFmtTab === 'cmdreq';
+  const cmdRespTab = fwFmtTab === 'cmdresp';
+  const cmdTab = cmdReqTab || cmdRespTab;
+  /* 页签、字段条、说明按当前报文类型整体切换：四种报文字段口径完全不同，不能混着展示 */
   $$('.fw-fmt-tab').forEach(b => b.classList.toggle('on', b.dataset.fmt === fwFmtTab));
-  const fieldsData = $('#fwFmtFieldsData'), fieldsAlarm = $('#fwFmtFieldsAlarm');
-  if(fieldsData) fieldsData.style.display = alarmTab ? 'none' : '';
-  if(fieldsAlarm) fieldsAlarm.style.display = alarmTab ? '' : 'none';
-  $$('.fwFmtDataNote').forEach(el => { el.style.display = alarmTab ? 'none' : ''; });
-  $$('.fwFmtAlarmNote').forEach(el => { el.style.display = alarmTab ? '' : 'none'; });
+  const fieldIds = {data:'#fwFmtFieldsData', alarm:'#fwFmtFieldsAlarm', cmdreq:'#fwFmtFieldsCmdReq', cmdresp:'#fwFmtFieldsCmdResp'};
+  Object.keys(fieldIds).forEach(k => {
+    const el = $(fieldIds[k]);
+    if(el) el.style.display = k === fwFmtTab ? '' : 'none';
+  });
+  const noteSels = {data:'.fwFmtDataNote', alarm:'.fwFmtAlarmNote', cmdreq:'.fwFmtCmdReqNote', cmdresp:'.fwFmtCmdRespNote'};
+  Object.keys(noteSels).forEach(k => {
+    $$(noteSels[k]).forEach(el => { el.style.display = k === fwFmtTab ? '' : 'none'; });
+  });
   const tabHint = $('#fwFmtTabHint');
-  if(tabHint) tabHint.textContent = alarmTab
-    ? '按点位报警阈值（报警上限 / 报警下限）拼出的报警事件示例，仅说明字段口径 · MQTT 点位报警默认走 <数据主题>/alarm（可在目标参数配置报警主题），系统磁盘告警走 <报警主题>/system/alarm；Webhook 发到配置的报警回调路径（留空复用数据回调地址）；event 为 trigger 触发 / recover 恢复，成对出现，持续触发只发一次 trigger'
-    : '示例按当前设备与测点生成，仅说明字段口径 · 设备 ID / 测点 ID 取南向配置里的配置，每个测点一条记录，测点值与采集状态合并（1 成功 / 2 存疑 / 0 失败）';
+  if(tabHint) tabHint.textContent = cmdReqTab
+    ? '反向控制请求示例（仅 MQTT 生效）：平台向指令主题发布的写点位 JSON，平台按 request_id 关联响应 · 字段口径以当前网关标识、可写点位、操作员白名单与 TTL 配置生成'
+    : (cmdRespTab
+      ? '反向控制响应示例（仅 MQTT 生效）：网关处理指令后发布到响应主题的 JSON，status 区分整体结果、results[].outcome 区分逐点结果 · 示例与请求使用同一 request_id'
+      : (alarmTab
+        ? '按点位报警阈值（报警上限 / 报警下限）拼出的报警事件示例，仅说明字段口径 · MQTT 点位报警默认走 <数据主题>/alarm（可在目标参数配置报警主题），系统磁盘告警走 <报警主题>/system/alarm；Webhook 发到配置的报警回调路径（留空复用数据回调地址）；event 为 trigger 触发 / recover 恢复，成对出现，持续触发只发一次 trigger'
+        : '示例按当前设备与测点生成，仅说明字段口径 · 设备 ID / 测点 ID 取南向配置里的配置，每个测点一条记录，测点值与采集状态合并（1 成功 / 2 存疑 / 0 失败）'));
   /* Webhook 发的是同一份 JSON 报文，只是外面包了一层 HTTP 请求：预览把请求行 / 头 / 体一起摊开 */
   const hook = fwProtoNow === 'Webhook';
+  if(cmdTab){
+    const c = fwCmdPayloads();
+    code.textContent = JSON.stringify(cmdReqTab ? c.req : c.resp, null, 2);
+    const label = $('#fwFmtRouteLabel'), route = $('#fwFmtRoute');
+    if(label) label.textContent = cmdReqTab ? '指令主题' : '响应主题';
+    if(route) route.textContent = cmdReqTab ? c.reqTopic : c.respTopic;
+    const est = $('#fwFmtLimitEst'), note = $('#fwFmtLimitNote');
+    if(est){ est.textContent = ''; est.classList.remove('warn'); }
+    if(note){
+      note.textContent = '反向控制报文为纯 JSON（无压缩标志），单条 payload 上限 64 KB；示例点位优先取当前配置的可写点位，无可写点位时用占位符 write_point_id。'
+        + (hook ? ' 当前目标协议为 Webhook，反向控制仅 MQTT 生效，此预览仅作字段口径参考。' : '');
+      note.classList.remove('warn');
+    }
+    return;
+  }
   const label = $('#fwFmtRouteLabel'), route = $('#fwFmtRoute');
   if(alarmTab){
     const a = fwAlarmPayload();
-    code.textContent = !a
-      ? '（当前没有配置点位报警阈值（报警上限 / 报警下限），暂无可示例的报警事件报文）'
-      : (hook ? fwHookRequest(a.data, true) : JSON.stringify(a.data, null, 2));
+    code.textContent = hook ? fwHookRequest(a.data, true) : JSON.stringify(a.data, null, 2);
     if(label) label.textContent = hook ? '请求' : '报警主题';
-    if(route) route.textContent = hook ? fwHookUrl(true) : (a ? a.topic : '—');
+    if(route) route.textContent = hook ? fwHookUrl(true) : a.topic;
     const anote = $('#fwFmtAlarmProtoNote');
-    if(anote) anote.textContent = hook
+    if(anote) anote.textContent = (hook
       ? '；Webhook 报警事件走独立持久化队列与重试，与数据上报互不阻塞'
       : (function(){
           const custom = fwVal('#fwMqttAlarmTopic');
-          if(!custom) return '；未配置报警主题时按当前数据主题派生 <数据主题>/alarm（当前 ' + ((a && a.topic) || '<数据主题>/alarm') + '，随数据主题变化），平台分别订阅即可把数据与事件分流';
+          if(!custom) return '；未配置报警主题时按当前数据主题派生 <数据主题>/alarm（当前 ' + a.topic + '，随数据主题变化），平台分别订阅即可把数据与事件分流';
           if(custom === fwVal('#fwMqttTopic')) return '；报警主题与数据 Topic 相同，平台只能靠 msgType=alarm 区分数据与事件';
           return '；报警事件发到配置的独立主题，平台分别订阅即可把数据与事件分流';
-        })();
-    fwFmtLimitInfo(a ? a.data : null, true);
+        })())
+      + (a.generic ? '；当前没有配置点位报警阈值（报警上限 / 报警下限），以上为通用报警事件格式示例，point_id / threshold 为占位值' : '');
+    fwFmtLimitInfo(a.data, true);
     return;
   }
   const p = fwFmtPayloads(fwJsonOptsFromDom());
@@ -305,7 +397,9 @@ function fwFmtLimitInfo(payload, isAlarm){
   if(!hook){
     if(est){ est.textContent = ''; est.classList.remove('warn'); }
     if(note){
-      note.textContent = `MQTT 整批数据作为一个报文发布，不按测点拆分（客户端库单包上限 256 KB）；当前示例 ${pts} 个测点、约 ${bytes} 字节。`;
+      note.textContent = isAlarm
+        ? `MQTT 每条报警事件单独发布一条报文，不与数据点合并（当前示例约 ${bytes} 字节）。`
+        : `MQTT 整批数据作为一个报文发布，不按测点拆分（客户端库单包上限 256 KB）；当前示例 ${pts} 个测点、约 ${bytes} 字节。`;
       note.classList.remove('warn');
     }
     return;

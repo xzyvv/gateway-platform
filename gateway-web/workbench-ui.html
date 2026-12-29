@@ -222,24 +222,6 @@
                 <div class="fld"><label>服务器地址</label><input id="fwHost" value="192.168.1.200" placeholder="IPv4 / [IPv6] / 域名" /></div>
                 <div class="fld"><label>端口</label><input id="fwPort" value="1883" placeholder="1883 / 8883 / 80 / 443" /></div>
               </div>
-              <div id="fwTransportSec">
-                <div class="fp-fsec">传输与重试<span class="tag">Webhook 参数</span></div>
-                <div class="fp-frow">
-                  <div class="fld"><label>单次发送超时（毫秒）<span class="hint">1 ~ 300000</span></label><input id="fwSendTimeout" value="10000" inputmode="numeric" /></div>
-                  <div class="fld"><label>最大尝试次数（含首次）<span class="hint">0 ~ 100；0 与 1 均只发 1 次</span></label><input id="fwSendRetry" value="8" inputmode="numeric" /></div>
-                  <div class="fw-send-est" id="fwSendEst"></div>
-                </div>
-                <div class="fp-frow">
-                  <div class="fld full"><div class="d-hint" id="fwSendSupportHint">重试间隔由后端指数退避自动处理，无需配置。</div></div>
-                </div>
-              </div>
-              <div id="fwLimitSec">
-                <div class="fp-fsec">单报文上限<span class="tag">Webhook 参数</span></div>
-                <div class="fp-frow fw-limit-row">
-                  <div class="fld"><label>单报文最多测点数<span class="hint">1 ~ 1000</span></label><input id="fwSendMaxPts" value="100" inputmode="numeric" /></div>
-                  <div class="fw-send-est" id="fwFmtLimitEst"></div>
-                </div>
-              </div>
               <div class="fp-fsec">测点上送策略<span class="tag">作用于全部点位 · 五选一</span></div>
               <div class="fp-frow">
                 <div class="fld full"><div class="d-hint fw-scope-hint" id="fwScopeHint">这里统一配置全部数据点的上报策略与上报周期；本地历史与实时画面始终保留原始样本。报警事件不走这里：点位报警、系统告警走独立事件通道，出现即发；报警规则只在网关本地生效。</div></div>
@@ -277,7 +259,7 @@
                 <div class="fld full"><div class="d-hint">所有策略共同规则：首个样本必报；质量异常（失败 / 存疑）立即上行；质量恢复强制上报；非数字值不参与死区比较。变化立即上报走紧急通道，不受上报周期限频。</div></div>
               </div>
               <div class="fp-pgroup" data-proto="MQTT">
-                <div class="fp-fsec">MQTT · 连接与发布<span class="tag">客户端 ID / 认证 / 主题 / QoS · 常用项</span></div>
+                <div class="fp-fsec">MQTT连接与发布<span class="tag">客户端 ID / 认证 / 主题 / QoS · 常用项</span></div>
                 <div class="fp-frow">
                   <div class="fld"><label>网关标识（报文 gwId）</label><input id="fwMqttClientId" value="gw_demo_w10" /></div>
                   <div class="fld"><label>MQTT 客户端 ID<span class="hint">选填 · 留空自动生成</span></label><input id="fwMqttClientIdProto" value="" placeholder="broker ACL 按 ClientId 鉴权时填写" /></div>
@@ -298,7 +280,7 @@
                     <div class="d-hint">同一 Broker 上把同一份数据同时发往这些附加主题，共用 QoS 与同一份报文 / seq；重复、中文、空格或通配符会被拦截。</div>
                   </div>
                 </div>
-                <div class="fp-fsec">MQTT · 高级设置<span class="tag">协议版本 / 保活 / 传输加密 / 双向认证 / 遗嘱 / 断点续传已接入</span></div>
+                <div class="fp-fsec">MQTT高级设置<span class="tag">协议版本 / 保活 / 传输加密 / 双向认证 / 遗嘱</span></div>
                 <div class="fp-frow">
                   <div class="fld"><label>协议版本</label><select id="fwMqttVer"><option value="3.1.1">MQTT 3.1.1</option><option value="5.0">MQTT 5.0</option></select>
                     <div class="d-hint">5.0 走独立连接，支持会话过期时间与 Clean Start；其余语义与 3.1.1 一致。</div>
@@ -343,7 +325,7 @@
                     <div class="d-hint">broker 检测到异常断线时发布的保留消息；在线状态仍发标准 online JSON。</div>
                   </div>
                 </div>
-                <div class="fp-fsec">断点续传<span class="tag">已接入</span></div>
+                <div class="fp-fsec">断点续传<span class="tag">未确认报文持久化 · 重连补传</span></div>
                 <div class="fp-frow">
                   <div class="fld"><label>断点续传</label>
                     <div class="fw-switch-row">
@@ -373,7 +355,7 @@
                   <span class="fw-resume-txt" id="fwResumeCheckText"></span>
                   <button class="btn-light" id="fwResumeSuggest" type="button" hidden>按当前规则建议</button>
                 </div>
-                <div class="fp-fsec">MQTT · 反向控制<span class="tag">下行写指令 · 默认关闭</span></div>
+                <div class="fp-fsec">MQTT反向控制<span class="tag">下行写指令 · 默认关闭</span></div>
                 <div class="fp-frow">
                   <div class="fld"><label>启用反向控制</label>
                     <div class="fw-switch-row">
@@ -409,6 +391,24 @@
                   <div class="fld"><label>认证方式</label><select id="fwHookAuth"><option>匿名</option><option>Token</option><option>Basic</option></select></div>
                   <div class="fld"><label>网关标识（报文 gwId）<span class="hint">选填 · 留空沿用 MQTT 目标</span></label><input id="fwHookGatewayId" value="" placeholder="留空沿用启用 MQTT 目标的网关标识" /></div>
                   <div class="fld full off" id="fldHookToken"><label id="fwHookTokenLabel">Token</label><input id="fwHookToken" value="" placeholder="Bearer Token，可留空" /></div>
+                </div>
+                <div id="fwTransportSec" class="fw-subsec-group">
+                  <div class="fp-fsec">传输与重试<span class="tag">Webhook 参数</span></div>
+                  <div class="fp-frow">
+                    <div class="fld"><label>单次发送超时（毫秒）<span class="hint">1 ~ 300000</span></label><input id="fwSendTimeout" value="10000" inputmode="numeric" /></div>
+                    <div class="fld"><label>最大尝试次数（含首次）<span class="hint">0 ~ 100；0 与 1 均只发 1 次</span></label><input id="fwSendRetry" value="8" inputmode="numeric" /></div>
+                    <div class="fw-send-est" id="fwSendEst"></div>
+                  </div>
+                  <div class="fp-frow">
+                    <div class="fld full"><div class="d-hint" id="fwSendSupportHint">重试间隔由后端指数退避自动处理，无需配置。</div></div>
+                  </div>
+                </div>
+                <div id="fwLimitSec" class="fw-subsec-group">
+                  <div class="fp-fsec">单报文上限<span class="tag">Webhook 参数</span></div>
+                  <div class="fp-frow fw-limit-row">
+                    <div class="fld"><label>单报文最多测点数<span class="hint">1 ~ 1000</span></label><input id="fwSendMaxPts" value="100" inputmode="numeric" /></div>
+                    <div class="fw-send-est" id="fwFmtLimitEst"></div>
+                  </div>
                 </div>
                 <div class="fp-fsec">Webhook · 高级设置<span class="tag">报警回调 / 请求头 / 自定义 CA / 双向认证 / 响应体判定已接入</span></div>
                 <div class="fp-frow">
@@ -452,6 +452,8 @@
                 <div class="fw-fmt-tabs">
                   <button class="fw-fmt-tab on" type="button" data-fmt="data">数据报文</button>
                   <button class="fw-fmt-tab" type="button" data-fmt="alarm">报警报文</button>
+                  <button class="fw-fmt-tab" type="button" data-fmt="cmdreq">反向控制请求</button>
+                  <button class="fw-fmt-tab" type="button" data-fmt="cmdresp">反向控制响应</button>
                   <span class="hint" id="fwFmtTabHint">示例按当前设备与测点生成，仅说明字段口径 · 设备 ID / 测点 ID 取南向配置里的配置，每个测点一条记录，测点值与采集状态合并（1 成功 / 2 存疑 / 0 失败）</span>
                 </div>
                 <div class="fw-fmt-fields" id="fwFmtFieldsData">
@@ -483,6 +485,31 @@
                   <span class="fw-fld-chip req">event</span>
                   <span class="fw-fld-chip req">timestamp</span>
                 </div>
+                <div class="fw-fmt-fields" id="fwFmtFieldsCmdReq" data-dn>
+                  <span class="fw-fld-grp">反向控制请求字段</span>
+                  <span class="fw-fld-chip req">version</span>
+                  <span class="fw-fld-chip req">request_id</span>
+                  <span class="fw-fld-chip req">gw_id</span>
+                  <span class="fw-fld-chip req">op</span>
+                  <span class="fw-fld-chip req">ts</span>
+                  <span class="fw-fld-chip req">ttl_ms</span>
+                  <span class="fw-fld-chip req">operator</span>
+                  <span class="fw-fld-chip req">writes[{id,value}]</span>
+                  <span class="fw-fld-chip ctx">idempotency_key（选填）</span>
+                </div>
+                <div class="fw-fmt-fields" id="fwFmtFieldsCmdResp" data-dn>
+                  <span class="fw-fld-grp">反向控制响应字段</span>
+                  <span class="fw-fld-chip req">version</span>
+                  <span class="fw-fld-chip req">request_id</span>
+                  <span class="fw-fld-chip req">gw_id</span>
+                  <span class="fw-fld-chip req">op</span>
+                  <span class="fw-fld-chip req">status</span>
+                  <span class="fw-fld-chip req">code</span>
+                  <span class="fw-fld-chip req">message</span>
+                  <span class="fw-fld-chip req">results[{id,outcome,value}]</span>
+                  <span class="fw-fld-chip req">ts</span>
+                  <span class="fw-fld-chip ctx">results[].message（选填）</span>
+                </div>
                 <pre class="fw-fmt-code" id="fwFmtCode"></pre>
                   <div class="fw-fmt-note">
                     <div><b id="fwFmtRouteLabel">Topic</b> <span id="fwFmtRoute"></span></div>
@@ -490,6 +517,8 @@
                     <div class="fwFmtDataNote"><b>每条测点记录</b>：值与状态合并输出；每台设备报文以 P00 在线状态点开头（本批有数据即在线）。BAD 测点 pointValue 输出 null，不用旧值冒充；qualityReason 仅在非 GOOD 时输出（格式「场景:稳定码」）。<b>latest</b>：true 实时批次 / false 补传批次；<b>seq</b> 单调递增；带文本标签的测点额外输出 valueText。<span id="fwFmtProtoNote"></span></div>
                     <div class="fwFmtAlarmNote" data-dn><b>报警事件字段</b>：msgType=alarm、eventId（事件唯一 ID）、point_id（点位 ID）、alarm_type（high 高限 / low 低限）、value（触发时的值）、threshold（阈值；recover 固定为 0）、event（trigger 触发 / recover 恢复，成对出现，持续触发只发一次 trigger）、timestamp（UTC 毫秒）。</div>
                     <div class="fwFmtAlarmNote" data-dn><b>报警通道</b>：点位阈值报警（报警上限 / 报警下限）走独立事件队列（持久化重试 / 回放）。MQTT 点位报警默认发到 &lt;数据主题&gt;/alarm（可配置报警主题）、系统磁盘告警发到 &lt;报警主题&gt;/system/alarm；Webhook 启用后报警同时投递到报警回调路径（留空复用数据回调地址）；两者同时启用则扇出到两条通道。报警规则页的本地规则只在网关本地生效，不发布北向。<span id="fwFmtAlarmProtoNote"></span></div>
+                    <div class="fwFmtCmdReqNote" data-dn><b>反向控制请求（仅 MQTT 生效）</b>：平台向网关订阅的指令主题发布该 JSON，默认 <code>gateway/&lt;gwId&gt;/cmd/write</code>；<b>version</b> 固定 1，<b>op</b> 仅支持 <code>write_points</code>，<b>request_id</b> 用于响应关联与幂等去重（≤128 字符），<b>idempotency_key</b> 跨 request_id 幂等（同 key 同内容回放首次响应，同 key 不同内容拒绝 IDEMPOTENCY_CONFLICT），<b>ts</b> 为毫秒时间戳，<b>ttl_ms</b> 默认取目标配置（100 ~ 600000），<b>operator</b> 需命中白名单（未配置则不限），<b>writes</b> 默认最多 16 个点位（可配置 1 ~ 64）且不可重复，单条 payload 上限 64 KB；retained 指令会被忽略。</div>
+                    <div class="fwFmtCmdRespNote" data-dn><b>反向控制响应（仅 MQTT 生效）</b>：网关处理完指令后发布到响应主题，默认 <code>gateway/&lt;gwId&gt;/cmd/response</code>，平台按 <b>request_id</b> 关联请求；<b>status</b> 为 <code>ok</code> / <code>partial</code> / <code>failed</code> / <code>rejected</code>，<b>results[].outcome</b> 为 <code>ok</code> / <code>failed</code> / <code>uncertain</code>。响应走独立 QoS 侧通道发布并等待 Broker 确认，不进入数据 outbox / 断点续传队列；同 request_id 重发在去重窗口内直接回放首次响应，不二次写设备。</div>
                     <div class="fwFmtLimitNote" id="fwFmtLimitNote"></div>
                   </div>
                 </div>

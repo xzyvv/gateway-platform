@@ -1,5 +1,5 @@
 use super::*;
-use crate::engine::write::RejectReason;
+use crate::engine::write::{RejectReason, WriteOutcome};
 
 struct FakeExecutor {
     results: Vec<PointWriteResult>,
@@ -300,6 +300,79 @@ fn dedup_cache_retains_at_least_max_command_ttl() {
     assert!(
         cache.get("r-long", now + MQTT_COMMAND_TTL_MAX_MS).is_none(),
         "超过保底保留期后应过期"
+    );
+}
+
+#[test]
+fn dedup_cache_idempotency_key_replays_or_conflicts() {
+    let mut cache = DedupCache::default();
+    let resp = CommandResponse {
+        version: 1,
+        request_id: "r1".into(),
+        gw_id: "gateway".into(),
+        op: "write_points".into(),
+        status: "ok".into(),
+        code: "OK".into(),
+        message: String::new(),
+        results: vec![],
+        ts: 1,
+    };
+    let now = 1_000_000u64;
+    cache.insert("r1".into(), resp.clone(), now, 1_000);
+    cache.bind_idem("k1".into(), "fp1".into(), "r1");
+    assert_eq!(
+        cache.get_idem("k1", now + 1, "fp1"),
+        Some(Ok(resp)),
+        "同 key 同指纹必须回放首次响应"
+    );
+    assert_eq!(
+        cache.get_idem("k1", now + 1, "fp2"),
+        Some(Err(())),
+        "同 key 不同内容必须判冲突"
+    );
+    assert!(cache.get_idem("k2", now + 1, "fp1").is_none());
+    assert!(
+        cache
+            .get_idem("k1", now + DEDUP_TTL_MS + 1, "fp1")
+            .is_none(),
+        "原请求缓存过期后 key 不再命中"
+    );
+}
+
+#[tokio::test]
+async fn idempotency_key_replays_across_request_ids_and_rejects_conflict() {
+    let exec = Arc::new(FakeExecutor {
+        results: vec![ok_result("p1", 12.5)],
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let p = processor(exec.clone());
+    let now = now_ms();
+    let mk = |rid: &str, value: f64| {
+        format!(
+            r#"{{"version":1,"request_id":"{rid}","gw_id":"gateway","op":"write_points","ts":{now},"ttl_ms":5000,"operator":"alice","idempotency_key":"key-1","writes":[{{"id":"p1","value":{value}}}]}}"#
+        )
+        .into_bytes()
+    };
+    let r1 = p.handle(&mk("r-a", 12.5)).await;
+    assert_eq!(r1.status, "ok");
+    let r2 = p.handle(&mk("r-b", 12.5)).await;
+    assert_eq!(r2.status, "ok");
+    assert_eq!(
+        r2.request_id, "r-b",
+        "跨 request_id 回放需回填当前 request_id"
+    );
+    assert_eq!(
+        exec.calls.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "同 idempotency_key 同内容不得二次执行写入"
+    );
+    let r3 = p.handle(&mk("r-c", 99.0)).await;
+    assert_eq!(r3.status, "rejected");
+    assert_eq!(r3.code, "IDEMPOTENCY_CONFLICT");
+    assert_eq!(
+        exec.calls.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "同 idempotency_key 不同内容不得执行写入"
     );
 }
 

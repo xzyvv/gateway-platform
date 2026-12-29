@@ -11,7 +11,6 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
@@ -19,11 +18,15 @@ use tokio::sync::mpsc;
 use super::*;
 use crate::config::{MQTT_COMMAND_OPERATOR_MAX_LEN, MQTT_COMMAND_TTL_MAX_MS};
 use crate::engine::metrics::Metrics;
-use crate::engine::write::{PointWriteResult, WriteOutcome, WriteRequest};
+use crate::engine::write::{PointWriteResult, WriteRequest};
 
 #[path = "command_dedup.rs"]
 mod command_dedup;
 use command_dedup::DedupCache;
+
+#[path = "command_response.rs"]
+mod command_response;
+use command_response::{build_write_response, idempotency_fingerprint, now_ms};
 
 /// 单条指令 payload 上限（防御超大报文占用内存/解析 CPU）。
 pub const MAX_COMMAND_PAYLOAD_BYTES: usize = 64 * 1024;
@@ -328,6 +331,12 @@ impl CommandProcessor {
                 return resp;
             }
         }
+        let idem_key = raw
+            .idempotency_key
+            .as_deref()
+            .map(str::trim)
+            .filter(|k| !k.is_empty())
+            .map(str::to_string);
         let operator_raw = raw.operator.unwrap_or_default();
         let operator = operator_raw.trim().to_string();
         if operator.chars().count() > MQTT_COMMAND_OPERATOR_MAX_LEN
@@ -432,6 +441,36 @@ impl CommandProcessor {
             writes.push(WriteRequest { id, value: w.value });
         }
 
+        // idempotency_key 跨 request_id 幂等：同 key 同内容回放首次响应，同 key 不同内容拒绝冲突。
+        let idem_fp = idem_key
+            .as_ref()
+            .map(|_| idempotency_fingerprint(&writes, &operator));
+        if let (Some(key), Some(fp)) = (idem_key.as_ref(), idem_fp.as_ref()) {
+            let idem_hit = {
+                let mut cache = self.dedup.lock();
+                cache.get_idem(key, now, fp)
+            };
+            match idem_hit {
+                Some(Ok(mut cached)) => {
+                    cached.request_id = request_id;
+                    self.metrics.inc_mqtt_command_replayed();
+                    return cached;
+                }
+                Some(Err(())) => {
+                    let resp = self.reject(
+                        &request_id,
+                        &gw_id,
+                        &op,
+                        "IDEMPOTENCY_CONFLICT",
+                        "idempotency_key 已用于另一条内容不同的指令",
+                    );
+                    self.cache_and_count(request_id, resp.clone(), now);
+                    return resp;
+                }
+                None => {}
+            }
+        }
+
         let executor = self.executor.read().clone();
         let Some(executor) = executor else {
             // 启动期执行器尚未注入属于暂时状态：不写去重缓存，避免污染 request_id
@@ -463,7 +502,10 @@ impl CommandProcessor {
             }
         };
         let resp = build_write_response(&request_id, &gw_id, &op, &writes, results, now);
-        self.cache_and_count(request_id, resp.clone(), now);
+        self.cache_and_count(request_id.clone(), resp.clone(), now);
+        if let (Some(key), Some(fp)) = (idem_key, idem_fp) {
+            self.dedup.lock().bind_idem(key, fp, &request_id);
+        }
         resp
     }
 
@@ -502,85 +544,6 @@ impl CommandProcessor {
             .saturating_add(self.config.command.default_ttl_ms);
         self.dedup.lock().insert(request_id, response, now, ttl);
     }
-}
-
-fn build_write_response(
-    request_id: &str,
-    gw_id: &str,
-    op: &str,
-    writes: &[WriteRequest],
-    results: Vec<PointWriteResult>,
-    now: u64,
-) -> CommandResponse {
-    let mut items = Vec::with_capacity(results.len().max(writes.len()));
-    let mut ok = 0usize;
-    let mut uncertain = 0usize;
-    let mut failed = 0usize;
-    for (idx, result) in results.into_iter().enumerate() {
-        let fallback = writes.get(idx);
-        let id = if result.point_id.is_empty() {
-            fallback.map(|w| w.id.clone()).unwrap_or_default()
-        } else {
-            result.point_id.clone()
-        };
-        let outcome = result.outcome.as_str();
-        match result.outcome {
-            WriteOutcome::Ok => ok += 1,
-            WriteOutcome::Uncertain => uncertain += 1,
-            WriteOutcome::Failed => failed += 1,
-        }
-        let message = match (result.reject, result.message) {
-            (Some(reason), Some(msg)) => Some(format!("{}: {msg}", reason.as_str())),
-            (Some(reason), None) => Some(reason.as_str().to_string()),
-            (None, msg) => msg,
-        };
-        items.push(CommandResultItem {
-            id,
-            outcome: outcome.to_string(),
-            value: result.value,
-            message,
-        });
-    }
-    let total = items.len();
-    let (status, code, message) = if total > 0 && ok == total {
-        ("ok", "OK", format!("全部写入成功（{ok}/{total}）"))
-    } else if ok > 0 {
-        (
-            "partial",
-            "PARTIAL",
-            format!("部分成功（成功 {ok}，失败 {failed}，结果未知 {uncertain}，共 {total}）"),
-        )
-    } else if uncertain > 0 {
-        (
-            "failed",
-            "WRITE_UNCERTAIN",
-            format!("写入结果未知（失败 {failed}，结果未知 {uncertain}，共 {total}）；请先读回核实，不要自动重试"),
-        )
-    } else {
-        (
-            "failed",
-            "WRITE_FAILED",
-            format!("写入失败（失败 {failed}，共 {total}）"),
-        )
-    };
-    CommandResponse {
-        version: 1,
-        request_id: request_id.to_string(),
-        gw_id: gw_id.to_string(),
-        op: op.to_string(),
-        status: status.to_string(),
-        code: code.to_string(),
-        message,
-        results: items,
-        ts: now,
-    }
-}
-
-pub(crate) fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
 }
 
 /// 指令 worker：串行处理事件循环投递的 payload，并通过同一客户端发布响应。

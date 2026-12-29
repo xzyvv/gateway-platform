@@ -759,7 +759,7 @@ $$('#fwPaneCfg .fp-fsec').forEach(sec => {
     /* 只收起本段自己的字段行：遇到下一个分段标题、测试结果条或协议分组（.fp-pgroup）就停，
        否则「测点上送节奏」这类位于 .fp-form 末尾的分段会把后面的 MQTT / Webhook 分组一起隐藏 */
     let n = sec.nextElementSibling;
-    while(n && !n.classList.contains('fp-fsec') && !n.classList.contains('fw-testbar') && !n.classList.contains('fp-pgroup')){
+    while(n && !n.classList.contains('fp-fsec') && !n.classList.contains('fw-testbar') && !n.classList.contains('fp-pgroup') && !n.classList.contains('fw-subsec-group')){
       n.style.display = closed ? 'none' : '';
       n = n.nextElementSibling;
     }
