@@ -374,9 +374,29 @@ async function main() {
     // ---- 4. 拉起真实 gatewayd（隔离 cwd 与环境） ----
     const childEnv = { ...process.env };
     for (const name of PATH_ENV_VARS) delete childEnv[name];
+    const logDir = path.join(workDir, 'logs');
+    const certDir = path.join(workDir, 'certs');
+    const customTplDir = path.join(workDir, 'templates-custom');
+    fs.mkdirSync(logDir, { recursive: true });
+    fs.mkdirSync(certDir, { recursive: true });
+    fs.mkdirSync(customTplDir, { recursive: true });
+    /* Linux 默认路径是 /etc/gateway、/var/lib/gateway、/var/log/gateway（runner 无写权限），
+       必须把队列库、outbox、版本库、日志、证书、会话文件等全部重定向到临时目录；
+       Windows 开发机默认 cwd 相对路径虽可跑通，但统一显式覆盖可避免平台差异。 */
     childEnv.GATEWAY_CONFIG_PATH = configPath;
+    childEnv.GATEWAY_DB_PATH = path.join(workDir, 'data_queue.db');
+    childEnv.GATEWAY_OUTBOX_DB = path.join(workDir, 'mqtt_outbox.db');
+    childEnv.GATEWAY_VERSION_DB = path.join(workDir, 'config_versions.db');
+    childEnv.GATEWAY_WATCHDOG_STATE = path.join(workDir, 'watchdog_state.json');
+    childEnv.GATEWAY_DIAG_LOG = path.join(logDir, 'gateway.log');
+    childEnv.GATEWAY_LOG_DIR = logDir;
+    childEnv.GATEWAY_AUDIT_LOG = path.join(logDir, 'audit.log');
+    childEnv.GATEWAY_CERT_DIR = certDir;
+    childEnv.GATEWAY_SESSION_FILE = path.join(workDir, 'sessions.json');
+    childEnv.GATEWAY_DATA_DIR = workDir;
+    childEnv.GATEWAY_WEB_DIR = path.join(REPO_ROOT, 'gateway-web');
     childEnv.GATEWAY_TEMPLATE_BUILTIN = path.join(REPO_ROOT, 'templates', 'builtin');
-    childEnv.GATEWAY_TEMPLATE_CUSTOM = path.join(REPO_ROOT, 'templates', 'custom');
+    childEnv.GATEWAY_TEMPLATE_CUSTOM = customTplDir;
     const outFd = fs.openSync(outLog, 'a');
     const errFd = fs.openSync(errLog, 'a');
     log(`启动 gatewayd（Web 127.0.0.1:${webPort}，串口 ${gwLink}）`);
