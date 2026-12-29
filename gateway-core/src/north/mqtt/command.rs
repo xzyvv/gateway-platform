@@ -29,8 +29,9 @@ use command_dedup::DedupCache;
 pub const MAX_COMMAND_PAYLOAD_BYTES: usize = 64 * 1024;
 /// 指令事件循环 → worker 的有界通道容量；满时丢弃并计数，不阻塞事件循环。
 pub const COMMAND_CHANNEL_CAPACITY: usize = 64;
-/// request_id 去重缓存保留时长（毫秒）与条目上限。
-const DEDUP_TTL_MS: u64 = 300_000;
+/// request_id 去重缓存保底保留时长（毫秒）与条目上限。
+/// 保底时长对齐指令允许的最大 TTL，确保指令在自身有效期内重复投递都能命中幂等回放。
+const DEDUP_TTL_MS: u64 = MQTT_COMMAND_TTL_MAX_MS;
 const DEDUP_MAX_ENTRIES: usize = 1024;
 // DedupCache 实现位于 command_dedup.rs（与 command.rs 共享常量）。
 

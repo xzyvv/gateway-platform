@@ -125,20 +125,26 @@ async function mqttCmdSend(req, isResend, mode){
     : '正在通过本地注入管线执行指令（校验 → TTL/去重 → 统一写服务）…';
   const t0 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
   let ms = 0;
+  /* 发送前即记录本次请求：即使 HTTP/环回超时失败，也可用同 request_id 幂等重发核实，
+     避免用户直接重新生成新指令导致设备被二次写入。 */
+  if(!isResend){ mqttCmdLastReq = req; mqttCmdLastMode = useMode; mqttCmdLastRespTs = null; }
   try{
     const resp = await GwApi.mqttCommandDebug(req, useMode);
     const t1 = (typeof performance !== 'undefined' && performance.now) ? performance.now() : Date.now();
     ms = Math.round(t1 - t0);
-    if(!isResend){ mqttCmdLastReq = req; mqttCmdLastMode = useMode; mqttCmdLastRespTs = resp && resp.ts; }
+    const hadBaseline = mqttCmdLastRespTs !== null;
+    if(mqttCmdLastRespTs === null) mqttCmdLastRespTs = resp && resp.ts;
     if(respBox) respBox.textContent = JSON.stringify(resp, null, 2);
     const status = (resp && resp.status) || 'unknown';
     const code = (resp && resp.code) || '';
     const results = (resp && Array.isArray(resp.results)) ? resp.results : [];
     let note = '';
-    if(isResend && mqttCmdLastRespTs !== null && resp && resp.ts === mqttCmdLastRespTs)
+    if(isResend && hadBaseline && mqttCmdLastRespTs !== null && resp && resp.ts === mqttCmdLastRespTs)
       note = '\n同 request_id 重发命中幂等回放：响应 ts 与首次一致，未二次执行写入。';
-    else if(isResend)
+    else if(isResend && hadBaseline)
       note = '\n同 request_id 重发返回了新的响应 ts：请确认是否命中缓存或 request_id 已变化。';
+    else if(isResend)
+      note = '\n首次请求失败后重发已收到响应：可能是幂等回放，也可能是首次执行成功；请结合响应与设备状态确认。';
     if(useMode === 'broker') note += '\n本次经 Broker 环回（耗时含发布/订阅投递往返）。';
     if(resBox){
       resBox.innerHTML = '<span class="k">模式</span> ' + (useMode === 'broker' ? 'Broker 环回' : '本地注入')
@@ -164,7 +170,9 @@ async function mqttCmdSend(req, isResend, mode){
     if(respBox) respBox.textContent = '';
     if(resBox) resBox.textContent = '指令请求失败（' + (useMode === 'broker' ? 'Broker 环回' : '本地注入') + '）：'
       + ((err && err.message) || '未知错误')
-      + (err && err.code !== undefined ? '（code=' + err.code + '）' : '');
+      + (err && err.code !== undefined ? '（code=' + err.code + '）' : '')
+      + '\n提示：请求失败时指令可能已到达网关并执行；请点击「同 request_id 重发」核实结果，'
+      + '不要直接重新生成指令重复写设备。';
     mqttCmdHistory.unshift({
       at: new Date().toLocaleTimeString(), rid: req.request_id, mode: useMode,
       point: (req.writes && req.writes[0] && req.writes[0].id) || '—',

@@ -276,6 +276,34 @@ fn reject_pending_fails_head_slot_and_respects_orphan_baseline() {
 }
 
 #[test]
+fn dedup_cache_retains_at_least_max_command_ttl() {
+    let mut cache = DedupCache::default();
+    let resp = CommandResponse {
+        version: 1,
+        request_id: "r-long".into(),
+        gw_id: "gateway".into(),
+        op: "write_points".into(),
+        status: "ok".into(),
+        code: "OK".into(),
+        message: String::new(),
+        results: vec![],
+        ts: 1,
+    };
+    let now = 1_000_000u64;
+    cache.insert("r-long".into(), resp, now, 1_000);
+    assert!(
+        cache
+            .get("r-long", now + MQTT_COMMAND_TTL_MAX_MS - 1)
+            .is_some(),
+        "最大 TTL 有效期内重复投递必须仍命中幂等缓存"
+    );
+    assert!(
+        cache.get("r-long", now + MQTT_COMMAND_TTL_MAX_MS).is_none(),
+        "超过保底保留期后应过期"
+    );
+}
+
+#[test]
 fn dedup_cache_expired_reinsert_does_not_evict_fresh_entry() {
     let mut cache = DedupCache::default();
     let mk = |rid: &str, ts: u64| CommandResponse {

@@ -905,6 +905,27 @@ fn mqtt_command_opts_map_and_validate() {
     assert!(errs.iter().any(|e| e.contains("TTL")));
     assert!(errs.iter().any(|e| e.contains("最大点位数")));
 
+    // 自定义报警/遗嘱主题后，派生的 <topic>/alarm、<topic>/status 不再是保留主题
+    let mut custom = t.clone();
+    custom.opts["MQTT"]["alarmTopic"] = serde_json::json!("factory/alarm");
+    custom.opts["MQTT"]["will"] = serde_json::json!("factory/status");
+    custom.opts["MQTT"]["cmdTopic"] = serde_json::json!("factory/data/alarm");
+    custom.opts["MQTT"]["cmdRespTopic"] = serde_json::json!("factory/data/status");
+    assert!(
+        validate_north_targets(std::slice::from_ref(&custom)).is_empty(),
+        "自定义报警/遗嘱主题后派生主题不应再被判冲突"
+    );
+    let mut cfg = GatewayConfig {
+        north_targets: vec![custom],
+        ..Default::default()
+    };
+    apply_effective_north_targets(&mut cfg);
+    assert!(
+        cfg.mqtt.command_errors().is_empty(),
+        "{:?}",
+        cfg.mqtt.command_errors()
+    );
+
     // 未启用时不产生反向控制校验错误，映射后 command.enabled=false
     let mut off = t;
     off.opts["MQTT"]["cmdEnabled"] = serde_json::json!("停用");
