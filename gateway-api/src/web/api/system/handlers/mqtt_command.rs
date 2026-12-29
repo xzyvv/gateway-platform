@@ -28,12 +28,14 @@ pub(crate) async fn mqtt_command_status(
         .as_ref()
         .map(|c| c.command_subscribed())
         .unwrap_or(false);
+    let subscribe_error = client.as_ref().and_then(|c| c.command_subscribe_error());
     let last_command = client.as_ref().map(|c| c.command_health());
     Json(serde_json::json!({
         "enabled": cmd.enabled,
         "mqtt_enabled": config.mqtt.enabled,
         "connected": connected,
         "subscribed": subscribed,
+        "subscribe_error": subscribe_error,
         "gateway_id": config.mqtt.effective_gateway_id(),
         "command_topic": config.mqtt.command_topic(),
         "response_topic": config.mqtt.command_response_topic(),

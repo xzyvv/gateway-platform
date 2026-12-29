@@ -97,6 +97,7 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
         circuit_opened_at,
         command_tx,
         command_subscribed,
+        command_subscribe_error,
     } = inputs;
     let mut reconnect_failures: u32 = 0;
     loop {
@@ -149,7 +150,10 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                             }
                         }
                         // 反向控制：连接/重连成功后自动订阅指令主题（独立于数据主题）。
-                        // 订阅失败只告警并记录状态，不影响数据上行；下次重连会重试。
+                        // 订阅是否生效以 Broker 返回的 SUBACK 为准（见 SubAck 分支）；
+                        // 请求发送失败只告警并记录状态，不影响数据上行；下次重连会重试。
+                        command_subscribed.store(false, std::sync::atomic::Ordering::Relaxed);
+                        *command_subscribe_error.write() = None;
                         if config.command.enabled {
                             let cmd_topic = config.command_topic();
                             let qos = qos_from_u8(config.command.qos);
@@ -160,41 +164,27 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                             .await
                             {
                                 Ok(Ok(())) => {
-                                    command_subscribed.store(
-                                        true,
-                                        std::sync::atomic::Ordering::Relaxed,
-                                    );
                                     tracing::info!(
-                                        "mqtt command topic subscribed: {} (qos={})",
+                                        "mqtt command topic subscribe requested: {} (qos={})",
                                         cmd_topic,
                                         config.command.qos
                                     );
                                 }
                                 Ok(Err(e)) => {
-                                    command_subscribed.store(
-                                        false,
-                                        std::sync::atomic::Ordering::Relaxed,
+                                    let msg = format!(
+                                        "发送订阅指令主题 \"{cmd_topic}\" 请求失败：{e}"
                                     );
-                                    tracing::warn!(
-                                        "mqtt command topic subscribe failed: {} ({})",
-                                        cmd_topic,
-                                        e
-                                    );
+                                    *command_subscribe_error.write() = Some(msg.clone());
+                                    tracing::warn!("{msg}");
                                 }
                                 Err(_) => {
-                                    command_subscribed.store(
-                                        false,
-                                        std::sync::atomic::Ordering::Relaxed,
+                                    let msg = format!(
+                                        "发送订阅指令主题 \"{cmd_topic}\" 请求超时（2s）"
                                     );
-                                    tracing::warn!(
-                                        "mqtt command topic subscribe timed out: {}",
-                                        cmd_topic
-                                    );
+                                    *command_subscribe_error.write() = Some(msg.clone());
+                                    tracing::warn!("{msg}");
                                 }
                             }
-                        } else {
-                            command_subscribed
-                                .store(false, std::sync::atomic::Ordering::Relaxed);
                         }
                         if let Some(o) = outbox.clone() {
                             let pa = pending_ack.clone();
@@ -236,6 +226,7 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                         // 孤儿消化 → 头部槽位永不确认 → 每条消息永久重复投递。
                         mark_disconnected(&pending_ack, &orphan_acks, connected.as_ref());
                         command_subscribed.store(false, std::sync::atomic::Ordering::Relaxed);
+                        *command_subscribe_error.write() = None;
                         set_last_conn_error(
                             &last_conn_error,
                             format!(
@@ -283,6 +274,7 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                     }
                     Ok(MqttEvent::Disconnect) => {
                         command_subscribed.store(false, std::sync::atomic::Ordering::Relaxed);
+                        *command_subscribe_error.write() = None;
                         // Bug 54: 断连时立即更新 connected 状态，
                         // 防止 publish_raw 在重连窗口期内误判。
                         // P0-2: clean_session=true 下断线时 rumqttc 丢弃 inflight，
@@ -352,9 +344,31 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                             }
                         }
                     }
+                    Ok(MqttEvent::SubAck { ok, detail }) => {
+                        if config.command.enabled {
+                            if ok {
+                                command_subscribed.store(true, std::sync::atomic::Ordering::Relaxed);
+                                *command_subscribe_error.write() = None;
+                                tracing::info!(
+                                    "mqtt command topic subscription confirmed: {}",
+                                    config.command_topic()
+                                );
+                            } else {
+                                command_subscribed
+                                    .store(false, std::sync::atomic::Ordering::Relaxed);
+                                let msg = format!(
+                                    "Broker 拒绝订阅指令主题 \"{}\"：{detail}",
+                                    config.command_topic()
+                                );
+                                *command_subscribe_error.write() = Some(msg.clone());
+                                tracing::warn!("{msg}");
+                            }
+                        }
+                    }
                     Ok(MqttEvent::Other) => {}
                     Err(e) => {
                         command_subscribed.store(false, std::sync::atomic::Ordering::Relaxed);
+                        *command_subscribe_error.write() = None;
                         // F1: 指数退避，避免 broker 不可用时每秒重连
                         reconnect_failures = reconnect_failures.saturating_add(1);
                         // S5: 加抖动（默认 ±20%），避免多台网关同时断网后同步重连导致 broker 雪崩

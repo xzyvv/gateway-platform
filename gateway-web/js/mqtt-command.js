@@ -26,12 +26,13 @@ function mqttCmdRenderStatus(){
   let text = 'MQTT 上报：' + (st.mqtt_enabled ? '启用' : '停用')
     + ' · 反向控制：' + (st.enabled ? '启用' : '停用')
     + ' · 连接：' + (st.connected ? '已连接' : '未连接')
-    + ' · 指令订阅：' + (st.subscribed ? '已订阅' : '未订阅') + '\n'
+    + ' · 指令订阅：' + (st.subscribed ? '已订阅' : (st.subscribe_error ? '订阅失败' : '未订阅')) + '\n'
     + '指令主题：' + (st.command_topic || '—') + ' → 响应主题：' + (st.response_topic || '—')
     + ' · QoS ' + (st.qos === undefined ? '—' : st.qos)
     + ' · 默认 TTL ' + (st.default_ttl_ms === undefined ? '—' : st.default_ttl_ms) + ' ms'
     + ' · 单条最大点位数 ' + (st.max_writes === undefined ? '—' : st.max_writes) + '\n'
     + '操作员白名单：' + ops;
+  if(st.subscribe_error && !st.subscribed) text += '\n订阅失败原因：' + st.subscribe_error;
   const lc = st.last_command;
   if(lc && lc.last_processed_at_ms){
     let t = '—';
@@ -67,6 +68,12 @@ function mqttCmdRenderHistory(){
     + ' = ' + mqttCmdEsc(h.value) + ' · ' + mqttCmdEsc(h.status) + '/' + mqttCmdEsc(h.code)
     + ' · ' + mqttCmdEsc(h.ms) + ' ms' + (h.replayed ? ' · 同 request_id 重发' : '') + '</div>'
   ).join('');
+}
+async function mqttCmdRefreshStatusOnly(){
+  try{
+    mqttCmdStatus = await GwApi.mqttCommandStatus();
+    mqttCmdRenderStatus();
+  }catch(e){ /* 保留旧状态，不覆盖发送结果 */ }
 }
 async function mqttCmdRefresh(){
   const box = $('#tbMqttCmdStatus');
@@ -161,6 +168,7 @@ async function mqttCmdSend(req, isResend, mode){
     mqttCmdRenderHistory();
   }finally{
     mqttCmdSetBusy(false);
+    mqttCmdRefreshStatusOnly();
   }
 }
 function mqttCmdBuildAndSend(){
@@ -197,7 +205,7 @@ function mqttCmdBuildAndSend(){
   const req = {
     version: 1,
     request_id: mqttCmdNewId('web'),
-    gw_id: st.gateway_id || 'gateway',
+    gw_id: st.gateway_id || '',
     op: 'write_points',
     ts: Date.now(),
     ttl_ms: ttl,

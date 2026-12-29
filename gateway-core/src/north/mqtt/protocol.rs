@@ -97,7 +97,9 @@ pub(crate) enum MqttEvent {
         qos: u8,
         retain: bool,
     },
-    /// 其它事件（Ping/Outgoing/SubscribeAck 等）
+    /// SUBACK：指令主题订阅是否被 Broker 接受（ok=false 时 detail 为拒绝原因）
+    SubAck { ok: bool, detail: String },
+    /// 其它事件（Ping/Outgoing 等）
     Other,
 }
 
@@ -144,6 +146,17 @@ fn map_v311_event(event: rumqttc::Event) -> MqttEvent {
         rumqttc::Event::Incoming(rumqttc::Incoming::PubRec(_)) => MqttEvent::PubRec,
         rumqttc::Event::Incoming(rumqttc::Incoming::PubComp(_)) => MqttEvent::PubComp,
         rumqttc::Event::Incoming(rumqttc::Incoming::Disconnect) => MqttEvent::Disconnect,
+        rumqttc::Event::Incoming(rumqttc::Incoming::SubAck(ack)) => {
+            let ok = !ack.return_codes.is_empty()
+                && ack
+                    .return_codes
+                    .iter()
+                    .all(|c| matches!(c, rumqttc::SubscribeReasonCode::Success(_)));
+            MqttEvent::SubAck {
+                ok,
+                detail: format!("{:?}", ack.return_codes),
+            }
+        }
         _ => MqttEvent::Other,
     }
 }
@@ -177,6 +190,19 @@ fn map_v5_event(event: rumqttc::v5::Event) -> MqttEvent {
         rumqttc::v5::Event::Incoming(rumqttc::v5::mqttbytes::v5::Packet::Disconnect(_)) => {
             MqttEvent::Disconnect
         }
+        rumqttc::v5::Event::Incoming(rumqttc::v5::mqttbytes::v5::Packet::SubAck(ack)) => {
+            let ok = !ack.return_codes.is_empty()
+                && ack.return_codes.iter().all(|c| {
+                    matches!(
+                        c,
+                        rumqttc::v5::mqttbytes::v5::SubscribeReasonCode::Success(_)
+                    )
+                });
+            MqttEvent::SubAck {
+                ok,
+                detail: format!("{:?}", ack.return_codes),
+            }
+        }
         _ => MqttEvent::Other,
     }
 }
@@ -198,6 +224,49 @@ mod tests {
         assert_eq!(
             to_v5_qos(QoS::ExactlyOnce),
             rumqttc::v5::mqttbytes::QoS::ExactlyOnce
+        );
+    }
+
+    #[test]
+    fn v311_suback_maps_success_and_failure() {
+        let ok = map_v311_event(rumqttc::Event::Incoming(rumqttc::Incoming::SubAck(
+            rumqttc::SubAck::new(
+                1,
+                vec![rumqttc::SubscribeReasonCode::Success(QoS::AtLeastOnce)],
+            ),
+        )));
+        assert!(matches!(ok, MqttEvent::SubAck { ok: true, .. }), "{ok:?}");
+        let fail = map_v311_event(rumqttc::Event::Incoming(rumqttc::Incoming::SubAck(
+            rumqttc::SubAck::new(1, vec![rumqttc::SubscribeReasonCode::Failure]),
+        )));
+        assert!(
+            matches!(fail, MqttEvent::SubAck { ok: false, .. }),
+            "{fail:?}"
+        );
+    }
+
+    #[test]
+    fn v5_suback_maps_success_and_failure() {
+        use rumqttc::v5::mqttbytes::v5::{SubAck as V5SubAck, SubscribeReasonCode};
+        use rumqttc::v5::mqttbytes::QoS as V5QoS;
+        let ok = map_v5_event(rumqttc::v5::Event::Incoming(
+            rumqttc::v5::mqttbytes::v5::Packet::SubAck(V5SubAck {
+                pkid: 1,
+                return_codes: vec![SubscribeReasonCode::Success(V5QoS::AtLeastOnce)],
+                properties: None,
+            }),
+        ));
+        assert!(matches!(ok, MqttEvent::SubAck { ok: true, .. }), "{ok:?}");
+        let fail = map_v5_event(rumqttc::v5::Event::Incoming(
+            rumqttc::v5::mqttbytes::v5::Packet::SubAck(V5SubAck {
+                pkid: 1,
+                return_codes: vec![SubscribeReasonCode::NotAuthorized],
+                properties: None,
+            }),
+        ));
+        assert!(
+            matches!(fail, MqttEvent::SubAck { ok: false, .. }),
+            "{fail:?}"
         );
     }
 }

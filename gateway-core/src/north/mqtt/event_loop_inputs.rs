@@ -36,6 +36,8 @@ pub(super) struct EventLoopInputs {
     pub(super) circuit_opened_at: Arc<std::sync::atomic::AtomicU64>,
     /// 反向控制：事件循环把指令 payload 投递给独立 worker（有界通道，不阻塞事件循环）
     pub(super) command_tx: Option<mpsc::Sender<Vec<u8>>>,
-    /// 反向控制：指令主题订阅状态（健康状态展示）
+    /// 反向控制：指令主题订阅状态（健康状态展示，收到 SUBACK 成功后置 true）
     pub(super) command_subscribed: Arc<std::sync::atomic::AtomicBool>,
+    /// 反向控制：指令主题订阅被 Broker 拒绝/请求失败的原因（成功或断连时清空）
+    pub(super) command_subscribe_error: Arc<parking_lot::RwLock<Option<String>>>,
 }

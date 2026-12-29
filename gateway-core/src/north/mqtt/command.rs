@@ -627,6 +627,11 @@ impl MqttClient {
             .load(std::sync::atomic::Ordering::Relaxed)
     }
 
+    /// 指令主题订阅失败原因（Broker 拒绝 SUBACK 或订阅请求发送失败）。
+    pub fn command_subscribe_error(&self) -> Option<String> {
+        self.command_subscribe_error.read().clone()
+    }
+
     /// 本地注入一条指令走同一管线（调试接口使用，不经过 broker）。
     pub async fn simulate_command(&self, payload: &[u8]) -> CommandResponse {
         self.command.handle(payload).await
@@ -642,6 +647,15 @@ impl MqttClient {
     pub async fn broker_loopback_command(&self, payload: &[u8]) -> Result<CommandResponse, String> {
         if !self.config.command.enabled {
             return Err("MQTT 反向控制未启用".to_string());
+        }
+        if !self.is_connected() {
+            return Err("MQTT 未连接，无法经 Broker 环回调试".to_string());
+        }
+        if !self.command_subscribed() {
+            return Err(match self.command_subscribe_error() {
+                Some(err) => format!("网关尚未成功订阅指令主题：{err}"),
+                None => "网关尚未完成指令主题订阅（可能正在连接或订阅中，请稍后重试）".to_string(),
+            });
         }
         if payload.len() > MAX_COMMAND_PAYLOAD_BYTES {
             return Err(format!(
@@ -733,7 +747,7 @@ impl MqttClient {
                 .map_err(|e| e.to_string());
         }
         let ack_id = next_ack_id(&self.ack_id_gen);
-        let (tx, _rx) = oneshot::channel();
+        let (tx, mut rx) = oneshot::channel();
         self.pending_ack.lock().push_back(PendingAckSlot {
             ack_id,
             data_id: 0,
@@ -741,19 +755,30 @@ impl MqttClient {
         });
         match self.client.publish(topic, qos, false, payload).await {
             Ok(_) => {
-                let pending_ack = self.pending_ack.clone();
-                let orphan_acks = self.orphan_acks.clone();
                 let ack_timeout = Duration::from_secs(self.config.ack_timeout_secs.unwrap_or(10));
-                tokio::spawn(async move {
-                    tokio::time::sleep(ack_timeout).await;
-                    if remove_slot_and_count_orphan(&pending_ack, &orphan_acks, ack_id) {
+                match tokio::time::timeout(ack_timeout, &mut rx).await {
+                    Ok(Ok(())) => Ok(()),
+                    Ok(Err(_)) => Err("MQTT 连接断开或发布确认通道关闭".to_string()),
+                    Err(_) => {
+                        let removed = remove_slot_and_count_orphan(
+                            &self.pending_ack,
+                            &self.orphan_acks,
+                            ack_id,
+                        );
+                        if !removed && rx.try_recv().is_ok() {
+                            // 超时与确认同时到达：槽位已被确认路径消费，视为成功
+                            return Ok(());
+                        }
                         tracing::warn!(
                             ack_id,
                             "mqtt side-channel ack timeout, slot reclaimed as orphan"
                         );
+                        Err(format!(
+                            "等待 Broker 确认超时（{}s 内未收到 PubAck/PubComp）",
+                            ack_timeout.as_secs()
+                        ))
                     }
-                });
-                Ok(())
+                }
             }
             Err(e) => {
                 remove_slot_by_ack_id(&self.pending_ack, ack_id);

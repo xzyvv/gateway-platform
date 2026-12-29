@@ -195,8 +195,10 @@ pub struct MqttClient {
     command_rx: parking_lot::Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
     /// 指令 worker task 句柄。
     command_handle: parking_lot::Mutex<Option<JoinHandle<()>>>,
-    /// 指令主题当前是否订阅成功（健康状态展示）。
+    /// 指令主题当前是否订阅成功（健康状态展示，收到 SUBACK 后更新）。
     command_subscribed: Arc<std::sync::atomic::AtomicBool>,
+    /// 指令主题订阅失败原因（Broker 拒绝 SUBACK 或订阅请求发送失败）。
+    command_subscribe_error: Arc<parking_lot::RwLock<Option<String>>>,
 }
 
 use broker::{parse_broker, BrokerScheme};

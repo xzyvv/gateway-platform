@@ -264,6 +264,8 @@ impl MqttClient {
         let (command_tx, command_rx) = mpsc::channel::<Vec<u8>>(COMMAND_CHANNEL_CAPACITY);
         let command_tx = config.command.enabled.then_some(command_tx);
         let command_subscribed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let command_subscribe_error: Arc<parking_lot::RwLock<Option<String>>> =
+            Arc::new(parking_lot::RwLock::new(None));
 
         // 启动事件循环（实现见 event_loop::run_event_loop）
         let eventloop_handle = crate::engine::supervision::spawn_catch_unwind(
@@ -289,6 +291,7 @@ impl MqttClient {
                 circuit_opened_at: circuit_opened_at.clone(),
                 command_tx,
                 command_subscribed: command_subscribed.clone(),
+                command_subscribe_error: command_subscribe_error.clone(),
             }),
         );
 
@@ -328,6 +331,7 @@ impl MqttClient {
             command_rx: parking_lot::Mutex::new(Some(command_rx)),
             command_handle: parking_lot::Mutex::new(None),
             command_subscribed,
+            command_subscribe_error,
         })
     }
 
