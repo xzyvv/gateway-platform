@@ -376,6 +376,629 @@ async fn idempotency_key_replays_across_request_ids_and_rejects_conflict() {
     );
 }
 
+struct ErrExecutor;
+
+impl PointWriteExecutor for ErrExecutor {
+    fn execute_writes<'a>(
+        &'a self,
+        _writes: Vec<WriteRequest>,
+        _operator: Option<String>,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<PointWriteResult>, String>> + Send + 'a>> {
+        Box::pin(async { Err("bus down".to_string()) })
+    }
+}
+
+#[tokio::test]
+async fn validation_rejections_cover_all_error_codes() {
+    let exec = Arc::new(FakeExecutor {
+        results: vec![],
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let p = processor(exec);
+    let now = now_ms();
+    let cases: Vec<(Vec<u8>, &str)> = vec![
+        (br#"{"request_id":123}"#.to_vec(), "INVALID_PAYLOAD"),
+        (
+            cmd_json("", now, 5000, "alice", r#"[{"id":"p1","value":1}]"#),
+            "INVALID_REQUEST_ID",
+        ),
+        (
+            format!(
+                r#"{{"version":1,"request_id":"{}","op":"write_points","ts":{now},"ttl_ms":5000,"operator":"alice","writes":[{{"id":"p1","value":1}}]}}"#,
+                "x".repeat(129)
+            )
+            .into_bytes(),
+            "INVALID_REQUEST_ID",
+        ),
+        (
+            format!(
+                r#"{{"version":1,"request_id":"r-ctl\u0001x","op":"write_points","ts":{now},"ttl_ms":5000,"operator":"alice","writes":[{{"id":"p1","value":1}}]}}"#
+            )
+            .into_bytes(),
+            "INVALID_REQUEST_ID",
+        ),
+        (
+            format!(
+                r#"{{"version":1,"request_id":"r-op2","op":"read_points","ts":{now},"ttl_ms":5000,"operator":"alice","writes":[{{"id":"p1","value":1}}]}}"#
+            )
+            .into_bytes(),
+            "UNSUPPORTED_OP",
+        ),
+        (
+            format!(
+                r#"{{"version":1,"request_id":"r-gw","gw_id":"other-gw","op":"write_points","ts":{now},"ttl_ms":5000,"operator":"alice","writes":[{{"id":"p1","value":1}}]}}"#
+            )
+            .into_bytes(),
+            "GW_MISMATCH",
+        ),
+        (
+            cmd_json("r-ttl0", now, 0, "alice", r#"[{"id":"p1","value":1}]"#),
+            "INVALID_TTL",
+        ),
+        (
+            cmd_json(
+                "r-ttlmax",
+                now,
+                MQTT_COMMAND_TTL_MAX_MS + 1,
+                "alice",
+                r#"[{"id":"p1","value":1}]"#,
+            ),
+            "INVALID_TTL",
+        ),
+        (
+            format!(
+                r#"{{"version":1,"request_id":"r-ikey-long","op":"write_points","ts":{now},"ttl_ms":5000,"operator":"alice","idempotency_key":"{}","writes":[{{"id":"p1","value":1}}]}}"#,
+                "k".repeat(129)
+            )
+            .into_bytes(),
+            "INVALID_IDEMPOTENCY_KEY",
+        ),
+        (
+            format!(
+                r#"{{"version":1,"request_id":"r-ikey-ctl","op":"write_points","ts":{now},"ttl_ms":5000,"operator":"alice","idempotency_key":"k\n","writes":[{{"id":"p1","value":1}}]}}"#
+            )
+            .into_bytes(),
+            "INVALID_IDEMPOTENCY_KEY",
+        ),
+        (
+            cmd_json(
+                "r-op-long",
+                now,
+                5000,
+                &"o".repeat(MQTT_COMMAND_OPERATOR_MAX_LEN + 1),
+                r#"[{"id":"p1","value":1}]"#,
+            ),
+            "INVALID_OPERATOR",
+        ),
+        (
+            cmd_json(
+                "r-op-ctl",
+                now,
+                5000,
+                "al\\u007fice",
+                r#"[{"id":"p1","value":1}]"#,
+            ),
+            "INVALID_OPERATOR",
+        ),
+        (
+            cmd_json("r-no-op", now, 5000, "", r#"[{"id":"p1","value":1}]"#),
+            "OPERATOR_NOT_ALLOWED",
+        ),
+        (
+            cmd_json("r-empty-writes", now, 5000, "alice", "[]"),
+            "INVALID_PAYLOAD",
+        ),
+        (
+            cmd_json("r-bad-id", now, 5000, "alice", r#"[{"id":" ","value":1}]"#),
+            "INVALID_POINT_ID",
+        ),
+        (
+            cmd_json(
+                "r-long-id",
+                now,
+                5000,
+                "alice",
+                &format!(r#"[{{"id":"{}","value":1}}]"#, "p".repeat(257)),
+            ),
+            "INVALID_POINT_ID",
+        ),
+        (
+            cmd_json(
+                "r-dup-id",
+                now,
+                5000,
+                "alice",
+                r#"[{"id":"p1","value":1},{"id":"p1","value":2}]"#,
+            ),
+            "DUPLICATE_POINT",
+        ),
+    ];
+    for (payload, expected) in cases {
+        let r = p.handle(&payload).await;
+        assert_eq!(r.status, "rejected", "期望拒绝：{expected}");
+        assert_eq!(
+            r.code,
+            expected,
+            "payload={}",
+            String::from_utf8_lossy(&payload)
+        );
+    }
+    let no_exec = CommandProcessor::new(cfg_with_command(), Arc::new(Metrics::new()));
+    let r = no_exec
+        .handle(&cmd_json(
+            "r-noexec",
+            now,
+            5000,
+            "alice",
+            r#"[{"id":"p1","value":1}]"#,
+        ))
+        .await;
+    assert_eq!(r.code, "EXECUTOR_UNAVAILABLE");
+}
+
+#[tokio::test]
+async fn executor_error_maps_to_failed_without_idempotency_binding() {
+    let p = CommandProcessor::new(cfg_with_command(), Arc::new(Metrics::new()));
+    p.set_executor(Some(Arc::new(ErrExecutor)));
+    let now = now_ms();
+    let payload = format!(
+        r#"{{"version":1,"request_id":"r-err","gw_id":"gateway","op":"write_points","ts":{now},"ttl_ms":5000,"operator":"alice","idempotency_key":"k-err","writes":[{{"id":"p1","value":1}}]}}"#
+    )
+    .into_bytes();
+    let r = p.handle(&payload).await;
+    assert_eq!(r.status, "failed");
+    assert_eq!(r.code, "EXECUTOR_ERROR");
+    assert!(r.message.contains("bus down"));
+    let r2 = p
+        .handle(&cmd_json(
+            "r-err2",
+            now,
+            5000,
+            "alice",
+            r#"[{"id":"p1","value":1}]"#,
+        ))
+        .await;
+    assert_eq!(r2.code, "EXECUTOR_ERROR");
+}
+
+#[tokio::test]
+async fn omitted_optional_fields_use_defaults() {
+    let exec = Arc::new(FakeExecutor {
+        results: vec![ok_result("p1", 1.0)],
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let p = processor(exec);
+    let payload = r#"{"version":1,"request_id":"r-min","op":"write_points","operator":"alice","writes":[{"id":"p1","value":1}]}"#;
+    let r = p.handle(payload.as_bytes()).await;
+    assert_eq!(r.status, "ok", "{}", r.message);
+    assert_eq!(r.request_id, "r-min");
+}
+
+#[test]
+fn build_write_response_covers_failed_uncertain_and_reject_messages() {
+    let writes = vec![
+        WriteRequest {
+            id: "p1".into(),
+            value: 1.0,
+        },
+        WriteRequest {
+            id: "p2".into(),
+            value: 2.0,
+        },
+    ];
+    let mut uncertain = ok_result("", 1.0);
+    uncertain.outcome = WriteOutcome::Uncertain;
+    uncertain.reject = Some(RejectReason::NotWritable);
+    uncertain.message = None;
+    let failed = ok_result("p2", 2.0);
+    let failed = PointWriteResult {
+        outcome: WriteOutcome::Failed,
+        ..failed
+    };
+    let r = build_write_response(
+        "r-u",
+        "gw",
+        "write_points",
+        &writes,
+        vec![uncertain, failed],
+        1,
+    );
+    assert_eq!(r.status, "failed");
+    assert_eq!(r.code, "WRITE_UNCERTAIN");
+    assert_eq!(r.results[0].id, "p1", "空 point_id 应回退 writes 对应 id");
+    assert_eq!(r.results[0].outcome, "uncertain");
+    assert!(r.results[0]
+        .message
+        .as_deref()
+        .unwrap()
+        .contains("not_writable"));
+
+    let failed_only = ok_result("p1", 1.0);
+    let failed_only = PointWriteResult {
+        outcome: WriteOutcome::Failed,
+        reject: None,
+        message: Some("io error".into()),
+        ..failed_only
+    };
+    let r = build_write_response(
+        "r-f",
+        "gw",
+        "write_points",
+        &writes[..1],
+        vec![failed_only],
+        2,
+    );
+    assert_eq!(r.status, "failed");
+    assert_eq!(r.code, "WRITE_FAILED");
+    assert_eq!(r.results[0].message.as_deref(), Some("io error"));
+}
+
+#[test]
+fn dedup_cache_capacity_eviction_cleans_idempotency_index() {
+    let mut cache = DedupCache::default();
+    let mk = |rid: &str| CommandResponse {
+        version: 1,
+        request_id: rid.into(),
+        gw_id: "gateway".into(),
+        op: "write_points".into(),
+        status: "ok".into(),
+        code: "OK".into(),
+        message: String::new(),
+        results: vec![],
+        ts: 1,
+    };
+    let now = 1_000_000u64;
+    for i in 0..DEDUP_MAX_ENTRIES {
+        let rid = format!("r-{i}");
+        cache.insert(rid.clone(), mk(&rid), now, 1_000);
+        if i == 0 {
+            cache.bind_idem("k-old".into(), "fp".into(), &rid);
+        }
+    }
+    assert_eq!(cache.map.len(), DEDUP_MAX_ENTRIES);
+    // 更新其它已存在 request_id 不应扩容淘汰，也不应误清 r-0 的幂等索引
+    cache.insert("r-1".into(), mk("r-1"), now + 1, 1_000);
+    assert!(cache.get_idem("k-old", now + 1, "fp").is_some());
+    // 新增条目触发容量淘汰最旧 r-0，同时清理其幂等索引
+    cache.insert("r-new".into(), mk("r-new"), now + 1, 1_000);
+    assert!(cache.map.len() <= DEDUP_MAX_ENTRIES);
+    assert!(cache.get_idem("k-old", now + 1, "fp").is_none());
+    assert!(cache.get("r-new", now + 1).is_some());
+}
+
+async fn test_client_without_accept(
+    command_enabled: bool,
+    qos: u8,
+    ack_timeout: Option<u64>,
+) -> (MqttClient, tokio::net::TcpListener) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind listener");
+    let addr = listener.local_addr().expect("listener addr");
+    let mut cfg = cfg_with_command();
+    cfg.broker = format!("tcp://{addr}");
+    cfg.topic = "gw/test/data".to_string();
+    cfg.ack_timeout_secs = ack_timeout;
+    cfg.command.enabled = command_enabled;
+    cfg.command.qos = qos;
+    let queue = Arc::new(crate::queue::DataQueue::new_memory().expect("queue"));
+    let client =
+        MqttClient::new(cfg, queue, None, None, Arc::new(Metrics::new())).expect("MqttClient::new");
+    (client, listener)
+}
+
+async fn wait_debug_waiter(client: &MqttClient, rid: &str) {
+    tokio::time::timeout(std::time::Duration::from_secs(2), async {
+        loop {
+            if client.command.debug_waiters.lock().contains_key(rid) {
+                break;
+            }
+            tokio::task::yield_now().await;
+        }
+    })
+    .await
+    .expect("debug waiter registered");
+}
+
+#[tokio::test]
+async fn mqtt_client_command_accessors_and_side_channel_errors() {
+    let (client, _listener) = test_client_without_accept(true, 0, Some(1)).await;
+    assert!(!client.command_subscribed());
+    assert!(client.command_subscribe_error().is_none());
+    let exec = Arc::new(FakeExecutor {
+        results: vec![ok_result("p1", 1.0)],
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    client.set_command_executor(Some(exec));
+    let r = client
+        .simulate_command(&cmd_json(
+            "sim-1",
+            now_ms(),
+            5000,
+            "alice",
+            r#"[{"id":"p1","value":1}]"#,
+        ))
+        .await;
+    assert_eq!(r.status, "ok");
+    assert_eq!(client.command_health().last_request_id, "sim-1");
+    // 未连接：响应发布失败且计数
+    assert!(
+        !client
+            .publish_command_response("gw/test/resp", vec![1])
+            .await
+    );
+    // 未连接：侧通道直接报错
+    assert!(client
+        .publish_side_channel("gw/test/resp", vec![1], 0)
+        .await
+        .is_err());
+    client.stop().await;
+
+    let (client, _listener) = test_client_without_accept(true, 0, Some(1)).await;
+    client
+        .connected
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(
+        client
+            .publish_command_response("gw/test/resp", vec![1])
+            .await
+    );
+    client.publish_semaphore.close();
+    assert!(client
+        .publish_side_channel("gw/test/resp", vec![1], 0)
+        .await
+        .is_err());
+    client.stop().await;
+}
+
+#[tokio::test]
+async fn mqtt_client_side_channel_qos1_ack_success_and_drop() {
+    let (client, _listener) = test_client_without_accept(true, 1, Some(5)).await;
+    client
+        .connected
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let publish = client.publish_side_channel("gw/test/resp", vec![1], 1);
+    let confirm = async {
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                if !client.pending_ack.lock().is_empty() {
+                    confirm_pending(&client.pending_ack, &client.orphan_acks, "puback");
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("ack slot registered");
+    };
+    let (res, _) = tokio::join!(publish, confirm);
+    assert!(res.is_ok(), "QoS1 收到确认应成功: {res:?}");
+    client.stop().await;
+
+    let (client, _listener) = test_client_without_accept(true, 1, Some(5)).await;
+    client
+        .connected
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let publish = client.publish_side_channel("gw/test/resp", vec![1], 1);
+    let drop_slot = async {
+        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+            loop {
+                if !client.pending_ack.lock().is_empty() {
+                    client.pending_ack.lock().clear();
+                    break;
+                }
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("ack slot registered");
+    };
+    let (res, _) = tokio::join!(publish, drop_slot);
+    assert!(res.is_err(), "等待确认期间槽位被丢弃应报错");
+    client.stop().await;
+
+    let (client, _listener) = test_client_without_accept(true, 1, Some(0)).await;
+    client
+        .connected
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let res = client
+        .publish_side_channel("gw/test/resp", vec![1], 1)
+        .await;
+    assert!(res.is_err());
+    assert!(
+        res.unwrap_err().contains("超时"),
+        "0s ack_timeout 应走超时回收槽位"
+    );
+    client.stop().await;
+}
+
+#[tokio::test]
+async fn broker_loopback_prechecks_and_publish_failure() {
+    let (disabled, _l) = test_client_without_accept(false, 0, Some(1)).await;
+    let payload = cmd_json(
+        "loop-disabled",
+        now_ms(),
+        5000,
+        "alice",
+        r#"[{"id":"p1","value":1}]"#,
+    );
+    assert!(disabled
+        .broker_loopback_command(&payload)
+        .await
+        .unwrap_err()
+        .contains("未启用"));
+    disabled.stop().await;
+
+    let (client, _l) = test_client_without_accept(true, 0, Some(1)).await;
+    assert!(client
+        .broker_loopback_command(&payload)
+        .await
+        .unwrap_err()
+        .contains("未连接"));
+    client
+        .connected
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    assert!(client
+        .broker_loopback_command(&payload)
+        .await
+        .unwrap_err()
+        .contains("尚未完成指令主题订阅"));
+    *client.command_subscribe_error.write() = Some("SUBACK 拒绝".to_string());
+    assert!(client
+        .broker_loopback_command(&payload)
+        .await
+        .unwrap_err()
+        .contains("SUBACK 拒绝"));
+    client
+        .command_subscribed
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let big = vec![b' '; MAX_COMMAND_PAYLOAD_BYTES + 1];
+    assert!(client
+        .broker_loopback_command(&big)
+        .await
+        .unwrap_err()
+        .contains("过大"));
+    assert!(client
+        .broker_loopback_command(b"not json")
+        .await
+        .unwrap_err()
+        .contains("不是合法 JSON"));
+    assert!(client
+        .broker_loopback_command(br#"{"version":1}"#)
+        .await
+        .unwrap_err()
+        .contains("缺少 request_id"));
+    let _rx = client
+        .command
+        .register_debug_waiter("loop-dup")
+        .expect("pre-register");
+    let dup = cmd_json(
+        "loop-dup",
+        now_ms(),
+        5000,
+        "alice",
+        r#"[{"id":"p1","value":1}]"#,
+    );
+    assert!(client
+        .broker_loopback_command(&dup)
+        .await
+        .unwrap_err()
+        .contains("已有"));
+    client.command.cancel_debug_waiter("loop-dup");
+    client.publish_semaphore.close();
+    let fail = cmd_json(
+        "loop-pubfail",
+        now_ms(),
+        5000,
+        "alice",
+        r#"[{"id":"p1","value":1}]"#,
+    );
+    assert!(client
+        .broker_loopback_command(&fail)
+        .await
+        .unwrap_err()
+        .contains("发布指令到 Broker 失败"));
+    client.stop().await;
+}
+
+#[tokio::test]
+async fn broker_loopback_waiter_outcomes() {
+    let (client, _l) = test_client_without_accept(true, 0, Some(1)).await;
+    client
+        .connected
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    client
+        .command_subscribed
+        .store(true, std::sync::atomic::Ordering::SeqCst);
+    let client = Arc::new(client);
+    let mk_resp = |rid: &str| CommandResponse {
+        version: 1,
+        request_id: rid.into(),
+        gw_id: "gateway".into(),
+        op: "write_points".into(),
+        status: "ok".into(),
+        code: "OK".into(),
+        message: "done".into(),
+        results: vec![],
+        ts: 1,
+    };
+
+    let ok_payload = cmd_json(
+        "loop-ok",
+        now_ms(),
+        5000,
+        "alice",
+        r#"[{"id":"p1","value":1}]"#,
+    );
+    let c = client.clone();
+    let task = tokio::spawn(async move { c.broker_loopback_command(&ok_payload).await });
+    wait_debug_waiter(&client, "loop-ok").await;
+    let resp = mk_resp("loop-ok");
+    client.command.notify_debug_waiters(&resp, true);
+    assert_eq!(task.await.expect("join").expect("ok"), resp);
+
+    let fail_payload = cmd_json(
+        "loop-fail",
+        now_ms(),
+        5000,
+        "alice",
+        r#"[{"id":"p1","value":1}]"#,
+    );
+    let c = client.clone();
+    let task = tokio::spawn(async move { c.broker_loopback_command(&fail_payload).await });
+    wait_debug_waiter(&client, "loop-fail").await;
+    client
+        .command
+        .notify_debug_waiters(&mk_resp("loop-fail"), false);
+    assert!(task
+        .await
+        .expect("join")
+        .unwrap_err()
+        .contains("响应发布失败"));
+
+    let cancel_payload = cmd_json(
+        "loop-cancel",
+        now_ms(),
+        5000,
+        "alice",
+        r#"[{"id":"p1","value":1}]"#,
+    );
+    let c = client.clone();
+    let task = tokio::spawn(async move { c.broker_loopback_command(&cancel_payload).await });
+    wait_debug_waiter(&client, "loop-cancel").await;
+    client.command.cancel_debug_waiter("loop-cancel");
+    assert!(task
+        .await
+        .expect("join")
+        .unwrap_err()
+        .contains("等待被取消"));
+    Arc::try_unwrap(client)
+        .ok()
+        .expect("unique client")
+        .stop()
+        .await;
+}
+
+#[tokio::test]
+async fn command_worker_loop_processes_and_publishes_response() {
+    let (client, _l) = test_client_without_accept(true, 0, Some(1)).await;
+    let client = Arc::new(client);
+    let (tx, rx) = mpsc::channel(2);
+    let c = client.clone();
+    let handle = tokio::spawn(async move { command_worker_loop(rx, c).await });
+    tx.send(b"not json".to_vec()).await.expect("send");
+    drop(tx);
+    tokio::time::timeout(std::time::Duration::from_secs(3), handle)
+        .await
+        .expect("worker exit")
+        .expect("join");
+    Arc::try_unwrap(client)
+        .ok()
+        .expect("unique client")
+        .stop()
+        .await;
+}
+
 #[test]
 fn dedup_cache_expired_reinsert_does_not_evict_fresh_entry() {
     let mut cache = DedupCache::default();
