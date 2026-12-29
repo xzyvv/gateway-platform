@@ -124,9 +124,15 @@ pub struct PointTemplate {
     /// 数据类型
     #[serde(default)]
     pub data_type: Option<String>,
-    /// Modbus 默认寄存器地址
+    /// Modbus 默认寄存器地址 / IEC101/104 信息对象地址 (IOA)
     #[serde(default)]
     pub default_address: Option<u16>,
+    /// 原生协议（BACnet/IP、S7、MC、OPC UA）点位地址原文
+    ///
+    /// IEC101/104 的 IOA 仍存放在 `default_address`（数值），这里只承载无法用
+    /// u16 表示的协议地址（如 `analog-input:1`、`DB1.DBD0`、`D100`、`ns=2;s=Temperature`）。
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub address: Option<String>,
     /// DLT645/CJT188 数据标识
     #[serde(default)]
     pub data_id: Option<String>,
@@ -790,6 +796,11 @@ impl TemplateManager {
             // Modbus 实际按 `address_num`（0 基偏移）+ 功能码寻址，`address` 只是给
             // 人看的 5 位展示串。此前统一写 `device.address`（从站地址），列表里
             // 同一设备的点位全显示成同一个从站地址，现场按界面排查会走偏。
+            let native_address = pt
+                .address
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty());
             let address = if device.protocol.eq_ignore_ascii_case("modbus") {
                 modbus_display_address(pt.function_code, address_num).unwrap_or_else(|| {
                     // 偏移超出 5 位串表达范围（> 9998）：退回偏移数字，至少不丢信息
@@ -805,6 +816,9 @@ impl TemplateManager {
                 address_num
                     .map(|a| a.to_string())
                     .unwrap_or_else(|| device.address.clone())
+            } else if let Some(addr) = native_address {
+                // BACnet / S7 / MC / OPC UA：点位级协议地址优先，缺省才回落到设备地址
+                addr.to_string()
             } else {
                 device.address.clone()
             };
@@ -988,6 +1002,7 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
         let mut modbus_seen: HashMap<String, &str> = HashMap::new();
         let mut di_seen: HashMap<String, &str> = HashMap::new();
         let mut ioa_seen: HashMap<u16, &str> = HashMap::new();
+        let mut native_addr_seen: HashMap<String, &str> = HashMap::new();
         for pt in &t.points {
             if proto_lc == "modbus" {
                 if let Some(addr) = pt.default_address {
@@ -1019,6 +1034,21 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
                     if let Some(prev) = ioa_seen.insert(addr, pt.name.as_str()) {
                         return Err(GatewayError::Config(format!(
                             "template '{}' point '{}': default_address {} 与 point '{}' 重复（同 IOA）",
+                            t.name, pt.name, addr, prev
+                        )));
+                    }
+                }
+            } else if matches!(proto_lc.as_str(), "bacnet" | "s7comm" | "mc" | "opcua") {
+                if let Some(addr) = pt
+                    .address
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|s| !s.is_empty())
+                {
+                    let key = addr.to_ascii_lowercase();
+                    if let Some(prev) = native_addr_seen.insert(key, pt.name.as_str()) {
+                        return Err(GatewayError::Config(format!(
+                            "template '{}' point '{}': address '{}' 与 point '{}' 重复（同协议地址）",
                             t.name, pt.name, addr, prev
                         )));
                     }
@@ -1082,7 +1112,13 @@ fn validate_template(t: &DeviceTemplate) -> GatewayResult<()> {
             id: pt.name.clone(),
             bus: String::new(),
             protocol: t.protocol.clone(),
-            address: "1".into(),
+            address: pt
+                .address
+                .as_deref()
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .unwrap_or("1")
+                .to_string(),
             address_num: pt.default_address,
             data_id: pt.data_id.clone(),
             function_code: pt.function_code,

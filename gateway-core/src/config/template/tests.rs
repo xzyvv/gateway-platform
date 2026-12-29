@@ -24,6 +24,7 @@ fn build_template() -> DeviceTemplate {
             unit: String::new(),
             data_type: None,
             default_address: Some(0),
+            address: None,
             data_id: None,
             function_code: None,
             register_count: None,
@@ -343,6 +344,48 @@ fn iec_templates_require_unique_default_address() {
         let err = super::validate_template(&dup).expect_err("IEC 模板同 IOA 重复必须被拒");
         assert!(err.to_string().contains("重复"), "{err}");
     }
+}
+
+/// 原生协议（OPC UA 等）模板点位使用 `address` 字符串寻址：展开后必须保留
+/// 每个点位自己的协议地址，且同模板内地址重复要被拒。
+#[test]
+fn native_template_address_expands_and_rejects_duplicates() {
+    let dir = tempfile::tempdir().expect("create temp dir");
+    let mut tpl = build_template();
+    tpl.protocol = "opcua".into();
+    tpl.points = vec![
+        PointTemplate {
+            name: "temp".into(),
+            default_address: None,
+            address: Some("ns=2;s=Temperature".into()),
+            data_type: Some("float".into()),
+            ..tpl.points[0].clone()
+        },
+        PointTemplate {
+            name: "pressure".into(),
+            default_address: None,
+            address: Some("ns=2;s=Pressure".into()),
+            data_type: Some("float".into()),
+            ..tpl.points[0].clone()
+        },
+    ];
+    std::fs::write(
+        dir.path().join("tpl.json"),
+        serde_json::to_string(&tpl).expect("serialize template"),
+    )
+    .expect("write template");
+
+    let mgr = TemplateManager::new(dir.path().to_str().unwrap(), "");
+    let mut dev = build_device("opc-dev", "1");
+    dev.protocol = "opcua".into();
+    let points = mgr.expand_devices(&[dev]).expect("opcua 模板应能展开");
+    let addresses: Vec<&str> = points.iter().map(|p| p.address.as_str()).collect();
+    assert_eq!(addresses, vec!["ns=2;s=Temperature", "ns=2;s=Pressure"]);
+
+    let mut dup = tpl.clone();
+    dup.points[1].address = Some("ns=2;s=temperature".into());
+    let err = super::validate_template(&dup).expect_err("原生协议地址重复必须被拒");
+    assert!(err.to_string().contains("重复"), "{err}");
 }
 
 /// 历史别名（uint16/float/double）在加载时统一成规范名，只影响 Modbus。

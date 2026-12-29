@@ -233,7 +233,7 @@
     });
   }
 
-  /* 后端设备模板 / 模板点位 → 前端 pointTemplates（只读展示用） */
+  /* 后端设备模板 / 模板点位 → 前端 pointTemplates（所有协议统一可编辑） */
   function applyTemplates(tpls){
     /* 历史内置空模板已移除；若存量自定义目录仍有同名模板，模板页不再展示，避免误以为仍是系统内置 */
     const rawList = Array.isArray(tpls) ? tpls : [];
@@ -244,7 +244,6 @@
     pointTemplates.length = 0;
     list.forEach((t, ti) => {
       const protoCodeVal = protocolCode(t.protocol);
-      const tplEditable = ['modbus','dlt645','cjt188'].indexOf(protoCodeVal) >= 0;
       const tplNative = isNativeProtocolCode(protoCodeVal);
       const tplId = 'be:' + asText(t.name || ('tpl-' + (ti + 1)));
       state.templateRawById.set(tplId, t);
@@ -257,7 +256,6 @@
         name: asText(t.name || ('模板 ' + (ti + 1))),
         vendor: asText(t.vendor), model: asText(t.model),
         proto: protoCodeVal,
-        _readonly: !tplEditable,
         meterType: meterTypeVal,
         pt: String(isFinite(tplPt) && tplPt > 0 ? tplPt : '1'),
         ct: String(isFinite(tplCt) && tplCt > 0 ? tplCt : '1'),

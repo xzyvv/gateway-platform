@@ -181,45 +181,46 @@ function nativeAddrLabelOf(proto){
   const a = (typeof protoAdapterMeta === 'function' ? protoAdapterMeta(proto) : {});
   return a.addrLabel || '协议地址';
 }
-function checkNativeAddr(devId, proto, raw, excludeName){
+/* 原生协议点位地址格式校验（纯函数，供点位抽屉与模板页共用）；合法返回空串 */
+function nativeAddrFormatError(proto, raw){
   const addr = String(raw == null ? '' : raw).trim();
   const label = nativeAddrLabelOf(proto);
-  if(!addr || addr === '—') return {err:'请填写' + label};
+  if(!addr || addr === '—') return '请填写' + label;
   if(proto === 'iec101' || proto === 'iec104'){
-    if(!/^\d+$/.test(addr) || Number(addr) > 16777215) return {err:label + '必须是 0 ~ 16777215 的十进制整数'};
+    if(!/^\d+$/.test(addr) || Number(addr) > 16777215) return label + '必须是 0 ~ 16777215 的十进制整数';
   }else if(proto === 's7comm'){
     const s = addr.toUpperCase();
     let m, typeChar, offsetStr, bit;
     if(s.indexOf('DB') === 0){
       m = /^DB(\d+)\.DB([XBWD])(\d+)(?:\.(\d+))?$/.exec(s);
-      if(!m) return {err:'PLC 地址格式示例：DB1.DBD0 / DB1.DBX0.1 / MW10 / I0.0'};
-      if(Number(m[1]) > 65535) return {err:'S7 DB 号必须在 0 ~ 65535 之间'};
+      if(!m) return 'PLC 地址格式示例：DB1.DBD0 / DB1.DBX0.1 / MW10 / I0.0';
+      if(Number(m[1]) > 65535) return 'S7 DB 号必须在 0 ~ 65535 之间';
       typeChar = m[2]; offsetStr = m[3]; bit = m[4];
     }else{
       m = /^([IQM])([BWD])?(\d+)(?:\.(\d+))?$/.exec(s);
-      if(!m) return {err:'PLC 地址格式示例：DB1.DBD0 / MW10 / I0.0'};
+      if(!m) return 'PLC 地址格式示例：DB1.DBD0 / MW10 / I0.0';
       typeChar = m[2] || 'X'; offsetStr = m[3]; bit = m[4];
     }
-    if(Number(offsetStr) > 2097151) return {err:'S7 字节偏移必须在 0 ~ 2097151 之间'};
+    if(Number(offsetStr) > 2097151) return 'S7 字节偏移必须在 0 ~ 2097151 之间';
     if(bit !== undefined){
-      if(typeChar !== 'X') return {err:'只有位地址（DBX / I / Q / M）允许 .位号'};
-      if(Number(bit) > 7) return {err:'S7 位号必须在 0 ~ 7 之间'};
+      if(typeChar !== 'X') return '只有位地址（DBX / I / Q / M）允许 .位号';
+      if(Number(bit) > 7) return 'S7 位号必须在 0 ~ 7 之间';
     }
   }else if(proto === 'bacnet'){
     const m = /^([A-Za-z0-9_-]+):(\d+)$/.exec(addr);
-    if(!m) return {err:'对象地址格式示例：analog-input:1（对象类型:实例号）'};
+    if(!m) return '对象地址格式示例：analog-input:1（对象类型:实例号）';
     const named = ['analog-input','ai','analog-output','ao','analog-value','av',
       'binary-input','bi','binary-output','bo','binary-value','bv'];
     const t = m[1].toLowerCase();
     if(named.indexOf(t) < 0 && (!/^\d+$/.test(t) || Number(t) > 1023)){
-      return {err:'BACnet 对象类型必须为 analog-input 等标准类型或 0 ~ 1023 的数字'};
+      return 'BACnet 对象类型必须为 analog-input 等标准类型或 0 ~ 1023 的数字';
     }
-    if(Number(m[2]) > 4194303) return {err:'BACnet 实例号必须在 0 ~ 4194303 之间'};
+    if(Number(m[2]) > 4194303) return 'BACnet 实例号必须在 0 ~ 4194303 之间';
   }else if(proto === 'mc'){
     const prefixes = ['SM','SD','ZR','TN','CN','X','Y','M','L','F','V','B','D','W','R','Z','T','C'];
     const m = /^([A-Za-z]{1,2})(\d+)$/.exec(addr);
-    if(!m || prefixes.indexOf(m[1].toUpperCase()) < 0) return {err:'软元件地址示例：D100 / M10 / ZR1000'};
-    if(Number(m[2]) > 16777215) return {err:'软元件编号必须在 0 ~ 16777215 之间'};
+    if(!m || prefixes.indexOf(m[1].toUpperCase()) < 0) return '软元件地址示例：D100 / M10 / ZR1000';
+    if(Number(m[2]) > 16777215) return '软元件编号必须在 0 ~ 16777215 之间';
   }else if(proto === 'opcua'){
     let ok = false;
     if(addr.indexOf('ns=') === 0){
@@ -239,8 +240,14 @@ function checkNativeAddr(devId, proto, raw, excludeName){
         ok = /^\d+$/.test(nsPart) && Number(nsPart) <= 65535 && idPart !== '';
       }
     }
-    if(!ok) return {err:'Node ID 格式示例：ns=2;s=Temperature 或 ns=2;i=1001'};
+    if(!ok) return 'Node ID 格式示例：ns=2;s=Temperature 或 ns=2;i=1001';
   }
+  return '';
+}
+function checkNativeAddr(devId, proto, raw, excludeName){
+  const addr = String(raw == null ? '' : raw).trim();
+  const err = nativeAddrFormatError(proto, addr);
+  if(err) return {err:err};
   const key = addr.toLowerCase();
   const hit = (devicePoints[devId] || []).find(p => !p.virt && p.name !== excludeName
     && String(p.addr || '').trim().toLowerCase() === key);

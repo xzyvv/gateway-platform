@@ -1708,12 +1708,13 @@ async function testDebtFixesRound5() {
     assert.ok(seg.includes('Object.keys(devicePoints).forEach(id => (devicePoints[id] || []).forEach'), 'devSel 为空时未校验 ptSel');
   });
 
-  check('round5-19：原生协议模板导入/归一化保留协议与只读属性', () => {
+  check('round5-19：原生协议模板导入/归一化保留协议且全部可配置', () => {
     const tpl = read('tpl.js');
     assert.ok(tpl.includes('function tplNormalizeProto(proto)') && tpl.includes('function tplIsNativeProto(proto)'), '缺少原生协议模板识别');
     assert.ok(extractFn(tpl, 'tplNormPoint').includes('function tplNormPoint(tp, proto)') && extractFn(tpl, 'tplNormPoint').includes('normPoint(Object.assign({}, tp, {name: name}), proto)'), '模板点位归一未传协议');
     assert.ok(tpl.includes('const proto = tplNormalizeProto(t.proto);') && tpl.includes('tplNormPoint(tp, proto)'), '模板导入仍回退 Modbus');
-    assert.ok(tpl.includes('if(t._readonly || native) tplObj._readonly = true;'), '导入后丢失原生模板只读属性');
+    assert.ok(!tpl.includes('tplObj._readonly = true'), '原生协议模板导入仍被标记只读');
+    assert.ok(!tpl.includes('tplReadonlyBlock'), '模板页仍存在只读拦截');
     const ctx = vm.createContext({
       TPL_PROTOS: [{code:'modbus'},{code:'cjt188'},{code:'dlt645'}],
       TPL_NATIVE_PROTO_NAMES: {iec104:'IEC 104', s7comm:'西门子 S7'},
@@ -2658,11 +2659,12 @@ async function testSouthConfigFixes() {
 
   check('南向配置：原生协议地址前端校验与后端解析边界一致（BACnet/MC/OPC UA）', () => {
     const pdSrc = read('point-drawer.js');
+    const fmt = pdSrc.match(/function nativeAddrFormatError\([^]*?\n\}/);
     const m = pdSrc.match(/function checkNativeAddr\([^]*?\n\}/);
-    assert.ok(m, '未找到 checkNativeAddr');
+    assert.ok(fmt && m, '未找到 nativeAddrFormatError / checkNativeAddr');
     const ctx = { nativeAddrLabelOf: () => '地址', devicePoints: {} };
     vm.createContext(ctx);
-    vm.runInContext(m[0] + '\n;globalThis.f = checkNativeAddr;', ctx);
+    vm.runInContext(fmt[0] + '\n' + m[0] + '\n;globalThis.f = checkNativeAddr;', ctx);
     assert.equal(ctx.f('d', 'iec101', '16777215', null).ok, true);
     assert.match(ctx.f('d', 'iec101', '16777216', null).err || '', /16777215/);
     assert.equal(ctx.f('d', 'bacnet', 'analog-input:1', null).ok, true);
@@ -3865,28 +3867,40 @@ async function testTemplateOps(){
     }
     assert.fail(`函数 ${name} 结束位置未找到`);
   };
-  check('模板操作：只读原生协议模板允许复制与删除，不再禁用按钮', () => {
+  check('模板操作：所有协议模板可编辑、复制与删除，不再只读禁用', () => {
     const tpl = read('tpl.js');
-    const readonlyBlock = tpl.slice(tpl.indexOf('if(t._readonly){'), tpl.indexOf('function tplReadonlyBlock'));
-    assert.ok(readonlyBlock.includes("['#tplAddPoint','#tplSave'].forEach") && !readonlyBlock.includes("'#tplCopy'") && !readonlyBlock.includes("'#tplDel'"), '只读模板仍禁用复制/删除按钮');
-    assert.ok(!extractFn(tpl, 'tplRemove').includes('tplReadonlyBlock'), 'tplRemove 仍拦截只读模板');
-    assert.ok(!extractFn(tpl, 'tplCopyCurrent').includes('tplReadonlyBlock'), 'tplCopyCurrent 仍拦截只读模板');
-    assert.ok(extractFn(tpl, 'tplCopyCurrent').includes('copy._rawTemplate = raw'), '复制只读模板未携带后端原始模板');
+    assert.ok(!tpl.includes('t._readonly') && !tpl.includes('tplObj._readonly'), '模板页仍存在只读保护分支');
+    assert.ok(!tpl.includes('tplReadonlyBlock'), '模板页仍拦截只读模板');
+    assert.ok(tpl.includes("function tplIsNativeProto(proto)") && tpl.includes('tplNativeAddrError'), '缺少原生协议点位编辑支持');
+    assert.ok(extractFn(tpl, 'tplSaveRow').includes('tplIsNativeProto(t.proto)'), '行内保存未支持原生协议地址/类型');
+    assert.ok(extractFn(tpl, 'tplAddPointNow').includes('tplIsNativeProto(t.proto)'), '新增点位未支持原生协议地址/类型');
+    assert.ok(extractFn(tpl, 'tplCopyCurrent').includes('copy._rawTemplate = raw'), '复制模板未携带后端原始模板');
     assert.ok(read('live-bridge.js').includes('getTemplateRaw: function(id)') && read('live-bridge.js').includes('return raw ? JSON.parse(JSON.stringify(raw)) : null;'), '未暴露原始模板读取接口');
   });
-  check('模板操作：原生协议模板副本按后端原始字段保存且删除不再跳过', () => {
+  check('模板操作：原生协议模板按后端原始字段保存且删除不再跳过', () => {
     const push = read('live-bridge-push.js');
     const plan = extractFn(push, 'planTemplateOps');
-    assert.ok(plan.includes("ops.push({ type: 'template.delete', name: asText(raw.name) });") && !plan.includes('6 种原生协议模板不在页面编辑范围内'), '删除仍跳过原生协议模板');
-    const ctx = vm.createContext({ asText: v => String(v == null ? '' : v).trim() });
-    vm.runInContext(extractFn(push, 'buildDesiredTemplate') + '\n;globalThis.build = buildDesiredTemplate;', ctx);
+    assert.ok(plan.includes("ops.push({ type: 'template.delete', name: asText(raw.name) });") && !plan.includes('tplEditable'), '删除或保存仍跳过原生协议模板');
+    assert.ok(!read('live-bridge-model.js').includes('_readonly'), '实时模板映射仍标记只读');
+    const ctx = vm.createContext({
+      asText: v => String(v == null ? '' : v).trim(),
+      protocolCode: p => String(p || '').toLowerCase(),
+      canonByteOrder: v => String(v || '').toUpperCase() || 'ABCD',
+      mapType: t => t,
+      regOf: () => '',
+    });
+    vm.runInContext(extractFn(push, 'backendTemplatePoint') + '\n' + extractFn(push, 'buildDesiredTemplate') + '\n;globalThis.build = buildDesiredTemplate;', ctx);
     const out = ctx.build({
-      name: '空模板_OPCUA 副本', proto: 'opcua', points: [], _readonly: true,
-      _rawTemplate: { name: '空模板_OPCUA', protocol: 'opcua', version: 1, points: [{ name: 'p1', data_type: 'u16' }] }
+      name: '空模板_OPCUA 副本', proto: 'opcua', vendor: '', model: '', note: '', meterType: '其它',
+      pt: '1', ct: '1', defaultInterval: '5', defaultByteOrder: 'ABCD',
+      points: [{ name: 'p1', addr: 'ns=2;s=Temperature', type: 'float', unit: '', desc: '', scale: '1', offset: '0', ct: '', pt: '', formula: '' }],
+      _rawTemplate: { name: '空模板_OPCUA', protocol: 'opcua', version: 1, points: [{ name: 'p1', data_type: 'u16', address: 'ns=2;s=Old' }] }
     }, null);
     assert.equal(out.name, '空模板_OPCUA 副本');
     assert.equal(out.protocol, 'opcua', '副本协议被前端回退为 Modbus');
     assert.equal(out.points.length, 1, '副本点位未按后端原始字段保留');
+    assert.equal(out.points[0].address, 'ns=2;s=Temperature', '原生协议地址未写回后端模板点位');
+    assert.equal(out.points[0].data_type, 'float', '原生协议数据类型未写回');
   });
 }
 

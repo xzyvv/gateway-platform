@@ -93,6 +93,82 @@
 
   /* 前端模板点位 → 后端 PointTemplate（以 raw 为底保留未映射字段） */
   function backendTemplatePoint(p, rawPt, proto){
+    const protoLc = String(proto || '').trim().toLowerCase();
+    const isNative = ['iec101','iec104','bacnet','s7comm','mc','opcua'].indexOf(protoLc) >= 0
+      || (typeof isNativeProtocolCode === 'function' && isNativeProtocolCode(protoLc));
+    if(isNative){
+      const out = Object.assign({}, rawPt || {});
+      out.name = asText(p.name);
+      const rawDesc = (rawPt && rawPt.description) ? String(rawPt.description) : '';
+      const rawFallback = (rawPt && rawPt.formula) ? ('公式: ' + rawPt.formula) : '';
+      const frontDesc = asText(p.desc);
+      if(rawPt){
+        if(frontDesc === rawDesc){
+          if(rawPt.description === undefined) delete out.description;
+          else out.description = rawPt.description;
+        }else if(rawDesc === '' && frontDesc === rawFallback){
+          if(rawPt.description === undefined) delete out.description;
+          else out.description = null;
+        }else{
+          out.description = frontDesc === '' ? null : frontDesc;
+        }
+      }else{
+        out.description = frontDesc === '' ? null : frontDesc;
+      }
+      const unit = (p.unit === '—' || p.unit === undefined) ? '' : asText(p.unit);
+      if(rawPt || unit !== '') out.unit = unit;
+      const typeRaw = (p.type === undefined || p.type === null) ? '' : String(p.type).trim();
+      if(typeRaw !== '') out.data_type = typeRaw;
+      else if(rawPt && rawPt.data_type !== undefined) out.data_type = rawPt.data_type;
+      else out.data_type = null;
+      const addrRaw = asText(p.addr).trim();
+      if(protoLc === 'iec101' || protoLc === 'iec104'){
+        const n = /^\d+$/.test(addrRaw) ? Number(addrRaw) : NaN;
+        if(isFinite(n) && n >= 0 && n <= 65535) out.default_address = n;
+        else if(rawPt && rawPt.default_address !== undefined) out.default_address = rawPt.default_address;
+        else out.default_address = null;
+      }else{
+        if(addrRaw && addrRaw !== '—') out.address = addrRaw;
+        else if(rawPt && rawPt.address !== undefined) out.address = rawPt.address;
+        else if(!rawPt) out.address = null;
+        else delete out.address;
+        if(rawPt && rawPt.default_address !== undefined) out.default_address = rawPt.default_address;
+        else if(!rawPt) out.default_address = null;
+      }
+      const sc = Number(p.scale);
+      if(isFinite(sc)) out.scale = sc;
+      else if(!rawPt) out.scale = 1;
+      const numField = (val, rawVal, fallback) => {
+        if(val === undefined) return (rawVal === undefined ? fallback : rawVal);
+        const t = String(val == null ? '' : val).trim();
+        if(t === '') return fallback;
+        const n = Number(t);
+        return isFinite(n) ? n : (rawVal === undefined ? fallback : rawVal);
+      };
+      out.offset = numField(p.offset, rawPt && rawPt.offset, 0);
+      const ratioField = (key, val) => {
+        if(val === undefined) return;
+        const t = String(val == null ? '' : val).trim();
+        const n = Number(t);
+        if(t === ''){
+          if(rawPt && Object.prototype.hasOwnProperty.call(rawPt, key)) out[key] = null;
+          else delete out[key];
+        }else if(isFinite(n) && n > 0){
+          out[key] = n;
+        }else if(rawPt && Object.prototype.hasOwnProperty.call(rawPt, key)){
+          out[key] = rawPt[key];
+        }
+      };
+      ratioField('ct_ratio', p.ct);
+      ratioField('pt_ratio', p.pt);
+      if(p.formula !== undefined){
+        const f = asText(p.formula).trim();
+        if(f) out.formula = f;
+        else if(rawPt && Object.prototype.hasOwnProperty.call(rawPt, 'formula')) out.formula = null;
+        else delete out.formula;
+      }
+      return out;
+    }
     const type = mapType(p.type);
     const rawFc = rawPt ? rawPt.function_code : undefined;
     const expectedReg = rawPt ? regOf(rawFc, mapType(rawPt.data_type), 'r') : null;
@@ -174,13 +250,11 @@
     if(Array.isArray(t.points) && t.points.some(p => p && p.virt)){
       throw new Error('模板「' + t.name + '」含虚拟点位，后端模板不支持该类型，请先移除虚拟点位再保存');
     }
-    /* 只读原生协议模板的副本：沿用后端原始模板字段，只替换名称，避免被前端 Modbus 口径改写 */
-    if(t._rawTemplate && typeof t._rawTemplate === 'object'){
-      const copy = JSON.parse(JSON.stringify(t._rawTemplate));
-      copy.name = asText(t.name);
-      return copy;
-    }
-    const frontProto = (t.proto === 'cjt188' || t.proto === 'dlt645') ? t.proto : 'modbus';
+    /* 副本模板没有后端 id 映射：以复制时携带的原始模板作为底稿，保留未映射字段 */
+    if(!raw && t._rawTemplate && typeof t._rawTemplate === 'object') raw = t._rawTemplate;
+    const supported = ['modbus','cjt188','dlt645','iec101','iec104','bacnet','s7comm','mc','opcua'];
+    const protoIn = asText(t.proto);
+    const frontProto = supported.indexOf(protoIn) >= 0 ? protoIn : 'modbus';
     const out = Object.assign({}, raw || {});
     out.version = (raw && raw.version) ? raw.version : 1;
     out.name = asText(t.name);
@@ -190,7 +264,7 @@
     const noteNow = asText(t.note || '');
     if(raw && noteNow === asText(raw.description || '')) out.description = raw.description;
     else out.description = noteNow || null;
-    /* 前端只支持 3 种协议展示；未改动协议时保留后端原值（如 iec104），避免误覆盖 */
+    /* 未改动协议时保留后端原值（含原生协议写法），避免误覆盖 */
     if(raw && frontProto === protocolCode(raw.protocol)) out.protocol = raw.protocol;
     else out.protocol = frontProto;
     const diVal = Number(t.defaultInterval);
@@ -242,17 +316,14 @@
   function planTemplateOps(){
     const ops = [];
     const currentIds = new Set(pointTemplates.map(t => t.id));
-    const tplEditable = proto => ['modbus','dlt645','cjt188'].indexOf(protocolCode(proto)) >= 0;
     state.templateRawById.forEach((raw, id) => {
       if(!currentIds.has(id)){
-        /* 删除对所有模板生效（含只读原生协议模板）；内置模板由后端写墓碑持久化 */
+        /* 删除对所有模板生效；内置模板由后端写墓碑持久化 */
         ops.push({ type: 'template.delete', name: asText(raw.name) });
       }
     });
     pointTemplates.forEach(t => {
       const raw = state.templateRawById.get(t.id) || null;
-      /* 已有原生协议模板只读透传：不规划保存/改名，由页面禁用编辑入口 */
-      if(raw && !tplEditable(raw.protocol)) return;
       let desired;
       try{ desired = buildDesiredTemplate(t, raw); }
       catch(err){ ops.push({ type: 'error', msg: err.message }); return; }

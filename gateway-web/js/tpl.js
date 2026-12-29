@@ -9,13 +9,48 @@ const TPL_ID = () => 'tpl-' + Date.now().toString(36) + '-' + Math.random().toSt
 const TPL_PROTOS = [
   {code:'modbus', name:'Modbus（寄存器地址）'},
   {code:'cjt188', name:'CJ/T 188-2018（数据标识 DI）'},
-  {code:'dlt645', name:'DL/T 645-2007（数据标识 DI）'}
+  {code:'dlt645', name:'DL/T 645-2007（数据标识 DI）'},
+  {code:'iec101', name:'IEC 101（信息对象地址 IOA）'},
+  {code:'iec104', name:'IEC 104（信息对象地址 IOA）'},
+  {code:'bacnet', name:'BACnet/IP（对象地址）'},
+  {code:'s7comm', name:'西门子 S7（PLC 地址）'},
+  {code:'mc', name:'三菱 MC（软元件地址）'},
+  {code:'opcua', name:'OPC UA（Node ID）'}
 ];
 const TPL_NATIVE_PROTO_NAMES = {iec101:'IEC 101', iec104:'IEC 104', bacnet:'BACnet/IP', s7comm:'西门子 S7', mc:'三菱 MC', opcua:'OPC UA'};
 function tplIsNativeProto(proto){ const v=String(proto||''); return Object.prototype.hasOwnProperty.call(TPL_NATIVE_PROTO_NAMES, v) || (typeof isNativeProto === 'function' && isNativeProto(v)); }
 function tplNormalizeProto(proto){ const v=String(proto||'').trim(); return (TPL_PROTOS.some(o => o.code === v) || Object.prototype.hasOwnProperty.call(TPL_NATIVE_PROTO_NAMES, v)) ? v : 'modbus'; }
 const tplProtoName = code => (TPL_PROTOS.find(o => o.code === code) || {}).name || TPL_NATIVE_PROTO_NAMES[code] || '未指定';
 const tplProtoShort = code => ({modbus:'Modbus', cjt188:'CJ/T 188', dlt645:'DL/T 645', ...TPL_NATIVE_PROTO_NAMES}[code] || '未指定');
+/* 原生协议点位的地址标签 / 数据类型选项 / 地址格式校验统一复用点位配置口径 */
+function tplProtoMeta(proto){ return typeof protoAdapterMeta === 'function' ? protoAdapterMeta(proto) : {}; }
+function tplNativeAddrLabel(proto){ return tplProtoMeta(proto).addrLabel || '协议地址'; }
+function tplTypeOptions(proto, current){
+  const native = tplIsNativeProto(proto);
+  const meta = tplProtoMeta(proto);
+  const opts = native && Array.isArray(meta.dataTypes) && meta.dataTypes.length
+    ? meta.dataTypes.slice()
+    : ['Boolean','Short','Word','Float'];
+  const cur = current === undefined || current === null ? '' : String(current);
+  if(cur && opts.indexOf(cur) < 0) opts.push(cur);
+  return opts;
+}
+function tplTypeSelectHtml(proto, current, attrs){
+  const native = tplIsNativeProto(proto);
+  const cur = current === undefined || current === null ? '' : String(current);
+  const opts = tplTypeOptions(proto, cur);
+  const sel = native ? (cur !== '' ? cur : (tplProtoMeta(proto).dataTypeDefault || '')) : (cur || opts[0]);
+  return opts.map(v => {
+    const label = native && v === '' ? '默认（协议默认）' : v;
+    return `<option value="${escHtml(v)}"${v === sel ? ' selected' : ''}>${escHtml(label)}</option>`;
+  }).join('');
+}
+function tplNativeAddrError(proto, raw){
+  if(typeof nativeAddrFormatError === 'function') return nativeAddrFormatError(proto, raw);
+  const addr = String(raw == null ? '' : raw).trim();
+  if(!addr || addr === '—') return '请填写' + tplNativeAddrLabel(proto);
+  return '';
+}
 /* 模板点位：普通点存 寄存器类型 + 地址；组合量（如 32 位电度）存 virt + 公式 + 源寄存器 */
 const TPL_BUILTIN = [
   {
@@ -95,7 +130,7 @@ function tplRevealCurrent(){
    虚拟点位始终显示源寄存器与公式。与行内编辑 / 添加表单的 isModbus 口径保持一致 */
 function tplPointAddrText(p, proto){
   if(p.virt) return 'R ' + (p.srcs || []).join(' / ') + ' · ' + (p.expr || '');
-  if(typeof isNativeProto === 'function' && isNativeProto(proto))
+  if(tplIsNativeProto(proto))
     return (p.addr || '—') + (p.type ? ' · ' + p.type : '');
   if(proto !== 'modbus') return 'DI · ' + (p.di || '—');
   return (p.reg || '—') + ' · ' + showAddr(p.addr);
@@ -214,9 +249,7 @@ function renderTplDetail(){
         ${tplField(t, 'vendor', '厂商', '如 安科瑞')}
         ${tplField(t, 'model', '型号', '如 DTSD1352')}
         <div class="fld"><label>协议</label><select data-tk="proto">
-          ${t._readonly
-            ? `<option value="${escHtml(t.proto)}" selected>${escHtml(tplProtoName(t.proto))}（只读）</option>`
-            : TPL_PROTOS.map(o => `<option value="${o.code}"${o.code === t.proto ? ' selected' : ''}>${escHtml(o.name)}</option>`).join('')}
+          ${TPL_PROTOS.map(o => `<option value="${o.code}"${o.code === t.proto ? ' selected' : ''}>${escHtml(o.name)}</option>`).join('')}
         </select></div>
       </div>
       <div class="fp-frow">
@@ -262,24 +295,6 @@ function renderTplDetail(){
   tplRestoreDraft();
   tplClearError();
   tplUpdateStamp();
-  /* 6 种原生协议模板（IEC101/104、BACnet、S7、MC、OPC UA）暂不支持页面编辑：
-     只读展示并保留后端原配置，防止套用 Modbus/DI 口径改写模板点位；复制与删除不受影响。 */
-  if(t._readonly){
-    const form = body.querySelector('.fp-form');
-    if(form){
-      const tip = document.createElement('div');
-      tip.className = 'fp-empty';
-      tip.textContent = '该协议模板来自网关现有配置，点位与参数暂不支持页面编辑，已只读展示并原样保留；仍可复制或删除。';
-      form.prepend(tip);
-    }
-    body.querySelectorAll('input, select').forEach(el => { el.disabled = true; });
-    ['#tplAddPoint','#tplSave'].forEach(sel => { const el = $(sel); if(el) el.disabled = true; });
-    body.querySelectorAll('#tplPtWrap button').forEach(el => { el.disabled = true; });
-  }
-}
-function tplReadonlyBlock(t){
-  if(t && t._readonly){ toast('该协议模板暂不支持页面编辑，已只读保护并原样保留'); return true; }
-  return false;
 }
 /* 模板计量类型联动：PT / CT 始终可填（与设备表单口径一致），综合变比实时显示 PT×CT；
    套用时只有目标设备为「电表」才应用建议变比（见 applyTemplate），非电表仅保留数值 */
@@ -332,10 +347,14 @@ function tplPointsBlock(t){
     </tr>`;
   }).join('');
   const isModbus = t.proto === 'modbus';
+  const isNative = tplIsNativeProto(t.proto);
+  const addrHead = isModbus
+    ? '寄存器地址 / 公式'
+    : (isNative ? (tplNativeAddrLabel(t.proto) + ' / 公式') : '数据标识 / 公式');
   return `
     <div class="tpl-tblwrap">
       <table class="tpl-table">
-        <thead><tr><th>名称 / 说明</th><th>${isModbus ? '寄存器地址 / 公式' : '数据标识 / 公式'}</th><th>类型</th><th>偏移（固定）</th><th>单位</th><th>操作</th></tr></thead>
+        <thead><tr><th>名称 / 说明</th><th>${escHtml(addrHead)}</th><th>类型</th><th>偏移（固定）</th><th>单位</th><th>操作</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>`;
@@ -343,6 +362,8 @@ function tplPointsBlock(t){
 /* 行内编辑行：点位类型不可在此切换（要换类型就移除后重加），其余字段就地改 */
 function tplEditRow(p, i, t){
   const isModbus = t.proto === 'modbus';
+  const isNative = tplIsNativeProto(t.proto);
+  const natHint = String(tplProtoMeta(t.proto).addrHint || '').replace(/^如\s*/, '');
   const addrCell = p.virt
     ? `<div class="tpl-estack">
          <input class="tpl-in" data-ek="srcs" value="${escHtml((p.srcs || []).join(','))}" placeholder="30064,30065" title="源寄存器：逗号分隔的 5 位绝对地址" />
@@ -353,7 +374,9 @@ function tplEditRow(p, i, t){
              <select class="tpl-in" data-ek="reg">${REG_TYPES.map(r => `<option${r === p.reg ? ' selected' : ''}>${escHtml(r)}</option>`).join('')}</select>
              <input class="tpl-in" data-ek="addr" value="${escHtml(showAddr(p.addr))}" placeholder="000AH" />
            </div>`
-        : `<input class="tpl-in" data-ek="di" value="${escHtml(p.di || '')}" placeholder="0001 / 00000000000001 / 00010000" />`);
+        : (isNative
+            ? `<input class="tpl-in" data-ek="addr" value="${escHtml(p.addr || '')}" placeholder="${escHtml(natHint || tplNativeAddrLabel(t.proto))}" title="${escHtml(tplNativeAddrLabel(t.proto))}" />`
+            : `<input class="tpl-in" data-ek="di" value="${escHtml(p.di || '')}" placeholder="0001 / 00000000000001 / 00010000" />`));
   return `
     <tr class="${p.virt ? 'tpl-virt' : ''}" data-erow="${i}">
       <td>
@@ -364,7 +387,7 @@ function tplEditRow(p, i, t){
       </td>
       <td>${addrCell}</td>
       <td>${p.virt ? '<span class="tpl-mono">Float</span>'
-        : `<select class="tpl-in" data-ek="type">${['Boolean','Short','Word','Float'].map(x => `<option${x === p.type ? ' selected' : ''}>${x}</option>`).join('')}</select>`}</td>
+        : `<select class="tpl-in" data-ek="type">${tplTypeSelectHtml(t.proto, p.type)}</select>`}</td>
       <td><input class="tpl-in" data-ek="scale" value="${escHtml(p.scale || '1')}" /></td>
       <td><input class="tpl-in" data-ek="unit" value="${escHtml(p.unit || '')}" placeholder="如 V" /></td>
       <td class="tpl-erow-act">
@@ -390,7 +413,6 @@ function tplClearError(){
 /* 行内编辑保存：校验口径与「添加点位」一致，查重时排除自身 */
 function tplSaveRow(i){
   const t = tplById(tplCur);
-  if(tplReadonlyBlock(t)) return;
   const tr = $('#tplPtWrap tr[data-erow="' + i + '"]');
   const old = t && t.points[i];
   if(!t || !tr || !old){ tplEditIdx = -1; tplRefreshPoints(); return; }
@@ -417,6 +439,14 @@ function tplSaveRow(i){
     const r = virtEval(expr, srcs.map(() => 1));
     if(!r.ok){ tplShowError('公式有误：' + r.msg, f('expr')); return; }
     p = {name: name, virt: true, expr: expr, srcs: srcs, unit: unit, desc: desc};
+  }else if(tplIsNativeProto(t.proto)){
+    const addr = get('addr');
+    const err = tplNativeAddrError(t.proto, addr);
+    if(err){ tplShowError(err, f('addr')); return; }
+    const dup = t.points.some((x, j) => j !== i && !x.virt
+      && String(x.addr || '').trim().toLowerCase() === addr.toLowerCase());
+    if(dup){ tplShowError('模板里已有相同地址的点位（' + addr + '）', f('addr')); return; }
+    p = {name: name, addr: addr, type: get('type'), scale: get('scale') || '1', unit: unit, desc: desc};
   }else if(t.proto === 'modbus'){
     const reg = get('reg') || old.reg;
     const raw = get('addr');
@@ -505,6 +535,12 @@ function tplRestoreDraft(){
 }
 function tplPointForm(t){
   const isModbus = t.proto === 'modbus';
+  const isNative = tplIsNativeProto(t.proto);
+  const natLabel = isNative ? tplNativeAddrLabel(t.proto) : '数据标识 (DI)';
+  const natHint = String(tplProtoMeta(t.proto).addrHint || '').replace(/^如\s*/, '');
+  const addrLabel = isModbus ? '寄存器地址' : (isNative ? natLabel : '数据标识 (DI)');
+  const addrPh = isModbus ? '如 000AH，H 可省略' : (isNative ? (natHint || natLabel) : '如 0001（CJT4位）/ 00000000000001（CJT14位）/ 00010000（DLT8位）');
+  const typeDefault = tplIsNativeProto(t.proto) ? (tplProtoMeta(t.proto).dataTypeDefault || '') : '';
   return `
   <div class="fp-rform${tplAddOpen ? ' on' : ''}" id="tplAddForm">
     <div class="fp-frow">
@@ -518,8 +554,8 @@ function tplPointForm(t){
     </div>
     <div class="fp-frow" data-tplkind="collect">
       ${isModbus ? `<div class="fld"><label>寄存器类型</label><select id="tplPtReg">${REG_TYPES.map(r => `<option>${escHtml(r)}</option>`).join('')}</select></div>` : ''}
-      <div class="fld"><label>${isModbus ? '寄存器地址' : '数据标识 (DI)'}</label><input id="tplPtAddr" placeholder="${isModbus ? '如 000AH，H 可省略' : '如 0001（CJT4位）/ 00000000000001（CJT14位）/ 00010000（DLT8位）'}" /></div>
-      <div class="fld"><label>数据类型</label><select id="tplPtType"><option>Boolean</option><option>Short</option><option>Word</option><option>Float</option></select></div>
+      <div class="fld"><label>${escHtml(addrLabel)}</label><input id="tplPtAddr" placeholder="${escHtml(addrPh)}" /></div>
+      <div class="fld"><label>数据类型</label><select id="tplPtType">${tplTypeSelectHtml(t.proto, typeDefault)}</select></div>
       <div class="fld"><label>偏移（固定）</label><input id="tplPtScale" value="1" /></div>
     </div>
     <div class="fp-frow" data-tplkind="virt">
@@ -536,7 +572,6 @@ function tplPointForm(t){
 function tplAddPointNow(){
   const t = tplById(tplCur);
   if(!t) return;
-  if(tplReadonlyBlock(t)) return;
   const name = $('#tplPtName').value.trim();
   if(!name){ tplShowError('点位名称不能为空', $('#tplPtName')); return; }
   if(t.points.some(p => p.name === name)){
@@ -562,7 +597,14 @@ function tplAddPointNow(){
     const type = $('#tplPtType').value;
     const scale = $('#tplPtScale').value.trim() || '1';
     const raw = $('#tplPtAddr').value.trim();
-    if(t.proto === 'modbus'){
+    if(tplIsNativeProto(t.proto)){
+      const err = tplNativeAddrError(t.proto, raw);
+      if(err){ tplShowError(err, $('#tplPtAddr')); return; }
+      if(t.points.some(x => !x.virt && String(x.addr || '').trim().toLowerCase() === raw.toLowerCase())){
+        tplShowError('模板里已有相同地址的点位（' + raw + '）', $('#tplPtAddr')); return;
+      }
+      p = {name: name, addr: raw, type: type, scale: scale, unit: unit, desc: desc};
+    }else if(t.proto === 'modbus'){
       const reg = $('#tplPtReg').value;
       if(!raw){ tplShowError('请输入寄存器地址', $('#tplPtAddr')); return; }
       if(!addrValid(raw)){ tplShowError('寄存器地址「' + raw + '」不合法：HEX 为 1~4 位十六进制，H 可省略', $('#tplPtAddr')); return; }
@@ -688,7 +730,6 @@ async function tplLeaveGuard(){
 function tplSaveMeta(){
   const t = tplById(tplCur);
   if(!t) return;
-  if(tplReadonlyBlock(t)) return;
   const f = tplFormData();
   if(!f.name){ tplShowError('模板名称不能为空', $('#tplBody [data-tk="name"]')); return; }
   if(!TPL_PROTOS.some(o => o.code === f.proto)){ tplShowError('协议不在支持范围内', $('#tplBody [data-tk="proto"]')); return; }
@@ -730,7 +771,6 @@ function tplSaveMeta(){
 async function tplRemovePoint(i){
   const t = tplById(tplCur);
   if(!t || !t.points[i]) return;
-  if(tplReadonlyBlock(t)) return;
   const p = t.points[i];
   /* 正在行内编辑另一行时，整表重绘会把没保存的输入一起冲掉 —— 确认框里先讲清楚 */
   const editing = tplEditIdx >= 0 && tplEditIdx !== i ? t.points[tplEditIdx] : null;
@@ -772,8 +812,8 @@ async function tplCopyCurrent(){
   }
   const copy = JSON.parse(JSON.stringify(src));
   copy.id = TPL_ID();
-  /* 原生协议只读模板复制：带上后端原始模板，保存时原样保留协议与点位字段 */
-  if(src._readonly && typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.getTemplateRaw === 'function'){
+  /* 实时模式复制模板：带上后端原始模板作为保存底稿，保留未映射字段（含原生协议字段） */
+  if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.getTemplateRaw === 'function'){
     const raw = GwLiveBridge.getTemplateRaw(src.id);
     if(raw) copy._rawTemplate = raw;
   }
@@ -817,10 +857,6 @@ async function tplSaveFromDevice(devId){
   const id = devId || $('#tree .tree-row.dev.sel')?.dataset.dev;
   const meta = id && deviceMeta[id];
   if(!meta){ toast('请先选中一个设备'); return; }
-  if(typeof isNativeProto === 'function' && isNativeProto(meta.proto)){
-    toast('IEC101/104、BACnet、S7、MC、OPC UA 设备的点位模板暂不支持页面编辑');
-    return;
-  }
   const pts = devicePoints[id] || [];
   if(!pts.length){ toast('「' + meta.name + '」还没有点位，无法保存为模板'); return; }
   /* 序号按「第一个没被占用的」找：原来数「前缀匹配的个数 + 1」，
@@ -865,7 +901,12 @@ async function tplExport(){
   const data = {
     schema: 'gateway-point-templates', version: 1, exportedAt: d.toISOString(),
     /* 导出前再过滤一遍：模板里若还留着运行字段（老数据 / 从设备导入），也不落进文件 */
-    templates: pointTemplates.map(t => Object.assign({}, t, {points: (t.points || []).map(tplExportPoint)}))
+    templates: pointTemplates.map(t => {
+      const c = Object.assign({}, t, {points: (t.points || []).map(tplExportPoint)});
+      delete c._rawTemplate;
+      delete c._readonly;
+      return c;
+    })
   };
   const blob = new Blob([JSON.stringify(data, null, 2)], {type:'application/json'});
   const url = URL.createObjectURL(blob);
@@ -912,7 +953,6 @@ async function tplImportText(text){
   cfg.templates.forEach(t => {
     if(!t || !String(t.name || '').trim()){ badTpl++; return; }
     const proto = tplNormalizeProto(t.proto);
-    const native = tplIsNativeProto(proto);
     const pts = (Array.isArray(t.points) ? t.points : []).map(tp => {
       const p = tplNormPoint(tp, proto);
       if(!p) badPt++;
@@ -931,7 +971,6 @@ async function tplImportText(text){
       defaultByteOrder: ['ABCD','BADC','CDAB','DCBA'].indexOf(String(t.defaultByteOrder || '')) >= 0 ? String(t.defaultByteOrder) : 'ABCD',
       note: String(t.note || ''), points: pts
     };
-    if(t._readonly || native) tplObj._readonly = true;
     ok.push(tplObj);
   });
   if(!ok.length){ toast('模板文件里没有可用模板'); return; }
@@ -963,7 +1002,6 @@ function tplNormalizeConfigList(list){
   (Array.isArray(list) ? list : []).forEach(t => {
     if(!t || typeof t !== 'object' || !String(t.name || '').trim()) return;
     const proto = tplNormalizeProto(t.proto);
-    const native = tplIsNativeProto(proto);
     const pts = (Array.isArray(t.points) ? t.points : []).map(tp => tplNormPoint(tp, proto)).filter(Boolean);
     let id = String(t.id || '').trim();
     if(!/^[A-Za-z0-9_-]{1,80}$/.test(id) || used.has(id)){
@@ -984,7 +1022,6 @@ function tplNormalizeConfigList(list){
       defaultByteOrder: ['ABCD','BADC','CDAB','DCBA'].indexOf(String(t.defaultByteOrder || '')) >= 0 ? String(t.defaultByteOrder) : 'ABCD',
       note: String(t.note || ''), points: pts
     };
-    if(t._readonly || native) tplObj._readonly = true;
     out.push(tplObj);
   });
   return out;
@@ -1168,11 +1205,15 @@ function tplPreviewApply(tpl, devId){
   const diKeys = new Set();
   const isModbus = meta.proto === 'modbus';
   const isMeter = meta.proto === 'dlt645' || meta.proto === 'cjt188';
+  const isNative = tplIsNativeProto(meta.proto);
   const cjtLen = meta.proto === 'cjt188' && typeof cjt188DiLenFor === 'function' ? cjt188DiLenFor(meta) : undefined;
+  const nativeKeys = new Set();
   if(isModbus){
     list.forEach(p => { const k = regAddrKey(p.reg, p.addr); if(k) regKeys.add(k); });
   }else if(isMeter){
     list.forEach(p => { if(p && !p.virt){ const k = tplNormDi(p.di, meta.proto, cjtLen); if(k) diKeys.add(k); } });
+  }else if(isNative){
+    list.forEach(p => { if(p && !p.virt){ const k = String(p.addr || '').trim().toLowerCase(); if(k && k !== '—') nativeKeys.add(k); } });
   }
   (tpl.points || []).forEach(tp => {
     const name = String(tp && tp.name || '').trim();
@@ -1195,12 +1236,19 @@ function tplPreviewApply(tpl, devId){
         if(!dk){ st.bad++; return; }
         if(diKeys.has(dk)){ st.dupAddr++; return; }
         p.di = dk;
+      }else if(isNative){
+        const addr = String(p.addr || '').trim();
+        if(tplNativeAddrError(meta.proto, addr)){ st.bad++; return; }
+        const nk = addr.toLowerCase();
+        if(nativeKeys.has(nk)){ st.dupAddr++; return; }
+        p.addr = addr;
       }
     }
     names.add(name);
     if(!p.virt){
       if(isModbus){ const k = regAddrKey(p.reg, p.addr); if(k) regKeys.add(k); }
       else if(isMeter){ const dk = tplNormDi(p.di, meta.proto, cjtLen); if(dk) diKeys.add(dk); }
+      else if(isNative){ const nk = String(p.addr || '').trim().toLowerCase(); if(nk && nk !== '—') nativeKeys.add(nk); }
     }
     st.added++;
   });
@@ -1210,18 +1258,17 @@ function applyTemplateToDevice(tpl, devId){
   const meta = deviceMeta[devId];
   const st = {added:0, dupName:0, dupAddr:0, bad:0, repid:0, virtSkipped:0, protoMismatch:false};
   if(!meta || !tpl) return st;
-  if((typeof isNativeProto === 'function' && isNativeProto(meta.proto)) || tpl._readonly){
-    toast('原生协议设备的点位模板暂不支持在页面应用（仅只读展示）');
-    return st;
-  }
   if(!tplProtoMatchesTarget(tpl, meta)){ st.protoMismatch = true; return st; }
   const live = tplIsLiveMode();
   const list = devicePoints[devId] || (devicePoints[devId] = []);
   const isModbus = meta.proto === 'modbus';
   const isMeter = meta.proto === 'dlt645' || meta.proto === 'cjt188';
+  const isNative = tplIsNativeProto(meta.proto);
   const cjtLen = meta.proto === 'cjt188' && typeof cjt188DiLenFor === 'function' ? cjt188DiLenFor(meta) : undefined;
   const diKeys = new Set();
+  const nativeKeys = new Set();
   if(isMeter) list.forEach(p => { if(p && !p.virt){ const k = tplNormDi(p.di, meta.proto, cjtLen); if(k) diKeys.add(k); } });
+  if(isNative) list.forEach(p => { if(p && !p.virt){ const k = String(p.addr || '').trim().toLowerCase(); if(k && k !== '—') nativeKeys.add(k); } });
   (tpl.points || []).forEach(tp => {
     const name = String(tp && tp.name || '').trim();
     if(!name){ st.bad++; return; }
@@ -1246,6 +1293,13 @@ function applyTemplateToDevice(tpl, devId){
         if(diKeys.has(dk)){ st.dupAddr++; return; }
         p.di = dk;
       }
+      if(isNative){
+        const addr = String(p.addr || '').trim();
+        if(tplNativeAddrError(meta.proto, addr)){ st.bad++; return; }
+        const nk = addr.toLowerCase();
+        if(nativeKeys.has(nk)){ st.dupAddr++; return; }
+        p.addr = addr;
+      }
     }
     /* 测点 ID：模板里带的号若已被目标设备或 live 全局占用，就清空交给 ensurePids 重新编号 */
     const wantPid = String(tp.pid || '');
@@ -1256,6 +1310,7 @@ function applyTemplateToDevice(tpl, devId){
     p.pid = pidTaken ? '' : wantPid;
     list.push(p);
     if(isMeter && !p.virt){ const dk = tplNormDi(p.di, meta.proto, cjtLen); if(dk) diKeys.add(dk); }
+    if(isNative && !p.virt){ const nk = String(p.addr || '').trim().toLowerCase(); if(nk && nk !== '—') nativeKeys.add(nk); }
     st.added++;
   });
   ensurePids(devId);
@@ -1285,11 +1340,6 @@ function tplApplyPicked(){
   const devId = tplPickDev;
   const meta = deviceMeta[devId];
   if(!meta){ toast('目标设备已不存在'); closeTplPicker(); return; }
-  if((typeof isNativeProto === 'function' && isNativeProto(meta.proto)) || tpl._readonly){
-    toast('原生协议设备 / 模板暂不支持在页面应用模板（仅只读展示）');
-    closeTplPicker();
-    return;
-  }
   if(!tplProtoMatchesTarget(tpl, meta)){
     toast('模板协议「' + tplProtoShort(tpl.proto) + '」与目标设备协议「' + tplProtoShort(meta.proto) + '」不一致，已取消导入');
     return;
