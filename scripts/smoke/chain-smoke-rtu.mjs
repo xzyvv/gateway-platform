@@ -97,7 +97,7 @@ function tail(file, lines = 40) {
 function findGatewayd() {
   const names = process.platform === 'win32' ? ['gatewayd.exe'] : ['gatewayd', 'gatewayd.exe'];
   const candidates = [];
-  if (process.env.GATEWAYD_BIN) candidates.push(process.env.GATEWAYD_BIN);
+  if (process.env.GATEWAYD_BIN) candidates.push(path.resolve(process.env.GATEWAYD_BIN));
   for (const name of names) {
     candidates.push(path.join(REPO_ROOT, 'target', 'debug', name));
     candidates.push(path.join(REPO_ROOT, 'gatewayd', 'target', 'debug', name));
