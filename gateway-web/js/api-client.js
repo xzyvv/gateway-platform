@@ -377,8 +377,7 @@
     /* MQTT 反向控制调试：状态查询 + 指令调试（默认本地注入；mode=broker 经 Broker 环回） */
     mqttCommandStatus(){ return this.request('GET', '/mqtt/command/status'); },
     mqttCommandDebug(payload, mode){
-      const q = mode === 'broker' ? '?mode=broker' : '';
-      return this.request('POST', '/mqtt/command/debug' + q, payload || {});
+      return this.request('POST', '/mqtt/command/debug' + query(mode === 'broker' ? { mode: 'broker' } : null), payload || {});
     },
     /* 北向目标网络连通检测：后端真实 DNS 解析 + TCP 连接（非 ICMP Ping，不发业务载荷） */
     testNorthConnectivity(host, port){
