@@ -180,10 +180,12 @@ pub fn apply_effective_north_targets(cfg: &mut crate::config::GatewayConfig) {
             .and_then(|v| usize::try_from(v).ok());
             cfg.mqtt.resume_rate_limit = resume_rate;
             cfg.mqtt.opt_fields = opt_fields(t, "MQTT");
+            cfg.mqtt.command = super::command::command_config_from_target(t);
         }
         None => {
             cfg.mqtt.enabled = false;
             cfg.mqtt.extra_topics.clear();
+            cfg.mqtt.command = Default::default();
             // 没有启用 MQTT 目标时清空网关标识，避免停用后仍沿用旧值
             // 污染 Webhook 留空回落口径（与前端预览一致）。
             cfg.mqtt.gateway_id.clear();

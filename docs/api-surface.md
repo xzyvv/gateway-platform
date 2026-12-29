@@ -6,7 +6,7 @@
 
 **数据来源**：`gateway-api/src/web/mod.rs`（health 探针）+ `gateway-api/src/web/api/*/routes.rs`（各业务子域）。
 
-**统计**：12 个路由组 / 84 条唯一路径 / 92 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
+**统计**：12 个路由组 / 86 条唯一路径 / 94 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
 
 **鉴权说明**：`token` = 始终需要 `Authorization: Bearer <token>`；`token（敏感读，始终要求）` = 命中后端 `is_sensitive_read_path` 的敏感读接口，即使开启匿名只读也必须鉴权；`token（allow_anon_read=true 时可匿名）` = 非敏感读接口，匿名只读开关打开时可不带 token；
 `无` = 公开端点。
@@ -164,7 +164,7 @@
 
 ## `system` — 系统（状态 / NTP / 指标 / 证书 / 看门狗 / 上行）
 
-入口函数：`system_routes`；端点数：18
+入口函数：`system_routes`；端点数：20
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
@@ -174,6 +174,7 @@
 | GET | `/api/ntp/status` | token（`allow_anon_read=true` 时可匿名） | `ntp_status` |
 | GET | `/api/metrics` | token（敏感读，始终要求） | `get_metrics` |
 | GET | `/api/north/status` | token（敏感读，始终要求） | `north_status` |
+| GET | `/api/mqtt/command/status` | token（敏感读，始终要求） | `mqtt_command_status` |
 | GET | `/api/health/disk/history` | token（敏感读，始终要求） | `disk_health_history` |
 | GET | `/api/watchdog/services` | token（敏感读，始终要求） | `list_services` |
 | GET | `/api/watchdog/events` | token（敏感读，始终要求） | `list_heal_events` |
@@ -186,6 +187,7 @@
 | PUT | `/api/north/targets` | token | `replace_north_targets` |
 | PUT | `/api/north/presets` | token | `replace_north_presets` |
 | POST | `/api/north/connectivity-test` | token | `test_north_connectivity` |
+| POST | `/api/mqtt/command/debug` | token | `mqtt_command_debug` |
 
 ---
 

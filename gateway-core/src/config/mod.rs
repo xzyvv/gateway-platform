@@ -51,7 +51,12 @@ pub use expanded::{
 };
 pub use loader::ConfigLoader;
 pub use logging::{LoggingConfig, VALID_LOG_LEVELS};
-pub use mqtt::{MqttConfig, MAX_MQTT_EXTRA_TOPICS};
+pub use mqtt::{
+    MqttCommandConfig, MqttConfig, MAX_MQTT_EXTRA_TOPICS, MQTT_COMMAND_MAX_OPERATORS,
+    MQTT_COMMAND_MAX_WRITES_DEFAULT, MQTT_COMMAND_MAX_WRITES_MAX, MQTT_COMMAND_MAX_WRITES_MIN,
+    MQTT_COMMAND_OPERATOR_MAX_LEN, MQTT_COMMAND_TTL_DEFAULT_MS, MQTT_COMMAND_TTL_MAX_MS,
+    MQTT_COMMAND_TTL_MIN_MS,
+};
 pub use north_targets::{
     apply_effective_north_targets, validate_north_presets, validate_north_targets,
     NorthPresetConfig, NorthTargetConfig, MAX_NORTH_PRESETS, MAX_NORTH_TARGETS,

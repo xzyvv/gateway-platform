@@ -72,9 +72,11 @@ function targetSend(t){
 const FW_PROTO_GROUPS = {
   'MQTT': {
     fields:['fwMqttClientId','fwMqttClientIdProto','fwMqttTopic','fwMqttAlarmTopic','fwMqttQos','fwMqttVer','fwMqttClean','fwMqttSessionExpiry','fwMqttTls','fwMqttAuth','fwMqttUser','fwMqttPass','fwMqttCaCert','fwMqttClientCert','fwMqttClientKey','fwMqttKeep','fwMqttReconnect','fwMqttAckTimeout','fwMqttWill','fwMqttWillPayload',
-            'fwMqttResume','fwMqttResumeExplicit','fwMqttResumeStore','fwMqttResumeMax','fwMqttResumePolicy','fwMqttResumeRate','fwMqttResumeTopic'],
+            'fwMqttResume','fwMqttResumeExplicit','fwMqttResumeStore','fwMqttResumeMax','fwMqttResumePolicy','fwMqttResumeRate','fwMqttResumeTopic',
+            'fwMqttCmdEnabled','fwMqttCmdTopic','fwMqttCmdRespTopic','fwMqttCmdQos','fwMqttCmdTtlMs','fwMqttCmdMaxWrites','fwMqttCmdOperators'],
     keys:  ['clientId','mqttClientId','topic','alarmTopic','qos','mqttVer','cleanSession','sessionExpiry','tls','auth','user','pass','caCert','clientCert','clientKey','keep','reconnect','ackTimeout','will','willPayload',
-            'resume','resumeExplicit','resumeStore','resumeMax','resumePolicy','resumeRate','resumeTopic'],
+            'resume','resumeExplicit','resumeStore','resumeMax','resumePolicy','resumeRate','resumeTopic',
+            'cmdEnabled','cmdTopic','cmdRespTopic','cmdQos','cmdTtlMs','cmdMaxWrites','cmdOperators'],
     hint:'MQTT：向 Broker 发布采集数据，数据主题形如 /gateway/<工程>/<数据集>；支持 MQTT 3.1.1 / 5.0、QoS 0/1/2、TLS 单向/双向与断点续传。'
   },
   'Webhook': {
@@ -102,6 +104,7 @@ const FW_PROTO_DEFAULTS = {
               caCert:'', clientCert:'', clientKey:'', keep:'30', reconnect:'5', ackTimeout:'10', will:'', willPayload:'',
               resume:'启用', resumeExplicit:'', resumeStore:'本地文件（断电保持）', resumeMax:'100000', resumePolicy:'覆盖最旧', resumeRate:'',
               resumeTopic:'',
+              cmdEnabled:'停用', cmdTopic:'', cmdRespTopic:'', cmdQos:'1', cmdTtlMs:'5000', cmdMaxWrites:'16', cmdOperators:'',
               extraTopics:[],
               optFields:Object.assign({}, FW_JSON_OPT_DEFAULT)},
   'Webhook': {path:'/api/energy', alarmPath:'', method:'POST', auth:'匿名', token:'', clientId:'', header:'X-Source: gateway',
@@ -150,6 +153,14 @@ function normFwProtoOpts(proto, o){
     if(o.resumePolicy !== '覆盖最旧' && o.resumePolicy !== '拒绝新数据') o.resumePolicy = '覆盖最旧';
     if(!/^\d+$/.test(String(o.resumeMax || ''))) o.resumeMax = '100000';
     if(!/^\d+$/.test(String(o.reconnect || '')) || Number(o.reconnect) < 1 || Number(o.reconnect) > 3600) o.reconnect = '5';
+    /* 反向控制：缺省关闭，主题留空由后端按 gateway/<gwId>/cmd/* 派生 */
+    if(o.cmdEnabled === undefined || o.cmdEnabled === null || o.cmdEnabled === '') o.cmdEnabled = '停用';
+    if(o.cmdTopic === undefined || o.cmdTopic === null) o.cmdTopic = '';
+    if(o.cmdRespTopic === undefined || o.cmdRespTopic === null) o.cmdRespTopic = '';
+    if(o.cmdQos === undefined || o.cmdQos === null || o.cmdQos === '') o.cmdQos = '1';
+    if(o.cmdTtlMs === undefined || o.cmdTtlMs === null || o.cmdTtlMs === '') o.cmdTtlMs = '5000';
+    if(o.cmdMaxWrites === undefined || o.cmdMaxWrites === null || o.cmdMaxWrites === '') o.cmdMaxWrites = '16';
+    if(o.cmdOperators === undefined || o.cmdOperators === null) o.cmdOperators = '';
     o.extraTopics = fwParseExtraTopics(o.extraTopics);
   }
   if(proto === 'Webhook'){

@@ -404,6 +404,7 @@ fn is_sensitive_read_path(path: &str) -> bool {
         || p == "/api/point-tools/clone"
         || p.starts_with("/api/point-tools/clone/")
         || p == "/api/north/status"
+        || p == "/api/mqtt/command/status"
         || p == "/api/point-trash"
         || p.starts_with("/api/point-trash/")
         || p == "/api/history"

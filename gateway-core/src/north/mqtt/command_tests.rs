@@ -1,0 +1,228 @@
+use super::*;
+use crate::engine::write::RejectReason;
+
+struct FakeExecutor {
+    results: Vec<PointWriteResult>,
+    calls: std::sync::atomic::AtomicUsize,
+}
+
+impl PointWriteExecutor for FakeExecutor {
+    fn execute_writes<'a>(
+        &'a self,
+        _writes: Vec<WriteRequest>,
+        _operator: Option<String>,
+    ) -> Pin<Box<dyn Future<Output = Result<Vec<PointWriteResult>, String>> + Send + 'a>> {
+        self.calls
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let results = self.results.clone();
+        Box::pin(async move { Ok(results) })
+    }
+}
+
+fn ok_result(id: &str, value: f64) -> PointWriteResult {
+    PointWriteResult {
+        point_id: id.to_string(),
+        point_name: None,
+        device_id: None,
+        bus: "bus1".to_string(),
+        value,
+        outcome: WriteOutcome::Ok,
+        message: None,
+        quality: None,
+        readback: None,
+        reject: None,
+    }
+}
+
+fn cfg_with_command() -> MqttConfig {
+    let mut cfg = MqttConfig {
+        enabled: true,
+        ..Default::default()
+    };
+    cfg.command.enabled = true;
+    cfg.command.default_ttl_ms = 5_000;
+    cfg.command.max_writes = 2;
+    cfg.command.allowed_operators = vec!["alice".to_string()];
+    cfg
+}
+
+fn processor(exec: Arc<FakeExecutor>) -> CommandProcessor {
+    let p = CommandProcessor::new(cfg_with_command(), Arc::new(Metrics::new()));
+    p.set_executor(Some(exec));
+    p
+}
+
+fn cmd_json(rid: &str, ts: u64, ttl: u64, operator: &str, writes: &str) -> Vec<u8> {
+    format!(
+        r#"{{"version":1,"request_id":"{rid}","gw_id":"gateway","op":"write_points","ts":{ts},"ttl_ms":{ttl},"operator":"{operator}","writes":{writes}}}"#
+    )
+    .into_bytes()
+}
+
+#[tokio::test]
+async fn ok_write_returns_ok_and_dedups_request_id() {
+    let exec = Arc::new(FakeExecutor {
+        results: vec![ok_result("p1", 12.5)],
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let p = processor(exec.clone());
+    let now = now_ms();
+    let payload = cmd_json("r1", now, 5000, "alice", r#"[{"id":"p1","value":12.5}]"#);
+    let r1 = p.handle(&payload).await;
+    assert_eq!(r1.status, "ok");
+    assert_eq!(r1.code, "OK");
+    assert_eq!(r1.results.len(), 1);
+    assert_eq!(r1.results[0].outcome, "ok");
+    let r2 = p.handle(&payload).await;
+    assert_eq!(r1, r2, "重复 request_id 必须回放首次响应");
+    assert_eq!(
+        exec.calls.load(std::sync::atomic::Ordering::Relaxed),
+        1,
+        "重复投递不得二次执行写入"
+    );
+    let health = p.health_snapshot();
+    assert!(health.last_received_at_ms.is_some());
+    assert!(health.last_processed_at_ms.is_some());
+    assert_eq!(health.last_request_id, "r1");
+    assert_eq!(health.last_status, "ok");
+    assert_eq!(health.last_code, "OK");
+}
+
+#[tokio::test]
+async fn expired_ttl_is_rejected_without_executing() {
+    let exec = Arc::new(FakeExecutor {
+        results: vec![ok_result("p1", 1.0)],
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let p = processor(exec.clone());
+    let now = now_ms();
+    let payload = cmd_json(
+        "r-exp",
+        now.saturating_sub(10_000),
+        1_000,
+        "alice",
+        r#"[{"id":"p1","value":1}]"#,
+    );
+    let r = p.handle(&payload).await;
+    assert_eq!(r.status, "rejected");
+    assert_eq!(r.code, "EXPIRED");
+    assert_eq!(exec.calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn operator_whitelist_and_write_limit_enforced() {
+    let exec = Arc::new(FakeExecutor {
+        results: vec![],
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let p = processor(exec.clone());
+    let now = now_ms();
+    let r = p
+        .handle(&cmd_json(
+            "r-op",
+            now,
+            5000,
+            "bob",
+            r#"[{"id":"p1","value":1}]"#,
+        ))
+        .await;
+    assert_eq!(r.status, "rejected");
+    assert_eq!(r.code, "OPERATOR_NOT_ALLOWED");
+    let r = p
+        .handle(&cmd_json(
+            "r-many",
+            now,
+            5000,
+            "alice",
+            r#"[{"id":"p1","value":1},{"id":"p2","value":2},{"id":"p3","value":3}]"#,
+        ))
+        .await;
+    assert_eq!(r.code, "TOO_MANY_WRITES");
+    assert_eq!(exec.calls.load(std::sync::atomic::Ordering::Relaxed), 0);
+}
+
+#[tokio::test]
+async fn partial_and_rejected_results_map_to_status() {
+    let mut rejected = PointWriteResult::rejected(
+        "p2",
+        None,
+        None,
+        "bus1",
+        2.0,
+        RejectReason::NotWritable,
+        "point not writable",
+    );
+    rejected.outcome = WriteOutcome::Failed;
+    let exec = Arc::new(FakeExecutor {
+        results: vec![ok_result("p1", 1.0), rejected],
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let p = processor(exec);
+    let now = now_ms();
+    let r = p
+        .handle(&cmd_json(
+            "r-part",
+            now,
+            5000,
+            "alice",
+            r#"[{"id":"p1","value":1},{"id":"p2","value":2}]"#,
+        ))
+        .await;
+    assert_eq!(r.status, "partial");
+    assert_eq!(r.code, "PARTIAL");
+    assert_eq!(r.results[1].outcome, "failed");
+    assert!(r.results[1]
+        .message
+        .as_deref()
+        .unwrap()
+        .contains("not_writable"));
+}
+
+#[tokio::test]
+async fn invalid_payload_and_version_are_rejected() {
+    let exec = Arc::new(FakeExecutor {
+        results: vec![],
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let p = processor(exec);
+    let r = p.handle(b"not json").await;
+    assert_eq!(r.code, "INVALID_PAYLOAD");
+    let now = now_ms();
+    let payload = format!(
+        r#"{{"version":2,"request_id":"r-ver","op":"write_points","ts":{now},"writes":[]}}"#
+    );
+    let r = p.handle(payload.as_bytes()).await;
+    assert_eq!(r.code, "UNSUPPORTED_VERSION");
+}
+
+#[test]
+fn broker_debug_waiter_is_unique_and_receives_once() {
+    let exec = Arc::new(FakeExecutor {
+        results: vec![],
+        calls: std::sync::atomic::AtomicUsize::new(0),
+    });
+    let p = processor(exec);
+    let mut rx = p.register_debug_waiter("w1").expect("首次注册应成功");
+    assert!(
+        p.register_debug_waiter("w1").is_err(),
+        "同一 request_id 不允许并发等待"
+    );
+    let resp = CommandResponse {
+        version: 1,
+        request_id: "w1".into(),
+        gw_id: "gateway".into(),
+        op: "write_points".into(),
+        status: "ok".into(),
+        code: "OK".into(),
+        message: "done".into(),
+        results: vec![],
+        ts: 1,
+    };
+    p.notify_debug_waiters(&resp);
+    assert_eq!(rx.try_recv().unwrap(), resp);
+    p.notify_debug_waiters(&resp);
+    assert!(rx.try_recv().is_err(), "等待者只应被唤醒一次");
+    let rx2 = p.register_debug_waiter("w2").expect("通知后可重新注册");
+    p.cancel_debug_waiter("w2");
+    drop(rx2);
+}

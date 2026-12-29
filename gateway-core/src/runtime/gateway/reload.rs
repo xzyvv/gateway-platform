@@ -838,6 +838,8 @@ impl GatewayRuntime {
         if let Some(meta) = payload_meta {
             new_client.set_payload_meta(meta);
         }
+        // 热重载重建客户端时沿用已注入的反向控制写执行器（启动期由 bootstrap 注入）
+        new_client.set_command_executor(self.mqtt_command_executor.read().clone());
 
         tracing::info!(
             "mqtt client prepared (broker={}); connection will be established in background",

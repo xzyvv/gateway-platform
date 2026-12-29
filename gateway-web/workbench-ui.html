@@ -373,6 +373,33 @@
                   <span class="fw-resume-txt" id="fwResumeCheckText"></span>
                   <button class="btn-light" id="fwResumeSuggest" type="button" hidden>按当前规则建议</button>
                 </div>
+                <div class="fp-fsec">MQTT · 反向控制<span class="tag">下行写指令 · 默认关闭</span></div>
+                <div class="fp-frow">
+                  <div class="fld"><label>启用反向控制</label>
+                    <div class="fw-switch-row">
+                      <button type="button" class="fw-switch" id="fwMqttCmdSw" role="switch" aria-checked="false" aria-label="启用反向控制"><i></i><span id="fwMqttCmdTxt">停用</span></button>
+                      <input type="hidden" id="fwMqttCmdEnabled" value="停用" />
+                    </div>
+                    <div class="d-hint">启用后网关订阅指令主题、执行写点位并向响应主题回执；默认关闭，不影响上行数据与报警。</div>
+                  </div>
+                  <div class="fld"><label>指令主题（订阅）</label><input id="fwMqttCmdTopic" value="" placeholder="留空默认 gateway/&lt;网关标识&gt;/cmd/write" />
+                    <div class="d-hint">网关只订阅该主题接收指令；不得与数据 / 报警 / 状态 / 补传主题冲突。</div>
+                  </div>
+                  <div class="fld"><label>响应主题（发布）</label><input id="fwMqttCmdRespTopic" value="" placeholder="留空默认 gateway/&lt;网关标识&gt;/cmd/response" />
+                    <div class="d-hint">与指令主题分离，独立 QoS 发布，不进入数据 outbox / 断点续传队列。</div>
+                  </div>
+                </div>
+                <div class="fp-frow">
+                  <div class="fld"><label>指令 QoS</label><select id="fwMqttCmdQos"><option value="0">0 · 最多一次</option><option value="1">1 · 至少一次</option><option value="2">2 · 恰好一次</option></select></div>
+                  <div class="fld"><label>默认 TTL（毫秒）<span class="hint">100 ~ 600000</span></label><input id="fwMqttCmdTtlMs" value="5000" inputmode="numeric" /></div>
+                  <div class="fld"><label>单条最大点位数<span class="hint">1 ~ 64</span></label><input id="fwMqttCmdMaxWrites" value="16" inputmode="numeric" /></div>
+                  <div class="fld"><label>操作员白名单<span class="hint">选填 · 逗号或换行分隔</span></label><input id="fwMqttCmdOperators" value="" placeholder="留空 = 不限制 operator" />
+                    <div class="d-hint">填写后指令 operator 必须命中白名单，否则拒绝执行（OPERATOR_NOT_ALLOWED）。</div>
+                  </div>
+                </div>
+                <div class="fp-frow">
+                  <div class="fld full"><div class="d-hint" id="fwMqttCmdPreview">反向控制未启用；启用后网关将订阅 gateway/&lt;网关标识&gt;/cmd/write，响应发布到 gateway/&lt;网关标识&gt;/cmd/response。Broker ACL 需分别放行订阅指令主题、发布响应主题（以及原有数据/报警/状态主题）。</div></div>
+                </div>
               </div>
               <div class="fp-pgroup" data-proto="Webhook">
                 <div class="fp-fsec">Webhook · 请求与认证<span class="tag">回调路径 / 方法 / 鉴权 / 网关标识 · 常用项</span></div>
@@ -1758,6 +1785,7 @@
 <script src="js/forward-rule-form.js"></script>
 <script src="js/forward-presets.js"></script>
 <script src="js/fw-status.js"></script>
+<script src="js/mqtt-command.js"></script>
 <script src="js/toolbox.js"></script>
 <script src="js/alarm-data.js"></script>
 <script src="js/alarm-page.js"></script>

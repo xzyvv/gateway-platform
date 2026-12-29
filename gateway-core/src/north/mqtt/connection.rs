@@ -259,6 +259,12 @@ impl MqttClient {
         let circuit_open = Arc::new(std::sync::atomic::AtomicBool::new(false));
         let circuit_opened_at = Arc::new(std::sync::atomic::AtomicU64::new(0));
 
+        // 反向控制：指令处理器 + 事件循环→worker 有界通道（默认关闭时 channel 不启用）
+        let command = Arc::new(CommandProcessor::new(config.clone(), metrics.clone()));
+        let (command_tx, command_rx) = mpsc::channel::<Vec<u8>>(COMMAND_CHANNEL_CAPACITY);
+        let command_tx = config.command.enabled.then_some(command_tx);
+        let command_subscribed = Arc::new(std::sync::atomic::AtomicBool::new(false));
+
         // 启动事件循环（实现见 event_loop::run_event_loop）
         let eventloop_handle = crate::engine::supervision::spawn_catch_unwind(
             "mqtt_eventloop",
@@ -281,6 +287,8 @@ impl MqttClient {
                 circuit_failures: circuit_failures.clone(),
                 circuit_open: circuit_open.clone(),
                 circuit_opened_at: circuit_opened_at.clone(),
+                command_tx,
+                command_subscribed: command_subscribed.clone(),
             }),
         );
 
@@ -316,6 +324,10 @@ impl MqttClient {
             payload_seq: std::sync::atomic::AtomicU64::new(1),
             alarm_notify: Arc::new(Notify::new()),
             metrics,
+            command,
+            command_rx: parking_lot::Mutex::new(Some(command_rx)),
+            command_handle: parking_lot::Mutex::new(None),
+            command_subscribed,
         })
     }
 
@@ -339,6 +351,20 @@ impl MqttClient {
             }
         });
         *self.publish_handle.lock() = Some(handle);
+
+        // 反向控制：启动独立指令 worker（不阻塞事件循环/发布循环）
+        if self.config.command.enabled {
+            if let Some(rx) = self.command_rx.lock().take() {
+                let client = self.clone();
+                let handle = crate::engine::supervision::spawn_catch_unwind(
+                    "mqtt_command_worker",
+                    async move {
+                        command_worker_loop(rx, client).await;
+                    },
+                );
+                *self.command_handle.lock() = Some(handle);
+            }
+        }
 
         // P3: 启动 outbox 异步写入器（若 outbox 已配置）
         if let Some(outbox) = &self.outbox {
@@ -376,17 +402,22 @@ impl MqttClient {
         let eventloop_handle = self.eventloop_handle.lock().take();
         let publish_handle = self.publish_handle.lock().take();
         let outbox_handle = self.outbox_writer_handle.lock().take();
+        let command_handle = self.command_handle.lock().take();
         let wait_one = |h: Option<JoinHandle<()>>| async move {
             if let Some(h) = h {
                 let _ = tokio::time::timeout(Duration::from_secs(5), h).await;
             }
         };
-        futures::future::join3(
-            wait_one(eventloop_handle),
-            wait_one(publish_handle),
-            wait_one(outbox_handle),
+        let (a, b) = futures::future::join(
+            futures::future::join3(
+                wait_one(eventloop_handle),
+                wait_one(publish_handle),
+                wait_one(outbox_handle),
+            ),
+            wait_one(command_handle),
         )
         .await;
+        let _ = (a, b);
     }
 }
 

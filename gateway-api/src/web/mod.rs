@@ -16,6 +16,7 @@ pub mod error;
 pub mod error_codes;
 pub mod heal;
 pub mod middleware;
+pub mod mqtt_command;
 pub mod outbox_stats;
 pub(crate) mod services;
 pub mod session;

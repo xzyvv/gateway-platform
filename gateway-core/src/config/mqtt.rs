@@ -40,6 +40,40 @@ pub struct MqttTlsConfig {
     pub client_key_path: Option<String>,
 }
 
+/// MQTT 反向控制（下行指令）配置。
+///
+/// 主题分离：网关只订阅 `topic`（指令），只向 `response_topic` 发布响应；
+/// 数据/报警/状态/补传主题保持原有语义，且不得与指令/响应主题冲突。
+/// 缺省 `enabled=false`，旧配置零迁移。
+#[derive(
+    Debug, Clone, PartialEq, Serialize, Deserialize, Validate, schemars::JsonSchema, ts_rs::TS,
+)]
+#[ts(export)]
+pub struct MqttCommandConfig {
+    #[serde(default)]
+    pub enabled: bool,
+    /// 指令订阅主题；留空 = `gateway/<gwId>/cmd/write`
+    #[serde(default)]
+    pub topic: String,
+    /// 响应发布主题；留空 = `gateway/<gwId>/cmd/response`
+    #[serde(default)]
+    pub response_topic: String,
+    /// 指令/响应 QoS（0 / 1 / 2，默认 1）
+    #[serde(default = "default_qos")]
+    #[validate(custom(function = "validate_qos"))]
+    pub qos: u8,
+    /// 指令默认有效期（毫秒）
+    #[serde(default = "default_command_ttl_ms")]
+    #[ts(type = "number")]
+    pub default_ttl_ms: u64,
+    /// 单条指令最多允许写入点位数
+    #[serde(default = "default_command_max_writes")]
+    pub max_writes: usize,
+    /// 操作员白名单；空 = 不限制
+    #[serde(default)]
+    pub allowed_operators: Vec<String>,
+}
+
 #[derive(Clone, PartialEq, Serialize, Deserialize, Validate, schemars::JsonSchema, ts_rs::TS)]
 #[ts(export)]
 pub struct MqttConfig {
@@ -183,10 +217,27 @@ pub struct MqttConfig {
     /// JSON 报文可选字段开关（数据格式页勾选，默认全部输出）。
     #[serde(default)]
     pub opt_fields: PayloadOptFields,
+
+    /// 反向控制（下行指令）配置；缺省关闭。
+    #[serde(default)]
+    #[validate(nested)]
+    pub command: MqttCommandConfig,
 }
 
 /// 同 Broker 多主题扇出允许的最大附加主题数（主主题另算）。
 pub const MAX_MQTT_EXTRA_TOPICS: usize = 8;
+
+/// 反向控制默认有效期（毫秒）与允许范围。
+pub const MQTT_COMMAND_TTL_DEFAULT_MS: u64 = 5_000;
+pub const MQTT_COMMAND_TTL_MIN_MS: u64 = 100;
+pub const MQTT_COMMAND_TTL_MAX_MS: u64 = 600_000;
+/// 反向控制单条指令点位数上限与允许范围。
+pub const MQTT_COMMAND_MAX_WRITES_DEFAULT: usize = 16;
+pub const MQTT_COMMAND_MAX_WRITES_MIN: usize = 1;
+pub const MQTT_COMMAND_MAX_WRITES_MAX: usize = 64;
+/// 操作员白名单上限与单项长度上限。
+pub const MQTT_COMMAND_MAX_OPERATORS: usize = 32;
+pub const MQTT_COMMAND_OPERATOR_MAX_LEN: usize = 64;
 
 impl MqttConfig {
     /// 附加发布主题的启停期校验。
@@ -264,6 +315,151 @@ impl MqttConfig {
         self.outbox_overflow.trim() == "拒绝新数据"
     }
 
+    /// 生效网关标识（报文 `gwId` 与默认指令主题共用）。
+    pub fn effective_gateway_id(&self) -> &str {
+        let g = self.gateway_id.trim();
+        if g.is_empty() {
+            "gateway"
+        } else {
+            g
+        }
+    }
+
+    /// 实际指令订阅主题：留空按 `gateway/<gwId>/cmd/write` 派生。
+    pub fn command_topic(&self) -> String {
+        let t = self.command.topic.trim();
+        if t.is_empty() {
+            format!("gateway/{}/cmd/write", self.effective_gateway_id())
+        } else {
+            t.to_string()
+        }
+    }
+
+    /// 实际指令响应主题：留空按 `gateway/<gwId>/cmd/response` 派生。
+    pub fn command_response_topic(&self) -> String {
+        let t = self.command.response_topic.trim();
+        if t.is_empty() {
+            format!("gateway/{}/cmd/response", self.effective_gateway_id())
+        } else {
+            t.to_string()
+        }
+    }
+
+    /// 反向控制配置的启停期语义校验（字段级校验之外的跨字段规则）。
+    pub fn command_errors(&self) -> Vec<String> {
+        let mut errs = Vec::new();
+        let cmd = &self.command;
+        if !cmd.enabled {
+            return errs;
+        }
+        if !self.enabled {
+            errs.push("mqtt.command.enabled 需要先启用 MQTT 上报（mqtt.enabled=true）".to_string());
+        }
+        if cmd.qos > 2 {
+            errs.push(format!(
+                "mqtt.command.qos={} 非法（仅支持 0 / 1 / 2）",
+                cmd.qos
+            ));
+        }
+        if !(MQTT_COMMAND_TTL_MIN_MS..=MQTT_COMMAND_TTL_MAX_MS).contains(&cmd.default_ttl_ms) {
+            errs.push(format!(
+                "mqtt.command.default_ttl_ms={} 超出范围 [{} , {}]",
+                cmd.default_ttl_ms, MQTT_COMMAND_TTL_MIN_MS, MQTT_COMMAND_TTL_MAX_MS
+            ));
+        }
+        if !(MQTT_COMMAND_MAX_WRITES_MIN..=MQTT_COMMAND_MAX_WRITES_MAX).contains(&cmd.max_writes) {
+            errs.push(format!(
+                "mqtt.command.max_writes={} 超出范围 [{}, {}]",
+                cmd.max_writes, MQTT_COMMAND_MAX_WRITES_MIN, MQTT_COMMAND_MAX_WRITES_MAX
+            ));
+        }
+        if cmd.allowed_operators.len() > MQTT_COMMAND_MAX_OPERATORS {
+            errs.push(format!(
+                "mqtt.command.allowed_operators 最多 {} 个，当前 {}",
+                MQTT_COMMAND_MAX_OPERATORS,
+                cmd.allowed_operators.len()
+            ));
+        }
+        for (i, op) in cmd.allowed_operators.iter().enumerate() {
+            let t = op.trim();
+            if t.is_empty() {
+                errs.push(format!(
+                    "mqtt.command.allowed_operators[{i}] 不能为空（留空列表表示不限制）"
+                ));
+            } else if t.chars().count() > MQTT_COMMAND_OPERATOR_MAX_LEN
+                || t.chars().any(|c| c.is_control())
+            {
+                errs.push(format!(
+                    "mqtt.command.allowed_operators[{i}] 长度不能超过 {MQTT_COMMAND_OPERATOR_MAX_LEN} 且不能含控制字符"
+                ));
+            }
+        }
+        let cmd_topic = self.command_topic();
+        let resp_topic = self.command_response_topic();
+        if let Err(e) = validate_mqtt_topic(&cmd_topic) {
+            errs.push(format!(
+                "mqtt.command.topic 非法（\"{}\"）：{}",
+                cmd_topic,
+                e.message.unwrap_or_else(|| "需显式填写合法主题".into())
+            ));
+        }
+        if let Err(e) = validate_mqtt_topic(&resp_topic) {
+            errs.push(format!(
+                "mqtt.command.response_topic 非法（\"{}\"）：{}",
+                resp_topic,
+                e.message.unwrap_or_else(|| "需显式填写合法主题".into())
+            ));
+        }
+        if cmd_topic == resp_topic {
+            errs.push("mqtt.command.topic 与 response_topic 不能相同（须主题分离）".to_string());
+        }
+        let mut reserved: Vec<String> = self.data_topics();
+        if let Some(r) = self
+            .replay_topic
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            reserved.push(r.to_string());
+        }
+        if let Some(a) = self
+            .alarm_topic
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            reserved.push(a.to_string());
+        } else if !self.topic.trim().is_empty() {
+            reserved.push(format!("{}/alarm", self.topic.trim().trim_end_matches('/')));
+        }
+        if let Some(w) = self
+            .will_topic
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            reserved.push(w.to_string());
+        } else if !self.topic.trim().is_empty() {
+            reserved.push(format!(
+                "{}/status",
+                self.topic.trim().trim_end_matches('/')
+            ));
+        }
+        for r in &reserved {
+            if r == &cmd_topic {
+                errs.push(format!(
+                    "mqtt.command.topic \"{cmd_topic}\" 与数据/报警/状态/补传主题冲突"
+                ));
+            }
+            if r == &resp_topic {
+                errs.push(format!(
+                    "mqtt.command.response_topic \"{resp_topic}\" 与数据/报警/状态/补传主题冲突"
+                ));
+            }
+        }
+        errs
+    }
+
     pub fn data_topics(&self) -> Vec<String> {
         let mut out: Vec<String> = Vec::new();
         let main = self.topic.trim();
@@ -325,6 +521,21 @@ impl Default for MqttConfig {
             outbox_max_pending: default_outbox_max_pending(),
             outbox_overflow: default_outbox_overflow(),
             opt_fields: PayloadOptFields::default(),
+            command: MqttCommandConfig::default(),
+        }
+    }
+}
+
+impl Default for MqttCommandConfig {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            topic: String::new(),
+            response_topic: String::new(),
+            qos: default_qos(),
+            default_ttl_ms: default_command_ttl_ms(),
+            max_writes: default_command_max_writes(),
+            allowed_operators: Vec::new(),
         }
     }
 }
@@ -360,6 +571,12 @@ fn default_outbox_max_pending() -> u64 {
 }
 fn default_outbox_overflow() -> String {
     "覆盖最旧".to_string()
+}
+fn default_command_ttl_ms() -> u64 {
+    MQTT_COMMAND_TTL_DEFAULT_MS
+}
+fn default_command_max_writes() -> usize {
+    MQTT_COMMAND_MAX_WRITES_DEFAULT
 }
 
 /// MQTT 重连退避默认值：精确复刻历史硬编码序列 2/4/8/16/32/60 秒 + 40% 抖动。
@@ -498,6 +715,59 @@ mod tests {
         cfg.qos = 3;
         assert!(cfg.validate().is_err(), "qos=3 必须被整配置校验拦住");
     }
+    #[test]
+    fn command_defaults_topics_and_required_mqtt() {
+        let cfg = MqttConfig::default();
+        assert!(!cfg.command.enabled && cfg.command_errors().is_empty());
+        let mut cfg = MqttConfig {
+            enabled: true,
+            gateway_id: "gw-01".into(),
+            ..Default::default()
+        };
+        cfg.command.enabled = true;
+        assert_eq!(cfg.command_topic(), "gateway/gw-01/cmd/write");
+        assert_eq!(cfg.command_response_topic(), "gateway/gw-01/cmd/response");
+        assert!(cfg.command_errors().is_empty());
+        cfg.gateway_id.clear();
+        assert_eq!(cfg.command_topic(), "gateway/gateway/cmd/write");
+        cfg.enabled = false;
+        assert!(cfg
+            .command_errors()
+            .iter()
+            .any(|e| e.contains("mqtt.enabled")));
+    }
+
+    #[test]
+    fn command_topics_and_limits_are_validated() {
+        let mut cfg = MqttConfig {
+            enabled: true,
+            topic: "factory/data".into(),
+            ..Default::default()
+        };
+        cfg.command.enabled = true;
+        cfg.command.topic = "factory/data".into();
+        assert!(cfg.command_errors().iter().any(|e| e.contains("冲突")));
+        cfg.command.topic = "factory/cmd/write".into();
+        cfg.command.response_topic = "factory/cmd/write".into();
+        assert!(cfg.command_errors().iter().any(|e| e.contains("不能相同")));
+        cfg.command.response_topic = "factory/data/alarm".into();
+        assert!(cfg.command_errors().iter().any(|e| e.contains("冲突")));
+        cfg.replay_topic = Some("factory/replay".into());
+        cfg.command.response_topic = "factory/replay".into();
+        assert!(cfg.command_errors().iter().any(|e| e.contains("冲突")));
+        cfg.command.topic = "factory/+/cmd".into();
+        cfg.command.response_topic = "factory/cmd/resp".into();
+        assert!(cfg.command_errors().iter().any(|e| e.contains("非法")));
+        cfg.command.qos = 3;
+        cfg.command.default_ttl_ms = 10;
+        cfg.command.max_writes = 0;
+        cfg.command.allowed_operators = vec![" ".into()];
+        let errs = cfg.command_errors();
+        for key in ["qos", "default_ttl_ms", "max_writes", "allowed_operators"] {
+            assert!(errs.iter().any(|e| e.contains(key)), "缺 {key}: {errs:?}");
+        }
+    }
+
     #[test]
     fn data_topics_dedupes_and_caps_extra_topics() {
         let mut cfg = MqttConfig {

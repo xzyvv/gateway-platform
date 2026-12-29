@@ -69,6 +69,33 @@ impl Metrics {
         self.mqtt.outbox_dropped.fetch_add(n, Ordering::Relaxed);
     }
 
+    pub fn inc_mqtt_command_received(&self) {
+        self.mqtt.command_received.fetch_add(1, Ordering::Relaxed);
+    }
+    pub fn inc_mqtt_command_ok(&self) {
+        self.mqtt.command_ok.fetch_add(1, Ordering::Relaxed);
+    }
+    pub fn inc_mqtt_command_partial(&self) {
+        self.mqtt.command_partial.fetch_add(1, Ordering::Relaxed);
+    }
+    pub fn inc_mqtt_command_failed(&self) {
+        self.mqtt.command_failed.fetch_add(1, Ordering::Relaxed);
+    }
+    pub fn inc_mqtt_command_rejected(&self) {
+        self.mqtt.command_rejected.fetch_add(1, Ordering::Relaxed);
+    }
+    pub fn inc_mqtt_command_replayed(&self) {
+        self.mqtt.command_replayed.fetch_add(1, Ordering::Relaxed);
+    }
+    pub fn inc_mqtt_command_dropped(&self) {
+        self.mqtt.command_dropped.fetch_add(1, Ordering::Relaxed);
+    }
+    pub fn inc_mqtt_command_publish_failed(&self) {
+        self.mqtt
+            .command_publish_failed
+            .fetch_add(1, Ordering::Relaxed);
+    }
+
     /// DD-62：诊断日志 WS 丢行（广播 Lagged 或发送队列满）。
     pub fn add_log_ws_dropped(&self, n: u64) {
         self.log_ws_dropped.fetch_add(n, Ordering::Relaxed);

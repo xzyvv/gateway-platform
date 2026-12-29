@@ -95,6 +95,8 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
         circuit_failures,
         circuit_open,
         circuit_opened_at,
+        command_tx,
+        command_subscribed,
     } = inputs;
     let mut reconnect_failures: u32 = 0;
     loop {
@@ -146,6 +148,54 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                                 tracing::warn!("mqtt publish online status to {} timed out", status)
                             }
                         }
+                        // 反向控制：连接/重连成功后自动订阅指令主题（独立于数据主题）。
+                        // 订阅失败只告警并记录状态，不影响数据上行；下次重连会重试。
+                        if config.command.enabled {
+                            let cmd_topic = config.command_topic();
+                            let qos = qos_from_u8(config.command.qos);
+                            match tokio::time::timeout(
+                                Duration::from_secs(2),
+                                client.subscribe(&cmd_topic, qos),
+                            )
+                            .await
+                            {
+                                Ok(Ok(())) => {
+                                    command_subscribed.store(
+                                        true,
+                                        std::sync::atomic::Ordering::Relaxed,
+                                    );
+                                    tracing::info!(
+                                        "mqtt command topic subscribed: {} (qos={})",
+                                        cmd_topic,
+                                        config.command.qos
+                                    );
+                                }
+                                Ok(Err(e)) => {
+                                    command_subscribed.store(
+                                        false,
+                                        std::sync::atomic::Ordering::Relaxed,
+                                    );
+                                    tracing::warn!(
+                                        "mqtt command topic subscribe failed: {} ({})",
+                                        cmd_topic,
+                                        e
+                                    );
+                                }
+                                Err(_) => {
+                                    command_subscribed.store(
+                                        false,
+                                        std::sync::atomic::Ordering::Relaxed,
+                                    );
+                                    tracing::warn!(
+                                        "mqtt command topic subscribe timed out: {}",
+                                        cmd_topic
+                                    );
+                                }
+                            }
+                        } else {
+                            command_subscribed
+                                .store(false, std::sync::atomic::Ordering::Relaxed);
+                        }
                         if let Some(o) = outbox.clone() {
                             let pa = pending_ack.clone();
                             let rp = replay_in_progress.clone();
@@ -185,6 +235,7 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                         // Disconnect 事件来清零），重连成功后每个真实 PubAck 都会被误当作
                         // 孤儿消化 → 头部槽位永不确认 → 每条消息永久重复投递。
                         mark_disconnected(&pending_ack, &orphan_acks, connected.as_ref());
+                        command_subscribed.store(false, std::sync::atomic::Ordering::Relaxed);
                         set_last_conn_error(
                             &last_conn_error,
                             format!(
@@ -231,6 +282,7 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                         confirm_pending(&pending_ack, &orphan_acks, "pubcomp");
                     }
                     Ok(MqttEvent::Disconnect) => {
+                        command_subscribed.store(false, std::sync::atomic::Ordering::Relaxed);
                         // Bug 54: 断连时立即更新 connected 状态，
                         // 防止 publish_raw 在重连窗口期内误判。
                         // P0-2: clean_session=true 下断线时 rumqttc 丢弃 inflight，
@@ -254,8 +306,45 @@ pub(super) async fn run_event_loop(inputs: EventLoopInputs) {
                             tracing::warn!("mqtt disconnected");
                         }
                     }
+                    Ok(MqttEvent::Publish { topic, payload, .. }) => {
+                        // 反向控制：只接受指令主题的下行消息；事件循环不做写/解析，
+                        // 仅投递到有界通道交给独立 worker，避免阻塞心跳与上行。
+                        if !config.command.enabled {
+                            continue;
+                        }
+                        let expected = config.command_topic();
+                        if topic != expected {
+                            tracing::debug!("mqtt ignore publish on non-command topic: {}", topic);
+                            continue;
+                        }
+                        if payload.len() > super::command::MAX_COMMAND_PAYLOAD_BYTES {
+                            metrics.inc_mqtt_command_dropped();
+                            tracing::warn!(
+                                "mqtt command payload too large ({} bytes > {}), dropped",
+                                payload.len(),
+                                super::command::MAX_COMMAND_PAYLOAD_BYTES
+                            );
+                            continue;
+                        }
+                        if let Some(tx) = &command_tx {
+                            match tx.try_send(payload) {
+                                Ok(()) => metrics.inc_mqtt_command_received(),
+                                Err(mpsc::error::TrySendError::Full(_)) => {
+                                    metrics.inc_mqtt_command_dropped();
+                                    tracing::warn!(
+                                        "mqtt command queue full ({}), command dropped",
+                                        super::command::COMMAND_CHANNEL_CAPACITY
+                                    );
+                                }
+                                Err(mpsc::error::TrySendError::Closed(_)) => {
+                                    tracing::debug!("mqtt command worker channel closed");
+                                }
+                            }
+                        }
+                    }
                     Ok(MqttEvent::Other) => {}
                     Err(e) => {
+                        command_subscribed.store(false, std::sync::atomic::Ordering::Relaxed);
                         // F1: 指数退避，避免 broker 不可用时每秒重连
                         reconnect_failures = reconnect_failures.saturating_add(1);
                         // S5: 加抖动（默认 ±20%），避免多台网关同时断网后同步重连导致 broker 雪崩

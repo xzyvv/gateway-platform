@@ -414,6 +414,7 @@ fn opt_fields(t: &NorthTargetConfig, proto: &str) -> super::PayloadOptFields {
 }
 
 mod apply;
+mod command;
 mod validate;
 pub use apply::apply_effective_north_targets;
 pub use validate::{validate_north_presets, validate_north_targets};

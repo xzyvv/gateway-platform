@@ -16,9 +16,11 @@
  *   MQTT 目标：host=127.0.0.1, port=1883（与脚本 --mqtt-port 一致）
  *   Webhook 目标：URL=http://127.0.0.1:18091/hook（与脚本 --webhook-port 一致）
  *
- * 说明：内置 Broker 只实现网关发布所需的最小 MQTT 协议（CONNECT/CONNACK、
- * PUBLISH/PUBACK/PUBREC/PUBCOMP、PINGREQ/PINGRESP、DISCONNECT，兼容 3.1.1 与 5.0），
- * 用于本地调试，不作为生产 Broker 使用。
+ * 说明：内置 Broker 只实现网关发布/订阅所需的最小 MQTT 协议（CONNECT/CONNACK、
+ * PUBLISH/PUBACK/PUBREC/PUBCOMP、SUBSCRIBE/SUBACK、PINGREQ/PINGRESP、DISCONNECT，
+ * 兼容 3.1.1 与 5.0），用于本地调试，不作为生产 Broker 使用。
+ * 反向控制验证：POST /mqtt/publish 可向网关订阅的主题下发指令，网关响应仍按普通
+ * 上行报文记录在 /messages 与 NDJSON 日志中。
  */
 import net from 'node:net';
 import http from 'node:http';
@@ -95,8 +97,10 @@ const webhookLog = fs.createWriteStream(webhookLogPath, { flags: 'a', encoding: 
 const stats = {
   startedAt: new Date().toISOString(),
   mqttMessages: 0,
+  mqttDownlinks: 0,
   mqttConnections: 0,
   mqttConnectionsActive: 0,
+  mqttSubscriptions: [],
   webhookMessages: 0,
   lastMqttAt: null,
   lastWebhookAt: null,
@@ -279,6 +283,11 @@ function handlePublish(conn, flags, body) {
 
   if (qos === 1) sendAck(conn, 4, packetId, conn.version); // PUBACK
   else if (qos === 2) sendAck(conn, 5, packetId, conn.version); // PUBREC，PUBREL 到达后回 PUBCOMP
+  // 按 Broker 语义转发给所有匹配订阅（含发布者自身订阅，支持反向控制环回调试）
+  const delivered = publishFromBroker(topic.value, payloadBuf, qos, retain);
+  if (delivered > 0) {
+    console.log(`[MQTT 转发] ${ts} topic=${topic.value} qos=${qos} delivered=${delivered}`);
+  }
 }
 
 function handleSubscribe(conn, body) {
@@ -295,27 +304,98 @@ function handleSubscribe(conn, body) {
     off = topic.next;
     if (off >= body.length) break;
     const requestedQos = body[off++] & 0x03;
-    codes.push(Math.min(requestedQos, 1));
+    const granted = Math.min(requestedQos, 1);
+    codes.push(granted);
+    if (!conn.subs.some((s) => s.topic === topic.value)) {
+      conn.subs.push({ topic: topic.value, qos: granted });
+    }
+    console.log(`[MQTT 订阅] ${conn.remote} clientId=${conn.clientId || '—'} topic=${topic.value} qos=${granted}`);
   }
+  refreshSubscriptions();
   const bodyOut = conn.version === 5
     ? Buffer.concat([Buffer.from([(packetId >> 8) & 0xff, packetId & 0xff, 0x00]), Buffer.from(codes)])
     : Buffer.concat([Buffer.from([(packetId >> 8) & 0xff, packetId & 0xff]), Buffer.from(codes)]);
-  conn.socket.write(mqttPacket(9, 0, bodyOut)); // SUBACK（本脚本作为消费者不转发其他订阅）
+  conn.socket.write(mqttPacket(9, 0, bodyOut)); // SUBACK
 }
 
 function handleUnsubscribe(conn, body) {
   if (body.length < 2) return;
   const packetId = body.readUInt16BE(0);
+  let off = 2;
+  const afterProps = skipProperties(body, off, conn.version);
+  if (afterProps !== null) off = afterProps;
+  while (off < body.length) {
+    const topic = readString(body, off);
+    if (!topic) break;
+    off = topic.next;
+    conn.subs = conn.subs.filter((s) => s.topic !== topic.value);
+  }
+  refreshSubscriptions();
   const bodyOut = conn.version === 5
     ? Buffer.from([(packetId >> 8) & 0xff, packetId & 0xff, 0x00])
     : Buffer.from([(packetId >> 8) & 0xff, packetId & 0xff]);
   conn.socket.write(mqttPacket(11, 0, bodyOut)); // UNSUBACK
 }
 
+const mqttConns = new Set();
+let brokerPacketId = 0;
+
+function refreshSubscriptions() {
+  const out = [];
+  for (const conn of mqttConns) {
+    for (const s of conn.subs) {
+      out.push({ clientId: conn.clientId || '', topic: s.topic, qos: s.qos });
+    }
+  }
+  stats.mqttSubscriptions = out;
+}
+
+function topicMatches(filter, topic) {
+  const f = String(filter || '').split('/');
+  const t = String(topic || '').split('/');
+  for (let i = 0; i < f.length; i++) {
+    if (f[i] === '#') return true;
+    if (i >= t.length) return false;
+    if (f[i] !== '+' && f[i] !== t[i]) return false;
+  }
+  return f.length === t.length;
+}
+
+function publishFromBroker(topic, payloadBuf, qos, retain) {
+  const topicBuf = Buffer.from(topic, 'utf8');
+  let delivered = 0;
+  for (const conn of mqttConns) {
+    const matched = conn.subs
+      .filter((s) => topicMatches(s.topic, topic))
+      .reduce((max, s) => Math.max(max, s.qos), -1);
+    if (matched < 0) continue;
+    const effectiveQos = Math.min(qos, matched);
+    const parts = [Buffer.from([(topicBuf.length >> 8) & 0xff, topicBuf.length & 0xff]), topicBuf];
+    if (effectiveQos > 0) {
+      brokerPacketId = (brokerPacketId % 65535) + 1;
+      parts.push(Buffer.from([(brokerPacketId >> 8) & 0xff, brokerPacketId & 0xff]));
+    }
+    if (conn.version === 5) parts.push(Buffer.from([0x00])); // properties length = 0
+    parts.push(payloadBuf);
+    const body = Buffer.concat(parts);
+    const flags = ((effectiveQos & 0x03) << 1) | (retain ? 0x01 : 0x00);
+    try {
+      conn.socket.write(mqttPacket(3, flags, body));
+      delivered++;
+    } catch (e) {
+      console.error(`[MQTT 下行发送失败] ${conn.remote} ${e && e.message ? e.message : e}`);
+    }
+  }
+  return delivered;
+}
+
 function handleMqttPacket(conn, type, flags, body) {
   switch (type) {
     case 1: handleConnect(conn, body); break; // CONNECT
     case 3: handlePublish(conn, flags, body); break; // PUBLISH
+    case 5: // PUBREC -> PUBREL（下行 QoS2 握手）
+      if (body.length >= 2) sendAck(conn, 6, body.readUInt16BE(0), conn.version);
+      break;
     case 6: // PUBREL (QoS 2)
       if (body.length >= 2) sendAck(conn, 7, body.readUInt16BE(0), conn.version); // PUBCOMP
       break;
@@ -354,7 +434,9 @@ const mqttServer = net.createServer((socket) => {
     version: 4,
     clientId: '',
     connectedAt: null,
+    subs: [],
   };
+  mqttConns.add(conn);
   socket.setNoDelay(true);
   socket.on('data', (chunk) => {
     try {
@@ -368,6 +450,9 @@ const mqttServer = net.createServer((socket) => {
     console.error(`[MQTT 连接错误] ${conn.remote} ${e && e.message ? e.message : e}`);
   });
   socket.on('close', () => {
+    mqttConns.delete(conn);
+    conn.subs = [];
+    refreshSubscriptions();
     if (conn.connectedAt) {
       stats.mqttConnectionsActive = Math.max(0, stats.mqttConnectionsActive - 1);
       console.log(`[MQTT 断开] ${conn.remote} clientId=${conn.clientId || '—'}`);
@@ -402,6 +487,8 @@ const webhookServer = http.createServer((req, res) => {
       mqttPort: stats.mqttPort,
       webhookPort: stats.webhookPort,
       mqttMessages: stats.mqttMessages,
+      mqttDownlinks: stats.mqttDownlinks,
+      mqttSubscriptions: stats.mqttSubscriptions,
       mqttConnections: stats.mqttConnections,
       mqttConnectionsActive: stats.mqttConnectionsActive,
       webhookMessages: stats.webhookMessages,
@@ -418,7 +505,7 @@ const webhookServer = http.createServer((req, res) => {
     return;
   }
   if (req.method !== 'POST') {
-    sendJson(res, 405, { ok: false, error: 'only GET /health, GET /messages and POST are supported' });
+    sendJson(res, 405, { ok: false, error: 'only GET /health, GET /messages, POST /mqtt/publish and webhook POST are supported' });
     return;
   }
 
@@ -445,6 +532,34 @@ const webhookServer = http.createServer((req, res) => {
     try {
       json = JSON.parse(payloadText);
     } catch { /* 非 JSON 报文保留原文 */ }
+    if (url.pathname === '/mqtt/publish') {
+      const topic = json && typeof json.topic === 'string' ? json.topic.trim() : '';
+      if (!topic) {
+        sendJson(res, 400, { ok: false, error: 'body 需为 JSON：{ "topic": "...", "payload": "<字符串或对象>", "qos": 0|1 }' });
+        return;
+      }
+      const qosRaw = json && json.qos !== undefined ? Number(json.qos) : 1;
+      const qos = Number.isFinite(qosRaw) ? Math.max(0, Math.min(2, Math.floor(qosRaw))) : 1;
+      const payloadOut = json.payload === undefined ? '' : (typeof json.payload === 'string' ? json.payload : JSON.stringify(json.payload));
+      const delivered = publishFromBroker(topic, Buffer.from(payloadOut, 'utf8'), qos, json.retain === true);
+      const downEntry = {
+        ts,
+        protocol: 'mqtt-downlink',
+        topic,
+        qos,
+        bytes: Buffer.byteLength(payloadOut),
+        payload: payloadOut,
+        delivered,
+        ...(json.payload && typeof json.payload === 'object' ? { json: json.payload } : {}),
+      };
+      stats.mqttDownlinks++;
+      remember(downEntry);
+      writeNdjson(mqttLog, downEntry);
+      console.log(`[MQTT 下行指令] ${ts} topic=${topic} qos=${qos} delivered=${delivered}`);
+      printPayload('  ', payloadOut);
+      sendJson(res, 200, { ok: true, delivered, ts });
+      return;
+    }
     const entry = {
       ts,
       protocol: 'webhook',

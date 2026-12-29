@@ -397,6 +397,7 @@ pub fn validate_north_targets(targets: &[NorthTargetConfig]) -> Vec<String> {
                     },
                     Some(_) => errors.push(format!("{tag} 的 MQTT 补传速率必须是整数条/秒")),
                 }
+                errors.extend(super::command::validate_mqtt_command_opts(t, &tag));
             } else {
                 let path = t
                     .opts

@@ -64,6 +64,19 @@ pub struct MqttMetrics {
     pub alarm_outbox_dropped: AtomicU64,
     /// alarm_outbox 写库失败后降级为 best-effort 直发的次数。
     pub alarm_outbox_fallback: AtomicU64,
+
+    /// 反向控制：事件循环收到并投递到 worker 的指令数。
+    pub command_received: AtomicU64,
+    /// 反向控制：指令处理结果（ok / partial / failed / rejected / replayed）。
+    pub command_ok: AtomicU64,
+    pub command_partial: AtomicU64,
+    pub command_failed: AtomicU64,
+    pub command_rejected: AtomicU64,
+    pub command_replayed: AtomicU64,
+    /// 反向控制：队列满/超大被丢弃的指令数。
+    pub command_dropped: AtomicU64,
+    /// 反向控制：响应发布失败次数。
+    pub command_publish_failed: AtomicU64,
 }
 
 impl MqttMetrics {
@@ -136,6 +149,33 @@ impl MqttMetrics {
              # HELP gateway_alarm_outbox_fallback_total Alarm events falling back to best-effort publish (DB failure)\n\
              # TYPE gateway_alarm_outbox_fallback_total counter\n\
              gateway_alarm_outbox_fallback_total {fallback}"
+        );
+        let received = self.command_received.load(Ordering::Relaxed);
+        let ok = self.command_ok.load(Ordering::Relaxed);
+        let partial = self.command_partial.load(Ordering::Relaxed);
+        let failed = self.command_failed.load(Ordering::Relaxed);
+        let rejected = self.command_rejected.load(Ordering::Relaxed);
+        let replayed = self.command_replayed.load(Ordering::Relaxed);
+        let dropped = self.command_dropped.load(Ordering::Relaxed);
+        let pub_failed = self.command_publish_failed.load(Ordering::Relaxed);
+        let _ = writeln!(
+            buf,
+            "# HELP gateway_mqtt_command_received_total MQTT reverse-control commands received from broker\n\
+             # TYPE gateway_mqtt_command_received_total counter\n\
+             gateway_mqtt_command_received_total {received}\n\
+             # HELP gateway_mqtt_commands_total MQTT reverse-control command results\n\
+             # TYPE gateway_mqtt_commands_total counter\n\
+             gateway_mqtt_commands_total{{result=\"ok\"}} {ok}\n\
+             gateway_mqtt_commands_total{{result=\"partial\"}} {partial}\n\
+             gateway_mqtt_commands_total{{result=\"failed\"}} {failed}\n\
+             gateway_mqtt_commands_total{{result=\"rejected\"}} {rejected}\n\
+             gateway_mqtt_commands_total{{result=\"replayed\"}} {replayed}\n\
+             # HELP gateway_mqtt_command_dropped_total MQTT reverse-control commands dropped (queue full/oversize)\n\
+             # TYPE gateway_mqtt_command_dropped_total counter\n\
+             gateway_mqtt_command_dropped_total {dropped}\n\
+             # HELP gateway_mqtt_command_publish_failed_total MQTT reverse-control response publish failures\n\
+             # TYPE gateway_mqtt_command_publish_failed_total counter\n\
+             gateway_mqtt_command_publish_failed_total {pub_failed}"
         );
     }
 }

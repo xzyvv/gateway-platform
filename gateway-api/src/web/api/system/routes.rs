@@ -29,9 +29,10 @@ use axum::{
 
 use crate::web::api::{
     disk_health_history, get_health_report, get_metrics, get_status, get_version,
-    list_certificates, list_heal_events, list_services, north_status, ntp_status, ntp_sync,
-    renew_certificate, replace_north_presets, replace_north_targets, restart_service,
-    test_north_connectivity, update_system_settings, upload_certificate,
+    list_certificates, list_heal_events, list_services, mqtt_command_debug, mqtt_command_status,
+    north_status, ntp_status, ntp_sync, renew_certificate, replace_north_presets,
+    replace_north_targets, restart_service, test_north_connectivity, update_system_settings,
+    upload_certificate,
 };
 use crate::web::types::{require_auth, require_auth_if_anon_disabled, AppState};
 
@@ -50,6 +51,7 @@ pub fn system_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
         .route("/api/ntp/status", get(ntp_status))
         .route("/api/metrics", get(get_metrics))
         .route("/api/north/status", get(north_status))
+        .route("/api/mqtt/command/status", get(mqtt_command_status))
         .route("/api/health/disk/history", get(disk_health_history))
         .route("/api/watchdog/services", get(list_services))
         .route("/api/watchdog/events", get(list_heal_events))
@@ -78,6 +80,8 @@ pub fn system_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
             "/api/north/connectivity-test",
             post(test_north_connectivity),
         )
+        // MQTT 反向控制本地调试注入（走同一命令管线，不经过 Broker）
+        .route("/api/mqtt/command/debug", post(mqtt_command_debug))
         .route_layer(from_fn_with_state(state.clone(), require_auth));
 
     Router::new().merge(read_routes).merge(write_routes)

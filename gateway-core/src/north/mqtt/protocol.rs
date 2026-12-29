@@ -34,6 +34,20 @@ impl ClientHandle {
                 .map_err(|e| e.to_string()),
         }
     }
+
+    /// 订阅主题（反向控制指令通道），3.1.1 / 5.0 统一映射。
+    pub(super) async fn subscribe(&self, topic: &str, qos: QoS) -> Result<(), String> {
+        match self {
+            Self::V311(client) => client
+                .subscribe(topic, qos)
+                .await
+                .map_err(|e| e.to_string()),
+            Self::V5(client) => client
+                .subscribe(topic, to_v5_qos(qos))
+                .await
+                .map_err(|e| e.to_string()),
+        }
+    }
 }
 
 /// 统一事件循环句柄。
@@ -76,7 +90,14 @@ pub(crate) enum MqttEvent {
     PubComp,
     /// 服务端断开（5.0 DISCONNECT 报文）
     Disconnect,
-    /// 其它事件（Publish/Ping/Outgoing 等）
+    /// 收到下行 PUBLISH（反向控制指令通道）
+    Publish {
+        topic: String,
+        payload: Vec<u8>,
+        qos: u8,
+        retain: bool,
+    },
+    /// 其它事件（Ping/Outgoing/SubscribeAck 等）
     Other,
 }
 
@@ -85,6 +106,22 @@ fn to_v5_qos(qos: QoS) -> rumqttc::v5::mqttbytes::QoS {
         QoS::AtMostOnce => rumqttc::v5::mqttbytes::QoS::AtMostOnce,
         QoS::AtLeastOnce => rumqttc::v5::mqttbytes::QoS::AtLeastOnce,
         QoS::ExactlyOnce => rumqttc::v5::mqttbytes::QoS::ExactlyOnce,
+    }
+}
+
+fn qos_to_u8(qos: QoS) -> u8 {
+    match qos {
+        QoS::AtMostOnce => 0,
+        QoS::AtLeastOnce => 1,
+        QoS::ExactlyOnce => 2,
+    }
+}
+
+fn v5_qos_to_u8(qos: rumqttc::v5::mqttbytes::QoS) -> u8 {
+    match qos {
+        rumqttc::v5::mqttbytes::QoS::AtMostOnce => 0,
+        rumqttc::v5::mqttbytes::QoS::AtLeastOnce => 1,
+        rumqttc::v5::mqttbytes::QoS::ExactlyOnce => 2,
     }
 }
 
@@ -97,6 +134,12 @@ fn map_v311_event(event: rumqttc::Event) -> MqttEvent {
                 MqttEvent::ConnAckRefused(format!("{:?}", ack.code))
             }
         }
+        rumqttc::Event::Incoming(rumqttc::Incoming::Publish(p)) => MqttEvent::Publish {
+            topic: p.topic,
+            payload: p.payload.to_vec(),
+            qos: qos_to_u8(p.qos),
+            retain: p.retain,
+        },
         rumqttc::Event::Incoming(rumqttc::Incoming::PubAck(_)) => MqttEvent::PubAck,
         rumqttc::Event::Incoming(rumqttc::Incoming::PubRec(_)) => MqttEvent::PubRec,
         rumqttc::Event::Incoming(rumqttc::Incoming::PubComp(_)) => MqttEvent::PubComp,
@@ -112,6 +155,14 @@ fn map_v5_event(event: rumqttc::v5::Event) -> MqttEvent {
                 MqttEvent::ConnAckOk
             } else {
                 MqttEvent::ConnAckRefused(format!("{:?}", ack.code))
+            }
+        }
+        rumqttc::v5::Event::Incoming(rumqttc::v5::mqttbytes::v5::Packet::Publish(p)) => {
+            MqttEvent::Publish {
+                topic: String::from_utf8_lossy(&p.topic).into_owned(),
+                payload: p.payload.to_vec(),
+                qos: v5_qos_to_u8(p.qos),
+                retain: p.retain,
             }
         }
         rumqttc::v5::Event::Incoming(rumqttc::v5::mqttbytes::v5::Packet::PubAck(_)) => {

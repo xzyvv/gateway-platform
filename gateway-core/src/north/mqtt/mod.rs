@@ -19,6 +19,7 @@ pub use outbox::{OutboxStore, OutgoingMsg};
 mod ack;
 mod alarm_outbox;
 mod alarm_publisher;
+mod command;
 mod connection;
 mod event_loop;
 mod event_loop_inputs;
@@ -34,6 +35,8 @@ mod status;
 mod tests;
 
 pub(crate) use ack::*;
+pub(crate) use command::{command_worker_loop, CommandProcessor, COMMAND_CHANNEL_CAPACITY};
+pub use command::{CommandHealth, CommandResponse, PointWriteExecutor};
 pub(crate) use outbox_writer::{outbox_writer_loop, OutboxCmd};
 pub(crate) use protocol::{ClientHandle, EventLoopHandle, MqttEvent};
 #[cfg(test)]
@@ -185,6 +188,15 @@ pub struct MqttClient {
     /// 报警 outbox 唤醒信号：报警事件入队后立即唤醒发布循环排空报警通道
     /// （独立于数据面 urgent/periodic 唤醒，不提前发送周期数据）。
     alarm_notify: Arc<Notify>,
+
+    /// 反向控制指令处理器（事件循环 worker 与本地调试接口共用）。
+    command: Arc<CommandProcessor>,
+    /// 指令 worker 接收端（start() 时取出并启动 worker）。
+    command_rx: parking_lot::Mutex<Option<mpsc::Receiver<Vec<u8>>>>,
+    /// 指令 worker task 句柄。
+    command_handle: parking_lot::Mutex<Option<JoinHandle<()>>>,
+    /// 指令主题当前是否订阅成功（健康状态展示）。
+    command_subscribed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 use broker::{parse_broker, BrokerScheme};

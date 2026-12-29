@@ -433,6 +433,12 @@ function renderFwFmtSoon(){
 $('#fwMqttClientId').addEventListener('input', renderFwFmtSoon);
 $('#fwMqttAlarmTopic').addEventListener('input', renderFwFmtSoon);
 $('#fwMqttExtraTopics').addEventListener('input', renderFwFmtSoon);
+/* 反向控制主题预览：网关标识 / 指令主题 / 响应主题 / QoS 改动即时刷新 */
+['fwMqttClientId', 'fwMqttCmdTopic', 'fwMqttCmdRespTopic', 'fwMqttCmdQos'].forEach(id => {
+  const el = $('#' + id); if(!el) return;
+  el.addEventListener('input', () => { if(typeof updateFwCmdPreview === 'function') updateFwCmdPreview(); });
+  el.addEventListener('change', () => { if(typeof updateFwCmdPreview === 'function') updateFwCmdPreview(); });
+});
 /* Webhook 请求预览：路径 / 方法 / 类型 / 认证 / 请求头 / 成功判定 / 主机端口改动即时刷新（不必先保存） */
 ['fwHookPath', 'fwHookAlarmPath', 'fwHookMethod', 'fwHookAuth', 'fwHookToken', 'fwHookGatewayId', 'fwHookHeader',
  'fwHookTls', 'fwHookCaCert', 'fwHookOkBody', 'fwHost', 'fwPort'].forEach(id => {
@@ -451,7 +457,8 @@ FW_JSON_OPTIONAL.forEach(k => {
 });
 /* 变化上报 / 断点续传 / Clean Session / Webhook 失败重试开关：切换后派发 change，联动死区 / 缓存 / 预览 / 未保存标记；隐藏域保留原值口径 */
 [['fwMqttResume', 'fwMqttResumeSw', '启用', '停用'],
- ['fwMqttClean', 'fwMqttCleanSw', '启用', '停用']].forEach(([inputId, btnId, onVal, offVal]) => {
+ ['fwMqttClean', 'fwMqttCleanSw', '启用', '停用'],
+ ['fwMqttCmdEnabled', 'fwMqttCmdSw', '启用', '停用']].forEach(([inputId, btnId, onVal, offVal]) => {
   const btn = $('#' + btnId), inp = $('#' + inputId);
   if(!btn || !inp) return;
   btn.addEventListener('click', () => {
@@ -461,6 +468,7 @@ FW_JSON_OPTIONAL.forEach(k => {
       if(ex) ex.value = '1';
     }
     syncFwSwitches();
+    if(inputId === 'fwMqttCmdEnabled' && typeof updateFwCmdPreview === 'function') updateFwCmdPreview();
     inp.dispatchEvent(new Event('change', { bubbles: true }));
   });
 });

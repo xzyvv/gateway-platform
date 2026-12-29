@@ -219,6 +219,13 @@ pub(crate) async fn assemble_and_start_services(
         audit: audit.clone(),
     });
 
+    // MQTT 反向控制写执行器：AppState 就绪后注入，复用统一写服务；
+    // 热重载重建 MQTT 客户端时由 GatewayRuntime 沿用同一执行器。
+    let mqtt_executor: Arc<dyn gateway_core::north::mqtt::PointWriteExecutor> = Arc::new(
+        gateway_api::web::mqtt_command::MqttCommandExecutor::new(&app_state),
+    );
+    gateway.set_mqtt_command_executor(Some(mqtt_executor));
+
     // ===== Step 13a: 启动 Web Server =====
     // r74-SD1：捕获 ShutdownSignal + run 句柄，透传到停机序（停机最前触发）。
     let (web_shutdown, web_run) = start_web_server(&app_state, &web_cfg)?;

@@ -62,6 +62,9 @@ pub struct GatewayRuntime {
     alarm_state: Option<Arc<crate::engine::alarm::AlarmRuntimeState>>,
     /// Webhook 运行通道管理器（N14：客户端 / run 循环 / connector 注册统一管理，支持热重载）
     webhook_runtime: Option<Arc<crate::north::webhook::WebhookRuntime>>,
+    /// MQTT 反向控制写执行器（bootstrap 在 AppState 构造后注入；热重载重建客户端时沿用）
+    mqtt_command_executor:
+        parking_lot::RwLock<Option<Arc<dyn crate::north::mqtt::PointWriteExecutor>>>,
 }
 
 /// `GatewayRuntime::new` 的装配参数：bootstrap 装配点唯一，
@@ -130,6 +133,18 @@ impl GatewayRuntime {
             virtual_points,
             alarm_state,
             webhook_runtime,
+            mqtt_command_executor: parking_lot::RwLock::new(None),
+        }
+    }
+
+    /// 注入 MQTT 反向控制写执行器（同时应用到当前已存在的 MQTT 客户端）。
+    pub fn set_mqtt_command_executor(
+        &self,
+        executor: Option<Arc<dyn crate::north::mqtt::PointWriteExecutor>>,
+    ) {
+        *self.mqtt_command_executor.write() = executor.clone();
+        if let Some(client) = self.mqtt.lock().as_ref() {
+            client.set_command_executor(executor);
         }
     }
 

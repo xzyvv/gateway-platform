@@ -34,4 +34,8 @@ pub(super) struct EventLoopInputs {
     pub(super) circuit_failures: Arc<std::sync::atomic::AtomicU32>,
     pub(super) circuit_open: Arc<std::sync::atomic::AtomicBool>,
     pub(super) circuit_opened_at: Arc<std::sync::atomic::AtomicU64>,
+    /// 反向控制：事件循环把指令 payload 投递给独立 worker（有界通道，不阻塞事件循环）
+    pub(super) command_tx: Option<mpsc::Sender<Vec<u8>>>,
+    /// 反向控制：指令主题订阅状态（健康状态展示）
+    pub(super) command_subscribed: Arc<std::sync::atomic::AtomicBool>,
 }

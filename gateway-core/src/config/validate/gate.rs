@@ -196,6 +196,7 @@ impl GatewayConfig {
         errors.extend(self.mqtt.extra_topic_errors());
         errors.extend(self.mqtt.protocol_version_errors());
         errors.extend(self.mqtt.session_expiry_errors());
+        errors.extend(self.mqtt.command_errors());
 
         if errors.is_empty() {
             Ok(())

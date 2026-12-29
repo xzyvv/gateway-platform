@@ -842,3 +842,77 @@ fn byte_length_limits_reject_long_non_ascii_values() {
         "100 个中文路径=301 字节且总长未超限应放行"
     );
 }
+
+/// 反向控制：目标 opts 映射到 mqtt.command，并校验主题分离/冲突/范围/白名单。
+#[test]
+fn mqtt_command_opts_map_and_validate() {
+    let mut t = target("mqtt-cmd", "MQTT", true);
+    t.opts = serde_json::json!({"MQTT": {
+        "topic": "factory/data",
+        "auth": "匿名",
+        "tls": "不加密",
+        "clientId": "gw-01",
+        "cmdEnabled": "启用",
+        "cmdTopic": "gateway/gw-01/cmd/write",
+        "cmdRespTopic": "gateway/gw-01/cmd/response",
+        "cmdQos": "1",
+        "cmdTtlMs": "5000",
+        "cmdMaxWrites": "8",
+        "cmdOperators": "alice, bob\ncarol"
+    }});
+    assert!(
+        validate_north_targets(std::slice::from_ref(&t)).is_empty(),
+        "合法反向控制配置应通过目标校验"
+    );
+    let mut cfg = GatewayConfig {
+        north_targets: vec![t.clone()],
+        ..Default::default()
+    };
+    apply_effective_north_targets(&mut cfg);
+    let cmd = &cfg.mqtt.command;
+    assert!(cmd.enabled);
+    assert_eq!(cmd.topic, "gateway/gw-01/cmd/write");
+    assert_eq!(cmd.response_topic, "gateway/gw-01/cmd/response");
+    assert_eq!(cmd.qos, 1);
+    assert_eq!(cmd.default_ttl_ms, 5000);
+    assert_eq!(cmd.max_writes, 8);
+    assert_eq!(cmd.allowed_operators, vec!["alice", "bob", "carol"]);
+    assert!(
+        cfg.mqtt.command_errors().is_empty(),
+        "{:?}",
+        cfg.mqtt.command_errors()
+    );
+
+    // 指令主题与数据主题冲突、响应主题与指令主题相同、QoS/TTL/点位数越界
+    let mut bad = t.clone();
+    bad.opts["MQTT"]["cmdTopic"] = serde_json::json!("factory/data");
+    assert!(validate_north_targets(&[bad])
+        .iter()
+        .any(|e| e.contains("冲突")));
+
+    let mut bad = t.clone();
+    bad.opts["MQTT"]["cmdRespTopic"] = serde_json::json!("gateway/gw-01/cmd/write");
+    assert!(validate_north_targets(&[bad])
+        .iter()
+        .any(|e| e.contains("不能相同")));
+
+    let mut bad = t.clone();
+    bad.opts["MQTT"]["cmdQos"] = serde_json::json!("3");
+    bad.opts["MQTT"]["cmdTtlMs"] = serde_json::json!("10");
+    bad.opts["MQTT"]["cmdMaxWrites"] = serde_json::json!("0");
+    let errs = validate_north_targets(&[bad]);
+    assert!(errs.iter().any(|e| e.contains("QoS")));
+    assert!(errs.iter().any(|e| e.contains("TTL")));
+    assert!(errs.iter().any(|e| e.contains("最大点位数")));
+
+    // 未启用时不产生反向控制校验错误，映射后 command.enabled=false
+    let mut off = t;
+    off.opts["MQTT"]["cmdEnabled"] = serde_json::json!("停用");
+    assert!(validate_north_targets(std::slice::from_ref(&off)).is_empty());
+    let mut cfg = GatewayConfig {
+        north_targets: vec![off],
+        ..Default::default()
+    };
+    apply_effective_north_targets(&mut cfg);
+    assert!(!cfg.mqtt.command.enabled);
+}

@@ -374,6 +374,12 @@
     /* 北向多目标 / 场景预设持久化（先落盘 + 单 MQTT / 单 Webhook 生效） */
     getNorthStatus(){ return this.request('GET', '/north/status'); },
     saveNorthTargets(targets){ return this.request('PUT', '/north/targets', { targets: targets || [] }); },
+    /* MQTT 反向控制调试：状态查询 + 本地注入指令（走与 Broker 下行同一命令管线） */
+    mqttCommandStatus(){ return this.request('GET', '/mqtt/command/status'); },
+    mqttCommandDebug(payload, mode){
+      const q = mode === 'broker' ? '?mode=broker' : '';
+      return this.request('POST', '/mqtt/command/debug' + q, payload || {});
+    },
     /* 北向目标网络连通检测：后端真实 DNS 解析 + TCP 连接（非 ICMP Ping，不发业务载荷） */
     testNorthConnectivity(host, port){
       return this.request('POST', '/north/connectivity-test', { host: String(host || '').trim(), port: Number(port) });
@@ -695,6 +701,10 @@
       resumeStore: asText(o.resumeStore), resumeMax: asInt(o.resumeMax, 0),
       resumePolicy: asText(o.resumePolicy), resumeRate: asInt(o.resumeRate, 1),
       resumeTopic: asText(o.resumeTopic),
+      cmdEnabled: isOn(o.cmdEnabled),
+      cmdTopic: asText(o.cmdTopic), cmdRespTopic: asText(o.cmdRespTopic),
+      cmdQos: asInt(o.cmdQos, 1), cmdTtlMs: asInt(o.cmdTtlMs, 5000),
+      cmdMaxWrites: asInt(o.cmdMaxWrites, 16), cmdOperators: asText(o.cmdOperators),
       optFields: mapOptFields(o.optFields, null)
     };
   }

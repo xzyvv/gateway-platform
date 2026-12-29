@@ -103,7 +103,8 @@ function syncFwTransportAvailability(proto){
    开关的 aria-checked 与右侧文字由隐藏域值反推，保证以代码改值（回填 / 导入 / 重置）后也同步 */
 function syncFwSwitches(){
   [['fwMqttResume', 'fwMqttResumeSw', 'fwMqttResumeTxt', '启用', '停用'],
-   ['fwMqttClean', 'fwMqttCleanSw', 'fwMqttCleanTxt', '启用', '停用']].forEach(([inputId, btnId, txtId, onVal, offVal]) => {
+   ['fwMqttClean', 'fwMqttCleanSw', 'fwMqttCleanTxt', '启用', '停用'],
+   ['fwMqttCmdEnabled', 'fwMqttCmdSw', 'fwMqttCmdTxt', '启用', '停用']].forEach(([inputId, btnId, txtId, onVal, offVal]) => {
     const inp = $('#' + inputId), btn = $('#' + btnId), txt = $('#' + txtId);
     if(!inp || !btn) return;
     const on = inp.value === onVal;
@@ -266,6 +267,61 @@ function fwModelForm(t){
 }
 /* 校验一份待校验值；返回里带 field（出错的 DOM id），保存 / 启停 / 检查表单定位都用它。
    同名目标会在卡片、规则归属里无法区分，保存前直接拦掉。 */
+/* MQTT 反向控制参数校验：与后端 north_targets/command.rs 与 mqtt.command_errors 同口径 */
+function fwCheckMqttCommand(vals, extraTopics){
+  const gw = String(vals.clientId || '').trim() || 'gateway';
+  const topicRaw = String(vals.cmdTopic || '').trim();
+  const respRaw = String(vals.cmdRespTopic || '').trim();
+  const topic = topicRaw || ('gateway/' + gw + '/cmd/write');
+  const resp = respRaw || ('gateway/' + gw + '/cmd/response');
+  const terr = fwMqttTopicErr(topic);
+  if(terr) return {ok:false, msg:'反向控制指令主题' + terr + '（留空时请确保网关标识可作主题）', field:'fwMqttCmdTopic'};
+  const rerr = fwMqttTopicErr(resp);
+  if(rerr) return {ok:false, msg:'反向控制响应主题' + rerr + '（留空时请确保网关标识可作主题）', field:'fwMqttCmdRespTopic'};
+  if(topic === resp)
+    return {ok:false, msg:'反向控制指令主题与响应主题不能相同（须主题分离）', field:'fwMqttCmdRespTopic'};
+  const reserved = [];
+  if(vals.topic){
+    reserved.push(vals.topic);
+    reserved.push(vals.topic.replace(/\/+$/, '') + '/alarm');
+    reserved.push(vals.topic.replace(/\/+$/, '') + '/status');
+  }
+  (extraTopics || []).forEach(t => reserved.push(t));
+  ['alarmTopic', 'resumeTopic', 'will'].forEach(k => { if(vals[k]) reserved.push(vals[k]); });
+  if(reserved.indexOf(topic) >= 0)
+    return {ok:false, msg:'反向控制指令主题「' + topic + '」与数据 / 报警 / 状态 / 补传主题冲突', field:'fwMqttCmdTopic'};
+  if(reserved.indexOf(resp) >= 0)
+    return {ok:false, msg:'反向控制响应主题「' + resp + '」与数据 / 报警 / 状态 / 补传主题冲突', field:'fwMqttCmdRespTopic'};
+  if(['0', '1', '2'].indexOf(String(vals.cmdQos || '')) < 0)
+    return {ok:false, msg:'反向控制 QoS 仅支持 0 / 1 / 2', field:'fwMqttCmdQos'};
+  const ttl = String(vals.cmdTtlMs || '').trim();
+  if(!/^\d+$/.test(ttl) || Number(ttl) < 100 || Number(ttl) > 600000)
+    return {ok:false, msg:'反向控制默认 TTL 必须是 100 ~ 600000 之间的整数毫秒', field:'fwMqttCmdTtlMs'};
+  const mw = String(vals.cmdMaxWrites || '').trim();
+  if(!/^\d+$/.test(mw) || Number(mw) < 1 || Number(mw) > 64)
+    return {ok:false, msg:'反向控制单条最大点位数必须是 1 ~ 64 之间的整数', field:'fwMqttCmdMaxWrites'};
+  const ops = String(vals.cmdOperators || '').split(/[\n,，;；]+/).map(s => s.trim()).filter(Boolean);
+  if(ops.length > 32)
+    return {ok:false, msg:'反向控制操作员白名单最多 32 个，当前 ' + ops.length + ' 个', field:'fwMqttCmdOperators'};
+  for(let i = 0; i < ops.length; i++){
+    if([...ops[i]].length > 64 || /[\x00-\x1f\x7f]/.test(ops[i]))
+      return {ok:false, msg:'操作员白名单第 ' + (i + 1) + ' 项长度不能超过 64 字符且不能含控制字符', field:'fwMqttCmdOperators'};
+  }
+  return null;
+}
+/* 反向控制主题预览：随网关标识 / 指令主题 / 响应主题即时刷新，避免用户误以为留空就是不订阅 */
+function updateFwCmdPreview(){
+  const el = $('#fwMqttCmdPreview');
+  if(!el) return;
+  const on = ($('#fwMqttCmdEnabled') || {}).value === '启用';
+  const gw = String(($('#fwMqttClientId') || {}).value || '').trim() || 'gateway';
+  const topic = String(($('#fwMqttCmdTopic') || {}).value || '').trim() || ('gateway/' + gw + '/cmd/write');
+  const resp = String(($('#fwMqttCmdRespTopic') || {}).value || '').trim() || ('gateway/' + gw + '/cmd/response');
+  const qos = String(($('#fwMqttCmdQos') || {}).value || '1');
+  el.textContent = (on ? '已启用：' : '未启用（保存后不订阅）：')
+    + '网关订阅 ' + topic + '，响应发布到 ' + resp + '（QoS ' + qos + '）。'
+    + 'Broker ACL 需分别放行订阅指令主题、发布响应主题（以及原有数据/报警/状态主题）；响应不进入数据 outbox/断点续传队列。';
+}
 /* MQTT 发布主题校验：与后端 validate_mqtt_topic 保持一致（控制字符/空格/#+/$ 前缀/非 ASCII 拒绝）。 */
 function fwMqttTopicErr(topic){
   if(/[\x00-\x1F\x7F-\x9F]/.test(topic)) return '不能包含控制字符';
@@ -455,6 +511,12 @@ function fwCheckTarget(t, f, selfIdx){
       return {ok:false, msg:'断点续传写满策略取值非法', field:fid('resumePolicy')};
     if(!/^\d+$/.test(vals.resumeMax) || Number(vals.resumeMax) < 100 || Number(vals.resumeMax) > 1000000)
       return {ok:false, msg:'断点续传缓存上限必须是 100 ~ 1000000 之间的整数条', field:fid('resumeMax')};
+    if(vals.cmdEnabled !== '启用' && vals.cmdEnabled !== '停用')
+      return {ok:false, msg:'MQTT 反向控制开关取值非法（仅支持 启用 / 停用）', field:fid('cmdEnabled')};
+    if(vals.cmdEnabled === '启用'){
+      const cmdErr = fwCheckMqttCommand(vals, extraTopics);
+      if(cmdErr) return cmdErr;
+    }
   }
   if(proto === 'Webhook'){
     if(vals.method !== 'POST' && vals.method !== 'PUT')
@@ -599,6 +661,7 @@ function applyFwProto(proto){
   syncFwSwitches();
   updateFwResumeCheck();
   updateFwSendEst();
+  updateFwCmdPreview();
   syncFwPolicyAvailability();
   syncFwTransportAvailability(proto);
 }
@@ -711,6 +774,7 @@ function fillFwProtoFields(t, proto){
   if(exEl) exEl.value = proto === 'MQTT' ? fwParseExtraTopics(o.extraTopics).join('\n') : '';
   fillFwJsonOpts(t, proto);
   syncFwSwitches();
+  updateFwCmdPreview();
 }
 /* 切协议前只暂存当前协议的字段到该目标的 opts（不校验、不写公共字段）：
    切回来还能看到刚填的那套；名字 / 地址 / 发送节奏继续留在 DOM，切协议不会把它们冲掉 */
