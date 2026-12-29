@@ -517,7 +517,7 @@ function fwHookRequest(data, alarm){
   try{ saved = localStorage.getItem('gw.fwFmtOpen'); }catch(e){}
   apply(saved === null ? true : saved === '0');
 })();
-/* 数据报文 / 报警报文页签：只切预览内容，不改任何发送配置 */
+/* 数据 / 报警 / 反向控制请求 / 响应页签：只切预览内容，不改任何发送配置 */
 $$('.fw-fmt-tab').forEach(b => b.addEventListener('click', () => {
   if(fwFmtTab === b.dataset.fmt) return;
   fwFmtTab = b.dataset.fmt;

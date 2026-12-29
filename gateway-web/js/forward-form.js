@@ -448,11 +448,11 @@ function fwCheckTarget(t, f, selfIdx){
   if(proto === 'MQTT' && ['0', '1', '2'].indexOf(vals.qos) < 0)
     return {ok:false, msg:'MQTT QoS 仅支持 0 / 1 / 2', field:fid('qos')};
   if(proto === 'MQTT' && vals.clientId){
-    if(fwUtf8Bytes(vals.clientId) > 128 || /[\x00-\x1f\x7f]/.test(vals.clientId))
+    if(fwUtf8Bytes(vals.clientId) > 128 || /[\x00-\x1f\x7f-\x9f]/.test(vals.clientId))
       return {ok:false, msg:'MQTT 网关标识长度不能超过 128 字节（UTF-8）且不能包含控制字符', field:fid('clientId')};
   }
   if(proto === 'MQTT' && vals.mqttClientId){
-    if(fwUtf8Bytes(vals.mqttClientId) > 65535 || /[\x00-\x1f\x7f]/.test(vals.mqttClientId))
+    if(fwUtf8Bytes(vals.mqttClientId) > 65535 || /[\x00-\x1f\x7f-\x9f]/.test(vals.mqttClientId))
       return {ok:false, msg:'MQTT 客户端 ID 长度不能超过 65535 字节（UTF-8）且不能包含控制字符', field:fid('mqttClientId')};
   }
   if(proto === 'MQTT' && vals.alarmTopic){
@@ -535,14 +535,14 @@ function fwCheckTarget(t, f, selfIdx){
     }
     if(!/^\//.test(vals.path))
       return {ok:false, msg:'Webhook 的回调路径需以 / 开头', field:fid('path')};
-    if(/[\s\x00-\x1f\x7f]/.test(vals.path))
+    if(/[\s\x00-\x1f\x7f-\x9f]/.test(vals.path))
       return {ok:false, msg:'Webhook 回调路径不能包含空白或控制字符', field:fid('path')};
     if(fwUtf8Bytes(vals.path) > 2048)
       return {ok:false, msg:'Webhook 回调路径长度不能超过 2048 字节（UTF-8）', field:fid('path')};
     if(vals.alarmPath){
       if(!/^\//.test(vals.alarmPath))
         return {ok:false, msg:'Webhook 报警回调路径需以 / 开头（留空复用数据回调地址）', field:fid('alarmPath')};
-      if(/[\s\x00-\x1f\x7f]/.test(vals.alarmPath))
+      if(/[\s\x00-\x1f\x7f-\x9f]/.test(vals.alarmPath))
         return {ok:false, msg:'Webhook 报警回调路径不能包含空白或控制字符', field:fid('alarmPath')};
       if(fwUtf8Bytes(vals.alarmPath) > 2048)
         return {ok:false, msg:'Webhook 报警回调路径长度不能超过 2048 字节（UTF-8）', field:fid('alarmPath')};
@@ -554,7 +554,7 @@ function fwCheckTarget(t, f, selfIdx){
       return {ok:false, msg:'Webhook 报警回调地址总长度不能超过 2048 字节（UTF-8）', field:fid('alarmPath')};
     if(vals.okBody && !/^[A-Za-z_][A-Za-z0-9_.]*\s*==\s*\S+$/.test(vals.okBody))
       return {ok:false, msg:'成功响应体判定格式应为「字段==值」，如 code==0（留空只看 HTTP 2xx）', field:fid('okBody')};
-    if(vals.clientId && (fwUtf8Bytes(vals.clientId) > 128 || /[\x00-\x1f\x7f]/.test(vals.clientId)))
+    if(vals.clientId && (fwUtf8Bytes(vals.clientId) > 128 || /[\x00-\x1f\x7f-\x9f]/.test(vals.clientId)))
       return {ok:false, msg:'Webhook 网关标识长度不能超过 128 字节（UTF-8）且不能包含控制字符', field:fid('clientId')};
   }
   if(proto === 'Webhook' && vals.header !== FW_REDACTED_SECRET){
