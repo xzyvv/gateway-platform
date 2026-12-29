@@ -126,12 +126,16 @@ impl DedupCache {
     fn insert(&mut self, request_id: String, response: CommandResponse, now_ms: u64, ttl_ms: u64) {
         let retain = ttl_ms.max(DEDUP_TTL_MS);
         let expires = now_ms.saturating_add(retain);
-        if self.map.contains_key(&request_id) {
-            self.map.insert(request_id, (response, expires));
-            return;
+        let rid_for_order = request_id.clone();
+        match self.map.entry(request_id) {
+            std::collections::hash_map::Entry::Occupied(mut e) => {
+                e.insert((response, expires));
+            }
+            std::collections::hash_map::Entry::Vacant(v) => {
+                v.insert((response, expires));
+                self.order.push_back(rid_for_order);
+            }
         }
-        self.map.insert(request_id.clone(), (response, expires));
-        self.order.push_back(request_id);
         while self.map.len() > DEDUP_MAX_ENTRIES {
             if let Some(old) = self.order.pop_front() {
                 self.map.remove(&old);
