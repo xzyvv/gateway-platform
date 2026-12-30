@@ -161,6 +161,17 @@ export function handleIec101Frame(state, frame) {
     }
     if (typeId === 45 || typeId === 46 || typeId === 50) {
       if (asdu.length >= 4) {
+        const caLen = state.addrLen;
+        const off = 4 + caLen;
+        let ioa = null;
+        let obj = null;
+        if (asdu.length >= off + 3) {
+          ioa = asdu[off] | (asdu[off + 1] << 8) | (asdu[off + 2] << 16);
+        }
+        if (asdu.length >= off + 4) obj = asdu[off + 3];
+        if (!Array.isArray(state.commands)) state.commands = [];
+        state.commands.push({ typeId, cot: asdu[2], ioa, obj });
+
         const confirm = Buffer.from(asdu);
         confirm[2] = 7; // COT=7 激活确认
         confirm[3] = 0;
@@ -205,6 +216,7 @@ export function startIec101Slave(opts = {}) {
     points: opts.points ?? parsePoints('100=42.5,101=-7.25'),
     class1Queue: [],
     class2Queue: [],
+    commands: [],
     stats: { requests: 0, responses: 0 },
   };
   let rx = Buffer.alloc(0);

@@ -284,6 +284,25 @@ async function waitForSimLog(logFile, needle, label) {
   fail(`${label}：模拟器日志未出现「${needle}」\n--- 模拟器日志 ---\n${tail(logFile)}`);
 }
 
+/** 等串口从站收到期望控制命令：Linux 查 Node 从站内存态，Windows 查 ps1 日志 */
+async function waitForSimCommand(sim, ec, label) {
+  const deadline = Date.now() + 8_000;
+  while (Date.now() < deadline) {
+    if (sim.state && Array.isArray(sim.state.commands)) {
+      const hit = sim.state.commands.find((c) => c.typeId === ec.typeId && c.ioa === ec.ioa && c.obj === ec.obj);
+      if (hit) return `Node 从站记录 type=${hit.typeId} ioa=${hit.ioa} obj=0x${Number(hit.obj).toString(16)}`;
+    } else if (sim.logFile && ec.logRegex) {
+      try {
+        // Windows PowerShell 5 控制台输出为 GBK/ANSI，按 latin1 读只匹配 ASCII 片段即可
+        const content = fs.readFileSync(sim.logFile, 'latin1');
+        if (new RegExp(ec.logRegex).test(content)) return `ps1 从站日志匹配 /${ec.logRegex}/`;
+      } catch { /* 日志尚未生成 */ }
+    }
+    await sleep(200);
+  }
+  fail(`${label}：模拟器未收到期望控制命令 type=${ec.typeId} ioa=${ec.ioa} obj=0x${Number(ec.obj).toString(16)}\n--- 模拟器日志 ---\n${tail(sim.logFile || '')}`);
+}
+
 function buildPoint(overrides) {
   return {
     id: '',
@@ -367,7 +386,7 @@ async function waitPtyLinks(socatProc, links, socatErrLog) {
 }
 
 /** 启动串口从站（Windows: ps1 子进程；Linux: socat PTY + Node 从站模块） */
-async function startSerialSlave(kind, workDir) {
+async function startSerialSlave(kind, workDir, opts = {}) {
   if (process.platform === 'win32') {
     const simPort = process.env.SIM_SERIAL_PORT || 'COM11';
     const scriptMap = {
@@ -378,10 +397,11 @@ async function startSerialSlave(kind, workDir) {
     const [file, extra] = scriptMap[kind];
     const logFile = path.join(workDir, `${kind}-slave.log`);
     const fd = fs.openSync(logFile, 'a');
+    const quietArgs = opts.quiet === false ? [] : ['-Quiet'];
     const proc = spawn('powershell', [
       '-NoProfile', '-ExecutionPolicy', 'Bypass',
       '-File', path.join(SIM_DIR, file),
-      '-Port', simPort, '-Quiet', ...extra,
+      '-Port', simPort, ...quietArgs, ...extra,
     ], { cwd: workDir, stdio: ['ignore', fd, fd], windowsHide: true });
     proc.on('error', (err) => { proc._spawnError = err; });
     fs.closeSync(fd);
@@ -390,6 +410,7 @@ async function startSerialSlave(kind, workDir) {
     if (proc.exitCode !== null) fail(`串口从站立即退出（ExitCode=${proc.exitCode}）\n--- 日志 ---\n${tail(logFile)}`);
     return {
       gatewayPort: process.env.GATEWAY_SERIAL_PORT || 'COM10',
+      logFile,
       close: async () => { await stopProc(proc); await sleep(400); },
     };
   }
@@ -416,6 +437,7 @@ async function startSerialSlave(kind, workDir) {
   }
   return {
     gatewayPort: gwLink,
+    state: slave && slave.state,
     close: async () => {
       if (slave) await slave.close();
       await stopProc(socatProc);
@@ -536,13 +558,19 @@ function buildCases() {
       },
       points: [
         {
-          point: buildPoint({ id: 'opcua.value', name: 'OPC UA Value', protocol: 'opcua', address: 'ns=2;s=Value' }),
+          point: buildPoint({
+            id: 'opcua.value', name: 'OPC UA Value', protocol: 'opcua', address: 'ns=2;s=Value',
+            writable: true, write_min: 0, write_max: 1000,
+          }),
           predicate: (items) => items.some((it) => typeof it.value === 'number' && it.value >= 42.5 && it.value < 5000),
           desc: 'Value >= 42.5',
         },
         { point: buildPoint({ id: 'opcua.readonly', name: 'OPC UA ReadOnly', protocol: 'opcua', address: 'ns=2;s=ReadOnly' }), expect: 12.5 },
       ],
       negative: { id: 'opcua.missing', address: 'ns=2;s=NotExist', forbidden: 12.5 },
+      // Value 节点每秒自动 +0.5，不能做精确读回比对；模拟器检测到客户端写入后会以写入值为新基准继续递增，
+      // 因此断言写入 100.0 后 /api/history 出现 >= 100 的样本即可证明写入确实到达服务端。
+      write: { pointId: 'opcua.value', value: 100.0, expectHistoryAtLeast: 100.0 },
     },
     {
       name: 'dlt645',
@@ -583,7 +611,21 @@ function buildCases() {
         { point: buildPoint({ id: 'iec101.ioa100', name: 'IEC101 IOA100', protocol: 'iec101', address: '100' }), expect: 42.5 },
         { point: buildPoint({ id: 'iec101.ioa101', name: 'IEC101 IOA101', protocol: 'iec101', address: '101' }), expect: -7.25 },
       ],
+      extraPoints: [
+        buildPoint({
+          id: 'iec101.cmd100', name: 'IEC101 控制命令 IOA100', protocol: 'iec101', address: '100',
+          function_code: 45, interval: 3600, writable: true, write_min: 0, write_max: 1,
+        }),
+      ],
       negative: { id: 'iec101.ioa999', address: '999', forbidden: 42.5 },
+      write: {
+        pointId: 'iec101.cmd100', value: 1.0,
+        expectCommand: {
+          typeId: 45, ioa: 100, obj: 0x81,
+          // ps1 日志中文为 GBK，用纯 ASCII 正则匹配：type=45 单点命令 IOA=100 原 COT=6
+          logRegex: 'type=45[^\\r\\n]*IOA=100[^\\r\\n]*COT=6',
+        },
+      },
       busExtra: { asdu_addr_len: 2, timeout_ms: 1000 },
     },
   ];
@@ -604,7 +646,7 @@ async function runCase(c, binary) {
       sim = started;
       bus = started.bus;
     } else {
-      const started = await startSerialSlave(c.name, workDir);
+      const started = await startSerialSlave(c.name, workDir, { quiet: c.name !== 'iec101' });
       sim = started;
       bus = makeBus(c.name, { port_name: started.gatewayPort, ...c.busExtra });
     }
@@ -684,6 +726,10 @@ async function runCase(c, binary) {
         await waitForSimLog(sim.logFile, w.expectSimLog, `${c.name} 反控写入`);
         log(`${c.name}: PASS 模拟器已收到写命令（${w.expectSimLog}）`);
       }
+      if (w.expectCommand) {
+        const evidence = await waitForSimCommand(sim, w.expectCommand, `${c.name} 反控写入`);
+        log(`${c.name}: PASS 模拟器已收到控制命令（${evidence}）`);
+      }
       if (w.expectHistory !== undefined) {
         await waitForHistory(
           baseUrl, cfg.web.api_token, w.pointId,
@@ -691,6 +737,15 @@ async function runCase(c, binary) {
           errLog, `${c.name} 写后采集断言 ${w.pointId}`,
         );
         log(`${c.name}: PASS 写后采集读回 ${w.pointId}=${w.expectHistory}`);
+      }
+      if (w.expectHistoryAtLeast !== undefined) {
+        const min = w.expectHistoryAtLeast;
+        await waitForHistory(
+          baseUrl, cfg.web.api_token, w.pointId,
+          (items) => items.some((it) => typeof it.value === 'number' && it.value >= min && it.value < min + 100),
+          errLog, `${c.name} 写后采集断言 ${w.pointId} >= ${min}`,
+        );
+        log(`${c.name}: PASS 写后采集读回 ${w.pointId} >= ${min}`);
       }
     }
     return { ok: true };
