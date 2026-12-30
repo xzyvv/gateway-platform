@@ -3769,18 +3769,25 @@ async function testForwardOptimizations(){
     assert.ok(fw.includes("fwPresetShowErr('导入失败：文件不是合法 JSON") && fw.includes('r.onerror = () => fwPresetShowErr'), '预设导入失败未常驻提示');
     assert.ok(fw.includes("frShowErr('请至少勾选一台设备', '#frDevChips input')") && fw.includes("frShowErr('上送周期必填，且必须是正整数秒', '#frCycle')"), '规则校验失败未常驻提示并定位字段');
     assert.ok(fw.includes('fwConnSeq++;') && fw.includes("if(pingBtn) pingBtn.disabled = false;"), '重绘未作废在途连通检测');
-    const errEls = { '#fwLiveErr': { hidden: true }, '#fwLiveErrText': { textContent: '' } };
+    const errEls = { '#fwLiveErr': { hidden: true }, '#fwLiveErrText': { textContent: '' }, '#fwLiveErrRetry': { textContent: '' } };
     const ctx = vm.createContext({ $: sel => errEls[sel] || null });
-    vm.runInContext('let fwLiveErrKind = "", fwLiveErrMsg = "";\n'
-      + extractFn(fw, 'fwLiveSetErr') + '\n' + extractFn(fw, 'fwLiveClearErr')
+    vm.runInContext('let fwLiveErrMap = { targets: "", presets: "" }, fwLiveErrKind = "", fwLiveErrMsg = "";\n'
+      + extractFn(fw, 'fwLiveRenderErr') + '\n' + extractFn(fw, 'fwLiveSetErr') + '\n' + extractFn(fw, 'fwLiveClearErr')
       + '\n;globalThis.setErr = fwLiveSetErr; globalThis.clearErr = fwLiveClearErr;', ctx);
     ctx.setErr('targets', '网关超时');
     assert.equal(errEls['#fwLiveErr'].hidden, false);
     assert.ok(errEls['#fwLiveErrText'].textContent.includes('网关超时') && errEls['#fwLiveErrText'].textContent.includes('重试保存'));
     ctx.clearErr('presets');
     assert.equal(errEls['#fwLiveErr'].hidden, false, '清除其他类型错误时不应清掉目标保存错误');
+    ctx.setErr('presets', '预设写入失败');
+    assert.ok(errEls['#fwLiveErrText'].textContent.includes('网关超时') && errEls['#fwLiveErrText'].textContent.includes('预设写入失败'), '目标与预设同时失败时应保留两条原因');
+    assert.equal(errEls['#fwLiveErrRetry'].textContent, '重试保存（2 项）', '多项失败时重试按钮未提示数量');
     ctx.clearErr('targets');
+    assert.equal(errEls['#fwLiveErr'].hidden, false, '清除目标错误不应清掉预设保存错误');
+    assert.ok(errEls['#fwLiveErrText'].textContent.includes('预设写入失败') && !errEls['#fwLiveErrText'].textContent.includes('网关超时'));
+    ctx.clearErr('presets');
     assert.equal(errEls['#fwLiveErr'].hidden, true);
+    assert.equal(errEls['#fwLiveErrRetry'].textContent, '重试保存');
     const frEls = {
       '#frFormErr': { hidden: true, textContent: '' },
       '#frCycle': { focused: false, scrolled: false, focus(){ this.focused = true; }, scrollIntoView(){ this.scrolled = true; } }
@@ -3843,6 +3850,121 @@ async function testForwardOptimizations(){
     assert.ok(!status.includes('Sink') && !status.includes('通道健康判定') && !status.includes('sinks.map'), '仍渲染 Sink 表或通道健康卡');
     assert.ok(status.includes('实时广播丢帧') && status.includes('lagLine') && status.includes('return kpis + channelPanel;'), '实时广播丢帧未并入通道状态面板');
     assert.ok(!status.includes('fw-st-cols'), '仍保留双列面板容器');
+  });
+
+  check('北向口径：实时目标深拷贝并归一化，未保存/失败修改不污染 remoteCfg 底稿', () => {
+    const lb = read('live-bridge-model.js');
+    assert.ok(lb.includes("opts: (t.opts && typeof t.opts === 'object') ? JSON.parse(JSON.stringify(t.opts)) : {}"), '实时目标 opts 未深拷贝');
+    assert.ok(lb.includes('send: JSON.parse(JSON.stringify(send))'), '实时目标 send 未深拷贝');
+    assert.ok(lb.includes('rules: Array.isArray(t.rules) ? JSON.parse(JSON.stringify(t.rules)) : []'), '实时目标 rules 未深拷贝');
+    assert.ok(lb.includes("if(typeof targetSend === 'function') targetSend(target);") && lb.includes("if(typeof targetOpts === 'function') targetOpts(target, proto);"), '实时目标未先归一化再建基线');
+  });
+
+  check('北向口径：同协议多启用目标仅首条生效，其余明确标为未生效', () => {
+    const fw = read('forward.js');
+    const makeCard = () => {
+      const dot = { className: 'dot' }, st = { textContent: '' };
+      return {
+        dataset: { i: '0' }, dot, st,
+        querySelector(sel){
+          if(sel === '.tg-foot .dot') return dot;
+          if(sel === '.tg-state') return st;
+          return null;
+        }
+      };
+    };
+    const cards = [makeCard(), makeCard(), makeCard()];
+    const ctx = vm.createContext({
+      GwApi: { mode: 'live' },
+      $$: () => cards,
+      fwTargets: [
+        { name: 'm1', proto: 'MQTT', on: true, state: '待连接' },
+        { name: 'm2', proto: 'MQTT', on: true, state: '待连接' },
+        { name: 'm3', proto: 'MQTT', on: false, state: '未启用' }
+      ]
+    });
+    vm.runInContext(
+      extractFn(fw, 'fwTargetStateView') + '\n' +
+      extractFn(fw, 'fwRuntimeChannelFor') + '\n' +
+      extractFn(fw, 'fwPaintTargetStates') + '\n' +
+      extractFn(fw, 'fwApplyRuntimeTargetStates') + '\n;globalThis.apply = fwApplyRuntimeTargetStates; globalThis.view = fwTargetStateView;',
+      ctx
+    );
+    assert.equal(ctx.apply({ channels: [{ name: 'mqtt', type: 'mqtt', enabled: true, connected: true }] }), true);
+    assert.equal(ctx.fwTargets[0].state, '已连接');
+    assert.equal(ctx.fwTargets[1].state, '未生效', '同协议第二条启用目标仍显示待连接');
+    assert.equal(ctx.fwTargets[2].state, '未启用');
+    assert.ok(ctx.view(ctx.fwTargets[1]).note.includes('更靠前'), '未生效目标缺少原因说明');
+  });
+
+  check('北向失败反馈：重试保存同时重试目标与预设失败项', () => {
+    const fw = read('forward.js');
+    const calls = [];
+    const ctx = vm.createContext({
+      fwLiveErrMap: { targets: '目标失败', presets: '预设失败' },
+      fwLiveErrKind: 'presets',
+      fwLiveSyncTargets: () => calls.push('targets'),
+      fwLiveSyncPresets: () => calls.push('presets')
+    });
+    vm.runInContext(extractFn(fw, 'fwLiveRetryFailed') + '\n;globalThis.retry = fwLiveRetryFailed;', ctx);
+    ctx.retry();
+    assert.deepEqual(calls.slice().sort(), ['presets', 'targets'], '多项失败时未同时重试目标与预设');
+    calls.length = 0;
+    ctx.fwLiveErrMap = { targets: '', presets: '' };
+    ctx.retry();
+    assert.deepEqual(calls, ['presets'], '无错误记录时应回退重试最近失败项');
+    assert.ok(fw.includes('fwLiveRetryFailed()'), '错误条重试按钮未接入统一重试入口');
+  });
+
+  check('北向性能：折叠预览不重算报文、规则页签隐藏时跳过表格重建', () => {
+    const json = read('fw-json.js');
+    const presets = read('forward-presets.js');
+    const rules = read('forward-rules.js');
+    assert.ok(json.includes('function fwFmtCollapsed()') && json.includes('function fwFmtMarkDirty()'), '缺少预览折叠态检测');
+    assert.ok(json.includes('if(fwFmtCollapsed()){') && json.includes('fwFmtDirty = true;') && json.includes('if(!off && fwFmtDirty) renderFwFmt();'), '折叠期间仍重算预览或展开时未补算');
+    assert.ok(presets.includes("typeof fwFmtCollapsed === 'function' && fwFmtCollapsed()") && presets.includes('fwFmtMarkDirty()'), '输入防抖未跳过折叠预览');
+    assert.ok(rules.includes("const pane = $('#fwPaneRules');") && rules.includes("if(pane && !pane.classList.contains('on')){") && rules.includes("fwSetText($('#fwTabN'), String(rules.length));"), '规则页签隐藏时仍重建表格或未同步页签计数');
+  });
+
+  await checkAsync('北向性能：目标状态同步 2 秒冷却，显式 force 立即刷新，离开北向页不补发', async () => {
+    const status = read('fw-status.js');
+    let calls = 0;
+    const ctx = vm.createContext({
+      fwApplyRuntimeTargetStates: () => {},
+      fwStIsLive: () => true,
+      fwStTargetActive: () => true,
+      fwStTargetLoading: false,
+      fwStTargetReqSeq: 0,
+      fwStTargetQueued: false,
+      fwStTargetAt: Date.now(),
+      fwStTargetErr: '',
+      document: { visibilityState: 'visible' },
+      GwApi: { getNorthStatus: async () => { calls++; return { channels: [] }; } }
+    });
+    vm.runInContext('async ' + extractFn(status, 'fwStSyncTargets') + '\n;globalThis.sync = fwStSyncTargets;', ctx);
+    await ctx.sync();
+    assert.equal(calls, 0, '冷却期内重复重绘仍请求状态接口');
+    await ctx.sync(true);
+    assert.equal(calls, 1, 'force 刷新未请求状态接口');
+    ctx.fwStTargetActive = () => false;
+    ctx.fwStTargetAt = 0;
+    await ctx.sync(true);
+    assert.equal(calls, 1, '离开北向页后仍补发状态请求');
+  });
+
+  check('北向信息减负：反向控制默认折叠且停用时隐藏明细字段', () => {
+    const html = readHtml();
+    const fw = read('forward.js');
+    assert.ok(html.includes('fw-cmd-detail off') && html.includes('class="fp-frow fw-cmd-detail off"'), '反向控制明细字段未默认隐藏');
+    assert.ok(fw.includes("$$('#fwPaneCfg .fw-cmd-detail')") && fw.includes("classList.toggle('off', !cmdOn)"), '开关未联动显隐反向控制明细');
+    assert.ok(fw.includes('/高级设置|断点续传|反向控制/'), '反向控制段未默认折叠');
+  });
+
+  check('北向口径：离线演示报文指纹跟随当前上报策略字段，去掉已下线字段', () => {
+    const frames = read('fw-frames.js');
+    assert.ok(frames.includes('s.reportStrategy') && frames.includes('s.reportWindow') && frames.includes('s.reportFunc') && frames.includes('s.deadband') && frames.includes('s.heartbeat'), '离线报文指纹未覆盖当前上报策略字段');
+    assert.ok(!frames.includes('s.reportMode') && !frames.includes('s.ptChange') && !frames.includes('o.okCode') && !frames.includes('o.okRetry'), '离线报文指纹仍跟踪已下线字段');
+    assert.ok(frames.includes('const o = (t.opts && t.opts.MQTT) || {};') && frames.includes('const o = (t.opts && t.opts.Webhook) || {};'), '离线报文读取 opts 缺少空值兜底');
   });
 }
 

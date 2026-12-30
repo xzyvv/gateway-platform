@@ -414,19 +414,26 @@ async function fwDeleteTarget(idx){
     fwCur = Math.max(0, Math.min(idx, fwTargets.length - 1));
   }
   renderForward();
+  if(typeof fwStSyncTargets === 'function') fwStSyncTargets(true);
   toast(`已删除目标「${t.name}」`);
 }
 /* 「目标与参数」页签的删除按钮：删当前选中的目标 */
 $('#fwDel').addEventListener('click', () => fwDeleteTarget(fwCur));
 const fwLiveErrRetry = $('#fwLiveErrRetry');
 if(fwLiveErrRetry) fwLiveErrRetry.addEventListener('click', () => {
-  if(fwLiveErrKind === 'presets') fwLiveSyncPresets();
+  if(typeof fwLiveRetryFailed === 'function') fwLiveRetryFailed();
+  else if(fwLiveErrKind === 'presets') fwLiveSyncPresets();
   else fwLiveSyncTargets();
 });
-/* 报文预览要遍历当前设备全部测点并序列化 JSON：输入类事件统一防抖 150ms，避免每个按键都整段重算 */
+/* 报文预览要遍历当前设备全部测点并序列化 JSON：输入类事件统一防抖 150ms；
+   预览折叠时只记脏标记，等展开时再重算，避免长表单编辑期间无谓遍历测点 */
 let fwFmtTimer = 0;
 function renderFwFmtSoon(){
   clearTimeout(fwFmtTimer);
+  if(typeof fwFmtCollapsed === 'function' && fwFmtCollapsed()){
+    if(typeof fwFmtMarkDirty === 'function') fwFmtMarkDirty();
+    return;
+  }
   fwFmtTimer = setTimeout(() => renderFwFmt(), 150);
 }
 /* MQTT 数据格式示例：客户端 ID 变化时同步 gwId 与 Topic；改报警主题时预览的报警 Topic 也要跟着变 */
@@ -581,7 +588,8 @@ $('#fwSave').addEventListener('click', () => {
   const r = commitFwForm();
   if(!r.ok) return;
   renderForward();
-  toast(`目标「${r.t.name}」参数已保存`);
+  const syncing = typeof fwLiveIs === 'function' && fwLiveIs();
+  toast(`目标「${r.t.name}」参数已保存` + (syncing ? '，正在同步到网关…' : ''));
 });
 /* 检查表单：只做本地字段校验，不写模型、不改连接状态。
    网络可达性由「网络连通检测」调用网关后端真实探测，避免按钮名让人误以为已经连上。
@@ -770,7 +778,7 @@ $$('#fwPaneCfg .fp-fsec').forEach(sec => {
     }
   };
   const toggle = () => setClosed(!sec.classList.contains('closed'));
-  if(/高级设置|断点续传/.test(sec.textContent)) setClosed(true);
+  if(/高级设置|断点续传|反向控制/.test(sec.textContent)) setClosed(true);
   sec.addEventListener('click', toggle);
   sec.addEventListener('keydown', e => {
     if(e.key === 'Enter' || e.key === ' '){ e.preventDefault(); toggle(); }

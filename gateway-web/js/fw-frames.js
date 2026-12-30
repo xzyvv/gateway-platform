@@ -47,8 +47,8 @@
   /* 数据点报文：与 fwFmtPayloads 同口径 —— P00 设备状态 + 两个可读测点，
      pointValue / pointStatus / quality / sampleTsMs 都在同一条记录里 */
   function dataPayload(t){
-    const o = t.opts.MQTT || {};
-    const hookO = t.opts.Webhook || {};
+    const o = (t.opts && t.opts.MQTT) || {};
+    const hookO = (t.opts && t.opts.Webhook) || {};
     /* 可选字段开关与配置页 / 后端 payload 口径保持一致：MQTT / Webhook 各读自己协议下的勾选 */
     const savedOpt = t.proto === 'Webhook' ? hookO.optFields : o.optFields;
     const inc = Object.assign({devName:true, latest:true, sendTs:true, pointName:true, unit:true, sampleTs:true, quality:true}, savedOpt || {});
@@ -98,7 +98,7 @@
 
   /* 报警事件报文：取当前启用的第一条报警规则，字段与 fwAlarmPayload 一致 */
   function alarmPayload(t){
-    const o = t.opts.MQTT || {};
+    const o = (t.opts && t.opts.MQTT) || {};
     const gwId = String(o.clientId || '').trim() || (mqttT && mqttT.opts && mqttT.opts.MQTT ? String(mqttT.opts.MQTT.clientId || '').trim() : '') || 'gateway';
     const rules = (typeof alarmRules !== 'undefined' ? alarmRules : []).filter(r => r && r.en !== '0');
     const r = rules[0];
@@ -127,12 +127,12 @@
 
   /* Webhook：同一份 JSON 包成 HTTP 请求行 + 头 + 体；协议由连接加密显式决定（不再按端口猜） */
   function hookRequest(t, payload, alarm){
-    const o = t.opts.Webhook || {};
+    const o = (t.opts && t.opts.Webhook) || {};
     const scheme = String(o.tls || '').indexOf('HTTPS') === 0 ? 'https' : 'http';
     const url = scheme + '://' + t.host + ':' + t.port + (alarm && o.alarmPath ? o.alarmPath : (o.path || '/api/energy'));
     const method = String(o.method || 'POST').toUpperCase();
     const lines = [method + ' ' + url + ' HTTP/1.1', 'Host: ' + t.host + ':' + t.port,
-      'Content-Type: ' + String(o.ct || 'application/json')];
+      'Content-Type: application/json'];
     if(o.auth && o.auth !== '匿名') lines.push('Authorization: ' + (o.auth === 'Basic' ? 'Basic <base64>' : 'Bearer <token>'));
     if(o.header) lines.push(String(o.header).replace(/[,\s]*$/, ''));
     lines.push('', JSON.stringify(payload));
@@ -190,17 +190,19 @@
     return out;
   }
 
-  /* 配置指纹：目标名 / 协议 / 地址 / Topic / 报警主题 / 回调路径 / 客户端 ID 任一变化都重建 */
+  /* 配置指纹：目标名 / 协议 / 地址 / Topic / 报警主题 / 回调路径 / 客户端 ID /
+     上报策略与周期任一变化都重建；字段口径与当前目标模型保持一致（不再跟踪已下线字段） */
   function sig(){
     return fwTargets.map(t => {
       const o = (t.opts && (t.proto === 'Webhook' ? t.opts.Webhook : t.opts.MQTT)) || {};
       const s = t.send || {};
       return [t.name, t.on, t.proto, t.host, t.port,
         o.topic || '', o.alarmTopic || '', o.path || '', o.alarmPath || '', o.clientId || '',
-        o.method || '', o.qos || '', o.tls || '', o.okCode || '', o.okBody || '', o.okRetry || '',
+        o.method || '', o.qos || '', o.tls || '', o.okBody || '', o.auth || '', o.header || '',
         (Array.isArray(o.extraTopics) ? o.extraTopics.join(',') : ''),
         JSON.stringify(o.optFields || {}),
-        s.reportMode || 'stream', s.ptChange || '否', s.ptTrig || '周期聚合', s.ptCycle || '5', s.ptFallback || ''].join('~');
+        s.ptCycle || '5', s.reportStrategy || 'full_detail', s.reportWindow || '', s.reportFunc || '',
+        s.deadband || '', s.heartbeat || '', s.timeout || '', s.retry || '', s.maxPts || ''].join('~');
     }).join('||');
   }
   let lastSig = '';

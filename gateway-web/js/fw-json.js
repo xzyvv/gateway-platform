@@ -30,6 +30,13 @@ const FW_JSON_OPT_IDS = {
    cmdreq = 反向控制请求，cmdresp = 反向控制响应。
    只影响预览，不改目标的任何发送配置 */
 let fwFmtTab = 'data';
+/* 预览折叠时输入类事件只记脏标记，展开后一次性重算，避免长表单编辑期间反复遍历全部测点 */
+let fwFmtDirty = false;
+function fwFmtCollapsed(){
+  const b = $('#fwFmtBody');
+  return !!b && b.classList.contains('off');
+}
+function fwFmtMarkDirty(){ fwFmtDirty = true; }
 
 /* 质量戳 → pointStatus 三态：1 成功 / 2 存疑 / 0 失败。
    把三档压成 0/1 会让「没采到(BAD)」和「采到但不可信(UNCERTAIN)」在报文里等价，
@@ -290,6 +297,11 @@ function fwCmdPayloads(){
 function renderFwFmt(){
   const code = $('#fwFmtCode');
   if(!code) return;
+  if(fwFmtCollapsed()){
+    fwFmtDirty = true;
+    return;
+  }
+  fwFmtDirty = false;
   const alarmTab = fwFmtTab === 'alarm';
   const cmdReqTab = fwFmtTab === 'cmdreq';
   const cmdRespTab = fwFmtTab === 'cmdresp';
@@ -508,6 +520,7 @@ function fwHookRequest(data, alarm){
     const off = !body.classList.contains('off');
     apply(off);
     try{ localStorage.setItem('gw.fwFmtOpen', off ? '0' : '1'); }catch(e){}
+    if(!off && fwFmtDirty) renderFwFmt();
   };
   head.addEventListener('click', toggle);
   head.addEventListener('keydown', e => {

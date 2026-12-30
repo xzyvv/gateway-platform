@@ -202,9 +202,11 @@ function fwStRenderError(err){
   fwStSetHtml('<div class="fw-st-empty">读取北向运行状态失败：' + fwStEsc(err) +
     '<br><button class="btn-light" type="button" data-fwst-retry>重试</button></div>');
 }
-async function fwStLoad(){
+async function fwStLoad(force){
   if(!fwStIsLive()){ fwStRenderMock(); return; }
   if(fwStLoading) return;
+  /* 目标切换 / 表单重绘会多次触发本函数：1.5 秒内已成功读取且无错误时复用现有数据，避免重复请求 */
+  if(!force && fwStLastAt && !fwStTargetErr && (Date.now() - fwStLastAt) < 1500) return;
   fwStLoading = true;
   fwStSetBusy(true);
   const seq = ++fwStReqSeq;
@@ -260,9 +262,14 @@ function fwStStartTargetTimer(){
     if(fwStTargetActive() && document.visibilityState === 'visible') fwStSyncTargets();
   }, FW_ST_REFRESH_MS);
 }
-async function fwStSyncTargets(){
+async function fwStSyncTargets(force){
   if(!fwStIsLive() || typeof fwApplyRuntimeTargetStates !== 'function') return;
+  /* 仅配置 / 规则页签需要目标卡片状态；离开北向页后不再补发在途刷新 */
+  if(typeof fwStTargetActive === 'function' && !fwStTargetActive()) return;
   if(fwStTargetLoading){ fwStTargetQueued = true; return; }
+  /* 切换目标 / 重绘会反复调用：2 秒内刚同步成功且无错误时跳过，定时轮询与显式 force 不受限 */
+  if(!force && typeof fwStTargetAt === 'number' && fwStTargetAt && !fwStTargetErr && (Date.now() - fwStTargetAt) < 2000) return;
+  if(!force && typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
   fwStTargetLoading = true;
   const seq = ++fwStTargetReqSeq;
   try{
@@ -282,7 +289,7 @@ async function fwStSyncTargets(){
       fwStTargetLoading = false;
       if(fwStTargetQueued){
         fwStTargetQueued = false;
-        if(fwStTargetActive() && document.visibilityState === 'visible') fwStSyncTargets();
+        if(fwStTargetActive() && document.visibilityState === 'visible') fwStSyncTargets(true);
       }
     }
   }
@@ -295,7 +302,7 @@ function fwStatusTabChange(name){
     fwStSetBusy(false);
     if(fwStIsLive()){
       fwStStartTargetTimer();
-      fwStSyncTargets();
+      fwStSyncTargets(true);
     }else{
       fwStStopTargetSync();
       if(typeof fwSyncTargetHint === 'function') fwSyncTargetHint();
@@ -311,7 +318,7 @@ function fwStatusTabChange(name){
     fwStSetHtml('<div class="fp-empty">正在读取北向运行状态…</div>');
   }
   fwStStartTimer();
-  fwStLoad();
+  fwStLoad(true);
 }
 function fwStatusStop(){
   fwStStopTimer();
@@ -339,21 +346,21 @@ function fwStatusOnForwardRender(){
 }
 (function bindFwStatus(){
   const btn = document.getElementById('fwStRefresh');
-  if(btn) btn.addEventListener('click', () => { if(fwStIsLive()) fwStLoad(); });
+  if(btn) btn.addEventListener('click', () => { if(fwStIsLive()) fwStLoad(true); });
   const tgtRetry = document.getElementById('fwStSyncRetry');
   if(tgtRetry) tgtRetry.addEventListener('click', async () => {
     if(tgtRetry.disabled) return;
     if(!fwStIsLive()){ if(typeof fwSyncTargetHint === 'function') fwSyncTargetHint(); return; }
     tgtRetry.disabled = true;
-    try{ await fwStSyncTargets(); }finally{ tgtRetry.disabled = false; }
+    try{ await fwStSyncTargets(true); }finally{ tgtRetry.disabled = false; }
   });
   const body = document.getElementById('fwStBody');
   if(body) body.addEventListener('click', e => {
-    if(e.target && e.target.closest && e.target.closest('[data-fwst-retry]') && fwStIsLive()) fwStLoad();
+    if(e.target && e.target.closest && e.target.closest('[data-fwst-retry]') && fwStIsLive()) fwStLoad(true);
   });
   document.addEventListener('visibilitychange', () => {
     if(document.visibilityState !== 'visible' || !fwStIsLive()) return;
-    if(fwStPageActive()) fwStLoad();
-    else if(fwStTargetActive()) fwStSyncTargets();
+    if(fwStPageActive()) fwStLoad(true);
+    else if(fwStTargetActive()) fwStSyncTargets(true);
   });
 })();

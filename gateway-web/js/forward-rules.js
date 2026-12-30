@@ -26,6 +26,13 @@ function fwRuleChOf(r){ const m = fwRuleMeta(r); return m.chId || m.ch || ''; }
 function renderRuleRows(){
   const cur = fwTargets[fwCur];
   const rules = (cur && cur.rules) || [];
+  /* 规则页签未激活时只同步页签计数，跳过筛选 / 分页 / 表格重建；
+     切到规则页签时 switchFwTab 会重新调用本函数完整渲染 */
+  const pane = $('#fwPaneRules');
+  if(pane && !pane.classList.contains('on')){
+    fwSetText($('#fwTabN'), String(rules.length));
+    return;
+  }
   syncFwRuleKindTabs();
   /* 点表索引由 pointIndexFor() 按设备缓存，配置写入时失效；
      不再每敲一个字 / 每次翻页都遍历全部设备点位重建 Map */

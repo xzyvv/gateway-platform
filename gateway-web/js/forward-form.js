@@ -111,6 +111,9 @@ function syncFwSwitches(){
     btn.setAttribute('aria-checked', on ? 'true' : 'false');
     if(txt) txt.textContent = on ? onVal : offVal;
   });
+  /* 反向控制默认关闭：未启用时收起主题 / TTL / 白名单 / 预览明细，只保留开关，减少长表单噪声 */
+  const cmdOn = ($('#fwMqttCmdEnabled') || {}).value === '启用';
+  $$('#fwPaneCfg .fw-cmd-detail').forEach(el => el.classList.toggle('off', !cmdOn));
 }
 /* MQTT 5.0：Clean Start 停用时若会话过期时间仍为 0/空，自动补 3600，
    避免“停用清理会话却断线即清会话”的默认组合；用户手动改过则不覆盖 */

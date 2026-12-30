@@ -571,14 +571,22 @@
           send.deadband = String(dp.deadband == null ? 0 : dp.deadband);
           send.heartbeat = String(dp.heartbeat_secs == null ? 0 : dp.heartbeat_secs);
         }
-        fwTargets.push({
-          name: asText(t.name), proto: t.proto === 'Webhook' ? 'Webhook' : 'MQTT',
+        const proto = t.proto === 'Webhook' ? 'Webhook' : 'MQTT';
+        const target = {
+          name: asText(t.name), proto,
           host: asText(t.host), port: asText(t.port), on: on,
           state: on ? '待连接' : '未启用',
-          opts: (t.opts && typeof t.opts === 'object') ? t.opts : {},
-          send: send,
-          rules: Array.isArray(t.rules) ? t.rules : []
-        });
+          /* 深拷贝：目标表单编辑 / 失败重试只改本地模型，不能污染 state.remoteCfg 底稿，
+             否则后续整包配置保存会把未成功保存的北向改动一并写回后端 */
+          opts: (t.opts && typeof t.opts === 'object') ? JSON.parse(JSON.stringify(t.opts)) : {},
+          send: JSON.parse(JSON.stringify(send)),
+          rules: Array.isArray(t.rules) ? JSON.parse(JSON.stringify(t.rules)) : []
+        };
+        /* 与离线页一致：模型进入界面前先补齐默认值并迁移旧字段，
+           让实时保存基线基于归一化后的内容，避免仅浏览目标就触发一次自动保存 */
+        if(typeof targetSend === 'function') targetSend(target);
+        if(typeof targetOpts === 'function') targetOpts(target, proto);
+        fwTargets.push(target);
       });
       if(typeof window.fwSyncLiveBaseline === 'function') window.fwSyncLiveBaseline();
     }

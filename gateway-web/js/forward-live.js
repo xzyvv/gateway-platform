@@ -76,23 +76,59 @@ function fwSetText(el, text){
   el.textContent = v;
   return true;
 }
-/* 实时保存失败常驻提示：保留本地修改与旧基线，用户可点「重试保存」再次提交 */
+/* 实时保存失败常驻提示：目标与预设分别记录错误，互不覆盖；保留本地修改与旧基线，
+   用户可点「重试保存」一次重试所有失败项 */
+let fwLiveErrMap = {targets:'', presets:''};
 let fwLiveErrKind = '';
 let fwLiveErrMsg = '';
-function fwLiveSetErr(kind, msg){
-  fwLiveErrKind = kind || '';
-  fwLiveErrMsg = msg || '未知错误';
-  const box = $('#fwLiveErr'), txt = $('#fwLiveErrText');
-  if(txt) txt.textContent = '北向配置保存失败：' + fwLiveErrMsg + '（本地修改已保留，可点「重试保存」再次提交）';
+function fwLiveRenderErr(){
+  const parts = [];
+  if(fwLiveErrMap.targets) parts.push('北向目标：' + fwLiveErrMap.targets);
+  if(fwLiveErrMap.presets) parts.push('场景预设：' + fwLiveErrMap.presets);
+  const box = $('#fwLiveErr'), txt = $('#fwLiveErrText'), btn = $('#fwLiveErrRetry');
+  if(!parts.length){
+    fwLiveErrKind = '';
+    fwLiveErrMsg = '';
+    if(box) box.hidden = true;
+    if(txt) txt.textContent = '';
+    if(btn) btn.textContent = '重试保存';
+    return;
+  }
+  /* 兼容旧调用方：fwLiveErrKind / fwLiveErrMsg 始终指向最近一次失败项 */
+  const kinds = [];
+  if(fwLiveErrMap.targets) kinds.push('targets');
+  if(fwLiveErrMap.presets) kinds.push('presets');
+  fwLiveErrKind = kinds[kinds.length - 1] || '';
+  fwLiveErrMsg = fwLiveErrMap[fwLiveErrKind] || '';
+  if(txt) txt.textContent = '北向配置保存失败：' + parts.join('；') + '（本地修改已保留，可点「重试保存」再次提交）';
+  if(btn) btn.textContent = parts.length > 1 ? '重试保存（' + parts.length + ' 项）' : '重试保存';
   if(box) box.hidden = false;
 }
+function fwLiveSetErr(kind, msg){
+  const key = kind === 'presets' ? 'presets' : 'targets';
+  fwLiveErrMap[key] = msg || '未知错误';
+  fwLiveRenderErr();
+}
 function fwLiveClearErr(kind){
-  if(kind && fwLiveErrKind && fwLiveErrKind !== kind) return;
-  fwLiveErrKind = '';
-  fwLiveErrMsg = '';
-  const box = $('#fwLiveErr');
-  if(box) box.hidden = true;
-  const txt = $('#fwLiveErrText'); if(txt) txt.textContent = '';
+  if(kind){
+    const key = kind === 'presets' ? 'presets' : 'targets';
+    if(!fwLiveErrMap[key]) return;
+    fwLiveErrMap[key] = '';
+  }else{
+    fwLiveErrMap.targets = '';
+    fwLiveErrMap.presets = '';
+  }
+  fwLiveRenderErr();
+}
+/* 重试保存：把仍失败的项全部重新提交；某项成功后只清除该项错误，另一项仍可继续重试 */
+function fwLiveRetryFailed(){
+  if(!fwLiveErrMap.targets && !fwLiveErrMap.presets){
+    if(fwLiveErrKind === 'presets') fwLiveSyncPresets();
+    else fwLiveSyncTargets();
+    return;
+  }
+  if(fwLiveErrMap.presets) fwLiveSyncPresets();
+  if(fwLiveErrMap.targets) fwLiveSyncTargets();
 }
 function fwLiveIs(){
   return typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()
@@ -157,11 +193,15 @@ function fwLiveSyncTargets(){
     /* 保存成功即代表配置已落盘：立即刷新一次运行态，让「待连接 + 最近错误」尽快回显，
        而不是等下一轮 5 秒轮询；Broker 暂不可达不再按保存失败处理 */
     const refreshRuntime = () => {
-      if(typeof fwStSyncTargets !== 'function') return;
-      fwStSyncTargets();
+      const statusPane = typeof fwStPageActive === 'function' && fwStPageActive();
+      if(statusPane && typeof fwStLoad === 'function') fwStLoad(true);
+      else if(typeof fwStSyncTargets === 'function') fwStSyncTargets(true);
       /* 新客户端首次连接失败原因通常在 1~2 秒内才写入运行态，补一次延迟刷新让「最近错误」尽快回显 */
       if(typeof setTimeout === 'function'){
-        setTimeout(() => { if(typeof fwStSyncTargets === 'function') fwStSyncTargets(); }, 2500);
+        setTimeout(() => {
+          if(typeof fwStPageActive === 'function' && fwStPageActive() && typeof fwStLoad === 'function') fwStLoad(true);
+          else if(typeof fwStSyncTargets === 'function') fwStSyncTargets(true);
+        }, 2500);
       }
     };
     /* 刷新整包配置底稿（含写回后的 mqtt/webhook 映射），避免后续整包保存旧快照覆盖新目标 */
@@ -214,8 +254,9 @@ function fwLiveSyncPresets(){
 function fwTargetStateView(t){
   const st = !t.on ? '未启用' : (t.state && t.state !== '未启用' ? t.state : '待连接');
   const stCls = st === '已连接' ? 'ok' : (st === '待连接' ? 'warn' : '');
-  const err = (t.on && st !== '已连接' && t.stateErr) ? String(t.stateErr) : '';
-  return {st: st, stCls: stCls, err: err};
+  const err = (t.on && st !== '已连接' && st !== '未生效' && t.stateErr) ? String(t.stateErr) : '';
+  const note = (t.on && st === '未生效') ? '同协议已有更靠前的启用目标；停用或删除它后本目标才会生效' : '';
+  return {st: st, stCls: stCls, err: err, note: note};
 }
 function fwRuntimeChannelFor(channels, proto){
   const key = String(proto || '').trim().toLowerCase();
@@ -238,9 +279,10 @@ function fwPaintTargetStates(){
     if(dot && dot.className !== dotCls) dot.className = dotCls;
     const stEl = el.querySelector('.tg-state');
     if(stEl && stEl.textContent !== view.st) stEl.textContent = view.st;
-    if(stEl) stEl.title = view.err ? ('最近错误：' + view.err) : view.st;
+    if(stEl) stEl.title = view.err ? ('最近错误：' + view.err) : (view.note || view.st);
     const foot = el.querySelector('.tg-foot');
-    if(foot) foot.title = view.err ? ('连接状态：' + view.st + '；最近错误：' + view.err) : ('连接状态：' + view.st);
+    if(foot) foot.title = view.err ? ('连接状态：' + view.st + '；最近错误：' + view.err)
+      : (view.note ? ('连接状态：' + view.st + '；' + view.note) : ('连接状态：' + view.st));
     const errEl = el.querySelector('.tg-err');
     if(errEl){
       const msg = view.err || '';
@@ -308,7 +350,8 @@ function fwApplyRuntimeTargetStates(data){
       const ex = (ch && ch.extra) || {};
       if(ch && ch.enabled === true && !connected && ex.last_error) err = String(ex.last_error);
     }else{
-      next = '待连接';
+      /* 运行时只连接首条启用的同协议目标；其余启用目标明确标为「未生效」，不冒充等待连接 */
+      next = '未生效';
     }
     if(t.state !== next){ t.state = next; changed = true; }
     const prevErr = t.stateErr || '';
@@ -347,7 +390,7 @@ function renderForward(){
         <button class="tg-del" type="button" data-del="${i}" title="删除该目标及其上送规则" aria-label="删除目标「${escHtml(t.name)}」"><svg class="icon"><use href="#i-trash"/></svg></button>
       </div>
       <div class="tg-addr" title="${escHtml(addrText)}">${escHtml(addrText)}</div>
-      <div class="tg-foot" title="${liveMode ? (view.err ? escHtml('连接状态：' + st + '；最近错误：' + view.err) : '连接状态（由网关运行时上报）') : '演示状态（离线模式不读取网关运行状态）'}">
+      <div class="tg-foot" title="${liveMode ? (view.err ? escHtml('连接状态：' + st + '；最近错误：' + view.err) : (view.note ? escHtml('连接状态：' + st + '；' + view.note) : '连接状态（由网关运行时上报）')) : '演示状态（离线模式不读取网关运行状态）'}">
         <span class="tag tg-proto">${escHtml(t.proto)}</span>
         <span class="dot ${stCls}"></span><span class="tg-state">${escHtml(st)}</span>
         <span>·</span><span>${(t.rules || []).length} 条规则</span>
@@ -396,10 +439,20 @@ function renderForward(){
       }
       t.on = turningOn;
       if(typeof cfgMarkDirty === 'function') cfgMarkDirty();
-      /* 启用只代表允许上送，不再冒充「已连接」；真正的连接状态由运行时上报 */
-      t.state = turningOn ? '待连接' : '未启用';
-      toast(`「${t.name}」已${turningOn ? '启用，等待连接' : '停用'}`);
+      /* 启用只代表允许上送：同协议只有首条启用目标生效，其余明确显示「未生效」 */
+      const protoKey = String(t.proto || '').toLowerCase();
+      if(turningOn){
+        const firstOn = fwTargets.findIndex(x => x && x.on && String(x.proto || '').toLowerCase() === protoKey);
+        t.state = firstOn === idx ? '待连接' : '未生效';
+      }else{
+        t.state = '未启用';
+        const nextOn = fwTargets.find(x => x && x.on && String(x.proto || '').toLowerCase() === protoKey);
+        if(nextOn) nextOn.state = '待连接';
+      }
+      const onTxt = turningOn ? (t.state === '未生效' ? '启用（同协议已有生效目标，暂未生效）' : '启用，等待连接') : '停用';
+      toast(`「${t.name}」已${onTxt}`);
       renderForward();
+      if(typeof fwStSyncTargets === 'function') fwStSyncTargets(true);
     }));
     /* 键盘：目标卡片 Enter / Space 切换，开关 Enter / Space 启停 */
     $$('#fwTgts .fp-tgt').forEach(el => el.addEventListener('keydown', e => {
