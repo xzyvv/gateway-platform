@@ -33,7 +33,8 @@ on:
 # 因此分两级：
 # - **快门禁**（每次 push/PR 都跑）：check（fmt/clippy/test）、deploy-lint、
 #   deploy-smoke、cross-platform-check、encryption-check、linux-runtime、
-#   modbus-rtu-smoke（socat 虚拟串口南向采集/反控全链路）
+#   modbus-rtu-smoke（socat 虚拟串口南向采集/反控全链路）、protocol-smoke
+#   （IEC104/S7comm/MC/BACnet/OPC UA + DLT645/CJT188/IEC101 端到端冒烟）
 # - **重作业**：static-musl、cross-arm、sku-size-matrix、release-package、bench、
 #   soak-smoke、chaos、coverage —— 这些已抽到 .github/workflows/heavy.yml（可复用工作流），
 #   本文件通过 `heavy:` 这个 job 调用它，条件是
@@ -490,6 +491,41 @@ jobs:
 
       - name: Modbus RTU virtual serial smoke (socat PTY)
         run: node scripts/smoke/chain-smoke-rtu.mjs
+        env:
+          GATEWAYD_BIN: target/debug/gatewayd
+
+  # 全协议模拟从站端到端冒烟：Modbus 之外的 8 种协议各跑一遍
+  # 「真实模拟从站 → 临时配置 → 真实 gatewayd → /api/history 断言」，
+  # 每协议含正向目标点 + 邻点 + 反向错地址断言（错地址不得出现目标原值）：
+  #   - 网络类：IEC104 / S7comm / MC / BACnet/IP / OPC UA（模拟服务端 example）
+  #   - 串口类：DLT645 / CJ/T 188 / IEC101（socat PTY + Node 从站模拟器）
+  # 与 modbus-rtu-smoke 一样不依赖 check，独立构建并起进程。
+  protocol-smoke:
+    name: all-protocol e2e smoke
+    runs-on: ubuntu-26.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Setup apt mirrors
+        uses: ./.github/actions/setup-apt
+
+      - name: Install socat
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends socat
+
+      - uses: ./.github/actions/rust-setup
+        with:
+          cache-key: "default"
+
+      - name: Build gatewayd and OPC UA simulator
+        run: |
+          cargo build -p gatewayd --quiet
+          cargo build -p gateway-core --example opcua_sim_server --quiet
+        env:
+          RUSTFLAGS: ""
+
+      - name: All-protocol e2e smoke
+        run: node scripts/smoke/chain-smoke-protocols.mjs
         env:
           GATEWAYD_BIN: target/debug/gatewayd
 

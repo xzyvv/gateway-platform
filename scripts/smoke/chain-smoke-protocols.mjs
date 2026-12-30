@@ -1,0 +1,650 @@
+/**
+ * 全协议南向端到端冒烟：真实模拟从站 → 真实 gatewayd → 采集入队 → /api/history 断言。
+ *
+ * 覆盖 chain-smoke.mjs（Modbus TCP）与 chain-smoke-rtu.mjs（Modbus RTU 串口）之外的协议：
+ *   网络类：IEC104、S7comm、MC、BACnet/IP、OPC UA
+ *   串口类：DLT645、CJ/T 188、IEC101（Linux CI 用 socat PTY + Node 从站；Windows 用 ps1 从站）
+ *
+ * 每个协议都验证：
+ *   1) 正向：目标点位从 /api/history 读回与从站一致的值；
+ *   2) 邻点：同从站另一地址读回各自的值（证明寻址不是巧合）；
+ *   3) 反向：错地址点位不得出现目标原值（防止假绿灯）。
+ *
+ * 用法：
+ *   node scripts/smoke/chain-smoke-protocols.mjs
+ *   node scripts/smoke/chain-smoke-protocols.mjs --only iec104,mc
+ *   node scripts/smoke/chain-smoke-protocols.mjs --keep-temp
+ *
+ * 环境变量：
+ *   GATEWAYD_BIN        gatewayd 可执行文件（默认 target/debug/gatewayd[.exe]）
+ *   OPCUA_SIM_BIN       OPC UA 模拟服务端（默认 target/debug/examples/opcua_sim_server[.exe]）
+ *   GATEWAY_SERIAL_PORT Windows 串口对网关侧（默认 COM10）
+ *   SIM_SERIAL_PORT     Windows 串口对从站侧（默认 COM11）
+ *   SOCAT_BIN           Linux socat（默认 socat）
+ */
+
+import { spawn } from 'node:child_process';
+import dgram from 'node:dgram';
+import fs from 'node:fs';
+import http from 'node:http';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { startDlt645Slave } from './dlt645-slave.mjs';
+import { startCjt188Slave } from './cjt188-slave.mjs';
+import { startIec101Slave } from './iec101-slave.mjs';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(HERE, '..', '..');
+const CONFIG_TEMPLATE = path.join(REPO_ROOT, 'examples', 'full-config.json');
+const SIM_DIR = path.join(REPO_ROOT, 'scripts', 'sim');
+
+const STARTUP_TIMEOUT_MS = 60_000;
+const COLLECT_TIMEOUT_MS = 30_000;
+const NEGATIVE_WAIT_MS = 4_000;
+
+const PATH_ENV_VARS = [
+  'GATEWAY_CONFIG_PATH',
+  'GATEWAY_DB_PATH',
+  'GATEWAY_OUTBOX_DB',
+  'GATEWAY_VERSION_DB',
+  'GATEWAY_LICENSE_CLOCK_DB',
+  'GATEWAY_WATCHDOG_STATE',
+  'GATEWAY_DIAG_LOG',
+  'GATEWAY_LOG_DIR',
+  'GATEWAY_AUDIT_LOG',
+  'GATEWAY_CERT_DIR',
+  'GATEWAY_OTA_STAGING',
+  'GATEWAY_TEMPLATE_BUILTIN',
+  'GATEWAY_TEMPLATE_CUSTOM',
+];
+
+const log = (msg) => console.log(`[chain-smoke-protocols] ${msg}`);
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const approx = (actual, expected) => typeof actual === 'number' && Math.abs(actual - expected) < 1e-6;
+
+function fail(msg) {
+  throw new Error(msg);
+}
+
+function tail(file, lines = 30) {
+  try {
+    const content = fs.readFileSync(file, 'utf8').trim();
+    if (!content) return '(空)';
+    return content.split(/\r?\n/).slice(-lines).join('\n');
+  } catch {
+    return '(无日志)';
+  }
+}
+
+function findGatewayd() {
+  const names = process.platform === 'win32' ? ['gatewayd.exe'] : ['gatewayd'];
+  const candidates = [];
+  if (process.env.GATEWAYD_BIN) candidates.push(path.resolve(process.env.GATEWAYD_BIN));
+  for (const name of names) {
+    candidates.push(path.join(REPO_ROOT, 'target', 'debug', name));
+    candidates.push(path.join(REPO_ROOT, 'gatewayd', 'target', 'debug', name));
+  }
+  for (const c of candidates) if (fs.existsSync(c)) return c;
+  fail(`找不到 gatewayd 可执行文件，候选：\n  ${candidates.join('\n  ')}\n请先 cargo build -p gatewayd`);
+}
+
+function findOpcuaSim() {
+  const names = process.platform === 'win32' ? ['opcua_sim_server.exe'] : ['opcua_sim_server'];
+  const candidates = [];
+  if (process.env.OPCUA_SIM_BIN) candidates.push(path.resolve(process.env.OPCUA_SIM_BIN));
+  for (const name of names) {
+    candidates.push(path.join(REPO_ROOT, 'target', 'debug', 'examples', name));
+    candidates.push(path.join(REPO_ROOT, 'target', 'release', 'examples', name));
+  }
+  for (const c of candidates) if (fs.existsSync(c)) return c;
+  fail(`找不到 OPC UA 模拟服务端，候选：\n  ${candidates.join('\n  ')}\n请先 cargo build -p gateway-core --example opcua_sim_server`);
+}
+
+function freeTcpPort() {
+  return new Promise((resolve, reject) => {
+    const srv = net.createServer();
+    srv.once('error', reject);
+    srv.listen(0, '127.0.0.1', () => {
+      const { port } = srv.address();
+      srv.close(() => resolve(port));
+    });
+  });
+}
+
+function freeUdpPort() {
+  return new Promise((resolve, reject) => {
+    const sock = dgram.createSocket('udp4');
+    sock.once('error', reject);
+    sock.bind(0, '127.0.0.1', () => {
+      const p = sock.address().port;
+      sock.close(() => resolve(p));
+    });
+  });
+}
+
+function waitTcpOpen(host, port, timeoutMs = 10_000) {
+  const deadline = Date.now() + timeoutMs;
+  return new Promise((resolve, reject) => {
+    const attempt = () => {
+      const sock = net.connect({ host, port });
+      sock.setTimeout(500);
+      sock.once('connect', () => { sock.destroy(); resolve(); });
+      sock.once('error', () => {
+        sock.destroy();
+        if (Date.now() >= deadline) reject(new Error(`等待 ${host}:${port} 监听超时`));
+        else setTimeout(attempt, 150);
+      });
+      sock.once('timeout', () => { sock.destroy(); if (Date.now() >= deadline) reject(new Error(`等待 ${host}:${port} 监听超时`)); else setTimeout(attempt, 150); });
+    };
+    attempt();
+  });
+}
+
+function requestJson(method, url, { headers = {}, body, timeoutMs = 5_000 } = {}) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(url);
+    const payload = body === undefined ? null : Buffer.from(JSON.stringify(body), 'utf8');
+    const reqHeaders = { ...headers };
+    if (payload) {
+      reqHeaders['Content-Type'] = 'application/json';
+      reqHeaders['Content-Length'] = payload.length;
+    }
+    const req = http.request(
+      { hostname: u.hostname, port: u.port, path: `${u.pathname}${u.search}`, method, headers: reqHeaders },
+      (res) => {
+        let raw = '';
+        res.setEncoding('utf8');
+        res.on('data', (c) => { raw += c; });
+        res.on('end', () => {
+          let parsed = null;
+          try { parsed = JSON.parse(raw); } catch { parsed = null; }
+          resolve({ status: res.statusCode, body: parsed, raw });
+        });
+      },
+    );
+    req.on('timeout', () => req.destroy(new Error(`${method} ${url} 超时`)));
+    req.on('error', reject);
+    if (payload) req.write(payload);
+    req.end();
+  });
+}
+
+function extractItems(payload) {
+  if (!payload) return [];
+  const inner = payload.data ?? payload;
+  return Array.isArray(inner.items) ? inner.items : [];
+}
+
+async function waitForLive(baseUrl, proc, errLog) {
+  const deadline = Date.now() + STARTUP_TIMEOUT_MS;
+  while (Date.now() < deadline) {
+    if (proc._spawnError) fail(`gatewayd 启动失败：${proc._spawnError.message}\n--- 日志 ---\n${tail(errLog)}`);
+    if (proc.exitCode !== null) fail(`gatewayd 启动后立即退出（ExitCode=${proc.exitCode}）\n--- 日志 ---\n${tail(errLog)}`);
+    try {
+      const { status } = await requestJson('GET', `${baseUrl}/health/live`, { timeoutMs: 2_000 });
+      if (status === 200) return;
+    } catch { /* 继续等 */ }
+    await sleep(300);
+  }
+  fail(`${STARTUP_TIMEOUT_MS / 1000}s 内 /health/live 未就绪\n--- 日志 ---\n${tail(errLog)}`);
+}
+
+async function waitForHistory(baseUrl, token, pointId, predicate, errLog, label) {
+  const deadline = Date.now() + COLLECT_TIMEOUT_MS;
+  let lastItems = [];
+  let lastStatus = 0;
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  while (Date.now() < deadline) {
+    try {
+      const { status, body } = await requestJson(
+        'GET',
+        `${baseUrl}/api/history?point_id=${encodeURIComponent(pointId)}&limit=50`,
+        { headers, timeoutMs: 5_000 },
+      );
+      lastStatus = status;
+      if (status === 200) {
+        lastItems = extractItems(body);
+        if (predicate(lastItems)) return lastItems;
+      }
+    } catch { /* 继续等 */ }
+    await sleep(400);
+  }
+  if (lastItems.length === 0) {
+    fail(`${label}：${COLLECT_TIMEOUT_MS / 1000}s 内 /api/history 无样本（point=${pointId}，HTTP=${lastStatus}）\n--- 日志 ---\n${tail(errLog)}`);
+  }
+  fail(`${label}：未满足断言（point=${pointId}，最后样本=${JSON.stringify(lastItems.slice(-3))}）\n--- 日志 ---\n${tail(errLog)}`);
+}
+
+async function assertForbiddenAbsent(baseUrl, token, pointId, forbidden, label) {
+  const headers = token ? { Authorization: `Bearer ${token}` } : {};
+  const deadline = Date.now() + NEGATIVE_WAIT_MS;
+  while (Date.now() < deadline) {
+    try {
+      const { status, body } = await requestJson(
+        'GET',
+        `${baseUrl}/api/history?point_id=${encodeURIComponent(pointId)}&limit=50`,
+        { headers, timeoutMs: 3_000 },
+      );
+      if (status === 200) {
+        const items = extractItems(body);
+        if (items.some((it) => approx(it.value, forbidden))) {
+          fail(`${label}：错地址点位 ${pointId} 读到了目标原值 ${forbidden}（反向验证失败）`);
+        }
+      }
+    } catch { /* 继续等 */ }
+    await sleep(400);
+  }
+}
+
+async function stopProc(proc) {
+  if (!proc || proc.exitCode !== null || proc._spawnError || !proc.pid) return;
+  const exited = new Promise((resolve) => proc.once('exit', resolve));
+  proc.kill();
+  const timeout = new Promise((resolve) => setTimeout(resolve, 5_000));
+  const raced = await Promise.race([exited, timeout]);
+  if (raced === undefined && proc.exitCode === null) {
+    if (process.platform === 'win32') spawn('taskkill', ['/PID', String(proc.pid), '/T', '/F'], { stdio: 'ignore' });
+    else proc.kill('SIGKILL');
+    await Promise.race([exited, sleep(3_000)]);
+  }
+}
+
+function buildPoint(overrides) {
+  return {
+    id: '',
+    name: '',
+    device_id: null,
+    bus: '',
+    protocol: 'modbus',
+    address: '',
+    slave_id: null,
+    address_num: null,
+    data_id: null,
+    function_code: null,
+    data_type: null,
+    byte_order: null,
+    register_count: null,
+    interval: 1,
+    scale: 1.0,
+    offset: 0.0,
+    formula: null,
+    ct_ratio: null,
+    pt_ratio: null,
+    deadband: 0.0,
+    on_change: false,
+    unit: null,
+    alarm_high: null,
+    alarm_low: null,
+    aggregation: null,
+    modbus_register: null,
+    writable: false,
+    ...overrides,
+  };
+}
+
+function makeBus(protocol, overrides) {
+  return {
+    port_name: 'sim-bus',
+    baud_rate: 9600,
+    parity: 'none',
+    data_bits: 8,
+    stop_bits: 1,
+    timeout_ms: 2000,
+    protocol,
+    retry_count: 0,
+    retry_delay_ms: 50,
+    de_pin: null,
+    modbus_mode: 'rtu',
+    tcp_addr: null,
+    tcp_concurrent: 4,
+    channel_capacity: 128,
+    reconnect_backoff: { seconds: [1], jitter_ratio: 0.0 },
+    ...overrides,
+  };
+}
+
+/** 起一个 CLI 型模拟器子进程（网络类），返回 { proc, logFile } */
+function spawnSimCli(args, workDir, logName) {
+  const logFile = path.join(workDir, logName);
+  const fd = fs.openSync(logFile, 'a');
+  const proc = spawn(process.execPath, args, {
+    cwd: workDir,
+    stdio: ['ignore', fd, fd],
+    windowsHide: true,
+  });
+  proc.on('error', (err) => { proc._spawnError = err; });
+  fs.closeSync(fd);
+  return { proc, logFile };
+}
+
+async function waitPtyLinks(socatProc, links, socatErrLog) {
+  const deadline = Date.now() + 10_000;
+  while (Date.now() < deadline) {
+    if (socatProc._spawnError) fail(`无法启动 socat：${socatProc._spawnError.message}`);
+    if (socatProc.exitCode !== null) fail(`socat 启动后立即退出\n--- 日志 ---\n${tail(socatErrLog)}`);
+    if (links.every((p) => fs.existsSync(p))) return;
+    await sleep(100);
+  }
+  fail(`socat 10s 内未创建 PTY 链接：${links.join(', ')}`);
+}
+
+/** 启动串口从站（Windows: ps1 子进程；Linux: socat PTY + Node 从站模块） */
+async function startSerialSlave(kind, workDir) {
+  if (process.platform === 'win32') {
+    const simPort = process.env.SIM_SERIAL_PORT || 'COM11';
+    const scriptMap = {
+      dlt645: ['dlt645-slave.ps1', ['-Address', '000000000001', '-ValueBytes', '00,00,12,34']],
+      cjt188: ['cjt188-slave.ps1', ['-Address', '00000001234567', '-ValueBytes', '34,12,00,00']],
+      iec101: ['iec101-slave.ps1', ['-Values', '100=42.5,101=-7.25']],
+    };
+    const [file, extra] = scriptMap[kind];
+    const logFile = path.join(workDir, `${kind}-slave.log`);
+    const fd = fs.openSync(logFile, 'a');
+    const proc = spawn('powershell', [
+      '-NoProfile', '-ExecutionPolicy', 'Bypass',
+      '-File', path.join(SIM_DIR, file),
+      '-Port', simPort, '-Quiet', ...extra,
+    ], { cwd: workDir, stdio: ['ignore', fd, fd], windowsHide: true });
+    proc.on('error', (err) => { proc._spawnError = err; });
+    fs.closeSync(fd);
+    await sleep(1200);
+    if (proc._spawnError) fail(`串口从站启动失败：${proc._spawnError.message}`);
+    if (proc.exitCode !== null) fail(`串口从站立即退出（ExitCode=${proc.exitCode}）\n--- 日志 ---\n${tail(logFile)}`);
+    return {
+      gatewayPort: process.env.GATEWAY_SERIAL_PORT || 'COM10',
+      close: async () => { await stopProc(proc); await sleep(400); },
+    };
+  }
+
+  const socatBin = process.env.SOCAT_BIN || 'socat';
+  const gwLink = path.join(workDir, 'tty-gw');
+  const slaveLink = path.join(workDir, 'tty-slave');
+  const socatErrLog = path.join(workDir, 'socat.err.log');
+  const fd = fs.openSync(socatErrLog, 'a');
+  const socatProc = spawn(socatBin, ['-d', '-d', `pty,raw,echo=0,link=${gwLink}`, `pty,raw,echo=0,link=${slaveLink}`], {
+    cwd: workDir, stdio: ['ignore', fd, fd], windowsHide: true,
+  });
+  socatProc.on('error', (err) => { socatProc._spawnError = err; });
+  fs.closeSync(fd);
+  await waitPtyLinks(socatProc, [gwLink, slaveLink], socatErrLog);
+
+  let slave;
+  if (kind === 'dlt645') {
+    slave = await startDlt645Slave({ path: slaveLink, address: '000000000001', valueBytes: '00,00,12,34' });
+  } else if (kind === 'cjt188') {
+    slave = await startCjt188Slave({ path: slaveLink, address: '00000001234567', valueBytes: '34,12,00,00' });
+  } else {
+    slave = await startIec101Slave({ path: slaveLink, points: [{ ioa: 100, value: 42.5 }, { ioa: 101, value: -7.25 }] });
+  }
+  return {
+    gatewayPort: gwLink,
+    close: async () => {
+      if (slave) await slave.close();
+      await stopProc(socatProc);
+      await sleep(200);
+    },
+  };
+}
+
+function buildCases() {
+  return [
+    {
+      name: 'iec104',
+      kind: 'network',
+      async start(workDir) {
+        const port = await freeTcpPort();
+        const { proc, logFile } = spawnSimCli([path.join(SIM_DIR, 'iec104-slave.mjs'), '--port', String(port), '--quiet'], workDir, 'iec104-sim.log');
+        await waitTcpOpen('127.0.0.1', port);
+        return { proc, logFile, bus: makeBus('iec104', { tcp_addr: `127.0.0.1:${port}` }) };
+      },
+      points: [
+        { point: buildPoint({ id: 'iec104.ioa100', name: 'IEC104 IOA100', protocol: 'iec104', address: '100' }), expect: 42.5 },
+        { point: buildPoint({ id: 'iec104.ioa101', name: 'IEC104 IOA101', protocol: 'iec104', address: '101' }), expect: -7.25 },
+      ],
+      negative: { id: 'iec104.ioa999', address: '999', forbidden: 42.5 },
+    },
+    {
+      name: 's7comm',
+      kind: 'network',
+      async start(workDir) {
+        const port = await freeTcpPort();
+        const { proc, logFile } = spawnSimCli([path.join(SIM_DIR, 's7comm-slave.mjs'), '--port', String(port), '--quiet'], workDir, 's7-sim.log');
+        await waitTcpOpen('127.0.0.1', port);
+        return { proc, logFile, bus: makeBus('s7comm', { tcp_addr: `127.0.0.1:${port}?rack=0&slot=2` }) };
+      },
+      points: [
+        { point: buildPoint({ id: 's7.dbd0', name: 'S7 DB1.DBD0', protocol: 's7comm', address: 'DB1.DBD0', data_type: 'real' }), expect: 42.5 },
+        { point: buildPoint({ id: 's7.dbw4', name: 'S7 DB1.DBW4', protocol: 's7comm', address: 'DB1.DBW4', data_type: 'int' }), expect: 123 },
+      ],
+      negative: { id: 's7.dbw6', address: 'DB1.DBW6', data_type: 'int', forbidden: 42.5 },
+    },
+    {
+      name: 'mc',
+      kind: 'network',
+      async start(workDir) {
+        const port = await freeTcpPort();
+        const { proc, logFile } = spawnSimCli([path.join(SIM_DIR, 'mc-slave.mjs'), '--port', String(port), '--quiet'], workDir, 'mc-sim.log');
+        await waitTcpOpen('127.0.0.1', port);
+        return { proc, logFile, bus: makeBus('mc', { tcp_addr: `127.0.0.1:${port}`, variant: '3e' }) };
+      },
+      points: [
+        { point: buildPoint({ id: 'mc.d100', name: 'MC D100', protocol: 'mc', address: 'D100', data_type: 'u16' }), expect: 1234 },
+        { point: buildPoint({ id: 'mc.d0', name: 'MC D0', protocol: 'mc', address: 'D0', data_type: 'u16' }), expect: 42 },
+      ],
+      negative: { id: 'mc.d9999', address: 'D9999', data_type: 'u16', forbidden: 1234 },
+    },
+    {
+      name: 'bacnet',
+      kind: 'network',
+      async start(workDir) {
+        const port = await freeUdpPort();
+        const { proc, logFile } = spawnSimCli([path.join(SIM_DIR, 'bacnet-device.mjs'), '--port', String(port), '--quiet'], workDir, 'bacnet-sim.log');
+        await sleep(500);
+        if (proc._spawnError) fail(`BACnet 模拟器启动失败：${proc._spawnError.message}`);
+        if (proc.exitCode !== null) fail(`BACnet 模拟器立即退出\n--- 日志 ---\n${tail(logFile)}`);
+        return { proc, logFile, bus: makeBus('bacnet', { tcp_addr: `127.0.0.1:${port}` }) };
+      },
+      points: [
+        { point: buildPoint({ id: 'bacnet.ai1', name: 'BACnet AI1', protocol: 'bacnet', address: 'analog-input:1' }), expect: 12.5 },
+        { point: buildPoint({ id: 'bacnet.av100', name: 'BACnet AV100', protocol: 'bacnet', address: 'analog-value:100' }), expect: 3.25 },
+      ],
+      negative: { id: 'bacnet.ai999', address: 'analog-input:999', forbidden: 12.5 },
+    },
+    {
+      name: 'opcua',
+      kind: 'network',
+      async start(workDir) {
+        const port = await freeTcpPort();
+        const simBin = findOpcuaSim();
+        const logFile = path.join(workDir, 'opcua-sim.log');
+        const fd = fs.openSync(logFile, 'a');
+        const proc = spawn(simBin, ['--port', String(port)], { cwd: workDir, stdio: ['ignore', fd, fd], windowsHide: true });
+        proc.on('error', (err) => { proc._spawnError = err; });
+        fs.closeSync(fd);
+        await waitTcpOpen('127.0.0.1', port, 15_000);
+        return { proc, logFile, bus: makeBus('opcua', { tcp_addr: `opc.tcp://127.0.0.1:${port}`, timeout_ms: 5000 }) };
+      },
+      points: [
+        {
+          point: buildPoint({ id: 'opcua.value', name: 'OPC UA Value', protocol: 'opcua', address: 'ns=2;s=Value' }),
+          predicate: (items) => items.some((it) => typeof it.value === 'number' && it.value >= 42.5 && it.value < 5000),
+          desc: 'Value >= 42.5',
+        },
+        { point: buildPoint({ id: 'opcua.readonly', name: 'OPC UA ReadOnly', protocol: 'opcua', address: 'ns=2;s=ReadOnly' }), expect: 12.5 },
+      ],
+      negative: { id: 'opcua.missing', address: 'ns=2;s=NotExist', forbidden: 12.5 },
+    },
+    {
+      name: 'dlt645',
+      kind: 'serial',
+      points: [
+        {
+          point: buildPoint({
+            id: 'dlt645.p1', name: 'DLT645 P1', protocol: 'dlt645', address: '000000000001',
+            data_id: '00010000', data_type: 'u32', byte_order: 'ABCD',
+          }),
+          expect: 4660,
+        },
+      ],
+      negative: { id: 'dlt645.bad', address: '000000000002', data_id: '00010000', data_type: 'u32', byte_order: 'ABCD', forbidden: 4660 },
+      busExtra: { variant: '2007', dlt645_version: '2007', timeout_ms: 1000 },
+    },
+    {
+      name: 'cjt188',
+      kind: 'serial',
+      points: [
+        {
+          point: buildPoint({
+            id: 'cjt188.p1', name: 'CJT188 P1', protocol: 'cjt188', address: '00000001234567',
+            data_id: '901F0012345678',
+          }),
+          expect: 1234,
+        },
+      ],
+      negative: { id: 'cjt188.bad', address: '00000001234568', data_id: '901F0012345678', forbidden: 1234 },
+      busExtra: { timeout_ms: 1000 },
+    },
+    {
+      name: 'iec101',
+      kind: 'serial',
+      points: [
+        { point: buildPoint({ id: 'iec101.ioa100', name: 'IEC101 IOA100', protocol: 'iec101', address: '100' }), expect: 42.5 },
+        { point: buildPoint({ id: 'iec101.ioa101', name: 'IEC101 IOA101', protocol: 'iec101', address: '101' }), expect: -7.25 },
+      ],
+      negative: { id: 'iec101.ioa999', address: '999', forbidden: 42.5 },
+      busExtra: { asdu_addr_len: 2, timeout_ms: 1000 },
+    },
+  ];
+}
+
+async function runCase(c, binary) {
+  const workDir = fs.mkdtempSync(path.join(os.tmpdir(), `gateway-proto-${c.name}-`));
+  const outLog = path.join(workDir, 'gatewayd.out.log');
+  const errLog = path.join(workDir, 'gatewayd.err.log');
+  const configPath = path.join(workDir, 'config.json');
+  let sim = null;
+  let gwProc = null;
+  let keep = false;
+  try {
+    let bus;
+    if (c.kind === 'network') {
+      const started = await c.start(workDir);
+      sim = started;
+      bus = started.bus;
+    } else {
+      const started = await startSerialSlave(c.name, workDir);
+      sim = started;
+      bus = makeBus(c.name, { port_name: started.gatewayPort, ...c.busExtra });
+    }
+
+    const cfg = JSON.parse(fs.readFileSync(CONFIG_TEMPLATE, 'utf8'));
+    const webPort = await freeTcpPort();
+    cfg.web.listen_addr = `127.0.0.1:${webPort}`;
+    cfg.buses = [bus];
+    cfg.points = c.points.map((p) => buildPoint({ ...p.point, bus: bus.port_name }));
+    if (c.negative) {
+      cfg.points.push(buildPoint({
+        id: c.negative.id, name: `negative-${c.negative.id}`, bus: bus.port_name,
+        protocol: c.name, address: c.negative.address,
+        data_id: c.negative.data_id ?? null, data_type: c.negative.data_type ?? null,
+        byte_order: c.negative.byte_order ?? null,
+      }));
+    }
+    fs.writeFileSync(configPath, JSON.stringify(cfg, null, 2), 'utf8');
+
+    const childEnv = { ...process.env };
+    for (const name of PATH_ENV_VARS) delete childEnv[name];
+    const logDir = path.join(workDir, 'logs');
+    const certDir = path.join(workDir, 'certs');
+    const customTplDir = path.join(workDir, 'templates-custom');
+    fs.mkdirSync(logDir, { recursive: true });
+    fs.mkdirSync(certDir, { recursive: true });
+    fs.mkdirSync(customTplDir, { recursive: true });
+    childEnv.GATEWAY_CONFIG_PATH = configPath;
+    childEnv.GATEWAY_DB_PATH = path.join(workDir, 'data_queue.db');
+    childEnv.GATEWAY_OUTBOX_DB = path.join(workDir, 'mqtt_outbox.db');
+    childEnv.GATEWAY_VERSION_DB = path.join(workDir, 'config_versions.db');
+    childEnv.GATEWAY_WATCHDOG_STATE = path.join(workDir, 'watchdog_state.json');
+    childEnv.GATEWAY_DIAG_LOG = path.join(logDir, 'gateway.log');
+    childEnv.GATEWAY_LOG_DIR = logDir;
+    childEnv.GATEWAY_AUDIT_LOG = path.join(logDir, 'audit.log');
+    childEnv.GATEWAY_CERT_DIR = certDir;
+    childEnv.GATEWAY_SESSION_FILE = path.join(workDir, 'sessions.json');
+    childEnv.GATEWAY_DATA_DIR = workDir;
+    childEnv.GATEWAY_WEB_DIR = path.join(REPO_ROOT, 'gateway-web');
+    childEnv.GATEWAY_TEMPLATE_BUILTIN = path.join(REPO_ROOT, 'templates', 'builtin');
+    childEnv.GATEWAY_TEMPLATE_CUSTOM = customTplDir;
+
+    const outFd = fs.openSync(outLog, 'a');
+    const errFd = fs.openSync(errLog, 'a');
+    gwProc = spawn(binary, [], { cwd: workDir, env: childEnv, stdio: ['ignore', outFd, errFd], windowsHide: true });
+    gwProc.on('error', (err) => { gwProc._spawnError = err; });
+    fs.closeSync(outFd);
+    fs.closeSync(errFd);
+
+    const baseUrl = `http://127.0.0.1:${webPort}`;
+    await waitForLive(baseUrl, gwProc, errLog);
+    log(`${c.name}: gatewayd 就绪（bus=${bus.port_name}），等待采集入队`);
+
+    for (const p of c.points) {
+      const predicate = p.predicate || ((items) => items.some((it) => approx(it.value, p.expect)));
+      await waitForHistory(baseUrl, cfg.web.api_token, p.point.id, predicate, errLog, `${c.name} 采集断言 ${p.point.id}`);
+      log(`${c.name}: PASS ${p.point.id} ${p.desc || `== ${p.expect}`}`);
+    }
+    if (c.negative) {
+      await assertForbiddenAbsent(baseUrl, cfg.web.api_token, c.negative.id, c.negative.forbidden, c.name);
+      log(`${c.name}: PASS 反向验证 ${c.negative.id} 未出现 ${c.negative.forbidden}`);
+    }
+    return { ok: true };
+  } catch (err) {
+    keep = true;
+    log(`${c.name}: FAIL ${err.message}`);
+    return { ok: false, error: err.message };
+  } finally {
+    await stopProc(gwProc);
+    if (sim) {
+      if (sim.close) await sim.close();
+      else await stopProc(sim.proc);
+    }
+    if (keep || process.argv.includes('--keep-temp')) log(`${c.name}: 临时目录保留 ${workDir}`);
+    else {
+      try { fs.rmSync(workDir, { recursive: true, force: true }); } catch { /* 忽略 */ }
+    }
+  }
+}
+
+async function main() {
+  const onlyArg = process.argv.find((a) => a.startsWith('--only=')) || null;
+  const onlyIdx = process.argv.indexOf('--only');
+  const onlyRaw = onlyArg ? onlyArg.slice('--only='.length) : (onlyIdx >= 0 ? process.argv[onlyIdx + 1] : '');
+  const only = onlyRaw ? onlyRaw.split(',').map((s) => s.trim()).filter(Boolean) : null;
+
+  if (!fs.existsSync(CONFIG_TEMPLATE)) fail(`缺少配置样例 ${CONFIG_TEMPLATE}`);
+  const binary = findGatewayd();
+  log(`gatewayd: ${binary}`);
+
+  const cases = buildCases().filter((c) => !only || only.includes(c.name));
+  if (!cases.length) fail(`--only 未匹配任何协议：${onlyRaw}`);
+
+  const results = [];
+  for (const c of cases) {
+    const r = await runCase(c, binary);
+    results.push({ name: c.name, ...r });
+  }
+  const failed = results.filter((r) => !r.ok);
+  if (failed.length) {
+    console.error(`[chain-smoke-protocols] FAIL（${failed.length}/${results.length} 个协议失败）`);
+    for (const r of failed) console.error(`  - ${r.name}: ${r.error}`);
+    process.exit(1);
+  }
+  console.log(`[chain-smoke-protocols] PASS（${results.length}/${results.length} 个协议通过：${results.map((r) => r.name).join(', ')}）`);
+  process.exit(0);
+}
+
+main().catch((err) => {
+  console.error(`[chain-smoke-protocols] FAIL ${err.message}`);
+  process.exit(1);
+});

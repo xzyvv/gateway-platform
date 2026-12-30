@@ -978,6 +978,81 @@ jobs:
           file "$BIN" | grep -Eq "statically linked|static-pie linked" || {
             echo "✗ ARM64 交付二进制不是静态链接" >&2; exit 1; }
 
+      # B1：ARM64 musl + encryption 验证（此前 CI 只在 x86 验证过 encryption，
+      # ARM64 musl 加密路径从未构建/运行过——规格书 §7 #1 列为最高风险）。
+      # 三件事：原生 ARM64 单测、musl 静态产物、加密落盘 + 重启打开运行时冒烟。
+      - name: Verify ARM64 musl + encryption (test, build, runtime smoke)
+        run: |
+          set -euo pipefail
+          export CC_aarch64_unknown_linux_musl=aarch64-linux-musl-gcc
+          # 1) 加密路径单测（原生 ARM64；含 encryption_tests 密文落盘/密钥持久化用例）
+          cargo test -p gateway-core --lib --features encryption --quiet
+          # 2) musl 静态产物（含 encryption）
+          cargo build --release -p gatewayd --target aarch64-unknown-linux-musl \
+            --no-default-features --features sku-standard,encryption --locked
+          BIN="target/aarch64-unknown-linux-musl/release/gatewayd"
+          file "$BIN"
+          file "$BIN" | grep -Eq "statically linked|static-pie linked" || {
+            echo "✗ ARM64 musl + encryption 产物不是静态链接" >&2; exit 1; }
+          # 3) 运行时冒烟：启动生成 32 字节 keyfile、DB 为密文（非明文 SQLite 头）、
+          #    /health/live 200；重启后能用已有 keyfile 打开同一密文库。
+          WORK="$(mktemp -d)"
+          cp examples/full-config.json "$WORK/config.json"
+          sed -i 's/"listen_addr": "127.0.0.1:18090"/"listen_addr": "127.0.0.1:18191"/' "$WORK/config.json"
+          export GATEWAY_CONFIG_PATH="$WORK/config.json"
+          export GATEWAY_DB_PATH="$WORK/data_queue.db"
+          export GATEWAY_OUTBOX_DB="$WORK/mqtt_outbox.db"
+          export GATEWAY_VERSION_DB="$WORK/config_versions.db"
+          export GATEWAY_WATCHDOG_STATE="$WORK/watchdog_state.json"
+          export GATEWAY_DIAG_LOG="$WORK/gateway.log"
+          export GATEWAY_LOG_DIR="$WORK/logs"
+          export GATEWAY_AUDIT_LOG="$WORK/audit.log"
+          export GATEWAY_CERT_DIR="$WORK/certs"
+          export GATEWAY_SESSION_FILE="$WORK/sessions.json"
+          export GATEWAY_DATA_DIR="$WORK"
+          export GATEWAY_TEMPLATE_BUILTIN="$PWD/templates/builtin"
+          export GATEWAY_TEMPLATE_CUSTOM="$WORK/templates-custom"
+          mkdir -p "$WORK/logs" "$WORK/certs" "$WORK/templates-custom"
+          wait_live() {
+            for _ in $(seq 1 60); do
+              if curl -fsS http://127.0.0.1:18191/health/live >/dev/null 2>&1; then return 0; fi
+              sleep 1
+            done
+            return 1
+          }
+          "$BIN" > "$WORK/gw1.log" 2>&1 &
+          GW_PID=$!
+          if ! wait_live; then
+            echo "✗ 加密产物启动失败"; cat "$WORK/gw1.log" || true
+            kill "$GW_PID" 2>/dev/null || true; exit 1
+          fi
+          if [ ! -f "$WORK/data_queue.db.key" ]; then
+            echo "✗ 未生成 keyfile"; cat "$WORK/gw1.log" || true
+            kill "$GW_PID" 2>/dev/null || true; exit 1
+          fi
+          test "$(stat -c%s "$WORK/data_queue.db.key")" -eq 32 || {
+            echo "✗ keyfile 长度不是 32 字节"; kill "$GW_PID" 2>/dev/null || true; exit 1; }
+          test -f "$WORK/data_queue.db" || {
+            echo "✗ 未生成 data_queue.db"; kill "$GW_PID" 2>/dev/null || true; exit 1; }
+          if head -c 15 "$WORK/data_queue.db" | grep -q "SQLite format 3"; then
+            echo "✗ data_queue.db 仍是明文 SQLite 头（SQLCipher 未生效）" >&2
+            kill "$GW_PID" 2>/dev/null || true; exit 1
+          fi
+          echo "keyfile=32B, db header=$(head -c 16 "$WORK/data_queue.db" | od -An -tx1 | tr -d '\n')"
+          kill "$GW_PID" 2>/dev/null || true
+          wait "$GW_PID" 2>/dev/null || true
+          # 二次启动：用已有 keyfile 打开同一个密文库
+          "$BIN" > "$WORK/gw2.log" 2>&1 &
+          GW_PID=$!
+          if ! wait_live; then
+            echo "✗ 已有密文库二次启动失败"; cat "$WORK/gw2.log" || true
+            kill "$GW_PID" 2>/dev/null || true; exit 1
+          fi
+          kill "$GW_PID" 2>/dev/null || true
+          wait "$GW_PID" 2>/dev/null || true
+          echo "PASS: ARM64 musl + encryption 构建/单测/加密落盘/重启打开全部通过"
+          rm -rf "$WORK"
+
       # 真装：useradd / 目录与权限 / systemd unit / 出厂配置落盘 / 启动 + 健康检查。
       # install.sh 默认安装后启动并等健康检查，失败即非零退出。
       - name: Install and start service

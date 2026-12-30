@@ -15,6 +15,7 @@
 | `soak.ps1` / `soak.sh` | 浸泡测试驱动：串起 Rust `cargo test --test soak` 与进程级 RSS/句柄采样，产物写 `soak-out`（默认 24h，`.ps1` 用 `-DurationSecs`、`.sh` 用 `SOAK_DURATION_SECS` 缩为冒烟）。两侧环境变量同名同义；进程级采样在 Windows 取 `WorkingSet64`/`HandleCount`，在 Linux 取 `/proc/<pid>/statm` 与 `/proc/<pid>/fd`。CI 的 `soak smoke` 作业跑 `.sh` |
 | `e2e_smoke.ps1` | 真实进程端到端冒烟：临时配置 + 独立端口拉起 `gatewayd.exe` → 探活 → 登录 → 状态/配置校验/协议/诊断/健康 → 清理；退出码 0 通过 / 1 失败（`-Build` 先编译、`-Port` 换端口、`-KeepTemp` 保留日志） |
 | `mock-north-consumer.mjs` | 模拟北向消费者（独立调试脚本，Node 内置模块无依赖）：内置极简 MQTT Broker（默认 `127.0.0.1:1883`，兼容 3.1.1/5.0）与 Webhook 接收端（默认 `127.0.0.1:18091/hook`），终端实时打印北向上送报文并写入 `logs/mock-north-consumer/{mqtt,webhook}.ndjson`；`GET /health` 查看统计、`GET /messages` 查看最近报文；`--help` 查看参数 |
+| `smoke/chain-smoke-protocols.mjs` | 全协议端到端冒烟（Modbus 之外 8 种）：IEC104/S7comm/MC/BACnet/OPC UA + DLT645/CJT188/IEC101，起真实模拟从站 → 临时配置 → 真 `gatewayd` → `/api/history` 断言，含邻点寻址与错地址反向验证；`--only iec104,mc` 选协议、`--keep-temp` 留日志。Linux 串口用 socat PTY + Node 从站（`smoke/{dlt645,cjt188,iec101}-slave.mjs`），Windows 复用 ps1 从站；CI 作业 `protocol-smoke` |
 | `release_gate.ps1` | 发版前 Windows 一键门禁：按 CI 同口径串起仓库健康度 / api-surface / Rust fmt+check+clippy+test / gatewayd 构建 / 真实进程冒烟，输出每步日志与 `summary.md`；前端与 Playwright E2E 步骤在 `gateway-web/package.json` 不存在时自动 SKIP；默认 fail-fast，`-KeepGoing` 全跑汇总，`-Only` 重跑单项，退出码 0 通过 / 1 失败 |
 | `gen_api_surface.py` | 从 `gateway-api/src/web/**/routes.rs` 解析路由，生成 `docs/api-surface.md`（端点/方法/鉴权/handler）；`--check` 只校验不一致并以退出码 1 失败（CI 门禁，防路由与文档漂移） |
 | `verify_bugfix.ps1` | bug 修复验证（Windows PowerShell 5+）：① 改动范围体检（吞错模式 / 门禁口径变更 / 契约面变更）② 证据链检查（有无回归网、断言是否被改软）③ 全量门禁（Rust fmt+clippy+test、deploy_lint、接口覆盖、api-surface 一致性；前端门禁在 `gateway-web/package.json` 不存在时跳过）。`-Base <ref>` 换对比基线，`-SkipRust/-SkipWeb/-SkipExtra` 跳段，`-AllowNoTest` 放行纯文档改动，`-AllowGateFailure` 只降级门禁失败，`-SummaryPath` 输出汇总；退出码 0 通过 / 1 阻断。配套清单见 [docs/audit-2026-11/06-bug修复验证清单.md](../docs/audit-2026-11/06-bug修复验证清单.md) |
@@ -61,6 +62,8 @@ powershell -ExecutionPolicy Bypass -File scripts/sim/iec101-slave.ps1 -SelfTest
 ```
 
 `com0com` 安装：使用带签名的版本并以管理员权限运行安装程序，用自带 Setup 工具创建/改名端口对（如 `COM10 ↔ COM11`），安装后 `[System.IO.Ports.SerialPort]::GetPortNames()` 能看到两个端口即可。Windows 11 上 `3.0.0.0` 的驱动可能因签名报 Code 52，推荐使用 `2.2.2.0 x64 signed` 版本。DLT645/CJT188 现场表计常见 `2400/Even`，如网关配置为此参数，脚本也需同步加 `-BaudRate 2400 -Parity Even`。
+
+Linux CI 无 PowerShell 串口环境时，`scripts/smoke/{dlt645,cjt188,iec101}-slave.mjs` 提供同帧协议的 Node 原生从站（挂在 `socat` PTY 上，`chain-smoke-protocols.mjs` 自动使用）。
 
 **何时用这里：** 需要同时操作多个子项目、或扫描整个仓库一致性时。
 
