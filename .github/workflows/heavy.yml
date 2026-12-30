@@ -961,7 +961,8 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get update -qq
-          sudo apt-get install -y -qq musl-tools curl jq
+          # perl：openssl-src 在 musl 目标下静态编译 vendored OpenSSL 需要
+          sudo apt-get install -y -qq musl-tools curl jq perl
           if ! command -v aarch64-linux-musl-gcc >/dev/null 2>&1; then
             sudo ln -sfn "$(command -v musl-gcc)" /usr/local/bin/aarch64-linux-musl-gcc
           fi
@@ -981,6 +982,8 @@ jobs:
       # B1：ARM64 musl + encryption 验证（此前 CI 只在 x86 验证过 encryption，
       # ARM64 musl 加密路径从未构建/运行过——规格书 §7 #1 列为最高风险）。
       # 三件事：原生 ARM64 单测、musl 静态产物、加密落盘 + 重启打开运行时冒烟。
+      # encryption feature 已改用 bundled-sqlcipher-vendored-openssl（openssl-src
+      # 为目标三元组静态编译 OpenSSL），不再依赖宿主 musl OpenSSL 开发包。
       - name: Verify ARM64 musl + encryption (test, build, runtime smoke)
         run: |
           set -euo pipefail

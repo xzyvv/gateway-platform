@@ -82,7 +82,13 @@ windows-sys = { workspace = true }
 ## 低于修复版本），上游跟进后已随 rusqlite 0.42 升到 libsqlite3-sys 0.40 →
 ## sqlcipher-src 420.0.0（SQLite 3.54.1），公告随之闭合，不挂豁免条目。
 ## 升级 rusqlite 时请确认这条链没有回退（cargo tree -i sqlcipher-src）。
-encryption = ["rusqlite/bundled-sqlcipher"]
+##
+## 为什么用 vendored-openssl：发布目标是 aarch64-unknown-linux-musl 静态二进制，
+## 宿主/目标都没有 musl 版 OpenSSL 开发包；`bundled-sqlcipher` 会找系统
+## openssl/crypto.h + -lssl/-lcrypto，在 ARM64 musl 上直接编译失败。
+## `bundled-sqlcipher-vendored-openssl` 让 openssl-src 为目标三元组静态编译
+## OpenSSL，使 encryption 在任何目标（含 musl 静态）自包含可构建。
+encryption = ["rusqlite/bundled-sqlcipher-vendored-openssl"]
 default = ["all-protocols"]
 ## 可观测性链路追踪：为数据管道注入 #[instrument] / info_span!。
 ## tracing crate 已是 mandatory 依赖，本 feature 不引入新 crate，仅展开 cfg_attr(...)。
