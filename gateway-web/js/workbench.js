@@ -431,10 +431,10 @@ function pointRowHtml(devId, p, i, cols){
       const off = p.scale || '1';
       /* 非电表整台设备不乘变比，提示要说清原因（此时按单位推断的类别不适用） */
       const tip = !isElecMeter(devId)
-        ? ` title="有效倍率 ${eff} = 偏移 ${off}（设备计量类型「${meterTypeOf(devId)}」不乘变比）；偏移在点位属性里改"`
+        ? ` title="有效倍率 ${eff} = 换算倍率 ${off}（设备计量类型「${meterTypeOf(devId)}」不乘变比）；换算倍率与偏移在点位属性里改"`
         : ratioCatOf(p)
-          ? ` title="有效倍率 ${eff} = ${ratioNote(devId, p)} × 偏移 ${off}；偏移在点位属性里改"`
-          : ` title="有效倍率 ${eff}（该参数不乘变比）= 偏移 ${off}；偏移在点位属性里改"`;
+          ? ` title="有效倍率 ${eff} = ${ratioNote(devId, p)} × 换算倍率 ${off}；换算倍率与偏移在点位属性里改"`
+          : ` title="有效倍率 ${eff}（该参数不乘变比）= 换算倍率 ${off}；换算倍率与偏移在点位属性里改"`;
       return `<td${tip}>${escHtml(eff)}</td>`;
     }
     const txt = (curProto === 'modbus' && c.k === 'addr') ? showAddr(p.addr) : p[c.k];
@@ -496,7 +496,7 @@ function updatePointNotice(devId, cols){
   const hasVirt = list.some(p => p.virt);
   const proto = (deviceMeta[devId] || {}).proto || curProto;
   const notice = $('#cfgNoticeText');
-  notice.textContent = '“数值”“质量戳”为运行读数，不可配置；其余列均可配置，“有效倍率” = 设备变比 × 偏移（偏移在点位属性里改，变比由设备计量类型决定）。'
+  notice.textContent = '“数值”“质量戳”为运行读数，不可配置；其余列均可配置，“有效倍率” = 设备变比 × 换算倍率（换算倍率与偏移在点位属性里改，变比由设备计量类型决定）。'
     + (NOTICE_BY_PROTO[proto] || '')
     + (hasVirt ? ' 虚拟点位由「源寄存器 + 公式」计算，公式显示在描述列。' : '');
   notice.title = '可配置列：' + cfgNames + (hasVirt ? '（虚拟点位没有寄存器地址）' : '');

@@ -185,16 +185,18 @@ pub struct PointConfig {
     #[ts(type = "number")]
     pub timeout_ms: Option<u64>,
 
-    /// 倍率（formula 为空时使用）
+    /// 换算倍率（无公式时作为线性乘数：`raw * scale + offset`；
+    /// 配置公式时作为公式变量 `scale`，可被预设用作乘数 / 除数 / 指数）
     #[serde(default = "default_scale")]
     #[validate(custom(function = "validate_scale"))]
     pub scale: f64,
 
-    /// 偏移
+    /// 偏移量（无公式时作为线性加法项；配置公式时作为公式变量 `offset`）
     #[serde(default = "default_offset")]
     pub offset: f64,
 
-    /// 公式（优先于 scale+offset）
+    /// 计算公式（可选：完整换算表达式，可引用 `raw`、`scale`、`offset` 与 `+ - * / ^ ( )`；
+    /// 为空时走线性换算 `raw * scale + offset`）
     pub formula: Option<String>,
 
     /// CT 变比（电流互感器，如 150/5=30），None=不应用

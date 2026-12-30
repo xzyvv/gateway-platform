@@ -536,9 +536,9 @@ fn whitelist_message(point: &PointConfig) -> String {
 
 /// ROI-66：配了 `formula` 的点位不允许写入。
 ///
-/// 读路径 `convert_value` 公式优先，写路径 `reverse_convert` 无法反推公式
-/// （既有不变量 I-15），若继续按 scale/offset 反算，写下去的值与读回值不一致
-/// 且无任何告警。与其静默写错，不如在写入口直接拒绝、不下发到设备。
+/// 读路径 `convert_value` 把公式当作完整换算表达式（可含 `scale`/`offset` 变量，
+/// 如 `raw ^ scale + offset`），写路径 `reverse_convert` 无法统一反推；
+/// 与其静默写错，不如在写入口直接拒绝、不下发到设备。
 fn formula_write_error(point: &PointConfig) -> Option<String> {
     point.formula.as_ref().map(|f| {
         format!(

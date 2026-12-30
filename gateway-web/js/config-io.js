@@ -1072,7 +1072,6 @@ function openDrawer(){
   if(!pointModalMask) return;
   const wasOpen = pointModalMask.classList.contains('open');
   pointModalMask.classList.add('open');
-  if(!wasOpen && typeof setPointAdvOpen === 'function') setPointAdvOpen(false);
   if(typeof syncDrawerDirtyTag === 'function') syncDrawerDirtyTag();
 }
 /* force=true 用于内部场景（保存后收起、切通道清空表格），调用方已确认过才可跳过询问 */

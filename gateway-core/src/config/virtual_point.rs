@@ -9,8 +9,8 @@
 //! （见 `config/reload_scope.rs` 中 `virtual_points` 归入 `applied`）。
 //!
 //! 与 PointConfig 的 formula 字段区别：
-//! - PointConfig.formula 在采集流程内生效（优先于 scale+offset），语义是**单变量**
-//!   换算（白名单运算符 + `raw` 变量）
+//! - PointConfig.formula 在采集流程内生效（完整换算表达式，可引用 `raw` 与
+//!   `scale` / `offset` 参数，例如 `raw / scale + offset`）
 //! - VirtualPoint.formula 是**多变量**派生公式，支持 `{point_id}` 引用、级联引用
 //!   其它虚拟点位，以及 12 个内置函数
 

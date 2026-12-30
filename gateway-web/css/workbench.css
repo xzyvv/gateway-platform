@@ -426,10 +426,6 @@
   .d-fld[hidden]{display:none !important}
   /* 弹窗内分组标题与三列网格：桌面端一屏放下全部常用参数，小屏退化为两列 */
   .d-sec{display:flex;align-items:center;gap:7px;font-size:12.5px;font-weight:700;color:#1E293B;margin:0 0 7px;padding-bottom:6px;border-bottom:1px solid #EEF2F7;letter-spacing:.25px}
-  .d-sec-row{justify-content:space-between}
-  .d-adv-toggle{display:inline-flex;align-items:center;height:24px;padding:0 9px;border:1px solid #CBD5E1;border-radius:999px;background:#fff;color:#475569;font-family:inherit;font-size:11.5px;font-weight:500;cursor:pointer;transition:border-color .15s,color .15s,background .15s}
-  .d-adv-toggle:hover,.d-adv-toggle[aria-expanded="true"]{border-color:#93C5FD;color:var(--accent);background:var(--accent-soft)}
-  .point-modal:not(.adv-open) .d-adv{display:none !important}
   .d-sec::before{content:"";width:6px;height:6px;border-radius:50%;background:var(--accent);flex:none}
   .d-sec-first{margin-top:0}
   .d-grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px 14px}
@@ -457,9 +453,25 @@
   .d-vsrc .d-vsrc-del:hover{color:#DC2626;border-color:#FECACA;background:#FEF2F2}
   .virt-result{margin-top:8px;font-size:12px;color:#64748B}
   .virt-result b{font-size:14px;color:var(--ink);font-family:ui-monospace,Menlo,Consolas,monospace}
-  .d-formula-test{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
-  .d-formula-test input{width:180px}
-  .d-formula-test .virt-result{margin-top:0}
+  .d-formula-test{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .d-formula-test input{flex:1 1 150px;width:auto;min-width:130px;max-width:220px}
+  .d-formula-test .virt-result{margin-top:0;white-space:nowrap}
+  /* 数值换算卡片：倍率 / 偏移 / 公式 / 试算集中在同一视线内，并实时显示当前生效方式 */
+  .d-conv{border:1px solid #DBEAFE;background:#F8FBFF;border-radius:8px;padding:9px 11px;margin-bottom:9px}
+  .d-conv-head{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:5px}
+  .d-conv-title{font-size:12px;font-weight:700;color:#1E293B}
+  .d-conv-sub{font-weight:400;color:#64748B;margin-left:5px;font-size:11px}
+  .d-conv-mode{flex:none;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;background:#EFF6FF;color:#1D4ED8;border:1px solid #BFDBFE;white-space:nowrap}
+  .d-conv-mode.formula{background:#F5F3FF;color:#6D28D9;border-color:#DDD6FE}
+  .d-conv-eq{font-size:12px;color:#334155;background:#fff;border:1px dashed #CBD5E1;border-radius:6px;padding:5px 8px;margin-top:0;font-family:ui-monospace,Menlo,Consolas,monospace;word-break:break-all}
+  .d-conv-row2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.15fr);gap:10px 16px;align-items:start;margin-top:8px}
+  .d-conv-row2 .d-fld{min-width:0}
+  .d-conv-row2 .d-conv-eq{min-height:30px;display:flex;align-items:center;margin-top:0}
+  /* 换算卡片第一行固定三列：计算公式（更宽以容纳长选项）/ 换算倍率 / 偏移量，不随窄屏 media 折成两列 */
+  .d-conv .d-conv-fields{grid-template-columns:minmax(0,1.35fr) minmax(0,1fr) minmax(0,1fr);gap:8px 12px}
+  #dFormulaCustom{margin-top:6px}
+  .d-conv-arrow{color:#94A3B8;font-weight:700}
+  .d-formula-test .d-conv-step{font-size:11.5px;color:#64748B}
   .q-badge{display:inline-flex;align-items:center;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:600;letter-spacing:.3px;white-space:nowrap}
   .q-cell{white-space:nowrap}
   .q-badge.good{background:#ECFDF5;color:#047857}

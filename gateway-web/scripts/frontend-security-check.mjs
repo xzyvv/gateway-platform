@@ -2365,7 +2365,7 @@ async function testPhase4Fixes() {
     assert.ok(lb.includes('const timing = c.timing || {}') && lb.includes('bus.retry_count = chRetry') && !lb.includes('drvTimeoutEdited'), 'live-bridge 未按通道级时序写回总线或仍残留驱动级覆盖逻辑');
     assert.ok(wb.includes("ratioSec.hidden = !elec") && !wb.includes("hide('#devRatioSec', false)"), '非电表设备未隐藏 PT/CT 与综合变比');
     assert.ok(model.includes("label:'从站地址'") && wb.includes('devAddrRule(') && !wb.includes("? '端口号' : '从站地址'") && wb.includes('const start = 1;') && !wb.includes('const start = isNet ? 502 : 1;'), 'Modbus 设备地址标签或默认值仍按端口号 502 处理');
-    assert.ok(html.includes('换算倍率（固定）') && !html.includes('偏移（固定）') && !html.includes('数据点上报策略（周期 / 快照 / 聚合 / 死区 / 心跳）'), '点位弹窗倍率命名或已移除的上报策略说明未清理');
+    assert.ok(html.includes('换算倍率（乘数）') && !html.includes('偏移（固定）') && !html.includes('数据点上报策略（周期 / 快照 / 聚合 / 死区 / 心跳）'), '点位弹窗倍率命名或已移除的上报策略说明未清理');
     assert.ok(html.includes('id="dByteFld"') && html.includes('id="dWordFld"') && read('config-io.js').includes('function syncByteOrderVisibility'), '单寄存器数据类型未隐藏字节序/字序');
     assert.ok(!model.includes("k:'reportPolicy'") && !model.includes("'reportPolicy'"), '点位表仍展示上报策略列');
     assert.ok(!html.includes('id="dAlarmHi"') && !html.includes('id="dAlarmLo"'), '点位配置弹窗仍展示报警阈值（应在报警配置页配置）');
@@ -2391,9 +2391,9 @@ async function testPhase4Fixes() {
     const wb = read('workbench.js');
     const pd = read('point-drawer.js');
     const md = read('model.js');
-    assert.ok(html.includes('id="dAdvToggle"') && html.includes('class="d-sec d-sec-row"') && html.includes('id="dWriteSec" class="d-block virt-hide d-adv"') || html.includes('class="d-block virt-hide d-adv" id="dWriteSec"'), '点位弹窗缺少高级参数折叠入口');
-    assert.ok(css.includes('.point-modal:not(.adv-open) .d-adv') && css.includes('.d-adv-toggle'), '缺少点位高级参数折叠样式');
-    assert.ok(pd.includes('function setPointAdvOpen') && pd.includes('function expandPointAdvFor') && pd.includes('expandPointAdvFor(adv.sel)'), '高级字段校验失败时未自动展开');
+    assert.ok(!html.includes('id="dAdvToggle"') && !html.includes('d-adv'), '点位弹窗仍保留价值有限的高级参数折叠');
+    assert.ok(!css.includes('.point-modal:not(.adv-open) .d-adv') && !css.includes('.d-adv-toggle'), '仍残留高级参数折叠样式');
+    assert.ok(pd.includes("$(adv.sel).classList.add('bad')") && pd.includes('$(adv.sel).focus()') && pd.includes("$(nAdv.sel).classList.add('bad')"), '字段校验失败时未定位到具体输入框');
     assert.ok(html.includes('id="drawerPrev"') && html.includes('id="drawerNext"') && html.includes('id="drawerIdx"') && pd.includes('function navPoint') && pd.includes("e.ctrlKey && e.key === 'Enter'"), '点位弹窗缺少上一条/下一条或保存快捷键');
     assert.ok(html.includes('list="unitList"') && html.includes('<datalist id="unitList">') && md.includes('function addrDecHintText') && md.includes('syncAddrDecHint'), '缺少单位补全或地址进制换算提示');
     assert.ok(wb.includes('GwLiveBridge.pushConfig()') && wb.includes("btn.textContent = '保存中…'") && wb.includes('保留面板'), '对象面板保存缺少提交中状态或失败保留面板');
@@ -2409,6 +2409,13 @@ async function testPhase4Fixes() {
     assert.ok(pd.includes('function evalPointFormula') && pd.includes('function formulaSyntaxError') && pd.includes('function syncFormulaPreview'), '缺少公式语法校验或试算实现');
     assert.ok(pd.includes('function validateDrawerFieldsLive') && pd.includes('function scheduleDrawerLiveValidation') && pd.includes("el.addEventListener('blur', validateDrawerFieldsLive)"), '缺少地址/ID 即时行内校验');
     assert.ok(css.includes('.d-formula-test') && css.includes('.obj-topo-seg.active'), '缺少公式试算或链路摘要激活态样式');
+    assert.ok(html.includes('id="dConvBox"') && html.includes('id="dConvMode"') && html.includes('id="dConvEq"') && html.includes('id="dFormula"') && html.includes('id="dFormulaCustom"'), '缺少数值换算卡片、实时等式或计算公式选择');
+    assert.ok(html.includes('<option value="divide">') && html.includes('<option value="power">') && html.includes('<option value="offset_first">'), '缺少倍率作除数/指数或先偏移的公式预设');
+    assert.ok(pd.includes('function updateEffScaleText') && pd.includes('POINT_FORMULA_PRESETS') && pd.includes("'当前：'") && pd.includes("const op = key === 'divide' ? '÷' : '×'") && pd.includes('${op} 换算倍率') && !pd.includes('× 偏移'), '有效倍率提示仍把倍率误写成偏移或未按公式区分乘除');
+    assert.ok(pd.includes('raw / scale + offset') && pd.includes('raw ^ scale + offset') && pd.includes('(raw + offset) * scale'), '缺少计算公式预设表达式');
+    assert.ok(pd.includes('evalPointFormula(expr, raw, scOk ? sc : 1, offNum)') && pd.includes("工程值 = 原始值 ÷ ") && pd.includes("工程值 = 原始值 ^ ") && !pd.includes('conv-dim'), '公式预览未按所选公式代入倍率/偏移计算');
+    assert.ok(pd.includes("['raw','scale','offset'].indexOf") && pd.includes("sel === '#dFormula' ? 'change' : 'input'"), '自定义公式未支持 scale/offset 变量或未接入切换刷新');
+    assert.ok(css.includes('.d-conv{') && css.includes('.d-conv-mode.formula') && css.includes('.d-conv-row2{') && html.includes('id="dConvEqFld"') && css.includes('#dFormulaCustom{'), '缺少数值换算卡片或两行布局样式');
     assert.ok(wb.includes('data-obj-focus="drv"') && wb.includes('function syncObjTopoActive') && wb.includes('focusObjBlock(seg.dataset.objFocus)'), '顶部链路摘要未支持点击展开对应块');
   });
   check('south-bugfix：设备地址同步、非电表保留变比、失败回滚与后端变比口径对齐', () => {
@@ -2418,7 +2425,7 @@ async function testPhase4Fixes() {
     const md = read('model.js');
     assert.ok(lb.includes("pt.slave_id = sn") && lb.includes("设备从站地址变更后，已有测点也必须跟随新 slave_id"), 'Modbus 设备地址变更未同步已有点位 slave_id');
     assert.ok(pd.includes("rawOpt('dCt')") && pd.includes("rawOpt('dPt')") && pd.includes('保留表单里的已有值'), '非电表点位保存会清空存量 CT/PT');
-    assert.ok(pd.includes('expandPointAdvFor(nAdv.sel)'), '新增点位高级字段校验失败未自动展开');
+    assert.ok(pd.includes("$(nAdv.sel).classList.add('bad')") && pd.includes('$(nAdv.sel).focus()'), '新增点位字段校验失败未定位输入框');
     assert.ok(md.includes('PF_UNITS') && md.includes("return 'P'") && md.includes('ratio_scope'), '前端变比口径未对齐后端');
     assert.ok(wb.includes('restoreLinkModels(snap)') && wb.includes('drvCreating = prevObjState.drvCreating'), '对象面板保存失败未回滚本地模型');
   });

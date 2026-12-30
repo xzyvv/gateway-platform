@@ -1313,7 +1313,6 @@
                   <div class="d-fld virt-hide"><label>数据类型</label><select id="dType"><option>Boolean</option><option>Short</option><option>Word</option><option>Float</option></select></div>
                   <div class="d-fld proto-modbus virt-hide"><label>寄存器类型</label><select id="dReg"><option>线圈(0xxxx)</option><option>离散输入(1xxxx)</option><option>输入寄存器(3xxxx)</option><option>保持寄存器(4xxxx)</option></select></div>
                   <div class="d-fld proto-modbus virt-hide"><label id="dAddrLabel">寄存器地址 (HEX)</label><input id="dAddr" value="0000H" placeholder="如 000A 或 000AH，H 可省略"><div class="d-hint" id="dAddrHint">十六进制，H 后缀可省略；同一设备的同类型寄存器地址不可重复</div></div>
-                  <div class="d-fld virt-hide"><label>换算倍率（固定）</label><input id="dScale" value="1"><div class="d-hint" id="dEffScale">有效倍率 = 换算倍率 × 变比（设备默认 PT×CT 或点位覆盖）</div></div>
                   <div class="d-fld proto-meter virt-hide"><label>数据标识 (DI)</label><input id="dDi" value="00010000H"></div>
                   <div class="d-fld proto-native virt-hide"><label id="dNatAddrLabel">协议地址</label><input id="dNatAddr" value="" placeholder=""><div class="d-hint" id="dNatAddrHint"></div></div>
                   <div class="d-fld virt-hide"><label>读写权限</label><select id="dPerm"><option>读写</option><option>只读</option><option>只写</option></select></div>
@@ -1323,24 +1322,63 @@
               </section>
               <!-- 采集 / 换算 / 报警 / 写入参数：后端 PointConfig 已支持的字段，保存后真实落盘 -->
               <section class="d-block virt-hide">
-                <div class="d-sec d-sec-row"><span>采集与换算</span><button class="d-adv-toggle" id="dAdvToggle" type="button" aria-expanded="false">展开高级参数</button></div>
+                <div class="d-sec">采集与换算</div>
+                <div class="d-conv" id="dConvBox">
+                  <div class="d-conv-head">
+                    <div class="d-conv-title">数值换算<span class="d-conv-sub">选择公式，倍率 / 偏移作为参数代入并预览</span></div>
+                    <span class="d-conv-mode" id="dConvMode">当前：线性换算</span>
+                  </div>
+                  <div class="d-grid3 d-conv-fields">
+                    <div class="d-fld" id="dFormulaFld">
+                      <label>计算公式</label>
+                      <select id="dFormula">
+                        <option value="linear">线性：raw × 倍率 + 偏移</option>
+                        <option value="divide">除法：raw ÷ 倍率 + 偏移</option>
+                        <option value="power">指数：raw ^ 倍率 + 偏移</option>
+                        <option value="offset_first">先偏移再乘：(raw + 偏移) × 倍率</option>
+                        <option value="custom">自定义公式</option>
+                      </select>
+                      <input id="dFormulaCustom" placeholder="如 raw * 0.1 + 2" hidden>
+                      <div class="d-hint" id="dFormulaRoleHint">倍率作为乘数，偏移量作为加法项</div>
+                    </div>
+                    <div class="d-fld" id="dScaleFld">
+                      <label id="dScaleLabel">换算倍率（乘数）</label>
+                      <input id="dScale" value="1">
+                      <div class="d-hint" id="dEffScale">有效倍率 = 换算倍率 × 变比（设备默认 PT×CT 或点位覆盖）</div>
+                    </div>
+                    <div class="d-fld" id="dOffsetFld">
+                      <label id="dOffsetLabel">偏移量（加数）</label>
+                      <input id="dOffset" type="number" step="any" value="0">
+                      <div class="d-hint" id="dOffsetHint">公式中的加法项，可为负数</div>
+                    </div>
+                  </div>
+                  <div class="d-conv-row2">
+                    <div class="d-fld" id="dConvEqFld">
+                      <label>数值换算</label>
+                      <div class="d-conv-eq" id="dConvEq">工程值 = 原始值 × 1 + 0</div>
+                    </div>
+                    <div class="d-fld" id="dFormulaTestFld">
+                      <label>数值换算预览（仅预览，不保存）</label>
+                      <div class="d-formula-test">
+                        <span class="d-conv-step">输入原始值</span>
+                        <input id="dFormulaRaw" type="number" step="any" placeholder="如 1234">
+                        <span class="d-conv-arrow">→</span>
+                        <span class="virt-result">换算结果 <b id="dFormulaResult">—</b></span>
+                      </div>
+                      <div class="d-hint" id="dFormulaHint">按上方选择的公式与倍率 / 偏移实时预览；最后按单位乘 PT/CT 变比</div>
+                      <div class="d-err" id="dFormulaErr"></div>
+                    </div>
+                  </div>
+                </div>
                 <div class="d-grid3">
                   <div class="d-fld"><label>采集周期 (s)</label><input id="dInterval" type="number" min="1" step="1" value="1"></div>
-                  <div class="d-fld d-adv"><label>单点超时 (ms)</label><input id="dTimeout" type="number" min="1" step="1" placeholder="沿用总线"></div>
-                  <div class="d-fld d-adv"><label>偏移量</label><input id="dOffset" type="number" step="any" value="0"></div>
-                  <div class="d-fld d-adv" id="dCtFld"><label>CT 变比（留空继承设备）</label><input id="dCt" type="number" min="0" step="any" placeholder="如 30"></div>
-                  <div class="d-fld d-adv" id="dPtFld"><label>PT 变比（留空继承设备）</label><input id="dPt" type="number" min="0" step="any" placeholder="如 100"></div>
-                  <div class="d-fld d-adv"><label>计算公式</label><input id="dFormula" placeholder="留空则按 换算倍率 × 原始值 + 偏移"></div>
-                  <div class="d-fld d-span3 d-adv" id="dFormulaTestFld">
-                    <label>公式试算（仅预览，不保存）</label>
-                    <div class="d-formula-test"><input id="dFormulaRaw" type="number" step="any" placeholder="输入原始值，如 1234"><span class="virt-result">换算结果 <b id="dFormulaResult">—</b></span></div>
-                    <div class="d-hint" id="dFormulaHint">公式支持 raw 变量与 + - * / ( )；留空时按 换算倍率 × 原始值 + 偏移，再按单位乘 PT/CT 变比</div>
-                    <div class="d-err" id="dFormulaErr"></div>
-                  </div>
-                  <div class="d-fld d-span3 d-adv" id="dRatioHintFld"><div class="d-hint" id="dRatioHint">CT / PT 留空时继承所属设备的默认变比（设备计量类型为「电表」时生效）；仅在个别点位需要不同变比时填写，填写后覆盖当前点位的设备默认值。</div></div>
+                  <div class="d-fld"><label>单点超时 (ms)</label><input id="dTimeout" type="number" min="1" step="1" placeholder="沿用总线"></div>
+                  <div class="d-fld" id="dCtFld"><label>CT 变比（留空继承设备）</label><input id="dCt" type="number" min="0" step="any" placeholder="如 30"></div>
+                  <div class="d-fld" id="dPtFld"><label>PT 变比（留空继承设备）</label><input id="dPt" type="number" min="0" step="any" placeholder="如 100"></div>
+                  <div class="d-fld d-span3" id="dRatioHintFld"><div class="d-hint" id="dRatioHint">CT / PT 留空时继承所属设备的默认变比（设备计量类型为「电表」时生效）；仅在个别点位需要不同变比时填写，填写后覆盖当前点位的设备默认值。</div></div>
                 </div>
               </section>
-              <section class="d-block virt-hide d-adv" id="dWriteSec">
+              <section class="d-block virt-hide" id="dWriteSec">
                 <div class="d-sec">写入保护</div>
                 <div class="d-grid3">
                   <div class="d-fld"><label>写入下限</label><input id="dWriteMin" type="number" step="any" placeholder="不限制"></div>

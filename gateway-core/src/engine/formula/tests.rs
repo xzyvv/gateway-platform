@@ -58,3 +58,27 @@ fn test_allowlist_rejects_raw_prefix_partial() {
     assert!(apply_formula("rawa", 1.0).is_err());
     assert!(apply_formula("rawx*2", 1.0).is_err());
 }
+
+#[test]
+fn test_scale_offset_variables() {
+    assert!(
+        (apply_formula_with_params("raw * scale + offset", 10.0, 2.5, 3.0).unwrap() - 28.0).abs()
+            < 0.001
+    );
+    assert!(
+        (apply_formula_with_params("raw / scale + offset", 10.0, 4.0, 3.0).unwrap() - 5.5).abs()
+            < 0.001
+    );
+    assert!(
+        (apply_formula_with_params("(raw + offset) * scale", 10.0, 2.0, 5.0).unwrap() - 30.0).abs()
+            < 0.001
+    );
+}
+
+#[test]
+fn test_power_formula_with_scale_as_exponent() {
+    assert!(
+        (apply_formula_with_params("raw ^ scale + offset", 2.0, 3.0, 1.0).unwrap() - 9.0).abs()
+            < 0.001
+    );
+}

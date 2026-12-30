@@ -159,7 +159,7 @@
 
   /* 提示文案：把入口写进配置说明，用户不必猜表头能点 */
   if(typeof NOTICE_BY_PROTO !== 'undefined'){
-    const COMMON = ' 点击表头「是否启用 / 数据类型 / 读写权限 / 有效倍率」可批量设置，点击单元格可单点调整；启用状态立即同步，数据类型会重新解析数值，权限会联动寄存器类型，倍率按「有效倍率 = 设备变比 × 偏移」重算。';
+    const COMMON = ' 点击表头「是否启用 / 数据类型 / 读写权限 / 有效倍率」可批量设置，点击单元格可单点调整；启用状态立即同步，数据类型会重新解析数值，权限会联动寄存器类型，倍率按「有效倍率 = 设备变比 × 换算倍率」重算。';
     const EXTRA = ' 字节序 / 字序同样支持表头批量与单元格单点，数值按新排列实时重算。';
     Object.keys(NOTICE_BY_PROTO).forEach(k => {
       if(!NOTICE_BY_PROTO[k]) return;
@@ -220,9 +220,9 @@
       const prefill = scope === 'one' ? (p && p.scale !== undefined ? p.scale : '1') : (vals.length === 1 ? vals[0] : '');
       m.innerHTML = '<div class="ord-menu-hd' + (mixed ? ' mixed' : '') + '">' + escHtml(title) + '</div>'
         + '<div class="ord-scale-form"><input class="ord-scale-input" type="number" step="any" min="0.000001" '
-        + 'value="' + escHtml(prefill) + '" placeholder="输入 > 0 的倍率" aria-label="偏移倍率">'
+        + 'value="' + escHtml(prefill) + '" placeholder="输入 > 0 的倍率" aria-label="换算倍率">'
         + '<button class="ord-scale-apply" type="button">应用</button></div>'
-        + '<div class="ord-scale-hint">有效倍率 = 设备变比 × 偏移；数值列不受影响</div>';
+        + '<div class="ord-scale-hint">有效倍率 = 设备变比 × 换算倍率；数值列不受影响</div>';
     }else{
       m.innerHTML = '<div class="ord-menu-hd' + (mixed ? ' mixed' : '') + '">' + escHtml(title) + '</div>'
         + opts.map(v => '<button class="ord-menu-item" data-v="' + escHtml(v) + '">'

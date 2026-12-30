@@ -1,9 +1,9 @@
 //! 点位级换算公式（§3.7 formula 字段）
 //!
-//! 基于 evalexpr crate，支持加减乘除组合运算。
-//! 公式中 `raw` 变量表示原始解析值。
+//! 基于 evalexpr crate，支持加减乘除、幂运算与括号组合。
+//! 公式中 `raw` 表示原始解析值，`scale` / `offset` 表示点位配置的换算倍率与偏移量。
 //!
-//! 示例："raw*0.1-50"
+//! 示例："raw*0.1-50"、"raw / scale + offset"、"raw ^ scale + offset"
 //!
 //! # 位置说明
 //!
@@ -19,36 +19,31 @@ use evalexpr::{build_operator_tree, context_map, eval_float_with_context, Value}
 
 use crate::engine::error::{GatewayError, GatewayResult};
 
-/// 公式白名单校验：只允许字符 `0-9 . + - * / ( )`、空白，以及连续的 `raw` 标识符。
+/// 公式白名单校验：只允许字符 `0-9 . + - * / ^ ( )`、空白，
+/// 以及变量标识符 `raw` / `scale` / `offset`。
+///
+/// `scale` / `offset` 让前端「计算公式」预设可以直接引用点位配置里的
+/// 换算倍率与偏移量，例如 `raw / scale + offset`、`raw ^ scale + offset`。
 fn is_formula_safe(formula: &str) -> bool {
     let bytes = formula.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        // 本轮必须至少前进一个字节：白名单扫描没有「原地重试」语义，
-        // 索引一旦不动就会无限循环，把调用线程卡死。这里显式兜底，
-        // 让异常情况退化成「公式被拒绝」而不是「挂住」。
-        let before = i;
         let b = bytes[i];
-        if b == b'r' && i + 3 <= bytes.len() && &bytes[i..i + 3] == b"raw" {
-            if i + 3 < bytes.len() {
-                let next = bytes[i + 3];
-                let next_ok = next.is_ascii_whitespace()
-                    || matches!(next, b'+' | b'-' | b'*' | b'/' | b'(' | b')');
-                if !next_ok {
-                    return false;
-                }
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let start = i;
+            while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'_') {
+                i += 1;
             }
-            i += 3;
-        } else {
-            let ok = b.is_ascii_digit()
-                || matches!(b, b'.' | b'+' | b'-' | b'*' | b'/' | b'(' | b')')
-                || b.is_ascii_whitespace();
-            if !ok {
+            let ident = &formula[start..i];
+            if !matches!(ident, "raw" | "scale" | "offset") {
                 return false;
             }
+        } else if b.is_ascii_digit()
+            || matches!(b, b'.' | b'+' | b'-' | b'*' | b'/' | b'^' | b'(' | b')')
+            || b.is_ascii_whitespace()
+        {
             i += 1;
-        }
-        if i <= before {
+        } else {
             return false;
         }
     }
@@ -70,10 +65,10 @@ pub fn validate_formula_syntax(formula: &str) -> GatewayResult<()> {
     }
     build_operator_tree(formula)
         .map_err(|e| GatewayError::Formula(format!("formula syntax error ({}): {}", formula, e)))?;
-    const PROBES: [f64; 2] = [1.37, 2.19];
+    const PROBES: [(f64, f64, f64); 2] = [(1.37, 1.1, 0.5), (2.19, 0.9, -0.3)];
     if PROBES
         .iter()
-        .any(|&raw| apply_formula(formula, raw).is_ok())
+        .any(|&(raw, scale, offset)| apply_formula_with_params(formula, raw, scale, offset).is_ok())
     {
         return Ok(());
     }
@@ -83,17 +78,34 @@ pub fn validate_formula_syntax(formula: &str) -> GatewayResult<()> {
     )))
 }
 
+/// 兼容旧调用：未提供 scale/offset 参数时按中性值 `scale=1, offset=0` 求值。
 #[cfg_attr(feature = "tracing", tracing::instrument(skip_all, level = "debug"))]
 pub fn apply_formula(formula: &str, raw: f64) -> GatewayResult<f64> {
+    apply_formula_with_params(formula, raw, 1.0, 0.0)
+}
+
+/// 按点位配置求值：公式可引用 `raw`、`scale`（换算倍率）、`offset`（偏移量）。
+///
+/// 公式存在时它就是完整的工程量换算表达式（例如 `raw / scale + offset`），
+/// 不再在公式结果外重复叠加一次 scale/offset；未配置公式时由调用方走线性换算。
+#[cfg_attr(feature = "tracing", tracing::instrument(skip_all, level = "debug"))]
+pub fn apply_formula_with_params(
+    formula: &str,
+    raw: f64,
+    scale: f64,
+    offset: f64,
+) -> GatewayResult<f64> {
     if !is_formula_safe(formula) {
         return Err(GatewayError::Formula(format!(
-            "formula rejected by allowlist (only digits and +-*/() with 'raw' are allowed): {}",
+            "formula rejected by allowlist (only digits, +-*/^(), 'raw' and 'scale'/'offset' are allowed): {}",
             formula
         )));
     }
 
     let context = context_map! {
         "raw" => Value::Float(raw),
+        "scale" => Value::Float(scale),
+        "offset" => Value::Float(offset),
     }
     .map_err(|e| GatewayError::Formula(format!("formula context error: {}", e)))?;
 
@@ -102,8 +114,8 @@ pub fn apply_formula(formula: &str, raw: f64) -> GatewayResult<f64> {
 
     if !result.is_finite() {
         return Err(GatewayError::Formula(format!(
-            "formula produced non-finite result (raw={}, formula={}): {}",
-            raw, formula, result
+            "formula produced non-finite result (raw={}, scale={}, offset={}, formula={}): {}",
+            raw, scale, offset, formula, result
         )));
     }
 

@@ -233,9 +233,23 @@ fn test_convert_value_ratio_scope_by_unit() {
 }
 
 #[test]
-fn test_convert_value_formula_takes_priority() {
-    let p = make_point_for_convert(0.1, 5.0, Some("raw*0.01".into()), None, None);
-    assert!((convert_value(&p, 100.0) - 1.0).abs() < 0.0001);
+fn test_convert_value_formula_uses_scale_offset_params() {
+    // 公式是完整换算表达式，scale/offset 作为变量代入（不再额外叠加一次线性换算）
+    let p = make_point_for_convert(2.0, 5.0, Some("raw * scale + offset".into()), None, None);
+    assert!((convert_value(&p, 100.0) - 205.0).abs() < 0.0001);
+}
+
+#[test]
+fn test_convert_value_formula_divide_and_power_presets() {
+    // 倍率作除数：raw / scale + offset
+    let p = make_point_for_convert(4.0, 3.0, Some("raw / scale + offset".into()), None, None);
+    assert!((convert_value(&p, 40.0) - 13.0).abs() < 0.0001);
+    // 倍率作指数：raw ^ scale + offset
+    let p = make_point_for_convert(3.0, 1.0, Some("raw ^ scale + offset".into()), None, None);
+    assert!((convert_value(&p, 2.0) - 9.0).abs() < 0.0001);
+    // 偏移先参与： (raw + offset) * scale
+    let p = make_point_for_convert(2.0, 5.0, Some("(raw + offset) * scale".into()), None, None);
+    assert!((convert_value(&p, 10.0) - 30.0).abs() < 0.0001);
 }
 
 /// I-12：公式求值失败时必须回退到 `scale*raw+offset`，而不是丢点或归零。
@@ -355,19 +369,19 @@ fn reverse_convert_with_zero_scale_returns_engineering() {
     );
 }
 
-/// I-15：公式接管正向换算时 scale/offset 不参与；反向换算也不得套用被忽略的
-/// scale/offset（否则与读路径口径不对称），只还原变比后把结果交给写入编码。
+/// 公式是完整换算表达式（如 `raw / scale + offset`、`raw ^ scale + offset`），
+/// 无法统一反推；写入口已拒绝 formula 点位，反向换算保守返回除回变比后的工程量。
 #[test]
-fn reverse_convert_skips_scale_offset_when_formula_present() {
-    // 读路径是公式 raw*3（覆盖 scale=2/offset=5）；写路径无法反解公式，
-    // 也不应再用 (25-5)/2=10 这套正向未生效的 scale/offset。
-    let p = make_point_for_convert(2.0, 5.0, Some("raw*3".into()), None, None);
-    assert!(
-        (reverse_convert(&p, 25.0) - 25.0).abs() < 1e-9,
-        "存在公式时不应套用 scale/offset 反解"
+fn reverse_convert_returns_engineering_when_formula_present() {
+    let p = make_point_for_convert(2.0, 5.0, Some("raw * scale + offset".into()), None, None);
+    assert!((reverse_convert(&p, 25.0) - 25.0).abs() < 1e-9);
+    let mut ratio_p = make_point_for_convert(
+        2.0,
+        5.0,
+        Some("raw ^ scale + offset".into()),
+        Some(30.0),
+        None,
     );
-    // 变比仍属于公式之后的一层换算，需正常除回。
-    let mut ratio_p = make_point_for_convert(2.0, 5.0, Some("raw*3".into()), Some(30.0), None);
     ratio_p.unit = Some("kW".into());
     assert!((reverse_convert(&ratio_p, 6000.0) - 200.0).abs() < 1e-9);
 }

@@ -336,6 +336,7 @@ function applyDrawerReadonly(on){
     if(on){ saveBtn.disabled = true; saveBtn.dataset.liveRo = '1'; }
     else if(saveBtn.dataset.liveRo === '1'){ saveBtn.disabled = false; delete saveBtn.dataset.liveRo; }
   }
+  ['#dFormula', '#dFormulaCustom'].forEach(sel => { const el = $(sel); if(el) el.disabled = !!on; });
 }
 /* 所有以 devId 为参数的新增点位入口先统一确认未保存抽屉并切到目标设备，
    保证 curProto / 树选中 / 点位表 DOM 同步，避免跨设备保存时行混排或草稿被静默覆盖。 */
@@ -396,17 +397,6 @@ function updateRatioFieldHints(devId){
     if(hint) hint.textContent = `当前设备计量类型为「${meterTypeOf(devId)}」，设备默认变比不生效；仅当该点位需要单独换算时才在此填写 PT / CT（覆盖设备默认）。`;
   }
 }
-/* 点位弹窗高级参数折叠：默认只露出采集周期与基础参数，超时/偏移/变比/公式/写入保护按需展开 */
-function setPointAdvOpen(open){
-  const modal = $('.point-modal'); if(!modal) return;
-  modal.classList.toggle('adv-open', !!open);
-  const btn = $('#dAdvToggle');
-  if(btn){ btn.setAttribute('aria-expanded', open ? 'true' : 'false'); btn.textContent = open ? '收起高级参数' : '展开高级参数'; }
-}
-function expandPointAdvFor(sel){
-  const el = sel && $(sel); if(!el) return;
-  if(el.closest('.d-adv')) setPointAdvOpen(true);
-}
 /* 点位弹窗上一条 / 下一条：只在当前可见行之间移动，切换前复用未保存确认 */
 function pointRowsForNav(){
   return $$('#pointRows tr[data-dev]').filter(r => r.style.display !== 'none');
@@ -431,9 +421,9 @@ async function navPoint(delta){
   selectPoint(target);
   if(target.scrollIntoView) target.scrollIntoView({ block: 'nearest' });
 }
-/* 点位公式与后端 engine::formula 同口径：仅允许数字、raw 变量、空白与 + - * / ( )；
+/* 点位公式与后端 engine::formula 同口径：支持 raw / scale / offset 变量、数字、空白与 + - * / ^ ( )；
    前端提供语法校验与试算预览，避免保存后才由后端报错 */
-function evalPointFormula(expr, raw){
+function evalPointFormula(expr, raw, scale, offset){
   const s = String(expr || '');
   let i = 0;
   const skip = () => { while(i < s.length && /\s/.test(s[i])) i++; };
@@ -449,19 +439,32 @@ function evalPointFormula(expr, raw){
     return v;
   }
   function parseTerm(){
-    let v = parseFactor();
+    let v = parseUnary();
     while(true){
       const c = peek();
-      if(c === '*'){ i++; v *= parseFactor(); }
-      else if(c === '/'){ i++; v /= parseFactor(); }
+      if(c === '*'){ i++; v *= parseUnary(); }
+      else if(c === '/'){ i++; v /= parseUnary(); }
       else break;
     }
     return v;
   }
-  function parseFactor(){
+  function parseUnary(){
     const c = peek();
-    if(c === '+'){ i++; return parseFactor(); }
-    if(c === '-'){ i++; return -parseFactor(); }
+    if(c === '+'){ i++; return parseUnary(); }
+    if(c === '-'){ i++; return -parseUnary(); }
+    return parsePower();
+  }
+  function parsePower(){
+    let v = parsePrimary();
+    while(true){
+      const c = peek();
+      if(c === '^'){ i++; v = Math.pow(v, parseUnary()); }
+      else break;
+    }
+    return v;
+  }
+  function parsePrimary(){
+    const c = peek();
     if(c === '('){
       i++;
       const v = parseExpr();
@@ -469,7 +472,12 @@ function evalPointFormula(expr, raw){
       i++;
       return v;
     }
-    if(s.startsWith('raw', i) && !/[A-Za-z0-9_]/.test(s[i + 3] || '')){ i += 3; return raw; }
+    const id = /^(raw|scale|offset)(?![A-Za-z0-9_])/.exec(s.slice(i));
+    if(id){
+      i += id[0].length;
+      if(id[1] === 'raw') return raw;
+      return id[1] === 'scale' ? scale : offset;
+    }
     const m = /^(?:\d+(?:\.\d+)?|\.\d+)/.exec(s.slice(i));
     if(m){ i += m[0].length; return Number(m[0]); }
     throw new Error('token');
@@ -487,33 +495,99 @@ function formulaSyntaxError(expr){
   let i = 0;
   while(i < s.length){
     if(/\s/.test(s[i])){ i++; continue; }
-    if(s.startsWith('raw', i) && !/[A-Za-z0-9_]/.test(s[i + 3] || '')){ i += 3; continue; }
-    if(/[0-9.+\-*/()]/.test(s[i])){ i++; continue; }
-    return '公式只支持数字、raw 变量与 + - * / ( )';
+    if(/[A-Za-z_]/.test(s[i])){
+      const m = /^[A-Za-z_][A-Za-z0-9_]*/.exec(s.slice(i));
+      if(!m || ['raw','scale','offset'].indexOf(m[0]) < 0) return '公式只支持 raw / scale / offset 变量与 + - * / ^ ( )';
+      i += m[0].length; continue;
+    }
+    if(/[0-9.+\-*/^()]/.test(s[i])){ i++; continue; }
+    return '公式只支持 raw / scale / offset 变量与 + - * / ^ ( )';
   }
-  if(evalPointFormula(s, 1.37) === null && evalPointFormula(s, 2.19) === null) return '公式语法或运算无效，请检查括号与运算符';
+  if(evalPointFormula(s, 1.37, 1.1, 0.5) === null && evalPointFormula(s, 2.19, 0.9, -0.3) === null) return '公式语法或运算无效，请检查括号与运算符';
   return '';
 }
-/* 公式试算：镜像后端读路径（公式或 scale*raw+offset → 按单位乘 PT/CT） */
+/* 计算公式预设：前端只提供简单公式，倍率 / 偏移作为参数代入，公式本身保存为完整表达式。
+   linear 保持 formula 为空，沿用后端线性换算且不阻止反控；其余预设保存表达式。 */
+const POINT_FORMULA_PRESETS = {
+  linear: { name:'线性换算', expr:'', role:'倍率作为乘数，偏移量作为加法项', scaleLabel:'换算倍率（乘数）', offsetLabel:'偏移量（加数）', offsetHint:'公式中的加法项，可为负数' },
+  divide: { name:'除法换算', expr:'raw / scale + offset', role:'倍率作为除数，偏移量作为加法项', scaleLabel:'换算倍率（除数）', offsetLabel:'偏移量（加数）', offsetHint:'除法后的加法项，可为负数' },
+  power: { name:'指数换算', expr:'raw ^ scale + offset', role:'倍率作为指数，偏移量作为加法项', scaleLabel:'换算倍率（指数）', offsetLabel:'偏移量（加数）', offsetHint:'幂运算后的加法项，可为负数' },
+  offset_first: { name:'先偏移再乘', expr:'(raw + offset) * scale', role:'偏移量先参与加法，倍率作为乘数', scaleLabel:'换算倍率（乘数）', offsetLabel:'偏移量（先加项）', offsetHint:'先与原始值相加，再乘换算倍率' },
+  custom: { name:'自定义公式', expr:null, role:'自定义公式可引用 raw / scale / offset 与 + - * / ^ ( )', scaleLabel:'换算倍率（公式参数）', offsetLabel:'偏移量（公式参数）', offsetHint:'公式中可用 scale / offset 引用' }
+};
+const POINT_FORMULA_KEYS = ['linear','divide','power','offset_first','custom'];
+function pointFormulaPresetKey(expr){
+  const s = String(expr == null ? '' : expr).trim();
+  if(!s) return 'linear';
+  for(const k of POINT_FORMULA_KEYS){
+    const p = POINT_FORMULA_PRESETS[k];
+    if(p && p.expr && p.expr === s) return k;
+  }
+  if(s === 'raw * scale + offset') return 'linear';
+  return 'custom';
+}
+function currentPointFormulaPreset(){
+  const sel = $('#dFormula');
+  const k = sel ? String(sel.value || 'linear') : 'linear';
+  return POINT_FORMULA_PRESETS[k] ? k : 'linear';
+}
+function currentPointFormulaExpr(){
+  const k = currentPointFormulaPreset();
+  if(k === 'custom') return (($('#dFormulaCustom') || {}).value || '').trim();
+  return POINT_FORMULA_PRESETS[k].expr;
+}
+/* 公式试算：镜像后端读路径（预设公式代入 scale/offset → 按单位乘 PT/CT）；
+   同时刷新换算卡片上的当前公式 / 实时等式 / 倍率与偏移的角色提示 */
 function syncFormulaPreview(){
-  const input = $('#dFormula'), rawInput = $('#dFormulaRaw'), out = $('#dFormulaResult'), errEl = $('#dFormulaErr');
-  if(!input || !out) return;
-  const expr = input.value.trim();
-  const err = formulaSyntaxError(expr);
-  input.classList.toggle('bad', !!err);
-  if(errEl) errEl.textContent = err;
+  const sel = $('#dFormula'), customEl = $('#dFormulaCustom');
+  const rawInput = $('#dFormulaRaw'), out = $('#dFormulaResult'), errEl = $('#dFormulaErr');
+  if(!sel || !out) return;
+  const key = currentPointFormulaPreset();
+  const preset = POINT_FORMULA_PRESETS[key];
+  const isCustom = key === 'custom';
+  if(customEl) customEl.hidden = !isCustom;
+  const expr = currentPointFormulaExpr();
+  const err = isCustom ? (expr ? formulaSyntaxError(expr) : '请填写自定义公式') : '';
+  if(customEl) customEl.classList.toggle('bad', !!err && isCustom);
+  if(errEl) errEl.textContent = isCustom ? err : '';
+  const modeEl = $('#dConvMode'), eqEl = $('#dConvEq');
+  if(modeEl){
+    modeEl.textContent = '当前：' + preset.name;
+    modeEl.classList.toggle('formula', key !== 'linear');
+  }
+  const scaleLabel = $('#dScaleLabel'); if(scaleLabel) scaleLabel.textContent = preset.scaleLabel;
+  const offsetLabel = $('#dOffsetLabel'); if(offsetLabel) offsetLabel.textContent = preset.offsetLabel;
+  const offsetHint = $('#dOffsetHint'); if(offsetHint) offsetHint.textContent = preset.offsetHint;
+  const roleHint = $('#dFormulaRoleHint'); if(roleHint) roleHint.textContent = preset.role;
+  const scRaw = (($('#dScale') && $('#dScale').value) || '').trim();
+  const offRaw = (($('#dOffset') && $('#dOffset').value) || '').trim();
+  const sc = Number(scRaw === '' ? '1' : scRaw);
+  const off = Number(offRaw === '' ? '0' : offRaw);
+  const scOk = isFinite(sc) && sc !== 0;
+  const offOk = isFinite(off);
+  const offNum = offOk ? off : 0;
+  const scTxt = scOk ? fmtScale(sc) : (scRaw || '1');
+  const offTxt = offOk
+    ? (offNum < 0 ? ' - ' + fmtScale(Math.abs(offNum)) : ' + ' + fmtScale(offNum))
+    : ' + 0';
+  if(eqEl){
+    if(err) eqEl.textContent = '公式有误：请检查下方提示';
+    else if(key === 'linear') eqEl.textContent = '工程值 = 原始值 × ' + scTxt + offTxt;
+    else if(key === 'divide') eqEl.textContent = '工程值 = 原始值 ÷ ' + scTxt + offTxt;
+    else if(key === 'power') eqEl.textContent = '工程值 = 原始值 ^ ' + scTxt + offTxt;
+    else if(key === 'offset_first') eqEl.textContent = '工程值 = (原始值' + offTxt + ') × ' + scTxt;
+    else eqEl.textContent = '工程值 = ' + expr;
+  }
+  const refreshScaleHint = () => updateEffScaleText(drawerDevId, undefined, (($('#dScale') || {}).value || '1').trim());
   const rawTxt = rawInput ? rawInput.value.trim() : '';
-  if(err || rawTxt === ''){ out.textContent = '—'; return; }
+  if(err || rawTxt === ''){ out.textContent = '—'; out.title = ''; refreshScaleHint(); return; }
   const raw = Number(rawTxt);
-  if(!isFinite(raw)){ out.textContent = '—'; return; }
+  if(!isFinite(raw)){ out.textContent = '—'; out.title = ''; refreshScaleHint(); return; }
   let eng;
-  if(expr){
-    const v = evalPointFormula(expr, raw);
+  if(key === 'linear') eng = raw * (scOk ? sc : 1) + offNum;
+  else {
+    const v = evalPointFormula(expr, raw, scOk ? sc : 1, offNum);
     eng = v === null ? NaN : v;
-  }else{
-    const sc = Number(($('#dScale') && $('#dScale').value) || '1');
-    const off = Number(($('#dOffset') && $('#dOffset').value) || '0');
-    eng = raw * (isFinite(sc) && sc !== 0 ? sc : 1) + (isFinite(off) ? off : 0);
   }
   const probe = {
     unit: ($('#dUnit') && $('#dUnit').value.trim()) || '',
@@ -524,6 +598,8 @@ function syncFormulaPreview(){
   const factor = typeof devFactor === 'function' ? devFactor(drawerDevId, probe) : 1;
   const final = eng * factor;
   out.textContent = isFinite(final) ? fmtScale(final) : '—';
+  out.title = factor !== 1 ? '已按变比 ×' + fmtScale(factor) : '';
+  refreshScaleHint();
 }
 /* 行内即时校验：地址重复/非法、测点 ID 重复/非法在输入后 180ms 内提示，不必等到保存 toast */
 let drawerLiveTimer = 0;
@@ -548,29 +624,41 @@ function scheduleDrawerLiveValidation(){
   clearTimeout(drawerLiveTimer);
   drawerLiveTimer = setTimeout(() => { drawerLiveTimer = 0; validateDrawerFieldsLive(); }, 180);
 }
-function renderEffScale(devId, unit, scale){
+function updateEffScaleText(devId, unit, scale){
   drawerDevId = devId || drawerDevId;
   drawerUnit = unit === undefined ? drawerUnit : unit;
   updateRatioFieldHints(drawerDevId);
-  syncFormulaPreview();
   const el = $('#dEffScale'); if(!el) return;
   const off = Number(scale);
-  if(!isFinite(off) || off === 0){ el.textContent = '偏移必须是数字（不能为 0）'; return; }
+  if(!isFinite(off) || off === 0){ el.textContent = '换算倍率必须是数字（不能为 0）'; return; }
+  const key = currentPointFormulaPreset();
+  if(key === 'power'){ el.textContent = '指数换算为非线性关系，不按有效倍率折算'; return; }
+  if(key === 'custom'){ el.textContent = '自定义公式按表达式计算，不按有效倍率折算'; return; }
   const ctRaw = (($('#dCt') || {}).value || '').trim();
   const ptRaw = (($('#dPt') || {}).value || '').trim();
   const ctV = Number(ctRaw), ptV = Number(ptRaw);
   const hasOverride = (ctRaw !== '' && isFinite(ctV) && ctV > 0) || (ptRaw !== '' && isFinite(ptV) && ptV > 0);
   const probe = { unit: drawerUnit, scale: off, ct: ctRaw, pt: ptRaw };
-  const eff = fmtScale(effScale(drawerDevId, probe));
+  const factor = typeof devFactor === 'function' ? devFactor(drawerDevId, probe) : 1;
+  const effVal = key === 'divide' ? factor / off : effScale(drawerDevId, probe);
+  const eff = fmtScale(effVal);
+  const op = key === 'divide' ? '÷' : '×';
   if(!ratioCatOf(probe)){
-    el.textContent = `有效倍率 ${fmtScale(off)}（功率因数、温度等参数不乘变比）`;
+    el.textContent = `有效倍率 ${eff} = 1 ${op} 换算倍率 ${fmtScale(off)}（功率因数、温度等参数不乘变比）`;
     return;
   }
   if(!isElecMeter(drawerDevId) && !hasOverride){
-    el.textContent = `有效倍率 ${fmtScale(off)}（设备计量类型「${meterTypeOf(drawerDevId)}」不乘变比，只乘偏移）`;
+    el.textContent = `有效倍率 ${eff} = 1 ${op} 换算倍率 ${fmtScale(off)}（设备计量类型「${meterTypeOf(drawerDevId)}」不乘变比）`;
     return;
   }
-  el.textContent = `有效倍率 ${eff} = ${ratioNote(drawerDevId, probe)} × 偏移 ${fmtScale(off)}` + (hasOverride ? '（含点位覆盖）' : '');
+  el.textContent = `有效倍率 ${eff} = ${ratioNote(drawerDevId, probe)} ${op} 换算倍率 ${fmtScale(off)}` + (hasOverride ? '（含点位覆盖）' : '');
+}
+function renderEffScale(devId, unit, scale){
+  drawerDevId = devId || drawerDevId;
+  drawerUnit = unit === undefined ? drawerUnit : unit;
+  updateRatioFieldHints(drawerDevId);
+  syncFormulaPreview();
+  updateEffScaleText(drawerDevId, unit, scale);
 }
 $('#dScale').addEventListener('input', () => renderEffScale(drawerDevId, undefined, $('#dScale').value.trim()));
 $('#dUnit').addEventListener('input', () => renderEffScale(drawerDevId, $('#dUnit').value.trim(), $('#dScale').value.trim()));
@@ -735,7 +823,7 @@ function saveDrawer(){
   if(pidErr){ markPidError(true, pidErr); toast(pidErr); return; }
   markPidError(false);
   const adv = readPointAdvanced();
-  if(!adv.ok){ toast(adv.msg); if(adv.sel && $(adv.sel)){ expandPointAdvFor(adv.sel); $(adv.sel).classList.add('bad'); $(adv.sel).focus(); } return; }
+  if(!adv.ok){ toast(adv.msg); if(adv.sel && $(adv.sel)){ $(adv.sel).classList.add('bad'); $(adv.sel).focus(); } return; }
   /* 全部校验通过后一次性写回；改名先记旧名，报警 / 上送规则稍后跟随改名（约束 35） */
   const oldName = p.name;
   const next = {
@@ -907,7 +995,7 @@ function commitPendingPoint(){
   if(nPidErr){ markPidError(true, nPidErr); toast(nPidErr); return; }
   markPidError(false);
   const nAdv = readPointAdvanced();
-  if(!nAdv.ok){ toast(nAdv.msg); if(nAdv.sel && $(nAdv.sel)){ expandPointAdvFor(nAdv.sel); $(nAdv.sel).classList.add('bad'); $(nAdv.sel).focus(); } return; }
+  if(!nAdv.ok){ toast(nAdv.msg); if(nAdv.sel && $(nAdv.sel)){ $(nAdv.sel).classList.add('bad'); $(nAdv.sel).focus(); } return; }
   p.pid = nPid;
   p.scale = nAdv.fields.scale;
   applyPointAdvanced(p, nAdv.fields);
@@ -1215,7 +1303,21 @@ function readPointAdvanced(){
   };
   const iv = num('dInterval', '采集周期', { int:true, min:1, max:86400 });
   if(!iv.ok) return { ok:false, msg: iv.msg, sel: iv.sel };
+  const presetKey = val('dFormula') || 'linear';
+  let formula = '';
+  if(presetKey === 'custom'){
+    formula = val('dFormulaCustom');
+    if(!formula) return { ok:false, msg:'自定义公式不能为空', sel:'#dFormulaCustom' };
+    const fErr = formulaSyntaxError(formula);
+    if(fErr) return { ok:false, msg: fErr, sel:'#dFormulaCustom' };
+  }else{
+    const preset = POINT_FORMULA_PRESETS[presetKey];
+    if(!preset) return { ok:false, msg:'请选择计算公式', sel:'#dFormula' };
+    formula = preset.expr || '';
+  }
+
   const sc = num('dScale', '换算倍率', {});
+  /* 倍率与偏移始终必填：作为所选公式的参数代入 */
   if(!sc.ok) return { ok:false, msg: sc.msg, sel: sc.sel };
   if(sc.n === 0) return { ok:false, msg: '换算倍率不能为 0（1:1 透传请填 1）', sel: '#dScale' };
   const to = num('dTimeout', '单点超时', { int:true, min:1, max:600000, optional:true });
@@ -1243,11 +1345,6 @@ function readPointAdvanced(){
     if(!wmin.empty && !wmax.empty && wmin.n > wmax.n){
       return { ok:false, msg:'写入下限不能大于写入上限', sel:'#dWriteMin' };
     }
-  }
-  const formula = val('dFormula');
-  if(formula){
-    const fErr = formulaSyntaxError(formula);
-    if(fErr) return { ok:false, msg: fErr, sel:'#dFormula' };
   }
   return { ok:true, fields:{
     scale: String(sc.n),
@@ -1293,7 +1390,10 @@ function fillDrawer(p){
   $('#dOffset').value = txt(p.offset) === '' ? '0' : txt(p.offset);
   $('#dCt').value = txt(p.ct);
   $('#dPt').value = txt(p.pt);
-  $('#dFormula').value = txt(p.formula);
+  const formulaPreset = pointFormulaPresetKey(p.formula);
+  $('#dFormula').value = formulaPreset;
+  const formulaCustomEl = $('#dFormulaCustom');
+  if(formulaCustomEl) formulaCustomEl.value = formulaPreset === 'custom' ? txt(p.formula) : '';
   const formulaRawEl = $('#dFormulaRaw'); if(formulaRawEl) formulaRawEl.value = '';
   $('#dWriteMin').value = txt(p.writeMin);
   $('#dWriteMax').value = txt(p.writeMax);
@@ -1394,11 +1494,7 @@ if(drawerEl){
   drawerEl.addEventListener('input', syncDrawerDirtyTag);
   drawerEl.addEventListener('change', syncDrawerDirtyTag);
 }
-/* P1：点位弹窗高级参数折叠、上一条/下一条与快捷键、地址进制换算提示 */
-const dAdvToggleEl = $('#dAdvToggle');
-if(dAdvToggleEl) dAdvToggleEl.addEventListener('click', () => {
-  const modal = $('.point-modal'); if(modal) setPointAdvOpen(!modal.classList.contains('adv-open'));
-});
+/* P1：点位弹窗上一条/下一条与快捷键、地址进制换算提示 */
 const drawerPrevEl = $('#drawerPrev');
 if(drawerPrevEl) drawerPrevEl.addEventListener('click', () => navPoint(-1));
 const drawerNextEl = $('#drawerNext');
@@ -1412,8 +1508,9 @@ if(dAddrInputEl) dAddrInputEl.addEventListener('input', () => { if(typeof syncAd
 });
 const dRegLiveEl = $('#dReg');
 if(dRegLiveEl) dRegLiveEl.addEventListener('change', scheduleDrawerLiveValidation);
-['#dFormula', '#dFormulaRaw', '#dOffset'].forEach(sel => {
-  const el = $(sel); if(el) el.addEventListener('input', syncFormulaPreview);
+['#dFormula', '#dFormulaCustom', '#dFormulaRaw', '#dOffset'].forEach(sel => {
+  const el = $(sel); if(!el) return;
+  el.addEventListener(sel === '#dFormula' ? 'change' : 'input', syncFormulaPreview);
 });
 document.addEventListener('keydown', e => {
   if(typeof pointModalOpen !== 'function' || !pointModalOpen()) return;

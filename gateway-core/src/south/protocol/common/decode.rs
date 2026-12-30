@@ -5,7 +5,7 @@
 
 use crate::config::point::{ratio_scope, RatioScope};
 use crate::config::PointConfig;
-use crate::engine::formula::apply_formula;
+use crate::engine::formula::apply_formula_with_params;
 use crate::engine::model::{ByteOrder, PointDataType, Quality};
 
 use super::super::validate_write_value;
@@ -177,7 +177,13 @@ pub fn encode_value_by_type(point: &PointConfig, value: f64, out_len: usize) -> 
 
 /// 工程量值换算（两层：工程量换算 + CT/PT 变比）
 ///
-/// 第一层（工程量换算）：公式优先，否则 scale*raw+offset
+/// 第一层（工程量换算）：配置了公式时，公式就是完整换算表达式，可引用
+/// `raw`、`scale`（换算倍率）与 `offset`（偏移量），例如：
+///   - `raw / scale + offset`（倍率作除数）
+///   - `raw ^ scale + offset`（倍率作指数）
+///   - `(raw + offset) * scale`（偏移先参与运算）
+///
+/// 未配置公式时走默认线性换算 `raw * scale + offset`。
 /// 第二层（CT/PT 变比）：二次侧工程量 → 一次侧真实值
 ///   - ct_ratio: 电流互感器变比（如 150/5=30），None=不应用
 ///   - pt_ratio: 电压互感器变比（如 10000/100=100），None=不应用
@@ -187,7 +193,7 @@ pub fn encode_value_by_type(point: &PointConfig, value: f64, out_len: usize) -> 
 pub fn convert_value(point: &PointConfig, raw: f64) -> f64 {
     // 第一层：工程量换算（原始值 → 二次侧工程量）
     let engineering = if let Some(formula) = &point.formula {
-        match apply_formula(formula, raw) {
+        match apply_formula_with_params(formula, raw, point.scale, point.offset) {
             Ok(v) => v,
             Err(_) => {
                 // Bug 120: 公式执行失败时记录 warn，便于运维定位——
@@ -244,12 +250,13 @@ pub fn convert_value(point: &PointConfig, raw: f64) -> f64 {
 /// 反向换算：一次侧值 `value` -> 原始值 `raw`
 ///
 /// 与读路径 [`convert_value`] 严格对偶：
-/// - 读：raw --(scale/offset)--> 工程量 --(×CT×PT)--> 一次侧值
-/// - 写：一次侧值 --(÷CT×PT)--> 工程量 --(÷scale、-offset)--> raw
+/// - 读（无公式）：raw --(×scale + offset)--> 工程量 --(×CT×PT)--> 一次侧值
+/// - 写（无公式）：一次侧值 --(÷CT×PT)--> 工程量 --(÷scale、-offset)--> 基准值
 ///
 /// 变比必须**先除**再反解 scale/offset，否则 PT/CT 的倍率会连 offset 一起放大，
 /// 写下去的值与读回来的值对不上（读按 CT×PT 放大，写却不还原）。
-/// 公式无法反推，沿用「不反推公式」的既有行为。
+/// 公式（`raw / scale + offset`、`raw ^ scale + offset` 等）无法统一反推：
+/// 存在 formula 时保守返回除回变比后的工程量，写入口已拒绝公式点位。
 ///
 /// 与 [`convert_value`] 同放在 common 层：读写必须共用同一套 `ratio_scope`
 /// 判定，早期把反向换算留在协议私有模块里，正是「读乘变比、写不还原」
@@ -259,9 +266,6 @@ pub fn reverse_convert(point: &PointConfig, value: f64) -> f64 {
         Some(divisor) => value / divisor,
         None => value,
     };
-    // 读路径在存在 formula 时由公式接管工程量换算，不再叠加 scale/offset；
-    // 反向换算也不能擅自套用 scale/offset（否则写值与读值口径不对称）。
-    // 公式本身不可逆，这里只还原变比后把结果作为原始值交给写入编码。
     if point.formula.is_some() {
         return engineering;
     }
