@@ -6,7 +6,7 @@
 
 **数据来源**：`gateway-api/src/web/mod.rs`（health 探针）+ `gateway-api/src/web/api/*/routes.rs`（各业务子域）。
 
-**统计**：12 个路由组 / 86 条唯一路径 / 94 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
+**统计**：12 个路由组 / 87 条唯一路径 / 95 个「方法 + 路径」端点（其中 WebSocket 端点 2 个）。
 
 **鉴权说明**：`token` = 始终需要 `Authorization: Bearer <token>`；`token（敏感读，始终要求）` = 命中后端 `is_sensitive_read_path` 的敏感读接口，即使开启匿名只读也必须鉴权；`token（allow_anon_read=true 时可匿名）` = 非敏感读接口，匿名只读开关打开时可不带 token；
 `无` = 公开端点。
@@ -105,7 +105,7 @@
 
 ## `points` — 点位域（CRUD / 回收站 / 即时读写 / 虚拟点位 / 批量）
 
-入口函数：`points_routes`；端点数：17
+入口函数：`points_routes`；端点数：18
 
 | 方法 | 路径 | 鉴权 | 处理器 |
 |---|---|---|---|
@@ -116,6 +116,7 @@
 | DELETE | `/api/points/:id` | token | `delete_point` |
 | POST | `/api/points/:id/restore` | token | `restore_point` |
 | GET | `/api/points/:id/read` | token | `point_read_now` |
+| POST | `/api/point-tools/read` | token | `points_read_batch` |
 | POST | `/api/point-tools/write` | token | `points_write_unified` |
 | GET | `/api/point-tools/virtual` | token（敏感读，始终要求） | `list_virtual_points` |
 | POST | `/api/point-tools/virtual` | token | `create_virtual_point` |
