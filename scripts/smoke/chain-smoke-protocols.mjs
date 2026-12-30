@@ -252,6 +252,38 @@ async function stopProc(proc) {
   }
 }
 
+function extractWriteData(payload) {
+  if (!payload) return null;
+  return payload.data ?? payload;
+}
+
+/** 调 POST /api/point-tools/write 写单点，返回该条结果行（失败直接抛错） */
+async function performWrite(baseUrl, token, pointId, value, errLog, label) {
+  const res = await requestJson('POST', `${baseUrl}/api/point-tools/write`, {
+    headers: { Authorization: `Bearer ${token}` },
+    body: { writes: [{ id: pointId, value }], operator: 'ci-protocol-smoke' },
+    timeoutMs: 15_000,
+  });
+  const data = extractWriteData(res.body);
+  if (res.status !== 200 || !data || data.status !== 'ok' || data.succeeded !== 1) {
+    fail(`${label}：写接口未成功 HTTP=${res.status} body=${res.raw}\n--- 日志 ---\n${tail(errLog)}`);
+  }
+  return (Array.isArray(data.results) && data.results[0]) || {};
+}
+
+/** 轮询模拟器日志，等指定文本出现（IEC104 控制命令等无读回场景用） */
+async function waitForSimLog(logFile, needle, label) {
+  const deadline = Date.now() + 8_000;
+  while (Date.now() < deadline) {
+    try {
+      const content = fs.readFileSync(logFile, 'utf8');
+      if (content.includes(needle)) return;
+    } catch { /* 日志尚未生成 */ }
+    await sleep(200);
+  }
+  fail(`${label}：模拟器日志未出现「${needle}」\n--- 模拟器日志 ---\n${tail(logFile)}`);
+}
+
 function buildPoint(overrides) {
   return {
     id: '',
@@ -281,6 +313,9 @@ function buildPoint(overrides) {
     aggregation: null,
     modbus_register: null,
     writable: false,
+    write_min: null,
+    write_max: null,
+    verify_readback: false,
     ...overrides,
   };
 }
@@ -396,7 +431,8 @@ function buildCases() {
       kind: 'network',
       async start(workDir) {
         const port = await freeTcpPort();
-        const { proc, logFile } = spawnSimCli([path.join(SIM_DIR, 'iec104-slave.mjs'), '--port', String(port), '--quiet'], workDir, 'iec104-sim.log');
+        // 不传 --quiet：控制命令回执只能从模拟器日志确认（IOA 100 的测量值不会因命令改变）
+        const { proc, logFile } = spawnSimCli([path.join(SIM_DIR, 'iec104-slave.mjs'), '--port', String(port)], workDir, 'iec104-sim.log');
         await waitTcpOpen('127.0.0.1', port);
         return { proc, logFile, bus: makeBus('iec104', { tcp_addr: `127.0.0.1:${port}` }) };
       },
@@ -404,7 +440,17 @@ function buildCases() {
         { point: buildPoint({ id: 'iec104.ioa100', name: 'IEC104 IOA100', protocol: 'iec104', address: '100' }), expect: 42.5 },
         { point: buildPoint({ id: 'iec104.ioa101', name: 'IEC104 IOA101', protocol: 'iec104', address: '101' }), expect: -7.25 },
       ],
+      extraPoints: [
+        buildPoint({
+          id: 'iec104.cmd100', name: 'IEC104 控制命令 IOA100', protocol: 'iec104', address: '100',
+          function_code: 45, interval: 3600, writable: true, write_min: 0, write_max: 1,
+        }),
+      ],
       negative: { id: 'iec104.ioa999', address: '999', forbidden: 42.5 },
+      write: {
+        pointId: 'iec104.cmd100', value: 1.0,
+        expectSimLog: '收到控制命令 type=45(单点命令) IOA=100 值=0x81',
+      },
     },
     {
       name: 's7comm',
@@ -416,10 +462,17 @@ function buildCases() {
         return { proc, logFile, bus: makeBus('s7comm', { tcp_addr: `127.0.0.1:${port}?rack=0&slot=2` }) };
       },
       points: [
-        { point: buildPoint({ id: 's7.dbd0', name: 'S7 DB1.DBD0', protocol: 's7comm', address: 'DB1.DBD0', data_type: 'real' }), expect: 42.5 },
+        {
+          point: buildPoint({
+            id: 's7.dbd0', name: 'S7 DB1.DBD0', protocol: 's7comm', address: 'DB1.DBD0', data_type: 'real',
+            writable: true, verify_readback: true, write_min: -1000, write_max: 1000,
+          }),
+          expect: 42.5,
+        },
         { point: buildPoint({ id: 's7.dbw4', name: 'S7 DB1.DBW4', protocol: 's7comm', address: 'DB1.DBW4', data_type: 'int' }), expect: 123 },
       ],
       negative: { id: 's7.dbw6', address: 'DB1.DBW6', data_type: 'int', forbidden: 42.5 },
+      write: { pointId: 's7.dbd0', value: 77.5, verifyReadback: true, expectHistory: 77.5 },
     },
     {
       name: 'mc',
@@ -431,10 +484,17 @@ function buildCases() {
         return { proc, logFile, bus: makeBus('mc', { tcp_addr: `127.0.0.1:${port}`, variant: '3e' }) };
       },
       points: [
-        { point: buildPoint({ id: 'mc.d100', name: 'MC D100', protocol: 'mc', address: 'D100', data_type: 'u16' }), expect: 1234 },
+        {
+          point: buildPoint({
+            id: 'mc.d100', name: 'MC D100', protocol: 'mc', address: 'D100', data_type: 'u16',
+            writable: true, verify_readback: true, write_min: 0, write_max: 65535,
+          }),
+          expect: 1234,
+        },
         { point: buildPoint({ id: 'mc.d0', name: 'MC D0', protocol: 'mc', address: 'D0', data_type: 'u16' }), expect: 42 },
       ],
       negative: { id: 'mc.d9999', address: 'D9999', data_type: 'u16', forbidden: 1234 },
+      write: { pointId: 'mc.d100', value: 4321, verifyReadback: true, expectHistory: 4321 },
     },
     {
       name: 'bacnet',
@@ -449,9 +509,16 @@ function buildCases() {
       },
       points: [
         { point: buildPoint({ id: 'bacnet.ai1', name: 'BACnet AI1', protocol: 'bacnet', address: 'analog-input:1' }), expect: 12.5 },
-        { point: buildPoint({ id: 'bacnet.av100', name: 'BACnet AV100', protocol: 'bacnet', address: 'analog-value:100' }), expect: 3.25 },
+        {
+          point: buildPoint({
+            id: 'bacnet.av100', name: 'BACnet AV100', protocol: 'bacnet', address: 'analog-value:100',
+            writable: true, verify_readback: true, write_min: -1e6, write_max: 1e6,
+          }),
+          expect: 3.25,
+        },
       ],
       negative: { id: 'bacnet.ai999', address: 'analog-input:999', forbidden: 12.5 },
+      write: { pointId: 'bacnet.av100', value: 7.5, verifyReadback: true, expectHistory: 7.5 },
     },
     {
       name: 'opcua',
@@ -485,11 +552,13 @@ function buildCases() {
           point: buildPoint({
             id: 'dlt645.p1', name: 'DLT645 P1', protocol: 'dlt645', address: '000000000001',
             data_id: '00010000', data_type: 'u32', byte_order: 'ABCD',
+            writable: true, verify_readback: true, write_min: 0, write_max: 1e9,
           }),
           expect: 4660,
         },
       ],
       negative: { id: 'dlt645.bad', address: '000000000002', data_id: '00010000', data_type: 'u32', byte_order: 'ABCD', forbidden: 4660 },
+      write: { pointId: 'dlt645.p1', value: 1234, verifyReadback: true, expectHistory: 1234 },
       busExtra: { variant: '2007', dlt645_version: '2007', timeout_ms: 1000 },
     },
     {
@@ -545,6 +614,9 @@ async function runCase(c, binary) {
     cfg.web.listen_addr = `127.0.0.1:${webPort}`;
     cfg.buses = [bus];
     cfg.points = c.points.map((p) => buildPoint({ ...p.point, bus: bus.port_name }));
+    for (const extra of (c.extraPoints || [])) {
+      cfg.points.push(buildPoint({ ...extra, bus: bus.port_name }));
+    }
     if (c.negative) {
       cfg.points.push(buildPoint({
         id: c.negative.id, name: `negative-${c.negative.id}`, bus: bus.port_name,
@@ -597,6 +669,29 @@ async function runCase(c, binary) {
     if (c.negative) {
       await assertForbiddenAbsent(baseUrl, cfg.web.api_token, c.negative.id, c.negative.forbidden, c.name);
       log(`${c.name}: PASS 反向验证 ${c.negative.id} 未出现 ${c.negative.forbidden}`);
+    }
+    if (c.write) {
+      const w = c.write;
+      log(`${c.name}: 发起反控写入 ${w.pointId} = ${w.value}`);
+      const row = await performWrite(baseUrl, cfg.web.api_token, w.pointId, w.value, errLog, `${c.name} 反控写入`);
+      if (w.verifyReadback) {
+        if (row.verified !== true || !approx(row.readback, w.value)) {
+          fail(`${c.name}：写后校验未确认 verified=${row.verified} readback=${row.readback} 期望=${w.value}`);
+        }
+        log(`${c.name}: PASS 写后读回 verified=true readback=${row.readback}`);
+      }
+      if (w.expectSimLog) {
+        await waitForSimLog(sim.logFile, w.expectSimLog, `${c.name} 反控写入`);
+        log(`${c.name}: PASS 模拟器已收到写命令（${w.expectSimLog}）`);
+      }
+      if (w.expectHistory !== undefined) {
+        await waitForHistory(
+          baseUrl, cfg.web.api_token, w.pointId,
+          (items) => items.some((it) => approx(it.value, w.expectHistory)),
+          errLog, `${c.name} 写后采集断言 ${w.pointId}`,
+        );
+        log(`${c.name}: PASS 写后采集读回 ${w.pointId}=${w.expectHistory}`);
+      }
     }
     return { ok: true };
   } catch (err) {

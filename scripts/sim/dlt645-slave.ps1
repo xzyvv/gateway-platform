@@ -365,6 +365,7 @@ function Invoke-DltSlaveFrame {
         RespDataPlain = $null
         RespDataWire = $null
         DiPlain = $null
+        WrittenValuePlain = $null
         Response = $null
         Action = ''
     }
@@ -398,11 +399,14 @@ function Invoke-DltSlaveFrame {
             0x04 {
                 $diLen = [Math]::Min(4, $dataPlain.Length)
                 $di = Get-BytesSlice -Bytes $dataPlain -Start 0 -Count $diLen
+                if ($dataPlain.Length -gt 4) {
+                    $result.WrittenValuePlain = Get-BytesSlice -Bytes $dataPlain -Start 4 -Count ($dataPlain.Length - 4)
+                }
                 $status = [byte[]]@([byte]0x00)
                 $respPlain = Join-Bytes -A $di -B $status
                 $respCtrl = [byte]0x84
                 $replyAddr = Get-BytesSlice -Bytes $reqAddr -Start 0 -Count 6
-                $actionText = '写数据'
+                $actionText = '写数据（已更新 ValueBytes，后续读回新值）'
                 $result.DiPlain = $di
             }
             0x0C {
@@ -834,6 +838,9 @@ try {
             $ts = Get-Date -Format 'HH:mm:ss.fff'
             $result = Invoke-DltSlaveFrame -Frame $frame -StationWireAddr $stationWire `
                 -ValuePlain $valuePlain -AddrBeOnWire $addrBeOnWire -DataCipher $dataCipher
+            if ($null -ne $result.WrittenValuePlain -and $result.WrittenValuePlain.Length -gt 0) {
+                $valuePlain = $result.WrittenValuePlain
+            }
             Write-SimLog ('[{0}] 收到请求: {1}' -f $ts, (Format-HexBytes $frame))
             Write-SimLog ('         控制码=0x{0:X2} 地址={1} 数据明文={2} -> {3}' -f `
                 $result.Ctrl, (Format-HexBytes $result.ReqAddr), (Format-HexBytes $result.ReqDataPlain), $result.Action)

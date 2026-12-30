@@ -108,6 +108,9 @@ export function handleDltFrame(frame, state) {
       respPlain = Buffer.concat([di, state.valuePlain]);
       replyAddr = reqAddr;
     } else if (ctrl === 0x04) {
+      // 写数据：回 0x84 + 状态 0，并把新值写进内存，后续 0x01 读回即新值
+      const written = dataPlain.subarray(4);
+      if (written.length > 0) state.valuePlain = Buffer.from(written);
       respCtrl = 0x84;
       respPlain = Buffer.concat([di, Buffer.from([0x00])]);
       replyAddr = reqAddr;
