@@ -320,6 +320,10 @@
         pt.alarm_low = p.alarmLo === undefined ? (rp ? rp.alarm_low : null) : optNum(p.alarmLo, null);
         pt.write_min = p.writeMin === undefined ? (rp ? rp.write_min : null) : optNum(p.writeMin, null);
         pt.write_max = p.writeMax === undefined ? (rp ? rp.write_max : null) : optNum(p.writeMax, null);
+        pt.verify_readback = (p.verifyReadback === undefined || p.verifyReadback === '')
+          ? (rp ? rp.verify_readback === true : false)
+          : (p.verifyReadback === '1' || p.verifyReadback === true);
+        if(rp && rp.verify_readback === undefined && pt.verify_readback === false) delete pt.verify_readback;
         const nativeP = isNativeProtocolCode(bproto);
         if(nativeP){
           /* 原生协议：data_type 直接使用协议原生字符串；空串表示默认（不写 null 之外的猜测值） */

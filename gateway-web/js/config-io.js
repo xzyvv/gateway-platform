@@ -101,6 +101,7 @@ function buildConfig(){
                 alarmLo:p.alarmLo == null ? '' : String(p.alarmLo),
                 writeMin:p.writeMin == null ? '' : String(p.writeMin),
                 writeMax:p.writeMax == null ? '' : String(p.writeMax),
+                verifyReadback:(p.verifyReadback === '1' || p.verifyReadback === true) ? '1' : '0',
                 /* 虚拟点位：公式与源寄存器必须随配置一起导出，否则备份换机后只剩一个空壳点位 */
                 ...(p.virt ? {virt:true, expr:p.expr, srcs:(p.srcs || []).slice()} : {})
               }))
@@ -222,7 +223,8 @@ function normPoint(p, proto){
     alarmHi: p.alarmHi == null ? '' : String(p.alarmHi),
     alarmLo: p.alarmLo == null ? '' : String(p.alarmLo),
     writeMin: p.writeMin == null ? '' : String(p.writeMin),
-    writeMax: p.writeMax == null ? '' : String(p.writeMax)
+    writeMax: p.writeMax == null ? '' : String(p.writeMax),
+    verifyReadback: (p.verifyReadback === '1' || p.verifyReadback === true) ? '1' : '0'
   };
   /* 虚拟点位：必须有公式才认，源寄存器只保留合法绝对地址；地址/字节序等不适用字段统一置 — */
   if(p.virt === true && typeof p.expr === 'string' && p.expr.trim()){
@@ -1021,7 +1023,7 @@ function pointModalOpen(){ return !!(pointModalMask && pointModalMask.classList.
 /* 抽屉字段顺序：表单值与模型值按同一顺序拼接后比较，判断是否有未保存修改 */
 const DRAWER_FIELDS = ['dName','dUnit','dDesc','dType','dReg','dAddr','dNatAddr','dByte','dWord','dDi','dScale','dEnabled','dPerm',
   'dInterval','dTimeout','dOffset',
-  'dCt','dPt','dFormula','dWriteMin','dWriteMax','dPid'];
+  'dCt','dPt','dFormula','dWriteMin','dWriteMax','dVerifyReadback','dPid'];
 function drawerFormValues(){
   const base = DRAWER_FIELDS.map(id => { const el = $('#' + id); return el ? el.value : ''; }).join('\u0001');
   return base + '\u0002' + virtFormSig();
@@ -1042,7 +1044,7 @@ function drawerModelValues(p){
     txt(p.timeout),
     txt(p.offset) === '' ? '0' : txt(p.offset),
     txt(p.ct), txt(p.pt), txt(p.formula),
-    txt(p.writeMin), txt(p.writeMax)
+    txt(p.writeMin), txt(p.writeMax), (p.verifyReadback === '1' || p.verifyReadback === true) ? '1' : '0'
   ];
   const base = [
     p.name, p.unit, p.desc ?? '', p.type, reg, showAddr(p.addr), (p.addr === '—' ? '' : String(p.addr ?? '')),

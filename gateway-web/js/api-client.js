@@ -497,6 +497,8 @@
     },
     /* P1-A：点位立即读取 / 回收站 / 批量工具 / 虚拟点位 */
     readPoint(id){ return this.request('GET', '/points/' + encodeURIComponent(id) + '/read'); },
+    /* 批量即时读取：POST /api/point-tools/read {ids:[...]}；返回 results 与 ids 等长逐位对应 */
+    readPoints(ids){ return this.request('POST', '/point-tools/read', { ids: (ids || []).map(asText) }); },
     getPointTrash(){ return this.request('GET', '/point-trash'); },
     restorePoint(id){ return this.request('POST', '/points/' + encodeURIComponent(id) + '/restore'); },
     purgeTrashPoint(id){ return this.request('DELETE', '/point-trash/' + encodeURIComponent(id)); },

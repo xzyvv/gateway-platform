@@ -296,6 +296,57 @@ async fn point_read_now_error_carries_unified_error_metadata() {
     assert_eq!(data["quality"], "bad", "{body}");
 }
 
+#[tokio::test]
+async fn points_read_batch_preserves_order_and_reports_missing_point() {
+    let (_state, app) = state_with_collector().await;
+
+    let body = call(
+        &app,
+        "POST",
+        "/api/point-tools/read",
+        Some(json!({ "ids": ["p1", "missing"] })),
+    )
+    .await;
+    assert_eq!(body["code"], 0, "{body}");
+    let data = &body["data"];
+    assert_eq!(data["total"], 2, "{body}");
+    assert_eq!(data["succeeded"], 1, "{body}");
+    assert_eq!(data["failed"], 1, "{body}");
+    assert_eq!(data["results"][0]["point_id"], "p1", "{body}");
+    assert_eq!(data["results"][0]["status"], "ok", "{body}");
+    assert_eq!(data["results"][1]["point_id"], "missing", "{body}");
+    assert_eq!(data["results"][1]["status"], "error", "{body}");
+    assert_eq!(data["results"][1]["code"], 4004, "{body}");
+}
+
+#[tokio::test]
+async fn points_read_batch_error_carries_unified_error_metadata() {
+    let mut collectors: HashMap<String, Arc<dyn Collector>> = HashMap::new();
+    collectors.insert(
+        "bus0".to_string(),
+        Arc::new(common::mock_state::MockCollector::new("bus0").with_read_failure()),
+    );
+    let state = common::mock_state::mock_app_state_with_collectors(collectors);
+    let app = gateway_api::web::build_router(state.clone());
+    reload_fixture(&state, &app).await;
+
+    let body = call(
+        &app,
+        "POST",
+        "/api/point-tools/read",
+        Some(json!({ "ids": ["p1"] })),
+    )
+    .await;
+    assert_eq!(body["code"], 0, "{body}");
+    let item = &body["data"]["results"][0];
+    assert_eq!(item["point_id"], "p1", "{body}");
+    assert_eq!(item["status"], "error", "{body}");
+    assert_eq!(item["code"], 3001, "{body}");
+    assert_eq!(item["category"], "device", "{body}");
+    assert_eq!(item["retryable"], true, "{body}");
+    assert_eq!(item["quality"], "bad", "{body}");
+}
+
 // ============================================================
 // protocol-tools
 // ============================================================

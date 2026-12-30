@@ -864,6 +864,7 @@ impl TemplateManager {
                 // ROI-06：模板展开不预设写入范围，由现场按需补充
                 write_min: None,
                 write_max: None,
+                verify_readback: false,
                 // 模板展开点位默认启用；描述来自模板点位 description
                 description: pt.description.clone().filter(|s| !s.is_empty()),
                 enabled: true,

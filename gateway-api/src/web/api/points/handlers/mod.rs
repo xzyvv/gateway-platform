@@ -1,6 +1,9 @@
 //! 点位 API 处理函数
 
+use std::collections::{BTreeMap, HashSet};
+
 use crate::web::services::CollectorError;
+use gateway_core::config::PointConfig;
 use gateway_core::engine::write::{PointWriteResult, RejectReason, WriteContext, WriteRequest};
 
 use super::*;
@@ -58,6 +61,154 @@ pub async fn point_read_now(
             })))
         }
     }
+}
+
+/// 批量即时读取：`POST /api/point-tools/read`
+///
+/// 请求体 `{ "ids": ["p1", "p2"] }`；返回结果与 `ids` **等长且逐位对应**。
+/// 与单点 `GET /api/points/:id/read` 同口径：真实发起现场采集，按总线分组调用
+/// `Collector::read_batch` 一次批量读（Modbus 等协议可合并事务），避免写入后
+/// 前端逐点串行读回占用多个总线时隙。
+pub async fn points_read_batch(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<PointsReadBatchReq>,
+) -> Result<impl IntoResponse, ApiError> {
+    if req.ids.is_empty() {
+        return Err(ApiError::bad_request("ids must not be empty"));
+    }
+    let mut seen = HashSet::with_capacity(req.ids.len());
+    for id in &req.ids {
+        if !seen.insert(id.as_str()) {
+            return Err(ApiError::bad_request(format!(
+                "duplicate point id in read: {id}"
+            )));
+        }
+    }
+
+    let config = state.config.load_full();
+    // 与单点读 / 写入同口径：覆盖显式点位与设备模板展开点位。
+    let expanded = crate::web::config_apply::expand_points(&state, &config);
+    let collectors = state.south.scheduler.collectors();
+    let mut results: Vec<Option<serde_json::Value>> = vec![None; req.ids.len()];
+    let mut by_bus: BTreeMap<String, Vec<(usize, PointConfig)>> = BTreeMap::new();
+
+    for (i, id) in req.ids.iter().enumerate() {
+        match expanded.iter().find(|p| p.id == *id) {
+            Some(p) => by_bus
+                .entry(p.bus.clone())
+                .or_default()
+                .push((i, p.clone())),
+            None => {
+                let code = crate::web::error_codes::NOT_FOUND;
+                results[i] = Some(serde_json::json!({
+                    "point_id": id,
+                    "status": "error",
+                    "error": format!("point {id} not found"),
+                    "quality": "bad",
+                    "code": code,
+                    "retryable": crate::web::error_codes::retryable(code),
+                    "category": crate::web::error_codes::category(code),
+                }));
+            }
+        }
+    }
+
+    for (bus, items) in by_bus {
+        let Some(collector) = collectors.get(&bus).cloned() else {
+            let code = crate::web::error_codes::BUS_MISSING;
+            for (i, p) in items {
+                results[i] = Some(serde_json::json!({
+                    "point_id": p.id,
+                    "status": "error",
+                    "error": format!("collector for bus {bus} not found"),
+                    "quality": "bad",
+                    "code": code,
+                    "retryable": crate::web::error_codes::retryable(code),
+                    "category": crate::web::error_codes::category(code),
+                }));
+            }
+            continue;
+        };
+        let points: Vec<PointConfig> = items.iter().map(|(_, p)| p.clone()).collect();
+        let budget = collector.batch_timeout_budget_for(&points);
+        match tokio::time::timeout(budget, collector.read_batch(&points)).await {
+            Ok(list) => {
+                for (idx, (i, p)) in items.into_iter().enumerate() {
+                    results[i] = Some(match list.get(idx) {
+                        Some(Ok(dp)) => serde_json::json!({
+                            "point_id": dp.point_id,
+                            "status": "ok",
+                            "value": dp.value,
+                            "raw_value": dp.raw_value,
+                            "quality": dp.quality,
+                        }),
+                        Some(Err(e)) => read_error_item(&p.id, e),
+                        None => {
+                            let code = crate::web::error_codes::INTERNAL;
+                            serde_json::json!({
+                                "point_id": p.id,
+                                "status": "error",
+                                "error": "collector read_batch returned fewer results than requested",
+                                "quality": "bad",
+                                "code": code,
+                                "retryable": crate::web::error_codes::retryable(code),
+                                "category": crate::web::error_codes::category(code),
+                            })
+                        }
+                    });
+                }
+            }
+            Err(_) => {
+                let e = CollectorError::Timeout(budget);
+                for (i, p) in items {
+                    results[i] = Some(read_error_item(&p.id, &e));
+                }
+            }
+        }
+    }
+
+    let results: Vec<serde_json::Value> = results
+        .into_iter()
+        .enumerate()
+        .map(|(i, r)| {
+            r.unwrap_or_else(|| {
+                let code = crate::web::error_codes::INTERNAL;
+                serde_json::json!({
+                    "point_id": req.ids[i],
+                    "status": "error",
+                    "error": "internal error: read result missing for this point",
+                    "quality": "bad",
+                    "code": code,
+                    "retryable": crate::web::error_codes::retryable(code),
+                    "category": crate::web::error_codes::category(code),
+                })
+            })
+        })
+        .collect();
+    let succeeded = results
+        .iter()
+        .filter(|r| r.get("status").and_then(|v| v.as_str()) == Some("ok"))
+        .count();
+    let total = results.len();
+    Ok(Json(serde_json::json!({
+        "total": total,
+        "succeeded": succeeded,
+        "failed": total - succeeded,
+        "results": results,
+    })))
+}
+
+fn read_error_item(point_id: &str, e: &CollectorError) -> serde_json::Value {
+    let code = read_error_code(e);
+    serde_json::json!({
+        "point_id": point_id,
+        "status": "error",
+        "error": e.to_string(),
+        "quality": e.to_quality(),
+        "code": code,
+        "retryable": crate::web::error_codes::retryable(code),
+        "category": crate::web::error_codes::category(code),
+    })
 }
 
 /// 手动读失败 → 统一业务码（仅用于错误元数据，HTTP 仍保持 200 + status=error
@@ -290,6 +441,8 @@ fn to_write_item(result: PointWriteResult) -> WriteItemResult {
         point_id: result.point_id,
         value: result.value,
         error,
+        readback: result.readback,
+        verified: result.verified,
     }
 }
 
@@ -320,7 +473,7 @@ fn write_summary_json(items: &[WriteItemResult]) -> serde_json::Value {
                 if e.outcome.is_uncertain() {
                     uncertain += 1;
                 }
-                results.push(serde_json::json!({
+                let mut row = serde_json::json!({
                     "point_id": item.point_id,
                     // 粗粒度状态（既有契约，兼容旧客户端）
                     "status": "error",
@@ -328,16 +481,30 @@ fn write_summary_json(items: &[WriteItemResult]) -> serde_json::Value {
                     "outcome": e.outcome.as_str(),
                     "error": e.message,
                     "quality": e.quality,
-                }));
+                });
+                if let Some(rb) = item.readback {
+                    row["readback"] = serde_json::json!(rb);
+                }
+                if let Some(v) = item.verified {
+                    row["verified"] = serde_json::json!(v);
+                }
+                results.push(row);
             }
             None => {
                 succeeded += 1;
-                results.push(serde_json::json!({
+                let mut row = serde_json::json!({
                     "point_id": item.point_id,
                     "status": "ok",
                     "outcome": WriteOutcome::Ok.as_str(),
                     "value": item.value,
-                }));
+                });
+                if let Some(rb) = item.readback {
+                    row["readback"] = serde_json::json!(rb);
+                }
+                if let Some(v) = item.verified {
+                    row["verified"] = serde_json::json!(v);
+                }
+                results.push(row);
             }
         }
     }

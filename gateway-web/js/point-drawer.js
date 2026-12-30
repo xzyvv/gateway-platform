@@ -1352,7 +1352,8 @@ function readPointAdvanced(){
     offset: String(off.n),
     ct: ct.empty ? '' : (elec ? String(ct.n) : ct.text), pt: pt.empty ? '' : (elec ? String(pt.n) : pt.text),
     formula: formula,
-    writeMin: (writable && !wmin.empty) ? String(wmin.n) : '', writeMax: (writable && !wmax.empty) ? String(wmax.n) : ''
+    writeMin: (writable && !wmin.empty) ? String(wmin.n) : '', writeMax: (writable && !wmax.empty) ? String(wmax.n) : '',
+    verifyReadback: (writable && $('#dVerifyReadback') && $('#dVerifyReadback').value === '1') ? '1' : '0'
   } };
 }
 /* 把校验通过的扩展字段写回前端点位模型；报警阈值改由「报警配置」页规则管理，这里保留模型里已有的旧值不动 */
@@ -1361,6 +1362,7 @@ function applyPointAdvanced(p, f){
   p.interval = f.interval; p.timeout = f.timeout; p.offset = f.offset;
   p.ct = f.ct; p.pt = f.pt; p.formula = f.formula;
   p.writeMin = f.writeMin; p.writeMax = f.writeMax;
+  p.verifyReadback = f.verifyReadback || '0';
 }
 /* 用一个点位对象填充抽屉表单（选中已有测点 / 新建草稿共用） */
 function fillDrawer(p){
@@ -1397,6 +1399,8 @@ function fillDrawer(p){
   const formulaRawEl = $('#dFormulaRaw'); if(formulaRawEl) formulaRawEl.value = '';
   $('#dWriteMin').value = txt(p.writeMin);
   $('#dWriteMax').value = txt(p.writeMax);
+  const verifyReadbackEl = $('#dVerifyReadback');
+  if(verifyReadbackEl) verifyReadbackEl.value = (p.verifyReadback === '1' || p.verifyReadback === true) ? '1' : '0';
   syncWriteLimitVisibility();
   /* 原生协议 / 基础协议的数据类型下拉按协议重建（虚拟点位固定基础类型） */
   applyVirtFields(!!p.virt, p.type);

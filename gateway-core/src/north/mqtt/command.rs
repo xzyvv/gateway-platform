@@ -56,6 +56,12 @@ pub struct CommandResultItem {
     pub value: f64,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub message: Option<String>,
+    /// 后端写后校验 / 结果未知读回得到的实际读回值
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub readback: Option<f64>,
+    /// 后端写后校验结论：true 一致，false 不一致/读回失败，缺省未启用
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub verified: Option<bool>,
 }
 
 /// 指令响应 JSON 契约（version=1）。

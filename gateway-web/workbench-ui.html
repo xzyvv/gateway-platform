@@ -1383,7 +1383,8 @@
                 <div class="d-grid3">
                   <div class="d-fld"><label>写入下限</label><input id="dWriteMin" type="number" step="any" placeholder="不限制"></div>
                   <div class="d-fld"><label>写入上限</label><input id="dWriteMax" type="number" step="any" placeholder="不限制"></div>
-                  <div class="d-fld d-span2"><div class="d-hint">仅对可写点位（读写 / 只写）生效；写入值超出范围会被拒绝。</div></div>
+                  <div class="d-fld"><label>写入后读回校验</label><select id="dVerifyReadback"><option value="0">否</option><option value="1">是（后端写后读回比对）</option></select></div>
+                  <div class="d-fld d-span3"><div class="d-hint">仅对可写点位（读写 / 只写）生效；写入值超出范围会被拒绝。写后读回校验开启时，后端写入成功后自动读回该点位并比对写入值，不一致/读回失败将返回结果未知。</div></div>
                 </div>
               </section>
               <!-- 虚拟点位：不读单个寄存器，而是把多个源寄存器的值按公式算成一个工程量（仅虚拟点位显示） -->
@@ -1706,7 +1707,7 @@
       <div class="pt-write-list" id="ptWriteList"></div>
       <div class="modal-grid gw-mt10">
         <div class="fld"><label>操作人（写入审计）</label><input id="ptWriteOperator" value="web-ui" maxlength="32" placeholder="如 运维张工" /></div>
-        <div class="fld"><label>写入后读回核实</label><select id="ptWriteReadback"><option value="1">是（逐点读取回填）</option><option value="0">否</option></select></div>
+        <div class="fld"><div class="fp-hint">写后读回校验由点位属性「写入后读回校验」配置决定，由后端执行并在回执中返回读回值与是否一致。</div></div>
       </div>
       <div class="pt-write-result" id="ptWriteResult"></div>
     </div>

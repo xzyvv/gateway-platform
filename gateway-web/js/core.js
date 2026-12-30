@@ -250,22 +250,67 @@ $$('.menu-rail .rail-item').forEach(i => i.addEventListener('click', () => {
   if(i.dataset.page === curPage) return;
   switchPage(i.dataset.page);
 }));
-/* 关闭 / 刷新页面时同样保护未保存输入；浏览器只允许弹通用的离开确认，无法自定义按钮文案 */
-window.addEventListener('beforeunload', e => {
-  const dirty = (curPage === 'forward' && (
-      (typeof fwFormDirty === 'function' && fwFormDirty())
-      || (typeof fwRuleFormDirty === 'function' && fwRuleFormDirty())))
-    || (curPage === 'alarm' && typeof alarmDirty === 'function' && alarmDirty())
-    || (curPage === 'template' && typeof tplHasPendingChanges === 'function' && tplHasPendingChanges())
-    /* 系统配置草稿跨页保留；即使用户已切到别的功能页，刷新 / 关闭仍会丢，所以不限当前页 */
-    || (typeof sysDirty === 'function' && sysDirty())
-    || (typeof drawerDirty === 'function' && drawerDirty())
-    || (typeof wbObjDirty === 'function' && wbObjDirty())
-    || (typeof GwLiveBridge !== 'undefined' && GwLiveBridge.hasPendingPush === true);
-  if(!dirty) return;
+/* 未保存修改原因清单：统一供自定义离开/刷新确认使用。
+   注意：浏览器不允许在真正的页面卸载阶段展示自定义 DOM，所以不再注册原生
+   beforeunload 确认框；改为在页面内切换、退出登录和刷新快捷键（F5 / Ctrl+R）
+   时弹出站内自定义确认，避免浏览器原生提示无法说明具体丢什么修改。 */
+function gwLeaveDirtyReasons(){
+  const reasons = [];
+  if(curPage === 'forward'){
+    if(typeof fwFormDirty === 'function' && fwFormDirty()) reasons.push('北向目标表单有未保存的修改');
+    if(typeof fwRuleFormDirty === 'function' && fwRuleFormDirty()) reasons.push('上送规则表单有未保存的修改');
+  }
+  if(curPage === 'alarm' && typeof alarmDirty === 'function' && alarmDirty()){
+    reasons.push('报警规则有未保存的修改');
+  }
+  if(curPage === 'template'){
+    if(typeof tplPendingDetails === 'function'){
+      tplPendingDetails().forEach(x => { if(x) reasons.push(x); });
+    }else if(typeof tplHasPendingChanges === 'function' && tplHasPendingChanges()){
+      reasons.push('模板有未保存的修改');
+    }
+  }
+  /* 系统配置草稿跨页保留；即使用户已切到别的功能页，刷新 / 退出仍会丢，所以不限当前页 */
+  if(typeof sysDirty === 'function' && sysDirty()) reasons.push('系统配置有未保存的修改');
+  if(typeof drawerDirty === 'function' && drawerDirty()) reasons.push('点位属性有未保存的修改');
+  if(typeof wbObjDirty === 'function' && wbObjDirty()) reasons.push('对象参数有未保存的修改');
+  if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.hasPendingPush === true){
+    reasons.push('配置正在推送保存');
+  }
+  return [...new Set(reasons)];
+}
+async function gwConfirmPageLeave(action, opts){
+  const reasons = gwLeaveDirtyReasons();
+  if(!reasons.length) return true;
+  const o = opts || {};
+  return await gwConfirm('当前页面有未保存的修改：' + reasons.join('；') + '。' + (action || '离开页面')
+    + '后这些修改会丢失，确定继续吗？', {
+      title:'未保存的修改',
+      okText:o.okText || '仍然继续',
+      cancelText:o.cancelText || '留在页面',
+      danger:true
+    });
+}
+window.gwLeaveDirtyReasons = gwLeaveDirtyReasons;
+window.gwConfirmPageLeave = gwConfirmPageLeave;
+/* F5 / Ctrl+R / Cmd+R 刷新前先走站内确认；没有未保存修改时保持浏览器原生刷新行为。
+   Ctrl+Shift+R 强制刷新同样纳入，避免误触丢失编辑。 */
+let gwReloadPromptOpen = false;
+window.addEventListener('keydown', async e => {
+  const key = String(e.key || '').toLowerCase();
+  const isRefresh = e.key === 'F5' || ((e.ctrlKey || e.metaKey) && !e.altKey && key === 'r');
+  if(!isRefresh || e.isComposing) return;
+  if(gwReloadPromptOpen){ e.preventDefault(); return; }
+  if(!gwLeaveDirtyReasons().length) return;
   e.preventDefault();
-  e.returnValue = '';
-});
+  gwReloadPromptOpen = true;
+  try{
+    const ok = await gwConfirmPageLeave('刷新页面', {okText:'仍然刷新', cancelText:'留在页面'});
+    if(ok) location.reload();
+  }finally{
+    gwReloadPromptOpen = false;
+  }
+}, true);
 
 /* 菜单栏 / 通道配置栏 / 消息日志栏 显示 / 隐藏：
    入口收进面板自身（头部折叠键）、分隔条双击、快捷键，顶栏只留业务动作 */

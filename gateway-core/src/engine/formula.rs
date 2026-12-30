@@ -19,6 +19,100 @@ use evalexpr::{build_operator_tree, context_map, eval_float_with_context, Value}
 
 use crate::engine::error::{GatewayError, GatewayResult};
 
+/// 点位换算内置的可逆公式预设。
+///
+/// 前端「计算公式」下拉只提供这几个简单公式；写路径需要反推原始值时，
+/// 仅这些已知形状允许写入，自定义公式仍然拒绝（无法保证反推正确）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormulaPreset {
+    /// `raw * scale + offset`（等价于不配置 formula 的线性换算）
+    Linear,
+    /// `raw / scale + offset`
+    Divide,
+    /// `raw ^ scale + offset`
+    Power,
+    /// `(raw + offset) * scale`
+    OffsetFirst,
+}
+
+/// 去除全部空白后识别公式预设，兼容前端保存的带空格写法。
+pub fn formula_preset(formula: &str) -> Option<FormulaPreset> {
+    let compact: String = formula.chars().filter(|c| !c.is_whitespace()).collect();
+    match compact.as_str() {
+        "raw*scale+offset" => Some(FormulaPreset::Linear),
+        "raw/scale+offset" => Some(FormulaPreset::Divide),
+        "raw^scale+offset" => Some(FormulaPreset::Power),
+        "(raw+offset)*scale" => Some(FormulaPreset::OffsetFirst),
+        _ => None,
+    }
+}
+
+/// 公式预设的反向换算：工程量（已除回 CT/PT 变比）→ 原始值 `raw`。
+///
+/// 仅支持 [`FormulaPreset`]；自定义公式、`scale == 0`、定义域不满足（如指数
+/// 公式出现负底数）或回代误差过大时返回错误，写入口会据此拒绝下发。
+pub fn reverse_formula_with_params(
+    formula: &str,
+    engineering: f64,
+    scale: f64,
+    offset: f64,
+) -> GatewayResult<f64> {
+    if !engineering.is_finite() || !scale.is_finite() || !offset.is_finite() {
+        return Err(GatewayError::Formula(format!(
+            "formula reverse rejected: non-finite input (engineering={engineering}, scale={scale}, offset={offset})"
+        )));
+    }
+    let preset = formula_preset(formula).ok_or_else(|| {
+        GatewayError::Formula(format!(
+            "formula reverse rejected: 仅支持可逆预设公式（线性/除法/指数/先偏移再乘），自定义公式不可反推: {formula}"
+        ))
+    })?;
+    if scale == 0.0 {
+        return Err(GatewayError::Formula(format!(
+            "formula reverse rejected: scale 不能为 0 ({formula})"
+        )));
+    }
+    let raw = match preset {
+        FormulaPreset::Linear => (engineering - offset) / scale,
+        FormulaPreset::Divide => (engineering - offset) * scale,
+        FormulaPreset::OffsetFirst => engineering / scale - offset,
+        FormulaPreset::Power => {
+            let base = engineering - offset;
+            if base < 0.0 {
+                return Err(GatewayError::Formula(format!(
+                    "formula reverse rejected: 指数公式要求 (工程值 - offset) >= 0，当前为 {base}"
+                )));
+            }
+            let inv = 1.0 / scale;
+            if base == 0.0 && inv <= 0.0 {
+                return Err(GatewayError::Formula(format!(
+                    "formula reverse rejected: 指数公式在底数为 0 且指数 {inv} <= 0 时无定义"
+                )));
+            }
+            let raw = base.powf(inv);
+            if !raw.is_finite() {
+                return Err(GatewayError::Formula(format!(
+                    "formula reverse rejected: 反推结果非有限值 (base={base}, scale={scale})"
+                )));
+            }
+            let forward = apply_formula_with_params(formula, raw, scale, offset)?;
+            let tol = engineering.abs().max(1.0) * 1e-9;
+            if (forward - engineering).abs() > tol {
+                return Err(GatewayError::Formula(format!(
+                    "formula reverse rejected: 反推回代误差过大 (raw={raw}, forward={forward}, target={engineering})"
+                )));
+            }
+            raw
+        }
+    };
+    if !raw.is_finite() {
+        return Err(GatewayError::Formula(format!(
+            "formula reverse rejected: 反推结果非有限值 ({formula})"
+        )));
+    }
+    Ok(raw)
+}
+
 /// 公式白名单校验：只允许字符 `0-9 . + - * / ^ ( )`、空白，
 /// 以及变量标识符 `raw` / `scale` / `offset`。
 ///

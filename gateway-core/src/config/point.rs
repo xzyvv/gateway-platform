@@ -258,6 +258,13 @@ pub struct PointConfig {
     #[ts(optional)]
     pub write_max: Option<f64>,
 
+    /// 写后读回校验：为 true 时后端在写入成功后自动读回该点位并按量化容差
+    /// 比对写入值；一致返回 `verified=true`，不一致/读回失败将结果升级为
+    /// `uncertain`（禁止盲目重试）。缺省 false，保持存量配置零变化。
+    #[serde(default, skip_serializing_if = "is_false")]
+    #[ts(type = "boolean")]
+    pub verify_readback: bool,
+
     /// 点位描述 / 备注（界面展示与点表备注用；可选，旧配置缺省 None）。
     ///
     /// `skip_serializing_if`：缺省时不落盘，存量配置与既有导出文件不会凭空多出该键。
@@ -376,6 +383,7 @@ impl Default for PointConfig {
             write_only: false,
             write_min: None,
             write_max: None,
+            verify_readback: false,
             description: None,
             enabled: true,
         }

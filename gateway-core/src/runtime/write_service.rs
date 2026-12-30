@@ -24,6 +24,7 @@ use crate::engine::write::{
     write_audit_detail, write_error_message, write_readback_matches, PointWriteResult,
     RejectReason, WriteContext, WriteMode, WriteOutcome, WriteRequest,
 };
+use crate::south::protocol::decode::{readback_quant_step_at, reverse_convert};
 use crate::south::protocol::{Collector, CollectorError};
 
 /// 执行一批写请求，返回与入参**等长且逐位对应**的结果。
@@ -112,8 +113,8 @@ fn validate_point_write(
             whitelist_message(point),
         )));
     }
-    // ROI-66：配了 formula 的点位写入无法反推原始值（公式不可逆），静默按
-    // scale/offset 反算会写错值且读回不一致，直接拒绝、不下发。
+    // ROI-66：自定义公式无法反推原始值，静默按 scale/offset 反算会写错值；
+    // 仅内置可逆预设公式允许写入，其余在入口直接拒绝、不下发。
     if let Some(message) = formula_write_error(point) {
         return Err(Box::new(WriteRejection::for_point(
             point,
@@ -129,18 +130,33 @@ fn validate_point_write(
             message,
         )));
     }
+    // 公式可逆预设仍可能因当前值定义域不满足（如指数公式负底数）无法反推；
+    // 在下发前拦截，避免协议层拿到 NaN 原始值。
+    if let Some(message) = formula_reverse_value_error(point, w.value) {
+        return Err(Box::new(WriteRejection::for_point(
+            point,
+            RejectReason::OutOfRange,
+            message,
+        )));
+    }
     Ok(point.clone())
 }
 
 /// 统一的失败/未知结果构造（避免各分支手工拼装 PointWriteResult 字段）。
+#[derive(Default)]
+struct WriteResultExtras {
+    message: Option<String>,
+    quality: Option<Quality>,
+    readback: Option<f64>,
+    verified: Option<bool>,
+}
+
 fn build_write_result(
     point: Option<&PointConfig>,
     point_id: &str,
     value: f64,
     outcome: WriteOutcome,
-    message: Option<String>,
-    quality: Option<Quality>,
-    readback: Option<f64>,
+    extras: WriteResultExtras,
 ) -> PointWriteResult {
     let (point_name, device_id, bus) = match point {
         Some(p) => (p.name.clone(), p.device_id.clone(), p.bus.clone()),
@@ -153,9 +169,10 @@ fn build_write_result(
         bus,
         value,
         outcome,
-        message,
-        quality,
-        readback,
+        message: extras.message,
+        quality: extras.quality,
+        readback: extras.readback,
+        verified: extras.verified,
         reject: None,
     }
 }
@@ -224,6 +241,69 @@ impl<'a> WriteAudit<'a> {
     }
 }
 
+/// 单点读回核实结果（写后校验与结果未知读回共用）。
+struct ProbeResult {
+    readback: Option<f64>,
+    quality: Option<Quality>,
+    matched: bool,
+    note: String,
+}
+
+async fn probe_point_readback(
+    collector: &Arc<dyn Collector>,
+    point: &PointConfig,
+    written: f64,
+) -> ProbeResult {
+    let budget = collector.batch_timeout_budget_for(std::slice::from_ref(point));
+    match tokio::time::timeout(budget, collector.read(point)).await {
+        Ok(Ok(dp)) => {
+            if matches!(dp.quality, Quality::Good) {
+                if write_readback_matches(written, dp.value, readback_quant_step_at(point, written))
+                {
+                    ProbeResult {
+                        readback: Some(dp.value),
+                        quality: Some(dp.quality),
+                        matched: true,
+                        note: String::new(),
+                    }
+                } else {
+                    ProbeResult {
+                        readback: Some(dp.value),
+                        quality: Some(dp.quality),
+                        matched: false,
+                        note: format!(
+                            "读回值 {} 与写入值 {} 不一致，仍无法确认写入是否生效",
+                            dp.value, written
+                        ),
+                    }
+                }
+            } else {
+                ProbeResult {
+                    readback: None,
+                    quality: Some(dp.quality),
+                    matched: false,
+                    note: format!(
+                        "读回质量非 Good（{:?}），仍无法确认写入是否生效",
+                        dp.quality
+                    ),
+                }
+            }
+        }
+        Ok(Err(e)) => ProbeResult {
+            readback: None,
+            quality: Some(e.to_quality()),
+            matched: false,
+            note: format!("读回核实失败（{e}），仍无法确认写入是否生效"),
+        },
+        Err(_) => ProbeResult {
+            readback: None,
+            quality: None,
+            matched: false,
+            note: format!("读回核实超时（预算 {budget:?}），仍无法确认写入是否生效"),
+        },
+    }
+}
+
 async fn execute_single(
     points: &[PointConfig],
     collectors: &HashMap<String, Arc<dyn Collector>>,
@@ -244,6 +324,35 @@ async fn execute_single(
 
     match collector.write(&point, w.value).await {
         Ok(()) => {
+            // 点位配置 verify_readback=true 时，由后端在写成功后读回并按量化容差
+            // 比对；不一致/读回失败升级为 Uncertain（禁止盲目重试），不假装成功。
+            if point.verify_readback {
+                let probe = probe_point_readback(&collector, &point, w.value).await;
+                if probe.matched {
+                    tracing::info!(
+                        point = %point.id,
+                        value = w.value,
+                        readback = ?probe.readback,
+                        "写后校验通过：读回值与写入值一致"
+                    );
+                    write_audit.record(&point, w.value, WriteOutcome::Ok, None);
+                    return ok_result_with(&point, w.value, probe.readback, Some(true));
+                }
+                let message = format!("写入成功但写后校验未通过；{}", probe.note);
+                write_audit.record(&point, w.value, WriteOutcome::Uncertain, Some(&message));
+                return build_write_result(
+                    Some(&point),
+                    &point.id,
+                    w.value,
+                    WriteOutcome::Uncertain,
+                    WriteResultExtras {
+                        message: Some(message),
+                        quality: probe.quality,
+                        readback: probe.readback,
+                        verified: Some(false),
+                    },
+                );
+            }
             write_audit.record(&point, w.value, WriteOutcome::Ok, None);
             ok_result(&point, w.value)
         }
@@ -252,50 +361,27 @@ async fn execute_single(
             let mut message = write_error_message(&e.to_string(), outcome);
             let quality = Some(e.to_quality());
             let mut readback = None;
+            let mut verified = None;
 
             // G-03：写结果未知时读回核实。只有读到**同样的值**才判定写已生效；
             // 读到不同值或读不到，都保持「结果未知」。
             // 预算与调度/批量读回同一口径（点位 timeout_ms × 3，钳制 [5s, 60s]），
             // 避免慢设备按固定 5s 被提前判超时。
             if outcome.is_uncertain() {
-                let budget = collector.batch_timeout_budget_for(std::slice::from_ref(&point));
-                match tokio::time::timeout(budget, collector.read(&point)).await {
-                    Ok(Ok(dp)) => {
-                        if matches!(dp.quality, Quality::Good) {
-                            if write_readback_matches(
-                                w.value,
-                                dp.value,
-                                crate::south::protocol::decode::readback_quant_step(&point),
-                            ) {
-                                tracing::info!(
-                                    point = %point.id,
-                                    value = w.value,
-                                    "写结果未知，读回值与写入值一致，判定写入已生效"
-                                );
-                                write_audit.record(&point, w.value, WriteOutcome::Ok, None);
-                                return ok_result(&point, w.value);
-                            }
-                            readback = Some(dp.value);
-                            message = format!(
-                                "{message}；读回值 {} 与写入值 {} 不一致，仍无法确认写入是否生效",
-                                dp.value, w.value
-                            );
-                        } else {
-                            message = format!(
-                                "{message}；读回质量非 Good（{:?}），仍无法确认写入是否生效",
-                                dp.quality
-                            );
-                        }
-                    }
-                    Ok(Err(e)) => {
-                        message = format!("{message}；读回核实失败（{e}），仍无法确认写入是否生效");
-                    }
-                    Err(_) => {
-                        message = format!(
-                            "{message}；读回核实超时（预算 {budget:?}），仍无法确认写入是否生效"
-                        );
-                    }
+                let probe = probe_point_readback(&collector, &point, w.value).await;
+                if probe.matched {
+                    tracing::info!(
+                        point = %point.id,
+                        value = w.value,
+                        readback = ?probe.readback,
+                        "写结果未知，读回值与写入值一致，判定写入已生效"
+                    );
+                    write_audit.record(&point, w.value, WriteOutcome::Ok, None);
+                    return ok_result_with(&point, w.value, probe.readback, Some(true));
                 }
+                readback = probe.readback;
+                verified = Some(false);
+                message = format!("{message}；{}", probe.note);
             }
 
             write_audit.record(&point, w.value, outcome, Some(&message));
@@ -304,9 +390,12 @@ async fn execute_single(
                 &point.id,
                 w.value,
                 outcome,
-                Some(message),
-                quality,
-                readback,
+                WriteResultExtras {
+                    message: Some(message),
+                    quality,
+                    readback,
+                    verified,
+                },
             )
         }
     }
@@ -372,15 +461,37 @@ async fn execute_batch(
             }
         }
 
-        // 结果未知的条目先挂起，等本轮写完再统一读回一次（批量读，少占总线时隙）。
-        let mut pending_uncertain: Vec<(usize, PointConfig, f64, PointWriteResult)> = Vec::new();
+        // 需要读回核实的条目先挂起（写结果未知 + 写成功但配置了 verify_readback），
+        // 等本轮写完再统一批量读回一次，少占总线时隙。
+        enum ProbeKind {
+            Uncertain,
+            Verify,
+        }
+        struct PendingProbe {
+            idx: usize,
+            point: PointConfig,
+            value: f64,
+            kind: ProbeKind,
+            item: Option<PointWriteResult>,
+        }
+        let mut pending: Vec<PendingProbe> = Vec::new();
 
         for ((i, p), outcome) in group.iter().zip(outcomes) {
             let value = writes[*i].value;
             match outcome {
                 Ok(()) => {
-                    write_audit.record(p, value, WriteOutcome::Ok, None);
-                    results[*i] = Some(ok_result(p, value));
+                    if p.verify_readback {
+                        pending.push(PendingProbe {
+                            idx: *i,
+                            point: p.clone(),
+                            value,
+                            kind: ProbeKind::Verify,
+                            item: None,
+                        });
+                    } else {
+                        write_audit.record(p, value, WriteOutcome::Ok, None);
+                        results[*i] = Some(ok_result(p, value));
+                    }
                 }
                 Err(e) => {
                     let write_outcome = e.write_outcome();
@@ -390,12 +501,21 @@ async fn execute_batch(
                         &p.id,
                         value,
                         write_outcome,
-                        Some(message),
-                        Some(e.to_quality()),
-                        None,
+                        WriteResultExtras {
+                            message: Some(message),
+                            quality: Some(e.to_quality()),
+                            readback: None,
+                            verified: None,
+                        },
                     );
                     if write_outcome.is_uncertain() {
-                        pending_uncertain.push((*i, p.clone(), value, item));
+                        pending.push(PendingProbe {
+                            idx: *i,
+                            point: p.clone(),
+                            value,
+                            kind: ProbeKind::Uncertain,
+                            item: Some(item),
+                        });
                     } else {
                         write_audit.record(p, value, write_outcome, item.message.as_deref());
                         results[*i] = Some(item);
@@ -404,18 +524,16 @@ async fn execute_batch(
             }
         }
 
-        // G-03：写结果未知的条目读回核实。
-        if !pending_uncertain.is_empty() {
-            let probe_points: Vec<PointConfig> = pending_uncertain
-                .iter()
-                .map(|(_, p, _, _)| p.clone())
-                .collect();
+        // G-03 + 写后校验：统一读回核实（批量读）。
+        if !pending.is_empty() {
+            let probe_points: Vec<PointConfig> = pending.iter().map(|p| p.point.clone()).collect();
             // 预算口径与调度单点读回一致：考虑点位 timeout_ms，而不是只看点位个数。
             let budget = collector.batch_timeout_budget_for(&probe_points);
             let readbacks = tokio::time::timeout(budget, collector.read_batch(&probe_points)).await;
 
-            let mut values: Vec<Option<f64>> = vec![None; pending_uncertain.len()];
-            let mut probe_notes: Vec<Option<String>> = vec![None; pending_uncertain.len()];
+            let mut values: Vec<Option<f64>> = vec![None; pending.len()];
+            let mut qualities: Vec<Option<Quality>> = vec![None; pending.len()];
+            let mut probe_notes: Vec<Option<String>> = vec![None; pending.len()];
             let mut readback_timed_out = false;
             match readbacks {
                 Err(_) => {
@@ -429,12 +547,15 @@ async fn execute_batch(
                         match r {
                             Ok(dp) if matches!(dp.quality, Quality::Good) => {
                                 values[idx] = Some(dp.value);
+                                qualities[idx] = Some(dp.quality);
                             }
                             Ok(dp) => {
+                                qualities[idx] = Some(dp.quality);
                                 probe_notes[idx] =
                                     Some(format!("读回质量非 Good（{:?}）", dp.quality));
                             }
                             Err(e) => {
+                                qualities[idx] = Some(e.to_quality());
                                 probe_notes[idx] = Some(format!("读回核实失败（{e}）"));
                             }
                         }
@@ -442,46 +563,64 @@ async fn execute_batch(
                 }
             }
 
-            for (idx, (i, p, value, mut item)) in pending_uncertain.into_iter().enumerate() {
-                match values[idx] {
-                    Some(rb)
-                        if write_readback_matches(
-                            value,
-                            rb,
-                            crate::south::protocol::decode::readback_quant_step(&p),
-                        ) =>
-                    {
-                        tracing::info!(
-                            point = %p.id,
-                            value,
-                            readback = rb,
-                            "写结果未知，读回值与写入值一致，判定写入已生效"
-                        );
-                        write_audit.record(&p, value, WriteOutcome::Ok, None);
-                        results[i] = Some(ok_result(&p, value));
-                    }
-                    other => {
-                        let base = item.message.take().unwrap_or_default();
-                        if let Some(rb) = other {
-                            item.readback = Some(rb);
-                            item.message = Some(format!(
-                                "{base}；读回值 {} 与写入值 {} 不一致，仍无法确认写入是否生效",
-                                rb, value
-                            ));
-                        } else {
-                            let note = if readback_timed_out {
-                                format!("读回核实超时（预算 {budget:?}）")
-                            } else {
-                                probe_notes[idx]
-                                    .take()
-                                    .unwrap_or_else(|| "读回结果缺失".to_string())
-                            };
-                            item.message = Some(format!("{base}；{note}，仍无法确认写入是否生效"));
-                        }
-                        write_audit.record(&p, value, item.outcome, item.message.as_deref());
-                        results[i] = Some(item);
-                    }
+            for (idx, p) in pending.into_iter().enumerate() {
+                let rb = values[idx];
+                let matched = rb.is_some_and(|v| {
+                    write_readback_matches(p.value, v, readback_quant_step_at(&p.point, p.value))
+                });
+                if matched {
+                    let rb = rb.unwrap_or(p.value);
+                    tracing::info!(
+                        point = %p.point.id,
+                        value = p.value,
+                        readback = rb,
+                        "读回值与写入值一致，判定写入已生效"
+                    );
+                    write_audit.record(&p.point, p.value, WriteOutcome::Ok, None);
+                    results[p.idx] = Some(ok_result_with(&p.point, p.value, Some(rb), Some(true)));
+                    continue;
                 }
+                let base = match p.kind {
+                    ProbeKind::Verify => "写入成功但写后校验未通过".to_string(),
+                    ProbeKind::Uncertain => p
+                        .item
+                        .as_ref()
+                        .and_then(|it| it.message.clone())
+                        .unwrap_or_default(),
+                };
+                let note = if let Some(rb) = rb {
+                    format!(
+                        "读回值 {} 与写入值 {} 不一致，仍无法确认写入是否生效",
+                        rb, p.value
+                    )
+                } else if readback_timed_out {
+                    format!("读回核实超时（预算 {budget:?}），仍无法确认写入是否生效")
+                } else {
+                    format!(
+                        "{}，仍无法确认写入是否生效",
+                        probe_notes[idx]
+                            .take()
+                            .unwrap_or_else(|| "读回结果缺失".to_string())
+                    )
+                };
+                let message = format!("{base}；{note}");
+                let quality = match p.kind {
+                    ProbeKind::Uncertain => p.item.as_ref().and_then(|it| it.quality),
+                    ProbeKind::Verify => qualities[idx],
+                };
+                write_audit.record(&p.point, p.value, WriteOutcome::Uncertain, Some(&message));
+                results[p.idx] = Some(build_write_result(
+                    Some(&p.point),
+                    &p.point.id,
+                    p.value,
+                    WriteOutcome::Uncertain,
+                    WriteResultExtras {
+                        message: Some(message),
+                        quality,
+                        readback: rb,
+                        verified: Some(false),
+                    },
+                ));
             }
         }
     }
@@ -500,12 +639,15 @@ async fn execute_batch(
                     &w.id,
                     w.value,
                     WriteOutcome::Uncertain,
-                    Some(
-                        "internal error: write result missing for this item; treated as uncertain"
-                            .into(),
-                    ),
-                    Some(Quality::Bad),
-                    None,
+                    WriteResultExtras {
+                        message: Some(
+                            "internal error: write result missing for this item; treated as uncertain"
+                                .into(),
+                        ),
+                        quality: Some(Quality::Bad),
+                        readback: None,
+                        verified: None,
+                    },
                 )
             })
         })
@@ -513,6 +655,15 @@ async fn execute_batch(
 }
 
 fn ok_result(point: &PointConfig, value: f64) -> PointWriteResult {
+    ok_result_with(point, value, None, None)
+}
+
+fn ok_result_with(
+    point: &PointConfig,
+    value: f64,
+    readback: Option<f64>,
+    verified: Option<bool>,
+) -> PointWriteResult {
     PointWriteResult {
         point_id: point.id.clone(),
         point_name: point.name.clone(),
@@ -522,7 +673,8 @@ fn ok_result(point: &PointConfig, value: f64) -> PointWriteResult {
         outcome: WriteOutcome::Ok,
         message: None,
         quality: None,
-        readback: None,
+        readback,
+        verified,
         reject: None,
     }
 }
@@ -534,18 +686,47 @@ fn whitelist_message(point: &PointConfig) -> String {
     )
 }
 
-/// ROI-66：配了 `formula` 的点位不允许写入。
+/// 公式点位写入限制：仅可逆预设公式允许写入。
 ///
-/// 读路径 `convert_value` 把公式当作完整换算表达式（可含 `scale`/`offset` 变量，
-/// 如 `raw ^ scale + offset`），写路径 `reverse_convert` 无法统一反推；
-/// 与其静默写错，不如在写入口直接拒绝、不下发到设备。
+/// 读路径 `convert_value` 支持完整表达式（可含 `scale`/`offset` 变量），
+/// 写路径只对前端内置预设（线性/除法/指数/先偏移再乘）做严格反推；
+/// 自定义公式无法保证反推正确，仍在写入口直接拒绝、不下发到设备。
 fn formula_write_error(point: &PointConfig) -> Option<String> {
-    point.formula.as_ref().map(|f| {
-        format!(
-            "point {} 配置了公式 {}，写入无法反推原始值（公式不可逆）；请改用 scale/offset 或取消 formula",
-            point.id, f
-        )
-    })
+    let formula = point
+        .formula
+        .as_deref()
+        .map(str::trim)
+        .filter(|f| !f.is_empty())?;
+    if crate::engine::formula::formula_preset(formula).is_some() {
+        if point.scale == 0.0 {
+            return Some(format!(
+                "point {} 配置了公式 {}，但换算倍率为 0，写入无法反推原始值",
+                point.id, formula
+            ));
+        }
+        return None;
+    }
+    Some(format!(
+        "point {} 配置了自定义公式 {}，写入无法反推原始值（仅支持线性/除法/指数/先偏移再乘预设公式）",
+        point.id, formula
+    ))
+}
+
+/// 可逆预设公式在具体写入值下仍可能定义域不满足（如指数公式出现负底数），
+/// 下发前校验反推结果必须为有限值。
+fn formula_reverse_value_error(point: &PointConfig, value: f64) -> Option<String> {
+    let formula = point
+        .formula
+        .as_deref()
+        .map(str::trim)
+        .filter(|f| !f.is_empty())?;
+    let raw = reverse_convert(point, value);
+    if raw.is_finite() {
+        return None;
+    }
+    Some(format!(
+        "写入值 {value} 无法通过公式 {formula} 反推原始值（请检查底数/指数定义域）"
+    ))
 }
 
 /// 写审计 detail 的统一格式 + U-4 配置代次后缀。

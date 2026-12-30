@@ -143,6 +143,7 @@ fn make_point_for_convert(
         write_only: false,
         write_min: None,
         write_max: None,
+        verify_readback: false,
         description: None,
         enabled: true,
     }
@@ -369,21 +370,43 @@ fn reverse_convert_with_zero_scale_returns_engineering() {
     );
 }
 
-/// 公式是完整换算表达式（如 `raw / scale + offset`、`raw ^ scale + offset`），
-/// 无法统一反推；写入口已拒绝 formula 点位，反向换算保守返回除回变比后的工程量。
+/// 可逆预设公式支持反推：线性 / 除法 / 指数 / 先偏移再乘，且同样先除回变比。
 #[test]
-fn reverse_convert_returns_engineering_when_formula_present() {
-    let p = make_point_for_convert(2.0, 5.0, Some("raw * scale + offset".into()), None, None);
-    assert!((reverse_convert(&p, 25.0) - 25.0).abs() < 1e-9);
-    let mut ratio_p = make_point_for_convert(
+fn reverse_convert_inverts_reversible_formula_presets() {
+    // 线性：raw * 2 + 5 = 25 → raw = 10
+    let linear = make_point_for_convert(2.0, 5.0, Some("raw * scale + offset".into()), None, None);
+    assert!((reverse_convert(&linear, 25.0) - 10.0).abs() < 1e-9);
+
+    // 除法：raw / 2 + 5 = 25 → raw = 40
+    let divide = make_point_for_convert(2.0, 5.0, Some("raw / scale + offset".into()), None, None);
+    assert!((reverse_convert(&divide, 25.0) - 40.0).abs() < 1e-9);
+
+    // 先偏移再乘：(raw + 5) * 2 = 25 → raw = 7.5
+    let offset_first =
+        make_point_for_convert(2.0, 5.0, Some("(raw + offset) * scale".into()), None, None);
+    assert!((reverse_convert(&offset_first, 25.0) - 7.5).abs() < 1e-9);
+
+    // 指数：raw ^ 2 + 5 = 25 → raw = sqrt(20)；功率点 CT=30 时一次侧 6000 → 二次侧 200 → base 195
+    let mut power = make_point_for_convert(
         2.0,
         5.0,
         Some("raw ^ scale + offset".into()),
         Some(30.0),
         None,
     );
-    ratio_p.unit = Some("kW".into());
-    assert!((reverse_convert(&ratio_p, 6000.0) - 200.0).abs() < 1e-9);
+    power.unit = Some("kW".into());
+    let expected = (6000.0 / 30.0 - 5.0f64).sqrt();
+    assert!((reverse_convert(&power, 6000.0) - expected).abs() < 1e-9);
+
+    // 指数定义域不满足（负底数）返回 NaN，写入口前置校验会拒绝
+    assert!(reverse_convert(&power, 30.0 * 2.0).is_nan());
+}
+
+/// 自定义公式无法反推，返回 NaN（写入口直接拒绝，协议层非有限值校验兜底）。
+#[test]
+fn reverse_convert_returns_nan_for_custom_formula() {
+    let custom = make_point_for_convert(2.0, 5.0, Some("raw * 0.1 + offset".into()), None, None);
+    assert!(reverse_convert(&custom, 25.0).is_nan());
 }
 
 /// 读写往返一致：读到的值原样写回去应还原成原始寄存器值。

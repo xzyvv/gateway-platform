@@ -27,6 +27,14 @@ pub struct PointsWriteBatchReq {
     pub idempotency_key: Option<String>,
 }
 
+/// 批量即时读取请求体（`POST /api/point-tools/read`）
+///
+/// 供写入后批量读回核实使用：一次请求按总线分组批量读，避免前端逐点串行读。
+#[derive(Debug, Deserialize)]
+pub struct PointsReadBatchReq {
+    pub ids: Vec<String>,
+}
+
 /// 写入的单个条目：点位 id + 目标值（`id` / `point_id` 两种写法等价）
 #[derive(Debug, Deserialize)]
 pub struct PointWriteEntry {
@@ -44,6 +52,10 @@ pub(crate) struct WriteItemResult {
     pub point_id: String,
     pub value: f64,
     pub error: Option<WriteItemError>,
+    /// 后端写后校验 / 结果未知读回核实得到的实际读回值（未启用或读回失败为 None）
+    pub readback: Option<f64>,
+    /// 后端写后校验结论：None 未启用；Some(true) 读回一致；Some(false) 校验未通过
+    pub verified: Option<bool>,
 }
 
 /// 单条失败信息

@@ -5,7 +5,9 @@
 
 use crate::config::point::{ratio_scope, RatioScope};
 use crate::config::PointConfig;
-use crate::engine::formula::apply_formula_with_params;
+use crate::engine::formula::{
+    apply_formula_with_params, formula_preset, reverse_formula_with_params, FormulaPreset,
+};
 use crate::engine::model::{ByteOrder, PointDataType, Quality};
 
 use super::super::validate_write_value;
@@ -255,8 +257,9 @@ pub fn convert_value(point: &PointConfig, raw: f64) -> f64 {
 ///
 /// 变比必须**先除**再反解 scale/offset，否则 PT/CT 的倍率会连 offset 一起放大，
 /// 写下去的值与读回来的值对不上（读按 CT×PT 放大，写却不还原）。
-/// 公式（`raw / scale + offset`、`raw ^ scale + offset` 等）无法统一反推：
-/// 存在 formula 时保守返回除回变比后的工程量，写入口已拒绝公式点位。
+/// 公式（`raw / scale + offset`、`raw ^ scale + offset` 等）：
+/// 可逆预设公式按 [`reverse_formula_with_params`] 反推；自定义公式或当前值
+/// 无法反推时返回 NaN（写入口已前置拒绝，协议层非有限值校验会兜底拒绝）。
 ///
 /// 与 [`convert_value`] 同放在 common 层：读写必须共用同一套 `ratio_scope`
 /// 判定，早期把反向换算留在协议私有模块里，正是「读乘变比、写不还原」
@@ -266,8 +269,9 @@ pub fn reverse_convert(point: &PointConfig, value: f64) -> f64 {
         Some(divisor) => value / divisor,
         None => value,
     };
-    if point.formula.is_some() {
-        return engineering;
+    if let Some(formula) = point.formula.as_deref().filter(|f| !f.trim().is_empty()) {
+        return reverse_formula_with_params(formula, engineering, point.scale, point.offset)
+            .unwrap_or(f64::NAN);
     }
     if point.scale != 0.0 {
         (engineering - point.offset) / point.scale
@@ -289,6 +293,36 @@ pub fn reverse_convert(point: &PointConfig, value: f64) -> f64 {
 pub fn readback_quant_step(point: &PointConfig) -> f64 {
     let ratio = effective_ratio(point).unwrap_or(1.0);
     point.scale * ratio
+}
+
+/// 写后读回比对的量化步长（按公式预设换算）。
+///
+/// 线性 / 先偏移再乘：`|scale| × ratio`；
+/// 除法 `raw / scale + offset`：每步 raw 变化对应 `1 / |scale|`，故 `ratio / |scale|`；
+/// 指数 `raw ^ scale + offset`：按写入点处导数 `|scale| × |raw|^(scale-1) × ratio` 估算；
+/// 其余情况回落线性口径。
+pub fn readback_quant_step_at(point: &PointConfig, written: f64) -> f64 {
+    let ratio = effective_ratio(point).unwrap_or(1.0);
+    let linear = point.scale.abs() * ratio;
+    let Some(formula) = point.formula.as_deref().filter(|f| !f.trim().is_empty()) else {
+        return linear;
+    };
+    match formula_preset(formula) {
+        Some(FormulaPreset::Divide) if point.scale != 0.0 => ratio / point.scale.abs(),
+        Some(FormulaPreset::Power) if point.scale != 0.0 => {
+            let engineering = written / ratio;
+            let raw = reverse_formula_with_params(formula, engineering, point.scale, point.offset)
+                .unwrap_or(f64::NAN);
+            if raw.is_finite() {
+                let step = point.scale.abs() * raw.abs().powf(point.scale - 1.0) * ratio;
+                if step.is_finite() && step > 0.0 {
+                    return step;
+                }
+            }
+            linear
+        }
+        _ => linear,
+    }
 }
 
 fn effective_ratio(point: &PointConfig) -> Option<f64> {

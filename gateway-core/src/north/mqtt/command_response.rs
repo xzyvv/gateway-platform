@@ -41,6 +41,8 @@ pub(super) fn build_write_response(
             outcome: outcome.to_string(),
             value: result.value,
             message,
+            readback: result.readback,
+            verified: result.verified,
         });
     }
     let total = items.len();

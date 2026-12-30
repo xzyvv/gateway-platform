@@ -91,7 +91,7 @@ let tplMeterUserSet = false;
 /* 「添加点位」小表单的草稿：按模板 id 存。表单会随详情区重建（切模板 / 切页 / 保存），
    不存的话已填内容静默丢失 —— 实测填了名称再切模板回来就空了 */
 let tplAddDrafts = {};
-const TPL_ADD_FIELDS = ['tplPtKind','tplPtName','tplPtUnit','tplPtDesc','tplPtReg','tplPtAddr','tplPtType','tplPtScale','tplPtSrcs','tplPtExpr'];
+const TPL_ADD_FIELDS = ['tplPtKind','tplPtName','tplPtUnit','tplPtDesc','tplPtReg','tplPtAddr','tplPtType','tplPtScale','tplPtOffset','tplPtSrcs','tplPtExpr'];
 /* ---------- 取用 ---------- */
 function tplById(id){ return pointTemplates.find(t => t.id === id) || null; }
 /* 模板重名兜底：同名时追加「(2)」「(3)」…。导入同一份文件两次、或删掉中间模板后新建，
@@ -338,7 +338,8 @@ function tplPointsBlock(t){
       <td title="${escHtml(nameTitle)}">${p.virt ? '<span class="tag rw">虚拟</span>' : ''}${escHtml(p.name)}${p.desc ? `<div class="tpl-desc-sub">${escHtml(p.desc)}</div>` : ''}</td>
       <td class="tpl-mono" title="${escHtml(addr)}">${escHtml(addr)}</td>
       <td>${escHtml(p.type || (p.virt ? 'Float' : '—'))}</td>
-      <td>${escHtml(p.scale || '1')}</td>
+      <td>${escHtml(p.virt ? '—' : (p.scale === undefined || p.scale === '' ? '1' : p.scale))}</td>
+      <td>${escHtml(p.virt ? '—' : (p.offset === undefined || p.offset === '' ? '0' : p.offset))}</td>
       <td>${escHtml(p.unit || '—')}</td>
       <td class="tpl-erow-act">
         <button class="fp-lnk" data-tpedit="${i}" title="就地修改该点位">编辑</button>
@@ -352,9 +353,10 @@ function tplPointsBlock(t){
     ? '寄存器地址 / 公式'
     : (isNative ? (tplNativeAddrLabel(t.proto) + ' / 公式') : '数据标识 / 公式');
   return `
+    <div class="fp-hint tpl-conv-hint">换算口径：工程量 = 原始值 × 倍率 + 偏移量；虚拟点位按公式计算，电表再按单位乘 PT/CT 变比。</div>
     <div class="tpl-tblwrap">
       <table class="tpl-table">
-        <thead><tr><th>名称 / 说明</th><th>${escHtml(addrHead)}</th><th>类型</th><th>偏移（固定）</th><th>单位</th><th>操作</th></tr></thead>
+        <thead><tr><th>名称 / 说明</th><th>${escHtml(addrHead)}</th><th>类型</th><th>倍率</th><th>偏移量</th><th>单位</th><th>操作</th></tr></thead>
         <tbody>${rows}</tbody>
       </table>
     </div>`;
@@ -388,7 +390,10 @@ function tplEditRow(p, i, t){
       <td>${addrCell}</td>
       <td>${p.virt ? '<span class="tpl-mono">Float</span>'
         : `<select class="tpl-in" data-ek="type">${tplTypeSelectHtml(t.proto, p.type)}</select>`}</td>
-      <td><input class="tpl-in" data-ek="scale" value="${escHtml(p.scale || '1')}" /></td>
+      <td>${p.virt ? '<span class="tpl-mono">—</span>'
+        : `<input class="tpl-in" data-ek="scale" value="${escHtml(p.scale === undefined || p.scale === '' ? '1' : p.scale)}" placeholder="如 0.1" inputmode="decimal" title="换算倍率：工程量 = 原始值 × 倍率 + 偏移量" />`}</td>
+      <td>${p.virt ? '<span class="tpl-mono">—</span>'
+        : `<input class="tpl-in" data-ek="offset" value="${escHtml(p.offset === undefined || p.offset === '' ? '0' : p.offset)}" placeholder="如 0" inputmode="decimal" title="偏移量：倍率之后相加，可为负数" />`}</td>
       <td><input class="tpl-in" data-ek="unit" value="${escHtml(p.unit || '')}" placeholder="如 V" /></td>
       <td class="tpl-erow-act">
         <button class="fp-lnk" id="tplPtRowSave">保存</button>
@@ -410,6 +415,17 @@ function tplClearError(){
   const box = $('#tplErr');
   if(box) box.textContent = '';
 }
+/* 模板点位换算参数校验：倍率必须为非 0 有限数字，偏移量必须为有限数字（可为负数）；
+   与后端模板校验/展开口径一致，避免把非法值写进模板。 */
+function tplCheckScaleOffset(scaleRaw, offsetRaw, fScale, fOffset){
+  const scaleTxt = String(scaleRaw == null ? '' : scaleRaw).trim() || '1';
+  const offsetTxt = String(offsetRaw == null ? '' : offsetRaw).trim() || '0';
+  const sc = Number(scaleTxt);
+  if(!isFinite(sc) || sc === 0){ tplShowError('倍率必须是有限数字且不能为 0（如 0.1 / 1）', fScale); return null; }
+  const off = Number(offsetTxt);
+  if(!isFinite(off)){ tplShowError('偏移量必须是数字（可为负数，如 0 / -10）', fOffset); return null; }
+  return {scale: scaleTxt, offset: offsetTxt};
+}
 /* 行内编辑保存：校验口径与「添加点位」一致，查重时排除自身 */
 function tplSaveRow(i){
   const t = tplById(tplCur);
@@ -425,6 +441,8 @@ function tplSaveRow(i){
   }
   const unit = get('unit') || '—';
   const desc = get('desc');
+  const numPair = old.virt ? null : tplCheckScaleOffset(get('scale'), get('offset'), f('scale'), f('offset'));
+  if(!old.virt && !numPair) return;
   let p;
   if(old.virt){
     if(typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive()){
@@ -446,7 +464,7 @@ function tplSaveRow(i){
     const dup = t.points.some((x, j) => j !== i && !x.virt
       && String(x.addr || '').trim().toLowerCase() === addr.toLowerCase());
     if(dup){ tplShowError('模板里已有相同地址的点位（' + addr + '）', f('addr')); return; }
-    p = {name: name, addr: addr, type: get('type'), scale: get('scale') || '1', unit: unit, desc: desc};
+    p = {name: name, addr: addr, type: get('type'), scale: numPair.scale, offset: numPair.offset, unit: unit, desc: desc};
   }else if(t.proto === 'modbus'){
     const reg = get('reg') || old.reg;
     const raw = get('addr');
@@ -457,7 +475,7 @@ function tplSaveRow(i){
       && addrNum(x.addr) !== null && addrNum(x.addr) === addrNum(addr));
     if(dup){ tplShowError('模板里已有相同地址的点位（' + reg + ' ' + showAddr(addr) + '）', f('addr')); return; }
     p = {name: name, reg: reg, addr: addr, type: get('type') || old.type || 'Word',
-         scale: get('scale') || '1', unit: unit, desc: desc};
+         scale: numPair.scale, offset: numPair.offset, unit: unit, desc: desc};
   }else{
     const raw = get('di');
     if(!/^[0-9A-Fa-f]{1,14}H?$/.test(raw)){ tplShowError('数据标识 (DI)「' + raw + '」不合法：DL/T645 为 8 位、CJ/T188 为 4 或 14 位十六进制', f('di')); return; }
@@ -466,7 +484,7 @@ function tplSaveRow(i){
     if(t.points.some((x, j) => j !== i && !x.virt && tplNormDi(x.di, t.proto) === di)){
       tplShowError('模板里已有相同数据标识的点位（' + di + '）', f('di')); return;
     }
-    p = {name: name, di: di, type: get('type') || old.type || 'Word', scale: get('scale') || '1', unit: unit, desc: desc};
+    p = {name: name, di: di, type: get('type') || old.type || 'Word', scale: numPair.scale, offset: numPair.offset, unit: unit, desc: desc};
   }
   /* 保留原点位的运行时字段（由设备保存来的点位带 val / q 等，不因改地址丢掉） */
   const keep = {};
@@ -556,8 +574,10 @@ function tplPointForm(t){
       ${isModbus ? `<div class="fld"><label>寄存器类型</label><select id="tplPtReg">${REG_TYPES.map(r => `<option>${escHtml(r)}</option>`).join('')}</select></div>` : ''}
       <div class="fld"><label>${escHtml(addrLabel)}</label><input id="tplPtAddr" placeholder="${escHtml(addrPh)}" /></div>
       <div class="fld"><label>数据类型</label><select id="tplPtType">${tplTypeSelectHtml(t.proto, typeDefault)}</select></div>
-      <div class="fld"><label>偏移（固定）</label><input id="tplPtScale" value="1" /></div>
+      <div class="fld"><label>倍率</label><input id="tplPtScale" value="1" inputmode="decimal" placeholder="如 0.1" /></div>
+      <div class="fld"><label>偏移量</label><input id="tplPtOffset" value="0" inputmode="decimal" placeholder="如 0 / -10" /></div>
     </div>
+    <div class="fp-hint" data-tplkind="collect">换算口径：工程量 = 原始值 × 倍率 + 偏移量；电表再按单位乘 PT/CT 变比。</div>
     <div class="fp-frow" data-tplkind="virt">
       <div class="fld gw-flex-2"><label>源寄存器（逗号分隔的 5 位绝对地址）</label><input id="tplPtSrcs" placeholder="如 30064,30065" /></div>
       <div class="fld gw-flex-2"><label>计算公式</label><input id="tplPtExpr" placeholder="如 (R1*65536+R2)/1000" /></div>
@@ -595,7 +615,9 @@ function tplAddPointNow(){
     p = {name: name, virt: true, expr: expr, srcs: srcs, unit: unit, desc: desc};
   }else{
     const type = $('#tplPtType').value;
-    const scale = $('#tplPtScale').value.trim() || '1';
+    const numPair = tplCheckScaleOffset($('#tplPtScale').value, $('#tplPtOffset').value, $('#tplPtScale'), $('#tplPtOffset'));
+    if(!numPair) return;
+    const scale = numPair.scale, offset = numPair.offset;
     const raw = $('#tplPtAddr').value.trim();
     if(tplIsNativeProto(t.proto)){
       const err = tplNativeAddrError(t.proto, raw);
@@ -603,7 +625,7 @@ function tplAddPointNow(){
       if(t.points.some(x => !x.virt && String(x.addr || '').trim().toLowerCase() === raw.toLowerCase())){
         tplShowError('模板里已有相同地址的点位（' + raw + '）', $('#tplPtAddr')); return;
       }
-      p = {name: name, addr: raw, type: type, scale: scale, unit: unit, desc: desc};
+      p = {name: name, addr: raw, type: type, scale: scale, offset: offset, unit: unit, desc: desc};
     }else if(t.proto === 'modbus'){
       const reg = $('#tplPtReg').value;
       if(!raw){ tplShowError('请输入寄存器地址', $('#tplPtAddr')); return; }
@@ -611,7 +633,7 @@ function tplAddPointNow(){
       const addr = parseAddr(raw);
       const dupAddr = t.points.some(x => !x.virt && x.reg === reg && addrNum(x.addr) !== null && addrNum(x.addr) === addrNum(addr));
       if(dupAddr){ tplShowError('模板里已有相同地址的点位（' + reg + ' ' + showAddr(addr) + '）', $('#tplPtAddr')); return; }
-      p = {name: name, reg: reg, addr: addr, type: type, scale: scale, unit: unit, desc: desc};
+      p = {name: name, reg: reg, addr: addr, type: type, scale: scale, offset: offset, unit: unit, desc: desc};
     }else{
       if(!/^[0-9A-Fa-f]{1,14}H?$/.test(raw)){ tplShowError('数据标识 (DI)「' + raw + '」不合法：DL/T645 为 8 位、CJ/T188 为 4 或 14 位十六进制', $('#tplPtAddr')); return; }
       const di = tplNormDi(raw, t.proto);
@@ -619,7 +641,7 @@ function tplAddPointNow(){
       if(t.points.some(x => !x.virt && tplNormDi(x.di, t.proto) === di)){
         tplShowError('模板里已有相同数据标识的点位（' + di + '）', $('#tplPtAddr')); return;
       }
-      p = {name: name, di: di, type: type, scale: scale, unit: unit, desc: desc};
+      p = {name: name, di: di, type: type, scale: scale, offset: offset, unit: unit, desc: desc};
     }
   }
   t.points.push(p);
@@ -934,6 +956,11 @@ function tplNormPoint(tp, proto){
   const hadWord = tp && tp.word !== undefined && tp.word !== null && String(tp.word).trim() !== '';
   const p = normPoint(Object.assign({}, tp, {name: name}), proto);
   if(!p.name) return null;
+  /* 倍率与偏移量独立保留（offset 不转换进 scale）：非法倍率回落 1，非法偏移回落 0 */
+  const scN = Number(p.scale);
+  if(!isFinite(scN) || scN === 0) p.scale = '1';
+  const offN = Number(p.offset);
+  if(!isFinite(offN)) p.offset = '0';
   /* 模板点位未显式指定采集周期/字节序时，不把 normPoint 的固定默认固化进模板点位，
      否则套用设备时模板级 defaultInterval / defaultByteOrder 永远无法生效。 */
   if(!hadInterval) delete p.interval;

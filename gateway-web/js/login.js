@@ -62,6 +62,10 @@
   }
 
   async function logout(){
+    if(typeof gwConfirmPageLeave === 'function'){
+      const ok = await gwConfirmPageLeave('退出登录', {okText:'仍然退出', cancelText:'留在页面'});
+      if(!ok) return false;
+    }
     try{
       await GwApi.logout();
     }catch(e){

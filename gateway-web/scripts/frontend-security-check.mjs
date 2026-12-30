@@ -226,6 +226,17 @@ async function testApiClient() {
     });
   });
 
+  await checkAsync('api-client：readPoints 批量即时读取发送 ids', async () => {
+    sandbox.fetch = async (url, init) => {
+      lastFetch = { url, init };
+      return jsonResponse(200, { code: 0, message: 'success', data: { total: 2, succeeded: 2, failed: 0, results: [] } });
+    };
+    await GwApi.readPoints(['p1', 'p2']);
+    assert.equal(lastFetch.url, '/api/point-tools/read');
+    assert.equal(lastFetch.init.method, 'POST');
+    assert.deepEqual(JSON.parse(lastFetch.init.body), { ids: ['p1', 'p2'] });
+  });
+
   await checkAsync('api-client：401 清空内存会话并派发 gw:unauthorized（JSON / 文本 / 下载）', async () => {
     sandbox.fetch = async () => jsonResponse(401, { code: 8000, message: 'invalid api token' });
     await loginSession('csrf-exp');
@@ -1047,7 +1058,7 @@ function testDebtFixesRound2() {
     assert.ok(tu.includes('window.wbObjDirty = objDirty;') && tu.includes('window.wbConfirmDiscardObj = async function(action){'), '未暴露统一对象脏检查');
     const core = read('core.js');
     assert.ok(core.includes("wbConfirmDiscardObj('切换页面')"), '切页未确认对象表单');
-    assert.ok(core.includes("typeof drawerDirty === 'function' && drawerDirty()") && core.includes("typeof wbObjDirty === 'function' && wbObjDirty()"), 'beforeunload 仍漏掉抽屉/对象表单');
+    assert.ok(core.includes("typeof drawerDirty === 'function' && drawerDirty()") && core.includes("typeof wbObjDirty === 'function' && wbObjDirty()"), '离开/刷新脏检查仍漏掉抽屉/对象表单');
   });
 
   check('round2-9/10：保存失败不清空表单，配置响应为空/非 JSON 拒绝建模型', () => {
@@ -1220,7 +1231,7 @@ async function testDebtFixesRound3() {
   check('round3-12/13/14：CSV 导入清理 pendingPoint、PID 纳入脏检查并复用 checkPid 口径', () => {
     const cio = read('config-io.js');
     assert.ok(cio.includes("pendingPoint && pendingPoint.devId === devId") && cio.includes('discardPendingPoint();'), 'CSV 导入替换点表前未清理 pendingPoint');
-    assert.ok(cio.includes("'dWriteMin','dWriteMax','dPid']"), 'DRAWER_FIELDS 未包含 dPid');
+    assert.ok(cio.includes("'dWriteMin','dWriteMax','dVerifyReadback','dPid']"), 'DRAWER_FIELDS 未包含 dPid/dVerifyReadback');
     assert.ok(cio.includes('...adv,\n    txt(p.pid)') || /\.\.\.adv,\r?\n\s+txt\(p\.pid\)/.test(cio), '抽屉模型快照未比较 pid');
     assert.ok(cio.includes('const otherPids = new Set();') && cio.includes("!/^[A-Za-z0-9_-]{1,32}$/.test(pid) || /_S$/.test(pid)") && cio.includes('if(badFmt || dupGlobal)'), 'CSV 导入未按 checkPid 规则校验/规整 PID');
   });
@@ -1341,7 +1352,7 @@ async function testDebtFixesRound4() {
     assert.ok(lb.includes('state.writeGen = (state.writeGen || 0) + 1;') && lb.includes('const gen = state.writeGen;'), '写入弹窗缺少操作代际');
     assert.ok(lb.includes('if(gen !== state.writeGen) return;'), '写入/回读未校验弹窗代际');
     assert.ok(lb.includes('get hasPendingPush(){ return !!(state.pushTimer || state.pushing || state.pushQueued || state.pushFailed); }'), '未暴露待推送状态');
-    assert.ok(read('core.js').includes('GwLiveBridge.hasPendingPush === true'), 'beforeunload 未检查在途实时推送');
+    assert.ok(read('core.js').includes('GwLiveBridge.hasPendingPush === true'), '离开/刷新脏检查未检查在途实时推送');
   });
 
   await checkAsync('round4-4：概览诊断失败保留旧缓存并标记 attemptedAt/failed', async () => {
@@ -2580,7 +2591,11 @@ async function testSouthConfigFixes() {
     assert.equal(ctx.f({ code: 2000 }), 'io');
     assert.equal(ctx.f({}), 'timeout');
     const ops = read('live-bridge-ops.js');
-    assert.ok(ops.includes("updateModelPointFromRead(t.pid, { status: 'error', error: (e && e.message) || '读取失败', code: e && e.code })"), '读回请求异常时未同步点位 BAD 质量');
+    assert.ok(ops.includes("blockReason = '该点位使用了自定义计算公式") && ops.includes("blockReason = '虚拟点位不支持写入'"), '写值入口未提前拦截自定义公式/虚拟点位');
+    assert.ok(ops.includes('function formulaPresetReversible') && ops.includes('raw^scale+offset'), '公式点位可逆预设判定缺失');
+    assert.ok(ops.includes('function writeTypeInfo') && ops.includes('超出可写范围') && ops.includes('超出数据类型范围'), '写值弹窗未在前端预校验写入范围/数据类型范围');
+    assert.ok(ops.includes('item.verified') && ops.includes('写后校验') && ops.includes('读回值'), '写回执未展示后端写后校验/读回值');
+    assert.ok(!ops.includes('ptWriteReadback') && !ops.includes('writeReadbackMatches'), '前端写后读回选项未下沉到后端配置');
   });
 
   check('实时链路：后端稳定质量原因码不再一律显示为 timeout', () => {
@@ -4064,6 +4079,40 @@ await testForwardOptimizations();
 await testTemplateOps();
 testLiveMappingContracts();
 testSourceGuards();
+
+check('写后校验下沉：verify_readback 配置前后端贯通且前端不再提供写后读回选项', () => {
+  const html = fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');
+  const pd = read('point-drawer.js');
+  const cio = read('config-io.js');
+  const map = read('live-bridge-map.js');
+  const ser = read('live-bridge-serialize.js');
+  const ops = read('live-bridge-ops.js');
+  assert.ok(html.includes('id="dVerifyReadback"') && html.includes('写入后读回校验'), '点位属性缺少写入后读回校验配置');
+  assert.ok(!html.includes('ptWriteReadback'), '写弹窗仍保留前端写后读回选项');
+  assert.ok(pd.includes("verifyReadback") && cio.includes("dVerifyReadback") && cio.includes("verifyReadback"), '点位抽屉/配置导入未接入 verifyReadback');
+  assert.ok(map.includes("verifyReadback: p.verify_readback === true ? '1' : '0'"), '实时映射未还原 verify_readback');
+  assert.ok(ser.includes('pt.verify_readback'), '配置保存未序列化 verify_readback');
+  assert.ok(ops.includes('item.verified') && ops.includes('写后校验'), '写回执未展示后端写后校验结论');
+});
+
+check('离开确认：用站内自定义弹窗替代浏览器原生 beforeunload，覆盖刷新快捷键与退出登录', () => {
+  const core = read('core.js');
+  const login = read('login.js');
+  assert.ok(!core.includes("window.addEventListener('beforeunload'") && !core.includes('e.returnValue'), '仍保留浏览器原生 beforeunload 确认');
+  assert.ok(core.includes('function gwLeaveDirtyReasons') && core.includes('function gwConfirmPageLeave'), '缺少统一未保存原因/自定义离开确认');
+  assert.ok(core.includes("e.key === 'F5'") && core.includes("key === 'r'"), '未拦截 F5 / Ctrl+R 刷新快捷键');
+  assert.ok(core.includes('仍然刷新') && core.includes('留在页面') && core.includes('这些修改会丢失'), '自定义刷新确认文案缺少丢失后果说明');
+  assert.ok(login.includes("gwConfirmPageLeave('退出登录'"), '退出登录未走自定义未保存确认');
+});
+
+check('模板点位参数：倍率与偏移量分列编辑，导入保留 offset 且不再误标为偏移（固定）', () => {
+  const tpl = read('tpl.js');
+  assert.ok(!tpl.includes('偏移（固定）'), '模板页仍残留「偏移（固定）」误标');
+  assert.ok(tpl.includes('<th>倍率</th><th>偏移量</th>'), '模板点位表缺少倍率/偏移量两列');
+  assert.ok(tpl.includes('data-ek="offset"') && tpl.includes('id="tplPtOffset"'), '模板点位行内编辑/新增表单缺少偏移量输入');
+  assert.ok(tpl.includes('function tplCheckScaleOffset') && tpl.includes('倍率必须是有限数字且不能为 0'), '模板倍率/偏移量缺少校验');
+  assert.ok(tpl.includes('const offN = Number(p.offset)'), '模板导入归一化未保留 offset');
+});
 
 if (process.exitCode) {
   console.error(`\nFRONTEND SECURITY CHECK FAILED (${passed} passed)`);

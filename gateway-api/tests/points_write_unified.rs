@@ -474,6 +474,113 @@ async fn unified_write_multi_entry_logs_audit_per_item() {
 
 /// 单写：写结果未知，但读回值与写入值一致 → 判定写已生效，按成功返回
 #[tokio::test]
+async fn unified_write_verify_readback_marks_verified() {
+    let mut collectors: HashMap<String, Arc<dyn Collector>> = HashMap::new();
+    collectors.insert(
+        "bus0".to_string(),
+        Arc::new(
+            MockCollector::new("bus0")
+                .with_write_result(true)
+                .with_read_value(42.5),
+        ),
+    );
+    let state = mock_app_state_with_collectors(collectors);
+    let mut p = point("p1", "bus0");
+    p.verify_readback = true;
+    store(&state, p);
+    let app = build_router(state);
+    let res = app
+        .oneshot(write_req(
+            r#"{"writes":[{"id":"p1","value":42.5}]}"#,
+            Some(TOKEN),
+        ))
+        .await
+        .unwrap();
+
+    assert_eq!(res.status(), StatusCode::OK);
+    let v = body_json(res).await;
+    assert_eq!(v["code"], 0, "{v}");
+    assert_eq!(v["data"]["status"], "ok", "{v}");
+    assert_eq!(v["data"]["results"][0]["outcome"], "ok", "{v}");
+    assert_eq!(v["data"]["results"][0]["verified"], true, "{v}");
+    assert_eq!(v["data"]["results"][0]["readback"], 42.5, "{v}");
+}
+
+#[tokio::test]
+async fn unified_write_verify_readback_mismatch_becomes_uncertain() {
+    let mut collectors: HashMap<String, Arc<dyn Collector>> = HashMap::new();
+    collectors.insert(
+        "bus0".to_string(),
+        Arc::new(
+            MockCollector::new("bus0")
+                .with_write_result(true)
+                .with_read_value(40.0),
+        ),
+    );
+    let state = mock_app_state_with_collectors(collectors);
+    let mut p = point("p1", "bus0");
+    p.verify_readback = true;
+    store(&state, p);
+    let app = build_router(state);
+    let res = app
+        .oneshot(write_req(
+            r#"{"writes":[{"id":"p1","value":42.5}]}"#,
+            Some(TOKEN),
+        ))
+        .await
+        .unwrap();
+
+    let v = body_json(res).await;
+    // 单写校验未通过：保持 5102 结果未知语义（不假装成功、不自动重试）
+    assert_eq!(v["code"], 5102, "{v}");
+    let msg = v["message"].as_str().unwrap_or_default();
+    assert!(msg.contains("写后校验未通过"), "{msg}");
+    assert!(msg.contains("读回值 40"), "{msg}");
+}
+
+#[tokio::test]
+async fn unified_write_accepts_reversible_formula_preset_and_rejects_custom() {
+    let state = mock_app_state_with_collectors(collectors_bus0(true));
+    let mut p = point("p1", "bus0");
+    p.scale = 2.0;
+    p.offset = 5.0;
+    p.formula = Some("raw / scale + offset".into());
+    store(&state, p);
+    let app = build_router(state);
+    let res = app
+        .oneshot(write_req(
+            r#"{"writes":[{"id":"p1","value":25}]}"#,
+            Some(TOKEN),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(res.status(), StatusCode::OK, "可逆预设公式应允许写入");
+
+    let state = mock_app_state_with_collectors(collectors_bus0(true));
+    let mut p = point("p2", "bus0");
+    p.formula = Some("raw * 0.1 + offset".into());
+    store(&state, p);
+    let app = build_router(state);
+    let res = app
+        .oneshot(write_req(
+            r#"{"writes":[{"id":"p2","value":25}]}"#,
+            Some(TOKEN),
+        ))
+        .await
+        .unwrap();
+    assert_eq!(
+        res.status(),
+        StatusCode::BAD_REQUEST,
+        "自定义公式无法反推，仍应拒绝写入"
+    );
+    let v = body_json(res).await;
+    assert!(v["message"]
+        .as_str()
+        .unwrap_or_default()
+        .contains("自定义公式"));
+}
+
+#[tokio::test]
 async fn unified_write_single_entry_uncertain_readback_confirms_success() {
     let state = mock_app_state_with_collectors(collectors_bus0_uncertain_with_readback(42.5));
     store(&state, point("p1", "bus0"));

@@ -224,7 +224,8 @@
       alarmHi: (p.alarm_high === null || p.alarm_high === undefined) ? '' : String(p.alarm_high),
       alarmLo: (p.alarm_low === null || p.alarm_low === undefined) ? '' : String(p.alarm_low),
       writeMin: (p.write_min === null || p.write_min === undefined) ? '' : String(p.write_min),
-      writeMax: (p.write_max === null || p.write_max === undefined) ? '' : String(p.write_max)
+      writeMax: (p.write_max === null || p.write_max === undefined) ? '' : String(p.write_max),
+      verifyReadback: p.verify_readback === true ? '1' : '0'
     };
   }
 

@@ -30,6 +30,7 @@ fn ok_result(id: &str, value: f64) -> PointWriteResult {
         message: None,
         quality: None,
         readback: None,
+        verified: None,
         reject: None,
     }
 }

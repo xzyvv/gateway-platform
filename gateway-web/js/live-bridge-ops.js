@@ -19,12 +19,37 @@
     if(!p || !p.pid) return null;
     return { devKey: tr.dataset.dev, i: +tr.dataset.i, p: p };
   }
+  /* 写值数据类型范围（与后端 validate_write_value 的主要整数边界对齐；
+     64 位/浮点交给后端按精确类型范围校验，避免 JS Number 精度误判） */
+  function writeTypeInfo(dt){
+    const d = asText(dt || '').toLowerCase();
+    if(d === 'u16') return { label:'U16', min:0, max:65535 };
+    if(d === 'i16') return { label:'I16', min:-32768, max:32767 };
+    if(d === 'u32') return { label:'U32', min:0, max:4294967295 };
+    if(d === 'i32') return { label:'I32', min:-2147483648, max:2147483647 };
+    return null;
+  }
+  /* 公式预设可逆判定：与后端 engine::formula::formula_preset 同口径；
+     仅内置预设（线性/除法/指数/先偏移再乘）允许写入，自定义公式无法反推 */
+  function formulaPresetReversible(formula){
+    const compact = asText(formula || '').replace(/\s+/g, '');
+    if(!compact) return true;
+    return compact === 'raw*scale+offset' || compact === 'raw/scale+offset'
+      || compact === 'raw^scale+offset' || compact === '(raw+offset)*scale';
+  }
   function writeTargetOf(devKey, p){
     const pid = asText(p.pid);
     const raw = ((state.remoteCfg && state.remoteCfg.points) || []).find(x => x && asText(x.id) === pid) || null;
     const meta = deviceMeta[devKey] || {};
     const proto = asText(meta.proto || '');
     const protoWritable = protocolSupportsWrite(proto);
+    const formula = asText((raw && raw.formula) || p.formula || '').trim();
+    const isVirt = !!(p.virt || p._vp);
+    let blockReason = '';
+    if(!protoWritable) blockReason = '协议 ' + (proto || '') + ' 不支持写入';
+    else if(isVirt) blockReason = '虚拟点位不支持写入';
+    else if(formula && !formulaPresetReversible(formula)) blockReason = '该点位使用了自定义计算公式，无法反推原始值，不支持写入';
+    else if(p.perm !== 'rw' && p.perm !== 'w') blockReason = '该测点为只读点位，后端写入白名单不允许写入';
     return {
       pid: pid, devKey: devKey, name: asText(p.name || pid), addr: asText(p.addr || '—'),
       type: asText(p.type || '—'), reg: asText(p.reg || '—'),
@@ -32,10 +57,13 @@
       unit: (p.unit && p.unit !== '—') ? asText(p.unit) : '',
       proto: proto,
       protoWritable: protoWritable,
-      writable: (p.perm === 'rw' || p.perm === 'w') && protoWritable,
+      formula: formula,
+      isVirt: isVirt,
+      writable: !blockReason,
+      blockReason: blockReason,
+      dataType: asText((raw && raw.data_type) || p.rawType || ''),
       min: raw && raw.write_min !== null && raw.write_min !== undefined ? raw.write_min : null,
-      max: raw && raw.write_max !== null && raw.write_max !== undefined ? raw.write_max : null,
-      isVirt: !!p.virt
+      max: raw && raw.write_max !== null && raw.write_max !== undefined ? raw.write_max : null
     };
   }
   function openPointWriteModal(targets){
@@ -46,24 +74,19 @@
     const all = (targets || []).filter(t => t && t.pid);
     if(!all.length){ if(typeof toast === 'function') toast('请先在点位表中选中一个可写测点'); return; }
     if(all.length === 1 && !all[0].writable){
-      if(typeof toast === 'function'){
-        toast(all[0].protoWritable === false
-          ? ('协议 ' + (all[0].proto || '') + ' 不支持写入')
-          : '该测点为只读点位，后端写入白名单不允许写入');
-      }
+      if(typeof toast === 'function') toast(all[0].blockReason || '该测点不可写');
       return;
     }
-    const protoBlocked = all.filter(t => t.protoWritable === false);
-    if(protoBlocked.length && typeof toast === 'function'){
-      const names = Array.from(new Set(protoBlocked.map(t => t.proto || '未知协议'))).join('、');
-      toast('协议 ' + names + ' 不支持写入，已跳过 ' + protoBlocked.length + ' 个点位');
+    const blocked = all.filter(t => !t.writable);
+    if(blocked.length && typeof toast === 'function'){
+      const reasons = Array.from(new Set(blocked.map(t => t.blockReason || '不可写'))).slice(0, 2).join('；');
+      toast('已跳过 ' + blocked.length + ' 个不可写点位（' + reasons + '）');
     }
     const writable = all.filter(t => t.writable);
     if(!writable.length){
-      if(typeof toast === 'function' && !protoBlocked.length) toast('所选点位均为只读点位（后端写入白名单不允许写入）');
+      if(typeof toast === 'function' && !blocked.length) toast('所选点位均为只读点位（后端写入白名单不允许写入）');
       return;
     }
-    if(writable.length < all.length && !protoBlocked.length && typeof toast === 'function') toast('已跳过 ' + (all.length - writable.length) + ' 个只读点位');
     state.writeGen = (state.writeGen || 0) + 1;
     const subBtn = document.getElementById('ptWriteSubmit');
     if(subBtn){ subBtn.disabled = false; subBtn.textContent = '确认写入'; }
@@ -73,9 +96,11 @@
     if(note) note.textContent = '向网关下发真实写入（POST /api/point-tools/write）；写值受后端可写白名单与 write_min / write_max 范围约束。'
       + (writable.length > 1 ? ' 批写逐条独立生效、失败不回滚，结果见下方逐条回执。' : '');
     listDiv.innerHTML = writable.map((t, idx) => {
+      const ti = writeTypeInfo(t.dataType);
+      const typeRange = ti ? (ti.label + ': ' + ti.min + ' ~ ' + ti.max) : '';
       const range = (t.min !== null || t.max !== null)
         ? ((t.min !== null ? t.min : '-∞') + ' ~ ' + (t.max !== null ? t.max : '+∞'))
-        : '后端未限定（按寄存器数据类型范围）';
+        : (typeRange ? ('按数据类型范围（' + typeRange + '）') : '后端未限定（按寄存器数据类型范围）');
       return `<div class="pt-write-row" data-wid="${idx}">
         <div class="pt-write-meta">
           <span>点位 <b>${escText(t.name)}</b>（${escText(t.pid)}）</span>
@@ -120,10 +145,16 @@
     const val = (t && t.writeValue !== undefined) ? asText(t.writeValue)
       : (item && item.value !== undefined && item.value !== null ? asText(item.value) : '—');
     const msg = item ? asText(item.error || '') : '';
+    const rb = item && item.readback !== undefined && item.readback !== null ? fmtVal(item.readback) : '—';
+    let vTxt = '未启用';
+    let vCls = 'gw-c-94';
+    if(item && item.verified === true){ vTxt = '一致'; vCls = 'pt-res-ok'; }
+    else if(item && item.verified === false){ vTxt = '未通过'; vCls = 'pt-res-err'; }
     return `<tr><td>${escText(t.name)}<br><span class="gw-c-94">${escText(t.pid)}</span></td>`
       + `<td class="num">${escText(val)}</td>`
       + `<td class="${cls}">${escText(writeOutcomeText(item && item.outcome))}</td>`
-      + `<td>${escText(q)}</td><td>${escText(msg)}</td></tr>`;
+      + `<td>${escText(q)}</td><td class="num">${escText(rb)}</td>`
+      + `<td class="${vCls}">${escText(vTxt)}</td><td>${escText(msg)}</td></tr>`;
   }
   function readErrorReason(res){
     const code = Number(res && res.code);
@@ -183,12 +214,24 @@
         if(typeof toast === 'function') toast('第 ' + (i + 1) + ' 行「' + targets[i].name + '」请输入合法数字');
         return;
       }
+      const t = targets[i];
+      if((t.min !== null && num < Number(t.min)) || (t.max !== null && num > Number(t.max))){
+        if(inp){ inp.classList.add('bad'); inp.focus(); }
+        const rng = (t.min !== null ? t.min : '-∞') + ' ~ ' + (t.max !== null ? t.max : '+∞');
+        if(typeof toast === 'function') toast('第 ' + (i + 1) + ' 行「' + t.name + '」超出可写范围（' + rng + '）');
+        return;
+      }
+      const ti = writeTypeInfo(t.dataType);
+      if(ti && (num < ti.min || num > ti.max)){
+        if(inp){ inp.classList.add('bad'); inp.focus(); }
+        if(typeof toast === 'function') toast('第 ' + (i + 1) + ' 行「' + t.name + '」超出数据类型范围（' + ti.label + ': ' + ti.min + ' ~ ' + ti.max + '）');
+        return;
+      }
       if(inp) inp.classList.remove('bad');
       targets[i].writeValue = num;
       writes.push({ id: targets[i].pid, value: num });
     }
     const operator = ((document.getElementById('ptWriteOperator') || {}).value || '').trim() || 'web-ui';
-    const readback = ((document.getElementById('ptWriteReadback') || {}).value || '1') === '1';
     const key = pendingWriteKey(writes, operator);
     if(btn){ btn.disabled = true; btn.textContent = '写入中…'; }
     if(resDiv) resDiv.innerHTML = '<div class="fp-hint">正在向网关下发写入请求…</div>';
@@ -206,12 +249,15 @@
       const okN = res && typeof res.succeeded === 'number' ? res.succeeded : resultItems.filter(x => x.status === 'ok').length;
       const failN = res && typeof res.failed === 'number' ? res.failed : (resultItems.length - okN);
       const uncN = res && typeof res.uncertain === 'number' ? res.uncertain : 0;
+      const verifyN = resultItems.filter(x => x && x.verified === true).length;
+      const verifyFailN = resultItems.filter(x => x && x.verified === false).length;
       /* 全部成功 / 全部明确失败（后端不缓存）才结束本次幂等键；部分成功或含结果未知时保留 key，
          相同内容再次提交由服务端重放首次回执，不会把已成功的条目重复下发 */
       let html = `<div class="gw-write-summary"><b>写入回执：</b>成功 ${okN} 条`
         + (failN ? `，未确认 ${failN} 条` : '') + (uncN ? `（其中结果未知 ${uncN} 条，禁止盲目重试，请先读回核实）` : '')
+        + (verifyN || verifyFailN ? `，写后校验通过 ${verifyN} 条` + (verifyFailN ? `、未通过 ${verifyFailN} 条` : '') : '')
         + (res && res.retryable === true ? '，本次可安全重试' : '') + '</div>'
-        + '<div class="pt-table-wrap"><table class="pt-table"><thead><tr><th>点位</th><th>目标值</th><th>结果</th><th>质量</th><th>说明</th></tr></thead><tbody>'
+        + '<div class="pt-table-wrap"><table class="pt-table"><thead><tr><th>点位</th><th>目标值</th><th>结果</th><th>质量</th><th>读回值</th><th>写后校验</th><th>说明</th></tr></thead><tbody>'
         + targets.map((t, i) => writeResultRowHtml(t, resultItems[i])).join('')
         + '</tbody></table></div>';
       if(resDiv) resDiv.innerHTML = html;
@@ -228,7 +274,6 @@
       const categoryText = (err && err.categoryText) || '';
       const retryable = !!(err && err.retryable === true) && !uncertain;
       const detailText = (err && err.detailText) || '';
-      /* 失败 / 未知同样进入自动读回，帮助现场确认设备当前真实值 */
       resultItems = targets.map(t => ({
         point_id: t.pid, status: 'error', outcome: uncertain ? 'uncertain' : 'failed', error: msg
       }));
@@ -246,41 +291,6 @@
       if(typeof toast === 'function') toast(uncertain
         ? (transportUnknown ? '请求超时/网络中断：写入结果未知，禁止盲目重试，请先读回核实' : '写入结果未知（5102），禁止盲目重试，请先读回核实')
         : ('写入失败：' + msg + (retryable ? '（可重试）' : '')));
-    }
-    if(readback && resultItems){
-      if(gen !== state.writeGen) return;
-      if(resDiv) resDiv.insertAdjacentHTML('beforeend', '<div class="fp-hint gw-mt8">正在读回核实（GET /api/points/:id/read）…</div>');
-      const rbRows = [];
-      for(const t of targets){
-        if(gen !== state.writeGen) return;
-        try{
-          const r = await GwApi.readPoint(t.pid);
-          if(gen !== state.writeGen) return;
-          updateModelPointFromRead(t.pid, r);
-          rbRows.push({ t: t, r: r });
-        }catch(e){
-          if(gen !== state.writeGen) return;
-          /* 读回请求本身失败（网络/HTTP 错误）也必须把模型质量置为 BAD，
-             否则点位会继续显示旧的 GOOD 值与质量，误导操作员判断写入结果。 */
-          updateModelPointFromRead(t.pid, { status: 'error', error: (e && e.message) || '读取失败', code: e && e.code });
-          rbRows.push({ t: t, r: { status: 'error', error: (e && e.message) || '读取失败' } });
-        }
-      }
-      if(gen !== state.writeGen) return;
-      if(resDiv){
-        const box = resDiv.querySelector('.fp-hint:last-child');
-        if(box) box.remove();
-        resDiv.insertAdjacentHTML('beforeend',
-          '<div class="gw-rb-title"><b>读回核实：</b></div>'
-          + '<div class="pt-table-wrap gw-mt4"><table class="pt-table"><thead><tr><th>点位</th><th>读回值</th><th>质量</th><th>说明</th></tr></thead><tbody>'
-          + rbRows.map(o => {
-            const ok = o.r && o.r.status === 'ok';
-            return `<tr><td>${escText(o.t.name)}<br><span class="gw-c-94">${escText(o.t.pid)}</span></td>`
-              + `<td class="num">${ok ? escText(fmtVal(o.r.value)) : '—'}</td>`
-              + `<td class="${ok ? 'pt-res-ok' : 'pt-res-err'}">${ok ? escText(asText(o.r.quality || 'good')) : 'BAD'}</td>`
-              + `<td>${ok ? '' : escText(asText(o.r && o.r.error))}</td></tr>`;
-          }).join('') + '</tbody></table></div>');
-      }
     }
     if(gen !== state.writeGen) return;
     if(btn){ btn.disabled = false; btn.textContent = '确认写入'; }

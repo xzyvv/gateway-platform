@@ -148,8 +148,11 @@ pub struct PointWriteResult {
     pub message: Option<String>,
     /// 下发失败时映射出的质量码（被拒写为 `None`）。
     pub quality: Option<Quality>,
-    /// 写结果未知且读回成功时的实际读回值（供操作员判断）。
+    /// 写后读回校验 / 结果未知读回成功时的实际读回值（供操作员判断）。
     pub readback: Option<f64>,
+    /// 写后校验结论：`None` 未启用写后校验；`Some(true)` 读回一致；
+    /// `Some(false)` 已尝试校验但读回不一致或读回失败（结果升级为 `Uncertain`）。
+    pub verified: Option<bool>,
     /// 非空表示连下发都没有发生（点位不存在 / 不可写 / 越界 / 无 collector）。
     pub reject: Option<RejectReason>,
 }
@@ -181,6 +184,7 @@ impl PointWriteResult {
             message: Some(message.into()),
             quality: None,
             readback: None,
+            verified: None,
             reject: Some(reason),
         }
     }

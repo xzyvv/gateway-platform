@@ -146,6 +146,7 @@
 /* 点位模板：模板详情里的点位表 + 工作台「从模板导入」弹窗列表 */
 .tpl-tblwrap{border:1px solid var(--line);border-radius:6px}
 .tpl-table{min-width:820px}
+.tpl-conv-hint{margin-bottom:6px}
 .tpl-table td{vertical-align:middle}
 .tpl-table .tpl-mono{font-family:Consolas,monospace;font-size:12px;color:#334155}
 /* 说明并入名称单元格第二行：宽屏不再单独占一列，窄屏也不需要隐藏可编辑字段 */
@@ -230,15 +231,16 @@
 }
 /* 单层滚动：取消表格内滚，只滚整页；表头吸在页面滚动容器顶部，长表后半段仍能对上列名 */
 .tpl-table thead th{position:sticky;top:0;z-index:1;background:#fff}
-/* 说明已并入名称单元格，窄屏不再隐藏任何列；6 列按比例固定，避免横向滚动 */
+/* 说明已并入名称单元格，窄屏不再隐藏任何列；7 列按比例固定，避免横向滚动 */
 @media (max-width:1360px){
   .tpl-table{min-width:0;width:100%;table-layout:fixed}
-  .tpl-table th:nth-child(1){width:24%}
-  .tpl-table th:nth-child(2){width:28%}
-  .tpl-table th:nth-child(3){width:11%}
-  .tpl-table th:nth-child(4){width:15%}
-  .tpl-table th:nth-child(5){width:8%}
-  .tpl-table th:nth-child(6){width:14%}
+  .tpl-table th:nth-child(1){width:22%}
+  .tpl-table th:nth-child(2){width:24%}
+  .tpl-table th:nth-child(3){width:10%}
+  .tpl-table th:nth-child(4){width:10%}
+  .tpl-table th:nth-child(5){width:10%}
+  .tpl-table th:nth-child(6){width:8%}
+  .tpl-table th:nth-child(7){width:16%}
   .tpl-table td{white-space:normal;word-break:break-word}
   /* 地址 / 公式列：`(R1*65536+R2)/1000` 这类没有空格的串需要任意位置断行，
      否则固定列宽下会压到「类型」列上 */

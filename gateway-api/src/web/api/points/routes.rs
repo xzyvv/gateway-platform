@@ -12,6 +12,7 @@
 //!
 //! 点位工具（批量写 / 虚拟点位 / 批量偏移 / 克隆 / 查找替换）：
 //! - POST   /api/point-tools/write                    -> points_write_unified（唯一写入口）
+//! - POST   /api/point-tools/read                     -> points_read_batch（批量即时读取）
 //! - GET    /api/point-tools/virtual                  -> list_virtual_points
 //! - POST   /api/point-tools/virtual                  -> create_virtual_point
 //! - PUT    /api/point-tools/virtual/{id}             -> update_virtual_point
@@ -67,7 +68,7 @@ use axum::{
     Router,
 };
 
-use super::{point_read_now, points_write_unified};
+use super::{point_read_now, points_read_batch, points_write_unified};
 // CRUD handler 来自 `config`，批量/虚拟点位 handler 来自 `points_ops`，
 // 均由 `web::api` 扁平重导出（见 `web/api/mod.rs`）。
 use crate::web::api::{
@@ -106,6 +107,7 @@ pub fn points_routes(state: Arc<AppState>) -> Router<Arc<AppState>> {
     // === 即时读取 / 批量读写（原 points 路由组，写层统一 require_auth）===
     let live = Router::new()
         .route("/api/points/:id/read", get(point_read_now))
+        .route("/api/point-tools/read", post(points_read_batch))
         .route("/api/point-tools/write", post(points_write_unified))
         .route_layer(from_fn_with_state(state.clone(), require_auth));
 
