@@ -280,9 +280,17 @@ pub(crate) async fn run_serial_bus_task(
             timeout_ms,
             priority,
             retry_allowed,
+            debug_deadline,
             frame_sent,
             ..
         } = tx;
+        // B8：调试读在真正发送前再次检查截止时间；过期（含排队耗尽预算）不再占用总线。
+        if let Some(deadline) = debug_deadline {
+            if std::time::Instant::now() >= deadline || response_tx.is_closed() {
+                let _ = response_tx.send(Err(CollectorError::Timeout(Duration::ZERO)));
+                continue;
+            }
+        }
         // 写事务 = 控制优先级且禁止重发；调试读同样 retry_allowed=false，
         // 但优先级为 Debug，不得被当成写事务上报 WriteUncertain。
         let is_write = !retry_allowed && priority == super::BusPriority::Control;

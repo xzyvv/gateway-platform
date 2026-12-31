@@ -147,6 +147,7 @@ fn submit_txn(tx: &mpsc::Sender<BusTransaction>) -> JoinHandle<Result<Vec<u8>, C
             enqueued_at: std::time::Instant::now(),
             priority: crate::south::bus::BusPriority::Normal,
             retry_allowed: true,
+            debug_deadline: None,
             frame_sent: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
         .await
@@ -375,6 +376,7 @@ fn submit_custom(
             enqueued_at: std::time::Instant::now(),
             priority: crate::south::bus::BusPriority::Normal,
             retry_allowed: true,
+            debug_deadline: None,
             frame_sent: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
         })
         .await
@@ -658,6 +660,7 @@ async fn reload_does_not_duplicate_inflight_tcp_write() {
                 enqueued_at: std::time::Instant::now(),
                 priority: crate::south::bus::BusPriority::Control,
                 retry_allowed: false,
+                debug_deadline: None,
                 frame_sent: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
             })
             .await

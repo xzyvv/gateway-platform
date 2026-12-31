@@ -334,6 +334,16 @@ pub(crate) async fn bus_task_tcp(
             // 不能当成写事务上报 WriteUncertain 或标记 frame_sent。
             let is_write = !tx.retry_allowed && tx.priority == super::BusPriority::Control;
             let is_debug = tx.priority == super::BusPriority::Debug;
+            let debug_deadline = tx.debug_deadline;
+            // B8：调试读在提交前检查截止时间；过期不再提交占用连接池槽位。
+            if let Some(deadline) = debug_deadline {
+                if std::time::Instant::now() >= deadline || tx.response_tx.is_closed() {
+                    let _ = tx
+                        .response_tx
+                        .send(Err(CollectorError::Timeout(std::time::Duration::ZERO)));
+                    return;
+                }
+            }
             let frame_sent = Arc::clone(&tx.frame_sent);
             let mut responder = TxnResponder {
                 response_tx: Some(tx.response_tx),
@@ -368,6 +378,13 @@ pub(crate) async fn bus_task_tcp(
             let is_control = tx.priority == super::BusPriority::Control;
             let mut attempt: u32 = 0;
             loop {
+                // B8：调试读重试循环前（以及池满等待前后）再次核对截止时间。
+                if let Some(deadline) = debug_deadline {
+                    if std::time::Instant::now() >= deadline {
+                        responder.respond(Err(CollectorError::Timeout(std::time::Duration::ZERO)));
+                        return;
+                    }
+                }
                 // frame_sent 由 pool 在即将真正写 socket 前置位：池满等待/构造帧阶段
                 // 被取消时确定未下发，不能被 TxnResponder 误报 WriteUncertain。
                 match pool

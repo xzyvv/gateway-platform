@@ -207,6 +207,7 @@ async fn stale_transaction_is_skipped_and_not_written() {
             enqueued_at: std::time::Instant::now(),
             priority: BusPriority::Normal,
             retry_allowed: true,
+            debug_deadline: None,
             frame_sent: Arc::new(AtomicBool::new(false)),
         })
         .await
@@ -239,6 +240,7 @@ async fn stale_transaction_is_skipped_and_not_written() {
             enqueued_at: std::time::Instant::now(),
             priority: BusPriority::Normal,
             retry_allowed: true,
+            debug_deadline: None,
             frame_sent: Arc::new(AtomicBool::new(false)),
         })
         .await
@@ -358,6 +360,7 @@ async fn control_transaction_is_served_before_queued_normal_transaction() {
                 enqueued_at: std::time::Instant::now(),
                 priority,
                 retry_allowed: true,
+                debug_deadline: None,
                 frame_sent: Arc::new(AtomicBool::new(false)),
             };
             sender.clone().try_send(msg).expect("enqueue");
@@ -446,6 +449,7 @@ async fn debug_transaction_is_served_after_queued_normal_transaction() {
                 enqueued_at: std::time::Instant::now(),
                 priority,
                 retry_allowed: true,
+                debug_deadline: None,
                 frame_sent: Arc::new(AtomicBool::new(false)),
             };
             sender.clone().try_send(msg).expect("enqueue");
@@ -511,14 +515,70 @@ async fn debug_read_scope_disables_bus_retry() {
     );
     let frame = vec![0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0x84, 0x0A];
     let result =
-        crate::engine::priority::with_debug_read(async { bm.transaction(frame, Some(1)).await })
-            .await;
+        crate::engine::priority::with_debug_read(std::time::Duration::from_secs(5), async {
+            bm.transaction(frame, Some(1)).await
+        })
+        .await;
     assert!(result.is_err(), "设备静默时调试读应失败");
     tokio::time::sleep(std::time::Duration::from_millis(150)).await;
     assert_eq!(
         frames.lock().expect("port frames mutex poisoned").len(),
         1,
         "调试读不得按 retry_count 自动重发"
+    );
+}
+
+/// B8：调试读单次尝试超时被裁剪到剩余预算，过期事务不再下发占用总线。
+#[tokio::test]
+async fn debug_read_deadline_clamps_attempt_timeout_and_drops_expired() {
+    let frames = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let bus = BusConfig {
+        port_name: "bus_debug_deadline".into(),
+        timeout_ms: 5000,
+        retry_count: Some(0),
+        retry_delay_ms: Some(10),
+        ..Default::default()
+    };
+    let metrics = Arc::new(crate::engine::metrics::Metrics::new());
+    let bm = BusManager::spawn_with(
+        &bus,
+        Some(SerialHandle::from_stream(FrameLogPort {
+            frames: frames.clone(),
+        })),
+        metrics,
+        crate::south::bus::transport::BusDeps::production(),
+    );
+    let frame = vec![0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0x84, 0x0A];
+
+    let started = std::time::Instant::now();
+    let result =
+        crate::engine::priority::with_debug_read(std::time::Duration::from_millis(120), async {
+            bm.transaction(frame.clone(), Some(1)).await
+        })
+        .await;
+    assert!(result.is_err(), "预算耗尽时调试读应失败");
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(1),
+        "调试读尝试超时未被裁剪到预算内，实际耗时 {:?}",
+        started.elapsed()
+    );
+    assert_eq!(
+        frames.lock().expect("port frames mutex poisoned").len(),
+        1,
+        "预算内的调试读应下发一次"
+    );
+
+    let expired = crate::engine::priority::with_debug_read(std::time::Duration::ZERO, async {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        bm.transaction(frame, Some(1)).await
+    })
+    .await;
+    assert!(expired.is_err(), "过期调试读应直接失败");
+    tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+    assert_eq!(
+        frames.lock().expect("port frames mutex poisoned").len(),
+        1,
+        "过期调试读不得再下发到总线"
     );
 }
 

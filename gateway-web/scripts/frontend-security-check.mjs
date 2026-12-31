@@ -4169,9 +4169,12 @@ check('调试读/采集控制边界修复：冻结缓存清理、A4 读回口径
   assert.ok(rl.includes('M.stopPolling()') && rl.includes('M.startPolling()'), '实时刷新开关未联动启停轮询');
   assert.ok(ov.includes("typeof runtime !== 'undefined' && runtime.refresh === false"), '冻结期间概览自动刷新未跳过');
   assert.ok(ops.includes('backendVerify') && ops.includes('verifyEl.disabled = backendVerifyAll'), 'A4 未按后端 verify_readback 禁用/说明前端校验');
+  assert.ok(ops.includes('rawScaleOk') && ops.includes('pScaleOk') && ops.includes('ratio: ratio'), 'A4 容差未对模板展开点位回退到模型 scale/offset/ratio');
   assert.ok(ops.includes('已合并为最新一次读取并排队等待') && ops.includes('已排队等待执行'), '调试读排队与合并提示未区分');
   assert.ok(ops.includes('clearTimeout(timer)'), 'getBusLoadQuick 超时计时器未清理');
   assert.ok(rl.includes('恢复全部暂停总线采集') && rl.includes('await gwConfirm'), '恢复采集缺少总线列表与确认');
+  assert.ok(lb.includes('const gen = state.sessionGen') && lb.includes('busyToken') && lb.includes('gen !== state.sessionGen'), '采集控制缺少会话代际保护/互斥令牌');
+  assert.ok(lb.includes('state.runtimeBusy = false') && lb.includes('runtime.busy = false'), '退出清理未复位采集控制忙碌状态');
   const html = fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');
   assert.ok(html.includes('已配置 verify_readback 的点位由后端自动校验'), '写弹窗未说明后端 verify_readback 语义');
 });

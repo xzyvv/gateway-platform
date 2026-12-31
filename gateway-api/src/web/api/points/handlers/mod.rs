@@ -36,10 +36,11 @@ pub async fn point_read_now(
     // 手动调试读（B7/B8）：低优先级、不重试、硬预算截止（≤15s）。
     // 作用域内总线事务自动降级到 Debug 通道并关闭重试，外层超时保证 HTTP 不长期挂起。
     let budget = collector.debug_read_budget_for(std::slice::from_ref(&point));
-    let read_result =
-        with_debug_read(async { tokio::time::timeout(budget, collector.read(&point)).await })
-            .await
-            .unwrap_or(Err(CollectorError::Timeout(budget)));
+    let read_result = with_debug_read(budget, async {
+        tokio::time::timeout(budget, collector.read(&point)).await
+    })
+    .await
+    .unwrap_or(Err(CollectorError::Timeout(budget)));
     match read_result {
         Ok(dp) => Ok(Json(serde_json::json!({
             "status": "ok",
@@ -143,7 +144,7 @@ pub async fn points_read_batch(
             continue;
         }
         let budget = collector.debug_read_budget_for(&points).min(remaining);
-        match with_debug_read(async {
+        match with_debug_read(budget, async {
             tokio::time::timeout(budget, collector.read_batch(&points)).await
         })
         .await

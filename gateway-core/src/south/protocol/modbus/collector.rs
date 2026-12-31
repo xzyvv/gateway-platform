@@ -351,7 +351,12 @@ impl ModbusCollector {
                 // 保持 RS485 半双工的物理串行化。
                 // P0-1：用 read_concurrency（总容量 − 写保留槽）而不是 max_concurrency，
                 // 与 TransactionPool 的普通事务准入上限保持一致；否则多开的并发必然拿到 Busy。
-                let concurrency = self.bus.read_concurrency().max(1);
+                // B7/B8：手动调试读串行提交，避免 TCP 批量读同时占满普通读槽位挤占采集。
+                let concurrency = if crate::engine::priority::in_debug_read() {
+                    1
+                } else {
+                    self.bus.read_concurrency().max(1)
+                };
                 let outcomes = run_batches(
                     &batches,
                     concurrency,
@@ -424,7 +429,12 @@ impl ModbusCollector {
                 // Bug 217: 同线圈分支——受控并发提交，让 tcp_concurrent 真正生效。
                 // P0-1：用 read_concurrency（总容量 − 写保留槽）而不是 max_concurrency，
                 // 与 TransactionPool 的普通事务准入上限保持一致；否则多开的并发必然拿到 Busy。
-                let concurrency = self.bus.read_concurrency().max(1);
+                // B7/B8：手动调试读串行提交，避免 TCP 批量读同时占满普通读槽位挤占采集。
+                let concurrency = if crate::engine::priority::in_debug_read() {
+                    1
+                } else {
+                    self.bus.read_concurrency().max(1)
+                };
                 let outcomes = run_batches(
                     &batches,
                     concurrency,

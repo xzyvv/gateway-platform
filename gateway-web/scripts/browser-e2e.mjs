@@ -371,6 +371,22 @@ async function runTests(cdp) {
     if (limiter.busy !== 'false') throw new Error('队列清空后按钮仍处于忙碌态');
   });
 
+  /* 1b. A4 容差：模板展开点位 raw 为空时回退到点位模型 scale/offset/ct/pt */
+  const templateTol = await evalJs(`(function(){
+    window.__GwLiveState.remoteCfg = { points: [] };
+    var t = window.__GwLiveOps.writeTargetOf('dev1', {
+      pid: 'tp1', name: 'TP1', perm: 'rw', formula: 'raw*scale+offset', rawType: 'u16',
+      scale: '0.1', offset: '0', ct: '20', pt: '1', unit: 'kwh', verifyReadback: '0'
+    });
+    return { scale: t.scale, offset: t.offset, ratio: t.ratio, backendVerify: t.backendVerify };
+  })()`);
+  check('浏览器 A4 容差：模板展开点位回退模型 scale/offset/ratio', () => {
+    if (templateTol.scale !== 0.1) throw new Error('模板点位 scale 回退错误：' + templateTol.scale);
+    if (templateTol.offset !== 0) throw new Error('模板点位 offset 回退错误：' + templateTol.offset);
+    if (templateTol.ratio !== 20) throw new Error('模板点位 CT/PT 变比回退错误：' + templateTol.ratio);
+    if (templateTol.backendVerify !== false) throw new Error('模板点位 verify_readback 判定错误');
+  });
+
   /* 2. 冻结恢复：旧缓存不覆盖手动读取，正常缓存恢复生效，冻结期不启动轮询 */
   const frozen = await evalJs(`(async function(){
     var st = window.__GwLiveState;
@@ -455,10 +471,24 @@ async function runTests(cdp) {
     await window.GwLiveBridge.runtimeAction('collect');
     window.GwApi.getPausedBuses = origGetPaused;
     var fallbackPaused = Array.from(st.pausedBuses).sort();
+
+    /* 会话切换：旧 runtimeAction 在途时登出/重登，不得回写新会话的暂停集合 */
+    st.pausedBuses = new Set(['bus1', 'bus2']);
+    window.runtime.collect = false;
+    e.resumeCalls.length = 0; e.resumeFail = new Set(); e.resumeDelayMs = 40;
+    var oldRun = window.GwLiveBridge.runtimeAction('collect');
+    await new Promise(function(r){ setTimeout(r, 5); });
+    st.sessionGen = (st.sessionGen || 0) + 1;
+    st.pausedBuses = new Set(['bus2']);
+    await oldRun;
+    e.resumeDelayMs = 0;
+    var pausedAfterSessionSwitch = Array.from(st.pausedBuses).sort();
+    var busyAfterSessionSwitch = window.runtime.busy;
     return {
       pausedAfterCollect: pausedAfterCollect, busyAfterCollect: busyAfterCollect,
       resumeCount: resumeCount, partialToast: partialToast, partialLog: partialLog,
-      pausedAfterStop: pausedAfterStop, stopToast: stopToast, fallbackPaused: fallbackPaused
+      pausedAfterStop: pausedAfterStop, stopToast: stopToast, fallbackPaused: fallbackPaused,
+      pausedAfterSessionSwitch: pausedAfterSessionSwitch, busyAfterSessionSwitch: busyAfterSessionSwitch
     };
   })()`);
   check('浏览器采集控制：在途互斥、部分失败提示、失败回退集合准确', () => {
@@ -470,6 +500,8 @@ async function runTests(cdp) {
     if (JSON.stringify(collect.pausedAfterStop) !== JSON.stringify(['bus1'])) throw new Error('暂停部分失败后暂停集合不准确：' + JSON.stringify(collect.pausedAfterStop));
     if (!collect.stopToast.length) throw new Error('暂停采集部分失败未 toast 提示');
     if (JSON.stringify(collect.fallbackPaused) !== JSON.stringify(['bus2'])) throw new Error('fresh 拉取失败时本地推算不准确：' + JSON.stringify(collect.fallbackPaused));
+    if (JSON.stringify(collect.pausedAfterSessionSwitch) !== JSON.stringify(['bus2'])) throw new Error('旧会话 runtimeAction 污染了新会话暂停集合：' + JSON.stringify(collect.pausedAfterSessionSwitch));
+    if (collect.busyAfterSessionSwitch !== false) throw new Error('旧会话收尾后 busy 未复位');
   });
 
   check('浏览器运行期无未捕获异常 / console.error', () => {

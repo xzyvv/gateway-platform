@@ -89,6 +89,16 @@
     const proto = asText(meta.proto || '');
     const protoWritable = protocolSupportsWrite(proto);
     const formula = asText((raw && raw.formula) || p.formula || '').trim();
+    const rawScaleOk = !!(raw && raw.scale !== null && raw.scale !== undefined && String(raw.scale).trim() !== '' && isFinite(Number(raw.scale)));
+    const pScaleOk = p.scale !== null && p.scale !== undefined && String(p.scale).trim() !== '' && isFinite(Number(p.scale));
+    const rawOffsetOk = !!(raw && raw.offset !== null && raw.offset !== undefined && String(raw.offset).trim() !== '' && isFinite(Number(raw.offset)));
+    const pOffsetOk = p.offset !== null && p.offset !== undefined && String(p.offset).trim() !== '' && isFinite(Number(p.offset));
+    const scale = rawScaleOk ? Number(raw.scale) : (pScaleOk ? Number(p.scale) : 1);
+    const offset = rawOffsetOk ? Number(raw.offset) : (pOffsetOk ? Number(p.offset) : 0);
+    /* 模板展开点位不在 config.points 中（raw 为空）：回退到点位模型字段，
+       保持与后端 readback_quant_step_at 相同的量化容差口径 */
+    const ratio = raw ? pointRatioOf(raw)
+      : pointRatioOf({ ct_ratio: p.ct, pt_ratio: p.pt, unit: (p.unit && p.unit !== '—') ? p.unit : '' });
     const isVirt = !!(p.virt || p._vp);
     let blockReason = '';
     if(!protoWritable) blockReason = '协议 ' + (proto || '') + ' 不支持写入';
@@ -106,9 +116,9 @@
       isVirt: isVirt,
       writable: !blockReason,
       blockReason: blockReason,
-      scale: (raw && raw.scale !== null && raw.scale !== undefined && isFinite(Number(raw.scale))) ? Number(raw.scale) : 1,
-      offset: (raw && raw.offset !== null && raw.offset !== undefined && isFinite(Number(raw.offset))) ? Number(raw.offset) : 0,
-      ratio: pointRatioOf(raw),
+      scale: scale,
+      offset: offset,
+      ratio: ratio,
       backendVerify: !!((raw && raw.verify_readback === true) || p.verifyReadback === '1' || p.verifyReadback === true),
       dataType: asText((raw && raw.data_type) || p.rawType || ''),
       min: raw && raw.write_min !== null && raw.write_min !== undefined ? raw.write_min : null,

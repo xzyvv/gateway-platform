@@ -151,6 +151,8 @@ pub struct BusTransaction {
     /// 写路径失败时改为上报 [`CollectorError::WriteUncertain`]，把「可能已生效」
     /// 显式交给调用方判断，而不是由系统自作主张重发。
     pub retry_allowed: bool,
+    /// 调试读绝对截止时间（仅 Debug 事务）：总线 task 发送前检查，过期不再下发。
+    pub debug_deadline: Option<std::time::Instant>,
     /// 写帧是否已尝试下发（ROI-20）。
     ///
     /// 总线任务在调用 `write_frame` 前置 true。若任务在收到应答前被
@@ -395,7 +397,8 @@ impl BusManager {
         let started = std::time::Instant::now();
         // B7/B8：手动调试读作用域内自动降级为 Debug 通道、关闭传输层重试，
         // 应答预算按「不重试」推导，避免慢设备把一次调试读放大成多倍总线占用。
-        let debug_read = crate::engine::priority::in_debug_read();
+        let debug_deadline = crate::engine::priority::debug_read_deadline();
+        let debug_read = debug_deadline.is_some();
         let priority = if debug_read {
             BusPriority::Debug
         } else {
@@ -407,8 +410,16 @@ impl BusManager {
         // P1-2：按帧长/波特率算出本次单次尝试的有效超时（串口读大块时可能大于配置值）。
         // 该值随事务下发，并用于下面推导应答预算，保证「调用方等待」不会先于「总线 task 收帧」。
         // ROI-11：点位级 timeout_ms 覆盖总线配置，物理帧时间仍是下限。
-        let attempt_timeout =
+        let mut attempt_timeout =
             self.attempt_timeout_for(&request, expected_count, timeout_override_ms);
+        if let Some(deadline) = debug_deadline {
+            // B8：调试读单次尝试不得越过调试预算；过期直接放弃，不把事务送进队列。
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(CollectorError::Timeout(Duration::ZERO));
+            }
+            attempt_timeout = attempt_timeout.min(remaining);
+        }
         let (resp_tx, resp_rx) = oneshot::channel();
         let msg = BusTransaction {
             request,
@@ -419,6 +430,7 @@ impl BusManager {
             enqueued_at: std::time::Instant::now(),
             priority,
             retry_allowed,
+            debug_deadline,
             frame_sent: Arc::new(AtomicBool::new(false)),
         };
         // Bug 148: 若 mpsc send 失败（总线 task 已退出），oneshot sender 立即 drop，
@@ -569,6 +581,7 @@ impl BusManager {
             priority: BusPriority::Normal,
             // 调试直发不重发：重发会破坏调试请求/响应配对。
             retry_allowed: false,
+            debug_deadline: None,
             frame_sent: Arc::new(AtomicBool::new(false)),
         };
         // 应答预算 = 单帧超时 + 100ms 调度余量（总线任务内部已按同一超时收尾，

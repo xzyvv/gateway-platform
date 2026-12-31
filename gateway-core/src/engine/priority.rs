@@ -7,13 +7,13 @@
 //! 此处不引入任何业务逻辑，仅承载一个跨层枚举与调试读作用域。
 
 use std::future::Future;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// 手动调试读的硬预算上限（B8）：HTTP 手动读取不重试，也不能长期挂起。
 pub const DEBUG_READ_MAX_BUDGET: Duration = Duration::from_secs(15);
 
 tokio::task_local! {
-    static DEBUG_READ_SCOPE: ();
+    static DEBUG_READ_DEADLINE: Instant;
 }
 
 /// 在「手动调试读」作用域内执行 future（B7/B8）。
@@ -21,14 +21,21 @@ tokio::task_local! {
 /// 作用域内的总线事务自动：
 /// - 降级为 [`BusPriority::Debug`]（排在控制/采集之后）；
 /// - 关闭传输层自动重试，并按「不重试」推导应答预算；
-/// - 协议层（如 Modbus 可恢复异常）同样跳过重试。
-pub async fn with_debug_read<F: Future>(future: F) -> F::Output {
-    DEBUG_READ_SCOPE.scope((), future).await
+/// - 协议层（如 Modbus 可恢复异常）同样跳过重试；
+/// - 单次总线尝试超时被裁剪到剩余预算，过期事务不再下发，避免外层超时后仍占用总线。
+pub async fn with_debug_read<F: Future>(budget: Duration, future: F) -> F::Output {
+    let deadline = Instant::now() + budget;
+    DEBUG_READ_DEADLINE.scope(deadline, future).await
 }
 
 /// 当前任务是否处于手动调试读作用域。
 pub fn in_debug_read() -> bool {
-    DEBUG_READ_SCOPE.try_with(|_| ()).is_ok()
+    debug_read_deadline().is_some()
+}
+
+/// 手动调试读作用域的绝对截止时间；不在作用域内时返回 `None`。
+pub fn debug_read_deadline() -> Option<Instant> {
+    DEBUG_READ_DEADLINE.try_with(|deadline| *deadline).ok()
 }
 
 /// 总线事务优先级。
@@ -55,7 +62,16 @@ mod tests {
     #[tokio::test]
     async fn debug_read_scope_is_task_local() {
         assert!(!in_debug_read());
-        assert!(with_debug_read(async { in_debug_read() }).await);
+        assert!(debug_read_deadline().is_none());
+        assert!(
+            with_debug_read(Duration::from_secs(1), async {
+                assert!(in_debug_read());
+                assert!(debug_read_deadline().is_some());
+                true
+            })
+            .await
+        );
         assert!(!in_debug_read());
+        assert!(debug_read_deadline().is_none());
     }
 }

@@ -76,20 +76,29 @@
       if(typeof toast === 'function') toast('正在执行采集控制操作，请稍候…');
       return true;
     }
-    state.runtimeBusy = true;
+    const gen = state.sessionGen;
+    const busyToken = {};
+    state.runtimeBusy = busyToken;
     if(typeof runtime !== 'undefined') runtime.busy = true;
     if(typeof applyRuntimeButtons === 'function') applyRuntimeButtons();
     try{
       const buses = Object.keys(typeof channelConfigs !== 'undefined' ? channelConfigs : {});
       if(action === 'collect'){
         const cur = await GwApi.getPausedBuses().catch(() => null);
+        if(gen !== state.sessionGen) return true;
         const paused = (cur && Array.isArray(cur.paused_buses)) ? cur.paused_buses : Array.from(state.pausedBuses);
         const failed = [];
         const resumedNames = new Set();
         for(const name of paused){
-          try{ await GwApi.resumeBus(name); resumedNames.add(name); }catch(e){ failed.push(name + '：' + ((e && e.message) || '失败')); }
+          if(gen !== state.sessionGen) return true;
+          try{
+            await GwApi.resumeBus(name);
+            if(gen !== state.sessionGen) return true;
+            resumedNames.add(name);
+          }catch(e){ failed.push(name + '：' + ((e && e.message) || '失败')); }
         }
         const fresh = await GwApi.getPausedBuses().catch(() => null);
+        if(gen !== state.sessionGen) return true;
         if(fresh && Array.isArray(fresh.paused_buses)){
           applyPausedBuses(fresh.paused_buses);
         }else{
@@ -110,11 +119,17 @@
         const failed = [];
         const newlyPaused = [];
         for(const name of buses){
+          if(gen !== state.sessionGen) return true;
           if(!state.pausedBuses.has(name)){
-            try{ await GwApi.pauseBus(name); newlyPaused.push(name); }catch(e){ failed.push(name + '：' + ((e && e.message) || '失败')); }
+            try{
+              await GwApi.pauseBus(name);
+              if(gen !== state.sessionGen) return true;
+              newlyPaused.push(name);
+            }catch(e){ failed.push(name + '：' + ((e && e.message) || '失败')); }
           }
         }
         const fresh = await GwApi.getPausedBuses().catch(() => null);
+        if(gen !== state.sessionGen) return true;
         if(fresh && Array.isArray(fresh.paused_buses)){
           applyPausedBuses(fresh.paused_buses);
         }else{
@@ -133,16 +148,21 @@
       }
       await refreshStatus();
     }catch(err){
+      if(gen !== state.sessionGen) return true;
       /* 部分总线暂停/恢复失败时，后端已处于部分生效状态：重新拉取暂停集合同步 UI，
          避免 state.pausedBuses 与运行态分叉（否则界面仍显示旧运行状态）。 */
       const fresh = await GwApi.getPausedBuses().catch(() => null);
+      if(gen !== state.sessionGen) return true;
       if(fresh && Array.isArray(fresh.paused_buses)) applyPausedBuses(fresh.paused_buses);
       try{ await refreshStatus(); }catch(_e){}
       if(typeof toast === 'function') toast('运行操作失败：' + ((err && err.message) || '未知错误'));
     }finally{
-      state.runtimeBusy = false;
-      if(typeof runtime !== 'undefined') runtime.busy = false;
-      if(typeof applyRuntimeButtons === 'function') applyRuntimeButtons();
+      /* 旧会话操作收尾时不得清掉新会话已建立的操作互斥标记 */
+      if(state.runtimeBusy === busyToken){
+        state.runtimeBusy = false;
+        if(typeof runtime !== 'undefined') runtime.busy = false;
+        if(typeof applyRuntimeButtons === 'function') applyRuntimeButtons();
+      }
     }
     return true;
   }
@@ -512,6 +532,8 @@
     if(state.overviewTimer){ clearTimeout(state.overviewTimer); state.overviewTimer = 0; }
     state.ready = false;
     state.pausedBuses = new Set();
+    state.runtimeBusy = false;
+    if(typeof runtime !== 'undefined') runtime.busy = false;
     state.pullQueued = false;
     state.writePending = null;
     state.pushQueued = false;

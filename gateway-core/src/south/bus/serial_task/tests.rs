@@ -1138,6 +1138,7 @@ async fn in_flight_serial_transaction_is_not_preempted() {
                 enqueued_at: Instant::now(),
                 priority,
                 retry_allowed,
+                debug_deadline: None,
                 frame_sent: Arc::new(AtomicBool::new(false)),
             },
             response_rx,
