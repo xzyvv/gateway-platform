@@ -683,10 +683,10 @@ impl QueueStorage for SqliteStorage {
         // 聚合表水位决定（从「水位 - 1 分钟」起、到对齐分钟边界的 `now - 24h` 止），
         // 上次聚合之后新跨过 24h 的原始行既不满足原始段（`timestamp < now - 24h`）、
         // 聚合表里也还没有对应桶 → 两段都不计，落库量静默漏计；聚合维护停摆/失败时
-        // 缺口会扩大到全部 24h 前数据。故取 `MAX(window_start) + 1 分钟` 作切分点，
-        // 并**钳制到对齐分钟边界的聚合覆盖上界**（完整分钟桶满足
-        // `window_start + MINUTE_MS <= horizon`）：若水位来自旧版写入的残缺边界桶，
-        // `watermark + 1 分钟` 会越过 24h 边界，导致 `[horizon, split)` 的原始行
+        // 缺口会扩大到全部 24h 前数据。故取 `MAX(window_start) + 桶宽` 作切分点
+        // （分钟桶 +1 分钟、小时桶 +1 小时），并**钳制到对齐分钟边界的聚合覆盖上界**
+        // （完整分钟桶满足 `window_start + MINUTE_MS <= horizon`）：若水位来自旧版写入的
+        // 残缺边界桶，`watermark + 桶宽` 会越过 24h 边界，导致 `[horizon, split)` 的原始行
         // 既不在聚合桶里也不被原始段统计；钳制后该桶交给原始段，不漏计也不重复。
         // 聚合表为空（无水位）时整窗走原始表。
         const SQL: &str = "SELECT point_id, SUM(n) FROM (\

@@ -453,8 +453,12 @@ pub fn aggregate_minute_windows(conn: &Connection, now_ms: i64) -> rusqlite::Res
                                THEN a.window_start + a.granularity_secs * 1000 \
                                ELSE a.window_start - ?1 END AS start_ms \
                     FROM data_queue_aggregated a \
-                    WHERE a.window_start = (SELECT MAX(b.window_start) FROM data_queue_aggregated b \
-                                             WHERE b.point_id = a.point_id)) a \
+                    JOIN (SELECT point_id, MAX(window_start) AS wm \
+                          FROM data_queue_aggregated GROUP BY point_id) m \
+                      ON m.point_id = a.point_id AND m.wm = a.window_start \
+                    WHERE (CASE WHEN a.granularity_secs >= 3600 \
+                                THEN a.window_start + a.granularity_secs * 1000 \
+                                ELSE a.window_start - ?1 END) < ?2) a \
              CROSS JOIN data_queue q \
                    ON q.point_id = a.point_id \
                   AND q.timestamp >= a.start_ms \

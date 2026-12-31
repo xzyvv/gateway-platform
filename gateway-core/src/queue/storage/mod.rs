@@ -251,8 +251,7 @@ pub trait QueueStorage: Send + Sync {
 
     /// 分别设置原始历史与聚合历史的保留天数（None = 不限）。
     ///
-    /// 默认实现退化为 `set_storage_retention_days(raw_days.or(aggregated_days))`，
-    /// 仅当两者一致时才透传，避免旧后端误把两个值混成一个。
+    /// 默认实现仅在两者一致时透传 `raw_days`，避免旧后端误把两个值混成一个。
     fn set_storage_retention_policy(&self, raw_days: Option<u32>, aggregated_days: Option<u32>) {
         if raw_days == aggregated_days {
             self.set_storage_retention_days(raw_days);

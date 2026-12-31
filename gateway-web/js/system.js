@@ -468,7 +468,9 @@ function sysHistoryEstimateCalc(){
       parts.push('磁盘校验：原始库+备份约 ' + sysFmtBytes(rawWithBackupBytes) + '，在磁盘预算约 ' + sysFmtBytes(rawDiskBudget) + ' 内。');
     }
   }
-  if(byRows < rawInput){
+  if(needRows > 50000000){
+    parts.push('<span class="pt-res-warn">注意：按 ' + rawInput + ' 天保留需约 ' + fmtRows(needRows) + ' 行，超过单机队列上限 50000000 行，无法仅靠调大上限满足；请缩短原始保留期或降低采集频率。</span>');
+  }else if(byRows < rawInput){
     parts.push('<span class="pt-res-warn">注意：原始保留天数 ' + rawInput + ' 天受队列上限限制，实际约 ' + sysFmtDays(byRows) + '；按 ' + rawInput + ' 天保留建议队列上限至少 ' + fmtRows(needRows) + ' 行（当前 ' + fmtRows(maxRowsInput) + '）。</span>');
   }else{
     parts.push('原始保留天数 ' + rawInput + ' 天在当前队列容量内可满足（需约 ' + fmtRows(needRows) + ' 行）。');

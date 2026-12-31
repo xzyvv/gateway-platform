@@ -300,6 +300,14 @@ pub(super) fn init_queue_db(
     metrics.set_queue_depth(initial_unsent);
 
     // 降采样聚合表（F5）与它的索引由 v2 → v3 迁移步骤创建，不在这里重复建。
+    // v7 分层后，维护任务每 60s 需要判断「是否还有超过 7 天的分钟桶待压小时桶」；
+    // 部分索引只收录分钟桶，避免在大量小时桶上反复扫 window_start 索引。
+    conn.execute(
+        "CREATE INDEX IF NOT EXISTS idx_agg_minute_window ON data_queue_aggregated(window_start) \
+         WHERE granularity_secs = 60",
+        [],
+    )
+    .map_err(|e| GatewayError::Queue(format!("create agg minute index failed: {}", e)))?;
 
     Ok(conn)
 }

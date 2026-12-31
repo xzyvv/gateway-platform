@@ -206,7 +206,6 @@ fn migrate_to_v5(conn: &Connection) -> GatewayResult<()> {
     Ok(())
 }
 
-/// v5 → v6：`data_queue` 补 `uplink_class` 列并按旧 `history_only` 回填。
 /// v6 → v7：聚合表补 `granularity_secs` 列。
 ///
 /// 旧行回填默认 60（分钟桶）；超过 7 天的桶由维护任务压成 3600（小时桶）。
@@ -219,6 +218,7 @@ fn migrate_to_v7(conn: &Connection) -> GatewayResult<()> {
     Ok(())
 }
 
+/// v5 → v6：`data_queue` 补 `uplink_class` 列并按旧 `history_only` 回填。
 fn migrate_to_v6(conn: &Connection) -> GatewayResult<()> {
     ensure_column(
         conn,
