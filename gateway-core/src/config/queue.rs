@@ -25,6 +25,11 @@ fn default_max_aggregated_rows() -> usize {
     crate::queue::MAX_AGGREGATED_ROWS as usize
 }
 
+/// 校验聚合表行数上限（config 层门面，避免 web handler 直接引用 queue 内部模块）。
+pub fn max_aggregated_rows_errors(max_aggregated_rows: i64) -> Vec<String> {
+    crate::queue::max_aggregated_rows_errors(max_aggregated_rows)
+}
+
 /// 原始历史默认保留天数（行业常用 7 天，高精度明细只留一周）。
 pub const DEFAULT_RAW_RETENTION_DAYS: u32 = 7;
 /// 聚合历史默认保留天数（与配置化前存储层硬编码的 30 天一致）。

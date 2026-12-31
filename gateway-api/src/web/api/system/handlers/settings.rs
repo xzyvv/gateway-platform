@@ -123,7 +123,7 @@ pub(crate) async fn update_system_settings(
         }
     }
     if let Some(rows) = patch.queue_max_aggregated_rows {
-        let errs = gateway_core::queue::max_aggregated_rows_errors(rows as i64);
+        let errs = gateway_core::config::max_aggregated_rows_errors(rows as i64);
         if let Some(msg) = errs.first() {
             return Err(ApiError::bad_request(msg.clone()));
         }
