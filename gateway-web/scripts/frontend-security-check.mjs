@@ -3397,6 +3397,7 @@ async function testSystemOptimizations(){
     assert.ok(sys.includes('raw_retention_days: rawRetention') && sys.includes('aggregated_retention_days: aggRetention'), '保存设置未提交分离保留字段');
     assert.ok(sys.includes('history_capacity') && sys.includes('sysUpdateHistoryEstimate'), '系统页未展示历史容量预估');
     assert.ok(sys.includes('raw_disk_budget_bytes') && sys.includes('超过磁盘预算'), '系统页未展示原始数据磁盘可行性校验');
+    assert.ok(sys.includes('delete el.dataset.dirty'), '保存成功后未清理草稿标记，刷新会用旧输入覆盖回填值');
     const runCalc = (hc) => {
       const ctx = {
         GwLiveBridge: {
@@ -3688,6 +3689,7 @@ async function testHistoryOptimizations(){
     assert.ok(ctx.v(from, to, 5).includes('至少选择 60 分钟'), '7 天前历史用 5 分钟间隔应被拦截');
     assert.equal(ctx.v(from, to, 60), '', '60 分钟间隔应允许查询 7 天前历史');
     assert.equal(ctx.v(now - 24 * 60 * 60 * 1000, to, 5), '', '24h 内仍允许分钟级间隔');
+    assert.equal(ctx.v(from, to, 5, false), '', '离线原型模拟样本不应受后端小时桶限制');
   });
 
   check('历史性能：内容签名守卫跳过重复 DOM 写入，行筛选与悬停同点不重复渲染', () => {

@@ -247,14 +247,15 @@ function hsSyncRangeUI(){
   }
   hsSetRangeError('');
 }
-function hsValidateCustomRange(from, to, step){
+function hsValidateCustomRange(from, to, step, live){
   if(!isFinite(from) || !isFinite(to)) return '请选择开始和结束时间';
   if(to <= from) return '结束时间必须晚于开始时间';
   const dur = to - from;
   if(dur < step * 60000) return '时间范围至少覆盖一个采样间隔（' + step + ' 分钟）';
   if(dur > HS_CUSTOM_MAX_MS) return '自定义范围最长 31 天';
   if(to > Date.now()) return '结束时间不能晚于当前时间';
-  if(step < 60 && from < Date.now() - HS_MINUTE_TIER_MS){
+  /* 仅实时模式走后端小时桶分层；离线原型是前端模拟样本，不受该限制 */
+  if(live !== false && step < 60 && from < Date.now() - HS_MINUTE_TIER_MS){
     return '查询 7 天前的历史时，采样间隔至少选择 60 分钟（更早数据按小时桶存储）';
   }
   return '';
@@ -1215,7 +1216,7 @@ function hsRun(force){
   if(custom){
     from = hsParseTimeInput($('#hsFrom').value);
     to = hsParseTimeInput($('#hsTo').value);
-    const err = hsValidateCustomRange(from, to, step);
+    const err = hsValidateCustomRange(from, to, step, hsIsLive());
     if(err){
       hsSetRangeError(err);
       /* 输入框下方已有红字提示；保留上一次有效结果与其说明，避免旧曲线配着「时间范围无效」的错位提示 */

@@ -25,11 +25,12 @@ impl SqliteStorage {
         self.cleanup_stale_in_flight_locked(conn, cutoff);
         drop(guard);
 
-        // 2. 每 2 ticks (60 秒)：分钟窗口聚合（P2-3）
+        // 2. 每 2 ticks (60 秒)：分钟窗口聚合（P2-3）；首 tick 强制跑一次，
+        //    避免停机重启后第 6 步原始保留清理先于聚合执行，把未聚合的旧原始行删掉。
         //
         // 把 24 小时之前的原始行压成分钟桶写入 data_queue_aggregated，
         // 使「近 7/30 天」这类长窗口查询不必扫原始大表；24 小时以内保持原始精度。
-        if new_tick.is_multiple_of(2) {
+        if new_tick == 1 || new_tick.is_multiple_of(2) {
             let guard = self.conn.lock();
             let now = DataPoint::now();
             match aggregate_minute_windows(&guard, now) {

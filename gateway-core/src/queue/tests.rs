@@ -889,6 +889,37 @@ fn test_storage_retention_policy_separates_raw_and_aggregated() {
     );
 }
 
+/// 重启后首次维护必须先聚合再清理原始行：原始保留 1 天时，2 天前的原始行若在首 tick
+/// 被 cleanup 删掉，就再也无法生成降采样历史。
+#[test]
+fn test_first_maintenance_aggregates_before_raw_retention_cleanup() {
+    let (_dir, storage) = temp_sqlite();
+    let now = DataPoint::now();
+    let old_ts = (now - 48 * 3600 * 1000) / 60_000 * 60_000;
+    storage
+        .enqueue_history_batch(&[make_point_at("p-first-agg", 1.0, old_ts)])
+        .unwrap();
+    storage.set_storage_retention_policy(Some(1), Some(30));
+    storage.maintenance().unwrap();
+
+    assert!(
+        storage
+            .history_query("p-first-agg", 0, i64::MAX, 100)
+            .unwrap()
+            .is_empty(),
+        "原始保留 1 天时，2 天前原始行应在首次维护被清理"
+    );
+    assert_eq!(
+        storage
+            .history_query_ex("p-first-agg", 0, i64::MAX, 100, Some(60))
+            .unwrap()
+            .items
+            .len(),
+        1,
+        "首次维护应先聚合再清理，降采样分钟桶不得丢失"
+    );
+}
+
 /// r58-SD1 回归：`DataQueue::drain_and_wait` 是 graceful_shutdown 等待队列排空的
 /// 唯一正确入口——内部循环监听 `QueueCommand::Drain` reply，storage 真空时
 /// 才返回。本测试锁定这一语义，防未来"优化"（如改回手动 `len()` 轮询）。

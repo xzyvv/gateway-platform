@@ -1087,6 +1087,8 @@ async function sysLiveSaveSettings(){
     });
     const upd = (res && Array.isArray(res.updated)) ? res.updated : [];
     const notes = (res && Array.isArray(res.notes)) ? res.notes : [];
+    /* 保存成功后清掉草稿标记：否则下一次刷新仍会用旧输入覆盖服务端回填值与容量预估 */
+    setIds.forEach(id => { const el = document.getElementById(id); if(el) delete el.dataset.dirty; });
     toast('系统参数已保存' + (upd.length ? '：' + upd.join('、') : '（无变更）') + (notes.length ? ' · ' + notes[0] : ''));
     if(typeof GwLiveBridge !== 'undefined' && typeof GwLiveBridge.reloadRemoteCfg === 'function'){
       await GwLiveBridge.reloadRemoteCfg().catch(() => null);

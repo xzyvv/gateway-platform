@@ -76,8 +76,12 @@ pub(crate) fn run_retention_cleanup(
     let now = DataPoint::now();
     if let Some(days) = days {
         let cutoff = now - (days as i64) * 24 * 3600 * 1000;
+        // 分钟桶保持按桶起点判断；小时桶等更粗桶必须等桶尾也越过保留期再删，
+        // 否则小时桶起点刚过 cutoff 就会把桶内仍在保留窗口内的最多 1 小时数据提前删掉。
         match conn.execute(
-            "DELETE FROM data_queue_aggregated WHERE window_start < ?1",
+            "DELETE FROM data_queue_aggregated \
+             WHERE window_start < ?1 \
+               AND (granularity_secs <= 60 OR window_start + granularity_secs * 1000 <= ?1)",
             params![cutoff],
         ) {
             Ok(n) => {
@@ -215,6 +219,43 @@ mod tests {
         let mut conn = seeded(6);
         run_retention_cleanup(&mut conn, None, DiskLevel::Ok, 0);
         assert_eq!(count(&conn), 6);
+    }
+
+    /// 小时桶起点刚过保留期但桶尾仍在保留窗口内时，不能提前删除该桶。
+    #[test]
+    fn retention_keeps_coarse_bucket_overlapping_cutoff() {
+        let mut conn = Connection::open_in_memory().expect("open in-memory sqlite");
+        conn.execute_batch(AGG_SCHEMA).expect("create agg table");
+        let now = DataPoint::now();
+        let cutoff = now - 30 * 24 * 3600 * 1000;
+        let kept_hour_start = cutoff - 30 * 60 * 1000;
+        let deleted_hour_start = cutoff - 2 * 3600 * 1000;
+        let deleted_minute_start = cutoff - 60 * 1000;
+        for (start, granularity) in [
+            (kept_hour_start, 3600),
+            (deleted_hour_start, 3600),
+            (deleted_minute_start, 60),
+        ] {
+            conn.execute(
+                "INSERT INTO data_queue_aggregated
+                 (point_id, window_start, avg_value, min_value, max_value, sample_count, granularity_secs)
+                 VALUES ('p', ?1, 1.0, 1.0, 1.0, 1, ?2)",
+                params![start, granularity],
+            )
+            .expect("insert agg row");
+        }
+
+        run_retention_cleanup(&mut conn, Some(30), DiskLevel::Ok, 0);
+
+        let kept: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM data_queue_aggregated WHERE window_start = ?1",
+                params![kept_hour_start],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, 1, "小时桶仍有样本落在保留窗口内，不应提前删除");
+        assert_eq!(count(&conn), 1, "过期小时桶与分钟桶应被清理");
     }
 
     /// 时间界的换算必须是 `days * 24 * 3600 * 1000` 毫秒。
