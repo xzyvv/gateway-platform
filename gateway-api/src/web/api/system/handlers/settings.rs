@@ -22,9 +22,15 @@ pub(crate) struct SystemSettingsPatch {
     /// 运行日志级别：trace / debug / info / warn / error
     #[serde(default)]
     pub log_level: Option<String>,
-    /// 历史样本保留天数（1~3650）
+    /// 历史样本保留天数（1~3650，兼容旧客户端：同时设置原始与聚合保留天数）
     #[serde(default)]
     pub retention_days: Option<u32>,
+    /// 原始历史表保留天数（1~3650）
+    #[serde(default)]
+    pub raw_retention_days: Option<u32>,
+    /// 聚合历史表保留天数（1~3650）
+    #[serde(default)]
+    pub aggregated_retention_days: Option<u32>,
     /// 队列表行数硬上限（需重启后完全生效）
     #[serde(default)]
     pub queue_max_rows: Option<usize>,
@@ -65,7 +71,9 @@ fn settings_summary(cfg: &GatewayConfig) -> serde_json::Value {
     let web = cfg.web.clone().unwrap_or_default();
     serde_json::json!({
         "log_level": cfg.logging.level,
-        "retention_days": cfg.queue.retention_days,
+        "retention_days": cfg.queue.effective_raw_retention_days(),
+        "raw_retention_days": cfg.queue.effective_raw_retention_days(),
+        "aggregated_retention_days": cfg.queue.effective_aggregated_retention_days(),
         "queue_max_rows": cfg.queue.max_rows,
         "ntp_server": ntp.server,
         "ntp_sync_interval": ntp.sync_interval,
@@ -97,11 +105,17 @@ pub(crate) async fn update_system_settings(
         }
         None => None,
     };
-    if let Some(days) = patch.retention_days {
-        if !(MIN_RETENTION_DAYS..=MAX_RETENTION_DAYS).contains(&days) {
-            return Err(ApiError::bad_request(format!(
-                "retention_days 必须在 {MIN_RETENTION_DAYS} ~ {MAX_RETENTION_DAYS} 之间"
-            )));
+    for (field, value) in [
+        ("retention_days", patch.retention_days),
+        ("raw_retention_days", patch.raw_retention_days),
+        ("aggregated_retention_days", patch.aggregated_retention_days),
+    ] {
+        if let Some(days) = value {
+            if !(MIN_RETENTION_DAYS..=MAX_RETENTION_DAYS).contains(&days) {
+                return Err(ApiError::bad_request(format!(
+                    "{field} 必须在 {MIN_RETENTION_DAYS} ~ {MAX_RETENTION_DAYS} 之间"
+                )));
+            }
         }
     }
     if let Some(secs) = patch.ntp_sync_interval {
@@ -131,10 +145,30 @@ pub(crate) async fn update_system_settings(
                 updated.push("log_level");
             }
         }
-        if let Some(days) = patch.retention_days {
-            if cfg.queue.retention_days != days {
-                cfg.queue.retention_days = days;
-                updated.push("retention_days");
+        if patch.retention_days.is_some()
+            || patch.raw_retention_days.is_some()
+            || patch.aggregated_retention_days.is_some()
+        {
+            let cur_raw = cfg.queue.effective_raw_retention_days();
+            let cur_agg = cfg.queue.effective_aggregated_retention_days();
+            let next_raw = patch
+                .raw_retention_days
+                .or(patch.retention_days)
+                .unwrap_or(cur_raw);
+            let next_agg = patch
+                .aggregated_retention_days
+                .or(patch.retention_days)
+                .unwrap_or(cur_agg);
+            if next_raw != cur_raw {
+                updated.push("raw_retention_days");
+            }
+            if next_agg != cur_agg {
+                updated.push("aggregated_retention_days");
+            }
+            if next_raw != cur_raw || next_agg != cur_agg {
+                cfg.queue.raw_retention_days = Some(next_raw);
+                cfg.queue.aggregated_retention_days = Some(next_agg);
+                cfg.queue.retention_days = None;
             }
         }
         if let Some(max_rows) = patch.queue_max_rows {
@@ -244,10 +278,13 @@ mod tests {
     fn settings_summary_exposes_safe_subset_only() {
         let mut cfg = GatewayConfig::default();
         cfg.logging.level = "debug".into();
-        cfg.queue.retention_days = 7;
+        cfg.queue.raw_retention_days = Some(2);
+        cfg.queue.aggregated_retention_days = Some(7);
         let v = settings_summary(&cfg);
         assert_eq!(v["log_level"], "debug");
-        assert_eq!(v["retention_days"], 7);
+        assert_eq!(v["raw_retention_days"], 2);
+        assert_eq!(v["aggregated_retention_days"], 7);
+        assert_eq!(v["retention_days"], 2);
         // 绝不包含凭据类字段
         assert!(v.get("api_token").is_none());
         assert!(v.get("password_hash").is_none());

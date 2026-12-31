@@ -11,6 +11,7 @@ mod memory;
 mod sqlite;
 
 pub use memory::MemoryStorage;
+pub(crate) use sqlite::adaptive_aggregated_row_cap;
 pub use sqlite::SqliteStorage;
 
 use std::collections::HashMap;
@@ -244,9 +245,19 @@ pub trait QueueStorage: Send + Sync {
     /// 对于不需要维护的后端（如 MemoryStorage），此方法为 no-op。
     fn maintenance(&self) -> GatewayResult<()>;
 
-    /// 设置历史数据保留天数（None = 不限）。默认固定 30 天，仅供运维/测试调整。
+    /// 设置历史数据保留天数（None = 不限）。默认 30 天，供配置热重载与运维/测试调整。
     /// 默认 no-op：内存后端无持久化历史，无需按天截断；SQLite 后端覆写以生效。
     fn set_storage_retention_days(&self, _days: Option<u32>) {}
+
+    /// 分别设置原始历史与聚合历史的保留天数（None = 不限）。
+    ///
+    /// 默认实现退化为 `set_storage_retention_days(raw_days.or(aggregated_days))`，
+    /// 仅当两者一致时才透传，避免旧后端误把两个值混成一个。
+    fn set_storage_retention_policy(&self, raw_days: Option<u32>, aggregated_days: Option<u32>) {
+        if raw_days == aggregated_days {
+            self.set_storage_retention_days(raw_days);
+        }
+    }
 
     /// v2.0：最旧一条持久化数据的时间戳（unix 毫秒）。
     ///

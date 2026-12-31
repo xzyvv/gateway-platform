@@ -121,7 +121,7 @@ pub(crate) fn build_health_problems(input: &HealthProblemInput<'_>) -> Vec<serde
                 "队列容量上限已淘汰 {} 行数据（其中 {} 行从未上传），这些数据**不可恢复**",
                 input.queue_evicted_rows, input.queue_evicted_undelivered_rows
             ),
-            "立即确认上行通道（MQTT/Webhook）是否长期不通；如需降低本地留存，请降低采集频率，并尽快通过 GET /api/history/export 做外部归档（历史保留固定 30 天）",
+            "立即确认上行通道（MQTT/Webhook）是否长期不通；如需降低本地留存，请降低采集频率，并尽快通过 GET /api/history/export 做外部归档（历史保留天数可在系统设置中调整）",
         ));
     }
 
@@ -180,7 +180,7 @@ pub(crate) fn build_health_problems(input: &HealthProblemInput<'_>) -> Vec<serde
                     "队列存量 {} 条（≥ {} 预警阈值）：当前无运行中的北向消费者",
                     input.queue_len, BACKLOG_WARN_ROWS
                 ),
-                "队列作为本地历史库按 30 天保留，无需处置；逼近硬上限后会自动淘汰最旧数据",
+                "队列作为本地历史库按配置的保留天数保存，无需处置；逼近硬上限后会自动淘汰最旧数据",
             ));
         }
         QueueHealth::Ok => {}
@@ -400,10 +400,22 @@ pub(crate) async fn get_health_report(State(state): State<Arc<AppState>>) -> imp
         })
         .collect();
 
+    let history_points = crate::web::config_apply::expand_points(&state, &cfg);
+    let disk_total_bytes = gateway_core::engine::monitor::health::disk_total_bytes(
+        gateway_core::shared::default_db_path(),
+    )
+    .unwrap_or(0);
+    let history_capacity = gateway_core::config::estimate_history_capacity(
+        &cfg.queue,
+        &history_points,
+        disk_total_bytes,
+    );
+
     Json(serde_json::json!({
         "generated_at_ms": now,
         "status": status,
         "components": snap.components,
+        "history_capacity": history_capacity,
         "summary": {
             // 配置里的设备总数 vs 真正参与采集的设备数分开给：
             // 设备配了点位却没上线时，前者会让人误以为"都离线了"

@@ -50,11 +50,11 @@ impl SqliteStorage {
         }
 
         // 4. 每 120 ticks (1 小时): retention cleanup
-        //    - 保留天数固定 30 天（属运维策略）；
+        //    - 聚合保留天数由配置的 aggregated_retention_days 提供（默认 30 天）；
         //    - 磁盘水位联动：Warn 收紧天数/上限，Critical 起清空聚合历史；
         //    - 行数上界按库所在分区容量自适应（小 eMMC 不再套用固定 500 万行）。
         if new_tick.is_multiple_of(120) {
-            let days = *self.storage_retention_days.lock();
+            let days = *self.storage_aggregated_retention_days.lock();
             let disk_level = self.metrics.disk_level_snapshot();
             // 容量探测放在取 conn 锁之前：statvfs 是系统调用，不应阻塞写路径。
             let disk_total = crate::engine::monitor::health::disk_total_bytes(
@@ -87,7 +87,16 @@ impl SqliteStorage {
 
         // 6. 每次：cleanup_old_records（保留天数换算小时）+ WAL 大小监控
         let mut guard = self.conn.lock();
-        let max_age_hours = self.storage_retention_days.lock().map(|d| d as u64 * 24);
+        // 原始保留 1 天时，聚合只处理 24h 之前的完整分钟桶（边界最多落后 1 分钟），
+        // 额外留 1 小时宽限，避免原始行在聚合完成前被清理。
+        let max_age_hours = self.storage_raw_retention_days.lock().map(|d| {
+            let hours = d as u64 * 24;
+            if d <= 1 {
+                hours + 1
+            } else {
+                hours
+            }
+        });
         Self::cleanup_old_records(&mut guard, max_age_hours, &self.rows_total);
         // Bug 184 (N05): 注入 metrics，让 WAL 监控能累计 `wal_size_warn_total` 指标
         // （50MB 早期预警 + 100MB 硬告警都使用同一计数器）。

@@ -56,9 +56,11 @@ pub struct SqliteStorage {
     wal_path: PathBuf,
     /// 维护 tick 计数器（每次 maintenance() 自增）
     maintenance_tick: AtomicU32,
-    /// 历史数据保留天数（None = 不限）。默认固定 30 天；
+    /// 原始历史（data_queue）保留天数（None = 不限）。默认 30 天；
     /// 实际 FIFO 截断由 maintenance 周期按该值执行。
-    storage_retention_days: Arc<parking_lot::Mutex<Option<u32>>>,
+    storage_raw_retention_days: Arc<parking_lot::Mutex<Option<u32>>>,
+    /// 聚合历史（data_queue_aggregated）保留天数（None = 不限）。默认 30 天。
+    storage_aggregated_retention_days: Arc<parking_lot::Mutex<Option<u32>>>,
     /// 1.2: 注入的指标实例（替代全局 metrics::get()）
     metrics: Arc<Metrics>,
     /// #20-2026：未送达行超限标志。每次入队与每次读取（`QueueStorage::unsent_overflow`）
@@ -131,7 +133,8 @@ impl SqliteStorage {
             key_hex,
             wal_path,
             maintenance_tick: AtomicU32::new(0),
-            storage_retention_days: Arc::new(parking_lot::Mutex::new(Some(30))),
+            storage_raw_retention_days: Arc::new(parking_lot::Mutex::new(Some(30))),
+            storage_aggregated_retention_days: Arc::new(parking_lot::Mutex::new(Some(30))),
             metrics,
             unsent_overflow: Arc::new(AtomicBool::new(false)),
             evicted_total: Arc::new(AtomicI64::new(0)),
@@ -618,10 +621,22 @@ impl QueueStorage for SqliteStorage {
     }
 
     fn set_storage_retention_days(&self, days: Option<u32>) {
-        let prev = *self.storage_retention_days.lock();
-        if prev != days {
-            *self.storage_retention_days.lock() = days;
-            tracing::info!("storage retention days updated: {:?} -> {:?}", prev, days);
+        self.set_storage_retention_policy(days, days);
+    }
+
+    fn set_storage_retention_policy(&self, raw_days: Option<u32>, aggregated_days: Option<u32>) {
+        let prev_raw = *self.storage_raw_retention_days.lock();
+        let prev_agg = *self.storage_aggregated_retention_days.lock();
+        if prev_raw != raw_days || prev_agg != aggregated_days {
+            *self.storage_raw_retention_days.lock() = raw_days;
+            *self.storage_aggregated_retention_days.lock() = aggregated_days;
+            tracing::info!(
+                "storage retention policy updated: raw {:?} -> {:?}, aggregated {:?} -> {:?}",
+                prev_raw,
+                raw_days,
+                prev_agg,
+                aggregated_days
+            );
         }
     }
 

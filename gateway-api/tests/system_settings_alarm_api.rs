@@ -49,6 +49,8 @@ async fn system_settings_validates_and_updates_subset() {
     for bad in [
         json!({"log_level": "verbose"}),
         json!({"retention_days": 0}),
+        json!({"raw_retention_days": 0}),
+        json!({"aggregated_retention_days": 4000}),
         json!({"ntp_sync_interval": 1}),
         json!({"ntp_server": "bad host"}),
         json!({"realtime_buffer": 1}),
@@ -77,6 +79,36 @@ async fn system_settings_validates_and_updates_subset() {
     assert!(updated.iter().any(|v| v == "log_level"));
     assert!(updated.iter().any(|v| v == "ntp_server"));
     assert_eq!(body["data"]["settings"]["realtime_max_subscribers"], 8);
+
+    // 原始 / 聚合保留天数分离更新
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/system/settings",
+        Some(json!({
+            "raw_retention_days": 7,
+            "aggregated_retention_days": 60
+        })),
+    )
+    .await;
+    assert_eq!(status, 200, "分离保留天数更新失败: {body}");
+    let updated = body["data"]["updated"].as_array().expect("updated array");
+    assert!(updated.iter().any(|v| v == "raw_retention_days"));
+    assert!(updated.iter().any(|v| v == "aggregated_retention_days"));
+    assert_eq!(body["data"]["settings"]["raw_retention_days"], 7);
+    assert_eq!(body["data"]["settings"]["aggregated_retention_days"], 60);
+
+    // 旧客户端字段 retention_days 仍兼容：同时设置原始与聚合
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/system/settings",
+        Some(json!({"retention_days": 14})),
+    )
+    .await;
+    assert_eq!(status, 200, "旧字段兼容更新失败: {body}");
+    assert_eq!(body["data"]["settings"]["raw_retention_days"], 14);
+    assert_eq!(body["data"]["settings"]["aggregated_retention_days"], 14);
 }
 
 #[tokio::test]

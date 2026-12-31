@@ -381,6 +381,71 @@ function sysLiveField(label, value, id){
 function sysLiveRow(label, value){
   return '<div class="fp-frow">' + sysLiveField(label, value) + '</div>';
 }
+function sysQueueRetention(queue, field){
+  const q = queue || {};
+  const legacy = Number(q.retention_days);
+  const direct = Number(q[field]);
+  if(q[field] !== undefined && q[field] !== null && Number.isFinite(direct) && direct > 0) return direct;
+  if(Number.isFinite(legacy) && legacy > 0) return legacy;
+  return 30;
+}
+function sysFmtDays(v){
+  if(v === null || v === undefined || !isFinite(Number(v))) return '—';
+  const n = Number(v);
+  return (n >= 100 ? n.toFixed(0) : (n >= 10 ? n.toFixed(1) : n.toFixed(2))) + ' 天';
+}
+function sysHistoryEstimateCalc(){
+  const cache = (typeof GwLiveBridge !== 'undefined' && GwLiveBridge.getSystemCache) ? GwLiveBridge.getSystemCache() : {};
+  const hc = cache && cache.health && cache.health.history_capacity;
+  if(!hc || typeof hc !== 'object'){
+    return '<span class="gw-c-94">健康报告暂未返回历史容量预估数据。</span>';
+  }
+  const q = (cache && cache.config && cache.config.queue) || {};
+  const domVal = (id, fallback) => {
+    const el = document.getElementById(id);
+    const n = el ? Number(String(el.value || '').trim()) : NaN;
+    return (Number.isFinite(n) && n > 0) ? n : fallback;
+  };
+  const rawInput = domVal('sysSetRawRetention', Number(hc.raw_retention_days) || sysQueueRetention(q, 'raw_retention_days'));
+  const aggInput = domVal('sysSetAggRetention', Number(hc.aggregated_retention_days) || sysQueueRetention(q, 'aggregated_retention_days'));
+  const maxRowsInput = domVal('sysSetMaxRows', Number(hc.max_rows) || Number(q.max_rows) || 1000000);
+  const dailyRaw = Number(hc.daily_raw_rows) || 0;
+  const dailyAgg = Number(hc.daily_aggregated_rows) || 0;
+  const aggCap = Number(hc.aggregated_cap_rows) || 0;
+  const activePoints = Number(hc.active_points) || 0;
+  if(!dailyRaw){
+    return '<span class="gw-c-94">当前没有启用点位，暂无历史容量预估。</span>';
+  }
+  const byRows = maxRowsInput / dailyRaw;
+  const rawDays = Math.min(byRows, rawInput);
+  const pressureDays = (maxRowsInput * 0.9) / dailyRaw;
+  const needRows = Math.ceil(dailyRaw * rawInput);
+  const aggByCap = dailyAgg > 0 ? aggCap / dailyAgg : null;
+  // 聚合表只写入 24h 之前的完整分钟桶：保留 N 天时桶覆盖至多 N-1 天
+  const aggBucketRetention = Math.max(0, aggInput - 1);
+  const aggDays = aggByCap === null ? null : Math.min(aggByCap, aggBucketRetention);
+  const aggCoverage = aggDays === null ? null : 1 + aggDays;
+  const fmtRows = n => Math.round(Number(n) || 0).toLocaleString('en-US');
+  const parts = [];
+  parts.push('启用点位 ' + activePoints + ' 个，预计每天新增原始历史 ' + fmtRows(dailyRaw) + ' 行、聚合历史 ' + fmtRows(dailyAgg) + ' 行。');
+  parts.push('原始历史：按当前队列上限约可存 <b>' + sysFmtDays(rawDays) + '</b>（容量压力线约 ' + sysFmtDays(pressureDays) + '）。');
+  if(byRows < rawInput){
+    parts.push('<span class="pt-res-warn">注意：原始保留天数 ' + rawInput + ' 天受队列上限限制，实际约 ' + sysFmtDays(byRows) + '；按 ' + rawInput + ' 天保留建议队列上限至少 ' + fmtRows(needRows) + ' 行（当前 ' + fmtRows(maxRowsInput) + '）。</span>');
+  }else{
+    parts.push('原始保留天数 ' + rawInput + ' 天在当前队列容量内可满足（需约 ' + fmtRows(needRows) + ' 行）。');
+  }
+  if(aggDays !== null){
+    parts.push('聚合历史：当前磁盘下聚合表上限约 ' + fmtRows(aggCap) + ' 行，约可存 ' + sysFmtDays(aggDays) + ' 分钟桶；含最近 24 小时原始数据，降采样查询约覆盖 <b>' + sysFmtDays(aggCoverage) + '</b>。');
+    if(aggByCap < aggBucketRetention){
+      parts.push('<span class="pt-res-warn">注意：聚合保留天数 ' + aggInput + ' 天受聚合表容量限制，实际分钟桶约 ' + sysFmtDays(aggDays) + '（含近 24h 原始约 ' + sysFmtDays(aggCoverage) + '）。</span>');
+    }
+  }
+  return parts.map(s => '<div>' + s + '</div>').join('');
+}
+function sysUpdateHistoryEstimate(){
+  const el = document.getElementById('sysHistoryEstimate');
+  if(el) el.innerHTML = sysHistoryEstimateCalc();
+}
 function sysLiveBodies(cache){
   const cfgReady = !!(cache && cache.config && typeof cache.config === 'object');
   const diag = cache.diag || {};
@@ -606,9 +671,11 @@ function sysLiveBodies(cache){
                 `<option value="${o[0]}"${String((cache.config && cache.config.logging && cache.config.logging.level) || 'info').toLowerCase() === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}
             </select>
           </div>
-          <div class="fld"><label>历史保留天数 (1~3650)</label><input id="sysSetRetention" type="number" min="1" max="3650" step="1" value="${escHtml(String((cache.config && cache.config.queue && cache.config.queue.retention_days) || 30))}" /></div>
+          <div class="fld"><label>原始历史保留天数 (1~3650)</label><input id="sysSetRawRetention" type="number" min="1" max="3650" step="1" value="${escHtml(String(sysQueueRetention(cache.config && cache.config.queue, 'raw_retention_days')))}" /></div>
+          <div class="fld"><label>聚合历史保留天数 (1~3650)</label><input id="sysSetAggRetention" type="number" min="1" max="3650" step="1" value="${escHtml(String(sysQueueRetention(cache.config && cache.config.queue, 'aggregated_retention_days')))}" /></div>
           <div class="fld"><label>队列行数上限</label><input id="sysSetMaxRows" type="number" min="200000" max="50000000" step="1000" value="${escHtml(String((cache.config && cache.config.queue && cache.config.queue.max_rows) || 1000000))}" /></div>
         </div>
+        <div class="fp-hint gw-m0" id="sysHistoryEstimate">${sysHistoryEstimateCalc()}</div>
         <div class="fp-frow">
           <div class="fld"><label>匿名只读（需主 API Token）</label>
             <select id="sysSetAnon" disabled title="修改匿名只读需要主 API Token，Web 会话不提供主 token；请通过配置文件或 CLI 调整">
@@ -768,6 +835,7 @@ function renderSystemLive(){
       const el = document.getElementById(id);
       if(el){ el.value = preserve[id]; el.dataset.dirty = '1'; }
     });
+    sysUpdateHistoryEstimate();
     bodyHost.dataset.sysSig = sig;
     bodyHost.dataset.g = sysCur;
     const tEl = document.getElementById('sysGwTime'); if(tEl) tEl.value = gwNowText();
@@ -940,14 +1008,16 @@ async function sysLiveSaveSettings(){
     return;
   }
   const logLevel = (($('#sysSetLogLevel') || {}).value || 'info').trim();
-  const retention = Number((($('#sysSetRetention') || {}).value || '').trim());
+  const rawRetention = Number((($('#sysSetRawRetention') || {}).value || '').trim());
+  const aggRetention = Number((($('#sysSetAggRetention') || {}).value || '').trim());
   const maxRows = Number((($('#sysSetMaxRows') || {}).value || '').trim());
   const rtBuf = Number((($('#sysSetRtBuffer') || {}).value || '').trim());
   const maxSubs = Number((($('#sysSetMaxSubs') || {}).value || '').trim());
-  const setIds = ['sysSetLogLevel','sysSetRetention','sysSetMaxRows','sysSetRtBuffer','sysSetMaxSubs'];
+  const setIds = ['sysSetLogLevel','sysSetRawRetention','sysSetAggRetention','sysSetMaxRows','sysSetRtBuffer','sysSetMaxSubs'];
   sysLvClearBad(setIds);
   if(!['trace','debug','info','warn','error'].includes(logLevel)){ sysLvBadFocus(['sysSetLogLevel'], 'sysSetLogLevel'); toast('日志级别不合法'); return; }
-  if(!Number.isInteger(retention) || retention < 1 || retention > 3650){ sysLvBadFocus(['sysSetRetention'], 'sysSetRetention'); toast('历史保留天数必须是 1 ~ 3650 的整数'); return; }
+  if(!Number.isInteger(rawRetention) || rawRetention < 1 || rawRetention > 3650){ sysLvBadFocus(['sysSetRawRetention'], 'sysSetRawRetention'); toast('原始历史保留天数必须是 1 ~ 3650 的整数'); return; }
+  if(!Number.isInteger(aggRetention) || aggRetention < 1 || aggRetention > 3650){ sysLvBadFocus(['sysSetAggRetention'], 'sysSetAggRetention'); toast('聚合历史保留天数必须是 1 ~ 3650 的整数'); return; }
   if(!Number.isInteger(maxRows) || maxRows < 200000 || maxRows > 50000000){ sysLvBadFocus(['sysSetMaxRows'], 'sysSetMaxRows'); toast('队列行数上限必须在 200000 ~ 50000000 之间'); return; }
   if(!Number.isInteger(rtBuf) || rtBuf < 64 || rtBuf > 1048576){ sysLvBadFocus(['sysSetRtBuffer'], 'sysSetRtBuffer'); toast('实时广播缓冲必须在 64 ~ 1048576 之间'); return; }
   if(!Number.isInteger(maxSubs) || maxSubs < 1 || maxSubs > 1024){ sysLvBadFocus(['sysSetMaxSubs'], 'sysSetMaxSubs'); toast('实时并发连接上限必须在 1 ~ 1024 之间'); return; }
@@ -956,7 +1026,8 @@ async function sysLiveSaveSettings(){
   try{
     const res = await GwApi.saveSystemSettings({
       log_level: logLevel,
-      retention_days: retention,
+      raw_retention_days: rawRetention,
+      aggregated_retention_days: aggRetention,
       queue_max_rows: maxRows,
       realtime_buffer: rtBuf,
       realtime_max_subscribers: maxSubs
@@ -1350,8 +1421,18 @@ function sysMarkLiveDraft(e){
   const t = e && e.target;
   if(t && t.id && t.closest && t.closest('#sysBody') && t.type !== 'password') t.dataset.dirty = '1';
 }
-$('#sysCol').addEventListener('input', e => { sysMarkLiveDraft(e); sysWriteForm(); sysUpdateStamp(); });
-$('#sysCol').addEventListener('change', e => { sysMarkLiveDraft(e); sysWriteForm(); sysUpdateStamp(); });
+$('#sysCol').addEventListener('input', e => {
+  sysMarkLiveDraft(e);
+  sysWriteForm();
+  sysUpdateStamp();
+  if(e.target && ['sysSetRawRetention','sysSetAggRetention','sysSetMaxRows'].includes(e.target.id)) sysUpdateHistoryEstimate();
+});
+$('#sysCol').addEventListener('change', e => {
+  sysMarkLiveDraft(e);
+  sysWriteForm();
+  sysUpdateStamp();
+  if(e.target && ['sysSetRawRetention','sysSetAggRetention','sysSetMaxRows'].includes(e.target.id)) sysUpdateHistoryEstimate();
+});
 const sysRefreshBtn = $('#sysRefresh');
 if(sysRefreshBtn) sysRefreshBtn.addEventListener('click', async () => {
   if(sysRefreshBtn.disabled || !sysIsLive()) return;

@@ -75,14 +75,17 @@ pub(crate) async fn init_north_and_processing(
         DataQueue::new_with_limit(default_db_path(), metrics.clone(), config.max_queue_rows())
             .with_context(|| format!("打开 SQLite 队列失败: {}", default_db_path()))?,
     );
+    let raw_retention_days = config.queue.effective_raw_retention_days();
+    let aggregated_retention_days = config.queue.effective_aggregated_retention_days();
     queue
-        .set_storage_retention_days(Some(config.queue.retention_days))
+        .set_storage_retention_policy(Some(raw_retention_days), Some(aggregated_retention_days))
         .await;
     info!(
-        "data queue initialized ({}), max_rows={}, retention_days={}",
+        "data queue initialized ({}), max_rows={}, raw_retention_days={}, aggregated_retention_days={}",
         default_db_path(),
         config.max_queue_rows(),
-        config.queue.retention_days
+        raw_retention_days,
+        aggregated_retention_days
     );
 
     // ===== Step 8b: X.509 设备证书（供 OPC UA + MQTT 双向 TLS 使用）=====

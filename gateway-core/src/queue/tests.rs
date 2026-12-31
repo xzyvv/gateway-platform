@@ -824,6 +824,73 @@ fn test_storage_retention_none_keeps_old_records() {
     );
 }
 
+/// 原始 / 聚合保留期分离：原始表按 raw 天数清理，聚合表按 aggregated 天数清理。
+#[test]
+fn test_storage_retention_policy_separates_raw_and_aggregated() {
+    let (_dir, storage) = temp_sqlite();
+    let now = DataPoint::now();
+    let old_ts = (now - 48 * 3600 * 1000) / 60_000 * 60_000; // 2 天前，对齐分钟
+    storage
+        .enqueue_history_batch(&[make_point_at("p-sep", 1.0, old_ts)])
+        .unwrap();
+
+    // 两边都保留 30 天：先完成分钟桶聚合
+    storage.set_storage_retention_policy(Some(30), Some(30));
+    storage.maintenance().unwrap();
+    storage.maintenance().unwrap();
+    assert_eq!(
+        storage
+            .history_query("p-sep", 0, i64::MAX, 100)
+            .unwrap()
+            .len(),
+        1,
+        "30 天保留期内原始行仍在"
+    );
+    assert_eq!(
+        storage
+            .history_query_ex("p-sep", 0, i64::MAX, 100, Some(60))
+            .unwrap()
+            .items
+            .len(),
+        1,
+        "2 天前的原始行应已写入聚合表"
+    );
+
+    // 原始只保留 1 天，聚合仍保留 30 天：原始行被清理，聚合桶继续保留
+    storage.set_storage_retention_policy(Some(1), Some(30));
+    storage.maintenance().unwrap();
+    assert!(
+        storage
+            .history_query("p-sep", 0, i64::MAX, 100)
+            .unwrap()
+            .is_empty(),
+        "原始保留 1 天时，2 天前的原始行应被清理"
+    );
+    assert_eq!(
+        storage
+            .history_query_ex("p-sep", 0, i64::MAX, 100, Some(60))
+            .unwrap()
+            .items
+            .len(),
+        1,
+        "聚合保留 30 天时，聚合桶不得随原始行一起删除"
+    );
+
+    // 聚合只保留 1 天：推进到 120 tick 的聚合清理周期后，超期聚合桶被删除
+    storage.set_storage_retention_policy(Some(30), Some(1));
+    for _ in 0..117 {
+        storage.maintenance().unwrap();
+    }
+    assert!(
+        storage
+            .history_query_ex("p-sep", 0, i64::MAX, 100, Some(60))
+            .unwrap()
+            .items
+            .is_empty(),
+        "聚合保留 1 天时，2 天前的聚合桶应被清理"
+    );
+}
+
 /// r58-SD1 回归：`DataQueue::drain_and_wait` 是 graceful_shutdown 等待队列排空的
 /// 唯一正确入口——内部循环监听 `QueueCommand::Drain` reply，storage 真空时
 /// 才返回。本测试锁定这一语义，防未来"优化"（如改回手动 `len()` 轮询）。

@@ -104,7 +104,7 @@ impl DataQueue {
                             len, BACKLOG_WARN_ROWS
                         ),
                         QueueHealth::Backlog => format!(
-                            "队列存量 {} 条（待投递 {} 条，≥ {} 预警阈值）：未配置北向消费者，队列作为本地历史库按 30 天保留",
+                            "队列存量 {} 条（待投递 {} 条，≥ {} 预警阈值）：未配置北向消费者，队列作为本地历史库按配置的保留天数保存",
                             total_rows, len, BACKLOG_WARN_ROWS
                         ),
                         QueueHealth::Backpressure => format!(

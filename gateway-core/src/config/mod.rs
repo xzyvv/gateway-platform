@@ -68,7 +68,10 @@ pub use point::{
     allowed_function_codes, apply_device_ratio_defaults, modbus_display_address,
     parse_modbus_display_address, DeviceConfig, PointConfig, PointTrashEntry,
 };
-pub use queue::{QueueConfig, DEFAULT_RETENTION_DAYS, MAX_RETENTION_DAYS, MIN_RETENTION_DAYS};
+pub use queue::{
+    estimate_history_capacity, HistoryCapacityEstimate, QueueConfig, DEFAULT_RETENTION_DAYS,
+    MAX_RETENTION_DAYS, MIN_RETENTION_DAYS,
+};
 pub use reload_scope::{reload_scope, ReloadScope};
 pub use report_policy::{
     ReportPolicy, ReportStrategy, ReportingConfig, MAX_AGGREGATION_WINDOW_SECS,

@@ -3390,6 +3390,44 @@ async function testSystemOptimizations(){
     assert.ok(sys.includes('document.hidden'), '时钟定时器在页面隐藏时仍刷新');
     assert.equal((sys.match(/setInterval\(/g) || []).length, 1, '时钟与运行时间应合并为单个定时器');
   });
+
+  check('系统历史容量：原始/聚合保留期分离并可实时预估容量', () => {
+    const sys = read('system.js');
+    assert.ok(sys.includes('id="sysSetRawRetention"') && sys.includes('id="sysSetAggRetention"'), '缺少原始/聚合保留天数输入框');
+    assert.ok(sys.includes('raw_retention_days: rawRetention') && sys.includes('aggregated_retention_days: aggRetention'), '保存设置未提交分离保留字段');
+    assert.ok(sys.includes('history_capacity') && sys.includes('sysUpdateHistoryEstimate'), '系统页未展示历史容量预估');
+    const ctx = {
+      GwLiveBridge: {
+        getSystemCache: () => ({
+          health: {
+            history_capacity: {
+              active_points: 1000,
+              daily_raw_rows: 288000,
+              daily_aggregated_rows: 288000,
+              max_rows: 1000000,
+              aggregated_cap_rows: 5000000,
+              raw_retention_days: 30,
+              aggregated_retention_days: 30
+            }
+          },
+          config: { queue: { max_rows: 1000000 } }
+        })
+      },
+      document: { getElementById: () => null }
+    };
+    vm.createContext(ctx);
+    vm.runInContext([
+      extractFn(sys, 'sysQueueRetention'),
+      extractFn(sys, 'sysFmtDays'),
+      extractFn(sys, 'sysHistoryEstimateCalc')
+    ].join('\n') + '\n;globalThis.calc = sysHistoryEstimateCalc; globalThis.ret = sysQueueRetention;', ctx);
+    const html = ctx.calc();
+    assert.ok(html.includes('启用点位 1000 个') && html.includes('3.47 天'), '容量预估未给出原始可存天数: ' + html);
+    assert.ok(html.includes('8,640,000') && html.includes('受队列上限限制'), '未提示原始保留受队列上限限制并给出建议上限');
+    assert.ok(html.includes('17.4 天') && html.includes('18.4 天'), '聚合覆盖天数预估口径不一致');
+    assert.equal(ctx.ret({ retention_days: 7 }, 'raw_retention_days'), 7);
+    assert.equal(ctx.ret({ retention_days: 7, raw_retention_days: 2 }, 'raw_retention_days'), 2);
+  });
 }
 
 async function testToolboxOptimizations(){

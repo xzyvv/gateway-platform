@@ -604,11 +604,15 @@ async fn persist_then_apply_inner(
                 tracing::warn!("apply logging.level failed ({}): {}", new.logging.level, e);
             }
         }
-        if old.queue.retention_days != new.queue.retention_days {
+        let old_raw_days = old.queue.effective_raw_retention_days();
+        let new_raw_days = new.queue.effective_raw_retention_days();
+        let old_agg_days = old.queue.effective_aggregated_retention_days();
+        let new_agg_days = new.queue.effective_aggregated_retention_days();
+        if old_raw_days != new_raw_days || old_agg_days != new_agg_days {
             state
                 .south
                 .queue
-                .set_storage_retention_days(Some(new.queue.retention_days))
+                .set_storage_retention_policy(Some(new_raw_days), Some(new_agg_days))
                 .await;
         }
         if old.alarm_rules != new.alarm_rules {

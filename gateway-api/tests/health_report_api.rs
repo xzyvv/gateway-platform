@@ -107,6 +107,16 @@ async fn health_report_returns_aggregate_shape() {
     assert!(body["summary"]["queue_len"].is_number());
     assert!(body["generated_at_ms"].is_number());
 
+    // 历史容量预估：系统设置页据此展示原始/聚合可存天数与上限建议
+    let hc = &body["history_capacity"];
+    assert_eq!(hc["active_points"], 1);
+    assert_eq!(hc["daily_raw_rows"], 8640, "10 秒周期点位每天 8640 行");
+    assert_eq!(hc["raw_retention_days"], 30);
+    assert_eq!(hc["aggregated_retention_days"], 30);
+    assert!(hc["estimated_raw_days"].is_number());
+    assert!(hc["estimated_aggregated_coverage_days"].is_number());
+    assert!(hc["aggregated_cap_rows"].is_number());
+
     let buses = body["buses"].as_array().expect("buses is array");
     assert_eq!(buses.len(), 1);
     // 未配置 tcp_addr 时用 port_name 作为展示名

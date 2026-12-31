@@ -180,6 +180,15 @@ pub trait DataQueueTrait: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(async {})
     }
+    /// 分别更新原始历史与聚合历史的保留天数（配置热更路径调用）。
+    fn set_storage_retention_policy<'a>(
+        &'a self,
+        raw_days: Option<u32>,
+        aggregated_days: Option<u32>,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        let _ = (raw_days, aggregated_days);
+        Box::pin(async {})
+    }
     /// 累计因队列容量上限被物理删除的行数：(总行数, 其中未送达行数)。
     ///
     /// 淘汰是**不可恢复的数据丢失**，单机网关没有异地副本兜底。此前只写
@@ -384,6 +393,17 @@ impl DataQueueTrait for DataQueue {
         days: Option<u32>,
     ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(DataQueue::set_storage_retention_days(self, days))
+    }
+    fn set_storage_retention_policy<'a>(
+        &'a self,
+        raw_days: Option<u32>,
+        aggregated_days: Option<u32>,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(DataQueue::set_storage_retention_policy(
+            self,
+            raw_days,
+            aggregated_days,
+        ))
     }
 }
 

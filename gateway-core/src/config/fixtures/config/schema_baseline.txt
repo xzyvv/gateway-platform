@@ -188,8 +188,10 @@ PointTrashEntry#required deleted_at_ms
 PointTrashEntry#required point
 PointTrashEntry.deleted_at_ms = integer
 PointTrashEntry.point = PointConfig
+QueueConfig.aggregated_retention_days = integer|null
 QueueConfig.max_rows = integer
-QueueConfig.retention_days = integer
+QueueConfig.raw_retention_days = integer|null
+QueueConfig.retention_days = integer|null
 ReconnectBackoffConfig.jitter_ratio = number
 ReconnectBackoffConfig.seconds = array
 ReportPolicy.deadband = number

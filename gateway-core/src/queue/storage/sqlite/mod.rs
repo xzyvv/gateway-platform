@@ -22,4 +22,5 @@ mod encryption_tests;
 #[cfg(test)]
 mod wal_full_tests;
 
+pub(crate) use retention::adaptive_aggregated_row_cap;
 pub use sqlite_storage::SqliteStorage;

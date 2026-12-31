@@ -68,6 +68,11 @@ pub use self::core::limit::{
     BACKLOG_WARN_ROWS, BACKPRESSURE_ROWS, DEFAULT_MAX_QUEUE_ROWS, MAX_QUEUE_ROWS, MIN_QUEUE_ROWS,
 };
 
+/// 按磁盘总容量计算聚合历史表的自适应行数上限（与存储层 retention 口径一致）。
+pub fn adaptive_aggregated_row_cap(disk_total_bytes: u64) -> i64 {
+    self::storage::adaptive_aggregated_row_cap(disk_total_bytes)
+}
+
 /// fallback 恢复结果：保留条目数、因容量淘汰数、恢复后缓冲深度。
 struct FallbackRestore {
     retained: usize,
@@ -333,14 +338,29 @@ impl DataQueue {
         Self::with_storage(storage)
     }
 
-    /// 设置历史数据保留天数（None = 不限）。默认固定 30 天：
-    /// 此接口仅保留给运维/测试调整。
+    /// 设置历史数据保留天数（None = 不限）。默认 30 天：
+    /// 兼容旧调用，等价于同时设置原始与聚合保留天数。
     ///
     /// 发送命令给队列 actor 更新存储后端的保留天数槽位，实际 FIFO 截断由
     /// maintenance 周期执行。内存后端为 no-op。
     /// 同步是尽力而为的：队列任务已退出时静默忽略。
     pub async fn set_storage_retention_days(&self, days: Option<u32>) {
         let _ = self.tx.send(QueueCommand::SetStorageRetention(days)).await;
+    }
+
+    /// 分别设置原始历史与聚合历史保留天数（None = 不限）。
+    pub async fn set_storage_retention_policy(
+        &self,
+        raw_days: Option<u32>,
+        aggregated_days: Option<u32>,
+    ) {
+        let _ = self
+            .tx
+            .send(QueueCommand::SetStorageRetentionPolicy {
+                raw_days,
+                aggregated_days,
+            })
+            .await;
     }
 
     /// 批量入队
