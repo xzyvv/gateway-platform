@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use crate::web::services::CollectorError;
 use gateway_core::config::PointConfig;
+use gateway_core::engine::priority::{with_debug_read, DEBUG_READ_MAX_BUDGET};
 use gateway_core::engine::write::{PointWriteResult, RejectReason, WriteContext, WriteRequest};
 
 use super::*;
@@ -32,12 +33,13 @@ pub async fn point_read_now(
     let collector = collectors
         .get(&bus_name)
         .ok_or_else(|| ApiError::not_found(format!("collector for bus {} not found", bus_name)))?;
-    // 手动读必须有外层超时兜底：与调度组预算同口径（点位 timeout_ms × 3，钳制
-    // [5s, 60s]）。避免协议卡死/OPC UA 建链慢时 HTTP 请求无限挂起。
-    let budget = collector.batch_timeout_budget_for(std::slice::from_ref(&point));
-    let read_result = tokio::time::timeout(budget, collector.read(&point))
-        .await
-        .unwrap_or(Err(CollectorError::Timeout(budget)));
+    // 手动调试读（B7/B8）：低优先级、不重试、硬预算截止（≤15s）。
+    // 作用域内总线事务自动降级到 Debug 通道并关闭重试，外层超时保证 HTTP 不长期挂起。
+    let budget = collector.debug_read_budget_for(std::slice::from_ref(&point));
+    let read_result =
+        with_debug_read(async { tokio::time::timeout(budget, collector.read(&point)).await })
+            .await
+            .unwrap_or(Err(CollectorError::Timeout(budget)));
     match read_result {
         Ok(dp) => Ok(Json(serde_json::json!({
             "status": "ok",
@@ -91,6 +93,8 @@ pub async fn points_read_batch(
     let collectors = state.south.scheduler.collectors();
     let mut results: Vec<Option<serde_json::Value>> = vec![None; req.ids.len()];
     let mut by_bus: BTreeMap<String, Vec<(usize, PointConfig)>> = BTreeMap::new();
+    // B8：整批手动调试读共用一个硬截止时间，避免跨多条总线时总耗时无限累加。
+    let deadline = tokio::time::Instant::now() + DEBUG_READ_MAX_BUDGET;
 
     for (i, id) in req.ids.iter().enumerate() {
         match expanded.iter().find(|p| p.id == *id) {
@@ -130,8 +134,20 @@ pub async fn points_read_batch(
             continue;
         };
         let points: Vec<PointConfig> = items.iter().map(|(_, p)| p.clone()).collect();
-        let budget = collector.batch_timeout_budget_for(&points);
-        match tokio::time::timeout(budget, collector.read_batch(&points)).await {
+        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+        if remaining.is_zero() {
+            let e = CollectorError::Timeout(DEBUG_READ_MAX_BUDGET);
+            for (i, p) in items {
+                results[i] = Some(read_error_item(&p.id, &e));
+            }
+            continue;
+        }
+        let budget = collector.debug_read_budget_for(&points).min(remaining);
+        match with_debug_read(async {
+            tokio::time::timeout(budget, collector.read_batch(&points)).await
+        })
+        .await
+        {
             Ok(list) => {
                 for (idx, (i, p)) in items.into_iter().enumerate() {
                     results[i] = Some(match list.get(idx) {

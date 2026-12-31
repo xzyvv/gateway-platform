@@ -155,6 +155,14 @@ impl ModbusCollector {
                 );
                 return Err(CollectorError::ModbusException(code));
             }
+            if crate::engine::priority::in_debug_read() {
+                tracing::warn!(
+                    target: "south.modbus",
+                    "modbus exception ({}) during debug read: fc={:#04x} slave={} addr={} -> {} (no retry)",
+                    label, fc, slave, start_addr, exc.description()
+                );
+                return Err(CollectorError::ModbusException(code));
+            }
             tracing::warn!(
                 target: "south.modbus",
                 "modbus exception ({}): fc={:#04x} slave={} addr={} count={} -> {} (will retry once after 50ms backoff)",
@@ -237,6 +245,14 @@ impl ModbusCollector {
                     target: "south.modbus",
                     "modbus exception ({}): fc={:#04x} slave={} addr={} count={} -> {}",
                     label, fc, slave, start_addr, count, exc.description()
+                );
+                return Err(CollectorError::ModbusException(code));
+            }
+            if crate::engine::priority::in_debug_read() {
+                tracing::warn!(
+                    target: "south.modbus",
+                    "modbus exception ({}) during debug read: fc={:#04x} slave={} addr={} -> {} (no retry)",
+                    label, fc, slave, start_addr, exc.description()
                 );
                 return Err(CollectorError::ModbusException(code));
             }

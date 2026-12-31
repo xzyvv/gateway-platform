@@ -119,13 +119,15 @@ pub(crate) async fn bus_task_tcp(
     tcp_addr: String,
     rx: mpsc::Receiver<BusTransaction>,
     ctrl_rx: mpsc::Receiver<BusTransaction>,
+    debug_rx: mpsc::Receiver<BusTransaction>,
     metrics: Arc<Metrics>,
 ) {
-    // 缺陷 72：两条事务通道包一层 Drop 守卫——task 退出 / 被 abort / panic 时，
+    // 缺陷 72：事务通道包一层 Drop 守卫——task 退出 / 被 abort / panic 时，
     // 把通道里剩余事务的排队深度逐条扣回（唯一 -1 在 prepare_dequeued，
     // 未取出的事务不会再经过它，否则全局 gauge 单调虚高）。
     let mut rx = super::QueueDepthDrain::new(rx, Arc::clone(&metrics));
     let mut ctrl_rx = super::QueueDepthDrain::new(ctrl_rx, Arc::clone(&metrics));
+    let mut debug_rx = super::QueueDepthDrain::new(debug_rx, Arc::clone(&metrics));
     let name = bus_config.port_name.clone();
     let timeout = Duration::from_millis(bus_config.timeout_ms);
     // 与 `BusManager` 的应答预算同源（原 #107）：「重试循环最坏耗时」不得超出
@@ -168,7 +170,8 @@ pub(crate) async fn bus_task_tcp(
     let write_sem = Arc::new(write_gate());
 
     loop {
-        // 控制（写）通道优先：`biased` 保证每轮先清写队列。
+        // 控制（写）通道优先，其次采集轮询，最后调试读（B7 低优先级）：
+        // `biased` 保证每轮先清写队列，再清采集队列，调试读只在两者都空闲时执行。
         let tx = tokio::select! {
             biased;
             Some(t) = ctrl_rx.recv() => t,
@@ -176,6 +179,7 @@ pub(crate) async fn bus_task_tcp(
                 Some(v) => v,
                 None => break,
             },
+            Some(t) = debug_rx.recv() => t,
         };
         if !super::prepare_dequeued(&tx, metrics.as_ref()) {
             tracing::debug!(
@@ -326,7 +330,10 @@ pub(crate) async fn bus_task_tcp(
         // `BusClosed`，写路径把它等价于「明确失败、可安全重试」→ 重复写。
         let metrics_txn = metrics.clone();
         let handle = crate::engine::supervision::spawn_catch_unwind("tcp_txn", async move {
-            let is_write = !tx.retry_allowed;
+            // 写事务 = 控制优先级且禁止重发；调试读 retry_allowed=false 但优先级为 Debug，
+            // 不能当成写事务上报 WriteUncertain 或标记 frame_sent。
+            let is_write = !tx.retry_allowed && tx.priority == super::BusPriority::Control;
+            let is_debug = tx.priority == super::BusPriority::Debug;
             let frame_sent = Arc::clone(&tx.frame_sent);
             let mut responder = TxnResponder {
                 response_tx: Some(tx.response_tx),
@@ -378,7 +385,10 @@ pub(crate) async fn bus_task_tcp(
                         responder.respond(Ok(rtu));
                         return;
                     }
-                    Err(e) if tcp_should_retry(&e, attempt, retry_count, tx.retry_allowed) => {
+                    Err(e)
+                        if !is_debug
+                            && tcp_should_retry(&e, attempt, retry_count, tx.retry_allowed) =>
+                    {
                         // Timeout：只有读/采集事务才允许重发——写帧已经写到 socket，
                         // 从站可能已执行，写事务（retry_allowed=false）重发会造成重复写。
                         // Busy：事务根本没提交（本地并发池已满），未下发，写也可以重试。

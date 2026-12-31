@@ -72,17 +72,33 @@
       if(typeof toast === 'function') toast('实时模式：通道连接由网关采集引擎自动管理，不支持手动断开 / 连接');
       return true;
     }
+    if(state.runtimeBusy || (typeof runtime !== 'undefined' && runtime.busy)){
+      if(typeof toast === 'function') toast('正在执行采集控制操作，请稍候…');
+      return true;
+    }
+    state.runtimeBusy = true;
+    if(typeof runtime !== 'undefined') runtime.busy = true;
+    if(typeof applyRuntimeButtons === 'function') applyRuntimeButtons();
     try{
       const buses = Object.keys(typeof channelConfigs !== 'undefined' ? channelConfigs : {});
       if(action === 'collect'){
         const cur = await GwApi.getPausedBuses().catch(() => null);
         const paused = (cur && Array.isArray(cur.paused_buses)) ? cur.paused_buses : Array.from(state.pausedBuses);
         const failed = [];
+        const resumedNames = new Set();
         for(const name of paused){
-          try{ await GwApi.resumeBus(name); }catch(e){ failed.push(name + '：' + ((e && e.message) || '失败')); }
+          try{ await GwApi.resumeBus(name); resumedNames.add(name); }catch(e){ failed.push(name + '：' + ((e && e.message) || '失败')); }
         }
         const fresh = await GwApi.getPausedBuses().catch(() => null);
-        applyPausedBuses((fresh && fresh.paused_buses) || (failed.length ? paused : []));
+        if(fresh && Array.isArray(fresh.paused_buses)){
+          applyPausedBuses(fresh.paused_buses);
+        }else{
+          /* 暂停列表刷新失败：按本次恢复结果在本地集合上推算，避免把已恢复总线仍标为暂停 */
+          const next = new Set(state.pausedBuses);
+          paused.forEach(name => next.add(name));
+          resumedNames.forEach(name => next.delete(name));
+          applyPausedBuses(Array.from(next));
+        }
         if(failed.length){
           if(typeof logRuntimeEvent === 'function') logRuntimeEvent('warn', '恢复采集部分失败：' + failed.join('；'));
           if(typeof toast === 'function') toast('恢复采集部分失败：' + failed.length + ' 条总线未恢复（' + failed[0] + '）');
@@ -92,13 +108,21 @@
         }
       }else if(action === 'stop'){
         const failed = [];
+        const newlyPaused = [];
         for(const name of buses){
           if(!state.pausedBuses.has(name)){
-            try{ await GwApi.pauseBus(name); }catch(e){ failed.push(name + '：' + ((e && e.message) || '失败')); }
+            try{ await GwApi.pauseBus(name); newlyPaused.push(name); }catch(e){ failed.push(name + '：' + ((e && e.message) || '失败')); }
           }
         }
         const fresh = await GwApi.getPausedBuses().catch(() => null);
-        applyPausedBuses((fresh && fresh.paused_buses) || Array.from(state.pausedBuses));
+        if(fresh && Array.isArray(fresh.paused_buses)){
+          applyPausedBuses(fresh.paused_buses);
+        }else{
+          /* 暂停列表刷新失败：把本次暂停成功的总线并入本地集合 */
+          const next = new Set(state.pausedBuses);
+          newlyPaused.forEach(name => next.add(name));
+          applyPausedBuses(Array.from(next));
+        }
         if(failed.length){
           if(typeof logRuntimeEvent === 'function') logRuntimeEvent('warn', '暂停采集部分失败：' + failed.join('；'));
           if(typeof toast === 'function') toast('暂停采集部分失败：' + failed.length + ' 条总线未暂停（' + failed[0] + '）');
@@ -115,6 +139,10 @@
       if(fresh && Array.isArray(fresh.paused_buses)) applyPausedBuses(fresh.paused_buses);
       try{ await refreshStatus(); }catch(_e){}
       if(typeof toast === 'function') toast('运行操作失败：' + ((err && err.message) || '未知错误'));
+    }finally{
+      state.runtimeBusy = false;
+      if(typeof runtime !== 'undefined') runtime.busy = false;
+      if(typeof applyRuntimeButtons === 'function') applyRuntimeButtons();
     }
     return true;
   }

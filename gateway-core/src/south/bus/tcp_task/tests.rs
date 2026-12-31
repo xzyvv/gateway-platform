@@ -251,11 +251,13 @@ async fn stale_disconnect_does_not_clear_new_pool() {
 
     let (tx, rx) = mpsc::channel::<BusTransaction>(64);
     let (_ctrl_tx, ctrl_rx) = mpsc::channel::<BusTransaction>(64);
+    let (_debug_tx, debug_rx) = mpsc::channel::<BusTransaction>(64);
     let task = tokio::spawn(bus_task_tcp(
         bus,
         addr,
         rx,
         ctrl_rx,
+        debug_rx,
         std::sync::Arc::new(crate::engine::metrics::Metrics::default()),
     ));
 
@@ -433,11 +435,13 @@ async fn disconnect_aborts_pool_and_triggers_reconnect() {
 
     let (tx, rx) = mpsc::channel::<BusTransaction>(DISCONNECT_BURST * 2);
     let (_ctrl_tx, ctrl_rx) = mpsc::channel::<BusTransaction>(DISCONNECT_BURST * 2);
+    let (_debug_tx, debug_rx) = mpsc::channel::<BusTransaction>(DISCONNECT_BURST * 2);
     let task = tokio::spawn(bus_task_tcp(
         bus,
         addr,
         rx,
         ctrl_rx,
+        debug_rx,
         std::sync::Arc::new(crate::engine::metrics::Metrics::default()),
     ));
 
@@ -629,11 +633,13 @@ async fn reload_does_not_duplicate_inflight_tcp_write() {
     };
     let (tx, rx) = mpsc::channel::<BusTransaction>(16);
     let (_ctrl_tx, ctrl_rx) = mpsc::channel::<BusTransaction>(16);
+    let (_debug_tx, debug_rx) = mpsc::channel::<BusTransaction>(16);
     let task = tokio::spawn(bus_task_tcp(
         bus,
         addr,
         rx,
         ctrl_rx,
+        debug_rx,
         std::sync::Arc::new(crate::engine::metrics::Metrics::default()),
     ));
 

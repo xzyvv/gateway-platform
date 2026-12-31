@@ -33,6 +33,11 @@ async fn transaction_fails_fast_bus_closed_when_task_dead() {
             drop(ctrl_rx);
             ctrl_tx
         },
+        debug_tx: {
+            let (debug_tx, debug_rx) = mpsc::channel::<BusTransaction>(1);
+            drop(debug_rx);
+            debug_tx
+        },
         metrics: std::sync::Arc::new(Metrics::new()),
         handle: None,
     };
@@ -399,6 +404,122 @@ async fn control_transaction_is_served_before_queued_normal_transaction() {
 
     drop(keep_alive);
     drop(bm);
+}
+
+/// B7：调试读走最低优先级通道，必须排在已排队的采集事务之后。
+#[tokio::test]
+async fn debug_transaction_is_served_after_queued_normal_transaction() {
+    let frames = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let bus = BusConfig {
+        port_name: "bus_debug_priority".into(),
+        timeout_ms: 120,
+        retry_count: Some(0),
+        retry_delay_ms: Some(10),
+        ..Default::default()
+    };
+    let metrics = Arc::new(crate::engine::metrics::Metrics::new());
+    let bm = BusManager::spawn_with(
+        &bus,
+        Some(SerialHandle::from_stream(FrameLogPort {
+            frames: frames.clone(),
+        })),
+        metrics.clone(),
+        crate::south::bus::transport::BusDeps::production(),
+    );
+
+    let frame_a = vec![0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0xA1, 0xA2];
+    let frame_b = vec![0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0xB1, 0xB2];
+    let frame_d = vec![0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0xD1, 0xD2];
+
+    let mut keep_alive = Vec::new();
+    let mut enqueue =
+        |sender: &mpsc::Sender<BusTransaction>, frame: Vec<u8>, priority: BusPriority| {
+            let (resp_tx, resp_rx) = tokio::sync::oneshot::channel();
+            keep_alive.push(resp_rx);
+            metrics.inc_bus_queue_depth();
+            let msg = BusTransaction {
+                request: frame,
+                response_tx: resp_tx,
+                expected_count: None,
+                raw: false,
+                timeout_ms: None,
+                enqueued_at: std::time::Instant::now(),
+                priority,
+                retry_allowed: true,
+                frame_sent: Arc::new(AtomicBool::new(false)),
+            };
+            sender.clone().try_send(msg).expect("enqueue");
+        };
+
+    enqueue(&bm.tx, frame_a.clone(), BusPriority::Normal);
+    let start = std::time::Instant::now();
+    while frames
+        .lock()
+        .expect("port frames mutex poisoned")
+        .is_empty()
+    {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(2),
+            "首笔采集事务未上总线"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
+    enqueue(&bm.tx, frame_b.clone(), BusPriority::Normal);
+    enqueue(&bm.debug_tx, frame_d.clone(), BusPriority::Debug);
+
+    let start = std::time::Instant::now();
+    while frames.lock().expect("port frames mutex poisoned").len() < 3 {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "三笔事务未全部下发"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+
+    let written = frames.lock().expect("port frames mutex poisoned").clone();
+    assert_eq!(written[0], frame_a, "首笔必须是先发起的采集事务");
+    assert_eq!(
+        written[1], frame_b,
+        "采集事务必须先于已排队的调试读下发（实际写入顺序 {written:?}）"
+    );
+    assert_eq!(written[2], frame_d, "调试读应排在采集事务之后");
+
+    drop(keep_alive);
+    drop(bm);
+}
+
+/// B7：调试读作用域内关闭总线层重试（即使总线配置了 retry_count）。
+#[tokio::test]
+async fn debug_read_scope_disables_bus_retry() {
+    let frames = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let bus = BusConfig {
+        port_name: "bus_debug_no_retry".into(),
+        timeout_ms: 80,
+        retry_count: Some(2),
+        retry_delay_ms: Some(10),
+        ..Default::default()
+    };
+    let metrics = Arc::new(crate::engine::metrics::Metrics::new());
+    let bm = BusManager::spawn_with(
+        &bus,
+        Some(SerialHandle::from_stream(FrameLogPort {
+            frames: frames.clone(),
+        })),
+        metrics,
+        crate::south::bus::transport::BusDeps::production(),
+    );
+    let frame = vec![0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0x84, 0x0A];
+    let result =
+        crate::engine::priority::with_debug_read(async { bm.transaction(frame, Some(1)).await })
+            .await;
+    assert!(result.is_err(), "设备静默时调试读应失败");
+    tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+    assert_eq!(
+        frames.lock().expect("port frames mutex poisoned").len(),
+        1,
+        "调试读不得按 retry_count 自动重发"
+    );
 }
 
 // ===== 修复(审查#B3) 运行时回归：总线 task 被 abort 后后台重连必须收尾 =====

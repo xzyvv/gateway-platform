@@ -1109,11 +1109,13 @@ async fn in_flight_serial_transaction_is_not_preempted() {
     };
     let (tx, rx) = mpsc::channel::<BusTransaction>(8);
     let (ctrl_tx, ctrl_rx) = mpsc::channel::<BusTransaction>(8);
+    let (_debug_tx, debug_rx) = mpsc::channel::<BusTransaction>(8);
     let task = tokio::spawn(run_serial_bus_task(
         cfg,
         Some(SerialHandle::from_stream(port.clone())),
         rx,
         ctrl_rx,
+        debug_rx,
         Arc::new(crate::engine::metrics::Metrics::default()),
         crate::south::bus::transport::BusDeps::production(),
     ));

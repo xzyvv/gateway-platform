@@ -213,6 +213,8 @@ pub struct BusManager {
     tx: mpsc::Sender<BusTransaction>,
     /// 控制通道（写指令）：与普通通道分离，总线 task 优先消费。
     ctrl_tx: mpsc::Sender<BusTransaction>,
+    /// 调试读低优先级通道（B7）：排在控制与采集之后消费。
+    debug_tx: mpsc::Sender<BusTransaction>,
     /// 单事务往返延迟埋点（决策表 #25）；与 bus_task 共用同一实例（全链路单例约束）。
     metrics: Arc<Metrics>,
     handle: Option<tokio::task::JoinHandle<()>>,
@@ -243,6 +245,9 @@ impl BusManager {
         // 控制通道（写指令）独立于采集通道：容量与普通通道一致。
         // 写入稀疏（人工/北向下发），不会挤占采集配额；但总线 task 会优先消费它。
         let (ctrl_tx, ctrl_rx) = mpsc::channel::<BusTransaction>(cap);
+        // 调试读低优先级通道（B7）：容量较小，避免调试流量堆积挤占内存；
+        // 总线 task 在控制/采集队列都为空时才消费它。
+        let (debug_tx, debug_rx) = mpsc::channel::<BusTransaction>(cap.clamp(1, 16));
         let name = bus.port_name.clone();
         let tcp_addr = bus.tcp_addr.clone();
         let timeout_ms = bus.timeout_ms;
@@ -280,7 +285,15 @@ impl BusManager {
 
         let handle = crate::engine::supervision::spawn_catch_unwind(
             "bus_task",
-            bus_task(bus_config, serial, rx, ctrl_rx, metrics.clone(), deps),
+            bus_task(
+                bus_config,
+                serial,
+                rx,
+                ctrl_rx,
+                debug_rx,
+                metrics.clone(),
+                deps,
+            ),
         );
 
         Self {
@@ -298,6 +311,7 @@ impl BusManager {
             protocol_config,
             tx,
             ctrl_tx,
+            debug_tx,
             metrics,
             handle: Some(handle),
         }
@@ -379,6 +393,15 @@ impl BusManager {
         timeout_override_ms: Option<u64>,
     ) -> Result<Vec<u8>, CollectorError> {
         let started = std::time::Instant::now();
+        // B7/B8：手动调试读作用域内自动降级为 Debug 通道、关闭传输层重试，
+        // 应答预算按「不重试」推导，避免慢设备把一次调试读放大成多倍总线占用。
+        let debug_read = crate::engine::priority::in_debug_read();
+        let priority = if debug_read {
+            BusPriority::Debug
+        } else {
+            priority
+        };
+        let retry_allowed = retry_allowed && !debug_read;
         // 抓包 A 档：tx 在入队前记录（request 尚未被 move 进 BusTransaction）
         crate::south::frame_log::record(&self.name, true, &request, None);
         // P1-2：按帧长/波特率算出本次单次尝试的有效超时（串口读大块时可能大于配置值）。
@@ -426,6 +449,7 @@ impl BusManager {
         let sender = match priority {
             BusPriority::Control => &self.ctrl_tx,
             BusPriority::Normal => &self.tx,
+            BusPriority::Debug => &self.debug_tx,
         };
         let result = match tokio::time::timeout(self.io_timeout(), sender.send(msg)).await {
             Ok(Ok(())) => {
@@ -723,16 +747,18 @@ async fn bus_task(
     serial: Option<SerialHandle>,
     rx: mpsc::Receiver<BusTransaction>,
     ctrl_rx: mpsc::Receiver<BusTransaction>,
+    debug_rx: mpsc::Receiver<BusTransaction>,
     metrics: Arc<Metrics>,
     deps: BusDeps,
 ) {
     // Modbus TCP 模式：走 TCP 而非串口
     #[cfg(feature = "modbus")]
     if let Some(tcp_addr) = &bus_config.tcp_addr.clone() {
-        tcp_task::bus_task_tcp(bus_config, tcp_addr.clone(), rx, ctrl_rx, metrics).await;
+        tcp_task::bus_task_tcp(bus_config, tcp_addr.clone(), rx, ctrl_rx, debug_rx, metrics).await;
         return;
     }
-    serial_task::run_serial_bus_task(bus_config, serial, rx, ctrl_rx, metrics, deps).await;
+    serial_task::run_serial_bus_task(bus_config, serial, rx, ctrl_rx, debug_rx, metrics, deps)
+        .await;
 }
 
 pub(crate) mod frame_extract;

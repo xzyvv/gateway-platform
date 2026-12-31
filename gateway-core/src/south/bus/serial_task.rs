@@ -152,14 +152,16 @@ pub(crate) async fn run_serial_bus_task(
     serial: Option<SerialHandle>,
     rx: mpsc::Receiver<BusTransaction>,
     ctrl_rx: mpsc::Receiver<BusTransaction>,
+    debug_rx: mpsc::Receiver<BusTransaction>,
     metrics: Arc<Metrics>,
     deps: BusDeps,
 ) {
-    // 缺陷 72：两条事务通道包一层 Drop 守卫——task 退出 / 被 abort / panic 时，
+    // 缺陷 72：事务通道包一层 Drop 守卫——task 退出 / 被 abort / panic 时，
     // 把通道里剩余事务的排队深度逐条扣回（唯一 -1 在 prepare_dequeued，
     // 未取出的事务不会再经过它，否则全局 gauge 单调虚高）。
     let mut rx = super::QueueDepthDrain::new(rx, Arc::clone(&metrics));
     let mut ctrl_rx = super::QueueDepthDrain::new(ctrl_rx, Arc::clone(&metrics));
+    let mut debug_rx = super::QueueDepthDrain::new(debug_rx, Arc::clone(&metrics));
     let name = bus_config.port_name.clone();
     let protocol = bus_config.protocol.clone();
     let timeout = Duration::from_millis(bus_config.timeout_ms);
@@ -211,8 +213,8 @@ pub(crate) async fn run_serial_bus_task(
     let mut last_reopen_at: Option<tokio::time::Instant> = None;
 
     loop {
-        // 控制（写）通道优先：`biased` 保证每轮先清写队列，
-        // 写指令不必排在采集轮询之后（单笔采集最坏 3T+400ms）。
+        // 控制（写）通道优先，其次采集轮询，最后调试读（B7 低优先级）：
+        // `biased` 保证每轮先清写队列，再清采集队列，调试读只在两者都空闲时执行。
         let tx = tokio::select! {
             biased;
             Some(t) = ctrl_rx.recv() => t,
@@ -220,6 +222,7 @@ pub(crate) async fn run_serial_bus_task(
                 Some(v) => v,
                 None => break,
             },
+            Some(t) = debug_rx.recv() => t,
         };
         if !super::prepare_dequeued(&tx, metrics.as_ref()) {
             tracing::debug!(
@@ -275,14 +278,18 @@ pub(crate) async fn run_serial_bus_task(
             response_tx,
             expected_count,
             timeout_ms,
+            priority,
             retry_allowed,
             frame_sent,
             ..
         } = tx;
+        // 写事务 = 控制优先级且禁止重发；调试读同样 retry_allowed=false，
+        // 但优先级为 Debug，不得被当成写事务上报 WriteUncertain。
+        let is_write = !retry_allowed && priority == super::BusPriority::Control;
         let mut responder = TxnResponder {
             response_tx: Some(response_tx),
             frame_sent: Arc::clone(&frame_sent),
-            is_write: !retry_allowed,
+            is_write,
             metrics: Arc::clone(&metrics),
         };
         // P1-2：本次事务的单次超时由 BusManager 按帧长/波特率算好后随事务下发
@@ -307,15 +314,23 @@ pub(crate) async fn run_serial_bus_task(
             .await;
             match &result {
                 Ok(_) => break,
-                // 写事务（retry_allowed=false）失败后**不得重发**：
-                // 写帧可能已被从站执行，重发会造成重复写（累加/脉冲类点位直接出错）。
-                // 失败原样上报，由写路径转成 WriteUncertain 交给调用方判断。
+                // 禁止重发事务（写 / 调试读）失败后**不得重发**：
+                // 写帧重发会重复执行；调试读重发会把一次人工读取放大成多倍总线占用。
+                // 写失败原样上报，由写路径转成 WriteUncertain 交给调用方判断。
                 Err(e) if !retry_allowed => {
-                    tracing::warn!(
-                        "bus {} write transaction failed ({}), not resending (write outcome may be uncertain)",
-                        name,
-                        e
-                    );
+                    if is_write {
+                        tracing::warn!(
+                            "bus {} write transaction failed ({}), not resending (write outcome may be uncertain)",
+                            name,
+                            e
+                        );
+                    } else {
+                        tracing::debug!(
+                            "bus {} debug read transaction failed ({}), not resending",
+                            name,
+                            e
+                        );
+                    }
                     break;
                 }
                 Err(e)

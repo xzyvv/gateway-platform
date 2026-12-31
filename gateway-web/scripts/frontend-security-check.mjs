@@ -4153,6 +4153,29 @@ check('调试读减负边界修复：会话切换清理、写弹窗竞态、A4 �
   assert.ok(lb.includes("恢复采集部分失败") && lb.includes("暂停采集部分失败"), '暂停/恢复采集部分失败未明确提示');
 });
 
+check('调试读/采集控制边界修复：冻结缓存清理、A4 读回口径对齐、采集操作互斥与冻结停轮询', () => {
+  const ops = read('live-bridge-ops.js');
+  const lbm = read('live-bridge-model.js');
+  const lb = read('live-bridge.js');
+  const rl = read('runtime-log.js');
+  const ov = read('overview.js');
+  assert.ok(lbm.includes('function forgetPendingRealtime(pid)') && lbm.includes('forgetPendingRealtime,'), '未提供冻结实时缓存按点清理能力');
+  assert.ok(ops.includes('forgetPendingRealtime(pid)'), '手动读取/写后读回未清理对应点的冻结缓存');
+  assert.ok(ops.includes('function writeReadbackTolerance(t, written)') && ops.includes('writeReadbackTolerance(t, target)'), 'A4 写后读回未复用后端量化容差');
+  assert.ok(ops.includes("mapQuality(hit.quality, null) !== 'GOOD'") && !ops.includes('Math.max(1e-9, Math.abs(target) * 1e-9)'), 'A4 写后读回未校验质量或仍使用旧容差');
+  assert.ok(lb.includes('state.runtimeBusy') && lb.includes('resumedNames') && lb.includes('newlyPaused'), '暂停/恢复缺少在途互斥或失败回退不准确');
+  assert.ok(rl.includes('runtime.busy === true'), '采集控制按钮未在操作期间禁用');
+  assert.ok(lbm.includes("if(typeof runtime !== 'undefined' && runtime.refresh === false) return;"), '冻结期间 startPolling 仍会启动后台轮询');
+  assert.ok(rl.includes('M.stopPolling()') && rl.includes('M.startPolling()'), '实时刷新开关未联动启停轮询');
+  assert.ok(ov.includes("typeof runtime !== 'undefined' && runtime.refresh === false"), '冻结期间概览自动刷新未跳过');
+  assert.ok(ops.includes('backendVerify') && ops.includes('verifyEl.disabled = backendVerifyAll'), 'A4 未按后端 verify_readback 禁用/说明前端校验');
+  assert.ok(ops.includes('已合并为最新一次读取并排队等待') && ops.includes('已排队等待执行'), '调试读排队与合并提示未区分');
+  assert.ok(ops.includes('clearTimeout(timer)'), 'getBusLoadQuick 超时计时器未清理');
+  assert.ok(rl.includes('恢复全部暂停总线采集') && rl.includes('await gwConfirm'), '恢复采集缺少总线列表与确认');
+  const html = fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');
+  assert.ok(html.includes('已配置 verify_readback 的点位由后端自动校验'), '写弹窗未说明后端 verify_readback 语义');
+});
+
 check('采集/监控交互（方案A）：暂停/恢复采集 + 实时刷新视图开关，不新增“开始采集”', () => {
   const html = fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');
   const rl = read('runtime-log.js');

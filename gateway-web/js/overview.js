@@ -1060,6 +1060,7 @@ function ovUserInteracting(){
 /* 概览自动刷新：仅在停留在概览页且标签页可见时，每 30 秒重新采样并渲染。
    不弹提示（避免打断阅读），切到其它页后自然暂停；手动「刷新」仍即时且带提示。 */
 function ovAutoTick(){
+  if(typeof runtime !== 'undefined' && runtime.refresh === false) return;
   if(document.visibilityState !== 'visible') return;
   if(curPage !== 'overview') return;
   if(ovUserInteracting()) return;

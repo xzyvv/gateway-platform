@@ -1711,7 +1711,7 @@
       <div class="modal-grid gw-mt10">
         <div class="fld"><label>操作人（写入审计）</label><input id="ptWriteOperator" value="web-ui" maxlength="32" placeholder="如 运维张工" /></div>
         <div class="fld"><label>写后读回校验（可选）</label>
-          <label class="gw-flex-only"><input type="checkbox" id="ptWriteVerify" /> 写入成功后额外批量读回校验（会多占用一次总线读事务）</label>
+          <label class="gw-flex-only"><input type="checkbox" id="ptWriteVerify" /> 写入成功后额外批量读回校验（已配置 verify_readback 的点位由后端自动校验，不重复读）</label>
           <div class="fp-hint">默认关闭以减少对采集总线的占用；仅关键写入勾选。点位属性已配置 verify_readback 时后端仍会校验并在回执中返回读回值。</div>
         </div>
       </div>

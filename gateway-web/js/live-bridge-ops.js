@@ -37,6 +37,51 @@
     return compact === 'raw*scale+offset' || compact === 'raw/scale+offset'
       || compact === 'raw^scale+offset' || compact === '(raw+offset)*scale';
   }
+  /* 与后端 effective_ratio 同口径：按单位决定是否应用 CT/PT 变比 */
+  function pointRatioOf(raw){
+    if(!raw) return 1;
+    const unit = asText(raw.unit || '').trim().toLowerCase();
+    const scope = unit === '' ? 'both'
+      : (unit === 'v' || unit === 'kv' || unit === 'mv') ? 'pt'
+      : (unit === 'a' || unit === 'ka' || unit === 'ma') ? 'ct'
+      : (unit === 'pf' || unit === 'cos' || unit === 'cosφ' || unit === 'cosphi' || unit === '功率因数') ? 'none'
+      : 'both';
+    let product = 1;
+    let active = false;
+    if(scope === 'ct' || scope === 'both'){
+      const ct = (raw.ct_ratio !== null && raw.ct_ratio !== undefined) ? Number(raw.ct_ratio) : NaN;
+      if(isFinite(ct)){ product *= ct; active = true; }
+    }
+    if(scope === 'pt' || scope === 'both'){
+      const pt = (raw.pt_ratio !== null && raw.pt_ratio !== undefined) ? Number(raw.pt_ratio) : NaN;
+      if(isFinite(pt)){ product *= pt; active = true; }
+    }
+    return active && isFinite(product) && product !== 0 ? product : 1;
+  }
+  /* 与后端 write_readback_matches / readback_quant_step_at 同口径的读回量化容差 */
+  function writeReadbackTolerance(t, written){
+    const scaleRaw = (t && t.scale !== null && t.scale !== undefined) ? Number(t.scale) : 1;
+    const scale = isFinite(scaleRaw) ? scaleRaw : 1;
+    const offsetRaw = (t && t.offset !== null && t.offset !== undefined) ? Number(t.offset) : 0;
+    const offset = isFinite(offsetRaw) ? offsetRaw : 0;
+    const ratioRaw = (t && t.ratio !== null && t.ratio !== undefined) ? Number(t.ratio) : 1;
+    const ratio = (isFinite(ratioRaw) && ratioRaw !== 0) ? ratioRaw : 1;
+    const formula = asText((t && t.formula) || '').replace(/\s+/g, '');
+    let step = Math.abs(scale) * ratio;
+    if(formula === 'raw/scale+offset' && scale !== 0){
+      step = ratio / Math.abs(scale);
+    }else if(formula === 'raw^scale+offset' && scale !== 0){
+      const base = (written / ratio) - offset;
+      const raw = base >= 0 ? Math.pow(base, 1 / scale) : NaN;
+      if(isFinite(raw)){
+        const powerStep = Math.abs(scale) * Math.pow(Math.abs(raw), scale - 1) * ratio;
+        if(isFinite(powerStep) && powerStep > 0) step = powerStep;
+      }
+    }
+    const quant = Math.abs(step) * 0.5;
+    const rel = Math.abs(written) * 1e-9;
+    return Math.max(quant, rel, 1e-9);
+  }
   function writeTargetOf(devKey, p){
     const pid = asText(p.pid);
     const raw = ((state.remoteCfg && state.remoteCfg.points) || []).find(x => x && asText(x.id) === pid) || null;
@@ -61,6 +106,10 @@
       isVirt: isVirt,
       writable: !blockReason,
       blockReason: blockReason,
+      scale: (raw && raw.scale !== null && raw.scale !== undefined && isFinite(Number(raw.scale))) ? Number(raw.scale) : 1,
+      offset: (raw && raw.offset !== null && raw.offset !== undefined && isFinite(Number(raw.offset))) ? Number(raw.offset) : 0,
+      ratio: pointRatioOf(raw),
+      backendVerify: !!((raw && raw.verify_readback === true) || p.verifyReadback === '1' || p.verifyReadback === true),
       dataType: asText((raw && raw.data_type) || p.rawType || ''),
       min: raw && raw.write_min !== null && raw.write_min !== undefined ? raw.write_min : null,
       max: raw && raw.write_max !== null && raw.write_max !== undefined ? raw.write_max : null
@@ -93,11 +142,22 @@
     state.writeTargets = writable;
     document.getElementById('ptWriteTitle').textContent = writable.length > 1 ? ('批量写入点位（' + writable.length + ' 个）') : '写入点位';
     const verifyEl = document.getElementById('ptWriteVerify');
-    if(verifyEl) verifyEl.checked = false;
+    const backendVerifyAll = writable.every(t => t.backendVerify);
+    const backendVerifySome = writable.some(t => t.backendVerify);
+    if(verifyEl){
+      verifyEl.checked = false;
+      /* 全部点位已由后端 verify_readback 校验时，前端勾选不会产生额外读回，直接禁用 */
+      verifyEl.disabled = backendVerifyAll;
+    }
     const note = document.getElementById('ptWriteNote');
+    const verifyHint = backendVerifyAll
+      ? ' 所选点位已配置后端 verify_readback，写后由后端自动读回校验，前端不会重复读回。'
+      : (backendVerifySome
+        ? ' 其中已配置 verify_readback 的点位由后端自动校验；其余点位写后校验默认关闭，勾选后才会额外批量读回一次（占用总线）。'
+        : ' 写后校验默认关闭，勾选后才会额外批量读回一次（占用总线）。');
     const baseNote = '向网关下发真实写入（POST /api/point-tools/write）；写值受后端可写白名单与 write_min / write_max 范围约束。'
       + (writable.length > 1 ? ' 批写逐条独立生效、失败不回滚，结果见下方逐条回执。' : '')
-      + ' 写后校验默认关闭，勾选后才会额外批量读回一次（占用总线）。';
+      + verifyHint;
     if(note) note.textContent = baseNote;
     /* A5：展示所选点位所在总线的当前负载；偏高时提示优先看缓存值/历史 */
     const writeBuses = Array.from(new Set(writable.map(t => t.bus).filter(Boolean)));
@@ -180,6 +240,10 @@
     return 'timeout';
   }
   function updateModelPointFromRead(pid, res){
+    /* 手动读取/写后读回的结果比冻结期间缓存的 WS 旧值更新，先丢弃该点旧缓存 */
+    if(window.__GwLiveModel && typeof window.__GwLiveModel.forgetPendingRealtime === 'function'){
+      window.__GwLiveModel.forgetPendingRealtime(pid);
+    }
     const loc = state.pointIndex.get(String(pid));
     if(!loc) return;
     const pt = (devicePoints[loc.devKey] || [])[loc.i];
@@ -239,10 +303,9 @@
     const now = Date.now();
     if(cache && Array.isArray(cache.list) && (now - cache.at) < BUS_LOAD_TTL_MS) return Promise.resolve(cache.list);
     const p = getBusLoadCached().catch(() => null);
-    return Promise.race([
-      p,
-      new Promise(resolve => setTimeout(() => resolve(null), 300))
-    ]);
+    let timer = 0;
+    const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(null), 300); });
+    return Promise.race([p, timeout]).finally(() => { if(timer) clearTimeout(timer); });
   }
   function busLoadBrief(list, bus){
     const item = busLoadOf(list, bus);
@@ -293,7 +356,8 @@
   function enqueueDebugRead(req){
     const L = debugReadState();
     const buses = debugReadBuses(req);
-    let coalesced = false;
+    let merged = false;
+    let queuedBehindRunning = false;
     if(!req.noCoalesce){
       for(let i = L.queue.length - 1; i >= 0; i--){
         const q = L.queue[i];
@@ -303,18 +367,23 @@
         if(overlap || (req.kind === 'batch' && q.kind === 'batch')){
           L.queue.splice(i, 1);
           settleDebugReq(q, null);
-          coalesced = true;
+          merged = true;
         }
       }
-      if(L.running.some(r => !r.noCoalesce && debugReadBuses(r).some(b => buses.indexOf(b) >= 0))) coalesced = true;
+      if(L.running.some(r => !r.noCoalesce && debugReadBuses(r).some(b => buses.indexOf(b) >= 0))) queuedBehindRunning = true;
     }
     return new Promise(resolve => {
       req._resolve = resolve;
       markReadBusy(req, 1);
       req._busyMarked = true;
       L.queue.push(req);
-      if(coalesced && typeof toast === 'function'){
-        toast('已合并为最新一次读取（同一总线同时仅 1 个调试读，最小间隔 ' + (READ_MIN_INTERVAL_MS / 1000) + 's）');
+      const suffix = '（同一总线同时仅 1 个调试读，最小间隔 ' + (READ_MIN_INTERVAL_MS / 1000) + 's）';
+      if(merged && queuedBehindRunning && typeof toast === 'function'){
+        toast('当前总线正在读取，已合并为最新一次读取并排队等待' + suffix);
+      }else if(merged && typeof toast === 'function'){
+        toast('已合并为最新一次读取' + suffix);
+      }else if(queuedBehindRunning && typeof toast === 'function'){
+        toast('当前总线正在读取，已排队等待执行' + suffix);
       }
       pumpDebugReads();
     });
@@ -536,8 +605,16 @@
               if(hit.status === 'ok'){
                 const target = Number(t.writeValue);
                 const back = Number(hit.value);
-                const consistent = isFinite(target) && isFinite(back)
-                  && Math.abs(back - target) <= Math.max(1e-9, Math.abs(target) * 1e-9);
+                /* 与后端 probe_point_readback 同口径：质量必须为 Good，按量化容差比对 */
+                if(mapQuality(hit.quality, null) !== 'GOOD'){
+                  return Object.assign({}, it, {
+                    readback: hit.value,
+                    verified: false,
+                    error: (it.error ? it.error + '；' : '') + '写后读回质量非 Good（' + asText(hit.quality || '—') + '）'
+                  });
+                }
+                const tol = writeReadbackTolerance(t, target);
+                const consistent = isFinite(target) && isFinite(back) && Math.abs(back - target) <= tol;
                 return Object.assign({}, it, { readback: hit.value, verified: consistent });
               }
               return Object.assign({}, it, {

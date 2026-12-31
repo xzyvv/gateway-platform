@@ -82,7 +82,7 @@ function applyRuntimeButtons(){
   if(bCol){
     const showResume = !runtime.collect && runtime.conn;
     bCol.hidden = !showResume;
-    bCol.disabled = !showResume;
+    bCol.disabled = !showResume || runtime.busy === true;
     bCol.classList.toggle('on', showResume);
     const tx = $('#btnCollectText');
     if(tx) tx.textContent = '恢复采集';
@@ -92,7 +92,7 @@ function applyRuntimeButtons(){
   if(bStop){
     const showPause = runtime.collect && runtime.conn;
     bStop.hidden = !showPause;
-    bStop.disabled = !showPause;
+    bStop.disabled = !showPause || runtime.busy === true;
     const tx = $('#btnStopText');
     if(tx) tx.textContent = '暂停采集';
     bStop.title = !runtime.conn ? '请先连接通道'
@@ -293,8 +293,17 @@ $('#btnConnect').addEventListener('click', () => {
   logRuntimeEvent(runtime.conn ? 'info' : 'warn', runtime.conn ? '已连接全部启用通道' : '已断开全部通道连接');
   toast(runtime.conn ? '已连接全部启用通道' : '已断开通道连接');
 });
-$('#btnCollect').addEventListener('click', () => {
+$('#btnCollect').addEventListener('click', async () => {
   if(runtimeIsLive() && typeof GwLiveBridge !== 'undefined' && GwLiveBridge.runtimeAction){
+    if(typeof gwConfirm === 'function'){
+      const paused = (window.__GwLiveState && window.__GwLiveState.pausedBuses)
+        ? Array.from(window.__GwLiveState.pausedBuses) : [];
+      const listText = paused.length
+        ? ('：' + paused.slice(0, 5).join('、') + (paused.length > 5 ? (' 等共 ' + paused.length + ' 条') : ''))
+        : '';
+      const ok = await gwConfirm('恢复全部暂停总线采集' + listText + '？将一并恢复其他页面或工具箱单独暂停的总线。', {title: '恢复采集', okText: '恢复采集'});
+      if(!ok) return;
+    }
     GwLiveBridge.runtimeAction('collect');
     return;
   }
@@ -321,6 +330,12 @@ $('#btnStop').addEventListener('click', async () => {
 /* 实时刷新开关：纯前端视图冻结，不影响网关采集、历史、告警与北向 */
 function setLiveRefresh(on){
   runtime.refresh = !!on;
+  const M = window.__GwLiveModel;
+  if(!runtime.refresh){
+    if(M && typeof M.stopPolling === 'function') M.stopPolling();
+  }else if(runtimeIsLive() && window.__GwLiveState && window.__GwLiveState.ready && M && typeof M.startPolling === 'function'){
+    M.startPolling();
+  }
   applyRuntimeState();
   if(runtime.refresh){
     if(window.__GwLiveModel && typeof window.__GwLiveModel.flushRealtime === 'function') window.__GwLiveModel.flushRealtime();

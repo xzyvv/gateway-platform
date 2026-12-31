@@ -750,6 +750,12 @@
     pendingRealtime.clear();
     applyRealtime(list);
   }
+  /* 手动读取/写后读回得到更新结果时丢弃冻结期间缓存的旧实时值，
+     避免恢复刷新时旧缓存反向覆盖刚读到的现场值 */
+  function forgetPendingRealtime(pid){
+    if(pid === undefined || pid === null) return;
+    pendingRealtime.delete(String(pid));
+  }
 
   function ensureBadge(){
     if(typeof document === 'undefined') return null;
@@ -806,6 +812,8 @@
   }
   function startPolling(){
     stopPolling();
+    /* 实时刷新暂停期间不启动后台轮询，恢复时由 setLiveRefresh 重新拉起 */
+    if(typeof runtime !== 'undefined' && runtime.refresh === false) return;
     state.pollTimer = setInterval(refreshStatus, POLL_MS);
   }
   async function refreshStatus(){
@@ -855,5 +863,5 @@
       /* 401 由登录层接管；其它网络抖动保持上一份数据，不打断界面 */
     }
   }
-  window.__GwLiveModel = { clearModels, ensureChannel, minIntervalSeconds, buildChannels, registerDevice, deviceOfflineOf, applyStatus, syncOfflineViews, rebuildPointIndex, applyTemplates, applySystem, absSrcOfPoint, parseAbsSrc, findPointByAbsSrc, findPointAnywhere, backendFormulaToFront, frontFormulaToBackend, virtualToFrontPoint, applyVirtualPoints, buildModel, invalidateCaches, renderCurrentPage, rerender, applyRealtime, flushRealtime, ensureBadge, setBadge, connectRealtime, stopPolling, startPolling, refreshStatus };
+  window.__GwLiveModel = { clearModels, ensureChannel, minIntervalSeconds, buildChannels, registerDevice, deviceOfflineOf, applyStatus, syncOfflineViews, rebuildPointIndex, applyTemplates, applySystem, absSrcOfPoint, parseAbsSrc, findPointByAbsSrc, findPointAnywhere, backendFormulaToFront, frontFormulaToBackend, virtualToFrontPoint, applyVirtualPoints, buildModel, invalidateCaches, renderCurrentPage, rerender, applyRealtime, flushRealtime, forgetPendingRealtime, ensureBadge, setBadge, connectRealtime, stopPolling, startPolling, refreshStatus };
 })();

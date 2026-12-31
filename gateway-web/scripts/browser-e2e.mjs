@@ -1,0 +1,512 @@
+/**
+ * 浏览器级 e2e（零 npm 依赖）：用本机 Chromium + CDP 加载真实前端桥接模块，
+ * 覆盖静态检查无法证明的交互时序：
+ *   1. 调试读限流：同总线合并/排队、最小间隔 1s、跨总线并行；
+ *   2. 冻结恢复：旧实时缓存不覆盖手动读取结果，正常缓存恢复生效，冻结期不启动轮询；
+ *   3. 采集控制：在途互斥、部分失败提示、本地暂停集合准确同步。
+ *
+ * 用法：node gateway-web/scripts/browser-e2e.mjs
+ * 可用 CHROME_PATH 指定浏览器；默认搜索 Playwright 缓存与系统 Chrome/Edge。
+ */
+import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const WEB_ROOT = path.resolve(HERE, '..');
+
+function findChrome() {
+  const direct = [process.env.CHROME_PATH, process.env.CHROMIUM_PATH].filter(Boolean);
+  for (const p of direct) if (fs.existsSync(p)) return p;
+  const roots = [
+    path.join(process.env.LOCALAPPDATA || '', 'ms-playwright'),
+    path.join(os.homedir(), '.cache', 'ms-playwright'),
+  ].filter(Boolean);
+  for (const root of roots) {
+    if (!fs.existsSync(root)) continue;
+    for (const dir of fs.readdirSync(root)) {
+      if (!/^chromium-\d+$/.test(dir)) continue;
+      const base = path.join(root, dir);
+      for (const sub of ['chrome-win64/chrome.exe', 'chrome-win/chrome.exe', 'chrome-linux/chrome', 'chrome-linux64/chrome']) {
+        const p = path.join(base, sub);
+        if (fs.existsSync(p)) return p;
+      }
+    }
+  }
+  const sys = [
+    'C:/Program Files/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
+    'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
+    'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
+    '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+  ];
+  for (const p of sys) if (fs.existsSync(p)) return p;
+  return '';
+}
+
+function buildHarnessHtml() {
+  return `<!doctype html>
+<html><head><meta charset="utf-8"><title>gateway browser e2e</title></head>
+<body>
+<button id="drawerRead" type="button"></button>
+<button id="drawerWrite" type="button"></button>
+<button id="pointWriteItem" type="button"></button>
+<button id="batchReadItem" type="button"></button>
+<table><tbody id="pointRows"></tbody></table>
+<script>
+(function(){
+  var e2e = window.__e2e = {
+    toasts: [], logs: [], readCalls: [], resumeCalls: [], pauseCalls: [],
+    applyPointRuntimeCount: 0, confirmCalls: [], confirmResult: true,
+    readDeferred: {}, resumeFail: new Set(), pauseFail: new Set(), resumeDelayMs: 0,
+    getPausedFailNext: false
+  };
+  function deferred(){
+    var d = {};
+    d.promise = new Promise(function(resolve, reject){ d.resolve = resolve; d.reject = reject; });
+    return d;
+  }
+  window.__e2eDeferred = deferred;
+  window.__e2eWaitFor = async function(fn, budgetMs, what){
+    var start = Date.now();
+    while (!fn()) {
+      if (Date.now() - start > (budgetMs || 4000)) throw new Error('waitFor timeout: ' + (what || ''));
+      await new Promise(function(r){ setTimeout(r, 15); });
+    }
+  };
+  window.toast = function(msg){ e2e.toasts.push(String(msg)); };
+  window.gwConfirm = async function(msg, opts){
+    e2e.confirmCalls.push({ msg: String(msg), opts: opts || {} });
+    return e2e.confirmResult !== false;
+  };
+  window.escHtml = function(v){
+    return String(v == null ? '' : v).replace(/[&<>"']/g, function(c){
+      return ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;' })[c];
+    });
+  };
+  window.runtime = { conn: true, collect: true, refresh: true };
+  window.applyPointRuntime = function(){ e2e.applyPointRuntimeCount++; };
+  window.applyRuntimeState = function(){};
+  window.applyRuntimeButtons = function(){};
+  window.logRuntimeEvent = function(lv, msg){ e2e.logs.push({ lv: lv, msg: String(msg) }); };
+  window.invalidateAlarmTrigCache = function(){};
+  window.curPage = 'point';
+  window.devicePoints = {};
+  window.deviceMeta = {};
+  window.channelConfigs = {};
+  window.alarmRules = [];
+
+  var api = window.GwApi = {
+    mode: 'live',
+    isAuthenticated: true,
+    csrfToken: 'e2e-csrf',
+    revision: 1,
+    readPoint: function(pid){
+      var d = deferred();
+      e2e.readCalls.push({ pid: pid, at: Date.now(), d: d });
+      return d.promise;
+    },
+    readPoints: function(ids){
+      var d = deferred();
+      e2e.readCalls.push({ pid: 'batch:' + ids.join(','), at: Date.now(), d: d });
+      return d.promise;
+    },
+    getBusLoad: async function(){ return []; },
+    getPausedBuses: async function(){
+      if (e2e.getPausedFailNext) {
+        e2e.getPausedFailNext = false;
+        throw new Error('paused list unavailable');
+      }
+      var st = window.__GwLiveState;
+      return { paused_buses: st ? Array.from(st.pausedBuses) : [] };
+    },
+    resumeBus: async function(name){
+      e2e.resumeCalls.push(name);
+      if (e2e.resumeDelayMs) await new Promise(function(r){ setTimeout(r, e2e.resumeDelayMs); });
+      if (e2e.resumeFail.has(name)) throw new Error('resume failed');
+      var st = window.__GwLiveState;
+      if (st) st.pausedBuses.delete(name);
+      return { ok: true };
+    },
+    pauseBus: async function(name){
+      e2e.pauseCalls.push(name);
+      if (e2e.pauseFail.has(name)) throw new Error('pause failed');
+      var st = window.__GwLiveState;
+      if (st) st.pausedBuses.add(name);
+      return { ok: true };
+    },
+    getStatus: async function(){ return { point_rows: [] }; },
+    getAlarmEvents: async function(){ return []; },
+    getActiveAlarms: async function(){ return []; },
+    getConfig: async function(){ return { buses: [], devices: [], points: [] }; },
+    getTemplates: async function(){ return []; },
+    getVirtualPoints: async function(){ return []; },
+    getProtocols: async function(){ return []; },
+    writePoints: async function(){ return { status: 'ok', total: 0, succeeded: 0, failed: 0, results: [] }; },
+    getPoints: async function(){ return []; }
+  };
+
+  window.__e2eSetupModel = function(){
+    var st = window.__GwLiveState;
+    window.devicePoints = {
+      dev1: [
+        { pid: 'p1', name: 'P1', val: '0', q: 'GOOD', qr: '', unit: '', en: true },
+        { pid: 'p2', name: 'P2', val: '0', q: 'GOOD', qr: '', unit: '', en: true }
+      ],
+      dev2: [
+        { pid: 'p3', name: 'P3', val: '0', q: 'GOOD', qr: '', unit: '', en: true }
+      ]
+    };
+    window.deviceMeta = {
+      dev1: { chId: 'bus1', proto: 'modbus' },
+      dev2: { chId: 'bus2', proto: 'modbus' }
+    };
+    window.channelConfigs = { bus1: { name: 'bus1' }, bus2: { name: 'bus2' } };
+    st.pointIndex = new Map([
+      ['p1', { devKey: 'dev1', i: 0 }],
+      ['p2', { devKey: 'dev1', i: 1 }],
+      ['p3', { devKey: 'dev2', i: 0 }]
+    ]);
+    st.debugRead = { running: [], queue: [], timer: 0, lastStartAt: new Map() };
+    st.busLoadCache = { at: 0, list: null, loading: null };
+    st.sessionGen = 1;
+    st.ready = true;
+    window.runtime = { conn: true, collect: true, refresh: true };
+    document.getElementById('pointRows').innerHTML = '<tr class="sel" data-dev="dev1" data-i="0"><td>p1</td></tr>';
+    window.__GwLiveOps.setupLiveWrite();
+  };
+})();
+</script>
+<script src="/js/live-bridge-state.js"></script>
+<script src="/js/live-bridge-map.js"></script>
+<script src="/js/live-bridge-model.js"></script>
+<script src="/js/live-bridge-serialize.js"></script>
+<script src="/js/live-bridge-push.js"></script>
+<script src="/js/live-bridge-ops.js"></script>
+<script src="/js/live-bridge-logs.js"></script>
+<script src="/js/live-bridge.js"></script>
+<script>
+  window.__e2eReady = !!(window.GwLiveBridge && window.__GwLiveModel && window.__GwLiveOps && window.__GwLiveState);
+</script>
+</body></html>`;
+}
+
+function startServer() {
+  return new Promise((resolve) => {
+    const server = http.createServer((req, res) => {
+      const urlPath = decodeURIComponent((req.url || '/').split('?')[0]);
+      if (urlPath === '/__harness.html') {
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(buildHarnessHtml());
+        return;
+      }
+      if (urlPath.startsWith('/js/') && urlPath.endsWith('.js')) {
+        const file = path.join(WEB_ROOT, 'js', path.basename(urlPath));
+        if (fs.existsSync(file)) {
+          res.writeHead(200, { 'Content-Type': 'application/javascript; charset=utf-8' });
+          res.end(fs.readFileSync(file));
+          return;
+        }
+      }
+      res.writeHead(404);
+      res.end('not found');
+    });
+    server.listen(0, '127.0.0.1', () => resolve(server));
+  });
+}
+
+async function getJson(url) {
+  const res = await fetch(url);
+  return res.json();
+}
+
+async function launchChrome(chromePath, url) {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'gw-browser-e2e-'));
+  const cdpPort = 20000 + Math.floor(Math.random() * 20000);
+  const args = [
+    '--headless=new', '--disable-gpu', '--no-sandbox', '--disable-dev-shm-usage',
+    '--no-first-run', '--no-default-browser-check', '--disable-extensions',
+    '--remote-debugging-port=' + cdpPort, '--user-data-dir=' + tmpDir,
+    '--window-size=1280,900', url,
+  ];
+  const proc = spawn(chromePath, args, { stdio: ['ignore', 'ignore', 'pipe'] });
+  let stderr = '';
+  proc.stderr.on('data', (chunk) => { stderr += chunk.toString(); });
+  let target = null;
+  const deadline = Date.now() + 15000;
+  while (Date.now() < deadline) {
+    try {
+      const list = await getJson('http://127.0.0.1:' + cdpPort + '/json/list');
+      target = list.find((t) => t.type === 'page' && t.url.includes('__harness.html'));
+      if (target) break;
+    } catch (e) { /* chrome still starting */ }
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  if (!target) {
+    try { proc.kill(); } catch (e) {}
+    throw new Error('Chromium CDP 未就绪：' + (stderr || 'no stderr'));
+  }
+  return { proc, tmpDir, target };
+}
+
+function createCdp(wsUrl) {
+  return new Promise((resolve, reject) => {
+    const ws = new WebSocket(wsUrl);
+    let nextId = 1;
+    const pending = new Map();
+    const pageErrors = [];
+    const consoleErrors = [];
+    ws.addEventListener('open', () => {
+      const send = (method, params) => new Promise((res, rej) => {
+        const id = nextId++;
+        pending.set(id, { res, rej });
+        ws.send(JSON.stringify({ id, method, params: params || {} }));
+      });
+      ws.addEventListener('message', (ev) => {
+        const msg = JSON.parse(String(ev.data));
+        if (msg.id && pending.has(msg.id)) {
+          const p = pending.get(msg.id);
+          pending.delete(msg.id);
+          if (msg.error) p.rej(new Error(msg.error.message || 'CDP error'));
+          else p.res(msg.result);
+          return;
+        }
+        if (msg.method === 'Runtime.exceptionThrown') {
+          pageErrors.push(msg.params && msg.params.exceptionDetails ? msg.params.exceptionDetails.text : 'exception');
+        }
+        if (msg.method === 'Runtime.consoleAPICalled' && msg.params && msg.params.type === 'error') {
+          consoleErrors.push((msg.params.args || []).map((a) => a.value || a.description || '').join(' '));
+        }
+      });
+      const evaluate = async (expression, awaitPromise = true) => {
+        const r = await send('Runtime.evaluate', { expression, awaitPromise, returnByValue: true });
+        if (r.exceptionDetails) {
+          const text = r.exceptionDetails.exception && r.exceptionDetails.exception.description
+            ? r.exceptionDetails.exception.description : r.exceptionDetails.text;
+          throw new Error('页面脚本异常：' + text);
+        }
+        return r.result ? r.result.value : undefined;
+      };
+      resolve({ ws, send, evaluate, pageErrors, consoleErrors });
+    });
+    ws.addEventListener('error', (e) => reject(new Error('CDP WebSocket 连接失败：' + (e && e.message || e))));
+  });
+}
+
+async function runTests(cdp) {
+  const results = [];
+  const check = (name, fn) => {
+    try {
+      fn();
+      results.push({ name, ok: true });
+      console.log('PASS  ' + name);
+    } catch (e) {
+      results.push({ name, ok: false, error: e && e.message ? e.message : String(e) });
+      console.error('FAIL  ' + name + ' :: ' + (e && e.message ? e.message : e));
+      process.exitCode = 1;
+    }
+  };
+  const evalJs = (code) => cdp.evaluate(code);
+  await cdp.send('Runtime.enable');
+  /* CDP 可能在页面内联脚本执行前就连上：先轮询等待 harness 初始化 */
+  let harnessReady = false;
+  for (let i = 0; i < 100; i++) {
+    try {
+      if (await evalJs("typeof window.__e2eWaitFor === 'function'")) { harnessReady = true; break; }
+    } catch (e) { /* 页面仍在加载 */ }
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  if (!harnessReady) throw new Error('harness 页面未完成初始化');
+  await evalJs('window.__e2eWaitFor(function(){ return window.__e2eReady === true; }, 5000, "模块加载")');
+  await evalJs('window.__e2eSetupModel()');
+
+  /* 1. 限流：同总线排队/合并 + 最小间隔 + 跨总线并行 */
+  const limiter = await evalJs(`(async function(){
+    var e = window.__e2e;
+    var rows = document.getElementById('pointRows');
+    var btn = document.getElementById('drawerRead');
+    e.toasts.length = 0;
+    rows.innerHTML = '<tr class="sel" data-dev="dev1" data-i="0"></tr>';
+    btn.click();
+    await window.__e2eWaitFor(function(){ return e.readCalls.length === 1; }, 2000, '首笔调试读启动');
+    var firstBusy = btn.getAttribute('aria-busy');
+    btn.click();
+    var toastQueued = e.toasts.slice().reverse().find(function(t){ return t.indexOf('已排队等待执行') >= 0; }) || '';
+    btn.click();
+    var toastMerged = e.toasts.slice().reverse().find(function(t){ return t.indexOf('已合并为最新一次读取并排队等待') >= 0; }) || '';
+    rows.innerHTML = '<tr class="sel" data-dev="dev2" data-i="0"></tr>';
+    btn.click();
+    await window.__e2eWaitFor(function(){ return e.readCalls.length === 2; }, 1000, '跨总线并行启动');
+    var parallelPids = e.readCalls.map(function(c){ return c.pid; });
+    var secondStart = e.readCalls[1].at - e.readCalls[0].at;
+    e.readCalls[1].d.resolve({ status: 'ok', value: 33, quality: 'good' });
+    e.readCalls[0].d.resolve({ status: 'ok', value: 11, quality: 'good' });
+    await window.__e2eWaitFor(function(){ return e.readCalls.length === 3; }, 2200, '同总线 1s 后执行排队读取');
+    var gap = e.readCalls[2].at - e.readCalls[0].at;
+    e.readCalls[2].d.resolve({ status: 'ok', value: 22, quality: 'good' });
+    await window.__e2eWaitFor(function(){
+      var L = window.__GwLiveState.debugRead;
+      return L.running.length === 0 && L.queue.length === 0 && btn.getAttribute('aria-busy') === 'false';
+    }, 2500, '调试读队列清空');
+    return {
+      firstBusy: firstBusy, toastQueued: toastQueued, toastMerged: toastMerged,
+      parallelPids: parallelPids, secondStart: secondStart, gap: gap,
+      totalCalls: e.readCalls.length,
+      p1: window.devicePoints.dev1[0].val, p3: window.devicePoints.dev2[0].val,
+      busy: btn.getAttribute('aria-busy')
+    };
+  })()`);
+  check('浏览器限流：同总线排队/合并、最小间隔 1s、跨总线并行', () => {
+    if (limiter.firstBusy !== 'true') throw new Error('首笔读取期间按钮未标记 aria-busy');
+    if (!limiter.toastQueued) throw new Error('同总线运行中再次点击未提示排队');
+    if (!limiter.toastMerged) throw new Error('连续点击未合并为最新一次读取');
+    if (limiter.parallelPids[0] !== 'p1' || limiter.parallelPids[1] !== 'p3') throw new Error('跨总线未并行启动：' + JSON.stringify(limiter.parallelPids));
+    if (limiter.secondStart > 300) throw new Error('跨总线读取被同总线阻塞（延迟 ' + limiter.secondStart + 'ms）');
+    if (limiter.totalCalls !== 3) throw new Error('合并后实际读取次数应为 3，实际 ' + limiter.totalCalls);
+    if (limiter.gap < 950) throw new Error('同总线两次读取间隔不足 1s：' + limiter.gap + 'ms');
+    if (limiter.p1 !== '22' || limiter.p3 !== '33') throw new Error('点位值未按最新结果更新：' + limiter.p1 + '/' + limiter.p3);
+    if (limiter.busy !== 'false') throw new Error('队列清空后按钮仍处于忙碌态');
+  });
+
+  /* 2. 冻结恢复：旧缓存不覆盖手动读取，正常缓存恢复生效，冻结期不启动轮询 */
+  const frozen = await evalJs(`(async function(){
+    var st = window.__GwLiveState;
+    var M = window.__GwLiveModel;
+    window.runtime.refresh = false;
+    M.applyRealtime([{ point_id: 'p2', value: 7, quality: 'good', raw_type: 'int' }]);
+    var cachedOnly = window.devicePoints.dev1[1].val;
+    window.__GwLiveOps.updateModelPointFromRead('p2', { status: 'ok', value: 8, quality: 'good' });
+    var afterManual = window.devicePoints.dev1[1].val;
+    window.runtime.refresh = true;
+    M.flushRealtime();
+    var afterFlush = window.devicePoints.dev1[1].val;
+    window.runtime.refresh = false;
+    M.applyRealtime([{ point_id: 'p2', value: 9, quality: 'good', raw_type: 'int' }]);
+    window.runtime.refresh = true;
+    M.flushRealtime();
+    var normalFlush = window.devicePoints.dev1[1].val;
+    window.runtime.refresh = false;
+    M.stopPolling();
+    M.startPolling();
+    var frozenTimer = st.pollTimer;
+    window.runtime.refresh = true;
+    M.startPolling();
+    var runningTimer = st.pollTimer;
+    M.stopPolling();
+    var stoppedTimer = st.pollTimer;
+    return { cachedOnly: cachedOnly, afterManual: afterManual, afterFlush: afterFlush, normalFlush: normalFlush, frozenTimer: frozenTimer, runningTimer: runningTimer, stoppedTimer: stoppedTimer };
+  })()`);
+  check('浏览器冻结恢复：旧缓存不覆盖手动读取，恢复刷新与轮询开关正确', () => {
+    if (frozen.cachedOnly !== '0') throw new Error('冻结期间 WS 更新不应直接刷新界面：' + frozen.cachedOnly);
+    if (frozen.afterManual !== '8') throw new Error('手动读取未更新模型：' + frozen.afterManual);
+    if (frozen.afterFlush !== '8') throw new Error('恢复刷新时旧缓存覆盖了手动读取结果：' + frozen.afterFlush);
+    if (frozen.normalFlush !== '9') throw new Error('未手动读取的点位恢复刷新未应用缓存值：' + frozen.normalFlush);
+    if (frozen.frozenTimer !== 0) throw new Error('冻结期间不应启动轮询定时器');
+    if (!frozen.runningTimer) throw new Error('恢复刷新后轮询定时器未启动');
+    if (frozen.stoppedTimer !== 0) throw new Error('停止轮询后定时器未清理');
+  });
+
+  /* 3. 采集控制：在途互斥 + 部分失败提示 + 本地暂停集合准确 */
+  const collect = await evalJs(`(async function(){
+    var e = window.__e2e;
+    var st = window.__GwLiveState;
+    st.pausedBuses = new Set(['bus1', 'bus2']);
+    window.runtime.conn = true;
+    window.runtime.collect = false;
+    window.runtime.busy = false;
+    st.runtimeBusy = false;
+    e.toasts.length = 0; e.logs.length = 0; e.resumeCalls.length = 0;
+    e.resumeFail = new Set(['bus2']);
+    e.resumeDelayMs = 40;
+    var p1 = window.GwLiveBridge.runtimeAction('collect');
+    var second = window.GwLiveBridge.runtimeAction('collect');
+    await Promise.all([p1, second]);
+    e.resumeDelayMs = 0;
+    var pausedAfterCollect = Array.from(st.pausedBuses).sort();
+    var busyAfterCollect = window.runtime.busy;
+    var resumeCount = e.resumeCalls.length;
+    var partialToast = e.toasts.filter(function(t){ return t.indexOf('恢复采集部分失败') >= 0; });
+    var partialLog = e.logs.filter(function(x){ return x.msg.indexOf('恢复采集部分失败') >= 0; });
+
+    /* 暂停部分失败：bus1 成功、bus2 失败 */
+    st.pausedBuses = new Set();
+    window.runtime.collect = true;
+    e.toasts.length = 0; e.logs.length = 0; e.pauseCalls.length = 0;
+    e.pauseFail = new Set(['bus2']);
+    await window.GwLiveBridge.runtimeAction('stop');
+    var pausedAfterStop = Array.from(st.pausedBuses).sort();
+    var stopToast = e.toasts.filter(function(t){ return t.indexOf('暂停采集部分失败') >= 0; });
+
+    /* 刷新暂停列表失败时的本地推算：恢复 bus1 成功、bus2 失败且 fresh 拉取失败 */
+    st.pausedBuses = new Set(['bus1', 'bus2']);
+    window.runtime.collect = false;
+    e.toasts.length = 0; e.resumeCalls.length = 0;
+    e.resumeFail = new Set(['bus2']);
+    var origGetPaused = window.GwApi.getPausedBuses;
+    var calls = 0;
+    window.GwApi.getPausedBuses = async function(){
+      calls++;
+      if (calls === 1) return { paused_buses: ['bus1', 'bus2'] };
+      throw new Error('fresh failed');
+    };
+    await window.GwLiveBridge.runtimeAction('collect');
+    window.GwApi.getPausedBuses = origGetPaused;
+    var fallbackPaused = Array.from(st.pausedBuses).sort();
+    return {
+      pausedAfterCollect: pausedAfterCollect, busyAfterCollect: busyAfterCollect,
+      resumeCount: resumeCount, partialToast: partialToast, partialLog: partialLog,
+      pausedAfterStop: pausedAfterStop, stopToast: stopToast, fallbackPaused: fallbackPaused
+    };
+  })()`);
+  check('浏览器采集控制：在途互斥、部分失败提示、失败回退集合准确', () => {
+    if (collect.busyAfterCollect !== false) throw new Error('操作结束后 runtime.busy 未复位');
+    if (collect.resumeCount !== 2) throw new Error('连点触发了重复恢复请求：' + collect.resumeCount);
+    if (JSON.stringify(collect.pausedAfterCollect) !== JSON.stringify(['bus2'])) throw new Error('恢复部分失败后暂停集合不准确：' + JSON.stringify(collect.pausedAfterCollect));
+    if (!collect.partialToast.length) throw new Error('恢复采集部分失败未 toast 提示');
+    if (!collect.partialLog.length) throw new Error('恢复采集部分失败未写运行日志');
+    if (JSON.stringify(collect.pausedAfterStop) !== JSON.stringify(['bus1'])) throw new Error('暂停部分失败后暂停集合不准确：' + JSON.stringify(collect.pausedAfterStop));
+    if (!collect.stopToast.length) throw new Error('暂停采集部分失败未 toast 提示');
+    if (JSON.stringify(collect.fallbackPaused) !== JSON.stringify(['bus2'])) throw new Error('fresh 拉取失败时本地推算不准确：' + JSON.stringify(collect.fallbackPaused));
+  });
+
+  check('浏览器运行期无未捕获异常 / console.error', () => {
+    if (cdp.pageErrors.length) throw new Error('页面异常：' + cdp.pageErrors.join('; '));
+    if (cdp.consoleErrors.length) throw new Error('console.error：' + cdp.consoleErrors.join('; '));
+  });
+  return results;
+}
+
+async function main() {
+  const chromePath = findChrome();
+  if (!chromePath) {
+    console.error('未找到 Chromium/Chrome，可用 CHROME_PATH 指定可执行文件');
+    process.exit(1);
+  }
+  const server = await startServer();
+  const port = server.address().port;
+  const url = 'http://127.0.0.1:' + port + '/__harness.html';
+  let chrome = null;
+  try {
+    chrome = await launchChrome(chromePath, url);
+    const cdp = await createCdp(chrome.target.webSocketDebuggerUrl);
+    await cdp.send('Page.enable');
+    const results = await runTests(cdp);
+    cdp.ws.close();
+    const failed = results.filter((r) => !r.ok).length;
+    console.log('\n浏览器 e2e 完成：' + (results.length - failed) + '/' + results.length + ' 通过');
+  } finally {
+    if (chrome) {
+      try { chrome.proc.kill(); } catch (e) {}
+      try { fs.rmSync(chrome.tmpDir, { recursive: true, force: true }); } catch (e) {}
+    }
+    server.close();
+  }
+}
+
+main().catch((e) => {
+  console.error(e && e.stack ? e.stack : e);
+  process.exit(1);
+});

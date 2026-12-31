@@ -629,6 +629,16 @@ pub trait Collector: Send + Sync {
         Duration::from_millis(ms)
     }
 
+    /// B8：手动调试读的请求级预算上限。
+    ///
+    /// 调试读不重试且优先级最低，必须给 HTTP 请求一个明确的截止时间：
+    /// 沿用组预算口径（兼容逐点串行协议与慢设备），但硬上限
+    /// [`crate::engine::priority::DEBUG_READ_MAX_BUDGET`]，避免一次人工读取长期挂起。
+    fn debug_read_budget_for(&self, points: &[PointConfig]) -> Duration {
+        self.batch_timeout_budget_for(points)
+            .min(crate::engine::priority::DEBUG_READ_MAX_BUDGET)
+    }
+
     /// 是否实现了真实协议诊断。
     ///
     /// 默认 `false`：协议未覆写 [`Collector::diag`] 时调用只能得到「未实现」提示。
