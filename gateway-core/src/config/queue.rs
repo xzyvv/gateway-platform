@@ -27,6 +27,15 @@ pub const DEFAULT_RETENTION_DAYS: u32 = 30;
 pub const MIN_RETENTION_DAYS: u32 = 1;
 pub const MAX_RETENTION_DAYS: u32 = 3650;
 
+/// 原始历史单行磁盘占用估算（与容量规划文档的 200B/行保守口径一致）。
+pub const RAW_ROW_BYTES_ESTIMATE: u64 = 200;
+/// 原始库 + 定时备份副本的磁盘倍数（完整文件复制，约等于原始库大小）。
+pub const RAW_BACKUP_COPY_FACTOR: u64 = 2;
+/// 数据分区总预算比例：与磁盘 75% 预警线一致，预留 25% 给系统与文件系统。
+pub const DISK_USAGE_BUDGET_PCT: u64 = 75;
+/// 原始库与备份之外的数据占用预留：WAL（≤100MB）+ journald（≤512MB）+ 聚合表余量。
+pub const RAW_DISK_OTHER_OVERHEAD_BYTES: u64 = 700 * 1024 * 1024;
+
 pub fn default_retention_days() -> u32 {
     DEFAULT_RETENTION_DAYS
 }
@@ -138,23 +147,61 @@ pub struct HistoryCapacityEstimate {
     pub raw_days_by_rows: Option<f64>,
     /// 仅按容量压力线（90%）计算的原始历史天数
     pub raw_pressure_days: Option<f64>,
-    /// 实际可存原始历史天数（受行数上限与保留天数共同限制）
+    /// 实际可存原始历史天数（受行数上限、保留天数与磁盘预算共同限制）
     pub estimated_raw_days: Option<f64>,
-    /// 原始历史限制来源：`max_rows` / `raw_retention_days` / `no_points`
+    /// 原始历史限制来源：`max_rows` / `raw_retention_days` / `disk` / `no_points`
     pub raw_limited_by: String,
     /// 按当前保留天数保存原始历史需要的行数
     pub rows_for_raw_retention: u64,
     /// 按当前保留天数保存原始历史建议的 max_rows 下限
     pub max_rows_for_raw_retention: u64,
+    /// 原始历史单行磁盘占用估算（字节）
+    pub raw_bytes_per_row: u64,
+    /// 原始库按当前 max_rows 估算的磁盘占用（字节）
+    pub raw_storage_bytes: u64,
+    /// 原始库 + 备份副本按当前 max_rows 估算的磁盘占用（字节）
+    pub raw_with_backup_bytes: u64,
+    /// 数据库所在分区总容量（字节；0 表示探测失败）
+    pub disk_total_bytes: u64,
+    /// 数据分区总预算比例（%）
+    pub disk_budget_pct: u64,
+    /// 扣除其他数据占用后，可供原始库 + 备份使用的磁盘预算（字节）
+    pub raw_disk_budget_bytes: u64,
+    /// 当前磁盘预算下可承载的 max_rows 上限（受配置上限 5000 万行钳制）
+    pub max_rows_by_disk: Option<u64>,
+    /// 仅按磁盘预算可承载的原始历史天数
+    pub raw_days_by_disk: Option<f64>,
+    /// 当前 max_rows 的原始库 + 备份是否在磁盘预算内
+    pub raw_disk_feasible: Option<bool>,
+    /// 按当前保留天数所需的 max_rows 是否在磁盘预算内
+    pub suggested_max_rows_fits_disk: Option<bool>,
+    /// 聚合分层：每天的小时桶行数（超过 7 天的分钟桶压成小时桶）
+    pub daily_hourly_rows: u64,
+    /// 聚合分层：分钟桶保留天数（超过该天数的桶压成小时桶）
+    pub aggregated_minute_tier_days: u32,
     /// 当前磁盘容量下聚合表行数上限
     pub aggregated_cap_rows: i64,
-    /// 仅按聚合表行数上限计算的聚合桶天数
+    /// 仅按聚合表行数上限计算的分钟桶天数（不考虑小时桶分层）
     pub aggregated_days_by_cap: Option<f64>,
-    /// 聚合表实际可保留的分钟桶天数（仅统计 >24h 数据，受行数上限与
+    /// 聚合表实际可保留的分钟桶天数（24h~7d 区间）
+    pub estimated_aggregated_minute_days: Option<f64>,
+    /// 聚合表实际可保留的小时桶天数（>7d 区间）
+    pub estimated_aggregated_hourly_days: Option<f64>,
+    /// 聚合表实际可保留的桶天数合计（分钟桶 + 小时桶，受行数上限与
     /// `aggregated_retention_days - 1` 共同限制）
     pub estimated_aggregated_days: Option<f64>,
     /// 降采样查询可覆盖天数（最近 24h 原始 + 聚合桶）
     pub estimated_aggregated_coverage_days: Option<f64>,
+    /// 原始精度查询可覆盖天数（无降采样时直接读原始表）
+    pub raw_precision_coverage_days: Option<f64>,
+    /// 降采样查询可覆盖天数（`bucket_secs >= 60` 时旧段只读聚合表）
+    pub bucketed_query_coverage_days: Option<f64>,
+    /// 待补传未送达行不按原始保留期清理（长期断网可能提前占满 max_rows）
+    pub pending_rows_bypass_retention: bool,
+    /// 运行时存储层实际生效的 max_rows（None = 未提供，如测试 mock）
+    pub max_rows_runtime: Option<usize>,
+    /// 配置 max_rows 与运行时生效值不同，需重启网关后生效
+    pub max_rows_restart_required: bool,
 }
 
 fn round2(v: f64) -> f64 {
@@ -170,6 +217,7 @@ pub fn estimate_history_capacity(
     let mut active_points = 0usize;
     let mut daily_raw_rows_f = 0.0f64;
     let mut daily_agg_rows_f = 0.0f64;
+    let mut daily_hourly_rows_f = 0.0f64;
     for p in points.iter().filter(|p| p.enabled) {
         active_points += 1;
         let interval_secs = p.interval.max(1) as f64;
@@ -177,12 +225,43 @@ pub fn estimate_history_capacity(
         daily_raw_rows_f += per_point_raw;
         // 聚合表按分钟桶写入：周期小于 60s 时每点位每分钟最多 1 桶
         daily_agg_rows_f += per_point_raw.min(1440.0);
+        // 超过 7 天的分钟桶压成小时桶：每点位每小时最多 1 桶
+        daily_hourly_rows_f += per_point_raw.min(24.0);
     }
     let daily_raw_rows = daily_raw_rows_f.round() as u64;
     let daily_aggregated_rows = daily_agg_rows_f.round() as u64;
+    let daily_hourly_rows = daily_hourly_rows_f.round() as u64;
     let raw_retention_days = config.effective_raw_retention_days();
     let aggregated_retention_days = config.effective_aggregated_retention_days();
     let capacity_pressure_rows = ((config.max_rows as u64) * 9 / 10).max(1);
+
+    // 原始数据磁盘可行性：按原始库 + 备份副本的保守占用，对照数据分区预算。
+    let disk_known = disk_total_bytes > 0;
+    let disk_budget_total_bytes = disk_total_bytes.saturating_mul(DISK_USAGE_BUDGET_PCT) / 100;
+    let raw_disk_budget_bytes = if disk_known {
+        disk_budget_total_bytes.saturating_sub(RAW_DISK_OTHER_OVERHEAD_BYTES)
+    } else {
+        0
+    };
+    let raw_storage_bytes = (config.max_rows as u64).saturating_mul(RAW_ROW_BYTES_ESTIMATE);
+    let raw_with_backup_bytes = raw_storage_bytes.saturating_mul(RAW_BACKUP_COPY_FACTOR);
+    let max_rows_by_disk = if disk_known {
+        Some(
+            (raw_disk_budget_bytes / (RAW_ROW_BYTES_ESTIMATE * RAW_BACKUP_COPY_FACTOR))
+                .min(crate::queue::MAX_QUEUE_ROWS as u64),
+        )
+    } else {
+        None
+    };
+    let raw_disk_feasible = if disk_known {
+        Some(raw_with_backup_bytes <= raw_disk_budget_bytes)
+    } else {
+        None
+    };
+    let raw_days_by_disk = match (daily_raw_rows == 0, max_rows_by_disk) {
+        (false, Some(rows)) => Some(round2(rows as f64 / daily_raw_rows as f64)),
+        _ => None,
+    };
 
     let (raw_days_by_rows, raw_pressure_days, estimated_raw_days, raw_limited_by) =
         if daily_raw_rows == 0 {
@@ -191,38 +270,73 @@ pub fn estimate_history_capacity(
             let by_rows = config.max_rows as f64 / daily_raw_rows as f64;
             let pressure = capacity_pressure_rows as f64 / daily_raw_rows as f64;
             let retention = raw_retention_days as f64;
-            let limited_by = if by_rows < retention {
+            let mut effective = by_rows.min(retention);
+            let mut limited_by = if by_rows < retention {
                 "max_rows"
             } else {
                 "raw_retention_days"
             };
+            if let Some(by_disk) = raw_days_by_disk {
+                if by_disk < effective {
+                    effective = by_disk;
+                    limited_by = "disk";
+                }
+            }
             (
                 Some(round2(by_rows)),
                 Some(round2(pressure)),
-                Some(round2(by_rows.min(retention))),
+                Some(round2(effective)),
                 limited_by.to_string(),
             )
         };
 
     let rows_for_raw_retention = (daily_raw_rows_f * raw_retention_days as f64).ceil() as u64;
     let max_rows_for_raw_retention = rows_for_raw_retention;
+    let suggested_max_rows_fits_disk = match (daily_raw_rows == 0, max_rows_by_disk) {
+        (false, Some(rows)) => Some(max_rows_for_raw_retention <= rows),
+        _ => None,
+    };
 
     let aggregated_cap_rows = crate::queue::adaptive_aggregated_row_cap(disk_total_bytes);
-    let (aggregated_days_by_cap, estimated_aggregated_days, estimated_aggregated_coverage_days) =
-        if daily_aggregated_rows == 0 {
-            (None, None, None)
+    let minute_tier_days = crate::queue::AGGREGATED_MINUTE_TIER_DAYS;
+    let (
+        aggregated_days_by_cap,
+        estimated_aggregated_minute_days,
+        estimated_aggregated_hourly_days,
+        estimated_aggregated_days,
+        estimated_aggregated_coverage_days,
+    ) = if daily_aggregated_rows == 0 {
+        (None, None, None, None, None)
+    } else {
+        let cap = aggregated_cap_rows as f64;
+        let by_cap = cap / daily_aggregated_rows as f64;
+        // 聚合表只写入 24h 之前的完整分钟桶：保留 N 天时桶覆盖至多 N-1 天；
+        // 24h~7d 保留分钟桶，超过 7d 的桶压成小时桶（行数约为分钟桶 1/60）。
+        let bucket_retention_days = aggregated_retention_days.saturating_sub(1) as f64;
+        let minute_tier_span = (minute_tier_days.saturating_sub(1)) as f64;
+        let minute_span = bucket_retention_days.min(minute_tier_span);
+        let hourly_span = (bucket_retention_days - minute_span).max(0.0);
+        let minute_rows_need = daily_aggregated_rows as f64 * minute_span;
+        let (minute_days, hourly_days) = if cap <= minute_rows_need {
+            (cap / daily_aggregated_rows as f64, 0.0)
         } else {
-            let by_cap = aggregated_cap_rows as f64 / daily_aggregated_rows as f64;
-            // 聚合表只写入 24h 之前的完整分钟桶：保留 N 天时桶覆盖至多 N-1 天，
-            // 加上最近 24h 原始数据，总覆盖至多 N 天。
-            let bucket_retention_days = aggregated_retention_days.saturating_sub(1) as f64;
-            let days = by_cap.min(bucket_retention_days);
-            (
-                Some(round2(by_cap)),
-                Some(round2(days)),
-                Some(round2(1.0 + days)),
-            )
+            let remain = cap - minute_rows_need;
+            let hourly_days = if daily_hourly_rows == 0 {
+                0.0
+            } else {
+                (remain / daily_hourly_rows as f64).min(hourly_span)
+            };
+            (minute_span, hourly_days)
         };
+        let total_bucket_days = minute_days + hourly_days;
+        (
+            Some(round2(by_cap)),
+            Some(round2(minute_days)),
+            Some(round2(hourly_days)),
+            Some(round2(total_bucket_days)),
+            Some(round2(1.0 + total_bucket_days)),
+        )
+    };
 
     HistoryCapacityEstimate {
         active_points,
@@ -238,10 +352,29 @@ pub fn estimate_history_capacity(
         raw_limited_by,
         rows_for_raw_retention,
         max_rows_for_raw_retention,
+        raw_bytes_per_row: RAW_ROW_BYTES_ESTIMATE,
+        raw_storage_bytes,
+        raw_with_backup_bytes,
+        disk_total_bytes,
+        disk_budget_pct: DISK_USAGE_BUDGET_PCT,
+        raw_disk_budget_bytes,
+        max_rows_by_disk,
+        raw_days_by_disk,
+        raw_disk_feasible,
+        suggested_max_rows_fits_disk,
+        daily_hourly_rows,
+        aggregated_minute_tier_days: minute_tier_days,
         aggregated_cap_rows,
         aggregated_days_by_cap,
+        estimated_aggregated_minute_days,
+        estimated_aggregated_hourly_days,
         estimated_aggregated_days,
         estimated_aggregated_coverage_days,
+        raw_precision_coverage_days: estimated_raw_days,
+        bucketed_query_coverage_days: estimated_aggregated_coverage_days,
+        pending_rows_bypass_retention: true,
+        max_rows_runtime: None,
+        max_rows_restart_required: false,
     }
 }
 
@@ -317,10 +450,97 @@ mod tests {
         assert_eq!(est.estimated_raw_days, Some(3.47));
         assert_eq!(est.raw_pressure_days, Some(3.13));
         assert_eq!(est.rows_for_raw_retention, 8_640_000);
-        // 32GB 磁盘聚合表触顶 500 万行 → 约 17.36 天桶 + 近 24h 原始
-        assert_eq!(est.aggregated_cap_rows, 5_000_000);
-        assert_eq!(est.estimated_aggregated_days, Some(17.36));
-        assert_eq!(est.estimated_aggregated_coverage_days, Some(18.36));
+        assert_eq!(est.raw_bytes_per_row, 200);
+        assert_eq!(est.raw_storage_bytes, 200_000_000);
+        assert_eq!(est.raw_with_backup_bytes, 400_000_000);
+        assert_eq!(est.disk_budget_pct, 75);
+        assert_eq!(est.raw_disk_feasible, Some(true));
+        assert_eq!(est.suggested_max_rows_fits_disk, Some(true));
+        assert_eq!(est.max_rows_by_disk, Some(50_000_000));
+        assert_eq!(est.raw_days_by_disk, Some(173.61));
+        // 32GB 磁盘按 150B/行、2% 预算 → 约 458 万行；24h~7d 分钟桶(6 天) +
+        // >7d 小时桶(23 天) 共 2.28M 行，30 天聚合保留可完整覆盖。
+        assert_eq!(est.daily_hourly_rows, 24_000);
+        assert_eq!(est.aggregated_minute_tier_days, 7);
+        assert_eq!(est.aggregated_cap_rows, 4_581_298);
+        assert_eq!(est.aggregated_days_by_cap, Some(15.91));
+        assert_eq!(est.estimated_aggregated_minute_days, Some(6.0));
+        assert_eq!(est.estimated_aggregated_hourly_days, Some(23.0));
+        assert_eq!(est.estimated_aggregated_days, Some(29.0));
+        assert_eq!(est.estimated_aggregated_coverage_days, Some(30.0));
+        assert_eq!(est.raw_precision_coverage_days, Some(3.47));
+        assert_eq!(est.bucketed_query_coverage_days, Some(30.0));
+        assert!(est.pending_rows_bypass_retention);
+        assert_eq!(est.max_rows_runtime, None);
+        assert!(!est.max_rows_restart_required);
+    }
+
+    #[test]
+    fn estimate_exposes_query_coverage_and_pending_note() {
+        let points: Vec<PointConfig> = (0..1000).map(|i| point(&format!("p{i}"), 300)).collect();
+        let disk = 32 * 1024 * 1024 * 1024;
+        let cfg = QueueConfig {
+            max_rows: 50_000_000,
+            raw_retention_days: Some(30),
+            aggregated_retention_days: Some(7),
+            ..QueueConfig::default()
+        };
+        let est = estimate_history_capacity(&cfg, &points, disk);
+        assert_eq!(est.raw_precision_coverage_days, Some(30.0));
+        assert_eq!(est.bucketed_query_coverage_days, Some(7.0));
+        assert!(
+            est.bucketed_query_coverage_days < est.raw_precision_coverage_days,
+            "聚合保留短于原始保留时，降采样覆盖应小于原始精度覆盖"
+        );
+        assert!(est.pending_rows_bypass_retention);
+    }
+
+    #[test]
+    fn estimate_checks_raw_disk_feasibility_and_limits_days() {
+        let points: Vec<PointConfig> = (0..1000).map(|i| point(&format!("p{i}"), 300)).collect();
+        let disk = 2 * 1024 * 1024 * 1024;
+        let cfg = QueueConfig {
+            max_rows: 8_640_000,
+            raw_retention_days: Some(30),
+            aggregated_retention_days: Some(30),
+            ..QueueConfig::default()
+        };
+        let est = estimate_history_capacity(&cfg, &points, disk);
+        assert_eq!(est.raw_storage_bytes, 1_728_000_000);
+        assert_eq!(est.raw_with_backup_bytes, 3_456_000_000);
+        assert_eq!(est.disk_total_bytes, disk);
+        assert_eq!(est.disk_budget_pct, 75);
+        assert_eq!(est.raw_disk_budget_bytes, 876_609_536);
+        assert_eq!(est.max_rows_by_disk, Some(2_191_523));
+        assert_eq!(est.raw_days_by_disk, Some(7.61));
+        assert_eq!(est.raw_disk_feasible, Some(false));
+        assert_eq!(est.suggested_max_rows_fits_disk, Some(false));
+        assert_eq!(est.raw_limited_by, "disk");
+        assert_eq!(est.estimated_raw_days, Some(7.61));
+
+        // 磁盘容量探测失败：不做磁盘限制，相关字段为空
+        let unknown = estimate_history_capacity(&cfg, &points, 0);
+        assert_eq!(unknown.max_rows_by_disk, None);
+        assert_eq!(unknown.raw_days_by_disk, None);
+        assert_eq!(unknown.raw_disk_feasible, None);
+        assert_eq!(unknown.suggested_max_rows_fits_disk, None);
+        assert_ne!(unknown.raw_limited_by, "disk");
+
+        // 磁盘预算足够且保留期较短：保留期正常生效
+        let fits = estimate_history_capacity(
+            &QueueConfig {
+                max_rows: 1_000_000,
+                raw_retention_days: Some(2),
+                aggregated_retention_days: Some(30),
+                ..QueueConfig::default()
+            },
+            &points,
+            disk,
+        );
+        assert_eq!(fits.raw_disk_feasible, Some(true));
+        assert_eq!(fits.suggested_max_rows_fits_disk, Some(true));
+        assert_eq!(fits.estimated_raw_days, Some(2.0));
+        assert_eq!(fits.raw_limited_by, "raw_retention_days");
     }
 
     #[test]
@@ -335,8 +555,11 @@ mod tests {
         let est = estimate_history_capacity(&cfg, &points, 32 * 1024 * 1024 * 1024);
         assert_eq!(est.raw_limited_by, "raw_retention_days");
         assert_eq!(est.estimated_raw_days, Some(10.0));
-        // 100 点 / 5min → 2.88 万行/天，聚合表 500 万行可覆盖 >20 天：
-        // 保留 20 天时分钟桶覆盖 19 天，加上近 24h 原始共 20 天。
+        // 100 点 / 5min → 分钟桶 2.88 万行/天、小时桶 2400 行/天：
+        // 保留 20 天时 6 天分钟桶 + 13 天小时桶，加近 24h 原始共 20 天。
+        assert_eq!(est.daily_hourly_rows, 2_400);
+        assert_eq!(est.estimated_aggregated_minute_days, Some(6.0));
+        assert_eq!(est.estimated_aggregated_hourly_days, Some(13.0));
         assert_eq!(est.estimated_aggregated_days, Some(19.0));
         assert_eq!(est.estimated_aggregated_coverage_days, Some(20.0));
 

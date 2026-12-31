@@ -21,6 +21,21 @@ const AGGREGATED_TRIM_ROUNDS: usize = 4;
 /// 边界抽样（同一 `window_start` 上多个点位的行可能让结果略高于/低于上限）
 /// 对「防止写满磁盘」这一目标无影响，不为精确性引入额外排序/游标复杂度。
 pub(crate) fn enforce_aggregated_row_cap(conn: &mut Connection, max_rows: i64) {
+    // id 由 AUTOINCREMENT 单调递增，总行数一定 <= MAX(id)；上限未逼近时无需全表 COUNT。
+    let max_id: i64 = match conn.query_row(
+        "SELECT COALESCE(MAX(id), 0) FROM data_queue_aggregated",
+        [],
+        |row| row.get(0),
+    ) {
+        Ok(n) => n,
+        Err(e) => {
+            tracing::warn!("读取聚合表最大 id 失败，跳过行数上界淘汰: {}", e);
+            return;
+        }
+    };
+    if max_id <= max_rows {
+        return;
+    }
     let total: i64 = match conn.query_row("SELECT COUNT(*) FROM data_queue_aggregated", [], |row| {
         row.get(0)
     }) {
@@ -82,6 +97,7 @@ mod tests {
                 min_value REAL NOT NULL,
                 max_value REAL NOT NULL,
                 sample_count INTEGER NOT NULL,
+                granularity_secs INTEGER NOT NULL DEFAULT 60,
                 UNIQUE(point_id, window_start)
             );
             CREATE INDEX idx_agg_window ON data_queue_aggregated(window_start);",

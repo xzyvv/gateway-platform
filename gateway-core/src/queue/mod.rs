@@ -65,7 +65,8 @@ pub(crate) const FALLBACK_MAX_RETRIES: u32 = 5;
 /// 阈值只在 [`self::core::limit`] 里定义一次，禁止各页面再硬编码数字。
 pub use self::core::limit::{
     capacity_pressure_rows, max_rows_errors, queue_health, queue_health_with_total, QueueHealth,
-    BACKLOG_WARN_ROWS, BACKPRESSURE_ROWS, DEFAULT_MAX_QUEUE_ROWS, MAX_QUEUE_ROWS, MIN_QUEUE_ROWS,
+    AGGREGATED_MINUTE_TIER_DAYS, BACKLOG_WARN_ROWS, BACKPRESSURE_ROWS, DEFAULT_MAX_QUEUE_ROWS,
+    MAX_QUEUE_ROWS, MIN_QUEUE_ROWS,
 };
 
 /// 按磁盘总容量计算聚合历史表的自适应行数上限（与存储层 retention 口径一致）。

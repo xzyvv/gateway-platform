@@ -3396,37 +3396,93 @@ async function testSystemOptimizations(){
     assert.ok(sys.includes('id="sysSetRawRetention"') && sys.includes('id="sysSetAggRetention"'), '缺少原始/聚合保留天数输入框');
     assert.ok(sys.includes('raw_retention_days: rawRetention') && sys.includes('aggregated_retention_days: aggRetention'), '保存设置未提交分离保留字段');
     assert.ok(sys.includes('history_capacity') && sys.includes('sysUpdateHistoryEstimate'), '系统页未展示历史容量预估');
-    const ctx = {
-      GwLiveBridge: {
-        getSystemCache: () => ({
-          health: {
-            history_capacity: {
-              active_points: 1000,
-              daily_raw_rows: 288000,
-              daily_aggregated_rows: 288000,
-              max_rows: 1000000,
-              aggregated_cap_rows: 5000000,
-              raw_retention_days: 30,
-              aggregated_retention_days: 30
-            }
-          },
-          config: { queue: { max_rows: 1000000 } }
-        })
-      },
-      document: { getElementById: () => null }
+    assert.ok(sys.includes('raw_disk_budget_bytes') && sys.includes('超过磁盘预算'), '系统页未展示原始数据磁盘可行性校验');
+    const runCalc = (hc) => {
+      const ctx = {
+        GwLiveBridge: {
+          getSystemCache: () => ({
+            health: { history_capacity: hc },
+            config: { queue: { max_rows: hc.max_rows } }
+          })
+        },
+        document: { getElementById: () => null }
+      };
+      vm.createContext(ctx);
+      vm.runInContext([
+        extractFn(sys, 'sysQueueRetention'),
+        extractFn(sys, 'sysFmtDays'),
+        extractFn(sys, 'sysFmtBytes'),
+        extractFn(sys, 'sysHistoryEstimateCalc')
+      ].join('\n') + '\n;globalThis.calc = sysHistoryEstimateCalc; globalThis.ret = sysQueueRetention;', ctx);
+      return ctx;
     };
-    vm.createContext(ctx);
-    vm.runInContext([
-      extractFn(sys, 'sysQueueRetention'),
-      extractFn(sys, 'sysFmtDays'),
-      extractFn(sys, 'sysHistoryEstimateCalc')
-    ].join('\n') + '\n;globalThis.calc = sysHistoryEstimateCalc; globalThis.ret = sysQueueRetention;', ctx);
+    const base = {
+      active_points: 1000,
+      daily_raw_rows: 288000,
+      daily_aggregated_rows: 288000,
+      daily_hourly_rows: 24000,
+      aggregated_minute_tier_days: 7,
+      max_rows: 1000000,
+      aggregated_cap_rows: 4581298,
+      estimated_aggregated_minute_days: 6,
+      estimated_aggregated_hourly_days: 23,
+      raw_retention_days: 30,
+      aggregated_retention_days: 30,
+      raw_bytes_per_row: 200,
+      disk_total_bytes: 32 * 1024 * 1024 * 1024,
+      disk_budget_pct: 75,
+      raw_disk_budget_bytes: 25035800576,
+      max_rows_by_disk: 50000000,
+      raw_days_by_disk: 173.61,
+      raw_disk_feasible: true,
+      suggested_max_rows_fits_disk: true,
+      raw_precision_coverage_days: 3.47,
+      bucketed_query_coverage_days: 16.91,
+      pending_rows_bypass_retention: true,
+      max_rows_runtime: null,
+      max_rows_restart_required: false
+    };
+    const ctx = runCalc(base);
     const html = ctx.calc();
     assert.ok(html.includes('启用点位 1000 个') && html.includes('3.47 天'), '容量预估未给出原始可存天数: ' + html);
     assert.ok(html.includes('8,640,000') && html.includes('受队列上限限制'), '未提示原始保留受队列上限限制并给出建议上限');
-    assert.ok(html.includes('17.4 天') && html.includes('18.4 天'), '聚合覆盖天数预估口径不一致');
+    assert.ok(html.includes('磁盘校验') && html.includes('在磁盘预算'), '磁盘预算充足时未展示磁盘可行性结论');
+    assert.ok(html.includes('30.0 天') && html.includes('分钟桶约 6.00 天') && html.includes('小时桶约 23.0 天'), '聚合分层覆盖天数预估口径不一致: ' + html);
+    assert.ok(html.includes('待补传行不按原始保留期清理'), '未提示待补传行不受原始保留期清理');
     assert.equal(ctx.ret({ retention_days: 7 }, 'raw_retention_days'), 7);
     assert.equal(ctx.ret({ retention_days: 7, raw_retention_days: 2 }, 'raw_retention_days'), 2);
+
+    // 聚合保留短于原始保留：明确提示两种查询口径覆盖不同
+    const shortAgg = runCalc(Object.assign({}, base, {
+      max_rows: 50000000,
+      raw_retention_days: 30,
+      aggregated_retention_days: 7,
+      raw_precision_coverage_days: 30,
+      bucketed_query_coverage_days: 7
+    }));
+    const shortHtml = shortAgg.calc();
+    assert.ok(shortHtml.includes('降采样查询') && shortHtml.includes('原始精度查询') && shortHtml.includes('7.00 天') && shortHtml.includes('30.0 天'), '聚合保留短于原始保留时未提示查询覆盖差异: ' + shortHtml);
+
+    // max_rows 配置值与运行时生效值不同：提示重启后生效
+    const restart = runCalc(Object.assign({}, base, {
+      max_rows: 2000000,
+      max_rows_runtime: 1000000,
+      max_rows_restart_required: true
+    }));
+    const restartHtml = restart.calc();
+    assert.ok(restartHtml.includes('重启网关后生效') && restartHtml.includes('1,000,000'), '未提示 max_rows 需重启生效: ' + restartHtml);
+
+    const small = runCalc(Object.assign({}, base, {
+      max_rows: 8640000,
+      disk_total_bytes: 2 * 1024 * 1024 * 1024,
+      raw_disk_budget_bytes: 876609536,
+      max_rows_by_disk: 2191523,
+      raw_days_by_disk: 7.61,
+      raw_disk_feasible: false,
+      suggested_max_rows_fits_disk: false
+    }));
+    const smallHtml = small.calc();
+    assert.ok(smallHtml.includes('超过磁盘预算') && smallHtml.includes('2,191,523') && smallHtml.includes('7.61 天'), '磁盘不足时未给出容量上限与受限提示: ' + smallHtml);
   });
 }
 

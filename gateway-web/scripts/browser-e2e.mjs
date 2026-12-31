@@ -454,6 +454,7 @@ function fullPageStubScript() {
     window.__fullFetchLog = [];
     var cfg = {
       schema_version: 2, revision: 1,
+      queue: { max_rows: 1000000, raw_retention_days: 30, aggregated_retention_days: 30 },
       buses: [{
         port_name: 'bus1', baud_rate: 9600, parity: 'none', data_bits: 8, stop_bits: 1,
         timeout_ms: 500, protocol: 'modbus', retry_count: 0, retry_delay_ms: 50,
@@ -472,11 +473,26 @@ function fullPageStubScript() {
         status: 200, headers: { 'Content-Type': 'application/json' }
       }));
     }
-    window.fetch = function(url){
+    window.fetch = function(url, opts){
       var p = String(url || '').split('?')[0];
       window.__fullFetchLog.push(p);
       if (p === '/api/auth/whoami') return json({ username: 'admin', role: 'admin', csrf_token: 'csrf-full', using_default_password: false, expires_in_secs: 43200 });
       if (p === '/api/config') return json(cfg);
+      if (p === '/api/system/settings') {
+        var body = {};
+        try { body = opts && opts.body ? JSON.parse(opts.body) : {}; } catch (e) {}
+        if (opts && String(opts.method || 'GET').toUpperCase() === 'POST') window.__savedSettings = body;
+        return json({
+          updated: Object.keys(body),
+          notes: [],
+          settings: {
+            log_level: body.log_level || 'info',
+            raw_retention_days: body.raw_retention_days || 30,
+            aggregated_retention_days: body.aggregated_retention_days || 30,
+            queue_max_rows: body.queue_max_rows || 1000000
+          }
+        });
+      }
       if (p === '/api/templates') return json([]);
       if (p === '/api/status') return json({ bus_states: [], device_states: [], point_rows: [] });
       if (p === '/api/buses/paused') return json({ paused_buses: window.__fullPaused.slice() });
@@ -486,7 +502,28 @@ function fullPageStubScript() {
       if (p === '/api/alarm-events/active') return json({ items: [], total: 0, by_level: { error: 0, warn: 0, info: 0 }, server_time_ms: Date.now() });
       if (p === '/api/diagnostics/stats') return json({});
       if (p === '/api/diagnostics/bus-load') return json([]);
-      if (p === '/api/health/report') return json({});
+      if (p === '/api/health/report') return json({
+        components: { process: 'ok', mqtt: 'ok', queue: 'ok', storage: 'ok' },
+        summary: { total_devices: 0, collecting_devices: 0, online_devices: 0, bus_count: 1, queue_len: 0, queue_evicted_rows: 0, queue_evicted_undelivered_rows: 0, max_queue_rows: 1000000 },
+        problems: [],
+        history_capacity: {
+          active_points: 1, daily_raw_rows: 86400, daily_aggregated_rows: 1440, daily_hourly_rows: 24,
+          aggregated_minute_tier_days: 7,
+          max_rows: 1000000, capacity_pressure_rows: 900000,
+          raw_retention_days: 30, aggregated_retention_days: 30,
+          raw_days_by_rows: 11.57, raw_pressure_days: 10.42, estimated_raw_days: 11.57,
+          raw_limited_by: 'max_rows', rows_for_raw_retention: 2592000, max_rows_for_raw_retention: 2592000,
+          raw_bytes_per_row: 200, raw_storage_bytes: 200000000, raw_with_backup_bytes: 400000000,
+          disk_total_bytes: 34359738368, disk_budget_pct: 75, raw_disk_budget_bytes: 25035800576,
+          max_rows_by_disk: 50000000, raw_days_by_disk: 578.7,
+          raw_disk_feasible: true, suggested_max_rows_fits_disk: true,
+          aggregated_cap_rows: 4581298, aggregated_days_by_cap: 3181.46,
+          estimated_aggregated_minute_days: 6, estimated_aggregated_hourly_days: 23,
+          estimated_aggregated_days: 29, estimated_aggregated_coverage_days: 30,
+          raw_precision_coverage_days: 11.57, bucketed_query_coverage_days: 30,
+          pending_rows_bypass_retention: true, max_rows_runtime: 1000000, max_rows_restart_required: false
+        }
+      });
       if (p === '/api/diagnostics/trend') return json([]);
       if (p === '/api/auth/ws-ticket') return json({ ticket: 'full-ticket', expires_in_secs: 60 });
       if (p === '/api/version') return json({ version: 'e2e' });
@@ -567,10 +604,36 @@ async function runFullPageTests(cdp, baseUrl) {
     document.getElementById('btnCollect').click();
     await new Promise(function(r){ setTimeout(r, 150); });
     var pausedAfterEmpty = Array.from(window.__GwLiveState.pausedBuses || []);
+    /* 系统页：历史容量预估展示 + 原始/聚合保留天数与队列上限保存 */
+    var sysNav = document.querySelector('.rail-item[data-page="system"]');
+    if (sysNav) sysNav.click();
+    await new Promise(function(r){ setTimeout(r, 200); });
+    var logNav = document.querySelector('#sysNav [data-g="log"]');
+    if (logNav) logNav.click();
+    await new Promise(function(r){ setTimeout(r, 200); });
+    var estEl = document.getElementById('sysHistoryEstimate');
+    var estBefore = estEl ? estEl.textContent : '';
+    var rawEl = document.getElementById('sysSetRawRetention');
+    var aggEl = document.getElementById('sysSetAggRetention');
+    var maxEl = document.getElementById('sysSetMaxRows');
+    if (rawEl) { rawEl.value = '15'; rawEl.dispatchEvent(new Event('input', { bubbles: true })); }
+    if (aggEl) { aggEl.value = '45'; aggEl.dispatchEvent(new Event('input', { bubbles: true })); }
+    if (maxEl) { maxEl.value = '2000000'; maxEl.dispatchEvent(new Event('input', { bubbles: true })); }
+    await new Promise(function(r){ setTimeout(r, 50); });
+    var estAfter = estEl ? estEl.textContent : '';
+    window.gwConfirm = async function(){ return true; };
+    var saveBtn = document.getElementById('sysSettingsSave');
+    if (saveBtn) saveBtn.click();
+    for (var wi = 0; wi < 50 && !window.__savedSettings; wi++) {
+      await new Promise(function(r){ setTimeout(r, 20); });
+    }
     return {
       frozen: frozen, resumed: resumed, confirmText: confirmText, confirmOpen: confirmOpen,
       pausedFetched: window.__fullFetchLog.indexOf('/api/buses/paused') >= 0,
-      pausedAfterEmpty: pausedAfterEmpty
+      pausedAfterEmpty: pausedAfterEmpty,
+      sysPage: !!(rawEl && aggEl && maxEl),
+      sysEstBefore: estBefore, sysEstAfter: estAfter,
+      savedSettings: window.__savedSettings || null
     };
   })()`);
   check('完整工作台页面：实时刷新开关联动轮询、恢复确认使用后端实时暂停列表', () => {
@@ -580,6 +643,19 @@ async function runFullPageTests(cdp, baseUrl) {
     if (!fullInteraction.confirmOpen) throw new Error('恢复采集确认框未打开');
     if (fullInteraction.confirmText.indexOf('bus-extra') < 0) throw new Error('确认框未展示后端实时暂停列表：' + fullInteraction.confirmText);
     if (fullInteraction.pausedAfterEmpty.length !== 0) throw new Error('后端暂停列表为空时未同步清空本地状态：' + JSON.stringify(fullInteraction.pausedAfterEmpty));
+  });
+  check('完整工作台页面：系统页历史容量预估与原始/聚合保留期保存', () => {
+    if (!fullInteraction.sysPage) throw new Error('系统页保留期输入框缺失');
+    if (!fullInteraction.sysEstBefore || fullInteraction.sysEstBefore.indexOf('磁盘校验') < 0) {
+      throw new Error('系统页未展示历史容量预估磁盘校验：' + fullInteraction.sysEstBefore);
+    }
+    if (fullInteraction.sysEstAfter.indexOf('原始保留天数 15 天') < 0) {
+      throw new Error('修改保留天数后容量预估未实时刷新：' + fullInteraction.sysEstAfter);
+    }
+    const saved = fullInteraction.savedSettings || {};
+    if (saved.raw_retention_days !== 15 || saved.aggregated_retention_days !== 45 || saved.queue_max_rows !== 2000000) {
+      throw new Error('系统设置保存请求体缺少分离保留字段：' + JSON.stringify(saved));
+    }
   });
   check('完整工作台页面运行期无未捕获异常 / console.error', () => {
     if (cdp.pageErrors.length) throw new Error('页面异常：' + cdp.pageErrors.join('; '));

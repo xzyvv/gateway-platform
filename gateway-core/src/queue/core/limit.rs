@@ -75,6 +75,12 @@ pub fn max_rows_errors(max_rows: i64) -> Vec<String> {
 /// 由 retention 按 `window_start` 从旧到新分批淘汰，避免磁盘被历史桶写满。
 pub const MAX_AGGREGATED_ROWS: i64 = 5_000_000;
 
+/// 聚合分层：分钟桶保留天数（更早的聚合桶压成小时桶）。
+///
+/// 聚合表只写入 24h 之前的原始数据；24h~7d 保留分钟桶，超过 7d 的桶
+/// 由维护任务压成小时桶继续保留到 `aggregated_retention_days`。
+pub const AGGREGATED_MINUTE_TIER_DAYS: u32 = 7;
+
 /// 积压预警阈值：达到即产生 warning 级告警（无论有没有北向消费者）
 pub const BACKLOG_WARN_ROWS: i64 = 10_000;
 

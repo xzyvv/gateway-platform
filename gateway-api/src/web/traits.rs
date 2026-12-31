@@ -199,6 +199,12 @@ pub trait DataQueueTrait: Send + Sync {
     fn evicted_stats(&self) -> (i64, i64) {
         (0, 0)
     }
+    /// 运行时存储层实际生效的队列表行数硬上限（构造时固定，修改配置后需重启）。
+    ///
+    /// 默认 0 表示未知（mock / 内存后端），健康报告据此判断 `max_rows` 是否待重启生效。
+    fn runtime_max_rows(&self) -> i64 {
+        0
+    }
 }
 
 /// GatewayRuntimeTrait（仅包含 web handler 实际调用的方法）
@@ -332,6 +338,9 @@ impl DataQueueTrait for DataQueue {
     }
     fn evicted_stats(&self) -> (i64, i64) {
         DataQueue::evicted_stats(self)
+    }
+    fn runtime_max_rows(&self) -> i64 {
+        DataQueue::max_rows(self)
     }
     fn history_ex<'a>(
         &'a self,

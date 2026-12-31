@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU32, Ordering};
 use std::sync::Arc;
 
-use rusqlite::Connection;
+use rusqlite::{Connection, OptionalExtension};
 
 use crate::engine::error::{GatewayError, GatewayResult};
 use crate::engine::metrics::Metrics;
@@ -17,7 +17,7 @@ use crate::{engine::model::DataPoint, shared::sqlite_maintenance::run_incrementa
 use super::db_init::init_queue_db;
 use super::history::{
     aggregate_minute_windows, aligned_horizon, query_collect_trend, query_history_ex,
-    query_raw_rows, AGG_HORIZON_MS, MINUTE_MS,
+    query_raw_rows, rollup_aggregated_hour_windows, AGG_HORIZON_MS,
 };
 use super::read_pool::ReadPool;
 use super::retention::run_retention_cleanup;
@@ -61,6 +61,8 @@ pub struct SqliteStorage {
     storage_raw_retention_days: Arc<parking_lot::Mutex<Option<u32>>>,
     /// 聚合历史（data_queue_aggregated）保留天数（None = 不限）。默认 30 天。
     storage_aggregated_retention_days: Arc<parking_lot::Mutex<Option<u32>>>,
+    /// 保留策略刚变更：下一次 maintenance 立即执行一次聚合清理，不等 120 tick。
+    retention_policy_dirty: AtomicBool,
     /// 1.2: 注入的指标实例（替代全局 metrics::get()）
     metrics: Arc<Metrics>,
     /// #20-2026：未送达行超限标志。每次入队与每次读取（`QueueStorage::unsent_overflow`）
@@ -135,6 +137,7 @@ impl SqliteStorage {
             maintenance_tick: AtomicU32::new(0),
             storage_raw_retention_days: Arc::new(parking_lot::Mutex::new(Some(30))),
             storage_aggregated_retention_days: Arc::new(parking_lot::Mutex::new(Some(30))),
+            retention_policy_dirty: AtomicBool::new(false),
             metrics,
             unsent_overflow: Arc::new(AtomicBool::new(false)),
             evicted_total: Arc::new(AtomicI64::new(0)),
@@ -630,6 +633,7 @@ impl QueueStorage for SqliteStorage {
         if prev_raw != raw_days || prev_agg != aggregated_days {
             *self.storage_raw_retention_days.lock() = raw_days;
             *self.storage_aggregated_retention_days.lock() = aggregated_days;
+            self.retention_policy_dirty.store(true, Ordering::Relaxed);
             tracing::info!(
                 "storage retention policy updated: raw {:?} -> {:?}, aggregated {:?} -> {:?}",
                 prev_raw,
@@ -693,14 +697,19 @@ impl QueueStorage for SqliteStorage {
                WHERE window_start >= ?1 AND window_start < ?4 GROUP BY point_id\
            ) GROUP BY point_id";
         let run = |conn: &Connection| -> rusqlite::Result<HashMap<String, i64>> {
-            let watermark: Option<i64> = conn.query_row(
-                "SELECT MAX(window_start) FROM data_queue_aggregated",
-                [],
-                |row| row.get::<_, Option<i64>>(0),
-            )?;
+            // 水位需带桶粒度：小时桶（>7d）的覆盖宽度是 1 小时，不能按 1 分钟切分，
+            // 否则小时桶与其覆盖区间内的原始行会被重复统计。
+            let watermark: Option<(i64, i64)> = conn
+                .query_row(
+                    "SELECT window_start, granularity_secs FROM data_queue_aggregated \
+                     ORDER BY window_start DESC LIMIT 1",
+                    [],
+                    |row| Ok((row.get(0)?, row.get(1)?)),
+                )
+                .optional()?;
             let coverage_cap = aligned_horizon(end.saturating_sub(AGG_HORIZON_MS));
             let split = watermark
-                .map(|w| w.saturating_add(MINUTE_MS).min(coverage_cap))
+                .map(|(w, g)| w.saturating_add(g.saturating_mul(1000)).min(coverage_cap))
                 .unwrap_or(i64::MIN);
             let recent_start = start.max(split);
             let older_end = end.min(split);

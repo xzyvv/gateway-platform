@@ -344,6 +344,7 @@ function sysFmtTs(ms){
 function sysFmtBytes(n){
   const v = Number(n);
   if(!isFinite(v) || v < 0) return '—';
+  if(v >= 1024 * 1024 * 1024) return (v / 1024 / 1024 / 1024).toFixed(2) + ' GB';
   if(v >= 1024 * 1024) return (v / 1024 / 1024).toFixed(1) + ' MB';
   if(v >= 1024) return (v / 1024).toFixed(1) + ' KB';
   return v + ' B';
@@ -413,32 +414,82 @@ function sysHistoryEstimateCalc(){
   const dailyAgg = Number(hc.daily_aggregated_rows) || 0;
   const aggCap = Number(hc.aggregated_cap_rows) || 0;
   const activePoints = Number(hc.active_points) || 0;
+  const rawBytesPerRow = Number(hc.raw_bytes_per_row) || 200;
+  const diskTotal = Number(hc.disk_total_bytes) || 0;
+  const diskBudgetPct = Number(hc.disk_budget_pct) || 75;
+  const rawDiskBudget = Number(hc.raw_disk_budget_bytes) || 0;
   if(!dailyRaw){
     return '<span class="gw-c-94">当前没有启用点位，暂无历史容量预估。</span>';
   }
   const byRows = maxRowsInput / dailyRaw;
-  const rawDays = Math.min(byRows, rawInput);
+  let rawDays = Math.min(byRows, rawInput);
   const pressureDays = (maxRowsInput * 0.9) / dailyRaw;
   const needRows = Math.ceil(dailyRaw * rawInput);
+  const diskKnown = diskTotal > 0;
+  const maxRowsByDisk = diskKnown ? Math.min(50000000, Math.floor(rawDiskBudget / (rawBytesPerRow * 2))) : null;
+  const byDiskDays = (diskKnown && maxRowsByDisk !== null) ? maxRowsByDisk / dailyRaw : null;
+  if(byDiskDays !== null && byDiskDays < rawDays) rawDays = byDiskDays;
+  const rawStorageBytes = maxRowsInput * rawBytesPerRow;
+  const rawWithBackupBytes = rawStorageBytes * 2;
+  const rawDiskExceeded = diskKnown && rawWithBackupBytes > rawDiskBudget;
+  const retentionDiskExceeded = diskKnown && needRows > maxRowsByDisk;
+  const dailyHourly = Number(hc.daily_hourly_rows) || activePoints * 24;
+  const minuteTierDays = Number(hc.aggregated_minute_tier_days) || 7;
+  const minuteTierSpan = Math.max(0, minuteTierDays - 1);
   const aggByCap = dailyAgg > 0 ? aggCap / dailyAgg : null;
-  // 聚合表只写入 24h 之前的完整分钟桶：保留 N 天时桶覆盖至多 N-1 天
+  // 聚合表只写入 24h 之前的完整分钟桶：保留 N 天时桶覆盖至多 N-1 天；
+  // 24h~7d 保留分钟桶，超过 7d 的分钟桶压成小时桶（行数约为分钟桶 1/60）。
   const aggBucketRetention = Math.max(0, aggInput - 1);
-  const aggDays = aggByCap === null ? null : Math.min(aggByCap, aggBucketRetention);
+  const minuteSpan = Math.min(aggBucketRetention, minuteTierSpan);
+  const hourlySpan = Math.max(0, aggBucketRetention - minuteTierSpan);
+  let aggMinuteDays = null;
+  let aggHourlyDays = null;
+  if(aggByCap !== null){
+    const minuteRowsNeed = dailyAgg * minuteSpan;
+    if(aggCap <= minuteRowsNeed){
+      aggMinuteDays = aggCap / dailyAgg;
+      aggHourlyDays = 0;
+    }else{
+      aggMinuteDays = minuteSpan;
+      aggHourlyDays = dailyHourly > 0 ? Math.min(hourlySpan, (aggCap - minuteRowsNeed) / dailyHourly) : 0;
+    }
+  }
+  const aggDays = (aggMinuteDays === null) ? null : aggMinuteDays + aggHourlyDays;
   const aggCoverage = aggDays === null ? null : 1 + aggDays;
+  const minuteQueryCoverage = (aggMinuteDays === null) ? null : 1 + aggMinuteDays;
   const fmtRows = n => Math.round(Number(n) || 0).toLocaleString('en-US');
   const parts = [];
   parts.push('启用点位 ' + activePoints + ' 个，预计每天新增原始历史 ' + fmtRows(dailyRaw) + ' 行、聚合历史 ' + fmtRows(dailyAgg) + ' 行。');
   parts.push('原始历史：按当前队列上限约可存 <b>' + sysFmtDays(rawDays) + '</b>（容量压力线约 ' + sysFmtDays(pressureDays) + '）。');
+  if(diskKnown){
+    if(rawDiskExceeded){
+      parts.push('<span class="pt-res-warn">注意：当前队列上限 ' + fmtRows(maxRowsInput) + ' 行按原始库+备份约占用 ' + sysFmtBytes(rawWithBackupBytes) + '，超过磁盘预算约 ' + sysFmtBytes(rawDiskBudget) + '（按分区容量 ' + diskBudgetPct + '% 预留聚合/WAL/日志后估算）；该磁盘最多约可承载 ' + fmtRows(maxRowsByDisk) + ' 行原始数据（约 ' + sysFmtDays(byDiskDays) + '），长期断网待补传时可能提前占满磁盘。</span>');
+    }else{
+      parts.push('磁盘校验：原始库+备份约 ' + sysFmtBytes(rawWithBackupBytes) + '，在磁盘预算约 ' + sysFmtBytes(rawDiskBudget) + ' 内。');
+    }
+  }
   if(byRows < rawInput){
     parts.push('<span class="pt-res-warn">注意：原始保留天数 ' + rawInput + ' 天受队列上限限制，实际约 ' + sysFmtDays(byRows) + '；按 ' + rawInput + ' 天保留建议队列上限至少 ' + fmtRows(needRows) + ' 行（当前 ' + fmtRows(maxRowsInput) + '）。</span>');
   }else{
     parts.push('原始保留天数 ' + rawInput + ' 天在当前队列容量内可满足（需约 ' + fmtRows(needRows) + ' 行）。');
   }
+  if(diskKnown && retentionDiskExceeded && !rawDiskExceeded){
+    parts.push('<span class="pt-res-warn">注意：按 ' + rawInput + ' 天保留需 ' + fmtRows(needRows) + ' 行，超过磁盘预算可承载约 ' + fmtRows(maxRowsByDisk) + ' 行（约 ' + sysFmtDays(byDiskDays) + '）；本地无法保留满 ' + rawInput + ' 天，请缩短原始保留期、降低采集频率或外部归档。</span>');
+  }
+  if(hc.max_rows_restart_required && Number(hc.max_rows_runtime) > 0 && maxRowsInput === Number(hc.max_rows)){
+    parts.push('<span class="pt-res-warn">注意：队列上限配置为 ' + fmtRows(maxRowsInput) + ' 行，运行时存储层仍为 ' + fmtRows(hc.max_rows_runtime) + ' 行，重启网关后生效。</span>');
+  }
   if(aggDays !== null){
-    parts.push('聚合历史：当前磁盘下聚合表上限约 ' + fmtRows(aggCap) + ' 行，约可存 ' + sysFmtDays(aggDays) + ' 分钟桶；含最近 24 小时原始数据，降采样查询约覆盖 <b>' + sysFmtDays(aggCoverage) + '</b>。');
-    if(aggByCap < aggBucketRetention){
-      parts.push('<span class="pt-res-warn">注意：聚合保留天数 ' + aggInput + ' 天受聚合表容量限制，实际分钟桶约 ' + sysFmtDays(aggDays) + '（含近 24h 原始约 ' + sysFmtDays(aggCoverage) + '）。</span>');
+    parts.push('聚合历史：当前磁盘下聚合表上限约 ' + fmtRows(aggCap) + ' 行；24h~7d 分钟桶约 ' + sysFmtDays(aggMinuteDays) + '、更早小时桶约 ' + sysFmtDays(aggHourlyDays) + '；含最近 24 小时原始数据，降采样查询约覆盖 <b>' + sysFmtDays(aggCoverage) + '</b> 天。');
+    if(aggDays + 0.01 < aggBucketRetention){
+      parts.push('<span class="pt-res-warn">注意：聚合保留天数 ' + aggInput + ' 天受聚合表容量限制，实际桶覆盖约 ' + sysFmtDays(aggDays) + '（含近 24h 原始约 ' + sysFmtDays(aggCoverage) + '）。</span>');
     }
+    if(rawDays > aggCoverage + 0.01 || rawDays > minuteQueryCoverage + 0.01){
+      parts.push('<span class="pt-res-warn">说明：降采样查询桶宽 ≥ 1 小时约覆盖 ' + sysFmtDays(aggCoverage) + '（含小时桶）；桶宽 1 分钟~1 小时约覆盖 ' + sysFmtDays(minuteQueryCoverage) + '（仅分钟桶 + 近 24h 原始）；原始精度查询约 ' + sysFmtDays(rawDays) + '。</span>');
+    }
+  }
+  if(hc.pending_rows_bypass_retention){
+    parts.push('提示：未送达的待补传行不按原始保留期清理，长期断网时会继续占用队列上限，可能提前触发容量淘汰。');
   }
   return parts.map(s => '<div>' + s + '</div>').join('');
 }

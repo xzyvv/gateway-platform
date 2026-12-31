@@ -8,10 +8,11 @@
 //! |------|--------|------|
 //! | `bucket_secs = None` | `data_queue` 原始行 | 原始行 |
 //! | `bucket_secs = Some(n)`，窗口在 24h 内 | `data_queue` 原始行 | `n` 秒桶 |
-//! | `bucket_secs = Some(n >= 60)`，窗口跨过 24h | 旧段读 `data_queue_aggregated`（分钟桶），新段读原始行 | `n` 秒桶 |
+//! | `bucket_secs = Some(n >= 60)`，窗口跨过 24h | 旧段读 `data_queue_aggregated`（24h~7d 分钟桶、>7d 小时桶），新段读原始行 | `n` 秒桶 |
 //!
-//! 24 小时以内保持原始精度（现场排障要看秒级抖动），更早的数据由
-//! [`aggregate_minute_windows`] 周期性压成分钟桶，避免长窗口查询扫原始大表。
+//! 24 小时以内保持原始精度（现场排障要看秒级抖动），24h~7d 由
+//! [`aggregate_minute_windows`] 周期性压成分钟桶，超过 7d 的分钟桶由
+//! [`rollup_aggregated_hour_windows`] 压成小时桶继续保留，避免长窗口查询扫原始大表。
 
 use rusqlite::{params, Connection};
 
@@ -30,6 +31,17 @@ pub const AGG_HORIZON_MS: i64 = 24 * 3600 * 1000;
 
 /// 分钟桶宽度（聚合表的最小粒度）
 pub(super) const MINUTE_MS: i64 = 60_000;
+
+/// 小时桶宽度（聚合分层的第二级粒度）
+const HOUR_MS: i64 = 3_600_000;
+
+/// 分钟桶分层边界：超过该天数的分钟桶压成小时桶
+const MINUTE_TIER_MS: i64 = crate::queue::AGGREGATED_MINUTE_TIER_DAYS as i64 * 24 * 3600 * 1000;
+
+/// 把时间点向下对齐到小时边界。
+fn aligned_hour_horizon(horizon: i64) -> i64 {
+    horizon - horizon.rem_euclid(HOUR_MS)
+}
 
 /// 把 24h 聚合边界向下对齐到分钟边界。
 ///
@@ -248,8 +260,11 @@ fn query_raw_buckets(
 
 /// 聚合表按 `bucket_ms` 二次分桶。
 ///
-/// 聚合表存的是分钟桶，桶宽更宽时按样本数加权平均（`SUM(avg*count)/SUM(count)`），
+/// 聚合表存的是分钟桶/小时桶，桶宽更宽时按样本数加权平均（`SUM(avg*count)/SUM(count)`），
 /// 避免"平均的平均"失真；`sample_count` 为桶内原始样本数之和。
+///
+/// `granularity_secs <= bucket_ms / 1000`：桶宽不足 1 小时时不把小时桶混入，
+/// 保证返回分辨率不超过请求桶宽；桶宽 ≥ 1 小时时分钟桶与小时桶一起加权合并。
 fn query_aggregated_buckets(
     conn: &Connection,
     point_id: &str,
@@ -263,6 +278,7 @@ fn query_aggregated_buckets(
                 SUM(avg_value * sample_count) / SUM(sample_count), \
                 MIN(min_value), MAX(max_value), SUM(sample_count) \
          FROM data_queue_aggregated WHERE point_id = ?2 AND window_start >= ?3 AND window_start < ?4 \
+           AND granularity_secs <= ?6 \
          GROUP BY w ORDER BY w DESC LIMIT ?5",
     )?;
     let rows = stmt.query_map(
@@ -271,7 +287,8 @@ fn query_aggregated_buckets(
             point_id,
             start_ms,
             end_ms,
-            lim.clamp(1, HISTORY_HARD_LIMIT)
+            lim.clamp(1, HISTORY_HARD_LIMIT),
+            bucket_ms / 1000
         ],
         |row| {
             Ok(HistorySample {
@@ -315,8 +332,9 @@ fn count_aggregated_buckets(
 ) -> rusqlite::Result<i64> {
     conn.query_row(
         "SELECT COUNT(DISTINCT (window_start / ?1) * ?1) FROM data_queue_aggregated \
-         WHERE point_id = ?2 AND window_start >= ?3 AND window_start < ?4",
-        params![bucket_ms, point_id, start_ms, end_ms],
+         WHERE point_id = ?2 AND window_start >= ?3 AND window_start < ?4 \
+           AND granularity_secs <= ?5",
+        params![bucket_ms, point_id, start_ms, end_ms, bucket_ms / 1000],
         |row| row.get(0),
     )
 }
@@ -389,7 +407,12 @@ pub fn aggregate_minute_windows(conn: &Connection, now_ms: i64) -> rusqlite::Res
         [],
         |row| row.get::<_, Option<i64>>(0),
     )?;
-    let from_ms = watermark.map(|w| w - MINUTE_MS).unwrap_or(i64::MIN);
+    // 早于 7 天的原始行已经由小时桶承载，不再回填成分钟桶（避免无数据期反复重算）。
+    let rollup_horizon = aligned_hour_horizon(now_ms - MINUTE_TIER_MS);
+    let from_ms = watermark
+        .map(|w| w - MINUTE_MS)
+        .unwrap_or(i64::MIN)
+        .max(rollup_horizon);
 
     // UPSERT 尾部：只允许样本数不减（重算出的残缺桶不覆盖已有的完整桶）。
     const UPSERT_TAIL: &str = "ON CONFLICT(point_id, window_start) DO UPDATE SET \
@@ -425,11 +448,49 @@ pub fn aggregate_minute_windows(conn: &Connection, now_ms: i64) -> rusqlite::Res
              CROSS JOIN data_queue q \
                    ON q.point_id = a.point_id \
                   AND q.timestamp >= a.wm - ?1 \
+                  AND q.timestamp >= ?3 \
                   AND q.timestamp < ?2 \
              GROUP BY q.point_id, w \
              {UPSERT_TAIL}"
         );
-        written += conn.execute(&catchup_sql, params![MINUTE_MS, catchup_end])?;
+        written += conn.execute(
+            &catchup_sql,
+            params![MINUTE_MS, catchup_end, rollup_horizon],
+        )?;
+    }
+    Ok(written)
+}
+
+/// 聚合分层：把超过 7 天的分钟桶压成小时桶（`granularity_secs = 3600`）。
+///
+/// 聚合表只写入 24h 之前的完整分钟桶；24h~7d 保留分钟桶，>7d 压成小时桶，
+/// 行数最多降为 1/60，从而在 2% 磁盘预算内覆盖更长的保留期。
+/// 重复执行幂等：小时桶按样本数加权合并，已有小时桶不会被更小样本覆盖。
+pub fn rollup_aggregated_hour_windows(conn: &Connection, now_ms: i64) -> rusqlite::Result<usize> {
+    let horizon = aligned_hour_horizon(now_ms - MINUTE_TIER_MS);
+    let written = conn.execute(
+        "INSERT INTO data_queue_aggregated \
+             (point_id, window_start, avg_value, min_value, max_value, sample_count, granularity_secs) \
+         SELECT point_id, (window_start / ?1) * ?1 AS w, \
+                SUM(avg_value * sample_count) / SUM(sample_count), \
+                MIN(min_value), MAX(max_value), SUM(sample_count), 3600 \
+         FROM data_queue_aggregated \
+         WHERE granularity_secs = 60 AND window_start < ?2 \
+         GROUP BY point_id, w \
+         ON CONFLICT(point_id, window_start) DO UPDATE SET \
+             avg_value = excluded.avg_value, \
+             min_value = excluded.min_value, \
+             max_value = excluded.max_value, \
+             sample_count = excluded.sample_count, \
+             granularity_secs = excluded.granularity_secs \
+         WHERE excluded.sample_count >= data_queue_aggregated.sample_count",
+        params![HOUR_MS, horizon],
+    )?;
+    if written > 0 {
+        conn.execute(
+            "DELETE FROM data_queue_aggregated WHERE granularity_secs = 60 AND window_start < ?1",
+            params![horizon],
+        )?;
     }
     Ok(written)
 }
@@ -456,6 +517,7 @@ mod tests {
                 point_id TEXT NOT NULL, window_start INTEGER NOT NULL,
                 avg_value REAL NOT NULL, min_value REAL NOT NULL, max_value REAL NOT NULL,
                 sample_count INTEGER NOT NULL,
+                granularity_secs INTEGER NOT NULL DEFAULT 60,
                 UNIQUE(point_id, window_start));",
         )
         .unwrap();
@@ -492,6 +554,85 @@ mod tests {
             )
             .unwrap();
         assert_eq!((avg, min, max, count), (2.0, 1.0, 3.0, 2));
+    }
+
+    #[test]
+    fn rollup_aggregated_hour_windows_rolls_old_minute_buckets() {
+        let conn = mem_db();
+        let now = 1_700_000_000_000i64;
+        let old_hour = ((now - 8 * 24 * 3600 * 1000) / HOUR_MS) * HOUR_MS;
+        // 同一个小时内两个分钟桶：1.0 与 3.0
+        for (i, val) in [(0i64, 1.0f64), (1, 3.0)] {
+            conn.execute(
+                "INSERT INTO data_queue_aggregated \
+                 (point_id, window_start, avg_value, min_value, max_value, sample_count) \
+                 VALUES ('p', ?1, ?2, ?2, ?2, 1)",
+                params![old_hour + i * MINUTE_MS, val],
+            )
+            .unwrap();
+        }
+        let written = rollup_aggregated_hour_windows(&conn, now).unwrap();
+        assert_eq!(written, 1);
+        let rows: Vec<(i64, f64, f64, f64, i64, i64)> = conn
+            .prepare(
+                "SELECT window_start, avg_value, min_value, max_value, sample_count, granularity_secs \
+                 FROM data_queue_aggregated",
+            )
+            .unwrap()
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+            })
+            .unwrap()
+            .collect::<rusqlite::Result<Vec<_>>>()
+            .unwrap();
+        assert_eq!(rows, vec![(old_hour, 2.0, 1.0, 3.0, 2, 3600)]);
+
+        // 幂等：没有新的旧分钟桶时不重复写入
+        assert_eq!(rollup_aggregated_hour_windows(&conn, now).unwrap(), 0);
+        assert_eq!(
+            conn.query_row("SELECT COUNT(*) FROM data_queue_aggregated", [], |r| r
+                .get::<_, i64>(0))
+                .unwrap(),
+            1
+        );
+
+        // 旧段查询：桶宽 1 分钟读不到已压成小时桶的旧数据；桶宽 1 小时可读到
+        let res60 =
+            query_history_ex(&conn, "p", old_hour, old_hour + HOUR_MS, 100, Some(60), now).unwrap();
+        assert!(res60.items.is_empty(), "分钟桶查询不应混入小时桶");
+        let res3600 = query_history_ex(
+            &conn,
+            "p",
+            old_hour,
+            old_hour + HOUR_MS,
+            100,
+            Some(3600),
+            now,
+        )
+        .unwrap();
+        assert_eq!(res3600.items.len(), 1);
+        assert_eq!(res3600.items[0].timestamp, old_hour);
+        assert_eq!(res3600.items[0].value, 2.0);
+        assert_eq!(res3600.items[0].sample_count, 2);
+
+        // 7 天内的分钟桶不参与小时压桶
+        let recent = ((now - 3 * 24 * 3600 * 1000) / MINUTE_MS) * MINUTE_MS;
+        conn.execute(
+            "INSERT INTO data_queue_aggregated \
+             (point_id, window_start, avg_value, min_value, max_value, sample_count) \
+             VALUES ('p', ?1, 5.0, 5.0, 5.0, 1)",
+            params![recent],
+        )
+        .unwrap();
+        assert_eq!(rollup_aggregated_hour_windows(&conn, now).unwrap(), 0);
+        let kept: i64 = conn
+            .query_row(
+                "SELECT COUNT(*) FROM data_queue_aggregated WHERE window_start = ?1 AND granularity_secs = 60",
+                params![recent],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(kept, 1);
     }
 
     #[test]

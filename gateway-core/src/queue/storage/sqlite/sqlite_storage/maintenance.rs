@@ -31,10 +31,16 @@ impl SqliteStorage {
         // 使「近 7/30 天」这类长窗口查询不必扫原始大表；24 小时以内保持原始精度。
         if new_tick.is_multiple_of(2) {
             let guard = self.conn.lock();
-            match aggregate_minute_windows(&guard, DataPoint::now()) {
+            let now = DataPoint::now();
+            match aggregate_minute_windows(&guard, now) {
                 Ok(0) => {}
                 Ok(n) => tracing::debug!("aggregate_minute_windows: {} 个分钟桶已写入", n),
                 Err(e) => tracing::warn!("aggregate_minute_windows failed: {}", e),
+            }
+            match rollup_aggregated_hour_windows(&guard, now) {
+                Ok(0) => {}
+                Ok(n) => tracing::debug!("rollup_aggregated_hour_windows: {} 个小时桶已写入", n),
+                Err(e) => tracing::warn!("rollup_aggregated_hour_windows failed: {}", e),
             }
         }
 
@@ -53,7 +59,8 @@ impl SqliteStorage {
         //    - 聚合保留天数由配置的 aggregated_retention_days 提供（默认 30 天）；
         //    - 磁盘水位联动：Warn 收紧天数/上限，Critical 起清空聚合历史；
         //    - 行数上界按库所在分区容量自适应（小 eMMC 不再套用固定 500 万行）。
-        if new_tick.is_multiple_of(120) {
+        let policy_dirty = self.retention_policy_dirty.swap(false, Ordering::Relaxed);
+        if new_tick.is_multiple_of(120) || policy_dirty {
             let days = *self.storage_aggregated_retention_days.lock();
             let disk_level = self.metrics.disk_level_snapshot();
             // 容量探测放在取 conn 锁之前：statvfs 是系统调用，不应阻塞写路径。

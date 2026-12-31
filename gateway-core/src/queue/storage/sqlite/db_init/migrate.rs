@@ -21,7 +21,9 @@ use crate::engine::error::{GatewayError, GatewayResult};
 ///   retention 清理两条部分索引。
 /// - v6：`data_queue` 补 `uplink_class` 列（`history_only` / `periodic` / `urgent`），
 ///   按旧 `history_only` 回填；补紧急上行出队部分索引。
-pub(super) const SCHEMA_VERSION: i32 = 6;
+/// - v7：`data_queue_aggregated` 补 `granularity_secs` 列（60=分钟桶，3600=小时桶），
+///   支持 7 天以上聚合历史压成小时桶继续保留。
+pub(super) const SCHEMA_VERSION: i32 = 7;
 
 fn read_schema_version(conn: &Connection) -> GatewayResult<i32> {
     conn.pragma_query_value(None, "user_version", |row| row.get::<_, i32>(0))
@@ -73,6 +75,10 @@ pub(super) fn migrate_schema(conn: &Connection) -> GatewayResult<()> {
     if from < 6 {
         migrate_to_v6(conn)?;
         write_schema_version(conn, 6)?;
+    }
+    if from < 7 {
+        migrate_to_v7(conn)?;
+        write_schema_version(conn, 7)?;
     }
     Ok(())
 }
@@ -201,6 +207,18 @@ fn migrate_to_v5(conn: &Connection) -> GatewayResult<()> {
 }
 
 /// v5 → v6：`data_queue` 补 `uplink_class` 列并按旧 `history_only` 回填。
+/// v6 → v7：聚合表补 `granularity_secs` 列。
+///
+/// 旧行回填默认 60（分钟桶）；超过 7 天的桶由维护任务压成 3600（小时桶）。
+fn migrate_to_v7(conn: &Connection) -> GatewayResult<()> {
+    ensure_column(
+        conn,
+        "ALTER TABLE data_queue_aggregated ADD COLUMN granularity_secs INTEGER NOT NULL DEFAULT 60",
+        "granularity_secs",
+    )?;
+    Ok(())
+}
+
 fn migrate_to_v6(conn: &Connection) -> GatewayResult<()> {
     ensure_column(
         conn,

@@ -35,8 +35,8 @@ use rusqlite::{params, Connection};
 /// 固定 500 万行在 2GB 设备上会直接吃掉四分之一的盘。
 const AGGREGATED_DISK_SHARE: f64 = 0.02;
 
-/// 单行聚合记录的估算占用（值 + 时间戳 + UNIQUE 索引，约 96B）。
-const AGGREGATED_BYTES_PER_ROW: f64 = 96.0;
+/// 单行聚合记录的估算占用（含两个索引 + UNIQUE，实测约 150B/行）。
+const AGGREGATED_BYTES_PER_ROW: f64 = 150.0;
 
 /// 自适应上限的下界：再小就失去降采样历史的意义。
 const MIN_AGGREGATED_ROWS: i64 = 200_000;
@@ -117,7 +117,7 @@ fn policy_aggregated_cap(disk_level: DiskLevel, disk_total_bytes: u64) -> i64 {
 ///
 /// 行数 ≈ 总容量 × [`AGGREGATED_DISK_SHARE`] ÷ [`AGGREGATED_BYTES_PER_ROW`]，
 /// 再钳在 `[MIN_AGGREGATED_ROWS, MAX_AGGREGATED_ROWS]`：
-/// 2GB ≈ 44 万行、4GB ≈ 89 万行、≥ 32GB 触顶 500 万行。
+/// 2GB ≈ 28.6 万行、4GB ≈ 57.3 万行、32GB ≈ 458 万行（≥ 64GB 触顶 500 万行）。
 pub(crate) fn adaptive_aggregated_row_cap(disk_total_bytes: u64) -> i64 {
     if disk_total_bytes == 0 {
         return FALLBACK_AGGREGATED_ROWS;
@@ -138,6 +138,7 @@ mod tests {
             min_value REAL NOT NULL,
             max_value REAL NOT NULL,
             sample_count INTEGER NOT NULL,
+            granularity_secs INTEGER NOT NULL DEFAULT 60,
             UNIQUE(point_id, window_start)
         );
         CREATE INDEX idx_agg_window ON data_queue_aggregated(window_start);";
@@ -170,14 +171,12 @@ mod tests {
         let gb = 1024u64 * 1024 * 1024;
         assert_eq!(adaptive_aggregated_row_cap(0), FALLBACK_AGGREGATED_ROWS);
         let cap_2g = adaptive_aggregated_row_cap(2 * gb);
-        assert!(
-            (400_000..=470_000).contains(&cap_2g),
-            "2GB 上限异常: {}",
-            cap_2g
-        );
+        assert_eq!(cap_2g, 286_331, "2GB 上限异常: {}", cap_2g);
         let cap_4g = adaptive_aggregated_row_cap(4 * gb);
         assert!(cap_4g > cap_2g, "4GB 上限必须高于 2GB");
-        assert_eq!(adaptive_aggregated_row_cap(32 * gb), MAX_AGGREGATED_ROWS);
+        assert_eq!(cap_4g, 572_662);
+        assert_eq!(adaptive_aggregated_row_cap(32 * gb), 4_581_298);
+        assert_eq!(adaptive_aggregated_row_cap(64 * gb), MAX_AGGREGATED_ROWS);
         assert_eq!(
             adaptive_aggregated_row_cap(64 * 1024 * 1024),
             MIN_AGGREGATED_ROWS

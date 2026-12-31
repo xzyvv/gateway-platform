@@ -113,6 +113,20 @@ async fn health_report_returns_aggregate_shape() {
     assert_eq!(hc["daily_raw_rows"], 8640, "10 秒周期点位每天 8640 行");
     assert_eq!(hc["raw_retention_days"], 30);
     assert_eq!(hc["aggregated_retention_days"], 30);
+    assert_eq!(hc["daily_hourly_rows"], 24);
+    assert_eq!(hc["aggregated_minute_tier_days"], 7);
+    assert!(hc["estimated_aggregated_minute_days"].is_number());
+    assert!(hc["estimated_aggregated_hourly_days"].is_number());
+    assert_eq!(hc["raw_bytes_per_row"], 200);
+    assert_eq!(hc["raw_storage_bytes"], 200_000_000);
+    assert_eq!(hc["raw_with_backup_bytes"], 400_000_000);
+    assert_eq!(hc["disk_budget_pct"], 75);
+    assert_eq!(hc["pending_rows_bypass_retention"], true);
+    assert_eq!(hc["max_rows_restart_required"], false);
+    assert!(
+        hc["raw_disk_feasible"].is_boolean() || hc["raw_disk_feasible"].is_null(),
+        "磁盘可行性应为布尔或 null（探测失败）"
+    );
     assert!(hc["estimated_raw_days"].is_number());
     assert!(hc["estimated_aggregated_coverage_days"].is_number());
     assert!(hc["aggregated_cap_rows"].is_number());

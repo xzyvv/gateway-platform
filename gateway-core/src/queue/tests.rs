@@ -876,18 +876,16 @@ fn test_storage_retention_policy_separates_raw_and_aggregated() {
         "聚合保留 30 天时，聚合桶不得随原始行一起删除"
     );
 
-    // 聚合只保留 1 天：推进到 120 tick 的聚合清理周期后，超期聚合桶被删除
+    // 聚合只保留 1 天：策略变更后下一次 maintenance 立即清理，无需等待 120 tick
     storage.set_storage_retention_policy(Some(30), Some(1));
-    for _ in 0..117 {
-        storage.maintenance().unwrap();
-    }
+    storage.maintenance().unwrap();
     assert!(
         storage
             .history_query_ex("p-sep", 0, i64::MAX, 100, Some(60))
             .unwrap()
             .items
             .is_empty(),
-        "聚合保留 1 天时，2 天前的聚合桶应被清理"
+        "聚合保留 1 天时，2 天前的聚合桶应在策略变更后的下一次维护被清理"
     );
 }
 

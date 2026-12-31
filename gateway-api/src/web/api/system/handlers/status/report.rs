@@ -405,11 +405,18 @@ pub(crate) async fn get_health_report(State(state): State<Arc<AppState>>) -> imp
         gateway_core::shared::default_db_path(),
     )
     .unwrap_or(0);
-    let history_capacity = gateway_core::config::estimate_history_capacity(
+    let mut history_capacity = gateway_core::config::estimate_history_capacity(
         &cfg.queue,
         &history_points,
         disk_total_bytes,
     );
+    // 运行时存储层淘汰线在构造时固定：配置修改后需重启才生效，健康报告明确区分两者。
+    let runtime_max_rows = state.south.queue.runtime_max_rows();
+    if runtime_max_rows > 0 {
+        let runtime = runtime_max_rows as usize;
+        history_capacity.max_rows_runtime = Some(runtime);
+        history_capacity.max_rows_restart_required = runtime != cfg.queue.max_rows;
+    }
 
     Json(serde_json::json!({
         "generated_at_ms": now,
