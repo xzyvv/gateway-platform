@@ -125,8 +125,9 @@ impl QueueConfig {
 /// 口径与存储层保持一致：
 /// - 原始历史行数上限 = `queue.max_rows`（含待补传行）；
 /// - 原始保留天数 = `effective_raw_retention_days()`；
-/// - 聚合表行数上限按磁盘容量的 2% 自适应（最小 20 万、最大 500 万）；
-/// - 聚合表只保存超过 24h 的完整分钟桶，因此降采样查询覆盖约 `1 + 桶天数` 天。
+/// - 聚合表行数上限按磁盘容量的 2%、150B/行自适应（最小 20 万、最大 500 万）；
+/// - 聚合表只保存超过 24h 的桶：24h~7d 分钟桶、>7d 小时桶，因此降采样查询覆盖约
+///   `1 + 分钟桶天数 + 小时桶天数` 天（桶宽 <1h 时只能命中分钟桶）。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HistoryCapacityEstimate {
     /// 启用的点位数

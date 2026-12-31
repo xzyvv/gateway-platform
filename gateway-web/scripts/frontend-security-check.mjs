@@ -3673,6 +3673,23 @@ async function testHistoryOptimizations(){
     assert.ok(hs.includes("$('#hsTableHint').textContent = rows.length ? (sourceLabel + trunc) : '—';"), '明细提示仍重复分页条已有总数');
   });
 
+  check('历史分层口径：查询 7 天前历史时强制至少 60 分钟采样间隔', () => {
+    const hs = read('history.js');
+    const now = 1_700_000_000_000;
+    const ctx = {
+      Date: { now: () => now },
+      HS_CUSTOM_MAX_MS: 31 * 24 * 60 * 60 * 1000,
+      HS_MINUTE_TIER_MS: 7 * 24 * 60 * 60 * 1000
+    };
+    vm.createContext(ctx);
+    vm.runInContext(extractFn(hs, 'hsValidateCustomRange') + '\n;globalThis.v = hsValidateCustomRange;', ctx);
+    const from = now - 8 * 24 * 60 * 60 * 1000;
+    const to = now - 60 * 60 * 1000;
+    assert.ok(ctx.v(from, to, 5).includes('至少选择 60 分钟'), '7 天前历史用 5 分钟间隔应被拦截');
+    assert.equal(ctx.v(from, to, 60), '', '60 分钟间隔应允许查询 7 天前历史');
+    assert.equal(ctx.v(now - 24 * 60 * 60 * 1000, to, 5), '', '24h 内仍允许分钟级间隔');
+  });
+
   check('历史性能：内容签名守卫跳过重复 DOM 写入，行筛选与悬停同点不重复渲染', () => {
     const hs = read('history.js');
     let writes = 0;

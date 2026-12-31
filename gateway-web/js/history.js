@@ -4,6 +4,8 @@ const HS_HOURS = {6:'最近 6 小时', 12:'最近 12 小时', 24:'最近 24 小�
 /* 每页明细行数：每页只把 20 行写进 DOM；明细不再内滚，分页条吸顶后页面统一滚动 */
 const HS_PAGE_SIZE = 20;
 const HS_CUSTOM_MAX_MS = 31 * 24 * 60 * 60 * 1000;
+/* 聚合分层：超过 7 天的分钟桶已压成小时桶，查询 7 天前历史时桶宽至少 60 分钟才能命中小时桶 */
+const HS_MINUTE_TIER_MS = 7 * 24 * 60 * 60 * 1000;
 /* 测点未配置单位时模型里常是占位符「—」：展示口径按「无单位」处理，避免出现「0 ——」「数值 (—)」 */
 function hsUnit(v){ const s = String(v == null ? '' : v).trim(); return (!s || s === '—' || s === '-') ? '' : s; }
 const HS_ROW_FILTERS = [
@@ -252,6 +254,9 @@ function hsValidateCustomRange(from, to, step){
   if(dur < step * 60000) return '时间范围至少覆盖一个采样间隔（' + step + ' 分钟）';
   if(dur > HS_CUSTOM_MAX_MS) return '自定义范围最长 31 天';
   if(to > Date.now()) return '结束时间不能晚于当前时间';
+  if(step < 60 && from < Date.now() - HS_MINUTE_TIER_MS){
+    return '查询 7 天前的历史时，采样间隔至少选择 60 分钟（更早数据按小时桶存储）';
+  }
   return '';
 }
 function hsRangeText(){
@@ -1052,7 +1057,7 @@ function hsLiveQuery(dev, pt, hours, step, custom, from, to){
       const srcLabel = multi ? '网关后端历史库 · 叠加 ' + (pairs.length - 1) + ' 点' : '网关后端历史库';
       hsPresent(dev, pt, step, hours, custom, from, to, rows, srcLabel, primaryMeta);
       if(!rows.length){
-        const emptyMsg = '查询区间内没有历史采样：网关历史库按 24h 聚合表返回，可能该测点尚未产生数据、已停用，或时间范围超出保留窗口';
+        const emptyMsg = '查询区间内没有历史采样：网关历史库按 24h 内原始、24h~7d 分钟桶、7d 以上小时桶返回（7 天前需 60 分钟间隔）；也可能是该测点尚未产生数据、已停用，或时间范围超出保留窗口';
         hsQuery.emptyReason = emptyMsg;
         const h = $('#hsChartHint');
         if(h){ h.textContent = emptyMsg; h.title = emptyMsg; }
