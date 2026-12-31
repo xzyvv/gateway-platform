@@ -615,6 +615,27 @@
     .fp[data-fp="system"] .fp-split{flex:0 0 auto}
     .fp[data-fp="system"] .fp-syscol>.fp-card{flex:0 0 auto}
   }
+  /* 系统配置 · 日志与存储：按「日志级别 / 历史存储 / Web 与实时推送」分区，
+     容量预估用卡片 + 独立提示区承载，避免多行长文本直接堆在表单里 */
+  .fp[data-fp="system"] .sys-log-form .sys-log-level-row{grid-template-columns:minmax(180px,260px)}
+  .fp[data-fp="system"] .sys-log-form .sys-storage-row{grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}
+  .sys-est{border:1px solid var(--line);border-radius:8px;background:#F8FAFC;padding:11px 12px;display:flex;flex-direction:column;gap:9px}
+  .sys-est-top{font-size:12px;line-height:1.55;color:#475569}
+  .sys-est-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}
+  .sys-est-card{min-width:0;padding:8px 10px;border:1px solid var(--line);border-radius:7px;background:#fff}
+  .sys-est-k{font-size:11px;line-height:1.4;color:var(--muted)}
+  .sys-est-v{margin-top:2px;font-size:15px;font-weight:700;line-height:1.35;color:var(--ink);white-space:nowrap}
+  .sys-est-sub{margin-top:2px;font-size:11px;line-height:1.45;color:#64748B}
+  .sys-est-notes{display:flex;flex-direction:column;gap:4px;padding-top:8px;border-top:1px dashed var(--line)}
+  .sys-est-note{font-size:12px;line-height:1.55;color:#64748B}
+  .sys-est-note.warn{color:#B45309}
+  .sys-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  .sys-actions .fp-hint{flex:1 1 260px;margin-top:0}
+  @media (max-width:760px){
+    .fp[data-fp="system"] .sys-log-form .sys-log-level-row,
+    .fp[data-fp="system"] .sys-log-form .sys-storage-row{grid-template-columns:1fr}
+    .sys-est-v{white-space:normal}
+  }
   /* 寄存器计算最多列 64 行地址，结果区限高内滚，避免把工具面板越推越长 */
   .fp[data-fp="toolbox"] #cOut{max-height:232px;overflow:auto}
   #sysDiscard[hidden]{display:none}

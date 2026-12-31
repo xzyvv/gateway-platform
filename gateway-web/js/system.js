@@ -458,42 +458,50 @@ function sysHistoryEstimateCalc(){
   const aggCoverage = aggDays === null ? null : 1 + aggDays;
   const minuteQueryCoverage = (aggMinuteDays === null) ? null : 1 + aggMinuteDays;
   const fmtRows = n => Math.round(Number(n) || 0).toLocaleString('en-US');
-  const parts = [];
-  parts.push('启用点位 ' + activePoints + ' 个，预计每天新增原始历史 ' + fmtRows(dailyRaw) + ' 行、聚合历史 ' + fmtRows(dailyAgg) + ' 行。');
-  parts.push('原始历史：按当前队列上限约可存 <b>' + sysFmtDays(rawDays) + '</b>（容量压力线约 ' + sysFmtDays(pressureDays) + '）。');
+  const cards = [];
+  cards.push('<div class="sys-est-card"><div class="sys-est-k">原始历史可存</div><div class="sys-est-v">' + sysFmtDays(rawDays) + '</div><div class="sys-est-sub">容量压力线约 ' + sysFmtDays(pressureDays) + '</div></div>');
+  cards.push('<div class="sys-est-card"><div class="sys-est-k">原始保留目标</div><div class="sys-est-v">' + rawInput + ' 天</div><div class="sys-est-sub">需约 ' + fmtRows(needRows) + ' 行</div></div>');
+  if(aggDays !== null){
+    cards.push('<div class="sys-est-card"><div class="sys-est-k">降采样覆盖</div><div class="sys-est-v">' + sysFmtDays(aggCoverage) + '</div><div class="sys-est-sub">24h~7d 分钟桶约 ' + sysFmtDays(aggMinuteDays) + '、更早小时桶约 ' + sysFmtDays(aggHourlyDays) + '</div></div>');
+  }
+  const notes = [];
   if(diskKnown){
     if(rawDiskExceeded){
-      parts.push('<span class="pt-res-warn">注意：当前队列上限 ' + fmtRows(maxRowsInput) + ' 行按原始库+备份约占用 ' + sysFmtBytes(rawWithBackupBytes) + '，超过磁盘预算约 ' + sysFmtBytes(rawDiskBudget) + '（按分区容量 ' + diskBudgetPct + '% 预留聚合/WAL/日志后估算）；该磁盘最多约可承载 ' + fmtRows(maxRowsByDisk) + ' 行原始数据（约 ' + sysFmtDays(byDiskDays) + '），长期断网待补传时可能提前占满磁盘。</span>');
+      notes.push('<div class="sys-est-note warn">注意：当前队列上限 ' + fmtRows(maxRowsInput) + ' 行按原始库+备份约占用 ' + sysFmtBytes(rawWithBackupBytes) + '，超过磁盘预算约 ' + sysFmtBytes(rawDiskBudget) + '（按分区容量 ' + diskBudgetPct + '% 预留聚合/WAL/日志后估算）；该磁盘最多约可承载 ' + fmtRows(maxRowsByDisk) + ' 行原始数据（约 ' + sysFmtDays(byDiskDays) + '），长期断网待补传时可能提前占满磁盘。</div>');
     }else{
-      parts.push('磁盘校验：原始库+备份约 ' + sysFmtBytes(rawWithBackupBytes) + '，在磁盘预算约 ' + sysFmtBytes(rawDiskBudget) + ' 内。');
+      notes.push('<div class="sys-est-note">磁盘校验：原始库+备份约 ' + sysFmtBytes(rawWithBackupBytes) + '，在磁盘预算约 ' + sysFmtBytes(rawDiskBudget) + ' 内。</div>');
     }
   }
   if(needRows > 50000000){
-    parts.push('<span class="pt-res-warn">注意：按 ' + rawInput + ' 天保留需约 ' + fmtRows(needRows) + ' 行，超过单机队列上限 50000000 行，无法仅靠调大上限满足；请缩短原始保留期或降低采集频率。</span>');
+    notes.push('<div class="sys-est-note warn">注意：按 ' + rawInput + ' 天保留需约 ' + fmtRows(needRows) + ' 行，超过单机队列上限 50000000 行，无法仅靠调大上限满足；请缩短原始保留期或降低采集频率。</div>');
   }else if(byRows < rawInput){
-    parts.push('<span class="pt-res-warn">注意：原始保留天数 ' + rawInput + ' 天受队列上限限制，实际约 ' + sysFmtDays(byRows) + '；按 ' + rawInput + ' 天保留建议队列上限至少 ' + fmtRows(needRows) + ' 行（当前 ' + fmtRows(maxRowsInput) + '）。</span>');
+    notes.push('<div class="sys-est-note warn">注意：原始保留天数 ' + rawInput + ' 天受队列上限限制，实际约 ' + sysFmtDays(byRows) + '；按 ' + rawInput + ' 天保留建议队列上限至少 ' + fmtRows(needRows) + ' 行（当前 ' + fmtRows(maxRowsInput) + '）。</div>');
   }else{
-    parts.push('原始保留天数 ' + rawInput + ' 天在当前队列容量内可满足（需约 ' + fmtRows(needRows) + ' 行）。');
+    notes.push('<div class="sys-est-note">原始保留天数 ' + rawInput + ' 天在当前队列容量内可满足（需约 ' + fmtRows(needRows) + ' 行）。</div>');
   }
   if(diskKnown && retentionDiskExceeded && !rawDiskExceeded){
-    parts.push('<span class="pt-res-warn">注意：按 ' + rawInput + ' 天保留需 ' + fmtRows(needRows) + ' 行，超过磁盘预算可承载约 ' + fmtRows(maxRowsByDisk) + ' 行（约 ' + sysFmtDays(byDiskDays) + '）；本地无法保留满 ' + rawInput + ' 天，请缩短原始保留期、降低采集频率或外部归档。</span>');
+    notes.push('<div class="sys-est-note warn">注意：按 ' + rawInput + ' 天保留需 ' + fmtRows(needRows) + ' 行，超过磁盘预算可承载约 ' + fmtRows(maxRowsByDisk) + ' 行（约 ' + sysFmtDays(byDiskDays) + '）；本地无法保留满 ' + rawInput + ' 天，请缩短原始保留期、降低采集频率或外部归档。</div>');
   }
   if(hc.max_rows_restart_required && Number(hc.max_rows_runtime) > 0 && maxRowsInput === Number(hc.max_rows)){
-    parts.push('<span class="pt-res-warn">注意：队列上限配置为 ' + fmtRows(maxRowsInput) + ' 行，运行时存储层仍为 ' + fmtRows(hc.max_rows_runtime) + ' 行，重启网关后生效。</span>');
+    notes.push('<div class="sys-est-note warn">注意：队列上限配置为 ' + fmtRows(maxRowsInput) + ' 行，运行时存储层仍为 ' + fmtRows(hc.max_rows_runtime) + ' 行，重启网关后生效。</div>');
   }
   if(aggDays !== null){
-    parts.push('聚合历史：当前磁盘下聚合表上限约 ' + fmtRows(aggCap) + ' 行；24h~7d 分钟桶约 ' + sysFmtDays(aggMinuteDays) + '、更早小时桶约 ' + sysFmtDays(aggHourlyDays) + '；含最近 24 小时原始数据，降采样查询约覆盖 <b>' + sysFmtDays(aggCoverage) + '</b> 天。');
+    notes.push('<div class="sys-est-note">聚合历史：当前磁盘下聚合表上限约 ' + fmtRows(aggCap) + ' 行；保留目标 ' + aggInput + ' 天。</div>');
     if(aggDays + 0.01 < aggBucketRetention){
-      parts.push('<span class="pt-res-warn">注意：聚合保留天数 ' + aggInput + ' 天受聚合表容量限制，实际桶覆盖约 ' + sysFmtDays(aggDays) + '（含近 24h 原始约 ' + sysFmtDays(aggCoverage) + '）。</span>');
+      notes.push('<div class="sys-est-note warn">注意：聚合保留天数 ' + aggInput + ' 天受聚合表容量限制，实际桶覆盖约 ' + sysFmtDays(aggDays) + '（含近 24h 原始约 ' + sysFmtDays(aggCoverage) + '）。</div>');
     }
     if(rawDays > aggCoverage + 0.01 || rawDays > minuteQueryCoverage + 0.01){
-      parts.push('<span class="pt-res-warn">说明：降采样查询桶宽 ≥ 1 小时约覆盖 ' + sysFmtDays(aggCoverage) + '（含小时桶）；桶宽 1 分钟~1 小时约覆盖 ' + sysFmtDays(minuteQueryCoverage) + '（仅分钟桶 + 近 24h 原始）；原始精度查询约 ' + sysFmtDays(rawDays) + '。</span>');
+      notes.push('<div class="sys-est-note warn">说明：降采样查询桶宽 ≥ 1 小时约覆盖 ' + sysFmtDays(aggCoverage) + '（含小时桶）；桶宽 1 分钟~1 小时约覆盖 ' + sysFmtDays(minuteQueryCoverage) + '（仅分钟桶 + 近 24h 原始）；原始精度查询约 ' + sysFmtDays(rawDays) + '。</div>');
     }
   }
   if(hc.pending_rows_bypass_retention){
-    parts.push('提示：未送达的待补传行不按原始保留期清理，长期断网时会继续占用队列上限，可能提前触发容量淘汰。');
+    notes.push('<div class="sys-est-note">提示：未送达的待补传行不按原始保留期清理，长期断网时会继续占用队列上限，可能提前触发容量淘汰。</div>');
   }
-  return parts.map(s => '<div>' + s + '</div>').join('');
+  return '<div class="sys-est">'
+    + '<div class="sys-est-top">启用点位 ' + activePoints + ' 个，预计每天新增原始历史 ' + fmtRows(dailyRaw) + ' 行、聚合历史 ' + fmtRows(dailyAgg) + ' 行。</div>'
+    + '<div class="sys-est-grid">' + cards.join('') + '</div>'
+    + (notes.length ? '<div class="sys-est-notes">' + notes.join('') + '</div>' : '')
+    + '</div>';
 }
 function sysUpdateHistoryEstimate(){
   const el = document.getElementById('sysHistoryEstimate');
@@ -714,21 +722,27 @@ function sysLiveBodies(cache){
     },
     log: {
       main: `
-      <div class="fp-form">
+      <div class="fp-form sys-log-form">
       ${cfgReady ? `
-        <div class="fp-fsec">系统参数（安全配置子集）</div>
-        <div class="fp-frow">
+        <div class="fp-fsec">日志级别</div>
+        <div class="fp-frow sys-log-level-row">
           <div class="fld"><label>日志级别</label>
             <select id="sysSetLogLevel">
               ${[['trace','跟踪 Trace'],['debug','调试 Debug'],['info','信息 Info'],['warn','警告 Warn'],['error','错误 Error']].map(o =>
                 `<option value="${o[0]}"${String((cache.config && cache.config.logging && cache.config.logging.level) || 'info').toLowerCase() === o[0] ? ' selected' : ''}>${o[1]}</option>`).join('')}
             </select>
           </div>
+        </div>
+        <div class="fp-sep"></div>
+        <div class="fp-fsec">历史存储 <span class="tag">原始 / 聚合分离</span></div>
+        <div class="fp-frow sys-storage-row">
           <div class="fld"><label>原始历史保留天数 (1~3650)</label><input id="sysSetRawRetention" type="number" min="1" max="3650" step="1" value="${escHtml(String(sysQueueRetention(cache.config && cache.config.queue, 'raw_retention_days')))}" /></div>
           <div class="fld"><label>聚合历史保留天数 (1~3650)</label><input id="sysSetAggRetention" type="number" min="1" max="3650" step="1" value="${escHtml(String(sysQueueRetention(cache.config && cache.config.queue, 'aggregated_retention_days')))}" /></div>
           <div class="fld"><label>队列行数上限</label><input id="sysSetMaxRows" type="number" min="200000" max="50000000" step="1000" value="${escHtml(String((cache.config && cache.config.queue && cache.config.queue.max_rows) || 1000000))}" /></div>
         </div>
         <div class="fp-hint gw-m0" id="sysHistoryEstimate">${sysHistoryEstimateCalc()}</div>
+        <div class="fp-sep"></div>
+        <div class="fp-fsec">Web 会话与实时推送</div>
         <div class="fp-frow">
           <div class="fld"><label>匿名只读（需主 API Token）</label>
             <select id="sysSetAnon" disabled title="修改匿名只读需要主 API Token，Web 会话不提供主 token；请通过配置文件或 CLI 调整">
@@ -740,7 +754,7 @@ function sysLiveBodies(cache){
           <div class="fld"><label>实时广播缓冲（需重启）</label><input id="sysSetRtBuffer" type="number" min="64" max="1048576" step="64" value="${escHtml(String((cache.config && cache.config.web && cache.config.web.realtime_buffer) || 1024))}" /></div>
           <div class="fld"><label>实时并发连接上限</label><input id="sysSetMaxSubs" type="number" min="1" max="1024" step="1" value="${escHtml(String((cache.config && cache.config.web && cache.config.web.realtime_max_subscribers) || 64))}" /></div>
         </div>
-        <div class="gw-row-center-mt8">
+        <div class="sys-actions">
           <button class="btn-light pri" id="sysSettingsSave" type="button" title="保存日志级别 / 保留策略 / 队列上限 / Web 站点配置子集并热重载">保存系统参数</button>
           <span class="fp-hint gw-m0">仅写安全子集（不改 OS 网络 / 监听地址）；日志级别与保留天数在线生效，队列上限与实时缓冲需重启。</span>
         </div>

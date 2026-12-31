@@ -3396,6 +3396,7 @@ async function testSystemOptimizations(){
     assert.ok(sys.includes('id="sysSetRawRetention"') && sys.includes('id="sysSetAggRetention"'), '缺少原始/聚合保留天数输入框');
     assert.ok(sys.includes('raw_retention_days: rawRetention') && sys.includes('aggregated_retention_days: aggRetention'), '保存设置未提交分离保留字段');
     assert.ok(sys.includes('history_capacity') && sys.includes('sysUpdateHistoryEstimate'), '系统页未展示历史容量预估');
+    assert.ok(sys.includes('sys-log-form') && sys.includes('sys-est-grid') && sys.includes('sys-actions'), '系统页日志与存储未按分区/容量卡片布局');
     assert.ok(sys.includes('raw_disk_budget_bytes') && sys.includes('超过磁盘预算'), '系统页未展示原始数据磁盘可行性校验');
     assert.ok(sys.includes('delete el.dataset.dirty'), '保存成功后未清理草稿标记，刷新会用旧输入覆盖回填值');
     const runCalc = (hc) => {
