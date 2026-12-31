@@ -27,16 +27,22 @@
       const oldRead = state.debugRead;
       if(oldRead.timer){ try{ clearTimeout(oldRead.timer); }catch(e){} }
       const pending = [];
-      if(oldRead.running) pending.push(oldRead.running);
+      if(Array.isArray(oldRead.running)) oldRead.running.forEach(r => pending.push(r));
+      else if(oldRead.running) pending.push(oldRead.running);
       if(Array.isArray(oldRead.queue)) oldRead.queue.forEach(r => pending.push(r));
       pending.forEach(r => {
+        if(r && r.btn && r.btn.dataset){
+          r.btn.dataset.readBusy = '0';
+          if(typeof r.btn.setAttribute === 'function') r.btn.setAttribute('aria-busy', 'false');
+        }
+        if(r) r._busyMarked = false;
         if(r && typeof r._resolve === 'function'){
           const fn = r._resolve;
           r._resolve = null;
           try{ fn(null); }catch(e){}
         }
       });
-      state.debugRead = { running: null, queue: [], timer: 0, lastStartAt: new Map() };
+      state.debugRead = { running: [], queue: [], timer: 0, lastStartAt: new Map() };
     }
     if(state.busLoadCache) state.busLoadCache = { at: 0, list: null, loading: null };
   }
@@ -808,6 +814,15 @@
     const frozen = typeof runtime !== 'undefined' && runtime.refresh === false;
     const gen = state.sessionGen;
     try{
+      if(frozen){
+        /* 界面冻结：只拉取暂停集合同步采集状态/按钮，不请求状态、告警等接口；
+           恢复刷新时会立即补一次完整刷新 */
+        const paused = await GwApi.getPausedBuses().catch(() => null);
+        if(!sessionValid(gen)) return;
+        if(paused && Array.isArray(paused.paused_buses)) applyPausedBuses(paused.paused_buses);
+        if(typeof applyRuntimeButtons === 'function') applyRuntimeButtons();
+        return;
+      }
       const [s, paused, alarmSnap, currentSnap] = await Promise.all([
         GwApi.getStatus(),
         GwApi.getPausedBuses().catch(() => null),
@@ -816,11 +831,6 @@
       ]);
       if(!sessionValid(gen)) return;
       if(paused && Array.isArray(paused.paused_buses)) applyPausedBuses(paused.paused_buses);
-      if(frozen){
-        /* 界面冻结：只同步采集暂停状态与按钮，不刷新点位/概览/告警显示；恢复刷新时会立即补一次 */
-        if(typeof applyRuntimeButtons === 'function') applyRuntimeButtons();
-        return;
-      }
       state.status = s || {};
       if(alarmSnap || currentSnap || state.alarmCache){
         state.alarmCache = mergeAlarmSnap(state.alarmCache, alarmSnap, currentSnap);

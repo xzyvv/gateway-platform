@@ -42,7 +42,7 @@
     writePending: null,         /* 未完结写入的幂等键：相同 writes+operator 重试时复用，避免重复下发 */
     writeGen: 0,
     /* A1-A5：调试读防抖限流（同总线同时 1 个、间隔 >=1s、连续点击合并为最后一次）与总线负载缓存 */
-    debugRead: { running: null, queue: [], timer: 0, lastStartAt: new Map() },
+    debugRead: { running: [], queue: [], timer: 0, lastStartAt: new Map() },
     busLoadCache: { at: 0, list: null, loading: null },
     toolsSelectedIds: [],
     sessionGen: 0

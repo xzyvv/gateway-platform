@@ -105,8 +105,8 @@ function applyRuntimeButtons(){
     const tx = $('#btnLiveRefreshText');
     if(tx) tx.textContent = on ? '实时刷新：开' : '实时刷新：已暂停';
     bRef.title = on
-      ? '实时刷新开启：表格/曲线随采集实时更新；点击暂停刷新（仅冻结界面显示，不影响网关采集、历史、告警与北向）'
-      : '实时刷新已暂停：界面数值/曲线冻结；网关仍在采集并写历史/告警/北向；点击恢复实时刷新';
+      ? '实时刷新开启：表格/曲线随采集实时更新；点击暂停自动刷新（仅冻结界面显示，不影响网关采集、历史、告警与北向；手动读取/写入仍会显示结果）'
+      : '实时刷新已暂停：界面数值/曲线停止自动更新；网关仍在采集并写历史/告警/北向；手动读取/写入仍会显示结果；点击恢复实时刷新';
   }
   const pill = $('#collectStatePill');
   if(pill){
@@ -328,8 +328,8 @@ function setLiveRefresh(on){
     logRuntimeEvent('info', '已恢复实时刷新');
     toast('已恢复实时刷新');
   }else{
-    logRuntimeEvent('warn', '已暂停实时刷新（仅冻结界面显示，不影响网关采集/历史/告警/北向）');
-    toast('已暂停实时刷新（仅冻结界面显示，不影响采集）');
+    logRuntimeEvent('warn', '已暂停实时刷新（仅冻结自动更新，手动读写仍显示结果，不影响网关采集/历史/告警/北向）');
+    toast('已暂停实时刷新（仅冻结自动更新，手动读写仍显示结果，不影响采集）');
   }
 }
 $('#btnLiveRefresh').addEventListener('click', () => setLiveRefresh(runtime.refresh === false));

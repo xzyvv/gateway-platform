@@ -77,19 +77,35 @@
       if(action === 'collect'){
         const cur = await GwApi.getPausedBuses().catch(() => null);
         const paused = (cur && Array.isArray(cur.paused_buses)) ? cur.paused_buses : Array.from(state.pausedBuses);
-        for(const name of paused) await GwApi.resumeBus(name);
+        const failed = [];
+        for(const name of paused){
+          try{ await GwApi.resumeBus(name); }catch(e){ failed.push(name + '：' + ((e && e.message) || '失败')); }
+        }
         const fresh = await GwApi.getPausedBuses().catch(() => null);
-        applyPausedBuses((fresh && fresh.paused_buses) || []);
-        if(typeof logRuntimeEvent === 'function') logRuntimeEvent('info', '已恢复总线采集（resume）');
-        if(typeof toast === 'function') toast('已恢复采集（全部暂停总线已恢复）');
+        applyPausedBuses((fresh && fresh.paused_buses) || (failed.length ? paused : []));
+        if(failed.length){
+          if(typeof logRuntimeEvent === 'function') logRuntimeEvent('warn', '恢复采集部分失败：' + failed.join('；'));
+          if(typeof toast === 'function') toast('恢复采集部分失败：' + failed.length + ' 条总线未恢复（' + failed[0] + '）');
+        }else{
+          if(typeof logRuntimeEvent === 'function') logRuntimeEvent('info', '已恢复总线采集（resume）');
+          if(typeof toast === 'function') toast('已恢复采集（' + paused.length + ' 条暂停总线已恢复）');
+        }
       }else if(action === 'stop'){
+        const failed = [];
         for(const name of buses){
-          if(!state.pausedBuses.has(name)) await GwApi.pauseBus(name);
+          if(!state.pausedBuses.has(name)){
+            try{ await GwApi.pauseBus(name); }catch(e){ failed.push(name + '：' + ((e && e.message) || '失败')); }
+          }
         }
         const fresh = await GwApi.getPausedBuses().catch(() => null);
         applyPausedBuses((fresh && fresh.paused_buses) || Array.from(state.pausedBuses));
-        if(typeof logRuntimeEvent === 'function') logRuntimeEvent('warn', '已暂停全部总线采集（pause）');
-        if(typeof toast === 'function') toast('已暂停采集（全部总线已暂停）');
+        if(failed.length){
+          if(typeof logRuntimeEvent === 'function') logRuntimeEvent('warn', '暂停采集部分失败：' + failed.join('；'));
+          if(typeof toast === 'function') toast('暂停采集部分失败：' + failed.length + ' 条总线未暂停（' + failed[0] + '）');
+        }else{
+          if(typeof logRuntimeEvent === 'function') logRuntimeEvent('warn', '已暂停全部总线采集（pause）');
+          if(typeof toast === 'function') toast('已暂停采集（全部总线已暂停）');
+        }
       }
       await refreshStatus();
     }catch(err){

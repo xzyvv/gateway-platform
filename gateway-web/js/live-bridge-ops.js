@@ -199,7 +199,10 @@
   const BUS_LOAD_TTL_MS = 5000;
 
   function debugReadState(){
-    if(!state.debugRead) state.debugRead = { running: null, queue: [], timer: 0, lastStartAt: new Map() };
+    if(!state.debugRead) state.debugRead = { running: [], queue: [], timer: 0, lastStartAt: new Map() };
+    if(!Array.isArray(state.debugRead.running)){
+      state.debugRead.running = state.debugRead.running ? [state.debugRead.running] : [];
+    }
     if(!Array.isArray(state.debugRead.queue)) state.debugRead.queue = [];
     if(!(state.debugRead.lastStartAt instanceof Map)) state.debugRead.lastStartAt = new Map();
     return state.debugRead;
@@ -230,6 +233,17 @@
     });
     return cache.loading;
   }
+  /* 读结果提示用：缓存新鲜直接返回；过期则后台刷新但最多等 300ms，避免诊断接口慢拖慢读取回执 */
+  function getBusLoadQuick(){
+    const cache = state.busLoadCache;
+    const now = Date.now();
+    if(cache && Array.isArray(cache.list) && (now - cache.at) < BUS_LOAD_TTL_MS) return Promise.resolve(cache.list);
+    const p = getBusLoadCached().catch(() => null);
+    return Promise.race([
+      p,
+      new Promise(resolve => setTimeout(() => resolve(null), 300))
+    ]);
+  }
   function busLoadBrief(list, bus){
     const item = busLoadOf(list, bus);
     if(!item || item.utilization === null || item.utilization === undefined) return null;
@@ -254,14 +268,28 @@
     if(req.kind === 'batch') return req.buses || [];
     return req.bus ? [req.bus] : [];
   }
+  function markReadBusy(req, delta){
+    if(!req || !req.btn || !req.btn.dataset) return;
+    const btn = req.btn;
+    const n = Math.max(0, (parseInt(btn.dataset.readBusy || '0', 10) || 0) + delta);
+    btn.dataset.readBusy = String(n);
+    btn.setAttribute('aria-busy', n > 0 ? 'true' : 'false');
+  }
   function settleDebugReq(req, result){
+    if(req && req._busyMarked){
+      req._busyMarked = false;
+      markReadBusy(req, -1);
+    }
     if(!req || typeof req._resolve !== 'function') return;
     const fn = req._resolve;
     req._resolve = null;
     try{ fn(result); }catch(e){}
   }
+  function reqBusesBusy(L, buses){
+    return L.running.some(r => debugReadBuses(r).some(b => buses.indexOf(b) >= 0));
+  }
   /* 入队：同总线同时仅 1 个调试读、两次真实读取间隔 >=1s、连续点击合并为最后一次；
-     返回 Promise（写后读回等内部调用可 await 结果）；noCoalesce 请求不会被后续点击合并/丢弃 */
+     不同总线可并行；返回 Promise（写后读回等内部调用可 await 结果）；noCoalesce 请求不会被后续点击合并/丢弃 */
   function enqueueDebugRead(req){
     const L = debugReadState();
     const buses = debugReadBuses(req);
@@ -278,13 +306,12 @@
           coalesced = true;
         }
       }
-      if(L.running && !L.running.noCoalesce){
-        const rb = debugReadBuses(L.running);
-        if(rb.some(b => buses.indexOf(b) >= 0)) coalesced = true;
-      }
+      if(L.running.some(r => !r.noCoalesce && debugReadBuses(r).some(b => buses.indexOf(b) >= 0))) coalesced = true;
     }
     return new Promise(resolve => {
       req._resolve = resolve;
+      markReadBusy(req, 1);
+      req._busyMarked = true;
       L.queue.push(req);
       if(coalesced && typeof toast === 'function'){
         toast('已合并为最新一次读取（同一总线同时仅 1 个调试读，最小间隔 ' + (READ_MIN_INTERVAL_MS / 1000) + 's）');
@@ -292,36 +319,53 @@
       pumpDebugReads();
     });
   }
-  function pumpDebugReads(){
-    const L = debugReadState();
-    if(L.running || !L.queue.length) return;
-    if(L.timer){ clearTimeout(L.timer); L.timer = 0; }
-    const head = L.queue[0];
-    const now = Date.now();
-    let wait = 0;
-    debugReadBuses(head).forEach(b => {
-      const last = L.lastStartAt.get(b) || 0;
-      const remain = READ_MIN_INTERVAL_MS - (now - last);
-      if(remain > wait) wait = remain;
-    });
-    if(wait > 0){
-      L.timer = setTimeout(() => { L.timer = 0; pumpDebugReads(); }, wait);
-      return;
-    }
-    L.queue.shift();
+  function startDebugReq(L, req){
+    const buses = debugReadBuses(req);
     const startedAt = Date.now();
-    debugReadBuses(head).forEach(b => L.lastStartAt.set(b, startedAt));
-    L.running = head;
+    buses.forEach(b => L.lastStartAt.set(b, startedAt));
+    L.running.push(req);
     const done = (result) => {
-      if(L.running === head) L.running = null;
-      settleDebugReq(head, result);
+      const idx = L.running.indexOf(req);
+      if(idx >= 0) L.running.splice(idx, 1);
+      settleDebugReq(req, result);
       pumpDebugReads();
     };
-    const run = head.kind === 'batch' ? runDebugBatchRead(head) : runDebugSingleRead(head);
+    const run = req.kind === 'batch' ? runDebugBatchRead(req) : runDebugSingleRead(req);
     Promise.resolve(run).catch(err => {
-      if(!head.silent && typeof toast === 'function') toast('读取失败：' + ((err && err.message) || '未知错误'));
+      if(!req.silent && typeof toast === 'function') toast('读取失败：' + ((err && err.message) || '未知错误'));
       return null;
     }).then(done, () => done(null));
+  }
+  function pumpDebugReads(){
+    const L = debugReadState();
+    if(!L.queue.length) return;
+    if(L.timer){ clearTimeout(L.timer); L.timer = 0; }
+    const now = Date.now();
+    let nextWait = Infinity;
+    const pending = [];
+    for(const req of L.queue){
+      const buses = debugReadBuses(req);
+      if(reqBusesBusy(L, buses)){
+        pending.push(req);
+        continue;
+      }
+      let wait = 0;
+      buses.forEach(b => {
+        const last = L.lastStartAt.get(b) || 0;
+        const remain = READ_MIN_INTERVAL_MS - (now - last);
+        if(remain > wait) wait = remain;
+      });
+      if(wait > 0){
+        pending.push(req);
+        if(wait < nextWait) nextWait = wait;
+        continue;
+      }
+      startDebugReq(L, req);
+    }
+    L.queue = pending;
+    if(pending.length && nextWait !== Infinity){
+      L.timer = setTimeout(() => { L.timer = 0; pumpDebugReads(); }, nextWait);
+    }
   }
   async function runDebugSingleRead(req){
     const gen = state.sessionGen;
@@ -330,7 +374,7 @@
     try{
       const [res, loadList] = await Promise.all([
         GwApi.readPoint(pid),
-        getBusLoadCached().catch(() => null)
+        getBusLoadQuick()
       ]);
       if(gen !== state.sessionGen) return null;
       if(res && res.status === 'ok'){
@@ -364,7 +408,7 @@
     try{
       const [rb, loadList] = await Promise.all([
         GwApi.readPoints(ids),
-        silent ? Promise.resolve(null) : getBusLoadCached().catch(() => null)
+        silent ? Promise.resolve(null) : getBusLoadQuick()
       ]);
       if(gen !== state.sessionGen) return null;
       if(!rb || !Array.isArray(rb.results)) return null;

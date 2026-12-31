@@ -26,6 +26,7 @@
   .tool-pill{height:26px;padding:0 10px;border-radius:999px;display:inline-flex;align-items:center;gap:5px;font-size:12px;font-weight:600;white-space:nowrap;flex:0 0 auto;background:#ECFDF5;color:#047857;border:1px solid #A7F3D0}
   .tool-pill::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor;flex:0 0 auto}
   .tool-pill.off{background:#FFFBEB;color:#B45309;border-color:#FDE68A}
+  #drawerRead[aria-busy="true"],#batchReadItem[aria-busy="true"]{opacity:.55;cursor:progress}
   .tool-group{display:flex;align-items:center;gap:2px;padding-right:8px;margin-right:6px;border-right:1px solid var(--line)}
   /* 视图显隐入口已收进各面板自身（见 .panel-fold / .wb-restore），顶栏不再放视图按钮 */
   .tool-right{margin-left:auto;display:flex;align-items:center;gap:10px;font-size:12px;flex:0 0 auto}

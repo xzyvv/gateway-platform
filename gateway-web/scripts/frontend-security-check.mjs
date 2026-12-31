@@ -4137,7 +4137,7 @@ check('调试读减负边界修复：会话切换清理、写弹窗竞态、A4 �
   const lbm = read('live-bridge-model.js');
   const lb = read('live-bridge.js');
   assert.ok(lbm.includes('pendingRealtime.clear();') && lbm.includes("typeof r._resolve === 'function'"), 'clearModels 未清理冻结实时缓存/调试读队列');
-  assert.ok(lbm.includes("state.debugRead = { running: null, queue: [], timer: 0, lastStartAt: new Map() };"), 'clearModels 未重置调试读状态');
+  assert.ok(lbm.includes("state.debugRead = { running: [], queue: [], timer: 0, lastStartAt: new Map() };"), 'clearModels 未重置调试读状态');
   assert.ok(ops.includes('if(gen !== state.sessionGen) return [];'), '总线负载缓存响应未做会话代际保护');
   assert.ok(ops.includes('if(state.writeTargets !== writable || !modal.classList.contains(\'open\')) return;'), '写弹窗负载提示缺少旧回调竞态保护');
   assert.ok(!ops.includes('GwApi.readPoints(okIds)'), 'A4 写后校验仍直接读回全部成功点位');
@@ -4146,6 +4146,11 @@ check('调试读减负边界修复：会话切换清理、写弹窗竞态、A4 �
   assert.ok(ops.includes('function settleDebugReq(req, result)') && ops.includes('if(!req.noCoalesce){'), '限流队列缺少请求结算/不可合并保护');
   assert.ok(ops.includes('if(gen !== state.sessionGen) return null;'), '调试读结果未做会话代际保护');
   assert.ok(lb.includes('state.writeGen = (state.writeGen || 0) + 1;'), '退出登录未作废在途写入/读回');
+  assert.ok(ops.includes('function reqBusesBusy(L, buses)') && ops.includes('L.running.push(req)'), '调试读限流未按总线并发（不同总线可并行）');
+  assert.ok(ops.includes('function getBusLoadQuick()') && ops.includes('setTimeout(() => resolve(null), 300)'), '读取回执仍被总线负载诊断阻塞');
+  assert.ok(ops.includes('function markReadBusy(req, delta)') && ops.includes('aria-busy'), '调试读按钮缺少忙态反馈');
+  assert.ok(lbm.includes("const paused = await GwApi.getPausedBuses().catch(() => null);") && lbm.includes('界面冻结：只拉取暂停集合'), '冻结刷新仍请求状态/告警接口');
+  assert.ok(lb.includes("恢复采集部分失败") && lb.includes("暂停采集部分失败"), '暂停/恢复采集部分失败未明确提示');
 });
 
 check('采集/监控交互（方案A）：暂停/恢复采集 + 实时刷新视图开关，不新增“开始采集”', () => {
