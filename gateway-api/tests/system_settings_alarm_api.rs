@@ -51,6 +51,8 @@ async fn system_settings_validates_and_updates_subset() {
         json!({"retention_days": 0}),
         json!({"raw_retention_days": 0}),
         json!({"aggregated_retention_days": 4000}),
+        json!({"queue_max_aggregated_rows": 100000}),
+        json!({"queue_max_aggregated_rows": 25000000}),
         json!({"ntp_sync_interval": 1}),
         json!({"ntp_server": "bad host"}),
         json!({"realtime_buffer": 1}),
@@ -86,7 +88,7 @@ async fn system_settings_validates_and_updates_subset() {
         "POST",
         "/api/system/settings",
         Some(json!({
-            "raw_retention_days": 7,
+            "raw_retention_days": 10,
             "aggregated_retention_days": 60
         })),
     )
@@ -95,8 +97,24 @@ async fn system_settings_validates_and_updates_subset() {
     let updated = body["data"]["updated"].as_array().expect("updated array");
     assert!(updated.iter().any(|v| v == "raw_retention_days"));
     assert!(updated.iter().any(|v| v == "aggregated_retention_days"));
-    assert_eq!(body["data"]["settings"]["raw_retention_days"], 7);
+    assert_eq!(body["data"]["settings"]["raw_retention_days"], 10);
     assert_eq!(body["data"]["settings"]["aggregated_retention_days"], 60);
+
+    // 聚合表行数上限可配置并在线生效
+    let (status, body) = call(
+        &app,
+        "POST",
+        "/api/system/settings",
+        Some(json!({"queue_max_aggregated_rows": 8000000})),
+    )
+    .await;
+    assert_eq!(status, 200, "聚合表行数上限更新失败: {body}");
+    let updated = body["data"]["updated"].as_array().expect("updated array");
+    assert!(updated.iter().any(|v| v == "queue_max_aggregated_rows"));
+    assert_eq!(
+        body["data"]["settings"]["queue_max_aggregated_rows"],
+        8000000
+    );
 
     // 旧客户端字段 retention_days 仍兼容：同时设置原始与聚合
     let (status, body) = call(

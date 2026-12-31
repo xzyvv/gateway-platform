@@ -34,6 +34,9 @@ pub(crate) struct SystemSettingsPatch {
     /// 队列表行数硬上限（需重启后完全生效）
     #[serde(default)]
     pub queue_max_rows: Option<usize>,
+    /// 聚合表行数上限（200,000~20,000,000，在线生效）
+    #[serde(default)]
+    pub queue_max_aggregated_rows: Option<usize>,
     /// NTP 服务器主机名 / IP
     #[serde(default)]
     pub ntp_server: Option<String>,
@@ -75,6 +78,7 @@ fn settings_summary(cfg: &GatewayConfig) -> serde_json::Value {
         "raw_retention_days": cfg.queue.effective_raw_retention_days(),
         "aggregated_retention_days": cfg.queue.effective_aggregated_retention_days(),
         "queue_max_rows": cfg.queue.max_rows,
+        "queue_max_aggregated_rows": cfg.queue.max_aggregated_rows,
         "ntp_server": ntp.server,
         "ntp_sync_interval": ntp.sync_interval,
         "allow_anon_read": web.allow_anon_read,
@@ -116,6 +120,12 @@ pub(crate) async fn update_system_settings(
                     "{field} 必须在 {MIN_RETENTION_DAYS} ~ {MAX_RETENTION_DAYS} 之间"
                 )));
             }
+        }
+    }
+    if let Some(rows) = patch.queue_max_aggregated_rows {
+        let errs = gateway_core::queue::max_aggregated_rows_errors(rows as i64);
+        if let Some(msg) = errs.first() {
+            return Err(ApiError::bad_request(msg.clone()));
         }
     }
     if let Some(secs) = patch.ntp_sync_interval {
@@ -178,6 +188,12 @@ pub(crate) async fn update_system_settings(
                     ..cfg.queue.clone()
                 };
                 updated.push("queue_max_rows");
+            }
+        }
+        if let Some(max_agg_rows) = patch.queue_max_aggregated_rows {
+            if cfg.queue.max_aggregated_rows != max_agg_rows {
+                cfg.queue.max_aggregated_rows = max_agg_rows;
+                updated.push("queue_max_aggregated_rows");
             }
         }
         if let Some(server) = ntp_server {
@@ -250,6 +266,12 @@ pub(crate) async fn update_system_settings(
         outcome
             .notes
             .push("queue.max_rows 已写入配置，存储层淘汰线需重启网关后生效".to_string());
+    }
+    if updated.contains(&"queue_max_aggregated_rows") {
+        outcome.notes.push(
+            "queue.max_aggregated_rows 已写入配置并在线生效（下一次维护按新上限裁剪聚合历史）"
+                .to_string(),
+        );
     }
     let fresh = state.config.load_full();
     let mut resp = serde_json::json!({

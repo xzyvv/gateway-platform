@@ -20,7 +20,7 @@
 use super::aggregated_trim::enforce_aggregated_row_cap;
 use crate::engine::model::DataPoint;
 use crate::engine::monitor::health::DiskLevel;
-use crate::queue::core::limit::MAX_AGGREGATED_ROWS;
+use crate::queue::core::limit::{MAX_AGGREGATED_ROWS, MAX_CONFIGURED_AGGREGATED_ROWS};
 use rusqlite::{params, Connection};
 
 // 水位联动直接比较 `DiskLevel` 枚举值。
@@ -57,6 +57,7 @@ pub(crate) fn run_retention_cleanup(
     storage_days: Option<u32>,
     disk_level: DiskLevel,
     disk_total_bytes: u64,
+    max_aggregated_rows: i64,
 ) {
     // 严重/阻断：聚合历史全部丢弃，把空间让给原始队列（断点续传依赖）。
     if disk_level >= DiskLevel::Critical {
@@ -93,7 +94,10 @@ pub(crate) fn run_retention_cleanup(
         }
     }
     // 时间界之外再压一层行数界：`storage_days = None`（不限）时也要生效。
-    enforce_aggregated_row_cap(conn, policy_aggregated_cap(disk_level, disk_total_bytes));
+    enforce_aggregated_row_cap(
+        conn,
+        policy_aggregated_cap(disk_level, disk_total_bytes, max_aggregated_rows),
+    );
 }
 
 /// 水位联动后的聚合保留天数：预警时收紧到 [`WARN_AGGREGATED_DAYS`]。
@@ -108,26 +112,36 @@ fn effective_aggregated_days(storage_days: Option<u32>, disk_level: DiskLevel) -
 }
 
 /// 当前水位下的聚合表行数上限：按分区容量取 2%，预警时减半。
-fn policy_aggregated_cap(disk_level: DiskLevel, disk_total_bytes: u64) -> i64 {
-    let cap = adaptive_aggregated_row_cap(disk_total_bytes);
+fn policy_aggregated_cap(disk_level: DiskLevel, disk_total_bytes: u64, max_rows: i64) -> i64 {
+    let cap = adaptive_aggregated_row_cap_with_limit(disk_total_bytes, max_rows);
     if disk_level >= DiskLevel::Warn {
-        (cap / 2).max(MIN_AGGREGATED_ROWS)
+        (cap / 2).max(MIN_AGGREGATED_ROWS.min(max_rows.max(MIN_AGGREGATED_ROWS)))
     } else {
         cap
     }
 }
 
-/// 按分区容量自适应计算聚合表行数上界。
+/// 按分区容量自适应计算聚合表行数上界（默认 500 万行封顶）。
+pub(crate) fn adaptive_aggregated_row_cap(disk_total_bytes: u64) -> i64 {
+    adaptive_aggregated_row_cap_with_limit(disk_total_bytes, MAX_AGGREGATED_ROWS)
+}
+
+/// 按分区容量 + 配置的聚合表行数上限计算生效上限。
 ///
 /// 行数 ≈ 总容量 × [`AGGREGATED_DISK_SHARE`] ÷ [`AGGREGATED_BYTES_PER_ROW`]，
-/// 再钳在 `[MIN_AGGREGATED_ROWS, MAX_AGGREGATED_ROWS]`：
-/// 2GB ≈ 28.6 万行、4GB ≈ 57.3 万行、32GB ≈ 458 万行（≥ 64GB 触顶 500 万行）。
-pub(crate) fn adaptive_aggregated_row_cap(disk_total_bytes: u64) -> i64 {
+/// 再钳在 `[MIN_AGGREGATED_ROWS, max_rows]`；容量探测失败时保守取 100 万行（同样受配置上限约束）。
+pub(crate) fn adaptive_aggregated_row_cap_with_limit(disk_total_bytes: u64, max_rows: i64) -> i64 {
+    let limit = max_rows.max(MIN_AGGREGATED_ROWS);
     if disk_total_bytes == 0 {
-        return FALLBACK_AGGREGATED_ROWS;
+        return FALLBACK_AGGREGATED_ROWS.min(limit);
     }
     let rows = (disk_total_bytes as f64 * AGGREGATED_DISK_SHARE / AGGREGATED_BYTES_PER_ROW) as i64;
-    rows.clamp(MIN_AGGREGATED_ROWS, MAX_AGGREGATED_ROWS)
+    rows.clamp(MIN_AGGREGATED_ROWS, limit)
+}
+
+/// 仅按磁盘 2% 预算计算的最大聚合行数（用于前端配置预览：配置上限不能超过它）。
+pub(crate) fn adaptive_aggregated_disk_cap(disk_total_bytes: u64) -> i64 {
+    adaptive_aggregated_row_cap_with_limit(disk_total_bytes, MAX_CONFIGURED_AGGREGATED_ROWS)
 }
 
 #[cfg(test)]
@@ -200,8 +214,8 @@ mod tests {
         assert_eq!(effective_aggregated_days(None, DiskLevel::Warn), Some(14));
 
         let gb = 1024u64 * 1024 * 1024;
-        let normal = policy_aggregated_cap(DiskLevel::Ok, 4 * gb);
-        let warn = policy_aggregated_cap(DiskLevel::Warn, 4 * gb);
+        let normal = policy_aggregated_cap(DiskLevel::Ok, 4 * gb, MAX_AGGREGATED_ROWS);
+        let warn = policy_aggregated_cap(DiskLevel::Warn, 4 * gb, MAX_AGGREGATED_ROWS);
         assert_eq!(warn, normal / 2, "预警时行数上限必须减半");
     }
 
@@ -209,7 +223,13 @@ mod tests {
     #[test]
     fn critical_level_drops_all_aggregated_rows() {
         let mut conn = seeded(10);
-        run_retention_cleanup(&mut conn, Some(30), DiskLevel::Critical, 0);
+        run_retention_cleanup(
+            &mut conn,
+            Some(30),
+            DiskLevel::Critical,
+            0,
+            MAX_AGGREGATED_ROWS,
+        );
         assert_eq!(count(&conn), 0, "严重水位必须清空聚合历史");
     }
 
@@ -217,7 +237,7 @@ mod tests {
     #[test]
     fn normal_level_keeps_recent_rows_without_quota() {
         let mut conn = seeded(6);
-        run_retention_cleanup(&mut conn, None, DiskLevel::Ok, 0);
+        run_retention_cleanup(&mut conn, None, DiskLevel::Ok, 0, MAX_AGGREGATED_ROWS);
         assert_eq!(count(&conn), 6);
     }
 
@@ -245,7 +265,7 @@ mod tests {
             .expect("insert agg row");
         }
 
-        run_retention_cleanup(&mut conn, Some(30), DiskLevel::Ok, 0);
+        run_retention_cleanup(&mut conn, Some(30), DiskLevel::Ok, 0, MAX_AGGREGATED_ROWS);
 
         let kept: i64 = conn
             .query_row(
@@ -279,7 +299,7 @@ mod tests {
             .expect("insert agg row");
         }
 
-        run_retention_cleanup(&mut conn, Some(30), DiskLevel::Ok, 0);
+        run_retention_cleanup(&mut conn, Some(30), DiskLevel::Ok, 0, MAX_AGGREGATED_ROWS);
 
         assert_eq!(count(&conn), 2, "只有超过 30 天的聚合行应被删");
         let oldest: i64 = conn

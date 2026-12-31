@@ -417,6 +417,20 @@ pub(crate) async fn get_health_report(State(state): State<Arc<AppState>>) -> imp
         history_capacity.max_rows_runtime = Some(runtime);
         history_capacity.max_rows_restart_required = runtime != cfg.queue.max_rows;
     }
+    // 检测当前实际数据库文件与备份副本大小（数据库含原始表与聚合表）。
+    let db_path = std::path::PathBuf::from(gateway_core::shared::default_db_path());
+    let db_bytes = std::fs::metadata(&db_path).ok().map(|m| m.len());
+    let backup_bytes = std::fs::metadata(db_path.with_extension("db.bak"))
+        .ok()
+        .map(|m| m.len());
+    history_capacity.actual_db_bytes = db_bytes;
+    history_capacity.actual_backup_bytes = backup_bytes;
+    history_capacity.actual_total_bytes = match (db_bytes, backup_bytes) {
+        (Some(a), Some(b)) => Some(a.saturating_add(b)),
+        (Some(a), None) => Some(a),
+        (None, Some(b)) => Some(b),
+        (None, None) => None,
+    };
 
     Json(serde_json::json!({
         "generated_at_ms": now,

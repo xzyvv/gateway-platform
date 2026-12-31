@@ -21,8 +21,14 @@ pub fn default_max_rows() -> usize {
     crate::queue::DEFAULT_MAX_QUEUE_ROWS as usize
 }
 
-/// 历史数据默认保留天数（与配置化前存储层硬编码的 30 天一致）。
-pub const DEFAULT_RETENTION_DAYS: u32 = 30;
+fn default_max_aggregated_rows() -> usize {
+    crate::queue::MAX_AGGREGATED_ROWS as usize
+}
+
+/// 原始历史默认保留天数（行业常用 7 天，高精度明细只留一周）。
+pub const DEFAULT_RAW_RETENTION_DAYS: u32 = 7;
+/// 聚合历史默认保留天数（与配置化前存储层硬编码的 30 天一致）。
+pub const DEFAULT_AGGREGATED_RETENTION_DAYS: u32 = 30;
 /// 保留天数允许范围（含端点）。
 pub const MIN_RETENTION_DAYS: u32 = 1;
 pub const MAX_RETENTION_DAYS: u32 = 3650;
@@ -36,10 +42,6 @@ pub const DISK_USAGE_BUDGET_PCT: u64 = 75;
 /// 原始库与备份之外的数据占用预留：WAL（≤100MB）+ journald（≤512MB）+ 聚合表余量。
 pub const RAW_DISK_OTHER_OVERHEAD_BYTES: u64 = 700 * 1024 * 1024;
 
-pub fn default_retention_days() -> u32 {
-    DEFAULT_RETENTION_DAYS
-}
-
 /// 队列容量分节。
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, schemars::JsonSchema, ts_rs::TS)]
 #[ts(export)]
@@ -48,13 +50,17 @@ pub struct QueueConfig {
     #[serde(default = "default_max_rows")]
     pub max_rows: usize,
 
-    /// 历史样本保留天数（1~3650，默认 30）：超过后按时间清理原始表与聚合表。
+    /// 聚合历史表行数上限（默认 5,000,000；范围 200,000~20,000,000）
+    #[serde(default = "default_max_aggregated_rows")]
+    pub max_aggregated_rows: usize,
+
+    /// 历史样本保留天数：超过后按时间清理原始表与聚合表。
     /// 兼容旧配置字段；新配置请分别使用 `raw_retention_days` / `aggregated_retention_days`。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub retention_days: Option<u32>,
 
-    /// 原始历史表（data_queue）保留天数（1~3650，默认 30）。
-    /// 未配置时回退旧字段 `retention_days`，再回退默认 30。
+    /// 原始历史表（data_queue）保留天数（1~3650，默认 7）。
+    /// 未配置时回退旧字段 `retention_days`，再回退默认 7。
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub raw_retention_days: Option<u32>,
 
@@ -68,32 +74,36 @@ impl Default for QueueConfig {
     fn default() -> Self {
         Self {
             max_rows: default_max_rows(),
+            max_aggregated_rows: default_max_aggregated_rows(),
             retention_days: None,
-            raw_retention_days: Some(default_retention_days()),
-            aggregated_retention_days: Some(default_retention_days()),
+            raw_retention_days: Some(DEFAULT_RAW_RETENTION_DAYS),
+            aggregated_retention_days: Some(DEFAULT_AGGREGATED_RETENTION_DAYS),
         }
     }
 }
 
 impl QueueConfig {
-    /// 生效的原始历史保留天数：新字段优先，兼容旧字段，最后默认 30。
+    /// 生效的原始历史保留天数：新字段优先，兼容旧字段，最后默认 7。
     pub fn effective_raw_retention_days(&self) -> u32 {
         self.raw_retention_days
             .or(self.retention_days)
-            .unwrap_or(DEFAULT_RETENTION_DAYS)
+            .unwrap_or(DEFAULT_RAW_RETENTION_DAYS)
     }
 
     /// 生效的聚合历史保留天数：新字段优先，兼容旧字段，最后默认 30。
     pub fn effective_aggregated_retention_days(&self) -> u32 {
         self.aggregated_retention_days
             .or(self.retention_days)
-            .unwrap_or(DEFAULT_RETENTION_DAYS)
+            .unwrap_or(DEFAULT_AGGREGATED_RETENTION_DAYS)
     }
 
     /// 语义校验：范围 + 与既有水位阈值的顺序（实现见
     /// [`crate::queue::max_rows_errors`]，阈值定义集中在队列内核）。
     pub fn semantic_errors(&self) -> Vec<String> {
         let mut errs = crate::queue::max_rows_errors(self.max_rows as i64);
+        errs.extend(crate::queue::max_aggregated_rows_errors(
+            self.max_aggregated_rows as i64,
+        ));
         let raw = self.effective_raw_retention_days();
         if !(MIN_RETENTION_DAYS..=MAX_RETENTION_DAYS).contains(&raw) {
             errs.push(format!(
@@ -180,8 +190,18 @@ pub struct HistoryCapacityEstimate {
     pub daily_hourly_rows: u64,
     /// 聚合分层：分钟桶保留天数（超过该天数的桶压成小时桶）
     pub aggregated_minute_tier_days: u32,
-    /// 当前磁盘容量下聚合表行数上限
+    /// 当前配置的聚合表行数上限（可配置，默认 5,000,000）
+    pub max_aggregated_rows: usize,
+    /// 当前磁盘容量下生效的聚合表行数上限（受磁盘 2% 预算与配置上限共同限制）
     pub aggregated_cap_rows: i64,
+    /// 仅按磁盘 2% 预算计算的最大聚合行数（用于配置上限预览）
+    pub aggregated_disk_cap_rows: i64,
+    /// 实际 data_queue.db 文件大小（字节；含原始表与聚合表；None = 探测失败）
+    pub actual_db_bytes: Option<u64>,
+    /// 实际备份副本大小（字节；None = 未生成/探测失败）
+    pub actual_backup_bytes: Option<u64>,
+    /// 实际数据库 + 备份合计（字节；None = 探测失败）
+    pub actual_total_bytes: Option<u64>,
     /// 仅按聚合表行数上限计算的分钟桶天数（不考虑小时桶分层）
     pub aggregated_days_by_cap: Option<f64>,
     /// 聚合表实际可保留的分钟桶天数（24h~7d 区间）
@@ -193,6 +213,10 @@ pub struct HistoryCapacityEstimate {
     pub estimated_aggregated_days: Option<f64>,
     /// 降采样查询可覆盖天数（最近 24h 原始 + 聚合桶）
     pub estimated_aggregated_coverage_days: Option<f64>,
+    /// 聚合历史最多可保留天数（受聚合表行数上限与配置上限 3650 天共同限制）
+    pub max_aggregated_retention_days: Option<u32>,
+    /// 仅按聚合表行数上限可支撑的降采样最大覆盖天数（未受配置上限 3650 天截断）
+    pub aggregated_capacity_max_days: Option<f64>,
     /// 原始精度查询可覆盖天数（无降采样时直接读原始表）
     pub raw_precision_coverage_days: Option<f64>,
     /// 降采样查询可覆盖天数（`bucket_secs >= 60` 时旧段只读聚合表）
@@ -298,7 +322,11 @@ pub fn estimate_history_capacity(
         _ => None,
     };
 
-    let aggregated_cap_rows = crate::queue::adaptive_aggregated_row_cap(disk_total_bytes);
+    let aggregated_cap_rows = crate::queue::adaptive_aggregated_row_cap_with_limit(
+        disk_total_bytes,
+        config.max_aggregated_rows as i64,
+    );
+    let aggregated_disk_cap_rows = crate::queue::adaptive_aggregated_disk_cap(disk_total_bytes);
     let minute_tier_days = crate::queue::AGGREGATED_MINUTE_TIER_DAYS;
     let (
         aggregated_days_by_cap,
@@ -306,8 +334,10 @@ pub fn estimate_history_capacity(
         estimated_aggregated_hourly_days,
         estimated_aggregated_days,
         estimated_aggregated_coverage_days,
+        max_aggregated_retention_days,
+        aggregated_capacity_max_days,
     ) = if daily_aggregated_rows == 0 {
-        (None, None, None, None, None)
+        (None, None, None, None, None, None, None)
     } else {
         let cap = aggregated_cap_rows as f64;
         let by_cap = cap / daily_aggregated_rows as f64;
@@ -330,12 +360,32 @@ pub fn estimate_history_capacity(
             (minute_span, hourly_days)
         };
         let total_bucket_days = minute_days + hourly_days;
+        // 容量维度最大覆盖：不按当前 aggregated_retention_days 截断，
+        // 先填满 24h~7d 的分钟桶，再按小时桶上限估算可覆盖的最大天数。
+        let full_minute_rows = daily_aggregated_rows as f64 * minute_tier_span;
+        let capacity_bucket_days = if cap <= full_minute_rows {
+            cap / daily_aggregated_rows as f64
+        } else {
+            let remain_cap = cap - full_minute_rows;
+            let hourly_cap_days = if daily_hourly_rows == 0 {
+                0.0
+            } else {
+                remain_cap / daily_hourly_rows as f64
+            };
+            minute_tier_span + hourly_cap_days
+        };
+        let capacity_max_coverage = 1.0 + capacity_bucket_days;
+        let max_retention = capacity_max_coverage
+            .floor()
+            .clamp(1.0, MAX_RETENTION_DAYS as f64) as u32;
         (
             Some(round2(by_cap)),
             Some(round2(minute_days)),
             Some(round2(hourly_days)),
             Some(round2(total_bucket_days)),
             Some(round2(1.0 + total_bucket_days)),
+            Some(max_retention),
+            Some(round2(capacity_max_coverage)),
         )
     };
 
@@ -365,12 +415,19 @@ pub fn estimate_history_capacity(
         suggested_max_rows_fits_disk,
         daily_hourly_rows,
         aggregated_minute_tier_days: minute_tier_days,
+        max_aggregated_rows: config.max_aggregated_rows,
         aggregated_cap_rows,
+        aggregated_disk_cap_rows,
+        actual_db_bytes: None,
+        actual_backup_bytes: None,
+        actual_total_bytes: None,
         aggregated_days_by_cap,
         estimated_aggregated_minute_days,
         estimated_aggregated_hourly_days,
         estimated_aggregated_days,
         estimated_aggregated_coverage_days,
+        max_aggregated_retention_days,
+        aggregated_capacity_max_days,
         raw_precision_coverage_days: estimated_raw_days,
         bucketed_query_coverage_days: estimated_aggregated_coverage_days,
         pending_rows_bypass_retention: true,
@@ -395,11 +452,54 @@ mod tests {
     #[test]
     fn default_queue_config_exposes_split_retention() {
         let cfg = QueueConfig::default();
-        assert_eq!(cfg.raw_retention_days, Some(30));
+        assert_eq!(cfg.raw_retention_days, Some(7));
         assert_eq!(cfg.aggregated_retention_days, Some(30));
-        assert_eq!(cfg.effective_raw_retention_days(), 30);
+        assert_eq!(cfg.effective_raw_retention_days(), 7);
         assert_eq!(cfg.effective_aggregated_retention_days(), 30);
+        assert_eq!(cfg.max_aggregated_rows, 5_000_000);
         assert!(cfg.semantic_errors().is_empty());
+    }
+
+    #[test]
+    fn aggregated_rows_cap_is_configurable_and_validation_bounded() {
+        let max = QueueConfig {
+            max_aggregated_rows: 20_000_000,
+            ..QueueConfig::default()
+        };
+        assert!(max.semantic_errors().is_empty());
+        let too_low = QueueConfig {
+            max_aggregated_rows: 100_000,
+            ..QueueConfig::default()
+        };
+        assert!(!too_low.semantic_errors().is_empty());
+        let too_high = QueueConfig {
+            max_aggregated_rows: 25_000_000,
+            ..QueueConfig::default()
+        };
+        assert!(!too_high.semantic_errors().is_empty());
+    }
+
+    #[test]
+    fn estimate_uses_configured_aggregated_rows_cap() {
+        let cfg = QueueConfig {
+            max_aggregated_rows: 20_000_000,
+            ..QueueConfig::default()
+        };
+        let est =
+            estimate_history_capacity(&cfg, &[point("p1", 300)], 1024u64 * 1024 * 1024 * 1024);
+        assert_eq!(est.max_aggregated_rows, 20_000_000);
+        assert_eq!(est.aggregated_cap_rows, 20_000_000);
+        assert_eq!(est.aggregated_disk_cap_rows, 20_000_000);
+    }
+
+    #[test]
+    fn missing_split_retention_uses_new_defaults() {
+        let cfg: QueueConfig = serde_json::from_value(serde_json::json!({
+            "max_rows": 1000000
+        }))
+        .expect("config without retention fields should deserialize");
+        assert_eq!(cfg.effective_raw_retention_days(), 7);
+        assert_eq!(cfg.effective_aggregated_retention_days(), 30);
     }
 
     #[test]
@@ -450,7 +550,7 @@ mod tests {
         assert_eq!(est.raw_limited_by, "max_rows");
         assert_eq!(est.estimated_raw_days, Some(3.47));
         assert_eq!(est.raw_pressure_days, Some(3.13));
-        assert_eq!(est.rows_for_raw_retention, 8_640_000);
+        assert_eq!(est.rows_for_raw_retention, 2_016_000);
         assert_eq!(est.raw_bytes_per_row, 200);
         assert_eq!(est.raw_storage_bytes, 200_000_000);
         assert_eq!(est.raw_with_backup_bytes, 400_000_000);
@@ -469,6 +569,8 @@ mod tests {
         assert_eq!(est.estimated_aggregated_hourly_days, Some(23.0));
         assert_eq!(est.estimated_aggregated_days, Some(29.0));
         assert_eq!(est.estimated_aggregated_coverage_days, Some(30.0));
+        assert_eq!(est.max_aggregated_retention_days, Some(125));
+        assert_eq!(est.aggregated_capacity_max_days, Some(125.89));
         assert_eq!(est.raw_precision_coverage_days, Some(3.47));
         assert_eq!(est.bucketed_query_coverage_days, Some(30.0));
         assert!(est.pending_rows_bypass_retention);

@@ -189,6 +189,13 @@ pub trait DataQueueTrait: Send + Sync {
         let _ = (raw_days, aggregated_days);
         Box::pin(async {})
     }
+    /// 更新聚合表行数上限（配置热更路径调用，在线生效）。
+    fn set_storage_max_aggregated_rows<'a>(
+        &'a self,
+        _rows: i64,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(async {})
+    }
     /// 累计因队列容量上限被物理删除的行数：(总行数, 其中未送达行数)。
     ///
     /// 淘汰是**不可恢复的数据丢失**，单机网关没有异地副本兜底。此前只写
@@ -413,6 +420,12 @@ impl DataQueueTrait for DataQueue {
             raw_days,
             aggregated_days,
         ))
+    }
+    fn set_storage_max_aggregated_rows<'a>(
+        &'a self,
+        rows: i64,
+    ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
+        Box::pin(DataQueue::set_storage_max_aggregated_rows(self, rows))
     }
 }
 

@@ -3391,31 +3391,51 @@ async function testSystemOptimizations(){
     assert.equal((sys.match(/setInterval\(/g) || []).length, 1, '时钟与运行时间应合并为单个定时器');
   });
 
+  check('系统时间：NTP 服务器与校时周期收进高级设置并按自动/手动模式配置', () => {
+    const sys = read('system.js');
+    assert.ok(sys.includes('id="sysNtpMode"') && sys.includes('自动校时（推荐）') && sys.includes('手动指定服务器'), '缺少时间同步方式选择');
+    assert.ok(sys.includes('id="sysNtpAdvanced"') && sys.includes('<summary>高级设置（一般保持默认）</summary>'), 'NTP 高级参数未折叠');
+    assert.ok(sys.includes('id="sysNtpSummary"') && sys.includes('sysUpdateNtpSummary'), '缺少当前同步策略摘要');
+    assert.ok(sys.includes("serverEl.value = 'ntp.aliyun.com'") && sys.includes("periodEl.value = '60'"), '自动校时未回填默认服务器与周期');
+  });
+
   check('系统历史容量：原始/聚合保留期分离并可实时预估容量', () => {
     const sys = read('system.js');
     assert.ok(sys.includes('id="sysSetRawRetention"') && sys.includes('id="sysSetAggRetention"'), '缺少原始/聚合保留天数输入框');
+    assert.ok(sys.includes('id="sysRetentionPreset"') && sys.includes('标准（原始 7 天 / 聚合 30 天）') && sys.includes('长期（原始 7 天 / 聚合 90 天）') && sys.includes('超长期（原始 7 天 / 聚合 365 天）'), '缺少历史保留目标预设');
+    assert.ok(sys.includes('id="sysAdvanced"') && sys.includes('<summary>高级设置（一般保持默认）</summary>'), '高级设置未默认折叠');
+    assert.ok(sys.includes('data-sys-apply-rows') && sys.includes('按磁盘上限调整'), '容量不足时缺少一键调整入口');
     assert.ok(sys.includes('raw_retention_days: rawRetention') && sys.includes('aggregated_retention_days: aggRetention'), '保存设置未提交分离保留字段');
     assert.ok(sys.includes('history_capacity') && sys.includes('sysUpdateHistoryEstimate'), '系统页未展示历史容量预估');
     assert.ok(sys.includes('sys-log-form') && sys.includes('sys-est-grid') && sys.includes('sys-actions'), '系统页日志与存储未按分区/容量卡片布局');
     assert.ok(sys.includes('raw_disk_budget_bytes') && sys.includes('超过磁盘预算'), '系统页未展示原始数据磁盘可行性校验');
+    assert.ok(sys.includes('id="sysSetMaxAggRows"') && sys.includes('queue_max_aggregated_rows: maxAggRows'), '系统页缺少可配置的聚合表行数上限');
+    assert.ok(sys.includes('actual_total_bytes') && sys.includes('当前实际库文件+备份约'), '系统页未展示实际数据库+备份大小检测值');
     assert.ok(sys.includes('delete el.dataset.dirty'), '保存成功后未清理草稿标记，刷新会用旧输入覆盖回填值');
-    const runCalc = (hc) => {
+    const runCalc = (hc, domValues) => {
       const ctx = {
         GwLiveBridge: {
           getSystemCache: () => ({
             health: { history_capacity: hc },
-            config: { queue: { max_rows: hc.max_rows } }
+            config: { queue: { max_rows: hc.max_rows, max_aggregated_rows: hc.max_aggregated_rows } }
           })
         },
-        document: { getElementById: () => null }
+        document: {
+          getElementById: id => (domValues && Object.prototype.hasOwnProperty.call(domValues, id))
+            ? { value: String(domValues[id]) }
+            : null
+        }
       };
       vm.createContext(ctx);
       vm.runInContext([
         extractFn(sys, 'sysQueueRetention'),
         extractFn(sys, 'sysFmtDays'),
         extractFn(sys, 'sysFmtBytes'),
+        extractFn(sys, 'sysRetentionPresetOf'),
+        extractFn(sys, 'sysCapLimitByDisk'),
+        extractFn(sys, 'sysRecommendedMaxRows'),
         extractFn(sys, 'sysHistoryEstimateCalc')
-      ].join('\n') + '\n;globalThis.calc = sysHistoryEstimateCalc; globalThis.ret = sysQueueRetention;', ctx);
+      ].join('\n') + '\n;globalThis.calc = sysHistoryEstimateCalc; globalThis.ret = sysQueueRetention; globalThis.rec = sysRecommendedMaxRows; globalThis.presetOf = sysRetentionPresetOf;', ctx);
       return ctx;
     };
     const base = {
@@ -3425,9 +3445,14 @@ async function testSystemOptimizations(){
       daily_hourly_rows: 24000,
       aggregated_minute_tier_days: 7,
       max_rows: 1000000,
+      max_aggregated_rows: 5000000,
       aggregated_cap_rows: 4581298,
+      aggregated_disk_cap_rows: 4581298,
+      actual_total_bytes: 157286400,
       estimated_aggregated_minute_days: 6,
       estimated_aggregated_hourly_days: 23,
+      max_aggregated_retention_days: 125,
+      aggregated_capacity_max_days: 125.89,
       raw_retention_days: 30,
       aggregated_retention_days: 30,
       raw_bytes_per_row: 200,
@@ -3448,11 +3473,22 @@ async function testSystemOptimizations(){
     const html = ctx.calc();
     assert.ok(html.includes('启用点位 1000 个') && html.includes('3.47 天'), '容量预估未给出原始可存天数: ' + html);
     assert.ok(html.includes('8,640,000') && html.includes('受队列上限限制'), '未提示原始保留受队列上限限制并给出建议上限');
+    assert.ok(html.includes('data-sys-apply-rows="8640000"') && html.includes('按 30 天目标调整'), '未给出按目标一键调整容量上限的入口: ' + html);
     assert.ok(html.includes('磁盘校验') && html.includes('在磁盘预算'), '磁盘预算充足时未展示磁盘可行性结论');
+    assert.ok(html.includes('当前实际库文件+备份约 150.0 MB'), '未展示实际数据库+备份大小检测值: ' + html);
+    assert.ok(html.includes('配置上限 5,000,000 行') && html.includes('可在高级设置调整'), '未展示可配置的聚合表上限说明');
     assert.ok(html.includes('30.0 天') && html.includes('分钟桶约 6.00 天') && html.includes('小时桶约 23.0 天'), '聚合分层覆盖天数预估口径不一致: ' + html);
+    assert.ok(html.includes('聚合历史最多可存') && html.includes('125 天'), '未展示容量受限时的聚合历史最多可存天数: ' + html);
     assert.ok(html.includes('待补传行不按原始保留期清理'), '未提示待补传行不受原始保留期清理');
     assert.equal(ctx.ret({ retention_days: 7 }, 'raw_retention_days'), 7);
     assert.equal(ctx.ret({ retention_days: 7, raw_retention_days: 2 }, 'raw_retention_days'), 2);
+    assert.equal(ctx.rec(base, 30), 8640000);
+    assert.equal(ctx.rec(Object.assign({}, base, { max_rows_by_disk: 2191523 }), 30), 2191523);
+    assert.equal(ctx.presetOf(7, 30), 'standard');
+    assert.equal(ctx.presetOf(7, 90), 'long');
+    assert.equal(ctx.presetOf(7, 365), 'xlong');
+    assert.equal(ctx.presetOf(30, 30), 'custom');
+    assert.equal(ctx.presetOf(15, 45), 'custom');
 
     // 聚合保留短于原始保留：明确提示两种查询口径覆盖不同
     const shortAgg = runCalc(Object.assign({}, base, {
@@ -3485,6 +3521,34 @@ async function testSystemOptimizations(){
     }));
     const smallHtml = small.calc();
     assert.ok(smallHtml.includes('超过磁盘预算') && smallHtml.includes('2,191,523') && smallHtml.includes('7.61 天'), '磁盘不足时未给出容量上限与受限提示: ' + smallHtml);
+
+    // 当前 2 点位场景：原始 7 天时聚合历史最多受配置上限 3650 天约束
+    const twoPoints = runCalc(Object.assign({}, base, {
+      active_points: 2,
+      daily_raw_rows: 172800,
+      daily_aggregated_rows: 2880,
+      daily_hourly_rows: 48,
+      raw_retention_days: 7,
+      aggregated_retention_days: 30,
+      max_rows: 1210000,
+      max_aggregated_rows: 5000000,
+      aggregated_cap_rows: 5000000,
+      aggregated_disk_cap_rows: 5000000,
+      max_aggregated_retention_days: 3650,
+      aggregated_capacity_max_days: 103813.67
+    }));
+    const twoHtml = twoPoints.calc();
+    assert.ok(twoHtml.includes('聚合历史最多可存') && twoHtml.includes('3650 天') && twoHtml.includes('103,814 天'), '未展示当前点位下聚合历史最多可存天数: ' + twoHtml);
+
+    // 调整聚合表行数上限输入时，容量预估实时跟随
+    const tuned = runCalc(Object.assign({}, base, {
+      max_aggregated_rows: 5000000,
+      aggregated_disk_cap_rows: 20000000,
+      aggregated_cap_rows: 5000000
+    }), { sysSetMaxAggRows: 10000000 });
+    const tunedHtml = tuned.calc();
+    assert.ok(tunedHtml.includes('配置上限 10,000,000 行') && tunedHtml.includes('聚合历史最多可存') && tunedHtml.includes('351 天'), '聚合表上限输入变化未实时刷新预估: ' + tunedHtml);
+    assert.ok(tunedHtml.includes('聚合表行数上限将由 5,000,000 行调整为 10,000,000 行'), '未提示聚合表行数上限调整保存后生效');
   });
 }
 

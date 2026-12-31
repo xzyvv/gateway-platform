@@ -68,12 +68,28 @@ pub fn max_rows_errors(max_rows: i64) -> Vec<String> {
     errors
 }
 
-/// 降采样聚合表（`data_queue_aggregated`）行数上限。
+/// 降采样聚合表（`data_queue_aggregated`）默认行数上限。
 ///
 /// 时间维（固定保留 30 天）之外的第二重保护：点位很多时分钟桶仍是
 /// 库里最大的表，且「保留 30 天」在 10k 点位量级下可以是数亿行。超过此上限后
 /// 由 retention 按 `window_start` 从旧到新分批淘汰，避免磁盘被历史桶写满。
 pub const MAX_AGGREGATED_ROWS: i64 = 5_000_000;
+/// 聚合表行数上限的可配置范围（默认 500 万行，允许按磁盘与查询负载调整）。
+pub const MIN_CONFIGURED_AGGREGATED_ROWS: i64 = 200_000;
+pub const MAX_CONFIGURED_AGGREGATED_ROWS: i64 = 20_000_000;
+
+/// 校验 `queue.max_aggregated_rows` 的合法范围。
+pub fn max_aggregated_rows_errors(max_aggregated_rows: i64) -> Vec<String> {
+    if (MIN_CONFIGURED_AGGREGATED_ROWS..=MAX_CONFIGURED_AGGREGATED_ROWS)
+        .contains(&max_aggregated_rows)
+    {
+        Vec::new()
+    } else {
+        vec![format!(
+            "queue.max_aggregated_rows 必须在 {MIN_CONFIGURED_AGGREGATED_ROWS}..={MAX_CONFIGURED_AGGREGATED_ROWS} 之间，当前 {max_aggregated_rows}"
+        )]
+    }
+}
 
 /// 聚合分层：分钟桶保留天数（更早的聚合桶压成小时桶）。
 ///

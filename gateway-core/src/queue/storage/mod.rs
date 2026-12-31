@@ -11,8 +11,11 @@ mod memory;
 mod sqlite;
 
 pub use memory::MemoryStorage;
-pub(crate) use sqlite::adaptive_aggregated_row_cap;
 pub use sqlite::SqliteStorage;
+pub(crate) use sqlite::{
+    adaptive_aggregated_disk_cap, adaptive_aggregated_row_cap,
+    adaptive_aggregated_row_cap_with_limit,
+};
 
 use std::collections::HashMap;
 
@@ -257,6 +260,9 @@ pub trait QueueStorage: Send + Sync {
             self.set_storage_retention_days(raw_days);
         }
     }
+
+    /// 设置聚合表行数上限（在线生效）。默认 no-op：内存后端无持久化聚合历史。
+    fn set_storage_max_aggregated_rows(&self, _rows: i64) {}
 
     /// v2.0：最旧一条持久化数据的时间戳（unix 毫秒）。
     ///

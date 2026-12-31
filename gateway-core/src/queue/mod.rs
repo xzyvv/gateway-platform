@@ -64,14 +64,22 @@ pub(crate) const FALLBACK_MAX_RETRIES: u32 = 5;
 /// `/api/watchdog/services`（queue 服务）必须全部调用 [`queue_health`]，
 /// 阈值只在 [`self::core::limit`] 里定义一次，禁止各页面再硬编码数字。
 pub use self::core::limit::{
-    capacity_pressure_rows, max_rows_errors, queue_health, queue_health_with_total, QueueHealth,
-    AGGREGATED_MINUTE_TIER_DAYS, BACKLOG_WARN_ROWS, BACKPRESSURE_ROWS, DEFAULT_MAX_QUEUE_ROWS,
-    MAX_QUEUE_ROWS, MIN_QUEUE_ROWS,
+    capacity_pressure_rows, max_aggregated_rows_errors, max_rows_errors, queue_health,
+    queue_health_with_total, QueueHealth, AGGREGATED_MINUTE_TIER_DAYS, BACKLOG_WARN_ROWS,
+    BACKPRESSURE_ROWS, DEFAULT_MAX_QUEUE_ROWS, MAX_AGGREGATED_ROWS, MAX_QUEUE_ROWS, MIN_QUEUE_ROWS,
 };
 
 /// 按磁盘总容量计算聚合历史表的自适应行数上限（与存储层 retention 口径一致）。
 pub fn adaptive_aggregated_row_cap(disk_total_bytes: u64) -> i64 {
     self::storage::adaptive_aggregated_row_cap(disk_total_bytes)
+}
+
+pub fn adaptive_aggregated_row_cap_with_limit(disk_total_bytes: u64, max_rows: i64) -> i64 {
+    self::storage::adaptive_aggregated_row_cap_with_limit(disk_total_bytes, max_rows)
+}
+
+pub fn adaptive_aggregated_disk_cap(disk_total_bytes: u64) -> i64 {
+    self::storage::adaptive_aggregated_disk_cap(disk_total_bytes)
 }
 
 /// fallback 恢复结果：保留条目数、因容量淘汰数、恢复后缓冲深度。
@@ -339,7 +347,7 @@ impl DataQueue {
         Self::with_storage(storage)
     }
 
-    /// 设置历史数据保留天数（None = 不限）。默认 30 天：
+    /// 设置历史数据保留天数（None = 不限）：
     /// 兼容旧调用，等价于同时设置原始与聚合保留天数。
     ///
     /// 发送命令给队列 actor 更新存储后端的保留天数槽位，实际 FIFO 截断由
@@ -361,6 +369,14 @@ impl DataQueue {
                 raw_days,
                 aggregated_days,
             })
+            .await;
+    }
+
+    /// 设置聚合表行数上限（在线生效，下一次 maintenance 立即按新上限裁剪）。
+    pub async fn set_storage_max_aggregated_rows(&self, rows: i64) {
+        let _ = self
+            .tx
+            .send(QueueCommand::SetStorageMaxAggregatedRows(rows))
             .await;
     }
 

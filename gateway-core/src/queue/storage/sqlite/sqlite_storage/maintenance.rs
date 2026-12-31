@@ -63,6 +63,7 @@ impl SqliteStorage {
         let policy_dirty = self.retention_policy_dirty.swap(false, Ordering::Relaxed);
         if new_tick.is_multiple_of(120) || policy_dirty {
             let days = *self.storage_aggregated_retention_days.lock();
+            let max_aggregated_rows = *self.storage_max_aggregated_rows.lock();
             let disk_level = self.metrics.disk_level_snapshot();
             // 容量探测放在取 conn 锁之前：statvfs 是系统调用，不应阻塞写路径。
             let disk_total = crate::engine::monitor::health::disk_total_bytes(
@@ -70,7 +71,13 @@ impl SqliteStorage {
             )
             .unwrap_or(0);
             let mut guard = self.conn.lock();
-            run_retention_cleanup(&mut guard, days, disk_level, disk_total);
+            run_retention_cleanup(
+                &mut guard,
+                days,
+                disk_level,
+                disk_total,
+                max_aggregated_rows,
+            );
         }
 
         // 5. 每 240 ticks (2 小时): 定时在线一致性备份

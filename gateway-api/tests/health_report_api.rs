@@ -111,7 +111,7 @@ async fn health_report_returns_aggregate_shape() {
     let hc = &body["history_capacity"];
     assert_eq!(hc["active_points"], 1);
     assert_eq!(hc["daily_raw_rows"], 8640, "10 秒周期点位每天 8640 行");
-    assert_eq!(hc["raw_retention_days"], 30);
+    assert_eq!(hc["raw_retention_days"], 7);
     assert_eq!(hc["aggregated_retention_days"], 30);
     assert_eq!(hc["daily_hourly_rows"], 24);
     assert_eq!(hc["aggregated_minute_tier_days"], 7);
@@ -129,6 +129,8 @@ async fn health_report_returns_aggregate_shape() {
     );
     assert!(hc["estimated_raw_days"].is_number());
     assert!(hc["estimated_aggregated_coverage_days"].is_number());
+    assert!(hc["max_aggregated_retention_days"].is_number());
+    assert!(hc["aggregated_capacity_max_days"].is_number());
     assert!(hc["aggregated_cap_rows"].is_number());
 
     let buses = body["buses"].as_array().expect("buses is array");

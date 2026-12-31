@@ -69,8 +69,9 @@ pub use point::{
     parse_modbus_display_address, DeviceConfig, PointConfig, PointTrashEntry,
 };
 pub use queue::{
-    estimate_history_capacity, HistoryCapacityEstimate, QueueConfig, DEFAULT_RETENTION_DAYS,
-    MAX_RETENTION_DAYS, MIN_RETENTION_DAYS,
+    estimate_history_capacity, HistoryCapacityEstimate, QueueConfig,
+    DEFAULT_AGGREGATED_RETENTION_DAYS, DEFAULT_RAW_RETENTION_DAYS, MAX_RETENTION_DAYS,
+    MIN_RETENTION_DAYS,
 };
 pub use reload_scope::{reload_scope, ReloadScope};
 pub use report_policy::{

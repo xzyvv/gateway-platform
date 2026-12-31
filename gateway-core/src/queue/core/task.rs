@@ -104,13 +104,15 @@ pub(crate) enum QueueCommand {
         bucket_secs: Option<u32>,
         reply: oneshot::Sender<GatewayResult<HistoryQueryResult>>,
     },
-    /// 设置历史数据保留天数（默认 30 天；None = 不限），同时作用于原始与聚合表
+    /// 设置历史数据保留天数（旧接口，同时作用于原始与聚合表；None = 不限）
     SetStorageRetention(Option<u32>),
     /// 分别设置原始历史与聚合历史的保留天数（None = 不限）
     SetStorageRetentionPolicy {
         raw_days: Option<u32>,
         aggregated_days: Option<u32>,
     },
+    /// 设置聚合表行数上限（在线生效，下一次维护立即按新上限裁剪）
+    SetStorageMaxAggregatedRows(i64),
     /// v2.0: 查询最旧一条持久化数据的时间戳（unix 毫秒），用于历史保留跨度统计。
     /// None = 无历史数据。
     OldestTs(oneshot::Sender<Option<i64>>),
@@ -469,6 +471,9 @@ pub(crate) async fn queue_task(
                             aggregated_days,
                         } => {
                             storage.set_storage_retention_policy(raw_days, aggregated_days);
+                        }
+                        QueueCommand::SetStorageMaxAggregatedRows(rows) => {
+                            storage.set_storage_max_aggregated_rows(rows);
                         }
                         QueueCommand::OldestTs(reply) => {
                             diag_handlers::oldest_ts(storage.clone(), reply).await;

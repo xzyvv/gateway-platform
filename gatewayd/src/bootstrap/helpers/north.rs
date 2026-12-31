@@ -80,12 +80,16 @@ pub(crate) async fn init_north_and_processing(
     queue
         .set_storage_retention_policy(Some(raw_retention_days), Some(aggregated_retention_days))
         .await;
+    queue
+        .set_storage_max_aggregated_rows(config.queue.max_aggregated_rows as i64)
+        .await;
     info!(
-        "data queue initialized ({}), max_rows={}, raw_retention_days={}, aggregated_retention_days={}",
+        "data queue initialized ({}), max_rows={}, raw_retention_days={}, aggregated_retention_days={}, max_aggregated_rows={}",
         default_db_path(),
         config.max_queue_rows(),
         raw_retention_days,
-        aggregated_retention_days
+        aggregated_retention_days,
+        config.queue.max_aggregated_rows
     );
 
     // ===== Step 8b: X.509 设备证书（供 OPC UA + MQTT 双向 TLS 使用）=====

@@ -615,6 +615,13 @@ async fn persist_then_apply_inner(
                 .set_storage_retention_policy(Some(new_raw_days), Some(new_agg_days))
                 .await;
         }
+        if old.queue.max_aggregated_rows != new.queue.max_aggregated_rows {
+            state
+                .south
+                .queue
+                .set_storage_max_aggregated_rows(new.queue.max_aggregated_rows as i64)
+                .await;
+        }
         if old.alarm_rules != new.alarm_rules {
             gateway_core::engine::alarm_rules::set_compiled_rules(compiled_alarm_rules);
         }

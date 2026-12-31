@@ -56,11 +56,13 @@ pub struct SqliteStorage {
     wal_path: PathBuf,
     /// 维护 tick 计数器（每次 maintenance() 自增）
     maintenance_tick: AtomicU32,
-    /// 原始历史（data_queue）保留天数（None = 不限）。默认 30 天；
+    /// 原始历史（data_queue）保留天数（None = 不限）。默认 7 天；
     /// 实际 FIFO 截断由 maintenance 周期按该值执行。
     storage_raw_retention_days: Arc<parking_lot::Mutex<Option<u32>>>,
     /// 聚合历史（data_queue_aggregated）保留天数（None = 不限）。默认 30 天。
     storage_aggregated_retention_days: Arc<parking_lot::Mutex<Option<u32>>>,
+    /// 聚合表行数上限（默认 5,000,000，可配置 200,000~20,000,000）。
+    storage_max_aggregated_rows: Arc<parking_lot::Mutex<i64>>,
     /// 保留策略刚变更：下一次 maintenance 立即执行一次聚合清理，不等 120 tick。
     retention_policy_dirty: AtomicBool,
     /// 1.2: 注入的指标实例（替代全局 metrics::get()）
@@ -135,8 +137,15 @@ impl SqliteStorage {
             key_hex,
             wal_path,
             maintenance_tick: AtomicU32::new(0),
-            storage_raw_retention_days: Arc::new(parking_lot::Mutex::new(Some(30))),
-            storage_aggregated_retention_days: Arc::new(parking_lot::Mutex::new(Some(30))),
+            storage_raw_retention_days: Arc::new(parking_lot::Mutex::new(Some(
+                crate::config::DEFAULT_RAW_RETENTION_DAYS,
+            ))),
+            storage_aggregated_retention_days: Arc::new(parking_lot::Mutex::new(Some(
+                crate::config::DEFAULT_AGGREGATED_RETENTION_DAYS,
+            ))),
+            storage_max_aggregated_rows: Arc::new(parking_lot::Mutex::new(
+                crate::queue::MAX_AGGREGATED_ROWS,
+            )),
             retention_policy_dirty: AtomicBool::new(false),
             metrics,
             unsent_overflow: Arc::new(AtomicBool::new(false)),
@@ -641,6 +650,15 @@ impl QueueStorage for SqliteStorage {
                 prev_agg,
                 aggregated_days
             );
+        }
+    }
+
+    fn set_storage_max_aggregated_rows(&self, rows: i64) {
+        let prev = *self.storage_max_aggregated_rows.lock();
+        if prev != rows {
+            *self.storage_max_aggregated_rows.lock() = rows;
+            self.retention_policy_dirty.store(true, Ordering::Relaxed);
+            tracing::info!("storage max aggregated rows updated: {} -> {}", prev, rows);
         }
     }
 
