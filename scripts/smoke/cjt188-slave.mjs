@@ -113,6 +113,11 @@ export function handleCjtFrame(frame, state) {
       }
       respCtrl = 0x81;
     } else if (ctrl === 0x04) {
+      // 写数据：回 0x84 + 状态 0x33（明文 0x00），并把新值写入内存，后续 0x01 读回即新值
+      const writtenWire = data.subarray(7);
+      if (writtenWire.length > 0) {
+        state.valueBytes = Buffer.from(writtenWire.map((b) => (b - 0x33 + 0x100) & 0xff));
+      }
       respData = Buffer.concat([data.subarray(0, Math.min(7, data.length)), Buffer.from([0x33])]);
       respCtrl = 0x84;
     } else {
@@ -126,6 +131,8 @@ export function handleCjtFrame(frame, state) {
         : Buffer.concat([data.subarray(0, Math.min(3, data.length)), valueBytes]);
       respCtrl = 0x81;
     } else if (ctrl === 0x04) {
+      const written = data.subarray(3);
+      if (written.length > 0) state.valueBytes = Buffer.from(written);
       respData = Buffer.concat([data.subarray(0, Math.min(3, data.length)), Buffer.from([0x00])]);
       respCtrl = 0x84;
     } else {

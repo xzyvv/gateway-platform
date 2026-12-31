@@ -413,8 +413,15 @@ function Get-Cjt188Reply {
             $respData = $buf.ToArray()
         }
         elseif ($ctrl -eq 0x04) {
-            # 回显请求加密 DI + 加密状态字 0x00（线上 0x33）
+            # 回显请求加密 DI + 加密状态字 0x00（线上 0x33）；新值去偏移后写入 State.ValueBytes，后续读回新值
             $prefixLen = [Math]::Min(7, $data.Length)
+            if ($data.Length -gt 7) {
+                $writtenPlain = New-Object byte[] ($data.Length - 7)
+                for ($i = 0; $i -lt $writtenPlain.Length; $i++) {
+                    $writtenPlain[$i] = [byte](($data[7 + $i] - 0x33) -band 0xFF)
+                }
+                $State.ValueBytes = $writtenPlain
+            }
             $buf = New-Object System.Collections.Generic.List[byte]
             for ($i = 0; $i -lt $prefixLen; $i++) { [void]$buf.Add($data[$i]) }
             [void]$buf.Add(0x33)
@@ -445,8 +452,13 @@ function Get-Cjt188Reply {
             $respData = $buf.ToArray()
         }
         elseif ($ctrl -eq 0x04) {
-            # 回显 DI(2)+SER(1) + 状态字 0x00（无偏移）
+            # 回显 DI(2)+SER(1) + 状态字 0x00（无偏移）；新值写入 State.ValueBytes，后续读回新值
             $prefixLen = [Math]::Min(3, $data.Length)
+            if ($data.Length -gt 3) {
+                $writtenPlain = New-Object byte[] ($data.Length - 3)
+                [Array]::Copy($data, 3, $writtenPlain, 0, $writtenPlain.Length)
+                $State.ValueBytes = $writtenPlain
+            }
             $buf = New-Object System.Collections.Generic.List[byte]
             for ($i = 0; $i -lt $prefixLen; $i++) { [void]$buf.Add($data[$i]) }
             [void]$buf.Add(0x00)

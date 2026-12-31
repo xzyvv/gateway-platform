@@ -32,6 +32,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { startSlave as startModbusTcpSlave } from './modbus-slave.mjs';
 import { startDlt645Slave } from './dlt645-slave.mjs';
 import { startCjt188Slave } from './cjt188-slave.mjs';
 import { startIec101Slave } from './iec101-slave.mjs';
@@ -449,6 +450,289 @@ async function startSerialSlave(kind, workDir, opts = {}) {
 function buildCases() {
   return [
     {
+      name: 'modbus',
+      kind: 'network',
+      async start() {
+        const holding = new Array(32).fill(0);
+        holding[0] = 4242; // 正向目标
+        holding[1] = 111; // 邻点/反向
+        holding[2] = 0; // FC06 写目标
+        holding[4] = 0;
+        holding[5] = 0; // f32 FC16 写目标（2 寄存器）
+        holding[6] = 0; // 倍率/偏移写目标
+        holding[7] = 0;
+        holding[8] = 0;
+        holding[9] = 0;
+        holding[10] = 0; // 4 种可逆公式预设写目标
+        holding[11] = 5; // 自定义公式点位原始值
+        holding[20] = 555; // lie 写目标（应答成功但不改值 → verify_readback 不一致）
+        const input = new Array(8).fill(0);
+        input[0] = 777;
+        const coils = new Array(8).fill(0);
+        const slave = await startModbusTcpSlave({
+          holding, input, coils,
+          lieWrite: (fc, addr) => addr === 20,
+        });
+        return { slave, bus: makeBus('modbus', { tcp_addr: slave.address }) };
+      },
+      points: [
+        { point: buildPoint({ id: 'modbus.h0', name: 'Modbus H0', protocol: 'modbus', address: '40001', slave_id: 1, address_num: 0, function_code: 3, data_type: 'u16' }), expect: 4242 },
+        { point: buildPoint({ id: 'modbus.h1', name: 'Modbus H1', protocol: 'modbus', address: '40002', slave_id: 1, address_num: 1, function_code: 3, data_type: 'u16' }), expect: 111 },
+        { point: buildPoint({ id: 'modbus.i0', name: 'Modbus I0', protocol: 'modbus', address: '30001', slave_id: 1, address_num: 0, function_code: 4, data_type: 'u16' }), expect: 777 },
+        {
+          point: buildPoint({
+            id: 'modbus.coil0', name: 'Modbus 线圈0', protocol: 'modbus', address: '00001', slave_id: 1, address_num: 0, function_code: 1, data_type: 'u16',
+            writable: true, verify_readback: true, write_min: 0, write_max: 1,
+          }),
+          expect: 0,
+        },
+        {
+          point: buildPoint({
+            id: 'modbus.h2', name: 'Modbus H2', protocol: 'modbus', address: '40003', slave_id: 1, address_num: 2, function_code: 6, data_type: 'u16',
+            writable: true, verify_readback: true, write_min: 0, write_max: 65535,
+          }),
+          expect: 0,
+        },
+        {
+          point: buildPoint({
+            id: 'modbus.f32', name: 'Modbus F32', protocol: 'modbus', address: '40005', slave_id: 1, address_num: 4, function_code: 3, data_type: 'f32', register_count: 2,
+            writable: true, verify_readback: true, write_min: -1000, write_max: 1000,
+          }),
+          expect: 0,
+        },
+        {
+          point: buildPoint({
+            id: 'modbus.scale', name: 'Modbus 倍率偏移', protocol: 'modbus', address: '40007', slave_id: 1, address_num: 6, function_code: 6, data_type: 'u16',
+            scale: 0.1, offset: 5, writable: true, verify_readback: true, write_min: 0, write_max: 100,
+          }),
+          expect: 5,
+        },
+        {
+          point: buildPoint({
+            id: 'modbus.f_linear', name: 'Modbus 公式-线性', protocol: 'modbus', address: '40008', slave_id: 1, address_num: 7, function_code: 6, data_type: 'u16',
+            formula: 'raw*scale+offset', scale: 2, offset: 10, writable: true, verify_readback: true, write_min: 0, write_max: 1000,
+          }),
+          expect: 10,
+        },
+        {
+          point: buildPoint({
+            id: 'modbus.f_div', name: 'Modbus 公式-除法', protocol: 'modbus', address: '40009', slave_id: 1, address_num: 8, function_code: 6, data_type: 'u16',
+            formula: 'raw/scale+offset', scale: 2, offset: 1, writable: true, verify_readback: true, write_min: 0, write_max: 1000,
+          }),
+          expect: 1,
+        },
+        {
+          point: buildPoint({
+            id: 'modbus.f_pow', name: 'Modbus 公式-指数', protocol: 'modbus', address: '40010', slave_id: 1, address_num: 9, function_code: 6, data_type: 'u16',
+            formula: 'raw^scale+offset', scale: 2, offset: 1, writable: true, verify_readback: true, write_min: 0, write_max: 10000,
+          }),
+          expect: 1,
+        },
+        {
+          point: buildPoint({
+            id: 'modbus.f_offmul', name: 'Modbus 公式-先偏移再乘', protocol: 'modbus', address: '40011', slave_id: 1, address_num: 10, function_code: 6, data_type: 'u16',
+            formula: '(raw+offset)*scale', scale: 2, offset: 3, writable: true, verify_readback: true, write_min: 0, write_max: 1000,
+          }),
+          expect: 6,
+        },
+        {
+          point: buildPoint({
+            id: 'modbus.lie', name: 'Modbus 写后校验不一致', protocol: 'modbus', address: '40021', slave_id: 1, address_num: 20, function_code: 3, data_type: 'u16',
+            writable: true, verify_readback: true, write_min: 0, write_max: 65535,
+          }),
+          expect: 555,
+        },
+      ],
+      extraPoints: [
+        buildPoint({
+          id: 'modbus.custom', name: 'Modbus 自定义公式', protocol: 'modbus', address: '40012', slave_id: 1, address_num: 11, function_code: 3, data_type: 'u16',
+          formula: 'raw*2+1', writable: true, write_min: 0, write_max: 1000,
+        }),
+      ],
+      negative: { id: 'modbus.bad', address: '40002', slave_id: 1, address_num: 1, function_code: 3, data_type: 'u16', forbidden: 4242 },
+      custom: async ({ baseUrl, token, sim, errLog }) => {
+        const slave = sim.slave;
+        const writeBatch = async (writes, label) => {
+          const res = await requestJson('POST', `${baseUrl}/api/point-tools/write`, {
+            headers: { Authorization: `Bearer ${token}` },
+            body: { writes, operator: 'ci-protocol-smoke' },
+            timeoutMs: 20_000,
+          });
+          const data = extractWriteData(res.body);
+          if (res.status !== 200 || !data) fail(`${label}：批量写 HTTP=${res.status} ${res.raw}\n--- 日志 ---\n${tail(errLog)}`);
+          return data;
+        };
+        const rowOf = (data, id, label) => {
+          const r = (data.results || []).find((x) => x.point_id === id);
+          if (!r) fail(`${label}：响应缺少点位 ${id} 的结果 ${JSON.stringify(data.results)}`);
+          return r;
+        };
+        const expectOkRow = (r, value, label) => {
+          if (r.status !== 'ok' || r.outcome !== 'ok' || r.verified !== true || !approx(r.readback, value)) {
+            fail(`${label}：期望 status=ok/outcome=ok/verified=true/readback=${value}，实际 ${JSON.stringify(r)}`);
+          }
+          log(`${label}: PASS verified=true readback=${r.readback}`);
+        };
+        const expectErrRow = (r, outcome, needle, label) => {
+          if (r.status !== 'error' || r.outcome !== outcome || !String(r.error || '').includes(needle)) {
+            fail(`${label}：期望 status=error/outcome=${outcome}/error 含「${needle}」，实际 ${JSON.stringify(r)}`);
+          }
+          log(`${label}: PASS outcome=${outcome} error 含「${needle}」`);
+        };
+
+        // ---- P1-1：Modbus TCP 写入 FC05 线圈 / FC06 单寄存器 / FC16 多寄存器（f32 自动升级）----
+        let data = await writeBatch([
+          { id: 'modbus.coil0', value: 1 },
+          { id: 'modbus.h2', value: 1234 },
+          { id: 'modbus.f32', value: 12.5 },
+        ], 'modbus 写 FC05/06/16');
+        if (data.status !== 'ok' || data.succeeded !== 3) {
+          fail(`modbus 写 FC05/06/16 批量响应不符: ${JSON.stringify({ status: data.status, succeeded: data.succeeded, results: data.results })}`);
+        }
+        expectOkRow(rowOf(data, 'modbus.coil0', 'modbus FC05'), 1, 'modbus FC05 线圈写');
+        expectOkRow(rowOf(data, 'modbus.h2', 'modbus FC06'), 1234, 'modbus FC06 单寄存器写');
+        expectOkRow(rowOf(data, 'modbus.f32', 'modbus FC16'), 12.5, 'modbus FC16 多寄存器写');
+        if (slave.coils[0] !== 1) fail(`modbus FC05 未落盘: coils[0]=${slave.coils[0]}`);
+        if (slave.holding[2] !== 1234) fail(`modbus FC06 未落盘: holding[2]=${slave.holding[2]}`);
+        if (!slave.stats.writes.some((w) => w.fc === 16 && w.addr === 4 && Array.isArray(w.values) && w.values.length === 2)) {
+          fail(`modbus FC16 未按两寄存器下发: ${JSON.stringify(slave.stats.writes)}`);
+        }
+        log('modbus: PASS 从站收到 FC05(coil0=1) / FC06(h2=1234) / FC16(addr4 两寄存器)');
+        for (const [id, v] of [['modbus.coil0', 1], ['modbus.h2', 1234], ['modbus.f32', 12.5]]) {
+          await waitForHistory(baseUrl, token, id, (items) => items.some((it) => approx(it.value, v)), errLog, `modbus 写后采集 ${id}`);
+        }
+        log('modbus: PASS 写后采集读回 FC05/06/16');
+
+        // ---- P1-4：倍率偏移 + 4 种可逆公式预设写后读回 ----
+        const formulaExpects = [
+          ['modbus.scale', 15.5],
+          ['modbus.f_linear', 30],
+          ['modbus.f_div', 6],
+          ['modbus.f_pow', 101],
+          ['modbus.f_offmul', 26],
+        ];
+        data = await writeBatch(formulaExpects.map(([id, value]) => ({ id, value })), 'modbus 倍率/公式写');
+        if (data.status !== 'ok' || data.succeeded !== formulaExpects.length) {
+          fail(`modbus 倍率/公式写批量响应不符: ${JSON.stringify({ status: data.status, succeeded: data.succeeded, results: data.results })}`);
+        }
+        for (const [id, v] of formulaExpects) expectOkRow(rowOf(data, id, 'modbus 公式/倍率'), v, `modbus 公式/倍率写 ${id}`);
+        const raws = [slave.holding[6], slave.holding[7], slave.holding[8], slave.holding[9], slave.holding[10]];
+        if (raws.join(',') !== '105,10,10,10,10') {
+          fail(`modbus 公式/倍率反算原始寄存器不符: 期望 105,10,10,10,10 实际 ${raws.join(',')}`);
+        }
+        log('modbus: PASS 倍率偏移与 4 种可逆公式反算原始值一致（105/10/10/10/10）');
+        for (const [id, v] of formulaExpects) {
+          await waitForHistory(baseUrl, token, id, (items) => items.some((it) => approx(it.value, v)), errLog, `modbus 写后采集 ${id}`);
+        }
+        log('modbus: PASS 公式/倍率写后采集读回');
+
+        // ---- P1-4：写入负路径（只读 / 超范围 / 自定义公式）----
+        data = await writeBatch([
+          { id: 'modbus.h1', value: 5 },
+          { id: 'modbus.h2', value: 99999 },
+          { id: 'modbus.custom', value: 10 },
+        ], 'modbus 负路径');
+        if (data.status !== 'error' || data.succeeded !== 0 || data.failed !== 3 || data.uncertain !== 0 || data.retryable !== true || data.atomic !== false) {
+          fail(`modbus 负路径批量响应不符: ${JSON.stringify({ status: data.status, succeeded: data.succeeded, failed: data.failed, uncertain: data.uncertain, retryable: data.retryable, atomic: data.atomic })}`);
+        }
+        expectErrRow(rowOf(data, 'modbus.h1', 'modbus 只读拒绝'), 'failed', '不在写入白名单', 'modbus 只读点位拒绝');
+        expectErrRow(rowOf(data, 'modbus.h2', 'modbus 超范围拒绝'), 'failed', '允许上限', 'modbus 超范围拒绝');
+        expectErrRow(rowOf(data, 'modbus.custom', 'modbus 自定义公式拒绝'), 'failed', '配置了自定义公式', 'modbus 自定义公式拒绝');
+        if (slave.holding[2] !== 1234) fail(`modbus 超范围写不应改寄存器: holding[2]=${slave.holding[2]}`);
+        log('modbus: PASS 负路径（只读/超范围/自定义公式）全部拒绝且未落盘');
+
+        // ---- P1-5：verify_readback 不一致 → uncertain 升级 ----
+        // 单写（1 条）：HTTP 500 + 业务码 5102（结果未知，禁止自动重试）
+        const lieSingle = await requestJson('POST', `${baseUrl}/api/point-tools/write`, {
+          headers: { Authorization: `Bearer ${token}` },
+          body: { writes: [{ id: 'modbus.lie', value: 777 }], operator: 'ci-protocol-smoke' },
+          timeoutMs: 20_000,
+        });
+        const lieErr = lieSingle.body || {};
+        if (lieSingle.status !== 500 || lieErr.code !== 5102 || lieErr.retryable !== false
+            || !String(lieErr.message || '').includes('写入结果未知')
+            || !String(lieErr.message || '').includes('写后校验未通过')
+            || !String(lieErr.message || '').includes('读回值 555')
+            || !String(lieErr.message || '').includes('写入值 777')) {
+          fail(`modbus 单写校验不一致响应不符: HTTP=${lieSingle.status} body=${lieSingle.raw}`);
+        }
+        if (slave.holding[20] !== 555) fail('modbus lie 从站不应改值');
+        if (!slave.stats.writes.some((w) => w.fc === 6 && w.addr === 20 && w.value === 777 && w.lied === true)) {
+          fail(`modbus 从站未记录 lie 写: ${JSON.stringify(slave.stats.writes)}`);
+        }
+        log('modbus: PASS 单写 verify_readback 不一致 → HTTP 500 / code=5102 / retryable=false / 读回旧值 555');
+
+        // 批写（≥2 条）：逐条结构化 outcome=uncertain / verified=false / readback=旧值
+        data = await writeBatch([
+          { id: 'modbus.lie', value: 888 },
+          { id: 'modbus.h1', value: 5 },
+        ], 'modbus 批写校验不一致');
+        if (data.status !== 'error' || data.total !== 2 || data.succeeded !== 0 || data.failed !== 2
+            || data.uncertain !== 1 || data.retryable !== false || data.atomic !== false) {
+          fail(`modbus 批写校验不一致响应不符: ${JSON.stringify({ status: data.status, total: data.total, succeeded: data.succeeded, failed: data.failed, uncertain: data.uncertain, retryable: data.retryable, atomic: data.atomic })}`);
+        }
+        const lieRow = rowOf(data, 'modbus.lie', 'modbus 批写校验不一致');
+        if (lieRow.status !== 'error' || lieRow.outcome !== 'uncertain' || lieRow.verified !== false
+            || !approx(lieRow.readback, 555) || !String(lieRow.error || '').includes('写后校验未通过')) {
+          fail(`modbus 批写校验不一致行不符: ${JSON.stringify(lieRow)}`);
+        }
+        expectErrRow(rowOf(data, 'modbus.h1', 'modbus 批写校验不一致-只读项'), 'failed', '不在写入白名单', 'modbus 批写校验不一致-只读项');
+        if (slave.holding[20] !== 555) fail('modbus lie 批写从站不应改值');
+        log('modbus: PASS 批写 verify_readback 不一致 → outcome=uncertain / verified=false / readback=555 / status=error / retryable=false');
+
+        // ---- P1-3：批量写部分成功（ok + failed + uncertain）----
+        data = await writeBatch([
+          { id: 'modbus.h2', value: 2222 },
+          { id: 'modbus.h1', value: 5 },
+          { id: 'modbus.lie', value: 888 },
+        ], 'modbus 部分成功');
+        if (data.status !== 'partial' || data.total !== 3 || data.succeeded !== 1 || data.failed !== 2
+            || data.uncertain !== 1 || data.retryable !== false || data.atomic !== false) {
+          fail(`modbus 部分成功批量响应不符: ${JSON.stringify({ status: data.status, total: data.total, succeeded: data.succeeded, failed: data.failed, uncertain: data.uncertain, retryable: data.retryable, atomic: data.atomic })}`);
+        }
+        expectOkRow(rowOf(data, 'modbus.h2', 'modbus 部分成功-成功项'), 2222, 'modbus 部分成功-成功项');
+        expectErrRow(rowOf(data, 'modbus.h1', 'modbus 部分成功-失败项'), 'failed', '不在写入白名单', 'modbus 部分成功-失败项');
+        const partialLie = rowOf(data, 'modbus.lie', 'modbus 部分成功-未知项');
+        if (partialLie.status !== 'error' || partialLie.outcome !== 'uncertain' || partialLie.verified !== false || !approx(partialLie.readback, 555)) {
+          fail(`modbus 部分成功-未知项不符: ${JSON.stringify(partialLie)}`);
+        }
+        if (slave.holding[2] !== 2222 || slave.holding[20] !== 555) {
+          fail(`modbus 部分成功从站落盘不符: holding[2]=${slave.holding[2]} holding[20]=${slave.holding[20]}`);
+        }
+        await waitForHistory(baseUrl, token, 'modbus.h2', (items) => items.some((it) => approx(it.value, 2222)), errLog, 'modbus 部分成功写后采集');
+        log('modbus: PASS 批量写部分成功（status=partial / 1 ok + 1 failed + 1 uncertain / retryable=false）');
+
+        // ---- P1-3：批量读 /api/point-tools/read ----
+        const readRes = await requestJson('POST', `${baseUrl}/api/point-tools/read`, {
+          headers: { Authorization: `Bearer ${token}` },
+          body: { ids: ['modbus.h0', 'modbus.h1', 'modbus.h2', 'modbus.no_such'] },
+          timeoutMs: 20_000,
+        });
+        const readData = extractWriteData(readRes.body);
+        if (readRes.status !== 200 || !readData || readData.total !== 4 || readData.succeeded !== 3
+            || readData.failed !== 1 || (readData.results || []).length !== 4) {
+          fail(`modbus 批量读响应不符: HTTP=${readRes.status} body=${readRes.raw}`);
+        }
+        const rr = readData.results;
+        if (rr[0].status !== 'ok' || !approx(rr[0].value, 4242)
+            || rr[1].status !== 'ok' || !approx(rr[1].value, 111)
+            || rr[2].status !== 'ok' || !approx(rr[2].value, 2222)) {
+          fail(`modbus 批量读前 3 项不符: ${JSON.stringify(rr.slice(0, 3))}`);
+        }
+        if (rr[3].status !== 'error' || rr[3].quality !== 'bad' || !String(rr[3].error || '').includes('not found')) {
+          fail(`modbus 批量读缺失点位项不符: ${JSON.stringify(rr[3])}`);
+        }
+        log('modbus: PASS 批量读 /api/point-tools/read（3 成功 + 1 NOT_FOUND，逐位对应）');
+        const dupRes = await requestJson('POST', `${baseUrl}/api/point-tools/read`, {
+          headers: { Authorization: `Bearer ${token}` },
+          body: { ids: ['modbus.h0', 'modbus.h0'] },
+          timeoutMs: 10_000,
+        });
+        if (dupRes.status !== 400) fail(`modbus 批量读重复 id 应 HTTP 400，实际 HTTP=${dupRes.status} body=${dupRes.raw}`);
+        log('modbus: PASS 批量读重复 id 拒绝（HTTP 400）');
+      },
+    },
+    {
       name: 'iec104',
       kind: 'network',
       async start(workDir) {
@@ -597,11 +881,14 @@ function buildCases() {
           point: buildPoint({
             id: 'cjt188.p1', name: 'CJT188 P1', protocol: 'cjt188', address: '00000001234567',
             data_id: '901F0012345678',
+            writable: true, verify_readback: true, write_min: 0, write_max: 1e9,
           }),
           expect: 1234,
         },
       ],
       negative: { id: 'cjt188.bad', address: '00000001234568', data_id: '901F0012345678', forbidden: 1234 },
+      // 0x04 写 5678（默认 4 字节 BCD），从站更新内存值，读回/历史应为 5678
+      write: { pointId: 'cjt188.p1', value: 5678, verifyReadback: true, expectHistory: 5678 },
       busExtra: { timeout_ms: 1000 },
     },
     {
@@ -663,6 +950,9 @@ async function runCase(c, binary) {
       cfg.points.push(buildPoint({
         id: c.negative.id, name: `negative-${c.negative.id}`, bus: bus.port_name,
         protocol: c.name, address: c.negative.address,
+        slave_id: c.negative.slave_id ?? null,
+        address_num: c.negative.address_num ?? null,
+        function_code: c.negative.function_code ?? null,
         data_id: c.negative.data_id ?? null, data_type: c.negative.data_type ?? null,
         byte_order: c.negative.byte_order ?? null,
       }));
@@ -748,6 +1038,9 @@ async function runCase(c, binary) {
         log(`${c.name}: PASS 写后采集读回 ${w.pointId} >= ${min}`);
       }
     }
+    if (c.custom) {
+      await c.custom({ baseUrl, token: cfg.web.api_token, sim, errLog, cfg });
+    }
     return { ok: true };
   } catch (err) {
     keep = true;
@@ -757,6 +1050,7 @@ async function runCase(c, binary) {
     await stopProc(gwProc);
     if (sim) {
       if (sim.close) await sim.close();
+      else if (sim.slave) await sim.slave.close();
       else await stopProc(sim.proc);
     }
     if (keep || process.argv.includes('--keep-temp')) log(`${c.name}: 临时目录保留 ${workDir}`);

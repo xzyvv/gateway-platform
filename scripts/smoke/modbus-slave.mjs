@@ -36,7 +36,10 @@ export const EX_ILLEGAL_VALUE = 0x03;
  * @param {number[]} [opts.holding] 保持寄存器初值（u16 数组）
  * @param {number[]} [opts.input]   输入寄存器初值（u16 数组）
  * @param {number[]} [opts.coils]   线圈初值（0/1 数组）
- * @returns {Promise<{port:number, address:string, stats:object, close:()=>Promise<void>}>}
+ * @param {boolean|((fc:number, addr:number)=>boolean)} [opts.lieWrite]
+ *        写应答成功但**不落盘**（用于验证网关 verify_readback 不一致 → uncertain 升级）；
+ *        传函数可按功能码/地址只对指定寄存器撒谎。
+ * @returns {Promise<{port:number, address:string, stats:object, holding:Uint16Array, input:Uint16Array, coils:Uint8Array, close:()=>Promise<void>}>}
  */
 export function startSlave(opts = {}) {
   const host = opts.host ?? '127.0.0.1';
@@ -44,7 +47,8 @@ export function startSlave(opts = {}) {
   const input = Uint16Array.from(opts.input ?? []);
   const coils = Uint8Array.from(opts.coils ?? []);
 
-  const stats = { requests: 0, byFunction: {}, exceptions: 0 };
+  const stats = { requests: 0, byFunction: {}, exceptions: 0, writes: [] };
+  const lieWrite = opts.lieWrite ?? false;
 
   const server = net.createServer((socket) => {
     socket._buf = Buffer.alloc(0);
@@ -59,7 +63,7 @@ export function startSlave(opts = {}) {
         if (socket._buf.length < total) break;
         const frame = socket._buf.subarray(0, total);
         socket._buf = socket._buf.subarray(total);
-        const response = buildResponse(frame, { holding, input, coils }, stats);
+        const response = buildResponse(frame, { holding, input, coils, lieWrite }, stats);
         if (response) socket.write(response);
       }
     });
@@ -103,7 +107,7 @@ function buildResponse(frame, regs, stats) {
   let respFc = fc;
   let data;
   try {
-    data = handlePdu(fc, pdu, regs);
+    data = handlePdu(fc, pdu, regs, stats);
   } catch (err) {
     if (!(err instanceof ModbusException)) throw err;
     stats.exceptions += 1;
@@ -138,7 +142,7 @@ class ModbusException extends Error {
 }
 
 /** 处理 PDU，返回**不含 fc** 的响应数据 */
-function handlePdu(fc, pdu, regs) {
+function handlePdu(fc, pdu, regs, stats) {
   switch (fc) {
     case 0x01: // 读线圈
       return readBits(fc, pdu, regs.coils);
@@ -148,13 +152,34 @@ function handlePdu(fc, pdu, regs) {
       return readRegisters(fc, pdu, regs.holding);
     case 0x04: // 读输入寄存器
       return readRegisters(fc, pdu, regs.input);
+    case 0x05: // 写单个线圈
+      return writeSingleCoil(fc, pdu, regs.coils, regs, stats);
     case 0x06: // 写单个寄存器
-      return writeSingleRegister(fc, pdu, regs.holding);
+      return writeSingleRegister(fc, pdu, regs.holding, regs, stats);
     case 0x10: // 写多个寄存器
-      return writeMultipleRegisters(fc, pdu, regs.holding);
+      return writeMultipleRegisters(fc, pdu, regs.holding, regs, stats);
     default:
       throw new ModbusException(EX_ILLEGAL_FUNCTION);
   }
+}
+
+function isLieWrite(regs, fc, addr) {
+  const l = regs.lieWrite;
+  if (typeof l === 'function') return !!l(fc, addr);
+  return !!l;
+}
+
+function writeSingleCoil(fc, pdu, table, regs, stats) {
+  if (pdu.length < 4) throw new ModbusException(EX_ILLEGAL_VALUE);
+  const addr = pdu.readUInt16BE(0);
+  const raw = pdu.readUInt16BE(2);
+  if (raw !== 0xff00 && raw !== 0x0000) throw new ModbusException(EX_ILLEGAL_VALUE);
+  if (addr >= table.length) throw new ModbusException(EX_ILLEGAL_ADDRESS);
+  const on = raw === 0xff00;
+  const lie = isLieWrite(regs, fc, addr);
+  if (!lie) table[addr] = on ? 1 : 0;
+  stats.writes.push({ fc, addr, value: on ? 1 : 0, lied: lie });
+  return Buffer.from(pdu.subarray(0, 4)); // 回显 addr + value
 }
 
 function readRegisters(fc, pdu, table) {
@@ -182,16 +207,18 @@ function readBits(fc, pdu, table) {
   return Buffer.concat([Buffer.from([byteCount]), data]);
 }
 
-function writeSingleRegister(fc, pdu, table) {
+function writeSingleRegister(fc, pdu, table, regs, stats) {
   if (pdu.length < 4) throw new ModbusException(EX_ILLEGAL_VALUE);
   const addr = pdu.readUInt16BE(0);
   const value = pdu.readUInt16BE(2);
   if (addr >= table.length) throw new ModbusException(EX_ILLEGAL_ADDRESS);
-  table[addr] = value;
+  const lie = isLieWrite(regs, fc, addr);
+  if (!lie) table[addr] = value;
+  stats.writes.push({ fc, addr, value, lied: lie });
   return Buffer.from(pdu.subarray(0, 4)); // 回显 addr + value
 }
 
-function writeMultipleRegisters(fc, pdu, table) {
+function writeMultipleRegisters(fc, pdu, table, regs, stats) {
   if (pdu.length < 5) throw new ModbusException(EX_ILLEGAL_VALUE);
   const addr = pdu.readUInt16BE(0);
   const count = pdu.readUInt16BE(2);
@@ -199,6 +226,10 @@ function writeMultipleRegisters(fc, pdu, table) {
   if (count === 0 || count > 123) throw new ModbusException(EX_ILLEGAL_VALUE);
   if (byteCount !== count * 2) throw new ModbusException(EX_ILLEGAL_VALUE);
   if (addr + count > table.length) throw new ModbusException(EX_ILLEGAL_ADDRESS);
-  for (let i = 0; i < count; i += 1) table[addr + i] = pdu.readUInt16BE(5 + i * 2);
+  const values = [];
+  for (let i = 0; i < count; i += 1) values.push(pdu.readUInt16BE(5 + i * 2));
+  const lie = isLieWrite(regs, fc, addr);
+  if (!lie) for (let i = 0; i < count; i += 1) table[addr + i] = values[i];
+  stats.writes.push({ fc, addr, values, lied: lie });
   return Buffer.from(pdu.subarray(0, 4)); // 回显 addr + count
 }
