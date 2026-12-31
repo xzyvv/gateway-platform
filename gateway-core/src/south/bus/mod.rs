@@ -44,6 +44,8 @@ pub(crate) const DEFAULT_RETRY_DELAY_MS: u64 = 200;
 
 /// 应答等待预算在「总线重试最坏耗时」之上保留的调度余量。
 const REPLY_MARGIN: Duration = Duration::from_millis(100);
+/// B7 防饿死阈值：连续服务这么多笔普通采集事务后，优先放行一笔排队中的调试读。
+pub(crate) const DEBUG_STARVE_AFTER: u32 = 4;
 
 /// 单笔总线事务在最坏情况下占用总线 task 的时长（不含调用侧排队等待）：
 /// 首试 + `retry_count` 次重试，每次最多 `timeout`，重试之间 sleep `retry_delay`。
@@ -562,9 +564,17 @@ impl BusManager {
         request: Vec<u8>,
         timeout_ms: Option<u64>,
     ) -> Result<Vec<u8>, CollectorError> {
-        let frame_timeout = timeout_ms
+        let debug_deadline = crate::engine::priority::debug_read_deadline();
+        let mut frame_timeout = timeout_ms
             .map(std::time::Duration::from_millis)
             .unwrap_or_else(|| self.io_timeout());
+        if let Some(deadline) = debug_deadline {
+            let remaining = deadline.saturating_duration_since(std::time::Instant::now());
+            if remaining.is_zero() {
+                return Err(CollectorError::Timeout(Duration::ZERO));
+            }
+            frame_timeout = frame_timeout.min(remaining);
+        }
         let (resp_tx, resp_rx) = oneshot::channel();
         // 抓包 A 档：调试直发同样记录（报文编辑器发出的帧应出现在抓包列表）；
         // 必须在 request move 进 BusTransaction 之前记录
@@ -574,21 +584,26 @@ impl BusManager {
             response_tx: resp_tx,
             expected_count: None,
             raw: true,
-            timeout_ms,
+            timeout_ms: Some(frame_timeout.as_millis().min(u128::from(u64::MAX)) as u64),
             enqueued_at: std::time::Instant::now(),
-            // 调试直发刻意走低优先级：它是运维排查手段，不得抢占控制（写）指令，
-            // 也不应排到采集轮询前面影响实时性。
-            priority: BusPriority::Normal,
+            // 调试直发与点位调试读同口径（B7）：走最低优先级通道，不得抢占控制（写）指令，
+            // 也不排到采集轮询前面影响实时性。
+            priority: BusPriority::Debug,
             // 调试直发不重发：重发会破坏调试请求/响应配对。
             retry_allowed: false,
-            debug_deadline: None,
+            debug_deadline,
             frame_sent: Arc::new(AtomicBool::new(false)),
         };
         // 应答预算 = 单帧超时 + 100ms 调度余量（总线任务内部已按同一超时收尾，
-        // 这里只需略长于它，避免把「刚好收满」的正常响应误判为超时）
-        let reply_deadline = frame_timeout + std::time::Duration::from_millis(100);
+        // 这里只需略长于它，避免把「刚好收满」的正常响应误判为超时）；
+        // 调试读作用域内再受剩余截止时间约束。
+        let mut reply_deadline = frame_timeout + std::time::Duration::from_millis(100);
+        if let Some(deadline) = debug_deadline {
+            reply_deadline =
+                reply_deadline.min(deadline.saturating_duration_since(std::time::Instant::now()));
+        }
         let started = std::time::Instant::now();
-        let result = match tokio::time::timeout(frame_timeout, self.tx.send(msg)).await {
+        let result = match tokio::time::timeout(frame_timeout, self.debug_tx.send(msg)).await {
             Ok(Ok(())) => {
                 self.metrics.inc_bus_queue_depth();
                 match tokio::time::timeout(reply_deadline, resp_rx).await {

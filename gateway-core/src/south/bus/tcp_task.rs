@@ -169,17 +169,33 @@ pub(crate) async fn bus_task_tcp(
     // 「写与写之间串行」以及「写不必排在在途采集之后」。
     let write_sem = Arc::new(write_gate());
 
+    /* 防饿死：连续服务这么多笔普通采集后，下一轮优先给排队中的调试读一次机会 */
+    let mut normal_streak: u32 = 0;
     loop {
-        // 控制（写）通道优先，其次采集轮询，最后调试读（B7 低优先级）：
-        // `biased` 保证每轮先清写队列，再清采集队列，调试读只在两者都空闲时执行。
-        let tx = tokio::select! {
-            biased;
-            Some(t) = ctrl_rx.recv() => t,
-            t = rx.recv() => match t {
-                Some(v) => v,
-                None => break,
-            },
-            Some(t) = debug_rx.recv() => t,
+        // 控制（写）通道优先，其次采集轮询，最后调试读（B7 低优先级）。
+        // 连续普通事务达到阈值后（B7 防饿死）把调试读提到普通队列之前，
+        // 避免持续采集积压让调试读一直等到预算超时。
+        let debug_starved = normal_streak >= super::DEBUG_STARVE_AFTER;
+        let tx = if debug_starved {
+            tokio::select! {
+                biased;
+                Some(t) = ctrl_rx.recv() => t,
+                Some(t) = debug_rx.recv() => t,
+                t = rx.recv() => match t {
+                    Some(v) => v,
+                    None => break,
+                },
+            }
+        } else {
+            tokio::select! {
+                biased;
+                Some(t) = ctrl_rx.recv() => t,
+                t = rx.recv() => match t {
+                    Some(v) => v,
+                    None => break,
+                },
+                Some(t) = debug_rx.recv() => t,
+            }
         };
         if !super::prepare_dequeued(&tx, metrics.as_ref()) {
             tracing::debug!(
@@ -187,6 +203,11 @@ pub(crate) async fn bus_task_tcp(
                 tcp_addr
             );
             continue;
+        }
+        match tx.priority {
+            super::BusPriority::Normal => normal_streak = normal_streak.saturating_add(1),
+            super::BusPriority::Debug => normal_streak = 0,
+            super::BusPriority::Control => {}
         }
         // P0-1 调试直发：走一条独立短连接，原样收发。
         //
@@ -196,6 +217,15 @@ pub(crate) async fn bus_task_tcp(
         // 因此额外开一条短连接不会与采集争用同一 socket 的事务号空间。
         if tx.raw {
             let frame_timeout = tx.timeout_ms.map(Duration::from_millis).unwrap_or(timeout);
+            // B8：调试直发同样受调试预算约束，过期不再发起短连接。
+            if let Some(deadline) = tx.debug_deadline {
+                if std::time::Instant::now() >= deadline || tx.response_tx.is_closed() {
+                    let _ = tx
+                        .response_tx
+                        .send(Err(CollectorError::Timeout(Duration::ZERO)));
+                    continue;
+                }
+            }
             let res = raw_tcp_exchange(&tcp_addr, &tx.request, frame_timeout).await;
             if tx.response_tx.send(res).is_err() {
                 tracing::debug!("modbus tcp {}: raw response channel closed", tcp_addr);

@@ -493,6 +493,92 @@ async fn debug_transaction_is_served_after_queued_normal_transaction() {
     drop(bm);
 }
 
+/// B7 防饿死：连续多笔采集事务后，调试读在普通队列仍有积压时也能获得一次执行机会。
+#[tokio::test]
+async fn debug_read_is_not_starved_by_continuous_normal_queue() {
+    let frames = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let bus = BusConfig {
+        port_name: "bus_debug_no_starve".into(),
+        timeout_ms: 50,
+        retry_count: Some(0),
+        retry_delay_ms: Some(10),
+        ..Default::default()
+    };
+    let metrics = Arc::new(crate::engine::metrics::Metrics::new());
+    let bm = BusManager::spawn_with(
+        &bus,
+        Some(SerialHandle::from_stream(FrameLogPort {
+            frames: frames.clone(),
+        })),
+        metrics.clone(),
+        crate::south::bus::transport::BusDeps::production(),
+    );
+    let mk = |tag: u8| vec![0x01, 0x03, 0x00, tag, 0x00, 0x01, 0x84, 0x0A];
+    let mut keep_alive = Vec::new();
+    let mut enqueue =
+        |sender: &mpsc::Sender<BusTransaction>, request: Vec<u8>, priority: BusPriority| {
+            let (resp_tx, resp_rx) = oneshot::channel();
+            keep_alive.push(resp_rx);
+            metrics.inc_bus_queue_depth();
+            let msg = BusTransaction {
+                request,
+                response_tx: resp_tx,
+                expected_count: None,
+                raw: false,
+                timeout_ms: Some(50),
+                enqueued_at: std::time::Instant::now(),
+                priority,
+                retry_allowed: true,
+                debug_deadline: None,
+                frame_sent: Arc::new(AtomicBool::new(false)),
+            };
+            sender.try_send(msg).expect("enqueue");
+        };
+
+    enqueue(&bm.tx, mk(1), BusPriority::Normal);
+    let start = std::time::Instant::now();
+    while frames
+        .lock()
+        .expect("port frames mutex poisoned")
+        .is_empty()
+    {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(2),
+            "首笔采集事务未上总线"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+    for tag in [2u8, 3, 4, 5] {
+        enqueue(&bm.tx, mk(tag), BusPriority::Normal);
+    }
+    enqueue(&bm.debug_tx, mk(99), BusPriority::Debug);
+
+    let start = std::time::Instant::now();
+    while frames.lock().expect("port frames mutex poisoned").len() < 6 {
+        assert!(
+            start.elapsed() < std::time::Duration::from_secs(5),
+            "防饿死场景事务未全部下发"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    let written = frames.lock().expect("port frames mutex poisoned").clone();
+    let debug_pos = written
+        .iter()
+        .position(|f| f[3] == 99)
+        .expect("调试读应已下发");
+    let last_normal_pos = written
+        .iter()
+        .rposition(|f| f[3] == 5)
+        .expect("最后一笔采集应已下发");
+    assert!(
+        debug_pos < last_normal_pos,
+        "调试读被持续采集饿死：实际写入顺序 {written:?}"
+    );
+
+    drop(keep_alive);
+    drop(bm);
+}
+
 /// B7：调试读作用域内关闭总线层重试（即使总线配置了 retry_count）。
 #[tokio::test]
 async fn debug_read_scope_disables_bus_retry() {
@@ -580,6 +666,58 @@ async fn debug_read_deadline_clamps_attempt_timeout_and_drops_expired() {
         1,
         "过期调试读不得再下发到总线"
     );
+}
+
+/// B7/B8：原始帧调试直发同样走调试通道、受调试预算约束，过期不再下发。
+#[tokio::test]
+async fn raw_transaction_respects_debug_deadline() {
+    let frames = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let bus = BusConfig {
+        port_name: "bus_raw_debug_deadline".into(),
+        timeout_ms: 80,
+        retry_count: Some(0),
+        retry_delay_ms: Some(10),
+        ..Default::default()
+    };
+    let metrics = Arc::new(crate::engine::metrics::Metrics::new());
+    let bm = BusManager::spawn_with(
+        &bus,
+        Some(SerialHandle::from_stream(FrameLogPort {
+            frames: frames.clone(),
+        })),
+        metrics,
+        crate::south::bus::transport::BusDeps::production(),
+    );
+    let frame = vec![0x01, 0x03, 0x00, 0x00, 0x00, 0x01, 0x84, 0x0A];
+
+    let expired = crate::engine::priority::with_debug_read(std::time::Duration::ZERO, async {
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        bm.raw_transaction(frame.clone(), Some(80)).await
+    })
+    .await;
+    assert!(expired.is_err(), "过期原始帧调试应直接失败");
+    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    assert!(
+        frames
+            .lock()
+            .expect("port frames mutex poisoned")
+            .is_empty(),
+        "过期原始帧调试不得下发"
+    );
+
+    let ok_budget =
+        crate::engine::priority::with_debug_read(std::time::Duration::from_secs(2), async {
+            bm.raw_transaction(frame, Some(80)).await
+        })
+        .await;
+    assert!(ok_budget.is_err(), "静默端口原始帧调试应超时");
+    assert_eq!(
+        frames.lock().expect("port frames mutex poisoned").len(),
+        1,
+        "预算内原始帧调试应走调试通道下发一次"
+    );
+
+    drop(bm);
 }
 
 // ===== 修复(审查#B3) 运行时回归：总线 task 被 abort 后后台重连必须收尾 =====

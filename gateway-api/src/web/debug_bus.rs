@@ -142,7 +142,21 @@ impl DebugBusTrait for BusManager {
     ) -> Pin<Box<dyn Future<Output = Result<ExchangeOutcome, BusErrorKind>> + Send + 'a>> {
         Box::pin(async move {
             let started = Instant::now();
-            let res = BusManager::raw_transaction(self, request.to_vec(), Some(timeout_ms)).await;
+            // B7/B8：原始帧调试同样纳入低优先级、不重试、硬预算（≤15s）。
+            let budget = std::time::Duration::from_millis(timeout_ms)
+                .min(gateway_core::engine::priority::DEBUG_READ_MAX_BUDGET);
+            let res = gateway_core::engine::priority::with_debug_read(budget, async {
+                match tokio::time::timeout(
+                    budget,
+                    BusManager::raw_transaction(self, request.to_vec(), Some(timeout_ms)),
+                )
+                .await
+                {
+                    Ok(r) => r,
+                    Err(_) => Err(CollectorError::Timeout(budget)),
+                }
+            })
+            .await;
             let elapsed_ms = started.elapsed().as_millis() as u64;
             res.map(|bytes| ExchangeOutcome { bytes, elapsed_ms })
                 .map_err(classify_bus_error)

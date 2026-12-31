@@ -47,13 +47,26 @@ pub(crate) async fn iec104_read_via_collector(
     collector: &Arc<dyn Collector>,
     addresses: &[u32],
 ) -> Result<AddressReadResult, AddressReadFailure> {
-    collector.read_addresses(addresses).await.map_err(|e| {
-        let detail = e.to_string();
-        AddressReadFailure {
-            kind: classify_bus_error(e),
-            detail,
-        }
+    // B7/B8：复用采集器的按 IOA 直读同样纳入调试读作用域与硬预算（≤15s）。
+    let budget = gateway_core::engine::priority::DEBUG_READ_MAX_BUDGET;
+    let result = gateway_core::engine::priority::with_debug_read(budget, async {
+        tokio::time::timeout(budget, collector.read_addresses(addresses)).await
     })
+    .await;
+    match result {
+        Ok(Ok(r)) => Ok(r),
+        Ok(Err(e)) => {
+            let detail = e.to_string();
+            Err(AddressReadFailure {
+                kind: classify_bus_error(e),
+                detail,
+            })
+        }
+        Err(_) => Err(AddressReadFailure {
+            kind: BusErrorKind::Timeout,
+            detail: format!("总召唤超时（调试预算 {} ms）", budget.as_millis()),
+        }),
+    }
 }
 
 /// 自建连接按 IOA 直读（总线**未建点位**场景）。
@@ -81,9 +94,15 @@ pub(crate) async fn iec104_read_standalone(
         Duration::from_millis(io_timeout_ms),
         bus.asdu_addr_len.unwrap_or(2),
     );
-    // 整个操作（含 TCP 建链）设总预算：建链 3s + 总召唤窗口
-    let budget = Duration::from_millis(io_timeout_ms.saturating_add(3000));
-    match tokio::time::timeout(budget, Collector::read_addresses(&collector, addresses)).await {
+    // 整个操作（含 TCP 建链）设总预算：建链 3s + 总召唤窗口；手动调试读受 B8 硬上限约束
+    let budget = Duration::from_millis(io_timeout_ms.saturating_add(3000))
+        .min(gateway_core::engine::priority::DEBUG_READ_MAX_BUDGET);
+    match gateway_core::engine::priority::with_debug_read(
+        budget,
+        tokio::time::timeout(budget, Collector::read_addresses(&collector, addresses)),
+    )
+    .await
+    {
         Ok(Ok(result)) => Ok(result),
         Ok(Err(e)) => {
             let detail = e.to_string();

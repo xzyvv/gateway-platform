@@ -41,7 +41,8 @@ function findChrome() {
     'C:/Program Files (x86)/Google/Chrome/Application/chrome.exe',
     'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe',
     'C:/Program Files/Microsoft/Edge/Application/msedge.exe',
-    '/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser',
+    '/usr/bin/google-chrome', '/usr/bin/google-chrome-stable', '/opt/google/chrome/chrome',
+    '/usr/bin/chromium', '/usr/bin/chromium-browser', '/snap/bin/chromium',
   ];
   for (const p of sys) if (fs.existsSync(p)) return p;
   return '';
@@ -211,6 +212,22 @@ function startServer() {
           return;
         }
       }
+      if (urlPath.startsWith('/css/') && urlPath.endsWith('.css')) {
+        const file = path.join(WEB_ROOT, 'css', path.basename(urlPath));
+        if (fs.existsSync(file)) {
+          res.writeHead(200, { 'Content-Type': 'text/css; charset=utf-8' });
+          res.end(fs.readFileSync(file));
+          return;
+        }
+      }
+      if (urlPath === '/workbench-ui.html') {
+        const file = path.join(WEB_ROOT, 'workbench-ui.html');
+        if (fs.existsSync(file)) {
+          res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+          res.end(fs.readFileSync(file));
+          return;
+        }
+      }
       res.writeHead(404);
       res.end('not found');
     });
@@ -296,7 +313,148 @@ function createCdp(wsUrl) {
   });
 }
 
-async function runTests(cdp) {
+function fullPageStubScript() {
+  return `(function(){
+    try{ localStorage.setItem('gwApiMode', 'live'); }catch(e){}
+    class FakeWS {
+      constructor(url, protocols){ this.url = url; this.protocols = protocols; this.readyState = 1; }
+      send(){} close(){ this.readyState = 3; }
+      addEventListener(){} removeEventListener(){}
+    }
+    FakeWS.CONNECTING = 0; FakeWS.OPEN = 1; FakeWS.CLOSING = 2; FakeWS.CLOSED = 3;
+    window.WebSocket = FakeWS;
+    class FakeES {
+      constructor(){ this.readyState = 1; }
+      addEventListener(){} removeEventListener(){} close(){}
+    }
+    window.EventSource = FakeES;
+    window.__fullPaused = ['bus1', 'bus-extra'];
+    window.__fullFetchLog = [];
+    var cfg = {
+      schema_version: 2, revision: 1,
+      buses: [{
+        port_name: 'bus1', baud_rate: 9600, parity: 'none', data_bits: 8, stop_bits: 1,
+        timeout_ms: 500, protocol: 'modbus', retry_count: 0, retry_delay_ms: 50,
+        modbus_mode: 'rtu', tcp_addr: null
+      }],
+      devices: [],
+      points: [{
+        id: 'p1', name: 'P1', device_id: null, bus: 'bus1', protocol: 'modbus',
+        address: '40001', slave_id: 1, address_num: 0, function_code: 3, data_type: 'u16',
+        interval: 1, scale: 1.0, offset: 0.0, formula: null, unit: null, writable: true
+      }],
+      mqtt: { enabled: false }
+    };
+    function json(data){
+      return Promise.resolve(new Response(JSON.stringify({ code: 0, message: 'success', data: data }), {
+        status: 200, headers: { 'Content-Type': 'application/json' }
+      }));
+    }
+    window.fetch = function(url){
+      var p = String(url || '').split('?')[0];
+      window.__fullFetchLog.push(p);
+      if (p === '/api/auth/whoami') return json({ username: 'admin', role: 'admin', csrf_token: 'csrf-full', using_default_password: false, expires_in_secs: 43200 });
+      if (p === '/api/config') return json(cfg);
+      if (p === '/api/templates') return json([]);
+      if (p === '/api/status') return json({ bus_states: [], device_states: [], point_rows: [] });
+      if (p === '/api/buses/paused') return json({ paused_buses: window.__fullPaused.slice() });
+      if (p === '/api/virtual-points') return json([]);
+      if (p === '/api/protocols') return json([{ name: 'modbus', capabilities: { read: true, write: true } }]);
+      if (p === '/api/alarm-events') return json({ active: [], events: [], server_time_ms: Date.now() });
+      if (p === '/api/alarm-events/active') return json({ items: [], total: 0, by_level: { error: 0, warn: 0, info: 0 }, server_time_ms: Date.now() });
+      if (p === '/api/diagnostics/stats') return json({});
+      if (p === '/api/diagnostics/bus-load') return json([]);
+      if (p === '/api/health/report') return json({});
+      if (p === '/api/diagnostics/trend') return json([]);
+      if (p === '/api/auth/ws-ticket') return json({ ticket: 'full-ticket', expires_in_secs: 60 });
+      if (p === '/api/version') return json({ version: 'e2e' });
+      if (p === '/api/ntp/status') return json({});
+      if (p === '/api/diagnostics/gateway') return json({});
+      if (p === '/api/diagnostics/logs/archives') return json([]);
+      if (p === '/api/certificates') return json([]);
+      if (p === '/api/watchdog/services') return json([]);
+      if (p === '/api/watchdog/events') return json([]);
+      if (p === '/api/diagnostics/disk-history') return json([]);
+      return json({});
+    };
+  })();`;
+}
+
+async function runFullPageTests(cdp, baseUrl) {
+  await cdp.send('Page.addScriptToEvaluateOnNewDocument', { source: fullPageStubScript() });
+  cdp.pageErrors.length = 0;
+  cdp.consoleErrors.length = 0;
+  await cdp.send('Page.navigate', { url: baseUrl + '/workbench-ui.html?api=live' });
+  const evalJs = (code) => cdp.evaluate(code);
+  let ready = false;
+  for (let i = 0; i < 120; i++) {
+    try {
+      ready = await evalJs("typeof GwLiveBridge !== 'undefined' && !!(window.__GwLiveState && window.__GwLiveState.ready)");
+      if (ready) break;
+    } catch (e) { /* 页面加载中 */ }
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  if (!ready) throw new Error('完整工作台页面未完成 live 初始化');
+  await new Promise((r) => setTimeout(r, 200));
+  const pageInfo = await evalJs(`(function(){
+    var mask = document.getElementById('loginMask');
+    return {
+      mode: document.documentElement.dataset.apiMode,
+      loginHidden: !mask || mask.hidden === true,
+      btnCollect: !!document.getElementById('btnCollect'),
+      btnLiveRefresh: !!document.getElementById('btnLiveRefresh'),
+      pointRows: document.querySelectorAll('#pointRows tr').length,
+      title: document.title
+    };
+  })()`);
+  const results = [];
+  const check = (name, fn) => {
+    try { fn(); results.push({ name, ok: true }); console.log('PASS  ' + name); }
+    catch (e) { results.push({ name, ok: false, error: e.message }); console.error('FAIL  ' + name + ' :: ' + e.message); process.exitCode = 1; }
+  };
+  check('完整工作台页面：live 启动、登录态恢复、核心控件与点位表渲染', () => {
+    if (pageInfo.mode !== 'live') throw new Error('未进入 live 模式：' + pageInfo.mode);
+    if (!pageInfo.loginHidden) throw new Error('已登录会话下登录遮罩未隐藏');
+    if (!pageInfo.btnCollect || !pageInfo.btnLiveRefresh) throw new Error('顶部采集/刷新控件缺失');
+    if (pageInfo.pointRows < 1) throw new Error('点位表未渲染：' + pageInfo.pointRows);
+  });
+  const fullInteraction = await evalJs(`(async function(){
+    var refreshBtn = document.getElementById('btnLiveRefresh');
+    refreshBtn.click();
+    var frozen = { refresh: runtime.refresh, timer: window.__GwLiveState.pollTimer };
+    refreshBtn.click();
+    var resumed = { refresh: runtime.refresh, timer: window.__GwLiveState.pollTimer };
+    window.__GwLiveState.pausedBuses = new Set(['bus1']);
+    runtime.collect = false;
+    if(typeof applyRuntimeButtons === 'function') applyRuntimeButtons();
+    window.__fullFetchLog.length = 0;
+    document.getElementById('btnCollect').click();
+    await new Promise(function(r){ setTimeout(r, 120); });
+    var msgEl = document.getElementById('gwConfirmMsg');
+    var confirmText = msgEl ? msgEl.textContent : '';
+    var confirmOpen = !!(document.getElementById('gwConfirmMask') && document.getElementById('gwConfirmMask').classList.contains('open'));
+    var cancelBtn = document.getElementById('gwConfirmCancel');
+    if (cancelBtn) cancelBtn.click();
+    return {
+      frozen: frozen, resumed: resumed, confirmText: confirmText, confirmOpen: confirmOpen,
+      pausedFetched: window.__fullFetchLog.indexOf('/api/buses/paused') >= 0
+    };
+  })()`);
+  check('完整工作台页面：实时刷新开关联动轮询、恢复确认使用后端实时暂停列表', () => {
+    if (fullInteraction.frozen.refresh !== false || fullInteraction.frozen.timer !== 0) throw new Error('暂停实时刷新未停止轮询：' + JSON.stringify(fullInteraction.frozen));
+    if (fullInteraction.resumed.refresh !== true || !fullInteraction.resumed.timer) throw new Error('恢复实时刷新未重新启动轮询：' + JSON.stringify(fullInteraction.resumed));
+    if (!fullInteraction.pausedFetched) throw new Error('恢复确认前未重新拉取暂停总线列表');
+    if (!fullInteraction.confirmOpen) throw new Error('恢复采集确认框未打开');
+    if (fullInteraction.confirmText.indexOf('bus-extra') < 0) throw new Error('确认框未展示后端实时暂停列表：' + fullInteraction.confirmText);
+  });
+  check('完整工作台页面运行期无未捕获异常 / console.error', () => {
+    if (cdp.pageErrors.length) throw new Error('页面异常：' + cdp.pageErrors.join('; '));
+    if (cdp.consoleErrors.length) throw new Error('console.error：' + cdp.consoleErrors.join('; '));
+  });
+  return results;
+}
+
+async function runTests(cdp, baseUrl) {
   const results = [];
   const check = (name, fn) => {
     try {
@@ -508,7 +666,8 @@ async function runTests(cdp) {
     if (cdp.pageErrors.length) throw new Error('页面异常：' + cdp.pageErrors.join('; '));
     if (cdp.consoleErrors.length) throw new Error('console.error：' + cdp.consoleErrors.join('; '));
   });
-  return results;
+  const fullResults = await runFullPageTests(cdp, baseUrl);
+  return results.concat(fullResults);
 }
 
 async function main() {
@@ -525,7 +684,7 @@ async function main() {
     chrome = await launchChrome(chromePath, url);
     const cdp = await createCdp(chrome.target.webSocketDebuggerUrl);
     await cdp.send('Page.enable');
-    const results = await runTests(cdp);
+    const results = await runTests(cdp, 'http://127.0.0.1:' + port);
     cdp.ws.close();
     const failed = results.filter((r) => !r.ok).length;
     console.log('\n浏览器 e2e 完成：' + (results.length - failed) + '/' + results.length + ' 通过');

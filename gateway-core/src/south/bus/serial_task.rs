@@ -212,17 +212,33 @@ pub(crate) async fn run_serial_bus_task(
     // 上次"自检判定端口损坏并重开"的时间，用于重开冷却
     let mut last_reopen_at: Option<tokio::time::Instant> = None;
 
+    /* 防饿死：连续服务这么多笔普通采集后，下一轮优先给排队中的调试读一次机会 */
+    let mut normal_streak: u32 = 0;
     loop {
-        // 控制（写）通道优先，其次采集轮询，最后调试读（B7 低优先级）：
-        // `biased` 保证每轮先清写队列，再清采集队列，调试读只在两者都空闲时执行。
-        let tx = tokio::select! {
-            biased;
-            Some(t) = ctrl_rx.recv() => t,
-            t = rx.recv() => match t {
-                Some(v) => v,
-                None => break,
-            },
-            Some(t) = debug_rx.recv() => t,
+        // 控制（写）通道优先，其次采集轮询，最后调试读（B7 低优先级）。
+        // 连续普通事务达到阈值后（B7 防饿死）把调试读提到普通队列之前，
+        // 避免持续采集积压让调试读一直等到预算超时。
+        let debug_starved = normal_streak >= super::DEBUG_STARVE_AFTER;
+        let tx = if debug_starved {
+            tokio::select! {
+                biased;
+                Some(t) = ctrl_rx.recv() => t,
+                Some(t) = debug_rx.recv() => t,
+                t = rx.recv() => match t {
+                    Some(v) => v,
+                    None => break,
+                },
+            }
+        } else {
+            tokio::select! {
+                biased;
+                Some(t) = ctrl_rx.recv() => t,
+                t = rx.recv() => match t {
+                    Some(v) => v,
+                    None => break,
+                },
+                Some(t) = debug_rx.recv() => t,
+            }
         };
         if !super::prepare_dequeued(&tx, metrics.as_ref()) {
             tracing::debug!(
@@ -230,6 +246,11 @@ pub(crate) async fn run_serial_bus_task(
                 name
             );
             continue;
+        }
+        match tx.priority {
+            super::BusPriority::Normal => normal_streak = normal_streak.saturating_add(1),
+            super::BusPriority::Debug => normal_streak = 0,
+            super::BusPriority::Control => {}
         }
         // 取出手柄（锁仅在此同步块内持有，不跨 await）
         let mut handle = match lock_slot(&serial_state).take() {
@@ -251,6 +272,16 @@ pub(crate) async fn run_serial_bus_task(
         // 无应答/IO 计数并可能触发整条总线重开，把一次调试操作放大成采集中断）。
         if tx.raw {
             let frame_timeout = tx.timeout_ms.map(Duration::from_millis).unwrap_or(timeout);
+            // B8：调试直发同样受调试预算约束，过期不再占用串口。
+            if let Some(deadline) = tx.debug_deadline {
+                if std::time::Instant::now() >= deadline || tx.response_tx.is_closed() {
+                    let _ = tx
+                        .response_tx
+                        .send(Err(CollectorError::Timeout(Duration::ZERO)));
+                    *lock_slot(&serial_state) = Some(handle);
+                    continue;
+                }
+            }
             let raw_result = do_raw_transaction(
                 &mut handle,
                 &tx.request,
