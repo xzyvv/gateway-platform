@@ -1132,8 +1132,10 @@
   <nav class="toolbar">
     <div class="tool-group">
       <button class="tool on" id="btnConnect" title="连接全部启用通道" aria-pressed="true"><svg class="icon"><use href="#i-plug"/></svg><span id="btnConnectText">断开</span></button>
-      <button class="tool" id="btnCollect" title="正在调试" disabled><svg class="icon"><use href="#i-play"/></svg>开始调试</button>
-      <button class="tool" id="btnStop" title="停止调试"><svg class="icon"><use href="#i-stop"/></svg>停止调试</button>
+      <span class="tool-pill" id="collectStatePill" title="网关采集状态：开机/配置生效后自动采集；暂停仅影响采集，不修改配置">采集运行中</span>
+      <button class="tool" id="btnStop" type="button" title="暂停全部总线采集（POST /api/buses/:name/pause）；暂停期间不采集、不写历史，调试工具可独占总线"><svg class="icon"><use href="#i-pause"/></svg><span id="btnStopText">暂停采集</span></button>
+      <button class="tool on" id="btnCollect" type="button" title="恢复全部已暂停的总线采集（POST /api/buses/:name/resume）" hidden disabled><svg class="icon"><use href="#i-play"/></svg><span id="btnCollectText">恢复采集</span></button>
+      <button class="tool on" id="btnLiveRefresh" type="button" title="实时刷新开启：表格/曲线随采集实时更新；点击暂停刷新（仅冻结界面显示，不影响网关采集、历史、告警与北向）" aria-pressed="true"><svg class="icon"><use href="#i-activity"/></svg><span id="btnLiveRefreshText">实时刷新：开</span></button>
     </div>
     <div class="tool-group">
       <button class="tool" id="btnCfgImport" title="导入整份网关配置文件（驱动 / 通道 / 设备 / 全部点位 / 点位模板）"><svg class="icon"><use href="#i-upload"/></svg>导入配置</button>
@@ -1220,6 +1222,7 @@
             <button class="pa-more-item need-dev" id="drawerToggle" disabled title="显示 / 隐藏点位属性面板"><svg class="icon"><use href="#i-settings"/></svg>点位属性</button>
             <button class="pa-more-item need-dev" id="pointHistoryItem" disabled title="查看当前选中测点的历史曲线"><svg class="icon"><use href="#i-history"/></svg>查看测点历史</button>
             <button class="pa-more-item need-dev" id="pointWriteItem" type="button" hidden disabled title="向网关写入当前选中点位的值（仅实时模式可用）"><svg class="icon"><use href="#i-upload"/></svg>写入值</button>
+            <button class="pa-more-item need-dev" id="batchReadItem" type="button" hidden disabled title="批量立即读取勾选测点（POST /api/point-tools/read，按总线合并事务，比逐点读取更省总线时隙；仅实时模式可用）"><svg class="icon"><use href="#i-activity"/></svg>批量读取</button>
             <button class="pa-more-item need-dev" id="batchWriteItem" type="button" hidden disabled title="批量写入勾选的可写点位（仅实时模式可用）"><svg class="icon"><use href="#i-upload"/></svg>批量写入</button>
             <button class="pa-more-item" id="pointTrashItem" type="button" hidden title="查看已删除点位回收站并恢复"><svg class="icon"><use href="#i-trash"/></svg>点位回收站</button>
             <button class="pa-more-item" id="batchToolsItem" type="button" hidden title="批量查找替换 / 地址偏移 / 克隆设备点位（仅实时模式可用）"><svg class="icon"><use href="#i-edit"/></svg>批量工具</button>
@@ -1270,7 +1273,7 @@
             <ol class="de-steps">
               <li><b>1</b><div><strong>选设备</strong><em>在左侧「驱动与设备」点一台设备，右侧就会显示它的测点表</em></div></li>
               <li><b>2</b><div><strong>配测点</strong><em>核对或新增测点，需要批量带入时用「点表导入」上传 CSV</em></div></li>
-              <li><b>3</b><div><strong>启动调试</strong><em>点顶部「开始调试」采数，报文与告警在下方日志里查看</em></div></li>
+              <li><b>3</b><div><strong>查看采集</strong><em>保存配置后网关自动采集；顶部可暂停/恢复采集，需要冻结界面时用「实时刷新」开关，报文与告警在下方日志里查看</em></div></li>
             </ol>
             <div class="de-acts">
               <button class="empty-act" id="devEmptyAct" type="button" data-dn></button>
@@ -1296,7 +1299,7 @@
                 <button class="drawer-act" id="drawerPrev" type="button" title="上一条点位（Alt+↑）">上一条</button>
                 <span class="drawer-idx" id="drawerIdx" title="当前点位序号">—</span>
                 <button class="drawer-act" id="drawerNext" type="button" title="下一条点位（Alt+↓）">下一条</button>
-                <button class="drawer-act" id="drawerRead" type="button" title="立即向网关读取当前选中点位的实时值" hidden><svg class="icon"><use href="#i-activity"/></svg>读取</button>
+                <button class="drawer-act" id="drawerRead" type="button" title="立即向网关读取当前选中点位的实时值（默认展示缓存值；仅点击时发起现场采集，会占用一次南向总线事务）" hidden><svg class="icon"><use href="#i-activity"/></svg>读取</button>
                 <button class="drawer-act" id="drawerWrite" type="button" title="向网关写入当前选中点位的值" hidden><svg class="icon"><use href="#i-upload"/></svg>写值</button>
                 <button class="drawer-act" id="drawerHistory" type="button" title="查看当前测点的历史曲线"><svg class="icon"><use href="#i-history"/></svg>历史</button>
               </div>
@@ -1604,7 +1607,7 @@
   </section>
 
   <footer class="status">
-    <span><span class="s-dot"></span><span id="statusText">就绪 · 调试中</span></span>
+    <span><span class="s-dot"></span><span id="statusText">就绪 · 采集中</span></span>
     <span>工程：Demo_W10</span>
     <span><span class="s-dot gw-legend-green"></span><span id="stOnline">设备在线 —</span></span>
     <span id="stScale">通道 — · 设备 — · 测点 —</span>
@@ -1707,7 +1710,10 @@
       <div class="pt-write-list" id="ptWriteList"></div>
       <div class="modal-grid gw-mt10">
         <div class="fld"><label>操作人（写入审计）</label><input id="ptWriteOperator" value="web-ui" maxlength="32" placeholder="如 运维张工" /></div>
-        <div class="fld"><div class="fp-hint">写后读回校验由点位属性「写入后读回校验」配置决定，由后端执行并在回执中返回读回值与是否一致。</div></div>
+        <div class="fld"><label>写后读回校验（可选）</label>
+          <label class="gw-flex-only"><input type="checkbox" id="ptWriteVerify" /> 写入成功后额外批量读回校验（会多占用一次总线读事务）</label>
+          <div class="fp-hint">默认关闭以减少对采集总线的占用；仅关键写入勾选。点位属性已配置 verify_readback 时后端仍会校验并在回执中返回读回值。</div>
+        </div>
       </div>
       <div class="pt-write-result" id="ptWriteResult"></div>
     </div>

@@ -79,7 +79,7 @@ function syncDevEmptyAction(){
   const ttl = $('#devEmptyTitle'), hint = $('#devEmptyHint');
   if(ttl) ttl.textContent = noDrv ? '还没有采集链路' : '尚未选择设备';
   if(hint) hint.textContent = noDrv
-    ? '一次新建驱动 + 通道 + 设备，配好后继续添加测点即可开始调试'
+    ? '一次新建驱动 + 通道 + 设备，配好测点并保存后网关会自动采集'
     : '按下面三步开始，或直接从左侧「驱动与设备」点一台设备';
   if(!$('.points').classList.contains('no-device')){ b.style.display = 'none'; return; }
   if(wbLayout && wbLayout.chHidden){

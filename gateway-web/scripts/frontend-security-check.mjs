@@ -4114,6 +4114,40 @@ check('模板点位参数：倍率与偏移量分列编辑，导入保留 offset
   assert.ok(tpl.includes('const offN = Number(p.offset)'), '模板导入归一化未保留 offset');
 });
 
+check('调试读减负（A1-A5）：默认缓存值、防抖限流、批量读、按需写后校验、总线负载提示', () => {
+  const html = fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');
+  const ops = read('live-bridge-ops.js');
+  const st = read('live-bridge-state.js');
+  assert.ok(html.includes('id="batchReadItem"'), '缺少批量读取入口');
+  assert.ok(html.includes('id="ptWriteVerify"') && !html.includes('id="ptWriteVerify" checked'), '写弹窗缺少默认关闭的写后校验开关');
+  assert.ok(html.includes('仅点击时发起现场采集'), '读取按钮未说明默认缓存值/点击才读');
+  assert.ok(st.includes('debugRead') && st.includes('busLoadCache'), '状态缺少调试读限流/总线负载缓存');
+  assert.ok(ops.includes('const READ_MIN_INTERVAL_MS = 1000;') && ops.includes('function enqueueDebugRead'), '缺少同总线单飞与 1s 最小间隔限流');
+  assert.ok(ops.includes('function doLiveBatchRead') && ops.includes('GwApi.readPoints(ids)'), '缺少批量立即读取（POST /api/point-tools/read）');
+  assert.ok(ops.includes('const verifyOn = !!(verifyEl && verifyEl.checked)') && ops.includes('if(verifyOn){'), '写后校验未按勾选按需触发');
+  assert.ok(ops.includes('getBusLoadCached') && ops.includes('busLoadTip') && ops.includes('HIGH_BUS_LOAD_PCT = 60'), '缺少总线负载提示');
+  const dpStart = ops.indexOf('function doLivePointRead(');
+  const dpEnd = ops.indexOf('function doLiveBatchRead(', dpStart);
+  const dp = ops.slice(dpStart, dpEnd);
+  assert.ok(dpStart > 0 && dp.includes('enqueueDebugRead') && !dp.includes('GwApi.readPoint'), '立即读取未走限流队列');
+});
+
+check('采集/监控交互（方案A）：暂停/恢复采集 + 实时刷新视图开关，不新增“开始采集”', () => {
+  const html = fs.readFileSync(path.resolve(HERE, '..', 'workbench-ui.html'), 'utf8');
+  const rl = read('runtime-log.js');
+  const lbm = read('live-bridge-model.js');
+  assert.ok(!html.includes('开始调试') && !html.includes('停止调试'), '页面仍残留“开始调试/停止调试”文案');
+  assert.ok(!html.includes('开始采集'), '不应新增“开始采集”主按钮');
+  assert.ok(html.includes('id="collectStatePill"') && html.includes('id="btnLiveRefresh"'), '缺少采集状态胶囊或实时刷新开关');
+  assert.ok(html.includes('id="btnStopText">暂停采集<') && html.includes('id="btnCollectText">恢复采集<'), '采集控制按钮文案未改为暂停/恢复采集');
+  assert.ok(rl.includes("const runtime = { conn: true, collect: true, refresh: true };"), '运行态缺少 refresh 维度');
+  assert.ok(rl.includes('function setLiveRefresh(on)') && rl.includes('GwLiveBridge.refreshStatus'), '缺少实时刷新开关实现');
+  assert.ok(rl.includes('function applyRuntimeButtons()') && rl.includes("pill.textContent = live ? '采集运行中'"), '缺少采集状态/按钮联动');
+  assert.ok(rl.includes('采集已暂停') && rl.includes('实时刷新已暂停'), '状态栏未区分采集暂停与实时刷新暂停');
+  assert.ok(lbm.includes('runtime.refresh === false') && lbm.includes('pendingRealtime') && lbm.includes('function flushRealtime()'), '实时刷新暂停未冻结实时推送或缺少恢复补应用');
+  assert.ok(lbm.includes('if(frozen){') && lbm.includes('applyRuntimeButtons'), '界面冻结时未保留采集状态/按钮同步');
+});
+
 if (process.exitCode) {
   console.error(`\nFRONTEND SECURITY CHECK FAILED (${passed} passed)`);
 } else {

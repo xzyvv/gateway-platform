@@ -51,7 +51,7 @@
     else if(formula && !formulaPresetReversible(formula)) blockReason = '该点位使用了自定义计算公式，无法反推原始值，不支持写入';
     else if(p.perm !== 'rw' && p.perm !== 'w') blockReason = '该测点为只读点位，后端写入白名单不允许写入';
     return {
-      pid: pid, devKey: devKey, name: asText(p.name || pid), addr: asText(p.addr || '—'),
+      pid: pid, devKey: devKey, bus: asText(meta.chId || ''), name: asText(p.name || pid), addr: asText(p.addr || '—'),
       type: asText(p.type || '—'), reg: asText(p.reg || '—'),
       cur: asText(p.val === undefined ? '—' : p.val),
       unit: (p.unit && p.unit !== '—') ? asText(p.unit) : '',
@@ -92,9 +92,22 @@
     if(subBtn){ subBtn.disabled = false; subBtn.textContent = '确认写入'; }
     state.writeTargets = writable;
     document.getElementById('ptWriteTitle').textContent = writable.length > 1 ? ('批量写入点位（' + writable.length + ' 个）') : '写入点位';
+    const verifyEl = document.getElementById('ptWriteVerify');
+    if(verifyEl) verifyEl.checked = false;
     const note = document.getElementById('ptWriteNote');
-    if(note) note.textContent = '向网关下发真实写入（POST /api/point-tools/write）；写值受后端可写白名单与 write_min / write_max 范围约束。'
-      + (writable.length > 1 ? ' 批写逐条独立生效、失败不回滚，结果见下方逐条回执。' : '');
+    const baseNote = '向网关下发真实写入（POST /api/point-tools/write）；写值受后端可写白名单与 write_min / write_max 范围约束。'
+      + (writable.length > 1 ? ' 批写逐条独立生效、失败不回滚，结果见下方逐条回执。' : '')
+      + ' 写后校验默认关闭，勾选后才会额外批量读回一次（占用总线）。';
+    if(note) note.textContent = baseNote;
+    /* A5：展示所选点位所在总线的当前负载；偏高时提示优先看缓存值/历史 */
+    const writeBuses = Array.from(new Set(writable.map(t => t.bus).filter(Boolean)));
+    if(writeBuses.length){
+      getBusLoadCached().then(list => {
+        if(!modal.classList.contains('open')) return;
+        const tip = busLoadTip(list, writeBuses);
+        if(note && tip) note.textContent = baseNote + ' ' + tip;
+      }).catch(() => {});
+    }
     listDiv.innerHTML = writable.map((t, idx) => {
       const ti = writeTypeInfo(t.dataType);
       const typeRange = ti ? (ti.label + ': ' + ti.min + ' ~ ' + ti.max) : '';
@@ -179,6 +192,169 @@
       pt.qr = readErrorReason(res);
     }
   }
+  /* ---------- A1-A5：调试读防抖限流 / 批量读 / 总线负载提示 ---------- */
+  const READ_MIN_INTERVAL_MS = 1000;
+  const HIGH_BUS_LOAD_PCT = 60;
+  const BUS_LOAD_TTL_MS = 5000;
+
+  function debugReadState(){
+    if(!state.debugRead) state.debugRead = { running: null, queue: [], timer: 0, lastStartAt: new Map() };
+    if(!Array.isArray(state.debugRead.queue)) state.debugRead.queue = [];
+    if(!(state.debugRead.lastStartAt instanceof Map)) state.debugRead.lastStartAt = new Map();
+    return state.debugRead;
+  }
+  function busOfDevice(devKey){
+    const meta = deviceMeta[devKey] || {};
+    return asText(meta.chId || '');
+  }
+  function busLoadOf(list, bus){
+    if(!Array.isArray(list) || !bus) return null;
+    return list.find(x => x && asText(x.bus) === asText(bus)) || null;
+  }
+  async function getBusLoadCached(force){
+    if(!state.busLoadCache) state.busLoadCache = { at: 0, list: null, loading: null };
+    const cache = state.busLoadCache;
+    const now = Date.now();
+    if(!force && Array.isArray(cache.list) && (now - cache.at) < BUS_LOAD_TTL_MS) return cache.list;
+    if(cache.loading) return cache.loading;
+    cache.loading = GwApi.getBusLoad().then(list => {
+      state.busLoadCache = { at: Date.now(), list: Array.isArray(list) ? list : [], loading: null };
+      return state.busLoadCache.list;
+    }).catch(() => {
+      cache.loading = null;
+      return Array.isArray(cache.list) ? cache.list : [];
+    });
+    return cache.loading;
+  }
+  function busLoadBrief(list, bus){
+    const item = busLoadOf(list, bus);
+    if(!item || item.utilization === null || item.utilization === undefined) return null;
+    const pct = Math.round(Number(item.utilization));
+    if(!isFinite(pct)) return null;
+    return { pct: pct, high: pct >= HIGH_BUS_LOAD_PCT, text: '总线 ' + asText(bus) + ' 负载约 ' + pct + '%' };
+  }
+  function busLoadTip(list, buses){
+    const parts = [];
+    let high = false;
+    (buses || []).forEach(b => {
+      const brief = busLoadBrief(list, b);
+      if(!brief) return;
+      parts.push(brief.text);
+      if(brief.high) high = true;
+    });
+    if(!parts.length) return '';
+    return parts.join('；') + (high ? '（负载偏高，立即读写会与采集争用总线时隙，建议优先查看缓存值/历史）' : '');
+  }
+  function debugReadBuses(req){
+    if(!req) return [];
+    if(req.kind === 'batch') return req.buses || [];
+    return req.bus ? [req.bus] : [];
+  }
+  /* 入队：同总线同时仅 1 个调试读、两次真实读取间隔 >=1s、连续点击合并为最后一次 */
+  function enqueueDebugRead(req){
+    const L = debugReadState();
+    const buses = debugReadBuses(req);
+    let coalesced = false;
+    for(let i = L.queue.length - 1; i >= 0; i--){
+      const q = L.queue[i];
+      const qb = debugReadBuses(q);
+      const overlap = qb.some(b => buses.indexOf(b) >= 0);
+      if(overlap || (req.kind === 'batch' && q.kind === 'batch')){
+        L.queue.splice(i, 1);
+        coalesced = true;
+      }
+    }
+    if(L.running){
+      const rb = debugReadBuses(L.running);
+      if(rb.some(b => buses.indexOf(b) >= 0)) coalesced = true;
+    }
+    L.queue.push(req);
+    if(coalesced && typeof toast === 'function'){
+      toast('已合并为最新一次读取（同一总线同时仅 1 个调试读，最小间隔 ' + (READ_MIN_INTERVAL_MS / 1000) + 's）');
+    }
+    pumpDebugReads();
+  }
+  function pumpDebugReads(){
+    const L = debugReadState();
+    if(L.running || !L.queue.length) return;
+    if(L.timer){ clearTimeout(L.timer); L.timer = 0; }
+    const head = L.queue[0];
+    const now = Date.now();
+    let wait = 0;
+    debugReadBuses(head).forEach(b => {
+      const last = L.lastStartAt.get(b) || 0;
+      const remain = READ_MIN_INTERVAL_MS - (now - last);
+      if(remain > wait) wait = remain;
+    });
+    if(wait > 0){
+      L.timer = setTimeout(() => { L.timer = 0; pumpDebugReads(); }, wait);
+      return;
+    }
+    L.queue.shift();
+    const startedAt = Date.now();
+    debugReadBuses(head).forEach(b => L.lastStartAt.set(b, startedAt));
+    L.running = head;
+    const done = () => {
+      L.running = null;
+      pumpDebugReads();
+    };
+    const run = head.kind === 'batch' ? runDebugBatchRead(head) : runDebugSingleRead(head);
+    Promise.resolve(run).catch(err => {
+      if(typeof toast === 'function') toast('读取失败：' + ((err && err.message) || '未知错误'));
+    }).then(done, done);
+  }
+  async function runDebugSingleRead(req){
+    const pid = req.pid;
+    const p = req.point || {};
+    try{
+      const [res, loadList] = await Promise.all([
+        GwApi.readPoint(pid),
+        getBusLoadCached().catch(() => null)
+      ]);
+      if(res && res.status === 'ok'){
+        updateModelPointFromRead(pid, res);
+        const unit = (p.unit && p.unit !== '—') ? (' ' + p.unit) : '';
+        const tip = busLoadTip(loadList, [req.bus]);
+        if(typeof toast === 'function') toast('读取成功：' + (p.name || pid) + ' = ' + fmtVal(res.value) + unit + '（质量 ' + asText(res.quality || 'good') + '）' + (tip ? '；' + tip : ''));
+      }else{
+        updateModelPointFromRead(pid, res);
+        const catHint = (res && res.category === 'device') ? '，请检查设备与总线链路'
+          : ((res && res.category === 'client') ? '，请检查点位配置'
+          : ((res && res.category === 'server') ? '，请查看网关运行日志' : ''));
+        const retryHint = (res && res.retryable === true) ? '（可重试）' : '';
+        if(typeof toast === 'function') toast('读取失败：' + (asText(res && res.error) || '未知错误') + catHint + retryHint);
+      }
+    }catch(err){
+      if(typeof toast === 'function') toast('读取失败：' + ((err && err.message) || '未知错误'));
+    }finally{
+      if(typeof applyPointRuntime === 'function') applyPointRuntime();
+      try{ await refreshStatus(); }catch(e){}
+    }
+  }
+  async function runDebugBatchRead(req){
+    const ids = req.ids || [];
+    try{
+      const [rb, loadList] = await Promise.all([
+        GwApi.readPoints(ids),
+        getBusLoadCached().catch(() => null)
+      ]);
+      const list = (rb && Array.isArray(rb.results)) ? rb.results : [];
+      let okN = 0;
+      let failN = 0;
+      list.forEach(item => {
+        if(!item) return;
+        updateModelPointFromRead(asText(item.point_id), item);
+        if(item.status === 'ok') okN++; else failN++;
+      });
+      const tip = busLoadTip(loadList, req.buses || []);
+      if(typeof toast === 'function') toast('批量读取完成：成功 ' + okN + ' 条' + (failN ? '，失败 ' + failN + ' 条' : '') + '（共 ' + ids.length + ' 个测点）' + (tip ? '；' + tip : ''));
+    }catch(err){
+      if(typeof toast === 'function') toast('批量读取失败：' + ((err && err.message) || '未知错误'));
+    }finally{
+      if(typeof applyPointRuntime === 'function') applyPointRuntime();
+      try{ await refreshStatus(); }catch(e){}
+    }
+  }
   /* 幂等键只与「本次写入内容（有序 writes）+ operator」绑定：
      相同内容重试复用同一个 key（服务端对已生效/结果未知的响应做重放，避免重复下发）；
      内容或操作人变了自动换新 key；明确成功后清空，下一次显式写入视为新动作。 */
@@ -203,6 +379,8 @@
     const gen = state.writeGen;
     const btn = document.getElementById('ptWriteSubmit');
     const resDiv = document.getElementById('ptWriteResult');
+    const verifyEl = document.getElementById('ptWriteVerify');
+    const verifyOn = !!(verifyEl && verifyEl.checked);
     if(btn && btn.disabled) return;
     const writes = [];
     for(let i = 0; i < targets.length; i++){
@@ -246,6 +424,39 @@
         const hit = results.find(r => r && (asText(r.point_id) === t.pid));
         return hit || { point_id: t.pid, status: 'error', outcome: 'failed', error: '后端未返回该点位结果' };
       });
+      /* A4：写后校验按需开启——仅勾选时对成功点位做一次批量读回（默认不额外占用总线） */
+      let verifyNote = '';
+      if(verifyOn){
+        const okIds = resultItems.filter(x => x && x.status === 'ok').map(x => asText(x.point_id)).filter(Boolean);
+        if(okIds.length){
+          try{
+            const rb = await GwApi.readPoints(okIds);
+            if(gen !== state.writeGen) return;
+            const rlist = (rb && Array.isArray(rb.results)) ? rb.results : [];
+            const byId = new Map(rlist.map(r => [asText(r && r.point_id), r]));
+            resultItems = resultItems.map((it, idx) => {
+              if(!it || it.status !== 'ok') return it;
+              const hit = byId.get(asText(it.point_id));
+              if(!hit) return it;
+              const t = targets[idx] || {};
+              if(hit.status === 'ok'){
+                const target = Number(t.writeValue);
+                const back = Number(hit.value);
+                const consistent = isFinite(target) && isFinite(back)
+                  && Math.abs(back - target) <= Math.max(1e-9, Math.abs(target) * 1e-9);
+                return Object.assign({}, it, { readback: hit.value, verified: consistent });
+              }
+              return Object.assign({}, it, {
+                readback: null,
+                verified: false,
+                error: (it.error ? it.error + '；' : '') + '写后读回失败：' + asText(hit.error || '未知错误')
+              });
+            });
+          }catch(rbErr){
+            verifyNote = '写后读回校验失败：' + ((rbErr && rbErr.message) || '未知错误');
+          }
+        }
+      }
       const okN = res && typeof res.succeeded === 'number' ? res.succeeded : resultItems.filter(x => x.status === 'ok').length;
       const failN = res && typeof res.failed === 'number' ? res.failed : (resultItems.length - okN);
       const uncN = res && typeof res.uncertain === 'number' ? res.uncertain : 0;
@@ -257,6 +468,7 @@
         + (failN ? `，未确认 ${failN} 条` : '') + (uncN ? `（其中结果未知 ${uncN} 条，禁止盲目重试，请先读回核实）` : '')
         + (verifyN || verifyFailN ? `，写后校验通过 ${verifyN} 条` + (verifyFailN ? `、未通过 ${verifyFailN} 条` : '') : '')
         + (res && res.retryable === true ? '，本次可安全重试' : '') + '</div>'
+        + (verifyNote ? `<div class="modal-note gw-notice-warn">${escText(verifyNote)}</div>` : '')
         + '<div class="pt-table-wrap"><table class="pt-table"><thead><tr><th>点位</th><th>目标值</th><th>结果</th><th>质量</th><th>读回值</th><th>写后校验</th><th>说明</th></tr></thead><tbody>'
         + targets.map((t, i) => writeResultRowHtml(t, resultItems[i])).join('')
         + '</tbody></table></div>';
@@ -304,34 +516,46 @@
     if(!sel){ if(typeof toast === 'function') toast('请先在点位表中选中一个可写测点'); return; }
     openPointWriteModal([writeTargetOf(sel.devKey, sel.p)]);
   }
-  async function doLivePointRead(btn){
+  /* A1：默认展示缓存值/历史，仅点击“读取”时才发起现场读取；A2：经统一限流队列防抖/合并 */
+  function doLivePointRead(btn){
     if(!isLive()){ if(typeof toast === 'function') toast('立即读取仅在实时模式可用'); return; }
     const sel = selectedPointRow();
     if(!sel){ if(typeof toast === 'function') toast('请先在点位表中选中一个测点'); return; }
     const p = sel.p;
-    if(btn && btn.disabled) return;
-    if(btn) btn.disabled = true;
-    try{
-      const res = await GwApi.readPoint(p.pid);
-      if(res && res.status === 'ok'){
-        updateModelPointFromRead(p.pid, res);
-        const unit = (p.unit && p.unit !== '—') ? (' ' + p.unit) : '';
-        if(typeof toast === 'function') toast('读取成功：' + p.name + ' = ' + fmtVal(res.value) + unit + '（质量 ' + asText(res.quality || 'good') + '）');
-      }else{
-        updateModelPointFromRead(p.pid, res);
-        const catHint = (res && res.category === 'device') ? '，请检查设备与总线链路'
-          : ((res && res.category === 'client') ? '，请检查点位配置'
-          : ((res && res.category === 'server') ? '，请查看网关运行日志' : ''));
-        const retryHint = (res && res.retryable === true) ? '（可重试）' : '';
-        if(typeof toast === 'function') toast('读取失败：' + (asText(res && res.error) || '未知错误') + catHint + retryHint);
-      }
-      if(typeof applyPointRuntime === 'function') applyPointRuntime();
-      await refreshStatus();
-    }catch(err){
-      if(typeof toast === 'function') toast('读取失败：' + ((err && err.message) || '未知错误'));
-    }finally{
-      if(btn) btn.disabled = false;
+    enqueueDebugRead({
+      kind: 'single',
+      pid: asText(p.pid),
+      bus: busOfDevice(sel.devKey),
+      point: p,
+      btn: btn
+    });
+  }
+  /* A3：批量立即读取勾选测点（POST /api/point-tools/read，按总线合并事务，少用逐点读） */
+  function doLiveBatchRead(btn){
+    if(!isLive()){ if(typeof toast === 'function') toast('批量读取仅在实时模式可用'); return; }
+    const selDev = (document.querySelector('#tree .tree-row.dev.sel') || {}).dataset;
+    let targets = [];
+    if(selDev && selDev.dev && typeof pointSelectedObjects === 'function'){
+      try{ targets = pointSelectedObjects(selDev.dev) || []; }catch(e){ targets = []; }
     }
+    const ids = [];
+    const seen = new Set();
+    targets.forEach(p => {
+      if(!p || p.virt || p._vp) return;
+      const id = asText(p.pid);
+      if(id && !seen.has(id)){ seen.add(id); ids.push(id); }
+    });
+    if(!ids.length){
+      if(typeof toast === 'function') toast('请先在点位表中勾选要读取的测点（批量读取按总线合并事务，比逐点读取更省总线时隙）');
+      return;
+    }
+    const bus = (selDev && selDev.dev) ? busOfDevice(selDev.dev) : '';
+    enqueueDebugRead({
+      kind: 'batch',
+      ids: ids,
+      buses: bus ? [bus] : [],
+      btn: btn
+    });
   }
   function setupWriteModal(){
     if(state.writeBound || typeof document === 'undefined') return;
@@ -600,7 +824,8 @@
     };
     add('drawerWrite', () => doLivePointWrite(), '打开写值弹窗，向网关写入当前选中点位的值（POST /api/point-tools/write）', true);
     add('pointWriteItem', () => doLivePointWrite(), '打开写值弹窗，向网关写入当前选中点位的值（POST /api/point-tools/write）', true);
-    add('drawerRead', () => doLivePointRead(document.getElementById('drawerRead')), '立即读取当前选中点位的实时值（GET /api/points/:id/read，会真实发起一次现场采集）', true);
+    add('drawerRead', () => doLivePointRead(document.getElementById('drawerRead')), '立即读取当前选中点位的实时值（默认展示缓存值；仅点击时发起现场采集，会占用一次南向总线事务；同总线同时 1 个、最小间隔 1s）', true);
+    add('batchReadItem', () => doLiveBatchRead(document.getElementById('batchReadItem')), '批量立即读取勾选测点（POST /api/point-tools/read，一次按总线合并事务，比逐点读取更省总线时隙）', true);
     add('batchWriteItem', () => {
       const selDev = (document.querySelector('#tree .tree-row.dev.sel') || {}).dataset;
       let targets = [];
@@ -676,5 +901,5 @@
 
   /* ---------- Step 5：总线采集暂停 / 恢复（映射连接 / 开始调试 / 停止调试按钮） ---------- */
 
-  window.__GwLiveOps = { escText, selectedPointRow, writeTargetOf, openPointWriteModal, closePointWriteModal, writeOutcomeText, writeResultRowHtml, updateModelPointFromRead, writeRequestSig, pendingWriteKey, releaseWritePending, submitPointWrite, doLivePointWrite, doLivePointRead, setupWriteModal, openTrashModal, closeTrashModal, loadTrashList, openToolsModal, closeToolsModal, doFindReplaceSearch, toolsCheckedEntries, toolsCheckedIdsWithTable, doFindReplaceApply, doOffsetApply, doCloneApply, saveVirtualPoint, deleteVirtualPoints, setupLiveWrite, openAuditModal, closeAuditModal, runAuditQuery, setupAuditModal };
+  window.__GwLiveOps = { escText, selectedPointRow, writeTargetOf, openPointWriteModal, closePointWriteModal, writeOutcomeText, writeResultRowHtml, updateModelPointFromRead, getBusLoadCached, busLoadTip, debugReadState, enqueueDebugRead, doLivePointWrite, doLivePointRead, doLiveBatchRead, setupWriteModal, openTrashModal, closeTrashModal, loadTrashList, openToolsModal, closeToolsModal, doFindReplaceSearch, toolsCheckedEntries, toolsCheckedIdsWithTable, doFindReplaceApply, doOffsetApply, doCloneApply, saveVirtualPoint, deleteVirtualPoints, setupLiveWrite, openAuditModal, closeAuditModal, runAuditQuery, setupAuditModal, writeRequestSig, pendingWriteKey, releaseWritePending, submitPointWrite };
 })();

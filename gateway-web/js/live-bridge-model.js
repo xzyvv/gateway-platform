@@ -4,6 +4,8 @@
   if(typeof GwApi === 'undefined') return;
   const state = window.__GwLiveState;
   const POLL_MS = 10000;
+  /* 实时刷新暂停期间按 point_id 暂存最新一批推送，恢复时一次性补应用（只保留每点最新值） */
+  const pendingRealtime = new Map();
   const { isLive, sessionValid, asText, protocolLabel, protocolCode, isNativeProtocolCode, canonByteOrder, fallbackLabel, parityLabel, mapType, regOf, fmtVal, mapQuality, mapReason, mapPoint } = window.__GwLiveMap;
   /* 仍留在主文件的跨模块钩子：模型组只负责模型构建与展示，不反向持有主文件实现 */
   function applyPausedBuses(list){ return window.__GwLiveHooks.applyPausedBuses(list); }
@@ -650,6 +652,13 @@
 
   function applyRealtime(list){
     if(!Array.isArray(list)) return;
+    /* 实时刷新已暂停：仅缓存每点最新值，不刷新界面（网关采集/历史/告警/北向不受影响） */
+    if(typeof runtime !== 'undefined' && runtime.refresh === false){
+      list.forEach(dp => {
+        if(dp && dp.point_id) pendingRealtime.set(String(dp.point_id), dp);
+      });
+      return;
+    }
     let touched = false;
     const touchedPids = new Set();
     const touchedDevs = new Set();
@@ -707,6 +716,14 @@
         }, 3000);
       }
     }
+  }
+
+  /* 恢复实时刷新时调用：把冻结期间缓存的最新实时值一次性应用到界面 */
+  function flushRealtime(){
+    if(!pendingRealtime.size) return;
+    const list = Array.from(pendingRealtime.values());
+    pendingRealtime.clear();
+    applyRealtime(list);
   }
 
   function ensureBadge(){
@@ -769,6 +786,7 @@
   async function refreshStatus(){
     if(!isLive() || !GwApi.isAuthenticated) return;
     if(document && document.visibilityState === 'hidden') return;
+    const frozen = typeof runtime !== 'undefined' && runtime.refresh === false;
     const gen = state.sessionGen;
     try{
       const [s, paused, alarmSnap, currentSnap] = await Promise.all([
@@ -778,12 +796,17 @@
         GwApi.getActiveAlarms(50).catch(() => null)
       ]);
       if(!sessionValid(gen)) return;
+      if(paused && Array.isArray(paused.paused_buses)) applyPausedBuses(paused.paused_buses);
+      if(frozen){
+        /* 界面冻结：只同步采集暂停状态与按钮，不刷新点位/概览/告警显示；恢复刷新时会立即补一次 */
+        if(typeof applyRuntimeButtons === 'function') applyRuntimeButtons();
+        return;
+      }
       state.status = s || {};
       if(alarmSnap || currentSnap || state.alarmCache){
         state.alarmCache = mergeAlarmSnap(state.alarmCache, alarmSnap, currentSnap);
         if(typeof invalidateAlarmTrigCache === 'function') invalidateAlarmTrigCache();
       }
-      if(paused && Array.isArray(paused.paused_buses)) applyPausedBuses(paused.paused_buses);
       const offlineChanged = applyStatus(state.status, true);
       if(offlineChanged){
         /* 只就地刷新设备行圆点/离线文案与计数，不整树重建 + 模拟点击：
@@ -803,5 +826,5 @@
       /* 401 由登录层接管；其它网络抖动保持上一份数据，不打断界面 */
     }
   }
-  window.__GwLiveModel = { clearModels, ensureChannel, minIntervalSeconds, buildChannels, registerDevice, deviceOfflineOf, applyStatus, syncOfflineViews, rebuildPointIndex, applyTemplates, applySystem, absSrcOfPoint, parseAbsSrc, findPointByAbsSrc, findPointAnywhere, backendFormulaToFront, frontFormulaToBackend, virtualToFrontPoint, applyVirtualPoints, buildModel, invalidateCaches, renderCurrentPage, rerender, applyRealtime, ensureBadge, setBadge, connectRealtime, stopPolling, startPolling, refreshStatus };
+  window.__GwLiveModel = { clearModels, ensureChannel, minIntervalSeconds, buildChannels, registerDevice, deviceOfflineOf, applyStatus, syncOfflineViews, rebuildPointIndex, applyTemplates, applySystem, absSrcOfPoint, parseAbsSrc, findPointByAbsSrc, findPointAnywhere, backendFormulaToFront, frontFormulaToBackend, virtualToFrontPoint, applyVirtualPoints, buildModel, invalidateCaches, renderCurrentPage, rerender, applyRealtime, flushRealtime, ensureBadge, setBadge, connectRealtime, stopPolling, startPolling, refreshStatus };
 })();

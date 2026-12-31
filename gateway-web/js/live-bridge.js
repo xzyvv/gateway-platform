@@ -80,16 +80,16 @@
         for(const name of paused) await GwApi.resumeBus(name);
         const fresh = await GwApi.getPausedBuses().catch(() => null);
         applyPausedBuses((fresh && fresh.paused_buses) || []);
-        if(typeof logRuntimeEvent === 'function') logRuntimeEvent('info', '实时模式：已恢复总线采集（resume）');
-        if(typeof toast === 'function') toast('已恢复总线采集（实时模式映射为 resume 总线）');
+        if(typeof logRuntimeEvent === 'function') logRuntimeEvent('info', '已恢复总线采集（resume）');
+        if(typeof toast === 'function') toast('已恢复采集（全部暂停总线已恢复）');
       }else if(action === 'stop'){
         for(const name of buses){
           if(!state.pausedBuses.has(name)) await GwApi.pauseBus(name);
         }
         const fresh = await GwApi.getPausedBuses().catch(() => null);
         applyPausedBuses((fresh && fresh.paused_buses) || Array.from(state.pausedBuses));
-        if(typeof logRuntimeEvent === 'function') logRuntimeEvent('warn', '实时模式：已暂停全部总线采集（pause）');
-        if(typeof toast === 'function') toast('已暂停全部总线采集（实时模式映射为 pause 总线）');
+        if(typeof logRuntimeEvent === 'function') logRuntimeEvent('warn', '已暂停全部总线采集（pause）');
+        if(typeof toast === 'function') toast('已暂停采集（全部总线已暂停）');
       }
       await refreshStatus();
     }catch(err){

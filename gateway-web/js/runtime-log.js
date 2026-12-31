@@ -1,10 +1,10 @@
-/* ===== 运行态：通道连接 / 调试开关（顶部快捷键栏「连接 / 开始调试 / 停止调试」） =====
-   这三个按钮此前是 data-toast 空壳（点了只弹提示，通道圆点、状态栏、点位实时值纹丝不动）；
-   现改为真实运行态，两个维度分别独立：
+/* ===== 运行态：通道连接 / 采集状态 / 界面实时刷新（顶部快捷键栏） =====
+   三个维度彼此独立：
      conn    = 通道是否已连接 → 通道树圆点、概览页「通道已连接 x/y」、状态栏文案与指示灯；
-     collect = 是否正在调试 → 状态栏文案、点位表「数值 / 质量戳」两列的实时值。
-   初始值与改前视觉一致：通道已连接、调试中（状态栏原本就写着「就绪 · 调试中」）。 */
-const runtime = { conn: true, collect: true };
+     collect = 网关采集是否运行（实时模式映射为总线 pause/resume）→ 状态栏文案、点位表「数值 / 质量戳」；
+     refresh = 界面是否实时刷新（纯前端视图开关）→ 仅冻结表格/曲线显示，不影响网关采集、历史、告警与北向。
+   初始值：通道已连接、采集中、实时刷新开启。 */
+const runtime = { conn: true, collect: true, refresh: true };
 /* 通道连接状态 → 通道树圆点（.dot.ok = 已连接，概览页按此统计「通道已连接 x/y」） */
 function applyChannelConn(){
   $$('#tree .tree-row.ch').forEach(row => {
@@ -52,9 +52,10 @@ function applyPointRuntime(pids){
 function syncRuntimeStatus(){
   const t = $('#statusText');
   if(!t) return;
+  const refreshTxt = runtime.refresh === false ? ' · 实时刷新已暂停' : '';
   t.textContent = runtime.conn
-    ? (runtime.collect ? '就绪 · 已连接 · 调试中' : '就绪 · 已连接 · 调试已停止')
-    : '未连接 · 调试已停止';
+    ? (runtime.collect ? ('就绪 · 已连接 · 采集中' + refreshTxt) : ('就绪 · 已连接 · 采集已暂停' + refreshTxt))
+    : '未连接 · 采集已暂停';
   const dot = t.previousElementSibling;
   if(dot) dot.style.background = runtime.conn ? (runtime.collect ? '#34D399' : '#F59E0B') : '#94A3B8';
 }
@@ -63,7 +64,7 @@ function runtimeIsLive(){
   return typeof GwLiveBridge !== 'undefined' && GwLiveBridge.isLive && GwLiveBridge.isLive();
 }
 function applyRuntimeButtons(){
-  const bConn = $('#btnConnect'), bCol = $('#btnCollect'), bStop = $('#btnStop');
+  const bConn = $('#btnConnect'), bCol = $('#btnCollect'), bStop = $('#btnStop'), bRef = $('#btnLiveRefresh');
   const live = runtimeIsLive();
   if(bConn){
     bConn.classList.toggle('on', runtime.conn);
@@ -77,18 +78,57 @@ function applyRuntimeButtons(){
       ? '实时模式：通道连接由网关采集引擎自动管理，不支持手动断开 / 连接'
       : (runtime.conn ? '断开全部通道连接' : '连接全部启用通道');
   }
+  /* 采集控制：运行中只显示「暂停采集」，暂停时只显示「恢复采集」，避免两个按钮同时占位 */
   if(bCol){
-    bCol.disabled = runtime.collect || !runtime.conn;
-    bCol.classList.toggle('on', runtime.collect);
+    const showResume = !runtime.collect && runtime.conn;
+    bCol.hidden = !showResume;
+    bCol.disabled = !showResume;
+    bCol.classList.toggle('on', showResume);
+    const tx = $('#btnCollectText');
+    if(tx) tx.textContent = '恢复采集';
     bCol.title = !runtime.conn ? '请先连接通道'
-      : (live ? (runtime.collect ? '全部总线采集中' : '恢复被暂停的总线采集（映射为 resume 总线）')
-        : (runtime.collect ? '正在调试' : '开始调试'));
+      : (live ? '恢复全部已暂停的总线采集（POST /api/buses/:name/resume）' : '恢复采集（演示模式本地状态）');
   }
   if(bStop){
-    bStop.disabled = !runtime.collect;
-    bStop.title = live
-      ? (runtime.collect ? '暂停全部总线采集（映射为 pause 总线）' : '全部总线已暂停')
-      : (runtime.collect ? '停止调试' : '当前未在调试');
+    const showPause = runtime.collect && runtime.conn;
+    bStop.hidden = !showPause;
+    bStop.disabled = !showPause;
+    const tx = $('#btnStopText');
+    if(tx) tx.textContent = '暂停采集';
+    bStop.title = !runtime.conn ? '请先连接通道'
+      : (live ? '暂停全部总线采集（POST /api/buses/:name/pause）；暂停期间不采集、不写历史，调试工具可独占总线' : '暂停采集（演示模式本地状态）');
+  }
+  if(bRef){
+    const on = runtime.refresh !== false;
+    bRef.classList.toggle('on', on);
+    bRef.setAttribute('aria-pressed', on ? 'true' : 'false');
+    const tx = $('#btnLiveRefreshText');
+    if(tx) tx.textContent = on ? '实时刷新：开' : '实时刷新：已暂停';
+    bRef.title = on
+      ? '实时刷新开启：表格/曲线随采集实时更新；点击暂停刷新（仅冻结界面显示，不影响网关采集、历史、告警与北向）'
+      : '实时刷新已暂停：界面数值/曲线冻结；网关仍在采集并写历史/告警/北向；点击恢复实时刷新';
+  }
+  const pill = $('#collectStatePill');
+  if(pill){
+    const pausedN = (window.__GwLiveState && window.__GwLiveState.pausedBuses)
+      ? window.__GwLiveState.pausedBuses.size : 0;
+    if(!runtime.conn){
+      pill.textContent = '未连接';
+      pill.classList.add('off');
+      pill.title = '通道未连接';
+    }else if(runtime.collect){
+      pill.textContent = live ? '采集运行中' : '采集运行中（演示）';
+      pill.classList.remove('off');
+      pill.title = live
+        ? '网关正在采集：开机/配置生效后自动运行；点「暂停采集」可在调试工具独占总线时临时停止全部总线采集'
+        : '演示模式本地状态';
+    }else{
+      pill.textContent = pausedN ? ('已暂停采集（' + pausedN + ' 条总线）') : '采集已暂停';
+      pill.classList.add('off');
+      pill.title = live
+        ? '当前有总线处于暂停采集状态：不采集、不写历史；点「恢复采集」恢复全部暂停总线'
+        : '演示模式本地状态';
+    }
   }
 }
 /* ===== 日志栏按需收起 =====
@@ -261,19 +301,38 @@ $('#btnCollect').addEventListener('click', () => {
   if(!runtime.conn){ toast('请先连接通道'); return; }
   runtime.collect = true;
   applyRuntimeState();
-  logRuntimeEvent('info', '调试已开始');
-  toast('调试已开始');
+  logRuntimeEvent('info', '已恢复采集');
+  toast('已恢复采集');
 });
-$('#btnStop').addEventListener('click', () => {
+$('#btnStop').addEventListener('click', async () => {
   if(runtimeIsLive() && typeof GwLiveBridge !== 'undefined' && GwLiveBridge.runtimeAction){
+    if(typeof gwConfirm === 'function'){
+      const ok = await gwConfirm('暂停全部总线采集？暂停期间不采集、不写历史，恢复后从下一周期继续。', {title: '暂停采集', danger: true, okText: '暂停采集'});
+      if(!ok) return;
+    }
     GwLiveBridge.runtimeAction('stop');
     return;
   }
   runtime.collect = false;
   applyRuntimeState();
-  logRuntimeEvent('warn', '调试已停止');
-  toast('调试已停止');
+  logRuntimeEvent('warn', '已暂停采集');
+  toast('已暂停采集');
 });
+/* 实时刷新开关：纯前端视图冻结，不影响网关采集、历史、告警与北向 */
+function setLiveRefresh(on){
+  runtime.refresh = !!on;
+  applyRuntimeState();
+  if(runtime.refresh){
+    if(window.__GwLiveModel && typeof window.__GwLiveModel.flushRealtime === 'function') window.__GwLiveModel.flushRealtime();
+    if(runtimeIsLive() && typeof GwLiveBridge !== 'undefined' && GwLiveBridge.refreshStatus) GwLiveBridge.refreshStatus();
+    logRuntimeEvent('info', '已恢复实时刷新');
+    toast('已恢复实时刷新');
+  }else{
+    logRuntimeEvent('warn', '已暂停实时刷新（仅冻结界面显示，不影响网关采集/历史/告警/北向）');
+    toast('已暂停实时刷新（仅冻结界面显示，不影响采集）');
+  }
+}
+$('#btnLiveRefresh').addEventListener('click', () => setLiveRefresh(runtime.refresh === false));
 /* 状态栏运行时间：从页面加载起真实计时，避免固定假数值 */
 const bootAt = Date.now();
 function tickUptime(){
