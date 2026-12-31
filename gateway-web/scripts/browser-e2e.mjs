@@ -113,6 +113,17 @@ async function spawnRealGateway(binary) {
   const env = { ...process.env };
   for (const name of PATH_ENV_VARS) delete env[name];
   env.GATEWAY_CONFIG_PATH = configPath;
+  env.GATEWAY_DB_PATH = path.join(workDir, 'data_queue.db');
+  env.GATEWAY_OUTBOX_DB = path.join(workDir, 'outbox.db');
+  env.GATEWAY_VERSION_DB = path.join(workDir, 'config_versions.db');
+  env.GATEWAY_LICENSE_CLOCK_DB = path.join(workDir, 'license_clock.db');
+  env.GATEWAY_WATCHDOG_STATE = path.join(workDir, 'watchdog_state.json');
+  for (const dir of ['logs', 'certs', 'ota_staging']) fs.mkdirSync(path.join(workDir, dir), { recursive: true });
+  env.GATEWAY_DIAG_LOG = path.join(workDir, 'logs', 'gateway.log');
+  env.GATEWAY_LOG_DIR = path.join(workDir, 'logs');
+  env.GATEWAY_AUDIT_LOG = path.join(workDir, 'logs', 'audit.log');
+  env.GATEWAY_CERT_DIR = path.join(workDir, 'certs');
+  env.GATEWAY_OTA_STAGING = path.join(workDir, 'ota_staging');
   env.GATEWAY_TEMPLATE_BUILTIN = builtinDir;
   env.GATEWAY_TEMPLATE_CUSTOM = customDir;
   env.GATEWAY_WEB_DIR = WEB_ROOT;
