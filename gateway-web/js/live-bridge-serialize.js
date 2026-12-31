@@ -237,7 +237,6 @@
           dev.template = asText(meta.template);
           dev.address_map = null;
           dev.interval = null;
-          dev.byte_order = null;
         }else{
           if(dev.address_map === undefined) dev.address_map = null;
           if(dev.interval === undefined) dev.interval = null;

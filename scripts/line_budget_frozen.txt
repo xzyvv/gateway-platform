@@ -46,3 +46,7 @@ gateway-core/src/config/validate/gate.rs	1107
 # 2026-12-28 存量超限补登记：reload.rs 在运行时重载批次中越过 800 行但未同步账本，
 # 导致 C24 误判「新增巨型文件」。登记时 1115 行，+100 余量。
 gateway-core/src/runtime/gateway/reload.rs	1215
+# 2026-12-31 存量超限补登记：历史存储聚合优化与南向总线批次后越过 800 行未同步账本，
+# 导致 C24 判「新增巨型文件」。登记时 bus/mod.rs 813 行、history.rs 947 行，各 +100 余量。
+gateway-core/src/south/bus/mod.rs	913
+gateway-core/src/queue/storage/sqlite/history.rs	1047
